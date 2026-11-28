@@ -8,8 +8,10 @@
 - R3 回答自己寫了查不到的那一段 → 那一段寫成問句（附那一段裡像程式名稱的字）；
 - R5 項目（使用者的原話）提到、做過的步驟與回答都沒用過的程式名稱 → 問那個名稱；
 - R6 回答引用的那一行（檔案:行號；「第 N 行」「(行 N)」接在前面最近提到的檔案）由程式從檔案讀：說明用的註解看下一行（引用常常差一行），
-  註解掉的寫法問實際用的設定在哪，標頭檔的宣告問實作在哪，宣告參數帶預設值問執行時有沒有被設定成別的值，那一行的屬性鏈與常數照 R2、R1。
-同樣的問句只問一次。
+  註解掉的寫法問實際用的設定在哪，標頭檔的宣告問實作在哪，宣告參數帶預設值問執行時有沒有被設定成別的值，那一行的屬性鏈與常數照 R2、R1——
+  後面接著「(」的屬性鏈（呼叫）不問：那一行多半是函式被呼叫的地方，問物件從哪裡來是問偏了（第 55 輪的評測：答對的題目也被問、照著查到用完步數）。
+同樣的問句只問一次。每一句記著是從第幾項來的（R1、R2、R3、R6 是那一項的回答，R5 是那一項的原話）：交回的說明照項目分組（message；第 55 輪的
+評測：兩個模型都把沒分組的問句當成使用者新的追問，查到的也沒寫回那一項）。
 """
 import os
 import re
@@ -109,35 +111,37 @@ def _cites(text):
 
 
 def questions(items, given, searched, outputs, cwd):
-    """第一次回報 → [(規則, 問句)]。items：要回答的項目（使用者的原話）；given：回報的 answers；searched：做過的步驟的參數（文字）；
-    outputs：這個 session 每一份結果的原文；cwd：工作目錄（引用的那一行從這裡讀）。"""
+    """第一次回報 → [(規則, 第幾項, 問句)]。items：要回答的項目（使用者的原話）；given：回報的 answers（項目編號不在 items 裡的不看）；
+    searched：做過的步驟的參數（文字）；outputs：這個 session 每一份結果的原文；cwd：工作目錄（引用的那一行從這裡讀）。"""
     out, found = [], {}
     said = " ".join(a.get("text") or "" for a in given)
 
-    def add(rule, question):
-        if question not in [q for _, q in out]:
-            out.append((rule, question))
+    def add(rule, k, question):
+        if question not in [q for _, _, q in out]:
+            out.append((rule, k, question))
 
-    def const_q(name, text, rule):
+    def const_q(name, text, k, rule):
         if not re.search(re.escape(name) + _HAS_VALUE, text):
-            add(rule, _q("gap_const", name=name))
+            add(rule, k, _q("gap_const", name=name))
 
-    def chain_q(chain, rule):
+    def chain_q(chain, k, rule):
         if not _FILE_EXT.search(chain):
-            add(rule, _q("gap_chain", owner=chain.rsplit(".", 1)[0], chain=chain))
+            add(rule, k, _q("gap_chain", owner=chain.rsplit(".", 1)[0], chain=chain))
 
     for a in given:
         text, k = a.get("text") or "", a.get("item")
-        item = items[k - 1] if isinstance(k, int) and 1 <= k <= len(items) else ""
+        if not (isinstance(k, int) and 1 <= k <= len(items)):
+            continue
+        item = items[k - 1]
         for c in _CONST.findall(text):
             if c not in item and _in_code(c, outputs):
-                const_q(c, text, "R1")
+                const_q(c, text, k, "R1")
         for chain in _CHAIN.findall(text):
-            chain_q(chain, "R2")
+            chain_q(chain, k, "R2")
         for clause in re.split(r"[。；;\n]", text):
             if _GAP.search(clause):
                 names = [n for n in _NAME.findall(clause) if _code_like(n) and n not in item]
-                add("R3", _q("gap_admitted", clause=clause.strip()[:80], names="、".join(names[:3]) + " " if names else ""))
+                add("R3", k, _q("gap_admitted", clause=clause.strip()[:80], names="、".join(names[:3]) + " " if names else ""))
         for path, n in _cites(text):
             rows = _lines(cwd, path, n, found)
             if not rows:
@@ -145,22 +149,32 @@ def questions(items, given, searched, outputs, cwd):
             name, line = os.path.basename(path), rows[0]
             if _COMMENT.match(line):
                 if re.search(r"[=;]", line):                # 註解掉的寫法
-                    add("R6", _q("gap_commented", file=name, n=n))
+                    add("R6", k, _q("gap_commented", file=name, n=n))
                     continue
                 line = next((r for r in rows[1:] if r and not _COMMENT.match(r)), "")    # 說明用的註解：看下一行（引用常常差一行）
             decl = re.findall(r"(\w+)\s*\(", line) if name.endswith((".h", ".hpp")) and "(" in line and "{" not in line else []
             if decl:
-                add("R6", _q("gap_declared", name=decl[0], file=name, n=n))
+                add("R6", k, _q("gap_declared", name=decl[0], file=name, n=n))
                 continue
             m = _PARAM_DECL.search(line)
             if m:
-                add("R6", _q("gap_default", name=m.group(2), file=name, n=n))
-            for chain in _CHAIN.findall(line):
-                chain_q(chain, "R6")
+                add("R6", k, _q("gap_default", name=m.group(2), file=name, n=n))
+            for m in _CHAIN.finditer(line):
+                if not line[m.end():].lstrip().startswith("("):         # 呼叫的不問（模組說明的 R6）
+                    chain_q(m.group(1), k, "R6")
             for c in _CONST.findall(line):
-                const_q(c, said, "R6")
+                const_q(c, said, k, "R6")
     for k, item in enumerate(items, 1):
         for n in _NAME.findall(item):
             if _code_like(n) and n.lower() not in searched.lower() and n.lower() not in said.lower():
-                add("R5", _q("gap_unsearched", k=k, name=n))
+                add("R5", k, _q("gap_unsearched", k=k, name=n))
     return out
+
+
+def message(items, found):
+    """交回的說明（prompts/domain/session.md 的 gaps）：照項目分組，每一項列出原話與它的問句。found：questions 的結果。"""
+    by_item = {}
+    for _, k, q in found:
+        by_item.setdefault(k, []).append(q)
+    blocks = [_q("gap_item", k=k, item=items[k - 1], questions="\n".join(f"- {q}" for q in qs)) for k, qs in sorted(by_item.items())]
+    return _q("gaps", items="\n".join(blocks))

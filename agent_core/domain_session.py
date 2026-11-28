@@ -20,7 +20,8 @@
    - 跟之前某一步一模一樣的技能＋參數不執行（附那一步的結果）；最多 DOMAIN_STEPS_MAX 步。
 3. **report**（回報）：answers 照項目一項一筆（answered／not_found、回答、出處），程式核對（answers.answer_problems：出處是這個 session 的
    結果、數字與名稱在出處裡、查不到的寫原因），沒過的交回修一次；整理成報告交回主 session（F6）。第一次回報裡還沒查清楚的地方（常數沒寫值、
-   屬性鏈、自己寫了查不到、項目提到卻沒查過的名稱、引用的那一行）先由程式寫成問句交回一次（gaps.py；框架討論紀錄第 55 輪）。
+   屬性鏈、自己寫了查不到、項目提到卻沒查過的名稱、引用的那一行）先由程式寫成問句、照項目分組交回一次（gaps.py；框架討論紀錄第 55 輪）。
+   回報過、被交回之後用到上限或模型沒有回覆的，照最後一次回報收尾（_end）。
 確認關卡：會改狀態的工具停下來（need_user），主 session 轉問使用者，resume 接回同一步；拒絕就把 [DENIED] 交給它接著做；cancel 照做到的收尾。
 使用者這一句話裡拒絕過的技能（這個 job 的步驟、同一回合之前的交辦：start 的 denied）再選、又是要問的寫法：不問、不執行，直接記成拒絕（_denied_again）。
 回覆不是 JSON 或空的重問一次；寫到字串上限被截斷的不執行、重問一次。對話太長時，送給模型的那一份把舊的結果換成存檔編號（存著的對話不動）。
@@ -212,12 +213,12 @@ class DomainSession:
                     return stop
                 continue
             if len(job["steps"]) >= DOMAIN_STEPS_MAX:
-                return self._finish(job, "stopped", note=f"技能用了 {DOMAIN_STEPS_MAX} 次（上限），照做到的收尾")
+                return self._end(job, "stopped", f"技能用了 {DOMAIN_STEPS_MAX} 次（上限）", "照做到的收尾")
             if job["turns"] >= DOMAIN_TURNS_MAX:
-                return self._finish(job, "stopped", note=f"回了 {DOMAIN_TURNS_MAX} 輪還沒有回報（上限），照做到的收尾")
+                return self._end(job, "stopped", f"回了 {DOMAIN_TURNS_MAX} 輪還沒有回報（上限）", "照做到的收尾")
             parsed, raw = self._ask(job, domain_session_schema(list(self.reg["domains"]), len(job["items"])), parse_reply)
             if parsed is None:
-                return self._finish(job, "failed", note="領域 session 的模型沒有回覆（或回覆不是 JSON）")
+                return self._end(job, "failed", "領域 session 的模型沒有回覆（或回覆不是 JSON）")
             job["turns"] += 1
             job["messages"].append({"role": "assistant", "content": raw})
             state = parsed["state"]
@@ -233,6 +234,15 @@ class DomainSession:
                     return done
                 continue
             self._skill(job, parsed)
+
+    def _end(self, job, status, why, rest=""):
+        """用到上限或模型沒有回覆的收尾：回報過、被交回之後沒有再回報的，照最後一次回報收尾（answers 與總結帶回主 session、照舊核對；
+        框架討論紀錄第 55 輪的（R55a）②——第 55 輪的評測：交回問句之後照著查到用完步數，對的第一次回報跟著丟了）；沒回報過的照做到的收尾。"""
+        last = job.get("last_report")
+        if not last:
+            return self._finish(job, status, note=f"{why}，{rest}" if rest else why)
+        return self._finish(job, status, note=f"{why}，照最後一次回報收尾（交回之後沒有再回報）", reply=last["reply"], answered=last["answers"],
+                            problems=self._problems(job, last["answers"]))
 
     def _tell(self, job, text, short):
         """程式交給模型的一則（擋下、交回改的說明）。"""
@@ -615,15 +625,15 @@ class DomainSession:
         if not parsed["answers"]:
             self._tell(job, _s("err_empty_report"), "回報沒有寫 answers")
             return None
+        job["last_report"] = {"answers": parsed["answers"], "reply": parsed["reply"]}     # 之後用到上限時照它收尾（_end）
         if job.get("gaps") is None:
-            # 第一次回報：還沒查清楚的地方（常數沒寫值、屬性鏈、自己寫了查不到、引用的那一行…）寫成具體的問句交回一次（框架討論紀錄第 55 輪
-            # 的（Q1a），gaps.py）——重播量過：照線索寫的問句模型會接著查，籠統的「都查清楚了嗎」幾乎沒用；寫不出問句的照舊往下
+            # 第一次回報：還沒查清楚的地方（常數沒寫值、屬性鏈、自己寫了查不到、引用的那一行…）寫成具體的問句、照項目分組交回一次（框架討論
+            # 紀錄第 55 輪，gaps.py）——重播量過：照線索寫的問句模型會接著查，籠統的「都查清楚了嗎」幾乎沒用；寫不出問句的照舊往下
             searched = " ".join(json.dumps(st.get("params") or st.get("args"), ensure_ascii=False) for st in job["steps"])
-            job["gaps"] = [{"rule": r, "question": q} for r, q in gaps.questions(
-                job["items"], parsed["answers"], searched, [answers.read(p) for _, p in self._archives(job)], job["cwd"])]
-            if job["gaps"]:
-                self._tell(job, _s("gaps", questions="\n".join(f"- {g['question']}" for g in job["gaps"])),
-                           f"回報裡還沒查清楚的 {len(job['gaps'])} 處寫成問句：交回一次")
+            found = gaps.questions(job["items"], parsed["answers"], searched, [answers.read(p) for _, p in self._archives(job)], job["cwd"])
+            job["gaps"] = [{"rule": r, "item": k, "question": q} for r, k, q in found]
+            if found:
+                self._tell(job, gaps.message(job["items"], found), f"回報裡還沒查清楚的 {len(found)} 處寫成問句：照項目交回一次")
                 return None
         if job.get("constraints") and not job.get("report_constraints_asked"):
             # 交辦帶著限制：回報之前先交回一次、列出限制的原話（框架討論紀錄第 50 輪的（Da）；第一則訊息不放限制，L1）——實測「引用規格書的編號」

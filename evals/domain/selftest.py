@@ -1169,11 +1169,14 @@ def main():
             assert job["answers"][0]["text"].endswith("（沒有對應的檔名）"), job["answers"]
 
         def t_gap_questions():
-            # 第一次回報：程式從回報找出還沒查清楚的地方、寫成具體的問句交回一次（框架討論紀錄第 55 輪的（Q1a）；agent_core/gaps.py）；交回之後
-            # 再回報照舊收（只交回一次）；寫不出問句的照舊直接收（其他項目，例：t_tool_flow 的 turns）
+            # 第一次回報：程式從回報找出還沒查清楚的地方、寫成具體的問句、照項目分組交回一次（框架討論紀錄第 55 輪；agent_core/gaps.py）；
+            # 交回之後再回報照舊收（只交回一次）；寫不出問句的照舊直接收（其他項目，例：t_tool_flow 的 turns）；交回之後用到上限或模型沒有回覆時
+            # 照最後一次回報收尾（第 55 輪的 R55a ②）
             from agent_core import gaps
             d = tempfile.mkdtemp(prefix="gaps_")
-            for rel, text in dict(NODE_FILES, **CAM_FILES, **{"cfg/limits.py": "# 速度的上限\nSPEED_CAP_LOW = 0.3\n# OLD_CAP = 0.5\n"}).items():
+            extra = {"cfg/limits.py": "# 速度的上限\nSPEED_CAP_LOW = 0.3\n# OLD_CAP = 0.5\n",
+                     "pkg2/node.py": "class Node:\n    def run(self):\n        self.pub.publish(self.core.make_msg())\n        delay = self.params.delay_ms\n"}
+            for rel, text in dict(NODE_FILES, **CAM_FILES, **extra).items():
                 os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
                 with open(os.path.join(d, rel), "w", encoding="utf-8") as f:
                     f.write(text)
@@ -1183,30 +1186,40 @@ def main():
                 return gaps.questions(list(items), [{"item": 1, "status": "answered", "text": text, "refs": []}], searched, outs, d)
             try:
                 # R1：程式檔那一行出現的常數、回答沒寫值 → 問；寫了值的、只在規格書出現的（狀態名稱）不問
-                assert ask("上限送到 SPEED_CAP_LOW") == [("R1", "SPEED_CAP_LOW 這個常數的值是什麼、在哪裡定義？")], ask("上限送到 SPEED_CAP_LOW")
+                got = ask("上限送到 SPEED_CAP_LOW")
+                assert got == [("R1", 1, "SPEED_CAP_LOW 這個常數的值是什麼、在哪裡定義？")], got
                 assert ask("上限是 SPEED_CAP_LOW = 0.3") == [] and ask("狀態是 WAIT_ACK") == []
                 # R2：屬性鏈 → 問前面那一段從哪裡來；檔名不算
                 got = ask("由 self.cfg.rate_hz 決定")
-                assert got == [("R2", "self.cfg 是在哪裡建立、從哪裡讀進來的？（self.cfg.rate_hz）")], got
+                assert got == [("R2", 1, "self.cfg 是在哪裡建立、從哪裡讀進來的？（self.cfg.rate_hz）")], got
                 assert ask("寫在 demo.launch.py") == []
                 # R3：自己寫了查不到的那一段 → 那一段寫成問句（附像程式名稱的字）
                 got = ask("rate 用 5.0；input_topic 的來源未找到")
-                assert got == [("R3", "還沒查到的：「input_topic 的來源未找到」——input_topic 要從哪個檔案或名稱查？")], got
+                assert got == [("R3", 1, "還沒查到的：「input_topic 的來源未找到」——input_topic 要從哪個檔案或名稱查？")], got
                 # R5：項目提到、步驟與回答都沒用過的程式名稱 → 問；步驟查過的不問
                 got = ask("是 5.0", items=("rate_hz 的預設值是多少？",))
-                assert got == [("R5", "第 1 項提到的 rate_hz 還沒查過：rate_hz 裡跟這一項有關的是什麼？")], got
+                assert got == [("R5", 1, "第 1 項提到的 rate_hz 還沒查過：rate_hz 裡跟這一項有關的是什麼？")], got
                 assert ask("是 5.0", items=("rate_hz 的預設值是多少？",), searched='"rate_hz" ndemo') == []
                 # R6：引用的那一行由程式讀——宣告參數帶預設值、標頭檔的宣告（只寫檔名：工作目錄裡唯一的一個）、註解掉的寫法、說明用的註解看下一行
                 got = ask("預設 5.0（ndemo/src/demo_node.cpp:6）")
-                assert got == [("R6", "rate_hz 在 demo_node.cpp 第 6 行宣告了預設值：實際執行時有沒有被 launch 檔或設定檔設定成別的值？")], got
+                assert got == [("R6", 1, "rate_hz 在 demo_node.cpp 第 6 行宣告了預設值：實際執行時有沒有被 launch 檔或設定檔設定成別的值？")], got
                 got = ask("宣告在 frame_grabber.h 第 5 行")
-                assert got == [("R6", "grabFrame 在 frame_grabber.h 第 5 行附近是宣告：它的實作（定義）在哪個檔案、哪一行？")], got
+                assert got == [("R6", 1, "grabFrame 在 frame_grabber.h 第 5 行附近是宣告：它的實作（定義）在哪個檔案、哪一行？")], got
                 got = ask("舊的上限在 cfg/limits.py:3")
-                assert got == [("R6", "limits.py 第 3 行是註解掉的寫法：實際用的設定寫在哪裡？")], got
+                assert got == [("R6", 1, "limits.py 第 3 行是註解掉的寫法：實際用的設定寫在哪裡？")], got
                 got = ask("上限寫在 other/place/cfg/limits.py:1")
-                assert got == [("R6", "SPEED_CAP_LOW 這個常數的值是什麼、在哪裡定義？")], ("路徑的結尾對到 cfg/limits.py、註解看下一行", got)
-                # 答完整的：沒有要問的
+                assert got == [("R6", 1, "SPEED_CAP_LOW 這個常數的值是什麼、在哪裡定義？")], ("路徑的結尾對到 cfg/limits.py、註解看下一行", got)
+                # R6：那一行的屬性鏈後面接著「(」（呼叫）不問，讀一個值的照問
+                assert ask("在 pkg2/node.py:3 呼叫") == [], ask("在 pkg2/node.py:3 呼叫")
+                got = ask("在 pkg2/node.py:4 讀")
+                assert got == [("R6", 1, "self.params 是在哪裡建立、從哪裡讀進來的？（self.params.delay_ms）")], got
+                # 答完整的：沒有要問的；項目編號不在項目裡的回答不看
                 assert ask("rate 的預設值是 5.0（ndemo/src/demo_node.cpp:7 讀進 rate_）") == []
+                assert gaps.questions(["a 是多少？"], [{"item": 3, "status": "answered", "text": "由 self.cfg.rate_hz 決定", "refs": []}], "", outs, d) == []
+                # 交回的說明照項目分組：每一項列出原話與它的問句
+                found = [("R2", 2, "q2"), ("R1", 1, "q1a"), ("R5", 1, "q1b")]
+                text = gaps.message(["甲是多少？", "乙在哪？"], found)
+                assert "第 1 項（甲是多少？）：\n- q1a\n- q1b\n第 2 項（乙在哪？）：\n- q2" in text and "不是使用者新的問題" in text, text
             finally:
                 shutil.rmtree(d, ignore_errors=True)
             q = "pkg 的 alpha 回傳什麼？"
@@ -1217,10 +1230,34 @@ def main():
             turn(q, fake)
             job = last_job()
             assert job["status"] == "done", job["status"]
-            assert job["gaps"] == [{"rule": "R2", "question": "self.cfg 是在哪裡建立、從哪裡讀進來的？（self.cfg.offset）"}], job.get("gaps")
+            assert job["gaps"] == [{"rule": "R2", "item": 1, "question": "self.cfg 是在哪裡建立、從哪裡讀進來的？（self.cfg.offset）"}], job.get("gaps")
             told = fake.session_msgs(2)[-1]["content"]
-            assert told.startswith("回報之前，先看這幾個問題：\n- self.cfg 是在哪裡建立") and "照樣回報" in told, told[:300]
+            assert told.startswith("系統核對你的回報") and "第 1 項（pkg 的 alpha 回傳什麼？）：\n- self.cfg 是在哪裡建立" in told, told[:300]
+            assert "不是使用者新的問題" in told and "查到的改寫那一項的回答" in told, told[:400]
             assert job["answers"][0]["text"].startswith("self.cfg 的來源查過了"), ("交回之後再回報照舊收（只交回一次）", job["answers"])
+            # 交回之後去查、用到技能的上限：照最後一次回報收尾（不丟掉已經寫好的回答）
+            saved = domain_session.DOMAIN_STEPS_MAX
+            domain_session.DOMAIN_STEPS_MAX = 1
+            try:
+                fake = FakeChat(main=[task("找 pkg 的 alpha 回傳什麼", ["pkg 的 alpha 回傳什麼？"]), say("好")],
+                                session=[ds("domains", domains=["repo_analysis"]),
+                                         ds("report", answers=[(1, "answered", "回傳 self.cfg.offset 加 1", [])], reply="第一次"),
+                                         ds("skill", skill="list_dir"), fill(args="pkg")])
+                turn(q, fake)
+            finally:
+                domain_session.DOMAIN_STEPS_MAX = saved
+            job = last_job()
+            assert job["status"] == "stopped" and len(job["steps"]) == 1, (job["status"], len(job["steps"]))
+            assert job["answers"] and job["answers"][0]["text"] == "回傳 self.cfg.offset 加 1", job["answers"]
+            assert "照最後一次回報收尾" in job["result"]["note"] and job["result"]["report"].count("回傳 self.cfg.offset 加 1") == 1, job["result"]["note"]
+            # 交回之後模型沒有回覆（兩次都不是 JSON）：一樣照最後一次回報收尾
+            fake = FakeChat(main=[task("找 pkg 的 alpha 回傳什麼", ["pkg 的 alpha 回傳什麼？"]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]),
+                                     ds("report", answers=[(1, "answered", "回傳 self.cfg.offset 加 1", [])], reply="第一次"),
+                                     "RAW:不是 JSON", "RAW:還是不是 JSON"])
+            turn(q, fake)
+            job = last_job()
+            assert job["status"] == "failed" and job["answers"][0]["text"] == "回傳 self.cfg.offset 加 1", (job["status"], job["answers"])
 
         def t_constraint_check():
             # 交辦帶著限制、選了會改狀態的一步：程式先交回一次，列出限制的原話與這一步（框架討論紀錄第 49 輪的（G2））——改成回報就不問使用者、
@@ -1309,8 +1346,8 @@ def main():
                          ("工具表單填「``」當成沒有參數照樣執行", t_args_backticks_domain),
                          ("交辦帶著限制、選了會改狀態的一步：先交回一次列出限制的原話；改成回報就不問使用者，再選一次同樣的就停在確認關卡", t_constraint_check),
                          ("交辦帶著限制：回報之前先交回一次、列出限制的原話；再回報就收", t_report_constraints),
-                         ("第一次回報裡還沒查清楚的地方由程式寫成問句交回一次（常數、屬性鏈、查不到的那一段、沒查過的名稱、引用的那一行）；寫了值的、"
-                          "規格書的狀態名稱、答完整的不問；再回報就收", t_gap_questions),
+                         ("第一次回報裡還沒查清楚的地方由程式寫成問句、照項目分組交回一次（常數、屬性鏈、查不到的那一段、沒查過的名稱、引用的那一行；"
+                          "呼叫的屬性鏈不問）；寫了值的、規格書的狀態名稱、答完整的不問；再回報就收；交回之後用到上限或沒有回覆時照最後一次回報收尾", t_gap_questions),
                          ("原話的核對把全形與半形當成一樣：只差全形與半形、空白的照收、存使用者原本的寫法；「、」寫成「,」照舊拿掉", t_quote_width),
                          ("問句由程式整句放進項目：只抄一段或只放進背景的換成整句、改寫的項目拿掉、一項都沒留下時交回、第二次以後的交辦不放、記在 job 與評測的紀錄", t_ask_items),
                          ("回報的出處是這一回合之前存的即時狀態：交回一次、說明附什麼時候查的；讀回的結果開頭寫事實", t_stale_refs)]:

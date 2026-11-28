@@ -2,7 +2,7 @@
 第一則訊息（first；每一項是使用者的原話；這一則之前的對話 context、context_archived、context_turn；上一次的經過 previous）、選了領域之後的技能清單（skills 與它的各段：skills_domain、skills_practice、skills_composites、
 composite_entry、param_*、type_*、skills_tools、skills_shared、tool_entry）、選了技能之後的參數表單（form_composite、form_tool；沒過的交回重填
 form_fix、工具的 args 寫法不對 form_fix_tool 與 reject_args_*、重填還是沒過 form_failed）、每一步的結果（step_head、composite_*（程式算的彙整
-composite_totals）、output_head、result_id）、程式擋下的說明（err_*、not_my_tool）、會改狀態的一步先對照交辦的限制（constraint_check，框架討論紀錄第 49 輪）、回報之前對照交辦的限制（report_constraints，第 50 輪）、第一次回報時程式從回報找出還沒查清楚的地方寫成的問句（gaps 與每一種問句 gap_*：常數、屬性鏈、查不到的那一段、項目提到卻沒查過的名稱、引用的那一行是註解掉的寫法、宣告、帶預設值的參數；agent_core/gaps.py，第 55 輪）、使用者這一句話裡拒絕過的技能再選時直接記成拒絕的說明（denied_again、denied_again_turn，第 54 輪）、
+composite_totals）、output_head、result_id）、程式擋下的說明（err_*、not_my_tool）、會改狀態的一步先對照交辦的限制（constraint_check，框架討論紀錄第 49 輪）、回報之前對照交辦的限制（report_constraints，第 50 輪）、第一次回報時程式從回報找出還沒查清楚的地方寫成的問句（gaps：照項目分組、每一項 gap_item；每一種問句 gap_*：常數、屬性鏈、查不到的那一段、項目提到卻沒查過的名稱、引用的那一行是註解掉的寫法、宣告、帶預設值的參數；agent_core/gaps.py，第 55 輪）、使用者這一句話裡拒絕過的技能再選時直接記成拒絕的說明（denied_again、denied_again_turn，第 54 輪）、
 回報的核對沒過（answers_fix、why_ref_unknown、出處 #N 是收據裡的行號時 why_ref_line、出處是這一回合之前的即時狀態、動作或改過的檔案時 why_stale（框架討論紀錄第 42 輪）；其他原因用 harness/domain.md 的 why_*）、回覆不是 JSON（retry、表單的 retry_form）、
 寫到長度上限被截斷（cut）、對話太長時清掉的舊結果（cleared）、提煉時的「想知道什麼」（anchor；使用者前面的話 anchor_earlier）。
 agent_core/composite.py 也用這份：合約沒過的說明（reject_*）、要領域 session 決定的事（need_*）、骨架裡有要確認的動作（guard_in_skill）。
@@ -287,9 +287,13 @@ args 照抄了寫法裡的 {marks}（沒有換成值）
 看你的 answers 有沒有照這些限制寫——限制要求的寫法、要附上的東西，要補的補上（出處照舊）；沒有要改的就照原樣再回報一次。
 
 <!-- @gaps -->
-回報之前，先看這幾個問題：
+系統核對你的回報：下面幾項的回答裡還有沒查清楚的地方（這是系統的核對，不是使用者新的問題；要回答的還是原本的項目）。
+{items}
+能在程式或文件裡查到的，選技能去查，查到的改寫那一項的回答（出處寫新的結果）；查過、確定查不到的，在那一項的回答寫原因。改完再回報，每一項都要有一筆。
+
+<!-- @gap_item -->
+第 {k} 項（{item}）：
 {questions}
-能在程式或文件裡查到的，選技能去查；已經查過、確定查不到的，照樣回報（寫原因）。
 
 <!-- @gap_const -->
 {name} 這個常數的值是什麼、在哪裡定義？

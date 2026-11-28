@@ -90,7 +90,10 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
       擋下或交回改的 err_*、not_my_tool、
       合約沒過 reject_*、要它決定的 need_*（reject_*、need_* 也給
       composite.py 用）、回報沒過 answers_fix（出處是這一回合之前存的資料
-      why_stale）、retry（表單 retry_form）、
+      why_stale）、會改狀態的一步先對照限制 constraint_check、
+      回報之前對照限制 report_constraints、這一句話裡拒絕過的
+      denied_again、第一次回報的問句 gaps（照項目分組 gap_item、
+      每一種問句 gap_*）、retry（表單 retry_form）、
       cut、cleared、anchor（子目標與項目（使用者的原話））、
       使用者前面的話 anchor_earlier
     ]
