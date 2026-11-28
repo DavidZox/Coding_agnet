@@ -20,9 +20,9 @@
   "total": 8
  },
  "domain_selftest": {
-  "label": "第 54 輪（確認關卡被拒絕之後又問）（2026-11-27）",
-  "passed": 43,
-  "total": 43
+  "label": "第 55 輪（第一次回報時程式寫的問句交回一次）（2026-11-28）",
+  "passed": 44,
+  "total": 44
  },
  "edg_selftest": {
   "label": "單一迴圈：交辦與領域 session（框架討論紀錄 F1～F6）（2026-11-23）",

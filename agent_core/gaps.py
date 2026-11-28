@@ -1,0 +1,166 @@
+"""回報裡還沒查清楚的地方 → 具體的問句（框架討論紀錄第 55 輪的（Q1a）；第 3 節第 9 步、使用者的「反問」）。
+
+領域 session 第一次回報時（domain_session._report_state），程式從回報找出還沒查清楚的地方，寫成問句交回一次。重播量過（框架討論紀錄
+第 4 節〈（Q1）程式寫的問句：量過〉）：籠統的「每一項都查清楚了嗎」幾乎沒用（查到線索上 26b 5／24、e4b 5／45），照線索寫的具體問句會讓
+模型接著查（程式寫的 26b 18／24、e4b 28／45）。都只看寫法，不放評測的名稱（給模型的字在 prompts/domain/session.md 的 gap_*）：
+- R1 回答用到常數名稱（大寫加底線）、工具的原文裡它出現在程式檔的那一行（規格書的狀態名稱不算）、回答沒寫值 → 問值與定義在哪；
+- R2 回答用到屬性鏈 a.b.c（第一段小寫、不是檔名）→ 問 a.b 是在哪裡建立、從哪裡讀進來的；
+- R3 回答自己寫了查不到的那一段 → 那一段寫成問句（附那一段裡像程式名稱的字）；
+- R5 項目（使用者的原話）提到、做過的步驟與回答都沒用過的程式名稱 → 問那個名稱；
+- R6 回答引用的那一行（檔案:行號；「第 N 行」「(行 N)」接在前面最近提到的檔案）由程式從檔案讀：說明用的註解看下一行（引用常常差一行），
+  註解掉的寫法問實際用的設定在哪，標頭檔的宣告問實作在哪，宣告參數帶預設值問執行時有沒有被設定成別的值，那一行的屬性鏈與常數照 R2、R1。
+同樣的問句只問一次。
+"""
+import os
+import re
+
+from skills_system.scripts._path_common import DEFAULT_EXCLUDES
+from . import prompt_files
+
+_CONST = re.compile(r"(?<![\w.])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?![\w])")          # 常數名稱：大寫加底線
+_HAS_VALUE = r"\s*(?:=|：|:|為|是)\s*[\"'`/\d-]"                                 # 名稱後面接著寫了值
+_CHAIN = re.compile(r"(?<![\w.])([a-z_]\w*(?:\.[A-Za-z_]\w*){2,})")             # 屬性鏈 a.b.c
+_FILE_EXT = re.compile(r"\.(py|cpp|cc|cxx|h|hpp|yaml|yml|launch|xml|md|json|txt|cfg|ini)$", re.I)   # 屬性鏈其實是檔名
+_CODE_FILE = re.compile(r"[\w./-]+\.(?:py|cpp|cc|cxx|h|hpp)\b")
+_GAP = re.compile(r"未找到|找不到|查不到|未被查到|未查到|沒有找到|未明確|無法確定|未能找到|沒查到|未指出|不明確|未能確定|無法找到")
+_NAME = re.compile(r"[A-Za-z_][\w./-]*[A-Za-z0-9_]")
+_REF = re.compile(r"(?P<path>(?:/?[\w.-]+/)*[\w.-]+\.(?:py|cpp|cc|cxx|h|hpp|launch|yaml|yml))(?::(?P<colon>\d+))?"
+                  r"|第\s*(?P<n1>\d+)\s*行|[（(]\s*(?:行|Line|line)\s*(?P<n2>\d+)\s*[)）]|[（(]\s*(?P<n3>\d+)\s*行\s*[)）]|行\s*(?P<n4>\d+)")
+_PARAM_DECL = re.compile(r"(declare_parameter(?:<[^>]*>)?|get_parameter_or|param<[^>]*>|\.param|get_param)\s*\(\s*[\"']([\w./-]+)[\"']\s*,")
+_COMMENT = re.compile(r"^(/\*\*?|\*|//|#)")
+_WALK_MAX = 5000            # 只寫檔名時在工作目錄找，最多看幾個項目（跟 _path_common.near_paths 一樣）
+
+
+def _q(key, /, **fields):
+    """prompts/domain/session.md 的一則。"""
+    return prompt_files.load("domain/session.md", key, **fields)
+
+
+def _code_like(name):
+    return len(name) >= 3 and ("_" in name or "/" in name or "." in name or re.search(r"[a-z][A-Z]", name))
+
+
+def _in_code(const, outputs):
+    """工具的原文裡，這個常數出現在程式檔的那一行（行裡有程式檔的路徑，或在程式檔的 ## 標題底下）。"""
+    for text in outputs:
+        header = ""
+        for line in text.splitlines():
+            if line.startswith("## "):
+                header = line
+            if const in line and (_CODE_FILE.search(line) or _CODE_FILE.search(header)):
+                return True
+    return False
+
+
+def _unique(cwd, base):
+    """工作目錄底下叫 base 的檔案只有一個 → 它（略過 build、install、log 這些目錄與 . 開頭的；最多看 _WALK_MAX 個項目）；沒有、好幾個或沒看完回 None。"""
+    hits, seen = [], 0
+    for dirpath, dirnames, filenames in os.walk(cwd):
+        dirnames[:] = [d for d in dirnames if d not in DEFAULT_EXCLUDES and not d.startswith(".")]
+        seen += len(dirnames) + len(filenames)
+        if base in filenames:
+            hits.append(os.path.join(dirpath, base))
+        if len(hits) > 1 or seen > _WALK_MAX:
+            return None
+    return hits[0] if hits else None
+
+
+def _resolve(cwd, path, found):
+    """回答寫的路徑 → 檔案：照寫的（相對於工作目錄）；對不到的照路徑的結尾找（回答常寫成從別的目錄開始的路徑）；只寫檔名的在工作目錄
+    找唯一的一個（found：這一次已經找過的檔名）。"""
+    p = path if os.path.isabs(path) else os.path.join(cwd, path)
+    if os.path.isfile(p):
+        return p
+    parts = [x for x in path.split("/") if x]
+    for k in range(1, len(parts) - 1):
+        p = os.path.join(cwd, *parts[k:])
+        if os.path.isfile(p):
+            return p
+    base = parts[-1] if parts else path
+    if base not in found:
+        found[base] = _unique(cwd, base)
+    return found[base]
+
+
+def _lines(cwd, path, n, found, more=2):
+    """引用的第 n 行與後面 more 行（去掉前後空白）；讀不到或沒有這一行回 []。"""
+    p = _resolve(cwd, path, found)
+    if not p:
+        return []
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            rows = f.read().splitlines()
+    except OSError:
+        return []
+    return [r.strip() for r in rows[n - 1:n + more]] if 1 <= n <= len(rows) else []
+
+
+def _cites(text):
+    """回答裡引用的 (檔案, 行號)：檔案:行號，或「第 N 行」「(行 N)」接在前面最近提到的檔案。"""
+    out, cur = [], None
+    for m in _REF.finditer(text):
+        if m.group("path"):
+            cur = m.group("path")
+            if m.group("colon"):
+                out.append((cur, int(m.group("colon"))))
+        elif cur:
+            out.append((cur, int(next(g for g in m.group("n1", "n2", "n3", "n4") if g))))
+    return out
+
+
+def questions(items, given, searched, outputs, cwd):
+    """第一次回報 → [(規則, 問句)]。items：要回答的項目（使用者的原話）；given：回報的 answers；searched：做過的步驟的參數（文字）；
+    outputs：這個 session 每一份結果的原文；cwd：工作目錄（引用的那一行從這裡讀）。"""
+    out, found = [], {}
+    said = " ".join(a.get("text") or "" for a in given)
+
+    def add(rule, question):
+        if question not in [q for _, q in out]:
+            out.append((rule, question))
+
+    def const_q(name, text, rule):
+        if not re.search(re.escape(name) + _HAS_VALUE, text):
+            add(rule, _q("gap_const", name=name))
+
+    def chain_q(chain, rule):
+        if not _FILE_EXT.search(chain):
+            add(rule, _q("gap_chain", owner=chain.rsplit(".", 1)[0], chain=chain))
+
+    for a in given:
+        text, k = a.get("text") or "", a.get("item")
+        item = items[k - 1] if isinstance(k, int) and 1 <= k <= len(items) else ""
+        for c in _CONST.findall(text):
+            if c not in item and _in_code(c, outputs):
+                const_q(c, text, "R1")
+        for chain in _CHAIN.findall(text):
+            chain_q(chain, "R2")
+        for clause in re.split(r"[。；;\n]", text):
+            if _GAP.search(clause):
+                names = [n for n in _NAME.findall(clause) if _code_like(n) and n not in item]
+                add("R3", _q("gap_admitted", clause=clause.strip()[:80], names="、".join(names[:3]) + " " if names else ""))
+        for path, n in _cites(text):
+            rows = _lines(cwd, path, n, found)
+            if not rows:
+                continue
+            name, line = os.path.basename(path), rows[0]
+            if _COMMENT.match(line):
+                if re.search(r"[=;]", line):                # 註解掉的寫法
+                    add("R6", _q("gap_commented", file=name, n=n))
+                    continue
+                line = next((r for r in rows[1:] if r and not _COMMENT.match(r)), "")    # 說明用的註解：看下一行（引用常常差一行）
+            decl = re.findall(r"(\w+)\s*\(", line) if name.endswith((".h", ".hpp")) and "(" in line and "{" not in line else []
+            if decl:
+                add("R6", _q("gap_declared", name=decl[0], file=name, n=n))
+                continue
+            m = _PARAM_DECL.search(line)
+            if m:
+                add("R6", _q("gap_default", name=m.group(2), file=name, n=n))
+            for chain in _CHAIN.findall(line):
+                chain_q(chain, "R6")
+            for c in _CONST.findall(line):
+                const_q(c, said, "R6")
+    for k, item in enumerate(items, 1):
+        for n in _NAME.findall(item):
+            if _code_like(n) and n.lower() not in searched.lower() and n.lower() not in said.lower():
+                add("R5", _q("gap_unsearched", k=k, name=n))
+    return out

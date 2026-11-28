@@ -19,7 +19,8 @@
    - 結果太長就分段提煉（turn._content_for_context；錨點是子目標與項目，事實附 檔案:行號），短的照原文；每份結果附 #編號。
    - 跟之前某一步一模一樣的技能＋參數不執行（附那一步的結果）；最多 DOMAIN_STEPS_MAX 步。
 3. **report**（回報）：answers 照項目一項一筆（answered／not_found、回答、出處），程式核對（answers.answer_problems：出處是這個 session 的
-   結果、數字與名稱在出處裡、查不到的寫原因），沒過的交回修一次；整理成報告交回主 session（F6）。
+   結果、數字與名稱在出處裡、查不到的寫原因），沒過的交回修一次；整理成報告交回主 session（F6）。第一次回報裡還沒查清楚的地方（常數沒寫值、
+   屬性鏈、自己寫了查不到、項目提到卻沒查過的名稱、引用的那一行）先由程式寫成問句交回一次（gaps.py；框架討論紀錄第 55 輪）。
 確認關卡：會改狀態的工具停下來（need_user），主 session 轉問使用者，resume 接回同一步；拒絕就把 [DENIED] 交給它接著做；cancel 照做到的收尾。
 使用者這一句話裡拒絕過的技能（這個 job 的步驟、同一回合之前的交辦：start 的 denied）再選、又是要問的寫法：不問、不執行，直接記成拒絕（_denied_again）。
 回覆不是 JSON 或空的重問一次；寫到字串上限被截斷的不執行、重問一次。對話太長時，送給模型的那一份把舊的結果換成存檔編號（存著的對話不動）。
@@ -32,7 +33,7 @@ import re
 import time
 
 from skills_system.scripts import _results_common
-from . import answers, composite, prompt_files, skill_spec
+from . import answers, composite, gaps, prompt_files, skill_spec
 from .config import (ANALYSIS_REPORT_HEAD, DOMAIN_JOBS_DIRNAME, DOMAIN_JOBS_KEEP, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESELECT_MAX,
                      DOMAIN_STEPS_MAX, DOMAIN_SYNTAX_LINES, DOMAIN_TURNS_MAX, GUARD_DENIED_TAG, NUM_CTX, REPLY_ARGS_CHARS, REPLY_THOUGHT_CHARS,
                      TOKEN_THRESHOLD, TOOL_RESULT_TOKEN_THRESHOLD, TOOL_SUMMARY_DEFAULT)
@@ -609,10 +610,21 @@ class DomainSession:
 
     # ---------------------------------------------------------------- report：回報
     def _report_state(self, job, parsed):
-        """回報：交辦帶著限制時第一次回報先交回對照限制（回 None）；核對沒過的交回修一次（回 None）；過了或修過一次的收尾（回 job）。"""
+        """回報：第一次回報裡還沒查清楚的地方由程式寫成問句交回一次（回 None）；交辦帶著限制時先交回對照限制（回 None）；核對沒過的交回修
+        一次（回 None）；過了或修過一次的收尾（回 job）。"""
         if not parsed["answers"]:
             self._tell(job, _s("err_empty_report"), "回報沒有寫 answers")
             return None
+        if job.get("gaps") is None:
+            # 第一次回報：還沒查清楚的地方（常數沒寫值、屬性鏈、自己寫了查不到、引用的那一行…）寫成具體的問句交回一次（框架討論紀錄第 55 輪
+            # 的（Q1a），gaps.py）——重播量過：照線索寫的問句模型會接著查，籠統的「都查清楚了嗎」幾乎沒用；寫不出問句的照舊往下
+            searched = " ".join(json.dumps(st.get("params") or st.get("args"), ensure_ascii=False) for st in job["steps"])
+            job["gaps"] = [{"rule": r, "question": q} for r, q in gaps.questions(
+                job["items"], parsed["answers"], searched, [answers.read(p) for _, p in self._archives(job)], job["cwd"])]
+            if job["gaps"]:
+                self._tell(job, _s("gaps", questions="\n".join(f"- {g['question']}" for g in job["gaps"])),
+                           f"回報裡還沒查清楚的 {len(job['gaps'])} 處寫成問句：交回一次")
+                return None
         if job.get("constraints") and not job.get("report_constraints_asked"):
             # 交辦帶著限制：回報之前先交回一次、列出限制的原話（框架討論紀錄第 50 輪的（Da）；第一則訊息不放限制，L1）——實測「引用規格書的編號」
             # 放在限制時，26b 回答寫了內容、沒寫編號的一半（設計筆記 2.93）
