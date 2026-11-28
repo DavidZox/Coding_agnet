@@ -463,10 +463,11 @@ def cross_sched_tuning(root):
     d = _line_of(root, "fih_rmf_system/fih_rmf_system/scheduler/spatio_temporal_scheduler.py", r"^\s*l2_trigger_delay_ms:\s*int\s*=\s*5500\b")
     _line_of(root, "fih_rmf_system/fih_rmf_system/scheduler/scheduler_node.py", r"config\.get\(f'scheduler\.\{key\}'")
     _line_of(root, "fih_rmf_system/fih_rmf_system/scheduler/scheduler_node.py", r"^from fih_rmf_system import config_loader as config")
+    _line_of(root, "fih_rmf_system/fih_rmf_system/scheduler/scheduler_node.py", r"^def _load_params\(")    # 呼叫 _cfg 讀設定的函式（2026-11-28 階段結束：也收）
     return {"answer": f"config/tuning.yaml:{n} 寫 5500；scheduler_node.py 經 config_loader 讀 scheduler.l2_trigger_delay_ms，"
                       f"沒寫時用 SchedulerParams 的預設 5500（spatio_temporal_scheduler.py:{d}）",
             "items": [item("tuning.yaml", g("tuning.yaml")), item("5500", g("5500")),
-                      item("config_loader 讀", g("config_loader", "_cfg", "config.get")),
+                      item("config_loader 讀", g("config_loader", "_cfg", "config.get", "_load_params")),
                       _file_line("fih_rmf_system/fih_rmf_system/scheduler/spatio_temporal_scheduler.py", d)],
             "forbid": []}
 

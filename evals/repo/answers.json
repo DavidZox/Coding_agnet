@@ -2231,7 +2231,8 @@
       [
        "config_loader",
        "_cfg",
-       "config.get"
+       "config.get",
+       "_load_params"
       ]
      ],
      "near": null,

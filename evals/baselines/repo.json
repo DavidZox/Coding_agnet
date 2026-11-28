@@ -1,7 +1,7 @@
 {
  "models": {
   "gemma4:26b": {
-   "label": "單一迴圈第 56 輪之後的階段結束（1743b66）（2026-11-28，20261128_105819_repo_gemma4-26b_all_ar1、20261128_111909_repo_gemma4-26b_all_ar2、20261128_113826_repo_gemma4-26b_all_ar3）",
+   "label": "單一迴圈第 56 輪之後的階段結束（1743b66）（2026-11-28，20261128_105819_repo_gemma4-26b_all_ar1、20261128_111909_repo_gemma4-26b_all_ar2、20261128_113826_repo_gemma4-26b_all_ar3）；之後評分多收 _load_params，照新的評分重算（cross_sched_tuning ar1、ar3 改成過）",
    "per": {
     "cnt_hw_params": [
      1,
@@ -68,7 +68,7 @@
      3
     ],
     "cross_sched_tuning": [
-     1,
+     3,
      3
     ],
     "cross_speed_limit": [
@@ -125,9 +125,9 @@
     ]
    },
    "runs": [
-    21,
+    22,
     24,
-    24
+    25
    ],
    "sets": {
     "holdout": [
@@ -135,7 +135,7 @@
      15
     ],
     "main": [
-     69,
+     71,
      75
     ]
    }
