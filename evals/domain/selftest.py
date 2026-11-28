@@ -69,6 +69,8 @@ CAM_FILES = {       # cpp_symbol 分開宣告與定義（t_cpp_defs 寫進臨時
                              "  ++n_;\n}\n}  // namespace cam\n",
 }
 SESSION_MARK = "你是領域 session"
+SCHED = ("class Sched:\n    def __init__(self, params=None, rate=5):\n        self.params = params if params is not None else {}\n"
+         "        self.rate = 5\n\n    def set(self, value):\n        self.value = value\n")    # 往下一層的 R7（t_gap_questions）
 NODE_FILES = {   # ROS 節點的參數與預設值（框架討論紀錄第 52 輪的 node_params）：一個 C++ 節點、一個 Python 節點
     "ndemo/src/demo_node.cpp": (
         '#include "rclcpp/rclcpp.hpp"\n'
@@ -1175,7 +1177,8 @@ def main():
             from agent_core import gaps
             d = tempfile.mkdtemp(prefix="gaps_")
             extra = {"cfg/limits.py": "# 速度的上限\nSPEED_CAP_LOW = 0.3\n# OLD_CAP = 0.5\n",
-                     "pkg2/node.py": "class Node:\n    def run(self):\n        self.pub.publish(self.core.make_msg())\n        delay = self.params.delay_ms\n"}
+                     "pkg2/node.py": "class Node:\n    def run(self):\n        self.pub.publish(self.core.make_msg())\n        delay = self.params.delay_ms\n",
+                     "pkg3/sched.py": SCHED}
             for rel, text in dict(NODE_FILES, **CAM_FILES, **extra).items():
                 os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
                 with open(os.path.join(d, rel), "w", encoding="utf-8") as f:
@@ -1213,6 +1216,12 @@ def main():
                 assert ask("在 pkg2/node.py:3 呼叫") == [], ask("在 pkg2/node.py:3 呼叫")
                 got = ask("在 pkg2/node.py:4 讀")
                 assert got == [("R6", 1, "self.params 是在哪裡建立、從哪裡讀進來的？（self.params.delay_ms）")], got
+                # R7：引用的那一行把所在函式的參數存進屬性 → 問是哪裡建立（__init__）或呼叫、傳進什麼；存常數的不問
+                got = ask("由 pkg3/sched.py:3 決定")
+                assert got == [("R7", 1, "params 是建立 Sched 時傳進來的：是哪裡建立 Sched、傳進來的 params 是怎麼來的？")], got
+                assert ask("在 pkg3/sched.py:4") == [], ask("在 pkg3/sched.py:4")
+                got = ask("在 pkg3/sched.py:7")
+                assert got == [("R7", 1, "value 是呼叫 set 時傳進來的：是哪裡呼叫 set、傳進來的 value 是怎麼來的？")], got
                 # 答完整的：沒有要問的；項目編號不在項目裡的回答不看
                 assert ask("rate 的預設值是 5.0（ndemo/src/demo_node.cpp:7 讀進 rate_）") == []
                 assert gaps.questions(["a 是多少？"], [{"item": 3, "status": "answered", "text": "由 self.cfg.rate_hz 決定", "refs": []}], "", outs, d) == []
@@ -1230,11 +1239,48 @@ def main():
             turn(q, fake)
             job = last_job()
             assert job["status"] == "done", job["status"]
-            assert job["gaps"] == [{"rule": "R2", "item": 1, "question": "self.cfg 是在哪裡建立、從哪裡讀進來的？（self.cfg.offset）"}], job.get("gaps")
+            assert job["gaps"] == [{"rule": "R2", "item": 1, "question": "self.cfg 是在哪裡建立、從哪裡讀進來的？（self.cfg.offset）", "round": 1}], job.get("gaps")
             told = fake.session_msgs(2)[-1]["content"]
             assert told.startswith("系統核對你的回報") and "第 1 項（pkg 的 alpha 回傳什麼？）：\n- self.cfg 是在哪裡建立" in told, told[:300]
-            assert "不是使用者新的問題" in told and "查到的改寫那一項的回答" in told, told[:400]
-            assert job["answers"][0]["text"].startswith("self.cfg 的來源查過了"), ("交回之後再回報照舊收（只交回一次）", job["answers"])
+            assert "不是使用者新的問題" in told and "查到的改寫那一項的回答" in told and "只改上面列出的那幾項" in told, told[:400]
+            assert job["answers"][0]["text"].startswith("self.cfg 的來源查過了"), ("交回之後再回報、沒有新的問句就收", job["answers"])
+            assert job["gap_checks"] == [1, 0], job.get("gap_checks")
+            # 往下一層（第 56 輪）：交回之後的回報引用了存起傳進來的參數的那一行 → 再交回一次、只問新的；第三次回報不再看（最多看兩次）
+            os.makedirs("pkg3", exist_ok=True)
+            with open("pkg3/sched.py", "w", encoding="utf-8") as f:
+                f.write(SCHED)
+            try:
+                fake = FakeChat(main=[task("找 pkg 的 alpha 回傳什麼", ["pkg 的 alpha 回傳什麼？"]), say("好")],
+                                session=[ds("domains", domains=["repo_analysis"]),
+                                         ds("report", answers=[(1, "answered", "回傳 self.cfg.offset 加 1", [])], reply="第一次"),
+                                         ds("report", answers=[(1, "answered", "self.cfg 在 pkg3/sched.py:3 由傳入的 params 設定", [])], reply="第二次"),
+                                         ds("report", answers=[(1, "not_found", "params 的來源查過了，沒有找到建立的地方", [])], reply="第三次")])
+                turn(q, fake)
+            finally:
+                shutil.rmtree("pkg3", ignore_errors=True)
+            job = last_job()
+            assert job["status"] == "done" and job["gap_checks"] == [1, 1], (job["status"], job.get("gap_checks"))
+            assert [(g["rule"], g["round"]) for g in job["gaps"]] == [("R2", 1), ("R7", 2)], job["gaps"]
+            told2 = fake.session_msgs(3)[-1]["content"]
+            assert "params 是建立 Sched 時傳進來的" in told2 and "self.cfg 是在哪裡建立" not in told2, ("第二次只問新的", told2[:300])
+            assert job["answers"][0]["text"].startswith("params 的來源查過了"), ("第三次回報照舊收（最多看兩次）", job["answers"])
+            # 同一項的同一種問句不再問（換個說法的查不到）
+            fake = FakeChat(main=[task("找 pkg 的 alpha 回傳什麼", ["pkg 的 alpha 回傳什麼？"]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]),
+                                     ds("report", answers=[(1, "not_found", "alpha 的來源未找到", [])], reply="第一次"),
+                                     ds("report", answers=[(1, "not_found", "alpha 的設定檔也未找到", [])], reply="第二次")])
+            turn(q, fake)
+            job = last_job()
+            assert job["status"] == "done" and job["gap_checks"] == [1, 0] and len(job["gaps"]) == 1, (job.get("gap_checks"), job.get("gaps"))
+            # 第一次回報寫不出問句的，之後的回報不再看（交回修出處之後的回報寫了屬性鏈也不問）
+            fake = FakeChat(main=[task("找 pkg 的 alpha 回傳什麼", ["pkg 的 alpha 回傳什麼？"]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]),
+                                     ds("report", answers=[(1, "answered", "回傳 x 加 1", [])], reply="第一次"),
+                                     ds("report", answers=[(1, "not_found", "self.cfg.offset 的值查不到", [])], reply="第二次")])
+            turn(q, fake)
+            job = last_job()
+            assert job["status"] == "done" and job["gap_checks"] == [0] and job["gaps"] == [], (job.get("gap_checks"), job.get("gaps"))
+            assert not any("系統核對你的回報" in m["content"] for m in job["messages"] if m["role"] == "user"), "沒有交回問句"
             # 交回之後去查、用到技能的上限：照最後一次回報收尾（不丟掉已經寫好的回答）
             saved = domain_session.DOMAIN_STEPS_MAX
             domain_session.DOMAIN_STEPS_MAX = 1
@@ -1347,7 +1393,8 @@ def main():
                          ("交辦帶著限制、選了會改狀態的一步：先交回一次列出限制的原話；改成回報就不問使用者，再選一次同樣的就停在確認關卡", t_constraint_check),
                          ("交辦帶著限制：回報之前先交回一次、列出限制的原話；再回報就收", t_report_constraints),
                          ("第一次回報裡還沒查清楚的地方由程式寫成問句、照項目分組交回一次（常數、屬性鏈、查不到的那一段、沒查過的名稱、引用的那一行；"
-                          "呼叫的屬性鏈不問）；寫了值的、規格書的狀態名稱、答完整的不問；再回報就收；交回之後用到上限或沒有回覆時照最後一次回報收尾", t_gap_questions),
+                          "呼叫的屬性鏈不問、存起傳進來的參數問是誰傳的）；寫了值的、規格書的狀態名稱、答完整的不問；交回之後的下一次回報再看一次、只問新的（最多兩次）；"
+                          "交回之後用到上限或沒有回覆時照最後一次回報收尾", t_gap_questions),
                          ("原話的核對把全形與半形當成一樣：只差全形與半形、空白的照收、存使用者原本的寫法；「、」寫成「,」照舊拿掉", t_quote_width),
                          ("問句由程式整句放進項目：只抄一段或只放進背景的換成整句、改寫的項目拿掉、一項都沒留下時交回、第二次以後的交辦不放、記在 job 與評測的紀錄", t_ask_items),
                          ("回報的出處是這一回合之前存的即時狀態：交回一次、說明附什麼時候查的；讀回的結果開頭寫事實", t_stale_refs)]:

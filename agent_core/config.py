@@ -234,6 +234,7 @@ DOMAIN_JOBS_KEEP = int(os.environ.get("AGENT_DOMAIN_JOBS_KEEP", "300"))
 DOMAIN_STEPS_MAX = 10
 DOMAIN_RESELECT_MAX = 2
 DOMAIN_TURNS_MAX = 24
+DOMAIN_GAP_CHECKS_MAX = 2     # 回報裡還沒查清楚的地方最多看幾次（第一次回報、交回之後的下一次：往下一層；gaps.py，框架討論紀錄第 56 輪）
 DOMAIN_SYNTAX_LINES = 3
 DOMAIN_MODEL = os.environ.get("AGENT_DOMAIN_MODEL", "").strip()   # 領域 session 用的模型（空＝主對話的模型）
 
