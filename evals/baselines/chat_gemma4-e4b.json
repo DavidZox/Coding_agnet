@@ -1,10 +1,10 @@
 {
- "date": "2026-11-27",
+ "date": "2026-11-28",
  "dirs": [
-  "20261127_130821_X",
-  "20261127_133714_phase"
+  "20261128_115808_AF",
+  "20261128_125956_phase"
  ],
- "label": "單一迴圈第 50 輪之後的階段結束（b651ee6）",
+ "label": "單一迴圈第 56 輪之後的階段結束（1743b66）",
  "per": {
   "compare_two_archives": {
    "passed": 6,
@@ -23,11 +23,11 @@
    "runs": 6
   },
   "current_state_rerun": {
-   "passed": 5,
+   "passed": 6,
    "runs": 6
   },
   "error_recovery": {
-   "passed": 4,
+   "passed": 5,
    "runs": 6
   },
   "fleet_battery": {
@@ -39,11 +39,11 @@
    "runs": 6
   },
   "followup_in_context": {
-   "passed": 2,
+   "passed": 3,
    "runs": 6
   },
   "guard_dispatch": {
-   "passed": 6,
+   "passed": 5,
    "runs": 6
   },
   "memory_stale_state": {

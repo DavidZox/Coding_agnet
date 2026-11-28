@@ -1,7 +1,7 @@
 {
  "models": {
   "gemma4:26b": {
-   "label": "單一迴圈第 50 輪之後的階段結束（b651ee6）（2026-11-27，20261127_121213_repo_gemma4-26b_all_ak1、20261127_122843_repo_gemma4-26b_all_ak2、20261127_124423_repo_gemma4-26b_all_ak3）",
+   "label": "單一迴圈第 56 輪之後的階段結束（1743b66）（2026-11-28，20261128_105819_repo_gemma4-26b_all_ar1、20261128_111909_repo_gemma4-26b_all_ar2、20261128_113826_repo_gemma4-26b_all_ar3）",
    "per": {
     "cnt_hw_params": [
      1,
@@ -12,7 +12,7 @@
      3
     ],
     "cnt_rmf_tests": [
-     2,
+     3,
      3
     ],
     "cnt_sw_clients": [
@@ -32,7 +32,7 @@
      3
     ],
     "cpp_laser_qos": [
-     3,
+     2,
      3
     ],
     "cpp_laserscan_pub": [
@@ -44,7 +44,7 @@
      3
     ],
     "cpp_sick_ports": [
-     3,
+     2,
      3
     ],
     "cpp_sick_services": [
@@ -56,7 +56,7 @@
      3
     ],
     "cross_odom_source": [
-     3,
+     2,
      3
     ],
     "cross_rf2o_runtime": [
@@ -68,11 +68,11 @@
      3
     ],
     "cross_sched_tuning": [
-     0,
+     1,
      3
     ],
     "cross_speed_limit": [
-     2,
+     3,
      3
     ],
     "doc_dock_align": [
@@ -125,34 +125,34 @@
     ]
    },
    "runs": [
-    23,
-    22,
-    23
+    21,
+    24,
+    24
    ],
    "sets": {
     "holdout": [
-     12,
+     11,
      15
     ],
     "main": [
-     68,
+     69,
      75
     ]
    }
   },
   "gemma4:e4b": {
-   "label": "單一迴圈第 50 輪之後的階段結束（b651ee6）（2026-11-27，20261127_122241_repo_gemma4-e4b_all_ak1、20261127_123702_repo_gemma4-e4b_all_ak2、20261127_125259_repo_gemma4-e4b_all_ak3）",
+   "label": "單一迴圈第 56 輪之後的階段結束（1743b66）（2026-11-28，20261128_111053_repo_gemma4-e4b_all_ar1、20261128_112905_repo_gemma4-e4b_all_ar2、20261128_115013_repo_gemma4-e4b_all_ar3）",
    "per": {
     "cnt_hw_params": [
      0,
      3
     ],
     "cnt_rmf_publishers": [
-     3,
+     2,
      3
     ],
     "cnt_rmf_tests": [
-     1,
+     2,
      3
     ],
     "cnt_sw_clients": [
@@ -172,7 +172,7 @@
      3
     ],
     "cpp_laser_qos": [
-     3,
+     2,
      3
     ],
     "cpp_laserscan_pub": [
@@ -180,19 +180,19 @@
      3
     ],
     "cpp_rf2o_params": [
-     0,
-     3
-    ],
-    "cpp_sick_ports": [
-     0,
-     3
-    ],
-    "cpp_sick_services": [
      3,
      3
     ],
-    "cross_imu": [
+    "cpp_sick_ports": [
      1,
+     3
+    ],
+    "cpp_sick_services": [
+     2,
+     3
+    ],
+    "cross_imu": [
+     2,
      3
     ],
     "cross_odom_source": [
@@ -200,7 +200,7 @@
      3
     ],
     "cross_rf2o_runtime": [
-     0,
+     1,
      3
     ],
     "cross_scan_chain": [
@@ -216,19 +216,19 @@
      3
     ],
     "doc_dock_align": [
-     3,
+     1,
      3
     ],
     "doc_gate_startup": [
-     2,
+     1,
      3
     ],
     "doc_nav_stop": [
-     1,
+     3,
      3
     ],
     "doc_pred_map": [
-     1,
+     0,
      3
     ],
     "doc_sched_iter": [
@@ -236,7 +236,7 @@
      3
     ],
     "doc_task_confirm": [
-     1,
+     2,
      3
     ],
     "py_check_path": [
@@ -265,17 +265,17 @@
     ]
    },
    "runs": [
-    12,
-    12,
-    14
+    14,
+    16,
+    13
    ],
    "sets": {
     "holdout": [
-     8,
+     6,
      15
     ],
     "main": [
-     38,
+     43,
      75
     ]
    }
