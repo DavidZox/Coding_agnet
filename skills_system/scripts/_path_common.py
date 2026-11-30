@@ -20,6 +20,7 @@ csv_query、file_ops、image_inspect 共用。只用標準庫。
 import difflib
 import fnmatch
 import os
+import re
 import stat
 import sys
 import time
@@ -29,6 +30,7 @@ from _receipt_common import ToolError  # noqa: E402
 
 DEFAULT_EXCLUDES = ("build", "install", "log", ".git", "node_modules", "__pycache__", "venv", ".venv")
 _SKIP = set(DEFAULT_EXCLUDES)
+_PART_NAME = re.compile(r"[_.\-\d]|[a-z][A-Z]")    # 像程式名稱的字：名稱含這一段的候選只給它們（near_paths）
 HARNESS_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _NOUN = {"dir": "目錄", "file": "檔案", "any": "路徑"}
 
@@ -70,7 +72,8 @@ def near_paths(path, want="any", limit=5):
     """相近的路徑：候選的清單（給模型看的寫法；找不到相近的回 []）。want：any／dir／file。
     另外認得三種寫法（框架討論紀錄第 53 輪）：整個包在 [ ] 裡（照抄用法的 [路徑]）→ 拿掉方括號存在的排第一個；含 * ? 而且前面有目錄
     （<目錄>/*.md：工具不經過 shell，萬用字元不會展開）→ 只列那個目錄（不存在就照它找相近的目錄；不列對到的檔案，只列幾個的話下一步
-    可能只搜那幾個），要檔案的（want=file）不算；名稱一樣的都找不到 → 名稱含這一段的（照相似度排）。
+    可能只搜那幾個），要檔案的（want=file）不算；名稱一樣的都找不到 → 名稱含這一段的（照相似度排）——只給像程式名稱的字（_PART_NAME：
+    有底線、點、連字號、數字或大小寫混寫）；一般的單字（stop、UDP）多半是被拆開的關鍵字，列含它的檔名只會帶偏（框架討論紀錄第 58 輪）。
     評測的對照組用 AGENT_ABLATE=path_suggest 關掉（平常不要設）。"""
     if "path_suggest" in os.environ.get("AGENT_ABLATE", ""):
         return []
@@ -115,7 +118,8 @@ def near_paths(path, want="any", limit=5):
                 out.append(_show(full))
             elif not missing[1:] and _kind_ok(os.path.join(cur, name), want):
                 out.append(_show(os.path.join(cur, name)))
-    base = (missing[-1] if missing else os.path.basename(target)).lower()
+    name = missing[-1] if missing else os.path.basename(target)
+    base, partial = name.lower(), bool(_PART_NAME.search(name))
     part = []
     if base and len(out) < limit:
         seen, root = 0, os.getcwd()
@@ -128,7 +132,7 @@ def near_paths(path, want="any", limit=5):
                 full, low = os.path.join(dirpath, name), name.lower()
                 if low == base and _kind_ok(full, want) and _show(full) not in out:
                     out.append(_show(full))
-                elif base in low and low != base and _kind_ok(full, want):
+                elif partial and base in low and low != base and _kind_ok(full, want):
                     part.append(full)
             if seen > 5000 or len(out) >= limit:
                 break

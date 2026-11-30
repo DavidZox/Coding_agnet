@@ -20,7 +20,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _path_common as pc  # noqa: E402
-from _receipt_common import fail, main, result  # noqa: E402
+from _receipt_common import ToolError, fail, main, result  # noqa: E402
 from _results_common import numbered  # noqa: E402
 from _shell_common import run_shell  # noqa: E402
 
@@ -298,6 +298,23 @@ def _run(o, pattern, fixed, excludes, collector, timeout):
     return r, perm, other
 
 
+def _split_keyword_note(o, idx):
+    """找不到的第 idx 個路徑是一般的單字（沒有 / 與 .）、後面還有存在的路徑：多半是有空白的關鍵字沒加引號、被拆開了（框架討論紀錄第 58 輪）
+    → 錯誤多一句整段加引號的寫法；不是這種情形回空字串。"""
+    words = []
+    for k, p in enumerate(o["paths"][idx:], idx):
+        if os.path.exists(pc.expand(p)):
+            if words:
+                phrase = " ".join([o["pattern"]] + words)
+                return (f"\n（如果「{'、'.join(words)}」是要搜的字：有空白的關鍵字要整段加引號，例如 \"{phrase}\" "
+                        f"{' '.join(o['paths'][k:])}）")
+            return ""
+        if "/" in p or "." in p:
+            return ""
+        words.append(p)
+    return ""
+
+
 def _binary_note(paths):
     out = []
     for p in paths:
@@ -332,6 +349,10 @@ def execute(argv):
             if idx == 0 and o["pattern"].lower() == "grep" and len(o["paths"]) >= 1:
                 perr += ("\n（第一個參數是要搜的關鍵字：你寫的是「grep」。search_text 不用寫 grep 指令本身，"
                          "直接寫 \"<關鍵字>\" <路徑>）")
+            else:
+                note = _split_keyword_note(o, idx)
+                if note:                                  # 接上字要重新包成 ToolError：一般的 str 不帶相近的路徑（收據的 near）
+                    perr = ToolError(perr + note, kind, near=perr.near)
             return fail(perr, kind)
         if ap in BLOCKED:
             return fail(f"[ERROR] 不搜 {ap}（整個系統或虛擬檔案系統太大、會卡住）。下一步：指定具體的目錄，例如 . 或專案的 src。", "args")

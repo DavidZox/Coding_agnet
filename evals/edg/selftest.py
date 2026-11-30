@@ -161,7 +161,7 @@ def main():
         cases = [({"reason": "r", "fixable": True, "args": ["docs/missing.md"]}, "參數沒有改"),
                  ({"reason": "r", "fixable": True, "args": ["a.md", "b.md"]}, "沒有通過檢查"),
                  ({"reason": "要換工具", "fixable": False, "args": []}, "修不好：要換工具"),
-                 ({"reason": "r", "fixable": True, "args": ['"docs/long.md"']}, "多了 shell 的引號"),
+                 ({"reason": "r", "fixable": True, "args": ['"docs/long.md" "x"']}, "看不出是幾個參數"),
                  (None, "沒有回覆")]
         for out, want in cases:
             fixer = FakeFixer(out)
@@ -183,6 +183,26 @@ def main():
         inst = node(job, "v")["instances"][0]
         assert inst["state"] == "failed" and "修正之後還是錯" in inst["reason"] and len(inst["attempts"]) == 2, inst
         assert len(fixer.reqs) == 1, "每個節點只修一次"
+
+    def t_fix_unquoted():
+        # 新的參數整個包在一對引號裡（照抄了一行寫完的 args 的寫法）：程式拿掉引號再核對、照常重跑，模型的原文記在 unquoted；原本的參數就帶引號的不動
+        fixer = FakeFixer({"reason": "路徑打錯", "fixable": True, "args": ['"docs/long.md"']})
+        inst = node(run({"goal": "看檔案", "nodes": [{"id": "v", "tool": "view_file", "args": ["docs/missing.md"]}]}, fixer), "v")["instances"][0]
+        assert inst["state"] == "done" and inst["fixed"] and inst["fix"]["args"] == ["docs/long.md"], inst
+        assert inst["fix"]["unquoted"] == ['"docs/long.md"'] and inst["attempts"][-1]["args"] == ["docs/long.md"], inst
+        g = {"goal": "在 src/beta 搜「handle_cmd 的說明」", "nodes": [{"id": "s", "tool": "search_text", "args": ["handle_cmd", "的說明", "src/beta"]}]}
+        for q in ('"', "'"):
+            fixer = FakeFixer({"reason": "合併關鍵字", "fixable": True, "args": [f"{q}handle_cmd 的說明{q}", "src/beta"]})
+            job = run(g, fixer)
+            inst = node(job, "s")["instances"][0]
+            assert inst["state"] == "done" and inst["fix"]["args"] == ["handle_cmd 的說明", "src/beta"], (q, inst)
+            rf = os.path.join(agent.script_dir, "logs", "edg_jobs", job["id"], inst["attempts"][-1]["receipt_file"])
+            receipt = json.load(open(rf, encoding="utf-8"))
+            assert receipt["pattern"] == "handle_cmd 的說明" and receipt["paths"][0].endswith("src/beta"), (q, receipt)
+        fixer = FakeFixer({"reason": "換目錄", "fixable": True, "args": ['"handle_cmd"', "src/beta"]})
+        job = run({"goal": "g", "nodes": [{"id": "s", "tool": "search_text", "args": ['"handle_cmd"', "src/gone"]}]}, fixer)
+        inst = node(job, "s")["instances"][0]
+        assert inst["fix"]["args"] == ['"handle_cmd"', "src/beta"] and "unquoted" not in inst["fix"], ("原本的參數就帶引號的不動", inst)
 
     def t_fix_ambiguous_path():
         # 找不到路徑、相近的路徑（收據的 near）有好幾個：不交給修正的模型（要哪一個是上一層的決定），候選附在原因裡往上報；只有一個照常修
@@ -427,7 +447,8 @@ def main():
              ("照圖執行、從收據帶入參數（一項一個實例）；走主對話同一條路（存檔、收據、軌跡）、job 存檔", t_chain_binding),
              ("守門照收據：expect（0 筆算不算答案）、complete（不完整算不合預期）", t_expect_and_complete),
              ("第 1 級：執行前的參數檢查擋下來 → 修一次 → 執行；修正只拿到規格、錯誤、子目標", t_fix_precheck),
-             ("第 1 級：程式核對修正（沒改、過不了檢查、多了 shell 的引號、修不好、沒回覆、範圍放大都不重跑）；修完還是錯就往上報，只修一次", t_fix_rejected),
+             ("第 1 級：程式核對修正（沒改、過不了檢查、引號裡還有同一種引號、修不好、沒回覆、範圍放大都不重跑）；修完還是錯就往上報，只修一次", t_fix_rejected),
+             ("第 1 級：新的參數整個包在一對引號裡的由程式拿掉引號再核對、照常重跑（原文記在 unquoted）；原本的參數就帶引號的不動", t_fix_unquoted),
              ("第 1 級：找不到路徑而相近的路徑有好幾個時不修（不替上一層選），候選附在原因裡往上報；只有一個照常修", t_fix_ambiguous_path),
              ("第 1 級：環境的錯（沒有權限）不修，往上報", t_env_not_fixed),
              ("第 1 級：逾時只照規格的 narrow 縮小（加 --include、換成裡面的路徑）；規格沒列的工具不修", t_timeout_narrow),

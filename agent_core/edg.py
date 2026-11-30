@@ -8,8 +8,8 @@
    同一個工具＋同樣的參數在同一張圖裡只跑一次。
 4. **守門**：照收據判斷——狀態是節點的 expect（預設 pass；「0 筆也算答案」寫 ["pass", "empty"]）、要完整（complete）時 truncated 不能為真。
    成功但不合預期是 unexpected（結果沒有用），交回上一層照〈回退〉換做法。
-5. **第 1 級**：參數錯（args）與逾時（timeout）每個實例修一次——交給修正的模型（只給工具規格、錯誤、子目標），程式核對新的參數
-   不一樣、過得了 parse_args、逾時只用規格 narrow 列出的縮小方式、參數錯的修正不能把範圍（narrow 標 inside 的路徑）換成上層，
+5. **第 1 級**：參數錯（args）與逾時（timeout）每個實例修一次——交給修正的模型（只給工具規格、錯誤、子目標），新的參數整個包在一對引號裡的
+   由程式拿掉引號（中間還有同一種引號、看不出是幾個參數的擋下），再核對新的參數不一樣、過得了 parse_args、逾時只用規格 narrow 列出的縮小方式、參數錯的修正不能把範圍（narrow 標 inside 的路徑）換成上層，
    才重跑一次；修完還是錯就往上報。環境（env）、腳本的錯（parse）不修。找不到路徑而相近的路徑（收據的 near）有好幾個時也不修：
    要哪一個是上一層的決定（第 1 級曾經挑第一個、跑到別的專案的同名目錄），候選附在原因裡往上報。
 6. **往上交**：每個節點的狀態、每次嘗試的收據摘要與 #編號、修正的紀錄；停下來的原因（stops）。
@@ -579,7 +579,8 @@ class Executor:
         return "done", ""
 
     def _fix(self, job, n, spec, args, rec):
-        """第 1 級：修正一次 → {"reason", "fixable", "args", "accepted", "why"}；程式核對過才 accepted。找不到路徑而相近的路徑有好幾個時
+        """第 1 級：修正一次 → {"reason", "fixable", "args", "accepted", "why"}（新的參數整個包在一對引號裡的拿掉引號、原文另記 unquoted）；
+        程式核對過才 accepted。找不到路徑而相近的路徑有好幾個時
         不交給修正的模型（要哪一個是上一層的決定）→ {"accepted": False, "near": 候選, "why"}。"""
         kind = rec["error_kind"]
         near = rec.get("near") or []
@@ -598,13 +599,20 @@ class Executor:
         out = self.fixer(req, lambda r: self.store.append(job["id"], "calls.jsonl", r))
         if not out:
             return {"accepted": False, "why": "修正的模型沒有回覆，或回覆不是 JSON"}
+        # 參數是一個一個的字串：外面再包一層引號，腳本收到的就是帶引號的字（搜的會是另一串字）。整個包在一對引號裡的（中間沒有同一種引號）
+        # 意思清楚，由程式拿掉、記在 unquoted；中間還有同一種引號的（"a" "b"）看不出是幾個參數，擋下。原本的參數就這樣寫的不動
+        raw = [str(a) for a in out.get("args") or []]
+        wrapped = [a for a in raw if len(a) >= 2 and a[0] == a[-1] and a[0] in "\"'" and a not in args]
+        unquoted = [a for a in wrapped if a[0] not in a[1:-1]]
         fix = {"reason": str(out.get("reason") or "")[:300], "fixable": bool(out.get("fixable")),
-               "args": [str(a) for a in out.get("args") or [] if str(a) != ""]}
+               "args": [b for b in (a[1:-1] if a in unquoted else a for a in raw) if b != ""]}
+        if unquoted:
+            fix["unquoted"] = unquoted
         if not fix["fixable"]:
             return dict(fix, accepted=False, why=f"修正的模型判斷改參數修不好：{fix['reason']}")
-        quoted = [a for a in fix["args"] if len(a) >= 2 and a[0] == a[-1] and a[0] in "\"'" and a not in args]
-        if quoted:                 # 參數是一個一個的字串：外面再包一層引號，腳本收到的就是帶引號的字（搜的會是另一串字）
-            return dict(fix, accepted=False, why=f"新的參數外面多了 shell 的引號：{quoted[0]}")
+        mixed = [a for a in wrapped if a not in unquoted]
+        if mixed:
+            return dict(fix, accepted=False, why=f"新的參數外面多了 shell 的引號、中間還有同一種引號（看不出是幾個參數）：{mixed[0]}")
         if fix["args"] == list(args):
             return dict(fix, accepted=False, why="參數沒有改")
         _, err = parse(spec["script"], fix["args"])

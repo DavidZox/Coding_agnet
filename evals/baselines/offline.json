@@ -25,9 +25,9 @@
   "total": 44
  },
  "edg_selftest": {
-  "label": "單一迴圈：交辦與領域 session（框架討論紀錄 F1～F6）（2026-11-23）",
-  "passed": 14,
-  "total": 14
+  "label": "第 58 輪（續）（第 1 級修正拿掉整個包在一對引號裡的新參數的引號）（2026-11-30）",
+  "passed": 15,
+  "total": 15
  },
  "extract_selftest": {
   "label": "交辦的核對看每一句與「、」接的每一段、提煉照事實寫的檔案行號、出處 #N 是行號時寫明檔案（t_cover_parts、t_ref_line、t_ground_written）（2026-11-26）",
@@ -50,9 +50,9 @@
   "total": 11
  },
  "skills": {
-  "label": "第 53 輪（相近的路徑多認三種寫法）（2026-11-27）",
-  "passed": 121,
-  "total": 121
+  "label": "第 58 輪（相近路徑的名稱含這一段只給像程式名稱的字）（2026-11-28）",
+  "passed": 122,
+  "total": 122
  },
  "skills_sandbox": {
   "label": "第 5 步（6958dac）（2026-11-20）",

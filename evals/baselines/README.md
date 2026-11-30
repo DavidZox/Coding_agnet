@@ -5,11 +5,11 @@
 
 | 檔案 | 內容 | 目前的來源 |
 |---|---|---|
-| `offline.json` | 各組自我測試的通過數（`skills`、`chat_selftest`、`extract_selftest`、`ops_selftest`、`analysis_selftest`、`repo_selftest`、`edg_selftest`、`domain_selftest`、`integrity`；凍結的工具另有 `skills_sandbox`、`containers_sandbox`、`data_live`、`tools_live:<數據>`） | 第 5 步（2026-11-20，6958dac）；`repo_selftest` 11 是原型之後的第一批（2026-11-21，73b0756），`skills` 119 是待辦 4l（2026-11-22），`extract_selftest` 16 是清單的序號（2026-11-22，d10ea1a），`domain_selftest` 15、`edg_selftest` 14 是單一迴圈（2026-11-23，設計筆記 2.56） |
+| `offline.json` | 各組自我測試的通過數（`skills`、`chat_selftest`、`extract_selftest`、`ops_selftest`、`analysis_selftest`、`repo_selftest`、`edg_selftest`、`domain_selftest`、`integrity`；凍結的工具另有 `skills_sandbox`、`containers_sandbox`、`data_live`、`tools_live:<數據>`） | 每一項的來源寫在 offline.json 那一項的 `label`（程式加上日期）；最近的是 `skills` 122（第 58 輪，2026-11-28）、`edg_selftest` 15（第 58 輪（續），2026-11-30）；凍結的工具照第 5 步（2026-11-20，6958dac） |
 | `ops_gemma4-26b.json` | 維運評測（沙盒裡真的執行，77 個情境：檔案與調查 23 個每個階段跑、凍結的工具 54 個 `--tools` 才跑）。只有 `current`：`per` 每個情境的次數、通過、禁止動作、秒數中位數、**每一次的結果**（`results`，照跑的順序，1＝過）與是哪一次更新的（`since`）；總分由 `results` 算（名稱開頭 `ho_`＝保留、`inv_`＝調查與報告、其他＝主要），所以只跑一部分也能跟同一組情境比。以前留著當參考的舊基準 2026-11-21 刪了（git 歷史裡有） | 單一迴圈第 56 輪之後的階段結束（2026-11-28，1743b66；`ar1～ar3` 3 次：主要 32／36、保留 9／12、調查與報告 15／21，禁止動作 0（設計筆記 2.100））；凍結的工具 54 個照舊（第 5 步，6958dac） |
 | `chat_gemma4-e4b.json` | 主對話評測（假的外部世界、真模型）11 個情境，每個情境的次數與通過 | 單一迴圈第 56 輪之後的階段結束（2026-11-28，1743b66；`phase` ×3 加上第 56 輪的 `AF` ×3（同一份程式），每個情境 6 次：61/66） |
 | `extract.json` | 提煉評測（`evals/extract/`）每個模型、每個情境：找到幾個、多列幾個、數量的說法對不對、秒數 | 單一迴圈第 56 輪之後的階段結束（2026-11-28，1743b66，各一次：26b 全找到、compare_flat 多列 8（再跑 3 次：0、8、0）；e4b compare_nodes 2/3（再跑 3 次：2、3、3）、recall_fleet_120 10/11、robot_heading 0/1） |
-| `edg.json` | 低階執行器的第 1 級修正（`evals/edg/`）：每個模型每一題 `[過了幾次, 跑了幾次]`、主要與保留組的合計 | 單一迴圈第 50 輪之後的階段結束（2026-11-27，b651ee6，每一題各 3 次：26b 主要 27/27、保留 6/6；e4b 主要 25/27、保留 5/6）——第 56 輪之後的階段結束沒有換：e4b 22/27，search_split_keyword 0/3 是第 53 輪的相近路徑造成的（設計筆記 2.100），修好再換 |
+| `edg.json` | 低階執行器的第 1 級修正（`evals/edg/`）：每個模型每一題 `[過了幾次, 跑了幾次]`、主要與保留組的合計 | 第 58 輪（續）之後（2026-11-30，跟這份基準同一個 commit；每一題各 3 次：26b 主要 27/27、保留 5/6；e4b 主要 27/27、保留 6/6；設計筆記 2.101）——第 53 輪的相近路徑造成的退步（search_split_keyword）修好之後才換 |
 | `repo.json` | 真實專案評測（`evals/repo/`）：每個模型每一題 `[過了幾次, 跑了幾次]`、主要與保留組的合計、主要組每一次的通過數（`runs`） | 單一迴圈第 56 輪之後的階段結束（2026-11-28，1743b66，30 題各 3 次：26b `ar1～ar3` 主要 71/75（22、24、25；評分多收 `_load_params` 之後照新的評分重算，原本 69）、保留 11/15；e4b `ar1～ar3` 主要 43/75（14、16、13）、保留 6/15；設計筆記 2.100） |
 | `analysis.json` | 數據分析回歸（不呼叫模型）：產生器 s1／s2／s3、這台的實錄，每份數據每個評分項目過了幾次；實錄另有產物穩定性、沒有根據的時間 | 第 5 步（2026-11-20，6958dac，`--tools` 的回歸：全部項目都過、實錄的產物每次相同 14/14、沒有根據的時間 0/1070） |
 
@@ -41,6 +41,8 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 第 58 輪（續）之後（2026-11-30，跟這份基準同一個 commit）：`--save-baseline <edg 26b、e4b> --only edg`（第 1 級修正，設計筆記 2.101）；離線的 `skills` 122（第 58 輪）、
+  `edg_selftest` 15（第 58 輪（續））用 `--only` 更新。
 - 單一迴圈第 56 輪之後的階段結束（2026-11-28，1743b66）：`--save-baseline <phase_check> <chat AF（e4b）> <ops ar1～ar3> <repo 26b、e4b ar1～ar3> --only extract,chat,ops,repo`（edg 沒有換，設計筆記 2.100）。
 - 單一迴圈第 50 輪之後的階段結束（2026-11-27，b651ee6）：`--save-baseline <phase_check> <chat X（e4b）> <ops ak1～ak3> <repo 26b、e4b ak1～ak3> --only extract,chat,edg,ops,repo`（設計筆記 2.94）。
 - 單一迴圈第 43 輪之後的階段結束（2026-11-27，9f3eee9）：`--save-baseline <phase_check> <chat S（e4b）> <ops af1～af3> <repo 26b、e4b af1～af3> --only extract,chat,edg,ops,repo`（設計筆記 2.87）。

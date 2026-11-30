@@ -220,6 +220,24 @@ def t_near_paths_forms():
     assert r["near"] == ["docs/specs/nodes"], r
 
 
+def t_near_paths_plain_word():
+    """一般的單字找不到時不列名稱含它的檔案（框架討論紀錄第 58 輪：多半是被拆開的關鍵字，列出來只會帶偏）；像程式名稱的照舊列。
+    search_text 找不到的路徑是一般的單字、後面還有存在的路徑：錯誤多一句整段加引號的寫法，相近的路徑（收據的 near）照舊帶著"""
+    d = _tmp()
+    for rel in ("hw/cam_driver/src/a.cpp", "docs/reports/late-stop-report.md"):
+        _w(d, rel, "emergency stop\n")
+    out, r = run("search_text", "emergency", "stop", "hw", d=d)
+    assert r["status"] == "error" and not r.get("near"), r
+    assert "late-stop-report" not in out and '"emergency stop" hw' in out, out
+    _, r = run("list_dir", "stop", d=d)
+    assert r["status"] == "error" and not r.get("near"), r
+    out, r = run("search_text", "emergency", "cam_drive", "hw", d=d)
+    assert r["near"] == ["hw/cam_driver"], ("像程式名稱的字照舊列名稱含它的", r)
+    assert '"emergency cam_drive" hw' in out and "相近的路徑：hw/cam_driver" in out, out
+    out, r = run("search_text", "emergency", "docs/stop", "hw", d=d)
+    assert "整段加引號" not in out, ("寫成路徑的（有 /）不提示", out)
+
+
 # ---------------------------------------------------------------- code_ast_reader
 _PY = '''"""模組"""
 LIMIT = 3
