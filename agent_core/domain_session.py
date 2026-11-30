@@ -15,7 +15,8 @@
      確認關卡、存檔 #編號、收據、狀態標記的同步）；只能用選的領域的工具與共用的工具（orchestrator.domain_gate 看 agent._sub_allowed）。
      args 整個是 JSON、照抄了〈語法〉的佔位符（<…>、[…]）、或可以不寫的部分填成「[]」的不執行，交回重填一次，還是一樣就回到選技能，
      都不算一步（_args_problem）。
-   - 有骨架的技能跑完，程式照收據算的彙整（composite.Runner._totals：每個檔案的數量與總數）存成 #編號，接在技能的狀態後面（回報時可以當出處）。
+   - 有骨架的技能跑完，程式照收據算的彙整（composite.Runner._totals：每個檔案的數量與總數）存成 #編號，接在技能的狀態後面（回報時可以當出處；
+     彙整只有數量，出處寫它時核對連同那一步的其他結果一起看，_totals_sources）。
    - 結果太長就分段提煉（turn._content_for_context；錨點是子目標與項目，事實附 檔案:行號），短的照原文；每份結果附 #編號。
    - 跟之前某一步一模一樣的技能＋參數不執行（附那一步的結果）；最多 DOMAIN_STEPS_MAX 步。
 3. **report**（回報）：answers 照項目一項一筆（answered／not_found、回答、出處），程式核對（answers.answer_problems：出處是這個 session 的
@@ -535,7 +536,7 @@ class DomainSession:
             summarized = summarized or cut
             parts.append(head + "\n" + content)
         step = {"skill": name, "kind": "composite", "params": params, "args": "", "how": how, "sig": how, "thought": parsed["thought"],
-                "reply": parsed["reply"], "status": res["status"], "result_ids": rids, "head": composite.STATUS_TEXT[res["status"]],
+                "reply": parsed["reply"], "status": res["status"], "result_ids": rids, "totals": trid, "head": composite.STATUS_TEXT[res["status"]],
                 "summarized": summarized,
                 "composite": dict({k: res[k] for k in ("skill", "switched", "fallbacks", "auto_filled", "need", "note", "edg_jobs")},
                                   outputs=[{k: o[k] for k in ("node", "tool", "args", "state", "result_id")} for o in res["outputs"]])}
@@ -691,7 +692,8 @@ class DomainSession:
     def _cited(self, job, ref, archives, text=""):
         """一個出處 → (種類, 對到的行, 那幾段的文字, 行號)：#編號 要是這個 session 的存檔；檔案:行號 要在它們的收據裡（那一行由程式從檔案讀）；
         #編號加行號（#2: 595）、只寫行號的照收據對到 檔案:行號（answers.archive_lines，框架討論紀錄第 60 輪；行號是檔案的還是存檔原文的，
-        兩種讀到不同的行時照這一項的回答 text 選，第 60 輪（續））。"""
+        兩種讀到不同的行時照這一項的回答 text 選，第 60 輪（續））；#編號 是有骨架的技能的彙整時，那幾段加上同一步的其他結果（_totals_sources，
+        第 61 輪）。"""
         m = answers.CITE.search(ref)
         if m:
             path, first, last = answers.span(m)
@@ -703,8 +705,20 @@ class DomainSession:
         m = answers.ID.search(ref)
         if m:
             hit = [p for r, p in archives if str(r) == m.group(1)]
-            return ("id", [], [answers.read(hit[0])], []) if hit else ("unknown", [], [], [])
+            if not hit:
+                return "unknown", [], [], []
+            return "id", [], [answers.read(p) for p in hit[:1] + self._totals_sources(job, m.group(1), archives)], []
         return "form", [], [], []
+
+    @staticmethod
+    def _totals_sources(job, rid, archives):
+        """#rid 是有骨架的技能的彙整（那一步記的 totals）→ 同一步的其他結果的存檔路徑：彙整只有數量，每一處的原文在那幾份，也是模型在同一份
+        工具結果裡看到的（框架討論紀錄第 61 輪）；不是彙整回 []。"""
+        for st in job["steps"]:
+            if st.get("totals") is not None and str(st["totals"]) == rid:
+                ids = {str(r) for r in st["result_ids"]} - {rid}
+                return [p for r, p in archives if str(r) in ids]
+        return []
 
     def _problems(self, job, given):
         archives = self._archives(job)

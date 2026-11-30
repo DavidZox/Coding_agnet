@@ -713,6 +713,37 @@ def main():
             assert "- 只算整個名稱是 0 筆；另外 4 筆的「alph」只出現在較長的名稱裡（alpha 4 行）；加起來總共 4 筆（2 個檔案；一行算一筆）：" in head, head[:1500]
             assert "    - pkg/mod.py：只算整個名稱 0 筆；另外 2 筆只在較長的名稱裡，加起來 2 筆" in head, head[:1500]
 
+        def t_totals_sources():
+            # 出處寫有骨架的技能的彙整 #N（框架討論紀錄第 61 輪）：彙整只有數量，每一處的原文在同一步的其他結果——核對連同那幾份一起看，
+            # 名稱在節點的結果裡就不交回；那一步的結果裡都沒有的照舊交回；不是彙整的 #編號只看那一份
+            def report(messages):
+                text = "\n".join(m["content"] for m in messages if m["role"] == "user")
+                rid = re.findall(r"【程式照收據算的彙整】（存檔 #(\d+)", text)[-1]
+                return ds("report", answers=[(1, "answered", "pkg/use.py 用 from pkg.mod import alpha 匯入", [f"#{rid}"])], reply="找到了")
+            q = "pkg 裡的 alpha 在哪個檔案匯入、怎麼匯入的？"
+            fake = FakeChat(main=[task("找 pkg 裡的 alpha 在哪裡匯入", [q]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="py_usage"),
+                                     fill(params=[("name", "alpha", "alpha"), ("path", "pkg", "pkg")]), report])
+            turn(q, fake)
+            job = last_job()
+            assert job["status"] == "done" and not job["problems"] and not job["nudged"], \
+                ("出處寫彙整、名稱在同一步的節點結果裡：不交回", job["status"], job["problems"])
+            st = next(s for s in job["steps"] if s["kind"] == "composite")
+            rid = st["totals"]
+            assert rid == st["result_ids"][0] and len(st["result_ids"]) >= 3, ("那一步記下哪一份是彙整", st["result_ids"], rid)
+            assert "pkg.mod" not in answers.read(agent.result_file_path(rid)), "彙整只有數量"
+            sess = domain_session.DomainSession(agent, agent.domain_registry())
+            archives = sess._archives(job)
+            source = "\n".join(answers.read(p) for _, p in archives)
+
+            def problems(text, ref):
+                return answers.answer_problems(job["items"], [{"item": 1, "status": "answered", "text": text, "refs": [ref]}],
+                                               lambda r, t="": sess._cited(job, r, archives, t), sess._allowed(job), source)
+            assert not problems("pkg/use.py 用 from pkg.mod import alpha 匯入", f"#{rid}"), "同一步的節點結果裡有"
+            assert problems("pkg/use.py 用 from pkg.core import alpha 匯入", f"#{rid}"), "那一步的結果裡都沒有的照舊交回"
+            node = next((r for r in st["result_ids"][1:] if "pkg.mod" not in answers.read(agent.result_file_path(r))), None)
+            assert node is not None and problems("pkg/use.py 用 from pkg.mod import alpha 匯入", f"#{node}"), ("不是彙整的 #編號只看那一份", node)
+
         def t_composite_switch():
             q = "cpp 底下的 delta 定義在哪？"
             fake = FakeChat(main=[task("找 cpp 底下的 delta 定義在哪", ["定義在哪"]), say("好")],
@@ -1527,7 +1558,9 @@ def main():
                          ("參數表單：原文沒有的搜尋字，要搜的範圍裡有才收（出處寫範圍）、範圍裡沒有的與自己選的檔名寫法照舊交回", t_scope),
                          ("參數表單：要讀的那一份只寫了上層、或上層與名稱寫在同一段，照原文的「<a> 的 <b>」找到剛好一份才換（找不到、好幾份照舊）", t_doc_of),
                          ("工具的參數表單：args 寫成 JSON、照抄佔位符、填「[]」的交回重填", t_form_tool),
-                         ("有骨架的技能的彙整：程式照收據算的數量存成 #編號、總數照它寫就過核對", t_totals), ("回退換技能", t_composite_switch),
+                         ("有骨架的技能的彙整：程式照收據算的數量存成 #編號、總數照它寫就過核對", t_totals),
+                         ("出處寫有骨架的技能的彙整：核對連同同一步的其他結果（名稱在節點的結果裡不交回、都沒有的照舊交回、不是彙整的 #編號只看那一份）", t_totals_sources),
+                         ("回退換技能", t_composite_switch),
                          ("路徑有好幾個交回決定、0 筆照實交回", t_composite_need_and_empty), ("狀態與上限", t_states_limits),
                          ("ROS 節點的參數與預設值：node_params 列出 C++ 與 Python 節點宣告參數的那幾行", t_node_params), ("確認關卡", t_guard), ("確認關卡寫出之前做過同樣的動作（領域 session 的說明與交回主模型的文字）", t_guard_previous_domain), ("使用者這一句話裡拒絕過的技能：換參數再選不再問、記成拒絕；查詢照常執行；同一回合再交辦也不問；下一句話照常問", t_denied_again), ("派工單的參數解析就錯時確認關卡不問（腳本自己會拒絕）", t_guard_send_parse_error), ("長的結果照舊提煉", t_long_output), ("再交辦帶著上一次的經過", t_previous),
                          ("主 session 依報告回答的核對", t_main_check), ("依報告回答漏了報告的編號與數字：交回修一次", t_kept),
