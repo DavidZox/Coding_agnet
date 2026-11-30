@@ -1,10 +1,10 @@
 {
  "models": {
   "gemma4:26b": {
-   "label": "單一迴圈第 56 輪之後的階段結束（1743b66）（2026-11-28，20261128_105819_repo_gemma4-26b_all_ar1、20261128_111909_repo_gemma4-26b_all_ar2、20261128_113826_repo_gemma4-26b_all_ar3）；之後評分多收 _load_params，照新的評分重算（cross_sched_tuning ar1、ar3 改成過）",
+   "label": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30，20261130_173520_repo_gemma4-26b_all_ax1、20261130_175317_repo_gemma4-26b_all_ax2、20261130_181136_repo_gemma4-26b_all_ax3）",
    "per": {
     "cnt_hw_params": [
-     1,
+     2,
      3
     ],
     "cnt_rmf_publishers": [
@@ -12,7 +12,7 @@
      3
     ],
     "cnt_rmf_tests": [
-     3,
+     2,
      3
     ],
     "cnt_sw_clients": [
@@ -32,7 +32,7 @@
      3
     ],
     "cpp_laser_qos": [
-     2,
+     3,
      3
     ],
     "cpp_laserscan_pub": [
@@ -44,7 +44,7 @@
      3
     ],
     "cpp_sick_ports": [
-     2,
+     3,
      3
     ],
     "cpp_sick_services": [
@@ -64,15 +64,15 @@
      3
     ],
     "cross_scan_chain": [
-     3,
+     2,
      3
     ],
     "cross_sched_tuning": [
-     3,
+     2,
      3
     ],
     "cross_speed_limit": [
-     3,
+     0,
      3
     ],
     "doc_dock_align": [
@@ -96,7 +96,7 @@
      3
     ],
     "doc_task_confirm": [
-     3,
+     2,
      3
     ],
     "py_check_path": [
@@ -126,8 +126,8 @@
    },
    "runs": [
     22,
-    24,
-    25
+    22,
+    23
    ],
    "sets": {
     "holdout": [
@@ -135,20 +135,20 @@
      15
     ],
     "main": [
-     71,
+     67,
      75
     ]
    }
   },
   "gemma4:e4b": {
-   "label": "單一迴圈第 56 輪之後的階段結束（1743b66）（2026-11-28，20261128_111053_repo_gemma4-e4b_all_ar1、20261128_112905_repo_gemma4-e4b_all_ar2、20261128_115013_repo_gemma4-e4b_all_ar3）",
+   "label": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30，20261130_174515_repo_gemma4-e4b_all_ax1、20261130_180453_repo_gemma4-e4b_all_ax2、20261130_182239_repo_gemma4-e4b_all_ax3）",
    "per": {
     "cnt_hw_params": [
      0,
      3
     ],
     "cnt_rmf_publishers": [
-     2,
+     3,
      3
     ],
     "cnt_rmf_tests": [
@@ -164,7 +164,7 @@
      3
     ],
     "cnt_sw_specs": [
-     1,
+     2,
      3
     ],
     "cpp_compact_parser": [
@@ -172,7 +172,7 @@
      3
     ],
     "cpp_laser_qos": [
-     2,
+     3,
      3
     ],
     "cpp_laserscan_pub": [
@@ -184,11 +184,11 @@
      3
     ],
     "cpp_sick_ports": [
-     1,
+     0,
      3
     ],
     "cpp_sick_services": [
-     2,
+     3,
      3
     ],
     "cross_imu": [
@@ -200,7 +200,7 @@
      3
     ],
     "cross_rf2o_runtime": [
-     1,
+     2,
      3
     ],
     "cross_scan_chain": [
@@ -208,7 +208,7 @@
      3
     ],
     "cross_sched_tuning": [
-     0,
+     1,
      3
     ],
     "cross_speed_limit": [
@@ -216,27 +216,27 @@
      3
     ],
     "doc_dock_align": [
-     1,
+     2,
      3
     ],
     "doc_gate_startup": [
-     1,
-     3
-    ],
-    "doc_nav_stop": [
      3,
      3
     ],
+    "doc_nav_stop": [
+     1,
+     3
+    ],
     "doc_pred_map": [
-     0,
+     3,
      3
     ],
     "doc_sched_iter": [
-     2,
+     3,
      3
     ],
     "doc_task_confirm": [
-     2,
+     3,
      3
     ],
     "py_check_path": [
@@ -265,17 +265,17 @@
     ]
    },
    "runs": [
-    14,
-    16,
-    13
+    18,
+    17,
+    18
    ],
    "sets": {
     "holdout": [
-     6,
+     7,
      15
     ],
     "main": [
-     43,
+     53,
      75
     ]
    }
