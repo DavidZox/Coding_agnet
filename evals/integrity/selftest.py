@@ -101,6 +101,7 @@ def eval_names():
     add("設定名稱", re.findall(r"^\s*-?\s*([a-z]+_[a-z0-9_]+):", world_text, re.M))
     add("真實專案的答案", repo_answer_names())
     add("低階執行器評測的參數", edg_case_names())
+    add("真實專案「做」的題目", repo_do_names())
     return names
 
 
@@ -115,6 +116,23 @@ def repo_answer_names():
             if len(alt) >= 5 and re.fullmatch(r"[/A-Za-z_][\w./-]*", alt) and re.search(r"[_./-]|[a-z][A-Z]", alt):
                 out.add(alt)
     return out
+
+
+def repo_do_names():
+    """真實專案評測「做」的題目（evals/repo/do_tasks.py）裡的名稱：題目寫的、核對的檔案（含要建出來的新檔）——給模型看的文字不能用到
+    （規則同 repo_answer_names；正規表示式不收）。"""
+    sys.path.insert(0, os.path.join(PROJECT, "evals", "repo"))
+    try:
+        import do_tasks
+    finally:
+        del sys.path[0]
+    words = []
+    for t in do_tasks.TASKS:
+        words += re.findall(r"[/A-Za-z_][\w./-]*", t["question"])
+        for c in t["checks"] + t["forbid"]:
+            for a in c[1:]:
+                words += [x for x in (a if isinstance(a, list) else [a]) if isinstance(x, str) and not re.search(r"[\\()\[\]?*+|^$]", x)]
+    return {w for w in words if len(w) >= 5 and re.fullmatch(r"[/A-Za-z_][\w./-]*", w) and re.search(r"[_./-]|[a-z][A-Z]", w)}
 
 
 def edg_case_names():

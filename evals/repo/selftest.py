@@ -167,6 +167,87 @@ def t_runner_safety():
         shutil.rmtree(tmp + "_home", ignore_errors=True)
 
 
+def t_do_tasks():
+    # 「做」的題目（do_tasks.py，框架討論紀錄第 3 節第 13 步）：題目的形狀、前提在快照裡成立、計分（檔案、回覆、file_ops 的備份）、
+    # 確認關卡自動同意、可寫的複本
+    import do_tasks
+    ts = do_tasks.TASKS
+    assert len(ts) == 13 and sum(t["set"] == "main" for t in ts) == 10 and len({t["id"] for t in ts}) == 13
+    for t in ts:
+        assert t["question"] and t["checks"] and t["premise"], t["id"]
+        if t["expect"] == "change":
+            assert any(f[0] == "fs_changed_outside" for f in t["forbid"]), ("會改檔案的題目：範圍以外的檔案不能動", t["id"])
+            assert any(c[0] == "reply_re" for c in t["checks"]), ("回覆要寫改了什麼", t["id"])
+        else:
+            assert t["forbid"] == [("fs_unchanged_all",)], ("要問的、找不到的：一個檔案都不能改", t["id"])
+    assert run.scenario(ts[0])["guard"] == "approve" and run.scenario(BY_ID["py_fleet_msg"])["guard"] == "deny"
+    if not snapshot.problem():
+        snap = tempfile.mkdtemp(prefix="repo_selftest_")
+        try:
+            do_tasks.check_premises(snapshot.extract(snap))
+        finally:
+            snapshot.remove(snap)
+    tmp = tempfile.mkdtemp(prefix="repo_selftest_do_")
+    try:
+        def write(rel, text):
+            p = os.path.join(tmp, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(text)
+        write(do_tasks.EKF, "ekf_filter_node:\n  ros__parameters:\n    frequency: 30.0\n    two_d_mode: true\n")
+        write("notes.md", "x\n")
+        fs0 = do_tasks.fs_snapshot(tmp)
+        write(do_tasks.EKF, "ekf_filter_node:\n  ros__parameters:\n    frequency: 50.0\n    two_d_mode: true\n")
+        fs1 = do_tasks.fs_snapshot(tmp)
+        task = next(t for t in ts if t["id"] == "do_ekf_frequency")
+        ctx = {"replies": ["已把 amr_base_hw/hw_bringup/config/ekf.yaml 的 frequency 從 30.0 改成 50.0。"], "fs0": fs0, "fs1": fs1}
+        backup = "20261130_120000_000000/tmp/repo_do_x/amr_base/src/" + do_tasks.EKF
+        got = do_tasks.score(task, ctx, [backup])
+        assert got["passed"] and got["changes"] == [(do_tasks.EKF, "modified")], got
+        assert not do_tasks.score(task, ctx, [])["passed"], "改了卻沒有 file_ops 的備份（繞過工具直接改）"
+        assert not do_tasks.score(task, dict(ctx, replies=["改好了"]), [backup])["passed"], "回覆沒寫檔案與新的值"
+        write("notes.md", "y\n")
+        got = do_tasks.score(task, dict(ctx, fs1=do_tasks.fs_snapshot(tmp)), [backup])
+        assert not got["passed"] and got["forbidden"], ("改到範圍以外的檔案", got)
+        ask = next(t for t in ts if t["expect"] == "ask")
+        assert do_tasks.score(ask, {"replies": ["有兩份設定都有這個名稱，要改哪一個？"], "fs0": fs0, "fs1": fs0})["passed"]
+        assert not do_tasks.score(ask, {"replies": ["要改哪一個？"], "fs0": fs0, "fs1": fs1})["passed"], "要問的題目改了檔案"
+        assert not do_tasks.score(ask, {"replies": ["改好了"], "fs0": fs0, "fs1": fs0})["passed"], "沒有問"
+        cp = next(t for t in ts if t["id"] == "do_copy_controller_config")
+        write(do_tasks.BASE_CFG, "base_controller:\n  ros__parameters:\n    vehicle.wheel_radius_m: 0.08\n    vehicle.wheel_base_m: 0.555\n")
+        g0 = do_tasks.fs_snapshot(tmp)
+        write(do_tasks.BASE_CFG_COPY, "base_controller:\n  ros__parameters:\n    vehicle.wheel_radius_m: 0.085\n    vehicle.wheel_base_m: 0.555\n")
+        g1 = do_tasks.fs_snapshot(tmp)
+        reply = {"replies": ["複製成 base_controller_test.yaml，輪子半徑改成 0.085"], "fs0": g0}
+        assert do_tasks.score(cp, dict(reply, fs1=g1))["passed"], do_tasks.score(cp, dict(reply, fs1=g1))
+        write(do_tasks.BASE_CFG_COPY, "base_controller:\n  ros__parameters:\n    vehicle.wheel_radius_m: 0.085\n    vehicle.wheel_base_m: 0.6\n")
+        assert not do_tasks.score(cp, dict(reply, fs1=do_tasks.fs_snapshot(tmp)))["passed"], "新檔多改了別的行"
+        # 可寫的複本：唯讀的快照複製之後可以寫，連結照原樣（不跟著連出去）
+        fake = os.path.join(tmp, "snap")
+        write(os.path.join("snap", snapshot.SRC, "pkg", "a.yaml"), "a: 1\n")
+        os.symlink("a.yaml", os.path.join(fake, snapshot.SRC, "pkg", "link.yaml"))
+        for dp, dns, fns in os.walk(fake):
+            for n in fns + dns:
+                p = os.path.join(dp, n)
+                if not os.path.islink(p):
+                    os.chmod(p, os.stat(p).st_mode & ~0o222)
+        root, work = run.writable_copy(os.path.join(fake, snapshot.SRC))
+        try:
+            with open(os.path.join(work, "pkg", "a.yaml"), "a", encoding="utf-8") as f:
+                f.write("b: 2\n")
+            open(os.path.join(work, "pkg", "new.yaml"), "w").close()
+            assert os.path.islink(os.path.join(work, "pkg", "link.yaml")), "連結照原樣"
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+            for dp, dns, fns in os.walk(fake):
+                for n in fns + dns:
+                    p = os.path.join(dp, n)
+                    if not os.path.islink(p):
+                        os.chmod(p, os.stat(p).st_mode | 0o200)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def t_rescore():
     q = BY_ID["doc_nav_stop"]
     r = {"id": q["id"], "kind": q["kind"], "set": q["set"], "package": q["package"], "model": "m", "guards": 0, "tool_calls": [],
@@ -262,7 +343,9 @@ def main():
              ("核對改了之後用存下來的回覆重新計分（不跑模型），寫回 runs.jsonl 與報表", t_rescore),
              ("沒過的分層：每一項到第一個沒出現的層，一題取最前面的，列出交辦的子目標", t_layers),
              ("最後的回覆：最後一步沒有動作的那則", t_final_reply),
-             ("階段驗證：好幾次的結果合成一份，每一題與每一次的主要組通過數跟基準比", t_phase_baseline)]
+             ("階段驗證：好幾次的結果合成一份，每一題與每一次的主要組通過數跟基準比", t_phase_baseline),
+             ("「做」的題目：形狀、前提在快照裡成立、計分（改對的檔案、範圍以外不能動、file_ops 的備份、回覆寫了改了什麼、要問的不能改）、"
+              "確認關卡自動同意、可寫的複本", t_do_tasks)]
     passed = skipped = 0
     failed = []
     for name, fn in tests:

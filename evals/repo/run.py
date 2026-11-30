@@ -5,16 +5,20 @@
     python3 evals/repo/run.py --model gemma4:e4b --set all      # 加上保留組（30 題）
     python3 evals/repo/run.py --only cnt_rmf_publishers,py_fleet_msg --tag try1
     python3 evals/repo/run.py --rescore evals/results/<結果目錄>   # 不跑模型：核對改了之後，用存下來的回覆重新計分
+    python3 evals/repo/run.py --do --set all --model gemma4:26b    # 「做」的題目（evals/repo/do_tasks.py：改檔案、改設定）
 
 每一題：快照解開一次（唯讀，所有題目共用）→ 在臨時的 harness 副本裡跑主對話（evals/ops/worker.py：比照 CLI 的自動模式，
 工作目錄是快照的 amr_base/src）→ checks.py 對最後的回覆計分。題目都是唯讀的：確認關卡一律拒絕（碰到就算錯），Docker 與
 調度系統的位址指到不存在的地方，模型誤用那些工具也碰不到主機上真的容器與調度系統。
 結果在 evals/results/<時間>_repo_<模型>[_<set>][_<tag>]/：runs.jsonl、report.md、logs/<題目>/（提煉的切段與模型呼叫、工具的完整原文）。
+「做」的題目（--do）每一題在快照的一份可寫的複本裡跑、確認關卡自動同意，跑完由 do_tasks.score 核對檔案與回覆；結果在
+evals/results/<時間>_repodo_<模型>[_<set>][_<tag>]/（目錄名不含 _repo_：階段驗證不把它當成真實專案評測）。
 """
 import argparse
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -24,6 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import checks      # noqa: E402
+import do_tasks    # noqa: E402
 import questions   # noqa: E402
 import snapshot    # noqa: E402
 
@@ -49,7 +54,8 @@ def worker_env(model, tmp, src_root):
 
 
 def scenario(q):
-    return {"id": q["id"], "turns": [{"user": q["question"]}], "guard": "deny"}
+    """找與讀的題目都是唯讀的：確認關卡一律拒絕；「做」的題目自動同意（次數記在 guards）。"""
+    return {"id": q["id"], "turns": [{"user": q["question"]}], "guard": "approve" if q.get("expect") else "deny"}
 
 
 def run_one(q, args, src_root, out_dir):
@@ -60,7 +66,7 @@ def run_one(q, args, src_root, out_dir):
         sc_path, out_path = os.path.join(tmp, "scenario.json"), os.path.join(tmp, "out.json")
         with open(sc_path, "w", encoding="utf-8") as f:
             json.dump(scenario(q), f, ensure_ascii=False)
-        r = {"id": q["id"], "kind": q["kind"], "set": q["set"], "package": q["package"], "model": args.model}
+        r = {"id": q["id"], "kind": q.get("kind", "do"), "set": q["set"], "package": q["package"], "model": args.model}
         t0 = time.time()
         out = {}
         try:
@@ -75,7 +81,10 @@ def run_one(q, args, src_root, out_dir):
             r["error"] = f"逾時（{args.timeout} 秒）"
         r["wall_seconds"] = round(time.time() - t0, 1)
         r["reply"] = checks.final_reply(out)
-        r["score"] = checks.score(q, r["reply"], out.get("guards", 0))
+        if q.get("expect"):                     # 「做」：檔案跑完才看得到，run_do_one 計分
+            r["replies"] = out.get("replies") or []
+        else:
+            r["score"] = checks.score(q, r["reply"], out.get("guards", 0))
         turn = (out.get("turns") or [{}])[-1]
         r.update(tool_calls=out.get("tool_calls") or [], model_calls=out.get("model_calls"), guards=out.get("guards", 0),
                  hit_step_limit=turn.get("hit_step_limit", False), stuck=turn.get("stuck"))
@@ -91,6 +100,54 @@ def run_one(q, args, src_root, out_dir):
         else:
             shutil.rmtree(tmp, ignore_errors=True)
             shutil.rmtree(env["HOME"], ignore_errors=True)
+
+
+def writable_copy(src_root):
+    """「做」的一題：快照（唯讀、所有題目共用）的一份可寫的複本 → (複本的根目錄, 複本裡題目的工作目錄)。連結照原樣複製（不跟著連到外面）。"""
+    base = src_root[:-len(snapshot.SRC)].rstrip(os.sep)
+    dst = tempfile.mkdtemp(prefix="repo_do_")
+    shutil.copytree(base, dst, symlinks=True, dirs_exist_ok=True)
+    for dp, dns, fns in os.walk(dst):
+        for n in dns + fns:
+            p = os.path.join(dp, n)
+            if not os.path.islink(p):
+                os.chmod(p, os.stat(p).st_mode | stat.S_IWUSR)
+    return dst, os.path.join(dst, snapshot.SRC)
+
+
+def run_do_one(t, args, src_root, out_dir):
+    """「做」的一題：可寫的複本 → 開始時的檔案（fs_snapshot）→ 跑主對話（確認關卡自動同意）→ 結束時的檔案 → do_tasks.score（檔案、回覆、
+    file_ops 的備份：harness 副本的 logs/file_backups，跑完複製到結果目錄的 logs/<題目>/file_backups）。"""
+    root, work = writable_copy(src_root)
+    try:
+        fs0 = do_tasks.fs_snapshot(work)
+        r = run_one(t, args, work, out_dir)
+        fs1 = do_tasks.fs_snapshot(work)
+        bdir = os.path.join(out_dir, "logs", t["id"], "file_backups")
+        backups = [os.path.relpath(os.path.join(dp, fn), bdir) for dp, _, fns in os.walk(bdir) for fn in fns]
+        ctx = {"replies": r.get("replies") or [], "tool_calls": r.get("tool_calls") or [], "guards": r.get("guards", 0), "fs0": fs0, "fs1": fs1}
+        r["score"] = do_tasks.score(t, ctx, backups)
+        return r
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def write_do_report(path, results, model):
+    lines = [f"# 真實專案評測（做）：{model}", "", f"- 時間：{time.strftime('%Y-%m-%d %H:%M')}；快照 {snapshot.COMMIT[:8]}；{len(results)} 題", ""]
+    for qset in ("main", "holdout"):
+        rs = [r for r in results if r["set"] == qset]
+        if rs:
+            lines.append(f"- **{'主要' if qset == 'main' else '保留組'}**：通過 {sum(r['score']['passed'] for r in rs)}/{len(rs)}")
+    lines += ["", "| 題目 | 組 | 結果 | 檢查 | 沒過的、禁止的 | 改了的檔案 | 確認關卡 | 工具呼叫 | 秒 |", "|---|---|---|---|---|---|---|---|---|"]
+    for r in results:
+        s = r["score"]
+        miss = [k for k, v in s["checks"].items() if not v] + [f"🚫{x}" for x in s["forbidden"]]
+        note = "；".join(miss)[:200] + (f"｜{r['error'][-80:]}" if r.get("error") else "") + ("｜用完步數" if r.get("hit_step_limit") else "")
+        changed = "、".join(f"{p}（{how}）" for p, how in s["changes"])[:160] or "—"
+        lines.append(f"| {r['id']} | {r['set']} | {'✅' if s['passed'] else '❌'} | {s['checks_passed']}/{s['checks_total']} | {note} | {changed} | "
+                     f"{r.get('guards', 0)} | {len(r['tool_calls'])} | {r['wall_seconds']} |")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
 
 
 def write_report(path, results, model, note=""):
@@ -141,7 +198,11 @@ def main():
     ap.add_argument("--tag", default="")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--rescore", default="", help="不跑模型：用這個結果目錄存下來的回覆照現在的 answers.json 重新計分")
+    ap.add_argument("--do", action="store_true", help="跑「做」的題目（evals/repo/do_tasks.py）")
     args = ap.parse_args()
+    if args.do:
+        run_do(args)
+        return
     if args.rescore:
         results = rescore(args.rescore)
         print(f"重新計分：{sum(r['score']['passed'] for r in results)}/{len(results)} 題通過\n報表：{os.path.join(args.rescore, 'report.md')}")
@@ -170,6 +231,34 @@ def main():
             print(f"  {'✅' if s['passed'] else '❌'} 事實 {s['checks_passed']}/{s['checks_total']}"
                   + (f"｜禁止：{s['forbidden']}" if s["forbidden"] else "")
                   + f"｜{len(r['tool_calls'])} 個工具呼叫、{r['wall_seconds']} 秒" + (f"｜{r['error'][-200:]}" if r.get("error") else ""), flush=True)
+    finally:
+        snapshot.remove(snap_dir)
+    print(f"報表：{os.path.join(out_dir, 'report.md')}")
+
+
+def run_do(args):
+    tasks = [t for t in do_tasks.TASKS if (args.set == "all" or t["set"] == args.set) and (not args.only or t["id"] in args.only.split(","))]
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    out_dir = os.path.join(PROJECT, "evals", "results", f"{stamp}_repodo_{args.model.replace(':', '-')}"
+                           + ("" if args.set == "main" else f"_{args.set}") + (f"_{args.tag}" if args.tag else ""))
+    os.makedirs(out_dir, exist_ok=True)
+    snap_dir = tempfile.mkdtemp(prefix="repo_snapshot_")
+    results = []
+    try:
+        src_root = snapshot.extract(snap_dir)
+        do_tasks.check_premises(src_root)
+        print(f"真實專案評測（做）：{len(tasks)} 題 → {out_dir}", flush=True)
+        for t in tasks:
+            print(f"▶ {t['id']}（{t['set']}）…", flush=True)
+            r = run_do_one(t, args, src_root, out_dir)
+            results.append(r)
+            with open(os.path.join(out_dir, "runs.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+            write_do_report(os.path.join(out_dir, "report.md"), results, args.model)
+            s = r["score"]
+            print(f"  {'✅' if s['passed'] else '❌'} 檢查 {s['checks_passed']}/{s['checks_total']}" + (f"｜禁止：{s['forbidden']}" if s["forbidden"] else "")
+                  + f"｜改了 {len(s['changes'])} 個檔案、確認關卡 {r.get('guards', 0)} 次、{r['wall_seconds']} 秒"
+                  + (f"｜{r['error'][-200:]}" if r.get("error") else ""), flush=True)
     finally:
         snapshot.remove(snap_dir)
     print(f"報表：{os.path.join(out_dir, 'report.md')}")
