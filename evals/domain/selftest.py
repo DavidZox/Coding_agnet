@@ -704,6 +704,14 @@ def main():
             head = shown.split("\n— ")[0]
             assert "- 名稱符合「*.cpp」的檔案：總共 2 個（從 . 開始找）；不含 left 裡的 1 個：" in head, shown[:1500]
             assert "right/sub/b.cpp" in head and "left/sub/a.cpp" not in head, ("扣掉的不列", head)
+            # 搜的字只出現在較長名稱裡的行（第 59 輪與（續））：彙整先寫只算整個名稱是幾筆、再寫另外幾筆是這種、加起來幾筆（總數照舊）
+            fake = FakeChat(main=[task("數 pkg 裡有幾行提到 alph", ["有幾行"]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="count_in_scope"),
+                                     fill(params=[("keyword", "alph", "alph"), ("path", "pkg", "pkg")])])
+            turn("數 pkg 裡有幾行提到 alph", fake)
+            head = fake.session_msgs(3)[-1]["content"].split("\n— ")[0]
+            assert "- 只算整個名稱是 0 筆；另外 4 筆的「alph」只出現在較長的名稱裡（alpha 4 行）；加起來總共 4 筆（2 個檔案；一行算一筆）：" in head, head[:1500]
+            assert "    - pkg/mod.py：只算整個名稱 0 筆；另外 2 筆只在較長的名稱裡，加起來 2 筆" in head, head[:1500]
 
         def t_composite_switch():
             q = "cpp 底下的 delta 定義在哪？"

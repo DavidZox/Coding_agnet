@@ -223,9 +223,9 @@ def resolve(path, want="any", noun=None, dir_hint=None, file_hint=None):
 
 
 def split_globs(value):
-    """--include、--exclude、--exclude-dir 一次一種寫法；模型常把幾種寫在一起、用 | 分開（"*.cpp|*.hpp"：檔名的寫法裡 | 是字面，
-    一份都對不到）→ 拆成幾個；沒有 | 照原樣。"""
-    parts = [p.strip() for p in str(value).split("|") if p.strip()]
+    """--include、--exclude、--exclude-dir 一次一種寫法；模型常把幾種寫在一起、用 | 或逗號分開（"*.cpp|*.hpp"、"*.py,*.yaml"：檔名的寫法裡
+    | 與逗號是字面，一份都對不到、回「找不到」——框架討論紀錄第 59 輪（續））→ 拆成幾個；有大括號的（"*.{py,yaml}"）不拆逗號；沒有分隔的照原樣。"""
+    parts = [p.strip() for p in re.split(r"\|" if "{" in str(value) else r"[|,]", str(value)) if p.strip()]
     return parts if len(parts) > 1 else [value]
 
 

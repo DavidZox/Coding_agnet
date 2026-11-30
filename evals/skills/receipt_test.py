@@ -220,6 +220,61 @@ def t_near_paths_forms():
     assert r["near"] == ["docs/specs/nodes"], r
 
 
+def t_search_inside_names():
+    """search_text（框架討論紀錄第 59 輪與（續））：搜的字在一行裡每一處都是較長名稱的一部分（搜 x 只對到 _x_list）時另外數——標題與每個檔案的筆數
+    先寫只算整個名稱是幾筆、再寫另外幾筆只在較長的名稱裡（列出名稱）、加起來幾筆，收據記 inside_per_file、inside_names（筆數照舊是加起來的）。
+    同一行也有整個名稱的照舊算；開頭或結尾是符號的那一邊不看；用了 -w、沒有這種行的輸出不變；照字面搜（-F）也一樣"""
+    d = _tmp()
+    _w(d, "pkg/node.py", "class W:\n    def __init__(self):\n        self._register_widgets()\n\n    def _register_widgets(self):\n"
+                         "        self.register_widget(\"a\")\n        self.register_widget(\"b\")\n        bus.run(x)  # register_widget, _register_widgets\n")
+    _w(d, "pkg/other.py", "register_widgets = []\nREGISTER_WIDGET(\"c\")\n")
+    node, other = os.path.join(d, "pkg", "node.py"), os.path.join(d, "pkg", "other.py")
+    out, r = run("search_text", "register_widget", "pkg", d=d)
+    head = out.splitlines()[0]
+    assert head.startswith("[PASS] 搜尋「register_widget」：只算整個名稱是 4 筆；另外 3 行的「register_widget」只出現在較長的名稱裡"
+                           "（_register_widgets 2 行、register_widgets 1 行）；加起來共 7 筆命中，分布在 2 個檔案"), head
+    assert "## pkg/node.py（只算整個名稱 3 筆；另外 2 筆只在較長的名稱裡，加起來 5 筆）" in out, out
+    assert "## pkg/other.py（只算整個名稱 1 筆；另外 1 筆只在較長的名稱裡，加起來 2 筆）" in out, out
+    assert r["per_file"] == {node: 5, other: 2} and r["counts"]["hits"] == 7, "筆數照舊（一行算一筆）"
+    assert r["inside_per_file"] == {node: 2, other: 1} and r["inside_names"] == {"_register_widgets": 2, "register_widgets": 1}, r
+    out, _ = run("search_text", "register_widget", "pkg", "-l", d=d)
+    assert "- pkg/node.py（只算整個名稱 3 筆；另外 2 筆只在較長的名稱裡，加起來 5 筆）" in out and "只算整個名稱是 4 筆" in out.splitlines()[0], out
+    out, r = run("search_text", "register_widget", "pkg", "-w", d=d)
+    assert "較長的名稱" not in out and r["inside_per_file"] == {} and r["inside_names"] == {} and r["counts"]["hits"] == 4, ("-w 照舊", out)
+    out, r = run("search_text", r"\.run\(", "pkg", d=d)
+    assert "較長的名稱" not in out and r["counts"]["hits"] == 1, ("開頭或結尾是符號的那一邊不看", out)
+    out, r = run("search_text", "widget", "pkg/other.py", "-F", d=d)
+    assert "只算整個名稱是 0 筆；另外 2 行的「widget」只出現在較長的名稱裡（REGISTER_WIDGET 1 行、register_widgets 1 行）；加起來共 2 筆命中" in out, out
+    out, r = run("search_text", "class", "pkg", d=d)
+    assert "較長的名稱" not in out and r["inside_per_file"] == {}, ("沒有這種行：輸出不變", out)
+
+
+
+def t_globs_comma():
+    """--include、--exclude-dir 用逗號接在一起的幾種寫法也拆開（框架討論紀錄第 59 輪（續）：「*.py,*.yaml」整串當成一個檔名、一份都對不到，
+    回「找不到」）；有大括號的不拆逗號；search_text、code_defs、py_refs 都用 _path_common.split_globs"""
+    d = _tmp()
+    _w(d, "cfg/launch/run.launch.py", "params = {'rate_hz' : 15.0}\n")
+    _w(d, "cfg/config/run.yaml", "rate_hz: 15.0\n")
+    _w(d, "cfg/src/run.cpp", "double rate_hz = 5.0;\n")
+    out, r = run("search_text", "rate_hz", "cfg", "--include", "*.py,*.yaml", d=d)
+    assert r["options"]["include"] == ["*.py", "*.yaml"] and r["counts"] == {"hits": 2, "files": 2}, ("逗號接在一起的拆開搜", r["options"], r["counts"])
+    assert "--include 一次一種寫法：「*.py,*.yaml」拆成 *.py、*.yaml" in out, out[-400:]
+    _, r = run("search_text", "rate_hz", "cfg", "--include", "*.py, *.yaml", d=d)
+    assert r["counts"] == {"hits": 2, "files": 2}, ("逗號後面有空白也拆", r["counts"])
+    _, r = run("search_text", "rate_hz", "cfg", "--exclude-dir", "launch,config", d=d)
+    assert r["options"]["exclude_dir"] == ["launch", "config"] and r["counts"] == {"hits": 1, "files": 1}, r["per_file"]
+    _, r = run("search_text", "rate_hz", "cfg", "--include", "*.{py,yaml}", d=d)
+    assert r["options"]["include"] == ["*.{py,yaml}"], ("有大括號的不拆逗號", r["options"])
+    _, r = run("code_defs", "cfg", "--include", "*.py,*.cpp", d=d)
+    assert r["include"] == ["*.py", "*.cpp"], ("code_defs 也拆", r["include"])
+    _w(d, "lib/a.py", "def go():\n    pass\n")
+    _w(d, "lib/test/b.py", "from a import go\ngo()\n")
+    _w(d, "lib/tool/c.py", "from a import go\ngo()\n")
+    _, r = run("py_refs", "go", "lib", "--exclude-dir", "test,tool", d=d)
+    assert {"test", "tool"} <= set(r["exclude_dirs"]) and r["items"] and not any("/test/" in i["path"] or "/tool/" in i["path"] for i in r["items"]), \
+        ("py_refs 的 --exclude-dir 也拆", r["exclude_dirs"], r["items"])
+
 def t_near_paths_plain_word():
     """一般的單字找不到時不列名稱含它的檔案（框架討論紀錄第 58 輪：多半是被拆開的關鍵字，列出來只會帶偏）；像程式名稱的照舊列。
     search_text 找不到的路徑是一般的單字、後面還有存在的路徑：錯誤多一句整段加引號的寫法，相近的路徑（收據的 near）照舊帶著"""

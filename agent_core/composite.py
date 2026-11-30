@@ -796,7 +796,9 @@ class Runner:
         return out
 
     def _totals_hits(self, st, ej, node, insts, ids):
-        """search_text：每一次搜尋的字與範圍、總共幾筆、每個檔案幾筆（收據記全部的檔案；一行算一筆）；逾時沒搜完要寫。"""
+        """search_text：每一次搜尋的字與範圍、總共幾筆、每個檔案幾筆（收據記全部的檔案；一行算一筆）；逾時沒搜完要寫。
+        搜的字只出現在較長名稱裡的行（收據的 inside_per_file、inside_names；第 59 輪）：總數與那幾個檔案先寫只算整個名稱是幾筆、再寫另外
+        幾筆是這種、加起來幾筆（第 59 輪（續）：加起來的排前面時，26b 3 次都照抄加起來的）。"""
         out = []
         for inst, a, r in insts:
             if not r or r.get("status") == "error":
@@ -807,11 +809,18 @@ class Runner:
             out.append(f"- 搜尋「{r.get('pattern')}」，範圍：{scope}" + (f"；只看 {'、'.join(opts['include'])}" if opts.get("include") else "")
                        + (f"；不含 {'、'.join(opts['exclude_dir'])}" if opts.get("exclude_dir") else "") + ("；整個字" if opts.get("word") else ""))
             per = r.get("per_file") or {}
+            inside = r.get("inside_per_file") or {}
             if not per:
                 out.append("- 沒有任何一行提到（0 筆）")
             else:
-                out.append(f"- 總共 {sum(per.values())} 筆（{len(per)} 個檔案；一行算一筆）：")
-                out += self._cap([f"    - {self._rel(st, p)}：{n} 筆" for p, n in sorted(per.items())], ids)
+                total, n_in = sum(per.values()), sum(inside.values())
+                names = sorted((r.get("inside_names") or {}).items(), key=lambda kv: (-kv[1], kv[0]))
+                top = "、".join(f"{k} {v} 行" for k, v in names[:3]) + (f"…等 {len(names)} 個名稱" if len(names) > 3 else "")
+                out.append(f"- 只算整個名稱是 {total - n_in} 筆；另外 {n_in} 筆的「{r.get('pattern')}」只出現在較長的名稱裡（{top}）；"
+                           f"加起來總共 {total} 筆（{len(per)} 個檔案；一行算一筆）：" if n_in
+                           else f"- 總共 {total} 筆（{len(per)} 個檔案；一行算一筆）：")
+                out += self._cap([f"    - {self._rel(st, p)}：" + (f"只算整個名稱 {n - inside[p]} 筆；另外 {inside[p]} 筆只在較長的名稱裡，加起來 {n} 筆"
+                                                                 if inside.get(p) else f"{n} 筆") for p, n in sorted(per.items())], ids)
             if r.get("timed_out"):
                 out.append("- 逾時沒有搜完：上面的數字不是全部")
         return out
