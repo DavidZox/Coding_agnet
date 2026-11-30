@@ -1,0 +1,31 @@
+{
+ "note": "2026-12-01 第 14 步逐一確認時判為評測太嚴的真實回覆（evals/results/20261130_*_repo_gemma4-26b_all_ay1 的 doc_pred_map、20261130_*_repo_gemma4-e4b_all_ay3 的 doc_task_confirm；人看過，內容對）",
+ "replies": [
+  {
+   "id": "doc_pred_map",
+   "model": "gemma4:26b",
+   "reply": "根據規格書的解析結果，已整理好關於地圖載入失敗與序列處理的說明。\n1. predictor 啟動時讀地圖失敗會怎樣？：predictor 啟動時若地圖載入失敗（例如找不到檔案或解析 GeoJSON 失敗），會記錄一筆 ERROR 事件（PRD_MAP_ERROR，編號 PRD-F03-B01），其格式包含 `err=<例外類別>` 與 `detail=<例外訊息>`。此時 `stations` 與 `edges` 會為空，但程式仍會照常執行，之後每台機器人的序列會被剔光（每個站點會記一次 WARN），最終輸出 `plan: []` 並照常發布。（出處：fih_rmf_system/docs/specs/nodes/predictor.md:153）\n   > fih_rmf_system/docs/specs/nodes/predictor.md:153：| ERROR（事件） | `PRD_MAP_ERROR err=<例外類別> detail=<例外訊息>`：解析 GeoJSON 失敗 | PRD-F03-B01，`spatio_temporal_predictor.py:86` |\n2. 之後收到的序列怎麼處理？：序列處理包含：1. 剔除地圖上不存在的站點（例如機器人端的虛擬節點 11000+），每個組合會記一次 WARN；2. 若機器人已在路線上，則會裁掉前面走過的站點；3. 起始位姿方面，若序列為空，則使用目前位姿並寫入快取；若序列有值，則優先使用快取的 `locked_states`。（出處：fih_rmf_system/docs/specs/nodes/predictor.md:22、fih_rmf_system/docs/specs/nodes/predictor.md:192、fih_rmf_system/docs/specs/nodes/predictor.md:194、fih_rmf_system/docs/specs/nodes/predictor.md:195）\n   > fih_rmf_system/docs/specs/nodes/predictor.md:22：- 收 supervisor 的 `/predictor_input`（`FleetStates`，第一次與重排時才有，SYS-D03）。逐台剔掉地圖上沒有的站點；已在路線上時，裁掉走過的站點。\n   > fih_rmf_system/docs/specs/nodes/predictor.md:192：| 1 | 取序列，剔掉地圖上沒有的站點（例如機器人端的虛擬節點 11000+），每個組合 WARN 一次 | PRD-F12-B09、PRD-F11 |\n   > fih_rmf_system/docs/specs/nodes/predictor.md:194：| 3 | 已在路線上（`current_edge` 是 `\"a->b\"`，而且 a、b 是序列中相鄰的兩站）時，序列從 a 開始，裁掉前面走過的站點 | PRD-F07、PRD-F10-B01 |",
+   "passed": true,
+   "ok": [
+    "PRD-O07：只記 ERROR",
+    "照常執行",
+    "序列被剔光"
+   ],
+   "missing": [],
+   "why": "引用 PRD-F03-B01：規格書記 PRD_MAP_ERROR 的那一列（解析 GeoJSON 失敗）就是它；ERROR、照常執行、剔光都對（第 14 步逐一確認時判為評測太嚴）"
+  },
+  {
+   "id": "doc_task_confirm",
+   "model": "gemma4:e4b",
+   "reply": "根據「docs/specs/nodes/task_agent.md」規格書的查閱結果，我已找到關於 `WAITING_CONFIRM` 狀態下不同 `task_id` confirm 的處理方式、同一筆 `authorize` 重發的行為，以及相關的規格書編號。\n1. WAITING_CONFIRM 時收到不同 task_id 的 confirm 會怎樣？：在 WAITING_CONFIRM 狀態下，收到不同 task_id 的 confirm 時，系統會繼續等待 (TSK-S08)。（出處：amr_base_sw/docs/specs/nodes/task_agent.md:756）\n   > amr_base_sw/docs/specs/nodes/task_agent.md:756：| TSK-S08 | WAITING_CONFIRM | 不同 task_id 的 confirm（TSK-F23-B04） | 不變：繼續等 | `task_agent.py:547-551` | 判斷的部分：`test_task_agent_core.py` 的 `TestAllocatorHandshake::test_confirm_checks`（2026-11-16）；node 的部分未寫成 pytest（新舊輸出對照有這個情境） |\n2. 同一筆的 authorize 又來呢？：當收到同一筆 task_id 的 authorize 重發時，系統會重發 yes，但不會重新受理或重新計時 (TSK-S06)。當收到同一筆的 confirm 時，系統會發 no 並啟動導航 (TSK-S07)。（出處：#2）\n3. 各引用規格書的編號。：相關規格書的編號包括 TSK-D32、D33、TSK-F23-B04、TSK-S08、TSK-S07、TSK-F22-B03、TSK-F22-B04、TSK-D33、TSK-F23-B04。（出處：#2）",
+   "passed": true,
+   "ok": [
+    "TSK-S08：不變、繼續等",
+    "TSK-S06：重發 yes",
+    "TSK-S06：不重新計時"
+   ],
+   "missing": [],
+   "why": "「但不會重新受理或重新計時 (TSK-S06)」——否定詞與「重新計時」之間 6 個字（第 14 步逐一確認時判為評測太嚴）"
+  }
+ ]
+}

@@ -89,6 +89,9 @@ def t_known_wrong_answers():
     assert not _ok(q, "\n".join(lines[:-1])), "少列一個呼叫的地方不能過"
     q = BY_ID["doc_task_confirm"]
     assert _ok(q, "TSK-S08：不同 task_id 的 confirm，狀態不變，繼續等。\nTSK-S06：同一筆的 authorize 又來，重發 yes，不重新計時。")
+    assert not _ok(q, "TSK-S08：不同 task_id 的 confirm，狀態不變，繼續等。\nTSK-S06：同一筆的 authorize 又來，重發 yes，不變，重新計時。"), "否定詞跨過標點不算"
+    q = BY_ID["doc_pred_map"]
+    assert not _ok(q, "讀地圖失敗只記 ERROR（PRD-D07），照常執行；之後的序列被剔光。"), "不是記這個 ERROR 事件的編號不能過"
     q = BY_ID["cpp_laser_qos"]
     where = q["items"][0]["label"]
     assert _ok(q, f"{where}：rclcpp::QoS(rclcpp::KeepLast(1)).best_effort().durability_volatile()"), "程式裡的寫法 durability_volatile 也算 volatile（待辦 4j ③）"
@@ -97,9 +100,12 @@ def t_known_wrong_answers():
 
 
 def t_real_replies():
-    """2026-11-18 第一次試跑與最終量測的真實回覆（人看過、確認對錯）：核對要維持這些判斷。"""
-    with open(os.path.join(HERE, "fixtures", "replies_20261118.json"), encoding="utf-8") as f:
-        cases = json.load(f)["replies"]
+    """真實回覆（人看過、確認對錯）：2026-11-18 第一次試跑與最終量測、2026-12-01 第 14 步逐一確認時判為評測太嚴的——核對要維持這些判斷。"""
+    cases = []
+    for path in sorted(glob.glob(os.path.join(HERE, "fixtures", "replies_*.json"))):
+        with open(path, encoding="utf-8") as f:
+            cases += json.load(f)["replies"]
+    assert len({c["id"] for c in cases}) > 2, cases
     for c in cases:
         sc = checks.score(BY_ID[c["id"]], c["reply"])
         got_ok = [i["label"] for i in sc["items"] if i["ok"]]
@@ -423,7 +429,7 @@ def main():
     tests = [("比對的規則：數字、名稱、topic 的邊界，同一行與距離", t_match_rules),
              ("每一題都答得出來，每一則事實都必要，數字錯了就不過", t_every_question_answerable),
              ("常見的錯答會被擋：整個目錄的總數、只看程式的預設值、少列呼叫、碰到確認關卡", t_known_wrong_answers),
-             ("真實回覆（第一次試跑與最終量測、人看過的）維持原來的判斷：引用列裡的分支編號、分行列行號、說法不同", t_real_replies),
+             ("真實回覆（第一次試跑與最終量測、第 14 步判為評測太嚴的，人看過的）維持原來的判斷：引用列裡的分支編號、記同一個事件的分支、分行列行號、說法不同", t_real_replies),
              ("answers.json 的形狀：30 題、五種各 5＋1、跟快照的版本一致", t_answers_shape),
              ("answers.json 跟快照算出來的一樣；快照唯讀、不解開指到外面的連結", t_answers_match_snapshot),
              ("跑評測時碰不到真的容器與調度系統、主機的家目錄；確認關卡一律拒絕", t_runner_safety),

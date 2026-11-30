@@ -79,6 +79,16 @@ def _row(root, rel, row_id, *must):
 NEG = "[^。，,；;\n]{0,6}"   # 否定詞到動詞之間的字（「不會進行回報」「不重新開始計時」），不跨過標點
 
 
+def _event_ids(root, rel, event, prefix):
+    """規格書的事件表裡記 event 的每一列（「| ERROR（事件） | `<event> …` | <編號>…」）寫的編號：同一個事件在不同的分支記，引用哪一支都對。"""
+    ids = set()
+    for ln in _lines(root, rel):
+        if re.match(r"^\|\s*(?:ERROR|WARN|INFO)（事件）\s*\|", ln) and event in ln:
+            ids.update(re.findall(rf"\b{prefix}-[A-Z]\d+(?:-B\d+)?\b", ln))
+    assert ids, (rel, event)
+    return sorted(ids)
+
+
 def _calls_by_file(root, scope, attr):
     c = collections.Counter()
     for rel, tree, src in _py(root, scope):
@@ -241,7 +251,8 @@ def doc_task_confirm(root):
     return {"answer": f"TSK-S08（第 {s8} 行）：狀態不變，繼續等；TSK-S06（第 {s6} 行）：狀態不變，重發 yes，不重新計時",
             "items": [item("TSK-S08：不變、繼續等", g(*ids8), g("繼續等", "持續等", "維持", "不變", "保持"), near=300),
                       item("TSK-S06：重發 yes", g(*ids6), g("yes"), near=300),
-                      item("TSK-S06：不重新計時", g(*ids6), g("不重新計時", f"re:不{NEG}(計時|起算)", f"re:計時{NEG}(不變|照舊)"), near=300)],
+                      item("TSK-S06：不重新計時", g(*ids6), g("不重新計時", f"re:不{NEG}(計時|起算)", f"re:不{NEG}重新(計時|起算)",
+                                                          f"re:計時{NEG}(不變|照舊)"), near=300)],
             "forbid": []}
 
 
@@ -275,6 +286,7 @@ def doc_sched_iter(root):
 def doc_pred_map(root):
     rel = "fih_rmf_system/docs/specs/nodes/predictor.md"
     n, ids = _row(root, rel, "PRD-O07", "地圖只在啟動時讀一次，失敗時照常執行", "ERROR", "剔光")
+    ids += [i for i in _event_ids(root, rel, "PRD_MAP_ERROR", "PRD") if i not in ids]    # 記這個 ERROR 事件的分支（找地圖、解析失敗）也算
     return {"answer": f"PRD-O07（第 {n} 行）：地圖只在啟動時讀一次；失敗時照常執行，只記一筆 ERROR 事件，stations 是空的；"
                       "之後每台的序列都被剔光，每個站點記一次 WARN",
             "items": [item("PRD-O07：只記 ERROR", g(*ids), g("ERROR", "re:error"), near=300),
