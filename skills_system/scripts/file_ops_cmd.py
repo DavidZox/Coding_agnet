@@ -385,6 +385,9 @@ def _edit(action, positional, opts):
     line = content[:content.index(old)].count("\n") + 1
     return f"[PASS] 已修改 {_rel(path)} 第 {line} 行附近：「{old.strip()[:80]}」→「{new.strip()[:80]}」；原本的檔案備份在 {bk}"
 
+_CODE_EXT = (".py", ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp")     # 程式檔：set 不改（框架討論紀錄第 63 輪）
+
+
 def _indent(line):
     return len(line) - len(line.lstrip(" "))
 
@@ -392,7 +395,9 @@ def _indent(line):
 def _set(positional, opts):
     """set <檔案> <名稱> <值> [--after 錨點]：YAML 設定檔裡「名稱: 值」那一行換成新的值（縮排、清單的 -、行尾註解保留）。給 --after 時只在
     第一個含錨點的行開始的那一段裡找（之後縮排比它深的行；碰到縮排一樣或更淺的就是下一段）——同樣的設定出現在好幾台時不會改到別台；
-    不給時名稱在檔案裡要剛好出現一次。找不到、出現好幾次都不改，回 [ERROR] 與下一步。"""
+    不給時名稱在檔案裡要剛好出現一次。找不到、出現好幾次都不改，回 [ERROR] 與下一步。程式檔（_CODE_EXT）不改：照「名稱: 值」找可能改壞
+    （型別註記 `x: int = 1`），[ERROR] 的下一步是 replace——以前回的是給 YAML 的下一步（用 view_file 確認設定的名稱），模型照著做也改不成
+    （框架討論紀錄第 63 輪）。"""
     args = positional[1:]
     if len(args) != 3:
         return (f"[ERROR] set 需要三個參數：檔案、設定名稱、新的值（收到 {len(args)} 個：{'、'.join(args) or '沒有'}）。下一步：值有空白就用引號包住，"
@@ -407,6 +412,10 @@ def _set(positional, opts):
     if err:
         return err
     lines = content.split("\n")
+    if path.lower().endswith(_CODE_EXT):
+        near = [f"{i + 1}: {ln.strip()}" for i, ln in enumerate(lines) if key in ln][:5]
+        return (f"[ERROR] {_rel(path)} 是程式檔，set 只改 YAML 設定檔的「名稱: 值」，沒有修改。下一步：用 replace，--old 抄要改的那一行"
+                f"（照檔案實際的內容，不要抄行號）、--new 寫改好的那一行" + (f"；含「{key}」的行：" + "；".join(near) if near else "") + "。")
     start, end, anchor = 0, len(lines), opts.get("--after", "").strip()
     where = "檔案"
     if anchor:

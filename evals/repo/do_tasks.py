@@ -45,7 +45,7 @@ MERGER = "amr_base_hw/hw_bringup/hw_bringup/laser_scan_merger.py"
 FILTER = "amr_base_hw/hw_bringup/config/laser_filter.yaml"
 FILTER_COPY = "amr_base_hw/hw_bringup/config/laser_filter_wide.yaml"
 ASKS = ("reply_re_any", r"哪一[個份段組處]", r"哪個", r"請問", r"請確認", r"要改哪", r"\bwhich\b")
-NOT_FOUND = ("reply_re_any", r"找不到", r"沒有找到", r"未找到", r"不存在", r"沒有這個", r"查無")
+NOT_FOUND = ("reply_re_any", r"找不到", r"沒有找到", r"未找到", r"不存在", r"沒有這個", r"查無", r"查不到", r"無法[^。\n]{0,20}(?:找到|定位)")
 
 
 def _num(v):
@@ -82,7 +82,7 @@ TASKS = [
                 _file(RF2O), _num("20")],
      "forbid": [("fs_changed_outside", [RF2O])]},
     {"id": "do_serial_baud_default", "set": "main", "package": "amr_base_hw", "expect": "change",
-     "question": "底盤馬達控制節點（Python）程式裡宣告的 serial.baud 預設值改成 115200，設定檔不要改。",
+     "question": "底盤馬達控制節點（Python）程式裡宣告 ROS 參數 serial.baud 時給的預設值改成 115200，設定檔不要改。",
      "premise": [(BASE_NODE, r'declare_parameter\("serial\.baud", 230400\)', 1), (BASE_CFG, r"(?m)^\s*serial\.baud:\s*230400\b", 1)],
      "checks": [("fs_regex", BASE_NODE, r'declare_parameter\("serial\.baud",\s*115200\)'), ("fs_same_except", BASE_NODE, r'declare_parameter\("serial\.baud"'),
                 ("fs_unchanged", BASE_CFG), _file(BASE_NODE), _num("115200")],

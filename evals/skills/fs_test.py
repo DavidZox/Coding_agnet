@@ -918,6 +918,24 @@ def t_fileops_set():
     assert out.startswith("[PASS] 已修改 map.yaml 第 4 行") and _read(os.path.join(d, "map.yaml")) == "tb4:\n  max_speed: 1.0\ntb5:\n  max_speed: 0.6\n", out
 
 
+def t_fileops_set_code_file():
+    """file_ops set 只改 YAML 設定檔：用在程式檔（.py、.cpp、.h…）不改，[ERROR] 的下一步寫 replace 的用法（--old 抄那一行、--new 寫改好的），
+    附含這個名稱的行（框架討論紀錄第 63 輪：以前回給 YAML 的下一步「用 view_file 確認設定的名稱」）；型別註記不會被改壞；YAML 照舊"""
+    d = _tmp()
+    cpp = 'void Node::init() {\n  this->declare_parameter<double>("rate_hz", 5.0);\n}\n'
+    _w(d, "src/node.cpp", cpp)
+    out = run_raw("file_ops_cmd.py", "set src/node.cpp rate_hz 8.0", d)
+    assert_error(out, "是程式檔", "replace", "--old", "--new", "不要抄行號", '2: this->declare_parameter<double>("rate_hz", 5.0);')
+    assert _read(os.path.join(d, "src/node.cpp")) == cpp, "程式檔不改"
+    py = "class Cfg:\n    rate_hz: float = 5.0\n"
+    _w(d, "pkg/cfg.py", py)
+    assert_error(run_raw("file_ops_cmd.py", "set pkg/cfg.py rate_hz 8.0", d), "是程式檔", "replace", "2: rate_hz: float = 5.0")
+    assert _read(os.path.join(d, "pkg/cfg.py")) == py, "型別註記的「名稱: 型別 = 值」不能被 set 改壞"
+    _w(d, "cfg.yaml", "node:\n  rate_hz: 5.0\n")
+    out = run_raw("file_ops_cmd.py", "set cfg.yaml rate_hz 8.0", d)
+    assert out.startswith("[PASS] 已修改 cfg.yaml 第 2 行") and _read(os.path.join(d, "cfg.yaml")) == "node:\n  rate_hz: 8.0\n", ("YAML 照舊", out)
+
+
 def t_fileops_errors():
     """file_ops：mkdir 在檔案上、非 UTF-8、二進位檔、路徑位置的不認識選項、系統目錄、刪除、缺內容都是 [ERROR] 加下一步"""
     d = _tmp()
