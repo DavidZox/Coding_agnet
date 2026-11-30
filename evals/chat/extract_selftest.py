@@ -442,7 +442,7 @@ def main():
             assert extract.missing_tokens("max_lines: 40", wp, wp) == ["40"] and extract.missing_tokens("max_lines: 30（行 2）", wp, wp) == [], \
                 "名稱裡的 lines 不是行號的寫法，句子裡的（行 2）照舊拿掉"
             got = answers.answer_problems(["每個容器的狀態"], [{"item": 1, "status": "answered", "text": "av2_test: Exited", "refs": ["#1"]}],
-                                          lambda ref: ("id", [], [ev], []), "每個容器的狀態", ev)
+                                          lambda ref, text="": ("id", [], [ev], []), "每個容器的狀態", ev)
             assert list(got) == [1] and "「av2_test」在出處的那幾段裡找不到" in got[1][0] and "nav2_test" in got[1][0], got
 
         def t_list_ordinals():
@@ -461,7 +461,7 @@ def main():
             assert extract.missing_tokens("編號 " + "、".join(map(str, range(1, 13))) + " 都有", ev, ev) == ["10", "11", "12"], "句子裡的編號照樣核對"
             assert extract.missing_tokens("1. AlphaNode 等 1.5 秒", ev, ev) == ["1.5"], "小數不當成序號"
             got = answers.answer_problems(["類別名稱"], [{"item": 1, "status": "answered", "text": listed, "refs": ["#1"]}],
-                                          lambda ref: ("id", [], [ev], []), "列出類別", ev)
+                                          lambda ref, text="": ("id", [], [ev], []), "列出類別", ev)
             assert got == {}, ("領域 session 回報的核對：十幾項的清單照收據通過", got)
 
         def t_file_lines():

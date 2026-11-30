@@ -3,7 +3,8 @@
 領域 session 第一次回報時（domain_session._report_state），程式從回報找出還沒查清楚的地方，寫成問句交回一次。重播量過（框架討論紀錄
 第 4 節〈（Q1）程式寫的問句：量過〉）：籠統的「每一項都查清楚了嗎」幾乎沒用（查到線索上 26b 5／24、e4b 5／45），照線索寫的具體問句會讓
 模型接著查（程式寫的 26b 18／24、e4b 28／45）。都只看寫法，不放評測的名稱（給模型的字在 prompts/domain/session.md 的 gap_*）：
-- R1 回答用到常數名稱（大寫加底線）、工具的原文裡它出現在程式檔的那一行（規格書的狀態名稱不算）、回答沒寫值 → 問值與定義在哪；
+- R1 回答用到常數名稱（大寫加底線）、工具的結果裡它出現在程式檔的那一行（_in_code：收據記的程式檔那一行、程式檔的「## <檔案>」底下，或那一行開頭
+  就是程式檔的 路徑:行號；只是提到程式檔的行不算——規格書的狀態名稱、存檔開頭的資料）、項目與使用者的原始問題裡沒有、回答沒寫值 → 問值與定義在哪；
 - R2 回答用到屬性鏈 a.b.c（第一段小寫、不是檔名）→ 問 a.b 是在哪裡建立、從哪裡讀進來的；
 - R3 回答自己寫了查不到的那一段 → 那一段寫成問句（附那一段裡像程式名稱的字）；
 - R5 項目（使用者的原話）提到、做過的步驟與回答都沒用過的程式名稱 → 問那個名稱；
@@ -11,7 +12,9 @@
   註解掉的寫法問實際用的設定在哪，標頭檔的宣告問實作在哪，宣告參數帶預設值問執行時有沒有被設定成別的值，那一行的屬性鏈與常數照 R2、R1——
   後面接著「(」的屬性鏈（呼叫）不問：那一行多半是函式被呼叫的地方，問物件從哪裡來是問偏了（第 55 輪的評測：答對的題目也被問、照著查到用完步數）；
 - R7 回答引用的那一行（Python）把所在函式的參數存進屬性（`self.x = <用到參數的式子>`）：值是建立（`__init__`）或呼叫那個函式的人傳進來的 → 問是哪裡建立／呼叫、
-  傳進來的參數是怎麼來的（那一行在哪個函式、函式有哪些參數照 AST 認；第 56 輪：往上追兩層的題目，第一次交回之後的回報停在「是傳進來的」）。
+  傳進來的參數是怎麼來的（那一行在哪個函式、函式有哪些參數照 AST 認；第 56 輪：往上追兩層的題目，第一次交回之後的回報停在「是傳進來的」）；
+- R8 回答的出處只寫了整份 #N、#N 是在一份文件裡搜尋的結果（領域 session 照收據算好傳進來）→ 問是 #N 裡哪一行（寫成 #N: 行號），使用者會看到那一行的
+  原文（第 60 輪：規格書表格那一列的開頭就是編號；只寫 #N 的不附）。
 同樣的問句只問一次。每一句記著是從第幾項來的（R1、R2、R3、R6 是那一項的回答，R5 是那一項的原話）：交回的說明照項目分組（message；第 55 輪的
 評測：兩個模型都把沒分組的問句當成使用者新的追問，查到的也沒寫回那一項）。
 """
@@ -27,6 +30,8 @@ _HAS_VALUE = r"\s*(?:=|：|:|為|是)\s*[\"'`/\d-]"                             
 _CHAIN = re.compile(r"(?<![\w.])([a-z_]\w*(?:\.[A-Za-z_]\w*){2,})")             # 屬性鏈 a.b.c
 _FILE_EXT = re.compile(r"\.(py|cpp|cc|cxx|h|hpp|yaml|yml|launch|xml|md|json|txt|cfg|ini)$", re.I)   # 屬性鏈其實是檔名
 _CODE_FILE = re.compile(r"[\w./-]+\.(?:py|cpp|cc|cxx|h|hpp)\b")
+_CODE_HEAD = re.compile(r"##\s+" + _CODE_FILE.pattern)                         # search_text 一個檔案一節：「## <程式檔>」
+_CODE_LEAD = re.compile(r"\s*(?:[>*-]\s*)?" + _CODE_FILE.pattern + r":\d+")       # 那一行開頭就是程式檔的位置（路徑:行號）
 _GAP = re.compile(r"未找到|找不到|查不到|未被查到|未查到|沒有找到|未明確|無法確定|未能找到|沒查到|未指出|不明確|未能確定|無法找到")
 _NAME = re.compile(r"[A-Za-z_][\w./-]*[A-Za-z0-9_]")
 _REF = re.compile(r"(?P<path>(?:/?[\w.-]+/)*[\w.-]+\.(?:py|cpp|cc|cxx|h|hpp|launch|yaml|yml))(?::(?P<colon>\d+))?"
@@ -45,14 +50,21 @@ def _code_like(name):
     return len(name) >= 3 and ("_" in name or "/" in name or "." in name or re.search(r"[a-z][A-Z]", name))
 
 
-def _in_code(const, outputs):
-    """工具的原文裡，這個常數出現在程式檔的那一行（行裡有程式檔的路徑，或在程式檔的 ## 標題底下）。"""
+def _in_code(const, outputs, receipts=()):
+    """工具的結果裡，這個常數出現在程式檔的那一行：收據記的程式檔那一行（code_ast_reader 的定義、呼叫、指定，收據的 items 有那一行的內容）；
+    原文裡上面最近的「## <檔案>」是程式檔（search_text 一個檔案一節），或那一行開頭就是程式檔的 路徑:行號。只是提到程式檔的行不算（框架討論
+    紀錄第 60 輪（續））：規格書表格的列最後附的程式位置（`<檔案>.py:12`）、存檔開頭的資料（command 那一行有腳本的檔名與搜尋的字）、
+    「<檔案>.py 裡沒有「X」」——以前這幾種也算，使用者問題裡的狀態名稱被當成程式的常數問值。"""
+    for r in receipts:
+        for it in (r or {}).get("items") or []:
+            if const in str(it.get("text") or "") and _CODE_FILE.search(str(it.get("path") or r.get("path") or "")):
+                return True
     for text in outputs:
         header = ""
         for line in text.splitlines():
             if line.startswith("## "):
                 header = line
-            if const in line and (_CODE_FILE.search(line) or _CODE_FILE.search(header)):
+            if const in line and (_CODE_HEAD.match(header) or _CODE_LEAD.match(line)):
                 return True
     return False
 
@@ -144,9 +156,11 @@ def _cites(text):
     return out
 
 
-def questions(items, given, searched, outputs, cwd):
+def questions(items, given, searched, outputs, cwd, whole=None, question="", receipts=()):
     """第一次回報 → [(規則, 第幾項, 問句)]。items：要回答的項目（使用者的原話）；given：回報的 answers（項目編號不在 items 裡的不看）；
-    searched：做過的步驟的參數（文字）；outputs：這個 session 每一份結果的原文；cwd：工作目錄（引用的那一行從這裡讀）。"""
+    searched：做過的步驟的參數（文字）；outputs：這個 session 每一份結果的原文；cwd：工作目錄（引用的那一行從這裡讀）；whole：出處只寫了整份
+    #N、#N 是在一份文件裡搜尋的結果的項目 {項目: (#編號, 文件的檔名)}（R8，領域 session 照收據算）；question：使用者的原始問題（裡面就有的
+    常數名稱 R1 不問：項目常省略前文提過的名稱，例如「同一筆的又來呢？」）；receipts：這些結果的收據（R1 看收據記的程式檔那一行）。"""
     out, found, files, trees = [], {}, {}, {}
     said = " ".join(a.get("text") or "" for a in given)
 
@@ -168,7 +182,7 @@ def questions(items, given, searched, outputs, cwd):
             continue
         item = items[k - 1]
         for c in _CONST.findall(text):
-            if c not in item and _in_code(c, outputs):
+            if c not in item and c not in question and _in_code(c, outputs, receipts):
                 const_q(c, text, k, "R1")
         for chain in _CHAIN.findall(text):
             chain_q(chain, k, "R2")
@@ -206,6 +220,9 @@ def questions(items, given, searched, outputs, cwd):
         for n in _NAME.findall(item):
             if _code_like(n) and n.lower() not in searched.lower() and n.lower() not in said.lower():
                 add("R5", k, _q("gap_unsearched", k=k, name=n))
+    for k, (rid, name) in sorted((whole or {}).items()):
+        if 1 <= k <= len(items):
+            add("R8", k, _q("gap_line", rid=rid, file=name))
     return out
 
 

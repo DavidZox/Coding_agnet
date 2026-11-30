@@ -496,8 +496,8 @@ class DomainMixin:
         turn = self._domain_turn
         return {str(x["result_id"]) for x in turn["tasks"] if x.get("result_id")} | {str(r["id"]) for r, _ in self._turn_results()}
 
-    def _cited(self, ref):
-        """一個出處 → (種類, 對到的行, 那幾段的文字, 行號)。種類：line（檔案:行號）、id（#編號）、unknown（報告與這一回合的工具結果都沒有）、
+    def _cited(self, ref, text=""):
+        """一個出處 → (種類, 對到的行, 那幾段的文字, 行號)；text 是這一項的回答（#編號加行號的兩種讀法照它選，answers.archive_lines）。種類：line（檔案:行號）、id（#編號）、unknown（報告與這一回合的工具結果都沒有）、
         form（寫法看不懂）。報告裡沒有的，再看這一回合執行過的工具（收據裡有的 檔案:行號、存檔的 #編號）。行號的出處要在報告的某一行
         （後面不能再接數字：a.py:4 不算 a.py:48），那幾段是那幾行所在的整節；#編號 是報告裡出現的編號或交辦的結果本身，那幾段是提到它的節，
         加上那份存檔的原文。"""
@@ -513,6 +513,9 @@ class DomainMixin:
             if not rows:                                    # 報告裡沒有：這一回合執行過的工具（收據裡有這一行）
                 rows, texts = answers.rows_from_archives([a for _, a in self._turn_results()], path, first, last, self.current_cwd)
             return ("line" if rows else "unknown"), rows, texts, list(range(first, last + 1))
+        lines = answers.archive_lines(ref, self._ref_archives(), self.current_cwd, text)     # #2: 595、只寫行號（框架討論紀錄第 60 輪、（續））
+        if lines:
+            return answers.merged([self._cited(c) for c in lines])
         m = answers.ID.search(ref)
         if m:
             rid = m.group(1)
@@ -526,6 +529,10 @@ class DomainMixin:
                 texts.append(answers.read(path))
             return "id", [], texts, []
         return "form", [], [], []
+
+    def _ref_archives(self):
+        """#編號加行號的出處對照的存檔：這一回合執行過的工具結果（領域 session 的也在）[(#編號, 存檔的路徑)]。"""
+        return [(str(r["id"]), p) for r, p in self._turn_results()]
 
     @staticmethod
     def _rows_for(path, first, last, reports):
@@ -594,10 +601,11 @@ class DomainMixin:
             if a["status"] == "not_found":
                 out.append(f"{k}. {item}：查不到。{a['text']}")
             else:
-                refs = list(dict.fromkeys(answers.ref_label(r) for r in a["refs"]))
+                cites = answers.expand_refs(a["refs"], self._ref_archives(), self.current_cwd, a["text"])     # #2: 595 列成 檔案:行號、附原文
+                refs = list(dict.fromkeys(answers.ref_label(r) for r in cites))
                 out.append(f"{k}. {item}：{a['text']}" + (f"（出處：{'、'.join(refs)}）" if refs else ""))
                 quotes = []
-                for ref in a["refs"]:
+                for ref in cites:
                     kind, rows, _, _ = self._cited(ref)
                     q = _quote(rows, ref) if kind == "line" else None
                     if q and q not in quotes:

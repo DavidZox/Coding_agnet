@@ -322,6 +322,9 @@ args 照抄了寫法裡的 {marks}（沒有換成值）
 <!-- @gap_injected_call -->
 {param} 是呼叫 {owner} 時傳進來的：是哪裡呼叫 {owner}、傳進來的 {param} 是怎麼來的？
 
+<!-- @gap_line -->
+出處只寫了整份 #{rid}（在 {file} 裡搜的結果）：這一項是 #{rid} 裡的哪一行？refs 寫到行（#{rid}: 行號，行號照結果裡那一行寫的），使用者會看到那一行的原文；不用再查。
+
 <!-- @why_ref_line -->
 出處 {ref} 不在這個 session 的結果裡：#編號是存檔的編號（這個 session 的存檔：{ids}），{n} 是 {where}——出處寫「{cite}」或那一份的 #編號
 

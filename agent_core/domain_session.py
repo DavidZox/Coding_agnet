@@ -635,8 +635,11 @@ class DomainSession:
             # 寫不出問句的照舊往下，之後不再看
             asked = job.setdefault("gaps", [])
             searched = " ".join(json.dumps(st.get("params") or st.get("args"), ensure_ascii=False) for st in job["steps"])
+            archives = self._archives(job)
             found = [(r, k, q) for r, k, q in gaps.questions(job["items"], parsed["answers"], searched,
-                                                             [answers.read(p) for _, p in self._archives(job)], job["cwd"])
+                                                             [answers.read(p) for _, p in archives], job["cwd"],
+                                                             whole=self._whole_doc_refs(job, parsed["answers"], archives), question=job["question"],
+                                                             receipts=[answers.load_json(p[:-3] + ".receipt.json") or {} for _, p in archives])
                      if q not in {g["question"] for g in asked} and (r, k) not in {(g["rule"], g["item"]) for g in asked}]
             checks.append(len(found))
             asked += [{"rule": r, "item": k, "question": q, "round": len(checks)} for r, k, q in found]
@@ -659,6 +662,22 @@ class DomainSession:
             return None
         return self._finish(job, "done", reply=parsed["reply"], answered=parsed["answers"], problems=problems)
 
+    def _whole_doc_refs(self, job, given, archives):
+        """回答的出處只寫了整份 #N、#N 是在一份文件裡搜尋的結果（answers.doc_search）、這一項沒有寫到行的出處 → {項目: (#編號, 文件的檔名)}
+        （gaps 的 R8：問是哪一行，使用者看到的回答會附那一行的原文——框架討論紀錄第 60 輪）。"""
+        docs = {str(r): f for r, p in archives for f in [answers.doc_search(p)] if f}
+        out = {}
+        for a in given or []:
+            k, refs = a.get("item"), [str(r) for r in a.get("refs") or []]
+            if a.get("status") != "answered" or not (isinstance(k, int) and 1 <= k <= len(job["items"])):
+                continue
+            if any(self._cited(job, r, archives, a.get("text") or "")[0] == "line" for r in refs):
+                continue
+            ids = [m.group(1) for m in (answers.ID.search(r) for r in refs) if m and m.group(1) in docs]
+            if ids:
+                out[k] = (ids[0], os.path.basename(docs[ids[0]]))
+        return out
+
     def _archives(self, job):
         """這個 session 的結果：[(#編號, 存檔的路徑)]。"""
         out = []
@@ -669,13 +688,18 @@ class DomainSession:
                     out.append((rid, path))
         return out
 
-    def _cited(self, job, ref, archives):
-        """一個出處 → (種類, 對到的行, 那幾段的文字, 行號)：#編號 要是這個 session 的存檔；檔案:行號 要在它們的收據裡（那一行由程式從檔案讀）。"""
+    def _cited(self, job, ref, archives, text=""):
+        """一個出處 → (種類, 對到的行, 那幾段的文字, 行號)：#編號 要是這個 session 的存檔；檔案:行號 要在它們的收據裡（那一行由程式從檔案讀）；
+        #編號加行號（#2: 595）、只寫行號的照收據對到 檔案:行號（answers.archive_lines，框架討論紀錄第 60 輪；行號是檔案的還是存檔原文的，
+        兩種讀到不同的行時照這一項的回答 text 選，第 60 輪（續））。"""
         m = answers.CITE.search(ref)
         if m:
             path, first, last = answers.span(m)
             rows, texts = answers.rows_from_archives([p for _, p in archives], path, first, last, job["cwd"])
             return ("line" if rows else "unknown"), rows, texts, list(range(first, last + 1))
+        lines = answers.archive_lines(ref, archives, job["cwd"], text)
+        if lines:
+            return answers.merged([self._cited(job, c, archives) for c in lines])
         m = answers.ID.search(ref)
         if m:
             hit = [p for r, p in archives if str(r) == m.group(1)]
@@ -685,7 +709,7 @@ class DomainSession:
     def _problems(self, job, given):
         archives = self._archives(job)
         source = "\n".join(answers.read(p) for _, p in archives)
-        problems = answers.answer_problems(job["items"], given, lambda ref: self._cited(job, ref, archives), self._allowed(job), source,
+        problems = answers.answer_problems(job["items"], given, lambda ref, text="": self._cited(job, ref, archives, text), self._allowed(job), source,
                                            unknown=lambda ref: self._ref_unknown(job, ref, archives))
         for k, why in self._stale_refs(given).items():
             problems.setdefault(k, []).append(why)
@@ -757,10 +781,11 @@ class DomainSession:
             elif a["status"] == "not_found":
                 lines.append(f"{k}. {item}：查不到。{a['text']}")
             else:
-                refs = list(dict.fromkeys(answers.ref_label(r) for r in a["refs"]))
+                cites = answers.expand_refs(a["refs"], archives, job["cwd"], a["text"])     # #2: 595 列成對到的 檔案:行號、附那一行的原文
+                refs = list(dict.fromkeys(answers.ref_label(r) for r in cites))
                 lines.append(f"{k}. {item}：{a['text']}" + (f"（出處：{'、'.join(refs)}）" if refs else ""))
                 quotes = []
-                for ref in a["refs"]:
+                for ref in cites:
                     kind, rows, _, _ = self._cited(job, ref, archives)
                     quotes += [r for r in rows[:1] if kind == "line" and r not in quotes]
                 lines += [f"   > {q}" for q in quotes[:DOMAIN_QUOTE_LINES]]

@@ -7,6 +7,8 @@ import json
 import os
 import re
 
+from skills_system.scripts import _results_common
+
 from . import prompt_files
 from .extract import _NUM, _REF_TEXT, _drop_ordinals, _has_name, _num_values, missing_tokens
 
@@ -14,6 +16,13 @@ REF = re.compile(r"[\w./-]*\w\.[A-Za-z][A-Za-z0-9]*:\d+")      # 出處：檔案
 _ARCHIVE_ID = re.compile(r"(?<![\w#])#\d+(?!\d)")                  # 存檔的編號（#12）：寫在回答的文字裡的交回（框架討論紀錄第 27 輪的 R2）
 CITE = re.compile(r"(" + REF.pattern + r")(?:\s*[-~～]\s*(\d+))?")    # 出處：檔案:行號，可以是一段（a.py:31-35）
 ID = re.compile(r"#(\d+)")
+# 出處寫成存檔的編號加行號（#2: 595、#2:595、#2 第 595 行、#2 行 595；幾個行號：#2: 575, 595、#2:575, #2:595；一段：#2: 10-12）或只寫行號（4521）：
+# e4b 常這樣寫，照存檔的收據對到檔案的那一行（archive_lines，框架討論紀錄第 60 輪；行號是檔案的或存檔原文的，第 60 輪（續））
+_LINE_SEP = r"\s*(?:[:：]|第|行)\s*"
+_LINE_NUM = r"\d+(?:\s*[-~～–]\s*\d+)?(?:\s*行)?"
+_ARCHIVE_LINES = re.compile(r"#(?P<rid>\d+)" + _LINE_SEP + r"(?P<nums>" + _LINE_NUM + r"(?:\s*[,，、]\s*(?:#(?P=rid)" + _LINE_SEP + r")?" + _LINE_NUM + r")*)")
+_BARE_LINES = re.compile(r"\d+(?:\s*[,，、]\s*\d+)*")
+_LINE_SPANS = re.compile(r"(\d+)(?:\s*[-~～–]\s*(\d+))?")
 # 回答的內文寫的 檔案:行號（待辦 4l ①）：只認英數字的路徑（CITE 的 \w 連中文也算，「定義在pkg/a.py:3」會整串當成路徑）
 _TEXT_CITE = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9_./-]*[A-Za-z0-9_]\.[A-Za-z][A-Za-z0-9]*:\d+)(?:\s*[-~～]\s*(\d+))?")
 _WORD = re.compile(r"[A-Za-z_][\w./-]*[\w]")
@@ -136,6 +145,91 @@ def line_owners(archives, n, cwd):
     return out
 
 
+def _shown(archive, cwd):
+    """存檔原文（_results_common.read_body，摘要的「行 N」、result_view、result_grep 用的行號）每一行在檔案裡的位置：{存檔原文的行號:
+    (檔案（cwd 底下的寫法）, 檔案的行號, 那一行的內容)}；照收據（_results_common.file_lines），沒有收據的回空的。"""
+    receipt = load_json(archive[:-3] + ".receipt.json")
+    if not isinstance(receipt, dict):
+        return {}
+    _, lines = _results_common.read_body(archive)
+    base = str(receipt.get("cwd") or "")
+    return {k: (rel(os.path.join(base, p), cwd), n, lines[k - 1].split("→", 1)[-1])
+            for k, (p, n) in _results_common.file_lines(lines, receipt).items()}
+
+
+def _fit(text, row, source):
+    """回答的文字（text）跟一行原文（row）對得上的名稱與數字有幾個：missing_tokens 核對的那些字（拿空的原文核對時全部對不上），扣掉拿這一行
+    核對時還是對不上的（跟「在出處的那幾段裡找不到」同一套）。"""
+    return len(missing_tokens(text, "", source)) - len(missing_tokens(text, row, source))
+
+
+def archive_lines(ref, archives, cwd, text=""):
+    """出處寫成 #N 加行號（_ARCHIVE_LINES）或只寫行號 → [檔案:行號]（框架討論紀錄第 60 輪）：照存檔的收據對到檔案，一段最多 20 行，寫反了或
+    太長的當成只有第一行（同 span）。#N 要是 archives（[(#編號, 存檔的路徑)]）裡的，每個行號照兩種讀法各找一次（第 60 輪（續））——檔案的行號
+    （line_owners：收據裡 search_text 命中的行、view_file 看的那一段、定義與呼叫，只對到一個檔案的才算）與存檔原文的行號（_shown：摘要寫的
+    「行 N＝檔案:行號」、result_view、result_grep 用的那一套）：只有一種讀得通、或兩種是同一行 → 那一行；兩種是不同的行 → 回答（text）的名稱與
+    數字在哪一行對得上的比較多就是哪一行（_fit），一樣多的不認。只寫行號的只照檔案的行號、看全部的存檔，這個數字是 archives 的 #編號時不算
+    （「2」多半是要寫 #2）。一個都對不到回空清單（照舊當成 #N，或寫法看不懂）。"""
+    ref = str(ref or "").strip()
+    m = _ARCHIVE_LINES.fullmatch(ref)
+    if m:
+        pool, spec = [(r, p) for r, p in archives if str(r) == m.group("rid")], re.sub(r"#\d+", " ", m.group("nums"))
+    elif _BARE_LINES.fullmatch(ref) and not set(re.findall(r"\d+", ref)) & {str(r) for r, _ in archives}:
+        pool, spec = list(archives), ref
+    else:
+        return []
+    shown = _shown(pool[0][1], cwd) if m and len(pool) == 1 else {}
+    source = "\n".join(read(p) for _, p in pool) if shown else ""
+    out = []
+    for a, b in _LINE_SPANS.findall(spec):
+        first = int(a)
+        last = int(b) if b and 0 <= int(b) - first <= 20 else first
+        for n in range(first, last + 1):
+            paths = {p for _, p in line_owners(pool, n, cwd)}
+            by_file = (paths.pop(), n) if len(paths) == 1 else None
+            by_archive = shown[n][:2] if n in shown else None
+            if by_file and by_archive and by_file != by_archive:
+                rows = [next((v[2] for v in shown.values() if v[:2] == by_file), ""), shown[n][2]]     # 兩種讀法各是存檔裡的哪一行
+                fits = [_fit(text, r, source) for r in rows]
+                pick = by_file if fits[0] > fits[1] else by_archive if fits[1] > fits[0] else None
+            else:
+                pick = by_file or by_archive
+            if pick:
+                out.append(f"{pick[0]}:{pick[1]}")
+    return list(dict.fromkeys(out))
+
+
+def expand_refs(refs, archives, cwd, text=""):
+    """出處的清單：#N 加行號、只寫行號的換成對到的 檔案:行號（archive_lines，text 是這一項的回答；報告與使用者看到的回答照它列出處、附原文），
+    其他照原樣。"""
+    out = []
+    for r in refs or []:
+        for x in archive_lines(r, archives, cwd, text) or [r]:
+            if x not in out:
+                out.append(x)
+    return out
+
+
+def merged(results):
+    """幾個 檔案:行號 各自的 cited 結果（種類, 對到的行, 那幾段的文字, 行號）併成一個：有一個對到就是 line。"""
+    rows, texts, nums = [], [], []
+    for _, r, t, n in results:
+        rows += [x for x in r if x not in rows]
+        texts += [x for x in t if x not in texts]
+        nums += n
+    return ("line" if any(k == "line" for k, _, _, _ in results) else "unknown"), rows, texts, nums
+
+
+def doc_search(archive):
+    """存檔是在一份文件裡搜尋的結果（search_text 的範圍是一個檔案、命中的行都在那個檔案、不是只列檔名）→ 那個檔案的路徑；不是回 None
+    （出處只寫整份 #N 時問是哪一行，gaps 的 R8；框架討論紀錄第 60 輪）。只看收據，不看檔案在不在。"""
+    r = load_json(archive[:-3] + ".receipt.json") or {}
+    paths, items = r.get("paths") or [], r.get("items") or []
+    if r.get("tool") != "search_text" or len(paths) != 1 or (r.get("options") or {}).get("files_only") or not items:
+        return None
+    return paths[0] if all(it.get("path") == paths[0] for it in items) else None
+
+
 def _located(text, cited, evidence, lines):
     """回答的內文寫的 檔案:行號 跟出處一樣照收據核對（cited）：對到的從內文拿掉（那幾段與行號加進 evidence、lines），不當成名稱在原文裡找——
     search_text 的原文每一行寫成「行號→」，沒有這種寫法，以前一定擋（待辦 4l ①）；對不到的留著，照舊當成名稱核對。→ 拿掉之後的內文。"""
@@ -171,8 +265,8 @@ def dropped(reported, answer, allowed=""):
 
 def answer_problems(items, answers, cited, allowed, source, unknown=None):
     """answers 每一項的核對（G4 的步驟 7）→ {項目編號: [沒過的原因]}；全部過了是空的。
-    items：要回答的項目；answers：parse 過的每一項 {item, status, text, refs}；cited(ref) → (種類, 對到的行, 那幾段的文字, 行號)，
-    種類是 line／id／unknown（不在該在的地方）／form（寫法看不懂）；allowed：本來就有的字（問題、項目、子目標），不核對；
+    items：要回答的項目；answers：parse 過的每一項 {item, status, text, refs}；cited(ref, text) → (種類, 對到的行, 那幾段的文字, 行號)，
+    text 是這一項的回答（#N 加行號的兩種讀法照它選，archive_lines），種類是 line／id／unknown（不在該在的地方）／form（寫法看不懂）；allowed：本來就有的字（問題、項目、子目標），不核對；
     source：全部的原文（名稱的寫法看它）；unknown(ref)：出處不在該在的地方時的說法（領域 session 換成自己的，預設是 why_ref_unknown）。
     答到的 text 寫了存檔的 #編號（allowed 裡沒有的）也交回：#編號只寫在 refs（why_archive_id，框架討論紀錄第 27 輪的 R2）。"""
     got = {a["item"]: a for a in answers or [] if 1 <= a["item"] <= len(items)}
@@ -193,7 +287,7 @@ def answer_problems(items, answers, cited, allowed, source, unknown=None):
                 bad_why.append(why("why_archive_id", ids="、".join(ids)))
             evidence, lines = list(a["refs"]), []
             for ref in a["refs"]:
-                kind, _, texts, nums = cited(ref)
+                kind, _, texts, nums = cited(ref, a["text"])
                 if kind == "form":
                     bad_why.append(why("why_ref_form", ref=ref))
                 elif kind == "unknown":

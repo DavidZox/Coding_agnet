@@ -899,7 +899,7 @@ def main():
             shown = final_reply(events)
             assert "⚠️" not in shown and "SPEC-A12" in shown, shown
 
-            def cited(ref):
+            def cited(ref, text=""):
                 return ("id", [], ["#4 第 2 行：alpha"], [])
 
             said = [{"item": 1, "status": "answered", "text": "#4 裡寫 alpha", "refs": ["#4"]}]
@@ -1061,6 +1061,108 @@ def main():
             assert answers.line_owners([(rid, path)], 9, job["cwd"]) == [], "收據裡沒有第 9 行"
             assert domain_session.DomainSession._ref_unknown(job, "#9", [(rid, path)]) == "出處 #9 不在這個 session 的結果裡", "對不到的照舊"
 
+        def t_archive_lines():
+            # 出處寫成 #N 加行號（#2: 5、#2 第 5 行）或只寫行號：照那份結果的收據對到 檔案:行號，跟「檔案:行號」一樣核對、報告與使用者看到的回答附那一行的
+            # 原文；出處只寫了整份 #N、#N 是在一份文件裡搜的結果：交回一次問是哪一行（gaps 的 R8），目錄裡搜的不問（框架討論紀錄第 60 輪）
+            q = "照 docs/spec.md：WAITING 時收到不同編號的確認會怎樣？"
+            seen = {}
+
+            def rid_of(msgs):
+                seen["rid"] = re.findall(r"存檔 #(\d+)", "\n".join(str(m.get("content") or "") for m in msgs))[-1]
+                return seen["rid"]
+
+            def report(how, reply="找到了"):
+                return lambda msgs: ds("report", answers=[(1, "answered", "不變：繼續等，最多 30 秒（SPEC-A12）", [how.format(rid=rid_of(msgs))])], reply=reply)
+
+            row = "docs/spec.md:5：| SPEC-A12 | WAITING | 不同編號的確認 | 不變：繼續等，最多 30 秒 |"
+            fake = FakeChat(main=[task("照 docs/spec.md 查 WAITING 時收到不同編號的確認", [q]),
+                                  lambda msgs: answer("查到了。", [(1, "answered", "不變：繼續等，最多 30 秒（SPEC-A12）", [f"#{seen['rid']}: 5"])])],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"SPEC-A12" docs/spec.md'),
+                                     report("#{rid}: 5")])
+            events, _ = turn(q, fake)
+            job = last_job()
+            rid = seen["rid"]
+            assert job["status"] == "done" and not job["problems"] and not job.get("gaps"), (job["status"], job["problems"], job.get("gaps"))
+            rep = job["result"]["report"]
+            assert "（出處：docs/spec.md:5）" in rep and f"   > {row}" in rep, ("報告列對到的 檔案:行號、附那一行的原文", rep[-600:])
+            shown = final_reply(events)
+            assert "（出處：docs/spec.md:5）" in shown and f"   > {row}" in shown and "⚠️" not in shown, ("使用者看到的回答附那一行的原文", shown)
+            path = agent.result_file_path(rid)
+            arch = [(rid, path)]
+            assert answers.doc_search(path).endswith("docs/spec.md"), answers.doc_search(path)
+            for ref in (f"#{rid}: 5", f"#{rid}:5", f"#{rid} 第 5 行", f"#{rid} 行 5", f"#{rid}: 5, 9", f"#{rid}：5"):
+                assert answers.archive_lines(ref, arch, job["cwd"]) == ["docs/spec.md:5"], (ref, answers.archive_lines(ref, arch, job["cwd"]))
+            assert answers.archive_lines(f"#{rid}: 9", arch, job["cwd"]) == [], "收據裡沒有第 9 行：照舊當成整份 #N"
+            assert answers.archive_lines(f"#{int(rid) + 50}: 5", arch, job["cwd"]) == [], "不是這個 session 的存檔"
+            assert answers.archive_lines(f"#{rid}", arch, job["cwd"]) == [] and answers.archive_lines("docs/spec.md:5", arch, job["cwd"]) == []
+            assert answers.archive_lines("5", arch, job["cwd"]) == ([] if rid == "5" else ["docs/spec.md:5"]), "只寫行號：剛好一份的收據有這一行"
+            assert answers.archive_lines(rid, arch, job["cwd"]) == [], "只寫的數字是存檔的編號：多半是要寫 #N，不當成行號"
+            # 行號是存檔原文的（摘要的「行 N＝檔案:行號」、result_view 用的那一套；第 60 輪（續））：存檔的第 3 行是 docs/spec.md 的第 5 行
+            assert answers.archive_lines(f"#{rid}: 3", arch, job["cwd"]) == ["docs/spec.md:5"], answers.archive_lines(f"#{rid}: 3", arch, job["cwd"])
+            fake = FakeChat(main=[task("照 docs/spec.md 查 WAITING 時收到不同編號的確認", [q]),
+                                  lambda msgs: answer("查到了。", [(1, "answered", "不變：繼續等，最多 30 秒（SPEC-A12）", [f"#{seen['rid']}: 3"])])],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"SPEC-A12" docs/spec.md'),
+                                     report("#{rid}: 3")])
+            events, _ = turn(q, fake)
+            job = last_job()
+            assert job["status"] == "done" and not job["problems"] and not job.get("gaps"), (job["status"], job["problems"], job.get("gaps"))
+            assert f"   > {row}" in job["result"]["report"] and f"   > {row}" in final_reply(events), ("存檔的行號也附那一行的原文", final_reply(events))
+            # 兩種讀法讀到不同的行：照這一項的回答選（名稱與數字在哪一行對得上的比較多），一樣多的不認；只寫行號的只照檔案的行號
+            table = ("# 表\n\n| 編號 | 類 | 狀態 | 情境 | 結果 |\n|---|---|---|---|---|\n| TBL-B01 | ROW | IDLE | 開機 | 進 READY |\n"
+                     "| TBL-B02 | ROW | READY | 收到任務 | 進 RUN，計時 45 秒 |\n| TBL-B03 | ROW | RUN | 收到停止 | 停車、不回報 |\n"
+                     "| TBL-B04 | ROW | RUN | 逾時 | 回 IDLE，記 TIMEOUT_RUN |\n")
+            with open("docs/table.md", "w", encoding="utf-8") as f:
+                f.write(table)
+            q2 = "照 docs/table.md：ROW 那幾列裡，收到任務之後會怎樣？"
+            try:
+                fake = FakeChat(main=[task("照 docs/table.md 查收到任務之後會怎樣", [q2]), say("好")],
+                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args="ROW docs/table.md"),
+                                         lambda msgs: ds("report", answers=[(1, "answered", "進 RUN，計時 45 秒（TBL-B02）", [f"#{rid_of(msgs)}: 6"])],
+                                                         reply="找到了")])
+                turn(q2, fake)
+                job = last_job()
+                tid = seen["rid"]
+                tarch = [(tid, agent.result_file_path(tid))]
+
+                def lines(ref, text=""):
+                    return answers.archive_lines(ref, tarch, job["cwd"], text)
+                assert job["status"] == "done" and not job.get("gaps") and "   > docs/table.md:6：| TBL-B02 |" in job["result"]["report"], \
+                    (job["status"], job.get("gaps"), job["result"]["report"][-500:])
+                assert lines(f"#{tid}: 6", "進 RUN，計時 45 秒（TBL-B02）") == ["docs/table.md:6"], "檔案的第 6 行（TBL-B02）"
+                assert lines(f"#{tid}: 6", "回 IDLE，記 TIMEOUT_RUN（TBL-B04）") == ["docs/table.md:8"], "存檔的第 6 行是檔案的第 8 行（TBL-B04）"
+                assert lines(f"#{tid}: 6") == [] and lines(f"#{tid}: 6", "回到 IDLE") == [], "對得上的一樣多：不認（照舊當成整份 #N）"
+                assert lines(f"#{tid}: 5", "停車、不回報（TBL-B03）") == ["docs/table.md:7"], lines(f"#{tid}: 5", "停車、不回報（TBL-B03）")
+                assert lines(f"#{tid}: 3-4") == ["docs/table.md:5", "docs/table.md:6"], ("只有存檔原文的行號讀得通", lines(f"#{tid}: 3-4"))
+                assert lines("6") == ([] if tid == "6" else ["docs/table.md:6"]), "只寫行號：只照檔案的行號"
+            finally:
+                os.remove("docs/table.md")
+            # 出處只寫了整份 #N（在一份文件裡搜的）：交回一次問是哪一行；改寫到行之後附原文
+            fake = FakeChat(main=[task("照 docs/spec.md 查 WAITING 時收到不同編號的確認", [q]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"SPEC-A12" docs/spec.md'),
+                                     report("#{rid}", reply="第一次"), report("#{rid}: 5", reply="改到行")])
+            turn(q, fake)
+            job = last_job()
+            asked = fake.session_msgs(4)[-1]["content"]
+            assert f"出處只寫了整份 #{seen['rid']}（在 spec.md 裡搜的結果）" in asked and f"#{seen['rid']}: 行號" in asked, asked[:600]
+            assert [g["rule"] for g in job["gaps"]] == ["R8"] and job["status"] == "done" and not job["problems"], (job["gaps"], job["status"], job["problems"])
+            assert f"   > {row}" in job["result"]["report"], job["result"]["report"][-400:]
+            # 只問一次：第二次還是整份 #N 的照收，不標沒通過
+            fake = FakeChat(main=[task("照 docs/spec.md 查 WAITING 時收到不同編號的確認", [q]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"SPEC-A12" docs/spec.md'),
+                                     report("#{rid}", reply="第一次"), report("#{rid}", reply="沒改")])
+            turn(q, fake)
+            job = last_job()
+            assert job["status"] == "done" and not job["problems"] and len(job["gaps"]) == 1, (job["status"], job["problems"], job["gaps"])
+            # 目錄裡搜的結果：不問
+            fake = FakeChat(main=[task("照 docs/spec.md 查 WAITING 時收到不同編號的確認", [q]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"SPEC-A12" docs'),
+                                     report("#{rid}")])
+            turn(q, fake)
+            job = last_job()
+            assert job["status"] == "done" and "R8" not in [g["rule"] for g in job.get("gaps") or []], (job["status"], job.get("gaps"))
+            assert answers.doc_search(agent.result_file_path(seen["rid"])) is None, "範圍是目錄"
+            assert not any("出處只寫了整份" in str(m.get("content")) for c in fake.calls if c["role"] == "session" for m in c["messages"])
+
         def t_stale_refs():
             # 回報的出處引用了這一回合之前存的即時狀態（框架討論紀錄第 42 輪的 D3）：交回一次，說明附那一份是什麼時候查的、問現在的要重新執行工具
             d = agent.results_dir()
@@ -1191,7 +1293,10 @@ def main():
                 os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
                 with open(os.path.join(d, rel), "w", encoding="utf-8") as f:
                     f.write(text)
-            outs = ["## cfg/limits.py\n2: SPEED_CAP_LOW = 0.3\n", "## docs/spec.md\n| SPEC-A12 | WAIT_ACK | 等確認 |\n"]
+            outs = ["## cfg/limits.py\n2: SPEED_CAP_LOW = 0.3\n", "## docs/spec.md\n| SPEC-A12 | WAIT_ACK | 等確認 |\n",
+                    "## docs/flow.md\n| FLOW-C03 | WAIT_DONE | 等完成 | `pkg/flow.py:12` |\n",
+                    "---\nid: 3\nscript: grep_cmd.py\ncommand: EXECUTE: scripts/grep_cmd.py HOLD_TIMEOUT docs/flow.md\n---\n[PASS] 搜尋「HOLD_TIMEOUT」：共 0 筆\n",
+                    "[PASS] 定義 1 處\n## 定義（1）\npkg/cap.py:4: SPEED_CAP_HIGH = 0.9\n"]
 
             def ask(text, items=("rate 從哪裡來？",), searched=""):
                 return gaps.questions(list(items), [{"item": 1, "status": "answered", "text": text, "refs": []}], searched, outs, d)
@@ -1200,6 +1305,23 @@ def main():
                 got = ask("上限送到 SPEED_CAP_LOW")
                 assert got == [("R1", 1, "SPEED_CAP_LOW 這個常數的值是什麼、在哪裡定義？")], got
                 assert ask("上限是 SPEED_CAP_LOW = 0.3") == [] and ask("狀態是 WAIT_ACK") == []
+                # 只是提到程式檔的行不算（第 60 輪（續））：規格書表格的列最後附的程式位置、存檔開頭的資料（command 有腳本的檔名與搜尋的字）；
+                # 那一行開頭就是程式檔的 路徑:行號 照問；使用者原始問題裡就有的名稱不問（項目省略了它）
+                assert ask("狀態是 WAIT_DONE") == [] and ask("逾時用 HOLD_TIMEOUT") == [], (ask("狀態是 WAIT_DONE"), ask("逾時用 HOLD_TIMEOUT"))
+                got = ask("上限送到 SPEED_CAP_HIGH")
+                assert got == [("R1", 1, "SPEED_CAP_HIGH 這個常數的值是什麼、在哪裡定義？")], got
+                said = [{"item": 1, "status": "answered", "text": "上限送到 SPEED_CAP_LOW", "refs": []}]
+                assert gaps.questions(["送到哪裡？"], said, "", outs, d, question="SPEED_CAP_LOW 送到哪裡？") == [], "原始問題裡就有的名稱"
+                assert gaps.questions(["送到哪裡？"], said, "", outs, d) == [("R1", 1, "SPEED_CAP_LOW 這個常數的值是什麼、在哪裡定義？")]
+                # 收據記的程式檔那一行（code_ast_reader 的定義、呼叫、指定）也算；原文寫「<檔案>.py 裡沒有」、收據的那一行在文件裡的不算
+                said = [{"item": 1, "status": "answered", "text": "命名空間取自 RANGE_NS", "refs": []}]
+                found_in = [{"tool": "code_ast_reader", "path": "/w/pkg/env.py", "items": [{"kind": "assign", "line": 3, "text": "RANGE_NS = 'r1'",
+                                                                                          "path": "/w/pkg/env.py"}]}]
+                assert gaps.questions(["從哪裡來？"], said, "", ["[PASS] /w/pkg/env.py 裡「RANGE_NS」出現 1 處（AST）"], d, receipts=found_in) == \
+                    [("R1", 1, "RANGE_NS 這個常數的值是什麼、在哪裡定義？")]
+                assert gaps.questions(["從哪裡來？"], said, "", ["[PASS] /w/pkg/other.py 裡沒有「RANGE_NS」（AST）"], d) == [], "工具說程式檔裡沒有"
+                in_doc = [{"tool": "code_ast_reader", "items": [{"line": 3, "text": "RANGE_NS 是命名空間", "path": "/w/docs/env.md"}]}]
+                assert gaps.questions(["從哪裡來？"], said, "", [""], d, receipts=in_doc) == [], "收據的那一行在文件裡"
                 # R2：屬性鏈 → 問前面那一段從哪裡來；檔名不算
                 got = ask("由 self.cfg.rate_hz 決定")
                 assert got == [("R2", 1, "self.cfg 是在哪裡建立、從哪裡讀進來的？（self.cfg.rate_hz）")], got
@@ -1312,6 +1434,27 @@ def main():
             turn(q, fake)
             job = last_job()
             assert job["status"] == "failed" and job["answers"][0]["text"] == "回傳 self.cfg.offset 加 1", (job["status"], job["answers"])
+            # 使用者原始問題裡就有的常數（項目省略了它）：R1 不問——領域 session 把原始問題傳給 gaps（第 60 輪（續））
+            os.makedirs("cfg", exist_ok=True)
+            with open("cfg/limits.py", "w", encoding="utf-8") as f:
+                f.write("# 速度的上限\nSPEED_CAP_LOW = 0.3\n")
+            seen = {}
+
+            def whole(reply):
+                def make(msgs):
+                    seen["rid"] = re.findall(r"存檔 #(\d+)", "\n".join(str(m.get("content") or "") for m in msgs))[-1]
+                    return ds("report", answers=[(1, "answered", "上限送到 SPEED_CAP_LOW", [f"#{seen['rid']}"])], reply=reply)
+                return make
+            q = "照 cfg/limits.py：SPEED_CAP_LOW 送到哪裡？"
+            try:
+                fake = FakeChat(main=[task("照 cfg/limits.py 查 SPEED_CAP_LOW 送到哪裡", ["送到哪裡？"]), say("好")],
+                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"),
+                                         fill(args="SPEED_CAP_LOW cfg/limits.py"), whole("第一次"), whole("第二次")])
+                turn(q, fake)
+            finally:
+                shutil.rmtree("cfg", ignore_errors=True)
+            job = last_job()
+            assert job["status"] == "done" and [g["rule"] for g in job.get("gaps") or []] == ["R8"], (job["status"], job.get("gaps"))
 
         def t_constraint_check():
             # 交辦帶著限制、選了會改狀態的一步：程式先交回一次，列出限制的原話與這一步（框架討論紀錄第 49 輪的（G2））——改成回報就不問使用者、
@@ -1395,13 +1538,16 @@ def main():
                          ("cpp_symbol 分開宣告與定義：有本體的定義那一份列 .cpp 的成員函式與標頭檔的類別、不列 ; 結尾的宣告，搜尋那一份照舊", t_cpp_defs),
                          ("交辦的核對看每一句與「、」接的每一段：「。」結尾的句子也算、只抄一段不算（問句由程式整句放進項目、「。」結尾的交回並列出缺的那幾段）、整句抄了就過", t_cover_parts),
                          ("出處把原文的行號寫成 #N：收據裡有某個檔案的第 N 行時交回的說明寫明檔案與存檔，對不到的照舊", t_ref_line),
+                         ("出處寫成 #N 加行號、只寫行號：照收據對到 檔案:行號、附原文（#N 的行號是檔案的或存檔原文的，兩種讀到不同的行照回答的字選、一樣多不認）；"
+                          "在一份文件裡搜的結果只寫 #N 時交回一次問是哪一行", t_archive_lines),
                          ("交辦時分清楚問題、限制與背景：各放進自己的欄、沒有歸屬的交回、問句只放進背景的由程式放進項目、背景與限制只記在 job（第一則訊息與提煉的錨點不放）、評測的紀錄", t_task_context),
                          ("背景與限制不是使用者的原話的由程式拿掉、不交回：交辦照收、job 只記原話的、拿掉的記在 job 與評測的紀錄、改寫的那一段照樣算沒放進", t_context_dropped),
                          ("工具表單填「``」當成沒有參數照樣執行", t_args_backticks_domain),
                          ("交辦帶著限制、選了會改狀態的一步：先交回一次列出限制的原話；改成回報就不問使用者，再選一次同樣的就停在確認關卡", t_constraint_check),
                          ("交辦帶著限制：回報之前先交回一次、列出限制的原話；再回報就收", t_report_constraints),
                          ("第一次回報裡還沒查清楚的地方由程式寫成問句、照項目分組交回一次（常數、屬性鏈、查不到的那一段、沒查過的名稱、引用的那一行；"
-                          "呼叫的屬性鏈不問、存起傳進來的參數問是誰傳的）；寫了值的、規格書的狀態名稱、答完整的不問；交回之後的下一次回報再看一次、只問新的（最多兩次）；"
+                          "呼叫的屬性鏈不問、存起傳進來的參數問是誰傳的）；寫了值的、只是提到程式檔的行（規格書的列、存檔開頭的資料）、使用者問題裡就有的名稱、答完整的不問；"
+                          "交回之後的下一次回報再看一次、只問新的（最多兩次）；"
                           "交回之後用到上限或沒有回覆時照最後一次回報收尾", t_gap_questions),
                          ("原話的核對把全形與半形當成一樣：只差全形與半形、空白的照收、存使用者原本的寫法；「、」寫成「,」照舊拿掉", t_quote_width),
                          ("問句由程式整句放進項目：只抄一段或只放進背景的換成整句、改寫的項目拿掉、一項都沒留下時交回、第二次以後的交辦不放、記在 job 與評測的紀錄", t_ask_items),
