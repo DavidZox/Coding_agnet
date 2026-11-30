@@ -7,7 +7,6 @@
   就是程式檔的 路徑:行號；只是提到程式檔的行不算——規格書的狀態名稱、存檔開頭的資料）、項目與使用者的原始問題裡沒有、回答沒寫值 → 問值與定義在哪；
 - R2 回答用到屬性鏈 a.b.c（第一段小寫、不是檔名）→ 問 a.b 是在哪裡建立、從哪裡讀進來的；
 - R3 回答自己寫了查不到的那一段 → 那一段寫成問句（附那一段裡像程式名稱的字）；
-- R5 項目（使用者的原話）提到、做過的步驟與回答都沒用過的程式名稱 → 問那個名稱；
 - R6 回答引用的那一行（檔案:行號；「第 N 行」「(行 N)」接在前面最近提到的檔案）由程式從檔案讀：說明用的註解看下一行（引用常常差一行），
   註解掉的寫法問實際用的設定在哪，標頭檔的宣告問實作在哪，宣告參數帶預設值問執行時有沒有被設定成別的值，那一行的屬性鏈與常數照 R2、R1——
   後面接著「(」的屬性鏈（呼叫）不問：那一行多半是函式被呼叫的地方，問物件從哪裡來是問偏了（第 55 輪的評測：答對的題目也被問、照著查到用完步數）；
@@ -15,7 +14,8 @@
   傳進來的參數是怎麼來的（那一行在哪個函式、函式有哪些參數照 AST 認；第 56 輪：往上追兩層的題目，第一次交回之後的回報停在「是傳進來的」）；
 - R8 回答的出處只寫了整份 #N、#N 是在一份文件裡搜尋的結果（領域 session 照收據算好傳進來）→ 問是 #N 裡哪一行（寫成 #N: 行號），使用者會看到那一行的
   原文（第 60 輪：規格書表格那一列的開頭就是編號；只寫 #N 的不附）。
-同樣的問句只問一次。每一句記著是從第幾項來的（R1、R2、R3、R6 是那一項的回答，R5 是那一項的原話）：交回的說明照項目分組（message；第 55 輪的
+（R5「項目提到、做過的步驟與回答都沒用過的程式名稱 → 問那個名稱」第 62 輪拿掉：量過 16 次沒有一次讓答案變好，設計筆記 2.106。）
+同樣的問句只問一次。每一句記著是從第幾項來的（那一項的回答）：交回的說明照項目分組（message；第 55 輪的
 評測：兩個模型都把沒分組的問句當成使用者新的追問，查到的也沒寫回那一項）。
 """
 import ast
@@ -156,9 +156,9 @@ def _cites(text):
     return out
 
 
-def questions(items, given, searched, outputs, cwd, whole=None, question="", receipts=()):
+def questions(items, given, outputs, cwd, whole=None, question="", receipts=()):
     """第一次回報 → [(規則, 第幾項, 問句)]。items：要回答的項目（使用者的原話）；given：回報的 answers（項目編號不在 items 裡的不看）；
-    searched：做過的步驟的參數（文字）；outputs：這個 session 每一份結果的原文；cwd：工作目錄（引用的那一行從這裡讀）；whole：出處只寫了整份
+    outputs：這個 session 每一份結果的原文；cwd：工作目錄（引用的那一行從這裡讀）；whole：出處只寫了整份
     #N、#N 是在一份文件裡搜尋的結果的項目 {項目: (#編號, 文件的檔名)}（R8，領域 session 照收據算）；question：使用者的原始問題（裡面就有的
     常數名稱 R1 不問：項目常省略前文提過的名稱，例如「同一筆的又來呢？」）；receipts：這些結果的收據（R1 看收據記的程式檔那一行）。"""
     out, found, files, trees = [], {}, {}, {}
@@ -216,10 +216,6 @@ def questions(items, given, searched, outputs, cwd, whole=None, question="", rec
                     chain_q(m.group(1), k, "R6")
             for c in _CONST.findall(line):
                 const_q(c, said, k, "R6")
-    for k, item in enumerate(items, 1):
-        for n in _NAME.findall(item):
-            if _code_like(n) and n.lower() not in searched.lower() and n.lower() not in said.lower():
-                add("R5", k, _q("gap_unsearched", k=k, name=n))
     for k, (rid, name) in sorted((whole or {}).items()):
         if 1 <= k <= len(items):
             add("R8", k, _q("gap_line", rid=rid, file=name))

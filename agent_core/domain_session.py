@@ -635,9 +635,8 @@ class DomainSession:
             # （同樣的問句、同一項的同一種問句不再問）：往下一層（第 56 輪：第一次交回之後的回報停在「是傳進來的」，下一層的線索這時才看得到）。
             # 寫不出問句的照舊往下，之後不再看
             asked = job.setdefault("gaps", [])
-            searched = " ".join(json.dumps(st.get("params") or st.get("args"), ensure_ascii=False) for st in job["steps"])
             archives = self._archives(job)
-            found = [(r, k, q) for r, k, q in gaps.questions(job["items"], parsed["answers"], searched,
+            found = [(r, k, q) for r, k, q in gaps.questions(job["items"], parsed["answers"],
                                                              [answers.read(p) for _, p in archives], job["cwd"],
                                                              whole=self._whole_doc_refs(job, parsed["answers"], archives), question=job["question"],
                                                              receipts=[answers.load_json(p[:-3] + ".receipt.json") or {} for _, p in archives])

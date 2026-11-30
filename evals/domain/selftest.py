@@ -1329,8 +1329,8 @@ def main():
                     "---\nid: 3\nscript: grep_cmd.py\ncommand: EXECUTE: scripts/grep_cmd.py HOLD_TIMEOUT docs/flow.md\n---\n[PASS] 搜尋「HOLD_TIMEOUT」：共 0 筆\n",
                     "[PASS] 定義 1 處\n## 定義（1）\npkg/cap.py:4: SPEED_CAP_HIGH = 0.9\n"]
 
-            def ask(text, items=("rate 從哪裡來？",), searched=""):
-                return gaps.questions(list(items), [{"item": 1, "status": "answered", "text": text, "refs": []}], searched, outs, d)
+            def ask(text, items=("rate 從哪裡來？",)):
+                return gaps.questions(list(items), [{"item": 1, "status": "answered", "text": text, "refs": []}], outs, d)
             try:
                 # R1：程式檔那一行出現的常數、回答沒寫值 → 問；寫了值的、只在規格書出現的（狀態名稱）不問
                 got = ask("上限送到 SPEED_CAP_LOW")
@@ -1342,17 +1342,17 @@ def main():
                 got = ask("上限送到 SPEED_CAP_HIGH")
                 assert got == [("R1", 1, "SPEED_CAP_HIGH 這個常數的值是什麼、在哪裡定義？")], got
                 said = [{"item": 1, "status": "answered", "text": "上限送到 SPEED_CAP_LOW", "refs": []}]
-                assert gaps.questions(["送到哪裡？"], said, "", outs, d, question="SPEED_CAP_LOW 送到哪裡？") == [], "原始問題裡就有的名稱"
-                assert gaps.questions(["送到哪裡？"], said, "", outs, d) == [("R1", 1, "SPEED_CAP_LOW 這個常數的值是什麼、在哪裡定義？")]
+                assert gaps.questions(["送到哪裡？"], said, outs, d, question="SPEED_CAP_LOW 送到哪裡？") == [], "原始問題裡就有的名稱"
+                assert gaps.questions(["送到哪裡？"], said, outs, d) == [("R1", 1, "SPEED_CAP_LOW 這個常數的值是什麼、在哪裡定義？")]
                 # 收據記的程式檔那一行（code_ast_reader 的定義、呼叫、指定）也算；原文寫「<檔案>.py 裡沒有」、收據的那一行在文件裡的不算
                 said = [{"item": 1, "status": "answered", "text": "命名空間取自 RANGE_NS", "refs": []}]
                 found_in = [{"tool": "code_ast_reader", "path": "/w/pkg/env.py", "items": [{"kind": "assign", "line": 3, "text": "RANGE_NS = 'r1'",
                                                                                           "path": "/w/pkg/env.py"}]}]
-                assert gaps.questions(["從哪裡來？"], said, "", ["[PASS] /w/pkg/env.py 裡「RANGE_NS」出現 1 處（AST）"], d, receipts=found_in) == \
+                assert gaps.questions(["從哪裡來？"], said, ["[PASS] /w/pkg/env.py 裡「RANGE_NS」出現 1 處（AST）"], d, receipts=found_in) == \
                     [("R1", 1, "RANGE_NS 這個常數的值是什麼、在哪裡定義？")]
-                assert gaps.questions(["從哪裡來？"], said, "", ["[PASS] /w/pkg/other.py 裡沒有「RANGE_NS」（AST）"], d) == [], "工具說程式檔裡沒有"
+                assert gaps.questions(["從哪裡來？"], said, ["[PASS] /w/pkg/other.py 裡沒有「RANGE_NS」（AST）"], d) == [], "工具說程式檔裡沒有"
                 in_doc = [{"tool": "code_ast_reader", "items": [{"line": 3, "text": "RANGE_NS 是命名空間", "path": "/w/docs/env.md"}]}]
-                assert gaps.questions(["從哪裡來？"], said, "", [""], d, receipts=in_doc) == [], "收據的那一行在文件裡"
+                assert gaps.questions(["從哪裡來？"], said, [""], d, receipts=in_doc) == [], "收據的那一行在文件裡"
                 # R2：屬性鏈 → 問前面那一段從哪裡來；檔名不算
                 got = ask("由 self.cfg.rate_hz 決定")
                 assert got == [("R2", 1, "self.cfg 是在哪裡建立、從哪裡讀進來的？（self.cfg.rate_hz）")], got
@@ -1360,10 +1360,9 @@ def main():
                 # R3：自己寫了查不到的那一段 → 那一段寫成問句（附像程式名稱的字）
                 got = ask("rate 用 5.0；input_topic 的來源未找到")
                 assert got == [("R3", 1, "還沒查到的：「input_topic 的來源未找到」——input_topic 要從哪個檔案或名稱查？")], got
-                # R5：項目提到、步驟與回答都沒用過的程式名稱 → 問；步驟查過的不問
+                # 項目提到、步驟與回答都沒用過的程式名稱不問（第 62 輪拿掉 R5：量過 16 次沒有一次讓答案變好）
                 got = ask("是 5.0", items=("rate_hz 的預設值是多少？",))
-                assert got == [("R5", 1, "第 1 項提到的 rate_hz 還沒查過：rate_hz 裡跟這一項有關的是什麼？")], got
-                assert ask("是 5.0", items=("rate_hz 的預設值是多少？",), searched='"rate_hz" ndemo') == []
+                assert got == [], ("項目提到的名稱不再問", got)
                 # R6：引用的那一行由程式讀——宣告參數帶預設值、標頭檔的宣告（只寫檔名：工作目錄裡唯一的一個）、註解掉的寫法、說明用的註解看下一行
                 got = ask("預設 5.0（ndemo/src/demo_node.cpp:6）")
                 assert got == [("R6", 1, "rate_hz 在 demo_node.cpp 第 6 行宣告了預設值：實際執行時有沒有被 launch 檔或設定檔設定成別的值？")], got
@@ -1385,9 +1384,9 @@ def main():
                 assert got == [("R7", 1, "value 是呼叫 set 時傳進來的：是哪裡呼叫 set、傳進來的 value 是怎麼來的？")], got
                 # 答完整的：沒有要問的；項目編號不在項目裡的回答不看
                 assert ask("rate 的預設值是 5.0（ndemo/src/demo_node.cpp:7 讀進 rate_）") == []
-                assert gaps.questions(["a 是多少？"], [{"item": 3, "status": "answered", "text": "由 self.cfg.rate_hz 決定", "refs": []}], "", outs, d) == []
+                assert gaps.questions(["a 是多少？"], [{"item": 3, "status": "answered", "text": "由 self.cfg.rate_hz 決定", "refs": []}], outs, d) == []
                 # 交回的說明照項目分組：每一項列出原話與它的問句
-                found = [("R2", 2, "q2"), ("R1", 1, "q1a"), ("R5", 1, "q1b")]
+                found = [("R2", 2, "q2"), ("R1", 1, "q1a"), ("R3", 1, "q1b")]
                 text = gaps.message(["甲是多少？", "乙在哪？"], found)
                 assert "第 1 項（甲是多少？）：\n- q1a\n- q1b\n第 2 項（乙在哪？）：\n- q2" in text and "不是使用者新的問題" in text, text
             finally:
@@ -1578,8 +1577,8 @@ def main():
                          ("工具表單填「``」當成沒有參數照樣執行", t_args_backticks_domain),
                          ("交辦帶著限制、選了會改狀態的一步：先交回一次列出限制的原話；改成回報就不問使用者，再選一次同樣的就停在確認關卡", t_constraint_check),
                          ("交辦帶著限制：回報之前先交回一次、列出限制的原話；再回報就收", t_report_constraints),
-                         ("第一次回報裡還沒查清楚的地方由程式寫成問句、照項目分組交回一次（常數、屬性鏈、查不到的那一段、沒查過的名稱、引用的那一行；"
-                          "呼叫的屬性鏈不問、存起傳進來的參數問是誰傳的）；寫了值的、只是提到程式檔的行（規格書的列、存檔開頭的資料）、使用者問題裡就有的名稱、答完整的不問；"
+                         ("第一次回報裡還沒查清楚的地方由程式寫成問句、照項目分組交回一次（常數、屬性鏈、查不到的那一段、引用的那一行；"
+                          "呼叫的屬性鏈不問、存起傳進來的參數問是誰傳的）；寫了值的、只是提到程式檔的行（規格書的列、存檔開頭的資料）、使用者問題裡就有的名稱、項目提到卻沒查過的名稱（第 62 輪拿掉）、答完整的不問；"
                           "交回之後的下一次回報再看一次、只問新的（最多兩次）；"
                           "交回之後用到上限或沒有回覆時照最後一次回報收尾", t_gap_questions),
                          ("原話的核對把全形與半形當成一樣：只差全形與半形、空白的照收、存使用者原本的寫法；「、」寫成「,」照舊拿掉", t_quote_width),
