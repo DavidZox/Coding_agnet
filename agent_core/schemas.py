@@ -65,12 +65,12 @@ def agent_reply_schema(tasks=False, items=0):
     return {"type": "object", "properties": props, "required": list(props)}
 
 
-def domain_session_schema(domains, items):
+def domain_session_schema(domains, items, states=("domains", "skill", "report")):
     """領域 session 每一輪的回覆（agent_core/domain_session.py，F4）：state 是三種之一——domains（選領域）、skill（用一個技能：只寫名稱，
     參數在下一輪的表單填，domain_form_schema）、report（回報）。欄位都要寫（用不到的寫空的），程式照 state 取用與核對；欄位的順序就是
-    生成的順序（先寫理由與狀態，最後一句 reply）。"""
+    生成的順序（先寫理由與狀態，最後一句 reply）。states：這一輪可以寫的 state（用到上限、請它照做到的回報時只有 report）。"""
     props = {"thought": _text(REPLY_THOUGHT_CHARS),
-             "state": {"type": "string", "enum": ["domains", "skill", "report"]},
+             "state": {"type": "string", "enum": list(states)},
              "domains": {"type": "array", "items": {"type": "string", "enum": list(domains)}, "maxItems": max(1, len(domains))},
              "skill": _text(DOMAIN_SKILL_CHARS),
              "answers": {"type": "array", "items": _answer(max(1, items)), "maxItems": max(1, items)},

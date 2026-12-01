@@ -26,7 +26,8 @@
   cpp_symbol 先列有本體的定義（code_defs --has：.cpp 的成員函式、標頭檔的類別；; 結尾的宣告不列），再搜名稱（宣告與用到的地方）；
   程式照收據算的彙整（AST 的定義、呼叫與 import 每個檔案幾處、總共幾處；名稱符合的檔案扣掉不含的子目錄）存成 #編號、接在技能的狀態後面，
   回報的總數照它寫、出處寫它的 #編號就過核對；
-- 狀態與上限：第一輪不是選領域、回覆不是 JSON、重選領域超過上限、技能用完上限；
+- 狀態與上限：第一輪不是選領域、回覆不是 JSON、重選領域超過上限、技能用完上限；技能或輪數用到上限、還沒回報過時交回一次請它照做到的回報
+  （這一輪只能回報、照舊核對、不再交回；回覆不能用的照做到的收尾；第 19 步的 (A)）；
 - 確認關卡：停下來、主 session 轉問使用者（Web）、不同意 → [DENIED] 交給它接著做；
 - 長的結果照舊提煉（錨點是交辦的子目標與項目）；
 - 主 session 依報告回答的核對（出處不在報告 → 交回修一次；漏了報告這一項寫的編號或數字 → 交回修一次，名稱不核對）；同一個問題再交辦時
@@ -793,6 +794,64 @@ def main():
             job = last_job()
             assert job["status"] == "stopped" and len(job["steps"]) == 2, (job["status"], len(job["steps"]))
 
+        def t_cap_report():
+            # 第 19 步的 (A)：技能或輪數用到上限、還沒回報過 → 程式交回一則請它照做到的回報（這一輪 schema 的 state 只有 report）、回報照舊核對、
+            # 帶回主 session（狀態照舊是 stopped）；沒過核對的標出來、不再交回；回覆不能用的照做到的收尾；回報過的照最後一次回報（t_gap_questions）
+            def cite(text, ref=None):
+                def make(msgs):
+                    rid = re.findall(r"存檔 #(\d+)", "\n".join(str(m.get("content") or "") for m in msgs))[-1]
+                    return ds("report", answers=[(1, "answered", text, [ref or f"#{rid}"])], reply="照做到的")
+                return make
+            saved = domain_session.DOMAIN_STEPS_MAX
+            domain_session.DOMAIN_STEPS_MAX = 2
+            try:
+                fake = FakeChat(main=[task("找 alpha 定義在哪", ["alpha 定義在哪？"]), say("好")],
+                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args="beta"),
+                                         ds("skill", skill="search_text"), fill(args="alpha"), cite("alpha 定義在 pkg/mod.py")])
+                turn("alpha 定義在哪？", fake)
+                job = last_job()
+                assert job["status"] == "stopped" and len(job["steps"]) == 2, (job["status"], len(job["steps"]))
+                assert job["answers"] and job["answers"][0]["text"] == "alpha 定義在 pkg/mod.py" and not job["problems"], (job["answers"], job["problems"])
+                assert "技能用了 2 次（上限），照做到的回報" in job["result"]["note"], job["result"]["note"]
+                last_call = [c for c in fake.calls if c["role"] == "session"][-1]
+                assert last_call["format"]["properties"]["state"]["enum"] == ["report"], "這一輪只能回報"
+                asked = last_call["messages"][-1]["content"]
+                assert "技能用了 2 次（上限）" in asked and "不能再用技能" in asked, asked[:300]
+                assert any(b["why"] == "技能用了 2 次（上限）：請它照做到的回報一次" for b in job["blocked"]), job["blocked"]
+                main_seen = "\n".join(str(m.get("content") or "") for m in [c for c in fake.calls if c["role"] == "main"][-1]["messages"])
+                assert "alpha 定義在 pkg/mod.py" in main_seen and "照做到的回報" in main_seen, "回報帶回主 session"
+                # 回報沒過核對（出處對不到）：標出來帶回、不再交回
+                fake = FakeChat(main=[task("找 alpha 定義在哪", ["alpha 定義在哪？"]), say("好")],
+                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args="beta"),
+                                         ds("skill", skill="search_text"), fill(args="alpha"), cite("alpha 定義在 pkg/mod.py", "#999"),
+                                         ds("report", answers=[(1, "answered", "不該再被問", [])])])
+                turn("alpha 定義在哪？", fake)
+                job = last_job()
+                assert job["status"] == "stopped" and job["problems"].get("1"), job["problems"]
+                assert len(fake.q["session"]) == 1, "沒過核對也不再交回修"
+                assert "⚠️ 沒有通過核對" in job["result"]["report"], job["result"]["report"][-400:]
+                # 回覆不是 JSON（兩次）：照做到的收尾
+                fake = FakeChat(main=[task("找 alpha 定義在哪", ["alpha 定義在哪？"]), say("好")],
+                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args="beta"),
+                                         ds("skill", skill="search_text"), fill(args="alpha"), "RAW:不是 JSON", "RAW:還是不是 JSON"])
+                turn("alpha 定義在哪？", fake)
+                job = last_job()
+                assert job["status"] == "stopped" and not job["answers"] and "照做到的收尾" in job["result"]["note"], (job["answers"], job["result"]["note"])
+            finally:
+                domain_session.DOMAIN_STEPS_MAX = saved
+            # 輪數用到上限也一樣
+            saved = domain_session.DOMAIN_TURNS_MAX
+            domain_session.DOMAIN_TURNS_MAX = 2
+            try:
+                fake = FakeChat(main=[task("找 alpha 定義在哪", ["alpha 定義在哪？"]), say("好")],
+                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args="alpha"),
+                                         cite("alpha 定義在 pkg/mod.py")])
+                turn("alpha 定義在哪？", fake)
+            finally:
+                domain_session.DOMAIN_TURNS_MAX = saved
+            job = last_job()
+            assert job["status"] == "stopped" and job["answers"] and "回了 2 輪還沒有回報（上限），照做到的回報" in job["result"]["note"], job["result"]["note"]
+
         def t_domain_unreachable():
             # 第 15 步第 1 條：領域的工具回連不到正在跑的系統 → 那個領域這一次交辦拿掉、交回重選；再選它擋下、schema 的選項也拿掉；
             # 程式要的重選不算在上限裡；同一個工具回別的錯誤照舊；程式認的字跟 Docker 工具寫的一樣
@@ -1494,6 +1553,7 @@ def main():
             assert job["status"] == "stopped" and len(job["steps"]) == 1, (job["status"], len(job["steps"]))
             assert job["answers"] and job["answers"][0]["text"] == "回傳 self.cfg.offset 加 1", job["answers"]
             assert "照最後一次回報收尾" in job["result"]["note"] and job["result"]["report"].count("回傳 self.cfg.offset 加 1") == 1, job["result"]["note"]
+            assert not any("請它照做到的回報一次" in b["why"] for b in job["blocked"]), "回報過的不再請它回報"
             # 交回之後模型沒有回覆（兩次都不是 JSON）：一樣照最後一次回報收尾
             fake = FakeChat(main=[task("找 pkg 的 alpha 回傳什麼", ["pkg 的 alpha 回傳什麼？"]), say("好")],
                             session=[ds("domains", domains=["repo_analysis"]),
@@ -1599,6 +1659,8 @@ def main():
                          ("出處寫有骨架的技能的彙整：核對連同同一步的其他結果（名稱在節點的結果裡不交回、都沒有的照舊交回、不是彙整的 #編號只看那一份）", t_totals_sources),
                          ("回退換技能", t_composite_switch),
                          ("路徑有好幾個交回決定、0 筆照實交回", t_composite_need_and_empty), ("狀態與上限", t_states_limits),
+                         ("技能或輪數用到上限、還沒回報過：交回一次請它照做到的回報（這一輪只能回報）、回報照舊核對、帶回主 session；"
+                          "沒過核對的標出來不再交回；回覆不是 JSON 照做到的收尾", t_cap_report),
                          ("領域的工具回連不到正在跑的系統：那個領域這一次交辦拿掉、交回重選、再選擋下、schema 不列、程式要的重選不算上限；別的錯誤照舊", t_domain_unreachable),
                          ("ROS 節點的參數與預設值：node_params 列出 C++ 與 Python 節點宣告參數的那幾行", t_node_params), ("確認關卡", t_guard), ("確認關卡寫出之前做過同樣的動作（領域 session 的說明與交回主模型的文字）", t_guard_previous_domain), ("使用者這一句話裡拒絕過的技能：換參數再選不再問、記成拒絕；查詢照常執行；同一回合再交辦也不問；下一句話照常問", t_denied_again), ("派工單的參數解析就錯時確認關卡不問（腳本自己會拒絕）", t_guard_send_parse_error), ("長的結果照舊提煉", t_long_output), ("再交辦帶著上一次的經過", t_previous),
                          ("主 session 依報告回答的核對", t_main_check), ("依報告回答漏了報告的編號與數字：交回修一次", t_kept),

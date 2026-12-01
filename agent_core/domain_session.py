@@ -23,7 +23,8 @@
    結果、數字與名稱在出處裡、查不到的寫原因），沒過的交回修一次；整理成報告交回主 session（F6）。第一次回報裡還沒查清楚的地方（常數沒寫值、
    屬性鏈、自己寫了查不到、項目提到卻沒查過的名稱、引用的那一行）先由程式寫成問句、照項目分組交回（gaps.py；框架討論紀錄第 55 輪）；交回過的，
    下一次回報再看一次、只問新的（往下一層，最多看 DOMAIN_GAP_CHECKS_MAX 次；第 56 輪）。
-   回報過、被交回之後用到上限或模型沒有回覆的，照最後一次回報收尾（_end）。
+   回報過、被交回之後用到上限或模型沒有回覆的，照最後一次回報收尾（_end）；還沒回報過就用到上限的，先交回一則請它照做到的回報（_cap_report：
+   這一輪只能回報，照舊核對、不再交回；回覆不能用的照做到的收尾；框架討論紀錄第 19 步的 (A)）。
 確認關卡：會改狀態的工具停下來（need_user），主 session 轉問使用者，resume 接回同一步；拒絕就把 [DENIED] 交給它接著做；cancel 照做到的收尾。
 使用者這一句話裡拒絕過的技能（這個 job 的步驟、同一回合之前的交辦：start 的 denied）再選、又是要問的寫法：不問、不執行，直接記成拒絕（_denied_again）。
 回覆不是 JSON 或空的重問一次；寫到字串上限被截斷的不執行、重問一次。對話太長時，送給模型的那一份把舊的結果換成存檔編號（存著的對話不動）。
@@ -239,12 +240,33 @@ class DomainSession:
 
     def _end(self, job, status, why, rest=""):
         """用到上限或模型沒有回覆的收尾：回報過、被交回之後沒有再回報的，照最後一次回報收尾（answers 與總結帶回主 session、照舊核對；
-        框架討論紀錄第 55 輪的（R55a）②——第 55 輪的評測：交回問句之後照著查到用完步數，對的第一次回報跟著丟了）；沒回報過的照做到的收尾。"""
+        框架討論紀錄第 55 輪的（R55a）②——第 55 輪的評測：交回問句之後照著查到用完步數，對的第一次回報跟著丟了）；沒回報過、用到上限的
+        先請它照做到的回報一次（_cap_report）；還是沒有回報的照做到的收尾。"""
         last = job.get("last_report")
+        if not last and status == "stopped":
+            done = self._cap_report(job, why)
+            if done:
+                return done
         if not last:
             return self._finish(job, status, note=f"{why}，{rest}" if rest else why)
         return self._finish(job, status, note=f"{why}，照最後一次回報收尾（交回之後沒有再回報）", reply=last["reply"], answered=last["answers"],
                             problems=self._problems(job, last["answers"]))
+
+    def _cap_report(self, job, why):
+        """技能或輪數用到上限、還沒回報過：交回一則請它照做到的回報（框架討論紀錄第 19 步的 (A)；設計筆記 2.115——容器與 ROS 2 的情境，
+        十次用完的交辦 26b 14 次裡 13 次沒回報過，報告每一項「（沒有回答）」，第 10 步收到的訊息內容跟著丟了）。這一輪的 schema 的 state 只有
+        report；回報照 _problems 核對、帶著核對的結果收尾（狀態照舊是 stopped；不再交回修、不問程式寫的問句、不對照限制：沒有步數了）。
+        回覆不是 JSON、state 不是 report 或沒有 answers 回 None（照做到的收尾）。"""
+        self._tell(job, _s("cap_report", why=why), f"{why}：請它照做到的回報一次")
+        parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), states=("report",)), parse_reply)
+        if parsed is None:
+            return None
+        job["turns"] += 1
+        job["messages"].append({"role": "assistant", "content": raw})
+        if parsed["state"] != "report" or not parsed["answers"]:
+            return None
+        return self._finish(job, "stopped", note=f"{why}，照做到的回報", reply=parsed["reply"], answered=parsed["answers"],
+                            problems=self._problems(job, parsed["answers"]))
 
     def _tell(self, job, text, short):
         """程式交給模型的一則（擋下、交回改的說明）。"""
