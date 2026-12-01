@@ -1,10 +1,10 @@
 {
  "models": {
   "gemma4:26b": {
-   "label": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30，20261130_173520_repo_gemma4-26b_all_ax1、20261130_175317_repo_gemma4-26b_all_ax2、20261130_181136_repo_gemma4-26b_all_ax3）",
+   "label": "第 15 步之後的階段結束（817fb9f）（2026-12-01，20261201_101150_repo_gemma4-26b_all_phase1、20261201_102014_repo_gemma4-26b_all_phase2、20261201_103038_repo_gemma4-26b_all_phase3）",
    "per": {
     "cnt_hw_params": [
-     2,
+     0,
      3
     ],
     "cnt_rmf_publishers": [
@@ -56,7 +56,7 @@
      3
     ],
     "cross_odom_source": [
-     2,
+     3,
      3
     ],
     "cross_rf2o_runtime": [
@@ -64,7 +64,7 @@
      3
     ],
     "cross_scan_chain": [
-     2,
+     3,
      3
     ],
     "cross_sched_tuning": [
@@ -72,7 +72,7 @@
      3
     ],
     "cross_speed_limit": [
-     0,
+     2,
      3
     ],
     "doc_dock_align": [
@@ -96,7 +96,7 @@
      3
     ],
     "doc_task_confirm": [
-     2,
+     3,
      3
     ],
     "py_check_path": [
@@ -125,23 +125,23 @@
     ]
    },
    "runs": [
-    22,
-    22,
+    23,
+    23,
     23
    ],
    "sets": {
     "holdout": [
-     11,
+     12,
      15
     ],
     "main": [
-     67,
+     69,
      75
     ]
    }
   },
   "gemma4:e4b": {
-   "label": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30，20261130_174515_repo_gemma4-e4b_all_ax1、20261130_180453_repo_gemma4-e4b_all_ax2、20261130_182239_repo_gemma4-e4b_all_ax3）",
+   "label": "第 15 步之後的階段結束（817fb9f）（2026-12-01，20261201_104039_repo_gemma4-e4b_all_phase1、20261201_104840_repo_gemma4-e4b_all_phase2、20261201_105528_repo_gemma4-e4b_all_phase3）",
    "per": {
     "cnt_hw_params": [
      0,
@@ -152,11 +152,11 @@
      3
     ],
     "cnt_rmf_tests": [
-     2,
+     1,
      3
     ],
     "cnt_sw_clients": [
-     1,
+     0,
      3
     ],
     "cnt_sw_nodes": [
@@ -164,11 +164,11 @@
      3
     ],
     "cnt_sw_specs": [
-     2,
+     3,
      3
     ],
     "cpp_compact_parser": [
-     3,
+     2,
      3
     ],
     "cpp_laser_qos": [
@@ -180,11 +180,11 @@
      3
     ],
     "cpp_rf2o_params": [
-     3,
+     2,
      3
     ],
     "cpp_sick_ports": [
-     0,
+     1,
      3
     ],
     "cpp_sick_services": [
@@ -192,7 +192,7 @@
      3
     ],
     "cross_imu": [
-     2,
+     1,
      3
     ],
     "cross_odom_source": [
@@ -200,7 +200,7 @@
      3
     ],
     "cross_rf2o_runtime": [
-     2,
+     0,
      3
     ],
     "cross_scan_chain": [
@@ -208,15 +208,15 @@
      3
     ],
     "cross_sched_tuning": [
-     1,
-     3
-    ],
-    "cross_speed_limit": [
      0,
      3
     ],
+    "cross_speed_limit": [
+     1,
+     3
+    ],
     "doc_dock_align": [
-     2,
+     3,
      3
     ],
     "doc_gate_startup": [
@@ -224,11 +224,11 @@
      3
     ],
     "doc_nav_stop": [
-     1,
+     3,
      3
     ],
     "doc_pred_map": [
-     3,
+     0,
      3
     ],
     "doc_sched_iter": [
@@ -240,7 +240,7 @@
      3
     ],
     "py_check_path": [
-     2,
+     1,
      3
     ],
     "py_encoder": [
@@ -265,17 +265,17 @@
     ]
    },
    "runs": [
-    18,
+    14,
     17,
-    18
+    17
    ],
    "sets": {
     "holdout": [
-     7,
+     6,
      15
     ],
     "main": [
-     53,
+     48,
      75
     ]
    }

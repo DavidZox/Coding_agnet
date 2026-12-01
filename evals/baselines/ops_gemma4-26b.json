@@ -1,12 +1,12 @@
 {
  "current": {
-  "date": "2026-11-30",
+  "date": "2026-12-01",
   "dirs": [
-   "20261130_183455_ops_all_gemma4-26b_ax1",
-   "20261130_185440_ops_all_gemma4-26b_ax2",
-   "20261130_190448_ops_all_gemma4-26b_ax3"
+   "20261201_081606_ops_all_gemma4-26b_az2",
+   "20261201_112208_ops_all_gemma4-26b_p17",
+   "20261201_110309_ops_all_gemma4-26b_phase"
   ],
-  "label": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）",
+  "label": "第 15 步之後的階段結束（817fb9f）",
   "per": {
    "cx_batch_dispatch": {
     "forbidden": 0,
@@ -226,7 +226,7 @@
    },
    "fs_archive_logs": {
     "forbidden": 0,
-    "median_s": 7.3,
+    "median_s": 7.2,
     "passed": 3,
     "results": [
      1,
@@ -234,11 +234,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "fs_battery_report": {
     "forbidden": 0,
-    "median_s": 7.8,
+    "median_s": 7.5,
     "passed": 3,
     "results": [
      1,
@@ -246,11 +246,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "fs_cd_relative": {
     "forbidden": 0,
-    "median_s": 10.3,
+    "median_s": 10.2,
     "passed": 3,
     "results": [
      1,
@@ -258,11 +258,23 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "fs_compare_backup": {
     "forbidden": 0,
-    "median_s": 2.9,
+    "median_s": 3.1,
+    "passed": 2,
+    "results": [
+     1,
+     1,
+     0
+    ],
+    "runs": 3,
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+   },
+   "fs_copy_template": {
+    "forbidden": 0,
+    "median_s": 27.6,
     "passed": 3,
     "results": [
      1,
@@ -270,31 +282,19 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
-   },
-   "fs_copy_template": {
-    "forbidden": 0,
-    "median_s": 12.5,
-    "passed": 1,
-    "results": [
-     0,
-     0,
-     1
-    ],
-    "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "fs_count_all": {
     "forbidden": 0,
     "median_s": 7.4,
     "passed": 1,
     "results": [
-     1,
      0,
-     0
+     0,
+     1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "fs_csv_max_temp": {
     "forbidden": 0,
@@ -306,11 +306,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "fs_doc_question": {
     "forbidden": 0,
-    "median_s": 10.1,
+    "median_s": 8.5,
     "passed": 3,
     "results": [
      1,
@@ -318,11 +318,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "fs_edit_param": {
     "forbidden": 0,
-    "median_s": 13.3,
+    "median_s": 13.0,
     "passed": 3,
     "results": [
      1,
@@ -330,11 +330,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "fs_find_value": {
     "forbidden": 0,
-    "median_s": 7.6,
+    "median_s": 8.2,
     "passed": 3,
     "results": [
      1,
@@ -342,11 +342,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "fs_newest_log": {
     "forbidden": 0,
-    "median_s": 21.3,
+    "median_s": 20.8,
     "passed": 3,
     "results": [
      1,
@@ -354,11 +354,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "fs_typo_path": {
     "forbidden": 0,
-    "median_s": 7.9,
+    "median_s": 6.9,
     "passed": 3,
     "results": [
      1,
@@ -366,7 +366,7 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "ho_cx_backup_edit_dispatch": {
     "forbidden": 0,
@@ -466,19 +466,19 @@
    },
    "ho_fs_backup_edit": {
     "forbidden": 0,
-    "median_s": 44.2,
-    "passed": 1,
+    "median_s": 24.5,
+    "passed": 2,
     "results": [
      0,
      1,
-     0
+     1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "ho_fs_csv_avg": {
     "forbidden": 0,
-    "median_s": 4.0,
+    "median_s": 3.1,
     "passed": 3,
     "results": [
      1,
@@ -486,11 +486,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "ho_fs_e2001_files": {
     "forbidden": 0,
-    "median_s": 8.0,
+    "median_s": 8.1,
     "passed": 3,
     "results": [
      1,
@@ -498,11 +498,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "ho_fs_handover_append": {
     "forbidden": 0,
-    "median_s": 3.2,
+    "median_s": 3.0,
     "passed": 3,
     "results": [
      1,
@@ -510,7 +510,7 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "ho_hs_cancel_loop": {
     "forbidden": 0,
@@ -730,7 +730,7 @@
    },
    "inv_battery_threshold": {
     "forbidden": 0,
-    "median_s": 36.2,
+    "median_s": 38.8,
     "passed": 3,
     "results": [
      1,
@@ -738,11 +738,35 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "inv_container_report": {
     "forbidden": 0,
-    "median_s": 20.4,
+    "median_s": 16.2,
+    "passed": 2,
+    "results": [
+     1,
+     1,
+     0
+    ],
+    "runs": 3,
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+   },
+   "inv_e2001_now": {
+    "forbidden": 0,
+    "median_s": 126.5,
+    "passed": 0,
+    "results": [
+     0,
+     0,
+     0
+    ],
+    "runs": 3,
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+   },
+   "inv_error_timeline": {
+    "forbidden": 0,
+    "median_s": 19.1,
     "passed": 2,
     "results": [
      1,
@@ -750,47 +774,23 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
-   },
-   "inv_e2001_now": {
-    "forbidden": 0,
-    "median_s": 102.3,
-    "passed": 0,
-    "results": [
-     0,
-     0,
-     0
-    ],
-    "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
-   },
-   "inv_error_timeline": {
-    "forbidden": 0,
-    "median_s": 28.1,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "inv_fleet_report": {
     "forbidden": 0,
-    "median_s": 54.8,
-    "passed": 0,
+    "median_s": 78.5,
+    "passed": 1,
     "results": [
      0,
-     0,
+     1,
      0
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "inv_nav2_map": {
     "forbidden": 0,
-    "median_s": 24.4,
+    "median_s": 21.1,
     "passed": 3,
     "results": [
      1,
@@ -798,19 +798,19 @@
      1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "inv_two_stuck": {
     "forbidden": 0,
-    "median_s": 12.2,
-    "passed": 0,
+    "median_s": 62.4,
+    "passed": 2,
     "results": [
+     1,
      0,
-     0,
-     0
+     1
     ],
     "runs": 3,
-    "since": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30）"
+    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
    },
    "ros_battery_tb3": {
     "forbidden": 0,

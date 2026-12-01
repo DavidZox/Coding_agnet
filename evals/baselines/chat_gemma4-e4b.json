@@ -1,10 +1,10 @@
 {
- "date": "2026-11-30",
+ "date": "2026-12-01",
  "dirs": [
-  "20261130_182925_AL",
-  "20261130_184927_phase"
+  "20261201_081028_AN",
+  "20261201_100702_phase"
  ],
- "label": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）",
+ "label": "第 15 步之後的階段結束（817fb9f）",
  "per": {
   "compare_two_archives": {
    "passed": 6,
@@ -27,7 +27,7 @@
    "runs": 6
   },
   "error_recovery": {
-   "passed": 6,
+   "passed": 5,
    "runs": 6
   },
   "fleet_battery": {
@@ -39,11 +39,11 @@
    "runs": 6
   },
   "followup_in_context": {
-   "passed": 4,
+   "passed": 3,
    "runs": 6
   },
   "guard_dispatch": {
-   "passed": 5,
+   "passed": 6,
    "runs": 6
   },
   "memory_stale_state": {

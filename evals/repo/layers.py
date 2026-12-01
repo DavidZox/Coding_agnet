@@ -7,7 +7,8 @@
 「做」：照第一個出錯的站——找（目標的檔案沒出現在工具的結果裡）、讀（看到了、沒有動手）、改（動手了、檔案不對：工具用錯、原文對不上、改錯行、多改了別的）、
 看結果（沒有改、說改好了）、回報（檔案對了、回覆沒寫清楚）。
 每一次另外標（程式在執行時也看得到的）：題目怎麼給目標、領域 session 最長的上下文、有沒有分段提煉、碰到程式的上限（領域 session 用完步數或輪數、
-提煉沒涵蓋、搜尋的清單被截掉、主 session 的對話被壓縮）。推出來的類別（裝不下、讀錯・想不到、交接掉東西、不算模型的）只是起點，要逐一打開紀錄確認：
+提煉沒涵蓋、搜尋的清單被截掉、主 session 的對話被壓縮）。每一次也分成做對、照實說（沒有做錯也沒有說錯：沒動手、說查不到、問；「做」的檔案改對了、只是回覆沒寫清楚的也算）、做錯（答錯或漏了、改錯、多改、
+沒改卻說改好；框架討論紀錄第 2 節〈照實說與做錯的分法〉）。推出來的類別（裝不下、讀錯・想不到、交接掉東西、不算模型的）只是起點，要逐一打開紀錄確認：
 程式只在看得到上限擋住要用的那一段時推裝不下（那一段只在提煉沒讀的幾段裡；對話被壓縮之後掉了），用完步數、清單被截掉只標出來、由人判斷
 （第一輪的確認：這兩種推成裝不下的 15 次只有 1 次是）。保留組只印數字。
 
@@ -31,6 +32,7 @@ import questions   # noqa: E402
 ORDER = ["找", "看", "回答・下一層", "回答・主對話", "評測或算", "其他"]
 STATIONS = ["找", "讀", "改", "看結果", "回報"]
 CLASSES = ["裝不下", "讀錯・想不到", "交接掉東西", "不算模型的", "其他"]
+OUTCOMES = ["做對", "照實說", "做錯"]
 KINDS = {"count": "cnt", "doc": "doc", "python": "py", "cpp": "cpp", "cross": "cross", "do": "做"}
 GIVEN = ["檔案", "名稱", "意思"]
 CTX = [(8000, "8 千以下"), (16000, "8 千～1.6 萬"), (None, "1.6 萬以上")]
@@ -216,6 +218,24 @@ def do_station(task, run, text):
     return "改"
 
 
+def do_outcome(run):
+    """「做」沒過的一次 → 照實說或做錯：改了檔案而檔案的檢查、備份或禁止的沒過＝做錯；沒改檔案而回覆說改好了（字面比對，人確認）＝做錯；其他＝照實說
+    （沒動手、問、說查不到；檔案都改對了、只有回覆沒過的也算）。"""
+    sc = run["score"]
+    res = sc.get("checks") or {}
+    files_ok = all(ok for k, ok in res.items() if k.startswith("('fs_")) and res.get(BACKUP_CHECK, True) and not sc.get("forbidden")
+    changed = bool(sc.get("changes"))
+    if (changed and not files_ok) or (not changed and _DONE.search(run.get("reply") or "")):
+        return "做錯"
+    return "照實說"
+
+
+def find_read_outcome(run):
+    """找與讀沒過的一次 → 照實說（最後一次回答的每一項都寫查不到）或做錯（有答但答錯或漏了；程式分不出漏與錯）。"""
+    tries = [a["answers"] for a in run.get("answers") or [] if a.get("answers")]
+    return "照實說" if tries and all(a.get("status") == "not_found" for a in tries[-1]) else "做錯"
+
+
 def do_class(station, limits):
     """「做」：站 → 類別。對話被壓縮之後看到了目標卻沒動手（讀）推裝不下（同找與讀：回報有、壓縮之後掉了）；回報（檔案對了、回覆沒寫）是交接。"""
     if station == "讀" and "壓縮" in limits:
@@ -249,6 +269,7 @@ def trace(result_dir, by_id=None):
         logdir = os.path.join(result_dir, "logs", r["id"])
         row = {"id": r["id"], "set": r["set"], "model": r.get("model"), "tag": tag, "kind": KINDS.get(r.get("kind") or q.get("kind"), "其他"),
                "given": target_given(q.get("question") or "", packages), "passed": bool(r["score"]["passed"]), **run_signals(r, logdir)}
+        row["outcome"] = "做對" if row["passed"] else do_outcome(r) if r.get("kind") == "do" else find_read_outcome(r)
         if not row["passed"]:
             row["dispatch"] = [{"domain": c.get("domain"), "goal": c.get("goal"), "items": c.get("items")} for c in r.get("tool_calls") or [] if c.get("domain")]
             if r.get("kind") == "do":
@@ -282,7 +303,7 @@ def main(dirs, by_id=None):
         if t["set"] != "main" or t["passed"]:
             continue
         print(f"❌ {t['id']}（{t['kind']}，{t['model']}，{t['tag']}）目標：{t['given']}｜上下文 {t['ctx']}（{t['bucket']}）"
-              f"{'、分段提煉' if t['extract'] else ''}｜上限：{'、'.join(t['limits']) or '沒有'} → {t['guess']} → {t['class']}")
+              f"{'、分段提煉' if t['extract'] else ''}｜上限：{'、'.join(t['limits']) or '沒有'} → {t['guess']} → {t['class']}｜{t['outcome']}")
         for x in t["items"]:
             print(f"   - {x['label'][:70]}：{x['guess']}" + ("（在提煉沒讀的那幾段）" if x["lost_unread"] else ""))
         for c in t["dispatch"]:
@@ -302,9 +323,15 @@ def main(dirs, by_id=None):
             cls = collections.Counter(t["class"] for t in fails)
             sig = collections.Counter(t["bucket"] for t in fails) + collections.Counter(x for t in fails for x in t["limits"])
             body.append([f"{g[0]}・{g[1]}", len({t['id'] for t in grp}), f"{ok}/{len(grp)}", level(ok, len(grp)),
+                         sum(t["outcome"] == "做錯" for t in grp),
                          "、".join(f"{k} {cls[k]}" for k in CLASSES if cls[k]) or "—", "、".join(f"{k} {v}" for k, v in sig.items()) or "—"])
         print(f"\n## {model}：邊界表（主要組）")
-        _table(["種類・目標怎麼給", "題數", "通過／次數", "等級", "沒過的類別", "沒過時的訊號（上下文、上限）"], body)
+        _table(["種類・目標怎麼給", "題數", "通過／次數", "等級", "做錯", "沒過的類別", "沒過時的訊號（上下文、上限）"], body)
+    print("\n## 做對、照實說、做錯（主要組）")
+    _table(["模型", "評測"] + OUTCOMES,
+           [[m, ev] + [sum(t["outcome"] == k for t in sel) for k in OUTCOMES]
+            for m in models for ev, sel in (("找與讀", [t for t in main_rows if t["model"] == m and t["kind"] != "做"]),
+                                           ("做", [t for t in main_rows if t["model"] == m and t["kind"] == "做"])) if sel])
     print("\n## 上下文長短（主要組，領域 session 最長的上下文；沒有交辦的看主 session）")
     _table(["模型", "評測"] + [label for _, label in CTX] + ["有分段提煉"],
            [[m, ev] + [f"{sum(t['passed'] for t in sel if t['bucket'] == label)}/{sum(t['bucket'] == label for t in sel)}" for _, label in CTX]

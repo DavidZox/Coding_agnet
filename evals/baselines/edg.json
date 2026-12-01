@@ -1,7 +1,7 @@
 {
  "models": {
   "gemma4:26b": {
-   "label": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30，20261130_185333_edg_gemma4-26b_all_phase）",
+   "label": "第 15 步之後的階段結束（817fb9f）（2026-12-01，20261201_101107_edg_gemma4-26b_all_phase）",
    "per": {
     "ast_not_python": [
      3,
@@ -16,7 +16,7 @@
      3
     ],
     "ho_find_only_path_unknown": [
-     2,
+     3,
      3
     ],
     "ho_view_lines_zero": [
@@ -50,7 +50,7 @@
    },
    "sets": {
     "holdout": [
-     5,
+     6,
      6
     ],
     "main": [
@@ -60,7 +60,7 @@
    }
   },
   "gemma4:e4b": {
-   "label": "第 61 輪之後的階段結束（ca2f740；找與讀收尾）（2026-11-30，20261130_185356_edg_gemma4-e4b_all_phase）",
+   "label": "第 15 步之後的階段結束（817fb9f）（2026-12-01，20261201_101130_edg_gemma4-e4b_all_phase）",
    "per": {
     "ast_not_python": [
      3,

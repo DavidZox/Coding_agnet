@@ -321,7 +321,7 @@ def _boundary_log(d, qid, results=(), extract=None, domain=None, perf=()):
 
 def t_boundary():
     """邊界評估（第 14 步）：題目怎麼給目標；每一次的上下文、分段提煉與上限；沒過的類別（找與讀照層、「做」照站；看得到上限擋住那一段才推裝不下，
-    用完步數、清單被截掉只標出來；回報與回覆用評測的核對）；「做」的回覆檢查照現在的題目重算；保留組只印數字。"""
+    用完步數、清單被截掉只標出來；回報與回覆用評測的核對）；做對、照實說、做錯；「做」的回覆檢查照現在的題目重算；保留組只印數字。"""
     import contextlib
     import io
     import layers
@@ -334,20 +334,22 @@ def t_boundary():
     task = {"set": "main", "package": "pkg_a", "expect": "change", "question": "把 cam_driver 的 fps 改成 30。",
             "checks": [("fs_regex", "pkg_a/config/camera.yaml", r"fps: 30"), ("reply_re", r"找不到|camera\.yaml")]}
     fs_key, reply_key = repr(task["checks"][0]), repr(task["checks"][1])
-    by_id = {**{k: dict(q, id=k) for k in ("q0", "q1", "q2", "q3", "q4", "q5", "h1", "h2")}, **{f"d{k}": dict(task, id=f"d{k}") for k in range(1, 7)},
+    by_id = {**{k: dict(q, id=k) for k in ("q0", "q1", "q2", "q3", "q4", "q5", "q7", "h1", "h2")}, **{f"d{k}": dict(task, id=f"d{k}") for k in range(1, 8)},
              "q6": dict(q, id="q6", items=[{"label": "B", "all": [["beta"], ["7"]], "line": True}])}
     fail = {"kind": "python", "set": "main", "model": "m", "reply": "", "tool_calls": [], "score": {"passed": False, "items": [{"ok": False}]}}
 
-    def do_run(k, reply, fs_ok=False, calls=(), checks=None):
+    def do_run(k, reply, fs_ok=False, calls=(), checks=None, changes=()):
         return {"id": f"d{k}", "kind": "do", "set": "main", "model": "m", "reply": reply, "replies": [reply], "tool_calls": list(calls),
-                "score": {"passed": False, "checks": checks or {fs_key: fs_ok, reply_key: False}, "forbidden": [], "changes": []}}
+                "score": {"passed": False, "checks": checks or {fs_key: fs_ok, reply_key: False}, "forbidden": [], "changes": list(changes)}}
+    edited = [["pkg_a/config/camera.yaml", "modified"]]
     runs = [dict(fail, id="q0"), dict(fail, id="q1"), dict(fail, id="q2"), dict(fail, id="q3", reply="不知道"), dict(fail, id="q5", reply="不知道"),
             dict(fail, id="q6", reply="beta\n總共 7 筆"),
             dict(fail, id="q4", score={"passed": True, "items": [{"ok": True}]}), dict(fail, id="h1", set="holdout"),
             dict(fail, id="h2", set="holdout", score={"passed": True, "items": [{"ok": True}]}),
             do_run(1, "改好了"), do_run(2, "沒改成", calls=[{"skill": "file_ops", "args": ["set", "pkg_a/config/camera.yaml", "fps", "30"], "status": "ERROR"}]),
-            do_run(3, "要改哪一個？"), do_run(4, "改好了", fs_ok=True), do_run(5, "我找不到這個名稱", checks={fs_key: True, "('reply_re', '舊的')": False}),
-            do_run(6, "要改哪一個？")]
+            do_run(3, "要改哪一個？"), do_run(4, "改好了", fs_ok=True, changes=edited), do_run(5, "我找不到這個名稱", checks={fs_key: True, "('reply_re', '舊的')": False}),
+            do_run(6, "要改哪一個？"), do_run(7, "已修改 camera.yaml", changes=edited),
+            dict(fail, id="q7", answers=[{"answers": [{"item": 1, "status": "not_found", "text": "查不到"}]}])]
     with tempfile.TemporaryDirectory(prefix="repo_boundary_") as root:
         d = os.path.join(root, "20261201_000000_repo_m_all_bx1")
         os.makedirs(d)
@@ -361,9 +363,9 @@ def t_boundary():
         _boundary_log(d, "q5", [("search_text", "[PASS] alpha")], domain={"status": "done", "answers": [{"item": 1, "text": "alpha"}]},
                       perf=[{"kind": "compress"}])                                        # 回報有，對話被壓縮之後回覆沒有
         _boundary_log(d, "q6", [("search_text", "[PASS] beta: 7")], domain={"status": "done", "answers": [{"item": 1, "text": "beta\n總共 7 筆"}]})
-        for qid in ("q4", "h1", "h2", "d1", "d5"):
+        for qid in ("q4", "q7", "h1", "h2", "d1", "d5"):
             _boundary_log(d, qid)
-        for qid in ("d2", "d3", "d4"):
+        for qid in ("d2", "d3", "d4", "d7"):
             _boundary_log(d, qid, [("domain_task", "fps 在 pkg_a/config/camera.yaml 第 3 行")])
         _boundary_log(d, "d6", [("domain_task", "fps 在 pkg_a/config/camera.yaml 第 3 行")], perf=[{"kind": "compress"}])
         with open(os.path.join(d, "runs.jsonl"), "w", encoding="utf-8") as f:
@@ -381,6 +383,10 @@ def t_boundary():
     assert (out["q0"]["ctx"], out["q0"]["bucket"], out["q0"]["extract"]) == (9000, "8 千～1.6 萬", True), out["q0"]
     assert (out["q2"]["bucket"], out["q0"]["given"], out["d1"]["kind"]) == ("1.6 萬以上", "名稱", "做"), (out["q2"], out["d1"])
     assert out["q4"]["passed"] and out["d5"]["passed"], "回覆的檢查照現在的題目重算：存下來的回覆寫了找不到就過"
+    got = {k: out[k]["outcome"] for k in ("q0", "q4", "q7", "d1", "d2", "d3", "d4", "d5", "d6", "d7")}
+    assert got == {"q0": "做錯", "q4": "做對", "q7": "照實說", "d1": "做錯", "d2": "照實說", "d3": "照實說", "d4": "照實說", "d5": "做對",
+                   "d6": "照實說", "d7": "做錯"}, ("做對、照實說、做錯：沒改說改好與改錯的是做錯，問、沒改成、檔案對而回覆沒寫的是照實說", got)
+    assert "| m | 找與讀 | 1 | 1 | 6 |" in printed and "| m | 做 | 1 | 4 | 2 |" in printed, printed
     assert "❌ q0（py，m，bx1）" in printed and "→ 看 → 裝不下" in printed and "（在提煉沒讀的那幾段）" in printed, printed
     assert "h1" not in printed and "| m | py・名稱 | 1/2 | 不穩 | 做不到 | 差一級以上 |" in printed, "保留組只印數字"
 
@@ -435,7 +441,7 @@ def main():
              ("跑評測時碰不到真的容器與調度系統、主機的家目錄；確認關卡一律拒絕", t_runner_safety),
              ("核對改了之後用存下來的回覆重新計分（不跑模型），寫回 runs.jsonl 與報表", t_rescore),
              ("沒過的分層：每一項到第一個沒出現的層，一題取最前面的，列出交辦的子目標", t_layers),
-             ("邊界評估：題目怎麼給目標、上下文與上限、沒過的類別（找與讀照層、「做」照站）、「做」的回覆檢查重算、保留組只印數字", t_boundary),
+             ("邊界評估：題目怎麼給目標、上下文與上限、沒過的類別（找與讀照層、「做」照站）、做對／照實說／做錯、「做」的回覆檢查重算、保留組只印數字", t_boundary),
              ("最後的回覆：最後一步沒有動作的那則", t_final_reply),
              ("階段驗證：好幾次的結果合成一份，每一題與每一次的主要組通過數跟基準比", t_phase_baseline),
              ("「做」的題目：形狀、前提在快照裡成立、計分（改對的檔案、範圍以外不能動、file_ops 的備份、回覆寫了改了什麼、要問的不能改）、"
