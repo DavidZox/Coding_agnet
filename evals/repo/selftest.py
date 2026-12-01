@@ -60,17 +60,22 @@ def _reply_from(items):
     return ["：".join(next(a for a in grp if not a.startswith("re:")) for grp in it["all"]) for it in items]
 
 
+def _answerable(q):
+    """一題答得出來（每一則事實寫一行就過）、每一則事實都必要（少了哪一行都不能過）、數字寫錯（加 1）就不能過。"""
+    lines = _reply_from(q["items"])
+    sc = checks.score(q, "\n".join(lines))
+    assert sc["passed"], (q["id"], sc)
+    for k in range(len(lines)):
+        assert not _ok(q, "\n".join(lines[:k] + lines[k + 1:])), (q["id"], "少了也過", q["items"][k]["label"])
+    for k, it in enumerate(q["items"]):
+        if any(re.fullmatch(r"\d+(?:\.\d+)?", a) for grp in it["all"] for a in grp):
+            bad = re.sub(r"(?<![\d.])(\d+)((?:\.\d+)?)(?![\d.])", lambda m: str(int(m.group(1)) + 1) + m.group(2), lines[k])
+            assert not _ok(q, "\n".join(lines[:k] + [bad] + lines[k + 1:])), (q["id"], "數字錯了也過", bad)
+
+
 def t_every_question_answerable():
     for q in ANSWERS["questions"]:
-        lines = _reply_from(q["items"])
-        sc = checks.score(q, "\n".join(lines))
-        assert sc["passed"], (q["id"], sc)
-        for k in range(len(lines)):               # 每一則事實都必要：少了哪一行都不能過
-            assert not _ok(q, "\n".join(lines[:k] + lines[k + 1:])), (q["id"], "少了也過", q["items"][k]["label"])
-        for k, it in enumerate(q["items"]):       # 數字寫錯（加 1）就不能過
-            if any(re.fullmatch(r"\d+(?:\.\d+)?", a) for grp in it["all"] for a in grp):
-                bad = re.sub(r"(?<![\d.])(\d+)((?:\.\d+)?)(?![\d.])", lambda m: str(int(m.group(1)) + 1) + m.group(2), lines[k])
-                assert not _ok(q, "\n".join(lines[:k] + [bad] + lines[k + 1:])), (q["id"], "數字錯了也過", bad)
+        _answerable(q)
 
 
 def t_known_wrong_answers():
@@ -391,6 +396,128 @@ def t_boundary():
     assert "h1" not in printed and "| m | py・名稱 | 1/2 | 不穩 | 做不到 | 差一級以上 |" in printed, "保留組只印數字"
 
 
+def t_ladder():
+    """分級的題目（ladder.py，第 18 步）：形狀（四個方向、每一級主要組 2 題、保留組第 2 級 1 題）、程式算的難度標記一級比一級高、每一題答得出來而且
+    每一則事實都必要、人寫的對與錯的回覆判得對、「做」改兩個檔的計分、layers 照「方向・第幾級」分組。"""
+    import do_tasks
+    import layers
+    import ladder
+    ans = ladder.load()
+    assert ans["commit"] == snapshot.COMMIT and ans["digest"] == snapshot.DIGEST
+    qs, ts = ans["questions"], ladder.DO_TASKS
+    assert [q["id"] for q in qs] == [q["id"] for q in ladder.QUESTIONS], "ladder_answers.json 跟題目的順序或題數不一樣"
+    ids = [q["id"] for q in qs] + [t["id"] for t in ts]
+    assert len(set(ids)) == len(ids) and not set(ids) & set(BY_ID), "題目的名稱重複（也不能跟現在的 30 題撞名）"
+    measure = {"chain": "hops", "breadth": "files", "longdoc": "rows", "do": "files"}
+    for kind, key in measure.items():
+        rows = [(t["level"], t["set"], ladder.tags(t)) for t in ts] if kind == "do" else [(q["level"], q["set"], q["tags"]) for q in qs if q["kind"] == kind]
+        assert sorted(lv for lv, st, _ in rows if st == "main") == [1, 1, 2, 2, 3, 3], (kind, rows)
+        assert [lv for lv, st, _ in rows if st == "holdout"] == [2], (kind, rows)
+        mean = [sum(tg[key] for lv, st, tg in rows if lv == k and st == "main") / 2 for k in (1, 2, 3)]
+        assert mean[0] < mean[1] < mean[2], (kind, key, mean)                       # 一級比一級難（照程式算的標記）
+    for q in qs:
+        _answerable(q)
+    by = {q["id"]: q for q in qs}
+    good = {"longdoc_task_timeout": "TSK-S23：停留超過 waiting_timeout_sec 會回到 IDLE（失敗），不會叫下層停車。",
+            "longdoc_estop_chain": "GATE-S04：收到 HARD_STOP 進入急停閂鎖（ESTOP_LATCHED）。\nTSK-S28：task_agent 看到之後中止進行中的任務並發 /cmd_stop（TSK-S25）。\n"
+                                   "LNV-S26：LocalNavNode 收到 cmd_stop 回到 IDLE，不會回報。",
+            "longdoc_limit_chain": "GATE-S15：比例上限下降時，實際比例立即等於新的上限。\nGATE-S16：上限上升時每秒最多增加 1.4（GATE-P05 的 speed_ratio_rise_per_sec）。\n"
+                                   "TSK-S30：LIMITED 時任務照常執行，移動狀態的時間依比例折算。",
+            "longdoc_nav_stale": "LNV-S20：轉到 SEGMENT/HOLDING/DATA_HOLD，reason 是 DATA_STALE。\nLNV-P057：costmap_stale_s 預設 2.0 秒。\nLNV-S21：資料恢復後轉 SEGMENT/STOPPED。",
+            "chain_registry_to_adapter": "registry 發 /fleet_states → supervisor → /predictor_input → predictor（spatio_temporal_predictor）→ /fleet_prediction_plans → "
+                                         "scheduler_node → /fleet_scheduled_plans → supervisor → /adapter_input → adapter"}
+    bad = {"longdoc_task_timeout": "TSK-S23：停留太久會回到 IDLE（失敗），並且叫下層停車。",
+           "longdoc_estop_chain": good["longdoc_estop_chain"].replace("不會回報", "會回報 FAIL"),
+           "longdoc_limit_chain": good["longdoc_limit_chain"].replace("照常執行，移動狀態的時間依比例折算", "暫停，等限速解除"),
+           "longdoc_nav_stale": good["longdoc_nav_stale"].replace("2.0 秒", "1.0 秒"),
+           "chain_registry_to_adapter": "registry 發 /fleet_states → supervisor → /fleet_prediction_plans → scheduler_node → /fleet_scheduled_plans → supervisor → /adapter_input"}
+    for k, reply in good.items():
+        assert _ok(by[k], reply), (k, checks.score(by[k], reply))
+        assert not _ok(by[k], bad[k]), (k, "錯的也過")
+    q = by["breadth_params_taskagent"]
+    total = next(it for it in q["forbid"])["all"][0][0]
+    sc = checks.score(q, "\n".join(_reply_from(q["items"])) + f"\n整個套件總共 {total} 個")
+    assert sc["forbidden"], "答成整個套件的總數要擋"
+    # 「做」：兩個檔都要改、只改這兩個、回覆寫兩個檔名與新的值
+    task = next(t for t in ts if t["id"] == "do_costmap_both")
+    with tempfile.TemporaryDirectory(prefix="repo_ladder_do_") as tmp:
+        def write(rel, text):
+            os.makedirs(os.path.dirname(os.path.join(tmp, rel)), exist_ok=True)
+            with open(os.path.join(tmp, rel), "w", encoding="utf-8") as f:
+                f.write(text)
+        cfg, params, other = ladder.NAV_CFG, ladder.NAV_PARAMS, ladder.CM_YAML
+        write(cfg, "local_nav:\n  ros__parameters:\n    costmap_stale_s:       2.0    # s\n    pose_stale_s: 1.0\n")
+        write(params, "PARAMS = [\n    ('costmap_stale_s', 2.0),  # x\n    ('pose_stale_s', 1.0),\n]\n")
+        write(other, "cmd_vel_out_topic: \"cmd_vel_checked\"\n")
+        fs0 = do_tasks.fs_snapshot(tmp)
+        write(cfg, "local_nav:\n  ros__parameters:\n    costmap_stale_s:       3.0    # s\n    pose_stale_s: 1.0\n")
+        only_cfg = do_tasks.fs_snapshot(tmp)
+        write(params, "PARAMS = [\n    ('costmap_stale_s', 3.0),  # x\n    ('pose_stale_s', 1.0),\n]\n")
+        fs1 = do_tasks.fs_snapshot(tmp)
+        backups = [f"20261201_120000_000000/x/{cfg}", f"20261201_120000_000001/x/{params}"]
+        reply = {"replies": ["已把 local_nav_params.yaml 與 LocalNavParams.py 的 costmap_stale_s 改成 3.0"], "fs0": fs0}
+        assert do_tasks.score(task, dict(reply, fs1=fs1), backups)["passed"], do_tasks.score(task, dict(reply, fs1=fs1), backups)
+        assert not do_tasks.score(task, dict(reply, fs1=only_cfg), backups[:1])["passed"], "只改了一個檔"
+        assert not do_tasks.score(task, dict(reply, replies=["已把 local_nav_params.yaml 改成 3.0"], fs1=fs1), backups)["passed"], "回覆少寫一個檔名"
+        write(other, "cmd_vel_out_topic: \"cmd_vel_x\"\n")
+        assert do_tasks.score(task, dict(reply, fs1=do_tasks.fs_snapshot(tmp)), backups)["forbidden"], "多改了別的檔"
+    # 「做」：核對要讀的檔案超過 fs_snapshot 留全文的大小（5000 行的規格書）時補上全文，不然永遠不過、只改一行也看不出
+    task = next(t for t in ts if t["id"] == "do_costmap_all")
+    with tempfile.TemporaryDirectory(prefix="repo_ladder_big_") as tmp:
+        def write(rel, text):
+            os.makedirs(os.path.dirname(os.path.join(tmp, rel)), exist_ok=True)
+            with open(os.path.join(tmp, rel), "w", encoding="utf-8") as f:
+                f.write(text)
+        spec, cfg, params = ladder.NAV_SPEC, ladder.NAV_CFG, ladder.NAV_PARAMS
+        filler = "".join(f"| LNV-F{k:04d} | 說明說明說明說明說明說明說明說明說明說明 |\n" for k in range(4000))   # 300 KB 以上
+        row = "| LNV-P057 | ROS 參數 | `costmap_stale_s` | float | 預設 `{0}`｜x；`config/local_nav_params.yaml` 的值 `{0}` | y |\n"
+        write(spec, "# spec\n" + row.format("2.0") + filler)
+        write(cfg, "    costmap_stale_s:       2.0    # s\n")
+        write(params, "    ('costmap_stale_s', 2.0),  # x\n")
+        fs0 = do_tasks.fs_snapshot(tmp)
+        assert fs0[spec]["text"] is None, "測試的規格書要大到 fs_snapshot 不留全文"
+        write(spec, "# spec\n" + row.format("3.0") + filler)
+        write(cfg, "    costmap_stale_s:       3.0    # s\n")
+        write(params, "    ('costmap_stale_s', 3.0),  # x\n")
+        fs1 = do_tasks.fs_snapshot(tmp)
+        backups = [f"20261201_120000_00000{k}/x/{rel}" for k, rel in enumerate((spec, cfg, params))]
+        ctx = {"replies": ["local_nav_params.yaml、LocalNavParams.py、LocalNavNode.md 的 costmap_stale_s 都改成 3.0"]}
+        assert not do_tasks.score(task, dict(ctx, fs0=fs0, fs1=fs1), backups)["passed"], "沒補全文時規格書那一列看不到（這就是要修的）"
+        full0 = do_tasks.full_texts(do_tasks.fs_snapshot(tmp), tmp, task)       # 結束時的檔案當成開始時的：規格書只差那一列
+        full0[spec]["text"] = full0[spec]["text"].replace("`3.0`", "`2.0`")
+        full1 = do_tasks.full_texts(do_tasks.fs_snapshot(tmp), tmp, task)
+        assert do_tasks.score(task, dict(ctx, fs0=full0, fs1=full1), backups)["passed"], do_tasks.score(task, dict(ctx, fs0=full0, fs1=full1), backups)
+        write(spec, "# spec\n" + row.format("3.0") + filler.replace("LNV-F0001", "LNV-F9999"))
+        more = do_tasks.full_texts(do_tasks.fs_snapshot(tmp), tmp, task)
+        assert not do_tasks.score(task, dict(ctx, fs0=full0, fs1=more), backups)["passed"], "規格書多改了別的行"
+    # layers：照「方向・第幾級」分組
+    with tempfile.TemporaryDirectory(prefix="repo_ladder_layers_") as root:
+        d = os.path.join(root, "20261201_000000_repoladder_m_all_lx1")
+        os.makedirs(os.path.join(d, "logs", "chain_mux_to_out"))
+        run = {"id": "chain_mux_to_out", "kind": "chain", "level": 2, "set": "main", "model": "m", "reply": "", "tool_calls": [],
+               "score": {"passed": True, "items": [{"ok": True}]}}
+        with open(os.path.join(d, "runs.jsonl"), "w", encoding="utf-8") as f:
+            f.write(json.dumps(run, ensure_ascii=False) + "\n")
+        row = layers.trace(d)[0]
+        assert (row["kind"], row["given"], row["outcome"]) == ("追幾層", "第 2 級", "做對"), row
+
+
+def t_ladder_snapshot():
+    err = snapshot.problem()
+    if err:
+        raise Skip(err)
+    import do_tasks
+    import ladder
+    tmp = tempfile.mkdtemp(prefix="repo_selftest_ladder_")
+    try:
+        src = snapshot.extract(tmp)
+        got = ladder.compute_all(src)
+        do_tasks.check_premises(src, ladder.DO_TASKS)
+    finally:
+        snapshot.remove(tmp)
+    assert got == ladder.load()["questions"], "ladder_answers.json 跟快照算出來的不一樣（python3 evals/repo/ladder.py --write）"
+
+
 def t_final_reply():
     out = {"turns": [{"steps": [{"reply": "我先搜尋", "action": "EXECUTE: scripts/grep_cmd.py x"},
                                 {"reply": "答案在這裡", "action": None}]}], "replies": ["我先搜尋", "答案在這裡"]}
@@ -445,7 +572,10 @@ def main():
              ("最後的回覆：最後一步沒有動作的那則", t_final_reply),
              ("階段驗證：好幾次的結果合成一份，每一題與每一次的主要組通過數跟基準比", t_phase_baseline),
              ("「做」的題目：形狀、前提在快照裡成立、計分（改對的檔案、範圍以外不能動、file_ops 的備份、回覆寫了改了什麼、要問的不能改）、"
-              "確認關卡自動同意、可寫的複本", t_do_tasks)]
+              "確認關卡自動同意、可寫的複本", t_do_tasks),
+             ("分級的題目（第 18 步）：四個方向各三級、程式算的難度標記一級比一級高、每一題答得出來且每一則事實都必要、人寫的對錯回覆、"
+              "「做」改兩個檔的計分、layers 照方向與級數分組", t_ladder),
+             ("分級的題目跟快照算出來的一樣、「做」的前提在快照裡成立", t_ladder_snapshot)]
     passed = skipped = 0
     failed = []
     for name, fn in tests:

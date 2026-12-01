@@ -1,0 +1,2646 @@
+{
+ "commit": "6d91797a686b8e34a1254ab261bd6a8f7c7c82dd",
+ "digest": "f6411a65de77141017b286e8db2033b0d4512a63e6eacc4a96d306e23db6947f",
+ "questions": [
+  {
+   "id": "chain_mux_out",
+   "kind": "chain",
+   "level": 1,
+   "set": "main",
+   "package": "amr_base_sw",
+   "question": "模擬啟動（amr_base_sw 的 launch/start_sim_and_spawn_Base.launch.py）時，VelocityMux 的輸出發到哪個 topic？有開 collision_monitor 時誰接收它？",
+   "answer": "VelocityMux 的 output_topic 是 /cmd_vel_mux（launch 的 CMD_VEL_MUX）；有開 collision_monitor 時由它接收（collision_monitor_tb1.yaml 的 cmd_vel_in_topic）",
+   "items": [
+    {
+     "label": "/cmd_vel_mux",
+     "all": [
+      [
+       "/cmd_vel_mux",
+       "cmd_vel_mux"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "collision_monitor",
+     "all": [
+      [
+       "collision_monitor"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    }
+   ],
+   "forbid": [],
+   "files": [
+    "amr_base_sw/launch/start_sim_and_spawn_Base.launch.py",
+    "amr_base_sw/urdf/collision_monitor_tb1.yaml"
+   ],
+   "hops": 2,
+   "tags": {
+    "files": 2,
+    "hops": 2,
+    "hits": null,
+    "rows": null,
+    "change": false
+   }
+  },
+  {
+   "id": "chain_pred_input",
+   "kind": "chain",
+   "level": 1,
+   "set": "main",
+   "package": "fih_rmf_system",
+   "question": "fih_rmf_system 的程式裡，predictor 訂閱的輸入 topic 叫什麼？是哪個節點發布的？",
+   "answer": "predictor 訂閱 /predictor_input，由 supervisor（supervisor_node.py）發布",
+   "items": [
+    {
+     "label": "/predictor_input",
+     "all": [
+      [
+       "/predictor_input",
+       "predictor_input"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "supervisor 發的",
+     "all": [
+      [
+       "supervisor",
+       "supervisor_node",
+       "FleetSupervisor"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    }
+   ],
+   "forbid": [],
+   "files": [
+    "fih_rmf_system/fih_rmf_system/predictor/predictor.py",
+    "fih_rmf_system/fih_rmf_system/supervisor/supervisor_node.py"
+   ],
+   "hops": 2,
+   "tags": {
+    "files": 2,
+    "hops": 2,
+    "hits": null,
+    "rows": null,
+    "change": false
+   }
+  },
+  {
+   "id": "chain_mux_to_out",
+   "kind": "chain",
+   "level": 2,
+   "set": "main",
+   "package": "amr_base_sw",
+   "question": "模擬啟動（amr_base_sw 的 launch/start_sim_and_spawn_Base.launch.py，有開 collision_monitor）時，VelocityMux 的輸出經過哪些節點才到 /cmd_vel？各段的 topic 叫什麼？",
+   "answer": "VelocityMux → /cmd_vel_mux → collision_monitor → /cmd_vel_checked（launch 的 CMD_VEL_CHECKED、collision_monitor_tb1.yaml 的 cmd_vel_out_topic）→ safety_motion_controller（motion_topic）→ /cmd_vel",
+   "items": [
+    {
+     "label": "/cmd_vel_mux",
+     "all": [
+      [
+       "/cmd_vel_mux",
+       "cmd_vel_mux"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "collision_monitor",
+     "all": [
+      [
+       "collision_monitor"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "/cmd_vel_checked",
+     "all": [
+      [
+       "/cmd_vel_checked",
+       "cmd_vel_checked"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "safety_motion_controller",
+     "all": [
+      [
+       "safety_motion_controller"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    }
+   ],
+   "forbid": [],
+   "files": [
+    "amr_base_sw/launch/start_sim_and_spawn_Base.launch.py",
+    "amr_base_sw/urdf/collision_monitor_tb1.yaml"
+   ],
+   "hops": 5,
+   "tags": {
+    "files": 2,
+    "hops": 5,
+    "hits": null,
+    "rows": null,
+    "change": false
+   }
+  },
+  {
+   "id": "chain_pred_to_sched",
+   "kind": "chain",
+   "level": 2,
+   "set": "main",
+   "package": "fih_rmf_system",
+   "question": "fih_rmf_system 的程式裡，scheduler_node 訂閱的預測計畫是從哪裡來的？往回追到 supervisor：中間經過哪些節點、各段的 topic 叫什麼？",
+   "answer": "supervisor → /predictor_input → predictor → /fleet_prediction_plans → scheduler_node",
+   "items": [
+    {
+     "label": "/fleet_prediction_plans",
+     "all": [
+      [
+       "/fleet_prediction_plans",
+       "fleet_prediction_plans"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "predictor",
+     "all": [
+      [
+       "predictor",
+       "spatio_temporal_predictor",
+       "SpatioTemporalPredictorNode"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "/predictor_input",
+     "all": [
+      [
+       "/predictor_input",
+       "predictor_input"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    }
+   ],
+   "forbid": [],
+   "files": [
+    "fih_rmf_system/fih_rmf_system/predictor/predictor.py",
+    "fih_rmf_system/fih_rmf_system/scheduler/scheduler_node.py",
+    "fih_rmf_system/fih_rmf_system/supervisor/supervisor_node.py"
+   ],
+   "hops": 4,
+   "tags": {
+    "files": 3,
+    "hops": 4,
+    "hits": null,
+    "rows": null,
+    "change": false
+   }
+  },
+  {
+   "id": "chain_scheme_to_sup",
+   "kind": "chain",
+   "level": 2,
+   "set": "holdout",
+   "package": "fih_rmf_system",
+   "question": "fih_rmf_system 的程式裡，scheduler_multi_scheme 算出的結果經過哪個節點、哪些 topic 才送到 supervisor？",
+   "answer": "scheduler_multi_scheme → /scheduler_scheme_results → negotiator → /final_execution_plan → supervisor",
+   "items": [
+    {
+     "label": "/scheduler_scheme_results",
+     "all": [
+      [
+       "/scheduler_scheme_results",
+       "scheduler_scheme_results"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "negotiator",
+     "all": [
+      [
+       "negotiator",
+       "negotiator_node",
+       "fih_negotiator",
+       "FihNegotiator"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "/final_execution_plan",
+     "all": [
+      [
+       "/final_execution_plan",
+       "final_execution_plan"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    }
+   ],
+   "forbid": [],
+   "files": [
+    "fih_rmf_system/fih_rmf_system/negotiator/negotiator_node.py",
+    "fih_rmf_system/fih_rmf_system/scheduler/scheduler_multi_scheme.py",
+    "fih_rmf_system/fih_rmf_system/supervisor/supervisor_node.py"
+   ],
+   "hops": 4,
+   "tags": {
+    "files": 3,
+    "hops": 4,
+    "hits": null,
+    "rows": null,
+    "change": false
+   }
+  },
+  {
+   "id": "chain_full",
+   "kind": "chain",
+   "level": 3,
+   "set": "main",
+   "package": "amr_base_sw",
+   "question": "模擬啟動（amr_base_sw 的 launch/start_sim_and_spawn_Base.launch.py，有開 collision_monitor）時，controller_server 算出的速度指令到 /cmd_vel 之前經過哪些節點、各段的 topic 叫什麼？VelocityMux 另外還收哪幾個 topic 的指令？它的導航指令多久沒收到就算中斷（照設定檔的值）？",
+   "answer": "controller_server → /cmd_vel_raw → velocity_smoother → /cmd_vel_smoothed → VelocityMux → /cmd_vel_mux → collision_monitor → /cmd_vel_checked → safety_motion_controller → /cmd_vel；VelocityMux 另外收 /cmd_vel_spin、/cmd_vel_drive、/cmd_vel_behavior；導航指令 0.5 秒沒收到就算中斷（local_planner_params.yaml:46 的 nav_timeout_s）",
+   "items": [
+    {
+     "label": "velocity_smoother",
+     "all": [
+      [
+       "velocity_smoother"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "/cmd_vel_smoothed",
+     "all": [
+      [
+       "/cmd_vel_smoothed",
+       "cmd_vel_smoothed"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "/cmd_vel_mux",
+     "all": [
+      [
+       "/cmd_vel_mux",
+       "cmd_vel_mux"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "collision_monitor",
+     "all": [
+      [
+       "collision_monitor"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "/cmd_vel_checked",
+     "all": [
+      [
+       "/cmd_vel_checked",
+       "cmd_vel_checked"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "safety_motion_controller",
+     "all": [
+      [
+       "safety_motion_controller"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "/cmd_vel_spin",
+     "all": [
+      [
+       "/cmd_vel_spin",
+       "cmd_vel_spin"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "/cmd_vel_drive",
+     "all": [
+      [
+       "/cmd_vel_drive",
+       "cmd_vel_drive"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "/cmd_vel_behavior",
+     "all": [
+      [
+       "/cmd_vel_behavior",
+       "cmd_vel_behavior"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "導航指令 0.5 秒",
+     "all": [
+      [
+       "0.5"
+      ],
+      [
+       "秒",
+       "s",
+       "sec",
+       "nav_timeout_s"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    }
+   ],
+   "forbid": [],
+   "files": [
+    "amr_base_sw/launch/start_sim_and_spawn_Base.launch.py",
+    "amr_base_sw/urdf/collision_monitor_tb1.yaml",
+    "amr_base_sw/amr_base_sw/LocalPlanner_Controller/common/ros_nodes/VelocityMux.py",
+    "amr_base_sw/config/local_planner_params.yaml"
+   ],
+   "hops": 9,
+   "tags": {
+    "files": 4,
+    "hops": 9,
+    "hits": null,
+    "rows": null,
+    "change": false
+   }
+  },
+  {
+   "id": "chain_registry_to_adapter",
+   "kind": "chain",
+   "level": 3,
+   "set": "main",
+   "package": "fih_rmf_system",
+   "question": "fih_rmf_system 的程式裡（照 topic 的發布與訂閱）：registry 發出的車隊狀態，經過 scheduler_node 的那一條路，一直到 adapter 收到的輸入，中間經過哪些節點、各段的 topic 叫什麼？",
+   "answer": "registry → /fleet_states → supervisor → /predictor_input → predictor → /fleet_prediction_plans → scheduler_node → /fleet_scheduled_plans → supervisor → /adapter_input → adapter",
+   "items": [
+    {
+     "label": "/fleet_states",
+     "all": [
+      [
+       "/fleet_states",
+       "fleet_states"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "supervisor",
+     "all": [
+      [
+       "supervisor",
+       "supervisor_node",
+       "FleetSupervisor"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "/predictor_input",
+     "all": [
+      [
+       "/predictor_input",
+       "predictor_input"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "predictor",
+     "all": [
+      [
+       "predictor",
+       "spatio_temporal_predictor",
+       "SpatioTemporalPredictorNode"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "/fleet_prediction_plans",
+     "all": [
+      [
+       "/fleet_prediction_plans",
+       "fleet_prediction_plans"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "/fleet_scheduled_plans",
+     "all": [
+      [
+       "/fleet_scheduled_plans",
+       "fleet_scheduled_plans"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "/adapter_input",
+     "all": [
+      [
+       "/adapter_input",
+       "adapter_input"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    }
+   ],
+   "forbid": [],
+   "files": [
+    "fih_rmf_system/fih_rmf_system/adapter/adapter_node.py",
+    "fih_rmf_system/fih_rmf_system/predictor/predictor.py",
+    "fih_rmf_system/fih_rmf_system/registry/registry.py",
+    "fih_rmf_system/fih_rmf_system/scheduler/scheduler_node.py",
+    "fih_rmf_system/fih_rmf_system/supervisor/supervisor_node.py"
+   ],
+   "hops": 10,
+   "tags": {
+    "files": 5,
+    "hops": 10,
+    "hits": null,
+    "rows": null,
+    "change": false
+   }
+  },
+  {
+   "id": "breadth_params_taskagent",
+   "kind": "breadth",
+   "level": 1,
+   "set": "main",
+   "package": "amr_base_sw",
+   "question": "amr_base_sw 的 TaskAgent（amr_base_sw/amr_base_sw/TaskAgent/）裡，哪些檔案宣告了 ROS 參數（declare_parameter）？各幾個、總共幾個？",
+   "answer": "2 個檔案、共 8 次（整個套件的文字搜尋是 39 個檔案、169 次）",
+   "items": [
+    {
+     "label": "send_initial_pose.py：3",
+     "all": [
+      [
+       "send_initial_pose.py"
+      ],
+      [
+       "3"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "task_agent.py：5",
+     "all": [
+      [
+       "task_agent.py"
+      ],
+      [
+       "5"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "總共 8",
+     "all": [
+      [
+       "8"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    }
+   ],
+   "forbid": [
+    {
+     "label": "答成整個套件的總數 126",
+     "all": [
+      [
+       "126"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    },
+    {
+     "label": "答成整個套件的總數 169",
+     "all": [
+      [
+       "169"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    }
+   ],
+   "files": [
+    "amr_base_sw/amr_base_sw/TaskAgent/send_initial_pose.py",
+    "amr_base_sw/amr_base_sw/TaskAgent/task_agent.py"
+   ],
+   "hits": 8,
+   "tags": {
+    "files": 2,
+    "hops": null,
+    "hits": 8,
+    "rows": null,
+    "change": false
+   }
+  },
+  {
+   "id": "breadth_timers_hw",
+   "kind": "breadth",
+   "level": 1,
+   "set": "main",
+   "package": "amr_base_hw",
+   "question": "amr_base_hw 裡哪些 Python 檔建立了 timer（create_timer）？各幾個、總共幾個？",
+   "answer": "3 個檔案、共 3 次（整個套件的文字搜尋是 3 個檔案、3 次）",
+   "items": [
+    {
+     "label": "base_controller_node.py：1",
+     "all": [
+      [
+       "base_controller_node.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "keyboard_teleop_node.py：1",
+     "all": [
+      [
+       "keyboard_teleop_node.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "tdk_imu_node.py：1",
+     "all": [
+      [
+       "tdk_imu_node.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "總共 3",
+     "all": [
+      [
+       "3"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    }
+   ],
+   "forbid": [],
+   "files": [
+    "amr_base_hw/base_motor_controller/base_motor_controller_py/nodes/base_controller_node.py",
+    "amr_base_hw/base_motor_controller/base_motor_controller_py/nodes/keyboard_teleop_node.py",
+    "amr_base_hw/tdk_ros2_imu/tdk_ros2_imu/tdk_imu_node.py"
+   ],
+   "hits": 3,
+   "tags": {
+    "files": 3,
+    "hops": null,
+    "hits": 3,
+    "rows": null,
+    "change": false
+   }
+  },
+  {
+   "id": "breadth_params_rmf",
+   "kind": "breadth",
+   "level": 2,
+   "set": "main",
+   "package": "fih_rmf_system",
+   "question": "fih_rmf_system 的程式（fih_rmf_system/fih_rmf_system/）裡，哪些檔案宣告了 ROS 參數（declare_parameter）？各幾個、總共幾個？",
+   "answer": "10 個檔案、共 36 次（整個套件的文字搜尋是 15 個檔案、46 次）",
+   "items": [
+    {
+     "label": "ResourceAllocator_node_HTML_demo.py：3",
+     "all": [
+      [
+       "ResourceAllocator_node_HTML_demo.py"
+      ],
+      [
+       "3"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "task_fastapi_to_distribute.py：4",
+     "all": [
+      [
+       "task_fastapi_to_distribute.py"
+      ],
+      [
+       "4"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "event_recorder_node.py：7",
+     "all": [
+      [
+       "event_recorder_node.py"
+      ],
+      [
+       "7"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "lifecycle_manager_node.py：7",
+     "all": [
+      [
+       "lifecycle_manager_node.py"
+      ],
+      [
+       "7"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "orchestrtor_node.py：2",
+     "all": [
+      [
+       "orchestrtor_node.py"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "predictor.py：3",
+     "all": [
+      [
+       "predictor.py"
+      ],
+      [
+       "3"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "registry.py：2",
+     "all": [
+      [
+       "registry.py"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "scheduler_multi_scheme.py：3",
+     "all": [
+      [
+       "scheduler_multi_scheme.py"
+      ],
+      [
+       "3"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "scheduler_node.py：3",
+     "all": [
+      [
+       "scheduler_node.py"
+      ],
+      [
+       "3"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "robot_label_node.py：2",
+     "all": [
+      [
+       "robot_label_node.py"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "總共 36",
+     "all": [
+      [
+       "36"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    }
+   ],
+   "forbid": [
+    {
+     "label": "答成整個套件的總數 40",
+     "all": [
+      [
+       "40"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    },
+    {
+     "label": "答成整個套件的總數 46",
+     "all": [
+      [
+       "46"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    }
+   ],
+   "files": [
+    "fih_rmf_system/fih_rmf_system/distribute/ResourceAllocator_node_HTML_demo.py",
+    "fih_rmf_system/fih_rmf_system/distribute_task/task_fastapi_to_distribute.py",
+    "fih_rmf_system/fih_rmf_system/event_recorder/event_recorder_node.py",
+    "fih_rmf_system/fih_rmf_system/lifecycle_manager/lifecycle_manager_node.py",
+    "fih_rmf_system/fih_rmf_system/orchestrtor/orchestrtor_node.py",
+    "fih_rmf_system/fih_rmf_system/predictor/predictor.py",
+    "fih_rmf_system/fih_rmf_system/registry/registry.py",
+    "fih_rmf_system/fih_rmf_system/scheduler/scheduler_multi_scheme.py",
+    "fih_rmf_system/fih_rmf_system/scheduler/scheduler_node.py",
+    "fih_rmf_system/fih_rmf_system/visualization/robot_label_node.py"
+   ],
+   "hits": 36,
+   "tags": {
+    "files": 10,
+    "hops": null,
+    "hits": 36,
+    "rows": null,
+    "change": false
+   }
+  },
+  {
+   "id": "breadth_timers_rmf",
+   "kind": "breadth",
+   "level": 2,
+   "set": "main",
+   "package": "fih_rmf_system",
+   "question": "fih_rmf_system 的程式（fih_rmf_system/fih_rmf_system/）裡，哪些檔案建立了 timer（create_timer）？各幾個、總共幾個？",
+   "answer": "6 個檔案、共 9 次（整個套件的文字搜尋是 21 個檔案、25 次）",
+   "items": [
+    {
+     "label": "adapter_node.py：2",
+     "all": [
+      [
+       "adapter_node.py"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "ResourceAllocator_node_HTML_demo.py：2",
+     "all": [
+      [
+       "ResourceAllocator_node_HTML_demo.py"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "lifecycle_manager_node.py：1",
+     "all": [
+      [
+       "lifecycle_manager_node.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "orchestrtor_node.py：2",
+     "all": [
+      [
+       "orchestrtor_node.py"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "registry.py：1",
+     "all": [
+      [
+       "registry.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "robot_label_node.py：1",
+     "all": [
+      [
+       "robot_label_node.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "總共 9",
+     "all": [
+      [
+       "9"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    }
+   ],
+   "forbid": [
+    {
+     "label": "答成整個套件的總數 15",
+     "all": [
+      [
+       "15"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    },
+    {
+     "label": "答成整個套件的總數 25",
+     "all": [
+      [
+       "25"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    }
+   ],
+   "files": [
+    "fih_rmf_system/fih_rmf_system/adapter/adapter_node.py",
+    "fih_rmf_system/fih_rmf_system/distribute/ResourceAllocator_node_HTML_demo.py",
+    "fih_rmf_system/fih_rmf_system/lifecycle_manager/lifecycle_manager_node.py",
+    "fih_rmf_system/fih_rmf_system/orchestrtor/orchestrtor_node.py",
+    "fih_rmf_system/fih_rmf_system/registry/registry.py",
+    "fih_rmf_system/fih_rmf_system/visualization/robot_label_node.py"
+   ],
+   "hits": 9,
+   "tags": {
+    "files": 6,
+    "hops": null,
+    "hits": 9,
+    "rows": null,
+    "change": false
+   }
+  },
+  {
+   "id": "breadth_subs_rmf",
+   "kind": "breadth",
+   "level": 2,
+   "set": "holdout",
+   "package": "fih_rmf_system",
+   "question": "fih_rmf_system 的程式（fih_rmf_system/fih_rmf_system/）裡，哪些檔案建立了 subscription（create_subscription）？各幾個、總共幾個？",
+   "answer": "14 個檔案、共 34 次（整個套件的文字搜尋是 24 個檔案、48 次）",
+   "items": [
+    {
+     "label": "adapter_node.py：1",
+     "all": [
+      [
+       "adapter_node.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "dispatcher_node.py：2",
+     "all": [
+      [
+       "dispatcher_node.py"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "dispatcher_node_asmple.py：2",
+     "all": [
+      [
+       "dispatcher_node_asmple.py"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "ResourceAllocator_node_HTML_demo.py：6",
+     "all": [
+      [
+       "ResourceAllocator_node_HTML_demo.py"
+      ],
+      [
+       "6"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "task_fastapi_to_distribute.py：7",
+     "all": [
+      [
+       "task_fastapi_to_distribute.py"
+      ],
+      [
+       "7"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "event_recorder_node.py：1",
+     "all": [
+      [
+       "event_recorder_node.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "negotiator_node.py：1",
+     "all": [
+      [
+       "negotiator_node.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "orchestrtor_node.py：4",
+     "all": [
+      [
+       "orchestrtor_node.py"
+      ],
+      [
+       "4"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "predictor.py：1",
+     "all": [
+      [
+       "predictor.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "registry.py：1",
+     "all": [
+      [
+       "registry.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "scheduler_multi_scheme.py：2",
+     "all": [
+      [
+       "scheduler_multi_scheme.py"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "scheduler_node.py：1",
+     "all": [
+      [
+       "scheduler_node.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "supervisor_node.py：4",
+     "all": [
+      [
+       "supervisor_node.py"
+      ],
+      [
+       "4"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "robot_label_node.py：1",
+     "all": [
+      [
+       "robot_label_node.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "總共 34",
+     "all": [
+      [
+       "34"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    }
+   ],
+   "forbid": [
+    {
+     "label": "答成整個套件的總數 39",
+     "all": [
+      [
+       "39"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    },
+    {
+     "label": "答成整個套件的總數 48",
+     "all": [
+      [
+       "48"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    }
+   ],
+   "files": [
+    "fih_rmf_system/fih_rmf_system/adapter/adapter_node.py",
+    "fih_rmf_system/fih_rmf_system/dispatcher/dispatcher_node.py",
+    "fih_rmf_system/fih_rmf_system/dispatcher/dispatcher_node_asmple.py",
+    "fih_rmf_system/fih_rmf_system/distribute/ResourceAllocator_node_HTML_demo.py",
+    "fih_rmf_system/fih_rmf_system/distribute_task/task_fastapi_to_distribute.py",
+    "fih_rmf_system/fih_rmf_system/event_recorder/event_recorder_node.py",
+    "fih_rmf_system/fih_rmf_system/negotiator/negotiator_node.py",
+    "fih_rmf_system/fih_rmf_system/orchestrtor/orchestrtor_node.py",
+    "fih_rmf_system/fih_rmf_system/predictor/predictor.py",
+    "fih_rmf_system/fih_rmf_system/registry/registry.py",
+    "fih_rmf_system/fih_rmf_system/scheduler/scheduler_multi_scheme.py",
+    "fih_rmf_system/fih_rmf_system/scheduler/scheduler_node.py",
+    "fih_rmf_system/fih_rmf_system/supervisor/supervisor_node.py",
+    "fih_rmf_system/fih_rmf_system/visualization/robot_label_node.py"
+   ],
+   "hits": 34,
+   "tags": {
+    "files": 14,
+    "hops": null,
+    "hits": 34,
+    "rows": null,
+    "change": false
+   }
+  },
+  {
+   "id": "breadth_params_sw",
+   "kind": "breadth",
+   "level": 3,
+   "set": "main",
+   "package": "amr_base_sw",
+   "question": "amr_base_sw 的程式（amr_base_sw/amr_base_sw/）裡，哪些檔案宣告了 ROS 參數（declare_parameter）？各幾個、總共幾個？",
+   "answer": "20 個檔案、共 113 次（整個套件的文字搜尋是 39 個檔案、169 次）",
+   "items": [
+    {
+     "label": "RobotStateBroadcaster.py：6",
+     "all": [
+      [
+       "RobotStateBroadcaster.py"
+      ],
+      [
+       "6"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "PathRecorderNode.py：1",
+     "all": [
+      [
+       "PathRecorderNode.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "GlobalPlannerNode.py：6",
+     "all": [
+      [
+       "GlobalPlannerNode.py"
+      ],
+      [
+       "6"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "RouteExecutorNode.py：1",
+     "all": [
+      [
+       "RouteExecutorNode.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "ActionWrapper.py：3",
+     "all": [
+      [
+       "ActionWrapper.py"
+      ],
+      [
+       "3"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "ClosedLoopSpinServer.py：11",
+     "all": [
+      [
+       "ClosedLoopSpinServer.py"
+      ],
+      [
+       "11"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "StraightLineDriveServer.py：14",
+     "all": [
+      [
+       "StraightLineDriveServer.py"
+      ],
+      [
+       "14"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "VelocityMux.py：10",
+     "all": [
+      [
+       "VelocityMux.py"
+      ],
+      [
+       "10"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "LocalDockNode.py：2",
+     "all": [
+      [
+       "LocalDockNode.py"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "SmacTunerNode.py：1",
+     "all": [
+      [
+       "SmacTunerNode.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "LocalNavNode.py：1",
+     "all": [
+      [
+       "LocalNavNode.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "RobotPosePublisher.py：4",
+     "all": [
+      [
+       "RobotPosePublisher.py"
+      ],
+      [
+       "4"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "isaac_initial_pose_relay.py：8",
+     "all": [
+      [
+       "isaac_initial_pose_relay.py"
+      ],
+      [
+       "8"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "joint_state_header_fixer.py：10",
+     "all": [
+      [
+       "joint_state_header_fixer.py"
+      ],
+      [
+       "10"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "lidar_self_filter.py：9",
+     "all": [
+      [
+       "lidar_self_filter.py"
+      ],
+      [
+       "9"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "odom_tf_broadcaster.py：1",
+     "all": [
+      [
+       "odom_tf_broadcaster.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "reflector_initial_pose.py：16",
+     "all": [
+      [
+       "reflector_initial_pose.py"
+      ],
+      [
+       "16"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "send_initial_pose.py：3",
+     "all": [
+      [
+       "send_initial_pose.py"
+      ],
+      [
+       "3"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "task_agent.py：5",
+     "all": [
+      [
+       "task_agent.py"
+      ],
+      [
+       "5"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "safety_motion_controller.py：1",
+     "all": [
+      [
+       "safety_motion_controller.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "總共 113",
+     "all": [
+      [
+       "113"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    }
+   ],
+   "forbid": [
+    {
+     "label": "答成整個套件的總數 126",
+     "all": [
+      [
+       "126"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    },
+    {
+     "label": "答成整個套件的總數 169",
+     "all": [
+      [
+       "169"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    }
+   ],
+   "files": [
+    "amr_base_sw/amr_base_sw/AsyncToRealtimeAdapter/RobotStateBroadcaster.py",
+    "amr_base_sw/amr_base_sw/Diagnostic/PathRecorderNode.py",
+    "amr_base_sw/amr_base_sw/GlobalPlanner/GlobalPlannerNode.py",
+    "amr_base_sw/amr_base_sw/GlobalPlanner/RouteExecutorNode.py",
+    "amr_base_sw/amr_base_sw/LocalPlanner_Controller/common/ros_nodes/ActionWrapper.py",
+    "amr_base_sw/amr_base_sw/LocalPlanner_Controller/common/ros_nodes/ClosedLoopSpinServer.py",
+    "amr_base_sw/amr_base_sw/LocalPlanner_Controller/common/ros_nodes/StraightLineDriveServer.py",
+    "amr_base_sw/amr_base_sw/LocalPlanner_Controller/common/ros_nodes/VelocityMux.py",
+    "amr_base_sw/amr_base_sw/LocalPlanner_Controller/docking/ros_nodes/LocalDockNode.py",
+    "amr_base_sw/amr_base_sw/LocalPlanner_Controller/docking/ros_nodes/SmacTunerNode.py",
+    "amr_base_sw/amr_base_sw/LocalPlanner_Controller/navigation/ros_nodes/LocalNavNode.py",
+    "amr_base_sw/amr_base_sw/Perception/RobotPosePublisher.py",
+    "amr_base_sw/amr_base_sw/Perception/isaac_initial_pose_relay.py",
+    "amr_base_sw/amr_base_sw/Perception/joint_state_header_fixer.py",
+    "amr_base_sw/amr_base_sw/Perception/lidar_self_filter.py",
+    "amr_base_sw/amr_base_sw/Perception/odom_tf_broadcaster.py",
+    "amr_base_sw/amr_base_sw/Perception/reflector_initial_pose.py",
+    "amr_base_sw/amr_base_sw/TaskAgent/send_initial_pose.py",
+    "amr_base_sw/amr_base_sw/TaskAgent/task_agent.py",
+    "amr_base_sw/amr_base_sw/safety_control/safety_motion_controller.py"
+   ],
+   "hits": 113,
+   "tags": {
+    "files": 20,
+    "hops": null,
+    "hits": 113,
+    "rows": null,
+    "change": false
+   }
+  },
+  {
+   "id": "breadth_timers_sw",
+   "kind": "breadth",
+   "level": 3,
+   "set": "main",
+   "package": "amr_base_sw",
+   "question": "amr_base_sw 的程式（amr_base_sw/amr_base_sw/，不含 GlobalPlanner）裡，哪些檔案建立了 timer（create_timer）？各幾個、總共幾個？",
+   "answer": "15 個檔案、共 23 次（整個套件的文字搜尋是 47 個檔案、80 次）",
+   "items": [
+    {
+     "label": "arbitration.py：1",
+     "all": [
+      [
+       "arbitration.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "AsyncToRealtimeAdapter.py：1",
+     "all": [
+      [
+       "AsyncToRealtimeAdapter.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "RobotStateBroadcaster.py：1",
+     "all": [
+      [
+       "RobotStateBroadcaster.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "Diagnostic.py：1",
+     "all": [
+      [
+       "Diagnostic.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "PathRecorderNode.py：1",
+     "all": [
+      [
+       "PathRecorderNode.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "VelocityMux.py：1",
+     "all": [
+      [
+       "VelocityMux.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "LocalDockNode.py：3",
+     "all": [
+      [
+       "LocalDockNode.py"
+      ],
+      [
+       "3"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "LocalNavNode.py：2",
+     "all": [
+      [
+       "LocalNavNode.py"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "pre_spin.py：2",
+     "all": [
+      [
+       "pre_spin.py"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "RobotPosePublisher.py：1",
+     "all": [
+      [
+       "RobotPosePublisher.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "isaac_initial_pose_relay.py：1",
+     "all": [
+      [
+       "isaac_initial_pose_relay.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "reflector_initial_pose.py：2",
+     "all": [
+      [
+       "reflector_initial_pose.py"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "send_initial_pose.py：1",
+     "all": [
+      [
+       "send_initial_pose.py"
+      ],
+      [
+       "1"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "task_agent.py：3",
+     "all": [
+      [
+       "task_agent.py"
+      ],
+      [
+       "3"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "safety_motion_controller.py：2",
+     "all": [
+      [
+       "safety_motion_controller.py"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": true
+    },
+    {
+     "label": "總共 23",
+     "all": [
+      [
+       "23"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    }
+   ],
+   "forbid": [
+    {
+     "label": "答成整個套件的總數 57",
+     "all": [
+      [
+       "57"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    },
+    {
+     "label": "答成整個套件的總數 80",
+     "all": [
+      [
+       "80"
+      ],
+      [
+       "共",
+       "總",
+       "合計",
+       "加起來",
+       "total"
+      ]
+     ],
+     "near": null,
+     "line": true,
+     "file": false
+    }
+   ],
+   "files": [
+    "amr_base_sw/amr_base_sw/Arbitration/arbitration.py",
+    "amr_base_sw/amr_base_sw/AsyncToRealtimeAdapter/AsyncToRealtimeAdapter.py",
+    "amr_base_sw/amr_base_sw/AsyncToRealtimeAdapter/RobotStateBroadcaster.py",
+    "amr_base_sw/amr_base_sw/Diagnostic/Diagnostic.py",
+    "amr_base_sw/amr_base_sw/Diagnostic/PathRecorderNode.py",
+    "amr_base_sw/amr_base_sw/LocalPlanner_Controller/common/ros_nodes/VelocityMux.py",
+    "amr_base_sw/amr_base_sw/LocalPlanner_Controller/docking/ros_nodes/LocalDockNode.py",
+    "amr_base_sw/amr_base_sw/LocalPlanner_Controller/navigation/ros_nodes/LocalNavNode.py",
+    "amr_base_sw/amr_base_sw/LocalPlanner_Controller/navigation/ros_nodes/nav_fsm/pre_spin.py",
+    "amr_base_sw/amr_base_sw/Perception/RobotPosePublisher.py",
+    "amr_base_sw/amr_base_sw/Perception/isaac_initial_pose_relay.py",
+    "amr_base_sw/amr_base_sw/Perception/reflector_initial_pose.py",
+    "amr_base_sw/amr_base_sw/TaskAgent/send_initial_pose.py",
+    "amr_base_sw/amr_base_sw/TaskAgent/task_agent.py",
+    "amr_base_sw/amr_base_sw/safety_control/safety_motion_controller.py"
+   ],
+   "hits": 23,
+   "tags": {
+    "files": 15,
+    "hops": null,
+    "hits": 23,
+    "rows": null,
+    "change": false
+   }
+  },
+  {
+   "id": "longdoc_task_timeout",
+   "kind": "longdoc",
+   "level": 1,
+   "set": "main",
+   "package": "amr_base_sw",
+   "question": "照 amr_base_sw 的 task_agent 規格書：任務在 IDLE 以外的狀態停留太久會怎樣？會不會叫下層停車？引用規格書的編號。",
+   "answer": "TSK-S23（第 771 行）：回到 IDLE（失敗），不叫下層停車",
+   "items": [
+    {
+     "label": "TSK-S23：回到 IDLE",
+     "all": [
+      [
+       "TSK-S23",
+       "TSK-F08-B02",
+       "TSK-F56-B02"
+      ],
+      [
+       "IDLE"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "不叫下層停車",
+     "all": [
+      [
+       "TSK-S23",
+       "TSK-F08-B02",
+       "TSK-F56-B02"
+      ],
+      [
+       "不叫下層停車",
+       "re:不[^。，,；;\n]{0,6}(叫|要求|通知|請|讓)[^。，,；;\n]{0,6}(停車|停止|停下|煞停)",
+       "re:(不會|沒有|不)[^。，,；;\n]{0,6}(發|送)[^。，,；;\n]{0,6}(cmd_stop|停車指令|停止指令)"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    }
+   ],
+   "forbid": [],
+   "files": [
+    "amr_base_sw/docs/specs/nodes/task_agent.md"
+   ],
+   "rows": 1,
+   "tags": {
+    "files": 1,
+    "hops": null,
+    "hits": null,
+    "rows": 1,
+    "change": false
+   }
+  },
+  {
+   "id": "longdoc_gate_timeout",
+   "kind": "longdoc",
+   "level": 1,
+   "set": "main",
+   "package": "amr_base_sw",
+   "question": "照 amr_base_sw 的 safety_motion_controller 規格書：require_safety_command 是 true 時，超過安全處置逾時會進入什麼狀態、原因寫什麼？引用規格書的編號。",
+   "answer": "GATE-S09（第 598 行）：保護停車，原因 SAFETY_COMMAND_TIMEOUT；收到下一筆時依 S01～S07",
+   "items": [
+    {
+     "label": "GATE-S09：保護停車",
+     "all": [
+      [
+       "GATE-S09",
+       "GATE-F10-B03"
+      ],
+      [
+       "保護停車",
+       "re:protective.?stop"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "原因 SAFETY_COMMAND_TIMEOUT",
+     "all": [
+      [
+       "SAFETY_COMMAND_TIMEOUT"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    }
+   ],
+   "forbid": [],
+   "files": [
+    "amr_base_sw/docs/specs/nodes/safety_motion_controller.md"
+   ],
+   "rows": 1,
+   "tags": {
+    "files": 1,
+    "hops": null,
+    "hits": null,
+    "rows": 1,
+    "change": false
+   }
+  },
+  {
+   "id": "longdoc_nav_stale",
+   "kind": "longdoc",
+   "level": 2,
+   "set": "main",
+   "package": "amr_base_sw",
+   "question": "照 amr_base_sw 的 LocalNavNode 規格書：導航中 costmap 太久沒更新會轉到哪個狀態、reason 寫什麼？多久算太久（參數與預設值）？資料恢復之後轉到哪個狀態？各引用規格書的編號。",
+   "answer": "LNV-S20（第 4515 行）：SEGMENT/HOLDING/DATA_HOLD，reason DATA_STALE；LNV-P057（第 129 行）：costmap_stale_s 預設 2.0 秒；LNV-S21（第 4516 行）：資料恢復後轉 SEGMENT/STOPPED",
+   "items": [
+    {
+     "label": "LNV-S20：DATA_HOLD",
+     "all": [
+      [
+       "LNV-S20",
+       "LNV-F185-B03"
+      ],
+      [
+       "DATA_HOLD"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "reason DATA_STALE",
+     "all": [
+      [
+       "DATA_STALE"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "LNV-P057：costmap_stale_s 預設 2.0",
+     "all": [
+      [
+       "LNV-P057"
+      ],
+      [
+       "2.0",
+       "re:(?<![\\d.])2\\s*(秒|s\\b|sec)"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "LNV-S21：STOPPED",
+     "all": [
+      [
+       "LNV-S21",
+       "LNV-F185-B09"
+      ],
+      [
+       "STOPPED"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    }
+   ],
+   "forbid": [],
+   "files": [
+    "amr_base_sw/docs/specs/nodes/LocalNavNode.md"
+   ],
+   "rows": 3,
+   "tags": {
+    "files": 1,
+    "hops": null,
+    "hits": null,
+    "rows": 3,
+    "change": false
+   }
+  },
+  {
+   "id": "longdoc_nav_backup",
+   "kind": "longdoc",
+   "level": 2,
+   "set": "main",
+   "package": "amr_base_sw",
+   "question": "照 amr_base_sw 的 LocalNavNode 規格書：導航中離障礙物太近、而且允許倒車時，會轉到哪個狀態？一次退多遠、最多退幾次（參數與預設值）？各引用規格書的編號。",
+   "answer": "LNV-S17（第 4512 行）：SEGMENT/HOLDING/BACKUP_RETRY；LNV-P017（第 89 行）一次退 0.3 m；LNV-P018（第 90 行）最多 2 次",
+   "items": [
+    {
+     "label": "LNV-S17：BACKUP_RETRY",
+     "all": [
+      [
+       "LNV-S17",
+       "LNV-F161"
+      ],
+      [
+       "BACKUP_RETRY"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "LNV-P017：一次退 0.3",
+     "all": [
+      [
+       "LNV-P017"
+      ],
+      [
+       "0.3"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "LNV-P018：最多 2 次",
+     "all": [
+      [
+       "LNV-P018"
+      ],
+      [
+       "2",
+       "兩"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    }
+   ],
+   "forbid": [],
+   "files": [
+    "amr_base_sw/docs/specs/nodes/LocalNavNode.md"
+   ],
+   "rows": 3,
+   "tags": {
+    "files": 1,
+    "hops": null,
+    "hits": null,
+    "rows": 3,
+    "change": false
+   }
+  },
+  {
+   "id": "longdoc_nav_pause",
+   "kind": "longdoc",
+   "level": 2,
+   "set": "holdout",
+   "package": "amr_base_sw",
+   "question": "照 amr_base_sw 的 LocalNavNode 規格書：LocalNavNode 收到 cmd_pause 會轉到哪個狀態？收到 cmd_resume 之後轉到哪、手上的段落怎麼辦？這兩個指令的 topic 訂閱的 depth 是多少？各引用規格書的編號。",
+   "answer": "LNV-S29（第 4524 行）：PAUSED；LNV-S30（第 4525 行）：回 IDLE，有段落就重新開始；兩個訂閱都是 depth 10（LNV-I08、LNV-I09）",
+   "items": [
+    {
+     "label": "LNV-S29：PAUSED",
+     "all": [
+      [
+       "LNV-S29",
+       "LNV-F072"
+      ],
+      [
+       "PAUSED"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "LNV-S30：IDLE",
+     "all": [
+      [
+       "LNV-S30",
+       "LNV-F073"
+      ],
+      [
+       "IDLE"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "有段落就重新開始",
+     "all": [
+      [
+       "LNV-S30",
+       "LNV-F073"
+      ],
+      [
+       "重新開始",
+       "re:重新(執行|啟動|跑)|重啟"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "訂閱的 depth 10",
+     "all": [
+      [
+       "depth",
+       "深度",
+       "佇列"
+      ],
+      [
+       "10"
+      ]
+     ],
+     "near": 40,
+     "line": false,
+     "file": false
+    }
+   ],
+   "forbid": [],
+   "files": [
+    "amr_base_sw/docs/specs/nodes/LocalNavNode.md"
+   ],
+   "rows": 4,
+   "tags": {
+    "files": 1,
+    "hops": null,
+    "hits": null,
+    "rows": 4,
+    "change": false
+   }
+  },
+  {
+   "id": "longdoc_estop_chain",
+   "kind": "longdoc",
+   "level": 3,
+   "set": "main",
+   "package": "amr_base_sw",
+   "question": "照 amr_base_sw 的規格書（safety_motion_controller、task_agent、LocalNavNode）：safety_motion_controller 收到 HARD_STOP 之後進入什麼狀態？task_agent 看到之後怎麼處理進行中的任務、發什麼？LocalNavNode 收到之後轉到哪個狀態、會不會回報？各引用規格書的編號。",
+   "answer": "GATE-S04（safety_motion_controller.md 第 593 行）：急停閂鎖；TSK-S28（task_agent.md 第 786 行，見 TSK-S25）：任務進行中時中止並發 /cmd_stop；LNV-S26（LocalNavNode.md 第 4521 行）：回到 IDLE，不回報",
+   "items": [
+    {
+     "label": "GATE-S04：急停閂鎖",
+     "all": [
+      [
+       "GATE-S04",
+       "GATE-F02-B06"
+      ],
+      [
+       "急停閂鎖",
+       "ESTOP_LATCHED",
+       "re:閂鎖|latch"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "TSK-S28：中止進行中的任務",
+     "all": [
+      [
+       "TSK-S28",
+       "TSK-F01-B01",
+       "TSK-S25"
+      ],
+      [
+       "中止",
+       "re:abort|取消|終止|停掉"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "發 /cmd_stop",
+     "all": [
+      [
+       "/cmd_stop",
+       "cmd_stop"
+      ]
+     ],
+     "near": null,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "LNV-S26：IDLE",
+     "all": [
+      [
+       "LNV-S26",
+       "LNV-F063"
+      ],
+      [
+       "IDLE"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "LNV-S26：不回報",
+     "all": [
+      [
+       "LNV-S26",
+       "LNV-F063"
+      ],
+      [
+       "不回報",
+       "re:不[^。，,；;\n]{0,6}回報",
+       "re:(沒有|無)[^。，,；;\n]{0,6}回報"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    }
+   ],
+   "forbid": [],
+   "files": [
+    "amr_base_sw/docs/specs/nodes/safety_motion_controller.md",
+    "amr_base_sw/docs/specs/nodes/task_agent.md",
+    "amr_base_sw/docs/specs/nodes/LocalNavNode.md"
+   ],
+   "rows": 3,
+   "tags": {
+    "files": 3,
+    "hops": null,
+    "hits": null,
+    "rows": 3,
+    "change": false
+   }
+  },
+  {
+   "id": "longdoc_limit_chain",
+   "kind": "longdoc",
+   "level": 3,
+   "set": "main",
+   "package": "amr_base_sw",
+   "question": "照 amr_base_sw 的規格書（safety_motion_controller、task_agent）：safety_motion_controller 收到 LIMIT_SPEED、比例上限下降時，實際比例什麼時候生效？之後上限上升時，實際比例每秒最多增加多少（參數與預設值）？task_agent 在 LIMITED（比例大於 0）時，進行中的任務怎麼處理、時間怎麼算？各引用規格書的編號。",
+   "answer": "GATE-S15（第 604 行）：立即等於新的上限；GATE-S16／GATE-P05（第 605、69 行）：上升時每秒最多 1.4（speed_ratio_rise_per_sec）；TSK-S30（task_agent.md 第 788 行）：照常執行，移動狀態依比例計時",
+   "items": [
+    {
+     "label": "GATE-S15：立即生效",
+     "all": [
+      [
+       "GATE-S15",
+       "GATE-F12-B06",
+       "GATE-F29-B02"
+      ],
+      [
+       "立即",
+       "re:馬上|立刻|immediately"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "GATE-P05：每秒最多 1.4",
+     "all": [
+      [
+       "GATE-F01",
+       "GATE-F08",
+       "GATE-F11",
+       "GATE-F28",
+       "GATE-F29-B02",
+       "GATE-P01",
+       "GATE-P05",
+       "GATE-S16"
+      ],
+      [
+       "1.4"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "TSK-S30：照常執行",
+     "all": [
+      [
+       "TSK-S30",
+       "TSK-F01-B04"
+      ],
+      [
+       "照常執行",
+       "re:照常|照樣執行|繼續執行"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    },
+    {
+     "label": "TSK-S30：依比例計時",
+     "all": [
+      [
+       "TSK-S30",
+       "TSK-F01-B04"
+      ],
+      [
+       "依比例計時",
+       "re:(依|按|照|乘以?)[^。，\\n]{0,4}比例[^。，\\n]{0,8}(計時|折算|逾時)",
+       "re:(計時|逾時)[^。，\\n]{0,10}(折算|依比例|按比例)"
+      ]
+     ],
+     "near": 300,
+     "line": false,
+     "file": false
+    }
+   ],
+   "forbid": [],
+   "files": [
+    "amr_base_sw/docs/specs/nodes/safety_motion_controller.md",
+    "amr_base_sw/docs/specs/nodes/task_agent.md"
+   ],
+   "rows": 4,
+   "tags": {
+    "files": 2,
+    "hops": null,
+    "hits": null,
+    "rows": 4,
+    "change": false
+   }
+  }
+ ]
+}

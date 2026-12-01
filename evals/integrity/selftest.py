@@ -102,13 +102,14 @@ def eval_names():
     add("真實專案的答案", repo_answer_names())
     add("低階執行器評測的參數", edg_case_names())
     add("真實專案「做」的題目", repo_do_names())
+    add("真實專案分級的題目", repo_ladder_names())
     return names
 
 
-def repo_answer_names():
-    """真實專案評測（evals/repo/answers.json）答案裡的名稱：檔名、函式與類別、參數、topic、規格書的編號。
+def repo_answer_names(path=os.path.join(PROJECT, "evals", "repo", "answers.json")):
+    """真實專案評測（evals/repo/answers.json；分級的題目是 ladder_answers.json）答案裡的名稱：檔名、函式與類別、參數、topic、規格書的編號。
     只收答案：題目裡的名稱不算（凍結的調度工具本來就照真的系統描述 distribute 這些名字）；數字、中文、短的通用字（ekf、IDLE）不算。"""
-    with open(os.path.join(PROJECT, "evals", "repo", "answers.json"), encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         qs = json.load(f)["questions"]
     out = set()
     for q in qs:
@@ -118,21 +119,30 @@ def repo_answer_names():
     return out
 
 
-def repo_do_names():
-    """真實專案評測「做」的題目（evals/repo/do_tasks.py）裡的名稱：題目寫的、核對的檔案（含要建出來的新檔）——給模型看的文字不能用到
-    （規則同 repo_answer_names；正規表示式不收）。"""
+def _repo_module(name):
     sys.path.insert(0, os.path.join(PROJECT, "evals", "repo"))
     try:
-        import do_tasks
+        return __import__(name)
     finally:
         del sys.path[0]
+
+
+def repo_do_names(tasks=None):
+    """真實專案評測「做」的題目（evals/repo/do_tasks.py；分級的題目傳 ladder.DO_TASKS）裡的名稱：題目寫的、核對的檔案（含要建出來的新檔）——
+    給模型看的文字不能用到（規則同 repo_answer_names；正規表示式不收）。"""
     words = []
-    for t in do_tasks.TASKS:
+    for t in tasks if tasks is not None else _repo_module("do_tasks").TASKS:
         words += re.findall(r"[/A-Za-z_][\w./-]*", t["question"])
         for c in t["checks"] + t["forbid"]:
             for a in c[1:]:
                 words += [x for x in (a if isinstance(a, list) else [a]) if isinstance(x, str) and not re.search(r"[\\()\[\]?*+|^$]", x)]
     return {w for w in words if len(w) >= 5 and re.fullmatch(r"[/A-Za-z_][\w./-]*", w) and re.search(r"[_./-]|[a-z][A-Z]", w)}
+
+
+def repo_ladder_names():
+    """真實專案評測分級的題目（evals/repo/ladder.py，第 18 步）：找與讀的答案與「做」的題目裡的名稱（規則同上）。"""
+    ladder = _repo_module("ladder")
+    return repo_answer_names(ladder.ANSWERS) | repo_do_names(ladder.DO_TASKS)
 
 
 def edg_case_names():

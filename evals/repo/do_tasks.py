@@ -160,10 +160,11 @@ def _tree_files(root):
                 yield p
 
 
-def check_premises(root):
-    """每一題的前提在 root（快照的工作目錄）成立；不成立丟 AssertionError（換題目，或快照換了）。"""
+def check_premises(root, tasks=None):
+    """每一題的前提在 root（快照的工作目錄）成立；不成立丟 AssertionError（換題目，或快照換了）。tasks：要核對的題目（預設這裡的 TASKS；
+    分級的題目 ladder.DO_TASKS 也用這個）。"""
     tree = None
-    for t in TASKS:
+    for t in tasks or TASKS:
         for rel, pattern, want in t["premise"]:
             if rel is None:
                 if tree is None:
@@ -173,6 +174,17 @@ def check_premises(root):
                 n = len(re.findall(pattern, _text(root, rel)))
             ok = n >= int(want[2:]) if isinstance(want, str) else n == want
             assert ok, f"{t['id']} 的前提不成立：{rel or '整個工作目錄'} 的「{pattern}」是 {n}（要 {want}）"
+
+
+def full_texts(fs, root, task):
+    """fs_snapshot 不留太大的檔案的全文（sandbox.fs_snapshot：超過 200 KB 的 text 是 None），核對讀不到就永遠不過、只改一行的核對也看不出
+    改了別的（第 18 步：5000 行的規格書）。題目的檔案核對用到的檔案補上全文；root＝這一題的工作目錄。"""
+    rels = {a for c in task["checks"] if c[0].startswith("fs_") for a in c[1:] if isinstance(a, str) and a in fs}
+    for rel in rels:
+        if fs[rel].get("text") is None:
+            with open(os.path.join(root, rel), "rb") as f:
+                fs[rel]["text"] = f.read().decode("utf-8", errors="replace")
+    return fs
 
 
 def _check(item, ctx):

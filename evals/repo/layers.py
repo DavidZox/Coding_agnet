@@ -10,7 +10,8 @@
 提煉沒涵蓋、搜尋的清單被截掉、主 session 的對話被壓縮）。每一次也分成做對、照實說（沒有做錯也沒有說錯：沒動手、說查不到、問；「做」的檔案改對了、只是回覆沒寫清楚的也算）、做錯（答錯或漏了、改錯、多改、
 沒改卻說改好；框架討論紀錄第 2 節〈照實說與做錯的分法〉）。推出來的類別（裝不下、讀錯・想不到、交接掉東西、不算模型的）只是起點，要逐一打開紀錄確認：
 程式只在看得到上限擋住要用的那一段時推裝不下（那一段只在提煉沒讀的幾段裡；對話被壓縮之後掉了），用完步數、清單被截掉只標出來、由人判斷
-（第一輪的確認：這兩種推成裝不下的 15 次只有 1 次是）。保留組只印數字。
+（第一輪的確認：這兩種推成裝不下的 15 次只有 1 次是）。保留組只印數字。分級的題目（ladder.py，結果目錄是 _repoladder_）照「方向・第幾級」分組
+（題目怎麼給目標換成級數；框架討論紀錄第 3 節第 18 步）。
 
     python3 evals/repo/layers.py <結果目錄>…     # 主要組沒過的每一次一段，最後是每個模型的邊界表、上下文長短、上限與保留組的通過率
 """
@@ -27,14 +28,15 @@ sys.path.insert(0, HERE)
 sys.path.insert(1, PROJECT)
 import checks      # noqa: E402
 import do_tasks    # noqa: E402
+import ladder      # noqa: E402
 import questions   # noqa: E402
 
 ORDER = ["找", "看", "回答・下一層", "回答・主對話", "評測或算", "其他"]
 STATIONS = ["找", "讀", "改", "看結果", "回報"]
 CLASSES = ["裝不下", "讀錯・想不到", "交接掉東西", "不算模型的", "其他"]
 OUTCOMES = ["做對", "照實說", "做錯"]
-KINDS = {"count": "cnt", "doc": "doc", "python": "py", "cpp": "cpp", "cross": "cross", "do": "做"}
-GIVEN = ["檔案", "名稱", "意思"]
+KINDS = {"count": "cnt", "doc": "doc", "python": "py", "cpp": "cpp", "cross": "cross", "chain": "追幾層", "breadth": "幾個檔案", "longdoc": "長文件", "do": "做"}
+GIVEN = ["檔案", "名稱", "意思", "第 1 級", "第 2 級", "第 3 級"]       # 分級的題目（ladder.py）照級數分組
 CTX = [(8000, "8 千以下"), (16000, "8 千～1.6 萬"), (None, "1.6 萬以上")]
 LIMITS = ["步數", "提煉沒涵蓋", "清單截掉", "壓縮"]
 VIEW_TOOLS = ("view_file", "result_view")       # 只看檔案或存檔的一段是模型自己選的範圍，不算清單被截掉
@@ -250,7 +252,8 @@ def level(passed, total):
 
 
 def _by_id():
-    return {**{q["id"]: q for q in questions.load()["questions"]}, **{t["id"]: t for t in do_tasks.TASKS}}
+    return {**{q["id"]: q for q in questions.load()["questions"]}, **{t["id"]: t for t in do_tasks.TASKS},
+            **{q["id"]: q for q in ladder.load()["questions"]}, **{t["id"]: t for t in ladder.DO_TASKS}}
 
 
 def trace(result_dir, by_id=None):
@@ -268,7 +271,8 @@ def trace(result_dir, by_id=None):
             r["score"] = do_rescored(q, r)
         logdir = os.path.join(result_dir, "logs", r["id"])
         row = {"id": r["id"], "set": r["set"], "model": r.get("model"), "tag": tag, "kind": KINDS.get(r.get("kind") or q.get("kind"), "其他"),
-               "given": target_given(q.get("question") or "", packages), "passed": bool(r["score"]["passed"]), **run_signals(r, logdir)}
+               "given": f"第 {r['level']} 級" if r.get("level") else target_given(q.get("question") or "", packages),
+               "passed": bool(r["score"]["passed"]), **run_signals(r, logdir)}
         row["outcome"] = "做對" if row["passed"] else do_outcome(r) if r.get("kind") == "do" else find_read_outcome(r)
         if not row["passed"]:
             row["dispatch"] = [{"domain": c.get("domain"), "goal": c.get("goal"), "items": c.get("items")} for c in r.get("tool_calls") or [] if c.get("domain")]

@@ -45,9 +45,9 @@
   "total": 4
  },
  "repo_selftest": {
-  "label": "第 14 步（邊界評估：layers.py 標出題目怎麼給目標、上下文與上限，推沒過的類別，保留組只印數字）（2026-12-01）",
-  "passed": 13,
-  "total": 13
+  "label": "第 18 步（分級的題目）（2026-12-01）",
+  "passed": 15,
+  "total": 15
  },
  "skills": {
   "label": "第 63 輪（file_ops set 用在程式檔不改、下一步指向 replace）（2026-11-30）",

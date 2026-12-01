@@ -89,9 +89,12 @@ def _event_ids(root, rel, event, prefix):
     return sorted(ids)
 
 
-def _calls_by_file(root, scope, attr):
+def _calls_by_file(root, scope, attr, exclude=()):
+    """scope 底下每個 .py 呼叫 attr 的次數（exclude：不算的子目錄，照 scope 底下第一層的名稱）。"""
     c = collections.Counter()
     for rel, tree, src in _py(root, scope):
+        if os.path.relpath(rel, scope).split(os.sep)[0] in exclude:
+            continue
         for n in ast.walk(tree):
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == attr:
                 c[rel] += 1
