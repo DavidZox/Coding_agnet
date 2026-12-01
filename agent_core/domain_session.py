@@ -38,7 +38,7 @@ import time
 from skills_system.scripts import _results_common
 from . import answers, composite, gaps, prompt_files, skill_spec
 from .config import (ANALYSIS_REPORT_HEAD, DOMAIN_GAP_CHECKS_MAX, DOMAIN_JOBS_DIRNAME, DOMAIN_JOBS_KEEP, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESELECT_MAX,
-                     DOMAIN_STEPS_MAX, DOMAIN_SYNTAX_LINES, DOMAIN_TURNS_MAX, GUARD_DENIED_TAG, NUM_CTX, REPLY_ARGS_CHARS, REPLY_THOUGHT_CHARS,
+                     DOMAIN_STEPS_MAX, DOMAIN_SYNTAX_LINES, DOMAIN_TURNS_MAX, DOMAIN_UNREACHABLE_MARKS, GUARD_DENIED_TAG, NUM_CTX, REPLY_ARGS_CHARS, REPLY_THOUGHT_CHARS,
                      TOKEN_THRESHOLD, TOOL_RESULT_TOKEN_THRESHOLD, TOOL_SUMMARY_DEFAULT)
 from .jobstore import JobStore
 from .protocol import parse_answers, tool_result_message
@@ -170,7 +170,7 @@ class DomainSession:
                "question": question, "goal": (goal or question).strip(), "items": list(items or []),
                "background": list(background or []), "constraints": list(constraints or []), "dropped": list(dropped or []),
                "added": list(added or []), "attempt": attempt, "denied_before": list(denied or []),
-               "previous": list(previous or []), "earlier": list(earlier or []), "context": None, "domains": [], "picks": [], "messages": [], "steps": [], "turns": 0, "form": None, "forms": 0,
+               "previous": list(previous or []), "earlier": list(earlier or []), "context": None, "domains": [], "picks": [], "unreachable": {}, "messages": [], "steps": [], "turns": 0, "form": None, "forms": 0,
                "blocked": [], "sources": "", "need_user": None, "asked": [], "nudged": False, "answers": [], "problems": {}, "result": None}
         job["system"] = self._system()
         job["context"] = self._context(job)
@@ -218,13 +218,13 @@ class DomainSession:
                 return self._end(job, "stopped", f"技能用了 {DOMAIN_STEPS_MAX} 次（上限）", "照做到的收尾")
             if job["turns"] >= DOMAIN_TURNS_MAX:
                 return self._end(job, "stopped", f"回了 {DOMAIN_TURNS_MAX} 輪還沒有回報（上限）", "照做到的收尾")
-            parsed, raw = self._ask(job, domain_session_schema(list(self.reg["domains"]), len(job["items"])), parse_reply)
+            parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"])), parse_reply)
             if parsed is None:
                 return self._end(job, "failed", "領域 session 的模型沒有回覆（或回覆不是 JSON）")
             job["turns"] += 1
             job["messages"].append({"role": "assistant", "content": raw})
             state = parsed["state"]
-            if not job["domains"] and state != "domains":
+            if not job["domains"] and state != "domains" and not (state == "report" and job.get("unreachable")):
                 self._tell(job, _s("err_first_domains"), "還沒選領域")
                 continue
             if state == "domains":
@@ -258,8 +258,11 @@ class DomainSession:
     def _domains(self, job, parsed):
         names = [d for d in parsed["domains"] if d in self.reg["domains"]]
         if not names:
-            return self._tell(job, _s("err_domains", names="、".join(self.reg["domains"])), "選的領域不在清單裡")
-        if len(job["picks"]) > DOMAIN_RESELECT_MAX:
+            return self._tell(job, _s("err_domains", names="、".join(self._selectable(job))), "選的領域不在清單裡")
+        gone = [d for d in names if d in (job.get("unreachable") or {})]
+        if gone:
+            return self._tell(job, _s("err_domain_unreachable", names="、".join(gone), others="、".join(self._selectable(job))), "選了連不到的領域")
+        if len(job["picks"]) - len(job.get("unreachable") or {}) > DOMAIN_RESELECT_MAX:      # 連不到時程式要的重選不算
             return self._tell(job, _s("err_reselect", count=len(job["picks"])), "重選領域超過上限")
         job["domains"] = names
         job["picks"].append({"turn": job["turns"], "time": _now(), "domains": names, "thought": parsed["thought"]})
@@ -268,6 +271,24 @@ class DomainSession:
         self.store.save(job)
         self._note(job["id"], f"🧭 選領域：{'、'.join(names)}（{parsed['thought'][:60]}）")
         return None
+
+    def _selectable(self, job):
+        """這一次交辦還能選的領域：連不到的拿掉。"""
+        return [d for d in self.reg["domains"] if d not in (job.get("unreachable") or {})]
+
+    def _unreachable(self, job, tool, output):
+        """領域的工具回連不到正在跑的系統（DOMAIN_UNREACHABLE_MARKS 在 [ERROR] 那一行）：那個領域這一次交辦拿掉、存檔；還有別的領域就接著用，
+        沒有了交回重選（這時也可以直接回報）。"""
+        head = output.strip().splitlines()[0] if output.strip() else ""
+        domain = self.reg["hidden"].get(tool)
+        if not domain or domain not in job["domains"] or not any(m in head for m in DOMAIN_UNREACHABLE_MARKS):
+            return
+        job.setdefault("unreachable", {})[domain] = {"tool": tool, "step": len(job["steps"]), "time": _now()}
+        job["domains"] = [d for d in job["domains"] if d != domain]
+        if job["domains"]:
+            self._tell(job, _s("domain_unreachable_rest", domain=domain, tool=tool, rest="、".join(job["domains"])), f"{domain} 連不到，拿掉")
+        else:
+            self._tell(job, _s("domain_unreachable", domain=domain, tool=tool, names="、".join(self._selectable(job))), f"{domain} 連不到，交回重選")
 
     def _available(self, job):
         """選的領域能用的：({有骨架的技能: (領域, 規格)}, [工具（領域的加上共用的）])。"""
@@ -600,6 +621,8 @@ class DomainSession:
                 "head": output.strip().splitlines()[0][:200] if output.strip() else "", "summarized": summarized,
                 "guard": {"approve": not denied} if guarded else None}
         self._record(job, step, content)
+        if status == "ERROR":
+            self._unreachable(job, pending["skill"], output)
 
     def _record(self, job, step, content):
         step.update(n=len(job["steps"]) + 1, time=_now())

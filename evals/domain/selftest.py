@@ -793,6 +793,44 @@ def main():
             job = last_job()
             assert job["status"] == "stopped" and len(job["steps"]) == 2, (job["status"], len(job["steps"]))
 
+        def t_domain_unreachable():
+            # 第 15 步第 1 條：領域的工具回連不到正在跑的系統 → 那個領域這一次交辦拿掉、交回重選；再選它擋下、schema 的選項也拿掉；
+            # 程式要的重選不算在上限裡；同一個工具回別的錯誤照舊；程式認的字跟 Docker 工具寫的一樣
+            from agent_core.config import DOMAIN_UNREACHABLE_MARKS
+            with open(os.path.join(PROJECT, "skills_system", "scripts", "_docker_common.py"), encoding="utf-8") as f:
+                assert all(m in f.read() for m in DOMAIN_UNREACHABLE_MARKS), "程式認的字要跟 Docker 工具寫的一樣"
+            saved = os.environ.get("DOCKER_HOST")
+            os.environ["DOCKER_HOST"] = "tcp://127.0.0.1:9"      # 沒有 daemon：工具自己回連不到（碰不到真的容器）
+            try:
+                fake = FakeChat(main=[task("找 alpha", ["找 alpha"]), say("好")],
+                                session=[ds("domains", domains=["robotics_infra"]), ds("skill", skill="docker_containers"), fill(args="--running"),
+                                         ds("domains", domains=["robotics_infra"]), ds("domains", domains=["repo_analysis"]),
+                                         ds("domains", domains=["repo_analysis"]), ds("domains", domains=["repo_analysis"]),
+                                         ds("domains", domains=["repo_analysis"])])
+                turn("找 alpha", fake)
+                job = last_job()
+                fake2 = FakeChat(main=[task("列出容器", ["列出容器"]), say("好")],
+                                 session=[ds("domains", domains=["robotics_infra"]), ds("skill", skill="docker_containers"), fill(args="--all")])
+                turn("列出容器", fake2)
+                job2 = last_job()
+            finally:
+                if saved is None:
+                    os.environ.pop("DOCKER_HOST", None)
+                else:
+                    os.environ["DOCKER_HOST"] = saved
+            first = job["steps"][0]
+            assert first["status"] == "ERROR" and DOMAIN_UNREACHABLE_MARKS[0] in first["head"], first
+            assert list(job["unreachable"]) == ["robotics_infra"] and job["unreachable"]["robotics_infra"]["tool"] == "docker_containers", job["unreachable"]
+            whys = [b["why"] for b in job["blocked"]]
+            assert "robotics_infra 連不到，交回重選" in whys and "選了連不到的領域" in whys and "重選領域超過上限" in whys, whys
+            assert [p["domains"] for p in job["picks"]] == [["robotics_infra"]] + [["repo_analysis"]] * 3, ("第一次、程式要的重選、再選 2 次", job["picks"])
+            told = [m["content"] for m in job["messages"] if m["role"] == "user" and "現在連不到" in m["content"]]
+            assert told and "repo_analysis" in told[0] and "robotics_infra" not in told[0].split("從這些選：")[1], told
+            enums = [c["format"]["properties"]["domains"]["items"]["enum"] for c in fake.calls
+                     if c["role"] == "session" and "state" in (c["format"] or {}).get("properties", {})]
+            assert "robotics_infra" in enums[0] and enums[2:] and all("robotics_infra" not in e for e in enums[2:]), enums
+            assert not job2["unreachable"] and [p["domains"] for p in job2["picks"]] == [["robotics_infra"]], (job2["unreachable"], job2["picks"])
+
         # ------------------------------------------------------------ 確認關卡
         def t_guard():
             fake = FakeChat(main=[task("重新啟動 cam_driver 容器", ["重新啟動 cam_driver"]), say("沒有重新啟動。")],
@@ -1561,6 +1599,7 @@ def main():
                          ("出處寫有骨架的技能的彙整：核對連同同一步的其他結果（名稱在節點的結果裡不交回、都沒有的照舊交回、不是彙整的 #編號只看那一份）", t_totals_sources),
                          ("回退換技能", t_composite_switch),
                          ("路徑有好幾個交回決定、0 筆照實交回", t_composite_need_and_empty), ("狀態與上限", t_states_limits),
+                         ("領域的工具回連不到正在跑的系統：那個領域這一次交辦拿掉、交回重選、再選擋下、schema 不列、程式要的重選不算上限；別的錯誤照舊", t_domain_unreachable),
                          ("ROS 節點的參數與預設值：node_params 列出 C++ 與 Python 節點宣告參數的那幾行", t_node_params), ("確認關卡", t_guard), ("確認關卡寫出之前做過同樣的動作（領域 session 的說明與交回主模型的文字）", t_guard_previous_domain), ("使用者這一句話裡拒絕過的技能：換參數再選不再問、記成拒絕；查詢照常執行；同一回合再交辦也不問；下一句話照常問", t_denied_again), ("派工單的參數解析就錯時確認關卡不問（腳本自己會拒絕）", t_guard_send_parse_error), ("長的結果照舊提煉", t_long_output), ("再交辦帶著上一次的經過", t_previous),
                          ("主 session 依報告回答的核對", t_main_check), ("依報告回答漏了報告的編號與數字：交回修一次", t_kept),
                          ("回答的文字寫了存檔的 #編號：交回修一次（回報與主 session 的回答；使用者自己寫了的、查不到的原因不擋）", t_archive_id),

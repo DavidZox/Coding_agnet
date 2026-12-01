@@ -214,6 +214,15 @@ args 照抄了寫法裡的 {marks}（沒有換成值）
 <!-- @err_domains -->
 【系統】domains 要從〈領域〉的名稱選：{names}。
 
+<!-- @domain_unreachable -->
+【系統】{domain} 現在連不到（{tool} 回報連不到正在跑的系統），這一次交辦不能再選它。問題可以從工作目錄的檔案回答，就重選讀檔案的領域（state 寫 domains，從這些選：{names}）；不行就照實回報連不到。
+
+<!-- @domain_unreachable_rest -->
+【系統】{domain} 現在連不到（{tool} 回報連不到正在跑的系統），這一次交辦拿掉了；接著用 {rest} 的技能，或照實回報連不到的部分。
+
+<!-- @err_domain_unreachable -->
+【系統】{names} 這一次交辦連不到，不能再選；從這些選：{others}。
+
 <!-- @err_reselect -->
 【系統】已經選過 {count} 次領域：從現在的技能清單選一個技能，或回報。
 
