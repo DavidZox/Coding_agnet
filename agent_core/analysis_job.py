@@ -7,7 +7,7 @@
    欄位，錄製時就在 MCAP 裡）；mcap_analyzer --json 讀全域 Topic Metadata；mcap_analyzer --facts --json 量全部的 Topic、全部的 Key
    （發布方式、中斷、開始／停止發布、狀態跳轉、數值切換、尖峰、範圍）。build_facts 整理成有編號的事實：T#＝Topic、E#＝Topic 的事件
    （同一則訊息裡一起改變的項目算一個事件）、L#＝Log 訊號；時間線、前後 1 秒內的對照、同時發生、重要的時間點。
-2. 重點（_program_highlights，照規則寫）：每個重要的時間點一則（Log 的則數與層級、事件），那一刻全部的 Log 與事件的完整內容列在下面；
+2. 重點（_program_highlights，照規則寫）：每個重要的時間點一則（Log 的則數與層級、WARN 以上的原文開頭、每個事件的第一個變化），那一刻全部的 Log 與事件的完整內容列在下面；
    反覆切換的 Topic、到最後跟開頭不同的值（依 Topic 分組）、只有數值連續變動的 Topic、沒有變化的 Topic。
 3. 報告：重點、各 Topic 的結果、時間線、同時發生的變化、前後沒有任何變化的 Log、沒有量的 Topic。
 
@@ -59,8 +59,9 @@ _MOMENT_KINDS = ("start", "stop", "gap", "resume", "change", "first")   # 算「
 _EVENT_RANK = {"start": 1, "stop": 1, "gap": 1, "resume": 1, "change": 2, "first": 3, "spike": 3, "message": 6}
 _EVENT_ORDER = {"start": 0, "first": 1, "message": 2, "change": 3, "spike": 4, "gap": 5, "resume": 6, "stop": 7}
 _EVENT_TAGS = ("訊息中斷", "開始或停止發布", "狀態改變", "數值切換", "尖峰", "第一則在中途")   # 有這些類別＝有事件
-_HL_CHANGES = 1          # 程式寫的重點：事件少（≤2）時一個事件列前幾個變化（其餘寫「另 N 項」；完整的內容列在那一則下面）
-_HL_LIST = 8             # 到最後跟開頭不同的值、沒有變化的 Topic：一則最多列幾個 Topic（其餘寫「等 N 個」）
+_HL_CHANGES = 1          # 程式寫的重點：一個事件列前幾個變化（其餘寫「另 N 項」；完整的內容列在那一則下面）
+_HL_LIST = 8             # 到最後跟開頭不同的值、沒有變化的 Topic、事件多的時間點：一則最多列幾個 Topic（其餘寫「等 N 個」）
+_HL_LOGS = 3             # 程式寫的重點：WARN 以上的 Log 一則最多寫幾則的層級、節點與原文開頭（其餘寫「另 N 則」；完整的列在那一則下面）
 
 
 def _short(text, n=160):
@@ -516,11 +517,6 @@ def _not_fact_words(text, quoted=""):
 
 
 # ---------------------------------------------------------------- 重點（程式照規則寫）
-def _event_head(e):
-    """重點裡一個事件的名稱：Topic，開始／停止發布、中斷、恢復、第一則再加上那個動作（變化的內容列在那一則下面）。"""
-    return e["topic"] if e["kind"] == "change" else f"{e['topic']} {str(e['text']).split('（')[0]}"
-
-
 def _event_brief(e):
     """重點裡一個事件的一句話（程式）：開始／停止發布、中斷、恢復、第一則照事件的文字；同一則訊息裡的變化列前 _HL_CHANGES 項
     （其餘寫「另 N 項」，完整的內容由 _render_note 列在那一則下面）。"""
@@ -539,8 +535,10 @@ def _listed(items, n=_HL_LIST):
 def _program_highlights(facts):
     """重點（程式照規則寫，不呼叫模型）→ [{refs, text}]：
     - 每個重要的時間點（_moments）一則：Log 的則數與層級（WARN 以上的，加上時間線上前後 ANALYSIS_ALIGN_SEC 秒內的 INFO——例如故障清除的
-      MON_FAULT_CLEARED），事件 2 個以內寫第一個變化（_event_brief）、更多時列出是哪些（_event_head）；refs＝那一刻全部的編號，完整的內容
-      （每則 Log 的層級、節點與原文，事件的每個變化）由 _render_note 列在下面；
+      MON_FAULT_CLEARED），WARN 以上的再寫層級、節點與原文的開頭（最多 _HL_LOGS 則）；每個事件寫第一個變化（_event_brief；超過 2 個時
+      同一個 Topic 的合成一個、寫次數，最多 _HL_LIST 個 Topic）——狀態的名稱要寫在重點裡：只寫 Log 的則數與事件的 Topic 名稱時，兩個模型都照著
+      重點回答、漏了只在底下原文裡的狀態（框架討論紀錄第 22 步 (a)，設計筆記 2.120）。refs＝那一刻全部的編號，完整的內容（每則 Log 的層級、節點與原文，事件的每個變化）
+      由 _render_note 列在下面；
     - 反覆切換的 Topic 各一則（次數）；
     - 到數據結束時跟開頭不同的值（依 Topic 分組，每個 Topic 前 2 項）與中途才出現的項目（每個 Topic 幾項）一則、只有數值連續變動的
       Topic 一則、整段沒有變化的 Topic 一則。"""
@@ -559,11 +557,21 @@ def _program_highlights(facts):
             for r in logs:
                 levels[sig[r]["level"]] = levels.get(sig[r]["level"], 0) + 1
             order = sorted(levels.items(), key=lambda kv: -_LEVEL_RANK.get(kv[0], 1))
-            parts.append(f"{len(logs)} 則 Log（{'、'.join(f'{k} {v}' for k, v in order)}）")
+            head = f"{len(logs)} 則 Log（{'、'.join(f'{k} {v}' for k, v in order)}）"
+            loud = sorted((r for r in logs if _LEVEL_RANK.get(sig[r]["level"], 1) >= _LEVEL_RANK["WARN"]),
+                          key=lambda r: (-_LEVEL_RANK.get(sig[r]["level"], 1), int(r[1:])))
+            if loud:
+                head += "：" + "、".join(f"{sig[r]['level']} {sig[r]['node']} {_short(sig[r]['text'], 60)}" for r in loud[:_HL_LOGS]) \
+                    + (f"…另 {len(loud) - _HL_LOGS} 則" if len(loud) > _HL_LOGS else "")
+            parts.append(head)
         if len(evs) <= 2:
             parts += [_event_brief(ev[r]) for r in evs]
         else:
-            parts.append(f"{len(evs)} 個事件：" + "、".join(_event_head(ev[r]) for r in evs))
+            by_topic = {}
+            for r in evs:
+                by_topic.setdefault(ev[r]["topic"], []).append(r)
+            briefs = [_event_brief(ev[rs[0]]) + (f"（共 {len(rs)} 次）" if len(rs) > 1 else "") for rs in by_topic.values()]
+            parts.append(f"{len(evs)} 個事件：" + "、".join(briefs[:_HL_LIST]) + (f"…等 {len(briefs)} 個 Topic" if len(briefs) > _HL_LIST else ""))
         out.append({"refs": list(m["refs"]), "text": "；".join(parts)})
     for r in flap:
         out.append({"refs": [r["id"]], "text": f"{r['topic']} 反覆切換 {r['flap']} 次"})

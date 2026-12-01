@@ -151,7 +151,7 @@ python3 evals/datagen/check_facts.py test_data/recordings/gen/s2/cases.json   # 
 - **`evals/analysis/tools_live.py`** 在真的容器裡跑：全域索引、Key 檢視、特徵量測（含寬鬆的時間寫法、不認識的參數、混了不存在的 Key 或「類別.Key」、
   `--where` 條件、JSON 字串的欄位當 Key）、原始值、錯誤處理、Log 去重、切片（`--signal`、`--window --topics --with-state`；寫到容器的 /tmp、
   測完刪掉；切片資料夾 `ros2 bag info` 讀得到）、`--record` 真的錄 6 秒。phase_check 用 `gen_s1_005` 與 `exp_5090_overheat` 兩份跑。
-- **`evals/analysis/qa.py`**（分析的真的題目，框架討論紀錄第 22 步）：`test_data/cases_5090.json` 的 14 份實錄每一份一題「這份數據（N 秒）裡發生了什麼？有哪些狀態變化，各在第幾秒？」（主要 10、保留 4：`HOLDOUT`），在臨時的 harness 副本裡跑主對話（`evals/ops/worker.py`，情境的 `state` 設好目標容器 `cah_analysis_test` 與數據；確認關卡拒絕），回覆照 ground truth 由程式核對（每一個事件要有一句同時寫了時間（誤差以內）與該有的字、禁用的說法不能肯定地寫、沒有事件的那一份要寫正常；`regression.said` 判斷否定）。容器在開始時啟動、結束時關；數據不在就略過。結果 `evals/results/<時間>_analysisqa_<模型>…/`（不進階段驗證），`--rescore` 用存下來的回覆重算。
+- **`evals/analysis/qa.py`**（分析的真的題目，框架討論紀錄第 22 步）：`test_data/cases_5090.json` 的 14 份實錄每一份一題「這份數據（N 秒）裡發生了什麼？有哪些狀態變化，各在第幾秒？」（主要 10、保留 4：`HOLDOUT`），在臨時的 harness 副本裡跑主對話（`evals/ops/worker.py`，情境的 `state` 設好目標容器 `cah_analysis_test` 與數據；確認關卡拒絕），回覆照 ground truth 由程式核對（每一個事件要有一句同時寫了時間（誤差以內）與該有的字，或該有的字前面最近的那一個時間在誤差以內（條列：標題寫時間、底下寫狀態）、禁用的說法不能肯定地寫、沒有事件的那一份要寫正常；`regression.said` 判斷否定）。容器在開始時啟動、結束時關；數據不在就略過。結果 `evals/results/<時間>_analysisqa_<模型>…/`（不進階段驗證：數據只在這台；分析的程式或領域 session 改到時手動跑，兩個模型各 3 次約 25 分鐘），`--rescore` 用存下來的回覆重算。
 - **`evals/analysis/regression.py`**（回歸評分）：每份數據跑 N 次分析（job 照常寫進 `logs/analysis_jobs/<job>/`，評分只讀不改），依評分標準
   （`--cases-file`：預設 `evals/analysis/regression_cases.json` 是原作者的 6 份數據（`ros2_web_container`）；這台的 14 份用 `test_data/cases_5090.json`
   或 `test_data/tools/run_regression.py`，產生器的用 `test_data/recordings/gen/<組>/cases.json`）自動評分，只評事實：

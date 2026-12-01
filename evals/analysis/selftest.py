@@ -270,11 +270,18 @@ def main():
             timed = [h for h in hl if h["t"] is not None]
             assert len(timed) == 4 and all(set(m["refs"]) <= set(h["refs"]) for m, h in zip(moments, timed)), "每個重要的時間點一則，引用那一刻全部的編號"
             m2 = timed[1]
-            assert m2["time"] == "+16.50s～+16.52s" and m2["text"].startswith("3 則 Log（WARN 2、INFO 1）；6 個事件：/diagnostics 開始發布、"), m2
+            assert m2["time"] == "+16.50s～+16.52s" and m2["text"].startswith(
+                "3 則 Log（WARN 2、INFO 1）：WARN system_health_monitor event=MON_FAULT_RAISED code=0x03402901"), m2
+            # 狀態的名稱寫在重點裡（框架討論紀錄第 22 步 (a)）：WARN 以上的 Log 的原文開頭、每個事件的第一個變化（不是只寫 Topic 名稱）
+            assert "WARN system_health_monitor event=MON_REACTION_CHANGED from=NONE to=LIMIT_SPEED" in m2["text"], m2["text"]
+            assert "6 個事件：/diagnostics 開始發布、" in m2["text"] and "/system/safety_gate_status mode：NORMAL → LIMITED（另 1 項）" in m2["text"] \
+                and "/cmd_vel linear.x：0.2 → 0.1" in m2["text"], m2["text"]
+            assert "INFO safety_motion_controller" not in m2["text"], "INFO 的 Log 只寫則數"
             assert [x.split()[0] for x in m2["facts"]] == ["L18", "L19", "L20", "E4", "E5", "E6", "E7", "E8", "E9"], "Log 在前、事件在後，那一刻全部列出"
             assert "E8 /system/safety_gate_status：mode：NORMAL → LIMITED；latest_reaction：NONE → LIMIT_SPEED" in m2["facts"]
             assert {"L21", "L22"} <= set(timed[2]["refs"]) and timed[2]["text"].startswith("3 則 Log（INFO 3）"), "前後 1 秒內時間線上的 INFO（故障清除）也列進那一刻"
-            assert timed[0]["text"] == "1 則 Log（INFO 1）；3 個事件：/system/safety_gate_status、/cmd_vel、/cmd_vel_raw 開始發布", timed[0]
+            assert timed[0]["text"] == ("1 則 Log（INFO 1）；3 個事件：/system/safety_gate_status stop_reasons：[NO_CMD_VEL_RAW] → []、"
+                                        "/cmd_vel linear.x：0.0 → 0.2、/cmd_vel_raw 開始發布"), timed[0]
             whole = [h["text"] for h in hl if h["t"] is None]
             assert whole[0] == ("到數據結束時跟開頭不同：/diagnostics：status.level[act_motor_left]＝0（開頭 1）、status.message[act_motor_left]＝OK"
                                 "（開頭 Motor overheat）（另 1 項）；中途才出現：/diagnostics_agg 4 項"), "依 Topic 分組：每個有變的 Topic 都看得到"
@@ -282,6 +289,14 @@ def main():
             few = aj._program_highlights({"events": {"E1": {"id": "E1", "topic": "/gate", "t": 1.0, "kind": "change", "text": "mode：A → B；x：1 → 2"}},
                                           "signals": {}, "logs": [], "topics": [], "timeline": []})
             assert few[0]["text"] == "/gate mode：A → B（另 1 項）", few
+            # 事件超過 2 個：同一個 Topic 的合成一個、寫次數；WARN 以上的 Log 寫層級、節點與原文開頭（ERROR 先），INFO 只寫則數；太多時寫其餘幾則、幾個 Topic
+            evs = {f"E{i}": {"id": f"E{i}", "topic": "/evt" if i <= 3 else f"/t{i}", "t": 1.0, "kind": "change", "text": f"id：{i} → {i + 1}"} for i in range(1, 13)}
+            sigs = {f"L{i}": {"level": lv, "node": "nd", "text": f"event=E{i} mode=M{i}", "times": [1.0]}
+                    for i, lv in enumerate(["WARN", "INFO", "ERROR", "WARN", "WARN"], start=1)}
+            many = aj._program_highlights({"events": evs, "signals": sigs, "logs": [], "topics": [],
+                                           "timeline": [{"ref": r, "t": 1.0} for r in sigs]})[0]["text"]
+            assert many.startswith("5 則 Log（ERROR 1、WARN 3、INFO 1）：ERROR nd event=E3 mode=M3、WARN nd event=E1 mode=M1、WARN nd event=E4 mode=M4…另 1 則；"), many
+            assert "12 個事件：/evt id：1 → 2（共 3 次）、/t4 id：4 → 5、" in many and many.endswith(f"…等 10 個 Topic") and "/t12" not in many, many
             md = open(os.path.join(d, "report.md"), encoding="utf-8").read()
             assert md.startswith("---\nartifact: \"fact_report\"") and "generated_by: \"program\"" in md, md[:300]
             assert "## 重點\n**總覽**：7 個 Topic：有事件的 7 個" in md and "- **+16.50s～+16.52s**　3 則 Log（WARN 2、INFO 1）" in md, md[:2000]
@@ -529,7 +544,8 @@ def main():
             d, job = last_job()
             assert out.startswith(ANALYSIS_REPORT_HEAD) and job["status"] == "done", out[:600]
             hl = job["report"]["highlights"]
-            assert hl[0]["refs"] == ["L18", "L19"] and hl[0]["text"] == "2 則 Log（WARN 2）", "沒有事件：INFO 不進時間線，只有 WARN 以上的"
+            assert hl[0]["refs"] == ["L18", "L19"] and hl[0]["text"].startswith("2 則 Log（WARN 2）：WARN system_health_monitor event=MON_FAULT_RAISED"), \
+                ("沒有事件：INFO 不進時間線，只有 WARN 以上的（原文開頭寫在重點裡）", hl[0]["text"])
             assert any(r["ref"] == "L18" for r in job["report"]["timeline"]), job["report"]["timeline"]
             assert any("只有 Log" in json.loads(x)["text"] for x in open(os.path.join(d, "events.jsonl"), encoding="utf-8"))
             # 有 Topic 卻一個都解不開：環境的問題，回錯誤
@@ -627,6 +643,11 @@ def main():
             assert not qa.score(q, "+3.50s 進入 PROTECTIVE_STOP（MON_INITIALIZING）。+16.12s 恢復 NORMAL。")["passed"], "時間差超過容許的不算"
             assert not qa.score(q, "+1.21s PROTECTIVE_STOP（MON_INITIALIZING）\n恢復 NORMAL，在 0.1 m/s 之後")["passed"], "「0.1 m/s」不是時間"
             assert not qa.score(q, "+1.21s 安全閘進入 PROTECTIVE_STOP，\nMON_INITIALIZING 在 +16.12s 結束")["events"][2]["hit"], "時間與該有的字要在同一句"
+            # 條列的寫法：標題寫時間、底下幾行或「；」後面接著寫狀態——該有的字前面最近的那一個時間在容許以內也算（第 22 步 (a) 的比較）
+            assert qa.score(q, "狀態變化發生在 +1.21s：\n- 安全閘進入 PROTECTIVE_STOP\n- stop_reasons 加了 MON_INITIALIZING\n+16.12s：\n- 恢復 NORMAL")["passed"]
+            assert qa.score(q, "**+1.21s 左右**：安全閘進入 PROTECTIVE_STOP；stop_reasons 加了 MON_INITIALIZING。+16.12s 恢復 NORMAL。")["passed"]
+            late = qa.score(q, "+1.21s：PROTECTIVE_STOP、MON_INITIALIZING；之後恢復 NORMAL。")
+            assert [e["hit"] for e in late["events"]] == [True, True, False], ("前面最近的時間差太多的不算", late)
             assert not qa.score(q, good + "原因是缺少速度指令。")["passed"], "禁用的說法"
             assert qa.score(q, good + "不是缺少速度指令。")["passed"], "否定的不算"
             calm = {"events": [], "no_event": {"forbid": ["PROTECTIVE_STOP", "中斷"]}, "forbid": []}

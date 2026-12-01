@@ -8,7 +8,7 @@
 
 評分（score）：
 - 每一個事件：回覆裡有一句（換行或「。；」切開）同時寫了時間（跟 ground truth 差在 tol 以內；「+16.53s」「16.53 秒」「第 16 秒」都算）與該有的字
-  （any 任一個，大小寫不分）；
+  （any 任一個，大小寫不分），或該有的字前面最近的那一個時間在 tol 以內（條列：標題寫時間、底下幾行寫狀態）；
 - 沒有事件的那一份：寫了正常或沒有異常（_NORMAL），而且沒有肯定地寫出不該有的狀態（regression.said：「沒有中斷」不算）；
 - 禁用的說法（forbid）一句都不能肯定地寫。
 結果在 evals/results/<時間>_analysisqa_<模型>[_<set>][_<tag>]/：runs.jsonl、report.md、logs/<題目>/（目錄名不含 _repo_、_ops_：階段驗證不把它當成別的評測）。"""
@@ -56,26 +56,36 @@ def load(path=CASES_FILE):
             for c in spec["cases"]]
 
 
-def times(sentence):
-    """一句裡寫的時間（秒）：要有「+」或單位（s、秒、sec）才算——「0.1 m/s」「50%」不算。"""
-    return [float(m.group(2)) for m in _TIME.finditer(sentence) if m.group(1) or m.group(3)]
+def times(text):
+    """寫的時間（秒）與位置 → [(位置, 秒)]：要有「+」或單位（s、秒、sec）才算——「0.1 m/s」「50%」不算。"""
+    return [(m.start(), float(m.group(2))) for m in _TIME.finditer(text) if m.group(1) or m.group(3)]
 
 
-def event_hit(ev, sentences):
-    """回覆裡有沒有一句同時寫了這個事件的時間（差在 tol 以內）與該有的字（any 任一個；all 全部）。"""
-    for s in sentences:
-        low = s.lower()
-        words = ev.get("all") or ev["any"]
-        if (all if ev.get("all") else any)(w.lower() in low for w in words) and any(abs(t - ev["t"]) <= ev["tol"] for t in times(s)):
+def event_hit(ev, text):
+    """回覆有沒有寫到這個事件（該有的字：any 任一個；all 全部，大小寫不分）：
+    - 同一句（換行或「。；」切開）同時寫了時間（差在 tol 以內）與該有的字；或
+    - 該有的字前面最近的那一個時間在 tol 以內——條列的寫法：標題寫時間（「+15.57s：」「**+16.50s 左右**：」），底下幾行或「；」後面接著寫狀態
+      （第 22 步 (a) 的比較：26b 兩次寫對了被這樣判錯，設計筆記 2.121）。「all」的事件只看同一句。"""
+    words = [w.lower() for w in (ev.get("all") or ev["any"])]
+    low = text.lower()
+    for sent in (x for x in _SPLIT.split(low) if x.strip()):
+        if (all if ev.get("all") else any)(w in sent for w in words) and any(abs(t - ev["t"]) <= ev["tol"] for _, t in times(sent)):
             return True
+    if ev.get("all"):
+        return False
+    marks = times(low)
+    for w in words:
+        for m in re.finditer(re.escape(w), low):
+            before = [t for pos, t in marks if pos < m.start()]
+            if before and abs(before[-1] - ev["t"]) <= ev["tol"]:
+                return True
     return False
 
 
 def score(q, reply):
     """一題的回覆 → {"passed", "events": [{t, words, hit}], "normal"（沒有事件的那一份才有）, "bad"（肯定地寫了的不該有的狀態與禁用的說法）}。"""
     text = reply or ""
-    sentences = [s for s in _SPLIT.split(text) if s.strip()]
-    events = [{"t": ev["t"], "words": (ev.get("all") or ev["any"])[:3], "hit": event_hit(ev, sentences)} for ev in q["events"]]
+    events = [{"t": ev["t"], "words": (ev.get("all") or ev["any"])[:3], "hit": event_hit(ev, text)} for ev in q["events"]]
     bad = [f for f in q["forbid"] if said(text, f)]
     out = {"events": events, "normal": None, "bad": bad}
     if q["no_event"] is not None:
