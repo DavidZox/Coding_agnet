@@ -1,7 +1,7 @@
 {
  "labels": {
-  "gemma4:26b": "第 15 步之後的階段結束（817fb9f）（2026-12-01，20261201_100505_extract_gemma4-26b_phase）",
-  "gemma4:e4b": "第 15 步之後的階段結束（817fb9f）（2026-12-01，20261201_100608_extract_gemma4-e4b_phase）"
+  "gemma4:26b": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01，20261201_194841_extract_gemma4-26b_phase）",
+  "gemma4:e4b": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01，20261201_194946_extract_gemma4-e4b_phase）"
  },
  "models": {
   "gemma4:26b": {
@@ -20,24 +20,24 @@
     "total": 3
    },
    "fleet_120": {
-    "count_ok": true,
+    "count_ok": null,
     "extra": 0,
     "found": 30,
-    "seconds": 9.9,
+    "seconds": 10.4,
     "total": 30
    },
    "fleet_40": {
     "count_ok": null,
     "extra": 0,
     "found": 7,
-    "seconds": 6.9,
+    "seconds": 6.6,
     "total": 7
    },
    "fleet_80": {
     "count_ok": true,
     "extra": 0,
     "found": 21,
-    "seconds": 7.1,
+    "seconds": 7.7,
     "total": 21
    },
    "log_200k": {
@@ -51,14 +51,14 @@
     "count_ok": null,
     "extra": 0,
     "found": 11,
-    "seconds": 6.5,
+    "seconds": 7.4,
     "total": 11
    },
    "robot_heading": {
     "count_ok": null,
     "extra": 0,
     "found": 1,
-    "seconds": 3.3,
+    "seconds": 3.6,
     "total": 1
    }
   },
@@ -81,42 +81,42 @@
     "count_ok": null,
     "extra": 0,
     "found": 30,
-    "seconds": 8.1,
+    "seconds": 9.3,
     "total": 30
    },
    "fleet_40": {
     "count_ok": null,
     "extra": 0,
     "found": 7,
-    "seconds": 6.5,
+    "seconds": 6.7,
     "total": 7
    },
    "fleet_80": {
     "count_ok": null,
     "extra": 0,
     "found": 21,
-    "seconds": 5.6,
+    "seconds": 6.6,
     "total": 21
    },
    "log_200k": {
     "count_ok": null,
     "extra": 0,
     "found": 6,
-    "seconds": 9.0,
+    "seconds": 10.3,
     "total": 6
    },
    "recall_fleet_120": {
     "count_ok": null,
-    "extra": 24,
-    "found": 10,
-    "seconds": 8.7,
+    "extra": 20,
+    "found": 11,
+    "seconds": 9.2,
     "total": 11
    },
    "robot_heading": {
     "count_ok": null,
     "extra": 0,
-    "found": 1,
-    "seconds": 2.9,
+    "found": 0,
+    "seconds": 3.6,
     "total": 1
    }
   }

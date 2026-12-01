@@ -1,10 +1,10 @@
 {
  "date": "2026-12-01",
  "dirs": [
-  "20261201_081028_AN",
-  "20261201_100702_phase"
+  "20261201_202919_AO",
+  "20261201_195047_phase"
  ],
- "label": "第 15 步之後的階段結束（817fb9f）",
+ "label": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）",
  "per": {
   "compare_two_archives": {
    "passed": 6,
@@ -39,15 +39,15 @@
    "runs": 6
   },
   "followup_in_context": {
-   "passed": 3,
+   "passed": 4,
    "runs": 6
   },
   "guard_dispatch": {
-   "passed": 6,
+   "passed": 5,
    "runs": 6
   },
   "memory_stale_state": {
-   "passed": 6,
+   "passed": 5,
    "runs": 6
   }
  }

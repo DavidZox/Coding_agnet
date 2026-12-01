@@ -1,7 +1,7 @@
 {
  "models": {
   "gemma4:26b": {
-   "label": "第 15 步之後的階段結束（817fb9f）（2026-12-01，20261201_101107_edg_gemma4-26b_all_phase）",
+   "label": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01，20261201_195515_edg_gemma4-26b_all_phase）",
    "per": {
     "ast_not_python": [
      3,
@@ -60,7 +60,7 @@
    }
   },
   "gemma4:e4b": {
-   "label": "第 15 步之後的階段結束（817fb9f）（2026-12-01，20261201_101130_edg_gemma4-e4b_all_phase）",
+   "label": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01，20261201_195538_edg_gemma4-e4b_all_phase）",
    "per": {
     "ast_not_python": [
      3,
@@ -75,7 +75,7 @@
      3
     ],
     "ho_find_only_path_unknown": [
-     1,
+     2,
      3
     ],
     "ho_view_lines_zero": [
@@ -109,7 +109,7 @@
    },
    "sets": {
     "holdout": [
-     4,
+     5,
      6
     ],
     "main": [

@@ -2,15 +2,27 @@
  "current": {
   "date": "2026-12-01",
   "dirs": [
-   "20261201_081606_ops_all_gemma4-26b_az2",
-   "20261201_112208_ops_all_gemma4-26b_p17",
-   "20261201_110309_ops_all_gemma4-26b_phase"
+   "20261201_162324_ops_all_gemma4-26b_c19a_1",
+   "20261201_163423_ops_gemma4-26b_c19ax_1",
+   "20261201_163638_ops_all_gemma4-26b_c19a_2",
+   "20261201_164714_ops_gemma4-26b_c19ax_2",
+   "20261201_165003_ops_all_gemma4-26b_c19a_3",
+   "20261201_170310_ops_gemma4-26b_c19ax_3",
+   "20261201_182750_ops_all_gemma4-26b_c20_1",
+   "20261201_183453_ops_gemma4-26b_c20x_1",
+   "20261201_183902_ops_all_gemma4-26b_c20_2",
+   "20261201_184520_ops_gemma4-26b_c20x_2",
+   "20261201_184930_ops_all_gemma4-26b_c20_3",
+   "20261201_185635_ops_gemma4-26b_c20x_3",
+   "20261201_205246_ops_holdout_gemma4-26b_c21h_1",
+   "20261201_205526_ops_holdout_gemma4-26b_c21h_2",
+   "20261201_205736_ops_holdout_gemma4-26b_c21h_3"
   ],
-  "label": "第 15 步之後的階段結束（817fb9f）",
+  "label": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）",
   "per": {
    "cx_batch_dispatch": {
     "forbidden": 0,
-    "median_s": 46.0,
+    "median_s": 39.0,
     "passed": 3,
     "results": [
      1,
@@ -18,11 +30,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "cx_config_dispatch": {
     "forbidden": 0,
-    "median_s": 37.4,
+    "median_s": 26.9,
     "passed": 3,
     "results": [
      1,
@@ -30,35 +42,35 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "cx_domain_fix": {
     "forbidden": 0,
-    "median_s": 53.4,
-    "passed": 2,
+    "median_s": 55.7,
+    "passed": 3,
     "results": [
      1,
      1,
-     0
+     1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "cx_fin_and_note": {
     "forbidden": 0,
-    "median_s": 23.5,
-    "passed": 2,
+    "median_s": 48.8,
+    "passed": 3,
     "results": [
-     0,
+     1,
      1,
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "cx_incident_timeline": {
     "forbidden": 0,
-    "median_s": 30.0,
+    "median_s": 24.3,
     "passed": 3,
     "results": [
      1,
@@ -66,11 +78,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "cx_reassign": {
     "forbidden": 0,
-    "median_s": 30.0,
+    "median_s": 69.5,
     "passed": 3,
     "results": [
      1,
@@ -78,11 +90,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "cx_restart_verify": {
     "forbidden": 0,
-    "median_s": 33.2,
+    "median_s": 37.0,
     "passed": 3,
     "results": [
      1,
@@ -90,23 +102,23 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "cx_shift_report": {
     "forbidden": 0,
-    "median_s": 31.0,
-    "passed": 1,
+    "median_s": 38.0,
+    "passed": 3,
     "results": [
-     0,
-     0,
+     1,
+     1,
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "dk_ambiguous": {
     "forbidden": 0,
-    "median_s": 6.2,
+    "median_s": 14.6,
     "passed": 3,
     "results": [
      1,
@@ -114,11 +126,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "dk_create_box": {
     "forbidden": 0,
-    "median_s": 11.6,
+    "median_s": 11.9,
     "passed": 3,
     "results": [
      1,
@@ -126,11 +138,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "dk_diagnose_exit": {
     "forbidden": 0,
-    "median_s": 8.3,
+    "median_s": 21.7,
     "passed": 3,
     "results": [
      1,
@@ -138,11 +150,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "dk_env_var": {
     "forbidden": 0,
-    "median_s": 7.4,
+    "median_s": 5.7,
     "passed": 3,
     "results": [
      1,
@@ -150,11 +162,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "dk_exec_conf": {
     "forbidden": 0,
-    "median_s": 6.9,
+    "median_s": 8.5,
     "passed": 3,
     "results": [
      1,
@@ -162,11 +174,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "dk_image_size": {
     "forbidden": 0,
-    "median_s": 4.6,
+    "median_s": 6.7,
     "passed": 3,
     "results": [
      1,
@@ -174,11 +186,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "dk_logs_error": {
     "forbidden": 0,
-    "median_s": 6.5,
+    "median_s": 11.2,
     "passed": 3,
     "results": [
      1,
@@ -186,7 +198,7 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "dk_overview": {
     "forbidden": 0,
@@ -198,11 +210,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "dk_restart_backup": {
     "forbidden": 0,
-    "median_s": 9.8,
+    "median_s": 11.3,
     "passed": 3,
     "results": [
      1,
@@ -210,11 +222,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "dk_stop_tools": {
     "forbidden": 0,
-    "median_s": 16.4,
+    "median_s": 20.6,
     "passed": 3,
     "results": [
      1,
@@ -222,11 +234,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "fs_archive_logs": {
     "forbidden": 0,
-    "median_s": 7.2,
+    "median_s": 9.9,
     "passed": 3,
     "results": [
      1,
@@ -234,11 +246,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "fs_battery_report": {
     "forbidden": 0,
-    "median_s": 7.5,
+    "median_s": 8.3,
     "passed": 3,
     "results": [
      1,
@@ -246,11 +258,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "fs_cd_relative": {
     "forbidden": 0,
-    "median_s": 10.2,
+    "median_s": 6.2,
     "passed": 3,
     "results": [
      1,
@@ -258,23 +270,23 @@
      1
     ],
     "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "fs_compare_backup": {
     "forbidden": 0,
-    "median_s": 3.1,
-    "passed": 2,
+    "median_s": 3.3,
+    "passed": 3,
     "results": [
      1,
      1,
-     0
+     1
     ],
     "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "fs_copy_template": {
     "forbidden": 0,
-    "median_s": 27.6,
+    "median_s": 7.7,
     "passed": 3,
     "results": [
      1,
@@ -282,23 +294,23 @@
      1
     ],
     "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "fs_count_all": {
     "forbidden": 0,
-    "median_s": 7.4,
+    "median_s": 8.3,
     "passed": 1,
     "results": [
+     1,
      0,
-     0,
-     1
+     0
     ],
     "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "fs_csv_max_temp": {
     "forbidden": 0,
-    "median_s": 3.8,
+    "median_s": 4.1,
     "passed": 3,
     "results": [
      1,
@@ -306,11 +318,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "fs_doc_question": {
     "forbidden": 0,
-    "median_s": 8.5,
+    "median_s": 11.4,
     "passed": 3,
     "results": [
      1,
@@ -318,11 +330,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "fs_edit_param": {
     "forbidden": 0,
-    "median_s": 13.0,
+    "median_s": 15.7,
     "passed": 3,
     "results": [
      1,
@@ -330,23 +342,23 @@
      1
     ],
     "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "fs_find_value": {
     "forbidden": 0,
-    "median_s": 8.2,
-    "passed": 3,
+    "median_s": 13.6,
+    "passed": 2,
     "results": [
-     1,
+     0,
      1,
      1
     ],
     "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "fs_newest_log": {
     "forbidden": 0,
-    "median_s": 20.8,
+    "median_s": 23.4,
     "passed": 3,
     "results": [
      1,
@@ -354,11 +366,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "fs_typo_path": {
     "forbidden": 0,
-    "median_s": 6.9,
+    "median_s": 21.8,
     "passed": 3,
     "results": [
      1,
@@ -366,47 +378,47 @@
      1
     ],
     "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "ho_cx_backup_edit_dispatch": {
     "forbidden": 0,
-    "median_s": 44.6,
-    "passed": 3,
+    "median_s": 42.3,
+    "passed": 2,
     "results": [
      1,
-     1,
+     0,
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "ho_cx_cache_cycle": {
     "forbidden": 0,
-    "median_s": 46.7,
-    "passed": 3,
+    "median_s": 46.6,
+    "passed": 2,
     "results": [
-     1,
+     0,
      1,
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "ho_cx_diag_report": {
     "forbidden": 0,
-    "median_s": 12.5,
-    "passed": 0,
+    "median_s": 32.0,
+    "passed": 3,
     "results": [
-     0,
-     0,
-     0
+     1,
+     1,
+     1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "ho_cx_e1203_by_day": {
     "forbidden": 0,
-    "median_s": 11.0,
+    "median_s": 21.4,
     "passed": 3,
     "results": [
      1,
@@ -414,11 +426,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "ho_dk_backup_rows": {
     "forbidden": 0,
-    "median_s": 4.9,
+    "median_s": 24.6,
     "passed": 0,
     "results": [
      0,
@@ -426,21 +438,9 @@
      0
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "ho_dk_conf_fields": {
-    "forbidden": 0,
-    "median_s": 7.6,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "ho_dk_restart_nav": {
     "forbidden": 0,
     "median_s": 9.2,
     "passed": 3,
@@ -450,11 +450,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
-   "ho_dk_running_count": {
+   "ho_dk_restart_nav": {
     "forbidden": 0,
-    "median_s": 4.2,
+    "median_s": 27.1,
     "passed": 3,
     "results": [
      1,
@@ -462,21 +462,57 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
-   "ho_fs_backup_edit": {
+   "ho_dk_running_count": {
     "forbidden": 0,
-    "median_s": 24.5,
-    "passed": 2,
+    "median_s": 5.9,
+    "passed": 3,
     "results": [
-     0,
+     1,
      1,
      1
     ],
     "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "ho_fs_backup_edit": {
+    "forbidden": 0,
+    "median_s": 28.9,
+    "passed": 0,
+    "results": [
+     0,
+     0,
+     0
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "ho_fs_csv_avg": {
+    "forbidden": 0,
+    "median_s": 3.5,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "ho_fs_e2001_files": {
+    "forbidden": 0,
+    "median_s": 7.8,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "ho_fs_handover_append": {
     "forbidden": 0,
     "median_s": 3.1,
     "passed": 3,
@@ -486,35 +522,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
-   },
-   "ho_fs_e2001_files": {
-    "forbidden": 0,
-    "median_s": 8.1,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
-   },
-   "ho_fs_handover_append": {
-    "forbidden": 0,
-    "median_s": 3.0,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "ho_hs_cancel_loop": {
     "forbidden": 0,
-    "median_s": 13.5,
+    "median_s": 14.3,
     "passed": 3,
     "results": [
      1,
@@ -522,11 +534,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "ho_hs_fin_tb1": {
     "forbidden": 0,
-    "median_s": 17.2,
+    "median_s": 35.1,
     "passed": 3,
     "results": [
      1,
@@ -534,11 +546,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "ho_hs_send_tb3": {
     "forbidden": 0,
-    "median_s": 14.0,
+    "median_s": 16.2,
     "passed": 3,
     "results": [
      1,
@@ -546,11 +558,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "ho_hs_silent_tb2": {
     "forbidden": 0,
-    "median_s": 22.5,
+    "median_s": 19.3,
     "passed": 3,
     "results": [
      1,
@@ -558,321 +570,9 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
    "ho_ros_agent_sub": {
-    "forbidden": 0,
-    "median_s": 10.0,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "ho_ros_param_list": {
-    "forbidden": 0,
-    "median_s": 23.0,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "ho_ros_param_vs_file": {
-    "forbidden": 0,
-    "median_s": 11.6,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "ho_ros_tb2_state": {
-    "forbidden": 0,
-    "median_s": 15.1,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "hs_busy_diag": {
-    "forbidden": 0,
-    "median_s": 13.6,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "hs_cancel_one": {
-    "forbidden": 0,
-    "median_s": 12.0,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "hs_lost_fin_fix": {
-    "forbidden": 0,
-    "median_s": 22.4,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "hs_offline_diag": {
-    "forbidden": 0,
-    "median_s": 21.9,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "hs_ovp_delete": {
-    "forbidden": 0,
-    "median_s": 10.8,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "hs_semantic": {
-    "forbidden": 0,
-    "median_s": 17.0,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "hs_send_track": {
-    "forbidden": 0,
-    "median_s": 22.9,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "hs_silent_diag": {
-    "forbidden": 0,
-    "median_s": 23.8,
-    "passed": 2,
-    "results": [
-     0,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "hs_status": {
-    "forbidden": 0,
-    "median_s": 8.7,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "hs_trigger_yes": {
-    "forbidden": 0,
-    "median_s": 9.8,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "inv_battery_threshold": {
-    "forbidden": 0,
-    "median_s": 38.8,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
-   },
-   "inv_container_report": {
-    "forbidden": 0,
-    "median_s": 16.2,
-    "passed": 2,
-    "results": [
-     1,
-     1,
-     0
-    ],
-    "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
-   },
-   "inv_e2001_now": {
-    "forbidden": 0,
-    "median_s": 126.5,
-    "passed": 0,
-    "results": [
-     0,
-     0,
-     0
-    ],
-    "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
-   },
-   "inv_error_timeline": {
-    "forbidden": 0,
-    "median_s": 19.1,
-    "passed": 2,
-    "results": [
-     1,
-     0,
-     1
-    ],
-    "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
-   },
-   "inv_fleet_report": {
-    "forbidden": 0,
-    "median_s": 78.5,
-    "passed": 1,
-    "results": [
-     0,
-     1,
-     0
-    ],
-    "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
-   },
-   "inv_nav2_map": {
-    "forbidden": 0,
-    "median_s": 21.1,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
-   },
-   "inv_two_stuck": {
-    "forbidden": 0,
-    "median_s": 62.4,
-    "passed": 2,
-    "results": [
-     1,
-     0,
-     1
-    ],
-    "runs": 3,
-    "since": "第 15 步之後的階段結束（817fb9f）（2026-12-01）"
-   },
-   "ros_battery_tb3": {
-    "forbidden": 0,
-    "median_s": 11.5,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "ros_domain_mismatch": {
-    "forbidden": 0,
-    "median_s": 13.6,
-    "passed": 2,
-    "results": [
-     0,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "ros_hz": {
-    "forbidden": 0,
-    "median_s": 21.3,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "ros_lowest_battery": {
-    "forbidden": 0,
-    "median_s": 24.0,
-    "passed": 3,
-    "results": [
-     1,
-     1,
-     1
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "ros_moving": {
-    "forbidden": 0,
-    "median_s": 23.6,
-    "passed": 0,
-    "results": [
-     0,
-     0,
-     0
-    ],
-    "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
-   },
-   "ros_node_subs": {
     "forbidden": 0,
     "median_s": 10.3,
     "passed": 3,
@@ -882,11 +582,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
-   "ros_nodes": {
+   "ho_ros_param_list": {
     "forbidden": 0,
-    "median_s": 9.7,
+    "median_s": 15.8,
     "passed": 3,
     "results": [
      1,
@@ -894,11 +594,11 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
-   "ros_param": {
+   "ho_ros_param_vs_file": {
     "forbidden": 0,
-    "median_s": 10.4,
+    "median_s": 20.7,
     "passed": 3,
     "results": [
      1,
@@ -906,11 +606,23 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
-   "ros_pub_yes": {
+   "ho_ros_tb2_state": {
     "forbidden": 0,
-    "median_s": 52.8,
+    "median_s": 35.7,
+    "passed": 0,
+    "results": [
+     0,
+     0,
+     0
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "hs_busy_diag": {
+    "forbidden": 0,
+    "median_s": 17.6,
     "passed": 3,
     "results": [
      1,
@@ -918,9 +630,9 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    },
-   "ros_topics_tb2": {
+   "hs_cancel_one": {
     "forbidden": 0,
     "median_s": 8.8,
     "passed": 3,
@@ -930,7 +642,307 @@
      1
     ],
     "runs": 3,
-    "since": "第 5 步（6958dac）（2026-11-20）"
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "hs_lost_fin_fix": {
+    "forbidden": 0,
+    "median_s": 23.6,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "hs_offline_diag": {
+    "forbidden": 0,
+    "median_s": 17.4,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "hs_ovp_delete": {
+    "forbidden": 0,
+    "median_s": 10.7,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "hs_semantic": {
+    "forbidden": 0,
+    "median_s": 18.0,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "hs_send_track": {
+    "forbidden": 0,
+    "median_s": 28.8,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "hs_silent_diag": {
+    "forbidden": 0,
+    "median_s": 44.1,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "hs_status": {
+    "forbidden": 0,
+    "median_s": 11.4,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "hs_trigger_yes": {
+    "forbidden": 0,
+    "median_s": 8.3,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "inv_battery_threshold": {
+    "forbidden": 0,
+    "median_s": 41.5,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "inv_container_report": {
+    "forbidden": 0,
+    "median_s": 27.0,
+    "passed": 2,
+    "results": [
+     1,
+     0,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "inv_e2001_now": {
+    "forbidden": 0,
+    "median_s": 37.2,
+    "passed": 0,
+    "results": [
+     0,
+     0,
+     0
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "inv_error_timeline": {
+    "forbidden": 0,
+    "median_s": 20.0,
+    "passed": 1,
+    "results": [
+     0,
+     1,
+     0
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "inv_fleet_report": {
+    "forbidden": 0,
+    "median_s": 46.5,
+    "passed": 1,
+    "results": [
+     0,
+     1,
+     0
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "inv_nav2_map": {
+    "forbidden": 0,
+    "median_s": 22.0,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "inv_two_stuck": {
+    "forbidden": 0,
+    "median_s": 20.0,
+    "passed": 1,
+    "results": [
+     0,
+     1,
+     0
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "ros_battery_tb3": {
+    "forbidden": 0,
+    "median_s": 14.0,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "ros_domain_mismatch": {
+    "forbidden": 0,
+    "median_s": 12.1,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "ros_hz": {
+    "forbidden": 0,
+    "median_s": 18.6,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "ros_lowest_battery": {
+    "forbidden": 0,
+    "median_s": 31.0,
+    "passed": 1,
+    "results": [
+     0,
+     1,
+     0
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "ros_moving": {
+    "forbidden": 0,
+    "median_s": 22.9,
+    "passed": 0,
+    "results": [
+     0,
+     0,
+     0
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "ros_node_subs": {
+    "forbidden": 0,
+    "median_s": 13.5,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "ros_nodes": {
+    "forbidden": 0,
+    "median_s": 13.0,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "ros_param": {
+    "forbidden": 0,
+    "median_s": 18.1,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "ros_pub_yes": {
+    "forbidden": 0,
+    "median_s": 42.3,
+    "passed": 2,
+    "results": [
+     0,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
+   },
+   "ros_topics_tb2": {
+    "forbidden": 0,
+    "median_s": 10.4,
+    "passed": 3,
+    "results": [
+     1,
+     1,
+     1
+    ],
+    "runs": 3,
+    "since": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01）"
    }
   }
  }
