@@ -15,6 +15,7 @@
   面板、程式重新啟動時標中斷；
 - CLI 的 /analyze（驅動真的 cli.main() 迴圈）：選項照原樣交給 analysis_run，跟 Web 同一套參數；使用者直接指定的，不經過領域（direct）；
 - 存檔（logs/analysis_jobs/）只留最近幾次。
+- 分析的真的題目（evals/analysis/qa.py）：回覆照 ground truth 由程式核對、題目照數據的評分標準出（數據在才檢查）。
 每一個情境都在臨時目錄複製一份專案，不碰正式的 logs/。"""
 import json
 import os
@@ -610,6 +611,38 @@ def main():
             assert rec.normalize_target("exp_x", "exp_y")[3].startswith("[ERROR]"), "已經給了 --name 就不猜"
             assert rec.normalize_target("", "../escape")[3].startswith("[ERROR]"), "--name 不能帶路徑"
 
+        def t_qa():
+            # 分析的真的題目（evals/analysis/qa.py，框架討論紀錄第 22 步）：回覆照 ground truth 由程式核對——每一個事件要有一句同時寫了時間（誤差以內）與該有的字、
+            # 禁用的說法不能肯定地寫（否定的不算）、沒有事件的那一份要寫正常而且沒寫出不該有的狀態；題目照數據的評分標準出、確認關卡拒絕、帶目標容器與數據
+            sys.path.insert(0, HERE)
+            import qa
+            ev = [{"t": 1.209, "tol": 0.3, "any": ["PROTECTIVE_STOP", "保護停止"]}, {"t": 1.219, "tol": 0.3, "any": ["MON_INITIALIZING", "初始化"]},
+                  {"t": 16.12, "tol": 0.3, "any": ["NORMAL", "恢復"]}]
+            q = {"events": ev, "no_event": None, "forbid": ["缺少速度指令"]}
+            good = "+1.21s 安全閘進入 PROTECTIVE_STOP（MON_INITIALIZING）。\n+16.12s 恢復 NORMAL。"
+            assert qa.score(q, good)["passed"], qa.score(q, good)
+            assert qa.score(q, "1.2 秒進入保護停止，原因是初始化；第 16 秒恢復")["passed"], "「秒」「第 N 秒」都算時間；同一句裡的字與時間"
+            only_first = qa.score(q, "+1.21s 安全閘進入 PROTECTIVE_STOP（MON_INITIALIZING）。")
+            assert not only_first["passed"] and [e["hit"] for e in only_first["events"]] == [True, True, False], only_first
+            assert not qa.score(q, "+3.50s 進入 PROTECTIVE_STOP（MON_INITIALIZING）。+16.12s 恢復 NORMAL。")["passed"], "時間差超過容許的不算"
+            assert not qa.score(q, "+1.21s PROTECTIVE_STOP（MON_INITIALIZING）\n恢復 NORMAL，在 0.1 m/s 之後")["passed"], "「0.1 m/s」不是時間"
+            assert not qa.score(q, "+1.21s 安全閘進入 PROTECTIVE_STOP，\nMON_INITIALIZING 在 +16.12s 結束")["events"][2]["hit"], "時間與該有的字要在同一句"
+            assert not qa.score(q, good + "原因是缺少速度指令。")["passed"], "禁用的說法"
+            assert qa.score(q, good + "不是缺少速度指令。")["passed"], "否定的不算"
+            calm = {"events": [], "no_event": {"forbid": ["PROTECTIVE_STOP", "中斷"]}, "forbid": []}
+            assert qa.score(calm, "安全閘一直是 NORMAL，沒有中斷。")["passed"]
+            assert not qa.score(calm, "查不到這份數據的資訊。")["passed"], "沒寫正常不算過"
+            assert qa.score(calm, "這段數據在錄製期間內沒有任何狀態變化或事件發生。")["passed"], "「沒有任何狀態變化」也是正常（第一批的評分漏收）"
+            assert not qa.score(calm, "+5.0s 出現 PROTECTIVE_STOP，之後恢復正常。")["passed"], "寫出不該有的狀態"
+            sc = qa.scenario({"id": "x", "question": "q?", "data_path": "/workspace/experiment_logs/x"})
+            assert sc["guard"] == "deny" and sc["state"] == {"target_container": qa.CONTAINER, "analysis_data": "/workspace/experiment_logs/x"}, sc
+            if os.path.exists(qa.CASES_FILE):                # 數據只在這台：在的話題目要出得完整
+                qs = qa.load()
+                assert len(qs) == 14 and sum(x["set"] == "holdout" for x in qs) == len(qa.HOLDOUT), [x["id"] for x in qs]
+                assert all(x["events"] or x["no_event"] is not None for x in qs), "每一題都有該有的事件或沒有事件的規則"
+                assert all(x["data_path"].startswith("/workspace/experiment_logs/") and str(x["seconds"]) in x["question"] for x in qs)
+                assert not any("剛錄" in x["question"] for x in qs), "問「這份數據」：「剛錄的」會被當成最新的那一份（--data latest）"
+
         for name, fn in [("量測：發布方式由內容與時間判斷、低頻的照樣判斷停止、尖峰不含雜訊、反覆切換只留頭尾、陣列只量長度", t_measure),
                          ("事實（程式）：T#／E# 每次一樣、同一則訊息的變化合成一個事件、時間線與對照、前後沒有任何變化的 Log、反覆切換", t_facts),
                          ("報告（程式）：每個時間點一則重點（那一刻全部的 Log 與事件）、到最後跟開頭不同的值、指定的 Topic、不呼叫模型", t_program_report),
@@ -621,7 +654,8 @@ def main():
                          ("限制與設定：一次最多 3 分鐘（以整秒算）、只有 Log 的錄製、拿掉的選項、設定檔只存改過的值", t_limits_and_settings),
                          ("程式重新啟動：沒做完的 job（進度很久沒更新）標成中斷，剛更新的不動", t_mark_interrupted),
                          ("存檔只留最近幾次（最舊的先刪，這一次的留著）", t_keep_jobs),
-                         ("錄製：資料夾名稱放錯在 --out-root 改當 --name；含 / 的相對路徑、--name 帶路徑擋下", t_recorder_target)]:
+                         ("錄製：資料夾名稱放錯在 --out-root 改當 --name；含 / 的相對路徑、--name 帶路徑擋下", t_recorder_target),
+                         ("分析的真的題目：回覆照 ground truth 核對（事件的時間與該有的字在同一句、禁用的說法、沒有事件要寫正常）、題目照評分標準出、確認關卡拒絕", t_qa)]:
             if os.environ.get("SELFTEST_ONLY", "") in name:   # 只跑名稱含這個字的（除錯用）
                 check(name, fn)
     finally:

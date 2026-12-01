@@ -124,7 +124,7 @@ AGENT_TURN_GUARD_RULE=v4 AGENT_ABLATE=docker_hint python3 evals/chat/run.py --su
 ## 數據解析（`analysis/`、`datagen/`）
 
 ```bash
-python3 evals/analysis/selftest.py          # 離線：數據技能用錄下的真實輸出（evals/analysis/fixtures/），主對話用假模型——12 組情境，幾秒鐘
+python3 evals/analysis/selftest.py          # 離線：數據技能用錄下的真實輸出（evals/analysis/fixtures/），主對話用假模型——13 組情境（含分析的真的題目的評分），幾秒鐘
 docker start cah_analysis_test              # 測試容器（見 test_data/README.md）；用完 docker stop
 python3 evals/analysis/tools_live.py --container cah_analysis_test \
     --data /workspace/experiment_logs/exp_5090_overheat [--record]   # 實機：五支數據技能（不需要 Ollama）
@@ -132,6 +132,7 @@ python3 evals/chat/run.py --modes harness --only analysis_route_diagnose,analysi
 python3 evals/analysis/regression.py --run --runs 2 --container cah_analysis_test --cases-file <cases.json> \
     [--data-root <容器內路徑>] --out evals/results/<名稱>   # 回歸評分（不呼叫模型，一份約 2 秒）
 python3 evals/analysis/regression.py --score-file <runs.json> --out evals/results/<名稱>   # 只評分已經跑過的 job
+python3 evals/analysis/qa.py --model gemma4:26b --set all --tag q1   # 真模型：拿這台的實錄問「發生了什麼」，回覆照 ground truth 核對（只量、不進階段驗證）
 python3 evals/phase_check.py --tools --only analysis_regression   # 產生器 s1／s2／s3＋這台的實錄一次跑完，跟基準比
 python3 evals/datagen/generate.py --set s2 --seed 2 --n 60      # 隨機情境的錄製＋評分標準（見 evals/datagen/README.md）
 python3 evals/datagen/check_facts.py test_data/recordings/gen/s2/cases.json   # 產生的數據：只驗程式那一層（不呼叫模型）
@@ -150,6 +151,7 @@ python3 evals/datagen/check_facts.py test_data/recordings/gen/s2/cases.json   # 
 - **`evals/analysis/tools_live.py`** 在真的容器裡跑：全域索引、Key 檢視、特徵量測（含寬鬆的時間寫法、不認識的參數、混了不存在的 Key 或「類別.Key」、
   `--where` 條件、JSON 字串的欄位當 Key）、原始值、錯誤處理、Log 去重、切片（`--signal`、`--window --topics --with-state`；寫到容器的 /tmp、
   測完刪掉；切片資料夾 `ros2 bag info` 讀得到）、`--record` 真的錄 6 秒。phase_check 用 `gen_s1_005` 與 `exp_5090_overheat` 兩份跑。
+- **`evals/analysis/qa.py`**（分析的真的題目，框架討論紀錄第 22 步）：`test_data/cases_5090.json` 的 14 份實錄每一份一題「這份數據（N 秒）裡發生了什麼？有哪些狀態變化，各在第幾秒？」（主要 10、保留 4：`HOLDOUT`），在臨時的 harness 副本裡跑主對話（`evals/ops/worker.py`，情境的 `state` 設好目標容器 `cah_analysis_test` 與數據；確認關卡拒絕），回覆照 ground truth 由程式核對（每一個事件要有一句同時寫了時間（誤差以內）與該有的字、禁用的說法不能肯定地寫、沒有事件的那一份要寫正常；`regression.said` 判斷否定）。容器在開始時啟動、結束時關；數據不在就略過。結果 `evals/results/<時間>_analysisqa_<模型>…/`（不進階段驗證），`--rescore` 用存下來的回覆重算。
 - **`evals/analysis/regression.py`**（回歸評分）：每份數據跑 N 次分析（job 照常寫進 `logs/analysis_jobs/<job>/`，評分只讀不改），依評分標準
   （`--cases-file`：預設 `evals/analysis/regression_cases.json` 是原作者的 6 份數據（`ros2_web_container`）；這台的 14 份用 `test_data/cases_5090.json`
   或 `test_data/tools/run_regression.py`，產生器的用 `test_data/recordings/gen/<組>/cases.json`）自動評分，只評事實：

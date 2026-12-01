@@ -2,6 +2,7 @@
 （evals/repo/run.py）也用它跑一題：工作目錄是快照，確認關卡一律拒絕，Docker 與調度系統的位址指到不存在的地方。
 
     python3 evals/ops/worker.py <情境 json> <輸出 json>
+情境可以帶 state（agent 的屬性，例：target_container、analysis_data），開始前照它設好（分析的真的題目 evals/analysis/qa.py 用）。
 環境變數：EVAL_MODEL、OPS_FS_ROOT（agent 的工作目錄：檔案沙盒或快照）、DOCKER_HOST（沙盒 daemon）、RMF_WEB_CONSOLE_URL（沙盒的調度系統）。
 
 跟 evals/chat/worker.py 一樣比照 CLI 的 auto 模式（工具結果自動加入上下文、連續執行到模型不再下 action），差別是工具都真的執行
@@ -31,6 +32,8 @@ def main():
     agent.reset_conversation()
     fs_root = os.environ["OPS_FS_ROOT"]
     agent.current_cwd = fs_root
+    for k, v in (sc.get("state") or {}).items():      # 情境帶的 agent 狀態（分析的真的題目：目標容器、目前的數據；evals/analysis/qa.py）
+        setattr(agent, k, v)
     all_perf = []                            # 不設上限的模型呼叫紀錄（agent.perf_calls 只留最近 200 筆）
     record = agent._perf_record
 
