@@ -1,5 +1,5 @@
-image_zoom（skills_system/scripts/image_zoom_cmd.py）給視覺模型的字：挑要放大的格子（pick*）、回答（answer*）、
-圖下面那一條的說明（strip_*）、經過的寫法（label_*、where_*）。{名稱} 是程式填的值。
+image_zoom（skills_system/scripts/image_zoom_cmd.py）給視覺模型的字：挑要放大的格子（pick*）、回答（answer*；有放大時文字 answer_text 與框 boxes 分開問）、
+碰到邊的重框（rebox）、一定要找的東西（find*）、圖下面那一條的說明（strip_*）、經過的寫法（label_*、where_*）。{名稱} 是程式填的值。
 
 <!-- @pick_system -->
 你在幫忙看清楚一張圖的細節。黃色的格線把畫面切成有編號的格子（每一格左上角的黃字）；地圖的圖上另外有青色框與 B1、B2… 是障礙的分塊，也可以挑。
@@ -33,11 +33,39 @@ image_zoom（skills_system/scripts/image_zoom_cmd.py）給視覺模型的字：�
 - boxes：問題要找的東西或回答裡提到的東西，每一個給一個框：image（第幾張圖，從 1 開始）、label（這是什麼，幾個字）、
   box_2d（[ymin, xmin, ymax, xmax]，0～1000，照那一張整張圖）。框東西本身，不要框旁邊的文字標籤、格子的編號或下面那一條說明；沒有要框的給空陣列。
 
+<!-- @answer_text -->
+問題：{question}
+{images}
+回 JSON：
+- answer：回答問題（繁體中文，一兩句到一小段）。不要自己估距離或座標——位置等一下另外框，程式會換算。
+
+<!-- @boxes -->
+問題：{question}
+你剛才的回答：{answer}
+{images}
+在這幾張放大的圖上，框出問題要找的東西或回答裡提到的東西，每一個給一個框：image（第幾張圖，從 1 開始）、label（這是什麼，幾個字）、
+box_2d（[ymin, xmin, ymax, xmax]，0～1000，照那一張整張圖）。框東西本身，不要框旁邊的文字標籤、格子的編號或下面那一條說明；沒有要框的給空陣列。
+
+<!-- @rebox -->
+剛才放大的圖裡，「{label}」碰到畫面的邊，可能被切掉了。這是上一層的圖：請框出整個「{label}」。
+回 JSON {"box_2d": [ymin, xmin, ymax, xmax]}（0～1000，照這一張整張圖）。
+
+<!-- @find_system -->
+你在圖上找出指定種類的每一個東西。只依據圖上看得到的；看不清楚的不要猜，但很小、很遠、只露出一部分的也要找。
+
+<!-- @find -->
+把圖上所有的「{kinds}」都框出來，每一個給一個框：kind（照清單寫：{kinds}）、image（第幾張圖，從 1 開始）、box_2d（[ymin, xmin, ymax, xmax]，
+0～1000，照那一張整張圖）。同一個東西在好幾張圖都看得到時只框一次（框在看得最清楚的那一張）；沒有就給空陣列。
+{images}
+
 <!-- @image_line -->
 圖 {n}：{where}
 
 <!-- @where_root -->
 整張圖
+
+<!-- @where_whole -->
+整張圖（全貌；細節看後面放大的圖）
 
 <!-- @where_zoom -->
 {path}（放大 {mag} 倍）

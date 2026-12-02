@@ -10,11 +10,15 @@
 - 放大：照片每次從原圖重新截（photo_area，不是把縮過的圖再放大）；範圍小到原圖的細度（min_size）就撐到 min_size、不再往下（fit）。
 - 給模型看的圖（compose）：格線與編號（挑的時候）＋下面一條——小的全圖（紅框是現在看的地方）與經過，不蓋到畫面。
 - 流程（run）：挑 → 放大 → 再挑…；什麼時候停（原圖的細度、MAX_DEPTH、時間）由程式決定；「這裡面沒有」退回上一層一次（看過的格子灰掉）；
-  挑的編號不在圖上再問一次（一個工作一次）；離得遠的幾塊各自放大、一起回答；回答的框由程式核對（第幾張圖、中心在畫面裡）並換回原圖座標。
+  挑的編號不在圖上再問一次（一個工作一次）；離得遠的幾塊各自放大、一起回答；回答時一定附上整張（要全貌的看它），框另外問、只給放大的圖
+  （兩張一起給時框會跑到別的東西上，設計筆記 2.131）；回答的框由程式核對
+  （第幾張圖、中心在畫面裡）並換回原圖座標，框在放大的圖裡碰到邊的用上一層的圖重框；給了 find（一定要找的東西）再問一次，由程式數、去掉重複、
+  核對回答的字（說「沒有」卻框出了）。
   來源（src）：Photo（一般的影像）或 image_zoom 技能裡 site_map 的局部圖——都有 first、view、overview、dist、min_size、bounds。
 """
 import math
 import os
+import re
 import time
 
 from agent_core import prompt_files
@@ -219,6 +223,9 @@ def compose(content, frame, lines, overview=None, picks=None, excluded=()):
 
 # ---------------------------------------------------------------- 一層一層挑、放大、回答（模型由呼叫的一方給 ask）
 ANSWER_RESERVE = 60   # 留給最後回答的秒數：剩下不到這麼多就不再挑、直接回答
+EDGE = 0.02           # 框離畫面那一塊的邊不到長邊的這麼多＝碰到邊（東西可能被切掉）
+MAX_REBOX = 3         # 一個工作最多重框幾個
+BOX_SCHEMA = {"type": "object", "properties": {"box_2d": {"type": "array", "items": {"type": "integer"}}}, "required": ["box_2d"]}
 PICK_SCHEMA = {"type": "object", "properties": {"picks": {"type": "array", "items": {"type": "string"}}, "enough": {"type": "boolean"},
                                                 "not_here": {"type": "boolean"}, "why": {"type": "string"}},
                "required": ["picks", "enough", "not_here", "why"]}
@@ -228,6 +235,8 @@ ANSWER_SCHEMA = {"type": "object", "properties": {
         "image": {"type": "integer"}, "label": {"type": "string"}, "box_2d": {"type": "array", "items": {"type": "integer"}}},
         "required": ["image", "label", "box_2d"]}}},
     "required": ["answer", "boxes"]}
+TEXT_SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]}
+BOXES_SCHEMA = {"type": "object", "properties": {"boxes": ANSWER_SCHEMA["properties"]["boxes"]}, "required": ["boxes"]}
 
 
 def _p(key, **fields):
@@ -300,10 +309,11 @@ def _ids(picks):
     return out
 
 
-def run(src, question, ask, save, deadline, max_depth=None):
+def run(src, question, ask, save, deadline, max_depth=None, find=None):
     """切塊、挑、放大、回答的整個過程。ask(step, system, user, images, schema, timeout) → dict 或 None；save(檔名, 圖) → 路徑；
-    deadline＝time.time() 的期限；max_depth＝最多放大幾層（0＝一次看整張直接回答）。
-    → {"views"（每一張：從哪一張來、怎麼來的、範圍、每一次挑了什麼）, "finals"（回答用的是哪幾張）, "answer", "boxes"（換回原圖座標）, "notes"}。"""
+    deadline＝time.time() 的期限；max_depth＝最多放大幾層（0＝一次看整張直接回答）；find＝一定要找的東西（種類的清單，給了才多問一次）。
+    → {"views"（每一張：從哪一張來、怎麼來的、範圍、每一次挑了什麼）, "finals"（最後放大的是哪幾張）, "shown"（回答時給的圖：整張＋放大的）,
+    "answer", "boxes"（換回原圖座標；重框的記 rebox）, "notes", "find", "found"（一定要找的：每一個的種類與位置）}。"""
     max_depth = MAX_DEPTH if max_depth is None else max_depth
     root = dict(src.first(), n=0, parent=None, depth=0, label=_p("label_root"), came_from=[], asks=[])
     root["limit"] = span(root["rect"]) <= src.min_size
@@ -379,26 +389,98 @@ def run(src, question, ask, save, deadline, max_depth=None):
             break
         v = made[0]
     finals = finals or [v]
+    shown = finals if finals == [root] else [root] + finals
     imgs, lines = [], []
-    for k, fv in enumerate(finals, 1):
+    for k, fv in enumerate(shown, 1):
         img = compose(fv["content"], fv["frame"], _strip(fv, views, w0, False), overview=src.overview(fv))
         fv["final_png"] = save(f"final{k}.png", img)
         imgs.append(img)
-        lines.append(_p("image_line", n=k, where=where(fv, views, w0)))
-    reply = ask("answer", _p("answer_system"), _p("answer", question=question, images="\n".join(lines)), imgs, ANSWER_SCHEMA,
-                max(10, deadline - time.time()))
+        lines.append(_p("image_line", n=k, where=_p("where_whole") if fv is root and len(shown) > 1 else where(fv, views, w0)))
+    one = len(shown) == 1
+    reply = ask("answer", _p("answer_system"), _p("answer" if one else "answer_text", question=question, images="\n".join(lines)), imgs,
+                ANSWER_SCHEMA if one else TEXT_SCHEMA, max(10, deadline - time.time()))
+    raw, box_views, box_imgs = (reply or {}).get("boxes"), shown, imgs
+    if not one and reply is not None:
+        zlines = [_p("image_line", n=k, where=where(fv, views, w0)) for k, fv in enumerate(finals, 1)]
+        got_boxes = ask("boxes", _p("answer_system"), _p("boxes", question=question, answer=str(reply.get("answer") or ""), images="\n".join(zlines)),
+                        imgs[1:], BOXES_SCHEMA, max(10, deadline - time.time()))
+        raw, box_views, box_imgs = (got_boxes or {}).get("boxes"), finals, imgs[1:]
     boxes = []
-    for b in (reply or {}).get("boxes") or []:
-        i, box, name = b.get("image"), b.get("box_2d"), str(b.get("label") or "").strip() or "（沒有名稱）"
-        if not isinstance(i, int) or not 1 <= i <= len(finals) or not isinstance(box, list) or len(box) != 4 \
-                or not all(isinstance(x, (int, float)) for x in box):
-            notes.append(f"略過一個框（{name}）：第幾張圖或 box_2d 寫錯")
+    for b in raw or []:
+        name = str(b.get("label") or "").strip() or "（沒有名稱）"
+        got = _box(b.get("image"), b.get("box_2d"), box_views, box_imgs, notes, name)
+        if got:
+            got["image"] += len(shown) - len(box_views)
+            boxes.append(dict(got, label=name, box_2d=b["box_2d"], dist=src.dist(*got["center"])))
+    reboxed = 0
+    for b in boxes:
+        fv = shown[b["image"] - 1]
+        if fv["parent"] is None or reboxed >= MAX_REBOX or not _touches(fv["frame"], imgs[b["image"] - 1].size, b["box_2d"]):
             continue
-        world, inside = box_to_world(finals[i - 1]["frame"], imgs[i - 1].size, box)
-        if not inside:
-            notes.append(f"略過一個框（{name}）：框的中心不在畫面裡（框到下面的說明或邊上）")
-            continue
-        cx, cy = (world[0] + world[2]) / 2, (world[1] + world[3]) / 2
-        boxes.append({"label": name, "image": i, "box_2d": box, "world": world, "center": [cx, cy], "dist": src.dist(cx, cy)})
-    return {"views": views, "finals": [fv["n"] for fv in finals], "answer": None if reply is None else str(reply.get("answer") or ""),
-            "boxes": boxes, "notes": notes}
+        reboxed += 1
+        parent = views[fv["parent"]]
+        pimg = compose(parent["content"], parent["frame"], _strip(parent, views, w0, False), overview=src.overview(parent))
+        save(f"rebox{reboxed}.png", pimg)
+        again = ask("rebox", _p("answer_system"), _p("rebox", label=b["label"]), [pimg], BOX_SCHEMA, max(10, deadline - time.time()))
+        got = _box(1, (again or {}).get("box_2d"), [parent], [pimg], [], b["label"])
+        if got:
+            b.update(world=got["world"], center=got["center"], dist=src.dist(*got["center"]), rebox=parent["n"])
+            notes.append(f"「{b['label']}」在放大的圖裡碰到邊，用上一層的圖重框")
+        else:
+            notes.append(f"「{b['label']}」在放大的圖裡碰到邊，用上一層重框沒有成功，照原本的框")
+    found = []
+    if find:
+        schema = {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "object", "properties": {
+            "kind": {"type": "string", "enum": list(find)}, "image": {"type": "integer"}, "box_2d": {"type": "array", "items": {"type": "integer"}}},
+            "required": ["kind", "image", "box_2d"]}}}, "required": ["items"]}
+        got_all = ask("find", _p("find_system"), _p("find", kinds="、".join(find), images="\n".join(lines)), imgs, schema,
+                      max(10, deadline - time.time()))
+        for it in (got_all or {}).get("items") or []:
+            kind = it.get("kind")
+            got = _box(it.get("image"), it.get("box_2d"), shown, imgs, [], kind) if kind in find else None
+            if not got:
+                continue
+            if any(f["kind"] == kind and (_inside(f["world"], got["center"]) or _inside(got["world"], f["center"])) for f in found):
+                continue
+            found.append(dict(got, kind=kind, dist=src.dist(*got["center"])))
+        text = str((reply or {}).get("answer") or "")
+        for kind in find:
+            count = sum(1 for f in found if f["kind"] == kind)
+            if count and _denies(text, kind):
+                notes.append(f"回答說沒有「{kind}」，但框出了 {count} 個（見〈一定要找的〉）")
+    return {"views": views, "finals": [fv["n"] for fv in finals], "shown": [fv["n"] for fv in shown],
+            "answer": None if reply is None else str(reply.get("answer") or ""), "boxes": boxes, "notes": notes,
+            "find": list(find or []), "found": found}
+
+
+def _box(i, box, shown, imgs, notes, name):
+    """模型的一個框（第幾張圖、box_2d）→ {"image", "world", "center"}；寫錯、中心不在畫面裡的回 None（寫進 notes）。"""
+    if not isinstance(i, int) or not 1 <= i <= len(shown) or not isinstance(box, list) or len(box) != 4 \
+            or not all(isinstance(x, (int, float)) for x in box):
+        notes.append(f"略過一個框（{name}）：第幾張圖或 box_2d 寫錯")
+        return None
+    world, inside = box_to_world(shown[i - 1]["frame"], imgs[i - 1].size, box)
+    if not inside:
+        notes.append(f"略過一個框（{name}）：框的中心不在畫面裡（框到下面的說明或邊上）")
+        return None
+    return {"image": i, "world": world, "center": [(world[0] + world[2]) / 2, (world[1] + world[3]) / 2]}
+
+
+def _touches(frame, size, box):
+    """框（0～1000）離畫面那一塊的邊不到 EDGE（長邊的比例）＝碰到邊。"""
+    W, H = size
+    y1, x1, y2, x2 = [float(b) for b in box]
+    u1, u2 = sorted((x1 * W / 1000, x2 * W / 1000))
+    v1, v2 = sorted((y1 * H / 1000, y2 * H / 1000))
+    ax, ay, aw, ah = frame["area"]
+    m = EDGE * max(aw, ah)
+    return u1 <= ax + m or v1 <= ay + m or u2 >= ax + aw - m or v2 >= ay + ah - m
+
+
+def _inside(rect, pt):
+    return rect[0] <= pt[0] <= rect[2] and rect[1] <= pt[1] <= rect[3]
+
+
+def _denies(text, kind):
+    """回答的字在同一句（到逗號、句號為止）裡說「沒有…<種類>」。"""
+    return any(kind in frag for frag in re.findall(r"沒有[^。；;，,！!？?\n]*", text))

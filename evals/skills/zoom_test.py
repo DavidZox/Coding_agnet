@@ -1,5 +1,6 @@
 """切塊、編號與放大（image_zoom、vision/zoom.py）的自我測試：不用真的模型——本機的假 Ollama 照寫好的動作一則一則回
-（"dot"＝在收到的圖上找紅點、挑它所在的那一格；"box_dot"＝框紅點；"enough"＝夠清楚了；dict＝照寫的回；"garbage"＝不是 JSON），記下每次收到的圖與提示詞。
+（"dot"＝在收到的圖上找紅點、挑它所在的那一格；"box_dot"＝框紅點（從放得最大的那一張找起）；"rebox_dot"＝重框時框紅點；"find_dot"＝一定要找的：
+每一張看得到紅點的都框成「人」、另外在第一張框一個「車輛」；"enough"＝夠清楚了；dict＝照寫的回；"garbage"＝不是 JSON），記下每次收到的圖與提示詞。
 照片是程式畫的圖（灰色的雜物＋一個紅點，答案程式知道），地圖用 map_test 的假場域（site_map --at 的局部圖與它的 .json）。
 每個情境跑完刪掉自己的存檔（logs/image_zoom_jobs/<編號>/、logs/site_map/ 的圖）。"""
 import base64
@@ -76,7 +77,18 @@ class _Fake:
                 w, h = im.size[0], im.size[1] - strip
                 cell = min(2, int(v * 3 / h)) * 3 + min(2, int(u * 3 / w)) + 1
                 return json.dumps({"picks": [str(cell)], "enough": False, "not_here": False, "why": "紅點在這一格"})
-            for k, im in enumerate(imgs, 1):                  # box_dot
+            if act in ("rebox_dot", "find_dot"):
+                boxes = []
+                for k, im in enumerate(imgs, 1):
+                    hit = _find_dot(im, im.size[1] - strip)
+                    if hit:
+                        (u, v), (W, H) = hit, im.size
+                        boxes.append((k, [round((v - 8) / H * 1000), round((u - 8) / W * 1000), round((v + 8) / H * 1000), round((u + 8) / W * 1000)]))
+                if act == "rebox_dot":
+                    return json.dumps({"box_2d": boxes[0][1] if boxes else [0, 0, 10, 10]})
+                items = [{"kind": "人", "image": k, "box_2d": b} for k, b in boxes] + [{"kind": "車輛", "image": 1, "box_2d": [80, 80, 120, 120]}]
+                return json.dumps({"items": items}, ensure_ascii=False)
+            for k, im in reversed(list(enumerate(imgs, 1))):  # box_dot：從放得最大的那一張（最後一張）找起
                 hit = _find_dot(im, im.size[1] - strip)
                 if hit:
                     (u, v), (W, H) = hit, im.size
@@ -180,20 +192,24 @@ def t_zoom_photo_flow():
     jdir = None
     try:
         _photo(os.path.join(d, "shot.png"), (3000, 2000), (1500, 1700))
-        out, fake, jdir = _zoom_run(["dot", "dot", "enough", "box_dot"], "shot.png", "紅點在哪", d=d)
+        out, fake, jdir = _zoom_run(["dot", "dot", "enough", "box_dot", "box_dot"], "shot.png", "紅點在哪", d=d)
         assert first_line(out).startswith("[PASS] 影像的放大：紅點在哪——紅點在這裡"), out
-        assert "## 位置（1 個；程式從框換算成原圖的像素）" in out and "## 經過（放大 2 層、模型呼叫 4 次" in out, out
+        assert "## 位置（1 個；程式從框換算成原圖的像素）" in out and "## 經過（放大 2 層、模型呼叫 5 次" in out, out
         assert "## 注意" not in out, ("模型說夠清楚了：不寫注意（以前寫成「沒有挑格子」）", out)
         cx, cy = _center(out)
         assert abs(cx - 1500) <= 3 and abs(cy - 1700) <= 3, ("紅點換回原圖", cx, cy, out)
         assert "- 整張圖（3000×2000 像素）：挑 8——紅點在這一格" in out and "整張 → 第 8 格 → 第 5 格" in out, out
         zoom = _zoom()
-        assert [s["sizes"][0][0] for s in fake.seen] == [1024] * 4 and fake.seen[0]["sizes"][0][1] == 683 + zoom.STRIP_PX, fake.seen
+        assert [s["sizes"][0][0] for s in fake.seen] == [1024] * 5 and fake.seen[0]["sizes"][0][1] == 683 + zoom.STRIP_PX, fake.seen
         assert "問題：紅點在哪" in fake.seen[0]["user"] and "可以挑的編號：1、2、3、4、5、6、7、8、9" in fake.seen[0]["user"], fake.seen[0]["user"]
-        assert "黃色的格線" in fake.seen[0]["system"] and "圖 1：整張 → 第 8 格 → 第 5 格（放大" in fake.seen[3]["user"], fake.seen[3]
-        assert jdir and sorted(x for x in os.listdir(jdir) if x.endswith(".png")) == ["final1.png", "view0.png", "view1.png", "view2.png"], jdir
+        assert "黃色的格線" in fake.seen[0]["system"] and "圖 1：整張圖（全貌；細節看後面放大的圖）" in fake.seen[3]["user"] \
+            and "圖 2：整張 → 第 8 格 → 第 5 格（放大" in fake.seen[3]["user"] and len(fake.seen[3]["sizes"]) == 2, ("回答時一定附上整張", fake.seen[3])
+        assert len(fake.seen[4]["sizes"]) == 1 and "你剛才的回答：紅點在這裡" in fake.seen[4]["user"] \
+            and "圖 1：整張 → 第 8 格 → 第 5 格（放大" in fake.seen[4]["user"], ("框另外問、只給放大的圖", fake.seen[4])
+        assert "- 紅點：圖 2，原圖" in out and "## 一定要找的" not in out, out
+        assert jdir and sorted(x for x in os.listdir(jdir) if x.endswith(".png")) == ["final1.png", "final2.png", "view0.png", "view1.png", "view2.png"], jdir
         with open(os.path.join(jdir, "calls.jsonl"), encoding="utf-8") as fh:
-            assert [json.loads(line)["step"] for line in fh] == ["pick", "pick", "pick", "answer"]
+            assert [json.loads(line)["step"] for line in fh] == ["pick", "pick", "pick", "answer", "boxes"]
         with open(os.path.join(jdir, "job.json"), encoding="utf-8") as fh:
             job = json.load(fh)
         assert job["mode"] == "photo" and job["finals"] == [2] and [v["label"] for v in job["views"]] == ["整張", "第 8 格", "第 5 格"], job["views"]
@@ -211,13 +227,13 @@ def t_zoom_stops():
     jdirs = []
     try:
         _photo(os.path.join(d, "big.png"), (4000, 3000), (2900, 700))
-        out, fake, jdir = _zoom_run(["dot", "dot", "dot", "box_dot"], "big.png", "紅點在哪", d=d)
+        out, fake, jdir = _zoom_run(["dot", "dot", "dot", "box_dot", "box_dot"], "big.png", "紅點在哪", d=d)
         jdirs.append(jdir)
-        assert "## 經過（放大 3 層、模型呼叫 4 次" in out and len(fake.seen) == 4 and abs(_center(out)[0] - 2900) <= 3, out
+        assert "## 經過（放大 3 層、模型呼叫 5 次" in out and len(fake.seen) == 5 and abs(_center(out)[0] - 2900) <= 3, out
         _photo(os.path.join(d, "small.png"), (600, 400), (450, 120), radius=6)
-        out, fake, jdir = _zoom_run(["dot", "dot", "box_dot"], "small.png", "紅點在哪", d=d)
+        out, fake, jdir = _zoom_run(["dot", "dot", "box_dot", "box_dot"], "small.png", "紅點在哪", d=d)
         jdirs.append(jdir)
-        assert "## 經過（放大 2 層、模型呼叫 3 次" in out and "（到原圖的細度）：回答" in out and len(fake.seen) == 3, out
+        assert "## 經過（放大 2 層、模型呼叫 4 次" in out and "（到原圖的細度）：回答" in out and len(fake.seen) == 4, out
         everything = {"picks": [str(i) for i in range(1, 10)], "enough": False, "not_here": False, "why": "全部都要看"}
         out, fake, jdir = _zoom_run([everything, "box_dot"], "small.png", "紅點在哪", d=d)
         jdirs.append(jdir)
@@ -242,15 +258,18 @@ def t_zoom_merge_back_fix():
     pick = lambda *ids: {"picks": list(ids), "enough": False, "not_here": False, "why": "要看"}      # noqa: E731
     try:
         _photo(os.path.join(d, "shot.png"), (3000, 2000), (2600, 1750))
-        out, fake, jdir = _zoom_run([pick(", 1、2"), "enough", {"answer": "沒有", "boxes": []}], "shot.png", "左上有什麼", d=d)
+        out, fake, jdir = _zoom_run([pick(", 1、2"), "enough", {"answer": "沒有"}, {"boxes": []}], "shot.png", "左上有什麼", d=d)
         jdirs.append(jdir)
-        assert "挑 1、2——要看" in out and "整張 → 第 1、2 格（放大" in out and fake.seen[2]["sizes"] and len(fake.seen[2]["sizes"]) == 1, out
-        out, fake, jdir = _zoom_run([pick("1", "9"), "box_dot"], "shot.png", "兩個角落有什麼", d=d)
+        assert "挑 1、2——要看" in out and "整張 → 第 1、2 格（放大" in out and len(fake.seen[2]["sizes"]) == 2, out
+        out, fake, jdir = _zoom_run([pick("1", "9"), "box_dot", "box_dot"], "shot.png", "兩個角落有什麼", d=d)
         jdirs.append(jdir)
-        assert len(fake.seen) == 2 and len(fake.seen[1]["sizes"]) == 2 and "圖 1：整張 → 第 1 格" in fake.seen[1]["user"] \
-            and "圖 2：整張 → 第 9 格" in fake.seen[1]["user"], fake.seen
-        assert "- 紅點：圖 2" in out and abs(_center(out)[0] - 2600) <= 3, out
-        out, fake, jdir = _zoom_run([pick("1"), {"picks": [], "enough": False, "not_here": True, "why": "這裡沒有紅點"}, "dot", "enough", "box_dot"],
+        assert len(fake.seen) == 3 and len(fake.seen[1]["sizes"]) == 3 and "圖 1：整張圖（全貌" in fake.seen[1]["user"] \
+            and "圖 2：整張 → 第 1 格" in fake.seen[1]["user"] and "圖 3：整張 → 第 9 格" in fake.seen[1]["user"], fake.seen
+        assert len(fake.seen[2]["sizes"]) == 2 and "圖 1：整張 → 第 1 格" in fake.seen[2]["user"] and "圖 2：整張 → 第 9 格" in fake.seen[2]["user"], \
+            ("框只給放大的兩張", fake.seen[2])
+        assert "- 紅點：圖 3" in out and abs(_center(out)[0] - 2600) <= 3, out
+        out, fake, jdir = _zoom_run([pick("1"), {"picks": [], "enough": False, "not_here": True, "why": "這裡沒有紅點"}, "dot", "enough", "box_dot",
+                                     "box_dot"],
                                     "shot.png", "紅點在哪", d=d)
         jdirs.append(jdir)
         assert "灰掉的 1" in fake.seen[2]["user"] and "第 1 格（放大" in out and "不在這裡，退回上一張——這裡沒有紅點" in out, (fake.seen[2]["user"], out)
@@ -299,7 +318,11 @@ def t_zoom_errors():
     _need()
     sys.path.insert(0, SCRIPTS)
     import image_zoom_cmd as iz
-    assert iz.parse_args(["a.png", "紅點", "在哪"]) == ({"image": "a.png", "question": "紅點 在哪"}, None)
+    assert iz.parse_args(["a.png", "紅點", "在哪"]) == ({"image": "a.png", "question": "紅點 在哪", "find": []}, None)
+    assert iz.parse_args(["a.png", "--find", "人、車輛", "前方", "狀況"]) == ({"image": "a.png", "question": "前方 狀況", "find": ["人", "車輛"]}, None)
+    assert iz.parse_args(["a.png", "狀況", "--find=人,人"])[0]["find"] == ["人"]
+    for bad in (["a.png", "狀況", "--find"], ["a.png", "狀況", "--find="], ["a.png", "--find", "--x", "狀況"]):
+        assert str(iz.parse_args(bad)[1]).startswith("[ERROR]"), bad
     d = tempfile.mkdtemp(prefix="zoom_")
     jdir = None
     try:
@@ -348,18 +371,18 @@ def t_zoom_map():
         ab = next(b for b in loc["blocks"] if b["box"][0] <= 8.9 <= b["box"][2] and b["box"][1] <= 6.9 <= b["box"][3])
         box = [450, 450, 520, 520]
         out, fake, jdir = _zoom_run([{"picks": [ab["id"]], "enough": False, "not_here": False, "why": "柱子"}, "enough",
-                                     {"answer": "兩根柱子", "boxes": [{"image": 1, "label": "柱子", "box_2d": box}]}], png, "柱子在哪")
+                                     {"answer": "兩根柱子"}, {"boxes": [{"image": 1, "label": "柱子", "box_2d": box}]}], png, "柱子在哪")
         assert first_line(out).startswith("[PASS]") and "## 位置（1 個；程式從框換算成地圖座標（公尺））" in out and "離焦點" in out, out
         assert f"可以挑的編號：1、2、3、4、5、6、7、8、9、B1" in fake.seen[0]["user"] and f"挑 {ab['id']}——柱子" in out and "（7 m 見方）" in out, out
         with open(os.path.join(jdir, "job.json"), encoding="utf-8") as fh:
             job = json.load(fh)
-        world, _ = zoom.box_to_world(job["views"][1]["frame"], Image.open(os.path.join(jdir, "final1.png")).size, box)
+        world, _ = zoom.box_to_world(job["views"][1]["frame"], Image.open(os.path.join(jdir, "final2.png")).size, box)
         cx, cy = _center(out)
         assert job["mode"] == "map" and abs(cx - (world[0] + world[2]) / 2) < 0.006 and abs(cy - (world[1] + world[3]) / 2) < 0.006, (cx, cy, world)
         assert job["views"][1]["frame"] == sm.local_frame(sm.zoom_view(m, f, sm.focus_point(m, f, "9.5,5.0,1.5708")[0], ab)), "只挑一塊：照 --zoom 放大"
         shutil.rmtree(jdir, ignore_errors=True)
         out, fake, jdir = _zoom_run([{"picks": ["2", "5"], "enough": False, "not_here": False, "why": "在兩格的交界"}, "enough",
-                                     {"answer": "看到了", "boxes": []}], png, "焦點的上方有什麼")
+                                     {"answer": "看到了"}, {"boxes": []}], png, "焦點的上方有什麼")
         assert "挑 2、5——在兩格的交界" in out and "整張 → 第 2、5 格（放大" in out and "差不多大" not in out, ("地圖上挑相鄰的兩格也放大", out)
     finally:
         shutil.rmtree(root, ignore_errors=True)
@@ -369,3 +392,37 @@ def t_zoom_map():
             for x in os.listdir(os.path.dirname(png)):
                 if x.startswith("SceneA-"):
                     os.remove(os.path.join(os.path.dirname(png), x))
+
+
+def t_zoom_rebox_find():
+    """回答的框在放大的圖裡碰到邊：用上一層的圖重框（換成重框的位置，寫進〈注意〉）；--find 一定要找的：程式數（同一個東西在整張與放大的圖都框了只算一個）、
+    列位置，回答說「沒有人、車輛」卻框出了的寫進〈注意〉；沒給 --find 不多問"""
+    _need()
+    d = tempfile.mkdtemp(prefix="zoom_")
+    jdirs = []
+    try:
+        _photo(os.path.join(d, "shot.png"), (3000, 2000), (1500, 1700))
+        edge = {"boxes": [{"image": 1, "label": "紅點", "box_2d": [0, 0, 30, 30]}]}
+        out, fake, jdir = _zoom_run(["dot", "enough", {"answer": "紅點在這裡"}, edge, "rebox_dot"], "shot.png", "紅點在哪", d=d)
+        jdirs.append(jdir)
+        assert "- 紅點：圖 2（碰到邊，用上一層的圖重框）" in out and "「紅點」在放大的圖裡碰到邊，用上一層的圖重框" in out, out
+        assert len(fake.seen) == 5 and len(fake.seen[4]["sizes"]) == 1 and "碰到畫面的邊" in fake.seen[4]["user"], fake.seen[4]
+        cx, cy = _center(out)
+        assert abs(cx - 1500) <= 6 and abs(cy - 1700) <= 6, ("重框的位置換回原圖", cx, cy)
+        out, fake, jdir = _zoom_run(["dot", "enough", {"answer": "前方沒有人、車輛或其他會動的東西。"}, {"boxes": []}, "find_dot"],
+                                    "shot.png", "前方通道的狀況", "--find", "人,車輛", d=d)
+        jdirs.append(jdir)
+        assert "## 一定要找的（程式數的：人 1 個、車輛 1 個）" in out and out.count("- 人：圖") == 1 and "- 車輛：圖 1" in out, out
+        assert "回答說沒有「人」，但框出了 1 個" in out and "回答說沒有「車輛」，但框出了 1 個" in out, out
+        assert "把圖上所有的「人、車輛」都框出來" in fake.seen[4]["user"] and len(fake.seen[4]["sizes"]) == 2, fake.seen[4]
+        x, y = _center(out.split("## 一定要找的", 1)[1])
+        assert abs(x - 1500) <= 6 and abs(y - 1700) <= 6, ("一定要找的位置換回原圖", x, y)
+        out, fake, jdir = _zoom_run(["dot", "enough", {"answer": "左邊有一台機器人。"}, {"boxes": []}, "find_dot"],
+                                    "shot.png", "前方通道的狀況", "--find", "人", d=d)
+        jdirs.append(jdir)
+        assert "## 一定要找的（程式數的：人 1 個）" in out and "回答說沒有" not in out, ("「機器人」不算說沒有人", out)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+        for j in jdirs:
+            if j:
+                shutil.rmtree(j, ignore_errors=True)
