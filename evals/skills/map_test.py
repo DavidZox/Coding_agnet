@@ -42,7 +42,8 @@ CAN_WAIT = {13: True, 12: True, 11: False, 42: True, 41: False, 21: True, 22: Tr
 LANES = [(1, 2, True), (2, 3, True), (3, 4, True), (4, 5, True), (2, 101, True), (101, 11, True), (11, 12, True), (12, 13, True),
          (2, 41, True), (41, 42, True), (3, 6, True), (6, 21, True), (6, 22, True), (4, 31, None)]
 CORRIDORS = [(1.5, 4.0, 18.5, 6.0), (5.55, 5.0, 6.45, 9.0), (5.55, 1.5, 6.45, 5.0), (11.6, 3.0, 12.4, 5.0), (10.6, 2.6, 13.4, 3.4),
-             (15.25, 5.0, 16.75, 7.5)]
+             (15.25, 5.0, 16.75, 7.5), (8.0, 6.0, 11.0, 9.0)]                  # 最後一個是主幹北邊的大廳（分塊的測試用）
+PILLARS = [(8.8, 6.8, 9.0, 7.0), (9.1, 7.1, 9.3, 7.3), (10.0, 8.0, 10.2, 8.2)]   # 大廳裡的柱子：前兩根相距不到機器人寬（算同一塊），第三根自己一塊
 ZONES = [("甲排", [101, 11, 12, 13], [2], 2), ("充電區", [6, 21, 22], [3], 3), ("亂畫的區", [1, 5], [3], 1)]
 KEEPOUT = [[8.0, 6.2], [10.0, 6.2], [10.0, 7.0], [8.0, 7.0], [8.0, 6.2]]      # 主幹北邊的一塊禁行區（焦點的測試用）
 
@@ -90,6 +91,14 @@ def _scene(root, with_image=True, extra_geojson=False):
                 for c in range(W):
                     if x0 <= c * RES < x1:
                         px[r * W + c] = 254
+        for x0, y0, x1, y1 in PILLARS:
+            for r in range(H):
+                y = (H - 1 - r) * RES
+                if not (y0 <= y < y1):
+                    continue
+                for c in range(W):
+                    if x0 <= c * RES < x1:
+                        px[r * W + c] = 0
         with open(os.path.join(d, "SceneA.pgm"), "wb") as f:
             f.write(b"P5\n%d %d\n255\n" % (W, H) + bytes(px))
         with open(os.path.join(d, "SceneA.yaml"), "w", encoding="utf-8") as f:
@@ -168,7 +177,7 @@ def t_site_map_args_and_errors():
     """參數與每一種 [ERROR]：不認得的選項、多給一張、--robot、找不到地圖（附有的名稱）、一個資料夾好幾份、沒有 active.yaml、不是 GeoJSON、沒有路段；
     沒有占據地圖照樣列形狀（寬度量不到）"""
     sm = _module()
-    assert sm.parse_args(["x", "--robot", "0.7"]) == ({"map": "x", "robot": 0.7, "at": None, "radius": 3.0}, None)
+    assert sm.parse_args(["x", "--robot", "0.7"]) == ({"map": "x", "robot": 0.7, "at": None, "radius": 3.0, "zoom": None}, None)
     for bad, word in ((["--nope"], "不認得的選項"), (["a", "b"], "只能給一張地圖"), (["--robot"], "後面要接"), (["--robot", "x"], "要是數字"),
                       (["--robot", "9"], "0.1～3")):
         assert str(sm.parse_args(bad)[1]).startswith("[ERROR]") and word in sm.parse_args(bad)[1], bad
@@ -176,8 +185,10 @@ def t_site_map_args_and_errors():
         _scene(root, extra_geojson=True)
         assert_error(_run(root, "nope"), "找不到地圖「nope」", "SceneA（2 份）", "下一步")
         assert_error(_run(root, "SceneA"), "有 2 份拓譜圖", "SceneA/SceneA", "SceneA/SceneB")
-        assert first_line(_run(root, "SceneA/SceneB")).startswith("[PASS]"), "「資料夾/檔名」"
-        assert first_line(_run(root, os.path.join(root, "maps", "SceneA", "SceneA.geojson"))).startswith("[PASS]"), ".geojson 的路徑"
+        for arg, what in (("SceneA/SceneB", "「資料夾/檔名」"), (os.path.join(root, "maps", "SceneA", "SceneA.geojson"), ".geojson 的路徑")):
+            out = _run(root, arg)
+            assert first_line(out).startswith("[PASS]"), what
+            os.remove(out.splitlines()[-1].rsplit("：", 1)[-1])          # 這個測試畫的圖不留
         os.remove(os.path.join(root, "maps", "active.yaml"))
         assert_error(_run(root), "沒有選用的地圖", "RMF_MAPS_DIR")
     with tempfile.TemporaryDirectory(prefix="site_map_") as root:
@@ -292,3 +303,76 @@ def t_site_map_focus():
         assert str(sm.parse_args(["--at"])[1]).startswith("[ERROR]") and str(sm.parse_args(["--at", "1,2", "--radius", "50"])[1]).startswith("[ERROR]")
         for left in [os.path.join(os.path.dirname(png), x) for x in os.listdir(os.path.dirname(png)) if x.startswith("SceneA-")]:
             os.remove(left)                                   # 這個測試畫的圖不留
+
+
+MAP_PX = 800                        # 局部圖的地圖那一塊（site_map 的 render_local 預設的大小）
+PURPLE, LANE = (150, 0, 150), (30, 90, 220)     # render_local 畫焦點的紫色、路段的藍色
+
+
+def _count(png, color, box=None):
+    """圖上這個顏色的像素數；box＝地圖那一塊裡的 (左, 上, 右, 下)，不給就是整塊地圖（不含邊上的座標）。"""
+    from PIL import Image
+    im = Image.open(png).convert("RGB")
+    pad = (im.size[0] - MAP_PX) // 2
+    left, top, right, bottom = box or (0, 0, MAP_PX, MAP_PX)
+    crop = im.crop((pad + int(left), pad + int(top), pad + int(right), pad + int(bottom)))
+    return sum(1 for c in crop.getdata() if c == color)
+
+
+def t_site_map_blocks():
+    """障礙的分塊與放大（--zoom）：不能走的格子相距不到機器人寬的算同一塊（兩根靠近的柱子一塊、遠的那根自己一塊、大塊的牆碰到邊）、
+    每一塊離哪一段路線、在哪一邊、多遠；報告的一節與圖上的編號；--zoom 放大那一塊（蓋到路段上最近的一處、格線變細；大塊的只放大對著路段的那一處；
+    紫色的焦點照它真正的位置畫，在畫面外就沒有，不畫在畫面的中心）；編號不對、沒有 --at、寫法不對都回 [ERROR]"""
+    sm = _module()
+    with tempfile.TemporaryDirectory(prefix="site_map_") as root:
+        _scene(root)
+        os.environ["RMF_MAPS_DIR"] = root
+        try:
+            path, _ = sm.locate(None)
+        finally:
+            os.environ.pop("RMF_MAPS_DIR", None)
+        m = sm.load(path)
+        f = sm.facts(m)
+        focus, _ = sm.focus_point(m, f, "9.5,5.0,1.5708")
+        loc = sm.local(m, f, focus, 3.5)
+
+        def holding(x, y):
+            return [b for b in loc["blocks"] if b["box"][0] <= x <= b["box"][2] and b["box"][1] <= y <= b["box"][3]]
+        ab, c = holding(8.9, 6.9), holding(10.1, 8.1)
+        assert len(ab) == 1 and holding(9.2, 7.2) == ab and len(c) == 1 and c != ab, ("靠近的兩根一塊、遠的自己一塊", loc["blocks"])
+        ab, c = ab[0], c[0]
+        assert abs(ab["occupied"] - 0.08) < 0.011 and abs(c["occupied"] - 0.04) < 0.011 and not ab["edge"] and not c["edge"], (ab, c)
+        assert ab["lane"]["side"] == "上" and (ab["lane"]["a"], ab["lane"]["b"]) in ((2, 3), (3, 2)) and 1.7 <= ab["lane"]["dist"] <= 1.85, ab
+        assert 8.8 <= ab["lane"]["at"][0] <= 9.0 and 6.8 <= ab["lane"]["at"][1] <= 6.9, ("最靠近路段的一處：柱子 A 的下緣", ab["lane"])
+        assert any(b["edge"] for b in loc["blocks"]) and [b["id"] for b in loc["blocks"]] == [f"B{k}" for k in range(1, len(loc["blocks"]) + 1)]
+        out = _run(root, "--at", "9.5,5.0,1.5708", "--radius", "3.5")
+        assert f"## 障礙的分塊（{len(loc['blocks'])}；" in out and f"- {ab['id']}：在路段 2–3 的上邊" in out and "障礙 0.08 m²" in out, out[-1500:]
+        out = _run(root, "--at", "9.5,5.0,1.5708", "--radius", "3.5", "--zoom", ab["id"].lower())
+        assert first_line(out).startswith(f"[PASS] 場域地圖的放大：{ab['id']}") and "在路段 2–3 的上邊" in first_line(out), out[:400]
+        png = out.splitlines()[-1].rsplit("：", 1)[-1]
+        assert png.endswith(".png") and "-zoom-" in png and os.path.isfile(png), out
+        z = sm.zoom_view(m, f, focus, ab)
+
+        def pix(x, y):                                  # 地圖座標 → 放大的圖（地圖那一塊）的像素
+            sc = MAP_PX / (2 * z["radius"])
+            return (x - (z["focus"]["x"] - z["radius"])) * sc, ((z["focus"]["y"] + z["radius"]) - y) * sc
+        (fu, fv), (ru, rv), mid = pix(*ab["lane"]["foot"]), pix(focus["x"], focus["y"]), MAP_PX // 2
+        assert _count(png, LANE, (fu - 6, fv - 6, fu + 7, fv + 7)) > 0, ("蓋到路段 2–3 上最近的一處（看得到跟路段之間的空間）", z["radius"])
+        assert _count(png, PURPLE, (ru - 6, rv - 6, ru + 7, rv + 7)) > 0 and _count(png, PURPLE, (mid - 10, mid - 10, mid + 11, mid + 11)) == 0, \
+            "紫色畫在焦點（在放大的範圍裡），不在畫面的中心"
+        far = next(b for b in loc["blocks"] for zz in [sm.zoom_view(m, f, focus, b)]
+                   if abs(focus["x"] - zz["focus"]["x"]) > zz["radius"] + 0.8 or abs(focus["y"] - zz["focus"]["y"]) > zz["radius"] + 0.8)
+        out = _run(root, "--at", "9.5,5.0,1.5708", "--radius", "3.5", "--zoom", far["id"])
+        assert _count(out.splitlines()[-1].rsplit("：", 1)[-1], PURPLE) == 0, ("焦點在放大的範圍外：圖上沒有紫色", far["id"])
+        big = next(b for b in loc["blocks"] if b["edge"] and b.get("lane") and b["lane"]["dist"] >= 0.5)
+        zb = sm.zoom_view(m, f, focus, big)
+        assert zb["part"] and zb["radius"] <= sm.ZOOM_MAX_M and all(
+            abs(x - zb["focus"]["x"]) < zb["radius"] and abs(y - zb["focus"]["y"]) < zb["radius"] for x, y in (big["lane"]["at"], big["lane"]["foot"])), \
+            ("大塊的牆：只放大它對著路段的那一處（最靠近的一處與路段上對著它的一處）", big, zb["radius"])
+        out = _run(root, "--at", "9.5,5.0,1.5708", "--radius", "3.5", "--zoom", big["id"])
+        assert "這一塊太大，只放大它對著路段的那一處" in first_line(out), first_line(out)
+        assert_error(_run(root, "--at", "9.5,5.0,1.5708", "--zoom", "B99"), "沒有障礙 B99", "有：B1", "下一步")
+        assert str(sm.parse_args(["--zoom", "B1"])[1]).startswith("[ERROR]") and "要跟 --at" in sm.parse_args(["--zoom", "B1"])[1]
+        assert str(sm.parse_args(["--at", "1,2", "--zoom", "x"])[1]).startswith("[ERROR]")
+        for left in [os.path.join(os.path.dirname(png), x) for x in os.listdir(os.path.dirname(png)) if x.startswith("SceneA-")]:
+            os.remove(left)

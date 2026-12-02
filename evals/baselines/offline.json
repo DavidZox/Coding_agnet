@@ -50,9 +50,9 @@
   "total": 15
  },
  "skills": {
-  "label": "場域地圖的焦點 site_map --at（多模態 24-3）（2026-12-02）",
-  "passed": 130,
-  "total": 130
+  "label": "障礙分塊與放大 site_map --zoom（多模態 24-4）（2026-12-02）",
+  "passed": 131,
+  "total": 131
  },
  "skills_sandbox": {
   "label": "第 5 步（6958dac）（2026-11-20）",
