@@ -1,14 +1,14 @@
 """workpackage_send：對任務協調器（orchestrtor）發送多站點 work package。
 
 走 web_console POST /api/send_tasks（→ WorkPackage 發到 incoming_work_packages，orchestrtor 逐站派給 distribute）。送出前核對：
-  * 站點對到 /api/topology 的節點：名稱完全相同 → 節點 id（純數字只當 id，不做部分比對）→ 語意名稱（完全相同、再來是唯一的部分比對）。
+  * 站點對到 /api/topology 的節點：名稱完全相同 → 節點 id（純數字只當 id）→ 名稱的一部分（只有一站符合才收）；間格節點不是站。
     送出的值＝節點名稱；沒有名稱的節點（name 是空字串的地圖）送 id 字串——機器人端兩種都認。
   * task_id 不能跟 orchestrtor 清單裡的重複：orchestrtor 會默默忽略重複的 id（COMPLETED 的也一直留在清單），送了等於沒送。
   * --amr 要在機器人名冊裡（/api/robots＋快照）。
 送出後讀快照確認 orchestrtor 收到了。拿不到拓譜圖／快照／名冊時不送，除非加 --no-check（照原樣送、不核對）。
 --ros2 [容器]：web_console 沒在跑時，在 ROS 2 容器裡 `ros2 topic pub --once` 直接發布 fih_rmf_msgs/msg/WorkPackage（同 web_console）。
 parse_args(argv) 是純函式（不連線、不印）：guard 用它判斷這次是不是 --dry-run。查狀態／取消／地圖是 workpackage_status、
-workpackage_cancel、semantic_map；共用層見 _rmf_common.py。
+workpackage_cancel、site_map；共用層見 _rmf_common.py。
 """
 import json
 import os
@@ -33,18 +33,18 @@ USAGE = (
     "用法: scripts/workpackage_send_cmd.py <task_id|auto> <站點1,站點2,...> [--amr 機器人] [--type regular|charge|park]\n"
     "      [--level normal|middle|emergency] [--weight 整數] [--loop [輪數]] [--desc 描述1,描述2,...] [--dry-run]\n"
     "      [--ros2 [容器]] [--no-check] [--url 位址]\n"
-    "  站點寫名稱（p5）、節點 id（3）或語意名稱（包裝區-3）。循環：--loop（不接數字）＝無限循環；--loop 3＝3 輪；不加＝一輪。\n"
+    "  站點寫名稱（p5）或節點 id（3）。循環：--loop（不接數字）＝無限循環；--loop 3＝3 輪；不加＝一輪。\n"
     "  範例: scripts/workpackage_send_cmd.py WP_0815 p0,p2,p5 --amr amr_07　　scripts/workpackage_send_cmd.py 巡邏 p0,p2 --amr amr_07 --loop"
 )
 
-_VALUE_OPTS = {"--amr": "機器人 id（例如 --amr amr_07；名冊用 semantic_map --robots 查）", "--type": "任務類型（regular／charge／park）",
+_VALUE_OPTS = {"--amr": "機器人 id（例如 --amr amr_07；名冊用 workpackage_status 看）", "--type": "任務類型（regular／charge／park）",
                "--level": "等級（normal／middle／emergency）", "--weight": "權重整數（0＝自動計算）",
                "--desc": "每一站的描述（逗號分隔）", "--url": "web_console 位址（例如 http://localhost:8020）"}
 # 這些是別的技能的選項；小模型記得舊的合併版技能時會帶進來，直接指路
 _OTHER_SKILL_OPTS = {"--status": "workpackage_status", "--watch": "workpackage_status", "--until-done": "workpackage_status",
                      "--cancel": "workpackage_cancel",
                      "--cancel-overpending": "overpending_cancel", "--wait": "overpending_cancel",
-                     "--map": "semantic_map", "--stations": "semantic_map", "--robots": "semantic_map"}
+                     "--map": "site_map", "--stations": "site_map", "--robots": "workpackage_status"}
 
 # 循環：orchestrtor 的 loop_count None＝循環到手動刪除、正整數＝跑 N 輪（web 介面也是「留空＝無限」）。
 # 小模型表達「無限循環」的寫法很多（--loop 不接數字、--loop 0、--loop 無限、--forever…），全部收下；
@@ -97,7 +97,7 @@ def parse_args(argv):
             return dict(out, error=f"[ERROR] task_id {task_id!r} {bad}。下一步：換一個只有英數字、- 或 _ 的 id（或寫 auto 自動產生）。")
     stations = [s.strip() for s in _STATION_SPLIT.split(station_arg) if s.strip()]
     if not stations:
-        return dict(out, error=f"[ERROR] 至少要一個站點（逗號分隔，例如 p0,p2,p5；站點用 semantic_map --stations 查）。\n{USAGE}")
+        return dict(out, error=f"[ERROR] 至少要一個站點（逗號分隔，例如 p0,p2,p5；場域的站用 site_map 看）。\n{USAGE}")
     amr = (opts.get("--amr") or "").strip()
     if amr:
         amr_err = rc.robot_id_error(amr, "--amr")
@@ -160,7 +160,7 @@ def stops_text(pkg, picks):
 
 
 def mapping_text(picks):
-    how = {"id": "節點 id", "label": "語意名稱", "partial": "語意名稱的一部分"}
+    how = {"id": "節點 id", "partial": "名稱的一部分"}
     notes = [f"「{tok}」＝{how[kind]} → {node['ref']}" for tok, node, kind in picks or [] if kind != "name"]
     return f"站點對應：{'；'.join(notes)}\n" if notes else ""
 

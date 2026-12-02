@@ -1,8 +1,8 @@
 ---
 type: Tool
 title: 調度交握（診斷與手動觸發）
-description: 看某台機器人（或某個工作包）跟 distribute 的授權交握並判斷原因（離線、沒回應、回 no、完成訊號遺失、在等忙碌的機器人）；必要時手動回 yes／no 或補發完成訊號（會先請使用者確認）。
-version: 1.3.1
+description: 看某台機器人（或某個工作包）跟 distribute 的授權交握並判斷原因（離線、沒回應、回 no、完成訊號遺失、在等忙碌或手上還有別筆的機器人）；必要時手動回 yes／no 或補發完成訊號（會先請使用者確認）。
+version: 1.4.0
 dependencies: ["fih_rmf_system web_console", "manual_trigger（yes／no／fin）", "ROS 2 容器＋fih_rmf_msgs（status 聽 topic）"]
 live: true
 ---
@@ -10,7 +10,7 @@ live: true
 # 用途
 工作包「一直沒開始」「卡在授權」「停在某一站」時先用 `status`（唯讀）：讀快照、在 ROS 2 容器裡等訂閱配對上之後聽 /{rid}/allocator_status 與 /{rid}/handshake_states 幾秒（預設 4，`--seconds` 1～60）、聽完再讀一次快照，判斷原因並給下一步；給工作包 id 會換成它的機器人；聽不到時寫「無法觀察（原因）」。判斷清楚、使用者同意時才用 yes／no／fin：
 * 機器人**沒有回應**授權時，除非使用者已經跟機器人端確認可以接、明確要你回 yes，**不要**自己手動回 yes（機器人不會真的去執行）。
-* `yes`／`no` 是替機器人回應授權（handshake_states）；`fin` 是補發完成訊號（task_exec_fin）——兩回事，使用者說「回 yes」就用 `yes`。
+* `yes`／`no` 是替機器人回應授權（handshake_states）；`fin` 是補發完成訊號（task_exec_fin）——兩回事，使用者說「回 yes」就用 `yes`。`yes` 只在它手上那一筆還沒 confirm 時有用，手上沒有工作項時 distribute 會丟掉（不會留給下一筆）；輸出寫了每台的效果。
 * 完成訊號遺失（到站、閒置、工作項還在等）：`fin <機器人>`（task_id 省略＝它在等的工作項），再 `workpackage_status <工作包> --until-done` 等它跑完。
 
 # 語法

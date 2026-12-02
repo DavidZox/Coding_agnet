@@ -5,7 +5,8 @@
 - file_ops（建目錄、寫入含引號的內容、附加、取代要剛好一次、複製不覆蓋——目的已經一模一樣算成功、移動、備份、系統目錄不能寫、不提供刪除）；
 - 確認關卡：docker_ctl／ROS2_param／rmf_handshake 的唯讀用法不用問、會改變狀態的要問；
 - 維運沙盒的 daemon：停著的容器刪掉重建（不用 docker start，舊的 containerd.pid 會讓 daemon 起不來），跑著的不動、沒有的直接建；
-- 評測 worker 的家目錄：HOME 指到檔案沙盒旁邊的空目錄（`cd ~` 不會跑到主機的家目錄、在那裡寫檔案）。
+- 評測 worker 的家目錄：HOME 指到檔案沙盒旁邊的空目錄（`cd ~` 不會跑到主機的家目錄、在那裡寫檔案）；
+- 模擬的調度系統（rmf_sim）本身：照真的系統的端點、交握與機器人的行為（sim_test.py，主機上跑 --no-ros，約 1 分鐘）。
 每一個情境都在臨時目錄複製一份專案，不碰正式的 logs/。"""
 import os
 import shutil
@@ -169,8 +170,12 @@ def main():
     for name, fn in [("file_ops：建目錄、含引號的內容、附加、取代要剛好一次、複製不覆蓋、移動、備份、系統目錄、不提供刪除", t_file_ops),
                      ("新技能的確認關卡：唯讀的用法不用問、會改變狀態的要問", t_guard_new_skills)]:
         scenario(name, fn, results)
+    sys.path.insert(0, HERE)
+    import sim_test
+    sim_tests = sorted((fn for n, fn in vars(sim_test).items() if n.startswith("t_") and callable(fn)), key=lambda fn: fn.__code__.co_firstlineno)
     for name, fn in [("維運沙盒的 daemon：停著的容器刪掉重建、跑著的不動、沒有的直接建（不用 docker start）", t_sandbox_up),
-                     ("評測 worker 的家目錄：HOME 指到檔案沙盒旁邊的空目錄，`cd ~` 不會跑到主機的家目錄", t_worker_home)]:
+                     ("評測 worker 的家目錄：HOME 指到檔案沙盒旁邊的空目錄，`cd ~` 不會跑到主機的家目錄", t_worker_home)] + \
+            [(fn.__doc__.strip().splitlines()[0], fn) for fn in sim_tests]:
         try:
             fn()
             results.append((name, True, ""))

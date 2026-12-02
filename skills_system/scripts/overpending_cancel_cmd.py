@@ -1,8 +1,8 @@
 """overpending_cancel：刪除卡在 distribute OverPending 逾時區的單站工作項——web_console DELETE /api/overpending_tasks/{id}
 → CancelOverpendingTask。
 
-OverPending 不是終點：工作項在 raw 等超過 threshold_ovp_sec（預設 10 秒）或授權逾時就進 OverPending，待滿 threshold_recovery_sec
-（預設 10 秒）又回流 raw，直到有機器人領走。distribute 只刪「此刻在 OverPending」的，而 DELETE 一律回 200，所以：
+OverPending 不是終點：工作項在 raw 裡從進 distribute 算起超過 threshold_ovp_sec（預設 10 秒）就進 OverPending（授權逾時先退回 raw，
+所以多半是授權逾時之後進來），待滿 threshold_recovery_sec（預設 10 秒）又回流 raw，直到有機器人領走。distribute 只刪「此刻在 OverPending」的，而 DELETE 一律回 200，所以：
   1. 先看快照：此刻在 OverPending 才送；在 raw／processing 時回報所在的佇列（加 --wait 秒 會持續收幀，等它進來立刻刪）；
   2. 送出後讀快照確認全部的佇列：消失＝刪掉了；回到 raw／processing、或被機器人領走＝DELETE 晚到一步、沒刪到（[ERROR]，建議 --wait 重試）。
 工作項 id 形如 <package>::<輪>::<站>::<run_id>-<序>（workpackage_status 查）。取消整個工作包是 workpackage_cancel。共用層見 _rmf_common.py。
@@ -40,16 +40,11 @@ def parse_args(argv):
     return {"error": None, "task_id": pos[0].strip(), "wait": wait, "url": url}
 
 
-def _taken_by(data, task_id):
-    """distribute 已 confirm 給哪台機器人（網頁的 last_task_id 是最後領取的工作項）。"""
-    return next((rid for rid, info in ((data or {}).get("robots") or {}).items() if (info or {}).get("last_task_id") == task_id), None)
-
-
 def _not_found(task_id, data):
     owner = rc.item_package(data, task_id)
     if owner:
         cur = owner.get("current_item") or {}
-        rid = cur.get("robot_id") or _taken_by(data, task_id)
+        rid = cur.get("robot_id") or rc.holder_of(data, task_id)          # 不在佇列、手上是它＝已經 confirm
         return (f"[PASS] 未刪除：{task_id} 已經不在 distribute（{'distribute 已 confirm 給 ' + rid if rid else '已離開 distribute 的佇列'}），"
                 f"不能從 OverPending 刪除。它是 {owner.get('package_id')} 目前的工作項；要停止這個工作包（不再派下一站）用 "
                 f"workpackage_cancel {owner.get('package_id')}。")
@@ -59,7 +54,7 @@ def _not_found(task_id, data):
         iid = cur.get("item_id")
         label, t = rc.queue_of(data, iid) if iid else (None, None)
         return (f"[ERROR] {task_id} 是 work package 的 id，不是工作項 id。它目前的工作項是 {iid or '（還沒派出）'}"
-                + (f"（distribute {rc.queue_text(label, t)}）" if label else "")
+                + (f"（distribute {rc.queue_text(label, t, data)}）" if label else "")
                 + f"。下一步：刪 OverPending 裡的那一筆用 overpending_cancel {iid or '<工作項id>'}；取消整個工作包用 workpackage_cancel {task_id}。")
     ids = rc.item_ids(data)
     close = rc.close_matches(task_id, ids + [(p.get("current_item") or {}).get("item_id") for p in rc.packages(data)])
@@ -96,11 +91,11 @@ def cancel_overpending(task_id, wait, base):
         seen = ("一幀快照" if wait is None else f"觀察 {t:.1f} 秒" + (f"：{_observed(path)}" if len(path) > 1 else "")
                 + (f"；⚠️ 提早結束：{early}" if early else ""))
         if where is None:
-            taken = _taken_by(data, task_id)
+            taken = rc.holder_of(data, task_id)
             return (f"[PASS] 未刪除：{task_id} 在觀察期間離開了 distribute（{'被 ' + taken + ' 領走' if taken else '不在任何佇列'}），"
                     f"沒有進 OverPending（{seen}）。下一步：用 workpackage_status 看它所屬工作包的進度。")
-        return (f"[PASS] 未刪除：{task_id} 目前在 {rc.queue_text(where, entry)}，不在 OverPending 逾時區，此刻刪不掉（{seen}）。"
-                f"工作項在 raw 等超過 threshold_ovp_sec（預設 10 秒）或授權逾時才會進 OverPending，之後 threshold_recovery_sec"
+        return (f"[PASS] 未刪除：{task_id} 目前在 {rc.queue_text(where, entry, data)}，不在 OverPending 逾時區，此刻刪不掉（{seen}）。"
+                f"工作項在 raw 裡從進 distribute 算起超過 threshold_ovp_sec（預設 10 秒）才會進 OverPending（授權逾時先退回 raw），之後 threshold_recovery_sec"
                 f"（預設 10 秒）內就要刪。下一步：加 --wait 30 讓我等它進逾時區立刻刪；或用 workpackage_cancel 取消整個工作包。")
     waited = f"（等了 {t:.1f} 秒它才進入逾時區）" if len(path) > 1 else ""
     status, text, err = rc._http("DELETE", base, f"/api/overpending_tasks/{quote(task_id, safe='')}")
@@ -110,7 +105,7 @@ def cancel_overpending(task_id, wait, base):
     def check(d):
         label, _ = rc.queue_of(d, task_id)
         if label is None:
-            rid = _taken_by(d, task_id)
+            rid = rc.holder_of(d, task_id)
             return f"taken:{rid}" if rid else "gone"
         return None if label == "OverPending" else f"back:{label}"
 

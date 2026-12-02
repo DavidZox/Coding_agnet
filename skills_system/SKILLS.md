@@ -53,11 +53,10 @@
 - [ROS2_topic_pub](tools/ROS2_topic_pub.md) — 對 topic 發布訊息（預設一次；會先看訂閱者與 QoS；會先請使用者確認）
 
 ## 調度系統
-- [workpackage_send](tools/workpackage_send.md) — 對任務協調器 orchestrtor 發送多站點 work package（站點寫名稱、節點 id 或語意名稱；可設 N 輪或無限循環；送出前核對、送出後確認收到）
+- [workpackage_send](tools/workpackage_send.md) — 對任務協調器 orchestrtor 發送多站點 work package（站點寫名稱或節點 id；可設 N 輪或無限循環；送出前核對、送出後確認收到）
 - [workpackage_status](tools/workpackage_status.md) — 查 work package 狀態：一幀快照；--watch 觀察一段時間、整理每個工作包／工作項／機器人的變化；--until-done 等指定的工作包跑完（看到完成就結束；看得出卡住——完成訊號遺失、閒著的機器人一直不接授權——就提早結束）；--until-confirmed 等目前這一站的授權有結果（只要確認授權時用）
 - [workpackage_cancel](tools/workpackage_cancel.md) — 取消（刪除）一個 work package（先確認存在、送出後確認消失），orchestrtor 停止派下一站
 - [overpending_cancel](tools/overpending_cancel.md) — 刪除卡在 OverPending 逾時區的單站工作項（id 含 ::）；不在逾時區時可 --wait 等它進來再刪
-- [semantic_map](tools/semantic_map.md) — 語義地圖：站點（名稱／節點 id／語意名稱）、說明、路段，對應目前機器人與工作包；也可只列站點或機器人
 - [rmf_handshake](tools/rmf_handshake.md) — 機器人或工作包的授權交握：診斷卡住的原因（離線、沒回應、回 no、完成訊號遺失、在等忙碌的機器人）；必要時手動回 yes／no 或補發完成訊號（會先請使用者確認）
 - [site_map](tools/site_map.md) — 場域地圖（讀地圖套件的檔案，不連調度系統）：路網的形狀（站、路口、分支、兩台並排不下的路段、交通管制區）與跟現在的標記不一致的地方；`--at` 只看一個位置的附近（在哪條路段、朝哪一站、離禁行區與障礙多遠，附近的障礙分成有編號的塊，`--zoom` 放大一塊）
 

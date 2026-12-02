@@ -45,7 +45,7 @@ def _current_note(pkg, data, topo):
     if label == "OverPending":
         return f"目前那一站（{iid}，{station}）還在 distribute 的 OverPending：要它也不跑就用 overpending_cancel {iid}（它會在 OverPending 與 raw 之間來回）。"
     if label:
-        return (f"目前那一站（{iid}，{station}）還在 distribute（{rc.queue_text(label, t)}）：distribute 不知道工作包取消了，"
+        return (f"目前那一站（{iid}，{station}）還在 distribute（{rc.queue_text(label, t, data)}）：distribute 不知道工作包取消了，"
                 f"配到機器人時那一站仍可能被執行；它進入 OverPending 時可以用 overpending_cancel {iid} 刪。")
     if cur.get("status") == "DISPATCHED" and cur.get("robot_id"):
         return f"目前那一站（{iid}，{station}）已經交給 {cur['robot_id']}：機器人可能仍會跑完這一站，只是不會再派下一站。"

@@ -1,7 +1,7 @@
 """workpackage_status：查 work package 執行狀態——一幀快照，或 --watch 秒 觀察一段時間、整理每個對象的狀態變遷。
 
 資料來自 web_console 的 WebSocket /api/ws 快照（"orchestrtor" 鍵＝work package；其餘＝distribute 佇列、機器人、事件；欄位同
-msg_codec.py），站點以 /api/topology 附上語意名稱。一幀只是瞬間；「一段時間內有沒有變化」用 --watch：每個 work package
+msg_codec.py），站點以 /api/topology 寫成名稱（沒有名稱寫 id）。一幀只是瞬間；「一段時間內有沒有變化」用 --watch：每個 work package
 （狀態／第幾站／第幾輪／機器人）、每個工作項（在 distribute 的哪個佇列：raw／OverPending／processing→機器人／離開 distribute）、
 每台機器人（ONLINE／顯示狀態／自報狀態）各是一條狀態序列，用 _ros2_data_common.state_features 算出每次變遷（從什麼到什麼、
 什麼時候）、次數與時間占比，太多次只列頭尾（trim_changes）；摘要（結束時的狀態）在前。帶 task_id 時只看那個工作包、它的工作項
@@ -13,6 +13,7 @@ msg_codec.py），站點以 /api/topology 附上語意名稱。一幀只是瞬�
 共用層見 _rmf_common.py。
 """
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -25,6 +26,7 @@ LIST_EVENTS = 6           # 一幀列最近幾則事件（每個來源）
 LIST_NEW_EVENTS = 40      # --watch 列期間新增事件的上限（最後 N 則）
 LIST_UNCHANGED = 12
 GONE_PKG = "（從清單消失：被刪除）"
+AUTH_TIMEOUT = re.compile(r"⏰ (\S+) 授權逾時（(\S+) 未回應）")      # distribute 的事件（resource_allocator._auth_timeout）
 GONE_ITEM = "（離開 distribute）"
 
 USAGE = (
@@ -41,7 +43,7 @@ def parse_args(argv):
     """純函式：回傳 dict（error、task_id、watch、url）。"""
     pos, opts, err = rc.parse_cli(argv, values={"--watch": "秒數（1～300）", "--url": "web_console 位址（例如 http://localhost:8020）"},
                                   flags=("--until-done", "--until-confirmed"), elsewhere={"--cancel": "workpackage_cancel", "--wait": "overpending_cancel", "--amr": "workpackage_send",
-                                             "--loop": "workpackage_send", "--stations": "semantic_map", "--robots": "semantic_map",
+                                             "--loop": "workpackage_send", "--stations": "site_map",
                                              "--seconds": "rmf_handshake"}, usage=USAGE)
     if err:
         return {"error": err}
@@ -88,7 +90,7 @@ def item_text(cur, data, topo):
     if cur.get("status") == "CONFIRMED":
         where = f"這站已由 {rid or '機器人'} 回報完成，下一個週期派下一站"
     elif label:
-        where = f"distribute {rc.queue_text(label, t)}" + ("" if label == "processing" else "，⏳ 等待機器人" if cur.get("waiting_for_robot") else "")
+        where = f"distribute {rc.queue_text(label, t, data)}" + ("" if label == "processing" else "，⏳ 等待機器人" if cur.get("waiting_for_robot") else "")
     elif rid:
         where = f"distribute 已 confirm 給 {rid}（不在佇列），等 {rid} 回報完成（task_exec_fin）"
     else:
@@ -123,7 +125,7 @@ def robot_line(rid, info, topo):
     info = info or {}
     extra = []
     if info.get("last_task_id") not in (None, "", "None"):
-        extra.append(f"最後領取 {info['last_task_id']}")
+        extra.append(f"手上 {info['last_task_id']}")
     if info.get("target_id"):
         extra.append(f"目標 {rc.station_text(info['target_id'], topo, True)}")
     if info.get("status") == "OFFLINE" and info.get("delay") is not None:
@@ -220,7 +222,7 @@ def render_one(data, topo, task_id):
                     + (f"；它所屬的 {pid} 目前是 {parent.get('status')}、目前的工作項是 {(parent.get('current_item') or {}).get('item_id')}"
                        if parent else "")
                     + "。下一步：工作項 id 會隨站點推進改變，用 workpackage_status <work package> 查目前的。")
-        where = f"distribute {rc.queue_text(label, t)}" if label else "已離開 distribute（distribute 已 confirm 給機器人，orchestrtor 在等它的 task_exec_fin）"
+        where = f"distribute {rc.queue_text(label, t, data)}" if label else "已離開 distribute（distribute 已 confirm 給機器人，orchestrtor 在等它的 task_exec_fin）"
         lines = [f"[PASS] 工作項 {task_id}：{where}" + (f"；是 {owner.get('package_id')}（{owner.get('status')}）目前的工作項" if owner else
                                                       f"；不是 {pid} 目前的工作項（已經是舊的一站）" if parent else "")]
         if owner:
@@ -339,10 +341,11 @@ def _section(title, feats, series, unchanged_label):
 class StuckWatch:
     """--until-done 提早結束：看得出這個工作包不會自己往下走、要有人處理時，不用等滿秒數（等待的上限不變）。只用快照的欄位：
     - 完成訊號遺失（rc.fin_lost，同 rmf_handshake status 的判斷）：持續 CONFIRM_SECONDS（快照反映變化要的時間）還是這樣。
-    - 閒著的機器人一直不接授權：目前的工作項對同一台機器人授權逾時（processing→機器人 → OverPending）第 2 次，兩次授權的期間它都閒著
-      （rc.robot_idle）——distribute 冷卻後重試還是一樣，不會自己好（回 no 或沒有回應，要聽交握 topic 才分得出來）。機器人在忙
-      （自報 running）時的逾時不算：TaskAgent 忙的時候不回授權，做完就會接。
-    工作包往下走（站、輪、完成的項數、目前的工作項或它的狀態變了）就重新算。離線不算：機器人可能自己恢復（重開、網路），照常等。"""
+    - 閒著的機器人一直不接授權：distribute 的事件記了目前的工作項對同一台機器人授權逾時（「⏰ <工作項> 授權逾時（<機器人> 未回應）」）
+      第 2 次，看到事件時它都閒著（rc.robot_idle）——授權逾時退回佇列、冷卻後重試還是一樣，不會自己好（回 no 或沒有回應，要聽交握
+      topic 才分得出來）。授權逾時之後工作項先回 raw、可能很快又回 processing，幀之間看不到，所以數事件（每則帶時間，同一則不重算）。
+      指定的機器人在忙（自報 running）、離線時 distribute 不授權（配對被攔下），不會有授權逾時，照常等：做完、恢復就會接。
+    工作包往下走（站、輪、完成的項數、目前的工作項或它的狀態變了）就重新算。"""
 
     def __init__(self, pid):
         self.pid, self.key = pid, None
@@ -350,7 +353,7 @@ class StuckWatch:
 
     def _reset(self):
         self.fin_since = None          # 完成訊號遺失的樣子從什麼時候開始（持續的才算）
-        self.attempt = None            # 正在授權：[機器人, 這段期間它都閒著]
+        self.timeouts = set()          # 看過的授權逾時事件（整則文字，含時間）
         self.fails = {}                # 機器人 → 閒著時授權逾時的次數
 
     def feed(self, t, data, topo):
@@ -371,18 +374,13 @@ class StuckWatch:
         else:
             self.fin_since = None
         iid = cur.get("item_id")
-        label, entry = rc.queue_of(data, iid)
-        if label == "processing":
-            rid = entry.get("robot")
-            idle = rc.robot_idle((data.get("robots") or {}).get(rid))
-            if self.attempt and self.attempt[0] == rid:
-                self.attempt[1] = self.attempt[1] and idle
-            else:
-                self.attempt = [rid, idle]
-        elif self.attempt:
-            rid, idle = self.attempt
-            self.attempt = None
-            if label == "OverPending" and idle:              # 授權逾時（回 yes 就是離開 distribute，不算）
+        for e in data.get("events") or []:
+            m = AUTH_TIMEOUT.search(str(e))
+            if not m or m.group(1) != iid or e in self.timeouts:
+                continue
+            self.timeouts.add(e)
+            rid = m.group(2)
+            if rc.robot_idle((data.get("robots") or {}).get(rid)):
                 self.fails[rid] = self.fails.get(rid, 0) + 1
                 if self.fails[rid] >= 2:
                     return {"kind": "auth_loop", "robot": rid, "item": iid, "count": self.fails[rid]}
@@ -396,12 +394,12 @@ def stuck_text(pid, s, topo):
         station = rc.station_text(s["station"], topo)
         where = f"在 {station}（距 {s['distance']:.2f}）" if s["distance"] is not None else f"閒置（座標對不到 {station}）"
         return (f"完成訊號多半遺失了：工作項 {iid} 已經 confirm 給 {rid}，{rid} 已經{where}、自報 standby，orchestrtor 還在等 "
-                f"/{rid}/task_exec_fin（這樣持續了 {s['lasted']:.0f} 秒；TaskAgent 到站時先發完成訊號才回到閒置，不會再發）",
+                f"/{rc.ros_name(rid)}/task_exec_fin（這樣持續了 {s['lasted']:.0f} 秒；TaskAgent 到站時先發完成訊號才回到閒置，不會再發）",
                 f"使用者要你處理的話直接執行 rmf_handshake fin {rid} {iid} 補發（系統會請使用者確認），再 workpackage_status {pid} --until-done "
                 f"等它跑完；只要查原因就回報（要再確認用 rmf_handshake status {rid}）")
-    return (f"{rid} 閒著（ONLINE、自報 standby）卻一直沒有接下 {iid}：對它授權 {s['count']} 次都逾時進 OverPending，distribute 冷卻後重試"
-            f"還是一樣，不會自己好（TaskAgent 在忙時才不回授權；閒著還不接是回 no，或 TaskAgent 沒有回應）",
-            f"rmf_handshake status {rid} --seconds 15 分辨是回 no（忙碌、站點無效、定位異常）還是沒有回應（TaskAgent 沒在跑、站點解析不出來），"
+    return (f"{rid} 閒著（ONLINE、自報 standby）卻一直沒有接下 {iid}：對它授權逾時 {s['count']} 次（每次退回佇列、冷卻後再授權給它），"
+            f"不會自己好，車也一直被占著（閒著還不接是回 no，或 TaskAgent 沒有回應）",
+            f"rmf_handshake status {rid} --seconds 15 分辨是回 no（機器人端拒收）還是沒有回應（TaskAgent 沒在跑、急停、站點解析不出來），"
             f"照它的判斷回報；要取消工作包或改派別台要使用者同意")
 
 
@@ -589,7 +587,7 @@ def main(argv):
     data, err = rc.ws_read_json(p["url"])      # 先讀快照：web_console 有問題時最快知道（6 秒）
     if err:
         return err
-    topo, _ = rc.fetch_topology(p["url"])     # 拿不到語意就只顯示代號
+    topo, _ = rc.fetch_topology(p["url"])     # 拿不到拓譜圖就只顯示代號
     if p["task_id"]:
         return render_one(data, topo, p["task_id"])
     return render_all(data, topo)

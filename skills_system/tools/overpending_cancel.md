@@ -2,12 +2,12 @@
 type: Tool
 title: 刪除 OverPending 逾時區的工作項
 description: 刪除卡在 distribute OverPending 逾時區的單站工作項；不在逾時區時可等它進來再刪，送出後確認全部佇列；會先請使用者確認。
-version: 1.2.0
+version: 1.2.1
 dependencies: ["fih_rmf_system web_console (port 8020)"]
 ---
 
 # 用途
-web_console `DELETE /api/overpending_tasks/{id}`。**OverPending 會來回**：工作項在 raw 等超過約 10 秒或授權逾時就進 OverPending，再約 10 秒回流 raw；distribute 只刪「此刻在 OverPending」的，DELETE 卻一律回 200。所以先看快照：此刻在逾時區才送；不在時回報所在佇列（加 `--wait 秒` 等它進來立刻刪）；送出後確認它從全部佇列消失。刪掉後所屬工作包會一直等這一站（要停整個工作包用 `workpackage_cancel`）。系統會先請使用者確認。
+web_console `DELETE /api/overpending_tasks/{id}`。**OverPending 會來回**：授權逾時先退回 raw，在 raw 裡（從進 distribute 算起）超過約 10 秒就進 OverPending，再約 10 秒回流 raw；distribute 只刪「此刻在 OverPending」的，DELETE 卻一律回 200。所以先看快照：此刻在逾時區才送；不在時回報所在佇列（加 `--wait 秒` 等它進來立刻刪）；送出後確認它從全部佇列消失。刪掉後所屬工作包會一直等這一站（要停整個工作包用 `workpackage_cancel`）。系統會先請使用者確認。
 
 # 語法
 `EXECUTE: scripts/overpending_cancel_cmd.py <工作項id> [--wait 秒] [--url 位址]`

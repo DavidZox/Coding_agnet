@@ -129,6 +129,25 @@ def _sim_container(name, config, domain=None, publish=True, extra_cmd=None):
     return args
 
 
+_WORLD = []
+
+
+def world_dir():
+    """評測的調度系統的世界（`sim_world.write_package` 寫的地圖套件）在主機上的那一份：rmf_sim 容器（複製進 /opt/rmf_sim/world）與
+    agent 的 site_map（RMF_MAPS_DIR）讀同一份。一次評測寫一次。"""
+    if not _WORLD:
+        import atexit
+        import shutil
+        import tempfile
+        sys.path.insert(0, os.path.dirname(HERE))
+        import sim_world
+        root = tempfile.mkdtemp(prefix="sim_world_")
+        atexit.register(shutil.rmtree, root, True)          # 這次評測結束就刪
+        sim_world.write_package(root)
+        _WORLD.append(root)
+    return _WORLD[0]
+
+
 def reset(world):
     """world：{"containers": [...], "sim": {rmf_sim 的設定} 或 None, "extra": [自訂的 create 參數], "stopped": [...], "wait": 秒}"""
     ids = sd("ps", "-aq").stdout.split()
@@ -146,8 +165,9 @@ def reset(world):
         import tempfile
         fd, cfg_path = tempfile.mkstemp(suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(sim_cfg, f, ensure_ascii=False)
+            json.dump(dict({"map_dir": "/opt/rmf_sim/world"}, **sim_cfg), f, ensure_ascii=False)
         sd("cp", cfg_path, "rmf_sim:/opt/rmf_sim/config.json", check=True)
+        sd("cp", world_dir(), "rmf_sim:/opt/rmf_sim/world", check=True)     # 地圖套件（世界）
         os.remove(cfg_path)
         created.append("rmf_sim")
     for name in world.get("containers", []):

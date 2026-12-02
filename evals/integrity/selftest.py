@@ -22,7 +22,7 @@ file_ops 的範例正好是那一題的答案；設計筆記 2.17）。這裡把
 還有階段驗證的維運比對（evals/phase_check.py）：基準記每個情境每一次的結果，只跑一部分（2026-11 起維運分成「檔案與調查」與凍結的工具）
 時總分跟基準裡同一組情境比；只更新一部分的基準時，其他情境的基準不動。
 
-評測世界的名稱：機器人（tb1…）、工作包（WP_…）、站點（a0…）與語意名稱（組裝線區-2…）、容器、映像、檔案沙盒的路徑、
+評測世界的名稱：機器人（tb1…）、工作包（WP_…）、站點與交通管制區（組裝1、充電區…：sim_world 的世界）、場域、容器、映像、檔案沙盒的路徑、
 設定檔裡的設定名稱、錯誤碼、數據的編號（exp_…）。調度系統本身的協定名稱（distribute、handshake_states、threshold_recovery_sec…）
 是技能要描述的領域知識，評測沙盒照真的系統做，所以不算（ALLOWED）。範例要用 `<檔案>`、`<名稱>` 或評測世界沒有的名稱
 （amr_07、p0、WP_0815、cam_driver、config/camera.yaml…）。
@@ -42,13 +42,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 DATASET = os.path.join(PROJECT, "evals", "ops", "dataset")
 SOURCES = ["evals/ops/dataset/scenarios.py", "evals/ops/dataset/scenarios_holdout.py", "evals/ops/dataset/scenarios_inv.py",
-           "evals/ops/dataset/fs_world.py",
+           "evals/ops/dataset/fs_world.py", "evals/ops/dataset/sim_world.py",
            "evals/ops/dataset/sandbox/sandbox.py", "evals/ops/dataset/sandbox/rmf_sim/rmf_sim.py",
            "evals/chat/scenarios.py"]
 # 調度系統與 ROS 2 本身的名稱：評測沙盒照真的系統做，技能規格要描述它們
 # （/opt/ros 是 ROS 2 的安裝位置：容器裡的 ros2 指令要先 source 它；TaskAgent 是機器人端回授權的節點；
 #  best_effort、keep_last 是 ROS 2 的 QoS，ROS2_topic_pub 要列出可以用的 QoS；/scan 是 ROS 2 雷射慣用的 topic）
 ALLOWED = {"ros__parameters", "authorize_timeout_sec", "threshold_recovery_sec", "threshold_ovp_sec", "fleet_name",
+           "threshold_auth_timeout_sec", "online_timeout_sec", "evict_after_sec", "timer_period_sec",   # 調度系統的 tuning.yaml
            "web_console_url", "manual_trigger_url", "/opt/ros", "TaskAgent", "best_effort", "best-effort", "keep_last", "KeepLast", "/scan",
            "free_thresh", "occupied_thresh"}           # ROS map_server 地圖 YAML 的標準欄位（site_map 照它分空地與障礙）
 SKIP_CODE = {"skills_system/scripts/mock_server.py"}
@@ -65,6 +66,7 @@ def eval_names():
     try:
         import fs_world
         import sandbox
+        import sim_world
     finally:
         del sys.path[:2]
     src = {rel: _read(rel) for rel in SOURCES}
@@ -81,12 +83,10 @@ def eval_names():
     add("工作包", re.findall(r"\bWP_[A-Za-z0-9_]+\b", joined))
     add("數據", re.findall(r"\bexp_\d{8}_\d{6}\b", joined))
     add("錯誤碼", re.findall(r"\bE\d{4}\b", src["evals/ops/dataset/fs_world.py"]))
-    sim = src["evals/ops/dataset/sandbox/rmf_sim/rmf_sim.py"]
-    for name, label in re.findall(r'\{"id": \d+, "name": "([^"]*)", "label": "([^"]*)"', sim):
-        if re.fullmatch(r"a\d+", name):
-            add("站點", [name])
-        if label and label != name:
-            add("站點的語意名稱", [label] + [p for p in re.split(r"[-：]", label) if len(p) >= 3])
+    world = sim_world.facts()                       # 調度系統的世界（地圖套件）：站、交通管制區、場域
+    add("站點", list(world["stations"]))
+    add("交通管制區", list(world["zones"]))
+    add("場域", [world["site"], world["scenario"], world["map"], world["map_id"]])
     files = [p for p in fs_world.files() if "/" in p]
     files += re.findall(r'\("fs_\w+", "([\w./-]+/[\w./-]+)"', joined)          # 情境檢查的路徑（建出來的檔案）
     files += re.findall(r'"([\w./-]+/[\w.-]+\.(?:csv|md|yaml|yml|txt|log))"\s*:', joined)   # fs_extra
@@ -521,9 +521,9 @@ def main():
     def t_names_extracted():
         # 從評測的來源取得到各種名稱（取不到的話下面兩項就是空的檢查）；協定名稱不在裡面
         kinds = set(names.values())
-        for kind in ("機器人", "工作包", "數據", "錯誤碼", "站點", "站點的語意名稱", "檔案", "容器", "映像", "設定名稱", "真實專案的答案"):
+        for kind in ("機器人", "工作包", "數據", "錯誤碼", "站點", "交通管制區", "場域", "檔案", "容器", "映像", "設定名稱", "真實專案的答案"):
             assert kind in kinds, f"沒有取到「{kind}」：{sorted(kinds)}"
-        for x in ("tb4", "WP_L2", "exp_20261014_084506", "E1203", "a7", "組裝線區-2", "configs/robots.yaml",
+        for x in ("tb4", "WP_L2", "exp_20261014_084506", "E1203", "組裝1", "充電區", "DemoPlant_A", "configs/robots.yaml",
                   "configs/nav/nav_params.yaml", "/etc/web_cache.conf", "ops_notes/2026-10-10.md", "web_cache", "talker_box",
                   "scratch_box", "ros2_humble", "ubuntu:24.04", "max_vel_x", "battery_low",
                   "spatio_temporal_scheduler.py", "/rf2o_odom", "TSK-S08"):

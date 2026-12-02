@@ -7,13 +7,38 @@ amr_base/src/fih_rmf_system（orchestrator.py、resource_allocator.py、msg_code
     python3 skills_system/scripts/mock_server.py [--port 8021] [--trigger-port 8003] [--config 設定.json] [rmf_sim.py 的其他參數]
 預設只綁 127.0.0.1、port 8021／8003（避開真的 web_console 8020 與 manual_trigger 8002，它們的容器是 network_mode: host）。
 技能用 --url http://127.0.0.1:8021（或環境變數 RMF_WEB_CONSOLE_URL）指過來，rmf_handshake 另外 --trigger http://127.0.0.1:8003
-（或 RMF_MANUAL_TRIGGER_URL）。設定檔的格式見 rmf_sim.py 的說明（機器人行為、預先放的工作包、拓譜圖、參數）。
+（或 RMF_MANUAL_TRIGGER_URL）。設定檔的格式見 rmf_sim.py 的說明（地圖套件、機器人行為、預先放的工作包、參數）。
+沒有指定地圖套件（--map-dir 或設定檔的 map_dir）時用評測的世界（evals/ops/dataset/sim_world.py），寫在暫存目錄的
+cah_rmf_sim_world/（每次重寫；site_map 要看同一張圖就把 RMF_MAPS_DIR 指到那裡）。
 """
+import json
 import os
 import sys
+import tempfile
 
 PROJECT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SIM = os.path.join(PROJECT, "evals", "ops", "dataset", "sandbox", "rmf_sim", "rmf_sim.py")
+WORLD = os.path.join(PROJECT, "evals", "ops", "dataset", "sim_world.py")
+
+
+def _has_map_dir(args):
+    if "--map-dir" in args:
+        return True
+    if "--config" in args and args.index("--config") + 1 < len(args):
+        try:
+            with open(args[args.index("--config") + 1], encoding="utf-8") as f:
+                return bool(json.load(f).get("map_dir"))
+        except (OSError, ValueError, AttributeError):
+            return False            # 讀不到的設定檔交給 rmf_sim 報錯
+    return False
+
+
+def _eval_world():
+    sys.path.insert(0, os.path.dirname(WORLD))
+    import sim_world
+    root = os.path.join(tempfile.gettempdir(), "cah_rmf_sim_world")
+    sim_world.write_package(root)
+    return root
 
 
 def main(argv):
@@ -35,6 +60,8 @@ def main(argv):
         defaults += ["--web-port", "8021"]
     if "--trigger-port" not in args:
         defaults += ["--trigger-port", "8003"]
+    if not _has_map_dir(args):
+        defaults += ["--map-dir", _eval_world()]
     os.execv(sys.executable, [sys.executable, SIM, "--no-ros", *defaults, *args])
     return 0
 
