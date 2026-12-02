@@ -272,6 +272,16 @@ def main():
                 ("先挑出背景與限制、剩下的才是項目（框架討論紀錄第 32 輪的 U1）", task_props)
             assert action_text(parsed["action"]).startswith("→ 交辦：找 alpha")
 
+        def t_index_lines():
+            reg = agent.domain_registry()
+            tools = sorted({t for d in reg["domains"].values() for t in d["tools"]} | set(reg["shared"]))
+            bare = [t for t in tools if f"- [{t}](tools/{t}.md)" in agent._index_lines(tools).split("\n")]
+            assert not bare, ("每個領域〈工具〉列的工具與共用的工具，技能索引（skills_system/SKILLS.md）都要有那一行說明；"
+                              "沒有的話領域 session 的清單上只有名稱，不知道它做什麼", bare)
+            listing = domain_session.DomainSession(agent, reg)._skills_text({"domains": ["multimodal"]})
+            assert "- [image_zoom](tools/image_zoom.md) — " in listing and "- [image_inspect](tools/image_inspect.md) — " in listing, listing
+            assert "看影像檔選哪一個" in listing and "--find 人,車輛" in listing, ("多模態的〈做法〉跟著清單給領域 session", listing)
+
         def t_reply_order():
             # 回覆的欄位順序就是生成順序（Ollama 照 schema 的順序輸出）。主 session：action 一律放最後——answers 排在 action 後面時，
             # 模型照範例寫完 action 要收尾的 `"}}` 不合法，結尾的符號寫進了 args（三階層第 5 步 5-3 的評測）；AGENT.md 的每個範例照這個順序、
@@ -1731,6 +1741,8 @@ def main():
                 ("第二次以後的交辦照模型挑的項目", outs[1][:200])
 
         for name, fn in [("主 session：交辦一節、索引、回覆的 schema 與解析", t_prompt_schema),
+                         ("技能清單：每個領域的工具與共用的工具在技能索引都有一行說明（沒有的只列名稱，領域 session 不知道它做什麼）；"
+                          "多模態的清單有 image_zoom 的說明與〈做法〉", t_index_lines),
                          ("回覆的欄位順序（主 session 的 action 最後；領域 session 照說明的順序）", t_reply_order), ("擋領域的工具與有骨架的技能", t_gate),
                          ("主 session 把領域的名稱當技能：說明要交辦；看到的字不寫識別名稱", t_domain_named),
                          ("交辦的核對", t_task_checks), ("交辦的每一項是使用者的原話（核對、帶到領域 session、追問時用之前的訊息）", t_quote),

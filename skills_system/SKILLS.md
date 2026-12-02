@@ -39,7 +39,8 @@
 
 ## 多模態資訊
 - [stt_engine](tools/stt_engine.md) — 把音檔轉成文字（--file，不需要有人在旁邊）；使用者要用說的時候也可以用麥克風錄音後辨識
-- [image_inspect](tools/image_inspect.md) — 對指定路徑的影像檔（截圖、相機快照）依提示詞做視覺模型分析，回傳文字描述
+- [image_inspect](tools/image_inspect.md) — 對指定路徑的影像檔（截圖、相機快照）依提示詞做視覺模型分析，回傳文字描述（整張縮小看：整體的描述、抄錄整段文字；小字、編號、遠處的東西用 image_zoom）
+- [image_zoom](tools/image_zoom.md) — 看清楚影像檔的細節：小字、編號、標籤、遠處或很小的東西、東西在圖上的哪裡（程式切格子、一層一層放大，框換回原圖的位置；site_map 的局部圖換成地圖座標）；`--find 種類,種類` 另外框出每一個、由程式數（例如人、車輛）
 
 ## ROS2套件
 > **ROS 2 Workspace 狀態**：`CURRENT_ROS2_WORKSPACE` 只適用於 `ROS2_WORKSPACE_CONTAINER` 所記錄的容器。ROS2_* 技能與數據技能會自動載入 /opt/ros、這個 Workspace 與執行中節點的 ROS_DOMAIN_ID；`docker_runcmd` 不會，容器裡的 ros2 指令要自己 source，或改用 `ROS2_workspace_env --command`。Workspace 路徑不知道時用 `ROS2_workspace_env --discover` 找，不要先問使用者。
@@ -58,6 +59,7 @@
 - [overpending_cancel](tools/overpending_cancel.md) — 刪除卡在 OverPending 逾時區的單站工作項（id 含 ::）；不在逾時區時可 --wait 等它進來再刪
 - [semantic_map](tools/semantic_map.md) — 語義地圖：站點（名稱／節點 id／語意名稱）、說明、路段，對應目前機器人與工作包；也可只列站點或機器人
 - [rmf_handshake](tools/rmf_handshake.md) — 機器人或工作包的授權交握：診斷卡住的原因（離線、沒回應、回 no、完成訊號遺失、在等忙碌的機器人）；必要時手動回 yes／no 或補發完成訊號（會先請使用者確認）
+- [site_map](tools/site_map.md) — 場域地圖（讀地圖套件的檔案，不連調度系統）：路網的形狀（站、路口、分支、兩台並排不下的路段、交通管制區）與跟現在的標記不一致的地方；`--at` 只看一個位置的附近（在哪條路段、朝哪一站、離禁行區與障礙多遠，附近的障礙分成有編號的塊，`--zoom` 放大一塊）
 
 ## 工具結果存檔
 - [result_recall](tools/result_recall.md) — 追問任何存檔的內容時用（檢索清單裡的舊紀錄、或剛剛的提煉沒寫到的細節）：帶編號＋使用者的話，系統讀完整原文依問題提煉（每條附原文的行號）
