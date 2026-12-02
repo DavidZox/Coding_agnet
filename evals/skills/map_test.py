@@ -44,6 +44,7 @@ LANES = [(1, 2, True), (2, 3, True), (3, 4, True), (4, 5, True), (2, 101, True),
 CORRIDORS = [(1.5, 4.0, 18.5, 6.0), (5.55, 5.0, 6.45, 9.0), (5.55, 1.5, 6.45, 5.0), (11.6, 3.0, 12.4, 5.0), (10.6, 2.6, 13.4, 3.4),
              (15.25, 5.0, 16.75, 7.5)]
 ZONES = [("甲排", [101, 11, 12, 13], [2], 2), ("充電區", [6, 21, 22], [3], 3), ("亂畫的區", [1, 5], [3], 1)]
+KEEPOUT = [[8.0, 6.2], [10.0, 6.2], [10.0, 7.0], [8.0, 7.0], [8.0, 6.2]]      # 主幹北邊的一塊禁行區（焦點的測試用）
 
 
 def _scene(root, with_image=True, extra_geojson=False):
@@ -71,6 +72,7 @@ def _scene(root, with_image=True, extra_geojson=False):
         feats.append({"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [ring]},
                       "properties": {"id": 700 + k, "type": "traffic_zone", "name": name, "capacity": cap, "node_list": nodes,
                                      "entry_nodes": entry, "lock_strategy": "FIFO"}})
+    feats.append({"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [KEEPOUT]}, "properties": {"id": 800, "type": "keepout"}})
     with open(os.path.join(d, "SceneA.geojson"), "w", encoding="utf-8") as f:
         json.dump({"type": "FeatureCollection", "features": feats}, f, ensure_ascii=False)
     if extra_geojson:
@@ -151,7 +153,7 @@ def t_site_map_report():
                      "- 12 甲站2（業務站點，可以停）｜別台要經過", "## 最窄的路段", "（兩台並排不下）", "## 單行道與限速（單行道 1",
                      "- 單行道 4→31", "沿著路線量兩側障礙的距離"):
             assert want in out, (want, out[:3000])
-        png = out.splitlines()[-1].split("：", 1)[-1]
+        png = out.splitlines()[-1].rsplit("：", 1)[-1]
         assert png.endswith(".png") and os.path.isfile(png) and os.sep + os.path.join("logs", "site_map") in png, out.splitlines()[-1]
         os.remove(png)
 
@@ -160,7 +162,7 @@ def t_site_map_args_and_errors():
     """參數與每一種 [ERROR]：不認得的選項、多給一張、--robot、找不到地圖（附有的名稱）、一個資料夾好幾份、沒有 active.yaml、不是 GeoJSON、沒有路段；
     沒有占據地圖照樣列形狀（寬度量不到）"""
     sm = _module()
-    assert sm.parse_args(["x", "--robot", "0.7"]) == ({"map": "x", "robot": 0.7}, None)
+    assert sm.parse_args(["x", "--robot", "0.7"]) == ({"map": "x", "robot": 0.7, "at": None, "radius": 3.0}, None)
     for bad, word in ((["--nope"], "不認得的選項"), (["a", "b"], "只能給一張地圖"), (["--robot"], "後面要接"), (["--robot", "x"], "要是數字"),
                       (["--robot", "9"], "0.1～3")):
         assert str(sm.parse_args(bad)[1]).startswith("[ERROR]") and word in sm.parse_args(bad)[1], bad
@@ -241,3 +243,46 @@ def t_site_map_real():
     wrong = [i for i in labeled if (m["points"][i]["props"]["can_wait"] is True) != (f["deg"][i] == 1)]
     assert labeled and not wrong, ("能不能停等跟分支到底不一致", wrong)
     assert f["issues"] == [], f["issues"]
+
+
+def t_site_map_focus():
+    """焦點（--at）：座標與朝向——在哪條路段、離兩端多遠、朝哪一站、在哪個管制區、禁行區在哪一邊、前後左右到障礙、通道寬、分支、附近的點、局部圖；
+    站的名稱與管制區的名稱也能當焦點；--at=值 的寫法；找不到焦點附這張圖的站與管制區"""
+    sm = _module()
+    with tempfile.TemporaryDirectory(prefix="site_map_") as root:
+        _scene(root)
+        os.environ["RMF_MAPS_DIR"] = root
+        try:
+            path, _ = sm.locate(None)
+        finally:
+            os.environ.pop("RMF_MAPS_DIR", None)
+        m = sm.load(path)
+        f = sm.facts(m)
+        focus, err = sm.focus_point(m, f, "6,7.0,1.5708")                  # 甲排的通道裡、甲站1 與甲站2 中間、朝北
+        assert err is None and focus["yaw"] == 1.5708, (focus, err)
+        loc = sm.local(m, f, focus, 3.0)
+        assert (loc["lane"]["a"], loc["lane"]["b"]) in ((11, 12), (12, 11)) and loc["lane"]["on"], loc["lane"]
+        assert loc["lane"]["width"] == 0.85 and loc["heading"] == {"toward": 12}, (loc["lane"], loc.get("heading"))   # 0.9 m 的走道照半格量
+        assert [z["name"] for z in loc["zones"]] == ["甲排"] and loc["branch"]["entry"] == 2, (loc["zones"], loc["branch"])
+        keep = loc["keepouts"][0]
+        assert not keep["inside"] and 1.95 <= keep["dist"] <= 2.05 and keep["side"] == "右邊", keep
+        space = dict(loc["space"])
+        assert 0.4 <= space["左邊"] <= 0.5 and 0.4 <= space["右邊"] <= 0.5 and space["前方"] >= 1.4, space
+        assert [i for _, i, _ in loc["near"]][:2] == [11, 12] or [i for _, i, _ in loc["near"]][:2] == [12, 11], loc["near"]
+        out = _run(root, "--at=6,7.0,1.5708")
+        head = first_line(out)
+        assert head.startswith("[PASS] 場域地圖的局部：測試場域 的位置 (6.0, 7.0)") and "朝 12 甲站2" in head and "在管制區「甲排」裡" in head, head
+        for want in ("## 位置", "這裡的通道寬 0.85 m（兩台並排不下）", "## 區域", "- 在管制區「甲排」裡：容量 2、入口 2", "- 禁行區 1：2.0 m，在右邊",
+                     "## 周圍的空間", "左邊 0.4", "## 所在的分支", "（入口 2）：站 3 個（11 甲站1、12 甲站2、13 甲站3）", "## 附近的點（半徑 3.0 m"):
+            assert want in out, (want, out[:2000])
+        png = out.splitlines()[-1].rsplit("：", 1)[-1]
+        assert png.endswith(".png") and "-at-" in png and os.path.isfile(png), out.splitlines()[-1]
+        os.remove(png)
+        out = _run(root, "--at", "甲站3")
+        assert "的點 13 甲站3" in first_line(out) and "在點 13 甲站3（業務站點，可以停） 上：在路網裡是分支到底" in out, out[:800]
+        out = _run(root, "--at", "充電區", "--radius", "1")
+        assert "的管制區「充電區」的中間" in first_line(out) and "半徑" in out, out[:600]
+        assert_error(_run(root, "--at", "不存在"), "找不到焦點「不存在」", "甲站1", "充電區", "下一步")
+        assert str(sm.parse_args(["--at"])[1]).startswith("[ERROR]") and str(sm.parse_args(["--at", "1,2", "--radius", "50"])[1]).startswith("[ERROR]")
+        for left in [os.path.join(os.path.dirname(png), x) for x in os.listdir(os.path.dirname(png)) if x.startswith("SceneA-")]:
+            os.remove(left)                                   # 這個測試畫的圖不留

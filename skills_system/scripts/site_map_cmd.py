@@ -31,17 +31,36 @@ STATION_TYPES = ("WORKSTATION", "CHARGING_STATION", "PARKING", "TEMP_PARKING", "
 MARGIN_M = 2.0                  # 量寬度時路網周圍要算的範圍
 LIST_MAX = 60                   # 每一節最多列幾筆
 NARROWEST = 10                  # 最窄的路段列幾段
-USAGE = ("用法: scripts/site_map_cmd.py [地圖] [--robot 公尺]\n"
+RADIUS_M = 3.0                  # 焦點的局部：半徑（公尺）
+USAGE = ("用法: scripts/site_map_cmd.py [地圖] [--robot 公尺] [--at 焦點 [--radius 公尺]]\n"
          "  地圖：不寫＝地圖庫選用的那一張；maps/ 底下的名稱（資料夾，或「資料夾/檔名」）；或 .geojson 的路徑\n"
-         "  --robot：機器人的寬（公尺，預設 0.6；兩台並排要兩倍寬）")
+         "  --robot：機器人的寬（公尺，預設 0.6；兩台並排要兩倍寬）\n"
+         "  --at：只看一個地方的附近——座標 x,y 或 x,y,朝向（地圖座標、公尺；朝向是弧度，0＝+x、逆時針為正）、站的 id 或名稱、管制區的名稱\n"
+         "  --radius：--at 的半徑（公尺，預設 3，1～20）")
 
 
 def parse_args(argv):
     """→ (選項, 錯誤)。只解析，不讀檔。"""
-    opts = {"map": None, "robot": ROBOT_M}
+    opts = {"map": None, "robot": ROBOT_M, "at": None, "radius": RADIUS_M}
     i = 0
+    argv = [x for a in argv for x in (a.split("=", 1) if a.startswith(("--at=", "--radius=", "--robot=")) else [a])]
     while i < len(argv):
         a = argv[i]
+        if a in ("--at", "--radius"):
+            if i + 1 >= len(argv):
+                return opts, f"[ERROR] {a} 後面要接{'焦點' if a == '--at' else '半徑（公尺）'}。\n{USAGE}"
+            if a == "--at":
+                opts["at"] = argv[i + 1].strip()
+            else:
+                try:
+                    v = float(argv[i + 1])
+                except ValueError:
+                    return opts, f"[ERROR] --radius 要是數字（公尺），收到「{argv[i + 1]}」。\n{USAGE}"
+                if not 1 <= v <= 20:
+                    return opts, f"[ERROR] --radius 要在 1～20 m 之間，收到 {v}。\n{USAGE}"
+                opts["radius"] = v
+            i += 2
+            continue
         if a == "--robot":
             if i + 1 >= len(argv):
                 return opts, f"[ERROR] --robot 後面要接機器人的寬（公尺）。\n{USAGE}"
@@ -290,25 +309,29 @@ def load(geojson):
 
 
 # ---------------------------------------------------------------- 算事實
+def _is_free(occ, x, y):
+    """地圖座標 (x, y) 在佔據地圖上是不是空地（佔用、未知、圖外都不是）。"""
+    c, r = int((x - occ["ox"]) / occ["res"]), occ["h"] - 1 - int((y - occ["oy"]) / occ["res"])
+    return 0 <= c < occ["w"] and 0 <= r < occ["h"] and occ["free"][r * occ["w"] + c] == 1
+
+
+def _reach(occ, x, y, nx, ny, limit=MARGIN_M):
+    """從 (x, y) 往方向 (nx, ny) 走到障礙為止的距離（公尺）；量到 limit 還沒碰到就回 limit。"""
+    t, step = 0.0, occ["res"] / 2
+    while t < limit:
+        if not _is_free(occ, x + nx * (t + step), y + ny * (t + step)):
+            return t
+        t += step
+    return limit
+
+
 def _widths(m):
     """每條主要路段最窄的通道寬：沿著路線每半格取一點，往兩側（跟這一小段垂直）走到障礙（佔用、未知、圖外）為止，兩邊加起來取最小。
     量到 MARGIN_M 還沒碰到障礙就當作 MARGIN_M（很寬）。沒有占據地圖就不量（width 是 None）。"""
     occ = m["occ"]
     if not occ:
         return
-    res, w, h, free = occ["res"], occ["w"], occ["h"], occ["free"]
-
-    def is_free(x, y):
-        c, r = int((x - occ["ox"]) / res), h - 1 - int((y - occ["oy"]) / res)
-        return 0 <= c < w and 0 <= r < h and free[r * w + c] == 1
-
-    def reach(x, y, nx, ny):
-        t, step = 0.0, res / 2
-        while t < MARGIN_M:
-            if not is_free(x + nx * (t + step), y + ny * (t + step)):
-                return t
-            t += step
-        return MARGIN_M
+    res = occ["res"]
     pts = m["points"]
     for e in m["edges"]:
         narrow = None
@@ -321,9 +344,9 @@ def _widths(m):
             n = max(1, int(seg / (res / 2)))
             for t in range(n + 1):
                 x, y = x1 + (x2 - x1) * t / n, y1 + (y2 - y1) * t / n
-                if not is_free(x, y):
+                if not _is_free(occ, x, y):
                     continue                     # 點本身在障礙上（畫圖的誤差）不算
-                wd = reach(x, y, nx, ny) + reach(x, y, -nx, -ny)
+                wd = _reach(occ, x, y, nx, ny) + _reach(occ, x, y, -nx, -ny)
                 narrow = wd if narrow is None else min(narrow, wd)
         e["width"] = round(narrow, 2) if narrow is not None else None
 
@@ -508,11 +531,141 @@ def _point_text(m, i):
     return _label(m["points"][i]) + (f"（{'，'.join(parts)}）" if parts else "")
 
 
+# ---------------------------------------------------------------- 焦點的局部（--at）
+def _closest(px, py, x1, y1, x2, y2):
+    """點到線段：(距離, 投影的比例 0～1, 最近的點 x, y)。"""
+    dx, dy = x2 - x1, y2 - y1
+    l2 = dx * dx + dy * dy
+    t = 0.0 if l2 == 0 else max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
+    qx, qy = x1 + t * dx, y1 + t * dy
+    return math.hypot(px - qx, py - qy), t, qx, qy
+
+
+def _in_poly(x, y, ring):
+    inside = False
+    for k in range(len(ring)):
+        (x1, y1), (x2, y2) = ring[k], ring[(k + 1) % len(ring)]
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
+def _side(angle_deg, yaw):
+    """方位：有朝向時照機器人（前方、左邊、後方、右邊），沒有時照圖（圖的右邊是 +x、上方是 +y）。angle_deg 是地圖座標的角度。"""
+    rel = angle_deg - (math.degrees(yaw) if yaw is not None else 0.0)
+    rel = (rel + 180) % 360 - 180
+    k = 0 if -45 <= rel < 45 else (1 if 45 <= rel < 135 else (3 if -135 <= rel < -45 else 2))
+    return (("前方", "左邊", "後方", "右邊") if yaw is not None else ("圖的右邊", "圖的上方", "圖的左邊", "圖的下方"))[k]
+
+
+def focus_point(m, f, at):
+    """--at 的值 → (焦點, 錯誤)。座標 x,y 或 x,y,朝向（弧度）、主要節點的 id 或名稱、交通管制區的名稱。"""
+    try:
+        vals = [float(v) for v in at.replace("，", ",").split(",")]
+    except ValueError:
+        vals = None
+    if vals is not None and len(vals) in (2, 3):
+        return {"x": vals[0], "y": vals[1], "yaw": vals[2] if len(vals) == 3 else None, "kind": "pose",
+                "label": f"位置 ({vals[0]}, {vals[1]})"}, None
+    pts = m["points"]
+    for i in f["nodes"]:
+        if str(i) == at or (pts[i]["props"].get("name") or "") == at:
+            return {"x": pts[i]["x"], "y": pts[i]["y"], "yaw": None, "kind": "node", "label": f"點 {_label(pts[i])}"}, None
+    for z in m["polys"]:
+        q = z["props"]
+        if q.get("type") == "traffic_zone" and (q.get("name") or "") == at:
+            xs, ys = [p[0] for p in z["ring"]], [p[1] for p in z["ring"]]
+            return {"x": (min(xs) + max(xs)) / 2, "y": (min(ys) + max(ys)) / 2, "yaw": None, "kind": "zone",
+                    "label": f"管制區「{q.get('name')}」的中間", "extent": max(max(xs) - min(xs), max(ys) - min(ys)) / 2}, None
+    names = [pts[i]["props"].get("name") for i in f["stations"] if pts[i]["props"].get("name")]
+    zones = [z["name"] for z in f["zones"]]
+    return None, (f"[ERROR] 找不到焦點「{at}」：--at 寫座標 x,y 或 x,y,朝向（地圖座標、公尺、弧度）、站的 id 或名稱、管制區的名稱。"
+                  f"這張圖的站：{'、'.join(names[:20]) or '（沒有名稱）'}；管制區：{'、'.join(zones) or '（沒有）'}。"
+                  f"下一步：照這些名稱再給一次，或先不加 --at 看整張圖。")
+
+
+def local(m, f, focus, radius=RADIUS_M):
+    """焦點附近的事實（純函式）：在哪一點上、最近的路段（離兩端多遠、偏離多少、這裡的通道寬）、朝哪裡、在哪些管制區裡、禁行區（在不在裡面、
+    多遠、在哪一邊）、前後左右到障礙的距離、在哪個分支、半徑內的點。"""
+    pts, occ = m["points"], m["occ"]
+    x, y, yaw = focus["x"], focus["y"], focus["yaw"]
+    out = {"focus": focus, "radius": radius}
+    near_node = min(f["nodes"], key=lambda i: math.hypot(pts[i]["x"] - x, pts[i]["y"] - y))
+    if math.hypot(pts[near_node]["x"] - x, pts[near_node]["y"] - y) <= 0.3:
+        out["at_node"] = near_node
+    best = None
+    for e in m["edges"]:
+        along = 0.0
+        for p, q in zip(e["path"], e["path"][1:]):
+            x1, y1, x2, y2 = pts[p]["x"], pts[p]["y"], pts[q]["x"], pts[q]["y"]
+            d, t, _, _ = _closest(x, y, x1, y1, x2, y2)
+            seg = math.hypot(x2 - x1, y2 - y1)
+            if best is None or d < best["off"]:
+                best = {"edge": e, "off": d, "from_a": along + t * seg, "dir": math.degrees(math.atan2(y2 - y1, x2 - x1))}
+            along += seg
+    if best:
+        e = best["edge"]
+        lane = {"a": e["a"], "b": e["b"], "from_a": round(best["from_a"], 2), "from_b": round(e["length"] - best["from_a"], 2),
+                "off": round(best["off"], 2), "on": best["off"] <= 0.5, "width": None}
+        if occ and _is_free(occ, x, y):
+            nx, ny = -math.sin(math.radians(best["dir"])), math.cos(math.radians(best["dir"]))
+            lane["width"] = round(_reach(occ, x, y, nx, ny) + _reach(occ, x, y, -nx, -ny), 2)
+        out["lane"] = lane
+        if yaw is not None:
+            diff = (math.degrees(yaw) - best["dir"] + 180) % 360 - 180
+            out["heading"] = ({"toward": e["b"]} if abs(diff) <= 45 else {"toward": e["a"]} if abs(diff) >= 135 else {"across": round(abs(diff))})
+        a, b = e["a"], e["b"]
+        cands = [r for r in f["regions"] if (a in r["nodes"] or b in r["nodes"]) and {a, b} <= set(r["nodes"]) | {r["entry"]}]
+        out["branch"] = min(cands, key=lambda r: len(r["nodes"])) if cands else None
+    out["zones"], out["zone_near"], out["keepouts"] = [], [], []
+    keep_n = 0
+    for p in m["polys"]:
+        q, ring = p["props"], p["ring"]
+        if len(ring) < 3:
+            continue
+        inside = _in_poly(x, y, ring)
+        d, qx, qy = min(((c[0], c[2], c[3]) for c in (_closest(x, y, *ring[k], *ring[(k + 1) % len(ring)]) for k in range(len(ring)))),
+                        key=lambda c: c[0])
+        side = _side(math.degrees(math.atan2(qy - y, qx - x)), yaw) if d > 0.01 else "這裡"
+        if q.get("type") == "traffic_zone":
+            z = next((z for z in f["zones"] if z["id"] == q.get("id") and z["name"] == (q.get("name") or "")), None)
+            if z and inside:
+                out["zones"].append(z)
+            elif z and d <= radius:
+                out["zone_near"].append({"zone": z, "dist": round(d, 2), "side": side})
+        elif q.get("type") == "keepout":
+            keep_n += 1
+            if inside or d <= radius:
+                out["keepouts"].append({"n": keep_n, "inside": inside, "dist": round(d, 2), "side": side})
+    if occ and _is_free(occ, x, y):
+        base = math.degrees(yaw) if yaw is not None else 0.0
+        out["space"] = [(_side(base + a, yaw), round(_reach(occ, x, y, math.cos(math.radians(base + a)), math.sin(math.radians(base + a)), radius), 2))
+                        for a in (0, 90, 180, 270)]
+    elif occ:
+        out["space_err"] = "這個位置在佔據地圖上不是空地（障礙或沒有掃到的地方）"
+    else:
+        out["space_err"] = m["occ_err"]
+    near = []
+    for i in f["nodes"]:
+        d = math.hypot(pts[i]["x"] - x, pts[i]["y"] - y)
+        if d <= radius:
+            near.append((round(d, 2), _key(i), i, _side(math.degrees(math.atan2(pts[i]["y"] - y, pts[i]["x"] - x)), yaw) if d > 0.05 else "這裡"))
+    out["near"] = [(d, i, side) for d, _, i, side in sorted(near)]
+    return out
+
 # ---------------------------------------------------------------- 給人看的圖
+def _font(size):
+    from PIL import ImageFont
+    for fp in ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"):
+        if os.path.isfile(fp):
+            return ImageFont.truetype(fp, size, index=0)
+    return ImageFont.load_default()
+
+
 def render(m, f, out):
     """占據地圖＋路網（窄的路段標橘色）＋點（id 與名稱）＋現在的管制區（綠框與名稱）→ PNG。沒有 Pillow 回 None。"""
     try:
-        from PIL import Image, ImageDraw, ImageFont
+        from PIL import Image, ImageDraw
     except ImportError:
         return None
     occ, pts = m["occ"], m["points"]
@@ -530,12 +683,7 @@ def render(m, f, out):
     canvas = Image.new("RGB", (img.size[0] + 2 * pad, img.size[1] + 2 * pad), "white")
     canvas.paste(img, (pad, pad))
     dr = ImageDraw.Draw(canvas)
-    font = None
-    for fp in ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"):
-        if os.path.isfile(fp):
-            font = ImageFont.truetype(fp, 20, index=0)
-            break
-    font = font or ImageFont.load_default()
+    font = _font(20)
 
     def px(x, y):
         return pad + (x - ox) / res * s, pad + (h - (y - oy) / res) * s
@@ -574,6 +722,112 @@ def render(m, f, out):
         place(label, [(x + 9, y - 28), (x - 13 - tw, y - 28), (x + 9, y + 6), (x - 13 - tw, y + 6)], "black", (255, 255, 225))
     for name, x0, y1 in zone_labels:
         place(name, [(x0 + 2, y1 + 2), (x0 + 2, y1 - 26)], (20, 110, 40), (235, 250, 235))
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    canvas.save(out)
+    return out
+
+
+def render_local(m, f, loc, out, size=800):
+    """焦點附近放大：佔據地圖、1 m 的座標格線（邊上寫座標）、路網（窄的橘色）、點（id 與名稱）、管制區（綠框與名稱）、禁行區（紅色半透明）、
+    焦點（有朝向時是機器人的大小與朝向的箭頭）、比例尺 → PNG。先畫在地圖那一塊上（超出的自動切掉），再貼進有邊的底圖。沒有 Pillow 回 None。"""
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return None
+    occ, pts = m["occ"], m["points"]
+    x0, y0, rad = loc["focus"]["x"], loc["focus"]["y"], loc["radius"]
+    scale = size / (2 * rad)
+    layer = Image.new("RGB", (size, size), (110, 110, 110))
+    if occ:
+        full = Image.frombytes("L", (occ["w"], occ["h"]), bytes(255 if v else 60 for v in occ["free"]))
+        cells = max(1, int(round(2 * rad / occ["res"])))
+        c0 = int((x0 - rad - occ["ox"]) / occ["res"])
+        r0 = occ["h"] - 1 - int((y0 + rad - occ["oy"]) / occ["res"])
+        region = Image.new("L", (cells, cells), 60)
+        region.paste(full, (-c0, -r0))
+        layer = region.resize((size, size), Image.NEAREST).convert("RGB")
+    font, small = _font(22), _font(18)
+
+    def px(x, y):
+        return (x - (x0 - rad)) * scale, ((y0 + rad) - y) * scale
+    tint = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tint)
+    for z in m["polys"]:
+        if z["props"].get("type") == "keepout" and len(z["ring"]) >= 3:
+            td.polygon([px(x, y) for x, y in z["ring"]], fill=(230, 50, 50, 70), outline=(200, 30, 30, 255))
+    layer = Image.alpha_composite(layer.convert("RGBA"), tint).convert("RGB")
+    dr = ImageDraw.Draw(layer)
+    xs_grid = range(math.ceil(x0 - rad), math.floor(x0 + rad) + 1)
+    ys_grid = range(math.ceil(y0 - rad), math.floor(y0 + rad) + 1)
+    for k in xs_grid:
+        dr.line([px(k, 0)[0], 0, px(k, 0)[0], size], fill=(170, 185, 225), width=1)
+    for k in ys_grid:
+        dr.line([0, px(0, k)[1], size, px(0, k)[1]], fill=(170, 185, 225), width=1)
+    boxes = []
+
+    def place(text, cands, fill, bg, fnt):
+        tw = dr.textlength(text, font=fnt)
+        cands = [(min(max(cx, 2), size - tw - 6), min(max(cy, 2), size - 28)) for cx, cy in cands]    # 留在圖裡
+        for cx, cy in cands:
+            b = [cx, cy, cx + tw + 4, cy + 26]
+            if all(b[2] < o[0] or b[0] > o[2] or b[3] < o[1] or b[1] > o[3] for o in boxes):
+                break
+        else:
+            cx, cy = cands[0]
+            b = [cx, cy, cx + tw + 4, cy + 26]
+        boxes.append(b)
+        dr.rectangle(b, fill=bg)
+        dr.text((b[0] + 2, b[1]), text, fill=fill, font=fnt)
+    zone_labels = []
+    for z in m["polys"]:
+        if z["props"].get("type") == "traffic_zone" and len(z["ring"]) >= 3:
+            ring = [px(x, y) for x, y in z["ring"]]
+            dr.line(ring + ring[:1], fill=(30, 150, 60), width=3)
+            zone_labels.append((z["props"].get("name") or "", min(p[0] for p in ring), max(p[1] for p in ring)))
+    narrow = {frozenset((e["a"], e["b"])) for e in f["narrow"]}
+    for e in m["edges"]:
+        color = (240, 140, 20) if frozenset((e["a"], e["b"])) in narrow else (30, 90, 220)
+        dr.line([px(pts[i]["x"], pts[i]["y"]) for i in e["path"]], fill=color, width=5)
+    shown = [i for i in f["nodes"] if -30 <= px(pts[i]["x"], pts[i]["y"])[0] <= size + 30 and -30 <= px(pts[i]["x"], pts[i]["y"])[1] <= size + 30]
+    for i in shown:
+        x, y = px(pts[i]["x"], pts[i]["y"])
+        dr.ellipse([x - 9, y - 9, x + 9, y + 9], fill=(220, 60, 30), outline="black", width=3 if f["deg"][i] >= 3 else 1)
+    fx, fy = px(x0, y0)
+    yaw = loc["focus"]["yaw"]
+    if yaw is not None:
+        half = f["robot"] / 2
+        corners = [(x0 + dx * math.cos(yaw) - dy * math.sin(yaw), y0 + dx * math.sin(yaw) + dy * math.cos(yaw))
+                   for dx, dy in ((half, half), (-half, half), (-half, -half), (half, -half))]
+        dr.polygon([px(*c) for c in corners], outline=(150, 0, 150), width=4)
+        tip = px(x0 + math.cos(yaw) * f["robot"] * 1.2, y0 + math.sin(yaw) * f["robot"] * 1.2)
+        dr.line([fx, fy, tip[0], tip[1]], fill=(150, 0, 150), width=5)
+        dr.ellipse([tip[0] - 6, tip[1] - 6, tip[0] + 6, tip[1] + 6], fill=(150, 0, 150))
+    else:
+        dr.line([fx - 14, fy, fx + 14, fy], fill=(150, 0, 150), width=4)
+        dr.line([fx, fy - 14, fx, fy + 14], fill=(150, 0, 150), width=4)
+    boxes.append([fx - 18, fy - 18, fx + 18, fy + 18])
+    for i in sorted(shown, key=lambda i: -pts[i]["x"]):
+        x, y = px(pts[i]["x"], pts[i]["y"])
+        label = _label(pts[i])
+        tw = dr.textlength(label, font=font)
+        place(label, [(x + 11, y - 32), (x - 15 - tw, y - 32), (x + 11, y + 8), (x - 15 - tw, y + 8)], "black", (255, 255, 225), font)
+    for name, zx, zy in zone_labels:
+        place(name, [(zx + 4, zy + 2), (zx + 4, zy - 28)], (20, 110, 40), (235, 250, 235), small)
+    pad = 56
+    canvas = Image.new("RGB", (size + 2 * pad, size + 2 * pad + 30), "white")
+    canvas.paste(layer, (pad, pad))
+    cd = ImageDraw.Draw(canvas)
+    cd.rectangle([pad - 1, pad - 1, pad + size, pad + size], outline=(120, 120, 120))
+    for k in xs_grid:
+        gx = pad + px(k, 0)[0]
+        cd.text((gx - 10, pad - 28), f"{k}", fill=(60, 70, 130), font=small)
+        cd.text((gx - 10, pad + size + 4), f"{k}", fill=(60, 70, 130), font=small)
+    for k in ys_grid:
+        gy = pad + px(0, k)[1]
+        cd.text((8, gy - 12), f"{k}", fill=(60, 70, 130), font=small)
+    bx, by = pad, pad + size + 44
+    cd.line([bx, by, bx + scale, by], fill="black", width=4)
+    cd.text((bx + scale + 8, by - 13), "1 m；格線每 1 m，邊上的數字是地圖座標（上、下是 x，左邊是 y）", fill="black", font=small)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     canvas.save(out)
     return out
@@ -631,6 +885,65 @@ def report(m, f):
     return "\n".join(lines)
 
 
+def local_report(m, f, loc):
+    pts, foc, rob = m["points"], loc["focus"], f["robot"]
+    info = m["info"]
+    title = info.get("name") or os.path.splitext(os.path.basename(m["path"]))[0]
+    bits = []
+    lane = loc.get("lane")
+    if loc.get("at_node") is not None:
+        bits.append(f"在點 {_label(pts[loc['at_node']])} 上")
+    elif lane:
+        bits.append(f"在路段 {lane['a']}–{lane['b']} 上" if lane["on"] else f"不在路段上（離 {lane['a']}–{lane['b']} {lane['off']} m）")
+    head = loc.get("heading")
+    if head:
+        bits.append(f"朝 {_label(pts[head['toward']])}" if "toward" in head else f"橫向（跟路段差 {head['across']}°）")
+    if loc["zones"]:
+        bits.append("在管制區" + "、".join(f"「{z['name']}」" for z in loc["zones"]) + "裡")
+    if any(k["inside"] for k in loc["keepouts"]):
+        bits.append("在禁行區裡")
+    yaw = foc["yaw"]
+    where = f"x {round(foc['x'], 2)}、y {round(foc['y'], 2)}" + (f"、朝向 {round(math.degrees(yaw))}°" if yaw is not None else "")
+    lines = [f"[PASS] 場域地圖的局部：{title} 的{foc['label']}（{where}）——" + ("、".join(bits) or "附近沒有路網"),
+             f"（地圖座標、公尺；方位" + ("照機器人的朝向：前方、左邊、後方、右邊" if yaw is not None else "照圖：圖的右邊是 +x、上方是 +y")
+             + f"；半徑 {loc['radius']} m；機器人寬 {rob} m、兩台並排要 {round(2 * rob, 2)} m）"]
+    lines.append("## 位置")
+    if loc.get("at_node") is not None:
+        i = loc["at_node"]
+        lines.append(f"- 在點 {_point_text(m, i)} 上：在路網裡是{_role(f, i)}")
+    if lane:
+        ends = f"離 {_label(pts[lane['a']])} {lane['from_a']} m、離 {_label(pts[lane['b']])} {lane['from_b']} m"
+        wide = lane["width"] is not None and lane["width"] >= 2 * MARGIN_M - 0.01
+        width = (f"；這裡的通道寬 {lane['width']} m" + ("以上" if wide else "") + ("（兩台並排不下）" if lane["width"] < 2 * rob else "")
+                 if lane["width"] is not None else "")
+        lines.append(f"- 最近的路段 {lane['a']}–{lane['b']}：{ends}，偏離路線 {lane['off']} m{width}")
+    if head:
+        lines.append(f"- 朝向：沿著路段往 {_label(pts[head['toward']])}" if "toward" in head else f"- 朝向：跟路段差 {head['across']}°（橫向）")
+    lines.append("## 區域")
+    if loc["zones"]:
+        lines += [f"- 在管制區「{z['name']}」裡：容量 {z['capacity']}、入口 {z['entry']}、{z['lock'] or '—'}" for z in loc["zones"]]
+    else:
+        lines.append("- 不在任何管制區裡")
+    lines += [f"- 管制區「{n['zone']['name']}」：{n['dist']} m，在{n['side']}（入口 {n['zone']['entry']}）" for n in loc["zone_near"]]
+    lines += [f"- 禁行區 {k['n']}：" + ("在裡面" if k["inside"] else f"{k['dist']} m，在{k['side']}") for k in loc["keepouts"]] or [f"- 半徑 {loc['radius']} m 內沒有禁行區"]
+    lines.append("## 周圍的空間（到障礙的距離，照佔據地圖；量到半徑為止）")
+    if loc.get("space"):
+        lines.append("- " + "、".join(f"{name} {d} m" + ("以上" if d >= loc["radius"] else "") for name, d in loc["space"]))
+    else:
+        lines.append(f"- 量不到：{loc.get('space_err')}")
+    lines.append("## 所在的分支")
+    br = loc.get("branch")
+    if br:
+        zone = f"、管制區「{br['zone']['name']}」" if br["zone"] else "、沒有管制區"
+        st = "、".join(_label(pts[v]) for v in br["stations"]) or "沒有站"
+        lines.append(f"- {br['rid']}（入口 {br['entry']}）：站 {len(br['stations'])} 個（{st}）、總長 {br['length']} m、最窄 {br['width']} m{zone}")
+    else:
+        lines.append("- 不在分支裡（在路網的核心，或不在路段上）")
+    lines.append(f"## 附近的點（半徑 {loc['radius']} m，照距離）")
+    lines += [f"- {_point_text(m, i)}：{d} m，{side}（{_role(f, i)}）" for d, i, side in loc["near"]] or ["- 沒有"]
+    return "\n".join(lines)
+
+
 def execute(argv):
     opts, err = parse_args(argv)
     if err:
@@ -645,10 +958,20 @@ def execute(argv):
     if not m["edges"]:
         return f"[ERROR] {path} 沒有任何路段（LineString），算不出路網。下一步：換一張地圖，或請使用者確認拓譜圖。"
     f = facts(m, opts["robot"])
-    text = report(m, f)
     logs = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "logs", "site_map")
     stem = os.path.splitext(os.path.basename(path))[0]
-    png = render(m, f, os.path.join(logs, f"{stem}-{time.strftime('%Y%m%d_%H%M%S')}.png"))
+    stamp = time.strftime('%Y%m%d_%H%M%S')
+    if opts["at"]:
+        focus, err = focus_point(m, f, opts["at"])
+        if err:
+            return err
+        radius = min(20.0, max(opts["radius"], focus.get("extent", 0) + 1))
+        loc = local(m, f, focus, radius)
+        png = render_local(m, f, loc, os.path.join(logs, f"{stem}-at-{stamp}.png"))
+        return local_report(m, f, loc) + (f"\n圖（焦點附近放大：紫色是焦點與朝向、窄的路段橘色、管制區綠框、禁行區紅框）：{png}" if png
+                                          else "\n（沒有 Pillow，沒有畫圖）")
+    text = report(m, f)
+    png = render(m, f, os.path.join(logs, f"{stem}-{stamp}.png"))
     return text + (f"\n圖（地圖＋路網，窄的路段是橘色、管制區是綠框）：{png}" if png else "\n（沒有 Pillow，沒有畫圖）")
 
 
