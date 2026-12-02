@@ -378,7 +378,7 @@ def t_dead_code():
 # 東西，不查。.md 只看反引號裡的；.puml 沒有反引號，看長得像識別字或檔名的（圖自己的元件代號不算）。名稱出現在註解、字串裡也算找得到
 # （寧可漏也不誤報）。
 DOC_GLOBS = ("README.md", "CLAUDE.md", "doc/架構說明.md", "doc/技能撰寫規範.md", "doc/README.md", "prompts/README.md",
-             "evals/README.md", "evals/*/README.md", "doc/diagrams/*.puml")
+             "evals/README.md", "evals/*/README.md", "doc/diagrams/*.puml", "docs/視覺模態說明.md", "docs/diagrams/*.puml")
 DOC_REF_DIRS = ("agent_core", "skills_system", "prompts", "evals", "web_app", "vision")   # 找名稱的範圍
 DOC_REF_EXT = (".py", ".md", ".json", ".html", ".js", ".sh", ".yaml", ".yml")
 # 文件裡寫的、程式裡沒有字面的：執行時組出來的名稱與說明用的例子

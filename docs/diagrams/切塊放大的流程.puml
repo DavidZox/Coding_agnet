@@ -1,0 +1,72 @@
+@startuml
+' 切塊放大（image_zoom）的流程（第 25、26 步，docs/視覺模態說明.md）：模型只挑格子、回答、框東西；切、放大、座標的換算與核對由程式做。
+' 來源：vision/zoom.py 的 run、skills_system/scripts/image_zoom_cmd.py、prompts/vision/zoom.md。
+skinparam shadowing false
+skinparam defaultFontName "Microsoft JhengHei"
+skinparam ActivityFontSize 13
+skinparam ActivityDiamondFontSize 12
+skinparam NoteFontSize 12
+skinparam ArrowColor #555555
+
+title 切塊放大（image_zoom）：模型只挑格子、回答、框東西；切、放大、換算座標、核對都由程式做\n藍＝程式做、橘＝模型做、綠＝程式核對、黃＝補救、紫＝存檔
+
+|呼叫的一方（領域 session 或使用者）|
+|程式（vision/zoom.py、image_zoom_cmd.py）|
+|視覺模型（VISION_MODEL）|
+
+|呼叫的一方（領域 session 或使用者）|
+start
+:image_zoom <影像檔> "<問題>"
+（可以加 --find 人,車輛）;
+
+|程式（vision/zoom.py、image_zoom_cmd.py）|
+:讀圖：照片用原圖；site_map 的局部圖（旁邊有同名的 .json）
+照 .json 重畫，座標是地圖的公尺; <<#DAE8FC>>
+repeat
+  :這一張切成 3×3，畫黃色的格線與編號（看過的灰掉）；
+  地圖的第一張另外可以挑障礙的分塊（B1、B2…）；
+  下面一條：小的整張（紅框是現在的位置）與經過; <<#DAE8FC>>
+  |視覺模型（VISION_MODEL）|
+  :挑要放大的編號（可以好幾個），
+  或「夠清楚了」、「這裡面沒有」，附一句理由; <<#FFE6CC>>
+  |程式（vision/zoom.py、image_zoom_cmd.py）|
+  :核對：編號不在圖上 → 附可以挑的編號再問一次；
+  「這裡面沒有」→ 退回上一張一次（看過的灰掉）; <<#D5E8D4>>
+  :相鄰的格子合成一塊、離得遠的各自一塊，每一格四邊多看一成半；
+  照片從原圖重新截（長邊 1024 像素），地圖重畫（格線變細）; <<#DAE8FC>>
+repeat while (還要再放大？\n不到 3 層、還沒到原圖的細度、\n挑的不是差不多整張、時間還夠) is (是)
+->否;
+:回答用的圖：圖 1 是整張（全貌），
+圖 2 起是放大的（不畫格子）; <<#DAE8FC>>
+|視覺模型（VISION_MODEL）|
+:文字的回答（不自己估距離、座標）; <<#FFE6CC>>
+:只看放大的圖，框出問題要找的、
+回答提到的東西; <<#FFE6CC>>
+note right
+  沒有放大（只有整張）時，
+  回答與框一次問完
+end note
+|程式（vision/zoom.py、image_zoom_cmd.py）|
+:核對框（第幾張圖、四個數、中心在畫面裡），
+換回原圖的像素（地圖：公尺與離焦點多遠）; <<#D5E8D4>>
+if (框碰到放大的那一張的邊？) then (是：可能被切掉)
+  |視覺模型（VISION_MODEL）|
+  :在上一層的圖重框
+  （一個工作最多 3 個）; <<#FFF2CC>>
+  |程式（vision/zoom.py、image_zoom_cmd.py）|
+else (否)
+endif
+if (有 --find？) then (有)
+  |視覺模型（VISION_MODEL）|
+  :在回答用的全部的圖上框出每一個
+  指定種類的東西（只能填清單裡的種類）; <<#FFE6CC>>
+  |程式（vision/zoom.py、image_zoom_cmd.py）|
+  :同一個東西只算一個、數每一種幾個、列位置；
+  回答說「沒有…」卻框出了 → 寫進〈注意〉; <<#D5E8D4>>
+else (沒有)
+endif
+:報告：回答、位置、一定要找的、經過、注意、圖；
+每一張圖與每一次模型的呼叫存在 logs/image_zoom_jobs/<編號>/; <<#E1D5E7>>
+|呼叫的一方（領域 session 或使用者）|
+stop
+@enduml

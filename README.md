@@ -165,7 +165,7 @@ Coding_agnet/            （資料夾名稱沿用；原本的 coding agent 已�
 ├── evals/               評測：chat/、skills/、analysis/、datagen/、ops/、extract/、repo/、edg/、domain/、integrity/、phase_check.py、baselines/；
 │                        results/（.gitignore）
 ├── doc/                 文件（現在的程式）；diagrams/（圖的 .puml）、images/（產生的 PNG）、archive/（第一～九輪的根因版本，只供閱讀）
-├── docs/                〈框架討論紀錄.md〉：單一迴圈的框架的討論與決定
+├── docs/                〈框架討論紀錄.md〉：單一迴圈的框架的討論與決定；〈視覺模態說明.md〉：看圖的能力（圖在 images/、來源在 diagrams/）
 ├── test_data/           實機錄製、正確答案、回歸工具（只在本機，.gitignore）
 └── logs/                執行時產生：工具回傳存檔、檢索清單、軌跡、摘要、extract_jobs/、analysis_jobs/、
                          domain_jobs/、edg_jobs/（.gitignore）
@@ -178,5 +178,6 @@ Coding_agnet/            （資料夾名稱沿用；原本的 coding agent 已�
 - 〈[技能撰寫規範](doc/技能撰寫規範.md)〉：新增或修改技能腳本的規則與怎麼測
 - 〈[待辦清單](doc/待辦清單.md)〉：已記錄、還沒做的——框架的步驟（目前的重點）、凍結的工具的下一步
 - 〈[長期願景](doc/長期願景.md)〉：AGV/AMR 車隊調度場景的構想、心跳機制與定時任務要注意的事
+- 〈[視覺模態說明](docs/視覺模態說明.md)〉：看圖的能力做到哪裡——切塊放大走一遍、真實工廠照片的測試、佔據地圖與拓撲圖的整合、26b 與 e4b 的比較（有圖；程式改了就更新）
 - 〈[評測](evals/README.md)〉、〈[隨機情境的錄製產生器](evals/datagen/README.md)〉
 - 圖的來源在 `doc/diagrams/`，怎麼重新產生見〈[文件導覽](doc/README.md)〉
