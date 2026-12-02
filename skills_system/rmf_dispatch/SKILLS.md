@@ -17,6 +17,7 @@
 - [workpackage_cancel](../tools/workpackage_cancel.md)
 - [overpending_cancel](../tools/overpending_cancel.md)
 - [semantic_map](../tools/semantic_map.md)
+- [site_map](../tools/site_map.md)
 - [rmf_handshake](../tools/rmf_handshake.md)
 - [docker_containers](../tools/docker_containers.md)
 - [docker_open](../tools/docker_open.md)

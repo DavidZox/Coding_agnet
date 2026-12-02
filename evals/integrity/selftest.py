@@ -49,7 +49,8 @@ SOURCES = ["evals/ops/dataset/scenarios.py", "evals/ops/dataset/scenarios_holdou
 # （/opt/ros 是 ROS 2 的安裝位置：容器裡的 ros2 指令要先 source 它；TaskAgent 是機器人端回授權的節點；
 #  best_effort、keep_last 是 ROS 2 的 QoS，ROS2_topic_pub 要列出可以用的 QoS；/scan 是 ROS 2 雷射慣用的 topic）
 ALLOWED = {"ros__parameters", "authorize_timeout_sec", "threshold_recovery_sec", "threshold_ovp_sec", "fleet_name",
-           "web_console_url", "manual_trigger_url", "/opt/ros", "TaskAgent", "best_effort", "best-effort", "keep_last", "KeepLast", "/scan"}
+           "web_console_url", "manual_trigger_url", "/opt/ros", "TaskAgent", "best_effort", "best-effort", "keep_last", "KeepLast", "/scan",
+           "free_thresh", "occupied_thresh"}           # ROS map_server 地圖 YAML 的標準欄位（site_map 照它分空地與障礙）
 SKIP_CODE = {"skills_system/scripts/mock_server.py"}
 
 

@@ -1,0 +1,243 @@
+"""場域地圖（site_map）的自我測試：不連調度系統、不用模型。
+
+- 假的地圖套件（測試時在暫存目錄造：maps/active.yaml、maps/<場域>/ 的拓譜圖 GeoJSON、占據地圖 PGM 與它的 YAML、map_info.yaml），
+  名稱都是編的；故意放幾個標錯的地方：別台要經過的點標成可以停、管制區的容量比站多、亂畫的管制區、窄的一排站沒有管制區、分支裡有單行道。
+- 真的場域（使用者的地圖套件，不進版控）：照固定的 commit 從 git 取出選用的那一張，放在專案外的 ~/cah_eval/map_snapshots/<commit>/
+  （跟真實專案評測的快照一樣）；取不到（這台沒有那個 repo）就略過。核對：人畫的每一個交通管制區都是程式算的一個分支（點與入口一樣）、
+  人標的能不能停等跟「分支到底」一致、不一致的地方 0（多模態第一步量過的，設計筆記 2.125、2.126；之後不能變差）。"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from selftest import SCRIPTS, Skip, assert_error, first_line, run_script
+
+_MAIN = sys.modules.get("__main__")
+SkipTest = getattr(_MAIN, "Skip", Skip) if os.path.basename(getattr(_MAIN, "__file__", "") or "") == "selftest.py" else Skip
+
+RES = 0.05
+W, H = 400, 200                     # 20 m × 10 m
+REAL_REPO = os.path.expanduser("~/fih_humanoid_amr")
+REAL_COMMIT = "914d6ad3"            # 多模態第一步量的那一版（fih_rmf_system、fih_rmf_maps 的 HEAD，2026-12-02）
+REAL_MAPS = "amr_base/src/fih_rmf_maps/maps"
+
+
+def _module():
+    sys.path.insert(0, SCRIPTS)
+    import site_map_cmd
+    return site_map_cmd
+
+
+# 假的場域：主幹 A(1)–J1(2)–J2(3)–J3(4)–E(5)，寬 2.0 m；J1 往北一排三個站（11、12、13，中間有一個間隔點 101），寬 0.9 m，有管制區；
+# J1 往南一排兩個站（41、42），寬 0.9 m，沒有管制區；J2 往南到 K(6)，再分兩個充電站（21、22），寬 0.8 m，管制區的容量寫 3；
+# J3 往北一個待命位（31），寬 1.5 m，單行道 J3→31。
+NODES = {1: (2, 5), 2: (6, 5), 3: (12, 5), 4: (16, 5), 5: (18, 5), 101: (6, 5.75), 11: (6, 6.5), 12: (6, 7.5), 13: (6, 8.5),
+         41: (6, 3.5), 42: (6, 2.5), 6: (12, 3), 21: (11, 3), 22: (13, 3), 31: (16, 7)}
+NAMES = {11: "甲站1", 12: "甲站2", 13: "甲站3", 41: "乙站1", 42: "乙站2", 21: "充電甲", 22: "充電乙", 31: "待命甲"}
+TYPES = {11: "WORKSTATION", 12: "WORKSTATION", 13: "WORKSTATION", 41: "WORKSTATION", 42: "WORKSTATION", 21: "CHARGING_STATION",
+         22: "CHARGING_STATION", 31: "PARKING", 2: "INTERSECTION", 3: "INTERSECTION", 4: "INTERSECTION", 6: "INTERSECTION"}
+CAN_WAIT = {13: True, 12: True, 11: False, 42: True, 41: False, 21: True, 22: True, 31: True}
+LANES = [(1, 2, True), (2, 3, True), (3, 4, True), (4, 5, True), (2, 101, True), (101, 11, True), (11, 12, True), (12, 13, True),
+         (2, 41, True), (41, 42, True), (3, 6, True), (6, 21, True), (6, 22, True), (4, 31, None)]
+CORRIDORS = [(1.5, 4.0, 18.5, 6.0), (5.55, 5.0, 6.45, 9.0), (5.55, 1.5, 6.45, 5.0), (11.6, 3.0, 12.4, 5.0), (10.6, 2.6, 13.4, 3.4),
+             (15.25, 5.0, 16.75, 7.5)]
+ZONES = [("甲排", [101, 11, 12, 13], [2], 2), ("充電區", [6, 21, 22], [3], 3), ("亂畫的區", [1, 5], [3], 1)]
+
+
+def _scene(root, with_image=True, extra_geojson=False):
+    d = os.path.join(root, "maps", "SceneA")
+    os.makedirs(d)
+    feats = []
+    for i, (x, y) in NODES.items():
+        q = {"id": i, "frame": "map", "name": NAMES.get(i, "")}
+        if i == 101:
+            q["segment_id"] = 900
+        if i in TYPES:
+            q["object_type"] = TYPES[i]
+        if i in CAN_WAIT:
+            q["can_wait"] = CAN_WAIT[i]
+        feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [x, y]}, "properties": q})
+    for k, (a, b, both) in enumerate(LANES):
+        q = {"id": 500 + k, "startid": a, "endid": b, "speed_limit": 0}
+        if both is not None:
+            q["is_bidirectional"] = both
+        feats.append({"type": "Feature", "geometry": {"type": "LineString", "coordinates": [list(NODES[a]), list(NODES[b])]}, "properties": q})
+    for k, (name, nodes, entry, cap) in enumerate(ZONES):
+        xs, ys = [NODES[n][0] for n in nodes], [NODES[n][1] for n in nodes]
+        ring = [[min(xs) - .5, min(ys) - .5], [max(xs) + .5, min(ys) - .5], [max(xs) + .5, max(ys) + .5], [min(xs) - .5, max(ys) + .5],
+                [min(xs) - .5, min(ys) - .5]]
+        feats.append({"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [ring]},
+                      "properties": {"id": 700 + k, "type": "traffic_zone", "name": name, "capacity": cap, "node_list": nodes,
+                                     "entry_nodes": entry, "lock_strategy": "FIFO"}})
+    with open(os.path.join(d, "SceneA.geojson"), "w", encoding="utf-8") as f:
+        json.dump({"type": "FeatureCollection", "features": feats}, f, ensure_ascii=False)
+    if extra_geojson:
+        shutil.copy(os.path.join(d, "SceneA.geojson"), os.path.join(d, "SceneB.geojson"))
+    if with_image:
+        px = bytearray(W * H)                         # 0＝障礙
+        for x0, y0, x1, y1 in CORRIDORS:
+            for r in range(H):
+                y = (H - 1 - r) * RES
+                if not (y0 <= y < y1):
+                    continue
+                for c in range(W):
+                    if x0 <= c * RES < x1:
+                        px[r * W + c] = 254
+        with open(os.path.join(d, "SceneA.pgm"), "wb") as f:
+            f.write(b"P5\n%d %d\n255\n" % (W, H) + bytes(px))
+        with open(os.path.join(d, "SceneA.yaml"), "w", encoding="utf-8") as f:
+            f.write("image: SceneA.pgm\nmode: trinary\nresolution: 0.05\norigin: [0.0, 0.0, 0.0]\nnegate: 0\n"
+                    "occupied_thresh: 0.65\nfree_thresh: 0.196\n")
+    with open(os.path.join(d, "map_info.yaml"), "w", encoding="utf-8") as f:
+        f.write("maps:\n  SceneA.geojson:\n    map_id: SceneA\n    name: 測試場域\n")
+    with open(os.path.join(root, "maps", "active.yaml"), "w", encoding="utf-8") as f:
+        f.write('map:\n  name: "SceneA"\n  dir: "/elsewhere/maps/SceneA"\nrmf:\n  map_scenario: "SceneA"\n  map_filename: "SceneA.geojson"\n')
+    return root
+
+
+def _run(root, *args):
+    return run_script("site_map_cmd.py", *args, env={"RMF_MAPS_DIR": root})[1]
+
+
+def t_site_map_facts():
+    """純函式：分支（核心、入口、另含）、管制區對分支、寬度（沿路線兩側量）、不一致的五種都找到、跟現在的標記一致的不報"""
+    sm = _module()
+    with tempfile.TemporaryDirectory(prefix="site_map_") as root:
+        _scene(root)
+        path, err = sm.locate(None)
+        assert err and "RMF_MAPS_DIR" in err or path, (path, err)          # 這裡還沒設環境變數：用預設的位置（可能有、可能沒有）
+        os.environ["RMF_MAPS_DIR"] = root
+        try:
+            path, err = sm.locate(None)
+        finally:
+            os.environ.pop("RMF_MAPS_DIR", None)
+        assert err is None and path.endswith("SceneA.geojson"), (path, err)
+        m = sm.load(path)
+        assert 101 not in m["main"] and {1, 2, 3, 4, 5, 11, 12, 13, 41, 42, 6, 21, 22, 31} == set(m["main"]), m["main"]
+        f = sm.facts(m)
+        assert f["core"] == [3], f["core"]                                 # 沒有環：離每個點最遠距離最短的是 J2
+        regions = {(r["entry"], frozenset(r["nodes"])): r for r in f["regions"]}
+        assert (2, frozenset({11, 12, 13})) in regions and (3, frozenset({6, 21, 22})) in regions, list(regions)
+        assert (6, frozenset({21})) in regions and (4, frozenset({31})) in regions and (2, frozenset({41, 42})) in regions
+        row = regions[(2, frozenset({11, 12, 13}))]
+        assert row["zone"]["name"] == "甲排" and row["stations"] == [11, 12, 13] or sorted(row["stations"]) == [11, 12, 13], row
+        assert row["parent"] is not None and regions[(6, frozenset({21}))]["parent"] == regions[(3, frozenset({6, 21, 22}))]["rid"]
+        width = {frozenset((e["a"], e["b"])): e["width"] for e in m["edges"]}
+        assert 0.85 <= width[frozenset((11, 12))] <= 0.95 and 0.75 <= width[frozenset((6, 21))] <= 0.85, width
+        assert width[frozenset((1, 2))] >= 1.95 and 1.45 <= width[frozenset((4, 31))] <= 1.55, "主幹 2.0、待命 1.5（路的盡頭的牆不算）"
+        issues = "\n".join(f["issues"])
+        assert len(f["issues"]) == 5, f["issues"]
+        for want in ("12 甲站2：標成可以停下來等，但它連 2 條路段——別台要經過", "管制區「充電區」：容量 3 台，比裡面的站（2 個）多",
+                     "管制區「亂畫的區」：區域裡的點（1、5）沒有連在一起", "有 2 個站，站都不在管制區裡", "分支裡有單行道（4→31）"):
+            assert want in issues, (want, issues)
+        assert "甲排" not in issues and "13 甲站3" not in issues, "跟標記一致的不報"
+        corridor = sm.facts(dict(m, polys=[{"props": {"type": "traffic_zone", "name": "主幹的窄段", "capacity": 1, "node_list": [2, 3],
+                                                       "entry_nodes": [1]}, "ring": [(0, 0)]}]))
+        assert not [x for x in corridor["issues"] if "主幹的窄段" in x], ("通道型的管制區不比站數、點連在一起、入口接到區域", corridor["issues"])
+
+
+def t_site_map_report():
+    """給模型的文字：第一行是程式算的數量、各節的標題與每一筆、圖畫在 logs/site_map/"""
+    with tempfile.TemporaryDirectory(prefix="site_map_") as root:
+        _scene(root)
+        out = _run(root)
+        head = first_line(out)
+        assert head.startswith("[PASS] 場域地圖：測試場域（SceneA）——") and "跟現在的標記不一致 5" in head and "交通管制區 3" in head, head
+        for want in ("## 跟現在的標記不一致的地方（5）", "## 分支（", "另含", "## 交通管制區（3）", "「甲排」：入口 2、容量 2、FIFO、點 11、12、13——跟 R",
+                     "（死巷型）", "「亂畫的區」：入口 3、容量 1、FIFO、點 1、5——不是一個分支（通道或路口型）",
+                     "## 路口（4；連 3 條以上的點）", "## 站（8；有名稱或是站的種類）", "- 13 甲站3（業務站點，可以停）｜分支到底",
+                     "- 12 甲站2（業務站點，可以停）｜別台要經過", "## 最窄的路段", "（兩台並排不下）", "## 單行道與限速（單行道 1",
+                     "- 單行道 4→31", "沿著路線量兩側障礙的距離"):
+            assert want in out, (want, out[:3000])
+        png = out.splitlines()[-1].split("：", 1)[-1]
+        assert png.endswith(".png") and os.path.isfile(png) and os.sep + os.path.join("logs", "site_map") in png, out.splitlines()[-1]
+        os.remove(png)
+
+
+def t_site_map_args_and_errors():
+    """參數與每一種 [ERROR]：不認得的選項、多給一張、--robot、找不到地圖（附有的名稱）、一個資料夾好幾份、沒有 active.yaml、不是 GeoJSON、沒有路段；
+    沒有占據地圖照樣列形狀（寬度量不到）"""
+    sm = _module()
+    assert sm.parse_args(["x", "--robot", "0.7"]) == ({"map": "x", "robot": 0.7}, None)
+    for bad, word in ((["--nope"], "不認得的選項"), (["a", "b"], "只能給一張地圖"), (["--robot"], "後面要接"), (["--robot", "x"], "要是數字"),
+                      (["--robot", "9"], "0.1～3")):
+        assert str(sm.parse_args(bad)[1]).startswith("[ERROR]") and word in sm.parse_args(bad)[1], bad
+    with tempfile.TemporaryDirectory(prefix="site_map_") as root:
+        _scene(root, extra_geojson=True)
+        assert_error(_run(root, "nope"), "找不到地圖「nope」", "SceneA（2 份）", "下一步")
+        assert_error(_run(root, "SceneA"), "有 2 份拓譜圖", "SceneA/SceneA", "SceneA/SceneB")
+        assert first_line(_run(root, "SceneA/SceneB")).startswith("[PASS]"), "「資料夾/檔名」"
+        assert first_line(_run(root, os.path.join(root, "maps", "SceneA", "SceneA.geojson"))).startswith("[PASS]"), ".geojson 的路徑"
+        os.remove(os.path.join(root, "maps", "active.yaml"))
+        assert_error(_run(root), "沒有選用的地圖", "RMF_MAPS_DIR")
+    with tempfile.TemporaryDirectory(prefix="site_map_") as root:
+        _scene(root, with_image=False)
+        out = _run(root)
+        assert first_line(out).startswith("[PASS]") and "沒有地圖 YAML" in out and "量不到" in out, out[:600]
+        with open(os.path.join(root, "maps", "SceneA", "SceneA.geojson"), "w", encoding="utf-8") as f:
+            f.write('{"type": "Feature"}')
+        assert_error(_run(root), "拓譜圖讀不到", "下一步")
+        with open(os.path.join(root, "maps", "SceneA", "SceneA.geojson"), "w", encoding="utf-8") as f:
+            json.dump({"type": "FeatureCollection", "features": [
+                {"type": "Feature", "geometry": {"type": "Point", "coordinates": [0, 0]}, "properties": {"id": 1}}]}, f)
+        assert_error(_run(root), "沒有任何路段", "下一步")
+
+
+def _real_snapshot():
+    """使用者的地圖套件在固定的 commit 選用的那一張 → 專案外的快照目錄（maps/active.yaml 與那個場域的檔案）；取不到回 None。"""
+    snap = os.path.expanduser(os.path.join("~", "cah_eval", "map_snapshots", REAL_COMMIT))
+    if os.path.isfile(os.path.join(snap, "maps", "active.yaml")):
+        return snap
+    if not os.path.isdir(os.path.join(REAL_REPO, ".git")):
+        return None
+
+    def show(rel):
+        r = subprocess.run(["git", "-C", REAL_REPO, "show", f"{REAL_COMMIT}:{REAL_MAPS}/{rel}"], capture_output=True, timeout=60)
+        return r.stdout if r.returncode == 0 else None
+    active = show("active.yaml")
+    if active is None:
+        return None
+    sys.path.insert(0, SCRIPTS)
+    import site_map_cmd
+    y = site_map_cmd._yaml_scalars(active.decode("utf-8"))
+    scen = y.get("rmf.map_scenario")
+    listing = subprocess.run(["git", "-C", REAL_REPO, "ls-tree", "--name-only", REAL_COMMIT, f"{REAL_MAPS}/{scen}/"],
+                             capture_output=True, text=True, timeout=60).stdout.split()
+    tmp = snap + ".part"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(os.path.join(tmp, "maps", scen))
+    with open(os.path.join(tmp, "maps", "active.yaml"), "wb") as f:
+        f.write(active)
+    for full in listing:
+        name = os.path.basename(full)
+        if name.endswith((".geojson", ".yaml", ".pgm", ".png")):
+            data = show(f"{scen}/{name}")
+            if data is not None:
+                with open(os.path.join(tmp, "maps", scen, name), "wb") as f:
+                    f.write(data)
+    os.replace(tmp, snap)
+    return snap
+
+
+def t_site_map_real():
+    """真的場域（使用者的地圖套件在固定的 commit，快照在專案外）：人畫的每一個交通管制區都是程式算的一個分支、能不能停等跟「分支到底」一致、不一致 0"""
+    snap = _real_snapshot()
+    if not snap:
+        raise SkipTest(f"取不到使用者的地圖套件（{REAL_REPO} 的 {REAL_COMMIT}）")
+    sm = _module()
+    os.environ["RMF_MAPS_DIR"] = snap
+    try:
+        path, err = sm.locate(None)
+    finally:
+        os.environ.pop("RMF_MAPS_DIR", None)
+    assert err is None, err
+    m = sm.load(path)
+    f = sm.facts(m)
+    assert f["zones"] and all(any(r["zone"] is z for r in f["regions"]) for z in f["zones"]), \
+        [z["name"] for z in f["zones"] if not any(r["zone"] is z for r in f["regions"])]
+    labeled = [i for i in f["nodes"] if m["points"][i]["props"].get("can_wait") is not None]
+    wrong = [i for i in labeled if (m["points"][i]["props"]["can_wait"] is True) != (f["deg"][i] == 1)]
+    assert labeled and not wrong, ("能不能停等跟分支到底不一致", wrong)
+    assert f["issues"] == [], f["issues"]
