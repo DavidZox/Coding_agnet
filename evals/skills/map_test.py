@@ -78,7 +78,10 @@ def _scene(root, with_image=True, extra_geojson=False):
     if extra_geojson:
         shutil.copy(os.path.join(d, "SceneA.geojson"), os.path.join(d, "SceneB.geojson"))
     if with_image:
-        px = bytearray(W * H)                         # 0＝障礙
+        px = bytearray(W * H)                         # 0＝障礙；左下角一塊 205＝沒掃到
+        for r in range(H - 20, H):
+            for c in range(0, 20):
+                px[r * W + c] = 205
         for x0, y0, x1, y1 in CORRIDORS:
             for r in range(H):
                 y = (H - 1 - r) * RES
@@ -129,6 +132,9 @@ def t_site_map_facts():
         width = {frozenset((e["a"], e["b"])): e["width"] for e in m["edges"]}
         assert 0.85 <= width[frozenset((11, 12))] <= 0.95 and 0.75 <= width[frozenset((6, 21))] <= 0.85, width
         assert width[frozenset((1, 2))] >= 1.95 and 1.45 <= width[frozenset((4, 31))] <= 1.55, "主幹 2.0、待命 1.5（路的盡頭的牆不算）"
+        cls = m["occ"]["cls"]
+        assert cls.count(2) == 400 and cls.count(0) > 0 and cls.count(1) > 0 and sm._is_free(m["occ"], 0.1, 0.1) is False, \
+            "沒掃到（205）跟障礙分開記（畫圖用），量寬度時一樣當障礙"
         issues = "\n".join(f["issues"])
         assert len(f["issues"]) == 5, f["issues"]
         for want in ("12 甲站2：標成可以停下來等，但它連 2 條路段——別台要經過", "管制區「充電區」：容量 3 台，比裡面的站（2 個）多",

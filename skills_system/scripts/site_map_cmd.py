@@ -214,7 +214,7 @@ def _map_yaml(geojson):
 
 
 def _occupancy(yaml_path, y):
-    """地圖 YAML → {res, ox, oy, w, h, free: bytes（1＝空地）}；讀不到回 (None, 原因)。"""
+    """地圖 YAML → {res, ox, oy, w, h, free: bytes（1＝空地）, cls: bytes（0 空地、1 障礙、2 沒掃到；畫圖用）}；讀不到回 (None, 原因)。"""
     img = os.path.join(os.path.dirname(yaml_path), y["image"])
     if not os.path.isfile(img):
         return None, f"地圖 YAML 寫的占據地圖 {y['image']} 不在"
@@ -224,12 +224,13 @@ def _occupancy(yaml_path, y):
         return None, f"占據地圖讀不到（{type(e).__name__}: {e}）"
     origin = [float(t) for t in y.get("origin", "[0, 0, 0]").strip("[]").split(",")[:2]]
     neg = y.get("negate", "0").strip() in ("1", "true", "True")
-    fre = float(y.get("free_thresh", 0.196))
-    free = bytearray(w * h)
+    occ_t, fre = float(y.get("occupied_thresh", 0.65)), float(y.get("free_thresh", 0.196))
+    free, cls = bytearray(w * h), bytearray(w * h)
     for k, v in enumerate(vals):
         p = v / 255.0 if neg else (255 - v) / 255.0
-        free[k] = 1 if p < fre else 0      # 佔用與未知都當障礙
-    return {"res": float(y["resolution"]), "ox": origin[0], "oy": origin[1], "w": w, "h": h, "free": bytes(free),
+        free[k] = 1 if p < fre else 0      # 量寬度：佔用與未知都當障礙
+        cls[k] = 0 if p < fre else (1 if p > occ_t else 2)
+    return {"res": float(y["resolution"]), "ox": origin[0], "oy": origin[1], "w": w, "h": h, "free": bytes(free), "cls": bytes(cls),
             "image": os.path.basename(img)}, None
 
 
@@ -654,6 +655,9 @@ def local(m, f, focus, radius=RADIUS_M):
     return out
 
 # ---------------------------------------------------------------- 給人看的圖
+_TONES = (255, 50, 175)          # 畫圖：空地白、障礙深、沒掃到淺灰（地圖外也是沒掃到）
+
+
 def _font(size):
     from PIL import ImageFont
     for fp in ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"):
@@ -671,7 +675,7 @@ def render(m, f, out):
     occ, pts = m["occ"], m["points"]
     s = 4 if occ and max(occ["w"], occ["h"]) <= 500 else 2
     if occ:
-        img = Image.frombytes("L", (occ["w"], occ["h"]), bytes(255 if v else 60 for v in occ["free"])).convert("RGB")
+        img = Image.frombytes("L", (occ["w"], occ["h"]), bytes(_TONES[v] for v in occ["cls"])).convert("RGB")
         img = img.resize((occ["w"] * s, occ["h"] * s), Image.NEAREST)
         res, ox, oy, h = occ["res"], occ["ox"], occ["oy"], occ["h"]
     else:
@@ -739,11 +743,11 @@ def render_local(m, f, loc, out, size=800):
     scale = size / (2 * rad)
     layer = Image.new("RGB", (size, size), (110, 110, 110))
     if occ:
-        full = Image.frombytes("L", (occ["w"], occ["h"]), bytes(255 if v else 60 for v in occ["free"]))
+        full = Image.frombytes("L", (occ["w"], occ["h"]), bytes(_TONES[v] for v in occ["cls"]))
         cells = max(1, int(round(2 * rad / occ["res"])))
         c0 = int((x0 - rad - occ["ox"]) / occ["res"])
         r0 = occ["h"] - 1 - int((y0 + rad - occ["oy"]) / occ["res"])
-        region = Image.new("L", (cells, cells), 60)
+        region = Image.new("L", (cells, cells), _TONES[2])
         region.paste(full, (-c0, -r0))
         layer = region.resize((size, size), Image.NEAREST).convert("RGB")
     font, small = _font(22), _font(18)
@@ -783,7 +787,10 @@ def render_local(m, f, loc, out, size=800):
         if z["props"].get("type") == "traffic_zone" and len(z["ring"]) >= 3:
             ring = [px(x, y) for x, y in z["ring"]]
             dr.line(ring + ring[:1], fill=(30, 150, 60), width=3)
-            zone_labels.append((z["props"].get("name") or "", min(p[0] for p in ring), max(p[1] for p in ring)))
+            vx0, vx1 = max(0, min(p[0] for p in ring)), min(size, max(p[0] for p in ring))
+            vy0, vy1 = max(0, min(p[1] for p in ring)), min(size, max(p[1] for p in ring))
+            if vx1 - vx0 > 20 and vy1 - vy0 > 10:          # 只標看得到的區域，名稱放在看得到的那一塊的左下角
+                zone_labels.append((z["props"].get("name") or "", vx0, vy1))
     narrow = {frozenset((e["a"], e["b"])) for e in f["narrow"]}
     for e in m["edges"]:
         color = (240, 140, 20) if frozenset((e["a"], e["b"])) in narrow else (30, 90, 220)
@@ -968,11 +975,11 @@ def execute(argv):
         radius = min(20.0, max(opts["radius"], focus.get("extent", 0) + 1))
         loc = local(m, f, focus, radius)
         png = render_local(m, f, loc, os.path.join(logs, f"{stem}-at-{stamp}.png"))
-        return local_report(m, f, loc) + (f"\n圖（焦點附近放大：紫色是焦點與朝向、窄的路段橘色、管制區綠框、禁行區紅框）：{png}" if png
+        return local_report(m, f, loc) + (f"\n圖（焦點附近放大：白是空地、深色是障礙、淺灰是沒掃到；紫色是焦點與朝向、窄的路段橘色、管制區綠框、禁行區紅色）：{png}" if png
                                           else "\n（沒有 Pillow，沒有畫圖）")
     text = report(m, f)
     png = render(m, f, os.path.join(logs, f"{stem}-{stamp}.png"))
-    return text + (f"\n圖（地圖＋路網，窄的路段是橘色、管制區是綠框）：{png}" if png else "\n（沒有 Pillow，沒有畫圖）")
+    return text + (f"\n圖（地圖＋路網；白是空地、深色是障礙、淺灰是沒掃到；窄的路段是橘色、管制區是綠框）：{png}" if png else "\n（沒有 Pillow，沒有畫圖）")
 
 
 def main():
