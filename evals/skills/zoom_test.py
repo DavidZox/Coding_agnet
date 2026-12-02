@@ -102,7 +102,7 @@ class _Fake:
                 msgs = body.get("messages") or [{}]
                 imgs = [Image.open(io.BytesIO(base64.b64decode(b))).convert("RGB") for b in msgs[-1].get("images") or []]
                 fake.seen.append({"system": msgs[0].get("content") if msgs[0].get("role") == "system" else "", "user": msgs[-1].get("content") or "",
-                                  "sizes": [im.size for im in imgs]})
+                                  "sizes": [im.size for im in imgs], "model": body.get("model")})
                 act = fake.actions.pop(0) if fake.actions else "enough"
                 data = json.dumps({"model": body.get("model"), "created_at": "2026-12-02T00:00:00Z",
                                    "message": {"role": "assistant", "content": reply(act, imgs)}, "done": True}).encode()
@@ -124,11 +124,11 @@ class _Fake:
         self.server.server_close()
 
 
-def _zoom_run(actions, *args, d=None):
-    """假 Ollama 照 actions 回，執行 image_zoom → (輸出, 假 Ollama, 存檔的目錄或 None)。"""
+def _zoom_run(actions, *args, d=None, env=None):
+    """假 Ollama 照 actions 回，執行 image_zoom（env＝另外的環境變數）→ (輸出, 假 Ollama, 存檔的目錄或 None)。"""
     fake = _Fake(actions)
     try:
-        out = run_script("image_zoom_cmd.py", *args, cwd=d, env={"OLLAMA_HOST": fake.url})[1]
+        out = run_script("image_zoom_cmd.py", *args, cwd=d, env=dict(env or {}, OLLAMA_HOST=fake.url))[1]
     finally:
         fake.close()
     m = re.search(r"存檔：?(\S+?)）?$", out.strip().splitlines()[-1]) if out.strip() else None
@@ -394,6 +394,39 @@ def t_zoom_map():
                     os.remove(os.path.join(os.path.dirname(png), x))
 
 
+def t_zoom_boxes_again():
+    """有放大時框先只給放大的圖問；放大的圖上沒有可以用的框 → 整張＋放大的圖再問一次（框照整張＋放大的那一組換算，〈經過〉寫出來），
+    還是沒有就寫沒有框。模型：沒設 VISION_MODEL 用 26b（ZOOM_MODEL），有設照設的"""
+    _need()
+    d = tempfile.mkdtemp(prefix="zoom_")
+    jdirs = []
+    try:
+        _photo(os.path.join(d, "shot.png"), (3000, 2000), (1500, 1700))
+        out, fake, jdir = _zoom_run(["dot", "enough", {"answer": "紅點在這裡"}, {"boxes": []}, "box_dot"], "shot.png", "紅點在哪", d=d,
+                                    env={"VISION_MODEL": ""})
+        jdirs.append(jdir)
+        assert "## 位置（1 個；程式從框換算成原圖的像素）" in out and "- 紅點：圖 2，原圖" in out, out
+        cx, cy = _center(out)
+        assert abs(cx - 1500) <= 3 and abs(cy - 1700) <= 3, ("再問一次的框照整張＋放大的那一組換算", cx, cy, out)
+        assert len(fake.seen) == 5 and len(fake.seen[3]["sizes"]) == 1 and len(fake.seen[4]["sizes"]) == 2, ("先只給放大的，再給整張＋放大的", fake.seen)
+        assert "圖 1：整張圖（全貌；細節看後面放大的圖）" in fake.seen[4]["user"] and "你剛才的回答：紅點在這裡" in fake.seen[4]["user"] \
+            and "圖 1 是整張" in fake.seen[4]["user"], fake.seen[4]["user"]
+        assert "- 框：放大的圖上沒有框出東西，用整張＋放大的圖再框一次" in out and "秒、gemma4:26b）" in out, out
+        assert {x["model"] for x in fake.seen} == {"gemma4:26b"}, ("沒設 VISION_MODEL 用 26b", fake.seen)
+        with open(os.path.join(jdir, "calls.jsonl"), encoding="utf-8") as fh:
+            assert [json.loads(line)["step"] for line in fh] == ["pick", "pick", "answer", "boxes", "boxes_all"]
+        out, fake, jdir = _zoom_run(["dot", "enough", {"answer": "看不到"}, {"boxes": []}, {"boxes": []}], "shot.png", "紅點在哪", d=d,
+                                    env={"VISION_MODEL": "gemma4:e4b"})
+        jdirs.append(jdir)
+        assert "## 位置（0 個" in out and "- 沒有框" in out and "再框一次" in out and len(fake.seen) == 5, ("兩次都沒有：照實寫沒有框", out)
+        assert {x["model"] for x in fake.seen} == {"gemma4:e4b"} and "秒、gemma4:e4b）" in out, ("有設照設的", fake.seen)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+        for j in jdirs:
+            if j:
+                shutil.rmtree(j, ignore_errors=True)
+
+
 def t_zoom_rebox_find():
     """回答的框在放大的圖裡碰到邊：用上一層的圖重框（換成重框的位置，寫進〈注意〉）；--find 一定要找的：程式數（同一個東西在整張與放大的圖都框了只算一個）、
     列位置，回答說「沒有人、車輛」卻框出了的寫進〈注意〉；沒給 --find 不多問"""
@@ -409,15 +442,15 @@ def t_zoom_rebox_find():
         assert len(fake.seen) == 5 and len(fake.seen[4]["sizes"]) == 1 and "碰到畫面的邊" in fake.seen[4]["user"], fake.seen[4]
         cx, cy = _center(out)
         assert abs(cx - 1500) <= 6 and abs(cy - 1700) <= 6, ("重框的位置換回原圖", cx, cy)
-        out, fake, jdir = _zoom_run(["dot", "enough", {"answer": "前方沒有人、車輛或其他會動的東西。"}, {"boxes": []}, "find_dot"],
+        out, fake, jdir = _zoom_run(["dot", "enough", {"answer": "前方沒有人、車輛或其他會動的東西。"}, {"boxes": []}, {"boxes": []}, "find_dot"],
                                     "shot.png", "前方通道的狀況", "--find", "人,車輛", d=d)
         jdirs.append(jdir)
         assert "## 一定要找的（程式數的：人 1 個、車輛 1 個）" in out and out.count("- 人：圖") == 1 and "- 車輛：圖 1" in out, out
         assert "回答說沒有「人」，但框出了 1 個" in out and "回答說沒有「車輛」，但框出了 1 個" in out, out
-        assert "把圖上所有的「人、車輛」都框出來" in fake.seen[4]["user"] and len(fake.seen[4]["sizes"]) == 2, fake.seen[4]
+        assert "把圖上所有的「人、車輛」都框出來" in fake.seen[5]["user"] and len(fake.seen[5]["sizes"]) == 2, fake.seen[5]
         x, y = _center(out.split("## 一定要找的", 1)[1])
         assert abs(x - 1500) <= 6 and abs(y - 1700) <= 6, ("一定要找的位置換回原圖", x, y)
-        out, fake, jdir = _zoom_run(["dot", "enough", {"answer": "左邊有一台機器人。"}, {"boxes": []}, "find_dot"],
+        out, fake, jdir = _zoom_run(["dot", "enough", {"answer": "左邊有一台機器人。"}, {"boxes": []}, {"boxes": []}, "find_dot"],
                                     "shot.png", "前方通道的狀況", "--find", "人", d=d)
         jdirs.append(jdir)
         assert "## 一定要找的（程式數的：人 1 個）" in out and "回答說沒有" not in out, ("「機器人」不算說沒有人", out)

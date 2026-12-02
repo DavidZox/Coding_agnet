@@ -12,7 +12,7 @@ title 切塊放大（image_zoom）：模型只挑格子、回答、框東西；�
 
 |呼叫的一方（領域 session 或使用者）|
 |程式（vision/zoom.py、image_zoom_cmd.py）|
-|視覺模型（VISION_MODEL）|
+|視覺模型（VISION_MODEL，沒設用 26b）|
 
 |呼叫的一方（領域 session 或使用者）|
 start
@@ -26,7 +26,7 @@ repeat
   :這一張切成 3×3，畫黃色的格線與編號（看過的灰掉）；
   地圖的第一張另外可以挑障礙的分塊（B1、B2…）；
   下面一條：小的整張（紅框是現在的位置）與經過; <<#DAE8FC>>
-  |視覺模型（VISION_MODEL）|
+  |視覺模型（VISION_MODEL，沒設用 26b）|
   :挑要放大的編號（可以好幾個），
   或「夠清楚了」、「這裡面沒有」，附一句理由; <<#FFE6CC>>
   |程式（vision/zoom.py、image_zoom_cmd.py）|
@@ -38,7 +38,7 @@ repeat while (還要再放大？\n不到 3 層、還沒到原圖的細度、\n�
 ->否;
 :回答用的圖：圖 1 是整張（全貌），
 圖 2 起是放大的（不畫格子）; <<#DAE8FC>>
-|視覺模型（VISION_MODEL）|
+|視覺模型（VISION_MODEL，沒設用 26b）|
 :文字的回答（不自己估距離、座標）; <<#FFE6CC>>
 :只看放大的圖，框出問題要找的、
 回答提到的東西; <<#FFE6CC>>
@@ -49,15 +49,23 @@ end note
 |程式（vision/zoom.py、image_zoom_cmd.py）|
 :核對框（第幾張圖、四個數、中心在畫面裡），
 換回原圖的像素（地圖：公尺與離焦點多遠）; <<#D5E8D4>>
+if (放大的圖上一個可以用的框都沒有？) then (是)
+  |視覺模型（VISION_MODEL，沒設用 26b）|
+  :整張＋放大的圖再框一次
+  （一個工作一次）; <<#FFF2CC>>
+  |程式（vision/zoom.py、image_zoom_cmd.py）|
+  :照樣核對、換算; <<#D5E8D4>>
+else (否)
+endif
 if (框碰到放大的那一張的邊？) then (是：可能被切掉)
-  |視覺模型（VISION_MODEL）|
+  |視覺模型（VISION_MODEL，沒設用 26b）|
   :在上一層的圖重框
   （一個工作最多 3 個）; <<#FFF2CC>>
   |程式（vision/zoom.py、image_zoom_cmd.py）|
 else (否)
 endif
 if (有 --find？) then (有)
-  |視覺模型（VISION_MODEL）|
+  |視覺模型（VISION_MODEL，沒設用 26b）|
   :在回答用的全部的圖上框出每一個
   指定種類的東西（只能填清單裡的種類）; <<#FFE6CC>>
   |程式（vision/zoom.py、image_zoom_cmd.py）|

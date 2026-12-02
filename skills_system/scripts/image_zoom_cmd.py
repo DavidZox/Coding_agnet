@@ -4,7 +4,7 @@
 MAX_DEPTH 層為止，最後把挑好的圖（一張或幾張，前面一定附上整張）和問題一起給模型回答，它框的東西由程式換回原圖的像素（碰到邊的用上一層重框）；
 --find 給了一定要找的東西時另外框出每一個、由程式數與核對——流程與給模型的圖在 vision/zoom.py（run），
 給模型的字在 prompts/vision/zoom.md。這裡是技能的外殼：參數、讀圖、來源（site_map 的局部圖——旁邊有同名的 .json——用 site_map 重畫、換成地圖座標
-（公尺）與離焦點多遠，第一張另外可以挑障礙的分塊 B1、B2…）、呼叫模型（vision 的 analyze，VISION_MODEL）、存檔（logs/image_zoom_jobs/<編號>/：job.json、
+（公尺）與離焦點多遠，第一張另外可以挑障礙的分塊 B1、B2…）、呼叫模型（vision 的 analyze；VISION_MODEL，沒設用 ZOOM_MODEL）、存檔（logs/image_zoom_jobs/<編號>/：job.json、
 calls.jsonl、view*.png、final*.png）與給模型的文字。整個技能 TIMEOUT_SECONDS 秒。
 """
 import json
@@ -20,6 +20,7 @@ for _p in (_HERE, _PROJECT_ROOT):
         sys.path.insert(0, _p)
 import _path_common as pc  # noqa: E402
 
+ZOOM_MODEL = "gemma4:26b"        # 沒設 VISION_MODEL 時用的視覺模型：切塊放大量過 e4b 只有 26b 的三到五成（設計筆記 2.131）；image_inspect、附圖的提取照舊
 TIMEOUT_SECONDS = 300            # 整個技能（每一次呼叫的逾時照剩下的時間給）；必須低於 Agent_Runner.TOOL_EXEC_TIMEOUT (600)
 JOBS = os.path.join(_PROJECT_ROOT, "logs", "image_zoom_jobs")
 USAGE = ("用法: scripts/image_zoom_cmd.py <影像檔> \"<問題>\" [--find 種類,種類]\n"
@@ -111,7 +112,7 @@ def _next(msg):
     if "無法連線" in msg or "connect" in msg.lower():
         return "請使用者啟動 Ollama（ollama serve）；不要重試"
     if "模型不存在" in msg or "ollama pull" in msg:
-        return "請使用者先下載視覺模型（訊息裡的 ollama pull 指令）；不要重試"
+        return "請使用者先下載視覺模型（訊息裡的 ollama pull 指令），或改用 image_inspect 看整張；不要重試"
     if "逾時" in msg:
         return "改問更具體的問題，或請使用者先裁切出要看的那一部分"
     if "超過上限" in msg:
@@ -153,7 +154,7 @@ def _report(src, job, jdir):
         lines.append(f"## 一定要找的（程式數的：{counts}）")
         lines += [f"- {f['kind']}：圖 {f['image']}，{_where_text(src, f)}" for f in job["found"]] or ["- 都沒有找到"]
     depth = max(views[n]["depth"] for n in job["finals"])
-    lines.append(f"## 經過（放大 {depth} 層、模型呼叫 {job['calls']} 次、{job['seconds']} 秒）")
+    lines.append(f"## 經過（放大 {depth} 層、模型呼叫 {job['calls']} 次、{job['seconds']} 秒、{job['model']}）")
     for v in views:
         where = zoom.where(v, views, w0) + ("" if v["depth"] else f"（{size}）")
         for a in v["asks"]:
@@ -162,6 +163,8 @@ def _report(src, job, jdir):
             lines.append(f"- {where}：{did}——{a['why']}")
     for k, n in enumerate(job["shown"], 1):
         lines.append(f"- {zoom.where(views[n], views, w0)}{'（到原圖的細度）' if views[n]['limit'] else ''}：回答（圖 {k}）")
+    if job["boxes_again"]:
+        lines.append("- 框：放大的圖上沒有框出東西，用整張＋放大的圖再框一次")
     if job["notes"]:
         lines += ["## 注意"] + [f"- {x}" for x in job["notes"]]
     lines += ["## 圖"] + [f"- 圖 {k}：{views[n]['final_png']}" for k, n in enumerate(job["shown"], 1)]
@@ -203,11 +206,11 @@ def zoom_job(image, question, options=None, max_depth=None, find=None):
     except (OSError, ValueError, KeyError, TypeError) as e:
         return (f"[ERROR] {os.path.splitext(path)[0]}.json 是 site_map 的局部圖的紀錄，但照它重畫不了（{type(e).__name__}: {e}）。"
                 f"下一步：用 site_map --at 重新畫一張；或把 .json 移開，當成一般的圖看。"), None
-    calls = []
+    calls, model = [], os.environ.get("VISION_MODEL") or ZOOM_MODEL
 
     def ask(step, system, user, images, schema, timeout):
         t = time.time()
-        raw = analyze(images, user, system_prompt=system, format=schema, options=options, timeout=int(timeout))
+        raw = analyze(images, user, model=model, system_prompt=system, format=schema, options=options, timeout=int(timeout))
         calls.append(step)
         store.append(jid, "calls.jsonl", {"step": step, "system": system, "user": user, "response": raw, "seconds": round(time.time() - t, 2)})
         try:
@@ -225,7 +228,7 @@ def zoom_job(image, question, options=None, max_depth=None, find=None):
     except VisionError as e:
         store.save({"id": jid, "image": path, "question": question, "error": str(e)})
         return f"[ERROR] {e}。下一步：{_next(str(e))}。（存檔：{store.path(jid)}）", None
-    job.update(id=jid, image=path, question=question, mode=src.kind, calls=len(calls), seconds=round(time.time() - t0, 1))
+    job.update(id=jid, image=path, question=question, mode=src.kind, model=model, calls=len(calls), seconds=round(time.time() - t0, 1))
     store.save(dict(job, views=[{k: x for k, x in v.items() if k not in ("content", "blocks")} for v in job["views"]]))
     return _report(src, job, store.path(jid)), job
 

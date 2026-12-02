@@ -313,7 +313,8 @@ def run(src, question, ask, save, deadline, max_depth=None, find=None):
     """切塊、挑、放大、回答的整個過程。ask(step, system, user, images, schema, timeout) → dict 或 None；save(檔名, 圖) → 路徑；
     deadline＝time.time() 的期限；max_depth＝最多放大幾層（0＝一次看整張直接回答）；find＝一定要找的東西（種類的清單，給了才多問一次）。
     → {"views"（每一張：從哪一張來、怎麼來的、範圍、每一次挑了什麼）, "finals"（最後放大的是哪幾張）, "shown"（回答時給的圖：整張＋放大的）,
-    "answer", "boxes"（換回原圖座標；重框的記 rebox）, "notes", "find", "found"（一定要找的：每一個的種類與位置）}。"""
+    "answer", "boxes"（換回原圖座標；重框的記 rebox）, "boxes_again"（放大的圖上沒有框，用整張＋放大的圖再問過）, "notes", "find",
+    "found"（一定要找的：每一個的種類與位置）}。"""
     max_depth = MAX_DEPTH if max_depth is None else max_depth
     root = dict(src.first(), n=0, parent=None, depth=0, label=_p("label_root"), came_from=[], asks=[])
     root["limit"] = span(root["rect"]) <= src.min_size
@@ -399,19 +400,29 @@ def run(src, question, ask, save, deadline, max_depth=None, find=None):
     one = len(shown) == 1
     reply = ask("answer", _p("answer_system"), _p("answer" if one else "answer_text", question=question, images="\n".join(lines)), imgs,
                 ANSWER_SCHEMA if one else TEXT_SCHEMA, max(10, deadline - time.time()))
-    raw, box_views, box_imgs = (reply or {}).get("boxes"), shown, imgs
+
+    def take(raw, box_views, box_imgs):
+        """模型回的框 → 核對過、換回原圖座標的框（第幾張照回答用的圖 shown 算）。"""
+        out = []
+        for b in raw or []:
+            name = str(b.get("label") or "").strip() or "（沒有名稱）"
+            got = _box(b.get("image"), b.get("box_2d"), box_views, box_imgs, notes, name)
+            if got:
+                got["image"] += len(shown) - len(box_views)
+                out.append(dict(got, label=name, box_2d=b["box_2d"], dist=src.dist(*got["center"])))
+        return out
+    boxes, boxes_again = take((reply or {}).get("boxes"), shown, imgs), False
     if not one and reply is not None:
+        said = str(reply.get("answer") or "")
         zlines = [_p("image_line", n=k, where=where(fv, views, w0)) for k, fv in enumerate(finals, 1)]
-        got_boxes = ask("boxes", _p("answer_system"), _p("boxes", question=question, answer=str(reply.get("answer") or ""), images="\n".join(zlines)),
+        got_boxes = ask("boxes", _p("answer_system"), _p("boxes", question=question, answer=said, images="\n".join(zlines)),
                         imgs[1:], BOXES_SCHEMA, max(10, deadline - time.time()))
-        raw, box_views, box_imgs = (got_boxes or {}).get("boxes"), finals, imgs[1:]
-    boxes = []
-    for b in raw or []:
-        name = str(b.get("label") or "").strip() or "（沒有名稱）"
-        got = _box(b.get("image"), b.get("box_2d"), box_views, box_imgs, notes, name)
-        if got:
-            got["image"] += len(shown) - len(box_views)
-            boxes.append(dict(got, label=name, box_2d=b["box_2d"], dist=src.dist(*got["center"])))
+        boxes = take((got_boxes or {}).get("boxes"), finals, imgs[1:])
+        if not boxes:      # 放大的圖上沒有可以用的框（回空的、不能用、都被略過）：整張＋放大的圖再問一次，一個工作一次
+            boxes_again = True
+            got_boxes = ask("boxes_all", _p("answer_system"), _p("boxes_all", question=question, answer=said, images="\n".join(lines)),
+                            imgs, BOXES_SCHEMA, max(10, deadline - time.time()))
+            boxes = take((got_boxes or {}).get("boxes"), shown, imgs)
     reboxed = 0
     for b in boxes:
         fv = shown[b["image"] - 1]
@@ -449,7 +460,7 @@ def run(src, question, ask, save, deadline, max_depth=None, find=None):
             if count and _denies(text, kind):
                 notes.append(f"回答說沒有「{kind}」，但框出了 {count} 個（見〈一定要找的〉）")
     return {"views": views, "finals": [fv["n"] for fv in finals], "shown": [fv["n"] for fv in shown],
-            "answer": None if reply is None else str(reply.get("answer") or ""), "boxes": boxes, "notes": notes,
+            "answer": None if reply is None else str(reply.get("answer") or ""), "boxes": boxes, "boxes_again": boxes_again, "notes": notes,
             "find": list(find or []), "found": found}
 
 

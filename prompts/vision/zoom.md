@@ -1,4 +1,4 @@
-image_zoom（skills_system/scripts/image_zoom_cmd.py）給視覺模型的字：挑要放大的格子（pick*）、回答（answer*；有放大時文字 answer_text 與框 boxes 分開問）、
+image_zoom（skills_system/scripts/image_zoom_cmd.py）給視覺模型的字：挑要放大的格子（pick*）、回答（answer*；有放大時文字 answer_text 與框 boxes 分開問，放大的圖上沒有框時 boxes_all 用整張＋放大的圖再問一次）、
 碰到邊的重框（rebox）、一定要找的東西（find*）、圖下面那一條的說明（strip_*）、經過的寫法（label_*、where_*）。{名稱} 是程式填的值。
 
 <!-- @pick_system -->
@@ -44,6 +44,13 @@ image_zoom（skills_system/scripts/image_zoom_cmd.py）給視覺模型的字：�
 你剛才的回答：{answer}
 {images}
 在這幾張放大的圖上，框出問題要找的東西或回答裡提到的東西，每一個給一個框：image（第幾張圖，從 1 開始）、label（這是什麼，幾個字）、
+box_2d（[ymin, xmin, ymax, xmax]，0～1000，照那一張整張圖）。框東西本身，不要框旁邊的文字標籤、格子的編號或下面那一條說明；沒有要框的給空陣列。
+
+<!-- @boxes_all -->
+問題：{question}
+你剛才的回答：{answer}
+{images}
+在這幾張圖上（圖 1 是整張，後面是放大的），框出問題要找的東西或回答裡提到的東西，每一個給一個框：image（第幾張圖，從 1 開始）、label（這是什麼，幾個字）、
 box_2d（[ymin, xmin, ymax, xmax]，0～1000，照那一張整張圖）。框東西本身，不要框旁邊的文字標籤、格子的編號或下面那一條說明；沒有要框的給空陣列。
 
 <!-- @rebox -->
