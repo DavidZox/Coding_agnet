@@ -376,7 +376,11 @@ def apply_decision(action, events):
     if mode == "guard":
         if action == "y":
             events.append({"channel": "system", "text": f"✅ 你已同意執行 {guard['skill']}。"})
-            outcome = _handle_tool_result(agent.run_tool(parsed, approved=True), events)
+            result = agent.run_tool(parsed, approved=True)
+            if agent.domain_pending:        # 這個模型做不穩的問題先問（limit_check）：等回答
+                _await_domain(result, parsed, events)
+                return "await"
+            outcome = _handle_tool_result(result, events)
             return "stop" if outcome == "end" else outcome
         agent.messages.append({'role': 'user', 'content': tool_result_message(agent.guard_denied_text(guard), parsed["action"])})
         events.append({"channel": "system", "text": f"🚫 已拒絕執行 {guard['skill']}，這個動作沒有執行；請告訴 AI 要怎麼調整。"})

@@ -28,7 +28,7 @@
   回報的總數照它寫、出處寫它的 #編號就過核對；
 - 狀態與上限：第一輪不是選領域、回覆不是 JSON、重選領域超過上限、技能用完上限；技能或輪數用到上限、還沒回報過時交回一次請它照做到的回報
   （這一輪只能回報、照舊核對、不再交回；回覆不能用的照做到的收尾；第 19 步的 (A)）；
-- 模型的硬限制（agent_core/limits.py，硬限制第二輪）：e4b 收到好幾個檔案裡的數量先問使用者、用完技能的上限改成做不完；26b 照舊；
+- 模型的硬限制（agent_core/limits.py，硬限制第二輪）：e4b 收到好幾個檔案裡的數量，這一回合第一次動手（主 session 的工具或交辦）之前先問使用者、用完技能的上限改成做不完；26b 照舊；
 - 確認關卡：停下來、主 session 轉問使用者（Web）、不同意 → [DENIED] 交給它接著做；
 - 長的結果照舊提煉（錨點是交辦的子目標與項目）；
 - 主 session 依報告回答的核對（出處不在報告 → 交回修一次；漏了報告這一項寫的編號或數字 → 交回修一次，名稱不核對）；同一個問題再交辦時
@@ -855,17 +855,21 @@ def main():
             assert job["status"] == "stopped" and job["answers"] and "回了 2 輪還沒有回報（上限），照做到的回報" in job["result"]["note"], job["result"]["note"]
 
         def t_model_limits():
-            # 硬限制第二輪（agent_core/limits.py）：e4b 收到「好幾個檔案裡的數量」→ 交辦時不開領域 session、先問使用者；回「否」照實說、這一回合再交辦擋下；
-            # 回「是」才開；26b 照舊交辦；e4b 用完技能的上限 → 不請它照做到的回報、主 session 收到做不完的說明、同一回合再交辦擋下；評測的紀錄另記 limit_asks
+            # 硬限制第二輪（agent_core/limits.py）：e4b 收到「好幾個檔案裡的數量」→ 這一回合第一次動手（主 session 的工具或交辦）之前先問使用者
+            # （（H1），框架討論紀錄第 2 節〈硬限制第二輪（續，定案）〉）：回「否」那個動作與之後的工具、交辦都不執行、照實說；回「是」執行那個動作、
+            # 同一回合不再問；Web 按「同意執行」之後才執行的工具也一樣先問；26b 照舊；e4b 用完技能的上限 → 不請它照做到的回報、主 session 收到
+            # 做不完的說明、同一回合再交辦擋下；評測的紀錄另記 limit_asks
             from agent_core import limits
             q = "pkg 裡哪些檔案呼叫了 alpha？各幾次、總共幾次？"
             assert limits.multi_file_count(q) and limits.multi_file_count("test/ 底下有幾個測試檔？")
             for t in ("容器裡有幾個 node？", "總共有幾個 topic？", "alpha 定義在哪個檔案的第幾行？", "這份數據裡發生了什麼？各在第幾秒？"):
                 assert not limits.multi_file_count(t), t
             assert limits.applies("gemma4:e4b", "multi_file_count") and limits.applies("gemma4:e4b", "cap_ask") and not limits.applies("gemma4:26b", "cap_ask")
+            ls = {"thought": "自己數", "reply": "", "action": {"command": "scripts/ls_cmd.py", "args": "pkg"}}
             saved = agent.model
             try:
                 agent.model = "gemma4:e4b"
+                # 第一個動作是交辦：不開領域 session，先問
                 fake = FakeChat(main=[task("數 pkg 裡呼叫 alpha 的次數", [q]), task("再數一次", [q]), say("這類問題我常算錯，請指定一個檔案。")])
                 events, waiting = turn(q, fake)
                 assert waiting and agent.domain_pending and agent.domain_pending["kind"] == "limit", agent.domain_pending
@@ -877,15 +881,36 @@ def main():
                 flows.answer_domain_turn("否", events2)
                 shown = tools_of(events2)
                 assert not agent.domain_pending and agent._domain_turn["limit_stop"] == "declined"
-                assert any("使用者沒有要照樣查" in t for t in shown) and any("已經說不照樣查，沒有再交辦" in t for t in shown), shown
-                assert not [c for c in fake.calls if c["role"] == "session"] and agent._domain_turn["tasks"][0]["status"] == "declined"
-                # 回「是」才開領域 session（同一回合不再問）
-                fake = FakeChat(main=[task("數 pkg 裡呼叫 alpha 的次數", [q]), say("好")], session=[ds("domains", domains=["repo_analysis"])])
+                assert any("使用者沒有要照樣查" in t for t in shown) and any("已經說不照樣查，這個動作沒有執行" in t for t in shown), shown
+                assert not [c for c in fake.calls if c["role"] == "session"] and not agent._domain_turn["tasks"], "交辦沒有收下、也沒有開"
+                # 第一個動作是主 session 自己的工具（不交辦、自己數）：一樣先問、工具沒有執行；回「否」之後再用工具也不執行
+                fake = FakeChat(main=[ls, dict(ls), say("這類問題我常算錯，請指定一個檔案。")])
+                events, waiting = turn(q, fake)
+                assert waiting and agent.domain_pending["kind"] == "limit" and agent.domain_pending["parsed"]["action"]["command"] == "scripts/ls_cmd.py"
+                assert not any("mod.py" in t for t in tools_of(events)), "工具沒有執行"
+                events2 = []
+                flows.answer_domain_turn("否", events2)
+                shown = tools_of(events2)
+                assert not any("mod.py" in t for t in shown) and any("已經說不照樣查，這個動作沒有執行" in t for t in shown), shown
+                # 回「是」：執行停下來的那個工具；同一回合再交辦不再問、照常開領域 session
+                fake = FakeChat(main=[ls, task("數 pkg 裡呼叫 alpha 的次數", [q]), say("好")], session=[ds("domains", domains=["repo_analysis"])])
                 events, waiting = turn(q, fake)
                 assert waiting and agent.domain_pending["kind"] == "limit"
-                flows.answer_domain_turn("是", [])
-                assert not agent.domain_pending and agent._domain_turn["limit_ok"] and [c for c in fake.calls if c["role"] == "session"]
+                events2 = []
+                flows.answer_domain_turn("是", events2)
+                assert any("mod.py" in t for t in tools_of(events2)), ("回是：執行那個工具", tools_of(events2))
+                assert not agent.domain_pending and agent._domain_turn["limit_ok"] and [c for c in fake.calls if c["role"] == "session"], "同一回合不再問"
                 assert last_job()["status"] == "done"
+                # Web：按「同意執行」之後才執行的工具也一樣先問；回「否」不執行
+                mk = {"thought": "建目錄", "reply": "", "action": {"command": "scripts/file_ops_cmd.py", "args": "mkdir limit_dir"}}
+                fake = FakeChat(main=[mk, say("好")])
+                events, waiting = turn(q, fake)
+                assert waiting and flows.pending["mode"] == "guard", flows.pending.get("mode")
+                events2 = []
+                assert flows.apply_decision("y", events2) == "await" and agent.domain_pending["kind"] == "limit", agent.domain_pending
+                assert any(e["channel"] == "domain_ask" and e["kind"] == "limit" for e in events2)
+                flows.answer_domain_turn("否", [])
+                assert not agent.domain_pending and not os.path.exists(os.path.join(agent.current_cwd, "limit_dir")), "回否：沒有執行"
                 # 評測的紀錄：這個問題另記、不算確認關卡
                 fake = FakeChat(main=[task("數 pkg 裡呼叫 alpha 的次數", [q]), say("好")])
                 turn(q, fake)
@@ -901,17 +926,18 @@ def main():
                     events, _ = turn("alpha 在哪？", fake)
                 finally:
                     domain_session.DOMAIN_STEPS_MAX = steps
-                job = store_job = last_job()
+                job = last_job()
                 assert job["status"] == "stopped" and job.get("limit") == "cap_ask" and not job["answers"], (job["status"], job.get("limit"))
-                assert not any("請它照做到的回報一次" in b["why"] for b in store_job["blocked"]), "不請它照做到的回報"
+                assert not any("請它照做到的回報一次" in b["why"] for b in job["blocked"]), "不請它照做到的回報"
                 shown = tools_of(events)
                 assert any("超出這個模型一次做得完的範圍" in t for t in shown) and any("沒有再交辦" in t for t in shown), shown
                 assert agent._domain_turn["limit_stop"] == "too_big" and len(agent._domain_turn["tasks"]) == 1
-                # 26b：照舊交辦（不問）
+                # 26b：主 session 的工具與交辦都不問
                 agent.model = "gemma4:26b"
-                fake = FakeChat(main=[task("數 pkg 裡呼叫 alpha 的次數", [q]), say("好")], session=[ds("domains", domains=["repo_analysis"])])
+                fake = FakeChat(main=[ls, task("數 pkg 裡呼叫 alpha 的次數", [q]), say("好")], session=[ds("domains", domains=["repo_analysis"])])
                 events, waiting = turn(q, fake)
-                assert not agent.domain_pending and [c for c in fake.calls if c["role"] == "session"], "26b 沒有這條限制"
+                assert not agent.domain_pending and any("mod.py" in t for t in tools_of(events)), "26b 沒有這條限制"
+                assert [c for c in fake.calls if c["role"] == "session"]
             finally:
                 agent.model = saved
 
@@ -1724,7 +1750,8 @@ def main():
                          ("路徑有好幾個交回決定、0 筆照實交回", t_composite_need_and_empty), ("狀態與上限", t_states_limits),
                          ("技能或輪數用到上限、還沒回報過：交回一次請它照做到的回報（這一輪只能回報）、回報照舊核對、帶回主 session；"
                           "沒過核對的標出來不再交回；回覆不是 JSON 照做到的收尾", t_cap_report),
-                         ("模型的硬限制（e4b）：好幾個檔案裡的數量先問使用者（不開領域 session；否＝照實說、同一回合不再交辦；是＝才開）、"
+                         ("模型的硬限制（e4b）：好幾個檔案裡的數量在這一回合第一次動手（主 session 的工具或交辦）之前先問使用者"
+                          "（否＝那個動作與之後的工具、交辦都不執行、照實說；是＝執行那個動作、同一回合不再問；Web 同意執行之後的工具也問）、"
                           "用完技能的上限改成做不完（不請它回報、同一回合不再交辦）、26b 照舊、評測另記 limit_asks", t_model_limits),
                          ("領域的工具回連不到正在跑的系統：那個領域這一次交辦拿掉、交回重選、再選擋下、schema 不列、程式要的重選不算上限；別的錯誤照舊", t_domain_unreachable),
                          ("ROS 節點的參數與預設值：node_params 列出 C++ 與 Python 節點宣告參數的那幾行", t_node_params), ("確認關卡", t_guard), ("確認關卡寫出之前做過同樣的動作（領域 session 的說明與交回主模型的文字）", t_guard_previous_domain), ("使用者這一句話裡拒絕過的技能：換參數再選不再問、記成拒絕；查詢照常執行；同一回合再交辦也不問；下一句話照常問", t_denied_again), ("派工單的參數解析就錯時確認關卡不問（腳本自己會拒絕）", t_guard_send_parse_error), ("長的結果照舊提煉", t_long_output), ("再交辦帶著上一次的經過", t_previous),

@@ -177,8 +177,15 @@ class DispatchMixin:
 
     def run_tool(self, ai_response, approved=False, direct=False):
         """執行 AI 回覆的 action（見 _run_tool_once），再交給 note_tool_result 做卡住偵測：同一個回合裡同樣的動作得到同樣的
-        結果，第二次在回傳後面附提醒、第三次設 self.stuck（回合迴圈看到就停下來，見 turn_guard.py）。"""
+        結果，第二次在回傳後面附提醒、第三次設 self.stuck（回合迴圈看到就停下來，見 turn_guard.py）。
+        執行之前先看這個模型做不穩的問題（limit_check，硬限制第二輪：主 session 的工具與交辦都算，使用者直接指定的不看）——
+        要先問使用者時設 domain_pending、回等回答的說明，不執行（回答由 answer_domain 接回，「是」才執行這個動作）。"""
         parsed = ai_response if isinstance(ai_response, dict) else parse_agent_reply(ai_response)
+        stop = self.limit_check(parsed, approved) if parsed.get("action") and not direct else None
+        if stop is not None:
+            self.last_result_id = self.last_result_file = None
+            self.last_receipt = None
+            return stop
         return self.note_tool_result(parsed, self._run_tool_once(parsed, approved, direct))
 
     def _run_tool_once(self, ai_response, approved=False, direct=False):

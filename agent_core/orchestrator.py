@@ -300,25 +300,35 @@ class DomainMixin:
         if why:
             return "[ERROR] " + why
         turn = self._domain_turn
-        if turn.get("limit_stop"):              # 這一回合碰過這個模型的界線（使用者不照樣查、用完技能的上限）：不再交辦（硬限制第二輪）
-            return "[ERROR] " + _d("limit_declined_again" if turn["limit_stop"] == "declined" else "limit_too_big_again")
+        if turn.get("limit_stop") == "too_big":     # 這一回合的交辦用完技能的上限（這個模型一次做不完）：不再交辦（硬限制第二輪）
+            return "[ERROR] " + _d("limit_too_big_again")
         entry = {"key": [goal, items], "written": written, "goal": goal, "items": items, "background": background, "constraints": constraints,
                  "n": len(turn["tasks"]) + 1, "job": None, "status": None, "steps": "", "note": "", "report": "", "result_id": None,
                  "answered": [], "previous": self._previous()}
         turn["tasks"].append(entry)
         before = (self.current_cwd, self.container_cwd, self.target_container)
-        start = dict(question=self.current_task or goal, goal=goal, items=items, previous=entry["previous"], attempt=entry["n"],
-                     earlier=self._earlier_turns(), background=background, constraints=constraints, dropped=dropped, added=added,
-                     denied=self._turn_denied())
-        model = DOMAIN_MODEL or self.model
-        if limits.applies(model, "multi_file_count") and limits.multi_file_count(self.current_task) and not turn.get("limit_ok"):
-            # 這個模型做不穩的問題（好幾個檔案裡的數量）：不開領域 session，先問使用者要不要照樣查（同確認關卡：CLI、Web、評測照它回答；answer_domain）
-            question = _d("limit_count_question", model=model)
-            self.domain_pending = {"job": None, "kind": "limit", "question": question, "entry": entry, "before": before, "start": start}
-            entry["status"] = "limit"
-            return _d("limit_waiting", question=question)
-        job = domain_session.DomainSession(self, self.domain_registry()).start(start.pop("question"), **start)
+        job = domain_session.DomainSession(self, self.domain_registry()).start(self.current_task or goal, goal, items,
+                                                                               previous=entry["previous"], attempt=entry["n"],
+                                                                               earlier=self._earlier_turns(),
+                                                                               background=background, constraints=constraints,
+                                                                               dropped=dropped, added=added, denied=self._turn_denied())
         return self._task_finish(entry, job, before)
+
+    def limit_check(self, parsed, approved=False):
+        """主 session 這一回合要動手（主 session 的工具或交辦）之前：做事的模型做不穩的問題先問使用者（硬限制第二輪，agent_core/limits.py；
+        框架討論紀錄第 2 節〈硬限制第二輪（續，定案）〉）。第一次動手時問、每一回合最多一次，跟確認關卡同一套（CLI、Web、評測照它回答，answer_domain）；
+        使用者這一回合說不照樣查之後，工具與交辦都不執行。要停下來時回交給呼叫端的文字，不用停回 None。"""
+        turn = self._domain_turn
+        if turn.get("limit_stop") == "declined":
+            return "[ERROR] " + _d("limit_declined_again")
+        if turn.get("limit_ok") or not limits.multi_file_count(self.current_task):
+            return None
+        model = (DOMAIN_MODEL or self.model) if parsed["action"].get("task") else self.model     # 做事的模型：交辦是領域 session 的
+        if not limits.applies(model, "multi_file_count"):
+            return None
+        question = _d("limit_count_question", model=model)
+        self.domain_pending = {"job": None, "kind": "limit", "question": question, "parsed": parsed, "approved": approved}
+        return _d("limit_waiting", question=question)
 
     def _ask_items(self, items):
         """一輪還沒有收下的交辦時（框架討論紀錄第 34 輪的 W1b）：最新這一則的每一個問句（ask_sentences）只要有一段（ask_parts）不在 items，
@@ -467,15 +477,13 @@ class DomainMixin:
         if not p:
             return None
         text = (text or "").strip()
-        if p["kind"] == "limit":                # 這個模型做不穩的問題：回「是」才開領域 session，回別的就照實說（這一回合不再交辦）
+        if p["kind"] == "limit":                # 這個模型做不穩的問題：回「是」才執行停下來的那個動作，回別的就照實說（這一回合不再動手）
             self.domain_pending = None
             if text.lower() not in _YES:
                 return self._limit_declined(p)
             self._domain_turn["limit_ok"] = True
-            start = dict(p["start"])
-            job = domain_session.DomainSession(self, self.domain_registry()).start(start.pop("question"), **start)
-            out = self._task_finish(p["entry"], job, p["before"], prefix=_d("answered", answer=text))
-            return None if job["status"] == "need_user" else out
+            out = self.run_tool(p["parsed"], approved=p["approved"])
+            return None if self.domain_pending else out         # 交辦之後領域 session 停在確認關卡：接著問
         job = domain_session.DomainSession(self, self.domain_registry()).resume(p["job"], approve=text.lower() in _YES)
         if not job:
             self.domain_pending = None
@@ -499,8 +507,7 @@ class DomainMixin:
         return text if follow else DOMAIN_RESULT_HEAD + _d("cancelled")
 
     def _limit_declined(self, p):
-        """使用者不照樣查（或取消）這個模型做不穩的問題：交辦那一筆記下來、這一回合不再交辦，交回主模型照實說的說明。"""
-        p["entry"]["status"] = "declined"
+        """使用者不照樣查（或取消）這個模型做不穩的問題：停下來的那個動作不執行、這一回合不再動手，交回主模型照實說的說明。"""
         self._domain_turn["limit_stop"] = "declined"
         return DOMAIN_RESULT_HEAD + _d("limit_declined", question=p["question"])
 
