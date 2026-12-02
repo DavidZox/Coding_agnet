@@ -9,3 +9,4 @@
 ## 工具
 - [stt_engine](../tools/stt_engine.md)
 - [image_inspect](../tools/image_inspect.md)
+- [image_zoom](../tools/image_zoom.md)

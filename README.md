@@ -118,7 +118,7 @@ Web 左欄是對話，右欄是系統與工具回傳（另一個分頁是「📊
 | 容器（凍結；領域 `robotics_infra`） | `docker_containers`、`docker_images`、`docker_est`、`docker_open`、`docker_runcmd`、`docker_ctl`、`ROS2_workspace_env` |
 | ROS 2（容器內，凍結；領域 `robotics_infra`） | `ROS2_domain_id`、`ROS2_topic_list`、`ROS2_topic_echo`、`ROS2_node_list`、`ROS2_node_info`、`ROS2_param`、`ROS2_topic_pub` |
 | 調度系統（凍結；領域 `rmf_dispatch`） | `workpackage_send`、`workpackage_status`、`workpackage_cancel`、`overpending_cancel`、`semantic_map`（舊的介面，要拿掉）、`site_map`（場域地圖，讀地圖檔）、`rmf_handshake` |
-| 多模態（凍結；領域 `multimodal`） | `stt_engine`、`image_inspect` |
+| 多模態（凍結；領域 `multimodal`） | `stt_engine`、`image_inspect`、`image_zoom`（切塊放大：找小東西、看清楚某一部分） |
 | 工具結果存檔 | `result_recall`、`result_grep`、`result_view`、`result_list` |
 | 記憶 | `modify_memory`（用法寫在 `prompts/AGENT.md` 的記憶協議，不列在索引） |
 
@@ -161,7 +161,7 @@ Coding_agnet/            （資料夾名稱沿用；原本的 coding agent 已�
 │   ├── edg/             低階執行器的第 1 級修正
 │   └── vision/          附圖的影像提取
 ├── skills_system/       技能：SKILLS.md（索引）、tools/（規格）、scripts/（腳本與共用模組）、DOMAIN.md（領域清單）、repo_analysis/（領域：索引與有骨架的技能）、robotics_infra/、rmf_dispatch/、data_analysis/、multimodal/（凍結的工具登記成的領域：索引與〈做法〉）
-├── vision/              視覺模態：擷取、推論、提取、Web 的框選（web/）、sniper.py（獨立的框選小工具）
+├── vision/              視覺模態：擷取、推論、提取、切塊放大（zoom.py）、Web 的框選（web/）、sniper.py（獨立的框選小工具）
 ├── evals/               評測：chat/、skills/、analysis/、datagen/、ops/、extract/、repo/、edg/、domain/、integrity/、phase_check.py、baselines/；
 │                        results/（.gitignore）
 ├── doc/                 文件（現在的程式）；diagrams/（圖的 .puml）、images/（產生的 PNG）、archive/（第一～九輪的根因版本，只供閱讀）

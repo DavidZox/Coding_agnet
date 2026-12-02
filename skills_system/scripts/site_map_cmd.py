@@ -36,6 +36,7 @@ BLOCKS_MAX = 12                 # 焦點的局部：障礙的分塊最多列幾�
 ZOOM_PAD_M = 0.3                # 放大一塊障礙：外框外面再多看幾公尺
 ZOOM_MIN_M = 0.5                # 放大一塊障礙：半徑至少幾公尺
 ZOOM_MAX_M = RADIUS_M / 2       # 放大一塊障礙：至少放大兩倍；一塊太大時只放大它對著路段的那一處
+LOCAL_PX, PAD_PX = 800, 56      # 局部圖：地圖那一塊幾像素見方、四邊留白（寫座標）
 USAGE = ("用法: scripts/site_map_cmd.py [地圖] [--robot 公尺] [--at 焦點 [--radius 公尺] [--zoom 編號]]\n"
          "  地圖：不寫＝地圖庫選用的那一張；maps/ 底下的名稱（資料夾，或「資料夾/檔名」）；或 .geojson 的路徑\n"
          "  --robot：機器人的寬（公尺，預設 0.6；兩台並排要兩倍寬）\n"
@@ -772,7 +773,35 @@ def zoom_view(m, f, focus, blk):
             x1, y1, x2, y2, part = min(ax, fx), min(ay, fy), max(ax, fx), max(ay, fy), True
     center = {"x": (x1 + x2) / 2, "y": (y1 + y2) / 2, "yaw": None, "kind": "zoom", "label": f"障礙 {blk['id']}"}
     rad = max(ZOOM_MIN_M, max(x2 - x1, y2 - y1) / 2 + ZOOM_PAD_M)
-    return dict(local(m, f, center, rad), blocks=[blk], blocks_more=(0, 0.0), mark=focus, part=part)
+    return dict(local(m, f, center, rad), blocks=[blk], blocks_more=(0, 0.0), mark=focus, part=part, label_blocks=False)
+
+
+def local_frame(loc, size=LOCAL_PX):
+    """局部圖（render_local）上的像素跟地圖座標的關係（vision/zoom 的 frame）：地圖座標 = origin + (像素 − 地圖那一塊的左上角) × scale。"""
+    x0, y0, rad = loc["focus"]["x"], loc["focus"]["y"], loc["radius"]
+    return {"origin": [x0 - rad, y0 + rad], "scale": [2 * rad / size, -2 * rad / size], "area": [PAD_PX, PAD_PX, size, size]}
+
+
+def lane_tags(m, loc, size=LOCAL_PX):
+    """局部圖上兩端沒有都在畫面裡的路段：在看得到的那一段的中間標「路段 a–b」（放大之後看不到兩端的點，模型認不出是哪一段）
+    → [(文字, x, y)]（地圖那一塊的像素）。"""
+    x0, y0, rad = loc["focus"]["x"], loc["focus"]["y"], loc["radius"]
+    scale, pts, out = size / (2 * rad), m["points"], []
+
+    def px(i):
+        return (pts[i]["x"] - (x0 - rad)) * scale, ((y0 + rad) - pts[i]["y"]) * scale
+    for e in m["edges"]:
+        if all(0 <= u <= size and 0 <= v <= size for u, v in (px(e["a"]), px(e["b"]))):
+            continue
+        seen = []
+        path = [px(i) for i in e["path"]]
+        for (u1, v1), (u2, v2) in zip(path, path[1:]):
+            n = max(1, int(math.hypot(u2 - u1, v2 - v1) // 8))
+            seen += [(u1 + (u2 - u1) * k / n, v1 + (v2 - v1) * k / n) for k in range(n + 1)]
+        seen = [(u, v) for u, v in seen if 12 <= u <= size - 12 and 12 <= v <= size - 12]
+        if seen:
+            out.append((f"路段 {e['a']}–{e['b']}", *seen[len(seen) // 2]))
+    return out
 
 
 # ---------------------------------------------------------------- 給人看的圖
@@ -852,10 +881,11 @@ def render(m, f, out):
     return out
 
 
-def render_local(m, f, loc, out, size=800):
+def render_local(m, f, loc, out, size=LOCAL_PX):
     """焦點附近放大：佔據地圖、1 m 的座標格線（邊上寫座標）、路網（窄的橘色）、點（id 與名稱）、管制區（綠框與名稱）、禁行區（紅色半透明）、
-    焦點（有朝向時是機器人的大小與朝向的箭頭；loc 有 mark 時畫在 mark，畫面的中心照舊是 focus）、比例尺 → PNG。先畫在地圖那一塊上（超出的自動切掉），
-    再貼進有邊的底圖。沒有 Pillow 回 None。"""
+    焦點（有朝向時是機器人的大小與朝向的箭頭；loc 有 mark 時畫在 mark，畫面的中心照舊是 focus）、兩端不在畫面裡的路段的編號（lane_tags）、比例尺 → PNG。
+    分塊的編號畫在框的角上；放大的圖（label_blocks 為假）改寫在下面的說明，不擠在畫面的角落。先畫在地圖那一塊上（超出的自動切掉），再貼進有邊的底圖。
+    沒有 Pillow 回 None。"""
     try:
         from PIL import Image, ImageDraw
     except ImportError:
@@ -946,14 +976,17 @@ def render_local(m, f, loc, out, size=800):
         label = _label(pts[i])
         tw = dr.textlength(label, font=font)
         place(label, [(x + 11, y - 32), (x - 15 - tw, y - 32), (x + 11, y + 8), (x - 15 - tw, y + 8)], "black", (255, 255, 225), font)
+    for text, u, v in lane_tags(m, loc, size):
+        tw = dr.textlength(text, font=small)
+        place(text, [(u + 8, v - 30), (u - tw - 12, v - 30), (u + 8, v + 6), (u - tw - 12, v + 6)], (30, 90, 220), (255, 255, 255), small)
     for name, zx, zy in zone_labels:
         place(name, [(zx + 4, zy + 2), (zx + 4, zy - 28)], (20, 110, 40), (235, 250, 235), small)
-    for blk in loc.get("blocks") or []:
+    for blk in (loc.get("blocks") or []) if loc.get("label_blocks", True) else []:
         bx0, by1 = px(blk["box"][0], blk["box"][1])
         bx1, by0 = px(blk["box"][2], blk["box"][3])
         tw = dr.textlength(blk["id"], font=font)
         place(blk["id"], [(bx0 + 3, by0 + 3), (bx1 - tw - 7, by0 + 3), (bx0 + 3, by1 - 29), (bx1 - tw - 7, by1 - 29)], (0, 90, 110), (210, 245, 250), font)
-    pad = 56
+    pad = PAD_PX
     canvas = Image.new("RGB", (size + 2 * pad, size + 2 * pad + 56), "white")
     canvas.paste(layer, (pad, pad))
     cd = ImageDraw.Draw(canvas)
@@ -968,7 +1001,9 @@ def render_local(m, f, loc, out, size=800):
     bx, by = pad, pad + size + 44
     cd.line([bx, by, bx + scale * step, by], fill="black", width=4)
     cd.text((bx + scale * step + 8, by - 13), f"{step:g} m（格線一格）", fill="black", font=small)
-    cd.text((bx, by + 12), "邊上是地圖座標（上下是 x、左邊是 y）；青色框是障礙的分塊", fill="black", font=small)
+    ids = [b["id"] for b in loc.get("blocks") or []]
+    which = f"青色框是 {'、'.join(ids)}" if ids and not loc.get("label_blocks", True) else "青色框是障礙的分塊"
+    cd.text((bx, by + 12), f"邊上是地圖座標（上下是 x、左邊是 y）；{which}", fill="black", font=small)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     canvas.save(out)
     return out
@@ -1099,6 +1134,14 @@ def local_report(m, f, loc):
     return "\n".join(lines)
 
 
+def _view_record(png, path, opts, radius, loc):
+    """局部圖旁邊另存同名的 .json：重畫這張圖要的參數與圖上的像素跟地圖座標的關係（image_zoom 拿這張圖當起點時用）。"""
+    if png:
+        with open(os.path.splitext(png)[0] + ".json", "w", encoding="utf-8") as fh:
+            json.dump({"tool": "site_map", "map": os.path.abspath(path), "robot": opts["robot"], "at": opts["at"], "radius": radius,
+                       "zoom": opts["zoom"], "frame": local_frame(loc)}, fh, ensure_ascii=False)
+
+
 def execute(argv):
     opts, err = parse_args(argv)
     if err:
@@ -1130,6 +1173,7 @@ def execute(argv):
             x1, y1, x2, y2 = blk["box"]
             zloc = zoom_view(m, f, focus, blk)
             png = render_local(m, f, zloc, os.path.join(logs, f"{stem}-zoom-{blk['id']}-{stamp}.png"))
+            _view_record(png, path, opts, radius, zloc)
             lane = blk.get("lane")
             head = (f"[PASS] 場域地圖的放大：{blk['id']}（{opts['at']} 附近）——外框 x {x1}～{x2}、y {y1}～{y2}、放大的半徑 {round(zloc['radius'], 2)} m"
                     + (f"；在路段 {lane['a']}–{lane['b']} 的{lane['side']}邊 {lane['dist']} m" if lane else "")
@@ -1137,6 +1181,7 @@ def execute(argv):
             return head + (f"\n圖（放大：白是空地、深色是障礙、淺灰是沒掃到；青色框是 {blk['id']}；紫色是焦點（在這一塊附近才看得到）；格線變細，邊上的數字是地圖座標）：{png}" if png
                            else "\n（沒有 Pillow，沒有畫圖）")
         png = render_local(m, f, loc, os.path.join(logs, f"{stem}-at-{stamp}.png"))
+        _view_record(png, path, opts, radius, loc)
         return local_report(m, f, loc) + (f"\n圖（焦點附近放大：白是空地、深色是障礙、淺灰是沒掃到；紫色是焦點與朝向、窄的路段橘色、管制區綠框、禁行區紅色、青色框是障礙的分塊）：{png}" if png
                                           else "\n（沒有 Pillow，沒有畫圖）")
     text = report(m, f)

@@ -306,7 +306,7 @@ def t_site_map_focus():
 
 
 MAP_PX = 800                        # 局部圖的地圖那一塊（site_map 的 render_local 預設的大小）
-PURPLE, LANE = (150, 0, 150), (30, 90, 220)     # render_local 畫焦點的紫色、路段的藍色
+PURPLE, LANE, LABEL_BG = (150, 0, 150), (30, 90, 220), (210, 245, 250)     # render_local 畫焦點的紫色、路段的藍色、分塊編號的底色
 
 
 def _count(png, color, box=None):
@@ -376,3 +376,45 @@ def t_site_map_blocks():
         assert str(sm.parse_args(["--at", "1,2", "--zoom", "x"])[1]).startswith("[ERROR]")
         for left in [os.path.join(os.path.dirname(png), x) for x in os.listdir(os.path.dirname(png)) if x.startswith("SceneA-")]:
             os.remove(left)
+
+
+def t_site_map_view_record():
+    """給 image_zoom 的：局部圖與放大的圖旁邊另存同名的 .json（重畫的參數、圖上的像素跟地圖座標的關係——圖上紫色十字的中心換回去就是焦點）；
+    兩端不在畫面裡的路段標「路段 a–b」（放大之後也認得出是哪一段；兩端都在的不標）；放大的圖不把分塊的編號畫在畫面裡（寫在說明）"""
+    sm = _module()
+    from PIL import Image
+    with tempfile.TemporaryDirectory(prefix="site_map_") as root:
+        _scene(root)
+        os.environ["RMF_MAPS_DIR"] = root
+        try:
+            path, _ = sm.locate(None)
+        finally:
+            os.environ.pop("RMF_MAPS_DIR", None)
+        m = sm.load(path)
+        f = sm.facts(m)
+        focus, _ = sm.focus_point(m, f, "9.5,5.0,1.5708")
+        loc = sm.local(m, f, focus, 3.5)
+        ab = next(b for b in loc["blocks"] if b["box"][0] <= 8.9 <= b["box"][2] and b["box"][1] <= 6.9 <= b["box"][3])
+        z = sm.zoom_view(m, f, focus, ab)
+        assert [t for t, _, _ in sm.lane_tags(m, z)] == ["路段 2–3"] and [t for t, _, _ in sm.lane_tags(m, loc)] == ["路段 3–4"], \
+            ("放大的圖：2–3 的兩端都在外面；局部圖：3–4 的一端在外面、2–3 兩端都在不標", sm.lane_tags(m, z), sm.lane_tags(m, loc))
+        out = _run(root, "--at", "9.5,5.0", "--radius", "3.5")
+        png = out.splitlines()[-1].rsplit("：", 1)[-1]
+        with open(os.path.splitext(png)[0] + ".json", encoding="utf-8") as fh:
+            rec = json.load(fh)
+        assert rec["tool"] == "site_map" and rec["at"] == "9.5,5.0" and rec["radius"] == 3.5 and rec["zoom"] is None and rec["map"] == os.path.abspath(path), rec
+        im = Image.open(png).convert("RGB")
+        pts = [(x + 0.5, y + 0.5) for y in range(im.size[1]) for x in range(im.size[0]) if im.getpixel((x, y)) == PURPLE]
+        u, v = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+        fr = rec["frame"]
+        wx, wy = fr["origin"][0] + (u - fr["area"][0]) * fr["scale"][0], fr["origin"][1] + (v - fr["area"][1]) * fr["scale"][1]
+        assert abs(wx - 9.5) < 0.03 and abs(wy - 5.0) < 0.03, ("紫色十字的中心換回地圖座標", wx, wy, fr)
+        assert _count(png, LABEL_BG) > 0, "局部圖：分塊的編號畫在框的角上"
+        out = _run(root, "--at", "9.5,5.0", "--radius", "3.5", "--zoom", ab["id"])
+        zpng = out.splitlines()[-1].rsplit("：", 1)[-1]
+        with open(os.path.splitext(zpng)[0] + ".json", encoding="utf-8") as fh:
+            zrec = json.load(fh)
+        assert zrec["zoom"] == ab["id"] and zrec["frame"] == sm.local_frame(sm.zoom_view(m, f, sm.focus_point(m, f, "9.5,5.0")[0], ab)), zrec
+        assert _count(zpng, LABEL_BG) == 0, "放大的圖：分塊的編號不畫在畫面裡（寫在下面的說明）"
+        for left in [os.path.join(os.path.dirname(png), x) for x in os.listdir(os.path.dirname(png)) if x.startswith("SceneA-")]:
+            os.remove(left)                                   # 這個測試畫的圖與 .json 不留
