@@ -93,7 +93,8 @@ def run_one(q, args, src_root, out_dir):
             r["score"] = checks.score(q, r["reply"], out.get("guards", 0))
         turn = (out.get("turns") or [{}])[-1]
         r.update(tool_calls=out.get("tool_calls") or [], model_calls=out.get("model_calls"), guards=out.get("guards", 0),
-                 hit_step_limit=turn.get("hit_step_limit", False), stuck=turn.get("stuck"))
+                 hit_step_limit=turn.get("hit_step_limit", False), stuck=turn.get("stuck"),
+                 limit_asks=turn.get("limit_asks", []))   # 這個模型做不穩的問題先問使用者（硬限制第二輪；另記，不算確認關卡）
         # 依報告回答（4-2）：每一次的 answers 與沒過核對的項目、交回修了幾次（看核對擋了什麼、修好了沒）
         r["answers"] = [{"answers": st.get("answers"), "problems": st.get("answer_problems")} for st in turn.get("steps") or [] if "answers" in st]
         r["claim_nudges"] = turn.get("claim_nudges", 0)

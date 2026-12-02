@@ -397,8 +397,9 @@ function renderEvents(events) {
     } else if (ev.channel === 'guard') {
       renderEntry(chatLog, 'guard', '🛡️ 執行前確認（下方按鈕：同意執行／拒絕）', ev.text);
     } else if (ev.channel === 'domain_ask') {
-      renderEntry(chatLog, 'domain_ask', '🗺️ 領域 session 要確認（下方按是／否或取消）', ev.text);
-      domainCandidates = ev.kind === 'guard' ? ['是', '否'] : (ev.candidates || []);
+      const askTitle = ev.kind === 'limit' ? '🗺️ 交辦之前要確認（下方按是／否或取消）' : '🗺️ 領域 session 要確認（下方按是／否或取消）';
+      renderEntry(chatLog, 'domain_ask', askTitle, ev.text);
+      domainCandidates = ev.candidates || [];
     } else if (ev.channel === 'system') {
       renderEntry(toolLog, 'system', '系統', ev.text);
     } else if (ev.channel === 'progress') {

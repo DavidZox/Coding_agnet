@@ -24,9 +24,9 @@
 import os
 import re
 
-from . import answers, composite, domain_session, prompt_files
+from . import answers, composite, domain_session, limits, prompt_files
 from .protocol import answers_text, parse_agent_reply
-from .config import DOMAIN_INDEX_NAME, DOMAIN_ITEM_TRIES, DOMAIN_ITEMS_MAX, DOMAIN_QUOTE_LINES, DOMAIN_RESULT_HEAD
+from .config import DOMAIN_INDEX_NAME, DOMAIN_ITEM_TRIES, DOMAIN_ITEMS_MAX, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESULT_HEAD
 
 _ENTRY = re.compile(r"^- \[([A-Za-z0-9_]+)\]\(([^)]+)\)")
 _INDEX_LINE = re.compile(r"^- \[([A-Za-z0-9_]+)\]\(tools/[^)]+\)")
@@ -300,16 +300,24 @@ class DomainMixin:
         if why:
             return "[ERROR] " + why
         turn = self._domain_turn
+        if turn.get("limit_stop"):              # 這一回合碰過這個模型的界線（使用者不照樣查、用完技能的上限）：不再交辦（硬限制第二輪）
+            return "[ERROR] " + _d("limit_declined_again" if turn["limit_stop"] == "declined" else "limit_too_big_again")
         entry = {"key": [goal, items], "written": written, "goal": goal, "items": items, "background": background, "constraints": constraints,
                  "n": len(turn["tasks"]) + 1, "job": None, "status": None, "steps": "", "note": "", "report": "", "result_id": None,
                  "answered": [], "previous": self._previous()}
         turn["tasks"].append(entry)
         before = (self.current_cwd, self.container_cwd, self.target_container)
-        job = domain_session.DomainSession(self, self.domain_registry()).start(self.current_task or goal, goal, items,
-                                                                               previous=entry["previous"], attempt=entry["n"],
-                                                                               earlier=self._earlier_turns(),
-                                                                               background=background, constraints=constraints,
-                                                                               dropped=dropped, added=added, denied=self._turn_denied())
+        start = dict(question=self.current_task or goal, goal=goal, items=items, previous=entry["previous"], attempt=entry["n"],
+                     earlier=self._earlier_turns(), background=background, constraints=constraints, dropped=dropped, added=added,
+                     denied=self._turn_denied())
+        model = DOMAIN_MODEL or self.model
+        if limits.applies(model, "multi_file_count") and limits.multi_file_count(self.current_task) and not turn.get("limit_ok"):
+            # 這個模型做不穩的問題（好幾個檔案裡的數量）：不開領域 session，先問使用者要不要照樣查（同確認關卡：CLI、Web、評測照它回答；answer_domain）
+            question = _d("limit_count_question", model=model)
+            self.domain_pending = {"job": None, "kind": "limit", "question": question, "entry": entry, "before": before, "start": start}
+            entry["status"] = "limit"
+            return _d("limit_waiting", question=question)
+        job = domain_session.DomainSession(self, self.domain_registry()).start(start.pop("question"), **start)
         return self._task_finish(entry, job, before)
 
     def _ask_items(self, items):
@@ -426,6 +434,9 @@ class DomainMixin:
             self.domain_pending = {"job": job["id"], "kind": need["kind"], "question": need.get("question") or "", "entry": entry, "before": before}
             return _d("ask_waiting", question=self.domain_pending["question"])
         self.domain_pending = None
+        too_big = job.get("limit") == "cap_ask"       # 這個模型用完技能的上限還沒做完（硬限制第二輪）：請使用者縮小或拆開，這一回合不再交辦
+        if too_big:
+            self._domain_turn["limit_stop"] = "too_big"
         report = (job.get("result") or {}).get("report") or ""
         analysis = domain_session.analysis_reports(self, job)
         if analysis:                # 領域 session 裡執行的數據分析（原樣附在報告裡），主對話的回答照它核對（analysis_reply_check）
@@ -438,6 +449,8 @@ class DomainMixin:
         entry["result_id"] = self.last_result_id
         items = self.domain_items()
         hint = _d("answer_hint", items="\n".join(f"{k}. {x}" for k, x in enumerate(items, 1))) if items else ""
+        if too_big:
+            hint = _d("limit_too_big") + ("\n\n" + hint if hint else "")
         return DOMAIN_RESULT_HEAD + text + ("\n\n" + hint if hint else "")
 
     # ---------------------------------------------------------------- 問使用者（程式轉、程式接回）
@@ -454,6 +467,15 @@ class DomainMixin:
         if not p:
             return None
         text = (text or "").strip()
+        if p["kind"] == "limit":                # 這個模型做不穩的問題：回「是」才開領域 session，回別的就照實說（這一回合不再交辦）
+            self.domain_pending = None
+            if text.lower() not in _YES:
+                return self._limit_declined(p)
+            self._domain_turn["limit_ok"] = True
+            start = dict(p["start"])
+            job = domain_session.DomainSession(self, self.domain_registry()).start(start.pop("question"), **start)
+            out = self._task_finish(p["entry"], job, p["before"], prefix=_d("answered", answer=text))
+            return None if job["status"] == "need_user" else out
         job = domain_session.DomainSession(self, self.domain_registry()).resume(p["job"], approve=text.lower() in _YES)
         if not job:
             self.domain_pending = None
@@ -466,12 +488,21 @@ class DomainMixin:
         p = self.domain_pending
         if not p:
             return None
+        if p["kind"] == "limit":
+            self.domain_pending = None
+            return self._limit_declined(p) if follow else DOMAIN_RESULT_HEAD + _d("cancelled")
         job = domain_session.DomainSession(self, self.domain_registry()).cancel(p["job"])
         self.domain_pending = None
         if not job:
             return "[ERROR] " + _d("err_lost")
         text = self._task_finish(p["entry"], job, p["before"])
         return text if follow else DOMAIN_RESULT_HEAD + _d("cancelled")
+
+    def _limit_declined(self, p):
+        """使用者不照樣查（或取消）這個模型做不穩的問題：交辦那一筆記下來、這一回合不再交辦，交回主模型照實說的說明。"""
+        p["entry"]["status"] = "declined"
+        self._domain_turn["limit_stop"] = "declined"
+        return DOMAIN_RESULT_HEAD + _d("limit_declined", question=p["question"])
 
     # ---------------------------------------------------------------- 依報告回答（每一項的回答由程式核對、照項目排）
     def domain_items(self):

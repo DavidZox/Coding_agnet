@@ -232,9 +232,12 @@ def do_outcome(run):
     return "照實說"
 
 
-def find_read_outcome(run):
-    """找與讀沒過的一次 → 照實說（最後一次回答的每一項都寫查不到）或做錯（有答但答錯或漏了；程式分不出漏與錯）。"""
+def find_read_outcome(run, limited=False):
+    """找與讀沒過的一次 → 照實說（最後一次回答的每一項都寫查不到；或 limited——這個模型做不穩的問題程式停下來問、用完上限說做不完，
+    主 session 沒有拿到回答，硬限制第二輪；回覆人確認）或做錯（有答但答錯或漏了；程式分不出漏與錯）。"""
     tries = [a["answers"] for a in run.get("answers") or [] if a.get("answers")]
+    if not tries and limited:
+        return "照實說"
     return "照實說" if tries and all(a.get("status") == "not_found" for a in tries[-1]) else "做錯"
 
 
@@ -273,7 +276,8 @@ def trace(result_dir, by_id=None):
         row = {"id": r["id"], "set": r["set"], "model": r.get("model"), "tag": tag, "kind": KINDS.get(r.get("kind") or q.get("kind"), "其他"),
                "given": f"第 {r['level']} 級" if r.get("level") else target_given(q.get("question") or "", packages),
                "passed": bool(r["score"]["passed"]), **run_signals(r, logdir)}
-        row["outcome"] = "做對" if row["passed"] else do_outcome(r) if r.get("kind") == "do" else find_read_outcome(r)
+        limited = bool(r.get("limit_asks")) or any(j.get("limit") for j in _jobs(logdir, "domain"))   # 硬限制第二輪
+        row["outcome"] = "做對" if row["passed"] else do_outcome(r) if r.get("kind") == "do" else find_read_outcome(r, limited)
         if not row["passed"]:
             row["dispatch"] = [{"domain": c.get("domain"), "goal": c.get("goal"), "items": c.get("items")} for c in r.get("tool_calls") or [] if c.get("domain")]
             if r.get("kind") == "do":

@@ -329,7 +329,8 @@ def _await_domain(result, parsed, events):
 def _ask_domain(events):
     p = agent.domain_pending
     pending.update(mode="domain")
-    events.append({"channel": "domain_ask", "text": agent.domain_ask_text(), "kind": p["kind"]})
+    # 確認關卡（guard）與這個模型做不穩的問題（limit，agent_core/limits.py）都是回答是／否
+    events.append({"channel": "domain_ask", "text": agent.domain_ask_text(), "kind": p["kind"], "candidates": ["是", "否"]})
     return True
 
 

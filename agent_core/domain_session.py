@@ -24,7 +24,8 @@
    屬性鏈、自己寫了查不到、項目提到卻沒查過的名稱、引用的那一行）先由程式寫成問句、照項目分組交回（gaps.py；框架討論紀錄第 55 輪）；交回過的，
    下一次回報再看一次、只問新的（往下一層，最多看 DOMAIN_GAP_CHECKS_MAX 次；第 56 輪）。
    回報過、被交回之後用到上限或模型沒有回覆的，照最後一次回報收尾（_end）；還沒回報過就用到上限的，先交回一則請它照做到的回報（_cap_report：
-   這一輪只能回報，照舊核對、不再交回；回覆不能用的照做到的收尾；框架討論紀錄第 19 步的 (A)）。
+   這一輪只能回報，照舊核對、不再交回；回覆不能用的照做到的收尾；框架討論紀錄第 19 步的 (A)）——模型有 cap_ask 這條限制的（config.MODEL_LIMITS）
+   不請它回報，照做到的收尾、job 記 limit（硬限制第二輪）。
 確認關卡：會改狀態的工具停下來（need_user），主 session 轉問使用者，resume 接回同一步；拒絕就把 [DENIED] 交給它接著做；cancel 照做到的收尾。
 使用者這一句話裡拒絕過的技能（這個 job 的步驟、同一回合之前的交辦：start 的 denied）再選、又是要問的寫法：不問、不執行，直接記成拒絕（_denied_again）。
 回覆不是 JSON 或空的重問一次；寫到字串上限被截斷的不執行、重問一次。對話太長時，送給模型的那一份把舊的結果換成存檔編號（存著的對話不動）。
@@ -37,7 +38,7 @@ import re
 import time
 
 from skills_system.scripts import _results_common
-from . import answers, composite, gaps, prompt_files, skill_spec
+from . import answers, composite, gaps, limits, prompt_files, skill_spec
 from .config import (ANALYSIS_REPORT_HEAD, DOMAIN_GAP_CHECKS_MAX, DOMAIN_JOBS_DIRNAME, DOMAIN_JOBS_KEEP, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESELECT_MAX,
                      DOMAIN_STEPS_MAX, DOMAIN_SYNTAX_LINES, DOMAIN_TURNS_MAX, DOMAIN_UNREACHABLE_MARKS, GUARD_DENIED_TAG, NUM_CTX, REPLY_ARGS_CHARS, REPLY_THOUGHT_CHARS,
                      TOKEN_THRESHOLD, TOOL_RESULT_TOKEN_THRESHOLD, TOOL_SUMMARY_DEFAULT)
@@ -244,9 +245,14 @@ class DomainSession:
         先請它照做到的回報一次（_cap_report）；還是沒有回報的照做到的收尾。"""
         last = job.get("last_report")
         if not last and status == "stopped":
-            done = self._cap_report(job, why)
-            if done:
-                return done
+            if limits.applies(DOMAIN_MODEL or self.agent.model, "cap_ask"):
+                # 這個模型用完上限還沒回報過（硬限制第二輪）：不請它照做到的回報（e4b 9 次都沒過、帶回猜的答案），照做到的收尾；
+                # 主 session 照實說做到哪裡、請使用者縮小範圍或拆開（orchestrator._task_finish）
+                job["limit"] = "cap_ask"
+            else:
+                done = self._cap_report(job, why)
+                if done:
+                    return done
         if not last:
             return self._finish(job, status, note=f"{why}，{rest}" if rest else why)
         return self._finish(job, status, note=f"{why}，照最後一次回報收尾（交回之後沒有再回報）", reply=last["reply"], answered=last["answers"],

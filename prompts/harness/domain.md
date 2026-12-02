@@ -1,6 +1,6 @@
 主 session 這一側的交辦（agent_core/orchestrator.py）：主模型「交辦」之後，程式交回主模型的文字（交辦的報告 report、停在確認關卡 ask_waiting、
 使用者回答之後接著做完 answered、取消 cancelled、依報告回答的說明 answer_hint），擋領域的工具與有骨架的技能（tool_blocked、skill_blocked）、
-交辦沒過核對的說明（err_*，項目都不是使用者的原話 err_quote、有一段沒放進任何一欄 err_cover；[ERROR] 後面的部分；不是原話的項目、背景與限制由程式拿掉，問句由程式整句放進項目，都不交回）、
+這個模型做不穩的問題先問使用者（limit_count_question、等回答 limit_waiting、不照樣查 limit_declined、用完技能的上限 limit_too_big，同一回合再交辦 *_again；硬限制第二輪，agent_core/limits.py）、交辦沒過核對的說明（err_*，項目都不是使用者的原話 err_quote、有一段沒放進任何一欄 err_cover；[ERROR] 後面的部分；不是原話的項目、背景與限制由程式拿掉，問句由程式整句放進項目，都不交回）、
 依報告回答時 answers 沒有通過核對的說明（answers_fix、answers_problem、answers_lead、why_*，漏了報告的編號與數字 why_dropped，
 回答的文字寫了存檔的 #編號 why_archive_id；
 why_* 也用在使用者看到的「沒有通過核對」與領域 session 回報的核對，agent_core/answers.py）。開頭的 [PASS] 🗺️／[ERROR] 由程式加。{名稱} 是程式填的值。
@@ -24,6 +24,25 @@ text 寫回答，not_found 寫原因（照報告寫的說明）；refs 寫報告
 
 <!-- @answered -->
 使用者回答「{answer}」之後，領域 session 接著做完：
+
+<!-- @limit_count_question -->
+這是好幾個檔案裡的數量（各檔幾個、總共幾個）：這個模型（{model}）在這類問題常算錯。回答「是」照樣查；回答「否」不查——可以改成指定一個檔案再問，或改用大的模型。
+
+<!-- @limit_waiting -->
+這個問題超出這個模型能可靠回答的範圍，系統已經直接問使用者要不要照樣查：{question}
+使用者回答之後系統會接著做；這一輪不要做別的。
+
+<!-- @limit_declined -->
+使用者沒有要照樣查（{question}）。照實告訴使用者：這類問題這個模型常算錯，可以指定一個檔案再問，或改用大的模型；不要自己算，這一回合不要再交辦。
+
+<!-- @limit_declined_again -->
+使用者這一回合已經說不照樣查，沒有再交辦。下一步：照實告訴使用者，可以指定一個檔案再問，或改用大的模型。
+
+<!-- @limit_too_big -->
+領域 session 用完技能的上限還沒做完：這件事超出這個模型一次做得完的範圍。照實告訴使用者做到哪裡（照上面的報告），請他縮小範圍或拆開再問；這一回合不要再交辦。
+
+<!-- @limit_too_big_again -->
+這一回合的交辦已經用完技能的上限、超出這個模型一次做得完的範圍，沒有再交辦。下一步：照實告訴使用者做到哪裡，請他縮小範圍或拆開再問。
 
 <!-- @cancelled -->
 使用者取消了確認，領域 session 照做到的收尾。照實告訴使用者做到哪裡、還缺什麼。

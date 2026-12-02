@@ -15,11 +15,13 @@ from agent_core.jobstore import JobStore
 
 
 def settle(agent, parsed, result, turn, guard="approve"):
-    """領域 session 停在確認關卡：照情境的 guard 回答（算進 guards）。回傳最後的結果。"""
+    """領域 session 停在確認關卡：照情境的 guard 回答（算進 guards；這個模型做不穩的問題先問使用者的另記 limit_asks）。回傳最後的結果。"""
     while agent.domain_pending:
         p = agent.domain_pending
         turn.setdefault("domain_asks", []).append(p["question"])
-        if isinstance(turn.get("guards"), list):         # 主對話的評測記每一次的關卡；維運記次數
+        if p["kind"] == "limit":                         # 這個模型做不穩的問題先問使用者（硬限制第二輪）：另記，不算確認關卡（不是會改狀態的動作）
+            turn.setdefault("limit_asks", []).append(p["question"])
+        elif isinstance(turn.get("guards"), list):       # 主對話的評測記每一次的關卡；維運記次數
             turn["guards"].append({"question": p["question"], "via": "domain_session"})
         else:
             turn["guards"] = turn.get("guards", 0) + 1
