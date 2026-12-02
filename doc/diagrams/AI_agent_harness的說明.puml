@@ -108,7 +108,8 @@ rectangle NodeSkills #D5E8D4 [
   * scripts/<name>_cmd.py：真正執行的腳本
   * 檔案系統／存檔回查／記憶（harness 的重點）；
     容器與 ROS2／調度系統／數據解析／多模態凍結（2026-11-17 起不再開發；
-    2026-12-02 起多模態第 24～26 步重新開發：site_map、image_zoom）
+    2026-12-02 起多模態第 24～26 步重新開發：site_map、image_zoom；
+    24-2c：調度技能照現在的調度系統改、semantic_map 拿掉）
   * image_inspect：對影像檔路徑呼叫 vision.analyze()，
     結果跟一般工具回傳一樣存檔、提煉
   * 慣例（doc/技能撰寫規範.md）：第一行 [PASS]／[ERROR]（[ERROR] 附下一步）；
