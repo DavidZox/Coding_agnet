@@ -34,8 +34,10 @@ rectangle NodeVision #DDEEF6 [
     schema 固定張數、陣列與字串有上限；JSON 壞掉改問純文字
   * inference.py：analyze()＝唯一呼叫視覺模型的地方
     （VISION_MODEL、逾時與錯誤分類）
-  * 另外兩個使用者：image_inspect 技能（對影像檔路徑）、
-    vision/sniper.py（獨立的框選工具）
+  * zoom.py：切塊、編號與放大（3×3 的格子 → 模型挑 → 從原圖重新截、
+    再切再編號 → 回答；框換回原圖的像素或地圖座標）
+  * 另外三個使用者：image_inspect 技能（對影像檔路徑）、
+    image_zoom 技能（zoom.py）、vision/sniper.py（獨立的框選工具）
 ]
 
 rectangle NodeAgent #D1E5F0 [
@@ -103,7 +105,8 @@ rectangle NodeSkills #D5E8D4 [
     analysis_run（數據分析，全部由程式做）
   * scripts/<name>_cmd.py：真正執行的腳本
   * 檔案系統／存檔回查／記憶（harness 的重點）；
-    容器與 ROS2／調度系統／數據解析／多模態凍結（2026-11-17 起不再開發）
+    容器與 ROS2／調度系統／數據解析／多模態凍結（2026-11-17 起不再開發；
+    2026-12-02 起多模態第 24、25 步重新開發：site_map、image_zoom）
   * image_inspect：對影像檔路徑呼叫 vision.analyze()，
     結果跟一般工具回傳一樣存檔、提煉
   * 慣例（doc/技能撰寫規範.md）：第一行 [PASS]／[ERROR]（[ERROR] 附下一步）；
