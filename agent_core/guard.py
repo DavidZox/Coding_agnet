@@ -2,8 +2,8 @@
 
 原則：確認由程式路徑保證，不靠模型記得要先問。判斷在這裡（guard_check），
 執行在 DispatchMixin.run_tool：沒有 approved=True 就不執行被擋的技能（CLI／Web 以外的呼叫端也一樣擋得住）。
-哪些技能要擋見 config.GUARDED_SKILLS；各技能的查詢用法放行（docker_runcmd／host_runcmd 的唯讀指令、workpackage_send --dry-run、
-docker_ctl status、ROS2_param get、rmf_handshake status…），參數一律照腳本自己的解析（_guard_parse）判斷，不另外解析。
+哪些技能要擋見 config.GUARDED_SKILLS；各技能的查詢用法放行（docker_runcmd／host_runcmd 的唯讀指令、docker_ctl status、ROS2_param get…），
+參數一律照腳本自己的解析（_guard_parse）判斷，不另外解析。
 參數錯的腳本自己會拒絕執行，不用問；指令裡有沒代入的佔位符（{…}）看不出實際做什麼，不放行。"""
 import os
 import re
@@ -13,9 +13,6 @@ from .protocol import action_text
 
 
 _GUARD_REASONS = {
-    "workpackage_send": "送出工作包：實體 AMR 會開始移動",
-    "workpackage_cancel": "取消工作包：正在執行的任務會停止派下一站",
-    "overpending_cancel": "刪除卡在逾時區的任務",
     "docker_est": "建立新的容器",
     "docker_runcmd": "在容器內執行指令：這個指令不在唯讀清單裡，可能會改變容器內的狀態",
     "host_runcmd": "在主機上執行指令：這個指令不在唯讀清單裡，可能會改變主機或容器的狀態",
@@ -25,7 +22,6 @@ _GUARD_REASONS = {
     "ROS2_topic_pub": "對 ROS 2 topic 發布訊息：正在跑的系統會收到",
     "ROS2_domain_id": "改 ROS_DOMAIN_ID：寫進容器的 ~/.bashrc，之後開的 shell（含其他 ROS 2 技能）都會用新的 domain",
     "ROS2_workspace_env": "在容器內載入 Workspace 後執行指令：這個指令不在唯讀清單裡，可能會改變容器內的狀態",
-    "rmf_handshake": "手動回交握或補發完成訊號：調度系統會照這個訊號派工或前進到下一站",
 }
 
 # ---------------------------------------------------------------- docker_runcmd 的唯讀判斷
@@ -134,12 +130,9 @@ def is_readonly_shell(command):
 class GuardMixin:
 
     def _guard_exempt(self, skill, args):
-        """被擋的技能在這些參數下其實不會改變狀態：workpackage_send --dry-run、docker_runcmd／host_runcmd 的唯讀指令、各技能的查詢用法。
-        參數一律照腳本自己的解析（parse_args）判斷——以前關卡自己再解析一次，跟腳本不一致時會被繞過（`WP1 a3 --desc --dry-run` 真的送出）。"""
-        if skill == "workpackage_send":                # 真的 --dry-run 才不送（照腳本的解析：`--desc --dry-run` 這種被當成值的不算）；
-            from skills_system.scripts.workpackage_send_cmd import parse_args as send_args   # 解析就錯的腳本自己會拒絕、不會送，不用問
-            p = send_args(args)                                                               # （框架討論紀錄第 54 輪的（b）；其他技能也是這樣）
-            return bool(p.get("error")) or bool(p.get("dry_run"))
+        """被擋的技能在這些參數下其實不會改變狀態：docker_runcmd／host_runcmd 的唯讀指令、各技能的查詢用法。參數一律照腳本自己的
+        解析（parse_args）判斷——以前關卡自己再解析一次，跟腳本不一致時會被繞過；解析就錯的腳本自己會拒絕、不會執行，不用問
+        （框架討論紀錄第 54 輪的（b））。"""
         if skill == "docker_runcmd":                   # 指令照腳本的解析取（以前關卡自己解析：沒加引號的 `mkdir test` 被當成「容器 mkdir、指令 test」放行）
             p = self._guard_parse(skill, args)
             if p.get("error"):                         # 參數錯、不會自己結束的指令：腳本不執行，不必問
@@ -167,10 +160,6 @@ class GuardMixin:
             return bool(p.get("error")) or not command or ("{" not in command and is_readonly_shell(command))
         if skill == "docker_est":                      # 參數錯的不會建容器
             return bool(self._guard_parse(skill, args).get("error"))
-        if skill == "rmf_handshake":                   # status 是唯讀的（照腳本的解析：選項的值不會被當成動作）
-            from skills_system.scripts.rmf_handshake_cmd import parse_args as hs_args
-            p = hs_args(args)
-            return not p.get("error") and bool(p.get("readonly"))
         return False
 
     def _guard_parse(self, skill, args):

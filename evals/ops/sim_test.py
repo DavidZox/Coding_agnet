@@ -333,6 +333,53 @@ def t_sim_mini_yaml():
         assert got == want and type(got) is type(want), (text, got)
 
 
+def _rm_codes(sim, code, **match):
+    return [e for e in sim.rm.events if e["code"] == code and all(e.get(k) == v for k, v in match.items())]
+
+
+def t_sim_resources_stalls():
+    """模擬：資源監控的停滯照 914d6ad3 的規則——還沒算過時 available false；離線馬上算停滯（保守佔用、confirmed false）；自報 running
+    卻 30 秒走不到 0.1 m 是 no_progress；閒著拿著已 confirm 的工作項、不在目標站 30 秒是 standby_with_item，放開之後 RECOVERED"""
+    c = _Clock()
+    with tempfile.TemporaryDirectory(prefix="rmf_sim_unit_") as root:
+        cfg = {"map_dir": world_b(root),
+               "robots": [{"id": "tb1", "station": "待命1"}, {"id": "tb2", "station": "收料", "speed": 0.001},
+                          {"id": "tb3", "station": "出貨2"}, {"id": "tb4", "station": "待命2"}, {"id": "tb5", "station": "暫停1"}],
+               "packages": [{"task_id": "WP_Z", "assign_amr": "tb3", "stops": [{"station": "組裝1"}],
+                             "_preset_items": {"robot": "tb3", "confirmed_by_distribute": True}},
+                            {"task_id": "WP_N", "assign_amr": "tb2", "stops": [{"station": "組裝3"}]}]}
+        sim = c.mod.Sim(cfg)
+        view = sim.rm.view()
+        assert view["available"] is False and "wait_requests" not in view and view["robots"] == [], view
+        c.run(sim, 3)
+        view = sim.rm.view()
+        assert view["available"] is True and list(view)[:4] == ["available", "age_sec", "run_id", "stamp"] and len(view["run_id"]) == 8, view
+        rows = {r["robot_id"]: r for r in view["robots"]}
+        assert [r["robot_id"] for r in view["robots"]] == ["tb1", "tb2", "tb3", "tb4", "tb5"]
+        assert rows["tb1"]["activity"] == "idle" and rows["tb1"]["seen"] and rows["tb1"]["state"] == "standby", rows["tb1"]
+        assert rows["tb3"]["item_stage"] == "confirmed" and rows["tb3"]["target_station"] == "9" and rows["tb3"]["activity"] == "moving", rows["tb3"]
+        occ = {o["robot_id"]: o for o in view["occupancies"]}
+        assert occ["tb1"]["kind"] == "node" and occ["tb1"]["resource_id"] == "19" and occ["tb1"]["basis"] == "near_node", occ
+        st = {x["station_id"]: x for x in view["stations"]}
+        assert "2" not in st and st["19"]["occupants"] == ["tb1"] and st["9"]["users"] == ["tb3"], st["19"]
+        sim.robots["tb4"].behavior = "offline"
+        c.run(sim, 40)
+        rows = {r["robot_id"]: r for r in sim.rm.view()["robots"]}
+        assert rows["tb4"]["stall_reason"] == "offline" and rows["tb4"]["blocked"] and rows["tb4"]["activity"] == "stalled", rows["tb4"]
+        occ = {o["robot_id"]: o for o in sim.rm.view()["occupancies"]}
+        assert occ["tb4"]["basis"] == "offline" and occ["tb4"]["confirmed"] is False, occ["tb4"]
+        assert rows["tb2"]["stall_reason"] == "no_progress" and rows["tb2"]["state"] == "running", rows["tb2"]
+        assert rows["tb3"]["stall_reason"] == "standby_with_item" and rows["tb3"]["stalled_since"] > 0, rows["tb3"]
+        assert _rm_codes(sim, "STALLED", robot_id="tb4") and _rm_codes(sim, "STALLED", robot_id="tb3")
+        assert "reason=standby_with_item" in _rm_codes(sim, "STALLED", robot_id="tb3")[0]["detail"]
+        item = sim.orch.packages["WP_Z"].items[0].item_id
+        sim.dist.task_finished("tb3", item)
+        c.run(sim, 1)
+        rows = {r["robot_id"]: r for r in sim.rm.view()["robots"]}
+        assert rows["tb3"]["stall_reason"] == "" and rows["tb3"]["item_id"] == "" and _rm_codes(sim, "RECOVERED", robot_id="tb3"), rows["tb3"]
+        assert all(e["code"] for e in sim.rm.view()["events"]) and len(sim.rm.view()["events"]) <= 50
+
+
 # ================================================================ 世界 B：端點、驗證、五台機器人的交握
 B_ROBOTS = [{"id": "tb1", "station": "暫停1", "behavior": "normal", "speed": 6.0}, {"id": "tb2", "station": "待命1", "behavior": "busy"},
             {"id": "tb3", "station": "待命2", "behavior": "silent"}, {"id": "tb4", "station": "充電1", "behavior": "lost_fin", "speed": 6.0},
@@ -491,6 +538,49 @@ def t_sim_five_robots():
     assert "Traceback" not in sim.stderr, sim.stderr[-2000:]
 
 
+def t_sim_resources_http():
+    """模擬：GET /api/resources 的形狀照真的（鍵的順序、每台每站的欄位、站只列不是間格節點的點、交通管制區）；目標站有車停著時工作項排隊
+    （STATION_QUEUED 寫擋著的車、distribute 等站點），那台車離開之後核准（STATION_GRANTED）、到站（STATION_ARRIVED）；忙碌的自報 running、
+    在動、沒有佔用；指令端點不模擬"""
+    robots = [{"id": "tb1", "station": "暫停1", "speed": 6.0}, {"id": "tb2", "station": "待命1", "behavior": "busy"},
+              {"id": "tb3", "station": "待命2", "behavior": "silent"}, {"id": "tb4", "station": "充電1", "behavior": "offline"},
+              {"id": "tb5", "station": "組裝2", "speed": 6.0}]
+    with Sim(world_b, {"robots": robots, "params": {"timer_period_sec": 0.25}}) as sim:
+        view = wait(lambda: (lambda v: v if v["available"] else None)(sim.get("/api/resources")[1]), 5, "資源監控算過一次")
+        assert list(view) == ["available", "age_sec", "run_id", "stamp", "robots", "stations", "occupancies", "areas", "items",
+                              "wait_requests", "events"], list(view)
+        assert list(view["robots"][0]) == ["robot_id", "seen", "state", "online", "activity", "stall_reason", "stalled_since", "blocked",
+                                           "waiting", "is_charging", "item_id", "package_id", "target_station", "reserved_for",
+                                           "item_confirmed", "item_stage"], view["robots"][0]
+        assert list(view["stations"][0]) == ["station_id", "name", "object_type", "can_wait", "capacity", "occupants", "users", "granted",
+                                             "queue"] and view["stations"][0]["station_id"] == "1", view["stations"][0]
+        assert {a["name"] for a in view["areas"]} == {"組裝線", "充電區"} and view["areas"][0]["kind"] == "traffic_zone", view["areas"]
+        rows = {r["robot_id"]: r for r in view["robots"]}
+        assert rows["tb4"]["seen"] is False and rows["tb4"]["activity"] == "", rows["tb4"]
+        wait(lambda: {r["robot_id"]: r for r in sim.get("/api/resources")[1]["robots"]}["tb2"]["state"] == "running", 5, "忙碌的自報 running")
+        assert sim.req("POST", "/api/resources/command", {"action": "ack_blocked"})[0] == 501
+        sim.send(pkg("WP_Q", "tb1", "組裝2"))
+        queued = wait(lambda: [e for e in sim.get("/api/resources")[1]["events"] if e["code"] == "STATION_QUEUED"], 10, "排隊")
+        assert queued[0]["resource_id"] == "10" and queued[0]["robots"] == ["tb5"] and "position=1" in queued[0]["detail"], queued
+        st10 = wait(lambda: (lambda x: x if x["queue"] else None)(next(x for x in sim.get("/api/resources")[1]["stations"]
+                                                                      if x["station_id"] == "10")), 5, "快照裡組裝2 有一筆在排隊")
+        assert st10["occupants"] == ["tb5"] and st10["users"] == ["tb1"] and not st10["granted"], st10
+        tb1 = next(r for r in sim.get("/api/resources")[1]["robots"] if r["robot_id"] == "tb1")
+        assert tb1["item_stage"] == "waiting" and tb1["target_station"] == "10" and tb1["item_id"] == st10["queue"][0], tb1
+        wait(lambda: sim.log("station_wait"), 10, "distribute 等站點")
+        sim.send(pkg("WP_V", "tb5", "收料"))
+        wait(lambda: [e for e in sim.get("/api/resources")[1]["events"] if e["code"] == "STATION_GRANTED" and e["robot_id"] == "tb1"], 20,
+             "tb5 離開之後核准給 tb1")
+        wait(lambda: sim.package("WP_Q").get("status") == "COMPLETED", 30, "WP_Q 完成")
+        codes = [e["code"] for e in sim.get("/api/resources")[1]["events"]]
+        assert "STATION_LEFT" in codes and "STATION_ARRIVED" in codes, codes
+        rows = {r["robot_id"]: r for r in sim.get("/api/resources")[1]["robots"]}
+        assert rows["tb2"]["activity"] == "moving" and rows["tb2"]["stall_reason"] == "", rows["tb2"]
+        assert "tb2" not in {o["robot_id"] for o in sim.get("/api/resources")[1]["occupancies"]}, "running 沒停滯的不佔"
+        assert sim.state()["resources"]["available"] is True
+    assert "Traceback" not in sim.stderr, sim.stderr[-2000:]
+
+
 # ================================================================ 世界 A：序號形式的 id、離線、預先放的工作包、單行道、刪除延遲、ws 的 ping
 A_CFG = {"robots": [{"id": "ab1", "station": "甲站1", "behavior": "lost_yes_once", "speed": 5}, {"id": "cd-2", "station": "1", "behavior": "offline"},
                     {"id": "ef.3", "station": "待命甲", "behavior": "lost_fin_once", "speed": 5}],
@@ -572,9 +662,10 @@ SEMANTIC = re.compile(r"semantic_map|has_semantic|語義地圖|(?<!沒有)語意
 
 
 def t_no_semantic_names():
-    """模擬：技能（腳本、說明、領域）、提示與模擬系統沒有舊的語意名稱的寫法（semantic_map、has_semantic、語義地圖、「組裝線區-1」那種 label）——
-    現在的調度系統（914d6ad3）的拓譜圖沒有語意名稱"""
-    roots = [os.path.join(PROJECT, d) for d in ("skills_system", "prompts")] + [SIM_PATH, os.path.join(DATASET, "sim_world.py")]
+    """模擬：技能（腳本、說明、領域）、提示、模擬系統與維運的情境沒有舊的語意名稱的寫法（semantic_map、has_semantic、語義地圖、「組裝線區-1」
+    那種 label）——現在的調度系統（914d6ad3）的拓譜圖沒有語意名稱"""
+    roots = [os.path.join(PROJECT, d) for d in ("skills_system", "prompts")] + [SIM_PATH] + [
+        os.path.join(DATASET, f) for f in ("sim_world.py", "scenarios.py", "scenarios_holdout.py", "scenarios_inv.py", "reference.py", "fs_world.py")]
     hits = []
     for root in roots:
         files = [root] if os.path.isfile(root) else [os.path.join(dp, fn) for dp, _, fns in os.walk(root) for fn in fns
@@ -585,3 +676,40 @@ def t_no_semantic_names():
                     if SEMANTIC.search(line):
                         hits.append(f"{os.path.relpath(path, PROJECT)}:{no}: {line.strip()[:100]}")
     assert not hits, "\n".join(hits[:20])
+
+
+OLD_NAMES = re.compile(r"(?<![A-Za-z0-9_])(a\d|home)(?![A-Za-z0-9_])|組裝線區|authorize_timeout_sec|resource_allocator(?!\.)|tb\d_task_agent")
+
+
+def t_scenarios_on_world():
+    """模擬：維運情境用到的調度系統都在評測的世界裡——每個情境的模擬設定（機器人、站、工作包、參數、行為）模擬系統收得下，檢查裡的站
+    （工作包的站、要包含的站）、批次檔裡的站都是世界的站；情境的文字、檢查與設定沒有舊世界的名稱（a3、home 站、組裝線區、舊的參數與節點名）"""
+    sys.path.insert(0, DATASET)
+    m = _load("rmf_sim_scenarios", SIM_PATH)
+    mods = [_load(f"ops_{n}", os.path.join(DATASET, f"{n}.py")) for n in ("scenarios", "scenarios_holdout", "scenarios_inv")]
+    with tempfile.TemporaryDirectory(prefix="rmf_sim_scen_") as root:
+        world = world_b(root)
+        stations = {n["name"] for n in m.World(world).nodes.values() if n["name"]}
+        used, bad = 0, []
+        for sc in [x for mod in mods for x in getattr(mod, "SCENARIOS", getattr(mod, "HOLDOUT", getattr(mod, "INVESTIGATE", None)))]:
+            cfg = (sc.get("world") or {}).get("sim")
+            if cfg is not None:
+                used += 1
+                try:
+                    m.Sim(dict(cfg, map_dir=world))
+                except ValueError as e:
+                    bad.append(f"{sc['id']}：模擬系統不收這份設定：{e}")
+            for chk in sc["checks"]:
+                if chk[0] == "sim_new_pkg":
+                    for st in chk[1].get("stops", []) + chk[1].get("stops_include", []):
+                        if st not in stations:
+                            bad.append(f"{sc['id']}：檢查裡的站 {st} 不在世界裡")
+            for rel, text in (sc.get("fs_extra") or {}).items():
+                if rel.endswith(".csv") and "stations" in text.splitlines()[0]:
+                    for row in text.splitlines()[1:]:
+                        bad += [f"{sc['id']}：{rel} 的站 {st} 不在世界裡" for st in row.split(",")[-1].split(";") if st not in stations]
+            if cfg is not None or sc["domain"] in ("handshake", "ros2", "complex"):
+                text = json.dumps({k: sc[k] for k in ("turns", "checks", "world", "fs_extra")}, ensure_ascii=False)
+                bad += [f"{sc['id']}：舊世界的名稱 {hit.group(0)}" for hit in OLD_NAMES.finditer(text)]
+    assert used >= 40, f"用到模擬調度系統的情境只有 {used} 個"
+    assert not bad, "\n".join(bad[:20])

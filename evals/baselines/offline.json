@@ -40,9 +40,9 @@
   "total": 9
  },
  "ops_selftest": {
-  "label": "24-2c 第一塊：模擬調度系統照 914d6ad3 重做（2026-12-02）",
-  "passed": 13,
-  "total": 13
+  "label": "調度技能重新審視第 1 步：模擬系統加資源監控（2026-12-03）",
+  "passed": 16,
+  "total": 16
  },
  "repo_selftest": {
   "label": "第 18 步（分級的題目）（2026-12-01）",
@@ -50,9 +50,9 @@
   "total": 15
  },
  "skills": {
-  "label": "24-2c 第一塊：模擬調度系統照 914d6ad3 重做（2026-12-02）",
-  "passed": 142,
-  "total": 142
+  "label": "調度技能重新審視第 2 步：只留唯讀的 rmf_status（2026-12-03）",
+  "passed": 128,
+  "total": 128
  },
  "skills_sandbox": {
   "label": "第 5 步（6958dac）（2026-11-20）",

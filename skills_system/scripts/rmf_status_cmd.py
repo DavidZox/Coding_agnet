@@ -1,19 +1,20 @@
-"""workpackage_status：查 work package 執行狀態——一幀快照，或 --watch 秒 觀察一段時間、整理每個對象的狀態變遷。
+"""rmf_status：調度系統的現況（唯讀，都走 web_console 的 RESTful API／WebSocket；不改任何東西）。
 
-資料來自 web_console 的 WebSocket /api/ws 快照（"orchestrtor" 鍵＝work package；其餘＝distribute 佇列、機器人、事件；欄位同
-msg_codec.py），站點以 /api/topology 寫成名稱（沒有名稱寫 id）。一幀只是瞬間；「一段時間內有沒有變化」用 --watch：每個 work package
-（狀態／第幾站／第幾輪／機器人）、每個工作項（在 distribute 的哪個佇列：raw／OverPending／processing→機器人／離開 distribute）、
-每台機器人（ONLINE／顯示狀態／自報狀態）各是一條狀態序列，用 _ros2_data_common.state_features 算出每次變遷（從什麼到什麼、
-什麼時候）、次數與時間占比，太多次只列頭尾（trim_changes）；摘要（結束時的狀態）在前。帶 task_id 時只看那個工作包、它的工作項
-與相關的機器人。觀察提早結束（web_console 斷線、停止推送）會寫在第一行。--until-done（要帶工作包）：看到它 COMPLETED 或從
-清單消失就結束，不用猜要看幾秒（最多 --watch 的秒數，沒給就 300 秒）；第一幀就沒有它、或它是無限循環（不會完成）立刻回 [ERROR]；
-看得出它不會自己往下走（完成訊號遺失、閒著的機器人一直不接授權，見 StuckWatch）就提早結束，寫原因與下一步，不用等滿。
---until-confirmed（要帶工作包）：等目前這一站的授權有結果——工作項 confirm 給機器人（離開 distribute）就是成功、閒著的機器人一直不接就是
-失敗（同 StuckWatch），機器人在忙就繼續等（最多 --watch 秒）；只要確認授權有沒有成功時用，不用等整個工作包跑完。
-共用層見 _rmf_common.py。
+  rmf_status [工作包或工作項]          工作包的進度：WebSocket /api/ws 的一幀快照（"orchestrtor" 鍵＝工作包；其餘＝distribute 的佇列、機器人、
+                                       事件；欄位同 msg_codec.py），站點以 /api/topology 寫成名稱（沒有名稱寫 id）。
+  rmf_status [工作包] --watch 秒        一段時間的變化：每個工作包（狀態／第幾站／第幾輪／機器人）、每個工作項（在 distribute 的哪個佇列）、
+                                       每台機器人（ONLINE／顯示狀態／自報狀態）各是一條狀態序列，用 _ros2_data_common.state_features 算出每次
+                                       變遷、次數與時間占比，摘要在前；觀察提早結束（web_console 斷線、停止推送）寫在第一行。
+  rmf_status --resources [機器人或站]   資源監控（GET /api/resources）已經算好的：每台在做什麼、停滯與原因、手上的工作項到哪一步、停在哪個點，
+                                       每站停著誰、誰要來、誰持有、誰在排隊，交通管制區裡的車，最近的事件——照系統的欄位整理，不加自己的推論。
+  rmf_status --api 路徑 [--select 欄位] [--where 欄位=值] [--limit N]
+                                       其他的查詢（拓譜圖、調參、map_info、名冊、排程…）：GET /api/<路徑>，--select 選到裡面的清單或物件，
+                                       --where 篩清單裡的每一筆，一筆一行。
+REST 沒有的（電量在 /<機器人>/robot_state、機器人回的交握在 /<機器人>/handshake_states）用 ROS2_topic_echo。共用層見 _rmf_common.py。
+parse_args(argv) 是純函式。
 """
+import json
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -25,55 +26,80 @@ LIST_QUEUE = 20           # 每個佇列最多列幾筆
 LIST_EVENTS = 6           # 一幀列最近幾則事件（每個來源）
 LIST_NEW_EVENTS = 40      # --watch 列期間新增事件的上限（最後 N 則）
 LIST_UNCHANGED = 12
+LIST_RM_EVENTS = 15       # --resources 列最近幾則事件
+API_LIMIT, API_LIMIT_MAX = 30, 200
+WHERE_VALUES = 12          # --where 篩不到時，每個欄位列出幾種值
 GONE_PKG = "（從清單消失：被刪除）"
-AUTH_TIMEOUT = re.compile(r"⏰ (\S+) 授權逾時（(\S+) 未回應）")      # distribute 的事件（resource_allocator._auth_timeout）
 GONE_ITEM = "（離開 distribute）"
+API_PATHS = ("resources", "schedule", "topology", "stations", "robots", "map_info", "tuning", "auto_dispatch", "dispatch/work_packages")
+ACTIVITY = {"moving": "在動或拿著工作項", "idle": "閒著", "working": "在目標站作業", "stalled": "停滯"}
+STALL = {"offline": "離線", "fail": "失敗", "safety_stopped": "安全停止", "no_progress": "走不動（30 秒沒前進 0.1 m）",
+         "standby_with_item": "閒著拿著工作項、不在目標站（30 秒）"}
+STAGE = {"waiting": "等站點", "authorizing": "授權中", "sent": "已送出", "confirmed": "已確認"}
+BASIS = {"arrived": "到站", "docked": "對位", "staging": "預備點", "near_node": "在點上", "on_edge": "在路段上",
+         "offline": "離線前的位置", "order_sent": "order 已送出", "safety_moving": "安全模式移動中"}
 
 USAGE = (
-    "用法: scripts/workpackage_status_cmd.py [task_id] [--watch 秒] [--until-done] [--url 位址]\n"
-    "  不帶 task_id：全部 work package、distribute 佇列、機器人、最近事件的一幀快照；task_id 可以是 work package 或工作項（含 ::）。\n"
-    f"  --watch 秒（1～{rc.MAX_WATCH_SECONDS}）：持續收幀，整理這段時間每個工作包／工作項／機器人的狀態變遷（時間＝距觀察開始的秒數）。\n"
-    f"  --until-done：等這個工作包跑完——看到 COMPLETED 或從清單消失就結束，最多 --watch 的秒數（沒給就 {rc.MAX_WATCH_SECONDS} 秒）；要帶工作包編號。\n"
-    "  看得出它不會自己往下走（完成訊號遺失、閒著的機器人一直不接授權）就提早結束，寫原因與下一步。\n"
-    "  --until-confirmed：等目前這一站的授權有結果——confirm 給機器人＝成功、閒著的機器人一直不接＝失敗，機器人在忙就繼續等；要帶工作包編號。"
+    "用法: scripts/rmf_status_cmd.py [工作包或工作項] [--watch 秒] [--url 位址]\n"
+    "      scripts/rmf_status_cmd.py --resources [機器人或站] [--url 位址]\n"
+    "      scripts/rmf_status_cmd.py --api 路徑 [--select 欄位] [--where 欄位=值[,欄位=值]] [--limit N] [--url 位址]\n"
+    "  不帶參數：全部工作包、distribute 佇列、機器人、最近事件的一幀快照；工作項 id 含 ::。\n"
+    f"  --watch 秒（1～{rc.MAX_WATCH_SECONDS}）：持續收幀，整理這段時間每個工作包／工作項／機器人的狀態變遷。\n"
+    "  --resources：資源監控（每台在做什麼、停滯與原因、工作項到哪一步、停在哪；每站的使用權與排隊；最近的事件）；帶機器人或站只看它。\n"
+    f"  --api：其他的查詢，路徑是 {'、'.join(API_PATHS)}、work_packages/<工作包>；--select 用 . 分層（例如 nodes）、--where 篩清單、"
+    f"--limit 最多列幾筆（預設 {API_LIMIT}，1～{API_LIMIT_MAX}）。"
 )
 
 
 def parse_args(argv):
-    """純函式：回傳 dict（error、task_id、watch、url）。"""
-    pos, opts, err = rc.parse_cli(argv, values={"--watch": "秒數（1～300）", "--url": "web_console 位址（例如 http://localhost:8020）"},
-                                  flags=("--until-done", "--until-confirmed"), elsewhere={"--cancel": "workpackage_cancel", "--wait": "overpending_cancel", "--amr": "workpackage_send",
-                                             "--loop": "workpackage_send", "--stations": "site_map",
-                                             "--seconds": "rmf_handshake"}, usage=USAGE)
+    """純函式：回傳 dict（error、mode：snapshot／watch／resources／api、task_id、target、watch、api、select、where、limit、url）。"""
+    pos, opts, err = rc.parse_cli(argv, values={"--watch": f"秒數（1～{rc.MAX_WATCH_SECONDS}）", "--url": "web_console 位址（例如 http://localhost:8020）",
+                                                "--api": "查詢的路徑（例如 topology、tuning）", "--select": "欄位的路徑（例如 nodes）",
+                                                "--where": "篩選（欄位=值，好幾個用逗號）", "--limit": f"最多列幾筆（1～{API_LIMIT_MAX}）"},
+                                  flags=("--resources",), elsewhere={"--at": "site_map", "--zoom": "site_map"}, usage=USAGE)
     if err:
         return {"error": err}
-    if len(pos) > 1:
-        return {"error": f"[ERROR] 只接受一個 task_id，收到 {len(pos)} 個（{'、'.join(pos)}）；要看全部就不要帶 task_id。\n{USAGE}"}
-    watch = None
-    if "--watch" in opts:
-        watch, err = rc.parse_seconds(opts["--watch"], "--watch")
-        if err:
-            return {"error": f"{err}要看一幀快照就不要加 --watch。"}
-    task_id = pos[0].strip() if pos else None
-    until_done, until_confirmed = bool(opts.get("--until-done")), bool(opts.get("--until-confirmed"))
-    if until_done and until_confirmed:
-        return {"error": "[ERROR] --until-done（等它跑完）與 --until-confirmed（等授權有結果）只能選一個。下一步：只要確認授權有沒有成功用 "
-                         f"--until-confirmed；要等整個工作包跑完用 --until-done。\n{USAGE}"}
-    flag = "--until-done" if until_done else "--until-confirmed" if until_confirmed else None
-    if flag:
-        if not task_id:
-            return {"error": f"[ERROR] {flag} 要指定工作包（等哪一個）。下一步：workpackage_status <工作包> {flag}；"
-                             f"要看全部的變化用 --watch 秒。\n{USAGE}"}
-        if "::" in task_id:
-            pid = task_id.split("::", 1)[0]
-            return {"error": f"[ERROR] {flag} 要用工作包編號（{pid}），不是工作項 {task_id}：工作項會隨站點推進換成新的 id。"
-                             f"下一步：workpackage_status {pid} {flag}。"}
-        if watch is None:
-            watch = rc.MAX_WATCH_SECONDS
     url, err = rc.resolve_url(opts.get("--url"))
     if err:
         return {"error": err}
-    return {"error": None, "task_id": task_id, "watch": watch, "until_done": until_done, "until_confirmed": until_confirmed, "url": url}
+    out = {"error": None, "mode": "snapshot", "task_id": None, "target": None, "watch": None, "api": None, "select": None, "where": [],
+           "limit": API_LIMIT, "url": url}
+    api_opts = [o for o in ("--select", "--where", "--limit") if o in opts]
+    if "--api" in opts:
+        if pos or "--resources" in opts or "--watch" in opts:
+            return dict(out, error=f"[ERROR] --api 不能跟工作包、--resources、--watch 一起用（一次一種查法）。\n{USAGE}")
+        path = str(opts["--api"]).strip().lstrip("/")
+        path = path[4:] if path.startswith("api/") else path
+        if path not in API_PATHS and not (path.startswith("work_packages/") and path.count("/") == 1 and len(path) > 14):
+            return dict(out, error=f"[ERROR] --api 的路徑 {opts['--api']!r} 不在可以查的清單：{'、'.join(API_PATHS)}、work_packages/<工作包>"
+                                   f"（只讀，GET）。下一步：照清單改路徑；工作包的進度用不帶參數的 rmf_status。")
+        where = []
+        for cond in [c.strip() for c in str(opts.get("--where") or "").split(",") if c.strip()]:
+            key, eq, value = cond.partition("=")
+            if not eq or not key.strip():
+                return dict(out, error=f"[ERROR] --where 要寫成 欄位=值（好幾個用逗號），收到 {cond!r}。\n{USAGE}")
+            where.append((key.strip(), value.strip()))
+        limit = API_LIMIT
+        if "--limit" in opts:
+            limit, err = rc.parse_seconds(opts["--limit"], "--limit", 1, API_LIMIT_MAX)
+            if err:
+                return dict(out, error=err.replace("秒數", "筆數").replace("秒", "筆"))
+        return dict(out, mode="api", api=path, select=(str(opts.get("--select") or "").strip() or None), where=where, limit=limit)
+    if api_opts:
+        return dict(out, error=f"[ERROR] {'、'.join(api_opts)} 只能跟 --api 一起用。\n{USAGE}")
+    if len(pos) > 1:
+        return dict(out, error=f"[ERROR] 只接受一個工作包、機器人或站，收到 {len(pos)} 個（{'、'.join(pos)}）；要看全部就不要帶。\n{USAGE}")
+    if opts.get("--resources"):
+        if "--watch" in opts:
+            return dict(out, error=f"[ERROR] --resources 是一份快照，不能加 --watch；要看一段時間的變化用 rmf_status --watch 秒。\n{USAGE}")
+        return dict(out, mode="resources", target=pos[0].strip() if pos else None)
+    out["task_id"] = pos[0].strip() if pos else None
+    if "--watch" in opts:
+        watch, err = rc.parse_seconds(opts["--watch"], "--watch")
+        if err:
+            return dict(out, error=f"{err}要看一幀快照就不要加 --watch。")
+        return dict(out, mode="watch", watch=watch)
+    return out
 
 
 # ---------------------------------------------------------------- 文字
@@ -139,7 +165,7 @@ def queue_lines(data, topo, only=None):
     for key, label in rc.QUEUES:
         entries = [t for t in data.get(key) or [] if isinstance(t, dict) and (only is None or only(t.get("id")))]
         for t in entries[:LIST_QUEUE]:
-            extra = (f"已等 {t.get('age')}s" if label == "raw" else f"已在逾時區 {t.get('wait')}s（可用 overpending_cancel 刪；超過 recovery 秒數會回流 raw）"
+            extra = (f"已等 {t.get('age')}s" if label == "raw" else f"已在逾時區 {t.get('wait')}s（超過 recovery 秒數會回流 raw）"
                      if label == "OverPending" else f"→ {t.get('robot') or '?'}（站點 {_station(t.get('station'), topo)}）" if label == "processing"
                      else f"站點 {_station(t.get('station'), topo)}")
             lines.append(f"- {label} {t.get('id')} {extra}")
@@ -221,7 +247,7 @@ def render_one(data, topo, task_id):
                     + (f"（相近的：{'、'.join(close)}）" if close else "")
                     + (f"；它所屬的 {pid} 目前是 {parent.get('status')}、目前的工作項是 {(parent.get('current_item') or {}).get('item_id')}"
                        if parent else "")
-                    + "。下一步：工作項 id 會隨站點推進改變，用 workpackage_status <work package> 查目前的。")
+                    + "。下一步：工作項 id 會隨站點推進改變，用 rmf_status <工作包> 查目前的。")
         where = f"distribute {rc.queue_text(label, t, data)}" if label else "已離開 distribute（distribute 已 confirm 給機器人，orchestrtor 在等它的 task_exec_fin）"
         lines = [f"[PASS] 工作項 {task_id}：{where}" + (f"；是 {owner.get('package_id')}（{owner.get('status')}）目前的工作項" if owner else
                                                       f"；不是 {pid} 目前的工作項（已經是舊的一站）" if parent else "")]
@@ -238,7 +264,7 @@ def render_one(data, topo, task_id):
                 + f"：可能還沒送達、已被刪除（刪除後就從清單消失），或 id 打錯；目前清單 {len(pk)} 個"
                 + (f"：{'、'.join(str(x.get('package_id')) for x in pk[:15])}{'…' if len(pk) > 15 else ''}" if pk else "")
                 + ("" if rc.orchestrtor_alive(data) else "（orchestrtor 沒有回報過狀態，可能沒在跑）")
-                + "。下一步：用不帶 task_id 的 workpackage_status 看全部的 id。"
+                + "。下一步：用不帶參數的 rmf_status 看全部的 id。"
                 + (f"\ndistribute 裡還有它的工作項（工作包刪除後，已送出的那一站還在 distribute）：\n" + "\n".join(stray) if stray else ""))
     cur = p.get("current_item") or {}
     lines = [f"[PASS] work package {task_id}：{p.get('status')}" +
@@ -338,103 +364,15 @@ def _section(title, feats, series, unchanged_label):
     return lines, len(changed)
 
 
-class StuckWatch:
-    """--until-done 提早結束：看得出這個工作包不會自己往下走、要有人處理時，不用等滿秒數（等待的上限不變）。只用快照的欄位：
-    - 完成訊號遺失（rc.fin_lost，同 rmf_handshake status 的判斷）：持續 CONFIRM_SECONDS（快照反映變化要的時間）還是這樣。
-    - 閒著的機器人一直不接授權：distribute 的事件記了目前的工作項對同一台機器人授權逾時（「⏰ <工作項> 授權逾時（<機器人> 未回應）」）
-      第 2 次，看到事件時它都閒著（rc.robot_idle）——授權逾時退回佇列、冷卻後重試還是一樣，不會自己好（回 no 或沒有回應，要聽交握
-      topic 才分得出來）。授權逾時之後工作項先回 raw、可能很快又回 processing，幀之間看不到，所以數事件（每則帶時間，同一則不重算）。
-      指定的機器人在忙（自報 running）、離線時 distribute 不授權（配對被攔下），不會有授權逾時，照常等：做完、恢復就會接。
-    工作包往下走（站、輪、完成的項數、目前的工作項或它的狀態變了）就重新算。"""
-
-    def __init__(self, pid):
-        self.pid, self.key = pid, None
-        self._reset()
-
-    def _reset(self):
-        self.fin_since = None          # 完成訊號遺失的樣子從什麼時候開始（持續的才算）
-        self.timeouts = set()          # 看過的授權逾時事件（整則文字，含時間）
-        self.fails = {}                # 機器人 → 閒著時授權逾時的次數
-
-    def feed(self, t, data, topo):
-        """一幀（t＝距觀察開始的秒數）：回傳卡住的原因（dict：kind 是 fin_lost／auth_loop，robot、item…）或 None。"""
-        p = rc.find_package(data, self.pid)
-        if not p or p.get("status") != "RUNNING":
-            return None
-        cur = p.get("current_item") or {}
-        key = (p.get("station_index"), p.get("iteration"), p.get("items_done"), cur.get("item_id"), cur.get("status"))
-        if key != self.key:
-            self.key = key
-            self._reset()
-        lost = rc.fin_lost(data, p, topo)
-        if lost:
-            self.fin_since = t if self.fin_since is None else self.fin_since
-            if t - self.fin_since >= rc.CONFIRM_SECONDS:
-                return dict(lost, kind="fin_lost", lasted=t - self.fin_since)
-        else:
-            self.fin_since = None
-        iid = cur.get("item_id")
-        for e in data.get("events") or []:
-            m = AUTH_TIMEOUT.search(str(e))
-            if not m or m.group(1) != iid or e in self.timeouts:
-                continue
-            self.timeouts.add(e)
-            rid = m.group(2)
-            if rc.robot_idle((data.get("robots") or {}).get(rid)):
-                self.fails[rid] = self.fails.get(rid, 0) + 1
-                if self.fails[rid] >= 2:
-                    return {"kind": "auth_loop", "robot": rid, "item": iid, "count": self.fails[rid]}
-        return None
-
-
-def stuck_text(pid, s, topo):
-    """StuckWatch 的原因 → (第一行的原因, 下一步)。"""
-    rid, iid = s["robot"], s["item"]
-    if s["kind"] == "fin_lost":
-        station = rc.station_text(s["station"], topo)
-        where = f"在 {station}（距 {s['distance']:.2f}）" if s["distance"] is not None else f"閒置（座標對不到 {station}）"
-        return (f"完成訊號多半遺失了：工作項 {iid} 已經 confirm 給 {rid}，{rid} 已經{where}、自報 standby，orchestrtor 還在等 "
-                f"/{rc.ros_name(rid)}/task_exec_fin（這樣持續了 {s['lasted']:.0f} 秒；TaskAgent 到站時先發完成訊號才回到閒置，不會再發）",
-                f"使用者要你處理的話直接執行 rmf_handshake fin {rid} {iid} 補發（系統會請使用者確認），再 workpackage_status {pid} --until-done "
-                f"等它跑完；只要查原因就回報（要再確認用 rmf_handshake status {rid}）")
-    return (f"{rid} 閒著（ONLINE、自報 standby）卻一直沒有接下 {iid}：對它授權逾時 {s['count']} 次（每次退回佇列、冷卻後再授權給它），"
-            f"不會自己好，車也一直被占著（閒著還不接是回 no，或 TaskAgent 沒有回應）",
-            f"rmf_handshake status {rid} --seconds 15 分辨是回 no（機器人端拒收）還是沒有回應（TaskAgent 沒在跑、急停、站點解析不出來），"
-            f"照它的判斷回報；要取消工作包或改派別台要使用者同意")
-
-
-def confirmed_to(data, p):
-    """--until-confirmed：目前這一站的授權有結果了沒——工作項已經離開 distribute、有指定的機器人（distribute confirm 給它了），或這一站已經
-    做完、工作包跑完。回傳 (機器人或 None, 工作項或 None, 說明) 或 None（還在授權、還在等機器人）。"""
-    if p.get("status") == "COMPLETED":
-        return None, None, f"已經跑完（{pkg_state(p, None)}）"
-    cur = p.get("current_item") or {}
-    iid, rid = cur.get("item_id"), cur.get("robot_id")
-    if cur.get("status") == "CONFIRMED":
-        return rid, iid, f"這一站已經由 {rid or '機器人'} 做完"
-    if iid and rid and not rc.queue_of(data, iid)[0]:
-        return rid, iid, f"工作項 {iid} 已經 confirm 給 {rid}"
-    return None
-
-
-def _never_completes(p):
-    """無限循環（loop、loop_count 是 None＝循環到手動停止，同 orchestrator.py）的工作包永遠不會 COMPLETED。"""
-    return bool(p.get("loop")) and p.get("loop_count") is None and p.get("status") != "COMPLETED"
-
-
-def watch_mode(base, seconds, task_id, topo=None, until_done=False, until_confirmed=False):
+def watch_mode(base, seconds, task_id):
     pk_s, it_s, rb_s = Series(), Series(), Series()
     seen_events, new_events = set(), []
-    first = last = None
-    done = None                                    # --until-done：(時間, 結束時的狀態, 是不是第一幀)
-    stuck, watch = None, StuckWatch(task_id) if (until_done or until_confirmed) else None   # (時間, 卡住的原因)
-    confirmed = None                               # --until-confirmed：(時間, (機器人, 工作項, 說明), 是不是第一幀)
+    first = last = topo = None
     related_robots = set()
     t = 0.0
     try:
         with rc.WsStream(base) as ws:              # 先連上（web_console 有問題時最快知道），再拿拓譜圖
-            if topo is None:
-                topo, _ = rc.fetch_topology(base)
+            topo, _ = rc.fetch_topology(base)
             for t, data in ws.frames(duration=seconds):
                 tn = int(t * 1e9)
                 if first is None:
@@ -473,36 +411,6 @@ def watch_mode(base, seconds, task_id, topo=None, until_done=False, until_confir
                         seen_events.add(e)
                         if data is not first and (not task_id or task_id in str(e)):
                             new_events.append((t, src, e))
-                if until_done:
-                    state = pk_s.last.get(task_id)
-                    if data is first and state is None:           # 第一幀就沒有它：馬上說，不等到最後
-                        return render_one(data, topo, task_id)
-                    if data is first and _never_completes(rc.find_package(data, task_id) or {}):
-                        return (f"[ERROR] {task_id} 是無限循環的工作包（loop，沒有輪數上限），不會有 COMPLETED，--until-done 等不到。"
-                                f"下一步：要看它跑到第幾輪、有沒有在動用 workpackage_status {task_id} --watch 秒；要停下來用 workpackage_cancel {task_id}"
-                                f"（會改變狀態，系統會請使用者確認）。")
-                    if state == GONE_PKG or str(state or "").startswith("COMPLETED"):
-                        done = (t, state, data is first)
-                        break
-                    why = watch.feed(t, data, topo)
-                    if why:
-                        stuck = (t, why)
-                        break
-                if until_confirmed:
-                    p = rc.find_package(data, task_id)
-                    if data is first and p is None:
-                        return render_one(data, topo, task_id)
-                    if p is None:
-                        done = (t, GONE_PKG, False)
-                        break
-                    hit = confirmed_to(data, p)
-                    if hit:
-                        confirmed = (t, hit, data is first)
-                        break
-                    why = watch.feed(t, data, topo)
-                    if why and why["kind"] == "auth_loop":     # 完成訊號遺失要先 confirm，到不了這裡
-                        stuck = (t, why)
-                        break
             frames, pings, end_text, span = ws.count, ws.pings, ws.end_text(), ws.elapsed
     except rc._WsError as e:
         return str(e)
@@ -513,9 +421,8 @@ def watch_mode(base, seconds, task_id, topo=None, until_done=False, until_confir
         return (f"[ERROR] 觀察 {span:.1f} 秒（{frames} 幀），orchestrtor 的清單與 distribute 佇列裡一直沒有 {task_id}"
                 + (f"（相近的：{'、'.join(close)}）" if close else "")
                 + f"。目前清單 {len(pk)} 個：{'、'.join(str(x.get('package_id')) for x in pk[:15]) or '（空的）'}。"
-                + "下一步：確認 id（不帶 task_id 的 workpackage_status 看全部）；工作包剛送出就先等幾秒再看。")
-    # 只留這個工作包相關的機器人
-    if task_id:
+                + "下一步：確認 id（不帶參數的 rmf_status 看全部）；工作包剛送出就先等幾秒再看。")
+    if task_id:                                    # 只留這個工作包相關的機器人
         for rid in list(rb_s.points):
             if rid not in related_robots:
                 rb_s.points.pop(rid)
@@ -525,44 +432,11 @@ def watch_mode(base, seconds, task_id, topo=None, until_done=False, until_confir
     sec_r, n_r = _section("機器人的變化", rf, rb_s, "沒有變化")
     scope = f"{task_id}：" if task_id else ""
     counts = f"work package 有變化 {n_p} 個、工作項 {n_i} 個、機器人 {n_r} 台；期間新增事件 {len(new_events)} 則"
-    again = f"workpackage_status {task_id} --until-done" if until_done else \
-        f"workpackage_status {task_id} --until-confirmed" if until_confirmed else \
-        f"workpackage_status{' ' + task_id if task_id else ''} --watch {seconds}"
-    if confirmed:
-        t_ok, (rid, iid, desc), at_first = confirmed
-        head = (f"[PASS] {task_id} 授權成功：{desc}" + ("（觀察開始時就是這樣，不用再等）" if at_first else
-                                                         f"，在 {rc.fmt_s(t_ok)} 看到就結束觀察（最多 {seconds} 秒，收到 {frames} 幀）")
-                + f"；{counts}")
-    elif done:
-        t_done, state, at_first = done
-        if state == GONE_PKG:
-            head = (f"[PASS] {task_id} 在 {rc.fmt_s(t_done)} 從 orchestrtor 的清單消失（被刪除），沒有跑完；看到就結束觀察"
-                    f"（最多 {seconds} 秒，收到 {frames} 幀）：{counts}")
-        elif at_first:
-            head = f"[PASS] {task_id} 已完成：{state}，觀察開始時就已經完成，不用再等；{counts}"
-        else:
-            head = (f"[PASS] {task_id} 已完成：{state}，在 {rc.fmt_s(t_done)} 看到完成就結束觀察（最多 {seconds} 秒，收到 {frames} 幀）；"
-                    f"{counts}")
-    elif stuck:
-        t_stuck, why = stuck
-        reason, nxt = stuck_text(task_id, why, topo)
-        what = "授權沒有成功" if until_confirmed else "沒有進展"
-        head = (f"[PASS] {task_id} {what}，提早結束觀察（{rc.fmt_s(t_stuck)}，不等滿 {seconds} 秒；收到 {frames} 幀）：{reason}。"
-                f"結束時 {pk_s.last.get(task_id)}；{counts}\n下一步：{nxt}。")
-    elif end_text:
-        head = (f"[PASS] ⚠️ 只觀察到 {span:.1f} 秒就中斷（要求 {seconds} 秒；{end_text}）"
-                + (f"，還沒看到 {task_id} 完成" if until_done else f"，還沒看到 {task_id} 的授權結果" if until_confirmed else "")
-                + f"，以下是中斷前 {frames} 幀的整理：{scope}{counts}\n"
-                f"下一步：再執行一次 {again} 接著看；一直中斷就請使用者檢查 web_console。")
-    elif until_confirmed:
-        head = (f"[PASS] 觀察 {span:.1f} 秒（最多 {seconds} 秒，收到 {frames} 幀）{task_id} 的授權還沒有結果：結束時 {pk_s.last.get(task_id)}；"
-                f"{counts}\n下一步：機器人在忙就等它做完再看（{again}）；要知道在等哪一台、為什麼用 rmf_handshake status {task_id}。")
-    elif until_done:
-        head = (f"[PASS] 觀察 {span:.1f} 秒（最多 {seconds} 秒，收到 {frames} 幀）{task_id} 還沒完成：結束時 {pk_s.last.get(task_id)}；{counts}\n"
-                f"下一步：要繼續等就再執行一次 {again}；一直停在同一站就照卡住的情況查（rmf_handshake status <機器人或工作包>）。")
+    if end_text:
+        head = (f"[PASS] ⚠️ 只觀察到 {span:.1f} 秒就中斷（要求 {seconds} 秒；{end_text}），以下是中斷前 {frames} 幀的整理：{scope}{counts}\n"
+                f"下一步：再執行一次 rmf_status{' ' + task_id if task_id else ''} --watch {seconds} 接著看；一直中斷就請使用者檢查 web_console。")
     else:
-        head = (f"[PASS] 觀察 {span:.1f} 秒（要求 {seconds} 秒，收到 {frames} 幀；時間＝距觀察開始的秒數）：{scope}"
-                f"work package 有變化 {n_p} 個、工作項 {n_i} 個、機器人 {n_r} 台；期間新增事件 {len(new_events)} 則"
+        head = (f"[PASS] 觀察 {span:.1f} 秒（要求 {seconds} 秒，收到 {frames} 幀；時間＝距觀察開始的秒數）：{scope}{counts}"
                 + (f"（web_console ping {pings} 次，都已回應）" if pings else ""))
     lines = [head, f"## 結束時（{rc.fmt_s(t)}）"]
     final_pk = [p for p in rc.packages(last) if not task_id or p.get("package_id") == task_id]
@@ -578,12 +452,188 @@ def watch_mode(base, seconds, task_id, topo=None, until_done=False, until_confir
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- 資源監控（GET /api/resources）
+def _ago(stamp, then):
+    return f"{max(0.0, stamp - then):.0f} 秒" if then else "—"
+
+
+def _resource_name(rid, topo, areas):
+    """事件與佔用的 resource_id → 站名（點 id）、交通管制區的名稱、路段「a→b」。"""
+    if not rid:
+        return ""
+    zone = next((a for a in areas if a.get("area_id") == rid), None)
+    if zone is not None:
+        return zone.get("name") or f"區域 {rid}"
+    if "->" in rid:
+        a, b = rid.split("->", 1)
+        return f"{rc.station_text(a, topo, True)}→{rc.station_text(b, topo, True)}"
+    return rc.station_text(rid, topo, True)
+
+
+def _robot_row(r, occ, stamp, topo, areas):
+    parts = [f"{ACTIVITY.get(r['activity'], r['activity'] or '沒有資料')}（{r['activity'] or '—'}）" if r.get("seen") else "從沒收到它的狀態"]
+    if r.get("stall_reason"):
+        parts.append(f"停滯：{STALL.get(r['stall_reason'], r['stall_reason'])}，{_ago(stamp, r.get('stalled_since'))}"
+                     + ("，BLOCKED（沒有人處理）" if r.get("blocked") else ""))
+    if r.get("seen"):
+        parts.append(f"自報 {r.get('state') or '?'}｜{'在線' if r.get('online') else '離線'}")
+    if r.get("item_id"):
+        parts.append(f"手上 {r['item_id']}（{STAGE.get(r['item_stage'], r['item_stage'] or '還沒申請')}，目標 "
+                     f"{rc.station_text(r.get('target_station'), topo, True)}）")
+    if occ:
+        parts.append(f"位置 {_resource_name(occ['resource_id'], topo, areas)}（{BASIS.get(occ['basis'], occ['basis'])}，{_ago(stamp, occ.get('since'))}）")
+    for key, text in (("waiting", "在等待位停著"), ("is_charging", "充電中")):
+        if r.get(key):
+            parts.append(text)
+    if r.get("reserved_for"):
+        parts.append(f"保留給工作包 {r['reserved_for']}")
+    return f"- {r['robot_id']}：" + "｜".join(parts)
+
+
+def _station_row(st, item_robot, topo):
+    queue = "、".join(f"{n}. {iid}（{item_robot.get(iid) or '還沒配車'}）" for n, iid in enumerate(st["queue"], start=1)) or "—"
+    granted = "、".join(f"{iid}（{item_robot.get(iid) or '還沒配車'}）" for iid in st["granted"]) or "—"
+    return (f"- {rc.station_text(st['station_id'], topo, True)}（id {st['station_id']}）：停著 {'、'.join(st['occupants']) or '—'}｜"
+            f"要來 {'、'.join(st['users']) or '—'}｜持有使用權 {granted}｜排隊 {queue}")
+
+
+def _event_row(e, stamp, topo, areas):
+    who = [x for x in [e.get("robot_id")] if x]
+    others = [x for x in e.get("robots") or [] if x not in who]
+    return (f"- {_ago(stamp, e.get('stamp'))}前 {e.get('code')}" + (f" {_resource_name(e.get('resource_id'), topo, areas)}" if e.get("resource_id") else "")
+            + (f"｜{'、'.join(who)}" if who else "") + (f"｜相關的車 {'、'.join(others)}" if others else "")
+            + (f"｜{e['detail']}" if e.get("detail") else ""))
+
+
+def resources_mode(base, target):
+    status, data, err = rc.http_json("GET", base, "/api/resources")
+    if err:
+        return err
+    if not isinstance(data, dict) or "available" not in data:
+        return (f"[ERROR] /api/resources 的回應不像資源監控（{rc.clip(json.dumps(data, ensure_ascii=False), 120)}）：web_console 的版本可能太舊，"
+                f"或位址不是 web_console。下一步：確認 --url；看工作包的進度用不帶參數的 rmf_status。")
+    if not data["available"]:
+        return ("[PASS] 資源監控還沒有資料（available false：web_console 啟動之後還沒收到 resource_monitor 的狀態）。下一步：稍等幾秒再看；"
+                "一直沒有就請使用者確認 resource_monitor 節點有在跑。")
+    topo, _ = rc.fetch_topology(base)
+    stamp, areas = data.get("stamp") or 0.0, data.get("areas") or []
+    robots, stations, events = data.get("robots") or [], data.get("stations") or [], data.get("events") or []
+    occ = {}
+    for o in data.get("occupancies") or []:
+        occ.setdefault(o["robot_id"], o)
+    item_robot = {i["item_id"]: i.get("robot_id") for i in data.get("items") or []}
+    busy = [s for s in stations if s["occupants"] or s["users"] or s["granted"] or s["queue"]]
+    scope = ""
+    if target:
+        ids = [r["robot_id"] for r in robots]
+        node = rc.node_by_ref(target, topo) if topo else None
+        sid = node["sid"] if node else target
+        if target in ids:
+            scope = target
+            robots = [r for r in robots if r["robot_id"] == target]
+            busy = [s for s in stations if target in s["occupants"] or target in s["users"]
+                    or any(item_robot.get(i) == target for i in s["granted"] + s["queue"])]
+            events = [e for e in events if e.get("robot_id") == target or target in (e.get("robots") or [])]
+            areas = [a for a in areas if target in a.get("robots", [])]
+        elif any(s["station_id"] == sid for s in stations):
+            st = next(s for s in stations if s["station_id"] == sid)
+            scope = rc.station_text(sid, topo, True)
+            related = set(st["occupants"]) | set(st["users"]) | {item_robot.get(i) for i in st["granted"] + st["queue"]}
+            robots = [r for r in robots if r["robot_id"] in related]
+            busy = [st]
+            events = [e for e in events if e.get("resource_id") == sid]
+            areas = []
+        else:
+            close = rc.close_matches(target, ids + [s["name"] for s in stations if s["name"]])
+            return (f"[ERROR] 資源監控裡沒有機器人或站點「{target}」" + (f"（相近的：{'、'.join(close)}）" if close else "")
+                    + f"。機器人：{'、'.join(ids) or '（沒有）'}。下一步：改用名冊上的機器人 id、站名或站的 id；不帶參數看全部。")
+    count = {}
+    for r in robots:
+        count[r["activity"] or "沒有資料"] = count.get(r["activity"] or "沒有資料", 0) + 1
+    summary = "、".join(f"{ACTIVITY.get(k, k)} {v}" for k, v in sorted(count.items())) or "沒有"
+    lines = [f"[PASS] 資源監控（{data.get('age_sec')} 秒前的快照）" + (f"：只看 {scope}" if scope else "")
+             + f"：機器人 {len(robots)} 台（{summary}）；有車停著、要來、持有或排隊的站 {len(busy)} 個；事件 {len(events)} 則",
+             f"## 機器人（{len(robots)} 台）"]
+    lines += [_robot_row(r, occ.get(r["robot_id"]), stamp, topo, areas) for r in robots] or ["- 沒有"]
+    lines.append(f"## 站點（有車停著、要來、持有使用權或排隊的，{len(busy)} 個）")
+    lines += [_station_row(s, item_robot, topo) for s in busy] or ["- 都沒有"]
+    crowded = [a for a in areas if a.get("robots")]
+    if crowded:
+        lines.append("## 交通管制區（有車的）")
+        lines += [f"- {a.get('name') or a.get('area_id')}（容量 {a.get('capacity')}）：{'、'.join(a['robots'])}" for a in crowded]
+    lines.append(f"## 最近的事件（新的在前，列 {min(len(events), LIST_RM_EVENTS)} 則" + (f"，另有 {len(events) - LIST_RM_EVENTS} 則" if len(events) > LIST_RM_EVENTS else "") + "）")
+    lines += [_event_row(e, stamp, topo, areas) for e in events[:LIST_RM_EVENTS]] or ["- 沒有"]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- 其他的查詢（GET /api/<路徑>）
+def _as_text(value):
+    """--where 比對與列值用的寫法：字串照原樣，其他照 JSON（true、false、null、數字）。"""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def api_mode(base, path, select, where, limit):
+    status, data, err = rc.http_json("GET", base, f"/api/{path}")
+    if err:
+        return err
+    node, trail = data, []
+    for key in [k for k in (select or "").split(".") if k]:
+        if isinstance(node, dict) and key in node:
+            node = node[key]
+        elif isinstance(node, list) and key.isdigit() and int(key) < len(node):
+            node = node[int(key)]
+        else:
+            keys = list(node) if isinstance(node, dict) else f"清單（{len(node)} 筆，用數字選一筆）" if isinstance(node, list) else "（不是物件）"
+            return (f"[ERROR] /api/{path} 的 {'.'.join(trail) or '最上層'} 沒有「{key}」：有的是 {keys if isinstance(keys, str) else '、'.join(map(str, keys))}。"
+                    f"下一步：照這些名稱改 --select。")
+        trail.append(key)
+    where_text = "，".join(f"{k}={v}" for k, v in where)
+    label = f"GET /api/{path}" + (f"（{select}）" if select else "")
+    if isinstance(node, list):
+        rows = node
+        if where:
+            dicts = [r for r in node if isinstance(r, dict)]
+            missing = [k for k, _ in where if not any(k in r for r in dicts)]
+            if missing:
+                fields = sorted({str(k) for r in dicts for k in r})
+                return (f"[ERROR] {label} 的每一筆都沒有欄位「{'、'.join(missing)}」：有的是 {'、'.join(fields) or '（清單裡不是物件）'}。"
+                        f"下一步：照這些名稱改 --where。")
+            rows = [r for r in dicts if all(_as_text(r.get(k)) == v or str(r.get(k)) == v for k, v in where)]
+            if not rows:
+                lines = [f"[PASS] {label}：照 {where_text} 篩過沒有符合的（原本 {len(node)} 筆）"]
+                for k, _ in where:
+                    seen = list(dict.fromkeys(_as_text(r.get(k)) for r in dicts))
+                    lines.append(f"- {k} 的值有：{'、'.join(seen[:WHERE_VALUES])}" + (f"…（共 {len(seen)} 種）" if len(seen) > WHERE_VALUES else ""))
+                return "\n".join(lines)
+        shown = rows[:limit]
+        head = (f"[PASS] {label}：{len(rows)} 筆" + (f"（照 {where_text} 篩過，原本 {len(node)} 筆）" if where else "")
+                + (f"，列前 {len(shown)} 筆（--limit 調整）" if len(rows) > len(shown) else "") + "；一筆一行")
+        return "\n".join([head] + [json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in shown])
+    if where:
+        return f"[ERROR] --where 只能篩清單，{label} 是{'物件' if isinstance(node, dict) else '單一的值'}。下一步：先用 --select 選到裡面的清單。"
+    if isinstance(node, dict):
+        lines = [f"[PASS] {label}：物件，{len(node)} 個欄位（清單與物件只寫筆數，用 --select 看裡面）"]
+        for k, v in node.items():
+            if isinstance(v, list):
+                lines.append(f"- {k}：清單 {len(v)} 筆")
+            elif isinstance(v, dict):
+                lines.append(f"- {k}：物件（{'、'.join(map(str, list(v)[:8]))}{'…' if len(v) > 8 else ''}）")
+            else:
+                lines.append(f"- {k}：{json.dumps(v, ensure_ascii=False)}")
+        return "\n".join(lines)
+    return f"[PASS] {label}：{json.dumps(node, ensure_ascii=False)}"
+
+
 def main(argv):
     p = parse_args(argv)
     if p["error"]:
         return p["error"]
-    if p["watch"]:
-        return watch_mode(p["url"], p["watch"], p["task_id"], until_done=p["until_done"], until_confirmed=p["until_confirmed"])
+    if p["mode"] == "api":
+        return api_mode(p["url"], p["api"], p["select"], p["where"], p["limit"])
+    if p["mode"] == "resources":
+        return resources_mode(p["url"], p["target"])
+    if p["mode"] == "watch":
+        return watch_mode(p["url"], p["watch"], p["task_id"])
     data, err = rc.ws_read_json(p["url"])      # 先讀快照：web_console 有問題時最快知道（6 秒）
     if err:
         return err
@@ -597,5 +647,5 @@ if __name__ == "__main__":
     try:
         print(main(sys.argv[1:]))
     except Exception as e:      # noqa: BLE001
-        print(f"[ERROR] workpackage_status 未預期的例外：{type(e).__name__}: {e}")
+        print(f"[ERROR] rmf_status 未預期的例外：{type(e).__name__}: {e}")
         sys.exit(1)

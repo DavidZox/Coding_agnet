@@ -257,7 +257,7 @@ def file_lines(lines, receipt):
 
 
 def describe(meta, fn):
-    """'#16 workpackage_status_cmd.py（2026-09-25 10:34，PASS）'"""
+    """'#16 rmf_status_cmd.py（2026-09-25 10:34，PASS）'"""
     m = FILE_RE.match(fn)
     rid = meta.get("id") or (m.group(2).lstrip("0") if m else "?")
     return f"#{rid} {meta.get('script') or fn}（{meta.get('ts') or '?'}，{meta.get('status') or '?'}）"

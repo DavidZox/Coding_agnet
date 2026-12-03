@@ -45,10 +45,15 @@ manual_trigger，機器人端 TaskAgent 的 AllocatorHandshake）：
 - /api/ws 每 0.5 秒推一幀：distribute／orchestrtor 發的 DistributeUiState、OrchestratorUiState 經 msg_codec 轉回的 dict（同真的 web_console），
   另有 params（{}）、orchestrtor、platform_events（{}）；伺服器每 --ws-ping-interval 秒 ping，--ws-ping-timeout 秒內沒有 pong 就 close 1011。
 - manual_trigger：POST /batch_handshake [{robot_name, is_authored}]、POST /batch_task_exec_fin [{robot_name, task_id}]。
+- 資源監控（resource_monitor，GET /api/resources；ResourceMonitor）照 resource_ledger：每 0.5 秒看每台的狀態（四類 moving／idle／working／
+  stalled；停滯：離線馬上、safety 停住 10 秒、running 30 秒走不到 0.1 m、standby 拿著不是「等站點」的工作項又不在目標站 30 秒）、所在的點
+  （對位、到站、0.35 m 內的點、路段）、停著的車的佔用、到站離站、交通管制區裡的車；distribute 每一步同步工作層、問使用權：每站 1 台，
+  持有的工作項與停在那裡的車都算占著，排隊照優先＋每分鐘 10、申請先後，車已經在站上的直接核准；有變化時記事件（最近 50 則）。
 
 機器人的行為（robots 的 behavior）：
   normal         照上面的 TaskAgent。
-  busy           TaskAgent 在忙別的工作：RobotState 報 running，authorize 一律不受理（distribute 不會自動配給它；指定給它的任務一直「忙碌中」）。
+  busy           TaskAgent 在忙別的工作：RobotState 報 running、在原地附近小幅移動，authorize 一律不受理（distribute 不會自動配給它；
+                 指定給它的任務一直「忙碌中」）。
   reject         每一則 authorize 都回 no（例如走 MQTT 的機器人拒收 order）；RobotState 報 standby。
   silent         TaskAgent 沒在跑（沒有 /<rid>/task_agent 節點）：不回應 authorize、confirm；心跳照常。
   lost_fin       照常接單、到站，但沒有發 task_exec_fin（工作包停在這一站，distribute 也一直占著這台）。
@@ -58,7 +63,9 @@ manual_trigger，機器人端 TaskAgent 的 AllocatorHandshake）：
   offline        整台不在：沒有心跳、不回應、沒有它的 ROS 節點。
 
 刻意的簡化（跟真的系統不同）：只模擬網頁格式的工作包（POST /api/work_packages 回 501；platform、task、reserved_for、platform_events 都是
-預設值，不會出現 CANCELLED）；RM 只模擬核准（hold_stations），沒有 /resource_states、交通管制、等待位、自動充電與自動調度；
+預設值，不會出現 CANCELLED）；資源監控沒有 ROS 的 /resource_states、/resource_events（只有 REST）、互斥群組、交通管制區的放行、路線檢查、
+等待成圈的放行、等待位／回待命／充電的請求（自動調度預設都關）與人工操作（POST /api/resources/command 回 501），hold_stations 的站
+一直不核准（評測用）；
 orchestrtor 直接讀 distribute 的工作層（真的經 RM 的 /resource_states）；機器人不看速限、沒有路時直線走、不會報 fail／safety；
 沒有 lifecycle manager、supervisor、predictor、scheduler、adapter、dispatch_api 與 MQTT bridge；調參只有 GET/PUT /api/tuning（沒有 tuning.yaml 檔）。
 評測用的額外端點（真的 web_console 沒有）：GET /api/sim_state（完整狀態、每一則動作的紀錄與來源；packages 的 stations 換成站名，
@@ -397,7 +404,9 @@ class World:
                 continue
             key, coords = str(props["id"]), geometry.get("coordinates") or [0.0, 0.0]
             self.nodes[key] = {"key": key, "name": str(props.get("name") or ""), "x": float(coords[0]), "y": float(coords[1]),
-                               "object_type": props.get("object_type"), "intermediate": is_intermediate(props)}
+                               "object_type": props.get("object_type"), "intermediate": is_intermediate(props),
+                               "can_wait": props.get("can_wait") is not False, "dock": pose_xy(props.get("dock_pose")),
+                               "staging": pose_xy(props.get("staging_pose"))}
             self.order.append(key)
             if props.get("name"):
                 self.by_name[str(props["name"])] = key        # TaskAgent 的 StationMap：同名的以後面的為準
@@ -405,11 +414,19 @@ class World:
         if not self.nodes:
             raise ValueError(f"{self.map_path()} 沒有任何節點（Point）")
         self.adj = {key: [] for key in self.nodes}
+        self.lanes, self.zones = [], []                # 路段（id、兩端）；交通管制區（資源監控的 areas）
         for feature in graph.get("features", []):
             geometry, props = feature.get("geometry") or {}, feature.get("properties") or {}
+            if geometry.get("type") == "Polygon" and props.get("type") == "traffic_zone" and props.get("id") is not None:
+                cap = props.get("capacity")
+                self.zones.append({"area_id": str(props["id"]), "kind": "traffic_zone", "name": str(props.get("name") or ""),
+                                   "capacity": cap if _is_int(cap) and cap >= 1 else 1,
+                                   "node_ids": [str(n) for n in props.get("node_list") or []],
+                                   "edge_ids": [str(e) for e in props.get("edge_list") or []]})
             a, b = str(props.get("startid")), str(props.get("endid"))
             if geometry.get("type") != "LineString" or props.get("id") is None or a not in self.nodes or b not in self.nodes:
                 continue
+            self.lanes.append({"id": str(props["id"]), "start": a, "end": b})
             length = math.hypot(self.nodes[a]["x"] - self.nodes[b]["x"], self.nodes[a]["y"] - self.nodes[b]["y"])
             self.adj[a].append((b, length))
             if props.get("is_bidirectional") is True:
@@ -675,6 +692,7 @@ class Robot:
             raise ValueError(f"{self.id} 的 behavior {self.behavior!r} 不認得（可以用：{'、'.join(sorted(BEHAVIORS))}）")
         self.node = node["key"]                    # 目前（最近經過）的節點
         self.x, self.y, self.theta = float(spec.get("x", node["x"])), float(spec.get("y", node["y"])), 0.0
+        self.home = (self.x, self.y)               # busy：在這附近小幅移動（在做別的工作）
         self.battery = float(spec.get("battery", 80.0))        # 百分比
         self.speed = float(spec.get("speed", 0.02 if self.behavior == "slow" else 0.8))
         self.priority = int(spec.get("priority", 0))
@@ -812,7 +830,8 @@ class Distribute:
 
     def preset_hold(self, rid, item):
         """預先放的工作包：distribute 已經 confirm 給 rid（機器人自己不知道）。"""
-        self.holds[rid] = {"task_id": item.item_id, "confirmed": True, "last_state": None}
+        self.holds[rid] = {"task_id": item.item_id, "confirmed": True, "last_state": None, "station": item.station,
+                           "package_id": item.item_id.split("::", 1)[0], "requested_at": 0.0, "priority": 0}
 
     # ------------------------------------------------ 機器人狀態表
     def online(self, rid):
@@ -842,8 +861,10 @@ class Distribute:
 
     # ------------------------------------------------ 狀態機
     def step(self):
-        """走一步；回傳 True 表示要刷新畫面（REPORT 進 OverPending、冷卻回流、AUTHORIZATION 沒有任務時是 False）。"""
+        """走一步；回傳 True 表示要刷新畫面（REPORT 進 OverPending、冷卻回流、AUTHORIZATION 沒有任務時是 False）。每一步先把工作層
+        同步給資源監控（真的經 /resource_monitor/sync），拿回每一筆的使用權（核准或排隊）。"""
         p, t = self.p, now()
+        self.sim.rm.sync(self.rm_items(), t)
         for rid in [r for r in self.registry if self.evicted(r)]:
             del self.registry[rid]
             if rid in self.authored:
@@ -927,7 +948,7 @@ class Distribute:
                     x.auth_start, x.created_at = None, t
                     self.raw.append(x)
                     continue
-                if x.auth_start is None and self.sim.station_held(x.station):      # RM 還沒核准目標站：綁著車等
+                if x.auth_start is None and not self.sim.rm.allows(x.task_id):     # RM 還沒核准目標站：綁著車等
                     self._wait_for_station(x, rid, t)
                     continue
                 if self.authored.get(rid) == "yes":
@@ -1009,7 +1030,8 @@ class Distribute:
 
     def _confirm(self, task, rid):
         self.sim.command(rid, {"command": "confirm", "task_id": task.task_id, "type": "", "action": "", "station": ""})
-        self.holds[rid] = {"task_id": task.task_id, "confirmed": True, "last_state": None}
+        self.holds[rid] = {"task_id": task.task_id, "confirmed": True, "last_state": None, "station": task.station,
+                           "package_id": task.package_id, "requested_at": task.requested_at or 0.0, "priority": self._priority(task)}
         self.authored[rid] = "no"
         self.ui_event(f"🤝 握手完成: {rid} 已領取 {task.task_id} (UI 鎖定為 duty，握手旗標歸零)")
         self.sim.record("confirm", robot=rid, task_id=task.task_id)
@@ -1025,7 +1047,7 @@ class Distribute:
             self.sim.record("station_wait", task_id=task.task_id, robot=rid, station=task.station)
 
     def _tend_waiting(self, t):
-        granted = [x for x in self.waiting if not self.sim.station_held(x.station)]
+        granted = [x for x in self.waiting if self.sim.rm.allows(x.task_id)]
         for x in granted:
             self.waiting.remove(x)
             x.created_at, x.bound_since, x.wait_logged = t, None, False
@@ -1040,6 +1062,31 @@ class Distribute:
 
     def _priority(self, task):
         return task.weight or int(self.sim.weights.get(task.task_type, 10) * self.sim.levels.get(task.level, 1.0))
+
+    def rm_items(self):
+        """給資源監控的工作層（resource_allocator 的 items）：處理中、等站點、raw、OverPending，再加只剩占著的（已 confirm）；
+        stage：授權中 authorizing、申請過還沒授權 waiting、OverPending 與沒申請過是空字串、已 confirm 的 confirmed。站點寫拓譜圖的點 id。"""
+        out = []
+
+        def row(x, stage):
+            holder = self.held_by(x.task_id)
+            station = self.sim.world.resolve_station(x.station)
+            return {"item_id": x.task_id, "package_id": x.package_id, "station": station or (x.station or "none"),
+                    "robot_id": holder or x.assigned_to or "", "held": holder is not None, "confirmed": False, "stage": stage,
+                    "requested_at": x.requested_at or 0.0, "priority": self._priority(x)}
+        for x in self.processing:
+            out.append(row(x, "authorizing" if x.auth_start is not None else "waiting" if x.requested_at else ""))
+        out += [row(x, "waiting") for x in self.waiting]
+        out += [row(x, "waiting" if x.requested_at else "") for x in self.raw]
+        out += [row(x, "") for x in self.overpending]
+        listed = {i["item_id"] for i in out}
+        for rid, h in self.holds.items():
+            if h["task_id"] not in listed:
+                station = self.sim.world.resolve_station(h.get("station"))
+                out.append({"item_id": h["task_id"], "package_id": h.get("package_id", ""), "station": station or (h.get("station") or "none"),
+                            "robot_id": rid, "held": True, "confirmed": bool(h["confirmed"]), "stage": "confirmed" if h["confirmed"] else "",
+                            "requested_at": h.get("requested_at", 0.0), "priority": h.get("priority", 0)})
+        return out
 
     # ------------------------------------------------ 輸出
     def ui_view(self):
@@ -1080,6 +1127,349 @@ class Distribute:
         self.step_counter += 1
         snap = dict(step_counter=self.step_counter, **self.ui_view())
         self.sim.publish("/distribute_ui_state", "DistributeUiState", distribute_ui_state_to_msg(snap), via="distribute")
+
+
+# ================================================================ 資源監控（resource_monitor：resource_ledger.py）
+RM_PERIOD_SEC = 0.5            # 每 0.5 秒重算一次（resource_monitor_node 的 timer）
+RM_PUBLISH_SEC = 1.0           # 快照沒變時至少每 1 秒發一次（PUBLISH_PERIOD_SEC）
+RM_EVENTS_KEPT = 50            # web_console 留最近 50 則（resource_view.py）
+RM = {"near_radius_m": 0.35, "stop_speed_mps": 0.05, "progress_m": 0.10, "stall_sec": 30.0, "safety_stall_sec": 10.0,
+      "aging_per_min": 10.0}   # tuning.yaml 的 resource_monitor（預設值）
+HOLDING = ("authorizing", "sent", "confirmed")
+BUSY_WOBBLE_M, BUSY_WOBBLE_SEC = 0.3, 20.0
+
+
+def format_value(value):
+    """event_log.format_value：None → "-"、清單用逗號接、小數最多 3 位、有空白的字串加引號。"""
+    if value is None:
+        return "-"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (list, tuple)):
+        return ",".join(format_value(v) for v in value)
+    if isinstance(value, float):
+        return f"{round(value, 3):g}"
+    text = str(value)
+    return json.dumps(text, ensure_ascii=False) if (" " in text or not text) else text
+
+
+class _Track:
+    def __init__(self):
+        self.item = None                                  # 最近一次的機器人狀態（RobotState 的 dict＋online）
+        self.anchor = self.stopped_since = self.standby_since = self.stall = self.occupancy = self.station = None
+
+
+class ResourceMonitor:
+    """資源監控的「看」（GET /api/resources）：照 914d6ad3 的 resource_ledger——每台的四類（moving／idle／working／stalled）、停滯與原因
+    （offline、fail、safety_stopped、no_progress、standby_with_item；門檻 30／10 秒）、所在的點（docked、staging、arrived、near_node 0.35 m、
+    on_edge）、停著的車的佔用、到站離站；業務站點的使用權（每站 1 台：持有的工作項加上停在那裡的車；排隊照優先＋每分鐘加 10、申請先後）；
+    交通管制區裡的車；有變化時的事件（最近 50 則）。distribute 每一步同步工作層、問使用權（真的經 /resource_monitor/sync）。
+    沒有模擬：互斥群組、交通管制區的放行與路線檢查、等待成圈的放行、等待位／回待命／充電的請求（自動調度預設全關）、人工操作；
+    hold_stations 的站一直不核准（評測用）。"""
+
+    def __init__(self, sim):
+        self.sim, self.world = sim, sim.world
+        self.run_id = uuid.uuid4().hex[:8]
+        self.tracks = {rid: _Track() for rid in sim.roster}
+        self.stations = [k for k in self.world.order if not self.world.nodes[k]["intermediate"]]
+        self.station_ids = set(self.stations)
+        self.items, self.reply = [], {}
+        self.granted, self.queued, self.holding, self.decision = set(), set(), {}, {}
+        self.shared, self.over = {}, {}
+        self.events = collections.deque(maxlen=RM_EVENTS_KEPT)
+        self.snapshot = self.last = self.last_sent = self.received = None
+        self.synced = False
+
+    # ------------------------------------------------ distribute 同步、問使用權
+    def sync(self, items, t):
+        if not self.synced:
+            self.synced = True
+            self._emit("DISTRIBUTE_SYNCED", t, distribute_run=uuid.uuid4().hex[:8], prev="", items=len(items))
+        self.items = items
+        self.reply = self._decide(t)
+
+    def allows(self, item_id):
+        """這一筆可以授權了嗎：核准了，或目標站不是資源監控管的站。"""
+        return self.reply.get(item_id, "granted") == "granted"
+
+    def _decide(self, t):
+        by_id = {i["item_id"]: i for i in self.items}
+        self.granted = {iid for iid in self.granted if iid in by_id and by_id[iid]["stage"] == "waiting"}
+        holders, queues = {}, {}
+        for item in self.items:
+            if item["station"] not in self.station_ids:
+                continue
+            if item["stage"] in HOLDING or item["item_id"] in self.granted:
+                holders.setdefault(item["station"], []).append(item)
+            elif item["stage"] == "waiting":
+                queues.setdefault(item["station"], []).append(item)
+        order = lambda i: (-self._rank(i, t), i["requested_at"], i["item_id"])      # noqa: E731
+        for station, queue in queues.items():
+            queue.sort(key=order)
+            for item in [i for i in queue if i["robot_id"] and self._at(i["robot_id"]) == station and station not in self.sim.held]:
+                queue.remove(item)
+                self._grant(item, holders, t, "here")
+        for station, queue in sorted(((s, q) for s, q in queues.items() if q), key=lambda pair: order(pair[1][0])):
+            for item in list(queue):
+                if station in self.sim.held or 1 <= len(self._busy(station, holders)):
+                    break
+                queue.remove(item)
+                self._grant(item, holders, t, "free")
+        self._track_holding(by_id, holders, t)
+        self.decision = {s: {"granted": [i["item_id"] for i in holders.get(s, [])], "queue": [i["item_id"] for i in queues.get(s, [])]}
+                         for s in sorted(set(holders) | set(queues))}
+        place = {i["item_id"]: (s, n) for s, q in queues.items() for n, i in enumerate(q, start=1)}
+        reply = {}
+        for item in self.items:
+            iid = item["item_id"]
+            if not item["stage"]:
+                continue
+            if iid in place:
+                station, n = place[iid]
+                reply[iid] = "queued"
+                if iid not in self.queued:
+                    blockers = [w for w in self._busy(station, holders) if w in self.tracks]
+                    self._emit("STATION_QUEUED", t, robot=item["robot_id"], resource=station, robots=blockers, item=iid, position=n)
+            else:
+                reply[iid] = "granted"
+        self.queued = set(place)
+        return reply
+
+    def _rank(self, item, t):
+        waited = t - item["requested_at"] if item["requested_at"] > 0 else 0.0
+        return item["priority"] + RM["aging_per_min"] * max(0.0, waited) / 60.0
+
+    def _at(self, rid):
+        track = self.tracks.get(rid)
+        return track.station[0] if track is not None and track.station is not None else None
+
+    def _busy(self, station, holders):
+        held = holders.get(station, [])
+        robots = {i["robot_id"] for i in held if i["robot_id"]}
+        here = [rid for rid in self.tracks if self._at(rid) == station and rid not in robots]
+        return [i["robot_id"] or i["item_id"] for i in held] + here
+
+    def _grant(self, item, holders, t, reason):
+        self.granted.add(item["item_id"])
+        holders.setdefault(item["station"], []).append(item)
+        waited = round(t - item["requested_at"], 1) if item["requested_at"] > 0 else 0.0
+        self._emit("STATION_GRANTED", t, robot=item["robot_id"], resource=item["station"], item=item["item_id"], waited_sec=waited, reason=reason)
+
+    def _track_holding(self, by_id, holders, t):
+        current = {}
+        for station, items in holders.items():
+            for item in items:
+                prev = self.holding.get(item["item_id"])
+                current[item["item_id"]] = {"station": station, "robot": item["robot_id"],
+                                            "arrived": bool(prev and prev["station"] == station and prev["arrived"])}
+        for iid, prev in self.holding.items():
+            if iid in current or prev["arrived"] or (prev["robot"] and self._at(prev["robot"]) == prev["station"]):
+                continue
+            self._emit("GRANT_DROPPED", t, robot=prev["robot"], resource=prev["station"], item=iid,
+                       reason="expired" if iid in by_id else "withdrawn")
+        self.holding = current
+
+    # ------------------------------------------------ 每 0.5 秒重算
+    def tick(self, t):
+        cache = self.sim.registry.cache
+        robots, occupancies, locations = [], [], {}
+        for rid in self.sim.roster:
+            got = cache.get(rid)
+            if got is not None:
+                state, seen = got
+                self.tracks[rid].item = dict(state, online=t - seen < REGISTRY_TIMEOUT_SEC)
+            row, occ, loc = self._robot(rid, t)
+            robots.append(row)
+            occupancies.extend(occ)
+            if loc is not None:
+                locations[rid] = loc
+        stations = [self._station_row(k, robots, occupancies) for k in self.stations]
+        areas = [self._area_row(z, locations) for z in self.world.zones]
+        self._check_shared(stations, robots, t)
+        self._check_areas(areas, t)
+        snapshot = {"run_id": self.run_id, "robots": robots, "stations": stations, "occupancies": occupancies, "areas": areas,
+                    "items": [dict(i) for i in self.items], "wait_requests": []}
+        if snapshot != self.last or self.last_sent is None or t - self.last_sent >= RM_PUBLISH_SEC:
+            self.last, self.last_sent = snapshot, t
+            self.snapshot, self.received = dict(snapshot, stamp=t), time.time()
+
+    def _held_item(self, rid):
+        return next((i for i in self.items if i["held"] and i["robot_id"] == rid), None)
+
+    def _robot(self, rid, t):
+        track = self.tracks[rid]
+        item = self._held_item(rid)
+        row = {"robot_id": rid, "seen": track.item is not None, "state": "", "online": False, "activity": "", "stall_reason": "",
+               "stalled_since": 0.0, "blocked": False, "waiting": False, "is_charging": False,
+               "item_id": item["item_id"] if item else "", "package_id": item["package_id"] if item else "",
+               "target_station": item["station"] if item else "", "reserved_for": "",
+               "item_confirmed": bool(item and item["confirmed"]), "item_stage": item["stage"] if item else ""}
+        if track.item is None:
+            return row, [], None
+        rs = track.item
+        status, online = rs["sequence"]["state"], bool(rs.get("online"))
+        target = row["target_station"]
+        location = self._locate(rs)
+        at_target = bool(target) and location is not None and location[0] == "node" and location[1] == target
+        reason = self._stall_reason(track, rs, bool(row["item_id"]) and row["item_stage"] != "waiting", at_target, t)
+        self._update_stall(rid, track, reason, location, t)
+        if reason:
+            activity = "stalled"
+        elif row["item_id"] and at_target:
+            activity = "working"
+        elif status in ("running", "safety") or row["item_id"]:
+            activity = "moving"
+        else:
+            activity = "idle"
+        occupancy = self._occupy(rid, track, rs, activity, location, t)
+        self._update_station(rid, track, row["item_id"], target, status, location, t)
+        row.update(state=status, online=online, activity=activity, stall_reason=reason,
+                   stalled_since=track.stall["since"] if track.stall else 0.0, blocked=track.stall is not None,
+                   is_charging=bool(rs["current_state"].get("is_charging")))
+        return row, [occupancy] if occupancy else [], location
+
+    def _locate(self, rs):
+        cs = rs["current_state"]
+        here = (cs["x"], cs["y"])
+        radius = RM["near_radius_m"]
+        for key in self.stations:
+            node = self.world.nodes[key]
+            for pose, basis in ((node["dock"], "docked"), (node["staging"], "staging")):
+                if pose is not None and math.dist(pose, here) <= radius:
+                    return "node", key, basis
+        target = str(cs.get("target_id") or "")
+        if cs.get("is_arrived") and target in self.world.nodes:
+            return "node", target, "arrived"
+        near = min(((math.hypot(n["x"] - here[0], n["y"] - here[1]), k) for k, n in self.world.nodes.items()), default=None)
+        if near is not None and near[0] <= radius:
+            return "node", near[1], "near_node"
+        edge = cs.get("current_edge") or ""
+        return ("edge", edge, "on_edge") if "->" in edge else None
+
+    def _stall_reason(self, track, rs, has_item, at_target, t):
+        cs, status = rs["current_state"], rs["sequence"]["state"]
+        here = (cs["x"], cs["y"])
+        running = status == "running" and not cs.get("is_arrived")
+        if not running or track.anchor is None or math.dist(track.anchor[:2], here) >= RM["progress_m"]:
+            track.anchor = (here[0], here[1], t)
+        if status == "safety" and abs(cs.get("v") or 0.0) < RM["stop_speed_mps"]:
+            track.stopped_since = t if track.stopped_since is None else track.stopped_since
+        else:
+            track.stopped_since = None
+        if status == "standby" and has_item and not at_target:
+            track.standby_since = t if track.standby_since is None else track.standby_since
+        else:
+            track.standby_since = None
+        if not rs.get("online"):
+            return "offline"
+        if status == "fail":
+            return "fail"
+        if track.stopped_since is not None and t - track.stopped_since >= RM["safety_stall_sec"]:
+            return "safety_stopped"
+        if running and t - track.anchor[2] >= RM["stall_sec"]:
+            return "no_progress"
+        if track.standby_since is not None and t - track.standby_since >= RM["stall_sec"]:
+            return "standby_with_item"
+        return ""
+
+    def _update_stall(self, rid, track, reason, location, t):
+        resource = location[1] if location is not None else ""
+        if reason and track.stall is None:
+            track.stall = {"reason": reason, "since": t}
+            self._emit("STALLED", t, robot=rid, resource=resource, reason=reason)
+        elif reason and track.stall["reason"] != reason:
+            prev = track.stall["reason"]
+            track.stall["reason"] = reason
+            self._emit("STALLED", t, robot=rid, resource=resource, reason=reason, prev=prev)
+        elif not reason and track.stall is not None:
+            stall, track.stall = track.stall, None
+            self._emit("RECOVERED", t, robot=rid, resource=resource, reason=stall["reason"], seconds=round(t - stall["since"], 1))
+
+    def _occupy(self, rid, track, rs, activity, location, t):
+        status = rs["sequence"]["state"]
+        found = None
+        if not rs.get("online"):
+            if location is not None:
+                found = (location[0], location[1], "offline", False)
+        elif status == "running" and activity != "stalled":
+            found = None
+        elif location is not None:
+            found = (*location, True)
+        if found is None:
+            track.occupancy = None
+            return None
+        kind, resource, basis, confirmed = found
+        prev = track.occupancy
+        same = prev is not None and (prev["kind"], prev["resource_id"]) == (kind, resource)
+        track.occupancy = {"robot_id": rid, "kind": kind, "resource_id": resource,
+                           "edge_ids": self._edge_ids(resource) if kind == "edge" else [], "basis": basis, "confirmed": confirmed,
+                           "since": prev["since"] if same else t}
+        return track.occupancy
+
+    def _update_station(self, rid, track, item_id, target, status, location, t):
+        here = location[1] if location is not None and location[0] == "node" and location[1] in self.station_ids else None
+        if track.station is not None and track.station[0] != here:
+            self._emit("STATION_LEFT", t, robot=rid, resource=track.station[0], seconds=round(t - track.station[1], 1))
+            track.station = None
+        if here is not None and track.station is None and (here == target or status != "running"):
+            track.station = (here, t)
+            self._emit("STATION_ARRIVED", t, robot=rid, resource=here, **({"item": item_id} if item_id else {}))
+            for holding in self.holding.values():
+                if holding["robot"] == rid and holding["station"] == here:
+                    holding["arrived"] = True
+
+    def _edge_ids(self, edge):
+        ends = set(edge.split("->", 1))
+        return [lane["id"] for lane in self.world.lanes if {lane["start"], lane["end"]} == ends]
+
+    def _station_row(self, key, robots, occupancies):
+        node, decision = self.world.nodes[key], self.decision.get(key, {})
+        return {"station_id": key, "name": node["name"], "object_type": node["object_type"] or "", "can_wait": node["can_wait"],
+                "capacity": 1, "occupants": [o["robot_id"] for o in occupancies if o["kind"] == "node" and o["resource_id"] == key],
+                "users": [r["robot_id"] for r in robots if r["target_station"] == key],
+                "granted": list(decision.get("granted", [])), "queue": list(decision.get("queue", []))}
+
+    def _area_row(self, zone, locations):
+        nodes, edges = set(zone["node_ids"]), set(zone["edge_ids"])
+        inside = [rid for rid, (kind, resource, _basis) in locations.items()
+                  if (resource in nodes if kind == "node" else bool(edges.intersection(self._edge_ids(resource))))]
+        return dict(zone, node_ids=list(zone["node_ids"]), edge_ids=list(zone["edge_ids"]), robots=inside)
+
+    def _check_shared(self, stations, robots, t):
+        robot_of = {r["item_id"]: r["robot_id"] for r in robots if r["item_id"]}
+        for row in stations:
+            who = tuple(dict.fromkeys([robot_of[i] for i in row["granted"] if i in robot_of] + row["occupants"]))
+            if len(who) < 2:
+                self.shared.pop(row["station_id"], None)
+            elif self.shared.get(row["station_id"]) != who:
+                self.shared[row["station_id"]] = who
+                self._emit("STATION_SHARED", t, resource=row["station_id"], robots=list(who))
+
+    def _check_areas(self, areas, t):
+        for row in areas:
+            who = tuple(row["robots"])
+            if len(who) <= row["capacity"]:
+                self.over.pop(row["area_id"], None)
+            elif self.over.get(row["area_id"]) != who:
+                self.over[row["area_id"]] = who
+                self._emit("AREA_OVER_CAPACITY", t, resource=row["area_id"], robots=list(who), kind=row["kind"], capacity=row["capacity"])
+
+    def _emit(self, code, t, robot="", resource="", robots=(), **detail):
+        self.events.appendleft({"run_id": self.run_id, "stamp": t, "code": code, "robot_id": robot, "resource_id": resource,
+                                "robots": list(robots), "detail": " ".join(f"{k}={format_value(v)}" for k, v in detail.items()),
+                                "received": time.time()})
+        self.sim.record("rm_event", code=code, robot=robot, resource=resource, robots=list(robots), detail=detail)
+
+    def view(self):
+        """GET /api/resources（resource_view.py）：還沒算過時 available false（沒有 wait_requests）；之後 age_sec 是收到快照以來的秒數。"""
+        events = list(self.events)
+        if self.snapshot is None:
+            return {"available": False, "age_sec": None, "run_id": None, "stamp": None, "robots": [], "stations": [], "occupancies": [],
+                    "areas": [], "items": [], "events": events}
+        snap = self.snapshot
+        return {"available": True, "age_sec": round(time.time() - self.received, 1), "run_id": snap["run_id"], "stamp": snap["stamp"],
+                "robots": snap["robots"], "stations": snap["stations"], "occupancies": snap["occupancies"], "areas": snap["areas"],
+                "items": snap["items"], "wait_requests": snap["wait_requests"], "events": events}
 
 
 # ================================================================ orchestrtor
@@ -1271,6 +1661,7 @@ class Sim:
         self.registry = Registry(self.roster)
         self.dist = Distribute(self, self.roster)
         self.orch = Orchestrator(self)
+        self.rm = ResourceMonitor(self)
         # web_console 的 ui_data_cache：只由收到的 /distribute_ui_state、/orchestrtor_ui_state 更新（同真的 FastAPIBridgeNode）
         self.web = {"distribute": {"step_counter": 0, "state": "INIT", "events": [], "buffer_tasks": [], "raw_tasks": [],
                                    "overpending_tasks": [], "processing_tasks": [], "robots": {}, "params": {}},
@@ -1279,7 +1670,7 @@ class Sim:
         self.own = {}                              # topic → [(內容的鍵, 來源)]：自己發的訊息，收到時認出來源
         self.pending = []                          # 還沒發的刪除：(時間, 種類, id)
         self.log, self.received, self.history = [], [], []
-        self.last = {"robot": None, "state": 0.0, "registry": 0.0, "distribute": 0.0, "orchestrtor": 0.0}
+        self.last = {"robot": None, "state": 0.0, "registry": 0.0, "distribute": 0.0, "orchestrtor": 0.0, "rm": 0.0}
         for req in cfg.get("packages") or []:
             tasks, errors = validate_list([req], TASK_FIELDS)
             if errors:
@@ -1443,6 +1834,10 @@ class Sim:
         r.edge, r.target_id = f"{r.route[r.leg]}->{r.route[r.leg + 1]}", r.route[r.leg + 1]
 
     def _robot_tick(self, r, t, dt):
+        if r.behavior == "busy":                          # 在做別的工作：在原地附近來回（資源監控看得到它在動，不判成走不動）
+            r.x = r.home[0] + BUSY_WOBBLE_M * math.sin(2 * math.pi * (t - self.t0) / BUSY_WOBBLE_SEC)
+            r.v = 2 * math.pi * BUSY_WOBBLE_M / BUSY_WOBBLE_SEC
+            return
         if r.state == "WAITING_CONFIRM" and t - r.wait_since >= CONFIRM_TIMEOUT_SEC:
             self.record("robot_confirm_timeout", robot=r.id, task_id=r.active)
             r.state, r.active, r.goal = "IDLE", None, None
@@ -1518,6 +1913,9 @@ class Sim:
                 self.last["registry"] = t
                 self.publish("/all_fleet_states", "AllFleetStates", self.registry.all_fleet(), via="registry")
                 self.publish("/fleet_states", "FleetStates", self.registry.fleet(), via="registry")
+            if t - self.last["rm"] >= RM_PERIOD_SEC:
+                self.last["rm"] = t
+                self.rm.tick(t)
             period = self.params["timer_period_sec"]
             if t - self.last["distribute"] >= period:
                 self.last["distribute"] = t
@@ -1632,7 +2030,8 @@ class Sim:
                                    "waiting": [x.task_id for x in d.waiting], "overpending": [x.task_id for x in d.overpending],
                                    "holds": {rid: {"task_id": h["task_id"], "confirmed": h["confirmed"]} for rid, h in d.holds.items()},
                                    "flags": dict(d.authored)},
-                    "params": copy.deepcopy(self.params), "log": list(self.log), "received": list(self.received)}
+                    "params": copy.deepcopy(self.params), "log": list(self.log), "received": list(self.received),
+                    "resources": self.rm.view()}
 
     def received_view(self):
         with self.lock:
@@ -1964,6 +2363,7 @@ class WebConsole(_Api):
         (r"/api/work_packages/([^/]+)", {"GET": "work_package", "DELETE": "cancel_package"}),
         (r"/api/overpending_tasks/([^/]+)", {"DELETE": "cancel_overpending"}),
         (r"/api/tuning", {"GET": "get_tuning", "PUT": "put_tuning"}),
+        (r"/api/resources", {"GET": "resources"}), (r"/api/resources/command", {"POST": "resources_command"}),
         (r"/api/sim_state", {"GET": "sim_state"}), (r"/api/received", {"GET": "received"})))
 
     def do_GET(self):
@@ -2018,6 +2418,12 @@ class WebConsole(_Api):
         if errors:
             return self._send(422, {"detail": errors})
         self._send(200, {"status": "success", "count": len(tasks), "details": SIM.web_send(tasks, body)})
+
+    def resources(self):
+        self._send(200, SIM.rm.view())
+
+    def resources_command(self):
+        self._send(501, {"detail": "評測沙盒的 rmf_sim 沒有模擬資源監控的人工操作（ack_blocked、clear_offline、clear_sent）"})
 
     def platform_packages(self):
         self._send(501, {"detail": "評測沙盒的 rmf_sim 沒有模擬平台格式（schema 2.0）的工作包；網頁格式的用 POST /api/send_tasks"})

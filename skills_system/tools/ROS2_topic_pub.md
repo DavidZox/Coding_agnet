@@ -7,7 +7,7 @@ dependencies: ["docker", "ros2"]
 ---
 
 # 用途
-使用者明確要求「發一則訊息」時用（例如手動回交握、送一個指令）。型別用 `ROS2_topic_list --types` 查。調度系統的交握優先用 rmf_handshake。
+使用者明確要求「發一則訊息」時用（例如送一個指令）。型別用 `ROS2_topic_list --types` 查。
 發布前先核對內容跟型別的欄位（欄位不存在、型別不對就不發）；再看訂閱者：最多等 20 秒（`--times N` 再加 N 秒）配對，等不到就不發、說是「沒有訂閱者」還是「QoS 不相容」；訂閱端要求 TRANSIENT_LOCAL 時自動用 transient_local。整體逾時 60 秒。
 
 # 語法

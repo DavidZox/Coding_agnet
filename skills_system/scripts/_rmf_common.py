@@ -1,36 +1,26 @@
-"""fih_rmf_system 調度技能的共用層：參數與位址、HTTP、WebSocket 快照（會回 pong）、拓譜圖與站點對應、快照查詢、送出後的確認。
+"""fih_rmf_system 調度技能的共用層（唯讀）：參數與位址、HTTP、WebSocket 快照（會回 pong）、拓譜圖與站點的寫法、快照查詢。
 
-workpackage_send／workpackage_status／workpackage_cancel／overpending_cancel／rmf_handshake 都經過這裡跟
-web_console 溝通（對齊 amr_base/src/fih_rmf_system 的 web_console/app.py、task_routes.py、allocator_routes.py、map_routes.py、
-distribute_task/task_fastapi_to_distribute.py 與 msg_codec.py）；這幾個技能不讀地圖檔（地圖檔的分析是 site_map），站點與機器人位置都問 web_console：
-  發送 work package      POST   /api/send_tasks              → WorkPackage 發到 incoming_work_packages（orchestrtor 逐站派給 distribute）
-  取消 work package      DELETE /api/work_packages/{id}      → CancelWorkPackage；不論有沒有這個 id 都回 200
-  刪除 OverPending 任務  DELETE /api/overpending_tasks/{id}  → CancelOverpendingTask；都回 200，distribute 只刪「此刻在 OverPending」的
-  狀態快照               WebSocket /api/ws：每 0.5 秒一幀（distribute 佇列與機器人；"orchestrtor" 鍵是 work package，欄位見 msg_codec.py）
-  拓譜圖                 GET /api/topology（點的種類、間格節點、路段、交通管制區與禁行區；2026-11-24 起沒有語意名稱）、
-                         /api/stations（不列間格節點）、/api/robots（robots.yaml 名冊，照檔案的順序）
-  手動觸發               manual_trigger（另外 `ros2 run fih_rmf_system manual_trigger`，port 8002）：POST /batch_handshake、/batch_task_exec_fin
+rmf_status 經過這裡跟 web_console 溝通（對齊 amr_base/src/fih_rmf_system 的 web_console：app.py、task_routes.py、allocator_routes.py、
+map_routes.py、resource_routes.py 與 msg_codec.py）；地圖檔的分析是 site_map：
+  狀態快照     WebSocket /api/ws：每 0.5 秒一幀（distribute 佇列與機器人；"orchestrtor" 鍵是工作包，欄位見 msg_codec.py）
+  資源監控     GET /api/resources（每台在做什麼、停滯與原因、工作項到哪一步、停在哪個點；每站的使用權與排隊；事件）
+  拓譜圖       GET /api/topology（點的種類、間格節點、路段、交通管制區與禁行區；2026-11-24 起沒有語意名稱）
+  其他         GET /api/schedule、/api/tuning、/api/map_info、/api/robots、/api/stations…
 
 要注意的事：
-  * DELETE 一律回 200、POST 只代表 web_console 轉發了：送出前用快照確認對象存在，送出後用 confirm_after() 讀快照確認結果。
   * web_console 是 uvicorn：每 20 秒 ping、20 秒內沒有 pong 就斷線。WsStream 會回 pong，連線提早結束時 end_text() 說明原因。
-  * 拓譜圖節點的 name 可能是空字串（fih_humanoid_amrScene_v2、BadaMap02 全部都是）：站點參照 ref＝name，沒有 name 就用 id 字串；
-    機器人端（TaskAgent）收到站點時先當名稱查、查不到再當整數 id，所以兩種都派得動。
+  * 拓譜圖節點的 name 可能是空字串：站點參照 ref＝name，沒有 name 就用 id 字串。
   * 配對就占住（distribute 的 robot_holds）：配對時那一筆就記在那台機器人——快照的顯示狀態 duty、last_task_id＝手上的那一筆（沒有是
     字串 "None"），直到完成訊號、失敗、除名、刪除或改派才放開；授權逾時不放開。processing 佇列裡的 robot 是指定或配到的那台，
     它手上不是這一筆時（指定的機器人在忙、離線：每一輪配對都被攔下）distribute 並沒有對它授權。
   * 授權逾時（threshold_auth_timeout_sec，預設 10 秒）先退回 raw；raw 裡從進 distribute 算起超過 threshold_ovp_sec（預設 10 秒）
-    才進 OverPending，待滿 threshold_recovery_sec（預設 10 秒）回流 raw。OverPending 不是終點。
-  * 機器人回的 yes 只在它手上那一筆還沒 confirm 時採用，其他時候 distribute 丟掉（手動回 yes 也一樣）。
-  * 機器人的 topic 名稱：id 裡的 - . : 換成 _（ros_name），例如 /<ros_name>/handshake_states。
-位址：--url（web_console，預設環境變數 RMF_WEB_CONSOLE_URL 或 http://localhost:8020）、--trigger（manual_trigger，預設
-RMF_MANUAL_TRIGGER_URL 或 http://localhost:8002）；沒寫 http:// 自動補上。純標準庫（urllib + 迷你 WebSocket 客戶端）。
+    才進 OverPending，待滿 threshold_recovery_sec（預設 10 秒）回流 raw。
+位址：--url（web_console，預設環境變數 RMF_WEB_CONSOLE_URL 或 http://localhost:8020）；沒寫 http:// 自動補上。純標準庫（urllib + 迷你 WebSocket 客戶端）。
 """
 import base64
 import difflib
 import http.client
 import json
-import math
 import os
 import re
 import socket
@@ -43,18 +33,12 @@ from urllib.parse import urlparse
 HTTP_TIMEOUT_SECONDS = 10
 WS_TIMEOUT_SECONDS = 6           # 連線＋握手＋第一幀的上限
 WS_IDLE_SECONDS = 10             # 收幀途中超過這麼久沒有新的一幀＝web_console 停止推送（正常每 0.5 秒一幀）
-MAX_WATCH_SECONDS = 300          # --watch／--wait 的上限（低於 harness 的 600 秒總逾時）
-CONFIRM_SECONDS = 4.0            # 送出後讀快照確認的時間（web_console 的快照約 0.5～1.5 秒反映變化）
-NEAR_STATION_DISTANCE = 1.0      # 機器人與站點座標距離小於此值視為「在該站」（fin_lost；與拓譜圖同單位，公尺）
+MAX_WATCH_SECONDS = 300          # --watch 的上限（低於 harness 的 600 秒總逾時）
 MAX_WS_FRAME_BYTES = 32 * 1024 * 1024
-ROBOT_ID_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.:-]{0,63}$")   # 名冊的規則（fleet_loader）：topic 名稱裡 - . : 換成 _（ros_name）
 
 SERVICES = {
     "web_console": {"opt": "--url", "env": "RMF_WEB_CONSOLE_URL", "default": "http://localhost:8020",
                     "how": "web_console 是 fih_rmf_system 的網頁控制台，由 rmf_launch.py 帶起（port 8020，容器 network_mode: host）"},
-    "manual_trigger": {"opt": "--trigger", "env": "RMF_MANUAL_TRIGGER_URL", "default": "http://localhost:8002",
-                       "how": ("manual_trigger 不在 rmf_launch.py 裡，要另外在 ROS 2 容器裡 `ros2 run fih_rmf_system manual_trigger` "
-                               "啟動（port 8002）")},
 }
 
 
@@ -111,7 +95,7 @@ BATTERY_NOTE = ("（電量與充電狀態不在 web_console 的快照裡：看 /
                 "例如 ROS2_topic_echo /amr_07/robot_state；id 裡的 - . : 在 topic 名稱換成 _）")
 
 def resolve_url(raw=None, service="web_console"):
-    """--url／--trigger 的值（沒給就用環境變數、再沒有用預設）→ (url, error)。沒寫 http:// 自動補上；去掉結尾的 / 與 /api。"""
+    """--url 的值（沒給就用環境變數、再沒有用預設）→ (url, error)。沒寫 http:// 自動補上；去掉結尾的 / 與 /api。"""
     s = SERVICES[service]
     source = s["opt"]
     if raw is None:
@@ -149,19 +133,6 @@ def parse_seconds(value, name, lo=1, hi=MAX_WATCH_SECONDS):
     if not lo <= val <= hi:
         return None, f"[ERROR] {name} 要介於 {lo}～{hi} 秒（上限低於系統總逾時 600 秒），收到 {val}。"
     return val, None
-
-
-def robot_id_error(rid, what="機器人"):
-    """機器人 id 照名冊的規則（fleet_loader）：英文字母或底線開頭，英數字與 _ . : -；放進 topic 名稱時經過 ros_name。"""
-    if ROBOT_ID_RE.match(rid or ""):
-        return None
-    return (f"[ERROR] {what} {rid!r} 不是合法的機器人 id（要像 amr_07：英文字母或底線開頭、只有英數字與 _ . : -，最多 64 字）。"
-            f"下一步：用 workpackage_status 看名冊與目前的機器人。")
-
-
-def ros_name(rid):
-    """機器人 id → topic 名稱裡的那一段（同調度系統的 ros_name：- . : 換成 _），例如 /<ros_name>/handshake_states。"""
-    return re.sub(r"[-.:]", "_", str(rid))
 
 
 def close_matches(word, candidates, n=3):
@@ -499,22 +470,6 @@ def ws_read_json(base_url):
     return None, "[ERROR] web_console 沒有送出任何快照。下一步：稍等幾秒再試一次；持續發生請使用者檢查 web_console。"
 
 
-def confirm_after(base_url, check, seconds=CONFIRM_SECONDS):
-    """送出請求之後讀快照確認：check(data) 回傳不是 None 的結論就停，否則讀滿 seconds 秒。
-    回傳 (結論或 None, 最後一幀或 None, 經過秒數, error)。"""
-    verdict, last, t = None, None, 0.0
-    try:
-        with WsStream(base_url) as ws:
-            for t, data in ws.frames(duration=seconds):
-                last = data
-                verdict = check(data)
-                if verdict is not None:
-                    break
-    except _WsError as e:
-        return None, None, 0.0, str(e)
-    return verdict, last, t, None
-
-
 # ---------------------------------------------------------------- 拓譜圖（/api/topology）與站點對應
 def fetch_topology(base_url):
     """回傳 (topo, error)。/api/topology 的形狀照調度系統的 map_routes.get_topology（nodes、edges、zones、types）。topo：nodes（每個點加上
@@ -564,76 +519,12 @@ def node_text(node):
     return node["name"] or f"id {node['sid']}"
 
 
-def node_detail(node):
-    """發送前給人核對的寫法：組裝1（id 9｜業務站點）；沒有名稱：id 5（路口）；間格節點寫明。"""
-    kind = "間格節點" if node.get("mid") else node.get("kind")
-    if node["name"]:
-        return f"{node['name']}（id {node['sid']}" + (f"｜{kind}）" if kind else "）")
-    return f"id {node['sid']}" + (f"（{kind}）" if kind else "")
-
-
 def station_text(ref, topo, prefer_id=False):
     """站點參照的寫法（名稱，沒有名稱寫 id）；對不到拓譜圖就原樣。"""
     if ref is None or ref == "":
         return "?"
     node = node_by_ref(ref, topo, prefer_id)
     return node_text(node) if node else str(ref)
-
-
-def _station_list(topo, n=12):
-    refs = [node_text(x) for x in topo["nodes"] if not x["mid"]]
-    return "、".join(refs[:n]) + (f"…（共 {len(refs)} 個）" if len(refs) > n else "")
-
-
-def resolve_stations(tokens, topo):
-    """站點輸入（名稱、節點 id）→ (refs, picks, error)。picks 是 [(輸入, 節點, 方式)]，方式：name／id／partial。
-    順序：名稱完全相同 → 節點 id 完全相同（也接受 id5、#5）→ 名稱的一部分（只有一站符合才收；純數字不做）。間格節點不是站。"""
-    if not topo:
-        return None, None, "[ERROR] 沒有拓譜圖，無法對應站點。"
-    stations = [x for x in topo["nodes"] if not x["mid"]]
-    if not stations:
-        return None, None, ("[ERROR] web_console 的拓譜圖沒有任何站點（/api/topology 沒有間格節點以外的點），沒辦法核對站點。"
-                            "下一步：請使用者確認 web_console 載入的場域（map_scenario／map_filename）。")
-    refs, picks = [], []
-    for raw in tokens:
-        tok = raw.strip()
-        m = re.fullmatch(r"(?:id\s*|#)?(\d+)", tok, re.I)
-        digits = m.group(1) if m else None
-        by_name, by_id = topo["by_name"], topo["by_id"]
-        if tok in by_name:
-            node = by_name[tok]
-            other = by_id.get(tok) if tok.isdigit() else None
-            if other is not None and other is not node:
-                return None, None, (f"[ERROR] 「{tok}」同時是站點 {node_detail(node)} 的名稱、也是另一個節點 {node_detail(other)} 的 id。"
-                                    f"下一步：問使用者是哪一個，名稱寫 {node['name']}、節點 id 寫 id{tok}。")
-            refs.append(node["ref"])
-            picks.append((tok, node, "name"))
-            continue
-        if digits is not None and digits in by_id:
-            node = by_id[digits]
-            if node["mid"]:
-                return None, None, (f"[ERROR] id {digits} 是路段上的間格節點（{node_detail(node)}），不是站。"
-                                    f"下一步：改用站的名稱或 id。現有站點：{_station_list(topo)}")
-            refs.append(node["ref"])
-            picks.append((tok, node, "id"))
-            continue
-        partial = []
-        if digits is None and len(tok) >= 2:
-            low = tok.lower().replace(" ", "")
-            partial = [x for x in stations if x["name"] and (low in x["name"].lower() or x["name"].lower() in low)]
-        if len(partial) == 1:
-            refs.append(partial[0]["ref"])
-            picks.append((tok, partial[0], "partial"))
-            continue
-        if len(partial) > 1:
-            return None, None, (f"[ERROR] 「{tok}」符合 {len(partial)} 個站點：" + "、".join(node_detail(x) for x in partial[:8])
-                                + (f"…另有 {len(partial) - 8} 個" if len(partial) > 8 else "")
-                                + "。下一步：改用完整的站點名稱或 id，或問使用者是哪一個。")
-        hint = close_matches(tok, list(by_name))
-        return None, None, (f"[ERROR] 這個場域沒有站點「{tok}」（站點名稱、節點 id 都對不上）"
-                            + (f"；相近的：{'、'.join(hint)}" if hint else "")
-                            + f"。下一步：照現有的站點改（site_map 看場域的路網），或問使用者是哪一站。現有站點：{_station_list(topo)}")
-    return refs, picks, None
 
 
 # ---------------------------------------------------------------- 快照裡找東西（欄位對齊 msg_codec.py）
@@ -703,52 +594,3 @@ def item_package(data, item_id):
 def item_ids(data):
     """distribute 各佇列裡全部的工作項 id。"""
     return [i for key, _ in QUEUES for i in _ids(data, key)]
-
-
-# ---------------------------------------------------------------- 卡住的判斷（rmf_handshake status、workpackage_status --until-done 共用）
-def robot_idle(info):
-    """機器人閒著：ONLINE、自報 standby（RobotState 的 sequence.state）。TaskAgent 閒著才受理授權，在忙的時候不回（做完就會接）。
-    網頁的顯示狀態（state）是 distribute 這邊有沒有占著它（配對到放開是 duty），不是機器人在不在動，不能拿來判斷忙不忙。"""
-    info = info or {}
-    return info.get("status") == "ONLINE" and info.get("real_state") == "standby"
-
-
-def distance_to(info, station, topo):
-    """機器人（快照的 x、y）到站點的距離；座標或站點對不到回 None。"""
-    node = node_by_ref(station, topo)
-    x, y = (info or {}).get("x"), (info or {}).get("y")
-    if not node or not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
-        return None
-    if not isinstance(node.get("x"), (int, float)) or not isinstance(node.get("y"), (int, float)):
-        return None
-    return math.hypot(node["x"] - x, node["y"] - y)
-
-
-def fin_lost(data, pkg, topo, rid=None):
-    """完成訊號多半遺失了：工作包目前的工作項已經 confirm 給機器人（DISPATCHED、不在 distribute 的佇列；distribute 也還占著那台），那台機器人閒著（robot_idle），
-    而且在那一站（距離 ≤ NEAR_STATION_DISTANCE；座標對不到也算）——TaskAgent 到站時先發 task_exec_fin 才回到閒置，閒在站上、
-    orchestrtor 卻還在等＝訊息掉了。rid 給了就看那一台（rmf_handshake 查某台機器人時），沒給看工作項的 robot_id。
-    回傳 {"robot", "item", "station", "distance"（對不到座標是 None）}；不是這樣回 None。"""
-    cur = (pkg or {}).get("current_item") or {}
-    iid, rid = cur.get("item_id"), rid or cur.get("robot_id")
-    if (pkg or {}).get("status") != "RUNNING" or cur.get("status") != "DISPATCHED" or not iid or not rid or queue_of(data, iid)[0]:
-        return None
-    info = ((data or {}).get("robots") or {}).get(rid)
-    if not robot_idle(info):
-        return None
-    dist = distance_to(info, cur.get("station"), topo)
-    if dist is not None and dist > NEAR_STATION_DISTANCE:
-        return None
-    return {"robot": rid, "item": iid, "station": cur.get("station"), "distance": dist}
-
-
-def fetch_roster(base_url, data=None):
-    """機器人名冊：/api/robots（robots.yaml）＋快照裡的機器人。回傳 (sorted 名單, error)；兩邊都拿不到才是 error。"""
-    status, body, err = http_json("GET", base_url, "/api/robots")
-    names = set()
-    if not err and isinstance(body, dict):
-        names |= {str(r) for r in body.get("robots") or [] if r}
-    names |= set(((data or {}).get("robots") or {}).keys())
-    if names:
-        return sorted(names), None
-    return [], err or "[ERROR] web_console 的機器人名冊是空的（robots.yaml 沒有載入，快照裡也沒有機器人）。"

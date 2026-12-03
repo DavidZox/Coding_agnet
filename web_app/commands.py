@@ -25,7 +25,7 @@ SLASH_COMMANDS = [
     {"cmd": "/parallel_cal off", "desc": "壓縮改回序列處理", "group": "模式開關"},
     {"cmd": "/context_mode harness", "desc": "上下文模式：harness 替模型做決定（大量回傳由獨立 session 擷取重點，預設）", "group": "模式開關"},
     {"cmd": "/context_mode claude_code", "desc": "上下文模式：相信模型（原文進上下文、太大保留頭尾，查不查細節由 AI 決定）", "group": "模式開關"},
-    {"cmd": "/guard on", "desc": "執行前關卡：會改變系統狀態的技能（派工單、改檔案、重啟容器、改 ROS 2 參數…）執行前先問你（預設）", "group": "模式開關"},
+    {"cmd": "/guard on", "desc": "執行前關卡：會改變系統狀態的技能（改檔案、重啟容器、改 ROS 2 參數、發 ROS 2 訊息…）執行前先問你（預設）", "group": "模式開關"},
     {"cmd": "/guard off", "desc": "關閉執行前關卡（只限這次執行，不建議）", "group": "模式開關"},
     {"cmd": "/skill ", "desc": "手動載入某技能的規格，隨下一則訊息送出（直接點下方技能清單更快）", "group": "動作與查詢", "args": True},
     {"cmd": "/skills", "desc": "列出所有可用技能", "group": "動作與查詢"},
@@ -103,7 +103,7 @@ AI 的每一次回覆都是固定的 JSON（thought／reply／action），由 Ol
   清成「原文在存檔 #N」的佔位（不呼叫模型、可取回），不夠才做滾動摘要。
 兩種模式可以隨時切換比較（之後的工具回傳才照新模式處理）；evals/ 有同一組情境跑兩種模式的評測。
 
-執行前關卡（/guard，預設開啟）：派工單（workpackage_send，--dry-run 除外）、取消任務、刪逾時任務、建容器、
+執行前關卡（/guard，預設開啟）：建容器、啟停容器、改檔案、改 ROS 2 參數、發 ROS 2 訊息、
 容器內非唯讀的指令（ls、cat、ros2 topic echo 這類唯讀指令直接放行），執行前畫面下方會出現「✅ 同意執行／🚫 拒絕」。
 auto 模式也一樣會停下來問；是由系統不執行保證的，不是提醒 AI 而已。拒絕時 AI 會收到「沒有執行」，等你說明怎麼調整。
 
@@ -232,7 +232,7 @@ def handle_slash_command(message, events):
         agent.guard_enabled = lower == "/guard on"
         events.append({"channel": "system", "text": (
             "🛡️ 已開啟執行前關卡：會改變系統狀態的技能執行前會先問你" if agent.guard_enabled else
-            "⚠️ 已關閉執行前關卡（只限這次執行）：派工單、取消任務、建容器、容器內非唯讀指令將不經確認直接執行")})
+            "⚠️ 已關閉執行前關卡（只限這次執行）：建容器、啟停容器、改檔案、容器內非唯讀指令將不經確認直接執行")})
         return True
     if lower.startswith("/objective set "):
         agent.sticky_objective = text[len("/objective set "):].strip()

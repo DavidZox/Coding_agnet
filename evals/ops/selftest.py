@@ -3,7 +3,7 @@
     python3 evals/ops/selftest.py
 
 - file_ops（建目錄、寫入含引號的內容、附加、取代要剛好一次、複製不覆蓋——目的已經一模一樣算成功、移動、備份、系統目錄不能寫、不提供刪除）；
-- 確認關卡：docker_ctl／ROS2_param／rmf_handshake 的唯讀用法不用問、會改變狀態的要問；
+- 確認關卡：docker_ctl／ROS2_param 的唯讀用法不用問、會改變狀態的要問；
 - 維運沙盒的 daemon：停著的容器刪掉重建（不用 docker start，舊的 containerd.pid 會讓 daemon 起不來），跑著的不動、沒有的直接建；
 - 評測 worker 的家目錄：HOME 指到檔案沙盒旁邊的空目錄（`cd ~` 不會跑到主機的家目錄、在那裡寫檔案）；
 - 模擬的調度系統（rmf_sim）本身：照真的系統的端點、交握與機器人的行為（sim_test.py，主機上跑 --no-ros，約 1 分鐘）。
@@ -102,12 +102,11 @@ def t_guard_new_skills(agent, ollama, tmp, home):
 
     for cmd, args in [("scripts/docker_ctl_cmd.py", "status nav2"), ("scripts/docker_ctl_cmd.py", "logs nav2 --tail 20"),
                       ("scripts/docker_ctl_cmd.py", "env nav2 --grep ROS"), ("scripts/ROS2_param_cmd.py", "get /controller max_vel_x"),
-                      ("scripts/ROS2_param_cmd.py", "list /controller"), ("scripts/rmf_handshake_cmd.py", "status tb1"),
+                      ("scripts/ROS2_param_cmd.py", "list /controller"),
                       ("scripts/host_runcmd_cmd.py", '"ls -la"')]:
         assert info(cmd, args) is None, f"唯讀的用法不用確認：{cmd} {args}"
     for cmd, args, skill in [("scripts/docker_ctl_cmd.py", "restart nav2", "docker_ctl"), ("scripts/docker_ctl_cmd.py", "stop nav2", "docker_ctl"),
                              ("scripts/ROS2_param_cmd.py", "set /controller max_vel_x 0.5", "ROS2_param"),
-                             ("scripts/rmf_handshake_cmd.py", "yes tb1", "rmf_handshake"), ("scripts/rmf_handshake_cmd.py", "fin tb1", "rmf_handshake"),
                              ("scripts/ROS2_topic_pub_cmd.py", '/cmd_vel geometry_msgs/msg/Twist "{}"', "ROS2_topic_pub"),
                              ("scripts/file_ops_cmd.py", "mkdir x", "file_ops"), ("scripts/host_runcmd_cmd.py", '"touch x"', "host_runcmd")]:
         got = info(cmd, args)

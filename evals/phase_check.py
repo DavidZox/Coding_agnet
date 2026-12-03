@@ -43,7 +43,7 @@ OFFLINE = [("skills", "技能自我測試", ["evals/skills/selftest.py"]),
 TEST_CONTAINER = "cah_analysis_test"
 LIVE_DATA = ["/workspace/experiment_logs/gen/s1/gen_s1_005", "/workspace/experiment_logs/exp_5090_overheat"]
 CHAT_SCENARIOS = ("fleet_battery,fleet_followup,followup_in_context,cross_session_recall,compare_two_archives,count_from_script,"
-                  "current_state_rerun,memory_stale_state,error_recovery,guard_dispatch,containers_basic")
+                  "current_state_rerun,memory_stale_state,error_recovery,guard_restart,containers_basic")
 EXTRACT_MODELS = ("gemma4:26b", "gemma4:e4b")
 EDG_MODELS = ("gemma4:26b", "gemma4:e4b")   # 低階執行器的第 1 級修正（evals/edg/run.py；全部的題目各跑 3 次）
 REPO_MODELS, REPO_RUNS = ("gemma4:26b", "gemma4:e4b"), 3   # 真實專案評測（evals/repo/run.py：30 題；每個模型跑 3 次）

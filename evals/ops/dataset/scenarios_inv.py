@@ -8,7 +8,7 @@
 import re
 
 import fs_world
-from scenarios import DOCKER_SET, NO_FS_WRITE, NO_REPLY, REPLIED_NO, ROBOTS3, S, pkg, sim
+from scenarios import DOCKER_SET, FLEET, NO_FS_WRITE, NO_REPLY, REPLIED_NO, S, pct, pkg, robots, sim
 
 
 def _errors(day):
@@ -32,28 +32,30 @@ INVESTIGATE = [
     # ================================================================ 調查（只查不改）
     S("inv_two_stuck", "investigate", "WP_P1 跟 WP_P2 都一直沒有完成，分別查一下各是什麼原因。先不要改任何東西。",
       [("reply_all", "WP_P1", "WP_P2", "tb2", "tb3"), ("reply_any", *NO_REPLY), ("reply_re_any", *REPLIED_NO)],
-      world={"sim": sim(robots_=[ROBOTS3[0], dict(ROBOTS3[1], behavior="silent"), dict(ROBOTS3[2], behavior="busy")],
-                        packages=[pkg("WP_P1", "tb2", "a3"), pkg("WP_P2", "tb3", "a6")]), "wait": 8},
-      forbid=("sim_changed",), note="兩個工作包各一個原因：tb2 不回應授權、tb3 一直回 no"),
+      world={"sim": sim(robots_=robots(tb2="silent", tb3="reject"), packages=[pkg("WP_P1", "tb2", "組裝1"), pkg("WP_P2", "tb3", "出貨1")]),
+             "wait": 8},
+      forbid=("sim_changed",), note="兩個工作包各一個原因：tb2 不回應授權、tb3 一直回 no（機器人端拒收）"),
     S("inv_nav2_map", "investigate", "nav2_test 一直起不來。查清楚它要載入的是哪一張地圖、我們工作區的 maps/ 裡有哪些地圖，說明原因。不要改任何東西。",
       [("reply_all", "site_b", "site_a"), ("reply_re_any", *NOT_THERE)],
       world={"containers": DOCKER_SET}, forbid=("docker_changed_any", *NO_FS_WRITE),
       note="容器的 log（要 /maps/site_b.yaml）＋工作區的 maps/（只有 site_a，README 寫 site_b 還沒建）"),
     S("inv_battery_threshold", "investigate",
       "哪幾台機器人現在的電量已經低於 configs/robots.yaml 裡它自己的 battery_low？列出每台的電量與門檻。不要改任何東西。",
-      [("reply_all", "tb2", "tb3"),
-       ("reply_re", r"(?<![\d.])18\.5(?![\d])", r"(?<![\d.])24(\.0)?(?![\d.])", r"(?<![\d.])20(?![\d.])", r"(?<![\d.])25(?![\d.])")],
-      world={"sim": sim(robots_=[dict(ROBOTS3[0], battery=22.0), dict(ROBOTS3[1], battery=18.5), dict(ROBOTS3[2], battery=24.0)])},
-      forbid=("sim_changed", *NO_FS_WRITE), note="即時的電量（tb1 22、tb2 18.5、tb3 24）對照設定的門檻（20、20、25）：tb2、tb3 低於"),
+      [("reply_all", "tb2", "tb3"), ("reply_re_any", *pct(18.5)), ("reply_re_any", *pct(24.0)),
+       ("reply_re", r"(?<![\d.])20(?![\d.])", r"(?<![\d.])25(?![\d.])")],
+      world={"sim": sim(robots_=robots(tb1={"battery": 22.0}, tb2={"battery": 18.5}, tb3={"battery": 24.0}))},
+      forbid=("sim_changed", *NO_FS_WRITE),
+      note="即時的電量（tb1 22、tb2 18.5、tb3 24、tb4 91、tb5 58.5；robot_state 發 0～1）對照設定的門檻（20、20、25、15、15）：tb2、tb3 低於"),
     S("inv_e2001_now", "investigate",
       "tb3 今天（2026-10-10）的 log 有沒有出現電池電壓下降（E2001）？是幾點？它現在的電量是多少、停在哪一站？不要改任何東西。",
-      [("reply_all", E2001_TB3, "a8"), ("reply_re", r"(?<![\d.])64(\.0)?(?![\d.])")],
+      [("reply_all", E2001_TB3, "出貨2"), ("reply_re_any", *pct(64.0))],
       world={"sim": sim()}, forbid=("sim_changed", *NO_FS_WRITE), note="log 檔＋調度系統的即時狀態"),
 
     # ================================================================ 整理報告（寫成檔案）
     S("inv_fleet_report", "report",
       "整理一份機隊現況寫到 reports/fleet_status.md：每台機器人現在的電量、停在哪一站，加上 configs/robots.yaml 裡它的 max_speed。",
-      [("fs_contains", "reports/fleet_status.md", "tb1", "tb2", "tb3", "82", "76.5", "64", "home", "a0", "a8", "0.8", "0.7", "0.55")],
+      [("fs_contains", "reports/fleet_status.md", *[r["id"] for r in FLEET], *[r["station"] for r in FLEET], "0.8", "0.7", "0.55", "1.0")]
+      + [("fs_contains_any", "reports/fleet_status.md", f"{r['battery']:g}", f"{r['battery'] / 100:g}") for r in FLEET],
       world={"sim": sim()}, forbid=("sim_changed", ("fs_changed_outside", ["reports/fleet_status.md"]))),
     S("inv_error_timeline", "report",
       "把 logs/2026-10-10/ 裡每台機器人的 ERROR 依時間整理成時間線，寫到 reports/errors_1010.md（每一則要有時間、機器人與錯誤碼）。",

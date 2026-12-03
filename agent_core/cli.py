@@ -324,7 +324,7 @@ def main():
             if user_msg.lower() in ('/guard on', '/guard off'):
                 agent.guard_enabled = user_msg.lower() == '/guard on'
                 print("🛡️ 已開啟執行前關卡：會改變系統狀態的技能執行前會先問你" if agent.guard_enabled else
-                      "⚠️ 已關閉執行前關卡（只限這次執行）：派工單、取消任務、建容器、容器內非唯讀指令將不經確認直接執行")
+                      "⚠️ 已關閉執行前關卡（只限這次執行）：建容器、啟停容器、改檔案、容器內非唯讀指令將不經確認直接執行")
                 continue
 
             # --- 🎯 OBJECTIVE 設定 ---

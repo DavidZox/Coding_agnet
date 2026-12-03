@@ -1051,14 +1051,15 @@ def main():
             flows.answer_domain_turn("否", [])
             assert not agent.domain_pending
 
-        def t_guard_send_parse_error():
-            # 派工單的參數照腳本自己的解析就錯（腳本自己會拒絕、不會送）：確認關卡不問（框架討論紀錄第 54 輪的（b））；解析得過的照舊問，--dry-run 照舊不問
+        def t_guard_parse_error():
+            # 參數照腳本自己的解析就錯（腳本自己會拒絕、不會執行）：確認關卡不問（框架討論紀錄第 54 輪的（b））；解析得過的照舊問，
+            # 唯讀的用法照舊不問（2026-12-03 以前用派工單，調度系統改狀態的技能先拿掉了）
             def info(args):
-                return agent.state_change_info({"action": {"command": "scripts/workpackage_send_cmd.py", "args": args}})
-            for args in ("", "--help", "auto --until-done", "auto --watch 10"):
+                return agent.state_change_info({"action": {"command": "scripts/docker_ctl_cmd.py", "args": args}})
+            for args in ("", "--help", "frobnicate cam_driver"):
                 assert info(args) is None, (args, info(args))
-            assert info("auto home,a3 --amr tb1") and info("status tb1"), "解析得過的照舊問"
-            assert info("auto home,a3 --dry-run") is None
+            assert info("restart cam_driver"), "解析得過的照舊問"
+            assert info("status cam_driver") is None and info("logs cam_driver --tail 5") is None, "唯讀的用法不問"
 
         # ------------------------------------------------------------ 提煉、再交辦、主 session 的核對
         def t_long_output():
@@ -1766,7 +1767,7 @@ def main():
                           "（否＝那個動作與之後的工具、交辦都不執行、照實說；是＝執行那個動作、同一回合不再問；Web 同意執行之後的工具也問）、"
                           "用完技能的上限改成做不完（不請它回報、同一回合不再交辦）、26b 照舊、評測另記 limit_asks", t_model_limits),
                          ("領域的工具回連不到正在跑的系統：那個領域這一次交辦拿掉、交回重選、再選擋下、schema 不列、程式要的重選不算上限；別的錯誤照舊", t_domain_unreachable),
-                         ("ROS 節點的參數與預設值：node_params 列出 C++ 與 Python 節點宣告參數的那幾行", t_node_params), ("確認關卡", t_guard), ("確認關卡寫出之前做過同樣的動作（領域 session 的說明與交回主模型的文字）", t_guard_previous_domain), ("使用者這一句話裡拒絕過的技能：換參數再選不再問、記成拒絕；查詢照常執行；同一回合再交辦也不問；下一句話照常問", t_denied_again), ("派工單的參數解析就錯時確認關卡不問（腳本自己會拒絕）", t_guard_send_parse_error), ("長的結果照舊提煉", t_long_output), ("再交辦帶著上一次的經過", t_previous),
+                         ("ROS 節點的參數與預設值：node_params 列出 C++ 與 Python 節點宣告參數的那幾行", t_node_params), ("確認關卡", t_guard), ("確認關卡寫出之前做過同樣的動作（領域 session 的說明與交回主模型的文字）", t_guard_previous_domain), ("使用者這一句話裡拒絕過的技能：換參數再選不再問、記成拒絕；查詢照常執行；同一回合再交辦也不問；下一句話照常問", t_denied_again), ("派工單的參數解析就錯時確認關卡不問（腳本自己會拒絕）", t_guard_parse_error), ("長的結果照舊提煉", t_long_output), ("再交辦帶著上一次的經過", t_previous),
                          ("主 session 依報告回答的核對", t_main_check), ("依報告回答漏了報告的編號與數字：交回修一次", t_kept),
                          ("回答的文字寫了存檔的 #編號：交回修一次（回報與主 session 的回答；使用者自己寫了的、查不到的原因不擋）", t_archive_id),
                          ("每一句都要有歸屬：「。」結尾的句子漏了，一輪的第一次交辦交回一次、補上就過、交回過照收、之後的交辦不核對（「?」在字中間的不算句尾；問句由程式放進項目）", t_cover),

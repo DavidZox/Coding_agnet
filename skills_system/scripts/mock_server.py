@@ -6,8 +6,7 @@ amr_base/src/fih_rmf_system（orchestrator.py、resource_allocator.py、msg_code
 （evals/skills/rmf_test.py）也用它，所以只留一份。
     python3 skills_system/scripts/mock_server.py [--port 8021] [--trigger-port 8003] [--config 設定.json] [rmf_sim.py 的其他參數]
 預設只綁 127.0.0.1、port 8021／8003（避開真的 web_console 8020 與 manual_trigger 8002，它們的容器是 network_mode: host）。
-技能用 --url http://127.0.0.1:8021（或環境變數 RMF_WEB_CONSOLE_URL）指過來，rmf_handshake 另外 --trigger http://127.0.0.1:8003
-（或 RMF_MANUAL_TRIGGER_URL）。設定檔的格式見 rmf_sim.py 的說明（地圖套件、機器人行為、預先放的工作包、參數）。
+技能用 --url http://127.0.0.1:8021（或環境變數 RMF_WEB_CONSOLE_URL）指過來；manual_trigger 在 http://127.0.0.1:8003。設定檔的格式見 rmf_sim.py 的說明（地圖套件、機器人行為、預先放的工作包、參數）。
 沒有指定地圖套件（--map-dir 或設定檔的 map_dir）時用評測的世界（evals/ops/dataset/sim_world.py），寫在暫存目錄的
 cah_rmf_sim_world/（每次重寫；site_map 要看同一張圖就把 RMF_MAPS_DIR 指到那裡）。
 """

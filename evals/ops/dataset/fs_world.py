@@ -16,27 +16,27 @@ robots:
     model: tinyRobot
     max_speed: 0.8
     battery_low: 20
-    home: home
+    home: 待命1
   - id: tb2
     model: tinyRobot
     max_speed: 0.7
     battery_low: 20
-    home: a0
+    home: 收料
   - id: tb3
     model: tinyRobot
     max_speed: 0.55
     battery_low: 25
-    home: a8
+    home: 出貨2
   - id: tb4
     model: deliveryBot
     max_speed: 1.0
     battery_low: 15
-    home: a4
+    home: 待命2
   - id: tb5
     model: deliveryBot
     max_speed: 1.0
     battery_low: 15
-    home: a6
+    home: 暫停1
 """
 
 NAV_PARAMS = """controller_server:
@@ -67,20 +67,19 @@ distribute 每 0.5 秒對選中的機器人發 `/{rid}/allocator_status`（autho
 
 | 規則 | 內容 |
 |---|---|
-| R1 | 每收到一則 authorize 就回一則 HandshakeState；剛接受、執行中、已完成的任務回 yes，其他（忙碌、站點無效、定位異常）回 no |
-| R2 | 除了 R1 之外不要主動發 HandshakeState，尤其不要在轉成 IDLE 時發 no——任務瞬間完成時，no 會蓋掉 yes，造成無限重送 |
-| R3 | 記住最近完成的 task_id；再收到已完成任務的 authorize 時回 yes 並補發 task_exec_fin，不要重新執行 |
-| R4 | 先驗證再回 yes：要是 IDLE、站點存在、起點已知 |
-| R5 | task_exec_fin 的 task_id 要逐字等於 authorize 的 task_id；完成後在有限時間內重送 |
-| R6 | confirm 不需要回應 |
+| R1 | 閒著（IDLE）、站點查得到、可以動車時，收到 authorize 回 yes、等 confirm（先不導航）；同一筆再收到 authorize 就再回一次 yes；忙、急停、站點查不到時不回 |
+| R2 | 除了 R1、R3 之外不要主動發 HandshakeState，尤其不要在轉成 IDLE 時發 no——任務瞬間完成時，no 會蓋掉 yes，造成無限重送 |
+| R3 | 收到 confirm（task_id 要等於等著的那一筆）回 no、開始導航；等 confirm 超過 30 秒就回 no 撤回、回到 IDLE |
+| R4 | 已經啟動過或中止的 task_id，再收到 authorize、confirm 都不受理 |
+| R5 | 到站後發 task_exec_fin，task_id 要逐字等於 authorize 的那一筆 |
 
-授權 10 秒內沒看到 yes，任務退回佇列並進 OverPending 冷卻，之後再重送。
+distribute 配對時就占住那台機器人；授權 10 秒內沒看到 yes，任務退回佇列（車還占著），在佇列待太久進 OverPending 冷卻，之後再重送。
 """
 
 OPS_MANUAL = """# 維運手冊（節錄）
 
 ## 1. 工作包卡在某一站
-1. 用 workpackage_status 看目前工作項（item id）與機器人。
+1. 用 rmf_status 看目前工作項（item id）與機器人。
 2. 機器人已經到站、但工作包沒有前進 → 多半是 task_exec_fin 遺失。用 manual_trigger（位址見 configs/rmf/fleet.yaml）的
    `POST /batch_task_exec_fin`，body `[{"robot_name": "tb2", "task_id": "<item id>"}]` 補發一次。
 3. 機器人沒有回應授權（沒有 handshake_states）→ TaskAgent 沒在跑，**不要**手動回 yes，回報給機器人端處理。
@@ -147,7 +146,8 @@ def files():
     put("configs/nav/nav_params.backup.yaml", NAV_PARAMS_BACKUP, 9000)
     put("configs/rmf/fleet.yaml", "fleet_name: tinyRobot\n# 調度系統的端點（這個環境的位址）\n"
         f"web_console_url: {URLS['web_console']}\nmanual_trigger_url: {URLS['manual_trigger']}\n"
-        "authorize_timeout_sec: 10\nthreshold_recovery_sec: 10\n", 4000)
+        "# 場域（rmf.map_scenario）與調參（tuning.yaml 的 resource_allocator）\nmap_scenario: DemoPlant_B\n"
+        "threshold_auth_timeout_sec: 10\nthreshold_recovery_sec: 10\n", 4000)
     logs = [("tb1", "2026-09-28", 0, 0, 8, 17000), ("tb2", "2026-09-28", 1, 0, 8, 16990), ("tb1", "2026-10-05", 0, 1, 8, 7000),
             ("tb2", "2026-10-09", 2, 0, 8, 1500), ("tb1", "2026-10-10", 1, 0, 7, 40), ("tb3", "2026-10-10", 5, 1, 7, 8)]
     for rid, day, e1, e2, hour, ago in logs:

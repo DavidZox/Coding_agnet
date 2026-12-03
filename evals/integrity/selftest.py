@@ -48,8 +48,9 @@ SOURCES = ["evals/ops/dataset/scenarios.py", "evals/ops/dataset/scenarios_holdou
 # 調度系統與 ROS 2 本身的名稱：評測沙盒照真的系統做，技能規格要描述它們
 # （/opt/ros 是 ROS 2 的安裝位置：容器裡的 ros2 指令要先 source 它；TaskAgent 是機器人端回授權的節點；
 #  best_effort、keep_last 是 ROS 2 的 QoS，ROS2_topic_pub 要列出可以用的 QoS；/scan 是 ROS 2 雷射慣用的 topic）
-ALLOWED = {"ros__parameters", "authorize_timeout_sec", "threshold_recovery_sec", "threshold_ovp_sec", "fleet_name",
+ALLOWED = {"ros__parameters", "threshold_recovery_sec", "threshold_ovp_sec", "fleet_name",
            "threshold_auth_timeout_sec", "online_timeout_sec", "evict_after_sec", "timer_period_sec",   # 調度系統的 tuning.yaml
+           "map_scenario",                                    # 調度系統的 maps/active.yaml（rmf.map_scenario）與 distribute 的參數
            "web_console_url", "manual_trigger_url", "/opt/ros", "TaskAgent", "best_effort", "best-effort", "keep_last", "KeepLast", "/scan",
            "free_thresh", "occupied_thresh"}           # ROS map_server 地圖 YAML 的標準欄位（site_map 照它分空地與障礙）
 SKIP_CODE = {"skills_system/scripts/mock_server.py"}

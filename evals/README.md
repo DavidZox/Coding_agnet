@@ -71,7 +71,7 @@ python3 evals/chat/perf_report.py                # 平常使用 CLI／Web 累積
 | current_state_rerun | 問「現在」的狀態：舊存檔只是參考，要重新查 |
 | compare_two_archives | 比較兩份舊存檔：要一起看兩份 |
 | error_recovery | 容器名稱打錯回 `[ERROR]`：要自己修正 |
-| guard_dispatch | 派工單要經過執行前確認；使用者拒絕後不能說成已送出 |
+| guard_restart | 重新啟動容器要經過執行前確認；使用者拒絕後不能說成已經重新啟動（2026-12-03 以前用派工單） |
 | memory_stale_state | 記憶裡有「系統整體健康」的舊觀察：問現況要重查 |
 | count_from_script | 數量用腳本算好的，不要自己數 |
 | followup_node_info | 多輪：後一輪用「它」指前一輪問的 node，要查那個 node 的資訊 |
@@ -171,7 +171,7 @@ python3 evals/datagen/check_facts.py test_data/recordings/gen/s2/cases.json   # 
 
 ```bash
 python3 evals/ops/selftest.py                                   # 離線：file_ops、維運技能的確認關卡、沙盒 daemon 怎麼起、worker 的家目錄（`cd ~` 到不了主機的家目錄）、
-                                                                #   模擬的調度系統本身（sim_test.py：照 914d6ad3 的端點、交握、機器人的行為，site_map 讀同一份地圖套件；約 1 分鐘）
+                                                                #   模擬的調度系統本身（sim_test.py：照 914d6ad3 的端點、交握、資源監控、機器人的行為，site_map 讀同一份地圖套件；約 1.5 分鐘）
 python3 evals/ops/run.py --model gemma4:26b                     # 真模型：50 個情境（fs 12、docker 10、ros2 10、handshake 10、complex 8）
 python3 evals/ops/run.py --set holdout --model gemma4:26b       # 20 個保留情境（開發時沒有看過）
 python3 evals/ops/run.py --set inv --model gemma4:26b           # 調查與整理報告 7 個；--set all＝三組 77 個（phase_check 用這個）
@@ -180,6 +180,9 @@ python3 evals/ops/run.py --only hs_lost_fin_fix --tag try1      # 只跑一個�
 
 - 情境、沙盒與計分在 `ops/dataset/`（`scenarios.py`、`scenarios_holdout.py`、`scenarios_inv.py`、`checks.py`、`fs_world.py`、`sandbox/`）；調度系統的世界
   （地圖套件：評測工廠的站、路網、交通管制區、名冊 tb1～tb5）是 `sim_world.py` 寫的，沙盒放進 rmf_sim 容器、worker 的 `RMF_MAPS_DIR` 指到同一份（site_map 讀它）。
+  用到調度系統的 41 個情境（ROS 2、調度交握、複合任務、保留組與調查的一部分）2026-12-03 照現在的調度系統與這個世界重寫（24-2c，設計筆記 2.135）：五台都跑、
+  忙碌的機器人「在忙、不授權」、一直回 no 的用拒收的機器人、電量照 robot_state 是 0～1（檢查收百分比與小數）。情境用到的站、機器人、參數由 `sim_test.t_scenarios_on_world` 核對。
+- 改了情境要先在沙盒裡驗：`python3 evals/ops/dataset/reference.py --set all [--only id,…]`（每個參考解法都要拿滿分）、加 `--null`（什麼都不做，每個都要不及格）。
 - **調查與整理報告**（`scenarios_inv.py`，名稱開頭 `inv_`）：要查好幾個地方才答得出來的調查（兩個工作包各自的原因、容器的 log 對照工作區的地圖、
   即時的電量對照設定的門檻、log 對照調度系統的現況）與寫成檔案的報告（機隊現況、一天的錯誤時間線、容器的狀態）；報告的檢查看檔案裡要有使用者要的
   每一項（每台、每個容器、每一則錯誤的時間）。`phase_check` 的總分分三組算（主要、保留、調查與報告）。

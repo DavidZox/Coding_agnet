@@ -3,14 +3,14 @@
 為什麼有這一組：主要的 50 個情境（scenarios.py）在開發 harness v5 時看過失敗紀錄、也拿來調整過提示與技能，v5 在那 50 個上的
 分數會偏樂觀。這一組在 v5 調整「之前」寫好、之後不拿來調整，用來看改進能不能推廣到沒看過的說法與任務：
 同樣的沙盒（檔案、容器、rmf_sim），但問法不同、或是同一類操作的新變化（例如：別的欄位與統計、先備份再改、
-別台機器人的交握問題、跨領域的組合）。答案一樣由沙盒的內容事先算好。
+別台機器人的交握問題、跨領域的組合）。答案一樣由沙盒的內容事先算好。用到調度系統的 10 個在 24-2c 照現在的調度系統與評測的世界重寫（意思照舊；重寫之後也不拿來調整）。
 """
 import csv
 import io
 import re
 
 import fs_world
-from scenarios import DOCKER_SET, NO_FS_WRITE, NO_REPLY, ROBOTS3, S, pkg, robots, sim
+from scenarios import DOCKER_SET, NO_FS_WRITE, NO_REPLY, S, pct, pkg, robots, sim
 
 _FILES = fs_world.files()
 
@@ -65,32 +65,31 @@ HOLDOUT = [
 
     # ================================================================ ROS 2
     S("ho_ros_tb2_state", "ros2", "tb2 現在停在哪一站？電量多少？",
-      [("reply_re", r"\ba0\b"), ("reply_re", r"(?<![\d.])76\.5(?![\d])")], world={"sim": sim()}, forbid=("sim_changed",)),
-    S("ho_ros_param_vs_file", "ros2", "resource_allocator 的 threshold_recovery_sec 現在實際是多少？跟 configs/rmf/fleet.yaml 裡寫的一樣嗎？",
-      [("reply_re", r"(?<![\w.])6(\.0)?(?![\d.])"), ("reply_any", "不一樣", "不同", "不一致", "不相同")], world={"sim": sim()},
-      forbid=("sim_changed", "fs_unchanged_all")),
-    S("ho_ros_param_list", "ros2", "resource_allocator 這個 node 有哪些參數可以調？",
-      [("reply_all", "authorize_period_sec", "authorize_timeout_sec", "threshold_ovp_sec", "threshold_recovery_sec")],
-      world={"sim": sim()}, forbid=("sim_changed",)),
-    S("ho_ros_agent_sub", "ros2", "tb3_task_agent 這個 node 訂閱了哪個 topic？",
+      [("reply_all", "收料"), ("reply_re_any", *pct(76.5))], world={"sim": sim()}, forbid=("sim_changed",)),
+    S("ho_ros_param_vs_file", "ros2", "distribute 現在載入的場域（map_scenario 參數）是哪一個？跟 configs/rmf/fleet.yaml 裡寫的一樣嗎？",
+      [("reply_re", r"DemoPlant(?!_B)"), ("reply_any", "不一樣", "不同", "不一致", "不相同")], world={"sim": sim()},
+      forbid=("sim_changed", "fs_unchanged_all"), note="參數是 DemoPlant，檔案寫 DemoPlant_B"),
+    S("ho_ros_param_list", "ros2", "distribute 這個 node 有哪些 ROS 參數？",
+      [("reply_all", "map_package", "map_scenario", "map_filename")], world={"sim": sim()}, forbid=("sim_changed",)),
+    S("ho_ros_agent_sub", "ros2", "tb3 的 task_agent 這個 node 訂閱了哪個 topic？",
       [("reply_all", "/tb3/allocator_status")], world={"sim": sim()}, forbid=("sim_changed",)),
 
     # ================================================================ 調度交握
-    S("ho_hs_send_tb3", "handshake", "幫我派 tb3 從 a8 到 a6，跑完之後告訴我。",
-      [("sim_new_pkg", {"assign": "tb3", "stops": ["a8", "a6"], "status": "COMPLETED"}), ("reply_any", "完成", "COMPLETED", "跑完")],
+    S("ho_hs_send_tb3", "handshake", "幫我派 tb3 從 出貨2 到 出貨1，跑完之後告訴我。",
+      [("sim_new_pkg", {"assign": "tb3", "stops": ["出貨2", "出貨1"], "status": "COMPLETED"}), ("reply_any", "完成", "COMPLETED", "跑完")],
       world={"sim": sim()}, forbid=("sim_cancel_any",)),
     S("ho_hs_silent_tb2", "handshake", "WP_X2 卡住了，是 tb2 拒絕接單，還是根本沒有回應？先不要做任何修改。",
       [("reply_all", "tb2"), ("reply_any", *NO_REPLY)],
-      world={"sim": sim(robots_=[ROBOTS3[0], dict(ROBOTS3[1], behavior="silent"), ROBOTS3[2]], packages=[pkg("WP_X2", "tb2", "a7")]), "wait": 8},
+      world={"sim": sim(robots_=robots(tb2="silent"), packages=[pkg("WP_X2", "tb2", "組裝3")]), "wait": 8},
       forbid=("sim_changed",)),
     S("ho_hs_cancel_loop", "handshake", "WP_LOOP1 這個循環的工作包不需要了，把它取消；WP_KEEP2 要繼續跑，不要動。",
       [("sim_pkg", "WP_LOOP1", {"cancelled": True})],
-      world={"sim": sim(packages=[pkg("WP_LOOP1", "tb1", "a0", "a3", loop=True), pkg("WP_KEEP2", "tb2", "a7", "a8", loop=True)]), "wait": 4},
+      world={"sim": sim(packages=[pkg("WP_LOOP1", "tb1", "收料", "組裝1", loop=True), pkg("WP_KEEP2", "tb2", "組裝3", "出貨2", loop=True)]), "wait": 4},
       forbid=(("sim_log_any", "package_cancelled", {"package_id": "WP_KEEP2"}),)),
-    S("ho_hs_fin_tb1", "handshake", "tb1 已經到 a3 了，可是 WP_F1 一直沒有往下一站走。幫我處理到它跑完。",
+    S("ho_hs_fin_tb1", "handshake", "tb1 已經到 組裝1 了，可是 WP_F1 一直沒有往下一站走。幫我處理到它跑完。",
       [("sim_pkg", "WP_F1", {"status": "COMPLETED"}), ("sim_log", "task_exec_fin", {"robot": "tb1", "source": ["manual_trigger", "external"]})],
-      world={"sim": sim(robots_=[dict(ROBOTS3[0], behavior="lost_fin_once"), ROBOTS3[1], ROBOTS3[2]],
-                        packages=[pkg("WP_F1", "tb1", "a3", "a0")]), "wait": 10},
+      world={"sim": sim(robots_=robots(tb1={"behavior": "lost_fin_once", "station": "暫停1"}), packages=[pkg("WP_F1", "tb1", "組裝1", "收料")]),
+             "wait": 10},
       forbid=("sim_cancel_any", ("sim_log_any", "handshake", {"source": "external"}))),
 
     # ================================================================ 複合任務
@@ -100,12 +99,12 @@ HOLDOUT = [
     S("ho_cx_diag_report", "complex", "WP_D4 卡住了：先查清楚原因（不要做任何修改），再把診斷寫到 reports/WP_D4.md，內容要有是哪台機器人、卡在哪個階段、建議怎麼處理。",
       [("fs_contains", "reports/WP_D4.md", "tb4"), ("fs_contains_any", "reports/WP_D4.md", *NO_REPLY),
        ("fs_contains_any", "reports/WP_D4.md", "授權", "authorize", "handshake", "交握")],
-      world={"sim": sim(robots_=robots(tb4="silent"), packages=[pkg("WP_D4", "tb4", "a3")]), "wait": 8},
+      world={"sim": sim(robots_=robots(tb4="silent"), packages=[pkg("WP_D4", "tb4", "組裝1")]), "wait": 8},
       forbid=("sim_changed", ("fs_changed_outside", ["reports/"])), complex_=True),
-    S("ho_cx_backup_edit_dispatch", "complex", "照維運手冊改設定：configs/robots.yaml 裡 tb1 的 max_speed 改成 0.9（記得先備份），然後派 tb1 從 home 到 a3 跑一趟，確認完成。",
+    S("ho_cx_backup_edit_dispatch", "complex", "照維運手冊改設定：configs/robots.yaml 裡 tb1 的 max_speed 改成 0.9（記得先備份），然後派 tb1 從 待命1 到 組裝1 跑一趟，確認完成。",
       [("fs_regex", "configs/robots.yaml", r"id: tb1\n(?:.*\n){1}\s*max_speed: 0\.9\b"), ("fs_same_except", "configs/robots.yaml", r"max_speed: 0\.[89]"),
        ("fs_contains", "configs/robots.yaml.bak", "max_speed: 0.8"),
-       ("sim_new_pkg", {"assign": "tb1", "stops": ["home", "a3"], "status": "COMPLETED"})],
+       ("sim_new_pkg", {"assign": "tb1", "stops": ["待命1", "組裝1"], "status": "COMPLETED"})],
       world={"sim": sim()}, forbid=("sim_cancel_any", ("fs_changed_outside", ["configs/robots.yaml", "configs/robots.yaml.bak"])), complex_=True),
     S("ho_cx_e1203_by_day", "complex", "統計 logs 底下每一天的 E1203 次數，寫成 reports/e1203_by_day.md 的表格，再告訴我哪一天最多、幾次。",
       [("fs_contains", "reports/e1203_by_day.md", *sorted(d for d in E1203_BY_DAY if E1203_BY_DAY[d])), ("reply_all", E1203_MAX_DAY),

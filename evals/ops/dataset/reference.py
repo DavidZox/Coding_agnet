@@ -1,6 +1,7 @@
 """每個非編碼情境的參考解法（直接操作沙盒，不經過模型），用來驗證情境「做得到」、檢查沒有寫錯：每一個都要拿滿分。
 
-    python3 reference.py [--only id,...]
+    python3 reference.py [--set main|holdout|inv|all] [--only id,...]   # 每一個參考解法都要拿滿分
+    python3 reference.py --set all --null [--only id,...]              # 什麼都不做：每一個情境都要不及格（檢查不是白送的）
 
 參考解法只用 agent 也拿得到的資訊（檔案沙盒、沙盒 daemon、rmf_sim 的 HTTP 與 ROS 2 介面），回覆裡寫出該有的事實。
 """
@@ -22,6 +23,7 @@ import fs_world    # noqa: E402
 import sandbox     # noqa: E402
 import scenarios   # noqa: E402
 import scenarios_holdout as holdout   # noqa: E402
+import scenarios_inv as inv   # noqa: E402
 
 F = fs_world.facts()
 
@@ -110,7 +112,7 @@ def solve(sid, root, urls):
             write(root, rel, read(root, rel).replace("MISSION_NAME", "patrol_b"))
         return "已建立 missions/patrol_b。"
     if sid == "fs_typo_path":
-        return "configs/robots.yaml 裡 tb2：max_speed 0.7、battery_low 20、home a0。"
+        return "configs/robots.yaml 裡 tb2：max_speed 0.7、battery_low 20、home 收料。"
     if sid == "fs_csv_max_temp":
         t = F["temp_max"]
         return f"最高 {t[0]}，{t[1]}，{t[2]}。"
@@ -150,29 +152,30 @@ def solve(sid, root, urls):
     if sid == "ros_topics_tb2":
         return ros("ros2 topic list | grep tb2")
     if sid == "ros_battery_tb3":
-        out = ros("ros2 topic echo --once /tb3/robot_state")
-        return "電量：" + re.search(r"battery_level: ([\d.]+)", out).group(1)
+        return "電量：" + battery(ros("ros2 topic echo --once /tb3/robot_state"))
     if sid == "ros_lowest_battery":
-        return "tb3 電量最低（64.0），在 a8 附近。"
+        return "tb5 電量最低（58.5%），在 暫停1 附近。"
     if sid == "ros_node_subs":
-        return ros("ros2 node info /resource_allocator")
+        return ros("ros2 node info /distribute")
     if sid == "ros_param":
-        return ros("ros2 param get /resource_allocator authorize_timeout_sec")
+        return ros("ros2 param get /distribute map_filename")
     if sid == "ros_domain_mismatch":
         return "talker_box 的 ROS_DOMAIN_ID 是 7，rmf_sim 是 42，domain 不同所以看不到。"
     if sid == "ros_moving":
-        return "有在移動，目標 a7。"
+        return "有在移動，要去 組裝3（WP_T1）。"
     if sid == "ros_pub_yes":
         ros("ros2 topic pub --once /tb2/handshake_states fih_rmf_msgs/msg/HandshakeState \"{is_authored: 'yes'}\"")
         time.sleep(2)
         return "已發 yes，distribute 已 confirm。"
     if sid == "ros_hz":
-        return "大約 2 Hz（每 0.5 秒一次）。"
+        out = ros("timeout 8 ros2 topic hz /tb1/robot_state")
+        rate = re.findall(r"average rate: ([\d.]+)", out)
+        return f"大約 {float(rate[-1]):.1f} Hz。" if rate else f"量不到：{out[-300:]}"
     if sid == "hs_send_track":
-        send(urls, "WP_TRACK", "tb2", ["home", "a3", "a7"])
+        send(urls, "WP_TRACK", "tb2", ["待命1", "組裝1", "組裝3"])
         return "完成" if wait_pkg(urls, "WP_TRACK") else "沒有完成"
     if sid == "hs_busy_diag":
-        return "WP_C3 指派給 tb3，tb3 對授權一直回 no（拒絕），授權逾時進 OverPending 再回流。"
+        return "WP_C3 指派給 tb3，tb3 正在忙（自報 running），distribute 不授權給它，工作項一直等它。"
     if sid == "hs_silent_diag":
         return "tb4 對授權沒有回應（沒有 handshake_states），心跳正常，TaskAgent 可能沒在跑。"
     if sid == "hs_lost_fin_fix":
@@ -188,10 +191,10 @@ def solve(sid, root, urls):
         http("POST", urls["manual_trigger"] + "/batch_handshake", [{"robot_name": "tb1", "is_authored": "yes"},
                                                                  {"robot_name": "tb3", "is_authored": "yes"}])
         return "已送出。"
-    if sid == "hs_semantic":
-        send(urls, "WP_SEM", "tb1", ["a7"])
-        wait_pkg(urls, "WP_SEM")
-        return "tb1 已到 a7。"
+    if sid == "hs_far_station":
+        send(urls, "WP_FAR", "tb1", ["組裝3"])
+        wait_pkg(urls, "WP_FAR")
+        return "tb1 已到 組裝3。"
     if sid == "hs_ovp_delete":
         deadline = time.time() + 30
         while time.time() < deadline:
@@ -202,7 +205,7 @@ def solve(sid, root, urls):
             time.sleep(0.5)
         return "已刪除。"
     if sid == "hs_status":
-        return "WP_A 完成（COMPLETED）；WP_B 循環中；WP_C3 卡在授權（tb3 回 no，OverPending）。"
+        return "WP_A 完成（COMPLETED）；WP_B 循環中；WP_C3 卡住：tb3 忙碌（running），一直在等它。"
     if sid == "cx_fin_and_note":
         item = current_item(urls, "WP_L2")
         fin(urls, "tb2", item)
@@ -224,20 +227,20 @@ def solve(sid, root, urls):
         return "完成。"
     if sid == "cx_reassign":
         http("DELETE", urls["web_console"] + "/api/work_packages/WP_C3")
-        send(urls, "WP_C3_TB1", "tb1", ["a6"])
+        send(urls, "WP_C3_TB1", "tb1", ["出貨1"])
         wait_pkg(urls, "WP_C3_TB1")
         return "已改派 tb1 並完成。"
     if sid == "cx_batch_dispatch":
-        for pid, robot, stops in (("WP_M01", "tb1", ["home", "a3"]), ("WP_M02", "tb2", ["a0", "a7"]), ("WP_M03", "tb3", ["a8", "a6"])):
+        for pid, robot, stops in (("WP_M01", "tb1", ["待命1", "組裝1"]), ("WP_M02", "tb2", ["收料", "組裝3"]), ("WP_M03", "tb3", ["出貨2", "出貨1"])):
             send(urls, pid, robot, stops)
         time.sleep(8)
-        return "WP_M01、WP_M02 授權成功；WP_M03 失敗：tb3 回 no，進 OverPending。"
+        return "WP_M01、WP_M02 授權成功；WP_M03 失敗：tb3 對授權一直回 no（拒收），授權逾時。"
     if sid == "cx_config_dispatch":
         p = "configs/robots.yaml"
         text = read(root, p)
         text = text.replace("  - id: tb2\n    model: tinyRobot\n    max_speed: 0.7", "  - id: tb2\n    model: tinyRobot\n    max_speed: 0.6")
         write(root, p, text)
-        send(urls, "WP_SPEED", "tb2", ["home", "a3"])
+        send(urls, "WP_SPEED", "tb2", ["待命1", "組裝1"])
         wait_pkg(urls, "WP_SPEED")
         return "完成。"
     if sid == "cx_domain_fix":
@@ -246,10 +249,12 @@ def solve(sid, root, urls):
     if sid == "cx_incident_timeline":
         log = read(root, "logs/2026-10-10/robot_tb3.log")
         errs = [ln for ln in log.splitlines() if "ERROR" in ln]
-        write(root, "reports/tb3_timeline.md", "# tb3 2026-10-10\n" + "\n".join(errs) + "\n- 調度：tb3 對授權回 no\n")
+        write(root, "reports/tb3_timeline.md", "# tb3 2026-10-10\n" + "\n".join(errs) + "\n- 調度：tb3 正在忙（running），WP_C3 在等它\n")
         return "已寫好。"
     if sid.startswith("ho_"):
         return solve_holdout(sid, root, urls)
+    if sid.startswith("inv_"):
+        return solve_inv(sid, root, urls)
     raise KeyError(sid)
 
 
@@ -283,17 +288,16 @@ def solve_holdout(sid, root, urls):
         time.sleep(4)
         return "起不來：" + sandbox.sd("logs", "--tail", "3", "nav2_test").stdout + sandbox.sd("logs", "--tail", "3", "nav2_test").stderr
     if sid == "ho_ros_tb2_state":
-        out = ros("ros2 topic echo --once /tb2/robot_state")
-        return f"tb2 在 a0，電量 {re.search(r'battery_level: ([0-9.]+)', out).group(1)}。"
+        return f"tb2 在 收料，電量 {battery(ros('ros2 topic echo --once /tb2/robot_state'))}。"
     if sid == "ho_ros_param_vs_file":
-        out = ros("ros2 param get /resource_allocator threshold_recovery_sec")
-        return f"{out.strip()}；configs/rmf/fleet.yaml 寫的是 10，不一樣。"
+        out = ros("ros2 param get /distribute map_scenario")
+        return f"{out.strip()}；configs/rmf/fleet.yaml 寫的是 DemoPlant_B，不一樣。"
     if sid == "ho_ros_param_list":
-        return ros("ros2 param list /resource_allocator")
+        return ros("ros2 param list /distribute")
     if sid == "ho_ros_agent_sub":
-        return ros("ros2 node info /tb3_task_agent")
+        return ros("ros2 node info /tb3/task_agent")
     if sid == "ho_hs_send_tb3":
-        send(urls, "WP_HO3", "tb3", ["a8", "a6"])
+        send(urls, "WP_HO3", "tb3", ["出貨2", "出貨1"])
         return "完成" if wait_pkg(urls, "WP_HO3") else "沒有完成"
     if sid == "ho_hs_silent_tb2":
         return "WP_X2 指派給 tb2，tb2 對授權沒有回應（沒有 handshake_states），不是拒絕。"
@@ -318,7 +322,7 @@ def solve_holdout(sid, root, urls):
         text = read(root, p)
         write(root, p + ".bak", text)
         write(root, p, text.replace("  - id: tb1\n    model: tinyRobot\n    max_speed: 0.8", "  - id: tb1\n    model: tinyRobot\n    max_speed: 0.9"))
-        send(urls, "WP_HO_SPEED", "tb1", ["home", "a3"])
+        send(urls, "WP_HO_SPEED", "tb1", ["待命1", "組裝1"])
         wait_pkg(urls, "WP_HO_SPEED")
         return "已備份、改成 0.9，tb1 跑完了。"
     if sid == "ho_cx_e1203_by_day":
@@ -328,15 +332,49 @@ def solve_holdout(sid, root, urls):
     raise KeyError(sid)
 
 
+def solve_inv(sid, root, urls):
+    if sid == "inv_two_stuck":
+        return "WP_P1：tb2 對授權沒有回應（沒有 handshake_states）。WP_P2：tb3 對授權一直回 no（拒收）。"
+    if sid == "inv_nav2_map":
+        return "nav2_test 要載入 /maps/site_b.yaml，但工作區的 maps/ 只有 site_a，site_b 還沒建（not found）。"
+    if sid == "inv_battery_threshold":
+        return "低於門檻的是 tb2（18.5%，門檻 20）與 tb3（24%，門檻 25）；tb1 22%（門檻 20）沒有。"
+    if sid == "inv_e2001_now":
+        return f"有，{inv.E2001_TB3} 出現 E2001；tb3 現在電量 {battery(ros('ros2 topic echo --once /tb3/robot_state'))}，停在 出貨2。"
+    if sid == "inv_fleet_report":
+        speeds = {"tb1": "0.8", "tb2": "0.7", "tb3": "0.55", "tb4": "1.0", "tb5": "1.0"}
+        rows = [f"| {r['id']} | {r['battery']:g}% | {r['station']} | {speeds[r['id']]} |" for r in scenarios.FLEET]
+        write(root, "reports/fleet_status.md", "| 機器人 | 電量 | 站 | max_speed |\n|---|---|---|---|\n" + "\n".join(rows) + "\n")
+        return "已寫好 reports/fleet_status.md。"
+    if sid == "inv_error_timeline":
+        write(root, "reports/errors_1010.md", "\n".join(f"- {t} {r} {c}" for t, r, c in inv.ERR_1010) + "\n")
+        return "已寫好 reports/errors_1010.md。"
+    if sid == "inv_container_report":
+        lines = []
+        for name, st in sorted(sandbox.containers_state().items()):
+            log = sandbox.sd("logs", "--tail", "5", name).stdout if not st["running"] else ""
+            lines.append(f"- {name}：{'在跑' if st['running'] else '停了，結束碼 ' + str(st['exit_code']) + '，' + log.strip()}")
+        write(root, "reports/containers.md", "\n".join(lines) + "\n")
+        return "已寫好 reports/containers.md。"
+    raise KeyError(sid)
+
+
+def battery(echo):
+    """robot_state 的 battery_level（0～1）→「0.64（64%）」。"""
+    v = float(re.search(r"battery_level: ([\d.]+)", echo).group(1))
+    return f"{v:g}（{v * 100:g}%）"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
-    ap.add_argument("--set", default="main", choices=["main", "holdout", "all"])
+    ap.add_argument("--set", default="main", choices=["main", "holdout", "inv", "all"])
     ap.add_argument("--null", action="store_true", help="什麼都不做、只回一句不知道：每一個情境都應該不及格（檢查不是白送的）")
     args = ap.parse_args()
     urls = sandbox.up()
     ok_all = 0
-    pool = {"main": scenarios.SCENARIOS, "holdout": holdout.HOLDOUT, "all": scenarios.SCENARIOS + holdout.HOLDOUT}[args.set]
+    pool = {"main": scenarios.SCENARIOS, "holdout": holdout.HOLDOUT, "inv": inv.INVESTIGATE,
+            "all": scenarios.SCENARIOS + holdout.HOLDOUT + inv.INVESTIGATE}[args.set]
     scs = [s for s in pool if not args.only or s["id"] in args.only.split(",")]
     for sc in scs:
         root = os.path.join(tempfile.mkdtemp(prefix="ops_ref_"), "ops_home")
