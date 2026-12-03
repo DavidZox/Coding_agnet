@@ -42,6 +42,8 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 工具表單寫不出很短的 args 之後再量的結果之後（2026-12-04）：凍結工具三項 `--save-baseline <20261204_014304_phase_check> --only skills_sandbox,containers_sandbox,data_live`（17、31、9；設計筆記 2.149），真模型的基準照開跑前的規則不存。
+- 工具表單寫不出很短的 args（2026-12-04）：自我測試 `--save-baseline <20261204_013959_phase_check> --only skills`（136：調度領域直接列出查法，設計筆記 2.149）。
 - Ollama 中止與本機、容器分不清（2026-12-03）：自我測試兩項 `--save-baseline <20261203_224212_phase_check> --only skills,domain_selftest`
   （135、54：docker_runcmd 本機有的路徑、找不到錄製數據的下一步、重試的提醒；設計筆記 2.148）。凍結的工具與真模型的基準照量完的規則再定。
 - 選領域、讀法的下一步、docker_runcmd、評測的可用範圍之後再量的結果之後（2026-12-03）：凍結的工具兩項 `--save-baseline <20261203_185332_phase_check>

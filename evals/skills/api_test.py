@@ -15,6 +15,7 @@ import contextlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -378,6 +379,22 @@ def t_services_and_spec():
         assert first_line(out).startswith("[PASS] 登記的服務 1 個") and "- demo：示範倉庫（位址 http://127.0.0.1:" in out and "環境變數 DEMO_URL" in out, out
         assert "broken：讀不到或不是 JSON" in out and "half：少了 url" in out, out
         assert_error(demo(env, "dem"), "沒有登記「dem」", "相近的：demo", "下一步")
+
+
+def t_domain_lists_views():
+    """調度領域的〈做法〉列出說明檔的每一個查法，也不再叫模型先查一次：只想看查法的那張表單寫不出很短的 args（s6～s8 每 3 次約 40 張、失敗兩到三成；
+    框架討論紀錄第 2 節〈工具表單寫不出很短的 args（定案）〉）；技能索引的 api_query 那一行也一樣"""
+    with open(os.path.join(PROJECT, "skills_system", "services", "rmf.json"), encoding="utf-8") as fh:
+        views = list(json.load(fh)["views"])
+    with open(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "SKILLS.md"), encoding="utf-8") as fh:
+        domain = fh.read()
+    practice = domain.split("## 做法", 1)[1].split("\n## ", 1)[0]
+    missing = [v for v in views if not re.search(rf"(?<![A-Za-z_/]){v}(?![A-Za-z_])", practice)]
+    assert not missing, f"〈做法〉沒有列的查法：{missing}"
+    assert "第一次用先" not in domain
+    with open(os.path.join(PROJECT, "skills_system", "SKILLS.md"), encoding="utf-8") as fh:
+        line = next(ln for ln in fh if ln.startswith("- [api_query]"))
+    assert "先看有哪些查法" not in line, line
 
 
 def t_generic_service():

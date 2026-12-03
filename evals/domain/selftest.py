@@ -187,6 +187,8 @@ def make_env():
 def main():
     tmp = make_env()
     os.environ["AGENT_PERF_LOG"] = "0"
+    # 工具結果的存檔平常只留最近 200 份（TOOL_RESULTS_KEEP）：測試放的舊存檔（t_stale_refs）在存檔多了之後會先被清掉；這裡不測這一條
+    os.environ["AGENT_TOOL_RESULTS_KEEP"] = "100000"
     sys.path.insert(0, tmp)
     sys.path.append(PROJECT)                  # evals/domain_calls.py（評測的 worker 用的）從專案讀
     cwd = os.getcwd()
@@ -691,7 +693,13 @@ def main():
             assert sess._args_problem("search_text", '"[]" pkg') == "" and sess._args_problem("search_text", '"a[]" pkg -C 2') == "", "引號裡的「[]」照搜"
             # 可以不寫的部分不要用 "" 佔位；api_query 每一行最多一個可以不寫的位置（以前 `[服務] [查法或路徑] [對象]`：寫成 rmf "" "" …、停不下來，
             # Ollama 中止；框架討論紀錄第 2 節〈Ollama 中止與本機、容器分不清（定案）〉），而且三行都列得出來
-            assert '不要用 "" 佔位' in form and "不用參數就寫" not in form, form[:400]
+            assert '""' not in domain_session._s("form_tool", skill="x", syntax="y") and "args 留空" in form, form[:400]
+            # 照抄了表單欄位的名稱「args:」：取最後一個後面的部分；引號裡的是要搜的字（框架討論紀錄第 2 節〈工具表單寫不出很短的 args（定案）〉）
+            assert sess._own_args("docker_containers", 'docker_containers args: ""') == ""
+            assert sess._own_args("api_query", 'api_query rmf robots args: "rmf robots"') == '"rmf robots"'
+            assert sess._own_args("list_dir", "list_dir args: .") == "." and sess._own_args("list_dir", "args：pkg") == "pkg"
+            assert sess._own_args("search_text", '"args:" launch') == '"args:" launch', "引號裡的照搜"
+            assert sess._own_args("search_text", "search_text alpha pkg") == "alpha pkg"
             rows = sess._syntax_args("api_query")
             assert len(rows) <= domain_session.DOMAIN_SYNTAX_LINES, rows
             assert all(len(re.findall(r"\[(?!-)[^\]]*\]", r.split(" [--")[0])) <= 1 for r in rows), rows
@@ -707,19 +715,25 @@ def main():
 
             fake = FakeChat(main=[task("找 alpha", ["alpha 定義在哪"]), say("好")],
                             session=[abort, ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), abort,
-                                     fill(args="alpha pkg"), ds("skill", skill="view_file"), down, fill(args="pkg/mod.py")])
+                                     fill(args="alpha pkg"), ds("skill", skill="view_file"), down, fill(args="pkg/mod.py"),
+                                     ds("skill", skill="search_text"), abort, abort, ds("skill", skill="list_dir"), fill(args="pkg")])
             turn("alpha 定義在哪？", fake)
             msgs = [c["messages"] for c in fake.calls if c["role"] == "session"]
             note = msgs[1][-1]["content"]
             assert "一直重複同一段字" in note and "不要用" not in note and msgs[1][-2] == {"role": "assistant", "content": ""}, msgs[1][-2:]
             note = msgs[4][-1]["content"]
-            assert "args 一直重複同一段字" in note and '不要用 "" 佔位' in note and "不是" not in note, note
+            assert "args 一直重複同一段字" in note and "args 留空" in note and '""' not in note and "不是" not in note, note
             assert "不是表單的 JSON" in msgs[7][-1]["content"], ("別的錯照舊", msgs[7][-1]["content"])
             job = last_job()
-            assert [(s["skill"], s["args"]) for s in job["steps"]][:2] == [("search_text", "alpha pkg"), ("view_file", "pkg/mod.py")], job["steps"]
+            assert [(s["skill"], s["args"]) for s in job["steps"]][:3] == [("search_text", "alpha pkg"), ("view_file", "pkg/mod.py"), ("list_dir", "pkg")], job["steps"]
+            # 表單兩次都沒填成：交回一則說明、回到選技能（不算一步），領域 session 沒有結束
+            assert job["status"] == "done" and "search_text 的參數表單兩次都沒有填成" in [b["why"] for b in job["blocked"]], (job["status"], job["blocked"])
+            back, calls = msgs[11][-1]["content"], [c for c in fake.calls if c["role"] == "session"]
+            assert "兩次都沒有填成" in back and msgs[11][-2] == {"role": "assistant", "content": ""}, msgs[11][-2:]
+            assert "state" in calls[11]["format"]["properties"], "下一輪是選技能的決定"
             with open(os.path.join(tmp, "logs", "domain_jobs", job["id"], "calls.jsonl"), encoding="utf-8") as f:
                 errors = [json.loads(x).get("error") or "" for x in f]
-            assert sum("token repeat limit" in e for e in errors) == 2 and sum("connection refused" in e for e in errors) == 1, errors
+            assert sum("token repeat limit" in e for e in errors) == 4 and sum("connection refused" in e for e in errors) == 1, errors
 
         def t_totals():
             def report(messages):
@@ -1428,23 +1442,25 @@ def main():
             # 回報的出處引用了這一回合之前存的即時狀態（框架討論紀錄第 42 輪的 D3）：交回一次，說明附那一份是什麼時候查的、問現在的要重新執行工具
             d = agent.results_dir()
             os.makedirs(d, exist_ok=True)
-            fn = "20260926_101500_701_docker_containers.md"
+            # 編號接在目前最大的後面：寫死的編號會跟前面的測試存的撞號（前面多一項測試、存檔多了，就對到另一份）
+            rid = max(getattr(agent, "trajectory_seq", 0), agent._max_archived_id()) + 1
+            fn = f"20260926_101500_{rid}_docker_containers.md"
             with open(os.path.join(d, fn), "w", encoding="utf-8") as f:
-                f.write("\n".join(["---", "id: 701", "session: 20260926_101500", "ts: 2026-09-26 10:20:00", "script: docker_containers_cmd.py",
+                f.write("\n".join(["---", f"id: {rid}", "session: 20260926_101500", "ts: 2026-09-26 10:20:00", "script: docker_containers_cmd.py",
                                    "skill: docker_containers", "command: EXECUTE: scripts/docker_containers_cmd.py", f"cwd: {tmp}", "container: ",
                                    "status: PASS", "chars: 40", "task: 有哪些容器在跑", "---", "NAME       STATUS", "nav2_test  Up 20 hours"]) + "\n")
             q = "nav2_test 現在還在跑嗎？"
             fake = FakeChat(
                 main=[task("查 nav2_test 現在的狀態", [q]), say("好")],
-                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="result_view"), fill(args="701"),
-                         ds("report", answers=[(1, "answered", "nav2_test 正在運行（Up 20 hours）", ["#701"])], reply="找到了"),
+                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="result_view"), fill(args=str(rid)),
+                         ds("report", answers=[(1, "answered", "nav2_test 正在運行（Up 20 hours）", [f"#{rid}"])], reply="找到了"),
                          ds("report", answers=[(1, "not_found", "只有之前的存檔，現在的狀態要重新查", [])], reply="改好了")])
             turn(q, fake)
-            assert agent._turn_first_id > 701, agent._turn_first_id
+            assert agent._turn_first_id > rid, (agent._turn_first_id, rid)
             fix = fake.session_msgs(4)[-1]["content"]
-            assert "出處是這一回合之前存的資料" in fix and "#701" in fix and "即時狀態" in fix and "重新執行工具" in fix, fix[:700]
+            assert "出處是這一回合之前存的資料" in fix and f"#{rid}" in fix and "即時狀態" in fix and "重新執行工具" in fix, fix[:700]
             view = fake.session_msgs(3)[-1]["content"]
-            assert "#701 是 docker_containers 在 2026-09-26 10:20:00" in view, ("讀回的結果開頭寫事實", view[:600])
+            assert f"#{rid} 是 docker_containers 在 2026-09-26 10:20:00" in view, ("讀回的結果開頭寫事實", view[:600])
 
         def task3(goal, items, background=(), constraints=()):
             t = task(goal, items)
@@ -1871,8 +1887,8 @@ def main():
                           "預設值配寫著別的名稱的 quote 交回", t_grounded),
                          ("參數表單：原文沒有的搜尋字，要搜的範圍裡有才收（出處寫範圍）、範圍裡沒有的與自己選的檔名寫法照舊交回", t_scope),
                          ("參數表單：要讀的那一份只寫了上層、或上層與名稱寫在同一段，照原文的「<a> 的 <b>」找到剛好一份才換（找不到、好幾份照舊）", t_doc_of),
-                         ("工具的參數表單：args 寫成 JSON、照抄佔位符、填「[]」的交回重填；不要用 \"\" 佔位、api_query 每一行最多一個可以不寫的位置", t_form_tool),
-                         ("模型的服務因為一直重複同一段中止：重試的提醒寫明原因（工具的表單不要用 \"\" 佔位）", t_repeat_abort),
+                         ("工具的參數表單：args 寫成 JSON、照抄佔位符、填「[]」的交回重填；說明不出現 \"\"、照抄的「args:」拿掉、api_query 每一行最多一個可以不寫的位置", t_form_tool),
+                         ("模型的服務因為一直重複同一段中止：重試的提醒寫明原因（工具的表單：不用參數時留空）；表單兩次都沒填成回到選技能", t_repeat_abort),
                          ("有骨架的技能的彙整：程式照收據算的數量存成 #編號、總數照它寫就過核對", t_totals),
                          ("出處寫有骨架的技能的彙整：核對連同同一步的其他結果（名稱在節點的結果裡不交回、都沒有的照舊交回、不是彙整的 #編號只看那一份）", t_totals_sources),
                          ("回退換技能", t_composite_switch),

@@ -10,14 +10,14 @@
   "total": 24
  },
  "containers_sandbox": {
-  "label": "ROS 2 的實機測試改成重做之後的 rmf_sim（4afc67d）；docker_runcmd 用到 ros2 時載入環境（2026-12-03）",
-  "passed": 30,
-  "total": 30
+  "label": "凍結工具的自我測試：api 組加 t_domain_lists_views、容器組加 t_runcmd_host_paths、數據組加 t_not_found_next（2026-12-04）",
+  "passed": 31,
+  "total": 31
  },
  "data_live": {
-  "label": "第 5 步（6958dac）（2026-11-20）",
-  "passed": 8,
-  "total": 8
+  "label": "凍結工具的自我測試：api 組加 t_domain_lists_views、容器組加 t_runcmd_host_paths、數據組加 t_not_found_next（2026-12-04）",
+  "passed": 9,
+  "total": 9
  },
  "domain_selftest": {
   "label": "Ollama 中止與本機、容器分不清（docker_runcmd 本機有的路徑 t_runcmd_host_paths、找不到錄製數據的下一步 t_not_found_next、重試的提醒 t_repeat_abort）（2026-12-03）",
@@ -50,14 +50,14 @@
   "total": 15
  },
  "skills": {
-  "label": "Ollama 中止與本機、容器分不清（docker_runcmd 本機有的路徑 t_runcmd_host_paths、找不到錄製數據的下一步 t_not_found_next、重試的提醒 t_repeat_abort）（2026-12-03）",
-  "passed": 135,
-  "total": 135
+  "label": "調度領域直接列出查法（t_domain_lists_views）（2026-12-04）",
+  "passed": 136,
+  "total": 136
  },
  "skills_sandbox": {
-  "label": "api 組在調度的技能重新審視第 3 步重寫（api_query）之後，沙盒是重做之後的 rmf_sim（2026-12-03）",
-  "passed": 16,
-  "total": 16
+  "label": "凍結工具的自我測試：api 組加 t_domain_lists_views、容器組加 t_runcmd_host_paths、數據組加 t_not_found_next（2026-12-04）",
+  "passed": 17,
+  "total": 17
  },
  "tools_live:exp_5090_overheat": {
   "label": "第 5 步（6958dac）（2026-11-20）",

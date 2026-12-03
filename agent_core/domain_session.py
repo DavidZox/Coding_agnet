@@ -56,6 +56,9 @@ _KEEP_RESULTS = 3                           # 對話太長時，最新的這幾�
 _SYNTAX = re.compile(r"`EXECUTE:\s*scripts/[\w.-]+\s*([^`]*)`")
 _PLACEHOLDER = re.compile(r"<[^<>`\s][^<>`]*>|\[[^\[\]`]+\]")   # 〈語法〉的佔位符：<名稱>、[路徑]（args 照抄了它＝沒有換成值）
 _EMPTY_ARG = re.compile(r"(?<!\S)\[\s*\](?!\S)")    # args 裡單獨的「[]」：〈語法〉裡可以不寫的部分填成空的中括號（沒有換成值；引號裡的不算）
+# args 裡照抄了表單欄位的名稱（「docker_containers args: ""」「api_query rmf args: "rmf robots"」）：取最後一個後面的部分（s6～s8 22 次，
+# cx_shift_report 把「args:」當成篩選的字、回「沒有容器」；框架討論紀錄第 2 節〈工具表單寫不出很短的 args（定案）〉）
+_ARGS_LABEL = re.compile(r"(?i)(?<![A-Za-z_])args\s*[:：]")
 # Ollama（0.32 起）同一個 token 連續輸出太多次就中止、回這段錯誤（沒有選項可調）：重試的提醒寫明原因，不寫「不是 JSON」（設計筆記 2.147）
 _REPEAT_ABORT = "token repeat limit"
 # 程式給模型看的標題（「【子目標】」「【要回答的項目】（…）」「【第 2 步的結果】…（…）」）：表單的原文開頭抄了它、核對沒過時拿掉再核對
@@ -381,7 +384,7 @@ class DomainSession:
     def _form_turn(self, job):
         """填表單的那一輪：有骨架的技能照合約核對、工具核對 args 的寫法（_args_problem）——沒過的交回重填一次（有骨架的技能只有沒過的那幾個
         參數），還是沒過就回到選技能（都不算一步）；工具先拿掉照抄的工具名稱。過了就執行（跟之前某一步一模一樣的不執行）。
-        回 job＝停下來（確認關卡、模型沒有回覆），None＝接著做。"""
+        表單兩次都沒填成（中止、寫到上限、不是 JSON）也回到選技能。回 job＝停下來（確認關卡），None＝接著做。"""
         form = job["form"]
         name = form["skill"]
         skills, _ = self._available(job)
@@ -389,8 +392,10 @@ class DomainSession:
         names = None if spec is None else [p["name"] for p in spec["parameters"] if form["only"] is None or p["name"] in form["only"]]
         parsed, raw = self._ask(job, domain_form_schema(names), lambda text: parse_form(text, names), form=name)
         job["form"] = None
-        if parsed is None:
-            return self._finish(job, "failed", note=f"領域 session 的模型沒有填 {name} 的參數表單（或回覆不是 JSON）")
+        if parsed is None:      # 兩次都沒填成（中止、寫到上限、不是 JSON）：交回一則說明、回到選技能，不結束整個領域 session
+            job["messages"].append({"role": "assistant", "content": ""})
+            self._tell(job, _s("form_no_reply", skill=name), f"{name} 的參數表單兩次都沒有填成")
+            return None
         job["forms"] += 1
         job["messages"].append({"role": "assistant", "content": raw})
         pending = {"skill": name, "thought": form["thought"], "reply": form["reply"]}
@@ -463,7 +468,13 @@ class DomainSession:
         return True
 
     def _own_args(self, tool, args):
-        """工具的參數：開頭照抄了工具名稱或腳本路徑的（「find_file x .」「scripts/ls_cmd.py .」）拿掉那一段，其他照原樣。"""
+        """工具的參數：開頭照抄了工具名稱或腳本路徑的（「find_file x .」「scripts/ls_cmd.py .」）拿掉那一段；照抄了欄位名稱「args:」的取最後一個
+        後面的部分（_ARGS_LABEL；引號裡的不算），剩下一對空的引號就是不用參數。其他照原樣。"""
+        quoted = [m.span() for m in re.finditer(r'"[^"]*"|\'[^\']*\'', args)]      # 引號裡的「args:」是要搜的字，不算
+        labels = [m for m in _ARGS_LABEL.finditer(args) if not any(s <= m.start() < e for s, e in quoted)]
+        if labels:
+            args = args[labels[-1].end():].strip()
+            return "" if args in ('""', "''") else args
         head, _, rest = args.strip().partition(" ")
         script = self._script_of(tool) or ""
         if head in (tool, f"{tool}.md") or (script and os.path.basename(head) == script):

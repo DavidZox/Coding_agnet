@@ -4,9 +4,13 @@
 不包含：容器本身的狀態、log 與啟停，ROS 2 的 node 與參數（robotics_infra）；工作目錄裡的檔案（repo_analysis）。
 
 ## 做法
-- **先讀調度系統已經算好的**：`api_query rmf <查法> [對象]`（調度系統的服務叫 `rmf`；第一次用先 `api_query rmf` 看每個查法在查什麼），
+- **先讀調度系統已經算好的**：`api_query rmf <查法> [對象]`（調度系統的服務叫 `rmf`，查法列在下一條，不用先查一次），
   不要自己從座標、topic 推論。這個服務沒有的才用 ROS2_topic_echo（電量 `/<機器人>/robot_state` 的 `battery_level` 是 0～1；機器人回的交握
   `/<機器人>/handshake_states`；機器人 id 裡的 `-` `.` `:` 在 topic 名稱換成 `_`）。
+- **查法**（對象寫 id 或名稱只看相關的）：resources 資源監控一次看（機器人、站點、交通管制區、最近的事件）；robots 每台在做什麼、停滯與原因、
+  工作項到哪一步、目標站、停在哪；stations 站被誰占、誰要來、誰持有使用權、排隊；zones 交通管制區裡有誰；events 資源監控最近的事件；
+  snapshot 即時畫面一次看（工作包、distribute 的佇列與名冊、事件）；packages 每個工作包的狀態、第幾站、目前的工作項與負責的車；
+  queue distribute 佇列裡的每一筆工作項；fleet distribute 名冊上每台的在線與心跳；log orchestrtor 與 distribute 最近的事件文字。
 - **常見情況的做法**（照順序做，查到原因就回報）：
   - 工作包卡住／沒開始／不往下一站：`api_query rmf snapshot <工作包>`（工作包、它的工作項在 distribute 的哪個佇列、配到的車、事件）→
     `api_query rmf resources <機器人>`（資源監控的判斷：在做什麼、停滯與原因、工作項到哪一步、排隊與擋著的車、最近的事件）→ 有授權逾時、
