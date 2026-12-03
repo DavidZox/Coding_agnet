@@ -56,6 +56,8 @@ _KEEP_RESULTS = 3                           # 對話太長時，最新的這幾�
 _SYNTAX = re.compile(r"`EXECUTE:\s*scripts/[\w.-]+\s*([^`]*)`")
 _PLACEHOLDER = re.compile(r"<[^<>`\s][^<>`]*>|\[[^\[\]`]+\]")   # 〈語法〉的佔位符：<名稱>、[路徑]（args 照抄了它＝沒有換成值）
 _EMPTY_ARG = re.compile(r"(?<!\S)\[\s*\](?!\S)")    # args 裡單獨的「[]」：〈語法〉裡可以不寫的部分填成空的中括號（沒有換成值；引號裡的不算）
+# Ollama（0.32 起）同一個 token 連續輸出太多次就中止、回這段錯誤（沒有選項可調）：重試的提醒寫明原因，不寫「不是 JSON」（設計筆記 2.147）
+_REPEAT_ABORT = "token repeat limit"
 # 程式給模型看的標題（「【子目標】」「【要回答的項目】（…）」「【第 2 步的結果】…（…）」）：表單的原文開頭抄了它、核對沒過時拿掉再核對
 # 一次（第 3 步 e4b 合約沒過的 191 個參數裡 110 個是這樣，值是對的；設計筆記 2.57 ①）
 _LABEL = re.compile(r"^【[^】]{1,20}】\s*(?:（[^）]{0,60}）)?\s*")
@@ -913,7 +915,9 @@ class DomainSession:
     # ---------------------------------------------------------------- 模型
     def _ask(self, job, schema, parse, form=None):
         """模型一次 → (parsed, 原文)。form＝填哪個技能的表單（None＝每一輪的決定：state 要是三種之一）。不是 JSON（或 state 不對）：附上那一則
-        與提醒再問一次；寫到字串上限被截斷：不執行，接提醒再問一次。兩次都不行回 (None, 原文)。每次呼叫記進 calls.jsonl（送出的最後一則與回覆）。"""
+        與提醒再問一次；寫到字串上限被截斷：不執行，接提醒再問一次；模型的服務因為一直重複同一段中止（_REPEAT_ABORT）：提醒寫明原因再問一次
+        （工具的表單另外提醒不要用 "" 佔位：s6、s7 的 16 次中止都是 api_query 的表單把可以不寫的位置都寫成 ""、停不下來）。
+        兩次都不行回 (None, 原文)。每次呼叫記進 calls.jsonl（送出的最後一則與回覆）。"""
         msgs = self._fit(job)
         model = DOMAIN_MODEL or self.agent.model
         raw = ""
@@ -935,8 +939,15 @@ class DomainSession:
                                                          "ms": round((time.time() - t0) * 1000)})
             if ok and not cut:
                 return parsed, raw
-            msgs = msgs + ([{"role": "user", "content": _s("cut", fields="、".join(cut))}] if cut else
-                           [{"role": "assistant", "content": raw}, {"role": "user", "content": _s("retry_form" if form else "retry")}])
+            if cut:
+                msgs = msgs + [{"role": "user", "content": _s("cut", fields="、".join(cut))}]
+                continue
+            if err and _REPEAT_ABORT in err:
+                tool = form and not (job.get("form") or {}).get("composite")
+                note = _s("retry_repeat_tool" if tool else "retry_repeat")
+            else:
+                note = _s("retry_form" if form else "retry")
+            msgs = msgs + [{"role": "assistant", "content": raw}, {"role": "user", "content": note}]
         return None, raw
 
     def _fit(self, job):

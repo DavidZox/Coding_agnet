@@ -128,6 +128,25 @@ def t_not_recording():
         assert "不是錄製數據" not in out, f"{data} 要交給容器端判斷：{out}"
 
 
+def t_not_found_next():
+    """找不到錄製數據（數據根目錄底下沒有實驗、找不到路徑、資料夾底下沒有 .mcap）：說明接下一步——文字的 log 檔用本機工作目錄的
+    find_file、search_text，容器裡的用 docker_runcmd（待辦 #49）；好幾個子資料夾有 .mcap 時照舊請它指定一個；找得到的照舊"""
+    import tempfile
+    root = tempfile.mkdtemp(prefix="skills_data_root_")
+    empty = tempfile.mkdtemp(prefix="skills_data_empty_")
+    for path in ("latest", os.path.join(root, "no_such_exp"), empty):
+        data, err = rd.resolve_data(path, root)
+        assert data is None and err.endswith(rd.NOT_FOUND_NEXT), (path, err)
+    assert "CURRENT_WORKING_DIRECTORY" in rd.NOT_FOUND_NEXT and "search_text" in rd.NOT_FOUND_NEXT and "docker_runcmd" in rd.NOT_FOUND_NEXT
+    for sub in ("a", "b"):
+        os.makedirs(os.path.join(root, "two", sub))
+        open(os.path.join(root, "two", sub, f"{sub}_0.mcap"), "wb").close()
+    data, err = rd.resolve_data(os.path.join(root, "two"), root)
+    assert data is None and "請指定其中一個" in err and rd.NOT_FOUND_NEXT not in err, err
+    data, err = rd.resolve_data(os.path.join(root, "two", "a"), root)
+    assert err is None and data["mcap_files"], err
+
+
 def t_not_recording_real_data():
     """主機端的「不是錄製數據」判斷不能擋到真的錄製：test_data 裡每一份有 .mcap 的數據（實驗資料夾、bag 資料夾）與它的上一層都放行
     （test_data 不在版控裡，沒有就略過；2026-10-23 是 1,481 份）"""

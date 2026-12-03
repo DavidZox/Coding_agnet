@@ -20,9 +20,9 @@
   "total": 8
  },
  "domain_selftest": {
-  "label": "選領域照使用者的原話、要回答的項目一項一項對照（t_pick_by_items）（2026-12-03）",
-  "passed": 53,
-  "total": 53
+  "label": "Ollama 中止與本機、容器分不清（docker_runcmd 本機有的路徑 t_runcmd_host_paths、找不到錄製數據的下一步 t_not_found_next、重試的提醒 t_repeat_abort）（2026-12-03）",
+  "passed": 54,
+  "total": 54
  },
  "edg_selftest": {
   "label": "第 58 輪（續）（第 1 級修正拿掉整個包在一對引號裡的新參數的引號）（2026-11-30）",
@@ -50,9 +50,9 @@
   "total": 15
  },
  "skills": {
-  "label": "評測設定的可用範圍（t_fs_root_limit）、docker_runcmd 用到 ros2 時載入 ROS 2 環境（t_runcmd_ros_env）（2026-12-03）",
-  "passed": 133,
-  "total": 133
+  "label": "Ollama 中止與本機、容器分不清（docker_runcmd 本機有的路徑 t_runcmd_host_paths、找不到錄製數據的下一步 t_not_found_next、重試的提醒 t_repeat_abort）（2026-12-03）",
+  "passed": 135,
+  "total": 135
  },
  "skills_sandbox": {
   "label": "api 組在調度的技能重新審視第 3 步重寫（api_query）之後，沙盒是重做之後的 rmf_sim（2026-12-03）",

@@ -689,6 +689,37 @@ def main():
             assert sess._args_problem("search_text", '["def alpha", "pkg"]') and sess._args_problem("view_file", "<檔案> --from 3"), "陣列、照抄佔位符"
             assert "[]" in sess._args_problem("search_text", '"def alpha" pkg [] []'), "可以不寫的部分填成「[]」：沒有換成值"
             assert sess._args_problem("search_text", '"[]" pkg') == "" and sess._args_problem("search_text", '"a[]" pkg -C 2') == "", "引號裡的「[]」照搜"
+            # 可以不寫的部分不要用 "" 佔位；api_query 每一行最多一個可以不寫的位置（以前 `[服務] [查法或路徑] [對象]`：寫成 rmf "" "" …、停不下來，
+            # Ollama 中止；框架討論紀錄第 2 節〈Ollama 中止與本機、容器分不清（定案）〉），而且三行都列得出來
+            assert '不要用 "" 佔位' in form and "不用參數就寫" not in form, form[:400]
+            rows = sess._syntax_args("api_query")
+            assert len(rows) <= domain_session.DOMAIN_SYNTAX_LINES, rows
+            assert all(len(re.findall(r"\[(?!-)[^\]]*\]", r.split(" [--")[0])) <= 1 for r in rows), rows
+
+        def t_repeat_abort():
+            # 模型的服務因為一直重複同一段中止（Ollama 的 token repeat limit）：重試的提醒寫明原因——工具的表單再提醒不要用 "" 佔位，每一輪的決定
+            # 只寫不要一直重複；其他的錯照舊寫「不是表單的 JSON」；中止記在 calls.jsonl
+            def abort(_messages):
+                raise RuntimeError("prediction aborted, token repeat limit reached (status code: 500)")
+
+            def down(_messages):
+                raise ConnectionError("connection refused")
+
+            fake = FakeChat(main=[task("找 alpha", ["alpha 定義在哪"]), say("好")],
+                            session=[abort, ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), abort,
+                                     fill(args="alpha pkg"), ds("skill", skill="view_file"), down, fill(args="pkg/mod.py")])
+            turn("alpha 定義在哪？", fake)
+            msgs = [c["messages"] for c in fake.calls if c["role"] == "session"]
+            note = msgs[1][-1]["content"]
+            assert "一直重複同一段字" in note and "不要用" not in note and msgs[1][-2] == {"role": "assistant", "content": ""}, msgs[1][-2:]
+            note = msgs[4][-1]["content"]
+            assert "args 一直重複同一段字" in note and '不要用 "" 佔位' in note and "不是" not in note, note
+            assert "不是表單的 JSON" in msgs[7][-1]["content"], ("別的錯照舊", msgs[7][-1]["content"])
+            job = last_job()
+            assert [(s["skill"], s["args"]) for s in job["steps"]][:2] == [("search_text", "alpha pkg"), ("view_file", "pkg/mod.py")], job["steps"]
+            with open(os.path.join(tmp, "logs", "domain_jobs", job["id"], "calls.jsonl"), encoding="utf-8") as f:
+                errors = [json.loads(x).get("error") or "" for x in f]
+            assert sum("token repeat limit" in e for e in errors) == 2 and sum("connection refused" in e for e in errors) == 1, errors
 
         def t_totals():
             def report(messages):
@@ -1840,7 +1871,8 @@ def main():
                           "預設值配寫著別的名稱的 quote 交回", t_grounded),
                          ("參數表單：原文沒有的搜尋字，要搜的範圍裡有才收（出處寫範圍）、範圍裡沒有的與自己選的檔名寫法照舊交回", t_scope),
                          ("參數表單：要讀的那一份只寫了上層、或上層與名稱寫在同一段，照原文的「<a> 的 <b>」找到剛好一份才換（找不到、好幾份照舊）", t_doc_of),
-                         ("工具的參數表單：args 寫成 JSON、照抄佔位符、填「[]」的交回重填", t_form_tool),
+                         ("工具的參數表單：args 寫成 JSON、照抄佔位符、填「[]」的交回重填；不要用 \"\" 佔位、api_query 每一行最多一個可以不寫的位置", t_form_tool),
+                         ("模型的服務因為一直重複同一段中止：重試的提醒寫明原因（工具的表單不要用 \"\" 佔位）", t_repeat_abort),
                          ("有骨架的技能的彙整：程式照收據算的數量存成 #編號、總數照它寫就過核對", t_totals),
                          ("出處寫有骨架的技能的彙整：核對連同同一步的其他結果（名稱在節點的結果裡不交回、都沒有的照舊交回、不是彙整的 #編號只看那一份）", t_totals_sources),
                          ("回退換技能", t_composite_switch),

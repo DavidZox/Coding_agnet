@@ -11,7 +11,9 @@
   指令以 `;`、`&`（背景執行）或註解結尾都可以。
 - exit code 124 而且還沒到 --timeout：是指令自己的 `timeout N` 時間到（`timeout 5 ros2 topic hz`），回 [PASS] 並註明。
 - 成功時 stderr 附在「## stderr」一節（最後 15 行）；輸出太長只留頭尾並說明。
+- 失敗時 stderr 說找不到（No such file or directory）的路徑在本機有（host_only_paths），下一步寫它在本機、用本機的技能讀。
 """
+import glob
 import os
 import re
 import secrets
@@ -19,6 +21,7 @@ import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _path_common import outside_error  # noqa: E402
 from _shell_common import rejoin_args  # noqa: E402
 from _docker_common import (NO_TARGET_HINT, clip, current_target_container, describe_failure, endless_command,  # noqa: E402
                             exact_container, exec_in_container, existing_list_text, failure_reason, list_container_names,
@@ -205,6 +208,32 @@ def clip_output(text):
             f"用 head／tail／grep／sed -n 縮小範圍）…\n" + text[-TAIL_CHARS:])
 
 
+def host_only_paths(command, err, cwd=None):
+    """指令裡的路徑，容器說找不到（stderr 那一行寫著它與 No such file or directory）、本機卻有的（相對路徑照本機的工作目錄＝harness 的 cwd；
+    可用的範圍外的不算）→ 照指令裡的寫法回清單。s7 的 inv_e2001_now 在本機工作目錄找到 log 檔，接著用 docker_runcmd 在容器裡 grep 同一個
+    相對路徑，容器回找不到，就回答找不到（框架討論紀錄第 2 節〈Ollama 中止與本機、容器分不清（定案）〉）。"""
+    lines = [ln for ln in (err or "").splitlines() if "no such file or directory" in ln.lower()]
+    if not lines:
+        return []
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        words = command.split()
+    cwd = cwd or os.getcwd()
+    found = []
+    for w in dict.fromkeys(words):
+        if w in (".", "..", "/") or w.startswith("-"):
+            continue
+        near = re.compile(r"(^|[\s'\"‘`:])" + re.escape(w) + r"($|[\s'\"’:])")
+        if not any(near.search(ln) for ln in lines):
+            continue
+        p = os.path.normpath(os.path.join(cwd, os.path.expanduser(w)))
+        there = glob.glob(p) if any(c in w for c in "*?[") else ([p] if os.path.exists(p) else [])
+        if there and all(outside_error(x) is None for x in there):
+            found.append(w)
+    return found
+
+
 def run_in_container(container, command, timeout=DEFAULT_TIMEOUT_SECONDS, notes=()):
     notes = list(notes)
     cwd_env = (os.environ.get("CONTAINER_CWD") or "").strip()
@@ -246,6 +275,11 @@ def run_in_container(container, command, timeout=DEFAULT_TIMEOUT_SECONDS, notes=
             lines.append("（" + "；".join(notes) + "）")
         return with_cwd_marker(with_target_marker("\n".join(lines), container), end_pwd)
     reason = failure_reason(err, container, rc)
+    host = host_only_paths(command, err)
+    if host:
+        where = (f"本機的工作目錄（CURRENT_WORKING_DIRECTORY：{os.getcwd()}）" if not any(os.path.isabs(os.path.expanduser(h)) for h in host)
+                 else "本機")
+        reason += f"\n下一步：{'、'.join(host)} 在{where}有、在容器 '{container}' 裡沒有：本機的檔案用 search_text、view_file 讀，不用進容器"
     if "下一步" not in reason:
         reason += "\n下一步：依上面的錯誤修正指令再執行；同樣的指令不要原樣重送"
     lines = [f"[ERROR] {what} 失敗（exit code {rc}" + (f"；{dirs}" if dirs else "") + f"）：{reason}"]

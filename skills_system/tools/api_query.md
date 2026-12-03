@@ -2,7 +2,7 @@
 type: Tool
 title: 讀系統的 API（唯讀）
 description: 讀登記過的服務已經算好的結果（只讀）：先看服務有哪些查法與端點；查法一筆一行（帶 id 或名稱只看相關的，--watch 看一段時間的變化）；路徑（GET）可以選欄位、篩。不改任何東西。
-version: 1.0.0
+version: 1.0.1
 dependencies: ["服務的說明檔（skills_system/services/<服務>.json）"]
 live: true
 review: {"source": "登記過的服務的 API（REST 的 GET、WebSocket 的推送）", "kind": "通用"}
@@ -17,8 +17,8 @@ review: {"source": "登記過的服務的 API（REST 的 GET、WebSocket 的推�
 * `api_query <服務> <路徑>`：查法沒有的，查系統公開的 GET 端點（以 / 開頭）：`--select` 選到裡面的清單或物件、`--where 欄位=值` 篩、`--fields` 只留這些欄位，一筆一行。
 
 # 語法
-`EXECUTE: scripts/api_query_cmd.py [服務] [查法或路徑] [對象]`
-`EXECUTE: scripts/api_query_cmd.py <服務> <查法> [對象] --watch 秒`
+`EXECUTE: scripts/api_query_cmd.py [服務]`
+`EXECUTE: scripts/api_query_cmd.py <服務> <查法> [對象] [--watch 秒]`
 `EXECUTE: scripts/api_query_cmd.py <服務> <路徑> [--select 欄位] [--where 欄位=值[,欄位=值]] [--fields 欄位,欄位] [--limit N]`
 * `--watch` 1～300 秒，只能用在查法；`--select`、`--where`、`--fields` 只能用在路徑。`--where` 的值照回應的寫法（文字照原樣；true、false、null、數字照 JSON）。
 * `--limit` 1～200（查法照說明檔，路徑預設 30）。`--url`：服務的位址（預設照說明檔寫的環境變數或預設值）。

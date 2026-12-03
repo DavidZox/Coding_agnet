@@ -326,9 +326,16 @@ def _mcaps_in(d):
     return sorted(glob.glob(os.path.join(d, "*.mcap")))
 
 
+# 找不到錄製數據時的下一步（待辦 #49）：s6、s7 的 inv_e2001_now 6 次有 5 次把本機工作目錄裡的文字 log 當成錄製數據（latest、到容器裡找），
+# 回「底下沒有任何實驗」之後在容器裡翻，沒有回到工作目錄
+NOT_FOUND_NEXT = ("下一步：要分析錄製的數據，給容器裡看得到的實驗資料夾、bag 資料夾或 .mcap 檔；要找的是文字的 log 檔就不是錄製的數據——"
+                  "本機工作目錄（CURRENT_WORKING_DIRECTORY）裡的用 find_file、search_text，容器裡的用 docker_runcmd")
+
+
 def resolve_data(path, data_root=None):
     """實驗資料夾／bag 資料夾／切片資料夾（sliced_bag_*）／黑盒子快照（incident_*）／.mcap 檔／實驗名稱（相對於數據根目錄）／
-    latest → {"input", "exp_dir", "bag_dir", "mcap_files", "rosout_log", "kind", "data_root"}。找不到回 (None, 錯誤說明)。"""
+    latest → {"input", "exp_dir", "bag_dir", "mcap_files", "rosout_log", "kind", "data_root"}。找不到回 (None, 錯誤說明)；
+    找不到錄製數據的說明接 NOT_FOUND_NEXT。"""
     root = data_root or autodetect_data_root()
     p = (path or "").strip()
     if not p:
@@ -336,7 +343,7 @@ def resolve_data(path, data_root=None):
     if p in ("latest", "最新", "newest"):
         exps = list_experiments(root)
         if not exps:
-            return None, f"數據根目錄 {root or '（沒有找到）'} 底下沒有任何實驗"
+            return None, f"數據根目錄 {root or '（沒有找到）'} 底下沒有任何實驗。{NOT_FOUND_NEXT}"
         p = exps[0][0]
     elif not os.path.isabs(p):
         cands = [os.path.join(root, p)] if root else []
@@ -356,12 +363,12 @@ def resolve_data(path, data_root=None):
             pick = pref or subs
             if len(pick) != 1:
                 hint = f"（有 {len(pick)} 個子資料夾有 .mcap：{', '.join(os.path.basename(d) for d in pick[:6])}，請指定其中一個）" if pick else ""
-                return None, f"{p} 底下找不到 .mcap{hint}"
+                return None, f"{p} 底下找不到 .mcap{hint or '。' + NOT_FOUND_NEXT}"
             bag_dir = pick[0]
             mcaps = _mcaps_in(bag_dir)
     else:
         hint = f"；數據根目錄 {root} 底下的實驗：{', '.join(os.path.basename(e[0]) for e in list_experiments(root)[:8])}" if root else ""
-        return None, f"找不到 {p}（路徑要是容器內看得到的路徑{hint}）"
+        return None, f"找不到 {p}（路徑要是容器內看得到的路徑{hint}）。{NOT_FOUND_NEXT}"
     parent = os.path.dirname(bag_dir)
     if os.path.exists(os.path.join(bag_dir, "rosout.log")):
         exp_dir = bag_dir
