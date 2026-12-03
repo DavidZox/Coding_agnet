@@ -5,6 +5,7 @@ description: 查看容器裡新開的 shell 與正在跑的 ROS 節點各在哪�
 version: 2.0.1
 dependencies: ["docker", "ros2"]
 live: true
+review: {"source": "容器裡的 ROS_DOMAIN_ID（shell 與執行中的程序）", "kind": "通用"}
 ---
 
 # 用途

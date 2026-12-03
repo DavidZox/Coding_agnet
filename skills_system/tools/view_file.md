@@ -6,6 +6,7 @@ version: 2.1.0
 dependencies: []
 parameters: [{"name": "path", "required": true, "fetch": "find_file <檔名>"}]
 receipt: {"counts": ["total_lines", "from", "to", "bytes"], "items": ["path", "from", "to"], "fields": ["path", "encoding", "tail", "limit", "clipped_lines", "around"]}
+review: {"source": "本機的文字檔", "kind": "通用"}
 ---
 
 # 用途

@@ -5,6 +5,7 @@ description: 找出容器真實名稱、確認它在跑並驗證連線，設為�
 version: 1.4.1
 dependencies: ["docker"]
 live: true
+review: {"source": "Docker（選定目標容器）", "kind": "通用"}
 ---
 
 # 用途

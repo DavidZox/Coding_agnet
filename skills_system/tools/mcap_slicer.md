@@ -4,6 +4,7 @@ title: MCAP 智慧時間切片（依 Log 訊號或時間點）
 description: 依 rosout_parser 的 L#、指定時間點或明確的時間窗切出局部 MCAP（toolkit 格式的 sliced_bag_*，附 metadata.yaml 與欄位維度）；可以只切指定的 Topic、帶上時間窗之前的狀態。
 version: 3.0.1
 dependencies: ["docker", "mcap", "rclpy", "pyyaml"]
+review: {"source": "錄製的數據（MCAP）", "kind": "通用"}
 ---
 
 # 用途

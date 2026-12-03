@@ -581,6 +581,34 @@ def t_sim_resources_http():
     assert "Traceback" not in sim.stderr, sim.stderr[-2000:]
 
 
+# 914d6ad3 的 web_console 每一個 GET（web_console/*_routes.py 與 app.py 的裝飾器；/api 的 router 加 /api）
+REAL_GETS = {"/", "/console_platform.js", "/api/auto_dispatch", "/api/dispatch/work_packages", "/api/map/image", "/api/topology", "/api/roster",
+             "/api/platform_inbox", "/api/platform_settings", "/api/me", "/api/resources", "/api/schedule", "/api/stations", "/api/map_info",
+             "/api/robots", "/api/work_packages/{package_id}", "/api/tuning"}
+
+
+def t_sim_openapi():
+    """模擬：/openapi.json（FastAPI 預設公開的 API 說明）照真的——列的 GET 都是 914d6ad3 也有的、模擬有做的 GET 都列了（評測自己用的
+    /api/sim_state、/api/received 不列）、網頁與圖檔寫成非 JSON、寫的方法都真的接得到"""
+    with Sim(world_b, {"robots": B_ROBOTS[:1], "params": B_PARAMS}) as sim:
+        st, api, _ = sim.get("/openapi.json")
+        assert st == 200 and api["openapi"].startswith("3.") and api["paths"], (st, api)
+        gets = {p for p, ops in api["paths"].items() if "get" in ops}
+        assert gets <= REAL_GETS, gets - REAL_GETS
+        assert not {"/api/sim_state", "/api/received", "/openapi.json"} & set(api["paths"]), set(api["paths"])
+        routes = _load("rmf_sim_openapi", SIM_PATH).WebConsole.ROUTES
+        mine = {pat.pattern.replace("([^/]+)", "{x}") for pat, methods in routes if "GET" in methods}
+        listed = {re.sub(r"\{[^}]+\}", "{x}", p) for p in gets}
+        assert mine - {"/api/sim_state", "/api/received", "/openapi.json"} == listed, (mine, listed)
+        content = {p: list(ops["get"]["responses"]["200"]["content"]) for p, ops in api["paths"].items() if "get" in ops}
+        assert content["/"] == ["text/html"] and content["/api/map/image"] == ["image/png"] and content["/api/resources"] == ["application/json"], content
+        for path, ops in api["paths"].items():
+            for method in ops:
+                code = sim.req(method.upper(), path.replace("{package_id}", "WP_X").replace("{task_id}", "x"), {} if method != "get" else None)[0]
+                assert code not in (404, 405), (method, path, code)
+    assert "Traceback" not in sim.stderr, sim.stderr[-2000:]
+
+
 # ================================================================ 世界 A：序號形式的 id、離線、預先放的工作包、單行道、刪除延遲、ws 的 ping
 A_CFG = {"robots": [{"id": "ab1", "station": "甲站1", "behavior": "lost_yes_once", "speed": 5}, {"id": "cd-2", "station": "1", "behavior": "offline"},
                     {"id": "ef.3", "station": "待命甲", "behavior": "lost_fin_once", "speed": 5}],
@@ -691,7 +719,9 @@ def t_scenarios_on_world():
         world = world_b(root)
         stations = {n["name"] for n in m.World(world).nodes.values() if n["name"]}
         used, bad = 0, []
-        for sc in [x for mod in mods for x in getattr(mod, "SCENARIOS", getattr(mod, "HOLDOUT", getattr(mod, "INVESTIGATE", None)))]:
+        # 停用的（paused）也核對：之後要拿回來用，世界改了它也要跟著對
+        for sc in [x for mod in mods for x in getattr(mod, "SCENARIOS", getattr(mod, "HOLDOUT", getattr(mod, "INVESTIGATE", None)))
+                   + getattr(mod, "PAUSED", [])]:
             cfg = (sc.get("world") or {}).get("sim")
             if cfg is not None:
                 used += 1

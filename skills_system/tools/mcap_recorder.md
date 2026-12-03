@@ -4,6 +4,7 @@ title: ROS 2 實驗數據錄製（MCAP＋rosout.log＋Topic Metadata 索引）
 description: 在目標容器內定時錄製 ROS 2 Topic，產生 toolkit 格式的實驗資料夾，錄完自動建立全域 Topic Metadata 索引。
 version: 3.0.1
 dependencies: ["docker", "ros2", "rosbag2-storage-mcap", "mcap"]
+review: {"source": "ROS 2（錄成 MCAP）", "kind": "通用", "bound": "--preset core 的 Topic 清單是這台機器人的（_ros2_data_common.CORE_TOPICS，抄 toolkit 的選單）：之後改成設定"}
 ---
 
 # 用途

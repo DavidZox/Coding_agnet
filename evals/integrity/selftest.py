@@ -5,7 +5,8 @@ file_ops 的範例正好是那一題的答案；設計筆記 2.17）。這裡把
 掃模型會讀的文字：
 
 - prompts/ 底下的 .md（prompts/Memory.md 除外：那是使用者的長期記憶，會隨使用改變）、skills_system/SKILLS.md、
-  skills_system/tools/*.md、各領域的 skills_system/<領域>/*.md（領域的 SKILLS.md 與複合技能）；
+  skills_system/tools/*.md、各領域的 skills_system/<領域>/*.md（領域的 SKILLS.md 與複合技能）、api_query 的服務說明檔
+  skills_system/services/*.json（查法的說明與代號換的字會出現在工具的輸出）；
 - agent_core/、vision/、web_app/、skills_system/scripts/ 裡回給模型的字串（用法、[ERROR] 的例子）：程式裡的字串常數，docstring 與
   註解不算；scripts/mock_server.py（開發用的替身，本來就是評測沙盒）不算。
 
@@ -20,7 +21,7 @@ file_ops 的範例正好是那一題的答案；設計筆記 2.17）。這裡把
 寫到的函式、方法、常數、檔案，要在程式、範本、技能規格或專案的檔案裡找得到——改了程式漏改文件時擋下。
 
 還有階段驗證的維運比對（evals/phase_check.py）：基準記每個情境每一次的結果，只跑一部分（2026-11 起維運分成「檔案與調查」與凍結的工具）
-時總分跟基準裡同一組情境比；只更新一部分的基準時，其他情境的基準不動。
+時總分跟基準裡同一組情境比；只更新一部分的基準時，其他情境的基準不動（主對話也一樣，2026-12-03 起）；存的時候停用與刪掉的情境拿掉。
 
 評測世界的名稱：機器人（tb1…）、工作包（WP_…）、站點與交通管制區（組裝1、充電區…：sim_world 的世界）、場域、容器、映像、檔案沙盒的路徑、
 設定檔裡的設定名稱、錯誤碼、數據的編號（exp_…）。調度系統本身的協定名稱（distribute、handshake_states、threshold_recovery_sec…）
@@ -173,6 +174,7 @@ def facing_docs():
     docs = [p for p in docs if os.path.basename(p) != "Memory.md"]
     docs += [os.path.join(PROJECT, "skills_system", "SKILLS.md")]
     docs += glob.glob(os.path.join(PROJECT, "skills_system", "*", "*.md"))       # tools/ 與各領域（SKILLS.md、複合技能）
+    docs += glob.glob(os.path.join(PROJECT, "skills_system", "services", "*.json"))   # api_query 的說明檔：查法的說明、代號換的字會出現在輸出
     return sorted(docs)
 
 
@@ -373,6 +375,68 @@ def t_dead_code():
         assert [n for _, _, n in unused_imports(d)] == ["json"], unused_imports(d)
 
 
+# ---------------------------------------------------------------- 每個技能的必要性與通用性
+# 2026-12-03 使用者：「要做成通用性的技能，基本上我希望所有技能都是有經過這樣的考量」。每份技能規格（tools/*.md 與各領域有骨架的技能）
+# 的 frontmatter 寫 review：讀哪個系統（source）、通用還是專用（kind；專用＝程式自己算系統沒給的事實，要寫理由 why）、只能用在某一套
+# 系統或格式時寫 bound（綁什麼、為什麼、之後怎麼拆）。給程式看、載入給模型時拿掉；問的四件事在〈技能撰寫規範〉第 0 節。
+REVIEW_KINDS = ("通用", "專用")
+REVIEW_KEYS = ("source", "kind", "why", "bound")
+
+
+def review_problems(root=PROJECT):
+    """每份技能規格的 review 寫了沒、寫得對不對：[(相對路徑, 問題)]。領域的 SKILLS.md 不是技能，不查。"""
+    sys.path.insert(0, PROJECT)
+    try:
+        from agent_core import skill_spec
+    finally:
+        sys.path.remove(PROJECT)
+    out = []
+    for path in sorted(glob.glob(os.path.join(root, "skills_system", "*", "*.md"))):
+        if os.path.basename(path) == "SKILLS.md":
+            continue
+        rel = os.path.relpath(path, root)
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        try:
+            review = skill_spec.contract(text).get("review")
+        except ValueError as e:
+            out.append((rel, f"frontmatter 的 JSON 寫錯了：{e}"))
+            continue
+        if "\nreview:" in skill_spec.for_model(text):
+            out.append((rel, "交給模型的規格裡還看得到 review（要寫成 frontmatter 的一行，載入時才會拿掉）"))
+        if not isinstance(review, dict):
+            out.append((rel, "沒寫 review（讀哪個系統、通用還是專用、專用的理由）" if review is None else "review 要是一個物件"))
+            continue
+        extra = [k for k in review if k not in REVIEW_KEYS]
+        if extra:
+            out.append((rel, f"review 有不認得的欄位 {extra}（只有 {'、'.join(REVIEW_KEYS)}）"))
+        if not str(review.get("source") or "").strip():
+            out.append((rel, "review 沒寫 source（讀哪個系統或哪種資料）"))
+        if review.get("kind") not in REVIEW_KINDS:
+            out.append((rel, f"review 的 kind 要是 {'或'.join(REVIEW_KINDS)}，寫的是 {review.get('kind')!r}"))
+        if review.get("kind") == "專用" and not str(review.get("why") or "").strip():
+            out.append((rel, "專用的技能要寫 why（程式要算什麼、為什麼系統沒給、模型為什麼算不穩）"))
+        if "bound" in review and not str(review.get("bound") or "").strip():
+            out.append((rel, "bound 寫了就要寫綁什麼、為什麼"))
+    return out
+
+
+def t_skill_review():
+    bad = review_problems()
+    assert not bad, "這些技能規格的 review 沒寫或寫錯（〈技能撰寫規範〉第 0 節）：\n" + "\n".join(f"  {p}：{why}" for p, why in bad)
+    with tempfile.TemporaryDirectory() as d:                     # 抓得到：沒寫的、kind 不對的、專用沒寫理由的、多了欄位的；SKILLS.md 不查
+        specs = {"tools/a.md": "", "tools/b.md": 'review: {"source": "x", "kind": "專用"}\n',
+                 "tools/c.md": 'review: {"source": "x", "kind": "通用", "bound": "y"}\n', "dom/SKILLS.md": "",
+                 "dom/s.md": 'review: {"source": "x", "kind": "常用", "note": 1}\n'}
+        for rel, line in specs.items():
+            os.makedirs(os.path.join(d, "skills_system", os.path.dirname(rel)), exist_ok=True)
+            with open(os.path.join(d, "skills_system", rel), "w", encoding="utf-8") as f:
+                f.write(f"---\ntype: Tool\ntitle: t\n{line}---\n\n# 用途\n")
+        got = [(os.path.basename(p), why.split("（")[0].split("：")[0]) for p, why in review_problems(d)]
+        assert got == [("s.md", "review 有不認得的欄位 ['note']"), ("s.md", "review 的 kind 要是 通用或專用，寫的是 '常用'"),
+                       ("a.md", "沒寫 review"), ("b.md", "專用的技能要寫 why")], got
+
+
 # ---------------------------------------------------------------- 文件寫的程式名稱
 # 寫現在的程式的文件與架構圖裡寫到的函式、方法、常數、檔案，要在程式、範本、技能規格或專案的檔案裡找得到：改了程式漏改文件時擋下
 # （2026-11-23 使用者同意；盤點時找到架構說明還寫著 fd3999e 拿掉的常數）。設計筆記、框架討論紀錄、待辦清單記的是歷史與計畫，會寫到拿掉的
@@ -490,18 +554,42 @@ def t_ops_compare():
         assert verdict == "⚠️" and notes[0] == "總分低於基準（同一組情境）的最低分：主要 0 < 1" and "fs_a：0/1 過（基準 3/3）" in notes, notes
     finally:
         pc.load_baseline = real_load
-    with tempfile.TemporaryDirectory() as d:   # 只更新一部分：這次有跑的情境換成新的結果，其他情境的基準不動
+
+
+def t_baseline_save():
+    sys.path.insert(0, os.path.join(PROJECT, "evals"))
+    import phase_check as pc
+    three = lambda *r: {"runs": 3, "passed": sum(r), "forbidden": 0, "median_s": 5, "results": list(r)}   # noqa: E731
+    # 現在有效的情境照評測自己的清單：停用的（PAUSED）不算；主對話是 main 與 robust 兩組
+    ops, chat = pc.active_scenarios("ops"), pc.active_scenarios("chat")
+    paused = {s["id"] for s in sys.modules["scenarios"].PAUSED + sys.modules["scenarios_holdout"].PAUSED}
+    assert ops and paused and not ops & paused, paused & ops
+    assert chat == set(sys.modules["chat.scenarios"].SCENARIO_BY_ID) and not chat & ops, chat & ops   # 兩邊的 scenarios.py 沒有混
+    real_active, real_base = pc.active_scenarios, pc.BASE
+    pc.active_scenarios = lambda kind: {"ops": {"fs_a", "fs_b", "inv_c"}, "chat": {"c_a", "c_b"}}[kind]   # noqa: E731
+    with tempfile.TemporaryDirectory() as d:
         pc.BASE = d
         try:
-            import json
-            name = f"ops_{pc.OPS_MODEL.replace(':', '-')}"
-            with open(os.path.join(d, name + ".json"), "w", encoding="utf-8") as f:
-                json.dump(base, f)
-            pc.save_baseline([{"kind": "ops", "key": "ops", "dirs": ["/x/20261117_ops_all_phase"], "per": {"fs_a": one(False)}}], "只跑檔案")
-            per = pc.load_baseline(name)["current"]["per"]
-            assert per["fs_a"]["results"] == [0] and per["fs_a"]["since"].startswith("只跑檔案") and per["dk_d"]["results"] == [0, 0, 0], per
+            def put(name, data):
+                with open(os.path.join(d, name + ".json"), "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+            ops_name, chat_name = f"ops_{pc.OPS_MODEL.replace(':', '-')}", f"chat_{pc.CHAT_MODEL.replace(':', '-')}"
+            put(ops_name, {"current": {"label": "舊", "per": {"fs_a": three(1, 1, 1), "fs_b": three(1, 0, 1), "dk_d": three(0, 0, 0)}}})
+            put(chat_name, {"label": "舊", "per": {"c_a": {"passed": 6, "runs": 6}, "c_gone": {"passed": 5, "runs": 6}}})
+            # 只更新一部分：這次有跑的換成新的結果、記下是哪一次；沒跑的不動；停用、刪掉的（dk_d、c_gone）拿掉
+            pc.save_baseline([{"kind": "ops", "key": "ops", "dirs": ["/x/20261117_ops_all_phase"], "per": {"fs_a": three(0, 1, 0)}},
+                              {"kind": "chat", "key": "chat", "dirs": ["/x/20261117_AQ"], "per": {"c_b": {"passed": 3, "runs": 3}}}], "只跑一部分")
+            per = pc.load_baseline(ops_name)["current"]["per"]
+            assert set(per) == {"fs_a", "fs_b"} and per["fs_a"]["results"] == [0, 1, 0] and per["fs_a"]["since"].startswith("只跑一部分") \
+                and per["fs_b"]["results"] == [1, 0, 1] and "since" not in per["fs_b"], per
+            per = pc.load_baseline(chat_name)["per"]
+            assert set(per) == {"c_a", "c_b"} and per["c_a"] == {"passed": 6, "runs": 6} and per["c_b"]["passed"] == 3 \
+                and per["c_b"]["since"].startswith("只跑一部分"), per
+            # 主對話的總分只跟基準裡同一組情境比（不是全部情境的總分）
+            text, btxt, verdict, notes = pc.compare_chat({"per": {"c_a": {"passed": 1, "runs": 3}}})
+            assert (text, btxt, verdict) == ("1/3", "6/6（同一組情境）", "⚠️") and notes == ["c_a：1/3（基準 6/6）"], (text, btxt, notes)
         finally:
-            pc.BASE = real_base
+            pc.active_scenarios, pc.BASE = real_active, real_base
 
 
 def main():
@@ -620,7 +708,9 @@ def main():
                      ("讀範本（agent_core/prompt_files.py）：取一則、一次填完、讀不到回空字串、檔案改了就重讀", t_loader),
                      ("沒人用的程式：定義了卻沒有人用的函式、類別、常數，import 了卻沒用到的（清掉的舊路徑不要再累積）", t_dead_code),
                      ("文件與架構圖寫的程式名稱（函式、常數、檔案）在程式裡找得到：改了程式漏改文件時擋下", t_doc_refs),
-                     ("階段驗證的維運比對：只跑一部分時跟基準裡同一組情境的每一次比；只更新一部分的基準時其他情境不動", t_ops_compare)]:
+                     ("每個技能的規格都寫了必要性與通用性（讀哪個系統、通用還是專用、專用的理由；〈技能撰寫規範〉第 0 節）", t_skill_review),
+                     ("階段驗證的維運比對：只跑一部分時跟基準裡同一組情境的每一次比", t_ops_compare),
+                     ("存基準（維運與主對話）：只換這次有跑的情境、其他不動，停用與刪掉的情境拿掉；主對話的總分跟同一組情境比", t_baseline_save)]:
         check(name, fn)
     failed = [r for r in results if not r[1]]
     for name, _, tb in failed:

@@ -4,6 +4,7 @@ title: Topic 特徵量測（數值統計、向量分量、狀態跳轉、訊息�
 description: 對一個 Topic 的一個或幾個 Key，在時間窗內量測特徵：數值的極值／均值／標準差／斜率／尖峰、向量每個分量、狀態跳轉的時間與前後值、發布方式與訊息中斷；--where 門檻條件（第一次是什麼時候、持續多久）。
 version: 2.1.1
 dependencies: ["docker", "mcap", "rclpy", "rosidl_runtime_py"]
+review: {"source": "錄製的數據（MCAP）", "kind": "專用", "why": "統計、狀態跳轉、中斷、門檻第一次成立的時間要程式算，模型從原始值估不準"}
 ---
 
 # 用途

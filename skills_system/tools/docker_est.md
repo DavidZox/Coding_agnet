@@ -4,6 +4,7 @@ title: 建立容器環境
 description: 以指定映像檔（可帶 tag）建立並在背景啟動容器，可指定名稱、指令、網路與環境變數；會先請使用者確認。
 version: 3.0.1
 dependencies: ["docker"]
+review: {"source": "Docker（建立容器）", "kind": "通用"}
 ---
 
 # 用途

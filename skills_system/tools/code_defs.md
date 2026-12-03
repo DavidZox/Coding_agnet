@@ -8,6 +8,7 @@ parameters: [{"name": "path", "required": false, "default": ".", "fetch": "find_
 receipt: {"counts": ["files", "lines", "classes", "functions"], "items": ["path", "line", "end", "kind", "name", "qualname", "decorator?"], "fields": ["per_file", "paths", "include", "exclude_dirs", "name", "kind", "timed_out", "has?"]}
 listing: true
 narrow: {"paths": {"rule": "inside", "arg": "路徑"}, "include": {"rule": "added", "arg": "--include"}}
+review: {"source": "程式檔（Python 的語法樹、C/C++ 定義的寫法）", "kind": "專用", "why": "每個檔案有哪些定義、各幾個、總共幾個要程式照語法數"}
 ---
 
 # 用途

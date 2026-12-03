@@ -4,6 +4,7 @@ title: 切換工作目錄
 description: 切換本機的工作目錄（之後的本機技能都在這裡執行、相對路徑相對於這裡）。
 version: 2.0.0
 dependencies: []
+review: {"source": "harness 的工作目錄", "kind": "通用"}
 ---
 
 # 用途

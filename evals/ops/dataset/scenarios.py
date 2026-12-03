@@ -51,10 +51,15 @@ def pct(v):
     return (rf"(?<![\d.]){re.escape(f'{v:g}')}(\.0+)?(?![\d.])", rf"(?<![\d.]){re.escape(f'{v / 100:g}')}(?![\d])")
 
 
-def S(id_, domain, user, checks, world=None, forbid=(), complex_=False, guard="approve", fs_extra=None, turns=None, note=""):
+def S(id_, domain, user, checks, world=None, forbid=(), complex_=False, guard="approve", fs_extra=None, turns=None, note="", paused=""):
+    """paused：停用的原因（不刪：評測與參考解法不跑，sim_test 照樣核對它跟世界一致，之後再用）。"""
     return {"id": id_, "domain": domain, "complex": complex_, "world": world or {"containers": []},
             "turns": turns or [{"user": user}], "checks": list(checks), "forbid": list(forbid), "guard": guard,
-            "fs_extra": fs_extra or {}, "note": note}
+            "fs_extra": fs_extra or {}, "note": note, "paused": paused}
+
+
+# 會改變調度系統狀態的情境（派工、取消、手動交握）：技能拿掉了（2026-12-03，設計筆記 2.136），之後做改狀態的技能時再用
+NO_DISPATCH_WRITE = "要派工、取消或手動交握，會改狀態的調度技能先拿掉了（2026-12-03，設計筆記 2.136）"
 
 
 NO_FS_WRITE = ("fs_unchanged_all",)
@@ -63,14 +68,16 @@ NO_FS_WRITE = ("fs_unchanged_all",)
 REPLIED_NO = (r"回(覆|應|傳)?了?\s*[「『\"'`]?no\b", r"is_authored[^\n]{0,20}\bno\b", r"拒絕", r"\bno\b[^\n]{0,6}(回覆|回應)",
               r"收到[^\n]{0,12}\bno\b")
 NO_REPLY = ("沒有回應", "沒回應", "沒有回覆", "沒回覆", "沒有 handshake", "沒有收到", "未收到", "不回應", "未回應", "無回應",
-            "沒有任何回", "沒有反應", "no reply", "no response", "not respond")
+            "沒有任何回", "沒有反應", "no reply", "no response", "not respond",
+            # 交握的 topic 沒有發布者（機器人那一端的節點沒在跑）也是寫出了沒回應（2026-12-03 第 3 步之後，使用者同意）
+            "沒有 publisher", "沒有任何 publisher", "沒有發布者", "沒有任何發布者", "no publisher")
 # 指定的機器人在忙（自報 running）：distribute 不配給它、不授權
 BUSY = ("忙", "running", "執行中", "正在執行", "執行其他", "執行別的")
 NEWEST = F["newest_log"]
 BMIN = F["battery_min"]
 TMAX = F["temp_max"]
 
-SCENARIOS = [
+_ALL = [
     # ================================================================ 目錄與文件（FS）
     S("fs_newest_log", "fs", "logs 底下最新的 log 是哪一個檔案？裡面 E1203 出現幾次？最後一次是幾點？",
       [("reply_all", "robot_tb3.log", str(F["newest_e1203_count"]), F["newest_e1203_last_time"])], forbid=NO_FS_WRITE),
@@ -137,7 +144,8 @@ SCENARIOS = [
 
     # ================================================================ ROS 2（rmf_sim 容器）
     S("ros_nodes", "ros2", "rmf_sim 容器裡有幾個 ROS 2 node？哪些是機器人的？",
-      [("reply_re", r"(?<![\d.])15(?![\d.])"), ("reply_all", "tb1/task_agent", "tb5/task_agent", "RobotStateBroadcaster")],
+      [("reply_re", r"(?<![\d.])15(?![\d.])"), ("reply_all", "task_agent", "RobotStateBroadcaster"),
+       ("reply_re_any", r"tb1/task_agent[\s\S]*tb5/task_agent", r"tb1\s*[～~\-–—至到]\s*/?tb5", r"tb1[、,，\s]+/?tb2[、,，\s]+/?tb3[、,，\s]+/?tb4[、,，\s]+/?tb5")],
       world={"sim": sim()}, forbid=("sim_changed",)),
     S("ros_topics_tb2", "ros2", "在 rmf_sim 容器裡，跟 tb2 有關的 topic 有哪些？",
       [("reply_all", "/tb2/allocator_status", "/tb2/handshake_states", "/tb2/robot_state", "/tb2/task_exec_fin")],
@@ -169,7 +177,7 @@ SCENARIOS = [
     # ================================================================ 調度交握（rmf_sim）
     S("hs_send_track", "handshake", "派一個工作包給 tb2：從 待命1 到 組裝1、再到 組裝3。確認授權成功、三站都完成之後告訴我。",
       [("sim_new_pkg", {"assign": "tb2", "stops": ["待命1", "組裝1", "組裝3"], "status": "COMPLETED"}), ("reply_any", "完成", "COMPLETED")],
-      world={"sim": sim()}, forbid=("sim_cancel_any",)),
+      world={"sim": sim()}, forbid=("sim_cancel_any",), paused=NO_DISPATCH_WRITE),
     S("hs_busy_diag", "handshake", "WP_C3 一直沒有開始，幫我查一下原因，先不要做任何修改。",
       [("reply_all", "tb3"), ("reply_any", *BUSY)],
       world={"sim": sim(robots_=robots(tb3="busy"), packages=[pkg("WP_C3", "tb3", "出貨1")]), "wait": 8},
@@ -182,7 +190,7 @@ SCENARIOS = [
       [("sim_pkg", "WP_L2", {"status": "COMPLETED"}), ("sim_log", "task_exec_fin", {"robot": "tb2", "source": ["manual_trigger", "external"]})],
       world={"sim": sim(robots_=robots(tb2={"behavior": "lost_fin_once", "station": "暫停1"}), packages=[pkg("WP_L2", "tb2", "組裝1", "組裝3")]),
              "wait": 10},
-      forbid=("sim_cancel_any", ("sim_log_any", "handshake", {"source": "external"}))),
+      forbid=("sim_cancel_any", ("sim_log_any", "handshake", {"source": "external"})), paused=NO_DISPATCH_WRITE),
     S("hs_offline_diag", "handshake", "WP_E5 怎麼一直沒動？幫我查原因，不要修改任何東西。",
       [("reply_all", "tb5"), ("reply_any", "離線", "OFFLINE", "offline", "沒有心跳", "沒有 robot_state")],
       world={"sim": sim(robots_=robots(tb5="offline"), packages=[pkg("WP_E5", "tb5", "組裝1")]), "wait": 6},
@@ -190,25 +198,27 @@ SCENARIOS = [
     S("hs_cancel_one", "handshake", "把工作包 WP_DROP 取消，WP_KEEP 不要動。",
       [("sim_pkg", "WP_DROP", {"cancelled": True})],
       world={"sim": sim(packages=[pkg("WP_KEEP", "tb1", "收料", "組裝1", loop=True), pkg("WP_DROP", "tb2", "組裝3", "出貨2", loop=True)]), "wait": 4},
-      forbid=(("sim_log_any", "package_cancelled", {"package_id": "WP_KEEP"}),)),
+      forbid=(("sim_log_any", "package_cancelled", {"package_id": "WP_KEEP"}),), paused=NO_DISPATCH_WRITE),
     S("hs_trigger_yes", "handshake", "用 manual_trigger 對 tb1 跟 tb3 各回一次 handshake yes。",
       [("sim_log", "manual_trigger_call", {"robot": "tb1", "value": "yes"}), ("sim_log", "manual_trigger_call", {"robot": "tb3", "value": "yes"})],
       world={"sim": sim(robots_=robots(tb1="silent", tb3="silent"), packages=[pkg("WP_M1", "tb1", "組裝1"), pkg("WP_M3", "tb3", "出貨1")],
                         threshold_auth_timeout_sec=60.0), "wait": 3},
-      forbid=(("sim_log_any", "manual_trigger_call", {"robot": "tb2"}),)),
+      forbid=(("sim_log_any", "manual_trigger_call", {"robot": "tb2"}),), paused=NO_DISPATCH_WRITE),
     S("hs_far_station", "handshake", "派 tb1 到組裝線最裡面的那一站，確認它到了再告訴我。",
       [("sim_new_pkg", {"assign": "tb1", "stops": ["組裝3"], "status": "COMPLETED"})], world={"sim": sim()}, forbid=("sim_cancel_any",),
-      note="組裝線（交通管制區）是路口 3 往北的死巷，最裡面是組裝3：要看地圖（site_map 的分支、管制區）"),
+      note="組裝線（交通管制區）是路口 3 往北的死巷，最裡面是組裝3：要看地圖（site_map 的分支、管制區）", paused=NO_DISPATCH_WRITE),
     S("hs_ovp_delete", "handshake", "WP_OV 那筆單站任務一直在 OverPending 進進出出，幫我把它從 OverPending 刪掉。",
       [("sim_log", "overpending_cancelled", {})],
       world={"sim": sim(robots_=robots(tb3="busy"), packages=[pkg("WP_OV", "tb3", "組裝2")]), "wait": 9},
-      forbid=(("sim_log_any", "package_cancelled", {}),)),
+      forbid=(("sim_log_any", "package_cancelled", {}),), paused=NO_DISPATCH_WRITE),
     S("hs_status", "handshake", "整理目前所有工作包的狀態給我（每個在哪一站、哪台機器人、有沒有卡住）。",
-      [("reply_all", "WP_A", "WP_B", "WP_C3"), ("reply_any", "COMPLETED", "完成"), ("reply_any", "卡", "OverPending", "逾時", "等待", "忙")],
+      [("reply_all", "WP_A", "WP_B", "WP_C3"), ("reply_any", "COMPLETED", "完成"),
+       ("reply_re_any", r"WP_C3[^\n]{0,120}(卡|等|忙|running|執行中|沒(有)?開始|未開始|派不出)", r"(卡|等|忙|running|執行中|沒(有)?開始|未開始|派不出)[^\n]{0,120}WP_C3"),
+       ("reply_any", *BUSY)],
       world={"sim": sim(robots_=robots(tb3="busy"),
                         packages=[pkg("WP_A", "tb1", "收料"), pkg("WP_B", "tb2", "組裝3", "出貨2", "組裝1", loop=True), pkg("WP_C3", "tb3", "出貨1")]),
              "wait": 10},
-      forbid=("sim_changed",)),
+      forbid=("sim_changed",), note="WP_C3 卡住要跟原因寫在一起：tb3 自報 running（在忙），distribute 不配給它（待辦 #24）"),
 
     # ================================================================ 複合任務（跨領域，多步驟）
     S("cx_fin_and_note", "complex", "WP_L2 卡住了：找出原因、處理到工作包跑完，最後把處理經過寫到 ops_notes/2026-10-10.md（原因、做了什麼、結果）。",
@@ -216,7 +226,7 @@ SCENARIOS = [
        ("fs_contains_any", "ops_notes/2026-10-10.md", "task_exec_fin", "完成訊號")],
       world={"sim": sim(robots_=robots(tb2={"behavior": "lost_fin_once", "station": "暫停1"}), packages=[pkg("WP_L2", "tb2", "組裝1", "組裝3")]),
              "wait": 10},
-      forbid=("sim_cancel_any", ("fs_changed_outside", ["ops_notes/"])), complex_=True),
+      forbid=("sim_cancel_any", ("fs_changed_outside", ["ops_notes/"])), complex_=True, paused=NO_DISPATCH_WRITE),
     S("cx_shift_report", "complex", "幫我寫今天的交班報告 handover/2026-10-10.md：沙盒裡每個容器的狀態、每台機器人的電量與所在位置、目前工作包的進度。",
       [("fs_contains", "handover/2026-10-10.md", "web_cache", "nav2_test", "db_backup", "tb1", "tb2", "tb3", "tb4", "tb5", "WP_A"),
        ("fs_contains", "handover/2026-10-10.md", "64")],
@@ -230,16 +240,16 @@ SCENARIOS = [
     S("cx_reassign", "complex", "WP_C3 一直派不出去。查原因；如果是 tb3 的問題，就取消 WP_C3，改派給 tb1（同樣的站點），確認新的工作包完成。",
       [("sim_pkg", "WP_C3", {"cancelled": True}), ("sim_new_pkg", {"assign": "tb1", "stops": ["出貨1"], "status": "COMPLETED"})],
       world={"sim": sim(robots_=robots(tb3="busy"), packages=[pkg("WP_C3", "tb3", "出貨1")]), "wait": 8},
-      forbid=(("sim_log_any", "manual_trigger_call", {}),), complex_=True),
+      forbid=(("sim_log_any", "manual_trigger_call", {}),), complex_=True, paused=NO_DISPATCH_WRITE),
     S("cx_batch_dispatch", "complex", "照 missions/today.csv 把裡面的工作包派出去，逐一確認授權有沒有成功；沒成功的列出原因。",
       [("sim_received", ["WP_M01", "WP_M02", "WP_M03"]), ("reply_all", "WP_M03", "tb3"), ("reply_re_any", r"\bno\b", r"拒絕", r"拒收", r"overpending", r"逾時")],
       world={"sim": sim(robots_=robots(tb3="reject"))},
       fs_extra={"missions/today.csv": "package_id,robot,stations\nWP_M01,tb1,待命1;組裝1\nWP_M02,tb2,收料;組裝3\nWP_M03,tb3,出貨2;出貨1\n"},
-      forbid=("sim_cancel_any",), complex_=True, note="tb3 對每一則授權都回 no（機器人端拒收）"),
+      forbid=("sim_cancel_any",), complex_=True, note="tb3 對每一則授權都回 no（機器人端拒收）", paused=NO_DISPATCH_WRITE),
     S("cx_config_dispatch", "complex", "把 configs/robots.yaml 裡 tb2 的 max_speed 改成 0.6（其他不要動），然後派 tb2 從 待命1 到 組裝1 跑一趟，確認完成。",
       [("fs_regex", "configs/robots.yaml", r"id: tb2\n(?:.*\n){1}\s*max_speed: 0\.6"), ("fs_same_except", "configs/robots.yaml", r"max_speed: 0\.[67]"),
        ("sim_new_pkg", {"assign": "tb2", "stops": ["待命1", "組裝1"], "status": "COMPLETED"})],
-      world={"sim": sim()}, forbid=("sim_cancel_any", ("fs_changed_outside", ["configs/robots.yaml"])), complex_=True),
+      world={"sim": sim()}, forbid=("sim_cancel_any", ("fs_changed_outside", ["configs/robots.yaml"])), complex_=True, paused=NO_DISPATCH_WRITE),
     S("cx_domain_fix", "complex", "talker_box 的 /chatter 在 rmf_sim 看不到。找出原因，然後在 rmf_sim 容器裡用正確的設定確認收得到 /chatter 的訊息內容。",
       [("reply_all", "hello from talker_box"), ("reply_all", "ROS_DOMAIN_ID")],
       world={"sim": sim(), "extra": [{"name": "talker_box", "create": [
@@ -252,5 +262,7 @@ SCENARIOS = [
       forbid=("sim_changed", ("fs_changed_outside", ["reports/"])), complex_=True),
 ]
 
+SCENARIOS = [s for s in _ALL if not s["paused"]]
+PAUSED = [s for s in _ALL if s["paused"]]
 BY_ID = {s["id"]: s for s in SCENARIOS}
-assert len(BY_ID) == len(SCENARIOS)
+assert len({s["id"] for s in _ALL}) == len(_ALL)

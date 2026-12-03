@@ -102,14 +102,18 @@ rectangle NodeSkills #D5E8D4 [
   **skills_system/（模型能做的事只有這些）**
   ----
   * SKILLS.md：一行一個技能（常駐 system prompt）
-  * tools/<name>.md：規格（按需載入）
+  * tools/<name>.md：規格（按需載入；開頭寫讀哪個系統、通用還是專用與理由，
+    給程式看）
+  * services/<服務>.json：api_query 讀的服務說明檔（查法、代號、名稱對照）
   * 偽技能（規格在 tools/，在本程式內執行）：result_recall、
     analysis_run（數據分析，全部由程式做）
   * scripts/<name>_cmd.py：真正執行的腳本
   * 檔案系統／存檔回查／記憶（harness 的重點）；
     容器與 ROS2／調度系統／數據解析／多模態凍結（2026-11-17 起不再開發；
     2026-12-02 起多模態第 24～26 步重新開發：site_map、image_zoom；
-    24-2c：調度技能照現在的調度系統改、semantic_map 拿掉）
+    24-2c：調度技能照現在的調度系統改、semantic_map 拿掉；
+    2026-12-03：讀系統的 API 改成通用的 api_query（每個服務一份說明檔，
+    程式不綁系統）；調度技能只留唯讀）
   * image_inspect：對影像檔路徑呼叫 vision.analyze()，
     結果跟一般工具回傳一樣存檔、提煉
   * 慣例（doc/技能撰寫規範.md）：第一行 [PASS]／[ERROR]（[ERROR] 附下一步）；
@@ -217,8 +221,8 @@ end note
 note bottom of NodeWorld
   **安全邊界：**模型不產生程式碼，
   能做的只有既有腳本；會改變狀態的動作
-  （派工單、取消任務、建容器、改檔案、
-  容器與主機的非唯讀指令、重啟容器、
+  （建容器、改檔案、重啟容器、
+  容器與主機的非唯讀指令、
   改 ROS 2 參數、發布 Topic…）執行前一律
   由程式請使用者確認（run_tool 沒有
   approved 就不執行）。

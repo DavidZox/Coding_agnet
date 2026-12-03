@@ -6,6 +6,7 @@ version: 1.0.0
 answers: ["內容", "位置"]
 topology: {"depends_on": [], "sub_skills": ["search_text", "view_file"]}
 parameters: [{"name": "names", "type": "words", "required": true, "desc": "問題裡要追的名稱：參數、topic、節點、launch 檔或套件的名稱（照原文寫，好幾個用「、」分開）", "ask": "要追哪個參數、topic、節點或 launch 檔？"}, {"name": "path", "type": "path", "default": ".", "desc": "範圍：要追的套件或目錄（launch、設定檔與程式都要在裡面；原文寫的是某個 launch 檔或設定檔時，範圍寫它所在的套件，檔名寫進 names）", "fetch": {"tool": "find_file", "args": ["{value}", "."]}}, {"name": "exclude", "type": "names", "desc": "範圍裡不要的子目錄名稱（原文寫「不含 a、b」這種）"}]
+review: {"source": "工作目錄的檔案（照骨架組合現有的技能）", "kind": "通用"}
 ---
 
 # 什麼時候用

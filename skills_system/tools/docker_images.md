@@ -5,6 +5,7 @@ description: 列出本機所有 Docker 映像檔（名稱、tag、大小），�
 version: 1.2.1
 dependencies: ["docker"]
 live: true
+review: {"source": "Docker（映像檔清單）", "kind": "通用"}
 ---
 
 # 用途

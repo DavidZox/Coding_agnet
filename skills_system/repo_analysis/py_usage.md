@@ -6,6 +6,7 @@ version: 1.1.0
 answers: ["位置", "數量"]
 topology: {"depends_on": [], "sub_skills": ["search_text", "code_ast_reader"]}
 parameters: [{"name": "name", "type": "name", "required": true, "desc": "問題問到的那個名稱本身：要找它定義在哪、被誰用到的那一個（問題寫「誰呼叫 X」「哪些檔案用了 X」就是 X；只寫名稱，不要寫成句子）", "ask": "要查哪一個函式、類別或變數？"}, {"name": "path", "type": "path", "default": ".", "desc": "範圍：套件、目錄或檔案", "fetch": {"tool": "find_file", "args": ["{value}", "."]}}, {"name": "exclude", "type": "names", "desc": "範圍裡不要的子目錄名稱（原文寫「不含 a、b」這種）"}]
+review: {"source": "工作目錄的檔案（照骨架組合現有的技能）", "kind": "通用"}
 ---
 
 # 什麼時候用

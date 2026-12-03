@@ -4,6 +4,7 @@ title: 寫入經驗記憶
 description: 寫入長期記憶（Memory.md，每輪常駐 system prompt）；一條最多 300 字。
 version: 3.1.0
 dependencies: []
+review: {"source": "harness 的記憶檔", "kind": "通用"}
 ---
 
 # 用途

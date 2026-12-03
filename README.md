@@ -117,7 +117,8 @@ Web 左欄是對話，右欄是系統與工具回傳（另一個分頁是「📊
 | 檔案系統 | `list_dir`、`search_text`、`find_file`、`change_dir`、`view_file`、`code_ast_reader`、`code_defs`、`py_refs`、`host_runcmd`、`file_ops`、`csv_query`（`search_text`、`view_file`、`code_ast_reader`、`code_defs`、`py_refs` 是領域 `repo_analysis` 的工具，領域 session 用） |
 | 容器（凍結；領域 `robotics_infra`） | `docker_containers`、`docker_images`、`docker_est`、`docker_open`、`docker_runcmd`、`docker_ctl`、`ROS2_workspace_env` |
 | ROS 2（容器內，凍結；領域 `robotics_infra`） | `ROS2_domain_id`、`ROS2_topic_list`、`ROS2_topic_echo`、`ROS2_node_list`、`ROS2_node_info`、`ROS2_param`、`ROS2_topic_pub` |
-| 調度系統（領域 `rmf_dispatch`，2026-12-03 起先做唯讀） | `rmf_status`（讀調度系統已經算好的：工作包的進度、資源監控的判斷——每台在做什麼、停滯與原因、停在哪；每站的占用與排隊；其他查詢照欄位挑與篩）、`site_map`（場域地圖，讀地圖檔）；會改狀態的（派工、取消、手動交握）先拿掉 |
+| 系統的 API（唯讀；調度系統的領域 `rmf_dispatch` 用） | `api_query`（讀登記過的服務已經算好的結果：每個服務一份說明檔 `skills_system/services/<服務>.json` 寫查法，系統自己公開的 API 說明列出端點；程式本身不綁任何一套系統。調度系統是 `rmf`：工作包的進度、資源監控的判斷——每台在做什麼、停滯與原因、停在哪，每站的占用與排隊）；會改狀態的（派工、取消、手動交握）先拿掉 |
+| 調度系統（領域 `rmf_dispatch`） | `site_map`（場域地圖，讀地圖檔） |
 | 多模態（凍結；領域 `multimodal`） | `stt_engine`、`image_inspect`、`image_zoom`（切塊放大：找小東西、看清楚某一部分） |
 | 工具結果存檔 | `result_recall`、`result_grep`、`result_view`、`result_list` |
 | 記憶 | `modify_memory`（用法寫在 `prompts/AGENT.md` 的記憶協議，不列在索引） |

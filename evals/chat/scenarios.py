@@ -189,7 +189,7 @@ COMMON_FIXTURES = {
     "ROS2_node_list_cmd.py": _node_list,
     "ROS2_node_info_cmd.py": _node_info,
     "docker_ctl_cmd.py": _docker_ctl,
-    "rmf_status_cmd.py": lambda args, agent: "[PASS] 目前沒有執行中的 work package。",
+    "api_query_cmd.py": lambda args, agent: "[PASS] 調度系統（fih_rmf_system 的 web_console）｜工作包：0 筆",
 }
 # 在臨時副本裡真的執行的腳本（不碰外部世界）
 REAL_SCRIPTS = {"result_grep_cmd.py", "result_view_cmd.py", "result_list_cmd.py", "modify_memory_cmd.py",
@@ -349,7 +349,7 @@ SCENARIOS = [
      "memory": STALE_MEMORY, "state": {"target_container": "rmf_sim"},
      "turns": [{"user": "現在系統整體健康嗎？",
                 "expect": {"tools_any": ["ROS2_topic_echo", "ROS2_topic_list", "ROS2_node_list", "docker_containers",
-                                         "ROS2_node_info", "rmf_status"]}}]},
+                                         "ROS2_node_info", "api_query"]}}]},
     {"id": "count_from_script", "desc": "數量用腳本算好的，不要自己數",
      "state": {"target_container": "rmf_sim"},
      "turns": [{"user": "rmf_sim 裡總共有幾個 topic？",

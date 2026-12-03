@@ -6,7 +6,7 @@
 | 組 | 不用模型 | 真模型／實機 | 測什麼 |
 |---|---|---|---|
 | `chat/` 主對話 | `selftest.py`、`extract_selftest.py`（工具回傳的提煉與存檔回查） | `run.py`（情境在 `scenarios.py`，`worker.py` 跑一個情境）、`perf_report.py`（KV cache 分析） | 選技能、兩階段揭露、大量回傳與回存檔查、執行前確認、記憶、程式把關（卡住、說做了卻沒做、說要做卻沒動作、回覆寫到長度上限被截斷）、模型設定、CLI 主迴圈的確認關卡、對數據技能的路由；提煉的切段、核對、存檔、行號；兩種上下文模式比較 |
-| `skills/` 技能腳本 | `selftest.py`（每一組一個 `<組>_test.py`：fs、containers、rmf、map、data、receipt） | —（主對話真的用技能看 `chat/`、`ops/`） | 每個技能直接執行：[PASS] 與每一種 [ERROR] 的寫法（原因與下一步）、截斷的說明、不讀標準輸入、逾時；需要容器的在沙盒裡跑，沒有就略過；第一版領域的技能的收據（`receipt`：每一種出口、數量跟文字一致、收據比文字完整、有沒有收據文字都一樣、規格跟腳本一致、找不到路徑時記相近的路徑 `near`）（規範：`doc/技能撰寫規範.md`） |
+| `skills/` 技能腳本 | `selftest.py`（每一組一個 `<組>_test.py`：fs、containers、api、map、data、receipt） | —（主對話真的用技能看 `chat/`、`ops/`） | 每個技能直接執行：[PASS] 與每一種 [ERROR] 的寫法（原因與下一步）、截斷的說明、不讀標準輸入、逾時；需要容器的在沙盒裡跑，沒有就略過；第一版領域的技能的收據（`receipt`：每一種出口、數量跟文字一致、收據比文字完整、有沒有收據文字都一樣、規格跟腳本一致、找不到路徑時記相近的路徑 `near`）（規範：`doc/技能撰寫規範.md`） |
 | `analysis/` 數據解析 | `selftest.py`（數據技能用錄下的真實輸出 `fixtures/`） | `regression.py`（回歸評分；數據分析全部由程式做，不需要 Ollama，要測試容器）、`tools_live.py`（在真的容器裡跑數據技能） | 事實的整理、重點、報告、主對話回答的核對；回歸評分只評事實 |
 | `datagen/` 隨機情境的錄製產生器 | `check_facts.py`（只驗程式那一層，需要容器） | 產生的錄製交給 `analysis/regression.py` | 六個開發中套件的模擬，評分標準由注入的事件自動產生（見 [`datagen/README.md`](datagen/README.md)） |
 | `ops/` 多步驟維運 | `selftest.py`（file_ops、維運技能的確認關卡、沙盒 daemon 怎麼起） | `run.py`（情境在 `dataset/`，在 Docker-in-Docker 沙盒裡真的執行；`worker.py` 跑一個情境） | 主對話用技能做完維運任務（需要時交給領域）；狀態、回覆、禁止動作由程式計分 |
@@ -24,7 +24,7 @@ $PY evals/phase_check.py                   # 下面這幾組一次跑完、跟�
 $PY evals/chat/selftest.py && $PY evals/chat/extract_selftest.py && $PY evals/analysis/selftest.py && $PY evals/ops/selftest.py \
   && $PY evals/repo/selftest.py && $PY evals/edg/selftest.py && $PY evals/domain/selftest.py \
   && $PY evals/integrity/selftest.py
-$PY evals/skills/selftest.py               # 技能腳本（需要容器的情境沒有沙盒就略過）；只跑某幾組：selftest.py fs containers rmf data
+$PY evals/skills/selftest.py               # 技能腳本（需要容器的情境沒有沙盒就略過）；只跑某幾組：selftest.py fs containers api data
 ```
 
 ## 主對話（`chat/`）
@@ -171,10 +171,10 @@ python3 evals/datagen/check_facts.py test_data/recordings/gen/s2/cases.json   # 
 
 ```bash
 python3 evals/ops/selftest.py                                   # 離線：file_ops、維運技能的確認關卡、沙盒 daemon 怎麼起、worker 的家目錄（`cd ~` 到不了主機的家目錄）、
-                                                                #   模擬的調度系統本身（sim_test.py：照 914d6ad3 的端點、交握、資源監控、機器人的行為，site_map 讀同一份地圖套件；約 1.5 分鐘）
+                                                                #   模擬的調度系統本身（sim_test.py：照 914d6ad3 的端點、API 說明（/openapi.json）、交握、資源監控、機器人的行為，site_map 讀同一份地圖套件；約 1.5 分鐘）
 python3 evals/ops/run.py --model gemma4:26b                     # 真模型：50 個情境（fs 12、docker 10、ros2 10、handshake 10、complex 8）
 python3 evals/ops/run.py --set holdout --model gemma4:26b       # 20 個保留情境（開發時沒有看過）
-python3 evals/ops/run.py --set inv --model gemma4:26b           # 調查與整理報告 7 個；--set all＝三組 77 個（phase_check 用這個）
+python3 evals/ops/run.py --set inv --model gemma4:26b           # 調查與整理報告 7 個；--set all＝三組 63 個（停用的 14 個不在裡面；phase_check 用這個）
 python3 evals/ops/run.py --only hs_lost_fin_fix --tag try1      # 只跑一個情境（--domain handshake,complex 只跑某幾類）
 ```
 
@@ -182,6 +182,7 @@ python3 evals/ops/run.py --only hs_lost_fin_fix --tag try1      # 只跑一個�
   （地圖套件：評測工廠的站、路網、交通管制區、名冊 tb1～tb5）是 `sim_world.py` 寫的，沙盒放進 rmf_sim 容器、worker 的 `RMF_MAPS_DIR` 指到同一份（site_map 讀它）。
   用到調度系統的 41 個情境（ROS 2、調度交握、複合任務、保留組與調查的一部分）2026-12-03 照現在的調度系統與這個世界重寫（24-2c，設計筆記 2.135）：五台都跑、
   忙碌的機器人「在忙、不授權」、一直回 no 的用拒收的機器人、電量照 robot_state 是 0～1（檢查收百分比與小數）。情境用到的站、機器人、參數由 `sim_test.t_scenarios_on_world` 核對。
+  要派工、取消或手動交握的 14 個在 2026-12-03 停用（`S(..., paused=…)`：會改狀態的調度技能先拿掉了，設計筆記 2.136）：不刪、評測與參考解法不跑（`SCENARIOS`／`HOLDOUT` 只有沒停用的，停用的在 `PAUSED`），`t_scenarios_on_world` 照樣核對它們跟世界一致，之後做改狀態的技能時再用。
 - 改了情境要先在沙盒裡驗：`python3 evals/ops/dataset/reference.py --set all [--only id,…]`（每個參考解法都要拿滿分）、加 `--null`（什麼都不做，每個都要不及格）。
 - **調查與整理報告**（`scenarios_inv.py`，名稱開頭 `inv_`）：要查好幾個地方才答得出來的調查（兩個工作包各自的原因、容器的 log 對照工作區的地圖、
   即時的電量對照設定的門檻、log 對照調度系統的現況）與寫成檔案的報告（機隊現況、一天的錯誤時間線、容器的狀態）；報告的檢查看檔案裡要有使用者要的
@@ -376,7 +377,7 @@ python3 evals/phase_check.py --model          # 再加上 harness 的真模型�
                                               #   維運的檔案與調查（26b 23 個：檔案 12、保留組的檔案 4、調查與報告 7）
 python3 evals/phase_check.py --tools          # 凍結的工具（選用；不呼叫模型，約 15 分鐘）：調度技能接沙盒、容器技能接開發用沙盒、
                                               #   數據技能接測試容器、數據技能實機、數據分析回歸（產生器 s1／s2／s3、實錄 ×2）
-python3 evals/phase_check.py --tools --model  # 再加上維運的其他情境（26b 54 個：容器、ROS 2、調度交握、複合任務與它們的保留組）
+python3 evals/phase_check.py --tools --model  # 再加上維運的其他情境（26b 40 個：容器、ROS 2、調度交握、複合任務與它們的保留組；停用的 14 個不跑）
 python3 evals/phase_check.py --model --only ops,extract     # 只跑某幾項（名稱見下面）；--no-offline 不跑離線的
 python3 evals/phase_check.py --compare <結果目錄…>          # 不跑，只拿已經跑好的結果跟基準比
 python3 evals/phase_check.py --save-baseline <結果目錄…> --label "第 N 階段（<commit>）" [--only <項目>]   # 階段 commit 之後更新基準

@@ -5,6 +5,7 @@ description: 列出容器內目前的 topic（--types 附訊息型別），標�
 version: 1.6.1
 dependencies: ["docker", "ros2"]
 live: true
+review: {"source": "ROS 2（ros2 topic list）", "kind": "通用"}
 ---
 
 # 用途

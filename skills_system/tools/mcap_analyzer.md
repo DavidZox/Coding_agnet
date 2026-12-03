@@ -4,6 +4,7 @@ title: 全域 Topic Metadata 與 Key 檢視
 description: 數據的全域索引（時間範圍、每個 Topic 的型別、筆數、頻率、角色與 Key）；看某個 Topic 每個 Key 的型別、維度與類別；預覽原始值；全部 Topic 的事實（--facts）。
 version: 4.1.1
 dependencies: ["docker", "mcap", "rclpy", "rosidl_runtime_py"]
+review: {"source": "錄製的數據（MCAP）", "kind": "專用", "why": "每個 Topic 的筆數、頻率與每個 Key 的型別、維度要程式讀檔算"}
 ---
 
 # 用途

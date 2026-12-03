@@ -5,6 +5,7 @@ description: 在指定容器（或目前的目標容器）內執行一行 shell 
 version: 2.0.1
 dependencies: ["docker"]
 live: true
+review: {"source": "容器裡的 shell", "kind": "通用"}
 ---
 
 # 用途

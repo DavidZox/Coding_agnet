@@ -6,6 +6,7 @@ version: 1.1.0
 dependencies: []
 parameters: []
 receipt: {"counts": ["total", "all_sessions", "shown"], "items": ["id", "session", "script", "file"], "fields": ["scope"]}
+review: {"source": "harness 的工具結果存檔", "kind": "通用"}
 ---
 
 # 用途

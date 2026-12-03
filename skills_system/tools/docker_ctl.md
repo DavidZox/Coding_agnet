@@ -5,6 +5,7 @@ description: 看容器本身的狀態、log（stdout＋stderr，可接著看新�
 version: 2.0.2
 dependencies: ["docker"]
 live: true
+review: {"source": "Docker（容器的狀態、log、設定與啟停）", "kind": "通用"}
 ---
 
 # 用途

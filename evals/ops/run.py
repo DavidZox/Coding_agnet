@@ -50,7 +50,7 @@ def worker_env(model, tmp, fs_root, urls):
     的 inv_fleet_report，待辦 4f ③）。不放在沙盒裡：工具在家目錄建的快取不會進沙盒的快照、被當成改了檔案。"""
     return dict(os.environ, EVAL_MODEL=model, PYTHONPATH=tmp, PYTHONDONTWRITEBYTECODE="1", OPS_FS_ROOT=fs_root,
                 HOME=os.path.join(os.path.dirname(fs_root), "home"), DOCKER_HOST=urls["docker_host"],
-                RMF_WEB_CONSOLE_URL=urls["web_console"], RMF_MANUAL_TRIGGER_URL=urls["manual_trigger"],
+                RMF_WEB_CONSOLE_URL=urls["web_console"],
                 RMF_MAPS_DIR=sandbox.world_dir())
 
 
@@ -129,7 +129,7 @@ def main():
     ap.add_argument("--model", default="gemma4:26b")
     ap.add_argument("--only", default="")
     ap.add_argument("--set", default="main", choices=["main", "holdout", "inv", "all"],
-                    help="main：50 個情境；holdout：開發 v5 時沒有看過的 20 個保留情境；inv：調查與整理報告（第 5 階段）；all：全部")
+                    help="main：主要的情境（50 個，停用的 10 個不跑）；holdout：開發 v5 時沒有看過的保留情境（20 個，停用的 4 個不跑）；inv：調查與整理報告（第 5 階段）；all：全部")
     ap.add_argument("--domain", default="")
     ap.add_argument("--timeout", type=int, default=1800)
     ap.add_argument("--tag", default="")

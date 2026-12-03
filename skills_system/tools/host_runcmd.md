@@ -4,6 +4,7 @@ title: 本機執行 Shell 指令
 description: 在本機目前的工作目錄用 bash 執行一行指令（不能互動）；唯讀的指令直接執行，其他的會先請使用者確認。
 version: 2.0.0
 dependencies: ["bash"]
+review: {"source": "本機的 shell", "kind": "通用"}
 ---
 
 # 用途

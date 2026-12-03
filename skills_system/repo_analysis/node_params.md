@@ -6,6 +6,7 @@ version: 1.0.0
 answers: ["內容", "位置"]
 topology: {"depends_on": [], "sub_skills": ["search_text", "view_file"]}
 parameters: [{"name": "node", "type": "path", "required": true, "desc": "節點所在的套件或目錄：原文寫的節點、套件名稱或路徑（前面有套件或目錄的寫成 a/X）", "ask": "要查哪個節點（或套件）的參數？", "fetch": {"tool": "find_file", "args": ["{value}", "."]}}, {"name": "exclude", "type": "names", "desc": "範圍裡不要的子目錄名稱（原文寫「不含 a、b」這種）"}]
+review: {"source": "工作目錄的檔案（照骨架組合現有的技能）", "kind": "通用"}
 ---
 
 # 什麼時候用

@@ -37,8 +37,7 @@ import questions   # noqa: E402
 import snapshot    # noqa: E402
 
 COPY_ITEMS = ["agent_core", "skills_system", "prompts", "evals"]
-UNREACHABLE = {"DOCKER_HOST": "tcp://127.0.0.1:9", "RMF_WEB_CONSOLE_URL": "http://127.0.0.1:9",
-               "RMF_MANUAL_TRIGGER_URL": "http://127.0.0.1:9"}
+UNREACHABLE = {"DOCKER_HOST": "tcp://127.0.0.1:9", "RMF_WEB_CONSOLE_URL": "http://127.0.0.1:9"}
 
 
 def make_copy():

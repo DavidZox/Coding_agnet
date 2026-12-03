@@ -5,6 +5,7 @@ description: 查詢指定 node 的訂閱、發布、服務、Action（標頭算�
 version: 1.5.1
 dependencies: ["docker", "ros2"]
 live: true
+review: {"source": "ROS 2（ros2 node info）", "kind": "通用"}
 ---
 
 # 用途

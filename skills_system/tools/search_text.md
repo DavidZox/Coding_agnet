@@ -8,6 +8,7 @@ parameters: [{"name": "keyword", "required": true, "ask": "要搜的字（使用
 receipt: {"counts": ["hits", "files"], "items": ["path", "line", "words?"], "fields": ["per_file", "inside_per_file", "inside_names", "pattern", "paths", "options", "excluded_dirs", "skipped", "timed_out"]}
 listing: true
 narrow: {"paths": {"rule": "inside", "arg": "路徑"}, "include": {"rule": "added", "arg": "--include"}}
+review: {"source": "本機的檔案（grep）", "kind": "通用"}
 ---
 
 # 用途

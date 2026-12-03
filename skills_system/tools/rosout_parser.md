@@ -4,6 +4,7 @@ title: Log 智慧過濾（rosout 去重成唯一訊號）
 description: 把 /rosout 重複出現的 Log 合併成唯一訊號（L#：層級、Node、次數、每一次的時間戳），看全局、找異常的時間點。
 version: 3.1.1
 dependencies: ["docker", "rclpy", "mcap"]
+review: {"source": "錄製的 /rosout（MCAP）或 rosout.log", "kind": "專用", "why": "重複的 Log 要程式合併成唯一訊號、算次數與時間"}
 ---
 
 # 用途

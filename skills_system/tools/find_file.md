@@ -8,6 +8,7 @@ parameters: [{"name": "keyword", "required": true, "ask": "要找的名稱（使
 receipt: {"counts": ["total", "files", "dirs"], "items": ["path", "kind"], "fields": ["keyword", "root", "match", "type", "all_dirs", "excluded_dirs", "skipped", "timed_out"]}
 listing: true
 narrow: {"path": {"rule": "inside", "arg": "路徑"}}
+review: {"source": "本機的檔案系統（find）", "kind": "通用"}
 ---
 
 # 用途

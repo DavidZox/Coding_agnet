@@ -1,0 +1,177 @@
+{
+  "title": "調度系統（fih_rmf_system 的 web_console）",
+  "url": {"env": "RMF_WEB_CONSOLE_URL", "default": "http://localhost:8020",
+          "how": "web_console 是 fih_rmf_system 的網頁控制台，由 rmf_launch.py 帶起（port 8020，容器 network_mode: host）"},
+  "openapi": "/openapi.json",
+  "poll_sec": 1.0,
+  "streams": {"/api/ws": "即時畫面：每 0.5 秒一幀（工作包、distribute 的佇列、distribute 看到的機器人、事件）"},
+  "notes": [
+    "電量與充電不在這個服務：看 /<機器人>/robot_state 的 current_state.battery_level（0～1）與 is_charging（ROS2_topic_echo；機器人 id 裡的 - . : 在 topic 名稱換成 _）",
+    "機器人回的交握不在這個服務：/<機器人>/handshake_states（ROS2_topic_echo）",
+    "這個技能只讀：派工、取消、手動交握不提供，使用者要做就請他在調度系統的網頁操作"
+  ],
+  "names": {
+    "node": {"get": "/api/topology", "rows": "nodes", "key": "id", "name": "name"},
+    "area": {"get": "/api/resources", "rows": "areas", "key": "area_id", "name": "name"}
+  },
+  "views": {
+    "resources": {"label": "資源監控", "desc": "資源監控的判斷一次看：機器人、站點、交通管制區、最近的事件（帶機器人或站只看相關的）",
+                  "sections": ["robots", "stations", "zones", "events"]},
+    "robots": {
+      "label": "機器人", "desc": "每台在做什麼、有沒有停滯與原因、手上的工作項到哪一步與目標站、停在哪個點（資源監控的判斷）",
+      "get": "/api/resources", "age": "age_sec", "stamp": "stamp",
+      "ready": {"field": "available", "stop": true,
+                "text": "資源監控還沒有資料（web_console 啟動之後還沒收到 resource_monitor 的狀態）。下一步：稍等幾秒再看；一直沒有就請使用者確認 resource_monitor 節點有在跑"},
+      "rows": "robots", "key": {"path": "robot_id"},
+      "join": {"occupancy": {"from": "occupancies", "on": "robot_id", "by": "robot_id"}},
+      "fields": [
+        {"path": "seen", "codes": {"false": "從沒收到它的狀態"}},
+        {"path": "activity", "title": "在做什麼", "show_code": true, "codes": {"moving": "在動或拿著工作項", "idle": "閒著", "working": "在目標站作業", "stalled": "停滯"}},
+        {"path": "stall_reason", "label": "停滯", "codes": {"offline": "離線", "fail": "失敗", "safety_stopped": "安全停止",
+                                                          "no_progress": "走不動（30 秒沒前進 0.1 m）",
+                                                          "standby_with_item": "閒著拿著工作項、不在目標站（30 秒）"}},
+        {"path": "stalled_since", "label": "開始停滯", "ago": true, "if": "stall_reason"},
+        {"path": "blocked", "label": "BLOCKED（沒有人處理）"},
+        {"path": "state", "label": "自報", "if": "seen"},
+        {"path": "online", "title": "在線", "codes": {"true": "在線", "false": "離線"}, "if": "seen"},
+        {"path": "item_id", "label": "手上"},
+        {"path": "item_stage", "label": "工作項", "or": "還沒申請站點", "if": "item_id",
+         "codes": {"waiting": "等站點", "authorizing": "授權中", "sent": "已送出", "confirmed": "已確認"}},
+        {"path": "target_station", "label": "目標", "name": "node", "if": "item_id"},
+        {"path": "occupancy.resource_id", "label": "位置", "name": ["node", "area"]},
+        {"path": "occupancy.basis", "label": "依據", "codes": {"arrived": "到站", "docked": "對位", "staging": "預備點", "near_node": "在點上",
+                                                              "on_edge": "在路段上", "offline": "離線前的位置", "order_sent": "order 已送出",
+                                                              "safety_moving": "安全模式移動中"}},
+        {"path": "occupancy.since", "label": "到那裡", "ago": true},
+        {"path": "waiting", "label": "在等待位停著"},
+        {"path": "is_charging", "label": "充電中"},
+        {"path": "reserved_for", "label": "保留給工作包"}
+      ],
+      "count": "activity",
+      "match": ["robot_id", "target_station", "occupancy.resource_id"],
+      "state": ["activity", "stall_reason", "blocked", "online", "state", "item_id", "item_stage", "target_station", "occupancy.resource_id", "occupancy.basis"],
+      "note": "「在動或拿著工作項」也包含手上有工作項、還沒出發的（自報 standby，滿停滯的秒數才改成停滯，預設 30 秒）：真的在走看自報 running 與位置的依據。電量不在這裡：/<機器人>/robot_state 的 current_state.battery_level（ROS2_topic_echo）"
+    },
+    "stations": {
+      "label": "站點", "desc": "有車停著、要來、持有使用權或排隊的站：停著誰、誰要來、誰持有使用權、排隊第幾位與配到的車（資源監控）",
+      "get": "/api/resources", "age": "age_sec", "stamp": "stamp",
+      "ready": {"field": "available", "stop": true,
+                "text": "資源監控還沒有資料（web_console 啟動之後還沒收到 resource_monitor 的狀態）。下一步：稍等幾秒再看；一直沒有就請使用者確認 resource_monitor 節點有在跑"},
+      "rows": "stations", "key": {"path": "station_id", "name": "node", "with_id": true},
+      "keep": ["occupants", "users", "granted", "queue"],
+      "lookup": {"item_robot": {"from": "items", "key": "item_id", "value": "robot_id"}},
+      "fields": [
+        {"path": "occupants", "label": "停著", "or": "—"},
+        {"path": "users", "label": "要來", "or": "—"},
+        {"path": "granted", "label": "持有使用權", "each": "item_robot", "each_or": "還沒配車", "or": "—"},
+        {"path": "queue", "label": "排隊", "each": "item_robot", "each_or": "還沒配車", "numbered": true, "or": "—"}
+      ],
+      "match": ["station_id", "occupants", "users", "granted>item_robot", "queue>item_robot"],
+      "state": ["occupants", "users", "granted", "queue"]
+    },
+    "zones": {
+      "label": "交通管制區", "desc": "有車在裡面的交通管制區（資源監控）",
+      "get": "/api/resources", "age": "age_sec",
+      "ready": {"field": "available", "stop": true,
+                "text": "資源監控還沒有資料（web_console 啟動之後還沒收到 resource_monitor 的狀態）。下一步：稍等幾秒再看；一直沒有就請使用者確認 resource_monitor 節點有在跑"},
+      "rows": "areas", "key": {"path": "area_id", "name": "area", "with_id": true}, "keep": ["robots"],
+      "fields": [{"path": "capacity", "label": "容量"}, {"path": "robots", "label": "裡面的車"}],
+      "match": ["area_id", "robots"], "state": ["robots"]
+    },
+    "events": {
+      "label": "最近的事件", "desc": "資源監控最近的事件（新的在前）：停滯、恢復、排隊與擋著的車、拿到站、到站、離站…",
+      "get": "/api/resources", "stamp": "stamp",
+      "ready": {"field": "available", "stop": true,
+                "text": "資源監控還沒有資料（web_console 啟動之後還沒收到 resource_monitor 的狀態）。下一步：稍等幾秒再看；一直沒有就請使用者確認 resource_monitor 節點有在跑"},
+      "rows": "events", "events": true, "limit": 15,
+      "fields": [
+        {"path": "stamp", "ago": true},
+        {"path": "code"},
+        {"path": "resource_id", "name": ["node", "area"]},
+        {"path": "robot_id", "label": "車"},
+        {"path": "robots", "label": "相關的車", "minus": "robot_id"},
+        {"path": "detail"}
+      ],
+      "match": ["robot_id", "robots", "resource_id"],
+      "note": "同一個工作項一再 STATION_GRANTED 又 GRANT_DROPPED（expired：工作項還在、不再持有那一站，例如授權逾時退回佇列），是授權一直沒被接受：原因看即時畫面的事件與機器人回的交握"
+    },
+    "snapshot": {"label": "即時畫面", "desc": "一幀即時畫面一次看：工作包、distribute 的佇列、distribute 看到的機器人、事件（帶工作包、工作項或機器人只看相關的）",
+                 "sections": ["packages", "queue", "fleet", "log"]},
+    "packages": {
+      "label": "工作包", "desc": "每個工作包：狀態、走到第幾站、目前的工作項與它在 distribute 的哪裡、負責的車、路線（RUNNING 全列）",
+      "stream": "/api/ws",
+      "ready": {"field": "orchestrtor.step_counter", "stop": false,
+                "text": "orchestrtor 沒有回報過狀態（step_counter 0）：orchestrtor 可能沒在跑，或 web_console 剛啟動"},
+      "rows": "orchestrtor.packages", "key": {"path": "package_id"},
+      "sort": ["status=RUNNING", "-updated_at"], "limit": 30,
+      "join": {"queue": {"from": ["overpending_tasks", "raw_tasks", "processing_tasks", "buffer_tasks"], "on": "id", "by": "current_item.item_id"},
+               "holder": {"from": "robots", "on": "last_task_id", "by": "current_item.item_id"}},
+      "fields": [
+        {"path": "status", "title": "狀態"},
+        {"path": "station_index", "label": "已走完的站數", "if": "status=RUNNING"},
+        {"path": "station_count", "label": "共幾站"},
+        {"path": "current_item.station", "label": "目前這一站", "name": "node", "if": "status=RUNNING"},
+        {"path": "current_item.item_id", "label": "工作項", "if": "status=RUNNING"},
+        {"path": "current_item.status", "label": "工作項的狀態", "if": "status=RUNNING",
+         "codes": {"DISPATCHED": "已派出、還沒回報完成", "CONFIRMED": "這站已回報完成，下一個週期派下一站"}},
+        {"path": "queue._in", "label": "在 distribute 的", "if": "current_item.item_id",
+         "or": "不在佇列（已 confirm 給車、在等它回報完成，或還沒派出）",
+         "codes": {"overpending_tasks": "OverPending", "raw_tasks": "raw", "processing_tasks": "processing", "buffer_tasks": "buffer"}},
+        {"path": "queue.robot", "label": "配到"},
+        {"path": "holder._key", "label": "手上是這一筆的車"},
+        {"path": "queue.age", "label": "在 raw 等了（秒）"},
+        {"path": "queue.wait", "label": "在逾時區（秒）"},
+        {"path": "current_item.robot_id", "label": "負責的車"},
+        {"path": "current_item.waiting_for_robot", "label": "⏳ 等待機器人"},
+        {"path": "loop", "codes": {"true": "循環"}},
+        {"path": "loop_count", "label": "共幾輪", "or": "∞", "if": "loop"},
+        {"path": "iteration", "label": "已跑完的輪數", "if": "loop"},
+        {"path": "items_done", "label": "完成的工作項"},
+        {"path": "items_total", "label": "已派的工作項"},
+        {"path": "stations", "label": "路線", "name": "node", "sep": " → ", "max": 8}
+      ],
+      "count": "status",
+      "match": ["package_id", "current_item.item_id", "current_item.robot_id"],
+      "state": ["status", "station_index", "current_item.station", "current_item.status", "queue._in", "queue.robot", "holder._key",
+                "current_item.robot_id", "iteration"]
+    },
+    "queue": {
+      "label": "distribute 的佇列", "desc": "distribute 四個佇列裡的每一筆工作項：在哪個佇列、配到的車、那台車手上是不是這一筆、等了多久",
+      "stream": "/api/ws",
+      "ready": {"field": "step_counter", "stop": false, "text": "distribute 沒有回報過狀態（step_counter 0）：distribute 可能沒在跑"},
+      "rows": ["overpending_tasks", "raw_tasks", "processing_tasks", "buffer_tasks"], "key": {"path": "id"}, "limit": 40,
+      "join": {"holder": {"from": "robots", "on": "last_task_id", "by": "id"}},
+      "fields": [
+        {"path": "_in", "title": "佇列", "codes": {"overpending_tasks": "OverPending", "raw_tasks": "raw", "processing_tasks": "processing", "buffer_tasks": "buffer"}},
+        {"path": "robot", "label": "配到"},
+        {"path": "holder._key", "label": "手上是這一筆的車"},
+        {"path": "station", "label": "站", "name": "node"},
+        {"path": "age", "label": "已等（秒）"},
+        {"path": "wait", "label": "在逾時區（秒）"}
+      ],
+      "count": "_in", "match": ["id^", "robot", "station"], "state": ["_in", "robot", "holder._key"]
+    },
+    "fleet": {
+      "label": "distribute 看到的機器人", "desc": "distribute 名冊上的每台：在線、顯示狀態、自報狀態、手上的工作項、下一個點、多久沒有心跳",
+      "stream": "/api/ws", "rows": "robots", "key": {"path": "_key"},
+      "fields": [
+        {"path": "status", "title": "狀態"},
+        {"path": "state", "label": "顯示"},
+        {"path": "real_state", "label": "自報"},
+        {"path": "last_task_id", "label": "手上", "empty": ["None"]},
+        {"path": "target_id", "label": "下一個點", "name": "node"},
+        {"path": "delay", "label": "沒有心跳（秒）", "if": "status=OFFLINE"},
+        {"path": "reserved_for", "label": "保留給工作包"}
+      ],
+      "count": "status", "match": ["_key", "last_task_id^"], "state": ["status", "state", "real_state", "last_task_id"],
+      "note": "電量不在這裡：/<機器人>/robot_state 的 current_state.battery_level（ROS2_topic_echo）"
+    },
+    "log": {
+      "label": "即時畫面的事件", "desc": "即時畫面裡 orchestrtor 與 distribute 最近的事件（文字，每個來源最後 6 則）",
+      "stream": "/api/ws", "rows": ["orchestrtor.events", "events"], "tail": 6, "events": true,
+      "fields": [{"path": "_in", "codes": {"orchestrtor.events": "orchestrtor", "events": "distribute"}}, {"path": "_value"}],
+      "match": ["_value~"],
+      "note": "授權逾時（某台 未回應）：時限內這台沒有接受這一筆的授權——沒回 yes 都算，一直回 no 也是；要知道是根本沒回還是回了 no，聽 /<機器人>/handshake_states（ROS2_topic_echo）"
+    }
+  }
+}

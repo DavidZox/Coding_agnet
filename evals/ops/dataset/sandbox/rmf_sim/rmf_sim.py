@@ -2364,7 +2364,20 @@ class WebConsole(_Api):
         (r"/api/overpending_tasks/([^/]+)", {"DELETE": "cancel_overpending"}),
         (r"/api/tuning", {"GET": "get_tuning", "PUT": "put_tuning"}),
         (r"/api/resources", {"GET": "resources"}), (r"/api/resources/command", {"POST": "resources_command"}),
-        (r"/api/sim_state", {"GET": "sim_state"}), (r"/api/received", {"GET": "received"})))
+        (r"/api/sim_state", {"GET": "sim_state"}), (r"/api/received", {"GET": "received"}), (r"/openapi.json", {"GET": "openapi"})))
+    # FastAPI 預設公開的 API 說明（真的 web_console 是 FastAPI(title=…)，沒關掉 /openapi.json）：只列這裡有做的、真的系統也有的端點，
+    # 說明是我們自己的話；評測自己用的 /api/sim_state、/api/received 不列（api_query 只查這裡列的 GET）。網頁與圖檔照 FastAPI 寫成非 JSON。
+    OPENAPI = (("/", "get", "網頁控制台", "text/html"), ("/api/robots", "get", "名冊上的機器人 id", ""),
+               ("/api/stations", "get", "站點：點的 id 與名稱（不含間格節點）", ""),
+               ("/api/topology", "get", "拓譜圖：點（id、名稱、種類、是不是間格節點）、路段、交通管制區與禁行區、底圖的校準", ""),
+               ("/api/map_info", "get", "場域：map_id、名稱、版本、地圖檔", ""), ("/api/map/image", "get", "底圖（圖檔）", "image/png"),
+               ("/api/send_tasks", "post", "送出工作包（網頁的格式）", ""), ("/api/work_packages", "post", "送出平台格式的工作包", ""),
+               ("/api/work_packages/{package_id}", "get", "一個工作包的紀錄", ""),
+               ("/api/work_packages/{package_id}", "delete", "刪除工作包", ""),
+               ("/api/overpending_tasks/{task_id}", "delete", "刪除逾時區的工作項", ""),
+               ("/api/tuning", "get", "調參：distribute、orchestrtor 與資源監控的參數（目前的值與範圍）", ""),
+               ("/api/tuning", "put", "改調參", ""), ("/api/resources", "get", "資源監控最新的快照與最近的事件", ""),
+               ("/api/resources/command", "post", "資源監控的人工操作", ""))
 
     def do_GET(self):
         if urlparse(self.path).path == "/api/ws" and "websocket" in (self.headers.get("Upgrade") or "").lower():
@@ -2377,6 +2390,14 @@ class WebConsole(_Api):
 
     def robots(self):
         self._send(200, {"robots": SIM.world.robot_ids()})
+
+    def openapi(self):
+        paths = {}
+        for path, method, text, ctype in self.OPENAPI:
+            name = re.sub(r"\W+", "_", f"{method}_{path}").strip("_")
+            paths.setdefault(path, {})[method] = {"summary": text, "description": text, "operationId": name, "responses": {
+                "200": {"description": "Successful Response", "content": {ctype or "application/json": {"schema": {}}}}}}
+        self._send(200, {"openapi": "3.1.0", "info": {"title": "web_console（評測沙盒的 rmf_sim）", "version": "0.1.0"}, "paths": paths})
 
     def _graph(self):
         try:

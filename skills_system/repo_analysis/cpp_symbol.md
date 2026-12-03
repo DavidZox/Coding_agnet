@@ -6,6 +6,7 @@ version: 1.1.0
 answers: ["位置", "內容"]
 topology: {"depends_on": [], "sub_skills": ["code_defs", "search_text", "view_file"]}
 parameters: [{"name": "names", "type": "words", "required": true, "desc": "問題裡的 C++ 名稱：類別、函式、成員、型別、命名空間、節點或設定的名稱（照原文寫，好幾個用「、」分開）", "ask": "要查哪個類別、函式或設定的名稱？"}, {"name": "path", "type": "path", "default": ".", "desc": "範圍：套件或目錄", "fetch": {"tool": "find_file", "args": ["{value}", "."]}}, {"name": "exclude", "type": "names", "desc": "範圍裡不要的子目錄名稱（原文寫「不含 a、b」這種）"}]
+review: {"source": "工作目錄的檔案（照骨架組合現有的技能）", "kind": "通用"}
 ---
 
 # 什麼時候用

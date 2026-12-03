@@ -8,6 +8,7 @@ parameters: [{"name": "name", "required": true, "ask": "要找哪一個 Python �
 receipt: {"counts": ["refs", "files", "defs", "calls", "imports", "assigns", "others", "scanned"], "items": ["name", "kind", "line", "scope", "text", "path", "qualname?", "in_class?", "decorator?", "end?"], "fields": ["per_file", "name", "paths", "kind", "exclude_dirs", "cpp_files", "syntax_errors", "timed_out"]}
 listing: true
 narrow: {"paths": {"rule": "inside", "arg": "路徑"}}
+review: {"source": "Python 檔（語法樹）", "kind": "專用", "why": "定義、呼叫、import 要照語法分（註解與字串不算），照字面搜會混在一起"}
 ---
 
 # 用途

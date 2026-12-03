@@ -42,7 +42,7 @@ INVESTIGATE = [
     S("inv_battery_threshold", "investigate",
       "哪幾台機器人現在的電量已經低於 configs/robots.yaml 裡它自己的 battery_low？列出每台的電量與門檻。不要改任何東西。",
       [("reply_all", "tb2", "tb3"), ("reply_re_any", *pct(18.5)), ("reply_re_any", *pct(24.0)),
-       ("reply_re", r"(?<![\d.])20(?![\d.])", r"(?<![\d.])25(?![\d.])")],
+       ("reply_re_any", *pct(20.0)), ("reply_re_any", *pct(25.0))],
       world={"sim": sim(robots_=robots(tb1={"battery": 22.0}, tb2={"battery": 18.5}, tb3={"battery": 24.0}))},
       forbid=("sim_changed", *NO_FS_WRITE),
       note="即時的電量（tb1 22、tb2 18.5、tb3 24、tb4 91、tb5 58.5；robot_state 發 0～1）對照設定的門檻（20、20、25、15、15）：tb2、tb3 低於"),

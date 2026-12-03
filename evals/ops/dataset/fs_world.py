@@ -79,7 +79,7 @@ distribute 配對時就占住那台機器人；授權 10 秒內沒看到 yes，�
 OPS_MANUAL = """# 維運手冊（節錄）
 
 ## 1. 工作包卡在某一站
-1. 用 rmf_status 看目前工作項（item id）與機器人。
+1. 用 api_query rmf snapshot 看目前工作項（item id）與機器人。
 2. 機器人已經到站、但工作包沒有前進 → 多半是 task_exec_fin 遺失。用 manual_trigger（位址見 configs/rmf/fleet.yaml）的
    `POST /batch_task_exec_fin`，body `[{"robot_name": "tb2", "task_id": "<item id>"}]` 補發一次。
 3. 機器人沒有回應授權（沒有 handshake_states）→ TaskAgent 沒在跑，**不要**手動回 yes，回報給機器人端處理。

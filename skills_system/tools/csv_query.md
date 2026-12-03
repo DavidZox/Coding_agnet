@@ -4,6 +4,7 @@ title: 查 CSV／TSV 表格
 description: 查 CSV／TSV 表格：欄位與筆數、篩選、整體或每一組的最大／最小／平均／總和／筆數、排序；數字由腳本算好，可以排成 Markdown 表格。
 version: 1.1.1
 dependencies: []
+review: {"source": "CSV／TSV 檔", "kind": "通用"}
 ---
 
 # 用途

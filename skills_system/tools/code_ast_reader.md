@@ -6,6 +6,7 @@ version: 2.2.0
 dependencies: []
 parameters: [{"name": "path", "required": true, "fetch": "find_file <檔名>.py"}]
 receipt: {"counts": ["lines", "classes?", "functions?", "constants?", "refs?", "defs?", "calls?", "imports?", "assigns?", "others?"], "items": ["name", "qualname?", "kind", "async?", "line", "decorator?", "end?", "parent?", "private?", "scope?", "text?", "path?", "in_class?"], "fields": ["path", "constants?", "refs?"]}
+review: {"source": "Python 檔（語法樹）", "kind": "專用", "why": "類別、函式的簽名與行號範圍要照語法算，模型從原文數不準"}
 ---
 
 # 用途

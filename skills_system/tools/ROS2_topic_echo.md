@@ -5,6 +5,7 @@ description: 讀取指定 topic 的一筆訊息，或用 --duration 觀察一段
 version: 2.0.1
 dependencies: ["docker", "ros2"]
 live: true
+review: {"source": "ROS 2 的 topic（容器裡的 rclpy 訂閱）", "kind": "通用"}
 ---
 
 # 用途

@@ -5,6 +5,7 @@ description: 列出容器內運行中的 node，標頭算好總數與實際用�
 version: 1.6.0
 dependencies: ["docker", "ros2"]
 live: true
+review: {"source": "ROS 2（ros2 node list）", "kind": "通用"}
 ---
 
 # 用途

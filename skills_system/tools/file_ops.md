@@ -4,6 +4,7 @@ title: 文件與目錄操作
 description: 在本機建目錄、複製、移動／改名、寫入或附加文字檔、取代檔案裡的一段文字；改 YAML 設定檔的一個值用 set；會先請使用者確認。
 version: 2.1.2
 dependencies: []
+review: {"source": "本機的檔案系統", "kind": "通用"}
 ---
 
 # 用途

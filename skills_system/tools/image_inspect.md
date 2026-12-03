@@ -4,6 +4,7 @@ title: 影像檔分析
 description: 對指定路徑的影像檔（截圖、相機快照）依提示詞做視覺模型分析，回傳文字描述。
 version: 1.2.0
 dependencies: ["Pillow", "ollama 多模態模型"]
+review: {"source": "影像檔（視覺模型）", "kind": "通用"}
 ---
 
 # 用途

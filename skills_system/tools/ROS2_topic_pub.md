@@ -4,6 +4,7 @@ title: ROS 2 發布訊息
 description: 對 ROS 2 topic 發布訊息（預設一次）；會影響正在跑的系統，執行前會請使用者確認。
 version: 1.3.0
 dependencies: ["docker", "ros2"]
+review: {"source": "ROS 2 的 topic（發布）", "kind": "通用"}
 ---
 
 # 用途

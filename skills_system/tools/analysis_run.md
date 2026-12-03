@@ -4,6 +4,7 @@ title: 數據分析：事實報告（全部由程式做）
 description: 要回答「這段數據發生了什麼、前後有哪些變化」這類需要同時看 Log 與好幾個 Topic 的問題時用：程式去重 Log、量全部 Topic 的事實、照規則寫重點，成為有編號的事實報告（不判斷原因）；依報告回答。
 version: 4.0.1
 dependencies: []
+review: {"source": "錄製的數據（MCAP 裡的 Log 與全部 Topic）", "kind": "專用", "why": "全部 Topic 的量測、事件與時間上的對照要程式算，錄製檔本身沒有；模型從原始數據算不準"}
 ---
 
 # 用途

@@ -5,6 +5,7 @@ description: 列出主機上所有容器（名稱、狀態、映像檔），第�
 version: 1.3.0
 dependencies: ["docker"]
 live: true
+review: {"source": "Docker（容器清單）", "kind": "通用"}
 ---
 
 # 用途

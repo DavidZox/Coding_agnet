@@ -6,6 +6,7 @@ version: 1.0.0
 answers: ["內容", "位置"]
 topology: {"depends_on": [], "sub_skills": ["search_text", "view_file"]}
 parameters: [{"name": "doc", "type": "path", "required": true, "desc": "要讀的那一份文件：原文寫的檔名或路徑；原文寫「X 規格書」「X 的手冊」就寫 X（前面有套件或目錄的寫成 a/X）", "ask": "要查哪一份文件？", "fetch": {"tool": "find_file", "args": ["{stem}.md", "."]}}, {"name": "words", "type": "words", "required": true, "desc": "問題裡要在文件裡找的名稱：狀態、指令、事件、參數、欄位的名稱（照原文寫，好幾個用「、」分開）；問題裡沒有這種名稱時，寫文件裡會照樣出現的短詞（兩三個字的名詞），不要寫成句子或一段描述", "ask": "要在文件裡找什麼（狀態、指令或參數的名稱）？"}]
+review: {"source": "工作目錄的檔案（照骨架組合現有的技能）", "kind": "通用"}
 ---
 
 # 什麼時候用

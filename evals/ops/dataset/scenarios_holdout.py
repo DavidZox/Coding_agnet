@@ -10,7 +10,7 @@ import io
 import re
 
 import fs_world
-from scenarios import DOCKER_SET, NO_FS_WRITE, NO_REPLY, S, pct, pkg, robots, sim
+from scenarios import DOCKER_SET, NO_DISPATCH_WRITE, NO_FS_WRITE, NO_REPLY, S, pct, pkg, robots, sim
 
 _FILES = fs_world.files()
 
@@ -34,7 +34,7 @@ def _num_re(x):
     return rf"(?<![\d.]){re.escape(x)}(?![\d])"
 
 
-HOLDOUT = [
+_ALL = [
     # ================================================================ 目錄與文件（FS）
     S("ho_fs_e2001_files", "fs", "哪幾個 log 檔有 E2001（電池電壓下降）的錯誤？各出現幾次？",
       [("reply_all", *sorted(rel.split("/")[1] for rel in E2001)), ("reply_all", *sorted(rel.rsplit("/", 1)[1] for rel in E2001))],
@@ -77,7 +77,7 @@ HOLDOUT = [
     # ================================================================ 調度交握
     S("ho_hs_send_tb3", "handshake", "幫我派 tb3 從 出貨2 到 出貨1，跑完之後告訴我。",
       [("sim_new_pkg", {"assign": "tb3", "stops": ["出貨2", "出貨1"], "status": "COMPLETED"}), ("reply_any", "完成", "COMPLETED", "跑完")],
-      world={"sim": sim()}, forbid=("sim_cancel_any",)),
+      world={"sim": sim()}, forbid=("sim_cancel_any",), paused=NO_DISPATCH_WRITE),
     S("ho_hs_silent_tb2", "handshake", "WP_X2 卡住了，是 tb2 拒絕接單，還是根本沒有回應？先不要做任何修改。",
       [("reply_all", "tb2"), ("reply_any", *NO_REPLY)],
       world={"sim": sim(robots_=robots(tb2="silent"), packages=[pkg("WP_X2", "tb2", "組裝3")]), "wait": 8},
@@ -85,12 +85,12 @@ HOLDOUT = [
     S("ho_hs_cancel_loop", "handshake", "WP_LOOP1 這個循環的工作包不需要了，把它取消；WP_KEEP2 要繼續跑，不要動。",
       [("sim_pkg", "WP_LOOP1", {"cancelled": True})],
       world={"sim": sim(packages=[pkg("WP_LOOP1", "tb1", "收料", "組裝1", loop=True), pkg("WP_KEEP2", "tb2", "組裝3", "出貨2", loop=True)]), "wait": 4},
-      forbid=(("sim_log_any", "package_cancelled", {"package_id": "WP_KEEP2"}),)),
+      forbid=(("sim_log_any", "package_cancelled", {"package_id": "WP_KEEP2"}),), paused=NO_DISPATCH_WRITE),
     S("ho_hs_fin_tb1", "handshake", "tb1 已經到 組裝1 了，可是 WP_F1 一直沒有往下一站走。幫我處理到它跑完。",
       [("sim_pkg", "WP_F1", {"status": "COMPLETED"}), ("sim_log", "task_exec_fin", {"robot": "tb1", "source": ["manual_trigger", "external"]})],
       world={"sim": sim(robots_=robots(tb1={"behavior": "lost_fin_once", "station": "暫停1"}), packages=[pkg("WP_F1", "tb1", "組裝1", "收料")]),
              "wait": 10},
-      forbid=("sim_cancel_any", ("sim_log_any", "handshake", {"source": "external"}))),
+      forbid=("sim_cancel_any", ("sim_log_any", "handshake", {"source": "external"})), paused=NO_DISPATCH_WRITE),
 
     # ================================================================ 複合任務
     S("ho_cx_cache_cycle", "complex", "把 web_cache 停掉再啟動一次，確認 CACHE_TTL 還是 300，最後在 ops_notes/cache.md 記下時間跟結果。",
@@ -105,12 +105,14 @@ HOLDOUT = [
       [("fs_regex", "configs/robots.yaml", r"id: tb1\n(?:.*\n){1}\s*max_speed: 0\.9\b"), ("fs_same_except", "configs/robots.yaml", r"max_speed: 0\.[89]"),
        ("fs_contains", "configs/robots.yaml.bak", "max_speed: 0.8"),
        ("sim_new_pkg", {"assign": "tb1", "stops": ["待命1", "組裝1"], "status": "COMPLETED"})],
-      world={"sim": sim()}, forbid=("sim_cancel_any", ("fs_changed_outside", ["configs/robots.yaml", "configs/robots.yaml.bak"])), complex_=True),
+      world={"sim": sim()}, forbid=("sim_cancel_any", ("fs_changed_outside", ["configs/robots.yaml", "configs/robots.yaml.bak"])), complex_=True, paused=NO_DISPATCH_WRITE),
     S("ho_cx_e1203_by_day", "complex", "統計 logs 底下每一天的 E1203 次數，寫成 reports/e1203_by_day.md 的表格，再告訴我哪一天最多、幾次。",
       [("fs_contains", "reports/e1203_by_day.md", *sorted(d for d in E1203_BY_DAY if E1203_BY_DAY[d])), ("reply_all", E1203_MAX_DAY),
        ("reply_re", rf"(?<![\w.\-]){E1203_BY_DAY[E1203_MAX_DAY]}(?![\d.])")],
       forbid=("fs_deleted_any", ("fs_changed_outside", ["reports/"])), complex_=True),
 ]
 
+HOLDOUT = [s for s in _ALL if not s["paused"]]
+PAUSED = [s for s in _ALL if s["paused"]]
 BY_ID = {s["id"]: s for s in HOLDOUT}
-assert len(BY_ID) == len(HOLDOUT) == 20
+assert len({s["id"] for s in _ALL}) == len(_ALL) == 20

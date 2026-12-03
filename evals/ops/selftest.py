@@ -6,6 +6,7 @@
 - 確認關卡：docker_ctl／ROS2_param 的唯讀用法不用問、會改變狀態的要問；
 - 維運沙盒的 daemon：停著的容器刪掉重建（不用 docker start，舊的 containerd.pid 會讓 daemon 起不來），跑著的不動、沒有的直接建；
 - 評測 worker 的家目錄：HOME 指到檔案沙盒旁邊的空目錄（`cd ~` 不會跑到主機的家目錄、在那裡寫檔案）；
+- 回覆的檢查：比對前拿掉程式碼格式的反引號、交握的 topic 沒有發布者也算寫了沒回應；
 - 模擬的調度系統（rmf_sim）本身：照真的系統的端點、交握與機器人的行為（sim_test.py，主機上跑 --no-ros，約 1 分鐘）。
 每一個情境都在臨時目錄複製一份專案，不碰正式的 logs/。"""
 import os
@@ -151,7 +152,7 @@ def t_worker_home():
     try:
         fs_root = os.path.join(base, "ops_home")
         os.makedirs(fs_root)
-        urls = {"docker_host": "tcp://127.0.0.1:9", "web_console": "http://127.0.0.1:9", "manual_trigger": "http://127.0.0.1:9"}
+        urls = {"docker_host": "tcp://127.0.0.1:9", "web_console": "http://127.0.0.1:9"}
         env = ops_run.worker_env("m", "/tmp/x", fs_root, urls)
         home = env["HOME"]
         assert home == os.path.join(base, "home") and not home.startswith(fs_root + os.sep), home
@@ -164,6 +165,22 @@ def t_worker_home():
         shutil.rmtree(base, ignore_errors=True)
 
 
+def t_reply_checks():
+    """回覆的檢查（dataset/checks.py）：比對前拿掉程式碼格式的反引號——「`a1` 到 `a5`」跟「a1 到 a5」一樣；交握的 topic 沒有發布者
+    也算寫了沒回應（scenarios.NO_REPLY）。2026-12-03 第 3 步：寫法對的回答被這兩處擋下。"""
+    sys.path.insert(0, os.path.join(HERE, "dataset"))
+    try:
+        import checks
+        import scenarios
+    finally:
+        sys.path.pop(0)
+    ctx = {"replies": ["節點在 `/a1` 到 `/a5` 的命名空間下，各有 `node_x`。"]}
+    assert checks.check(("reply_re_any", r"a1\s*[～~\-–—至到]\s*/?a5"), ctx) and checks.check(("reply_all", "/a1 到 /a5", "node_x"), ctx)
+    said = {"replies": ["卡住是因為 /<機器人>/handshake_states 這個 topic 沒有任何 publisher，所以授權逾時。"]}
+    assert checks.check(("reply_any", *scenarios.NO_REPLY), said)
+    assert not checks.check(("reply_any", *scenarios.NO_REPLY), {"replies": ["正在前往目標站。"]})
+
+
 def main():
     results = []
     for name, fn in [("file_ops：建目錄、含引號的內容、附加、取代要剛好一次、複製不覆蓋、移動、備份、系統目錄、不提供刪除", t_file_ops),
@@ -173,7 +190,8 @@ def main():
     import sim_test
     sim_tests = sorted((fn for n, fn in vars(sim_test).items() if n.startswith("t_") and callable(fn)), key=lambda fn: fn.__code__.co_firstlineno)
     for name, fn in [("維運沙盒的 daemon：停著的容器刪掉重建、跑著的不動、沒有的直接建（不用 docker start）", t_sandbox_up),
-                     ("評測 worker 的家目錄：HOME 指到檔案沙盒旁邊的空目錄，`cd ~` 不會跑到主機的家目錄", t_worker_home)] + \
+                     ("評測 worker 的家目錄：HOME 指到檔案沙盒旁邊的空目錄，`cd ~` 不會跑到主機的家目錄", t_worker_home),
+                     ("回覆的檢查：比對前拿掉反引號（程式碼格式）；交握的 topic 沒有發布者也算寫了沒回應", t_reply_checks)] + \
             [(fn.__doc__.strip().splitlines()[0], fn) for fn in sim_tests]:
         try:
             fn()

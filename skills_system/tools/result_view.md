@@ -6,6 +6,7 @@ version: 2.0.0
 dependencies: []
 parameters: [{"name": "id", "required": true, "fetch": "result_list"}]
 receipt: {"counts": ["total_lines", "from?", "to?", "sections?"], "items": ["id?", "from?", "to?", "line?", "title?", "lines?"], "fields": ["id", "mode", "clipped_output?"]}
+review: {"source": "harness 的工具結果存檔", "kind": "通用"}
 ---
 
 # 用途

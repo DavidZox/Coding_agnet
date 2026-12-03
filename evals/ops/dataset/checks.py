@@ -14,7 +14,8 @@ import re
 
 
 def _norm(s):
-    return re.sub(r"\s+", " ", (s or "").lower())
+    """比對用：小寫、空白合成一個；程式碼格式的反引號拿掉（「`a` 到 `b`」跟「a 到 b」一樣，2026-12-03 起）。"""
+    return re.sub(r"\s+", " ", (s or "").replace("`", "").lower())
 
 
 def _text(ctx):

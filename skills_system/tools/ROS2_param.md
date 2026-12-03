@@ -5,6 +5,7 @@ description: 查詢 ROS 2 node 的參數（list／get，看執行中的實際值
 version: 1.1.1
 dependencies: ["docker", "ros2"]
 live: true
+review: {"source": "ROS 2 的參數（ros2 param）", "kind": "通用"}
 ---
 
 # 用途

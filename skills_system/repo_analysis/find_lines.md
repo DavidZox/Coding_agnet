@@ -6,6 +6,7 @@ version: 1.0.0
 answers: ["位置", "內容", "數量"]
 topology: {"depends_on": [], "sub_skills": ["search_text"]}
 parameters: [{"name": "keyword", "type": "text", "required": true, "desc": "要找的那段文字（錯誤碼、訊息裡的字、設定的鍵；不分大小寫）", "ask": "要找哪一段文字（錯誤碼、訊息裡的字、設定的鍵）？"}, {"name": "files", "type": "glob", "desc": "只看哪些檔案：檔案名稱的寫法（例如 *.log、*.yaml）"}, {"name": "path", "type": "path", "default": ".", "desc": "範圍：目錄或一個檔案", "fetch": {"tool": "find_file", "args": ["{value}", "."]}}, {"name": "exclude", "type": "names", "desc": "範圍裡不要的子目錄名稱（原文寫「不含 a、b」這種）"}]
+review: {"source": "工作目錄的檔案（照骨架組合現有的技能）", "kind": "通用"}
 ---
 
 # 什麼時候用

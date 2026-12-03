@@ -4,6 +4,7 @@ title: 影像的切塊放大
 description: 在影像檔上找小東西、看清楚某一部分：程式把圖切成有編號的格子，模型挑要放大的、一層一層放大後回答；框的位置換回原圖的像素（site_map 的局部圖換成地圖座標）。
 version: 1.2.0
 dependencies: ["Pillow", "ollama 多模態模型（VISION_MODEL，沒設用 gemma4:26b）"]
+review: {"source": "影像檔（視覺模型）", "kind": "專用", "why": "小東西與位置要程式切塊、編號、放大、換回原圖的座標；整張縮小給模型看會漏"}
 ---
 
 # 用途

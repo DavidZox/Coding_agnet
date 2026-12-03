@@ -5,6 +5,7 @@ description: 找出（--discover）或確認容器裡的 ROS 2 Workspace 並記�
 version: 2.0.0
 dependencies: ["docker", "ros2"]
 live: true
+review: {"source": "容器裡的 ROS 2 Workspace", "kind": "通用"}
 ---
 
 # 用途

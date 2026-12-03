@@ -7,7 +7,7 @@
                                                   #   真實專案（交辦與領域 session；26b、e4b，30 題 ×3）、
                                                   #   維運的檔案與調查（26b 23 個：檔案 12、保留組的檔案 4、調查與報告 7）
     python3 evals/phase_check.py --tools          # 凍結的工具（選用，2026-11 起不再開發）：技能接沙盒、容器技能、數據技能實機、數據分析回歸
-    python3 evals/phase_check.py --tools --model  # 再加上維運的其他情境（26b 54 個：容器、ROS 2、調度交握、複合任務與它們的保留組）
+    python3 evals/phase_check.py --tools --model  # 再加上維運的其他情境（26b 40 個，停用的 14 個不跑：容器、ROS 2、調度交握、複合任務與它們的保留組）
     python3 evals/phase_check.py --only ops,extract --model     # 只跑某幾項（名稱見 summary.md 的第一欄括號）
     python3 evals/phase_check.py --compare <結果目錄> [...]      # 不跑，只拿已經跑好的結果跟基準比（維運、主對話、提煉、第 1 級修正、真實專案、數據分析回歸）
     python3 evals/phase_check.py --save-baseline <結果目錄> [...]  # 階段 commit 之後，用這幾次的結果更新基準（同一種的多個目錄合成一份）
@@ -117,7 +117,7 @@ def suite_tools(only):
     want = lambda k: not only or k in only   # noqa: E731
     if want("skills_sandbox"):
         rc, out = run([PY, "evals/ops/dataset/sandbox/sandbox.py", "up"], timeout=1800)
-        r = selftest("skills_sandbox", "調度技能接沙盒（RMF_TEST_SANDBOX=1）", ["evals/skills/selftest.py", "rmf"], env={"RMF_TEST_SANDBOX": "1"})
+        r = selftest("skills_sandbox", "API 查詢接沙盒的調度系統（RMF_TEST_SANDBOX=1）", ["evals/skills/selftest.py", "api"], env={"RMF_TEST_SANDBOX": "1"})
         docker("stop", "cah_ops_dind")
         res.append(r if rc == 0 else dict(r, error=f"沙盒起不來：{out[-400:]}"))
     if want("containers_sandbox"):
@@ -407,6 +407,22 @@ def from_dirs(dirs):
 
 
 # ================================================================ 基準
+def active_scenarios(kind):
+    """現在有效的情境（存基準時只留這些）：維運＝evals/ops/run.py --set all 的三組（停用的在各檔的 PAUSED，不算），
+    主對話＝evals/chat/run.py 的兩組（main、robust）。"""
+    if kind == "chat":
+        from chat.scenarios import SCENARIO_BY_ID   # 跟維運的 scenarios.py 同名，用套件的名稱讀才不會混
+        return set(SCENARIO_BY_ID)
+    sys.path.insert(0, os.path.join(HERE, "ops", "dataset"))
+    try:
+        import scenarios
+        import scenarios_holdout
+        import scenarios_inv
+    finally:
+        sys.path.pop(0)
+    return {s["id"] for s in scenarios.SCENARIOS + scenarios_holdout.HOLDOUT + scenarios_inv.INVESTIGATE}
+
+
 def load_baseline(name):
     p = os.path.join(BASE, f"{name}.json")
     if not os.path.exists(p):
@@ -495,8 +511,9 @@ def compare_chat(r):
         elif s["passed"] / s["runs"] + 0.34 < b["passed"] / b["runs"]:
             notes.append(f"{sc}：{s['passed']}/{s['runs']}（基準 {b['passed']}/{b['runs']}）")
     p, n = sum(s["passed"] for s in r["per"].values()), sum(s["runs"] for s in r["per"].values())
-    bp, bn = sum(b["passed"] for b in base.values()), sum(b["runs"] for b in base.values())
-    return f"{p}/{n}", (f"{bp}/{bn}" if base else "（沒有基準）"), ("⚠️" if notes else "✅"), notes
+    same = [base[sc] for sc in r["per"] if sc in base]   # 基準的總分只算這次也有跑的情境（只跑幾個情境時才比得準）
+    bp, bn = sum(b["passed"] for b in same), sum(b["runs"] for b in same)
+    return f"{p}/{n}", (f"{bp}/{bn}（同一組情境）" if same else "（沒有基準）"), ("⚠️" if notes else "✅"), notes
 
 
 def compare_extract(r):
@@ -587,21 +604,27 @@ def save_baseline(results, label):
             json.dump(data, f, ensure_ascii=False, indent=1, sort_keys=True)
             f.write("\n")                      # 檔尾留換行（跟手改的基準一樣，diff 才乾淨）
         print(f"基準已更新：evals/baselines/{name}.json")
+
+    def merged(old_per, new_per, kind):
+        """維運與主對話：只換這次有跑的情境（只跑一部分時不會蓋掉其他情境的基準），每個情境記下是哪一次更新的；
+        停用、刪掉的情境拿掉（之後恢復時當成新情境重新量，不跟以前的技能比）。"""
+        per = dict(old_per or {})
+        per.update({sc: dict(st, since=f"{label}（{stamp}）") for sc, st in new_per.items()})
+        active = active_scenarios(kind)
+        return {sc: st for sc, st in per.items() if sc in active}
     for r in results:
         if r.get("error") or r.get("skipped"):
             continue
-        if r["kind"] == "ops":
-            # 只換這次有跑的情境（只跑一部分時不會蓋掉另一部分的基準）；每個情境記下每一次的結果與是哪一次更新的
+        if r["kind"] == "ops":   # 每個情境另記每一次的結果（results），總分跟同一組情境比
             name = f"ops_{OPS_MODEL.replace(':', '-')}"
             old = load_baseline(name) or {}
-            per = dict((old.get("current") or {}).get("per") or {})
-            for sc, st in r["per"].items():
-                per[sc] = dict(st, since=f"{label}（{stamp}）")
-            old["current"] = {"label": label, "date": stamp, "dirs": [os.path.basename(d) for d in r["dirs"]], "per": per}
+            old["current"] = {"label": label, "date": stamp, "dirs": [os.path.basename(d) for d in r["dirs"]],
+                              "per": merged((old.get("current") or {}).get("per"), r["per"], "ops")}
             write(name, old)
         elif r["kind"] == "chat":
-            write(f"chat_{CHAT_MODEL.replace(':', '-')}", {"label": label, "date": stamp, "dirs": [os.path.basename(d) for d in r["dirs"]],
-                                                           "per": r["per"]})
+            name = f"chat_{CHAT_MODEL.replace(':', '-')}"
+            write(name, {"label": label, "date": stamp, "dirs": [os.path.basename(d) for d in r["dirs"]],
+                         "per": merged((load_baseline(name) or {}).get("per"), r["per"], "chat")})
         elif r["kind"] == "extract":
             old = load_baseline("extract") or {"models": {}}
             old["models"][r["model"]] = r["per"]
