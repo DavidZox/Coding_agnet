@@ -1150,3 +1150,30 @@ def t_run_shell_unit():
     assert r.rc == 0 and lines == [b"a", b"b"] and "err" in r.err and not r.timed_out, (r.rc, lines, r.err)
     r = run_shell(["definitely_not_a_cmd_zz"], 5)
     assert r.spawn_error is not None and r.rc is None
+
+
+def t_fs_root_limit():
+    """可用的範圍（HARNESS_FS_ROOT，評測時設定；設計筆記 2.143）：範圍外的路徑讀、切目錄、寫、本機指令都不執行，下一步帶回工作目錄；
+    連結指到範圍外的、.. 跳出去的也算外面；範圍外的名稱不出現在相近路徑的建議裡；範圍裡照舊；沒設就不限制"""
+    d, out = _tmp(), _tmp()
+    _w(d, "a.txt", "hello\n")
+    secret = _w(out, "secret_zq.txt", "s3cret\n")
+    os.symlink(secret, os.path.join(d, "link.txt"))
+    lim = {"HARNESS_FS_ROOT": d}
+    for name, args in (("cat_cmd.py", [secret]), ("ls_cmd.py", [out]), ("cd_cmd.py", [out]), ("grep_cmd.py", ["s3cret", out]),
+                       ("find_file_cmd.py", ["secret", out]), ("cat_cmd.py", ["link.txt"]),
+                       ("cat_cmd.py", [f"../{os.path.basename(out)}/secret_zq.txt"]), ("csv_query_cmd.py", [secret]),
+                       ("cat_cmd.py", [os.path.join(out, "secret_zz.txt")])):
+        o = run(name, *args, d=d, **lim)
+        assert_error(o, "不在可以使用的範圍裡", f"CURRENT_WORKING_DIRECTORY：{d}")
+        assert "secret_zq" not in o.split("下一步", 1)[1] and "s3cret" not in o, (name, o)
+    assert "容器 box1 裡的檔案用 docker_runcmd" in run("ls_cmd.py", out, d=d, TARGET_CONTAINER="box1", **lim)
+    assert run("cat_cmd.py", "a.txt", d=d, **lim).startswith("[PASS]")
+    assert run("cat_cmd.py", secret, d=d).startswith("[PASS]"), "沒設範圍就不限制"
+    assert_error(run_raw("file_ops_cmd.py", f'write {os.path.join(out, "new.txt")} --text "x"', d, **lim), "不在可以使用的範圍裡")
+    assert not os.path.exists(os.path.join(out, "new.txt"))
+    o = run("host_runcmd_cmd.py", f"cat {secret}", d=d, **lim)
+    assert_error(o, "不在可以使用的範圍裡")
+    assert "s3cret" not in o, o
+    o = run("host_runcmd_cmd.py", "cat a.txt 2> /dev/null; echo /cmd_vel", d=d, **lim)
+    assert o.startswith("[PASS]") and "hello" in o and "/cmd_vel" in o, "範圍裡的檔案、/dev/null、不存在的 / 開頭的字照常執行：" + o

@@ -434,6 +434,8 @@ def t_rmf_resources():
         # 「在動」也包含還沒出發的、反覆核准又收回是授權沒被接受；robot_state 的路線與下一個點不是停的站、要去的站
         assert "（讀法：「在動或拿著工作項」也包含手上有工作項、還沒出發的" in out and "（讀法：同一個工作項一再 STATION_GRANTED 又 GRANT_DROPPED" in out, out
         assert "sequence.workstations 是路線（閒著時是空的）、current_state.target_id 是路線上的下一個點" in out, out
+        # 反覆核准又收回的下一步寫出來：聽交握分出沒回還是回 no（s5 有 2 次看到這裡就回報、沒聽，設計筆記 2.142）
+        assert "要知道是根本沒回還是一直回 no，聽 /<機器人>/handshake_states（ROS2_topic_echo）" in out, out
         assert_error(sim.q("rmf", "robots", "tb9"), "沒有跟「tb9」相關的", "相近的", "下一步")
 
 
@@ -459,6 +461,9 @@ def t_rmf_snapshot():
             assert sec in out, (sec, out)
         assert out.index("- WP_C3：RUNNING") < out.index("- WP_A：COMPLETED"), "RUNNING 要在前"
         assert "（讀法：授權逾時（某台 未回應）：時限內這台沒有接受這一筆的授權" in out, "事件那一段後面要印授權逾時的意思：" + out
+        # 工作包那一段的讀法：processing 卻沒有手上是這一筆的車＝配到的車在忙或離線，下一步看那台車（s5 有 3 次只看工作包就回報，設計筆記 2.142）
+        assert "（讀法：工作項在 processing、卻沒有「手上是這一筆的車」：配到的車在忙別的或離線" in out, out
+        assert "配到的車在做什麼看 api_query rmf resources <車>" in out, out
         assert_error(sim.q("rmf", "packages", "WP_C"), "沒有跟「WP_C」相關的", "相近的", "WP_C3", "下一步")
         item = sim.current_item("WP_C3")
         out = sim.q("rmf", "snapshot", item)

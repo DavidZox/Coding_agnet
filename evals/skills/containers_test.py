@@ -8,14 +8,19 @@ ROS2_domain_id／ROS2_topic_list／ROS2_node_list／ROS2_node_info／ROS2_param�
 
 沒有在跑就略過。測試自己在裡面建 cahsk<RUN>_* 容器（ubuntu:24.04、busybox、cahtest/rmf_sim:jazzy；RUN 每次執行不同，好幾個程序同時跑
 這一組也不會互相刪掉容器），rmf_sim 用自己的 ROS_DOMAIN_ID；最後一個情境清掉這次建的容器。
+rmf_sim 是照真的調度系統重做的模擬系統（4afc67d）：跟維運評測一樣放進評測的世界（地圖套件）與名冊五台的設定再啟動（api_test 的
+eval_world、fleet），node 照真的系統（/distribute、/orchestrtor、/registry、/<機器人>/task_agent…）。發布的測試用測試自己開的訂閱端，
+不碰模擬系統的狀態。
 """
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
+from api_test import eval_world, fleet
 from selftest import SCRIPTS, Skip, assert_error, first_line, run_script
 
 sys.path.insert(0, SCRIPTS)
@@ -244,6 +249,39 @@ def t_split_container_arg():
         os.environ.pop("TARGET_CONTAINER", None)
 
 
+def t_runcmd_ros_env():
+    """docker_runcmd 用到 ros2 時跟其他 ROS 2 技能一樣：bash -ic、先載入 ROS 2 環境（以前 bash -c，照提示寫的 `timeout 5s ros2 …` 找不到 ros2）；
+    沒用到的照舊；timeout 找不到 ros2 的錯誤也給「先 source」的下一步"""
+    for c in ("ros2 topic list", "ROS_DOMAIN_ID=7 timeout 5s ros2 topic echo /x --once", "cd /ws && ros2 run a b", "(ros2 node list)",
+              "echo a; ros2 param list"):
+        assert runcmd.uses_ros2(c), c
+    for c in ("ls ros2_ws", "cat /opt/ros/jazzy/setup.bash", "echo ros2_x", "ls /usr/bin/ros2x"):
+        assert not runcmd.uses_ros2(c), c
+    script = runcmd.build_script("echo $CAH_T", "/", "t3st", "export CAH_T=7; ")
+    assert script.index("export CAH_T=7") < script.index("__CAH_START_t3st__")
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+    assert runcmd.split_trailer(r.stdout, "t3st")[0].strip() == "7", r.stdout
+    seen = []
+
+    def fake_exec(container, script, timeout, *, interactive=False, input_text=None, need_bash=False):
+        tag = re.search(r"__CAH_START_(\w+)__", script).group(1)
+        seen.append((script, interactive, need_bash))
+        return {"rc": 0, "out": f"__CAH_START_{tag}__/\nok\n__CAH_END_{tag}__/\n", "err": "", "elapsed": 0.1, "kind": "ok",
+                "shell": "bash", "inner": True, "launch_error": None}
+    real = runcmd.exec_in_container
+    runcmd.exec_in_container = fake_exec
+    try:
+        assert runcmd.run_in_container("c1", "timeout 5s ros2 topic list").startswith("[PASS]")
+        assert runcmd.run_in_container("c1", "ls /").startswith("[PASS]")
+    finally:
+        runcmd.exec_in_container = real
+    (s1, i1, b1), (s2, i2, b2) = seen
+    assert i1 and b1 and dc.ros2_env_prefix("c1").strip() in s1, "用到 ros2：bash -ic、載入 ROS 2 環境"
+    assert not i2 and not b2 and "/opt/ros" not in s2, "沒用到 ros2：照舊 bash -c、不載入"
+    msg = dc.explain_error("timeout: failed to run command ‘ros2’: No such file or directory", "c1")
+    assert msg and "source /opt/ros/$ROS_DISTRO/setup.bash" in msg, msg
+
+
 def t_ros_env():
     """ROS 2 環境：確認過的 Workspace 只用在同一個容器（根目錄或 install 都認）；回報的 domain 一行解析得出來"""
     old = {k: os.environ.get(k) for k in ("ROS2_WORKSPACE", "ROS2_WORKSPACE_CONTAINER")}
@@ -447,17 +485,32 @@ def _box():
 
 
 def _rmf():
+    """評測的調度模擬系統：建好容器、放進評測的世界與名冊五台的設定（維運評測的 sandbox.reset 也這樣做）再啟動，等 distribute 與五台的
+    task_agent 都看得到。"""
     _need_image("cahtest/rmf_sim:jazzy")
     if "rmf" not in _STATE:
-        _fresh(P + "rmf", "-e", f"ROS_DOMAIN_ID={DOMAIN}", "cahtest/rmf_sim:jazzy")
+        name = P + "rmf"
+        _fresh(name, "-e", f"ROS_DOMAIN_ID={DOMAIN}", "cahtest/rmf_sim:jazzy", start=False)
+        with tempfile.TemporaryDirectory(prefix="cahsk_rmf_") as tmp:
+            eval_world(os.path.join(tmp, "world"))
+            cfg = os.path.join(tmp, "config.json")
+            with open(cfg, "w", encoding="utf-8") as f:
+                json.dump({"map_dir": "/opt/rmf_sim/world", "robots": fleet(), "packages": [], "params": {}}, f, ensure_ascii=False)
+            for src, dst in ((cfg, "/opt/rmf_sim/config.json"), (os.path.join(tmp, "world"), "/opt/rmf_sim/world")):
+                r = _sd("cp", src, f"{name}:{dst}")
+                assert r.returncode == 0, r.stderr
+        r = _sd("start", name)
+        assert r.returncode == 0, r.stderr
+        want = {"/distribute", *(f"/{x['id']}/task_agent" for x in fleet())}
         for _ in range(40):
-            r = _sd("exec", P + "rmf", "bash", "-ic", "ros2 node list", timeout=30)
-            if "/resource_allocator" in r.stdout:
+            r = _sd("exec", name, "bash", "-ic", "ros2 node list", timeout=30)
+            if want <= set(r.stdout.split()):
                 break
             time.sleep(1)
         else:
-            raise AssertionError("rmf_sim 的 node 30 秒內沒有起來")
-        _STATE["rmf"] = P + "rmf"
+            logs = _sd("logs", "--tail", "20", name).stderr
+            raise AssertionError(f"rmf_sim 的 node 沒有起來（要有 {sorted(want)}）：{r.stdout[-300:]}｜log：{logs[-600:]}")
+        _STATE["rmf"] = name
     return _STATE["rmf"]
 
 
@@ -605,11 +658,11 @@ def t_ros2_lists_live():
     out = _script("ROS2_topic_list_cmd.py", rmf)
     assert re.search(r"^## /tb1（4 項）$", out, re.M) and "根命名空間" in out, out
     out = _script("ROS2_node_list_cmd.py", "--filter", "agent", target=rmf)
-    assert "其中含「agent」的 3 個" in first_line(out), out
-    out = _script("ROS2_node_info_cmd.py", "resource_allocator", target=rmf)
-    assert first_line(out).startswith("[PASS] 節點 /resource_allocator") and "## 訂閱" in out and "get_parameters" not in out, out
-    out = _script("ROS2_node_info_cmd.py", "/resource_alocator", target=rmf)
-    assert_error(out, "相近的：/resource_allocator")
+    assert "其中含「agent」的 5 個" in first_line(out), out
+    out = _script("ROS2_node_info_cmd.py", "distribute", target=rmf)
+    assert first_line(out).startswith("[PASS] 節點 /distribute") and "## 訂閱" in out and "get_parameters" not in out, out
+    out = _script("ROS2_node_info_cmd.py", "/distribte", target=rmf)
+    assert_error(out, "相近的：/distribute")
     out = _script("ROS2_node_list_cmd.py", "costmap", target=rmf)
     assert_error(out, "--filter costmap")
     _sd("exec", rmf, "bash", "-c", "echo 'export ROS_DOMAIN_ID=3' >> /root/.bashrc")
@@ -625,29 +678,39 @@ def t_ros2_lists_live():
 def t_ros2_param_live():
     """ROS2_param：get 的型別、set 型別錯的原因與下一步、唯讀參數、找不到 node／參數附相近的名稱"""
     rmf = _rmf()
-    out = _script("ROS2_param_cmd.py", "get", "resource_allocator", "authorize_timeout_sec", target=rmf)
-    assert re.search(r"authorize_timeout_sec（執行中的值；.*）：[\d.]+（Double）", first_line(out)), out
-    out = _script("ROS2_param_cmd.py", "set", "/resource_allocator", "authorize_timeout_sec", "12", target=rmf)
+    # 機器人的 task_agent 的 waiting_timeout_sec（Double，同真的 TaskAgent；模擬系統不讀它，改了不影響沙盒）
+    out = _script("ROS2_param_cmd.py", "get", "tb1/task_agent", "waiting_timeout_sec", target=rmf)
+    assert re.search(r"waiting_timeout_sec（執行中的值；.*）：[\d.]+（Double）", first_line(out)), out
+    out = _script("ROS2_param_cmd.py", "set", "/tb1/task_agent", "waiting_timeout_sec", "12", target=rmf)
     assert_error(out, "Wrong parameter type", "12.0", "目前的值")
-    out = _script("ROS2_param_cmd.py", "set", "/resource_allocator", "authorize_timeout_sec", "11.5", target=rmf)
+    out = _script("ROS2_param_cmd.py", "set", "/tb1/task_agent", "waiting_timeout_sec", "11.5", target=rmf)
     assert out.startswith("[PASS] 已設定") and "再讀一次的值：11.5" in out, out
-    out = _script("ROS2_param_cmd.py", "set", "/resource_allocator", "start_type_description_service", "false", target=rmf)
+    out = _script("ROS2_param_cmd.py", "set", "/tb1/task_agent", "start_type_description_service", "false", target=rmf)
     assert_error(out, "read-only", "唯讀")
-    out = _script("ROS2_param_cmd.py", "get", "/resource_allocator", "authorize_timeout", target=rmf)
-    assert_error(out, "相近的：authorize_timeout_sec")
-    out = _script("ROS2_param_cmd.py", "list", "/resource_alocator", target=rmf)
-    assert_error(out, "相近的：/resource_allocator")
-    out = _script("ROS2_param_cmd.py", "list", "/resource_allocator", target=rmf)
-    assert re.match(r"\[PASS\] /resource_allocator 有 \d+ 個參數", out) and "authorize_timeout_sec" in out, out
+    out = _script("ROS2_param_cmd.py", "get", "/tb1/task_agent", "waiting_timeout", target=rmf)
+    assert_error(out, "相近的：waiting_timeout_sec")
+    out = _script("ROS2_param_cmd.py", "list", "/tb1/task_agnet", target=rmf)
+    assert_error(out, "相近的：/tb1/task_agent")
+    out = _script("ROS2_param_cmd.py", "list", "/tb1/task_agent", target=rmf)
+    assert re.match(r"\[PASS\] /tb1/task_agent 有 \d+ 個參數", out) and "waiting_timeout_sec" in out, out
 
 
 def t_ros2_pub_live():
     """ROS2_topic_pub：topic 自動補 /、型別錯、訂閱端的型別跟發布的不同（說清楚是型別，不是 QoS）、欄位的型別對不上就不發布、沒有訂閱者時不會卡到逾時"""
     rmf = _rmf()
-    # rmf_sim 的 orchestrtor 訂閱 /distribute_ui_state（std_msgs/String，收到不做事）——發布不會改變沙盒的狀態
-    out = _script("ROS2_topic_pub_cmd.py", "distribute_ui_state", "std_msgs/msg/String", "{data: hi}", target=rmf)
-    assert out.startswith("[PASS] 已對 /distribute_ui_state（std_msgs/msg/String）發布 1 次（訂閱者 1 個"), out
-    # /incoming_tasks 的訂閱端是 fih_rmf_msgs/msg/StationTask（同真的 fih_rmf_system）：發 String 配對不上，要說是型別不同
+    # 測試自己開一個 std_msgs/String 的訂閱端（模擬系統的 topic 都是調度系統的訊息、收到會改狀態）——發布不碰沙盒的狀態
+    _sd("exec", "-d", rmf, "bash", "-ic", "ros2 topic echo /cahsk_chatter std_msgs/msg/String > /dev/null")
+    for _ in range(30):
+        r = _sd("exec", rmf, "bash", "-ic", "ros2 topic info /cahsk_chatter", timeout=30)
+        if "Subscription count: 1" in r.stdout:
+            break
+        time.sleep(1)
+    else:
+        raise AssertionError(f"測試的訂閱端沒有起來：{r.stdout[-300:]}{r.stderr[-300:]}")
+    out = _script("ROS2_topic_pub_cmd.py", "cahsk_chatter", "std_msgs/msg/String", "{data: hi}", target=rmf)
+    assert out.startswith("[PASS] 已對 /cahsk_chatter（std_msgs/msg/String）發布 1 次（訂閱者 1 個"), out
+    # /incoming_tasks 的訂閱端（distribute）是 fih_rmf_msgs/msg/StationTask（同真的 fih_rmf_system）：發 String 配對不上，要說是型別不同
+    # （型別不同不發布，模擬系統收不到）
     out = _script("ROS2_topic_pub_cmd.py", "/incoming_tasks", "std_msgs/msg/String", "{data: hi}", target=rmf)
     assert_error(out, "型別是 fih_rmf_msgs/msg/StationTask", "型別不同不會配對", "ros2 interface show")
     out = _script("ROS2_topic_pub_cmd.py", "/incoming_tasks", "std_msgs/msg/Strin", "{data: hi}", target=rmf)
@@ -656,7 +719,7 @@ def t_ros2_pub_live():
     assert_error(out, "欄位")
     # 字串欄位給了布林（沒加引號的 yes 在 YAML 也是布林）：發布前就擋下，說明欄位的型別與要加引號——以前 ros2 照樣發布、回 [PASS]
     for data in ("{data: true}", "{data: yes}"):
-        out = _script("ROS2_topic_pub_cmd.py", "distribute_ui_state", "std_msgs/msg/String", data, target=rmf)
+        out = _script("ROS2_topic_pub_cmd.py", "cahsk_chatter", "std_msgs/msg/String", data, target=rmf)
         assert_error(out, "data 是字串（string），給的是布林 true", "這次沒有發布", "加引號", "data（string）")
     t0 = time.time()
     out = _script("ROS2_topic_pub_cmd.py", "/cahsk_nobody", "std_msgs/msg/String", "{data: x}", target=rmf)

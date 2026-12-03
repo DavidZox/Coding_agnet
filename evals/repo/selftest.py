@@ -153,6 +153,9 @@ def t_answers_match_snapshot():
 def t_runner_safety():
     env = run.worker_env("m", "/tmp/x", "/tmp/src")
     assert env["OPS_FS_ROOT"] == "/tmp/src" and env["EVAL_MODEL"] == "m"
+    # 可用的範圍（設計筆記 2.143）：解開的快照（題目的工作目錄往上 snapshot.SRC 的層數）與家目錄，不含主機的家目錄
+    env = run.worker_env("m", "/tmp/x", os.path.join("/tmp/snap", snapshot.SRC))
+    assert env["HARNESS_FS_ROOT"].split(os.pathsep) == ["/tmp/snap", "/tmp/x_home"], env["HARNESS_FS_ROOT"]
     for k, v in run.UNREACHABLE.items():
         assert env[k] == v and ":9" in v, (k, v)
     names = set()
@@ -574,7 +577,7 @@ def main():
              ("真實回覆（第一次試跑與最終量測、第 14 步判為評測太嚴的，人看過的）維持原來的判斷：引用列裡的分支編號、記同一個事件的分支、分行列行號、說法不同", t_real_replies),
              ("answers.json 的形狀：30 題、五種各 5＋1、跟快照的版本一致", t_answers_shape),
              ("answers.json 跟快照算出來的一樣；快照唯讀、不解開指到外面的連結", t_answers_match_snapshot),
-             ("跑評測時碰不到真的容器與調度系統、主機的家目錄；確認關卡一律拒絕", t_runner_safety),
+             ("跑評測時碰不到真的容器與調度系統、主機的家目錄；本機檔案技能只能用快照與它的家目錄；確認關卡一律拒絕", t_runner_safety),
              ("核對改了之後用存下來的回覆重新計分（不跑模型），寫回 runs.jsonl 與報表", t_rescore),
              ("沒過的分層：每一項到第一個沒出現的層，一題取最前面的，列出交辦的子目標", t_layers),
              ("邊界評估：題目怎麼給目標、上下文與上限、沒過的類別（找與讀照層、「做」照站）、做對／照實說／做錯、「做」的回覆檢查重算、保留組只印數字", t_boundary),

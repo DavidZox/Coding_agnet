@@ -9,6 +9,7 @@
 現在：指令原樣交給 bash（不加任何東西）；不讀標準輸入、不開分頁器與編輯器（要互動的指令直接失敗並說明）；逾時或指令結束時
 結束整個程序群組、保留已經收到的輸出；--timeout 放在最前面或最後面都可以；exit code 1 的 grep／diff／test 照實說是「沒找到／
 有差異／條件不成立」；常見的失敗（找不到指令、權限、要互動、語法錯誤）附下一步。指令裡的 cd 只在這一次有效。
+可用的範圍有設時（評測，_path_common 8），指令裡寫到範圍外的現有路徑就不執行（outside_path）。
 """
 import os
 import re
@@ -16,6 +17,7 @@ import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _path_common as pc  # noqa: E402
 from _shell_common import protect_tail, rejoin_args, run_shell  # noqa: E402
 
 DEFAULT_TIMEOUT_SECONDS = 120
@@ -133,9 +135,31 @@ def _diagnose(rc, text, command):
     return ("", "看下面的輸出找原因、修正指令再試；看不出原因就把錯誤訊息告訴使用者")
 
 
+def outside_path(command):
+    """可用的範圍有設時（評測；_path_common 8）：指令裡寫到的、存在的路徑（絕對路徑、~ 開頭、含 .. 的；--選項=路徑 也算）在範圍外 →
+    那一則 [ERROR]，否則 None。不存在的不算（ROS 2 的 topic 名稱也是 / 開頭）；/dev/null 這類裝置照收。"""
+    if not pc.fs_roots():
+        return None
+    try:
+        words = shlex.split(command, comments=True)
+    except ValueError:
+        words = command.split()
+    for w in words:
+        w = w.split("=", 1)[1] if w.startswith("-") and "=" in w else w
+        if w in ("/dev/null", "/dev/stdout", "/dev/stderr") or not (w.startswith(("/", "~", "$HOME", "${HOME}")) or ".." in w.split("/")):
+            continue
+        p = os.path.abspath(os.path.join(os.getcwd(), pc.expand(w)))
+        if os.path.lexists(p) and pc.outside_error(p):
+            return pc.outside_error(p)
+    return None
+
+
 def run_host_cmd(command, timeout=DEFAULT_TIMEOUT_SECONDS):
     one_line = command.replace("\r", "").replace("\n", " ↵ ")      # 多行的指令（heredoc）在標頭裡排成一行
     shown = one_line if len(one_line) <= 200 else one_line[:200] + "…"
+    outside = outside_path(command)
+    if outside:
+        return outside
     r = run_shell(command, timeout, cwd=os.getcwd(), merge_stderr=True, head_bytes=HEAD_BYTES, tail_bytes=TAIL_BYTES)
     if r.spawn_error:
         return f"[ERROR] 沒辦法啟動 bash：{r.spawn_error}。下一步：把這個錯誤告訴使用者。"

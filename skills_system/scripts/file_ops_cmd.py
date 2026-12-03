@@ -159,6 +159,9 @@ def _resolve(path):
         return None, (f"[ERROR] 「{path}」不是路徑（不認識的選項）。下一步：照用法寫，內容用 --text／--old／--new 給，"
                       f"路徑不要以 - 開頭。\n{USAGE}")
     p = os.path.abspath(pc.expand(path))
+    outside = pc.outside_error(p)          # 可用的範圍（評測時設定；_path_common 8）
+    if outside:
+        return None, outside
     if any(p == f or p.startswith(f + "/") for f in _FORBIDDEN_PREFIXES):
         return None, f"[ERROR] 不能在系統目錄操作：{p}。下一步：改寫到工作目錄底下或使用者的家目錄；系統設定請使用者自己改。"
     return p, None

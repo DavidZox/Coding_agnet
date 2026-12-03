@@ -5,12 +5,12 @@
 
 | 檔案 | 內容 | 目前的來源 |
 |---|---|---|
-| `offline.json` | 各組自我測試的通過數（`skills`、`chat_selftest`、`extract_selftest`、`ops_selftest`、`analysis_selftest`、`repo_selftest`、`edg_selftest`、`domain_selftest`、`integrity`；凍結的工具另有 `skills_sandbox`、`containers_sandbox`、`data_live`、`tools_live:<數據>`） | 每一項的來源寫在 offline.json 那一項的 `label`（程式加上日期）；最近的是 `domain_selftest` 52（選技能時寫了別的領域照改選處理、「一模一樣」連同執行時的狀態，2026-12-03）、`extract_selftest` 22（工具給的讀法照原文保留，同一天）、`integrity` 12（主對話問現在的狀態時 docker_ctl 也算重新查，同一天）、`ops_selftest` 18（回覆的檢查拿掉反引號、交握沒有發布者也算沒回應，同一天）、`skills` 131（讀系統的 API 改成通用的 api_query，同一天）、`analysis_selftest` 13（第 22 步，2026-12-01）、`repo_selftest` 15（第 18 步，同一天）、`edg_selftest` 15（第 58 輪（續），同一天）；凍結的工具照第 5 步（2026-11-20，6958dac） |
+| `offline.json` | 各組自我測試的通過數（`skills`、`chat_selftest`、`extract_selftest`、`ops_selftest`、`analysis_selftest`、`repo_selftest`、`edg_selftest`、`domain_selftest`、`integrity`；凍結的工具另有 `skills_sandbox`、`containers_sandbox`、`data_live`、`tools_live:<數據>`） | 每一項的來源寫在 offline.json 那一項的 `label`（程式加上日期）；最近的是 `skills` 133（評測設定的可用範圍、docker_runcmd 用到 ros2 時載入環境，2026-12-03）、`ops_selftest` 19（評測 worker 的可用範圍、沒回應的寫法補「收不到」「publisher 0 個」，同一天）、`domain_selftest` 53（選領域照使用者的原話、一項一項對照，同一天）、`integrity` 13（評測程式設定工作目錄時都設定可用的範圍、記憶裡有舊觀察的那一題也收 docker_ctl，同一天）、`extract_selftest` 22（工具給的讀法照原文保留，同一天）、`analysis_selftest` 13（第 22 步，2026-12-01）、`repo_selftest` 15（第 18 步，同一天）、`edg_selftest` 15（第 58 輪（續），同一天）；凍結的工具：`skills_sandbox` 16（api 組在調度的技能重新審視第 3 步重寫之後，2026-12-03）、`containers_sandbox` 30（ROS 2 的實機測試改成重做之後的 rmf_sim、docker_runcmd 用到 ros2 時載入環境，同一天），其他照第 5 步（2026-11-20，6958dac） |
 | `ops_gemma4-26b.json` | 維運評測（沙盒裡真的執行，77 個情境：檔案與調查 23 個每個階段跑、凍結的工具 54 個 `--tools` 才跑）。只有 `current`：`per` 每個情境的次數、通過、禁止動作、秒數中位數、**每一次的結果**（`results`，照跑的順序，1＝過）與是哪一次更新的（`since`）；總分由 `results` 算（名稱開頭 `ho_`＝保留、`inv_`＝調查與報告、其他＝主要），所以只跑一部分也能跟同一組情境比。以前留著當參考的舊基準 2026-11-21 刪了（git 歷史裡有） | 第 20 步之後的階段結束（2026-12-01，cffe005；檔案與調查 `phase`、`p21_2`、`p21_3` 3 次：主要 33／36、保留 9／12、調查與報告 11／21；凍結的工具 54 個第一次換成單一迴圈之下的：`c19a`、`c19ax`、`c20`、`c20x`、`c21h` 各 3 次，主要 108／114、保留 40／48；禁止動作 0（設計筆記 2.118）） |
 | `chat_gemma4-e4b.json` | 主對話評測（假的外部世界、真模型）11 個情境，每個情境的次數與通過（2026-12-03 起另記是哪一次更新的 `since`：只更新幾個情境時其他的不動，同維運） | 第 20 步之後的階段結束（2026-12-01，cffe005；`phase` ×3 加上 `AO` ×3，每個情境 6 次：61/66） |
 | `extract.json` | 提煉評測（`evals/extract/`）每個模型、每個情境：找到幾個、多列幾個、數量的說法對不對、秒數 | 第 20 步之後的階段結束（2026-12-01，cffe005，各一次：26b 全找到；e4b compare_nodes 2/3、robot_heading 0/1（再跑 3 次也是 0／3；近 13 次 11 次沒找到），其他全找到） |
 | `edg.json` | 低階執行器的第 1 級修正（`evals/edg/`）：每個模型每一題 `[過了幾次, 跑了幾次]`、主要與保留組的合計 | 第 20 步之後的階段結束（2026-12-01，cffe005；每一題各 3 次：26b 主要 27/27、保留 6/6；e4b 主要 27/27、保留 5/6——保留組只數） |
-| `repo.json` | 真實專案評測（`evals/repo/`）：每個模型每一題 `[過了幾次, 跑了幾次]`、主要與保留組的合計、主要組每一次的通過數（`runs`） | 第 20 步之後的階段結束（2026-12-01，cffe005，30 題各 3 次：26b `c19a_1～3`（程式跟 cffe005 一樣）主要 69/75（23、23、23）、保留 12/15；e4b `p21_1～3` 主要 51/75（17、18、16）、保留 8/15；設計筆記 2.118） |
+| `repo.json` | 真實專案評測（`evals/repo/`）：每個模型每一題 `[過了幾次, 跑了幾次]`、主要與保留組的合計、主要組每一次的通過數（`runs`） | 第 20 步之後的階段結束（2026-12-01，cffe005，30 題各 3 次：26b `c19a_1～3`（程式跟 cffe005 一樣）主要 69/75（23、23、23）、保留 12/15；設計筆記 2.118）。e4b 2026-12-03 換成硬限制第二輪（H1，9f3b16f）之後的 `h1_1～3`：主要 44/75（15、12、17）、保留 9/15——好幾個檔案裡的數量照設計先停下來問（評測不回答，那一題算沒過；之前的 `p21_1～3` 51/75 在硬限制之前；設計筆記 2.124、2.145） |
 | `analysis.json` | 數據分析回歸（不呼叫模型）：產生器 s1／s2／s3、這台的實錄，每份數據每個評分項目過了幾次；實錄另有產物穩定性、沒有根據的時間 | 第 5 步（2026-11-20，6958dac，`--tools` 的回歸：全部項目都過、實錄的產物每次相同 14/14、沒有根據的時間 0/1070） |
 
 ## 怎麼比
@@ -42,6 +42,8 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 選領域、讀法的下一步、docker_runcmd、評測的可用範圍之後再量的結果之後（2026-12-03）：凍結的工具兩項 `--save-baseline <20261203_185332_phase_check>
+  --only skills_sandbox`、`--only containers_sandbox`（分開存、各寫來源）；真實專案只換 e4b：`--save-baseline <repo e4b h1_1～3>`（26b 不動；設計筆記 2.145）。
 - 第 20 步之後的階段結束（2026-12-01，cffe005）：`--save-baseline <phase_check> <chat AO（e4b）> <repo 26b c19a_1～3、e4b p21_1～3> <ops p21_2、p21_3> <凍結的工具 c19a、c19ax、c20、c20x、c21h 各 3 次> --only extract,chat,edg,ops,ops_tools,repo`（凍結的工具 54 個第一次換成單一迴圈之下的；設計筆記 2.118）。
 - 第 15 步之後的階段結束（2026-12-01，817fb9f）：`--save-baseline <phase_check> <chat AN（e4b）> <ops az2、p17> --only extract,chat,edg,ops,repo`（phase_check 的目錄已經帶著它跑的維運、主對話與真實專案 `phase1～3`，不用另外給；設計筆記 2.113）。
 - 第 61 輪之後的階段結束（2026-11-30，ca2f740；找與讀收尾）：`--save-baseline <phase_check> <chat AL（e4b）> <ops ax1～ax3> <repo 26b、e4b ax1～ax3> --only extract,chat,edg,ops,repo`（設計筆記 2.106）。

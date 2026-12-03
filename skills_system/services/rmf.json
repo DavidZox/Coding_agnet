@@ -93,7 +93,7 @@
         {"path": "detail"}
       ],
       "match": ["robot_id", "robots", "resource_id"],
-      "note": "同一個工作項一再 STATION_GRANTED 又 GRANT_DROPPED（expired：工作項還在、不再持有那一站，例如授權逾時退回佇列），是授權一直沒被接受：原因看即時畫面的事件與機器人回的交握"
+      "note": "同一個工作項一再 STATION_GRANTED 又 GRANT_DROPPED（expired：工作項還在、不再持有那一站，例如授權逾時退回佇列），是授權一直沒被接受（即時畫面的事件會寫授權逾時）：要知道是根本沒回還是一直回 no，聽 /<機器人>/handshake_states（ROS2_topic_echo）"
     },
     "snapshot": {"label": "即時畫面", "desc": "一幀即時畫面一次看：工作包、distribute 的佇列、distribute 看到的機器人、事件（帶工作包、工作項或機器人只看相關的）",
                  "sections": ["packages", "queue", "fleet", "log"]},
@@ -133,7 +133,8 @@
       "count": "status",
       "match": ["package_id", "current_item.item_id", "current_item.robot_id"],
       "state": ["status", "station_index", "current_item.station", "current_item.status", "queue._in", "queue.robot", "holder._key",
-                "current_item.robot_id", "iteration"]
+                "current_item.robot_id", "iteration"],
+      "note": "工作項在 processing、卻沒有「手上是這一筆的車」：配到的車在忙別的或離線，distribute 還沒對它授權；在 OverPending 是授權逾時之後的冷卻。一直沒往下走時，配到的車在做什麼看 api_query rmf resources <車>"
     },
     "queue": {
       "label": "distribute 的佇列", "desc": "distribute 四個佇列裡的每一筆工作項：在哪個佇列、配到的車、那台車手上是不是這一筆、等了多久",

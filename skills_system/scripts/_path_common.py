@@ -16,6 +16,10 @@ csv_query、file_ops、image_inspect 共用。只用標準庫。
    沒有權限＝env（換參數修不好）。
 7. path_glob()、include_ok()：名稱的寫法含 / 時比對整個路徑（不分大小寫）。find_file 的名稱關鍵字與 search_text、code_defs、py_refs 的
    --include 用同一條規則；不含 / 的 --include 照舊只比對檔名。
+8. fs_roots()、outside_error()：可用的範圍（環境變數 HARNESS_FS_ROOT，用 os.pathsep 隔開的幾個目錄；沒設＝不限制）。評測時評測程式設成它的
+   世界（維運的檔案沙盒、真實專案的快照、數據題的空目錄，加上它的家目錄）：以前評測裡的 agent 讀得到沙盒外的真實檔案（設計筆記 2.143）。
+   resolve() 先看範圍再看存不存在（範圍外的名稱不會出現在相近路徑的建議裡）；file_ops 要寫的路徑、host_runcmd 指令裡的路徑也照這個擋。
+   下一步帶回記住路徑的變數（CURRENT_WORKING_DIRECTORY；有目標容器時提醒容器裡的檔案用容器的技能）。
 """
 import difflib
 import fnmatch
@@ -48,6 +52,23 @@ def expand(path):
     if p.startswith("$HOME") or p.startswith("${HOME}"):
         p = home + p[len("${HOME}") if p.startswith("${HOME}") else len("$HOME"):]
     return os.path.expanduser(p)
+
+
+def fs_roots():
+    """可用的範圍：HARNESS_FS_ROOT 的每個目錄換成真實路徑；沒設回空的（不限制）。"""
+    return [os.path.realpath(expand(r)) for r in (os.environ.get("HARNESS_FS_ROOT") or "").split(os.pathsep) if r.strip()]
+
+
+def outside_error(path):
+    """絕對路徑不在可用的範圍裡 → [ERROR]（ToolError，args）；在範圍裡或沒有限制 → None。用真實路徑比：連結指到範圍外的也算外面。"""
+    roots = fs_roots()
+    real = os.path.realpath(path)
+    if not roots or any(real == r or real.startswith(r.rstrip(os.sep) + os.sep) for r in roots):
+        return None
+    tc = (os.environ.get("TARGET_CONTAINER") or "").strip()
+    return ToolError(f"[ERROR] {path} 不在可以使用的範圍裡（{'、'.join(roots)}），這次沒有執行。下一步：在目前的工作目錄"
+                     f"（CURRENT_WORKING_DIRECTORY：{os.getcwd()}）裡找，例如 list_dir、find_file <關鍵字>"
+                     + (f"；容器 {tc} 裡的檔案用 docker_runcmd" if tc else ""), "args")
 
 
 def _kind_ok(path, want):
@@ -204,6 +225,9 @@ def resolve(path, want="any", noun=None, dir_hint=None, file_hint=None):
         return None, ToolError(f"[ERROR] 沒有給{noun or _NOUN.get(want, '路徑')}。", "args")
     noun = noun or _NOUN.get(want, "路徑")
     abs_path = os.path.abspath(expand(path))
+    outside = outside_error(abs_path)
+    if outside:
+        return None, outside
     if not os.path.exists(abs_path):
         if os.path.islink(abs_path):
             return None, ToolError(f"[ERROR] {path} 是失效的連結（指向 {os.readlink(abs_path)}，那個路徑不存在）。"

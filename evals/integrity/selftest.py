@@ -22,7 +22,8 @@ file_ops 的範例正好是那一題的答案；設計筆記 2.17）。這裡把
 
 還有階段驗證的維運比對（evals/phase_check.py）：基準記每個情境每一次的結果，只跑一部分（2026-11 起維運分成「檔案與調查」與凍結的工具）
 時總分跟基準裡同一組情境比；只更新一部分的基準時，其他情境的基準不動（主對話也一樣，2026-12-03 起）；存的時候停用與刪掉的情境拿掉。
-主對話的檢查（chat/worker.evaluate）：問現在的狀態時，docker_ctl status 也算重新查。
+主對話的檢查（chat/worker.evaluate）：問現在的狀態時，docker_ctl status 也算重新查（記憶裡有舊觀察的那一題也是）。
+評測程式設定 agent 的工作目錄（OPS_FS_ROOT=）時都一起設定本機檔案技能的可用範圍（HARNESS_FS_ROOT=，設計筆記 2.143）。
 
 評測世界的名稱：機器人（tb1…）、工作包（WP_…）、站點與交通管制區（組裝1、充電區…：sim_world 的世界）、場域、容器、映像、檔案沙盒的路徑、
 設定檔裡的設定名稱、錯誤碼、數據的編號（exp_…）。調度系統本身的協定名稱（distribute、handshake_states、threshold_recovery_sec…）
@@ -576,6 +577,26 @@ def t_chat_rerun_tools():
         got = worker.evaluate(expect, turn(*skills))
         assert all(got.values()), (skills, got)
     assert not worker.evaluate(expect, turn())["tools_any"], "沒有重新查：照舊不過"
+    # 記憶裡有舊觀察的那一題也一樣（s5 有 1 次只用 docker_ctl status 重新查，設計筆記 2.142）
+    stale = SCENARIO_BY_ID["memory_stale_state"]["turns"][0]["expect"]
+    assert worker.evaluate(stale, turn("docker_ctl"))["tools_any"] and not worker.evaluate(stale, turn())["tools_any"]
+
+
+def t_eval_fs_root():
+    """評測程式設定 agent 的工作目錄（OPS_FS_ROOT=）的地方，都一起設定本機檔案技能的可用範圍（HARNESS_FS_ROOT=）：以前評測裡的 agent
+    讀得到沙盒外的真實檔案（之前評測的紀錄、家目錄；設計筆記 2.143），新加的評測也不能漏。"""
+    seen = 0
+    for dp, dns, fns in os.walk(os.path.join(PROJECT, "evals")):
+        dns[:] = [x for x in dns if x not in ("results", "__pycache__")]
+        for fn in fns:
+            if not fn.endswith(".py"):
+                continue
+            with open(os.path.join(dp, fn), encoding="utf-8") as f:
+                text = f.read()
+            n = len(re.findall(r"\bOPS_FS_ROOT=", text))
+            seen += n
+            assert len(re.findall(r"\bHARNESS_FS_ROOT=", text)) >= n, f"{os.path.join(dp, fn)} 設了工作目錄、沒設可用的範圍"
+    assert seen >= 3, "維運、真實專案、數據題的評測都會設工作目錄"
 
 
 def t_baseline_save():
@@ -733,7 +754,8 @@ def main():
                      ("每個技能的規格都寫了必要性與通用性（讀哪個系統、通用還是專用、專用的理由；〈技能撰寫規範〉第 0 節）", t_skill_review),
                      ("階段驗證的維運比對：只跑一部分時跟基準裡同一組情境的每一次比", t_ops_compare),
                      ("存基準（維運與主對話）：只換這次有跑的情境、其他不動，停用與刪掉的情境拿掉；主對話的總分跟同一組情境比", t_baseline_save),
-                     ("主對話的檢查：問現在的狀態，docker_ctl status 也算重新查；沒有重新查的照舊不過", t_chat_rerun_tools)]:
+                     ("主對話的檢查：問現在的狀態，docker_ctl status 也算重新查（記憶裡有舊觀察的那一題也是）；沒有重新查的照舊不過", t_chat_rerun_tools),
+                     ("評測程式設定 agent 的工作目錄時，都一起設定本機檔案技能的可用範圍（HARNESS_FS_ROOT）", t_eval_fs_root)]:
         check(name, fn)
     failed = [r for r in results if not r[1]]
     for name, _, tb in failed:

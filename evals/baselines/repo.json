@@ -141,22 +141,22 @@
    }
   },
   "gemma4:e4b": {
-   "label": "第 20 步之後的階段結束（cffe005；容器、ROS 2、調度、綜合換成單一迴圈之下的）（2026-12-01，20261201_200358_repo_gemma4-e4b_all_p21_1、20261201_201243_repo_gemma4-e4b_all_p21_2、20261201_202102_repo_gemma4-e4b_all_p21_3）",
+   "label": "硬限制第二輪（H1，9f3b16f）之後：e4b 收到好幾個檔案裡的數量先停下來問；12-02 量的三次（2026-12-03，20261202_085918_repo_gemma4-e4b_all_h1_1、20261202_090622_repo_gemma4-e4b_all_h1_2、20261202_091308_repo_gemma4-e4b_all_h1_3）",
    "per": {
     "cnt_hw_params": [
      0,
      3
     ],
     "cnt_rmf_publishers": [
-     3,
+     0,
      3
     ],
     "cnt_rmf_tests": [
-     2,
+     0,
      3
     ],
     "cnt_sw_clients": [
-     2,
+     0,
      3
     ],
     "cnt_sw_nodes": [
@@ -172,7 +172,7 @@
      3
     ],
     "cpp_laser_qos": [
-     3,
+     2,
      3
     ],
     "cpp_laserscan_pub": [
@@ -184,7 +184,7 @@
      3
     ],
     "cpp_sick_ports": [
-     3,
+     1,
      3
     ],
     "cpp_sick_services": [
@@ -192,7 +192,7 @@
      3
     ],
     "cross_imu": [
-     1,
+     2,
      3
     ],
     "cross_odom_source": [
@@ -208,11 +208,11 @@
      3
     ],
     "cross_sched_tuning": [
-     0,
+     2,
      3
     ],
     "cross_speed_limit": [
-     0,
+     1,
      3
     ],
     "doc_dock_align": [
@@ -220,15 +220,15 @@
      3
     ],
     "doc_gate_startup": [
-     3,
+     2,
      3
     ],
     "doc_nav_stop": [
-     2,
+     3,
      3
     ],
     "doc_pred_map": [
-     2,
+     1,
      3
     ],
     "doc_sched_iter": [
@@ -240,7 +240,7 @@
      3
     ],
     "py_check_path": [
-     2,
+     3,
      3
     ],
     "py_encoder": [
@@ -265,17 +265,17 @@
     ]
    },
    "runs": [
-    17,
-    18,
-    16
+    15,
+    12,
+    17
    ],
    "sets": {
     "holdout": [
-     8,
+     9,
      15
     ],
     "main": [
-     51,
+     44,
      75
     ]
    }

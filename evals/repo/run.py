@@ -51,9 +51,12 @@ def make_copy():
 
 def worker_env(model, tmp, src_root):
     """worker 的環境變數：外部系統的位址都指到不存在的地方；HOME 指到 harness 副本旁邊的空目錄（run_one 建、跑完刪）——照抄主機的 HOME 時
-    `cd ~` 會跑到真的家目錄（維運評測曾在那裡寫出檔案，待辦 4f ③）；不放在副本裡面，副本裡有題目與答案（scenario.json）。"""
+    `cd ~` 會跑到真的家目錄（維運評測曾在那裡寫出檔案，待辦 4f ③）；不放在副本裡面，副本裡有題目與答案（scenario.json）。
+    HARNESS_FS_ROOT：本機檔案技能只能用解開的快照（題目的工作目錄往上 snapshot.SRC 的層數）與這個家目錄（設計筆記 2.143）。"""
+    home = tmp.rstrip(os.sep) + "_home"
+    world = src_root[:-len(snapshot.SRC)].rstrip(os.sep) if src_root.endswith(os.sep + snapshot.SRC) else src_root
     return dict(os.environ, EVAL_MODEL=model, PYTHONPATH=tmp, PYTHONDONTWRITEBYTECODE="1", OPS_FS_ROOT=src_root,
-                HOME=tmp.rstrip(os.sep) + "_home", **UNREACHABLE)
+                HARNESS_FS_ROOT=os.pathsep.join([world, home]), HOME=home, **UNREACHABLE)
 
 
 def scenario(q):

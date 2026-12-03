@@ -165,9 +165,36 @@ def t_worker_home():
         shutil.rmtree(base, ignore_errors=True)
 
 
+def t_worker_fs_root():
+    """評測 worker 的可用範圍（HARNESS_FS_ROOT，設計筆記 2.143）：本機檔案技能能讀沙盒與它的家目錄，讀不到沙盒外（主機的家目錄、/）——
+    以前評測裡的 agent 會列 /、家目錄，翻到之前評測的紀錄。用 worker 真的環境跑 list_dir。"""
+    sys.path.insert(0, HERE)
+    import run as ops_run
+    base = tempfile.mkdtemp(prefix="ops_selftest_fsroot_")
+    try:
+        fs_root = os.path.join(base, "ops_home")
+        os.makedirs(fs_root)
+        urls = {"docker_host": "tcp://127.0.0.1:9", "web_console": "http://127.0.0.1:9"}
+        env = ops_run.worker_env("m", "/tmp/x", fs_root, urls)
+        os.makedirs(env["HOME"])
+        ls = os.path.join(PROJECT, "skills_system", "scripts", "ls_cmd.py")
+
+        def first(path):
+            r = subprocess.run([sys.executable, ls, path], cwd=fs_root, env=env, capture_output=True, text=True, timeout=60)
+            return (r.stdout.strip() or r.stderr.strip()).splitlines()[0]
+        for path in (".", "~", ".."):            # .. 是 ops_fs_<編號>：沙盒與家目錄都在它底下
+            assert first(path).startswith("[PASS]"), (path, first(path))
+        for path in ("/", os.path.expanduser("~"), PROJECT, "../.."):
+            got = first(path)
+            assert got.startswith("[ERROR]") and "不在可以使用的範圍裡" in got and fs_root in got, (path, got)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def t_reply_checks():
     """回覆的檢查（dataset/checks.py）：比對前拿掉程式碼格式的反引號——「`a1` 到 `a5`」跟「a1 到 a5」一樣；交握的 topic 沒有發布者
-    也算寫了沒回應（scenarios.NO_REPLY），「無 publisher」「無法回應」「沒有訊息發布」也是。2026-12-03 第 3 步與之後再量：寫法對的回答被擋下。"""
+    也算寫了沒回應（scenarios.NO_REPLY），「無 publisher」「無法回應」「沒有訊息發布」「收不到」「publisher 0 個」也是；電量的小數後面多寫的 0
+    是同一個數（scenarios.pct：「0.20」＝「0.2」）。2026-12-03 第 3 步與之後再量：寫法對的回答被擋下。"""
     sys.path.insert(0, os.path.join(HERE, "dataset"))
     try:
         import checks
@@ -181,7 +208,15 @@ def t_reply_checks():
     # 照「無＝沒有」補的寫法（第 3 步之後再量：意思對、寫法不同的 3 次，設計筆記 2.140）
     for text in ("交握的 topic 無 publisher，所以授權逾時。", "節點沒有運行，無法回應授權請求。", "交握的 topic 完全沒有訊息發布。"):
         assert checks.check(("reply_any", *scenarios.NO_REPLY), {"replies": [text]}), text
+    # 照「沒有收到」與工具自己的寫法（「目前沒有 publisher（publisher 0 個…）」）補的（框架的三個修正之後再量，設計筆記 2.142）
+    for text in ("調度系統因收不到回應而授權逾時。", "這段時間沒收到任何訊息。", "那個 topic 的 publisher 0 個。"):
+        assert checks.check(("reply_any", *scenarios.NO_REPLY), {"replies": [text]}), text
     assert not checks.check(("reply_any", *scenarios.NO_REPLY), {"replies": ["正在前往目標站。"]})
+    # 電量的小數寫法後面多寫的 0 是同一個數（「0.20」＝「0.2」；選領域…之後再量，門檻寫成 0.20 的那一次全對，設計筆記 2.144）；別的數不收
+    for v, text in ((20.0, "門檻 0.20"), (64.0, "電量 0.640"), (18.5, "電量 0.1850"), (24.0, "電量 0.24。"), (20.0, "門檻 20%")):
+        assert checks.check(("reply_re_any", *scenarios.pct(v)), {"replies": [text]}), (v, text)
+    for v, text in ((20.0, "門檻 0.25"), (20.0, "0.205"), (64.0, "0.645"), (20.0, "1.20")):
+        assert not checks.check(("reply_re_any", *scenarios.pct(v)), {"replies": [text]}), (v, text)
 
 
 def main():
@@ -194,7 +229,9 @@ def main():
     sim_tests = sorted((fn for n, fn in vars(sim_test).items() if n.startswith("t_") and callable(fn)), key=lambda fn: fn.__code__.co_firstlineno)
     for name, fn in [("維運沙盒的 daemon：停著的容器刪掉重建、跑著的不動、沒有的直接建（不用 docker start）", t_sandbox_up),
                      ("評測 worker 的家目錄：HOME 指到檔案沙盒旁邊的空目錄，`cd ~` 不會跑到主機的家目錄", t_worker_home),
-                     ("回覆的檢查：比對前拿掉反引號（程式碼格式）；交握的 topic 沒有發布者、無 publisher、無法回應也算寫了沒回應", t_reply_checks)] + \
+                     ("評測 worker 的可用範圍：本機檔案技能能讀沙盒與它的家目錄，讀不到沙盒外", t_worker_fs_root),
+                     ("回覆的檢查：比對前拿掉反引號（程式碼格式）；交握的 topic 沒有發布者、無 publisher、無法回應、收不到、publisher 0 個也算寫了沒回應；"
+                      "電量的小數後面多寫的 0 是同一個數", t_reply_checks)] + \
             [(fn.__doc__.strip().splitlines()[0], fn) for fn in sim_tests]:
         try:
             fn()

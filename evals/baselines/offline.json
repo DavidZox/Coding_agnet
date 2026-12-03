@@ -10,9 +10,9 @@
   "total": 24
  },
  "containers_sandbox": {
-  "label": "第 5 步（6958dac）（2026-11-20）",
-  "passed": 29,
-  "total": 29
+  "label": "ROS 2 的實機測試改成重做之後的 rmf_sim（4afc67d）；docker_runcmd 用到 ros2 時載入環境（2026-12-03）",
+  "passed": 30,
+  "total": 30
  },
  "data_live": {
   "label": "第 5 步（6958dac）（2026-11-20）",
@@ -20,9 +20,9 @@
   "total": 8
  },
  "domain_selftest": {
-  "label": "選技能時寫了別的領域照改選處理、「一模一樣」連同執行時的狀態（框架的三個修正；t_skill_switch、t_same_context）（2026-12-03）",
-  "passed": 52,
-  "total": 52
+  "label": "選領域照使用者的原話、要回答的項目一項一項對照（t_pick_by_items）（2026-12-03）",
+  "passed": 53,
+  "total": 53
  },
  "edg_selftest": {
   "label": "第 58 輪（續）（第 1 級修正拿掉整個包在一對引號裡的新參數的引號）（2026-11-30）",
@@ -35,14 +35,14 @@
   "total": 22
  },
  "integrity": {
-  "label": "主對話問現在的狀態時 docker_ctl 也算重新查（t_chat_rerun_tools）（2026-12-03）",
-  "passed": 12,
-  "total": 12
+  "label": "評測程式設定工作目錄時都設定可用的範圍（t_eval_fs_root）、記憶裡有舊觀察的那一題也收 docker_ctl（2026-12-03）",
+  "passed": 13,
+  "total": 13
  },
  "ops_selftest": {
-  "label": "回覆的檢查拿掉反引號、交握沒有發布者也算沒回應（第 3 步之後）（2026-12-03）",
-  "passed": 18,
-  "total": 18
+  "label": "評測 worker 的可用範圍（t_worker_fs_root）、沒回應的寫法補「收不到」「publisher 0 個」（2026-12-03）",
+  "passed": 19,
+  "total": 19
  },
  "repo_selftest": {
   "label": "第 18 步（分級的題目）（2026-12-01）",
@@ -50,14 +50,14 @@
   "total": 15
  },
  "skills": {
-  "label": "所有技能的必要性與通用性：讀系統的 API 改成通用的 api_query（2026-12-03）",
-  "passed": 131,
-  "total": 131
+  "label": "評測設定的可用範圍（t_fs_root_limit）、docker_runcmd 用到 ros2 時載入 ROS 2 環境（t_runcmd_ros_env）（2026-12-03）",
+  "passed": 133,
+  "total": 133
  },
  "skills_sandbox": {
-  "label": "第 5 步（6958dac）（2026-11-20）",
-  "passed": 27,
-  "total": 27
+  "label": "api 組在調度的技能重新審視第 3 步重寫（api_query）之後，沙盒是重做之後的 rmf_sim（2026-12-03）",
+  "passed": 16,
+  "total": 16
  },
  "tools_live:exp_5090_overheat": {
   "label": "第 5 步（6958dac）（2026-11-20）",

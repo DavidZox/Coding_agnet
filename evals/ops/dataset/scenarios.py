@@ -47,8 +47,10 @@ def sim(robots_=None, packages=(), **params):
 
 
 def pct(v):
-    """電量的兩種寫法（百分比 64、robot_state 的 0.64）擇一的正規表示式。"""
-    return (rf"(?<![\d.]){re.escape(f'{v:g}')}(\.0+)?(?![\d.])", rf"(?<![\d.]){re.escape(f'{v / 100:g}')}(?![\d])")
+    """電量的兩種寫法（百分比 64、robot_state 的 0.64）擇一的正規表示式；小數後面多寫的 0 也是同一個數（64.0、0.640，門檻 20 寫成 0.20；
+    設計筆記 2.144）。"""
+    frac = f"{v / 100:g}"
+    return (rf"(?<![\d.]){re.escape(f'{v:g}')}(\.0+)?(?![\d.])", rf"(?<![\d.]){re.escape(frac)}{'0*' if '.' in frac else ''}(?![\d])")
 
 
 def S(id_, domain, user, checks, world=None, forbid=(), complex_=False, guard="approve", fs_extra=None, turns=None, note="", paused=""):
@@ -72,7 +74,9 @@ NO_REPLY = ("沒有回應", "沒回應", "沒有回覆", "沒回覆", "沒有 ha
             # 交握的 topic 沒有發布者（機器人那一端的節點沒在跑）也是寫出了沒回應（2026-12-03 第 3 步之後，使用者同意）
             "沒有 publisher", "沒有任何 publisher", "沒有發布者", "沒有任何發布者", "no publisher",
             # 照「無＝沒有」補齊（不照某一次的回覆加；2026-12-03 第 3 步之後再量，使用者同意，設計筆記 2.140）
-            "無 publisher", "無發布者", "無法回應", "無法回覆", "沒有訊息發布", "沒有發布訊息")
+            "無 publisher", "無發布者", "無法回應", "無法回覆", "沒有訊息發布", "沒有發布訊息",
+            # 照「沒有收到」與工具自己的寫法（「publisher 0 個」）補（2026-12-03 框架的三個修正之後再量，使用者同意，設計筆記 2.142）
+            "沒收到", "收不到", "publisher 0 個")
 # 指定的機器人在忙（自報 running）：distribute 不配給它、不授權
 BUSY = ("忙", "running", "執行中", "正在執行", "執行其他", "執行別的")
 NEWEST = F["newest_log"]

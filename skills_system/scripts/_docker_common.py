@@ -282,7 +282,8 @@ def explain_error(stderr, container=None):
                 "停了的話用 docker_ctl start 啟動它，或換一個 --name（要刪掉舊的請先問使用者）")
     if "no space left on device" in s:
         return "磁碟空間不足。下一步：請使用者清出空間（例如移除不用的映像檔或容器）；不要原樣重試"
-    if "ros2: command not found" in s or "ros2: not found" in s:
+    # 前面接 timeout 時是 timeout 自己的寫法（「failed to run command 'ros2'」，引號可能是 ‘’；設計筆記 2.143）
+    if "ros2: command not found" in s or "ros2: not found" in s or re.search(r"failed to run command .ros2.", s):
         return ("容器內找不到 ros2 指令（沒有安裝 ROS 2，或 shell 沒有載入 /opt/ros/<distro>/setup.bash）。"
                 "下一步：docker_runcmd 的指令前面加上 `source /opt/ros/$ROS_DISTRO/setup.bash && `；"
                 "先 docker_runcmd \"ls /opt/ros\" 確認有沒有安裝")

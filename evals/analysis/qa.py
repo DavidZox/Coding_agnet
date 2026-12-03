@@ -113,7 +113,9 @@ def run_one(q, args, out_dir):
     home = tmp.rstrip(os.sep) + "_home"
     os.makedirs(cwd, exist_ok=True)
     os.makedirs(home, exist_ok=True)
-    env = dict(os.environ, EVAL_MODEL=args.model, PYTHONPATH=tmp, PYTHONDONTWRITEBYTECODE="1", OPS_FS_ROOT=cwd, HOME=home, **UNREACHABLE)
+    # HARNESS_FS_ROOT：本機檔案技能只能用這兩個空目錄（設計筆記 2.143）
+    env = dict(os.environ, EVAL_MODEL=args.model, PYTHONPATH=tmp, PYTHONDONTWRITEBYTECODE="1", OPS_FS_ROOT=cwd, HOME=home,
+               HARNESS_FS_ROOT=os.pathsep.join([cwd, home]), **UNREACHABLE)
     r = {"id": q["id"], "set": q["set"], "data": q["data"], "model": args.model}
     try:
         sc_path, out_path = os.path.join(tmp, "scenario.json"), os.path.join(tmp, "out.json")

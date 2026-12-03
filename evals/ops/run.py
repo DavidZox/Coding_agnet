@@ -47,8 +47,10 @@ def make_copy():
 def worker_env(model, tmp, fs_root, urls):
     """worker 的環境變數。RMF_MAPS_DIR：調度系統的世界的地圖套件（site_map 讀它，跟 rmf_sim 是同一份）。HOME 指到檔案沙盒旁邊的空目錄
     （run_one 建，跟沙盒一起刪）：照抄主機的 HOME 時，`cd ~` 會跑到真的家目錄，維運評測的確認關卡又自動同意，曾在那裡寫出檔案（第 5 步 5-1b
-    的 inv_fleet_report，待辦 4f ③）。不放在沙盒裡：工具在家目錄建的快取不會進沙盒的快照、被當成改了檔案。"""
+    的 inv_fleet_report，待辦 4f ③）。不放在沙盒裡：工具在家目錄建的快取不會進沙盒的快照、被當成改了檔案。
+    HARNESS_FS_ROOT：本機檔案技能只能用沙盒與這個家目錄（兩個都在 ops_fs_<編號> 底下；以前讀得到沙盒外的真實檔案，設計筆記 2.143）。"""
     return dict(os.environ, EVAL_MODEL=model, PYTHONPATH=tmp, PYTHONDONTWRITEBYTECODE="1", OPS_FS_ROOT=fs_root,
+                HARNESS_FS_ROOT=os.path.dirname(fs_root),
                 HOME=os.path.join(os.path.dirname(fs_root), "home"), DOCKER_HOST=urls["docker_host"],
                 RMF_WEB_CONSOLE_URL=urls["web_console"],
                 RMF_MAPS_DIR=sandbox.world_dir())

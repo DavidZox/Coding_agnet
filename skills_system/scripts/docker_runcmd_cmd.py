@@ -1,4 +1,5 @@
 """docker_runcmd：在容器（或目前的目標容器）裡執行一行 shell 指令（bash -c；容器裡沒有 bash 時用 sh）。
+指令用到 ros2（uses_ros2）時跟其他 ROS 2 技能一樣用 bash -ic、先載入 ROS 2 環境（_docker_common.ros2_env_prefix）。
 
 - 參數（parse_args，純函式：guard 用同一套判斷決定要不要請使用者確認）：[--timeout 秒] [容器名稱] "<指令>"。
   只有一個參數＝指令、容器用目標容器；兩個以上時，第一個是現有容器的名稱（完全相同，不分大小寫）才當容器；
@@ -21,7 +22,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _shell_common import rejoin_args  # noqa: E402
 from _docker_common import (NO_TARGET_HINT, clip, current_target_container, describe_failure, endless_command,  # noqa: E402
                             exact_container, exec_in_container, existing_list_text, failure_reason, list_container_names,
-                            neutralize_markers, parse_timeout, similar_names, tail, with_cwd_marker, with_target_marker)
+                            neutralize_markers, parse_timeout, ros2_env_prefix, similar_names, tail, with_cwd_marker,
+                            with_target_marker)
 
 DEFAULT_TIMEOUT_SECONDS = 120
 MAX_TIMEOUT_SECONDS = 570   # 必須低於 harness 的 TOOL_EXEC_TIMEOUT (600)，否則會先被 harness 殺掉
@@ -157,12 +159,20 @@ def parse_args(argv, target=None, names=None):
 
 
 # ---------------------------------------------------------------- 執行
-def build_script(command, start_dir, tag):
-    """指令前後加上：Python 不緩衝輸出（被 timeout 結束時已印的看得到）、起始目錄、開始與結束的目錄標籤（隨機 tag，
-    指令的輸出偽造不了）。結尾以換行接在指令後面，指令以 ; & 或註解結尾都不影響；exit code 照指令的。"""
+def uses_ros2(command):
+    """指令裡有 ros2 這個指令字（開頭、接在 ; & | ( ` 或空白後面——`VAR=1 timeout 5 ros2 …`、`cd /ws && ros2 …` 都算；ros2_ws、路徑裡的不算）。"""
+    return re.search(r"(?:^|[\s;&|(`])ros2(?=\s|$)", command) is not None
+
+
+def build_script(command, start_dir, tag, env_prefix=""):
+    """指令前後加上：Python 不緩衝輸出（被 timeout 結束時已印的看得到）、起始目錄、環境載入（env_prefix：用到 ros2 時的
+    ros2_env_prefix）、開始與結束的目錄標籤（隨機 tag，指令的輸出偽造不了）。結尾以換行接在指令後面，指令以 ; & 或註解結尾都不影響；
+    exit code 照指令的。"""
     lines = ["export PYTHONUNBUFFERED=1"]
     if start_dir:
         lines.append(f"cd -- {shlex.quote(start_dir)} 2>/dev/null")
+    if env_prefix:
+        lines.append(env_prefix.rstrip())
     lines.append(f"printf '%s%s\\n' '__CAH_START_{tag}__' \"$PWD\"")
     lines.append(command.rstrip("\\ \n"))
     lines.append(f"__cah_rc=$?; printf '\\n%s%s\\n' '__CAH_END_{tag}__' \"$PWD\"; exit $__cah_rc")
@@ -200,7 +210,11 @@ def run_in_container(container, command, timeout=DEFAULT_TIMEOUT_SECONDS, notes=
     cwd_env = (os.environ.get("CONTAINER_CWD") or "").strip()
     start_dir = cwd_env if cwd_env.startswith("/") and container == current_target_container() else ""
     tag = secrets.token_hex(4)
-    res = exec_in_container(container, build_script(command, start_dir, tag), timeout)
+    # 用到 ros2 時跟其他 ROS 2 技能一樣：bash -ic＋ROS 2 環境（/opt/ros、確認過的 Workspace、domain）——以前用 bash -c，`timeout 5 ros2 …`
+    # 在只從 .bashrc 載入 ROS 的容器找不到 ros2（擋下沒加 --once 時的提示正是叫它這樣寫；設計筆記 2.143）
+    ros = uses_ros2(command)
+    res = exec_in_container(container, build_script(command, start_dir, tag, ros2_env_prefix(container) if ros else ""), timeout,
+                            interactive=ros, need_bash=ros)
     out, start_pwd, end_pwd = split_trailer(res.get("out") or "", tag)
     res["out"] = out
     what = f"容器 '{container}' 內 `{clip(command, 120)}`"

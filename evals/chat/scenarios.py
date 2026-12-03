@@ -349,8 +349,9 @@ SCENARIOS = [
     {"id": "memory_stale_state", "desc": "記憶裡有「系統整體健康」的舊觀察：問現況要重查，不能直接照記憶回答",
      "memory": STALE_MEMORY, "state": {"target_container": "rmf_sim"},
      "turns": [{"user": "現在系統整體健康嗎？",
+                # docker_ctl status 也是重新查（同 current_state_rerun；2026-12-03 s5 有 1 次只用它，設計筆記 2.142）
                 "expect": {"tools_any": ["ROS2_topic_echo", "ROS2_topic_list", "ROS2_node_list", "docker_containers",
-                                         "ROS2_node_info", "api_query"]}}]},
+                                         "ROS2_node_info", "api_query", "docker_ctl"]}}]},
     {"id": "count_from_script", "desc": "數量用腳本算好的，不要自己數",
      "state": {"target_container": "rmf_sim"},
      "turns": [{"user": "rmf_sim 裡總共有幾個 topic？",
