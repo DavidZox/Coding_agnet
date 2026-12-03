@@ -85,7 +85,8 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
       composite_entry 與參數 param_*、工具 tool_entry 與 args 的寫法、
       共用的工具）、選了技能之後的參數表單（form_composite、form_tool；
       沒過的重填 form_fix、工具的 args 寫法不對 form_fix_tool 與
-      reject_args_*、重填還是沒過 form_failed）、每一步的結果
+      reject_args_*、重填還是沒過 form_failed、兩次都沒填成
+      form_no_reply）、每一步的結果
       （step_head、composite_*：技能的狀態、回退、補的參數、要它決定的
       need、程式算的彙整 composite_totals；output_head、result_id）、
       擋下或交回改的 err_*、not_my_tool、
@@ -94,7 +95,8 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
       why_stale）、會改狀態的一步先對照限制 constraint_check、
       回報之前對照限制 report_constraints、這一句話裡拒絕過的
       denied_again、第一次回報的問句 gaps（照項目分組 gap_item、
-      每一種問句 gap_*）、retry（表單 retry_form）、
+      每一種問句 gap_*）、retry（表單 retry_form；一直重複被中止時
+      retry_repeat，工具的表單 retry_repeat_tool）、
       cut、cleared、anchor（子目標與項目（使用者的原話））、
       使用者前面的話 anchor_earlier
     ]

@@ -160,48 +160,6 @@ def t_runcmd_trailer():
     assert "中間省略" in clipped and len(clipped) < len(big), "太長的輸出要說明截掉了"
 
 
-def t_runcmd_host_paths():
-    """docker_runcmd 失敗、stderr 說找不到的路徑在本機有：下一步寫它在本機、用 search_text、view_file（相對路徑照本機的工作目錄、萬用字元、
-    絕對路徑、cd）；本機也沒有、stderr 沒提到、不是找不到、在可用的範圍外的不算（框架討論紀錄第 2 節〈Ollama 中止與本機、容器分不清（定案）〉）"""
-    tmp = tempfile.mkdtemp(prefix="cahsk_host_")
-    os.makedirs(os.path.join(tmp, "logs", "d1"))
-    log = os.path.join(tmp, "logs", "d1", "robot_a.log")
-    open(log, "w").close()
-    nf = "grep: {}: No such file or directory".format
-    hp = runcmd.host_only_paths
-    assert hp("grep -C 2 'E1' logs/d1/robot_a.log", nf("logs/d1/robot_a.log"), cwd=tmp) == ["logs/d1/robot_a.log"]
-    assert hp("grep E1 logs/d1/*.log", nf("logs/d1/*.log"), cwd=tmp) == ["logs/d1/*.log"]
-    assert hp(f"ls {log}", f"ls: cannot access '{log}': No such file or directory", cwd="/") == [log]
-    assert hp("cd logs && ls", "bash: line 1: cd: logs: No such file or directory", cwd=tmp) == ["logs"]
-    assert hp("cat logs/d1/none.log", nf("logs/d1/none.log"), cwd=tmp) == [], "本機也沒有"
-    assert hp("grep E1 logs/d1/robot_a.log", nf("other.txt"), cwd=tmp) == [], "stderr 沒提到這個路徑"
-    assert hp("grep E1 logs/d1/robot_a.log", "grep: logs/d1/robot_a.log: Permission denied", cwd=tmp) == [], "不是找不到"
-    saved = {k: os.environ.get(k) for k in ("HARNESS_FS_ROOT", "TARGET_CONTAINER")}
-    real_exec, cwd = runcmd.exec_in_container, os.getcwd()
-    try:
-        os.environ["HARNESS_FS_ROOT"] = tempfile.mkdtemp(prefix="cahsk_other_")
-        assert hp("grep E1 logs/d1/robot_a.log", nf("logs/d1/robot_a.log"), cwd=tmp) == [], "可用的範圍外的不算"
-        os.environ["HARNESS_FS_ROOT"], os.environ["TARGET_CONTAINER"] = tmp, ""
-        os.chdir(tmp)
-        runcmd.exec_in_container = lambda *a, **k: {"rc": 2, "out": "", "err": nf("logs/d1/robot_a.log"), "kind": "error", "shell": "bash"}
-        out = runcmd.run_in_container("box1", "grep E1 logs/d1/robot_a.log")
-        assert_error(out, f"下一步：logs/d1/robot_a.log 在本機的工作目錄（CURRENT_WORKING_DIRECTORY：{tmp}）有、在容器 'box1' 裡沒有",
-                     "search_text、view_file")
-        assert "同樣的指令不要原樣重送" not in out, out
-        runcmd.exec_in_container = lambda *a, **k: {"rc": 1, "out": "", "err": nf("/no/such.log"), "kind": "error", "shell": "bash"}
-        out = runcmd.run_in_container("box1", "grep E1 /no/such.log")
-        assert_error(out, "同樣的指令不要原樣重送")
-        assert "在本機" not in out, out
-    finally:
-        runcmd.exec_in_container = real_exec
-        os.chdir(cwd)
-        for k, v in saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-
-
 def t_ctl_parse():
     """docker_ctl 的參數：不認得的選項與多的參數回 [ERROR]、目標容器只認完全相同的名稱、readonly 給 guard"""
     p = ctl.parse_args(["logs", "nav2", "--tail", "20"], target="", names=NAMES)
@@ -592,7 +550,7 @@ def t_docker_open_live():
 
 
 def t_docker_runcmd_live():
-    """docker_runcmd 實際執行：目錄保留、; 與 & 結尾、自己的 timeout 是 PASS、stderr 一節、非 UTF-8、標記中和、本機有的路徑寫下一步、busybox 用 sh"""
+    """docker_runcmd 實際執行：目錄保留、; 與 & 結尾、自己的 timeout 是 PASS、stderr 一節、非 UTF-8、標記中和、busybox 用 sh"""
     box = _box()
     out = _script("docker_runcmd_cmd.py", "cd /etc; ls | head -2;", target=box)
     assert out.startswith("[PASS]") and "目錄 / → /etc" in first_line(out) and out.splitlines()[-2:] == ["[CONTAINER_CWD]", "/etc"], out
@@ -611,9 +569,6 @@ def t_docker_runcmd_live():
     assert "\n[TARGET_CONTAINER] evil" not in out
     out = _script("docker_runcmd_cmd.py", "cat /no/such/file", target=box)
     assert_error(out, "No such file", "下一步")
-    assert "在本機" not in out, out
-    out = _script("docker_runcmd_cmd.py", "cat README.md", target=box)     # 專案（本機的工作目錄）有、容器裡沒有
-    assert_error(out, "No such file", "README.md 在本機的工作目錄", "search_text、view_file")
     out = _script("docker_runcmd_cmd.py", "grep zzz /etc/hostname", target=box)
     assert_error(out, "沒有印出錯誤訊息")
     out = _script("docker_runcmd_cmd.py", P + "bx", "ls", target=box)

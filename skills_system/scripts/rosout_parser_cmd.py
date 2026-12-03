@@ -54,22 +54,16 @@ def _match(g, args):
 
 def worker_main(argv):
     args = build_parser().parse(argv)
-    target = args.data or args.data_opt
-    data = None
-    if target.endswith(".log") and os.path.isfile(target):
-        events, unparsed = rd.parse_rosout_file(target)
-        source = f"{target}（時間＝Log 的 stamp）" + (f"；{unparsed} 行無法解析" if unparsed else "")
-        data, _ = rd.resolve_data(os.path.dirname(target), args.data_root or None)
-    else:
-        data, err = rd.resolve_data(target, args.data_root or None)
-        if err:
-            print(f"[ERROR] {err}")
-            return 2
-        events, source, err = rd.load_log_events(data, args.source)
-        if err:
-            print(f"[ERROR] {err}")
-            return 3
-    ov = rd.bag_overview(data["mcap_files"]) if data else None
+    # 只讀錄製數據（實驗資料夾的 rosout.log 由 load_log_events 讀）：文字的 log 檔不是錄製數據，用通用的檔案技能（框架討論紀錄第 2 節〈查 log 的通用做法（定案）〉）
+    data, err = rd.resolve_data(args.data or args.data_opt, args.data_root or None)
+    if err:
+        print(f"[ERROR] {err}")
+        return 2
+    events, source, err = rd.load_log_events(data, args.source)
+    if err:
+        print(f"[ERROR] {err}")
+        return 3
+    ov = rd.bag_overview(data["mcap_files"])
     base = ov["start_ns"] if ov and ov["start_ns"] is not None else (min(e["t_ns"] for e in events) if events else None)
     groups = rd.dedup_events(events, merge_numbers=not args.exact)
     levels = {}
@@ -80,7 +74,7 @@ def worker_main(argv):
     top = max(1, args.top)
 
     if args.json:
-        out = {"source": source, "data": rd.data_label(data) if data else None,
+        out = {"source": source, "data": rd.data_label(data),
                "time_range_sec": [rd.sec(ov["start_ns"]), rd.sec(ov["end_ns"])] if ov else None,
                "total_events": len(events), "signals_total": len(groups), "level_counts": levels,
                "signals": [rd.signal_json(g, base) for g in shown[:top]]}
@@ -93,8 +87,7 @@ def worker_main(argv):
                               "level": e["level"], "node": e["node"], "msg": e["msg"]}
                              for e in sorted(events, key=lambda x: x["t_ns"]) if _match(e, args)][:top]
         print(json.dumps(out, ensure_ascii=False, indent=1))
-        if data:
-            print(rd.marker_line(data).strip())
+        print(rd.marker_line(data).strip())
         return 0
 
     if not events:
@@ -103,7 +96,7 @@ def worker_main(argv):
     lines = [f"[PASS] Log 智慧過濾：{len(events)} 則 Log → {len(groups)} 個唯一訊號"
              + (f"（符合篩選 {len(shown)} 個）" if len(shown) != len(groups) else "") + f"；層級：{level_text}",
              f"來源：{source}"]
-    if data and ov:
+    if ov:
         lines.append(f"數據：{rd.data_label(data)}（{rd.fmt_t(ov['start_ns'])} ～ {rd.fmt_t(ov['end_ns'])}，"
                      f"{(ov['end_ns'] - ov['start_ns']) / 1e9:.1f} 秒）；[+秒] 是距離數據開頭的時間")
     lines.append("編號 L# 依第一次出現的時間排序（mcap_slicer --signal L# 依它切片）；×N 是出現次數，只差在數字的訊息算同一個訊號"
@@ -136,7 +129,7 @@ def worker_main(argv):
             lines.append(f"（略過錄製工具 rosbag2 自己的 Log {rec} 個訊號；--all-nodes 顯示）")
         if hidden > 0:
             lines.append(f"（另有 {hidden} 個訊號不符合篩選條件）")
-    print("\n".join(lines) + (rd.marker_line(data) if data else ""))
+    print("\n".join(lines) + rd.marker_line(data))
     return 0
 
 

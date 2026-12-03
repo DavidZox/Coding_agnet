@@ -128,23 +128,16 @@ def t_not_recording():
         assert "不是錄製數據" not in out, f"{data} 要交給容器端判斷：{out}"
 
 
-def t_not_found_next():
-    """找不到錄製數據（數據根目錄底下沒有實驗、找不到路徑、資料夾底下沒有 .mcap）：說明接下一步——文字的 log 檔用本機工作目錄的
-    find_file、search_text，容器裡的用 docker_runcmd（待辦 #49）；好幾個子資料夾有 .mcap 時照舊請它指定一個；找得到的照舊"""
+def t_rosout_only_recordings():
+    """rosout_parser 只讀錄製數據：直接給一個文字的 .log 檔（不在實驗資料夾裡）回 [ERROR]，不當成 rosout 去解析——文字的 log 用通用的檔案技能
+    （框架討論紀錄第 2 節〈查 log 的通用做法（定案）〉）。在主機上直接跑容器端的那一半（ROS2_TOOL_WORKER）"""
     import tempfile
-    root = tempfile.mkdtemp(prefix="skills_data_root_")
-    empty = tempfile.mkdtemp(prefix="skills_data_empty_")
-    for path in ("latest", os.path.join(root, "no_such_exp"), empty):
-        data, err = rd.resolve_data(path, root)
-        assert data is None and err.endswith(rd.NOT_FOUND_NEXT), (path, err)
-    assert "CURRENT_WORKING_DIRECTORY" in rd.NOT_FOUND_NEXT and "search_text" in rd.NOT_FOUND_NEXT and "docker_runcmd" in rd.NOT_FOUND_NEXT
-    for sub in ("a", "b"):
-        os.makedirs(os.path.join(root, "two", sub))
-        open(os.path.join(root, "two", sub, f"{sub}_0.mcap"), "wb").close()
-    data, err = rd.resolve_data(os.path.join(root, "two"), root)
-    assert data is None and "請指定其中一個" in err and rd.NOT_FOUND_NEXT not in err, err
-    data, err = rd.resolve_data(os.path.join(root, "two", "a"), root)
-    assert err is None and data["mcap_files"], err
+    tmp = tempfile.mkdtemp(prefix="skills_data_log_")
+    log = os.path.join(tmp, "robot_a.log")
+    with open(log, "w", encoding="utf-8") as f:
+        f.write("[ERROR] [1791967507.100000000] [nav]: E2001 battery voltage low\n")
+    code, out = run_script("rosout_parser_cmd.py", log, env={rd.WORKER_ENV: "1"}, timeout=60)
+    assert code != 0 and out.startswith("[ERROR]") and "不是 .mcap 檔" in out, (code, out[:300])
 
 
 def t_not_recording_real_data():

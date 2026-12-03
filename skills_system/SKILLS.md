@@ -7,7 +7,7 @@
 ## ROS 2 數據解析（主要功能）
 > **ROS 2 數據解析的執行邊界**：數據技能（mcap_*、rosout_parser）由主機端呼叫，讀檔與 ROS 2 訊息反序列化在目標容器內執行（自動載入 /opt/ros 與 Workspace overlay；自訂訊息型別讀不到時先用 ROS2_workspace_env 確認 Workspace）。路徑以容器內路徑為準，主機路徑會依容器的 bind mount 自動換算。**數據**可以是實驗資料夾、bag 資料夾、切片資料夾、`.mcap`、實驗名稱或 `latest`；省略時用 CURRENT_ANALYSIS_DATA（成功操作過的數據會自動成為目前的數據）。
 > 問題要同時看 Log 與好幾個 Topic（「發生了什麼、前後有哪些變化、什麼時候恢復」）用 analysis_run；只看一個 Topic、一個值、Log 的時間點，直接用下面對應的技能。
-- [analysis_run](tools/analysis_run.md) — 數據分析（全部由程式做）：Log 去重＋量全部 Topic 的事實 → 事實報告（每個重要的時間點一則重點、各 Topic 的結果、時間線、Log 的對照；不判斷原因），依報告回答
+- [analysis_run](tools/analysis_run.md) — 錄製數據（MCAP）的分析（全部由程式做）：Log 去重＋量全部 Topic 的事實 → 事實報告（每個重要的時間點一則重點、各 Topic 的結果、時間線、Log 的對照；不判斷原因），依報告回答
 - [mcap_recorder](tools/mcap_recorder.md) — 在目標容器內定時錄製 ROS 2 Topic（toolkit 格式：bag、rosout.log、terminal.log），錄完自動建立全域 Topic Metadata 索引
 - [rosout_parser](tools/rosout_parser.md) — 錄製數據（MCAP）裡的 Log 智慧過濾：/rosout 重複的 Log 合併成唯一訊號（L#：層級、Node、次數、時間戳），找異常的時間點；主機上一般的文字 Log 用 search_text
 - [mcap_analyzer](tools/mcap_analyzer.md) — 全域 Topic Metadata（時間範圍、每個 Topic 的型別、筆數、頻率、角色）；`--topic` 看每個 Key 的型別、維度與類別；`--key --preview` 看原始值
