@@ -20,6 +20,9 @@ FILE_RE = re.compile(r"^(\d{8}_\d{6})_(\d{3,})_(.+)\.md$")
 MAX_PATTERN_LEN = 200
 TIME_BUDGET_SECONDS = 3.0
 MAX_LINE_CHARS = 300          # 單行超過就截斷（高頻 topic 的 JSON 一行可能上千字）
+# 工具給的讀法（這份結果怎麼讀、什麼不在這裡）：一行一則、這個開頭。結果太長整理成重點時照原文接在重點後面，不經過模型
+# （agent_core/tool_summary.py；〈技能撰寫規範〉；s4 有讀法的查法結果 49 次、10 次被整理掉，設計筆記 2.140）
+NOTE_MARK = "（讀法："
 
 
 def results_dir():
@@ -289,6 +292,16 @@ def search_lines(lines, regex, budget=TIME_BUDGET_SECONDS):
 
 def clip(line):
     return line if len(line) <= MAX_LINE_CHARS else line[:MAX_LINE_CHARS] + "…"
+
+
+def reading_notes(lines):
+    """結果裡工具給的讀法（NOTE_MARK 開頭的行）：照出現的順序、同一則只留一次。"""
+    out = []
+    for line in lines:
+        text = line.strip()
+        if text.startswith(NOTE_MARK) and text not in out:
+            out.append(text)
+    return out
 
 
 # =====================================================================================================================

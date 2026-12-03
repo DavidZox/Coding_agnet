@@ -26,6 +26,8 @@
   cpp_symbol 先列有本體的定義（code_defs --has：.cpp 的成員函式、標頭檔的類別；; 結尾的宣告不列），再搜名稱（宣告與用到的地方）；
   程式照收據算的彙整（AST 的定義、呼叫與 import 每個檔案幾處、總共幾處；名稱符合的檔案扣掉不含的子目錄）存成 #編號、接在技能的狀態後面，
   回報的總數照它寫、出處寫它的 #編號就過核對；
+- 選技能時寫了別的領域、技能不在目前的清單：照改選的規則換（上限照舊），技能在新的清單裡接著給表單；「一模一樣」連同執行時的狀態
+  （目標容器等）比，狀態變了照樣執行；
 - 狀態與上限：第一輪不是選領域、回覆不是 JSON、重選領域超過上限、技能用完上限；技能或輪數用到上限、還沒回報過時交回一次請它照做到的回報
   （這一輪只能回報、照舊核對、不再交回；回覆不能用的照做到的收尾；第 19 步的 (A)）；
 - 模型的硬限制（agent_core/limits.py，硬限制第二輪）：e4b 收到好幾個檔案裡的數量，這一回合第一次動手（主 session 的工具或交辦）之前先問使用者、用完技能的上限改成做不完；26b 照舊；
@@ -1741,6 +1743,78 @@ def main():
             assert not outs[1].startswith("[ERROR]") and (last_job()["items"], last_job()["added"]) == (["誰呼叫它？"], []), \
                 ("第二次以後的交辦照模型挑的項目", outs[1][:200])
 
+        def t_skill_switch():
+            # 選技能的那一步寫了別的領域、技能不在目前的清單（s4 有 10 個次＋情境這樣寫，程式不換時它一直以為換了；設計筆記 2.140）：
+            # 照改選的規則換、交新的清單，技能在新的清單裡就接著給表單（同一則）；技能沒有的換了之後說明沒有；技能在目前的清單裡照舊、不換；
+            # 改選超過上限照舊擋；沒寫別的領域的擋下說明寫要先改選領域
+            found = ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"])], reply="找到了")
+            fake = FakeChat(main=[task("在 pkg 找 alpha 定義在哪", ["alpha 定義在哪個檔案的第幾行"]), say("好")],
+                            session=[ds("domains", domains=["robotics_infra"]), ds("skill", domains=["repo_analysis"], skill="search_text"),
+                                     fill(args='"def alpha" pkg'), found])
+            turn("pkg 裡的 alpha 定義在哪個檔案的第幾行？", fake)
+            job = last_job()
+            assert [p["domains"] for p in job["picks"]] == [["robotics_infra"], ["repo_analysis"]], job["picks"]
+            assert job["picks"][1].get("via") == "skill" and job["picks"][1].get("skill") == "search_text", job["picks"][1]
+            assert [s["skill"] for s in job["steps"]] == ["search_text"] and job["status"] == "done", (job["steps"], job["status"])
+            shown = fake.session_msgs(2)[-1]["content"]
+            assert "照改選領域處理" in shown and "【技能清單】" in shown and "【參數表單】search_text（工具）" in shown, shown[:600]
+            assert shown.index("【技能清單】") < shown.index("【參數表單】"), "清單在前、表單接在後面"
+            assert not [b for b in job["blocked"] if "技能清單裡沒有" in b["why"]], job["blocked"]
+
+            fake = FakeChat(main=[task("在 pkg 找 alpha 定義在哪", ["alpha 定義在哪個檔案的第幾行"]), say("好")],
+                            session=[ds("domains", domains=["robotics_infra"]), ds("skill", domains=["repo_analysis"], skill="station_lookup"),
+                                     ds("skill", skill="search_text"), fill(args='"def alpha" pkg'), found])
+            turn("pkg 裡的 alpha 定義在哪個檔案的第幾行？", fake)
+            job = last_job()
+            shown = fake.session_msgs(2)[-1]["content"]
+            assert "照改選領域處理" in shown and "技能清單裡沒有「station_lookup」" in shown and "【技能清單】" in shown, shown[:400]
+            assert "【參數表單】" not in shown, "技能沒有：只換領域、不給表單"
+            assert [p["domains"] for p in job["picks"]] == [["robotics_infra"], ["repo_analysis"]] and [s["skill"] for s in job["steps"]] == ["search_text"], \
+                (job["picks"], job["steps"])
+
+            fake = FakeChat(main=[task("在 pkg 找 mod.py", ["mod.py 在哪"]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", domains=["robotics_infra"], skill="find_file"),
+                                     fill(args="mod.py ."), ds("report", answers=[(1, "not_found", "（測試）沒有查", [])], reply="查不到")])
+            turn("mod.py 在哪？", fake)
+            job = last_job()
+            assert [p["domains"] for p in job["picks"]] == [["repo_analysis"]] and [s["skill"] for s in job["steps"]] == ["find_file"], \
+                ("技能在目前的清單裡：照舊執行、不換領域", job["picks"], job["steps"])
+
+            fake = FakeChat(main=[task("找 alpha", ["找 alpha"]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("domains", domains=["repo_analysis"]),
+                                     ds("domains", domains=["repo_analysis"]), ds("skill", domains=["robotics_infra"], skill="docker_containers")])
+            turn("找 alpha", fake)
+            job = last_job()
+            assert "重選領域超過上限" in [b["why"] for b in job["blocked"]] and len(job["picks"]) == 3 and not job["steps"], \
+                ("選技能時改選也算一次改選、上限照舊", job["blocked"], job["picks"])
+
+            fake = FakeChat(main=[task("找 alpha", ["找 alpha"]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", domains=["repo_analysis"], skill="station_lookup")])
+            turn("找 alpha", fake)
+            shown = fake.session_msgs(2)[-1]["content"]
+            assert "技能清單裡沒有「station_lookup」" in shown and "先改選領域（state 寫 domains）" in shown, shown[:300]
+
+        def t_same_context():
+            # 「一模一樣」連同執行時的狀態比（設計筆記 2.140：以前只比技能與參數，換了容器同樣的指令被擋、交回別的容器的結果）：
+            # 目標容器換了照樣執行、狀態一樣的照舊擋
+            saved = agent.target_container
+
+            def moved(messages):
+                agent.target_container = "box_b"            # 跟 docker_open 換了目標容器一樣
+                return ds("skill", skill="search_text")
+            fake = FakeChat(main=[task("在 pkg 找 alpha 定義在哪", ["alpha 定義在哪個檔案的第幾行"]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"def alpha" pkg'),
+                                     moved, fill(args='"def alpha" pkg'), ds("skill", skill="search_text"), fill(args='"def alpha" pkg'),
+                                     ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"])], reply="找到了")])
+            try:
+                turn("pkg 裡的 alpha 定義在哪個檔案的第幾行？", fake)
+            finally:
+                agent.target_container = saved
+            job = last_job()
+            assert [s["skill"] for s in job["steps"]] == ["search_text", "search_text"], [s["skill"] for s in job["steps"]]
+            assert job["steps"][0]["ctx"] != job["steps"][1]["ctx"] and job["steps"][1]["ctx"][2] == "box_b", [s["ctx"] for s in job["steps"]]
+            assert [b["why"] for b in job["blocked"] if "一樣" in b["why"]] == ["跟第 2 步一樣，沒有執行"], job["blocked"]
+
         for name, fn in [("主 session：交辦一節、索引、回覆的 schema 與解析", t_prompt_schema),
                          ("技能清單：每個領域的工具與共用的工具在技能索引都有一行說明（沒有的只列名稱，領域 session 不知道它做什麼）；"
                           "多模態的清單有 image_zoom 的說明與〈做法〉", t_index_lines),
@@ -1789,7 +1863,9 @@ def main():
                           "交回之後用到上限或沒有回覆時照最後一次回報收尾", t_gap_questions),
                          ("原話的核對把全形與半形當成一樣：只差全形與半形、空白的照收、存使用者原本的寫法；「、」寫成「,」照舊拿掉", t_quote_width),
                          ("問句由程式整句放進項目：只抄一段或只放進背景的換成整句、改寫的項目拿掉、一項都沒留下時交回、第二次以後的交辦不放、記在 job 與評測的紀錄", t_ask_items),
-                         ("回報的出處是這一回合之前存的即時狀態：交回一次、說明附什麼時候查的；讀回的結果開頭寫事實", t_stale_refs)]:
+                         ("回報的出處是這一回合之前存的即時狀態：交回一次、說明附什麼時候查的；讀回的結果開頭寫事實", t_stale_refs),
+                         ("選技能時寫了別的領域、技能不在目前的清單：照改選的規則換、交新的清單，技能在新的清單裡接著給表單；技能沒有的說明沒有；技能在目前的清單裡照舊不換；上限照舊；沒寫別的領域的擋下說明寫要先改選領域", t_skill_switch),
+                         ("「一模一樣」連同執行時的狀態（目標容器等）：狀態變了照樣執行、一樣的照舊擋", t_same_context)]:
             check(name, fn)
     finally:
         os.chdir(cwd)

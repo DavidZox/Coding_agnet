@@ -14,6 +14,7 @@
   檔案的行號（待辦 4k ②）：照收據把存檔的每一行對到檔案（只認收據裡的絕對路徑，result_grep 的存檔編號不算），事實附「檔案:行號」，
   回答把存檔的行號寫成檔案的行號交回修一次、還是錯就標明；
 - 領域 session 的說法：提煉結尾的下一步建議、沒有提煉時的說明、claude_code 的截斷說明只寫 result_grep、result_view；
+- 工具給的讀法（「（讀法：…）」開頭的行，_results_common.NOTE_MARK）照原文接在重點後面（提煉與 result_recall）；
 - 存檔：刪最舊的照編號（#1000 不會排在 #999 前面）、清單不列原始檔已經被清掉的；
 - dispatch：只認輸出最後的狀態標記；工作目錄不能用時換回專案目錄並回 [ERROR]。
 每一個情境都在臨時目錄複製一份專案，不碰正式的 logs/。"""
@@ -635,6 +636,21 @@ def main():
                 agent.context_mode = "harness"
             assert "result_recall" not in sub and "result_view" in sub and "result_recall" in main, "claude_code 的截斷說明"
 
+        def t_reading_notes():
+            # 工具給的讀法（「（讀法：…）」開頭的行）不是事實、整理時會被拿掉（s4 有讀法的查法結果 49 次、10 次被整理掉，設計筆記 2.140）：
+            # 照原文接在重點後面、說明前面，同一則只一次；沒有讀法的照舊；result_recall 也一樣
+            note = rc.NOTE_MARK + "battery_percent 是 0～100；CHARGING 的不算低電量）"
+            text = fleet_yaml() + "\n" + note + "\n" + note
+            rid = archive(text)
+            ollama.chat = FakeExtract()
+            out = agent.summarize_tool_result(text, 3000, step={}, result_id=rid)
+            assert out.count(note) == 1 and out.index("相關事實") < out.index(note) < out.index("（原始輸出約"), out[-700:]
+            assert "工具附的讀法（原文，沒有經過整理）" in out, out[-700:]
+            plain = archive(fleet_yaml())
+            assert "工具附的讀法" not in agent.summarize_tool_result(fleet_yaml(), 3000, step={}, result_id=plain), "沒有讀法：照舊"
+            again = agent._result_recall(f'{rid} "哪幾台車電量低於 40%"')
+            assert again.count(note) == 1, again[-700:]
+
         for name, fn in [("切段：依結構切（不切在縮排的中間）、前情帶狀態列、章節與表頭、大綱", t_chunker),
                          ("核對：名字在縮排的上層也算、寫錯對象與編出來的車號擋下、一般的詞與問題裡的數字放行", t_grounding),
                          ("放得進一段（設計筆記 2.65）：一個 worker 讀全部（標籤不寫第 1/1 段）→ 程式列出核對過的全部 → 整合只寫回答（schema 沒有事實、"
@@ -664,7 +680,8 @@ def main():
                          ("事實的文字寫的行號是檔案的（第 31 輪）：兩種解讀都對得上時照檔案的行號收；文字沒寫行號、寫的跟換算的一樣、"
                           "兩個檔案都對得上的照舊；整合的回答認「行號為 N」", t_ground_written),
                          ("領域 session 的下一步建議：提煉結尾、沒有提煉時、claude_code 的截斷說明只寫 result_grep、result_view，"
-                          "不寫 result_recall、不叫它問使用者；主對話照舊", t_sub_guidance)]:
+                          "不寫 result_recall、不叫它問使用者；主對話照舊", t_sub_guidance),
+                         ("工具給的讀法（「（讀法：…）」開頭的行）照原文接在重點後面、同一則只一次；沒有讀法照舊；result_recall 也一樣", t_reading_notes)]:
             check(name, fn)
     finally:
         os.chdir(cwd)

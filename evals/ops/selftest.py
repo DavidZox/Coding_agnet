@@ -167,7 +167,7 @@ def t_worker_home():
 
 def t_reply_checks():
     """回覆的檢查（dataset/checks.py）：比對前拿掉程式碼格式的反引號——「`a1` 到 `a5`」跟「a1 到 a5」一樣；交握的 topic 沒有發布者
-    也算寫了沒回應（scenarios.NO_REPLY）。2026-12-03 第 3 步：寫法對的回答被這兩處擋下。"""
+    也算寫了沒回應（scenarios.NO_REPLY），「無 publisher」「無法回應」「沒有訊息發布」也是。2026-12-03 第 3 步與之後再量：寫法對的回答被擋下。"""
     sys.path.insert(0, os.path.join(HERE, "dataset"))
     try:
         import checks
@@ -178,6 +178,9 @@ def t_reply_checks():
     assert checks.check(("reply_re_any", r"a1\s*[～~\-–—至到]\s*/?a5"), ctx) and checks.check(("reply_all", "/a1 到 /a5", "node_x"), ctx)
     said = {"replies": ["卡住是因為 /<機器人>/handshake_states 這個 topic 沒有任何 publisher，所以授權逾時。"]}
     assert checks.check(("reply_any", *scenarios.NO_REPLY), said)
+    # 照「無＝沒有」補的寫法（第 3 步之後再量：意思對、寫法不同的 3 次，設計筆記 2.140）
+    for text in ("交握的 topic 無 publisher，所以授權逾時。", "節點沒有運行，無法回應授權請求。", "交握的 topic 完全沒有訊息發布。"):
+        assert checks.check(("reply_any", *scenarios.NO_REPLY), {"replies": [text]}), text
     assert not checks.check(("reply_any", *scenarios.NO_REPLY), {"replies": ["正在前往目標站。"]})
 
 
@@ -191,7 +194,7 @@ def main():
     sim_tests = sorted((fn for n, fn in vars(sim_test).items() if n.startswith("t_") and callable(fn)), key=lambda fn: fn.__code__.co_firstlineno)
     for name, fn in [("維運沙盒的 daemon：停著的容器刪掉重建、跑著的不動、沒有的直接建（不用 docker start）", t_sandbox_up),
                      ("評測 worker 的家目錄：HOME 指到檔案沙盒旁邊的空目錄，`cd ~` 不會跑到主機的家目錄", t_worker_home),
-                     ("回覆的檢查：比對前拿掉反引號（程式碼格式）；交握的 topic 沒有發布者也算寫了沒回應", t_reply_checks)] + \
+                     ("回覆的檢查：比對前拿掉反引號（程式碼格式）；交握的 topic 沒有發布者、無 publisher、無法回應也算寫了沒回應", t_reply_checks)] + \
             [(fn.__doc__.strip().splitlines()[0], fn) for fn in sim_tests]:
         try:
             fn()

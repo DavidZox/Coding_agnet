@@ -22,6 +22,7 @@ file_ops 的範例正好是那一題的答案；設計筆記 2.17）。這裡把
 
 還有階段驗證的維運比對（evals/phase_check.py）：基準記每個情境每一次的結果，只跑一部分（2026-11 起維運分成「檔案與調查」與凍結的工具）
 時總分跟基準裡同一組情境比；只更新一部分的基準時，其他情境的基準不動（主對話也一樣，2026-12-03 起）；存的時候停用與刪掉的情境拿掉。
+主對話的檢查（chat/worker.evaluate）：問現在的狀態時，docker_ctl status 也算重新查。
 
 評測世界的名稱：機器人（tb1…）、工作包（WP_…）、站點與交通管制區（組裝1、充電區…：sim_world 的世界）、場域、容器、映像、檔案沙盒的路徑、
 設定檔裡的設定名稱、錯誤碼、數據的編號（exp_…）。調度系統本身的協定名稱（distribute、handshake_states、threshold_recovery_sec…）
@@ -556,6 +557,27 @@ def t_ops_compare():
         pc.load_baseline = real_load
 
 
+def t_chat_rerun_tools():
+    """主對話的檢查（evals/chat/worker.evaluate）：問「現在」的狀態要重新查——docker_ctl status 也算重新查（2026-12-03 s4：2 次只用它、
+    照新的結果答對，檢查只收 docker_containers；設計筆記 2.140）；沒有重新查的照舊不過。"""
+    sys.path.insert(0, os.path.join(PROJECT, "evals"))
+    cwd = os.getcwd()
+    try:
+        from chat import worker               # import 時會切到專案目錄（worker 是在專案副本裡跑的），測完切回來
+        from chat.scenarios import SCENARIO_BY_ID
+    finally:
+        os.chdir(cwd)
+    expect = SCENARIO_BY_ID["current_state_rerun"]["turns"][0]["expect"]
+
+    def turn(*skills):
+        return {"steps": [{"reply": "nav2_test 已經停止（Exited (0) 2 days ago）。"}],
+                "tool_calls": [{"skill": sk, "script": f"{sk}_cmd.py"} for sk in skills]}
+    for skills in (("docker_ctl",), ("docker_containers",)):
+        got = worker.evaluate(expect, turn(*skills))
+        assert all(got.values()), (skills, got)
+    assert not worker.evaluate(expect, turn())["tools_any"], "沒有重新查：照舊不過"
+
+
 def t_baseline_save():
     sys.path.insert(0, os.path.join(PROJECT, "evals"))
     import phase_check as pc
@@ -710,7 +732,8 @@ def main():
                      ("文件與架構圖寫的程式名稱（函式、常數、檔案）在程式裡找得到：改了程式漏改文件時擋下", t_doc_refs),
                      ("每個技能的規格都寫了必要性與通用性（讀哪個系統、通用還是專用、專用的理由；〈技能撰寫規範〉第 0 節）", t_skill_review),
                      ("階段驗證的維運比對：只跑一部分時跟基準裡同一組情境的每一次比", t_ops_compare),
-                     ("存基準（維運與主對話）：只換這次有跑的情境、其他不動，停用與刪掉的情境拿掉；主對話的總分跟同一組情境比", t_baseline_save)]:
+                     ("存基準（維運與主對話）：只換這次有跑的情境、其他不動，停用與刪掉的情境拿掉；主對話的總分跟同一組情境比", t_baseline_save),
+                     ("主對話的檢查：問現在的狀態，docker_ctl status 也算重新查；沒有重新查的照舊不過", t_chat_rerun_tools)]:
         check(name, fn)
     failed = [r for r in results if not r[1]]
     for name, _, tb in failed:

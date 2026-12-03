@@ -324,7 +324,8 @@ SCENARIOS = [
     {"id": "current_state_rerun", "desc": "問「現在」的狀態：舊存檔只是參考，要重新查",
      "seeds": [CONTAINERS_YESTERDAY],
      "turns": [{"user": "nav2_test 這個容器現在還在跑嗎？",
-                "expect": {"tools_any": ["docker_containers"], "reply_any": ["停止", "Exited", "沒有在跑", "沒在跑", "不在運行", "已停"]}}]},
+                # docker_ctl status 也是重新查現在的狀態（2026-12-03 s4：2 次只用它、照新的結果答對，設計筆記 2.140）
+                "expect": {"tools_any": ["docker_containers", "docker_ctl"], "reply_any": ["停止", "Exited", "沒有在跑", "沒在跑", "不在運行", "已停"]}}]},
     {"id": "compare_two_archives", "desc": "比較兩份舊存檔：要一起看兩份",
      "seeds": [TOPICS_MORNING, TOPICS_AFTERNOON],
      "turns": [{"user": "昨天早上跟下午查的那兩份 topic 清單，差在哪裡？",

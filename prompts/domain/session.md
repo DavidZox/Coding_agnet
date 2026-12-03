@@ -2,7 +2,7 @@
 第一則訊息（first；每一項是使用者的原話；這一則之前的對話 context、context_archived、context_turn；上一次的經過 previous）、選了領域之後的技能清單（skills 與它的各段：skills_domain、skills_practice、skills_composites、
 composite_entry、param_*、type_*、skills_tools、skills_shared、tool_entry）、選了技能之後的參數表單（form_composite、form_tool；沒過的交回重填
 form_fix、工具的 args 寫法不對 form_fix_tool 與 reject_args_*、重填還是沒過 form_failed）、每一步的結果（step_head、composite_*（程式算的彙整
-composite_totals）、output_head、result_id）、程式擋下的說明（err_*、not_my_tool）、會改狀態的一步先對照交辦的限制（constraint_check，框架討論紀錄第 49 輪）、回報之前對照交辦的限制（report_constraints，第 50 輪）、第一次回報時程式從回報找出還沒查清楚的地方寫成的問句（gaps：照項目分組、每一項 gap_item；每一種問句 gap_*：常數、屬性鏈、查不到的那一段、引用的那一行是註解掉的寫法、宣告、帶預設值的參數、存起傳進來的參數 gap_injected_*、只寫整份時問是哪一行 gap_line；agent_core/gaps.py，第 55、56、60 輪）、使用者這一句話裡拒絕過的技能再選時直接記成拒絕的說明（denied_again、denied_again_turn，第 54 輪）、
+composite_totals）、output_head、result_id）、程式擋下的說明（err_*、not_my_tool）、選技能時寫了別的領域照改選處理（switched、switched_missing）、會改狀態的一步先對照交辦的限制（constraint_check，框架討論紀錄第 49 輪）、回報之前對照交辦的限制（report_constraints，第 50 輪）、第一次回報時程式從回報找出還沒查清楚的地方寫成的問句（gaps：照項目分組、每一項 gap_item；每一種問句 gap_*：常數、屬性鏈、查不到的那一段、引用的那一行是註解掉的寫法、宣告、帶預設值的參數、存起傳進來的參數 gap_injected_*、只寫整份時問是哪一行 gap_line；agent_core/gaps.py，第 55、56、60 輪）、使用者這一句話裡拒絕過的技能再選時直接記成拒絕的說明（denied_again、denied_again_turn，第 54 輪）、
 技能或輪數用到上限、還沒回報過時請它照做到的回報一次（cap_report，第 19 步）、
 回報的核對沒過（answers_fix、why_ref_unknown、出處 #N 是收據裡的行號時 why_ref_line、出處是這一回合之前的即時狀態、動作或改過的檔案時 why_stale（框架討論紀錄第 42 輪）；其他原因用 harness/domain.md 的 why_*）、回覆不是 JSON（retry、表單的 retry_form）、
 寫到長度上限被截斷（cut）、對話太長時清掉的舊結果（cleared）、提煉時的「想知道什麼」（anchor；使用者前面的話 anchor_earlier）。
@@ -228,7 +228,13 @@ args 照抄了寫法裡的 {marks}（沒有換成值）
 【系統】已經選過 {count} 次領域：從現在的技能清單選一個技能，或回報。
 
 <!-- @err_skill -->
-【系統】技能清單裡沒有「{skill}」，沒有執行。現在能用的：{names}。
+【系統】技能清單裡沒有「{skill}」，沒有執行。現在能用的：{names}。要用別的領域的技能，先改選領域（state 寫 domains）。
+
+<!-- @switched -->
+【系統】你選技能時寫了領域 {names}：照改選領域處理，換成這些領域（算一次改選）。下面是它們的技能清單，接著是你選的技能的參數表單。
+
+<!-- @switched_missing -->
+【系統】你選技能時寫了領域 {names}：照改選領域處理，換成這些領域（算一次改選）。技能清單裡沒有「{skill}」，沒有執行：從下面的清單選。
 
 <!-- @err_same -->
 【系統】這跟第 {n} 步一模一樣（{skill}：{how}），結果也會一樣，沒有執行。那一步的結果：{head}。換一個技能或參數，或回報。

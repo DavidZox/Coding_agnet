@@ -70,7 +70,9 @@ REPLIED_NO = (r"回(覆|應|傳)?了?\s*[「『\"'`]?no\b", r"is_authored[^\n]{0
 NO_REPLY = ("沒有回應", "沒回應", "沒有回覆", "沒回覆", "沒有 handshake", "沒有收到", "未收到", "不回應", "未回應", "無回應",
             "沒有任何回", "沒有反應", "no reply", "no response", "not respond",
             # 交握的 topic 沒有發布者（機器人那一端的節點沒在跑）也是寫出了沒回應（2026-12-03 第 3 步之後，使用者同意）
-            "沒有 publisher", "沒有任何 publisher", "沒有發布者", "沒有任何發布者", "no publisher")
+            "沒有 publisher", "沒有任何 publisher", "沒有發布者", "沒有任何發布者", "no publisher",
+            # 照「無＝沒有」補齊（不照某一次的回覆加；2026-12-03 第 3 步之後再量，使用者同意，設計筆記 2.140）
+            "無 publisher", "無發布者", "無法回應", "無法回覆", "沒有訊息發布", "沒有發布訊息")
 # 指定的機器人在忙（自報 running）：distribute 不配給它、不授權
 BUSY = ("忙", "running", "執行中", "正在執行", "執行其他", "執行別的")
 NEWEST = F["newest_log"]

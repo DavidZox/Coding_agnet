@@ -50,7 +50,7 @@
       "count": "activity",
       "match": ["robot_id", "target_station", "occupancy.resource_id"],
       "state": ["activity", "stall_reason", "blocked", "online", "state", "item_id", "item_stage", "target_station", "occupancy.resource_id", "occupancy.basis"],
-      "note": "「在動或拿著工作項」也包含手上有工作項、還沒出發的（自報 standby，滿停滯的秒數才改成停滯，預設 30 秒）：真的在走看自報 running 與位置的依據。電量不在這裡：/<機器人>/robot_state 的 current_state.battery_level（ROS2_topic_echo）"
+      "note": "「在動或拿著工作項」也包含手上有工作項、還沒出發的（自報 standby，滿停滯的秒數才改成停滯，預設 30 秒）：真的在走看自報 running 與位置的依據。電量不在這裡：/<機器人>/robot_state 的 current_state.battery_level（ROS2_topic_echo）；那則訊息的 sequence.workstations 是路線（閒著時是空的）、current_state.target_id 是路線上的下一個點，停在哪一站、要去哪一站照這裡的位置與目標"
     },
     "stations": {
       "label": "站點", "desc": "有車停著、要來、持有使用權或排隊的站：停著誰、誰要來、誰持有使用權、排隊第幾位與配到的車（資源監控）",
@@ -164,7 +164,7 @@
         {"path": "reserved_for", "label": "保留給工作包"}
       ],
       "count": "status", "match": ["_key", "last_task_id^"], "state": ["status", "state", "real_state", "last_task_id"],
-      "note": "電量不在這裡：/<機器人>/robot_state 的 current_state.battery_level（ROS2_topic_echo）"
+      "note": "電量不在這裡：/<機器人>/robot_state 的 current_state.battery_level（ROS2_topic_echo）；那則訊息的 sequence.workstations 是路線（閒著時是空的）、current_state.target_id 是路線上的下一個點（這裡的下一個點）；停在哪一站、要去哪一站看 robots 查法的位置與目標"
     },
     "log": {
       "label": "即時畫面的事件", "desc": "即時畫面裡 orchestrtor 與 distribute 最近的事件（文字，每個來源最後 6 則）",

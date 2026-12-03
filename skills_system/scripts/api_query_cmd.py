@@ -26,6 +26,8 @@ count, match, state, note}}。
   empty（也當成空的值）、if（另一個欄位有值、或 欄位=值 時才寫）。空的（None、""、[]、{}）不寫；true 只寫 label，false 不寫（codes 有寫除外）。
 - match：帶對象時比對的欄位（清單裡有它也算）；a>對照＝先查對照、a^＝以它開頭（後面不是英數字）、a~＝含它。對象是名稱表裡的名稱時
   也比對它的 id。state：--watch 記哪些欄位的變化（沒寫就是全部、相對時間除外）。
+- note：這個查法的結果怎麼讀（系統的寫法的意思、什麼不在這裡），有資料時印在那一段後面，寫成「（讀法：…）」（_results_common.NOTE_MARK：
+  結果太長整理成重點時照原文保留）。
 parse_args(argv) 是純函式。
 """
 import json
@@ -36,6 +38,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _api_common as ac   # noqa: E402
+import _results_common as rc   # noqa: E402
 from _ros2_data_common import state_features, trim_changes   # noqa: E402
 
 VIEW_ROWS = 50              # 查法沒寫 limit 時最多列幾筆
@@ -440,7 +443,7 @@ def _render(ctx, parts, limit, mark):
         if len(rows) > len(shown):
             lines.append(f"- …另有 {len(rows) - len(shown)} 筆沒列出（--limit 調整）")
         if v.get("note") and rows:
-            lines.append(f"（{v['note']}）")
+            lines.append(f"{rc.NOTE_MARK}{v['note']}）")      # 讀法：整理成重點時照原文保留
     return lines
 
 

@@ -18,7 +18,9 @@
    - 有骨架的技能跑完，程式照收據算的彙整（composite.Runner._totals：每個檔案的數量與總數）存成 #編號，接在技能的狀態後面（回報時可以當出處；
      彙整只有數量，出處寫它時核對連同那一步的其他結果一起看，_totals_sources）。
    - 結果太長就分段提煉（turn._content_for_context；錨點是子目標與項目，事實附 檔案:行號），短的照原文；每份結果附 #編號。
-   - 跟之前某一步一模一樣的技能＋參數不執行（附那一步的結果）；最多 DOMAIN_STEPS_MAX 步。
+   - 跟之前某一步一模一樣的技能＋參數、執行時的狀態也一樣（工作目錄、目標容器與容器裡的目錄、ROS 2 工作區、數據：_state_now）的不執行
+     （附那一步的結果）；最多 DOMAIN_STEPS_MAX 步。
+   - 選的技能不在目前的清單、domains 寫了別的領域（選技能時一起改選）：照改選的規則換成那些領域、交新的清單，技能在新的清單裡就接著給表單。
 3. **report**（回報）：answers 照項目一項一筆（answered／not_found、回答、出處），程式核對（answers.answer_problems：出處是這個 session 的
    結果、數字與名稱在出處裡、查不到的寫原因），沒過的交回修一次；整理成報告交回主 session（F6）。第一次回報裡還沒查清楚的地方（常數沒寫值、
    屬性鏈、自己寫了查不到、項目提到卻沒查過的名稱、引用的那一行）先由程式寫成問句、照項目分組交回（gaps.py；框架討論紀錄第 55 輪）；交回過的，
@@ -283,22 +285,31 @@ class DomainSession:
         self._note(job["id"], f"🧭 {short}")
 
     # ---------------------------------------------------------------- domains：選領域
-    def _domains(self, job, parsed):
+    def _domains(self, job, parsed, switched=None):
+        """選領域：核對過就換成這些領域、交技能清單，回 True；沒過交回說明、回 False。switched：選技能的那一步寫了別的領域（_skill）——
+        這一次改選記 via＝skill 與它選的技能，清單前面寫明照改選處理（switched["head"]），技能在新的清單裡時表單接在同一則（switched["form"]）。"""
         names = [d for d in parsed["domains"] if d in self.reg["domains"]]
         if not names:
-            return self._tell(job, _s("err_domains", names="、".join(self._selectable(job))), "選的領域不在清單裡")
+            self._tell(job, _s("err_domains", names="、".join(self._selectable(job))), "選的領域不在清單裡")
+            return False
         gone = [d for d in names if d in (job.get("unreachable") or {})]
         if gone:
-            return self._tell(job, _s("err_domain_unreachable", names="、".join(gone), others="、".join(self._selectable(job))), "選了連不到的領域")
+            self._tell(job, _s("err_domain_unreachable", names="、".join(gone), others="、".join(self._selectable(job))), "選了連不到的領域")
+            return False
         if len(job["picks"]) - len(job.get("unreachable") or {}) > DOMAIN_RESELECT_MAX:      # 連不到時程式要的重選不算
-            return self._tell(job, _s("err_reselect", count=len(job["picks"])), "重選領域超過上限")
+            self._tell(job, _s("err_reselect", count=len(job["picks"])), "重選領域超過上限")
+            return False
         job["domains"] = names
-        job["picks"].append({"turn": job["turns"], "time": _now(), "domains": names, "thought": parsed["thought"]})
-        job["messages"].append({"role": "user", "content": self._skills_text(job)})
+        pick, text = {"turn": job["turns"], "time": _now(), "domains": names, "thought": parsed["thought"]}, self._skills_text(job)
+        if switched:
+            pick.update(via="skill", skill=parsed["skill"])
+            text = "\n\n".join(x for x in (switched["head"], text, switched["form"]) if x)
+        job["picks"].append(pick)
+        job["messages"].append({"role": "user", "content": text})
         job["updated"] = _now()
         self.store.save(job)
-        self._note(job["id"], f"🧭 選領域：{'、'.join(names)}（{parsed['thought'][:60]}）")
-        return None
+        self._note(job["id"], f"🧭 選領域：{'、'.join(names)}{'（選技能時寫的）' if switched else ''}（{parsed['thought'][:60]}）")
+        return True
 
     def _selectable(self, job):
         """這一次交辦還能選的領域：連不到的拿掉。"""
@@ -318,10 +329,10 @@ class DomainSession:
         else:
             self._tell(job, _s("domain_unreachable", domain=domain, tool=tool, names="、".join(self._selectable(job))), f"{domain} 連不到，交回重選")
 
-    def _available(self, job):
-        """選的領域能用的：({有骨架的技能: (領域, 規格)}, [工具（領域的加上共用的）])。"""
+    def _available(self, job, names=None):
+        """選的領域（names：另一組領域）能用的：({有骨架的技能: (領域, 規格)}, [工具（領域的加上共用的）])。"""
         skills, tools = {}, []
-        for name in job["domains"]:
+        for name in job["domains"] if names is None else names:
             d = self.reg["domains"][name]
             for sk, spec in d["skills"].items():
                 skills.setdefault(sk, (name, spec))
@@ -331,21 +342,39 @@ class DomainSession:
 
     # ---------------------------------------------------------------- skill：用一個技能
     def _skill(self, job, parsed):
-        """選了一個技能：在清單裡就交給它那個技能的參數表單（下一輪填，_form_turn）；不在清單裡擋下。"""
+        """選了一個技能：在目前的清單裡就交給它那個技能的參數表單（下一輪填，_form_turn；domains 寫什麼都照舊）。不在清單裡、domains 寫了
+        別的領域（選技能時一起改選：s4 有 10 個次＋情境這樣寫，程式不換時它一直以為換了、從沒拿到那個領域的清單；設計筆記 2.140）→
+        照改選的規則換（_domains：核對、連不到、上限照舊），技能在新的清單裡就接著給表單；都不是就擋下（說明寫要先改選領域）。"""
         skills, tools = self._available(job)
         name = parsed["skill"]
-        if name not in skills and name not in tools:
-            self._tell(job, _s("err_skill", skill=name or "（空的）", names="、".join(list(skills) + tools)), f"技能清單裡沒有「{name}」")
+        if name in skills or name in tools:
+            self._form(job, name, skills.get(name), parsed)
             return
-        spec = skills[name][1] if name in skills else None
-        job["form"] = {"skill": name, "composite": spec is not None, "round": 1, "only": None, "kept": {},
+        names = [d for d in parsed["domains"] if d in self.reg["domains"]]
+        if set(names) - set(job["domains"]):
+            new_skills, new_tools = self._available(job, names)
+            ok = bool(name) and (name in new_skills or name in new_tools)
+            head = (_s("switched", names="、".join(names)) if ok else
+                    _s("switched_missing", names="、".join(names), skill=name or "（空的）"))
+            if self._domains(job, parsed, switched={"head": head, "form": self._form_text(name, new_skills.get(name)) if ok else ""}) and ok:
+                self._form(job, name, new_skills.get(name), parsed, shown=True)
+            return
+        self._tell(job, _s("err_skill", skill=name or "（空的）", names="、".join(list(skills) + tools)), f"技能清單裡沒有「{name}」")
+
+    def _form(self, job, name, entry, parsed, shown=False):
+        """把技能的參數表單交給它（下一輪填，_form_turn）。entry：有骨架的技能的（領域, 規格），工具是 None；shown：表單已經接在改選的那一則。"""
+        job["form"] = {"skill": name, "composite": entry is not None, "round": 1, "only": None, "kept": {},
                        "thought": parsed["thought"], "reply": parsed["reply"]}
-        text = (_s("form_composite", skill=name, params=self._param_rows(spec)) if spec is not None else
-                _s("form_tool", skill=name, syntax=self._syntax(name)))
-        job["messages"].append({"role": "user", "content": text})
+        if not shown:
+            job["messages"].append({"role": "user", "content": self._form_text(name, entry)})
         job["updated"] = _now()
         self.store.save(job)
         self._note(job["id"], f"🧭 選技能：{name}（{parsed['thought'][:60]}）")
+
+    def _form_text(self, name, entry):
+        """技能的參數表單：有骨架的技能每個參數一行，工具是 args 的寫法。"""
+        return (_s("form_composite", skill=name, params=self._param_rows(entry[1])) if entry is not None else
+                _s("form_tool", skill=name, syntax=self._syntax(name)))
 
     def _form_turn(self, job):
         """填表單的那一輪：有骨架的技能照合約核對、工具核對 args 的寫法（_args_problem）——沒過的交回重填一次（有骨架的技能只有沒過的那幾個
@@ -455,11 +484,21 @@ class DomainSession:
         return _s("reject_args_placeholder", marks="、".join(copied)) if copied else ""
 
     def _same(self, job, skill, how):
-        """跟之前某一步一模一樣：不執行，交給模型那一步的結果（回 True）。"""
-        prev = next((st for st in job["steps"] if st["skill"] == skill and st["sig"] == how), None)
+        """跟之前某一步一模一樣（技能、參數，執行時的狀態也一樣：_state_now）：不執行，交給模型那一步的結果（回 True）。狀態變了照樣執行——
+        以前只比技能與參數，換了容器同樣的指令被擋、交回別的容器的結果（s4 擋 9 次、7 次是之後換過容器或那一步因為沒有目標容器而失敗，
+        設計筆記 2.140）。"""
+        now = self._state_now()
+        prev = next((st for st in job["steps"] if st["skill"] == skill and st["sig"] == how and st.get("ctx") == now), None)
         if prev:
             self._tell(job, _s("err_same", n=prev["n"], skill=skill, how=prev["how"], head=prev["head"] or "—"), f"跟第 {prev['n']} 步一樣，沒有執行")
         return bool(prev)
+
+    def _state_now(self):
+        """執行一步時的狀態（同樣的技能與參數在不同的狀態下結果不同）：工作目錄、目標容器與容器裡的目錄、ROS 2 工作區、數據。"""
+        a = self.agent
+        ws = getattr(a, "current_ros2_workspace", None) or {}
+        return [a.current_cwd or "", a.container_cwd or "", a.target_container or "", ws.get("container") or "", ws.get("path") or "",
+                getattr(a, "analysis_data", None) or ""]
 
     def _contract(self, job, spec, cells):
         """表單的每一欄（{參數: {"quote", "value"}}）→ ({名稱: {"value", "quote"（核對過的那一段）, "source"}}, [沒過的說明], [沒過的參數])。
@@ -555,7 +594,8 @@ class DomainSession:
         return composite.Runner(self.agent).find(job["cwd"], p, value)
 
     def _composite(self, job, parsed, domain, name, params, how):
-        """執行有骨架的技能（parsed：選技能那一輪的 thought、reply），每個節點的結果接進對話、記一步。"""
+        """執行有骨架的技能（parsed：選技能那一輪的 thought、reply），每個節點的結果接進對話、記一步（連同執行時的狀態 ctx，_same）。"""
+        ctx = self._state_now()
         res = composite.Runner(self.agent, fixer=self.fixer, note=lambda t: self._note(job["id"], t)).run(domain, name, params)
         lines = [_s("composite_status", status=composite.STATUS_TEXT[res["status"]], note=f"（{res['note']}）" if res["note"] else "")]
         for sw in res["switched"]:
@@ -584,7 +624,7 @@ class DomainSession:
                                                             "action": self._action(o["tool"], " ".join(o["args"]))})
             summarized = summarized or cut
             parts.append(head + "\n" + content)
-        step = {"skill": name, "kind": "composite", "params": params, "args": "", "how": how, "sig": how, "thought": parsed["thought"],
+        step = {"skill": name, "kind": "composite", "params": params, "args": "", "how": how, "sig": how, "ctx": ctx, "thought": parsed["thought"],
                 "reply": parsed["reply"], "status": res["status"], "result_ids": rids, "totals": trid, "head": composite.STATUS_TEXT[res["status"]],
                 "summarized": summarized,
                 "composite": dict({k: res[k] for k in ("skill", "switched", "fallbacks", "auto_filled", "need", "note", "edg_jobs")},
@@ -623,8 +663,9 @@ class DomainSession:
             return None
 
     def _tool(self, job, pending, approved=False, output=None, guarded=False):
-        """執行一個工具（output 給了＝使用者沒有同意，不執行）；結果接進對話、記一步。"""
+        """執行一個工具（output 給了＝使用者沒有同意，不執行）；結果接進對話、記一步（連同執行前的狀態 ctx，_same）。"""
         action = self._action(pending["skill"], pending["args"])
+        ctx = self._state_now()
         denied = output is not None
         if not denied:
             _, tools = self._available(job)
@@ -644,7 +685,7 @@ class DomainSession:
         if rid:
             content = _s("result_id", rid=rid) + "\n" + content
         how = " ".join(pending["args"].split())
-        step = {"skill": pending["skill"], "kind": "tool", "params": {}, "args": pending["args"], "how": how or "—", "sig": how,
+        step = {"skill": pending["skill"], "kind": "tool", "params": {}, "args": pending["args"], "how": how or "—", "sig": how, "ctx": ctx,
                 "thought": pending["thought"], "reply": pending["reply"], "status": status, "result_ids": [rid] if rid else [],
                 "head": output.strip().splitlines()[0][:200] if output.strip() else "", "summarized": summarized,
                 "guard": {"approve": not denied} if guarded else None}

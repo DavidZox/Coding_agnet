@@ -45,6 +45,13 @@ class ToolSummaryMixin:
         return None
 
     @staticmethod
+    def _notes_block(*sources):
+        """原文裡工具給的讀法（_results_common.NOTE_MARK 開頭的行）照原文接在重點後面：讀法不是事實，整理時會被拿掉（s4 有讀法的查法結果
+        49 次、10 次被整理掉——inv_two_stuck 的第二台因此沒聽交握，設計筆記 2.140）。sources：每一份原文的行；沒有讀法是空字串。"""
+        notes = _results_common.reading_notes([ln for lines in sources for ln in lines])
+        return ("\n工具附的讀法（原文，沒有經過整理）：\n" + "\n".join(notes)) if notes else ""
+
+    @staticmethod
     def _gap_reported(not_covered):
         """not_covered 是否代表「真的有缺口」（而不是模型寫「無」「沒有」這類空值的各種說法）。"""
         text = str(not_covered or "").strip()
@@ -185,7 +192,8 @@ class ToolSummaryMixin:
         result_id 預設取最近一次 run_tool 的存檔編號：回答回填到 index.md，index_hint 記進 tools_use_index.md（result_* 這類看舊存檔的
         衍生輸出不記）——這份永久累加、跨 session 存活，讓再久以前的工具回傳也有機會被日後的 main session 從檢索清單裡認出來。
         結尾的下一步建議見 _followup_guidance。anchor：領域 session 給的「使用者的目標」（交辦的子目標與要回答的項目；agent_core/domain_session.py）；
-        sub：領域 session（下一步建議照它能用的工具寫）。每一行對得到檔案時（收據），事實附「檔案:行號」（_file_lines）。"""
+        sub：領域 session（下一步建議照它能用的工具寫）。每一行對得到檔案時（收據），事實附「檔案:行號」（_file_lines）。
+        工具給的讀法照原文接在重點後面（_notes_block）。"""
         anchor = anchor or self._build_task_anchor_text()
         result_id = self.last_result_id if result_id is None else result_id
         step = step if step is not None else (self._last_assistant_step() or {})
@@ -227,7 +235,7 @@ class ToolSummaryMixin:
         shown = "" if sub else "，完整內容已顯示給使用者"           # 領域 session 的工具輸出使用者沒有看到
         note = (f"（原始輸出約 {tool_tokens} tokens，超過門檻 {TOOL_RESULT_TOKEN_THRESHOLD}；以上依{'這一層的子目標' if sub else '使用者目標'}"
                 f"與這一步的目的{how}提煉{job}{shown}。{self._followup_guidance(ids, out, sub=sub)}）")
-        return f"{TOOL_SUMMARY_TAG}\n執行結果：{status}\n{body}\n{note}"
+        return f"{TOOL_SUMMARY_TAG}\n執行結果：{status}\n{body}{self._notes_block(lines)}\n{note}"
 
     def _result_recall(self, remainder):
         """result_recall 偽技能——追問任何存檔內容的主要路徑（檢索清單裡的舊紀錄、或剛剛的提煉沒寫到的細節）：main session 帶編號＋使用者的
@@ -306,7 +314,7 @@ class ToolSummaryMixin:
         how = f"，分 {out['chunks']} 段由獨立 session 各讀一段再整合" if (out.get("chunks") or 0) > 1 else ""
         job = f"；提煉過程存在 logs/extract_jobs/{out['job']}/" if out.get("job") else ""
         output_text = (f"{TOOL_SUMMARY_TAG}\n重新讀取存檔 {label} 的完整原文{how}，針對「{primary}」"
-                       f"{'（聚焦：' + focus + '）' if focus else ''}提煉：\n{gone}{body}\n"
+                       f"{'（聚焦：' + focus + '）' if focus else ''}提煉：\n{gone}{body}{self._notes_block(*[ln for _, _, ln in loaded])}\n"
                        f"（以上是獨立 session 回到完整原文、針對使用者的問題提煉的重點{job}。"
                        f"{self._followup_guidance(ids, out, recalled=True, directive=harness)}）")
         self._record_trajectory(
