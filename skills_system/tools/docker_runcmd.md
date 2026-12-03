@@ -2,16 +2,16 @@
 type: Tool
 title: 容器內執行指令
 description: 在指定容器（或目前的目標容器）內執行一行 shell 指令；看容器裡的目錄、檔案、程序都用它。
-version: 2.0.1
+version: 2.1.0
 dependencies: ["docker"]
 live: true
 review: {"source": "容器裡的 shell", "kind": "通用"}
 ---
 
 # 用途
-在容器內以 `bash -c` 執行（沒有 bash 用 sh）；list_dir／view_file 只看本機。唯讀的指令直接執行，其他的先請使用者確認。
+在容器內以 `bash -c` 執行（沒有 bash 用 sh；用到 ros2 的用 `bash -ic`）；list_dir／view_file 只看本機。唯讀的指令直接執行，其他的先請使用者確認。
 * 目錄會保留：從 CURRENT_CONTAINER_DIRECTORY 開始（不在就從容器的預設目錄），指令裡的 `cd` 留到下一次。
-* 不讀 ~/.bashrc：用 ros2 要自己加 `source /opt/ros/$ROS_DISTRO/setup.bash && `（ROS 的查詢優先用 ROS2_* 技能）。
+* 用到 ros2 的指令（前面有 `VAR=…`、`timeout` 也算）自動載入跟 ROS2_* 技能一樣的環境（/opt/ros、Workspace、執行中節點的 ROS_DOMAIN_ID），不用自己 source；其他指令不讀 ~/.bashrc。ROS 的查詢優先用 ROS2_* 技能。
 * 不會自己結束的（`ros2 topic echo` 沒加 `--once`、`ros2 topic hz`、`tail -f`、`ros2 launch`、`top`）沒包 `timeout N` 就不執行，回替代做法。
 
 # 語法
@@ -21,7 +21,7 @@ review: {"source": "容器裡的 shell", "kind": "通用"}
 
 # 範例
 `EXECUTE: scripts/docker_runcmd_cmd.py "ls -la /ws/src"`　`EXECUTE: scripts/docker_runcmd_cmd.py --timeout 540 ros_box "cd /ws && colcon build"`
-`EXECUTE: scripts/docker_runcmd_cmd.py "source /opt/ros/$ROS_DISTRO/setup.bash && timeout -s INT 10 ros2 topic hz /odom"`
+`EXECUTE: scripts/docker_runcmd_cmd.py "timeout -s INT 10 ros2 topic hz /odom"`
 
 # 回傳
 `[PASS] 容器 '<名稱>' 內 `<command>` 執行完成（exit code 0；目錄 /a → /b）：` + 標準輸出；有 stderr 時 `## stderr`（最後 15 行）；太長只留頭尾並註明。

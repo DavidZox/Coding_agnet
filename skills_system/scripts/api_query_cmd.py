@@ -25,7 +25,8 @@ count, match, state, note}}。
   幾秒前）、each＋each_or（清單的每一個查對照）、numbered、sep、max、minus（清單拿掉另一個欄位的值）、or（空的時候寫什麼）、
   empty（也當成空的值）、if（另一個欄位有值、或 欄位=值 時才寫）。空的（None、""、[]、{}）不寫；true 只寫 label，false 不寫（codes 有寫除外）。
 - match：帶對象時比對的欄位（清單裡有它也算）；a>對照＝先查對照、a^＝以它開頭（後面不是英數字）、a~＝含它。對象是名稱表裡的名稱時
-  也比對它的 id。state：--watch 記哪些欄位的變化（沒寫就是全部、相對時間除外）。
+  也比對它的 id。這個查法裡一筆都沒有時，到同一個服務的其他查法找（只認整個值或開頭，a~ 不算），有的寫出來、下一步照那個查法查
+  （_elsewhere，最多列 ELSEWHERE_MAX 個）。state：--watch 記哪些欄位的變化（沒寫就是全部、相對時間除外）。
 - note：這個查法的結果怎麼讀（系統的寫法的意思、什麼不在這裡），有資料時印在那一段後面，寫成「（讀法：…）」（_results_common.NOTE_MARK：
   結果太長整理成重點時照原文保留）。
 parse_args(argv) 是純函式。
@@ -42,6 +43,7 @@ import _results_common as rc   # noqa: E402
 from _ros2_data_common import state_features, trim_changes   # noqa: E402
 
 VIEW_ROWS = 50              # 查法沒寫 limit 時最多列幾筆
+ELSEWHERE_MAX = 3           # 對象在這個查法裡找不到、在別的查法裡有時，最多列幾個查法
 API_LIMIT, API_LIMIT_MAX = 30, 200
 WHERE_VALUES = 12           # --where 篩不到時，每個欄位列出幾種值
 LIST_UNCHANGED = 12         # --watch 沒變的列幾個
@@ -409,8 +411,9 @@ def _read(ctx, sections):
     return parts, None
 
 
-def _filter(ctx, parts, target):
-    """只留跟對象相關的；一筆都沒有時回 error（附相近的）。"""
+def _filter(ctx, parts, target, name=None):
+    """只留跟對象相關的；一筆都沒有時回 error（附相近的）。帶 name（這一次的查法）時另外到同一個服務的其他查法找，找到了下一步寫那個查法
+    （_elsewhere；把工作包當成機器人查的，設計筆記 2.146）。"""
     cands = ctx.candidates(target)
     pool = set()
     for part in parts:
@@ -425,8 +428,26 @@ def _filter(ctx, parts, target):
     names = {n for t in ctx.spec.get("names") or {} for n in ctx.table(t).values() if n}
     close = ac.close_matches(target, pool | names)
     labels = "、".join(p["view"].get("label") or p["name"] for p in parts)
-    return (f"[ERROR] {ctx.svc.title} 的{labels}裡沒有跟「{target}」相關的" + (f"（相近的：{'、'.join(close)}）" if close else "")
-            + f"。下一步：確認 id 或名稱（不帶對象看全部）；名稱與 id 的對照可以查 api_query {ctx.svc.name} 的端點。")
+    head = f"[ERROR] {ctx.svc.title} 的{labels}裡沒有跟「{target}」相關的" + (f"（相近的：{'、'.join(close)}）" if close else "")
+    found = _elsewhere(ctx, name, target) if name else []
+    if found:
+        return (head + "；" + "、".join(label for _, label in found[:ELSEWHERE_MAX]) + f"裡有。下一步：api_query {ctx.svc.name} {found[0][0]} {target}")
+    return head + f"。下一步：確認 id 或名稱（不帶對象看全部）；名稱與 id 的對照可以查 api_query {ctx.svc.name} 的端點。"
+
+
+def _elsewhere(ctx, name, target):
+    """對象在這個查法裡找不到時，同一個服務的其他查法裡有沒有：[(查法, 標籤)]，照說明檔的順序。只看能帶對象的單一查法，只認整個值或開頭
+    （內文含有的「~」不算：名稱的一部分會對到別的東西）；同一個來源一次執行只讀一次（Ctx.fetch），讀不到的略過。"""
+    here = {s for s, _ in _sections(ctx, name)}
+    found = []
+    for other, v in ctx.spec["views"].items():
+        match = [m for m in v.get("match") or [] if not m.endswith("~")]
+        if other in here or "sections" in v or not match:
+            continue
+        parts, err = _read(ctx, [(other, dict(v, match=match))])
+        if not err and _filter(ctx, parts, target) is None:
+            found.append((other, v.get("label") or other))
+    return found
 
 
 def _render(ctx, parts, limit, mark):
@@ -458,7 +479,7 @@ def run_view(ctx, name, target, limit):
     if err:
         return err
     if target:
-        err = _filter(ctx, parts, target)
+        err = _filter(ctx, parts, target, name)
         if err:
             return err
     label = view.get("label") or name

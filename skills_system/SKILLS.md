@@ -43,7 +43,7 @@
 - [image_zoom](tools/image_zoom.md) — 看清楚影像檔的細節：小字、編號、標籤、遠處或很小的東西、東西在圖上的哪裡（程式切格子、一層一層放大，框換回原圖的位置；site_map 的局部圖換成地圖座標）；`--find 種類,種類` 另外框出每一個、由程式數（例如人、車輛）
 
 ## ROS2套件
-> **ROS 2 Workspace 狀態**：`CURRENT_ROS2_WORKSPACE` 只適用於 `ROS2_WORKSPACE_CONTAINER` 所記錄的容器。ROS2_* 技能與數據技能會自動載入 /opt/ros、這個 Workspace 與執行中節點的 ROS_DOMAIN_ID；`docker_runcmd` 不會，容器裡的 ros2 指令要自己 source，或改用 `ROS2_workspace_env --command`。Workspace 路徑不知道時用 `ROS2_workspace_env --discover` 找，不要先問使用者。
+> **ROS 2 Workspace 狀態**：`CURRENT_ROS2_WORKSPACE` 只適用於 `ROS2_WORKSPACE_CONTAINER` 所記錄的容器。ROS2_* 技能、數據技能與用到 ros2 的 `docker_runcmd` 指令都會自動載入 /opt/ros、這個 Workspace 與執行中節點的 ROS_DOMAIN_ID（不用自己 source）。Workspace 路徑不知道時用 `ROS2_workspace_env --discover` 找，不要先問使用者。
 - [ROS2_domain_id](tools/ROS2_domain_id.md) — 看 shell 與正在跑的節點各在哪個 ROS_DOMAIN_ID（topic／node 列表是空的時用）；set 寫進容器的 ~/.bashrc（會先請使用者確認）
 - [ROS2_topic_list](tools/ROS2_topic_list.md) — 在容器內查詢 topic 列表（依命名空間分組、算好總數、寫明用的 domain）；`--filter 關鍵字` 只列符合的、`--types` 附型別
 - [ROS2_topic_echo](tools/ROS2_topic_echo.md) — 問現在的值：讀指定 topic 的一筆訊息（直接讀，不用問要觀察多久）；問一段時間內的變化才加 `--duration`：發布方式與中斷、每個欄位的變化（同 mcap_feature_measure）、`--where 欄位<值` 門檻判斷

@@ -436,7 +436,9 @@ def t_rmf_resources():
         assert "sequence.workstations 是路線（閒著時是空的）、current_state.target_id 是路線上的下一個點" in out, out
         # 反覆核准又收回的下一步寫出來：聽交握分出沒回還是回 no（s5 有 2 次看到這裡就回報、沒聽，設計筆記 2.142）
         assert "要知道是根本沒回還是一直回 no，聽 /<機器人>/handshake_states（ROS2_topic_echo）" in out, out
-        assert_error(sim.q("rmf", "robots", "tb9"), "沒有跟「tb9」相關的", "相近的", "下一步")
+        out = sim.q("rmf", "robots", "tb9")
+        assert_error(out, "沒有跟「tb9」相關的", "相近的", "下一步：確認 id 或名稱")
+        assert "裡有。下一步" not in out, out
 
 
 def t_rmf_unnamed_map():
@@ -451,7 +453,7 @@ def t_rmf_unnamed_map():
 # ================================================================ 調度系統：即時畫面（推送）
 def t_rmf_snapshot():
     """即時畫面照說明檔：工作包（RUNNING 在前）、distribute 的佇列、distribute 看到的機器人、事件；帶工作包只看相關的；工作項 id 也認得；
-    找不到附相近的；忙碌的車手上不是指定給它的那一筆"""
+    找不到附相近的；忙碌的車手上不是指定給它的那一筆；工作包列出指定的車；名稱在別的查法裡時寫出那個查法（名稱的一部分不算）"""
     with Sim(robots=fleet(tb3="busy"), packages=[pkg("WP_A", "tb1", "組裝1"), pkg("WP_C3", "tb3", "出貨1")],
              threshold_auth_timeout_sec=2.0, threshold_recovery_sec=3.0) as sim:
         sim.wait_for(lambda st: st["packages"]["WP_A"]["status"] == "COMPLETED", 20, "WP_A 完成")
@@ -463,8 +465,14 @@ def t_rmf_snapshot():
         assert "（讀法：授權逾時（某台 未回應）：時限內這台沒有接受這一筆的授權" in out, "事件那一段後面要印授權逾時的意思：" + out
         # 工作包那一段的讀法：processing 卻沒有手上是這一筆的車＝配到的車在忙或離線，下一步看那台車（s5 有 3 次只看工作包就回報，設計筆記 2.142）
         assert "（讀法：工作項在 processing、卻沒有「手上是這一筆的車」：配到的車在忙別的或離線" in out, out
-        assert "配到的車在做什麼看 api_query rmf resources <車>" in out, out
-        assert_error(sim.q("rmf", "packages", "WP_C"), "沒有跟「WP_C」相關的", "相近的", "WP_C3", "下一步")
+        assert "配到的車（還沒配到時看指定的車）在做什麼看 api_query rmf resources <車>" in out, out
+        # 工作包列出指定的車（current_item.assign_amr；s6 工作項剛進 raw 時看不出要哪台車，設計筆記 2.146）
+        assert "｜指定的車 tb3｜" in out, out
+        out = sim.q("rmf", "packages", "WP_C")
+        assert_error(out, "沒有跟「WP_C」相關的", "相近的", "WP_C3", "下一步")
+        assert "裡有。下一步" not in out, f"名稱的一部分（WP_C 是 WP_C3 的一部分）不算在別的查法裡有：{out}"
+        # 名稱不在這個查法裡時，程式到同一個服務的其他查法找，下一步寫那個查法（s6 把工作包當成機器人查，設計筆記 2.146）
+        assert_error(sim.q("rmf", "resources", "WP_C3"), "沒有跟「WP_C3」相關的", "工作包", "裡有。下一步：api_query rmf packages WP_C3")
         item = sim.current_item("WP_C3")
         out = sim.q("rmf", "snapshot", item)
         assert "- WP_C3：RUNNING" in out and "- WP_A" not in out, out

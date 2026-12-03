@@ -251,7 +251,7 @@ def t_split_container_arg():
 
 def t_runcmd_ros_env():
     """docker_runcmd 用到 ros2 時跟其他 ROS 2 技能一樣：bash -ic、先載入 ROS 2 環境（以前 bash -c，照提示寫的 `timeout 5s ros2 …` 找不到 ros2）；
-    沒用到的照舊；timeout 找不到 ros2 的錯誤也給「先 source」的下一步"""
+    沒用到的照舊；timeout 找不到 ros2 的錯誤也給「先 source」的下一步；給模型看的規格與技能索引照這個寫（不再叫它自己 source）"""
     for c in ("ros2 topic list", "ROS_DOMAIN_ID=7 timeout 5s ros2 topic echo /x --once", "cd /ws && ros2 run a b", "(ros2 node list)",
               "echo a; ros2 param list"):
         assert runcmd.uses_ros2(c), c
@@ -280,6 +280,12 @@ def t_runcmd_ros_env():
     assert not i2 and not b2 and "/opt/ros" not in s2, "沒用到 ros2：照舊 bash -c、不載入"
     msg = dc.explain_error("timeout: failed to run command ‘ros2’: No such file or directory", "c1")
     assert msg and "source /opt/ros/$ROS_DISTRO/setup.bash" in msg, msg
+    # 給模型看的說明跟程式一致：用到 ros2 的指令程式會自己載入環境，規格與技能索引不能再叫它自己 source（設計筆記 2.143 漏改，2.146）
+    skills = os.path.dirname(SCRIPTS)
+    spec = open(os.path.join(skills, "tools", "docker_runcmd.md"), encoding="utf-8").read()
+    index = open(os.path.join(skills, "SKILLS.md"), encoding="utf-8").read()
+    assert "source /opt/ros" not in spec and "自動載入跟 ROS2_* 技能一樣的環境" in spec, spec
+    assert "`docker_runcmd` 不會" not in index and "用到 ros2 的 `docker_runcmd` 指令都會自動載入" in index
 
 
 def t_ros_env():
