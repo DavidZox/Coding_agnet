@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 第 28 步的觸發與證據的判法（2026-12-04）：自我測試 `--save-baseline <20261204_162610_phase_check> --only incidents_selftest`（6：加了觸發與證據的判法）
 - 第 28 步的量測（2026-12-04）：自我測試 `--save-baseline <20261204_151804_phase_check> --only incidents_selftest`（4：加了量測的計分）
 - 第 28 步的模擬事件資料（2026-12-04）：自我測試 `--save-baseline <20261204_150510_phase_check> --only incidents_selftest`（新的一組，3 項）
 - 查 log 的減法之後（2026-12-04）：維運 8 個 log 情境 `--save-baseline <s10_r1～r3> --only ops_all`（混了檔案與凍結工具的情境，key 是 ops_all）、凍結工具 `--only containers_sandbox`（30：拿掉 t_runcmd_host_paths）、自我測試 `--only skills`（135；設計筆記 2.150）。

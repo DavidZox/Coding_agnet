@@ -1,0 +1,18 @@
+{
+ "_說明": "調度系統（fih_rmf_system 2fc5e44e）會推給 agent 調查的事件（框架討論紀錄第 2 節〈第 28 步：問題改成由調度系統的事件觸發（定案）〉）。code＝事件代碼；where＝欄位要等於的值；times＝同一個對象出現幾次才觸發（預設 1）；key＝哪幾個欄位算同一個對象（觸發過就不再觸發）；objects＝推給 agent 的對象（欄位 → 名稱）；with＝同一個 key 之前最近的另一個事件，把它的幾個欄位一起帶上。正常運作的例行警告（SUP_COMPOSITION_CHANGED、重排的 SUP_STATE、ADP_FALLBACK_START reason=left…）不在這裡。",
+ "rules": [
+  {"code": "DST_AUTH_TIMEOUT", "times": 2, "key": ["task"], "label": "同一個工作項授權逾時兩次", "objects": {"robot": "機器人", "task": "工作項"}},
+  {"code": "DST_ASSIGN_BLOCKED", "where": {"reason": "offline"}, "key": ["task"], "label": "指定的車離線、工作項派不出去", "objects": {"robot": "機器人", "task": "工作項"}},
+  {"code": "REG_ROBOT_OFFLINE", "key": ["robot"], "label": "機器人離線", "objects": {"robot": "機器人", "prev": "之前的狀態"}},
+  {"code": "DST_ROBOT_EVICTED", "key": ["robot"], "label": "機器人離線太久、被趕出", "objects": {"robot": "機器人", "after_sec": "離線秒數"}},
+  {"code": "DST_TASK_HELD", "key": ["task"], "label": "工作項被扣住", "objects": {"robot": "機器人", "task": "工作項"}},
+  {"code": "DST_ROBOT_RELEASED", "where": {"reason": "station_wait"}, "key": ["task"], "label": "在站外等太久、被放掉",
+   "objects": {"robot": "機器人", "task": "工作項"}, "with": {"code": "DST_STATION_WAIT", "match": "task", "fields": {"station": "要去的站", "blockers": "擋住的車"}}},
+  {"code": "RSM_STALLED", "key": ["robot", "reason"], "label": "機器人停滯", "objects": {"robot": "機器人", "resource": "位置", "reason": "原因"}},
+  {"code": "REG_ROBOT_STATUS", "where": {"next": "FAIL"}, "key": ["robot"], "label": "機器人回報故障", "objects": {"robot": "機器人", "prev": "之前的狀態"}},
+  {"code": "RSM_UNLOCATED", "key": ["robot"], "label": "機器人定位不到", "objects": {"robot": "機器人", "nearest": "最近的點", "distance_m": "距離（m）"}},
+  {"code": "PRD_MAP_ERROR", "key": [], "label": "預測讀不到地圖", "objects": {"err": "錯誤", "detail": "內容"}},
+  {"code": "SCH_MAP_ERROR", "key": [], "label": "排程讀不到地圖", "objects": {"err": "錯誤", "detail": "內容"}},
+  {"code": "ADP_FALLBACK_START", "where": {"reason": "no_plan"}, "key": ["robot"], "label": "沒有計畫、用保底速度", "objects": {"robot": "機器人", "pct": "速度（%）"}}
+ ]
+}

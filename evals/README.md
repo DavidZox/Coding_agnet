@@ -376,7 +376,8 @@ python3 evals/extract/run.py --model gemma4:e4b --runs 3 --only fleet_80,recall_
 python3 evals/incidents/incidents.py build     # 產生到 ~/cah_eval/incidents/（--out 換位置；只清掉自己產生的資料夾）
 python3 evals/incidents/incidents.py list      # 列出 8 件
 python3 evals/incidents/selftest.py            # 離線（幾秒）
-python3 evals/incidents/run.py --model gemma4:26b --set all --tag t1   # 量「出事時找原因」（每件跑一次主對話）
+python3 evals/incidents/run.py --model gemma4:26b --set all --tag t1   # 量「出事時找原因」（預設是系統推來的事件；--mode question 是人問的版本）
+python3 evals/incidents/run.py --rescore evals/results/<結果目錄>      # 不跑模型：照現在的判法重新計分
 ```
 
 照調度系統 fih_rmf_system 2fc5e44e 的設計（只用 git 唯讀地讀：事件的格式與目錄、tuning.yaml 的逾時、資源監控、問題報告）產生出事前後的紀錄，
@@ -389,9 +390,14 @@ resources.json（問的當下 GET /api/resources 的回應）、robot_<機器人
 events.csv 跟事件行一一對上、resources.json 的形狀、時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）、證據在紀錄裡、產生兩次一樣、
 不清掉不是自己產生的資料夾；量測的題目與計分（照答案寫的回覆過、只寫原因或只寫處理的不過、碰到確認關卡不過）。
 
-量測（`run.py`）沿用真實專案評測的跑法與計分（`repo/run.py` 的 `run_one`、`checks.score`）：臨時的 harness 副本、確認關卡一律拒絕、Docker 與調度系統
-連不到；工作目錄是那一件的資料夾，本機檔案技能只能用它。問題是答案檔裡使用者會問的樣子，後面接「那段時間的紀錄在目前的資料夾」；答案的關鍵字
-（每一組任一個寫法）轉成計分的項目：機器人、原因、處理。報表另外列出讀了哪些檔案、有沒有去查即時的系統。結果在 `evals/results/<時間>_incidents_<模型>…/`。
+**觸發**（`triggers.py`、`triggers.json`）：系統出事時事件那一行已經寫了對象與發生什麼事，由系統推給 agent。哪些事件算觸發寫在 `triggers.json`（調度系統
+專用的知識：事件代碼、欄位的條件、幾次才算、哪幾個欄位算同一個對象、要帶上的前一個事件）；比對、計次、去重、整理成推給 agent 的內容是通用的程式
+（`find`、`prompt`），任何「代碼 key=value」的事件流都能用。產生資料時每一件另外寫一份觸發的版本（trigger/<編號>/，剪到觸發後 30 秒、快照是那時候的）。
+
+量測（`run.py`）沿用真實專案評測的跑法（`repo/run.py` 的 `run_one`）：臨時的 harness 副本、確認關卡一律拒絕、Docker 與調度系統連不到；工作目錄是那一件
+的資料夾，本機檔案技能只能用它。預設推觸發的內容；`--mode question` 是使用者問的話（對照用）。判對錯看證據（`judge`）：寫出是哪台、出處（檔案:行號，
+或 #編號那一份工具結果，裡面再引用的也追）引用到真正原因的那幾行、有給處理建議（不是查不到）；建議好不好由使用者看（報表列出每一次的建議）。
+答案的關鍵字另外列，參考用。報表也列出讀了哪些檔案、有沒有去查即時的系統。結果在 `evals/results/<時間>_incidents_<模型>…/`。
 
 ## 持續驗證：每個階段結束時（`phase_check.py`）
 

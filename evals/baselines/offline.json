@@ -35,9 +35,9 @@
   "total": 22
  },
  "incidents_selftest": {
-  "label": "第 28 步的量測（關鍵字的計分）（2026-12-04）",
-  "passed": 4,
-  "total": 4
+  "label": "第 28 步的觸發與證據的判法（2026-12-04）",
+  "passed": 6,
+  "total": 6
  },
  "integrity": {
   "label": "評測程式設定工作目錄時都設定可用的範圍（t_eval_fs_root）、記憶裡有舊觀察的那一題也收 docker_ctl（2026-12-03）",

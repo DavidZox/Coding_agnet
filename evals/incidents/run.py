@@ -1,20 +1,27 @@
 """第 28 步：用模擬的事件資料量「出事時找原因」（框架討論紀錄第 2 節〈第 28 步：用模擬的事件資料量「出事時找原因」（定案）〉）。
 
-跑法與計分沿用真實專案評測（evals/repo/run.py 的 run_one、checks.score）：臨時的 harness 副本、主對話照 CLI 的自動模式、確認關卡一律拒絕、
-Docker 與調度系統的位址指到不存在的地方；工作目錄是那一件的資料夾，本機檔案技能只能用它（答案在旁邊的 answers/，讀不到）。這裡只做：
-題目從 answers/<編號>.json 讀、問題後面接 SUFFIX；答案的關鍵字（每一組任一個寫法）轉成 checks 的 items；另外統計讀了哪些檔案、有沒有去查
-即時的系統（連不到）。資料先用 incidents.py build 產生。
+跑法沿用真實專案評測（evals/repo/run.py 的 run_one）：臨時的 harness 副本、主對話照 CLI 的自動模式、確認關卡一律拒絕、Docker 與調度系統的
+位址指到不存在的地方；工作目錄是那一件的資料夾，本機檔案技能只能用它（答案在旁邊的 answers/，讀不到）。資料先用 incidents.py build 產生。
 
-    python3 evals/incidents/run.py --model gemma4:26b               # 主要組 6 件
+兩種問法（框架討論紀錄第 2 節〈第 28 步：問題改成由調度系統的事件觸發（定案）〉）：
+- trigger（預設）：調度系統推來的事件（answers 的 trigger.prompt：觸發的那一行、對象、時間範圍），資料是 trigger/<編號>/（剪到觸發後 30 秒）。
+- question：使用者問的話後面接 SUFFIX，資料是 <編號>/（對照用）。
+
+判對錯看證據（judge）：寫出是哪台機器人；出處（檔案:行號，或 #編號——那一份工具結果，裡面再引用的 #編號也追）引用到真正原因的那幾行（answers 的
+proof）；有給處理建議（不是「查不到」）。建議好不好由使用者看（報表列出每一次的建議）。答案的關鍵字（checks.score）另外列，參考用。
+
     python3 evals/incidents/run.py --model gemma4:26b --set all --tag t1
-    python3 evals/incidents/run.py --only inc03_station_occupied
+    python3 evals/incidents/run.py --mode question --only inc03_station_occupied
+    python3 evals/incidents/run.py --rescore evals/results/<結果目錄>     # 不跑模型：用存下來的回覆照現在的判法重新計分
 
 結果在 evals/results/<時間>_incidents_<模型>[_<set>][_<tag>]/：runs.jsonl、report.md、logs/<編號>/。
 """
 import argparse
+import glob
 import importlib.util
 import json
 import os
+import re
 import sys
 import time
 
@@ -44,15 +51,81 @@ def items(ans):
     return out
 
 
-def load(root):
-    """root（incidents.py build 的資料夾）的題目 → run_one 的題目（id、set、package、question、kind、items、forbid）。"""
+def load(root, mode="trigger"):
+    """root（incidents.py build 的資料夾）的題目 → run_one 的題目（id、set、package、question、kind、items、forbid），另外帶上答案（answer）與
+    那一件的資料夾（folder）。"""
     qs = []
     for name, _, _ in incidents.INCIDENTS:
         with open(os.path.join(root, "answers", f"{name}.json"), encoding="utf-8") as f:
             ans = json.load(f)
+        trig = mode == "trigger"
         qs.append({"id": name, "set": "holdout" if ans["holdout"] else "main", "package": ans["package"] or "-", "kind": "incident",
-                   "question": ans["question"] + SUFFIX, "items": items(ans), "forbid": []})
+                   "question": ans["trigger"]["prompt"] if trig else ans["question"] + SUFFIX, "items": [], "forbid": [],
+                   "answer": ans, "folder": os.path.join(root, "trigger", name) if trig else os.path.join(root, name)})
     return qs
+
+
+_CITE_FILE = re.compile(r"(?<![\w/.-])([\w.-]+\.(?:log|csv|json))\s*[:：]\s*(\d+)(?:\s*[-~～]\s*(\d+))?")
+_CITE_ID = re.compile(r"#(\d+)")
+
+
+def _tool_results(logs_dir):
+    """這一題存下來的工具結果：#編號 → 內容（開頭的 --- 區塊之後）。"""
+    out = {}
+    for p in glob.glob(os.path.join(logs_dir, "tool_results", "*.md")):
+        with open(p, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        m = re.match(r"---\n(.*?)\n---\n?", text, re.S)
+        rid = re.search(r"^id:\s*(\d+)", m.group(1), re.M) if m else None
+        if rid:
+            out[int(rid.group(1))] = text[m.end():]
+    return out
+
+
+def _cited_lines(text, folder, results, depth=0, seen=None):
+    """回覆（或工具結果）引用到的每一行：(檔名或 #編號, 那一行)。#編號的內容裡又引用的也追（最多三層）。"""
+    seen = set() if seen is None else seen
+    out = []
+    for m in _CITE_FILE.finditer(text):
+        name, a, b = m.group(1), int(m.group(2)), int(m.group(3) or m.group(2))
+        path = os.path.join(folder, os.path.basename(name))
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                lines = f.read().split("\n")
+            out += [(os.path.basename(name), ln) for ln in lines[max(0, a - 1):min(len(lines), b)]]
+    for m in _CITE_ID.finditer(text):
+        n = int(m.group(1))
+        if n in results and n not in seen:
+            seen.add(n)
+            out += [("#", ln) for ln in results[n].split("\n")]
+            if depth < 3:
+                out += _cited_lines(results[n], folder, results, depth + 1, seen)
+    return out
+
+
+def _handling(reply):
+    """回覆裡的處理建議：編號的那一項（標題有「處理」或「建議」）冒號後面的字；找不到編號就找「建議」後面的一段。"""
+    parts = re.split(r"\n\s*(?=\d+\.\s)", "\n" + reply)
+    hs = [p for p in parts if re.match(r"\s*\d+\.\s*[^：:\n]*(處理|建議)", p)]
+    if hs:
+        body = re.split(r"[：:]", hs[-1], maxsplit=1)[-1].strip()
+        return "" if body.startswith("查不到") else body
+    m = re.search(r"建議[^。\n]{6,}", reply)
+    return "" if not m or re.search(r"(處理|建議)[^。\n]{0,10}查不到", reply) else m.group(0)
+
+
+def judge(ans, reply, folder, logs_dir, guards=0):
+    """證據的判法：機器人（每一台，名稱整個對上）、出處引用到真正原因的那幾行（proof 任一種）、有給處理建議。"""
+    reply = reply or ""
+    cited = _cited_lines(reply, folder, _tool_results(logs_dir))
+    proof = any(any((p["file"] in ("*", src) or src == "#") and all(s in ln for s in p["all"]) for src, ln in cited) for p in ans["proof"])
+    handling = _handling(reply)
+    items_ = [{"label": f"機器人 {rb}", "ok": bool(re.search(rf"(?<![A-Za-z0-9_]){re.escape(rb)}(?![A-Za-z0-9_])", reply))} for rb in ans["robots"]]
+    items_ += [{"label": "出處引用到真正原因的那幾行", "ok": proof}, {"label": "有給處理建議", "ok": bool(handling)}]
+    forbidden = [f"碰到確認關卡 {guards} 次（只讀）"] if guards else []
+    ok = sum(i["ok"] for i in items_)
+    return {"passed": ok == len(items_) and not forbidden, "checks_passed": ok, "checks_total": len(items_), "items": items_,
+            "forbidden": forbidden, "handling": handling[:300]}
 
 
 def usage(tool_calls):
@@ -69,11 +142,14 @@ def write_report(path, results, model):
         rs = [r for r in results if r["set"] == s]
         if rs:
             lines.append(f"- {'主要組' if s == 'main' else '保留組'}：{sum(r['score']['passed'] for r in rs)}/{len(rs)}")
-    lines += ["", "| 編號 | 過了 | 秒數 | 讀了的檔案 | 查即時的系統 | 沒對上的 |", "|---|---|---|---|---|---|"]
+    lines += ["", "| 編號 | 過了 | 秒數 | 讀了的檔案 | 查即時的系統 | 沒對上的 | 關鍵字（參考） |", "|---|---|---|---|---|---|---|"]
     for r in results:
         miss = [i["label"] for i in r["score"]["items"] if not i["ok"]] + r["score"]["forbidden"]
+        kw = r.get("keyword_score") or {}
         lines.append(f"| {r['id']} | {'✅' if r['score']['passed'] else '❌'} | {r['wall_seconds']} | {'、'.join(r['files_read']) or '—'} | "
-                     f"{'、'.join(r['live_skills']) or '—'} | {'；'.join(miss) or '—'} |")
+                     f"{'、'.join(r['live_skills']) or '—'} | {'；'.join(miss) or '—'} | {kw.get('checks_passed', '—')}/{kw.get('checks_total', '—')} |")
+    lines += ["", "## 建議（請使用者看：有用、部分有用、沒用）", ""]
+    lines += [f"- {r['id']}：{r['score'].get('handling') or '（沒有給）'}" for r in results]
     lines += ["", "## 回覆", ""]
     for r in results:
         lines += [f"### {r['id']}", "", (r.get("reply") or r.get("error") or "（沒有回覆）").strip(), ""]
@@ -90,21 +166,29 @@ def main(argv=None):
     ap.add_argument("--timeout", type=int, default=1800)
     ap.add_argument("--tag", default="")
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--mode", default="trigger", choices=["trigger", "question"])
+    ap.add_argument("--rescore", default="", help="不跑模型：用這個結果目錄存下來的回覆照現在的判法重新計分")
     args = ap.parse_args(argv)
     root = os.path.abspath(os.path.expanduser(args.data))
     if not os.path.isdir(os.path.join(root, "answers")):
         sys.exit(f"{root} 沒有資料：先跑 python3 evals/incidents/incidents.py build")
-    qs = [q for q in load(root) if (args.set == "all" or q["set"] == args.set) and (not args.only or q["id"] in args.only.split(","))]
+    if args.rescore:
+        return rescore(args.rescore, root)
+    qs = [q for q in load(root, args.mode) if (args.set == "all" or q["set"] == args.set) and (not args.only or q["id"] in args.only.split(","))]
     repo_run = _repo_run()
     stamp = time.strftime("%Y%m%d_%H%M%S")
     out_dir = os.path.join(PROJECT, "evals", "results", f"{stamp}_incidents_{args.model.replace(':', '-')}"
-                           + (f"_{args.set}" if args.set != "main" else "") + (f"_{args.tag}" if args.tag else ""))
+                           + (f"_{args.set}" if args.set != "main" else "") + ("_q" if args.mode == "question" else "")
+                           + (f"_{args.tag}" if args.tag else ""))
     os.makedirs(out_dir)
     results = []
     with open(os.path.join(out_dir, "runs.jsonl"), "w", encoding="utf-8") as f:
         for q in qs:
             print(f"▶ {q['id']}（{q['set']}）…", flush=True)
-            r = repo_run.run_one(q, args, os.path.join(root, q["id"]), out_dir)
+            r = repo_run.run_one({k: v for k, v in q.items() if k not in ("answer", "folder")}, args, q["folder"], out_dir)
+            r["mode"] = args.mode
+            r["keyword_score"] = repo_run.checks.score({"items": items(q["answer"])}, r.get("reply") or "")
+            r["score"] = judge(q["answer"], r.get("reply"), q["folder"], os.path.join(out_dir, "logs", q["id"]), r.get("guards", 0))
             r["files_read"], r["live_skills"] = usage(r.get("tool_calls") or [])
             results.append(r)
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
@@ -113,6 +197,27 @@ def main(argv=None):
                   f"讀了 {'、'.join(r['files_read']) or '—'}｜{r['wall_seconds']} 秒", flush=True)
     write_report(os.path.join(out_dir, "report.md"), results, args.model)
     print(f"報表：{out_dir}/report.md")
+    return 0
+
+
+def rescore(out_dir, root):
+    """用 out_dir 存下來的回覆與工具結果照現在的判法重新計分（不跑模型）：寫 rescored.jsonl、印每一件過了幾次。"""
+    answers = {q["id"]: q for q in load(root, "question")}
+    rows = []
+    with open(os.path.join(out_dir, "runs.jsonl"), encoding="utf-8") as f:
+        for ln in f:
+            r = json.loads(ln)
+            mode = r.get("mode", "question")
+            q = answers[r["id"]]
+            folder = os.path.join(root, "trigger", r["id"]) if mode == "trigger" else q["folder"]
+            r["score"] = judge(q["answer"], r.get("reply"), folder, os.path.join(out_dir, "logs", r["id"]), r.get("guards", 0))
+            rows.append(r)
+    with open(os.path.join(out_dir, "rescored.jsonl"), "w", encoding="utf-8") as f:
+        f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+    for r in rows:
+        miss = [i["label"] for i in r["score"]["items"] if not i["ok"]]
+        print(f"{'✅' if r['score']['passed'] else '❌'} {r['id']}（{r['set']}）{r['score']['checks_passed']}/{r['score']['checks_total']}"
+              + (f"：沒對上 {'、'.join(miss)}" if miss else ""))
     return 0
 
 

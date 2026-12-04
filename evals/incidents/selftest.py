@@ -20,6 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import incidents as inc   # noqa: E402
 import run as inc_run     # noqa: E402
+import triggers           # noqa: E402
 
 _EVENT = re.compile(r'[A-Z][A-Z0-9_]+(?: \w+=(?:"(?:[^"\\]|\\.)*"|\S*))*')
 _TS = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6}\+08")
@@ -183,13 +184,16 @@ def t_questions_and_scoring():
     out = tempfile.mkdtemp(prefix="incidents_q_")
     try:
         inc.build(out)
-        qs = inc_run.load(out)
+        qs = inc_run.load(out, "question")
         assert [q["id"] for q in qs] == [n for n, *_ in inc.INCIDENTS] and [q["set"] for q in qs].count("holdout") == 2
-        assert all(q["question"].endswith(inc_run.SUFFIX) and q["kind"] == "incident" and q["items"] for q in qs)
+        assert all(q["question"].endswith(inc_run.SUFFIX) and q["kind"] == "incident" for q in qs)
+        assert all(q["question"] == q["answer"]["trigger"]["prompt"] for q in inc_run.load(out)), "預設是觸發的版本"
         # 計分看原因與處理，題目就要兩個都問（第一次量 8 件裡 4 件只問原因：設計筆記 2.156）
         assert all(any(w in q["question"] for w in ("處理", "建議")) for q in qs), [q["id"] for q in qs if not any(w in q["question"] for w in ("處理", "建議"))]
-        score = inc_run._repo_run().checks.score
+        check = inc_run._repo_run().checks.score
         for q in qs:
+            def score(q, reply, guards=0, _items=inc_run.items(q["answer"])):
+                return check({"items": _items}, reply, guards)
             with open(os.path.join(out, "answers", f"{q['id']}.json"), encoding="utf-8") as f:
                 ans = json.load(f)
             robots = "、".join(ans["robots"])
@@ -210,13 +214,91 @@ def t_questions_and_scoring():
         shutil.rmtree(out, ignore_errors=True)
 
 
+EXPECTED_TRIGGERS = {"inc01_no_handshake": ("DST_AUTH_TIMEOUT", "tb4"), "inc02_offline_assigned": ("REG_ROBOT_OFFLINE", "tb5"),
+                     "inc03_station_occupied": ("DST_ROBOT_RELEASED", "tb2"), "inc04_confirm_lost": ("RSM_STALLED", "tb3"),
+                     "inc05_robot_fail": ("REG_ROBOT_STATUS", "tb1"), "inc06_safety_stop": ("RSM_STALLED", "tb2"),
+                     "inc07_unlocated": ("RSM_UNLOCATED", "tb3"), "inc08_map_missing": ("PRD_MAP_ERROR", None)}
+
+
+def _ev(sec, code, **fields):
+    return f"[WARN] [{sec}.000000000] [x.event]: {code} " + " ".join(f"{k}={inc.fmt(v)}" for k, v in fields.items())
+
+
+def t_triggers():
+    """觸發：照表找、計次（授權逾時兩次）、去重、帶上前一個事件；例行的警告不觸發；每一件的第一個觸發是那件事；觸發的版本剪到觸發後 30 秒。"""
+    table = triggers.rules()
+    routine = [_ev(1, "SUP_COMPOSITION_CHANGED", requested=["tb1"], current=["tb1", "tb2"]),
+               _ev(2, "SUP_STATE", prev="MONITORING", next="RESCHEDULE_TRIGGER", reason="composition"),
+               _ev(3, "ADP_FALLBACK_START", robot="tb1", reason="left", pct=50.0), _ev(4, "DST_ASSIGN_BLOCKED", task="a", robot="tb1", reason="busy")]
+    assert triggers.find(routine, table) == [], "例行的警告不觸發"
+    once = [_ev(10, "DST_AUTH_TIMEOUT", task="a", robot="tb1", timeout_sec=10)]
+    assert triggers.find(once, table) == [], "授權逾時一次不觸發"
+    twice = once + [_ev(30, "DST_AUTH_TIMEOUT", task="a", robot="tb1", timeout_sec=10), _ev(50, "DST_AUTH_TIMEOUT", task="a", robot="tb1", timeout_sec=10)]
+    got = triggers.find(twice, table)
+    assert len(got) == 1 and got[0]["time"] == 30.0 and got[0]["objects"] == {"機器人": "tb1", "工作項": "a"}, got
+    wait = [_ev(5, "DST_STATION_WAIT", task="b", robot="tb2", station="16", position=1, blockers=["tb1"]),
+            _ev(70, "DST_ROBOT_RELEASED", robot="tb2", task="b", reason="station_wait")]
+    got = triggers.find(wait, table)
+    assert len(got) == 1 and got[0]["related"] == {"要去的站": "16", "擋住的車": "tb1"}, got
+    out = tempfile.mkdtemp(prefix="incidents_t_")
+    try:
+        inc.build(out)
+        for name, _, _ in inc.INCIDENTS:
+            with open(os.path.join(out, "answers", f"{name}.json"), encoding="utf-8") as f:
+                trig = json.load(f)["trigger"]
+            code, robot = EXPECTED_TRIGGERS[name]
+            assert trig["code"] == code and (robot is None or trig["objects"].get("機器人") == robot), (name, trig["code"], trig["objects"])
+            assert trig["line"] in trig["prompt"] and "1. 原因" in trig["prompt"] and "2. 處理建議" in trig["prompt"], trig["prompt"]
+            folder = os.path.join(out, "trigger", name)
+            last = max(t for fn in os.listdir(folder) if fn.endswith(".log") for t, *_ in _lines(os.path.join(folder, fn)))
+            assert last <= trig["time"] + triggers.AFTER_SEC + 0.01, (name, last, trig["time"])
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
+def t_judge():
+    """證據的判法：出處（檔案:行號、#編號、#編號裡再引用的）引用到真正原因的那幾行才算；寫出機器人；有給建議（「查不到」不算）；碰到確認關卡不過。"""
+    out, logs = tempfile.mkdtemp(prefix="incidents_j_"), tempfile.mkdtemp(prefix="incidents_logs_")
+    try:
+        inc.build(out)
+        q = next(x for x in inc_run.load(out, "question") if x["id"] == "inc01_no_handshake")
+        ans, folder = q["answer"], q["folder"]
+        with open(os.path.join(folder, "robot_tb4.log"), encoding="utf-8") as f:
+            died = next(i for i, ln in enumerate(f.read().split("\n"), 1) if "process has died" in ln)
+        with open(os.path.join(folder, "rosout.log"), encoding="utf-8") as f:
+            timeout = next(i for i, ln in enumerate(f.read().split("\n"), 1) if "DST_AUTH_TIMEOUT" in ln)
+        advice = "\n2. 處理建議：重新啟動 tb4 的 TaskAgent。"
+        good = f"1. 原因：tb4 的 task_agent 當掉（出處：robot_tb4.log:{died}）{advice}"
+        assert inc_run.judge(ans, good, folder, logs)["passed"]
+        assert not inc_run.judge(ans, good, folder, logs, guards=1)["passed"], "碰到確認關卡不過"
+        surface = f"1. 原因：tb4 授權逾時（出處：rosout.log:{timeout}）{advice}"
+        assert not inc_run.judge(ans, surface, folder, logs)["passed"], "只引用到表面的現象不算找到原因"
+        refuse = f"1. 原因：tb4 的 task_agent 當掉（出處：robot_tb4.log:{died}）\n2. 處理建議：查不到。紀錄裡沒有寫。"
+        assert not inc_run.judge(ans, refuse, folder, logs)["passed"], "建議回查不到不算"
+        os.makedirs(os.path.join(logs, "tool_results"))
+        with open(os.path.join(folder, "robot_tb4.log"), encoding="utf-8") as f:
+            text = f.read()
+        for n, body in ((7, text), (8, "領域 session 的報告：task_agent 那一段在 #7")):
+            with open(os.path.join(logs, "tool_results", f"x_{n:03d}_t.md"), "w", encoding="utf-8") as f:
+                f.write(f"---\nid: {n}\n---\n{body}")
+        assert inc_run.judge(ans, f"1. 原因：tb4 的 TaskAgent 沒在跑（出處：#7）{advice}", folder, logs)["passed"], "#編號的內容"
+        assert inc_run.judge(ans, f"1. 原因：tb4 的 TaskAgent 沒在跑（出處：#8）{advice}", folder, logs)["passed"], "#編號裡再引用的"
+        nameless = "1. 原因：TaskAgent 沒在跑（出處：#7）\n2. 處理建議：重新啟動 TaskAgent。"
+        assert not inc_run.judge(ans, nameless, folder, logs)["passed"], "沒寫出是哪台不算"
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+        shutil.rmtree(logs, ignore_errors=True)
+
+
 def main():
     tests = [("值的寫法照 event_log.format_value；事件行讀回欄位", t_format),
              ("產生 8 件：toolkit 讀得了、事件行的寫法、events.csv 對上事件行、resources.json 的形狀、證據在紀錄裡、保留組 2 件；"
               "時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）", t_build_and_design),
              ("產生兩次一模一樣；不清掉不是自己產生的資料夾", t_deterministic_and_safe),
              ("量測：題目從 answers 讀、問題後面接那一句；關鍵字轉成真實專案評測的 items、用它的計分（少一個關鍵字、碰到確認關卡都不過）；"
-              "統計讀了哪些檔案、查了哪些即時的系統", t_questions_and_scoring)]
+              "統計讀了哪些檔案、查了哪些即時的系統", t_questions_and_scoring),
+             ("觸發：照表找、計次、去重、帶上前一個事件；例行的警告不觸發；每一件的第一個觸發是那件事；觸發的版本剪到觸發後 30 秒", t_triggers),
+             ("證據的判法：出處引用到真正原因的那幾行（檔案:行號、#編號、裡面再引用的）、寫出機器人、有給建議（查不到不算）、碰到確認關卡不過", t_judge)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

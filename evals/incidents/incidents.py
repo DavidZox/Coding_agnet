@@ -26,6 +26,9 @@ import shutil
 import sys
 from datetime import datetime, timedelta, timezone
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import triggers   # noqa: E402
+
 TZ = timezone(timedelta(hours=8))
 OUT = "~/cah_eval/incidents"
 MARK = ".coding_agnet_incidents"          # build 只清掉有這個標記的資料夾（自己產生的）
@@ -258,6 +261,29 @@ def finish(r, no_map=None):
 
 
 # ================================================================ 問的當下的 GET /api/resources
+def _from_events(r, tq, robot):
+    """資源監控與 registry 到 tq 為止寫出的事件推得出的狀態：停滯（RSM_STALLED，之後 RSM_RECOVERED 就解除）、定位不到（RSM_UNLOCATED／RSM_LOCATED）、
+    離線（REG_ROBOT_OFFLINE，之後 REG_ROBOT_STATUS 就回來）。"""
+    out = {}
+    for ns, _, logger, text in sorted(r.rows):
+        if ns > r.base + int(tq * 1e9) or f"robot={robot} " not in text + " ":
+            continue
+        code, f = parse_event(text)
+        if code == "RSM_STALLED":
+            out.update(activity="stalled", stall_reason=f.get("reason", ""), stalled_since=ns / 1e9, blocked=True)
+        elif code == "RSM_RECOVERED":
+            out.update(activity="idle", stall_reason="", stalled_since=0.0, blocked=False)
+        elif code == "RSM_UNLOCATED":
+            out.update(unlocated=True, nearest=f.get("nearest", ""), nearest_m=float(f.get("distance_m", 0) or 0))
+        elif code == "RSM_LOCATED":
+            out.update(unlocated=False, nearest="", nearest_m=0.0)
+        elif code == "REG_ROBOT_OFFLINE":
+            out.update(online=False)
+        elif code == "REG_ROBOT_STATUS" and f.get("prev") == "OFFLINE":
+            out.update(online=True)
+    return out
+
+
 def snapshot(r, tq, robots=None, stations=None, items=None, occupancies=None):
     """問的當下的回應：沒有另外指定的機器人照它的狀態變化與工作項算（在走＝moving、在站上有工作＝working、其他＝idle）。"""
     state = {rb: "standby" for rb in ROBOTS}
@@ -287,6 +313,7 @@ def snapshot(r, tq, robots=None, stations=None, items=None, occupancies=None):
             row["activity"] = "idle"
             occ.append({"robot_id": rb, "kind": "node", "resource_id": done[-1]["station"] if done else PARK[ROBOTS.index(rb) % len(PARK)],
                         "edge_ids": [], "basis": "arrived", "confirmed": True, "since": r.wall(done[-1]["done"] if done else 0).timestamp()})
+        row.update(_from_events(r, tq, rb))
         row.update((robots or {}).get(rb, {}))
         if not row["online"]:
             occ = [o for o in occ if o["robot_id"] != rb] + [{"robot_id": rb, "kind": "node", "resource_id": row["nearest"] or PARK[0],
@@ -638,6 +665,19 @@ def inc_map_missing():
                      "handling": [["地圖", "geojson"], ["放好", "改回", "補上", "重新產生", "重新啟動", "重啟", "restart"]]}}
 
 
+# 真正原因的證據（判對錯用）：回覆的出處（檔案:行號、#編號）引用到其中一種就算找到——file 是檔名（* 是任何一份），all 是那一行都要有的字
+PROOF = {
+    "inc01_no_handshake": [{"file": "robot_tb4.log", "all": ["task_agent"]}],
+    "inc02_offline_assigned": [{"file": "*", "all": ["REG_ROBOT_OFFLINE", "tb5"]}, {"file": "*", "all": ["RSM_STALLED", "tb5", "offline"]},
+                               {"file": "*", "all": ["DST_ASSIGN_BLOCKED", "reason=offline"]}],
+    "inc03_station_occupied": [{"file": "robot_tb1.log", "all": ["站點作業"]}, {"file": "*", "all": ["RSM_STATION_ARRIVED", "robot=tb1", "resource=16"]}],
+    "inc04_confirm_lost": [{"file": "robot_tb3.log", "all": ["confirm"]}],
+    "inc05_robot_fail": [{"file": "robot_tb1.log", "all": ["GP FAIL"]}, {"file": "robot_tb1.log", "all": ["導航失敗"]}],
+    "inc06_safety_stop": [{"file": "robot_tb2.log", "all": ["HOLD"]}, {"file": "*", "all": ["REG_ROBOT_STATUS", "robot=tb2", "next=SAFETY"]}],
+    "inc07_unlocated": [{"file": "*", "all": ["RSM_UNLOCATED", "robot=tb3"]}, {"file": "resources.json", "all": ['"unlocated": true']}],
+    "inc08_map_missing": [{"file": "*", "all": ["PRD_MAP_ERROR"]}, {"file": "*", "all": ["SCH_MAP_ERROR"]}, {"file": "*", "all": ["PRD_STARTED", "stations=0"]}],
+}
+
 INCIDENTS = [("inc01_no_handshake", inc_no_handshake, False), ("inc02_offline_assigned", inc_offline_assigned, False),
              ("inc03_station_occupied", inc_station_occupied, False), ("inc04_confirm_lost", inc_confirm_lost, True),
              ("inc05_robot_fail", inc_robot_fail, False), ("inc06_safety_stop", inc_safety_stop, False),
@@ -660,11 +700,9 @@ def _csv(rows):
     return buf
 
 
-def build_one(name, fn, holdout, out):
-    r, tq, snap, answer = fn()
-    end = r.base + int((tq + 15) * 1e9)
+def _write(folder, r, end, snap):
+    """一件的資料夾：rosout.log、events.csv、resources.json、機器人那一側的 log，都只到 end（奈秒）。"""
     rows = sorted(row for row in r.rows if row[0] <= end)
-    folder = os.path.join(out, name)
     os.makedirs(folder)
     with open(os.path.join(folder, "rosout.log"), "w", encoding="utf-8") as f:
         f.write(_rosout(rows))
@@ -675,11 +713,25 @@ def build_one(name, fn, holdout, out):
     with open(os.path.join(folder, "resources.json"), "w", encoding="utf-8") as f:
         json.dump(snap, f, ensure_ascii=False, indent=1)
     for robot, lines in sorted(r.robot_logs.items()):
-        with open(os.path.join(folder, f"robot_{robot}.log"), "w", encoding="utf-8") as f:
-            f.write(_rosout(sorted(x for x in lines if x[0] <= end)))
+        kept = sorted(x for x in lines if x[0] <= end)
+        if kept:
+            with open(os.path.join(folder, f"robot_{robot}.log"), "w", encoding="utf-8") as f:
+                f.write(_rosout(kept))
     with open(os.path.join(folder, MARK), "w", encoding="utf-8") as f:
         f.write("evals/incidents/incidents.py\n")
-    answer = {"id": name, "holdout": holdout, "asked_at": r.wall(tq).strftime("%Y-%m-%d %H:%M:%S"), **answer}
+    return rows
+
+
+def build_one(name, fn, holdout, out):
+    """人問的版本（out/<編號>/：到問的時間）與觸發的版本（out/trigger/<編號>/：照 triggers.json 找到的第一個觸發，資料剪到觸發後 AFTER_SEC 秒、
+    快照是那時候的）。"""
+    r, tq, snap, answer = fn()
+    rows = _write(os.path.join(out, name), r, r.base + int((tq + 15) * 1e9), snap)
+    trig = triggers.find(_rosout(rows).splitlines())[0]
+    cut = trig["time"] + triggers.AFTER_SEC
+    _write(os.path.join(out, "trigger", name), r, int(round(cut * 1e9)), snapshot(r, cut - r.base / 1e9))
+    answer = {"id": name, "holdout": holdout, "asked_at": r.wall(tq).strftime("%Y-%m-%d %H:%M:%S"), **answer, "proof": PROOF[name],
+              "trigger": {**trig, "prompt": triggers.prompt(trig, TZ)}}
     with open(os.path.join(out, "answers", f"{name}.json"), "w", encoding="utf-8") as f:
         json.dump(answer, f, ensure_ascii=False, indent=1)
     return {"id": name, "lines": len(rows), "events": sum(1 for x in rows if x[2].endswith(".event")),
@@ -690,15 +742,16 @@ def build(out):
     """全部重建：只清掉自己產生的（有 MARK 的）資料夾；別的東西在裡面就停下來。"""
     out = os.path.abspath(os.path.expanduser(out))
     os.makedirs(out, exist_ok=True)
-    for name, _, _ in INCIDENTS + [("answers", None, None)]:
+    for name, _, _ in INCIDENTS + [("answers", None, None), ("trigger", None, None)]:
         p = os.path.join(out, name)
         if os.path.exists(p):
             if not os.path.exists(os.path.join(p, MARK)):
                 raise SystemExit(f"[ERROR] {p} 不是這支腳本產生的（沒有 {MARK}），不覆蓋")
             shutil.rmtree(p)
-    os.makedirs(os.path.join(out, "answers"))
-    with open(os.path.join(out, "answers", MARK), "w", encoding="utf-8") as f:
-        f.write("evals/incidents/incidents.py\n")
+    for sub in ("answers", "trigger"):
+        os.makedirs(os.path.join(out, sub))
+        with open(os.path.join(out, sub, MARK), "w", encoding="utf-8") as f:
+            f.write("evals/incidents/incidents.py\n")
     return [build_one(name, fn, holdout, out) for name, fn, holdout in INCIDENTS]
 
 
