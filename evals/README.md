@@ -376,7 +376,8 @@ python3 evals/extract/run.py --model gemma4:e4b --runs 3 --only fleet_80,recall_
 python3 evals/incidents/incidents.py build     # 產生到 ~/cah_eval/incidents/（--out 換位置；只清掉自己產生的資料夾）
 python3 evals/incidents/incidents.py list      # 列出 8 件
 python3 evals/incidents/selftest.py            # 離線（幾秒）
-python3 evals/incidents/run.py --model gemma4:26b --set all --tag t1   # 量「出事時找原因」（預設是系統推來的事件；--mode question 是人問的版本）
+python3 evals/incidents/run.py --model gemma4:26b --set all --tag t1   # 量「出事時找原因」（預設是系統推來的事件；--mode question 是人問的版本；
+                                                                       #   --mode hidden 是推來的內容遮掉證據那幾行、要 AI 自己去查）
 python3 evals/incidents/run.py --rescore evals/results/<結果目錄>      # 不跑模型：照現在的判法重新計分
 ```
 
@@ -396,7 +397,8 @@ events.csv 跟事件行一一對上、resources.json 的形狀、時間照設計
 接著是 harness 認的標記 `【系統附上的事實】`（`agent_core.config.PUSHED_FACTS_MARK`：之後的不算進交辦的「每一段都要放進一欄」），程式帶上為什麼推來與對象，以及兩樣事實：【事件的意思】（`explain`，從 `events.json` 取：
 摘自調度系統自己的事件目錄，資料裡出現的 47 個代碼）與【對象在這段時間的紀錄】（`context`：每一份 log 裡寫到對象的值的行，值整個對上；檔名寫著對象的整份算；
 照時間排、附檔名與行號，最多 40 行，每一份檔案先留離觸發最近的 8 行）；時間範圍只寫資料裡有的那一段（在要求那一句）。產生資料時每一件另外寫一份觸發的版本
-（trigger/<編號>/，剪到觸發後 30 秒、快照是那時候的），推的內容寫在答案檔的 `trigger.prompt`。
+（trigger/<編號>/，剪到觸發後 30 秒、快照是那時候的），推的內容寫在答案檔的 `trigger.prompt`；另外一份遮掉證據的（`trigger.prompt_hidden`：對象的紀錄
+拿掉答案的證據那幾行，資料夾裡的檔案不動），量 AI 會不會自己去查（`--mode hidden`）。
 
 量測（`run.py`）沿用真實專案評測的跑法（`repo/run.py` 的 `run_one`）：臨時的 harness 副本、確認關卡一律拒絕、Docker 與調度系統連不到；工作目錄是那一件
 的資料夾，本機檔案技能只能用它。預設推觸發的內容；`--mode question` 是使用者問的話（對照用）。判對錯看證據（`judge`）：寫出是哪台、出處（檔案:行號、

@@ -272,6 +272,39 @@ def t_triggers():
         shutil.rmtree(out, ignore_errors=True)
 
 
+def t_hidden():
+    """遮掉證據的版本（--mode hidden）：推的內容裡對象的紀錄拿掉答案的證據那幾行，資料夾裡的檔案還在（AI 查得到）；標記前面的要求照舊。"""
+    out = tempfile.mkdtemp(prefix="incidents_h_")
+    try:
+        inc.build(out)
+        for name, _, _ in inc.INCIDENTS:
+            with open(os.path.join(out, "answers", f"{name}.json"), encoding="utf-8") as f:
+                ans = json.load(f)
+            asked, _, facts = ans["trigger"]["prompt_hidden"].partition(triggers.PUSHED_FACTS_MARK)
+            folder = os.path.join(out, "trigger", name)
+            proof = set()
+            for fn in os.listdir(folder):
+                if fn.endswith(".log"):
+                    with open(os.path.join(folder, fn), encoding="utf-8") as f:
+                        proof |= {f"{fn}:{i}" for i, ln in enumerate(f.read().split("\n"), 1)
+                                  if any(p["file"] in ("*", fn) and all(s in ln for s in p["all"]) for p in ans["proof"])}
+            shown = {ln.split("　")[0] for ln in facts.split("\n") if "　" in ln}
+            assert proof and not proof & shown, (name, sorted(proof & shown))
+            assert asked == ans["trigger"]["prompt"].partition(triggers.PUSHED_FACTS_MARK)[0], (name, "要求照舊")
+            if name == "inc01_no_handshake":
+                assert "task_agent" in ans["trigger"]["prompt"].partition(triggers.PUSHED_FACTS_MARK)[2] and "task_agent" not in facts, "沒回交握：當掉那幾行遮掉"
+        q = next(x for x in inc_run.load(out, "hidden") if x["id"] == "inc01_no_handshake")
+        assert q["question"] == ans_of(out, "inc01_no_handshake")["trigger"]["prompt_hidden"], "量測的 --mode hidden 用遮掉的版本"
+        assert q["folder"] == os.path.join(out, "trigger", "inc01_no_handshake"), "資料夾跟觸發的版本一樣"
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
+def ans_of(out, name):
+    with open(os.path.join(out, "answers", f"{name}.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
 def t_events():
     """事件的意思（events.json）：資料裡出現的每一個代碼都有說明、沒有多收的；每一則自己讀得懂（沒有「同上」「下一列」、刪節號、修改紀錄的日期與規格編號）。"""
     with open(triggers.EVENTS, encoding="utf-8") as f:
@@ -366,6 +399,7 @@ def main():
               "統計讀了哪些檔案、查了哪些即時的系統", t_questions_and_scoring),
              ("觸發：照表找、計次、去重、帶上前一個事件；例行的警告不觸發；每一件的第一個觸發是那件事；觸發的版本剪到觸發後 30 秒；推的內容帶上事件的意思與對象的紀錄", t_triggers),
              ("證據的判法：出處引用到真正原因的那幾行（檔案:行號、#編號、裡面再引用的）、寫出機器人、有給建議（查不到不算）、碰到確認關卡不過", t_judge),
+             ("遮掉證據的版本：推的內容拿掉證據那幾行、資料夾裡的檔案還在、要求照舊；--mode hidden 用它", t_hidden),
              ("事件的意思：資料裡出現的每一個代碼都有說明；每一則自己讀得懂（沒有同上、下一列、刪節號、日期與規格編號）", t_events),
              ("對象的紀錄：寫到對象的行（值整個對上）、對象自己的 log 整份；照時間、附檔名與行號；超過上限時每份檔案先留離觸發最近的", t_context)]
     passed, failed = 0, []

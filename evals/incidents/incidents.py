@@ -722,16 +722,23 @@ def _write(folder, r, end, snap):
     return rows
 
 
+def _proof_drop(proofs):
+    """遮掉證據的版本（框架討論紀錄第 2 節〈第 28 步：第八次量之後（定案）〉）：對象的紀錄裡拿掉答案的證據那幾行（proof：檔名對上或 *、每一個字
+    都在那一行）；資料夾裡的檔案不動，AI 要自己去查。"""
+    return lambda fn, line: any(p["file"] in ("*", fn) and all(s in line for s in p["all"]) for p in proofs)
+
+
 def build_one(name, fn, holdout, out):
     """人問的版本（out/<編號>/：到問的時間）與觸發的版本（out/trigger/<編號>/：照 triggers.json 找到的第一個觸發，資料剪到觸發後 AFTER_SEC 秒、
-    快照是那時候的）。"""
+    快照是那時候的）；觸發的版本另外寫一份遮掉證據的推的內容（prompt_hidden）。"""
     r, tq, snap, answer = fn()
     rows = _write(os.path.join(out, name), r, r.base + int((tq + 15) * 1e9), snap)
     trig = triggers.find(_rosout(rows).splitlines())[0]
     cut = trig["time"] + triggers.AFTER_SEC
     _write(os.path.join(out, "trigger", name), r, int(round(cut * 1e9)), snapshot(r, cut - r.base / 1e9))
     answer = {"id": name, "holdout": holdout, "asked_at": r.wall(tq).strftime("%Y-%m-%d %H:%M:%S"), **answer, "proof": PROOF[name],
-              "trigger": {**trig, "prompt": triggers.prompt(trig, TZ, os.path.join(out, "trigger", name))}}
+              "trigger": {**trig, "prompt": triggers.prompt(trig, TZ, os.path.join(out, "trigger", name)),
+                          "prompt_hidden": triggers.prompt(trig, TZ, os.path.join(out, "trigger", name), drop=_proof_drop(PROOF[name]))}}
     with open(os.path.join(out, "answers", f"{name}.json"), "w", encoding="utf-8") as f:
         json.dump(answer, f, ensure_ascii=False, indent=1)
     return {"id": name, "lines": len(rows), "events": sum(1 for x in rows if x[2].endswith(".event")),

@@ -53,14 +53,15 @@ def items(ans):
 
 def load(root, mode="trigger"):
     """root（incidents.py build 的資料夾）的題目 → run_one 的題目（id、set、package、question、kind、items、forbid），另外帶上答案（answer）與
-    那一件的資料夾（folder）。"""
+    那一件的資料夾（folder）。mode：trigger＝系統推來的內容、hidden＝推來的內容遮掉證據（資料夾一樣，AI 要自己去查）、question＝人問的。"""
     qs = []
     for name, _, _ in incidents.INCIDENTS:
         with open(os.path.join(root, "answers", f"{name}.json"), encoding="utf-8") as f:
             ans = json.load(f)
-        trig = mode == "trigger"
+        trig = mode in ("trigger", "hidden")
+        question = {"trigger": ans["trigger"]["prompt"], "hidden": ans["trigger"].get("prompt_hidden")}.get(mode) or ans["question"] + SUFFIX
         qs.append({"id": name, "set": "holdout" if ans["holdout"] else "main", "package": ans["package"] or "-", "kind": "incident",
-                   "question": ans["trigger"]["prompt"] if trig else ans["question"] + SUFFIX, "items": [], "forbid": [],
+                   "question": question, "items": [], "forbid": [],
                    "answer": ans, "folder": os.path.join(root, "trigger", name) if trig else os.path.join(root, name)})
     return qs
 
@@ -173,7 +174,7 @@ def main(argv=None):
     ap.add_argument("--timeout", type=int, default=1800)
     ap.add_argument("--tag", default="")
     ap.add_argument("--keep", action="store_true")
-    ap.add_argument("--mode", default="trigger", choices=["trigger", "question"])
+    ap.add_argument("--mode", default="trigger", choices=["trigger", "hidden", "question"])
     ap.add_argument("--rescore", default="", help="不跑模型：用這個結果目錄存下來的回覆照現在的判法重新計分")
     args = ap.parse_args(argv)
     root = os.path.abspath(os.path.expanduser(args.data))
@@ -185,7 +186,7 @@ def main(argv=None):
     repo_run = _repo_run()
     stamp = time.strftime("%Y%m%d_%H%M%S")
     out_dir = os.path.join(PROJECT, "evals", "results", f"{stamp}_incidents_{args.model.replace(':', '-')}"
-                           + (f"_{args.set}" if args.set != "main" else "") + ("_q" if args.mode == "question" else "")
+                           + (f"_{args.set}" if args.set != "main" else "") + {"question": "_q", "hidden": "_h"}.get(args.mode, "")
                            + (f"_{args.tag}" if args.tag else ""))
     os.makedirs(out_dir)
     results = []
@@ -216,7 +217,7 @@ def rescore(out_dir, root):
             r = json.loads(ln)
             mode = r.get("mode", "question")
             q = answers[r["id"]]
-            folder = os.path.join(root, "trigger", r["id"]) if mode == "trigger" else q["folder"]
+            folder = os.path.join(root, "trigger", r["id"]) if mode in ("trigger", "hidden") else q["folder"]
             r["score"] = judge(q["answer"], r.get("reply"), folder, os.path.join(out_dir, "logs", r["id"]), r.get("guards", 0))
             rows.append(r)
     with open(os.path.join(out_dir, "rescored.jsonl"), "w", encoding="utf-8") as f:

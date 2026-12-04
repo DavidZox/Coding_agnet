@@ -75,9 +75,10 @@ def _value_rx(v):
     return re.compile(rf"(?<![\w.:/-]){re.escape(v)}(?![\w.:/-])")
 
 
-def context(trig, folder, limit=CONTEXT_LINES, per_file=PER_FILE):
+def context(trig, folder, limit=CONTEXT_LINES, per_file=PER_FILE, drop=None):
     """對象在這段時間的紀錄：資料夾裡每一份 .log 寫到對象（觸發的 follow 值）的行；檔名寫著對象的（例如那台機器人自己的 log）整份算。照時間排，
-    超過 limit 行時每一份檔案先留離觸發最近的 per_file 行、再照遠近補滿。回傳 [(秒, 檔名, 行號, 等級, logger, 訊息)]。"""
+    超過 limit 行時每一份檔案先留離觸發最近的 per_file 行、再照遠近補滿。drop(檔名, 那一行) 是 True 的不放（評測遮掉證據的版本用）。
+    回傳 [(秒, 檔名, 行號, 等級, logger, 訊息)]。"""
     pats = [_value_rx(v) for v in trig["follow"]]
     rows = []
     for fn in sorted(os.listdir(folder)):
@@ -87,7 +88,7 @@ def context(trig, folder, limit=CONTEXT_LINES, per_file=PER_FILE):
         with open(os.path.join(folder, fn), encoding="utf-8", errors="replace") as f:
             for i, ln in enumerate(f.read().split("\n"), 1):
                 m = _LINE.fullmatch(ln)
-                if m and (own or any(p.search(m.group(4) or "") for p in pats)):
+                if m and (own or any(p.search(m.group(4) or "") for p in pats)) and not (drop and drop(fn, ln)):
                     rows.append((float(m.group(2)), fn, i, m.group(1), m.group(3), m.group(4) or ""))
     near = sorted(rows, key=lambda r: abs(r[0] - trig["time"]))
     keep = set()
@@ -114,12 +115,12 @@ def _span(folder, tz):
     return [datetime.fromtimestamp(s, tz).strftime("%H:%M:%S") for s in (stamps[0], stamps[-1])]
 
 
-def prompt(trig, tz, folder):
+def prompt(trig, tz, folder, drop=None):
     """推給 agent 的內容：要求在前——觸發的那一行（原文）、要回答原因（附出處）與處理建議、資料的時間範圍；PUSHED_FACTS_MARK 之後是
-    程式附上的事實——為什麼推來與對象、事件的意思、對象在這段時間的紀錄（harness 不把它當成要求，整則照樣交給領域 session）。"""
+    程式附上的事實——為什麼推來與對象、事件的意思、對象在這段時間的紀錄（harness 不把它當成要求，整則照樣交給領域 session）。drop 照 context。"""
     at = datetime.fromtimestamp(trig["time"], tz)
     objs = "、".join(f"{k} {v}" for k, v in {**trig["objects"], **trig["related"]}.items())
-    lines = context(trig, folder)
+    lines = context(trig, folder, drop=drop)
     codes = [trig["code"]] + sorted({_parse(r[5])[0] for r in lines if r[4].endswith(".event")} - {trig["code"]})
     start, end = _span(folder, tz)
     return "\n".join(
