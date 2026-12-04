@@ -186,6 +186,8 @@ def t_questions_and_scoring():
         qs = inc_run.load(out)
         assert [q["id"] for q in qs] == [n for n, *_ in inc.INCIDENTS] and [q["set"] for q in qs].count("holdout") == 2
         assert all(q["question"].endswith(inc_run.SUFFIX) and q["kind"] == "incident" and q["items"] for q in qs)
+        # 計分看原因與處理，題目就要兩個都問（第一次量 8 件裡 4 件只問原因：設計筆記 2.156）
+        assert all(any(w in q["question"] for w in ("處理", "建議")) for q in qs), [q["id"] for q in qs if not any(w in q["question"] for w in ("處理", "建議"))]
         score = inc_run._repo_run().checks.score
         for q in qs:
             with open(os.path.join(out, "answers", f"{q['id']}.json"), encoding="utf-8") as f:

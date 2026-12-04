@@ -466,8 +466,8 @@ def inc_station_occupied():
         "evidence": ["RSM_STATION_ARRIVED robot=tb1 resource=16", "RSM_STATION_QUEUED robot=tb2 resource=16 robots=tb1",
                      "DST_STATION_WAIT … blockers=tb1", "DST_ROBOT_RELEASED robot=tb2 … reason=station_wait", "robot_tb1.log：等待站點作業完成"],
         "handling": "到 16 站確認 tb1 的作業：做完就讓它回報完成（task_exec_fin）；卡住就取消 WP_N38 的那個工作項、把 tb1 開走，16 站空出來 WP_N40 才進得去",
-        "keywords": {"robot": [["tb1"]], "cause": [["16"], ["占", "佔", "沒有回報完成", "沒回報完成", "沒有完成", "沒完成", "一直沒完成"]],
-                     "handling": [["取消", "移開", "開走", "讓它回報", "手動完成"]]}}
+        "keywords": {"robot": [["tb1"]], "cause": [["16"], ["占", "佔", "擋住", "阻擋", "沒有回報完成", "沒回報完成", "沒有完成", "沒完成", "一直沒完成"]],
+                     "handling": [["取消", "移開", "開走", "讓它回報", "手動完成", "協助完成", "釋放站點"]]}}
 
 
 def inc_confirm_lost():
@@ -498,7 +498,7 @@ def inc_confirm_lost():
                                          {"robot_id": "tb3", "kind": "node", "resource_id": st, "edge_ids": [], "basis": "order_sent",
                                           "confirmed": False, "since": r.wall(t + 3.5).timestamp()}]})
     return r, tq, snap, {
-        "question": f"{pkg} 在 {r.wall(103).strftime('%H:%M')} 就顯示派給 tb3 了，可是 tb3 一直沒出發，查一下原因。",
+        "question": f"{pkg} 在 {r.wall(103).strftime('%H:%M')} 就顯示派給 tb3 了，可是 tb3 一直沒出發，查一下原因與處理建議。",
         "robots": ["tb3"], "package": pkg,
         "cause": "confirm 沒送到 tb3：distribute 13:11:43 送了 confirm（DST_TASK_CONFIRMED），可是 tb3 回 yes 之後一直在等 confirm、還是 standby"
                  "（沒有接著的 is_authored=no、沒有出發），30 秒後停滯（RSM_STALLED reason=standby_with_item），300 秒後機器人自己放棄回到 IDLE；"
@@ -581,7 +581,7 @@ def inc_safety_stop():
                     occupancies={"tb2": [{"robot_id": "tb2", "kind": "edge", "resource_id": "9->4", "edge_ids": ["9->4"], "basis": "safety_moving",
                                           "confirmed": True, "since": r.wall(stop).timestamp()}]})
     return r, tq, snap, {
-        "question": f"tb2 停在路上很久，{pkg} 一直沒完成，原因是什麼？",
+        "question": f"tb2 停在路上很久，{pkg} 一直沒完成，原因是什麼？要怎麼處理？",
         "robots": ["tb2"], "package": pkg,
         "cause": "tb2 在往 17 站的路上進入安全模式（REG_ROBOT_STATUS RUNNING→SAFETY；機器人端 HOLD：前方保護區有障礙物）一直沒解除，停著超過 10 秒被判停滯"
                  "（RSM_STALLED reason=safety_stopped）；WP_S19 在等它",
@@ -600,7 +600,7 @@ def inc_unlocated():
     snap = snapshot(r, tq, robots={"tb3": {"activity": "idle", "unlocated": True, "nearest": "24", "nearest_m": 0.37}},
                     occupancies={"tb3": []})
     return r, tq, snap, {
-        "question": "tb3 電量剩 22%，為什麼一直沒有去充電，也沒被派工作？",
+        "question": "tb3 電量剩 22%，為什麼一直沒有去充電，也沒被派工作？要怎麼處理？",
         "robots": ["tb3"], "package": "",
         "cause": "tb3 停的位置離最近的點 24 有 0.37 m，超過 0.35 m 的範圍（resource_monitor 的 near_radius_m），調度端認不出它在哪個點（RSM_UNLOCATED），"
                  "自動充電與派工都略過它",
@@ -627,7 +627,7 @@ def inc_map_missing():
     finish(r, no_map={"detail": detail})
     snap = snapshot(r, tq)
     return r, tq, snap, {
-        "question": "下午兩點多開始，所有的車都比平常慢很多，查一下原因。",
+        "question": "下午兩點多開始，所有的車都比平常慢很多，查一下原因與處理建議。",
         "robots": [], "package": "",
         "cause": "換了地圖之後，新地圖的 .geojson 不在（PRD_MAP_ERROR FileNotFoundError：Plant3_v2.geojson），predictor 沒有站（PRD_STARTED stations=0）、"
                  "scheduler 每一次都找不到地圖、不發布計畫（SCH_MAP_ERROR），adapter 改用保底速度 50%（ADP_FALLBACK_START reason=no_plan）",
