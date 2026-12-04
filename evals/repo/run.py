@@ -100,6 +100,7 @@ def run_one(q, args, src_root, out_dir):
         # 依報告回答（4-2）：每一次的 answers 與沒過核對的項目、交回修了幾次（看核對擋了什麼、修好了沒）
         r["answers"] = [{"answers": st.get("answers"), "problems": st.get("answer_problems")} for st in turn.get("steps") or [] if "answers" in st]
         r["claim_nudges"] = turn.get("claim_nudges", 0)
+        r["plan"], r["directions"] = turn.get("plan"), turn.get("directions")   # 先查再回答（系統推來的事件才有）
         return r
     finally:
         if os.path.isdir(os.path.join(tmp, "logs")):

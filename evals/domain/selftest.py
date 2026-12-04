@@ -39,6 +39,7 @@
 
     python3 evals/domain/selftest.py
 """
+import glob
 import json
 import os
 import re
@@ -134,20 +135,23 @@ def _items(fmt):
 
 
 class FakeChat:
-    """假的 ollama.chat：照 format 的欄位分角色（主 session、領域 session（每一輪的決定與參數表單）、第 1 級修正、其他＝提煉與摘要），
+    """假的 ollama.chat：照 format 的欄位分角色（主 session、領域 session（每一輪的決定與參數表單）、第 1 級修正、先查再回答列方向（plan）、其他＝提煉與摘要），
     各自依序取劇本；一則可以是函式（看對話決定回什麼），或 "RAW:" 開頭的字串（原樣回，測回覆不是 JSON）。"""
 
-    def __init__(self, main=(), session=()):
-        self.q = {"main": list(main), "session": list(session)}
+    def __init__(self, main=(), session=(), plan=()):
+        self.q = {"main": list(main), "session": list(session), "plan": list(plan)}
         self.calls = []
 
     def __call__(self, model=None, messages=None, format=None, **kw):
         props = set((format or {}).get("properties", {})) if isinstance(format, dict) else set()
         form = props in ({"thought", "params"}, {"thought", "args"})
-        role = ("fix" if "fixable" in props else "session" if "state" in props or form else "main" if "action" in props else "other")
+        role = ("fix" if "fixable" in props else "plan" if "directions" in props else "session" if "state" in props or form
+                else "main" if "action" in props else "other")
         self.calls.append({"role": role, "format": format, "messages": messages})
         if role == "fix":
             data = {"reason": "（測試）不修", "fixable": False, "args": []}
+        elif role == "plan" and not self.q["plan"]:      # 先查再回答的乾淨 session：劇本沒寫就是列不出方向
+            data = {"explained": False, "explained_line": "", "directions": []}
         elif role == "other":
             data = {"answer": "（摘要）", "facts": [], "errors": [], "not_covered": "無", "suggested_questions": [], "index_hint": "（摘要）",
                     "related_records": [], "overview": "（摘要）", "key_progress": [], "results_and_errors": [], "user_preferences": [],
@@ -1596,6 +1600,49 @@ def main():
             outs = tools_of(events)
             assert outs[0].startswith("[ERROR]") and "沒有放進交辦的任何一欄" in outs[0], ("沒有標記的照舊要放進交辦", outs[0][:200])
 
+        def t_directions():
+            # 先查再回答（框架討論紀錄第 2 節〈第 28 步：遮掉證據的量測之後（定案）〉）：系統推來的事件，主 session 第一次呼叫之前乾淨的 session 列出方向
+            # （存在 logs/plan_jobs/）；動態區有清單、交辦的 schema 多 direction；沒查就回答交回一次；照編號交辦、選過的不能再選、查到了記下來
+            from agent_core.config import PUSHED_FACTS_MARK
+            push = f"【事件】X 停了。\n請查這件事：1. 原因 2. 處理建議。\n\n{PUSHED_FACTS_MARK}（程式整理的）\nrosout.log:3　00:00:03 [WARN] x：X 停住。"
+            plan = {"explained": False, "explained_line": "", "directions": [
+                {"direction": "alpha 的定義改了", "where": "pkg/mod.py"}, {"direction": "網路斷了", "where": "連線紀錄"}]}
+            first = task3("查方向 1：alpha 的定義", ["1. 原因", "2. 處理建議。"], ["【事件】X 停了。"])
+            first["action"]["task"]["direction"] = 1
+            again = task3("再查一次方向 1", ["1. 原因"], ["【事件】X 停了。"])
+            again["action"]["task"]["direction"] = 1
+            fake = FakeChat(plan=[plan], main=[say("1. 原因：X 停了。\n2. 處理建議：重開。"), first, again, say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"def alpha" pkg'),
+                                     ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"]),
+                                                           (2, "answered", "照舊使用 alpha", [])], reply="找到了")])
+            events, _ = turn(push, fake)
+            mains = [c for c in fake.calls if c["role"] == "main"]
+            assert [c["role"] for c in fake.calls][0] == "plan", "第一次呼叫主模型之前先列方向"
+            tail = mains[0]["messages"][-1]["content"]
+            assert "【先查再回答】" in tail and "1. alpha 的定義改了（查：pkg/mod.py）——還沒查" in tail, tail[-400:]
+            task_schema = mains[0]["format"]["properties"]["action"]["anyOf"][2]["properties"]["task"]
+            assert task_schema["properties"]["direction"]["enum"] == [1, 2] and "direction" in task_schema["required"]
+            assert "還沒查任何一個方向就回答了" in mains[1]["messages"][-1]["content"], "沒查就回答：交回一次"
+            dirs = agent.turn_directions()
+            assert dirs[0]["picked"] and dirs[0]["found"] and not dirs[1]["picked"], dirs
+            assert "查過：有查到" in mains[2]["messages"][-1]["content"], "查過的結果寫在清單上"
+            outs = tools_of(events)
+            assert any(o.startswith("[ERROR]") and "方向 1 選過了" in o for o in outs), ("選過的不能再選", [o[:80] for o in outs])
+            jobs = glob.glob(os.path.join(tmp, "logs", "plan_jobs", "*", "job.json"))
+            saved = json.load(open(sorted(jobs)[-1], encoding="utf-8"))
+            assert len(saved["directions"]) == 2 and saved["explained"] is False, saved
+            # 查過的都查不到、還有沒選的：交回一次；都查過了照收
+            turn_state = agent._domain_turn
+            turn_state.update(direction_nudged=False, directions=[dict(dirs[0], found=False), dict(dirs[1], picked=False)])
+            assert "還有沒選過的方向" in agent.directions_reply_check({"action": None, "valid": True, "reply": "x"})
+            assert agent.directions_reply_check({"action": None, "valid": True, "reply": "x"}) is None, "每回合一次"
+            # 沒有標記的訊息不走這一段
+            fake = FakeChat(main=[say("好")])
+            turn("alpha 定義在哪", fake)
+            assert all(c["role"] != "plan" for c in fake.calls) and agent.turn_directions() == []
+            assert "【先查再回答】" not in fake.calls[0]["messages"][-1]["content"]
+            assert "direction" not in json.dumps(fake.calls[0]["format"], ensure_ascii=False)
+
         def t_context_dropped():
             # 背景與限制不是使用者的原話的由程式拿掉、不交回（框架討論紀錄第 33 輪的 V1）：填的「無」、自己整理的經過拿掉，交辦照收；job 只記原話的
             # 那幾則（領域 session 看不到背景與限制，第 36 輪）；拿掉的記在 job 與評測的紀錄。歸屬只算原話的：改寫的限制拿掉之後，那一段照樣算沒放進任何一欄
@@ -2006,6 +2053,8 @@ def main():
                           "答到時不要求出處（寫了的照樣核對寫法）", t_advice),
                          ("沒有交辦直接回答：使用者列了編號的項目時核對每一項都答了，漏了交回一次、交回過照收；縮排的編號、沒有編號的問題不核對", t_direct_items),
                          ("系統推來的訊息：標記之後附上的事實不算進「每一段都要放進交辦」與編號的項目、整則照樣交給領域 session；沒有標記的照舊", t_pushed_facts),
+                         ("先查再回答：系統推來的事件先由乾淨的 session 列方向（存檔）、動態區有清單、交辦照編號選（選過的不能再選）、沒查就回答交回一次、"
+                          "查過的都查不到還有沒選的交回一次；沒有標記的不走這一段", t_directions),
                          ("每一句都要有歸屬：「。」結尾的句子漏了，一輪的第一次交辦交回一次、補上就過、交回過照收、之後的交辦不核對（「?」在字中間的不算句尾；問句由程式放進項目）", t_cover),
                          ("交辦帶前文：附上一句與當時的回覆、算可以抄的原文、錨點帶使用者前面的話；第一句沒有前文", t_context),
                          ("交辦帶前文：長的存檔並照錨點提煉", t_context_long),

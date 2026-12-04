@@ -105,6 +105,8 @@ def main():
             turn["hit_step_limit"] = True
         after_turn_compression(agent, False, lambda text: turn.setdefault("notices", []).append(text))
         perf = all_perf[perf_before:]
+        # 先查再回答（agent_core/directions.py）：乾淨的 session 的判斷與列出的方向、每一個查過的結果
+        turn["plan"], turn["directions"] = agent._domain_turn.get("plan"), agent.turn_directions()
         turn["main_calls"] = sum(1 for p in perf if p["kind"] == "main")
         turn["side_calls"] = sum(1 for p in perf if p["kind"] != "main")
         turn["seconds"] = round(time.time() - t0, 1)

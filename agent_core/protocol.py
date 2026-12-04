@@ -62,8 +62,11 @@ def _quotes(raw):
 def _task(e):
     """交辦 → {"goal", "background", "constraints", "items"}：每一筆是使用者的原話（_quotes）——都由 run_task 核對是不是使用者說過的話
     （框架討論紀錄第 27 輪）；背景與限制是第 32 輪的 U1，沒寫的是空的。"""
-    return {"goal": " ".join(str(e.get("goal") or "").split()), "background": _quotes(e.get("background") or []),
-            "constraints": _quotes(e.get("constraints") or []), "items": _quotes(e.get("items"))}
+    out = {"goal": " ".join(str(e.get("goal") or "").split()), "background": _quotes(e.get("background") or []),
+           "constraints": _quotes(e.get("constraints") or []), "items": _quotes(e.get("items"))}
+    if isinstance(e.get("direction"), int):     # 先查再回答：這一次交辦查的是程式列出的第幾個方向（agent_core/directions.py）
+        out["direction"] = e["direction"]
+    return out
 
 
 def parse_agent_reply(raw):

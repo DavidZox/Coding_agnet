@@ -244,6 +244,7 @@ class DomainMixin:
     def _reset_domain_turn(self):
         """使用者送出新的問題：這一回合交辦過的、報告歸零（回答確認關卡不算新的問題）。"""
         self._domain_turn = {"tasks": [], "reports": [], "reply_nudged": False, "direct_nudged": False, "cover_asked": False,
+                             "directions": None, "plan": None, "direction_nudged": False,     # 先查再回答（directions.py）
                              "since": len(getattr(self, "trajectory", None) or [])}     # 這一回合的工具結果從軌跡的第幾筆開始
 
     def _tool_of(self, token):
@@ -305,6 +306,9 @@ class DomainMixin:
         turn = self._domain_turn
         if turn.get("limit_stop") == "too_big":     # 這一回合的交辦用完技能的上限（這個模型一次做不完）：不再交辦（硬限制第二輪）
             return "[ERROR] " + _d("limit_too_big_again")
+        direction, why = self.pick_direction(task)  # 先查再回答：照編號選方向，選過的不能再選（directions.py）
+        if why:
+            return "[ERROR] " + why
         entry = {"key": [goal, items], "written": written, "goal": goal, "items": items, "background": background, "constraints": constraints,
                  "n": len(turn["tasks"]) + 1, "job": None, "status": None, "steps": "", "note": "", "report": "", "result_id": None,
                  "answered": [], "previous": self._previous()}
@@ -315,7 +319,10 @@ class DomainMixin:
                                                                                earlier=self._earlier_turns(),
                                                                                background=background, constraints=constraints,
                                                                                dropped=dropped, added=added, denied=self._turn_denied())
-        return self._task_finish(entry, job, before)
+        result = self._task_finish(entry, job, before)
+        if direction:                               # 這個方向查到了沒：報告裡有答到、過了核對的項目
+            direction.update(task=entry["n"], found=bool(entry.get("answered")))
+        return result
 
     def limit_check(self, parsed, approved=False):
         """主 session 這一回合要動手（主 session 的工具或交辦）之前：做事的模型做不穩的問題先問使用者（硬限制第二輪，agent_core/limits.py；
