@@ -215,6 +215,9 @@ REPLY_ARGS_CHARS = 2000
 DOMAIN_INDEX_NAME = "DOMAIN.md"
 # 交辦的結果（報告、要確認的事）的開頭：程式整理好的，不再交給提煉（protocol.is_exempt_result）
 DOMAIN_RESULT_HEAD = "[PASS] 🗺️ "
+# 系統推來的訊息（第 28 步的觸發）：這個標記之後是程式附上的事實（事件的意思、紀錄的行），不是要求——交辦的「每一段都要放進一欄」、
+# 問句放進項目、編號的項目只看標記前面；整則照樣交給領域 session（框架討論紀錄第 2 節〈第 28 步：第六次量之後（定案）〉）
+PUSHED_FACTS_MARK = "【系統附上的事實】"
 # 交辦時的欄位上限（schema 的長度與項目數；資源的上限）
 DOMAIN_GOAL_CHARS = 300
 DOMAIN_ITEM_CHARS = 120

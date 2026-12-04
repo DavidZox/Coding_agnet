@@ -1569,6 +1569,27 @@ def main():
             rec = domain_calls.calls(agent, parsed, "[ERROR] 不行")[0]
             assert rec["background"] == ["b"] and rec["constraints"] == ["c"] and rec["items"] == ["i"], rec
 
+        def t_pushed_facts():
+            # 系統推來的訊息（框架討論紀錄第 2 節〈第 28 步：第六次量之後（定案）〉）：PUSHED_FACTS_MARK 之後是程式附上的事實——不算進
+            # 「每一段都要放進交辦」與編號的項目，整則照樣交給領域 session；沒有標記的同一段話照舊要放進交辦
+            from agent_core.config import PUSHED_FACTS_MARK
+            facts = "\n".join(f"a.log:{k}　00:00:0{k} [WARN] x：第 {k} 行停住。另一句、再一段。" for k in range(1, 6)) + "\n1. 不是項目 2. 也不是"
+            asked = "【事件】X 停了。\n請查這件事：1. 原因 2. 處理建議。"
+            push = f"{asked}\n\n{PUSHED_FACTS_MARK}（程式整理的）\n{facts}"
+            first = task3("查 X 為什麼停", ["1. 原因", "2. 處理建議。"], ["【事件】X 停了。"])
+            fake = FakeChat(main=[first, say("好")], session=[ds("domains", domains=["repo_analysis"])])
+            events, _ = turn(push, fake)
+            outs = tools_of(events)
+            assert not outs[0].startswith("[ERROR]"), ("附上的事實不用放進交辦", outs[0][:300])
+            assert "a.log:3" in fake.session_msgs(0)[-1]["content"], "事實照樣交給領域 session"
+            assert agent._uncovered(["1. 原因", "2. 處理建議。", "【事件】X 停了。"]) == []
+            assert answers.numbered_items(agent._asked_text()) == ["原因", "處理建議"], "編號的項目只看要求"
+            fake = FakeChat(main=[task3("查 X 為什麼停", ["1. 原因", "2. 處理建議。"], ["【事件】X 停了。"]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"])])
+            events, _ = turn(push.replace(PUSHED_FACTS_MARK, "【附上】"), fake)
+            outs = tools_of(events)
+            assert outs[0].startswith("[ERROR]") and "沒有放進交辦的任何一欄" in outs[0], ("沒有標記的照舊要放進交辦", outs[0][:200])
+
         def t_context_dropped():
             # 背景與限制不是使用者的原話的由程式拿掉、不交回（框架討論紀錄第 33 輪的 V1）：填的「無」、自己整理的經過拿掉，交辦照收；job 只記原話的
             # 那幾則（領域 session 看不到背景與限制，第 36 輪）；拿掉的記在 job 與評測的紀錄。歸屬只算原話的：改寫的限制拿掉之後，那一段照樣算沒放進任何一欄
@@ -1978,6 +1999,7 @@ def main():
                          ("要建議的項目：別的項目查到了，回報與主 session 的回答都不收「查不到」、交回一次；都查不到、問程式怎麼處理（事實）的照收；"
                           "答到時不要求出處（寫了的照樣核對寫法）", t_advice),
                          ("沒有交辦直接回答：使用者列了編號的項目時核對每一項都答了，漏了交回一次、交回過照收；縮排的編號、沒有編號的問題不核對", t_direct_items),
+                         ("系統推來的訊息：標記之後附上的事實不算進「每一段都要放進交辦」與編號的項目、整則照樣交給領域 session；沒有標記的照舊", t_pushed_facts),
                          ("每一句都要有歸屬：「。」結尾的句子漏了，一輪的第一次交辦交回一次、補上就過、交回過照收、之後的交辦不核對（「?」在字中間的不算句尾；問句由程式放進項目）", t_cover),
                          ("交辦帶前文：附上一句與當時的回覆、算可以抄的原文、錨點帶使用者前面的話；第一句沒有前文", t_context),
                          ("交辦帶前文：長的存檔並照錨點提煉", t_context_long),

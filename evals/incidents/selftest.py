@@ -227,7 +227,7 @@ def _ev(sec, code, **fields):
 
 def t_triggers():
     """觸發：照表找、計次（授權逾時兩次）、去重、帶上前一個事件；例行的警告不觸發；每一件的第一個觸發是那件事；觸發的版本剪到觸發後 30 秒；
-    推的內容帶上事件的意思、對象的紀錄（對象那台的機器人 log）與資料裡有的時間範圍。"""
+    推的內容：要求在前（含資料裡有的時間範圍），harness 認的標記之後是事件的意思與對象的紀錄（對象那台的機器人 log）。"""
     table = triggers.rules()
     routine = [_ev(1, "SUP_COMPOSITION_CHANGED", requested=["tb1"], current=["tb1", "tb2"]),
                _ev(2, "SUP_STATE", prev="MONITORING", next="RESCHEDULE_TRIGGER", reason="composition"),
@@ -257,7 +257,9 @@ def t_triggers():
             assert f"- {trig['code']}（" in trig["prompt"] and meaning in trig["prompt"], name
             stamps = [s for s, *_ in _lines(os.path.join(folder, "rosout.log"))]
             first, last_ = (datetime.fromtimestamp(x, inc.TZ).strftime("%H:%M:%S") for x in (min(stamps), max(stamps)))
-            assert trig["prompt"].endswith(f"資料夾裡的紀錄從 {first} 到 {last_}。"), trig["prompt"][-60:]
+            asked, mark, facts = trig["prompt"].partition(triggers.PUSHED_FACTS_MARK)
+            assert mark and asked.rstrip().endswith(f"資料夾裡的紀錄從 {first} 到 {last_}。"), asked[-80:]
+            assert "【事件的意思】" in facts and "【對象在這段時間的紀錄】" in facts and "【事件的意思】" not in asked, "事實在標記後面"
             last = max(t for fn in os.listdir(folder) if fn.endswith(".log") for t, *_ in _lines(os.path.join(folder, fn)))
             assert last <= trig["time"] + triggers.AFTER_SEC + 0.01, (name, last, trig["time"])
         # 對象那台的機器人 log 整份帶上：沒回交握帶到 tb4 的 task_agent 當掉、站點被占帶到擋住的 tb1 在等站點作業
