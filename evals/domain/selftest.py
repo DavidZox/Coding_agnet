@@ -1643,6 +1643,30 @@ def main():
             assert "【先查再回答】" not in fake.calls[0]["messages"][-1]["content"]
             assert "direction" not in json.dumps(fake.calls[0]["format"], ensure_ascii=False)
 
+        def t_direct():
+            # 什麼時候可以直接回答（框架討論紀錄第 2 節〈第 28 步：先查再回答量完之後（定案）〉）：乾淨 session 說已經有解釋原因的那一行，程式核對那一行在附上的
+            # 紀錄裡、來自觸發事件以外的另一份紀錄，才直接回答（不列方向、不擋）；同一份紀錄、不在附上紀錄裡、要求沒寫觸發事件在哪的，照先查再回答
+            from agent_core.config import PUSHED_FACTS_MARK
+            facts = "rosout.log:3　00:00:03 [WARN] x：X 停住。\na.log:2　00:00:02 [ERROR] y：設定檔不見了。"
+            push = f"【事件】X 停了（rosout.log:3）\n請查這件事：1. 原因 2. 處理建議。\n\n{PUSHED_FACTS_MARK}（程式整理的）\n{facts}"
+            dirs = [{"direction": "設定檔", "where": "a.log"}]
+            fake = FakeChat(plan=[{"explained": True, "explained_line": "a.log:2", "directions": dirs}],
+                            main=[say("1. 原因：設定檔不見了（a.log:2）。\n2. 處理建議：補上設定檔。")])
+            turn(push, fake)
+            mains = [c for c in fake.calls if c["role"] == "main"]
+            plan = agent._domain_turn["plan"]
+            assert len(mains) == 1 and agent.turn_directions() == [] and plan["direct"] and plan["direct_why"] == "", plan
+            assert "【先查再回答】" not in mains[0]["messages"][-1]["content"] and "direction" not in json.dumps(mains[0]["format"], ensure_ascii=False)
+            for line, why in (("rosout.log:3", "same_source"), ("b.log:9", "not_in_facts"), ("", "no_line")):
+                fake = FakeChat(plan=[{"explained": True, "explained_line": line, "directions": dirs}], main=[say("好"), say("好")])
+                turn(push, fake)
+                assert agent.turn_directions() and agent._domain_turn["plan"]["direct_why"] == why, (line, agent._domain_turn["plan"])
+            fake = FakeChat(plan=[{"explained": True, "explained_line": "a.log:2", "directions": dirs}], main=[say("好"), say("好")])
+            turn(push.replace("（rosout.log:3）", ""), fake)
+            assert agent.turn_directions() and agent._domain_turn["plan"]["direct_why"] == "no_trigger_source", "要求沒寫觸發事件在哪：照先查再回答"
+            jobs = sorted(glob.glob(os.path.join(tmp, "logs", "plan_jobs", "*", "job.json")))
+            assert json.load(open(jobs[-1], encoding="utf-8"))["direct_why"] == "no_trigger_source", "判斷與原因存檔"
+
         def t_context_dropped():
             # 背景與限制不是使用者的原話的由程式拿掉、不交回（框架討論紀錄第 33 輪的 V1）：填的「無」、自己整理的經過拿掉，交辦照收；job 只記原話的
             # 那幾則（領域 session 看不到背景與限制，第 36 輪）；拿掉的記在 job 與評測的紀錄。歸屬只算原話的：改寫的限制拿掉之後，那一段照樣算沒放進任何一欄
@@ -2055,6 +2079,8 @@ def main():
                          ("系統推來的訊息：標記之後附上的事實不算進「每一段都要放進交辦」與編號的項目、整則照樣交給領域 session；沒有標記的照舊", t_pushed_facts),
                          ("先查再回答：系統推來的事件先由乾淨的 session 列方向（存檔）、動態區有清單、交辦照編號選（選過的不能再選）、沒查就回答交回一次、"
                           "查過的都查不到還有沒選的交回一次；沒有標記的不走這一段", t_directions),
+                         ("什麼時候可以直接回答：乾淨 session 說已有解釋、程式核對那一行在附上的紀錄裡而且來自觸發事件以外的另一份紀錄才直接回答；"
+                          "同一份紀錄、不在附上紀錄裡、沒寫出處、要求沒寫觸發事件在哪的照先查再回答", t_direct),
                          ("每一句都要有歸屬：「。」結尾的句子漏了，一輪的第一次交辦交回一次、補上就過、交回過照收、之後的交辦不核對（「?」在字中間的不算句尾；問句由程式放進項目）", t_cover),
                          ("交辦帶前文：附上一句與當時的回覆、算可以抄的原文、錨點帶使用者前面的話；第一句沒有前文", t_context),
                          ("交辦帶前文：長的存檔並照錨點提煉", t_context_long),

@@ -38,6 +38,11 @@ def _lines(path):
     return out
 
 
+def _raw(folder, fn):
+    with open(os.path.join(folder, fn), encoding="utf-8") as f:
+        return f.read().split("\n")
+
+
 def _times(rows, pred):
     return [t for t, _, logger, msg in rows if pred(logger, msg)]
 
@@ -261,6 +266,8 @@ def t_triggers():
             assert mark and asked.rstrip().endswith(f"資料夾裡的紀錄從 {first} 到 {last_}。"), asked[-80:]
             assert "【事件的意思】" in facts and "【對象在這段時間的紀錄】" in facts and "【事件的意思】" not in asked, "事實在標記後面"
             assert trig["label"] in facts and "對象：" not in asked, "為什麼推來與對象也是程式整理的事實，在標記後面"
+            loc = re.search(r"（(rosout\.log):(\d+)）", asked.split("\n")[0])
+            assert loc and trig["line"] in _raw(folder, "rosout.log")[int(loc.group(2)) - 1], (name, "觸發的那一行附上它在哪裡")
             last = max(t for fn in os.listdir(folder) if fn.endswith(".log") for t, *_ in _lines(os.path.join(folder, fn)))
             assert last <= trig["time"] + triggers.AFTER_SEC + 0.01, (name, last, trig["time"])
         # 對象那台的機器人 log 整份帶上：沒回交握帶到 tb4 的 task_agent 當掉、站點被占帶到擋住的 tb1 在等站點作業

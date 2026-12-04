@@ -108,6 +108,17 @@ def explain(codes, path=EVENTS):
     return [(c, table[c]["level"], table[c]["fields"], table[c]["meaning"]) for c in codes if c in table]
 
 
+def _locate(trig, folder):
+    """觸發的那一行在資料夾裡的位置（rosout.log:行號）；找不到回空字串。推的內容寫明，harness 才分得出「另一份紀錄」（框架討論紀錄第 2 節
+    〈第 28 步：先查再回答量完之後（定案）〉）。"""
+    with open(os.path.join(folder, "rosout.log"), encoding="utf-8") as f:
+        for i, ln in enumerate(f.read().split("\n"), 1):
+            m = _LINE.fullmatch(ln)
+            if m and abs(float(m.group(2)) - trig["time"]) < 1e-6 and (m.group(4) or "") == trig["line"]:
+                return f"rosout.log:{i}"
+    return ""
+
+
 def _span(folder, tz):
     """資料夾裡紀錄的時間範圍（rosout.log 的第一行與最後一行）。"""
     with open(os.path.join(folder, "rosout.log"), encoding="utf-8") as f:
@@ -116,7 +127,7 @@ def _span(folder, tz):
 
 
 def prompt(trig, tz, folder, drop=None):
-    """推給 agent 的內容：要求在前——觸發的那一行（原文）、要回答原因（附出處）與處理建議、資料的時間範圍；PUSHED_FACTS_MARK 之後是
+    """推給 agent 的內容：要求在前——觸發的那一行（原文，附它在哪裡：rosout.log:行號）、要回答原因（附出處）與處理建議、資料的時間範圍；PUSHED_FACTS_MARK 之後是
     程式附上的事實——為什麼推來與對象、事件的意思、對象在這段時間的紀錄（harness 不把它當成要求，整則照樣交給領域 session）。drop 照 context。"""
     at = datetime.fromtimestamp(trig["time"], tz)
     objs = "、".join(f"{k} {v}" for k, v in {**trig["objects"], **trig["related"]}.items())
@@ -124,7 +135,8 @@ def prompt(trig, tz, folder, drop=None):
     codes = [trig["code"]] + sorted({_parse(r[5])[0] for r in lines if r[4].endswith(".event")} - {trig["code"]})
     start, end = _span(folder, tz)
     return "\n".join(
-        [f"【調度系統推來的事件】{at.strftime('%Y-%m-%d %H:%M:%S')} {trig['logger']}：{trig['line']}",
+        [f"【調度系統推來的事件】{at.strftime('%Y-%m-%d %H:%M:%S')} {trig['logger']}：{trig['line']}"
+         + (f"（{loc}）" if (loc := _locate(trig, folder)) else ""),
          f"請查這件事：1. 原因（附出處） 2. 處理建議。資料夾裡的紀錄從 {start} 到 {end}。",
          "", f"{PUSHED_FACTS_MARK}（程式整理的，可以直接引用）", f"【為什麼推來】{trig['label']}；對象：{objs}",
          "【事件的意思】（摘自調度系統的事件目錄）"]

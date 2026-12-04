@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 第 28 步：什麼時候可以直接回答（2026-12-04）：自我測試 `--save-baseline <20261204_230347_phase_check> --only domain_selftest`（59：加了 t_direct）
 - 第 28 步：先查再回答（2026-12-04）：自我測試 `--save-baseline <20261204_215404_phase_check> --only domain_selftest`（58：加了 t_directions）
 - 第 28 步：遮掉證據的版本（2026-12-04）：自我測試 `--save-baseline <20261204_213109_phase_check> --only incidents_selftest`（9：加了 t_hidden）
 - 第 28 步：推來的事實不算進「每一段都要放進交辦」（2026-12-04）：自我測試 `--save-baseline <20261204_210126_phase_check> --only domain_selftest`（57：加了 t_pushed_facts）
