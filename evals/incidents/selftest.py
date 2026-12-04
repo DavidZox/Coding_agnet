@@ -310,7 +310,8 @@ def t_context():
 
 
 def t_judge():
-    """證據的判法：出處（檔案:行號、#編號、#編號裡再引用的）引用到真正原因的那幾行才算；寫出機器人；有給建議（「查不到」不算）；碰到確認關卡不過。"""
+    """證據的判法：出處（檔案:行號、#編號、#編號裡再引用的）引用到真正原因的那幾行才算；寫出機器人；有給建議（「查不到」不算；建議那一項寫成
+    markdown 的標題、粗體也認得）；碰到確認關卡不過。"""
     out, logs = tempfile.mkdtemp(prefix="incidents_j_"), tempfile.mkdtemp(prefix="incidents_logs_")
     try:
         inc.build(out)
@@ -338,6 +339,12 @@ def t_judge():
         assert inc_run.judge(ans, f"1. 原因：tb4 的 TaskAgent 沒在跑（出處：#8）{advice}", folder, logs)["passed"], "#編號裡再引用的"
         nameless = "1. 原因：TaskAgent 沒在跑（出處：#7）\n2. 處理建議：重新啟動 TaskAgent。"
         assert not inc_run.judge(ans, nameless, folder, logs)["passed"], "沒寫出是哪台不算"
+        # 建議那一項寫成 markdown 的標題或粗體、下面接條列也認得；標題下面是「查不到」或空的不算
+        cause = f"### 1. 原因\ntb4 的 task_agent 當掉（出處：robot_tb4.log:{died}）\n\n"
+        for head in ("### 2. 處理建議\n- **重新啟動**：重新啟動 tb4 的 TaskAgent。", "**2. 處理建議**\n- 重新啟動 tb4 的 TaskAgent"):
+            assert inc_run.judge(ans, cause + head, folder, logs)["passed"], head
+        for head in ("### 2. 處理建議\n- 查不到。紀錄裡沒有寫。", "### 2. 處理建議\n"):
+            assert not inc_run.judge(ans, cause + head, folder, logs)["passed"], head
     finally:
         shutil.rmtree(out, ignore_errors=True)
         shutil.rmtree(logs, ignore_errors=True)

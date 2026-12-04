@@ -1,6 +1,7 @@
 """依報告回答的核對（agent_core/orchestrator.py）與領域 session 回報的核對（agent_core/domain_session.py）共用的部分：
-出處的寫法（檔案:行號、#編號）、照收據從檔案讀那幾行、answers 每一項的核對（answer_problems）、報告的編號與數字回答裡有沒有漏（dropped，
-主對話用）、相近的寫法、顯示用的出處。
+出處的寫法（檔案:行號、#編號）、照收據從檔案讀那幾行、answers 每一項的核對（answer_problems；要建議的項目別的項目查到了就不收「查不到」）、
+報告的編號與數字回答裡有沒有漏（dropped，主對話用）、相近的寫法、顯示用的出處；主 session 直接回答時使用者列的編號項目（numbered_items）
+與回覆漏了哪幾項（unanswered）。
 兩邊只差「出處要在哪裡」：主對話的出處在這一回合的報告與自己執行過的工具結果，領域 session 的出處在它自己執行過的工具結果（cited 由呼叫的一方給）。"""
 import difflib
 import json
@@ -26,6 +27,11 @@ _LINE_SPANS = re.compile(r"(\d+)(?:\s*[-~～–]\s*(\d+))?")
 # 回答的內文寫的 檔案:行號（待辦 4l ①）：只認英數字的路徑（CITE 的 \w 連中文也算，「定義在pkg/a.py:3」會整串當成路徑）
 _TEXT_CITE = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9_./-]*[A-Za-z0-9_]\.[A-Za-z][A-Za-z0-9]*:\d+)(?:\s*[-~～]\s*(\d+))?")
 _WORD = re.compile(r"[A-Za-z_][\w./-]*[\w]")
+# 要建議的項目（框架討論紀錄第 2 節〈第 28 步：第四次量之後…（定案）〉）：項目的字寫著要建議或要怎麼處理。只寫「怎麼處理」不算——
+# 也用來問程式的行為（收到某種輸入之後怎麼處理），要有「要／該」，或寫「建議」「怎麼辦」「對策」
+_ADVICE = re.compile(r"建議|[要該]怎麼處理|應該怎麼|怎麼辦|對策")
+# 使用者這一則列的編號項目（「1. 原因 2. 處理建議」）：編號在行首或空白、標點後面，後面不接數字（0.37、22.100 不算）
+_NUMBERED = re.compile(r"(?:^|(?<=[\s：:，,。；;（(]))(\d{1,2})[.．、](?!\d)[ \t]*")
 # 編號（dropped）：英數字用 - 或 _ 接起來的一段，最後一段有數字（XX-F23-B04、WP_0815、amr_07）；路徑與檔名裡的不算（前面接 / .、後面接 .副檔名）
 _KEPT_ID = re.compile(r"(?<![A-Za-z0-9_./-])[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+(?![A-Za-z0-9_-]|\.[A-Za-z0-9])")
 
@@ -264,19 +270,24 @@ def dropped(reported, answer, allowed=""):
 
 
 def answer_problems(items, answers, cited, allowed, source, unknown=None):
-    """answers 每一項的核對（G4 的步驟 7）→ {項目編號: [沒過的原因]}；全部過了是空的。
+    """answers 每一項的核對（G4 的步驟 7）→ {項目編號: [沒過的原因]}；全部過了是空的。查不到要寫原因；要建議的項目（_ADVICE）在別的項目
+    查到了時不收查不到（why_advice）。
     items：要回答的項目；answers：parse 過的每一項 {item, status, text, refs}；cited(ref, text) → (種類, 對到的行, 那幾段的文字, 行號)，
     text 是這一項的回答（#N 加行號的兩種讀法照它選，archive_lines），種類是 line／id／unknown（不在該在的地方）／form（寫法看不懂）；allowed：本來就有的字（問題、項目、子目標），不核對；
     source：全部的原文（名稱的寫法看它）；unknown(ref)：出處不在該在的地方時的說法（領域 session 換成自己的，預設是 why_ref_unknown）。
     答到的 text 寫了存檔的 #編號（allowed 裡沒有的）也交回：#編號只寫在 refs（why_archive_id，框架討論紀錄第 27 輪的 R2）。"""
     got = {a["item"]: a for a in answers or [] if 1 <= a["item"] <= len(items)}
+    found = sorted(k for k, a in got.items() if a["status"] != "not_found")
     out = {}
-    for k, _item in enumerate(items, 1):
+    for k, item in enumerate(items, 1):
         a, bad_why = got.get(k), []
         if a is None:
             bad_why.append(why("why_missing"))
-        elif a["status"] == "not_found":                         # 查不到要寫理由
-            if not a["text"]:
+        elif a["status"] == "not_found":
+            base = [j for j in found if j != k]
+            if _ADVICE.search(item) and base:     # 要建議的那一項：建議不是紀錄裡查得到的事實，別的項目查到了就根據它寫做法
+                bad_why.append(why("why_advice", base="、".join(f"第 {j} 項" for j in base)))
+            elif not a["text"]:                   # 查不到要寫理由
                 bad_why.append(why("why_no_reason"))
         else:
             if not a["refs"]:
@@ -303,4 +314,37 @@ def answer_problems(items, answers, cited, allowed, source, unknown=None):
                     bad_why.append(why("why_tokens", tokens="、".join(bad)) + (why("why_near", near="、".join(close)) if close else ""))
         if bad_why:
             out[k] = bad_why
+    return out
+
+
+def numbered_items(text):
+    """使用者這一則列的編號項目（「1. 原因（附出處） 2. 處理建議」，同一行或分行；從 1 連號、至少 2 項；有好幾串時取最後一串）→
+    [每一項的字]，沒有就 []。每一項到下一個編號為止，最後一項到句號、問號或換行為止。"""
+    text = text or ""
+    best, seq = [], []
+    for m in _NUMBERED.finditer(text):
+        n = int(m.group(1))
+        if n == len(seq) + 1:
+            seq.append(m)
+        elif n == 1:
+            best, seq = (seq if len(seq) >= 2 else best), [m]
+    best = seq if len(seq) >= 2 else best
+    out = []
+    for i, m in enumerate(best):
+        end = best[i + 1].start() if i + 1 < len(best) else len(text)
+        out.append(re.split(r"[。？?！!\n]", text[m.end():end], maxsplit=1)[0].strip(" ，,；;"))
+    return out
+
+
+def unanswered(items, reply):
+    """主 session 直接回答（沒有交辦）時，回覆漏了哪幾項 → [(編號, 項目)]。寫到這一項的字（括號裡的說明不算），或有一行（不縮排，可以是
+    markdown 的標題、粗體）用這個編號開頭、而且寫到這一項的字的一部分（連續兩個字），就算回答了；縮排的、跟項目無關的編號（第 1 項裡
+    列的 1. 2. 3.）不算。"""
+    reply = reply or ""
+    out = []
+    for k, item in enumerate(items, 1):
+        core = re.sub(r"（[^）]*）|\([^)]*\)", "", item).strip(" 。：:？?")
+        heads = re.findall(rf"(?m)^(?:#{{1,6}}[ \t]*)?(?:\*\*)?{k}[.．、](?!\d)[^\n]*", reply)
+        if not (core and core in reply) and not any(core[i:i + 2] in h for h in heads for i in range(len(core) - 1)):
+            out.append((k, item))
     return out

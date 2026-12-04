@@ -20,6 +20,7 @@
    _known_ids）、回答裡的數字與名稱在出處那幾段裡、查不到的寫了原因，回覆開頭寫的出處也要在報告裡；報告裡這一項的回答寫的編號與數字，
    回答裡也要有（answers.dropped：漏了報告的編號，B）；沒過的只把那幾項交回修一次。
    domain_render 照項目排使用者看到的回答，每一項附出處那一行的原文（從報告取），還是沒過的標「沒有通過核對」。
+   這一回合沒有交辦的報告、主模型直接回答時，使用者這一則列了編號的項目（1. … 2. …）就核對每一項都答了（direct_reply_check），漏了交回一次。
 """
 import os
 import re
@@ -240,7 +241,7 @@ class DomainMixin:
     # ---------------------------------------------------------------- 一回合的狀態
     def _reset_domain_turn(self):
         """使用者送出新的問題：這一回合交辦過的、報告歸零（回答確認關卡不算新的問題）。"""
-        self._domain_turn = {"tasks": [], "reports": [], "reply_nudged": False, "cover_asked": False,
+        self._domain_turn = {"tasks": [], "reports": [], "reply_nudged": False, "direct_nudged": False, "cover_asked": False,
                              "since": len(getattr(self, "trajectory", None) or [])}     # 這一回合的工具結果從軌跡的第幾筆開始
 
     def _tool_of(self, token):
@@ -617,6 +618,19 @@ class DomainMixin:
         rows = [_d("answers_lead", why="；".join(w)) if k == 0 else _d("answers_problem", k=k, item=items[k - 1], why="；".join(w))
                 for k, w in sorted(problems.items())]
         return _d("answers_fix", problems="\n".join(rows))
+
+    def direct_reply_check(self, parsed):
+        """這一回合沒有交辦的報告、主模型直接回答（沒有動作）：使用者這一則列了編號的項目（answers.numbered_items）時，核對每一項都答了
+        （answers.unanswered），漏了的交回一次（框架討論紀錄第 2 節〈第 28 步：第四次量之後…（定案）〉：照推來的內容直接回答時只寫了原因、
+        漏了建議）。有報告的回合由 domain_reply_check 核對 answers。"""
+        turn = self._domain_turn
+        if self.domain_items() or turn["direct_nudged"] or not parsed or parsed.get("action") or not parsed.get("valid", True):
+            return None
+        lost = answers.unanswered(answers.numbered_items(self.current_task or ""), parsed.get("reply") or "")
+        if not lost:
+            return None
+        turn["direct_nudged"] = True
+        return _d("items_missing", items="、".join(f"第 {k} 項（{it}）" for k, it in lost))
 
     def domain_render(self, parsed):
         """使用者看到的回答：回覆的開頭，接著照項目排——每一項的回答與出處，答到的附出處那一行的原文（從報告取，最多 DOMAIN_QUOTE_LINES 行），

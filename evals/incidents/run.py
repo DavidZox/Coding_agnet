@@ -103,12 +103,17 @@ def _cited_lines(text, folder, results, depth=0, seen=None):
     return out
 
 
+_ADVICE_HEAD = re.compile(r"(?m)^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*)?\d+\.[ \t]*(?:\*\*)?[^：:\n]*(?:處理|建議)[^\n]*$")
+
+
 def _handling(reply):
-    """回覆裡的處理建議：編號的那一項（標題有「處理」或「建議」）冒號後面的字；找不到編號就找「建議」後面的一段。"""
-    parts = re.split(r"\n\s*(?=\d+\.\s)", "\n" + reply)
-    hs = [p for p in parts if re.match(r"\s*\d+\.\s*[^：:\n]*(處理|建議)", p)]
-    if hs:
-        body = re.split(r"[：:]", hs[-1], maxsplit=1)[-1].strip()
+    """回覆裡的處理建議：第一個標題有「處理」或「建議」的編號項目（也認 markdown 的標題與粗體：「### 2. 處理建議」「**2. 處理建議**」）
+    之後的字——同一行冒號後面的與下面幾行；找不到編號就找「建議」後面的一段。開頭是「查不到」的不算。"""
+    m = _ADVICE_HEAD.search(reply)
+    if m:
+        line = m.group(0)
+        after = re.split(r"[：:]", line, maxsplit=1)[1] if re.search(r"[：:]", line) else ""
+        body = (after + reply[m.end():]).strip(" \t\n*#-：:")
         return "" if body.startswith("查不到") else body
     m = re.search(r"建議[^。\n]{6,}", reply)
     return "" if not m or re.search(r"(處理|建議)[^。\n]{0,10}查不到", reply) else m.group(0)

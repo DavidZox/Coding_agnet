@@ -20,9 +20,9 @@
   "total": 9
  },
  "domain_selftest": {
-  "label": "Ollama 中止與本機、容器分不清（docker_runcmd 本機有的路徑 t_runcmd_host_paths、找不到錄製數據的下一步 t_not_found_next、重試的提醒 t_repeat_abort）（2026-12-03）",
-  "passed": 54,
-  "total": 54
+  "label": "第 28 步：要建議的那一項不收查不到、直接回答也核對每一項（2026-12-04）",
+  "passed": 56,
+  "total": 56
  },
  "edg_selftest": {
   "label": "第 58 輪（續）（第 1 級修正拿掉整個包在一對引號裡的新參數的引號）（2026-11-30）",
