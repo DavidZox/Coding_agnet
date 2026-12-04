@@ -269,10 +269,10 @@ def dropped(reported, answer, allowed=""):
     return list(dict.fromkeys(lost))
 
 
-def answer_problems(items, answers, cited, allowed, source, unknown=None):
+def answer_problems(items, answers, cited, allowed, source, unknown=None, known=False):
     """answers 每一項的核對（G4 的步驟 7）→ {項目編號: [沒過的原因]}；全部過了是空的。查不到要寫原因；要建議的項目（_ADVICE）在別的項目
-    查到了時不收查不到（why_advice），答到時不要求出處、名稱也不用在出處裡（建議是根據查到的事實提出的做法，事實的出處在別的項目；
-    有寫出處的照樣核對寫法與在不在該在的地方）。
+    查到了時不收查不到（why_advice）、問題附上了已知時也不收（known：系統推來的事件，程式整理的事實就是根據，why_advice_known），答到時不要求出處、
+    名稱也不用在出處裡（建議是根據查到的事實提出的做法，事實的出處在別的項目；有寫出處的照樣核對寫法與在不在該在的地方）。
     items：要回答的項目；answers：parse 過的每一項 {item, status, text, refs}；cited(ref, text) → (種類, 對到的行, 那幾段的文字, 行號)，
     text 是這一項的回答（#N 加行號的兩種讀法照它選，archive_lines），種類是 line／id／unknown（不在該在的地方）／form（寫法看不懂）；allowed：本來就有的字（問題、項目、子目標），不核對；
     source：全部的原文（名稱的寫法看它）；unknown(ref)：出處不在該在的地方時的說法（領域 session 換成自己的，預設是 why_ref_unknown）。
@@ -288,6 +288,8 @@ def answer_problems(items, answers, cited, allowed, source, unknown=None):
             base = [j for j in found if j != k]
             if _ADVICE.search(item) and base:     # 要建議的那一項：建議不是紀錄裡查得到的事實，別的項目查到了就根據它寫做法
                 bad_why.append(why("why_advice", base="、".join(f"第 {j} 項" for j in base)))
+            elif _ADVICE.search(item) and known:  # 系統推來的事件：附上的已知就是根據（框架討論紀錄第 2 節〈第 28 步：調度系統先分好已知與要查的（定案）〉）
+                bad_why.append(why("why_advice_known"))
             elif not a["text"]:                   # 查不到要寫理由
                 bad_why.append(why("why_no_reason"))
         else:

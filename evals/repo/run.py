@@ -60,7 +60,9 @@ def worker_env(model, tmp, src_root):
 
 
 def scenario(q):
-    """找與讀的題目都是唯讀的：確認關卡一律拒絕；「做」的題目自動同意（次數記在 guards）。"""
+    """找與讀的題目都是唯讀的：確認關卡一律拒絕；「做」的題目自動同意（次數記在 guards）。系統推來的事件（q 帶 push）不跑主對話，worker 直接交辦。"""
+    if q.get("push"):
+        return {"id": q["id"], "pushed": q["push"], "guard": "deny"}
     return {"id": q["id"], "turns": [{"user": q["question"]}], "guard": "approve" if q.get("expect") else "deny"}
 
 
@@ -100,7 +102,8 @@ def run_one(q, args, src_root, out_dir):
         # 依報告回答（4-2）：每一次的 answers 與沒過核對的項目、交回修了幾次（看核對擋了什麼、修好了沒）
         r["answers"] = [{"answers": st.get("answers"), "problems": st.get("answer_problems")} for st in turn.get("steps") or [] if "answers" in st]
         r["claim_nudges"] = turn.get("claim_nudges", 0)
-        r["plan"], r["directions"] = turn.get("plan"), turn.get("directions")   # 先查再回答（系統推來的事件才有）
+        if "known" in turn:             # 系統推來的事件：已知（程式放的）與 AI 答的那幾行（evals/incidents/run.py 另算 AI 的部分）
+            r["known"], r["answers_text"] = turn["known"], turn["answers_text"]
         return r
     finally:
         if os.path.isdir(os.path.join(tmp, "logs")):

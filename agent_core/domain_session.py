@@ -167,19 +167,20 @@ class DomainSession:
 
     # ---------------------------------------------------------------- 進入點
     def start(self, question, goal, items, previous=None, attempt=1, earlier=None, background=None, constraints=None, dropped=None, added=None,
-              denied=None):
+              denied=None, known=None):
         """items：要回答的項目——每一項是使用者的原話（orchestrator 核對過；框架討論紀錄第 27 輪）。previous：同一個問題之前交辦的經過
         （[{"n", "job", "status_text", "note", "steps"}]，orchestrator 從這一回合的紀錄取）。earlier：這一則之前的對話（[{"user", "reply"}]，
         orchestrator._earlier_turns）→【前文】（_context；框架討論紀錄第 28 輪）。background、constraints：使用者說明的背景與要求的限制
         （也是原話，第 32 輪的 U1）；dropped：交辦寫了、不是使用者原話而被 orchestrator 拿掉的項目、背景與限制；added：orchestrator 整句放進
         項目的問句（第 33 輪的 V1、第 34 輪的 W1b）——這幾樣只記在 job：第一則訊息與提煉的錨點不放，領域 session 照原始問題理解（第 36 輪的 L1）。
-        denied：使用者這一句話（同一回合）之前的交辦裡拒絕過的技能（orchestrator._turn_denied；第 54 輪）→ job 的 denied_before。"""
+        denied：使用者這一句話（同一回合）之前的交辦裡拒絕過的技能（orchestrator._turn_denied；第 54 輪）→ job 的 denied_before。
+        known：系統推來的事件附上的已知（pushed.py；系統自己的紀錄、程式找好的行，也寫在問題裡）→ 要建議的項目不收查不到（answers.answer_problems）。"""
         jid = self.store.new_id()
         self.store.prune(DOMAIN_JOBS_KEEP)
         job = {"id": jid, "kind": "domain", "status": "running", "created": _now(), "updated": _now(), "cwd": self.agent.current_cwd,
                "question": question, "goal": (goal or question).strip(), "items": list(items or []),
                "background": list(background or []), "constraints": list(constraints or []), "dropped": list(dropped or []),
-               "added": list(added or []), "attempt": attempt, "denied_before": list(denied or []),
+               "added": list(added or []), "attempt": attempt, "denied_before": list(denied or []), "known": list(known or []),
                "previous": list(previous or []), "earlier": list(earlier or []), "context": None, "domains": [], "picks": [], "unreachable": {}, "messages": [], "steps": [], "turns": 0, "form": None, "forms": 0,
                "blocked": [], "sources": "", "need_user": None, "asked": [], "nudged": False, "answers": [], "problems": {}, "result": None}
         job["system"] = self._system()
@@ -830,7 +831,7 @@ class DomainSession:
         archives = self._archives(job)
         source = "\n".join(answers.read(p) for _, p in archives)
         problems = answers.answer_problems(job["items"], given, lambda ref, text="": self._cited(job, ref, archives, text), self._allowed(job), source,
-                                           unknown=lambda ref: self._ref_unknown(job, ref, archives))
+                                           unknown=lambda ref: self._ref_unknown(job, ref, archives), known=bool(job.get("known")))
         for k, why in self._stale_refs(given).items():
             problems.setdefault(k, []).append(why)
         return problems
@@ -891,26 +892,7 @@ class DomainSession:
             lines.append(f"- 說明：{note}")
         if reply:
             lines.append(f"- 總結：{reply}")
-        lines += ["", "## 每一項的回答（領域 session 寫的；出處由程式核對）"]
-        got = {a["item"]: a for a in job["answers"] if 1 <= a["item"] <= len(job["items"])}
-        archives = self._archives(job)
-        for k, item in enumerate(job["items"], 1):
-            a = got.get(k)
-            if a is None:
-                lines.append(f"{k}. {item}：（沒有回答）")
-            elif a["status"] == "not_found":
-                lines.append(f"{k}. {item}：查不到。{a['text']}")
-            else:
-                cites = answers.expand_refs(a["refs"], archives, job["cwd"], a["text"])     # #2: 595 列成對到的 檔案:行號、附那一行的原文
-                refs = list(dict.fromkeys(answers.ref_label(r) for r in cites))
-                lines.append(f"{k}. {item}：{a['text']}" + (f"（出處：{'、'.join(refs)}）" if refs else ""))
-                quotes = []
-                for ref in cites:
-                    kind, rows, _, _ = self._cited(job, ref, archives)
-                    quotes += [r for r in rows[:1] if kind == "line" and r not in quotes]
-                lines += [f"   > {q}" for q in quotes[:DOMAIN_QUOTE_LINES]]
-            if k in problems:
-                lines.append(f"   ⚠️ 沒有通過核對：{'；'.join(problems[k])}")
+        lines += ["", "## 每一項的回答（領域 session 寫的；出處由程式核對）"] + self.answer_lines(job, problems)
         lines += ["", "## 做了哪些步驟"]
         for st in job["steps"]:
             rids = "、".join(f"#{r}" for r in st["result_ids"])
@@ -924,6 +906,32 @@ class DomainSession:
         for rid, text in analysis_reports(self.agent, job):      # 數據分析的報告原樣附上（主對話照它核對回答）
             lines += ["", f"## 數據分析的報告（#{rid}，原樣）", text]
         return "\n".join(lines)
+
+    def answer_lines(self, job, problems=None):
+        """每一項的回答（報告與系統推來的事件的回覆共用，pushed.py）：答到的附出處（#2: 595 列成對到的 檔案:行號）與那一行的原文、查不到的寫原因、
+        沒有通過核對的標出來。problems：{項目編號: [原因]}，沒給就用 job 記的。"""
+        if problems is None:
+            problems = {int(k): v for k, v in (job.get("problems") or {}).items()}
+        got = {a["item"]: a for a in job["answers"] if 1 <= a["item"] <= len(job["items"])}
+        archives, lines = self._archives(job), []
+        for k, item in enumerate(job["items"], 1):
+            a = got.get(k)
+            if a is None:
+                lines.append(f"{k}. {item}：（沒有回答）")
+            elif a["status"] == "not_found":
+                lines.append(f"{k}. {item}：查不到。{a['text']}")
+            else:
+                cites = answers.expand_refs(a["refs"], archives, job["cwd"], a["text"])
+                refs = list(dict.fromkeys(answers.ref_label(r) for r in cites))
+                lines.append(f"{k}. {item}：{a['text']}" + (f"（出處：{'、'.join(refs)}）" if refs else ""))
+                quotes = []
+                for ref in cites:
+                    kind, rows, _, _ = self._cited(job, ref, archives)
+                    quotes += [r for r in rows[:1] if kind == "line" and r not in quotes]
+                lines += [f"   > {q}" for q in quotes[:DOMAIN_QUOTE_LINES]]
+            if k in problems:
+                lines.append(f"   ⚠️ 沒有通過核對：{'；'.join(problems[k])}")
+        return lines
 
     # ---------------------------------------------------------------- 模型
     def _ask(self, job, schema, parse, form=None):

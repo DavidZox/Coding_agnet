@@ -1,5 +1,5 @@
-"""給 Ollama format= 的 JSON schema：主對話回覆、領域 session 的回覆、先查再回答的方向、滾動摘要、工具摘要、提煉、第 1 級修正。"""
-from .config import (DIRECTION_CHARS, DOMAIN_ANSWER_CHARS, DOMAIN_GOAL_CHARS, DOMAIN_ITEM_CHARS, DOMAIN_ITEMS_MAX, DOMAIN_REFS_MAX,
+"""給 Ollama format= 的 JSON schema：主對話回覆、領域 session 的回覆、滾動摘要、工具摘要、提煉、第 1 級修正。"""
+from .config import (DOMAIN_ANSWER_CHARS, DOMAIN_GOAL_CHARS, DOMAIN_ITEM_CHARS, DOMAIN_ITEMS_MAX, DOMAIN_REFS_MAX,
                      REPLY_ARGS_CHARS, REPLY_COMMAND_CHARS, REPLY_THOUGHT_CHARS, SCHEMA_MAX_CHARS)
 
 DOMAIN_REPLY_CHARS = 600         # 領域 session 每一輪的 reply（一句這一步在做什麼，回報時一句總結）
@@ -44,16 +44,7 @@ def _task_item():
     return {"type": "object", "properties": p, "required": list(p)}
 
 
-def directions_schema(n):
-    """先查再回答的乾淨 session（agent_core/directions.py）：附上的紀錄裡是不是已經有解釋原因的那一行（explained、explained_line：檔名:行號；只記下來）、
-    最多 n 個還要查的方向（direction：可能的原因，where：要去哪裡查）。"""
-    row = {"type": "object", "properties": {"direction": _text(DIRECTION_CHARS), "where": _text(DIRECTION_CHARS)}, "required": ["direction", "where"]}
-    props = {"explained": {"type": "boolean"}, "explained_line": _text(DIRECTION_CHARS),
-             "directions": {"type": "array", "items": row, "maxItems": n}}
-    return {"type": "object", "properties": props, "required": list(props)}
-
-
-def agent_reply_schema(tasks=False, items=0, directions=0):
+def agent_reply_schema(tasks=False, items=0):
     actions = [
         {"type": "null"},
         {"type": "object", "properties": {"command": _text(REPLY_COMMAND_CHARS), "args": _text(REPLY_ARGS_CHARS)}, "required": ["command", "args"]},
@@ -66,9 +57,6 @@ def agent_reply_schema(tasks=False, items=0, directions=0):
             "constraints": {"type": "array", "items": _task_item(), "maxItems": DOMAIN_ITEMS_MAX},
             "items": {"type": "array", "items": _task_item(), "minItems": 1, "maxItems": DOMAIN_ITEMS_MAX}},
             "required": ["goal", "background", "constraints", "items"]}
-        if directions:      # 先查再回答：這一回合有程式列出的方向，交辦時照編號選一個（agent_core/directions.py）
-            task["properties"]["direction"] = {"type": "integer", "enum": list(range(1, directions + 1))}
-            task["required"].append("direction")
         actions.append({"type": "object", "properties": {"task": task}, "required": ["task"]})
     props = {"thought": _text(REPLY_THOUGHT_CHARS), "reply": {"type": "string"}}
     if items:

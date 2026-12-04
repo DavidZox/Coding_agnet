@@ -1,4 +1,4 @@
-"""評測的 worker（evals/chat/worker.py、evals/ops/worker.py）共用：主模型「交辦」的那一步怎麼收尾、怎麼記。
+"""評測的 worker（evals/chat/worker.py、evals/ops/worker.py）共用：主模型「交辦」的那一步怎麼收尾、怎麼記（系統推來的事件直接交辦時，job 的每一步照 job_steps 記）。
 
 - 確認關卡（領域 session 碰到會改狀態的工具）照情境的 guard 回答（approve 同意、deny 不同意），跟主對話的確認關卡一樣算進 guards。
 - 記成 tool_calls：交辦一筆（skill＝domain_session，附子目標、模型寫的項目、背景與限制、其中不是原話被拿掉的（dropped）、程式整句放進項目的
@@ -47,8 +47,14 @@ def calls(agent, parsed, result):
     entry.update(result_id=d.get("result_id"), job=job["id"], session_status=job["status"], domains=list(job["domains"]),
                  picks=[p["domains"] for p in job["picks"]], steps=len(job["steps"]), turns=job["turns"], forms=job["forms"],
                  dropped=list(job["dropped"]), added=list(job["added"]))   # 不是原話被拿掉的、程式整句放進項目的問句（第 33、34 輪）
-    out = [entry]
-    for st in job["steps"]:
+    return [entry] + job_steps(job)
+
+
+def job_steps(job):
+    """領域 session 的 job 用過的每一個技能 → tool_calls 的紀錄（有骨架的技能另外列它執行的每一個工具）；交辦與系統推來的事件
+    （agent_core/pushed.py，evals/ops/worker.py）共用。"""
+    out = []
+    for st in (job or {}).get("steps") or []:
         args = ([str(v["value"]) if not isinstance(v["value"], list) else "、".join(map(str, v["value"])) for v in st["params"].values()]
                 if st["kind"] == "composite" else _split(st["args"]))
         out.append({"script": None, "skill": st["skill"], "via": "domain_session", "kind": st["kind"], "args": args, "status": st["status"],

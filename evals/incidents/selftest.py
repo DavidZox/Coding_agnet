@@ -193,7 +193,8 @@ def t_questions_and_scoring():
         qs = inc_run.load(out, "question")
         assert [q["id"] for q in qs] == [n for n, *_ in inc.INCIDENTS] and [q["set"] for q in qs].count("holdout") == 2
         assert all(q["question"].endswith(inc_run.SUFFIX) and q["kind"] == "incident" for q in qs)
-        assert all(q["question"] == q["answer"]["trigger"]["prompt"] for q in inc_run.load(out)), "預設是觸發的版本"
+        assert all(q["push"] == q["answer"]["trigger"]["push"] and q["question"] == q["push"]["event"] for q in inc_run.load(out)), "預設是觸發的版本"
+        assert inc_run._repo_run().scenario(inc_run.load(out)[0])["pushed"] == inc_run.load(out)[0]["push"], "推來的事件不跑主對話：情境帶 pushed"
         # 計分看原因與處理，題目就要兩個都問（第一次量 8 件裡 4 件只問原因：設計筆記 2.156）
         assert all(any(w in q["question"] for w in ("處理", "建議")) for q in qs), [q["id"] for q in qs if not any(w in q["question"] for w in ("處理", "建議"))]
         check = inc_run._repo_run().checks.score
@@ -232,7 +233,9 @@ def _ev(sec, code, **fields):
 
 def t_triggers():
     """觸發：照表找、計次（授權逾時兩次）、去重、帶上前一個事件；例行的警告不觸發；每一件的第一個觸發是那件事；觸發的版本剪到觸發後 30 秒；
-    推的內容：要求在前（含資料裡有的時間範圍），harness 認的標記之後是事件的意思與對象的紀錄（對象那台的機器人 log）。"""
+    推的內容（框架討論紀錄第 2 節〈第 28 步：調度系統先分好已知與要查的（定案）〉）：推來的那一行；要查的那一題（規則的「為什麼」填好值）；
+    已知＝觸發的那一則（附它在 rosout.log 的行號）、同一個對象在表裡算問題的事件、規則帶上的相關事件——不放例行的警告，事件本身就是原因的
+    那幾件證據都在已知裡；其他附上的有為什麼推來、資料裡有的時間範圍、事件的意思與對象的其他紀錄（對象那台的機器人 log）。"""
     table = triggers.rules()
     routine = [_ev(1, "SUP_COMPOSITION_CHANGED", requested=["tb1"], current=["tb1", "tb2"]),
                _ev(2, "SUP_STATE", prev="MONITORING", next="RESCHEDULE_TRIGGER", reason="composition"),
@@ -247,6 +250,8 @@ def t_triggers():
             _ev(70, "DST_ROBOT_RELEASED", robot="tb2", task="b", reason="station_wait")]
     got = triggers.find(wait, table)
     assert len(got) == 1 and got[0]["related"] == {"要去的站": "16", "擋住的車": "tb1"}, got
+    assert got[0]["ask"] == "tb2 要去的站為什麼一直被占著" and got[0]["with"] == {"code": "DST_STATION_WAIT", "match": "task", "value": "b"}, got
+    assert all("{" not in r["ask"] for r in triggers.find(twice + wait, table)), "要查的那一題的值都填好了"
     out = tempfile.mkdtemp(prefix="incidents_t_")
     try:
         inc.build(out)
@@ -255,39 +260,55 @@ def t_triggers():
                 trig = json.load(f)["trigger"]
             code, robot = EXPECTED_TRIGGERS[name]
             assert trig["code"] == code and (robot is None or trig["objects"].get("機器人") == robot), (name, trig["code"], trig["objects"])
-            assert trig["line"] in trig["prompt"] and "1. 原因" in trig["prompt"] and "2. 處理建議" in trig["prompt"], trig["prompt"]
+            push = trig["push"]
+            assert push["event"].endswith(f"{trig['logger']}：{trig['line']}") and push["ask"] == trig["ask"] and "{" not in push["ask"], push["event"]
             folder = os.path.join(out, "trigger", name)
-            # 推的內容帶上事件的意思（觸發的代碼一定有）、對象的紀錄（附檔名與行號）、資料裡有的時間範圍
+            # 已知：觸發的那一則附它在 rosout.log 的行號（那一行的原文）；都是系統自己的事件、表裡算問題的（或規則帶上的相關事件），不放例行的警告
+            rows = {k.split("　")[0]: k for k in push["known"]}
+            at = datetime.fromtimestamp(trig["time"], inc.TZ).strftime("%H:%M:%S.%f")[:-3]
+            mine = [k for k in push["known"] if k.endswith(f"：{trig['line']}") and k.split("　")[1].startswith(at)]   # 同樣的字可能有好幾則：照時間認
+            assert len(mine) == 1 and mine[0].startswith("rosout.log:"), (name, push["known"])
+            n = int(mine[0].split("　")[0].split(":")[1])
+            assert trig["line"] in _raw(folder, "rosout.log")[n - 1], (name, "已知的行號對得上原文")
+            for ref, k in rows.items():
+                fn, ln = ref.rsplit(":", 1)
+                code, fields = triggers._parse(_raw(folder, fn)[int(ln) - 1].split("]: ", 1)[1])
+                assert k.endswith("：" + _raw(folder, fn)[int(ln) - 1].split("]: ", 1)[1]), (name, k)
+                assert (any(triggers._matches(r, code, fields) for r in table) or k == mine[0]
+                        or (trig["with"] and code == trig["with"]["code"])), (name, "已知只放表裡算問題的事件", k)
+            assert not any("SUP_COMPOSITION_CHANGED" in k for k in push["known"]), (name, "例行的警告不算已知")
+            # 其他附上的：為什麼推來與對象、資料裡有的時間範圍、事件的意思（觸發的代碼一定有）、對象的其他紀錄（不重複已知的行）
             meaning = next(m for c, _, _, m in triggers.explain([trig["code"]]))
-            assert f"- {trig['code']}（" in trig["prompt"] and meaning in trig["prompt"], name
+            facts = push["facts"]
+            assert f"- {trig['code']}（" in facts and meaning in facts and trig["label"] in facts, name
             stamps = [s for s, *_ in _lines(os.path.join(folder, "rosout.log"))]
             first, last_ = (datetime.fromtimestamp(x, inc.TZ).strftime("%H:%M:%S") for x in (min(stamps), max(stamps)))
-            asked, mark, facts = trig["prompt"].partition(triggers.PUSHED_FACTS_MARK)
-            assert mark and asked.rstrip().endswith(f"資料夾裡的紀錄從 {first} 到 {last_}。"), asked[-80:]
-            assert "【事件的意思】" in facts and "【對象在這段時間的紀錄】" in facts and "【事件的意思】" not in asked, "事實在標記後面"
-            assert trig["label"] in facts and "對象：" not in asked, "為什麼推來與對象也是程式整理的事實，在標記後面"
-            loc = re.search(r"（(rosout\.log):(\d+)）", asked.split("\n")[0])
-            assert loc and trig["line"] in _raw(folder, "rosout.log")[int(loc.group(2)) - 1], (name, "觸發的那一行附上它在哪裡")
+            assert f"【資料的時間範圍】資料夾裡的紀錄從 {first} 到 {last_}" in facts, facts[:300]
+            assert not set(rows) & {ln.split("　")[0] for ln in facts.split("\n") if "　" in ln}, (name, "已知的行不重複放")
             last = max(t for fn in os.listdir(folder) if fn.endswith(".log") for t, *_ in _lines(os.path.join(folder, fn)))
             assert last <= trig["time"] + triggers.AFTER_SEC + 0.01, (name, last, trig["time"])
-        # 對象那台的機器人 log 整份帶上：沒回交握帶到 tb4 的 task_agent 當掉、站點被占帶到擋住的 tb1 在等站點作業
+        # 對象那台的機器人 log 整份帶上（其他附上的）：沒回交握帶到 tb4 的 task_agent 當掉、站點被占帶到擋住的 tb1 在等站點作業
         for name, want in (("inc01_no_handshake", "process has died"), ("inc03_station_occupied", "站點作業還沒完成"), ("inc06_safety_stop", "HOLD")):
-            with open(os.path.join(out, "answers", f"{name}.json"), encoding="utf-8") as f:
-                body = json.load(f)["trigger"]["prompt"].split("【對象在這段時間的紀錄】")[1]
+            body = ans_of(out, name)["trigger"]["push"]["facts"].split("【對象在這段時間的其他紀錄】")[1]
             assert any(ln.startswith("robot_") and want in ln for ln in body.split("\n")), (name, want)
+        # 事件本身就是原因的那幾件：證據都在已知裡（程式找得到）；原因在機器人那一側的：證據不在已知裡（要 AI 找）
+        for name, inside in (("inc02_offline_assigned", True), ("inc08_map_missing", True), ("inc01_no_handshake", False), ("inc05_robot_fail", False)):
+            ans = ans_of(out, name)
+            got = any(p["file"] in ("*", k.split(":")[0]) and all(t in k for t in p["all"]) for p in ans["proof"] for k in ans["trigger"]["push"]["known"])
+            assert got == inside, (name, inside, ans["trigger"]["push"]["known"])
     finally:
         shutil.rmtree(out, ignore_errors=True)
 
 
 def t_hidden():
-    """遮掉證據的版本（--mode hidden）：推的內容裡對象的紀錄拿掉答案的證據那幾行，資料夾裡的檔案還在（AI 查得到）；標記前面的要求照舊。"""
+    """遮掉證據的版本（--mode hidden）：其他附上的紀錄拿掉答案的證據那幾行，資料夾裡的檔案還在（AI 查得到）；推來的那一行、要查的那一題、
+    已知照舊（系統自己的事件，程式一定讀得到）。"""
     out = tempfile.mkdtemp(prefix="incidents_h_")
     try:
         inc.build(out)
         for name, _, _ in inc.INCIDENTS:
-            with open(os.path.join(out, "answers", f"{name}.json"), encoding="utf-8") as f:
-                ans = json.load(f)
-            asked, _, facts = ans["trigger"]["prompt_hidden"].partition(triggers.PUSHED_FACTS_MARK)
+            ans = ans_of(out, name)
+            push, hidden = ans["trigger"]["push"], ans["trigger"]["push_hidden"]
             folder = os.path.join(out, "trigger", name)
             proof = set()
             for fn in os.listdir(folder):
@@ -295,14 +316,15 @@ def t_hidden():
                     with open(os.path.join(folder, fn), encoding="utf-8") as f:
                         proof |= {f"{fn}:{i}" for i, ln in enumerate(f.read().split("\n"), 1)
                                   if any(p["file"] in ("*", fn) and all(s in ln for s in p["all"]) for p in ans["proof"])}
-            shown = {ln.split("　")[0] for ln in facts.split("\n") if "　" in ln}
+            shown = {ln.split("　")[0] for ln in hidden["facts"].split("\n") if "　" in ln}
             assert proof and not proof & shown, (name, sorted(proof & shown))
-            assert asked == ans["trigger"]["prompt"].partition(triggers.PUSHED_FACTS_MARK)[0], (name, "要求照舊")
+            assert (hidden["event"], hidden["ask"], hidden["known"]) == (push["event"], push["ask"], push["known"]), (name, "已知與要查的照舊")
             if name == "inc01_no_handshake":
-                assert "task_agent" in ans["trigger"]["prompt"].partition(triggers.PUSHED_FACTS_MARK)[2] and "task_agent" not in facts, "沒回交握：當掉那幾行遮掉"
+                assert "task_agent" in push["facts"] and "task_agent" not in hidden["facts"], "沒回交握：當掉那幾行遮掉"
         q = next(x for x in inc_run.load(out, "hidden") if x["id"] == "inc01_no_handshake")
-        assert q["question"] == ans_of(out, "inc01_no_handshake")["trigger"]["prompt_hidden"], "量測的 --mode hidden 用遮掉的版本"
+        assert q["push"] == ans_of(out, "inc01_no_handshake")["trigger"]["push_hidden"], "量測的 --mode hidden 用遮掉的版本"
         assert q["folder"] == os.path.join(out, "trigger", "inc01_no_handshake"), "資料夾跟觸發的版本一樣"
+        assert "push" not in next(x for x in inc_run.load(out, "question") if x["id"] == "inc01_no_handshake"), "人問的版本跑主對話"
     finally:
         shutil.rmtree(out, ignore_errors=True)
 
@@ -390,8 +412,20 @@ def t_judge():
         cause = f"### 1. 原因\ntb4 的 task_agent 當掉（出處：robot_tb4.log:{died}）\n\n"
         for head in ("### 2. 處理建議\n- **重新啟動**：重新啟動 tb4 的 TaskAgent。", "**2. 處理建議**\n- 重新啟動 tb4 的 TaskAgent"):
             assert inc_run.judge(ans, cause + head, folder, logs)["passed"], head
-        for head in ("### 2. 處理建議\n- 查不到。紀錄裡沒有寫。", "### 2. 處理建議\n"):
+        for head in ("### 2. 處理建議\n- 查不到。紀錄裡沒有寫。", "### 2. 處理建議\n", "2. 處理建議：（沒有回答）\n   ⚠️ 沒有通過核對：沒有回答"):
             assert not inc_run.judge(ans, cause + head, folder, logs)["passed"], head
+        # AI 答的那一題（推來的事件）：已知是程式放的——已知裡沒有任何一種證據時要 AI 引用；有的話只看建議
+        known = [f"rosout.log:{timeout}　00:00:00.000 [WARN] distribute.event：DST_AUTH_TIMEOUT robot=tb4"]
+        ai = inc_run.judge_ai(ans, known, good, folder, logs)
+        assert ai["passed"] and not ai["proof_in_known"], ai
+        assert not inc_run.judge_ai(ans, known, f"1. 原因：tb4 授權逾時（出處：rosout.log:{timeout}）{advice}", folder, logs)["passed"], "AI 只抄已知不算"
+        b = dict(ans, proof=[{"file": "*", "all": ["DST_AUTH_TIMEOUT", "tb4"]}])
+        ai = inc_run.judge_ai(b, known, f"1. 原因：查不到。{advice}", folder, logs)
+        assert ai["passed"] and ai["proof_in_known"] and [i["label"] for i in ai["items"]] == ["AI 給了建議"], ai
+        assert not inc_run.judge_ai(b, known, "1. 原因：查不到。\n2. 處理建議：查不到。", folder, logs)["passed"], "建議回查不到不算"
+        either = dict(ans, proof=ans["proof"] + [{"file": "*", "all": ["DST_AUTH_TIMEOUT", "tb4"]}])     # 證據任何一種都算（跟 judge 一樣）
+        ai = inc_run.judge_ai(either, known, f"1. 原因：查不到。{advice}", folder, logs)
+        assert ai["passed"] and ai["proof_in_known"], ("已知裡已經有一種證據：原因由程式引用了，AI 不用再引用別種", ai)
     finally:
         shutil.rmtree(out, ignore_errors=True)
         shutil.rmtree(logs, ignore_errors=True)
@@ -402,11 +436,13 @@ def main():
              ("產生 8 件：toolkit 讀得了、事件行的寫法、events.csv 對上事件行、resources.json 的形狀、證據在紀錄裡、保留組 2 件；"
               "時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）", t_build_and_design),
              ("產生兩次一模一樣；不清掉不是自己產生的資料夾", t_deterministic_and_safe),
-             ("量測：題目從 answers 讀、問題後面接那一句；關鍵字轉成真實專案評測的 items、用它的計分（少一個關鍵字、碰到確認關卡都不過）；"
+             ("量測：題目從 answers 讀、問題後面接那一句（推來的事件帶 push、情境不跑主對話）；關鍵字轉成真實專案評測的 items、用它的計分（少一個關鍵字、碰到確認關卡都不過）；"
               "統計讀了哪些檔案、查了哪些即時的系統", t_questions_and_scoring),
-             ("觸發：照表找、計次、去重、帶上前一個事件；例行的警告不觸發；每一件的第一個觸發是那件事；觸發的版本剪到觸發後 30 秒；推的內容帶上事件的意思與對象的紀錄", t_triggers),
-             ("證據的判法：出處引用到真正原因的那幾行（檔案:行號、#編號、裡面再引用的）、寫出機器人、有給建議（查不到不算）、碰到確認關卡不過", t_judge),
-             ("遮掉證據的版本：推的內容拿掉證據那幾行、資料夾裡的檔案還在、要求照舊；--mode hidden 用它", t_hidden),
+             ("觸發：照表找、計次、去重、帶上前一個事件；例行的警告不觸發；每一件的第一個觸發是那件事；觸發的版本剪到觸發後 30 秒；推的內容分好已知（觸發那一則附行號、"
+              "表裡算問題的事件、相關事件；不放例行的警告；事件本身就是原因的證據在已知裡）、要查的那一題（值填好）與其他附上的（意思、時間範圍、對象的其他紀錄）", t_triggers),
+             ("證據的判法：出處引用到真正原因的那幾行（檔案:行號、#編號、裡面再引用的）、寫出機器人、有給建議（查不到、程式放的「（沒有回答）」不算）、碰到確認關卡不過；"
+              "AI 答的那一題（已知裡沒有任何一種證據時要 AI 引用、有的話只看建議）", t_judge),
+             ("遮掉證據的版本：其他附上的拿掉證據那幾行、已知與要查的照舊、資料夾裡的檔案還在；--mode hidden 用它；人問的版本跑主對話", t_hidden),
              ("事件的意思：資料裡出現的每一個代碼都有說明；每一則自己讀得懂（沒有同上、下一列、刪節號、日期與規格編號）", t_events),
              ("對象的紀錄：寫到對象的行（值整個對上）、對象自己的 log 整份；照時間、附檔名與行號；超過上限時每份檔案先留離觸發最近的", t_context)]
     passed, failed = 0, []

@@ -70,7 +70,6 @@ class ConversationMixin:
 
             # 送出的是快照：背景壓縮執行緒可能在這次呼叫期間原地修改 self.messages，
             # 校準（_record_usage）也必須以真正送出的這份為準。動態區只接在快照上。
-            self.ensure_directions()     # 系統推來的事件：這一回合第一次呼叫之前先列出要查的方向（directions.py）
             with self.messages_lock:
                 snapshot = self._with_state_tail(list(self.messages))
 
@@ -132,9 +131,8 @@ class ConversationMixin:
         response = ollama.chat(
             model=self.model,
             messages=snapshot,
-            # 回覆協議：{thought, reply, action}；有領域時 action 多一種「交給領域」；這一回合有領域的報告時多 answers（依報告回答，4-2）；
-            # 這一回合有程式列出的方向時交辦多 direction（先查再回答，directions.py）
-            format=agent_reply_schema(bool(self.domain_names()), len(self.domain_items()), len(self.turn_directions())),
+            # 回覆協議：{thought, reply, action}；有領域時 action 多一種「交給領域」；這一回合有領域的報告時多 answers（依報告回答，4-2）
+            format=agent_reply_schema(bool(self.domain_names()), len(self.domain_items())),
             options={'temperature': 0.2, 'num_ctx': NUM_CTX},
             think=think_arg(self.model, getattr(self, "main_think", False))   # 預設關（見上）；使用者可以在畫面上打開
         )

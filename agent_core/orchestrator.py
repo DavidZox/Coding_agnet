@@ -21,15 +21,13 @@
    回答裡也要有（answers.dropped：漏了報告的編號，B）；沒過的只把那幾項交回修一次。
    domain_render 照項目排使用者看到的回答，每一項附出處那一行的原文（從報告取），還是沒過的標「沒有通過核對」。
    這一回合沒有交辦的報告、主模型直接回答時，使用者這一則列了編號的項目（1. … 2. …）就核對每一項都答了（direct_reply_check），漏了交回一次。
-系統推來的訊息在 PUSHED_FACTS_MARK 之後是程式附上的事實：上面的核對只看標記前面的要求（_asked_text），整則照樣交給領域 session。
 """
 import os
 import re
 
 from . import answers, composite, domain_session, limits, prompt_files
 from .protocol import answers_text, parse_agent_reply
-from .config import (DOMAIN_INDEX_NAME, DOMAIN_ITEM_TRIES, DOMAIN_ITEMS_MAX, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESULT_HEAD,
-                     PUSHED_FACTS_MARK)
+from .config import DOMAIN_INDEX_NAME, DOMAIN_ITEM_TRIES, DOMAIN_ITEMS_MAX, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESULT_HEAD
 
 _ENTRY = re.compile(r"^- \[([A-Za-z0-9_]+)\]\(([^)]+)\)")
 _INDEX_LINE = re.compile(r"^- \[([A-Za-z0-9_]+)\]\(tools/[^)]+\)")
@@ -244,7 +242,6 @@ class DomainMixin:
     def _reset_domain_turn(self):
         """使用者送出新的問題：這一回合交辦過的、報告歸零（回答確認關卡不算新的問題）。"""
         self._domain_turn = {"tasks": [], "reports": [], "reply_nudged": False, "direct_nudged": False, "cover_asked": False,
-                             "directions": None, "plan": None, "direction_nudged": False,     # 先查再回答（directions.py）
                              "since": len(getattr(self, "trajectory", None) or [])}     # 這一回合的工具結果從軌跡的第幾筆開始
 
     def _tool_of(self, token):
@@ -306,9 +303,6 @@ class DomainMixin:
         turn = self._domain_turn
         if turn.get("limit_stop") == "too_big":     # 這一回合的交辦用完技能的上限（這個模型一次做不完）：不再交辦（硬限制第二輪）
             return "[ERROR] " + _d("limit_too_big_again")
-        direction, why = self.pick_direction(task)  # 先查再回答：照編號選方向，選過的不能再選（directions.py）
-        if why:
-            return "[ERROR] " + why
         entry = {"key": [goal, items], "written": written, "goal": goal, "items": items, "background": background, "constraints": constraints,
                  "n": len(turn["tasks"]) + 1, "job": None, "status": None, "steps": "", "note": "", "report": "", "result_id": None,
                  "answered": [], "previous": self._previous()}
@@ -319,10 +313,7 @@ class DomainMixin:
                                                                                earlier=self._earlier_turns(),
                                                                                background=background, constraints=constraints,
                                                                                dropped=dropped, added=added, denied=self._turn_denied())
-        result = self._task_finish(entry, job, before)
-        if direction:                               # 這個方向查到了沒：報告裡有答到、過了核對的項目
-            direction.update(task=entry["n"], found=bool(entry.get("answered")))
-        return result
+        return self._task_finish(entry, job, before)
 
     def limit_check(self, parsed, approved=False):
         """主 session 這一回合要動手（主 session 的工具或交辦）之前：做事的模型做不穩的問題先問使用者（硬限制第二輪，agent_core/limits.py；
@@ -331,7 +322,7 @@ class DomainMixin:
         turn = self._domain_turn
         if turn.get("limit_stop") == "declined":
             return "[ERROR] " + _d("limit_declined_again")
-        if turn.get("limit_ok") or not limits.multi_file_count(self._asked_text()):
+        if turn.get("limit_ok") or not limits.multi_file_count(self.current_task):
             return None
         model = (DOMAIN_MODEL or self.model) if parsed["action"].get("task") else self.model     # 做事的模型：交辦是領域 session 的
         if not limits.applies(model, "multi_file_count"):
@@ -344,7 +335,7 @@ class DomainMixin:
         """一輪還沒有收下的交辦時（框架討論紀錄第 34 輪的 W1b）：最新這一則的每一個問句（ask_sentences）只要有一段（ask_parts）不在 items，
         把整句照原話放進 items——items 裡是這一句一部分的那幾項換成整句（放在第一項的位置，其他拿掉），沒有就加在最後，加到 DOMAIN_ITEMS_MAX 項為止。
         問句一定要回答：程式判斷得了，不用模型分。→ (items, 放進去的問句)"""
-        text = composite._norm(self._asked_text())
+        text = composite._norm(self.current_task or "")
         parts = ask_parts(text)
         items, added = list(items), []
         for s, e, sentence, asked in ask_sentences(text):
@@ -389,17 +380,9 @@ class DomainMixin:
                 return _d("err_item_tries", item=it, n=len(tries), max=DOMAIN_ITEM_TRIES, history=self._task_history(tries))
         return None
 
-    def _asked_text(self):
-        """使用者這一則要交辦、要回答的部分：系統推來的訊息在 PUSHED_FACTS_MARK 之後是程式附上的事實（事件的意思、紀錄的行），不是要求，
-        不算進「每一段都要放進交辦」（_uncovered）、問句放進項目（_ask_items）、編號的項目（direct_reply_check）與數量的硬限制；
-        整則照樣交給領域 session（run_task 的問題）。"""
-        text = self.current_task or ""
-        at = text.find(PUSHED_FACTS_MARK)
-        return text if at < 0 else text[:at]
-
     def _uncovered(self, quotes):
         """最新這一則裡，沒有跟這幾則原話任何一則重疊的那幾段（ask_parts：每一句、一句裡用「、」接的每一段；照 _user_words 的方式正規化空白）。"""
-        text = composite._norm(self._asked_text())
+        text = composite._norm(self.current_task or "")
         spans = _spans(text, quotes)
         return [shown for s, e, shown in ask_parts(text) if not any(a < e and b > s for a, b in spans)]
 
@@ -643,7 +626,7 @@ class DomainMixin:
         turn = self._domain_turn
         if self.domain_items() or turn["direct_nudged"] or not parsed or parsed.get("action") or not parsed.get("valid", True):
             return None
-        lost = answers.unanswered(answers.numbered_items(self._asked_text()), parsed.get("reply") or "")
+        lost = answers.unanswered(answers.numbered_items(self.current_task or ""), parsed.get("reply") or "")
         if not lost:
             return None
         turn["direct_nudged"] = True

@@ -209,7 +209,6 @@ class PromptMixin:
             workspace_line,
             self.analysis_state_line(),   # 📊 目前分析的數據、最近一次 analysis_run（analysis_job.py）
             self._build_objective_prompt(),
-            self.directions_block(),      # 🧭 先查再回答：程式列出的方向與查過的結果（directions.py）
             self.tool_use_index_pointer(),
         ]
 
