@@ -1,0 +1,240 @@
+{
+ "_說明": "調度系統（fih_rmf_system 2fc5e44e）docs/specs/overview.md 的事件目錄（SYS-D17）摘錄：每個代碼的等級、欄位、什麼時候寫（去掉修改紀錄的日期與編號）。只收模擬的事件資料用得到的代碼。推給 agent 時，觸發的事件與對象紀錄裡出現的事件附上這裡的說明（triggers.prompt）。實際使用時改成從系統自己的文件讀。",
+ "codes": {
+  "ADP_FALLBACK_END": {
+   "level": "INFO",
+   "fields": "robot、reason",
+   "meaning": "用 fallback 的機器人又在計畫裡找到目前的路段，改回照計畫算的限速（reason 是進入時的原因）"
+  },
+  "ADP_FALLBACK_START": {
+   "level": "INFO",
+   "fields": "robot、reason、pct",
+   "meaning": "沒有計畫（reason=no_plan：這一則計畫有這台、計畫是空的）或離開車隊（reason=left：這一則計畫沒有這台），限速改成 adapter.fallback_speed_pct（pct），停靠點與停靠計時清掉；已經在用時不再記"
+  },
+  "ADP_SPEED_CHANGED": {
+   "level": "INFO",
+   "fields": "robot、pct、prev、edge、limit_mps、stop",
+   "meaning": "送給這台的速度百分比改變（改成 fallback 時也記：edge=\"\"、limit_mps=-、stop=false）"
+  },
+  "ADP_STARTED": {
+   "level": "INFO",
+   "fields": "hz",
+   "meaning": "configure 成功（每次重啟都記）"
+  },
+  "DST_ASSIGN_BLOCKED": {
+   "level": "WARN／INFO",
+   "fields": "task、robot、reason",
+   "meaning": "指定的機器人不能接：離線是 WARN（reason=offline），忙碌是 INFO（busy）；其他原因都是 INFO：保留給別的工作包 reason=reserved、候選機器人都不能接 reason=no_candidate、電量低 reason=battery、等現場復位 reason=fault、暫停派遣 reason=hold；這筆任務上一次記的原因不同時才記"
+  },
+  "DST_AUTH_START": {
+   "level": "INFO",
+   "fields": "task、robot、station",
+   "meaning": "開始授權（第一次發 authorize）"
+  },
+  "DST_AUTH_TIMEOUT": {
+   "level": "WARN",
+   "fields": "task、robot、timeout_sec",
+   "meaning": "授權逾時，退回佇列"
+  },
+  "DST_GROUPED": {
+   "level": "INFO",
+   "fields": "charge、regular、park",
+   "meaning": "分組完成，而且分組結果跟上一次記的不同"
+  },
+  "DST_HANDSHAKE": {
+   "level": "INFO",
+   "fields": "robot、is_authored",
+   "meaning": "收到機器人的握手"
+  },
+  "DST_OVERPENDING": {
+   "level": "WARN",
+   "fields": "reason、tasks、cooldown_sec",
+   "meaning": "任務進 OverPending（reason=auth_timeout：授權逾時退回的；wait_timeout：在 raw 等太久）"
+  },
+  "DST_RECOVERED": {
+   "level": "INFO",
+   "fields": "tasks",
+   "meaning": "OverPending 冷卻完回流"
+  },
+  "DST_ROBOT_EVICTED": {
+   "level": "WARN",
+   "fields": "robot、after_sec",
+   "meaning": "機器人離線太久，從狀態表除名"
+  },
+  "DST_ROBOT_RELEASED": {
+   "level": "INFO",
+   "fields": "robot、task、reason",
+   "meaning": "這台手上那一筆結束，放開給別筆；reason：withdrawn（撤掉）、finished、failed、evicted、cancelled、reassigned、station_wait（等站點綁太久）、cleared（網頁清掉 order 已送出）、route_blocked（路線被擋時改派給路線通的車）、reconnected（orchestrtor 離線回來之後對帳）、fault（那台失效，orchestrtor 換車重做、收掉自動的工作包）"
+  },
+  "DST_STATION_WAIT": {
+   "level": "INFO",
+   "fields": "task、robot、station、position、blockers",
+   "meaning": "目標站 RM 還沒核准，開始等站點（綁著車），這一次等待只記一次"
+  },
+  "DST_TASK_ASSIGNED": {
+   "level": "INFO",
+   "fields": "task、robot、mode；改派另有 prev",
+   "meaning": "配到機器人（mode：reserved、manual、keep、reassign、auto）"
+  },
+  "DST_TASK_CONFIRMED": {
+   "level": "INFO",
+   "fields": "task、robot、station",
+   "meaning": "握手完成，發 confirm，任務交給機器人"
+  },
+  "DST_TASK_FIN": {
+   "level": "INFO",
+   "fields": "robot、task",
+   "meaning": "收到機器人的完成回報（不論對不對得上）"
+  },
+  "DST_TASK_HELD": {
+   "level": "WARN",
+   "fields": "task、robot",
+   "meaning": "冷卻完，但指定的機器人已除名，停在 OverPending"
+  },
+  "DST_TASK_RECEIVED": {
+   "level": "INFO",
+   "fields": "task、task_type、task_level、station、assign、weight",
+   "meaning": "收到一筆單站任務"
+  },
+  "ORC_ITEM_DISPATCHED": {
+   "level": "INFO",
+   "fields": "item、package、station、iteration（重派時多 attempt；從中間的步驟開始時多 first_step）",
+   "meaning": "派出一站，發到 /incoming_tasks 之後"
+  },
+  "ORC_ITEM_DONE": {
+   "level": "INFO",
+   "fields": "item、robot、package、station、index",
+   "meaning": "完成回報對上目前這一站"
+  },
+  "ORC_PACKAGE_DONE": {
+   "level": "INFO",
+   "fields": "package、iterations",
+   "meaning": "工作包完成"
+  },
+  "ORC_PACKAGE_RECEIVED": {
+   "level": "INFO",
+   "fields": "package、stations、loop、loop_count、task_type、task_level、assign",
+   "meaning": "建立工作包"
+  },
+  "ORC_TASK_FIN_RECEIVED": {
+   "level": "INFO",
+   "fields": "task、robot",
+   "meaning": "收到機器人的完成回報（不論對不對得上）"
+  },
+  "PRD_MAP_ERROR": {
+   "level": "ERROR",
+   "fields": "err、detail",
+   "meaning": "找不到或讀不了地圖"
+  },
+  "PRD_PLAN_PUBLISHED": {
+   "level": "INFO",
+   "fields": "robots、stamp_ms、request",
+   "meaning": "發布 /fleet_prediction_plans 之後"
+  },
+  "PRD_STARTED": {
+   "level": "INFO",
+   "fields": "stations、edges",
+   "meaning": "configure 成功（每次重啟都記）"
+  },
+  "PRD_UNKNOWN_STATION": {
+   "level": "WARN",
+   "fields": "robot、station",
+   "meaning": "序列裡有地圖上沒有的站（每個組合一次）"
+  },
+  "REG_ROBOT_OFFLINE": {
+   "level": "WARN",
+   "fields": "robot、prev",
+   "meaning": "每 1 秒分類一次，這台的分類變成 OFFLINE（其他的分類改變記 REG_ROBOT_STATUS）"
+  },
+  "REG_ROBOT_STATUS": {
+   "level": "INFO",
+   "fields": "robot、prev、next",
+   "meaning": "每 1 秒分類一次，這台的分類和上一次不同（上線、開始或做完任務；變成 OFFLINE 時記 REG_ROBOT_OFFLINE）"
+  },
+  "REG_STARTED": {
+   "level": "INFO",
+   "fields": "robots",
+   "meaning": "configure 成功（每次重啟都記）"
+  },
+  "RSM_GRANT_DROPPED": {
+   "level": "INFO",
+   "fields": "robot、resource、item、reason",
+   "meaning": "持有使用權的工作項沒到站就不見了（withdrawn）或不再申請（expired）"
+  },
+  "RSM_STALLED": {
+   "level": "WARN",
+   "fields": "robot、resource、reason（原因換了時多 prev）",
+   "meaning": "停滯開始（標 BLOCKED）或原因換了"
+  },
+  "RSM_STATION_ARRIVED": {
+   "level": "INFO",
+   "fields": "robot、resource、item",
+   "meaning": "車到了一個站點（它的目標站，或停著不動）"
+  },
+  "RSM_STATION_GRANTED": {
+   "level": "INFO",
+   "fields": "robot、resource、item、waited_sec、reason",
+   "meaning": "核准一筆（reason：here 車已經在站上、free 有空位、cycle 等待成圈）"
+  },
+  "RSM_STATION_LEFT": {
+   "level": "INFO",
+   "fields": "robot、resource、seconds",
+   "meaning": "車離開記著的那一站（待了幾秒）"
+  },
+  "RSM_STATION_QUEUED": {
+   "level": "INFO",
+   "fields": "robot、resource、robots、item、position",
+   "meaning": "一筆工作項開始排隊等站點（這一次排隊第一次沒核准；robots 是擋著的車）"
+  },
+  "RSM_UNLOCATED": {
+   "level": "WARN",
+   "fields": "robot、nearest、distance_m",
+   "meaning": "定位不到：在線、回報不是 running、離每一點都超過 near_radius_m、沒有回報到站與路段；剛開始時記一次。nearest 是最近的點、distance_m 是距離（公尺，小數兩位）；只是記下來，佔用與自動調度照舊不看它"
+  },
+  "SCH_CONFLICT": {
+   "level": "INFO",
+   "fields": "robot、resource、action、delay_ms、kind、other、order",
+   "meaning": "排解一個衝突：action 是 L1、L2、L3；kind 是 same（同一資源）、head_on（對向）、static（跟停著的車衝突，other 是停著的那台）、follow（同一條路前後跟著走，後到者讓）"
+  },
+  "SCH_MAP_ERROR": {
+   "level": "ERROR",
+   "fields": "err、detail",
+   "meaning": "找不到地圖，這一則不發布"
+  },
+  "SCH_PLAN_PUBLISHED": {
+   "level": "INFO",
+   "fields": "robots、conflicts、capped、stamp_ms、request",
+   "meaning": "發布 /fleet_scheduled_plans 之後（capped=true：到疊代上限，剩下的衝突沒排解）"
+  },
+  "SCH_STARTED": {
+   "level": "INFO",
+   "fields": "—",
+   "meaning": "configure 成功（每次重啟都記）"
+  },
+  "SUP_COMPOSITION_CHANGED": {
+   "level": "WARN",
+   "fields": "requested、current",
+   "meaning": "車隊組成和最近一次請求不同"
+  },
+  "SUP_PLAN_WAIT_TIMEOUT": {
+   "level": "WARN",
+   "fields": "state、rounds",
+   "meaning": "等計畫超過輪數上限（最近一次請求是空的車隊時不算）"
+  },
+  "SUP_PREDICT_REQUEST": {
+   "level": "INFO",
+   "fields": "reason、robots、static、request、orders",
+   "meaning": "發 /predictor_input：第一次（reason=initial）、車隊組成改變（composition）、等計畫逾時重送、strike 到上限（strike_limit）、停著的車變了、L3 待避到期。static 是這次請求帶的停著的車（robot_id，排序、不重複；沒有時 \"\"）"
+  },
+  "SUP_STATE": {
+   "level": "INFO／WARN",
+   "fields": "prev、next、reason",
+   "meaning": "全隊狀態改變：換上計畫進 MONITORING 是 INFO（reason=plan）；要重排是 WARN（composition、strike_limit），停著的車變了是 INFO，L3 待避到期是 INFO"
+  },
+  "WEB_PACKAGE_SENT": {
+   "level": "INFO",
+   "fields": "package、stations、loop、loop_count、task_type、task_level、assign",
+   "meaning": "網頁送出一個工作包，發到 /incoming_work_packages 之後"
+  }
+ }
+}

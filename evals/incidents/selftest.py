@@ -15,6 +15,7 @@ import shutil
 import sys
 import tempfile
 import traceback
+from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -225,7 +226,8 @@ def _ev(sec, code, **fields):
 
 
 def t_triggers():
-    """觸發：照表找、計次（授權逾時兩次）、去重、帶上前一個事件；例行的警告不觸發；每一件的第一個觸發是那件事；觸發的版本剪到觸發後 30 秒。"""
+    """觸發：照表找、計次（授權逾時兩次）、去重、帶上前一個事件；例行的警告不觸發；每一件的第一個觸發是那件事；觸發的版本剪到觸發後 30 秒；
+    推的內容帶上事件的意思、對象的紀錄（對象那台的機器人 log）與資料裡有的時間範圍。"""
     table = triggers.rules()
     routine = [_ev(1, "SUP_COMPOSITION_CHANGED", requested=["tb1"], current=["tb1", "tb2"]),
                _ev(2, "SUP_STATE", prev="MONITORING", next="RESCHEDULE_TRIGGER", reason="composition"),
@@ -250,10 +252,61 @@ def t_triggers():
             assert trig["code"] == code and (robot is None or trig["objects"].get("機器人") == robot), (name, trig["code"], trig["objects"])
             assert trig["line"] in trig["prompt"] and "1. 原因" in trig["prompt"] and "2. 處理建議" in trig["prompt"], trig["prompt"]
             folder = os.path.join(out, "trigger", name)
+            # 推的內容帶上事件的意思（觸發的代碼一定有）、對象的紀錄（附檔名與行號）、資料裡有的時間範圍
+            meaning = next(m for c, _, _, m in triggers.explain([trig["code"]]))
+            assert f"- {trig['code']}（" in trig["prompt"] and meaning in trig["prompt"], name
+            stamps = [s for s, *_ in _lines(os.path.join(folder, "rosout.log"))]
+            first, last_ = (datetime.fromtimestamp(x, inc.TZ).strftime("%H:%M:%S") for x in (min(stamps), max(stamps)))
+            assert trig["prompt"].endswith(f"資料夾裡的紀錄從 {first} 到 {last_}。"), trig["prompt"][-60:]
             last = max(t for fn in os.listdir(folder) if fn.endswith(".log") for t, *_ in _lines(os.path.join(folder, fn)))
             assert last <= trig["time"] + triggers.AFTER_SEC + 0.01, (name, last, trig["time"])
+        # 對象那台的機器人 log 整份帶上：沒回交握帶到 tb4 的 task_agent 當掉、站點被占帶到擋住的 tb1 在等站點作業
+        for name, want in (("inc01_no_handshake", "process has died"), ("inc03_station_occupied", "站點作業還沒完成"), ("inc06_safety_stop", "HOLD")):
+            with open(os.path.join(out, "answers", f"{name}.json"), encoding="utf-8") as f:
+                body = json.load(f)["trigger"]["prompt"].split("【對象在這段時間的紀錄】")[1]
+            assert any(ln.startswith("robot_") and want in ln for ln in body.split("\n")), (name, want)
     finally:
         shutil.rmtree(out, ignore_errors=True)
+
+
+def t_events():
+    """事件的意思（events.json）：資料裡出現的每一個代碼都有說明、沒有多收的；每一則自己讀得懂（沒有「同上」「下一列」、刪節號、修改紀錄的日期與規格編號）。"""
+    with open(triggers.EVENTS, encoding="utf-8") as f:
+        table = json.load(f)["codes"]
+    out = tempfile.mkdtemp(prefix="incidents_e_")
+    try:
+        inc.build(out)
+        used = set()
+        for name, _, _ in inc.INCIDENTS:
+            for sub in (name, os.path.join("trigger", name)):
+                with open(os.path.join(out, sub, "rosout.log"), encoding="utf-8") as f:
+                    used |= {e[4] for e in triggers.events(f)}
+        assert used == set(table), (sorted(used - set(table)), sorted(set(table) - used))
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    dangling = re.compile(r"同上|上一列|下一列|…|\.\.\.|20\d\d-\d\d-\d\d|\b[A-Z]{2,4}-[A-Z]*\d")
+    for code, v in table.items():
+        assert v["level"] and v["fields"] and v["meaning"] and not dangling.search(v["meaning"]), (code, v)
+    for old in ("同上，變成 OFFLINE", "變成 OFFLINE 時是下一列", "等現場復位 reason=fault（fail_safety 的 FS-1b）…"):
+        assert dangling.search(old), old
+
+
+def t_context():
+    """對象的紀錄：寫到對象的行（值整個對上）、檔名寫著對象的整份算；照時間排、附檔名與行號；超過上限時每一份檔案先留離觸發最近的幾行。"""
+    d = tempfile.mkdtemp(prefix="incidents_c_")
+    try:
+        with open(os.path.join(d, "rosout.log"), "w", encoding="utf-8") as f:
+            for k in range(100):
+                f.write(_ev(1000 + k, "X", robot="tb1" if k % 2 else "tb12") + "\n")
+        with open(os.path.join(d, "robot_tb1.log"), "w", encoding="utf-8") as f:
+            f.write("[ERROR] [999.000000000] [task_agent]: 當掉了\n[INFO] [1099.000000000] [task_agent]: 還在\n")
+        trig = {"time": 1050.0, "follow": ["tb1"]}
+        got = triggers.context(trig, d, limit=10, per_file=3)
+        assert len(got) == 10 and got == sorted(got), got
+        assert {r[1] for r in got} == {"rosout.log", "robot_tb1.log"} and all("tb12" not in r[5] for r in got), got
+        assert all(r[1] == "robot_tb1.log" or abs(r[0] - 1050) <= 11 for r in got), "rosout.log 留離觸發最近的"
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def t_judge():
@@ -297,8 +350,10 @@ def main():
              ("產生兩次一模一樣；不清掉不是自己產生的資料夾", t_deterministic_and_safe),
              ("量測：題目從 answers 讀、問題後面接那一句；關鍵字轉成真實專案評測的 items、用它的計分（少一個關鍵字、碰到確認關卡都不過）；"
               "統計讀了哪些檔案、查了哪些即時的系統", t_questions_and_scoring),
-             ("觸發：照表找、計次、去重、帶上前一個事件；例行的警告不觸發；每一件的第一個觸發是那件事；觸發的版本剪到觸發後 30 秒", t_triggers),
-             ("證據的判法：出處引用到真正原因的那幾行（檔案:行號、#編號、裡面再引用的）、寫出機器人、有給建議（查不到不算）、碰到確認關卡不過", t_judge)]
+             ("觸發：照表找、計次、去重、帶上前一個事件；例行的警告不觸發；每一件的第一個觸發是那件事；觸發的版本剪到觸發後 30 秒；推的內容帶上事件的意思與對象的紀錄", t_triggers),
+             ("證據的判法：出處引用到真正原因的那幾行（檔案:行號、#編號、裡面再引用的）、寫出機器人、有給建議（查不到不算）、碰到確認關卡不過", t_judge),
+             ("事件的意思：資料裡出現的每一個代碼都有說明；每一則自己讀得懂（沒有同上、下一列、刪節號、日期與規格編號）", t_events),
+             ("對象的紀錄：寫到對象的行（值整個對上）、對象自己的 log 整份；照時間、附檔名與行號；超過上限時每份檔案先留離觸發最近的", t_context)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

@@ -731,7 +731,7 @@ def build_one(name, fn, holdout, out):
     cut = trig["time"] + triggers.AFTER_SEC
     _write(os.path.join(out, "trigger", name), r, int(round(cut * 1e9)), snapshot(r, cut - r.base / 1e9))
     answer = {"id": name, "holdout": holdout, "asked_at": r.wall(tq).strftime("%Y-%m-%d %H:%M:%S"), **answer, "proof": PROOF[name],
-              "trigger": {**trig, "prompt": triggers.prompt(trig, TZ)}}
+              "trigger": {**trig, "prompt": triggers.prompt(trig, TZ, os.path.join(out, "trigger", name))}}
     with open(os.path.join(out, "answers", f"{name}.json"), "w", encoding="utf-8") as f:
         json.dump(answer, f, ensure_ascii=False, indent=1)
     return {"id": name, "lines": len(rows), "events": sum(1 for x in rows if x[2].endswith(".event")),
