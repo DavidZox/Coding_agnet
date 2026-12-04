@@ -703,6 +703,10 @@ def main():
             assert sess._own_args("list_dir", "list_dir args: .") == "." and sess._own_args("list_dir", "args：pkg") == "pkg"
             assert sess._own_args("search_text", '"args:" launch') == '"args:" launch', "引號裡的照搜"
             assert sess._own_args("search_text", "search_text alpha pkg") == "alpha pkg"
+            # 欄位名稱寫成等號（s11：「docker_containers args=""」，args= 被當成容器的名稱）：跟冒號一樣（設計筆記 2.152）
+            assert sess._own_args("docker_containers", 'docker_containers args=""') == "" and \
+                sess._own_args("docker_containers", "args= --running") == "--running", "照抄的 args= 跟 args: 一樣拿掉"
+            assert sess._own_args("search_text", '"args=" pkg') == '"args=" pkg', "引號裡的 args= 照搜"
             rows = sess._syntax_args("api_query")
             assert len(rows) <= domain_session.DOMAIN_SYNTAX_LINES, rows
             assert all(len(re.findall(r"\[(?!-)[^\]]*\]", r.split(" [--")[0])) <= 1 for r in rows), rows

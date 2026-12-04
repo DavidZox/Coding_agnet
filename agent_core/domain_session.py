@@ -57,8 +57,9 @@ _SYNTAX = re.compile(r"`EXECUTE:\s*scripts/[\w.-]+\s*([^`]*)`")
 _PLACEHOLDER = re.compile(r"<[^<>`\s][^<>`]*>|\[[^\[\]`]+\]")   # 〈語法〉的佔位符：<名稱>、[路徑]（args 照抄了它＝沒有換成值）
 _EMPTY_ARG = re.compile(r"(?<!\S)\[\s*\](?!\S)")    # args 裡單獨的「[]」：〈語法〉裡可以不寫的部分填成空的中括號（沒有換成值；引號裡的不算）
 # args 裡照抄了表單欄位的名稱（「docker_containers args: ""」「api_query rmf args: "rmf robots"」）：取最後一個後面的部分（s6～s8 22 次，
-# cx_shift_report 把「args:」當成篩選的字、回「沒有容器」；框架討論紀錄第 2 節〈工具表單寫不出很短的 args（定案）〉）
-_ARGS_LABEL = re.compile(r"(?i)(?<![A-Za-z_])args\s*[:：]")
+# cx_shift_report 把「args:」當成篩選的字、回「沒有容器」；框架討論紀錄第 2 節〈工具表單寫不出很短的 args（定案）〉）；寫成等號的
+# （「docker_containers args=""」，s11 一次，「args=」被當成容器的名稱；12-01～12-04 的 9799 張工具表單沒有別的 args=）一樣
+_ARGS_LABEL = re.compile(r"(?i)(?<![A-Za-z_])args\s*[:：=]")
 # Ollama（0.32 起）同一個 token 連續輸出太多次就中止、回這段錯誤（沒有選項可調）：重試的提醒寫明原因，不寫「不是 JSON」（設計筆記 2.147）
 _REPEAT_ABORT = "token repeat limit"
 # 程式給模型看的標題（「【子目標】」「【要回答的項目】（…）」「【第 2 步的結果】…（…）」）：表單的原文開頭抄了它、核對沒過時拿掉再核對
@@ -468,7 +469,7 @@ class DomainSession:
         return True
 
     def _own_args(self, tool, args):
-        """工具的參數：開頭照抄了工具名稱或腳本路徑的（「find_file x .」「scripts/ls_cmd.py .」）拿掉那一段；照抄了欄位名稱「args:」的取最後一個
+        """工具的參數：開頭照抄了工具名稱或腳本路徑的（「find_file x .」「scripts/ls_cmd.py .」）拿掉那一段；照抄了欄位名稱「args:」（或「args=」）的取最後一個
         後面的部分（_ARGS_LABEL；引號裡的不算），剩下的只有括號與引號（`""`、`]`、`()`、`[]`；待辦 #53：「docker_containers() [args: ]」剩 `]`
         被當成篩選的字、回沒有容器）就是不用參數；「.」這種路徑照舊。其他照原樣。"""
         quoted = [m.span() for m in re.finditer(r'"[^"]*"|\'[^\']*\'', args)]      # 引號裡的「args:」是要搜的字，不算
@@ -982,7 +983,7 @@ class DomainSession:
     # ---------------------------------------------------------------- 給模型看的字
     def _system(self):
         rows = [_s("domain_entry", name=n, title=d["title"], intro=" ".join(d["intro"].split())) for n, d in self.reg["domains"].items()]
-        return _s("system", domains="\n".join(rows) or "—", reselect=DOMAIN_RESELECT_MAX, steps=DOMAIN_STEPS_MAX,
+        return _s("system", domains="\n".join(rows) or "—", steps=DOMAIN_STEPS_MAX,
                   memory=self.agent.load_long_term_memory())
 
     def _first(self, job):
