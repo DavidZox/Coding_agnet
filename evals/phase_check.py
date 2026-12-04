@@ -39,6 +39,7 @@ OFFLINE = [("skills", "技能自我測試", ["evals/skills/selftest.py"]),
            ("edg_selftest", "低階執行器的自我測試（照圖執行、守門、第 1 級）", ["evals/edg/selftest.py"]),
            ("domain_selftest", "交辦與領域 session 的自我測試（交辦一節（不寫領域的名稱）、交辦的原話、擋領域的工具與領域的名稱、選領域與技能清單、參數表單（路徑只留原文的名稱）、有骨架的技能與回退、"
                                "程式算的彙整、狀態與上限、確認關卡、提煉、依報告回答的核對與完整性）", ["evals/domain/selftest.py"]),
+           ("incidents_selftest", "第 28 步的模擬事件資料的自我測試（照調度系統的設計：格式、逾時、證據）", ["evals/incidents/selftest.py"]),
            ("integrity", "評測的完整性（模型會讀的文字沒有評測世界的名稱）", ["evals/integrity/selftest.py"])]
 TEST_CONTAINER = "cah_analysis_test"
 LIVE_DATA = ["/workspace/experiment_logs/gen/s1/gen_s1_005", "/workspace/experiment_logs/exp_5090_overheat"]

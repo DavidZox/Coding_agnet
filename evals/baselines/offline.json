@@ -34,6 +34,11 @@
   "passed": 22,
   "total": 22
  },
+ "incidents_selftest": {
+  "label": "第 28 步的模擬事件資料（2026-12-04）",
+  "passed": 3,
+  "total": 3
+ },
  "integrity": {
   "label": "評測程式設定工作目錄時都設定可用的範圍（t_eval_fs_root）、記憶裡有舊觀察的那一題也收 docker_ctl（2026-12-03）",
   "passed": 13,

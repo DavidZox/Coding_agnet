@@ -47,7 +47,7 @@ DATASET = os.path.join(PROJECT, "evals", "ops", "dataset")
 SOURCES = ["evals/ops/dataset/scenarios.py", "evals/ops/dataset/scenarios_holdout.py", "evals/ops/dataset/scenarios_inv.py",
            "evals/ops/dataset/fs_world.py", "evals/ops/dataset/sim_world.py",
            "evals/ops/dataset/sandbox/sandbox.py", "evals/ops/dataset/sandbox/rmf_sim/rmf_sim.py",
-           "evals/chat/scenarios.py"]
+           "evals/chat/scenarios.py", "evals/incidents/incidents.py"]
 # 調度系統與 ROS 2 本身的名稱：評測沙盒照真的系統做，技能規格要描述它們
 # （/opt/ros 是 ROS 2 的安裝位置：容器裡的 ros2 指令要先 source 它；TaskAgent 是機器人端回授權的節點；
 #  best_effort、keep_last 是 ROS 2 的 QoS，ROS2_topic_pub 要列出可以用的 QoS；/scan 是 ROS 2 雷射慣用的 topic）

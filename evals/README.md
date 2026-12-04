@@ -1,6 +1,6 @@
 # 評測（evals）
 
-評測依對象分成十一組，外加每個階段結束時跑的總執行器（`phase_check.py`，見最後一節）。**不用模型**的自我測試（假的 `ollama.chat` 照劇本回答，或直接執行腳本，幾秒到一分多鐘）改程式之後先跑；**真模型／實機**的評測要 Ollama、容器或沙盒。
+評測依對象分成十二組，外加每個階段結束時跑的總執行器（`phase_check.py`，見最後一節）。**不用模型**的自我測試（假的 `ollama.chat` 照劇本回答，或直接執行腳本，幾秒到一分多鐘）改程式之後先跑；**真模型／實機**的評測要 Ollama、容器或沙盒。
 每一次都在臨時目錄複製一份專案來跑，不碰正式的 `logs/` 與 `prompts/Memory.md`（數據分析回歸例外：job 照常寫進正式的 `logs/analysis_jobs/`，評分從那裡讀）；結果寫到 `evals/results/`（已在 `.gitignore`）。
 
 | 組 | 不用模型 | 真模型／實機 | 測什麼 |
@@ -15,6 +15,7 @@
 | `repo/` 真實專案 | `selftest.py`（核對、每一題答得出來、答案跟快照一致、碰不到真的容器與主機的家目錄、分層、分級的題目） | `run.py`（題目在 `questions.py`，答案 `answers.json` 由程式從固定版本的快照算；借用 `ops/worker.py` 跑一題；分級的題目在 `ladder.py`）；`layers.py`（沒過的分到第一個出錯的層或站、推是哪一種錯；每個模型的邊界表） | 在真實專案（amr_base_sw、amr_base_hw、fih_rmf_system）裡找檔案與計數、讀長文件、Python 的定義與呼叫、C++、跨檔案的調查；最後的回覆由程式核對 |
 | `edg/` 低階執行器（有骨架的技能的圖由它執行） | `selftest.py`（寫好的圖、假的修正模型） | `run.py`（題目在 `cases.py`：一個工具節點故意錯一個參數，工作目錄是真實專案評測的快照） | 照決策圖執行、照收據守門、從收據帶入參數、重排；第 1 級修正：修得好的有沒有修好（收據的欄位與範圍由程式核對）、修不好的有沒有往上交 |
 | `domain/` 交辦與領域 session | `selftest.py`（假的主模型與領域 session 的模型、真的有骨架的技能、低階與工具，直接驅動 Web 的回合） | —（真模型看 `repo/run.py`） | 交辦與原話、領域 session 的每一輪與上限、參數表單與合約、有骨架的技能（回退、彙整）、確認關卡、依報告回答的核對與完整性 |
+| `incidents/` 出事時找原因的模擬資料（第 28 步） | `selftest.py`（值的寫法、toolkit 讀得了、時間照設計的逾時、證據在紀錄裡、產生兩次一樣） | —（之後用這批資料量 agent 找原因） | 照調度系統 fih_rmf_system（2fc5e44e）的設計產生 8 件出事前後的紀錄（rosout.log、資料庫的匯出 events.csv、/api/resources 的快照、機器人那一側的 log）；資料在專案外、答案另外放 |
 
 改程式之後先跑不用模型的自我測試：
 
@@ -23,7 +24,7 @@ PY=~/aiagent_venv_env/.venv/bin/python     # 有 ollama 套件的 Python
 $PY evals/phase_check.py                   # 下面這幾組一次跑完、跟基準比（約 2 分鐘，見最後一節）
 $PY evals/chat/selftest.py && $PY evals/chat/extract_selftest.py && $PY evals/analysis/selftest.py && $PY evals/ops/selftest.py \
   && $PY evals/repo/selftest.py && $PY evals/edg/selftest.py && $PY evals/domain/selftest.py \
-  && $PY evals/integrity/selftest.py
+  && $PY evals/integrity/selftest.py && $PY evals/incidents/selftest.py
 $PY evals/skills/selftest.py               # 技能腳本（需要容器的情境沒有沙盒就略過）；只跑某幾組：selftest.py fs containers api data
 ```
 
@@ -328,7 +329,7 @@ python3 evals/integrity/selftest.py   # 離線（幾秒）
 
 模型會讀的文字——`prompts/`（長期記憶除外）、`SKILLS.md`、技能規格、`agent_core/`、`vision/`、`web_app/` 與技能腳本回給模型的字串（docstring 與註解不算）——
 不能有評測世界獨有的名稱：機器人、工作包、站點與交通管制區、場域、容器、映像、檔案沙盒的路徑、設定名稱、錯誤碼、數據的編號，**從評測的來源自動取**
-（`ops/dataset/`、`chat/scenarios.py`），新增情境不用改它；調度系統本身的協定名稱（distribute、threshold_recovery_sec…）
+（`ops/dataset/`、`chat/scenarios.py`、`incidents/incidents.py`），新增情境不用改它；調度系統本身的協定名稱（distribute、threshold_recovery_sec…）
 與 `/opt/ros` 不算。真實專案評測（`repo/answers.json`）只收答案裡的名稱（檔名、函式與類別、參數、topic、規格書的編號）——題目裡的名稱不收，
 凍結的調度工具本來就照真的系統描述它們；ROS 2 與調度系統本身的名稱（TaskAgent、best_effort、keep_last、/scan）不算。範例正好是評測的答案時（`file_ops` 的範例＝fs_edit_param、`mcap_slicer` 的 `--at +15.5`＝主對話評測要的 15.5），
 評測量到的是會不會抄範例。
@@ -369,10 +370,28 @@ python3 evals/extract/run.py --model gemma4:e4b --runs 3 --only fleet_80,recall_
   程式核對拿掉幾條、整合有沒有修正、秒數。每一次的提煉存檔（`logs/extract_jobs/<編號>/`）留在結果目錄的 `logs/<情境>_<第幾次>/`。
 - **基準**：`evals/baselines/extract.json`；`phase_check --model` 26b、e4b 各跑一次跟它比。
 
+## 出事時找原因的模擬資料（`incidents/`，第 28 步）
+
+```bash
+python3 evals/incidents/incidents.py build     # 產生到 ~/cah_eval/incidents/（--out 換位置；只清掉自己產生的資料夾）
+python3 evals/incidents/incidents.py list      # 列出 8 件
+python3 evals/incidents/selftest.py            # 離線（幾秒）
+```
+
+照調度系統 fih_rmf_system 2fc5e44e 的設計（只用 git 唯讀地讀：事件的格式與目錄、tuning.yaml 的逾時、資源監控、問題報告）產生出事前後的紀錄，
+給「出事時找原因」用（框架討論紀錄第 2 節〈第 28 步的資料先用模擬的（定案）〉）。資料放在專案外、不進 repo；答案在 answers/<編號>.json，
+agent 讀不到。每一件一個資料夾：rosout.log（toolkit 錄的格式；其他機器人照常做事的事件也在裡面）、events.csv（資料庫的匯出，欄位照 analytics.events）、
+resources.json（問的當下 GET /api/resources 的回應）、robot_<機器人>.log（機器人那一側，有的才有）。機器人與站點是假的（tb1～tb5、數字的站），不用真的地圖。
+
+8 件：沒回交握（機器人端的 TaskAgent 當掉）、指定的車離線、站點被占、confirm 沒送到（保留組）、回報故障、安全停止太久、定位不到（保留組）、
+新地圖的 .geojson 不在（全部的車用保底速度）。自我測試檢查值的寫法（`fmt`，照調度系統的 event_log.format_value）、每一行 toolkit 讀得了、
+events.csv 跟事件行一一對上、resources.json 的形狀、時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）、證據在紀錄裡、產生兩次一樣、
+不清掉不是自己產生的資料夾。
+
 ## 持續驗證：每個階段結束時（`phase_check.py`）
 
 ```bash
-python3 evals/phase_check.py                  # 離線（約 2 分鐘）：八組自我測試與評測的完整性（凍結的工具的自我測試也跑）
+python3 evals/phase_check.py                  # 離線（約 2 分鐘）：九組自我測試與評測的完整性（凍結的工具的自我測試也跑）
 python3 evals/phase_check.py --model          # 再加上 harness 的真模型評測（約 100 分鐘）：提煉（26b、e4b）、主對話（e4b 11 個情境 ×3）、
                                               #   低階執行器的第 1 級修正（26b、e4b，11 題 ×3）、
                                               #   真實專案（交辦與領域 session；26b、e4b，30 題 ×3）、
@@ -386,7 +405,7 @@ python3 evals/phase_check.py --compare <結果目錄…>          # 不跑，只
 python3 evals/phase_check.py --save-baseline <結果目錄…> --label "第 N 階段（<commit>）" [--only <項目>]   # 階段 commit 之後更新基準
 ```
 
-- `--only` 的名稱：離線 `skills`、`chat_selftest`、`extract_selftest`、`ops_selftest`、`analysis_selftest`、`repo_selftest`、`edg_selftest`、`domain_selftest`、`integrity`；
+- `--only` 的名稱：離線 `skills`、`chat_selftest`、`extract_selftest`、`ops_selftest`、`analysis_selftest`、`repo_selftest`、`edg_selftest`、`domain_selftest`、`incidents_selftest`、`integrity`；
   `--tools` 的 `skills_sandbox`、`containers_sandbox`、`data_live`、`tools_live`、`analysis_regression`；`--model` 的 `extract`、`chat`、`edg`、`mid`、`repo`、`ops`
   （維運的檔案與調查），加 `--tools` 時另有 `ops_tools`（維運的其他情境）。
   `--save-baseline` 的 `--only` 用 summary.md 第一欄括號裡的名稱，有冒號的取冒號前面（`analysis`、`tools_live`、`extract`、`edg`、`mid`），見 [`baselines/README.md`](baselines/README.md)。

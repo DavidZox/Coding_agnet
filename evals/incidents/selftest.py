@@ -1,0 +1,201 @@
+"""第 28 步的模擬事件資料（evals/incidents/incidents.py）的離線自我測試：不用模型、幾秒。
+
+檢查值的寫法照調度系統的 event_log.format_value；每一行 toolkit 讀得了（mcap_slicer 的 parse_rosout_log）、事件行是 `代碼 key=value…`、
+時間不往回；events.csv 跟事件行一一對上（analytics.events 的欄位）；resources.json 是 /api/resources 的形狀；每一件的證據在紀錄裡、
+保留組 2 件；時間照設計的逾時（授權 10 秒、冷卻 10 秒、趕出 60 秒、站點綁定 60 秒、停滯 30 秒、安全停止 10 秒）；產生兩次一模一樣；
+不清掉不是自己產生的資料夾。
+
+    python3 evals/incidents/selftest.py
+"""
+import csv
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import incidents as inc   # noqa: E402
+
+_EVENT = re.compile(r'[A-Z][A-Z0-9_]+(?: \w+=(?:"(?:[^"\\]|\\.)*"|\S*))*')
+_TS = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6}\+08")
+_CODE = re.compile(r"\b[A-Z]{3}_[A-Z0-9_]+\b")
+
+
+def _lines(path):
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for ln in f:
+            m = inc.TOOLKIT_LINE.fullmatch(ln.rstrip("\n"))
+            assert m, f"{os.path.basename(path)} 有一行 toolkit 讀不了：{ln[:120]!r}"
+            out.append((float(m.group(2)), m.group(1), m.group(3), m.group(4) or ""))
+    return out
+
+
+def _times(rows, pred):
+    return [t for t, _, logger, msg in rows if pred(logger, msg)]
+
+
+def t_format():
+    f = inc.fmt
+    cases = [(None, "-"), (True, "true"), (False, "false"), (10.0, "10"), (41.6666, "41.667"), (0.0, "0"), (3, "3"), ([], '""'),
+             (["a", "b"], "a,b"), ({"a": 1, "b": "x"}, "a:1,b:x"), ("", '""'), ("a b", '"a b"'), ("x=y", '"x=y"'), ("中文", "中文"),
+             ("6->7", "6->7")]
+    for value, want in cases:
+        assert f(value) == want, (value, f(value), want)
+    code, fields = inc.parse_event('SCH_X a=1 b="c d" e=- f="" g=x,y')
+    assert code == "SCH_X" and fields == {"a": "1", "b": "c d", "e": "-", "f": "", "g": "x,y"}, fields
+
+
+def _check_incident(out, name, holdout):
+    folder = os.path.join(out, name)
+    rows = _lines(os.path.join(folder, "rosout.log"))
+    stamps = [t for t, *_ in rows]
+    assert stamps == sorted(stamps), f"{name}：rosout.log 的時間往回"
+    events = [(t, level, logger, msg) for t, level, logger, msg in rows if logger.endswith(".event")]
+    for _, level, logger, msg in events:
+        assert level in ("INFO", "WARN", "ERROR") and _EVENT.fullmatch(msg), f"{name}：事件行的寫法不對：{msg[:120]}"
+    with open(os.path.join(folder, "events.csv"), encoding="utf-8", newline="") as f:
+        table = list(csv.reader(f))
+    assert table[0] == ["id", "ts", "node", "level", "code", "fields", "line", "parsed"], table[0]
+    assert len(table) - 1 == len(events), f"{name}：events.csv {len(table) - 1} 列、事件行 {len(events)}"
+    for row, (_, level, logger, msg) in zip(table[1:], events):
+        assert _TS.fullmatch(row[1]) and row[2] == logger[:-len(".event")] and row[3] == level.lower() and row[6] == msg, row[:5]
+        assert row[4] == msg.split(" ")[0] and all(isinstance(v, str) for v in json.loads(row[5]).values()), row[4]
+    with open(os.path.join(folder, "resources.json"), encoding="utf-8") as f:
+        snap = json.load(f)
+    assert set(snap) >= {"available", "age_sec", "run_id", "stamp", "robots", "stations", "occupancies", "areas", "items", "events", "clock_back"}
+    assert [r["robot_id"] for r in snap["robots"]] == list(inc.ROBOTS) and all(set(r) == set(inc.ROBOT_KEYS) for r in snap["robots"])
+    assert len(snap["events"]) <= 50 and all(not e["code"].startswith("RSM_") and "received" in e for e in snap["events"])
+    robot_logs = {}
+    for fn in os.listdir(folder):
+        if fn.startswith("robot_"):
+            robot_logs[fn] = _lines(os.path.join(folder, fn))
+    with open(os.path.join(out, "answers", f"{name}.json"), encoding="utf-8") as f:
+        ans = json.load(f)
+    assert ans["holdout"] == holdout and ans["question"] and ans["cause"] and ans["handling"] and ans["evidence"], name
+    assert all(isinstance(g, list) and g for k in ("cause", "handling") for g in ans["keywords"][k]), name
+    text = "\n".join(msg for *_, msg in rows)
+    for ev in ans["evidence"]:
+        if ev.startswith("robot_"):
+            assert ev.split("：")[0] in robot_logs, f"{name}：證據的機器人 log 不在：{ev}"
+        elif not ev.startswith(("沒有", "resources.json")):
+            code = _CODE.search(ev).group()
+            assert code in text, f"{name}：證據的事件不在紀錄裡：{code}"
+    return rows, robot_logs, snap
+
+
+def _after(times, base, gap):
+    return all(any(0 <= t - b and t - b >= gap - 0.01 and not any(b < b2 <= t for b2 in base) for b in base) for t in times)
+
+
+def t_build_and_design():
+    out = tempfile.mkdtemp(prefix="incidents_")
+    try:
+        built = inc.build(out)
+        assert [b["id"] for b in built] == [n for n, *_ in inc.INCIDENTS] and sum(b["holdout"] for b in built) == 2
+        got = {}
+        for name, _, holdout in inc.INCIDENTS:
+            got[name] = _check_incident(out, name, holdout)
+        # inc01：每一次授權逾時都在那一次授權開始的 10 秒之後；冷卻 10 秒才回來；回來之後派回 tb4（mode=keep）
+        rows = got["inc01_no_handshake"][0]
+        start = _times(rows, lambda lg, m: m.startswith("DST_AUTH_START") and "robot=tb4" in m)
+        timeout = _times(rows, lambda lg, m: m.startswith("DST_AUTH_TIMEOUT") and "robot=tb4" in m)
+        ovp = _times(rows, lambda lg, m: m.startswith("DST_OVERPENDING reason=auth_timeout"))
+        rec = _times(rows, lambda lg, m: m.startswith("DST_RECOVERED"))
+        assert len(timeout) >= 10 and _after(timeout, start, 10.0) and _after(rec, ovp, 10.0), (len(timeout), len(start))
+        assert not any("robot=tb4 is_authored" in m for *_, m in rows), "tb4 從來沒有回 handshake"
+        assert any("mode=keep" in m and "robot=tb4" in m for *_, m in rows)
+        # inc02：離線之後 60 秒才趕出；之前一直被擋（offline）
+        rows = got["inc02_offline_assigned"][0]
+        off = _times(rows, lambda lg, m: m.startswith("REG_ROBOT_OFFLINE robot=tb5"))
+        ev = _times(rows, lambda lg, m: m.startswith("DST_ROBOT_EVICTED robot=tb5 after_sec=60"))
+        assert len(off) == 1 and len(ev) == 1 and ev[0] - off[0] >= 59.99, (off, ev)
+        assert any(m.startswith("DST_ASSIGN_BLOCKED") and "reason=offline" in m for *_, m in rows)
+        assert any(m.startswith("DST_TASK_HELD") and "robot=tb5" in m for *_, m in rows)
+        # inc03：tb2 每一次在站外等滿 60 秒才被放掉；tb1 到 16 站之後沒有完成
+        rows = got["inc03_station_occupied"][0]
+        wait = _times(rows, lambda lg, m: m.startswith("DST_STATION_WAIT") and "robot=tb2" in m and "blockers=tb1" in m)
+        rel = _times(rows, lambda lg, m: m.startswith("DST_ROBOT_RELEASED robot=tb2") and "reason=station_wait" in m)
+        assert len(rel) >= 3 and _after(rel, wait, 60.0), (len(wait), len(rel))
+        assert any(m.startswith("RSM_STATION_ARRIVED robot=tb1 resource=16") for *_, m in rows)
+        assert not any(m.startswith("ORC_ITEM_DONE") and "WP_N38" in m for *_, m in rows), "tb1 在 16 站沒有完成"
+        # inc04：confirm 之後 30 秒才判停滯；confirm 之後沒有 tb3 的 is_authored=no、沒有出發
+        rows = got["inc04_confirm_lost"][0]
+        conf = _times(rows, lambda lg, m: m.startswith("DST_TASK_CONFIRMED") and "robot=tb3" in m and "WP_Q12" in m)
+        stall = _times(rows, lambda lg, m: m.startswith("RSM_STALLED robot=tb3") and "standby_with_item" in m)
+        assert len(conf) == 1 and stall and stall[0] - conf[0] >= 29.99
+        assert not any("robot=tb3 is_authored=no" in m or ("REG_ROBOT_STATUS robot=tb3" in m) for t, *_, m in rows if t > conf[0])
+        # inc05：回報故障之後放掉 tb1（failed）、停滯 fail
+        rows = got["inc05_robot_fail"][0]
+        assert any(m == "REG_ROBOT_STATUS robot=tb1 prev=RUNNING next=FAIL" for *_, m in rows)
+        assert any(m.startswith("DST_ROBOT_RELEASED robot=tb1") and "reason=failed" in m for *_, m in rows)
+        # inc06：安全模式停著 10 秒以上才判停滯（safety_stopped）
+        rows = got["inc06_safety_stop"][0]
+        safe = _times(rows, lambda lg, m: m == "REG_ROBOT_STATUS robot=tb2 prev=RUNNING next=SAFETY")
+        st = _times(rows, lambda lg, m: m.startswith("RSM_STALLED robot=tb2") and "safety_stopped" in m)
+        assert len(safe) == 1 and st and st[0] - safe[0] >= 9.99
+        # inc07：定位不到（半徑 0.35 m 之外）
+        rows, _, snap = got["inc07_unlocated"]
+        assert any(m == "RSM_UNLOCATED robot=tb3 nearest=24 distance_m=0.37" for *_, m in rows)
+        tb3 = next(r for r in snap["robots"] if r["robot_id"] == "tb3")
+        assert tb3["unlocated"] is True and tb3["nearest"] == "24" and tb3["nearest_m"] > 0.35
+        # inc08：地圖讀不到 → predictor 沒有站、scheduler 不發布計畫、adapter 用保底速度；這一件沒有 SCH_PLAN_PUBLISHED
+        rows = got["inc08_map_missing"][0]
+        assert any(m.startswith("PRD_STARTED stations=0 edges=0") for *_, m in rows)
+        assert any(m.startswith("SCH_MAP_ERROR") for *_, m in rows) and not any(m.startswith("SCH_PLAN_PUBLISHED") for *_, m in rows)
+        assert any(m.startswith("ADP_FALLBACK_START") and "reason=no_plan" in m for *_, m in rows)
+        # 正常的那幾件：有車停下（離開計畫）時 adapter 用保底速度、reason=left，跟 inc08 的 no_plan 分得開
+        assert any("ADP_FALLBACK_START" in m and "reason=left" in m for *_, m in got["inc01_no_handshake"][0])
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
+def t_deterministic_and_safe():
+    a, b = tempfile.mkdtemp(prefix="incidents_a_"), tempfile.mkdtemp(prefix="incidents_b_")
+    try:
+        inc.build(a)
+        inc.build(b)
+        for root, _, files in os.walk(a):
+            for fn in files:
+                pa = os.path.join(root, fn)
+                with open(pa, "rb") as fa, open(os.path.join(b, os.path.relpath(pa, a)), "rb") as fb:
+                    assert fa.read() == fb.read(), f"兩次產生的不一樣：{os.path.relpath(pa, a)}"
+        inc.build(a)                                  # 自己產生的照樣重建
+        foreign = os.path.join(b, "inc01_no_handshake")
+        os.remove(os.path.join(foreign, inc.MARK))
+        try:
+            inc.build(b)
+            raise AssertionError("沒有標記的資料夾也被清掉")
+        except SystemExit as e:
+            assert "不覆蓋" in str(e) and os.path.exists(os.path.join(foreign, "rosout.log")), e
+    finally:
+        shutil.rmtree(a, ignore_errors=True)
+        shutil.rmtree(b, ignore_errors=True)
+
+
+def main():
+    tests = [("值的寫法照 event_log.format_value；事件行讀回欄位", t_format),
+             ("產生 8 件：toolkit 讀得了、事件行的寫法、events.csv 對上事件行、resources.json 的形狀、證據在紀錄裡、保留組 2 件；"
+              "時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）", t_build_and_design),
+             ("產生兩次一模一樣；不清掉不是自己產生的資料夾", t_deterministic_and_safe)]
+    passed, failed = 0, []
+    for name, fn in tests:
+        try:
+            fn()
+            passed += 1
+            print(f"✅ {name}")
+        except Exception as e:      # noqa: BLE001
+            failed.append((name, traceback.format_exc()))
+            print(f"❌ {name}：{e}")
+    for name, tb in failed:
+        print(f"\n---- {name} ----\n{tb}")
+    print(f"\n{passed}/{len(tests)} 通過")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

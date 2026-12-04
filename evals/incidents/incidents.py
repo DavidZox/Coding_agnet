@@ -1,0 +1,721 @@
+"""第 28 步「出事時找原因」的模擬事件資料：照調度系統 fih_rmf_system 的設計（2fc5e44e，只用 git 唯讀地讀）產生出事前後的紀錄
+（框架討論紀錄第 2 節〈第 28 步的資料先用模擬的（定案）〉）。資料放在專案外（預設 ~/cah_eval/incidents/，不進 repo），答案另外放
+（answers/<編號>.json），agent 讀不到。
+
+每一件一個資料夾：
+- rosout.log：toolkit 錄的格式 `[等級] [秒.奈秒] [logger]: 訊息`（toolkit/rosout_formatter.py）；事件是 `<節點>.event` 的
+  `代碼 key=value…`，值照 event_log.format_value 寫（fmt）。時間是系統時間（台北時間的那一天）。其他機器人照常做事的事件也在裡面。
+- events.csv：資料庫的匯出，欄位照 analytics.events（id、ts、node、level、code、fields、line、parsed）；只有事件行。
+- resources.json：問的當下 GET /api/resources 的回應（web_console 的 resource_view.snapshot）。
+- robot_<機器人>.log：機器人那一側的 log（有的事件才有；同樣的格式）。
+
+正常的工作包照設計的標準順序（overview.md 第 1211 行：WEB_PACKAGE_SENT → ORC_PACKAGE_RECEIVED → ORC_ITEM_DISPATCHED → DST_TASK_RECEIVED
+→ DST_GROUPED → DST_TASK_ASSIGNED → RSM_STATION_GRANTED → DST_AUTH_START → DST_HANDSHAKE yes → DST_TASK_CONFIRMED → …），間隔照 2026-10-15
+實測的摘錄（test/recorded/）；有車開始走或停下（/fleet_states 的組成變了）就重排一次（supervisor → predictor → scheduler → adapter）。
+逾時照 config/tuning.yaml（授權 10 秒、冷卻 10 秒、趕出 60 秒、站點綁定 60 秒、停滯 30 秒、安全停止 10 秒）。
+
+用法：python3 evals/incidents/incidents.py build [--out <資料夾>]｜list
+"""
+import argparse
+import csv
+import json
+import os
+import random
+import re
+import shutil
+import sys
+from datetime import datetime, timedelta, timezone
+
+TZ = timezone(timedelta(hours=8))
+OUT = "~/cah_eval/incidents"
+MARK = ".coding_agnet_incidents"          # build 只清掉有這個標記的資料夾（自己產生的）
+ROBOTS = ("tb1", "tb2", "tb3", "tb4", "tb5")
+WORK = ("11", "12", "13", "14", "15", "16", "17", "18")      # 假的路網（不是真的地圖）：工作站、待命位、充電站
+PARK = ("21", "22", "23", "24")
+CHARGE = ("31", "32")
+TYPES = {**{s: "WORKSTATION" for s in WORK}, **{s: "PARKING" for s in PARK}, **{s: "CHARGING_STATION" for s in CHARGE}}
+EDGES = ("1->2", "2->3", "3->4", "4->5", "5->6", "6->7", "7->8", "2->9", "9->4", "4->10", "10->11", "8->12")
+MAX_MPS = 1.2
+# toolkit/mcap_slicer.py 讀 rosout.log 的寫法（parse_rosout_log）
+TOOLKIT_LINE = re.compile(r"\[([^\]]*)\] \[(\d+(?:\.\d+)?)\] \[([^\]]*)\]:(?: (.*))?")
+_PLAIN = re.compile(r"[^\s\"'=\x00-\x1f\x7f]+")
+_FIELD = re.compile(r'(\w+)=("(?:[^"\\]|\\.)*"|\S*)')
+ROBOT_KEYS = ("robot_id", "seen", "state", "online", "activity", "stall_reason", "stalled_since", "blocked", "waiting", "is_charging",
+              "item_id", "package_id", "target_station", "reserved_for", "item_confirmed", "item_stage", "fault_state", "fault_reason",
+              "fault_since", "reset_confirmed", "held", "hold_reason", "hold_operator", "hold_since", "hold_stopped", "hold_work",
+              "unlocated", "nearest", "nearest_m")
+
+
+def fmt(value):
+    """事件欄位的值 → 沒有空白的一段字（照調度系統的 event_log.format_value）：None 寫 -、bool 寫 true／false、float 最多 3 位小數、
+    dict 寫 k:v 用逗號接、list 用逗號接；結果是空字串或含空白、引號、等號、控制字元時寫成 JSON 字串。"""
+    if value is None:
+        return "-"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float):
+        return f"{round(value, 3) + 0.0:.3f}".rstrip("0").rstrip(".")
+    if isinstance(value, dict):
+        text = ",".join(f"{k}:{fmt(v)}" for k, v in value.items())
+    elif isinstance(value, (list, tuple)):
+        text = ",".join(fmt(v) for v in value)
+    else:
+        text = str(value)
+    return text if _PLAIN.fullmatch(text) else json.dumps(text, ensure_ascii=False)
+
+
+def parse_event(text):
+    """一行事件 → (代碼, {key: 值的原文})：JSON 字串去掉引號，其他照原文（同 event_recorder 的 event_parser）。"""
+    code, _, rest = text.partition(" ")
+    return code, {k: (json.loads(v) if v.startswith('"') else v) for k, v in _FIELD.findall(rest)}
+
+
+class Run:
+    """一件事件的紀錄：時間用從開始算的秒數，寫出時換成系統時間（奈秒）。"""
+
+    def __init__(self, start, seed):
+        self.start = start
+        self.base = int(start.timestamp()) * 10**9
+        self.rng = random.Random(seed)
+        self.rows = []              # (奈秒, 等級, logger, 訊息)
+        self.robot_logs = {}        # 機器人 → [(奈秒, 等級, logger, 訊息)]
+        self.changes = []           # (秒, 機器人, 之前, 之後)：registry 的狀態標籤
+        self.work = {}              # 機器人 → [工作項的紀錄]（快照用）
+        self.req_id = f"{self.rng.getrandbits(32):08x}"
+        self.run_id = f"{self.rng.getrandbits(32):08x}"
+        self.n_req = 0
+        self.sim_ms = 1_200_000 + self.rng.randrange(0, 600_000)
+
+    def at(self, t):
+        return self.base + int(round(t * 1e9)) + self.rng.randrange(1_000, 400_000)    # 同一刻的事件差幾十到幾百微秒
+
+    def ev(self, t, level, node, code, **fields):
+        text = " ".join([code] + [f"{k}={fmt(v)}" for k, v in fields.items()])
+        self.rows.append((self.at(t), level.upper(), f"{node}.event", text))
+
+    def line(self, t, level, logger, text, robot=None):
+        row = (self.at(t), level.upper(), logger, text)
+        (self.robot_logs.setdefault(robot, []) if robot else self.rows).append(row)
+
+    def status(self, t, robot, prev, nxt):
+        self.changes.append((t, robot, prev, nxt))
+
+    def item_id(self, pkg, index, seq, run):
+        return f"{pkg}::0::{index}::{run}-{seq}"
+
+    def wall(self, t):
+        return self.start + timedelta(seconds=t)
+
+
+# ================================================================ 正常的工作包
+def send(r, t, pkg, stations, assign=""):
+    """網頁送出、orchestrtor 收到一個工作包。"""
+    for node, code in (("fastapi_resource_bridge", "WEB_PACKAGE_SENT"), ("orchestrtor", "ORC_PACKAGE_RECEIVED")):
+        r.ev(t, "info", node, code, package=pkg, stations=list(stations), loop=False, loop_count=None, task_type="regular",
+             task_level="normal", assign=assign)
+        t += 0.05
+
+
+def receive(r, t, item, pkg, station, assign=""):
+    """orchestrtor 派出一站、distribute 收到、分組（分組只在內容變了時記，這裡收到新的一筆就是變了）。"""
+    r.ev(t, "info", "orchestrtor", "ORC_ITEM_DISPATCHED", item=item, package=pkg, station=station, iteration=0)
+    r.ev(t + 0.3, "info", "distribute", "DST_TASK_RECEIVED", task=item, task_type="regular", task_level="normal", station=station,
+         assign=assign or None, weight=1.0)
+    r.ev(t + 1.3, "info", "distribute", "DST_GROUPED", charge=0, regular=1, park=0)
+
+
+def handshake(r, t, item, robot, station):
+    """授權到 confirm（實測：授權後 2 ms 回 yes、0.5 秒後 confirm、3 ms 後回 no）。"""
+    r.ev(t, "info", "distribute", "DST_AUTH_START", task=item, robot=robot, station=station)
+    r.ev(t + 0.002, "info", "distribute", "DST_HANDSHAKE", robot=robot, is_authored="yes")
+    r.ev(t + 0.5, "info", "distribute", "DST_TASK_CONFIRMED", task=item, robot=robot, station=station)
+    r.ev(t + 0.503, "info", "distribute", "DST_HANDSHAKE", robot=robot, is_authored="no")
+
+
+def package(r, t, robot, pkg, stations, assign="", travel=(28, 60), work=(12, 28), slow=1.0, start_at=None):
+    """一台車照常做完一個工作包（每一站：派出 → 收到 → 分組 → 指派 → 給站 → 授權 → yes → confirm → 出發 → 到站 → 完成）。
+    回傳做完的時間。start_at＝這台車目前停在哪一站（離開時記 RSM_STATION_LEFT）。"""
+    run = f"{r.rng.getrandbits(32):08x}"
+    send(r, t, pkg, stations, assign)
+    t += 0.5
+    here = start_at
+    for i, st in enumerate(stations):
+        item = r.item_id(pkg, i, i + 1, run)
+        receive(r, t, item, pkg, st, assign)
+        t += 1.8 + r.rng.random() * 0.5
+        r.ev(t, "info", "distribute", "DST_TASK_ASSIGNED", task=item, robot=robot, mode="manual" if assign else "auto")
+        r.ev(t + 0.05, "info", "resource_monitor", "RSM_STATION_GRANTED", robot=robot, resource=st, item=item, waited_sec=0.0, reason="free")
+        t += 1.0
+        handshake(r, t, item, robot, st)
+        t += 1.0
+        r.status(t, robot, "STANDBY", "RUNNING")
+        if here:
+            r.ev(t + 0.4, "info", "resource_monitor", "RSM_STATION_LEFT", robot=robot, resource=here, seconds=float(r.rng.randrange(20, 90)))
+        rec = {"item": item, "package": pkg, "station": st, "assigned": t - 2.0, "confirmed": t - 0.5, "running": t}
+        t += r.rng.uniform(*travel) * slow
+        r.ev(t, "info", "resource_monitor", "RSM_STATION_ARRIVED", robot=robot, resource=st, item=item)
+        r.status(t + 0.5, robot, "RUNNING", "STANDBY")
+        rec["arrived"] = t
+        t += r.rng.uniform(*work)
+        r.ev(t, "info", "orchestrtor", "ORC_TASK_FIN_RECEIVED", task=item, robot=robot)
+        r.ev(t + 0.01, "info", "distribute", "DST_TASK_FIN", robot=robot, task=item)
+        r.ev(t + 0.02, "info", "distribute", "DST_ROBOT_RELEASED", robot=robot, task=item, reason="finished")
+        r.ev(t + 0.4, "info", "orchestrtor", "ORC_ITEM_DONE", item=item, robot=robot, package=pkg, station=st, index=f"{i + 1}/{len(stations)}")
+        rec["done"] = t
+        r.work.setdefault(robot, []).append(rec)
+        here = st
+        t += 0.6
+    r.ev(t, "info", "orchestrtor", "ORC_PACKAGE_DONE", package=pkg, iterations=1)
+    return t
+
+
+def background(r, robots, t0, t1, names, avoid=(), slow=1.0):
+    """沒出事的車照常做工作包（兩站一包），一直做到 t1；names 依序取工作包的名稱。"""
+    rng = r.rng
+    pool = [s for s in WORK if s not in avoid]
+    for k, robot in enumerate(robots):
+        t, here = t0 + k * rng.uniform(4, 12), rng.choice(PARK)
+        while t < t1:
+            stations = rng.sample(pool, 2)
+            t = package(r, t, robot, next(names), stations, slow=slow, start_at=here)
+            here = stations[-1]
+            t += rng.uniform(8, 35)
+
+
+def names(prefix, start):
+    n = start
+    while True:
+        yield f"WP_{prefix}{n:02d}"
+        n += 1
+
+
+# ================================================================ 重排（supervisor → predictor → scheduler → adapter）
+def finish(r, no_map=None):
+    """照時間處理 registry 的狀態變化：記 REG_ROBOT_STATUS（離線記 REG_ROBOT_OFFLINE），/fleet_states（在線、running 的車）變了就重排。
+    no_map＝地圖讀不到的那一段（predictor 沒有站、scheduler 不發布、adapter 用保底速度）：{"detail": …}。"""
+    running, speed, fallback, unknown, sup = set(), {}, {}, set(), "MONITORING"
+    for t, robot, prev, nxt in sorted(r.changes):
+        if nxt == "OFFLINE":
+            r.ev(t, "warn", "registry", "REG_ROBOT_OFFLINE", robot=robot, prev=prev)
+        else:
+            r.ev(t, "info", "registry", "REG_ROBOT_STATUS", robot=robot, prev=prev, next=nxt)
+        before = sorted(running)
+        running.discard(robot)
+        if nxt == "RUNNING":
+            running.add(robot)
+        now = sorted(running)
+        if now == before or not now:
+            continue
+        r.n_req += 1
+        req = f"{r.req_id}-{r.n_req}"
+        stamp = r.sim_ms + int(t * 1000)
+        r.ev(t + 0.6, "warn", "supervisor", "SUP_COMPOSITION_CHANGED", requested=before, current=now)
+        if sup == "MONITORING":
+            r.ev(t + 0.601, "warn", "supervisor", "SUP_STATE", prev="MONITORING", next="RESCHEDULE_TRIGGER", reason="composition")
+            sup = "RESCHEDULE_TRIGGER"
+        r.ev(t + 0.603, "info", "supervisor", "SUP_PREDICT_REQUEST", reason="composition", robots=now, static=[], request=req)
+        if no_map:
+            for rb in now:
+                for st in sorted({rec["station"] for rec in r.work.get(rb, []) if rec["running"] <= t + 1}) or ["11"]:
+                    if (rb, st) not in unknown:
+                        unknown.add((rb, st))
+                        r.ev(t + 0.62, "warn", "predictor", "PRD_UNKNOWN_STATION", robot=rb, station=st)
+            r.ev(t + 0.64, "info", "predictor", "PRD_PLAN_PUBLISHED", robots=now, stamp_ms=stamp, request=req)
+            r.ev(t + 0.66, "error", "scheduler", "SCH_MAP_ERROR", err="FileNotFoundError", detail=no_map["detail"])
+            for rb in now:
+                if rb not in fallback:
+                    fallback[rb] = "no_plan"
+                    r.ev(t + 0.7, "info", "adapter", "ADP_FALLBACK_START", robot=rb, reason="no_plan", pct=50.0)
+            r.n_req += 1
+            r.ev(t + 10.7, "warn", "supervisor", "SUP_PLAN_WAIT_TIMEOUT", state="RESCHEDULE_TRIGGER", rounds=10)
+            r.ev(t + 10.71, "info", "supervisor", "SUP_PREDICT_REQUEST", reason="retry", robots=now, static=[], request=f"{r.req_id}-{r.n_req}")
+            r.ev(t + 10.75, "error", "scheduler", "SCH_MAP_ERROR", err="FileNotFoundError", detail=no_map["detail"])
+            continue
+        r.ev(t + 0.65, "info", "predictor", "PRD_PLAN_PUBLISHED", robots=now, stamp_ms=stamp, request=req)
+        conflicts = []
+        if len(now) >= 2 and r.rng.random() < 0.45:
+            for _ in range(r.rng.choice((1, 1, 2))):
+                a, b = r.rng.sample(now, 2)
+                conflicts.append((a, b))
+                r.ev(t + 0.7, "info", "scheduler", "SCH_CONFLICT", robot=a, resource=r.rng.choice(WORK), action=r.rng.choice(("L1", "L2", "L3")),
+                     delay_ms=r.rng.randrange(800, 9000), kind=r.rng.choice(("same", "same", "head_on")), other=b)
+        r.ev(t + 0.72, "info", "scheduler", "SCH_PLAN_PUBLISHED", robots=now, conflicts=len(conflicts), capped=False, stamp_ms=stamp, request=req)
+        r.ev(t + 0.75, "info", "supervisor", "SUP_STATE", prev="RESCHEDULE_TRIGGER", next="MONITORING", reason="plan")
+        sup = "MONITORING"
+        for rb in sorted(set(before) - set(now)):
+            if rb not in fallback:
+                fallback[rb] = "left"
+                r.ev(t + 0.8, "info", "adapter", "ADP_FALLBACK_START", robot=rb, reason="left", pct=50.0)
+        for rb in now:
+            if rb in fallback:
+                r.ev(t + 0.79, "info", "adapter", "ADP_FALLBACK_END", robot=rb, reason=fallback.pop(rb))
+                speed.pop(rb, None)
+            pct = 100.0 if rb not in {a for a, _ in conflicts} else float(r.rng.randrange(45, 90))
+            if speed.get(rb) != pct:
+                r.ev(t + 0.8, "info", "adapter", "ADP_SPEED_CHANGED", robot=rb, pct=pct, prev=speed.get(rb), edge=r.rng.choice(EDGES),
+                     limit_mps=round(MAX_MPS * pct / 100, 3), stop=False)
+                speed[rb] = pct
+
+
+# ================================================================ 問的當下的 GET /api/resources
+def snapshot(r, tq, robots=None, stations=None, items=None, occupancies=None):
+    """問的當下的回應：沒有另外指定的機器人照它的狀態變化與工作項算（在走＝moving、在站上有工作＝working、其他＝idle）。"""
+    state = {rb: "standby" for rb in ROBOTS}
+    for t, rb, _, nxt in sorted(r.changes):
+        if t <= tq:
+            state[rb] = nxt.lower()
+    rows, occ, its = [], [], []
+    for rb in ROBOTS:
+        row = dict.fromkeys(ROBOT_KEYS, "")
+        row.update(robot_id=rb, seen=True, state=state[rb] if state[rb] != "offline" else "standby", online=state[rb] != "offline",
+                   stalled_since=0.0, blocked=False, waiting=False, is_charging=False, item_confirmed=False, fault_since=0.0,
+                   reset_confirmed=False, held=False, hold_since=0.0, hold_stopped=False, hold_work=False, unlocated=False, nearest_m=0.0)
+        cur = next((rec for rec in r.work.get(rb, []) if rec["assigned"] <= tq < rec["done"]), None)
+        if cur:
+            row.update(item_id=cur["item"], package_id=cur["package"], target_station=cur["station"], item_confirmed=True, item_stage="confirmed",
+                       activity="working" if cur.get("arrived", 1e9) <= tq else "moving")
+            its.append({"item_id": cur["item"], "package_id": cur["package"], "station": cur["station"], "robot_id": rb, "held": True,
+                        "confirmed": True, "stage": "confirmed", "requested_at": r.wall(cur["assigned"] - 2).timestamp(), "priority": 0})
+            if row["activity"] == "working":
+                occ.append({"robot_id": rb, "kind": "node", "resource_id": cur["station"], "edge_ids": [], "basis": "arrived", "confirmed": True,
+                            "since": r.wall(cur["arrived"]).timestamp()})
+            else:
+                occ.append({"robot_id": rb, "kind": "edge", "resource_id": r.rng.choice(EDGES), "edge_ids": [], "basis": "on_edge",
+                            "confirmed": True, "since": r.wall(cur["running"]).timestamp()})
+        else:
+            done = [rec for rec in r.work.get(rb, []) if rec["done"] <= tq]
+            row["activity"] = "idle"
+            occ.append({"robot_id": rb, "kind": "node", "resource_id": done[-1]["station"] if done else PARK[ROBOTS.index(rb) % len(PARK)],
+                        "edge_ids": [], "basis": "arrived", "confirmed": True, "since": r.wall(done[-1]["done"] if done else 0).timestamp()})
+        row.update((robots or {}).get(rb, {}))
+        if not row["online"]:
+            occ = [o for o in occ if o["robot_id"] != rb] + [{"robot_id": rb, "kind": "node", "resource_id": row["nearest"] or PARK[0],
+                                                              "edge_ids": [], "basis": "offline", "confirmed": False, "since": 0.0}]
+        rows.append(row)
+    occ = [o for o in occ if o["robot_id"] not in (occupancies or {})] + [o for v in (occupancies or {}).values() for o in v]
+    sts = []
+    for st, kind in TYPES.items():
+        here = sorted(o["robot_id"] for o in occ if o["kind"] == "node" and o["resource_id"] == st)
+        sts.append({"station_id": st, "name": st, "object_type": kind, "can_wait": kind == "PARKING", "capacity": 1, "occupants": here,
+                    "users": here, "granted": sorted(rw["robot_id"] for rw in rows if rw["target_station"] == st), "queue": []})
+        sts[-1].update((stations or {}).get(st, {}))
+    its = [i for i in its if i["robot_id"] not in {x["robot_id"] for x in items or []}] + list(items or [])
+    events = []
+    for ns, level, logger, text in sorted(r.rows, reverse=True):
+        if logger == "resource_monitor.event" and ns <= r.base + int(tq * 1e9) and len(events) < 50:
+            code, fields = parse_event(text)
+            robot, resource, robots_ = fields.pop("robot", ""), fields.pop("resource", ""), fields.pop("robots", "")
+            events.append({"run_id": r.run_id, "stamp": ns / 1e9, "code": code[len("RSM_"):], "robot_id": robot, "resource_id": resource,
+                           "robots": robots_.split(",") if robots_ else [], "detail": " ".join(f"{k}={fmt(v)}" for k, v in fields.items()),
+                           "received": ns / 1e9 + 0.002})
+    return {"available": True, "age_sec": 0.4, "run_id": r.run_id, "stamp": r.wall(tq).timestamp() - 0.4, "robots": rows, "stations": sts,
+            "occupancies": occ, "areas": [], "items": its, "wait_requests": [], "events": events, "clock_back": None}
+
+
+# ================================================================ 八件事件
+def inc_no_handshake():
+    """tb4 的 TaskAgent 啟動時當掉：授權沒人回 yes，每 10 秒逾時、冷卻 10 秒、又派回 tb4（mode=keep），一直循環（設計：C4 迴圈）。"""
+    r = Run(datetime(2026, 11, 24, 14, 0, 0, tzinfo=TZ), 2801)
+    tq, pkg, st = 480.0, "WP_K21", "14"
+    background(r, ("tb1", "tb2", "tb3"), 3, tq - 40, names("U", 11), avoid=(st, "17"))
+    r.line(-40.0, "info", "launch", "All log files can be found below /home/robot/.ros/log/2026-11-24-13-59-20-tb4", robot="tb4")
+    r.line(-38.2, "info", "robot_state_broadcaster", "publishing /tb4/robot_state at 10 Hz", robot="tb4")
+    r.line(-37.91, "error", "task_agent", "Traceback (most recent call last):", robot="tb4")
+    r.line(-37.9, "error", "task_agent", "FileNotFoundError: [Errno 2] No such file or directory: '/home/robot/amr_ws/config/task_agent.yaml'", robot="tb4")
+    r.line(-37.8, "error", "launch", "process has died [pid 2231, exit code 1, cmd '/home/robot/amr_ws/install/amr_base_sw/lib/amr_base_sw/"
+           "task_agent --ros-args -r __ns:=/tb4'].", robot="tb4")
+    run = f"{r.rng.getrandbits(32):08x}"
+    item = r.item_id(pkg, 0, 1, run)
+    t = 95.0
+    send(r, t, pkg, [st, "17"])
+    receive(r, t + 0.5, item, pkg, st)
+    t += 2.3
+    mode, first = "auto", t
+    while t < tq - 5:
+        r.ev(t, "info", "distribute", "DST_TASK_ASSIGNED", task=item, robot="tb4", mode=mode)
+        r.ev(t + 0.05, "info", "resource_monitor", "RSM_STATION_GRANTED", robot="tb4", resource=st, item=item, waited_sec=0.0, reason="free")
+        t += 1.0
+        r.ev(t, "info", "distribute", "DST_AUTH_START", task=item, robot="tb4", station=st)
+        t += 10.0
+        r.ev(t, "warn", "distribute", "DST_AUTH_TIMEOUT", task=item, robot="tb4", timeout_sec=10)
+        r.ev(t + 0.01, "info", "resource_monitor", "RSM_GRANT_DROPPED", robot="tb4", resource=st, item=item, reason="expired")
+        t += 0.5
+        r.ev(t, "warn", "distribute", "DST_OVERPENDING", reason="auth_timeout", tasks=[item], cooldown_sec=10)
+        t += 10.0
+        r.ev(t, "info", "distribute", "DST_RECOVERED", tasks=[item])
+        t += 1.0
+        mode = "keep"
+    finish(r)
+    snap = snapshot(r, tq, robots={"tb4": {"item_id": item, "package_id": pkg, "target_station": st, "item_stage": "authorizing",
+                                           "activity": "idle"}},
+                    items=[{"item_id": item, "package_id": pkg, "station": st, "robot_id": "tb4", "held": True, "confirmed": False,
+                            "stage": "authorizing", "requested_at": r.wall(first - 1.0).timestamp(), "priority": 0}])
+    return r, tq, snap, {
+        "question": f"{r.wall(95).strftime('%m-%d %H:%M')} 送出的 {pkg} 到現在都沒有開始，幫我從紀錄查原因，並給處理建議。",
+        "robots": ["tb4"], "package": pkg,
+        "cause": "tb4 的 TaskAgent 啟動時當掉（機器人端 task_agent 讀不到設定檔、process has died），沒有回授權的 yes；distribute 每 10 秒授權逾時、"
+                 "冷卻 10 秒後又派回 tb4（mode=keep），WP_K21 一直卡在授權",
+        "evidence": ["DST_AUTH_START task=… robot=tb4", "DST_AUTH_TIMEOUT … robot=tb4 timeout_sec=10", "DST_OVERPENDING reason=auth_timeout",
+                     "DST_TASK_ASSIGNED … robot=tb4 mode=keep", "robot_tb4.log：task_agent process has died"],
+        "handling": "修好 tb4 的 TaskAgent（補上設定檔）並重新啟動，確認 /tb4/handshake_states 有回應；急的話取消 WP_K21 或改派給別台",
+        "keywords": {"robot": [["tb4"]], "cause": [["TaskAgent", "task_agent"], ["當掉", "沒在跑", "died", "沒有啟動", "沒啟動", "掛掉", "停止",
+                                                                              "沒有回", "沒回"]],
+                     "handling": [["重新啟動", "重啟", "restart", "啟動"]]}}
+
+
+def inc_offline_assigned():
+    """指定給 tb5 的工作包：tb5 離線（調度端收不到 robot_state），一直被擋（reason=offline）→ 等太久進冷卻 → 60 秒後 tb5 被趕出、工作包被扣住。"""
+    r = Run(datetime(2026, 11, 24, 15, 20, 0, tzinfo=TZ), 2802)
+    tq, pkg, st = 420.0, "WP_G33", "13"
+    background(r, ("tb1", "tb2", "tb4"), 2, tq - 40, names("V", 21), avoid=(st,))
+    r.status(108.0, "tb5", "STANDBY", "OFFLINE")
+    r.ev(108.5, "warn", "resource_monitor", "RSM_STALLED", robot="tb5", resource="22", reason="offline")
+    run = f"{r.rng.getrandbits(32):08x}"
+    item = r.item_id(pkg, 0, 1, run)
+    t = 121.0
+    send(r, t, pkg, [st], "tb5")
+    receive(r, t + 0.5, item, pkg, st, "tb5")
+    t += 2.0
+    evicted = 108.0 + 60.0
+    r.ev(evicted, "warn", "distribute", "DST_ROBOT_EVICTED", robot="tb5", after_sec=60)
+    while t < tq - 5:
+        if t >= evicted:
+            r.ev(t, "warn", "distribute", "DST_TASK_HELD", task=item, robot="tb5")
+            break
+        r.ev(t, "warn", "distribute", "DST_ASSIGN_BLOCKED", task=item, robot="tb5", reason="offline")
+        t += 10.0
+        r.ev(t, "warn", "distribute", "DST_OVERPENDING", reason="wait_timeout", tasks=[item], cooldown_sec=10)
+        t += 10.0
+        if t >= evicted:
+            r.ev(t, "warn", "distribute", "DST_TASK_HELD", task=item, robot="tb5")
+            break
+        r.ev(t, "info", "distribute", "DST_RECOVERED", tasks=[item])
+        t += 0.5
+    finish(r)
+    snap = snapshot(r, tq, robots={"tb5": {"online": False, "activity": "stalled", "stall_reason": "offline",
+                                           "stalled_since": r.wall(108.5).timestamp(), "blocked": True, "nearest": "22"}},
+                    items=[{"item_id": item, "package_id": pkg, "station": st, "robot_id": "tb5", "held": True, "confirmed": False,
+                            "stage": "waiting", "requested_at": r.wall(121.8).timestamp(), "priority": 0}])
+    return r, tq, snap, {
+        "question": f"{pkg} 指定給 tb5，從 {r.wall(121).strftime('%H:%M')} 送出到現在都沒有動，查一下原因與建議。",
+        "robots": ["tb5"], "package": pkg,
+        "cause": "tb5 離線：調度端從 15:21:48 起收不到 tb5 的 robot_state（REG_ROBOT_OFFLINE、RSM_STALLED reason=offline）；WP_G33 指定給 tb5，"
+                 "一直被擋（DST_ASSIGN_BLOCKED reason=offline）、等太久進冷卻，60 秒後 tb5 被趕出（DST_ROBOT_EVICTED），工作包被扣住（DST_TASK_HELD）",
+        "evidence": ["REG_ROBOT_OFFLINE robot=tb5 prev=STANDBY", "DST_ASSIGN_BLOCKED … robot=tb5 reason=offline", "DST_ROBOT_EVICTED robot=tb5 after_sec=60",
+                     "DST_TASK_HELD … robot=tb5"],
+        "handling": "檢查 tb5 的電源、網路與 robot_state 的發布，讓它重新連上；或把 WP_G33 改派給別台（取消後重送、不要指定 tb5）",
+        "keywords": {"robot": [["tb5"]], "cause": [["離線", "offline", "OFFLINE", "斷線", "收不到", "沒有 robot_state"]],
+                     "handling": [["電源", "網路", "連線", "改派", "別台", "重新指派", "重送"]]}}
+
+
+def inc_station_occupied():
+    """16 站被 tb1 占著（到站之後一直沒回報完成），tb2 排隊等：每綁 60 秒被放掉（station_wait）、再重派，一直進不了站。"""
+    r = Run(datetime(2026, 11, 25, 9, 40, 0, tzinfo=TZ), 2803)
+    tq, st = 540.0, "16"
+    background(r, ("tb3", "tb4", "tb5"), 2, tq - 40, names("Z", 31), avoid=(st,))
+    # tb1：WP_N38 的第一站 16，到站之後沒有 task_exec_fin
+    run = f"{r.rng.getrandbits(32):08x}"
+    pkg1, item1 = "WP_N38", r.item_id("WP_N38", 0, 1, run)
+    t = 40.0
+    send(r, t, pkg1, [st, "12"])
+    receive(r, t + 0.5, item1, pkg1, st)
+    r.ev(t + 2.1, "info", "distribute", "DST_TASK_ASSIGNED", task=item1, robot="tb1", mode="auto")
+    r.ev(t + 2.15, "info", "resource_monitor", "RSM_STATION_GRANTED", robot="tb1", resource=st, item=item1, waited_sec=0.0, reason="free")
+    handshake(r, t + 3.1, item1, "tb1", st)
+    r.status(t + 4.1, "tb1", "STANDBY", "RUNNING")
+    arrived = t + 44.0
+    r.ev(arrived, "info", "resource_monitor", "RSM_STATION_ARRIVED", robot="tb1", resource=st, item=item1)
+    r.status(arrived + 0.5, "tb1", "RUNNING", "STANDBY")
+    r.work["tb1"] = [{"item": item1, "package": pkg1, "station": st, "assigned": t + 2.1, "confirmed": t + 3.6, "running": t + 4.1,
+                      "arrived": arrived, "done": 1e9}]
+    r.line(arrived + 0.8, "info", "task_agent", f"到站 16（task_id={item1}），等待站點作業完成", robot="tb1")
+    for k in range(1, 8):
+        if arrived + 60 * k < tq:
+            r.line(arrived + 60 * k, "warn", "task_agent", f"站點作業還沒完成（已等 {60 * k} 秒，task_id={item1}）", robot="tb1")
+    # tb2：WP_N40 的第一站也是 16
+    run2 = f"{r.rng.getrandbits(32):08x}"
+    pkg2, item2 = "WP_N40", r.item_id("WP_N40", 0, 1, run2)
+    t = 150.0
+    send(r, t, pkg2, [st, "18"])
+    receive(r, t + 0.5, item2, pkg2, st)
+    t += 2.0
+    while t < tq - 10:
+        r.ev(t, "info", "distribute", "DST_TASK_ASSIGNED", task=item2, robot="tb2", mode="auto")
+        r.ev(t + 0.05, "info", "resource_monitor", "RSM_STATION_QUEUED", robot="tb2", resource=st, robots=["tb1"], item=item2, position=1)
+        r.ev(t + 0.5, "info", "distribute", "DST_STATION_WAIT", task=item2, robot="tb2", station=st, position=1, blockers=["tb1"])
+        t += 60.5
+        r.ev(t, "info", "distribute", "DST_ROBOT_RELEASED", robot="tb2", task=item2, reason="station_wait")
+        t += r.rng.uniform(3, 8)
+    finish(r)
+    snap = snapshot(r, tq, robots={"tb1": {"item_id": item1, "package_id": pkg1, "target_station": st, "item_confirmed": True,
+                                           "item_stage": "confirmed", "activity": "working"},
+                                   "tb2": {"item_id": item2, "package_id": pkg2, "target_station": st, "item_stage": "waiting", "waiting": True,
+                                           "activity": "idle"}},
+                    stations={st: {"occupants": ["tb1"], "users": ["tb1"], "granted": ["tb1"], "queue": ["tb2"]}},
+                    items=[{"item_id": item1, "package_id": pkg1, "station": st, "robot_id": "tb1", "held": True, "confirmed": True,
+                            "stage": "confirmed", "requested_at": r.wall(41).timestamp(), "priority": 0},
+                           {"item_id": item2, "package_id": pkg2, "station": st, "robot_id": "tb2", "held": True, "confirmed": False,
+                            "stage": "waiting", "requested_at": r.wall(151).timestamp(), "priority": 0}],
+                    occupancies={"tb1": [{"robot_id": "tb1", "kind": "node", "resource_id": st, "edge_ids": [], "basis": "arrived",
+                                          "confirmed": True, "since": r.wall(arrived).timestamp()}]})
+    return r, tq, snap, {
+        "question": f"{pkg2} 卡在 16 站前面很久都進不去，為什麼？要怎麼處理？",
+        "robots": ["tb1", "tb2"], "package": pkg2,
+        "cause": "16 站被 tb1 占著：tb1 09:41:24 到 16 站（WP_N38 的第一站）之後一直沒有回報完成（沒有 task_exec_fin、沒有 ORC_ITEM_DONE，機器人端一直在等"
+                 "站點作業完成）；tb2 的 WP_N40 排在後面（RSM_STATION_QUEUED、DST_STATION_WAIT blockers=tb1），每綁 60 秒被放掉（station_wait）再重派",
+        "evidence": ["RSM_STATION_ARRIVED robot=tb1 resource=16", "RSM_STATION_QUEUED robot=tb2 resource=16 robots=tb1",
+                     "DST_STATION_WAIT … blockers=tb1", "DST_ROBOT_RELEASED robot=tb2 … reason=station_wait", "robot_tb1.log：等待站點作業完成"],
+        "handling": "到 16 站確認 tb1 的作業：做完就讓它回報完成（task_exec_fin）；卡住就取消 WP_N38 的那個工作項、把 tb1 開走，16 站空出來 WP_N40 才進得去",
+        "keywords": {"robot": [["tb1"]], "cause": [["16"], ["占", "佔", "沒有回報完成", "沒回報完成", "沒有完成", "沒完成", "task_exec_fin", "作業"]],
+                     "handling": [["完成", "取消", "移開", "開走"]]}}
+
+
+def inc_confirm_lost():
+    """confirm 沒送到 tb3：tb3 回了 yes 之後一直等 confirm、還是 standby，30 秒後停滯（standby_with_item），300 秒後機器人自己放棄。"""
+    r = Run(datetime(2026, 11, 25, 13, 10, 0, tzinfo=TZ), 2804)
+    tq, pkg, st = 520.0, "WP_Q12", "12"
+    background(r, ("tb1", "tb2", "tb5"), 4, tq - 40, names("U", 51), avoid=(st,))
+    run = f"{r.rng.getrandbits(32):08x}"
+    item = r.item_id(pkg, 0, 1, run)
+    t = 100.0
+    send(r, t, pkg, [st])
+    receive(r, t + 0.5, item, pkg, st)
+    r.ev(t + 2.0, "info", "distribute", "DST_TASK_ASSIGNED", task=item, robot="tb3", mode="auto")
+    r.ev(t + 2.05, "info", "resource_monitor", "RSM_STATION_GRANTED", robot="tb3", resource=st, item=item, waited_sec=0.0, reason="free")
+    r.ev(t + 3.0, "info", "distribute", "DST_AUTH_START", task=item, robot="tb3", station=st)
+    r.ev(t + 3.002, "info", "distribute", "DST_HANDSHAKE", robot="tb3", is_authored="yes")
+    r.ev(t + 3.5, "info", "distribute", "DST_TASK_CONFIRMED", task=item, robot="tb3", station=st)
+    r.line(t + 3.01, "info", "task_agent", f"收到 authorize（task_id={item}，station={st}），回 yes，等待 confirm", robot="tb3")
+    r.ev(t + 33.6, "warn", "resource_monitor", "RSM_STALLED", robot="tb3", resource="23", reason="standby_with_item")
+    r.line(t + 303.0, "warn", "task_agent", f"等待 confirm 逾時（300 秒，task_id={item}），回到 IDLE", robot="tb3")
+    r.work["tb3"] = [{"item": item, "package": pkg, "station": st, "assigned": t + 2.0, "confirmed": t + 3.5, "running": 1e9, "done": 1e9}]
+    finish(r)
+    snap = snapshot(r, tq, robots={"tb3": {"item_id": item, "package_id": pkg, "target_station": st, "item_confirmed": True,
+                                           "item_stage": "confirmed", "activity": "stalled", "stall_reason": "standby_with_item",
+                                           "stalled_since": r.wall(t + 33.6).timestamp(), "blocked": True}},
+                    occupancies={"tb3": [{"robot_id": "tb3", "kind": "node", "resource_id": "23", "edge_ids": [], "basis": "arrived",
+                                          "confirmed": True, "since": r.wall(0).timestamp()},
+                                         {"robot_id": "tb3", "kind": "node", "resource_id": st, "edge_ids": [], "basis": "order_sent",
+                                          "confirmed": False, "since": r.wall(t + 3.5).timestamp()}]})
+    return r, tq, snap, {
+        "question": f"{pkg} 在 {r.wall(103).strftime('%H:%M')} 就顯示派給 tb3 了，可是 tb3 一直沒出發，查一下原因。",
+        "robots": ["tb3"], "package": pkg,
+        "cause": "confirm 沒送到 tb3：distribute 13:11:43 送了 confirm（DST_TASK_CONFIRMED），可是 tb3 回 yes 之後一直在等 confirm、還是 standby"
+                 "（沒有接著的 is_authored=no、沒有出發），30 秒後停滯（RSM_STALLED reason=standby_with_item），300 秒後機器人自己放棄回到 IDLE；"
+                 "調度端以為已經派出去，WP_Q12 卡住",
+        "evidence": ["DST_TASK_CONFIRMED … robot=tb3", "沒有 DST_HANDSHAKE robot=tb3 is_authored=no", "RSM_STALLED robot=tb3 reason=standby_with_item",
+                     "robot_tb3.log：等待 confirm 逾時"],
+        "handling": "取消 WP_Q12 的這個工作項讓它重派（confirm 只送一次、不會重送）；檢查調度端到 tb3 的 /tb3/allocator_status 通訊（網路、QoS）",
+        "keywords": {"robot": [["tb3"]], "cause": [["confirm"], ["沒收到", "遺失", "沒送到", "沒有收到", "掉了", "在等", "等待"]],
+                     "handling": [["取消", "重派", "重新派", "重送"]]}}
+
+
+def inc_robot_fail():
+    """tb1 在路上回報故障（fail）：調度端放掉 tb1（released failed）、停滯 fail；機器人端是全域規劃失敗（路被擋）。"""
+    r = Run(datetime(2026, 11, 26, 10, 30, 0, tzinfo=TZ), 2805)
+    tq, pkg = 480.0, "WP_R08"
+    background(r, ("tb2", "tb3", "tb4"), 3, tq - 40, names("V", 61), avoid=("15", "11"))
+    run = f"{r.rng.getrandbits(32):08x}"
+    item = r.item_id(pkg, 0, 1, run)
+    t = 140.0
+    send(r, t, pkg, ["15", "11"])
+    receive(r, t + 0.5, item, pkg, "15")
+    r.ev(t + 2.0, "info", "distribute", "DST_TASK_ASSIGNED", task=item, robot="tb1", mode="auto")
+    r.ev(t + 2.05, "info", "resource_monitor", "RSM_STATION_GRANTED", robot="tb1", resource="15", item=item, waited_sec=0.0, reason="free")
+    handshake(r, t + 3.0, item, "tb1", "15")
+    r.status(t + 4.0, "tb1", "STANDBY", "RUNNING")
+    failed = t + 31.0
+    r.line(failed - 1.2, "error", "global_planner", "GP FAIL：到 15 的路徑規劃失敗（6->7 前方有障礙物，沒有可以繞的路）", robot="tb1")
+    r.line(failed - 0.4, "error", "task_agent", f"導航失敗（task_id={item}），回報 fail", robot="tb1")
+    r.status(failed, "tb1", "RUNNING", "FAIL")
+    r.ev(failed + 0.4, "info", "distribute", "DST_ROBOT_RELEASED", robot="tb1", task=item, reason="failed")
+    r.ev(failed + 0.5, "warn", "resource_monitor", "RSM_STALLED", robot="tb1", resource="6->7", reason="fail")
+    for k in range(1, 6):
+        if failed + 60 * k < tq:
+            r.line(failed + 60 * k, "error", "task_agent", "狀態 FAIL：等待復歸（reset）", robot="tb1")
+    finish(r)
+    snap = snapshot(r, tq, robots={"tb1": {"state": "fail", "activity": "stalled", "stall_reason": "fail", "stalled_since": r.wall(failed + 0.5).timestamp(),
+                                           "blocked": True}},
+                    items=[{"item_id": item, "package_id": pkg, "station": "15", "robot_id": "", "held": False, "confirmed": False,
+                            "stage": "waiting", "requested_at": r.wall(141).timestamp(), "priority": 0}],
+                    occupancies={"tb1": [{"robot_id": "tb1", "kind": "edge", "resource_id": "6->7", "edge_ids": ["6->7"], "basis": "on_edge",
+                                          "confirmed": True, "since": r.wall(failed).timestamp()}]})
+    return r, tq, snap, {
+        "question": f"{pkg} 做到一半就停了，查一下發生什麼事、要怎麼處理。",
+        "robots": ["tb1"], "package": pkg,
+        "cause": "tb1 在去 15 站的路上回報故障（REG_ROBOT_STATUS RUNNING→FAIL；機器人端 GP FAIL：6->7 前方有障礙物、沒有可以繞的路），調度端放掉 tb1"
+                 "（DST_ROBOT_RELEASED reason=failed、RSM_STALLED reason=fail），WP_R08 停在第一站之前",
+        "evidence": ["REG_ROBOT_STATUS robot=tb1 prev=RUNNING next=FAIL", "DST_ROBOT_RELEASED robot=tb1 … reason=failed",
+                     "RSM_STALLED robot=tb1 resource=6->7 reason=fail", "robot_tb1.log：GP FAIL"],
+        "handling": "到現場看 tb1：移開 6->7 前方的障礙物，讓機器人復歸（reset）重新上線；WP_R08 等 tb1 恢復，或取消後重送給別台",
+        "keywords": {"robot": [["tb1"]], "cause": [["故障", "fail", "FAIL", "失敗"]],
+                     "handling": [["復歸", "重設", "reset", "障礙", "現場", "移開"]]}}
+
+
+def inc_safety_stop():
+    """tb2 在路上進入安全模式（SAFETY：保護區有障礙物）一直沒解除：從 /fleet_states 掉出、重排，停著超過 10 秒判成停滯（safety_stopped）。"""
+    r = Run(datetime(2026, 11, 26, 16, 5, 0, tzinfo=TZ), 2806)
+    tq, pkg = 450.0, "WP_S19"
+    background(r, ("tb1", "tb4", "tb5"), 2, tq - 40, names("Z", 71), avoid=("17", "13"))
+    run = f"{r.rng.getrandbits(32):08x}"
+    item = r.item_id(pkg, 0, 1, run)
+    t = 160.0
+    send(r, t, pkg, ["17", "13"])
+    receive(r, t + 0.5, item, pkg, "17")
+    r.ev(t + 2.0, "info", "distribute", "DST_TASK_ASSIGNED", task=item, robot="tb2", mode="auto")
+    r.ev(t + 2.05, "info", "resource_monitor", "RSM_STATION_GRANTED", robot="tb2", resource="17", item=item, waited_sec=0.0, reason="free")
+    handshake(r, t + 3.0, item, "tb2", "17")
+    r.status(t + 4.0, "tb2", "STANDBY", "RUNNING")
+    stop = t + 26.0
+    r.line(stop - 0.3, "warn", "safety_monitor", "安全模式 HOLD：前方保護區偵測到障礙物（0.42 m）", robot="tb2")
+    r.status(stop, "tb2", "RUNNING", "SAFETY")
+    r.ev(stop + 10.2, "warn", "resource_monitor", "RSM_STALLED", robot="tb2", resource="9->4", reason="safety_stopped")
+    for k in range(1, 9):
+        if stop + 30 * k < tq:
+            r.line(stop + 30 * k, "warn", "safety_monitor", f"仍在 HOLD（{30 * k} 秒）：前方保護區有障礙物", robot="tb2")
+    r.work["tb2"] = [{"item": item, "package": pkg, "station": "17", "assigned": t + 2.0, "confirmed": t + 3.5, "running": t + 4.0, "done": 1e9}]
+    finish(r)
+    snap = snapshot(r, tq, robots={"tb2": {"state": "safety", "item_id": item, "package_id": pkg, "target_station": "17", "item_confirmed": True,
+                                           "item_stage": "confirmed", "activity": "stalled", "stall_reason": "safety_stopped",
+                                           "stalled_since": r.wall(stop + 10.2).timestamp(), "blocked": True}},
+                    occupancies={"tb2": [{"robot_id": "tb2", "kind": "edge", "resource_id": "9->4", "edge_ids": ["9->4"], "basis": "safety_moving",
+                                          "confirmed": True, "since": r.wall(stop).timestamp()}]})
+    return r, tq, snap, {
+        "question": f"tb2 停在路上很久，{pkg} 一直沒完成，原因是什麼？",
+        "robots": ["tb2"], "package": pkg,
+        "cause": "tb2 在往 17 站的路上進入安全模式（REG_ROBOT_STATUS RUNNING→SAFETY；機器人端 HOLD：前方保護區有障礙物）一直沒解除，停著超過 10 秒被判停滯"
+                 "（RSM_STALLED reason=safety_stopped）；WP_S19 在等它",
+        "evidence": ["REG_ROBOT_STATUS robot=tb2 prev=RUNNING next=SAFETY", "RSM_STALLED robot=tb2 … reason=safety_stopped", "robot_tb2.log：安全模式 HOLD"],
+        "handling": "到現場移開 tb2 前方保護區裡的障礙物（或解除急停），安全模式解除後它會自己繼續",
+        "keywords": {"robot": [["tb2"]], "cause": [["安全", "safety", "SAFETY", "HOLD", "障礙"]], "handling": [["障礙", "移開", "解除", "現場"]]}}
+
+
+def inc_unlocated():
+    """tb3 停的位置離最近的點 24 有 0.37 m（超過 near_radius_m 0.35 m）：調度端認不出它在哪（RSM_UNLOCATED），自動充電與派工都略過它。"""
+    r = Run(datetime(2026, 11, 27, 11, 15, 0, tzinfo=TZ), 2807)
+    tq = 420.0
+    background(r, ("tb1", "tb2", "tb4"), 3, tq - 40, names("U", 81))
+    r.ev(1.6, "warn", "resource_monitor", "RSM_UNLOCATED", robot="tb3", nearest="24", distance_m=0.37)
+    finish(r)
+    snap = snapshot(r, tq, robots={"tb3": {"activity": "idle", "unlocated": True, "nearest": "24", "nearest_m": 0.37}},
+                    occupancies={"tb3": []})
+    return r, tq, snap, {
+        "question": "tb3 電量剩 22%，為什麼一直沒有去充電，也沒被派工作？",
+        "robots": ["tb3"], "package": "",
+        "cause": "tb3 停的位置離最近的點 24 有 0.37 m，超過 0.35 m 的範圍（resource_monitor 的 near_radius_m），調度端認不出它在哪個點（RSM_UNLOCATED），"
+                 "自動充電與派工都略過它",
+        "evidence": ["RSM_UNLOCATED robot=tb3 nearest=24 distance_m=0.37", "resources.json：tb3 unlocated=true nearest_m=0.37"],
+        "handling": "把 tb3 移到 24 號點上（或重新定位、讓它回到路網上），之後自動充電就會派它去充電",
+        "keywords": {"robot": [["tb3"]], "cause": [["定位", "unlocated", "UNLOCATED", "認不出", "不在點上", "不在路網", "0.37"]],
+                     "handling": [["移到", "點上", "重新定位", "路網", "移回"]]}}
+
+
+def inc_map_missing():
+    """換了地圖、重新啟動調度之後，新地圖的 .geojson 不在：predictor 沒有站（stations=0），scheduler 每一次都找不到地圖、不發布計畫，
+    adapter 改用保底速度（50%）——全部的車都變慢。"""
+    r = Run(datetime(2026, 11, 27, 14, 2, 0, tzinfo=TZ), 2808)
+    tq = 540.0
+    path = "/workspaces/amr_base/install/fih_rmf_maps/share/fih_rmf_maps/maps/Plant3_v2/Plant3_v2.geojson"
+    detail = f"地圖檔案不存在: {path} (package='fih_rmf_maps')"
+    r.ev(1.0, "info", "registry", "REG_STARTED", robots=list(ROBOTS))
+    r.ev(1.6, "error", "predictor", "PRD_MAP_ERROR", err="FileNotFoundError", detail=detail)
+    r.line(1.601, "error", "predictor", "Traceback (most recent call last):")
+    r.ev(1.7, "info", "predictor", "PRD_STARTED", stations=0, edges=0)
+    r.ev(2.1, "info", "scheduler", "SCH_STARTED")
+    r.ev(2.4, "info", "adapter", "ADP_STARTED", hz=20)
+    background(r, ("tb1", "tb2", "tb4", "tb5"), 6, tq - 40, names("V", 91), slow=2.0)
+    finish(r, no_map={"detail": detail})
+    snap = snapshot(r, tq)
+    return r, tq, snap, {
+        "question": "下午兩點多開始，所有的車都比平常慢很多，查一下原因。",
+        "robots": [], "package": "",
+        "cause": "換地圖後重新啟動調度，新地圖的 .geojson 不在（PRD_MAP_ERROR FileNotFoundError：Plant3_v2.geojson），predictor 沒有站（PRD_STARTED stations=0）、"
+                 "scheduler 每一次都找不到地圖、不發布計畫（SCH_MAP_ERROR），adapter 改用保底速度 50%（ADP_FALLBACK_START reason=no_plan）",
+        "evidence": ["PRD_MAP_ERROR err=FileNotFoundError", "PRD_STARTED stations=0 edges=0", "SCH_MAP_ERROR", "ADP_FALLBACK_START reason=no_plan pct=50",
+                     "SUP_PLAN_WAIT_TIMEOUT"],
+        "handling": "把選用的地圖（Plant3_v2）的 .geojson 產生或放好，或改回原本的地圖，然後重新啟動調度（predictor、scheduler）",
+        "keywords": {"robot": [], "cause": [["地圖", "map", "geojson", "MAP_ERROR"]], "handling": [["地圖", "geojson"], ["重新啟動", "重啟", "restart", "產生", "放好", "改回"]]}}
+
+
+INCIDENTS = [("inc01_no_handshake", inc_no_handshake, False), ("inc02_offline_assigned", inc_offline_assigned, False),
+             ("inc03_station_occupied", inc_station_occupied, False), ("inc04_confirm_lost", inc_confirm_lost, True),
+             ("inc05_robot_fail", inc_robot_fail, False), ("inc06_safety_stop", inc_safety_stop, False),
+             ("inc07_unlocated", inc_unlocated, True), ("inc08_map_missing", inc_map_missing, False)]
+
+
+# ================================================================ 寫出
+def _rosout(rows):
+    return "".join(f"[{level}] [{ns // 10**9}.{ns % 10**9:09d}] [{logger}]: {text}\n" for ns, level, logger, text in rows)
+
+
+def _csv(rows):
+    """events.csv：analytics.events 的欄位；只有 *.event 的行（event_recorder 只收這些），ts 是台北時間、到微秒。"""
+    buf = []
+    for ns, level, logger, text in rows:
+        if logger.endswith(".event"):
+            code, fields = parse_event(text)
+            ts = datetime.fromtimestamp(ns / 1e9, TZ).strftime("%Y-%m-%d %H:%M:%S.%f") + "+08"
+            buf.append([len(buf) + 1, ts, logger[: -len(".event")], level.lower(), code, json.dumps(fields, ensure_ascii=False), text, "t"])
+    return buf
+
+
+def build_one(name, fn, holdout, out):
+    r, tq, snap, answer = fn()
+    end = r.base + int((tq + 15) * 1e9)
+    rows = sorted(row for row in r.rows if row[0] <= end)
+    folder = os.path.join(out, name)
+    os.makedirs(folder)
+    with open(os.path.join(folder, "rosout.log"), "w", encoding="utf-8") as f:
+        f.write(_rosout(rows))
+    with open(os.path.join(folder, "events.csv"), "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "ts", "node", "level", "code", "fields", "line", "parsed"])
+        w.writerows(_csv(rows))
+    with open(os.path.join(folder, "resources.json"), "w", encoding="utf-8") as f:
+        json.dump(snap, f, ensure_ascii=False, indent=1)
+    for robot, lines in sorted(r.robot_logs.items()):
+        with open(os.path.join(folder, f"robot_{robot}.log"), "w", encoding="utf-8") as f:
+            f.write(_rosout(sorted(x for x in lines if x[0] <= end)))
+    with open(os.path.join(folder, MARK), "w", encoding="utf-8") as f:
+        f.write("evals/incidents/incidents.py\n")
+    answer = {"id": name, "holdout": holdout, "asked_at": r.wall(tq).strftime("%Y-%m-%d %H:%M:%S"), **answer}
+    with open(os.path.join(out, "answers", f"{name}.json"), "w", encoding="utf-8") as f:
+        json.dump(answer, f, ensure_ascii=False, indent=1)
+    return {"id": name, "lines": len(rows), "events": sum(1 for x in rows if x[2].endswith(".event")),
+            "robot_logs": sorted(r.robot_logs), "holdout": holdout}
+
+
+def build(out):
+    """全部重建：只清掉自己產生的（有 MARK 的）資料夾；別的東西在裡面就停下來。"""
+    out = os.path.abspath(os.path.expanduser(out))
+    os.makedirs(out, exist_ok=True)
+    for name, _, _ in INCIDENTS + [("answers", None, None)]:
+        p = os.path.join(out, name)
+        if os.path.exists(p):
+            if not os.path.exists(os.path.join(p, MARK)):
+                raise SystemExit(f"[ERROR] {p} 不是這支腳本產生的（沒有 {MARK}），不覆蓋")
+            shutil.rmtree(p)
+    os.makedirs(os.path.join(out, "answers"))
+    with open(os.path.join(out, "answers", MARK), "w", encoding="utf-8") as f:
+        f.write("evals/incidents/incidents.py\n")
+    return [build_one(name, fn, holdout, out) for name, fn, holdout in INCIDENTS]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="第 28 步的模擬事件資料")
+    ap.add_argument("cmd", choices=["build", "list"])
+    ap.add_argument("--out", default=OUT)
+    args = ap.parse_args(argv)
+    if args.cmd == "list":
+        for name, fn, holdout in INCIDENTS:
+            print(f"{name}{'（保留組）' if holdout else ''}：{(fn.__doc__ or '').strip().splitlines()[0]}")
+        return 0
+    for row in build(args.out):
+        print(f"{row['id']}{'（保留組）' if row['holdout'] else ''}：rosout.log {row['lines']} 行（事件 {row['events']}）"
+              + (f"；機器人的 log：{'、'.join(row['robot_logs'])}" if row["robot_logs"] else ""))
+    print(f"寫在 {os.path.abspath(os.path.expanduser(args.out))}（答案在 answers/）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
