@@ -1196,7 +1196,7 @@ def main():
 
         def t_advice():
             # 要建議的項目（框架討論紀錄第 2 節〈第 28 步：第四次量之後…（定案）〉）：別的項目查到了，領域 session 的回報與主 session 的回答
-            # 都不收「查不到」，交回一次；都查不到、只問程式收到某種輸入怎麼處理（事實）的照收（寫了原因）
+            # 都不收「查不到」，交回一次；都查不到、只問程式收到某種輸入怎麼處理（事實）的照收（寫了原因）。答到時不要求出處（〈第五次量之後（定案）〉）
             items = ["WAITING 時收到不同編號的確認會怎樣？", "要怎麼處理？"]
             found = (1, "answered", "不變、繼續等，最多 30 秒（SPEC-A12）", ["docs/spec.md:5"])
             fake = FakeChat(
@@ -1224,6 +1224,12 @@ def main():
             assert not answers.answer_problems(items, none, cited, "", ""), "都查不到的照收（寫了原因）"
             fact = ["WAITING 時收到不同編號的確認會怎樣？", "收到之後的序列怎麼處理？"]
             assert 2 not in answers.answer_problems(fact, [got, lost], cited, "", ""), "問程式怎麼處理（事實）的照收"
+            # 建議答到時不要求出處、名稱也不用在出處裡（建議是根據查到的事實提出的做法）；寫了出處的照樣核對寫法
+            plan = {"item": 2, "status": "answered", "text": "重新執行 colcon build、確認 install 目錄", "refs": []}
+            assert 2 not in answers.answer_problems(items, [got, plan], cited, "", ""), "建議不要求出處"
+            assert 2 in answers.answer_problems(fact, [got, dict(plan, item=2)], cited, "", ""), "事實的項目照樣要出處"
+            bad = dict(plan, refs=["第三段"])
+            assert 2 in answers.answer_problems(items, [got, bad], lambda ref, text="": ("form", [], [], []), "", ""), "寫了出處的照樣核對寫法"
 
         def t_direct_items():
             # 沒有交辦、直接回答（框架討論紀錄第 2 節〈第 28 步：第四次量之後…（定案）〉）：使用者列了編號的項目時核對每一項都答了，漏了交回一次、
@@ -1969,7 +1975,8 @@ def main():
                          ("ROS 節點的參數與預設值：node_params 列出 C++ 與 Python 節點宣告參數的那幾行", t_node_params), ("確認關卡", t_guard), ("確認關卡寫出之前做過同樣的動作（領域 session 的說明與交回主模型的文字）", t_guard_previous_domain), ("使用者這一句話裡拒絕過的技能：換參數再選不再問、記成拒絕；查詢照常執行；同一回合再交辦也不問；下一句話照常問", t_denied_again), ("派工單的參數解析就錯時確認關卡不問（腳本自己會拒絕）", t_guard_parse_error), ("長的結果照舊提煉", t_long_output), ("再交辦帶著上一次的經過", t_previous),
                          ("主 session 依報告回答的核對", t_main_check), ("依報告回答漏了報告的編號與數字：交回修一次", t_kept),
                          ("回答的文字寫了存檔的 #編號：交回修一次（回報與主 session 的回答；使用者自己寫了的、查不到的原因不擋）", t_archive_id),
-                         ("要建議的項目：別的項目查到了，回報與主 session 的回答都不收「查不到」、交回一次；都查不到、問程式怎麼處理（事實）的照收", t_advice),
+                         ("要建議的項目：別的項目查到了，回報與主 session 的回答都不收「查不到」、交回一次；都查不到、問程式怎麼處理（事實）的照收；"
+                          "答到時不要求出處（寫了的照樣核對寫法）", t_advice),
                          ("沒有交辦直接回答：使用者列了編號的項目時核對每一項都答了，漏了交回一次、交回過照收；縮排的編號、沒有編號的問題不核對", t_direct_items),
                          ("每一句都要有歸屬：「。」結尾的句子漏了，一輪的第一次交辦交回一次、補上就過、交回過照收、之後的交辦不核對（「?」在字中間的不算句尾；問句由程式放進項目）", t_cover),
                          ("交辦帶前文：附上一句與當時的回覆、算可以抄的原文、錨點帶使用者前面的話；第一句沒有前文", t_context),

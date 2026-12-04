@@ -66,6 +66,8 @@ def load(root, mode="trigger"):
 
 
 _CITE_FILE = re.compile(r"(?<![\w/.-])([\w.-]+\.(?:log|csv|json))\s*[:：]\s*(\d+)(?:\s*[-~～]\s*(\d+))?")
+# 出處寫成中文的行號：「`robot_tb1.log` 第 1 行」「rosout.log 的第 208 行」「a.log 第 3-5 行」（直接回答時沒有出處欄位，模型常這樣寫）
+_CITE_FILE_ZH = re.compile(r"(?<![\w/.-])([\w.-]+\.(?:log|csv|json))`?\s*(?:的)?\s*第\s*(\d+)(?:\s*[-~～至到]\s*(\d+))?\s*行")
 _CITE_ID = re.compile(r"#(\d+)")
 
 
@@ -86,7 +88,7 @@ def _cited_lines(text, folder, results, depth=0, seen=None):
     """回覆（或工具結果）引用到的每一行：(檔名或 #編號, 那一行)。#編號的內容裡又引用的也追（最多三層）。"""
     seen = set() if seen is None else seen
     out = []
-    for m in _CITE_FILE.finditer(text):
+    for m in [*_CITE_FILE.finditer(text), *_CITE_FILE_ZH.finditer(text)]:
         name, a, b = m.group(1), int(m.group(2)), int(m.group(3) or m.group(2))
         path = os.path.join(folder, os.path.basename(name))
         if os.path.isfile(path):
