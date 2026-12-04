@@ -14,7 +14,7 @@ csv_query、file_ops、image_inspect 共用。只用標準庫。
 5. harness_logs_dir()：技能要寫的檔案（file_ops 的備份、stt_engine 的辨識結果）一律放 harness 的 logs/，不寫進使用者的目錄。
 6. 錯誤是 _receipt_common.ToolError（就是 str，另外帶收據用的種類）：找不到、種類不對、失效的連結＝args（換路徑就好），
    沒有權限＝env（換參數修不好）。
-7. path_glob()、include_ok()：名稱的寫法含 / 時比對整個路徑（不分大小寫）。find_file 的名稱關鍵字與 search_text、code_defs、py_refs 的
+7. path_glob()、include_ok()：名稱的寫法含 / 時比對整個路徑（不分大小寫）。find_file 的名稱關鍵字與 search_text、code_defs 的
    --include 用同一條規則；不含 / 的 --include 照舊只比對檔名。
 8. fs_roots()、outside_error()：可用的範圍（環境變數 HARNESS_FS_ROOT，用 os.pathsep 隔開的幾個目錄；沒設＝不限制）。評測時評測程式設成它的
    世界（維運的檔案沙盒、真實專案的快照、數據題的空目錄，加上它的家目錄）：以前評測裡的 agent 讀得到沙盒外的真實檔案（設計筆記 2.143）。

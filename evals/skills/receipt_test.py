@@ -1,5 +1,5 @@
 """第一版領域的技能的收據（skills_system/scripts/_receipt_common.py）：search_text、find_file、list_dir、view_file、
-code_ast_reader、result_list、result_grep、result_view，與 code_defs、py_refs（領域 session 用）。
+code_ast_reader、result_list、result_grep、result_view，與 code_defs（領域 session 用）。
 
 每一種出口都記收據（pass、empty、error 與錯誤的種類）；數量跟給模型的文字一致；收據比文字完整（文字只列前幾筆，收據記全部）；
 給模型的文字有沒有寫收據都一模一樣；規格的 parameters、receipt 欄位跟腳本寫的一致，而且載入給模型時拿掉。
@@ -19,7 +19,7 @@ from selftest import PROJECT, SCRIPTS, Skip, run_script
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 V1 = {"search_text": "grep_cmd.py", "find_file": "find_file_cmd.py", "list_dir": "ls_cmd.py", "view_file": "cat_cmd.py",
       "code_ast_reader": "code_ast_reader_cmd.py", "result_list": "result_list_cmd.py", "result_grep": "result_grep_cmd.py",
-      "result_view": "result_view_cmd.py", "code_defs": "code_defs_cmd.py", "py_refs": "py_refs_cmd.py"}
+      "result_view": "result_view_cmd.py", "code_defs": "code_defs_cmd.py"}
 COMMON = {"version", "tool", "cwd", "status", "error_kind", "counts", "items", "truncated"}
 SEEN = {}            # 技能 → 這一組測試收到的收據（最後一個情境核對規格用）
 RECEIPTS = tempfile.mkdtemp(prefix="skills_receipt_out_")   # 收據寫在被測的目錄外面（不然 search_text 會搜到收據本身）
@@ -252,7 +252,7 @@ def t_search_inside_names():
 
 def t_globs_comma():
     """--include、--exclude-dir 用逗號接在一起的幾種寫法也拆開（框架討論紀錄第 59 輪（續）：「*.py,*.yaml」整串當成一個檔名、一份都對不到，
-    回「找不到」）；有大括號的不拆逗號；search_text、code_defs、py_refs 都用 _path_common.split_globs"""
+    回「找不到」）；有大括號的不拆逗號；search_text、code_defs 都用 _path_common.split_globs"""
     d = _tmp()
     _w(d, "cfg/launch/run.launch.py", "params = {'rate_hz' : 15.0}\n")
     _w(d, "cfg/config/run.yaml", "rate_hz: 15.0\n")
@@ -268,12 +268,6 @@ def t_globs_comma():
     assert r["options"]["include"] == ["*.{py,yaml}"], ("有大括號的不拆逗號", r["options"])
     _, r = run("code_defs", "cfg", "--include", "*.py,*.cpp", d=d)
     assert r["include"] == ["*.py", "*.cpp"], ("code_defs 也拆", r["include"])
-    _w(d, "lib/a.py", "def go():\n    pass\n")
-    _w(d, "lib/test/b.py", "from a import go\ngo()\n")
-    _w(d, "lib/tool/c.py", "from a import go\ngo()\n")
-    _, r = run("py_refs", "go", "lib", "--exclude-dir", "test,tool", d=d)
-    assert {"test", "tool"} <= set(r["exclude_dirs"]) and r["items"] and not any("/test/" in i["path"] or "/tool/" in i["path"] for i in r["items"]), \
-        ("py_refs 的 --exclude-dir 也拆", r["exclude_dirs"], r["items"])
 
 def t_near_paths_plain_word():
     """一般的單字找不到時不列名稱含它的檔案（框架討論紀錄第 58 輪：多半是被拆開的關鍵字，列出來只會帶偏）；像程式名稱的照舊列。
@@ -368,7 +362,7 @@ def t_code_ast_reader_refs():
     _error("code_ast_reader", "args", "m.py", "--refs", "a.b", d=d)
 
 
-# ---------------------------------------------------------------- code_defs、py_refs（領域 session 用）
+# ---------------------------------------------------------------- code_defs（領域 session 用）
 def t_code_defs():
     """code_defs：數量跟標頭一致；每一個定義一筆（路徑、行號、結束的行、種類、名稱、qualname；行號從 def 那一行算，裝飾器另記），
     每份檔案的行數與數量（per_file）；文字只列前幾個時收據照樣全部記；沒有符合的檔案＝empty；路徑、選項錯＝args"""
@@ -401,35 +395,6 @@ def t_code_defs():
     assert r["has"] == ["s2"] and [i["qualname"] for i in r["items"]] == ["S2::get"] and r["counts"]["functions"] == 1, ("--has 記篩選的字", r)
     _error("code_defs", "args", "nope_dir", d=d)
     _error("code_defs", "args", "p", "--kind", "x", d=d)
-
-
-def t_py_refs():
-    """py_refs：數量跟標頭一致；每一處一筆（路徑、行號、種類、所在的函式、原始碼；定義另有 qualname、in_class、行號範圍——從 def 那一行算，
-    裝飾器另記），每個檔案的數量（per_file）；Python 沒有、C++ 檔有時記 cpp_files；沒有＝empty；名稱、路徑錯＝args"""
-    d = _tmp()
-    _w(d, "p/a.py", "def run():\n    pass\n\n\nclass B:\n    def go(self):\n        return run()\n")
-    _w(d, "p/c.py", "from p.a import run\nrun()\nrun()\n")
-    _w(d, "p/x.hpp", "void only_cpp();\n")
-    out, r = run("py_refs", "run", "p", d=d)
-    m = re.search(r"出現 (\d+) 處、(\d+) 份檔案", out)
-    assert m and r["status"] == "pass" and r["counts"]["refs"] == int(m.group(1)) and r["counts"]["files"] == int(m.group(2)), (out[:200], r)
-    assert r["counts"] == {"refs": 5, "files": 2, "defs": 1, "calls": 3, "imports": 1, "assigns": 0, "others": 0, "scanned": 2}, r["counts"]
-    defn = [i for i in r["items"] if i["kind"] == "def"][0]
-    assert defn["qualname"] == "run" and defn["line"] == 1 and defn["end"] == 2 and "decorator" not in defn and defn["path"] == os.path.join(d, "p", "a.py"), defn
-    call = [i for i in r["items"] if i["kind"] == "call" and i["path"].endswith("a.py")][0]
-    assert call["scope"] == "B.go" and call["line"] == 7 and call["text"] == "return run()", call
-    assert [(os.path.basename(x["path"]), x["refs"], x["call"]) for x in r["per_file"]] == [("a.py", 2, 1), ("c.py", 3, 2)], r["per_file"]
-    _w(d, "q/k.py", "class K:\n    @classmethod\n    def make(cls):\n        return cls()\n\n\nK.make()\n")
-    out, r = run("py_refs", "make", "q", d=d)
-    defn = [i for i in r["items"] if i["kind"] == "def"][0]
-    assert (defn["line"], defn["decorator"], defn["end"]) == (3, 2, 4) and "  - 定義 行 3-4（在 K；裝飾器在行 2）：def make(cls):" in out, \
-        ("定義的行號是 def 那一行（不是裝飾器那一行），裝飾器另外寫", defn, out)
-    _, r = run("py_refs", "run", "p", "--include", "a.py|c.py", d=d)
-    assert r["counts"]["refs"] == 5 and r["counts"]["scanned"] == 2, ("用 | 寫在一起的幾種檔名拆開", r["counts"])
-    out, r = run("py_refs", "only_cpp", "p", d=d)
-    assert r["status"] == "empty" and r["cpp_files"] == [os.path.join(d, "p", "x.hpp")] and r["counts"]["refs"] == 0, r
-    _error("py_refs", "args", "a.b", "p", d=d)
-    _error("py_refs", "args", "run", "nope_dir", d=d)
 
 
 # ---------------------------------------------------------------- result_list／result_grep／result_view
@@ -560,13 +525,13 @@ def t_spec_matches_receipts():
 def t_parse_args_contract():
     """寫收據的腳本都有純函式 parse_args（最後一個回傳值是錯誤；低階執行器執行前用它檢查參數）；規格的 narrow 寫的是 parse_args 結果的鍵；
     規格的腳本（skill_spec.script）就是這支；載入給模型時 narrow 也拿掉。規格寫了 listing 的（程式整理好的清單，放得進一段時直接給原文；
-    設計筆記 2.68）只有六個清單型的技能、值是 true、載入給模型時拿掉"""
+    設計筆記 2.68）只有五個清單型的技能、值是 true、載入給模型時拿掉"""
     import importlib
     sys.path.insert(0, PROJECT)
     from agent_core import skill_spec
     ok_args = {"search_text": ["x", "."], "find_file": ["x", "."], "list_dir": ["."], "view_file": ["a.txt"],
                "code_ast_reader": ["a.py", "--refs", "x"], "result_list": [], "result_grep": ["latest", "x"], "result_view": ["latest"],
-               "code_defs": ["."], "py_refs": ["x", "."]}
+               "code_defs": ["."]}
     narrowed, listed = [], []
     for skill, script in V1.items():
         with open(os.path.join(PROJECT, "skills_system", "tools", f"{skill}.md"), encoding="utf-8") as f:
@@ -586,5 +551,5 @@ def t_parse_args_contract():
         if "listing" in skill_spec.contract(text):
             listed.append(skill)
             assert skill_spec.contract(text)["listing"] is True and "\nlisting:" not in skill_spec.for_model(text), skill
-    assert sorted(narrowed) == ["code_defs", "find_file", "py_refs", "search_text"], narrowed
-    assert sorted(listed) == ["code_defs", "find_file", "list_dir", "py_refs", "result_grep", "search_text"], listed
+    assert sorted(narrowed) == ["code_defs", "find_file", "search_text"], narrowed
+    assert sorted(listed) == ["code_defs", "find_file", "list_dir", "result_grep", "search_text"], listed

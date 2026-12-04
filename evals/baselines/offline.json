@@ -50,9 +50,9 @@
   "total": 15
  },
  "skills": {
-  "label": "查 log 的減法：拿掉 t_runcmd_host_paths、t_not_found_next，加 t_rosout_only_recordings（2026-12-04）",
-  "passed": 135,
-  "total": 135
+  "label": "拿掉 py_refs（fs、receipt 的 t_py_refs）（2026-12-04）",
+  "passed": 133,
+  "total": 133
  },
  "skills_sandbox": {
   "label": "凍結工具的自我測試：api 組加 t_domain_lists_views、容器組加 t_runcmd_host_paths、數據組加 t_not_found_next（2026-12-04）",

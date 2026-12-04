@@ -696,6 +696,9 @@ def main():
             assert '""' not in domain_session._s("form_tool", skill="x", syntax="y") and "args 留空" in form, form[:400]
             # 照抄了表單欄位的名稱「args:」：取最後一個後面的部分；引號裡的是要搜的字（框架討論紀錄第 2 節〈工具表單寫不出很短的 args（定案）〉）
             assert sess._own_args("docker_containers", 'docker_containers args: ""') == ""
+            assert sess._own_args("docker_containers", "docker_containers() [args: ]") == "" and sess._own_args("docker_images", "args: ()") == "", \
+                "拿掉 args: 之後只剩括號與引號：不用參數（待辦 #53）"
+            assert sess._own_args("list_dir", "args: ..") == ".." and sess._own_args("find_file", "args: * /") == "* /", "路徑的標點照舊"
             assert sess._own_args("api_query", 'api_query rmf robots args: "rmf robots"') == '"rmf robots"'
             assert sess._own_args("list_dir", "list_dir args: .") == "." and sess._own_args("list_dir", "args：pkg") == "pkg"
             assert sess._own_args("search_text", '"args:" launch') == '"args:" launch', "引號裡的照搜"

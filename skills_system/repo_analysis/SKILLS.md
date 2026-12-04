@@ -19,7 +19,6 @@
 - [view_file](../tools/view_file.md)
 - [code_ast_reader](../tools/code_ast_reader.md)
 - [code_defs](../tools/code_defs.md)
-- [py_refs](../tools/py_refs.md)
 - [result_list](../tools/result_list.md)
 - [result_grep](../tools/result_grep.md)
 - [result_view](../tools/result_view.md)

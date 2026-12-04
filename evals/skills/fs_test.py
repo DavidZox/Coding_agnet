@@ -1,4 +1,4 @@
-"""本機檔案與指令類技能的離線測試：list_dir、search_text、find_file、code_ast_reader、code_defs、py_refs、change_dir、view_file、host_runcmd、csv_query、
+"""本機檔案與指令類技能的離線測試：list_dir、search_text、find_file、code_ast_reader、code_defs、change_dir、view_file、host_runcmd、csv_query、
 file_ops、modify_memory、stt_engine、image_inspect（規範見 doc/技能撰寫規範.md）。
 
 每個情境在新的臨時目錄跑（cwd＝臨時目錄）；會寫檔的技能用 HARNESS_LOGS_DIR／HARNESS_MEMORY_FILE 指到臨時目錄，不碰正式的 logs/ 與
@@ -456,7 +456,7 @@ def t_ast_errors():
 
 
 # ================================================================ change_dir（cd_cmd.py）
-# ================================================================ code_defs（程式列舉）、py_refs（範圍裡名稱的每一處）
+# ================================================================ code_defs（程式列舉）
 CPP_SRC = """// class Fake { 註解裡的不算 void fake() {
 #include "engine.hpp"
 namespace demo {
@@ -582,37 +582,6 @@ def t_code_defs_has():
     assert "  - class TestBox（行 5-10）" in out and "  - def TestBox.test_two（行 6-7）" in out and "  - def TestBox.helper（行 9-10）" in out, out
     assert "test_one" not in out, out
     assert_error(run("code_defs_cmd.py", "src", "--has", "|", d=d), "--has 後面要寫名稱")
-
-
-def t_py_refs():
-    """py_refs：整個範圍一次分出每一處（AST：定義、呼叫、import…；註解與字串不算、同一行兩個呼叫算兩處），各檔案的數量由腳本算；
-    --exclude-dir、--kind；Python 沒有、C++ 檔有時寫出那幾份；名稱不合法、沒給名稱＝[ERROR]"""
-    d = _tmp()
-    _w(d, "pkg/m.py", REFS_SRC)
-    _w(d, "pkg/use.py", "from pkg.m import helper\n\n\ndef go():\n    return helper(1)  # helper\n")
-    _w(d, "pkg/tests/t.py", "from pkg.m import helper\nhelper(2)\n")
-    _w(d, "pkg/engine.cpp", CPP_SRC)
-    out = run("py_refs_cmd.py", "helper", "pkg", d=d)
-    assert first_line(out) == "[PASS] 「helper」在 pkg 的 Python 程式裡出現 16 處、3 份檔案（AST）：定義 2、呼叫 5、import 4、指定 3、其他用到 2", first_line(out)
-    assert "## pkg/m.py（12 處：定義 2、呼叫 3、import 2、指定 3、其他用到 2）" in out and "## pkg/use.py（2 處：呼叫 1、import 1）" in out, out
-    assert "- 呼叫 行 5（在 go）：return helper(1) # helper" in out and out.count("- 呼叫 行 17（在 Box.run）") == 2, out
-    assert "- 定義 行 6-7（模組層）：def helper(msg, helper=None):" in out, out
-    out = run("py_refs_cmd.py", "helper", "pkg", "--exclude-dir", "tests", "--kind", "call", d=d)
-    assert first_line(out).startswith("[PASS] 「helper」在 pkg 的 Python 程式裡出現 4 處、2 份檔案（AST）（只算呼叫）"), first_line(out)
-    out = run("py_refs_cmd.py", "helper", "pkg", "--exclude-dir", "tests", "--kind", "def|call", d=d)
-    assert first_line(out).startswith("[PASS] 「helper」在 pkg 的 Python 程式裡出現 6 處、2 份檔案（AST）（只算定義、呼叫）"), first_line(out)
-    assert_error(run("py_refs_cmd.py", "helper", "pkg", "--kind", "def|calls", d=d), "--kind 要是", "def|call")
-    out = run("py_refs_cmd.py", "helper", "pkg", "--include", "tests/*.py", d=d)
-    assert first_line(out).startswith("[PASS] 「helper」在 pkg 的 Python 程式裡出現 2 處、1 份檔案"), \
-        ("--include 含 / 時比對整個路徑（同 search_text、find_file）", first_line(out))
-    out = run("py_refs_cmd.py", "rate_", "pkg", d=d)
-    assert out.startswith("[PASS] 範圍 pkg 的 Python 程式裡沒有「rate_」") and "C／C++ 檔有這個名稱（照字面）：pkg/engine.cpp" in out, out
-    out = run("py_refs_cmd.py", "nothing_here", "pkg", d=d)
-    assert "沒有「nothing_here」" in out and "search_text" in out, out
-    assert_error(run("py_refs_cmd.py", "a.helper", "pkg", d=d), "只寫最後一段")
-    assert_error(run("py_refs_cmd.py", "not a name", "pkg", d=d), "Python 的名稱")
-    assert_error(run("py_refs_cmd.py", d=d), "沒有給要找的名稱")
-    assert_error(run("py_refs_cmd.py", "helper", "nope", d=d), "找不到")
 
 
 def t_cd_pass_marker_last():

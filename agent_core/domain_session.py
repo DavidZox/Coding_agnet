@@ -469,12 +469,13 @@ class DomainSession:
 
     def _own_args(self, tool, args):
         """工具的參數：開頭照抄了工具名稱或腳本路徑的（「find_file x .」「scripts/ls_cmd.py .」）拿掉那一段；照抄了欄位名稱「args:」的取最後一個
-        後面的部分（_ARGS_LABEL；引號裡的不算），剩下一對空的引號就是不用參數。其他照原樣。"""
+        後面的部分（_ARGS_LABEL；引號裡的不算），剩下的只有括號與引號（`""`、`]`、`()`、`[]`；待辦 #53：「docker_containers() [args: ]」剩 `]`
+        被當成篩選的字、回沒有容器）就是不用參數；「.」這種路徑照舊。其他照原樣。"""
         quoted = [m.span() for m in re.finditer(r'"[^"]*"|\'[^\']*\'', args)]      # 引號裡的「args:」是要搜的字，不算
         labels = [m for m in _ARGS_LABEL.finditer(args) if not any(s <= m.start() < e for s, e in quoted)]
         if labels:
             args = args[labels[-1].end():].strip()
-            return "" if args in ('""', "''") else args
+            return "" if re.fullmatch(r"[\s\[\](){}\"'`]*", args) else args
         head, _, rest = args.strip().partition(" ")
         script = self._script_of(tool) or ""
         if head in (tool, f"{tool}.md") or (script and os.path.basename(head) == script):
