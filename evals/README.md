@@ -15,7 +15,7 @@
 | `repo/` 真實專案 | `selftest.py`（核對、每一題答得出來、答案跟快照一致、碰不到真的容器與主機的家目錄、分層、分級的題目） | `run.py`（題目在 `questions.py`，答案 `answers.json` 由程式從固定版本的快照算；借用 `ops/worker.py` 跑一題；分級的題目在 `ladder.py`）；`layers.py`（沒過的分到第一個出錯的層或站、推是哪一種錯；每個模型的邊界表） | 在真實專案（amr_base_sw、amr_base_hw、fih_rmf_system）裡找檔案與計數、讀長文件、Python 的定義與呼叫、C++、跨檔案的調查；最後的回覆由程式核對 |
 | `edg/` 低階執行器（有骨架的技能的圖由它執行） | `selftest.py`（寫好的圖、假的修正模型） | `run.py`（題目在 `cases.py`：一個工具節點故意錯一個參數，工作目錄是真實專案評測的快照） | 照決策圖執行、照收據守門、從收據帶入參數、重排；第 1 級修正：修得好的有沒有修好（收據的欄位與範圍由程式核對）、修不好的有沒有往上交 |
 | `domain/` 交辦與領域 session | `selftest.py`（假的主模型與領域 session 的模型、真的有骨架的技能、低階與工具，直接驅動 Web 的回合） | —（真模型看 `repo/run.py`） | 交辦與原話、領域 session 的每一輪與上限、參數表單與合約、有骨架的技能（回退、彙整）、確認關卡、依報告回答的核對與完整性 |
-| `incidents/` 出事時找原因的模擬資料（第 28 步） | `selftest.py`（值的寫法、toolkit 讀得了、時間照設計的逾時、證據在紀錄裡、產生兩次一樣） | —（之後用這批資料量 agent 找原因） | 照調度系統 fih_rmf_system（2fc5e44e）的設計產生 8 件出事前後的紀錄（rosout.log、資料庫的匯出 events.csv、/api/resources 的快照、機器人那一側的 log）；資料在專案外、答案另外放 |
+| `incidents/` 出事時找原因的模擬資料（第 28 步） | `selftest.py`（值的寫法、toolkit 讀得了、時間照設計的逾時、證據在紀錄裡、產生兩次一樣、量測的計分） | `run.py`（沿用 `repo/run.py` 的跑法與計分，工作目錄是那一件的資料夾） | 照調度系統 fih_rmf_system（2fc5e44e）的設計產生 8 件出事前後的紀錄（rosout.log、資料庫的匯出 events.csv、/api/resources 的快照、機器人那一側的 log）；資料在專案外、答案另外放 |
 
 改程式之後先跑不用模型的自我測試：
 
@@ -376,6 +376,7 @@ python3 evals/extract/run.py --model gemma4:e4b --runs 3 --only fleet_80,recall_
 python3 evals/incidents/incidents.py build     # 產生到 ~/cah_eval/incidents/（--out 換位置；只清掉自己產生的資料夾）
 python3 evals/incidents/incidents.py list      # 列出 8 件
 python3 evals/incidents/selftest.py            # 離線（幾秒）
+python3 evals/incidents/run.py --model gemma4:26b --set all --tag t1   # 量「出事時找原因」（每件跑一次主對話）
 ```
 
 照調度系統 fih_rmf_system 2fc5e44e 的設計（只用 git 唯讀地讀：事件的格式與目錄、tuning.yaml 的逾時、資源監控、問題報告）產生出事前後的紀錄，
@@ -386,7 +387,11 @@ resources.json（問的當下 GET /api/resources 的回應）、robot_<機器人
 8 件：沒回交握（機器人端的 TaskAgent 當掉）、指定的車離線、站點被占、confirm 沒送到（保留組）、回報故障、安全停止太久、定位不到（保留組）、
 新地圖的 .geojson 不在（全部的車用保底速度）。自我測試檢查值的寫法（`fmt`，照調度系統的 event_log.format_value）、每一行 toolkit 讀得了、
 events.csv 跟事件行一一對上、resources.json 的形狀、時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）、證據在紀錄裡、產生兩次一樣、
-不清掉不是自己產生的資料夾。
+不清掉不是自己產生的資料夾；量測的題目與計分（照答案寫的回覆過、只寫原因或只寫處理的不過、碰到確認關卡不過）。
+
+量測（`run.py`）沿用真實專案評測的跑法與計分（`repo/run.py` 的 `run_one`、`checks.score`）：臨時的 harness 副本、確認關卡一律拒絕、Docker 與調度系統
+連不到；工作目錄是那一件的資料夾，本機檔案技能只能用它。問題是答案檔裡使用者會問的樣子，後面接「那段時間的紀錄在目前的資料夾」；答案的關鍵字
+（每一組任一個寫法）轉成計分的項目：機器人、原因、處理。報表另外列出讀了哪些檔案、有沒有去查即時的系統。結果在 `evals/results/<時間>_incidents_<模型>…/`。
 
 ## 持續驗證：每個階段結束時（`phase_check.py`）
 

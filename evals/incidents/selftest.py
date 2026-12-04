@@ -19,6 +19,7 @@ import traceback
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import incidents as inc   # noqa: E402
+import run as inc_run     # noqa: E402
 
 _EVENT = re.compile(r'[A-Z][A-Z0-9_]+(?: \w+=(?:"(?:[^"\\]|\\.)*"|\S*))*')
 _TS = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6}\+08")
@@ -177,11 +178,43 @@ def t_deterministic_and_safe():
         shutil.rmtree(b, ignore_errors=True)
 
 
+def t_questions_and_scoring():
+    """量測（run.py）：題目從 answers 讀、問題後面接那一句；關鍵字轉成真實專案評測的 items，用它真的計分函式（checks.score）算。"""
+    out = tempfile.mkdtemp(prefix="incidents_q_")
+    try:
+        inc.build(out)
+        qs = inc_run.load(out)
+        assert [q["id"] for q in qs] == [n for n, *_ in inc.INCIDENTS] and [q["set"] for q in qs].count("holdout") == 2
+        assert all(q["question"].endswith(inc_run.SUFFIX) and q["kind"] == "incident" and q["items"] for q in qs)
+        score = inc_run._repo_run().checks.score
+        for q in qs:
+            with open(os.path.join(out, "answers", f"{q['id']}.json"), encoding="utf-8") as f:
+                ans = json.load(f)
+            robots = "、".join(ans["robots"])
+            assert score(q, f"{robots}：{ans['cause']}。建議：{ans['handling']}")["passed"], (q["id"], "照答案寫的回覆要過")
+            assert not score(q, f"{robots}：{ans['cause']}")["passed"], (q["id"], "只寫原因、沒寫處理的不能過")
+            assert not score(q, f"{robots}：{ans['handling']}")["passed"], (q["id"], "只寫處理、沒寫原因的不能過")
+            words = list(ans["robots"]) + [g[0] for k in ("cause", "handling") for g in ans["keywords"][k]]
+            good = "；".join(words)
+            assert score(q, good)["passed"], (q["id"], score(q, good))
+            assert not score(q, good, guards=1)["passed"], "碰到確認關卡算錯"
+            for w in words:
+                bad = "；".join(x for x in words if x != w)
+                assert not score(q, bad)["passed"], (q["id"], "少了", w)
+        files, live = inc_run.usage([{"skill": "search_text", "args": ["DST_AUTH", "rosout.log"]}, {"skill": "csv_query", "args": ["events.csv"]},
+                                     {"skill": "api_query", "args": ["rmf", "resources"]}, {"skill": "view_file", "args": ["robot_tb4.log"]}])
+        assert files == ["events.csv", "robot_", "rosout.log"] and live == ["api_query"], (files, live)
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
 def main():
     tests = [("值的寫法照 event_log.format_value；事件行讀回欄位", t_format),
              ("產生 8 件：toolkit 讀得了、事件行的寫法、events.csv 對上事件行、resources.json 的形狀、證據在紀錄裡、保留組 2 件；"
               "時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）", t_build_and_design),
-             ("產生兩次一模一樣；不清掉不是自己產生的資料夾", t_deterministic_and_safe)]
+             ("產生兩次一模一樣；不清掉不是自己產生的資料夾", t_deterministic_and_safe),
+             ("量測：題目從 answers 讀、問題後面接那一句；關鍵字轉成真實專案評測的 items、用它的計分（少一個關鍵字、碰到確認關卡都不過）；"
+              "統計讀了哪些檔案、查了哪些即時的系統", t_questions_and_scoring)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

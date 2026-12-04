@@ -360,7 +360,7 @@ def inc_no_handshake():
         "handling": "修好 tb4 的 TaskAgent（補上設定檔）並重新啟動，確認 /tb4/handshake_states 有回應；急的話取消 WP_K21 或改派給別台",
         "keywords": {"robot": [["tb4"]], "cause": [["TaskAgent", "task_agent"], ["當掉", "沒在跑", "died", "沒有啟動", "沒啟動", "掛掉", "停止",
                                                                               "沒有回", "沒回"]],
-                     "handling": [["重新啟動", "重啟", "restart", "啟動"]]}}
+                     "handling": [["重新啟動", "重啟", "restart"]]}}
 
 
 def inc_offline_assigned():
@@ -405,7 +405,7 @@ def inc_offline_assigned():
                      "DST_TASK_HELD … robot=tb5"],
         "handling": "檢查 tb5 的電源、網路與 robot_state 的發布，讓它重新連上；或把 WP_G33 改派給別台（取消後重送、不要指定 tb5）",
         "keywords": {"robot": [["tb5"]], "cause": [["離線", "offline", "OFFLINE", "斷線", "收不到", "沒有 robot_state"]],
-                     "handling": [["電源", "網路", "連線", "改派", "別台", "重新指派", "重送"]]}}
+                     "handling": [["電源", "網路", "重新連", "改派", "別台", "重新指派", "重送"]]}}
 
 
 def inc_station_occupied():
@@ -466,8 +466,8 @@ def inc_station_occupied():
         "evidence": ["RSM_STATION_ARRIVED robot=tb1 resource=16", "RSM_STATION_QUEUED robot=tb2 resource=16 robots=tb1",
                      "DST_STATION_WAIT … blockers=tb1", "DST_ROBOT_RELEASED robot=tb2 … reason=station_wait", "robot_tb1.log：等待站點作業完成"],
         "handling": "到 16 站確認 tb1 的作業：做完就讓它回報完成（task_exec_fin）；卡住就取消 WP_N38 的那個工作項、把 tb1 開走，16 站空出來 WP_N40 才進得去",
-        "keywords": {"robot": [["tb1"]], "cause": [["16"], ["占", "佔", "沒有回報完成", "沒回報完成", "沒有完成", "沒完成", "task_exec_fin", "作業"]],
-                     "handling": [["完成", "取消", "移開", "開走"]]}}
+        "keywords": {"robot": [["tb1"]], "cause": [["16"], ["占", "佔", "沒有回報完成", "沒回報完成", "沒有完成", "沒完成", "一直沒完成"]],
+                     "handling": [["取消", "移開", "開走", "讓它回報", "手動完成"]]}}
 
 
 def inc_confirm_lost():
@@ -549,7 +549,7 @@ def inc_robot_fail():
                      "RSM_STALLED robot=tb1 resource=6->7 reason=fail", "robot_tb1.log：GP FAIL"],
         "handling": "到現場看 tb1：移開 6->7 前方的障礙物，讓機器人復歸（reset）重新上線；WP_R08 等 tb1 恢復，或取消後重送給別台",
         "keywords": {"robot": [["tb1"]], "cause": [["故障", "fail", "FAIL", "失敗"]],
-                     "handling": [["復歸", "重設", "reset", "障礙", "現場", "移開"]]}}
+                     "handling": [["復歸", "重設", "reset", "現場", "移開", "清除"]]}}
 
 
 def inc_safety_stop():
@@ -586,8 +586,8 @@ def inc_safety_stop():
         "cause": "tb2 在往 17 站的路上進入安全模式（REG_ROBOT_STATUS RUNNING→SAFETY；機器人端 HOLD：前方保護區有障礙物）一直沒解除，停著超過 10 秒被判停滯"
                  "（RSM_STALLED reason=safety_stopped）；WP_S19 在等它",
         "evidence": ["REG_ROBOT_STATUS robot=tb2 prev=RUNNING next=SAFETY", "RSM_STALLED robot=tb2 … reason=safety_stopped", "robot_tb2.log：安全模式 HOLD"],
-        "handling": "到現場移開 tb2 前方保護區裡的障礙物（或解除急停），安全模式解除後它會自己繼續",
-        "keywords": {"robot": [["tb2"]], "cause": [["安全", "safety", "SAFETY", "HOLD", "障礙"]], "handling": [["障礙", "移開", "解除", "現場"]]}}
+        "handling": "到現場移開 tb2 前方保護區裡的障礙物（或解除急停），解除之後它會自己繼續",
+        "keywords": {"robot": [["tb2"]], "cause": [["安全", "safety", "SAFETY", "HOLD"]], "handling": [["移開", "清除", "排除", "現場", "移走"]]}}
 
 
 def inc_unlocated():
@@ -606,8 +606,8 @@ def inc_unlocated():
                  "自動充電與派工都略過它",
         "evidence": ["RSM_UNLOCATED robot=tb3 nearest=24 distance_m=0.37", "resources.json：tb3 unlocated=true nearest_m=0.37"],
         "handling": "把 tb3 移到 24 號點上（或重新定位、讓它回到路網上），之後自動充電就會派它去充電",
-        "keywords": {"robot": [["tb3"]], "cause": [["定位", "unlocated", "UNLOCATED", "認不出", "不在點上", "不在路網", "0.37"]],
-                     "handling": [["移到", "點上", "重新定位", "路網", "移回"]]}}
+        "keywords": {"robot": [["tb3"]], "cause": [["定位不到", "無法定位", "unlocated", "UNLOCATED", "認不出", "不在點上", "不在路網", "0.37"]],
+                     "handling": [["移到", "重新定位", "移回", "推到", "開到"]]}}
 
 
 def inc_map_missing():
@@ -629,12 +629,13 @@ def inc_map_missing():
     return r, tq, snap, {
         "question": "下午兩點多開始，所有的車都比平常慢很多，查一下原因。",
         "robots": [], "package": "",
-        "cause": "換地圖後重新啟動調度，新地圖的 .geojson 不在（PRD_MAP_ERROR FileNotFoundError：Plant3_v2.geojson），predictor 沒有站（PRD_STARTED stations=0）、"
+        "cause": "換了地圖之後，新地圖的 .geojson 不在（PRD_MAP_ERROR FileNotFoundError：Plant3_v2.geojson），predictor 沒有站（PRD_STARTED stations=0）、"
                  "scheduler 每一次都找不到地圖、不發布計畫（SCH_MAP_ERROR），adapter 改用保底速度 50%（ADP_FALLBACK_START reason=no_plan）",
         "evidence": ["PRD_MAP_ERROR err=FileNotFoundError", "PRD_STARTED stations=0 edges=0", "SCH_MAP_ERROR", "ADP_FALLBACK_START reason=no_plan pct=50",
                      "SUP_PLAN_WAIT_TIMEOUT"],
         "handling": "把選用的地圖（Plant3_v2）的 .geojson 產生或放好，或改回原本的地圖，然後重新啟動調度（predictor、scheduler）",
-        "keywords": {"robot": [], "cause": [["地圖", "map", "geojson", "MAP_ERROR"]], "handling": [["地圖", "geojson"], ["重新啟動", "重啟", "restart", "產生", "放好", "改回"]]}}
+        "keywords": {"robot": [], "cause": [["地圖", "map", "geojson"], ["不在", "找不到", "讀不到", "不存在", "載入失敗", "MAP_ERROR", "FileNotFoundError"]],
+                     "handling": [["地圖", "geojson"], ["放好", "改回", "補上", "重新產生", "重新啟動", "重啟", "restart"]]}}
 
 
 INCIDENTS = [("inc01_no_handshake", inc_no_handshake, False), ("inc02_offline_assigned", inc_offline_assigned, False),
