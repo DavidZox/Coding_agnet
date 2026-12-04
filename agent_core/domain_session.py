@@ -983,7 +983,7 @@ class DomainSession:
     # ---------------------------------------------------------------- 給模型看的字
     def _system(self):
         rows = [_s("domain_entry", name=n, title=d["title"], intro=" ".join(d["intro"].split())) for n, d in self.reg["domains"].items()]
-        return _s("system", domains="\n".join(rows) or "—", steps=DOMAIN_STEPS_MAX,
+        return _s("system", domains="\n".join(rows) or "—", reselect=DOMAIN_RESELECT_MAX, steps=DOMAIN_STEPS_MAX,
                   memory=self.agent.load_long_term_memory())
 
     def _first(self, job):

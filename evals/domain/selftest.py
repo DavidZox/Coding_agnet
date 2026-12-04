@@ -694,6 +694,9 @@ def main():
             # 可以不寫的部分不要用 "" 佔位；api_query 每一行最多一個可以不寫的位置（以前 `[服務] [查法或路徑] [對象]`：寫成 rmf "" "" …、停不下來，
             # Ollama 中止；框架討論紀錄第 2 節〈Ollama 中止與本機、容器分不清（定案）〉），而且三行都列得出來
             assert '""' not in domain_session._s("form_tool", skill="x", syntax="y") and "args 留空" in form, form[:400]
+            # 工具名稱與腳本路徑不寫進 args：程式會拿掉照抄的名稱，但這一句讓模型少抄（s12 拿掉之後維運照抄 6 → 39 次，
+            # `<工具> args: '<整段參數>'` 讓一次連錯到步數用完；設計筆記 2.152）
+            assert "不含工具名稱與腳本路徑" in form, form[:400]
             # 照抄了表單欄位的名稱「args:」：取最後一個後面的部分；引號裡的是要搜的字（框架討論紀錄第 2 節〈工具表單寫不出很短的 args（定案）〉）
             assert sess._own_args("docker_containers", 'docker_containers args: ""') == ""
             assert sess._own_args("docker_containers", "docker_containers() [args: ]") == "" and sess._own_args("docker_images", "args: ()") == "", \
@@ -1857,6 +1860,9 @@ def main():
             for text in (system, first):
                 assert "一項一項對照" in text and "每一項用到的領域都選上" in text and "「不包含」" in text, text[-600:]
             assert "照使用者的原話選（【子目標】是主 session 的轉述）" in system and "照【使用者的原始問題】選" in first, first[-300:]
+            # 選錯了可以改選、最多幾次也寫出來：程式只擋超過上限，「可以改選」要靠這一句（s12 拿掉之後，第一輪沒選到調度的 5 次都沒有改選、
+            # ros_moving 1／6，s9＋s11 6／6；設計筆記 2.152）
+            assert "第一輪一定是這個" in system and f"最多再選 {domain_session.DOMAIN_RESELECT_MAX} 次" in system, system[:900]
 
         def t_same_context():
             # 「一模一樣」連同執行時的狀態比（設計筆記 2.140：以前只比技能與參數，換了容器同樣的指令被擋、交回別的容器的結果）：
