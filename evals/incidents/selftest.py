@@ -260,6 +260,7 @@ def t_triggers():
             asked, mark, facts = trig["prompt"].partition(triggers.PUSHED_FACTS_MARK)
             assert mark and asked.rstrip().endswith(f"資料夾裡的紀錄從 {first} 到 {last_}。"), asked[-80:]
             assert "【事件的意思】" in facts and "【對象在這段時間的紀錄】" in facts and "【事件的意思】" not in asked, "事實在標記後面"
+            assert trig["label"] in facts and "對象：" not in asked, "為什麼推來與對象也是程式整理的事實，在標記後面"
             last = max(t for fn in os.listdir(folder) if fn.endswith(".log") for t, *_ in _lines(os.path.join(folder, fn)))
             assert last <= trig["time"] + triggers.AFTER_SEC + 0.01, (name, last, trig["time"])
         # 對象那台的機器人 log 整份帶上：沒回交握帶到 tb4 的 task_agent 當掉、站點被占帶到擋住的 tb1 在等站點作業

@@ -339,14 +339,20 @@ def numbered_items(text):
 
 
 def unanswered(items, reply):
-    """主 session 直接回答（沒有交辦）時，回覆漏了哪幾項 → [(編號, 項目)]。寫到這一項的字（括號裡的說明不算），或有一行（不縮排，可以是
-    markdown 的標題、粗體）用這個編號開頭、而且寫到這一項的字的一部分（連續兩個字），就算回答了；縮排的、跟項目無關的編號（第 1 項裡
-    列的 1. 2. 3.）不算。"""
+    """主 session 直接回答（沒有交辦）時，回覆漏了哪幾項 → [(編號, 項目)]。這一項的字（括號裡的說明不算）要在回答的位置才算答了：
+    後面接冒號（「原因：」「**原因**：」「原因（附出處）：」）、在標題或條列開頭的一行（# 開頭、粗體開頭、- * • 開頭），或有一行（不縮排，
+    可以是 markdown 的標題、粗體）用這個編號開頭、寫到這一項的一部分（連續兩個字）。句子中間提到（「我將…找出其原因並提供處理建議」）、
+    縮排的編號（第 1 項裡列的 1. 2. 3.）不算（框架討論紀錄第 2 節〈第 28 步：第七次量之後（定案）〉）。"""
     reply = reply or ""
+    titled = re.findall(r"(?m)^[ \t]*(?:#{1,6}[ \t]*|\*\*|[-*•][ \t]*)[^\n]*", reply)
     out = []
     for k, item in enumerate(items, 1):
         core = re.sub(r"（[^）]*）|\([^)]*\)", "", item).strip(" 。：:？?")
+        if not core:
+            continue
+        labeled = re.search(re.escape(core) + r"(?:\*\*)?(?:（[^）\n]{0,12}）|\([^)\n]{0,12}\))?(?:\*\*)?[ \t]*[：:]", reply)
         heads = re.findall(rf"(?m)^(?:#{{1,6}}[ \t]*)?(?:\*\*)?{k}[.．、](?!\d)[^\n]*", reply)
-        if not (core and core in reply) and not any(core[i:i + 2] in h for h in heads for i in range(len(core) - 1)):
+        numbered = any(core[i:i + 2] in h for h in heads for i in range(max(1, len(core) - 1)))
+        if not (labeled or numbered or any(core in h for h in titled)):
             out.append((k, item))
     return out

@@ -115,8 +115,8 @@ def _span(folder, tz):
 
 
 def prompt(trig, tz, folder):
-    """推給 agent 的內容：要求在前——觸發的那一行（原文）、為什麼觸發與對象、要回答原因（附出處）與處理建議、資料的時間範圍；
-    PUSHED_FACTS_MARK 之後是程式附上的事實——事件的意思與對象在這段時間的紀錄（harness 不把它當成要求，整則照樣交給領域 session）。"""
+    """推給 agent 的內容：要求在前——觸發的那一行（原文）、要回答原因（附出處）與處理建議、資料的時間範圍；PUSHED_FACTS_MARK 之後是
+    程式附上的事實——為什麼推來與對象、事件的意思、對象在這段時間的紀錄（harness 不把它當成要求，整則照樣交給領域 session）。"""
     at = datetime.fromtimestamp(trig["time"], tz)
     objs = "、".join(f"{k} {v}" for k, v in {**trig["objects"], **trig["related"]}.items())
     lines = context(trig, folder)
@@ -124,9 +124,9 @@ def prompt(trig, tz, folder):
     start, end = _span(folder, tz)
     return "\n".join(
         [f"【調度系統推來的事件】{at.strftime('%Y-%m-%d %H:%M:%S')} {trig['logger']}：{trig['line']}",
-         f"（{trig['label']}；對象：{objs}）",
          f"請查這件事：1. 原因（附出處） 2. 處理建議。資料夾裡的紀錄從 {start} 到 {end}。",
-         "", f"{PUSHED_FACTS_MARK}（程式整理的，可以直接引用）", "【事件的意思】（摘自調度系統的事件目錄）"]
+         "", f"{PUSHED_FACTS_MARK}（程式整理的，可以直接引用）", f"【為什麼推來】{trig['label']}；對象：{objs}",
+         "【事件的意思】（摘自調度系統的事件目錄）"]
         + [f"- {c}（{lv}；欄位 {fl}）：{mn}" for c, lv, fl, mn in explain(codes)]
         + ["", f"【對象在這段時間的紀錄】（程式從資料夾裡每一份紀錄找出寫到對象的行，照時間排；共 {len(lines)} 行）"]
         + [f"{fn}:{i}　{datetime.fromtimestamp(s, tz).strftime('%H:%M:%S.%f')[:-3]} [{lv}] {lg}：{msg}" for s, fn, i, lv, lg, msg in lines])

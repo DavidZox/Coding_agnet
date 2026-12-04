@@ -1233,7 +1233,7 @@ def main():
 
         def t_direct_items():
             # 沒有交辦、直接回答（框架討論紀錄第 2 節〈第 28 步：第四次量之後…（定案）〉）：使用者列了編號的項目時核對每一項都答了，漏了交回一次、
-            # 交回過照收；第 1 項裡縮排的 1. 2. 不算第 2 項；沒有編號的問題、時間與小數裡的點不算編號
+            # 交回過照收；第 1 項裡縮排的 1. 2. 不算第 2 項；句子中間提到項目的字不算答了（〈第七次量之後（定案）〉）；沒有編號的問題、時間與小數裡的點不算編號
             q = "tb2 停住了。請查這件事：1. 原因（附出處） 2. 處理建議。"
             part = "### 1. 原因\n安全模式：前方有障礙物。\n    1. 偵測到障礙物\n    2. 轉成安全模式"
             full = part + "\n\n### 2. 處理建議\n移開障礙物。"
@@ -1248,6 +1248,12 @@ def main():
             fake = FakeChat(main=[say(full)])
             turn(q, fake)
             assert len([c for c in fake.calls if c["role"] == "main"]) == 1, "都答了不交回"
+            promise = "我將針對 tb2 停住的事件進行分析，找出其原因並提供處理建議。"
+            fake = FakeChat(main=[say(promise), say(full)])
+            turn(q, fake)
+            mains = [c for c in fake.calls if c["role"] == "main"]
+            assert len(mains) == 2 and "第 1 項（原因（附出處））、第 2 項（處理建議）" in mains[1]["messages"][-1]["content"], "句子中間提到項目的字不算答了"
+            assert answers.unanswered(["原因（附出處）", "處理建議"], "原因（附出處）：A\n**處理建議**\n- B") == [], "標籤加冒號、粗體開頭的一行都算"
             fake = FakeChat(main=[say("安全模式：前方有障礙物。")])
             turn("tb2 為什麼停住？", fake)
             assert len([c for c in fake.calls if c["role"] == "main"]) == 1, "沒有編號的項目不核對"
