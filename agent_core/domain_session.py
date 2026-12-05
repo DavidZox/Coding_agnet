@@ -229,7 +229,7 @@ class DomainSession:
                 return self._end(job, "stopped", f"技能用了 {DOMAIN_STEPS_MAX} 次（上限）", "照做到的收尾")
             if job["turns"] >= DOMAIN_TURNS_MAX:
                 return self._end(job, "stopped", f"回了 {DOMAIN_TURNS_MAX} 輪還沒有回報（上限）", "照做到的收尾")
-            parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"])), parse_reply)
+            parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), must=self._must(job)), parse_reply)
             if parsed is None:
                 return self._end(job, "failed", "領域 session 的模型沒有回覆（或回覆不是 JSON）")
             job["turns"] += 1
@@ -273,7 +273,8 @@ class DomainSession:
         report；回報照 _problems 核對、帶著核對的結果收尾（狀態照舊是 stopped；不再交回修、不問程式寫的問句、不對照限制：沒有步數了）。
         回覆不是 JSON、state 不是 report 或沒有 answers 回 None（照做到的收尾）。"""
         self._tell(job, _s("cap_report", why=why), f"{why}：請它照做到的回報一次")
-        parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), states=("report",)), parse_reply)
+        parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), states=("report",), must=self._must(job)),
+                                parse_reply)
         if parsed is None:
             return None
         job["turns"] += 1
@@ -863,6 +864,12 @@ class DomainSession:
         n = int(m.group(1))
         return _s("why_ref_line", ref=ref, n=n, ids="、".join(f"#{r}" for r, _ in archives),
                   where="、".join(f"#{r} 裡 {p} 的第 {n} 行" for r, p in owners[:3]), cite=f"{owners[0][1]}:{n}")
+
+    @staticmethod
+    def _must(job):
+        """回報時一定要答的項目：附上了已知（系統推來的事件，pushed.py）時，要建議的項目——已知就是根據，schema 不給它查不到
+        （框架討論紀錄第 2 節〈第 28 步：分好已知量完之後（定案）〉）。其他交辦沒有。"""
+        return [k for k, it in enumerate(job["items"], 1) if answers.ADVICE.search(it)] if job.get("known") else []
 
     @staticmethod
     def _allowed(job):

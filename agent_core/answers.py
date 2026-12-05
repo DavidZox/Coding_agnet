@@ -29,7 +29,7 @@ _TEXT_CITE = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9_./-]*[A-Za-z0-9_]\.[A-
 _WORD = re.compile(r"[A-Za-z_][\w./-]*[\w]")
 # 要建議的項目（框架討論紀錄第 2 節〈第 28 步：第四次量之後…（定案）〉）：項目的字寫著要建議或要怎麼處理。只寫「怎麼處理」不算——
 # 也用來問程式的行為（收到某種輸入之後怎麼處理），要有「要／該」，或寫「建議」「怎麼辦」「對策」
-_ADVICE = re.compile(r"建議|[要該]怎麼處理|應該怎麼|怎麼辦|對策")
+ADVICE = re.compile(r"建議|[要該]怎麼處理|應該怎麼|怎麼辦|對策")
 # 使用者這一則列的編號項目（「1. 原因 2. 處理建議」）：編號在行首或空白、標點後面，後面不接數字（0.37、22.100 不算）
 _NUMBERED = re.compile(r"(?:^|(?<=[\s：:，,。；;（(]))(\d{1,2})[.．、](?!\d)[ \t]*")
 # 編號（dropped）：英數字用 - 或 _ 接起來的一段，最後一段有數字（XX-F23-B04、WP_0815、amr_07）；路徑與檔名裡的不算（前面接 / .、後面接 .副檔名）
@@ -270,8 +270,9 @@ def dropped(reported, answer, allowed=""):
 
 
 def answer_problems(items, answers, cited, allowed, source, unknown=None, known=False):
-    """answers 每一項的核對（G4 的步驟 7）→ {項目編號: [沒過的原因]}；全部過了是空的。查不到要寫原因；要建議的項目（_ADVICE）在別的項目
-    查到了時不收查不到（why_advice）、問題附上了已知時也不收（known：系統推來的事件，程式整理的事實就是根據，why_advice_known），答到時不要求出處、
+    """answers 每一項的核對（G4 的步驟 7）→ {項目編號: [沒過的原因]}；全部過了是空的。查不到要寫原因；要建議的項目（ADVICE）在別的項目
+    查到了時不收查不到（why_advice）、問題附上了已知時也不收（known：系統推來的事件，程式整理的事實就是根據，why_advice_known；schema 只給 answered，
+    文字開頭寫查不到的也交回），答到時不要求出處、
     名稱也不用在出處裡（建議是根據查到的事實提出的做法，事實的出處在別的項目；有寫出處的照樣核對寫法與在不在該在的地方）。
     items：要回答的項目；answers：parse 過的每一項 {item, status, text, refs}；cited(ref, text) → (種類, 對到的行, 那幾段的文字, 行號)，
     text 是這一項的回答（#N 加行號的兩種讀法照它選，archive_lines），種類是 line／id／unknown（不在該在的地方）／form（寫法看不懂）；allowed：本來就有的字（問題、項目、子目標），不核對；
@@ -286,16 +287,18 @@ def answer_problems(items, answers, cited, allowed, source, unknown=None, known=
             bad_why.append(why("why_missing"))
         elif a["status"] == "not_found":
             base = [j for j in found if j != k]
-            if _ADVICE.search(item) and base:     # 要建議的那一項：建議不是紀錄裡查得到的事實，別的項目查到了就根據它寫做法
+            if ADVICE.search(item) and base:     # 要建議的那一項：建議不是紀錄裡查得到的事實，別的項目查到了就根據它寫做法
                 bad_why.append(why("why_advice", base="、".join(f"第 {j} 項" for j in base)))
-            elif _ADVICE.search(item) and known:  # 系統推來的事件：附上的已知就是根據（框架討論紀錄第 2 節〈第 28 步：調度系統先分好已知與要查的（定案）〉）
+            elif ADVICE.search(item) and known:  # 系統推來的事件：附上的已知就是根據（框架討論紀錄第 2 節〈第 28 步：調度系統先分好已知與要查的（定案）〉）
                 bad_why.append(why("why_advice_known"))
             elif not a["text"]:                   # 查不到要寫理由
                 bad_why.append(why("why_no_reason"))
         else:
-            advice = bool(_ADVICE.search(item))
+            advice = bool(ADVICE.search(item))
             if not a["refs"] and not advice:
                 bad_why.append(why("why_no_refs"))
+            if advice and known and a["text"].lstrip().startswith("查不到"):    # schema 讓它只能 answered（schemas._answer 的 must），字還是寫查不到
+                bad_why.append(why("why_advice_known"))
             ids = [x for x in dict.fromkeys(_ARCHIVE_ID.findall(a["text"]))
                    if not re.search(rf"(?<![\w#]){re.escape(x)}(?!\d)", allowed or "")]
             if ids:          # 存檔的 #編號只寫在 refs；e4b 把規格書的編號寫成「#2」（框架討論紀錄第 26 輪）

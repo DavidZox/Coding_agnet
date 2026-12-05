@@ -127,8 +127,10 @@ def fill(params=None, args=None, thought="填表單"):
 
 
 def _items(fmt):
+    """回報的 schema 裡可以答的項目編號（照項目分開寫的 anyOf 也算，schemas._answer 的 must）。"""
     try:
-        return fmt["properties"]["answers"]["items"]["properties"]["item"]["enum"]
+        one = fmt["properties"]["answers"]["items"]
+        return sorted(k for row in one.get("anyOf", [one]) for k in row["properties"]["item"]["enum"])
     except (KeyError, TypeError):
         return []
 
@@ -1596,6 +1598,18 @@ def main():
             first = fake.session_msgs(0)[-1]["content"]
             assert "【已知】" in first and push["known"][0] in first and "【其他附上的】" in first and "要查：amr_07 為什麼停了" in first, first[:900]
             assert any(advice_back in c["messages"][-1]["content"] for c in fake.calls if c["role"] == "session"), "建議回查不到：交回一次"
+            # 建議由程式保證有答（框架討論紀錄第 2 節〈第 28 步：分好已知量完之後（定案）〉）：附上了已知時，回報的 schema 讓建議那一項只能是 answered、
+            # 文字至少幾個字；其他項目、其他交辦照舊
+            rows = {tuple(r["properties"]["item"]["enum"]): r["properties"] for r in
+                    next(c for c in fake.calls if c["role"] == "session")["format"]["properties"]["answers"]["items"]["anyOf"]}
+            assert rows[(2,)]["status"]["enum"] == ["answered"] and rows[(2,)]["text"]["minLength"] > 0, rows
+            assert rows[(1,)]["status"]["enum"] == ["answered", "not_found"] and "minLength" not in rows[(1,)]["text"], rows
+            plain = domain_session_schema(["repo_analysis"], 2)["properties"]["answers"]["items"]
+            assert "anyOf" not in plain and plain["properties"]["status"]["enum"] == ["answered", "not_found"], "其他交辦照舊"
+            said = answers.answer_problems(job["items"], [{"item": 1, "status": "not_found", "text": "沒寫", "refs": []},
+                                                          {"item": 2, "status": "answered", "text": "查不到，紀錄裡沒有建議", "refs": []}],
+                                           lambda ref, text="": ("unknown", [], [], []), "", "", known=True)
+            assert list(said) == [2] and advice_back in said[2][0], ("schema 只給 answered、字還是寫查不到：交回", said)
             reply = res["reply"]
             assert reply.startswith("【系統推來的事件】00:00:05 x.event：X_STOP robot=amr_07") and f"- {push['known'][0]}" in reply, reply
             assert "1. amr_07 為什麼停了（附出處）：查不到。紀錄裡沒有寫停的原因" in reply and "2. 處理建議：先把 amr_07 復歸再看" in reply, reply
@@ -2022,7 +2036,7 @@ def main():
                           "答到時不要求出處（寫了的照樣核對寫法）", t_advice),
                          ("沒有交辦直接回答：使用者列了編號的項目時核對每一項都答了，漏了交回一次、交回過照收；縮排的編號、沒有編號的問題不核對", t_direct_items),
                          ("系統推來的事件：不經過主 session、程式直接交辦（要查的那一題與處理建議）、回覆由程式組（已知照原文）、AI 答的那幾行另外交回；"
-                          "附上已知時建議不收查不到；確認關卡照 answer 回答；沒有要查的那一題不叫模型", t_pushed),
+                          "附上已知時建議由程式保證有答（schema 只給 answered、字開頭寫查不到交回）；確認關卡照 answer 回答；沒有要查的那一題不叫模型", t_pushed),
                          ("每一句都要有歸屬：「。」結尾的句子漏了，一輪的第一次交辦交回一次、補上就過、交回過照收、之後的交辦不核對（「?」在字中間的不算句尾；問句由程式放進項目）", t_cover),
                          ("交辦帶前文：附上一句與當時的回覆、算可以抄的原文、錨點帶使用者前面的話；第一句沒有前文", t_context),
                          ("交辦帶前文：長的存檔並照錨點提煉", t_context_long),

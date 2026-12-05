@@ -4,6 +4,7 @@ from .config import (DOMAIN_ANSWER_CHARS, DOMAIN_GOAL_CHARS, DOMAIN_ITEM_CHARS, 
 
 DOMAIN_REPLY_CHARS = 600         # 領域 session 每一輪的 reply（一句這一步在做什麼，回報時一句總結）
 DOMAIN_SKILL_CHARS = 80          # 領域 session 選的技能名稱
+DOMAIN_MUST_MIN_CHARS = 8        # 程式保證要答的項目（_answer 的 must）的回答至少幾個字
 
 
 def _text(n):
@@ -31,10 +32,17 @@ def _text(n):
 # （給使用者的回答可能比 2000 字長，Ollama 又不套用超過 2000 的上限；config 的說明）。
 
 
-def _answer(items):
-    p = {"item": {"type": "integer", "enum": list(range(1, items + 1))}, "status": {"type": "string", "enum": ["answered", "not_found"]},
-         "text": _text(DOMAIN_ANSWER_CHARS), "refs": {"type": "array", "items": _text(DOMAIN_ITEM_CHARS), "maxItems": DOMAIN_REFS_MAX}}
-    return {"type": "object", "properties": p, "required": list(p)}
+def _answer(items, must=()):
+    """answers 的一筆。must：程式知道一定答得出來的項目編號（系統推來的事件的建議：附上了已知就是根據；框架討論紀錄第 2 節〈第 28 步：分好已知量完之後
+    （定案）〉）——照項目分開寫（anyOf）：這幾項的 status 只有 answered、文字至少 DOMAIN_MUST_MIN_CHARS 個字，Ollama 的文法照它擋；其他項目照舊。"""
+    def one(nums, statuses, text):
+        p = {"item": {"type": "integer", "enum": nums}, "status": {"type": "string", "enum": statuses},
+             "text": text, "refs": {"type": "array", "items": _text(DOMAIN_ITEM_CHARS), "maxItems": DOMAIN_REFS_MAX}}
+        return {"type": "object", "properties": p, "required": list(p)}
+    free = [k for k in range(1, items + 1) if k not in must]
+    rows = ([one(free, ["answered", "not_found"], _text(DOMAIN_ANSWER_CHARS))] if free else []) \
+        + ([one(sorted(must), ["answered"], dict(_text(DOMAIN_ANSWER_CHARS), minLength=DOMAIN_MUST_MIN_CHARS))] if must else [])
+    return rows[0] if len(rows) == 1 else {"anyOf": rows}
 
 
 def _task_item():
@@ -65,15 +73,16 @@ def agent_reply_schema(tasks=False, items=0):
     return {"type": "object", "properties": props, "required": list(props)}
 
 
-def domain_session_schema(domains, items, states=("domains", "skill", "report")):
+def domain_session_schema(domains, items, states=("domains", "skill", "report"), must=()):
     """領域 session 每一輪的回覆（agent_core/domain_session.py，F4）：state 是三種之一——domains（選領域）、skill（用一個技能：只寫名稱，
     參數在下一輪的表單填，domain_form_schema）、report（回報）。欄位都要寫（用不到的寫空的），程式照 state 取用與核對；欄位的順序就是
-    生成的順序（先寫理由與狀態，最後一句 reply）。states：這一輪可以寫的 state（用到上限、請它照做到的回報時只有 report）。"""
+    生成的順序（先寫理由與狀態，最後一句 reply）。states：這一輪可以寫的 state（用到上限、請它照做到的回報時只有 report）；
+    must：回報時一定要答的項目（_answer）。"""
     props = {"thought": _text(REPLY_THOUGHT_CHARS),
              "state": {"type": "string", "enum": list(states)},
              "domains": {"type": "array", "items": {"type": "string", "enum": list(domains)}, "maxItems": max(1, len(domains))},
              "skill": _text(DOMAIN_SKILL_CHARS),
-             "answers": {"type": "array", "items": _answer(max(1, items)), "maxItems": max(1, items)},
+             "answers": {"type": "array", "items": _answer(max(1, items), must), "maxItems": max(1, items)},
              "reply": _text(DOMAIN_REPLY_CHARS)}
     return {"type": "object", "properties": props, "required": list(props)}
 
