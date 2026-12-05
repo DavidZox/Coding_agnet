@@ -193,9 +193,10 @@ def names(prefix, start):
 
 
 # ================================================================ 重排（supervisor → predictor → scheduler → adapter）
-def finish(r, no_map=None):
+def finish(r, no_map=None, held=None):
     """照時間處理 registry 的狀態變化：記 REG_ROBOT_STATUS（離線記 REG_ROBOT_OFFLINE），/fleet_states（在線、running 的車）變了就重排。
-    no_map＝地圖讀不到的那一段（predictor 沒有站、scheduler 不發布、adapter 用保底速度）：{"detail": …}。"""
+    no_map＝地圖讀不到的那一段（predictor 沒有站、scheduler 不發布、adapter 用保底速度）：{"detail": …}。
+    held＝{機器人: 秒}：從那時起被排程壓住的車（第 9 件：讓停著的車，限速 0% 由那一件自己記）——之後重排時不再給它隨機的衝突與限速。"""
     running, speed, fallback, unknown, sup = set(), {}, {}, set(), "MONITORING"
     for t, robot, prev, nxt in sorted(r.changes):
         if nxt == "OFFLINE":
@@ -236,9 +237,10 @@ def finish(r, no_map=None):
             continue
         r.ev(t + 0.65, "info", "predictor", "PRD_PLAN_PUBLISHED", robots=now, stamp_ms=stamp, request=req)
         conflicts = []
-        if len(now) >= 2 and r.rng.random() < 0.45:
+        free = [rb for rb in now if t < (held or {}).get(rb, 1e18)]          # 被壓住的車不參加隨機的衝突
+        if len(free) >= 2 and r.rng.random() < 0.45:
             for _ in range(r.rng.choice((1, 1, 2))):
-                a, b = r.rng.sample(now, 2)
+                a, b = r.rng.sample(free, 2)
                 conflicts.append((a, b))
                 r.ev(t + 0.7, "info", "scheduler", "SCH_CONFLICT", robot=a, resource=r.rng.choice(WORK), action=r.rng.choice(("L1", "L2", "L3")),
                      delay_ms=r.rng.randrange(800, 9000), kind=r.rng.choice(("same", "same", "head_on")), other=b)
@@ -253,6 +255,8 @@ def finish(r, no_map=None):
             if rb in fallback:
                 r.ev(t + 0.79, "info", "adapter", "ADP_FALLBACK_END", robot=rb, reason=fallback.pop(rb))
                 speed.pop(rb, None)
+            if t >= (held or {}).get(rb, 1e18):        # 被壓住的車：限速照那一件記的（0%），重排不改
+                continue
             pct = 100.0 if rb not in {a for a, _ in conflicts} else float(r.rng.randrange(45, 90))
             if speed.get(rb) != pct:
                 r.ev(t + 0.8, "info", "adapter", "ADP_SPEED_CHANGED", robot=rb, pct=pct, prev=speed.get(rb), edge=r.rng.choice(EDGES),
@@ -729,7 +733,7 @@ def inc_blocked_by_parked():
     for k in range(1, 6):
         if held + 60 * k < tq:
             r.line(held + 60 * k, "info", "task_agent", f"仍在等待放行（{60 * k} 秒，2->9）", robot="tb3")
-    finish(r)
+    finish(r, held={"tb3": held})
     snap = snapshot(r, tq, robots={"tb3": {"item_id": item3, "package_id": pkg3, "target_station": "13", "item_confirmed": True,
                                            "item_stage": "confirmed", "activity": "stalled", "stall_reason": "no_progress",
                                            "stalled_since": r.wall(stall).timestamp(), "blocked": True},

@@ -50,6 +50,7 @@ def main():
         turns.append({"user": sc["pushed"]["event"], "steps": [{"thought": "", "reply": res["reply"], "action": None, "valid": True}],
                       "tool_calls": domain_calls.job_steps(res["job"]), "guards": len(res["asked"]), "hit_step_limit": False,
                       "known": sc["pushed"]["known"], "answers_text": res["answers"],     # 已知（程式放的）與 AI 答的那幾行分開記（評測另算 AI 的部分）
+                      "plan": res["plan"], "directions": res["directions"],              # 方向清單的存檔與查過的每一個方向
                       "main_calls": 0, "side_calls": len(all_perf), "seconds": round(time.time() - started, 1)})
         replies.append(res["reply"])
     for spec in sc.get("turns") or []:

@@ -1,5 +1,5 @@
 """給 Ollama format= 的 JSON schema：主對話回覆、領域 session 的回覆、滾動摘要、工具摘要、提煉、第 1 級修正。"""
-from .config import (DOMAIN_ANSWER_CHARS, DOMAIN_GOAL_CHARS, DOMAIN_ITEM_CHARS, DOMAIN_ITEMS_MAX, DOMAIN_REFS_MAX,
+from .config import (DIRECTION_CHARS, DOMAIN_ANSWER_CHARS, DOMAIN_GOAL_CHARS, DOMAIN_ITEM_CHARS, DOMAIN_ITEMS_MAX, DOMAIN_REFS_MAX,
                      REPLY_ARGS_CHARS, REPLY_COMMAND_CHARS, REPLY_THOUGHT_CHARS, SCHEMA_MAX_CHARS)
 
 DOMAIN_REPLY_CHARS = 600         # 領域 session 每一輪的 reply（一句這一步在做什麼，回報時一句總結）
@@ -84,6 +84,13 @@ def domain_session_schema(domains, items, states=("domains", "skill", "report"),
              "skill": _text(DOMAIN_SKILL_CHARS),
              "answers": {"type": "array", "items": _answer(max(1, items), must), "maxItems": max(1, items)},
              "reply": _text(DOMAIN_REPLY_CHARS)}
+    return {"type": "object", "properties": props, "required": list(props)}
+
+
+def directions_schema(n):
+    """系統推來的事件的方向清單（agent_core/pushed.py，乾淨的 session）：最多 n 個方向——question：附上的紀錄還沒回答的問題，where：要去哪裡查。"""
+    row = {"type": "object", "properties": {"question": _text(DIRECTION_CHARS), "where": _text(DIRECTION_CHARS)}, "required": ["question", "where"]}
+    props = {"directions": {"type": "array", "items": row, "maxItems": n}}
     return {"type": "object", "properties": props, "required": list(props)}
 
 

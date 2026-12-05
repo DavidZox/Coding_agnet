@@ -39,6 +39,7 @@
 
     python3 evals/domain/selftest.py
 """
+import glob
 import json
 import os
 import re
@@ -136,20 +137,23 @@ def _items(fmt):
 
 
 class FakeChat:
-    """假的 ollama.chat：照 format 的欄位分角色（主 session、領域 session（每一輪的決定與參數表單）、第 1 級修正、其他＝提煉與摘要），
-    各自依序取劇本；一則可以是函式（看對話決定回什麼），或 "RAW:" 開頭的字串（原樣回，測回覆不是 JSON）。"""
+    """假的 ollama.chat：照 format 的欄位分角色（主 session、領域 session（每一輪的決定與參數表單）、第 1 級修正、系統推來的事件列方向（plan）、
+    其他＝提煉與摘要），各自依序取劇本；一則可以是函式（看對話決定回什麼），或 "RAW:" 開頭的字串（原樣回，測回覆不是 JSON）。"""
 
-    def __init__(self, main=(), session=()):
-        self.q = {"main": list(main), "session": list(session)}
+    def __init__(self, main=(), session=(), plan=()):
+        self.q = {"main": list(main), "session": list(session), "plan": list(plan)}
         self.calls = []
 
     def __call__(self, model=None, messages=None, format=None, **kw):
         props = set((format or {}).get("properties", {})) if isinstance(format, dict) else set()
         form = props in ({"thought", "params"}, {"thought", "args"})
-        role = ("fix" if "fixable" in props else "session" if "state" in props or form else "main" if "action" in props else "other")
+        role = ("fix" if "fixable" in props else "plan" if "directions" in props else "session" if "state" in props or form
+                else "main" if "action" in props else "other")
         self.calls.append({"role": role, "format": format, "messages": messages})
         if role == "fix":
             data = {"reason": "（測試）不修", "fixable": False, "args": []}
+        elif role == "plan" and not self.q["plan"]:      # 列方向的乾淨 session：劇本沒寫就是列不出方向
+            data = {"directions": []}
         elif role == "other":
             data = {"answer": "（摘要）", "facts": [], "errors": [], "not_covered": "無", "suggested_questions": [], "index_hint": "（摘要）",
                     "related_records": [], "overview": "（摘要）", "key_progress": [], "results_and_errors": [], "user_preferences": [],
@@ -1626,6 +1630,41 @@ def main():
             rec = domain_calls.job_steps({"steps": []})
             assert rec == [], rec
 
+        def t_pushed_directions():
+            # 方向清單接在系統推來的事件上（框架討論紀錄第 2 節〈第 28 步：第 9 件量完之後（定案）〉，(甲)）：交辦之前乾淨的 session 列方向（存檔），程式照編號
+            # 一個一個交辦（子目標是那個方向、項目是方向的問題與處理建議、問題裡寫這一次查的方向），查到就停、查不到換下一個；回覆列查過的方向與結果
+            push = {"event": "00:00:05 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
+                    "known": ["pkg/mod.py:1　00:00:01 [WARN] x.event：X_STOP robot=amr_07"], "facts": "【其他附上的】pkg/use.py 呼叫 alpha"}
+            dirs = [{"question": "alpha 是不是改了", "where": "pkg/mod.py"}, {"question": "呼叫 alpha 的地方是不是改了", "where": "pkg/use.py"}]
+            fake = FakeChat(plan=[{"directions": dirs}])         # 領域 session 照預設：每一項都查不到
+            ollama.chat = fake
+            res = agent.investigate(push)
+            assert [c["role"] for c in fake.calls][0] == "plan" and not [c for c in fake.calls if c["role"] == "main"], "先列方向、不經過主 session"
+            assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, False), (2, False)], ("查不到換下一個", res["directions"])
+            store = JobStore(os.path.join(tmp, "logs", "domain_jobs"))
+            jobs = [store.load(d["job"]) for d in res["directions"]]
+            assert [(j["goal"], j["items"]) for j in jobs] == [(d["question"], [f"{d['question']}（附出處）", "處理建議"]) for d in dirs], [j["items"] for j in jobs]
+            firsts = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "session"]
+            assert any("【這一次查的方向】第 2 個：呼叫 alpha 的地方是不是改了（查：pkg/use.py）" in m for m in firsts), "問題裡寫這一次查的方向"
+            assert "【查過的方向】\n1. alpha 是不是改了（查：pkg/mod.py）——查不到\n2. 呼叫 alpha 的地方是不是改了（查：pkg/use.py）——查不到" in res["reply"], res["reply"]
+            assert f"- {push['known'][0]}" in res["reply"] and res["answers"] in res["reply"]
+            saved = json.load(open(sorted(glob.glob(os.path.join(tmp, "logs", "plan_jobs", "*", "job.json")))[-1], encoding="utf-8"))
+            assert saved["directions"] == dirs and saved["ask"] == push["ask"], saved
+            # 第 1 個方向查到：停，第 2 個不查
+            fake = FakeChat(plan=[{"directions": dirs}],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"def alpha" pkg'),
+                                     ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"]),
+                                                           (2, "answered", "照舊使用 alpha", [])], reply="找到了")])
+            ollama.chat = fake
+            res = agent.investigate(push)
+            assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, True)], ("查到就停", res["directions"])
+            assert "1. alpha 是不是改了（查：pkg/mod.py）——查到" in res["reply"] and "定義在 pkg/mod.py 第 1 行" in res["reply"], res["reply"]
+            # 列不出方向：照要查的那一題交辦，不列查過的方向
+            fake = FakeChat()
+            ollama.chat = fake
+            res = agent.investigate(push)
+            assert len(res["directions"]) == 1 and res["directions"][0]["question"] == push["ask"] and "【查過的方向】" not in res["reply"], res["directions"]
+
         def t_context_dropped():
             # 背景與限制不是使用者的原話的由程式拿掉、不交回（框架討論紀錄第 33 輪的 V1）：填的「無」、自己整理的經過拿掉，交辦照收；job 只記原話的
             # 那幾則（領域 session 看不到背景與限制，第 36 輪）；拿掉的記在 job 與評測的紀錄。歸屬只算原話的：改寫的限制拿掉之後，那一段照樣算沒放進任何一欄
@@ -2037,6 +2076,8 @@ def main():
                          ("沒有交辦直接回答：使用者列了編號的項目時核對每一項都答了，漏了交回一次、交回過照收；縮排的編號、沒有編號的問題不核對", t_direct_items),
                          ("系統推來的事件：不經過主 session、程式直接交辦（要查的那一題與處理建議）、回覆由程式組（已知照原文）、AI 答的那幾行另外交回；"
                           "附上已知時建議由程式保證有答（schema 只給 answered、字開頭寫查不到交回）；確認關卡照 answer 回答；沒有要查的那一題不叫模型", t_pushed),
+                         ("系統推來的事件的方向清單（甲）：先由乾淨的 session 列方向（存檔）、程式照編號一個一個交辦（子目標是方向、問題裡寫這一次查的方向）、"
+                          "查到就停、查不到換下一個、回覆列查過的方向與結果；列不出方向時照要查的那一題", t_pushed_directions),
                          ("每一句都要有歸屬：「。」結尾的句子漏了，一輪的第一次交辦交回一次、補上就過、交回過照收、之後的交辦不核對（「?」在字中間的不算句尾；問句由程式放進項目）", t_cover),
                          ("交辦帶前文：附上一句與當時的回覆、算可以抄的原文、錨點帶使用者前面的話；第一句沒有前文", t_context),
                          ("交辦帶前文：長的存檔並照錨點提煉", t_context_long),

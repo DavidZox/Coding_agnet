@@ -103,7 +103,7 @@ def run_one(q, args, src_root, out_dir):
         r["answers"] = [{"answers": st.get("answers"), "problems": st.get("answer_problems")} for st in turn.get("steps") or [] if "answers" in st]
         r["claim_nudges"] = turn.get("claim_nudges", 0)
         if "known" in turn:             # 系統推來的事件：已知（程式放的）與 AI 答的那幾行（evals/incidents/run.py 另算 AI 的部分）
-            r["known"], r["answers_text"] = turn["known"], turn["answers_text"]
+            r["known"], r["answers_text"], r["directions"] = turn["known"], turn["answers_text"], turn.get("directions")
         return r
     finally:
         if os.path.isdir(os.path.join(tmp, "logs")):

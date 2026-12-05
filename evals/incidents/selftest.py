@@ -168,6 +168,8 @@ def t_build_and_design():
         assert len(conflict) >= 3 and slow and len(stall) == 1 and stall[0] - slow[0] >= 29.99, (len(conflict), slow, stall)
         assert any(m.startswith("SUP_PREDICT_REQUEST reason=occupancy") and "static=tb4" in m for *_, m in rows), "停著的車變了：帶 tb4 重新請求"
         assert not any(m.startswith("RSM_STALLED robot=tb4") for *_, m in rows), "tb4 沒有停滯（沒有工作的 STANDBY 不算）"
+        after = [m for t, _, _, m in rows if t > slow[0] and "robot=tb3" in m and m.startswith(("ADP_SPEED_CHANGED", "SCH_CONFLICT"))]
+        assert all(m.startswith("SCH_CONFLICT") and "kind=static other=tb4" in m for m in after), ("被壓住之後重排不改 tb3 的限速、不給隨機的衝突", after)
         # 正常的那幾件：有車停下（離開計畫）時 adapter 用保底速度、reason=left，跟 inc08 的 no_plan 分得開
         assert any("ADP_FALLBACK_START" in m and "reason=left" in m for *_, m in got["inc01_no_handshake"][0])
     finally:

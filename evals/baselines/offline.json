@@ -20,9 +20,9 @@
   "total": 9
  },
  "domain_selftest": {
-  "label": "第 28 步：調度系統先分好已知與要查的（拿掉 t_pushed_facts、t_directions、t_direct，加 t_pushed）（2026-12-05）",
-  "passed": 57,
-  "total": 57
+  "label": "第 28 步：方向清單（甲）（加 t_pushed_directions）（2026-12-05）",
+  "passed": 58,
+  "total": 58
  },
  "edg_selftest": {
   "label": "第 58 輪（續）（第 1 級修正拿掉整個包在一對引號裡的新參數的引號）（2026-11-30）",

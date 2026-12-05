@@ -215,6 +215,11 @@ REPLY_ARGS_CHARS = 2000
 DOMAIN_INDEX_NAME = "DOMAIN.md"
 # 交辦的結果（報告、要確認的事）的開頭：程式整理好的，不再交給提煉（protocol.is_exempt_result）
 DOMAIN_RESULT_HEAD = "[PASS] 🗺️ "
+# 系統推來的事件的方向清單（第 28 步，使用者的想法；框架討論紀錄第 2 節〈第 28 步：第 9 件量完之後（定案）〉）：交辦之前乾淨的 session 列出最多 DIRECTIONS_MAX
+# 個方向（附上的紀錄還沒回答的問題、要去哪裡查），程式照編號一個一個交辦（agent_core/pushed.py）；存檔在 logs/plan_jobs/
+DIRECTIONS_MAX = 3
+DIRECTION_CHARS = 200
+PLAN_JOBS_DIRNAME = "plan_jobs"
 # 交辦時的欄位上限（schema 的長度與項目數；資源的上限）
 DOMAIN_GOAL_CHARS = 300
 DOMAIN_ITEM_CHARS = 120
