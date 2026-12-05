@@ -386,8 +386,8 @@ python3 evals/incidents/run.py --rescore evals/results/<結果目錄>      # 不
 agent 讀不到。每一件一個資料夾：rosout.log（toolkit 錄的格式；其他機器人照常做事的事件也在裡面）、events.csv（資料庫的匯出，欄位照 analytics.events）、
 resources.json（問的當下 GET /api/resources 的回應）、robot_<機器人>.log（機器人那一側，有的才有）。機器人與站點是假的（tb1～tb5、數字的站），不用真的地圖。
 
-8 件：沒回交握（機器人端的 TaskAgent 當掉）、指定的車離線、站點被占、confirm 沒送到（保留組）、回報故障、安全停止太久、定位不到（保留組）、
-新地圖的 .geojson 不在（全部的車用保底速度）。自我測試檢查值的寫法（`fmt`，照調度系統的 event_log.format_value）、每一行 toolkit 讀得了、
+9 件：沒回交握（機器人端的 TaskAgent 當掉）、指定的車離線、站點被占、confirm 沒送到（保留組）、回報故障、安全停止太久、定位不到（保留組）、
+新地圖的 .geojson 不在（全部的車用保底速度）。第 9 件原因不在觸發對象身上：tb4 的工作包被網頁取消、停在通道上的 9 號點，tb3 一直讓它（排程遇到停著的車一律是有計畫的那一台讓）、判停滯——推來的是 tb3，推的內容只帶 tb3 的紀錄（tb4 只出現在排程衝突的 other），要自己去查 tb4。自我測試檢查值的寫法（`fmt`，照調度系統的 event_log.format_value）、每一行 toolkit 讀得了、
 events.csv 跟事件行一一對上、resources.json 的形狀、時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）、證據在紀錄裡、產生兩次一樣、
 不清掉不是自己產生的資料夾；量測的題目與計分（照答案寫的回覆過、只寫原因或只寫處理的不過、碰到確認關卡不過）。
 

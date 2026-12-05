@@ -1,5 +1,5 @@
 {
- "_說明": "調度系統（fih_rmf_system 2fc5e44e）docs/specs/overview.md 的事件目錄（SYS-D17）摘錄：每個代碼的等級、欄位、什麼時候寫（去掉修改紀錄的日期與編號）。只收模擬的事件資料用得到的代碼。推給 agent 時，觸發的事件與對象紀錄裡出現的事件附上這裡的說明（triggers.prompt）。實際使用時改成從系統自己的文件讀。",
+ "_說明": "調度系統（fih_rmf_system 2fc5e44e）docs/specs/overview.md 的事件目錄（SYS-D17）摘錄：每個代碼的等級、欄位、什麼時候寫（去掉修改紀錄的日期與編號）。只收模擬的事件資料用得到的代碼。推給 agent 時，觸發的事件與對象紀錄裡出現的事件附上這裡的說明（triggers.push）。實際使用時改成從系統自己的文件讀。",
  "codes": {
   "ADP_FALLBACK_END": {
    "level": "INFO",
@@ -105,6 +105,11 @@
    "level": "INFO",
    "fields": "item、robot、package、station、index",
    "meaning": "完成回報對上目前這一站"
+  },
+  "ORC_PACKAGE_CANCELLED": {
+   "level": "INFO",
+   "fields": "package",
+   "meaning": "工作包被刪除；執行中的是取消（留在清單、標 CANCELLED）"
   },
   "ORC_PACKAGE_DONE": {
    "level": "INFO",
@@ -230,6 +235,11 @@
    "level": "INFO／WARN",
    "fields": "prev、next、reason",
    "meaning": "全隊狀態改變：換上計畫進 MONITORING 是 INFO（reason=plan）；要重排是 WARN（composition、strike_limit），停著的車變了是 INFO，L3 待避到期是 INFO"
+  },
+  "WEB_PACKAGE_CANCEL": {
+   "level": "INFO",
+   "fields": "package",
+   "meaning": "網頁要求刪除工作包"
   },
   "WEB_PACKAGE_SENT": {
    "level": "INFO",

@@ -156,6 +156,18 @@ def t_build_and_design():
         assert any(m.startswith("PRD_STARTED stations=0 edges=0") for *_, m in rows)
         assert any(m.startswith("SCH_MAP_ERROR") for *_, m in rows) and not any(m.startswith("SCH_PLAN_PUBLISHED") for *_, m in rows)
         assert any(m.startswith("ADP_FALLBACK_START") and "reason=no_plan" in m for *_, m in rows)
+        # inc09（原因不在觸發對象身上）：tb4 的工作包被網頁取消之後停在 9、STANDBY；之後 tb3 每一輪都讓停著的 tb4（kind=static）、限速 0%，
+        # 沒前進 30 秒才判停滯（no_progress）；tb4 從頭到尾沒有停滯（觸發的是 tb3）
+        rows = got["inc09_blocked_by_parked"][0]
+        cancel = _times(rows, lambda lg, m: m.startswith("DST_ROBOT_RELEASED robot=tb4") and "reason=cancelled" in m)
+        standby = _times(rows, lambda lg, m: m == "REG_ROBOT_STATUS robot=tb4 prev=RUNNING next=STANDBY")
+        conflict = _times(rows, lambda lg, m: m.startswith("SCH_CONFLICT robot=tb3") and "kind=static other=tb4" in m)
+        slow = _times(rows, lambda lg, m: m.startswith("ADP_SPEED_CHANGED robot=tb3 pct=0"))
+        stall = _times(rows, lambda lg, m: m.startswith("RSM_STALLED robot=tb3") and "reason=no_progress" in m)
+        assert len(cancel) == 1 and standby and standby[0] > cancel[0] and conflict and conflict[0] > standby[0], (cancel, standby, conflict)
+        assert len(conflict) >= 3 and slow and len(stall) == 1 and stall[0] - slow[0] >= 29.99, (len(conflict), slow, stall)
+        assert any(m.startswith("SUP_PREDICT_REQUEST reason=occupancy") and "static=tb4" in m for *_, m in rows), "停著的車變了：帶 tb4 重新請求"
+        assert not any(m.startswith("RSM_STALLED robot=tb4") for *_, m in rows), "tb4 沒有停滯（沒有工作的 STANDBY 不算）"
         # 正常的那幾件：有車停下（離開計畫）時 adapter 用保底速度、reason=left，跟 inc08 的 no_plan 分得開
         assert any("ADP_FALLBACK_START" in m and "reason=left" in m for *_, m in got["inc01_no_handshake"][0])
     finally:
@@ -224,7 +236,8 @@ def t_questions_and_scoring():
 EXPECTED_TRIGGERS = {"inc01_no_handshake": ("DST_AUTH_TIMEOUT", "tb4"), "inc02_offline_assigned": ("REG_ROBOT_OFFLINE", "tb5"),
                      "inc03_station_occupied": ("DST_ROBOT_RELEASED", "tb2"), "inc04_confirm_lost": ("RSM_STALLED", "tb3"),
                      "inc05_robot_fail": ("REG_ROBOT_STATUS", "tb1"), "inc06_safety_stop": ("RSM_STALLED", "tb2"),
-                     "inc07_unlocated": ("RSM_UNLOCATED", "tb3"), "inc08_map_missing": ("PRD_MAP_ERROR", None)}
+                     "inc07_unlocated": ("RSM_UNLOCATED", "tb3"), "inc08_map_missing": ("PRD_MAP_ERROR", None),
+                     "inc09_blocked_by_parked": ("RSM_STALLED", "tb3")}
 
 
 def _ev(sec, code, **fields):
@@ -291,6 +304,13 @@ def t_triggers():
         for name, want in (("inc01_no_handshake", "process has died"), ("inc03_station_occupied", "站點作業還沒完成"), ("inc06_safety_stop", "HOLD")):
             body = ans_of(out, name)["trigger"]["push"]["facts"].split("【對象在這段時間的其他紀錄】")[1]
             assert any(ln.startswith("robot_") and want in ln for ln in body.split("\n")), (name, want)
+        # 原因不在觸發對象身上（inc09）：推的內容只帶 tb3 的紀錄，證據（tb4 的取消、停下、它自己的 log）一行都不在已知與其他附上的裡；
+        # tb4 只出現在排程衝突與請求的 static 裡
+        ans = ans_of(out, "inc09_blocked_by_parked")
+        push = ans["trigger"]["push"]
+        shown = push["known"] + push["facts"].split("\n")
+        assert not any(p["file"] in ("*", ln.split(":")[0]) and all(t in ln for t in p["all"]) for p in ans["proof"] for ln in shown), "證據不在推的內容裡"
+        assert any("other=tb4" in ln for ln in shown) and push["ask"] == "tb3 為什麼停在 2->9（no_progress）", push["ask"]
         # 事件本身就是原因的那幾件：證據都在已知裡（程式找得到）；原因在機器人那一側的：證據不在已知裡（要 AI 找）
         for name, inside in (("inc02_offline_assigned", True), ("inc08_map_missing", True), ("inc01_no_handshake", False), ("inc05_robot_fail", False)):
             ans = ans_of(out, name)
@@ -433,8 +453,8 @@ def t_judge():
 
 def main():
     tests = [("值的寫法照 event_log.format_value；事件行讀回欄位", t_format),
-             ("產生 8 件：toolkit 讀得了、事件行的寫法、events.csv 對上事件行、resources.json 的形狀、證據在紀錄裡、保留組 2 件；"
-              "時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）", t_build_and_design),
+             ("產生 9 件：toolkit 讀得了、事件行的寫法、events.csv 對上事件行、resources.json 的形狀、證據在紀錄裡、保留組 2 件；"
+              "時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）；第 9 件停著的車擋路（原因不在觸發對象身上）", t_build_and_design),
              ("產生兩次一模一樣；不清掉不是自己產生的資料夾", t_deterministic_and_safe),
              ("量測：題目從 answers 讀、問題後面接那一句（推來的事件帶 push、情境不跑主對話）；關鍵字轉成真實專案評測的 items、用它的計分（少一個關鍵字、碰到確認關卡都不過）；"
               "統計讀了哪些檔案、查了哪些即時的系統", t_questions_and_scoring),

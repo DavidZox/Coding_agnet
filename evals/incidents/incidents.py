@@ -666,6 +666,93 @@ def inc_map_missing():
 
 
 # 真正原因的證據（判對錯用）：回覆的出處（檔案:行號、#編號）引用到其中一種就算找到——file 是檔名（* 是任何一份），all 是那一行都要有的字
+def inc_blocked_by_parked():
+    """原因不在觸發對象身上（框架討論紀錄第 2 節〈第 28 步：建議由程式保證有答量完之後（定案）〉）：tb4 的 WP_K61 在半路被網頁取消，tb4 就停在
+    通道上的 9 號點（STANDBY、沒有工作），成了停著的車（RM 的靜態佔用）；tb3 的 WP_K63 路線要經過 9，排程遇到停著的車一律是有計畫的那一台讓
+    （SCH_CONFLICT kind=static other=tb4），一直被延後、沒前進超過 30 秒判停滯（no_progress）。推來的是 tb3，原因在 tb4。"""
+    r = Run(datetime(2026, 11, 27, 10, 20, 0, tzinfo=TZ), 2809)
+    tq = 420.0
+    background(r, ("tb1", "tb2", "tb5"), 2, tq - 40, names("H", 11), avoid=("13", "17"))
+    # tb4：WP_K61 去 17 站（經過 2->9->4），走到 9 時網頁取消
+    run4 = f"{r.rng.getrandbits(32):08x}"
+    pkg4, item4 = "WP_K61", r.item_id("WP_K61", 0, 1, run4)
+    t = 60.0
+    send(r, t, pkg4, ["17", "12"])
+    receive(r, t + 0.5, item4, pkg4, "17")
+    r.ev(t + 2.0, "info", "distribute", "DST_TASK_ASSIGNED", task=item4, robot="tb4", mode="auto")
+    r.ev(t + 2.05, "info", "resource_monitor", "RSM_STATION_GRANTED", robot="tb4", resource="17", item=item4, waited_sec=0.0, reason="free")
+    handshake(r, t + 3.0, item4, "tb4", "17")
+    r.status(t + 4.0, "tb4", "STANDBY", "RUNNING")
+    cancel = t + 23.0
+    r.ev(cancel, "info", "fastapi_resource_bridge", "WEB_PACKAGE_CANCEL", package=pkg4)
+    r.ev(cancel + 0.05, "info", "orchestrtor", "ORC_PACKAGE_CANCELLED", package=pkg4)
+    r.ev(cancel + 0.3, "info", "distribute", "DST_ROBOT_RELEASED", robot="tb4", task=item4, reason="cancelled")
+    r.ev(cancel + 0.35, "info", "resource_monitor", "RSM_GRANT_DROPPED", robot="tb4", resource="17", item=item4, reason="withdrawn")
+    r.line(cancel + 0.4, "info", "task_agent", f"收到取消（task_id={item4}），停止導航，停在目前的位置（9）", robot="tb4")
+    r.status(cancel + 0.6, "tb4", "RUNNING", "STANDBY")
+    for k in range(1, 7):
+        if cancel + 60 * k < tq:
+            r.line(cancel + 60 * k, "info", "task_agent", "待命中：沒有工作（位置 9）", robot="tb4")
+    # 停著的車變了：supervisor 帶著 tb4 重新請求（occupancy）
+    r.n_req += 1
+    r.ev(cancel + 1.6, "info", "supervisor", "SUP_PREDICT_REQUEST", reason="occupancy", robots=["tb1", "tb2", "tb5"], static=["tb4"],
+         request=f"{r.req_id}-{r.n_req}")
+    # tb3：WP_K63 去 13 站，路線經過 9
+    run3 = f"{r.rng.getrandbits(32):08x}"
+    pkg3, item3 = "WP_K63", r.item_id("WP_K63", 0, 1, run3)
+    t = 150.0
+    send(r, t, pkg3, ["13", "18"])
+    receive(r, t + 0.5, item3, pkg3, "13")
+    r.ev(t + 2.0, "info", "distribute", "DST_TASK_ASSIGNED", task=item3, robot="tb3", mode="auto")
+    r.ev(t + 2.05, "info", "resource_monitor", "RSM_STATION_GRANTED", robot="tb3", resource="13", item=item3, waited_sec=0.0, reason="free")
+    handshake(r, t + 3.0, item3, "tb3", "13")
+    r.status(t + 4.0, "tb3", "STANDBY", "RUNNING")
+    r.work["tb3"] = [{"item": item3, "package": pkg3, "station": "13", "assigned": t + 2.0, "confirmed": t + 3.5, "running": t + 4.0, "done": 1e9}]
+    held = t + 12.0          # 開到 2->9，排程要它讓停著的 tb4：限速降到 0、一直被延後
+    rounds, k = [held], held
+    while k + 62.0 < tq:
+        k += 62.0
+        rounds.append(k)
+    for n, at in enumerate(rounds):
+        if n:
+            r.ev(at - 0.2, "warn", "supervisor", "SUP_STATE", prev="MONITORING", next="RESCHEDULE_TRIGGER", reason="strike_limit")
+            r.n_req += 1
+            r.ev(at - 0.15, "info", "supervisor", "SUP_PREDICT_REQUEST", reason="strike_limit", robots=["tb1", "tb2", "tb3", "tb5"], static=["tb4"],
+                 request=f"{r.req_id}-{r.n_req}")
+        r.ev(at, "info", "scheduler", "SCH_CONFLICT", robot="tb3", resource="9", action="L1", delay_ms=60000, kind="static", other="tb4")
+        if n:
+            r.ev(at + 0.05, "info", "supervisor", "SUP_STATE", prev="RESCHEDULE_TRIGGER", next="MONITORING", reason="plan")
+    r.ev(held + 0.1, "info", "adapter", "ADP_SPEED_CHANGED", robot="tb3", pct=0.0, prev=100.0, edge="2->9", limit_mps=0.0, stop=False)
+    r.line(held + 0.3, "info", "task_agent", "限速 0%（2->9）：等待放行", robot="tb3")
+    stall = held + 30.4
+    r.ev(stall, "warn", "resource_monitor", "RSM_STALLED", robot="tb3", resource="2->9", reason="no_progress")
+    for k in range(1, 6):
+        if held + 60 * k < tq:
+            r.line(held + 60 * k, "info", "task_agent", f"仍在等待放行（{60 * k} 秒，2->9）", robot="tb3")
+    finish(r)
+    snap = snapshot(r, tq, robots={"tb3": {"item_id": item3, "package_id": pkg3, "target_station": "13", "item_confirmed": True,
+                                           "item_stage": "confirmed", "activity": "stalled", "stall_reason": "no_progress",
+                                           "stalled_since": r.wall(stall).timestamp(), "blocked": True},
+                                   "tb4": {"activity": "idle"}},
+                    items=[{"item_id": item3, "package_id": pkg3, "station": "13", "robot_id": "tb3", "held": True, "confirmed": True,
+                            "stage": "confirmed", "requested_at": r.wall(151).timestamp(), "priority": 0}],
+                    occupancies={"tb4": [{"robot_id": "tb4", "kind": "node", "resource_id": "9", "edge_ids": [], "basis": "standby",
+                                          "confirmed": True, "since": r.wall(cancel + 0.6).timestamp()}],
+                                 "tb3": [{"robot_id": "tb3", "kind": "edge", "resource_id": "2->9", "edge_ids": ["2->9"], "basis": "on_edge",
+                                          "confirmed": True, "since": r.wall(held).timestamp()}]})
+    return r, tq, snap, {
+        "question": f"tb3 停在 2->9 很久，{pkg3} 一直沒完成，原因是什麼？要怎麼處理？",
+        "robots": ["tb3", "tb4"], "package": pkg3,
+        "cause": f"tb4 的 {pkg4} 在 10:21:23 被網頁取消（WEB_PACKAGE_CANCEL、ORC_PACKAGE_CANCELLED、DST_ROBOT_RELEASED robot=tb4 reason=cancelled），tb4 就停在"
+                 "通道上的 9 號點（STANDBY、沒有工作，機器人端：收到取消、停在目前的位置）；tb3 的路線經過 9，排程照規則讓停著的車（SCH_CONFLICT robot=tb3 "
+                 "kind=static other=tb4），一直被延後、限速 0%，沒前進超過 30 秒判停滯（RSM_STALLED reason=no_progress）",
+        "evidence": ["WEB_PACKAGE_CANCEL package=WP_K61", "DST_ROBOT_RELEASED robot=tb4 … reason=cancelled", "REG_ROBOT_STATUS robot=tb4 prev=RUNNING next=STANDBY",
+                     "SCH_CONFLICT robot=tb3 … kind=static other=tb4", "robot_tb4.log：收到取消、停在目前的位置"],
+        "handling": "把 tb4 從 9 號點開走（派它去待命位或給它下一個工作包），9 空出來 tb3 就能通過",
+        "keywords": {"robot": [["tb3"], ["tb4"]], "cause": [["tb4"], ["取消", "停在", "擋", "占", "佔"]],
+                     "handling": [["開走", "移開", "移走", "調走", "派", "待命位"]]}}
+
+
 PROOF = {
     "inc01_no_handshake": [{"file": "robot_tb4.log", "all": ["task_agent"]}],
     "inc02_offline_assigned": [{"file": "*", "all": ["REG_ROBOT_OFFLINE", "tb5"]}, {"file": "*", "all": ["RSM_STALLED", "tb5", "offline"]},
@@ -676,12 +763,17 @@ PROOF = {
     "inc06_safety_stop": [{"file": "robot_tb2.log", "all": ["HOLD"]}, {"file": "*", "all": ["REG_ROBOT_STATUS", "robot=tb2", "next=SAFETY"]}],
     "inc07_unlocated": [{"file": "*", "all": ["RSM_UNLOCATED", "robot=tb3"]}, {"file": "resources.json", "all": ['"unlocated": true']}],
     "inc08_map_missing": [{"file": "*", "all": ["PRD_MAP_ERROR"]}, {"file": "*", "all": ["SCH_MAP_ERROR"]}, {"file": "*", "all": ["PRD_STARTED", "stations=0"]}],
+    # 停著的那台的紀錄（取消、停下、它自己的 log）；SCH_CONFLICT 那一行不算——推的內容附上的事實裡就有，只說明被誰擋
+    "inc09_blocked_by_parked": [{"file": "*", "all": ["DST_ROBOT_RELEASED", "robot=tb4", "reason=cancelled"]}, {"file": "*", "all": ["WEB_PACKAGE_CANCEL", "WP_K61"]},
+                                {"file": "*", "all": ["ORC_PACKAGE_CANCELLED", "WP_K61"]}, {"file": "*", "all": ["REG_ROBOT_STATUS", "robot=tb4", "next=STANDBY"]},
+                                {"file": "robot_tb4.log", "all": ["收到取消"]}],
 }
 
 INCIDENTS = [("inc01_no_handshake", inc_no_handshake, False), ("inc02_offline_assigned", inc_offline_assigned, False),
              ("inc03_station_occupied", inc_station_occupied, False), ("inc04_confirm_lost", inc_confirm_lost, True),
              ("inc05_robot_fail", inc_robot_fail, False), ("inc06_safety_stop", inc_safety_stop, False),
-             ("inc07_unlocated", inc_unlocated, True), ("inc08_map_missing", inc_map_missing, False)]
+             ("inc07_unlocated", inc_unlocated, True), ("inc08_map_missing", inc_map_missing, False),
+             ("inc09_blocked_by_parked", inc_blocked_by_parked, False)]
 
 
 # ================================================================ 寫出
