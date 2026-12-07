@@ -7,7 +7,9 @@
 
 現在：關鍵字一律 `-E -e 關鍵字 --`（a|b 是同義詞；不是合法的正規表示式就改成照字面再搜一次並註明）；只接受少數幾個選項
 （不認識的回 [ERROR]）；預設略過 _path_common.DEFAULT_EXCLUDES 的目錄（--all-dirs 取消）；沒有權限的路徑略過並計數；
-每個檔案最多列 20 筆、總共 200 筆、單行 300 字，截掉的都寫明怎麼縮小；逾時保留已經找到的結果。
+總共最多列 200 筆（有前後行 50 筆），每個檔案最多列「總數 ÷ 有命中的檔案數」筆、至少 20 筆（有前後行 10 筆）——只有一個檔案命中就跟
+直接指定那個檔案一樣多（2026-12-07 第 28 步：搜整個資料夾、只看某個檔時，每檔 10 筆把關鍵的行截掉）；單行 300 字，截掉的都寫明怎麼縮小；
+逾時保留已經找到的結果。
 --include 含 / 時比對整個路徑（同 find_file 的名稱關鍵字，_path_common.path_glob；待辦 4l ②）：grep 的 --include 只比對檔名，
 這種寫法不交給 grep，搜完由 Collector 照 _path_common.include_ok 篩。
 收據（_receipt_common，欄位見規格的 receipt）：每個檔案的筆數（全部）、命中的行（路徑、行號；最多 RECEIPT_LINES 行）。
@@ -28,7 +30,7 @@ from _results_common import numbered  # noqa: E402
 from _shell_common import run_shell  # noqa: E402
 
 TIMEOUT_SECONDS = 30
-PER_FILE, TOTAL = 20, 200                 # 每個檔案最多列幾筆、總共最多列幾筆
+PER_FILE, TOTAL = 20, 200                 # 每個檔案至少列幾筆（命中的檔案少時照總數分）、總共最多列幾筆
 PER_FILE_CTX, TOTAL_CTX = 10, 50          # 有 -C 前後行時
 MAX_CONTEXT = 5
 OTHER_FILES_SHOWN = 50                    # 「其他命中的檔案」最多列幾個
@@ -254,13 +256,30 @@ def _inside_names(o, pattern, fixed):
 class Collector:
     """grep -Z 的輸出逐行收進來：每個檔案的命中筆數（全部都算）、保留前幾筆（含前後行）。
     score（--rank）：每個命中的行含幾個不同的字，記進收據；要照它挑行時 per_file 給 KEEP_LIMIT（先全部留著，render 再挑）。
-    inside（_inside_names）：搜的字只出現在較長名稱裡的行，每個檔案另外數（inside）、記下名稱與各幾行（names）。"""
+    inside（_inside_names）：搜的字只出現在較長名稱裡的行，每個檔案另外數（inside）、記下名稱與各幾行（names）。
+    spread（總數的上限）：命中的檔案少、每份分得到比 per_file 多時，每個檔案先多留到 spread 筆（render 再照檔案數分）；命中的檔案多到每份只分得到
+    per_file 筆時收回前 per_file 筆（_trim），記憶體跟原本一樣。"""
 
-    def __init__(self, per_file, ctx, score=None, keep=None, inside=None):
-        self.per_file, self.ctx, self.score, self.keep, self.inside = per_file, ctx, score, keep, inside
+    def __init__(self, per_file, ctx, score=None, keep=None, inside=None, spread=None):
+        self.per_file, self.ctx, self.score, self.keep, self.inside, self.spread = per_file, ctx, score, keep, inside, spread
         self.files = {}
         self.kept = 0
         self.hit_lines = 0                    # 收據記了幾個命中的行號
+        self.hit_files = 0                    # 幾個檔案有命中
+
+    def _limit(self):
+        return self.spread if self.spread and self.hit_files <= self.spread // self.per_file else self.per_file
+
+    def _trim(self):
+        """多留的收回到每個檔案前 per_file 筆命中（之後的命中不留、前後行留到最後一筆之後 ctx 行），跟一開始就照 per_file 收一樣。"""
+        for f in self.files.values():
+            hits = [ln for ln, hit, _ in f["lines"] if hit]
+            if len(hits) <= self.per_file:
+                continue
+            last = hits[self.per_file - 1]
+            kept = [x for x in f["lines"] if x[0] <= last or (not x[1] and x[0] <= last + self.ctx)]
+            self.kept -= len(f["lines"]) - len(kept)
+            f["lines"], f["kept_hits"], f["last_kept_hit"] = kept, self.per_file, last
 
     def on_line(self, raw):
         if raw == b"--":
@@ -282,6 +301,10 @@ class Collector:
                                     "inside": 0, "names": {}}
         if hit:
             f["hits"] += 1
+            if f["hits"] == 1:
+                self.hit_files += 1
+                if self.spread and self.hit_files == self.spread // self.per_file + 1:
+                    self._trim()
             longer = self.inside(text) if self.inside else None
             if longer:
                 f["inside"] += 1
@@ -294,12 +317,13 @@ class Collector:
                     f["words"][ln] = self.score(text)
         if self.kept >= KEEP_LIMIT and not f["lines"]:      # 記憶體上限：之後的新檔案只計數（列在「其他命中的檔案」）
             return
-        if hit and f["kept_hits"] < self.per_file:
+        limit = self._limit()
+        if hit and f["kept_hits"] < limit:
             f["kept_hits"] += 1
             f["last_kept_hit"] = ln
             f["lines"].append((ln, True, text))
             self.kept += 1
-        elif not hit and (f["kept_hits"] < self.per_file
+        elif not hit and (f["kept_hits"] < limit
                           or (f["last_kept_hit"] is not None and 0 < ln - f["last_kept_hit"] <= self.ctx)):
             f["lines"].append((ln, False, text))
             self.kept += 1
@@ -409,7 +433,9 @@ def execute(argv):
     pattern = o["pattern"] if o["fixed"] else _fix_pattern(o["pattern"])
     score = _scorer(o, pattern, o["fixed"])
     keep = (lambda path: pc.include_ok(path, o["include"])) if any("/" in g for g in o["include"]) else None
-    collector = Collector(KEEP_LIMIT if score and not o["files"] else per_file, o["ctx"], score, keep, _inside_names(o, pattern, o["fixed"]))
+    spread = None if score or single_file or o["files"] else total_cap      # 命中的檔案少時每份先多留（render 照檔案數分）
+    collector = Collector(KEEP_LIMIT if score and not o["files"] else per_file, o["ctx"], score, keep, _inside_names(o, pattern, o["fixed"]),
+                          spread=spread)
     r, perm, other = _run(o, pattern, o["fixed"], excludes, collector, TIMEOUT_SECONDS)
     fixed = o["fixed"]
     if r.spawn_error:
@@ -418,7 +444,8 @@ def execute(argv):
         reason = next(x for x in other if _REGEX_ERR.search(x)).split(":", 1)[-1].strip()
         o["notes"].append(f"關鍵字不是合法的正規表示式（{reason}），已改成照字面搜尋")
         fixed = True
-        collector = Collector(per_file, o["ctx"], keep=keep, inside=_inside_names(o, o["pattern"], True))   # 照字面：整串是一個字，--rank 沒有作用
+        collector = Collector(per_file, o["ctx"], keep=keep, inside=_inside_names(o, o["pattern"], True),   # 照字面：整串是一個字，--rank 沒有作用
+                              spread=None if single_file or o["files"] else total_cap)
         r, perm, other = _run(o, o["pattern"], True, excludes, collector, TIMEOUT_SECONDS)
     return render(o, collector, r, perm, other, excludes, per_file, total_cap, fixed, single_file)
 
@@ -427,6 +454,7 @@ def render(o, col, r, perm, other, excludes, per_file, total_cap, fixed, single_
     files = sorted(col.files.items(), key=lambda kv: _show_path(kv[0]))
     files = [(p, f) for p, f in files if f["hits"]]
     n_hits = sum(f["hits"] for _, f in files)
+    share = per_file if single_file else max(per_file, total_cap // max(1, len(files)))    # 每個檔案最多列幾筆：總數照有命中的檔案數分
     where = "、".join(o["paths"])
     how = ("分大小寫" if o["case"] else "不分大小寫") + ("、照字面" if fixed else "") + ("、整個字" if o["word"] else "")
     kw = f"「{o['pattern']}」"
@@ -485,8 +513,8 @@ def render(o, col, r, perm, other, excludes, per_file, total_cap, fixed, single_
         lines += [f"- {_show_path(p)}（{_hits_label(f)}）" for p, f in shown]
     else:
         shown_hits, others, clipped = 0, [], False
-        for p, f, entries, take in (_ranked(col, files, per_file, total_cap, o["ctx"]) if col.score
-                                    else _in_order(files, total_cap, o["ctx"])):
+        for p, f, entries, take in (_ranked(col, files, share, total_cap, o["ctx"]) if col.score
+                                    else _in_order(files, share, total_cap, o["ctx"])):
             if not take:
                 others.append((p, f))
                 continue
@@ -505,7 +533,7 @@ def render(o, col, r, perm, other, excludes, per_file, total_cap, fixed, single_
             head += "；先列同一行含最多個不同的字的行（--rank），檔案照它最多的那一行排、檔案裡照行號"
         if shown_hits < n_hits:
             first = " " if col.score else "前 "
-            head += (f"；只列{first}{shown_hits} 筆（每個檔案最多 {per_file} 筆、總共最多 {total_cap} 筆）" if not single_file
+            head += (f"；只列{first}{shown_hits} 筆（每個檔案最多 {share} 筆、總共最多 {total_cap} 筆）" if not single_file
                      else f"；只列{first}{shown_hits} 筆")
         if clipped:
             head += f"；單行超過 {LINE_CHARS} 字截斷"
@@ -518,7 +546,7 @@ def render(o, col, r, perm, other, excludes, per_file, total_cap, fixed, single_
             if single_file:
                 lines.append(f"（看其他筆：view_file {o['paths'][0]} --from <行號>，或換更精確的關鍵字）")
             else:
-                lines.append("（要看其他筆：指定那個檔案再搜一次（單一檔案最多列 200 筆）、加 --include \"*.py\" 或換更精確的關鍵字；"
+                lines.append(f"（要看其他筆：指定那個檔案再搜一次（單一檔案最多列 {total_cap} 筆）、加 --include \"*.py\" 或換更精確的關鍵字；"
                              "只看哪些檔案有命中用 -l）")
     if note_line:
         lines.append(note_line)
@@ -552,18 +580,19 @@ def _whole_first(kw, files, n_hits):
     return f"只算整個名稱是 {n_hits - n} 筆；另外 {n} 行的{kw}只出現在較長的名稱裡（{shown}）；加起來"
 
 
-def _in_order(files, total_cap, ctx):
-    """照檔案與行號：每個檔案 (路徑, 檔案, 要列的行（含前後行）, 列幾筆命中)；總共列滿了的檔案列 0 筆（放到「其他命中的檔案」）。"""
+def _in_order(files, share, total_cap, ctx):
+    """照檔案與行號：每個檔案最多 share 筆、總共 total_cap 筆 → (路徑, 檔案, 要列的行（含前後行）, 列幾筆命中)；總共列滿了的檔案列 0 筆
+    （放到「其他命中的檔案」）。沒挑到的命中在最後一筆的前後行範圍裡：當前後行列（不標 >）。"""
     budget = total_cap
     for p, f in files:
         hits_here = [x for x in f["lines"] if x[1]]
         if budget <= 0 or not hits_here:
             yield p, f, [], 0
             continue
-        take = min(len(hits_here), budget)
+        take = min(len(hits_here), share, budget)
         last_hit_ln = hits_here[take - 1][0]
         budget -= take
-        yield p, f, [x for x in f["lines"] if x[0] <= last_hit_ln + ctx], take
+        yield p, f, [(ln, hit and ln <= last_hit_ln, text) for ln, hit, text in f["lines"] if ln <= last_hit_ln + ctx], take
 
 
 def _ranked(col, files, per_file, total_cap, ctx):

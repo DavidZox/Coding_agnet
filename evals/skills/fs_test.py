@@ -149,14 +149,14 @@ def _grep_tree(d):
 
 
 def t_search_grouped_and_caps():
-    """search_text：依檔案分組（## 路徑（N 筆）、行號→內容）、每檔 20 筆、單行 300 字截斷，第一行說只列前幾筆"""
+    """search_text：依檔案分組（## 路徑（N 筆）、行號→內容）、每檔的上限照有命中的檔案數分（3 個檔案每份 66 筆）、單行 300 字截斷，第一行寫截斷"""
     d = _tmp()
     _grep_tree(d)
     out = run("grep_cmd.py", "error", "src", d=d)
     head = first_line(out)
     assert head.startswith("[PASS] 搜尋「error」：共 32 筆命中，分布在 3 個檔案"), head
-    assert "只列前 22 筆" in head and "截斷" in head, head
-    assert "## src/pkg/many.log（30 筆，只列前 20 筆）" in out and "## src/a.py（1 筆）" in out, out
+    assert "只列前" not in head and "截斷" in head, head
+    assert "## src/pkg/many.log（30 筆）" in out and "## src/a.py（1 筆）" in out, out
     assert "     1→error one" in out and "這一行共 1006 字，截斷" in out, out
 
 

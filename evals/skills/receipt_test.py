@@ -64,7 +64,7 @@ def _error(skill, kind, *args, d, **env):
 
 # ---------------------------------------------------------------- search_text
 def t_search_text():
-    """search_text：數量跟標頭一致；每個檔案的筆數與命中的行全部記（文字每檔只列 20 筆）；0 筆＝empty；參數、路徑錯＝args"""
+    """search_text：數量跟標頭一致；每個檔案的筆數與命中的行全部記（命中的檔案少時文字每份多列）；0 筆＝empty；參數、路徑錯＝args"""
     d = _tmp()
     _w(d, "a/x.py", "foo\nfoo bar\nbaz\nfoo\n")
     _w(d, "a/y.md", "nothing\nFOO here\n")
@@ -76,7 +76,7 @@ def t_search_text():
     assert r["counts"] == {"hits": 29, "files": 3} and sum(r["per_file"].values()) == 29, r["per_file"]
     z = os.path.join(d, "b", "z.py")
     assert r["per_file"][z] == 25 and [i["line"] for i in r["items"] if i["path"] == z] == list(range(1, 26)), "收據要有全部 25 行"
-    assert "只列前 20 筆" in out and not r["truncated"]
+    assert "只列前" not in out and not r["truncated"], ("三個檔案命中：每份分得到 66 筆，25 筆都列", out[:300])
     assert [i["line"] for i in r["items"] if i["path"].endswith("x.py")] == [1, 2, 4]
     assert "build" in r["excluded_dirs"] and r["pattern"] == "foo" and r["paths"] == [d]
     _, r = run("search_text", "foo", ".", "--include", "*.py", "-w", d=d)
@@ -96,6 +96,27 @@ def t_search_text():
 
 
 # ---------------------------------------------------------------- find_file
+def t_search_spread():
+    """search_text：每個檔案最多列幾筆照有命中的檔案數分、總數的上限不變——只有一個檔案命中就跟直接指定那個檔案一樣多，兩個檔案各一半，
+    檔案多時照原本的每檔上限；標頭寫實際的每檔上限、「要看其他筆」寫實際的單一檔案上限"""
+    d = _tmp()
+    _w(d, "logs/a.log", "".join(f"step {k} amr_07 moved\n" for k in range(32)))
+    _w(d, "logs/b.txt", "nothing here\n")
+    out, r = run("search_text", "amr_07", ".", "--include", "a.log", "-C", "2", d=d)
+    assert r["counts"] == {"hits": 32, "files": 1} and "只列前" not in out and out.count("amr_07 moved") == 32, ("只有一個檔案命中：全部列", out[:300])
+    _w(d, "logs/c.log", "".join(f"turn {k} amr_07 moved\n" for k in range(40)))
+    out, r = run("search_text", "amr_07", ".", "--include", "*.log", "-C", "2", d=d)
+    assert "只列前 50 筆（每個檔案最多 25 筆、總共最多 50 筆）" in out and "單一檔案最多列 50 筆" in out, ("兩個檔案各一半", out[:400])
+    marked = sum(1 for ln in out.split("\n") if ln.startswith(">"))
+    assert marked == 50, ("標成命中的行跟筆數一致：沒挑到的命中當前後行列、不標", marked)
+    for k in range(8):
+        _w(d, f"many/f{k}.log", "".join(f"row {j} p0 seen\n" for j in range(15)))
+    out, r = run("search_text", "p0", "many", "-C", "2", d=d)
+    assert "只列前 50 筆（每個檔案最多 10 筆、總共最多 50 筆）" in out and r["counts"] == {"hits": 120, "files": 8}, ("檔案多：照原本的每檔上限", out[:300])
+    out, r = run("search_text", "p0", "many", d=d)
+    assert "只列前" not in out, ("沒有前後行：8 個檔案每份分得到 25 筆，15 筆都列", out[:300])
+
+
 def t_find_file():
     """find_file：總數、檔案數、目錄數跟標頭一致；每個項目的路徑與種類；0 個＝empty；路徑與選項錯＝args"""
     d = _tmp()
