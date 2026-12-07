@@ -138,6 +138,23 @@ def rows_from_archives(archives, path, first, last, cwd):
     return rows, texts
 
 
+def rows_with(archives, token, cwd):
+    """這幾份存檔（[(#編號, 存檔的路徑)]）的收據裡、寫著 token（整個字）的那幾行 → [檔案:行號]（cwd 底下的寫法，照存檔的順序，不重複）：
+    照原文寫的事實沒有引用到寫著它的那一行時，交回附上（exact_facts）。"""
+    out, cache = [], {}
+    pat = re.compile(rf"(?<![\w.]){re.escape(token)}(?!\w)")
+    for _, archive in archives:
+        for it in (load_json(archive[:-3] + ".receipt.json") or {}).get("items") or []:
+            p = str(it.get("path") or "")
+            nums = [it["line"]] if isinstance(it.get("line"), int) else (
+                list(range(it["from"], it["to"] + 1)) if isinstance(it.get("from"), int) and isinstance(it.get("to"), int) else [])
+            for n in nums:
+                text = line_of(p, n, cache)
+                if text is not None and pat.search(text):
+                    out.append(f"{rel(p, cwd)}:{n}")
+    return list(dict.fromkeys(out))
+
+
 def line_owners(archives, n, cwd):
     """出處寫成 #N、N 卻不是存檔的編號時（框架討論紀錄第 31 輪：把原文的行號寫成出處 #488）：這幾份存檔（[(#編號, 存檔的路徑)]）的收據裡
     有某個檔案的第 N 行的（search_text 命中的行、view_file 看的那一段、定義與呼叫）→ [(#編號, 檔案（cwd 底下的寫法）)]。"""
@@ -236,15 +253,17 @@ def doc_search(archive):
     return paths[0] if all(it.get("path") == paths[0] for it in items) else None
 
 
-def _located(text, cited, evidence, lines):
+def _located(text, cited, evidence, lines, rows=None):
     """回答的內文寫的 檔案:行號 跟出處一樣照收據核對（cited）：對到的從內文拿掉（那幾段與行號加進 evidence、lines），不當成名稱在原文裡找——
     search_text 的原文每一行寫成「行號→」，沒有這種寫法，以前一定擋（待辦 4l ①）；對不到的留著，照舊當成名稱核對。→ 拿掉之後的內文。"""
     def one(m):
-        kind, _, texts, nums = cited(m.group())
+        kind, got, texts, nums = cited(m.group())
         if kind != "line":
             return m.group()
         evidence.extend(texts)
         lines.extend(nums)
+        if rows is not None:
+            rows.extend(got)
         return " "
     return _TEXT_CITE.sub(one, str(text or ""))
 
@@ -269,7 +288,7 @@ def dropped(reported, answer, allowed=""):
     return list(dict.fromkeys(lost))
 
 
-def answer_problems(items, answers, cited, allowed, source, unknown=None, known=False):
+def answer_problems(items, answers, cited, allowed, source, unknown=None, known=False, locate=None):
     """answers 每一項的核對（G4 的步驟 7）→ {項目編號: [沒過的原因]}；全部過了是空的。查不到要寫原因；要建議的項目（ADVICE）在別的項目
     查到了時不收查不到（why_advice）、問題附上了已知時也不收（known：系統推來的事件，程式整理的事實就是根據，why_advice_known；schema 只給 answered，
     文字開頭寫查不到的也交回），答到時不要求出處、
@@ -277,7 +296,8 @@ def answer_problems(items, answers, cited, allowed, source, unknown=None, known=
     items：要回答的項目；answers：parse 過的每一項 {item, status, text, refs}；cited(ref, text) → (種類, 對到的行, 那幾段的文字, 行號)，
     text 是這一項的回答（#N 加行號的兩種讀法照它選，archive_lines），種類是 line／id／unknown（不在該在的地方）／form（寫法看不懂）；allowed：本來就有的字（問題、項目、子目標），不核對；
     source：全部的原文（名稱的寫法看它）；unknown(ref)：出處不在該在的地方時的說法（領域 session 換成自己的，預設是 why_ref_unknown）。
-    答到的 text 寫了存檔的 #編號（allowed 裡沒有的）也交回：#編號只寫在 refs（why_archive_id，框架討論紀錄第 27 輪的 R2）。"""
+    答到的 text 寫了存檔的 #編號（allowed 裡沒有的）也交回：#編號只寫在 refs（why_archive_id，框架討論紀錄第 27 輪的 R2）。
+    照原文寫的事件代碼與「欄位=值」要在引用的那幾行本身（exact_facts，why_exact）；locate(那個字) → [寫著它的 檔案:行號]，交回時附上。"""
     got = {a["item"]: a for a in answers or [] if 1 <= a["item"] <= len(items)}
     found = sorted(k for k, a in got.items() if a["status"] != "not_found")
     out = {}
@@ -303,25 +323,49 @@ def answer_problems(items, answers, cited, allowed, source, unknown=None, known=
                    if not re.search(rf"(?<![\w#]){re.escape(x)}(?!\d)", allowed or "")]
             if ids:          # 存檔的 #編號只寫在 refs；e4b 把規格書的編號寫成「#2」（框架討論紀錄第 26 輪）
                 bad_why.append(why("why_archive_id", ids="、".join(ids)))
-            evidence, lines = list(a["refs"]), []
+            evidence, lines, rows, by_line = list(a["refs"]), [], [], True
             for ref in a["refs"]:
-                kind, _, texts, nums = cited(ref, a["text"])
+                kind, hit_rows, texts, nums = cited(ref, a["text"])
+                rows += hit_rows
+                by_line = by_line and kind == "line"
                 if kind == "form":
                     bad_why.append(why("why_ref_form", ref=ref))
                 elif kind == "unknown":
                     bad_why.append(unknown(ref) if unknown else why("why_ref_unknown", ref=ref))
                 evidence += texts
                 lines += nums
-            said = _located(a["text"], cited, evidence, lines)
+            said = _located(a["text"], cited, evidence, lines, rows)
             if len(evidence) > len(a["refs"]) and not advice:
                 text = "\n".join(evidence)
                 bad = missing_tokens(said, text, source, allowed, refs=lines)
                 if bad:
                     close = near(bad, text)
                     bad_why.append(why("why_tokens", tokens="、".join(bad)) + (why("why_near", near="、".join(close)) if close else ""))
+                exact = [x for x in exact_facts(said, "\n".join(rows), source, allowed) if x not in bad] if by_line and rows else []
+                if exact:       # 照原文寫的事實要在引用的那幾行本身（框架討論紀錄第 2 節〈第 28 步：第 3 步量完之後（定案）〉的 1）
+                    at = [x for t in exact for x in (locate(t) if locate else [])[:1]]
+                    bad_why.append(why("why_exact", tokens="、".join(exact)) + (why("why_exact_at", at="、".join(dict.fromkeys(at))) if at else ""))
         if bad_why:
             out[k] = bad_why
     return out
+
+
+_PAIR = re.compile(r"(?<![\w.])\w+=[^\s，。、；：（）()「」【】\[\]{}<>\"'`,;]+")
+_CODE = re.compile(r"(?<![\w.])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?![\w])")
+
+
+def exact_facts(text, rows, source, allowed=""):
+    """回答照原文寫的事實——事件代碼（PRD_UNKNOWN_STATION）與「欄位=值」（reason=cancelled）——讀過的結果（source）裡有、引用的那幾行本身（rows：
+    程式從檔案讀的那幾行）與本來就有的字（allowed）裡都沒有的（清單）。missing_tokens 看的是含那一行的整份工具結果、只有字母的值不核對，結論對、
+    行號指錯看不出來（設計筆記 2.172 的 y3、2.175 的 vh3）；讀過的結果裡沒有的不核對（可能是自己的說法）。"""
+    def has(x, where, case=True):
+        return bool(re.search(rf"(?<![\w.]){re.escape(x)}(?!\w)", where if case else where.lower()))
+    out = []
+    for m in list(_CODE.finditer(str(text or ""))) + list(_PAIR.finditer(str(text or ""))):
+        x = m.group().rstrip(".:-")
+        if has(x, source) and not has(x, rows) and not has(x, allowed):
+            out.append(x)
+    return list(dict.fromkeys(out))
 
 
 def numbered_items(text):

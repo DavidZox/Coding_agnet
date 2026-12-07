@@ -39,12 +39,14 @@ class PushedMixin:
         base = _p("question", event=push["event"], ask=push["ask"], known="\n".join(push["known"]), facts=push["facts"])
         if book and book["advice"]:
             base += "\n\n" + _p("playbook_advice", advice="\n".join(f"- {a}" for a in book["advice"]))
+        # 回答的核對裡本來就有的字：推來的那一行、要查的、已知（程式給的事實，含手冊查到的）與手冊的建議；附上的紀錄不算，寫到要在引用的行裡
+        allowed = "\n".join([push["event"], push["ask"]] + push["known"] + (book["advice"] if book else []))
         session = domain_session.DomainSession(self, self.domain_registry())
         job, asked, tried = None, [], []
         for n, d in enumerate(listed or [{"question": push["ask"], "where": ""}], 1):
             items = [_p("item_ask", ask=d["question"]), _p("item_advice")]
             question = base + ("\n\n" + _p("direction", n=n, question=d["question"], where=d["where"]) if listed else "")
-            job = session.start(question, d["question"], items, known=push["known"])
+            job = session.start(question, d["question"], items, known=push["known"], allowed=allowed)
             while job and job["status"] == "need_user":
                 what = job["need_user"].get("question") or job["need_user"].get("command") or ""
                 asked.append(what)

@@ -167,18 +167,20 @@ class DomainSession:
 
     # ---------------------------------------------------------------- 進入點
     def start(self, question, goal, items, previous=None, attempt=1, earlier=None, background=None, constraints=None, dropped=None, added=None,
-              denied=None, known=None):
+              denied=None, known=None, allowed=None):
         """items：要回答的項目——每一項是使用者的原話（orchestrator 核對過；框架討論紀錄第 27 輪）。previous：同一個問題之前交辦的經過
         （[{"n", "job", "status_text", "note", "steps"}]，orchestrator 從這一回合的紀錄取）。earlier：這一則之前的對話（[{"user", "reply"}]，
         orchestrator._earlier_turns）→【前文】（_context；框架討論紀錄第 28 輪）。background、constraints：使用者說明的背景與要求的限制
         （也是原話，第 32 輪的 U1）；dropped：交辦寫了、不是使用者原話而被 orchestrator 拿掉的項目、背景與限制；added：orchestrator 整句放進
         項目的問句（第 33 輪的 V1、第 34 輪的 W1b）——這幾樣只記在 job：第一則訊息與提煉的錨點不放，領域 session 照原始問題理解（第 36 輪的 L1）。
         denied：使用者這一句話（同一回合）之前的交辦裡拒絕過的技能（orchestrator._turn_denied；第 54 輪）→ job 的 denied_before。
-        known：系統推來的事件附上的已知（pushed.py；系統自己的紀錄、程式找好的行，也寫在問題裡）→ 要建議的項目不收查不到（answers.answer_problems）。"""
+        known：系統推來的事件附上的已知（pushed.py；系統自己的紀錄、程式找好的行，也寫在問題裡）→ 要建議的項目不收查不到（answers.answer_problems）。
+        allowed：回答的核對裡本來就有的字（_allowed）；None＝問題整則算。系統推來的事件只給推來的那一行、要查的、已知與手冊的建議——問題裡附上的紀錄
+        不算，寫到要在引用的行裡（框架討論紀錄第 2 節〈第 28 步：第 3 步量完之後（定案）〉的 1）。"""
         jid = self.store.new_id()
         self.store.prune(DOMAIN_JOBS_KEEP)
         job = {"id": jid, "kind": "domain", "status": "running", "created": _now(), "updated": _now(), "cwd": self.agent.current_cwd,
-               "question": question, "goal": (goal or question).strip(), "items": list(items or []),
+               "question": question, "allowed": allowed, "goal": (goal or question).strip(), "items": list(items or []),
                "background": list(background or []), "constraints": list(constraints or []), "dropped": list(dropped or []),
                "added": list(added or []), "attempt": attempt, "denied_before": list(denied or []), "known": list(known or []),
                "previous": list(previous or []), "earlier": list(earlier or []), "context": None, "domains": [], "picks": [], "unreachable": {}, "messages": [], "steps": [], "turns": 0, "form": None, "forms": 0,
@@ -832,7 +834,8 @@ class DomainSession:
         archives = self._archives(job)
         source = "\n".join(answers.read(p) for _, p in archives)
         problems = answers.answer_problems(job["items"], given, lambda ref, text="": self._cited(job, ref, archives, text), self._allowed(job), source,
-                                           unknown=lambda ref: self._ref_unknown(job, ref, archives), known=bool(job.get("known")))
+                                           unknown=lambda ref: self._ref_unknown(job, ref, archives), known=bool(job.get("known")),
+                                           locate=lambda token: answers.rows_with(archives, token, job["cwd"]))
         for k, why in self._stale_refs(given).items():
             problems.setdefault(k, []).append(why)
         return problems
@@ -873,8 +876,10 @@ class DomainSession:
 
     @staticmethod
     def _allowed(job):
-        """回答的核對裡本來就有、不用在出處裡找的字：使用者的話（這一則與前文裡的）、子目標、項目。前文裡當時的回覆不算——答案要是這次查到的。"""
-        return "\n".join([job["question"], job["goal"]] + job["items"] + [x["user"] for x in job["earlier"]])
+        """回答的核對裡本來就有、不用在出處裡找的字：使用者的話（這一則與前文裡的）、子目標、項目。前文裡當時的回覆不算——答案要是這次查到的。
+        交辦時給了 allowed 的（系統推來的事件）用它代替問題整則：問題裡附上的紀錄寫到要在引用的行裡。"""
+        head = job["question"] if job.get("allowed") is None else job["allowed"]
+        return "\n".join([head, job["goal"]] + job["items"] + [x["user"] for x in job["earlier"]])
 
     def _finish(self, job, status, note="", reply="", answered=None, problems=None):
         problems = problems or {}

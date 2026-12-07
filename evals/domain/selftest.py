@@ -1758,6 +1758,49 @@ def main():
                 os.remove(hb)
                 agent.current_cwd = tmp
 
+        def t_pushed_cite():
+            # 引用的核對（框架討論紀錄第 2 節〈第 28 步：第 3 步量完之後（定案）〉的 1）：推來的事件的問題裡附上的紀錄（其他附上的、事件的意思）不算本來就有的字——
+            # 回答寫到附上的紀錄裡的名稱，要在它引用的那幾行裡（以前整個問題都算，寫錯行也不擋）；已知（程式給的事實）照舊算本來就有的。照原文寫的「欄位=值」
+            # 在讀過的結果裡有、引用的行裡沒有，也交回（以前只有字母的不核對）；交回附上寫著它的那一行（程式從讀過的結果找）
+            d = os.path.join(tmp, "cite_logs")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "rosout.log"), "w", encoding="utf-8") as f:
+                f.write("[INFO] [100.000000000] [x.event]: X_OTHER robot=amr_09 mode=idle\n"
+                        "[INFO] [101.000000000] [x.event]: X_CAUSE robot=amr_07 code=e42\n"
+                        "[INFO] [102.000000000] [x.event]: X_STOP robot=amr_07\n"
+                        "[INFO] [103.000000000] [x.event]: X_DONE robot=amr_08 reason=cancelled\n")
+            agent.current_cwd = d
+            back = "不在你引用的那幾行裡"
+            try:
+                push = {"event": "08:01:42 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
+                        "known": ["rosout.log:3　08:01:42.000 [INFO] x.event：X_STOP robot=amr_07"],
+                        "facts": "【對象在這段時間的其他紀錄】\nrosout.log:2　08:01:41.000 [INFO] x.event：X_CAUSE robot=amr_07 code=e42"}
+
+                def report(messages):
+                    ref = "rosout.log:2" if back in messages[-1]["content"] else "rosout.log:1"
+                    return ds("report", answers=[(1, "answered", "X_STOP 之前先有 X_CAUSE", [ref]), (2, "answered", "先處理 X_CAUSE 再復歸", [])], reply="找到了")
+                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"robot=" .'),
+                                         report, report])
+                ollama.chat = fake
+                res = agent.investigate(push)
+                sent = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "session"]
+                assert any("「X_CAUSE」" + back in m and "寫著它的那一行：rosout.log:2" in m for m in sent) and not any("「X_STOP」" + back in m for m in sent), \
+                    ("附上的紀錄裡的事件寫錯行：交回；已知裡的照舊算有", sent[-1][-600:])
+                assert "rosout.log:2" in res["answers"], ("改成對的行就收", res["answers"])
+
+                def said_pair(messages):
+                    ref = "rosout.log:4" if back in messages[-1]["content"] else "rosout.log:1"
+                    return ds("report", answers=[(1, "answered", "amr_08 那一筆是 reason=cancelled", [ref]), (2, "answered", "看 amr_08 為什麼被取消", [])], reply="找到了")
+                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"robot=" .'),
+                                         said_pair, said_pair])
+                ollama.chat = fake
+                res = agent.investigate(dict(push, facts="【其他】沒有附上 amr_08 的紀錄"))
+                sent = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "session"]
+                assert any("「reason=cancelled」" + back in m and "寫著它的那一行：rosout.log:4" in m for m in sent), ("照原文寫的欄位=值不在引用的行裡：交回、附寫著它的那一行", sent[-1][-600:])
+                assert "rosout.log:4" in res["answers"], res["answers"]
+            finally:
+                agent.current_cwd = tmp
+
         def t_context_dropped():
             # 背景與限制不是使用者的原話的由程式拿掉、不交回（框架討論紀錄第 33 輪的 V1）：填的「無」、自己整理的經過拿掉，交辦照收；job 只記原話的
             # 那幾則（領域 session 看不到背景與限制，第 36 輪）；拿掉的記在 job 與評測的紀錄。歸屬只算原話的：改寫的限制拿掉之後，那一段照樣算沒放進任何一欄
@@ -2175,6 +2218,8 @@ def main():
                           "建議有條件的對上了＝查到原因；寫錯指出哪一節哪一列；技能書裡的手冊每一節都讀得懂、代碼都在事件目錄裡", t_playbook),
                          ("系統推來的事件先照手冊查：查到的行加進已知（回覆看得到）、附上的拿掉重複的；查到原因時不列方向、問題附建議；沒查到原因照舊列方向；"
                           "沒有對上的手冊照舊", t_pushed_playbook),
+                         ("引用的核對：推來的事件附上的紀錄不算本來就有的字（寫到要在引用的行裡；已知照舊算有）；照原文寫的欄位=值在讀過的結果裡有、"
+                          "引用的行裡沒有也交回", t_pushed_cite),
                          ("每一句都要有歸屬：「。」結尾的句子漏了，一輪的第一次交辦交回一次、補上就過、交回過照收、之後的交辦不核對（「?」在字中間的不算句尾；問句由程式放進項目）", t_cover),
                          ("交辦帶前文：附上一句與當時的回覆、算可以抄的原文、錨點帶使用者前面的話；第一句沒有前文", t_context),
                          ("交辦帶前文：長的存檔並照錨點提煉", t_context_long),
