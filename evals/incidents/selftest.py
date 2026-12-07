@@ -166,12 +166,46 @@ def t_build_and_design():
         stall = _times(rows, lambda lg, m: m.startswith("RSM_STALLED robot=tb3") and "reason=no_progress" in m)
         assert len(cancel) == 1 and standby and standby[0] > cancel[0] and conflict and conflict[0] > standby[0], (cancel, standby, conflict)
         assert len(conflict) >= 3 and slow and len(stall) == 1 and stall[0] - slow[0] >= 29.99, (len(conflict), slow, stall)
-        assert any(m.startswith("SUP_PREDICT_REQUEST reason=occupancy") and "static=tb4" in m for *_, m in rows), "停著的車變了：帶 tb4 重新請求"
         assert not any(m.startswith("RSM_STALLED robot=tb4") for *_, m in rows), "tb4 沒有停滯（沒有工作的 STANDBY 不算）"
         after = [m for t, _, _, m in rows if t > slow[0] and "robot=tb3" in m and m.startswith(("ADP_SPEED_CHANGED", "SCH_CONFLICT"))]
         assert all(m.startswith("SCH_CONFLICT") and "kind=static other=tb4" in m for m in after), ("被壓住之後重排不改 tb3 的限速、不給隨機的衝突", after)
         # 正常的那幾件：有車停下（離開計畫）時 adapter 用保底速度、reason=left，跟 inc08 的 no_plan 分得開
         assert any("ADP_FALLBACK_START" in m and "reason=left" in m for *_, m in got["inc01_no_handshake"][0])
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
+def t_requests():
+    """重排的請求照設計（2fc5e44e 的 supervisor.md 3.12 節、resource_monitor.md RSM-F32）：每一次帶停著的車——不在這次車隊裡的車（離線的也算），
+    照名稱排；編號只有一個、照時間一個一個數，不從 1 開始（第一次才是 initial）；每一次都有 predictor 的計畫，地圖讀得到時也有 scheduler 的；
+    strike 到上限的重排之前有 SUP_STRIKE_LIMIT。第 9 件：tb3 出發之後每一次有它的排程都讓停著的 tb4、算在 conflicts 裡。"""
+    out = tempfile.mkdtemp(prefix="incidents_")
+    try:
+        inc.build(out)
+        for name, *_ in inc.INCIDENTS:
+            evs = [(t, *inc.parse_event(m)) for t, _, logger, m in _lines(os.path.join(out, name, "rosout.log")) if logger.endswith(".event")]
+            reqs = [(t, f) for t, code, f in evs if code == "SUP_PREDICT_REQUEST"]
+            cut = max(t for t, *_ in evs) - 1.0           # 資料剪在問的時間之後：最後一秒內的請求，計畫可能剪掉了
+            nums = [int(f["request"].rsplit("-", 1)[1]) for _, f in reqs]
+            assert nums and nums == list(range(nums[0], nums[0] + len(nums))), (name, "編號照時間一個一個數", nums[:12])
+            assert nums[0] > 1 or reqs[0][1]["reason"] == "initial", (name, "第一次請求才是 1 號", reqs[0])
+            no_map = any(code == "SCH_MAP_ERROR" for _, code, _ in evs)
+            for t, f in reqs:
+                robots = f["robots"].split(",") if f["robots"] else []
+                assert (f["static"].split(",") if f["static"] else []) == [rb for rb in inc.ROBOTS if rb not in robots], (name, "帶停著的車", f)
+                prd = [g for _, code, g in evs if code == "PRD_PLAN_PUBLISHED" and g.get("request") == f["request"]]
+                sch = [g for _, code, g in evs if code == "SCH_PLAN_PUBLISHED" and g.get("request") == f["request"]]
+                assert t > cut or (len(prd) == 1 and len(sch) == (0 if no_map else 1)), (name, "每一次請求都有計畫", f, len(prd), len(sch))
+                if f["reason"] == "strike_limit":
+                    assert any(code == "SUP_STRIKE_LIMIT" and t - 1 <= t2 <= t for t2, code, _ in evs), (name, "strike 到上限先記 SUP_STRIKE_LIMIT", t)
+        rows = _lines(os.path.join(out, "inc09_blocked_by_parked", "rosout.log"))
+        start = _times(rows, lambda lg, m: m == "REG_ROBOT_STATUS robot=tb3 prev=STANDBY next=RUNNING")
+        plans = [(t, inc.parse_event(m)[1]) for t, _, _, m in rows if m.startswith("SCH_PLAN_PUBLISHED") and start and t > start[0]]
+        mine = [(t, f) for t, f in plans if "tb3" in f["robots"].split(",")]
+        yield_ = _times(rows, lambda lg, m: m == "SCH_CONFLICT robot=tb3 resource=9 action=L1 delay_ms=60000 kind=static other=tb4")
+        assert len(start) == 1 and len(mine) >= 10, (start, len(mine))
+        for t, f in mine:
+            assert any(t - 0.1 <= y <= t for y in yield_) and int(f["conflicts"]) >= 1, ("每一次有 tb3 的排程都讓停著的 tb4", t, f)
     finally:
         shutil.rmtree(out, ignore_errors=True)
 
@@ -318,6 +352,12 @@ def t_triggers():
             ans = ans_of(out, name)
             got = any(p["file"] in ("*", k.split(":")[0]) and all(t in k for t in p["all"]) for p in ans["proof"] for k in ans["trigger"]["push"]["known"])
             assert got == inside, (name, inside, ans["trigger"]["push"]["known"])
+        # 一般的版本推的內容帶得到原因（已知或其他附上的裡至少一種證據）——第 9 件除外（原因在另一台，要自己去查）
+        for name, *_ in inc.INCIDENTS:
+            ans = ans_of(out, name)
+            shown = ans["trigger"]["push"]["known"] + ans["trigger"]["push"]["facts"].split("\n")
+            got = any(p["file"] in ("*", ln.split(":")[0]) and all(t in ln for t in p["all"]) for p in ans["proof"] for ln in shown)
+            assert got == (name != "inc09_blocked_by_parked"), (name, "一般的版本推的內容帶得到原因")
     finally:
         shutil.rmtree(out, ignore_errors=True)
 
@@ -457,6 +497,8 @@ def main():
     tests = [("值的寫法照 event_log.format_value；事件行讀回欄位", t_format),
              ("產生 9 件：toolkit 讀得了、事件行的寫法、events.csv 對上事件行、resources.json 的形狀、證據在紀錄裡、保留組 2 件；"
               "時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）；第 9 件停著的車擋路（原因不在觸發對象身上）", t_build_and_design),
+             ("重排的請求照設計：帶停著的車（不在這次車隊裡的、離線的也算）、編號照時間一個一個數（不從 1 開始）、每一次都有計畫、strike 之前有 SUP_STRIKE_LIMIT；"
+              "第 9 件每一次有 tb3 的排程都讓停著的 tb4", t_requests),
              ("產生兩次一模一樣；不清掉不是自己產生的資料夾", t_deterministic_and_safe),
              ("量測：題目從 answers 讀、問題後面接那一句（推來的事件帶 push、情境不跑主對話）；關鍵字轉成真實專案評測的 items、用它的計分（少一個關鍵字、碰到確認關卡都不過）；"
               "統計讀了哪些檔案、查了哪些即時的系統", t_questions_and_scoring),

@@ -39,6 +39,7 @@ CHARGE = ("31", "32")
 TYPES = {**{s: "WORKSTATION" for s in WORK}, **{s: "PARKING" for s in PARK}, **{s: "CHARGING_STATION" for s in CHARGE}}
 EDGES = ("1->2", "2->3", "3->4", "4->5", "5->6", "6->7", "7->8", "2->9", "9->4", "4->10", "10->11", "8->12")
 MAX_MPS = 1.2
+RETRY_SEC = 10.1          # supervisor 等不到計畫：從最近一次請求數 10 輪（reschedule_retry_limit，每輪約 1 秒）重送
 # toolkit/mcap_slicer.py 讀 rosout.log 的寫法（parse_rosout_log）
 TOOLKIT_LINE = re.compile(r"\[([^\]]*)\] \[(\d+(?:\.\d+)?)\] \[([^\]]*)\]:(?: (.*))?")
 _PLAIN = re.compile(r"[^\s\"'=\x00-\x1f\x7f]+")
@@ -86,7 +87,7 @@ class Run:
         self.work = {}              # 機器人 → [工作項的紀錄]（快照用）
         self.req_id = f"{self.rng.getrandbits(32):08x}"
         self.run_id = f"{self.rng.getrandbits(32):08x}"
-        self.n_req = 0
+        self.n_req = 10 + int(self.req_id[:4], 16) % 90       # 這段紀錄之前已經送過的請求（supervisor 早就在跑，第一次請求才是 initial）
         self.sim_ms = 1_200_000 + self.rng.randrange(0, 600_000)
 
     def at(self, t):
@@ -193,12 +194,33 @@ def names(prefix, start):
 
 
 # ================================================================ 重排（supervisor → predictor → scheduler → adapter）
-def finish(r, no_map=None, held=None):
+def finish(r, no_map=None, blocked=None):
     """照時間處理 registry 的狀態變化：記 REG_ROBOT_STATUS（離線記 REG_ROBOT_OFFLINE），/fleet_states（在線、running 的車）變了就重排。
+    每一次請求帶停著的車（static）：不在這次車隊裡的車——線上待命的，離線的也算（RM 照最後的位置保守佔用，這裡沒有人清掉；2fc5e44e 的
+    supervisor.md 3.12 節、resource_monitor.md RSM-F32）。請求的編號接著 r.n_req 照時間數；每一次請求都有 predictor 的計畫，地圖讀得到時也有 scheduler 的。
     no_map＝地圖讀不到的那一段（predictor 沒有站、scheduler 不發布、adapter 用保底速度）：{"detail": …}。
-    held＝{機器人: 秒}：從那時起被排程壓住的車（第 9 件：讓停著的車，限速 0% 由那一件自己記）——之後重排時不再給它隨機的衝突與限速。"""
+    blocked＝{機器人: {"from": 秒, "stop": 秒, "conflict": {SCH_CONFLICT 的欄位}}}：要讓一台停著的車的車（第 9 件）——從 from 起每一次有它的排程都記
+    那一筆衝突（算在 conflicts 裡）、不給它隨機的衝突，開到讓路的地方之前照常 100%；從 stop 起停在那裡（限速 0% 由那一件記），重排不改它的限速。"""
+    blocked = blocked or {}
     running, speed, fallback, unknown, sup = set(), {}, {}, set(), "MONITORING"
+    end, last = (max(row[0] for row in r.rows) - r.base) / 1e9 if r.rows else 0.0, None
+
+    def retry(until):
+        """地圖讀不到、等不到計畫：從最近一次請求數 10 輪就重送（SUP_PLAN_WAIT_TIMEOUT、reason=retry），一直到下一次請求或紀錄的最後；
+        車隊空了不送（這裡不產生空的請求）。"""
+        nonlocal last
+        while no_map and last is not None and running and last + RETRY_SEC < until:
+            last += RETRY_SEC
+            r.n_req += 1
+            now, req = sorted(running), f"{r.req_id}-{r.n_req}"
+            r.ev(last - 0.01, "warn", "supervisor", "SUP_PLAN_WAIT_TIMEOUT", state="RESCHEDULE_TRIGGER", rounds=10)
+            r.ev(last, "info", "supervisor", "SUP_PREDICT_REQUEST", reason="retry", robots=now, static=[rb for rb in ROBOTS if rb not in running],
+                 request=req)
+            r.ev(last + 0.03, "info", "predictor", "PRD_PLAN_PUBLISHED", robots=now, stamp_ms=r.sim_ms + int(last * 1000), request=req)
+            r.ev(last + 0.04, "error", "scheduler", "SCH_MAP_ERROR", err="FileNotFoundError", detail=no_map["detail"])
+
     for t, robot, prev, nxt in sorted(r.changes):
+        retry(t)
         if nxt == "OFFLINE":
             r.ev(t, "warn", "registry", "REG_ROBOT_OFFLINE", robot=robot, prev=prev)
         else:
@@ -210,6 +232,7 @@ def finish(r, no_map=None, held=None):
         now = sorted(running)
         if now == before or not now:
             continue
+        static = [rb for rb in ROBOTS if rb not in running]
         r.n_req += 1
         req = f"{r.req_id}-{r.n_req}"
         stamp = r.sim_ms + int(t * 1000)
@@ -217,7 +240,8 @@ def finish(r, no_map=None, held=None):
         if sup == "MONITORING":
             r.ev(t + 0.601, "warn", "supervisor", "SUP_STATE", prev="MONITORING", next="RESCHEDULE_TRIGGER", reason="composition")
             sup = "RESCHEDULE_TRIGGER"
-        r.ev(t + 0.603, "info", "supervisor", "SUP_PREDICT_REQUEST", reason="composition", robots=now, static=[], request=req)
+        r.ev(t + 0.603, "info", "supervisor", "SUP_PREDICT_REQUEST", reason="composition", robots=now, static=static, request=req)
+        last = t + 0.603
         if no_map:
             for rb in now:
                 for st in sorted({rec["station"] for rec in r.work.get(rb, []) if rec["running"] <= t + 1}) or ["11"]:
@@ -230,14 +254,13 @@ def finish(r, no_map=None, held=None):
                 if rb not in fallback:
                     fallback[rb] = "no_plan"
                     r.ev(t + 0.7, "info", "adapter", "ADP_FALLBACK_START", robot=rb, reason="no_plan", pct=50.0)
-            r.n_req += 1
-            r.ev(t + 10.7, "warn", "supervisor", "SUP_PLAN_WAIT_TIMEOUT", state="RESCHEDULE_TRIGGER", rounds=10)
-            r.ev(t + 10.71, "info", "supervisor", "SUP_PREDICT_REQUEST", reason="retry", robots=now, static=[], request=f"{r.req_id}-{r.n_req}")
-            r.ev(t + 10.75, "error", "scheduler", "SCH_MAP_ERROR", err="FileNotFoundError", detail=no_map["detail"])
             continue
         r.ev(t + 0.65, "info", "predictor", "PRD_PLAN_PUBLISHED", robots=now, stamp_ms=stamp, request=req)
-        conflicts = []
-        free = [rb for rb in now if t < (held or {}).get(rb, 1e18)]          # 被壓住的車不參加隨機的衝突
+        yielding = [rb for rb in now if t >= blocked.get(rb, {}).get("from", 1e18)]
+        conflicts = [(rb, blocked[rb]["conflict"]["other"]) for rb in yielding]
+        for rb in yielding:
+            r.ev(t + 0.7, "info", "scheduler", "SCH_CONFLICT", robot=rb, **blocked[rb]["conflict"])
+        free = [rb for rb in now if rb not in yielding]          # 要讓停著的車的不參加隨機的衝突
         if len(free) >= 2 and r.rng.random() < 0.45:
             for _ in range(r.rng.choice((1, 1, 2))):
                 a, b = r.rng.sample(free, 2)
@@ -255,13 +278,14 @@ def finish(r, no_map=None, held=None):
             if rb in fallback:
                 r.ev(t + 0.79, "info", "adapter", "ADP_FALLBACK_END", robot=rb, reason=fallback.pop(rb))
                 speed.pop(rb, None)
-            if t >= (held or {}).get(rb, 1e18):        # 被壓住的車：限速照那一件記的（0%），重排不改
+            if t >= blocked.get(rb, {}).get("stop", 1e18):        # 停在讓路的地方：限速照那一件記的（0%），重排不改
                 continue
-            pct = 100.0 if rb not in {a for a, _ in conflicts} else float(r.rng.randrange(45, 90))
+            pct = 100.0 if rb in yielding or rb not in {a for a, _ in conflicts} else float(r.rng.randrange(45, 90))
             if speed.get(rb) != pct:
                 r.ev(t + 0.8, "info", "adapter", "ADP_SPEED_CHANGED", robot=rb, pct=pct, prev=speed.get(rb), edge=r.rng.choice(EDGES),
                      limit_mps=round(MAX_MPS * pct / 100, 3), stop=False)
                 speed[rb] = pct
+    retry(end)
 
 
 # ================================================================ 問的當下的 GET /api/resources
@@ -697,10 +721,6 @@ def inc_blocked_by_parked():
     for k in range(1, 7):
         if cancel + 60 * k < tq:
             r.line(cancel + 60 * k, "info", "task_agent", "待命中：沒有工作（位置 9）", robot="tb4")
-    # 停著的車變了：supervisor 帶著 tb4 重新請求（occupancy）
-    r.n_req += 1
-    r.ev(cancel + 1.6, "info", "supervisor", "SUP_PREDICT_REQUEST", reason="occupancy", robots=["tb1", "tb2", "tb5"], static=["tb4"],
-         request=f"{r.req_id}-{r.n_req}")
     # tb3：WP_K63 去 13 站，路線經過 9
     run3 = f"{r.rng.getrandbits(32):08x}"
     pkg3, item3 = "WP_K63", r.item_id("WP_K63", 0, 1, run3)
@@ -712,20 +732,9 @@ def inc_blocked_by_parked():
     handshake(r, t + 3.0, item3, "tb3", "13")
     r.status(t + 4.0, "tb3", "STANDBY", "RUNNING")
     r.work["tb3"] = [{"item": item3, "package": pkg3, "station": "13", "assigned": t + 2.0, "confirmed": t + 3.5, "running": t + 4.0, "done": 1e9}]
-    held = t + 12.0          # 開到 2->9，排程要它讓停著的 tb4：限速降到 0、一直被延後
-    rounds, k = [held], held
-    while k + 62.0 < tq:
-        k += 62.0
-        rounds.append(k)
-    for n, at in enumerate(rounds):
-        if n:
-            r.ev(at - 0.2, "warn", "supervisor", "SUP_STATE", prev="MONITORING", next="RESCHEDULE_TRIGGER", reason="strike_limit")
-            r.n_req += 1
-            r.ev(at - 0.15, "info", "supervisor", "SUP_PREDICT_REQUEST", reason="strike_limit", robots=["tb1", "tb2", "tb3", "tb5"], static=["tb4"],
-                 request=f"{r.req_id}-{r.n_req}")
-        r.ev(at, "info", "scheduler", "SCH_CONFLICT", robot="tb3", resource="9", action="L1", delay_ms=60000, kind="static", other="tb4")
-        if n:
-            r.ev(at + 0.05, "info", "supervisor", "SUP_STATE", prev="RESCHEDULE_TRIGGER", next="MONITORING", reason="plan")
+    # 排程從 tb3 出發的第一份計畫起每一次都要它讓停著的 tb4（finish 的 blocked）：停著的車一直不走，每一次重排從那一刻重算佔用的時間，
+    # tb3 就一直被延後（之後重排的間隔都不到佔用的 60 秒，不會走到 strike）；開到 2->9 讓路的地方停下、限速 0%
+    held = t + 12.0
     r.ev(held + 0.1, "info", "adapter", "ADP_SPEED_CHANGED", robot="tb3", pct=0.0, prev=100.0, edge="2->9", limit_mps=0.0, stop=False)
     r.line(held + 0.3, "info", "task_agent", "限速 0%（2->9）：等待放行", robot="tb3")
     stall = held + 30.4
@@ -733,7 +742,8 @@ def inc_blocked_by_parked():
     for k in range(1, 6):
         if held + 60 * k < tq:
             r.line(held + 60 * k, "info", "task_agent", f"仍在等待放行（{60 * k} 秒，2->9）", robot="tb3")
-    finish(r, held={"tb3": held})
+    finish(r, blocked={"tb3": {"from": t + 4.0, "stop": held,
+                               "conflict": {"resource": "9", "action": "L1", "delay_ms": 60000, "kind": "static", "other": "tb4"}}})
     snap = snapshot(r, tq, robots={"tb3": {"item_id": item3, "package_id": pkg3, "target_station": "13", "item_confirmed": True,
                                            "item_stage": "confirmed", "activity": "stalled", "stall_reason": "no_progress",
                                            "stalled_since": r.wall(stall).timestamp(), "blocked": True},
