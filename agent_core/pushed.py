@@ -46,7 +46,8 @@ class PushedMixin:
         for n, d in enumerate(listed or [{"question": push["ask"], "where": ""}], 1):
             items = [_p("item_ask", ask=d["question"]), _p("item_advice")]
             question = base + ("\n\n" + _p("direction", n=n, question=d["question"], where=d["where"]) if listed else "")
-            job = session.start(question, d["question"], items, known=push["known"], allowed=allowed)
+            # 已知與附上的紀錄裡附 檔名:行號 的行：沒有用工具讀過也可以當出處（提示說已知可以直接引用），核對照樣看那一行
+            job = session.start(question, d["question"], items, known=push["known"], allowed=allowed, given=push["known"] + push["facts"].split("\n"))
             while job and job["status"] == "need_user":
                 what = job["need_user"].get("question") or job["need_user"].get("command") or ""
                 asked.append(what)

@@ -138,9 +138,33 @@ def rows_from_archives(archives, path, first, last, cwd):
     return rows, texts
 
 
-def rows_with(archives, token, cwd):
-    """這幾份存檔（[(#編號, 存檔的路徑)]）的收據裡、寫著 token（整個字）的那幾行 → [檔案:行號]（cwd 底下的寫法，照存檔的順序，不重複）：
-    照原文寫的事實沒有引用到寫著它的那一行時，交回附上（exact_facts）。"""
+def given_lines(lines):
+    """程式給的、附 檔名:行號 的行（「檔名:行號　內容」：系統推來的事件的已知與附上的紀錄，檔名是工作目錄底下的寫法）→ [(檔名:行號, 內容)]；
+    其他的行（標題、說明）略過。"""
+    out = []
+    for ln in lines or []:
+        head, sep, body = str(ln).partition("　")
+        if sep and REF.fullmatch(head):
+            out.append((head, body))
+    return out
+
+
+def given_rows(given, path, first, last, cwd):
+    """程式給的行（given_lines 的寫法）裡有沒有 path:first～last → (那幾行（檔案:行號：內容）, 那幾行的原文)：沒有用工具讀過也可以當出處
+    （框架討論紀錄第 2 節〈第 28 步：第 4 步量完之後（定案）〉），核對照樣看那一行。路徑的結尾一樣就算（同 rows_from_archives）。"""
+    rows, texts, root = [], [], os.path.abspath(cwd or ".")
+    for head, body in given_lines(given):
+        p, n = head.rsplit(":", 1)
+        full = os.path.join(root, p)
+        if (full == path or full.endswith("/" + path)) and first <= int(n) <= last:
+            rows.append(f"{p}:{n}：{body}")
+            texts.append(f"{head}　{body}")
+    return rows, texts
+
+
+def rows_with(archives, token, cwd, given=()):
+    """這幾份存檔（[(#編號, 存檔的路徑)]）的收據裡、與程式給的行（given，given_lines 的寫法）裡寫著 token（整個字）的那幾行 → [檔案:行號]
+    （cwd 底下的寫法，照存檔的順序、程式給的行在後，不重複）：照原文寫的事實沒有引用到寫著它的那一行時，交回附上（exact_facts）。"""
     out, cache = [], {}
     pat = re.compile(rf"(?<![\w.]){re.escape(token)}(?!\w)")
     for _, archive in archives:
@@ -152,6 +176,7 @@ def rows_with(archives, token, cwd):
                 text = line_of(p, n, cache)
                 if text is not None and pat.search(text):
                     out.append(f"{rel(p, cwd)}:{n}")
+    out += [head for head, body in given_lines(given) if pat.search(body)]
     return list(dict.fromkeys(out))
 
 

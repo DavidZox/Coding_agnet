@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 第 28 步：已知與附上的紀錄可以直接引用（2026-12-08）：自我測試 `--save-baseline <20261208_044926_phase_check> --only domain_selftest`（62：加了 t_pushed_given）
 - 第 28 步：照原文寫的事實要在引用的行裡（2026-12-07）：自我測試 `--save-baseline <20261207_215730_phase_check> --only domain_selftest`（61：加了 t_pushed_cite）
 - 第 28 步：排查手冊（2026-12-07）：自我測試 `--save-baseline <20261207_205900_phase_check> --only domain_selftest`（60：加了 t_playbook、t_pushed_playbook）
 - 第 28 步：搜尋的上限照有命中的檔案數分（2026-12-07）：自我測試 `--save-baseline <20261207_183633_phase_check> --only skills`（134：加了 t_search_spread）

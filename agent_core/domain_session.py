@@ -167,7 +167,7 @@ class DomainSession:
 
     # ---------------------------------------------------------------- 進入點
     def start(self, question, goal, items, previous=None, attempt=1, earlier=None, background=None, constraints=None, dropped=None, added=None,
-              denied=None, known=None, allowed=None):
+              denied=None, known=None, allowed=None, given=None):
         """items：要回答的項目——每一項是使用者的原話（orchestrator 核對過；框架討論紀錄第 27 輪）。previous：同一個問題之前交辦的經過
         （[{"n", "job", "status_text", "note", "steps"}]，orchestrator 從這一回合的紀錄取）。earlier：這一則之前的對話（[{"user", "reply"}]，
         orchestrator._earlier_turns）→【前文】（_context；框架討論紀錄第 28 輪）。background、constraints：使用者說明的背景與要求的限制
@@ -176,13 +176,16 @@ class DomainSession:
         denied：使用者這一句話（同一回合）之前的交辦裡拒絕過的技能（orchestrator._turn_denied；第 54 輪）→ job 的 denied_before。
         known：系統推來的事件附上的已知（pushed.py；系統自己的紀錄、程式找好的行，也寫在問題裡）→ 要建議的項目不收查不到（answers.answer_problems）。
         allowed：回答的核對裡本來就有的字（_allowed）；None＝問題整則算。系統推來的事件只給推來的那一行、要查的、已知與手冊的建議——問題裡附上的紀錄
-        不算，寫到要在引用的行裡（框架討論紀錄第 2 節〈第 28 步：第 3 步量完之後（定案）〉的 1）。"""
+        不算，寫到要在引用的行裡（框架討論紀錄第 2 節〈第 28 步：第 3 步量完之後（定案）〉的 1）。
+        given：程式給的、附 檔名:行號 的行（系統推來的事件的已知與附上的紀錄；只收「檔名:行號　內容」的）→ 沒有用工具讀過也可以當出處，
+        核對照樣看那一行（_cited；〈第 28 步：第 4 步量完之後（定案）〉）。"""
         jid = self.store.new_id()
         self.store.prune(DOMAIN_JOBS_KEEP)
         job = {"id": jid, "kind": "domain", "status": "running", "created": _now(), "updated": _now(), "cwd": self.agent.current_cwd,
                "question": question, "allowed": allowed, "goal": (goal or question).strip(), "items": list(items or []),
                "background": list(background or []), "constraints": list(constraints or []), "dropped": list(dropped or []),
                "added": list(added or []), "attempt": attempt, "denied_before": list(denied or []), "known": list(known or []),
+               "given": [f"{h}　{b}" for h, b in answers.given_lines(given)],
                "previous": list(previous or []), "earlier": list(earlier or []), "context": None, "domains": [], "picks": [], "unreachable": {}, "messages": [], "steps": [], "turns": 0, "form": None, "forms": 0,
                "blocked": [], "sources": "", "need_user": None, "asked": [], "nudged": False, "answers": [], "problems": {}, "result": None}
         job["system"] = self._system()
@@ -800,14 +803,17 @@ class DomainSession:
         return out
 
     def _cited(self, job, ref, archives, text=""):
-        """一個出處 → (種類, 對到的行, 那幾段的文字, 行號)：#編號 要是這個 session 的存檔；檔案:行號 要在它們的收據裡（那一行由程式從檔案讀）；
-        #編號加行號（#2: 595）、只寫行號的照收據對到 檔案:行號（answers.archive_lines，框架討論紀錄第 60 輪；行號是檔案的還是存檔原文的，
+        """一個出處 → (種類, 對到的行, 那幾段的文字, 行號)：#編號 要是這個 session 的存檔；檔案:行號 要在它們的收據裡（那一行由程式從檔案讀）
+        或是交辦時程式給的行（job 的 given：系統推來的事件的已知與附上的紀錄，那幾行的原文就是那一段，框架討論紀錄第 2 節〈第 28 步：第 4 步量完之後
+        （定案）〉）；#編號加行號（#2: 595）、只寫行號的照收據對到 檔案:行號（answers.archive_lines，框架討論紀錄第 60 輪；行號是檔案的還是存檔原文的，
         兩種讀到不同的行時照這一項的回答 text 選，第 60 輪（續））；#編號 是有骨架的技能的彙整時，那幾段加上同一步的其他結果（_totals_sources，
         第 61 輪）。"""
         m = answers.CITE.search(ref)
         if m:
             path, first, last = answers.span(m)
             rows, texts = answers.rows_from_archives([p for _, p in archives], path, first, last, job["cwd"])
+            more, shown = answers.given_rows(job.get("given"), path, first, last, job["cwd"])
+            rows, texts = rows + more, texts + shown
             return ("line" if rows else "unknown"), rows, texts, list(range(first, last + 1))
         lines = answers.archive_lines(ref, archives, job["cwd"], text)
         if lines:
@@ -832,10 +838,11 @@ class DomainSession:
 
     def _problems(self, job, given):
         archives = self._archives(job)
-        source = "\n".join(answers.read(p) for _, p in archives)
+        # 讀過的結果：這個 session 的存檔，加上交辦時程式給的行（已知與附上的紀錄）——照原文寫的事實照樣要在引用的那一行（exact_facts）
+        source = "\n".join([answers.read(p) for _, p in archives] + list(job.get("given") or []))
         problems = answers.answer_problems(job["items"], given, lambda ref, text="": self._cited(job, ref, archives, text), self._allowed(job), source,
                                            unknown=lambda ref: self._ref_unknown(job, ref, archives), known=bool(job.get("known")),
-                                           locate=lambda token: answers.rows_with(archives, token, job["cwd"]))
+                                           locate=lambda token: answers.rows_with(archives, token, job["cwd"], job.get("given")))
         for k, why in self._stale_refs(given).items():
             problems.setdefault(k, []).append(why)
         return problems
