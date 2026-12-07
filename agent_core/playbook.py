@@ -1,0 +1,259 @@
+"""排查手冊（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：系統推來的事件先照手冊查，手冊行不通才交給 AI。
+內容只在手冊——一個系統一份、人看得懂的 .md（skills_system/<HANDBOOKS_DIRNAME>/<系統>.md），一類事件一節，每一節一張查法表、一張建議表，
+寫法寫在手冊的開頭。這裡是通用的骨架：讀手冊、找到跟推來的事件對得上的那一節、照查法表一列一列在資料夾的 log 裡挑行（key=value 的事件照代碼與
+欄位、對象自己的 log 照檔名）、記下每一步查到的行或「查過、沒有」、照建議表挑出對得上的做法。哪一類事件該查哪裡（系統專用的知識）只寫在手冊裡。
+查到的行照「檔名:行號　時間 [等級] logger：訊息」寫（跟推來的已知同一種寫法），由 agent_core/pushed.py 加進已知；建議表有條件的那幾列對上了
+＝手冊查到原因（settled）：不再讓 AI 列方向自己找，只照已知與建議回答；沒對上就照原本的方向清單交給 AI，從手冊查過的地方往下找。
+"""
+import json
+import os
+import re
+from datetime import datetime
+
+from .config import HANDBOOKS_DIRNAME
+
+_LINE = re.compile(r"\[([^\]]*)\] \[(\d+(?:\.\d+)?)\] \[([^\]]*)\]:(?: (.*))?")      # toolkit 錄的 log 一行
+_EVENT = re.compile(r"([A-Z][A-Z0-9_]+)((?: \w+=(?:\"(?:[^\"\\]|\\.)*\"|\S*))*)\s*$")
+_FIELD = re.compile(r'(\w+)=("(?:[^"\\]|\\.)*"|\S*)')
+_SLOT = re.compile(r"\{([^{}]+)\}")
+_EVENTS_CELL = re.compile(r"事件 ([A-Z0-9_、]+)$")
+_LAST = re.compile(r"最後 (\d+) (筆|行)$")
+_LOG_CELL = re.compile(r"\{([^{}]+)\} 的 log$")
+_COND_VALUE = re.compile(r"(\S+?)\.(\w+)=(.+)$")
+_COND_STATE = re.compile(r"(\S+) (查到|沒有)$")
+STEP_HEAD = ["#", "查什麼", "查哪裡", "只在這時候查", "記下"]
+ADVICE_HEAD = ["查到", "建議的做法"]
+
+
+def _fields(rest):
+    return {k: (json.loads(v) if v.startswith('"') else v) for k, v in _FIELD.findall(rest)}
+
+
+def event_of(text):
+    """一行事件的訊息（「代碼 key=value…」，前面可以有時間與 logger，例如推來的那一行）→ (代碼, {欄位: 值})；不是事件回 (None, {})。"""
+    body = text.split("：", 1)[-1].strip()
+    m = _EVENT.match(body)
+    return (m.group(1), _fields(m.group(2))) if m else (None, {})
+
+
+# ---------------------------------------------------------------- 讀手冊
+def _cells(line):
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def _cond(text, where):
+    """「①.kind=static、same」「② 查到」「② 沒有」（好幾個用「，」隔開）→ {"①.kind": [值], "②": "found"}；寫錯丟 ValueError。"""
+    out = {}
+    for part in [p.strip() for p in text.split("，") if p.strip()]:
+        m, s = _COND_VALUE.match(part), _COND_STATE.match(part)
+        if m:
+            out[f"{m.group(1)}.{m.group(2)}"] = m.group(3).split("、")
+        elif s:
+            out[s.group(1)] = "found" if s.group(2) == "查到" else "none"
+        else:
+            raise ValueError(f"{where}：條件「{part}」看不懂（寫 ①.欄位=值、值，或 ① 查到、① 沒有）")
+    return out
+
+
+def _source(text, where):
+    """查哪裡 → {"code": [代碼], "where": {欄位: 值}, "last": N} 或 {"log": "{對象}", "last": N}；寫錯丟 ValueError。"""
+    parts = [p.strip() for p in text.split("，")]
+    last = _LAST.match(parts[-1]) if len(parts) > 1 else None
+    head = parts[0]
+    if last and _EVENTS_CELL.match(head) and last.group(2) == "筆":
+        where_ = {}
+        for p in parts[1:-1]:
+            if "=" not in p:
+                raise ValueError(f"{where}：「{p}」不是 欄位=值")
+            k, v = p.split("=", 1)
+            where_[k.strip()] = v.strip()
+        return {"code": _EVENTS_CELL.match(head).group(1).split("、"), "where": where_, "last": int(last.group(1))}
+    if last and _LOG_CELL.match(head) and len(parts) == 2 and last.group(2) == "行":
+        return {"log": "{" + _LOG_CELL.match(head).group(1) + "}", "last": int(last.group(1))}
+    raise ValueError(f"{where}：查哪裡「{text}」看不懂（寫 事件 代碼、代碼，欄位=值，最後 N 筆；或 {{對象}} 的 log，最後 N 行）")
+
+
+def _applies(text, where):
+    out = []
+    for part in [p.strip() for p in text.split("；") if p.strip()]:
+        code, *pairs = part.split()
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]+", code) or any("=" not in p for p in pairs):
+            raise ValueError(f"{where}：適用「{part}」看不懂（寫 代碼 欄位=值）")
+        out.append({"code": code, "where": dict(p.split("=", 1) for p in pairs)})
+    return out
+
+
+def parse(text, path=""):
+    """一份手冊 → ([一節一個 {"title", "applies", "steps", "advice", "path"}], [寫錯的地方])。"""
+    books, problems = [], []
+    for block in re.split(r"(?m)^## ", text)[1:]:
+        lines = block.split("\n")
+        title = lines[0].strip()
+        try:
+            book = {"title": title, "path": path, "applies": [], "steps": [], "advice": []}
+            tables, cur = [], []
+            for ln in lines[1:]:
+                if ln.startswith("- 適用："):
+                    book["applies"] = _applies(ln[len("- 適用："):], f"〈{title}〉")
+                if ln.startswith("|"):
+                    cur.append(_cells(ln))
+                elif cur:
+                    tables.append(cur)
+                    cur = []
+            if cur:
+                tables.append(cur)
+            for table in tables:
+                head, rows = table[0], [r for r in table[1:] if not all(set(c) <= set("-: ") for c in r)]
+                if head == STEP_HEAD:
+                    for r in rows:
+                        where = f"〈{title}〉查法第 {r[0]} 列"
+                        if len(r) != len(STEP_HEAD) or not r[0]:
+                            raise ValueError(f"{where}：要有 {len(STEP_HEAD)} 欄")
+                        book["steps"].append({"id": r[0], "say": r[1], **_source(r[2], where), "if": _cond(r[3], where),
+                                              "take": [t.strip() for t in r[4].split("、") if t.strip()]})
+                elif head == ADVICE_HEAD:
+                    for r in rows:
+                        where = f"〈{title}〉建議「{r[0]}」"
+                        if len(r) != len(ADVICE_HEAD):
+                            raise ValueError(f"{where}：要有 2 欄")
+                        book["advice"].append({"when": None if r[0] == "其他" else _cond(r[0], where), "say": r[1]})
+                else:
+                    raise ValueError(f"〈{title}〉有一張表的欄位不是查法（{'｜'.join(STEP_HEAD)}）也不是建議（{'｜'.join(ADVICE_HEAD)}）")
+            if not book["applies"] or not book["steps"] or not book["advice"]:
+                raise ValueError(f"〈{title}〉要有「- 適用：」、查法表與建議表")
+            books.append(book)
+        except ValueError as e:
+            problems.append(str(e))
+    return books, problems
+
+
+def load(base):
+    """skills_system/<HANDBOOKS_DIRNAME>/ 每一份手冊的每一節 → ([節], [寫錯的地方（附檔名）])。"""
+    root = os.path.join(base, HANDBOOKS_DIRNAME)
+    books, problems = [], []
+    for fn in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        if fn.endswith(".md"):
+            got, bad = parse(open(os.path.join(root, fn), encoding="utf-8").read(), fn)
+            books += got
+            problems += [f"{fn}：{p}" for p in bad]
+    return books, problems
+
+
+# ---------------------------------------------------------------- 照手冊查
+def _hit(value, want):
+    if isinstance(want, list):
+        return any(_hit(value, w) for w in want)
+    return value == want or (isinstance(value, str) and want in value.split(","))
+
+
+def matches(book, code, fields):
+    return any(a["code"] == code and all(_hit(fields.get(k, ""), v) for k, v in a["where"].items()) for a in book["applies"])
+
+
+def _fill(text, values):
+    """{名稱} 換成值；有一個值不在 → None。"""
+    if any(s not in values for s in _SLOT.findall(text)):
+        return None
+    return _SLOT.sub(lambda m: str(values[m.group(1)]), text)
+
+
+def _when(cond, values, state):
+    for k, want in cond.items():
+        if want in ("found", "none"):
+            if state.get(k) != want:
+                return False
+        elif k not in values or not _hit(values[k], want):
+            return False
+    return True
+
+
+def read_logs(folder):
+    """資料夾裡每一份 .log 的每一行（toolkit 的寫法）→ [(秒, 檔名, 行號, 等級, logger, 訊息)]。"""
+    rows = []
+    for fn in sorted(os.listdir(folder)):
+        if not fn.endswith(".log"):
+            continue
+        with open(os.path.join(folder, fn), encoding="utf-8", errors="replace") as f:
+            for i, ln in enumerate(f.read().split("\n"), 1):
+                m = _LINE.fullmatch(ln)
+                if m:
+                    rows.append((float(m.group(2)), fn, i, m.group(1), m.group(3), m.group(4) or ""))
+    return rows
+
+
+def line_text(row):
+    t, fn, i, level, logger, msg = row
+    return f"{fn}:{i}　{datetime.fromtimestamp(t).strftime('%H:%M:%S.%f')[:-3]} [{level}] {logger}：{msg}"
+
+
+def _trigger_time(push, rows):
+    """推來的那一行在資料夾裡的時間：已知的第一行（檔名:行號）；找不到時用同一則訊息最後出現的那一行。"""
+    ref = (push.get("known") or [""])[0].split("　")[0]
+    for t, fn, i, *_ in rows:
+        if f"{fn}:{i}" == ref:
+            return t
+    body = push.get("event", "").split("：", 1)[-1].strip()
+    same = [r[0] for r in rows if r[5] == body]
+    return same[-1] if same else max((r[0] for r in rows), default=0.0)
+
+
+def _own(fn, value):
+    return bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(value)}(?![A-Za-z0-9])", fn[:-4]))
+
+
+def run_book(book, fields, rows, t0):
+    """照一節的查法查 → {"title", "lines", "advice", "settled", "steps": [{id, found}]}。"""
+    values = dict(fields)
+    state, lines, steps = {}, [f"【手冊：{book['title']}】程式照預設的查法查的："], []
+    for st in book["steps"]:
+        if st["if"] and not _when(st["if"], values, state):
+            continue
+        picked = []
+        if "log" in st:
+            who = _fill(st["log"], values)
+            if who is None:
+                continue
+            picked = [r for r in rows if _own(r[1], who.strip("{}")) and r[0] <= t0][-st["last"]:]
+        else:
+            where = {f: _fill(v, values) for f, v in st["where"].items()}
+            if any(v is None for v in where.values()):
+                continue
+            hits = []
+            for r in rows:
+                if r[0] <= t0:
+                    code, fs = event_of(r[5])
+                    if code in st["code"] and all(_hit(fs.get(f, ""), v) for f, v in where.items()):
+                        hits.append((r, code, fs))
+            hits = hits[-st["last"]:]
+            if hits:
+                _, code, fs = hits[-1]
+                for f in st["take"]:
+                    if f == "code" or f in fs:
+                        values[f"{st['id']}.{f}"] = code if f == "code" else fs[f]
+            picked = [h[0] for h in hits]
+        state[st["id"]] = "found" if picked else "none"
+        steps.append({"id": st["id"], "found": bool(picked)})
+        lines.append(f"{st['id']} {_fill(st['say'], values) or st['say']}：" + ("" if picked else "查過、沒有"))
+        lines += [line_text(r) for r in sorted(picked)]
+    hit = [a for a in book["advice"] if a["when"] and _when(a["when"], values, state)]
+    pick = hit or [a for a in book["advice"] if a["when"] is None]
+    advice = [x for x in (_fill(a["say"], values) for a in pick) if x]
+    return {"title": book["title"], "lines": lines, "advice": advice, "settled": bool(hit), "steps": steps}
+
+
+def run(push, folder, base):
+    """推來的事件對得上的每一節都查 → {"titles", "lines", "advice", "settled", "facts", "steps"}；沒有對上的回 None。
+    facts：其他附上的拿掉手冊已經列了的行（同一個 檔名:行號）。"""
+    code, fields = event_of(push.get("event", ""))
+    books, _ = load(base)
+    hits = [b for b in books if code and matches(b, code, fields)]
+    if not hits or not folder or not os.path.isdir(folder):
+        return None
+    rows = read_logs(folder)
+    t0 = _trigger_time(push, rows)
+    done = [run_book(b, fields, rows, t0) for b in hits]
+    lines = [ln for d in done for ln in d["lines"]]
+    shown = {ln.split("　")[0] for ln in lines if "　" in ln}
+    facts = "\n".join(ln for ln in push.get("facts", "").split("\n") if not ("　" in ln and ln.split("　")[0] in shown))
+    return {"titles": [d["title"] for d in done], "lines": lines, "advice": [a for d in done for a in d["advice"]],
+            "settled": any(d["settled"] for d in done), "facts": facts, "steps": {d["title"]: d["steps"] for d in done}}

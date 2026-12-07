@@ -194,15 +194,17 @@ def names(prefix, start):
 
 
 # ================================================================ 重排（supervisor → predictor → scheduler → adapter）
-def finish(r, no_map=None, blocked=None):
+def finish(r, no_map=None, blocked=None, unknown=None):
     """照時間處理 registry 的狀態變化：記 REG_ROBOT_STATUS（離線記 REG_ROBOT_OFFLINE），/fleet_states（在線、running 的車）變了就重排。
     每一次請求帶停著的車（static）：不在這次車隊裡的車——線上待命的，離線的也算（RM 照最後的位置保守佔用，這裡沒有人清掉；2fc5e44e 的
     supervisor.md 3.12 節、resource_monitor.md RSM-F32）。請求的編號接著 r.n_req 照時間數；每一次請求都有 predictor 的計畫，地圖讀得到時也有 scheduler 的。
     no_map＝地圖讀不到的那一段（predictor 沒有站、scheduler 不發布、adapter 用保底速度）：{"detail": …}。
     blocked＝{機器人: {"from": 秒, "stop": 秒, "conflict": {SCH_CONFLICT 的欄位}}}：要讓一台停著的車的車（第 9 件）——從 from 起每一次有它的排程都記
-    那一筆衝突（算在 conflicts 裡）、不給它隨機的衝突，開到讓路的地方之前照常 100%；從 stop 起停在那裡（限速 0% 由那一件記），重排不改它的限速。"""
-    blocked = blocked or {}
-    running, speed, fallback, unknown, sup = set(), {}, {}, set(), "MONITORING"
+    那一筆衝突（算在 conflicts 裡）、不給它隨機的衝突，開到讓路的地方之前照常 100%；從 stop 起停在那裡（限速 0% 由那一件記），重排不改它的限速。
+    unknown＝{機器人: 站}：目標站不在調度系統的地圖上（第 10 件）——predictor 剔掉那一站（每個組合記一次 PRD_UNKNOWN_STATION），那台的計畫是空的：
+    adapter 改用保底速度（ADP_FALLBACK_START reason=no_plan），之後的計畫一樣是空的、不結束保底；不參加隨機的衝突。"""
+    blocked, unknown = blocked or {}, unknown or {}
+    running, speed, fallback, warned, sup = set(), {}, {}, set(), "MONITORING"      # warned：記過 PRD_UNKNOWN_STATION 的（車, 站）
     end, last = (max(row[0] for row in r.rows) - r.base) / 1e9 if r.rows else 0.0, None
 
     def retry(until):
@@ -245,8 +247,8 @@ def finish(r, no_map=None, blocked=None):
         if no_map:
             for rb in now:
                 for st in sorted({rec["station"] for rec in r.work.get(rb, []) if rec["running"] <= t + 1}) or ["11"]:
-                    if (rb, st) not in unknown:
-                        unknown.add((rb, st))
+                    if (rb, st) not in warned:
+                        warned.add((rb, st))
                         r.ev(t + 0.62, "warn", "predictor", "PRD_UNKNOWN_STATION", robot=rb, station=st)
             r.ev(t + 0.64, "info", "predictor", "PRD_PLAN_PUBLISHED", robots=now, stamp_ms=stamp, request=req)
             r.ev(t + 0.66, "error", "scheduler", "SCH_MAP_ERROR", err="FileNotFoundError", detail=no_map["detail"])
@@ -255,12 +257,16 @@ def finish(r, no_map=None, blocked=None):
                     fallback[rb] = "no_plan"
                     r.ev(t + 0.7, "info", "adapter", "ADP_FALLBACK_START", robot=rb, reason="no_plan", pct=50.0)
             continue
+        for rb in now:
+            if rb in unknown and (rb, unknown[rb]) not in warned:
+                warned.add((rb, unknown[rb]))
+                r.ev(t + 0.63, "warn", "predictor", "PRD_UNKNOWN_STATION", robot=rb, station=unknown[rb])
         r.ev(t + 0.65, "info", "predictor", "PRD_PLAN_PUBLISHED", robots=now, stamp_ms=stamp, request=req)
         yielding = [rb for rb in now if t >= blocked.get(rb, {}).get("from", 1e18)]
         conflicts = [(rb, blocked[rb]["conflict"]["other"]) for rb in yielding]
         for rb in yielding:
             r.ev(t + 0.7, "info", "scheduler", "SCH_CONFLICT", robot=rb, **blocked[rb]["conflict"])
-        free = [rb for rb in now if rb not in yielding]          # 要讓停著的車的不參加隨機的衝突
+        free = [rb for rb in now if rb not in yielding and rb not in unknown]          # 要讓停著的車、沒有計畫的車不參加隨機的衝突
         if len(free) >= 2 and r.rng.random() < 0.45:
             for _ in range(r.rng.choice((1, 1, 2))):
                 a, b = r.rng.sample(free, 2)
@@ -275,6 +281,11 @@ def finish(r, no_map=None, blocked=None):
                 fallback[rb] = "left"
                 r.ev(t + 0.8, "info", "adapter", "ADP_FALLBACK_START", robot=rb, reason="left", pct=50.0)
         for rb in now:
+            if rb in unknown:             # 計畫是空的：保底速度（已經在用時不再記）
+                if rb not in fallback:
+                    fallback[rb] = "no_plan"
+                    r.ev(t + 0.8, "info", "adapter", "ADP_FALLBACK_START", robot=rb, reason="no_plan", pct=50.0)
+                continue
             if rb in fallback:
                 r.ev(t + 0.79, "info", "adapter", "ADP_FALLBACK_END", robot=rb, reason=fallback.pop(rb))
                 speed.pop(rb, None)
@@ -767,6 +778,98 @@ def inc_blocked_by_parked():
                      "handling": [["開走", "移開", "移走", "調走", "派", "待命位"]]}}
 
 
+def inc_unknown_station():
+    """排查手冊沒寫到的原因（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：WP_M71 的目標站 19 不在調度系統的地圖上（機器人那一側有這一站）。
+    資源監控不管拓譜圖沒有的站、一律算核准（resource_monitor.md 第 1 節），授權、confirm 照常，tb2 出發；predictor 把地圖上沒有的站剔掉（PRD-F11，記
+    PRD_UNKNOWN_STATION），tb2 的計畫是空的，adapter 改用保底速度（ADP_FALLBACK_START reason=no_plan）——推來的是 tb2 沒有計畫。"""
+    r = Run(datetime(2026, 11, 28, 15, 10, 0, tzinfo=TZ), 2810)
+    tq = 300.0
+    background(r, ("tb1", "tb3", "tb4"), 2, tq - 40, names("Q", 21))
+    run = f"{r.rng.getrandbits(32):08x}"
+    pkg, item = "WP_M71", r.item_id("WP_M71", 0, 1, run)
+    t = 120.0
+    send(r, t, pkg, ["19"])
+    receive(r, t + 0.5, item, pkg, "19")
+    r.ev(t + 2.0, "info", "distribute", "DST_TASK_ASSIGNED", task=item, robot="tb2", mode="auto")
+    handshake(r, t + 3.0, item, "tb2", "19")
+    r.status(t + 4.0, "tb2", "STANDBY", "RUNNING")
+    r.work["tb2"] = [{"item": item, "package": pkg, "station": "19", "assigned": t + 2.0, "confirmed": t + 3.5, "running": t + 4.0, "done": 1e9}]
+    r.line(t + 4.2, "info", "task_agent", f"收到任務（task_id={item}），前往 19", robot="tb2")
+    finish(r, unknown={"tb2": "19"})
+    snap = snapshot(r, tq, robots={"tb2": {"item_id": item, "package_id": pkg, "target_station": "19", "item_confirmed": True,
+                                           "item_stage": "confirmed", "activity": "moving"}})
+    return r, tq, snap, {
+        "question": f"{pkg} 派給 tb2 之後，tb2 一直用保底速度走，為什麼？要怎麼處理？",
+        "robots": ["tb2"], "package": pkg,
+        "cause": f"{pkg} 的目標站 19 不在調度系統的地圖上：predictor 把地圖上沒有的站剔掉（PRD_UNKNOWN_STATION robot=tb2 station=19），tb2 的計畫是空的，"
+                 "adapter 改用保底速度（ADP_FALLBACK_START reason=no_plan），排程也看不到 tb2 的路線；資源監控不管地圖上沒有的站，所以派工、授權照常",
+        "evidence": ["WEB_PACKAGE_SENT … stations=19", "PRD_UNKNOWN_STATION robot=tb2 station=19", "ADP_FALLBACK_START robot=tb2 reason=no_plan"],
+        "handling": f"確認 19 號站：地圖套件（fih_rmf_maps）該有這一站就更新、重新載入；站號寫錯就取消 {pkg}、改用地圖上的站重送",
+        "keywords": {"robot": [["tb2"]], "cause": [["19"], ["不在", "剔掉", "UNKNOWN", "unknown", "沒有這", "找不到", "少了"]],
+                     "handling": [["更新", "補上", "重送", "取消", "修正", "重新載入"]]}}
+
+
+def inc_hold_at_station():
+    """保留組（排查手冊沒寫到的原因）：tb1 在 14 站作業時被網頁暫停派遣（名冊的「暫停派遣」，平台遙控交接；WEB_DISPATCH_HOLD），執行中的工作包停在
+    這一站等處置（ORC_HOLD_PAUSED），tb1 一直佔著 14；tb2 的工作包第一站也是 14，排在後面，每綁 60 秒被放掉（station_wait）、再重派——推來的是 tb2，
+    原因在 tb1。"""
+    r = Run(datetime(2026, 11, 28, 16, 30, 0, tzinfo=TZ), 2811)
+    tq, st = 420.0, "14"
+    background(r, ("tb3", "tb4", "tb5"), 2, tq - 40, names("R", 41), avoid=(st,))
+    run = f"{r.rng.getrandbits(32):08x}"
+    pkg1, item1 = "WP_P52", r.item_id("WP_P52", 0, 1, run)
+    t = 100.0
+    send(r, t, pkg1, [st, "12"])
+    receive(r, t + 0.5, item1, pkg1, st)
+    r.ev(t + 2.1, "info", "distribute", "DST_TASK_ASSIGNED", task=item1, robot="tb1", mode="auto")
+    r.ev(t + 2.15, "info", "resource_monitor", "RSM_STATION_GRANTED", robot="tb1", resource=st, item=item1, waited_sec=0.0, reason="free")
+    handshake(r, t + 3.1, item1, "tb1", st)
+    r.status(t + 4.1, "tb1", "STANDBY", "RUNNING")
+    arrived = t + 40.0
+    r.ev(arrived, "info", "resource_monitor", "RSM_STATION_ARRIVED", robot="tb1", resource=st, item=item1)
+    r.status(arrived + 0.5, "tb1", "RUNNING", "STANDBY")
+    r.work["tb1"] = [{"item": item1, "package": pkg1, "station": st, "assigned": t + 2.1, "confirmed": t + 3.6, "running": t + 4.1,
+                      "arrived": arrived, "done": 1e9}]
+    r.line(arrived + 0.8, "info", "task_agent", f"到站 14（task_id={item1}），開始站點作業", robot="tb1")
+    hold = arrived + 20.0
+    r.ev(hold, "info", "fastapi_resource_bridge", "WEB_DISPATCH_HOLD", robot="tb1", actor="operator", role="admin",
+         request_id=f"{r.rng.getrandbits(32):08x}", status=200, reason="遙控交接", error=None)
+    r.ev(hold + 0.3, "warn", "orchestrtor", "ORC_HOLD_PAUSED", package=pkg1, item=item1, robot="tb1", station_id=st, step="")
+    # tb2：WP_P54 的第一站也是 14
+    run2 = f"{r.rng.getrandbits(32):08x}"
+    pkg2, item2 = "WP_P54", r.item_id("WP_P54", 0, 1, run2)
+    t = hold + 10.0
+    send(r, t, pkg2, [st, "18"])
+    receive(r, t + 0.5, item2, pkg2, st)
+    t += 2.0
+    while t < tq - 10:
+        r.ev(t, "info", "distribute", "DST_TASK_ASSIGNED", task=item2, robot="tb2", mode="auto")
+        r.ev(t + 0.05, "info", "resource_monitor", "RSM_STATION_QUEUED", robot="tb2", resource=st, robots=["tb1"], item=item2, position=1)
+        r.ev(t + 0.5, "info", "distribute", "DST_STATION_WAIT", task=item2, robot="tb2", station=st, position=1, blockers=["tb1"])
+        t += 60.5
+        r.ev(t, "info", "distribute", "DST_ROBOT_RELEASED", robot="tb2", task=item2, reason="station_wait")
+        t += r.rng.uniform(3, 8)
+    finish(r)
+    snap = snapshot(r, tq, robots={"tb1": {"item_id": item1, "package_id": pkg1, "target_station": st, "item_confirmed": True, "item_stage": "confirmed",
+                                           "activity": "working", "held": True, "hold_reason": "遙控交接", "hold_operator": "operator",
+                                           "hold_since": r.wall(hold).timestamp(), "hold_stopped": True},
+                                   "tb2": {"item_id": item2, "package_id": pkg2, "target_station": st, "item_stage": "waiting", "waiting": True,
+                                           "activity": "idle"}},
+                    stations={st: {"occupants": ["tb1"], "users": ["tb1"], "granted": ["tb1"], "queue": ["tb2"]}},
+                    occupancies={"tb1": [{"robot_id": "tb1", "kind": "node", "resource_id": st, "edge_ids": [], "basis": "arrived",
+                                          "confirmed": True, "since": r.wall(arrived).timestamp()}]})
+    return r, tq, snap, {
+        "question": f"{pkg2} 卡在 14 站前面進不去，為什麼？要怎麼處理？",
+        "robots": ["tb1", "tb2"], "package": pkg2,
+        "cause": f"tb1 在 14 站作業時被網頁暫停派遣（遙控交接，WEB_DISPATCH_HOLD robot=tb1），{pkg1} 停在 14 站等處置（ORC_HOLD_PAUSED），tb1 一直佔著 14；"
+                 f"tb2 的 {pkg2} 排在後面（RSM_STATION_QUEUED、DST_STATION_WAIT blockers=tb1），每綁 60 秒被放掉（station_wait）再重派",
+        "evidence": ["WEB_DISPATCH_HOLD robot=tb1 … status=200", "ORC_HOLD_PAUSED package=WP_P52 … robot=tb1 station_id=14", "DST_STATION_WAIT … blockers=tb1",
+                     "DST_ROBOT_RELEASED robot=tb2 … reason=station_wait"],
+        "handling": f"解除 tb1 的暫停派遣，或在網頁處置停在 14 站的 {pkg1}（重試、略過或中止），14 站空出來 {pkg2} 才進得去",
+        "keywords": {"robot": [["tb1"]], "cause": [["暫停", "hold", "遙控"], ["佔", "占", "擋"]],
+                     "handling": [["解除", "恢復", "略過", "中止", "取消"]]}}
+
+
 PROOF = {
     "inc01_no_handshake": [{"file": "robot_tb4.log", "all": ["task_agent"]}],
     "inc02_offline_assigned": [{"file": "*", "all": ["REG_ROBOT_OFFLINE", "tb5"]}, {"file": "*", "all": ["RSM_STALLED", "tb5", "offline"]},
@@ -781,13 +884,17 @@ PROOF = {
     "inc09_blocked_by_parked": [{"file": "*", "all": ["DST_ROBOT_RELEASED", "robot=tb4", "reason=cancelled"]}, {"file": "*", "all": ["WEB_PACKAGE_CANCEL", "WP_K61"]},
                                 {"file": "*", "all": ["ORC_PACKAGE_CANCELLED", "WP_K61"]}, {"file": "*", "all": ["REG_ROBOT_STATUS", "robot=tb4", "next=STANDBY"]},
                                 {"file": "robot_tb4.log", "all": ["收到取消"]}],
+    "inc10_unknown_station": [{"file": "*", "all": ["PRD_UNKNOWN_STATION", "robot=tb2", "station=19"]}],
+    "inc11_hold_at_station": [{"file": "*", "all": ["WEB_DISPATCH_HOLD", "robot=tb1"]}, {"file": "*", "all": ["ORC_HOLD_PAUSED", "robot=tb1"]}],
 }
 
 INCIDENTS = [("inc01_no_handshake", inc_no_handshake, False), ("inc02_offline_assigned", inc_offline_assigned, False),
-             ("inc03_station_occupied", inc_station_occupied, False), ("inc04_confirm_lost", inc_confirm_lost, True),
+             ("inc03_station_occupied", inc_station_occupied, False), ("inc04_confirm_lost", inc_confirm_lost, False),
              ("inc05_robot_fail", inc_robot_fail, False), ("inc06_safety_stop", inc_safety_stop, False),
              ("inc07_unlocated", inc_unlocated, True), ("inc08_map_missing", inc_map_missing, False),
-             ("inc09_blocked_by_parked", inc_blocked_by_parked, False)]
+             ("inc09_blocked_by_parked", inc_blocked_by_parked, False), ("inc10_unknown_station", inc_unknown_station, False),
+             ("inc11_hold_at_station", inc_hold_at_station, True)]
+# 第 4 件原本是保留組：排查手冊涵蓋了（拿著工作卻待命），改成主要組；保留組另外補第 11 件（手冊沒寫到的原因，2026-12-07 使用者定的）
 
 
 # ================================================================ 寫出

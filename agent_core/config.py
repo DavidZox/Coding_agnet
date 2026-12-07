@@ -220,6 +220,9 @@ DOMAIN_RESULT_HEAD = "[PASS] 🗺️ "
 DIRECTIONS_MAX = 3
 DIRECTION_CHARS = 200
 PLAN_JOBS_DIRNAME = "plan_jobs"
+# 排查手冊（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：推來的事件先照手冊查（agent_core/playbook.py），手冊放在技能書底下的這個資料夾
+# （skills_system/<這個>/<系統>.md，一個系統一份、人看得懂的表格）
+HANDBOOKS_DIRNAME = "handbooks"
 # 交辦時的欄位上限（schema 的長度與項目數；資源的上限）
 DOMAIN_GOAL_CHARS = 300
 DOMAIN_ITEM_CHARS = 120

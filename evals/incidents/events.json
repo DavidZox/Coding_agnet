@@ -96,6 +96,11 @@
    "fields": "task、task_type、task_level、station、assign、weight",
    "meaning": "收到一筆單站任務"
   },
+  "ORC_HOLD_PAUSED": {
+   "level": "WARN",
+   "fields": "package、item、robot、station_id、step",
+   "meaning": "車暫停派遣（遙控交接），執行中的工作包停在這一站等處置（step 是停的時候正在做的那一步，沒有是空字串）"
+  },
   "ORC_ITEM_DISPATCHED": {
    "level": "INFO",
    "fields": "item、package、station、iteration（重派時多 attempt；從中間的步驟開始時多 first_step）",
@@ -235,6 +240,11 @@
    "level": "INFO／WARN",
    "fields": "prev、next、reason",
    "meaning": "全隊狀態改變：換上計畫進 MONITORING 是 INFO（reason=plan）；要重排是 WARN（composition、strike_limit），停著的車變了是 INFO，L3 待避到期是 INFO"
+  },
+  "WEB_DISPATCH_HOLD": {
+   "level": "INFO、WARN",
+   "fields": "robot、actor、role、request_id、status、reason、error",
+   "meaning": "名冊的「暫停派遣」經 dispatch_api 送出：200 是 INFO，其他 WARN（error 是回應的 error.code，沒有回應時是原因；200 時 -）"
   },
   "WEB_PACKAGE_CANCEL": {
    "level": "INFO",

@@ -169,6 +169,26 @@ def t_build_and_design():
         assert not any(m.startswith("RSM_STALLED robot=tb4") for *_, m in rows), "tb4 沒有停滯（沒有工作的 STANDBY 不算）"
         after = [m for t, _, _, m in rows if t > slow[0] and "robot=tb3" in m and m.startswith(("ADP_SPEED_CHANGED", "SCH_CONFLICT"))]
         assert all(m.startswith("SCH_CONFLICT") and "kind=static other=tb4" in m for m in after), ("被壓住之後重排不改 tb3 的限速、不給隨機的衝突", after)
+        # inc10（地圖上沒有的站）：派工、授權照常（資源監控不管地圖上沒有的站，沒有核准站點的事件）；tb2 出發之後 predictor 記一次 PRD_UNKNOWN_STATION，
+        # tb2 的計畫是空的：adapter 改用保底速度（no_plan）、之後不結束、沒有限速的改變
+        rows = got["inc10_unknown_station"][0]
+        run_ = _times(rows, lambda lg, m: m == "REG_ROBOT_STATUS robot=tb2 prev=STANDBY next=RUNNING")
+        unk = _times(rows, lambda lg, m: m == "PRD_UNKNOWN_STATION robot=tb2 station=19")
+        fb = _times(rows, lambda lg, m: m.startswith("ADP_FALLBACK_START robot=tb2 reason=no_plan"))
+        assert len(run_) == 1 and len(unk) == 1 and len(fb) == 1 and run_[0] < unk[0] < fb[0], (run_, unk, fb)
+        assert any(m.startswith("DST_TASK_CONFIRMED") and "robot=tb2" in m and "station=19" in m for *_, m in rows), "授權照常"
+        assert not any(m.startswith(("RSM_STATION_GRANTED", "RSM_STATION_QUEUED")) and "resource=19" in m for *_, m in rows), "資源監控不管地圖上沒有的站"
+        assert not any(m.startswith(("ADP_FALLBACK_END robot=tb2", "ADP_SPEED_CHANGED robot=tb2")) for t, *_, m in rows if t > fb[0]), "計畫一直是空的"
+        # inc11（占著站的車被暫停派遣）：tb1 到站之後才暫停派遣、工作包停在站上等處置；tb2 排在後面，每一次在站外等滿 60 秒才被放掉；tb1 沒有停滯
+        rows = got["inc11_hold_at_station"][0]
+        arr = _times(rows, lambda lg, m: m.startswith("RSM_STATION_ARRIVED robot=tb1 resource=14"))
+        hold = _times(rows, lambda lg, m: m.startswith("WEB_DISPATCH_HOLD robot=tb1") and "status=200" in m)
+        paused = _times(rows, lambda lg, m: m.startswith("ORC_HOLD_PAUSED") and "robot=tb1" in m and "station_id=14" in m)
+        wait = _times(rows, lambda lg, m: m.startswith("DST_STATION_WAIT") and "robot=tb2" in m and "blockers=tb1" in m)
+        rel = _times(rows, lambda lg, m: m.startswith("DST_ROBOT_RELEASED robot=tb2") and "reason=station_wait" in m)
+        assert len(arr) == 1 and len(hold) == 1 and len(paused) == 1 and arr[0] < hold[0] < paused[0] < min(wait), (arr, hold, paused)
+        assert len(rel) >= 3 and _after(rel, wait, 60.0), (len(wait), len(rel))
+        assert not any(m.startswith("RSM_STALLED robot=tb1") for *_, m in rows), "tb1 在站上作業（暫停派遣），不算停滯"
         # 正常的那幾件：有車停下（離開計畫）時 adapter 用保底速度、reason=left，跟 inc08 的 no_plan 分得開
         assert any("ADP_FALLBACK_START" in m and "reason=left" in m for *_, m in got["inc01_no_handshake"][0])
     finally:
@@ -273,7 +293,8 @@ EXPECTED_TRIGGERS = {"inc01_no_handshake": ("DST_AUTH_TIMEOUT", "tb4"), "inc02_o
                      "inc03_station_occupied": ("DST_ROBOT_RELEASED", "tb2"), "inc04_confirm_lost": ("RSM_STALLED", "tb3"),
                      "inc05_robot_fail": ("REG_ROBOT_STATUS", "tb1"), "inc06_safety_stop": ("RSM_STALLED", "tb2"),
                      "inc07_unlocated": ("RSM_UNLOCATED", "tb3"), "inc08_map_missing": ("PRD_MAP_ERROR", None),
-                     "inc09_blocked_by_parked": ("RSM_STALLED", "tb3")}
+                     "inc09_blocked_by_parked": ("RSM_STALLED", "tb3"), "inc10_unknown_station": ("ADP_FALLBACK_START", "tb2"),
+                     "inc11_hold_at_station": ("DST_ROBOT_RELEASED", "tb2")}
 
 
 def _ev(sec, code, **fields):
@@ -495,7 +516,7 @@ def t_judge():
 
 def main():
     tests = [("值的寫法照 event_log.format_value；事件行讀回欄位", t_format),
-             ("產生 9 件：toolkit 讀得了、事件行的寫法、events.csv 對上事件行、resources.json 的形狀、證據在紀錄裡、保留組 2 件；"
+             ("產生 11 件：toolkit 讀得了、事件行的寫法、events.csv 對上事件行、resources.json 的形狀、證據在紀錄裡、保留組 2 件；"
               "時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）；第 9 件停著的車擋路（原因不在觸發對象身上）", t_build_and_design),
              ("重排的請求照設計：帶停著的車（不在這次車隊裡的、離線的也算）、編號照時間一個一個數（不從 1 開始）、每一次都有計畫、strike 之前有 SUP_STRIKE_LIMIT；"
               "第 9 件每一次有 tb3 的排程都讓停著的 tb4", t_requests),

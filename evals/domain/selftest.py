@@ -1665,6 +1665,99 @@ def main():
             res = agent.investigate(push)
             assert len(res["directions"]) == 1 and res["directions"][0]["question"] == push["ask"] and "【查過的方向】" not in res["reply"], res["directions"]
 
+        pb_book = ("# 測試手冊\n\n## 停住：讓路\n\n- 適用：X_STOP reason=wait；X_HALT\n- 說明：（測試）\n- 依據：（測試）\n\n"
+                   "| # | 查什麼 | 查哪裡 | 只在這時候查 | 記下 |\n|---|---|---|---|---|\n"
+                   "| ① | 要它讓誰 | 事件 X_YIELD，robot={robot}，最後 1 筆 | | other、kind |\n"
+                   "| ② | {①.other} 的狀態 | 事件 X_STATE，robot={①.other}，最後 2 筆 | ①.kind=parked | next |\n"
+                   "| ③ | {①.other} 自己的 log | {①.other} 的 log，最後 1 行 | ①.kind=parked | |\n"
+                   "| ④ | 沒有的東西 | 事件 X_NONE，robot={robot}，最後 1 筆 | | |\n\n"
+                   "| 查到 | 建議的做法 |\n|---|---|\n| ①.kind=parked，② 查到 | 把 {①.other} 開走（它 {②.next}） |\n| ④ 查到 | 不會給 |\n"
+                   "| 其他 | 看 {robot} 自己的 log |\n")
+
+        def pb_logs():
+            d = os.path.join(tmp, "pb_logs")
+            os.makedirs(d, exist_ok=True)
+            rows = [(100.0, "X_STATE robot=amr_08 prev=RUNNING next=STANDBY"), (101.0, "X_YIELD robot=amr_07 other=amr_08 kind=parked"),
+                    (105.0, "X_STOP robot=amr_07 reason=wait"), (106.0, "X_YIELD robot=amr_07 other=amr_09 kind=moving"),
+                    (107.0, "X_STOP robot=amr_07 reason=wait")]
+            with open(os.path.join(d, "rosout.log"), "w", encoding="utf-8") as f:
+                f.write("".join(f"[INFO] [{t:.9f}] [x.event]: {m}\n" for t, m in rows))
+            with open(os.path.join(d, "robot_amr_08.log"), "w", encoding="utf-8") as f:
+                f.write("[INFO] [99.000000000] [task_agent]: 收到取消，停在原地\n")
+            return d
+
+        def t_playbook():
+            # 排查手冊（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：手冊是一份人看得懂的 .md（一類事件一節、查法表與建議表），通用的骨架照表查——
+            # 對上推來的事件、照列的順序在資料夾的 log 裡挑推來的那一刻之前的行（事件照代碼與欄位、對象自己的 log 照檔名），後面的列用前面記下的值、條件沒對上不查；
+            # 建議有條件的對上了＝查到原因；寫錯的地方指出哪一節哪一列；技能書裡的手冊每一節都讀得懂、寫到的代碼都在調度系統的事件目錄裡
+            from agent_core import playbook
+            books, problems = playbook.parse(pb_book, "t.md")
+            assert problems == [] and [b["title"] for b in books] == ["停住：讓路"], problems
+            book = books[0]
+            assert book["applies"] == [{"code": "X_STOP", "where": {"reason": "wait"}}, {"code": "X_HALT", "where": {}}], book["applies"]
+            assert playbook.matches(book, "X_STOP", {"reason": "wait"}) and playbook.matches(book, "X_HALT", {}) and not playbook.matches(book, "X_STOP", {"reason": "go"})
+            rows = playbook.read_logs(pb_logs())
+            got = playbook.run_book(book, {"robot": "amr_07", "reason": "wait"}, rows, 105.0)
+            assert got["settled"] and got["advice"] == ["把 amr_08 開走（它 STANDBY）"], got["advice"]
+            text = "\n".join(got["lines"])
+            assert "① 要它讓誰：\nrosout.log:2　" in text and "kind=moving" not in text, ("推來的那一刻之前最後一筆", text)
+            assert "② amr_08 的狀態：\nrosout.log:1　" in text and "③ amr_08 自己的 log：\nrobot_amr_08.log:1　" in text and "④ 沒有的東西：查過、沒有" in text, text
+            later = playbook.run_book(book, {"robot": "amr_07", "reason": "wait"}, rows, 107.0)
+            assert not later["settled"] and later["advice"] == ["看 amr_07 自己的 log"] and "amr_08 的狀態" not in "\n".join(later["lines"]), ("條件沒對上：不查、給其他", later)
+            push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
+                    "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"],
+                    "facts": "rosout.log:2　08:01:41.000 [INFO] x.event：X_YIELD robot=amr_07 other=amr_08 kind=parked\n【其他】留著"}
+            hb = os.path.join(tmp, "pb_skills", "handbooks")
+            os.makedirs(hb, exist_ok=True)
+            with open(os.path.join(hb, "test.md"), "w", encoding="utf-8") as f:
+                f.write(pb_book)
+            res = playbook.run(push, os.path.join(tmp, "pb_logs"), os.path.join(tmp, "pb_skills"))
+            assert res["settled"] and res["titles"] == ["停住：讓路"] and "rosout.log:2　" not in res["facts"] and "【其他】留著" in res["facts"], res["facts"]
+            assert playbook.run(dict(push, event="08:01:45 x.event：X_OTHER robot=amr_07"), os.path.join(tmp, "pb_logs"), os.path.join(tmp, "pb_skills")) is None
+            bad = pb_book.replace("事件 X_YIELD，robot={robot}，最後 1 筆", "事件 X_YIELD，robot={robot}")
+            assert playbook.parse(bad, "t.md")[1][0].startswith("〈停住：讓路〉查法第 ① 列：查哪裡「事件 X_YIELD，robot={robot}」看不懂"), playbook.parse(bad, "t.md")
+            assert playbook.parse(pb_book.replace("①.kind=parked，② 查到", "①.kind 是 parked"), "t.md")[1][0].startswith("〈停住：讓路〉建議「①.kind 是 parked」：條件")
+            real, bad = playbook.load(os.path.join(tmp, "skills_system"))
+            catalog = json.load(open(os.path.join(PROJECT, "evals", "incidents", "events.json"), encoding="utf-8"))["codes"]
+            codes = {a["code"] for b in real for a in b["applies"]} | {c for b in real for st in b["steps"] for c in st.get("code", [])}
+            assert bad == [] and len(real) >= 6 and codes <= set(catalog), (bad, codes - set(catalog))
+
+        def t_pushed_playbook():
+            # 推來的事件先照手冊查（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：對上的那一節查到的行照原文加進已知（回覆看得到、AI 可以直接引用），
+            # 其他附上的拿掉重複的行；手冊查到原因時不列方向、照要查的那一題交辦、問題裡附手冊的建議；沒查到原因時照舊列方向（乾淨的 session 看得到手冊查過的）；
+            # 沒有對上的手冊照舊
+            from agent_core import playbook
+            hb = os.path.join(tmp, "skills_system", "handbooks", "zz_test.md")
+            with open(hb, "w", encoding="utf-8") as f:
+                f.write(pb_book)
+            agent.current_cwd = pb_logs()
+            try:
+                push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
+                        "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"],
+                        "facts": "rosout.log:2　08:01:41.000 [INFO] x.event：X_YIELD robot=amr_07 other=amr_08 kind=parked\n【其他】留著"}
+                fake = FakeChat()
+                ollama.chat = fake
+                res = agent.investigate(push)
+                assert not [c for c in fake.calls if c["role"] in ("plan", "main")], "手冊查到原因：不列方向"
+                assert res["playbook"]["settled"] and res["playbook"]["titles"] == ["停住：讓路"], res["playbook"]
+                first = fake.session_msgs(0)[-1]["content"]
+                assert "【手冊：停住：讓路】" in first and first.count("rosout.log:2　") == 1 and "【其他】留著" in first, ("加進已知、附上的拿掉重複的", first[:1200])
+                assert "把 amr_08 開走（它 STANDBY）" in first and "robot_amr_08.log:1　" in res["reply"], ("問題附建議、回覆看得到手冊查到的", res["reply"][:600])
+                assert any("robot_amr_08.log:1" in k for k in res["job"]["known"]), res["job"]["known"]
+                later = dict(push, known=["rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"])
+                fake = FakeChat()
+                ollama.chat = fake
+                res = agent.investigate(later)
+                plans = [c for c in fake.calls if c["role"] == "plan"]
+                assert plans and not res["playbook"]["settled"] and "【手冊：停住：讓路】" in plans[0]["messages"][-1]["content"], "沒查到原因：照舊列方向，看得到手冊查過的"
+                fake = FakeChat()
+                ollama.chat = fake
+                res = agent.investigate(dict(push, event="08:01:45 x.event：X_OTHER robot=amr_07"))
+                assert res["playbook"] is None and [c for c in fake.calls if c["role"] == "plan"], "沒有對上的手冊：照舊"
+            finally:
+                os.remove(hb)
+                agent.current_cwd = tmp
+
         def t_context_dropped():
             # 背景與限制不是使用者的原話的由程式拿掉、不交回（框架討論紀錄第 33 輪的 V1）：填的「無」、自己整理的經過拿掉，交辦照收；job 只記原話的
             # 那幾則（領域 session 看不到背景與限制，第 36 輪）；拿掉的記在 job 與評測的紀錄。歸屬只算原話的：改寫的限制拿掉之後，那一段照樣算沒放進任何一欄
@@ -2078,6 +2171,10 @@ def main():
                           "附上已知時建議由程式保證有答（schema 只給 answered、字開頭寫查不到交回）；確認關卡照 answer 回答；沒有要查的那一題不叫模型", t_pushed),
                          ("系統推來的事件的方向清單（甲）：先由乾淨的 session 列方向（存檔）、程式照編號一個一個交辦（子目標是方向、問題裡寫這一次查的方向）、"
                           "查到就停、查不到換下一個、回覆列查過的方向與結果；列不出方向時照要查的那一題", t_pushed_directions),
+                         ("排查手冊：一份人看得懂的 .md（查法表與建議表）、通用的骨架照表查（對上事件、推來的那一刻之前的行、後面的列用前面記下的值、條件沒對上不查）、"
+                          "建議有條件的對上了＝查到原因；寫錯指出哪一節哪一列；技能書裡的手冊每一節都讀得懂、代碼都在事件目錄裡", t_playbook),
+                         ("系統推來的事件先照手冊查：查到的行加進已知（回覆看得到）、附上的拿掉重複的；查到原因時不列方向、問題附建議；沒查到原因照舊列方向；"
+                          "沒有對上的手冊照舊", t_pushed_playbook),
                          ("每一句都要有歸屬：「。」結尾的句子漏了，一輪的第一次交辦交回一次、補上就過、交回過照收、之後的交辦不核對（「?」在字中間的不算句尾；問句由程式放進項目）", t_cover),
                          ("交辦帶前文：附上一句與當時的回覆、算可以抄的原文、錨點帶使用者前面的話；第一句沒有前文", t_context),
                          ("交辦帶前文：長的存檔並照錨點提煉", t_context_long),
