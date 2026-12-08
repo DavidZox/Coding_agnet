@@ -261,6 +261,68 @@ def t_build_and_design():
         assert len(fin) == 1 and fin[0] > restore[0], fin
         assert not any(m.startswith("ORC_ITEM_DONE item=WP_F72::0::1::") or m.startswith("ORC_ITEM_DISPATCHED item=WP_F72::0::2::") for *_, m in rows)
         assert not any(m.startswith(("DST_ABORT_CANCEL", "DST_TASK_WITHDRAWN")) for *_, m in rows), "已 confirm 的那一站不撤、不送取消"
+        # inc16（對向排不開）：tb2 出發的那一次排程同時記 SCH_HEAD_ON_UNRESOLVED 與 SCH_TRAFFIC_HOLD（同一個請求）；停車告警只記一次（重試時名單一樣
+        # 不記），之後每一次重排都再記 SCH_HEAD_ON_UNRESOLVED；停住的兩台記 ADP_STOP_START、每 10 秒以上重新計時一次；supervisor 等了期望時長加 1 秒
+        # 才放行重排（之後的重排都是 l3_due）；停住的車算待避、不判停滯
+        rows = got["inc16_traffic_hold"][0]
+        evs = [(t, *inc.parse_event(m)) for t, _, lg, m in rows if lg.endswith(".event")]
+        hold = [(t, f) for t, c, f in evs if c == "SCH_TRAFFIC_HOLD"]
+        unres = [t for t, c, f in evs if c == "SCH_HEAD_ON_UNRESOLVED"]
+        assert len(hold) == 1 and hold[0][1]["holds"] == "tb2:head_on/Eg_10_to_4/tb4,tb4:head_on/Eg_3_to_4/tb2", hold
+        plan = [f for t, c, f in evs if c == "SCH_PLAN_PUBLISHED" and f["request"] == hold[0][1]["request"]]
+        assert len(plan) == 1 and any(abs(t - hold[0][0]) < 0.1 for t in unres) and len(unres) >= 4, (len(unres), plan)
+        for rb in ("tb2", "tb4"):
+            start = [t for t, c, f in evs if c == "ADP_STOP_START" and f["robot"] == rb]
+            tout = [t for t, c, f in evs if c == "ADP_STOP_TIMEOUT" and f["robot"] == rb]
+            due = [t for t, c, f in evs if c == "SUP_L3_DUE" and f["robot"] == rb]
+            assert start[0] > hold[0][0] and tout and _after(tout, start, 10.0) and due and due[0] - start[0] >= 10.99, (rb, start[:2], tout[:2], due[:1])
+            assert not any(c == "RSM_STALLED" and f.get("robot") == rb for _, c, f in evs), (rb, "停住的車算待避、不判停滯")
+        reasons = [f["reason"] for t, c, f in evs if c == "SUP_PREDICT_REQUEST" and t > hold[0][0]]
+        assert reasons and set(reasons) == {"l3_due"}, reasons
+        # inc17（候選的車都在充電）：tb1、tb5 到充電站之後才記 DST_BATTERY_HOLD reason=charging，都在平台的工作包收下之前；派不出去只記一次（robot 寫候選
+        # 名單），之後在 raw 等 10 秒以上進 OverPending、冷卻 10 秒以上回流；這一筆從頭到尾沒配到車；名單外的車照樣接網頁的工作包
+        rows = got["inc17_no_candidate"][0]
+        acc = _times(rows, lambda lg, m: m.startswith("API_WP_ACCEPTED package=WP_S91"))
+        hold = {rb: _times(rows, lambda lg, m, rb=rb: m.startswith(f"DST_BATTERY_HOLD robot={rb} reason=charging")) for rb in ("tb1", "tb5")}
+        arr = {rb: _times(rows, lambda lg, m, rb=rb: m.startswith(f"RSM_STATION_ARRIVED robot={rb} resource=3")) for rb in ("tb1", "tb5")}
+        assert len(acc) == 1 and all(len(hold[rb]) == 1 and arr[rb][0] < hold[rb][0] < acc[0] for rb in hold), (acc, hold, arr)
+        blk = [m for *_, m in rows if m.startswith("DST_ASSIGN_BLOCKED") and "WP_S91" in m]
+        assert len(blk) == 1 and blk[0].endswith("robot=tb1,tb5 reason=no_candidate"), blk
+        created = _times(rows, lambda lg, m: m.startswith("DST_TASK_RECEIVED") and "WP_S91" in m)
+        ovp = _times(rows, lambda lg, m: m.startswith("DST_OVERPENDING reason=wait_timeout") and "WP_S91" in m)
+        rec = _times(rows, lambda lg, m: m.startswith("DST_RECOVERED") and "WP_S91" in m)
+        assert len(ovp) >= 3 and _after(ovp, created + rec, 10.0) and _after(rec, ovp, 10.0), (ovp, rec)
+        assert not any(m.startswith("DST_TASK_ASSIGNED") and "WP_S91" in m for *_, m in rows), "候選的車都不能接：沒配到車"
+        assert any(m.startswith("DST_TASK_ASSIGNED") and any(f"robot={rb} " in m + " " for rb in ("tb2", "tb3", "tb4")) and t > acc[0]
+                   for t, _, _, m in rows), "名單外的車照樣接工作"
+        # inc18（讓的那台晚到）：tb2 出發的那一次排 L3 讓 tb3；開到 3 號點開始待避，超過期望時長才重新計時；L3 到期（期望＋1 秒）放行重排、tb3 還沒過
+        # 再排一次；之後 LATE 三次（超過 t_out 5.5 秒）、SUP_STRIKE_LIMIT 才重排放行；tb3 在路上停不到 30 秒、待避算 waiting：都沒有停滯
+        rows, logs, _ = got["inc18_stop_timeout"]
+        l3 = [(t, inc.parse_event(m)[1]) for t, _, _, m in rows if m.startswith("SCH_CONFLICT robot=tb2") and "action=L3" in m and "other=tb3" in m]
+        start = _times(rows, lambda lg, m: m.startswith("ADP_STOP_START robot=tb2"))
+        tout = _times(rows, lambda lg, m: m.startswith("ADP_STOP_TIMEOUT robot=tb2"))
+        due = _times(rows, lambda lg, m: m.startswith("SUP_L3_DUE robot=tb2"))
+        late = [inc.parse_event(m)[1] for *_, m in rows if m.startswith("SUP_ANOMALY robot=tb2 anomaly=LATE")]
+        lim = _times(rows, lambda lg, m: m.startswith("SUP_STRIKE_LIMIT robot=tb2"))
+        end = _times(rows, lambda lg, m: m.startswith("ADP_STOP_END robot=tb2"))
+        assert len(l3) == 2 and l3[0][1]["delay_ms"] == "12000" and l3[0][0] < start[0] < tout[0], (l3, start[:1], tout[:1])
+        assert tout[0] - start[0] >= 12.0 and len(due) == 1 and due[0] - start[0] >= 12.99 and l3[1][0] > due[0], (start[0], tout[0], due)
+        assert [x["strike"] for x in late] == ["1", "2", "3"] and all(int(x["sim_ms"]) - int(x["t_out"]) > 5500 for x in late), late
+        assert len(lim) == 1 and len(end) == 1 and lim[0] < end[0], (lim, end)
+        obst = [row[0] for row in logs["robot_tb3.log"] if "障礙物" in row[3]]
+        assert len(obst) == 2 and obst[0] < start[0] and obst[1] - obst[0] < 30.0, obst
+        assert not any(m.startswith("RSM_STALLED") for *_, m in rows), "待避算 waiting、tb3 停不到 30 秒：沒有停滯"
+        # inc19（充電站被占）：tb1、tb5 充飽之後沒有工作、停在充電站上（快照的 31、32 站），tb4 閒置、電量低於 30% 才記 RSM_AUTO_CHARGE_NONE（一次）；
+        # 沒有送 tb4 去充電、也沒有叫占著的車讓位（閒置回待命區關著）
+        rows, logs, snap = got["inc19_charger_taken"]
+        none = _times(rows, lambda lg, m: m == "RSM_AUTO_CHARGE_NONE robot=tb4 at=18 battery_pct=29 below=low")
+        full = [row[0] for rb in ("tb1", "tb5") for row in logs[f"robot_{rb}.log"] if "充飽" in row[3]]
+        assert len(none) == 1 and len(full) == 2 and max(full) < none[0], (none, full)
+        assert not any(m.startswith(("RSM_AUTO_CHARGE ", "ORC_AUTO_CHARGE", "RSM_IDLE_RETURN")) for *_, m in rows), "挑不到充電站、閒置回待命區關著"
+        occ = {x["station_id"]: x["occupants"] for x in snap["stations"]}
+        assert occ["31"] == ["tb1"] and occ["32"] == ["tb5"], occ
+        pct = [int(re.search(r"電量 (\d+)%", row[3]).group(1)) for row in logs["robot_tb4.log"]]
+        assert pct == sorted(pct, reverse=True) and pct[-1] < 30 <= pct[-2], pct
         # 正常的那幾件：有車停下（離開計畫）時 adapter 用保底速度、reason=left，跟 inc08 的 no_plan 分得開
         assert any("ADP_FALLBACK_START" in m and "reason=left" in m for *_, m in got["inc01_no_handshake"][0])
     finally:
@@ -369,9 +431,12 @@ EXPECTED_TRIGGERS = {"inc01_no_handshake": ("DST_AUTH_TIMEOUT", "tb4"), "inc02_o
                      "inc09_blocked_by_parked": ("RSM_STALLED", "tb3"), "inc10_unknown_station": ("ADP_FALLBACK_START", "tb2"),
                      "inc11_hold_at_station": ("DST_ROBOT_RELEASED", "tb2"), "inc12_battery_out": ("REG_ROBOT_OFFLINE", "tb3"),
                      "inc13_rm_unresponsive": ("DST_ROBOT_RELEASED", "tb2"), "inc14_wrong_namespace": ("DST_ASSIGN_BLOCKED", "tb4"),
-                     "inc15_restore_off": ("API_WP_ABORTED", None)}
+                     "inc15_restore_off": ("API_WP_ABORTED", None), "inc16_traffic_hold": ("SCH_TRAFFIC_HOLD", None),
+                     "inc17_no_candidate": ("DST_ASSIGN_BLOCKED", None), "inc18_stop_timeout": ("ADP_STOP_TIMEOUT", "tb2"),
+                     "inc19_charger_taken": ("RSM_AUTO_CHARGE_NONE", "tb4")}
 UNSEEN = {"inc14_wrong_namespace": ("tb4",)}          # 從沒上線過的車：不算停著的車（請求的 static 不帶它）
-NOT_IN_PUSH = ("inc09_blocked_by_parked", "inc13_rm_unresponsive", "inc15_restore_off")   # 證據沒有寫到推來的對象：推的內容帶不到，要 AI 自己找
+NOT_IN_PUSH = ("inc09_blocked_by_parked", "inc13_rm_unresponsive", "inc15_restore_off",   # 證據沒有寫到推來的對象：推的內容帶不到，要 AI 自己找
+               "inc18_stop_timeout", "inc19_charger_taken")
 
 
 def _ev(sec, code, **fields):
@@ -617,8 +682,9 @@ def t_judge():
 
 def main():
     tests = [("值的寫法照 event_log.format_value；事件行讀回欄位", t_format),
-             ("產生 15 件：toolkit 讀得了、事件行的寫法、events.csv 對上事件行、resources.json 的形狀、證據在紀錄裡、保留組 5 件；"
-              "時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）；第 9 件停著的車擋路（原因不在觸發對象身上）；第 12～15 件：自動充電關掉後電量用完、資源監控沒回應、機器人的名稱對不上、重新啟動沒接回", t_build_and_design),
+             ("產生 19 件：toolkit 讀得了、事件行的寫法、events.csv 對上事件行、resources.json 的形狀、證據在紀錄裡、保留組 5 件；"
+              "時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）；第 9 件停著的車擋路（原因不在觸發對象身上）；第 12～15 件：自動充電關掉後電量用完、資源監控沒回應、機器人的名稱對不上、重新啟動沒接回；"
+              "第 16～19 件：對向排不開被停住、候選的車都在充電、讓的那台晚到待避太久、充電站被充飽的車占著", t_build_and_design),
              ("重排的請求照設計：帶停著的車（不在這次車隊裡的、離線的也算）、編號照時間一個一個數（不從 1 開始）、每一次都有計畫、strike 之前有 SUP_STRIKE_LIMIT；"
               "第 9 件每一次有 tb3 的排程都讓停著的 tb4", t_requests),
              ("產生兩次一模一樣；不清掉不是自己產生的資料夾", t_deterministic_and_safe),

@@ -1,5 +1,5 @@
 {
- "_說明": "調度系統（fih_rmf_system 2fc5e44e）docs/specs/overview.md 的事件目錄（SYS-D17）摘錄：每個代碼的等級、欄位、什麼時候寫（去掉修改紀錄的日期與編號）。只收模擬的事件資料與排查手冊（skills_system/handbooks/）用得到的代碼；手冊照 89104f649 的程式寫的幾節用到、模擬資料沒有的代碼（PRD_MAP_LOADED、PRD_ROBOT_FAILED、PRD_ALL_FAILED、SCH_ERROR、DST_BATTERY_HOLD、RSM_AUTO_CHARGE、RSM_AUTO_CHARGE_NONE）照 89104f649 的事件目錄補上。推給 agent 時，觸發的事件與對象紀錄裡出現的事件附上這裡的說明（triggers.push）。實際使用時改成從系統自己的文件讀。",
+ "_說明": "調度系統（fih_rmf_system 2fc5e44e）docs/specs/overview.md 的事件目錄（SYS-D17）摘錄：每個代碼的等級、欄位、什麼時候寫（去掉修改紀錄的日期與編號）。只收模擬的事件資料與排查手冊（skills_system/handbooks/）用得到的代碼；手冊照 89104f649 的程式寫的幾節用到、模擬資料沒有的代碼（PRD_MAP_LOADED、PRD_ROBOT_FAILED、PRD_ALL_FAILED、SCH_ERROR），與第 16～19 件用到、2fc5e44e 的摘錄沒有的代碼，照 89104f649 的事件目錄補上。推給 agent 時，觸發的事件與對象紀錄裡出現的事件附上這裡的說明（triggers.push）。實際使用時改成從系統自己的文件讀。",
  "codes": {
   "ADP_FALLBACK_END": {
    "level": "INFO",
@@ -20,6 +20,26 @@
    "level": "INFO",
    "fields": "hz",
    "meaning": "configure 成功（每次重啟都記）"
+  },
+  "ADP_STOP_END": {
+   "level": "INFO",
+   "fields": "robot、elapsed_ms、expected_ms",
+   "meaning": "停靠結束"
+  },
+  "ADP_STOP_START": {
+   "level": "INFO",
+   "fields": "robot、expected_ms",
+   "meaning": "開始停靠（待避）"
+  },
+  "ADP_STOP_TARGET": {
+   "level": "INFO",
+   "fields": "robot、station、prev、seq",
+   "meaning": "計畫上下一個停靠點改變：出現、換站、清除（清除時 station 是空字串；改用 fallback 時也清除）"
+  },
+  "ADP_STOP_TIMEOUT": {
+   "level": "WARN",
+   "fields": "robot、elapsed_ms、expected_ms",
+   "meaning": "停靠超過期望時長（計畫上仍是停靠時重新計時）"
   },
   "API_WP_ABORTED": {
    "level": "WARN",
@@ -130,6 +150,11 @@
    "level": "INFO",
    "fields": "task、task_type、task_level、station、assign、weight",
    "meaning": "收到一筆單站任務"
+  },
+  "ORC_AUTO_CHARGE": {
+   "level": "INFO",
+   "fields": "package、robot、station（充電站）",
+   "meaning": "RM 請電量低的車去充電（請求的 reason 是 battery）：自己開一個去充電的工作包（AUTO-CHARGE- 開頭、task_type charge）"
   },
   "ORC_HOLD_PAUSED": {
    "level": "WARN",
@@ -306,6 +331,11 @@
    "fields": "robot、resource、robots、item、position",
    "meaning": "一筆工作項開始排隊等站點（這一次排隊第一次沒核准；robots 是擋著的車）"
   },
+  "RSM_TRAFFIC_HOLD": {
+   "level": "ERROR",
+   "fields": "robot、reason、with、at",
+   "meaning": "一台開始停車告警：scheduler 給的停住（計畫裡剩下的步驟有 traffic_hold；reason 是 wait_cycle、capped、head_on），或站點等候連續超過 auto_dispatch.blocked_notify_sec（reason 是 blocked，with 是剩下的計畫上第一台停著的車）。一段只記一次（重試、重排、原因變了都不再記）；at 是停在哪（站點 id 或 a->b）。停住的車照舊算待避，不判停滯"
+  },
   "RSM_UNLOCATED": {
    "level": "WARN",
    "fields": "robot、nearest、distance_m",
@@ -320,6 +350,11 @@
    "level": "ERROR",
    "fields": "err、detail",
    "meaning": "callback 的例外，這一則不發布"
+  },
+  "SCH_HEAD_ON_UNRESOLVED": {
+   "level": "WARN",
+   "fields": "robot、resource、other、other_resource",
+   "meaning": "對向衝突兩台都沒有站可以等"
   },
   "SCH_MAP_ERROR": {
    "level": "ERROR",
@@ -336,10 +371,25 @@
    "fields": "—",
    "meaning": "configure 成功（每次重啟都記）"
   },
+  "SCH_TRAFFIC_HOLD": {
+   "level": "ERROR",
+   "fields": "robots、holds、request",
+   "meaning": "排不開（等待成圈早停、到每次排程最多處理幾個衝突的上限、對向兩台都沒有站可以等）時，有關的車停住（停車告警）；停住的名單（每台的原因、停在哪一步、跟誰）跟上一則不一樣時一筆，重試時名單一樣不記。holds 每台寫成 原因/停的那一步/跟誰"
+  },
+  "SUP_ANOMALY": {
+   "level": "WARN",
+   "fields": "robot、anomaly、strike、node；EARLY 另有 early_ms；LATE、MISMATCH 另有 target、sim_ms、t_in、t_out",
+   "meaning": "判定 EARLY、LATE、MISMATCH 的那一輪"
+  },
   "SUP_COMPOSITION_CHANGED": {
    "level": "WARN",
    "fields": "requested、current",
    "meaning": "車隊組成和最近一次請求不同"
+  },
+  "SUP_L3_DUE": {
+   "level": "INFO",
+   "fields": "robot、edge、waited_ms、expected_ms",
+   "meaning": "L3 待避（剩下的計畫第一步是 is_stop 的路段）等了期望時長再加 supervisor.l3_due_margin_ms，要放行重排（reason=l3_due）；一次待避一筆。第一步是停車告警（traffic_hold）時，每用上一份新的計畫就重新計時、到期再記一筆（重試）；waited_ms 是這一次計時等了多久"
   },
   "SUP_PLAN_WAIT_TIMEOUT": {
    "level": "WARN",
@@ -355,6 +405,16 @@
    "level": "INFO／WARN",
    "fields": "prev、next、reason",
    "meaning": "全隊狀態改變：換上計畫進 MONITORING 是 INFO（reason=plan）；要重排是 WARN（composition、strike_limit），停著的車變了是 INFO，L3 待避到期是 INFO"
+  },
+  "SUP_STRIKE_LIMIT": {
+   "level": "WARN",
+   "fields": "robot、anomaly、strike",
+   "meaning": "某台的 strike 到上限"
+  },
+  "SUP_WAIT_LONG": {
+   "level": "WARN",
+   "fields": "robot、edge、waited_ms",
+   "meaning": "一次待避等超過 supervisor.wait_long_ms，只記錄（放行重排之後還在等就接著算）；一次待避一筆"
   },
   "WEB_AUTO_DISPATCH_UPDATED": {
    "level": "INFO",
