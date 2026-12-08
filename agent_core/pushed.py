@@ -75,24 +75,30 @@ class PushedMixin:
                 "known": push["known"], "picks": chose["tried"], "pick": chose["choice"], "pick_job": chose["job"]}
 
     def _pick(self, push, book, looks):
-        """手冊有「查（固定）」的建議：AI 一次選一個（pick：還沒查的編號、answer、own），程式照選項查（playbook.look）、查到的行加進已知，
-        最多 PICKS_MAX 次 → {push（已知多了查到的行）, tried: [{id, say, reason, found}], choice: answer、own 或 None（查的都試過、到上限）, job}。
-        選不出來（不是 JSON、呼叫失敗）當成 answer，照現在的路走。存在 logs/plan_jobs/<編號>/（kind=pick；calls.jsonl 每次選的 prompt 與原文）。"""
-        store = JobStore(os.path.join(self.script_dir, "logs", PLAN_JOBS_DIRNAME))
-        jid = store.new_id()
+        """手冊有「查（固定）」的建議：每次選之前程式先照每個還沒查的試查（playbook.look，跳過已經在已知裡的行），只給有新行的（寫明幾行）；
+        AI 一次選一個（pick：給的編號、answer、own），選了的那幾行加進已知，最多 PICKS_MAX 次；都沒有新行就不叫（第 2 步的小修正：查不到新東西的選項
+        讓 AI 白選一次）→ {push（已知多了查到的行）, tried: [{id, say, reason, found}], choice: answer、own 或 None（沒有可以給的、到上限）, job}。
+        選不出來（不是 JSON、呼叫失敗）當成 answer，照現在的路走。存在 logs/plan_jobs/<編號>/（kind=pick；calls.jsonl 每次選的 prompt 與原文；一次都沒叫不存）。"""
+        store, jid = None, None
         system = _p("pick_system")
         left, tried, choice = list(looks), [], None
-        while left and len(tried) < PICKS_MAX:
+        while len(tried) < PICKS_MAX:
+            have = {k.split("　")[0] for k in push["known"] if "　" in k}
+            offer = [(o, g) for o, g in ((o, playbook.look(o, push, self.current_cwd, skip=have)) for o in left) if g["found"]]
+            if not offer:
+                break
+            if store is None:
+                store = JobStore(os.path.join(self.script_dir, "logs", PLAN_JOBS_DIRNAME))
+                jid = store.new_id()
             user = _p("pick_user", event=push["event"], ask=push["ask"], known="\n".join(push["known"]),
                       advice="\n".join(f"- {a}" for a in book["advice"]) or "（沒有）",
-                      tried="\n".join(f"- {t['id']} {t['say']}——" + (f"查到 {t['found']} 行（加進已知了）" if t["found"] else "沒有新的行")
-                                      for t in tried) or "（還沒有）",
-                      options="\n".join(f"- {o['id']}：{o['say']}" for o in left))
+                      tried="\n".join(f"- {t['id']} {t['say']}——查到 {t['found']} 行（加進已知了）" for t in tried) or "（還沒有）",
+                      options="\n".join(f"- {o['id']}：{o['say']}（有 {g['found']} 行新的）" for o, g in offer))
             t0, raw, err, pick, reason = time.time(), "", None, "answer", ""
             try:
                 res = self._timed_chat("pick", perf={"job": jid}, model=self.model,
                                        messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-                                       format=pick_schema([o["id"] for o in left]), options={"temperature": 0.2, "num_ctx": NUM_CTX}, think=False)
+                                       format=pick_schema([o["id"] for o, _ in offer]), options={"temperature": 0.2, "num_ctx": NUM_CTX}, think=False)
                 raw = (res["message"]["content"] or "").strip()
                 data = json.loads(raw)
                 if not isinstance(data, dict):
@@ -102,15 +108,16 @@ class PushedMixin:
                 err = f"{type(e).__name__}: {e}"
             store.append(jid, "calls.jsonl", {"role": "pick", "model": self.model, "system": system, "user": user, "response": raw, "error": err,
                                               "ms": round((time.time() - t0) * 1000)})
-            opt = next((o for o in left if o["id"] == pick), None)
-            if opt is None:
+            hit = next(((o, g) for o, g in offer if o["id"] == pick), None)
+            if hit is None:
                 choice = pick if pick in ("answer", "own") else "answer"
                 break
-            got = playbook.look(opt, push, self.current_cwd, skip={k.split("　")[0] for k in push["known"] if "　" in k})
+            opt, got = hit
             push = dict(push, known=push["known"] + got["lines"])
             tried.append({"id": opt["id"], "say": opt["say"], "reason": reason, "found": got["found"]})
             left.remove(opt)
-        store.save({"id": jid, "kind": "pick", "ask": push["ask"], "tried": tried, "choice": choice})
+        if store is not None:
+            store.save({"id": jid, "kind": "pick", "ask": push["ask"], "tried": tried, "choice": choice})
         return {"push": push, "tried": tried, "choice": choice, "job": jid}
 
     def _plan(self, push):

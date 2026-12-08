@@ -1807,6 +1807,7 @@ def main():
             return head + ("| 查到 | 種類 | 建議 | 怎麼做 |\n|---|---|---|---|\n"
                            "| ①.kind=parked，② 查到 | 做 | 把 {①.other} 開走（它 {②.next}） | |\n"
                            "| ①.kind=parked | 查（固定） | 看 {①.other} 自己的 log 更早的紀錄 | {①.other} 的 log，最後 3 行 |\n"
+                           "| ①.kind=parked | 查（固定） | 看 {①.other} 的狀態 | 事件 X_STATE，robot={①.other}，最後 1 筆 |\n"
                            "| ①.kind=parked | 查（開放） | 找 {①.other} 為什麼停下來 | 範圍：事件；查到：X_CANCEL；最多 6 步；技能：find_lines |\n"
                            "| 其他 | 做 | 看 {robot} 自己的 log | |\n")
 
@@ -1829,6 +1830,7 @@ def main():
 
         def t_pushed_pick():
             # 推來的事件的「選」（框架討論紀錄第 4 節〈建議帶著 AI 去查與做〉第 2 步）：手冊對上、有查（固定）的選項時，AI 一次選一個（編號、answer、own）——
+            # 程式先試查，只給有新行的（寫明幾行；第 2 步的小修正），都沒有就不叫選——
             # 選了查：程式照選項查、新的行加進已知（交辦時看得到、可以直接引用）、再選；查（開放）這一步不給選；可以回答了＝照現在的路交辦一次；自己找＝列方向；
             # 查的都試過就照現在的路；選不出來當成可以回答了；回覆列查過的建議；沒有查的選項、沒有對上手冊的不叫選
             hb = os.path.join(tmp, "skills_system", "handbooks", "zz_pick.md")
@@ -1844,7 +1846,8 @@ def main():
                 picks = [c for c in fake.calls if c["role"] == "pick"]
                 assert len(picks) == 1, ("只有一個查的選項：查完就照現在的路", len(picks))
                 first = picks[0]["messages"][-1]["content"]
-                assert "- S2：看 amr_08 自己的 log 更早的紀錄" in first and "S3" not in first and "把 amr_08 開走" in first, first[-600:]
+                assert "- S2：看 amr_08 自己的 log 更早的紀錄（有 2 行新的）" in first and "把 amr_08 開走" in first, first[-600:]
+                assert "S3" not in first and "S4" not in first, ("沒有新行的（狀態那一筆已經在已知裡）與查（開放）都不給", first[-600:])
                 assert picks[0]["format"]["properties"]["pick"]["enum"] == ["S2", "answer", "own"], picks[0]["format"]
                 assert res["picks"] == [{"id": "S2", "say": "看 amr_08 自己的 log 更早的紀錄", "reason": "看它停下來之前做了什麼", "found": 2}], res["picks"]
                 asked = fake.session_msgs(0)[-1]["content"]
@@ -1860,6 +1863,13 @@ def main():
                 ollama.chat = fake
                 res = agent.investigate(push)
                 assert res["pick"] == "answer" and not [c for c in fake.calls if c["role"] == "plan"] and fake.session_msgs(0), "選不出來：照現在的路"
+                with open(hb, "w", encoding="utf-8") as f:
+                    f.write(pick_book().replace("| ①.kind=parked | 查（固定） | 看 {①.other} 自己的 log 更早的紀錄 | {①.other} 的 log，最後 3 行 |\n", ""))
+                fake = FakeChat()
+                ollama.chat = fake
+                res = agent.investigate(push)
+                assert not [c for c in fake.calls if c["role"] == "pick"] and res["pick_job"] is None and fake.session_msgs(0), "查的選項都沒有新行：不叫選、照現在的路"
+                assert not [c for c in fake.calls if c["role"] == "plan"], "手冊查到原因：不列方向"
                 with open(hb, "w", encoding="utf-8") as f:
                     f.write(pb_book)
                 fake = FakeChat()
@@ -2499,8 +2509,8 @@ def main():
                          ("系統推來的事件先照手冊查：查到的行加進已知（回覆看得到）、附上的拿掉重複的；查到原因時不列方向、問題附建議；沒查到原因照舊列方向；"
                           "沒有對上的手冊照舊", t_pushed_playbook),
                          ("照一個查（固定）的選項查：推來的那一刻之前的最後 N 行／筆、已經在已知裡的不重複（寫明幾行）、都沒有寫查過、沒有", t_playbook_look),
-                         ("推來的事件的選：手冊有查的選項時 AI 一次選一個（編號、可以回答了、自己找）、程式照選項查、新的行加進已知、回覆列查過的建議；"
-                          "自己找列方向、選不出來照現在的路；沒有查的選項或沒對上手冊不叫選", t_pushed_pick),
+                         ("推來的事件的選：手冊有查的選項時程式先試查、只給有新行的（寫明幾行）、AI 一次選一個（編號、可以回答了、自己找）、程式照選項查、"
+                          "新的行加進已知、回覆列查過的建議；自己找列方向、選不出來照現在的路；都沒有新行、沒有查的選項或沒對上手冊不叫選", t_pushed_pick),
                          ("引用的核對：推來的事件附上的紀錄不算本來就有的字（寫到要在引用的行裡；已知照舊算有）；照原文寫的欄位=值在讀過的結果裡有、"
                           "引用的行裡沒有也交回", t_pushed_cite),
                          ("推來的事件裡程式給的行（已知與附上的紀錄，附 檔名:行號）沒有用工具讀過也可以當出處、回覆附那一行；核對照樣看引用的那一行，"
