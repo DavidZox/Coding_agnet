@@ -138,22 +138,24 @@ def _items(fmt):
 
 class FakeChat:
     """假的 ollama.chat：照 format 的欄位分角色（主 session、領域 session（每一輪的決定與參數表單）、第 1 級修正、系統推來的事件列方向（plan）、
-    其他＝提煉與摘要），各自依序取劇本；一則可以是函式（看對話決定回什麼），或 "RAW:" 開頭的字串（原樣回，測回覆不是 JSON）。"""
+    推來的事件的選（pick）、其他＝提煉與摘要），各自依序取劇本；一則可以是函式（看對話決定回什麼），或 "RAW:" 開頭的字串（原樣回，測回覆不是 JSON）。"""
 
-    def __init__(self, main=(), session=(), plan=()):
-        self.q = {"main": list(main), "session": list(session), "plan": list(plan)}
+    def __init__(self, main=(), session=(), plan=(), pick=()):
+        self.q = {"main": list(main), "session": list(session), "plan": list(plan), "pick": list(pick)}
         self.calls = []
 
     def __call__(self, model=None, messages=None, format=None, **kw):
         props = set((format or {}).get("properties", {})) if isinstance(format, dict) else set()
         form = props in ({"thought", "params"}, {"thought", "args"})
-        role = ("fix" if "fixable" in props else "plan" if "directions" in props else "session" if "state" in props or form
-                else "main" if "action" in props else "other")
+        role = ("fix" if "fixable" in props else "plan" if "directions" in props else "pick" if "pick" in props
+                else "session" if "state" in props or form else "main" if "action" in props else "other")
         self.calls.append({"role": role, "format": format, "messages": messages})
         if role == "fix":
             data = {"reason": "（測試）不修", "fixable": False, "args": []}
         elif role == "plan" and not self.q["plan"]:      # 列方向的乾淨 session：劇本沒寫就是列不出方向
             data = {"directions": []}
+        elif role == "pick" and not self.q["pick"]:      # 推來的事件的選：劇本沒寫就是可以回答了
+            data = {"pick": "answer", "reason": "（測試）已知夠了"}
         elif role == "other":
             data = {"answer": "（摘要）", "facts": [], "errors": [], "not_covered": "無", "suggested_questions": [], "index_hint": "（摘要）",
                     "related_records": [], "overview": "（摘要）", "key_progress": [], "results_and_errors": [], "user_preferences": [],
@@ -1737,7 +1739,9 @@ def main():
             real, bad = playbook.load(os.path.join(tmp, "skills_system"))
             catalog = json.load(open(os.path.join(PROJECT, "evals", "incidents", "events.json"), encoding="utf-8"))["codes"]
             codes = {a["code"] for b in real for a in b["applies"]} | {c for b in real for st in b["steps"] for c in st.get("code", [])}
+            codes |= {c for b in real for a in b["advice"] for c in a.get("source", {}).get("code", [])}
             assert bad == [] and len(real) >= 6 and codes <= set(catalog), (bad, codes - set(catalog))
+            assert all(any(a["kind"] == "查（固定）" for a in b["advice"]) for b in real), [b["title"] for b in real]
 
         def t_playbook_options():
             # 建議表的四欄（框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉第 1 步）：查到｜種類｜建議｜怎麼做——種類是做、查（固定）、查（開放）；
@@ -1787,6 +1791,88 @@ def main():
                         "「步驟在網頁上派它走」看不懂": book4.replace(bad, "步驟在網頁上派它走")}[want]
                 errs = playbook.parse(text, "t.md")[1]
                 assert errs and errs[0].startswith("〈停住：讓路〉建議「") and want in errs[0], (want, errs)
+
+        def pick_logs():
+            d = os.path.join(tmp, "pick_logs")
+            os.makedirs(d, exist_ok=True)
+            pb_logs()
+            shutil.copy(os.path.join(tmp, "pb_logs", "rosout.log"), os.path.join(d, "rosout.log"))
+            with open(os.path.join(d, "robot_amr_08.log"), "w", encoding="utf-8") as f:
+                f.write("[INFO] [97.000000000] [task_agent]: 收到取消\n[INFO] [98.000000000] [task_agent]: 停下來等\n"
+                        "[INFO] [99.000000000] [task_agent]: 收到取消，停在原地\n[INFO] [108.000000000] [task_agent]: 之後的事\n")
+            return d
+
+        def pick_book():
+            head = pb_book.split("| 查到 | 建議的做法 |")[0]
+            return head + ("| 查到 | 種類 | 建議 | 怎麼做 |\n|---|---|---|---|\n"
+                           "| ①.kind=parked，② 查到 | 做 | 把 {①.other} 開走（它 {②.next}） | |\n"
+                           "| ①.kind=parked | 查（固定） | 看 {①.other} 自己的 log 更早的紀錄 | {①.other} 的 log，最後 3 行 |\n"
+                           "| ①.kind=parked | 查（開放） | 找 {①.other} 為什麼停下來 | 範圍：事件；查到：X_CANCEL；最多 6 步；技能：find_lines |\n"
+                           "| 其他 | 做 | 看 {robot} 自己的 log | |\n")
+
+        def t_playbook_look():
+            # 照一個「查（固定）」的選項查（第 2 步）：推來的那一刻之前的最後 N 行／筆；已經在已知裡的不重複放（寫明幾行已經在已知裡）；都沒有寫查過、沒有
+            from agent_core import playbook
+            push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
+                    "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
+            opt = {"id": "S2", "kind": "查（固定）", "say": "看 amr_08 自己的 log 更早的紀錄", "source": {"log": "amr_08", "last": 3}}
+            got = playbook.look(opt, push, pick_logs())
+            assert got["found"] == 3 and got["lines"][0] == "【選的查】S2 看 amr_08 自己的 log 更早的紀錄：", got
+            assert [ln.split("　")[0] for ln in got["lines"][1:]] == ["robot_amr_08.log:1", "robot_amr_08.log:2", "robot_amr_08.log:3"], ("之後的那一行不算", got)
+            got = playbook.look(opt, push, pick_logs(), skip={"robot_amr_08.log:3"})
+            assert got["found"] == 2 and got["lines"][0].endswith("（另外 1 行已經在已知裡）"), got
+            ev = {"id": "S3", "kind": "查（固定）", "say": "看 amr_08 的狀態", "source": {"code": ["X_STATE"], "where": {"robot": "amr_08"}, "last": 1}}
+            got = playbook.look(ev, push, pick_logs())
+            assert got["found"] == 1 and "X_STATE robot=amr_08" in got["lines"][1], got
+            none = dict(ev, source={"code": ["X_NONE"], "where": {}, "last": 1})
+            assert playbook.look(none, push, pick_logs()) == {"lines": ["【選的查】S3 看 amr_08 的狀態：查過、沒有"], "found": 0}
+
+        def t_pushed_pick():
+            # 推來的事件的「選」（框架討論紀錄第 4 節〈建議帶著 AI 去查與做〉第 2 步）：手冊對上、有查（固定）的選項時，AI 一次選一個（編號、answer、own）——
+            # 選了查：程式照選項查、新的行加進已知（交辦時看得到、可以直接引用）、再選；查（開放）這一步不給選；可以回答了＝照現在的路交辦一次；自己找＝列方向；
+            # 查的都試過就照現在的路；選不出來當成可以回答了；回覆列查過的建議；沒有查的選項、沒有對上手冊的不叫選
+            hb = os.path.join(tmp, "skills_system", "handbooks", "zz_pick.md")
+            with open(hb, "w", encoding="utf-8") as f:
+                f.write(pick_book())
+            agent.current_cwd = pick_logs()
+            push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
+                    "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
+            try:
+                fake = FakeChat(pick=[{"pick": "S2", "reason": "看它停下來之前做了什麼"}])
+                ollama.chat = fake
+                res = agent.investigate(push)
+                picks = [c for c in fake.calls if c["role"] == "pick"]
+                assert len(picks) == 1, ("只有一個查的選項：查完就照現在的路", len(picks))
+                first = picks[0]["messages"][-1]["content"]
+                assert "- S2：看 amr_08 自己的 log 更早的紀錄" in first and "S3" not in first and "把 amr_08 開走" in first, first[-600:]
+                assert picks[0]["format"]["properties"]["pick"]["enum"] == ["S2", "answer", "own"], picks[0]["format"]
+                assert res["picks"] == [{"id": "S2", "say": "看 amr_08 自己的 log 更早的紀錄", "reason": "看它停下來之前做了什麼", "found": 2}], res["picks"]
+                asked = fake.session_msgs(0)[-1]["content"]
+                assert "robot_amr_08.log:1　" in asked and "robot_amr_08.log:2　" in asked and asked.count("robot_amr_08.log:3　") == 1, asked[:1500]
+                assert not [c for c in fake.calls if c["role"] == "plan"] and res["pick"] is None, "手冊查到原因、查的都試過：不列方向"
+                assert "【查過的建議】\nS2 看 amr_08 自己的 log 更早的紀錄（看它停下來之前做了什麼）——查到 2 行" in res["reply"], res["reply"][:900]
+                assert any(k.startswith("robot_amr_08.log:1") for k in res["known"]), res["known"]
+                fake = FakeChat(pick=[{"pick": "own", "reason": "建議都不對"}])
+                ollama.chat = fake
+                res = agent.investigate(push)
+                assert res["pick"] == "own" and res["picks"] == [] and [c for c in fake.calls if c["role"] == "plan"], "自己找：列方向"
+                fake = FakeChat(pick=["RAW:不是 JSON"])
+                ollama.chat = fake
+                res = agent.investigate(push)
+                assert res["pick"] == "answer" and not [c for c in fake.calls if c["role"] == "plan"] and fake.session_msgs(0), "選不出來：照現在的路"
+                with open(hb, "w", encoding="utf-8") as f:
+                    f.write(pb_book)
+                fake = FakeChat()
+                ollama.chat = fake
+                res = agent.investigate(push)
+                assert not [c for c in fake.calls if c["role"] == "pick"] and res["picks"] == [] and res["pick_job"] is None, "沒有查的選項：不叫選"
+                fake = FakeChat()
+                ollama.chat = fake
+                res = agent.investigate(dict(push, event="08:01:45 x.event：X_OTHER robot=amr_07"))
+                assert not [c for c in fake.calls if c["role"] == "pick"] and res["playbook"] is None, "沒有對上的手冊：不叫選"
+            finally:
+                os.remove(hb)
+                agent.current_cwd = tmp
 
         def t_pushed_playbook():
             # 推來的事件先照手冊查（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：對上的那一節查到的行照原文加進已知（回覆看得到、AI 可以直接引用），
@@ -2412,6 +2498,9 @@ def main():
                           "值照記下的填好；給人的建議與查到原因只看做；選項照順序編號（S1…）；舊的兩欄讀成做、結果不變；寫錯指出哪一列", t_playbook_options),
                          ("系統推來的事件先照手冊查：查到的行加進已知（回覆看得到）、附上的拿掉重複的；查到原因時不列方向、問題附建議；沒查到原因照舊列方向；"
                           "沒有對上的手冊照舊", t_pushed_playbook),
+                         ("照一個查（固定）的選項查：推來的那一刻之前的最後 N 行／筆、已經在已知裡的不重複（寫明幾行）、都沒有寫查過、沒有", t_playbook_look),
+                         ("推來的事件的選：手冊有查的選項時 AI 一次選一個（編號、可以回答了、自己找）、程式照選項查、新的行加進已知、回覆列查過的建議；"
+                          "自己找列方向、選不出來照現在的路；沒有查的選項或沒對上手冊不叫選", t_pushed_pick),
                          ("引用的核對：推來的事件附上的紀錄不算本來就有的字（寫到要在引用的行裡；已知照舊算有）；照原文寫的欄位=值在讀過的結果裡有、"
                           "引用的行裡沒有也交回", t_pushed_cite),
                          ("推來的事件裡程式給的行（已知與附上的紀錄，附 檔名:行號）沒有用工具讀過也可以當出處、回覆附那一行；核對照樣看引用的那一行，"

@@ -15,7 +15,7 @@ review: {"source": "fih_rmf_system 2fc5e44e 的設計文件（只讀）", "kind"
   - 查哪裡：`事件 代碼、代碼，欄位=值，最後 N 筆`（key=value 的事件行；欄位是用逗號接的清單時，裡面有這個值就算），或 `{對象} 的 log，最後 N 行`（檔名寫著這個對象的 log）。
   - 只在這時候查、查到：`①.欄位=值、值`（那一步記下的值是其中之一）、`② 查到`、`② 沒有`；好幾個條件用「，」隔開，都要對上。
   - 記下：那一步最後一筆的欄位（`code` 是代碼本身），之後寫 `{①.欄位}`。
-- **建議**表：`| 查到 | 建議的做法 |`；有條件的對上了＝手冊查到原因，只給對上的；都沒對上才給「其他」那一列。
+- **建議**表：`| 查到 | 種類 | 建議 | 怎麼做 |`；種類是「做」（處理的做法，給人看）、「查（固定）」（下一步查哪裡：怎麼做跟查法表的「查哪裡」同一種寫法，AI 選了就由程式去查、查到的行加進已知）或「查（開放）」（怎麼做寫 `範圍：…；查到：…；最多 N 步；技能：…`）。有條件的列對上了只給對上的，都沒對上才給「其他」那幾列；有條件的「做」對上了＝手冊查到原因。舊的兩欄 `| 查到 | 建議的做法 |` 都讀成「做」。
 - `{robot}`、`{task}` 這種是推來的那一行的欄位；值不在的那一步不查、那一列建議不給。
 
 ## 停住：沒有前進
@@ -32,11 +32,14 @@ review: {"source": "fih_rmf_system 2fc5e44e 的設計文件（只讀）", "kind"
 | ④ | 這台的限速（0% 是排程要它等） | 事件 ADP_SPEED_CHANGED，robot={robot}，最後 1 筆 | | pct |
 | ⑤ | 這台自己的 log | {robot} 的 log，最後 4 行 | | |
 
-| 查到 | 建議的做法 |
-|---|---|
-| ①.kind=static | {robot} 被停著的 {①.other} 擋住：把 {①.other} 派走（派去待命位或給它下一個工作包），排程遇到停著的車一律是有計畫的那一台讓 |
-| ①.kind=same、head_on、follow | {robot} 在讓有計畫的 {①.other}：看 {①.other} 為什麼不動（照同一份手冊查它） |
-| 其他 | 沒有排程衝突、限速也不是 0：看 {robot} 自己的 log（導航被擋、定位） |
+| 查到 | 種類 | 建議 | 怎麼做 |
+|---|---|---|---|
+| ①.kind=static | 做 | {robot} 被停著的 {①.other} 擋住：把 {①.other} 派走（派去待命位或給它下一個工作包），排程遇到停著的車一律是有計畫的那一台讓 | |
+| ①.kind=static | 查（固定） | 看 {①.other} 自己的 log 更早的紀錄 | {①.other} 的 log，最後 10 行 |
+| ①.kind=same、head_on、follow | 做 | {robot} 在讓有計畫的 {①.other}：看 {①.other} 為什麼不動（照同一份手冊查它） | |
+| ①.kind=same、head_on、follow | 查（固定） | 看 {①.other} 最近的狀態、限速與停滯 | 事件 REG_ROBOT_STATUS、ADP_SPEED_CHANGED、RSM_STALLED，robot={①.other}，最後 3 筆 |
+| 其他 | 做 | 沒有排程衝突、限速也不是 0：看 {robot} 自己的 log（導航被擋、定位） | |
+| 其他 | 查（固定） | 看 {robot} 的排程衝突與限速怎麼變 | 事件 SCH_CONFLICT、ADP_SPEED_CHANGED，robot={robot}，最後 4 筆 |
 
 ## 停住：安全模式
 
@@ -50,10 +53,12 @@ review: {"source": "fih_rmf_system 2fc5e44e 的設計文件（只讀）", "kind"
 | ② | 這台自己的 log（保護區、障礙物） | {robot} 的 log，最後 6 行 | | |
 | ③ | 這台的限速 | 事件 ADP_SPEED_CHANGED、ADP_FALLBACK_START，robot={robot}，最後 2 筆 | | |
 
-| 查到 | 建議的做法 |
-|---|---|
-| ①.next=SAFETY | 照 {robot} 自己 log 裡觸發保護的原因排除（前方障礙物、保護區）；safety 有機會自己恢復，連續滿門檻會判失效、換車重做（開關開著時），那台要現場復位 |
-| 其他 | 到現場看 {robot} 前方有沒有障礙物、保護區有沒有被觸發 |
+| 查到 | 種類 | 建議 | 怎麼做 |
+|---|---|---|---|
+| ①.next=SAFETY | 做 | 照 {robot} 自己 log 裡觸發保護的原因排除（前方障礙物、保護區）；safety 有機會自己恢復，連續滿門檻會判失效、換車重做（開關開著時），那台要現場復位 | |
+| ①.next=SAFETY | 查（固定） | 看 {robot} 進安全模式之前更早的 log | {robot} 的 log，最後 15 行 |
+| 其他 | 做 | 到現場看 {robot} 前方有沒有障礙物、保護區有沒有被觸發 | |
+| 其他 | 查（固定） | 看 {robot} 進安全模式之前更早的 log | {robot} 的 log，最後 15 行 |
 
 ## 停住：離線
 
@@ -67,11 +72,14 @@ review: {"source": "fih_rmf_system 2fc5e44e 的設計文件（只讀）", "kind"
 | ② | 這台自己的 log 最後幾行 | {robot} 的 log，最後 4 行 | | |
 | ③ | 派工有沒有因為它離線被擋、除名、扣住 | 事件 DST_ASSIGN_BLOCKED、DST_ROBOT_EVICTED、DST_TASK_HELD，robot={robot}，最後 3 筆 | | code |
 
-| 查到 | 建議的做法 |
-|---|---|
-| ①.code=REG_ROBOT_OFFLINE | 調度端從離線那一刻起收不到 {robot} 的 robot_state：查它的電源、網路與 ROS 的連線 |
-| ③.code=DST_ROBOT_EVICTED、DST_TASK_HELD | {robot} 離線超過 60 秒已被除名，指定給它的工作項扣在 OverPending：恢復連線之後重新指定或改派 |
-| 其他 | 查 {robot} 的電源、網路與 ROS 的連線 |
+| 查到 | 種類 | 建議 | 怎麼做 |
+|---|---|---|---|
+| ①.code=REG_ROBOT_OFFLINE | 做 | 調度端從離線那一刻起收不到 {robot} 的 robot_state：查它的電源、網路與 ROS 的連線 | |
+| ①.code=REG_ROBOT_OFFLINE | 查（固定） | 看 {robot} 離線之前手上的工作 | 事件 DST_TASK_ASSIGNED、DST_TASK_CONFIRMED，robot={robot}，最後 2 筆 |
+| ①.code=REG_ROBOT_OFFLINE | 查（固定） | 看 {robot} 離線之前更早的 log | {robot} 的 log，最後 12 行 |
+| ③.code=DST_ROBOT_EVICTED、DST_TASK_HELD | 做 | {robot} 離線超過 60 秒已被除名，指定給它的工作項扣在 OverPending：恢復連線之後重新指定或改派 | |
+| 其他 | 做 | 查 {robot} 的電源、網路與 ROS 的連線 | |
+| 其他 | 查（固定） | 看 {robot} 離線之前更早的 log | {robot} 的 log，最後 12 行 |
 
 ## 停住：拿著工作卻待命
 
@@ -85,10 +93,13 @@ review: {"source": "fih_rmf_system 2fc5e44e 的設計文件（只讀）", "kind"
 | ② | 它最近的握手 | 事件 DST_HANDSHAKE，robot={robot}，最後 2 筆 | | is_authored |
 | ③ | 這台自己的 log（有沒有收到任務、開始走） | {robot} 的 log，最後 4 行 | | |
 
-| 查到 | 建議的做法 |
-|---|---|
-| ① 查到 | confirm 已經發給 {robot}（{①.task}）、它沒有開始：收到 yes 之後 confirm 只發一次、任務就離開佇列——取消這個工作項讓它重派，查調度端到 {robot} 的通訊（allocator_status、網路） |
-| 其他 | 查 distribute 對 {robot} 的授權與 confirm |
+| 查到 | 種類 | 建議 | 怎麼做 |
+|---|---|---|---|
+| ① 查到 | 做 | confirm 已經發給 {robot}（{①.task}）、它沒有開始：收到 yes 之後 confirm 只發一次、任務就離開佇列——取消這個工作項讓它重派，查調度端到 {robot} 的通訊（allocator_status、網路） | |
+| ① 查到 | 查（固定） | 看授權的經過 | 事件 DST_AUTH_START、DST_AUTH_TIMEOUT、DST_TASK_ASSIGNED，robot={robot}，最後 4 筆 |
+| ① 查到 | 查（固定） | 看 {robot} 收到 confirm 前後更早的 log | {robot} 的 log，最後 10 行 |
+| 其他 | 做 | 查 distribute 對 {robot} 的授權與 confirm | |
+| 其他 | 查（固定） | 看授權的經過 | 事件 DST_AUTH_START、DST_AUTH_TIMEOUT、DST_TASK_ASSIGNED，robot={robot}，最後 4 筆 |
 
 ## 回報故障
 
@@ -102,11 +113,14 @@ review: {"source": "fih_rmf_system 2fc5e44e 的設計文件（只讀）", "kind"
 | ② | 它從什麼狀態變 FAIL | 事件 REG_ROBOT_STATUS，robot={robot}，最後 2 筆 | | |
 | ③ | distribute 放掉哪一筆、原因 | 事件 DST_ROBOT_RELEASED，robot={robot}，最後 1 筆 | | task、reason |
 
-| 查到 | 建議的做法 |
-|---|---|
-| ① 查到 | 照 {robot} 自己 log 裡的錯誤到現場排除（fail 是底座已經不能動的故障），復位回到 standby 才會接新工作 |
-| ③.reason=failed、fault | {robot} 手上的 {③.task} 已經放掉（{③.reason}）：看工作包有沒有換車重做（「fail 時換車重做」開關），沒有就手動改派 |
-| 其他 | 到現場確認 {robot} 的錯誤，排除之後復位 |
+| 查到 | 種類 | 建議 | 怎麼做 |
+|---|---|---|---|
+| ① 查到 | 做 | 照 {robot} 自己 log 裡的錯誤到現場排除（fail 是底座已經不能動的故障），復位回到 standby 才會接新工作 | |
+| ① 查到 | 查（固定） | 看 {robot} 故障之前更早的 log | {robot} 的 log，最後 15 行 |
+| ③.reason=failed、fault | 做 | {robot} 手上的 {③.task} 已經放掉（{③.reason}）：看工作包有沒有換車重做（「fail 時換車重做」開關），沒有就手動改派 | |
+| ③.reason=failed、fault | 查（固定） | 看 {robot} 故障前的限速與排程衝突 | 事件 ADP_SPEED_CHANGED、SCH_CONFLICT，robot={robot}，最後 3 筆 |
+| 其他 | 做 | 到現場確認 {robot} 的錯誤，排除之後復位 | |
+| 其他 | 查（固定） | 看 {robot} 故障之前更早的 log | {robot} 的 log，最後 15 行 |
 
 ## 授權逾時
 
@@ -121,9 +135,13 @@ review: {"source": "fih_rmf_system 2fc5e44e 的設計文件（只讀）", "kind"
 | ③ | 這台自己的 log（TaskAgent 有沒有在跑） | {robot} 的 log，最後 6 行 | | |
 | ④ | 冷卻之後是不是又派回它 | 事件 DST_TASK_ASSIGNED，task={task}，最後 2 筆 | | mode |
 
-| 查到 | 建議的做法 |
-|---|---|
-| ② 沒有 | {robot} 完全沒有回過握手：它的 TaskAgent 沒在跑（看它自己的 log：當掉、讀不到設定）——修好之後重新啟動，確認 handshake_states 有回應 |
-| ②.is_authored=no | {robot} 一直回 no：它在忙或狀態不對，查它目前的任務與狀態 |
-| ④.mode=keep | 冷卻之後一直派回 {robot}（mode=keep）：急的話取消這個工作包或改派給別台 |
-| 其他 | 查 {robot} 的 TaskAgent 與 handshake_states |
+| 查到 | 種類 | 建議 | 怎麼做 |
+|---|---|---|---|
+| ② 沒有 | 做 | {robot} 完全沒有回過握手：它的 TaskAgent 沒在跑（看它自己的 log：當掉、讀不到設定）——修好之後重新啟動，確認 handshake_states 有回應 | |
+| ② 沒有 | 查（固定） | 看 {robot} 自己的 log 更早的紀錄（啟動時） | {robot} 的 log，最後 20 行 |
+| ② 沒有 | 查（固定） | 看 {robot} 在 registry 的狀態 | 事件 REG_ROBOT_STATUS、REG_ROBOT_OFFLINE，robot={robot}，最後 2 筆 |
+| ②.is_authored=no | 做 | {robot} 一直回 no：它在忙或狀態不對，查它目前的任務與狀態 | |
+| ②.is_authored=no | 查（固定） | 看 {robot} 手上是不是有別的工作 | 事件 DST_TASK_ASSIGNED、DST_TASK_CONFIRMED，robot={robot}，最後 3 筆 |
+| ④.mode=keep | 做 | 冷卻之後一直派回 {robot}（mode=keep）：急的話取消這個工作包或改派給別台 | |
+| 其他 | 做 | 查 {robot} 的 TaskAgent 與 handshake_states | |
+| 其他 | 查（固定） | 看 {robot} 在 registry 的狀態 | 事件 REG_ROBOT_STATUS、REG_ROBOT_OFFLINE，robot={robot}，最後 2 筆 |

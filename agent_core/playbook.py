@@ -208,6 +208,36 @@ def _fill(text, values):
     return _SLOT.sub(lambda m: str(values[m.group(1)]), text)
 
 
+def _fill_source(src, values):
+    """查哪裡的 {名稱} 換成值 → 新的 {code, where, last} 或 {log, last}；有一個值不在 → None。"""
+    out = {k: v for k, v in src.items() if k in ("code", "last")}
+    if "log" in src:
+        who = _fill(src["log"], values)
+        if who is None:
+            return None
+        out["log"] = who
+    else:
+        where = {f: _fill(v, values) for f, v in src["where"].items()}
+        if any(v is None for v in where.values()):
+            return None
+        out["where"] = where
+    return out
+
+
+def _select(src, rows, t0):
+    """一個查哪裡（值都填好了）→ 推來的那一刻之前（含）對得上的最後 N 筆／行：[(那一行, 代碼, 欄位)]（對象自己的 log 沒有代碼與欄位）。"""
+    if "log" in src:
+        who = src["log"].strip("{}")
+        return [(r, None, {}) for r in rows if _own(r[1], who) and r[0] <= t0][-src["last"]:]
+    hits = []
+    for r in rows:
+        if r[0] <= t0:
+            code, fs = event_of(r[5])
+            if code in src["code"] and all(_hit(fs.get(f, ""), v) for f, v in src["where"].items()):
+                hits.append((r, code, fs))
+    return hits[-src["last"]:]
+
+
 def _filled(opt, values):
     """一個建議照記下的值填好 → 選項（{kind, say, 照種類的 source／open／do}）；有一個值不在 → None（那一列不給）。"""
     say = _fill(opt["say"], values)
@@ -215,12 +245,8 @@ def _filled(opt, values):
         return None
     out = {"kind": opt["kind"], "say": say}
     if "source" in opt:
-        src = dict(opt["source"])
-        if "log" in src:
-            src["log"] = _fill(src["log"], values)
-        else:
-            src["where"] = {f: _fill(v, values) for f, v in src["where"].items()}
-        if src.get("log", "") is None or any(v is None for v in src.get("where", {}).values()):
+        src = _fill_source(opt["source"], values)
+        if src is None:
             return None
         out["source"] = src
     elif "open" in opt:
@@ -287,29 +313,16 @@ def run_book(book, fields, rows, t0):
     for st in book["steps"]:
         if st["if"] and not _when(st["if"], values, state):
             continue
-        picked = []
-        if "log" in st:
-            who = _fill(st["log"], values)
-            if who is None:
-                continue
-            picked = [r for r in rows if _own(r[1], who.strip("{}")) and r[0] <= t0][-st["last"]:]
-        else:
-            where = {f: _fill(v, values) for f, v in st["where"].items()}
-            if any(v is None for v in where.values()):
-                continue
-            hits = []
-            for r in rows:
-                if r[0] <= t0:
-                    code, fs = event_of(r[5])
-                    if code in st["code"] and all(_hit(fs.get(f, ""), v) for f, v in where.items()):
-                        hits.append((r, code, fs))
-            hits = hits[-st["last"]:]
-            if hits:
-                _, code, fs = hits[-1]
-                for f in st["take"]:
-                    if f == "code" or f in fs:
-                        values[f"{st['id']}.{f}"] = code if f == "code" else fs[f]
-            picked = [h[0] for h in hits]
+        src = _fill_source(st, values)
+        if src is None:
+            continue
+        hits = _select(src, rows, t0)
+        if hits and "log" not in src:
+            _, code, fs = hits[-1]
+            for f in st["take"]:
+                if f == "code" or f in fs:
+                    values[f"{st['id']}.{f}"] = code if f == "code" else fs[f]
+        picked = [h[0] for h in hits]
         state[st["id"]] = "found" if picked else "none"
         steps.append({"id": st["id"], "found": bool(picked)})
         lines.append(f"{st['id']} {_fill(st['say'], values) or st['say']}：" + ("" if picked else "查過、沒有"))
@@ -320,6 +333,16 @@ def run_book(book, fields, rows, t0):
     advice = [o["say"] for o in options if o["kind"] == "做"]
     return {"title": book["title"], "lines": lines, "advice": advice, "settled": any(a["kind"] == "做" for a in hit), "steps": steps,
             "options": options}
+
+
+def look(option, push, folder, skip=()):
+    """照一個「查（固定）」的選項查（值已經填好；推來的那一刻之前的紀錄）→ {"lines": [第一行「編號 建議：」，接著查到的行（line_text）], "found": 新查到幾行}。
+    skip：已經在已知裡的 檔名:行號，不重複放（第一行寫明有幾行已經在已知裡）；都沒有寫「查過、沒有」。"""
+    rows = read_logs(folder) if folder and os.path.isdir(folder) else []
+    picked = sorted(h[0] for h in _select(option["source"], rows, _trigger_time(push, rows)))
+    new = [r for r in picked if f"{r[1]}:{r[2]}" not in set(skip)]
+    note = (f"（另外 {len(picked) - len(new)} 行已經在已知裡）" if len(new) < len(picked) else "") if picked else "查過、沒有"
+    return {"lines": [f"【選的查】{option['id']} {option['say']}：{note}"] + [line_text(r) for r in new], "found": len(new)}
 
 
 def run(push, folder, base):

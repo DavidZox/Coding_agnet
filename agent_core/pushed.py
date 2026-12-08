@@ -5,15 +5,17 @@
 程式照編號一個一個交辦給領域 session（子目標是那個方向，項目是那個方向的問題與處理建議；附上的已知讓「建議」那一項不收查不到），查到就停、查不到換下一個；
 列不出方向時照要查的那一題交辦。回覆由程式組——推來的那一行、已知（照原文，含手冊查到的）、查過的方向與結果、查到的那一個（都查不到時是最後一個）的
 每一項回答。沒有要查的那一題時不叫模型。
+手冊對上的那一節有「查（固定）」的建議時（框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉第 2 步），先讓 AI 一次選一個（或可以回答了、自己找），
+程式照選項查、查到的行加進已知，最多選 PICKS_MAX 次；說可以回答了、或手冊查到原因而查的都試過，照要查的那一題交辦一次；說自己找、或沒查到原因，列方向。
 """
 import json
 import os
 import time
 
 from . import domain_session, playbook, prompt_files
-from .config import DIRECTIONS_MAX, NUM_CTX, PLAN_JOBS_DIRNAME
+from .config import DIRECTIONS_MAX, NUM_CTX, PICKS_MAX, PLAN_JOBS_DIRNAME
 from .jobstore import JobStore
-from .schemas import directions_schema
+from .schemas import directions_schema, pick_schema
 
 
 def _p(key, /, **fields):
@@ -26,15 +28,20 @@ class PushedMixin:
         answer(要確認的事) → True／False：領域 session 停在確認關卡時問誰（CLI、Web 問使用者）；None＝一律不同意。
         → {"reply": 使用者看到的回覆, "answers": 查過的方向與每一項的回答那幾行（文字）, "job": 最後用的領域 session 的 job（沒有叫是 None）,
         "asked": [停下來問過的], "plan": 方向清單的存檔編號, "directions": [{n, question, where, job, found}],
-        "playbook": 對上的手冊（{titles, settled, steps}；沒有對上的是 None）, "known": 交給 AI 的已知（推來的加上手冊查到的）}。"""
+        "playbook": 對上的手冊（{titles, settled, steps}；沒有對上的是 None）, "known": 交給 AI 的已知（推來的加上手冊查到的、選的查查到的）,
+        "picks": 選的查（{id, say, reason, found}）, "pick": 選完怎麼走（answer、own；選的查都試過或到上限是 None）, "pick_job": 選的存檔編號}。"""
         self.begin_turn()
         if not push.get("ask"):
             return {"reply": self._pushed_reply(push, []), "answers": "", "job": None, "asked": [], "plan": None, "directions": [],
-                    "playbook": None, "known": push["known"]}
+                    "playbook": None, "known": push["known"], "picks": [], "pick": None, "pick_job": None}
         book = playbook.run(push, self.current_cwd, self.base_path)
         if book:      # 手冊查到的照原文加進已知（程式查的事實），其他附上的拿掉重複的行
             push = dict(push, known=push["known"] + book["lines"], facts=book["facts"])
-        plan = {"job": None, "directions": [], "error": None} if book and book["settled"] else self._plan(push)
+        looks = [o for o in (book or {}).get("options", []) if o["kind"] == "查（固定）"]
+        chose = self._pick(push, book, looks) if looks else {"push": push, "tried": [], "choice": None, "job": None}
+        push = chose["push"]
+        answer_now = chose["choice"] == "answer" or (chose["choice"] != "own" and bool(book and book["settled"]))
+        plan = {"job": None, "directions": [], "error": None} if answer_now else self._plan(push)
         listed = plan["directions"]
         base = _p("question", event=push["event"], ask=push["ask"], known="\n".join(push["known"]), facts=push["facts"])
         if book and book["advice"]:
@@ -57,12 +64,54 @@ class PushedMixin:
             if found:
                 break
         rows = [f"【要查的】{push['ask']}"]
+        if chose["tried"]:
+            rows += ["【查過的建議】"] + [f"{t['id']} {t['say']}（{t['reason'] or '沒寫理由'}）——" + (f"查到 {t['found']} 行" if t["found"] else "沒有新的行")
+                                         for t in chose["tried"]]
         if listed:
             rows += ["【查過的方向】"] + [f"{t['n']}. {t['question']}（查：{t['where']}）——{'查到' if t['found'] else '查不到'}" for t in tried]
         rows += session.answer_lines(job) if job else []
         return {"reply": self._pushed_reply(push, rows), "answers": "\n".join(rows), "job": job, "asked": asked, "plan": plan["job"],
                 "directions": tried, "playbook": book and {"titles": book["titles"], "settled": book["settled"], "steps": book["steps"]},
-                "known": push["known"]}
+                "known": push["known"], "picks": chose["tried"], "pick": chose["choice"], "pick_job": chose["job"]}
+
+    def _pick(self, push, book, looks):
+        """手冊有「查（固定）」的建議：AI 一次選一個（pick：還沒查的編號、answer、own），程式照選項查（playbook.look）、查到的行加進已知，
+        最多 PICKS_MAX 次 → {push（已知多了查到的行）, tried: [{id, say, reason, found}], choice: answer、own 或 None（查的都試過、到上限）, job}。
+        選不出來（不是 JSON、呼叫失敗）當成 answer，照現在的路走。存在 logs/plan_jobs/<編號>/（kind=pick；calls.jsonl 每次選的 prompt 與原文）。"""
+        store = JobStore(os.path.join(self.script_dir, "logs", PLAN_JOBS_DIRNAME))
+        jid = store.new_id()
+        system = _p("pick_system")
+        left, tried, choice = list(looks), [], None
+        while left and len(tried) < PICKS_MAX:
+            user = _p("pick_user", event=push["event"], ask=push["ask"], known="\n".join(push["known"]),
+                      advice="\n".join(f"- {a}" for a in book["advice"]) or "（沒有）",
+                      tried="\n".join(f"- {t['id']} {t['say']}——" + (f"查到 {t['found']} 行（加進已知了）" if t["found"] else "沒有新的行")
+                                      for t in tried) or "（還沒有）",
+                      options="\n".join(f"- {o['id']}：{o['say']}" for o in left))
+            t0, raw, err, pick, reason = time.time(), "", None, "answer", ""
+            try:
+                res = self._timed_chat("pick", perf={"job": jid}, model=self.model,
+                                       messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                                       format=pick_schema([o["id"] for o in left]), options={"temperature": 0.2, "num_ctx": NUM_CTX}, think=False)
+                raw = (res["message"]["content"] or "").strip()
+                data = json.loads(raw)
+                if not isinstance(data, dict):
+                    raise ValueError("回覆不是 JSON 物件")
+                pick, reason = str(data.get("pick") or "answer"), " ".join(str(data.get("reason") or "").split())
+            except Exception as e:   # noqa: BLE001  選不出來：當成可以回答了，照現在的路（不擋）
+                err = f"{type(e).__name__}: {e}"
+            store.append(jid, "calls.jsonl", {"role": "pick", "model": self.model, "system": system, "user": user, "response": raw, "error": err,
+                                              "ms": round((time.time() - t0) * 1000)})
+            opt = next((o for o in left if o["id"] == pick), None)
+            if opt is None:
+                choice = pick if pick in ("answer", "own") else "answer"
+                break
+            got = playbook.look(opt, push, self.current_cwd, skip={k.split("　")[0] for k in push["known"] if "　" in k})
+            push = dict(push, known=push["known"] + got["lines"])
+            tried.append({"id": opt["id"], "say": opt["say"], "reason": reason, "found": got["found"]})
+            left.remove(opt)
+        store.save({"id": jid, "kind": "pick", "ask": push["ask"], "tried": tried, "choice": choice})
+        return {"push": push, "tried": tried, "choice": choice, "job": jid}
 
     def _plan(self, push):
         """乾淨的 session（只有 system 與推的內容）列出方向 → {job, directions: [{question, where}], error}；列不出來時是空的（照要查的那一題交辦）。

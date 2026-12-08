@@ -220,6 +220,10 @@ DOMAIN_RESULT_HEAD = "[PASS] 🗺️ "
 DIRECTIONS_MAX = 3
 DIRECTION_CHARS = 200
 PLAN_JOBS_DIRNAME = "plan_jobs"
+# 建議帶著 AI 去查與做（框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉第 2 步）：推來的事件對上手冊、有「查（固定）」的選項時，AI 一次選一個
+# （或可以回答了、自己找），程式照選項查、查到的行加進已知，最多選 PICKS_MAX 次（agent_core/pushed.py；存檔在 logs/plan_jobs/，kind=pick）
+PICKS_MAX = 4
+PICK_REASON_CHARS = 200
 # 排查手冊（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：推來的事件先照手冊查（agent_core/playbook.py），手冊放在技能書底下的這個資料夾
 # （skills_system/<這個>/<系統>.md，一個系統一份、人看得懂的表格）
 HANDBOOKS_DIRNAME = "handbooks"
