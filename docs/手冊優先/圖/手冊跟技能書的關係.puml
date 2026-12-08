@@ -1,0 +1,25 @@
+@startuml
+' 手冊跟技能書的關係（2026-12-08）。來源：docs/手冊優先/03_延伸與待討論.md 第 1 節〈跟技能書的連結〉。
+' 畫的是目標的樣子（實線框＝現在已經有、粗虛線框＝還沒做）；doc/diagrams/ 只畫現在程式的樣子，做出來再更新那邊的圖。
+' PNG 照 doc/README.md〈圖〉的做法在本機產生（字型換成 Noto Sans CJK TC 再渲染，.puml 照舊寫 JhengHei）。
+skinparam shadowing false
+skinparam defaultFontName "Microsoft JhengHei"
+skinparam defaultFontSize 13
+skinparam ArrowColor #555555
+skinparam rectangle {
+  RoundCorner 8
+}
+title 手冊跟技能書的關係：每一層都還在，手冊放在最上面、用名字指到下面的技能\n實線＝現在已經有　虛線＝還沒做
+
+rectangle "**手冊**　一個系統一份、一類問題一節：事實怎麼查、建議（查／做）\n・調度系統排查手冊：有了，6 節（現在直接查事件與紀錄，還沒指到技能）\n・容器與 ROS 2、調度系統的即時查詢：草案\n・看圖：記下來\n<size:11>skills_system/handbooks/〈系統〉.md</size>" as H #E1D5E7
+rectangle "**領域**\n這個領域管什麼、有哪些技能\n（寫給 AI 照做的段落之後搬進手冊，變薄）\n<size:11>DOMAIN.md、〈領域〉/SKILLS.md</size>" as D #FFFFFF
+rectangle "**有骨架的技能**（7 個）\n幾個工具的固定組合，程式照步驟跑\n<size:11>skills_system/repo_analysis/</size>" as C #DAE8FC
+rectangle "**低階技能書**（OKF 格式）＝地基\n給 AI 看：用途、語法、範例、回傳、異常\n給程式看：參數怎麼檢查、收據、會不會改東西\n<size:11>skills_system/tools/〈名稱〉.md</size>" as T #DAE8FC
+rectangle "**腳本**\n真正做事的程式\n<size:11>skills_system/scripts/</size>" as S #DAE8FC
+
+H -[dashed]down-> T : 固定的查／做：寫明用哪個技能、參數從事實帶入\n（程式直接跑，AI 不用碰技能）\n開放的查：列出這個選項「先給的」技能\n（AI 只看這幾個的語法、自己填參數）
+H -[dashed]down-> C : 固定的查也可以\n指名有骨架的技能
+D -down-> T : 技能清單\n（選領域時載入）
+C -down-> T : 用到
+T -down-> S : 執行
+@enduml

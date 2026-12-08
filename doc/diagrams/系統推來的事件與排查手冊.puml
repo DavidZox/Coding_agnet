@@ -1,7 +1,7 @@
 @startuml
 ' 系統推來的事件（第 28 步）：程式先照排查手冊查，手冊查到原因時 AI 只照查到的回答、從建議裡選；手冊沒查到原因時列方向、一個一個交給領域 session。
 ' 來源：agent_core/pushed.py、playbook.py、domain_session.py、answers.py 的模組說明；手冊在 skills_system/handbooks/<系統>.md；
-' 決定與量測在 docs/框架討論紀錄.md 第 2 節〈第 28 步〉、doc/設計筆記與已知限制.md 2.173～2.179、docs/手冊優先/。
+' 決定與量測在 docs/框架討論紀錄.md 第 2 節〈第 28 步〉、doc/設計筆記與已知限制.md 2.173～2.180、docs/手冊優先/。
 skinparam shadowing false
 skinparam defaultFontName "Microsoft JhengHei"
 skinparam ActivityFontSize 13
@@ -70,7 +70,9 @@ repeat
   看過的行照原文認（收據沒記的前後幾行、再搜看到的）；
   寫的事件代碼與欄位=值要在引用的那一行（answers.exact_facts）；
   時間的兩種寫法都認（秒數換算成時:分:秒，answers.with_clock）；
-  沒過的交回修一次，附寫著它的那一行; <<#D5E8D4>>
+  事件代碼與欄位=值只有一行寫著時，程式直接補進出處、不交回
+  （記在 program_refs，回覆標「程式補上」）；
+  其他沒過的交回修一次，好幾行寫著的附第一行; <<#D5E8D4>>
   |程式（pushed.py、playbook.py）|
 repeat while (這個方向查不到、還有下一個方向？) is (是：換下一個方向（重新開始，只帶已知）)
 ->否（查到了，或方向用完）;
