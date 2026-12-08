@@ -2001,6 +2001,32 @@ def main():
             finally:
                 agent.current_cwd = tmp
 
+        def t_pushed_trail():
+            # 換方向時帶著經過（框架討論紀錄第 4 節〈建議帶著 AI 去查與做 第 4 步〉，待辦 #61）：沒查到的方向由程式整理一筆經過交給下一個方向——第一則訊息多一段
+            # 【前面的方向】（問什麼、用了哪些技能、結果與沒過的原因、回答的前幾句、引用過的行），引用過的行沒有用工具讀過也可以當出處（核對照樣看那一行）。
+            # 以前每個方向是新的領域 session、從頭查（第 10 件遮掉：前兩個方向查到了、出處寫錯，第三個看不到）
+            push = {"event": "00:00:05 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
+                    "known": ["x.log:1　00:00:01 [WARN] x.event：X_STOP robot=amr_07"], "facts": "【其他附上的】（沒有）"}
+            dirs = [{"question": "alpha 回傳什麼", "where": "pkg/mod.py"}, {"question": "alpha 是不是改了", "where": "pkg/mod.py"}]
+            wrong = [(1, "answered", "alpha 回傳 x + 9137", ["pkg/mod.py:2"]), (2, "answered", "改回原本的寫法", [])]
+            fake = FakeChat(plan=[{"directions": dirs}],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"return x" pkg'),
+                                     ds("report", answers=wrong, reply="找到了"), ds("report", answers=wrong, reply="找到了"),   # 第 1 個方向：數字寫錯，交回之後照舊
+                                     ds("domains", domains=["repo_analysis"]),
+                                     ds("report", answers=[(1, "answered", "alpha 回傳 x + 1", ["pkg/mod.py:2"]), (2, "answered", "照舊", [])], reply="找到了")])
+            ollama.chat = fake
+            res = agent.investigate(push)
+            assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, False), (2, True)], ("第 2 個方向直接引用第 1 個方向引用過的行", res["directions"])
+            store = JobStore(os.path.join(tmp, "logs", "domain_jobs"))
+            one, two = [store.load(d["job"]) for d in res["directions"]]
+            assert "【前面的方向】" not in one["messages"][0]["content"] and not one["previous"], "第 1 個方向沒有前面的方向"
+            first, line = two["messages"][0]["content"], "pkg/mod.py:2　return x + 1"
+            for want in ("【前面的方向】", f"第 1 個方向：{dirs[0]['question']}", "search_text", "答了，但沒通過核對", "alpha 回傳 x + 9137", line):
+                assert want in first, (want, first[-900:])
+            assert line in two["given"] and not two.get("problems"), ("引用過的行可以直接當出處", two["given"], two.get("problems"))
+            assert two["previous_kind"] == "direction" and two["attempt"] == 2, (two.get("previous_kind"), two.get("attempt"))
+            assert "- 第 2 個方向（之前：第 1 個 答了，但沒通過核對）" in two["result"]["report"], two["result"]["report"][:500]
+
         def t_cite_clock():
             # 時間的兩種寫法（設計筆記 2.178）：工具讀到的 log 行寫秒數（ROS 2 的 [1795849921.630…]），推來的已知寫時:分:秒；AI 照已知的寫法寫時間、引用工具讀到的那一行，
             # 核對把那一行的秒數換算成時:分:秒（跟 playbook.line_text 同一種）一起比——以前在原文找不到「01.630」而交回
@@ -2515,6 +2541,8 @@ def main():
                           "引用的行裡沒有也交回", t_pushed_cite),
                          ("推來的事件裡程式給的行（已知與附上的紀錄，附 檔名:行號）沒有用工具讀過也可以當出處、回覆附那一行；核對照樣看引用的那一行，"
                           "照原文寫的欄位=值在附上的行裡、引用的行裡沒有的交回並附寫著它的那一行", t_pushed_given),
+                         ("換方向時帶著經過：沒查到的方向整理成一筆經過交給下一個方向（第一則訊息的【前面的方向】：問什麼、技能、結果與沒過的原因、"
+                          "回答的前幾句、引用過的行），引用過的行沒有用工具讀過也可以當出處；報告寫第幾個方向", t_pushed_trail),
                          ("時間的兩種寫法：工具讀到的行寫秒數、AI 照已知寫時:分:秒，核對把秒數換算之後一起比", t_cite_clock),
                          ("看得到的行都可以引用：搜尋的前後幾行（收據沒記）的原文出現在讀過的結果裡就算看過；寫的事實不在那一行、只有一行寫著的程式補進出處", t_cite_seen),
                          ("引用錯行時程式補上：照原文寫的事實只有一行寫著，程式把那一行補進出處、不交回，回覆標出來、job 記下；好幾行的照舊交回", t_cite_fix),

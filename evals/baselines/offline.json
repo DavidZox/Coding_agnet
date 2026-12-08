@@ -20,9 +20,9 @@
   "total": 9
  },
  "domain_selftest": {
-  "label": "第 28 步 #62 第 2 步：選與查（固定）（t_playbook_look、t_pushed_pick）（2026-12-08）",
-  "passed": 69,
-  "total": 69
+  "label": "第 28 步 #62 第 4 步（換方向時帶著經過）（2026-12-08）",
+  "passed": 70,
+  "total": 70
  },
  "edg_selftest": {
   "label": "第 58 輪（續）（第 1 級修正拿掉整個包在一對引號裡的新參數的引號）（2026-11-30）",

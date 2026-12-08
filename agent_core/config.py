@@ -224,6 +224,10 @@ PLAN_JOBS_DIRNAME = "plan_jobs"
 # （或可以回答了、自己找），程式照選項查、查到的行加進已知，最多選 PICKS_MAX 次（agent_core/pushed.py；存檔在 logs/plan_jobs/，kind=pick）
 PICKS_MAX = 4
 PICK_REASON_CHARS = 200
+# 換方向時帶著經過（框架討論紀錄第 4 節〈建議帶著 AI 去查與做 第 4 步〉，待辦 #61）：沒查到的方向由程式整理一筆經過交給下一個方向（agent_core/pushed.py）——
+# 回答的前 DIRECTION_TRAIL_CHARS 個字、引用過的行最多 DIRECTION_TRAIL_LINES 行（那幾行下一個方向可以直接當出處）
+DIRECTION_TRAIL_CHARS = 300
+DIRECTION_TRAIL_LINES = 8
 # 排查手冊（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：推來的事件先照手冊查（agent_core/playbook.py），手冊放在技能書底下的這個資料夾
 # （skills_system/<這個>/<系統>.md，一個系統一份、人看得懂的表格）
 HANDBOOKS_DIRNAME = "handbooks"

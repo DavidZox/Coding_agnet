@@ -2,7 +2,8 @@
 事件、程式找好的行；要查的是一句「為什麼」。不經過主 session。先照排查手冊查（agent_core/playbook.py；〈第 28 步：排查手冊的初稿（定案）〉）：
 對上的那一節查到的行照原文加進已知、其他附上的拿掉重複的行，問題附手冊建議的做法；手冊查到原因時不列方向，照要查的那一題交辦（AI 照已知回答、選建議）。
 手冊沒對上或沒查到原因時，乾淨的 session 列出要查的方向（附上的紀錄還沒回答的問題、要去哪裡查；〈第 28 步：第 9 件量完之後（定案）〉，使用者的方向清單），
-程式照編號一個一個交辦給領域 session（子目標是那個方向，項目是那個方向的問題與處理建議；附上的已知讓「建議」那一項不收查不到），查到就停、查不到換下一個；
+程式照編號一個一個交辦給領域 session（子目標是那個方向，項目是那個方向的問題與處理建議；附上的已知讓「建議」那一項不收查不到），查到就停、查不到換下一個——
+換的時候帶著前面方向的經過（框架討論紀錄第 4 節〈建議帶著 AI 去查與做 第 4 步〉：問什麼、技能、結果與沒過的原因、回答的前幾句、引用過的行，那幾行可以直接當出處）；
 列不出方向時照要查的那一題交辦。回覆由程式組——推來的那一行、已知（照原文，含手冊查到的）、查過的方向與結果、查到的那一個（都查不到時是最後一個）的
 每一項回答。沒有要查的那一題時不叫模型。
 手冊對上的那一節有「查（固定）」的建議時（框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉第 2 步），先讓 AI 一次選一個（或可以回答了、自己找），
@@ -13,13 +14,30 @@ import os
 import time
 
 from . import domain_session, playbook, prompt_files
-from .config import DIRECTIONS_MAX, NUM_CTX, PICKS_MAX, PLAN_JOBS_DIRNAME
+from .config import DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, NUM_CTX, PICKS_MAX, PLAN_JOBS_DIRNAME
 from .jobstore import JobStore
 from .schemas import directions_schema, pick_schema
 
 
 def _p(key, /, **fields):
     return prompt_files.load("harness/pushed.md", key, **fields)
+
+
+def _trail(session, n, question, job):
+    """沒查到的方向 → 交給下一個方向的一筆經過（框架討論紀錄第 4 節〈建議帶著 AI 去查與做 第 4 步〉，待辦 #61）：問什麼、用了哪些技能與參數、
+    結果（查不到；答了但沒通過核對與沒過的原因；沒有回答與 session 的狀態）、回答的前幾句、引用過的行（程式從檔案讀的原文，下一個方向可以直接當出處）。"""
+    job = job or {}
+    a = next((x for x in job.get("answers") or [] if x.get("item") == 1), None)
+    if a is None:
+        status, note = "沒有回答", domain_session.STATUS_TEXT.get(job.get("status"), "")
+    elif a["status"] == "not_found":
+        status, note = "查不到", ""
+    else:
+        status, note = "答了，但沒通過核對", "；".join((job.get("problems") or {}).get("1") or [])
+    text = " ".join(str((a or {}).get("text") or "").split())
+    return {"n": n, "job": job.get("id"), "question": question, "steps": domain_session.steps_text(job), "status_text": status, "note": note,
+            "answer": text[:DIRECTION_TRAIL_CHARS] + ("…" if len(text) > DIRECTION_TRAIL_CHARS else ""),
+            "lines": session.cited_lines(job)[:DIRECTION_TRAIL_LINES] if job else []}
 
 
 class PushedMixin:
@@ -49,12 +67,14 @@ class PushedMixin:
         # 回答的核對裡本來就有的字：推來的那一行、要查的、已知（程式給的事實，含手冊查到的）與手冊的建議；附上的紀錄不算，寫到要在引用的行裡
         allowed = "\n".join([push["event"], push["ask"]] + push["known"] + (book["advice"] if book else []))
         session = domain_session.DomainSession(self, self.domain_registry())
-        job, asked, tried = None, [], []
+        job, asked, tried, trail = None, [], [], []
         for n, d in enumerate(listed or [{"question": push["ask"], "where": ""}], 1):
             items = [_p("item_ask", ask=d["question"]), _p("item_advice")]
             question = base + ("\n\n" + _p("direction", n=n, question=d["question"], where=d["where"]) if listed else "")
-            # 已知與附上的紀錄裡附 檔名:行號 的行：沒有用工具讀過也可以當出處（提示說已知可以直接引用），核對照樣看那一行
-            job = session.start(question, d["question"], items, known=push["known"], allowed=allowed, given=push["known"] + push["facts"].split("\n"))
+            # 已知與附上的紀錄裡附 檔名:行號 的行：沒有用工具讀過也可以當出處（提示說已知可以直接引用），核對照樣看那一行；前面的方向引用過的行也是
+            given = list(dict.fromkeys(push["known"] + push["facts"].split("\n") + [x for t in trail for x in t["lines"]]))
+            job = session.start(question, d["question"], items, previous=list(trail), previous_kind="direction", attempt=n,
+                                known=push["known"], allowed=allowed, given=given)
             while job and job["status"] == "need_user":
                 what = job["need_user"].get("question") or job["need_user"].get("command") or ""
                 asked.append(what)
@@ -63,6 +83,7 @@ class PushedMixin:
             tried.append({"n": n, "question": d["question"], "where": d["where"], "job": (job or {}).get("id"), "found": found})
             if found:
                 break
+            trail.append(_trail(session, n, d["question"], job))
         rows = [f"【要查的】{push['ask']}"]
         if chose["tried"]:
             rows += ["【查過的建議】"] + [f"{t['id']} {t['say']}（{t['reason'] or '沒寫理由'}）——" + (f"查到 {t['found']} 行" if t["found"] else "沒有新的行")

@@ -178,9 +178,11 @@ class DomainSession:
 
     # ---------------------------------------------------------------- 進入點
     def start(self, question, goal, items, previous=None, attempt=1, earlier=None, background=None, constraints=None, dropped=None, added=None,
-              denied=None, known=None, allowed=None, given=None):
+              denied=None, known=None, allowed=None, given=None, previous_kind="attempt"):
         """items：要回答的項目——每一項是使用者的原話（orchestrator 核對過；框架討論紀錄第 27 輪）。previous：同一個問題之前交辦的經過
-        （[{"n", "job", "status_text", "note", "steps"}]，orchestrator 從這一回合的紀錄取）。earlier：這一則之前的對話（[{"user", "reply"}]，
+        （[{"n", "job", "status_text", "note", "steps"}]，orchestrator 從這一回合的紀錄取）；previous_kind="direction"：系統推來的事件前面沒查到的方向
+        （pushed.py；每一筆多 question、answer、lines，第一則訊息寫成【前面的方向】，attempt 是第幾個方向；框架討論紀錄第 4 節〈建議帶著 AI 去查與做
+        第 4 步〉）。earlier：這一則之前的對話（[{"user", "reply"}]，
         orchestrator._earlier_turns）→【前文】（_context；框架討論紀錄第 28 輪）。background、constraints：使用者說明的背景與要求的限制
         （也是原話，第 32 輪的 U1）；dropped：交辦寫了、不是使用者原話而被 orchestrator 拿掉的項目、背景與限制；added：orchestrator 整句放進
         項目的問句（第 33 輪的 V1、第 34 輪的 W1b）——這幾樣只記在 job：第一則訊息與提煉的錨點不放，領域 session 照原始問題理解（第 36 輪的 L1）。
@@ -197,7 +199,7 @@ class DomainSession:
                "background": list(background or []), "constraints": list(constraints or []), "dropped": list(dropped or []),
                "added": list(added or []), "attempt": attempt, "denied_before": list(denied or []), "known": list(known or []),
                "given": [f"{h}　{b}" for h, b in answers.given_lines(given)],
-               "previous": list(previous or []), "earlier": list(earlier or []), "context": None, "domains": [], "picks": [], "unreachable": {}, "messages": [], "steps": [], "turns": 0, "form": None, "forms": 0,
+               "previous": list(previous or []), "previous_kind": previous_kind, "earlier": list(earlier or []), "context": None, "domains": [], "picks": [], "unreachable": {}, "messages": [], "steps": [], "turns": 0, "form": None, "forms": 0,
                "blocked": [], "sources": "", "need_user": None, "asked": [], "nudged": False, "answers": [], "problems": {}, "result": None}
         job["system"] = self._system()
         job["context"] = self._context(job)
@@ -932,7 +934,8 @@ class DomainSession:
             lines.append(f"- 子目標：{job['goal']}")
         lines += [f"- 要回答的項目 {k}：{x}" for k, x in enumerate(job["items"], 1)]
         if job["previous"]:
-            lines.append(f"- 第 {job['attempt']} 次交辦（之前：" + "；".join(f"第 {p.get('n')} 次 {p.get('status_text') or '—'}" for p in job["previous"]) + "）")
+            unit, short = ("個方向", "個") if job.get("previous_kind") == "direction" else ("次交辦", "次")
+            lines.append(f"- 第 {job['attempt']} {unit}（之前：" + "；".join(f"第 {p.get('n')} {short} {p.get('status_text') or '—'}" for p in job["previous"]) + "）")
         labels = [composite.domain_label(self.reg["domains"][d]) if d in self.reg["domains"] else d for d in job["domains"]]
         lines.append(f"- 領域：{'、'.join(labels) or '（沒有選）'}；用了 {len(job['steps'])} 個技能")    # 報告給主 session：不寫識別名稱
         if note:
@@ -953,6 +956,21 @@ class DomainSession:
         for rid, text in analysis_reports(self.agent, job):      # 數據分析的報告原樣附上（主對話照它核對回答）
             lines += ["", f"## 數據分析的報告（#{rid}，原樣）", text]
         return "\n".join(lines)
+
+    def cited_lines(self, job):
+        """每一項回答引用過、程式讀得到的行（沒通過核對的、查不到附的出處也算），寫成 given 的「檔案:行號　內容」→ 換方向時交給下一個方向，
+        下一個方向可以直接當出處（pushed.py；框架討論紀錄第 4 節〈建議帶著 AI 去查與做 第 4 步〉）。"""
+        archives, out = self._archives(job), []
+        for a in job.get("answers") or []:
+            if not 1 <= a.get("item", 0) <= len(job["items"]):
+                continue
+            for ref in answers.expand_refs(a.get("refs") or [], archives, job["cwd"], a.get("text") or ""):
+                kind, rows, _, _ = self._cited(job, ref, archives)
+                for r in rows if kind == "line" else []:
+                    head, _, body = r.partition("：")       # 對到的行寫成 檔案:行號：內容
+                    if f"{head}　{body}" not in out:
+                        out.append(f"{head}　{body}")
+        return out
 
     def answer_lines(self, job, problems=None):
         """每一項的回答（報告與系統推來的事件的回覆共用，pushed.py）：答到的附出處（#2: 595 列成對到的 檔案:行號）與那一行的原文、查不到的寫原因、
@@ -1045,7 +1063,12 @@ class DomainSession:
     def _first(self, job):
         items = "\n".join(f"{k}. {x}" for k, x in enumerate(job["items"], 1))
         prev = ""
-        if job["previous"]:
+        if job["previous"] and job.get("previous_kind") == "direction":     # 系統推來的事件前面沒查到的方向（pushed.py）
+            rows = [_s("previous_direction", n=p.get("n"), question=p.get("question") or "—", steps=p.get("steps") or "—",
+                       status=p.get("status_text") or "—", note=f"（{p['note']}）" if p.get("note") else "", answer=p.get("answer") or "—",
+                       lines="\n".join(f"  > {x}" for x in p.get("lines") or []) or "  —") for p in job["previous"]]
+            prev = _s("previous_directions", count=len(job["previous"]), directions="\n".join(rows))
+        elif job["previous"]:
             rows = [_s("previous_attempt", n=p.get("n"), steps=p.get("steps") or "—", status=p.get("status_text") or "—",
                        note=f"（{p['note']}）" if p.get("note") else "") for p in job["previous"]]
             prev = _s("previous", count=len(job["previous"]), attempts="\n".join(rows))
