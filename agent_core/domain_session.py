@@ -969,7 +969,8 @@ class DomainSession:
                 lines.append(f"{k}. {item}：查不到。{a['text']}")
             else:
                 cites = answers.expand_refs(a["refs"], archives, job["cwd"], a["text"])
-                refs = list(dict.fromkeys(answers.ref_label(r) for r in cites))
+                added = {answers.ref_label(r) for r in a.get("program_refs") or []}     # 程式補上的出處標出來（answers.answer_problems，設計筆記 2.180）
+                refs = list(dict.fromkeys(answers.ref_label(r) + ("（程式補上）" if answers.ref_label(r) in added else "") for r in cites))
                 lines.append(f"{k}. {item}：{a['text']}" + (f"（出處：{'、'.join(refs)}）" if refs else ""))
                 quotes = []
                 for ref in cites:

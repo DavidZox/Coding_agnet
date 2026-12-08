@@ -355,7 +355,8 @@ def answer_problems(items, answers, cited, allowed, source, unknown=None, known=
     text 是這一項的回答（#N 加行號的兩種讀法照它選，archive_lines），種類是 line／id／unknown（不在該在的地方）／form（寫法看不懂）；allowed：本來就有的字（問題、項目、子目標），不核對；
     source：全部的原文（名稱的寫法看它）；unknown(ref)：出處不在該在的地方時的說法（領域 session 換成自己的，預設是 why_ref_unknown）。
     答到的 text 寫了存檔的 #編號（allowed 裡沒有的）也交回：#編號只寫在 refs（why_archive_id，框架討論紀錄第 27 輪的 R2）。
-    照原文寫的事件代碼與「欄位=值」要在引用的那幾行本身（exact_facts，why_exact）；locate(那個字) → [寫著它的 檔案:行號]，交回時附上。"""
+    照原文寫的事件代碼與「欄位=值」要在引用的那幾行本身（exact_facts，why_exact）；locate(那個字) → [寫著它的 檔案:行號]：只有一行時程式直接補進出處
+    （answers 那一項的 refs 加上它、記在 program_refs；設計筆記 2.180），好幾行的交回時附上第一行。"""
     got = {a["item"]: a for a in answers or [] if 1 <= a["item"] <= len(items)}
     found = sorted(k for k, a in got.items() if a["status"] != "not_found")
     out = {}
@@ -393,7 +394,29 @@ def answer_problems(items, answers, cited, allowed, source, unknown=None, known=
                 evidence += texts
                 lines += nums
             said = _located(a["text"], cited, evidence, lines, rows)
-            if len(evidence) > len(a["refs"]) and not advice:
+            read = len(evidence) > len(a["refs"])          # 出處對到了原文（補出處之前算）
+            if read and not advice and by_line and rows and locate:
+                # 照原文寫的事實不在引用的那幾行、讀過的結果裡寫著它的只有一行：程式直接補進出處，不交回——AI 查到原因卻引用錯行，交回附了對的那一行
+                # 也不照著改，這個方向就算查不到（設計筆記 2.177 的 kh1、2.180）。好幾行都寫著的看不出是哪一行，照舊交回；補上的那一行可能也寫著別的字，最多再看兩次
+                added = []
+                for _ in range(3):
+                    new = list(dict.fromkeys(w[0] for t in exact_facts(said, "\n".join(rows), source, allowed) for w in [locate(t)]
+                                             if len(w) == 1 and w[0] not in list(a["refs"]) + added))
+                    took = []
+                    for ref in new:
+                        kind, hit_rows, texts, nums = cited(ref, a["text"])
+                        if kind == "line":
+                            rows += hit_rows
+                            evidence += texts
+                            lines += nums
+                            took.append(ref)
+                    if not took:
+                        break
+                    added += took
+                if added:
+                    a["refs"] = list(a["refs"]) + added
+                    a["program_refs"] = list(a.get("program_refs") or []) + added
+            if read and not advice:
                 text = with_clock("\n".join(evidence))      # 秒數也換算成時:分:秒（設計筆記 2.178）
                 bad = missing_tokens(said, text, source, allowed, refs=lines)
                 if bad:

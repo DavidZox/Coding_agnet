@@ -1778,14 +1778,17 @@ def main():
         def t_pushed_cite():
             # 引用的核對（框架討論紀錄第 2 節〈第 28 步：第 3 步量完之後（定案）〉的 1）：推來的事件的問題裡附上的紀錄（其他附上的、事件的意思）不算本來就有的字——
             # 回答寫到附上的紀錄裡的名稱，要在它引用的那幾行裡（以前整個問題都算，寫錯行也不擋）；已知（程式給的事實）照舊算本來就有的。照原文寫的「欄位=值」
-            # 在讀過的結果裡有、引用的行裡沒有，也交回（以前只有字母的不核對）；交回附上寫著它的那一行（程式從讀過的結果找）
+            # 在讀過的結果裡有、引用的行裡沒有，也交回（以前只有字母的不核對）；交回附上寫著它的那一行（程式從讀過的結果找）。寫著它的有好幾行時看不出是哪一行，
+            # 照舊交回（只有一行的由程式直接補進出處：t_cite_fix）
             d = os.path.join(tmp, "cite_logs")
             os.makedirs(d, exist_ok=True)
             with open(os.path.join(d, "rosout.log"), "w", encoding="utf-8") as f:
                 f.write("[INFO] [100.000000000] [x.event]: X_OTHER robot=amr_09 mode=idle\n"
                         "[INFO] [101.000000000] [x.event]: X_CAUSE robot=amr_07 code=e42\n"
                         "[INFO] [102.000000000] [x.event]: X_STOP robot=amr_07\n"
-                        "[INFO] [103.000000000] [x.event]: X_DONE robot=amr_08 reason=cancelled\n")
+                        "[INFO] [103.000000000] [x.event]: X_DONE robot=amr_08 reason=cancelled\n"
+                        "[INFO] [104.000000000] [x.event]: X_CAUSE robot=amr_06 code=e7\n"
+                        "[INFO] [105.000000000] [x.event]: X_DONE robot=amr_06 reason=cancelled\n")
             agent.current_cwd = d
             back = "不在你引用的那幾行裡"
             try:
@@ -1821,7 +1824,7 @@ def main():
         def t_pushed_given():
             # 已知與附上的紀錄可以直接當出處（框架討論紀錄第 2 節〈第 28 步：第 4 步量完之後（定案）〉）：推來的事件裡程式給的、附 檔名:行號 的行，沒有用工具
             # 讀過也可以引用（以前只認這個 session 讀過的結果：提示說已知可以直接引用，核對卻當成對不到，2.176 的連環退回）；核對照樣看引用的那一行——
-            # 照原文寫的欄位=值在附上的行裡、引用的行裡沒有的交回，附寫著它的那一行
+            # 照原文寫的欄位=值在附上的行裡、引用的行裡沒有的，寫著它的只有那一行時程式直接補進出處（t_cite_fix）
             d = os.path.join(tmp, "given_logs")
             os.makedirs(d, exist_ok=True)
             with open(os.path.join(d, "rosout.log"), "w", encoding="utf-8") as f:
@@ -1842,15 +1845,14 @@ def main():
                 assert len(sent) == 2 and not res["job"].get("problems"), ("已知與附上的行直接引用：不用讀過、一次就收", sent[-1][-600:])
                 assert "> rosout.log:1：08:01:41.000 [INFO] x.event：X_CAUSE robot=amr_07 code=e42" in res["answers"], ("回覆附那一行", res["answers"])
 
-                def wrong_line(messages):
-                    ref = "rosout.log:1" if back in messages[-1]["content"] else "rosout.log:2"
-                    return ds("report", answers=[(1, "answered", "停下來之前那一筆是 code=e42", [ref]), (2, "answered", "先查 e42 再復歸", [])], reply="找到了")
-                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), wrong_line, wrong_line])
+                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]),
+                                         ds("report", answers=[(1, "answered", "停下來之前那一筆是 code=e42", ["rosout.log:2"]), (2, "answered", "先查 e42 再復歸", [])],
+                                            reply="找到了")])
                 ollama.chat = fake
                 res = agent.investigate(push)
                 sent = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "session"]
-                assert any("「code=e42」" + back in m and "寫著它的那一行：rosout.log:1" in m for m in sent), ("附上的行裡的欄位=值寫錯行：交回、附那一行", sent[-1][-600:])
-                assert not res["job"].get("problems") and "rosout.log:1" in res["answers"], ("改成對的行就收", res["answers"])
+                assert not any(back in m for m in sent) and not res["job"].get("problems"), ("附上的行裡只有一行寫著：程式補進出處、不交回", sent[-1][-600:])
+                assert "rosout.log:1（程式補上）" in res["answers"], ("回覆標出程式補上的出處", res["answers"])
             finally:
                 agent.current_cwd = tmp
 
@@ -1883,7 +1885,7 @@ def main():
 
         def t_cite_seen():
             # 看得到的行都可以引用（設計筆記 2.178）：搜尋附的前後幾行（-C）收據沒記，AI 引用其中一行以前被當成對不到；那一行的原文出現在 AI 讀過的結果裡就算看過，
-            # 核對照樣看那一行（寫的事實不在那一行照樣交回）
+            # 核對照樣看那一行（寫的事實不在那一行、讀過的結果裡只有一行寫著時，程式補進出處：t_cite_fix）
             d = os.path.join(tmp, "seen_logs")
             os.makedirs(d, exist_ok=True)
             with open(os.path.join(d, "rosout.log"), "w", encoding="utf-8") as f:
@@ -1904,15 +1906,40 @@ def main():
                 assert not any("不在這個 session 的結果裡" in m for m in sent) and not res["job"].get("problems"), ("搜尋的前後幾行看到的行：收", sent[-1][-600:])
                 assert "> rosout.log:2：[INFO] [101.000000000] [x.event]: X_CAUSE" in res["answers"], ("回覆附那一行", res["answers"])
 
-                def wrong(messages):
-                    ref = "rosout.log:4" if "不在你引用的那幾行裡" in messages[-1]["content"] else "rosout.log:2"
-                    return ds("report", answers=[(1, "answered", "旁邊那一筆是 reason=cancelled", [ref]), (2, "answered", "看 amr_08", [])], reply="找到了")
                 fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"X_STOP|X_DONE" . -C 1'),
-                                         wrong, wrong])
+                                         ds("report", answers=[(1, "answered", "旁邊那一筆是 reason=cancelled", ["rosout.log:2"]), (2, "answered", "看 amr_08", [])],
+                                            reply="找到了")])
                 ollama.chat = fake
                 res = agent.investigate(push)
                 sent = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "session"]
-                assert any("「reason=cancelled」不在你引用的那幾行裡" in m for m in sent), ("寫的事實不在看過的那一行：照樣交回", sent[-1][-600:])
+                assert not any("不在你引用的那幾行裡" in m for m in sent) and "rosout.log:4（程式補上）" in res["answers"], \
+                    ("寫的事實不在看過的那一行、只有一行寫著：程式補進出處", res["answers"])
+            finally:
+                agent.current_cwd = tmp
+
+        def t_cite_fix():
+            # 引用錯行時程式補上（設計筆記 2.180）：照原文寫的事件代碼與欄位=值不在引用的那幾行，讀過的結果裡寫著它的只有一行——程式直接把那一行補進出處、不交回
+            # （AI 查到原因卻引用錯行、交回附了對的那一行也不照著改，那個方向就算查不到）；補上的那一行也寫著別的字時一起算；回覆標「程式補上」、job 記 program_refs
+            d = os.path.join(tmp, "fix_logs")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "rosout.log"), "w", encoding="utf-8") as f:
+                f.write("[INFO] [100.000000000] [x.event]: X_OTHER robot=amr_09 mode=idle\n"
+                        "[INFO] [101.000000000] [x.event]: X_CAUSE robot=amr_07 code=e42\n"
+                        "[INFO] [102.000000000] [x.event]: X_STOP robot=amr_07\n")
+            agent.current_cwd = d
+            try:
+                push = {"event": "08:01:42 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
+                        "known": ["rosout.log:3　08:01:42.000 [INFO] x.event：X_STOP robot=amr_07"], "facts": "【其他】沒有附上別的紀錄"}
+                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"robot=" .'),
+                                         ds("report", answers=[(1, "answered", "停下來之前先有 X_CAUSE code=e42", ["rosout.log:1"]), (2, "answered", "先處理 X_CAUSE", [])],
+                                            reply="找到了")])
+                ollama.chat = fake
+                res = agent.investigate(push)
+                sent = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "session"]
+                assert not any("不在你引用的那幾行裡" in m for m in sent) and not res["job"].get("problems"), ("只有一行寫著：程式補上、不交回", sent[-1][-600:])
+                got = {a["item"]: a for a in res["job"]["answers"]}
+                assert got[1]["refs"] == ["rosout.log:1", "rosout.log:2"] and got[1].get("program_refs") == ["rosout.log:2"], got[1]
+                assert "rosout.log:2（程式補上）" in res["answers"] and "> rosout.log:2：" in res["answers"], ("回覆標出來、附那一行", res["answers"])
             finally:
                 agent.current_cwd = tmp
 
@@ -2339,7 +2366,8 @@ def main():
                          ("推來的事件裡程式給的行（已知與附上的紀錄，附 檔名:行號）沒有用工具讀過也可以當出處、回覆附那一行；核對照樣看引用的那一行，"
                           "照原文寫的欄位=值在附上的行裡、引用的行裡沒有的交回並附寫著它的那一行", t_pushed_given),
                          ("時間的兩種寫法：工具讀到的行寫秒數、AI 照已知寫時:分:秒，核對把秒數換算之後一起比", t_cite_clock),
-                         ("看得到的行都可以引用：搜尋的前後幾行（收據沒記）的原文出現在讀過的結果裡就算看過；寫的事實不在那一行照樣交回", t_cite_seen),
+                         ("看得到的行都可以引用：搜尋的前後幾行（收據沒記）的原文出現在讀過的結果裡就算看過；寫的事實不在那一行、只有一行寫著的程式補進出處", t_cite_seen),
+                         ("引用錯行時程式補上：照原文寫的事實只有一行寫著，程式把那一行補進出處、不交回，回覆標出來、job 記下；好幾行的照舊交回", t_cite_fix),
                          ("每一句都要有歸屬：「。」結尾的句子漏了，一輪的第一次交辦交回一次、補上就過、交回過照收、之後的交辦不核對（「?」在字中間的不算句尾；問句由程式放進項目）", t_cover),
                          ("交辦帶前文：附上一句與當時的回覆、算可以抄的原文、錨點帶使用者前面的話；第一句沒有前文", t_context),
                          ("交辦帶前文：長的存檔並照錨點提煉", t_context_long),
