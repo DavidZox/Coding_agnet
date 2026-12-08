@@ -2,7 +2,7 @@
 
 檢查值的寫法照調度系統的 event_log.format_value；每一行 toolkit 讀得了（mcap_slicer 的 parse_rosout_log）、事件行是 `代碼 key=value…`、
 時間不往回；events.csv 跟事件行一一對上（analytics.events 的欄位）；resources.json 是 /api/resources 的形狀；每一件的證據在紀錄裡、
-保留組 2 件；時間照設計的逾時（授權 10 秒、冷卻 10 秒、趕出 60 秒、站點綁定 60 秒、停滯 30 秒、安全停止 10 秒）；產生兩次一模一樣；
+保留組 5 件；時間照設計的逾時（授權 10 秒、冷卻 10 秒、趕出 60 秒、站點綁定 60 秒、停滯 30 秒、安全停止 10 秒）；產生兩次一模一樣；
 不清掉不是自己產生的資料夾。
 
     python3 evals/incidents/selftest.py
@@ -104,7 +104,7 @@ def t_build_and_design():
     out = tempfile.mkdtemp(prefix="incidents_")
     try:
         built = inc.build(out)
-        assert [b["id"] for b in built] == [n for n, *_ in inc.INCIDENTS] and sum(b["holdout"] for b in built) == 2
+        assert [b["id"] for b in built] == [n for n, *_ in inc.INCIDENTS] and sum(b["holdout"] for b in built) == 5
         got = {}
         for name, _, holdout in inc.INCIDENTS:
             got[name] = _check_incident(out, name, holdout)
@@ -189,6 +189,61 @@ def t_build_and_design():
         assert len(arr) == 1 and len(hold) == 1 and len(paused) == 1 and arr[0] < hold[0] < paused[0] < min(wait), (arr, hold, paused)
         assert len(rel) >= 3 and _after(rel, wait, 60.0), (len(wait), len(rel))
         assert not any(m.startswith("RSM_STALLED robot=tb1") for *_, m in rows), "tb1 在站上作業（暫停派遣），不算停滯"
+        # inc12（電量用完）：網頁關掉自動充電、RM 5 秒內讀到，都在 tb3 關機之前；之後沒有送 tb3 去充電的事件；它自己的 log 電量一路往下、最後一行是關機；
+        # registry 在最後一筆狀態之後 3 秒（timeout_threshold）才判離線，RM 接著判停滯（offline）
+        rows, logs, _ = got["inc12_battery_out"]
+        web = _times(rows, lambda lg, m: m.startswith("WEB_AUTO_DISPATCH_UPDATED") and "changes=auto_charge:false" in m)
+        sw = _times(rows, lambda lg, m: m.startswith("RSM_AUTO_CHARGE_SWITCH enabled=false"))
+        bat = [row for row in logs["robot_tb3.log"] if "電量" in row[3]]
+        pcts = [int(re.search(r"電量 (\d+)%", row[3]).group(1)) for row in bat]
+        off = _times(rows, lambda lg, m: m == "REG_ROBOT_OFFLINE robot=tb3 prev=STANDBY")
+        assert len(web) == 1 and len(sw) == 1 and 0 < sw[0] - web[0] <= 5.0 and web[0] < bat[-1][0], (web, sw)
+        assert pcts == sorted(pcts, reverse=True) and pcts[-1] <= 5 and "關機" in bat[-1][3] and bat[-1] == logs["robot_tb3.log"][-1], pcts
+        assert len(off) == 1 and off[0] - bat[-1][0] >= 3.0, (off, bat[-1][0])
+        assert not any("AUTO_CHARGE" in m and "robot=tb3" in m for *_, m in rows), "自動充電關著：沒有送 tb3 去充電"
+        assert any(m.startswith("RSM_STALLED robot=tb3") and "reason=offline" in m and t > off[0] for t, _, _, m in rows)
+        # inc13（資源監控沒回應）：distribute 同步逾時（3 秒）之前 RM 就沒有任何事件了；之後每一次等站點都是 position=0、沒有擋住的車；先放掉的是 tb2，
+        # tb4 也一樣；每一次在站外等滿 60 秒才放掉；網頁的資源查詢是卡住之前的那一份（age_sec 很大，沒有卡住之後的工作項）
+        rows, _, snap = got["inc13_rm_unresponsive"]
+        fail = _times(rows, lambda lg, m: m == "DST_RM_SYNC_FAILED reason=timeout")
+        sick = _times(rows, lambda lg, m: m.startswith("RLM_NODE_UNHEALTHY node=resource_monitor problem=unresponsive"))
+        assert len(fail) == 1 and len(sick) == 1 and abs(sick[0] - fail[0]) < 3.0, (fail, sick)
+        assert max(t for t, _, lg, _ in rows if lg == "resource_monitor.event") <= fail[0] - 3.0, "卡住之後 RM 沒有任何事件"
+        waits = [m for t, _, _, m in rows if m.startswith("DST_STATION_WAIT") and t > fail[0]]
+        assert waits and all("position=0" in m and m.endswith('blockers=""') for m in waits), waits[:3]
+        rel = [(t, m) for t, _, _, m in rows if m.startswith("DST_ROBOT_RELEASED") and "reason=station_wait" in m]
+        assert rel[0][1].startswith("DST_ROBOT_RELEASED robot=tb2") and any("robot=tb4" in m for _, m in rel), rel[:3]
+        for rb in ("tb2", "tb4"):
+            wait = _times(rows, lambda lg, m: m.startswith("DST_STATION_WAIT") and f"robot={rb}" in m)
+            assert _after([t for t, m in rel if f"robot={rb}" in m], wait, 60.0), (rb, "等滿 60 秒才放掉")
+        assert snap["available"] is True and snap["age_sec"] > 100 and not snap["items"], (snap["age_sec"], snap["items"])
+        # inc14（名稱對不上）：tb4 從沒上線——寫到 robot=tb4 的只有派不出去的事件、重排不把它當停著的車；它自己的 log 用 tb04；資源監控的快照 seen=false、
+        # 沒有它的佔用
+        rows, logs, snap = got["inc14_wrong_namespace"]
+        assert all(m.startswith("DST_ASSIGN_BLOCKED") for *_, m in rows if "robot=tb4" in m), "tb4 從沒上線：只有派不出去的事件"
+        assert any(m.startswith("DST_ASSIGN_BLOCKED") and "robot=tb4" in m and "reason=offline" in m for *_, m in rows)
+        statics = [(inc.parse_event(m)[1].get("static") or "").split(",") for *_, m in rows if m.startswith("SUP_PREDICT_REQUEST")]
+        assert statics and not any("tb4" in s for s in statics), "沒上線過的車不算停著的車"
+        own = [row[3] for row in logs["robot_tb4.log"]]
+        assert any("/tb04/robot_state" in m for m in own) and not any("/tb4/" in m for m in own), "機器人那一側用 tb04"
+        tb4 = next(x for x in snap["robots"] if x["robot_id"] == "tb4")
+        assert tb4["seen"] is False and tb4["online"] is False and not any(o["robot_id"] == "tb4" for o in snap["occupancies"]), tb4
+        # inc15（重新啟動沒接回）：重新啟動照 soft 的四步；沒有接回在中止之前；重新啟動時沒有別的工作包在跑；第 2 站照樣做完回報，orchestrtor 不認得
+        # （沒有 ORC_ITEM_DONE）、第 3 站不派；已 confirm 的那一站不撤、不送取消
+        rows = got["inc15_restore_off"][0]
+        req = _times(rows, lambda lg, m: m.startswith("RLM_RESTART_REQUESTED nodes=orchestrtor") and "mode=soft" in m)
+        steps = [m.split("transition=")[1].split(" ")[0] for *_, m in rows if m.startswith("RLM_TRANSITION node=orchestrtor")]
+        restore = _times(rows, lambda lg, m: m == "ORC_RESTORE_OFF")
+        abort = _times(rows, lambda lg, m: m.startswith("API_WP_ABORTED package=WP_F72") and "detected_by=run_id" in m)
+        assert len(req) == 1 and steps == ["deactivate", "cleanup", "configure", "activate"] and len(restore) == 1 and len(abort) == 1, (req, steps)
+        assert req[0] < restore[0] < abort[0], (req, restore, abort)
+        others = {inc.parse_event(m)[1]["package"] for *_, m in rows if m.startswith("ORC_PACKAGE_RECEIVED") and "WP_F72" not in m}
+        done = {inc.parse_event(m)[1]["package"]: t for t, _, _, m in rows if m.startswith("ORC_PACKAGE_DONE")}
+        assert others and all(done.get(p, 1e18) < req[0] for p in others), "重新啟動時沒有別的工作包在跑"
+        fin = _times(rows, lambda lg, m: m.startswith("ORC_TASK_FIN_RECEIVED task=WP_F72::0::1::"))
+        assert len(fin) == 1 and fin[0] > restore[0], fin
+        assert not any(m.startswith("ORC_ITEM_DONE item=WP_F72::0::1::") or m.startswith("ORC_ITEM_DISPATCHED item=WP_F72::0::2::") for *_, m in rows)
+        assert not any(m.startswith(("DST_ABORT_CANCEL", "DST_TASK_WITHDRAWN")) for *_, m in rows), "已 confirm 的那一站不撤、不送取消"
         # 正常的那幾件：有車停下（離開計畫）時 adapter 用保底速度、reason=left，跟 inc08 的 no_plan 分得開
         assert any("ADP_FALLBACK_START" in m and "reason=left" in m for *_, m in got["inc01_no_handshake"][0])
     finally:
@@ -212,7 +267,8 @@ def t_requests():
             no_map = any(code == "SCH_MAP_ERROR" for _, code, _ in evs)
             for t, f in reqs:
                 robots = f["robots"].split(",") if f["robots"] else []
-                assert (f["static"].split(",") if f["static"] else []) == [rb for rb in inc.ROBOTS if rb not in robots], (name, "帶停著的車", f)
+                want = [rb for rb in inc.ROBOTS if rb not in robots and rb not in UNSEEN.get(name, ())]
+                assert (f["static"].split(",") if f["static"] else []) == want, (name, "帶停著的車", f)
                 prd = [g for _, code, g in evs if code == "PRD_PLAN_PUBLISHED" and g.get("request") == f["request"]]
                 sch = [g for _, code, g in evs if code == "SCH_PLAN_PUBLISHED" and g.get("request") == f["request"]]
                 assert t > cut or (len(prd) == 1 and len(sch) == (0 if no_map else 1)), (name, "每一次請求都有計畫", f, len(prd), len(sch))
@@ -259,7 +315,7 @@ def t_questions_and_scoring():
     try:
         inc.build(out)
         qs = inc_run.load(out, "question")
-        assert [q["id"] for q in qs] == [n for n, *_ in inc.INCIDENTS] and [q["set"] for q in qs].count("holdout") == 2
+        assert [q["id"] for q in qs] == [n for n, *_ in inc.INCIDENTS] and [q["set"] for q in qs].count("holdout") == 5
         assert all(q["question"].endswith(inc_run.SUFFIX) and q["kind"] == "incident" for q in qs)
         assert all(q["push"] == q["answer"]["trigger"]["push"] and q["question"] == q["push"]["event"] for q in inc_run.load(out)), "預設是觸發的版本"
         assert inc_run._repo_run().scenario(inc_run.load(out)[0])["pushed"] == inc_run.load(out)[0]["push"], "推來的事件不跑主對話：情境帶 pushed"
@@ -294,7 +350,11 @@ EXPECTED_TRIGGERS = {"inc01_no_handshake": ("DST_AUTH_TIMEOUT", "tb4"), "inc02_o
                      "inc05_robot_fail": ("REG_ROBOT_STATUS", "tb1"), "inc06_safety_stop": ("RSM_STALLED", "tb2"),
                      "inc07_unlocated": ("RSM_UNLOCATED", "tb3"), "inc08_map_missing": ("PRD_MAP_ERROR", None),
                      "inc09_blocked_by_parked": ("RSM_STALLED", "tb3"), "inc10_unknown_station": ("ADP_FALLBACK_START", "tb2"),
-                     "inc11_hold_at_station": ("DST_ROBOT_RELEASED", "tb2")}
+                     "inc11_hold_at_station": ("DST_ROBOT_RELEASED", "tb2"), "inc12_battery_out": ("REG_ROBOT_OFFLINE", "tb3"),
+                     "inc13_rm_unresponsive": ("DST_ROBOT_RELEASED", "tb2"), "inc14_wrong_namespace": ("DST_ASSIGN_BLOCKED", "tb4"),
+                     "inc15_restore_off": ("API_WP_ABORTED", None)}
+UNSEEN = {"inc14_wrong_namespace": ("tb4",)}          # 從沒上線過的車：不算停著的車（請求的 static 不帶它）
+NOT_IN_PUSH = ("inc09_blocked_by_parked", "inc13_rm_unresponsive", "inc15_restore_off")   # 證據沒有寫到推來的對象：推的內容帶不到，要 AI 自己找
 
 
 def _ev(sec, code, **fields):
@@ -369,16 +429,17 @@ def t_triggers():
         assert not any(p["file"] in ("*", ln.split(":")[0]) and all(t in ln for t in p["all"]) for p in ans["proof"] for ln in shown), "證據不在推的內容裡"
         assert any("other=tb4" in ln for ln in shown) and push["ask"] == "tb3 為什麼停在 2->9（no_progress）", push["ask"]
         # 事件本身就是原因的那幾件：證據都在已知裡（程式找得到）；原因在機器人那一側的：證據不在已知裡（要 AI 找）
-        for name, inside in (("inc02_offline_assigned", True), ("inc08_map_missing", True), ("inc01_no_handshake", False), ("inc05_robot_fail", False)):
+        for name, inside in (("inc02_offline_assigned", True), ("inc08_map_missing", True), ("inc01_no_handshake", False), ("inc05_robot_fail", False),
+                             ("inc12_battery_out", False), ("inc13_rm_unresponsive", False), ("inc14_wrong_namespace", False), ("inc15_restore_off", False)):
             ans = ans_of(out, name)
             got = any(p["file"] in ("*", k.split(":")[0]) and all(t in k for t in p["all"]) for p in ans["proof"] for k in ans["trigger"]["push"]["known"])
             assert got == inside, (name, inside, ans["trigger"]["push"]["known"])
-        # 一般的版本推的內容帶得到原因（已知或其他附上的裡至少一種證據）——第 9 件除外（原因在另一台，要自己去查）
+        # 一般的版本推的內容帶得到原因（已知或其他附上的裡至少一種證據）——NOT_IN_PUSH 除外（原因在另一台、在系統自己的 node，要自己去查）
         for name, *_ in inc.INCIDENTS:
             ans = ans_of(out, name)
             shown = ans["trigger"]["push"]["known"] + ans["trigger"]["push"]["facts"].split("\n")
             got = any(p["file"] in ("*", ln.split(":")[0]) and all(t in ln for t in p["all"]) for p in ans["proof"] for ln in shown)
-            assert got == (name != "inc09_blocked_by_parked"), (name, "一般的版本推的內容帶得到原因")
+            assert got == (name not in NOT_IN_PUSH), (name, "一般的版本推的內容帶得到原因")
     finally:
         shutil.rmtree(out, ignore_errors=True)
 
@@ -516,8 +577,8 @@ def t_judge():
 
 def main():
     tests = [("值的寫法照 event_log.format_value；事件行讀回欄位", t_format),
-             ("產生 11 件：toolkit 讀得了、事件行的寫法、events.csv 對上事件行、resources.json 的形狀、證據在紀錄裡、保留組 2 件；"
-              "時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）；第 9 件停著的車擋路（原因不在觸發對象身上）", t_build_and_design),
+             ("產生 15 件：toolkit 讀得了、事件行的寫法、events.csv 對上事件行、resources.json 的形狀、證據在紀錄裡、保留組 5 件；"
+              "時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）；第 9 件停著的車擋路（原因不在觸發對象身上）；第 12～15 件：自動充電關掉後電量用完、資源監控沒回應、機器人的名稱對不上、重新啟動沒接回", t_build_and_design),
              ("重排的請求照設計：帶停著的車（不在這次車隊裡的、離線的也算）、編號照時間一個一個數（不從 1 開始）、每一次都有計畫、strike 之前有 SUP_STRIKE_LIMIT；"
               "第 9 件每一次有 tb3 的排程都讓停著的 tb4", t_requests),
              ("產生兩次一模一樣；不清掉不是自己產生的資料夾", t_deterministic_and_safe),

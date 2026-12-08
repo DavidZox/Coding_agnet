@@ -374,7 +374,7 @@ python3 evals/extract/run.py --model gemma4:e4b --runs 3 --only fleet_80,recall_
 
 ```bash
 python3 evals/incidents/incidents.py build     # 產生到 ~/cah_eval/incidents/（--out 換位置；只清掉自己產生的資料夾）
-python3 evals/incidents/incidents.py list      # 列出 11 件
+python3 evals/incidents/incidents.py list      # 列出 15 件
 python3 evals/incidents/selftest.py            # 離線（幾秒）
 python3 evals/incidents/run.py --model gemma4:26b --set all --tag t1   # 量「出事時找原因」（預設是系統推來的事件；--mode question 是人問的版本；
                                                                        #   --mode hidden 是推來的內容遮掉證據那幾行、要 AI 自己去查）
@@ -386,9 +386,9 @@ python3 evals/incidents/run.py --rescore evals/results/<結果目錄>      # 不
 agent 讀不到。每一件一個資料夾：rosout.log（toolkit 錄的格式；其他機器人照常做事的事件也在裡面）、events.csv（資料庫的匯出，欄位照 analytics.events）、
 resources.json（問的當下 GET /api/resources 的回應）、robot_<機器人>.log（機器人那一側，有的才有）。機器人與站點是假的（tb1～tb5、數字的站），不用真的地圖。
 
-11 件：沒回交握（機器人端的 TaskAgent 當掉）、指定的車離線、站點被占、confirm 沒送到、回報故障、安全停止太久、定位不到（保留組）、
-新地圖的 .geojson 不在（全部的車用保底速度）、停在通道上的車擋路、工作包的目標站不在調度系統的地圖上（那台的計畫是空的、用保底速度）、占著站的車被網頁暫停派遣（保留組）。排查手冊（`skills_system/handbooks/rmf_dispatch.md`）涵蓋第 1、4、5、6、9 件，其他是手冊沒寫到的（量 AI 接手；第 4 件原本是保留組，手冊涵蓋了改成主要組，保留組補了第 11 件）。第 9 件原因不在觸發對象身上：tb4 的工作包被網頁取消、停在通道上的 9 號點，tb3 一直讓它（排程遇到停著的車一律是有計畫的那一台讓）、判停滯——推來的是 tb3，推的內容只帶 tb3 的紀錄（tb4 只出現在排程衝突的 other），要自己去查 tb4。自我測試檢查值的寫法（`fmt`，照調度系統的 event_log.format_value）、每一行 toolkit 讀得了、
-events.csv 跟事件行一一對上、resources.json 的形狀、時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）、證據在紀錄裡、產生兩次一樣、
+15 件：沒回交握（機器人端的 TaskAgent 當掉）、指定的車離線、站點被占、confirm 沒送到、回報故障、安全停止太久、定位不到（保留組）、
+新地圖的 .geojson 不在（全部的車用保底速度）、停在通道上的車擋路、工作包的目標站不在調度系統的地圖上（那台的計畫是空的、用保底速度）、占著站的車被網頁暫停派遣（保留組）、自動充電被關掉之後電量用完（tb3 離線，原因在它自己的 log 與更早的設定）、資源監控沒回應（推來的是「站一直被占著」，其實站是空的；保留組）、機器人那一側的名稱對不上（tb4 從沒上線；保留組）、重新啟動 orchestrtor 時沒接回工作包（平台送來的工作包被中止；保留組）。排查手冊（`skills_system/handbooks/rmf_dispatch.md`）涵蓋第 1、4、5、6、9 件，其他是手冊沒寫到的（量 AI 接手；第 4 件原本是保留組，手冊涵蓋了改成主要組，保留組補了第 11 件；2026-12-08 補第 12～15 件，三組各 5 件，待辦 #63）。第 13、15 件跟第 9 件一樣，證據沒有寫到推來的對象，推的內容帶不到、要 AI 自己找。第 9 件原因不在觸發對象身上：tb4 的工作包被網頁取消、停在通道上的 9 號點，tb3 一直讓它（排程遇到停著的車一律是有計畫的那一台讓）、判停滯——推來的是 tb3，推的內容只帶 tb3 的紀錄（tb4 只出現在排程衝突的 other），要自己去查 tb4。自我測試檢查值的寫法（`fmt`，照調度系統的 event_log.format_value）、每一行 toolkit 讀得了、
+events.csv 跟事件行一一對上、resources.json 的形狀、時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）、證據在紀錄裡、第 12～15 件的設計（關掉之後才沒電、卡住之後 RM 沒有事件、從沒上線、soft 重啟的四步與沒接回）、產生兩次一樣、
 不清掉不是自己產生的資料夾；量測的題目與計分（照答案寫的回覆過、只寫原因或只寫處理的不過、碰到確認關卡不過）。
 
 **觸發**（`triggers.py`、`triggers.json`）：系統出事時事件那一行已經寫了對象與發生什麼事，由系統推給 agent。哪些事件算觸發寫在 `triggers.json`（調度系統
@@ -396,7 +396,7 @@ events.csv 跟事件行一一對上、resources.json 的形狀、時間照設計
 比對、計次、去重、整理成推給 agent 的內容是通用的程式（`find`、`push`），任何「代碼 key=value」的事件流都能用。推的那一邊先分好已知與要查的（框架討論紀錄
 第 2 節〈第 28 步：調度系統先分好已知與要查的（定案）〉）：`push` 回 `{event, ask, known, facts}`——推來的那一行；要查的那一題（`ask` 填好值）；已知（`known`：
 觸發的那一則、同一個對象在表裡算問題的事件、規則帶上的相關事件，照原文附檔名與行號；例行的警告表裡本來就不算）；其他附上的（`facts`：為什麼推來與對象、
-資料的時間範圍、【事件的意思】——`explain`，從 `events.json` 取，摘自調度系統自己的事件目錄，資料裡出現的 51 個代碼——與【對象在這段時間的其他紀錄】——`context`：
+資料的時間範圍、【事件的意思】——`explain`，從 `events.json` 取，摘自調度系統自己的事件目錄，資料裡出現的 68 個代碼——與【對象在這段時間的其他紀錄】——`context`：
 每一份 log 裡寫到對象的值的行，值整個對上；檔名寫著對象的整份算；照時間排、附檔名與行號，最多 40 行，每一份檔案先留離觸發最近的 8 行；已知的不重複放）。
 產生資料時每一件另外寫一份觸發的版本（trigger/<編號>/，剪到觸發後 30 秒、快照是那時候的），推的內容寫在答案檔的 `trigger.push`；另外一份遮掉證據的
 （`trigger.push_hidden`：其他附上的拿掉答案的證據那幾行，已知不拿、資料夾裡的檔案不動），量 AI 會不會自己去查（`--mode hidden`）。

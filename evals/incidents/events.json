@@ -21,6 +21,16 @@
    "fields": "hz",
    "meaning": "configure 成功（每次重啟都記）"
   },
+  "API_WP_ABORTED": {
+   "level": "WARN",
+   "fields": "package、client、detected_by",
+   "meaning": "orchestrtor 重新啟動，收下的工作包標成 aborted（detected_by：run_id 換了，或 snapshot 連續 10 秒不在快照裡）"
+  },
+  "API_WP_ACCEPTED": {
+   "level": "INFO",
+   "fields": "package、client、stations、loop_count",
+   "meaning": "平台送來的工作包收下（R1 接受），發到 /incoming_work_packages"
+  },
   "DST_ASSIGN_BLOCKED": {
    "level": "WARN／INFO",
    "fields": "task、robot、reason",
@@ -56,6 +66,21 @@
    "fields": "tasks",
    "meaning": "OverPending 冷卻完回流"
   },
+  "DST_RELEASE_RECEIVED": {
+   "level": "INFO",
+   "fields": "package、item、reason",
+   "meaning": "收到 orchestrtor 的 /release_work_package（package 是空字串時是上一次 configure 留下的全部；reason 是 completed、cancelled、orchestrtor_restarted 等）"
+  },
+  "DST_RESERVATION_RELEASED": {
+   "level": "INFO",
+   "fields": "robot、package、reason",
+   "meaning": "放掉這台給工作包的保留"
+  },
+  "DST_RM_SYNC_FAILED": {
+   "level": "WARN",
+   "fields": "reason",
+   "meaning": "工作層送不到 RM（unavailable：服務還沒好；timeout：3 秒沒回應；rejected：RM 還沒 configure）；原因換了才再記，成功之後歸零"
+  },
   "DST_ROBOT_EVICTED": {
    "level": "WARN",
    "fields": "robot、after_sec",
@@ -65,6 +90,11 @@
    "level": "INFO",
    "fields": "robot、task、reason",
    "meaning": "這台手上那一筆結束，放開給別筆；reason：withdrawn（撤掉）、finished、failed、evicted、cancelled、reassigned、station_wait（等站點綁太久）、cleared（網頁清掉 order 已送出）、route_blocked（路線被擋時改派給路線通的車）、reconnected（orchestrtor 離線回來之後對帳）、fault（那台失效，orchestrtor 換車重做、收掉自動的工作包）"
+  },
+  "DST_ROBOT_RESERVED": {
+   "level": "INFO",
+   "fields": "robot、package、task",
+   "meaning": "第一次 confirm 時把這台保留給工作包"
   },
   "DST_STATION_WAIT": {
    "level": "INFO",
@@ -126,6 +156,21 @@
    "fields": "package、stations、loop、loop_count、task_type、task_level、assign",
    "meaning": "建立工作包"
   },
+  "ORC_RELEASE_SENT": {
+   "level": "INFO",
+   "fields": "package、item、reason",
+   "meaning": "發一則 /release_work_package：平台格式的工作包完成、取消，或 configure 時（package 是空字串時是上一次 configure 留下的全部）"
+  },
+  "ORC_RESTORE_OFF": {
+   "level": "INFO",
+   "fields": "—",
+   "meaning": "工作包存在資料庫（ORCHESTRTOR_STORE=postgres）而自動調度的「重新啟動時接回工作包」（auto_dispatch.restore_on_start）關著：configure 時不接回，存的整個清掉"
+  },
+  "ORC_STARTED": {
+   "level": "INFO",
+   "fields": "robots",
+   "meaning": "configure 成功（每次重啟都記）"
+  },
   "ORC_TASK_FIN_RECEIVED": {
    "level": "INFO",
    "fields": "task、robot",
@@ -165,6 +210,41 @@
    "level": "INFO",
    "fields": "robots",
    "meaning": "configure 成功（每次重啟都記）"
+  },
+  "RLM_NODE_DONE": {
+   "level": "INFO、ERROR",
+   "fields": "node、ok、outcome、detail、state、respawned、took_ms",
+   "meaning": "序列裡一個 node 處理完；成功 INFO，失敗 ERROR"
+  },
+  "RLM_NODE_UNHEALTHY": {
+   "level": "WARN",
+   "fields": "node、problem、state、pid",
+   "meaning": "lifecycle manager 監看：受管 node 沒有回應（unresponsive）或不是 active（not_active）；同樣的狀況只記一次"
+  },
+  "RLM_RESTART_REQUESTED": {
+   "level": "WARN",
+   "fields": "nodes、unmanaged、mode、reason",
+   "meaning": "重啟要求被接受"
+  },
+  "RLM_SEQUENCE_DONE": {
+   "level": "INFO、WARN",
+   "fields": "kind、ok、failed、took_ms",
+   "meaning": "序列結束；全部成功 INFO，否則 WARN"
+  },
+  "RLM_SEQUENCE_STARTED": {
+   "level": "INFO",
+   "fields": "kind、nodes、mode、reason",
+   "meaning": "開機（kind=startup）、重啟（restart）、補救（recover）的序列開始"
+  },
+  "RLM_TRANSITION": {
+   "level": "INFO、WARN",
+   "fields": "node、transition、result、took_ms",
+   "meaning": "每送一個轉移；成功 INFO，失敗或逾時 WARN"
+  },
+  "RSM_AUTO_CHARGE_SWITCH": {
+   "level": "INFO",
+   "fields": "enabled、charge_below_pct、critical_pct、resume_pct、charge_standby_sec",
+   "meaning": "RM 讀到自動充電的開關變了，或開著時三個門檻、待命秒數有變（啟動時是開的也記）"
   },
   "RSM_GRANT_DROPPED": {
    "level": "INFO",
@@ -240,6 +320,11 @@
    "level": "INFO／WARN",
    "fields": "prev、next、reason",
    "meaning": "全隊狀態改變：換上計畫進 MONITORING 是 INFO（reason=plan）；要重排是 WARN（composition、strike_limit），停著的車變了是 INFO，L3 待避到期是 INFO"
+  },
+  "WEB_AUTO_DISPATCH_UPDATED": {
+   "level": "INFO",
+   "fields": "actor、changes",
+   "meaning": "網頁的自動調度分頁改了開關或門檻，tuning.yaml 寫入成功（RM 最慢約 5 秒後讀到）"
   },
   "WEB_DISPATCH_HOLD": {
    "level": "INFO、WARN",

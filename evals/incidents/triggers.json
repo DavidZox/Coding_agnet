@@ -12,6 +12,7 @@
   {"code": "RSM_UNLOCATED", "key": ["robot"], "label": "機器人定位不到", "ask": "{robot} 為什麼定位不到", "objects": {"robot": "機器人", "nearest": "最近的點", "distance_m": "距離（m）"}, "follow": ["robot"]},
   {"code": "PRD_MAP_ERROR", "key": [], "label": "預測讀不到地圖", "ask": "為什麼讀不到地圖（{err}）", "objects": {"err": "錯誤", "detail": "內容"}, "follow": ["err"]},
   {"code": "SCH_MAP_ERROR", "key": [], "label": "排程讀不到地圖", "ask": "為什麼讀不到地圖（{err}）", "objects": {"err": "錯誤", "detail": "內容"}, "follow": ["err"]},
-  {"code": "ADP_FALLBACK_START", "where": {"reason": "no_plan"}, "key": ["robot"], "label": "沒有計畫、用保底速度", "ask": "{robot} 為什麼沒有計畫", "objects": {"robot": "機器人", "pct": "速度（%）"}, "follow": ["robot", "reason"]}
+  {"code": "ADP_FALLBACK_START", "where": {"reason": "no_plan"}, "key": ["robot"], "label": "沒有計畫、用保底速度", "ask": "{robot} 為什麼沒有計畫", "objects": {"robot": "機器人", "pct": "速度（%）"}, "follow": ["robot", "reason"]},
+  {"code": "API_WP_ABORTED", "key": ["package"], "label": "平台的工作包被標成中止", "ask": "{package} 為什麼被中止", "objects": {"package": "工作包", "detected_by": "怎麼發現的"}, "follow": ["package"]}
  ]
 }

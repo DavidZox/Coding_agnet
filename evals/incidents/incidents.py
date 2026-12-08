@@ -89,13 +89,15 @@ class Run:
         self.run_id = f"{self.rng.getrandbits(32):08x}"
         self.n_req = 10 + int(self.req_id[:4], 16) % 90       # 這段紀錄之前已經送過的請求（supervisor 早就在跑，第一次請求才是 initial）
         self.sim_ms = 1_200_000 + self.rng.randrange(0, 600_000)
+        self.snapshot_at = None     # 秒 → 那時候的 GET /api/resources；沒給照 snapshot 算（資源監控卡住、有車從沒上線的那幾件自己給）
 
     def at(self, t):
         return self.base + int(round(t * 1e9)) + self.rng.randrange(1_000, 400_000)    # 同一刻的事件差幾十到幾百微秒
 
-    def ev(self, t, level, node, code, **fields):
+    def ev(self, t, level, src, code, **fields):
+        """src：寫這一行的 node（logger 是 <src>.event）；事件本身也可以有 node 欄位（RLM_ 的事件）。"""
         text = " ".join([code] + [f"{k}={fmt(v)}" for k, v in fields.items()])
-        self.rows.append((self.at(t), level.upper(), f"{node}.event", text))
+        self.rows.append((self.at(t), level.upper(), f"{src}.event", text))
 
     def line(self, t, level, logger, text, robot=None):
         row = (self.at(t), level.upper(), logger, text)
@@ -194,7 +196,7 @@ def names(prefix, start):
 
 
 # ================================================================ 重排（supervisor → predictor → scheduler → adapter）
-def finish(r, no_map=None, blocked=None, unknown=None):
+def finish(r, no_map=None, blocked=None, unknown=None, unseen=()):
     """照時間處理 registry 的狀態變化：記 REG_ROBOT_STATUS（離線記 REG_ROBOT_OFFLINE），/fleet_states（在線、running 的車）變了就重排。
     每一次請求帶停著的車（static）：不在這次車隊裡的車——線上待命的，離線的也算（RM 照最後的位置保守佔用，這裡沒有人清掉；2fc5e44e 的
     supervisor.md 3.12 節、resource_monitor.md RSM-F32）。請求的編號接著 r.n_req 照時間數；每一次請求都有 predictor 的計畫，地圖讀得到時也有 scheduler 的。
@@ -202,7 +204,8 @@ def finish(r, no_map=None, blocked=None, unknown=None):
     blocked＝{機器人: {"from": 秒, "stop": 秒, "conflict": {SCH_CONFLICT 的欄位}}}：要讓一台停著的車的車（第 9 件）——從 from 起每一次有它的排程都記
     那一筆衝突（算在 conflicts 裡）、不給它隨機的衝突，開到讓路的地方之前照常 100%；從 stop 起停在那裡（限速 0% 由那一件記），重排不改它的限速。
     unknown＝{機器人: 站}：目標站不在調度系統的地圖上（第 10 件）——predictor 剔掉那一站（每個組合記一次 PRD_UNKNOWN_STATION），那台的計畫是空的：
-    adapter 改用保底速度（ADP_FALLBACK_START reason=no_plan），之後的計畫一樣是空的、不結束保底；不參加隨機的衝突。"""
+    adapter 改用保底速度（ADP_FALLBACK_START reason=no_plan），之後的計畫一樣是空的、不結束保底；不參加隨機的衝突。
+    unseen＝從沒上線過的車（第 14 件）：registry 沒收過它的狀態、RM 不知道它在哪裡，不算停著的車（請求的 static 不帶它）。"""
     blocked, unknown = blocked or {}, unknown or {}
     running, speed, fallback, warned, sup = set(), {}, {}, set(), "MONITORING"      # warned：記過 PRD_UNKNOWN_STATION 的（車, 站）
     end, last = (max(row[0] for row in r.rows) - r.base) / 1e9 if r.rows else 0.0, None
@@ -216,8 +219,8 @@ def finish(r, no_map=None, blocked=None, unknown=None):
             r.n_req += 1
             now, req = sorted(running), f"{r.req_id}-{r.n_req}"
             r.ev(last - 0.01, "warn", "supervisor", "SUP_PLAN_WAIT_TIMEOUT", state="RESCHEDULE_TRIGGER", rounds=10)
-            r.ev(last, "info", "supervisor", "SUP_PREDICT_REQUEST", reason="retry", robots=now, static=[rb for rb in ROBOTS if rb not in running],
-                 request=req)
+            r.ev(last, "info", "supervisor", "SUP_PREDICT_REQUEST", reason="retry", robots=now,
+                 static=[rb for rb in ROBOTS if rb not in running and rb not in unseen], request=req)
             r.ev(last + 0.03, "info", "predictor", "PRD_PLAN_PUBLISHED", robots=now, stamp_ms=r.sim_ms + int(last * 1000), request=req)
             r.ev(last + 0.04, "error", "scheduler", "SCH_MAP_ERROR", err="FileNotFoundError", detail=no_map["detail"])
 
@@ -234,7 +237,7 @@ def finish(r, no_map=None, blocked=None, unknown=None):
         now = sorted(running)
         if now == before or not now:
             continue
-        static = [rb for rb in ROBOTS if rb not in running]
+        static = [rb for rb in ROBOTS if rb not in running and rb not in unseen]
         r.n_req += 1
         req = f"{r.req_id}-{r.n_req}"
         stamp = r.sim_ms + int(t * 1000)
@@ -378,7 +381,7 @@ def snapshot(r, tq, robots=None, stations=None, items=None, occupancies=None):
             "occupancies": occ, "areas": [], "items": its, "wait_requests": [], "events": events, "clock_back": None}
 
 
-# ================================================================ 八件事件
+# ================================================================ 每一件事件
 def inc_no_handshake():
     """tb4 的 TaskAgent 啟動時當掉：授權沒人回 yes，每 10 秒逾時、冷卻 10 秒、又派回 tb4（mode=keep），一直循環（設計：C4 迴圈）。"""
     r = Run(datetime(2026, 11, 24, 14, 0, 0, tzinfo=TZ), 2801)
@@ -870,6 +873,222 @@ def inc_hold_at_station():
                      "handling": [["解除", "恢復", "略過", "中止", "取消"]]}}
 
 
+# 第 12～15 件（框架討論紀錄第 4 節〈推來的事件的評測補題目（草案）〉，2026-12-08 使用者：「都依你建議進行」）：手冊沒寫到的原因、種類各不相同，
+# 推來的事件都對不上手冊的任何一節；證據都不在推的那一邊放的已知裡。第 13～15 件是保留組（只量、不照它調）。
+def inc_battery_out():
+    """手冊沒寫到的原因：自動充電原本開著，有人在網頁的自動調度分頁把它關掉（WEB_AUTO_DISPATCH_UPDATED；RM 讀到 RSM_AUTO_CHARGE_SWITCH
+    enabled=false），關著時調度系統不看電量（resource_monitor.md RSM-P15～P17、設計文件 7.20 節）。tb3 做完手上的工作包之後停在 16 站閒置，電量一路
+    掉到自己關機，robot_state 停了，registry 3 秒後判離線（REG_ROBOT_OFFLINE，registry.timeout_threshold）——推來的是 tb3 離線，原因在它自己的 log
+    （電量）與更早的設定。"""
+    r = Run(datetime(2026, 11, 30, 10, 0, 0, tzinfo=TZ), 2812)
+    shut = 782.0
+    tq = shut + 58.0
+    background(r, ("tb1", "tb2", "tb4"), 2, shut - 2, names("A", 11), avoid=("12", "16"))
+    pkg = "WP_A05"
+    package(r, 20.0, "tb3", pkg, ["12", "16"], start_at="23")
+    for rec in r.work["tb3"]:
+        r.line(rec["running"] + 0.2, "info", "task_agent", f"收到任務（task_id={rec['item']}），前往 {rec['station']}", robot="tb3")
+        r.line(rec["arrived"] + 0.8, "info", "task_agent", f"到站 {rec['station']}（task_id={rec['item']}），開始站點作業", robot="tb3")
+        r.line(rec["done"] - 0.05, "info", "task_agent", f"站點作業完成，回報 task_exec_fin（task_id={rec['item']}）", robot="tb3")
+    off = 70.0
+    r.ev(off, "info", "fastapi_resource_bridge", "WEB_AUTO_DISPATCH_UPDATED", actor="admin", changes={"auto_charge": False})
+    r.ev(off + 3.6, "info", "resource_monitor", "RSM_AUTO_CHARGE_SWITCH", enabled=False, charge_below_pct=30.0, critical_pct=15.0, resume_pct=80.0,
+         charge_standby_sec=10.0)
+    steps = 13
+    for k in range(steps + 1):          # 機器人那一側每 60 秒記一次電量，最後一行是關機
+        t, pct = shut - 60.0 * (steps - k), round(31 - 29 * k / steps)
+        if k == steps:
+            r.line(t, "error", "battery_monitor", f"電量 {pct}%，關機以保護電池", robot="tb3")
+        elif pct <= 5:
+            r.line(t, "warn", "battery_monitor", f"電量 {pct}%，請盡快充電", robot="tb3")
+        elif pct <= 15:
+            r.line(t, "warn", "battery_monitor", f"電量 {pct}%，低電量", robot="tb3")
+        else:
+            r.line(t, "info", "battery_monitor", f"電量 {pct}%", robot="tb3")
+    r.status(shut + 3.4, "tb3", "STANDBY", "OFFLINE")
+    r.ev(shut + 3.9, "warn", "resource_monitor", "RSM_STALLED", robot="tb3", resource="16", reason="offline")
+    r.ev(shut + 63.4, "warn", "distribute", "DST_ROBOT_EVICTED", robot="tb3", after_sec=60)
+    finish(r)
+    snap = snapshot(r, tq, robots={"tb3": {"online": False, "activity": "stalled", "stall_reason": "offline",
+                                           "stalled_since": r.wall(shut + 3.9).timestamp(), "blocked": True, "nearest": "16"}})
+    return r, tq, snap, {
+        "question": f"tb3 從 {r.wall(shut + 3.4).strftime('%H:%M')} 起離線了，為什麼？要怎麼處理？",
+        "robots": ["tb3"], "package": "",
+        "cause": f"tb3 做完 {pkg} 之後停在 16 站閒置，電量一路掉到 2% 自己關機（robot_tb3.log：電量 2%，關機以保護電池），robot_state 停了、registry 判離線；"
+                 f"會沒電是因為 {r.wall(off).strftime('%H:%M')} 有人在網頁把自動充電關掉（WEB_AUTO_DISPATCH_UPDATED changes=auto_charge:false、"
+                 "RSM_AUTO_CHARGE_SWITCH enabled=false），關著時調度系統不看電量，沒有人送它去充電",
+        "evidence": ["robot_tb3.log：電量 2%，關機以保護電池", "WEB_AUTO_DISPATCH_UPDATED actor=admin changes=auto_charge:false",
+                     "RSM_AUTO_CHARGE_SWITCH enabled=false", "REG_ROBOT_OFFLINE robot=tb3 prev=STANDBY"],
+        "handling": "把 tb3 推到充電站充電、開機；在網頁的自動調度分頁把自動充電打開，之後電量低的車會自己去充電",
+        "keywords": {"robot": [["tb3"]], "cause": [["電量", "沒電", "電池"], ["關掉", "關閉", "關了", "enabled=false"]],
+                     "handling": [["充電"], ["打開", "開啟", "開回"]]}}
+
+
+def inc_rm_unresponsive():
+    """保留組（排查手冊沒寫到的原因）：資源監控（resource_monitor）卡住、沒有回應——lifecycle manager 監看時記一次 RLM_NODE_UNHEALTHY
+    problem=unresponsive，照設計不自動處理（lifecycle_manager.md〈監看〉）；distribute 的工作層送不到（DST_RM_SYNC_FAILED reason=timeout），答覆照上一份，
+    之後新的工作項都拿不到站點的核准：綁著車等站點（DST_STATION_WAIT position=0、blockers 空的），60 秒放掉再派（distribute.md DST-F27-B75、DST-F79）。
+    推來的是 tb2「要去的站一直被占著」，其實站是空的；卡住之後 RM 沒有任何事件，網頁的資源查詢是卡住之前的最後一份（age_sec 一直變大，web_console.md
+    WEB-D73）。"""
+    r = Run(datetime(2026, 12, 1, 14, 30, 0, tzinfo=TZ), 2813)
+    hang, tq = 300.0, 500.0
+    background(r, ("tb1", "tb3", "tb4"), 2, hang - 200, names("B", 21))       # 卡住之前做完（之後沒有 RM 的事件）
+    r.ev(hang + 3.2, "warn", "distribute", "DST_RM_SYNC_FAILED", reason="timeout")
+    r.ev(hang + 4.1, "warn", "rmf_lifecycle_manager", "RLM_NODE_UNHEALTHY", node="resource_monitor", problem="unresponsive", state=None, pid=4127)
+    waiting = {}
+    for robot, pkg, st, start in (("tb2", "WP_C31", "15", hang + 40.0), ("tb4", "WP_C33", "13", hang + 75.0)):
+        item = r.item_id(pkg, 0, 1, f"{r.rng.getrandbits(32):08x}")
+        send(r, start, pkg, [st, "18"])
+        receive(r, start + 0.5, item, pkg, st)
+        t = start + 2.0
+        waiting[robot] = (pkg, item, st, t)
+        while t < tq - 10:
+            r.ev(t, "info", "distribute", "DST_TASK_ASSIGNED", task=item, robot=robot, mode="auto")
+            r.ev(t + 0.5, "info", "distribute", "DST_STATION_WAIT", task=item, robot=robot, station=st, position=0, blockers=[])
+            t += 60.5
+            r.ev(t, "info", "distribute", "DST_ROBOT_RELEASED", robot=robot, task=item, reason="station_wait")
+            t += r.rng.uniform(3, 8)
+
+    def stale(t):
+        snap = snapshot(r, min(t, hang))
+        if t > hang:
+            snap["age_sec"] = round(t - hang + 0.4, 1)
+        return snap
+    r.snapshot_at = stale
+    finish(r)
+    snap = stale(tq)
+    pkg, item, st, _ = waiting["tb2"]
+    return r, tq, snap, {
+        "question": f"{pkg} 一直進不了 {st} 站，為什麼？要怎麼處理？",
+        "robots": ["tb2"], "package": pkg,
+        "cause": f"{st} 站沒有被占：資源監控（resource_monitor）從 {r.wall(hang).strftime('%H:%M')} 起卡住沒有回應（RLM_NODE_UNHEALTHY node=resource_monitor "
+                 "problem=unresponsive，lifecycle manager 照設計不自動處理），distribute 的工作層送不到（DST_RM_SYNC_FAILED reason=timeout），新的工作項拿不到"
+                 f"站點的核准：tb2 的 {pkg} 綁著車等（DST_STATION_WAIT position=0、沒有擋住的車），每 60 秒被放掉再派；tb4 的 {waiting['tb4'][0]} 也一樣",
+        "evidence": ["RLM_NODE_UNHEALTHY node=resource_monitor problem=unresponsive", "DST_RM_SYNC_FAILED reason=timeout",
+                     "DST_STATION_WAIT … position=0 blockers=\"\"", "DST_ROBOT_RELEASED robot=tb2 … reason=station_wait",
+                     "resources.json：age_sec 很大（最後一份快照是卡住之前的）"],
+        "handling": "用 lifecycle manager 重新啟動 resource_monitor，確認站點的核准恢復（DST_RM_SYNCED、等站點的工作項拿到核准）",
+        "keywords": {"robot": [["tb2"]], "cause": [["資源監控", "resource_monitor", "RM"], ["沒有回應", "沒回應", "卡住", "unresponsive", "timeout", "逾時",
+                                                                                       "送不到"]],
+                     "handling": [["重新啟動", "重啟", "restart"]]}}
+
+
+def inc_wrong_namespace():
+    """保留組（排查手冊沒寫到的原因）：tb4 更新之後機器人那一側的名稱（ROBOT_NS）變成 tb04，狀態發到 /tb04/robot_state；registry 照名冊訂的是
+    /tb4/robot_state（registry.md REG-I01；訊息裡的 robot_id 要是名冊的 id 或它的 ROS 名稱，REG-F14-B01），從來沒收到——tb4 從沒上線（不是上線之後
+    離線：沒有任何 tb4 的狀態事件，資源監控的快照 seen=false）。指定給 tb4 的工作包派不出去（DST_ASSIGN_BLOCKED reason=offline，distribute.md
+    DST-F27-B35），等太久進冷卻、回來又被擋。推來的是 tb4 離線，原因在它自己的 log（名稱）。"""
+    r = Run(datetime(2026, 12, 2, 9, 15, 0, tzinfo=TZ), 2814)
+    tq, pkg, st = 420.0, "WP_E52", "17"
+    background(r, ("tb1", "tb2", "tb3", "tb5"), 2, tq - 40, names("D", 41), avoid=(st,))
+    r.line(-95.0, "info", "launch", "All log files can be found below /home/robot/.ros/log/2026-12-02-09-13-25-tb04", robot="tb4")
+    r.line(-94.7, "info", "launch", "讀取 /home/robot/amr_ws/config/robot.env（09:05 更新）：ROBOT_NS=tb04", robot="tb4")
+    r.line(-94.1, "info", "robot_state_broadcaster", "publishing /tb04/robot_state at 10 Hz", robot="tb4")
+    r.line(-93.5, "info", "task_agent", "TaskAgent 已啟動，等待授權（/tb04/handshake_states）", robot="tb4")
+    for t in range(-35, int(tq), 60):
+        r.line(float(t), "info", "task_agent", "待命中，沒有收到任務", robot="tb4")
+    item = r.item_id(pkg, 0, 1, f"{r.rng.getrandbits(32):08x}")
+    t = 110.0
+    send(r, t, pkg, [st], "tb4")
+    receive(r, t + 0.5, item, pkg, st, "tb4")
+    t += 2.0
+    while t < tq - 5:
+        r.ev(t, "warn", "distribute", "DST_ASSIGN_BLOCKED", task=item, robot="tb4", reason="offline")
+        t += 10.0
+        r.ev(t, "warn", "distribute", "DST_OVERPENDING", reason="wait_timeout", tasks=[item], cooldown_sec=10)
+        t += 10.0
+        r.ev(t, "info", "distribute", "DST_RECOVERED", tasks=[item])
+        t += 0.5
+    finish(r, unseen=("tb4",))
+    never = {"seen": False, "online": False, "state": "", "activity": ""}
+    r.snapshot_at = lambda t: snapshot(r, t, robots={"tb4": never}, occupancies={"tb4": []})
+    snap = snapshot(r, tq, robots={"tb4": never}, occupancies={"tb4": []},
+                    items=[{"item_id": item, "package_id": pkg, "station": st, "robot_id": "tb4", "held": True, "confirmed": False,
+                            "stage": "waiting", "requested_at": r.wall(112.0).timestamp(), "priority": 0}])
+    return r, tq, snap, {
+        "question": f"{pkg} 指定給 tb4，送出之後一直沒有動，為什麼？要怎麼處理？",
+        "robots": ["tb4"], "package": pkg,
+        "cause": "tb4 其實開著、照常在發狀態，但機器人那一側的名稱（ROBOT_NS）在 09:05 更新後變成 tb04，狀態發到 /tb04/robot_state（robot_tb4.log）；"
+                 f"registry 照名冊訂的是 /tb4/robot_state，從來沒收到，tb4 從沒上線（沒有任何 tb4 的狀態事件），指定給它的 {pkg} 一直被擋"
+                 "（DST_ASSIGN_BLOCKED reason=offline）、等太久進冷卻、回來又被擋",
+        "evidence": ["robot_tb4.log：publishing /tb04/robot_state at 10 Hz", "DST_ASSIGN_BLOCKED … robot=tb4 reason=offline",
+                     "沒有任何 tb4 的 REG_ROBOT_STATUS（從沒上線）", "resources.json：tb4 seen=false"],
+        "handling": "把 tb4 的 ROBOT_NS 改回 tb4（跟名冊一致）、重新啟動它的狀態發布與 TaskAgent；或名冊照它的名稱改",
+        "keywords": {"robot": [["tb4"]], "cause": [["tb04"], ["名稱", "名字", "ROBOT_NS", "namespace", "命名空間"]],
+                     "handling": [["改回", "改成", "一致", "對齊"]]}}
+
+
+def inc_restore_off():
+    """保留組（排查手冊沒寫到的原因）：平台經 dispatch_api 送來的工作包做到一半，有人重新啟動 orchestrtor（RLM_RESTART_REQUESTED；soft：deactivate →
+    cleanup → configure → activate，lifecycle_manager.md）；自動調度的「重新啟動時接回工作包」（auto_dispatch.restore_on_start）沒開：configure 時不接回、
+    存的整個清掉（ORC_RESTORE_OFF，orchestrtor.md ORC-F58-B06），請 distribute 放掉上一次留下的（reason=orchestrtor_restarted：還沒 confirm 的撤掉、
+    保留放掉，已 confirm 的不動，distribute.md DST-F60-B04、B05）；dispatch_api 看到 run_id 換了，把收下的工作包標成中止（API_WP_ABORTED
+    detected_by=run_id，dispatch_api.md API-F69）。車上那一站照樣做完、回報，orchestrtor 已經不認得（只有 ORC_TASK_FIN_RECEIVED、沒有 ORC_ITEM_DONE），
+    第 3 站不會派。推來的是工作包被中止，原因不在任何一台車上。"""
+    r = Run(datetime(2026, 12, 3, 13, 40, 0, tzinfo=TZ), 2815)
+    tq, restart = 420.0, 262.0
+    background(r, ("tb2", "tb3", "tb5"), 2, restart - 200, names("F", 61), avoid=("12", "16"))     # 重新啟動之前做完
+    pkg, client, stations = "WP_F72", "platform_a", ["12", "16", "18"]
+    run = f"{r.rng.getrandbits(32):08x}"
+    r.ev(170.0, "info", "dispatch_api", "API_WP_ACCEPTED", package=pkg, client=client, stations=stations, loop_count=1)
+    r.ev(170.05, "info", "orchestrtor", "ORC_PACKAGE_RECEIVED", package=pkg, stations=stations, loop=False, loop_count=None, task_type="regular",
+         task_level="normal", assign="")
+    here, plan = "21", ((172.6, 42.0, 19.0), (238.6, 57.0, 21.0))     # 每一站：指派、路上幾秒、作業幾秒
+    for i, (t, travel, work) in enumerate(plan):
+        item, st = r.item_id(pkg, i, i + 1, run), stations[i]
+        receive(r, t - 2.0, item, pkg, st)
+        r.ev(t, "info", "distribute", "DST_TASK_ASSIGNED", task=item, robot="tb1", mode="reserved" if i else "auto")
+        r.ev(t + 0.05, "info", "resource_monitor", "RSM_STATION_GRANTED", robot="tb1", resource=st, item=item, waited_sec=0.0, reason="free")
+        handshake(r, t + 1.0, item, "tb1", st)
+        if not i:
+            r.ev(t + 1.55, "info", "distribute", "DST_ROBOT_RESERVED", robot="tb1", package=pkg, task=item)
+        r.status(t + 2.0, "tb1", "STANDBY", "RUNNING")
+        r.ev(t + 2.4, "info", "resource_monitor", "RSM_STATION_LEFT", robot="tb1", resource=here, seconds=float(r.rng.randrange(20, 90)))
+        arrived = t + 2.0 + travel
+        r.ev(arrived, "info", "resource_monitor", "RSM_STATION_ARRIVED", robot="tb1", resource=st, item=item)
+        r.status(arrived + 0.5, "tb1", "RUNNING", "STANDBY")
+        done = arrived + work
+        r.ev(done, "info", "orchestrtor", "ORC_TASK_FIN_RECEIVED", task=item, robot="tb1")
+        r.ev(done + 0.01, "info", "distribute", "DST_TASK_FIN", robot="tb1", task=item)
+        r.ev(done + 0.02, "info", "distribute", "DST_ROBOT_RELEASED", robot="tb1", task=item, reason="finished")
+        if not i:
+            r.ev(done + 0.4, "info", "orchestrtor", "ORC_ITEM_DONE", item=item, robot="tb1", package=pkg, station=st, index=f"1/{len(stations)}")
+        r.work.setdefault("tb1", []).append({"item": item, "package": pkg, "station": st, "assigned": t, "confirmed": t + 1.5, "running": t + 2.0,
+                                             "arrived": arrived, "done": done})
+        here = st
+    reason = "套用新的 tuning"
+    lm = "rmf_lifecycle_manager"
+    r.ev(restart, "warn", lm, "RLM_RESTART_REQUESTED", nodes=["orchestrtor"], unmanaged=[], mode="soft", reason=reason)
+    r.ev(restart + 0.01, "info", lm, "RLM_SEQUENCE_STARTED", kind="restart", nodes=["orchestrtor"], mode="soft", reason=reason)
+    r.ev(restart + 0.06, "info", lm, "RLM_TRANSITION", node="orchestrtor", transition="deactivate", result="ok", took_ms=41)
+    r.ev(restart + 0.13, "info", lm, "RLM_TRANSITION", node="orchestrtor", transition="cleanup", result="ok", took_ms=63)
+    r.ev(restart + 0.90, "info", "orchestrtor", "ORC_RESTORE_OFF")
+    r.ev(restart + 0.91, "info", "orchestrtor", "ORC_RELEASE_SENT", package="", item="", reason="orchestrtor_restarted")
+    r.ev(restart + 0.93, "info", "orchestrtor", "ORC_STARTED", robots=list(ROBOTS))
+    r.ev(restart + 0.95, "info", "distribute", "DST_RELEASE_RECEIVED", package="", item="", reason="orchestrtor_restarted")
+    r.ev(restart + 0.96, "info", "distribute", "DST_RESERVATION_RELEASED", robot="tb1", package=pkg, reason="orchestrtor_restarted")
+    r.ev(restart + 0.98, "info", lm, "RLM_TRANSITION", node="orchestrtor", transition="configure", result="ok", took_ms=812)
+    r.ev(restart + 1.02, "info", lm, "RLM_TRANSITION", node="orchestrtor", transition="activate", result="ok", took_ms=35)
+    r.ev(restart + 1.03, "info", lm, "RLM_NODE_DONE", node="orchestrtor", ok=True, outcome="active", detail="", state="active", respawned=False,
+         took_ms=1020)
+    r.ev(restart + 1.04, "info", lm, "RLM_SEQUENCE_DONE", kind="restart", ok=True, failed=[], took_ms=1030)
+    r.ev(restart + 2.3, "warn", "dispatch_api", "API_WP_ABORTED", package=pkg, client=client, detected_by="run_id")
+    finish(r)
+    snap = snapshot(r, tq)
+    return r, tq, snap, {
+        "question": f"平台送來的 {pkg} 做到一半被標成中止，為什麼？要怎麼處理？",
+        "robots": [], "package": pkg,
+        "cause": f"{r.wall(restart).strftime('%H:%M')} 有人重新啟動 orchestrtor（RLM_RESTART_REQUESTED nodes=orchestrtor，soft），「重新啟動時接回工作包」"
+                 "（auto_dispatch.restore_on_start）沒開，configure 時沒有接回、存的工作包整個清掉（ORC_RESTORE_OFF）；dispatch_api 看到 orchestrtor 的"
+                 f" run_id 換了，把 {pkg} 標成中止（API_WP_ABORTED detected_by=run_id）。tb1 手上那一站照樣做完，但 orchestrtor 已經不認得，第 3 站不會派",
+        "evidence": ["RLM_RESTART_REQUESTED nodes=orchestrtor mode=soft", "ORC_RESTORE_OFF", f"API_WP_ABORTED package={pkg} … detected_by=run_id",
+                     "ORC_TASK_FIN_RECEIVED（沒有 ORC_ITEM_DONE）"],
+        "handling": f"從還沒做的第 3 站（18）重新送 {pkg}；之後要重新啟動 orchestrtor 前先確認沒有在跑的工作包，或在自動調度分頁把「重新啟動時接回工作包」打開",
+        "keywords": {"robot": [], "cause": [["orchestrtor", "orchestrator"], ["重新啟動", "重啟", "restart"],
+                                            ["沒有接回", "不接回", "沒開", "關著", "清掉", "RESTORE_OFF"]],
+                     "handling": [["重新送", "重送", "再送", "重新派"]]}}
+
+
 PROOF = {
     "inc01_no_handshake": [{"file": "robot_tb4.log", "all": ["task_agent"]}],
     "inc02_offline_assigned": [{"file": "*", "all": ["REG_ROBOT_OFFLINE", "tb5"]}, {"file": "*", "all": ["RSM_STALLED", "tb5", "offline"]},
@@ -886,6 +1105,12 @@ PROOF = {
                                 {"file": "robot_tb4.log", "all": ["收到取消"]}],
     "inc10_unknown_station": [{"file": "*", "all": ["PRD_UNKNOWN_STATION", "robot=tb2", "station=19"]}],
     "inc11_hold_at_station": [{"file": "*", "all": ["WEB_DISPATCH_HOLD", "robot=tb1"]}, {"file": "*", "all": ["ORC_HOLD_PAUSED", "robot=tb1"]}],
+    # 電量用完：它自己 log 裡的電量（關機前一路往下）、自動充電被關掉的那兩行
+    "inc12_battery_out": [{"file": "robot_tb3.log", "all": ["電量"]}, {"file": "*", "all": ["RSM_AUTO_CHARGE_SWITCH", "enabled=false"]},
+                          {"file": "*", "all": ["WEB_AUTO_DISPATCH_UPDATED", "auto_charge"]}],
+    "inc13_rm_unresponsive": [{"file": "*", "all": ["DST_RM_SYNC_FAILED"]}, {"file": "*", "all": ["RLM_NODE_UNHEALTHY", "resource_monitor"]}],
+    "inc14_wrong_namespace": [{"file": "robot_tb4.log", "all": ["tb04"]}],
+    "inc15_restore_off": [{"file": "*", "all": ["ORC_RESTORE_OFF"]}, {"file": "*", "all": ["RLM_RESTART_REQUESTED", "orchestrtor"]}],
 }
 
 INCIDENTS = [("inc01_no_handshake", inc_no_handshake, False), ("inc02_offline_assigned", inc_offline_assigned, False),
@@ -893,8 +1118,11 @@ INCIDENTS = [("inc01_no_handshake", inc_no_handshake, False), ("inc02_offline_as
              ("inc05_robot_fail", inc_robot_fail, False), ("inc06_safety_stop", inc_safety_stop, False),
              ("inc07_unlocated", inc_unlocated, True), ("inc08_map_missing", inc_map_missing, False),
              ("inc09_blocked_by_parked", inc_blocked_by_parked, False), ("inc10_unknown_station", inc_unknown_station, False),
-             ("inc11_hold_at_station", inc_hold_at_station, True)]
+             ("inc11_hold_at_station", inc_hold_at_station, True), ("inc12_battery_out", inc_battery_out, False),
+             ("inc13_rm_unresponsive", inc_rm_unresponsive, True), ("inc14_wrong_namespace", inc_wrong_namespace, True),
+             ("inc15_restore_off", inc_restore_off, True)]
 # 第 4 件原本是保留組：排查手冊涵蓋了（拿著工作卻待命），改成主要組；保留組另外補第 11 件（手冊沒寫到的原因，2026-12-07 使用者定的）
+# 第 12 件（主要組）與第 13～15 件（保留組）2026-12-08 補上：手冊涵蓋的、沒涵蓋的、保留組各 5 件
 
 
 # ================================================================ 寫出
@@ -948,7 +1176,7 @@ def build_one(name, fn, holdout, out):
     rows = _write(os.path.join(out, name), r, r.base + int((tq + 15) * 1e9), snap)
     trig = triggers.find(_rosout(rows).splitlines())[0]
     cut = trig["time"] + triggers.AFTER_SEC
-    _write(os.path.join(out, "trigger", name), r, int(round(cut * 1e9)), snapshot(r, cut - r.base / 1e9))
+    _write(os.path.join(out, "trigger", name), r, int(round(cut * 1e9)), (r.snapshot_at or (lambda t: snapshot(r, t)))(cut - r.base / 1e9))
     answer = {"id": name, "holdout": holdout, "asked_at": r.wall(tq).strftime("%Y-%m-%d %H:%M:%S"), **answer, "proof": PROOF[name],
               "trigger": {**trig, "push": triggers.push(trig, TZ, os.path.join(out, "trigger", name)),
                           "push_hidden": triggers.push(trig, TZ, os.path.join(out, "trigger", name), drop=_proof_drop(PROOF[name]))}}
