@@ -1739,6 +1739,55 @@ def main():
             codes = {a["code"] for b in real for a in b["applies"]} | {c for b in real for st in b["steps"] for c in st.get("code", [])}
             assert bad == [] and len(real) >= 6 and codes <= set(catalog), (bad, codes - set(catalog))
 
+        def t_playbook_options():
+            # 建議表的四欄（框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉第 1 步）：查到｜種類｜建議｜怎麼做——種類是做、查（固定）、查（開放）；
+            # 查（固定）的怎麼做跟查法表的查哪裡同一種寫法、查（開放）要寫範圍、查到、最多幾步與技能、做可以寫動手前、步驟、做完核對、復原；值照記下的填好；
+            # 給人的建議與「手冊查到原因」只看做；選項照順序編號；舊的兩欄都讀成做、結果不變；寫錯指出哪一列
+            from agent_core import playbook
+            head = pb_book.split("| 查到 | 建議的做法 |")[0]
+            book4 = head + ("| 查到 | 種類 | 建議 | 怎麼做 |\n|---|---|---|---|\n"
+                            "| ①.kind=parked，② 查到 | 做 | 把 {①.other} 開走（它 {②.next}） | 動手前：{①.other} 還停著；步驟：在網頁上派它走；做完核對：{robot} 開始動 |\n"
+                            "| ①.kind=parked | 查（固定） | 看 {①.other} 自己的 log | {①.other} 的 log，最後 2 行 |\n"
+                            "| ①.kind=parked | 查（開放） | 找 {①.other} 為什麼停下來 | 範圍：事件、{①.other} 的 log；查到：X_CANCEL、reason=cancelled；最多 6 步；"
+                            "技能：find_lines、view_file |\n"
+                            "| 其他 | 做 | 看 {robot} 自己的 log | |\n")
+            books, problems = playbook.parse(book4, "t.md")
+            assert problems == [] and [a["kind"] for a in books[0]["advice"]] == ["做", "查（固定）", "查（開放）", "做"], problems
+            rows = playbook.read_logs(pb_logs())
+            got = playbook.run_book(books[0], {"robot": "amr_07", "reason": "wait"}, rows, 105.0)
+            assert got["settled"] and got["advice"] == ["把 amr_08 開走（它 STANDBY）"], ("只有做進給人的建議", got["advice"])
+            do, fixed, open_ = got["options"]
+            assert do == {"kind": "做", "say": "把 amr_08 開走（它 STANDBY）",
+                          "do": {"動手前": "amr_08 還停著", "步驟": "在網頁上派它走", "做完核對": "amr_07 開始動"}}, do
+            assert fixed == {"kind": "查（固定）", "say": "看 amr_08 自己的 log", "source": {"log": "amr_08", "last": 2}}, fixed
+            assert open_ == {"kind": "查（開放）", "say": "找 amr_08 為什麼停下來", "open": {"scope": "事件、amr_08 的 log", "found": ["X_CANCEL", "reason=cancelled"],
+                                                                              "max": 6, "skills": ["find_lines", "view_file"]}}, open_
+            later = playbook.run_book(books[0], {"robot": "amr_07", "reason": "wait"}, rows, 107.0)
+            assert not later["settled"] and later["options"] == [{"kind": "做", "say": "看 amr_07 自己的 log", "do": {}}], ("條件沒對上：給其他", later["options"])
+            only_find = book4.replace("| ①.kind=parked，② 查到 | 做 |", "| ①.kind=parked，② 查到 | 查（固定） |").replace(
+                "動手前：{①.other} 還停著；步驟：在網頁上派它走；做完核對：{robot} 開始動", "事件 X_STATE，robot={①.other}，最後 1 筆")
+            got = playbook.run_book(playbook.parse(only_find, "t.md")[0][0], {"robot": "amr_07", "reason": "wait"}, rows, 105.0)
+            assert not got["settled"] and got["advice"] == [] and len(got["options"]) == 3, ("只有查的對上：還不算查到原因", got)
+            old = playbook.run_book(playbook.parse(pb_book, "t.md")[0][0], {"robot": "amr_07", "reason": "wait"}, rows, 105.0)
+            assert old["options"] == [{"kind": "做", "say": "把 amr_08 開走（它 STANDBY）", "do": {}}] and old["advice"] == ["把 amr_08 開走（它 STANDBY）"], old
+            hb = os.path.join(tmp, "pb4_skills", "handbooks")
+            os.makedirs(hb, exist_ok=True)
+            with open(os.path.join(hb, "test.md"), "w", encoding="utf-8") as f:
+                f.write(book4)
+            push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
+                    "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
+            res = playbook.run(push, os.path.join(tmp, "pb_logs"), os.path.join(tmp, "pb4_skills"))
+            assert [(o["id"], o["kind"]) for o in res["options"]] == [("S1", "做"), ("S2", "查（固定）"), ("S3", "查（開放）")], res["options"]
+            for bad, want in (("| 查（開放） | 找 {①.other} 為什麼停下來 |", "種類「查（亂寫）」看不懂"),
+                              ("{①.other} 的 log，最後 2 行 |", "查哪裡「{①.other} 的 log」看不懂"),
+                              ("最多 6 步；", "查（開放）要寫"), ("步驟：在網頁上派它走", "「步驟在網頁上派它走」看不懂")):
+                text = {"種類「查（亂寫）」看不懂": book4.replace(bad, "| 查（亂寫） | 找 {①.other} 為什麼停下來 |"),
+                        "查哪裡「{①.other} 的 log」看不懂": book4.replace(bad, "{①.other} 的 log |"),
+                        "查（開放）要寫": book4.replace(bad, ""),
+                        "「步驟在網頁上派它走」看不懂": book4.replace(bad, "步驟在網頁上派它走")}[want]
+                errs = playbook.parse(text, "t.md")[1]
+                assert errs and errs[0].startswith("〈停住：讓路〉建議「") and want in errs[0], (want, errs)
+
         def t_pushed_playbook():
             # 推來的事件先照手冊查（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：對上的那一節查到的行照原文加進已知（回覆看得到、AI 可以直接引用），
             # 其他附上的拿掉重複的行；手冊查到原因時不列方向、照要查的那一題交辦、問題裡附手冊的建議；沒查到原因時照舊列方向（乾淨的 session 看得到手冊查過的）；
@@ -2359,6 +2408,8 @@ def main():
                           "查到就停、查不到換下一個、回覆列查過的方向與結果；列不出方向時照要查的那一題", t_pushed_directions),
                          ("排查手冊：一份人看得懂的 .md（查法表與建議表）、通用的骨架照表查（對上事件、推來的那一刻之前的行、後面的列用前面記下的值、條件沒對上不查）、"
                           "建議有條件的對上了＝查到原因；寫錯指出哪一節哪一列；技能書裡的手冊每一節都讀得懂、代碼都在事件目錄裡", t_playbook),
+                         ("建議表的四欄：種類是做、查（固定）、查（開放），怎麼做照種類讀（查哪裡的寫法；範圍、查到、最多幾步、技能；動手前、步驟、做完核對）、"
+                          "值照記下的填好；給人的建議與查到原因只看做；選項照順序編號（S1…）；舊的兩欄讀成做、結果不變；寫錯指出哪一列", t_playbook_options),
                          ("系統推來的事件先照手冊查：查到的行加進已知（回覆看得到）、附上的拿掉重複的；查到原因時不列方向、問題附建議；沒查到原因照舊列方向；"
                           "沒有對上的手冊照舊", t_pushed_playbook),
                          ("引用的核對：推來的事件附上的紀錄不算本來就有的字（寫到要在引用的行裡；已知照舊算有）；照原文寫的欄位=值在讀過的結果裡有、"

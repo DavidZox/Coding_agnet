@@ -4,6 +4,9 @@
 欄位、對象自己的 log 照檔名）、記下每一步查到的行或「查過、沒有」、照建議表挑出對得上的做法。哪一類事件該查哪裡（系統專用的知識）只寫在手冊裡。
 查到的行照「檔名:行號　時間 [等級] logger：訊息」寫（跟推來的已知同一種寫法），由 agent_core/pushed.py 加進已知；建議表有條件的那幾列對上了
 ＝手冊查到原因（settled）：不再讓 AI 列方向自己找，只照已知與建議回答；沒對上就照原本的方向清單交給 AI，從手冊查過的地方往下找。
+建議表也可以寫四欄（查到｜種類｜建議｜怎麼做；框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉）：種類是「做」（處理的做法）、「查（固定）」（下一步查哪裡，
+怎麼做跟查法表的「查哪裡」同一種寫法，程式直接查）或「查（開放）」（方向寫好、怎麼查交給 AI：範圍、查到、最多幾步、技能）；舊的兩欄都讀成「做」。
+照手冊查完另外回有編號的選項（options：S1、S2…）；給人看的建議與 settled 只看「做」。
 """
 import json
 import os
@@ -22,7 +25,11 @@ _LOG_CELL = re.compile(r"\{([^{}]+)\} 的 log$")
 _COND_VALUE = re.compile(r"(\S+?)\.(\w+)=(.+)$")
 _COND_STATE = re.compile(r"(\S+) (查到|沒有)$")
 STEP_HEAD = ["#", "查什麼", "查哪裡", "只在這時候查", "記下"]
-ADVICE_HEAD = ["查到", "建議的做法"]
+ADVICE_HEAD = ["查到", "建議的做法"]                  # 舊的兩欄：都是「做」
+OPTION_HEAD = ["查到", "種類", "建議", "怎麼做"]
+KINDS = ("做", "查（固定）", "查（開放）")
+_STEPS_MAX = re.compile(r"最多 (\d+) 步$")
+DO_PARTS = ("動手前", "步驟", "做完核對", "復原")
 
 
 def _fields(rest):
@@ -73,6 +80,43 @@ def _source(text, where):
     raise ValueError(f"{where}：查哪裡「{text}」看不懂（寫 事件 代碼、代碼，欄位=值，最後 N 筆；或 {{對象}} 的 log，最後 N 行）")
 
 
+def _labeled(text, labels, where):
+    """「標籤：內容；標籤：內容」→ {標籤: 內容}；標籤不在 labels 裡丟 ValueError。"""
+    out = {}
+    for part in [p.strip() for p in text.split("；") if p.strip()]:
+        label, sep, body = part.partition("：")
+        if not sep or label.strip() not in labels or not body.strip():
+            raise ValueError(f"{where}：「{part}」看不懂（寫 {'、'.join(f'{x}：…' for x in labels)}，用「；」隔開）")
+        out[label.strip()] = body.strip()
+    return out
+
+
+def _open(text, where):
+    """查（開放）的怎麼做：「範圍：…；查到：代碼、欄位=值、字；最多 N 步；技能：名稱、名稱」→ {scope, found, max, skills}；寫錯丟 ValueError。"""
+    parts = [p.strip() for p in text.split("；") if p.strip()]
+    steps = [p for p in parts if _STEPS_MAX.match(p)]
+    rest = _labeled("；".join(p for p in parts if not _STEPS_MAX.match(p)), ("範圍", "查到", "技能"), where)
+    if len(steps) != 1 or set(rest) != {"範圍", "查到", "技能"}:
+        raise ValueError(f"{where}：查（開放）要寫 範圍：…；查到：…；最多 N 步；技能：…")
+    return {"scope": rest["範圍"], "found": [x.strip() for x in rest["查到"].split("、") if x.strip()],
+            "max": int(_STEPS_MAX.match(steps[0]).group(1)), "skills": [x.strip() for x in rest["技能"].split("、") if x.strip()]}
+
+
+def _option(r, where):
+    """建議表的一列（四欄）→ {when, kind, say, 怎麼做照種類讀好的}；寫錯丟 ValueError。"""
+    when, kind, say, how = r
+    if kind not in KINDS:
+        raise ValueError(f"{where}：種類「{kind}」看不懂（寫 {'、'.join(KINDS)}）")
+    opt = {"when": None if when == "其他" else _cond(when, where), "kind": kind, "say": say}
+    if kind == "查（固定）":
+        opt["source"] = _source(how, where)
+    elif kind == "查（開放）":
+        opt["open"] = _open(how, where)
+    else:
+        opt["do"] = _labeled(how, DO_PARTS, where) if how else {}
+    return opt
+
+
 def _applies(text, where):
     out = []
     for part in [p.strip() for p in text.split("；") if p.strip()]:
@@ -116,9 +160,16 @@ def parse(text, path=""):
                         where = f"〈{title}〉建議「{r[0]}」"
                         if len(r) != len(ADVICE_HEAD):
                             raise ValueError(f"{where}：要有 2 欄")
-                        book["advice"].append({"when": None if r[0] == "其他" else _cond(r[0], where), "say": r[1]})
+                        book["advice"].append({"when": None if r[0] == "其他" else _cond(r[0], where), "kind": "做", "say": r[1], "do": {}})
+                elif head == OPTION_HEAD:
+                    for r in rows:
+                        where = f"〈{title}〉建議「{r[0]}」"
+                        if len(r) != len(OPTION_HEAD):
+                            raise ValueError(f"{where}：要有 {len(OPTION_HEAD)} 欄")
+                        book["advice"].append(_option(r, where))
                 else:
-                    raise ValueError(f"〈{title}〉有一張表的欄位不是查法（{'｜'.join(STEP_HEAD)}）也不是建議（{'｜'.join(ADVICE_HEAD)}）")
+                    raise ValueError(f"〈{title}〉有一張表的欄位不是查法（{'｜'.join(STEP_HEAD)}）也不是建議（{'｜'.join(ADVICE_HEAD)}，"
+                                     f"或 {'｜'.join(OPTION_HEAD)}）")
             if not book["applies"] or not book["steps"] or not book["advice"]:
                 raise ValueError(f"〈{title}〉要有「- 適用：」、查法表與建議表")
             books.append(book)
@@ -155,6 +206,34 @@ def _fill(text, values):
     if any(s not in values for s in _SLOT.findall(text)):
         return None
     return _SLOT.sub(lambda m: str(values[m.group(1)]), text)
+
+
+def _filled(opt, values):
+    """一個建議照記下的值填好 → 選項（{kind, say, 照種類的 source／open／do}）；有一個值不在 → None（那一列不給）。"""
+    say = _fill(opt["say"], values)
+    if say is None:
+        return None
+    out = {"kind": opt["kind"], "say": say}
+    if "source" in opt:
+        src = dict(opt["source"])
+        if "log" in src:
+            src["log"] = _fill(src["log"], values)
+        else:
+            src["where"] = {f: _fill(v, values) for f, v in src["where"].items()}
+        if src.get("log", "") is None or any(v is None for v in src.get("where", {}).values()):
+            return None
+        out["source"] = src
+    elif "open" in opt:
+        scope, found = _fill(opt["open"]["scope"], values), [_fill(x, values) for x in opt["open"]["found"]]
+        if scope is None or None in found:
+            return None
+        out["open"] = dict(opt["open"], scope=scope, found=found)
+    else:
+        do = {k: _fill(v, values) for k, v in opt["do"].items()}
+        if None in do.values():
+            return None
+        out["do"] = do
+    return out
 
 
 def _when(cond, values, state):
@@ -237,13 +316,15 @@ def run_book(book, fields, rows, t0):
         lines += [line_text(r) for r in sorted(picked)]
     hit = [a for a in book["advice"] if a["when"] and _when(a["when"], values, state)]
     pick = hit or [a for a in book["advice"] if a["when"] is None]
-    advice = [x for x in (_fill(a["say"], values) for a in pick) if x]
-    return {"title": book["title"], "lines": lines, "advice": advice, "settled": bool(hit), "steps": steps}
+    options = [o for o in (_filled(a, values) for a in pick) if o]
+    advice = [o["say"] for o in options if o["kind"] == "做"]
+    return {"title": book["title"], "lines": lines, "advice": advice, "settled": any(a["kind"] == "做" for a in hit), "steps": steps,
+            "options": options}
 
 
 def run(push, folder, base):
-    """推來的事件對得上的每一節都查 → {"titles", "lines", "advice", "settled", "facts", "steps"}；沒有對上的回 None。
-    facts：其他附上的拿掉手冊已經列了的行（同一個 檔名:行號）。"""
+    """推來的事件對得上的每一節都查 → {"titles", "lines", "advice", "settled", "facts", "steps", "options"}；沒有對上的回 None。
+    facts：其他附上的拿掉手冊已經列了的行（同一個 檔名:行號）；options：每一節的選項照順序編號（S1、S2…）。"""
     code, fields = event_of(push.get("event", ""))
     books, _ = load(base)
     hits = [b for b in books if code and matches(b, code, fields)]
@@ -255,5 +336,6 @@ def run(push, folder, base):
     lines = [ln for d in done for ln in d["lines"]]
     shown = {ln.split("　")[0] for ln in lines if "　" in ln}
     facts = "\n".join(ln for ln in push.get("facts", "").split("\n") if not ("　" in ln and ln.split("　")[0] in shown))
+    options = [dict(o, id=f"S{k}") for k, o in enumerate((o for d in done for o in d["options"]), 1)]
     return {"titles": [d["title"] for d in done], "lines": lines, "advice": [a for d in done for a in d["advice"]],
-            "settled": any(d["settled"] for d in done), "facts": facts, "steps": {d["title"]: d["steps"] for d in done}}
+            "settled": any(d["settled"] for d in done), "facts": facts, "steps": {d["title"]: d["steps"] for d in done}, "options": options}
