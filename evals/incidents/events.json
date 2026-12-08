@@ -1,5 +1,5 @@
 {
- "_說明": "調度系統（fih_rmf_system 2fc5e44e）docs/specs/overview.md 的事件目錄（SYS-D17）摘錄：每個代碼的等級、欄位、什麼時候寫（去掉修改紀錄的日期與編號）。只收模擬的事件資料用得到的代碼。推給 agent 時，觸發的事件與對象紀錄裡出現的事件附上這裡的說明（triggers.push）。實際使用時改成從系統自己的文件讀。",
+ "_說明": "調度系統（fih_rmf_system 2fc5e44e）docs/specs/overview.md 的事件目錄（SYS-D17）摘錄：每個代碼的等級、欄位、什麼時候寫（去掉修改紀錄的日期與編號）。只收模擬的事件資料與排查手冊（skills_system/handbooks/）用得到的代碼；手冊照 89104f649 的程式寫的幾節用到、模擬資料沒有的代碼（PRD_MAP_LOADED、PRD_ROBOT_FAILED、PRD_ALL_FAILED、SCH_ERROR、DST_BATTERY_HOLD、RSM_AUTO_CHARGE、RSM_AUTO_CHARGE_NONE）照 89104f649 的事件目錄補上。推給 agent 時，觸發的事件與對象紀錄裡出現的事件附上這裡的說明（triggers.push）。實際使用時改成從系統自己的文件讀。",
  "codes": {
   "ADP_FALLBACK_END": {
    "level": "INFO",
@@ -45,6 +45,11 @@
    "level": "WARN",
    "fields": "task、robot、timeout_sec",
    "meaning": "授權逾時，退回佇列"
+  },
+  "DST_BATTERY_HOLD": {
+   "level": "INFO",
+   "fields": "robot、reason（critical、charging）、battery_pct",
+   "meaning": "自動充電開著：這台開始不配新的工作（沒在充電、低於最低電量門檻；充電中、還沒到 resume_pct），或原因換了"
   },
   "DST_GROUPED": {
    "level": "INFO",
@@ -176,15 +181,30 @@
    "fields": "task、robot",
    "meaning": "收到機器人的完成回報（不論對不對得上）"
   },
+  "PRD_ALL_FAILED": {
+   "level": "ERROR",
+   "fields": "count",
+   "meaning": "全部失敗，這一則不發布"
+  },
   "PRD_MAP_ERROR": {
    "level": "ERROR",
    "fields": "err、detail",
    "meaning": "找不到或讀不了地圖"
   },
+  "PRD_MAP_LOADED": {
+   "level": "INFO",
+   "fields": "stations、edges",
+   "meaning": "地圖讀完"
+  },
   "PRD_PLAN_PUBLISHED": {
    "level": "INFO",
    "fields": "robots、stamp_ms、request",
    "meaning": "發布 /fleet_prediction_plans 之後"
+  },
+  "PRD_ROBOT_FAILED": {
+   "level": "ERROR",
+   "fields": "robot、err、detail",
+   "meaning": "一台預測失敗（只略過這一台，其餘照常輸出）"
   },
   "PRD_STARTED": {
    "level": "INFO",
@@ -241,6 +261,16 @@
    "fields": "node、transition、result、took_ms",
    "meaning": "每送一個轉移；成功 INFO，失敗或逾時 WARN"
   },
+  "RSM_AUTO_CHARGE": {
+   "level": "INFO",
+   "fields": "robot、resource（充電站）、at、battery_pct、below（low、critical）、distance_m",
+   "meaning": "自動充電的開關開著：請閒置、電量低的車去充電（新的、換了充電站時才記；也發 /resource_events）"
+  },
+  "RSM_AUTO_CHARGE_NONE": {
+   "level": "WARN",
+   "fields": "robot、at、battery_pct、below",
+   "meaning": "這台要去充電，但沒有空著、到得了、路線沒被擋的充電站：原地等（門檻變了才再記）"
+  },
   "RSM_AUTO_CHARGE_SWITCH": {
    "level": "INFO",
    "fields": "enabled、charge_below_pct、critical_pct、resume_pct、charge_standby_sec",
@@ -285,6 +315,11 @@
    "level": "INFO",
    "fields": "robot、resource、action、delay_ms、kind、other、order",
    "meaning": "排解一個衝突：action 是 L1、L2、L3；kind 是 same（同一資源）、head_on（對向）、static（跟停著的車衝突，other 是停著的那台）、follow（同一條路前後跟著走，後到者讓）"
+  },
+  "SCH_ERROR": {
+   "level": "ERROR",
+   "fields": "err、detail",
+   "meaning": "callback 的例外，這一則不發布"
   },
   "SCH_MAP_ERROR": {
    "level": "ERROR",

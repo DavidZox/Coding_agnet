@@ -35,9 +35,9 @@
   "total": 22
  },
  "incidents_selftest": {
-  "label": "第 28 步：重排的請求照設計（2026-12-07）",
-  "passed": 10,
-  "total": 10
+  "label": "第 28 步手冊新增節（題目的分組照手冊核對）（2026-12-08）",
+  "passed": 11,
+  "total": 11
  },
  "integrity": {
   "label": "評測程式設定工作目錄時都設定可用的範圍（t_eval_fs_root）、記憶裡有舊觀察的那一題也收 docker_ctl（2026-12-03）",

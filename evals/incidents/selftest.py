@@ -18,10 +18,16 @@ import traceback
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+PROJECT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import incidents as inc   # noqa: E402
 import run as inc_run     # noqa: E402
 import triggers           # noqa: E402
+
+# 手冊涵蓋的題目：推來的事件對上排查手冊（skills_system/handbooks/）的某一節（t_handbook_groups 照手冊核對）。其他主要組是沒涵蓋的；
+# 保留組一律不能對上——新節不碰保留組的事件（框架討論紀錄第 2 節〈第 28 步：手冊新增節（定案）〉）
+COVERED = ("inc01_no_handshake", "inc02_offline_assigned", "inc04_confirm_lost", "inc05_robot_fail", "inc06_safety_stop", "inc08_map_missing",
+           "inc09_blocked_by_parked", "inc10_unknown_station", "inc12_battery_out")
 
 _EVENT = re.compile(r'[A-Z][A-Z0-9_]+(?: \w+=(?:"(?:[^"\\]|\\.)*"|\S*))*')
 _TS = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6}\+08")
@@ -41,6 +47,17 @@ def _lines(path):
 def _raw(folder, fn):
     with open(os.path.join(folder, fn), encoding="utf-8") as f:
         return f.read().split("\n")
+
+
+def _handbook():
+    """排查手冊的每一節（agent_core/playbook.py 讀）與它們用到的事件代碼（適用、查法、「查（固定）」的查哪裡）。"""
+    sys.path.insert(0, PROJECT)
+    from agent_core import playbook
+    books, bad = playbook.load(os.path.join(PROJECT, "skills_system"))
+    assert not bad, bad
+    codes = ({a["code"] for b in books for a in b["applies"]} | {c for b in books for st in b["steps"] for c in st.get("code", [])}
+             | {c for b in books for a in b["advice"] for c in a.get("source", {}).get("code", [])})
+    return playbook, books, codes
 
 
 def _times(rows, pred):
@@ -479,7 +496,8 @@ def ans_of(out, name):
 
 
 def t_events():
-    """事件的意思（events.json）：資料裡出現的每一個代碼都有說明、沒有多收的；每一則自己讀得懂（沒有「同上」「下一列」、刪節號、修改紀錄的日期與規格編號）。"""
+    """事件的意思（events.json）：資料裡出現的每一個代碼都有說明；多收的只能是排查手冊用到的（手冊照現在的程式寫、模擬資料沒有的代碼）；
+    每一則自己讀得懂（沒有「同上」「下一列」、刪節號、修改紀錄的日期與規格編號）。"""
     with open(triggers.EVENTS, encoding="utf-8") as f:
         table = json.load(f)["codes"]
     out = tempfile.mkdtemp(prefix="incidents_e_")
@@ -490,7 +508,8 @@ def t_events():
             for sub in (name, os.path.join("trigger", name)):
                 with open(os.path.join(out, sub, "rosout.log"), encoding="utf-8") as f:
                     used |= {e[4] for e in triggers.events(f)}
-        assert used == set(table), (sorted(used - set(table)), sorted(set(table) - used))
+        extra = set(table) - used - _handbook()[2]
+        assert used <= set(table) and not extra, (sorted(used - set(table)), sorted(extra))
     finally:
         shutil.rmtree(out, ignore_errors=True)
     dangling = re.compile(r"同上|上一列|下一列|…|\.\.\.|20\d\d-\d\d-\d\d|\b[A-Z]{2,4}-[A-Z]*\d")
@@ -498,6 +517,27 @@ def t_events():
         assert v["level"] and v["fields"] and v["meaning"] and not dangling.search(v["meaning"]), (code, v)
     for old in ("同上，變成 OFFLINE", "變成 OFFLINE 時是下一列", "等現場復位 reason=fault（fail_safety 的 FS-1b）…"):
         assert dangling.search(old), old
+
+
+def t_handbook_groups():
+    """題目的分組跟排查手冊一致：手冊涵蓋的（COVERED）推來的事件對上手冊的某一節，其他主要組（沒涵蓋的）對不上；保留組一律對不上——
+    新節不碰保留組的事件，保留組才量得到沒見過的情況（框架討論紀錄第 2 節〈第 28 步：手冊新增節（定案）〉）。"""
+    playbook, books, _ = _handbook()
+    out = tempfile.mkdtemp(prefix="incidents_g_")
+    try:
+        inc.build(out)
+        hit, holdout = set(), set()
+        for name, _, held in inc.INCIDENTS:
+            with open(os.path.join(out, "answers", f"{name}.json"), encoding="utf-8") as f:
+                code, fields = playbook.event_of(json.load(f)["trigger"]["push"]["event"])
+            if any(playbook.matches(b, code, fields) for b in books):
+                hit.add(name)
+            if held:
+                holdout.add(name)
+        assert not hit & holdout, ("保留組對上了手冊", sorted(hit & holdout))
+        assert hit == set(COVERED), ("手冊涵蓋的跟 COVERED 不一樣", sorted(hit - set(COVERED)), sorted(set(COVERED) - hit))
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
 
 
 def t_context():
@@ -589,7 +629,8 @@ def main():
              ("證據的判法：出處引用到真正原因的那幾行（檔案:行號、#編號、裡面再引用的）、寫出機器人、有給建議（查不到、程式放的「（沒有回答）」不算）、碰到確認關卡不過；"
               "AI 答的那一題（已知裡沒有任何一種證據時要 AI 引用、有的話只看建議）", t_judge),
              ("遮掉證據的版本：其他附上的拿掉證據那幾行、已知與要查的照舊、資料夾裡的檔案還在；--mode hidden 用它；人問的版本跑主對話", t_hidden),
-             ("事件的意思：資料裡出現的每一個代碼都有說明；每一則自己讀得懂（沒有同上、下一列、刪節號、日期與規格編號）", t_events),
+             ("事件的意思：資料裡出現的每一個代碼都有說明、多收的只能是手冊用到的；每一則自己讀得懂（沒有同上、下一列、刪節號、日期與規格編號）", t_events),
+             ("題目的分組跟排查手冊一致：手冊涵蓋的對上某一節、沒涵蓋的對不上；保留組一律對不上（新節不碰保留組的事件）", t_handbook_groups),
              ("對象的紀錄：寫到對象的行（值整個對上）、對象自己的 log 整份；照時間、附檔名與行號；超過上限時每份檔案先留離觸發最近的", t_context)]
     passed, failed = 0, []
     for name, fn in tests:

@@ -1,16 +1,16 @@
 ---
 type: Handbook
 title: 調度系統排查手冊
-review: {"source": "fih_rmf_system 2fc5e44e 的設計文件（只讀）", "kind": "專用", "why": "調度系統推來的事件該查哪裡、怎麼處理是這套系統專用的知識，只寫在這份手冊；照表查的骨架是通用的（agent_core/playbook.py）", "bound": "fih_rmf_system 的事件目錄"}
+review: {"source": "fih_rmf_system 的設計文件與程式（只讀）：每一節的「依據」寫出處與版本（2fc5e44e 的設計文件；離線、讀不到地圖、沒有計畫三節照 89104f649 的程式）", "kind": "專用", "why": "調度系統推來的事件該查哪裡、怎麼處理是這套系統專用的知識，只寫在這份手冊；照表查的骨架是通用的（agent_core/playbook.py）", "bound": "fih_rmf_system 的事件目錄"}
 ---
 
 # 調度系統排查手冊
 
-調度系統推來的事件，先照這份手冊查；手冊沒有對上、或查不到原因，才交給 AI 從查過的地方往下找。一類事件一節，照調度系統的設計文件寫
-（fih_rmf_system 2fc5e44e，只讀），不照某一次的事件寫。程式（`agent_core/playbook.py`）照下面的寫法讀，寫錯時自我測試會指出是哪一節、哪一列。
+調度系統推來的事件，先照這份手冊查；手冊沒有對上、或查不到原因，才交給 AI 從查過的地方往下找。一類事件一節，照調度系統的設計文件與程式寫
+（fih_rmf_system，只讀；每一節的「依據」寫出處與版本），不照某一次的事件寫。程式（`agent_core/playbook.py`）照下面的寫法讀，寫錯時自我測試會指出是哪一節、哪一列。
 
 **每一節的寫法**
-- `## 名稱`；下面三行：「- 適用：」推來的事件的代碼與欄位的值（好幾種用「；」隔開）、「- 說明：」、「- 依據：」設計文件的出處。
+- `## 名稱`；下面三行：「- 適用：」推來的事件的代碼與欄位的值（好幾種用「；」隔開）、「- 說明：」、「- 依據：」設計文件或程式的出處（附版本）。
 - **查法**表：`| # | 查什麼 | 查哪裡 | 只在這時候查 | 記下 |`，程式照列的順序查，取推來的那一刻之前（含）的紀錄。
   - 查哪裡：`事件 代碼、代碼，欄位=值，最後 N 筆`（key=value 的事件行；欄位是用逗號接的清單時，裡面有這個值就算），或 `{對象} 的 log，最後 N 行`（檔名寫著這個對象的 log）。
   - 只在這時候查、查到：`①.欄位=值、值`（那一步記下的值是其中之一）、`② 查到`、`② 沒有`；好幾個條件用「，」隔開，都要對上。
@@ -60,26 +60,28 @@ review: {"source": "fih_rmf_system 2fc5e44e 的設計文件（只讀）", "kind"
 | 其他 | 做 | 到現場看 {robot} 前方有沒有障礙物、保護區有沒有被觸發 | |
 | 其他 | 查（固定） | 看 {robot} 進安全模式之前更早的 log | {robot} 的 log，最後 15 行 |
 
-## 停住：離線
+## 離線
 
-- 適用：RSM_STALLED reason=offline
-- 說明：調度端收不到這台的 robot_state。離線超過 60 秒會被 distribute 從狀態表除名，指定給它的工作項冷卻之後停在 OverPending。
-- 依據：resource_monitor.md RSM-F30-B05；distribute.md DST-F13-B01、DST-F27-B13；overview.md 事件目錄
+- 適用：REG_ROBOT_OFFLINE；RSM_STALLED reason=offline；DST_ROBOT_EVICTED；DST_TASK_HELD
+- 說明：registry 每 1 秒分類一次：超過 timeout_threshold（預設 3 秒，調參設定的 registry.timeout_threshold）沒收到這台的 robot_state（訂閱 /<ROS 名稱>/robot_state，ROS 名稱照名冊 robots.yaml）就記 REG_ROBOT_OFFLINE（從沒收到過的是 WAITING，不算離線）。心跳超過 evict_after_sec（預設 60 秒）distribute 把它從狀態表除名（DST_ROBOT_EVICTED），手上那一筆放掉（DST_ROBOT_RELEASED reason=evicted；order 已經送出的照樣留著，回來接得上）；手動指定給它、冷卻完的工作停在 OverPending（DST_TASK_HELD），等刪除或它重新上線。收不到的原因在機器人那一邊：電量用完、程式停了、網路或 ROS 的連線、發布的 topic 名稱跟名冊的 ROS 名稱不一樣。
+- 依據：fih_rmf_system 89104f649 的程式（registry 每 1 秒的分類與逾時、distribute 的除名與 OverPending）；docs/specs/overview.md 事件目錄
 
 | # | 查什麼 | 查哪裡 | 只在這時候查 | 記下 |
 |---|---|---|---|---|
-| ① | 這台的狀態變化 | 事件 REG_ROBOT_OFFLINE、REG_ROBOT_STATUS，robot={robot}，最後 3 筆 | | code |
-| ② | 這台自己的 log 最後幾行 | {robot} 的 log，最後 4 行 | | |
-| ③ | 派工有沒有因為它離線被擋、除名、扣住 | 事件 DST_ASSIGN_BLOCKED、DST_ROBOT_EVICTED、DST_TASK_HELD，robot={robot}，最後 3 筆 | | code |
+| ① | 這台的分類怎麼變（離線之前在做什麼） | 事件 REG_ROBOT_STATUS、REG_ROBOT_OFFLINE，robot={robot}，最後 3 筆 | | code、prev |
+| ② | 這台自己的 log 最後幾行（停之前的電量、錯誤、程式結束） | {robot} 的 log，最後 6 行 | | |
+| ③ | 電量低：自動充電扣住、找不到充電站 | 事件 DST_BATTERY_HOLD、RSM_AUTO_CHARGE、RSM_AUTO_CHARGE_NONE，robot={robot}，最後 2 筆 | | code、reason、battery_pct |
+| ④ | 派工因為它離線被擋、除名、放掉、扣住 | 事件 DST_ASSIGN_BLOCKED、DST_ROBOT_EVICTED、DST_ROBOT_RELEASED、DST_TASK_HELD，robot={robot}，最後 4 筆 | | code |
 
 | 查到 | 種類 | 建議 | 怎麼做 |
 |---|---|---|---|
-| ①.code=REG_ROBOT_OFFLINE | 做 | 調度端從離線那一刻起收不到 {robot} 的 robot_state：查它的電源、網路與 ROS 的連線 | |
-| ①.code=REG_ROBOT_OFFLINE | 查（固定） | 看 {robot} 離線之前手上的工作 | 事件 DST_TASK_ASSIGNED、DST_TASK_CONFIRMED，robot={robot}，最後 2 筆 |
-| ①.code=REG_ROBOT_OFFLINE | 查（固定） | 看 {robot} 離線之前更早的 log | {robot} 的 log，最後 12 行 |
-| ③.code=DST_ROBOT_EVICTED、DST_TASK_HELD | 做 | {robot} 離線超過 60 秒已被除名，指定給它的工作項扣在 OverPending：恢復連線之後重新指定或改派 | |
-| 其他 | 做 | 查 {robot} 的電源、網路與 ROS 的連線 | |
-| 其他 | 查（固定） | 看 {robot} 離線之前更早的 log | {robot} 的 log，最後 12 行 |
+| ③.reason=critical | 做 | {robot} 離線之前電量已經低於最低門檻（{③.battery_pct}%，distribute 不再配新的工作）：電量用完機器人就不再發 robot_state——充電或換電池；自動充電開著卻沒去充的，看充電站是不是被占、到不了 | |
+| ③.reason=critical | 查（固定） | 看 {robot} 電量與充電的經過 | 事件 DST_BATTERY_HOLD、RSM_AUTO_CHARGE、RSM_AUTO_CHARGE_NONE、DST_ASSIGN_BLOCKED，robot={robot}，最後 6 筆 |
+| ③.code=RSM_AUTO_CHARGE_NONE | 做 | {robot} 離線之前要去充電（{③.battery_pct}%）卻沒有空著、到得了、路線沒被擋的充電站，原地等：電量用完機器人就不再發 robot_state——充電或換電池，看充電站為什麼都不能用 | |
+| ③.code=RSM_AUTO_CHARGE_NONE | 查（固定） | 看 {robot} 電量與充電的經過 | 事件 DST_BATTERY_HOLD、RSM_AUTO_CHARGE、RSM_AUTO_CHARGE_NONE、DST_ASSIGN_BLOCKED，robot={robot}，最後 6 筆 |
+| 其他 | 做 | registry 超過 3 秒（registry.timeout_threshold）收不到 {robot} 的 robot_state 就判離線：照它 log 的最後幾行看停之前在做什麼，查電源、程式、網路與 ROS 的連線，以及它發布 robot_state 的 topic 名稱跟名冊（robots.yaml）的 ROS 名稱一不一樣；離線超過 60 秒（evict_after_sec）會被除名、手上那一筆放掉，手動指定給它的工作停在 OverPending——恢復之後重新指定，或刪除改派 | |
+| 其他 | 查（固定） | 看 {robot} 離線之前更早的 log | {robot} 的 log，最後 15 行 |
+| 其他 | 查（固定） | 看 {robot} 離線之前手上的工作 | 事件 DST_TASK_ASSIGNED、DST_TASK_CONFIRMED，robot={robot}，最後 2 筆 |
 
 ## 停住：拿著工作卻待命
 
@@ -145,3 +147,46 @@ review: {"source": "fih_rmf_system 2fc5e44e 的設計文件（只讀）", "kind"
 | ④.mode=keep | 做 | 冷卻之後一直派回 {robot}（mode=keep）：急的話取消這個工作包或改派給別台 | |
 | 其他 | 做 | 查 {robot} 的 TaskAgent 與 handshake_states | |
 | 其他 | 查（固定） | 看 {robot} 在 registry 的狀態 | 事件 REG_ROBOT_STATUS、REG_ROBOT_OFFLINE，robot={robot}，最後 2 筆 |
+
+## 讀不到地圖
+
+- 適用：PRD_MAP_ERROR；SCH_MAP_ERROR
+- 說明：predictor 在 configure 時、scheduler 在每一則預測進來時，照 map_package、map_scenario、map_filename 三個參數（fih_rmf_maps 的 loader 組出路徑）讀拓譜圖 GeoJSON；讀不到記 PRD_MAP_ERROR／SCH_MAP_ERROR（err 是例外的種類，detail 是訊息，常帶著路徑）。predictor 讀不到時站點與路段是空的（之後的 PRD_STARTED stations=0）、算不出計畫，要重新 configure（重啟）才再讀；scheduler 讀不到時這一則不發布，下一則再讀。車拿不到計畫時 adapter 改用保底速度（ADP_FALLBACK_START），supervisor 等計畫逾時（SUP_PLAN_WAIT_TIMEOUT）。
+- 依據：fih_rmf_system 89104f649 的程式（predictor 在 configure 時讀地圖、scheduler 每一則預測進來時讀地圖）；docs/specs/overview.md 事件目錄
+
+| # | 查什麼 | 查哪裡 | 只在這時候查 | 記下 |
+|---|---|---|---|---|
+| ① | 錯誤的種類與訊息（路徑） | 事件 PRD_MAP_ERROR、SCH_MAP_ERROR，最後 2 筆 | | err、detail |
+| ② | predictor 讀到幾個站點與路段 | 事件 PRD_STARTED、PRD_MAP_LOADED，最後 2 筆 | | stations |
+| ③ | 讀不到之前有沒有發布過計畫 | 事件 SCH_PLAN_PUBLISHED，最後 1 筆 | | |
+| ④ | 車有沒有因此沒有計畫 | 事件 ADP_FALLBACK_START、SUP_PLAN_WAIT_TIMEOUT，最後 3 筆 | | |
+
+| 查到 | 種類 | 建議 | 怎麼做 |
+|---|---|---|---|
+| ①.err=FileNotFoundError | 做 | 地圖檔不在訊息寫的路徑（{①.detail}）：確認 fih_rmf_maps 有建置、安裝（install 底下有那個場域的資料夾與檔案），map_package、map_scenario、map_filename 是現在要用的場域與檔名；檔案補好之後 scheduler 下一則就會再讀，predictor 要重新 configure（重啟） | |
+| ①.err=FileNotFoundError | 查（固定） | 看讀不到之前 predictor 與 scheduler 的啟動與發布 | 事件 PRD_STARTED、PRD_MAP_LOADED、SCH_STARTED、SCH_PLAN_PUBLISHED，最後 4 筆 |
+| 其他 | 做 | 照錯誤的訊息（{①.detail}）查地圖檔的路徑與內容（GeoJSON：Point 要有 properties.id、name 與座標，LineString 要有 startid、endid）；三個參數照現在的場域設定；改好之後 predictor 要重新 configure（重啟） | |
+| 其他 | 查（固定） | 看讀不到之前 predictor 與 scheduler 的啟動與發布 | 事件 PRD_STARTED、PRD_MAP_LOADED、SCH_STARTED、SCH_PLAN_PUBLISHED，最後 4 筆 |
+
+## 沒有計畫、改用保底速度
+
+- 適用：ADP_FALLBACK_START reason=no_plan
+- 說明：adapter 每收到一則 scheduler 排好的計畫逐台看：這一則有這台、它的那一份計畫是空的（reason=no_plan），就把限速改成 adapter.fallback_speed_pct（pct）、停靠點清掉；第一次進入時記一次，回到有計畫、找得到目前的路段時記 ADP_FALLBACK_END。計畫是空的多半在 predictor 那一段：序列裡的站點地圖上沒有（PRD_UNKNOWN_STATION：predictor 把它剔掉，剔完沒有站可走時這台的計畫是空的）、這台預測失敗（PRD_ROBOT_FAILED）；整則失敗（PRD_ALL_FAILED、SCH_ERROR）或地圖讀不到（PRD_MAP_ERROR、SCH_MAP_ERROR）時整個車隊都拿不到計畫。
+- 依據：fih_rmf_system 89104f649 的程式（adapter 的限速與保底速度、predictor 剔掉地圖上沒有的站點、scheduler 的發布）；docs/specs/overview.md 事件目錄
+
+| # | 查什麼 | 查哪裡 | 只在這時候查 | 記下 |
+|---|---|---|---|---|
+| ① | predictor 有沒有剔掉這台的站點、這台預測失敗 | 事件 PRD_UNKNOWN_STATION、PRD_ROBOT_FAILED，robot={robot}，最後 3 筆 | | code、station |
+| ② | 這一輪有沒有整則失敗、地圖讀不到 | 事件 PRD_ALL_FAILED、PRD_MAP_ERROR、SCH_MAP_ERROR、SCH_ERROR，最後 2 筆 | | code |
+| ③ | 最近發布的計畫有哪幾台 | 事件 SCH_PLAN_PUBLISHED，最後 1 筆 | | robots |
+| ④ | 這台自己的 log（目前的路段與目標） | {robot} 的 log，最後 4 行 | | |
+
+| 查到 | 種類 | 建議 | 怎麼做 |
+|---|---|---|---|
+| ①.code=PRD_UNKNOWN_STATION | 做 | {robot} 的序列裡有地圖上沒有的站點（{①.station}）：predictor 把它剔掉，剔完沒有站可走就沒有計畫——確認任務的站點在現在的地圖（場域的 GeoJSON）上，或改用地圖上有的站重新下任務 | |
+| ①.code=PRD_UNKNOWN_STATION | 查（固定） | 看 {robot} 拿到的任務與握手 | 事件 DST_TASK_ASSIGNED、DST_TASK_CONFIRMED，robot={robot}，最後 2 筆 |
+| ①.code=PRD_ROBOT_FAILED | 做 | predictor 算 {robot} 的預測時出錯：照錯誤的訊息查它回報的序列與目前的路段 | |
+| ②.code=PRD_MAP_ERROR、SCH_MAP_ERROR | 做 | 地圖讀不到，整個車隊都拿不到計畫：照「讀不到地圖」那一節查 | |
+| ②.code=PRD_ALL_FAILED、SCH_ERROR | 做 | predictor 或 scheduler 這一則整個失敗、沒有發布：照錯誤的訊息查 | |
+| 其他 | 做 | 計畫裡有 {robot}、它那一份是空的：看 supervisor 送給 predictor 的請求有沒有它、它的序列與目前的路段 | |
+| 其他 | 查（固定） | 看送給 predictor 的請求與計畫的發布 | 事件 SUP_PREDICT_REQUEST、PRD_PLAN_PUBLISHED、SCH_PLAN_PUBLISHED，最後 3 筆 |
