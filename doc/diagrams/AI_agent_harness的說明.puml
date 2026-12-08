@@ -6,7 +6,7 @@ skinparam nodesep 60
 skinparam shadowing false
 skinparam defaultFontName "Microsoft JhengHei"
 
-title AI_agent_harness 架構：一個主 session 負責「挑技能、交辦」，一次性獨立 session 負責「讀原文」與「看影像」，\n交辦的事由領域 session 在一個迴圈裡做完（選領域、一次用一個技能、太長的結果交給提煉、決定回報或再選）
+title AI_agent_harness 架構：一個主 session 負責「挑技能、交辦」，一次性獨立 session 負責「讀原文」與「看影像」，\n交辦的事由領域 session 在一個迴圈裡做完（選領域、一次用一個技能、太長的結果交給提煉、決定回報或再選）；\n系統推來的事件先照排查手冊查、再交給領域 session（不經過主 session）
 
 rectangle NodeUser #F5F5F5 [
   **使用者介面**
@@ -154,6 +154,20 @@ rectangle NodeDomain #E2F0D9 [
     整理成報告交回；試錯不進主對話
 ]
 
+rectangle NodePushed #EDE7F6 [
+  **系統推來的事件（agent_core/pushed.py；不經過主 session）**
+  ----
+  * 推的一邊先分好：推來的那一行、要查的一句「為什麼」、
+    已知（系統自己的事件，附 檔名:行號）、其他附上的紀錄
+  * 先照排查手冊查（playbook.py 照 skills_system/handbooks/<系統>.md：
+    一類事件一節，查法表＋建議表）：查到的行照原文加進已知、
+    挑出對得上的建議；手冊查到原因時不列方向
+  * 沒查到：獨立的 session 列出要查的方向，程式一個一個交辦
+    給領域 session（每個方向都帶已知，已知可以直接當出處）
+  * 回覆由程式組（推來的那一行、已知、查過的方向、每一項的回答）；
+    建議只給人看，AI 不自己動手
+]
+
 rectangle NodeWorld #FFF2CC [
   **被操作的環境**
   ----
@@ -206,6 +220,10 @@ NodeAgent -[#548235,bold]right-> NodeDomain : **交辦 {goal, items（使用者�
 NodeDomain -[#548235]left-> NodeAgent : 報告 #編號（每一項的回答與出處、\n做了哪些步驟）／要確認的事
 NodeDomain -[#548235]down-> NodeSkills : 有骨架的技能：照骨架執行腳本（讀收據）\n／工具：一次一個
 NodeSub -[hidden]down-> NodeDomain
+NodeWorld -[#7E57C2,bold]up-> NodePushed : **推來的事件**（調度系統：\n推來的那一行、要查的、已知）
+NodePushed -[#7E57C2,bold]up-> NodeDomain : **交辦**（已知＋手冊查到的、\n手冊的建議、這一次的方向）
+NodeDomain -[#7E57C2]down-> NodePushed : 每一項的回答與出處
+NodePushed -[#7E57C2]-> NodeUser : 回覆（程式組）
 NodeStore -right-> NodeAgent : 檢索清單、最新摘要與使用者原話、\n常駐記憶；recall 讀回原文
 NodeLLM -[hidden]down-> NodeSub
 NodeVision -[hidden]down-> NodeLLM

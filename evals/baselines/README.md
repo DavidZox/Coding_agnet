@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 第 28 步：程式自己修第 2 批（2026-12-08）：自我測試 `--save-baseline <20261208_081717_phase_check> --only domain_selftest`（65：加了 t_args_copied；t_form_tool 的 api_query 改成拆掉包住整段的引號）
 - 第 28 步：程式自己修第 1 批（2026-12-08）：自我測試 `--save-baseline <20261208_062758_phase_check> --only domain_selftest`（64：加了 t_cite_clock、t_cite_seen）
 - 第 28 步：已知與附上的紀錄可以直接引用（2026-12-08）：自我測試 `--save-baseline <20261208_044926_phase_check> --only domain_selftest`（62：加了 t_pushed_given）
 - 第 28 步：照原文寫的事實要在引用的行裡（2026-12-07）：自我測試 `--save-baseline <20261207_215730_phase_check> --only domain_selftest`（61：加了 t_pushed_cite）

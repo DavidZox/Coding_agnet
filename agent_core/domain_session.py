@@ -72,6 +72,17 @@ def _s(key, /, **fields):
     return prompt_files.load("domain/session.md", key, **fields)
 
 
+def _tail_marks(args):
+    """工具參數結尾不成對的引號與逗號拿掉（「--running', 」：工具回不支援的選項；s12x 同一個 session 連 4 次，叫它改改不掉；設計筆記 2.179）：結尾的那一種引號
+    在整段裡是單數個才拿，連同後面的逗號與空白；成對的照舊（「"a, b"」「"it's" pkg」）。"""
+    s = args.rstrip()
+    while True:
+        m = re.search(r"""(['"])[\s,]*$""", s)
+        if not m or s.count(m.group(1)) % 2 == 0:
+            return s
+        s = s[:m.start()].rstrip(" ,")
+
+
 def _now():
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -476,19 +487,36 @@ class DomainSession:
         return True
 
     def _own_args(self, tool, args):
-        """工具的參數：開頭照抄了工具名稱或腳本路徑的（「find_file x .」「scripts/ls_cmd.py .」）拿掉那一段；照抄了欄位名稱「args:」（或「args=」）的取最後一個
-        後面的部分（_ARGS_LABEL；引號裡的不算），剩下的只有括號與引號（`""`、`]`、`()`、`[]`；待辦 #53：「docker_containers() [args: ]」剩 `]`
-        被當成篩選的字、回沒有容器）就是不用參數；「.」這種路徑照舊。其他照原樣。"""
+        """工具的參數：開頭照抄了工具名稱或腳本路徑的（「find_file x .」「scripts/ls_cmd.py .」，名稱後面接「()」也算）拿掉那一段；照抄了欄位名稱「args:」
+        （或「args=」）的取最後一個後面的部分（_ARGS_LABEL；引號裡的不算），剩下的只有括號與引號（`""`、`]`、`()`、`[]`；待辦 #53：「docker_containers() [args: ]」
+        剩 `]` 被當成篩選的字、回沒有容器）就是不用參數、整段剛好被一對引號包住的拆掉那一對（_unwrapped）；「.」這種路徑照舊。最後拿掉結尾不成對的引號與逗號
+        （_tail_marks），只剩引號的是不用參數。其他照原樣。"""
         quoted = [m.span() for m in re.finditer(r'"[^"]*"|\'[^\']*\'', args)]      # 引號裡的「args:」是要搜的字，不算
         labels = [m for m in _ARGS_LABEL.finditer(args) if not any(s <= m.start() < e for s, e in quoted)]
         if labels:
             args = args[labels[-1].end():].strip()
-            return "" if re.fullmatch(r"[\s\[\](){}\"'`]*", args) else args
-        head, _, rest = args.strip().partition(" ")
-        script = self._script_of(tool) or ""
-        if head in (tool, f"{tool}.md") or (script and os.path.basename(head) == script):
-            return rest.strip()
-        return args
+            if re.fullmatch(r"[\s\[\](){}\"'`]*", args):
+                return ""
+            args = self._unwrapped(tool, args)
+        else:
+            head, _, rest = args.strip().partition(" ")
+            name = re.sub(r"\(\s*\)$", "", head)        # 「docker_containers()」：名稱後面接括號也是照抄的名稱（設計筆記 2.179）
+            script = self._script_of(tool) or ""
+            if name in (tool, f"{tool}.md") or (script and os.path.basename(name) == script):
+                args = rest.strip()
+        args = _tail_marks(args)
+        return "" if re.fullmatch(r"[\s\"'`,]*", args) else args
+
+    def _unwrapped(self, tool, args):
+        """拿掉「args:」之後整段剛好被一對引號包住（照抄了「args: '<整段參數>'」的寫法，整段變成一個參數；設計筆記 2.179）→ 拆掉那一對。單引號一律拆
+        （〈語法〉只用雙引號）；雙引號在〈語法〉本來就有加雙引號的參數的工具（search_text "<關鍵字>"、docker_runcmd [container_name] "<command>"）不拆——
+        那可能是要搜的一句話或一個指令。中間還有同一種引號的看不出是不是一對，不拆。"""
+        m = re.fullmatch(r"""(['"])(.*)\1""", args.strip(), re.S)
+        if not m or m.group(1) in m.group(2):
+            return args
+        if m.group(1) == '"' and any(re.search(r'"<[^<>"]+>"', row) for row in self._syntax_args(tool)):
+            return args
+        return m.group(2).strip()
 
     def _args_problem(self, tool, args):
         """工具表單的 args 寫法：整個是 JSON（物件或陣列）、照抄了〈語法〉的佔位符（<…>、[…]）、或可以不寫的部分填成單獨的「[]」→ 說明；

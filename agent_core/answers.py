@@ -161,12 +161,13 @@ def rows_from_archives(archives, path, first, last, cwd):
 
 
 def with_clock(text):
-    """原文裡 log 行的秒數（1795849921.630312398）照已知的寫法換算成時:分:秒（15:12:01.630、15:12:01），接在後面：推來的已知與手冊查到的行
-    寫時:分:秒，AI 照那種寫法寫時間，核對兩種都認（設計筆記 2.178）。換算跟 playbook.line_text 同一種（本機時區）。"""
+    """原文裡 log 行的秒數（1795849921.630312398）照已知的寫法換算成時:分:秒（15:12:01.630、15:12:01），也照原文的小數位數寫一次（15:12:01.630312398：
+    AI 有時照原文把小數寫到 9 位，設計筆記 2.179），接在後面：推來的已知與手冊查到的行寫時:分:秒，AI 照那種寫法寫時間，核對都認（設計筆記 2.178）。
+    換算跟 playbook.line_text 同一種（本機時區）。"""
     clocks = []
     for m in _EPOCH.finditer(text or ""):
         s = datetime.fromtimestamp(float(m.group())).strftime("%H:%M:%S.%f")[:-3]
-        clocks += [s, s[:8]]
+        clocks += [s, s[:8], f"{s[:8]}.{m.group().split('.')[1]}"]
     return (text or "") + ("\n" + " ".join(dict.fromkeys(clocks)) if clocks else "")
 
 

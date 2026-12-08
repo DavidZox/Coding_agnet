@@ -673,6 +673,23 @@ def main():
             assert not problems and params["path"]["value"] == "amr_07" and "of" not in params["path"], ("有預設值的路徑（要搜的範圍）不在這一項", params, problems)
             assert composite.path_of("x 的 amr_07 的 cam_driver", "amr_07") == ("amr_07/cam_driver", "amr_07 的 cam_driver"), "「x 的 <a> 的 <b>」也找得到"
 
+        def t_args_copied():
+            # 照抄的寫法程式清掉（設計筆記 2.179）：拿掉「args:」之後整段剛好被一對引號包住的拆掉——單引號一律拆
+            # （〈語法〉只用雙引號），雙引號在〈語法〉本來就有加雙引號的參數的工具（search_text "<關鍵字>"、docker_runcmd "<command>"）不拆，那可能是一句要搜的話或指令；
+            # 工具名稱後面接「()」也是照抄的名稱；結尾不成對的引號與逗號（「--running', 」）拿掉，只剩引號的是不用參數
+            sess = domain_session.DomainSession(agent, agent.domain_registry())
+            assert sess._own_args("docker_ctl", "docker_ctl args: 'logs nav2_test'") == "logs nav2_test", "單引號包住整段：拆"
+            assert sess._own_args("docker_runcmd", "docker_runcmd args: 'scratch_tools \"docker ps -a\"'") == 'scratch_tools "docker ps -a"', "裡面的雙引號照留"
+            assert sess._own_args("search_text", 'search_text args: "a b"') == '"a b"', "要搜的一句話：不拆"
+            assert sess._own_args("docker_runcmd", 'args: "ls /"') == '"ls /"', "指令本來就加雙引號：不拆"
+            assert sess._own_args("find_file", 'args: "docker" .') == '"docker" .' and sess._own_args("search_text", "args: \"a\" 'b'") == "\"a\" 'b'", \
+                "不是整段被一對引號包住：照舊"
+            assert sess._own_args("docker_containers", "docker_containers()") == "" and \
+                sess._own_args("docker_containers", "docker_containers() --running") == "--running", "工具名稱後面接括號"
+            assert sess._own_args("docker_containers", "--running', ") == "--running" and sess._own_args("docker_containers", "'''" + ", ") == "", \
+                "結尾不成對的引號與逗號"
+            assert sess._own_args("search_text", "\"it's\" pkg") == "\"it's\" pkg" and sess._own_args("search_text", '"a, b"') == '"a, b"', "引號裡的、成對的照舊"
+
         def t_form_tool():
             fake = FakeChat(main=[task("找 pkg 裡的 alpha 定義在哪", ["定義在哪"]), say("好")],
                             session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"),
@@ -708,7 +725,7 @@ def main():
             assert sess._own_args("docker_containers", "docker_containers() [args: ]") == "" and sess._own_args("docker_images", "args: ()") == "", \
                 "拿掉 args: 之後只剩括號與引號：不用參數（待辦 #53）"
             assert sess._own_args("list_dir", "args: ..") == ".." and sess._own_args("find_file", "args: * /") == "* /", "路徑的標點照舊"
-            assert sess._own_args("api_query", 'api_query rmf robots args: "rmf robots"') == '"rmf robots"'
+            assert sess._own_args("api_query", 'api_query rmf robots args: "rmf robots"') == "rmf robots", "包住整段的引號拆掉（t_args_copied）"
             assert sess._own_args("list_dir", "list_dir args: .") == "." and sess._own_args("list_dir", "args：pkg") == "pkg"
             assert sess._own_args("search_text", '"args:" launch') == '"args:" launch', "引號裡的照搜"
             assert sess._own_args("search_text", "search_text alpha pkg") == "alpha pkg"
@@ -1847,6 +1864,8 @@ def main():
                 f.write("[INFO] [1795849921.630312398] [x.event]: X_CAUSE robot=amr_07 code=e42\n"
                         "[INFO] [1795849922.000000000] [x.event]: X_STOP robot=amr_07\n")
             clock = lambda t: datetime.fromtimestamp(t).strftime("%H:%M:%S.%f")[:-3]
+            seen = answers.with_clock("[INFO] [1795849921.630312398] [x.event]: X_CAUSE")
+            assert f"{clock(1795849921.630312398)[:8]}.630312398" in seen and clock(1795849921.630312398) in seen, ("照原文的小數位數也換算（設計筆記 2.179）", seen)
             agent.current_cwd = d
             try:
                 push = {"event": f"{clock(1795849922.0)[:8]} x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
@@ -2289,6 +2308,7 @@ def main():
                          ("參數表單：原文沒有的搜尋字，要搜的範圍裡有才收（出處寫範圍）、範圍裡沒有的與自己選的檔名寫法照舊交回", t_scope),
                          ("參數表單：要讀的那一份只寫了上層、或上層與名稱寫在同一段，照原文的「<a> 的 <b>」找到剛好一份才換（找不到、好幾份照舊）", t_doc_of),
                          ("工具的參數表單：args 寫成 JSON、照抄佔位符、填「[]」的交回重填；說明不出現 \"\"、照抄的「args:」拿掉、api_query 每一行最多一個可以不寫的位置", t_form_tool),
+                         ("照抄的寫法程式清掉：包住整段的引號（〈語法〉本來就加雙引號的不拆）、工具名稱後面的「()」、結尾不成對的引號與逗號", t_args_copied),
                          ("模型的服務因為一直重複同一段中止：重試的提醒寫明原因（工具的表單：不用參數時留空）；表單兩次都沒填成回到選技能", t_repeat_abort),
                          ("有骨架的技能的彙整：程式照收據算的數量存成 #編號、總數照它寫就過核對", t_totals),
                          ("出處寫有骨架的技能的彙整：核對連同同一步的其他結果（名稱在節點的結果裡不交回、都沒有的照舊交回、不是彙整的 #編號只看那一份）", t_totals_sources),

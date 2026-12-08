@@ -1,0 +1,90 @@
+@startuml
+' 系統推來的事件（第 28 步）：程式先照排查手冊查，手冊查到原因時 AI 只照查到的回答、從建議裡選；手冊沒查到原因時列方向、一個一個交給領域 session。
+' 來源：agent_core/pushed.py、playbook.py、domain_session.py、answers.py 的模組說明；手冊在 skills_system/handbooks/<系統>.md；
+' 決定與量測在 docs/框架討論紀錄.md 第 2 節〈第 28 步〉、doc/設計筆記與已知限制.md 2.173～2.179、docs/手冊優先/。
+skinparam shadowing false
+skinparam defaultFontName "Microsoft JhengHei"
+skinparam ActivityFontSize 13
+skinparam ActivityDiamondFontSize 12
+skinparam NoteFontSize 12
+skinparam ArrowColor #555555
+
+title 系統推來的事件與排查手冊（2026-12-08）：先照預設的做法（手冊）查，行不通才交給 AI\n程式查到的事實（已知）每個方向都帶著、可以直接當出處；回覆由程式組\n藍＝程式做、橘＝模型做、綠＝程式核對、紫＝存檔／手冊
+
+|推的一邊（調度系統）|
+|程式（pushed.py、playbook.py）|
+|方向清單（獨立的模型 session）|
+|領域 session（模型）|
+|領域 session 的程式（domain_session.py、answers.py）|
+
+|推的一邊（調度系統）|
+start
+:推來一件事，先分好四樣：
+推來的那一行（事件代碼與欄位）、
+要查的一句「為什麼」、
+已知（系統自己的事件，附 檔名:行號）、
+其他附上的紀錄;
+
+|程式（pushed.py、playbook.py）|
+if (有要查的那一題？) then (沒有：系統自己說得完)
+  :回覆只有推來的那一行與已知（不叫模型）; <<#DAE8FC>>
+  stop
+else (有)
+endif
+:讀排查手冊（skills_system/handbooks/*.md：一個系統一份、
+一類事件一節，查法表＋建議表；playbook.parse）; <<#E1D5E7>>
+if (推來的事件代碼與欄位對上手冊的某一節？\n（playbook.matches）) then (對上)
+  :照查法表一列一列查（playbook.run_book）：
+  在資料夾的 log 裡取推來的那一刻之前的行；
+  後面的列可以接前面記下的值（原因在另一台車上也查得到）；
+  條件沒對上的列不查；沒查到的記「查過、沒有」; <<#DAE8FC>>
+  :查到的行照原文加進已知（附 檔名:行號），
+  其他附上的拿掉重複的行；
+  建議表挑出對得上的建議（都沒對上給「其他」）; <<#DAE8FC>>
+else (沒對上)
+endif
+
+if (手冊查到原因？\n（建議表有條件的那一列對上）) then (查到)
+  :不列方向：照要查的那一題交辦一次
+  （問題附手冊建議的做法）; <<#DAE8FC>>
+else (沒查到、或沒有對上的手冊)
+  |方向清單（獨立的模型 session）|
+  :只看推來的內容（含手冊查過的），
+  列出最多 DIRECTIONS_MAX 個還要查的方向：
+  問什麼、去哪裡查（存在 logs/plan_jobs/）; <<#FFE6CC>>
+  |程式（pushed.py、playbook.py）|
+  :照編號一個一個交辦，查到就停; <<#DAE8FC>>
+endif
+
+|領域 session 的程式（domain_session.py、answers.py）|
+repeat
+  :開一個新的領域 session：問題＝推來的那一行、要查的、
+  已知（含手冊查到的）、其他附上的、手冊的建議、這一次的方向；
+  要回答的項目＝那個問題（附出處）與「處理建議」; <<#DAE8FC>>
+  |領域 session（模型）|
+  :手冊查到原因時：照已知回答、從建議裡選一個寫理由；
+  沒查到時：選技能往下查（看了結果再選），最後回報; <<#FFE6CC>>
+  |領域 session 的程式（domain_session.py、answers.py）|
+  :核對回報：每一項都有答；出處可以是讀過的結果，
+  也可以直接引用程式給的行（已知與附上的紀錄，answers.given_rows）；
+  看過的行照原文認（收據沒記的前後幾行、再搜看到的）；
+  寫的事件代碼與欄位=值要在引用的那一行（answers.exact_facts）；
+  時間的兩種寫法都認（秒數換算成時:分:秒，answers.with_clock）；
+  沒過的交回修一次，附寫著它的那一行; <<#D5E8D4>>
+  |程式（pushed.py、playbook.py）|
+repeat while (這個方向查不到、還有下一個方向？) is (是：換下一個方向（重新開始，只帶已知）)
+->否（查到了，或方向用完）;
+
+:回覆由程式組（_pushed_reply）：推來的那一行、
+已知（照原文，含手冊查到的，模型改不掉也丟不掉）、
+要查的、查過的方向與結果、查到的那一個的每一項回答
+（附出處那一行的原文；沒過核對的標出來）; <<#DAE8FC>>
+:存檔：手冊對上哪一節、每一步查到什麼、
+交給 AI 的已知、每個方向的領域 session（logs/domain_jobs/）; <<#E1D5E7>>
+note right
+  建議只給人看：AI 不自己動手
+  （調度系統目前唯讀；會改狀態的動作一律經過確認關卡；
+  改與做的固定做法是待辦 #57）
+end note
+stop
+@enduml
