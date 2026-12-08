@@ -149,6 +149,14 @@ def steps_text(job):
     return "；".join(f"{st['skill']}（{st['how']}）→ {st['status']}" for st in job.get("steps") or []) or "沒有用技能"
 
 
+def direction_rows(previous):
+    """前面沒查到的方向（pushed.py 整理的經過：{n, question, steps, status_text, note, answer, lines}）→ 每一個方向一段（previous_direction）：
+    領域 session 第一則訊息的【前面的方向】與想方向的 AI 的【已經查過的方向】共用（框架討論紀錄第 4 節〈想方向的 AI 也帶著經過〉）。"""
+    return "\n".join(_s("previous_direction", n=p.get("n"), question=p.get("question") or "—", steps=p.get("steps") or "—",
+                        status=p.get("status_text") or "—", note=f"（{p['note']}）" if p.get("note") else "", answer=p.get("answer") or "—",
+                        lines="\n".join(f"  > {x}" for x in p.get("lines") or []) or "  —") for p in previous)
+
+
 def answered_items(job):
     """回報裡答到、而且過了核對的每一項：[(項目, 回答)]（主 session 依報告回答時核對有沒有漏了報告的編號與數字，orchestrator._answer_problems）。"""
     bad, items = set(job.get("problems") or {}), job.get("items") or []
@@ -958,9 +966,9 @@ class DomainSession:
         return "\n".join(lines)
 
     def cited_lines(self, job):
-        """每一項回答引用過、程式讀得到的行（沒通過核對的、查不到附的出處也算），寫成 given 的「檔案:行號　內容」→ 換方向時交給下一個方向，
+        """每一項回答引用過、程式讀得到的行（沒通過核對的、查不到附的出處也算；同一行只帶一次），寫成 given 的「檔案:行號　內容」→ 換方向時交給下一個方向，
         下一個方向可以直接當出處（pushed.py；框架討論紀錄第 4 節〈建議帶著 AI 去查與做 第 4 步〉）。"""
-        archives, out = self._archives(job), []
+        archives, out, given = self._archives(job), {}, dict(answers.given_lines(job.get("given")))
         for a in job.get("answers") or []:
             if not 1 <= a.get("item", 0) <= len(job["items"]):
                 continue
@@ -968,9 +976,9 @@ class DomainSession:
                 kind, rows, _, _ = self._cited(job, ref, archives)
                 for r in rows if kind == "line" else []:
                     head, _, body = r.partition("：")       # 對到的行寫成 檔案:行號：內容
-                    if f"{head}　{body}" not in out:
-                        out.append(f"{head}　{body}")
-        return out
+                    # 同一行只帶一次：工具讀到的原文（秒數）與程式給的寫法（時:分:秒）都對得到時，用程式給的（跟已知的寫法一樣）
+                    out.setdefault(head, given.get(head, body))
+        return [f"{h}　{b}" for h, b in out.items()]
 
     def answer_lines(self, job, problems=None):
         """每一項的回答（報告與系統推來的事件的回覆共用，pushed.py）：答到的附出處（#2: 595 列成對到的 檔案:行號）與那一行的原文、查不到的寫原因、
@@ -1064,10 +1072,7 @@ class DomainSession:
         items = "\n".join(f"{k}. {x}" for k, x in enumerate(job["items"], 1))
         prev = ""
         if job["previous"] and job.get("previous_kind") == "direction":     # 系統推來的事件前面沒查到的方向（pushed.py）
-            rows = [_s("previous_direction", n=p.get("n"), question=p.get("question") or "—", steps=p.get("steps") or "—",
-                       status=p.get("status_text") or "—", note=f"（{p['note']}）" if p.get("note") else "", answer=p.get("answer") or "—",
-                       lines="\n".join(f"  > {x}" for x in p.get("lines") or []) or "  —") for p in job["previous"]]
-            prev = _s("previous_directions", count=len(job["previous"]), directions="\n".join(rows))
+            prev = _s("previous_directions", count=len(job["previous"]), directions=direction_rows(job["previous"]))
         elif job["previous"]:
             rows = [_s("previous_attempt", n=p.get("n"), steps=p.get("steps") or "—", status=p.get("status_text") or "—",
                        note=f"（{p['note']}）" if p.get("note") else "") for p in job["previous"]]

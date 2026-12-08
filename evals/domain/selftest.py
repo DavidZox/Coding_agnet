@@ -39,7 +39,6 @@
 
     python3 evals/domain/selftest.py
 """
-import glob
 import json
 import os
 import re
@@ -1650,16 +1649,24 @@ def main():
             assert rec == [], rec
 
         def t_pushed_directions():
-            # 方向清單接在系統推來的事件上（框架討論紀錄第 2 節〈第 28 步：第 9 件量完之後（定案）〉，(甲)）：交辦之前乾淨的 session 列方向（存檔），程式照編號
-            # 一個一個交辦（子目標是那個方向、項目是方向的問題與處理建議、問題裡寫這一次查的方向），查到就停、查不到換下一個；回覆列查過的方向與結果
+            # 方向清單接在系統推來的事件上（框架討論紀錄第 2 節〈第 28 步：第 9 件量完之後（定案）〉，(甲)）：交辦之前乾淨的 session 想方向（存檔），程式交辦
+            # （子目標是那個方向、項目是方向的問題與處理建議、問題裡寫這一次查的方向），查到就停；回覆列查過的方向與結果。想方向一次想一個（第 4 節〈想方向的 AI
+            # 也帶著經過〉）：沒查到時附上前面所有方向的經過再想下一個（或想不到了），最多 DIRECTIONS_MAX 個，問題跟查過的一模一樣的不交辦
+            from agent_core.config import DIRECTIONS_MAX
             push = {"event": "00:00:05 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
                     "known": ["pkg/mod.py:1　00:00:01 [WARN] x.event：X_STOP robot=amr_07"], "facts": "【其他附上的】pkg/use.py 呼叫 alpha"}
             dirs = [{"question": "alpha 是不是改了", "where": "pkg/mod.py"}, {"question": "呼叫 alpha 的地方是不是改了", "where": "pkg/use.py"}]
-            fake = FakeChat(plan=[{"directions": dirs}])         # 領域 session 照預設：每一項都查不到
+            fake = FakeChat(plan=[{"directions": [dirs[0]]}, {"directions": [dirs[1]]}])   # 領域 session 照預設：每一項都查不到；第 3 次劇本沒寫＝想不到了
             ollama.chat = fake
             res = agent.investigate(push)
-            assert [c["role"] for c in fake.calls][0] == "plan" and not [c for c in fake.calls if c["role"] == "main"], "先列方向、不經過主 session"
+            assert [c["role"] for c in fake.calls][0] == "plan" and not [c for c in fake.calls if c["role"] == "main"], "先想方向、不經過主 session"
             assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, False), (2, False)], ("查不到換下一個", res["directions"])
+            plans = [c for c in fake.calls if c["role"] == "plan"]
+            asked_plan = [c["messages"][-1]["content"] for c in plans]
+            assert len(plans) == 3 and all(c["format"]["properties"]["directions"]["maxItems"] == 1 for c in plans), ("一次想一個；第 3 次想不到了", len(plans))
+            assert "【已經查過的方向】" not in asked_plan[0], asked_plan[0][-400:]
+            assert f"第 1 個方向：{dirs[0]['question']}" in asked_plan[1] and "查不到" in asked_plan[1] and "第 2 個方向" not in asked_plan[1], asked_plan[1][-700:]
+            assert f"第 1 個方向：{dirs[0]['question']}" in asked_plan[2] and f"第 2 個方向：{dirs[1]['question']}" in asked_plan[2], "帶著前面所有方向的經過"
             store = JobStore(os.path.join(tmp, "logs", "domain_jobs"))
             jobs = [store.load(d["job"]) for d in res["directions"]]
             assert [(j["goal"], j["items"]) for j in jobs] == [(d["question"], [f"{d['question']}（附出處）", "處理建議"]) for d in dirs], [j["items"] for j in jobs]
@@ -1667,16 +1674,29 @@ def main():
             assert any("【這一次查的方向】第 2 個：呼叫 alpha 的地方是不是改了（查：pkg/use.py）" in m for m in firsts), "問題裡寫這一次查的方向"
             assert "【查過的方向】\n1. alpha 是不是改了（查：pkg/mod.py）——查不到\n2. 呼叫 alpha 的地方是不是改了（查：pkg/use.py）——查不到" in res["reply"], res["reply"]
             assert f"- {push['known'][0]}" in res["reply"] and res["answers"] in res["reply"]
-            saved = json.load(open(sorted(glob.glob(os.path.join(tmp, "logs", "plan_jobs", "*", "job.json")))[-1], encoding="utf-8"))
-            assert saved["directions"] == dirs and saved["ask"] == push["ask"], saved
-            # 第 1 個方向查到：停，第 2 個不查
-            fake = FakeChat(plan=[{"directions": dirs}],
+            last_plan = lambda: json.load(open(os.path.join(tmp, "logs", "plan_jobs", res["plan"], "job.json"), encoding="utf-8"))
+            saved = last_plan()
+            assert saved["directions"] == dirs and saved["ask"] == push["ask"] and [r["why"] for r in saved["rounds"]] == [None, None, "想不到"], saved
+            # 想出來的問題跟查過的一模一樣：不交辦，當成想不到了
+            fake = FakeChat(plan=[{"directions": [dirs[0]]}, {"directions": [dirs[0]]}])
+            ollama.chat = fake
+            res = agent.investigate(push)
+            assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, False)] and [r["why"] for r in last_plan()["rounds"]] == [None, "一模一樣"], \
+                (res["directions"], last_plan()["rounds"])
+            # 一直想得出新的：交辦到 DIRECTIONS_MAX 個就停，不再想方向
+            fake = FakeChat(plan=[{"directions": [{"question": f"方向 {k}", "where": "pkg"}]} for k in range(DIRECTIONS_MAX + 2)])
+            ollama.chat = fake
+            res = agent.investigate(push)
+            assert len(res["directions"]) == DIRECTIONS_MAX and len([c for c in fake.calls if c["role"] == "plan"]) == DIRECTIONS_MAX, res["directions"]
+            # 第 1 個方向查到：停，不再想方向
+            fake = FakeChat(plan=[{"directions": [dirs[0]]}, {"directions": [dirs[1]]}],
                             session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"def alpha" pkg'),
                                      ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"]),
                                                            (2, "answered", "照舊使用 alpha", [])], reply="找到了")])
             ollama.chat = fake
             res = agent.investigate(push)
-            assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, True)], ("查到就停", res["directions"])
+            assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, True)] and len([c for c in fake.calls if c["role"] == "plan"]) == 1, \
+                ("查到就停", res["directions"])
             assert "1. alpha 是不是改了（查：pkg/mod.py）——查到" in res["reply"] and "定義在 pkg/mod.py 第 1 行" in res["reply"], res["reply"]
             # 列不出方向：照要查的那一題交辦，不列查過的方向
             fake = FakeChat()
@@ -2006,11 +2026,12 @@ def main():
             # 【前面的方向】（問什麼、用了哪些技能、結果與沒過的原因、回答的前幾句、引用過的行），引用過的行沒有用工具讀過也可以當出處（核對照樣看那一行）。
             # 以前每個方向是新的領域 session、從頭查（第 10 件遮掉：前兩個方向查到了、出處寫錯，第三個看不到）
             push = {"event": "00:00:05 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
-                    "known": ["x.log:1　00:00:01 [WARN] x.event：X_STOP robot=amr_07"], "facts": "【其他附上的】（沒有）"}
+                    "known": ["x.log:1　00:00:01 [WARN] x.event：X_STOP robot=amr_07", "pkg/use.py:5　00:00:09 return alpha(3)"],
+                    "facts": "【其他附上的】（沒有）"}
             dirs = [{"question": "alpha 回傳什麼", "where": "pkg/mod.py"}, {"question": "alpha 是不是改了", "where": "pkg/mod.py"}]
-            wrong = [(1, "answered", "alpha 回傳 x + 9137", ["pkg/mod.py:2"]), (2, "answered", "改回原本的寫法", [])]
-            fake = FakeChat(plan=[{"directions": dirs}],
-                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"return x" pkg'),
+            wrong = [(1, "answered", "alpha 回傳 x + 9137", ["pkg/mod.py:2", "pkg/use.py:5"]), (2, "answered", "改回原本的寫法", [])]
+            fake = FakeChat(plan=[{"directions": [dirs[0]]}, {"directions": [dirs[1]]}],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"return" pkg'),
                                      ds("report", answers=wrong, reply="找到了"), ds("report", answers=wrong, reply="找到了"),   # 第 1 個方向：數字寫錯，交回之後照舊
                                      ds("domains", domains=["repo_analysis"]),
                                      ds("report", answers=[(1, "answered", "alpha 回傳 x + 1", ["pkg/mod.py:2"]), (2, "answered", "照舊", [])], reply="找到了")])
@@ -2024,6 +2045,8 @@ def main():
             for want in ("【前面的方向】", f"第 1 個方向：{dirs[0]['question']}", "search_text", "答了，但沒通過核對", "alpha 回傳 x + 9137", line):
                 assert want in first, (want, first[-900:])
             assert line in two["given"] and not two.get("problems"), ("引用過的行可以直接當出處", two["given"], two.get("problems"))
+            # 經過裡同一行只帶一次：工具讀到的原文與已知裡的寫法（時:分:秒）都對得到時，用已知的寫法
+            assert [x for x in two["previous"][0]["lines"] if x.startswith("pkg/use.py:5")] == ["pkg/use.py:5　00:00:09 return alpha(3)"], two["previous"][0]["lines"]
             assert two["previous_kind"] == "direction" and two["attempt"] == 2, (two.get("previous_kind"), two.get("attempt"))
             assert "- 第 2 個方向（之前：第 1 個 答了，但沒通過核對）" in two["result"]["report"], two["result"]["report"][:500]
 

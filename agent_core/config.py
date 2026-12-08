@@ -215,8 +215,9 @@ REPLY_ARGS_CHARS = 2000
 DOMAIN_INDEX_NAME = "DOMAIN.md"
 # 交辦的結果（報告、要確認的事）的開頭：程式整理好的，不再交給提煉（protocol.is_exempt_result）
 DOMAIN_RESULT_HEAD = "[PASS] 🗺️ "
-# 系統推來的事件的方向清單（第 28 步，使用者的想法；框架討論紀錄第 2 節〈第 28 步：第 9 件量完之後（定案）〉）：交辦之前乾淨的 session 列出最多 DIRECTIONS_MAX
-# 個方向（附上的紀錄還沒回答的問題、要去哪裡查），程式照編號一個一個交辦（agent_core/pushed.py）；存檔在 logs/plan_jobs/
+# 系統推來的事件的方向清單（第 28 步，使用者的想法；框架討論紀錄第 2 節〈第 28 步：第 9 件量完之後（定案）〉）：交辦之前乾淨的 session 想一個方向
+# （附上的紀錄還沒回答的問題、要去哪裡查），沒查到時附上前面所有方向的經過再想下一個（第 4 節〈想方向的 AI 也帶著經過〉），最多交辦 DIRECTIONS_MAX 個
+# （agent_core/pushed.py）；存檔在 logs/plan_jobs/
 DIRECTIONS_MAX = 3
 DIRECTION_CHARS = 200
 PLAN_JOBS_DIRNAME = "plan_jobs"

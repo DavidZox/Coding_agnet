@@ -1,11 +1,11 @@
 """系統推來的事件（框架討論紀錄第 2 節〈第 28 步：調度系統先分好已知與要查的（定案）〉）：推的那一邊（例如調度系統）先分好——已知是系統自己的
 事件、程式找好的行；要查的是一句「為什麼」。不經過主 session。先照排查手冊查（agent_core/playbook.py；〈第 28 步：排查手冊的初稿（定案）〉）：
 對上的那一節查到的行照原文加進已知、其他附上的拿掉重複的行，問題附手冊建議的做法；手冊查到原因時不列方向，照要查的那一題交辦（AI 照已知回答、選建議）。
-手冊沒對上或沒查到原因時，乾淨的 session 列出要查的方向（附上的紀錄還沒回答的問題、要去哪裡查；〈第 28 步：第 9 件量完之後（定案）〉，使用者的方向清單），
-程式照編號一個一個交辦給領域 session（子目標是那個方向，項目是那個方向的問題與處理建議；附上的已知讓「建議」那一項不收查不到），查到就停、查不到換下一個——
-換的時候帶著前面方向的經過（框架討論紀錄第 4 節〈建議帶著 AI 去查與做 第 4 步〉：問什麼、技能、結果與沒過的原因、回答的前幾句、引用過的行，那幾行可以直接當出處）；
-列不出方向時照要查的那一題交辦。回覆由程式組——推來的那一行、已知（照原文，含手冊查到的）、查過的方向與結果、查到的那一個（都查不到時是最後一個）的
-每一項回答。沒有要查的那一題時不叫模型。
+手冊沒對上或沒查到原因時，乾淨的 session 想一個要查的方向（附上的紀錄還沒回答的問題、要去哪裡查；〈第 28 步：第 9 件量完之後（定案）〉，使用者的方向清單），
+程式交辦給領域 session（子目標是那個方向，項目是那個方向的問題與處理建議；附上的已知讓「建議」那一項不收查不到），查到就停；查不到時程式把前面所有方向的
+經過（問什麼、技能、結果與沒過的原因、回答的前幾句、引用過的行）附上再想下一個（框架討論紀錄第 4 節〈想方向的 AI 也帶著經過〉；想不到了、或跟查過的一模一樣就停），
+最多 DIRECTIONS_MAX 個；交辦下一個方向也帶著這份經過（〈建議帶著 AI 去查與做 第 4 步〉，引用過的行可以直接當出處）。列不出方向時照要查的那一題交辦。
+回覆由程式組——推來的那一行、已知（照原文，含手冊查到的）、查過的方向與結果、查到的那一個（都查不到時是最後一個）的每一項回答。沒有要查的那一題時不叫模型。
 手冊對上的那一節有「查（固定）」的建議時（框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉第 2 步），先讓 AI 一次選一個（或可以回答了、自己找），
 程式照選項查、查到的行加進已知，最多選 PICKS_MAX 次；說可以回答了、或手冊查到原因而查的都試過，照要查的那一題交辦一次；說自己找、或沒查到原因，列方向。
 """
@@ -59,8 +59,9 @@ class PushedMixin:
         chose = self._pick(push, book, looks) if looks else {"push": push, "tried": [], "choice": None, "job": None}
         push = chose["push"]
         answer_now = chose["choice"] == "answer" or (chose["choice"] != "own" and bool(book and book["settled"]))
-        plan = {"job": None, "directions": [], "error": None} if answer_now else self._plan(push)
-        listed = plan["directions"]
+        plan = None if answer_now else self._plan(push, [])
+        listed = bool(plan and plan["direction"])      # 有想出方向：問題寫這一次查的方向、回覆列查過的方向；沒有就照要查的那一題交辦一次
+        d = plan["direction"] if listed else {"question": push["ask"], "where": ""}
         base = _p("question", event=push["event"], ask=push["ask"], known="\n".join(push["known"]), facts=push["facts"])
         if book and book["advice"]:
             base += "\n\n" + _p("playbook_advice", advice="\n".join(f"- {a}" for a in book["advice"]))
@@ -68,7 +69,8 @@ class PushedMixin:
         allowed = "\n".join([push["event"], push["ask"]] + push["known"] + (book["advice"] if book else []))
         session = domain_session.DomainSession(self, self.domain_registry())
         job, asked, tried, trail = None, [], [], []
-        for n, d in enumerate(listed or [{"question": push["ask"], "where": ""}], 1):
+        while d:
+            n = len(tried) + 1
             items = [_p("item_ask", ask=d["question"]), _p("item_advice")]
             question = base + ("\n\n" + _p("direction", n=n, question=d["question"], where=d["where"]) if listed else "")
             # 已知與附上的紀錄裡附 檔名:行號 的行：沒有用工具讀過也可以當出處（提示說已知可以直接引用），核對照樣看那一行；前面的方向引用過的行也是
@@ -81,9 +83,11 @@ class PushedMixin:
                 job = session.resume(job["id"], approve=bool(answer and answer(what)))
             found = any(it == items[0] for it, _ in domain_session.answered_items(job or {}))
             tried.append({"n": n, "question": d["question"], "where": d["where"], "job": (job or {}).get("id"), "found": found})
-            if found:
+            if found or not listed or n >= DIRECTIONS_MAX:
                 break
             trail.append(_trail(session, n, d["question"], job))
+            plan = self._plan(push, trail, plan)       # 帶著前面所有方向的經過想下一個（想不到了、一模一樣是 None）
+            d = plan["direction"]
         rows = [f"【要查的】{push['ask']}"]
         if chose["tried"]:
             rows += ["【查過的建議】"] + [f"{t['id']} {t['say']}（{t['reason'] or '沒寫理由'}）——" + (f"查到 {t['found']} 行" if t["found"] else "沒有新的行")
@@ -91,7 +95,7 @@ class PushedMixin:
         if listed:
             rows += ["【查過的方向】"] + [f"{t['n']}. {t['question']}（查：{t['where']}）——{'查到' if t['found'] else '查不到'}" for t in tried]
         rows += session.answer_lines(job) if job else []
-        return {"reply": self._pushed_reply(push, rows), "answers": "\n".join(rows), "job": job, "asked": asked, "plan": plan["job"],
+        return {"reply": self._pushed_reply(push, rows), "answers": "\n".join(rows), "job": job, "asked": asked, "plan": plan and plan["job"],
                 "directions": tried, "playbook": book and {"titles": book["titles"], "settled": book["settled"], "steps": book["steps"]},
                 "known": push["known"], "picks": chose["tried"], "pick": chose["choice"], "pick_job": chose["job"]}
 
@@ -141,31 +145,36 @@ class PushedMixin:
             store.save({"id": jid, "kind": "pick", "ask": push["ask"], "tried": tried, "choice": choice})
         return {"push": push, "tried": tried, "choice": choice, "job": jid}
 
-    def _plan(self, push):
-        """乾淨的 session（只有 system 與推的內容）列出方向 → {job, directions: [{question, where}], error}；列不出來時是空的（照要查的那一題交辦）。
-        存在 logs/plan_jobs/<編號>/（job.json、calls.jsonl）。"""
+    def _plan(self, push, trail, plan=None):
+        """乾淨的 session（只有 system 與推的內容）想一個要查的方向；trail：前面沒查到的方向的經過（_trail），有的話附上、請它想一個不一樣的
+        （框架討論紀錄第 4 節〈想方向的 AI 也帶著經過〉）→ plan：{job, direction: {question, where} 或 None, directions: [到目前交辦的方向], rounds}。
+        想不到（directions 空的）、呼叫失敗、問題跟查過的方向一模一樣（程式擋）時 direction 是 None。同一件事的每一次想方向存在同一個
+        logs/plan_jobs/<編號>/（job.json：directions、rounds＝每一次想的與停的原因；calls.jsonl：每一次的 prompt 與原文）。"""
         store = JobStore(os.path.join(self.script_dir, "logs", PLAN_JOBS_DIRNAME))
-        jid = store.new_id()
-        system = _p("plan_system", max=DIRECTIONS_MAX)
-        user = _p("plan_user", event=push["event"], ask=push["ask"], known="\n".join(push["known"]), facts=push["facts"])
+        plan = plan or {"job": store.new_id(), "direction": None, "directions": [], "rounds": []}
+        system = _p("plan_system")
+        tried = _p("plan_tried", count=len(trail), directions=domain_session.direction_rows(trail)) if trail else ""
+        user = _p("plan_user", event=push["event"], ask=push["ask"], known="\n".join(push["known"]), facts=push["facts"], tried=tried)
         t0, raw, err = time.time(), "", None
         try:
-            res = self._timed_chat("plan", perf={"job": jid}, model=self.model,
+            res = self._timed_chat("plan", perf={"job": plan["job"]}, model=self.model,
                                    messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-                                   format=directions_schema(DIRECTIONS_MAX), options={"temperature": 0.2, "num_ctx": NUM_CTX}, think=False)
+                                   format=directions_schema(1), options={"temperature": 0.2, "num_ctx": NUM_CTX}, think=False)
             raw = (res["message"]["content"] or "").strip()
             data = json.loads(raw)
             if not isinstance(data, dict):
                 raise ValueError("回覆不是 JSON 物件")
-        except Exception as e:   # noqa: BLE001  列不出方向：照要查的那一題交辦（不擋）
+        except Exception as e:   # noqa: BLE001  想不出方向：第一次照要查的那一題交辦、之後不再換（不擋）
             data, err = {}, f"{type(e).__name__}: {e}"
-        rows = [d for d in data.get("directions") or [] if isinstance(d, dict) and " ".join(str(d.get("question") or "").split())]
-        directions = [{"question": " ".join(str(d["question"]).split()), "where": " ".join(str(d.get("where") or "").split())}
-                      for d in rows[:DIRECTIONS_MAX]]
-        store.append(jid, "calls.jsonl", {"role": "plan", "model": self.model, "system": system, "user": user, "response": raw, "error": err,
-                                          "ms": round((time.time() - t0) * 1000)})
-        store.save({"id": jid, "kind": "plan", "ask": push["ask"], "directions": directions, "error": err})
-        return {"job": jid, "directions": directions, "error": err}
+        rows = [x for x in data.get("directions") or [] if isinstance(x, dict) and " ".join(str(x.get("question") or "").split())]
+        d = {"question": " ".join(str(rows[0]["question"]).split()), "where": " ".join(str(rows[0].get("where") or "").split())} if rows else None
+        why = "呼叫失敗" if err else "想不到" if d is None else "一模一樣" if d["question"] in {t["question"] for t in trail} else None
+        store.append(plan["job"], "calls.jsonl", {"role": "plan", "model": self.model, "system": system, "user": user, "response": raw, "error": err,
+                                                  "ms": round((time.time() - t0) * 1000)})
+        plan = dict(plan, direction=None if why else d, directions=plan["directions"] + ([] if why else [d]),
+                    rounds=plan["rounds"] + [{"direction": d, "why": why, "error": err}])
+        store.save({"id": plan["job"], "kind": "plan", "ask": push["ask"], "directions": plan["directions"], "rounds": plan["rounds"]})
+        return plan
 
     @staticmethod
     def _pushed_reply(push, rows):
