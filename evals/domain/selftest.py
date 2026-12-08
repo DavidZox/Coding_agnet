@@ -1837,6 +1837,66 @@ def main():
             finally:
                 agent.current_cwd = tmp
 
+        def t_cite_clock():
+            # 時間的兩種寫法（設計筆記 2.178）：工具讀到的 log 行寫秒數（ROS 2 的 [1795849921.630…]），推來的已知寫時:分:秒；AI 照已知的寫法寫時間、引用工具讀到的那一行，
+            # 核對把那一行的秒數換算成時:分:秒（跟 playbook.line_text 同一種）一起比——以前在原文找不到「01.630」而交回
+            from datetime import datetime
+            d = os.path.join(tmp, "clock_logs")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "rosout.log"), "w", encoding="utf-8") as f:
+                f.write("[INFO] [1795849921.630312398] [x.event]: X_CAUSE robot=amr_07 code=e42\n"
+                        "[INFO] [1795849922.000000000] [x.event]: X_STOP robot=amr_07\n")
+            clock = lambda t: datetime.fromtimestamp(t).strftime("%H:%M:%S.%f")[:-3]
+            agent.current_cwd = d
+            try:
+                push = {"event": f"{clock(1795849922.0)[:8]} x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
+                        "known": [f"rosout.log:2　{clock(1795849922.0)} [INFO] x.event：X_STOP robot=amr_07"], "facts": "【其他】沒有附上別的紀錄"}
+                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"X_CAUSE" .'),
+                                         ds("report", answers=[(1, "answered", f"{clock(1795849921.630312398)} 先有 X_CAUSE code=e42", ["rosout.log:1"]),
+                                                               (2, "answered", "先處理 X_CAUSE 再復歸", [])], reply="找到了")])
+                ollama.chat = fake
+                res = agent.investigate(push)
+                sent = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "session"]
+                assert not any("在出處的那幾段裡找不到" in m for m in sent) and not res["job"].get("problems"), \
+                    ("照已知的寫法寫的時間：換算之後對得上就收", sent[-1][-600:])
+            finally:
+                agent.current_cwd = tmp
+
+        def t_cite_seen():
+            # 看得到的行都可以引用（設計筆記 2.178）：搜尋附的前後幾行（-C）收據沒記，AI 引用其中一行以前被當成對不到；那一行的原文出現在 AI 讀過的結果裡就算看過，
+            # 核對照樣看那一行（寫的事實不在那一行照樣交回）
+            d = os.path.join(tmp, "seen_logs")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "rosout.log"), "w", encoding="utf-8") as f:
+                f.write("[INFO] [100.000000000] [x.event]: X_OTHER robot=amr_09 mode=idle\n"
+                        "[INFO] [101.000000000] [x.event]: X_CAUSE robot=amr_07 code=e42\n"
+                        "[INFO] [102.000000000] [x.event]: X_STOP robot=amr_07\n"
+                        "[INFO] [103.000000000] [x.event]: X_DONE robot=amr_08 reason=cancelled\n")
+            agent.current_cwd = d
+            try:
+                push = {"event": "08:01:42 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
+                        "known": ["rosout.log:3　08:01:42.000 [INFO] x.event：X_STOP robot=amr_07"], "facts": "【其他】沒有附上別的紀錄"}
+                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"X_STOP" . -C 1'),
+                                         ds("report", answers=[(1, "answered", "停下來之前先有 X_CAUSE code=e42", ["rosout.log:2"]),
+                                                               (2, "answered", "先處理 X_CAUSE 再復歸", [])], reply="找到了")])
+                ollama.chat = fake
+                res = agent.investigate(push)
+                sent = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "session"]
+                assert not any("不在這個 session 的結果裡" in m for m in sent) and not res["job"].get("problems"), ("搜尋的前後幾行看到的行：收", sent[-1][-600:])
+                assert "> rosout.log:2：[INFO] [101.000000000] [x.event]: X_CAUSE" in res["answers"], ("回覆附那一行", res["answers"])
+
+                def wrong(messages):
+                    ref = "rosout.log:4" if "不在你引用的那幾行裡" in messages[-1]["content"] else "rosout.log:2"
+                    return ds("report", answers=[(1, "answered", "旁邊那一筆是 reason=cancelled", [ref]), (2, "answered", "看 amr_08", [])], reply="找到了")
+                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"X_STOP|X_DONE" . -C 1'),
+                                         wrong, wrong])
+                ollama.chat = fake
+                res = agent.investigate(push)
+                sent = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "session"]
+                assert any("「reason=cancelled」不在你引用的那幾行裡" in m for m in sent), ("寫的事實不在看過的那一行：照樣交回", sent[-1][-600:])
+            finally:
+                agent.current_cwd = tmp
+
         def t_context_dropped():
             # 背景與限制不是使用者的原話的由程式拿掉、不交回（框架討論紀錄第 33 輪的 V1）：填的「無」、自己整理的經過拿掉，交辦照收；job 只記原話的
             # 那幾則（領域 session 看不到背景與限制，第 36 輪）；拿掉的記在 job 與評測的紀錄。歸屬只算原話的：改寫的限制拿掉之後，那一段照樣算沒放進任何一欄
@@ -2258,6 +2318,8 @@ def main():
                           "引用的行裡沒有也交回", t_pushed_cite),
                          ("推來的事件裡程式給的行（已知與附上的紀錄，附 檔名:行號）沒有用工具讀過也可以當出處、回覆附那一行；核對照樣看引用的那一行，"
                           "照原文寫的欄位=值在附上的行裡、引用的行裡沒有的交回並附寫著它的那一行", t_pushed_given),
+                         ("時間的兩種寫法：工具讀到的行寫秒數、AI 照已知寫時:分:秒，核對把秒數換算之後一起比", t_cite_clock),
+                         ("看得到的行都可以引用：搜尋的前後幾行（收據沒記）的原文出現在讀過的結果裡就算看過；寫的事實不在那一行照樣交回", t_cite_seen),
                          ("每一句都要有歸屬：「。」結尾的句子漏了，一輪的第一次交辦交回一次、補上就過、交回過照收、之後的交辦不核對（「?」在字中間的不算句尾；問句由程式放進項目）", t_cover),
                          ("交辦帶前文：附上一句與當時的回覆、算可以抄的原文、錨點帶使用者前面的話；第一句沒有前文", t_context),
                          ("交辦帶前文：長的存檔並照錨點提煉", t_context_long),

@@ -7,6 +7,7 @@ import difflib
 import json
 import os
 import re
+from datetime import datetime
 
 from skills_system.scripts import _results_common
 
@@ -33,6 +34,9 @@ ADVICE = re.compile(r"建議|[要該]怎麼處理|應該怎麼|怎麼辦|對策"
 # 使用者這一則列的編號項目（「1. 原因 2. 處理建議」）：編號在行首或空白、標點後面，後面不接數字（0.37、22.100 不算）
 _NUMBERED = re.compile(r"(?:^|(?<=[\s：:，,。；;（(]))(\d{1,2})[.．、](?!\d)[ \t]*")
 # 編號（dropped）：英數字用 - 或 _ 接起來的一段，最後一段有數字（XX-F23-B04、WP_0815、amr_07）；路徑與檔名裡的不算（前面接 / .、後面接 .副檔名）
+# log 行的秒數（ROS 2 的 [1795849921.630312398]）：AI 照已知的寫法寫成時:分:秒，核對兩種都認（with_clock，設計筆記 2.178）
+_EPOCH = re.compile(r"(?<![\d.])1\d{9}\.\d{3,9}(?!\d)")
+_SEEN_MIN = 16      # 收據沒記的行，原文出現在讀過的結果裡就算看過（設計筆記 2.178）：太短的行（「}」、「return x」）到處都有，不算
 _KEPT_ID = re.compile(r"(?<![A-Za-z0-9_./-])[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+(?![A-Za-z0-9_-]|\.[A-Za-z0-9])")
 
 
@@ -116,8 +120,9 @@ def span(match):
 
 def rows_from_archives(archives, path, first, last, cwd):
     """這幾份存檔（工具結果的 .md）的收據裡有沒有 path:first～last（search_text 命中的行、view_file 看的那一段、code_ast_reader 的定義與
-    呼叫）→ (那幾行（程式從檔案讀，寫成 檔案:行號：內容）, 那幾份存檔的原文)。路徑的結尾一樣就算。"""
-    rows, texts, cache = [], [], {}
+    呼叫）→ (那幾行（程式從檔案讀，寫成 檔案:行號：內容）, 那幾份存檔的原文)。路徑的結尾一樣就算。收據沒記的行（搜尋附的前後幾行、在結果裡
+    再搜看到的），那一行的原文（至少 _SEEN_MIN 個字）出現在這幾份存檔裡也算看過（設計筆記 2.178）：檔案是收據裡路徑對得上的、或 cwd 底下的那一份。"""
+    rows, texts, cache, seen, files = [], [], {}, set(), []
     for archive in archives:
         receipt = load_json(archive[:-3] + ".receipt.json")
         hits = []
@@ -125,6 +130,7 @@ def rows_from_archives(archives, path, first, last, cwd):
             p = str(it.get("path") or "")
             if not (p == path or p.endswith("/" + path)):
                 continue
+            files.append(p)
             if isinstance(it.get("line"), int) and first <= it["line"] <= last:
                 hits.append((p, it["line"]))
             elif isinstance(it.get("from"), int) and isinstance(it.get("to"), int):
@@ -133,9 +139,35 @@ def rows_from_archives(archives, path, first, last, cwd):
             text = line_of(p, n, cache)
             if text is not None:
                 rows.append(f"{rel(p, cwd)}:{n}：{text}")
+                seen.add(n)
         if hits:
             texts.append(read(archive))
+    own = os.path.join(os.path.abspath(cwd or "."), path)
+    files = list(dict.fromkeys(files + ([own] if os.path.isfile(own) else [])))
+    bodies = {}
+    for n in range(first, last + 1):
+        if n in seen:
+            continue
+        for p in files:
+            text = line_of(p, n, cache)
+            if not text or len(text) < _SEEN_MIN:
+                continue
+            where = [a for a in archives if text in bodies.setdefault(a, read(a))]
+            if where:
+                rows.append(f"{rel(p, cwd)}:{n}：{text}")
+                texts += [bodies[a] for a in where if bodies[a] not in texts]
+                break
     return rows, texts
+
+
+def with_clock(text):
+    """原文裡 log 行的秒數（1795849921.630312398）照已知的寫法換算成時:分:秒（15:12:01.630、15:12:01），接在後面：推來的已知與手冊查到的行
+    寫時:分:秒，AI 照那種寫法寫時間，核對兩種都認（設計筆記 2.178）。換算跟 playbook.line_text 同一種（本機時區）。"""
+    clocks = []
+    for m in _EPOCH.finditer(text or ""):
+        s = datetime.fromtimestamp(float(m.group())).strftime("%H:%M:%S.%f")[:-3]
+        clocks += [s, s[:8]]
+    return (text or "") + ("\n" + " ".join(dict.fromkeys(clocks)) if clocks else "")
 
 
 def given_lines(lines):
@@ -361,7 +393,7 @@ def answer_problems(items, answers, cited, allowed, source, unknown=None, known=
                 lines += nums
             said = _located(a["text"], cited, evidence, lines, rows)
             if len(evidence) > len(a["refs"]) and not advice:
-                text = "\n".join(evidence)
+                text = with_clock("\n".join(evidence))      # 秒數也換算成時:分:秒（設計筆記 2.178）
                 bad = missing_tokens(said, text, source, allowed, refs=lines)
                 if bad:
                     close = near(bad, text)
