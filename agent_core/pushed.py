@@ -19,7 +19,7 @@ import time
 
 from . import answers, domain_session, playbook, prompt_files
 from .config import (DEEPER_MAX, DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, NUM_CTX, OWN_LOG_LINES, OWN_LOGS_MAX, PICKS_MAX,
-                     PLAN_JOBS_DIRNAME, UNREAD_FILES_MAX)
+                     PLAN_JOBS_DIRNAME, PUSHED_SETTLED_MODEL, UNREAD_FILES_MAX)
 from .jobstore import JobStore
 from .schemas import directions_schema, pick_schema
 
@@ -56,11 +56,12 @@ class PushedMixin:
         最後用的那一個；沒有叫是 None）,
         "asked": [停下來問過的], "plan": 方向清單的存檔編號, "directions": [{n, question, where, job, found}],
         "playbook": 對上的手冊（{titles, settled, steps}；沒有對上的是 None）, "known": 交給 AI 的已知（推來的加上手冊查到的、選的查查到的）,
-        "picks": 選的查（{id, say, reason, found}）, "pick": 選完怎麼走（answer、own；選的查都試過或到上限是 None）, "pick_job": 選的存檔編號}。"""
+        "picks": 選的查（{id, say, reason, found}）, "pick": 選完怎麼走（answer、own；選的查都試過或到上限是 None）, "pick_job": 選的存檔編號,
+        "session_model": 領域 session 用的模型（照情境切換，#65；沒有要查的那一題是 None）}。"""
         self.begin_turn()
         if not push.get("ask"):
             return {"reply": self._pushed_reply(push, []), "answers": "", "job": None, "asked": [], "plan": None, "directions": [],
-                    "playbook": None, "known": push["known"], "picks": [], "pick": None, "pick_job": None}
+                    "playbook": None, "known": push["known"], "picks": [], "pick": None, "pick_job": None, "session_model": None}
         book = playbook.run(push, self.current_cwd, self.base_path)
         if book:      # 手冊查到的照原文加進已知（程式查的事實），其他附上的拿掉重複的行
             push = dict(push, known=push["known"] + book["lines"], facts=book["facts"])
@@ -76,7 +77,8 @@ class PushedMixin:
             base += "\n\n" + _p("playbook_advice", advice="\n".join(f"- {a}" for a in book["advice"]))
         # 回答的核對裡本來就有的字：推來的那一行、要查的、已知（程式給的事實，含手冊查到的）與手冊的建議；附上的紀錄不算，寫到要在引用的行裡
         allowed = "\n".join([push["event"], push["ask"]] + push["known"] + (book["advice"] if book else []))
-        session = domain_session.DomainSession(self, self.domain_registry())
+        # 照情境切換模型（#65）：手冊查到原因、照要查的那一題交辦一次的，用設定的模型（空的照舊）；要列方向、AI 自己找的用主模型
+        session = domain_session.DomainSession(self, self.domain_registry(), model=PUSHED_SETTLED_MODEL if answer_now else None)
         job, asked, tried, trail, got, deeper_left = None, [], [], [], [], DEEPER_MAX
         seen = {os.path.basename(h.rsplit(":", 1)[0]) for h, _ in answers.given_lines(push["known"] + push["facts"].split("\n"))}   # 讀過的紀錄檔
         while d:
@@ -122,7 +124,7 @@ class PushedMixin:
         job = (got or [job])[-1]
         return {"reply": self._pushed_reply(push, rows), "answers": "\n".join(rows), "job": job, "asked": asked, "plan": plan and plan["job"],
                 "directions": tried, "playbook": book and {"titles": book["titles"], "settled": book["settled"], "steps": book["steps"]},
-                "known": push["known"], "picks": chose["tried"], "pick": chose["choice"], "pick_job": chose["job"]}
+                "known": push["known"], "picks": chose["tried"], "pick": chose["choice"], "pick_job": chose["job"], "session_model": session.model}
 
     def _pick(self, push, book, looks):
         """手冊有「查（固定）」的建議：每次選之前程式先照每個還沒查的試查（playbook.look，跳過已經在已知裡的行），只給有新行的（寫明幾行）；

@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 第 28 步：旁觀模式的演練第一輪（2026-12-11）：自我測試 `--save-baseline <20261211_072348_phase_check> --only domain_selftest,rehearsal_selftest`（domain 73：加了 t_pushed_switch——照情境切換模型；rehearsal 3：新的一組——重播的推的內容跟評測的逐字相同、例行警告不推、值班的人的判定與總表）
 - 第 28 步：程式補看對象自己的紀錄（2026-12-10）：自我測試 `--save-baseline <20261210_225438_phase_check> --only domain_selftest`（72：加了 t_pushed_own_logs——回答提到的對象自己的 log 還沒讀過的，程式讀推來那一刻之前的最後幾行放進經過；想方向的那一則列出還沒讀過的紀錄檔）
 - 第 28 步：停在機制這一層（2026-12-10）：自我測試 `--save-baseline <20261210_183859_phase_check> --only domain_selftest`（71：加了 t_pushed_deeper——方向查到之後想方向的 AI 看了查到的回答再決定；t_pushed_directions 改成查到之後問一次、說到原因就停）
 - 第 28 步：手冊新增節（2026-12-08）：自我測試 `--save-baseline <20261208_215729_phase_check> --only incidents_selftest`（11：加了 t_handbook_groups——題目的分組照手冊核對，保留組一律對不上；t_events 改成多收的只能是手冊用到的代碼）

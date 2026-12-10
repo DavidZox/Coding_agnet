@@ -20,9 +20,9 @@
   "total": 9
  },
  "domain_selftest": {
-  "label": "第 28 步程式補看對象自己的紀錄（2026-12-10）",
-  "passed": 72,
-  "total": 72
+  "label": "第 28 步旁觀模式的演練（重播工具、照情境切換模型）（2026-12-11）",
+  "passed": 73,
+  "total": 73
  },
  "edg_selftest": {
   "label": "第 58 輪（續）（第 1 級修正拿掉整個包在一對引號裡的新參數的引號）（2026-11-30）",
@@ -48,6 +48,11 @@
   "label": "評測 worker 的可用範圍（t_worker_fs_root）、沒回應的寫法補「收不到」「publisher 0 個」（2026-12-03）",
   "passed": 19,
   "total": 19
+ },
+ "rehearsal_selftest": {
+  "label": "第 28 步旁觀模式的演練（重播工具、照情境切換模型）（2026-12-11）",
+  "passed": 3,
+  "total": 3
  },
  "repo_selftest": {
   "label": "第 18 步（分級的題目）（2026-12-01）",
