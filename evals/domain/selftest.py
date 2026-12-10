@@ -2051,6 +2051,56 @@ def main():
             assert two["previous_kind"] == "direction" and two["attempt"] == 2, (two.get("previous_kind"), two.get("attempt"))
             assert "- 第 2 個方向（之前：第 1 個 答了，但沒通過核對）" in two["result"]["report"], two["result"]["report"][:500]
 
+        def t_pushed_own_logs():
+            # 程式補看對象自己的紀錄（框架討論紀錄第 4 節〈沒去看另一個對象自己的紀錄〉）：方向查完、還要再想方向時，回答提到的對象（帶數字的名稱）在資料夾裡
+            # 有自己的 log（檔名寫著它）、這幾個方向都還沒讀過的，程式讀推來那一刻之前的最後 OWN_LOG_LINES 行放進經過（可以直接當出處）；想方向的那一則列出
+            # 還沒有方向讀過的紀錄檔。以前回答提到另一台車、它自己的 log 卻沒人去看（第 18 件）
+            from agent_core import playbook
+            from agent_core.config import OWN_LOG_LINES
+            d = os.path.join(tmp, "own_logs")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "rosout.log"), "w", encoding="utf-8") as f:
+                f.write("[INFO] [100.000000000] [x.event]: X_WAIT robot=amr_07 other=amr_09\n"
+                        "[INFO] [102.000000000] [x.event]: X_STOP robot=amr_07\n")
+            with open(os.path.join(d, "robot_amr_09.log"), "w", encoding="utf-8") as f:
+                f.write("".join(f"[INFO] [{80 + k}.000000000] [task_agent]: 前進中（{k}）\n" for k in range(OWN_LOG_LINES + 2))
+                        + "[WARN] [101.000000000] [task_agent]: amr_09 前方有東西，停車等候\n[INFO] [105.000000000] [task_agent]: 繼續前進\n")
+            with open(os.path.join(d, "robot_amr_05.log"), "w", encoding="utf-8") as f:
+                f.write("[INFO] [90.000000000] [task_agent]: 待命中\n")
+            agent.current_cwd = d
+            try:
+                push = {"event": "08:01:42 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
+                        "known": ["rosout.log:2　08:01:42.000 [INFO] x.event：X_STOP robot=amr_07"], "facts": "【其他附上的】（沒有）"}
+                d1, d2 = {"question": "amr_07 在等誰", "where": "rosout.log"}, {"question": "amr_09 為什麼沒過去", "where": "amr_09 的紀錄"}
+                cause = "robot_amr_09.log:" + str(OWN_LOG_LINES + 3)
+
+                def act(messages):       # 照對話決定（第幾個方向、在哪一步）：程式交回幾次都一樣
+                    if "先選領域" in messages[-1]["content"] or "還沒選領域" in messages[-1]["content"]:
+                        return ds("domains", domains=["repo_analysis"])
+                    if "【這一次查的方向】第 2 個" in messages[1]["content"]:
+                        return ds("report", answers=[(1, "answered", "amr_09 前方有東西、停車等候，沒過去", [cause]),
+                                                     (2, "answered", "清掉 amr_09 前方的東西", [])], reply="找到了")
+                    return ds("report", answers=[(1, "not_found", "amr_07 在等 amr_09 讓路，查不到 amr_09 為什麼沒過去", []),
+                                                 (2, "answered", "先看 amr_09 的狀態", [])], reply="查不到")
+                fake = FakeChat(plan=[{"directions": [d1]}, {"directions": [d2]}], session=[act] * 12)
+                ollama.chat = fake
+                res = agent.investigate(push)
+                assert [(x["n"], x["found"]) for x in res["directions"]] == [(1, False), (2, True)], ("補看的行可以直接當出處", res["directions"])
+                store = JobStore(os.path.join(tmp, "logs", "domain_jobs"))
+                two = store.load(res["directions"][1]["job"])
+                looked = two["previous"][0].get("looked") or []
+                assert len(looked) == OWN_LOG_LINES and looked[-1].startswith(cause + "　") and "繼續前進" not in " ".join(looked), \
+                    ("推來那一刻之前的最後 N 行", looked[-3:])
+                assert all(x in two["given"] for x in looked) and "程式補看" in two["messages"][0]["content"], two["messages"][0]["content"][-700:]
+                plans = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "plan"]
+                assert "前方有東西，停車等候" in plans[1] and "robot_amr_05.log" in plans[1] and "robot_amr_09.log（" not in plans[1], plans[1][-900:]
+                # 讀過的不補看、沒提到的對象不補看、最多 limit 份
+                assert playbook.own_logs(d, "等 amr_09", push, {"robot_amr_09.log"}, OWN_LOG_LINES, 3) == []
+                assert [fn for fn, _ in playbook.own_logs(d, "等 amr_09 與 amr_05", push, set(), OWN_LOG_LINES, 1)] == ["robot_amr_05.log"]
+                assert playbook.own_logs(d, "等 amr_07 讓路", push, set(), OWN_LOG_LINES, 3) == []
+            finally:
+                agent.current_cwd = tmp
+
         def t_pushed_deeper():
             # 停在機制這一層（框架討論紀錄第 4 節〈停在機制這一層〉）：一個方向查到、還沒到上限時，想方向的 AI 看了查到的回答再決定——說到原因就停，
             # 還沒說到就往下一層（帶著前面所有方向的經過）；回覆放每一個查到的方向的回答，往下一層沒查到時保留前面查到的（以前查到就停，停在機制那一層）
@@ -2595,6 +2645,8 @@ def main():
                           "照原文寫的欄位=值在附上的行裡、引用的行裡沒有的交回並附寫著它的那一行", t_pushed_given),
                          ("換方向時帶著經過：沒查到的方向整理成一筆經過交給下一個方向（第一則訊息的【前面的方向】：問什麼、技能、結果與沒過的原因、"
                           "回答的前幾句、引用過的行），引用過的行沒有用工具讀過也可以當出處；報告寫第幾個方向", t_pushed_trail),
+                         ("程式補看對象自己的紀錄：回答提到的對象有自己的 log、還沒讀過的，程式讀推來那一刻之前的最後幾行放進經過（可以直接當出處、最多幾份）；"
+                          "想方向的那一則列出還沒有方向讀過的紀錄檔", t_pushed_own_logs),
                          ("停在機制這一層：方向查到之後想方向的 AI 看了查到的回答再決定——說到原因就停、還沒說到就往下一層（帶著經過）；"
                           "回覆放每一個查到的方向的回答，往下一層沒查到時保留前面查到的", t_pushed_deeper),
                          ("時間的兩種寫法：工具讀到的行寫秒數、AI 照已知寫時:分:秒，核對把秒數換算之後一起比", t_cite_clock),

@@ -6,6 +6,8 @@
 經過（問什麼、技能、結果與沒過的原因、回答的前幾句、引用過的行）附上再想下一個（框架討論紀錄第 4 節〈想方向的 AI 也帶著經過〉；想不到了、或跟查過的一模一樣就停），
 最多 DIRECTIONS_MAX 個；交辦下一個方向也帶著這份經過（〈建議帶著 AI 去查與做 第 4 步〉，引用過的行可以直接當出處）。列不出方向時照要查的那一題交辦。
 方向查到、還沒到上限時，查到的回答也加進經過、再問想方向的 AI 一次（〈停在機制這一層〉）：說到原因就停，只把推來的事件或事情怎麼發生的換句話說就往下一層。
+再想方向之前，回答提到的對象在資料夾裡自己的 log、這幾個方向都還沒讀過的，程式讀推來那一刻之前的最後幾行放進經過（可以直接當出處），想方向的那一則另外列出
+還沒有方向讀過的紀錄檔（〈沒去看另一個對象自己的紀錄〉）。
 回覆由程式組——推來的那一行、已知（照原文，含手冊查到的）、查過的方向與結果、查到的每一個方向（都查不到時是最後一個）的每一項回答。沒有要查的那一題時不叫模型。
 手冊對上的那一節有「查（固定）」的建議時（框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉第 2 步），先讓 AI 一次選一個（或可以回答了、自己找），
 程式照選項查、查到的行加進已知，最多選 PICKS_MAX 次；說可以回答了、或手冊查到原因而查的都試過，照要查的那一題交辦一次；說自己找、或沒查到原因，列方向。
@@ -14,8 +16,9 @@ import json
 import os
 import time
 
-from . import domain_session, playbook, prompt_files
-from .config import DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, NUM_CTX, PICKS_MAX, PLAN_JOBS_DIRNAME
+from . import answers, domain_session, playbook, prompt_files
+from .config import (DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, NUM_CTX, OWN_LOG_LINES, OWN_LOGS_MAX, PICKS_MAX,
+                     PLAN_JOBS_DIRNAME, UNREAD_FILES_MAX)
 from .jobstore import JobStore
 from .schemas import directions_schema, pick_schema
 
@@ -74,12 +77,13 @@ class PushedMixin:
         allowed = "\n".join([push["event"], push["ask"]] + push["known"] + (book["advice"] if book else []))
         session = domain_session.DomainSession(self, self.domain_registry())
         job, asked, tried, trail, got = None, [], [], [], []
+        seen = {os.path.basename(h.rsplit(":", 1)[0]) for h, _ in answers.given_lines(push["known"] + push["facts"].split("\n"))}   # 讀過的紀錄檔
         while d:
             n = len(tried) + 1
             items = [_p("item_ask", ask=d["question"]), _p("item_advice")]
             question = base + ("\n\n" + _p("direction", n=n, question=d["question"], where=d["where"]) if listed else "")
             # 已知與附上的紀錄裡附 檔名:行號 的行：沒有用工具讀過也可以當出處（提示說已知可以直接引用），核對照樣看那一行；前面的方向引用過的行也是
-            given = list(dict.fromkeys(push["known"] + push["facts"].split("\n") + [x for t in trail for x in t["lines"]]))
+            given = list(dict.fromkeys(push["known"] + push["facts"].split("\n") + [x for t in trail for x in t["lines"] + t["looked"]]))
             job = session.start(question, d["question"], items, previous=list(trail), previous_kind="direction", attempt=n,
                                 known=push["known"], allowed=allowed, given=given)
             while job and job["status"] == "need_user":
@@ -89,11 +93,18 @@ class PushedMixin:
             found = any(it == items[0] for it, _ in domain_session.answered_items(job or {}))
             tried.append({"n": n, "question": d["question"], "where": d["where"], "job": (job or {}).get("id"), "found": found})
             got += [job] if found else []
+            seen |= session.read_files(job) if job else set()
             if not listed or n >= DIRECTIONS_MAX:
                 break
-            trail.append(_trail(session, n, d["question"], job))
+            entry = dict(_trail(session, n, d["question"], job), looked=[])
+            # 回答提到的對象自己的 log、還沒讀過的：程式讀推來那一刻之前的最後幾行放進經過（〈沒去看另一個對象自己的紀錄〉）
+            said = " ".join(str(a.get("text") or "") for a in (job or {}).get("answers") or [])
+            for fn, rows in playbook.own_logs(self.current_cwd, said, push, seen, OWN_LOG_LINES, OWN_LOGS_MAX):
+                seen.add(fn)
+                entry["looked"] += rows
+            trail.append(entry)
             # 帶著前面所有方向的經過想下一個：沒查到的想一個不一樣的；查到的看它說到原因沒有（〈停在機制這一層〉），說到了就停、還沒說到往下一層
-            plan = self._plan(push, trail, plan, deeper=found)
+            plan = self._plan(push, trail, plan, deeper=found, unread=playbook.unread_files(self.current_cwd, seen, UNREAD_FILES_MAX))
             d = plan["direction"]
         rows = [f"【要查的】{push['ask']}"]
         if chose["tried"]:
@@ -157,16 +168,18 @@ class PushedMixin:
             store.save({"id": jid, "kind": "pick", "ask": push["ask"], "tried": tried, "choice": choice})
         return {"push": push, "tried": tried, "choice": choice, "job": jid}
 
-    def _plan(self, push, trail, plan=None, deeper=False):
+    def _plan(self, push, trail, plan=None, deeper=False, unread=()):
         """乾淨的 session（只有 system 與推的內容）想一個要查的方向；trail：前面查過的方向的經過（_trail），有的話附上、請它想一個不一樣的
         （框架討論紀錄第 4 節〈想方向的 AI 也帶著經過〉）；deeper：最後一個方向查到了——請它看那個回答說到原因沒有，說到了讓 directions 空的（停）、
-        還沒說到就想一個往下一層的方向（〈停在機制這一層〉）→ plan：{job, direction: {question, where} 或 None, directions: [到目前交辦的方向], rounds}。
+        還沒說到就想一個往下一層的方向（〈停在機制這一層〉）；unread：[(檔名, 行數)] 還沒有方向讀過的紀錄檔，列給它參考（〈沒去看另一個對象自己的紀錄〉）→ plan：{job, direction: {question, where} 或 None, directions: [到目前交辦的方向], rounds}。
         想不到或說到原因（directions 空的）、呼叫失敗、問題跟查過的方向一模一樣（程式擋）時 direction 是 None。同一件事的每一次想方向存在同一個
         logs/plan_jobs/<編號>/（job.json：directions、rounds＝每一次想的與停的原因；calls.jsonl：每一次的 prompt 與原文）。"""
         store = JobStore(os.path.join(self.script_dir, "logs", PLAN_JOBS_DIRNAME))
         plan = plan or {"job": store.new_id(), "direction": None, "directions": [], "rounds": []}
         system = _p("plan_system")
         tried = _p("plan_deeper" if deeper else "plan_tried", count=len(trail), directions=domain_session.direction_rows(trail)) if trail else ""
+        if unread:
+            tried += _p("plan_unread", files="\n".join(f"- {fn}（{k} 行）" for fn, k in unread))
         user = _p("plan_user", event=push["event"], ask=push["ask"], known="\n".join(push["known"]), facts=push["facts"], tried=tried)
         t0, raw, err = time.time(), "", None
         try:

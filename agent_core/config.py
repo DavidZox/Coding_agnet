@@ -229,6 +229,11 @@ PICK_REASON_CHARS = 200
 # 回答的前 DIRECTION_TRAIL_CHARS 個字、引用過的行最多 DIRECTION_TRAIL_LINES 行（那幾行下一個方向可以直接當出處）
 DIRECTION_TRAIL_CHARS = 300
 DIRECTION_TRAIL_LINES = 8
+# 程式補看對象自己的紀錄（框架討論紀錄第 4 節〈沒去看另一個對象自己的紀錄〉）：方向查完、還要再想方向時，回答提到的對象在資料夾裡自己的 log、還沒讀過的，
+# 程式讀推來那一刻之前的最後 OWN_LOG_LINES 行放進經過，一次最多 OWN_LOGS_MAX 份；想方向的那一則列出還沒有方向讀過的紀錄檔，最多 UNREAD_FILES_MAX 份
+OWN_LOG_LINES = 15
+OWN_LOGS_MAX = 3
+UNREAD_FILES_MAX = 10
 # 排查手冊（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：推來的事件先照手冊查（agent_core/playbook.py），手冊放在技能書底下的這個資料夾
 # （skills_system/<這個>/<系統>.md，一個系統一份、人看得懂的表格）
 HANDBOOKS_DIRNAME = "handbooks"

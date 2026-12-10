@@ -150,11 +150,14 @@ def steps_text(job):
 
 
 def direction_rows(previous):
-    """前面沒查到的方向（pushed.py 整理的經過：{n, question, steps, status_text, note, answer, lines}）→ 每一個方向一段（previous_direction）：
+    """前面查過的方向（pushed.py 整理的經過：{n, question, steps, status_text, note, answer, lines, looked}）→ 每一個方向一段（previous_direction；
+    程式補看的對象自己的紀錄 looked 另外一段 previous_direction_looked）：
     領域 session 第一則訊息的【前面的方向】與想方向的 AI 的【已經查過的方向】共用（框架討論紀錄第 4 節〈想方向的 AI 也帶著經過〉）。"""
     return "\n".join(_s("previous_direction", n=p.get("n"), question=p.get("question") or "—", steps=p.get("steps") or "—",
                         status=p.get("status_text") or "—", note=f"（{p['note']}）" if p.get("note") else "", answer=p.get("answer") or "—",
-                        lines="\n".join(f"  > {x}" for x in p.get("lines") or []) or "  —") for p in previous)
+                        lines="\n".join(f"  > {x}" for x in p.get("lines") or []) or "  —")
+                     + ("\n" + _s("previous_direction_looked", lines="\n".join(f"  > {x}" for x in p["looked"])) if p.get("looked") else "")
+                     for p in previous)
 
 
 def answered_items(job):
@@ -964,6 +967,11 @@ class DomainSession:
         for rid, text in analysis_reports(self.agent, job):      # 數據分析的報告原樣附上（主對話照它核對回答）
             lines += ["", f"## 數據分析的報告（#{rid}，原樣）", text]
         return "\n".join(lines)
+
+    def read_files(self, job):
+        """這個 session 的工具結果的收據裡讀過的檔案（檔名）→ 程式補看對象自己的紀錄時跳過讀過的（pushed.py；框架討論紀錄第 4 節〈沒去看另一個對象自己的紀錄〉）。"""
+        return {os.path.basename(str(it["path"])) for _, p in self._archives(job)
+                for it in (answers.load_json(p[:-3] + ".receipt.json") or {}).get("items") or [] if it.get("path")}
 
     def cited_lines(self, job):
         """每一項回答引用過、程式讀得到的行（沒通過核對的、查不到附的出處也算；同一行只帶一次），寫成 given 的「檔案:行號　內容」→ 換方向時交給下一個方向，

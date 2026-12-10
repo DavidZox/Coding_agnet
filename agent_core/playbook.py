@@ -306,6 +306,43 @@ def _own(fn, value):
     return bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(value)}(?![A-Za-z0-9])", fn[:-4]))
 
 
+_NAMED = re.compile(r"[A-Za-z][A-Za-z0-9_]*\d[A-Za-z0-9_]*")       # 帶數字的名稱（機器人、站點這種對象）
+
+
+def own_logs(folder, text, push, seen, last, limit):
+    """回答（text）提到的對象（帶數字的名稱）在資料夾裡自己的 log（檔名寫著它，_own；手冊「{對象} 的 log」同一種認法），seen（讀過的檔名）以外的
+    → [(檔名, [那幾行（line_text）])]：推來的那一刻之前的最後 last 行，最多 limit 份（框架討論紀錄第 4 節〈沒去看另一個對象自己的紀錄〉）。"""
+    if not folder or not os.path.isdir(folder):
+        return []
+    names = set(_NAMED.findall(text or ""))
+    rows = read_logs(folder)
+    t0 = _trigger_time(push, rows)
+    out = []
+    for fn in sorted({r[1] for r in rows}):
+        if fn in seen or not any(_own(fn, n) for n in names):
+            continue
+        got = [r for r in rows if r[1] == fn and r[0] <= t0][-last:]
+        if got:
+            out.append((fn, [line_text(r) for r in got]))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def unread_files(folder, seen, limit):
+    """資料夾裡 seen（讀過的檔名）以外的紀錄檔 → [(檔名, 行數)]，最多 limit 份（點開頭的不算）：想方向的那一則列給它參考。"""
+    if not folder or not os.path.isdir(folder):
+        return []
+    out = []
+    for fn in sorted(os.listdir(folder)):
+        path = os.path.join(folder, fn)
+        if fn.startswith(".") or fn in seen or not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8", errors="replace") as f:
+            out.append((fn, sum(1 for _ in f)))
+    return out[:limit]
+
+
 def run_book(book, fields, rows, t0):
     """照一節的查法查 → {"title", "lines", "advice", "settled", "steps": [{id, found}]}。"""
     values = dict(fields)
