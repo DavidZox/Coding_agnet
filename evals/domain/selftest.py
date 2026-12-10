@@ -2117,17 +2117,21 @@ def main():
             res = agent.investigate(push)
             assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, True), (2, True)], ("還沒說到原因：往下一層", res["directions"])
             plans = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "plan"]
-            assert len(plans) == 3, ("第 1 次、第 1 個查到之後、第 2 個查到之後（劇本沒寫＝說到原因）", len(plans))
+            # 往下一層一件事最多一次（第 4 節〈往下一層一件事最多一次〉）：往下一層的方向又查到就停，不再問（以前第 2 個查到之後又問一次）
+            assert len(plans) == 2, ("第 1 次、第 1 個查到之後；往下一層又查到就停", len(plans))
             assert "說到的是原因" in plans[1] and "定義在 pkg/mod.py 第 1 行" in plans[1] and f"第 1 個方向：{d1['question']}" in plans[1], plans[1][-900:]
             assert "定義在 pkg/mod.py 第 1 行" in res["reply"] and "alpha 回傳 x + 1" in res["reply"], ("回覆放每一個查到的方向的回答", res["reply"][-900:])
             saved = json.load(open(os.path.join(tmp, "logs", "plan_jobs", res["plan"], "job.json"), encoding="utf-8"))
-            assert [r["why"] for r in saved["rounds"]] == [None, None, "說到原因"], saved["rounds"]
+            assert [r["why"] for r in saved["rounds"]] == [None, None], saved["rounds"]
             # 往下一層沒查到：回覆保留前面查到的回答，job 是查到的那一個
             fake = FakeChat(plan=[{"directions": [d1]}, {"directions": [d2]}], session=first)      # 第 2 個方向照預設：每一項都查不到
             ollama.chat = fake
             res = agent.investigate(push)
             assert [(d["n"], d["found"]) for d in res["directions"]][:2] == [(1, True), (2, False)], res["directions"]
             assert "定義在 pkg/mod.py 第 1 行" in res["reply"] and res["job"]["id"] == res["directions"][0]["job"], ("保留前面查到的", res["reply"][-900:])
+            # 往下一層沒查到：照舊換方向（想一個不一樣的，不是再問一次往下一層）
+            plans = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "plan"]
+            assert len(plans) == 3 and "說到的是原因" not in plans[2] and "最後一個沒有查到" in plans[2], plans[2][-500:]
 
         def t_cite_clock():
             # 時間的兩種寫法（設計筆記 2.178）：工具讀到的 log 行寫秒數（ROS 2 的 [1795849921.630…]），推來的已知寫時:分:秒；AI 照已知的寫法寫時間、引用工具讀到的那一行，
@@ -2647,8 +2651,8 @@ def main():
                           "回答的前幾句、引用過的行），引用過的行沒有用工具讀過也可以當出處；報告寫第幾個方向", t_pushed_trail),
                          ("程式補看對象自己的紀錄：回答提到的對象有自己的 log、還沒讀過的，程式讀推來那一刻之前的最後幾行放進經過（可以直接當出處、最多幾份）；"
                           "想方向的那一則列出還沒有方向讀過的紀錄檔", t_pushed_own_logs),
-                         ("停在機制這一層：方向查到之後想方向的 AI 看了查到的回答再決定——說到原因就停、還沒說到就往下一層（帶著經過）；"
-                          "回覆放每一個查到的方向的回答，往下一層沒查到時保留前面查到的", t_pushed_deeper),
+                         ("停在機制這一層：方向查到之後想方向的 AI 看了查到的回答再決定——說到原因就停、還沒說到就往下一層（帶著經過，一件事最多一次："
+                          "往下一層又查到就停）；回覆放每一個查到的方向的回答，往下一層沒查到時保留前面查到的、照舊換方向", t_pushed_deeper),
                          ("時間的兩種寫法：工具讀到的行寫秒數、AI 照已知寫時:分:秒，核對把秒數換算之後一起比", t_cite_clock),
                          ("看得到的行都可以引用：搜尋的前後幾行（收據沒記）的原文出現在讀過的結果裡就算看過；寫的事實不在那一行、只有一行寫著的程式補進出處", t_cite_seen),
                          ("引用錯行時程式補上：照原文寫的事實只有一行寫著，程式把那一行補進出處、不交回，回覆標出來、job 記下；好幾行的照舊交回", t_cite_fix),

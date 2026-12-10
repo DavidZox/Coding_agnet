@@ -5,7 +5,8 @@
 程式交辦給領域 session（子目標是那個方向，項目是那個方向的問題與處理建議；附上的已知讓「建議」那一項不收查不到），查到就停；查不到時程式把前面所有方向的
 經過（問什麼、技能、結果與沒過的原因、回答的前幾句、引用過的行）附上再想下一個（框架討論紀錄第 4 節〈想方向的 AI 也帶著經過〉；想不到了、或跟查過的一模一樣就停），
 最多 DIRECTIONS_MAX 個；交辦下一個方向也帶著這份經過（〈建議帶著 AI 去查與做 第 4 步〉，引用過的行可以直接當出處）。列不出方向時照要查的那一題交辦。
-方向查到、還沒到上限時，查到的回答也加進經過、再問想方向的 AI 一次（〈停在機制這一層〉）：說到原因就停，只把推來的事件或事情怎麼發生的換句話說就往下一層。
+方向查到、還沒到上限時，查到的回答也加進經過、再問想方向的 AI 一次（〈停在機制這一層〉）：說到原因就停，只把推來的事件或事情怎麼發生的換句話說就往下一層
+——一件事最多問 DEEPER_MAX 次，問過之後再查到就停（〈往下一層一件事最多一次〉）。
 再想方向之前，回答提到的對象在資料夾裡自己的 log、這幾個方向都還沒讀過的，程式讀推來那一刻之前的最後幾行放進經過（可以直接當出處），想方向的那一則另外列出
 還沒有方向讀過的紀錄檔（〈沒去看另一個對象自己的紀錄〉）。
 回覆由程式組——推來的那一行、已知（照原文，含手冊查到的）、查過的方向與結果、查到的每一個方向（都查不到時是最後一個）的每一項回答。沒有要查的那一題時不叫模型。
@@ -17,7 +18,7 @@ import os
 import time
 
 from . import answers, domain_session, playbook, prompt_files
-from .config import (DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, NUM_CTX, OWN_LOG_LINES, OWN_LOGS_MAX, PICKS_MAX,
+from .config import (DEEPER_MAX, DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, NUM_CTX, OWN_LOG_LINES, OWN_LOGS_MAX, PICKS_MAX,
                      PLAN_JOBS_DIRNAME, UNREAD_FILES_MAX)
 from .jobstore import JobStore
 from .schemas import directions_schema, pick_schema
@@ -76,7 +77,7 @@ class PushedMixin:
         # 回答的核對裡本來就有的字：推來的那一行、要查的、已知（程式給的事實，含手冊查到的）與手冊的建議；附上的紀錄不算，寫到要在引用的行裡
         allowed = "\n".join([push["event"], push["ask"]] + push["known"] + (book["advice"] if book else []))
         session = domain_session.DomainSession(self, self.domain_registry())
-        job, asked, tried, trail, got = None, [], [], [], []
+        job, asked, tried, trail, got, deeper_left = None, [], [], [], [], DEEPER_MAX
         seen = {os.path.basename(h.rsplit(":", 1)[0]) for h, _ in answers.given_lines(push["known"] + push["facts"].split("\n"))}   # 讀過的紀錄檔
         while d:
             n = len(tried) + 1
@@ -94,8 +95,9 @@ class PushedMixin:
             tried.append({"n": n, "question": d["question"], "where": d["where"], "job": (job or {}).get("id"), "found": found})
             got += [job] if found else []
             seen |= session.read_files(job) if job else set()
-            if not listed or n >= DIRECTIONS_MAX:
+            if not listed or n >= DIRECTIONS_MAX or (found and deeper_left <= 0):     # 往下一層問過了、又查到：停
                 break
+            deeper_left -= 1 if found else 0
             entry = dict(_trail(session, n, d["question"], job), looked=[])
             # 回答提到的對象自己的 log、還沒讀過的：程式讀推來那一刻之前的最後幾行放進經過（〈沒去看另一個對象自己的紀錄〉）
             said = " ".join(str(a.get("text") or "") for a in (job or {}).get("answers") or [])
