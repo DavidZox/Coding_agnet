@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 第 28 步：停在機制這一層（2026-12-10）：自我測試 `--save-baseline <20261210_183859_phase_check> --only domain_selftest`（71：加了 t_pushed_deeper——方向查到之後想方向的 AI 看了查到的回答再決定；t_pushed_directions 改成查到之後問一次、說到原因就停）
 - 第 28 步：手冊新增節（2026-12-08）：自我測試 `--save-baseline <20261208_215729_phase_check> --only incidents_selftest`（11：加了 t_handbook_groups——題目的分組照手冊核對，保留組一律對不上；t_events 改成多收的只能是手冊用到的代碼）
 - 第 28 步：建議帶著 AI 去查與做 第 4 步（2026-12-08）：自我測試 `--save-baseline <20261208_181656_phase_check> --only domain_selftest`（70：加了 t_pushed_trail——沒查到的方向整理成經過交給下一個方向、引用過的行可以直接當出處）
 - 第 28 步：建議帶著 AI 去查與做 第 2 步（2026-12-08）：自我測試 `--save-baseline <20261208_144714_phase_check> --only domain_selftest`（69：加了 t_playbook_look、t_pushed_pick；t_playbook 多查真的手冊每一節都有查（固定）、選項的代碼在事件目錄裡）

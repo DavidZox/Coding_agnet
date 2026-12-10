@@ -1688,15 +1688,16 @@ def main():
             ollama.chat = fake
             res = agent.investigate(push)
             assert len(res["directions"]) == DIRECTIONS_MAX and len([c for c in fake.calls if c["role"] == "plan"]) == DIRECTIONS_MAX, res["directions"]
-            # 第 1 個方向查到：停，不再想方向
-            fake = FakeChat(plan=[{"directions": [dirs[0]]}, {"directions": [dirs[1]]}],
+            # 第 1 個方向查到：想方向的 AI 看了查到的回答再決定（第 4 節〈停在機制這一層〉；劇本沒寫＝說到原因了）——停
+            fake = FakeChat(plan=[{"directions": [dirs[0]]}],
                             session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"def alpha" pkg'),
                                      ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"]),
                                                            (2, "answered", "照舊使用 alpha", [])], reply="找到了")])
             ollama.chat = fake
             res = agent.investigate(push)
-            assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, True)] and len([c for c in fake.calls if c["role"] == "plan"]) == 1, \
-                ("查到就停", res["directions"])
+            assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, True)] and len([c for c in fake.calls if c["role"] == "plan"]) == 2, \
+                ("查到之後問一次、說到原因就停", res["directions"])
+            assert [r["why"] for r in last_plan()["rounds"]] == [None, "說到原因"], last_plan()["rounds"]
             assert "1. alpha 是不是改了（查：pkg/mod.py）——查到" in res["reply"] and "定義在 pkg/mod.py 第 1 行" in res["reply"], res["reply"]
             # 列不出方向：照要查的那一題交辦，不列查過的方向
             fake = FakeChat()
@@ -2049,6 +2050,34 @@ def main():
             assert [x for x in two["previous"][0]["lines"] if x.startswith("pkg/use.py:5")] == ["pkg/use.py:5　00:00:09 return alpha(3)"], two["previous"][0]["lines"]
             assert two["previous_kind"] == "direction" and two["attempt"] == 2, (two.get("previous_kind"), two.get("attempt"))
             assert "- 第 2 個方向（之前：第 1 個 答了，但沒通過核對）" in two["result"]["report"], two["result"]["report"][:500]
+
+        def t_pushed_deeper():
+            # 停在機制這一層（框架討論紀錄第 4 節〈停在機制這一層〉）：一個方向查到、還沒到上限時，想方向的 AI 看了查到的回答再決定——說到原因就停，
+            # 還沒說到就往下一層（帶著前面所有方向的經過）；回覆放每一個查到的方向的回答，往下一層沒查到時保留前面查到的（以前查到就停，停在機制那一層）
+            push = {"event": "00:00:05 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
+                    "known": ["x.log:1　00:00:01 [WARN] x.event：X_STOP robot=amr_07"], "facts": "【其他附上的】（沒有）"}
+            d1, d2 = {"question": "alpha 在哪裡定義", "where": "pkg"}, {"question": "alpha 回傳什麼", "where": "pkg/mod.py"}
+            first = [ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"def alpha" pkg'),
+                     ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"]), (2, "answered", "照舊使用 alpha", [])],
+                        reply="找到了")]
+            second = [ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"return x" pkg'),
+                      ds("report", answers=[(1, "answered", "alpha 回傳 x + 1", ["pkg/mod.py:2"]), (2, "answered", "照舊", [])], reply="找到了")]
+            fake = FakeChat(plan=[{"directions": [d1]}, {"directions": [d2]}], session=first + second)
+            ollama.chat = fake
+            res = agent.investigate(push)
+            assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, True), (2, True)], ("還沒說到原因：往下一層", res["directions"])
+            plans = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "plan"]
+            assert len(plans) == 3, ("第 1 次、第 1 個查到之後、第 2 個查到之後（劇本沒寫＝說到原因）", len(plans))
+            assert "說到的是原因" in plans[1] and "定義在 pkg/mod.py 第 1 行" in plans[1] and f"第 1 個方向：{d1['question']}" in plans[1], plans[1][-900:]
+            assert "定義在 pkg/mod.py 第 1 行" in res["reply"] and "alpha 回傳 x + 1" in res["reply"], ("回覆放每一個查到的方向的回答", res["reply"][-900:])
+            saved = json.load(open(os.path.join(tmp, "logs", "plan_jobs", res["plan"], "job.json"), encoding="utf-8"))
+            assert [r["why"] for r in saved["rounds"]] == [None, None, "說到原因"], saved["rounds"]
+            # 往下一層沒查到：回覆保留前面查到的回答，job 是查到的那一個
+            fake = FakeChat(plan=[{"directions": [d1]}, {"directions": [d2]}], session=first)      # 第 2 個方向照預設：每一項都查不到
+            ollama.chat = fake
+            res = agent.investigate(push)
+            assert [(d["n"], d["found"]) for d in res["directions"]][:2] == [(1, True), (2, False)], res["directions"]
+            assert "定義在 pkg/mod.py 第 1 行" in res["reply"] and res["job"]["id"] == res["directions"][0]["job"], ("保留前面查到的", res["reply"][-900:])
 
         def t_cite_clock():
             # 時間的兩種寫法（設計筆記 2.178）：工具讀到的 log 行寫秒數（ROS 2 的 [1795849921.630…]），推來的已知寫時:分:秒；AI 照已知的寫法寫時間、引用工具讀到的那一行，
@@ -2566,6 +2595,8 @@ def main():
                           "照原文寫的欄位=值在附上的行裡、引用的行裡沒有的交回並附寫著它的那一行", t_pushed_given),
                          ("換方向時帶著經過：沒查到的方向整理成一筆經過交給下一個方向（第一則訊息的【前面的方向】：問什麼、技能、結果與沒過的原因、"
                           "回答的前幾句、引用過的行），引用過的行沒有用工具讀過也可以當出處；報告寫第幾個方向", t_pushed_trail),
+                         ("停在機制這一層：方向查到之後想方向的 AI 看了查到的回答再決定——說到原因就停、還沒說到就往下一層（帶著經過）；"
+                          "回覆放每一個查到的方向的回答，往下一層沒查到時保留前面查到的", t_pushed_deeper),
                          ("時間的兩種寫法：工具讀到的行寫秒數、AI 照已知寫時:分:秒，核對把秒數換算之後一起比", t_cite_clock),
                          ("看得到的行都可以引用：搜尋的前後幾行（收據沒記）的原文出現在讀過的結果裡就算看過；寫的事實不在那一行、只有一行寫著的程式補進出處", t_cite_seen),
                          ("引用錯行時程式補上：照原文寫的事實只有一行寫著，程式把那一行補進出處、不交回，回覆標出來、job 記下；好幾行的照舊交回", t_cite_fix),
