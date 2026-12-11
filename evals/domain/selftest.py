@@ -1734,6 +1734,7 @@ def main():
             books, problems = playbook.parse(pb_book, "t.md")
             assert problems == [] and [b["title"] for b in books] == ["停住：讓路"], problems
             book = books[0]
+            assert book["explain"] == "（測試）", ("讀得到「- 說明：」", book["explain"])
             assert book["applies"] == [{"code": "X_STOP", "where": {"reason": "wait"}}, {"code": "X_HALT", "where": {}}], book["applies"]
             assert playbook.matches(book, "X_STOP", {"reason": "wait"}) and playbook.matches(book, "X_HALT", {}) and not playbook.matches(book, "X_STOP", {"reason": "go"})
             rows = playbook.read_logs(pb_logs())
@@ -1753,6 +1754,9 @@ def main():
                 f.write(pb_book)
             res = playbook.run(push, os.path.join(tmp, "pb_logs"), os.path.join(tmp, "pb_skills"))
             assert res["settled"] and res["titles"] == ["停住：讓路"] and "rosout.log:2　" not in res["facts"] and "【其他】留著" in res["facts"], res["facts"]
+            assert res["causes"] == [{"title": "停住：讓路", "explain": "（測試）", "advice": ["把 amr_08 開走（它 STANDBY）"]}], ("查到原因：說明與對上的做", res["causes"])
+            late = dict(push, known=["rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"])
+            assert playbook.run(late, os.path.join(tmp, "pb_logs"), os.path.join(tmp, "pb_skills"))["causes"] == [], "沒查到原因：沒有 causes"
             assert playbook.run(dict(push, event="08:01:45 x.event：X_OTHER robot=amr_07"), os.path.join(tmp, "pb_logs"), os.path.join(tmp, "pb_skills")) is None
             bad = pb_book.replace("事件 X_YIELD，robot={robot}，最後 1 筆", "事件 X_YIELD，robot={robot}")
             assert playbook.parse(bad, "t.md")[1][0].startswith("〈停住：讓路〉查法第 ① 列：查哪裡「事件 X_YIELD，robot={robot}」看不懂"), playbook.parse(bad, "t.md")
@@ -1937,6 +1941,35 @@ def main():
                 ollama.chat = fake
                 res = agent.investigate(dict(push, event="08:01:45 x.event：X_OTHER robot=amr_07"))
                 assert res["playbook"] is None and [c for c in fake.calls if c["role"] == "plan"], "沒有對上的手冊：照舊"
+            finally:
+                os.remove(hb)
+                agent.current_cwd = tmp
+
+        def t_pushed_known():
+            # 已知的照手冊說（框架討論紀錄第 4 節〈已知的照手冊說：做法〉）：手冊查到原因時原因由程式照手冊說——問題附上那一節的說明、
+            # 回覆先放【原因】（說明與這一次對上的做法），照要查的那一題交辦時只問處理建議（AI 推翻不了）；沒查到原因時照舊問兩項、沒有【原因】
+            hb = os.path.join(tmp, "skills_system", "handbooks", "zz_known.md")
+            with open(hb, "w", encoding="utf-8") as f:
+                f.write(pb_book)
+            agent.current_cwd = pb_logs()
+            push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
+                    "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
+            try:
+                fake = FakeChat()
+                ollama.chat = fake
+                res = agent.investigate(push)
+                first = fake.session_msgs(0)[-1]["content"]
+                items = first.split("【要回答的項目】")[1].split("【")[0]
+                assert "處理建議" in items and "為什麼停了（附出處）" not in items, ("查到原因：只問處理建議", items)
+                assert "【手冊查到的原因】" in first and "〈停住：讓路〉（測試）" in first, ("問題附上那一節的說明", first[:1500])
+                want = "【原因】手冊查到的（程式照手冊寫的，AI 不改）：\n〈停住：讓路〉（測試）\n- 這一次對上的：把 amr_08 開走（它 STANDBY）"
+                assert want in res["reply"], ("回覆先放程式寫的原因", res["reply"][:900])
+                later = dict(push, known=["rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"])
+                fake = FakeChat()
+                ollama.chat = fake
+                res = agent.investigate(later)
+                first = fake.session_msgs(0)[-1]["content"]
+                assert "為什麼停了（附出處）" in first and "【手冊查到的原因】" not in first and "【原因】" not in res["reply"], "沒查到原因：照舊問兩項"
             finally:
                 os.remove(hb)
                 agent.current_cwd = tmp
@@ -2640,6 +2673,8 @@ def main():
                           "值照記下的填好；給人的建議與查到原因只看做；選項照順序編號（S1…）；舊的兩欄讀成做、結果不變；寫錯指出哪一列", t_playbook_options),
                          ("系統推來的事件先照手冊查：查到的行加進已知（回覆看得到）、附上的拿掉重複的；查到原因時不列方向、問題附建議；沒查到原因照舊列方向；"
                           "沒有對上的手冊照舊", t_pushed_playbook),
+                         ("已知的照手冊說：手冊查到原因時問題附上那一節的說明、只問處理建議、回覆先放程式寫的【原因】（說明與對上的做法）；"
+                          "沒查到原因照舊問兩項、沒有【原因】", t_pushed_known),
                          ("照一個查（固定）的選項查：推來的那一刻之前的最後 N 行／筆、已經在已知裡的不重複（寫明幾行）、都沒有寫查過、沒有", t_playbook_look),
                          ("推來的事件的選：手冊有查的選項時程式先試查、只給有新行的（寫明幾行）、AI 一次選一個（編號、可以回答了、自己找）、程式照選項查、"
                           "新的行加進已知、回覆列查過的建議；自己找列方向、選不出來照現在的路；都沒有新行、沒有查的選項或沒對上手冊不叫選", t_pushed_pick),

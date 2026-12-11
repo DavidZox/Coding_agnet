@@ -673,6 +673,11 @@ def t_judge():
         fact = [f"robot_tb4.log:{died}　13:59:22.200 [ERROR] launch：process has died [cmd task_agent]"]
         assert ok(said("tb4 的 task_agent 啟動就當掉（出處：已知）"), fact), "手冊查到原因、AI 照事實說出原因：過"
         assert not ok(said("查不到。目前的紀錄看不出原因。"), fact), "AI 回查不到、程式列的事實有證據：不過"
+        # 手冊查到原因時原因是程式照手冊寫的【原因】那一段（AI 只寫處理建議；〈已知的照手冊說：做法〉）：照那一段看原因、證據看程式列的事實
+        book = (f"【要查的】{ask}\n【原因】手冊查到的（程式照手冊寫的，AI 不改）：\n〈授權逾時〉（測試）\n"
+                f"- 這一次對上的：tb4 的 task_agent 當掉了——補上設定檔、重新啟動 TaskAgent\n1. 處理建議：補上設定檔、重新啟動 tb4 的 TaskAgent。")
+        assert ok(book, fact), "程式寫的原因算回答的原因"
+        assert not ok(book.replace("tb4 的 task_agent 當掉了——補上設定檔、重新啟動 TaskAgent", "tb4 授權逾時——等一下再派"), fact), "程式寫的那一段沒說到原因（建議裡有也不算）：不過"
         # 方向的問句、選查的理由（想方向的 AI 寫的猜測）有關鍵字、回答沒有：不過
         guess = "【查過的方向】\n1. 是不是 tb4 的 task_agent 當掉了？（查：robot_tb4.log）——查到\n【查過的建議】\nS2 看 task_agent 有沒有當掉——查到 1 行\n"
         assert not ok(said("查不到。", before=guess), fact), "猜測裡的關鍵字不算"

@@ -128,17 +128,19 @@ def _applies(text, where):
 
 
 def parse(text, path=""):
-    """一份手冊 → ([一節一個 {"title", "applies", "steps", "advice", "path"}], [寫錯的地方])。"""
+    """一份手冊 → ([一節一個 {"title", "applies", "explain", "steps", "advice", "path"}], [寫錯的地方])。explain：「- 說明：」那一行。"""
     books, problems = [], []
     for block in re.split(r"(?m)^## ", text)[1:]:
         lines = block.split("\n")
         title = lines[0].strip()
         try:
-            book = {"title": title, "path": path, "applies": [], "steps": [], "advice": []}
+            book = {"title": title, "path": path, "applies": [], "explain": "", "steps": [], "advice": []}
             tables, cur = [], []
             for ln in lines[1:]:
                 if ln.startswith("- 適用："):
                     book["applies"] = _applies(ln[len("- 適用："):], f"〈{title}〉")
+                if ln.startswith("- 說明："):
+                    book["explain"] = ln[len("- 說明："):].strip()
                 if ln.startswith("|"):
                     cur.append(_cells(ln))
                 elif cur:
@@ -344,7 +346,7 @@ def unread_files(folder, seen, limit):
 
 
 def run_book(book, fields, rows, t0):
-    """照一節的查法查 → {"title", "lines", "advice", "settled", "steps": [{id, found}]}。"""
+    """照一節的查法查 → {"title", "explain", "lines", "advice", "settled", "steps": [{id, found}]}。"""
     values = dict(fields)
     state, lines, steps = {}, [f"【手冊：{book['title']}】程式照預設的查法查的："], []
     for st in book["steps"]:
@@ -368,8 +370,8 @@ def run_book(book, fields, rows, t0):
     pick = hit or [a for a in book["advice"] if a["when"] is None]
     options = [o for o in (_filled(a, values) for a in pick) if o]
     advice = [o["say"] for o in options if o["kind"] == "做"]
-    return {"title": book["title"], "lines": lines, "advice": advice, "settled": any(a["kind"] == "做" for a in hit), "steps": steps,
-            "options": options}
+    return {"title": book["title"], "explain": book.get("explain", ""), "lines": lines, "advice": advice,
+            "settled": any(a["kind"] == "做" for a in hit), "steps": steps, "options": options}
 
 
 def look(option, push, folder, skip=()):
@@ -383,7 +385,8 @@ def look(option, push, folder, skip=()):
 
 
 def run(push, folder, base):
-    """推來的事件對得上的每一節都查 → {"titles", "lines", "advice", "settled", "facts", "steps", "options"}；沒有對上的回 None。
+    """推來的事件對得上的每一節都查 → {"titles", "lines", "advice", "settled", "causes", "facts", "steps", "options"}；沒有對上的回 None。
+    causes：查到原因的每一節 {"title", "explain"＝那一節的說明, "advice"＝對上的「做」（值已經填好）}——原因由程式照手冊說（pushed.py）。
     facts：其他附上的拿掉手冊已經列了的行（同一個 檔名:行號）；options：每一節的選項照順序編號（S1、S2…）。"""
     code, fields = event_of(push.get("event", ""))
     books, _ = load(base)
@@ -398,4 +401,5 @@ def run(push, folder, base):
     facts = "\n".join(ln for ln in push.get("facts", "").split("\n") if not ("　" in ln and ln.split("　")[0] in shown))
     options = [dict(o, id=f"S{k}") for k, o in enumerate((o for d in done for o in d["options"]), 1)]
     return {"titles": [d["title"] for d in done], "lines": lines, "advice": [a for d in done for a in d["advice"]],
-            "settled": any(d["settled"] for d in done), "facts": facts, "steps": {d["title"]: d["steps"] for d in done}, "options": options}
+            "settled": any(d["settled"] for d in done), "facts": facts, "steps": {d["title"]: d["steps"] for d in done}, "options": options,
+            "causes": [{"title": d["title"], "explain": d["explain"], "advice": d["advice"]} for d in done if d["settled"]]}

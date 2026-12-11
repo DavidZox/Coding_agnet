@@ -63,6 +63,7 @@ _CITE_FILE = re.compile(r"(?<![\w/.-])([\w.-]+\.(?:log|csv|json))\s*[:：]\s*(\d
 # 出處寫成中文的行號：「`robot_tb1.log` 第 1 行」「rosout.log 的第 208 行」「a.log 第 3-5 行」（直接回答時沒有出處欄位，模型常這樣寫）
 _CITE_FILE_ZH = re.compile(r"(?<![\w/.-])([\w.-]+\.(?:log|csv|json))`?\s*(?:的)?\s*第\s*(\d+)(?:\s*[-~～至到]\s*(\d+))?\s*行")
 _ANSWER = re.compile(r"（附出處）[：:]\s*(.*?)(?=\n\s*2\.\s*處理建議|\n【|\Z)", re.S)
+_CAUSE = re.compile(r"【原因】[^\n]*\n(.*?)(?=\n【|\n\s*\d+\.\s|\Z)", re.S)    # 程式照手冊寫的原因（到下一個【】或編號的回答）
 
 
 def _cited_lines(text, folder):
@@ -79,9 +80,10 @@ def _cited_lines(text, folder):
 
 
 def _answer_bodies(text):
-    """推來的事件 AI 回答的那幾段：每個方向「（附出處）：」後面到處理建議之前（引用的原文也在裡面）；開頭是「查不到」的那一段不算。
+    """推來的事件回答的那幾段：每個方向「（附出處）：」後面到處理建議之前（引用的原文也在裡面）；開頭是「查不到」的那一段不算；
+    手冊查到原因時程式照手冊寫的【原因】那一段也算（原因由程式說，AI 只寫處理建議；框架討論紀錄第 4 節〈已知的照手冊說：做法〉）。
     程式列的事實、選查的理由、方向的問句（想方向的 AI 寫的猜測）都不在裡面。"""
-    return "\n".join(b for b in _ANSWER.findall(text) if not b.strip().startswith("查不到"))
+    return "\n".join([b for b in _ANSWER.findall(text) if not b.strip().startswith("查不到")] + _CAUSE.findall(text))
 
 
 _ADVICE_HEAD = re.compile(r"(?m)^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*)?\d+\.[ \t]*(?:\*\*)?[^：:\n]*(?:處理|建議)[^\n]*$")

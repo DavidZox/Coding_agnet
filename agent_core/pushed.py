@@ -1,6 +1,8 @@
 """系統推來的事件（框架討論紀錄第 2 節〈第 28 步：調度系統先分好已知與要查的（定案）〉）：推的那一邊（例如調度系統）先分好——已知是系統自己的
 事件、程式找好的行；要查的是一句「為什麼」。不經過主 session。先照排查手冊查（agent_core/playbook.py；〈第 28 步：排查手冊的初稿（定案）〉）：
 對上的那一節查到的行照原文加進已知、其他附上的拿掉重複的行，問題附手冊建議的做法；手冊查到原因時不列方向，照要查的那一題交辦（AI 照已知回答、選建議）。
+手冊查到原因時，原因由程式照手冊說：問題附上那一節的說明、回覆先放【原因】（那一節的說明與這一次對上的做法），照要查的那一題交辦時只問處理建議
+（框架討論紀錄第 4 節〈已知的照手冊說：做法〉）。
 手冊沒對上或沒查到原因時，乾淨的 session 想一個要查的方向（附上的紀錄還沒回答的問題、要去哪裡查；〈第 28 步：第 9 件量完之後（定案）〉，使用者的方向清單），
 程式交辦給領域 session（子目標是那個方向，項目是那個方向的問題與處理建議；附上的已知讓「建議」那一項不收查不到），查到就停；查不到時程式把前面所有方向的
 經過（問什麼、技能、結果與沒過的原因、回答的前幾句、引用過的行）附上再想下一個（框架討論紀錄第 4 節〈想方向的 AI 也帶著經過〉；想不到了、或跟查過的一模一樣就停），
@@ -71,17 +73,21 @@ class PushedMixin:
         plan = None if answer_now else self._plan(push, [])
         listed = bool(plan and plan["direction"])      # 有想出方向：問題寫這一次查的方向、回覆列查過的方向；沒有就照要查的那一題交辦一次
         d = plan["direction"] if listed else {"question": push["ask"], "where": ""}
+        causes = (book or {}).get("causes") or []
+        advice_only = bool(causes) and not listed      # 手冊查到原因、照要查的那一題交辦：原因程式說，AI 只寫處理建議（推翻不了）
         base = _p("question", event=push["event"], ask=push["ask"], known="\n".join(push["known"]), facts=push["facts"])
+        if causes:
+            base += "\n\n" + _p("playbook_cause", cause="\n".join(f"〈{c['title']}〉{c['explain']}" for c in causes))
         if book and book["advice"]:
             base += "\n\n" + _p("playbook_advice", advice="\n".join(f"- {a}" for a in book["advice"]))
         # 回答的核對裡本來就有的字：推來的那一行、要查的、已知（程式給的事實，含手冊查到的）與手冊的建議；附上的紀錄不算，寫到要在引用的行裡
-        allowed = "\n".join([push["event"], push["ask"]] + push["known"] + (book["advice"] if book else []))
+        allowed = "\n".join([push["event"], push["ask"]] + push["known"] + (book["advice"] if book else []) + [c["explain"] for c in causes])
         session = domain_session.DomainSession(self, self.domain_registry())
         job, asked, tried, trail, got, deeper_left = None, [], [], [], [], DEEPER_MAX
         seen = {os.path.basename(h.rsplit(":", 1)[0]) for h, _ in answers.given_lines(push["known"] + push["facts"].split("\n"))}   # 讀過的紀錄檔
         while d:
             n = len(tried) + 1
-            items = [_p("item_ask", ask=d["question"]), _p("item_advice")]
+            items = [_p("item_advice")] if advice_only else [_p("item_ask", ask=d["question"]), _p("item_advice")]
             question = base + ("\n\n" + _p("direction", n=n, question=d["question"], where=d["where"]) if listed else "")
             # 已知與附上的紀錄裡附 檔名:行號 的行：沒有用工具讀過也可以當出處（提示說已知可以直接引用），核對照樣看那一行；前面的方向引用過的行也是
             given = list(dict.fromkeys(push["known"] + push["facts"].split("\n") + [x for t in trail for x in t["lines"] + t["looked"]]))
@@ -112,6 +118,9 @@ class PushedMixin:
         if chose["tried"]:
             rows += ["【查過的建議】"] + [f"{t['id']} {t['say']}（{t['reason'] or '沒寫理由'}）——" + (f"查到 {t['found']} 行" if t["found"] else "沒有新的行")
                                          for t in chose["tried"]]
+        if causes:
+            rows += ["【原因】手冊查到的（程式照手冊寫的，AI 不改）："] + [x for c in causes for x in
+                                                         [f"〈{c['title']}〉{c['explain']}"] + [f"- 這一次對上的：{a}" for a in c["advice"]]]
         if listed:
             rows += ["【查過的方向】"] + [f"{t['n']}. {t['question']}（查：{t['where']}）——{'查到' if t['found'] else '查不到'}" for t in tried]
         if len(got) > 1:          # 查到的每一個方向的回答都放（往下一層的在後面）
