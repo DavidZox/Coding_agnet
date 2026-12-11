@@ -15,12 +15,16 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import traceback
+import urllib.error
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import api_stub  # noqa: E402
 import replay  # noqa: E402
 import review  # noqa: E402
 import shift   # noqa: E402
@@ -295,6 +299,82 @@ def t_shift_keys():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _snapshot(folder):
+    """一份最小的資源快照（評測世界沒有的名稱）寫進 folder/resources.json → 內容。"""
+    snap = {"available": True, "age_sec": 0.2, "stamp": 1000.0, "run_id": "t0",
+            "robots": [{"robot_id": "amr_07", "state": "standby", "activity": "idle", "is_charging": False}],
+            "stations": [{"station_id": "p1", "name": "p1", "object_type": "CHARGING_STATION", "can_wait": False, "capacity": 1,
+                          "occupants": ["amr_07"], "users": ["amr_07"], "granted": [], "queue": []}],
+            "occupancies": [], "areas": [], "items": [], "wait_requests": [], "events": [], "clock_back": None}
+    with open(os.path.join(folder, api_stub.SNAPSHOT), "w", encoding="utf-8") as f:
+        json.dump(snap, f, ensure_ascii=False)
+    return snap
+
+
+def _get(url):
+    """GET → (狀態碼, JSON)。"""
+    try:
+        with urllib.request.urlopen(url, timeout=10) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def t_api_stub():
+    """演練模擬調度系統的 API（框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 0 步）：GET /api/resources 回資料夾裡推來那一刻的快照，其他端點回 404
+    與「演練沒有錄」，資料夾沒有快照時也回 404；技能（api_query）照技能說明問得到——站點的查法列出停著的車；stop 之後關掉。"""
+    d, empty = tempfile.mkdtemp(prefix="rehearsal_api_"), tempfile.mkdtemp(prefix="rehearsal_api_empty_")
+    try:
+        snap = _snapshot(d)
+        url, stop = api_stub.serve(d)
+        try:
+            assert _get(url + api_stub.PATH) == (200, snap), "回推來那一刻的快照"
+            code, body = _get(url + "/api/topology")
+            assert code == 404 and body["detail"] == api_stub.NOT_RECORDED, (code, body)
+            out = subprocess.run([sys.executable, os.path.join(replay.PROJECT, "skills_system", "scripts", "api_query_cmd.py"), "rmf", "stations"],
+                                 env=dict(os.environ, RMF_WEB_CONSOLE_URL=url), cwd=replay.PROJECT, capture_output=True, text=True, timeout=60).stdout
+            assert out.startswith("[PASS]") and "p1" in out and "amr_07" in out, ("技能問得到站點與停著的車", out[:600])
+        finally:
+            stop()
+        try:
+            urllib.request.urlopen(url + api_stub.PATH, timeout=3)
+            raise AssertionError("stop 之後應該連不上")
+        except urllib.error.URLError:
+            pass
+        url, stop = api_stub.serve(empty)
+        try:
+            assert _get(url + api_stub.PATH)[0] == 404, "沒有快照：也回 404"
+        finally:
+            stop()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+        shutil.rmtree(empty, ignore_errors=True)
+
+
+def t_replay_api():
+    """重播交給 agent 的每一件：worker 的 RMF_WEB_CONSOLE_URL 指到這一件的資料夾的模擬 API（跑的期間問得到那一刻的快照），跑完關掉。"""
+    d = tempfile.mkdtemp(prefix="rehearsal_run_")
+    seen = {}
+
+    class FakeRun:
+        @staticmethod
+        def run_one(q, args, folder, out_dir, extra_env=None):
+            seen["url"] = (extra_env or {}).get("RMF_WEB_CONSOLE_URL", "")
+            seen["got"] = _get(seen["url"] + api_stub.PATH) if seen["url"] else None
+            return {"id": q["id"]}
+    try:
+        snap = _snapshot(d)
+        assert replay._run(FakeRun, {"id": "x"}, None, d, d) == {"id": "x"}
+        assert seen["got"] == (200, snap), ("跑的期間問得到這一件的快照", seen)
+        try:
+            urllib.request.urlopen(seen["url"] + api_stub.PATH, timeout=3)
+            raise AssertionError("跑完應該關掉")
+        except urllib.error.URLError:
+            pass
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     tests = [("重播從資料夾的 rosout.log 照觸發規則挑出的推的內容，跟評測的逐字相同（19 件）", t_pushes_match_eval),
              ("只有例行的警告、沒有 rosout.log 的資料夾不推", t_routine_no_push),
@@ -305,7 +385,9 @@ def main():
              ("重播一段班：照推的時間剪資料夾（沒有之後的紀錄、快照是那一刻的），推的內容跟標準答案記的一樣", t_shift_cut),
              ("第二輪的標準答案：照答案寫的過、只重述推來的不過、原因的關鍵字有推來的字以外的", t_shift_keys),
              ("自由查看與只留猜測：--free、--guess 設各自的環境變數、setup 記下來、總表的設定標（自由查看）（只留猜測）；一起給擋下、都沒給照舊",
-              t_mode_setup)]
+              t_mode_setup),
+             ("演練模擬調度系統的 API：/api/resources 回推來那一刻的快照、其他端點回 404 與演練沒有錄、沒有快照也回 404；技能問得到；關掉之後連不上", t_api_stub),
+             ("重播交給 agent 的每一件：worker 的調度系統位址指到這一件的模擬 API、跑完關掉", t_replay_api)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

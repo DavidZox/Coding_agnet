@@ -66,9 +66,9 @@ def scenario(q):
     return {"id": q["id"], "turns": [{"user": q["question"]}], "guard": "approve" if q.get("expect") else "deny"}
 
 
-def run_one(q, args, src_root, out_dir):
+def run_one(q, args, src_root, out_dir, extra_env=None):
     tmp = make_copy()
-    env = worker_env(args.model, tmp, src_root)
+    env = dict(worker_env(args.model, tmp, src_root), **(extra_env or {}))   # extra_env：這一題另外給的（演練模擬的系統 API）
     os.makedirs(env["HOME"], exist_ok=True)
     try:
         sc_path, out_path = os.path.join(tmp, "scenario.json"), os.path.join(tmp, "out.json")

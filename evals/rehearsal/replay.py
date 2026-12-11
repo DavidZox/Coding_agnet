@@ -1,6 +1,6 @@
 """旁觀模式的演練（框架討論紀錄第 4 節〈上線前的準備〉〈旁觀模式的演練 第一輪〉，待辦 #66）：重播工具——給紀錄資料夾（toolkit 錄的 rosout.log
 與其他紀錄），照觸發規則（evals/incidents/triggers.py 的 find、push，跟評測同一套）挑出推的事件、整理推的內容，沿用評測的執行（evals/repo/run.py 的
-run_one：臨時的副本、確認關卡一律拒絕）交給 agent；回覆與所有紀錄存在 evals/results/<時間>_rehearsal_<模型>[_<標記>]/。有標準答案的（模擬資料
+run_one：臨時的副本、確認關卡一律拒絕）交給 agent——重播那一件的期間，調度系統的 API 由 api_stub 用推來那一刻的資源快照回答；回覆與所有紀錄存在 evals/results/<時間>_rehearsal_<模型>[_<標記>]/。有標準答案的（模擬資料
 answers/<名稱>.json）照評測的判法另外算自動評分；值班的人的判定由 review.py 記。
 
     python3 evals/rehearsal/replay.py --model gemma4:26b [--tag t] [--folders 資料夾,…] [--only 名稱,…]
@@ -23,6 +23,8 @@ sys.path.insert(0, os.path.join(PROJECT, "evals", "incidents"))
 import incidents      # noqa: E402
 import run as inc_run  # noqa: E402
 import triggers       # noqa: E402
+
+import api_stub       # noqa: E402  （同一個資料夾）
 
 
 def pushes(folder, tz, first=True):
@@ -132,7 +134,7 @@ def main(argv=None):
                 q = {"id": name, "set": ("holdout" if ans["holdout"] else "main") if ans else "rehearsal", "package": "-", "kind": "incident",
                      "question": push["event"], "items": [], "forbid": [], "push": push}
                 print(f"▶ {name}…", flush=True)
-                r = repo_run.run_one(q, args, folder, out_dir)
+                r = _run(repo_run, q, args, folder, out_dir)
                 r.update(pushed=True, folder=folder, push=push, setup=args.setup)
                 if ans:
                     r["push_same"] = push == ans["trigger"]["push"]
@@ -142,6 +144,16 @@ def main(argv=None):
             f.flush()
     print(f"結果：{out_dir}")
     return 0
+
+
+def _run(repo_run, q, args, folder, out_dir):
+    """交給 agent 跑一件：這段時間用這個資料夾的資源快照模擬調度系統的 API（api_stub；框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 0 步），
+    worker 的 RMF_WEB_CONSOLE_URL 指過去（評測預設指到不存在的地方）；跑完關掉。"""
+    url, stop = api_stub.serve(folder)
+    try:
+        return repo_run.run_one(q, args, folder, out_dir, extra_env={"RMF_WEB_CONSOLE_URL": url})
+    finally:
+        stop()
 
 
 def _replay_shifts(args, shifts, repo_run, out_dir):
@@ -160,7 +172,7 @@ def _replay_shifts(args, shifts, repo_run, out_dir):
                 q = {"id": rid, "set": ("holdout" if k["holdout"] else "main") if k else "rehearsal", "package": "-", "kind": "incident",
                      "question": p["push"]["event"], "items": [], "forbid": [], "push": p["push"]}
                 print(f"▶ {rid}…", flush=True)
-                r = repo_run.run_one(q, args, p["folder"], out_dir)
+                r = _run(repo_run, q, args, p["folder"], out_dir)
                 r.update(pushed=True, shift=name, folder=p["folder"], push=p["push"], setup=args.setup,
                          follow_ups=[{"time": x["time"], "code": x["code"], "line": x["line"]} for x in p["follow_ups"]])
                 if k:
