@@ -10,6 +10,7 @@
 （playbook.check：某種事件、某個對象的 log、資源快照），查到的行加進那一次交辦的已知，再交辦給領域 session（只給猜測，去哪查它自己決定）；
 回報那一項時另外寫判定（verdict：成立／不成立／查不到），程式照判定停——判定成立、而且回答過了核對才算成立（不看有沒有回答：寫了「不成立」也是回答），
 都沒成立時回覆列出查過的猜測、請值班的人確認。列不出猜測時照要查的那一題交辦一次。
+有資料地圖時（datamap.py；框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 1 步），列猜測與每一個查證都附上整份地圖（種類附推來那一刻資料裡實際的值與筆數）。
 手冊沒對上或沒查到原因時，乾淨的 session 想一個要查的方向（附上的紀錄還沒回答的問題、要去哪裡查；〈第 28 步：第 9 件量完之後（定案）〉，使用者的方向清單），
 程式交辦給領域 session（子目標是那個方向，項目是那個方向的問題與處理建議；附上的已知讓「建議」那一項不收查不到），查到就停；查不到時程式把前面所有方向的
 經過（問什麼、技能、結果與沒過的原因、回答的前幾句、引用過的行）附上再想下一個（框架討論紀錄第 4 節〈想方向的 AI 也帶著經過〉；想不到了、或跟查過的一模一樣就停），
@@ -26,7 +27,7 @@ import json
 import os
 import time
 
-from . import answers, domain_session, playbook, prompt_files
+from . import answers, datamap, domain_session, playbook, prompt_files
 from .config import (DEEPER_MAX, DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, DOMAIN_STEPS_MAX, DOMAIN_TURNS_MAX,
                      GUESS_CHECK_LINES, GUESS_VERDICTS, GUESSES_MAX, NUM_CTX, OWN_LOG_LINES, OWN_LOGS_MAX, PICKS_MAX, PLAN_JOBS_DIRNAME, PUSHED_FREE,
                      PUSHED_GUESS, UNREAD_FILES_MAX)
@@ -90,7 +91,8 @@ class PushedMixin:
         answer_now = chose["choice"] == "answer" or (chose["choice"] != "own" and bool(book and book["settled"]))
         guess = PUSHED_GUESS and not answer_now        # 只留猜測：列猜測、一個一個查證
         free = PUSHED_FREE and not answer_now and not guess          # 自由查看：不想方向，照要查的那一題交辦一次
-        listing = self._guesses(push) if guess else None
+        atlas = datamap.render(self.base_path, self.current_cwd, push) if guess else ""     # 資料地圖：列猜測與查證都附上
+        listing = self._guesses(push, atlas) if guess else None
         guesses = (listing or {}).get("guesses") or []
         plan = None if answer_now or free or guess else self._plan(push, [])
         listed = bool(plan and plan["direction"])      # 有想出方向：問題寫這一次查的方向、回覆列查過的方向；沒有就照要查的那一題交辦一次
@@ -116,7 +118,8 @@ class PushedMixin:
                                     GUESS_CHECK_LINES, skip={h for h, _ in answers.given_lines(push["known"])})
             known = push["known"] + (looked["lines"] if looked else [])
             items = [_p("item_guess", ask=push["ask"], guess=g["guess"]), _p("item_advice")]
-            job, answered = self._delegate(session, base(known) + "\n\n" + _p("guess", n=n, guess=g["guess"], expect=g["expect"]),
+            job, answered = self._delegate(session, base(known) + "\n\n" + _p("guess", n=n, guess=g["guess"], expect=g["expect"])
+                                           + ("\n\n" + _p("guess_map", map=atlas) if atlas else ""),
                                            _p("guess_goal", guess=g["guess"]), items, answer, asked, attempt=n, known=known,
                                            allowed=allowed + ("\n" + "\n".join(looked["lines"]) if looked else ""),
                                            given=list(dict.fromkeys(known + push["facts"].split("\n"))), judge=[1])
@@ -187,16 +190,15 @@ class PushedMixin:
             job = session.resume(job["id"], approve=bool(answer and answer(what)))
         return job, any(it == items[0] for it, _ in domain_session.answered_items(job or {}))
 
-    def _guesses(self, push):
+    def _guesses(self, push, atlas):
         """乾淨的 session（只有 system 與推的內容）一次列最多 GUESSES_MAX 個猜測（只留猜測、程式查證）：猜什麼、如果是真的應該看得到什麼、要程式先查的字
-        與它是哪一種（playbook.CHECKS；不查寫 NO_CHECK、字空的）；不寫去哪查。推來那一刻有資源快照時列出它有哪幾類（程式能查的）→ {job, guesses: [{guess, expect, check,
+        與它是哪一種（playbook.CHECKS；不查寫 NO_CHECK、字空的）；不寫去哪查。atlas：給模型看的資料地圖（datamap.render；沒有地圖是空的）→ {job, guesses: [{guess, expect, check,
         target}]}（拿掉空的、重複的；列不出來或呼叫失敗是空的）。存在 logs/plan_jobs/<編號>/（job.json：kind=guess、guesses、error；calls.jsonl）。"""
         store = JobStore(os.path.join(self.script_dir, "logs", PLAN_JOBS_DIRNAME))
         jid = store.new_id()
-        kinds = playbook.snapshot_kinds(self.current_cwd)
         system = _p("guess_system", max=GUESSES_MAX)
         user = _p("guess_user", event=push["event"], ask=push["ask"], known="\n".join(push["known"]), facts=push["facts"],
-                  resources=_p("guess_resources", kinds=kinds) if kinds else "")
+                  map=_p("guess_map", map=atlas) if atlas else "")
         t0, raw, err = time.time(), "", None
         try:
             res = self._timed_chat("guess", perf={"job": jid}, model=self.model,

@@ -271,6 +271,10 @@ GUESS_CHECK_LINES = 15
 GUESS_VERDICTS = ("成立", "不成立", "查不到")
 # 推來那一刻的資源快照在紀錄資料夾裡的檔名（系統的 GET /api/resources；演練剪資料夾時放的，evals/rehearsal/replay.py；上線時改讀系統的 API）
 RESOURCES_SNAPSHOT = "resources.json"
+# 資料地圖（框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 1 步）：系統有哪些東西、記在哪、欄位的意思、跟誰有關——一個系統一份，放在技能書底下的這個資料夾
+# （skills_system/<這個>/<系統>.md，一種東西一節；agent_core/datamap.py）；給模型看的那一份「種類」附推來那一刻資料裡實際的值與筆數，一個種類最多列 MAP_KIND_VALUES_MAX 個值
+MAPS_DIRNAME = "maps"
+MAP_KIND_VALUES_MAX = 12
 # 領域的工具回 [ERROR]、第一行有這幾個字＝連不到正在跑的系統（工具自己寫的字：skills_system/scripts/_docker_common.py）：那個領域這一次交辦
 # 拿掉，沒有別的領域就交回重選（程式要的重選不算在 DOMAIN_RESELECT_MAX 裡；框架討論紀錄第 15 步第 1 條）
 DOMAIN_UNREACHABLE_MARKS = ("無法連線到 Docker daemon",)

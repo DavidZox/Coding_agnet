@@ -2043,10 +2043,58 @@ def main():
             assert playbook.check("資源", "STATIONS", push, d, head, 5)["found"] == 2, "類別的名稱也算、不分大小寫"
             assert playbook.check("資源", "amr_0", push, d, head, 5)["lines"] == [head + "：查過、沒有"], "前後不接英數字"
             assert playbook.check("資源", "amr_09", push, d, head, 5)["lines"] == [head + "：查過、沒有"], "只看最上層清單裡的項目"
-            assert playbook.snapshot_kinds(d) == "robots 2 項、stations 2 項、events 0 項", playbook.snapshot_kinds(d)
             assert playbook.check("資源", "amr_08", push, pb_logs(), head, 5) == {"lines": [head + "：沒有資源快照"], "found": 0, "known": 0}
-            assert playbook.snapshot_kinds(pb_logs()) == ""
             assert playbook.check("事件", "x_state", push, d, head, 5) is None and playbook.check("無", "", push, d, head, 5) is None, "看不懂、無：不查"
+
+        def t_datamap():
+            # 資料地圖（框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 1 步）：一個系統一份、一種東西一節（- 標籤：內容）；寫錯的地方指出哪一節
+            # （標籤看不懂、少了是什麼／查法／資料、資料看不懂、關係連到沒有的節）；給模型看的那一份：資料換成資料在哪（快照的檔名、清單與筆數）、
+            # 種類附推來那一刻資料裡實際的值與筆數（事件那一節是代碼）、依據與給人看的 # 那幾節不給；沒有地圖是空的
+            from agent_core import datamap
+            text = ("---\ntype: Map\ntitle: 測試\n---\n\n# 寫法\n- 給人看的\n\n"
+                    "## 站\n- 是什麼：停車的點\n- 查法：問系統\n- 資料：stations\n- 欄位：occupants 停著的車\n- 種類：object_type\n"
+                    "- 關係：occupants → 車\n- 依據：（測試的出處）\n\n"
+                    "## 車\n- 是什麼：一台\n- 查法：問系統\n- 資料：robots\n- 種類：activity\n\n"
+                    "## 事件\n- 是什麼：系統的事件\n- 查法：看 log\n- 資料：事件\n- 種類：代碼\n- 關係：robot、other → 車\n\n"
+                    "## 自己的紀錄\n- 是什麼：車的 log\n- 查法：看檔案\n- 資料：{車} 的 log\n")
+            nodes, problems = datamap.parse(text, "t.md")
+            assert problems == [] and [n["name"] for n in nodes] == ["站", "車", "事件", "自己的紀錄"], problems
+            assert nodes[0]["source"] == {"list": "stations"} and nodes[2]["source"] == {"events": True} and nodes[3]["source"] == {"log": "車"}
+            assert nodes[0]["relations"] == [("occupants", "車")] and nodes[2]["relations"] == [("robot", "車"), ("other", "車")], nodes[2]["relations"]
+            bad = ("## 甲\n- 是什麼：x\n- 查法：y\n- 資料：a b\n- 關係：f → 乙\n- 東西：z\n\n## 丙\n- 是什麼：x\n")
+            _, problems = datamap.parse(bad, "b.md")
+            assert len(problems) == 4 and all(p.startswith("b.md〈") for p in problems), problems
+            base = os.path.join(tmp, "map_base")
+            os.makedirs(os.path.join(base, "maps"), exist_ok=True)
+            assert datamap.render(base, pb_logs(), {"known": []}) == "", "沒有地圖：空的"
+            with open(os.path.join(base, "maps", "t.md"), "w", encoding="utf-8") as f:
+                f.write(text)
+            d = os.path.join(tmp, "map_logs")
+            shutil.copytree(pb_logs(), d, dirs_exist_ok=True)
+            with open(os.path.join(d, "resources.json"), "w", encoding="utf-8") as f:
+                json.dump({"stations": [{"station_id": "p0", "object_type": "DOCK_STATION"}, {"station_id": "p1", "object_type": "WORK_STATION"},
+                                        {"station_id": "p2", "object_type": "WORK_STATION"}], "robots": []}, f)
+            push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait",
+                    "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"]}
+            got = datamap.render(base, d, push)
+            assert "# 寫法" not in got and "給人看的" not in got and "依據" not in got and "- 資料：" not in got, got
+            assert "- 資料在哪：推來那一刻的資源監控快照（resources.json）的 stations，3 筆" in got, got
+            assert "- 種類：object_type（這一次：WORK_STATION 2、DOCK_STATION 1）" in got and "- 種類：activity\n" in got, ("沒有值的種類只寫名稱", got)
+            assert "- 種類：代碼（這一次：X_STATE 1、X_STOP 1、X_YIELD 1）" in got, ("推來那一刻之前的事件代碼", got)
+            assert "- 資料在哪：紀錄資料夾裡檔名寫著那個對象的 log" in got and "- 關係：occupants → 車" in got, got
+            nodes_only = datamap.render(base, None, push)
+            assert "- 資料在哪：資源監控快照的 stations\n" in nodes_only and "這一次" not in nodes_only, ("沒有資料夾：只寫地圖的字", nodes_only)
+
+        def t_datamap_real():
+            # 技能書裡的資料地圖：每一節都讀得懂（是什麼、查法、資料；關係連到有的節）、清單是資源監控快照有的那幾份（調度系統的 RSM-D08）
+            from agent_core import datamap
+            maps, problems = datamap.load(os.path.join(PROJECT, "skills_system"))
+            assert maps and problems == [], problems
+            lists = {"robots", "stations", "occupancies", "areas", "items", "wait_requests"}
+            for fn, nodes in maps:
+                for n in nodes:
+                    src = n["source"] or {}
+                    assert "list" not in src or src["list"] in lists, (fn, n["name"], src)
 
         def t_pushed_guess():
             # 只留猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉；AGENT_PUSHED_GUESS=1，預設關）：手冊沒查到原因時不想方向，
@@ -2063,6 +2111,10 @@ def main():
             shutil.copytree(pb_logs(), d, dirs_exist_ok=True)
             with open(os.path.join(d, "resources.json"), "w", encoding="utf-8") as f:
                 json.dump({"robots": [{"robot_id": "amr_08", "state": "parked"}]}, f, indent=1)
+            mp = os.path.join(tmp, "skills_system", "maps", "zz_guess.md")
+            os.makedirs(os.path.dirname(mp), exist_ok=True)
+            with open(mp, "w", encoding="utf-8") as f:
+                f.write("## 測試車\n- 是什麼：（測試）\n- 查法：（測試）\n- 資料：robots\n- 種類：state\n")
             agent.current_cwd = d
             push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
                     "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
@@ -2092,7 +2144,8 @@ def main():
                 assert row["maxItems"] == GUESSES_MAX and list(look) == ["guess", "expect", "target", "check"], ("先寫要查的字、再寫哪一種", row)
                 assert look["check"]["enum"] == list(playbook.CHECKS) and look["target"]["minLength"] == 1, ("要查就要寫字", look)
                 assert skip["check"]["enum"] == [playbook.NO_CHECK] and skip["target"]["maxLength"] == 0, ("寫了字就不能說不查", skip)
-                assert "【資源快照】" in calls[0]["messages"][-1]["content"] and "robots 1 項" in calls[0]["messages"][-1]["content"], "列出快照有哪幾類"
+                shown = "## 測試車\n- 是什麼：（測試）\n- 查法：（測試）\n- 資料在哪：推來那一刻的資源監控快照（resources.json）的 robots，1 筆\n- 種類：state（這一次：parked 1）"
+                assert "【資料地圖】" in calls[0]["messages"][-1]["content"] and shown in calls[0]["messages"][-1]["content"], ("列猜測附上地圖", calls[0]["messages"][-1]["content"][-900:])
                 assert [(t["n"], t["question"], t["checked"], t["verdict"], t["found"]) for t in res["directions"]] == \
                     [(1, g[0]["guess"], 1, "不成立", False), (2, g[1]["guess"], 1, None, False), (3, g[2]["guess"], 1, None, False)], \
                     ("拿掉重複的、最多 3 個；回答了但判定不成立的不停、都沒成立查完", res["directions"])
@@ -2106,6 +2159,7 @@ def main():
                     ("程式查到的加進已知、可以直接引用", jobs[0]["given"])
                 assert any(x.startswith("robot_amr_08.log:1　") for x in jobs[1]["given"]), ("對象的 log 查到的也可以引用", jobs[1]["given"])
                 assert "robots：robot_id=amr_08 state=parked" in jobs[2]["question"] and "猜測 1" not in jobs[2]["question"], "每一個猜測只放自己查的"
+                assert all("【資料地圖】" in j["question"] and shown in j["question"] for j in jobs), "查證的問題也附上地圖"
                 assert "1. amr_08 停著擋路（應該看得到：amr_08 的狀態是停著；程式查：事件 X_STATE robot=amr_08，查到 1 筆）——不成立" in res["reply"], res["reply"]
                 assert "2. amr_08 被取消（應該看得到：amr_08 自己的 log 有取消；程式查：對象的 log amr_08，查到 1 筆）——沒有判定" in res["reply"], res["reply"]
                 row = dict(g[0], n=1, checked=0, already=2, verdict="成立", found=True)
@@ -2137,6 +2191,7 @@ def main():
             finally:
                 pushed_mod.PUSHED_GUESS = False
                 os.remove(hb)
+                os.remove(mp)
                 agent.current_cwd = tmp
             fake = FakeChat()
             ollama.chat = fake
@@ -2848,7 +2903,9 @@ def main():
                           "手冊查到原因的照舊；關掉照舊列方向", t_pushed_free),
                          ("只留猜測的程式查證：事件（代碼與 欄位=值）、對象的 log 照手冊的查法；資源快照裡每一個字都對上的項目（值或類別名稱）附 檔名:行號、"
                           "空的欄位不列、超過上限寫還有幾項；沒有快照寫明；無、看不懂的不查", t_playbook_check),
-                         ("只留猜測（評測用的開關）：不想方向、列一次猜測（存檔、列出快照有哪幾類、拿掉重複的、最多 GUESSES_MAX 個）、一個一個查證（程式先查、"
+                         ("資料地圖：一種東西一節、寫錯指出哪一節；給模型看的那一份資料換成在哪、種類附這一次的值與筆數、依據與寫法不給；沒有地圖是空的", t_datamap),
+                         ("技能書裡的資料地圖每一節都讀得懂、關係連到有的節、清單是資源監控快照有的", t_datamap_real),
+                         ("只留猜測（評測用的開關）：不想方向、列一次猜測（存檔、附上資料地圖、拿掉重複的、最多 GUESSES_MAX 個）、一個一個查證（程式先查、"
                           "查到的加進那一次的已知、只給猜測）、成立就停、都沒成立請值班的人確認；列不出照要查的那一題；手冊查到原因照舊；關掉照舊", t_pushed_guess),
                          ("照一個查（固定）的選項查：推來的那一刻之前的最後 N 行／筆、已經在已知裡的不重複（寫明幾行）、都沒有寫查過、沒有", t_playbook_look),
                          ("推來的事件的選：手冊有查的選項時程式先試查、只給有新行的（寫明幾行）、AI 一次選一個（編號、可以回答了、自己找）、程式照選項查、"

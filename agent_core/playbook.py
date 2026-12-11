@@ -296,7 +296,7 @@ def line_text(row):
     return f"{fn}:{i}　{datetime.fromtimestamp(t).strftime('%H:%M:%S.%f')[:-3]} [{level}] {logger}：{msg}"
 
 
-def _trigger_time(push, rows):
+def trigger_time(push, rows):
     """推來的那一行在資料夾裡的時間：已知的第一行（檔名:行號）；找不到時用同一則訊息最後出現的那一行。"""
     ref = (push.get("known") or [""])[0].split("　")[0]
     for t, fn, i, *_ in rows:
@@ -321,7 +321,7 @@ def own_logs(folder, text, push, seen, last, limit):
         return []
     names = set(_NAMED.findall(text or ""))
     rows = read_logs(folder)
-    t0 = _trigger_time(push, rows)
+    t0 = trigger_time(push, rows)
     out = []
     for fn in sorted({r[1] for r in rows}):
         if fn in seen or not any(_own(fn, n) for n in names):
@@ -382,7 +382,7 @@ def look(option, push, folder, skip=(), head=None):
     "known": 查到、但已經在已知裡的幾行}。skip：已經在已知裡的 檔名:行號，不重複放（第一行寫明有幾行已經在已知裡）；都沒有寫「查過、沒有」。
     head：第一行冒號前面的字（沒給是【選的查】編號 建議）。"""
     rows = read_logs(folder) if folder and os.path.isdir(folder) else []
-    picked = sorted(h[0] for h in _select(option["source"], rows, _trigger_time(push, rows)))
+    picked = sorted(h[0] for h in _select(option["source"], rows, trigger_time(push, rows)))
     new = [r for r in picked if f"{r[1]}:{r[2]}" not in set(skip)]
     note = (f"（另外 {len(picked) - len(new)} 行已經在已知裡）" if len(new) < len(picked) else "") if picked else "查過、沒有"
     return {"lines": [f"{head or '【選的查】' + option['id'] + ' ' + option['say']}：{note}"] + [line_text(r) for r in new], "found": len(new),
@@ -407,8 +407,8 @@ def _item_lines(text):
     return out
 
 
-def _snapshot(folder):
-    """資料夾裡推來那一刻的資源快照 → (原文, 內容)；沒有或讀不懂回 None。"""
+def read_snapshot(folder):
+    """資料夾裡推來那一刻的資源快照 → (原文, 內容)；沒有或讀不懂回 None（資源的查證、資料地圖的種類都讀它）。"""
     path = os.path.join(folder or "", RESOURCES_SNAPSHOT)
     if not os.path.isfile(path):
         return None
@@ -421,16 +421,10 @@ def _snapshot(folder):
     return (text, data) if isinstance(data, dict) else None
 
 
-def snapshot_kinds(folder):
-    """資源快照有哪幾類（最上層的清單）與各幾項 →「robots 5 項、…」這種的一行；沒有快照回空字串（列猜測時給 AI 看程式能查什麼）。"""
-    got = _snapshot(folder)
-    return "、".join(f"{k} {len(v)} 項" for k, v in got[1].items() if isinstance(v, list)) if got else ""
-
-
 def snapshot(folder, words, limit):
     """推來那一刻的資源快照裡對得上的項目 → {"lines": ["檔名:行號　類別：欄位=值 …"（空的欄位不列），最多 limit 項], "found": 對上幾項}；
     沒有快照回 None。words 的每一個字都要對上（不分大小寫、前後不接英數字）：項目的值（清單裡的每一個也算）或它的類別名稱。"""
-    got = _snapshot(folder)
+    got = read_snapshot(folder)
     if got is None:
         return None
     text, data = got
@@ -481,7 +475,7 @@ def run(push, folder, base):
     if not hits or not folder or not os.path.isdir(folder):
         return None
     rows = read_logs(folder)
-    t0 = _trigger_time(push, rows)
+    t0 = trigger_time(push, rows)
     done = [run_book(b, fields, rows, t0) for b in hits]
     lines = [ln for d in done for ln in d["lines"]]
     shown = {ln.split("　")[0] for ln in lines if "　" in ln}
