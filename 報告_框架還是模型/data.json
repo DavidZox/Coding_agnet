@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-11 19:31",
+ "generated": "2026-12-11 21:58",
  "events": {
   "A1": "安全停止",
   "A2": "停著的車擋路",
@@ -32,7 +32,9 @@
   "31b_KF",
   "26b_KF",
   "e4b_K",
-  "e4b_KF"
+  "e4b_KF",
+  "26b_G",
+  "31b_G"
  ],
  "sets": {
   "26b": {
@@ -385,6 +387,94 @@
     "B3": "×××",
     "B4": "×××",
     "B5": "×××"
+   }
+  },
+  "26b_G": {
+   "key": "26b_G",
+   "label": "gemma4:26b",
+   "model": "gemma4:26b",
+   "variant": "已知照手冊說＋只留猜測",
+   "runs": [
+    "20261211_205210_rehearsal_gemma4-26b_guess_r2g_1",
+    "20261211_205455_rehearsal_gemma4-26b_guess_r2g_2",
+    "20261211_205826_rehearsal_gemma4-26b_guess_r2g_3"
+   ],
+   "known": [
+    15,
+    15
+   ],
+   "open": [
+    9,
+    15
+   ],
+   "minutes_per_run": [
+    2.7,
+    3.5,
+    2.2
+   ],
+   "median_seconds": {
+    "known": 11,
+    "open": 15
+   },
+   "auto_agree": [
+    18,
+    30
+   ],
+   "events": {
+    "A1": "○○○",
+    "A2": "○○○",
+    "A3": "○○○",
+    "A4": "○○○",
+    "A5": "○○○",
+    "B1": "○○○",
+    "B2": "○○○",
+    "B3": "△△△",
+    "B4": "○○○",
+    "B5": "×△×"
+   }
+  },
+  "31b_G": {
+   "key": "31b_G",
+   "label": "gemma4:31b",
+   "model": "gemma4:31b",
+   "variant": "已知照手冊說＋只留猜測",
+   "runs": [
+    "20261211_210036_rehearsal_gemma4-31b_guess_r2g_1",
+    "20261211_210612_rehearsal_gemma4-31b_guess_r2g_2",
+    "20261211_211100_rehearsal_gemma4-31b_guess_r2g_3"
+   ],
+   "known": [
+    15,
+    15
+   ],
+   "open": [
+    9,
+    15
+   ],
+   "minutes_per_run": [
+    5.6,
+    4.8,
+    6.0
+   ],
+   "median_seconds": {
+    "known": 23,
+    "open": 29
+   },
+   "auto_agree": [
+    19,
+    30
+   ],
+   "events": {
+    "A1": "○○○",
+    "A2": "○○○",
+    "A3": "○○○",
+    "A4": "○○○",
+    "A5": "○○○",
+    "B1": "○○○",
+    "B2": "○○○",
+    "B3": "△△△",
+    "B4": "○○×",
+    "B5": "○×△"
    }
   }
  }

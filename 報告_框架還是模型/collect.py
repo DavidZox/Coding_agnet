@@ -27,6 +27,8 @@ SETS = [
     ("26b_KF", "gemma4:26b", "gemma4:26b", "*_rehearsal_gemma4-26b_free_r2x_[123]", "已知照手冊說＋自由查看"),
     ("e4b_K", "gemma4:e4b", "gemma4:e4b", "*_rehearsal_gemma4-e4b_r2k_[123]", "已知照手冊說"),
     ("e4b_KF", "gemma4:e4b", "gemma4:e4b", "*_rehearsal_gemma4-e4b_free_r2x_[123]", "已知照手冊說＋自由查看"),
+    ("26b_G", "gemma4:26b", "gemma4:26b", "*_rehearsal_gemma4-26b_guess_r2g_[123]", "已知照手冊說＋只留猜測"),
+    ("31b_G", "gemma4:31b", "gemma4:31b", "*_rehearsal_gemma4-31b_guess_r2g_[123]", "已知照手冊說＋只留猜測"),
 ]
 # 事件的代號 → 報告裡的名字（代號是結果裡 shift_a_A1_… 的第三段）
 EVENTS = {
