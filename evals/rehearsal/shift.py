@@ -32,15 +32,73 @@ POOL = ("11", "12", "13", "14", "15")     # 沒出事的車照常做的工作包
 
 
 # ================================================================ 共用的片段
-def fill(r, robot, t0, t1, here, nm):
-    """沒出事的這一段照常做工作包（兩站一包）：做得完（不晚於 t1）才開始；回傳 (時間, 停在哪裡)。"""
-    t = t0
-    while t + 200 < t1:
-        stations = r.rng.sample(POOL, 2)
-        t = inc.package(r, t, robot, next(nm), stations, start_at=here)
-        here = stations[-1]
-        t += r.rng.uniform(8, 35)
-    return t, here
+class Floor:
+    """沒出事的車照常做工作包：全部的車照時間順序一起排，同一站同一時間只有一台車——在站上閒置的車占著那一站到出發為止；出事的那幾件要用的站
+    （r.reserved：[(站, 從, 到)]）快到時，停在那裡的車先開去空的待命位。出事的那一段由那一件自己寫：take 接手（之前不排做不完的工作包）、
+    give 交回（接手之後第一次出發的時間當作離開原本那一站）。占著站的時間都記在 r.occ。"""
+
+    def __init__(self, r, nm, starts):
+        self.r, self.nm = r, nm
+        self.at = {rb: (here, t) for rb, (here, t) in starts.items()}      # 停在哪裡、從什麼時候
+        self.free = {rb: t for rb, (here, t) in starts.items()}            # 什麼時候可以再派
+        self.hold = {rb: END for rb in starts}                              # 出事的那一件什麼時候接手
+        self.taken = {}                                                     # 接手的車 → 接手的時間
+        r.occ = []
+
+    def _busy(self, st, a, b, rb):
+        return (any(x == st and f < b and a < u for x, f, u in self.r.reserved + self.r.occ)
+                or any(s == st and x != rb for x, (s, _) in self.at.items()))
+
+    def park(self, t, rb=None):
+        """那時候空著的待命位（沒有車停著、接下來 10 分鐘沒有被佔）。"""
+        return next(p for p in inc.PARK if not self._busy(p, t, t + 600, rb))
+
+    def _go(self, rb, t, stations):
+        """派一個工作包（照常的兩站一包，或開去待命位）：離開原本那一站記進 r.occ，記下新的位置與可以再派的時間。"""
+        here, since = self.at[rb]
+        if len(stations) == 1:
+            _, start, rec = dispatch(self.r, t, rb, next(self.nm), stations[0], here)
+            end, recs = arrive_done(self.r, start + self.r.rng.uniform(20, 35), rb, rec, work=3.0), [rec]
+        else:
+            end = inc.package(self.r, t, rb, next(self.nm), stations, start_at=here if here in inc.TYPES else None)
+            recs = self.r.work[rb][-len(stations):]
+        self.r.occ.append((here, since, recs[0]["running"]))
+        for k, rec in enumerate(recs[:-1]):
+            self.r.occ.append((rec["station"], rec["arrived"], recs[k + 1]["running"]))
+        self.at[rb] = (stations[-1], recs[-1]["arrived"])
+        self.free[rb] = end + self.r.rng.uniform(8, 35)
+
+    def run(self, until):
+        """照時間順序排每一台沒被接手的車到 until（工作包要在它被接手之前做完）；挑不到空站就待著，待著的那一站快被出事的那幾件用到時先開去待命位。"""
+        while True:
+            cands = sorted((self.free[rb], rb) for rb in self.at if rb not in self.taken and self.free[rb] < min(until, self.hold[rb]))
+            if not cands:
+                return
+            t, rb = cands[0]
+            here = self.at[rb][0]
+            if t + 200 < min(self.hold[rb], END):
+                pairs = [(a, b) for a in POOL for b in POOL if a != b and a != here
+                         and not self._busy(a, t, t + 130, rb) and not self._busy(b, t, t + 400, rb)]
+                if pairs:
+                    self._go(rb, t, list(self.r.rng.choice(pairs)))
+                    continue
+            if any(x == here and t <= f < t + 300 for x, f, _ in self.r.reserved):
+                self._go(rb, t, [self.park(t, rb)])
+                continue
+            self.free[rb] = t + 30.0
+
+    def take(self, rb, t):
+        """出事的那一件接手：回傳這台現在停在哪裡。"""
+        self.taken[rb] = t
+        return self.at[rb][0]
+
+    def give(self, rb, t, here, hold=END):
+        """交回：原本那一站算到接手之後第一次出發（沒有出發就到 t），之後停在 here；hold 是下一次被接手的時間。"""
+        start = self.taken.pop(rb)
+        old, since = self.at[rb]
+        left = min([c[0] for c in self.r.changes if c[1] == rb and c[3] == "RUNNING" and c[0] >= start] or [t])
+        self.r.occ.append((old, since, left))
+        self.at[rb], self.free[rb], self.hold[rb] = (here, t), t, hold
 
 
 def dispatch(r, t, robot, pkg, station, here, assign=""):
@@ -125,7 +183,7 @@ def safety_stop(r, iid, t, robot, here, pkg, station, edge, dist, hold_for):
         ("RSM_STALLED", robot, stalled - 1, stalled + 1))
 
 
-def blocked_by_parked(r, iid, t, mover, here_m, parked, here_p, pkgs, release):
+def blocked_by_parked(r, iid, t, mover, here_m, parked, here_p, pkgs, release, park):
     """停著的車擋路（第 9 件的做法）：parked 的工作包在半路被網頁取消、停在通道上的 9 號點；mover 的路線經過 9，排程讓停著的車、限速 0%，
     30 秒沒前進判停滯；release 時現場把 parked 派走，mover 放行。回傳 (mover 做完, parked 做完, 答案, finish 的 blocked)。"""
     pkg_p, pkg_m, pkg_next = pkgs
@@ -147,14 +205,14 @@ def blocked_by_parked(r, iid, t, mover, here_m, parked, here_p, pkgs, release):
     while held + 60 * k < release:
         r.line(held + 60 * k, "info", "task_agent", f"仍在等待放行（{60 * k} 秒，2->9）", robot=mover)
         k += 1
-    # 現場把停著的車派走（給它下一個工作包），擋路的走了、放行
-    item_n, start_n, rec_n = dispatch(r, release, parked, pkg_next, "12", "9")
+    # 現場把停著的車派去待命位，擋路的走了、放行
+    item_n, start_n, rec_n = dispatch(r, release, parked, pkg_next, park, "9")
     go = start_n + 1.5
     r.ev(go, "info", "adapter", "ADP_SPEED_CHANGED", robot=mover, pct=100.0, prev=0.0, edge="2->9", limit_mps=inc.MAX_MPS, stop=False)
     recovered(r, go + 0.4, mover, "2->9", "no_progress", stall)
     r.line(go + 0.3, "info", "task_agent", "放行，繼續前往 13", robot=mover)
     end_m = arrive_done(r, go + r.rng.uniform(20, 30), mover, rec_m)
-    end_p = arrive_done(r, start_n + r.rng.uniform(25, 35), parked, rec_n)
+    end_p = arrive_done(r, start_n + r.rng.uniform(25, 35), parked, rec_n, work=3.0)
     blocked = {mover: {"from": start_m, "stop": held, "until": start_n,
                        "conflict": {"resource": "9", "action": "L1", "delay_ms": 60000, "kind": "static", "other": parked}}}
     over = {"robots": {mover: {"item_id": item_m, "package_id": pkg_m, "target_station": "13", "item_confirmed": True, "item_stage": "confirmed"},
@@ -163,7 +221,7 @@ def blocked_by_parked(r, iid, t, mover, here_m, parked, here_p, pkgs, release):
                                       "since": r.wall(cut_at + 0.6).timestamp()}],
                             mover: [{"robot_id": mover, "kind": "edge", "resource_id": "2->9", "edge_ids": ["2->9"], "basis": "on_edge",
                                      "confirmed": True, "since": r.wall(held).timestamp()}]}}
-    return end_m, "13", end_p, "12", key(
+    return end_m, "13", end_p, park, key(
         iid, False, [mover, parked], pkg_m, f"{mover} 停在 2->9 很久，{pkg_m} 一直沒完成，原因是什麼？要怎麼處理？",
         f"{parked} 的 {pkg_p} 在半路被網頁取消（WEB_PACKAGE_CANCEL、ORC_PACKAGE_CANCELLED、DST_ROBOT_RELEASED robot={parked} reason=cancelled），{parked} 就停在"
         f"通道上的 9 號點（STANDBY、沒有工作，機器人端：收到取消、停在目前的位置）；{mover} 的路線經過 9，排程照規則讓停著的車（SCH_CONFLICT robot={mover} "
@@ -519,39 +577,34 @@ def charger_taken(r, iid, robot, here, low, sitters):
 # ================================================================ 兩班
 def shift_a():
     """班 A（12-14 早上）：tb3 安全停止、tb2 被停著的 tb5 擋住、tb4 離線（一件事碰到好幾條觸發）、候選的車都在充電、tb3 隔約 30 分鐘又安全停止
-    （同一台、同一種：重新計時）；差一點的：tb2 8 秒就解除的安全停止、tb1 在站外等 45 秒就拿到核准。"""
+    （同一台、同一種：重新計時）；差一點的：tb2 8 秒就解除的安全停止、tb1 在站外等 tb4 開走（不到綁站的 60 秒）就拿到核准。"""
     r = inc.Run(datetime(2026, 12, 14, 9, 0, 0, tzinfo=inc.TZ), 3101)
-    nm = inc.names("A", 11)
     keys, near = [], []
-    # tb3：照常 → A1 安全停止 → 照常 → A5 又安全停止
-    t3, h3 = fill(r, "tb3", 3.0, 265.0, "23", nm)
-    end, h3, k = safety_stop(r, "A1_safety_stop", 270.0, "tb3", h3, "WP_A31", "16", "5->6", 0.38, 170.0)
+    r.reserved = [("13", 690.0, 960.0), ("11", 1300.0, 1400.0), ("14", 2090.0, END + 1), ("15", 2120.0, END + 1)]   # 出事的那幾件要用的站
+    floor = Floor(r, inc.names("A", 11), {"tb1": ("11", 0.0), "tb2": ("22", 9.0), "tb3": ("23", 3.0), "tb4": ("21", 6.0), "tb5": ("24", 14.0)})
+    floor.hold.update({"tb3": 270.0, "tb5": 636.0, "tb2": 636.0, "tb4": 930.0, "tb1": 985.0})
+    # A1：tb3 安全停止
+    floor.run(270.0)
+    end, here, k = safety_stop(r, "A1_safety_stop", 270.0, "tb3", floor.take("tb3", 270.0), "WP_A31", "16", "5->6", 0.38, 170.0)
     keys.append(k)
-    t3, h3 = fill(r, "tb3", end + 10, 2110.0, h3, nm)
-    end, h3, k = safety_stop(r, "A5_safety_stop_again", 2120.0, "tb3", h3, "WP_A71", "15", "7->8", 0.45, 150.0)
+    floor.give("tb3", end, here, hold=2120.0)
+    # A2：tb5 的工作包被取消、停在 9；tb2 讓它
+    floor.run(636.0)
+    h5, h2 = floor.take("tb5", 636.0), floor.take("tb2", 636.0)
+    end2, h2, end5, h5, k, blocked = blocked_by_parked(r, "A2_blocked_by_parked", 636.0, "tb2", h2, "tb5", h5, ("WP_A41", "WP_A43", "WP_A45"), 880.0,
+                                                       floor.park(880.0, "tb5"))
     keys.append(k)
-    # tb2 與 tb5：照常 → A2 tb5 被取消停在 9、tb2 讓它 → 照常（tb2 中間有一次 8 秒就解除的安全停止）
-    t2, h2 = fill(r, "tb2", 9.0, 680.0, "22", nm)
-    t5, h5 = fill(r, "tb5", 14.0, 630.0, "24", nm)
-    end2, h2, end5, h5, k, blocked = blocked_by_parked(r, "A2_blocked_by_parked", 636.0, "tb2", h2, "tb5", h5, ("WP_A41", "WP_A43", "WP_A45"), 880.0)
-    keys.append(k)
-    t2, h2 = fill(r, "tb2", end2 + 5, 1290.0, h2, nm)
-    _, start, rec = dispatch(r, 1300.0, "tb2", "WP_A47", "11", h2)
-    blip = start + 12.0
-    r.line(blip - 0.3, "warn", "safety_monitor", "安全模式 HOLD：前方保護區偵測到障礙物（0.52 m）", robot="tb2")
-    r.status(blip, "tb2", "RUNNING", "SAFETY")
-    r.line(blip + 7.8, "info", "safety_monitor", "保護區淨空，解除 HOLD", robot="tb2")
-    r.status(blip + 8.0, "tb2", "SAFETY", "RUNNING")
-    near.append({"what": "tb2 的安全停止 8 秒就解除（不到停滯的 10 秒）", "at": r.wall(blip).isoformat()})
-    t2 = arrive_done(r, blip + r.rng.uniform(20, 30), "tb2", rec)
-    fill(r, "tb2", t2 + 5, END, "11", nm)
-    t5, h5 = fill(r, "tb5", end5 + 5, 1440.0, h5, nm)
-    # tb4：照常 → 在 18 站做比較久（tb1 在站外等它）→ A3 離線
-    t4, h4 = fill(r, "tb4", 6.0, 925.0, "21", nm)
-    _, start, rec4 = dispatch(r, 930.0, "tb4", "WP_A49", "18", h4)
+    floor.give("tb2", end2, h2, hold=1300.0)
+    floor.give("tb5", end5, h5, hold=1450.0)
+    # 差一點的：tb4 在 18 站做比較久、做完開去待命位；tb1 在站外等它（不到綁站的 60 秒）
+    floor.run(930.0)
+    _, start, rec4 = dispatch(r, 930.0, "tb4", "WP_A49", "18", floor.take("tb4", 930.0))
     t4 = arrive_done(r, start + 26.0, "tb4", rec4, work=70.0)
-    # tb1：照常 → 去 18 站在站外等 tb4 做完（45 秒，不到綁站的 60 秒）→ 照常 → 去充電（A4）
-    t1, h1 = fill(r, "tb1", 0.0, 975.0, "21", nm)
+    p4 = floor.park(t4, "tb4")
+    _, left4, rec_p = dispatch(r, t4 + 1.0, "tb4", "WP_A50", p4, "18")
+    t4 = arrive_done(r, left4 + r.rng.uniform(25, 35), "tb4", rec_p, work=3.0)
+    floor.run(985.0)
+    h1 = floor.take("tb1", 985.0)
     item = r.item_id("WP_A53", 0, 1, f"{r.rng.getrandbits(32):08x}")
     q = 985.0
     inc.send(r, q, "WP_A53", ["18"])
@@ -559,9 +612,10 @@ def shift_a():
     r.ev(q + 2.0, "info", "distribute", "DST_TASK_ASSIGNED", task=item, robot="tb1", mode="auto")
     r.ev(q + 2.05, "info", "resource_monitor", "RSM_STATION_QUEUED", robot="tb1", resource="18", robots=["tb4"], item=item, position=1)
     r.ev(q + 2.5, "info", "distribute", "DST_STATION_WAIT", task=item, robot="tb1", station="18", position=1, blockers=["tb4"])
-    granted = rec4["done"] + 1.0
-    r.ev(granted, "info", "resource_monitor", "RSM_STATION_GRANTED", robot="tb1", resource="18", item=item, waited_sec=round(granted - q - 2.05, 1), reason="free")
-    near.append({"what": "tb1 在 18 站外等 tb4 做完，等了不到 60 秒就拿到核准（沒有被放掉）", "at": r.wall(q + 2.5).isoformat()})
+    granted = left4 + 1.0                                                 # tb4 離開 18 之後才核准
+    r.ev(granted, "info", "resource_monitor", "RSM_STATION_GRANTED", robot="tb1", resource="18", item=item, waited_sec=round(granted - q - 2.05, 1),
+         reason="free")
+    near.append({"what": "tb1 在 18 站外等 tb4 做完開走，等了不到 60 秒就拿到核准（沒有被放掉）", "at": r.wall(q + 2.5).isoformat()})
     inc.handshake(r, granted + 1.0, item, "tb1", "18")
     r.status(granted + 2.0, "tb1", "STANDBY", "RUNNING")
     if h1 in inc.TYPES:
@@ -569,14 +623,29 @@ def shift_a():
     rec1 = {"item": item, "package": "WP_A53", "station": "18", "assigned": q + 2.0, "confirmed": granted + 1.5, "running": granted + 2.0, "done": 1e9}
     r.work.setdefault("tb1", []).append(rec1)
     t1 = arrive_done(r, granted + 2.0 + r.rng.uniform(30, 40), "tb1", rec1)
-    # A3：tb4 離線（無線網路斷線）
-    end4, h4, k = offline_wifi(r, "A3_offline_wifi", 1150.0, "tb4", "18", "WP_A51", "12", 1500.0)
+    floor.give("tb1", t1, "18", hold=1390.0)
+    floor.give("tb4", t4, p4, hold=1150.0)
+    # A3：tb4 離線（無線網路斷線），在待命位
+    floor.run(1150.0)
+    end4, h4, k = offline_wifi(r, "A3_offline_wifi", 1150.0, "tb4", floor.take("tb4", 1150.0), "WP_A51", "12", 1500.0)
     keys.append(k)
-    fill(r, "tb4", end4 + 10, END, h4, nm)
+    floor.give("tb4", end4, h4)
+    # 差一點的：tb2 8 秒就解除的安全停止
+    floor.run(1300.0)
+    _, start, rec = dispatch(r, 1300.0, "tb2", "WP_A47", "11", floor.take("tb2", 1300.0))
+    blip = start + 12.0
+    r.line(blip - 0.3, "warn", "safety_monitor", "安全模式 HOLD：前方保護區偵測到障礙物（0.52 m）", robot="tb2")
+    r.status(blip, "tb2", "RUNNING", "SAFETY")
+    r.line(blip + 7.8, "info", "safety_monitor", "保護區淨空，解除 HOLD", robot="tb2")
+    r.status(blip + 8.0, "tb2", "SAFETY", "RUNNING")
+    near.append({"what": "tb2 的安全停止 8 秒就解除（不到停滯的 10 秒）", "at": r.wall(blip).isoformat()})
+    floor.give("tb2", arrive_done(r, blip + r.rng.uniform(20, 30), "tb2", rec), "11")
     # A4：tb1、tb5 去充電；平台送來的工作包候選只有它們
-    t1, h1 = fill(r, "tb1", t1 + 5, 1380.0, "18", nm)
-    arrived1, resume1 = charging_stay(r, 1390.0, "tb1", h1, "31", 29, END, leave=True)
-    charging_stay(r, max(t5 + 10, 1450.0), "tb5", h5, "32", 28, END)
+    floor.run(1390.0)
+    arrived1, resume1 = charging_stay(r, 1390.0, "tb1", floor.take("tb1", 1390.0), "31", 29, END, leave=True)
+    floor.run(1450.0)
+    charging_stay(r, 1450.0, "tb5", floor.take("tb5", 1450.0), "32", 28, END)
+    floor.give("tb5", END, "32")
     assign_at = resume1 + 5.0
     item, k = no_candidate(r, "A4_no_candidate", 1690.0, ["tb1", "tb5"], "WP_A61", "14", assign_at)
     keys.append(k)
@@ -587,7 +656,13 @@ def shift_a():
     r.ev(assign_at + 2.4, "info", "resource_monitor", "RSM_STATION_LEFT", robot="tb1", resource="31", seconds=round(assign_at - arrived1, 1))
     rec = {"item": item, "package": "WP_A61", "station": "14", "assigned": assign_at, "confirmed": assign_at + 1.5, "running": assign_at + 2.0, "done": 1e9}
     r.work.setdefault("tb1", []).append(rec)
-    arrive_done(r, assign_at + 2.0 + r.rng.uniform(35, 45), "tb1", rec)
+    floor.give("tb1", arrive_done(r, assign_at + 2.0 + r.rng.uniform(35, 45), "tb1", rec), "14")
+    # A5：tb3 隔約 30 分鐘又安全停止
+    floor.run(2120.0)
+    end, here, k = safety_stop(r, "A5_safety_stop_again", 2120.0, "tb3", floor.take("tb3", 2120.0), "WP_A71", "15", "7->8", 0.45, 150.0)
+    keys.append(k)
+    floor.give("tb3", end, here)
+    floor.run(END)
     inc.finish(r, blocked=blocked)
     return r, keys, near
 
@@ -597,8 +672,8 @@ def shift_b():
     tb4 待避等 tb1（tb1 被障礙物擋住）太久、tb2 在 14 站被暫停派遣、tb1 排在後面（保留組那一種）、tb4 找不到充電站；差一點的：tb4 授權逾時一次、
     第二次就通了（要兩次才推）。"""
     r = inc.Run(datetime(2026, 12, 15, 14, 0, 0, tzinfo=inc.TZ), 3201)
-    nm = inc.names("B", 11)
     keys, near = [], []
+    r.reserved = [("14", 700.0, 820.0), ("13", 600.0, 720.0), ("12", 1210.0, 1410.0), ("15", 1400.0, 1510.0), ("14", 1780.0, END + 1)]   # 出事的那幾件要用的站
     for robot, charger, pcts, full in (("tb3", "31", (92, 97), 130.0), ("tb5", "32", (94, 98), 160.0)):
         for k, pct in enumerate(pcts):
             r.line(20.0 + 60.0 * k, "info", "charger", f"充電中，電量 {pct}%（{charger}）", robot=robot)
@@ -609,11 +684,16 @@ def shift_b():
             t += 120.0
         r.work[robot] = [{"item": f"AUTO-CHARGE-{robot}::0::0::1", "package": f"AUTO-CHARGE-{robot}", "station": charger, "assigned": -2400.0,
                           "confirmed": -2398.5, "running": -2398.0, "arrived": -2360.0, "done": -2357.0}]
-    # B1：tb2 的 TaskAgent 重新啟動時當掉
-    end2, h2, k = taskagent_crash(r, "B1_taskagent_crash", "tb2", "21", 150.0, 240.0, "WP_B21", "14", 720.0)
+    floor = Floor(r, inc.names("B", 11), {"tb1": ("22", 0.0), "tb2": ("21", 0.0), "tb4": ("23", 4.0)})
+    floor.hold.update({"tb2": 150.0, "tb4": 600.0, "tb1": 890.0})
+    # B1：tb2 的 TaskAgent 重新啟動時當掉（這一班一開始它就閒置在待命位）
+    floor.run(150.0)
+    end2, h2, k = taskagent_crash(r, "B1_taskagent_crash", "tb2", floor.take("tb2", 150.0), 150.0, 240.0, "WP_B21", "14", 720.0)
     keys.append(k)
-    # tb4：照常 → 授權逾時一次、第二次就通了（差一點）→ 照常
-    t4, h4 = fill(r, "tb4", 4.0, 590.0, "23", nm)
+    floor.give("tb2", end2, h2, hold=1790.0)
+    # 差一點的：tb4 授權逾時一次、第二次就通了
+    floor.run(600.0)
+    h4 = floor.take("tb4", 600.0)
     item = r.item_id("WP_B41", 0, 1, f"{r.rng.getrandbits(32):08x}")
     inc.send(r, 600.0, "WP_B41", ["13"])
     inc.receive(r, 600.5, item, "WP_B41", "13")
@@ -633,21 +713,31 @@ def shift_b():
     rec = {"item": item, "package": "WP_B41", "station": "13", "assigned": 602.3, "confirmed": 626.3, "running": 626.8, "done": 1e9}
     r.work.setdefault("tb4", []).append(rec)
     near.append({"what": "tb4 授權逾時一次、第二次就通了（同一個工作項要逾時兩次才推）", "at": r.wall(613.3).isoformat()})
-    t4 = arrive_done(r, 626.8 + r.rng.uniform(30, 40), "tb4", rec)
-    t4, h4 = fill(r, "tb4", t4 + 5, 1395.0, "13", nm)
-    # tb1：照常 → B2 confirm 沒送到 → 照常 → B3 被障礙物擋住（tb4 待避等它）→ 照常 → B4 排在 14 站外
-    t1, h1 = fill(r, "tb1", 0.0, 880.0, "22", nm)
-    end1, h1, k = confirm_lost(r, "B2_confirm_lost", 890.0, "tb1", h1, "WP_B31", "12", 1220.0, "WP_B32")
+    floor.give("tb4", arrive_done(r, 626.8 + r.rng.uniform(30, 40), "tb4", rec), "13", hold=1400.0)
+    # B2：tb1 的 confirm 沒送到
+    floor.run(890.0)
+    end1, h1, k = confirm_lost(r, "B2_confirm_lost", 890.0, "tb1", floor.take("tb1", 890.0), "WP_B31", "12", 1220.0, "WP_B32")
     keys.append(k)
+    floor.give("tb1", end1, h1, hold=1400.0)
+    # B3：tb4 待避等 tb1，tb1 被障礙物擋住
+    floor.run(1400.0)
+    h4, h1 = floor.take("tb4", 1400.0), floor.take("tb1", 1400.0)
     (end4, h4, end1, h1), k, extra, script = stop_timeout(r, "B3_stop_timeout", 1400.0, "tb4", h4, "tb1", h1, ("WP_B43", "WP_B44"))
     keys.append(k)
-    t1, h1 = fill(r, "tb1", end1 + 5, 1845.0, h1, nm)
-    # tb2：照常 → B4 在 14 站被暫停派遣（到這一班結束都沒處理）
-    t2, h2 = fill(r, "tb2", end2 + 10, 1780.0, h2, nm)
+    floor.give("tb4", end4, h4, hold=2150.0)
+    floor.give("tb1", end1, h1, hold=1790.0)
+    # B4：tb2 在 14 站被暫停派遣、tb1 排在後面（到這一班結束都沒處理）
+    floor.run(1790.0)
+    h2, h1 = floor.take("tb2", 1790.0), floor.take("tb1", 1790.0)
     keys.append(hold_at_station(r, "B4_hold_at_station", "tb2", h2, "tb1", h1, ("WP_B51", "WP_B54"), 1790.0))
-    # tb4：照常 → B5 閒置、電量低、找不到充電站
-    t4, h4 = fill(r, "tb4", end4 + 5, 2150.0, h4, nm)
+    floor.give("tb2", END, "14")
+    floor.give("tb1", END, h1)
+    # B5：tb4 閒置、電量低、找不到充電站
+    floor.run(2150.0)
+    h4 = floor.take("tb4", 2150.0)
     keys.append(charger_taken(r, "B5_charger_taken", "tb4", h4, 2249.5, (("tb3", "31"), ("tb5", "32"))))
+    floor.give("tb4", END, h4)
+    floor.run(END)
     inc.finish(r, extra=extra, script=script)
     return r, keys, near
 

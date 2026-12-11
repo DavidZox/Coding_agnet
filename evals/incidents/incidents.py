@@ -338,6 +338,9 @@ def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), scri
                 fallback[rb] = "left"
                 r.ev(t + 0.8, "info", "adapter", "ADP_FALLBACK_START", robot=rb, reason="left", pct=50.0)
         for rb in now:
+            if rb in fallback and rb not in unknown:     # 回到車隊、有計畫：保底速度在這一次重排結束（那一件決定限速的車也一樣）
+                r.ev(t + 0.79, "info", "adapter", "ADP_FALLBACK_END", robot=rb, reason=fallback.pop(rb))
+                speed.pop(rb, None)
             if rb in fixed:               # 那一件決定的限速（speeds）
                 continue
             if rb in unknown:             # 計畫是空的：保底速度（已經在用時不再記）
@@ -345,9 +348,6 @@ def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), scri
                     fallback[rb] = "no_plan"
                     r.ev(t + 0.8, "info", "adapter", "ADP_FALLBACK_START", robot=rb, reason="no_plan", pct=50.0)
                 continue
-            if rb in fallback:
-                r.ev(t + 0.79, "info", "adapter", "ADP_FALLBACK_END", robot=rb, reason=fallback.pop(rb))
-                speed.pop(rb, None)
             if blocked.get(rb, {}).get("stop", 1e18) <= t < blocked.get(rb, {}).get("until", 1e18):    # 停在讓路的地方：限速照那一件記的（0%），重排不改
                 continue
             pct = 100.0 if rb in yielding or rb not in {a for a, _ in conflicts} else float(r.rng.randrange(45, 90))

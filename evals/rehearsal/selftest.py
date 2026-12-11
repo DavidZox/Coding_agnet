@@ -157,6 +157,43 @@ def t_shift_build():
         shutil.rmtree(b, ignore_errors=True)
 
 
+def _stays(lines):
+    """到站 → 下一次出發（REG_ROBOT_STATUS next=RUNNING）：[(站, 從, 到, 車)]；最後停著的到紀錄結束。"""
+    evs = triggers.events(lines)
+    at, out = {}, []
+    for t, _, _, _, code, f in evs:
+        if code == "RSM_STATION_ARRIVED":
+            at[f["robot"]] = (f["resource"], t)
+        elif code == "REG_ROBOT_STATUS" and f.get("next") == "RUNNING" and f["robot"] in at:
+            st, since = at.pop(f["robot"])
+            out.append((st, since, t, f["robot"]))
+    return out + [(st, since, evs[-1][0], rb) for rb, (st, since) in at.items()]
+
+
+def t_shift_physical():
+    """一段班照實際做得到的樣子：同一站同一時間只有一台車（沒出事的車不會用到別台車占著、出事的那幾件要用的站）；回到車隊（next=RUNNING）的車
+    保底速度在那一次重排就結束（照劇本重排的那一段也一樣），不會晚很久才記。"""
+    out = tempfile.mkdtemp(prefix="shift_p_")
+    try:
+        shift.build(out)
+        for name in PLAN:
+            with open(os.path.join(out, name, "rosout.log"), encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            s = _stays(lines)
+            both = [(a[0], a[3], b[3], round(min(a[2], b[2]) - max(a[1], b[1]))) for i, a in enumerate(s) for b in s[i + 1:]
+                    if a[0] == b[0] and a[3] != b[3] and a[1] < b[2] and b[1] < a[2]]
+            assert not both, (name, len(both), both[:5])
+            back, late = {}, []
+            for t, _, _, _, code, f in triggers.events(lines):
+                if code == "REG_ROBOT_STATUS" and f.get("next") == "RUNNING":
+                    back[f["robot"]] = t
+                elif code == "ADP_FALLBACK_END" and f["robot"] in back and t - back[f["robot"]] > 2.0:
+                    late.append((f["robot"], round(t - back[f["robot"]], 1)))
+            assert not late, (name, late)
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
 def t_shift_cut():
     """重播一段班：每一件剪到觸發後 AFTER_SEC 秒（rosout.log、機器人的 log、events.csv 都沒有之後的；資源快照是推的那一刻的），推的內容跟標準答案記的
     一樣；錄完那一刻的 resources.json 不會帶進去。"""
@@ -228,6 +265,7 @@ def main():
              ("值班的人的判定：只收判法裡的值、要寫理由、同一件換掉舊的；總表照組與設定列、算跟自動評分一致的", t_review),
              ("印出來的總表是 markdown 的表格（分隔線、每一列跟表頭一樣多欄）", t_summary_print),
              ("第二輪的兩班：每一件事推一次、連帶觸發附在那一件、差一點的不推、同一台隔一段時間再發生會再推；產生兩次一樣；代碼都在事件目錄", t_shift_build),
+             ("一段班照實際做得到的樣子：同一站同一時間只有一台車；回到車隊的車保底速度在那一次重排就結束", t_shift_physical),
              ("重播一段班：照推的時間剪資料夾（沒有之後的紀錄、快照是那一刻的），推的內容跟標準答案記的一樣", t_shift_cut),
              ("第二輪的標準答案：照答案寫的過、只重述推來的不過、原因的關鍵字有推來的字以外的", t_shift_keys)]
     passed, failed = 0, []
