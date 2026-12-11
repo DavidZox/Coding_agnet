@@ -5,6 +5,11 @@
 （框架討論紀錄第 4 節〈已知的照手冊說：做法〉）。
 自由查看（AGENT_PUSHED_FREE=1，評測用；框架討論紀錄第 4 節〈框架還是模型〉的 B）：手冊沒對上或沒查到原因時不想方向，照要查的那一題交辦一次，
 上限給 DIRECTIONS_MAX 個方向加起來的技能次數與回合。
+只留猜測、程式查證（AGENT_PUSHED_GUESS=1，評測用；框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉）：手冊沒對上或沒查到原因時不想方向，
+乾淨的 session 一次列最多 GUESSES_MAX 個猜測（猜什麼、如果是真的應該看得到什麼、程式能查的一種；不寫去哪查），一個猜測一個查證：程式先照那一種查
+（playbook.check：某種事件、某個對象的 log、資源快照），查到的行加進那一次交辦的已知，再交辦給領域 session（只給猜測，去哪查它自己決定）；
+回報那一項時另外寫判定（verdict：成立／不成立／查不到），程式照判定停——判定成立、而且回答過了核對才算成立（不看有沒有回答：寫了「不成立」也是回答），
+都沒成立時回覆列出查過的猜測、請值班的人確認。列不出猜測時照要查的那一題交辦一次。
 手冊沒對上或沒查到原因時，乾淨的 session 想一個要查的方向（附上的紀錄還沒回答的問題、要去哪裡查；〈第 28 步：第 9 件量完之後（定案）〉，使用者的方向清單），
 程式交辦給領域 session（子目標是那個方向，項目是那個方向的問題與處理建議；附上的已知讓「建議」那一項不收查不到），查到就停；查不到時程式把前面所有方向的
 經過（問什麼、技能、結果與沒過的原因、回答的前幾句、引用過的行）附上再想下一個（框架討論紀錄第 4 節〈想方向的 AI 也帶著經過〉；想不到了、或跟查過的一模一樣就停），
@@ -22,10 +27,11 @@ import os
 import time
 
 from . import answers, domain_session, playbook, prompt_files
-from .config import (DEEPER_MAX, DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, DOMAIN_STEPS_MAX, DOMAIN_TURNS_MAX, NUM_CTX,
-                     OWN_LOG_LINES, OWN_LOGS_MAX, PICKS_MAX, PLAN_JOBS_DIRNAME, PUSHED_FREE, UNREAD_FILES_MAX)
+from .config import (DEEPER_MAX, DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, DOMAIN_STEPS_MAX, DOMAIN_TURNS_MAX,
+                     GUESS_CHECK_LINES, GUESS_VERDICTS, GUESSES_MAX, NUM_CTX, OWN_LOG_LINES, OWN_LOGS_MAX, PICKS_MAX, PLAN_JOBS_DIRNAME, PUSHED_FREE,
+                     PUSHED_GUESS, UNREAD_FILES_MAX)
 from .jobstore import JobStore
-from .schemas import directions_schema, pick_schema
+from .schemas import directions_schema, guesses_schema, pick_schema
 
 
 def _p(key, /, **fields):
@@ -52,13 +58,23 @@ def _trail(session, n, question, job):
             "lines": session.cited_lines(job)[:DIRECTION_TRAIL_LINES] if job else []}
 
 
+def _guess_row(t):
+    """查過的一個猜測 → 回覆的一行：猜什麼、應該看得到什麼、程式查了什麼（查到幾筆、查過沒有，或沒有查）、查證的判定（判定成立、回答沒過核對的寫明）。"""
+    how = "沒有" if t["checked"] is None else f"{t['check']} {t['target']}，" + (
+        f"查到 {t['checked']} 筆" if t["checked"] else f"查到的 {t['already']} 筆已經在已知裡" if t["already"] else "查過、沒有")
+    said = (t["verdict"] if t["found"] or t["verdict"] != GUESS_VERDICTS[0] else f"{t['verdict']}，但回答沒通過核對") if t["verdict"] else "沒有判定"
+    return f"{t['n']}. {t['guess']}（應該看得到：{t['expect']}；程式查：{how}）——{said}"
+
+
 class PushedMixin:
     def investigate(self, push, answer=None):
         """push：{"event": 推來的那一行, "ask": 要查的那一題（空的＝系統自己說得完、不用查）, "known": [已知的每一行], "facts": 其他附上的（文字）}。
         answer(要確認的事) → True／False：領域 session 停在確認關卡時問誰（CLI、Web 問使用者）；None＝一律不同意。
         → {"reply": 使用者看到的回覆, "answers": 查過的方向與每一項的回答那幾行（文字）, "job": 最後一個查到的方向的領域 session 的 job（都沒查到是
         最後用的那一個；沒有叫是 None）,
-        "asked": [停下來問過的], "plan": 方向清單的存檔編號, "directions": [{n, question, where, job, found}],
+        "asked": [停下來問過的], "plan": 方向清單（只留猜測時是猜測）的存檔編號, "directions": [{n, question, where, job, found}]（只留猜測時一個猜測一筆：
+        question 是猜什麼，另外有 expect、check、target、checked＝程式新查到幾筆（沒有查是 None）、already＝查到、但已經在已知裡的幾筆、
+        verdict＝查證的判定（沒寫是 None））,
         "playbook": 對上的手冊（{titles, settled, steps}；沒有對上的是 None）, "known": 交給 AI 的已知（推來的加上手冊查到的、選的查查到的）,
         "picks": 選的查（{id, say, reason, found}）, "pick": 選完怎麼走（answer、own；選的查都試過或到上限是 None）, "pick_job": 選的存檔編號}。"""
         self.begin_turn()
@@ -72,36 +88,54 @@ class PushedMixin:
         chose = self._pick(push, book, looks) if looks else {"push": push, "tried": [], "choice": None, "job": None}
         push = chose["push"]
         answer_now = chose["choice"] == "answer" or (chose["choice"] != "own" and bool(book and book["settled"]))
-        free = PUSHED_FREE and not answer_now          # 自由查看：不想方向，照要查的那一題交辦一次
-        plan = None if answer_now or free else self._plan(push, [])
+        guess = PUSHED_GUESS and not answer_now        # 只留猜測：列猜測、一個一個查證
+        free = PUSHED_FREE and not answer_now and not guess          # 自由查看：不想方向，照要查的那一題交辦一次
+        listing = self._guesses(push) if guess else None
+        guesses = (listing or {}).get("guesses") or []
+        plan = None if answer_now or free or guess else self._plan(push, [])
         listed = bool(plan and plan["direction"])      # 有想出方向：問題寫這一次查的方向、回覆列查過的方向；沒有就照要查的那一題交辦一次
-        d = plan["direction"] if listed else {"question": push["ask"], "where": ""}
+        d = None if guesses else plan["direction"] if listed else {"question": push["ask"], "where": ""}
         causes = (book or {}).get("causes") or []
         advice_only = bool(causes) and not listed      # 手冊查到原因、照要查的那一題交辦：原因程式說，AI 只寫處理建議（推翻不了）
-        base = _p("question", event=push["event"], ask=push["ask"], known="\n".join(push["known"]), facts=push["facts"])
-        if causes:
-            base += "\n\n" + _p("playbook_cause", cause="\n".join(f"〈{c['title']}〉{c['explain']}" for c in causes))
-        if book and book["advice"]:
-            base += "\n\n" + _p("playbook_advice", advice="\n".join(f"- {a}" for a in book["advice"]))
+
+        def base(known):
+            text = _p("question", event=push["event"], ask=push["ask"], known="\n".join(known), facts=push["facts"])
+            if causes:
+                text += "\n\n" + _p("playbook_cause", cause="\n".join(f"〈{c['title']}〉{c['explain']}" for c in causes))
+            if book and book["advice"]:
+                text += "\n\n" + _p("playbook_advice", advice="\n".join(f"- {a}" for a in book["advice"]))
+            return text
         # 回答的核對裡本來就有的字：推來的那一行、要查的、已知（程式給的事實，含手冊查到的）與手冊的建議；附上的紀錄不算，寫到要在引用的行裡
         allowed = "\n".join([push["event"], push["ask"]] + push["known"] + (book["advice"] if book else []) + [c["explain"] for c in causes])
         session = domain_session.DomainSession(self, self.domain_registry())
         job, asked, tried, trail, got, deeper_left = None, [], [], [], [], DEEPER_MAX
         seen = {os.path.basename(h.rsplit(":", 1)[0]) for h, _ in answers.given_lines(push["known"] + push["facts"].split("\n"))}   # 讀過的紀錄檔
+        for n, g in enumerate(guesses, 1):
+            # 程式能查的先查（推來的那一刻之前的紀錄、資源快照），查到的行加進這一次交辦的已知（可以直接引用、核對看那一行）
+            looked = playbook.check(g["check"], g["target"], push, self.current_cwd, f"【程式查證】猜測 {n}（{g['check']} {g['target']}）",
+                                    GUESS_CHECK_LINES, skip={h for h, _ in answers.given_lines(push["known"])})
+            known = push["known"] + (looked["lines"] if looked else [])
+            items = [_p("item_guess", ask=push["ask"], guess=g["guess"]), _p("item_advice")]
+            job, answered = self._delegate(session, base(known) + "\n\n" + _p("guess", n=n, guess=g["guess"], expect=g["expect"]),
+                                           _p("guess_goal", guess=g["guess"]), items, answer, asked, attempt=n, known=known,
+                                           allowed=allowed + ("\n" + "\n".join(looked["lines"]) if looked else ""),
+                                           given=list(dict.fromkeys(known + push["facts"].split("\n"))), judge=[1])
+            verdict = next((a.get("verdict") for a in (job or {}).get("answers") or [] if a.get("item") == 1), None)
+            found = answered and verdict == GUESS_VERDICTS[0]          # 判定成立、而且回答過了核對
+            tried.append(dict(g, n=n, question=g["guess"], where="", checked=looked and looked["found"], already=looked and looked["known"],
+                              verdict=verdict, job=(job or {}).get("id"), found=found))
+            if found:
+                got.append(job)
+                break
         while d:
             n = len(tried) + 1
             items = [_p("item_advice")] if advice_only else [_p("item_ask", ask=d["question"]), _p("item_advice")]
-            question = base + ("\n\n" + _p("direction", n=n, question=d["question"], where=d["where"]) if listed else "")
+            question = base(push["known"]) + ("\n\n" + _p("direction", n=n, question=d["question"], where=d["where"]) if listed else "")
             # 已知與附上的紀錄裡附 檔名:行號 的行：沒有用工具讀過也可以當出處（提示說已知可以直接引用），核對照樣看那一行；前面的方向引用過的行也是
             given = list(dict.fromkeys(push["known"] + push["facts"].split("\n") + [x for t in trail for x in t["lines"] + t["looked"]]))
-            job = session.start(question, d["question"], items, previous=list(trail), previous_kind="direction", attempt=n,
-                                known=push["known"], allowed=allowed, given=given,
-                                budget={"steps": DIRECTIONS_MAX * DOMAIN_STEPS_MAX, "turns": DIRECTIONS_MAX * DOMAIN_TURNS_MAX} if free else None)
-            while job and job["status"] == "need_user":
-                what = job["need_user"].get("question") or job["need_user"].get("command") or ""
-                asked.append(what)
-                job = session.resume(job["id"], approve=bool(answer and answer(what)))
-            found = any(it == items[0] for it, _ in domain_session.answered_items(job or {}))
+            job, found = self._delegate(session, question, d["question"], items, answer, asked, previous=list(trail), previous_kind="direction",
+                                        attempt=n, known=push["known"], allowed=allowed, given=given,
+                                        budget={"steps": DIRECTIONS_MAX * DOMAIN_STEPS_MAX, "turns": DIRECTIONS_MAX * DOMAIN_TURNS_MAX} if free else None)
             tried.append({"n": n, "question": d["question"], "where": d["where"], "job": (job or {}).get("id"), "found": found})
             got += [job] if found else []
             seen |= session.read_files(job) if job else set()
@@ -127,15 +161,64 @@ class PushedMixin:
                                                          [f"〈{c['title']}〉{c['explain']}"] + [f"- 這一次對上的：{a}" for a in c["advice"]]]
         if listed:
             rows += ["【查過的方向】"] + [f"{t['n']}. {t['question']}（查：{t['where']}）——{'查到' if t['found'] else '查不到'}" for t in tried]
+        if guesses:
+            rows += ["【查過的猜測】"] + [_guess_row(t) for t in tried]
         if len(got) > 1:          # 查到的每一個方向的回答都放（往下一層的在後面）
             for t, j in zip([t for t in tried if t["found"]], got):
                 rows += [f"【第 {t['n']} 個方向的回答】"] + session.answer_lines(j)
         else:                     # 查到一個放那一個；都沒查到放最後一個
             rows += session.answer_lines((got or [job])[-1]) if (got or [job])[-1] else []
+        if guesses and not got:   # 猜測都沒有查證成立：交給值班的人（每一個猜測如果是真的應該看得到什麼）
+            rows += ["【請值班的人確認】查過的猜測都沒有查證成立，請到現場或系統上看："] + [f"- {t['guess']}（如果是真的，應該看得到：{t['expect']}）"
+                                                                            for t in tried]
         job = (got or [job])[-1]
-        return {"reply": self._pushed_reply(push, rows), "answers": "\n".join(rows), "job": job, "asked": asked, "plan": plan and plan["job"],
+        return {"reply": self._pushed_reply(push, rows), "answers": "\n".join(rows), "job": job, "asked": asked,
+                "plan": listing["job"] if listing else plan and plan["job"],
                 "directions": tried, "playbook": book and {"titles": book["titles"], "settled": book["settled"], "steps": book["steps"]},
                 "known": push["known"], "picks": chose["tried"], "pick": chose["choice"], "pick_job": chose["job"]}
+
+    @staticmethod
+    def _delegate(session, question, goal, items, answer, asked, **kw):
+        """交辦一次給領域 session（kw 照 DomainSession.start）；停在確認關卡時照 answer 問（問過的記進 asked）→ (job, 第一項查到了沒有)。"""
+        job = session.start(question, goal, items, **kw)
+        while job and job["status"] == "need_user":
+            what = job["need_user"].get("question") or job["need_user"].get("command") or ""
+            asked.append(what)
+            job = session.resume(job["id"], approve=bool(answer and answer(what)))
+        return job, any(it == items[0] for it, _ in domain_session.answered_items(job or {}))
+
+    def _guesses(self, push):
+        """乾淨的 session（只有 system 與推的內容）一次列最多 GUESSES_MAX 個猜測（只留猜測、程式查證）：猜什麼、如果是真的應該看得到什麼、要程式先查的字
+        與它是哪一種（playbook.CHECKS；不查寫 NO_CHECK、字空的）；不寫去哪查。推來那一刻有資源快照時列出它有哪幾類（程式能查的）→ {job, guesses: [{guess, expect, check,
+        target}]}（拿掉空的、重複的；列不出來或呼叫失敗是空的）。存在 logs/plan_jobs/<編號>/（job.json：kind=guess、guesses、error；calls.jsonl）。"""
+        store = JobStore(os.path.join(self.script_dir, "logs", PLAN_JOBS_DIRNAME))
+        jid = store.new_id()
+        kinds = playbook.snapshot_kinds(self.current_cwd)
+        system = _p("guess_system", max=GUESSES_MAX)
+        user = _p("guess_user", event=push["event"], ask=push["ask"], known="\n".join(push["known"]), facts=push["facts"],
+                  resources=_p("guess_resources", kinds=kinds) if kinds else "")
+        t0, raw, err = time.time(), "", None
+        try:
+            res = self._timed_chat("guess", perf={"job": jid}, model=self.model,
+                                   messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                                   format=guesses_schema(GUESSES_MAX, playbook.CHECKS, playbook.NO_CHECK),
+                                   options={"temperature": 0.2, "num_ctx": NUM_CTX}, think=False)
+            raw = (res["message"]["content"] or "").strip()
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError("回覆不是 JSON 物件")
+        except Exception as e:   # noqa: BLE001  列不出猜測：照要查的那一題交辦一次（不擋）
+            data, err = {}, f"{type(e).__name__}: {e}"
+        guesses = []
+        for x in data.get("guesses") or []:
+            g = {k: " ".join(str(x.get(k) or "").split()) for k in ("guess", "expect", "check", "target")} if isinstance(x, dict) else {}
+            if g.get("guess") and g["guess"] not in {y["guess"] for y in guesses}:
+                guesses.append(g)
+        guesses = guesses[:GUESSES_MAX]
+        store.append(jid, "calls.jsonl", {"role": "guess", "model": self.model, "system": system, "user": user, "response": raw, "error": err,
+                                          "ms": round((time.time() - t0) * 1000)})
+        store.save({"id": jid, "kind": "guess", "ask": push["ask"], "guesses": guesses, "error": err})
+        return {"job": jid, "guesses": guesses}
 
     def _pick(self, push, book, looks):
         """手冊有「查（固定）」的建議：每次選之前程式先照每個還沒查的試查（playbook.look，跳過已經在已知裡的行），只給有新行的（寫明幾行）；

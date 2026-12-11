@@ -112,27 +112,38 @@ def t_summary_print():
 
 
 
-def t_free_setup():
-    """自由查看（框架討論紀錄第 4 節〈框架還是模型〉的 B）：--free 設 AGENT_PUSHED_FREE=1（評測的 worker 繼承）、setup 記 free；
-    總表的設定標（自由查看）；沒給 --free 不設、照舊。"""
-    old = os.environ.pop("AGENT_PUSHED_FREE", None)
+def t_mode_setup():
+    """自由查看（框架討論紀錄第 4 節〈框架還是模型〉的 B）、只留猜測（第 2 節〈方向只留猜測、程式查證（定案）〉）：--free 設 AGENT_PUSHED_FREE=1、
+    --guess 設 AGENT_PUSHED_GUESS=1（評測的 worker 繼承）、setup 記下來；總表的設定標（自由查看）、（只留猜測）；都沒給不設、照舊。"""
+    names = ("AGENT_PUSHED_FREE", "AGENT_PUSHED_GUESS")
+    old = {k: os.environ.pop(k, None) for k in names}
     d = tempfile.mkdtemp(prefix="rehearsal_f_")
     try:
         class A:
-            model, free = "m1", False
-        assert replay.setup_of(A) == {"model": "m1", "free": False} and "AGENT_PUSHED_FREE" not in os.environ, "沒給 --free：照舊"
-        A.free = True
-        setup = replay.setup_of(A)
-        assert setup == {"model": "m1", "free": True} and os.environ.get("AGENT_PUSHED_FREE") == "1", setup
-        with open(os.path.join(d, "runs.jsonl"), "w", encoding="utf-8") as f:
-            f.write(json.dumps({"id": "a", "pushed": True, "set": "main", "playbook": None, "score": {"passed": True},
-                                "wall_seconds": 10, "setup": setup}) + "\n")
-        review.add(d, "a", "對", "有", "可行", "原因與證據都對")
-        assert review.summary([d])[0]["setup"] == "m1（自由查看）", review.summary([d])
+            model, free, guess = "m1", False, False
+        assert replay.setup_of(A) == {"model": "m1", "free": False, "guess": False} and not set(names) & set(os.environ), "都沒給：照舊"
+        for flag, env, label in (("free", "AGENT_PUSHED_FREE", "m1（自由查看）"), ("guess", "AGENT_PUSHED_GUESS", "m1（只留猜測）")):
+            os.environ.pop("AGENT_PUSHED_FREE", None)
+            os.environ.pop("AGENT_PUSHED_GUESS", None)
+            A.free, A.guess = flag == "free", flag == "guess"
+            setup = replay.setup_of(A)
+            assert setup == {"model": "m1", "free": A.free, "guess": A.guess} and os.environ.get(env) == "1", setup
+            assert [k for k in names if os.environ.get(k)] == [env], ("只設這一個", flag)
+            with open(os.path.join(d, "runs.jsonl"), "w", encoding="utf-8") as f:
+                f.write(json.dumps({"id": "a", "pushed": True, "set": "main", "playbook": None, "score": {"passed": True},
+                                    "wall_seconds": 10, "setup": setup}) + "\n")
+            review.add(d, "a", "對", "有", "可行", "原因與證據都對")
+            assert review.summary([d])[0]["setup"] == label, review.summary([d])
+        try:
+            replay.main(["--free", "--guess", "--folders", d])
+            raise AssertionError("--free 與 --guess 一起給應該擋下")
+        except SystemExit as e:
+            assert e.code == 2, e.code
     finally:
-        os.environ.pop("AGENT_PUSHED_FREE", None)
-        if old is not None:
-            os.environ["AGENT_PUSHED_FREE"] = old
+        for k in names:
+            os.environ.pop(k, None)
+            if old[k] is not None:
+                os.environ[k] = old[k]
         shutil.rmtree(d, ignore_errors=True)
 
 
@@ -293,7 +304,8 @@ def main():
              ("一段班照實際做得到的樣子：同一站同一時間只有一台車；回到車隊的車保底速度在那一次重排就結束", t_shift_physical),
              ("重播一段班：照推的時間剪資料夾（沒有之後的紀錄、快照是那一刻的），推的內容跟標準答案記的一樣", t_shift_cut),
              ("第二輪的標準答案：照答案寫的過、只重述推來的不過、原因的關鍵字有推來的字以外的", t_shift_keys),
-             ("自由查看：--free 設 AGENT_PUSHED_FREE=1、setup 記下來、總表的設定標（自由查看）；沒給照舊", t_free_setup)]
+             ("自由查看與只留猜測：--free、--guess 設各自的環境變數、setup 記下來、總表的設定標（自由查看）（只留猜測）；一起給擋下、都沒給照舊",
+              t_mode_setup)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

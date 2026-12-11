@@ -261,6 +261,16 @@ DOMAIN_TURNS_MAX = 24
 # 自由查看（框架討論紀錄第 4 節〈框架還是模型〉的 B；評測用，預設關）：推來的事件手冊沒查到原因時不列方向，照要查的那一題交辦一次，
 # 上限給 DIRECTIONS_MAX 個方向加起來的技能次數與回合（agent_core/pushed.py）
 PUSHED_FREE = os.environ.get("AGENT_PUSHED_FREE", "").strip() == "1"
+# 只留猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉；評測用，預設關）：推來的事件手冊沒查到原因時，乾淨的 session 一次列最多
+# GUESSES_MAX 個猜測（猜什麼、如果是真的應該看得到什麼、程式能查的一種），不寫去哪查；一個猜測一個查證——程式先照那一種查（某種事件、某個對象的 log、
+# 資源快照；最多 GUESS_CHECK_LINES 筆），查到的加進那一次交辦的已知，再交辦給領域 session；查證成立就停（agent_core/pushed.py、playbook.check）
+PUSHED_GUESS = os.environ.get("AGENT_PUSHED_GUESS", "").strip() == "1"
+GUESSES_MAX = 3
+GUESS_CHECK_LINES = 15
+# 查證一個猜測的判定（領域 session 回報那一項時填的 verdict；schemas._answer 的 judge）：第一個＝成立（程式只認這個才停）
+GUESS_VERDICTS = ("成立", "不成立", "查不到")
+# 推來那一刻的資源快照在紀錄資料夾裡的檔名（系統的 GET /api/resources；演練剪資料夾時放的，evals/rehearsal/replay.py；上線時改讀系統的 API）
+RESOURCES_SNAPSHOT = "resources.json"
 # 領域的工具回 [ERROR]、第一行有這幾個字＝連不到正在跑的系統（工具自己寫的字：skills_system/scripts/_docker_common.py）：那個領域這一次交辦
 # 拿掉，沒有別的領域就交回重選（程式要的重選不算在 DOMAIN_RESELECT_MAX 裡；框架討論紀錄第 15 步第 1 條）
 DOMAIN_UNREACHABLE_MARKS = ("無法連線到 Docker daemon",)

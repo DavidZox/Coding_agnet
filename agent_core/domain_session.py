@@ -189,7 +189,7 @@ class DomainSession:
 
     # ---------------------------------------------------------------- 進入點
     def start(self, question, goal, items, previous=None, attempt=1, earlier=None, background=None, constraints=None, dropped=None, added=None,
-              denied=None, known=None, allowed=None, given=None, previous_kind="attempt", budget=None):
+              denied=None, known=None, allowed=None, given=None, previous_kind="attempt", budget=None, judge=()):
         """items：要回答的項目——每一項是使用者的原話（orchestrator 核對過；框架討論紀錄第 27 輪）。previous：同一個問題之前交辦的經過
         （[{"n", "job", "status_text", "note", "steps"}]，orchestrator 從這一回合的紀錄取）；previous_kind="direction"：系統推來的事件前面沒查到的方向
         （pushed.py；每一筆多 question、answer、lines，第一則訊息寫成【前面的方向】，attempt 是第幾個方向；框架討論紀錄第 4 節〈建議帶著 AI 去查與做
@@ -203,7 +203,8 @@ class DomainSession:
         不算，寫到要在引用的行裡（框架討論紀錄第 2 節〈第 28 步：第 3 步量完之後（定案）〉的 1）。
         given：程式給的、附 檔名:行號 的行（系統推來的事件的已知與附上的紀錄；只收「檔名:行號　內容」的）→ 沒有用工具讀過也可以當出處，
         核對照樣看那一行（_cited；〈第 28 步：第 4 步量完之後（定案）〉）。
-        budget：這一次的上限 {"steps": 技能次數, "turns": 回合}（沒給照 DOMAIN_STEPS_MAX、DOMAIN_TURNS_MAX；推來的事件的自由查看給大一點）。"""
+        budget：這一次的上限 {"steps": 技能次數, "turns": 回合}（沒給照 DOMAIN_STEPS_MAX、DOMAIN_TURNS_MAX；推來的事件的自由查看給大一點）。
+        judge：回報時要寫判定（verdict：成立／不成立／查不到）的項目編號（推來的事件查證一個猜測；schemas._answer）。"""
         jid = self.store.new_id()
         self.store.prune(DOMAIN_JOBS_KEEP)
         job = {"id": jid, "kind": "domain", "status": "running", "created": _now(), "updated": _now(), "cwd": self.agent.current_cwd,
@@ -214,6 +215,7 @@ class DomainSession:
                "previous": list(previous or []), "previous_kind": previous_kind, "earlier": list(earlier or []), "context": None, "domains": [], "picks": [], "unreachable": {}, "messages": [], "steps": [], "turns": 0, "form": None, "forms": 0,
                "blocked": [], "sources": "", "need_user": None, "asked": [], "nudged": False, "answers": [], "problems": {}, "result": None}
         job["budget"] = {"steps": (budget or {}).get("steps", DOMAIN_STEPS_MAX), "turns": (budget or {}).get("turns", DOMAIN_TURNS_MAX)}
+        job["judge"] = list(judge)
         job["system"] = self._system(job["budget"]["steps"])
         job["context"] = self._context(job)
         job["messages"].append({"role": "user", "content": self._first(job)})
@@ -262,7 +264,8 @@ class DomainSession:
                 return self._end(job, "stopped", f"技能用了 {steps_max} 次（上限）", "照做到的收尾")
             if job["turns"] >= turns_max:
                 return self._end(job, "stopped", f"回了 {turns_max} 輪還沒有回報（上限）", "照做到的收尾")
-            parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), must=self._must(job)), parse_reply)
+            parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), must=self._must(job),
+                                                               judge=job.get("judge") or ()), parse_reply)
             if parsed is None:
                 return self._end(job, "failed", "領域 session 的模型沒有回覆（或回覆不是 JSON）")
             job["turns"] += 1
@@ -306,7 +309,8 @@ class DomainSession:
         report；回報照 _problems 核對、帶著核對的結果收尾（狀態照舊是 stopped；不再交回修、不問程式寫的問句、不對照限制：沒有步數了）。
         回覆不是 JSON、state 不是 report 或沒有 answers 回 None（照做到的收尾）。"""
         self._tell(job, _s("cap_report", why=why), f"{why}：請它照做到的回報一次")
-        parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), states=("report",), must=self._must(job)),
+        parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), states=("report",), must=self._must(job),
+                                                           judge=job.get("judge") or ()),
                                 parse_reply)
         if parsed is None:
             return None

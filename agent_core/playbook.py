@@ -13,7 +13,7 @@ import os
 import re
 from datetime import datetime
 
-from .config import HANDBOOKS_DIRNAME
+from .config import HANDBOOKS_DIRNAME, RESOURCES_SNAPSHOT
 
 _LINE = re.compile(r"\[([^\]]*)\] \[(\d+(?:\.\d+)?)\] \[([^\]]*)\]:(?: (.*))?")      # toolkit 錄的 log 一行
 _EVENT = re.compile(r"([A-Z][A-Z0-9_]+)((?: \w+=(?:\"(?:[^\"\\]|\\.)*\"|\S*))*)\s*$")
@@ -30,6 +30,9 @@ OPTION_HEAD = ["查到", "種類", "建議", "怎麼做"]
 KINDS = ("做", "查（固定）", "查（開放）")
 _STEPS_MAX = re.compile(r"最多 (\d+) 步$")
 DO_PARTS = ("動手前", "步驟", "做完核對", "復原")
+CHECKS = ("事件", "對象的 log", "資源")     # 只留猜測、程式查證：程式能查的三種（check）；NO_CHECK＝不查
+NO_CHECK = "無"
+_WORD = re.compile(r"[^\s、，,]+")
 
 
 def _fields(rest):
@@ -374,14 +377,98 @@ def run_book(book, fields, rows, t0):
             "settled": any(a["kind"] == "做" for a in hit), "steps": steps, "options": options}
 
 
-def look(option, push, folder, skip=()):
-    """照一個「查（固定）」的選項查（值已經填好；推來的那一刻之前的紀錄）→ {"lines": [第一行「編號 建議：」，接著查到的行（line_text）], "found": 新查到幾行}。
-    skip：已經在已知裡的 檔名:行號，不重複放（第一行寫明有幾行已經在已知裡）；都沒有寫「查過、沒有」。"""
+def look(option, push, folder, skip=(), head=None):
+    """照一個「查（固定）」的選項查（值已經填好；推來的那一刻之前的紀錄）→ {"lines": [第一行「編號 建議：」，接著查到的行（line_text）], "found": 新查到幾行,
+    "known": 查到、但已經在已知裡的幾行}。skip：已經在已知裡的 檔名:行號，不重複放（第一行寫明有幾行已經在已知裡）；都沒有寫「查過、沒有」。
+    head：第一行冒號前面的字（沒給是【選的查】編號 建議）。"""
     rows = read_logs(folder) if folder and os.path.isdir(folder) else []
     picked = sorted(h[0] for h in _select(option["source"], rows, _trigger_time(push, rows)))
     new = [r for r in picked if f"{r[1]}:{r[2]}" not in set(skip)]
     note = (f"（另外 {len(picked) - len(new)} 行已經在已知裡）" if len(new) < len(picked) else "") if picked else "查過、沒有"
-    return {"lines": [f"【選的查】{option['id']} {option['say']}：{note}"] + [line_text(r) for r in new], "found": len(new)}
+    return {"lines": [f"{head or '【選的查】' + option['id'] + ' ' + option['say']}：{note}"] + [line_text(r) for r in new], "found": len(new),
+            "known": len(picked) - len(new)}
+
+
+def _item_lines(text):
+    """JSON 的原文 → 最上層每一個清單裡、每一個物件開始的行號（照原文的順序）。"""
+    out, stack, line, in_str, esc = [], [], 1, False, False
+    for ch in text:
+        if in_str:
+            esc, in_str = (False, True) if esc else (ch == "\\", ch != '"')
+        elif ch == '"':
+            in_str = True
+        elif ch in "[{":
+            if ch == "{" and stack == ["{", "["]:
+                out.append(line)
+            stack.append(ch)
+        elif ch in "]}":
+            stack.pop()
+        line += ch == "\n"
+    return out
+
+
+def _snapshot(folder):
+    """資料夾裡推來那一刻的資源快照 → (原文, 內容)；沒有或讀不懂回 None。"""
+    path = os.path.join(folder or "", RESOURCES_SNAPSHOT)
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    return (text, data) if isinstance(data, dict) else None
+
+
+def snapshot_kinds(folder):
+    """資源快照有哪幾類（最上層的清單）與各幾項 →「robots 5 項、…」這種的一行；沒有快照回空字串（列猜測時給 AI 看程式能查什麼）。"""
+    got = _snapshot(folder)
+    return "、".join(f"{k} {len(v)} 項" for k, v in got[1].items() if isinstance(v, list)) if got else ""
+
+
+def snapshot(folder, words, limit):
+    """推來那一刻的資源快照裡對得上的項目 → {"lines": ["檔名:行號　類別：欄位=值 …"（空的欄位不列），最多 limit 項], "found": 對上幾項}；
+    沒有快照回 None。words 的每一個字都要對上（不分大小寫、前後不接英數字）：項目的值（清單裡的每一個也算）或它的類別名稱。"""
+    got = _snapshot(folder)
+    if got is None:
+        return None
+    text, data = got
+    starts = iter(_item_lines(text))
+    want = [re.compile(rf"(?<![a-z0-9]){re.escape(w.lower())}(?![a-z0-9])") for w in words]
+    hits = []
+    for kind, items in data.items():
+        for it in items if isinstance(items, list) else []:
+            if not isinstance(it, dict):
+                continue
+            line = next(starts, 0)
+            values = [kind.lower()] + [str(x).lower() for v in it.values() for x in (v if isinstance(v, list) else [v])]
+            if want and all(any(w.search(v) for v in values) for w in want):
+                hits.append(f"{RESOURCES_SNAPSHOT}:{line}　{kind}：" + " ".join(
+                    f"{k}={v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}" for k, v in it.items() if v not in ("", None, [], {})))
+    return {"lines": hits[:limit], "found": len(hits)}
+
+
+def check(kind, target, push, folder, head, last, skip=()):
+    """只留猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉）：猜測寫的那一種程式能查的照 target 查 → {"lines": [第一行「head：…」，
+    接著查到的行], "found": 新查到幾筆, "known": 查到、但已經在已知裡的幾筆}；不查（NO_CHECK）或 target 看不懂回 None。事件：target 裡的代碼（大寫英文與底線）與 欄位=值；對象的 log：target 的
+    第一個字（檔名寫著它，_own）——這兩種照 look 查推來的那一刻之前的最後 last 筆／行；資源：資源快照裡含 target 每一個字的項目（snapshot），最多 last 項。"""
+    words = _WORD.findall(target or "")
+    if kind == "事件":
+        codes = [w for w in words if re.fullmatch(r"[A-Z][A-Z0-9_]+", w)]
+        src = {"code": codes, "where": _fields(target), "last": last} if codes else None
+    elif kind == "對象的 log" and words:
+        src = {"log": words[0].strip("{}").removesuffix(".log"), "last": last}
+    elif kind == "資源" and words:
+        got = snapshot(folder, words, last)
+        if got is None:
+            return {"lines": [f"{head}：沒有資源快照"], "found": 0, "known": 0}
+        more = got["found"] - len(got["lines"])
+        note = f"（另外 {more} 項沒列）" if more else "" if got["found"] else "查過、沒有"
+        return {"lines": [f"{head}：{note}"] + got["lines"], "found": len(got["lines"]), "known": 0}
+    else:
+        src = None
+    return look({"source": src}, push, folder, skip, head=head) if src else None
 
 
 def run(push, folder, base):

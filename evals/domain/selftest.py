@@ -114,9 +114,10 @@ def answer(reply, rows):
 
 
 def ds(state, domains=(), skill="", answers=(), reply="這一步", thought="想法"):
-    """領域 session 每一輪的決定：answers＝[(項目編號, status, text, refs)]。選技能只寫名稱，參數在下一輪的表單（fill）。"""
+    """領域 session 每一輪的決定：answers＝[(項目編號, status, text, refs)]，查證猜測的那一項多寫判定 (…, verdict)。選技能只寫名稱，參數在下一輪的表單（fill）。"""
     return {"thought": thought, "state": state, "domains": list(domains), "skill": skill,
-            "answers": [{"item": k, "status": st, "text": t, "refs": list(r)} for k, st, t, r in answers], "reply": reply}
+            "answers": [{"item": k, "status": st, "text": t, "refs": list(r)} | ({"verdict": v[0]} if v else {}) for k, st, t, r, *v in answers],
+            "reply": reply}
 
 
 def fill(params=None, args=None, thought="填表單"):
@@ -137,16 +138,16 @@ def _items(fmt):
 
 class FakeChat:
     """假的 ollama.chat：照 format 的欄位分角色（主 session、領域 session（每一輪的決定與參數表單）、第 1 級修正、系統推來的事件列方向（plan）、
-    推來的事件的選（pick）、其他＝提煉與摘要），各自依序取劇本；一則可以是函式（看對話決定回什麼），或 "RAW:" 開頭的字串（原樣回，測回覆不是 JSON）。"""
+    推來的事件的選（pick）、列猜測（guess）、其他＝提煉與摘要），各自依序取劇本；一則可以是函式（看對話決定回什麼），或 "RAW:" 開頭的字串（原樣回，測回覆不是 JSON）。"""
 
-    def __init__(self, main=(), session=(), plan=(), pick=()):
-        self.q = {"main": list(main), "session": list(session), "plan": list(plan), "pick": list(pick)}
+    def __init__(self, main=(), session=(), plan=(), pick=(), guess=()):
+        self.q = {"main": list(main), "session": list(session), "plan": list(plan), "pick": list(pick), "guess": list(guess)}
         self.calls = []
 
     def __call__(self, model=None, messages=None, format=None, **kw):
         props = set((format or {}).get("properties", {})) if isinstance(format, dict) else set()
         form = props in ({"thought", "params"}, {"thought", "args"})
-        role = ("fix" if "fixable" in props else "plan" if "directions" in props else "pick" if "pick" in props
+        role = ("fix" if "fixable" in props else "plan" if "directions" in props else "pick" if "pick" in props else "guess" if "guesses" in props
                 else "session" if "state" in props or form else "main" if "action" in props else "other")
         self.calls.append({"role": role, "format": format, "messages": messages})
         if role == "fix":
@@ -155,6 +156,8 @@ class FakeChat:
             data = {"directions": []}
         elif role == "pick" and not self.q["pick"]:      # 推來的事件的選：劇本沒寫就是可以回答了
             data = {"pick": "answer", "reason": "（測試）已知夠了"}
+        elif role == "guess" and not self.q["guess"]:    # 列猜測的乾淨 session：劇本沒寫就是列不出猜測
+            data = {"guesses": []}
         elif role == "other":
             data = {"answer": "（摘要）", "facts": [], "errors": [], "not_covered": "無", "suggested_questions": [], "index_hint": "（摘要）",
                     "related_records": [], "overview": "（摘要）", "key_progress": [], "results_and_errors": [], "user_preferences": [],
@@ -1846,12 +1849,12 @@ def main():
             assert got["found"] == 3 and got["lines"][0] == "【選的查】S2 看 amr_08 自己的 log 更早的紀錄：", got
             assert [ln.split("　")[0] for ln in got["lines"][1:]] == ["robot_amr_08.log:1", "robot_amr_08.log:2", "robot_amr_08.log:3"], ("之後的那一行不算", got)
             got = playbook.look(opt, push, pick_logs(), skip={"robot_amr_08.log:3"})
-            assert got["found"] == 2 and got["lines"][0].endswith("（另外 1 行已經在已知裡）"), got
+            assert got["found"] == 2 and got["known"] == 1 and got["lines"][0].endswith("（另外 1 行已經在已知裡）"), got
             ev = {"id": "S3", "kind": "查（固定）", "say": "看 amr_08 的狀態", "source": {"code": ["X_STATE"], "where": {"robot": "amr_08"}, "last": 1}}
             got = playbook.look(ev, push, pick_logs())
             assert got["found"] == 1 and "X_STATE robot=amr_08" in got["lines"][1], got
             none = dict(ev, source={"code": ["X_NONE"], "where": {}, "last": 1})
-            assert playbook.look(none, push, pick_logs()) == {"lines": ["【選的查】S3 看 amr_08 的狀態：查過、沒有"], "found": 0}
+            assert playbook.look(none, push, pick_logs()) == {"lines": ["【選的查】S3 看 amr_08 的狀態：查過、沒有"], "found": 0, "known": 0}
 
         def t_pushed_pick():
             # 推來的事件的「選」（框架討論紀錄第 4 節〈建議帶著 AI 去查與做〉第 2 步）：手冊對上、有查（固定）的選項時，AI 一次選一個（編號、answer、own）——
@@ -2008,6 +2011,137 @@ def main():
             ollama.chat = fake
             res = agent.investigate(dict(later, event="08:01:47 x.event：X_OTHER robot=amr_07"))
             assert [c for c in fake.calls if c["role"] == "plan"] and res["job"]["budget"]["steps"] == DOMAIN_STEPS_MAX, "關掉：照舊列方向、上限照舊"
+
+        def t_playbook_check():
+            # 只留猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉）：猜測寫的那一種程式先查——事件（代碼與 欄位=值）、對象的 log
+            # （第一個字照檔名認）照推來的那一刻之前的最後 N 筆／行（同手冊的查法）；資源：推來那一刻的資源快照裡每一個字都對上的項目（值或類別名稱，
+            # 不分大小寫、前後不接英數字），附 檔名:行號（那一項開始的行）、空的欄位不列、超過上限寫還有幾項；沒有快照寫明；無、看不懂的不查（None）
+            from agent_core import playbook
+            push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
+                    "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
+            d = os.path.join(tmp, "check_logs")
+            shutil.copytree(pb_logs(), d, dirs_exist_ok=True)
+            snap = {"available": True, "robots": [{"robot_id": "amr_07", "state": "standby", "item_id": "", "held": False, "since": 0.0},
+                                                  {"robot_id": "amr_08", "state": "parked", "item_id": "", "held": False, "since": 0.0}],
+                    "stations": [{"station_id": "p0", "object_type": "DOCK_STATION", "occupants": ["amr_08"], "queue": []},
+                                 {"station_id": "p1", "object_type": "WORK_STATION", "occupants": [], "queue": []}],
+                    "extra": {"inner": {"robot_id": "amr_09"}}, "events": []}
+            text = json.dumps(snap, ensure_ascii=False, indent=1)
+            with open(os.path.join(d, "resources.json"), "w", encoding="utf-8") as f:
+                f.write(text)
+            at = [i for i, ln in enumerate(text.split("\n"), 1) if ln == "  {"]      # 每一項開始的那一行
+            head = "【程式查證】猜測 1"
+            got = playbook.check("事件", "X_STATE robot=amr_08", push, d, head, 5)
+            assert got["found"] == 1 and got["lines"][0] == head + "：" and "X_STATE robot=amr_08" in got["lines"][1], got
+            got = playbook.check("對象的 log", "robot_amr_08.log", push, d, head, 5)
+            assert [ln.split("　")[0] for ln in got["lines"][1:]] == ["robot_amr_08.log:1"], got
+            got = playbook.check("資源", "dock station", push, d, head, 5)
+            assert got["lines"] == [head + "：", f'resources.json:{at[2]}　stations：station_id=p0 object_type=DOCK_STATION occupants=["amr_08"]'], (got, at)
+            got = playbook.check("資源", "amr_08", push, d, head, 1)
+            assert got["found"] == 1 and got["lines"] == [head + "：（另外 1 項沒列）",
+                                                         f"resources.json:{at[1]}　robots：robot_id=amr_08 state=parked held=false since=0.0"], (got, at)
+            assert playbook.check("資源", "STATIONS", push, d, head, 5)["found"] == 2, "類別的名稱也算、不分大小寫"
+            assert playbook.check("資源", "amr_0", push, d, head, 5)["lines"] == [head + "：查過、沒有"], "前後不接英數字"
+            assert playbook.check("資源", "amr_09", push, d, head, 5)["lines"] == [head + "：查過、沒有"], "只看最上層清單裡的項目"
+            assert playbook.snapshot_kinds(d) == "robots 2 項、stations 2 項、events 0 項", playbook.snapshot_kinds(d)
+            assert playbook.check("資源", "amr_08", push, pb_logs(), head, 5) == {"lines": [head + "：沒有資源快照"], "found": 0, "known": 0}
+            assert playbook.snapshot_kinds(pb_logs()) == ""
+            assert playbook.check("事件", "x_state", push, d, head, 5) is None and playbook.check("無", "", push, d, head, 5) is None, "看不懂、無：不查"
+
+        def t_pushed_guess():
+            # 只留猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉；AGENT_PUSHED_GUESS=1，預設關）：手冊沒查到原因時不想方向，
+            # 乾淨的 session 一次列猜測（存檔；有資源快照時列出有哪幾類；拿掉重複的、最多 GUESSES_MAX 個）；一個猜測一個查證——程式先照猜測的那一種查、
+            # 查到的行加進那一次交辦的已知（可以直接引用），交辦只給猜測（子目標是查證它、不寫去哪查）；查證成立就停、回覆列查過的猜測；都沒成立
+            # 請值班的人確認；列不出猜測照要查的那一題；手冊查到原因的照舊（不叫列猜測）；關掉照舊列方向
+            from agent_core import playbook
+            from agent_core import pushed as pushed_mod
+            from agent_core.config import GUESS_VERDICTS, GUESSES_MAX
+            hb = os.path.join(tmp, "skills_system", "handbooks", "zz_guess.md")
+            with open(hb, "w", encoding="utf-8") as f:
+                f.write(pb_book)
+            d = os.path.join(tmp, "guess_logs")
+            shutil.copytree(pb_logs(), d, dirs_exist_ok=True)
+            with open(os.path.join(d, "resources.json"), "w", encoding="utf-8") as f:
+                json.dump({"robots": [{"robot_id": "amr_08", "state": "parked"}]}, f, indent=1)
+            agent.current_cwd = d
+            push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
+                    "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
+            later = dict(push, known=["rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"])
+            g = [{"guess": "amr_08 停著擋路", "expect": "amr_08 的狀態是停著", "check": "事件", "target": "X_STATE robot=amr_08"},
+                 {"guess": "amr_08 被取消", "expect": "amr_08 自己的 log 有取消", "check": "對象的 log", "target": "amr_08"},
+                 {"guess": "amr_08 在資源裡是停著", "expect": "資源快照裡 amr_08 是 parked", "check": "資源", "target": "amr_08"},
+                 {"guess": "多的一個", "expect": "—", "check": "無", "target": ""}]
+            store = JobStore(os.path.join(tmp, "logs", "domain_jobs"))
+            pushed_mod.PUSHED_GUESS = True
+            try:
+                # 第 1 個：回答了、判定是不成立（寫了不成立也是回答）——不算成立，換下一個；後面兩個照預設查不到、沒有判定
+                fake = FakeChat(guess=[{"guesses": [g[0], g[0]] + g[1:]}],
+                                session=[ds("domains", domains=["repo_analysis"]),
+                                         ds("report", answers=[(1, "answered", "amr_08 那時是 STANDBY，但沒有擋到 amr_07", ["rosout.log:1"], "不成立"),
+                                                               (2, "answered", "看 amr_07 自己的 log", [])], reply="不成立")])
+                ollama.chat = fake
+                res = agent.investigate(later)
+                judged = [r for c in fake.calls if c["role"] == "session" for r in c["format"]["properties"]["answers"]["items"].get("anyOf", [])
+                          if "verdict" in r["properties"]]
+                assert judged and all(r["properties"]["item"]["enum"] == [1] and r["properties"]["verdict"]["enum"] == list(GUESS_VERDICTS)
+                                      for r in judged), ("只有第 1 項要寫判定", judged[:1])
+                calls = [c for c in fake.calls if c["role"] == "guess"]
+                assert not [c for c in fake.calls if c["role"] == "plan"] and len(calls) == 1, "不想方向、列一次猜測"
+                row = calls[0]["format"]["properties"]["guesses"]
+                look, skip = [x["properties"] for x in row["items"]["anyOf"]]
+                assert row["maxItems"] == GUESSES_MAX and list(look) == ["guess", "expect", "target", "check"], ("先寫要查的字、再寫哪一種", row)
+                assert look["check"]["enum"] == list(playbook.CHECKS) and look["target"]["minLength"] == 1, ("要查就要寫字", look)
+                assert skip["check"]["enum"] == [playbook.NO_CHECK] and skip["target"]["maxLength"] == 0, ("寫了字就不能說不查", skip)
+                assert "【資源快照】" in calls[0]["messages"][-1]["content"] and "robots 1 項" in calls[0]["messages"][-1]["content"], "列出快照有哪幾類"
+                assert [(t["n"], t["question"], t["checked"], t["verdict"], t["found"]) for t in res["directions"]] == \
+                    [(1, g[0]["guess"], 1, "不成立", False), (2, g[1]["guess"], 1, None, False), (3, g[2]["guess"], 1, None, False)], \
+                    ("拿掉重複的、最多 3 個；回答了但判定不成立的不停、都沒成立查完", res["directions"])
+                saved = json.load(open(os.path.join(tmp, "logs", "plan_jobs", res["plan"], "job.json"), encoding="utf-8"))
+                assert saved["kind"] == "guess" and saved["guesses"] == g[:3], saved
+                jobs = [store.load(t["job"]) for t in res["directions"]]
+                assert jobs[0]["goal"] == "查證這個猜測：amr_08 停著擋路" and jobs[0]["items"][0] == "amr_07 為什麼停了——是不是因為：amr_08 停著擋路", \
+                    ("給人看的項目只有問題與猜測", jobs[0]["items"])
+                assert "【這一次查證的猜測】第 1 個：amr_08 停著擋路" in jobs[0]["question"] and "【這一次查的方向】" not in jobs[0]["question"], jobs[0]["question"][-500:]
+                assert "【程式查證】猜測 1（事件 X_STATE robot=amr_08）：" in jobs[0]["question"] and any(x.startswith("rosout.log:1　") for x in jobs[0]["given"]), \
+                    ("程式查到的加進已知、可以直接引用", jobs[0]["given"])
+                assert any(x.startswith("robot_amr_08.log:1　") for x in jobs[1]["given"]), ("對象的 log 查到的也可以引用", jobs[1]["given"])
+                assert "robots：robot_id=amr_08 state=parked" in jobs[2]["question"] and "猜測 1" not in jobs[2]["question"], "每一個猜測只放自己查的"
+                assert "1. amr_08 停著擋路（應該看得到：amr_08 的狀態是停著；程式查：事件 X_STATE robot=amr_08，查到 1 筆）——不成立" in res["reply"], res["reply"]
+                assert "2. amr_08 被取消（應該看得到：amr_08 自己的 log 有取消；程式查：對象的 log amr_08，查到 1 筆）——沒有判定" in res["reply"], res["reply"]
+                row = dict(g[0], n=1, checked=0, already=2, verdict="成立", found=True)
+                assert pushed_mod._guess_row(row).endswith("程式查：事件 X_STATE robot=amr_08，查到的 2 筆已經在已知裡）——成立"), \
+                    ("查到的都已經在已知裡：不寫成查過、沒有", pushed_mod._guess_row(row))
+                assert pushed_mod._guess_row(dict(row, found=False)).endswith("——成立，但回答沒通過核對") and \
+                    pushed_mod._guess_row(dict(row, verdict=None, found=False)).endswith("——沒有判定"), "判定成立、回答沒過核對；沒有判定"
+                tail = res["reply"].split("【請值班的人確認】")[-1]
+                assert "【請值班的人確認】" in res["reply"] and "- amr_08 被取消（如果是真的，應該看得到：amr_08 自己的 log 有取消）" in tail, ("都沒成立：請值班的人確認", res["reply"])
+                # 第 1 個猜測查證成立：停、回覆放它的回答，不請值班的人確認
+                fake = FakeChat(guess=[{"guesses": g[:2]}],
+                                session=[ds("domains", domains=["repo_analysis"]),
+                                         ds("report", answers=[(1, "answered", "amr_08 變成 STANDBY 停著，擋住 amr_07", ["rosout.log:1"], "成立"),
+                                                               (2, "answered", "把 amr_08 開走", [])], reply="找到了")])
+                ollama.chat = fake
+                res = agent.investigate(later)
+                assert [(t["n"], t["found"]) for t in res["directions"]] == [(1, True)], res["directions"]
+                assert "——成立" in res["reply"] and "【請值班的人確認】" not in res["reply"] and "擋住 amr_07" in res["reply"], res["reply"]
+                # 列不出猜測：照要查的那一題交辦一次
+                fake = FakeChat()
+                ollama.chat = fake
+                res = agent.investigate(later)
+                assert len(res["directions"]) == 1 and res["directions"][0]["question"] == later["ask"] and "【查過的猜測】" not in res["reply"], res["directions"]
+                # 手冊查到原因：照舊（原因程式說），不叫列猜測
+                fake = FakeChat()
+                ollama.chat = fake
+                res = agent.investigate(push)
+                assert not [c for c in fake.calls if c["role"] in ("guess", "plan")] and "【原因】" in res["reply"], "手冊查到原因的照舊"
+            finally:
+                pushed_mod.PUSHED_GUESS = False
+                os.remove(hb)
+                agent.current_cwd = tmp
+            fake = FakeChat()
+            ollama.chat = fake
+            agent.investigate(dict(later, event="08:01:47 x.event：X_OTHER robot=amr_07"))
+            assert [c for c in fake.calls if c["role"] == "plan"] and not [c for c in fake.calls if c["role"] == "guess"], "關掉：照舊列方向"
 
         def t_pushed_cite():
             # 引用的核對（框架討論紀錄第 2 節〈第 28 步：第 3 步量完之後（定案）〉的 1）：推來的事件的問題裡附上的紀錄（其他附上的、事件的意思）不算本來就有的字——
@@ -2712,6 +2846,10 @@ def main():
                           "沒查到原因照舊問兩項、沒有【原因】", t_pushed_known),
                          ("自由查看（評測用的開關）：手冊沒查到原因時不叫想方向的 AI、照要查的那一題交辦一次、上限是幾個方向加起來（系統提示照這個寫）；"
                           "手冊查到原因的照舊；關掉照舊列方向", t_pushed_free),
+                         ("只留猜測的程式查證：事件（代碼與 欄位=值）、對象的 log 照手冊的查法；資源快照裡每一個字都對上的項目（值或類別名稱）附 檔名:行號、"
+                          "空的欄位不列、超過上限寫還有幾項；沒有快照寫明；無、看不懂的不查", t_playbook_check),
+                         ("只留猜測（評測用的開關）：不想方向、列一次猜測（存檔、列出快照有哪幾類、拿掉重複的、最多 GUESSES_MAX 個）、一個一個查證（程式先查、"
+                          "查到的加進那一次的已知、只給猜測）、成立就停、都沒成立請值班的人確認；列不出照要查的那一題；手冊查到原因照舊；關掉照舊", t_pushed_guess),
                          ("照一個查（固定）的選項查：推來的那一刻之前的最後 N 行／筆、已經在已知裡的不重複（寫明幾行）、都沒有寫查過、沒有", t_playbook_look),
                          ("推來的事件的選：手冊有查的選項時程式先試查、只給有新行的（寫明幾行）、AI 一次選一個（編號、可以回答了、自己找）、程式照選項查、"
                           "新的行加進已知、回覆列查過的建議；自己找列方向、選不出來照現在的路；都沒有新行、沒有查的選項或沒對上手冊不叫選", t_pushed_pick),

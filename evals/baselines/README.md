@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 第 28 步：只留猜測（G）的開關與程式查證（2026-12-11）：自我測試 `--save-baseline <20261211_203733_phase_check> --only domain_selftest`（domain 76：加了 t_playbook_check——程式查證的三種（事件、對象的 log、資源快照）與不查的情況，t_pushed_guess——列一次猜測、一個一個查證、成立就停、都沒成立請值班的人確認、列不出照要查的那一題；rehearsal 照舊 9：t_free_setup 改成 t_mode_setup，多驗 --guess 與一起給擋下）
 - 第 28 步：已知的照手冊說、自由查看的開關（2026-12-11）：自我測試 `--save-baseline <20261211_200743_phase_check> --only domain_selftest,rehearsal_selftest`（domain 74：加了 t_pushed_known——手冊查到原因時問題附上說明、只問處理建議、回覆先放程式寫的【原因】，t_pushed_free——自由查看不叫想方向的 AI、交辦一次、上限是幾個方向加起來；t_playbook 加讀「說明」與 causes；rehearsal 9：加了 t_free_setup。incidents 照舊 13：t_judge 加程式寫的【原因】的那兩條）
 - 第 28 步：演練第二輪的產生器照時間順序排（2026-12-11）：自我測試 `--save-baseline <20261211_122128_phase_check> --only rehearsal_selftest`（8：加了 t_shift_physical——同一站同一時間只有一台車、回到車隊的車保底速度在那一次重排就結束）
 - 第 28 步：演練第二輪第一段（2026-12-11）：自我測試 `--save-baseline <20261211_113028_phase_check> --only incidents_selftest,rehearsal_selftest`（incidents 13：加了 t_rearm_and_group——停了一段時間再出現重新計次、一件事的連帶觸發合併；rehearsal 7：加了 t_shift_build、t_shift_cut、t_shift_keys——一段班每一件推一次、照推的時間剪資料夾、標準答案的核對）

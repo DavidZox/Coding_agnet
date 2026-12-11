@@ -83,10 +83,13 @@ def _answer(data, name):
 
 
 def setup_of(args):
-    """這一輪的設定（寫進每一筆的 setup）；--free 時設 AGENT_PUSHED_FREE=1（評測的 worker 繼承環境變數，照它跑自由查看）。"""
+    """這一輪的設定（寫進每一筆的 setup）；--free 時設 AGENT_PUSHED_FREE=1、--guess 時設 AGENT_PUSHED_GUESS=1（評測的 worker 繼承環境變數，
+    照它跑自由查看、只留猜測）。"""
     if args.free:
         os.environ["AGENT_PUSHED_FREE"] = "1"
-    return {"model": args.model, "free": bool(args.free)}
+    if args.guess:
+        os.environ["AGENT_PUSHED_GUESS"] = "1"
+    return {"model": args.model, "free": bool(args.free), "guess": bool(args.guess)}
 
 
 def main(argv=None):
@@ -100,7 +103,10 @@ def main(argv=None):
     ap.add_argument("--keep", action="store_true", help="留下臨時的副本（除錯用）")
     ap.add_argument("--shifts", default="", help="一段連續的班的資料夾（shift.py build 的），用逗號隔開：每一件事推一次")
     ap.add_argument("--free", action="store_true", help="自由查看：手冊沒查到原因時不列方向、交辦一次（AGENT_PUSHED_FREE=1）")
+    ap.add_argument("--guess", action="store_true", help="只留猜測：手冊沒查到原因時列猜測、程式先查、一個一個查證（AGENT_PUSHED_GUESS=1）")
     args = ap.parse_args(argv)
+    if args.free and args.guess:
+        ap.error("--free 與 --guess 一次只能用一個")
     args.setup = setup_of(args)
     data = os.path.abspath(os.path.expanduser(args.data))
     folders = ([os.path.abspath(os.path.expanduser(x)) for x in args.folders.split(",") if x] if args.folders
@@ -109,7 +115,7 @@ def main(argv=None):
         folders = [f for f in folders if os.path.basename(f) in args.only.split(",")]
     repo_run = inc_run._repo_run()
     stamp = time.strftime("%Y%m%d_%H%M%S")
-    out_dir = os.path.join(PROJECT, "evals", "results", f"{stamp}_rehearsal_{args.model.replace(':', '-')}" + ("_free" if args.free else "")
+    out_dir = os.path.join(PROJECT, "evals", "results", f"{stamp}_rehearsal_{args.model.replace(':', '-')}" + ("_free" if args.free else "") + ("_guess" if args.guess else "")
                            + (f"_{args.tag}" if args.tag else ""))
     os.makedirs(out_dir)
     if args.shifts:
