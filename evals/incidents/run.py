@@ -9,9 +9,10 @@
 - hidden：同上，其他附上的紀錄拿掉證據那幾行（trigger.push_hidden；已知不拿、資料夾不動，AI 要自己去查）。
 - question：使用者問的話後面接 SUFFIX，資料是 <編號>/（對照用；跑主對話）。
 
-判對錯看證據（judge）：寫出是哪台機器人；出處（檔案:行號，或 #編號——那一份工具結果，裡面再引用的 #編號也追）引用到真正原因的那幾行（answers 的
-proof）；有給處理建議（不是「查不到」）。推來的事件另外算 AI 答的那一題（judge_ai）：已知是程式放的——已知裡沒有任何一種證據時要 AI 引用；建議要 AI 給。
-建議好不好由使用者看（報表列出每一次的建議）。答案的關鍵字（checks.score）另外列，參考用。
+自動評分（judge；框架討論紀錄第 4 節〈自動評分的修法〉，#67）只看 AI 的回答——推來的事件是 AI 答的那幾行裡回答的那幾段（程式列的事實、
+選查的理由、方向的問句、「查不到」的那一段都不算），人問的是整個回覆：寫出是哪台機器人；說到原因（answers 的原因關鍵字，推來的字本來就有的那一組
+不算）；證據——回答寫出檔案與行號引用的、或程式列的事實裡，有一行是真正原因的那幾行（answers 的 proof；#編號、推來的那一行不算）；有給處理建議
+（不是「查不到」）。建議好不好由使用者看（報表列出每一次的建議）。
 
     python3 evals/incidents/run.py --model gemma4:26b --set all --tag t1
     python3 evals/incidents/run.py --mode question --only inc03_station_occupied
@@ -20,7 +21,6 @@ proof）；有給處理建議（不是「查不到」）。推來的事件另外
 結果在 evals/results/<時間>_incidents_<模型>[_<set>][_<tag>]/：runs.jsonl、report.md、logs/<編號>/。
 """
 import argparse
-import glob
 import importlib.util
 import json
 import os
@@ -45,15 +45,6 @@ def _repo_run():
     return mod
 
 
-def items(ans):
-    """答案的關鍵字 → checks 的 items：每一台機器人一項；原因、處理各一項（裡面每一組都要有，一組裡任一個寫法）。"""
-    out = [{"label": f"機器人 {rb}", "all": [[rb]], "near": None, "line": False, "file": False} for rb in ans["robots"]]
-    for key, name in (("cause", "原因"), ("handling", "處理")):
-        groups = ans["keywords"][key]
-        out.append({"label": f"{name}：" + "＋".join("／".join(g[:3]) for g in groups), "all": groups, "near": None, "line": False, "file": False})
-    return out
-
-
 def load(root, mode="trigger"):
     """root（incidents.py build 的資料夾）的題目 → run_one 的題目（id、set、package、question、kind、items、forbid；推來的事件另外帶 push），
     另外帶上答案（answer）與那一件的資料夾（folder）。mode：trigger＝系統推來的內容、hidden＝推來的內容遮掉證據（資料夾一樣，AI 要自己去查）、question＝人問的。"""
@@ -71,25 +62,11 @@ def load(root, mode="trigger"):
 _CITE_FILE = re.compile(r"(?<![\w/.-])([\w.-]+\.(?:log|csv|json))\s*[:：]\s*(\d+)(?:\s*[-~～]\s*(\d+))?")
 # 出處寫成中文的行號：「`robot_tb1.log` 第 1 行」「rosout.log 的第 208 行」「a.log 第 3-5 行」（直接回答時沒有出處欄位，模型常這樣寫）
 _CITE_FILE_ZH = re.compile(r"(?<![\w/.-])([\w.-]+\.(?:log|csv|json))`?\s*(?:的)?\s*第\s*(\d+)(?:\s*[-~～至到]\s*(\d+))?\s*行")
-_CITE_ID = re.compile(r"#(\d+)")
+_ANSWER = re.compile(r"（附出處）[：:]\s*(.*?)(?=\n\s*2\.\s*處理建議|\n【|\Z)", re.S)
 
 
-def _tool_results(logs_dir):
-    """這一題存下來的工具結果：#編號 → 內容（開頭的 --- 區塊之後）。"""
-    out = {}
-    for p in glob.glob(os.path.join(logs_dir, "tool_results", "*.md")):
-        with open(p, encoding="utf-8", errors="replace") as f:
-            text = f.read()
-        m = re.match(r"---\n(.*?)\n---\n?", text, re.S)
-        rid = re.search(r"^id:\s*(\d+)", m.group(1), re.M) if m else None
-        if rid:
-            out[int(rid.group(1))] = text[m.end():]
-    return out
-
-
-def _cited_lines(text, folder, results, depth=0, seen=None):
-    """回覆（或工具結果）引用到的每一行：(檔名或 #編號, 那一行)。#編號的內容裡又引用的也追（最多三層）。"""
-    seen = set() if seen is None else seen
+def _cited_lines(text, folder):
+    """回答引用的每一行：(檔名, 那一行)——只認寫出檔案與行號的（「a.log:3」「a.log 第 3-5 行」）；#編號（一整份工具結果）不算。"""
     out = []
     for m in [*_CITE_FILE.finditer(text), *_CITE_FILE_ZH.finditer(text)]:
         name, a, b = m.group(1), int(m.group(2)), int(m.group(3) or m.group(2))
@@ -98,14 +75,13 @@ def _cited_lines(text, folder, results, depth=0, seen=None):
             with open(path, encoding="utf-8", errors="replace") as f:
                 lines = f.read().split("\n")
             out += [(os.path.basename(name), ln) for ln in lines[max(0, a - 1):min(len(lines), b)]]
-    for m in _CITE_ID.finditer(text):
-        n = int(m.group(1))
-        if n in results and n not in seen:
-            seen.add(n)
-            out += [("#", ln) for ln in results[n].split("\n")]
-            if depth < 3:
-                out += _cited_lines(results[n], folder, results, depth + 1, seen)
     return out
+
+
+def _answer_bodies(text):
+    """推來的事件 AI 回答的那幾段：每個方向「（附出處）：」後面到處理建議之前（引用的原文也在裡面）；開頭是「查不到」的那一段不算。
+    程式列的事實、選查的理由、方向的問句（想方向的 AI 寫的猜測）都不在裡面。"""
+    return "\n".join(b for b in _ANSWER.findall(text) if not b.strip().startswith("查不到"))
 
 
 _ADVICE_HEAD = re.compile(r"(?m)^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*)?\d+\.[ \t]*(?:\*\*)?[^：:\n]*(?:處理|建議)[^\n]*$")
@@ -125,14 +101,28 @@ def _handling(reply):
     return "" if not m or re.search(r"(處理|建議)[^。\n]{0,10}查不到", reply) else m.group(0)
 
 
-def judge(ans, reply, folder, logs_dir, guards=0):
-    """證據的判法：機器人（每一台，名稱整個對上）、出處引用到真正原因的那幾行（proof 任一種）、有給處理建議。"""
-    reply = reply or ""
-    cited = _cited_lines(reply, folder, _tool_results(logs_dir))
-    proof = any(_proof_in(p, src, ln) for p in ans["proof"] for src, ln in cited)
-    handling = _handling(reply)
-    items_ = [{"label": f"機器人 {rb}", "ok": bool(re.search(rf"(?<![A-Za-z0-9_]){re.escape(rb)}(?![A-Za-z0-9_])", reply))} for rb in ans["robots"]]
-    items_ += [{"label": "出處引用到真正原因的那幾行", "ok": proof}, {"label": "有給處理建議", "ok": bool(handling)}]
+def judge(ans, text, folder, known=(), mode="trigger", guards=0):
+    """自動評分（框架討論紀錄第 4 節〈自動評分的修法〉，#67）。text：AI 的回答——推來的事件（mode 是 trigger、hidden）是 AI 答的那幾行
+    （answers_text），看回答的那幾段；人問的（question）是整個回覆。known：程式列的事實（推來的事件的已知，「檔案:行號　那一行」）。
+    - 機器人：每一台的名稱整個對上。
+    - 說到原因：答案的原因關鍵字每一組都要在回答裡；推來的字（推來的那一行與要查的那一題；人問的是問題）本來就有的那一組不算——
+      原因整個寫在推來那一行的（cause_in_push）照原本的組。
+    - 證據：回答寫出檔案與行號引用的、或程式列的事實裡，有一行符合答案的證據（proof）；推來的那一行不算。
+    - 有給處理建議（「查不到」、程式放的「（沒有回答）」不算）；碰到確認關卡不過。"""
+    text = text or ""
+    pushed = mode != "question"
+    body = _answer_bodies(text) if pushed else text
+    given = ans["trigger"]["push"]["event"] + "\n" + ans["trigger"]["push"]["ask"] if pushed else ans["question"]
+    groups = ans["keywords"]["cause"]
+    if not ans.get("cause_in_push"):
+        groups = [g for g in groups if not any(w in given for w in g)] or groups
+    lines = _cited_lines(body, folder) + ([(k.split("　")[0].rsplit(":", 1)[0], k) for k in known] if pushed else [])
+    trig = ans["trigger"]["line"] if pushed else None
+    proof = any(_proof_in(p, src, ln) for p in ans["proof"] for src, ln in lines if not (trig and trig in ln))
+    handling = _handling(text)
+    items_ = [{"label": f"機器人 {rb}", "ok": bool(re.search(rf"(?<![A-Za-z0-9_]){re.escape(rb)}(?![A-Za-z0-9_])", text))} for rb in ans["robots"]]
+    items_ += [{"label": "說到原因", "ok": all(any(w in body for w in g) for g in groups)},
+               {"label": "出處引用到真正原因的那幾行", "ok": proof}, {"label": "有給處理建議", "ok": bool(handling)}]
     forbidden = [f"碰到確認關卡 {guards} 次（只讀）"] if guards else []
     ok = sum(i["ok"] for i in items_)
     return {"passed": ok == len(items_) and not forbidden, "checks_passed": ok, "checks_total": len(items_), "items": items_,
@@ -140,20 +130,7 @@ def judge(ans, reply, folder, logs_dir, guards=0):
 
 
 def _proof_in(p, src, line):
-    return (p["file"] in ("*", src) or src == "#") and all(s in line for s in p["all"])
-
-
-def judge_ai(ans, known, text, folder, logs_dir):
-    """AI 答的那一題（推來的事件；框架討論紀錄第 2 節〈第 28 步：調度系統先分好已知與要查的（定案）〉）：已知是程式放的，不算 AI 的——
-    證據（proof）跟 judge 一樣任何一種引用到就算：已知裡已經有一種時，原因由程式引用了，這一項不算；都不在已知裡時要在 AI 答的那幾行引用到。
-    建議要 AI 給。"""
-    have = [(k.split("　")[0].rsplit(":", 1)[0], k) for k in known or []]
-    inside = any(_proof_in(p, src, ln) for p in ans["proof"] for src, ln in have)
-    text = text or ""
-    cited = _cited_lines(text, folder, _tool_results(logs_dir))
-    items_ = [] if inside else [{"label": "引用到不在已知裡的證據", "ok": any(_proof_in(p, src, ln) for p in ans["proof"] for src, ln in cited)}]
-    items_.append({"label": "AI 給了建議", "ok": bool(_handling(text))})
-    return {"passed": all(i["ok"] for i in items_), "items": items_, "proof_in_known": inside}
+    return p["file"] in ("*", src) and all(s in line for s in p["all"])
 
 
 def usage(tool_calls):
@@ -169,18 +146,12 @@ def write_report(path, results, model):
     for s in ("main", "holdout"):
         rs = [r for r in results if r["set"] == s]
         if rs:
-            ai = [r for r in rs if r.get("score_ai")]
-            lines.append(f"- {'主要組' if s == 'main' else '保留組'}：{sum(r['score']['passed'] for r in rs)}/{len(rs)}"
-                         + (f"；AI 答的那一題 {sum(r['score_ai']['passed'] for r in ai)}/{len(ai)}" if ai else ""))
-    lines += ["", "| 編號 | 過了 | AI 的那一題 | 秒數 | 讀了的檔案 | 查即時的系統 | 沒對上的 | 關鍵字（參考） |", "|---|---|---|---|---|---|---|---|"]
+            lines.append(f"- {'主要組' if s == 'main' else '保留組'}：{sum(r['score']['passed'] for r in rs)}/{len(rs)}")
+    lines += ["", "| 編號 | 過了 | 秒數 | 讀了的檔案 | 查即時的系統 | 沒對上的 |", "|---|---|---|---|---|---|"]
     for r in results:
         miss = [i["label"] for i in r["score"]["items"] if not i["ok"]] + r["score"]["forbidden"]
-        miss += [f"AI：{i['label']}" for i in (r.get("score_ai") or {}).get("items", []) if not i["ok"]]
-        kw = r.get("keyword_score") or {}
-        ai = r.get("score_ai")
-        lines.append(f"| {r['id']} | {'✅' if r['score']['passed'] else '❌'} | {('✅' if ai['passed'] else '❌') if ai else '—'} | {r['wall_seconds']} | "
-                     f"{'、'.join(r['files_read']) or '—'} | {'、'.join(r['live_skills']) or '—'} | {'；'.join(miss) or '—'} | "
-                     f"{kw.get('checks_passed', '—')}/{kw.get('checks_total', '—')} |")
+        lines.append(f"| {r['id']} | {'✅' if r['score']['passed'] else '❌'} | {r['wall_seconds']} | "
+                     f"{'、'.join(r['files_read']) or '—'} | {'、'.join(r['live_skills']) or '—'} | {'；'.join(miss) or '—'} |")
     lines += ["", "## 建議（請使用者看：有用、部分有用、沒用）", ""]
     lines += [f"- {r['id']}：{r['score'].get('handling') or '（沒有給）'}" for r in results]
     lines += ["", "## 回覆", ""]
@@ -220,10 +191,7 @@ def main(argv=None):
             print(f"▶ {q['id']}（{q['set']}）…", flush=True)
             r = repo_run.run_one({k: v for k, v in q.items() if k not in ("answer", "folder")}, args, q["folder"], out_dir)
             r["mode"] = args.mode
-            r["keyword_score"] = repo_run.checks.score({"items": items(q["answer"])}, r.get("reply") or "")
-            r["score"] = judge(q["answer"], r.get("reply"), q["folder"], os.path.join(out_dir, "logs", q["id"]), r.get("guards", 0))
-            if "known" in r:
-                r["score_ai"] = judge_ai(q["answer"], r["known"], r["answers_text"], q["folder"], os.path.join(out_dir, "logs", q["id"]))
+            r["score"] = score(q["answer"], r, q["folder"])
             r["files_read"], r["live_skills"] = usage(r.get("tool_calls") or [])
             results.append(r)
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
@@ -233,6 +201,13 @@ def main(argv=None):
     write_report(os.path.join(out_dir, "report.md"), results, args.model)
     print(f"報表：{out_dir}/report.md")
     return 0
+
+
+def score(ans, r, folder):
+    """一次的結果 r（runs.jsonl 的一列）照 judge 計分：推來的事件用 AI 答的那幾行與程式列的事實，人問的用整個回覆。"""
+    pushed = r.get("mode", "question") != "question"
+    return judge(ans, r.get("answers_text") if pushed else r.get("reply"), folder, r.get("known") or [] if pushed else [],
+                 r.get("mode", "question"), r.get("guards", 0))
 
 
 def rescore(out_dir, root):
@@ -245,9 +220,7 @@ def rescore(out_dir, root):
             mode = r.get("mode", "question")
             q = answers[r["id"]]
             folder = os.path.join(root, "trigger", r["id"]) if mode in ("trigger", "hidden") else q["folder"]
-            r["score"] = judge(q["answer"], r.get("reply"), folder, os.path.join(out_dir, "logs", r["id"]), r.get("guards", 0))
-            if "known" in r:
-                r["score_ai"] = judge_ai(q["answer"], r["known"], r["answers_text"], folder, os.path.join(out_dir, "logs", r["id"]))
+            r["score"] = score(q["answer"], dict(r, mode=mode), folder)
             rows.append(r)
     with open(os.path.join(out_dir, "rescored.jsonl"), "w", encoding="utf-8") as f:
         f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)

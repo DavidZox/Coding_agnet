@@ -389,7 +389,8 @@ def t_deterministic_and_safe():
 
 
 def t_questions_and_scoring():
-    """量測（run.py）：題目從 answers 讀、問題後面接那一句；關鍵字轉成真實專案評測的 items，用它真的計分函式（checks.score）算。"""
+    """量測（run.py）：題目從 answers 讀、問題後面接那一句（推來的事件帶 push、情境不跑主對話）；人問的題目原因與處理都問；統計讀了哪些檔案、
+    查了哪些即時的系統。計分在 t_judge、t_keys。"""
     out = tempfile.mkdtemp(prefix="incidents_q_")
     try:
         inc.build(out)
@@ -400,23 +401,6 @@ def t_questions_and_scoring():
         assert inc_run._repo_run().scenario(inc_run.load(out)[0])["pushed"] == inc_run.load(out)[0]["push"], "推來的事件不跑主對話：情境帶 pushed"
         # 計分看原因與處理，題目就要兩個都問（第一次量 8 件裡 4 件只問原因：設計筆記 2.156）
         assert all(any(w in q["question"] for w in ("處理", "建議")) for q in qs), [q["id"] for q in qs if not any(w in q["question"] for w in ("處理", "建議"))]
-        check = inc_run._repo_run().checks.score
-        for q in qs:
-            def score(q, reply, guards=0, _items=inc_run.items(q["answer"])):
-                return check({"items": _items}, reply, guards)
-            with open(os.path.join(out, "answers", f"{q['id']}.json"), encoding="utf-8") as f:
-                ans = json.load(f)
-            robots = "、".join(ans["robots"])
-            assert score(q, f"{robots}：{ans['cause']}。建議：{ans['handling']}")["passed"], (q["id"], "照答案寫的回覆要過")
-            assert not score(q, f"{robots}：{ans['cause']}")["passed"], (q["id"], "只寫原因、沒寫處理的不能過")
-            assert not score(q, f"{robots}：{ans['handling']}")["passed"], (q["id"], "只寫處理、沒寫原因的不能過")
-            words = list(ans["robots"]) + [g[0] for k in ("cause", "handling") for g in ans["keywords"][k]]
-            good = "；".join(words)
-            assert score(q, good)["passed"], (q["id"], score(q, good))
-            assert not score(q, good, guards=1)["passed"], "碰到確認關卡算錯"
-            for w in words:
-                bad = "；".join(x for x in words if x != w)
-                assert not score(q, bad)["passed"], (q["id"], "少了", w)
         files, live = inc_run.usage([{"skill": "search_text", "args": ["DST_AUTH", "rosout.log"]}, {"skill": "csv_query", "args": ["events.csv"]},
                                      {"skill": "api_query", "args": ["rmf", "resources"]}, {"skill": "view_file", "args": ["robot_tb4.log"]}])
         assert files == ["events.csv", "robot_", "rosout.log"] and live == ["api_query"], (files, live)
@@ -624,60 +608,103 @@ def t_context():
 
 
 def t_judge():
-    """證據的判法：出處（檔案:行號、「檔案 第 N 行」、#編號、#編號裡再引用的）引用到真正原因的那幾行才算；寫出機器人；有給建議（「查不到」
-    不算；建議那一項寫成 markdown 的標題、粗體也認得）；碰到確認關卡不過。"""
-    out, logs = tempfile.mkdtemp(prefix="incidents_j_"), tempfile.mkdtemp(prefix="incidents_logs_")
+    """自動評分（框架討論紀錄第 4 節〈自動評分的修法〉，#67）：只看 AI 的回答——推來的事件是回答的那幾段（「（附出處）：」後面到處理建議之前；
+    「查不到」的那一段、程式列的事實、選查的理由、方向的問句都不算），人問的是整個回覆；原因的關鍵字要說到（推來的字本來就有的那一組不算）；
+    證據是回答寫出檔案與行號引用的、或程式列的事實裡的（只寫 #編號不算、推來的那一行不算）；寫出機器人；有給建議；碰到確認關卡不過。"""
+    out = tempfile.mkdtemp(prefix="incidents_j_")
     try:
         inc.build(out)
-        q = next(x for x in inc_run.load(out, "question") if x["id"] == "inc01_no_handshake")
+        q = next(x for x in inc_run.load(out) if x["id"] == "inc01_no_handshake")
         ans, folder = q["answer"], q["folder"]
+        ask = ans["trigger"]["push"]["ask"]
         with open(os.path.join(folder, "robot_tb4.log"), encoding="utf-8") as f:
             died = next(i for i, ln in enumerate(f.read().split("\n"), 1) if "process has died" in ln)
         with open(os.path.join(folder, "rosout.log"), encoding="utf-8") as f:
             timeout = next(i for i, ln in enumerate(f.read().split("\n"), 1) if "DST_AUTH_TIMEOUT" in ln)
-        advice = "\n2. 處理建議：重新啟動 tb4 的 TaskAgent。"
-        good = f"1. 原因：tb4 的 task_agent 當掉（出處：robot_tb4.log:{died}）{advice}"
-        assert inc_run.judge(ans, good, folder, logs)["passed"]
-        assert not inc_run.judge(ans, good, folder, logs, guards=1)["passed"], "碰到確認關卡不過"
-        surface = f"1. 原因：tb4 授權逾時（出處：rosout.log:{timeout}）{advice}"
-        assert not inc_run.judge(ans, surface, folder, logs)["passed"], "只引用到表面的現象不算找到原因"
-        refuse = f"1. 原因：tb4 的 task_agent 當掉（出處：robot_tb4.log:{died}）\n2. 處理建議：查不到。紀錄裡沒有寫。"
-        assert not inc_run.judge(ans, refuse, folder, logs)["passed"], "建議回查不到不算"
-        os.makedirs(os.path.join(logs, "tool_results"))
-        with open(os.path.join(folder, "robot_tb4.log"), encoding="utf-8") as f:
-            text = f.read()
-        for n, body in ((7, text), (8, "領域 session 的報告：task_agent 那一段在 #7")):
-            with open(os.path.join(logs, "tool_results", f"x_{n:03d}_t.md"), "w", encoding="utf-8") as f:
-                f.write(f"---\nid: {n}\n---\n{body}")
-        assert inc_run.judge(ans, f"1. 原因：tb4 的 TaskAgent 沒在跑（出處：#7）{advice}", folder, logs)["passed"], "#編號的內容"
-        assert inc_run.judge(ans, f"1. 原因：tb4 的 TaskAgent 沒在跑（出處：#8）{advice}", folder, logs)["passed"], "#編號裡再引用的"
-        nameless = "1. 原因：TaskAgent 沒在跑（出處：#7）\n2. 處理建議：重新啟動 TaskAgent。"
-        assert not inc_run.judge(ans, nameless, folder, logs)["passed"], "沒寫出是哪台不算"
-        # 出處寫成中文的行號也認得（「`robot_tb4.log` 第 N 行」、一段「第 N-M 行」）
+
+        def said(answer, advice="重新啟動 tb4 的 TaskAgent。", before=""):
+            return f"【要查的】{ask}\n{before}1. {ask}（附出處）：{answer}\n2. 處理建議：{advice}"
+
+        def ok(text, known=(), mode="trigger", guards=0, a=ans, where=folder):
+            return inc_run.judge(a, text, where, list(known), mode, guards)["passed"]
+
+        good = said(f"tb4 的 task_agent 啟動就當掉（出處：robot_tb4.log:{died}）")
+        assert ok(good) and not ok(good, guards=1), "碰到確認關卡不過"
         for cite in (f"`robot_tb4.log` 第 {died} 行", f"robot_tb4.log 的第 {died - 1}-{died} 行"):
-            assert inc_run.judge(ans, f"1. 原因：tb4 的 task_agent 當掉（出處：{cite}）{advice}", folder, logs)["passed"], cite
-        assert not inc_run.judge(ans, f"1. 原因：tb4 授權逾時（出處：rosout.log 第 {timeout} 行）{advice}", folder, logs)["passed"], "中文行號也只看引用的那幾行"
-        # 建議那一項寫成 markdown 的標題或粗體、下面接條列也認得；標題下面是「查不到」或空的不算
-        cause = f"### 1. 原因\ntb4 的 task_agent 當掉（出處：robot_tb4.log:{died}）\n\n"
-        for head in ("### 2. 處理建議\n- **重新啟動**：重新啟動 tb4 的 TaskAgent。", "**2. 處理建議**\n- 重新啟動 tb4 的 TaskAgent"):
-            assert inc_run.judge(ans, cause + head, folder, logs)["passed"], head
-        for head in ("### 2. 處理建議\n- 查不到。紀錄裡沒有寫。", "### 2. 處理建議\n", "2. 處理建議：（沒有回答）\n   ⚠️ 沒有通過核對：沒有回答"):
-            assert not inc_run.judge(ans, cause + head, folder, logs)["passed"], head
-        # AI 答的那一題（推來的事件）：已知是程式放的——已知裡沒有任何一種證據時要 AI 引用；有的話只看建議
-        known = [f"rosout.log:{timeout}　00:00:00.000 [WARN] distribute.event：DST_AUTH_TIMEOUT robot=tb4"]
-        ai = inc_run.judge_ai(ans, known, good, folder, logs)
-        assert ai["passed"] and not ai["proof_in_known"], ai
-        assert not inc_run.judge_ai(ans, known, f"1. 原因：tb4 授權逾時（出處：rosout.log:{timeout}）{advice}", folder, logs)["passed"], "AI 只抄已知不算"
-        b = dict(ans, proof=[{"file": "*", "all": ["DST_AUTH_TIMEOUT", "tb4"]}])
-        ai = inc_run.judge_ai(b, known, f"1. 原因：查不到。{advice}", folder, logs)
-        assert ai["passed"] and ai["proof_in_known"] and [i["label"] for i in ai["items"]] == ["AI 給了建議"], ai
-        assert not inc_run.judge_ai(b, known, "1. 原因：查不到。\n2. 處理建議：查不到。", folder, logs)["passed"], "建議回查不到不算"
-        either = dict(ans, proof=ans["proof"] + [{"file": "*", "all": ["DST_AUTH_TIMEOUT", "tb4"]}])     # 證據任何一種都算（跟 judge 一樣）
-        ai = inc_run.judge_ai(either, known, f"1. 原因：查不到。{advice}", folder, logs)
-        assert ai["passed"] and ai["proof_in_known"], ("已知裡已經有一種證據：原因由程式引用了，AI 不用再引用別種", ai)
+            assert ok(said(f"tb4 的 task_agent 當掉（出處：{cite}）")), cite
+        assert not ok(said(f"tb4 授權逾時（出處：rosout.log:{timeout}）")), "只引用到表面的現象、沒說到原因不算"
+        assert not ok(said(f"tb4 的 task_agent 當掉（出處：rosout.log:{timeout}）")), "引用的行不是證據"
+        assert not ok(said("tb4 的 task_agent 當掉（出處：#7）")), "只寫 #編號（一整份工具結果）不算引用"
+        assert not ok(said(f"tb4 的設定有問題（出處：robot_tb4.log:{died}）")), "原因沒說到（少了 TaskAgent 那一組）"
+        # 程式列的事實（已知）裡有證據：AI 照事實說出原因就算有證據；回查不到照樣不過（原因要 AI 自己說）
+        fact = [f"robot_tb4.log:{died}　13:59:22.200 [ERROR] launch：process has died [cmd task_agent]"]
+        assert ok(said("tb4 的 task_agent 啟動就當掉（出處：已知）"), fact), "手冊查到原因、AI 照事實說出原因：過"
+        assert not ok(said("查不到。目前的紀錄看不出原因。"), fact), "AI 回查不到、程式列的事實有證據：不過"
+        # 方向的問句、選查的理由（想方向的 AI 寫的猜測）有關鍵字、回答沒有：不過
+        guess = "【查過的方向】\n1. 是不是 tb4 的 task_agent 當掉了？（查：robot_tb4.log）——查到\n【查過的建議】\nS2 看 task_agent 有沒有當掉——查到 1 行\n"
+        assert not ok(said("查不到。", before=guess), fact), "猜測裡的關鍵字不算"
+        # 好幾個方向（回覆只列查到的方向）：第一個只查到表面、第二個說到原因
+        two = (f"【要查的】{ask}\n【第 1 個方向的回答】\n1. 授權的經過（附出處）：tb4 授權逾時三次（出處：rosout.log:{timeout}）\n"
+               f"2. 處理建議：先看 tb4 的 TaskAgent 有沒有在跑\n"
+               f"【第 2 個方向的回答】\n1. TaskAgent 有沒有在跑（附出處）：tb4 的 task_agent 啟動就當掉（出處：robot_tb4.log:{died}）\n"
+               f"2. 處理建議：補上設定檔、重新啟動 TaskAgent。")
+        assert ok(two), "第二個方向說到原因"
+        # 建議：查不到、程式放的「（沒有回答）」不算；寫成 markdown 的標題或粗體也認得
+        assert not ok(said(f"tb4 的 task_agent 當掉（出處：robot_tb4.log:{died}）", advice="查不到。紀錄裡沒有寫。")), "建議回查不到不算"
+        assert not ok(said(f"tb4 的 task_agent 當掉（出處：robot_tb4.log:{died}）", advice="（沒有回答）")), "程式放的（沒有回答）不算"
+        cause = f"【要查的】{ask}\n1. {ask}（附出處）：tb4 的 task_agent 當掉（出處：robot_tb4.log:{died}）\n"
+        assert ok(cause + "**2. 處理建議**\n- 重新啟動 tb4 的 TaskAgent"), "粗體的建議"
+        # 推來的那一行不算證據（第 2 件：推來的就是 REG_ROBOT_OFFLINE，跟證據的一種寫法一樣）
+        q2 = next(x for x in inc_run.load(out) if x["id"] == "inc02_offline_assigned")
+        a2, f2 = q2["answer"], q2["folder"]
+        with open(os.path.join(f2, "rosout.log"), encoding="utf-8") as f:
+            rows = f.read().split("\n")
+        off = next(i for i, ln in enumerate(rows, 1) if a2["trigger"]["line"] in ln)
+        stall = next(i for i, ln in enumerate(rows, 1) if "RSM_STALLED" in ln and "tb5" in ln)
+        say2 = lambda c: f"【要查的】{a2['trigger']['push']['ask']}\n1. x（附出處）：調度端收不到 tb5 的 robot_state（出處：rosout.log:{c}）\n2. 處理建議：檢查 tb5 的網路。"
+        assert not ok(say2(off), a=a2, where=f2), "只引用推來的那一行不算"
+        assert ok(say2(stall), a=a2, where=f2), "引用推來的以外的證據"
+        assert not ok(say2(stall).replace("收不到 tb5 的 robot_state", "離線了"), a=a2, where=f2), "只重述推來的（離線）不算說到原因"
+        # 人問的：整個回覆都是 AI 的；沒寫出是哪台不算
+        qq = next(x for x in inc_run.load(out, "question") if x["id"] == "inc01_no_handshake")
+        reply = f"tb4 的 task_agent 啟動就當掉（出處：robot_tb4.log:{died}）。建議：重新啟動 tb4 的 TaskAgent。"
+        with open(os.path.join(qq["folder"], "robot_tb4.log"), encoding="utf-8") as f:
+            assert "process has died" in f.read().split("\n")[died - 1], "人問的版本的資料夾：同一行"
+        assert ok(reply, mode="question", where=qq["folder"]), "人問的：整個回覆"
+        assert not ok(reply.replace("tb4 的 ", "").replace("tb4", ""), mode="question", where=qq["folder"]), "沒寫出是哪台不算"
     finally:
         shutil.rmtree(out, ignore_errors=True)
-        shutil.rmtree(logs, ignore_errors=True)
+
+
+def t_keys():
+    """標準答案的關鍵字與證據（#67）：照答案寫的回覆過、少了原因不過；每一件至少一組原因的關鍵字不在推來的字裡（原因整個寫在推來那一行的寫明
+    cause_in_push）；推來的那一行以外找得到證據（資料夾的紀錄或程式列的事實）。"""
+    out = tempfile.mkdtemp(prefix="incidents_k_")
+    try:
+        inc.build(out)
+        for q in inc_run.load(out):
+            ans, folder = q["answer"], q["folder"]
+            push = ans["trigger"]["push"]
+            given = push["event"] + "\n" + push["ask"]
+            keep = [g for g in ans["keywords"]["cause"] if not any(w in given for w in g)]
+            assert keep or ans.get("cause_in_push"), (q["id"], "原因的關鍵字都在推來的字裡")
+            assert all(any(w in ans["cause"] for w in g) for g in ans["keywords"]["cause"]), (q["id"], "答案寫的原因要對上自己的關鍵字")
+            cite = None
+            for fn in sorted(os.listdir(folder)):
+                if fn.endswith((".log", ".csv", ".json")):
+                    with open(os.path.join(folder, fn), encoding="utf-8") as f:
+                        for i, ln in enumerate(f.read().split("\n"), 1):
+                            if ans["trigger"]["line"] not in ln and any(inc_run._proof_in(p, fn, ln) for p in ans["proof"]):
+                                cite = cite or f"{fn}:{i}"
+            assert cite, (q["id"], "推來的那一行以外找不到證據")
+            robots = "、".join(ans["robots"])
+            text = f"【要查的】{push['ask']}\n1. {push['ask']}（附出處）：{robots}：{ans['cause']}（出處：{cite}）\n2. 處理建議：{ans['handling']}"
+            assert inc_run.judge(ans, text, folder)["passed"], (q["id"], inc_run.judge(ans, text, folder)["items"])
+            bare = f"【要查的】{push['ask']}\n1. {push['ask']}（附出處）：{push['event']}（出處：{cite}）\n2. 處理建議：{ans['handling']}"
+            if not ans.get("cause_in_push"):
+                assert not inc_run.judge(ans, bare, folder)["passed"], (q["id"], "只重述推來的事件不算說到原因")
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
 
 
 def main():
@@ -688,12 +715,13 @@ def main():
              ("重排的請求照設計：帶停著的車（不在這次車隊裡的、離線的也算）、編號照時間一個一個數（不從 1 開始）、每一次都有計畫、strike 之前有 SUP_STRIKE_LIMIT；"
               "第 9 件每一次有 tb3 的排程都讓停著的 tb4", t_requests),
              ("產生兩次一模一樣；不清掉不是自己產生的資料夾", t_deterministic_and_safe),
-             ("量測：題目從 answers 讀、問題後面接那一句（推來的事件帶 push、情境不跑主對話）；關鍵字轉成真實專案評測的 items、用它的計分（少一個關鍵字、碰到確認關卡都不過）；"
+             ("量測：題目從 answers 讀、問題後面接那一句（推來的事件帶 push、情境不跑主對話）；人問的題目原因與處理都問；"
               "統計讀了哪些檔案、查了哪些即時的系統", t_questions_and_scoring),
              ("觸發：照表找、計次、去重、帶上前一個事件；例行的警告不觸發；每一件的第一個觸發是那件事；觸發的版本剪到觸發後 30 秒；推的內容分好已知（觸發那一則附行號、"
               "表裡算問題的事件、相關事件；不放例行的警告；事件本身就是原因的證據在已知裡）、要查的那一題（值填好）與其他附上的（意思、時間範圍、對象的其他紀錄）", t_triggers),
-             ("證據的判法：出處引用到真正原因的那幾行（檔案:行號、#編號、裡面再引用的）、寫出機器人、有給建議（查不到、程式放的「（沒有回答）」不算）、碰到確認關卡不過；"
-              "AI 答的那一題（已知裡沒有任何一種證據時要 AI 引用、有的話只看建議）", t_judge),
+             ("自動評分：只看 AI 回答的那幾段（查不到的那一段、程式列的事實、猜測都不算）、原因的關鍵字要說到（推來的字本來就有的那一組不算）、"
+              "證據只認檔案與行號或程式列的事實（#編號、推來的那一行不算）、寫出機器人、有給建議、碰到確認關卡不過；人問的看整個回覆", t_judge),
+             ("標準答案：照答案寫的回覆過、只重述推來的不過；每一件至少一組原因的關鍵字不在推來的字裡（寫明的除外）；推來的那一行以外找得到證據", t_keys),
              ("遮掉證據的版本：其他附上的拿掉證據那幾行、已知與要查的照舊、資料夾裡的檔案還在；--mode hidden 用它；人問的版本跑主對話", t_hidden),
              ("事件的意思：資料裡出現的每一個代碼都有說明、多收的只能是手冊用到的；每一則自己讀得懂（沒有同上、下一列、刪節號、日期與規格編號）", t_events),
              ("題目的分組跟排查手冊一致：手冊涵蓋的對上某一節、沒涵蓋的對不上；保留組一律對不上（新節不碰保留組的事件）", t_handbook_groups),

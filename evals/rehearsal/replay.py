@@ -74,7 +74,7 @@ def main(argv=None):
                 r.update(pushed=True, folder=folder, push=push, setup={"model": args.model})
                 if ans:
                     r["push_same"] = push == ans["trigger"]["push"]
-                    r["score"] = inc_run.judge(ans, r.get("reply"), folder, os.path.join(out_dir, "logs", name), r.get("guards", 0))
+                    r["score"] = inc_run.score(ans, dict(r, mode="trigger"), folder)
                 print(f"  {'✅' if (r.get('score') or {}).get('passed') else '—'}｜{r.get('wall_seconds')} 秒", flush=True)
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
             f.flush()

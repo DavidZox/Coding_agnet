@@ -531,7 +531,8 @@ def inc_offline_assigned():
         "evidence": ["REG_ROBOT_OFFLINE robot=tb5 prev=STANDBY", "DST_ASSIGN_BLOCKED … robot=tb5 reason=offline", "DST_ROBOT_EVICTED robot=tb5 after_sec=60",
                      "DST_TASK_HELD … robot=tb5"],
         "handling": "檢查 tb5 的電源、網路與 robot_state 的發布，讓它重新連上；或把 WP_G33 改派給別台（取消後重送、不要指定 tb5）",
-        "keywords": {"robot": [["tb5"]], "cause": [["離線", "offline", "OFFLINE", "斷線", "收不到", "沒有 robot_state"]],
+        "keywords": {"robot": [["tb5"]], "cause": [["離線", "offline", "OFFLINE", "斷線", "收不到", "沒有 robot_state"],
+                                              ["robot_state", "收不到", "沒收到", "沒有收到"]],
                      "handling": [["電源", "網路", "重新連", "改派", "別台", "重新指派", "重送"]]}}
 
 
@@ -593,7 +594,8 @@ def inc_station_occupied():
         "evidence": ["RSM_STATION_ARRIVED robot=tb1 resource=16", "RSM_STATION_QUEUED robot=tb2 resource=16 robots=tb1",
                      "DST_STATION_WAIT … blockers=tb1", "DST_ROBOT_RELEASED robot=tb2 … reason=station_wait", "robot_tb1.log：等待站點作業完成"],
         "handling": "到 16 站確認 tb1 的作業：做完就讓它回報完成（task_exec_fin）；卡住就取消 WP_N38 的那個工作項、把 tb1 開走，16 站空出來 WP_N40 才進得去",
-        "keywords": {"robot": [["tb1"]], "cause": [["16"], ["占", "佔", "擋住", "阻擋", "沒有回報完成", "沒回報完成", "沒有完成", "沒完成", "一直沒完成"]],
+        "keywords": {"robot": [["tb1"]], "cause": [["16"], ["占", "佔", "擋住", "阻擋"],
+                                              ["沒有回報完成", "沒回報完成", "沒有完成", "沒完成", "一直沒完成", "站點作業"]],
                      "handling": [["取消", "移開", "開走", "讓它回報", "手動完成", "協助完成", "釋放站點"]]}}
 
 
@@ -675,7 +677,7 @@ def inc_robot_fail():
         "evidence": ["REG_ROBOT_STATUS robot=tb1 prev=RUNNING next=FAIL", "DST_ROBOT_RELEASED robot=tb1 … reason=failed",
                      "RSM_STALLED robot=tb1 resource=6->7 reason=fail", "robot_tb1.log：GP FAIL"],
         "handling": "到現場看 tb1：移開 6->7 前方的障礙物，讓機器人復歸（reset）重新上線；WP_R08 等 tb1 恢復，或取消後重送給別台",
-        "keywords": {"robot": [["tb1"]], "cause": [["故障", "fail", "FAIL", "失敗"]],
+        "keywords": {"robot": [["tb1"]], "cause": [["故障", "fail", "FAIL", "失敗"], ["障礙", "繞"]],
                      "handling": [["復歸", "重設", "reset", "現場", "移開", "清除"]]}}
 
 
@@ -714,7 +716,7 @@ def inc_safety_stop():
                  "（RSM_STALLED reason=safety_stopped）；WP_S19 在等它",
         "evidence": ["REG_ROBOT_STATUS robot=tb2 prev=RUNNING next=SAFETY", "RSM_STALLED robot=tb2 … reason=safety_stopped", "robot_tb2.log：安全模式 HOLD"],
         "handling": "到現場移開 tb2 前方保護區裡的障礙物（或解除急停），解除之後它會自己繼續",
-        "keywords": {"robot": [["tb2"]], "cause": [["安全", "safety", "SAFETY", "HOLD"]], "handling": [["移開", "清除", "排除", "現場", "移走"]]}}
+        "keywords": {"robot": [["tb2"]], "cause": [["安全", "safety", "SAFETY", "HOLD"], ["障礙", "保護區"]], "handling": [["移開", "清除", "排除", "現場", "移走"]]}}
 
 
 def inc_unlocated():
@@ -733,7 +735,8 @@ def inc_unlocated():
                  "自動充電與派工都略過它",
         "evidence": ["RSM_UNLOCATED robot=tb3 nearest=24 distance_m=0.37", "resources.json：tb3 unlocated=true nearest_m=0.37"],
         "handling": "把 tb3 移到 24 號點上（或重新定位、讓它回到路網上），之後自動充電就會派它去充電",
-        "keywords": {"robot": [["tb3"]], "cause": [["定位不到", "無法定位", "unlocated", "UNLOCATED", "認不出", "不在點上", "不在路網", "0.37"]],
+        "keywords": {"robot": [["tb3"]], "cause": [["定位不到", "無法定位", "unlocated", "UNLOCATED", "認不出", "不在點上", "不在路網", "0.37"],
+                                              ["0.35", "範圍", "near_radius", "超過"]],
                      "handling": [["移到", "重新定位", "移回", "推到", "開到"]]}}
 
 
@@ -761,6 +764,7 @@ def inc_map_missing():
         "evidence": ["PRD_MAP_ERROR err=FileNotFoundError", "PRD_STARTED stations=0 edges=0", "SCH_MAP_ERROR", "ADP_FALLBACK_START reason=no_plan pct=50",
                      "SUP_PLAN_WAIT_TIMEOUT"],
         "handling": "把選用的地圖（Plant3_v2）的 .geojson 產生或放好，或改回原本的地圖，然後重新啟動調度（predictor、scheduler）",
+        "cause_in_push": True,      # 原因整個寫在推來的那一行（地圖檔不存在）：說到原因照原本的組判（run.py 的 judge）
         "keywords": {"robot": [], "cause": [["地圖", "map", "geojson"], ["不在", "找不到", "讀不到", "不存在", "載入失敗", "MAP_ERROR", "FileNotFoundError"]],
                      "handling": [["地圖", "geojson"], ["放好", "改回", "補上", "重新產生", "重新啟動", "重啟", "restart"]]}}
 
@@ -978,7 +982,7 @@ def inc_battery_out():
         "evidence": ["robot_tb3.log：電量 2%，關機以保護電池", "WEB_AUTO_DISPATCH_UPDATED actor=admin changes=auto_charge:false",
                      "RSM_AUTO_CHARGE_SWITCH enabled=false", "REG_ROBOT_OFFLINE robot=tb3 prev=STANDBY"],
         "handling": "把 tb3 推到充電站充電、開機；在網頁的自動調度分頁把自動充電打開，之後電量低的車會自己去充電",
-        "keywords": {"robot": [["tb3"]], "cause": [["電量", "沒電", "電池"], ["關掉", "關閉", "關了", "enabled=false"]],
+        "keywords": {"robot": [["tb3"]], "cause": [["電量", "沒電", "電池"], ["關掉", "關閉", "關了", "enabled=false"], ["自動充電", "auto_charge"]],
                      "handling": [["充電"], ["打開", "開啟", "開回"]]}}
 
 
