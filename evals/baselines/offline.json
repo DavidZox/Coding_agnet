@@ -60,9 +60,9 @@
   "total": 15
  },
  "skills": {
-  "label": "第 28 步：搜尋的上限照有命中的檔案數分（2026-12-07）",
-  "passed": 134,
-  "total": 134
+  "label": "第 28 步 調度系統的機器人與站點查法列出查證要用的欄位（2026-12-12）",
+  "passed": 135,
+  "total": 135
  },
  "skills_sandbox": {
   "label": "凍結工具的自我測試：api 組加 t_domain_lists_views、容器組加 t_runcmd_host_paths、數據組加 t_not_found_next（2026-12-04）",

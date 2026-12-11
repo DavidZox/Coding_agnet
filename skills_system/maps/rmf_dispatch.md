@@ -2,7 +2,7 @@
 type: Map
 title: 調度系統（fih_rmf_system）的資料地圖
 description: 調度系統有哪些東西、記在哪、欄位的意思、跟誰有關——查證時找證據用；什麼情況是什麼原因寫在手冊（handbooks/rmf_dispatch.md）
-version: 0.1.0
+version: 0.2.0
 review: {"source": "fih_rmf_system 的設計文件（只讀，701a1774b）：docs/specs/nodes/resource_monitor.md 的 RSM-D08（資源監控的快照）、RSM-F34（站點）；docs/specs/overview.md 的事件目錄", "kind": "專用", "why": "調度系統的資料長什麼樣是這套系統專用的知識，只寫在這份地圖；讀地圖、照一節查的骨架是通用的", "bound": "fih_rmf_system 的資源監控快照與事件目錄"}
 ---
 
@@ -22,7 +22,7 @@ review: {"source": "fih_rmf_system 的設計文件（只讀，701a1774b）：doc
 
 ## 車
 - 是什麼：車隊裡的一台機器人：資源監控對它的判斷（在做什麼、有沒有停住、手上的工作）
-- 查法：api_query rmf robots [車]
+- 查法：api_query rmf robots [車]（在做什麼、停滯、手上的工作、位置；被暫停派遣、判失效、定位不到時也列）
 - 資料：robots
 - 欄位：state 車自己回報的狀態；activity 資源監控分的四類（moving 在走、idle 閒著、working 在站上作業、stalled 停住了）；stall_reason 停住的原因；is_charging 正在充電；item_id、package_id、target_station 手上的工作項、它的工作包、要去的站；held、hold_reason 被暫停派遣與原因；fault_state、fault_reason 失效的判斷；unlocated、nearest 定位不到與最近的點
 - 種類：state、activity
@@ -31,7 +31,7 @@ review: {"source": "fih_rmf_system 的設計文件（只讀，701a1774b）：doc
 
 ## 站
 - 是什麼：業務站點與充電站、待命位這類點：誰停著、誰要來、誰拿到使用權、誰在排隊
-- 查法：api_query rmf stations [站]（列停著、要來、使用權、排隊，不列種類）；站的種類看拓樸 api_query rmf /api/topology --select nodes --fields id,name,object_type，或資源監控快照的 stations
+- 查法：api_query rmf stations [站]（種類、停著、要來、使用權、排隊；只列有車停著、要來或排隊的站）；全部的點與種類看拓樸 api_query rmf /api/topology --select nodes --fields id,name,object_type
 - 資料：stations
 - 欄位：object_type 站的種類；capacity 同時能停幾台；occupants 停在站上的車；users 手上工作的目標站是這一站的車；granted 拿到這一站使用權的工作項；queue 排隊等這一站的工作項（依序）
 - 種類：object_type

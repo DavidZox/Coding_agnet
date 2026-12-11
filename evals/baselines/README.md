@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 第 28 步：調度系統的查法列出查證要用的欄位（2026-12-12）：自我測試 `--save-baseline <20261212_011134_phase_check> --only skills`（skills 135：加了 api 的 t_rmf_hidden_fields——機器人列暫停派遣、失效判斷、定位不到（只在是的時候），站點列種類；t_rmf_resources 的站點那一行多了種類）
 - 第 28 步：資料地圖第 1 步（2026-12-12）：自我測試 `--save-baseline <20261212_001513_phase_check> --only domain_selftest`（domain 78：加了 t_datamap——一種東西一節、寫錯指出哪一節、給模型看的那一份種類附這一次的值與筆數，t_datamap_real——技能書裡的地圖讀得懂、清單是快照有的；t_pushed_guess 改成列猜測與查證都附上地圖；t_playbook_check 拿掉快照有哪幾類）
 - 第 28 步：資料地圖第 0 步——演練模擬調度系統的 API（2026-12-11）：自我測試 `--save-baseline <20261211_233820_phase_check> --only rehearsal_selftest`（rehearsal 11：加了 t_api_stub——模擬的 API 回推來那一刻的快照、其他端點回 404、技能問得到，t_replay_api——重播交給 agent 時指過去、跑完關掉）
 - 第 28 步：只留猜測（G）的開關與程式查證（2026-12-11）：自我測試 `--save-baseline <20261211_203733_phase_check> --only domain_selftest`（domain 76：加了 t_playbook_check——程式查證的三種（事件、對象的 log、資源快照）與不查的情況，t_pushed_guess——列一次猜測、一個一個查證、成立就停、都沒成立請值班的人確認、列不出照要查的那一題；rehearsal 照舊 9：t_free_setup 改成 t_mode_setup，多驗 --guess 與一起給擋下）

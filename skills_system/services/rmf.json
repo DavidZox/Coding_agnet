@@ -18,7 +18,7 @@
     "resources": {"label": "資源監控", "desc": "資源監控的判斷一次看：機器人、站點、交通管制區、最近的事件（帶機器人或站只看相關的）",
                   "sections": ["robots", "stations", "zones", "events"]},
     "robots": {
-      "label": "機器人", "desc": "每台在做什麼、有沒有停滯與原因、手上的工作項到哪一步與目標站、停在哪個點（資源監控的判斷）",
+      "label": "機器人", "desc": "每台在做什麼、有沒有停滯與原因、手上的工作項到哪一步與目標站、停在哪個點、暫停派遣、失效判斷、定位不到（資源監控的判斷）",
       "get": "/api/resources", "age": "age_sec", "stamp": "stamp",
       "ready": {"field": "available", "stop": true,
                 "text": "資源監控還沒有資料（web_console 啟動之後還沒收到 resource_monitor 的狀態）。下一步：稍等幾秒再看；一直沒有就請使用者確認 resource_monitor 節點有在跑"},
@@ -45,7 +45,13 @@
         {"path": "occupancy.since", "label": "到那裡", "ago": true},
         {"path": "waiting", "label": "在等待位停著"},
         {"path": "is_charging", "label": "充電中"},
-        {"path": "reserved_for", "label": "保留給工作包"}
+        {"path": "reserved_for", "label": "保留給工作包"},
+        {"path": "held", "label": "暫停派遣中"},
+        {"path": "hold_reason", "label": "暫停的原因", "if": "held"},
+        {"path": "fault_state", "label": "失效判斷", "codes": {"safety_timing": "安全模式計時中", "await_reset": "判失效、等現場復位"}},
+        {"path": "fault_reason", "label": "失效的原因", "if": "fault_state"},
+        {"path": "unlocated", "label": "定位不到"},
+        {"path": "nearest", "label": "最近的點", "name": "node", "if": "unlocated"}
       ],
       "count": "activity",
       "match": ["robot_id", "target_station", "occupancy.resource_id"],
@@ -53,7 +59,7 @@
       "note": "「在動或拿著工作項」也包含手上有工作項、還沒出發的（自報 standby，滿停滯的秒數才改成停滯，預設 30 秒）：真的在走看自報 running 與位置的依據。電量不在這裡：/<機器人>/robot_state 的 current_state.battery_level（ROS2_topic_echo）；那則訊息的 sequence.workstations 是路線（閒著時是空的）、current_state.target_id 是路線上的下一個點，停在哪一站、要去哪一站照這裡的位置與目標"
     },
     "stations": {
-      "label": "站點", "desc": "有車停著、要來、持有使用權或排隊的站：停著誰、誰要來、誰持有使用權、排隊第幾位與配到的車（資源監控）",
+      "label": "站點", "desc": "有車停著、要來、持有使用權或排隊的站：站的種類、停著誰、誰要來、誰持有使用權、排隊第幾位與配到的車（資源監控）",
       "get": "/api/resources", "age": "age_sec", "stamp": "stamp",
       "ready": {"field": "available", "stop": true,
                 "text": "資源監控還沒有資料（web_console 啟動之後還沒收到 resource_monitor 的狀態）。下一步：稍等幾秒再看；一直沒有就請使用者確認 resource_monitor 節點有在跑"},
@@ -61,6 +67,7 @@
       "keep": ["occupants", "users", "granted", "queue"],
       "lookup": {"item_robot": {"from": "items", "key": "item_id", "value": "robot_id"}},
       "fields": [
+        {"path": "object_type", "label": "種類"},
         {"path": "occupants", "label": "停著", "or": "—"},
         {"path": "users", "label": "要來", "or": "—"},
         {"path": "granted", "label": "持有使用權", "each": "item_robot", "each_or": "還沒配車", "or": "—"},

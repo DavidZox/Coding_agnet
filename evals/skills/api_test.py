@@ -359,6 +359,30 @@ def t_views_from_snapshot_data():
     assert "- OLD" not in out, out
 
 
+
+def t_rmf_hidden_fields():
+    """資源監控的機器人與站點也列查證要用的欄位（第 28 步，框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉：資料地圖寫的欄位，查法要看得到）：
+    暫停派遣與原因、失效判斷與原因、定位不到與最近的點（只在是的時候寫）、站的種類；平常的車那一行不變（假的快照，不連網路）"""
+    qc, ac = load("api_query_cmd"), load("_api_common")
+    with open(os.path.join(PROJECT, "skills_system", "services", "rmf.json"), encoding="utf-8") as fh:
+        spec = json.load(fh)
+    ctx = qc.Ctx(ac.Service("rmf", spec), "http://127.0.0.1:9")
+    ctx.tables.update({"node": {"7": "p7", "8": "p8"}, "area": {}})
+    ctx.cache[("get", "/api/resources")] = {
+        "available": True, "age_sec": 0.3, "stamp": 1000.0, "occupancies": [], "areas": [], "items": [], "events": [],
+        "robots": [{"robot_id": "amr_07", "seen": True, "state": "standby", "online": True, "activity": "working", "held": True,
+                    "hold_reason": "遙控交接", "fault_state": "await_reset", "fault_reason": "safety_timeout", "unlocated": True, "nearest": "8"},
+                   {"robot_id": "amr_08", "seen": True, "state": "standby", "online": True, "activity": "idle", "held": False,
+                    "hold_reason": "", "fault_state": "", "fault_reason": "", "unlocated": False, "nearest": ""}],
+        "stations": [{"station_id": "7", "name": "p7", "object_type": "CHARGING_STATION", "occupants": ["amr_07"], "users": [],
+                      "granted": [], "queue": []}]}
+    out = qc.run_view(ctx, "robots", None, None)
+    assert ("- amr_07：在目標站作業（working）｜自報 standby｜在線｜暫停派遣中｜暫停的原因 遙控交接｜失效判斷 判失效、等現場復位｜"
+            "失效的原因 safety_timeout｜定位不到｜最近的點 p8") in out.splitlines(), out
+    assert "- amr_08：閒著（idle）｜自報 standby｜在線" in out.splitlines(), ("平常的車那一行不變", out)
+    out = qc.run_view(ctx, "stations", None, None)
+    assert "- p7（id 7）：種類 CHARGING_STATION｜停著 amr_07｜要來 —｜持有使用權 —｜排隊 —" in out.splitlines(), out
+
 # ================================================================ 服務與說明檔
 def t_services_and_spec():
     """登記的服務：不帶參數列出（位址、環境變數、查法數）、說明檔有問題的列出來不載入；服務打錯附相近的；說明檔的檢查抓得到
@@ -441,7 +465,7 @@ def t_rmf_resources():
         assert f"- tb1：在動或拿著工作項（moving）｜自報 standby｜在線｜手上 {item}｜工作項 等站點｜目標 收料｜位置 待命1｜依據 在點上｜到那裡 " in out, out
         assert "- tb4：從沒收到它的狀態" in out and "- tb2：閒著（idle）" in out and "- tb5：在動或拿著工作項（moving）｜自報 running" in out, out
         out = sim.q("rmf", "stations", "收料")
-        assert "（只看 收料）：1 筆" in first_line(out) and f"- 收料（id 7）：停著 tb2｜要來 tb1｜持有使用權 —｜排隊 1. {item}（tb1）" in out, out
+        assert "（只看 收料）：1 筆" in first_line(out) and f"- 收料（id 7）：種類 WORKSTATION｜停著 tb2｜要來 tb1｜持有使用權 —｜排隊 1. {item}（tb1）" in out, out
         out = sim.q("rmf", "events", "tb1")
         assert "STATION_QUEUED｜收料｜車 tb1｜相關的車 tb2｜item=" in out and "position=1" in out, out
         out = sim.q("rmf", "resources", "收料")
