@@ -2,10 +2,12 @@
 
 - 重播工具從資料夾的 rosout.log 照觸發規則挑出的推的內容，跟評測的（answers 的 trigger.push）逐字相同——從原始紀錄開始的整條路是通的；
 - 只有例行警告的資料夾不推；
-- 判定只收判法裡的值、要寫理由、同一件換掉舊的；總表照事件的組與設定列，算得出跟自動評分一致的件數。
+- 判定只收判法裡的值、要寫理由、同一件換掉舊的；總表照事件的組與設定列，算得出跟自動評分一致的件數；印出來是 markdown 的表格。
 
     python3 evals/rehearsal/selftest.py
 """
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -54,11 +56,11 @@ def t_review():
     d = tempfile.mkdtemp(prefix="rehearsal_v_")
     try:
         rows = [{"id": "a", "pushed": True, "set": "main", "playbook": {"titles": ["x"], "settled": True}, "score": {"passed": True},
-                 "wall_seconds": 10, "setup": {"model": "m1", "settled_model": "m2"}},
+                 "wall_seconds": 10, "setup": {"model": "m1"}},
                 {"id": "b", "pushed": True, "set": "main", "playbook": None, "score": {"passed": False}, "wall_seconds": 30,
-                 "setup": {"model": "m1", "settled_model": "m2"}},
+                 "setup": {"model": "m1"}},
                 {"id": "c", "pushed": True, "set": "holdout", "playbook": None, "score": {"passed": True}, "wall_seconds": 20,
-                 "setup": {"model": "m1", "settled_model": "m2"}},
+                 "setup": {"model": "m1"}},
                 {"id": "d", "pushed": False}]
         with open(os.path.join(d, "runs.jsonl"), "w", encoding="utf-8") as f:
             f.writelines(json.dumps(r) + "\n" for r in rows)
@@ -78,7 +80,26 @@ def t_review():
         assert table["手冊查到原因"]["對"] == 1 and table["手冊查到原因"]["agree"] == 1
         assert table["沒對上手冊"]["部分對"] == 1 and table["沒對上手冊"]["agree"] == 1      # 部分對算「不是對」，自動評分沒過：一致
         assert table["保留組"]["錯"] == 1 and table["保留組"]["agree"] == 0                  # 判錯、自動評分過：不一致
-        assert table["手冊查到原因"]["setup"] == "m1 ＋ 手冊查到原因用 m2", table["手冊查到原因"]["setup"]
+        assert table["手冊查到原因"]["setup"] == "m1", table["手冊查到原因"]["setup"]
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def t_summary_print():
+    """印出來的總表是 markdown 的表格：分隔線跟表頭一樣多欄、每一列也一樣（之前分隔線印成 |---||---|…，表格顯示不出來）。"""
+    d = tempfile.mkdtemp(prefix="rehearsal_s_")
+    try:
+        with open(os.path.join(d, "runs.jsonl"), "w", encoding="utf-8") as f:
+            f.write(json.dumps({"id": "a", "pushed": True, "set": "main", "playbook": None, "score": {"passed": True},
+                                "wall_seconds": 10, "setup": {"model": "m1"}}) + "\n")
+        review.add(d, "a", "對", "有", "可行", "原因與證據都對")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            review.main(["summary", d])
+        head, sep, row = out.getvalue().strip().splitlines()
+        cells = head.count("|") - 1
+        assert sep == "|" + "---|" * cells, sep
+        assert row.count("|") - 1 == cells and row.startswith("| m1 | 沒對上手冊 | 1 | 1 | 1 |"), row
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -86,7 +107,8 @@ def t_review():
 def main():
     tests = [("重播從資料夾的 rosout.log 照觸發規則挑出的推的內容，跟評測的逐字相同（19 件）", t_pushes_match_eval),
              ("只有例行的警告、沒有 rosout.log 的資料夾不推", t_routine_no_push),
-             ("值班的人的判定：只收判法裡的值、要寫理由、同一件換掉舊的；總表照組與設定列、算跟自動評分一致的", t_review)]
+             ("值班的人的判定：只收判法裡的值、要寫理由、同一件換掉舊的；總表照組與設定列、算跟自動評分一致的", t_review),
+             ("印出來的總表是 markdown 的表格（分隔線、每一列跟表頭一樣多欄）", t_summary_print)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

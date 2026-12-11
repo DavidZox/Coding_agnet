@@ -264,9 +264,6 @@ DOMAIN_UNREACHABLE_MARKS = ("無法連線到 Docker daemon",)
 DOMAIN_GAP_CHECKS_MAX = 2     # 回報裡還沒查清楚的地方最多看幾次（第一次回報、交回之後的下一次：往下一層；gaps.py，框架討論紀錄第 56 輪）
 DOMAIN_SYNTAX_LINES = 3
 DOMAIN_MODEL = os.environ.get("AGENT_DOMAIN_MODEL", "").strip()   # 領域 session 用的模型（空＝主對話的模型）
-# 照情境切換模型（待辦 #65；框架討論紀錄第 4 節〈旁觀模式的演練 第一輪〉）：系統推來的事件手冊查到原因（或 AI 說可以回答了）、照要查的那一題交辦一次時，
-# 那一次的領域 session 用這個模型（空＝照舊）；要列方向、AI 自己找的照舊用主模型
-PUSHED_SETTLED_MODEL = os.environ.get("AGENT_PUSHED_SETTLED_MODEL", "").strip()
 # 模型的硬限制（agent_core/limits.py；框架討論紀錄第 2 節〈硬限制第二輪（定案）〉）：哪個模型有哪幾條，照做事的那個模型（領域 session 的模型）。
 # 根據設計筆記 2.122：e4b 在真實專案「好幾個檔案裡的數量」6 次 ×5 題做對 14、做錯 15；e4b 用完 10 步 9 次都沒過。26b 擋哪一種都是擋掉的做對比做錯多，不設。
 MODEL_LIMITS = {"gemma4:e4b": ("multi_file_count", "cap_ask")}

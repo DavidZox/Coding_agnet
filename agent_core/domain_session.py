@@ -179,14 +179,12 @@ def denied_skills(job):
 
 class DomainSession:
     """start(問題, 子目標, 項目) → job（也存成 job.json）；停在確認關卡時 resume(編號, approve=…)，使用者取消 cancel(編號)。
-    registry：orchestrator.load_registry 的結果。fixer：有骨架的技能交給低階的第 1 級修正（None＝預設的模型）。model：這個 session 用的模型
-    （None＝DOMAIN_MODEL，再沒有就是主模型；系統推來的事件照情境切換，pushed.py）。"""
+    registry：orchestrator.load_registry 的結果。fixer：有骨架的技能交給低階的第 1 級修正（None＝預設的模型）。"""
 
-    def __init__(self, agent, registry, fixer=None, model=None):
+    def __init__(self, agent, registry, fixer=None):
         self.agent = agent
         self.reg = registry
         self.fixer = fixer
-        self.model = model or DOMAIN_MODEL or agent.model
         self.store = JobStore(os.path.join(agent.script_dir, "logs", DOMAIN_JOBS_DIRNAME))
 
     # ---------------------------------------------------------------- 進入點
@@ -285,7 +283,7 @@ class DomainSession:
         先請它照做到的回報一次（_cap_report）；還是沒有回報的照做到的收尾。"""
         last = job.get("last_report")
         if not last and status == "stopped":
-            if limits.applies(self.model, "cap_ask"):
+            if limits.applies(DOMAIN_MODEL or self.agent.model, "cap_ask"):
                 # 這個模型用完上限還沒回報過（硬限制第二輪）：不請它照做到的回報（e4b 9 次都沒過、帶回猜的答案），照做到的收尾；
                 # 主 session 照實說做到哪裡、請使用者縮小範圍或拆開（orchestrator._task_finish）
                 job["limit"] = "cap_ask"
@@ -1024,7 +1022,7 @@ class DomainSession:
         （工具的表單另外提醒不要用 "" 佔位：s6、s7 的 16 次中止都是 api_query 的表單把可以不寫的位置都寫成 ""、停不下來）。
         兩次都不行回 (None, 原文)。每次呼叫記進 calls.jsonl（送出的最後一則與回覆）。"""
         msgs = self._fit(job)
-        model = self.model
+        model = DOMAIN_MODEL or self.agent.model
         raw = ""
         for attempt in range(2):
             t0, err = time.time(), None

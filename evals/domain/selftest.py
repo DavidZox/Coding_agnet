@@ -148,7 +148,7 @@ class FakeChat:
         form = props in ({"thought", "params"}, {"thought", "args"})
         role = ("fix" if "fixable" in props else "plan" if "directions" in props else "pick" if "pick" in props
                 else "session" if "state" in props or form else "main" if "action" in props else "other")
-        self.calls.append({"role": role, "format": format, "messages": messages, "model": model})
+        self.calls.append({"role": role, "format": format, "messages": messages})
         if role == "fix":
             data = {"reason": "（測試）不修", "fixable": False, "args": []}
         elif role == "plan" and not self.q["plan"]:      # 列方向的乾淨 session：劇本沒寫就是列不出方向
@@ -2101,39 +2101,6 @@ def main():
             finally:
                 agent.current_cwd = tmp
 
-        def t_pushed_switch():
-            # 照情境切換模型（待辦 #65；框架討論紀錄第 4 節〈旁觀模式的演練 第一輪〉）：設了「手冊查到原因時用的模型」，手冊查到原因、照要查的那一題交辦一次的
-            # 那一次領域 session 用它；要列方向、AI 自己找的照舊用主模型；沒設照舊
-            from agent_core import pushed as pushed_mod
-            keep = getattr(pushed_mod, "PUSHED_SETTLED_MODEL", "")
-            hb = os.path.join(tmp, "skills_system", "handbooks", "zz_test.md")
-            with open(hb, "w", encoding="utf-8") as f:
-                f.write(pb_book)
-            agent.current_cwd = pb_logs()
-            try:
-                push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
-                        "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": "【其他】留著"}
-                pushed_mod.PUSHED_SETTLED_MODEL = "small-test"
-                fake = FakeChat()
-                ollama.chat = fake
-                res = agent.investigate(push)
-                used = {c["model"] for c in fake.calls if c["role"] == "session"}
-                assert res["playbook"]["settled"] and used == {"small-test"} and res["session_model"] == "small-test", (used, res.get("session_model"))
-                fake = FakeChat()                 # 沒對上手冊：列方向、AI 自己找——照舊用主模型
-                ollama.chat = fake
-                res = agent.investigate(dict(push, event="08:01:45 x.event：X_OTHER robot=amr_07"))
-                used = {c["model"] for c in fake.calls if c["role"] in ("session", "plan")}
-                assert res["playbook"] is None and used == {agent.model} and res["session_model"] == agent.model, (used, agent.model)
-                pushed_mod.PUSHED_SETTLED_MODEL = ""   # 沒設：手冊查到原因也用主模型
-                fake = FakeChat()
-                ollama.chat = fake
-                res = agent.investigate(push)
-                assert {c["model"] for c in fake.calls if c["role"] == "session"} == {agent.model}, "沒設照舊"
-            finally:
-                pushed_mod.PUSHED_SETTLED_MODEL = keep
-                os.remove(hb)
-                agent.current_cwd = tmp
-
         def t_pushed_deeper():
             # 停在機制這一層（框架討論紀錄第 4 節〈停在機制這一層〉）：一個方向查到、還沒到上限時，想方向的 AI 看了查到的回答再決定——說到原因就停，
             # 還沒說到就往下一層（帶著前面所有方向的經過）；回覆放每一個查到的方向的回答，往下一層沒查到時保留前面查到的（以前查到就停，停在機制那一層）
@@ -2684,8 +2651,6 @@ def main():
                           "回答的前幾句、引用過的行），引用過的行沒有用工具讀過也可以當出處；報告寫第幾個方向", t_pushed_trail),
                          ("程式補看對象自己的紀錄：回答提到的對象有自己的 log、還沒讀過的，程式讀推來那一刻之前的最後幾行放進經過（可以直接當出處、最多幾份）；"
                           "想方向的那一則列出還沒有方向讀過的紀錄檔", t_pushed_own_logs),
-                         ("照情境切換模型：設了手冊查到原因時用的模型，只有手冊查到原因、照要查的那一題交辦的那一次用它；列方向、AI 自己找的照舊用主模型；沒設照舊",
-                          t_pushed_switch),
                          ("停在機制這一層：方向查到之後想方向的 AI 看了查到的回答再決定——說到原因就停、還沒說到就往下一層（帶著經過，一件事最多一次："
                           "往下一層又查到就停）；回覆放每一個查到的方向的回答，往下一層沒查到時保留前面查到的、照舊換方向", t_pushed_deeper),
                          ("時間的兩種寫法：工具讀到的行寫秒數、AI 照已知寫時:分:秒，核對把秒數換算之後一起比", t_cite_clock),

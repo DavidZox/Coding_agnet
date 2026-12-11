@@ -442,9 +442,12 @@ python3 evals/phase_check.py --save-baseline <結果目錄…> --label "第 N �
 上線前先演練旁觀模式（框架討論紀錄第 4 節〈上線前的準備〉）：還沒有場域，資料由 Claude 照調度系統的設計與程式產生，值班的人也由 Claude 代勞。
 
 - `replay.py`：給紀錄資料夾，照觸發規則（`evals/incidents/triggers.py` 的 `find`、`push`）挑出推的事件、整理推的內容，沿用評測的執行（`evals/repo/run.py` 的
-  `run_one`）交給 agent；結果在 `evals/results/<時間>_rehearsal_<模型>[_s-<手冊查到原因用的模型>][_<標記>]/`。沒給資料夾時用模擬資料 19 件的觸發版本；
-  有標準答案的另外算自動評分（評測的 `judge`）。`--settled-model`：照情境切換模型（待辦 #65）——手冊查到原因的那一次交辦用它（`AGENT_PUSHED_SETTLED_MODEL`）。
+  `run_one`）交給 agent；結果在 `evals/results/<時間>_rehearsal_<模型>[_<標記>]/`。沒給資料夾時用模擬資料 19 件的觸發版本；
+  有標準答案的另外算自動評分（評測的 `judge`）。
 - `review.py`：值班的人的判定——`show` 一件一件列推來的、AI 的回答、自動評分與標準答案；`add` 記一筆判定（原因：對／部分對／錯／查不到；證據：有／沒有；
   建議：可行／有風險／沒有；理由與引用的行）到那一輪的 `review.jsonl`；`summary` 照事件的組（保留組、手冊查到原因、手冊對上但沒查到原因、沒對上手冊）
   與設定列總表，含跟自動評分一致的件數。
-- `selftest.py`（離線，`phase_check` 的 `rehearsal_selftest`）：重播挑出的推的內容跟評測的逐字相同（19 件）、只有例行警告的不推、判定與總表。
+- `selftest.py`（離線，`phase_check` 的 `rehearsal_selftest`）：重播挑出的推的內容跟評測的逐字相同（19 件）、只有例行警告的不推、判定與總表、
+  印出來的總表是 markdown 的表格。
+- 第一輪（2026-12-11，設計筆記 2.190）：19 件 × 兩種設定，Claude 判對 9／19、9／19（自動評分 16）；照情境切換模型（手冊查到原因的用 e4b）在這台沒有變快
+  （換模型要重新載入），使用者決定不做、拿掉。

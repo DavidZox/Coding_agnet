@@ -1,9 +1,9 @@
 """旁觀模式的演練（框架討論紀錄第 4 節〈上線前的準備〉〈旁觀模式的演練 第一輪〉，待辦 #66）：重播工具——給紀錄資料夾（toolkit 錄的 rosout.log
 與其他紀錄），照觸發規則（evals/incidents/triggers.py 的 find、push，跟評測同一套）挑出推的事件、整理推的內容，沿用評測的執行（evals/repo/run.py 的
 run_one：臨時的副本、確認關卡一律拒絕）交給 agent；回覆與所有紀錄存在 evals/results/<時間>_rehearsal_<模型>[_<標記>]/。有標準答案的（模擬資料
-answers/<名稱>.json）照評測的判法另外算自動評分；值班的人的判定由 review.py 記。照情境切換模型（#65）：--settled-model 設手冊查到原因時用的模型。
+answers/<名稱>.json）照評測的判法另外算自動評分；值班的人的判定由 review.py 記。
 
-    python3 evals/rehearsal/replay.py --model gemma4:26b [--settled-model gemma4:e4b] [--tag t] [--folders 資料夾,…] [--only 名稱,…]
+    python3 evals/rehearsal/replay.py --model gemma4:26b [--tag t] [--folders 資料夾,…] [--only 名稱,…]
     （沒給 folders：模擬資料 19 件的觸發版本，--data 是 incidents.py build 的資料夾）
 """
 import argparse
@@ -42,7 +42,6 @@ def _answer(data, name):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="旁觀模式的演練：重播紀錄資料夾")
     ap.add_argument("--model", default="gemma4:26b")
-    ap.add_argument("--settled-model", default="", help="手冊查到原因時用的模型（照情境切換，#65；空＝照舊用 --model）")
     ap.add_argument("--data", default=incidents.OUT, help="incidents.py build 的資料夾（沒給 folders 時用它的觸發版本，也從這裡找標準答案）")
     ap.add_argument("--folders", default="", help="要重播的資料夾，用逗號隔開")
     ap.add_argument("--only", default="")
@@ -55,11 +54,9 @@ def main(argv=None):
                else [os.path.join(data, "trigger", name) for name, _, _ in incidents.INCIDENTS])
     if args.only:
         folders = [f for f in folders if os.path.basename(f) in args.only.split(",")]
-    os.environ["AGENT_PUSHED_SETTLED_MODEL"] = args.settled_model      # worker 的環境照抄這個行程的（repo/run.py 的 worker_env）
     repo_run = inc_run._repo_run()
     stamp = time.strftime("%Y%m%d_%H%M%S")
-    out_dir = os.path.join(PROJECT, "evals", "results", f"{stamp}_rehearsal_{args.model.replace(':', '-')}"
-                           + (f"_s-{args.settled_model.replace(':', '-')}" if args.settled_model else "") + (f"_{args.tag}" if args.tag else ""))
+    out_dir = os.path.join(PROJECT, "evals", "results", f"{stamp}_rehearsal_{args.model.replace(':', '-')}" + (f"_{args.tag}" if args.tag else ""))
     os.makedirs(out_dir)
     with open(os.path.join(out_dir, "runs.jsonl"), "w", encoding="utf-8") as f:
         for folder in folders:
@@ -74,7 +71,7 @@ def main(argv=None):
                      "question": push["event"], "items": [], "forbid": [], "push": push}
                 print(f"▶ {name}…", flush=True)
                 r = repo_run.run_one(q, args, folder, out_dir)
-                r.update(pushed=True, folder=folder, push=push, setup={"model": args.model, "settled_model": args.settled_model})
+                r.update(pushed=True, folder=folder, push=push, setup={"model": args.model})
                 if ans:
                     r["push_same"] = push == ans["trigger"]["push"]
                     r["score"] = inc_run.judge(ans, r.get("reply"), folder, os.path.join(out_dir, "logs", name), r.get("guards", 0))

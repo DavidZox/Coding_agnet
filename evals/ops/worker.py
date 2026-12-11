@@ -52,7 +52,6 @@ def main():
                       "known": res["known"], "answers_text": res["answers"],     # 已知（程式放的，含手冊查到的）與 AI 答的那幾行分開記（評測另算 AI 的部分）
                       "plan": res["plan"], "directions": res["directions"],              # 方向清單的存檔與查過的每一個方向
                       "playbook": res["playbook"],                                       # 對上的手冊、查到原因沒有
-                      "session_model": res["session_model"],                             # 領域 session 用的模型（照情境切換，#65）
                       "main_calls": 0, "side_calls": len(all_perf), "seconds": round(time.time() - started, 1)})
         replies.append(res["reply"])
     for spec in sc.get("turns") or []:

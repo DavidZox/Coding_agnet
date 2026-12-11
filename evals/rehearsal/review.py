@@ -70,7 +70,7 @@ def summary(run_dirs):
     for d in run_dirs:
         got = verdicts(d)
         setup = next((r.get("setup") for r in runs(d) if r.get("setup")), {}) or {}
-        label = setup.get("model", "") + (f" ＋ 手冊查到原因用 {setup['settled_model']}" if setup.get("settled_model") else "")
+        label = setup.get("model", "")
         for g in GROUPS:
             rs = [r for r in runs(d) if r.get("pushed") and group(r) == g]
             if not rs:
@@ -89,8 +89,7 @@ def _show(run_dir, name=None):
     for r in runs(run_dir):
         if name and r["id"] != name:
             continue
-        print(f"\n==== {r['id']}（{group(r) if r.get('pushed') else '沒有推'}；{r.get('setup')}；{r.get('wall_seconds')} 秒；"
-              f"領域 session 用 {r.get('session_model')}）")
+        print(f"\n==== {r['id']}（{group(r) if r.get('pushed') else '沒有推'}；{r.get('setup')}；{r.get('wall_seconds')} 秒）")
         if not r.get("pushed"):
             continue
         print(f"推來的：{r['push']['event']}\n要查的：{r['push']['ask']}")
@@ -126,7 +125,7 @@ def main(argv=None):
     elif args.cmd == "add":
         print(add(args.run_dir, args.name, args.cause, args.evidence, args.advice, args.why, args.lines))
     else:
-        print("| 設定 | 組 | 件數 | 判了 | 對 | 部分對 | 錯 | 查不到 | 證據有 | 建議可行 | 自動評分過 | 跟自動評分一致 | 秒數 |\n" + "|---|" * 13)
+        print("| 設定 | 組 | 件數 | 判了 | 對 | 部分對 | 錯 | 查不到 | 證據有 | 建議可行 | 自動評分過 | 跟自動評分一致 | 秒數 |\n" + "|" + "---|" * 13)
         for x in summary(args.run_dirs):
             print(f"| {x['setup']} | {x['group']} | {x['n']} | {x['judged']} | {x['對']} | {x['部分對']} | {x['錯']} | {x['查不到']} | {x['evidence']} | "
                   f"{x['advice']} | {x['auto']} | {x['agree']} | {x['seconds']:.0f} |")
