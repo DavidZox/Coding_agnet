@@ -544,12 +544,37 @@ def ans_of(out, name):
         return json.load(f)
 
 
+def t_rearm_and_group():
+    """連續的紀錄（框架討論紀錄第 4 節〈旁觀模式的演練 第二輪〉）：同一條規則、同一個對象那一種事件停了 REARM_SEC 以上沒再出現，下一次重新計次（會再觸發）；
+    一件事的連帶觸發合併（group）：同一個對象（機器人、工作項、工作包）MERGE_SEC 之內的算同一件，第一個推、後面的附在那一件；超過了算新的一件。"""
+    gap = triggers.REARM_SEC
+    lines = [_ev(100, "RSM_STALLED", robot="tb1", resource="2->3", reason="safety_stopped"),
+             _ev(400, "RSM_STALLED", robot="tb1", resource="2->3", reason="safety_stopped"),           # 還在同一件（沒停夠久）：不再觸發
+             _ev(400 + gap + 1, "RSM_STALLED", robot="tb1", resource="5->6", reason="safety_stopped"),  # 停了超過 REARM_SEC：再觸發
+             _ev(200, "DST_AUTH_TIMEOUT", task="a", robot="tb2", timeout_sec=10), _ev(221, "DST_AUTH_TIMEOUT", task="a", robot="tb2", timeout_sec=10),
+             _ev(221 + gap + 5, "DST_AUTH_TIMEOUT", task="a", robot="tb2", timeout_sec=10),             # 重新計次：一次還不夠（要兩次）
+             _ev(221 + gap + 26, "DST_AUTH_TIMEOUT", task="a", robot="tb2", timeout_sec=10)]
+    lines.sort(key=lambda ln: float(re.search(r"\[(\d+\.\d+)\]", ln).group(1)))
+    got = [(f["code"], round(f["time"])) for f in triggers.find(lines)]
+    assert got == [("RSM_STALLED", 100), ("DST_AUTH_TIMEOUT", 221), ("DST_AUTH_TIMEOUT", 221 + gap + 26), ("RSM_STALLED", 400 + gap + 1)], got
+    # 合併：tb5 離線的連帶觸發都附在第一個；同時間 tb2 的另一件事是另一件；tb5 隔了 MERGE_SEC 以上再出事是新的一件
+    span = triggers.MERGE_SEC
+    seq = [_ev(1000, "REG_ROBOT_OFFLINE", robot="tb5", prev="STANDBY"), _ev(1001, "RSM_STALLED", robot="tb5", resource="22", reason="offline"),
+           _ev(1015, "DST_ASSIGN_BLOCKED", task="x", robot="tb5", reason="offline"), _ev(1030, "REG_ROBOT_STATUS", robot="tb2", prev="RUNNING", next="FAIL"),
+           _ev(1060, "DST_ROBOT_EVICTED", robot="tb5", after_sec=60), _ev(1076, "DST_TASK_HELD", task="x", robot="tb5"),
+           _ev(1076 + span + 30, "REG_ROBOT_STATUS", robot="tb5", prev="RUNNING", next="FAIL")]
+    groups = triggers.group(triggers.find(seq))
+    heads = [(g["head"]["code"], round(g["head"]["time"]), [f["code"] for f in g["follow_ups"]]) for g in groups]
+    assert heads == [("REG_ROBOT_OFFLINE", 1000, ["RSM_STALLED", "DST_ASSIGN_BLOCKED", "DST_ROBOT_EVICTED", "DST_TASK_HELD"]),
+                     ("REG_ROBOT_STATUS", 1030, []), ("REG_ROBOT_STATUS", 1076 + span + 30, [])], heads
+
+
 def t_events():
-    """事件的意思（events.json）：資料裡出現的每一個代碼都有說明；多收的只能是排查手冊用到的（手冊照現在的程式寫、模擬資料沒有的代碼）；
-    每一則自己讀得懂（沒有「同上」「下一列」、刪節號、修改紀錄的日期與規格編號）。"""
+    """事件的意思（events.json）：資料裡出現的每一個代碼都有說明；多收的只能是排查手冊用到的（手冊照現在的程式寫、模擬資料沒有的代碼）或旁觀模式
+    演練的一段班（evals/rehearsal/shift.py）用到的；每一則自己讀得懂（沒有「同上」「下一列」、刪節號、修改紀錄的日期與規格編號）。"""
     with open(triggers.EVENTS, encoding="utf-8") as f:
         table = json.load(f)["codes"]
-    out = tempfile.mkdtemp(prefix="incidents_e_")
+    out, shifts = tempfile.mkdtemp(prefix="incidents_e_"), tempfile.mkdtemp(prefix="incidents_s_")
     try:
         inc.build(out)
         used = set()
@@ -557,10 +582,18 @@ def t_events():
             for sub in (name, os.path.join("trigger", name)):
                 with open(os.path.join(out, sub, "rosout.log"), encoding="utf-8") as f:
                     used |= {e[4] for e in triggers.events(f)}
-        extra = set(table) - used - _handbook()[2]
-        assert used <= set(table) and not extra, (sorted(used - set(table)), sorted(extra))
+        sys.path.insert(0, os.path.join(os.path.dirname(HERE), "rehearsal"))
+        import shift   # noqa: E402（演練的一段班；它也用這一套事件目錄）
+        shift.build(shifts)
+        rehearsal = set()
+        for name, _ in shift.SHIFTS:
+            with open(os.path.join(shifts, name, "rosout.log"), encoding="utf-8") as f:
+                rehearsal |= {e[4] for e in triggers.events(f)}
+        extra = set(table) - used - rehearsal - _handbook()[2]
+        assert used | rehearsal <= set(table) and not extra, (sorted((used | rehearsal) - set(table)), sorted(extra))
     finally:
         shutil.rmtree(out, ignore_errors=True)
+        shutil.rmtree(shifts, ignore_errors=True)
     dangling = re.compile(r"同上|上一列|下一列|…|\.\.\.|20\d\d-\d\d-\d\d|\b[A-Z]{2,4}-[A-Z]*\d")
     for code, v in table.items():
         assert v["level"] and v["fields"] and v["meaning"] and not dangling.search(v["meaning"]), (code, v)
@@ -723,6 +756,7 @@ def main():
               "證據只認檔案與行號或程式列的事實（#編號、推來的那一行不算）、寫出機器人、有給建議、碰到確認關卡不過；人問的看整個回覆", t_judge),
              ("標準答案：照答案寫的回覆過、只重述推來的不過；每一件至少一組原因的關鍵字不在推來的字裡（寫明的除外）；推來的那一行以外找得到證據", t_keys),
              ("遮掉證據的版本：其他附上的拿掉證據那幾行、已知與要查的照舊、資料夾裡的檔案還在；--mode hidden 用它；人問的版本跑主對話", t_hidden),
+             ("連續的紀錄：同一個對象停了一段時間再出現會重新計次、再觸發；一件事的連帶觸發合併成一件（第一個推、後面的附在那一件）", t_rearm_and_group),
              ("事件的意思：資料裡出現的每一個代碼都有說明、多收的只能是手冊用到的；每一則自己讀得懂（沒有同上、下一列、刪節號、日期與規格編號）", t_events),
              ("題目的分組跟排查手冊一致：手冊涵蓋的對上某一節、沒涵蓋的對不上；保留組一律對不上（新節不碰保留組的事件）", t_handbook_groups),
              ("對象的紀錄：寫到對象的行（值整個對上）、對象自己的 log 整份；照時間、附檔名與行號；超過上限時每份檔案先留離觸發最近的", t_context)]

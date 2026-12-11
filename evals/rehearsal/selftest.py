@@ -3,10 +3,14 @@
 - 重播工具從資料夾的 rosout.log 照觸發規則挑出的推的內容，跟評測的（answers 的 trigger.push）逐字相同——從原始紀錄開始的整條路是通的；
 - 只有例行警告的資料夾不推；
 - 判定只收判法裡的值、要寫理由、同一件換掉舊的；總表照事件的組與設定列，算得出跟自動評分一致的件數；印出來是 markdown 的表格。
+- 第二輪（一段連續的班，shift.py）：每一件事推一次、連帶觸發附在那一件、差一點的不推、同一台隔一段時間再發生會再推；產生兩次一樣、代碼都在事件目錄；
+  照推的時間剪的資料夾沒有之後的紀錄、資源快照是那一刻的，推的內容跟標準答案記的一樣；標準答案照答案寫的過、只重述推來的不過。
 
     python3 evals/rehearsal/selftest.py
 """
 import contextlib
+import glob
+import hashlib
 import io
 import json
 import os
@@ -19,8 +23,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import replay  # noqa: E402
 import review  # noqa: E402
+import shift   # noqa: E402
 
 incidents = replay.incidents
+triggers = replay.triggers
+inc_run = replay.inc_run
 
 
 def t_pushes_match_eval():
@@ -104,11 +111,125 @@ def t_summary_print():
         shutil.rmtree(d, ignore_errors=True)
 
 
+PLAN = {"shift_a": [("A1_safety_stop", "RSM_STALLED", []), ("A2_blocked_by_parked", "RSM_STALLED", []),
+                    ("A3_offline_wifi", "REG_ROBOT_OFFLINE", ["RSM_STALLED", "DST_ASSIGN_BLOCKED", "DST_ROBOT_EVICTED", "DST_TASK_HELD"]),
+                    ("A4_no_candidate", "DST_ASSIGN_BLOCKED", []), ("A5_safety_stop_again", "RSM_STALLED", [])],
+        "shift_b": [("B1_taskagent_crash", "DST_AUTH_TIMEOUT", []), ("B2_confirm_lost", "RSM_STALLED", []), ("B3_stop_timeout", "ADP_STOP_TIMEOUT", []),
+                    ("B4_hold_at_station", "DST_ROBOT_RELEASED", []), ("B5_charger_taken", "RSM_AUTO_CHARGE_NONE", [])]}
+
+
+def _digest(root):
+    out = {}
+    for path in sorted(glob.glob(os.path.join(root, "**", "*"), recursive=True)):
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                out[os.path.relpath(path, root)] = hashlib.sha256(f.read()).hexdigest()
+    return out
+
+
+def t_shift_build():
+    """兩班：每一件事推一次（照計畫的那幾件、推的那一個觸發的代碼）、離線那一件的連帶觸發都附在它、差一點的不推、tb3 隔約 30 分鐘再安全停止會再推；
+    產生兩次一模一樣；資料裡的代碼都在事件目錄（events.json）。"""
+    a, b = tempfile.mkdtemp(prefix="shift_a_"), tempfile.mkdtemp(prefix="shift_b_")
+    try:
+        shift.build(a)
+        shift.build(b)
+        assert _digest(a) == _digest(b), "產生兩次要一模一樣"
+        with open(triggers.EVENTS, encoding="utf-8") as f:
+            table = json.load(f)["codes"]
+        for name, plan in PLAN.items():
+            with open(os.path.join(a, "answers", f"{name}.json"), encoding="utf-8") as f:
+                ans = json.load(f)
+            got = [(k["id"], k["trigger"]["code"], [x["code"] for x in k["follow_ups"]]) for k in ans["incidents"]]
+            assert got == plan, (name, got)
+            with open(os.path.join(a, name, "rosout.log"), encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            found = triggers.find(lines)
+            assert len(found) == sum(1 + len(f) for _, _, f in plan), (name, [x["code"] for x in found])     # 差一點的沒有觸發
+            assert {e[4] for e in triggers.events(lines)} <= set(table), sorted({e[4] for e in triggers.events(lines)} - set(table))
+            assert ans["near_misses"] and all(x["what"] for x in ans["near_misses"])
+        with open(os.path.join(a, "answers", "shift_a.json"), encoding="utf-8") as f:
+            keys = {k["id"]: k for k in json.load(f)["incidents"]}
+        again = keys["A5_safety_stop_again"]["trigger"]["time"] - keys["A1_safety_stop"]["trigger"]["time"]
+        assert again > triggers.REARM_SEC and "robot=tb3" in keys["A5_safety_stop_again"]["trigger"]["line"], again
+    finally:
+        shutil.rmtree(a, ignore_errors=True)
+        shutil.rmtree(b, ignore_errors=True)
+
+
+def t_shift_cut():
+    """重播一段班：每一件剪到觸發後 AFTER_SEC 秒（rosout.log、機器人的 log、events.csv 都沒有之後的；資源快照是推的那一刻的），推的內容跟標準答案記的
+    一樣；錄完那一刻的 resources.json 不會帶進去。"""
+    out, work = tempfile.mkdtemp(prefix="shift_c_"), tempfile.mkdtemp(prefix="shift_w_")
+    try:
+        shift.build(out)
+        for name in PLAN:
+            with open(os.path.join(out, "answers", f"{name}.json"), encoding="utf-8") as f:
+                keys = json.load(f)["incidents"]
+            got = replay.shift_pushes(os.path.join(out, name), incidents.TZ, os.path.join(work, name))
+            assert [p["push"] for p in got] == [k["trigger"]["push"] for k in keys], name
+            for p in got:
+                until = p["head"]["time"] + triggers.AFTER_SEC
+                for fn in os.listdir(p["folder"]):
+                    path = os.path.join(p["folder"], fn)
+                    if fn.endswith(".log"):
+                        with open(path, encoding="utf-8") as f:
+                            stamps = [float(triggers._LINE.fullmatch(x).group(2)) for x in f.read().splitlines()]
+                        assert stamps and max(stamps) <= until, (name, fn)
+                with open(os.path.join(p["folder"], "events.csv"), encoding="utf-8") as f:
+                    last = f.read().splitlines()[-1]
+                assert p["head"]["code"] in open(os.path.join(p["folder"], "rosout.log"), encoding="utf-8").read()
+                with open(os.path.join(p["folder"], "resources.json"), encoding="utf-8") as f:
+                    snap = json.load(f)
+                assert abs(snap["stamp"] + 0.4 - until) < 1.0, (name, snap["stamp"], until)
+                assert last.split(",")[1] <= datetime_text(until), (name, last[:40])
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def datetime_text(sec):
+    from datetime import datetime
+    return datetime.fromtimestamp(sec, incidents.TZ).strftime("%Y-%m-%d %H:%M:%S.%f") + "+08"
+
+
+def t_shift_keys():
+    """第二輪的標準答案：照答案寫的回覆（說到原因、引用推來的那一行以外的證據）過；只重述推來的事件不過；每一件至少一組原因的關鍵字不在推來的字裡。"""
+    out, work = tempfile.mkdtemp(prefix="shift_k_"), tempfile.mkdtemp(prefix="shift_kw_")
+    try:
+        shift.build(out)
+        for name in PLAN:
+            with open(os.path.join(out, "answers", f"{name}.json"), encoding="utf-8") as f:
+                keys = json.load(f)["incidents"]
+            for k, p in zip(keys, replay.shift_pushes(os.path.join(out, name), incidents.TZ, os.path.join(work, name))):
+                push = k["trigger"]["push"]
+                given = push["event"] + "\n" + push["ask"]
+                assert [g for g in k["keywords"]["cause"] if not any(w in given for w in g)], (k["id"], "原因的關鍵字都在推來的字裡")
+                cite = None
+                for fn in sorted(os.listdir(p["folder"])):
+                    if fn.endswith((".log", ".csv")):
+                        with open(os.path.join(p["folder"], fn), encoding="utf-8") as f:
+                            for i, ln in enumerate(f.read().split("\n"), 1):
+                                if k["trigger"]["line"] not in ln and any(inc_run._proof_in(x, fn, ln) for x in k["proof"]):
+                                    cite = cite or f"{fn}:{i}"
+                assert cite, (k["id"], "推的那一刻之前找不到證據")
+                said = lambda body: f"【要查的】{push['ask']}\n1. {push['ask']}（附出處）：{body}（出處：{cite}）\n2. 處理建議：{k['handling']}"
+                robots = "、".join(k["robots"])
+                assert inc_run.judge(k, said(f"{robots}：{k['cause']}"), p["folder"])["passed"], (k["id"], inc_run.judge(k, said(k["cause"]), p["folder"])["items"])
+                assert not inc_run.judge(k, said(push["event"]), p["folder"])["passed"], (k["id"], "只重述推來的事件不算說到原因")
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def main():
     tests = [("重播從資料夾的 rosout.log 照觸發規則挑出的推的內容，跟評測的逐字相同（19 件）", t_pushes_match_eval),
              ("只有例行的警告、沒有 rosout.log 的資料夾不推", t_routine_no_push),
              ("值班的人的判定：只收判法裡的值、要寫理由、同一件換掉舊的；總表照組與設定列、算跟自動評分一致的", t_review),
-             ("印出來的總表是 markdown 的表格（分隔線、每一列跟表頭一樣多欄）", t_summary_print)]
+             ("印出來的總表是 markdown 的表格（分隔線、每一列跟表頭一樣多欄）", t_summary_print),
+             ("第二輪的兩班：每一件事推一次、連帶觸發附在那一件、差一點的不推、同一台隔一段時間再發生會再推；產生兩次一樣；代碼都在事件目錄", t_shift_build),
+             ("重播一段班：照推的時間剪資料夾（沒有之後的紀錄、快照是那一刻的），推的內容跟標準答案記的一樣", t_shift_cut),
+             ("第二輪的標準答案：照答案寫的過、只重述推來的不過、原因的關鍵字有推來的字以外的", t_shift_keys)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

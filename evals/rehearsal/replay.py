@@ -5,12 +5,17 @@ answers/<名稱>.json）照評測的判法另外算自動評分；值班的人�
 
     python3 evals/rehearsal/replay.py --model gemma4:26b [--tag t] [--folders 資料夾,…] [--only 名稱,…]
     （沒給 folders：模擬資料 19 件的觸發版本，--data 是 incidents.py build 的資料夾）
+    python3 evals/rehearsal/replay.py --model gemma4:26b --shifts ~/cah_eval/rehearsal/shift_a,~/cah_eval/rehearsal/shift_b [--tag t]
+    （第二輪：一段連續的班——每一件事推一次、連帶觸發附在那一件，照推的時間剪資料夾；答案在班的上一層 answers/<班>.json，shift.py build 產生）
 """
 import argparse
+import csv
 import json
 import os
+import shutil
 import sys
 import time
+from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
@@ -31,6 +36,44 @@ def pushes(folder, tz, first=True):
     return [triggers.push(t, tz, folder) for t in (found[:1] if first else found)]
 
 
+def cut(folder, until, out):
+    """toolkit 錄的資料夾剪到 until（系統時間的秒）→ out：rosout.log 與其他 .log 照每一行的時間、events.csv 照 ts（台北時間）；資源快照用
+    resources_at/ 裡不晚於 until 的最後一份（推的那一刻讀的），沒有就不放——錄到的 resources.json 是錄完那一刻的，比推的時候晚。回傳 out。"""
+    os.makedirs(out)
+    for fn in sorted(os.listdir(folder)):
+        src = os.path.join(folder, fn)
+        if fn.endswith(".log"):
+            with open(src, encoding="utf-8", errors="replace") as f:
+                keep = [ln for ln in f if (m := triggers._LINE.fullmatch(ln.rstrip("\n"))) and float(m.group(2)) <= until]
+            if keep:
+                with open(os.path.join(out, fn), "w", encoding="utf-8") as f:
+                    f.writelines(keep)
+        elif fn == "events.csv":
+            with open(src, encoding="utf-8", newline="") as f:
+                rows = list(csv.reader(f))
+            stamp = lambda ts: datetime.strptime(ts[:-3], "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=incidents.TZ).timestamp()
+            with open(os.path.join(out, fn), "w", encoding="utf-8", newline="") as f:
+                csv.writer(f).writerows(rows[:1] + [x for x in rows[1:] if stamp(x[1]) <= until])
+    snaps = os.path.join(folder, "resources_at")
+    at = sorted((int(x[:-5]), x) for x in os.listdir(snaps) if x.endswith(".json")) if os.path.isdir(snaps) else []
+    at = [x for ms, x in at if ms / 1000 <= until + 1e-6]
+    if at:
+        shutil.copy(os.path.join(snaps, at[-1]), os.path.join(out, "resources.json"))
+    return out
+
+
+def shift_pushes(folder, tz, work):
+    """一段連續的紀錄 → 每一件事推一次（triggers.group：連帶觸發附在那一件）：[{"head", "follow_ups", "push", "folder"}]，folder 是剪到
+    觸發後 AFTER_SEC 秒的那一份（work/<編號>），推的內容照它整理、agent 也只看得到它。"""
+    with open(os.path.join(folder, "rosout.log"), encoding="utf-8", errors="replace") as f:
+        groups = triggers.group(triggers.find(f.read().splitlines()))
+    out = []
+    for n, g in enumerate(groups, 1):
+        where = cut(folder, g["head"]["time"] + triggers.AFTER_SEC, os.path.join(work, f"{n:02d}"))
+        out.append({**g, "push": triggers.push(g["head"], tz, where), "folder": where})
+    return out
+
+
 def _answer(data, name):
     path = os.path.join(data, "answers", f"{name}.json")
     if not os.path.isfile(path):
@@ -48,6 +91,7 @@ def main(argv=None):
     ap.add_argument("--tag", default="")
     ap.add_argument("--timeout", type=int, default=1800, help="每一件最多幾秒（評測的 run_one）")
     ap.add_argument("--keep", action="store_true", help="留下臨時的副本（除錯用）")
+    ap.add_argument("--shifts", default="", help="一段連續的班的資料夾（shift.py build 的），用逗號隔開：每一件事推一次")
     args = ap.parse_args(argv)
     data = os.path.abspath(os.path.expanduser(args.data))
     folders = ([os.path.abspath(os.path.expanduser(x)) for x in args.folders.split(",") if x] if args.folders
@@ -58,6 +102,8 @@ def main(argv=None):
     stamp = time.strftime("%Y%m%d_%H%M%S")
     out_dir = os.path.join(PROJECT, "evals", "results", f"{stamp}_rehearsal_{args.model.replace(':', '-')}" + (f"_{args.tag}" if args.tag else ""))
     os.makedirs(out_dir)
+    if args.shifts:
+        return _replay_shifts(args, [os.path.abspath(os.path.expanduser(x)) for x in args.shifts.split(",") if x], repo_run, out_dir)
     with open(os.path.join(out_dir, "runs.jsonl"), "w", encoding="utf-8") as f:
         for folder in folders:
             name = os.path.basename(folder.rstrip(os.sep))
@@ -78,6 +124,40 @@ def main(argv=None):
                 print(f"  {'✅' if (r.get('score') or {}).get('passed') else '—'}｜{r.get('wall_seconds')} 秒", flush=True)
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
             f.flush()
+    print(f"結果：{out_dir}")
+    return 0
+
+
+def _replay_shifts(args, shifts, repo_run, out_dir):
+    """第二輪：每一班的每一件事推一次（shift_pushes），照推的那一個觸發對上標準答案（answers/<班>.json 的 trigger：時間與那一行）；沒對上的推記成多推的，
+    標準答案裡沒推到的記成漏推。每一次記 shift、follow_ups（附在這一件的連帶觸發）、key（標準答案的原因與處理，review.py show 用）。"""
+    with open(os.path.join(out_dir, "runs.jsonl"), "w", encoding="utf-8") as f:
+        for folder in shifts:
+            name = os.path.basename(folder.rstrip(os.sep))
+            path = os.path.join(os.path.dirname(folder.rstrip(os.sep)), "answers", f"{name}.json")
+            keys = json.load(open(path, encoding="utf-8"))["incidents"] if os.path.isfile(path) else []
+            got = shift_pushes(folder, incidents.TZ, os.path.join(out_dir, "cut", name))
+            done = set()
+            for n, p in enumerate(got, 1):
+                k = next((x for x in keys if abs(x["trigger"]["time"] - p["head"]["time"]) < 1e-6 and x["trigger"]["line"] == p["head"]["line"]), None)
+                rid = f"{name}_{k['id']}" if k else f"{name}_extra{n:02d}"
+                q = {"id": rid, "set": ("holdout" if k["holdout"] else "main") if k else "rehearsal", "package": "-", "kind": "incident",
+                     "question": p["push"]["event"], "items": [], "forbid": [], "push": p["push"]}
+                print(f"▶ {rid}…", flush=True)
+                r = repo_run.run_one(q, args, p["folder"], out_dir)
+                r.update(pushed=True, shift=name, folder=p["folder"], push=p["push"], setup={"model": args.model},
+                         follow_ups=[{"time": x["time"], "code": x["code"], "line": x["line"]} for x in p["follow_ups"]])
+                if k:
+                    done.add(k["id"])
+                    r["push_same"] = p["push"] == k["trigger"]["push"]
+                    r["score"] = inc_run.score(k, dict(r, mode="trigger"), p["folder"])
+                    r["key"] = {x: k[x] for x in ("cause", "evidence", "handling")}
+                print(f"  {'✅' if (r.get('score') or {}).get('passed') else '—'}｜{r.get('wall_seconds')} 秒", flush=True)
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+                f.flush()
+            for k in keys:
+                if k["id"] not in done:
+                    f.write(json.dumps({"id": f"{name}_{k['id']}", "pushed": False, "shift": name, "folder": folder}, ensure_ascii=False) + "\n")
     print(f"結果：{out_dir}")
     return 0
 

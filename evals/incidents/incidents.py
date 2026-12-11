@@ -235,7 +235,8 @@ def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), scri
     supervisor.md 3.12 節、resource_monitor.md RSM-F32）。請求的編號接著 r.n_req 照時間數；每一次請求都有 predictor 的計畫，地圖讀得到時也有 scheduler 的。
     no_map＝地圖讀不到的那一段（predictor 沒有站、scheduler 不發布、adapter 用保底速度）：{"detail": …}。
     blocked＝{機器人: {"from": 秒, "stop": 秒, "conflict": {SCH_CONFLICT 的欄位}}}：要讓一台停著的車的車（第 9 件）——從 from 起每一次有它的排程都記
-    那一筆衝突（算在 conflicts 裡）、不給它隨機的衝突，開到讓路的地方之前照常 100%；從 stop 起停在那裡（限速 0% 由那一件記），重排不改它的限速。
+    那一筆衝突（算在 conflicts 裡）、不給它隨機的衝突，開到讓路的地方之前照常 100%；從 stop 起停在那裡（限速 0% 由那一件記），重排不改它的限速；
+    可以另給 until（停著的車開走的時間，演練的一段班用）：之後不再讓、照常重排（放行的限速由那一件記）。
     unknown＝{機器人: 站}：目標站不在調度系統的地圖上（第 10 件）——predictor 剔掉那一站（每個組合記一次 PRD_UNKNOWN_STATION），那台的計畫是空的：
     adapter 改用保底速度（ADP_FALLBACK_START reason=no_plan），之後的計畫一樣是空的、不結束保底；不參加隨機的衝突。
     unseen＝從沒上線過的車（第 14 件）：registry 沒收過它的狀態、RM 不知道它在哪裡，不算停著的車（請求的 static 不帶它）。
@@ -317,7 +318,7 @@ def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), scri
         records, fixed, scripted, speeds = script(t, now, req) if script else ((), (), 0, {})
         for when, level, src, code, fields in records:
             r.ev(when, level, src, code, **fields)
-        yielding = [rb for rb in now if t >= blocked.get(rb, {}).get("from", 1e18)]
+        yielding = [rb for rb in now if blocked.get(rb, {}).get("from", 1e18) <= t < blocked.get(rb, {}).get("until", 1e18)]
         conflicts = [(rb, blocked[rb]["conflict"]["other"]) for rb in yielding]
         for rb in yielding:
             r.ev(t + 0.7, "info", "scheduler", "SCH_CONFLICT", robot=rb, **blocked[rb]["conflict"])
@@ -347,7 +348,7 @@ def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), scri
             if rb in fallback:
                 r.ev(t + 0.79, "info", "adapter", "ADP_FALLBACK_END", robot=rb, reason=fallback.pop(rb))
                 speed.pop(rb, None)
-            if t >= blocked.get(rb, {}).get("stop", 1e18):        # 停在讓路的地方：限速照那一件記的（0%），重排不改
+            if blocked.get(rb, {}).get("stop", 1e18) <= t < blocked.get(rb, {}).get("until", 1e18):    # 停在讓路的地方：限速照那一件記的（0%），重排不改
                 continue
             pct = 100.0 if rb in yielding or rb not in {a for a, _ in conflicts} else float(r.rng.randrange(45, 90))
             if speed.get(rb) != pct:

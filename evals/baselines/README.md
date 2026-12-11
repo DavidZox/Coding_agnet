@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 第 28 步：演練第二輪第一段（2026-12-11）：自我測試 `--save-baseline <20261211_113028_phase_check> --only incidents_selftest,rehearsal_selftest`（incidents 13：加了 t_rearm_and_group——停了一段時間再出現重新計次、一件事的連帶觸發合併；rehearsal 7：加了 t_shift_build、t_shift_cut、t_shift_keys——一段班每一件推一次、照推的時間剪資料夾、標準答案的核對）
 - 第 28 步：自動評分的修法（2026-12-11）：自我測試 `--save-baseline <20261211_085508_phase_check> --only incidents_selftest`（12：t_judge 改寫——只看 AI 的回答、原因的關鍵字、證據只認檔案與行號或程式列的事實；加了 t_keys——標準答案照答案寫的過、只重述推來的不過）
 - 第 28 步：拿掉照情境切換模型、總表印出來的格式（2026-12-11）：自我測試 `--save-baseline <20261211_082146_phase_check> --only domain_selftest,rehearsal_selftest`（domain 72：拿掉 t_pushed_switch——使用者決定不做照情境切換；rehearsal 4：加了 t_summary_print——印出來的總表是 markdown 的表格）
 - 第 28 步：旁觀模式的演練第一輪（2026-12-11）：自我測試 `--save-baseline <20261211_072348_phase_check> --only domain_selftest,rehearsal_selftest`（domain 73：加了 t_pushed_switch——照情境切換模型；rehearsal 3：新的一組——重播的推的內容跟評測的逐字相同、例行警告不推、值班的人的判定與總表）

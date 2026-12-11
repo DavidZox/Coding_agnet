@@ -449,3 +449,4 @@ python3 evals/phase_check.py --save-baseline <結果目錄…> --label "第 N �
   印出來的總表是 markdown 的表格。
 - 第一輪（2026-12-11，設計筆記 2.190）：19 件 × 兩種設定，Claude 判對 9／19、9／19（自動評分 16）；照情境切換模型（手冊查到原因的用 e4b）在這台沒有變快
   （換模型要重新載入），使用者決定不做、拿掉。
+- 第二輪（框架討論紀錄第 4 節〈旁觀模式的演練 第二輪〉）：`shift.py build` 產生兩段連續的班（`~/cah_eval/rehearsal/`：班 A、班 B 各 40 分鐘、各推 5 件，夾著例行的警告與差一點的；每一件推的那一刻的資源快照在 `resources_at/`，標準答案在 `answers/<班>.json`）。`replay.py --shifts <班,…>`：照觸發規則找出每一件事（`triggers.group`：同一個對象 10 分鐘內的觸發合併成一件，連帶觸發記在 `follow_ups`；`triggers.find` 停了 10 分鐘再出現重新計次），每一件照推的時間剪一份資料夾（`replay.cut`：只到觸發後 30 秒、快照是那一刻的），agent 只看得到它；沒對上標準答案的記成多推、沒推到的記成漏推。

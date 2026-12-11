@@ -16,6 +16,10 @@ TABLE = os.path.join(HERE, "triggers.json")
 EVENTS = os.path.join(HERE, "events.json")
 AFTER_SEC = 30                           # 評測的資料剪到觸發後 30 秒（系統推來的當下還沒有之後的紀錄）
 CONTEXT_LINES, PER_FILE = 40, 8          # 對象的紀錄最多幾行；每一份檔案至少留幾行（離觸發最近的）
+# 連續的紀錄（框架討論紀錄第 4 節〈旁觀模式的演練 第二輪〉）：同一條規則、同一個對象那一種事件停了這麼久沒再出現，下一次出現重新計次（會再觸發）；
+# 同一個對象（機器人、工作項、工作包）這麼久之內的觸發算同一件事（group）
+REARM_SEC, MERGE_SEC = 600, 600
+MERGE_FIELDS = ("robot", "robots", "task", "package")
 _LINE = re.compile(r"\[([^\]]*)\] \[(\d+(?:\.\d+)?)\] \[([^\]]*)\]:(?: (.*))?")
 _FIELD = re.compile(r'(\w+)=("(?:[^"\\]|\\.)*"|\S*)')
 
@@ -45,16 +49,21 @@ def _matches(rule, code, fields):
 
 
 def find(lines, table=None):
-    """照表找出觸發（時間順序）：同一條規則、同一個對象（key 的欄位）出現到 times 次時觸發一次，之後不再觸發；with 帶上同一個對象之前最近的
-    另一個事件的幾個欄位（with 記下怎麼認那一則，已知要帶上它）；ask 是規則那一句「為什麼」填上觸發那一行的值。"""
+    """照表找出觸發（時間順序）：同一條規則、同一個對象（key 的欄位）出現到 times 次時觸發一次，之後不再觸發——那一種事件停了 REARM_SEC 以上
+    沒再出現時，下一次出現重新計次；with 帶上同一個對象之前最近的另一個事件的幾個欄位（with 記下怎麼認那一則，已知要帶上它）；ask 是規則那一句
+    「為什麼」填上觸發那一行的值。"""
     table = table if table is not None else rules()
     evs = events(lines)
-    counts, fired, out = {}, set(), []
+    counts, fired, seen, out = {}, set(), {}, []
     for i, (t, level, logger, text, code, fields) in enumerate(evs):
         for k, rule in enumerate(table):
             if not _matches(rule, code, fields):
                 continue
             key = (k,) + tuple(fields.get(f, "") for f in rule.get("key", []))
+            if t - seen.get(key, t) >= REARM_SEC:
+                counts.pop(key, None)
+                fired.discard(key)
+            seen[key] = t
             counts[key] = counts.get(key, 0) + 1
             if key in fired or counts[key] < rule.get("times", 1):
                 continue
@@ -72,6 +81,23 @@ def find(lines, table=None):
                         "with": {"code": w["code"], "match": w["match"], "value": fields.get(w["match"])} if w else None,
                         "follow": follow})
     return out
+
+
+def group(found, window=MERGE_SEC):
+    """觸發 → 一件一件的事（一件事只推一次）：同一個對象（觸發那一行 MERGE_FIELDS 的值）在 window 秒之內的觸發算同一件——第一個是推的那一個
+    （head），後面的附在那一件（follow_ups：給值班的人看，不再查）；離那一件最後一個觸發超過 window 的算新的一件。沒有對象的（例：地圖讀不到）各自一件。"""
+    out = []
+    for trig in found:
+        fields = _parse(trig["line"])[1]
+        objs = {v for f in MERGE_FIELDS for v in str(fields.get(f, "")).split(",") if v}
+        hit = next((g for g in reversed(out) if objs & g["objects"] and trig["time"] - g["last"] <= window), None)
+        if hit:
+            hit["follow_ups"].append(trig)
+            hit["objects"] |= objs
+            hit["last"] = trig["time"]
+        else:
+            out.append({"head": trig, "follow_ups": [], "objects": objs, "last": trig["time"]})
+    return [{"head": g["head"], "follow_ups": g["follow_ups"]} for g in out]
 
 
 def _value_rx(v):

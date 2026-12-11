@@ -96,10 +96,14 @@ def _show(run_dir, name=None):
         print(f"方向：{[(t['n'], t['question'], t['found']) for t in r.get('directions') or []]}")
         print(f"AI 的回答：\n{r.get('answers_text')}")
         print(f"自動評分：{(r.get('score') or {}).get('passed')}　{[(i['label'], i['ok']) for i in (r.get('score') or {}).get('items') or []]}")
+        if r.get("follow_ups"):
+            print(f"附在這一件的連帶觸發：{[x['code'] for x in r['follow_ups']]}")
         path = os.path.join(data, "answers", f"{r['id']}.json")
-        if os.path.isfile(path):
+        ans = r.get("key")             # 第二輪（一段班）的標準答案記在每一次的結果裡
+        if not ans and os.path.isfile(path):
             with open(path, encoding="utf-8") as f:
                 ans = json.load(f)
+        if ans:
             print(f"標準答案：原因：{ans['cause']}\n　證據：{ans['evidence']}\n　處理：{ans['handling']}")
 
 
