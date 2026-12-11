@@ -189,7 +189,7 @@ class DomainSession:
 
     # ---------------------------------------------------------------- 進入點
     def start(self, question, goal, items, previous=None, attempt=1, earlier=None, background=None, constraints=None, dropped=None, added=None,
-              denied=None, known=None, allowed=None, given=None, previous_kind="attempt"):
+              denied=None, known=None, allowed=None, given=None, previous_kind="attempt", budget=None):
         """items：要回答的項目——每一項是使用者的原話（orchestrator 核對過；框架討論紀錄第 27 輪）。previous：同一個問題之前交辦的經過
         （[{"n", "job", "status_text", "note", "steps"}]，orchestrator 從這一回合的紀錄取）；previous_kind="direction"：系統推來的事件前面沒查到的方向
         （pushed.py；每一筆多 question、answer、lines，第一則訊息寫成【前面的方向】，attempt 是第幾個方向；框架討論紀錄第 4 節〈建議帶著 AI 去查與做
@@ -202,7 +202,8 @@ class DomainSession:
         allowed：回答的核對裡本來就有的字（_allowed）；None＝問題整則算。系統推來的事件只給推來的那一行、要查的、已知與手冊的建議——問題裡附上的紀錄
         不算，寫到要在引用的行裡（框架討論紀錄第 2 節〈第 28 步：第 3 步量完之後（定案）〉的 1）。
         given：程式給的、附 檔名:行號 的行（系統推來的事件的已知與附上的紀錄；只收「檔名:行號　內容」的）→ 沒有用工具讀過也可以當出處，
-        核對照樣看那一行（_cited；〈第 28 步：第 4 步量完之後（定案）〉）。"""
+        核對照樣看那一行（_cited；〈第 28 步：第 4 步量完之後（定案）〉）。
+        budget：這一次的上限 {"steps": 技能次數, "turns": 回合}（沒給照 DOMAIN_STEPS_MAX、DOMAIN_TURNS_MAX；推來的事件的自由查看給大一點）。"""
         jid = self.store.new_id()
         self.store.prune(DOMAIN_JOBS_KEEP)
         job = {"id": jid, "kind": "domain", "status": "running", "created": _now(), "updated": _now(), "cwd": self.agent.current_cwd,
@@ -212,7 +213,8 @@ class DomainSession:
                "given": [f"{h}　{b}" for h, b in answers.given_lines(given)],
                "previous": list(previous or []), "previous_kind": previous_kind, "earlier": list(earlier or []), "context": None, "domains": [], "picks": [], "unreachable": {}, "messages": [], "steps": [], "turns": 0, "form": None, "forms": 0,
                "blocked": [], "sources": "", "need_user": None, "asked": [], "nudged": False, "answers": [], "problems": {}, "result": None}
-        job["system"] = self._system()
+        job["budget"] = {"steps": (budget or {}).get("steps", DOMAIN_STEPS_MAX), "turns": (budget or {}).get("turns", DOMAIN_TURNS_MAX)}
+        job["system"] = self._system(job["budget"]["steps"])
         job["context"] = self._context(job)
         job["messages"].append({"role": "user", "content": self._first(job)})
         job["sources"] = "\n".join([job["question"], job["goal"]] + job["items"] + job["background"] + job["constraints"]
@@ -254,10 +256,12 @@ class DomainSession:
                 if stop:
                     return stop
                 continue
-            if len(job["steps"]) >= DOMAIN_STEPS_MAX:
-                return self._end(job, "stopped", f"技能用了 {DOMAIN_STEPS_MAX} 次（上限）", "照做到的收尾")
-            if job["turns"] >= DOMAIN_TURNS_MAX:
-                return self._end(job, "stopped", f"回了 {DOMAIN_TURNS_MAX} 輪還沒有回報（上限）", "照做到的收尾")
+            lim = job.get("budget") or {}
+            steps_max, turns_max = lim.get("steps", DOMAIN_STEPS_MAX), lim.get("turns", DOMAIN_TURNS_MAX)
+            if len(job["steps"]) >= steps_max:
+                return self._end(job, "stopped", f"技能用了 {steps_max} 次（上限）", "照做到的收尾")
+            if job["turns"] >= turns_max:
+                return self._end(job, "stopped", f"回了 {turns_max} 輪還沒有回報（上限）", "照做到的收尾")
             parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), must=self._must(job)), parse_reply)
             if parsed is None:
                 return self._end(job, "failed", "領域 session 的模型沒有回覆（或回覆不是 JSON）")
@@ -1071,9 +1075,9 @@ class DomainSession:
         return msgs
 
     # ---------------------------------------------------------------- 給模型看的字
-    def _system(self):
+    def _system(self, steps=DOMAIN_STEPS_MAX):
         rows = [_s("domain_entry", name=n, title=d["title"], intro=" ".join(d["intro"].split())) for n, d in self.reg["domains"].items()]
-        return _s("system", domains="\n".join(rows) or "—", reselect=DOMAIN_RESELECT_MAX, steps=DOMAIN_STEPS_MAX,
+        return _s("system", domains="\n".join(rows) or "—", reselect=DOMAIN_RESELECT_MAX, steps=steps,
                   memory=self.agent.load_long_term_memory())
 
     def _first(self, job):

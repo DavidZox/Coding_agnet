@@ -3,6 +3,8 @@
 對上的那一節查到的行照原文加進已知、其他附上的拿掉重複的行，問題附手冊建議的做法；手冊查到原因時不列方向，照要查的那一題交辦（AI 照已知回答、選建議）。
 手冊查到原因時，原因由程式照手冊說：問題附上那一節的說明、回覆先放【原因】（那一節的說明與這一次對上的做法），照要查的那一題交辦時只問處理建議
 （框架討論紀錄第 4 節〈已知的照手冊說：做法〉）。
+自由查看（AGENT_PUSHED_FREE=1，評測用；框架討論紀錄第 4 節〈框架還是模型〉的 B）：手冊沒對上或沒查到原因時不想方向，照要查的那一題交辦一次，
+上限給 DIRECTIONS_MAX 個方向加起來的技能次數與回合。
 手冊沒對上或沒查到原因時，乾淨的 session 想一個要查的方向（附上的紀錄還沒回答的問題、要去哪裡查；〈第 28 步：第 9 件量完之後（定案）〉，使用者的方向清單），
 程式交辦給領域 session（子目標是那個方向，項目是那個方向的問題與處理建議；附上的已知讓「建議」那一項不收查不到），查到就停；查不到時程式把前面所有方向的
 經過（問什麼、技能、結果與沒過的原因、回答的前幾句、引用過的行）附上再想下一個（框架討論紀錄第 4 節〈想方向的 AI 也帶著經過〉；想不到了、或跟查過的一模一樣就停），
@@ -20,8 +22,8 @@ import os
 import time
 
 from . import answers, domain_session, playbook, prompt_files
-from .config import (DEEPER_MAX, DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, NUM_CTX, OWN_LOG_LINES, OWN_LOGS_MAX, PICKS_MAX,
-                     PLAN_JOBS_DIRNAME, UNREAD_FILES_MAX)
+from .config import (DEEPER_MAX, DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, DOMAIN_STEPS_MAX, DOMAIN_TURNS_MAX, NUM_CTX,
+                     OWN_LOG_LINES, OWN_LOGS_MAX, PICKS_MAX, PLAN_JOBS_DIRNAME, PUSHED_FREE, UNREAD_FILES_MAX)
 from .jobstore import JobStore
 from .schemas import directions_schema, pick_schema
 
@@ -70,7 +72,8 @@ class PushedMixin:
         chose = self._pick(push, book, looks) if looks else {"push": push, "tried": [], "choice": None, "job": None}
         push = chose["push"]
         answer_now = chose["choice"] == "answer" or (chose["choice"] != "own" and bool(book and book["settled"]))
-        plan = None if answer_now else self._plan(push, [])
+        free = PUSHED_FREE and not answer_now          # 自由查看：不想方向，照要查的那一題交辦一次
+        plan = None if answer_now or free else self._plan(push, [])
         listed = bool(plan and plan["direction"])      # 有想出方向：問題寫這一次查的方向、回覆列查過的方向；沒有就照要查的那一題交辦一次
         d = plan["direction"] if listed else {"question": push["ask"], "where": ""}
         causes = (book or {}).get("causes") or []
@@ -92,7 +95,8 @@ class PushedMixin:
             # 已知與附上的紀錄裡附 檔名:行號 的行：沒有用工具讀過也可以當出處（提示說已知可以直接引用），核對照樣看那一行；前面的方向引用過的行也是
             given = list(dict.fromkeys(push["known"] + push["facts"].split("\n") + [x for t in trail for x in t["lines"] + t["looked"]]))
             job = session.start(question, d["question"], items, previous=list(trail), previous_kind="direction", attempt=n,
-                                known=push["known"], allowed=allowed, given=given)
+                                known=push["known"], allowed=allowed, given=given,
+                                budget={"steps": DIRECTIONS_MAX * DOMAIN_STEPS_MAX, "turns": DIRECTIONS_MAX * DOMAIN_TURNS_MAX} if free else None)
             while job and job["status"] == "need_user":
                 what = job["need_user"].get("question") or job["need_user"].get("command") or ""
                 asked.append(what)

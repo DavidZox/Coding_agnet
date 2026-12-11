@@ -82,6 +82,13 @@ def _answer(data, name):
         return json.load(f)
 
 
+def setup_of(args):
+    """這一輪的設定（寫進每一筆的 setup）；--free 時設 AGENT_PUSHED_FREE=1（評測的 worker 繼承環境變數，照它跑自由查看）。"""
+    if args.free:
+        os.environ["AGENT_PUSHED_FREE"] = "1"
+    return {"model": args.model, "free": bool(args.free)}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="旁觀模式的演練：重播紀錄資料夾")
     ap.add_argument("--model", default="gemma4:26b")
@@ -92,7 +99,9 @@ def main(argv=None):
     ap.add_argument("--timeout", type=int, default=1800, help="每一件最多幾秒（評測的 run_one）")
     ap.add_argument("--keep", action="store_true", help="留下臨時的副本（除錯用）")
     ap.add_argument("--shifts", default="", help="一段連續的班的資料夾（shift.py build 的），用逗號隔開：每一件事推一次")
+    ap.add_argument("--free", action="store_true", help="自由查看：手冊沒查到原因時不列方向、交辦一次（AGENT_PUSHED_FREE=1）")
     args = ap.parse_args(argv)
+    args.setup = setup_of(args)
     data = os.path.abspath(os.path.expanduser(args.data))
     folders = ([os.path.abspath(os.path.expanduser(x)) for x in args.folders.split(",") if x] if args.folders
                else [os.path.join(data, "trigger", name) for name, _, _ in incidents.INCIDENTS])
@@ -100,7 +109,8 @@ def main(argv=None):
         folders = [f for f in folders if os.path.basename(f) in args.only.split(",")]
     repo_run = inc_run._repo_run()
     stamp = time.strftime("%Y%m%d_%H%M%S")
-    out_dir = os.path.join(PROJECT, "evals", "results", f"{stamp}_rehearsal_{args.model.replace(':', '-')}" + (f"_{args.tag}" if args.tag else ""))
+    out_dir = os.path.join(PROJECT, "evals", "results", f"{stamp}_rehearsal_{args.model.replace(':', '-')}" + ("_free" if args.free else "")
+                           + (f"_{args.tag}" if args.tag else ""))
     os.makedirs(out_dir)
     if args.shifts:
         return _replay_shifts(args, [os.path.abspath(os.path.expanduser(x)) for x in args.shifts.split(",") if x], repo_run, out_dir)
@@ -117,7 +127,7 @@ def main(argv=None):
                      "question": push["event"], "items": [], "forbid": [], "push": push}
                 print(f"▶ {name}…", flush=True)
                 r = repo_run.run_one(q, args, folder, out_dir)
-                r.update(pushed=True, folder=folder, push=push, setup={"model": args.model})
+                r.update(pushed=True, folder=folder, push=push, setup=args.setup)
                 if ans:
                     r["push_same"] = push == ans["trigger"]["push"]
                     r["score"] = inc_run.score(ans, dict(r, mode="trigger"), folder)
@@ -145,7 +155,7 @@ def _replay_shifts(args, shifts, repo_run, out_dir):
                      "question": p["push"]["event"], "items": [], "forbid": [], "push": p["push"]}
                 print(f"▶ {rid}…", flush=True)
                 r = repo_run.run_one(q, args, p["folder"], out_dir)
-                r.update(pushed=True, shift=name, folder=p["folder"], push=p["push"], setup={"model": args.model},
+                r.update(pushed=True, shift=name, folder=p["folder"], push=p["push"], setup=args.setup,
                          follow_ups=[{"time": x["time"], "code": x["code"], "line": x["line"]} for x in p["follow_ups"]])
                 if k:
                     done.add(k["id"])

@@ -70,7 +70,7 @@ def summary(run_dirs):
     for d in run_dirs:
         got = verdicts(d)
         setup = next((r.get("setup") for r in runs(d) if r.get("setup")), {}) or {}
-        label = setup.get("model", "")
+        label = setup.get("model", "") + ("（自由查看）" if setup.get("free") else "")
         for g in GROUPS:
             rs = [r for r in runs(d) if r.get("pushed") and group(r) == g]
             if not rs:

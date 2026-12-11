@@ -111,6 +111,31 @@ def t_summary_print():
         shutil.rmtree(d, ignore_errors=True)
 
 
+
+def t_free_setup():
+    """自由查看（框架討論紀錄第 4 節〈框架還是模型〉的 B）：--free 設 AGENT_PUSHED_FREE=1（評測的 worker 繼承）、setup 記 free；
+    總表的設定標（自由查看）；沒給 --free 不設、照舊。"""
+    old = os.environ.pop("AGENT_PUSHED_FREE", None)
+    d = tempfile.mkdtemp(prefix="rehearsal_f_")
+    try:
+        class A:
+            model, free = "m1", False
+        assert replay.setup_of(A) == {"model": "m1", "free": False} and "AGENT_PUSHED_FREE" not in os.environ, "沒給 --free：照舊"
+        A.free = True
+        setup = replay.setup_of(A)
+        assert setup == {"model": "m1", "free": True} and os.environ.get("AGENT_PUSHED_FREE") == "1", setup
+        with open(os.path.join(d, "runs.jsonl"), "w", encoding="utf-8") as f:
+            f.write(json.dumps({"id": "a", "pushed": True, "set": "main", "playbook": None, "score": {"passed": True},
+                                "wall_seconds": 10, "setup": setup}) + "\n")
+        review.add(d, "a", "對", "有", "可行", "原因與證據都對")
+        assert review.summary([d])[0]["setup"] == "m1（自由查看）", review.summary([d])
+    finally:
+        os.environ.pop("AGENT_PUSHED_FREE", None)
+        if old is not None:
+            os.environ["AGENT_PUSHED_FREE"] = old
+        shutil.rmtree(d, ignore_errors=True)
+
+
 PLAN = {"shift_a": [("A1_safety_stop", "RSM_STALLED", []), ("A2_blocked_by_parked", "RSM_STALLED", []),
                     ("A3_offline_wifi", "REG_ROBOT_OFFLINE", ["RSM_STALLED", "DST_ASSIGN_BLOCKED", "DST_ROBOT_EVICTED", "DST_TASK_HELD"]),
                     ("A4_no_candidate", "DST_ASSIGN_BLOCKED", []), ("A5_safety_stop_again", "RSM_STALLED", [])],
@@ -267,7 +292,8 @@ def main():
              ("第二輪的兩班：每一件事推一次、連帶觸發附在那一件、差一點的不推、同一台隔一段時間再發生會再推；產生兩次一樣；代碼都在事件目錄", t_shift_build),
              ("一段班照實際做得到的樣子：同一站同一時間只有一台車；回到車隊的車保底速度在那一次重排就結束", t_shift_physical),
              ("重播一段班：照推的時間剪資料夾（沒有之後的紀錄、快照是那一刻的），推的內容跟標準答案記的一樣", t_shift_cut),
-             ("第二輪的標準答案：照答案寫的過、只重述推來的不過、原因的關鍵字有推來的字以外的", t_shift_keys)]
+             ("第二輪的標準答案：照答案寫的過、只重述推來的不過、原因的關鍵字有推來的字以外的", t_shift_keys),
+             ("自由查看：--free 設 AGENT_PUSHED_FREE=1、setup 記下來、總表的設定標（自由查看）；沒給照舊", t_free_setup)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

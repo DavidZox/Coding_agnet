@@ -1974,6 +1974,41 @@ def main():
                 os.remove(hb)
                 agent.current_cwd = tmp
 
+        def t_pushed_free():
+            # 自由查看（框架討論紀錄第 4 節〈框架還是模型〉的 B；AGENT_PUSHED_FREE=1，預設關）：手冊沒查到原因時不叫想方向的 AI、照要查的那一題
+            # 交辦一次、技能次數與回合的上限是 DIRECTIONS_MAX 個方向加起來（系統提示也照這個寫）；手冊查到原因的照舊（原因程式說、上限照舊）
+            from agent_core import pushed as pushed_mod
+            from agent_core.config import DIRECTIONS_MAX, DOMAIN_STEPS_MAX, DOMAIN_TURNS_MAX
+            hb = os.path.join(tmp, "skills_system", "handbooks", "zz_free.md")
+            with open(hb, "w", encoding="utf-8") as f:
+                f.write(pb_book)
+            agent.current_cwd = pb_logs()
+            push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
+                    "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
+            later = dict(push, known=["rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"])
+            pushed_mod.PUSHED_FREE = True
+            try:
+                fake = FakeChat()
+                ollama.chat = fake
+                res = agent.investigate(later)
+                assert not [c for c in fake.calls if c["role"] == "plan"], "自由查看：不叫想方向的 AI"
+                assert len(res["directions"]) == 1 and res["directions"][0]["question"] == later["ask"] and "【查過的方向】" not in res["reply"], res["directions"]
+                big = {"steps": DIRECTIONS_MAX * DOMAIN_STEPS_MAX, "turns": DIRECTIONS_MAX * DOMAIN_TURNS_MAX}
+                assert res["job"]["budget"] == big, ("上限是幾個方向加起來", res["job"]["budget"])
+                assert f"最多用 {big['steps']} 個技能" in fake.session_msgs(0)[0]["content"], "系統提示照這一次的上限寫"
+                fake = FakeChat()
+                ollama.chat = fake
+                res = agent.investigate(push)
+                assert res["job"]["budget"]["steps"] == DOMAIN_STEPS_MAX and "【原因】" in res["reply"], "手冊查到原因的照舊"
+            finally:
+                pushed_mod.PUSHED_FREE = False
+                os.remove(hb)
+                agent.current_cwd = tmp
+            fake = FakeChat()
+            ollama.chat = fake
+            res = agent.investigate(dict(later, event="08:01:47 x.event：X_OTHER robot=amr_07"))
+            assert [c for c in fake.calls if c["role"] == "plan"] and res["job"]["budget"]["steps"] == DOMAIN_STEPS_MAX, "關掉：照舊列方向、上限照舊"
+
         def t_pushed_cite():
             # 引用的核對（框架討論紀錄第 2 節〈第 28 步：第 3 步量完之後（定案）〉的 1）：推來的事件的問題裡附上的紀錄（其他附上的、事件的意思）不算本來就有的字——
             # 回答寫到附上的紀錄裡的名稱，要在它引用的那幾行裡（以前整個問題都算，寫錯行也不擋）；已知（程式給的事實）照舊算本來就有的。照原文寫的「欄位=值」
@@ -2675,6 +2710,8 @@ def main():
                           "沒有對上的手冊照舊", t_pushed_playbook),
                          ("已知的照手冊說：手冊查到原因時問題附上那一節的說明、只問處理建議、回覆先放程式寫的【原因】（說明與對上的做法）；"
                           "沒查到原因照舊問兩項、沒有【原因】", t_pushed_known),
+                         ("自由查看（評測用的開關）：手冊沒查到原因時不叫想方向的 AI、照要查的那一題交辦一次、上限是幾個方向加起來（系統提示照這個寫）；"
+                          "手冊查到原因的照舊；關掉照舊列方向", t_pushed_free),
                          ("照一個查（固定）的選項查：推來的那一刻之前的最後 N 行／筆、已經在已知裡的不重複（寫明幾行）、都沒有寫查過、沒有", t_playbook_look),
                          ("推來的事件的選：手冊有查的選項時程式先試查、只給有新行的（寫明幾行）、AI 一次選一個（編號、可以回答了、自己找）、程式照選項查、"
                           "新的行加進已知、回覆列查過的建議；自己找列方向、選不出來照現在的路；都沒有新行、沒有查的選項或沒對上手冊不叫選", t_pushed_pick),
