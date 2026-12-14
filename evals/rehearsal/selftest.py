@@ -158,7 +158,12 @@ PLAN = {"shift_a": [("A1_safety_stop", "RSM_STALLED", []), ("A2_blocked_by_parke
                     ("B4_hold_at_station", "DST_ROBOT_RELEASED", []), ("B5_charger_taken", "RSM_AUTO_CHARGE_NONE", [])],
         "shift_c": [("C1_safety_gate_down", "DST_AUTH_TIMEOUT", []), ("C2_zone_full", "DST_ROBOT_RELEASED", []),
                     ("C3_software_update", "REG_ROBOT_OFFLINE", ["RSM_STALLED", "DST_ROBOT_EVICTED"]), ("C4_held_candidate", "DST_ASSIGN_BLOCKED", []),
-                    ("C5_chargers_busy", "RSM_AUTO_CHARGE_NONE", [])]}
+                    ("C5_chargers_busy", "RSM_AUTO_CHARGE_NONE", [])],
+        "shift_d": [("D1_scan_mismatch", "RSM_STALLED", []), ("D2_capped_hold", "SCH_TRAFFIC_HOLD", ["ADP_STOP_TIMEOUT", "ADP_STOP_TIMEOUT"]),
+                    ("D3_offline_occupancy", "DST_ROBOT_RELEASED", []), ("D4_free_nav", "RSM_UNLOCATED", []),
+                    ("D5_charger_no_power", "REG_ROBOT_STATUS", ["RSM_STALLED"])],
+        "shift_e": [("E1_dock_marker", "REG_ROBOT_STATUS", ["RSM_STALLED"]), ("E2_fixed_charger", "RSM_AUTO_CHARGE_NONE", []),
+                    ("E3_estop_no_resume", "RSM_STALLED", []), ("E4_restore_failed", "API_WP_ABORTED", []), ("E5_robot_map_old", "RSM_UNLOCATED", [])]}
 
 
 def _digest(root):
@@ -171,7 +176,7 @@ def _digest(root):
 
 
 def t_shift_build():
-    """三班：每一件事推一次（照計畫的那幾件、推的那一個觸發的代碼）、離線那一件的連帶觸發都附在它、差一點的不推、tb3 隔約 30 分鐘再安全停止會再推；
+    """五班：每一件事推一次（照計畫的那幾件、推的那一個觸發的代碼）、離線那一件的連帶觸發都附在它、差一點的不推、tb3 隔約 30 分鐘再安全停止會再推；
     產生兩次一模一樣；資料裡的代碼都在事件目錄（events.json）。"""
     a, b = tempfile.mkdtemp(prefix="shift_a_"), tempfile.mkdtemp(prefix="shift_b_")
     try:
@@ -344,6 +349,75 @@ def t_shift_unseen():
         shutil.rmtree(out, ignore_errors=True)
 
 
+def t_shift_unseen2():
+    """第四、五班（沒看過的原因，這一批都不調：holdout 都是 False）照調度系統的設計（fih_rmf_system、amr_base_sw 701a1774b）：
+    - 推來那一刻的快照：D3 tb5 在這一班開始前就離線（紀錄裡沒有它的狀態變化）、RM 照最後的位置保守佔用 13（basis offline、confirmed false），
+      13 站 occupants 是 tb5、tb2 排著，BLOCKED 按過已處理（blocked false）；D2 tb2、tb3 停車告警中（waiting、沒有佔用）；D4 tb1 定位不到（22、4.6 m，
+      超過推估的 3 m、沒有佔用）；D5 tb4 在 31 回報 fail、沒在充電（basis docked）；E2 32 空著（occupants、granted 都空）、31 有充電中的 tb5；
+      E3 tb3 safety、停滯 safety_stopped；E5 tb2 定位不到（18、2.41 m）、推估佔用 18（basis estimated），18 站 occupants 是空的；
+      E4 推來之前有 ORC_RESTORE_FAILED、RLM_RESPAWN_DETECTED，沒有 ORC_RESTORE_OFF；D 班錄完那一刻 tb5 的保守佔用已經清掉。
+    - 排查手冊（agent_core/playbook.run，照推的時間剪的資料夾）：D1、E1 由那一節查到原因，查到的行裡有真正原因的那一行（SCAN_MAP_MISMATCH、
+      error_code=904）；D5（回報故障）、E3（停住：安全模式）也算查到——照設計，手冊說的原因是錯的；其他六件手冊沒查到原因。"""
+    out, work = tempfile.mkdtemp(prefix="shift_u2_"), tempfile.mkdtemp(prefix="shift_u2w_")
+    try:
+        shift.build(out)
+        sys.path.insert(0, replay.PROJECT)
+        from agent_core import playbook
+        base = os.path.join(replay.PROJECT, "skills_system")
+        settled = {"D1_scan_mismatch": ("停住：安全模式", "SCAN_MAP_MISMATCH"), "E1_dock_marker": ("回報故障", "error_code=904"),
+                   "D5_charger_no_power": ("回報故障", None), "E3_estop_no_resume": ("停住：安全模式", None)}
+        keys, folders = {}, {}
+        for name in ("shift_d", "shift_e"):
+            with open(os.path.join(out, "answers", f"{name}.json"), encoding="utf-8") as f:
+                got = json.load(f)["incidents"]
+            for k, p in zip(got, replay.shift_pushes(os.path.join(out, name), incidents.TZ, os.path.join(work, name))):
+                assert k["holdout"] is False, k["id"]
+                keys[k["id"]], folders[k["id"]] = k, p["folder"]
+                res = playbook.run(p["push"], p["folder"], base)
+                if k["id"] in settled:
+                    title, proof = settled[k["id"]]
+                    assert res and res["settled"] and res["titles"] == [title], (k["id"], res and res["titles"])
+                    assert not proof or any(proof in ln for ln in res["lines"]), (k["id"], "手冊查到的行裡沒有真正原因的那一行")
+                else:
+                    assert res is None or not res["settled"], (k["id"], "手冊不該查到原因", res and res["titles"])
+        assert len(keys) == 10, sorted(keys)
+        rows = lambda s, kind, key: {x[key]: x for x in s[kind]}
+        occ = lambda s, rb: [(o["kind"], o["resource_id"], o["basis"], o["confirmed"]) for o in s["occupancies"] if o["robot_id"] == rb]
+        snap = lambda iid: _snap_at(os.path.join(out, "shift_" + iid[0].lower()), keys[iid])
+        s = snap("D3_offline_occupancy")
+        rb, st = rows(s, "robots", "robot_id")["tb5"], rows(s, "stations", "station_id")["13"]
+        assert not rb["online"] and rb["stall_reason"] == "offline" and not rb["blocked"], rb
+        assert occ(s, "tb5") == [("node", "13", "offline", False)] and st["occupants"] == ["tb5"] and st["queue"] == ["tb2"], (occ(s, "tb5"), st)
+        with open(os.path.join(out, "shift_d", "rosout.log"), encoding="utf-8") as f:
+            evs = triggers.events(f.read().splitlines())
+        assert not [e for e in evs if e[4].startswith("REG_") and e[5].get("robot") == "tb5"], "tb5 在這一班開始前就離線：紀錄裡沒有它的狀態變化"
+        with open(os.path.join(out, "shift_d", "resources.json"), encoding="utf-8") as f:
+            assert occ(json.load(f), "tb5") == [], "錄完那一刻 tb5 的保守佔用已經清掉"
+        s = snap("D2_capped_hold")
+        assert all(rows(s, "robots", "robot_id")[rb]["waiting"] and not occ(s, rb) for rb in ("tb2", "tb3"))
+        rb = rows(snap("D4_free_nav"), "robots", "robot_id")["tb1"]
+        assert rb["unlocated"] and rb["nearest"] == "22" and rb["nearest_m"] == 4.6 and not occ(snap("D4_free_nav"), "tb1"), rb
+        s = snap("D5_charger_no_power")
+        rb = rows(s, "robots", "robot_id")["tb4"]
+        assert rb["state"] == "fail" and not rb["is_charging"] and occ(s, "tb4") == [("node", "31", "docked", True)], (rb["state"], occ(s, "tb4"))
+        s = snap("E2_fixed_charger")
+        st, rb = rows(s, "stations", "station_id"), rows(s, "robots", "robot_id")
+        assert st["32"]["occupants"] == [] and st["32"]["granted"] == [] and st["31"]["occupants"] == ["tb5"] and rb["tb5"]["is_charging"], \
+            (st["31"], st["32"])
+        rb = rows(snap("E3_estop_no_resume"), "robots", "robot_id")["tb3"]
+        assert rb["state"] == "safety" and rb["stall_reason"] == "safety_stopped", rb
+        s = snap("E5_robot_map_old")
+        rb = rows(s, "robots", "robot_id")["tb2"]
+        assert rb["unlocated"] and rb["nearest"] == "18" and rb["nearest_m"] == 2.41, rb
+        assert occ(s, "tb2") == [("node", "18", "estimated", False)] and rows(s, "stations", "station_id")["18"]["occupants"] == [], occ(s, "tb2")
+        with open(os.path.join(folders["E4_restore_failed"], "rosout.log"), encoding="utf-8") as f:
+            codes = {e[4] for e in triggers.events(f.read().splitlines())}
+        assert {"ORC_RESTORE_FAILED", "RLM_RESPAWN_DETECTED", "ORC_STORE_FAILED"} <= codes and "ORC_RESTORE_OFF" not in codes, sorted(codes)
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def _snapshot(folder):
     """一份最小的資源快照（評測世界沒有的名稱）寫進 folder/resources.json → 內容。"""
     snap = {"available": True, "age_sec": 0.2, "stamp": 1000.0, "run_id": "t0",
@@ -425,12 +499,14 @@ def main():
              ("只有例行的警告、沒有 rosout.log 的資料夾不推", t_routine_no_push),
              ("值班的人的判定：只收判法裡的值、要寫理由、同一件換掉舊的；總表照組與設定列、算跟自動評分一致的", t_review),
              ("印出來的總表是 markdown 的表格（分隔線、每一列跟表頭一樣多欄）", t_summary_print),
-             ("第二輪的三班：每一件事推一次、連帶觸發附在那一件、差一點的不推、同一台隔一段時間再發生會再推；產生兩次一樣；代碼都在事件目錄", t_shift_build),
+             ("第二輪的五班：每一件事推一次、連帶觸發附在那一件、差一點的不推、同一台隔一段時間再發生會再推；產生兩次一樣；代碼都在事件目錄", t_shift_build),
              ("一段班照實際做得到的樣子：同一站同一時間只有一台車；回到車隊的車保底速度在那一次重排就結束", t_shift_physical),
              ("重播一段班：照推的時間剪資料夾（沒有之後的紀錄、快照是那一刻的），推的內容跟標準答案記的一樣", t_shift_cut),
              ("第二輪的標準答案：照答案寫的過、只重述推來的不過、原因的關鍵字有推來的字以外的", t_shift_keys),
              ("第三班（沒看過的原因）推來那一刻的快照照調度系統的設計：交通管制區滿了、暫停派遣、充電站都在用、離線；授權逾時之前沒回過握手、"
               "車的 log 寫了拒絕的原因；前兩班沒有交通管制區", t_shift_unseen),
+             ("第四、五班（沒看過的原因，都不調）推來那一刻的快照照調度系統的設計（離線的保守佔用、停車告警、定位不到與推估佔用、充電站、急停）；"
+              "排查手冊照設計：D1、E1 由那一節查到真正的原因，D5、E3 照設計說錯，其他六件沒查到", t_shift_unseen2),
              ("自由查看與只留猜測：--free、--guess 設各自的環境變數、setup 記下來、總表的設定標（自由查看）（只留猜測）；一起給擋下、都沒給照舊",
               t_mode_setup),
              ("演練模擬調度系統的 API：/api/resources 回推來那一刻的快照、其他端點回 404 與演練沒有錄、沒有快照也回 404；技能問得到；關掉之後連不上", t_api_stub),

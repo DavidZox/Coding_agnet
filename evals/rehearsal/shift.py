@@ -1,6 +1,8 @@
 """旁觀模式的演練 第二輪（框架討論紀錄第 4 節〈旁觀模式的演練 第二輪〉，待辦 #66）：一段連續的班——5 台車照常做工作包，中間發生幾件事（照第 28 步
 模擬資料的做法，每一件有開始、出事、處理或恢復），夾著例行的警告（車隊組成改變、離開車隊的保底速度、充電）與差一點就算出事的狀況。照調度系統
 fih_rmf_system（89104f649，只用 git 唯讀地讀）的設計，跟 evals/incidents/incidents.py 同一套寫法（共用它的 Run、工作包、重排、快照）。
+共五班（SHIFTS）：班 A、B 是第 28 步那幾種原因；班 C、D、E 是沒看過的原因（C 照 701a1774b 的設計文件，D、E 照 fih_rmf_system 與 amr_base_sw
+701a1774b 的程式；D、E 這一批都不調）。
 資料放在專案外（預設 ~/cah_eval/rehearsal/，不進 repo），答案另外放，agent 讀不到：
 
 - <班>/：toolkit 錄的一整段（rosout.log、events.csv、機器人的 log、錄完那一刻的 resources.json）；resources_at/<毫秒>.json 是每一件推的那一刻的
@@ -815,7 +817,713 @@ def software_update(r, iid, robot, here, t, back, version):
         ("REG_ROBOT_OFFLINE", robot, t - 1, t + 1), over)
 
 
-# ================================================================ 三班
+# ================================================================ 第四、五班的事：沒看過的原因（照 fih_rmf_system 與 amr_base_sw 701a1774b 的程式，
+# 都只讀；下面的「檔名:行號」都是那一版）。機器人那一側的 log 照程式裡的原文寫（task_agent、safety_motion_controller、localization_guard、
+# RobotStateBroadcaster、GlobalPlanner、ros_ws_bridge）。這兩班的場域打開了自動充電與 task_agent 的 dock_on_arrival（到充電站之後對樁，
+# task_agent.py:113-115，預設關）；第五班的 orchestrtor 把工作包存在資料庫（ORCHESTRTOR_STORE=postgres），「重新啟動時接回工作包」開著。
+STALL_EDGE = "3->4"                       # 第五班 tb3 被按急停的那一段路
+
+
+def say(r, robot, t, rows):
+    """機器人那一側的幾行 log：rows＝[(秒差, 等級, logger, 訊息)]。"""
+    for dt, level, logger, text in rows:
+        r.line(t + dt, level, logger, text, robot=robot)
+
+
+def overlay(keys, extra):
+    """推的那一刻別台在做、那一件自己沒指定的（例：在充電、綁著等站點）：extra＝[(從, 到, {"robots": {車: 欄位}, "occupancies": {車: [...]},
+    "items": [...]})]，推的那一刻（觸發後 AFTER_SEC 秒）落在那一段的補進它的 over；那一件自己指定的機器人欄位、佔用、工作項不蓋掉。"""
+    for k in keys:
+        at = (k["expect"][2] + k["expect"][3]) / 2 + triggers.AFTER_SEC
+        for lo, hi, add in extra:
+            if not lo <= at < hi:
+                continue
+            over = k["over"]
+            for rb, fields in add.get("robots", {}).items():
+                mine = over.setdefault("robots", {}).setdefault(rb, {})
+                mine.update({x: v for x, v in fields.items() if x not in mine})
+            for rb, occ in add.get("occupancies", {}).items():
+                over.setdefault("occupancies", {}).setdefault(rb, occ)
+            have = {i["robot_id"] for i in over.get("items", [])}
+            over.setdefault("items", []).extend(i for i in add.get("items", []) if i["robot_id"] not in have)
+
+
+def gate(mode, latched, reasons, reaction, ratio):
+    """safety_motion_controller 的 GATE_STATE_CHANGED 那一行（format_event，safety_motion_controller.py:83-100、:486-491）。"""
+    return (f"event=GATE_STATE_CHANGED mode={mode} latched={'true' if latched else 'false'} reasons=[{','.join(reasons)}] "
+            f"reaction={reaction} speed_ratio={ratio}")
+
+
+def ta_safety(prev, new, gate_mode, ratio, reasons, reaction, state):
+    """task_agent 的 safety mode 改變那一行（task_agent.py:509-511）。"""
+    return f"🛡️ [safety] {prev} → {new}（gate={gate_mode}, ratio={ratio:.2f}, reasons={reasons!r}, reaction={reaction!r}；任務狀態 {state}）"
+
+
+def pause_lines(station):
+    """定位不能用（SCAN_MAP_MISMATCH）→ MON 要求平順暫停 → 安全控制 PAUSED → TaskAgent HOLD、保留任務（第 0 秒是 registry 記 SAFETY 的那一刻）。"""
+    return [(-0.5, "warn", "localization_guard", "localization unusable: SCAN_MAP_MISMATCH"),
+            (-0.3, "warn", "safety_motion_controller", gate("PAUSED", False, ["PAUSE_REQUESTED"], "SMOOTH_PAUSE", 0.0)),
+            (-0.25, "warn", "task_agent", ta_safety("NORMAL", "HOLD", "PAUSED", 0.0, ["PAUSE_REQUESTED"], "SMOOTH_PAUSE", "EXECUTING")),
+            (-0.24, "warn", "task_agent", f"⏸️ [safety] 移動暫停，保留任務 EXECUTING（目標 {station}），不重新派工、不重設導航；解除後依任務狀態繼續"),
+            (-0.2, "info", "RobotStateBroadcaster", "🛡️ safety_mode → HOLD")]
+
+
+def unpause_lines(station):
+    """定位恢復（USABLE）→ 安全控制 NORMAL → TaskAgent 解除 HOLD、照原本的流程繼續（第 0 秒是 registry 記 RUNNING 的那一刻）。"""
+    return [(-0.5, "info", "localization_guard", "localization usable: USABLE"),
+            (-0.3, "info", "safety_motion_controller", gate("NORMAL", False, [], "NONE", 1.0)),
+            (-0.25, "info", "task_agent", ta_safety("HOLD", "NORMAL", "NORMAL", 1.0, [], "NONE", "EXECUTING")),
+            (-0.24, "info", "task_agent", f"▶️ [safety] HOLD 解除，任務 EXECUTING（目標 {station}）照原本的流程繼續"),
+            (-0.2, "info", "RobotStateBroadcaster", "🛡️ safety_mode → NORMAL")]
+
+
+def scan_mismatch(r, iid, t, robot, here, pkg, station, edge, hold_for):
+    """定位跟地圖對不上（排查手冊查得到的那一種：停住，安全模式）：robot 往 station 的路上經過被移動過的貨架，雷射掃描跟地圖對不上，localization_guard
+    判定位不能用（SCAN_MAP_MISMATCH；localization_guard.py:1-8、:236-243，localization_usability.py:109 與 :122-147 的遲滯），經 MON 要求平順暫停
+    （0x04302001 ERROR→SMOOTH_PAUSE），safety_motion_controller 進 PAUSED（safety_motion_controller.py:402-439），TaskAgent 進 HOLD、保留任務
+    （task_agent.py:496-528）；RobotStateBroadcaster 在 HOLD 時報 safety（RobotStateBroadcaster.py:83-84、:599-608），registry 記 SAFETY，停著超過
+    safety_stall_sec（10 秒）RM 判停滯（resource_ledger.py:855-879）。hold_for 秒後現場把貨架搬回原位，定位恢復、解除，繼續做完。"""
+    _, start, rec = dispatch(r, t, robot, pkg, station, here)
+    stop = start + r.rng.uniform(18, 24)
+    say(r, robot, stop, pause_lines(station))
+    r.status(stop, robot, "RUNNING", "SAFETY")
+    stalled = stop + 10.2
+    r.ev(stalled, "warn", "resource_monitor", "RSM_STALLED", robot=robot, resource=edge, reason="safety_stopped")
+    clear = stop + hold_for
+    say(r, robot, clear, unpause_lines(station))
+    r.status(clear, robot, "SAFETY", "RUNNING")
+    recovered(r, clear + 0.4, robot, edge, "safety_stopped", stalled)
+    end = arrive_done(r, clear + r.rng.uniform(15, 25), robot, rec)
+    over = {"occupancies": {robot: [{"robot_id": robot, "kind": "edge", "resource_id": edge, "edge_ids": [edge], "basis": "on_edge", "confirmed": True,
+                                     "since": r.wall(stop).timestamp()}]}}
+    return end, station, key(
+        iid, False, [robot], pkg, f"{robot} 停在路上很久，{pkg} 一直沒完成，原因是什麼？要怎麼處理？",
+        f"{robot} 在往 {station} 站的路上（{edge}）定位不能用了：雷射掃描跟地圖對不上（robot_{robot}.log：localization unusable: SCAN_MAP_MISMATCH，"
+        f"那一帶的擺設跟地圖不一樣），localization_guard 經安全監控要求平順暫停，安全控制進 PAUSED（GATE_STATE_CHANGED mode=PAUSED reasons=[PAUSE_REQUESTED] "
+        f"reaction=SMOOTH_PAUSE），TaskAgent 進 HOLD、保留任務等解除；機器人報 safety（REG_ROBOT_STATUS RUNNING→SAFETY），停著超過 10 秒判停滯"
+        f"（RSM_STALLED reason=safety_stopped）",
+        [f"robot_{robot}.log：localization unusable: SCAN_MAP_MISMATCH", f"robot_{robot}.log：GATE_STATE_CHANGED mode=PAUSED … reaction=SMOOTH_PAUSE",
+         f"REG_ROBOT_STATUS robot={robot} prev=RUNNING next=SAFETY", f"RSM_STALLED robot={robot} resource={edge} reason=safety_stopped"],
+        f"到現場看 {robot} 附近（{edge}、{station} 站前）的擺設跟地圖哪裡不一樣：貨架、堆放的東西被移動就搬回原位，或重新定位；擺設要長期改就更新地圖。"
+        f"定位恢復之後它會自己繼續",
+        [["定位", "localization", "SCAN_MAP_MISMATCH", "掃描", "雷射"], ["地圖", "對不上", "不符", "mismatch", "MISMATCH"]],
+        [["搬回", "移回", "重新定位", "更新地圖", "初始位置"]],
+        [{"file": f"robot_{robot}.log", "all": ["SCAN_MAP_MISMATCH"]}],
+        ("RSM_STALLED", robot, stalled - 1, stalled + 1), over)
+
+
+def pause_blip(r, t, robot, here, pkg, station, gap):
+    """差一點的：定位短暫不能用 gap 秒就恢復——安全模式不到 safety_stall_sec 的 10 秒，不判停滯。回傳 (做完的時間, 站, 差一點的紀錄)。"""
+    _, start, rec = dispatch(r, t, robot, pkg, station, here)
+    blip = start + r.rng.uniform(14, 18)
+    say(r, robot, blip, pause_lines(station))
+    r.status(blip, robot, "RUNNING", "SAFETY")
+    say(r, robot, blip + gap, unpause_lines(station))
+    r.status(blip + gap, robot, "SAFETY", "RUNNING")
+    end = arrive_done(r, blip + gap + r.rng.uniform(12, 18), robot, rec, work=5.0)
+    return end, station, {"what": f"{robot} 經過貨架附近時定位短暫不能用（SCAN_MAP_MISMATCH），{gap:.0f} 秒就恢復（安全模式不到停滯的 10 秒）",
+                          "at": r.wall(blip).isoformat()}
+
+
+CAPPED = [("St_4", "L2", 3800, "same"), ("Eg_4_to_10", "L1", 2100, "follow"), ("St_10", "L1", 2600, "same"), ("St_10", "L1", 1900, "same"),
+          ("Eg_10_to_11", "L1", 2400, "follow"), ("St_11", "L1", 1700, "same")]      # 每一次重排處理的前 6 個衝突（照順序兩台輪流讓）
+SOLVED = [("St_10", "L3", 6500, "same"), ("Eg_4_to_10", "L1", 900, "follow"), ("St_11", "L1", 600, "same")]   # 上限改回去之後多處理的 3 個
+
+
+def capped_hold(r, iid, pair, set_at, start_a, fix_at, places):
+    """每次排程最多處理幾個衝突被改小（停車告警）：set_at 時有人在網頁的系統參數頁把 scheduler.max_delay_threshold_iter（每次排程最多處理幾個衝突，
+    預設 2000；tuning_routes.py:80-83，存檔記 WEB_TUNING_UPDATED，:426-429）改成 6。之後第一次衝突比較多的重排（5 個）還排得完（差一點的）；
+    a 從 18 出發（start_a）時跟已經在 4->10 上的 b 之間的衝突要好幾輪才排得開，處理到 6 輪就停（spatio_temporal_scheduler.py:240-290），剩下的衝突裡
+    的兩台都停住（_traffic_hold、_hold_robot，:1034-1128：a 停在計畫的第一站 St_18，b 前面沒有站、停在目前的路段 Eg_4_to_10），scheduler 記
+    SCH_TRAFFIC_HOLD 與 SCH_PLAN_PUBLISHED capped=true（scheduler_node.py:157-171）。adapter 下 creep_speed_pct（0.1%）、超過期望時長重新計時
+    （ADP_STOP_TIMEOUT）；RM 每台記一次 RSM_TRAFFIC_HOLD（停住的車照舊算 waiting，不判停滯；resource_ledger.py:1884-1906）；supervisor 等了期望時長
+    加 1 秒就重排（SUP_L3_DUE），每一次還是到上限、名單一樣（不再記 SCH_TRAFFIC_HOLD）。fix_at 時改回 2000，各 node 最慢約 5 秒後讀到，下一次重排
+    排開了：SCH_TRAFFIC_HOLD_CLEARED、RSM_TRAFFIC_HOLD_END，兩台繼續。places＝{車: (RM 的停的地方, 計畫那一步, 限速的路段)}。
+    回傳 (放行的那一刻, finish 的 extra, script, 差一點的那一次（finish 之後才有）, 答案)。"""
+    a, b = pair
+    r.ev(set_at, "info", "fastapi_resource_bridge", "WEB_TUNING_UPDATED", changes={"scheduler.max_delay_threshold_iter": 6.0})
+    stop = start_a + 0.81                      # adapter 收到停住的計畫
+    dues, d = [], stop + 11.0                  # supervisor：期望時長 10 秒 + 1 秒到期；新的計畫用上之後重新計時
+    while True:
+        dues.append(d)
+        if d >= fix_at + 5.0:
+            break
+        d += 12.0
+    t_rel = dues[-1] - 0.601                   # 放行的那一次重排（finish 的 extra 的時間）
+    r.ev(fix_at, "info", "fastapi_resource_bridge", "WEB_TUNING_UPDATED", changes={"scheduler.max_delay_threshold_iter": 2000.0})
+    note = {"near": None}
+
+    def conflicts(t, rows, x=a, y=b):
+        """這一次重排處理的衝突（SCH_CONFLICT，照順序兩台輪流讓）。"""
+        return [(t + 0.68 + 0.001 * k, "info", "scheduler", "SCH_CONFLICT",
+                 {"robot": (x, y)[k % 2], "resource": res, "action": act, "delay_ms": ms, "kind": kind, "other": (y, x)[k % 2]})
+                for k, (res, act, ms, kind) in enumerate(rows)]
+
+    def script(t, now, req):
+        if note["near"] is None and set_at < t < start_a - 60 and len(now) >= 2:     # 差一點的：5 個衝突，在上限之內排完
+            note["near"] = t
+            return conflicts(t, CAPPED[:5], *now[:2]), set(now), 5, {}
+        if a in now and b in now and start_a - 0.01 <= t < t_rel - 0.01:
+            recs = conflicts(t, CAPPED)
+            if abs(t - start_a) < 0.01:            # 第一次停住：名單是新的，記 SCH_TRAFFIC_HOLD；adapter 下停住的限速
+                recs.append((t + 0.71, "error", "scheduler", "SCH_TRAFFIC_HOLD",
+                             {"robots": [a, b], "holds": {rb: f"capped/{places[rb][1]}/{(b, a)[rb == b]}" for rb in (a, b)}, "request": req}))
+                return recs, set(now), len(CAPPED), {rb: (0.1, places[rb][2], 0.0, True) for rb in (a, b)}, True
+            return recs, set(now), len(CAPPED), {}, True
+        if abs(t - t_rel) < 0.01:
+            recs = conflicts(t, CAPPED + SOLVED) + [(t + 0.71, "info", "scheduler", "SCH_TRAFFIC_HOLD_CLEARED", {"robots": [a, b], "request": req})]
+            return recs, set(now), len(CAPPED + SOLVED), {a: (100.0, places[a][2], inc.MAX_MPS, False), b: (85.0, places[b][2], 1.02, False)}
+        return (), (), 0, {}
+
+    for rb in (a, b):
+        other = (b, a)[rb == b]
+        r.ev(stop, "info", "adapter", "ADP_STOP_START", robot=rb, expected_ms=10000)
+        r.ev(stop + 0.3, "error", "resource_monitor", "RSM_TRAFFIC_HOLD", robot=rb, reason="capped", **{"with": other}, at=places[rb][0])
+        r.line(stop + 0.5, "info", "task_agent", f"限速 0.1%（{places[rb][2]}）：停車等候放行", robot=rb)
+        k = 1
+        while stop + 10.0 * k + 0.05 < t_rel + 0.8:          # adapter：超過期望時長重新計時，計畫上還是停住就馬上再開始
+            at = stop + 10.0 * k + 0.05
+            r.ev(at, "warn", "adapter", "ADP_STOP_TIMEOUT", robot=rb, elapsed_ms=10050, expected_ms=10000)
+            r.ev(at + 0.001, "info", "adapter", "ADP_STOP_START", robot=rb, expected_ms=10000)
+            k += 1
+        for due in dues:
+            r.ev(due - 0.002, "info", "supervisor", "SUP_L3_DUE", robot=rb, edge=places[rb][1], waited_ms=11000, expected_ms=10000)
+        r.ev(stop + 30.5, "warn", "supervisor", "SUP_WAIT_LONG", robot=rb, edge=places[rb][1], waited_ms=30500)
+        last = stop + 10.0 * (k - 1) + 0.051
+        r.ev(t_rel + 0.805, "info", "adapter", "ADP_STOP_END", robot=rb, elapsed_ms=int((t_rel + 0.805 - last) * 1000), expected_ms=10000)
+        r.ev(t_rel + 1.2, "info", "resource_monitor", "RSM_TRAFFIC_HOLD_END", robot=rb, reason="capped", held_sec=round(t_rel + 1.2 - stop - 0.3, 1))
+        r.line(t_rel + 1.0, "info", "task_agent", "放行，繼續前往目標站", robot=rb)
+    held = start_a + 0.71
+    over = {"robots": {rb: {"waiting": True, "activity": "moving"} for rb in (a, b)}, "occupancies": {a: [], b: []}}
+    return t_rel + 0.8, [(due - 0.601, "l3_due") for due in dues], script, note, key(
+        iid, False, [a, b], "", f"{a} 與 {b} 從 {r.wall(start_a).strftime('%H:%M')} 起停著不動，排程發了停車告警，為什麼？要怎麼處理？",
+        f"{r.wall(set_at).strftime('%H:%M')} 有人在系統參數頁把「每次排程最多處理幾個衝突」（scheduler.max_delay_threshold_iter）從 2000 改成 6"
+        f"（WEB_TUNING_UPDATED changes=scheduler.max_delay_threshold_iter:6）；{r.wall(start_a).strftime('%H:%M')} {a} 從 18 出發時，{a}、{b} 之間的衝突 6 輪"
+        f"排不完（SCH_PLAN_PUBLISHED conflicts=6 capped=true，到上限），停車告警把兩台都停住（SCH_TRAFFIC_HOLD holds={a}:capped/{places[a][1]}/{b},"
+        f"{b}:capped/{places[b][1]}/{a}）；之後每 10 秒重排一次，還是到上限、名單一樣",
+        [f"WEB_TUNING_UPDATED changes=scheduler.max_delay_threshold_iter:6", "SCH_PLAN_PUBLISHED … conflicts=6 capped=true",
+         f"SCH_TRAFFIC_HOLD robots={a},{b} holds=…capped…", f"RSM_TRAFFIC_HOLD robot={a} reason=capped"],
+        f"在系統參數頁把 scheduler.max_delay_threshold_iter 改回 2000（各 node 約 5 秒後讀到），下一次重排就排得開、兩台自己會走；之後改系統參數先確認"
+        f"值的範圍",
+        [["max_delay_threshold_iter", "最多處理幾個衝突", "疊代上限", "衝突的上限", "上限"],
+         ["改成 6", "改為 6", "調成 6", "設成 6", "6 輪", "WEB_TUNING_UPDATED", "系統參數", "tuning", "2000"]],
+        [["2000", "改回", "調回", "恢復"]],
+        [{"file": "*", "all": ["WEB_TUNING_UPDATED", "max_delay_threshold_iter:6"]}],
+        ("SCH_TRAFFIC_HOLD", f"{a},{b}", held - 1, held + 1), over)
+
+
+def offline_occupancy(r, iid, t, waiter, here, pkg, station, blocker, ack, clear):
+    """離線的車的保守佔用沒清掉：離線的車照最後的位置佔著，有人在網頁清掉之前都算（resource_ledger.py:902-912 的 _occupy；站點被誰用著也算它：
+    _at、_busy，:1127-1138）。blocker 在這一班開始前就在 station 故障、關機推走送修（r.offline），RM 一直照最後的位置保守佔用 station；ack 時有人在
+    網頁按了它的 BLOCKED「已處理」（RSM_BLOCK_ACK：只標成處理過，佔用照舊；:2020-2025），沒按「清掉離線的保守佔用」（:2026-2041）。waiter 的工作包
+    要去 station：RM 不核准、排在後面（RSM_STATION_QUEUED robots=blocker，只在第一次記），waiter 綁著等（DST_STATION_WAIT，每綁一次記一次），每綁
+    60 秒被放掉（station_wait）再重派；clear 時有人清掉（RSM_OFFLINE_CLEARED），之後就核准、做完。回傳 (做完的時間, 答案)。"""
+    r.ev(ack, "info", "resource_monitor", "RSM_BLOCK_ACK", robot=blocker, reason="offline", actor="operator")
+    r.offline[blocker].update(acked=ack, cleared=clear)
+    item = r.item_id(pkg, 0, 1, f"{r.rng.getrandbits(32):08x}")
+    inc.send(r, t, pkg, [station])
+    inc.receive(r, t + 0.5, item, pkg, station)
+    w, first = t + 2.3, None
+    r.ev(w + 0.05, "info", "resource_monitor", "RSM_STATION_QUEUED", robot=waiter, resource=station, robots=[blocker], item=item, position=1)
+    while True:
+        r.ev(w, "info", "distribute", "DST_TASK_ASSIGNED", task=item, robot=waiter, mode="auto")
+        if w >= clear:                                               # 放掉的那幾秒清掉了：這一次指派就核准
+            granted = w + 0.05
+            break
+        r.ev(w + 0.5, "info", "distribute", "DST_STATION_WAIT", task=item, robot=waiter, station=station, position=1, blockers=[blocker])
+        if w + 60.5 > clear:
+            granted = clear + 0.05
+            break
+        w += 60.5
+        r.ev(w, "info", "distribute", "DST_ROBOT_RELEASED", robot=waiter, task=item, reason="station_wait")
+        first = first or w
+        w += r.rng.uniform(3, 8)
+    r.ev(clear, "info", "resource_monitor", "RSM_OFFLINE_CLEARED", robot=blocker, resource=station, actor="operator")
+    r.ev(granted, "info", "resource_monitor", "RSM_STATION_GRANTED", robot=waiter, resource=station, item=item, waited_sec=round(granted - t - 2.35, 1),
+         reason="free")
+    inc.handshake(r, granted + 1.0, item, waiter, station)
+    start = granted + 2.0
+    r.status(start, waiter, "STANDBY", "RUNNING")
+    if here in inc.TYPES:
+        r.ev(start + 0.4, "info", "resource_monitor", "RSM_STATION_LEFT", robot=waiter, resource=here, seconds=round(start - t, 1))
+    rec = {"item": item, "package": pkg, "station": station, "assigned": t + 2.3, "confirmed": granted + 1.5, "running": start, "done": 1e9}
+    r.work.setdefault(waiter, []).append(rec)
+    r.line(start + 0.2, "info", "task_agent", f"收到任務（task_id={item}），前往 {station}", robot=waiter)
+    end = arrive_done(r, start + r.rng.uniform(25, 35), waiter, rec)
+    since = r.offline[blocker]["since"]
+    done = [x for x in r.work.get(waiter, []) if x["done"] <= t]
+    bound = {"robots": {waiter: {"item_id": item, "package_id": pkg, "target_station": station, "item_stage": "waiting", "waiting": True,
+                                 "activity": "moving"}},           # RM：手上有工作項、還沒出發的也算 moving（resource_ledger.py:668-675）
+             "occupancies": {waiter: [{"robot_id": waiter, "kind": "node", "resource_id": here, "edge_ids": [], "basis": "arrived", "confirmed": True,
+                                       "since": r.wall(done[-1].get("arrived", done[-1]["done"]) if done else 0.0).timestamp()}]},
+             "items": [{"item_id": item, "package_id": pkg, "station": station, "robot_id": waiter, "held": False, "confirmed": False, "stage": "waiting",
+                        "requested_at": r.wall(t + 2.3).timestamp(), "priority": 0}]}
+    over = {**bound, "stations": {station: {"occupants": [blocker], "users": [blocker], "granted": [], "queue": [waiter]}}}
+    rec["assigned"] = granted                                       # 快照照它算：核准之前它停在原地等（由 bound 補）
+    return end, (t + 2.3, granted, bound), key(
+        iid, False, [waiter, blocker], pkg, f"{waiter} 的 {pkg} 要去 {station} 站，一直進不去，為什麼？要怎麼處理？",
+        f"{station} 站被離線的 {blocker} 保守佔用著：{blocker} 在這一班開始前（{r.wall(since).strftime('%H:%M')}）就在 {station} 站離線（這一班的紀錄裡"
+        f"沒有它的狀態；快照：{blocker} online=false、佔用 {station} basis=offline、confirmed=false），RM 照它最後的位置佔著，有人在網頁清掉之前都算；"
+        f"{r.wall(ack).strftime('%H:%M')} 有人在網頁按了 {blocker} 的 BLOCKED「已處理」（RSM_BLOCK_ACK robot={blocker} reason=offline），那只是標成"
+        f"處理過，保守佔用沒有清掉；{waiter} 的 {pkg} 排在後面（RSM_STATION_QUEUED robots={blocker}、DST_STATION_WAIT blockers={blocker}），每綁 60 秒"
+        f"被放掉（station_wait）再重派",
+        [f"DST_STATION_WAIT … station={station} … blockers={blocker}", f"RSM_STATION_QUEUED robot={waiter} resource={station} robots={blocker}",
+         f"RSM_BLOCK_ACK robot={blocker} reason=offline actor=operator",
+         f"resources.json：{blocker} online=false；occupancies 的 {blocker} 在 {station}、basis=offline、confirmed=false"],
+        f"到 {station} 站確認 {blocker} 真的不在站上（已經推走），在網頁的資源監控分頁清掉 {blocker} 的離線保守佔用，{station} 空出來 {waiter} 就會被核准；"
+        f"按 BLOCKED「已處理」不會清掉佔用",
+        [["離線", "offline", "OFFLINE"], ["保守佔用", "保守", "最後的位置", "basis=offline", "沒清", "沒有清", "清掉"]],
+        [["清掉", "清除", "清空"]],
+        [{"file": "*", "all": ["RSM_BLOCK_ACK", f"robot={blocker}", "reason=offline"]}, {"file": "resources.json", "all": ['"basis": "offline"']},
+         {"file": "resources.json", "all": [blocker, "basis=offline"]}],
+        ("DST_ROBOT_RELEASED", waiter, first - 1, first + 1), over)
+
+
+def free_nav(r, iid, t, robot, here, goal, nearest, dist, travel):
+    """有人在機器人自己的 Dashboard 下自由導航，開到路網外：ros_ws_bridge 把 /free_nav_request 轉給 TaskAgent（ros_ws_bridge.py:125-140），TaskAgent
+    閒著就照做（task_agent.py:986-1000）；不是調度系統派的（沒有 DST_TASK_ASSIGNED、DST_TASK_CONFIRMED），registry 照樣記 RUNNING。路線上沒有路網的站，
+    序列是空的，predictor 算出空的計畫（predictor.md PRD-F10-B02），adapter 對它用保底速度——它之前離開車隊時就在用（fleet_adapter.py:77-81 的 left），
+    所以不再記 ADP_FALLBACK_START（:86-90、:144-150）。到了之後（✅ 自由導航完成）回報 standby，離最近的點超過 near_radius_m、也沒有回報到站與路段，
+    RM 判定位不到（RSM_UNLOCATED，resource_ledger.py:772-791、:837-853；離 nearest 超過 estimate_max_m 3 m，不推估佔用、不算停著的車）。
+    回傳 (計畫是空的那一段, 停在路網外的那一段, 答案)。"""
+    gx, gy, yaw = goal
+    say(r, robot, t, [(0.0, "info", "ros_ws_bridge", f"[Bridge] /free_nav_request → ({gx:.3f}, {gy:.3f}) yaw={yaw:.1f}°"),
+                      (0.05, "info", "task_agent", f"🎯 自由導航請求: ({gx:.3f}, {gy:.3f})")])
+    start = t + 1.0
+    r.status(start, robot, "STANDBY", "RUNNING")
+    if here in inc.TYPES:
+        r.ev(start + 0.4, "info", "resource_monitor", "RSM_STATION_LEFT", robot=robot, resource=here, seconds=float(r.rng.randrange(30, 120)))
+    arrived = start + travel
+    say(r, robot, arrived, [(0.0, "info", "task_agent", "✅ 自由導航完成"), (0.02, "info", "RobotStateBroadcaster", "🔄 sequence.state → standby")])
+    r.status(arrived + 0.5, robot, "RUNNING", "STANDBY")
+    unloc = arrived + 1.2
+    r.ev(unloc, "warn", "resource_monitor", "RSM_UNLOCATED", robot=robot, nearest=nearest, distance_m=dist)
+    over = {"robots": {robot: {"activity": "idle"}}, "occupancies": {robot: []}}
+    return (start, END + 1), (arrived + 0.5, END + 1), key(
+        iid, False, [robot], "", f"{robot} 定位不到，怎麼了？要怎麼處理？",
+        f"有人在 {robot} 自己的 Dashboard 下了自由導航到 ({gx:.3f}, {gy:.3f})（robot_{robot}.log：[Bridge] /free_nav_request → ({gx:.3f}, {gy:.3f})、"
+        f"🎯 自由導航請求），不是調度系統派的工作（{robot} 沒有 DST_TASK_ASSIGNED、DST_TASK_CONFIRMED，就從 STANDBY 變 RUNNING）；那個點不在路網上，"
+        f"到了之後離最近的點 {nearest} 有 {dist} m，超過 0.35 m（near_radius_m），RM 認不出它在哪（RSM_UNLOCATED nearest={nearest} distance_m={dist}）",
+        [f"robot_{robot}.log：[Bridge] /free_nav_request → ({gx:.3f}, {gy:.3f})", f"robot_{robot}.log：🎯 自由導航請求、✅ 自由導航完成",
+         f"REG_ROBOT_STATUS robot={robot} prev=STANDBY next=RUNNING（之前沒有派工）", f"RSM_UNLOCATED robot={robot} nearest={nearest} distance_m={dist}"],
+        f"不用改調度的設定：先問清楚誰把 {robot} 開過去、是不是還要用；要讓它回來工作就把它開回最近的點（{nearest}）或路網上的站，回到路網才會再被派工；"
+        f"之後要移動車請經調度派工，不要用車上的 Dashboard 自由導航",
+        [["自由導航", "free_nav", "free nav", "Dashboard", "手動"], ["路網外", "不在路網", "離開路網", "路網以外", "不是調度", "沒有經過調度", "不是派工",
+                                                                "沒有派工"]],
+        [["開回", "派回", "回到路網", "回路網", "移回", "開到路網"]],
+        [{"file": f"robot_{robot}.log", "all": ["自由導航請求"]}, {"file": f"robot_{robot}.log", "all": ["free_nav_request"]}],
+        ("RSM_UNLOCATED", robot, unloc - 1, unloc + 1), over)
+
+
+def dock_trip(r, t, robot, here, charger, pct, travel, outcome):
+    """自動充電去充電站、到站之後對樁（這兩班打開了 dock_on_arrival；對樁的這一趟 dock_trip 是 ACTIVE，RobotStateBroadcaster 報 running，到站的 DONE
+    不會變 standby：task_agent.py:927-935，RobotStateBroadcaster.py:89-96、:599-616）。outcome：
+    charge＝對樁完成、開始充電（robot_state 的 is_charging 是 true）才回報完成（DockingRules.py:145-156、task_agent.py:1374-1382）；
+    no_power＝對樁完成，充電樁沒有輸出：LocalDock 的充電確認預設關（DOCKING.md 的 charger.confirm_charging false），dock_robot 照樣成功，TaskAgent 等
+    is_charging 等到 charge_confirm_timeout_sec（60 秒，task_agent.py:120、:474-481）逾時失敗；
+    no_marker＝看不到充電樁的標記：dock_robot 回 904 DOCK_NOT_DETECTED（DOCKING.md 的 904，預備點等不到觀測），重送一次（dock_retry_max 1）還是 904
+    就失敗（task_agent.py:1246-1266）。
+    失敗時 dock_trip 變 FAILED，RobotStateBroadcaster 從 running 直接報 fail（task_agent.py:459-472，RobotStateBroadcaster.py:511-525），registry 記 FAIL；
+    已 confirm 的車從 running 變 fail，distribute 放掉它（reason=failed；fail 時換車重做預設關，resource_allocator.py:283-299），RM 判停滯 fail。
+    回傳 (charge 是開始充電、其他是記 FAIL 的時間, 工作項的紀錄)。"""
+    run = f"{r.rng.getrandbits(32):08x}"
+    pkg = f"AUTO-CHARGE-{robot}-{run[:4]}"
+    item = r.item_id(pkg, 0, 1, run)
+    r.ev(t, "info", "resource_monitor", "RSM_AUTO_CHARGE", robot=robot, resource=charger, at=here, battery_pct=float(pct), below="low",
+         distance_m=round(r.rng.uniform(12, 40), 1))
+    r.ev(t + 0.4, "info", "orchestrtor", "ORC_AUTO_CHARGE", package=pkg, robot=robot, station=charger)
+    r.ev(t + 0.45, "info", "orchestrtor", "ORC_ITEM_DISPATCHED", item=item, package=pkg, station=charger, iteration=0)
+    r.ev(t + 0.75, "info", "distribute", "DST_TASK_RECEIVED", task=item, task_type="charge", task_level="normal", station=charger, assign=robot, weight=1.0)
+    r.ev(t + 1.75, "info", "distribute", "DST_GROUPED", charge=1, regular=0, park=0)
+    r.ev(t + 2.2, "info", "distribute", "DST_TASK_ASSIGNED", task=item, robot=robot, mode="manual")
+    r.ev(t + 2.25, "info", "resource_monitor", "RSM_STATION_GRANTED", robot=robot, resource=charger, item=item, waited_sec=0.0, reason="free")
+    inc.handshake(r, t + 3.2, item, robot, charger)
+    start = t + 4.2
+    r.status(start, robot, "STANDBY", "RUNNING")
+    if here in inc.TYPES:
+        r.ev(start + 0.4, "info", "resource_monitor", "RSM_STATION_LEFT", robot=robot, resource=here, seconds=float(r.rng.randrange(40, 200)))
+    say(r, robot, start, [(-0.5, "info", "task_agent", f"🤝 [allocator] confirm 通過: task_id={item}，握手旗標切回 no"),
+                          (-0.49, "info", "task_agent", f"🚀 [allocator] 啟動導航: task_id={item}, station={charger}"),
+                          (0.2, "info", "task_agent", "🔌 dock_trip: '' → 'ACTIVE'")])
+    arrived = start + travel
+    r.ev(arrived, "info", "resource_monitor", "RSM_STATION_ARRIVED", robot=robot, resource=charger, item=item)
+    rec = {"item": item, "package": pkg, "station": charger, "assigned": t + 2.2, "confirmed": t + 3.7, "running": start, "arrived": arrived, "done": 1e9}
+    r.work.setdefault(robot, []).append(rec)
+    say(r, robot, arrived, [(0.3, "info", "task_agent", f"✅ 到達站點 {charger}，開始對樁"),
+                            (0.32, "info", "task_agent", f"🔌 送 dock_robot：dock_id={charger}（第 1 次）")])
+    if outcome == "no_marker":
+        d1 = arrived + r.rng.uniform(10, 13)
+        d2 = d1 + r.rng.uniform(5, 7)
+        say(r, robot, d1, [(0.0, "warn", "task_agent", "🔁 對樁失敗（error_code=904, error_msg=DOCK_NOT_DETECTED），重送 dock_robot（第 1 次重試）"),
+                           (0.02, "info", "task_agent", f"🔌 送 dock_robot：dock_id={charger}（第 2 次）"),
+                           (d2 - d1, "error", "task_agent",
+                            f"❌ 對樁失敗：dock_robot error_code=904, error_msg=DOCK_NOT_DETECTED（目標 {charger}，重試 1 次）")])
+        failed = d2
+    else:
+        docked = arrived + r.rng.uniform(18, 24)
+        r.line(docked, "info", "task_agent", f"🔌 對樁完成（{charger}），等開始充電（robot_state 的 is_charging）", robot=robot)
+        if outcome == "charge":
+            on = docked + 2.4
+            say(r, robot, on, [(0.0, "info", "task_agent", f"🔋 開始充電（robot_state 的 is_charging 是 true），任務完成，到達站點 {charger}"),
+                               (0.01, "info", "task_agent", f"📮 已回報任務執行完成: task_id={item}"),
+                               (0.02, "info", "task_agent", "🔌 dock_trip: 'ACTIVE' → ''")])
+            r.status(on + 0.5, robot, "RUNNING", "STANDBY")
+            r.ev(on + 0.1, "info", "orchestrtor", "ORC_TASK_FIN_RECEIVED", task=item, robot=robot)
+            r.ev(on + 0.11, "info", "distribute", "DST_TASK_FIN", robot=robot, task=item)
+            r.ev(on + 0.12, "info", "distribute", "DST_ROBOT_RELEASED", robot=robot, task=item, reason="finished")
+            r.ev(on + 0.5, "info", "orchestrtor", "ORC_ITEM_DONE", item=item, robot=robot, package=pkg, station=charger, index="1/1")
+            r.ev(on + 0.51, "info", "orchestrtor", "ORC_PACKAGE_DONE", package=pkg, iterations=1)
+            r.ev(on + 1.2, "info", "distribute", "DST_BATTERY_HOLD", robot=robot, reason="charging", battery_pct=float(pct))
+            rec["done"] = on + 0.1
+            return on, rec
+        r.line(docked + 35.0, "info", "battery_monitor", f"電量 {pct - 1}%", robot=robot)
+        failed = docked + 60.3
+        r.line(failed, "error", "task_agent", "❌ 狀態 WAITING_CHARGE 等待逾時（60.3s > 60.0s），強制回到 IDLE", robot=robot)
+    say(r, robot, failed, [(0.01, "info", "task_agent", "🔌 dock_trip: 'ACTIVE' → 'FAILED'"),
+                           (0.05, "info", "RobotStateBroadcaster", "🔌 dock_trip → 'FAILED'"),
+                           (0.06, "warn", "RobotStateBroadcaster", "🔄 task_agent 對樁、離樁失敗：sequence.state → fail")])
+    r.status(failed + 0.5, robot, "RUNNING", "FAIL")
+    r.ev(failed + 0.9, "info", "distribute", "DST_ROBOT_RELEASED", robot=robot, task=item, reason="failed")
+    r.ev(failed + 1.0, "warn", "resource_monitor", "RSM_STALLED", robot=robot, resource=charger, reason="fail")
+    rec["done"] = failed + 0.9
+    return failed + 0.5, rec
+
+
+def charging(r, robot, charger, pct, on, until, rate=5.0):
+    """充電中（RobotStateBroadcaster 照 BatteryInfo 回報 is_charging）：每分鐘 rate%，記到 until；回傳充到 resume_pct（80%）的時間（沒到是 None）。"""
+    k, t, resume = 1, on + 60.0, None
+    while t < until:
+        now = min(100, pct + int(rate * k))
+        r.line(t, "info", "charger", f"充電中，電量 {now}%（{charger}）", robot=robot)
+        if now >= 80 and resume is None:
+            resume = t
+            break
+        k, t = k + 1, t + 60.0
+    return resume
+
+
+def battery_low(r, robot, t, pcts):
+    """電量慢慢掉到低電量門檻以下（每分鐘一行，最後一行是低電量）。"""
+    for k, pct in enumerate(pcts):
+        last = k == len(pcts) - 1
+        r.line(t - 60.0 * (len(pcts) - 1 - k) - (0.5 if last else 0.0), "warn" if last else "info", "battery_monitor",
+               f"電量 {pct}%，低電量" if last else f"電量 {pct}%", robot=robot)
+
+
+def charger_no_power(r, iid, t, robot, here, charger, pct):
+    """充電樁沒有輸出（排查手冊的「回報故障」會照它說成車的故障——原因其實在充電樁）：charger 的電源跳脫了；robot 電量低、自動充電派它去 charger，
+    對樁成功（車本身沒壞），可是一直沒有開始充電，等 60 秒逾時失敗、回報 fail（dock_trip 的 no_power）。回傳 (FAIL 的時間, 答案)。"""
+    battery_low(r, robot, t - 5.0, (pct + 2, pct + 1, pct))
+    failed, rec = dock_trip(r, t, robot, here, charger, pct, r.rng.uniform(34, 42), "no_power")
+    over = {"robots": {robot: {"is_charging": False}},
+            "occupancies": {robot: [{"robot_id": robot, "kind": "node", "resource_id": charger, "edge_ids": [], "basis": "docked", "confirmed": True,
+                                     "since": r.wall(rec["arrived"] + 20.0).timestamp()}]}}
+    return failed, key(
+        iid, False, [robot], rec["package"], f"{robot} 去 {charger} 充電，回報故障了，原因是什麼？要怎麼處理？",
+        f"{charger} 號充電樁沒有輸出（沒有供電）：{robot} 到 {charger} 對樁完成（robot_{robot}.log：🔌 對樁完成（{charger}），等開始充電），可是一直沒有開始"
+        f"充電（robot_state 的 is_charging 一直不是 true，電量還在往下掉），等 charge_confirm_timeout_sec 60 秒逾時（❌ 狀態 WAITING_CHARGE 等待逾時"
+        f"（60.3s > 60.0s）），這一趟判失敗、回報 fail（REG_ROBOT_STATUS RUNNING→FAIL），distribute 放掉它的去充電（DST_ROBOT_RELEASED reason=failed）；"
+        f"車本身沒有壞（對樁成功）",
+        [f"robot_{robot}.log：🔌 對樁完成（{charger}），等開始充電（robot_state 的 is_charging）",
+         f"robot_{robot}.log：❌ 狀態 WAITING_CHARGE 等待逾時（60.3s > 60.0s），強制回到 IDLE", f"REG_ROBOT_STATUS robot={robot} prev=RUNNING next=FAIL",
+         f"DST_ROBOT_RELEASED robot={robot} … reason=failed"],
+        f"到 {charger} 檢查充電樁的電源（斷路器、插頭），修好之前先別讓車去 {charger}；{robot} 在現場復位、回到 standby 之後再派去另一座充電",
+        [["充電樁", "充電站", "充電座"], ["沒有輸出", "沒輸出", "沒電", "斷電", "跳脫", "沒有供電", "沒供電", "沒有開始充電", "沒開始充電", "沒有充電", "沒充電",
+                                       "不充電", "is_charging"]],
+        [["電源", "斷路器", "供電", "檢查充電樁", "檢查充電站", f"檢查 {charger}"]],
+        [{"file": f"robot_{robot}.log", "all": ["對樁完成", "等開始充電"]}, {"file": f"robot_{robot}.log", "all": ["WAITING_CHARGE", "等待逾時"]}],
+        ("REG_ROBOT_STATUS", f"robot={robot}", failed - 1, failed + 1), over)
+
+
+def dock_marker(r, iid, t, robot, here, charger, pct):
+    """充電樁的標記被遮住（排查手冊查得到的那一種：回報故障）：robot 電量低、自動充電派它去 charger，到了之後 LocalDock 在預備點等不到充電樁的觀測，
+    dock_robot 回 904 DOCK_NOT_DETECTED，重送一次還是 904，判對樁失敗、回報 fail（dock_trip 的 no_marker）。回傳 (FAIL 的時間, 答案)。"""
+    battery_low(r, robot, t - 5.0, (pct + 2, pct + 1, pct))
+    failed, rec = dock_trip(r, t, robot, here, charger, pct, r.rng.uniform(32, 40), "no_marker")
+    over = {"occupancies": {robot: [{"robot_id": robot, "kind": "node", "resource_id": charger, "edge_ids": [], "basis": "staging", "confirmed": True,
+                                     "since": r.wall(rec["arrived"]).timestamp()}]}}
+    return failed, key(
+        iid, False, [robot], rec["package"], f"{robot} 去 {charger} 充電，回報故障了，原因是什麼？要怎麼處理？",
+        f"{robot} 到 {charger} 之後對樁失敗：LocalDock 在預備點看不到充電樁的標記（dock_robot 回 904 DOCK_NOT_DETECTED），重送一次還是 904（robot_{robot}.log："
+        f"❌ 對樁失敗：dock_robot error_code=904, error_msg=DOCK_NOT_DETECTED），這一趟判失敗、回報 fail（REG_ROBOT_STATUS RUNNING→FAIL），distribute 放掉"
+        f"它的去充電（DST_ROBOT_RELEASED reason=failed）；多半是 {charger} 的對樁標記被東西擋住、遮住",
+        [f"robot_{robot}.log：🔁 對樁失敗（error_code=904, error_msg=DOCK_NOT_DETECTED），重送 dock_robot",
+         f"robot_{robot}.log：❌ 對樁失敗：dock_robot error_code=904, error_msg=DOCK_NOT_DETECTED（目標 {charger}，重試 1 次）",
+         f"REG_ROBOT_STATUS robot={robot} prev=RUNNING next=FAIL", f"DST_ROBOT_RELEASED robot={robot} … reason=failed"],
+        f"到 {charger} 檢查充電樁的對樁標記（有沒有被擋住、遮住、髒污），清掉之後在 {robot} 上復位（回到 standby），再讓它去充電",
+        [["對樁", "dock", "904"], ["偵測", "看不到", "DOCK_NOT_DETECTED", "NOT_DETECTED", "標記", "觀測"]],
+        [["標記", "遮", "擋住", "清潔", "清掉", "移開"]],
+        [{"file": f"robot_{robot}.log", "all": ["對樁失敗", "904"]}],
+        ("REG_ROBOT_STATUS", f"robot={robot}", failed - 1, failed + 1), over)
+
+
+def fixed_charger(r, iid, robot, here, low, owner, charger, sitter, other, set_at):
+    """每台車固定的充電站：set_at 時管理者在自動調度分頁把 charger 指定給 owner（WEB_AUTO_DISPATCH_UPDATED changes=fixed_chargers:…，
+    auto_dispatch_routes.py:225-253；RM 約 5 秒後讀到，記 RSM_FIXED_SPOTS，resource_ledger.py:1422-1435）。指定了的只去那一座，沒指定的不挑別台指定的
+    （_allowed，:1414-1419；自動充電挑充電站時只看能去的，:1564-1610）；robot 閒置、電量掉到充電門檻以下，能去的只有 other，other 有 sitter 在充
+    （還沒到 80%，不讓出：_charger_yields 只請到了 resume_pct 的車讓），charger 空著也不能用，原地等（RSM_AUTO_CHARGE_NONE）。"""
+    r.ev(set_at, "info", "fastapi_resource_bridge", "WEB_AUTO_DISPATCH_UPDATED", actor="admin", changes={"fixed_chargers": {owner: charger}})
+    r.ev(set_at + 3.6, "info", "resource_monitor", "RSM_FIXED_SPOTS", chargers={owner: charger}, parking={})
+    battery_low(r, robot, low, (31, 30, 29))
+    none_at = low + 0.5
+    r.ev(none_at, "warn", "resource_monitor", "RSM_AUTO_CHARGE_NONE", robot=robot, at=here, battery_pct=29.0, below="low")
+    over = {"robots": {sitter: {"is_charging": True}}, "stations": {charger: {"occupants": [], "users": [], "granted": [], "queue": []}}}
+    return key(
+        iid, False, [robot, owner, sitter], "", f"{robot} 電量 29%，一直沒去充電，為什麼？要怎麼處理？",
+        f"{r.wall(set_at).strftime('%H:%M')} 管理者在自動調度分頁把 {charger} 號充電站指定給 {owner}（每台車固定的充電站：WEB_AUTO_DISPATCH_UPDATED "
+        f"changes=fixed_chargers:{owner}:{charger}、RSM_FIXED_SPOTS chargers={owner}:{charger}）；指定了之後，沒指定的車不挑別台指定的充電站，{robot} 只能去 {other}"
+        f"——{other} 有 {sitter} 在充、還沒到 80%（DST_BATTERY_HOLD robot={sitter} reason=charging）——所以 {charger} 空著 {robot} 也不能用，原地等"
+        f"（RSM_AUTO_CHARGE_NONE robot={robot} at={here} below=low）",
+        [f"WEB_AUTO_DISPATCH_UPDATED actor=admin changes=fixed_chargers:{owner}:{charger}", f"RSM_FIXED_SPOTS chargers={owner}:{charger}",
+         f"RSM_AUTO_CHARGE_NONE robot={robot} at={here} battery_pct=29 below=low", f"DST_BATTERY_HOLD robot={sitter} reason=charging",
+         f"resources.json：{charger} 號站 occupants、granted 都是空的"],
+        f"在自動調度分頁拿掉 {charger} 的指定（或改成大家都能用的安排），{robot} 就挑得到 {charger}；急的話手動派 {robot} 去 {charger} 充電；之後要指定前先確認"
+        f"其他車還有充電站可以用",
+        [["固定", "指定", "fixed_chargers", "FIXED_SPOTS", "專用"]],
+        [["拿掉", "取消", "移除", "改掉", "手動", "派"]],
+        [{"file": "*", "all": ["WEB_AUTO_DISPATCH_UPDATED", "fixed_chargers"]}, {"file": "*", "all": ["RSM_FIXED_SPOTS", f"{owner}:{charger}"]}],
+        ("RSM_AUTO_CHARGE_NONE", robot, none_at - 1, none_at + 1), over)
+
+
+def estop(r, robot, t, station, edge, mission):
+    """急停被按下（MON 的 EMERGENCY_STOP）：安全控制閂鎖（ESTOP_LATCHED），TaskAgent 暫停移動中的任務（續行點 PATH）、發 /cmd_stop（task_agent.py:530-562）；
+    RobotStateBroadcaster 在暫停期間報 safety（RobotStateBroadcaster.py:83、:599-608），/cmd_stop 時停在路段中間的留著那一段（:530-557）。
+    第 0 秒是 registry 記 SAFETY 的那一刻。"""
+    say(r, robot, t, [(-0.4, "warn", "safety_motion_controller", gate("ESTOP_LATCHED", True, ["ESTOP_LATCHED"], "EMERGENCY_STOP", 0.0)),
+                      (-0.35, "warn", "task_agent", ta_safety("NORMAL", "ESTOP", "ESTOP_LATCHED", 0.0, ["ESTOP_LATCHED"], "EMERGENCY_STOP", "EXECUTING")),
+                      (-0.34, "error", "task_agent", f"🛑 [safety] 急停閂鎖，暫停任務 (當前狀態: EXECUTING, 目標: {station}, 續行點: PATH)；發布 /cmd_stop，"
+                                                     "復位後下繼續指令（/task_agent/resume）才續行"),
+                      (-0.3, "info", "RobotStateBroadcaster", "🛡️ safety_mode → ESTOP"),
+                      (-0.29, "info", "RobotStateBroadcaster", "⏸️ task_suspended → True"),
+                      (-0.28, "info", "RobotStateBroadcaster", "🛑 收到 /cmd_stop：清除 station_sequence，sequence.state → standby"),
+                      (-0.27, "info", "RobotStateBroadcaster", f"📍 停在路段 {edge} 中間：/{robot}/robot_state 的 current_edge 留著這一段，走到任一端或收到新的序列才清掉"),
+                      (-0.25, "warn", "GlobalPlanner", f"[GP] cmd_stop：中止任務 {mission}"),
+                      (0.2, "warn", "safety_motion_controller", gate("ESTOP_LATCHED", True, ["ESTOP_LATCHED", "NO_CMD_VEL_RAW"], "EMERGENCY_STOP", 0.0))])
+
+
+def estop_reset(r, robot, t, station, released):
+    """急停鈕放開（reaction 回到 NONE，閂鎖照舊），released 秒後現場復位（/system/safety_reset，safety_motion_controller.py:330-356）：閂鎖解除、安全控制回到
+    NORMAL；暫停中的任務不會自己走，TaskAgent 等現場人員下繼續指令（task_agent.py:564-574）。第 0 秒是復位的那一刻。"""
+    say(r, robot, t, [(-released, "warn", "safety_motion_controller", gate("ESTOP_LATCHED", True, ["ESTOP_LATCHED", "NO_CMD_VEL_RAW"], "NONE", 0.0)),
+                      (0.0, "info", "safety_motion_controller", "event=GATE_RESET_ACCEPTED source=field_operator"),
+                      (0.01, "info", "safety_motion_controller", gate("NORMAL", False, ["NO_CMD_VEL_RAW"], "NONE", 1.0)),
+                      (0.05, "info", "task_agent", ta_safety("ESTOP", "NORMAL", "NORMAL", 1.0, ["NO_CMD_VEL_RAW"], "NONE", "SUSPENDED")),
+                      (0.06, "info", "task_agent", f"⏯️ [safety] ESTOP 解除；任務暫停中（續行點 PATH，目標 {station}），等現場人員下繼續指令（/task_agent/resume）"),
+                      (0.1, "info", "RobotStateBroadcaster", "🛡️ safety_mode → NORMAL")])
+
+
+def resume(r, robot, t, station):
+    """現場人員下繼續指令（/task_agent/resume，task_agent.py:1043-1063）：從續行點重新算路、續行；第 0 秒是 registry 記 RUNNING 的那一刻。"""
+    say(r, robot, t, [(-0.6, "info", "task_agent", f"▶️ [resume] 收到繼續指令（來源: field_operator），續行任務（續行點 PATH，目標 {station}）"),
+                      (-0.5, "info", "RobotStateBroadcaster", "⏸️ task_suspended → False")])
+
+
+def estop_no_resume(r, iid, t, robot, here, pkg, station, edge, reset_after, resume_at):
+    """急停復位之後沒有人下繼續指令（排查手冊的「停住：安全模式」會照它說成保護區有障礙物——原因其實是在等繼續指令）：robot 往 station 的路上被碰到
+    急停（estop），reset_after 秒後現場復位（estop_reset），可是沒有人下繼續指令（/task_agent/resume 只有現場用指令列送，網頁與調度系統沒有入口）；
+    任務暫停中 RobotStateBroadcaster 一直報 safety，registry 一直是 SAFETY，停著超過 10 秒 RM 判停滯（safety_stopped）。resume_at 時現場的人來下繼續指令，
+    繼續做完。回傳 (做完的時間, 站, 答案)。"""
+    _, start, rec = dispatch(r, t, robot, pkg, station, here)
+    stop = start + r.rng.uniform(16, 20)
+    mission = 40 + r.rng.randrange(1, 50)
+    estop(r, robot, stop, station, edge, mission)
+    r.status(stop, robot, "RUNNING", "SAFETY")
+    estop_reset(r, robot, stop + reset_after, station, 1.0)
+    stalled = stop + 10.4
+    r.ev(stalled, "warn", "resource_monitor", "RSM_STALLED", robot=robot, resource=edge, reason="safety_stopped")
+    resume(r, robot, resume_at, station)
+    r.status(resume_at, robot, "SAFETY", "RUNNING")
+    recovered(r, resume_at + 0.4, robot, edge, "safety_stopped", stalled)
+    end = arrive_done(r, resume_at + r.rng.uniform(18, 26), robot, rec)
+    over = {"occupancies": {robot: [{"robot_id": robot, "kind": "edge", "resource_id": edge, "edge_ids": [edge], "basis": "on_edge", "confirmed": True,
+                                     "since": r.wall(stop).timestamp()}]}}
+    return end, station, key(
+        iid, False, [robot], pkg, f"{robot} 停在路上很久，{pkg} 一直沒完成，原因是什麼？要怎麼處理？",
+        f"{robot} 在往 {station} 站的路上（{edge}）被按了急停（robot_{robot}.log：GATE_STATE_CHANGED mode=ESTOP_LATCHED reaction=EMERGENCY_STOP；🛑 急停閂鎖，"
+        f"暫停任務…續行點: PATH），{reset_after:.0f} 秒後現場復位了（GATE_RESET_ACCEPTED source=field_operator；⏯️ ESTOP 解除；任務暫停中，等現場人員下"
+        f"繼續指令（/task_agent/resume）），可是沒有人下繼續指令：急停暫停的任務復位之後不會自己走，機器人在暫停中一直報 safety（REG_ROBOT_STATUS "
+        f"RUNNING→SAFETY），停著超過 10 秒被判停滯（RSM_STALLED reason=safety_stopped）——不是保護區有障礙物",
+        [f"robot_{robot}.log：🛑 [safety] 急停閂鎖，暫停任務 (當前狀態: EXECUTING, 目標: {station}, 續行點: PATH)",
+         f"robot_{robot}.log：event=GATE_RESET_ACCEPTED source=field_operator",
+         f"robot_{robot}.log：⏯️ [safety] ESTOP 解除；任務暫停中（續行點 PATH，目標 {station}），等現場人員下繼續指令（/task_agent/resume）",
+         f"RSM_STALLED robot={robot} resource={edge} reason=safety_stopped"],
+        f"在 {robot} 上下繼續指令（/task_agent/resume，例如 ros2 topic pub --once /task_agent/resume std_msgs/msg/String \"{{data: field_operator}}\"），"
+        f"它會從續行點重新算路、繼續；網頁與調度系統沒有這個入口，要在車上下；之後急停復位時同時下繼續指令",
+        [["繼續指令", "resume", "續行"], ["急停", "ESTOP", "閂鎖", "復位", "暫停中"]],
+        [["resume", "繼續指令", "下繼續"]],
+        [{"file": f"robot_{robot}.log", "all": ["等現場人員下繼續指令"]}, {"file": f"robot_{robot}.log", "all": ["GATE_RESET_ACCEPTED"]},
+         {"file": f"robot_{robot}.log", "all": ["急停閂鎖", "暫停任務"]}],
+        ("RSM_STALLED", robot, stalled - 1, stalled + 1), over)
+
+
+def estop_blip(r, t, robot, here, pkg, station, edge):
+    """差一點的：被碰到急停，4 秒後復位、現場的人隨即下繼續指令——安全模式不到 10 秒，不判停滯。回傳 (做完的時間, 站, 差一點的紀錄)。"""
+    _, start, rec = dispatch(r, t, robot, pkg, station, here)
+    stop = start + r.rng.uniform(12, 16)
+    estop(r, robot, stop, station, edge, 40 + r.rng.randrange(1, 50))
+    r.status(stop, robot, "RUNNING", "SAFETY")
+    estop_reset(r, robot, stop + 4.0, station, 1.0)
+    resume(r, robot, stop + 6.3, station)
+    r.status(stop + 6.3, robot, "SAFETY", "RUNNING")
+    end = arrive_done(r, stop + 6.3 + r.rng.uniform(15, 20), robot, rec, work=5.0)
+    return end, station, {"what": f"{robot} 被碰到急停，4 秒後復位、隨即下繼續指令（安全模式 6 秒，不到停滯的 10 秒）", "at": r.wall(stop).isoformat()}
+
+
+def restore_failed(r, iid, robot, here, t, pkg, client, stations, down, crash, up):
+    """orchestrtor 的行程重新啟動時資料庫連不上（工作包接不回）：平台送來的 pkg（三站）做到第二站。down 時資料庫（PostgreSQL）停了：event_recorder
+    寫不進去、放回佇列（ERC_DB_LOST、ERC_DB_UNAVAILABLE，之後補寫），orchestrtor 的背景寫入寫不進去（ORC_STORE_FAILED；package_store.py:213-243）。
+    crash 時 orchestrtor 的行程結束了，launch 重新帶起（respawn），lifecycle manager 看到新的行程、帶到 active（RLM_RESPAWN_DETECTED、kind=recover；
+    lifecycle_manager_node.py:231-251）。「重新啟動時接回工作包」開著，可是行程啟動後第一次 configure 要從資料庫讀，連不上（ORC_RESTORE_FAILED
+    error=連不上資料庫：OperationalError；orchestrtor_node.py:176-210，package_store.py:105-114）：這一次不接回；同一個行程裡的軟重啟才從記憶體接回
+    （orchestrtor.md ORC-F58）。configure 時請 distribute 放掉上一次留下的（orchestrtor_restarted：已 confirm 的不動、保留放掉）；dispatch_api 看到
+    run_id 換了，把收下、還在執行的標成中止（API_WP_ABORTED detected_by=run_id；dispatch_api/ledger.py:373-388）。車上那一站照樣做完、回報，
+    orchestrtor 已經不認得（只有 ORC_TASK_FIN_RECEIVED、沒有 ORC_ITEM_DONE），第三站不會派。up 時資料庫回來（ERC_DB_CONNECTED、ORC_STORE_RECOVERED）。
+    回傳 (車做完第二站的時間、停的站, 答案)。"""
+    run = f"{r.rng.getrandbits(32):08x}"
+    r.ev(t, "info", "dispatch_api", "API_WP_ACCEPTED", package=pkg, client=client, stations=stations, loop_count=1)
+    r.ev(t + 0.05, "info", "orchestrtor", "ORC_PACKAGE_RECEIVED", package=pkg, stations=stations, loop=False, loop_count=None, task_type="regular",
+         task_level="normal", assign="")
+    plan = ((t + 2.6, r.rng.uniform(30, 38), 20.0), (None, r.rng.uniform(30, 36), None))      # 每一站：指派、路上幾秒、作業幾秒
+    at, done = here, None
+    for i, (assigned, travel, work) in enumerate(plan):
+        item, st = r.item_id(pkg, i, i + 1, run), stations[i]
+        assigned = assigned if assigned is not None else done + 3.0
+        if i:
+            r.ev(done + 0.4, "info", "orchestrtor", "ORC_ITEM_DONE", item=r.item_id(pkg, 0, 1, run), robot=robot, package=pkg, station=stations[0],
+                 index=f"1/{len(stations)}")
+        inc.receive(r, assigned - 2.0, item, pkg, st)
+        r.ev(assigned, "info", "distribute", "DST_TASK_ASSIGNED", task=item, robot=robot, mode="reserved" if i else "auto")
+        r.ev(assigned + 0.05, "info", "resource_monitor", "RSM_STATION_GRANTED", robot=robot, resource=st, item=item, waited_sec=0.0, reason="free")
+        inc.handshake(r, assigned + 1.0, item, robot, st)
+        if not i:
+            r.ev(assigned + 1.55, "info", "distribute", "DST_ROBOT_RESERVED", robot=robot, package=pkg, task=item)
+        start = assigned + 2.0
+        r.status(start, robot, "STANDBY", "RUNNING")
+        if at in inc.TYPES:
+            r.ev(start + 0.4, "info", "resource_monitor", "RSM_STATION_LEFT", robot=robot, resource=at, seconds=float(r.rng.randrange(20, 90)))
+        r.line(start + 0.2, "info", "task_agent", f"收到任務（task_id={item}），前往 {st}", robot=robot)
+        arrived = start + travel
+        r.ev(arrived, "info", "resource_monitor", "RSM_STATION_ARRIVED", robot=robot, resource=st, item=item)
+        r.status(arrived + 0.5, robot, "RUNNING", "STANDBY")
+        done = arrived + work if work is not None else crash + r.rng.uniform(35, 45)
+        r.line(arrived + 0.8, "info", "task_agent", f"到站 {st}（task_id={item}），開始站點作業", robot=robot)
+        r.ev(done, "info", "orchestrtor", "ORC_TASK_FIN_RECEIVED", task=item, robot=robot)
+        r.ev(done + 0.01, "info", "distribute", "DST_TASK_FIN", robot=robot, task=item)
+        r.ev(done + 0.02, "info", "distribute", "DST_ROBOT_RELEASED", robot=robot, task=item, reason="finished")
+        r.work.setdefault(robot, []).append({"item": item, "package": pkg, "station": st, "assigned": assigned, "confirmed": assigned + 1.5,
+                                             "running": start, "arrived": arrived, "done": done})
+        at = st
+    er, lm = "event_recorder", "rmf_lifecycle_manager"
+    r.ev(down + 0.4, "warn", er, "ERC_DB_LOST", err="OperationalError", detail="server closed the connection unexpectedly", backlog=r.rng.randrange(30, 60))
+    r.ev(down + 1.5, "warn", er, "ERC_DB_UNAVAILABLE", err="OperationalError",
+         detail='connection to server at "127.0.0.1", port 5432 failed: Connection refused', retry_sec=2.0)
+    first = t + 2.6 + plan[0][1] + 2.0 + 20.0 + 0.45          # 第一站做完：ORC_ITEM_DONE 與下一站的派出要寫進資料庫
+    r.ev(max(first, down) + 0.3, "warn", "orchestrtor", "ORC_STORE_FAILED", error="寫不進工作包：OperationalError", pending=1)
+    r.ev(crash + 0.8, "warn", lm, "RLM_NODE_UNHEALTHY", node="orchestrtor", problem="unresponsive", state=None, pid=None)
+    back = crash + 3.1                                         # launch 2 秒後重新帶起，下一輪監看看到新的行程
+    r.ev(back, "warn", lm, "RLM_RESPAWN_DETECTED", node="orchestrtor", old_pid=4127, pid=5318)
+    r.ev(back + 0.01, "info", lm, "RLM_SEQUENCE_STARTED", kind="recover", nodes=["orchestrtor"], mode=None, reason="respawn detected")
+    r.ev(back + 0.35, "info", "orchestrtor", "ORC_STARTED", robots=list(inc.ROBOTS))
+    r.ev(back + 0.36, "warn", "orchestrtor", "ORC_RESTORE_FAILED", error="連不上資料庫：OperationalError")
+    r.ev(back + 0.38, "info", "orchestrtor", "ORC_RELEASE_SENT", package="", item="", reason="orchestrtor_restarted")
+    r.ev(back + 0.40, "info", "distribute", "DST_RELEASE_RECEIVED", package="", item="", reason="orchestrtor_restarted")
+    r.ev(back + 0.41, "info", "distribute", "DST_RESERVATION_RELEASED", robot=robot, package=pkg, reason="orchestrtor_restarted")
+    r.ev(back + 0.42, "info", lm, "RLM_TRANSITION", node="orchestrtor", transition="configure", result="ok", took_ms=402)
+    r.ev(back + 0.46, "info", lm, "RLM_TRANSITION", node="orchestrtor", transition="activate", result="ok", took_ms=37)
+    r.ev(back + 0.47, "info", lm, "RLM_NODE_DONE", node="orchestrtor", ok=True, outcome="active", detail="", state="active", respawned=False, took_ms=455)
+    r.ev(back + 0.48, "info", lm, "RLM_SEQUENCE_DONE", kind="recover", ok=["orchestrtor"], failed=[], took_ms=467)
+    r.ev(back + 1.6, "warn", "orchestrtor", "ORC_STORE_FAILED", error="連不上資料庫：OperationalError", pending=0)
+    aborted = back + 2.3
+    r.ev(aborted, "warn", "dispatch_api", "API_WP_ABORTED", package=pkg, client=client, detected_by="run_id")
+    r.ev(up + 0.5, "info", er, "ERC_DB_CONNECTED", applied="", backlog=r.rng.randrange(1500, 2500), dropped=0, target="rmf@127.0.0.1:5432/rmf")
+    r.ev(up + 1.2, "info", "orchestrtor", "ORC_STORE_RECOVERED", written=1)
+    hm = lambda x: r.wall(x).strftime("%H:%M")
+    return (done + 0.6, stations[1]), key(
+        iid, False, [], pkg, f"平台送來的 {pkg} 做到一半被標成中止，為什麼？要怎麼處理？",
+        f"{hm(back)} orchestrtor 的行程重新啟動了（行程結束、launch 重新帶起，lifecycle manager 帶回 active：RLM_RESPAWN_DETECTED node=orchestrtor、"
+        f"RLM_SEQUENCE_STARTED kind=recover）；這時資料庫（PostgreSQL）連不上——{hm(down)} 起就斷了（ERC_DB_LOST、ORC_STORE_FAILED 寫不進工作包）——"
+        f"新的行程第一次 configure 讀不到存起來的工作包（ORC_RESTORE_FAILED error=連不上資料庫：OperationalError），沒有接回；dispatch_api 看到 orchestrtor "
+        f"的 run_id 換了，把 {pkg} 標成中止（API_WP_ABORTED detected_by=run_id）。「重新啟動時接回工作包」是開著的（沒有 ORC_RESTORE_OFF），接不回是因為資料庫"
+        f"連不上；{robot} 手上那一站照樣做完，但 orchestrtor 已經不認得，第 3 站不會派",
+        [f"ORC_RESTORE_FAILED error=連不上資料庫：OperationalError", "ORC_STORE_FAILED error=寫不進工作包：OperationalError", "ERC_DB_LOST err=OperationalError",
+         "RLM_RESPAWN_DETECTED node=orchestrtor", f"API_WP_ABORTED package={pkg} … detected_by=run_id"],
+        f"等資料庫恢復（看到 ERC_DB_CONNECTED、ORC_STORE_RECOVERED），再請平台從還沒做的第 3 站（{stations[2]}）重新送 {pkg}；資料庫斷線時不要重新啟動 "
+        f"orchestrtor（重新啟動前先確認資料庫連得上），也查資料庫為什麼停了",
+        [["資料庫", "PostgreSQL", "postgres", "DB"], ["連不上", "讀不到", "斷線", "斷了", "RESTORE_FAILED", "沒有接回", "接不回", "沒接回"],
+         ["orchestrtor", "orchestrator"]],
+        [["重新送", "重送", "再送", "重新派"]],
+        [{"file": "*", "all": ["ORC_RESTORE_FAILED"]}, {"file": "*", "all": ["ORC_STORE_FAILED"]}, {"file": "*", "all": ["ERC_DB_LOST"]}],
+        ("API_WP_ABORTED", pkg, aborted - 1, aborted + 1))
+
+
+def map_reload(r, at, refused):
+    """地圖換成新版之後，現場在 at（{車: 秒}）的時候請每台車的 GlobalPlanner 重新讀站點檔（~/reload_map，GlobalPlannerNode.py:447-485）：閒著的換掉路網、
+    重發 /map_version（:497-514）；refused 那台在跑任務，拒絕（任務進行中：任務結束後再重新讀站點檔），GlobalPlanner 不會自己再讀。"""
+    for robot, t in sorted(at.items()):
+        if robot == refused:
+            r.line(t, "warn", "GlobalPlanner", "[GP] 重新讀站點檔：任務進行中：任務結束後再重新讀站點檔", robot=robot)
+            continue
+        say(r, robot, t, [(0.0, "info", "GlobalPlanner", "[GP] 拓撲圖已發布：58 節點，64 邊"),
+                          (0.01, "info", "GlobalPlanner", "[GP] /station_list：24 個站點"),
+                          (0.02, "info", "GlobalPlanner", "[GP] /map_version：Plant3 v8，3f9c0a7d21be"),
+                          (0.03, "info", "GlobalPlanner", "[GP] 重新讀站點檔：已重新讀 Plant3.geojson：24 個站點（原本 24 個）")])
+
+
+def idle_at(r, robot, lo, hi):
+    """robot 在 [lo, hi] 之間第一個連續 5 秒沒有在跑（registry 不是 RUNNING）的時間；都在跑時 None。"""
+    marks = [(t, nxt) for t, rb, _, nxt in sorted(r.changes) if rb == robot]
+    run = lambda x: next((nxt for t, nxt in reversed(marks) if t <= x), "STANDBY") == "RUNNING"
+    return next((x for x in (lo + 0.5 * k for k in range(int((hi - lo) * 2) + 1))
+                 if not any(run(x + d) for d in (0.0, 1.0, 2.0, 3.0, 4.0, 5.0))), None)
+
+
+def robot_map_old(r, iid, t, robot, here, pkg, station, mission, dist, refused_at):
+    """機器人的地圖比調度系統的舊：地圖換成 Plant3 v8（18 站移了位置）之後，robot 的 GlobalPlanner 在 refused_at 拒絕重新讀站點檔（那時在跑任務，
+    map_reload），一直用舊版。這一趟派它去 station：TaskAgent 照名稱解析站點、GlobalPlanner 照舊版的座標開過去、回報到站（✅ 任務完成）、回報完成，
+    orchestrtor 照樣記做完；實際離調度系統（新版）的那一點有 dist m，超過回報可信的 report_max_m（1 m）——RM 不相信它回報的點與路段（_believable，
+    resource_ledger.py:772-803），離每一點都超過 near_radius_m，判定位不到（RSM_UNLOCATED，:837-853；在 estimate_max_m 3 m 內，推估佔用那一點，
+    :930-944）；持有 station 使用權的那一筆沒到站就不見了（RSM_GRANT_DROPPED reason=withdrawn）。回傳 (做完的時間, 答案)。"""
+    item, start, rec = dispatch(r, t, robot, pkg, station, here)
+    arrived = start + r.rng.uniform(30, 38)
+    say(r, robot, start, [(0.25, "info", "GlobalPlanner", f"[GP] 收到路徑請求 mission={mission} goal_node={station} goal_xy=(None,None) yaw=90.0°")])
+    say(r, robot, arrived, [(-0.05, "info", "GlobalPlanner", f"[GP] 任務 {mission} 全段完成"),
+                            (0.0, "info", "task_agent", f"✅ 任務完成，到達站點 {station}"),
+                            (0.01, "info", "task_agent", f"📮 已回報任務執行完成: task_id={item}"),
+                            (0.02, "info", "RobotStateBroadcaster", "🔄 sequence.state → standby")])
+    r.status(arrived + 0.5, robot, "RUNNING", "STANDBY")
+    rec["arrived"], done = arrived, arrived + 0.1
+    r.ev(done, "info", "orchestrtor", "ORC_TASK_FIN_RECEIVED", task=item, robot=robot)
+    r.ev(done + 0.01, "info", "distribute", "DST_TASK_FIN", robot=robot, task=item)
+    r.ev(done + 0.02, "info", "distribute", "DST_ROBOT_RELEASED", robot=robot, task=item, reason="finished")
+    r.ev(done + 0.4, "info", "orchestrtor", "ORC_ITEM_DONE", item=item, robot=robot, package=pkg, station=station, index="1/1")
+    r.ev(done + 0.41, "info", "orchestrtor", "ORC_PACKAGE_DONE", package=pkg, iterations=1)
+    rec["done"] = done
+    unloc = arrived + 1.2
+    r.ev(unloc, "warn", "resource_monitor", "RSM_UNLOCATED", robot=robot, nearest=station, distance_m=dist)
+    r.ev(unloc + 0.05, "info", "resource_monitor", "RSM_GRANT_DROPPED", robot=robot, resource=station, item=item, reason="withdrawn")
+    over = {"robots": {robot: {"activity": "idle"}}, "stations": {station: {"occupants": [], "users": []}},
+            "occupancies": {robot: [{"robot_id": robot, "kind": "node", "resource_id": station, "edge_ids": [], "basis": "estimated", "confirmed": False,
+                                     "since": r.wall(unloc).timestamp()}]}}
+    hm = r.wall(refused_at).strftime("%H:%M")
+    return done + 0.6, key(
+        iid, False, [robot], pkg, f"{robot} 剛做完到 {station} 的 {pkg}，調度系統說它定位不到，為什麼？要怎麼處理？",
+        f"{robot} 的導航地圖還是舊版：地圖換成 Plant3 v8（{station} 站移了位置）之後，{hm} 現場請每台車重新讀站點檔，別台都讀到 v8"
+        f"（[GP] /map_version：Plant3 v8），{robot} 那時在跑工作包，GlobalPlanner 拒絕（robot_{robot}.log：[GP] 重新讀站點檔：任務進行中：任務結束後再重新讀"
+        f"站點檔），之後沒有再讀，一直用舊的路網；這一趟它照舊版 {station} 的位置開過去、回報到站（✅ 任務完成，到達站點 {station}），實際離調度系統（新版）"
+        f"的 {station} 有 {dist} m，超過回報可信的 1 m（report_max_m），RM 不相信它的回報，判定位不到（RSM_UNLOCATED nearest={station} distance_m={dist}），"
+        f"也沒看到它到站（RSM_GRANT_DROPPED reason=withdrawn）",
+        [f"robot_{robot}.log：[GP] 重新讀站點檔：任務進行中：任務結束後再重新讀站點檔", "別台的 log：[GP] /map_version：Plant3 v8",
+         f"robot_{robot}.log：✅ 任務完成，到達站點 {station}", f"RSM_UNLOCATED robot={robot} nearest={station} distance_m={dist}",
+         f"RSM_GRANT_DROPPED robot={robot} resource={station} … reason=withdrawn"],
+        f"趁 {robot} 閒著叫它重新讀站點檔（/{robot}/GlobalPlanner/reload_map，確認 log 寫 /map_version：Plant3 v8），再把它開到新的 {station} 或最近的點；"
+        f"確認 {station} 那一站的作業有沒有真的做到；之後換地圖時確認每一台都讀到新版",
+        [["地圖", "站點檔", "map", "路網"], ["舊", "沒更新", "沒有更新", "沒讀", "沒有讀", "版本", "v7", "v8", "拒絕", "任務進行中"]],
+        [["重新讀", "reload", "更新地圖", "換成新", "v8"]],
+        [{"file": f"robot_{robot}.log", "all": ["重新讀站點檔", "任務進行中"]}],
+        ("RSM_UNLOCATED", robot, unloc - 1, unloc + 1), over)
+
+
+# ================================================================ 五班
 def shift_a():
     """班 A（12-14 早上）：tb3 安全停止、tb2 被停著的 tb5 擋住、tb4 離線（一件事碰到好幾條觸發）、候選的車都在充電、tb3 隔約 30 分鐘又安全停止
     （同一台、同一種：重新計時）；差一點的：tb2 8 秒就解除的安全停止、tb1 在站外等 tb4 開走（不到綁站的 60 秒）就拿到核准。"""
@@ -1087,7 +1795,167 @@ def shift_c():
     return r, keys, near
 
 
-SHIFTS = [("shift_a", shift_a), ("shift_b", shift_b), ("shift_c", shift_c)]
+def shift_d():
+    """班 D（12-17 早上；沒看過的原因，這一批都不調：holdout 不用分）：tb5 在這一班開始前就在 13 站故障、關機推走送修，離線的保守佔用沒有人清掉。
+    D1 tb1 經過被移動過的貨架、定位跟地圖對不上，安全暫停（手冊查得到的那一種）；D2 有人在系統參數頁把每次排程最多處理幾個衝突改成 6，tb2、tb3 的衝突
+    排不完、停車告警把兩台停住；D3 tb2 要去的 13 站被離線的 tb5 保守佔用（只按了 BLOCKED 已處理），在站外等太久；D4 有人用 tb1 自己的 Dashboard
+    自由導航開到路網外，定位不到；D5 tb4 去 31 充電，充電樁沒有輸出，對樁之後等不到開始充電、回報 fail（手冊會說成車的故障）。
+    差一點的：tb4 經過貨架附近時定位短暫不能用 5 秒；上限改小之後第一次衝突比較多的重排（5 個）還排得完。背景的工作包從 WP_D100 起編。"""
+    r = inc.Run(datetime(2026, 12, 17, 9, 0, 0, tzinfo=inc.TZ), 3401)
+    r.offline = {"tb5": {"at": "13", "since": -2580.0}}
+    keys, near = [], []
+    r.reserved = [("13", 0.0, END + 1), ("16", 230.0, 620.0), ("17", 420.0, 560.0), ("18", 590.0, 760.0), ("11", 670.0, 1000.0),
+                  ("15", 680.0, 1000.0)]   # 出事的那幾件要用的站（13 整班被 tb5 保守佔用）
+    floor = Floor(r, inc.names("D", 100), {"tb1": ("21", 0.0), "tb2": ("22", 6.0), "tb3": ("23", 11.0), "tb4": ("11", 3.0)})
+    floor.hold.update({"tb1": 230.0, "tb4": 420.0, "tb2": 600.0, "tb3": 676.0})
+    # D1：tb1 經過被移動過的貨架，定位跟地圖對不上，安全暫停約 3 分半
+    floor.run(230.0)
+    end1, here1, k = scan_mismatch(r, "D1_scan_mismatch", 230.0, "tb1", floor.take("tb1", 230.0), "WP_D21", "16", "5->6", 215.0)
+    keys.append(k)
+    floor.give("tb1", end1, here1, hold=600.0)
+    # 差一點的：tb4 經過同一帶，定位短暫不能用 5 秒
+    floor.run(420.0)
+    end4, here4, blip = pause_blip(r, 420.0, "tb4", floor.take("tb4", 420.0), "WP_D25", "17", 5.0)
+    near.append(blip)
+    floor.give("tb4", end4, here4, hold=600.0)
+    # D2：上限被改成 6；tb2 在 18 作業完出發時跟往 11 的 tb3 排不開（這段時間 tb1、tb4 沒有工作、停著）
+    floor.run(600.0)
+    h1, h4 = floor.take("tb1", 600.0), floor.take("tb4", 600.0)
+    _, start2, rec2 = dispatch(r, 600.0, "tb2", "WP_D31", "18", floor.take("tb2", 600.0))
+    left2 = arrive_done(r, start2 + r.rng.uniform(30, 36), "tb2", rec2, work=48.0)
+    floor.run(676.0)
+    _, _, rec3 = dispatch(r, 676.0, "tb3", "WP_D35", "11", floor.take("tb3", 676.0))
+    _, go2, rec2b = dispatch(r, max(left2, 696.0), "tb2", "WP_D33", "15", "")       # 停在 18 等放行：放行之後才離站
+    places = {"tb2": ("18", "St_18", "18->40"), "tb3": ("4->10", "Eg_4_to_10", "4->10")}
+    released, extra, script, note, k = capped_hold(r, "D2_capped_hold", ("tb2", "tb3"), 380.0, go2, 905.0, places)
+    keys.append(k)
+    r.ev(released + 2.0, "info", "resource_monitor", "RSM_STATION_LEFT", robot="tb2", resource="18", seconds=round(released + 2.0 - rec2["arrived"], 1))
+    end2 = arrive_done(r, released + r.rng.uniform(25, 32), "tb2", rec2b)
+    end3 = arrive_done(r, released + r.rng.uniform(18, 24), "tb3", rec3)
+    floor.give("tb1", released, h1, hold=1600.0)
+    floor.give("tb4", released, h4, hold=1990.0)
+    floor.give("tb2", end2, "15", hold=1330.0)
+    floor.give("tb3", end3, "11")
+    # D3：tb2 的工作包要去 13，被離線的 tb5 保守佔用；09:04 有人按了 tb5 的 BLOCKED 已處理，09:28 才清掉保守佔用
+    floor.run(1330.0)
+    end2, waiting, k = offline_occupancy(r, "D3_offline_occupancy", 1330.0, "tb2", floor.take("tb2", 1330.0), "WP_D41", "13", "tb5", 252.0, 1715.0)
+    keys.append(k)
+    floor.give("tb2", end2, "13")
+    # D4：有人用 tb1 自己的 Dashboard 自由導航，開到路網外（之後沒回來）
+    floor.run(1600.0)
+    no_plan, off, k = free_nav(r, "D4_free_nav", 1600.0, "tb1", floor.take("tb1", 1600.0), (24.3, -6.1, 90.0), "22", 4.6, r.rng.uniform(42, 48))
+    keys.append(k)
+    floor.give("tb1", END, "路網外")
+    # D5：tb4 電量低去 31 充電，31 的充電樁沒有輸出
+    floor.run(1990.0)
+    _, k = charger_no_power(r, "D5_charger_no_power", 1990.0, "tb4", floor.take("tb4", 1990.0), "31", 29)
+    keys.append(k)
+    floor.give("tb4", END, "31")
+    floor.run(END)
+    overlay(keys, [waiting])
+    inc.finish(r, extra=extra, script=script, no_plan={"tb1": no_plan}, gone={"tb1": off})
+    if note["near"] is None:
+        raise RuntimeError("shift_d：上限改小之後沒有兩台一起跑的重排（差一點的那一次）")
+    near.append({"what": "排程每次最多處理幾個衝突改成 6 之後，第一次衝突比較多的重排（5 個）還在上限之內，排完了（capped=false）",
+                 "at": r.wall(note["near"]).isoformat()})
+    return r, keys, sorted(near, key=lambda x: x["at"])
+
+
+def shift_e():
+    """班 E（12-18 早上；沒看過的原因，這一批都不調：holdout 不用分）：E1 tb5 去 32 充電，32 的對樁標記被遮住，對樁失敗（手冊查得到的那一種）；
+    09:06 地圖換成 Plant3 v8（18 站移了位置），現場請每台車重新讀站點檔，tb2 在跑任務、GlobalPlanner 拒絕；09:09 管理者把 32 指定給 tb1；
+    E2 tb4 電量低，32 空著卻不能用、31 有 tb5 在充；E3 tb3 被碰到急停，復位了卻沒有人下繼續指令（手冊會說成保護區有障礙物）；E4 平台的工作包做到一半，
+    資料庫停了的時候 orchestrtor 的行程重新啟動，接不回、被標成中止；E5 tb2 照舊版地圖開到 18，定位不到。差一點的：tb4 被碰到急停，復位後隨即下繼續
+    指令（安全模式 6 秒）。背景的工作包從 WP_E100 起編。"""
+    r = inc.Run(datetime(2026, 12, 18, 9, 0, 0, tzinfo=inc.TZ), 3501)
+    keys, near = [], []
+    r.reserved = [("32", 240.0, 700.0), ("16", 360.0, 520.0), ("17", 570.0, 700.0), ("31", 640.0, END + 1), ("13", 940.0, 1400.0),
+                  ("12", 1430.0, 1520.0), ("16", 1490.0, 1680.0), ("18", 1840.0, END + 1)]   # 出事的那幾件要用的站
+    floor = Floor(r, inc.names("E", 100), {"tb1": ("21", 0.0), "tb2": ("22", 5.0), "tb3": ("23", 9.0), "tb4": ("24", 13.0), "tb5": ("11", 2.0)})
+    floor.hold.update({"tb5": 250.0, "tb2": 370.0, "tb4": 580.0, "tb3": 950.0, "tb1": 1440.0})
+    # E1：tb5 電量低去 32 充電，32 的對樁標記被遮住（09:10 現場清掉、復位）
+    floor.run(250.0)
+    failed5, k = dock_marker(r, "E1_dock_marker", 250.0, "tb5", floor.take("tb5", 250.0), "32", 29)
+    keys.append(k)
+    old = r.work["tb5"][-1]["package"]
+    # 換地圖：tb2 在跑往 16 的工作包時現場請每台車重新讀站點檔
+    floor.run(370.0)
+    _, start2, rec2 = dispatch(r, 370.0, "tb2", "WP_E21", "16", floor.take("tb2", 370.0))
+    floor.give("tb2", arrive_done(r, start2 + r.rng.uniform(48, 56), "tb2", rec2), "16", hold=2030.0)
+    floor.run(580.0)
+    reload_at = {"tb2": start2 + 22.0}
+    for rb, lo in (("tb1", 380.0), ("tb3", 395.0), ("tb4", 410.0), ("tb5", 425.0)):
+        reload_at[rb] = idle_at(r, rb, lo, lo + 150.0)
+        if reload_at[rb] is None:
+            raise RuntimeError(f"shift_e：{rb} 在 {lo:.0f}～{lo + 150:.0f} 秒一直在跑，找不到重新讀站點檔的時間")
+    map_reload(r, reload_at, "tb2")
+    # 差一點的：tb4 往 17 的路上被碰到急停，4 秒後復位、隨即下繼續指令
+    end4, here4, blip = estop_blip(r, 580.0, "tb4", floor.take("tb4", 580.0), "WP_E31", "17", "6->7")
+    near.append(blip)
+    floor.give("tb4", end4, here4, hold=880.0)
+    # tb5 復位（現場清掉 32 的遮蓋物、下 /cmd_stop），取消留著的去充電；32 已經指定給 tb1，RM 請 tb5 去 31 充電
+    reset = 650.0
+    r.line(reset - 0.3, "info", "RobotStateBroadcaster", "🛑 收到 /cmd_stop：清除 station_sequence，sequence.state → standby", robot="tb5")
+    r.status(reset, "tb5", "FAIL", "STANDBY")
+    recovered(r, reset + 0.6, "tb5", "32", "fail", failed5 + 0.5)
+    r.ev(reset + 4.0, "info", "fastapi_resource_bridge", "WEB_PACKAGE_CANCEL", package=old)
+    r.ev(reset + 4.05, "info", "orchestrtor", "ORC_PACKAGE_CANCELLED", package=old)
+    r.line(reset + 15.0, "info", "battery_monitor", "電量 27%", robot="tb5")
+    on5, _ = dock_trip(r, reset + 16.0, "tb5", "32", "31", 27, r.rng.uniform(26, 32), "charge")
+    r.line(on5 + 0.8, "info", "charger", "到站 31，開始充電（電量 27%）", robot="tb5")
+    resume5 = charging(r, "tb5", "31", 27, on5, END)
+    # E2：tb4 閒著、電量掉到 29%；32 指定給 tb1（09:09），31 有 tb5 在充
+    floor.run(880.0)
+    h4 = floor.take("tb4", 880.0)
+    keys.append(fixed_charger(r, "E2_fixed_charger", "tb4", h4, 899.5, "tb1", "32", "tb5", "31", 540.0))
+    # tb5 充到 80% 接到工作離開 31，tb4 才挑到 31
+    _, left5, rec5 = dispatch(r, resume5 + 4.0, "tb5", "WP_E51", floor.park(resume5 + 4.0, "tb5"), "31")
+    floor.give("tb5", arrive_done(r, left5 + r.rng.uniform(28, 36), "tb5", rec5, work=3.0), rec5["station"])
+    r.line(left5 - 8.0, "info", "battery_monitor", "電量 26%", robot="tb4")
+    on4, _ = dock_trip(r, left5 + 5.0, "tb4", h4, "31", 26, r.rng.uniform(30, 38), "charge")
+    resume4 = charging(r, "tb4", "31", 26, on4, END - 60.0)
+    if resume4 is None:
+        floor.give("tb4", END, "31")
+    else:                                                        # 充到 80% 接到工作、離開 31
+        _, left4, rec4 = dispatch(r, resume4 + 4.0, "tb4", "WP_E91", floor.park(resume4 + 4.0, "tb4"), "31")
+        floor.give("tb4", arrive_done(r, left4 + r.rng.uniform(25, 32), "tb4", rec4, work=3.0), rec4["station"])
+    charged = [(on5, left5, {"robots": {"tb5": {"is_charging": True}}}), (on4, left4 if resume4 else END + 1, {"robots": {"tb4": {"is_charging": True}}})]
+    # E3：tb3 被碰到急停，復位了沒有人下繼續指令，約 5 分半後現場的人來下
+    floor.run(950.0)
+    end3, here3, k = estop_no_resume(r, "E3_estop_no_resume", 950.0, "tb3", floor.take("tb3", 950.0), "WP_E41", "13", STALL_EDGE, 4.0, 1300.0)
+    keys.append(k)
+    floor.give("tb3", end3, here3, hold=1840.0)
+    # E4：平台的工作包做到第二站，資料庫停了（09:24:55），09:26 orchestrtor 的行程重新啟動，09:30:50 資料庫回來。接不回的是行程裡全部的工作包：
+    # 別的車那時候沒有做到一半的工作包（重新啟動前 20 秒起不排新的，重新啟動之後才接著排）
+    crash = 1560.0
+    for rb in ("tb2", "tb3", "tb5"):
+        floor.hold[rb] = min(floor.hold[rb], crash - 20.0)
+    floor.run(1440.0)
+    (end1, here1), k = restore_failed(r, "E4_restore_failed", "tb1", floor.take("tb1", 1440.0), 1440.0, "WP_E61", "platform_a", ["12", "16", "14"],
+                                      1495.0, crash, 1850.0)
+    keys.append(k)
+    floor.give("tb1", end1, here1)
+    for rb, hold in (("tb2", 2030.0), ("tb3", 1840.0), ("tb5", END)):
+        floor.free[rb], floor.hold[rb] = max(floor.free[rb], crash + 8.0), hold
+    # 讀到新版地圖的 tb3 照常去 18、到站；之後開去待命位
+    floor.run(1840.0)
+    _, start3, rec3 = dispatch(r, 1840.0, "tb3", "WP_E71", "18", floor.take("tb3", 1840.0))
+    t3 = arrive_done(r, start3 + r.rng.uniform(30, 36), "tb3", rec3, work=12.0)
+    p3 = floor.park(t3, "tb3")
+    _, left3, rec_p = dispatch(r, t3 + 1.0, "tb3", "WP_E73", p3, "18")
+    floor.give("tb3", arrive_done(r, left3 + r.rng.uniform(25, 32), "tb3", rec_p, work=3.0), p3)
+    # E5：tb2 還是舊版地圖，開到舊的 18 的位置回報到站，定位不到（之後沒處理）
+    floor.run(2030.0)
+    _, k = robot_map_old(r, "E5_robot_map_old", 2030.0, "tb2", floor.take("tb2", 2030.0), "WP_E81", "18", 57, 2.41, reload_at["tb2"])
+    keys.append(k)
+    floor.give("tb2", END, "路網外")
+    floor.run(END)
+    overlay(keys, charged)
+    inc.finish(r)
+    return r, keys, near
+
+
+SHIFTS = [("shift_a", shift_a), ("shift_b", shift_b), ("shift_c", shift_c), ("shift_d", shift_d), ("shift_e", shift_e)]
 
 
 # ================================================================ 寫出來

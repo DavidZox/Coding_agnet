@@ -91,6 +91,10 @@ class Run:
         self.sim_ms = 1_200_000 + self.rng.randrange(0, 600_000)
         self.snapshot_at = None     # 秒 → 那時候的 GET /api/resources；沒給照 snapshot 算（資源監控卡住、有車從沒上線的那幾件自己給）
         self.zones = []             # 交通管制區（拓譜圖的 traffic_zone）：[{area_id, name, capacity, node_ids, edge_ids}]；快照的 areas 照佔用算裡面的車
+        # 這段紀錄開始之前就離線的車（演練第四班）：{機器人: {"at": 最後的點, "since": 秒（負的）, "acked": 網頁按 BLOCKED 已處理的秒,
+        # "cleared": 網頁清掉保守佔用的秒}}；紀錄裡沒有它的狀態變化，快照照 RM 的保守佔用寫（resource_ledger.py 的 _occupy），重排的請求照
+        # 停著的車帶它，清掉之後不帶
+        self.offline = {}
 
     def at(self, t):
         return self.base + int(round(t * 1e9)) + self.rng.randrange(1_000, 400_000)    # 同一刻的事件差幾十到幾百微秒
@@ -230,7 +234,7 @@ def charge_trip(r, t, robot, here, charger, pct, travel):
 
 
 # ================================================================ 重排（supervisor → predictor → scheduler → adapter）
-def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), script=None):
+def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), script=None, no_plan=None, gone=None):
     """照時間處理 registry 的狀態變化：記 REG_ROBOT_STATUS（離線記 REG_ROBOT_OFFLINE），/fleet_states（在線、running 的車）變了就重排。
     每一次請求帶停著的車（static）：不在這次車隊裡的車——線上待命的，離線的也算（RM 照最後的位置保守佔用，這裡沒有人清掉；2fc5e44e 的
     supervisor.md 3.12 節、resource_monitor.md RSM-F32）。請求的編號接著 r.n_req 照時間數；每一次請求都有 predictor 的計畫，地圖讀得到時也有 scheduler 的。
@@ -245,8 +249,23 @@ def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), scri
     SUP_PREDICT_REQUEST 寫這個 reason（時間跟組成改變的一樣：秒 + 0.601、+ 0.603），請求的編號照時間跟組成改變的一起數。
     script(秒, 這一次的車隊, 請求的編號) → (records, fixed, 排解的衝突數, speeds)：地圖讀得到時每一次重排由那一件決定的事件——records＝[(秒, 等級, node,
     代碼, 欄位)]（例：對向排不開、L3 待避、adapter 的停靠點），fixed＝這一次不給隨機的衝突、重排不改限速的車，speeds＝{車: (pct, edge, limit_mps, stop)}
-    這一次 adapter 送的限速（prev 照上一次送的）。"""
-    blocked, unknown = blocked or {}, unknown or {}
+    這一次 adapter 送的限速（prev 照上一次送的）；可以多回第五項 capped（True：scheduler 處理到每次排程最多處理幾個衝突的上限，
+    SCH_PLAN_PUBLISHED 寫 capped=true）。
+    no_plan＝{機器人: (從, 到)}：這一段它在車隊裡、計畫是空的（自由導航開到路網外：序列裡沒有路網的站，predictor 的計畫是 []）——跟 unknown 一樣
+    不參加隨機的衝突、不改限速、保底速度不結束，但沒有 PRD_UNKNOWN_STATION；adapter 已經在用保底速度（離開車隊的 left）時不再記。
+    gone＝{機器人: (從, 到)}：這一段它停在路網外、RM 沒有它的佔用（定位不到、離最近的點太遠不推估），請求的 static 不帶它。
+    r.offline 裡的車（這段紀錄開始前就離線）照停著的車帶進請求，網頁清掉保守佔用之後不帶。"""
+    blocked, unknown, no_plan, gone = blocked or {}, unknown or {}, no_plan or {}, gone or {}
+
+    def empty(rb, t):
+        """這一次重排它的計畫是空的：目標站不在地圖上（unknown），或在 no_plan 的那一段。"""
+        return rb in unknown or no_plan.get(rb, (1e18, 0.0))[0] <= t < no_plan.get(rb, (1e18, 0.0))[1]
+
+    def parked(t):
+        """這一次請求帶的停著的車：不在車隊裡的（線上待命的，離線的也算），從沒上線的、清掉保守佔用的離線車、停在路網外的不算。"""
+        return [rb for rb in ROBOTS if rb not in running and rb not in unseen and r.offline.get(rb, {}).get("cleared", 1e18) > t
+                and not gone.get(rb, (1e18, 0.0))[0] <= t < gone.get(rb, (1e18, 0.0))[1]]
+
     running, speed, fallback, warned, sup = set(), {}, {}, set(), "MONITORING"      # warned：記過 PRD_UNKNOWN_STATION 的（車, 站）
     end, last = (max(row[0] for row in r.rows) - r.base) / 1e9 if r.rows else 0.0, None
 
@@ -259,8 +278,7 @@ def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), scri
             r.n_req += 1
             now, req = sorted(running), f"{r.req_id}-{r.n_req}"
             r.ev(last - 0.01, "warn", "supervisor", "SUP_PLAN_WAIT_TIMEOUT", state="RESCHEDULE_TRIGGER", rounds=10)
-            r.ev(last, "info", "supervisor", "SUP_PREDICT_REQUEST", reason="retry", robots=now,
-                 static=[rb for rb in ROBOTS if rb not in running and rb not in unseen], request=req)
+            r.ev(last, "info", "supervisor", "SUP_PREDICT_REQUEST", reason="retry", robots=now, static=parked(last), request=req)
             r.ev(last + 0.03, "info", "predictor", "PRD_PLAN_PUBLISHED", robots=now, stamp_ms=r.sim_ms + int(last * 1000), request=req)
             r.ev(last + 0.04, "error", "scheduler", "SCH_MAP_ERROR", err="FileNotFoundError", detail=no_map["detail"])
 
@@ -283,7 +301,7 @@ def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), scri
             now = sorted(running)
             if now == before or not now:
                 continue
-        static = [rb for rb in ROBOTS if rb not in running and rb not in unseen]
+        static = parked(t)
         r.n_req += 1
         req = f"{r.req_id}-{r.n_req}"
         stamp = r.sim_ms + int(t * 1000)
@@ -316,22 +334,23 @@ def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), scri
                 warned.add((rb, unknown[rb]))
                 r.ev(t + 0.63, "warn", "predictor", "PRD_UNKNOWN_STATION", robot=rb, station=unknown[rb])
         r.ev(t + 0.65, "info", "predictor", "PRD_PLAN_PUBLISHED", robots=now, stamp_ms=stamp, request=req)
-        records, fixed, scripted, speeds = script(t, now, req) if script else ((), (), 0, {})
+        decided = script(t, now, req) if script else ((), (), 0, {})
+        records, fixed, scripted, speeds = decided[:4]
         for when, level, src, code, fields in records:
             r.ev(when, level, src, code, **fields)
         yielding = [rb for rb in now if blocked.get(rb, {}).get("from", 1e18) <= t < blocked.get(rb, {}).get("until", 1e18)]
         conflicts = [(rb, blocked[rb]["conflict"]["other"]) for rb in yielding]
         for rb in yielding:
             r.ev(t + 0.7, "info", "scheduler", "SCH_CONFLICT", robot=rb, **blocked[rb]["conflict"])
-        free = [rb for rb in now if rb not in yielding and rb not in unknown and rb not in fixed]   # 要讓停著的車、沒有計畫的車、那一件決定的車不參加隨機的衝突
+        free = [rb for rb in now if rb not in yielding and not empty(rb, t) and rb not in fixed]   # 要讓停著的車、沒有計畫的車、那一件決定的車不參加隨機的衝突
         if len(free) >= 2 and r.rng.random() < 0.45:
             for _ in range(r.rng.choice((1, 1, 2))):
                 a, b = r.rng.sample(free, 2)
                 conflicts.append((a, b))
                 r.ev(t + 0.7, "info", "scheduler", "SCH_CONFLICT", robot=a, resource=r.rng.choice(WORK), action=r.rng.choice(("L1", "L2", "L3")),
                      delay_ms=r.rng.randrange(800, 9000), kind=r.rng.choice(("same", "same", "head_on")), other=b)
-        r.ev(t + 0.72, "info", "scheduler", "SCH_PLAN_PUBLISHED", robots=now, conflicts=len(conflicts) + scripted, capped=False, stamp_ms=stamp,
-             request=req)
+        r.ev(t + 0.72, "info", "scheduler", "SCH_PLAN_PUBLISHED", robots=now, conflicts=len(conflicts) + scripted, capped=bool(decided[4:5] and decided[4]),
+             stamp_ms=stamp, request=req)
         r.ev(t + 0.75, "info", "supervisor", "SUP_STATE", prev="RESCHEDULE_TRIGGER", next="MONITORING", reason="plan")
         sup = "MONITORING"
         for rb in sorted(set(before) - set(now)):
@@ -339,12 +358,12 @@ def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), scri
                 fallback[rb] = "left"
                 r.ev(t + 0.8, "info", "adapter", "ADP_FALLBACK_START", robot=rb, reason="left", pct=50.0)
         for rb in now:
-            if rb in fallback and rb not in unknown:     # 回到車隊、有計畫：保底速度在這一次重排結束（那一件決定限速的車也一樣）
+            if rb in fallback and not empty(rb, t):     # 回到車隊、有計畫：保底速度在這一次重排結束（那一件決定限速的車也一樣）
                 r.ev(t + 0.79, "info", "adapter", "ADP_FALLBACK_END", robot=rb, reason=fallback.pop(rb))
                 speed.pop(rb, None)
             if rb in fixed:               # 那一件決定的限速（speeds）
                 continue
-            if rb in unknown:             # 計畫是空的：保底速度（已經在用時不再記）
+            if empty(rb, t):              # 計畫是空的：保底速度（已經在用時不再記）
                 if rb not in fallback:
                     fallback[rb] = "no_plan"
                     r.ev(t + 0.8, "info", "adapter", "ADP_FALLBACK_START", robot=rb, reason="no_plan", pct=50.0)
@@ -387,8 +406,10 @@ def _from_events(r, tq, robot):
 
 
 def snapshot(r, tq, robots=None, stations=None, items=None, occupancies=None):
-    """問的當下的回應：沒有另外指定的機器人照它的狀態變化與工作項算（在走＝moving、在站上有工作＝working、其他＝idle）。"""
-    state = {rb: "standby" for rb in ROBOTS}
+    """問的當下的回應：沒有另外指定的機器人照它的狀態變化與工作項算（在走＝moving、在站上有工作＝working、其他＝idle）。
+    r.offline 的車（這段紀錄開始前就離線）：停滯 offline（網頁按過 BLOCKED 已處理之後 blocked 是 false），RM 照最後的位置保守佔用
+    （basis offline、confirmed false；resource_ledger.py 的 _occupy），網頁清掉之後不佔。"""
+    state = {rb: "offline" if rb in r.offline else "standby" for rb in ROBOTS}
     for t, rb, _, nxt in sorted(r.changes):
         if t <= tq:
             state[rb] = nxt.lower()
@@ -416,10 +437,19 @@ def snapshot(r, tq, robots=None, stations=None, items=None, occupancies=None):
             occ.append({"robot_id": rb, "kind": "node", "resource_id": done[-1]["station"] if done else PARK[ROBOTS.index(rb) % len(PARK)],
                         "edge_ids": [], "basis": "arrived", "confirmed": True, "since": r.wall(done[-1]["done"] if done else 0).timestamp()})
         row.update(_from_events(r, tq, rb))
+        gone = r.offline.get(rb)
+        if gone and not row["online"]:
+            row.update(activity="stalled", stall_reason="offline", stalled_since=r.wall(gone["since"]).timestamp(),
+                       blocked=tq < gone.get("acked", 1e18))
         row.update((robots or {}).get(rb, {}))
         if not row["online"]:
-            occ = [o for o in occ if o["robot_id"] != rb] + [{"robot_id": rb, "kind": "node", "resource_id": row["nearest"] or PARK[0],
-                                                              "edge_ids": [], "basis": "offline", "confirmed": False, "since": 0.0}]
+            occ = [o for o in occ if o["robot_id"] != rb]
+            if not gone:
+                occ.append({"robot_id": rb, "kind": "node", "resource_id": row["nearest"] or PARK[0], "edge_ids": [], "basis": "offline",
+                            "confirmed": False, "since": 0.0})
+            elif tq < gone.get("cleared", 1e18):
+                occ.append({"robot_id": rb, "kind": "node", "resource_id": gone["at"], "edge_ids": [], "basis": "offline", "confirmed": False,
+                            "since": r.wall(gone["since"]).timestamp()})
         rows.append(row)
     occ = [o for o in occ if o["robot_id"] not in (occupancies or {})] + [o for v in (occupancies or {}).values() for o in v]
     sts = []

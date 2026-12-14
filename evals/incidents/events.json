@@ -1,5 +1,5 @@
 {
- "_說明": "調度系統（fih_rmf_system 2fc5e44e）docs/specs/overview.md 的事件目錄（SYS-D17）摘錄：每個代碼的等級、欄位、什麼時候寫（去掉修改紀錄的日期與編號）。只收模擬的事件資料與排查手冊（skills_system/handbooks/）用得到的代碼；手冊照 89104f649 的程式寫的幾節用到、模擬資料沒有的代碼（PRD_MAP_LOADED、PRD_ROBOT_FAILED、PRD_ALL_FAILED、SCH_ERROR），與第 16～19 件、旁觀模式演練的一段班（evals/rehearsal/shift.py）用到、2fc5e44e 的摘錄沒有的代碼，照 89104f649 的事件目錄補上。推給 agent 時，觸發的事件與對象紀錄裡出現的事件附上這裡的說明（triggers.push）。實際使用時改成從系統自己的文件讀。第三班（shift_c）用到、之前的摘錄沒有的代碼（暫停派遣與恢復派遣的那幾個、RSM_ZONE_WAIT）照 701a1774b 的事件目錄與 resource_monitor.md 的事件表補上。",
+ "_說明": "調度系統（fih_rmf_system 2fc5e44e）docs/specs/overview.md 的事件目錄（SYS-D17）摘錄：每個代碼的等級、欄位、什麼時候寫（去掉修改紀錄的日期與編號）。只收模擬的事件資料與排查手冊（skills_system/handbooks/）用得到的代碼；手冊照 89104f649 的程式寫的幾節用到、模擬資料沒有的代碼（PRD_MAP_LOADED、PRD_ROBOT_FAILED、PRD_ALL_FAILED、SCH_ERROR），與第 16～19 件、旁觀模式演練的一段班（evals/rehearsal/shift.py）用到、2fc5e44e 的摘錄沒有的代碼，照 89104f649 的事件目錄補上。推給 agent 時，觸發的事件與對象紀錄裡出現的事件附上這裡的說明（triggers.push）。實際使用時改成從系統自己的文件讀。第三班（shift_c）用到、之前的摘錄沒有的代碼（暫停派遣與恢復派遣的那幾個、RSM_ZONE_WAIT）照 701a1774b 的事件目錄與 resource_monitor.md 的事件表補上。第四、五班（shift_d、shift_e）用到、之前的摘錄沒有的代碼（WEB_TUNING_UPDATED、SCH_TRAFFIC_HOLD_CLEARED、RSM_TRAFFIC_HOLD_END、RSM_BLOCK_ACK、RSM_OFFLINE_CLEARED、RSM_FIXED_SPOTS、ORC_STORE_FAILED、ORC_STORE_RECOVERED、ORC_RESTORE_FAILED、RLM_RESPAWN_DETECTED、ERC_DB_LOST、ERC_DB_UNAVAILABLE、ERC_DB_CONNECTED）照 701a1774b 的事件目錄（overview.md SYS-D17）補上，event_recorder 的三個另照 event_recorder.md 的事件表、orchestrtor 的背景寫入照 package_store.py 的說明補齊欄位的意思。",
  "codes": {
   "ADP_FALLBACK_END": {
    "level": "INFO",
@@ -166,6 +166,21 @@
    "fields": "task、task_type、task_level、station、assign、weight",
    "meaning": "收到一筆單站任務"
   },
+  "ERC_DB_CONNECTED": {
+   "level": "INFO",
+   "fields": "applied、backlog、dropped、target",
+   "meaning": "event_recorder 連上資料庫（第一次，或斷線之後重新連上；佇列裡留著的事件接著補寫，不重複）；applied 是這次套用的 migration 版本（沒有時是空字串），backlog 是佇列的筆數，dropped 是累計丟掉的筆數，target 是 user@host:port/dbname"
+  },
+  "ERC_DB_LOST": {
+   "level": "WARN",
+   "fields": "err、detail、backlog",
+   "meaning": "event_recorder 寫進資料庫失敗（例如連線斷了）：這一批放回佇列、重新連線；backlog 是佇列的筆數（含放回的這一批）"
+  },
+  "ERC_DB_UNAVAILABLE": {
+   "level": "WARN",
+   "fields": "err、detail、retry_sec",
+   "meaning": "event_recorder 連不上資料庫：同一次斷線只記第一次（之後重試都不記，連上時記 ERC_DB_CONNECTED）；retry_sec 是下一次重試前等的秒數（從 1 秒起加倍）"
+  },
   "ORC_AUTO_CHARGE": {
    "level": "INFO",
    "fields": "package、robot、station（充電站）",
@@ -206,6 +221,11 @@
    "fields": "package、item、reason",
    "meaning": "發一則 /release_work_package：平台格式的工作包完成、取消，或 configure 時（package 是空字串時是上一次 configure 留下的全部）"
   },
+  "ORC_RESTORE_FAILED": {
+   "level": "WARN",
+   "fields": "error",
+   "meaning": "行程啟動後第一次 configure 時讀不到存起來的工作包（資料庫連不上）：這一次不接回，下一次寫進去時先刪掉全部的列"
+  },
   "ORC_RESTORE_OFF": {
    "level": "INFO",
    "fields": "—",
@@ -215,6 +235,16 @@
    "level": "INFO",
    "fields": "robots",
    "meaning": "configure 成功（每次重啟都記）"
+  },
+  "ORC_STORE_FAILED": {
+   "level": "WARN",
+   "fields": "error、pending",
+   "meaning": "orchestrtor 把工作包存進資料庫的背景寫入寫不進去（一次斷線記一次）：寫不進去的留著，退避之後再寫；pending 是還沒寫進去的工作包數"
+  },
+  "ORC_STORE_RECOVERED": {
+   "level": "INFO",
+   "fields": "written",
+   "meaning": "orchestrtor 的背景寫入在斷線之後第一次寫進資料庫；written 是這一次寫進去的工作包數"
   },
   "ORC_TASK_FIN_RECEIVED": {
    "level": "INFO",
@@ -281,6 +311,11 @@
    "fields": "node、problem、state、pid",
    "meaning": "lifecycle manager 監看：受管 node 沒有回應（unresponsive）或不是 active（not_active）；同樣的狀況只記一次"
   },
+  "RLM_RESPAWN_DETECTED": {
+   "level": "WARN",
+   "fields": "node、old_pid、pid",
+   "meaning": "lifecycle manager 監看時發現受管 node 換了新的行程、停在 unconfigured（launch 重新帶起了它），接著補救、帶到 active（RLM_SEQUENCE_STARTED kind=recover）；old_pid 是上次帶起時的 PID"
+  },
   "RLM_RESTART_REQUESTED": {
    "level": "WARN",
    "fields": "nodes、unmanaged、mode、reason",
@@ -316,6 +351,11 @@
    "fields": "enabled、charge_below_pct、critical_pct、resume_pct、charge_standby_sec",
    "meaning": "RM 讀到自動充電的開關變了，或開著時三個門檻、待命秒數有變（啟動時是開的也記）"
   },
+  "RSM_BLOCK_ACK": {
+   "level": "INFO",
+   "fields": "robot、reason、actor",
+   "meaning": "網頁處理了這台的 BLOCKED（停滯的標記）；reason 是停滯的原因，actor 是誰按的"
+  },
   "RSM_DISPATCH_HOLD": {
    "level": "INFO",
    "fields": "robot、reason、operator；另有 work",
@@ -326,10 +366,20 @@
    "fields": "robot、operator、held_sec",
    "meaning": "恢復派遣（本來就沒暫停時不記）"
   },
+  "RSM_FIXED_SPOTS": {
+   "level": "INFO",
+   "fields": "chargers、parking",
+   "meaning": "RM 讀到的有效的每台車固定的充電站（chargers）、待命位（parking）變了：寫成 機器人:點，用逗號連接，都沒有時是空字串；一開始當成都沒指定，所以啟動時有指定的也記"
+  },
   "RSM_GRANT_DROPPED": {
    "level": "INFO",
    "fields": "robot、resource、item、reason",
    "meaning": "持有使用權的工作項沒到站就不見了（withdrawn）或不再申請（expired）"
+  },
+  "RSM_OFFLINE_CLEARED": {
+   "level": "INFO",
+   "fields": "robot、resource、actor",
+   "meaning": "網頁清掉這台離線的保守佔用；resource 是原本佔著的點或路段，actor 是誰按的"
   },
   "RSM_RECOVERED": {
    "level": "INFO",
@@ -365,6 +415,11 @@
    "level": "ERROR",
    "fields": "robot、reason、with、at",
    "meaning": "一台開始停車告警：scheduler 給的停住（計畫裡剩下的步驟有 traffic_hold；reason 是 wait_cycle、capped、head_on），或站點等候連續超過 auto_dispatch.blocked_notify_sec（reason 是 blocked，with 是剩下的計畫上第一台停著的車）。一段只記一次（重試、重排、原因變了都不再記）；at 是停在哪（站點 id 或 a->b）。停住的車照舊算待避，不判停滯"
+  },
+  "RSM_TRAFFIC_HOLD_END": {
+   "level": "INFO",
+   "fields": "robot、reason、held_sec",
+   "meaning": "一台的停車告警結束（計畫裡不再停住）；reason 是最後的原因，held_sec 是從開始停住算起的秒數"
   },
   "RSM_UNLOCATED": {
    "level": "WARN",
@@ -410,6 +465,11 @@
    "level": "ERROR",
    "fields": "robots、holds、request",
    "meaning": "排不開（等待成圈早停、到每次排程最多處理幾個衝突的上限、對向兩台都沒有站可以等）時，有關的車停住（停車告警）；停住的名單（每台的原因、停在哪一步、跟誰）跟上一則不一樣時一筆，重試時名單一樣不記。holds 每台寫成 原因/停的那一步/跟誰"
+  },
+  "SCH_TRAFFIC_HOLD_CLEARED": {
+   "level": "INFO",
+   "fields": "robots、request",
+   "meaning": "停車告警解除：上一則計畫有停住的車、這一則沒有（排開了，或停車告警關掉了）；robots 是上一則停住的車"
   },
   "SUP_ANOMALY": {
    "level": "WARN",
@@ -475,6 +535,11 @@
    "level": "INFO",
    "fields": "package、stations、loop、loop_count、task_type、task_level、assign",
    "meaning": "網頁送出一個工作包，發到 /incoming_work_packages 之後"
+  },
+  "WEB_TUNING_UPDATED": {
+   "level": "INFO",
+   "fields": "changes",
+   "meaning": "網頁的系統參數頁存檔，tuning.yaml 寫入成功（各 node 最慢約 5 秒後讀到）；changes 是改的參數與新的值（只列寫進檔案的，跟檔案一樣的自動調度門檻不列）"
   }
  }
 }
