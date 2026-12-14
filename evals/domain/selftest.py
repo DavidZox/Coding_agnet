@@ -2050,6 +2050,12 @@ def main():
             assert playbook.check("資源", "amr_09", push, d, head, 5)["lines"] == [head + "：查過、沒有"], "只看最上層清單裡的項目"
             assert playbook.check("資源", "amr_08", push, pb_logs(), head, 5) == {"lines": [head + "：沒有資源快照"], "found": 0, "known": 0}
             assert playbook.check("事件", "x_state", push, d, head, 5) is None and playbook.check("無", "", push, d, head, 5) is None, "看不懂、無：不查"
+            # 整串對不到時，快照裡完全沒有的字（例：查詢指令、服務的名稱）不用、剩下的再查一次，寫明沒用哪幾個字（框架討論紀錄第 2 節
+            # 〈第 2 步補兩個缺口，與第三班找出的三個通用修正（定案）〉）；每個字都有、只是不在同一項的照舊；一個字都沒有的照舊
+            got = playbook.check("資源", "api_query svc stations", push, d, head, 5)
+            assert got["found"] == 2 and got["lines"][0] == head + "：（快照裡沒有的字不用：api_query、svc）", ("資料裡沒有的字不用、剩下的再查", got)
+            assert playbook.check("資源", "amr_07 DOCK_STATION", push, d, head, 5)["lines"] == [head + "：查過、沒有"], "每個字都有、不在同一項：照舊"
+            assert playbook.check("資源", "api_query svc", push, d, head, 5)["lines"] == [head + "：查過、沒有"], "一個字都沒有：照舊"
 
         def t_datamap():
             # 資料地圖（框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 1 步）：一個系統一份、一種東西一節（- 標籤：內容）；寫錯的地方指出哪一節
@@ -2172,7 +2178,8 @@ def main():
                 assert len(ask) == 1 and ask[0]["format"]["properties"]["pick"]["enum"] == ["N1", "N2", "answer", "own"], ask[:1]
                 user = ask[0]["messages"][-1]["content"]
                 assert "【查證成立的猜測】amr_07 在讓 amr_08" in user and "rosout.log:2　" in user and \
-                    "- N1：amr_08 自己的紀錄（robot_amr_08.log，推來那一刻之前的最後 1 行）（有 1 行新的）" in user, user[-700:]
+                    "- N1：amr_08 自己的紀錄（robot_amr_08.log，推來那一刻之前的最後 1 行）：\n  robot_amr_08.log:1　" in user and "收到取消，停在原地" in user, \
+                    ("每個下一站附上程式先查到的行（以前只有名稱與行數，AI 看不到裡面寫了什麼）", user[-700:])
                 deep = res["deeper"]
                 assert (deep["pick"], deep["found"], deep["verdict"]) == ("N1", True, "成立") and res["job"]["id"] == deep["job"], deep
                 job = store.load(deep["job"])
@@ -2212,6 +2219,16 @@ def main():
                 shutil.rmtree(real)
                 shutil.move(aside, real)
                 agent.current_cwd = tmp
+
+        def t_cited_text():
+            # 引用的行（框架討論紀錄第 2 節〈第 2 步補兩個缺口，與第三班找出的三個通用修正（定案）〉）：出處只寫整份 #編號時，回答文字裡寫的「檔名:行號」也算——
+            # 程式讀得到的（交辦時給的行、讀過的結果）才算；以前只看出處，往下一層對不到引用的行、列不出下一站
+            sess = domain_session.DomainSession(agent, agent.domain_registry())
+            line = "rosout.log:2　08:01:41.000 [INFO] x.event：X_YIELD robot=amr_07 other=amr_08 kind=parked"
+            job = {"items": ["amr_07 為什麼停了", "處理建議"], "steps": [], "cwd": pb_logs(), "given": [line],
+                   "answers": [{"item": 1, "status": "answered", "refs": ["#1"], "text": "amr_07 在讓停著的 amr_08（rosout.log:2）；rosout.log:9 沒有寫"},
+                               {"item": 2, "status": "answered", "refs": [], "text": "把 amr_08 開走"}]}
+            assert sess.cited_lines(job) == [line], ("回答文字的 檔名:行號 也算、讀不到的不算", sess.cited_lines(job))
 
         def t_pushed_guess():
             # 只留猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉；AGENT_PUSHED_GUESS=1，預設關）：手冊沒查到原因時不想方向，
@@ -3019,7 +3036,7 @@ def main():
                          ("自由查看（評測用的開關）：手冊沒查到原因時不叫想方向的 AI、照要查的那一題交辦一次、上限是幾個方向加起來（系統提示照這個寫）；"
                           "手冊查到原因的照舊；關掉照舊列方向", t_pushed_free),
                          ("只留猜測的程式查證：事件（代碼與 欄位=值）、對象的 log 照手冊的查法；資源快照裡每一個字都對上的項目（值或類別名稱）附 檔名:行號、"
-                          "空的欄位不列、超過上限寫還有幾項；沒有快照寫明；無、看不懂的不查", t_playbook_check),
+                          "空的欄位不列、超過上限寫還有幾項；整串對不到時快照裡沒有的字不用、剩下的再查（寫明）；沒有快照寫明；無、看不懂的不查", t_playbook_check),
                          ("資料地圖：一種東西一節、寫錯指出哪一節；給模型看的那一份資料換成在哪、種類附這一次的值與筆數、依據與寫法不給；沒有地圖是空的", t_datamap),
                          ("技能書裡的資料地圖每一節都讀得懂、關係連到有的節、清單是資源監控快照有的", t_datamap_real),
                          ("只留猜測（評測用的開關）：不想方向、列一次猜測（存檔、附上資料地圖、拿掉重複的、最多 GUESSES_MAX 個）、一個一個查證（程式先查、"
@@ -3027,7 +3044,8 @@ def main():
                          ("往下一層的下一站：查證成立的回答引用的行提到的對象照地圖的關係認（事件的欄位、快照那一行的欄位、工具讀到的原文也認），列自己的紀錄與快照那一筆；"
                           "給過的行不再列、沒有新行的不列、最多 limit 個；沒有地圖是空的", t_datamap_stops),
                          ("往下一層（只留猜測、有地圖）：查證成立之後問一次原因還是經過（下一站、這就是原因、自己找），選了下一站查到的行加進已知、再交辦一次；"
-                          "成立用往下一層的回答、查不到照查證成立的回答；回覆多【往下一層】；沒有地圖不問", t_pushed_guess_deeper),
+                          "每個下一站附上程式先查到的行；成立用往下一層的回答、查不到照查證成立的回答；回覆多【往下一層】；沒有地圖不問", t_pushed_guess_deeper),
+                         ("引用的行：出處只寫整份 #編號時，回答文字裡寫的 檔名:行號 也算（程式讀得到的才算）", t_cited_text),
                          ("照一個查（固定）的選項查：推來的那一刻之前的最後 N 行／筆、已經在已知裡的不重複（寫明幾行）、都沒有寫查過、沒有", t_playbook_look),
                          ("推來的事件的選：手冊有查的選項時程式先試查、只給有新行的（寫明幾行）、AI 一次選一個（編號、可以回答了、自己找）、程式照選項查、"
                           "新的行加進已知、回覆列查過的建議；自己找列方向、選不出來照現在的路；都沒有新行、沒有查的選項或沒對上手冊不叫選", t_pushed_pick),

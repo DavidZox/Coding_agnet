@@ -632,10 +632,34 @@ def t_context():
         with open(os.path.join(d, "robot_tb1.log"), "w", encoding="utf-8") as f:
             f.write("[ERROR] [999.000000000] [task_agent]: 當掉了\n[INFO] [1099.000000000] [task_agent]: 還在\n")
         trig = {"time": 1050.0, "follow": ["tb1"]}
-        got = triggers.context(trig, d, limit=10, per_file=3)
+        got, _ = triggers.context(trig, d, limit=10, per_file=3)
         assert len(got) == 10 and got == sorted(got), got
         assert {r[1] for r in got} == {"rosout.log", "robot_tb1.log"} and all("tb12" not in r[5] for r in got), got
         assert all(r[1] == "robot_tb1.log" or abs(r[0] - 1050) <= 11 for r in got), "rosout.log 留離觸發最近的"
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def t_context_listed():
+    """對象只出現在名單裡的行（框架討論紀錄第 2 節〈第 2 步補兩個缺口，與第三班找出的三個通用修正（定案）〉）：欄位的值是好幾個、用逗號接的，
+    同一種事件重複出現時只留離觸發最近的一行，其他略過、不佔名額——以前例行的重排請求每次都把對象列在名單裡、塞滿上限，早一點寫到對象本身的那一行
+    擠不進來；只出現一次的、對象是整個值的照舊；推的內容寫明略過幾行，已知照舊。"""
+    d = tempfile.mkdtemp(prefix="incidents_l_")
+    try:
+        rows = [_ev(900, "X_HOLD", robot="tb4", reason="maintenance")]
+        rows += [_ev(1000 + k, "X_PLAN", robots="tb1", static=["tb2", "tb4", "tb5"]) for k in range(30)]
+        rows += [_ev(1031, "X_LIST", robots=["tb3", "tb4"]), _ev(1032, "X_PLAN", robots="tb4", static=["tb2", "tb5"]),
+                 _ev(1040, "X_BLOCK", robot="tb4", reason="no_candidate")]
+        with open(os.path.join(d, "rosout.log"), "w", encoding="utf-8") as f:
+            f.write("\n".join(rows) + "\n")
+        trig = {"time": 1040.0, "follow": ["tb4"], "logger": "x.event", "line": "X_BLOCK robot=tb4 reason=no_candidate", "code": "X_BLOCK",
+                "label": "（測試）", "ask": "為什麼", "objects": {"車": "tb4"}, "related": {}, "with": None}
+        got, listed = triggers.context(trig, d, limit=10, per_file=8)
+        secs = [r[0] for r in got]
+        assert secs == [900.0, 1029.0, 1031.0, 1032.0, 1040.0] and listed == 29, ("名單裡重複的只留最近的一行、早一點寫到對象本身的那一行擠得進來", secs, listed)
+        p = triggers.push(trig, inc.TZ, d)
+        assert "略過 29 行" in p["facts"] and p["facts"].count("X_PLAN robots=tb1 ") == 1 and "X_HOLD robot=tb4" in p["facts"], p["facts"][-900:]
+        assert [k.split("　")[0] for k in p["known"]] == ["rosout.log:34"], ("已知照舊", p["known"])
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -764,7 +788,9 @@ def main():
              ("連續的紀錄：同一個對象停了一段時間再出現會重新計次、再觸發；一件事的連帶觸發合併成一件（第一個推、後面的附在那一件）", t_rearm_and_group),
              ("事件的意思：資料裡出現的每一個代碼都有說明、多收的只能是手冊用到的；每一則自己讀得懂（沒有同上、下一列、刪節號、日期與規格編號）", t_events),
              ("題目的分組跟排查手冊一致：手冊涵蓋的對上某一節、沒涵蓋的對不上；保留組一律對不上（新節不碰保留組的事件）", t_handbook_groups),
-             ("對象的紀錄：寫到對象的行（值整個對上）、對象自己的 log 整份；照時間、附檔名與行號；超過上限時每份檔案先留離觸發最近的", t_context)]
+             ("對象的紀錄：寫到對象的行（值整個對上）、對象自己的 log 整份；照時間、附檔名與行號；超過上限時每份檔案先留離觸發最近的", t_context),
+             ("對象只出現在名單裡（逗號接的好幾個值）、同一種事件重複出現的行只留最近的一行，不佔名額、推的內容寫明略過幾行；只出現一次的、"
+              "對象是整個值的照舊；已知照舊", t_context_listed)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

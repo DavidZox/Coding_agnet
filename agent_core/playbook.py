@@ -448,7 +448,9 @@ def snapshot(folder, words, limit):
 def check(kind, target, push, folder, head, last, skip=()):
     """只留猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉）：猜測寫的那一種程式能查的照 target 查 → {"lines": [第一行「head：…」，
     接著查到的行], "found": 新查到幾筆, "known": 查到、但已經在已知裡的幾筆}；不查（NO_CHECK）或 target 看不懂回 None。事件：target 裡的代碼（大寫英文與底線）與 欄位=值；對象的 log：target 的
-    第一個字（檔名寫著它，_own）——這兩種照 look 查推來的那一刻之前的最後 last 筆／行；資源：資源快照裡含 target 每一個字的項目（snapshot），最多 last 項。"""
+    第一個字（檔名寫著它，_own）——這兩種照 look 查推來的那一刻之前的最後 last 筆／行；資源：資源快照裡含 target 每一個字的項目（snapshot），最多 last 項；
+    整串對不到時，快照裡完全沒有的字（例：寫成查詢指令、服務的名稱）不用、剩下的再查一次，第一行寫明沒用哪幾個字（框架討論紀錄第 2 節
+    〈第 2 步補兩個缺口，與第三班找出的三個通用修正（定案）〉）。"""
     words = _WORD.findall(target or "")
     if kind == "事件":
         codes = [w for w in words if re.fullmatch(r"[A-Z][A-Z0-9_]+", w)]
@@ -459,8 +461,12 @@ def check(kind, target, push, folder, head, last, skip=()):
         got = snapshot(folder, words, last)
         if got is None:
             return {"lines": [f"{head}：沒有資源快照"], "found": 0, "known": 0}
+        unused = [w for w in words if not snapshot(folder, [w], 1)["found"]] if not got["found"] else []
+        if unused and len(unused) < len(words):
+            got = snapshot(folder, [w for w in words if w not in unused], last)
         more = got["found"] - len(got["lines"])
-        note = f"（另外 {more} 項沒列）" if more else "" if got["found"] else "查過、沒有"
+        note = ((f"（快照裡沒有的字不用：{'、'.join(unused)}）" if unused else "") + (f"（另外 {more} 項沒列）" if more else "")
+                if got["found"] else "查過、沒有")
         return {"lines": [f"{head}：{note}"] + got["lines"], "found": len(got["lines"]), "known": 0}
     else:
         src = None

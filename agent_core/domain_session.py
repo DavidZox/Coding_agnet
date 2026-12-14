@@ -983,12 +983,14 @@ class DomainSession:
 
     def cited_lines(self, job):
         """每一項回答引用過、程式讀得到的行（沒通過核對的、查不到附的出處也算；同一行只帶一次），寫成 given 的「檔案:行號　內容」→ 換方向時交給下一個方向，
-        下一個方向可以直接當出處（pushed.py；框架討論紀錄第 4 節〈建議帶著 AI 去查與做 第 4 步〉）。"""
+        下一個方向可以直接當出處（pushed.py；框架討論紀錄第 4 節〈建議帶著 AI 去查與做 第 4 步〉）；往下一層照它列下一站。回答文字裡寫的 檔案:行號 也算
+        （核對本來就把內文的當出處；出處只寫整份 #編號時靠它，框架討論紀錄第 2 節〈第 2 步補兩個缺口，與第三班找出的三個通用修正（定案）〉）。"""
         archives, out, given = self._archives(job), {}, dict(answers.given_lines(job.get("given")))
         for a in job.get("answers") or []:
             if not 1 <= a.get("item", 0) <= len(job["items"]):
                 continue
-            for ref in answers.expand_refs(a.get("refs") or [], archives, job["cwd"], a.get("text") or ""):
+            text = a.get("text") or ""
+            for ref in answers.expand_refs(a.get("refs") or [], archives, job["cwd"], text) + [m.group() for m in answers.CITE.finditer(text)]:
                 kind, rows, _, _ = self._cited(job, ref, archives)
                 for r in rows if kind == "line" else []:
                     head, _, body = r.partition("：")       # 對到的行寫成 檔案:行號：內容

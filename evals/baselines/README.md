@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 第 28 步：第 2 步補兩個缺口與三個通用的修正（2026-12-14）：自我測試 `--save-baseline <20261214_194259_phase_check> --only domain_selftest,incidents_selftest`（domain 81：加了 t_cited_text——回答文字裡的 檔名:行號 也算引用的行；t_pushed_guess_deeper 改成下一站附上查到的行；t_playbook_check 多了快照裡沒有的字不用——手冊查到原因時多問一次的那一項量完拿掉，t_pushed_known、t_pushed_pick 照舊。incidents 14：加了 t_context_listed——對象只出現在名單裡、同一種事件重複出現的行只留最近的一行）
 - 第 28 步：資料地圖第 2 步——往下一層（2026-12-12）：自我測試 `--save-baseline <20261212_031949_phase_check> --only domain_selftest`（domain 80：加了 t_datamap_stops——查證成立的回答引用的行提到的對象照地圖的關係認、列自己的紀錄與快照那一筆、給過的行不再列；t_pushed_guess_deeper——查證成立之後問一次原因還是經過，選了下一站再交辦一次、成立用往下一層的回答、查不到照查證成立的回答、沒有地圖不問）
 - 第 28 步：演練第三班（沒看過的事件）的產生（2026-12-12）：自我測試 `--save-baseline <20261212_024649_phase_check> --only rehearsal_selftest`（rehearsal 12：加了 t_shift_unseen——第三班推來那一刻的快照照調度系統的設計：交通管制區滿了、暫停派遣、充電站都在用、離線；授權逾時之前沒回過握手、車的 log 寫了拒絕的原因；前兩班沒有交通管制區）
 - 第 28 步：調度系統的查法列出查證要用的欄位（2026-12-12）：自我測試 `--save-baseline <20261212_011134_phase_check> --only skills`（skills 135：加了 api 的 t_rmf_hidden_fields——機器人列暫停派遣、失效判斷、定位不到（只在是的時候），站點列種類；t_rmf_resources 的站點那一行多了種類）

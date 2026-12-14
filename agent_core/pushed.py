@@ -244,7 +244,8 @@ class PushedMixin:
         jid = store.new_id()
         system = _p("deeper_system")
         user = _p("deeper_user", event=push["event"], ask=push["ask"], known="\n".join(push["known"]), guess=t["guess"], answer=said,
-                  cited="\n".join(cited) or "（沒有）", stops="\n".join(f"- {s['id']}：{s['say']}（有 {s['found']} 行新的）" for s in stops) or "（沒有）")
+                  cited="\n".join(cited) or "（沒有）",
+                  stops="\n".join(f"- {s['id']}：{s['say']}：\n" + "\n".join(f"  {x}" for x in s["lines"][1:]) for s in stops) or "（沒有）")
         t0, raw, err, pick, reason = time.time(), "", None, "answer", ""
         try:
             res = self._timed_chat("deeper", perf={"job": jid}, model=self.model,
