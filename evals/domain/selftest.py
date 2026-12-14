@@ -2056,6 +2056,14 @@ def main():
             assert got["found"] == 2 and got["lines"][0] == head + "：（快照裡沒有的字不用：api_query、svc）", ("資料裡沒有的字不用、剩下的再查", got)
             assert playbook.check("資源", "amr_07 DOCK_STATION", push, d, head, 5)["lines"] == [head + "：查過、沒有"], "每個字都有、不在同一項：照舊"
             assert playbook.check("資源", "api_query svc", push, d, head, 5)["lines"] == [head + "：查過、沒有"], "一個字都沒有：照舊"
+            # 欄位的值裡有全形冒號的事件（例：error=寫不進：OperationalError）：只有訊息的那一行照整行認（以前在冒號切開、認不出代碼），
+            # 前面有時間與 logger 的照舊在第一個冒號切開
+            with open(os.path.join(d, "rosout.log"), "a", encoding="utf-8") as f:
+                f.write("[WARN] [100.500000000] [x.event]: X_FAIL error=寫不進：E pending=1\n")
+            got = playbook.check("事件", "X_FAIL", push, d, head, 5)
+            assert got["found"] == 1 and "X_FAIL error=寫不進：E pending=1" in got["lines"][1], got
+            assert playbook.event_of("X_FAIL error=寫不進：E pending=1") == ("X_FAIL", {"error": "寫不進：E", "pending": "1"})
+            assert playbook.event_of("08:01:45 x.event：X_FAIL error=寫不進：E") == ("X_FAIL", {"error": "寫不進：E"}), "前面有時間與 logger：照舊"
 
         def t_datamap():
             # 資料地圖（框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 1 步）：一個系統一份、一種東西一節（- 標籤：內容）；寫錯的地方指出哪一節
@@ -2067,9 +2075,21 @@ def main():
                     "- 關係：occupants → 車\n- 依據：（測試的出處）\n\n"
                     "## 車\n- 是什麼：一台\n- 查法：問系統\n- 資料：robots\n- 種類：activity\n\n"
                     "## 事件\n- 是什麼：系統的事件\n- 查法：看 log\n- 資料：事件\n- 種類：代碼\n- 關係：robot、other → 車\n\n"
-                    "## 自己的紀錄\n- 是什麼：車的 log\n- 查法：看檔案\n- 資料：{車} 的 log\n")
+                    "## 自己的紀錄\n- 是什麼：車的 log\n- 查法：看檔案\n- 資料：{車} 的 log\n\n"
+                    "## 設定\n- 是什麼：系統的參數\n- 查法：看紀錄\n- 資料：事件 X_SET、X_CFG\n- 欄位：changes 改了什麼\n- 種類：changes\n- 影響：X_STOP、X_GONE\n\n"
+                    "## 車上的圖\n- 是什麼：車自己載入的圖\n- 查法：看車的 log\n- 資料：log 裡含「map_v」、「reload」的那幾行\n- 影響：X_STOP\n\n"
+                    "## 名冊\n- 是什麼：有哪幾台\n- 查法：問系統\n- 資料：事件 X_ROSTER\n- 欄位：op 做了什麼\n- 種類：op、actor\n- 影響：X_NONE\n")
             nodes, problems = datamap.parse(text, "t.md")
-            assert problems == [] and [n["name"] for n in nodes] == ["站", "車", "事件", "自己的紀錄"], problems
+            assert problems == [] and [n["name"] for n in nodes] == ["站", "車", "事件", "自己的紀錄", "設定", "車上的圖", "名冊"], problems
+            # 變更與設定（框架討論紀錄第 4 節〈補知識拓樸：變更與設定〉）：資料可以是指定代碼的事件、或 log 裡含某些字的那幾行（只記在車自己的 log 的變更），
+            # 「影響」寫這一節管哪幾種事件的行為
+            assert nodes[4]["source"] == {"events": True, "codes": ["X_SET", "X_CFG"]} and nodes[4]["affects"] == ["X_STOP", "X_GONE"], (nodes[4]["source"], nodes[4].get("affects"))
+            assert nodes[5]["source"] == {"words": ["map_v", "reload"]} and nodes[5]["affects"] == ["X_STOP"], nodes[5]["source"]
+            got2, bad2 = datamap.parse("## 甲\n- 是什麼：x\n- 查法：y\n- 資料：事件 x_set\n\n## 乙\n- 是什麼：x\n- 查法：y\n- 資料：事件 X_SET\n- 影響：x_stop、X_OK\n\n"
+                                       "## 丙\n- 是什麼：x\n- 查法：y\n- 資料：stations\n- 影響：X_OK\n", "c.md")
+            assert [n["affects"] for n in got2] == [[], ["X_OK"], []] and len(bad2) == 3 and "〈甲〉：資料「事件 x_set」看不懂" in bad2[0] \
+                and "〈乙〉：影響「x_stop」看不懂" in bad2[1] and "〈丙〉：影響「X_OK」看不懂" in bad2[2], ("代碼寫錯、影響寫在不是指定的那幾行的節", bad2)
+            assert datamap.parse("## 丁\n- 是什麼：x\n- 查法：y\n- 資料：log 裡含的那幾行\n", "d.md")[1] != [], "含的字一個都沒寫：看不懂"
             assert nodes[0]["source"] == {"list": "stations"} and nodes[2]["source"] == {"events": True} and nodes[3]["source"] == {"log": "車"}
             assert nodes[0]["relations"] == [("occupants", "車")] and nodes[2]["relations"] == [("robot", "車"), ("other", "車")], nodes[2]["relations"]
             bad = ("## 甲\n- 是什麼：x\n- 查法：y\n- 資料：a b\n- 關係：f → 乙\n- 東西：z\n\n## 丙\n- 是什麼：x\n")
@@ -2084,28 +2104,57 @@ def main():
             shutil.copytree(pb_logs(), d, dirs_exist_ok=True)
             with open(os.path.join(d, "resources.json"), "w", encoding="utf-8") as f:
                 json.dump({"stations": [{"station_id": "p0", "object_type": "DOCK_STATION"}, {"station_id": "p1", "object_type": "WORK_STATION"},
-                                        {"station_id": "p2", "object_type": "WORK_STATION"}], "robots": []}, f)
+                                        {"station_id": "p2", "object_type": "WORK_STATION"}], "robots": [{"robot_id": "amr_07"}]}, f)
+            with open(os.path.join(d, "rosout.log"), "a", encoding="utf-8") as f:      # 推來之前改了一次參數、之後又改一次（之後的不算）
+                f.write("[INFO] [99.000000000] [x.event]: X_SET changes=a:1\n[INFO] [109.000000000] [x.event]: X_SET changes=b:2\n"
+                        "[INFO] [97.000000000] [x.event]: X_ROSTER op=upsert actor=-\n")
+            with open(os.path.join(d, "robot_amr_09.log"), "w", encoding="utf-8") as f:   # 車上的圖：推來之前一筆、之後一筆
+                f.write("[INFO] [98.000000000] [GP]: map_v 8\n[INFO] [110.000000000] [GP]: reload ok\n")
             push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait",
                     "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"]}
             got = datamap.render(base, d, push)
             assert "# 寫法" not in got and "給人看的" not in got and "依據" not in got and "- 資料：" not in got, got
             assert "- 資料在哪：推來那一刻的資源監控快照（resources.json）的 stations，3 筆" in got, got
             assert "- 種類：object_type（這一次：WORK_STATION 2、DOCK_STATION 1）" in got and "- 種類：activity\n" in got, ("沒有值的種類只寫名稱", got)
-            assert "- 種類：代碼（這一次：X_STATE 1、X_STOP 1、X_YIELD 1）" in got, ("推來那一刻之前的事件代碼", got)
+            assert "- 種類：代碼（這一次：X_ROSTER 1、X_SET 1、X_STATE 1、X_STOP 1、X_YIELD 1）" in got, ("推來那一刻之前的事件代碼", got)
+            assert "## 設定\n" in got and "- 資料在哪：紀錄資料夾的 log 裡這一節的 2 種事件（推來那一刻之前 1 筆：X_SET 1）" in got, ("指定代碼的事件：幾種、這一次幾筆", got)
+            assert "- 種類：changes（這一次：a:1 1）" in got, ("種類照那幾行的欄位數", got)
+            assert "- 影響：X_STOP（推來的事件裡歸它管的；它一共管 2 種）" in got, ("影響只列推來的那幾行（已知）裡歸它管的，寫一共管幾種", got)
+            assert "- 資料在哪：紀錄資料夾的 log 裡含「map_v」、「reload」的那幾行（推來那一刻之前 1 筆）" in got \
+                and "- 影響：X_STOP（推來的事件裡歸它管的；它一共管 1 種）" in got, got
+            assert got.endswith("## 名冊\n- 是什麼：有哪幾台\n- 查法：問系統\n- 資料在哪：紀錄資料夾的 log 裡這一節的 1 種事件（推來那一刻之前 1 筆：X_ROSTER 1）\n"
+                                "- 欄位：op 做了什麼\n- 種類：op（這一次：upsert 1）；actor\n- 影響：推來的事件都不歸它管（它一共管 1 種）"), \
+                ("有紀錄、推來的不歸它管：照舊給、影響寫不歸它管；欄位的值是 - 的不算", got)
             assert "- 資料在哪：紀錄資料夾裡檔名寫著那個對象的 log" in got and "- 關係：occupants → 車" in got, got
             nodes_only = datamap.render(base, None, push)
             assert "- 資料在哪：資源監控快照的 stations\n" in nodes_only and "這一次" not in nodes_only, ("沒有資料夾：只寫地圖的字", nodes_only)
+            assert "- 資料在哪：紀錄資料夾的 log 裡 X_SET、X_CFG 的那幾行\n" in nodes_only and "- 影響：X_STOP、X_GONE\n" in nodes_only, nodes_only
+            assert nodes_only.endswith("## 名冊\n- 是什麼：有哪幾台\n- 查法：問系統\n- 資料在哪：紀錄資料夾的 log 裡 X_ROSTER 的那幾行\n- 欄位：op 做了什麼\n- 種類：op；actor\n- 影響：X_NONE"), nodes_only
+            os.remove(os.path.join(d, "robot_amr_09.log"))
+            with open(os.path.join(d, "rosout.log"), encoding="utf-8") as f:
+                kept = [ln for ln in f if "X_SET" not in ln and "X_ROSTER" not in ln]
+            with open(os.path.join(d, "rosout.log"), "w", encoding="utf-8") as f:
+                f.writelines(kept)
+            none = datamap.render(base, d, push)
+            part = none.split("## 設定\n")[1].split("## ")[0]
+            assert "- 資料在哪：紀錄資料夾的 log 裡這一節的 2 種事件（推來那一刻之前沒有）" in part and "欄位" not in part and "種類" not in part \
+                and "- 影響：X_STOP（推來的事件裡歸它管的；它一共管 2 種）" in part, ("推來之前沒有：寫沒有、欄位與種類不給（推來的歸它管，照舊給）", part)
+            assert none.endswith("## 名冊\n- 這一次推來之前沒有這一節的紀錄，推來的事件也不歸它管"), ("沒有紀錄、推來的也不歸它管的節只寫一行", none)
 
         def t_datamap_real():
-            # 技能書裡的資料地圖：每一節都讀得懂（是什麼、查法、資料；關係連到有的節）、清單是資源監控快照有的那幾份（調度系統的 RSM-D08）
+            # 技能書裡的資料地圖：每一節都讀得懂（是什麼、查法、資料；關係連到有的節）、清單是資源監控快照有的那幾份（調度系統的 RSM-D08）、
+            # 資料與影響寫的代碼都在調度系統的事件目錄（evals/incidents/system_codes.json）
             from agent_core import datamap
             maps, problems = datamap.load(os.path.join(PROJECT, "skills_system"))
             assert maps and problems == [], problems
             lists = {"robots", "stations", "occupancies", "areas", "items", "wait_requests"}
+            catalog = set(json.load(open(os.path.join(PROJECT, "evals", "incidents", "system_codes.json"), encoding="utf-8"))["codes"])
             for fn, nodes in maps:
                 for n in nodes:
                     src = n["source"] or {}
                     assert "list" not in src or src["list"] in lists, (fn, n["name"], src)
+                    assert set(src.get("codes", [])) <= catalog and set(n.get("affects", [])) <= catalog, \
+                        (fn, n["name"], set(src.get("codes", [])) - catalog, set(n.get("affects", [])) - catalog)
 
         def t_datamap_stops():
             # 資料地圖第 2 步（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：往下一層的下一站——查證成立的回答引用的行提到的對象照地圖的關係認
@@ -2142,6 +2191,32 @@ def main():
             snap = ['resources.json:9　stations：station_id=p1 occupants=["amr_08"]']
             assert [s["say"] for s in datamap.stops(base, d, push, snap, set(), 15, 4)] == [got[2]["say"], got[3]["say"]], "快照那一行照清單的關係認"
             assert datamap.stops(base, d, push, ["robot_amr_07.log:1　等待放行"], set(), 15, 4) == [], "不是事件、也不是快照的行：沒有對象"
+            # 變更與設定：引用的行是「影響」寫到的那一種事件，那一節（指定代碼的事件）推來之前的最後幾行列成下一站；推來之後的不算、沒有就不列
+            with open(os.path.join(base, "maps", "t.md"), "a", encoding="utf-8") as f:
+                f.write("\n## 設定\n- 是什麼：系統的參數\n- 查法：看紀錄\n- 資料：事件 X_SET\n- 種類：changes\n- 影響：X_STOP\n")
+            stop_line = ["rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"]
+            assert [s["say"] for s in datamap.stops(base, d, push, stop_line, set(), 15, 4)
+                    if s["say"].startswith("設定")] == [], "推來之前沒有改過：不列"
+            with open(os.path.join(d, "rosout.log"), "a", encoding="utf-8") as f:
+                f.write("[INFO] [99.000000000] [x.event]: X_SET changes=a:1\n[INFO] [109.000000000] [x.event]: X_SET changes=b:2\n")
+            got = [s for s in datamap.stops(base, d, push, stop_line, set(), 15, 4) if s["say"].startswith("設定")]
+            assert [(s["say"], s["found"]) for s in got] == [("設定（推來那一刻之前的最後 1 筆紀錄）", 1)] and "X_SET changes=a:1" in got[0]["lines"][1], got
+            assert [s["say"] for s in datamap.stops(base, d, push, stop_line, set(), 15, 1)] == [got[0]["say"]], "管這種事件的節先列"
+            # 管它的節與對象的站輪流列（一行提到的對象可能很多、每個對象好幾站，管它的節也可能好幾節：兩種都排得進最多 limit 個）；
+            # log 裡含某些字的那一節（只記在車自己的 log 的變更）也一樣，找的是資料夾裡每一份 log
+            with open(os.path.join(base, "maps", "t.md"), "a", encoding="utf-8") as f:
+                f.write("\n## 重啟\n- 是什麼：服務重新啟動\n- 查法：看紀錄\n- 資料：事件 X_RESTART\n- 影響：X_STOP\n"
+                        "\n## 車上的圖\n- 是什麼：車自己載入的圖\n- 查法：看車的 log\n- 資料：log 裡含「map_v」的那幾行\n- 影響：X_STOP\n")
+            with open(os.path.join(d, "rosout.log"), "a", encoding="utf-8") as f:
+                f.write("[INFO] [100.000000000] [x.event]: X_RESTART node=a\n")
+            with open(os.path.join(d, "robot_amr_09.log"), "w", encoding="utf-8") as f:
+                f.write("[INFO] [98.000000000] [GP]: map_v 8\n")
+            mixed = datamap.stops(base, d, push, stop_line, set(), 15, 5)
+            assert [s["say"] for s in mixed] == ["設定（推來那一刻之前的最後 1 筆紀錄）", "amr_07 自己的紀錄（robot_amr_07.log，推來那一刻之前的最後 1 行）",
+                                                 "重啟（推來那一刻之前的最後 1 筆紀錄）", "amr_07 在推來那一刻的資源監控快照的 robots（車）",
+                                                 "車上的圖（推來那一刻之前的最後 1 筆紀錄）"], [s["say"] for s in mixed]
+            assert mixed[4]["lines"][1].startswith("robot_amr_09.log:1　") and "map_v 8" in mixed[4]["lines"][1], mixed[4]
+            assert [s["say"] for s in datamap.stops(base, d, push, stop_line, set(), 15, 3)] == [s["say"] for s in mixed[:3]], "最多 limit 個，兩種都排得進"
 
         def t_pushed_guess_deeper():
             # 資料地圖第 2 步：往下一層（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉；只留猜測、有地圖時）：查證成立之後，程式照地圖的關係列下一站

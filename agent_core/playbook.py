@@ -41,9 +41,10 @@ def _fields(rest):
 
 def event_of(text):
     """一行事件的訊息（「代碼 key=value…」，前面可以有時間與 logger，例如推來的那一行；toolkit 錄的原文「[等級] [秒] [logger]: 訊息」也可以，
-    例如工具讀到、回答引用的行）→ (代碼, {欄位: 值})；不是事件回 (None, {})。"""
+    例如工具讀到、回答引用的行）→ (代碼, {欄位: 值})；不是事件回 (None, {})。只有訊息、整行就是事件的照整行認（欄位的值裡可能有全形冒號，
+    例：error=寫不進：OperationalError），不是的才去掉第一個全形冒號之前的時間與 logger。"""
     raw = _LINE.fullmatch(text.strip())
-    body = (raw.group(4) or "") if raw else text.split("：", 1)[-1].strip()
+    body = (raw.group(4) or "") if raw else text.strip() if _EVENT.match(text.strip()) else text.split("：", 1)[-1].strip()
     m = _EVENT.match(body)
     return (m.group(1), _fields(m.group(2))) if m else (None, {})
 

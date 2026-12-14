@@ -4,8 +4,12 @@
 資源快照時寫檔名、清單與筆數），「種類」附推來那一刻資料裡實際的值與筆數（不列個體），「依據」與給人看的 `# ` 那幾節不給。
 什麼情況是什麼原因寫在手冊（playbook.py），不在這裡。
 第 2 步（往下一層，stops）：查證成立的回答引用的行提到的對象照地圖的「關係」認，列地圖連到的地方（那個對象自己的紀錄、快照裡那一筆）當下一站。
+變更與設定（框架討論紀錄第 4 節〈補知識拓樸：變更與設定〉）：資料可以是指定的那幾行——指定代碼的事件（「事件 代碼、代碼」，例如改設定、重新啟動的
+紀錄），或 log 裡含某些字的行（「log 裡含「字」、「字」的那幾行」，只記在車自己的 log 的變更）；「影響」寫這一節管哪幾種事件的行為——
+引用的行是那幾種事件時，那一節推來之前的紀錄也列成下一站，給模型看的那一份只列這一次推來之前出現過的那幾種。
 """
 import collections
+import itertools
 import json
 import os
 import re
@@ -13,12 +17,15 @@ import re
 from . import playbook
 from .config import MAP_KIND_VALUES_MAX, MAPS_DIRNAME, RESOURCES_SNAPSHOT
 
-LABELS = ("是什麼", "查法", "資料", "欄位", "種類", "關係", "依據")
+LABELS = ("是什麼", "查法", "資料", "欄位", "種類", "關係", "影響", "依據")
 NEEDED = ("是什麼", "查法", "資料")
-SHOWN = ("是什麼", "查法", "資料", "欄位", "種類", "關係")      # 給模型看的（依據是給人看的出處）
+SHOWN = ("是什麼", "查法", "資料", "欄位", "種類", "關係", "影響")      # 給模型看的（依據是給人看的出處）
 EVENTS = "事件"
 CODE = "代碼"                                                  # 事件那一節的種類：事件的代碼
+_CODE = re.compile(r"[A-Z][A-Z0-9_]+$")                         # 一個事件代碼（playbook.event_of 認的那種）
 _LOG = re.compile(r"\{([^{}]+)\} 的 log$")
+_WORDS = re.compile(r"log 裡含((?:「[^」]+」、?)+)的那幾行$")
+_WORD = re.compile(r"「([^」]+)」")
 _LIST = re.compile(r"[A-Za-z_]\w*$")
 _RELATION = re.compile(r"(.+?) → (\S+)$")
 _SNAP_ROW = re.compile(r"([A-Za-z_]\w*)：(.*)$")                    # 程式查的資源快照那一行（playbook.snapshot）：類別：欄位=值 …
@@ -26,8 +33,9 @@ _SNAP_FIELD = re.compile(r"(\w+)=(\[[^\]]*\]|\{[^}]*\}|\S+)")
 
 
 def parse(text, path=""):
-    """地圖的原文 → ([{name, lines: {標籤: 內容}, source, kinds, relations}], [寫錯的地方])。source：{"list": 快照的清單}、{"events": True}
-    或 {"log": 對象}；relations：[(欄位, 連到的那一節)]。"""
+    """地圖的原文 → ([{name, lines: {標籤: 內容}, source, kinds, relations, affects}], [寫錯的地方])。source：{"list": 快照的清單}、
+    {"events": True}（全部的事件）、{"events": True, "codes": [代碼]}（指定代碼的事件）、{"words": [字]}（log 裡含其中一個字的行）或
+    {"log": 對象}；relations：[(欄位, 連到的那一節)]；affects：「影響」寫的事件代碼（這一節管哪幾種事件的行為；只寫在資料是指定的那幾行的節）。"""
     body = text.split("\n---\n", 1)[1] if text.startswith("---\n") and "\n---\n" in text else text
     nodes, problems, cur = [], [], None
     for ln in body.split("\n"):
@@ -49,10 +57,19 @@ def parse(text, path=""):
         if miss:
             problems.append(f"{where}：少了 {'、'.join(miss)}")
         src = n["lines"].get("資料", "")
-        m = _LOG.match(src)
-        n["source"] = {"events": True} if src == EVENTS else {"log": m.group(1)} if m else {"list": src} if _LIST.match(src) else None
+        m, w = _LOG.match(src), _WORDS.match(src)
+        codes = _codes(src[len(EVENTS) + 1:]) if src.startswith(EVENTS + " ") else None
+        n["source"] = ({"events": True} if src == EVENTS else {"events": True, "codes": codes} if codes else {"words": _WORD.findall(w.group(1))} if w
+                       else {"log": m.group(1)} if m else {"list": src} if _LIST.match(src) else None)
         if src and n["source"] is None:
-            problems.append(f"{where}：資料「{src}」看不懂（寫快照的清單名稱、{EVENTS}，或 {{對象}} 的 log）")
+            problems.append(f"{where}：資料「{src}」看不懂（寫快照的清單名稱、{EVENTS}、{EVENTS} 代碼、代碼、log 裡含「字」、「字」的那幾行，或 {{對象}} 的 log）")
+        n["affects"] = []
+        for part in [p.strip() for p in n["lines"].get("影響", "").split("、") if p.strip()]:
+            if _CODE.match(part) and _picks(n):
+                n["affects"].append(part)
+            else:
+                problems.append(f"{where}：影響「{part}」看不懂（寫事件的代碼，好幾個用「、」隔開；只寫在資料是指定的那幾行（{EVENTS} 代碼、代碼，"
+                                f"或 log 裡含「字」的那幾行）的節）")
         n["kinds"] = [x.strip() for x in n["lines"].get("種類", "").split("、") if x.strip()]
         n["relations"] = []
         for part in [p.strip() for p in n["lines"].get("關係", "").split("；") if p.strip()]:
@@ -62,6 +79,33 @@ def parse(text, path=""):
                 continue
             n["relations"] += [(f.strip(), r.group(2)) for f in r.group(1).split("、") if f.strip()]
     return nodes, problems
+
+
+def _codes(text):
+    """「代碼、代碼」→ [代碼]；有一個不是代碼回 None。"""
+    parts = [p.strip() for p in text.split("、")]
+    return parts if parts and all(_CODE.match(p) for p in parts) else None
+
+
+def _picks(node):
+    """資料是指定的那幾行（指定代碼的事件、log 裡含某些字的行）的節。"""
+    src = node["source"] or {}
+    return bool(src.get("codes") or src.get("words"))
+
+
+def _picked(node, rows):
+    """rows（推來那一刻之前的每一行 [(行, 代碼, {欄位: 值})]）裡這一節的那幾行：資料是全部的事件時每一則事件、指定代碼時那幾種、
+    log 裡含某些字時含其中一個字的行。"""
+    src = node["source"] or {}
+    if src.get("words"):
+        return [x for x in rows if any(w in x[0][5] for w in src["words"])]
+    return [x for x in rows if x[1] and (not src.get("codes") or x[1] in src["codes"])]
+
+
+def _before(rows, push):
+    """紀錄資料夾的每一行（playbook.read_logs）→ 推來那一刻之前的每一行 [(行, 代碼, {欄位: 值})]（不是事件的代碼是 None）。"""
+    t0 = playbook.trigger_time(push, rows) if rows else 0.0
+    return [(r, *playbook.event_of(r[5])) for r in rows if r[0] <= t0]
 
 
 def load(base):
@@ -78,12 +122,12 @@ def load(base):
 
 
 def _values(rows, field):
-    """清單裡每一筆這個欄位的值（清單的每一個也算；空的不算）→ Counter。"""
+    """清單裡每一筆這個欄位的值（清單的每一個也算；空的、- 不算）→ Counter。"""
     got = collections.Counter()
     for r in rows:
         v = r.get(field) if isinstance(r, dict) else None
         for x in v if isinstance(v, list) else [v]:
-            if x not in ("", None) and not isinstance(x, (dict, list)):
+            if x not in ("", None, "-") and not isinstance(x, (dict, list)):
                 got[str(x)] += 1
     return got
 
@@ -95,43 +139,70 @@ def _counted(counter):
     return "、".join(f"{value} {n}" for value, n in top) + (f"、另外 {more} 種" if more > 0 else "")
 
 
-def _facts(node, snap, events):
-    """一節的「資料」與「種類」換成這一次的資料：(資料在哪, {欄位: 值與筆數})。"""
+def _facts(node, snap, before):
+    """一節的「資料」與「種類」換成這一次的資料：(資料在哪, {欄位: 值與筆數}, 這一次幾筆（不知道是 None）)。before：推來那一刻之前的每一行
+    （_before；沒有紀錄是 None）。指定代碼的事件有紀錄時不列代碼、寫幾種與這一次出現的代碼與筆數（一節的代碼可能很多）。"""
     src = node["source"] or {}
     if "list" in src:
         rows = snap.get(src["list"]) if snap else None
         if not isinstance(rows, list):
-            return f"資源監控快照的 {src['list']}" + ("（這一次的快照沒有這一份）" if snap else ""), {}
+            return f"資源監控快照的 {src['list']}" + ("（這一次的快照沒有這一份）" if snap else ""), {}, None
         return (f"推來那一刻的資源監控快照（{RESOURCES_SNAPSHOT}）的 {src['list']}，{len(rows)} 筆",
-                {k: _counted(_values(rows, k)) for k in node["kinds"] if _values(rows, k)})
-    if "events" in src:
-        return ("紀錄資料夾的 log 裡「代碼 欄位=值」的那幾行（推來那一刻之前）",
-                {CODE: _counted(events)} if CODE in node["kinds"] and events else {})
-    return "紀錄資料夾裡檔名寫著那個對象的 log", {}
+                {k: _counted(_values(rows, k)) for k in node["kinds"] if _values(rows, k)}, len(rows))
+    if "events" not in src and "words" not in src:
+        return "紀錄資料夾裡檔名寫著那個對象的 log", {}, None
+    mine = _picked(node, before or [])
+    codes = collections.Counter(c for _, c, _ in mine if c)
+    kinds = {k: _counted(codes if k == CODE else _values([f for _, _, f in mine], k)) for k in node["kinds"]}
+    kinds = {k: v for k, v in kinds.items() if v}
+    n = None if before is None else len(mine)
+    if not _picks(node):
+        return "紀錄資料夾的 log 裡「代碼 欄位=值」的那幾行（推來那一刻之前）", kinds, n
+    words = "、".join(f"「{w}」" for w in src.get("words", []))
+    if before is None:
+        return (f"紀錄資料夾的 log 裡 {'、'.join(src['codes'])} 的那幾行" if src.get("codes") else f"紀錄資料夾的 log 裡含{words}的那幾行"), kinds, n
+    count = "（推來那一刻之前沒有）" if not mine else f"（推來那一刻之前 {len(mine)} 筆" + (f"：{_counted(codes)}）" if src.get("codes") else "）")
+    return (f"紀錄資料夾的 log 裡這一節的 {len(src['codes'])} 種事件" if src.get("codes") else f"紀錄資料夾的 log 裡含{words}的那幾行") + count, kinds, n
+
+
+def _affects(codes, asked):
+    """「影響」給模型看的那一份：只列推來的事件（已知的那幾行）裡歸它管的、寫它一共管幾種（asked：已知的那幾行的代碼；沒有紀錄是 None，全部列）。"""
+    if asked is None:
+        return "、".join(codes)
+    got = [c for c in codes if c in asked]
+    return "、".join(got) + f"（推來的事件裡歸它管的；它一共管 {len(codes)} 種）" if got else f"推來的事件都不歸它管（它一共管 {len(codes)} 種）"
 
 
 def render(base, folder, push):
-    """給模型看的資料地圖（每一份的每一節，照地圖的順序）：是什麼、查法、資料在哪、欄位、種類（附推來那一刻資料裡實際的值與筆數）、關係；
-    沒有地圖回空字串。folder：推來的那一件的紀錄資料夾（資源快照、log）；沒有時只寫地圖的字。"""
+    """給模型看的資料地圖（每一份的每一節，照地圖的順序）：是什麼、查法、資料在哪、欄位、種類（附推來那一刻資料裡實際的值與筆數）、關係、
+    影響（只列推來的事件裡歸它管的）；沒有地圖回空字串。folder：推來的那一件的紀錄資料夾（資源快照、log）；沒有時只寫地圖的字。
+    這一次的資料一筆都沒有時，欄位、種類不給；資料是指定的那幾行、推來之前沒有、推來的事件也不歸它管的節只寫一行（照地圖跟這一件扯不上）。"""
     maps, _ = load(base)
     if not maps:
         return ""
     got = playbook.read_snapshot(folder) if folder and os.path.isdir(folder) else None
     snap = got[1] if got else None
     rows = playbook.read_logs(folder) if folder and os.path.isdir(folder) else []
-    t0 = playbook.trigger_time(push, rows) if rows else 0.0
-    events = collections.Counter(code for r in rows if r[0] <= t0 for code in [playbook.event_of(r[5])[0]] if code)
+    before = _before(rows, push) if rows else None
+    asked = None if before is None else {c for c in (playbook.event_of(k.partition("　")[2] or k)[0] for k in push.get("known") or []) if c}
     out = []
     for _, nodes in maps:
         for n in nodes:
-            where, kinds = _facts(n, snap, events)
+            where, kinds, count = _facts(n, snap, before)
             out.append(f"## {n['name']}")
+            if count == 0 and _picks(n) and not set(n["affects"]) & asked:
+                out.append("- 這一次推來之前沒有這一節的紀錄" + ("，推來的事件也不歸它管" if n["affects"] else ""))
+                continue
             for label in SHOWN:
+                if label in ("欄位", "種類") and count == 0:
+                    continue
                 if label == "資料":
                     out.append(f"- 資料在哪：{where}")
                 elif label == "種類" and n["kinds"]:
                     out.append("- 種類：" + "；".join(f"{k}（這一次：{kinds[k]}）" if k in kinds else k for k in n["kinds"]))
-                elif label in n["lines"] and label != "種類":
+                elif label == "影響" and n["affects"]:
+                    out.append(f"- 影響：{_affects(n['affects'], asked)}")
+                elif label in n["lines"] and label not in ("種類", "影響"):
                     out.append(f"- {label}：{n['lines'][label]}")
     return "\n".join(out)
 
@@ -144,16 +215,18 @@ def _value(v):
 
 
 def _mentions(line, nodes):
-    """引用的一行（檔名:行號　內容）→ [(節的名稱, 值)]：事件的那一行照資料是「事件」的節的關係（欄位 → 節）；程式查的資源快照那一行（類別：欄位=值 …）
-    照資料是那份清單的節的關係。欄位是清單、或用逗號接的時候每一個都算；空的、- 不算。"""
+    """引用的一行（檔名:行號　內容）→ [(節的名稱, 值)]：事件的那一行先列「影響」寫著這個代碼的節（值是空的：那一節本身），再照資料是這種事件的節
+    （全部的事件、或指定代碼裡有它）的關係（欄位 → 節）；程式查的資源快照那一行（類別：欄位=值 …）照資料是那份清單的節的關係。
+    欄位是清單、或用逗號接的時候每一個都算；空的、- 不算。"""
     body = line.partition("　")[2] or line
     code, fields = playbook.event_of(body)
     snap = None if code else _SNAP_ROW.match(body.strip())
     if snap:
         fields = {k: _value(v) for k, v in _SNAP_FIELD.findall(snap.group(2))}
     rel = [r for n in nodes for r in n["relations"]
-           if (code and (n["source"] or {}).get("events")) or (snap and (n["source"] or {}).get("list") == snap.group(1))]
-    out = []
+           if (code and (n["source"] or {}).get("events") and code in (n["source"].get("codes") or [code]))
+           or (snap and (n["source"] or {}).get("list") == snap.group(1))]
+    out = [(n["name"], "") for n in nodes if code and code in n["affects"]]
     for f, name in rel:
         v = fields.get(f)
         for x in v if isinstance(v, list) else str("" if v is None else v).split(","):
@@ -166,7 +239,9 @@ def _mentions(line, nodes):
 def stops(base, folder, push, lines, skip, last, limit):
     """往下一層的下一站（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：lines（查證成立的回答引用的行）提到的對象照地圖的關係認（_mentions），
     每一個對象列地圖連到的地方——有「{那一節} 的 log」的節：那個對象自己的紀錄（推來那一刻之前的最後 last 行）；資料是快照清單的節：快照裡那一筆
-    （最多 last 筆）。只列查得到新行的（skip：已知、附上的、引用過的 檔名:行號），最多 limit 個 →
+    （最多 last 筆）；「影響」寫著那一行的代碼的節（管這種事件的節）：那一節的那幾行推來那一刻之前的最後 last 筆。管它的節與對象的站輪流列、
+    管它的節先（一行提到的對象可能很多、每個對象好幾站，管它的節也可能好幾節：兩種都排得進）。
+    只列查得到新行的（skip：已知、附上的、引用過的 檔名:行號），最多 limit 個 →
     [{"id": "N1", "say": 那一站是什麼, "lines": [第一行「【往下一層】say：」、查到的行], "found": 新的行數}]；沒有地圖、沒有資料夾是空的。"""
     maps, _ = load(base)
     nodes = [n for _, ns in maps for n in ns]
@@ -174,19 +249,28 @@ def stops(base, folder, push, lines, skip, last, limit):
         return []
     logs = {(n["source"] or {}).get("log") for n in nodes} - {None}
     lists = {n["name"]: n["source"]["list"] for n in nodes if (n["source"] or {}).get("list")}
-    found, seen = [], set()
+    picks = {n["name"]: n for n in nodes if _picks(n)}
+    before = _before(playbook.read_logs(folder), push) if picks else []
+    governing, objects, seen = [], [], set()
     for name, value in [m for ln in lines for m in _mentions(ln, nodes)]:
         if (name, value) in seen:
             continue
         seen.add((name, value))
-        if name in logs:
-            for fn, rows in playbook.own_logs(folder, value, push, set(), last, 1):
-                new = [r for r in rows if r.split("　")[0] not in skip]
+        if name in picks:
+            got = [x[0] for x in _picked(picks[name], before)][-last:]
+            new = [playbook.line_text(r) for r in got if f"{r[1]}:{r[2]}" not in skip]
+            if new:
+                governing.append((f"{name}（推來那一刻之前的最後 {len(got)} 筆紀錄）", new))
+            continue
+        if name in logs and value:
+            for fn, own in playbook.own_logs(folder, value, push, set(), last, 1):
+                new = [r for r in own if r.split("　")[0] not in skip]
                 if new:
-                    found.append((f"{value} 自己的紀錄（{fn}，推來那一刻之前的最後 {len(rows)} 行）", new))
-        if name in lists:
+                    objects.append((f"{value} 自己的紀錄（{fn}，推來那一刻之前的最後 {len(own)} 行）", new))
+        if name in lists and value:
             got = playbook.snapshot(folder, [value], None) or {"lines": []}         # 全部對上的項目，再挑那一份清單的
             new = [r for r in got["lines"] if r.partition("　")[2].startswith(lists[name] + "：") and r.split("　")[0] not in skip][:last]
             if new:
-                found.append((f"{value} 在推來那一刻的資源監控快照的 {lists[name]}（{name}）", new))
+                objects.append((f"{value} 在推來那一刻的資源監控快照的 {lists[name]}（{name}）", new))
+    found = [x for pair in itertools.zip_longest(governing, objects) for x in pair if x]
     return [{"id": f"N{k}", "say": say, "lines": [f"【往下一層】{say}："] + new, "found": len(new)} for k, (say, new) in enumerate(found[:limit], 1)]
