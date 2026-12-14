@@ -1,5 +1,5 @@
 {
- "_說明": "調度系統（fih_rmf_system 2fc5e44e）docs/specs/overview.md 的事件目錄（SYS-D17）摘錄：每個代碼的等級、欄位、什麼時候寫（去掉修改紀錄的日期與編號）。只收模擬的事件資料與排查手冊（skills_system/handbooks/）用得到的代碼；手冊照 89104f649 的程式寫的幾節用到、模擬資料沒有的代碼（PRD_MAP_LOADED、PRD_ROBOT_FAILED、PRD_ALL_FAILED、SCH_ERROR），與第 16～19 件、旁觀模式演練的一段班（evals/rehearsal/shift.py）用到、2fc5e44e 的摘錄沒有的代碼，照 89104f649 的事件目錄補上。推給 agent 時，觸發的事件與對象紀錄裡出現的事件附上這裡的說明（triggers.push）。實際使用時改成從系統自己的文件讀。",
+ "_說明": "調度系統（fih_rmf_system 2fc5e44e）docs/specs/overview.md 的事件目錄（SYS-D17）摘錄：每個代碼的等級、欄位、什麼時候寫（去掉修改紀錄的日期與編號）。只收模擬的事件資料與排查手冊（skills_system/handbooks/）用得到的代碼；手冊照 89104f649 的程式寫的幾節用到、模擬資料沒有的代碼（PRD_MAP_LOADED、PRD_ROBOT_FAILED、PRD_ALL_FAILED、SCH_ERROR），與第 16～19 件、旁觀模式演練的一段班（evals/rehearsal/shift.py）用到、2fc5e44e 的摘錄沒有的代碼，照 89104f649 的事件目錄補上。推給 agent 時，觸發的事件與對象紀錄裡出現的事件附上這裡的說明（triggers.push）。實際使用時改成從系統自己的文件讀。第三班（shift_c）用到、之前的摘錄沒有的代碼（暫停派遣與恢復派遣的那幾個、RSM_ZONE_WAIT）照 701a1774b 的事件目錄與 resource_monitor.md 的事件表補上。",
  "codes": {
   "ADP_FALLBACK_END": {
    "level": "INFO",
@@ -41,6 +41,16 @@
    "fields": "robot、elapsed_ms、expected_ms",
    "meaning": "停靠超過期望時長（計畫上仍是停靠時重新計時）"
   },
+  "API_DISPATCH_HOLD": {
+   "level": "INFO、WARN",
+   "fields": "robot、reason、operator、result",
+   "meaning": "dispatch_api 處理暫停派遣的要求的結果：held 是 INFO；disabled（這個功能關著）、not_found、unavailable（RM 不在、逾時）、in_dispatch、timeout 是 WARN"
+  },
+  "API_DISPATCH_RELEASE": {
+   "level": "INFO、WARN",
+   "fields": "robot、operator、result",
+   "meaning": "dispatch_api 處理恢復派遣的要求的結果：released 是 INFO；not_found、unavailable 是 WARN"
+  },
   "API_WP_ABORTED": {
    "level": "WARN",
    "fields": "package、client、detected_by",
@@ -80,6 +90,11 @@
    "level": "INFO",
    "fields": "robot、is_authored",
    "meaning": "收到機器人的握手"
+  },
+  "DST_HELD_ROBOTS": {
+   "level": "INFO",
+   "fields": "robots",
+   "meaning": "RM 說暫停派遣的車跟上一份不一樣：這些車不配新的工作"
   },
   "DST_OVERPENDING": {
    "level": "WARN",
@@ -301,6 +316,16 @@
    "fields": "enabled、charge_below_pct、critical_pct、resume_pct、charge_standby_sec",
    "meaning": "RM 讀到自動充電的開關變了，或開著時三個門檻、待命秒數有變（啟動時是開的也記）"
   },
+  "RSM_DISPATCH_HOLD": {
+   "level": "INFO",
+   "fields": "robot、reason、operator；另有 work",
+   "meaning": "暫停派遣（同一台再送也記）：這台不配新的工作；也停手上的工作時多 work=true"
+  },
+  "RSM_DISPATCH_RELEASE": {
+   "level": "INFO",
+   "fields": "robot、operator、held_sec",
+   "meaning": "恢復派遣（本來就沒暫停時不記）"
+  },
   "RSM_GRANT_DROPPED": {
    "level": "INFO",
    "fields": "robot、resource、item、reason",
@@ -345,6 +370,11 @@
    "level": "WARN",
    "fields": "robot、nearest、distance_m",
    "meaning": "定位不到：在線、回報不是 running、離每一點都超過 near_radius_m、沒有回報到站與路段；剛開始時記一次。nearest 是最近的點、distance_m 是距離（公尺，小數兩位）；只是記下來，佔用與自動調度照舊不看它"
+  },
+  "RSM_ZONE_WAIT": {
+   "level": "INFO",
+   "fields": "robot、resource、robots、item、reason",
+   "meaning": "要等交通管制區（進場、出場的順序）：這一筆先不核准、留在站的佇列。robot 是要動的那台（沒綁車是空字串），resource 是交通管制區 id，robots 是擋著的（機器人；沒綁車的已核准寫工作項 id），reason：capacity 區裡的車加上持有區裡站點的到了容量、path 入口到目標站之間有車或已核准的站、exit 區裡有車要出來、exit_path 出去的路上有車、fifo 前面排的進場還在等；第一次、或區域、原因變了才記"
   },
   "SCH_CONFLICT": {
    "level": "INFO",
@@ -430,6 +460,11 @@
    "level": "INFO、WARN",
    "fields": "robot、actor、role、request_id、status、reason、error",
    "meaning": "名冊的「暫停派遣」經 dispatch_api 送出：200 是 INFO，其他 WARN（error 是回應的 error.code，沒有回應時是原因；200 時 -）"
+  },
+  "WEB_DISPATCH_RELEASE": {
+   "level": "INFO、WARN",
+   "fields": "robot、actor、role、request_id、status、error",
+   "meaning": "名冊的「恢復派遣」經 dispatch_api 送出：200 是 INFO，其他 WARN"
   },
   "WEB_PACKAGE_CANCEL": {
    "level": "INFO",

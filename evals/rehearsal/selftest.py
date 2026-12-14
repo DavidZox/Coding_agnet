@@ -155,7 +155,10 @@ PLAN = {"shift_a": [("A1_safety_stop", "RSM_STALLED", []), ("A2_blocked_by_parke
                     ("A3_offline_wifi", "REG_ROBOT_OFFLINE", ["RSM_STALLED", "DST_ASSIGN_BLOCKED", "DST_ROBOT_EVICTED", "DST_TASK_HELD"]),
                     ("A4_no_candidate", "DST_ASSIGN_BLOCKED", []), ("A5_safety_stop_again", "RSM_STALLED", [])],
         "shift_b": [("B1_taskagent_crash", "DST_AUTH_TIMEOUT", []), ("B2_confirm_lost", "RSM_STALLED", []), ("B3_stop_timeout", "ADP_STOP_TIMEOUT", []),
-                    ("B4_hold_at_station", "DST_ROBOT_RELEASED", []), ("B5_charger_taken", "RSM_AUTO_CHARGE_NONE", [])]}
+                    ("B4_hold_at_station", "DST_ROBOT_RELEASED", []), ("B5_charger_taken", "RSM_AUTO_CHARGE_NONE", [])],
+        "shift_c": [("C1_safety_gate_down", "DST_AUTH_TIMEOUT", []), ("C2_zone_full", "DST_ROBOT_RELEASED", []),
+                    ("C3_software_update", "REG_ROBOT_OFFLINE", ["RSM_STALLED", "DST_ROBOT_EVICTED"]), ("C4_held_candidate", "DST_ASSIGN_BLOCKED", []),
+                    ("C5_chargers_busy", "RSM_AUTO_CHARGE_NONE", [])]}
 
 
 def _digest(root):
@@ -168,7 +171,7 @@ def _digest(root):
 
 
 def t_shift_build():
-    """兩班：每一件事推一次（照計畫的那幾件、推的那一個觸發的代碼）、離線那一件的連帶觸發都附在它、差一點的不推、tb3 隔約 30 分鐘再安全停止會再推；
+    """三班：每一件事推一次（照計畫的那幾件、推的那一個觸發的代碼）、離線那一件的連帶觸發都附在它、差一點的不推、tb3 隔約 30 分鐘再安全停止會再推；
     產生兩次一模一樣；資料裡的代碼都在事件目錄（events.json）。"""
     a, b = tempfile.mkdtemp(prefix="shift_a_"), tempfile.mkdtemp(prefix="shift_b_")
     try:
@@ -299,6 +302,48 @@ def t_shift_keys():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _snap_at(folder, k):
+    """推的那一刻的資源快照（resources_at/<毫秒>.json）。"""
+    with open(os.path.join(folder, "resources_at", f"{int((k['trigger']['time'] + triggers.AFTER_SEC) * 1000)}.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def t_shift_unseen():
+    """第三班（沒看過的原因）照調度系統的設計：推來那一刻的快照——交通管制區（17-18 死巷，容量 1）裡只有 tb2、17 站空著、tb3 排著；tb4 暫停派遣（保養）；
+    31 有 tb1 在充電、32 是正要過去的 tb5 拿著使用權；tb2 離線。tb5 推來之前沒回過握手（手冊的授權逾時看得到的是「完全沒回過」），它自己的 log 寫了
+    UNKNOWN 拒絕的原因；前兩班的快照沒有交通管制區。"""
+    out = tempfile.mkdtemp(prefix="shift_u_")
+    try:
+        shift.build(out)
+        with open(os.path.join(out, "answers", "shift_c.json"), encoding="utf-8") as f:
+            keys = {k["id"]: k for k in json.load(f)["incidents"]}
+        folder = os.path.join(out, "shift_c")
+        snap = lambda iid: _snap_at(folder, keys[iid])
+        rows = lambda s, kind, key: {x[key]: x for x in s[kind]}
+        s = snap("C2_zone_full")
+        assert [(a["area_id"], a["kind"], a["capacity"], a["robots"]) for a in s["areas"]] == [("Z1", "traffic_zone", 1, ["tb2"])], s["areas"]
+        st = rows(s, "stations", "station_id")
+        assert st["17"]["occupants"] == [] and st["17"]["queue"] == ["tb3"] and st["18"]["occupants"] == ["tb2"], (st["17"], st["18"])
+        rb = rows(snap("C4_held_candidate"), "robots", "robot_id")["tb4"]
+        assert rb["held"] and rb["hold_reason"] == "保養", rb
+        s = snap("C5_chargers_busy")
+        st, rb = rows(s, "stations", "station_id"), rows(s, "robots", "robot_id")
+        assert st["31"]["occupants"] == ["tb1"] and rb["tb1"]["is_charging"] and st["32"]["granted"] == ["tb5"] and rb["tb5"]["target_station"] == "32", \
+            (st["31"], st["32"], rb["tb1"]["is_charging"])
+        assert not rows(snap("C3_software_update"), "robots", "robot_id")["tb2"]["online"]
+        head = keys["C1_safety_gate_down"]["trigger"]["time"]
+        with open(os.path.join(folder, "rosout.log"), encoding="utf-8") as f:
+            evs = triggers.events(f.read().splitlines())
+        assert not [e for e in evs if e[4] == "DST_HANDSHAKE" and e[5].get("robot") == "tb5" and e[0] <= head]
+        with open(os.path.join(folder, "robot_tb5.log"), encoding="utf-8") as f:
+            assert "safety mode=UNKNOWN" in f.read()
+        for name in ("shift_a", "shift_b"):
+            with open(os.path.join(out, name, "resources.json"), encoding="utf-8") as f:
+                assert json.load(f)["areas"] == [], name
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
 def _snapshot(folder):
     """一份最小的資源快照（評測世界沒有的名稱）寫進 folder/resources.json → 內容。"""
     snap = {"available": True, "age_sec": 0.2, "stamp": 1000.0, "run_id": "t0",
@@ -380,10 +425,12 @@ def main():
              ("只有例行的警告、沒有 rosout.log 的資料夾不推", t_routine_no_push),
              ("值班的人的判定：只收判法裡的值、要寫理由、同一件換掉舊的；總表照組與設定列、算跟自動評分一致的", t_review),
              ("印出來的總表是 markdown 的表格（分隔線、每一列跟表頭一樣多欄）", t_summary_print),
-             ("第二輪的兩班：每一件事推一次、連帶觸發附在那一件、差一點的不推、同一台隔一段時間再發生會再推；產生兩次一樣；代碼都在事件目錄", t_shift_build),
+             ("第二輪的三班：每一件事推一次、連帶觸發附在那一件、差一點的不推、同一台隔一段時間再發生會再推；產生兩次一樣；代碼都在事件目錄", t_shift_build),
              ("一段班照實際做得到的樣子：同一站同一時間只有一台車；回到車隊的車保底速度在那一次重排就結束", t_shift_physical),
              ("重播一段班：照推的時間剪資料夾（沒有之後的紀錄、快照是那一刻的），推的內容跟標準答案記的一樣", t_shift_cut),
              ("第二輪的標準答案：照答案寫的過、只重述推來的不過、原因的關鍵字有推來的字以外的", t_shift_keys),
+             ("第三班（沒看過的原因）推來那一刻的快照照調度系統的設計：交通管制區滿了、暫停派遣、充電站都在用、離線；授權逾時之前沒回過握手、"
+              "車的 log 寫了拒絕的原因；前兩班沒有交通管制區", t_shift_unseen),
              ("自由查看與只留猜測：--free、--guess 設各自的環境變數、setup 記下來、總表的設定標（自由查看）（只留猜測）；一起給擋下、都沒給照舊",
               t_mode_setup),
              ("演練模擬調度系統的 API：/api/resources 回推來那一刻的快照、其他端點回 404 與演練沒有錄、沒有快照也回 404；技能問得到；關掉之後連不上", t_api_stub),

@@ -90,6 +90,7 @@ class Run:
         self.n_req = 10 + int(self.req_id[:4], 16) % 90       # 這段紀錄之前已經送過的請求（supervisor 早就在跑，第一次請求才是 initial）
         self.sim_ms = 1_200_000 + self.rng.randrange(0, 600_000)
         self.snapshot_at = None     # 秒 → 那時候的 GET /api/resources；沒給照 snapshot 算（資源監控卡住、有車從沒上線的那幾件自己給）
+        self.zones = []             # 交通管制區（拓譜圖的 traffic_zone）：[{area_id, name, capacity, node_ids, edge_ids}]；快照的 areas 照佔用算裡面的車
 
     def at(self, t):
         return self.base + int(round(t * 1e9)) + self.rng.randrange(1_000, 400_000)    # 同一刻的事件差幾十到幾百微秒
@@ -437,7 +438,14 @@ def snapshot(r, tq, robots=None, stations=None, items=None, occupancies=None):
                            "robots": robots_.split(",") if robots_ else [], "detail": " ".join(f"{k}={fmt(v)}" for k, v in fields.items()),
                            "received": ns / 1e9 + 0.002})
     return {"available": True, "age_sec": 0.4, "run_id": r.run_id, "stamp": r.wall(tq).timestamp() - 0.4, "robots": rows, "stations": sts,
-            "occupancies": occ, "areas": [], "items": its, "wait_requests": [], "events": events, "clock_back": None}
+            "occupancies": occ, "areas": _areas(r.zones, occ), "items": its, "wait_requests": [], "events": events, "clock_back": None}
+
+
+def _areas(zones, occ):
+    """快照的 areas（resource_monitor.md RSM-D08、RSM-F35）：每個交通管制區，裡面的車＝佔用的點或路段在區域裡的車。"""
+    return [{**z, "kind": "traffic_zone", "robots": sorted({o["robot_id"] for o in occ if o["resource_id"] in (z["node_ids"] if o["kind"] == "node"
+                                                                                                          else z["edge_ids"])})}
+            for z in zones]
 
 
 # ================================================================ 每一件事件

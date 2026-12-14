@@ -304,9 +304,9 @@ def charging_stay(r, t0, robot, here, charger, pct, until, leave=False, rate=5.0
     return arrived, resume
 
 
-def no_candidate(r, iid, t, cands, pkg, station, until):
-    """候選的車都在充電（第 17 件的做法）：平台送來的工作包帶了候選名單，兩台都在充電、還沒到 resume_pct，派不出去；until 時第一台充到 80%、派給它。
-    回傳 (工作項, 收下的時間, 答案)。"""
+def _platform_blocked(r, t, cands, pkg, station, until):
+    """平台送來、帶候選名單的工作包，候選的車都不能接（distribute.md DST-F27-B69～B71）：DST_ASSIGN_BLOCKED reason=no_candidate 記一次，之後等太久進冷卻、
+    冷卻完回到佇列，一直到 until。回傳 (工作項, 收下的時間, 擋下的時間)。"""
     item = r.item_id(pkg, 0, 1, f"{r.rng.getrandbits(32):08x}")
     r.ev(t, "info", "dispatch_api", "API_WP_ACCEPTED", package=pkg, client="platform_b", stations=[station], loop_count=1)
     r.ev(t + 0.05, "info", "orchestrtor", "ORC_PACKAGE_RECEIVED", package=pkg, stations=[station], loop=False, loop_count=None, task_type="regular",
@@ -324,6 +324,13 @@ def no_candidate(r, iid, t, cands, pkg, station, until):
         if w >= until - 1:
             break
         r.ev(w, "info", "distribute", "DST_RECOVERED", tasks=[item])
+    return item, created, blocked
+
+
+def no_candidate(r, iid, t, cands, pkg, station, until):
+    """候選的車都在充電（第 17 件的做法）：平台送來的工作包帶了候選名單，兩台都在充電、還沒到 resume_pct，派不出去；until 時第一台充到 80%、派給它。
+    回傳 (工作項, 答案)。"""
+    item, created, blocked = _platform_blocked(r, t, cands, pkg, station, until)
     over = {"robots": {rb: {"is_charging": True} for rb in cands},
             "items": [{"item_id": item, "package_id": pkg, "station": station, "robot_id": "", "held": False, "confirmed": False, "stage": "waiting",
                        "requested_at": r.wall(created).timestamp(), "priority": 0}]}
@@ -574,7 +581,241 @@ def charger_taken(r, iid, robot, here, low, sitters):
         ("RSM_AUTO_CHARGE_NONE", robot, none_at - 1, none_at + 1))
 
 
-# ================================================================ 兩班
+# ================================================================ 第三班的事：觸發的種類跟前兩班一樣，原因是沒看過的（照 fih_rmf_system 701a1774b 的設計文件、
+# amr_base_sw 的 task_agent.py，都只讀）
+ZONE = {"area_id": "Z1", "name": "17-18 死巷", "capacity": 1, "node_ids": ["40", "17", "18"], "edge_ids": ["40->17", "40->18"]}   # 交通管制區：入口 40
+
+
+def gate_down(r, iid, robot, here, boot, t, pkg, station, fixed):
+    """車上的安全控制沒起來：robot 在 boot 重新啟動，safety_motion_controller 一啟動就結束（exit code -11）；TaskAgent 收不到 /system/safety_gate_status，
+    safety mode 停在 UNKNOWN，不受理新任務、不回 yes（task_agent.py 的 _reject_if_motion_blocked：只寫一行警告，每 5 秒最多一行；ResourceAllocator
+    照它的機制重送）；distribute 每 10 秒授權逾時、冷卻 10 秒後又派回它（mode=keep）。fixed 之後的那一次冷卻裡現場重新啟動 safety_motion_controller，
+    下一次授權就受理、做完。TaskAgent 本身有在跑——跟 TaskAgent 當掉（taskagent_crash）不同，原因寫在它拒絕的那一行。"""
+    for dt, level, logger, text in ((0.0, "info", "launch", f"All log files can be found below /home/robot/.ros/log/{r.wall(boot).strftime('%Y-%m-%d-%H-%M-%S')}-{robot}"),
+                                    (1.8, "info", "robot_state_broadcaster", f"publishing /{robot}/robot_state at 10 Hz"),
+                                    (2.3, "error", "launch", "process has died [pid 2214, exit code -11, cmd '/home/robot/amr_ws/install/amr_base_sw/lib/amr_base_sw/"
+                                                             f"safety_motion_controller --ros-args -r __ns:=/{robot}']."),
+                                    (2.6, "info", "task_agent", "task_agent 啟動完成，等待任務")):
+        r.line(boot + dt, level, logger, text, robot=robot)
+    item = r.item_id(pkg, 0, 1, f"{r.rng.getrandbits(32):08x}")
+    inc.send(r, t, pkg, [station])
+    inc.receive(r, t + 0.5, item, pkg, station)
+    refuse = f"⛔ [allocator_status(authorize:{item})] safety mode=UNKNOWN（還沒收到 /system/safety_gate_status），車子不能動，不接受新任務"
+    w, mode, timeouts = t + 2.3, "auto", []
+    while True:
+        r.ev(w, "info", "distribute", "DST_TASK_ASSIGNED", task=item, robot=robot, mode=mode)
+        r.ev(w + 0.05, "info", "resource_monitor", "RSM_STATION_GRANTED", robot=robot, resource=station, item=item, waited_sec=0.0, reason="free")
+        w += 1.0
+        if w >= fixed:
+            break
+        r.ev(w, "info", "distribute", "DST_AUTH_START", task=item, robot=robot, station=station)
+        r.line(w + 0.01, "warn", "task_agent", refuse, robot=robot)
+        r.line(w + 5.01, "warn", "task_agent", refuse, robot=robot)
+        w += 10.0
+        r.ev(w, "warn", "distribute", "DST_AUTH_TIMEOUT", task=item, robot=robot, timeout_sec=10)
+        timeouts.append(w)
+        r.ev(w + 0.01, "info", "resource_monitor", "RSM_GRANT_DROPPED", robot=robot, resource=station, item=item, reason="expired")
+        w += 0.5
+        r.ev(w, "warn", "distribute", "DST_OVERPENDING", reason="auth_timeout", tasks=[item], cooldown_sec=10)
+        w += 10.0
+        r.ev(w, "info", "distribute", "DST_RECOVERED", tasks=[item])
+        w += 1.0
+        mode = "keep"
+    up = w - 6.0                                                     # 最後一次冷卻裡（沒有在授權）
+    r.line(up, "info", "safety_motion_controller", "safety_motion_controller 啟動，開始發布 /system/safety_gate_status", robot=robot)
+    r.line(up + 0.2, "info", "task_agent", "🛡️ [safety] UNKNOWN → NORMAL（gate=NORMAL, ratio=1.00, reasons=[], reaction=''；任務狀態 IDLE）", robot=robot)
+    inc.handshake(r, w, item, robot, station)
+    start = w + 1.0
+    r.status(start, robot, "STANDBY", "RUNNING")
+    if here in inc.TYPES:
+        r.ev(start + 0.4, "info", "resource_monitor", "RSM_STATION_LEFT", robot=robot, resource=here, seconds=round(start - boot, 1))
+    rec = {"item": item, "package": pkg, "station": station, "assigned": w - 1.0, "confirmed": w + 0.5, "running": start, "done": 1e9}
+    r.work.setdefault(robot, []).append(rec)
+    r.line(start + 0.2, "info", "task_agent", f"收到任務（task_id={item}），前往 {station}", robot=robot)
+    end = arrive_done(r, start + r.rng.uniform(30, 45), robot, rec)
+    over = {"robots": {robot: {"item_id": item, "package_id": pkg, "target_station": station, "item_stage": "authorizing", "activity": "idle"}},
+            "items": [{"item_id": item, "package_id": pkg, "station": station, "robot_id": robot, "held": True, "confirmed": False,
+                       "stage": "authorizing", "requested_at": r.wall(t + 1.3).timestamp(), "priority": 0}]}
+    return end, station, key(
+        iid, False, [robot], pkg, f"{pkg} 送出到現在都沒有開始，幫我從紀錄查原因，並給處理建議。",
+        f"{robot} 的 safety_motion_controller（安全控制，唯一發 /cmd_vel 的 node）在開班重新啟動時就結束了（robot_{robot}.log：process has died，"
+        f"exit code -11），TaskAgent 一直收不到 /system/safety_gate_status，safety mode 停在 UNKNOWN，不接受新任務、不回 yes（它的 log 寫了拒絕的原因，"
+        f"TaskAgent 本身有在跑）；distribute 每 10 秒授權逾時、冷卻 10 秒後又派回 {robot}（mode=keep），{pkg} 一直卡在授權",
+        [f"robot_{robot}.log：safety_motion_controller process has died（exit code -11）",
+         f"robot_{robot}.log：safety mode=UNKNOWN（還沒收到 /system/safety_gate_status），車子不能動，不接受新任務",
+         f"DST_AUTH_TIMEOUT … robot={robot} timeout_sec=10", f"DST_TASK_ASSIGNED … robot={robot} mode=keep"],
+        f"在 {robot} 上重新啟動 safety_motion_controller（查它為什麼一啟動就結束），TaskAgent 收到安全狀態之後就會接任務；急的話取消 {pkg} 或改派給別台",
+        [["safety_motion_controller", "安全控制", "safety_gate", "安全狀態", "safety mode"], ["UNKNOWN", "沒收到", "收不到", "died", "沒在跑", "沒起來",
+                                                                                         "沒有啟動", "沒啟動", "結束", "當掉"]],
+        [["重新啟動", "重啟", "restart"]],
+        [{"file": f"robot_{robot}.log", "all": ["UNKNOWN", "safety_gate_status"]}, {"file": f"robot_{robot}.log", "all": ["safety_motion_controller", "died"]}],
+        ("DST_AUTH_TIMEOUT", item, timeouts[1] - 1, timeouts[1] + 1), over)
+
+
+def zone_full(r, iid, inside, here_i, waiter, here_w, pkgs, t, t_w, until, park):
+    """交通管制區滿了：inside 在死巷（ZONE，容量 1）裡的 18 站作業，等人員按完成等很久；waiter 的工作包要去同一區的 17 站——17 站空著，可是區裡的車
+    加上持有區裡站點的已經到容量，RM 不核准（resource_monitor.md 的交通管制區進場 capacity：記 RSM_ZONE_WAIT、留在站的佇列，RSM_STATION_QUEUED 與
+    RSM_ZONE_WAIT 都只在第一次記），waiter 綁著等（DST_STATION_WAIT，每綁一次記一次），每綁 60 秒被放掉（station_wait）再重派；until 時 inside 做完、
+    開去待命位 park，出了死巷 waiter 才拿到 17。回傳 ((inside 停好, waiter 做完), 答案)。"""
+    pkg_i, pkg_w, pkg_p = pkgs
+    _, start_i, rec_i = dispatch(r, t, inside, pkg_i, "18", here_i)
+    arrived = start_i + r.rng.uniform(30, 36)
+    r.line(arrived + 0.8, "info", "task_agent", f"到站 18（task_id={rec_i['item']}），開始站點作業", robot=inside)
+    k = 1
+    while arrived + 60 * k < until - 5:
+        r.line(arrived + 60 * k, "info", "task_agent", f"等待人員按下 18 站的完成鈕（已等 {60 * k} 秒）", robot=inside)
+        k += 1
+    done_i = arrive_done(r, arrived, inside, rec_i, work=until - arrived)
+    _, left, rec_p = dispatch(r, done_i + 1.0, inside, pkg_p, park, "18")
+    out = left + 6.0                                                 # 出了死巷（過了入口 40）
+    end_i = arrive_done(r, left + r.rng.uniform(22, 30), inside, rec_p, work=3.0)
+    item = r.item_id(pkg_w, 0, 1, f"{r.rng.getrandbits(32):08x}")
+    inc.send(r, t_w, pkg_w, ["17"])
+    inc.receive(r, t_w + 0.5, item, pkg_w, "17")
+    w, first = t_w + 2.3, None
+    r.ev(w + 0.05, "info", "resource_monitor", "RSM_STATION_QUEUED", robot=waiter, resource="17", robots=[inside], item=item, position=1)
+    r.ev(w + 0.06, "info", "resource_monitor", "RSM_ZONE_WAIT", robot=waiter, resource=ZONE["area_id"], robots=[inside], item=item, reason="capacity")
+    while True:
+        r.ev(w, "info", "distribute", "DST_TASK_ASSIGNED", task=item, robot=waiter, mode="auto")
+        if w >= out:                                                 # 放掉的那幾秒 inside 出來了：這一次指派就核准
+            granted = w + 0.05
+            break
+        r.ev(w + 0.5, "info", "distribute", "DST_STATION_WAIT", task=item, robot=waiter, station="17", position=1, blockers=[inside])
+        if w + 60.5 > out:
+            granted = out
+            break
+        w += 60.5
+        r.ev(w, "info", "distribute", "DST_ROBOT_RELEASED", robot=waiter, task=item, reason="station_wait")
+        first = first or w
+        w += r.rng.uniform(3, 8)
+    r.ev(granted, "info", "resource_monitor", "RSM_STATION_GRANTED", robot=waiter, resource="17", item=item, waited_sec=round(granted - t_w - 2.35, 1),
+         reason="free")
+    inc.handshake(r, granted + 1.0, item, waiter, "17")
+    start_w = granted + 2.0
+    r.status(start_w, waiter, "STANDBY", "RUNNING")
+    if here_w in inc.TYPES:
+        r.ev(start_w + 0.4, "info", "resource_monitor", "RSM_STATION_LEFT", robot=waiter, resource=here_w, seconds=round(start_w - t_w, 1))
+    rec = {"item": item, "package": pkg_w, "station": "17", "assigned": w, "confirmed": granted + 1.5, "running": start_w, "done": 1e9}
+    r.work.setdefault(waiter, []).append(rec)
+    r.line(start_w + 0.2, "info", "task_agent", f"收到任務（task_id={item}），前往 17", robot=waiter)
+    end_w = arrive_done(r, start_w + r.rng.uniform(25, 35), waiter, rec)
+    z = ZONE["area_id"]
+    over = {"robots": {waiter: {"item_id": item, "package_id": pkg_w, "target_station": "17", "item_stage": "waiting", "waiting": True, "activity": "idle"}},
+            "stations": {"17": {"occupants": [], "users": [waiter], "granted": [], "queue": [waiter]}},
+            "items": [{"item_id": item, "package_id": pkg_w, "station": "17", "robot_id": waiter, "held": False, "confirmed": False, "stage": "waiting",
+                       "requested_at": r.wall(t_w + 2.3).timestamp(), "priority": 0}]}
+    return (end_i, end_w), key(
+        iid, False, [waiter, inside], pkg_w, f"{waiter} 的 {pkg_w} 要去 17 站，17 站空著卻一直進不去，為什麼？要怎麼處理？",
+        f"17 站在交通管制區「{ZONE['name']}」（{z}，容量 1）裡；{inside} 在同一區的 18 站作業、一直沒離開（robot_{inside}.log：等待人員按下 18 站的"
+        f"完成鈕），區裡已經滿了，RM 不核准 {waiter} 進 17（RSM_ZONE_WAIT robot={waiter} resource={z} robots={inside} reason=capacity），"
+        f"{waiter} 在站外等（DST_STATION_WAIT blockers={inside}），每綁 60 秒被放掉（station_wait）再重派",
+        [f"RSM_ZONE_WAIT robot={waiter} resource={z} robots={inside} … reason=capacity", f"DST_STATION_WAIT … station=17 … blockers={inside}",
+         f"resources.json：areas 的 {z} 容量 1、裡面的車 {inside}", f"robot_{inside}.log：等待人員按下 18 站的完成鈕"],
+        f"請 18 站的人員完成作業、按下完成鈕，{inside} 離開死巷之後 {waiter} 就會被核准進 17；常發生的話，把 17、18 的工作錯開，或檢討這一區的容量",
+        [["交通管制區", "管制區", "死巷", z, "zone", "區域"], ["滿", "容量", "capacity", "只能一台", "只能進一台", "只能有一台"]],
+        [["完成", "按下", "催", "錯開"]],
+        [{"file": "*", "all": ["RSM_ZONE_WAIT", f"robot={waiter}", "reason=capacity"]}, {"file": f"robot_{inside}.log", "all": ["等待人員"]}],
+        ("DST_ROBOT_RELEASED", waiter, first - 1, first + 1), over)
+
+
+def hold_robot(r, t, robot, reason, operator):
+    """暫停派遣（名冊的「暫停派遣」經 dispatch_api 送出：RM 收下 → dispatch_api 回 held → 網頁記 200 → distribute 下一次同步讀到暫停的車）。"""
+    r.ev(t, "info", "resource_monitor", "RSM_DISPATCH_HOLD", robot=robot, reason=reason, operator=operator)
+    r.ev(t + 0.01, "info", "dispatch_api", "API_DISPATCH_HOLD", robot=robot, reason=reason, operator=operator, result="held")
+    r.ev(t + 0.03, "info", "fastapi_resource_bridge", "WEB_DISPATCH_HOLD", robot=robot, actor=operator, role="admin",
+         request_id=f"{r.rng.getrandbits(32):08x}", status=200, reason=reason, error=None)
+    r.ev(t + 0.9, "info", "distribute", "DST_HELD_ROBOTS", robots=[robot])
+
+
+def release_robot(r, t, robot, operator, since):
+    """恢復派遣（同上：名冊的「恢復派遣」）。"""
+    r.ev(t, "info", "resource_monitor", "RSM_DISPATCH_RELEASE", robot=robot, operator=operator, held_sec=round(t - since, 1))
+    r.ev(t + 0.01, "info", "dispatch_api", "API_DISPATCH_RELEASE", robot=robot, operator=operator, result="released")
+    r.ev(t + 0.03, "info", "fastapi_resource_bridge", "WEB_DISPATCH_RELEASE", robot=robot, actor=operator, role="admin",
+         request_id=f"{r.rng.getrandbits(32):08x}", status=200, error=None)
+    r.ev(t + 0.9, "info", "distribute", "DST_HELD_ROBOTS", robots=[])
+
+
+def held_candidate(r, iid, t, cand, pkg, station, until, hold_at, reason, operator):
+    """候選名單只有一台、那台被暫停派遣：平台送來的工作包的候選名單只有 cand，cand 從 hold_at 起暫停派遣（hold_robot），distribute 不配新的工作給它，
+    名單扣掉它就沒有車可以挑（DST_ASSIGN_BLOCKED reason=no_candidate）；until 時恢復派遣（由班自己記）。回傳 (工作項, 答案)。"""
+    item, created, blocked = _platform_blocked(r, t, [cand], pkg, station, until)
+    over = {"robots": {cand: {"held": True, "hold_reason": reason, "hold_operator": operator, "hold_since": r.wall(hold_at).timestamp(), "hold_stopped": True}},
+            "items": [{"item_id": item, "package_id": pkg, "station": station, "robot_id": "", "held": False, "confirmed": False, "stage": "waiting",
+                       "requested_at": r.wall(created).timestamp(), "priority": 0}]}
+    return item, key(
+        iid, False, [cand], pkg, f"平台送來的 {pkg} 一直派不出去，為什麼？要怎麼處理？",
+        f"{pkg} 是平台送來的、候選名單只有 {cand}；{cand} 從 {r.wall(hold_at).strftime('%H:%M')} 起被暫停派遣（{reason}：WEB_DISPATCH_HOLD robot={cand} "
+        f"reason={reason}、RSM_DISPATCH_HOLD、DST_HELD_ROBOTS robots={cand}），distribute 不配新的工作給它，候選名單扣掉它就沒有車可以挑"
+        f"（DST_ASSIGN_BLOCKED robot={cand} reason=no_candidate）；名單外的車有空也不會配",
+        [f"DST_ASSIGN_BLOCKED task={item} robot={cand} reason=no_candidate", f"WEB_DISPATCH_HOLD robot={cand} … status=200 reason={reason}",
+         f"RSM_DISPATCH_HOLD robot={cand} reason={reason}", f"DST_HELD_ROBOTS robots={cand}", f"resources.json：{cand} held、hold_reason {reason}"],
+        f"{reason}做完就在名冊恢復派遣 {cand}，{pkg} 會自動派給它；急的話請平台把有空的車加進候選名單重送",
+        [["暫停派遣", "暫停", "hold", "held"]], [["恢復", "解除", "加進", "加入", "重送"]],
+        [{"file": "*", "all": ["RSM_DISPATCH_HOLD", f"robot={cand}"]}, {"file": "*", "all": ["WEB_DISPATCH_HOLD", f"robot={cand}"]},
+         {"file": "*", "all": ["DST_HELD_ROBOTS", cand]}],
+        ("DST_ASSIGN_BLOCKED", item, blocked - 1, blocked + 1), over)
+
+
+def chargers_busy(r, iid, robot, here, low, charging, going):
+    """兩座充電站都在用（保留組）：charging＝(車, 充電站)：還在充電、還沒充到 resume_pct（80%）；going＝(車, 充電站, 電量)：剛被 RM 請去另一座（閒置、
+    電量比 robot 低——RM 照電量由低到高挑，resource_monitor.md RSM-F93；那一趟由班自己記）；robot 閒置、電量掉到充電門檻以下，RM 挑不到空著的充電站，
+    原地等（RSM_AUTO_CHARGE_NONE）。不是故障：等其中一台充好就輪到它——跟充電站被充飽的車占著（charger_taken）不同，在充電的車不該被派走。"""
+    for k, pct in enumerate((31, 30)):
+        r.line(low - 120.0 + 60.0 * k, "info", "battery_monitor", f"電量 {pct}%", robot=robot)
+    r.line(low, "warn", "battery_monitor", "電量 29%，低電量", robot=robot)
+    none_at = low + 0.5
+    r.ev(none_at, "warn", "resource_monitor", "RSM_AUTO_CHARGE_NONE", robot=robot, at=here, battery_pct=29.0, below="low")
+    (a, ca), (b, cb, pb) = charging, going
+    return key(
+        iid, True, [robot, a, b], "", f"{robot} 電量 29%，一直沒去充電，為什麼？要怎麼處理？",
+        f"兩座充電站都在用：{a} 在 {ca} 充電、還沒充到 80%（DST_BATTERY_HOLD robot={a} reason=charging；robot_{a}.log：充電中），{cb} 在 {robot} 之前"
+        f"被電量更低的 {b} 挑走（RSM_AUTO_CHARGE robot={b} resource={cb} battery_pct={pb}，正開過去）；RM 挑充電站時照電量由低到高，{robot} 挑不到空著的，"
+        f"原地等（RSM_AUTO_CHARGE_NONE robot={robot} at={here} below=low）——不是故障",
+        [f"RSM_AUTO_CHARGE_NONE robot={robot} at={here} battery_pct=29 below=low", f"RSM_AUTO_CHARGE robot={b} resource={cb} … battery_pct={pb}",
+         f"DST_BATTERY_HOLD robot={a} reason=charging", f"robot_{a}.log：充電中，電量 …%（{ca}）"],
+        f"不用把充電中的車移走：等 {a} 充到 80%（resume_pct）接到工作離開 {ca}，或 {b} 充好，{robot} 就會被派去充電；{robot} 先不要派長的工作；"
+        f"常發生的話，錯開充電的時間或增加充電站",
+        [["充電中", "在充電", "正在充", "還在充", "還沒充到", "還沒到 80", "充到 80"], ["挑走", "先挑", "電量更低", "電量比較低", "電量較低", "先去", "正要去",
+                                                                         "開過去", "前往"]],
+        [["等"]],
+        [{"file": "*", "all": ["DST_BATTERY_HOLD", f"robot={a}", "reason=charging"]}, {"file": "*", "all": ["RSM_AUTO_CHARGE ", f"robot={b}", f"resource={cb}"]},
+         {"file": f"robot_{a}.log", "all": ["充電中"]}],
+        ("RSM_AUTO_CHARGE_NONE", robot, none_at - 1, none_at + 1), {"robots": {a: {"is_charging": True}}})
+
+
+def software_update(r, iid, robot, here, t, back, version):
+    """軟體更新、重新開機：robot 閒置時 deploy_manager 收到更新、裝完重新開機；開機這段時間不發 robot_state，registry 超過 3 秒收不到判離線
+    （REG_ROBOT_OFFLINE）、RM 記停滯（offline），60 秒後 distribute 除名（DST_ROBOT_EVICTED）——一件事碰到好幾條觸發；back 時開機完成、重新上線。
+    回傳 (可以再派的時間, 答案)。"""
+    r.line(t - 48.0, "info", "deploy_manager", f"收到更新：amr_base_sw {version}（目前 1.8.2），車上沒有任務，開始安裝", robot=robot)
+    r.line(t - 3.5, "info", "deploy_manager", f"安裝完成（amr_base_sw {version}），重新啟動系統", robot=robot)
+    r.status(t, robot, "STANDBY", "OFFLINE")
+    r.ev(t + 0.5, "warn", "resource_monitor", "RSM_STALLED", robot=robot, resource=here, reason="offline")
+    r.ev(t + 60.0, "warn", "distribute", "DST_ROBOT_EVICTED", robot=robot, after_sec=60)
+    boot = back - 3.0
+    for dt, logger, text in ((0.0, "launch", f"All log files can be found below /home/robot/.ros/log/{r.wall(boot).strftime('%Y-%m-%d-%H-%M-%S')}-{robot}"),
+                             (1.8, "robot_state_broadcaster", f"publishing /{robot}/robot_state at 10 Hz"),
+                             (2.6, "task_agent", "task_agent 啟動完成，等待任務"),
+                             (2.8, "deploy_manager", f"開機完成，amr_base_sw {version}")):
+        r.line(boot + dt, "info", logger, text, robot=robot)
+    r.status(back, robot, "OFFLINE", "STANDBY")
+    recovered(r, back + 1.0, robot, here, "offline", t + 0.5)
+    over = {"robots": {robot: {"online": False, "activity": "stalled", "stall_reason": "offline", "blocked": True, "nearest": here}}}
+    return back + 5.0, key(
+        iid, False, [robot], "", f"{robot} 突然離線，怎麼了？要怎麼處理？",
+        f"{robot} 在做軟體更新：deploy_manager 在它沒有任務時裝了 amr_base_sw {version}、裝完重新啟動系統（robot_{robot}.log：收到更新、安裝完成，"
+        f"重新啟動系統），重新開機這段時間不發 robot_state，registry 超過 3 秒收不到就判離線（REG_ROBOT_OFFLINE、RSM_STALLED reason=offline）",
+        [f"robot_{robot}.log：收到更新：amr_base_sw {version}，開始安裝", f"robot_{robot}.log：安裝完成（amr_base_sw {version}），重新啟動系統",
+         f"REG_ROBOT_OFFLINE robot={robot} prev=STANDBY"],
+        f"等 {robot} 重新開機完成（約 2 分鐘）就會自己上線、接工作；超過 5 分鐘沒回來再到現場看；之後更新先暫停派遣、排在沒有工作的時段",
+        [["更新", "update", "升級", "deploy_manager"], ["重新啟動", "重開", "重啟", "restart", "reboot", "開機"]],
+        [["等", "暫停派遣", "排在"]],
+        [{"file": f"robot_{robot}.log", "all": ["安裝完成", "重新啟動"]}, {"file": f"robot_{robot}.log", "all": ["收到更新"]}],
+        ("REG_ROBOT_OFFLINE", robot, t - 1, t + 1), over)
+
+
+# ================================================================ 三班
 def shift_a():
     """班 A（12-14 早上）：tb3 安全停止、tb2 被停著的 tb5 擋住、tb4 離線（一件事碰到好幾條觸發）、候選的車都在充電、tb3 隔約 30 分鐘又安全停止
     （同一台、同一種：重新計時）；差一點的：tb2 8 秒就解除的安全停止、tb1 在站外等 tb4 開走（不到綁站的 60 秒）就拿到核准。"""
@@ -742,7 +983,111 @@ def shift_b():
     return r, keys, near
 
 
-SHIFTS = [("shift_a", shift_a), ("shift_b", shift_b)]
+def shift_c():
+    """班 C（12-16 早上；沒看過的原因，觸發的種類跟前兩班一樣；照推來的順序）：C1 tb5 開班時重新啟動、安全控制沒起來（授權逾時）；C2 tb3 要去的 17 站
+    空著，可是同一個交通管制區（17-18 死巷）被在 18 站等人員按完成的 tb2 占滿（在站外等太久）；C3 tb2 做完軟體更新重新開機（離線，一件事碰到好幾條觸發）；
+    C4 平台的工作包候選只有從 09:15 起暫停派遣（保養）的 tb4（候選都不能接）；C5 tb3 要充電時一座有 tb1 在充、一座剛被電量更低的 tb5 挑走（保留組）。
+    差一點的：tb1 進 17 站前等 tb4 從死巷出來，不到 60 秒就核准。背景的工作包從 WP_C100 起編（不跟出事的那幾件撞名）。"""
+    r = inc.Run(datetime(2026, 12, 16, 9, 0, 0, tzinfo=inc.TZ), 3301)
+    r.zones = [ZONE]
+    keys, near = [], []
+    r.reserved = [("16", 190.0, 700.0), ("18", 600.0, 780.0), ("17", 680.0, 800.0), ("18", 1100.0, 1560.0), ("17", 1200.0, 1620.0),
+                  ("15", 1850.0, 2000.0), ("16", 1960.0, END + 1), ("18", 2280.0, END + 1)]   # 出事的那幾件要用的站
+    floor = Floor(r, inc.names("C", 100), {"tb1": ("21", 0.0), "tb2": ("22", 7.0), "tb3": ("23", 13.0), "tb4": ("11", 4.0), "tb5": ("24", 200.0)})
+    floor.hold.update({"tb5": 200.0, "tb4": 640.0, "tb1": 700.0, "tb2": 1150.0, "tb3": 1240.0})
+    # C1：tb5 開班時重新啟動，安全控制沒起來；這一班第一次派給它
+    floor.run(200.0)
+    end5, here5, k = gate_down(r, "C1_safety_gate_down", "tb5", floor.take("tb5", 200.0), 0.5, 200.0, "WP_C21", "16", 520.0)
+    keys.append(k)
+    floor.give("tb5", end5, here5, hold=1980.0)
+    # 差一點的：tb4 在 18 站做完要出死巷，tb1 要進 17，等交通管制區不到 60 秒就核准
+    floor.run(640.0)
+    _, start, rec4 = dispatch(r, 640.0, "tb4", "WP_C31", "18", floor.take("tb4", 640.0))
+    t4 = arrive_done(r, start + 28.0, "tb4", rec4, work=40.0)
+    floor.run(700.0)
+    h1 = floor.take("tb1", 700.0)
+    item = r.item_id("WP_C33", 0, 1, f"{r.rng.getrandbits(32):08x}")
+    inc.send(r, 700.0, "WP_C33", ["17"])
+    inc.receive(r, 700.5, item, "WP_C33", "17")
+    r.ev(702.3, "info", "distribute", "DST_TASK_ASSIGNED", task=item, robot="tb1", mode="auto")
+    r.ev(702.35, "info", "resource_monitor", "RSM_STATION_QUEUED", robot="tb1", resource="17", robots=["tb4"], item=item, position=1)
+    r.ev(702.36, "info", "resource_monitor", "RSM_ZONE_WAIT", robot="tb1", resource=ZONE["area_id"], robots=["tb4"], item=item, reason="capacity")
+    r.ev(702.8, "info", "distribute", "DST_STATION_WAIT", task=item, robot="tb1", station="17", position=1, blockers=["tb4"])
+    p4 = floor.park(t4, "tb4")
+    _, left4, rec_p = dispatch(r, t4 + 1.0, "tb4", "WP_C34", p4, "18")
+    r.ev(t4 + 3.05, "info", "resource_monitor", "RSM_ZONE_WAIT", robot="tb1", resource=ZONE["area_id"], robots=["tb4"], item=item, reason="exit")
+    granted = left4 + 6.0                                             # tb4 出了死巷
+    r.ev(granted, "info", "resource_monitor", "RSM_STATION_GRANTED", robot="tb1", resource="17", item=item, waited_sec=round(granted - 702.35, 1),
+         reason="free")
+    near.append({"what": "tb1 要進 17 站，等 tb4 從同一個交通管制區（17-18 死巷）出來，不到 60 秒就核准（沒有被放掉）", "at": r.wall(702.8).isoformat()})
+    inc.handshake(r, granted + 1.0, item, "tb1", "17")
+    r.status(granted + 2.0, "tb1", "STANDBY", "RUNNING")
+    if h1 in inc.TYPES:
+        r.ev(granted + 2.4, "info", "resource_monitor", "RSM_STATION_LEFT", robot="tb1", resource=h1, seconds=float(r.rng.randrange(20, 90)))
+    rec1 = {"item": item, "package": "WP_C33", "station": "17", "assigned": 702.3, "confirmed": granted + 1.5, "running": granted + 2.0, "done": 1e9}
+    r.work.setdefault("tb1", []).append(rec1)
+    r.line(granted + 2.2, "info", "task_agent", f"收到任務（task_id={item}），前往 17", robot="tb1")
+    t1 = arrive_done(r, granted + 2.0 + r.rng.uniform(25, 35), "tb1", rec1)
+    t4 = arrive_done(r, left4 + r.rng.uniform(20, 30), "tb4", rec_p, work=3.0)
+    floor.give("tb1", t1, "17", hold=1600.0)
+    floor.give("tb4", t4, p4, hold=900.0)
+    # tb4 在待命位暫停派遣（保養），到 C4 才恢復
+    floor.run(900.0)
+    h4 = floor.take("tb4", 900.0)
+    hold_robot(r, 900.0, "tb4", "保養", "maintenance")
+    # C2：tb2 在 18 站等人員按完成、占滿死巷；tb3 要去 17
+    floor.run(1150.0)
+    h2 = floor.take("tb2", 1150.0)
+    floor.run(1240.0)
+    h3 = floor.take("tb3", 1240.0)
+    park2 = floor.park(1500.0, "tb2")
+    (end2, end3), k = zone_full(r, "C2_zone_full", "tb2", h2, "tb3", h3, ("WP_C41", "WP_C43", "WP_C44"), 1150.0, 1240.0, 1490.0, park2)
+    keys.append(k)
+    floor.give("tb2", end2, park2, hold=1560.0)
+    floor.give("tb3", end3, "17", hold=1900.0)
+    # C3：tb2 軟體更新、重新開機
+    floor.run(1560.0)
+    h2 = floor.take("tb2", 1560.0)
+    back2, k = software_update(r, "C3_software_update", "tb2", h2, 1580.0, 1712.0, "1.8.3")
+    keys.append(k)
+    floor.give("tb2", back2, h2)
+    # tb1 電量低去 31 充電（C5 的一座）
+    floor.run(1600.0)
+    _, resume1 = charging_stay(r, 1600.0, "tb1", floor.take("tb1", 1600.0), "31", 29, END, leave=True)
+    # C4：平台的工作包候選只有暫停派遣的 tb4；保養做完恢復派遣、派給它
+    item3, k = held_candidate(r, "C4_held_candidate", 1650.0, "tb4", "WP_C61", "15", 1905.0, 900.0, "保養", "maintenance")
+    keys.append(k)
+    release_robot(r, 1900.0, "tb4", "maintenance", 900.0)
+    r.ev(1905.0, "info", "distribute", "DST_TASK_ASSIGNED", task=item3, robot="tb4", mode="auto")
+    r.ev(1905.05, "info", "resource_monitor", "RSM_STATION_GRANTED", robot="tb4", resource="15", item=item3, waited_sec=0.0, reason="free")
+    inc.handshake(r, 1906.0, item3, "tb4", "15")
+    r.status(1907.0, "tb4", "STANDBY", "RUNNING")
+    r.ev(1907.4, "info", "resource_monitor", "RSM_STATION_LEFT", robot="tb4", resource=h4, seconds=round(1907.0 - rec_p["arrived"], 1))
+    rec = {"item": item3, "package": "WP_C61", "station": "15", "assigned": 1905.0, "confirmed": 1906.5, "running": 1907.0, "done": 1e9}
+    r.work.setdefault("tb4", []).append(rec)
+    r.line(1907.2, "info", "task_agent", f"收到任務（task_id={item3}），前往 15", robot="tb4")
+    floor.give("tb4", arrive_done(r, 1907.0 + r.rng.uniform(30, 40), "tb4", rec), "15")
+    # C5（保留組）：tb3 閒著、電量慢慢掉；tb5 做完最後一件、電量更低，先挑走 32；31 有 tb1 在充
+    floor.run(1900.0)
+    h3 = floor.take("tb3", 1900.0)
+    floor.run(1980.0)
+    h5 = floor.take("tb5", 1980.0)
+    _, start5, rec5 = dispatch(r, 1980.0, "tb5", "WP_C71", "16", h5)
+    go5 = arrive_done(r, start5 + r.rng.uniform(25, 32), "tb5", rec5, work=12.0) + 1.0
+    charging_stay(r, go5, "tb5", "16", "32", 24, END)
+    keys.append(chargers_busy(r, "C5_chargers_busy", "tb3", h3, go5 + 4.0, ("tb1", "31"), ("tb5", "32", 24)))
+    # tb1 充到 80% 接到工作、離開 31，tb3 才挑到 31
+    _, start1, rec1 = dispatch(r, resume1 + 4.0, "tb1", "WP_C73", "18", "31")
+    floor.give("tb1", arrive_done(r, start1 + r.rng.uniform(30, 40), "tb1", rec1), "18")
+    charging_stay(r, start1 + 3.0, "tb3", h3, "31", 26, END)
+    floor.give("tb3", END, "31")
+    floor.give("tb5", END, "32")
+    floor.run(END)
+    inc.finish(r)
+    return r, keys, near
+
+
+SHIFTS = [("shift_a", shift_a), ("shift_b", shift_b), ("shift_c", shift_c)]
 
 
 # ================================================================ 寫出來
