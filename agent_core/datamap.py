@@ -3,8 +3,10 @@
 系統專用的知識只寫在地圖；這裡是通用的骨架：讀地圖（寫錯的地方指出哪一節）、組給模型看的那一份（render）——「資料」換成資料在哪（有推來那一刻的
 資源快照時寫檔名、清單與筆數），「種類」附推來那一刻資料裡實際的值與筆數（不列個體），「依據」與給人看的 `# ` 那幾節不給。
 什麼情況是什麼原因寫在手冊（playbook.py），不在這裡。
+第 2 步（往下一層，stops）：查證成立的回答引用的行提到的對象照地圖的「關係」認，列地圖連到的地方（那個對象自己的紀錄、快照裡那一筆）當下一站。
 """
 import collections
+import json
 import os
 import re
 
@@ -19,6 +21,8 @@ CODE = "代碼"                                                  # 事件那一�
 _LOG = re.compile(r"\{([^{}]+)\} 的 log$")
 _LIST = re.compile(r"[A-Za-z_]\w*$")
 _RELATION = re.compile(r"(.+?) → (\S+)$")
+_SNAP_ROW = re.compile(r"([A-Za-z_]\w*)：(.*)$")                    # 程式查的資源快照那一行（playbook.snapshot）：類別：欄位=值 …
+_SNAP_FIELD = re.compile(r"(\w+)=(\[[^\]]*\]|\{[^}]*\}|\S+)")
 
 
 def parse(text, path=""):
@@ -130,3 +134,59 @@ def render(base, folder, push):
                 elif label in n["lines"] and label != "種類":
                     out.append(f"- {label}：{n['lines'][label]}")
     return "\n".join(out)
+
+
+def _value(v):
+    try:
+        return json.loads(v) if v[:1] in "[{" else v
+    except ValueError:
+        return v
+
+
+def _mentions(line, nodes):
+    """引用的一行（檔名:行號　內容）→ [(節的名稱, 值)]：事件的那一行照資料是「事件」的節的關係（欄位 → 節）；程式查的資源快照那一行（類別：欄位=值 …）
+    照資料是那份清單的節的關係。欄位是清單、或用逗號接的時候每一個都算；空的、- 不算。"""
+    body = line.partition("　")[2] or line
+    code, fields = playbook.event_of(body)
+    snap = None if code else _SNAP_ROW.match(body.strip())
+    if snap:
+        fields = {k: _value(v) for k, v in _SNAP_FIELD.findall(snap.group(2))}
+    rel = [r for n in nodes for r in n["relations"]
+           if (code and (n["source"] or {}).get("events")) or (snap and (n["source"] or {}).get("list") == snap.group(1))]
+    out = []
+    for f, name in rel:
+        v = fields.get(f)
+        for x in v if isinstance(v, list) else str("" if v is None else v).split(","):
+            x = str(x).strip()
+            if x and x != "-" and (name, x) not in out:
+                out.append((name, x))
+    return out
+
+
+def stops(base, folder, push, lines, skip, last, limit):
+    """往下一層的下一站（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：lines（查證成立的回答引用的行）提到的對象照地圖的關係認（_mentions），
+    每一個對象列地圖連到的地方——有「{那一節} 的 log」的節：那個對象自己的紀錄（推來那一刻之前的最後 last 行）；資料是快照清單的節：快照裡那一筆
+    （最多 last 筆）。只列查得到新行的（skip：已知、附上的、引用過的 檔名:行號），最多 limit 個 →
+    [{"id": "N1", "say": 那一站是什麼, "lines": [第一行「【往下一層】say：」、查到的行], "found": 新的行數}]；沒有地圖、沒有資料夾是空的。"""
+    maps, _ = load(base)
+    nodes = [n for _, ns in maps for n in ns]
+    if not nodes or not folder or not os.path.isdir(folder):
+        return []
+    logs = {(n["source"] or {}).get("log") for n in nodes} - {None}
+    lists = {n["name"]: n["source"]["list"] for n in nodes if (n["source"] or {}).get("list")}
+    found, seen = [], set()
+    for name, value in [m for ln in lines for m in _mentions(ln, nodes)]:
+        if (name, value) in seen:
+            continue
+        seen.add((name, value))
+        if name in logs:
+            for fn, rows in playbook.own_logs(folder, value, push, set(), last, 1):
+                new = [r for r in rows if r.split("　")[0] not in skip]
+                if new:
+                    found.append((f"{value} 自己的紀錄（{fn}，推來那一刻之前的最後 {len(rows)} 行）", new))
+        if name in lists:
+            got = playbook.snapshot(folder, [value], None) or {"lines": []}         # 全部對上的項目，再挑那一份清單的
+            new = [r for r in got["lines"] if r.partition("　")[2].startswith(lists[name] + "：") and r.split("　")[0] not in skip][:last]
+            if new:
+                found.append((f"{value} 在推來那一刻的資源監控快照的 {lists[name]}（{name}）", new))
+    return [{"id": f"N{k}", "say": say, "lines": [f"【往下一層】{say}："] + new, "found": len(new)} for k, (say, new) in enumerate(found[:limit], 1)]

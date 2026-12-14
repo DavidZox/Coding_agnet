@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 第 28 步：資料地圖第 2 步——往下一層（2026-12-12）：自我測試 `--save-baseline <20261212_031949_phase_check> --only domain_selftest`（domain 80：加了 t_datamap_stops——查證成立的回答引用的行提到的對象照地圖的關係認、列自己的紀錄與快照那一筆、給過的行不再列；t_pushed_guess_deeper——查證成立之後問一次原因還是經過，選了下一站再交辦一次、成立用往下一層的回答、查不到照查證成立的回答、沒有地圖不問）
 - 第 28 步：演練第三班（沒看過的事件）的產生（2026-12-12）：自我測試 `--save-baseline <20261212_024649_phase_check> --only rehearsal_selftest`（rehearsal 12：加了 t_shift_unseen——第三班推來那一刻的快照照調度系統的設計：交通管制區滿了、暫停派遣、充電站都在用、離線；授權逾時之前沒回過握手、車的 log 寫了拒絕的原因；前兩班沒有交通管制區）
 - 第 28 步：調度系統的查法列出查證要用的欄位（2026-12-12）：自我測試 `--save-baseline <20261212_011134_phase_check> --only skills`（skills 135：加了 api 的 t_rmf_hidden_fields——機器人列暫停派遣、失效判斷、定位不到（只在是的時候），站點列種類；t_rmf_resources 的站點那一行多了種類）
 - 第 28 步：資料地圖第 1 步（2026-12-12）：自我測試 `--save-baseline <20261212_001513_phase_check> --only domain_selftest`（domain 78：加了 t_datamap——一種東西一節、寫錯指出哪一節、給模型看的那一份種類附這一次的值與筆數，t_datamap_real——技能書裡的地圖讀得懂、清單是快照有的；t_pushed_guess 改成列猜測與查證都附上地圖；t_playbook_check 拿掉快照有哪幾類）

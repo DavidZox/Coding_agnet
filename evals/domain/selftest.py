@@ -1717,6 +1717,11 @@ def main():
                    "| 查到 | 建議的做法 |\n|---|---|\n| ①.kind=parked，② 查到 | 把 {①.other} 開走（它 {②.next}） |\n| ④ 查到 | 不會給 |\n"
                    "| 其他 | 看 {robot} 自己的 log |\n")
 
+        stop_map = ("## 車\n- 是什麼：一台\n- 查法：問系統\n- 資料：robots\n\n"
+                    "## 站\n- 是什麼：點\n- 查法：問系統\n- 資料：stations\n- 關係：occupants → 車\n\n"
+                    "## 事件\n- 是什麼：系統的事件\n- 查法：看 log\n- 資料：事件\n- 關係：robot、other → 車；resource → 站\n\n"
+                    "## 自己的紀錄\n- 是什麼：車的 log\n- 查法：看檔案\n- 資料：{車} 的 log\n")   # 往下一層的測試地圖（t_datamap_stops、t_pushed_guess_deeper）
+
         def pb_logs():
             d = os.path.join(tmp, "pb_logs")
             os.makedirs(d, exist_ok=True)
@@ -2095,6 +2100,118 @@ def main():
                 for n in nodes:
                     src = n["source"] or {}
                     assert "list" not in src or src["list"] in lists, (fn, n["name"], src)
+
+        def t_datamap_stops():
+            # 資料地圖第 2 步（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：往下一層的下一站——查證成立的回答引用的行提到的對象照地圖的關係認
+            # （事件的欄位、程式查的資源快照那一行的欄位；工具讀到的原文也認），每一個對象列地圖連到的地方：自己的紀錄（推來那一刻之前的最後幾行）、
+            # 快照清單裡那一筆；已知、附上的、引用過的行不再列，查不到新行的不列，最多 limit 個；沒有地圖是空的
+            from agent_core import datamap
+            base = os.path.join(tmp, "stop_base")
+            os.makedirs(os.path.join(base, "maps"), exist_ok=True)
+            assert datamap.stops(base, pb_logs(), {"known": []}, ["rosout.log:2　x"], set(), 15, 4) == [], "沒有地圖：空的"
+            with open(os.path.join(base, "maps", "t.md"), "w", encoding="utf-8") as f:
+                f.write(stop_map)
+            d = os.path.join(tmp, "stop_logs")
+            shutil.copytree(pb_logs(), d, dirs_exist_ok=True)
+            with open(os.path.join(d, "robot_amr_07.log"), "w", encoding="utf-8") as f:
+                f.write("[INFO] [102.000000000] [task_agent]: 等待放行\n[INFO] [108.000000000] [task_agent]: 推來之後的\n")
+            with open(os.path.join(d, "resources.json"), "w", encoding="utf-8") as f:
+                json.dump({"robots": [{"robot_id": "amr_07", "state": "standby"}, {"robot_id": "amr_08", "state": "parked"}],
+                           "stations": [{"station_id": "p1", "occupants": ["amr_08"]}]}, f, indent=1)
+            push = {"event": "08:01:47 x.event：X_STOP robot=amr_07 reason=wait",
+                    "known": ["rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"]}
+            cited = ["rosout.log:2　08:01:41.000 [INFO] x.event：X_YIELD robot=amr_07 other=amr_08 kind=parked"]
+            got = datamap.stops(base, d, push, cited, {"rosout.log:2", "rosout.log:5"}, 15, 4)
+            assert [(s["id"], s["say"], s["found"]) for s in got] == [
+                ("N1", "amr_07 自己的紀錄（robot_amr_07.log，推來那一刻之前的最後 1 行）", 1), ("N2", "amr_07 在推來那一刻的資源監控快照的 robots（車）", 1),
+                ("N3", "amr_08 自己的紀錄（robot_amr_08.log，推來那一刻之前的最後 1 行）", 1), ("N4", "amr_08 在推來那一刻的資源監控快照的 robots（車）", 1)], got
+            assert got[0]["lines"][0] == "【往下一層】" + got[0]["say"] + "：" and got[0]["lines"][1].startswith("robot_amr_07.log:1　") and "等待放行" in got[0]["lines"][1], got[0]
+            assert got[1]["lines"][1].startswith("resources.json:") and got[1]["lines"][1].endswith("robots：robot_id=amr_07 state=standby"), got[1]
+            assert [s["say"] for s in datamap.stops(base, d, push, cited, {"rosout.log:2", "robot_amr_08.log:1"}, 15, 2)] == [got[0]["say"], got[1]["say"]], \
+                "最多 limit 個"
+            again = datamap.stops(base, d, push, cited, {"rosout.log:2", "robot_amr_07.log:1", "robot_amr_08.log:1"}, 15, 4)
+            assert [s["id"] for s in again] == ["N1", "N2"] and "自己的紀錄" not in again[0]["say"] + again[1]["say"], ("已經給過的行不再列、沒有新行的不列", again)
+            raw = ["rosout.log:2　[INFO] [101.000000000] [x.event]: X_YIELD robot=amr_07 other=amr_08 kind=parked"]
+            assert [s["say"] for s in datamap.stops(base, d, push, raw, set(), 15, 4)] == [s["say"] for s in got], "工具讀到的原文也認"
+            snap = ['resources.json:9　stations：station_id=p1 occupants=["amr_08"]']
+            assert [s["say"] for s in datamap.stops(base, d, push, snap, set(), 15, 4)] == [got[2]["say"], got[3]["say"]], "快照那一行照清單的關係認"
+            assert datamap.stops(base, d, push, ["robot_amr_07.log:1　等待放行"], set(), 15, 4) == [], "不是事件、也不是快照的行：沒有對象"
+
+        def t_pushed_guess_deeper():
+            # 資料地圖第 2 步：往下一層（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉；只留猜測、有地圖時）：查證成立之後，程式照地圖的關係列下一站
+            # （回答引用的行提到的對象自己的紀錄、快照那一筆），乾淨的 session 問一次「原因還是經過」（answer＝這就是原因、下一站、own＝自己找）；選了下一站，
+            # 查到的行加進已知、再交辦一次（子目標往下一層、判定）；成立就用往下一層的回答，查不到照查證成立的回答；回覆多【往下一層】；沒有地圖不問
+            from agent_core import pushed as pushed_mod
+            real = os.path.join(tmp, "skills_system", "maps")
+            aside = os.path.join(tmp, "maps_aside")
+            shutil.move(real, aside)
+            os.makedirs(real)
+            with open(os.path.join(real, "zz_deeper.md"), "w", encoding="utf-8") as f:
+                f.write(stop_map)
+            d = os.path.join(tmp, "deeper_logs")
+            shutil.copytree(pb_logs(), d, dirs_exist_ok=True)
+            with open(os.path.join(d, "resources.json"), "w", encoding="utf-8") as f:
+                json.dump({"robots": [{"robot_id": "amr_08", "state": "parked"}]}, f, indent=1)
+            agent.current_cwd = d
+            later = {"event": "08:01:47 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
+                     "known": ["rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
+            g = {"guess": "amr_07 在讓 amr_08", "expect": "X_YIELD 寫 other=amr_08", "check": "事件", "target": "X_YIELD robot=amr_07"}
+            first = [ds("domains", domains=["repo_analysis"]), ds("report", answers=[(1, "answered", "amr_07 在讓停著的 amr_08", ["rosout.log:2"], "成立"),
+                                                                                     (2, "answered", "把 amr_08 開走", [])], reply="成立")]
+            store = JobStore(os.path.join(tmp, "logs", "domain_jobs"))
+            pushed_mod.PUSHED_GUESS = True
+            try:
+                # 選下一站：往下一層查證成立——用往下一層的回答
+                fake = FakeChat(guess=[{"guesses": [g]}], pick=[{"pick": "N1", "reason": "還沒說 amr_08 為什麼停著"}],
+                                session=first + [ds("domains", domains=["repo_analysis"]),
+                                                 ds("report", answers=[(1, "answered", "amr_08 收到取消、停在原地", ["robot_amr_08.log:1"], "成立"),
+                                                                       (2, "answered", "把 amr_08 派走", [])], reply="找到了")])
+                ollama.chat = fake
+                res = agent.investigate(later)
+                ask = [c for c in fake.calls if c["role"] == "pick"]
+                assert len(ask) == 1 and ask[0]["format"]["properties"]["pick"]["enum"] == ["N1", "N2", "answer", "own"], ask[:1]
+                user = ask[0]["messages"][-1]["content"]
+                assert "【查證成立的猜測】amr_07 在讓 amr_08" in user and "rosout.log:2　" in user and \
+                    "- N1：amr_08 自己的紀錄（robot_amr_08.log，推來那一刻之前的最後 1 行）（有 1 行新的）" in user, user[-700:]
+                deep = res["deeper"]
+                assert (deep["pick"], deep["found"], deep["verdict"]) == ("N1", True, "成立") and res["job"]["id"] == deep["job"], deep
+                job = store.load(deep["job"])
+                assert job["goal"] == "往下一層：amr_07 在讓 amr_08——是什麼讓它發生的" and job["items"][0] == "amr_07 為什麼停了——「amr_07 在讓 amr_08」是什麼讓它發生的", job["items"]
+                assert "【往下一層】查證成立的猜測：amr_07 在讓 amr_08" in job["question"] and "robot_amr_08.log:1　" in job["question"] and "【資料地圖】" in job["question"], \
+                    job["question"][-900:]
+                assert any(x.startswith("rosout.log:2　") for x in job["given"]) and any(x.startswith("robot_amr_08.log:1　") for x in job["given"]), \
+                    ("查證成立的回答引用的行、下一站查到的行都可以直接引用", job["given"])
+                assert "【往下一層】" in res["reply"] and "選了 N1 amr_08 自己的紀錄" in res["reply"] and "往下查的判定：成立" in res["reply"], res["reply"]
+                assert res["reply"].index("【往下一層的回答】") > res["reply"].index("amr_07 在讓停著的 amr_08") and "收到取消" in res["reply"], res["reply"]
+                saved = json.load(open(os.path.join(tmp, "logs", "plan_jobs", deep["ask_job"], "job.json"), encoding="utf-8"))
+                assert saved["kind"] == "deeper" and saved["pick"] == "N1" and [s["id"] for s in saved["stops"]] == ["N1", "N2"], saved
+                # 這就是原因：不再交辦
+                fake = FakeChat(guess=[{"guesses": [g]}], pick=[{"pick": "answer", "reason": "說到了"}], session=list(first))
+                ollama.chat = fake
+                res = agent.investigate(later)
+                assert res["deeper"]["job"] is None and "這就是原因（說到了）" in res["reply"] and "【往下一層的回答】" not in res["reply"], res["reply"]
+                assert res["job"]["id"] == res["directions"][0]["job"], "照查證成立的回答"
+                # 自己找、往下查不到：照查證成立的回答，寫明查過
+                fake = FakeChat(guess=[{"guesses": [g]}], pick=[{"pick": "own", "reason": "下一站都不對"}],
+                                session=first + [ds("domains", domains=["repo_analysis"]),
+                                                 ds("report", answers=[(1, "not_found", "沒有更深的紀錄", [], "查不到"), (2, "answered", "把 amr_08 開走", [])],
+                                                    reply="查不到")])
+                ollama.chat = fake
+                res = agent.investigate(later)
+                job = store.load(res["deeper"]["job"])
+                assert "程式列的下一站都不對，你自己找。" in job["question"] and "robot_amr_08.log:1　" not in job["question"], job["question"][-600:]
+                assert "自己找（下一站都不對）；往下查的判定：查不到——照查證成立的回答" in res["reply"] and res["job"]["id"] == res["directions"][0]["job"], res["reply"]
+                # 沒有地圖：不問
+                os.remove(os.path.join(real, "zz_deeper.md"))
+                fake = FakeChat(guess=[{"guesses": [g]}], session=list(first))
+                ollama.chat = fake
+                res = agent.investigate(later)
+                assert not [c for c in fake.calls if c["role"] == "pick"] and res["deeper"] is None and "【往下一層】" not in res["reply"], res["reply"]
+            finally:
+                pushed_mod.PUSHED_GUESS = False
+                shutil.rmtree(real)
+                shutil.move(aside, real)
+                agent.current_cwd = tmp
 
         def t_pushed_guess():
             # 只留猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉；AGENT_PUSHED_GUESS=1，預設關）：手冊沒查到原因時不想方向，
@@ -2907,6 +3024,10 @@ def main():
                          ("技能書裡的資料地圖每一節都讀得懂、關係連到有的節、清單是資源監控快照有的", t_datamap_real),
                          ("只留猜測（評測用的開關）：不想方向、列一次猜測（存檔、附上資料地圖、拿掉重複的、最多 GUESSES_MAX 個）、一個一個查證（程式先查、"
                           "查到的加進那一次的已知、只給猜測）、成立就停、都沒成立請值班的人確認；列不出照要查的那一題；手冊查到原因照舊；關掉照舊", t_pushed_guess),
+                         ("往下一層的下一站：查證成立的回答引用的行提到的對象照地圖的關係認（事件的欄位、快照那一行的欄位、工具讀到的原文也認），列自己的紀錄與快照那一筆；"
+                          "給過的行不再列、沒有新行的不列、最多 limit 個；沒有地圖是空的", t_datamap_stops),
+                         ("往下一層（只留猜測、有地圖）：查證成立之後問一次原因還是經過（下一站、這就是原因、自己找），選了下一站查到的行加進已知、再交辦一次；"
+                          "成立用往下一層的回答、查不到照查證成立的回答；回覆多【往下一層】；沒有地圖不問", t_pushed_guess_deeper),
                          ("照一個查（固定）的選項查：推來的那一刻之前的最後 N 行／筆、已經在已知裡的不重複（寫明幾行）、都沒有寫查過、沒有", t_playbook_look),
                          ("推來的事件的選：手冊有查的選項時程式先試查、只給有新行的（寫明幾行）、AI 一次選一個（編號、可以回答了、自己找）、程式照選項查、"
                           "新的行加進已知、回覆列查過的建議；自己找列方向、選不出來照現在的路；都沒有新行、沒有查的選項或沒對上手冊不叫選", t_pushed_pick),
