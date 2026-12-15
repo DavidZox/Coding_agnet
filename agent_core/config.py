@@ -270,7 +270,7 @@ GUESS_CHECK_LINES = 15
 # 查證一個猜測的判定（領域 session 回報那一項時填的 verdict；schemas._answer 的 judge）：第一個＝成立（程式只認這個才停）
 GUESS_VERDICTS = ("成立", "不成立", "查不到")
 # 手冊查到原因時的核對（只留猜測打開時；待辦 #76）：乾淨的 session 看已知的行跟手冊的說法對不對得上（schemas.book_check_schema 的 match）；
-# 第二個＝對不上（它寫的原因當成一個猜測去查證，成立才換掉手冊的說法）
+# 第二個＝對不上（它寫的原因當成一個猜測去查證；成立的放在回覆的【核對手冊】，【原因】照手冊寫）
 BOOK_MATCH = ("對得上", "對不上")
 # 推來那一刻的資源快照在紀錄資料夾裡的檔名（系統的 GET /api/resources；演練剪資料夾時放的，evals/rehearsal/replay.py；上線時改讀系統的 API）
 RESOURCES_SNAPSHOT = "resources.json"
