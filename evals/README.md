@@ -443,7 +443,7 @@ python3 evals/phase_check.py --save-baseline <結果目錄…> --label "第 N �
 
 - `replay.py`：給紀錄資料夾，照觸發規則（`evals/incidents/triggers.py` 的 `find`、`push`）挑出推的事件、整理推的內容，沿用評測的執行（`evals/repo/run.py` 的
   `run_one`）交給 agent；結果在 `evals/results/<時間>_rehearsal_<模型>[_<標記>]/`。沒給資料夾時用模擬資料 19 件的觸發版本；
-  有標準答案的另外算自動評分（評測的 `judge`）。重播每一件的期間，調度系統的 API 由 `api_stub.py` 用推來那一刻的資源快照回答 `GET /api/resources`（worker 的 `RMF_WEB_CONSOLE_URL` 指過去；其他端點回 404「演練沒有錄」；框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 0 步）。
+  有標準答案的另外算自動評分（評測的 `judge`）。重播每一件的期間，調度系統的 API 由 `api_stub.py` 用推來那一刻的資料回答：`GET /api/resources`（資源快照）、`GET /api/tuning`（系統參數）、`GET /api/auto_dispatch`（自動調度的設定）——剪資料夾時從產生器寫的 `<種類>_at/<毫秒>.json` 取推的那一刻之前的最後一份（`replay.AT`）；跟真的系統一樣公開 `/openapi.json`（只列這個資料夾錄到的端點，`api_query rmf /api/tuning` 這種照路徑的查法照它決定能不能查）（worker 的 `RMF_WEB_CONSOLE_URL` 指過去；其他端點回 404「演練沒有錄」；框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 0 步、第 4 節〈補知識拓樸：變更與設定〉的量法）。
   `--free`：自由查看（`AGENT_PUSHED_FREE=1`，評測用的開關、預設關）——手冊沒查到原因時不列方向、照要查的那一題交辦一次，上限是幾個方向加起來；
   結果目錄多 `_free`，總表的設定標（自由查看）（框架討論紀錄第 4 節〈框架還是模型〉的 B，設計筆記 2.194）。
   `--guess`：只留猜測（`AGENT_PUSHED_GUESS=1`，評測用的開關、預設關）——手冊沒查到原因時列最多 3 個猜測、程式先照每一個猜測查（事件、對象的 log、

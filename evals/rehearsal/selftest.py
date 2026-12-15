@@ -463,11 +463,49 @@ def t_api_stub():
         url, stop = api_stub.serve(empty)
         try:
             assert _get(url + api_stub.PATH)[0] == 404, "沒有快照：也回 404"
+            assert _get(url + "/api/tuning")[0] == 404, "沒有系統參數那一份：也回 404"
         finally:
             stop()
     finally:
         shutil.rmtree(d, ignore_errors=True)
         shutil.rmtree(empty, ignore_errors=True)
+
+
+def t_api_stub_settings():
+    """設定頁（框架討論紀錄第 4 節〈補知識拓樸：變更與設定〉的量法）：GET /api/tuning、/api/auto_dispatch 回資料夾裡推來那一刻的那一份；跟真的系統一樣
+    公開 /openapi.json（只列錄到的端點），技能照路徑問得到；
+    重播剪資料夾時，<種類>_at/ 裡不晚於推的那一刻的最後一份放進去（晚的那一份不放、沒有就不放）。"""
+    d, src, out = tempfile.mkdtemp(prefix="rehearsal_set_"), tempfile.mkdtemp(prefix="rehearsal_src_"), tempfile.mkdtemp(prefix="rehearsal_cut_")
+    try:
+        tuning = {"scheduler": {"max_conflicts": 7}}
+        auto = {"idle_return": {"enabled": False}}
+        for name, body in (("tuning.json", tuning), ("auto_dispatch.json", auto)):
+            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                json.dump(body, f)
+        url, stop = api_stub.serve(d)
+        try:
+            assert _get(url + "/api/tuning") == (200, tuning) and _get(url + "/api/auto_dispatch") == (200, auto)
+            assert _get(url + api_stub.PATH)[0] == 404, "資料夾沒有資源快照：那個端點回 404"
+            code, doc = _get(url + api_stub.OPENAPI)
+            assert code == 200 and sorted(doc["paths"]) == ["/api/auto_dispatch", "/api/tuning"], ("API 說明只列錄到的端點", doc)
+            out_q = subprocess.run([sys.executable, os.path.join(replay.PROJECT, "skills_system", "scripts", "api_query_cmd.py"), "rmf", "/api/auto_dispatch"],
+                                   env=dict(os.environ, RMF_WEB_CONSOLE_URL=url), cwd=replay.PROJECT, capture_output=True, text=True, timeout=60).stdout
+            assert out_q.startswith("[PASS]") and "idle_return" in out_q, ("技能照路徑問得到", out_q[:400])
+        finally:
+            stop()
+        for sub, body in (("tuning_at", tuning), ("auto_dispatch_at", auto)):
+            os.makedirs(os.path.join(src, sub))
+            for ms, val in ((1000000, {"old": True}), (2000000, body), (3000000, {"late": True})):
+                with open(os.path.join(src, sub, f"{ms}.json"), "w", encoding="utf-8") as f:
+                    json.dump(val, f)
+        cut = replay.cut(src, 2500.0, os.path.join(out, "c"))
+        for name, body in (("tuning.json", tuning), ("auto_dispatch.json", auto)):
+            with open(os.path.join(cut, name), encoding="utf-8") as f:
+                assert json.load(f) == body, ("推的那一刻之前的最後一份", name)
+        assert not os.path.exists(os.path.join(cut, "resources.json")), "沒有資源快照就不放"
+    finally:
+        for x in (d, src, out):
+            shutil.rmtree(x, ignore_errors=True)
 
 
 def t_replay_api():
@@ -510,6 +548,8 @@ def main():
              ("自由查看與只留猜測：--free、--guess 設各自的環境變數、setup 記下來、總表的設定標（自由查看）（只留猜測）；一起給擋下、都沒給照舊",
               t_mode_setup),
              ("演練模擬調度系統的 API：/api/resources 回推來那一刻的快照、其他端點回 404 與演練沒有錄、沒有快照也回 404；技能問得到；關掉之後連不上", t_api_stub),
+             ("演練模擬調度系統的設定頁：/api/tuning、/api/auto_dispatch 回推來那一刻的那一份、技能照路徑問得到；剪資料夾時放推的那一刻之前的最後一份",
+              t_api_stub_settings),
              ("重播交給 agent 的每一件：worker 的調度系統位址指到這一件的模擬 API、跑完關掉", t_replay_api)]
     passed, failed = 0, []
     for name, fn in tests:

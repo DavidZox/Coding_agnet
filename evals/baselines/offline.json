@@ -50,9 +50,9 @@
   "total": 19
  },
  "rehearsal_selftest": {
-  "label": "第 28 步 演練 D、E 兩班（新的沒看過的事件）的產生（2026-12-14）",
-  "passed": 13,
-  "total": 13
+  "label": "第 28 步：演練的模擬 API 補設定頁（t_api_stub_settings）（2026-12-15）",
+  "passed": 14,
+  "total": 14
  },
  "repo_selftest": {
   "label": "第 18 步（分級的題目）（2026-12-01）",

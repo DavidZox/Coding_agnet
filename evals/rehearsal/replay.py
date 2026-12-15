@@ -26,6 +26,10 @@ import triggers       # noqa: E402
 
 import api_stub       # noqa: E402  （同一個資料夾）
 
+# 推的那一刻讀的那幾份（產生器寫在 <種類>_at/<毫秒>.json）→ 剪好的資料夾裡的檔名（api_stub 照它回）
+AT = (("resources_at", api_stub.FILES["/api/resources"]), ("tuning_at", api_stub.FILES["/api/tuning"]),
+      ("auto_dispatch_at", api_stub.FILES["/api/auto_dispatch"]))
+
 
 def pushes(folder, tz, first=True):
     """資料夾的 rosout.log 照觸發規則找出要推的事件 → [推的內容（triggers.push）]；first：只要第一個（第一輪跟評測的一般版本一樣）。沒有 rosout.log、
@@ -39,8 +43,9 @@ def pushes(folder, tz, first=True):
 
 
 def cut(folder, until, out):
-    """toolkit 錄的資料夾剪到 until（系統時間的秒）→ out：rosout.log 與其他 .log 照每一行的時間、events.csv 照 ts（台北時間）；資源快照用
-    resources_at/ 裡不晚於 until 的最後一份（推的那一刻讀的），沒有就不放——錄到的 resources.json 是錄完那一刻的，比推的時候晚。回傳 out。"""
+    """toolkit 錄的資料夾剪到 until（系統時間的秒）→ out：rosout.log 與其他 .log 照每一行的時間、events.csv 照 ts（台北時間）；模擬的 API 回的那幾份
+    （AT：資源快照、系統參數、自動調度的設定）用 <種類>_at/ 裡不晚於 until 的最後一份（推的那一刻讀的），沒有就不放——錄到的 resources.json 是錄完
+    那一刻的，比推的時候晚。回傳 out。"""
     os.makedirs(out)
     for fn in sorted(os.listdir(folder)):
         src = os.path.join(folder, fn)
@@ -56,11 +61,12 @@ def cut(folder, until, out):
             stamp = lambda ts: datetime.strptime(ts[:-3], "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=incidents.TZ).timestamp()
             with open(os.path.join(out, fn), "w", encoding="utf-8", newline="") as f:
                 csv.writer(f).writerows(rows[:1] + [x for x in rows[1:] if stamp(x[1]) <= until])
-    snaps = os.path.join(folder, "resources_at")
-    at = sorted((int(x[:-5]), x) for x in os.listdir(snaps) if x.endswith(".json")) if os.path.isdir(snaps) else []
-    at = [x for ms, x in at if ms / 1000 <= until + 1e-6]
-    if at:
-        shutil.copy(os.path.join(snaps, at[-1]), os.path.join(out, "resources.json"))
+    for sub, name in AT:
+        snaps = os.path.join(folder, sub)
+        at = sorted((int(x[:-5]), x) for x in os.listdir(snaps) if x.endswith(".json")) if os.path.isdir(snaps) else []
+        at = [x for ms, x in at if ms / 1000 <= until + 1e-6]
+        if at:
+            shutil.copy(os.path.join(snaps, at[-1]), os.path.join(out, name))
     return out
 
 
