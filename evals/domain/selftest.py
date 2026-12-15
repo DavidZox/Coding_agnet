@@ -2421,7 +2421,8 @@ def main():
         def t_pushed_book_check():
             # 手冊說錯原因（待辦 #76；框架討論紀錄第 2 節〈f2 量完之後（定案）〉、第 4 節〈手冊說錯原因〉）：只留猜測打開、手冊查到原因時，乾淨的 session
             # 先核對已知的行跟手冊的說法對不對得上——對得上照舊（原因程式照手冊說、只問建議）；對不上：它寫的原因當成一個猜測，程式先查、交辦查證，
-            # 判定成立而且回答過了核對才換掉手冊的說法（【原因】寫手冊說的與這一次的紀錄顯示的）；不成立照手冊、只問建議，回覆另外寫一行；關掉不核對
+            # 判定成立而且回答過了核對：【原因】照手冊寫，查到的放【核對手冊】（甲：不換掉手冊的說法、程式不寫「對不上」，f3 的 B2 讀錯手冊也被換掉）；
+            # 不成立照手冊、只問建議，回覆另外寫一行；關掉不核對
             from agent_core import pushed as pushed_mod
             from agent_core.config import BOOK_MATCH
             hb = os.path.join(tmp, "skills_system", "handbooks", "zz_book.md")
@@ -2455,7 +2456,7 @@ def main():
                 assert res["recheck"]["match"] == "對得上" and res["recheck"]["found"] is False, res["recheck"]
                 saved = json.load(open(os.path.join(tmp, "logs", "plan_jobs", res["recheck"]["job"], "job.json"), encoding="utf-8"))
                 assert saved["kind"] == "book_check" and saved["match"] == "對得上", saved
-                # 對不上、查證成立：換掉手冊的說法，回覆放查證的回答；不再只問建議
+                # 對不上、查證成立：【原因】照手冊，【核對手冊】放查到的那一句與查證的回答；不再只問建議
                 fake = FakeChat(book=[other], session=[ds("domains", domains=["repo_analysis"]),
                                                        ds("report", answers=[(1, "answered", "amr_08 收到取消，停在原地", ["robot_amr_08.log:1"], "成立"),
                                                                              (2, "answered", "重新派 amr_08 的工作", [])], reply="找到了")])
@@ -2464,9 +2465,10 @@ def main():
                 jobs = [store.load(t["job"]) for t in res["directions"]]
                 assert len(jobs) == 1 and jobs[0]["items"][0] == "amr_07 為什麼停了——是不是因為：amr_08 收到取消、停在原地", ("查證那一個原因", res["directions"])
                 assert "【資料地圖】" in jobs[0]["question"], "查證附上地圖"
-                assert res["recheck"]["found"] is True and cause not in res["reply"], res["reply"]
-                assert "- 手冊說的是：〈停住：讓路〉（測試）" in res["reply"] and "- 這一次的紀錄顯示：amr_08 收到取消、停在原地（查證成立，回答在下面）" in res["reply"], res["reply"]
-                assert "【核對手冊】查到的行跟手冊的說法對不上：" in res["reply"] and "——成立" in res["reply"] and "重新派 amr_08 的工作" in res["reply"], res["reply"]
+                assert res["recheck"]["found"] is True and cause in res["reply"], ("查證成立也照手冊寫原因", res["reply"])
+                assert "【核對手冊】這一次的紀錄另外查到的（核對時 AI 提出、程式查證成立；回答與出處在下面）：\n1. amr_08 收到取消、停在原地" in res["reply"] \
+                    and "——成立" in res["reply"] and "重新派 amr_08 的工作" in res["reply"], res["reply"]
+                assert "對不上" not in res["reply"] and "這一次的紀錄顯示" not in res["reply"], ("程式不說手冊對不上", res["reply"])
                 assert "【請值班的人確認】" not in res["reply"] and "【往下一層】" not in res["reply"], "核對手冊不往下一層、不交給人"
                 # 對不上、查證不成立：照手冊（只問處理建議），回覆另外寫一行
                 # 照手冊只問建議的那一次有回答（建議由程式保證有答）：不能當成查證成立（f3 31b B2 第 1 次換掉了【原因】、寫成查證成立）
@@ -2478,7 +2480,8 @@ def main():
                 ollama.chat = fake
                 res = agent.investigate(push)
                 assert res["recheck"]["found"] is False and res["recheck"]["verdict"] == "不成立", res["recheck"]
-                assert cause in res["reply"] and "【核對手冊】查到的行跟手冊的說法對不上，查證沒有成立，照手冊：" in res["reply"] and "——不成立" in res["reply"], res["reply"]
+                assert cause in res["reply"] and "【核對手冊】核對時 AI 另外提了一個原因，查證沒有成立（照手冊）：" in res["reply"] and "——不成立" in res["reply"], res["reply"]
+                assert "對不上" not in res["reply"], ("程式不說手冊對不上", res["reply"])
                 assert "這一次的紀錄顯示" not in res["reply"] and "照手冊把 amr_08 開走" in res["reply"], ("查證不成立：不換手冊的說法，放只問建議的回答", res["reply"])
                 last = store.load(res["directions"][-1]["job"])["items"]
                 assert len(res["directions"]) == 2 and len(last) == 1 and "處理建議" in last[0], ("照手冊：最後只問處理建議", res["directions"], last)
@@ -3205,7 +3208,7 @@ def main():
                          ("技能書裡的資料地圖每一節都讀得懂、關係連到有的節、清單是資源監控快照有的", t_datamap_real),
                          ("只留猜測（評測用的開關）：不想方向、列一次猜測（存檔、附上資料地圖、拿掉重複的、最多 GUESSES_MAX 個）、一個一個查證（程式先查、"
                           "查到的加進那一次的已知、只給猜測）、成立就停、都沒成立請值班的人確認；列不出照要查的那一題；手冊查到原因照舊；關掉照舊", t_pushed_guess),
-                         ("手冊說錯原因（只留猜測、手冊查到原因時）：先核對查到的行跟手冊的說法對不對得上；對得上照舊；對不上的原因當成猜測去查證，成立才換掉手冊的說法、不成立照手冊並寫一行；關掉不核對", t_pushed_book_check),
+                         ("手冊說錯原因（只留猜測、手冊查到原因時）：先核對查到的行跟手冊的說法對不對得上；對得上照舊；對不上的原因當成猜測去查證，成立：原因照手冊寫、查到的放【核對手冊】（不寫對不上），不成立照手冊並寫一行；關掉不核對", t_pushed_book_check),
                          ("往下一層的下一站：查證成立的回答引用的行提到的對象照地圖的關係認（事件的欄位、快照那一行的欄位、工具讀到的原文也認），列自己的紀錄與快照那一筆；"
                           "給過的行不再列、沒有新行的不列、最多 limit 個；沒有地圖是空的", t_datamap_stops),
                          ("往下一層（只留猜測、有地圖）：查證成立之後問一次原因還是經過（下一站、這就是原因、自己找），選了下一站查到的行加進已知、再交辦一次；"

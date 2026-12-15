@@ -1,27 +1,37 @@
 # 流程剪報
 
-- `流程剪報說明.pptx`：問題或推來的事件，一站一站實際長什麼樣子——手冊、地圖、AI 每一步看到的與回的、程式撈的與核對的，都是從實際的紀錄剪的原文，附行號。
-- `知識拓樸.puml`、`知識拓樸.png`：資料地圖的每一節與連線（程式讀地圖畫的）。
-- `topology.py`、`deck_data.py`、`build_deck.py`：重產用的腳本。不是專案的程式，評測不會複製它們。
+- `流程剪報說明.pptx`：一件事怎麼從推來（或你問）走到回覆，一站一站：誰叫它（程式的檔案:行號）、讀了哪些文件（不是程式）、
+  AI 收到的全文（顏色標種類、編號標來源）、回覆格式、AI 回的、程式拿回來做什麼。三條路：路線一（手冊查到原因，演練的 C1）、
+  路線二（手冊沒查到原因，D2）、入口 A（你在對話裡問，真實專案評測的 doc_sched_iter）。原文都取自實際的紀錄。
+- `知識拓樸.puml`、`知識拓樸.png`：資料地圖的每一節與連線（程式讀地圖畫的；簡報的附錄用）。
+- `capture.py`、`rerender.py`、`deck_data.py`、`build_deck.py`、`topology.py`：重產用的腳本。不是專案的程式，評測不會複製它們。
 
 ## 怎麼重產
 
 在專案的根目錄：
 
 ```bash
-# 1. 拓樸圖（地圖改了才要）：寫 知識拓樸.puml，再用本機的 PlantUML 產生 知識拓樸.png
+# 1. 入口 A 的紀錄（要換成現在的程式時才跑；要 Ollama）：照真實專案評測重跑一題，另外記下每一次送給 AI 的全文
+~/aiagent_venv_env/.venv/bin/python -B docs/流程剪報/capture.py --model gemma4:26b --only doc_sched_iter
+# 1b. 路線一第 11 站「現在的程式組的回覆」（回覆的組法改了才要；不叫模型）：用現在的程式重放 f3 的紀錄、只重組回覆
+~/aiagent_venv_env/.venv/bin/python -B docs/流程剪報/rerender.py evals/results/20261215_book76_rerender_jia
+# 2. 拓樸圖（地圖改了才要）：寫 知識拓樸.puml，再用本機的 PlantUML 產生 知識拓樸.png
 ~/aiagent_venv_env/.venv/bin/python -B docs/流程剪報/topology.py
-# 2. 從紀錄剪原文，寫成一個 JSON（放哪裡都可以）
+# 3. 從紀錄拆出每一站，寫成一個 JSON（放哪裡都可以）
 ~/aiagent_venv_env/.venv/bin/python -B docs/流程剪報/deck_data.py /tmp/deck_data.json
-# 3. 排成簡報：寫到 docs/流程剪報/流程剪報說明.pptx
+# 4. 排成簡報：寫到 docs/流程剪報/流程剪報說明.pptx
 ~/tools/pptx_venv/bin/python docs/流程剪報/build_deck.py /tmp/deck_data.json
 ```
 
-- 換別次的紀錄：改 `deck_data.py` 上面的 `RB`、`RB1`、`RB26`、`RA`，跟那一件的判定 `D2_VERDICT`。
-- 行號照標題與函式名稱找：手冊、地圖、程式改了，剪的還是同一段，行號跟著變。投影片的文字與版面寫在 `build_deck.py`。
+- 用哪幾次的紀錄：`deck_data.py` 上面的 `RC`（路線一）、`RD`（路線二）、`RA`（入口 A，capture.py 寫的那一個資料夾）、`RJ`（rerender.py 寫的那一個資料夾）。
+- rerender.py 重放那一次的紀錄：乾淨的那幾次回紀錄裡 AI 回的原文（送出去的 system、user 要跟紀錄一字不差），交辦照順序用那一次的 job；給模型看的字改過就不能用（會停下來說哪裡不一樣）。
+- AI 收到的全文怎麼拆：照 `prompts/` 的範本比對——範本的字一段、程式填的值一段，值再標從哪裡來（推來的、手冊、地圖、程式查的、
+  AI 前一站寫的…）；沒有精確寫法的幾則（執行結果、交回的說明、主 session 的 system）一行一行找寫法一樣的範本行。
+  拆好的段接起來一定要等於原文，拆不回就停下來、寫明是哪一則從哪裡開始對不上（範本改了、紀錄是別的版本的程式時會這樣：換新的紀錄）。
+- 前面一站已經完整列過、一字不差的一大段，後面只寫「跟第幾站一字不差」（程式比對過才省略）。
+- 程式與文件的行號照函式名稱、標題找：程式改了，重產就跟著變。投影片的文字與版面寫在 `build_deck.py`，每一站的說明寫在 `deck_data.py`。
 - 要先有這些：
   - `evals/results/` 裡那幾次的紀錄（不進版控）；
-  - `~/cah_eval/rehearsal/shift_e`（E5 那一站用修正後的程式重算）；
   - `~/tools/plantuml/`（拓樸圖）；
   - `~/tools/pptx_venv`（python-pptx 1.0.2）。不見了就重建：
     `python3 -m venv ~/tools/pptx_venv && ~/tools/pptx_venv/bin/pip install python-pptx==1.0.2`。
@@ -42,4 +52,4 @@ docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp -v "$PWD/docs/流程剪報
 
 - 轉出來的 PDF 看完就刪，映像用完也刪（`docker image rm lo-render`，約 900 MB）。
 - 簡報的字型是 Microsoft JhengHei；容器裡換成 Noto Sans CJK TC，寬度差一點。
-- 紀錄裡的表情符號（🔌、❌）轉出來是方框，PowerPoint 裡正常。
+- 紀錄裡的表情符號（🔌、⛔）轉出來是方框，PowerPoint 裡正常。

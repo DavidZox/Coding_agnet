@@ -80,7 +80,7 @@ class PushedMixin:
         "playbook": 對上的手冊（{titles, settled, steps}；沒有對上的是 None）, "known": 交給 AI 的已知（推來的加上手冊查到的、選的查查到的）,
         "picks": 選的查（{id, say, reason, found}）, "pick": 選完怎麼走（answer、own；選的查都試過或到上限是 None）, "pick_job": 選的存檔編號,
         "deeper": 往下一層（_deeper 的第一個值；沒有問是 None；往下一層判定成立時 job 是往下一層的那一個）,
-        "recheck": 手冊查到原因時的核對（只留猜測打開時；沒有核對是 None）：{job, match, guess（對不上時它認為的原因，否則 None）, verdict, found＝查證成立、換掉了手冊的說法}}。"""
+        "recheck": 手冊查到原因時的核對（只留猜測打開時；沒有核對是 None）：{job, match, guess（對不上時它認為的原因，否則 None）, verdict, found＝查證成立（回覆的【核對手冊】放它，【原因】照手冊）}}。"""
         self.begin_turn()
         if not push.get("ask"):
             return {"reply": self._pushed_reply(push, []), "answers": "", "job": None, "asked": [], "plan": None, "directions": [],
@@ -171,14 +171,14 @@ class PushedMixin:
         if chose["tried"]:
             rows += ["【查過的建議】"] + [f"{t['id']} {t['say']}（{t['reason'] or '沒寫理由'}）——" + (f"查到 {t['found']} 行" if t["found"] else "沒有新的行")
                                          for t in chose["tried"]]
-        if causes and verified:     # 核對手冊：對不上的原因查證成立，換掉手冊的說法
-            rows += ["【原因】手冊說的跟這一次的紀錄對不上（程式核對、查證成立才換）："] + [f"- 手冊說的是：〈{c['title']}〉{c['explain']}" for c in causes] + \
-                    [f"- 這一次的紀錄顯示：{again['guess']}（查證成立，回答在下面）"]
-        elif causes:
+        # 原因一律照手冊寫；核對時 AI 另外提的原因查證成立，放在【核對手冊】、不換掉手冊的說法，程式也不寫「對不上」
+        # （查證只看紀錄裡有沒有這件事，不看是不是原因、跟手冊是不是不一樣；框架討論紀錄第 2 節〈#76 量完之後（定案）〉的甲）
+        if causes:
             rows += ["【原因】手冊查到的（程式照手冊寫的，AI 不改）："] + [x for c in causes for x in
                                                          [f"〈{c['title']}〉{c['explain']}"] + [f"- 這一次對上的：{a}" for a in c["advice"]]]
         if recheck:
-            rows += (["【核對手冊】查到的行跟手冊的說法" + ("對不上：" if verified else "對不上，查證沒有成立，照手冊："), _guess_row(tried[0])] if again
+            rows += ([("【核對手冊】這一次的紀錄另外查到的（核對時 AI 提出、程式查證成立；回答與出處在下面）：" if verified
+                       else "【核對手冊】核對時 AI 另外提了一個原因，查證沒有成立（照手冊）："), _guess_row(tried[0])] if again
                      else ["【核對手冊】查到的行跟手冊的說法對得上"])
         if listed:
             rows += ["【查過的方向】"] + [f"{t['n']}. {t['question']}（查：{t['where']}）——{'查到' if t['found'] else '查不到'}" for t in tried]
