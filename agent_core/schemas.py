@@ -118,6 +118,12 @@ def book_check_schema(matches, checks, none):
              "target": _text(DOMAIN_ITEM_CHARS), "check": {"type": "string", "enum": list(checks) + [none]}}
     return {"type": "object", "properties": props, "required": list(props)}
 
+def change_check_schema(effects):
+    """查證成立的猜測靠的是推來之前改了什麼時（agent_core/pushed.py）：effect——照那幾行的改動，推來的那一種事會怎樣（effects 之一）；reason：一句理由。"""
+    props = {"effect": {"type": "string", "enum": list(effects)}, "reason": _text(DIRECTION_CHARS)}
+    return {"type": "object", "properties": props, "required": list(props)}
+
+
 def pick_schema(ids):
     """系統推來的事件的「選」（agent_core/pushed.py）：pick——還沒查的「查（固定）」的編號、answer（已知夠回答了）或 own（建議都不對，自己找）；reason：為什麼。"""
     props = {"pick": {"type": "string", "enum": list(ids) + ["answer", "own"]}, "reason": _text(PICK_REASON_CHARS)}

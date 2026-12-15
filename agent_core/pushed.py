@@ -26,14 +26,15 @@
 """
 import json
 import os
+import re
 import time
 
 from . import answers, datamap, domain_session, playbook, prompt_files
-from .config import (BOOK_MATCH, CHANGES_LINES, DEEPER_MAX, DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, DOMAIN_STEPS_MAX, DOMAIN_TURNS_MAX,
+from .config import (BOOK_MATCH, CHANGE_EFFECTS, CHANGES_LINES, DEEPER_MAX, DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, DOMAIN_STEPS_MAX, DOMAIN_TURNS_MAX,
                      GUESS_CHECK_LINES, GUESS_VERDICTS, GUESSES_MAX, NUM_CTX, OWN_LOG_LINES, OWN_LOGS_MAX, PICKS_MAX, PLAN_JOBS_DIRNAME, PUSHED_FREE,
                      PUSHED_GUESS, UNREAD_FILES_MAX)
 from .jobstore import JobStore
-from .schemas import book_check_schema, directions_schema, guesses_schema, pick_schema
+from .schemas import book_check_schema, change_check_schema, directions_schema, guesses_schema, pick_schema
 
 
 def _p(key, /, **fields):
@@ -65,7 +66,35 @@ def _guess_row(t):
     how = "沒有" if t["checked"] is None else f"{t['check']} {t['target']}，" + (
         f"查到 {t['checked']} 筆" if t["checked"] else f"查到的 {t['already']} 筆已經在已知裡" if t["already"] else "查過、沒有")
     said = (t["verdict"] if t["found"] or t["verdict"] != GUESS_VERDICTS[0] else f"{t['verdict']}，但回答沒通過核對") if t["verdict"] else "沒有判定"
+    cc = t.get("change") or {}
+    if cc.get("effect") and cc["effect"] != CHANGE_EFFECTS[0]:      # 靠的是推來之前改了什麼，那個改動不會讓這種事更容易發生：不算成立
+        said = f"{t['verdict']}，但它靠的改動會讓這種事{cc['effect']}（{cc['reason']}）——不算成立"
     return f"{t['n']}. {t['guess']}（應該看得到：{t['expect']}；程式查：{how}）——{said}"
+
+
+_TERM = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[._][A-Za-z0-9]+)+")      # 參數、開關、事件代碼這種帶 . 或 _ 的名稱
+
+
+def _relied(changed, cited, text):
+    """推來之前改了什麼（datamap.changes 的行）裡，查證成立的回答靠的那幾行：那一行被引用（cited：檔名:行號）；紀錄的那幾行（.log）另外算猜測與回答
+    寫到那一行改的參數、開關或事件代碼（全名，或 . 分開的最後一段；括號裡程式寫的說明不算）。設定頁的那幾行（現在的值、名稱很多）只算被引用的。"""
+    out = []
+    for ln in changed:
+        head, sep, body = ln.partition("　")
+        if not sep or not re.fullmatch(r"[\w.\-]+:\d+", head):
+            continue
+        if head in cited:
+            out.append(ln)
+            continue
+        if not head.rsplit(":", 1)[0].endswith(".log"):
+            continue
+        said = body.split("：", 1)[-1]
+        while re.search(r"（[^（）]*）", said):
+            said = re.sub(r"（[^（）]*）", "", said)
+        terms = {t for w in _TERM.findall(said) for t in (w, w.rsplit(".", 1)[-1]) if len(t) > 3}
+        if any(t in text for t in terms):
+            out.append(ln)
+    return out
 
 
 class PushedMixin:
@@ -76,7 +105,7 @@ class PushedMixin:
         最後用的那一個；沒有叫是 None）,
         "asked": [停下來問過的], "plan": 方向清單（只留猜測時是猜測）的存檔編號, "directions": [{n, question, where, job, found}]（只留猜測時一個猜測一筆：
         question 是猜什麼，另外有 expect、check、target、checked＝程式新查到幾筆（沒有查是 None）、already＝查到、但已經在已知裡的幾筆、
-        verdict＝查證的判定（沒寫是 None））,
+        verdict＝查證的判定（沒寫是 None）、change＝靠的是推來之前改了什麼時再判的那一次（{job, effect, reason}；沒有是沒判））,
         "playbook": 對上的手冊（{titles, settled, steps}；沒有對上的是 None）, "known": 交給 AI 的已知（推來的加上手冊查到的、推來之前改了什麼、選的查查到的）,
         "picks": 選的查（{id, say, reason, found}）, "pick": 選完怎麼走（answer、own；選的查都試過或到上限是 None）, "pick_job": 選的存檔編號,
         "deeper": 往下一層（_deeper 的第一個值；沒有問是 None；往下一層判定成立時 job 是往下一層的那一個）,
@@ -140,6 +169,12 @@ class PushedMixin:
             found = answered and verdict == GUESS_VERDICTS[0]          # 判定成立、而且回答過了核對
             tried.append(dict(g, n=n, question=g["guess"], where="", checked=looked and looked["found"], already=looked and looked["known"],
                               verdict=verdict, job=(job or {}).get("id"), found=found))
+            # 靠的是推來之前改了什麼時，再判一次那個改動會讓這種事怎樣：不是更容易發生，就不算成立（框架討論紀錄第 4 節〈f5 量完之後〉）
+            said = " ".join(str(a.get("text") or "") for a in (job or {}).get("answers") or [] if a.get("item") == 1)
+            relied = _relied(changed, {h for h, _ in answers.given_lines(session.cited_lines(job))}, g["guess"] + " " + said) if found else []
+            if relied:
+                tried[-1]["change"] = self._change_check(push, g["guess"], said, relied)
+                found = tried[-1]["found"] = tried[-1]["change"]["effect"] in (None, CHANGE_EFFECTS[0])
             if found:
                 got.append(job)
                 break
@@ -281,6 +316,32 @@ class PushedMixin:
                                           "ms": round((time.time() - t0) * 1000)})
         out = {"job": jid, "match": BOOK_MATCH[1] if g else BOOK_MATCH[0], "guess": g}
         store.save({"id": jid, "kind": "book_check", "ask": push["ask"], "match": out["match"], "guess": g, "error": err})
+        return out
+
+    def _change_check(self, push, guess, said, lines):
+        """查證成立的猜測靠的是推來之前改了什麼時（lines：它靠的那幾行；框架討論紀錄第 4 節〈f5 量完之後〉）：乾淨的 session 只判一件事——照那幾行的
+        改動，推來的那一種事會更容易發生、更不容易發生，還是沒有關係（CHANGE_EFFECTS；schemas.change_check_schema）→ {job, effect, reason}；
+        呼叫失敗、回覆不是 JSON 的 effect 是 None（不擋）。存在 logs/plan_jobs/<編號>/（job.json：kind=change_check；calls.jsonl）。"""
+        store = JobStore(os.path.join(self.script_dir, "logs", PLAN_JOBS_DIRNAME))
+        jid = store.new_id()
+        system = _p("change_check_system", easier=CHANGE_EFFECTS[0], harder=CHANGE_EFFECTS[1], none=CHANGE_EFFECTS[2])
+        user = _p("change_check_user", event=push["event"], ask=push["ask"], guess=guess, answer=said, lines="\n".join(lines))
+        t0, raw, err = time.time(), "", None
+        try:
+            res = self._timed_chat("change_check", perf={"job": jid}, model=self.model,
+                                   messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                                   format=change_check_schema(CHANGE_EFFECTS), options={"temperature": 0.2, "num_ctx": NUM_CTX}, think=False)
+            raw = (res["message"]["content"] or "").strip()
+            data = json.loads(raw)
+            if not isinstance(data, dict) or data.get("effect") not in CHANGE_EFFECTS:
+                raise ValueError("回覆不是 JSON 物件或 effect 不在選項裡")
+        except Exception as e:   # noqa: BLE001  判不了：照查證的判定（不擋）
+            data, err = {}, f"{type(e).__name__}: {e}"
+        out = {"job": jid, "effect": data.get("effect"), "reason": " ".join(str(data.get("reason") or "").split())}
+        store.append(jid, "calls.jsonl", {"role": "change_check", "model": self.model, "system": system, "user": user, "response": raw, "error": err,
+                                          "ms": round((time.time() - t0) * 1000)})
+        store.save({"id": jid, "kind": "change_check", "ask": push["ask"], "guess": guess, "lines": lines, "effect": out["effect"],
+                    "reason": out["reason"], "error": err})
         return out
 
     def _deeper(self, session, push, base, allowed, t, job, atlas, answer, asked):

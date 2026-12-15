@@ -286,7 +286,7 @@ def _items(fields):
 
 
 def _record(rec, earlier, who):
-    """那一節的一筆紀錄（rows 的一筆）→ 已知的一行；整頁存檔的只列跟前一次存檔（同一種代碼）不一樣的參數，沒有前一次時列推來那種事件的程式
+    """那一節的一筆紀錄（rows 的一筆）→ 已知的一行；整頁存檔的只列跟前一次存檔（同一種代碼）不一樣的參數（寫成「舊→新」），沒有前一次時列推來那種事件的程式
     （who）的參數，後面寫出整頁幾個、列了幾個。"""
     text = playbook.line_text(rec[0])
     items = _items(rec[2])
@@ -295,7 +295,7 @@ def _record(rec, earlier, who):
     prev = next((x for x in reversed(earlier) if x[1] == rec[1] and _items(x[2])), None)
     if prev:
         old = dict(_items(prev[2]))
-        keep = [(k, v) for k, v in items if old.get(k) != v]
+        keep = [(k, f"{old[k]}→{v}" if k in old else v) for k, v in items if old.get(k) != v]     # 改之前→改之後
         note = f"整頁存檔 {len(items)} 個參數，跟前一次存檔（{prev[0][1]}:{prev[0][2]}）不一樣的 {len(keep)} 個"
     else:
         keep = [(k, v) for k, v in items if who and k.split(".")[0] == who]
