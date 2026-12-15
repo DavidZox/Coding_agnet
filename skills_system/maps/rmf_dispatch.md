@@ -2,7 +2,7 @@
 type: Map
 title: 調度系統（fih_rmf_system）的資料地圖
 description: 調度系統有哪些東西、記在哪、欄位的意思、跟誰有關——查證時找證據用；什麼情況是什麼原因寫在手冊（handbooks/rmf_dispatch.md）
-version: 0.4.0
+version: 0.4.1
 review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b）：docs/specs/nodes/resource_monitor.md 的 RSM-D08（資源監控的快照）、RSM-F34（站點）；docs/specs/overview.md 的事件目錄、SYS-D14（參數）、SYS-D15（地圖與名冊）、SYS-D18～D19（重新啟動）；各 node 的參數表；web_console 的系統參數與自動調度；機器人端導航程式的 GlobalPlanner、TaskAgent", "kind": "專用", "why": "調度系統的資料長什麼樣是這套系統專用的知識，只寫在這份地圖；讀地圖、照一節查的骨架是通用的", "bound": "fih_rmf_system 的資源監控快照與事件目錄"}
 ---
 
@@ -110,9 +110,9 @@ review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b
 - 是什麼：系統參數檔的 auto_dispatch 段：自動調度分頁每張卡片的開關、門檻與每台車固定的點（路線檢查、等待點、閒置回位、自動充電、循環充電、最近的車、任務優先、讓路方式、重新啟動時接回工作包、重新連線的對帳、失效處理、暫停派遣），只能在自動調度分頁改（要 admin），一次改一個；各 node 約 5 秒內讀到（接回工作包只在 orchestrtor 的 configure 讀）
 - 查法：api_query rmf /api/auto_dispatch（開關、門檻、固定的點）
 - 資料：事件 WEB_AUTO_DISPATCH_UPDATED、RSM_ROUTE_CHECK、RSM_ROUTE_REASSIGN_SWITCH、RSM_WAITING_SPOT、RSM_IDLE_RETURN_SWITCH、RSM_AUTO_CHARGE_SWITCH、RSM_CYCLE_CHARGE_SWITCH、RSM_FIXED_SPOTS、RSM_FIXED_SPOT_INVALID、RSM_NEAREST_ROBOT_SWITCH、RSM_FAULT_SWITCH、RSM_HOLD_BUSY_SWITCH、RSM_REJOIN_SWITCH、RSM_FAULT_REJOIN_SWITCH、SCH_YIELD_METHODS、ORC_RECONNECT_SWITCH、ORC_FAULT_SWITCH、ORC_STEP_SWITCH、ORC_OVERTIME_SWITCH、ORC_RESTORE_OFF
-- 欄位：actor 誰改的（登入的帳號）；changes 這一次改的（一次一個：開關:true、門檻:數字、fixed_chargers:車:點,…）；其他幾種是各 node 讀到時記的、實際在用的值——node 重新啟動時也會記，不一定有人改；chargers、parking 每台車固定的充電站與待命位
+- 欄位：actor 誰改的（登入的帳號）；changes 這一次改的（一次一個：開關:true、門檻:數字、fixed_chargers:車:點,…）；其他幾種是各 node 讀到時記的、實際在用的值——node 重新啟動時也會記，不一定有人改；chargers、parking 每台車固定的充電站與待命位（車:點）——指定了的車只去那一點（被占了就原地等）；沒指定的車挑的時候跳過別台指定的點，空著也不挑
 - 影響：RSM_ROUTE_BLOCKED、RSM_ROUTE_UNKNOWN、DST_ROUTE_REASSIGN、DST_ROBOT_RELEASED、RSM_WAIT_SPOT、RSM_WAIT_SPOT_NONE、ORC_WAIT_ITEM、ORC_WAIT_ITEM_DONE、ORC_RELEASE_SENT、RSM_IDLE_RETURN、RSM_IDLE_RETURN_NONE、ORC_IDLE_RETURN、ORC_IDLE_RETURN_DROPPED、RSM_AUTO_CHARGE、RSM_AUTO_CHARGE_NONE、ORC_AUTO_CHARGE、ORC_AUTO_CHARGE_DROPPED、DST_BATTERY_HOLD、DST_ASSIGN_BLOCKED、RSM_CYCLE_CHARGE、RSM_CYCLE_CHARGE_NONE、ORC_CYCLE_HOLD、ORC_CYCLE_CHARGE、ORC_CYCLE_CHARGE_DONE、ORC_CYCLE_RESUME、RSM_NEAREST_ROBOTS、SUP_PREDICT_REQUEST、SCH_CONFLICT、SCH_PLAN_PUBLISHED、SCH_L3_NO_WAIT_SPOT、SCH_WAIT_CYCLE、SCH_DELAY_TRIMMED、SCH_YIELD_SWAPPED、SCH_HEAD_ON_UNRESOLVED、SCH_L1_NO_EFFECT、SCH_STOP_TOO_CLOSE、SCH_TRAFFIC_HOLD、SCH_TRAFFIC_HOLD_CLEARED、RSM_TRAFFIC_HOLD、RSM_TRAFFIC_HOLD_END、SUP_L3_DUE、ORC_PACKAGE_RESTORED、ORC_RESTORED、ORC_ITEM_ASSUMED_DONE、ORC_ITEM_REDISPATCHED、API_WP_RESTORED、API_WP_ABORTED、ORC_RECONNECT_WATCH、ORC_RECONNECT_KEPT、ORC_RECONNECT_ASSUMED_DONE、ORC_RECONNECT_REDISPATCHED、ORC_RECONNECT_RELEASED、RSM_FAULT、RSM_FAULT_RESET、DST_FAULT_ROBOTS、DST_FAIL_KEPT、DST_FAULT_CANCEL、ORC_FAULT_RESTART、ORC_FAULT_DROPPED、ORC_FAULT_HELD、ORC_FAULT_REPEAT、ORC_STEP_RETRY、ORC_PACKAGE_PAUSED、ORC_FAULT_PAUSED、ORC_STATION_DROPPED、ORC_STEP_IGNORED、ORC_OVERTIME、ORC_OVERTIME_PAUSED、DST_OVERTIME_CANCEL、RSM_REJOIN、RSM_REJOIN_NONE、ORC_REJOIN、DST_REJOIN_ROBOTS、API_DISPATCH_HOLD、RSM_DISPATCH_HOLD、ORC_HOLD_PAUSED、ORC_HOLD_DROPPED、ORC_HOLD_RELEASED、DST_HOLD_CANCEL
-- 依據：overview.md SYS-D14 的 auto_dispatch、事件目錄（自動調度的四段流程）；web_console/auto_dispatch_routes.py:48-100、:229-254；web_console.md WEB-F608、WEB-F648、WEB-F724（一次送一個）；RSM-P11～32、RSM-P35、DST-P14～20、SUP-P13、SCH-P25～34、ORC-P06～20；dispatch_api.md API-P20～21、API-F197-B01～B06；RSM-F38-B15、RSM-F95-B01～B03、ORC-F86-B01、ORC-F96-B01、ORC-F107-B01、ORC-F134
+- 依據：overview.md SYS-D14 的 auto_dispatch、事件目錄（自動調度的四段流程）；web_console/auto_dispatch_routes.py:48-100、:229-254；web_console.md WEB-F608、WEB-F648、WEB-F724（一次送一個）；RSM-P11～32、RSM-P35、DST-P14～20、SUP-P13、SCH-P25～34、ORC-P06～20；dispatch_api.md API-P20～21、API-F197-B01～B06；RSM-F38-B15、RSM-F95-B01～B03、ORC-F86-B01、ORC-F96-B01、ORC-F107-B01、ORC-F134；每台車固定的點：RSM-F104（B01、B02）、資源監控設計 Q97～Q98、手冊 04_auto_dispatch 的每台車的充電站與待命位
 
 ## 服務的啟停與重新啟動
 - 是什麼：rmf_lifecycle_manager 管的 node（registry、supervisor、predictor、scheduler、adapter、distribute、orchestrtor、resource_monitor；開 MQTT 時加 mqtt_rx、mqtt_tx）的開機、手動重新啟動（soft 不換行程、hard 換行程）與行程當掉被帶回之後的補救；configure 會清掉記憶體裡的佇列、工作包與人工處理（web_console、dispatch_api 不歸它管）

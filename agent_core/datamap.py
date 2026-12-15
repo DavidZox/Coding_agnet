@@ -6,7 +6,7 @@
 第 2 步（往下一層，stops）：查證成立的回答引用的行提到的對象照地圖的「關係」認，列地圖連到的地方（那個對象自己的紀錄、快照裡那一筆）當下一站。
 變更與設定（框架討論紀錄第 4 節〈補知識拓樸：變更與設定〉）：資料可以是指定的那幾行——指定代碼的事件（「事件 代碼、代碼」，例如改設定、重新啟動的
 紀錄），或 log 裡含某些字的行（「log 裡含「字」、「字」的那幾行」，只記在車自己的 log 的變更）；「影響」寫這一節管哪幾種事件的行為——
-引用的行是那幾種事件時，那一節推來之前的紀錄也列成下一站，給模型看的那一份只列這一次推來之前出現過的那幾種。
+引用的行是那幾種事件時，那一節推來之前的紀錄也列成下一站（給過的行照樣列），給模型看的那一份只列這一次推來之前出現過的那幾種。
 """
 import collections
 import itertools
@@ -241,7 +241,8 @@ def stops(base, folder, push, lines, skip, last, limit):
     每一個對象列地圖連到的地方——有「{那一節} 的 log」的節：那個對象自己的紀錄（推來那一刻之前的最後 last 行）；資料是快照清單的節：快照裡那一筆
     （最多 last 筆）；「影響」寫著那一行的代碼的節（管這種事件的節）：那一節的那幾行推來那一刻之前的最後 last 筆。管它的節與對象的站輪流列、
     管它的節先（一行提到的對象可能很多、每個對象好幾站，管它的節也可能好幾節：兩種都排得進）。
-    只列查得到新行的（skip：已知、附上的、引用過的 檔名:行號），最多 limit 個 →
+    只列查得到新行的（skip：已知、附上的、引用過的 檔名:行號）；管它的節例外——給過的行照樣列、say 寫出是哪幾行（那一節最要緊的一行可能就在
+    附上的紀錄裡，拿掉了只剩不相關的），那一節的行全部是 lines 引用過的才不列。最多 limit 個 →
     [{"id": "N1", "say": 那一站是什麼, "lines": [第一行「【往下一層】say：」、查到的行], "found": 新的行數}]；沒有地圖、沒有資料夾是空的。"""
     maps, _ = load(base)
     nodes = [n for _, ns in maps for n in ns]
@@ -251,6 +252,7 @@ def stops(base, folder, push, lines, skip, last, limit):
     lists = {n["name"]: n["source"]["list"] for n in nodes if (n["source"] or {}).get("list")}
     picks = {n["name"]: n for n in nodes if _picks(n)}
     before = _before(playbook.read_logs(folder), push) if picks else []
+    cited = {ln.partition("　")[0] for ln in lines}
     governing, objects, seen = [], [], set()
     for name, value in [m for ln in lines for m in _mentions(ln, nodes)]:
         if (name, value) in seen:
@@ -258,9 +260,11 @@ def stops(base, folder, push, lines, skip, last, limit):
         seen.add((name, value))
         if name in picks:
             got = [x[0] for x in _picked(picks[name], before)][-last:]
-            new = [playbook.line_text(r) for r in got if f"{r[1]}:{r[2]}" not in skip]
-            if new:
-                governing.append((f"{name}（推來那一刻之前的最後 {len(got)} 筆紀錄）", new))
+            heads = [f"{r[1]}:{r[2]}" for r in got]
+            if any(h not in cited for h in heads):
+                old = [h for h in heads if h in skip or h in cited]
+                governing.append((f"{name}（推來那一刻之前的最後 {len(got)} 筆紀錄" + (f"，其中 {'、'.join(old)} 前面已經給過" if old else "") + "）",
+                                  [playbook.line_text(r) for r in got]))
             continue
         if name in logs and value:
             for fn, own in playbook.own_logs(folder, value, push, set(), last, 1):

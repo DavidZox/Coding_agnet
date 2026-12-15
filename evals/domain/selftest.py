@@ -2160,6 +2160,7 @@ def main():
             # 資料地圖第 2 步（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：往下一層的下一站——查證成立的回答引用的行提到的對象照地圖的關係認
             # （事件的欄位、程式查的資源快照那一行的欄位；工具讀到的原文也認），每一個對象列地圖連到的地方：自己的紀錄（推來那一刻之前的最後幾行）、
             # 快照清單裡那一筆；已知、附上的、引用過的行不再列，查不到新行的不列，最多 limit 個；沒有地圖是空的
+            # （管這種事件的節例外：給過的行照樣列、寫出是哪幾行，全部是引用過的行才不列——見最後一段）
             from agent_core import datamap
             base = os.path.join(tmp, "stop_base")
             os.makedirs(os.path.join(base, "maps"), exist_ok=True)
@@ -2217,6 +2218,13 @@ def main():
                                                  "車上的圖（推來那一刻之前的最後 1 筆紀錄）"], [s["say"] for s in mixed]
             assert mixed[4]["lines"][1].startswith("robot_amr_09.log:1　") and "map_v 8" in mixed[4]["lines"][1], mixed[4]
             assert [s["say"] for s in datamap.stops(base, d, push, stop_line, set(), 15, 3)] == [s["say"] for s in mixed[:3]], "最多 limit 個，兩種都排得進"
+            # 管這種事件的節：已知、附上的紀錄裡已經有的行照樣列（不然那一節最要緊的一行可能被拿掉，只剩不相關的——設計筆記 2.207），
+            # say 寫出是哪幾行；那一節的行全部是查證成立的回答引用過的，才不列
+            shown = [s for s in datamap.stops(base, d, push, stop_line, {"robot_amr_09.log:1"}, 15, 5) if s["say"].startswith("車上的圖")]
+            assert [(s["say"], s["found"]) for s in shown] == [("車上的圖（推來那一刻之前的最後 1 筆紀錄，其中 robot_amr_09.log:1 前面已經給過）", 1)] \
+                and "map_v 8" in shown[0]["lines"][1], shown
+            used = stop_line + ["robot_amr_09.log:1　98.000 [INFO] GP：map_v 8"]
+            assert not [s for s in datamap.stops(base, d, push, used, set(), 15, 5) if s["say"].startswith("車上的圖")], "全部是引用過的行：不列"
 
         def t_pushed_guess_deeper():
             # 資料地圖第 2 步：往下一層（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉；只留猜測、有地圖時）：查證成立之後，程式照地圖的關係列下一站
