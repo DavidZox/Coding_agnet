@@ -32,6 +32,7 @@
 ~/tools/pptx_venv/bin/python docs/流程剪報/build_deck.py /tmp/deck_data.json
 ```
 
+- **現在的簡報是 f3 的紀錄（2026-12-15 推來之前改了什麼之前的程式）**：程式改過之後 `deck_data.py` 重算手冊會停在「手冊重算的跟那一次不一樣」（推來那一刻修正了），往下一層也不再列管這種事件的節——下一批量完換新的紀錄、改 `PROMPTS_AT`，再重產。
 - 用哪幾次的紀錄：`deck_data.py` 上面的 `RC`（路線一）、`RD`（路線二）、`RA`（入口 A，capture.py 寫的那一個資料夾）、`RJ`（rerender.py 寫的那一個資料夾）。
   `PROMPTS_AT` 是那幾次的紀錄用哪一版的 `prompts/` 送出去的（commit；拆全文照那一版的範本，從 git 讀）：提示檔之後改了也拆得回，換紀錄時一起改。
 - rerender.py 重放那一次的紀錄：乾淨的那幾次回紀錄裡 AI 回的原文（送出去的 system、user 要跟紀錄一字不差），交辦照順序用那一次的 job；給模型看的字改過就不能用（會停下來說哪裡不一樣）。
