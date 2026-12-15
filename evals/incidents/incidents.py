@@ -234,7 +234,7 @@ def charge_trip(r, t, robot, here, charger, pct, travel):
 
 
 # ================================================================ 重排（supervisor → predictor → scheduler → adapter）
-def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), script=None, no_plan=None, gone=None):
+def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), script=None, no_plan=None, gone=None, used_up=None):
     """照時間處理 registry 的狀態變化：記 REG_ROBOT_STATUS（離線記 REG_ROBOT_OFFLINE），/fleet_states（在線、running 的車）變了就重排。
     每一次請求帶停著的車（static）：不在這次車隊裡的車——線上待命的，離線的也算（RM 照最後的位置保守佔用，這裡沒有人清掉；2fc5e44e 的
     supervisor.md 3.12 節、resource_monitor.md RSM-F32）。請求的編號接著 r.n_req 照時間數；每一次請求都有 predictor 的計畫，地圖讀得到時也有 scheduler 的。
@@ -254,12 +254,15 @@ def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), scri
     no_plan＝{機器人: (從, 到)}：這一段它在車隊裡、計畫是空的（自由導航開到路網外：序列裡沒有路網的站，predictor 的計畫是 []）——跟 unknown 一樣
     不參加隨機的衝突、不改限速、保底速度不結束，但沒有 PRD_UNKNOWN_STATION；adapter 已經在用保底速度（離開車隊的 left）時不再記。
     gone＝{機器人: (從, 到)}：這一段它停在路網外、RM 沒有它的佔用（定位不到、離最近的點太遠不推估），請求的 static 不帶它。
+    used_up＝{機器人: (從, 到, 點)}：目標站被 predictor 剔掉、計畫只到前面那一點（演練班 F，701a1774b 的 fleet_monitor.py:594-614）——從「從」起計畫走完了：
+    supervisor 記 SUP_NODE_DONE remaining=0、adapter 改用保底速度（ADP_FALLBACK_START reason=no_plan），到「到」之前的重排它的計畫是空的（同 no_plan）。
     r.offline 裡的車（這段紀錄開始前就離線）照停著的車帶進請求，網頁清掉保守佔用之後不帶。"""
-    blocked, unknown, no_plan, gone = blocked or {}, unknown or {}, no_plan or {}, gone or {}
+    blocked, unknown, no_plan, gone, used_up = blocked or {}, unknown or {}, no_plan or {}, gone or {}, used_up or {}
 
     def empty(rb, t):
-        """這一次重排它的計畫是空的：目標站不在地圖上（unknown），或在 no_plan 的那一段。"""
-        return rb in unknown or no_plan.get(rb, (1e18, 0.0))[0] <= t < no_plan.get(rb, (1e18, 0.0))[1]
+        """這一次重排它的計畫是空的：目標站不在地圖上（unknown），或在 no_plan、used_up 的那一段。"""
+        return (rb in unknown or no_plan.get(rb, (1e18, 0.0))[0] <= t < no_plan.get(rb, (1e18, 0.0))[1]
+                or used_up.get(rb, (1e18, 0.0))[0] <= t < used_up.get(rb, (1e18, 0.0))[1])
 
     def parked(t):
         """這一次請求帶的停著的車：不在車隊裡的（線上待命的，離線的也算），從沒上線的、清掉保守佔用的離線車、停在路網外的不算。"""
@@ -268,6 +271,16 @@ def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), scri
 
     running, speed, fallback, warned, sup = set(), {}, {}, set(), "MONITORING"      # warned：記過 PRD_UNKNOWN_STATION 的（車, 站）
     end, last = (max(row[0] for row in r.rows) - r.base) / 1e9 if r.rows else 0.0, None
+    done_at = sorted((v[0], rb, v[2]) for rb, v in used_up.items())
+
+    def node_done(until):
+        """used_up 的計畫走完了（在 until 之前的）：SUP_NODE_DONE remaining=0、保底速度（已經在用時不再記）。"""
+        while done_at and done_at[0][0] <= until:
+            t0, rb, node = done_at.pop(0)
+            r.ev(t0, "info", "supervisor", "SUP_NODE_DONE", robot=rb, node=node, remaining=0, sim_ms=r.sim_ms + int(t0 * 1000))
+            if rb not in fallback:
+                fallback[rb] = "no_plan"
+                r.ev(t0 + 0.05, "info", "adapter", "ADP_FALLBACK_START", robot=rb, reason="no_plan", pct=50.0)
 
     def retry(until):
         """地圖讀不到、等不到計畫：從最近一次請求數 10 輪就重送（SUP_PLAN_WAIT_TIMEOUT、reason=retry），一直到下一次請求或紀錄的最後；
@@ -285,6 +298,7 @@ def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), scri
     steps = sorted(r.changes) if not extra else sorted(list(r.changes) + [(t, None, None, why) for t, why in extra], key=lambda c: c[0])
     for t, robot, prev, nxt in steps:
         retry(t)
+        node_done(t)
         if robot is None:              # 組成沒變的重排（extra）：車隊照舊
             before = now = sorted(running)
             if not now:
@@ -379,6 +393,7 @@ def finish(r, no_map=None, blocked=None, unknown=None, unseen=(), extra=(), scri
             r.ev(t + 0.8, "info", "adapter", "ADP_SPEED_CHANGED", robot=rb, pct=pct, prev=speed.get(rb), edge=edge, limit_mps=limit, stop=stop)
             speed[rb] = pct
     retry(end)
+    node_done(end)
 
 
 # ================================================================ 問的當下的 GET /api/resources

@@ -8,6 +8,7 @@
 
     python3 evals/rehearsal/selftest.py
 """
+import collections
 import contextlib
 import glob
 import hashlib
@@ -163,7 +164,12 @@ PLAN = {"shift_a": [("A1_safety_stop", "RSM_STALLED", []), ("A2_blocked_by_parke
                     ("D3_offline_occupancy", "DST_ROBOT_RELEASED", []), ("D4_free_nav", "RSM_UNLOCATED", []),
                     ("D5_charger_no_power", "REG_ROBOT_STATUS", ["RSM_STALLED"])],
         "shift_e": [("E1_dock_marker", "REG_ROBOT_STATUS", ["RSM_STALLED"]), ("E2_fixed_charger", "RSM_AUTO_CHARGE_NONE", []),
-                    ("E3_estop_no_resume", "RSM_STALLED", []), ("E4_restore_failed", "API_WP_ABORTED", []), ("E5_robot_map_old", "RSM_UNLOCATED", [])]}
+                    ("E3_estop_no_resume", "RSM_STALLED", []), ("E4_restore_failed", "API_WP_ABORTED", []), ("E5_robot_map_old", "RSM_UNLOCATED", [])],
+        "shift_f": [("F1_route_fail", "REG_ROBOT_STATUS", ["RSM_STALLED"]), ("F2_map_new_station", "ADP_FALLBACK_START", []),
+                    ("F3_idle_return_off", "DST_ROBOT_RELEASED", []), ("F4_offline_flaps", "REG_ROBOT_OFFLINE", []),
+                    ("F5_power_cut", "REG_ROBOT_OFFLINE", ["RSM_STALLED", "DST_ROBOT_EVICTED"])],
+        "shift_g": [("G1_taskagent_config", "DST_AUTH_TIMEOUT", []), ("G2_slow_start", "RSM_STALLED", []), ("G3_reset_unconfirmed", "DST_ASSIGN_BLOCKED", []),
+                    ("G4_shutdown_no_hold", "REG_ROBOT_OFFLINE", ["RSM_STALLED", "DST_ROBOT_EVICTED", "DST_TASK_HELD"]), ("G5_wheel_stuck", "RSM_STALLED", [])]}
 
 
 def _digest(root):
@@ -418,6 +424,83 @@ def t_shift_unseen2():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def t_shift_unseen3():
+    """第六、七班（下一批沒看過的，都不調）照調度系統的設計（fih_rmf_system、amr_base_sw 701a1774b）：
+    - 每一件標明地圖上有沒有路（kind）：已知 2（F1、G1）、手冊說錯 2（F2、G2）、有路 4、地圖外 2。
+    - 排查手冊：F1、G1 由那一節查到原因（查到的行裡有真正原因的那一行）；F2（沒有計畫）、G2（拿著工作卻待命）也算查到——照設計，手冊說的原因是錯的；
+      其他六件手冊沒查到原因。
+    - 每一件剪好的資料夾都有推的那一刻的 tuning.json、auto_dispatch.json（前五班沒有）：F3 推的那一刻閒置回待命區是關的、F1 那時還開著；F4 判成離線的
+      秒數是 0.3、G2 判成停滯的秒數是 5；G3 要按已排除開著；系統參數頁存檔的那一行照畫面的順序列整頁（H、L 兩個跟檔案一樣不列）。
+    - F2 推來之前有 API_MAP_UPDATED version=9、PRD_UNKNOWN_STATION、SUP_NODE_DONE remaining=0，沒有給 19 站的紀錄；G3 tb3 在線、standby、等現場復位
+      （await_reset、reset_confirmed false）；G4 沒有暫停派遣、車的 log 有正常關機的那幾行；F5 車的 log 沒有關機的紀錄；整班 G 沒有 tb4 的排程衝突。"""
+    out, work = tempfile.mkdtemp(prefix="shift_u3_"), tempfile.mkdtemp(prefix="shift_u3w_")
+    try:
+        shift.build(out)
+        sys.path.insert(0, replay.PROJECT)
+        from agent_core import playbook
+        base = os.path.join(replay.PROJECT, "skills_system")
+        settled = {"F1_route_fail": ("回報故障", "重試耗盡"), "G1_taskagent_config": ("授權逾時", None),
+                   "F2_map_new_station": ("沒有計畫、改用保底速度", None), "G2_slow_start": ("停住：拿著工作卻待命", None)}
+        keys, folders = {}, {}
+        for name in ("shift_f", "shift_g"):
+            with open(os.path.join(out, "answers", f"{name}.json"), encoding="utf-8") as f:
+                got = json.load(f)["incidents"]
+            for k, p in zip(got, replay.shift_pushes(os.path.join(out, name), incidents.TZ, os.path.join(work, name))):
+                assert k["holdout"] is False, k["id"]
+                keys[k["id"]], folders[k["id"]] = k, p["folder"]
+                res = playbook.run(p["push"], p["folder"], base)
+                if k["id"] in settled:
+                    title, proof = settled[k["id"]]
+                    assert res and res["settled"] and res["titles"] == [title], (k["id"], res and res["titles"])
+                    assert not proof or any(proof in ln for ln in res["lines"]), (k["id"], "手冊查到的行裡沒有真正原因的那一行")
+                else:
+                    assert res is None or not res["settled"], (k["id"], "手冊不該查到原因", res and res["titles"])
+                assert {"tuning.json", "auto_dispatch.json"} <= set(os.listdir(p["folder"])), (k["id"], "少了推的那一刻的設定頁")
+        assert len(keys) == 10, sorted(keys)
+        kinds = collections.Counter(k["kind"] for k in keys.values())
+        assert kinds == {"已知": 2, "手冊說錯": 2, "有路": 4, "地圖外": 2}, kinds
+        assert not any(os.path.isdir(os.path.join(out, s, "tuning_at")) for s in ("shift_a", "shift_b", "shift_c", "shift_d", "shift_e")), "前五班不補設定頁"
+
+        def setting(iid, name):
+            with open(os.path.join(folders[iid], name), encoding="utf-8") as f:
+                return json.load(f)
+        value = lambda page, path: next(x["value"] for sec in page["sections"] for g in sec["groups"] for x in g["params"] if x["path"] == path)
+        assert setting("F3_idle_return_off", "auto_dispatch.json")["switches"]["idle_return"] is False
+        assert setting("F1_route_fail", "auto_dispatch.json")["switches"]["idle_return"] is True
+        assert value(setting("F4_offline_flaps", "tuning.json"), "registry.timeout_threshold") == 0.3
+        assert value(setting("G2_slow_start", "tuning.json"), "resource_monitor.stall_sec") == 5.0
+        assert value(setting("G5_wheel_stuck", "tuning.json"), "resource_monitor.stall_sec") == 30.0, "G5 之前改回 30"
+        assert setting("G3_reset_unconfirmed", "auto_dispatch.json")["switches"]["fault_reset_confirm"] is True
+        page = [x["path"] for sec in setting("F1_route_fail", "tuning.json")["sections"] for g in sec["groups"] for x in g["params"]]
+        with open(os.path.join(out, "shift_f", "rosout.log"), encoding="utf-8") as f:
+            evs = triggers.events(f.read().splitlines())
+        saved = [e[5]["changes"] for e in evs if e[4] == "WEB_TUNING_UPDATED"]
+        assert saved and [c.split(":")[0] for c in saved[0].split(",")] == [x for x in page if x not in shift.SHARED_KEYS], "整頁存檔照畫面的順序"
+
+        def codes(iid):
+            with open(os.path.join(folders[iid], "rosout.log"), encoding="utf-8") as f:
+                return [(e[4], e[5]) for e in triggers.events(f.read().splitlines())]
+        f2 = codes("F2_map_new_station")
+        assert ("API_MAP_UPDATED", "9") in [(c, x.get("version")) for c, x in f2] and any(c == "PRD_UNKNOWN_STATION" and x["station"] == "19" for c, x in f2)
+        assert any(c == "SUP_NODE_DONE" and x["robot"] == "tb2" and x["remaining"] == "0" for c, x in f2)
+        assert not any(c == "RSM_STATION_GRANTED" and x.get("resource") == "19" for c, x in f2), "資源監控不認得 19：不記給站"
+        snap = _snap_at(os.path.join(out, "shift_g"), keys["G3_reset_unconfirmed"])
+        rb = {x["robot_id"]: x for x in snap["robots"]}["tb3"]
+        assert rb["online"] and rb["state"] == "standby" and rb["fault_state"] == "await_reset" and rb["reset_confirmed"] is False, rb
+        g4 = codes("G4_shutdown_no_hold")
+        assert not any(c.endswith("DISPATCH_HOLD") and x.get("robot") == "tb2" for c, x in g4), "G4 沒有暫停派遣"
+        with open(os.path.join(folders["G4_shutdown_no_hold"], "robot_tb2.log"), encoding="utf-8") as f:
+            assert "收到 shutdown 訊號" in f.read()
+        with open(os.path.join(folders["F5_power_cut"], "robot_tb2.log"), encoding="utf-8") as f:
+            assert "shutdown" not in f.read(), "F5 突然斷電：沒有關機的紀錄"
+        with open(os.path.join(out, "shift_g", "rosout.log"), encoding="utf-8") as f:
+            assert not [e for e in triggers.events(f.read().splitlines()) if e[4] == "SCH_CONFLICT" and "tb4" in (e[5].get("robot"), e[5].get("other"))], \
+                "班 G 不排 tb4 的排程衝突（G5 手冊才不會照衝突說）"
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def _snapshot(folder):
     """一份最小的資源快照（評測世界沒有的名稱）寫進 folder/resources.json → 內容。"""
     snap = {"available": True, "age_sec": 0.2, "stamp": 1000.0, "run_id": "t0",
@@ -547,6 +630,8 @@ def main():
               "排查手冊照設計：D1、E1 由那一節查到真正的原因，D5、E3 照設計說錯，其他六件沒查到", t_shift_unseen2),
              ("自由查看與只留猜測：--free、--guess 設各自的環境變數、setup 記下來、總表的設定標（自由查看）（只留猜測）；一起給擋下、都沒給照舊",
               t_mode_setup),
+             ("第六、七班（下一批沒看過的，都不調）照調度系統的設計：每一件標明地圖上有沒有路；排查手冊 F1、G1 查到、F2、G2 照設計說錯、其他沒查到；"
+              "推的那一刻的設定頁（系統參數、自動調度）照那一刻的值、整頁存檔照畫面的順序；前五班不補", t_shift_unseen3),
              ("演練模擬調度系統的 API：/api/resources 回推來那一刻的快照、其他端點回 404 與演練沒有錄、沒有快照也回 404；技能問得到；關掉之後連不上", t_api_stub),
              ("演練模擬調度系統的設定頁：/api/tuning、/api/auto_dispatch 回推來那一刻的那一份、技能照路徑問得到；剪資料夾時放推的那一刻之前的最後一份",
               t_api_stub_settings),

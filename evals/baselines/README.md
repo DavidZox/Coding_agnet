@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 第 28 步：演練 F、G 兩班（第二批沒看過的事件）的產生（2026-12-15）：自我測試 `--save-baseline <20261215_201826_phase_check> --only rehearsal_selftest`（rehearsal 15：加了 t_shift_unseen3——第六、七班推來那一刻的快照與設定頁照調度系統的程式（系統參數頁整頁存檔、自動調度分頁一次改一個、等現場復位沒按已排除、離線被趕出扣住工作項），排查手冊照設計：F1、G1 查到真正的原因，F2、G2 照設計說錯，其他六件沒查到；PLAN 多 F、G 兩班。incidents 照舊 14：事件目錄多 3 個代碼，t_events 照樣全對上）
 - 第 28 步：演練的模擬 API 補設定頁（2026-12-15）：自我測試 `--save-baseline <20261215_185523_phase_check> --only rehearsal_selftest`（rehearsal 14：加了 t_api_stub_settings——/api/tuning、/api/auto_dispatch 回推來那一刻的那一份、跟真的系統一樣公開 /openapi.json（只列錄到的端點）、剪資料夾時放推的那一刻之前的最後一份）。
 - 第 28 步：手冊說錯原因（#76，2026-12-15）：自我測試 `--save-baseline <20261215_083305_phase_check> --only domain_selftest`（domain 82：加了 t_pushed_book_check——只留猜測打開、手冊查到原因時先核對查到的行跟手冊的說法對不對得上；對得上照舊；對不上的原因當成猜測去查證，成立才換掉手冊的說法、不成立照手冊並寫一行；關掉不核對）
 - 第 28 步：演練 D、E 兩班（新的沒看過的事件）的產生（2026-12-14）：自我測試 `--save-baseline <20261214_224123_phase_check> --only rehearsal_selftest`（rehearsal 13：加了 t_shift_unseen2——第四、五班推來那一刻的快照照調度系統的設計（離線的保守佔用、停車告警、定位不到與推估佔用、充電站、急停），排查手冊照設計：D1、E1 由那一節查到真正的原因，D5、E3 照設計說錯，其他六件沒查到；PLAN 多 D、E 兩班。incidents 照舊 14：事件目錄多 13 個代碼，t_events 照樣全對上）

@@ -1,5 +1,5 @@
 {
- "_說明": "調度系統（fih_rmf_system 2fc5e44e）docs/specs/overview.md 的事件目錄（SYS-D17）摘錄：每個代碼的等級、欄位、什麼時候寫（去掉修改紀錄的日期與編號）。只收模擬的事件資料與排查手冊（skills_system/handbooks/）用得到的代碼；手冊照 89104f649 的程式寫的幾節用到、模擬資料沒有的代碼（PRD_MAP_LOADED、PRD_ROBOT_FAILED、PRD_ALL_FAILED、SCH_ERROR），與第 16～19 件、旁觀模式演練的一段班（evals/rehearsal/shift.py）用到、2fc5e44e 的摘錄沒有的代碼，照 89104f649 的事件目錄補上。推給 agent 時，觸發的事件與對象紀錄裡出現的事件附上這裡的說明（triggers.push）。實際使用時改成從系統自己的文件讀。第三班（shift_c）用到、之前的摘錄沒有的代碼（暫停派遣與恢復派遣的那幾個、RSM_ZONE_WAIT）照 701a1774b 的事件目錄與 resource_monitor.md 的事件表補上。第四、五班（shift_d、shift_e）用到、之前的摘錄沒有的代碼（WEB_TUNING_UPDATED、SCH_TRAFFIC_HOLD_CLEARED、RSM_TRAFFIC_HOLD_END、RSM_BLOCK_ACK、RSM_OFFLINE_CLEARED、RSM_FIXED_SPOTS、ORC_STORE_FAILED、ORC_STORE_RECOVERED、ORC_RESTORE_FAILED、RLM_RESPAWN_DETECTED、ERC_DB_LOST、ERC_DB_UNAVAILABLE、ERC_DB_CONNECTED）照 701a1774b 的事件目錄（overview.md SYS-D17）補上，event_recorder 的三個另照 event_recorder.md 的事件表、orchestrtor 的背景寫入照 package_store.py 的說明補齊欄位的意思。",
+ "_說明": "調度系統（fih_rmf_system 2fc5e44e）docs/specs/overview.md 的事件目錄（SYS-D17）摘錄：每個代碼的等級、欄位、什麼時候寫（去掉修改紀錄的日期與編號）。只收模擬的事件資料與排查手冊（skills_system/handbooks/）用得到的代碼；手冊照 89104f649 的程式寫的幾節用到、模擬資料沒有的代碼（PRD_MAP_LOADED、PRD_ROBOT_FAILED、PRD_ALL_FAILED、SCH_ERROR），與第 16～19 件、旁觀模式演練的一段班（evals/rehearsal/shift.py）用到、2fc5e44e 的摘錄沒有的代碼，照 89104f649 的事件目錄補上。推給 agent 時，觸發的事件與對象紀錄裡出現的事件附上這裡的說明（triggers.push）。實際使用時改成從系統自己的文件讀。第三班（shift_c）用到、之前的摘錄沒有的代碼（暫停派遣與恢復派遣的那幾個、RSM_ZONE_WAIT）照 701a1774b 的事件目錄與 resource_monitor.md 的事件表補上。第四、五班（shift_d、shift_e）用到、之前的摘錄沒有的代碼（WEB_TUNING_UPDATED、SCH_TRAFFIC_HOLD_CLEARED、RSM_TRAFFIC_HOLD_END、RSM_BLOCK_ACK、RSM_OFFLINE_CLEARED、RSM_FIXED_SPOTS、ORC_STORE_FAILED、ORC_STORE_RECOVERED、ORC_RESTORE_FAILED、RLM_RESPAWN_DETECTED、ERC_DB_LOST、ERC_DB_UNAVAILABLE、ERC_DB_CONNECTED）照 701a1774b 的事件目錄（overview.md SYS-D17）補上，event_recorder 的三個另照 event_recorder.md 的事件表、orchestrtor 的背景寫入照 package_store.py 的說明補齊欄位的意思。演練第六、七班（shift_f、shift_g）用到、之前沒有的代碼（API_MAP_UPDATED、RSM_IDLE_RETURN_SWITCH、SUP_NODE_DONE）一樣照 701a1774b 的事件目錄補上。",
  "codes": {
   "ADP_FALLBACK_END": {
    "level": "INFO",
@@ -50,6 +50,11 @@
    "level": "INFO、WARN",
    "fields": "robot、operator、result",
    "meaning": "dispatch_api 處理恢復派遣的要求的結果：released 是 INFO；not_found、unavailable 是 WARN"
+  },
+  "API_MAP_UPDATED": {
+   "level": "INFO",
+   "fields": "map_id、version、previous_map_id、previous_version、event_id",
+   "meaning": "地圖改版（map_id 或 version 跟上次記下的不同）：記下新的，outbox 加一則 map.updated"
   },
   "API_WP_ABORTED": {
    "level": "WARN",
@@ -376,6 +381,11 @@
    "fields": "robot、resource、item、reason",
    "meaning": "持有使用權的工作項沒到站就不見了（withdrawn）或不再申請（expired）"
   },
+  "RSM_IDLE_RETURN_SWITCH": {
+   "level": "INFO",
+   "fields": "enabled、idle_return_sec",
+   "meaning": "RM 讀到閒置回待命區的開關變了，或開著時待命容忍時間變了（啟動時是開的也記）"
+  },
   "RSM_OFFLINE_CLEARED": {
    "level": "INFO",
    "fields": "robot、resource、actor",
@@ -485,6 +495,11 @@
    "level": "INFO",
    "fields": "robot、edge、waited_ms、expected_ms",
    "meaning": "L3 待避（剩下的計畫第一步是 is_stop 的路段）等了期望時長再加 supervisor.l3_due_margin_ms，要放行重排（reason=l3_due）；一次待避一筆。第一步是停車告警（traffic_hold）時，每用上一份新的計畫就重新計時、到期再記一筆（重試）；waited_ms 是這一次計時等了多久"
+  },
+  "SUP_NODE_DONE": {
+   "level": "INFO",
+   "fields": "robot、node、remaining、sim_ms",
+   "meaning": "計畫的一步做完或略過（remaining=0 是整份做完）"
   },
   "SUP_PLAN_WAIT_TIMEOUT": {
    "level": "WARN",
