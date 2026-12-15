@@ -1536,7 +1536,7 @@ def robot_map_old(r, iid, t, robot, here, pkg, station, mission, dist, refused_a
 # 沒改的也列，「衝突解決」卡片的 H、L 兩個門檻跟檔案一樣時不列；不寫是誰改的、也不寫舊值；網頁只檢查是不是數字，tuning_routes.py:406-429）、自動調度
 # 分頁一次改一個（set_auto：WEB_AUTO_DISPATCH_UPDATED actor changes，auto_dispatch_routes.py:251-253，要 admin）。這兩班有 r.settings：每一件推的
 # 那一刻的 GET /api/tuning、/api/auto_dispatch 照它寫（settings_at；格式照 tuning_routes.py:33-64、:254-275 與 auto_dispatch_routes.py:48-113、:202-225，
-# 參數的說明 doc 不抄、寫空的）；前五班沒有，不寫。
+# 參數的說明 doc 照抄 PARAM_DOCS，TUNING_DOCS；2026-12-16 以前寫空的）；前五班沒有，不寫。
 TUNING_FILE = "/home/robot/amr_ws/src/fih_rmf_system/config/tuning.yaml"
 # 系統參數頁列的參數：(路徑, 網頁上的名稱, tuning.yaml 的值)（tuning_routes.py 的 PARAM_DOCS、config/tuning.yaml）
 TUNING_PAGE = (("predictor.v_mps", "預測的行駛速度（公尺/秒）", 0.7), ("predictor.omega_max_radps", "預測的轉向速度（弧度/秒）", 0.5),
@@ -1572,6 +1572,110 @@ TUNING_PAGE = (("predictor.v_mps", "預測的行駛速度（公尺/秒）", 0.7)
                ("mqtt_tx.resend_sec", "沒有回應時重送的間隔（秒）", 1.0), ("mqtt_tx.speed_period_sec", "限速再送的間隔（秒）", 0.0),
                ("mqtt_tx.abandon_sec", "判成派工放棄的秒數（秒）", 3.0), ("mqtt_tx.state_fresh_sec", "機器人狀態的有效時間（秒）", 3.0),
                ("mqtt_tx.closed_keep", "記住做完的工作幾筆", 64))
+# 系統參數頁每一個參數的說明（tuning_routes.py 的 PARAM_DOCS 第二欄，照抄；GET /api/tuning 的 doc）
+TUNING_DOCS = {
+    "predictor.v_mps": ("預測機器人走完每一段路要多久時用的速度；路段有自己的速限時，取比較小的那一個。比機器人實際跑得快時，預測的時間比實際早，容易"
+                        "判成遲到；比實際慢時，容易判成早到。模擬與實機要分別量機器人實際的速度。"),
+    "predictor.omega_max_radps": "預測機器人轉向要多久時用的角速度：轉向的時間是要轉的角度除以這個值。調大：轉向估得比較快。",
+    "scheduler.station_margin_ms": ("兩台機器人先後用同一個站時，前一台離開之後，後一台至少要隔這麼久才進去；兩台對向走同一段路時，也用這個間隔。調大：比較不會擠"
+                                    "在一起，但讓路的那台要等比較久。"),
+    "scheduler.edge_margin_ms": "兩台機器人同方向走同一段路時，前一台進去之後，後一台至少要隔這麼久才進去。調大：前後拉得比較開，但後面那台要等比較久。",
+    "scheduler.max_delay_threshold_iter": ("排程時一次找一個衝突、排開它；處理到這麼多次還沒排完就停下來（事件會標出到了上限）：自動調度卡片 I 的「停車告警」開著時（"
+                                           "預設），剩下的衝突裡的車停住、總覽「要人處理的」列出來；關著時剩下的衝突照原樣發出去。調大：衝突多的時候比較排得完，但每次排"
+                                           "程比較花時間。"),
+    "scheduler.min_speed_threshold_mps": ("計畫裡某一段的速度低於這個時，那一段改用這個速度算時間。讓路時局部減速放慢之後、分段減速攤下來的速度低於這個就不用那一種，往"
+                                          "下一種試（局部減速 → 分段減速 → 站點等候）。調大：機器人不會被排得太慢，但比較常停下來等。"),
+    "scheduler.max_speed_limit_mps": ("計畫裡某一段的速度超過這個時，那一段改用這個速度算時間，後面的每一步跟著延後；送給機器人的限速也不超過這個值。應該跟「對接 "
+                                      "Nav2」的「最高速度」一樣。"),
+    "scheduler.l2_window_ms": ("用分段減速排開衝突時，只把要延後的時間攤到衝突點之前這麼久以內的路段，照每一段的時間比例攤。調大：攤得比較遠，每一段只慢一點"
+                               "；調小：集中在靠近衝突點的幾段，那幾段慢比較多。"),
+    "scheduler.l2_trigger_delay_ms": ("要延後的時間小於這個值、衝突點前那一段開慢之後還不低於「最低速限」時，用局部減速（只放慢那一段）；達到這個值、或那一段放不下"
+                                      "時，從分段減速開始試，攤不開就站點等候。調大：比較常只放慢一段。"),
+    "scheduler.l2_distribute_ratio": "用分段減速時，要延後的時間乘上這個比例再攤到前面的路段。1 是全部攤掉；小於 1 時只攤一部分，沒排開的部分下一輪再處理。",
+    "scheduler.l3_min_lead_ms": ("選站點等候的站時，機器人到那一站的計畫時間至少要比現在晚這麼久，讓機器人來得及減速停下；機器人已經在計畫的第一站時不受這個限"
+                                 "制。要在目前的路段盡快停時，衝突點不到這麼久就到，就當成停不住，改叫另一台讓。"),
+    "scheduler.l3_search_horizon_ms": ("選站點等候的站時，從那一站出發到衝突點的計畫時間超過這麼久就不選，避免太早停下來；計畫的第一步不受這個限制。調大：比較找得到"
+                                       "停的站，但可能停在離衝突點很遠的地方。"),
+    "scheduler.l3_min_clearance_m": "停的站離衝突的站或路段至少要這麼遠，兩台機器人的中心至少隔一個車身；計畫的第一步不受這個限制。預設是機器人淨空半徑的兩倍。",
+    "scheduler.cycle_repeat_limit": ("同一組衝突（同一台讓路、同一個地方、同一個對象）處理到這麼多次，就判斷是互相等待、排不開，記一筆警告事件：自動調度卡片 I "
+                                     "的「停車告警」開著時（預設），有關的車停住、總覽「要人處理的」列出來；關著時把目前的計畫發出去。0 或負數：不早停，做到「每"
+                                     "次排程最多處理幾個衝突」為止。"),
+    "scheduler.trim_resolution_ms": ("衝突全部排開之後，會試著拿掉用不到的延遲，讓機器人早一點到；每次試的最小單位是這麼多毫秒，多出來不到這個長度的就不拿。調小："
+                                     "拿得比較乾淨，但排程比較花時間。小於 1 當成 1。"),
+    "scheduler.trim_max_passes": "拿掉用不到的延遲時，每台機器人看過一次算一遍，最多看這麼多遍；某一遍什麼都沒拿掉就提早結束。0：不拿掉。",
+    "registry.timeout_threshold": ("超過這麼久沒收到機器人的狀態回報，就判成離線（記一筆警告事件），不再排進排程。調小：斷線比較快發現，但網路短暫延遲時容易誤判"
+                                   "。派工另外用「任務授權與派工」的「判成離線的秒數」。"),
+    "supervisor.late_threshold_ms": ("機器人比計畫晚超過這麼久還沒到下一站（在路段上時是還沒走完這一段），就算一次遲到。調大：比較不容易判成遲到、比較少重新排程，"
+                                     "但計畫跟實際差得比較多才會修正。"),
+    "supervisor.early_threshold_ms": "機器人比計畫早超過這麼久就到了某一站，算一次早到。調大：比較不容易判成早到。",
+    "supervisor.early_strike_limit": "連續判成早到這麼多次，就重新排程（判成正常、或換成別種異常時重新算）。1：第一次早到就重排。",
+    "supervisor.late_strike_limit": "連續判成遲到這麼多次，就重新排程（判成正常、或換成別種異常時重新算）。",
+    "supervisor.mismatch_strike_limit": "機器人回報要去的站跟計畫的下一站不一樣，算一次不符；連續這麼多次，就重新排程（判成正常、或換成別種異常時重新算）。",
+    "supervisor.reschedule_retry_limit": "要求重新排程之後，等了這麼多輪還沒收到新的計畫，就再要求一次，記一筆警告事件。一輪是收到一次車隊的狀態。",
+    "supervisor.static_hold_ms": ("停著的車（作業中、閒置、停滯）在排程裡，當成從現在起佔著它停的地方這麼久、不會動；每次重新排程時從那時重新算。調大：其他車的"
+                                  "計畫比較不會穿過停著的車。"),
+    "supervisor.occupancy_replan_interval_ms": "資源監控回報的停著的車，跟上一次排程時不一樣，就重新排程；兩次至少隔這麼久，避免一直重排。",
+    "supervisor.l3_due_margin_ms": "機器人在站點等候，等了計畫的時間，再加這麼久還在等，就重新排程一次，看能不能放行；放行前照樣檢查衝突。",
+    "supervisor.wait_long_ms": "一次站點等候超過這麼久，記一筆警告事件；只記錄，不改計畫。",
+    "adapter.max_speed_mps": "把計畫的限速換成送給機器人的速度百分比：百分比是限速除以這個值再乘 100。應該跟「衝突解決」的「最高速限」一樣。",
+    "adapter.timer_period_sec": ("每隔這麼久，把每台機器人目前的速度百分比再送一次，並檢查站點等候有沒有超過計畫的時間（超過時記一筆警告事件、重新計算）。0."
+                                 "05 是每秒 20 次。調大：比較省資源，但限速的變化比較慢送到。"),
+    "adapter.creep_speed_pct": ("計畫要機器人在站點等候時，送這個極小的百分比（Nav2 收到 0 會當成不限速，所以不用 0）；不受「速度百分比的下限」「速"
+                                "度百分比的上限」影響。"),
+    "adapter.min_speed_pct": "一般路段換算出來的百分比低於這個時，用這個值。",
+    "adapter.max_speed_pct": "一般路段換算出來的百分比高於這個時，用這個值。",
+    "adapter.fallback_speed_pct": "機器人沒有計畫、或離開車隊時送的百分比：不放到全速，也不沿用站點等候時的極小值。",
+    "resource_allocator.timer_period_sec": ("每隔這麼久處理一次派工：收任務、配車、授權、檢查逾時。等機器人接單時，每個週期送一次授權。調大：比較省資源，但派工的反應比較"
+                                            "慢。"),
+    "resource_allocator.threshold_ovp_sec": "任務在「等待派工」超過這麼久還沒配到車，就移到「逾時冷卻」。",
+    "resource_allocator.threshold_recovery_sec": "任務在「逾時冷卻」待這麼久，就回到「等待派工」重新配車。",
+    "resource_allocator.threshold_auth_timeout_sec": ("授權送給機器人之後，這麼久沒接單就算授權逾時，任務退回待派：從建立起已經等超過「等派工多久進逾時冷卻」時進「逾時冷卻」，冷卻"
+                                                      "完再重新配車；還沒超過時下一輪直接重新配車（預設兩個都是 10 秒，照預設一定進冷卻）。"),
+    "resource_allocator.online_timeout_sec": ("機器人的心跳超過這麼久沒更新，就當成離線：不派工、不授權，機器人分頁顯示離線。排程另外用「車隊資料彙整」的「判成離線的秒數」"
+                                              "。"),
+    "resource_allocator.evict_after_sec": "機器人離線超過這麼久，就從派工的狀態表拿掉（跟從沒上線一樣）；指定給它的手動任務停在「逾時冷卻」。",
+    "resource_allocator.station_bind_sec": ("任務配到車、目標站還沒輪到時，先把那台車綁著等；超過這麼久就放開那台車（可以接別的工作），任務只保留排隊的順位。自動調度的「"
+                                            "等待位」也看這個時間。"),
+    "resource_allocator.type_weights.charge": ("權重是任務類型的權重乘上優先等級的倍率：配車（車不夠時權重大的先）、授權的順序、向資源監控排隊等站點的起始優先順序都看它；自"
+                                               "動調度的 H 打開時讓路也看它。只用在任務沒有自己給權重時（網頁、平台的工作包用「優先級 + 1」）；算過的任務，之後改這裡"
+                                               "不會重算。"),
+    "resource_allocator.type_weights.regular": "一般任務的權重；怎麼用見「充電任務的權重」。",
+    "resource_allocator.type_weights.park": "停車任務的權重；怎麼用見「充電任務的權重」。沒列在這裡的任務類型用「其他任務類型的權重」。",
+    "resource_allocator.level_multipliers.emergency": "緊急任務的權重乘上這個倍率。",
+    "resource_allocator.level_multipliers.normal": "一般任務的權重乘上這個倍率；沒列在這裡的等級用「其他等級的倍率」。",
+    "resource_allocator.fallback_type_weight": "任務類型不是充電、一般、停車時用的權重（原本寫死在程式裡的 10）。",
+    "resource_allocator.fallback_level_multiplier": "優先等級不是緊急、一般時用的倍率（原本寫死在程式裡的 1）。",
+    "auto_dispatch.task_priority_gap_sec": ("自動調度的卡片 H（讓路看工作包的優先級）打開時：兩台到衝突點的時間差超過這麼多，先到的先走；沒超過時照優先級。0 是完全照"
+                                            "優先級。跟卡片 H 是同一個設定，改要 admin 登入。"),
+    "auto_dispatch.priority_gap": ("兩筆工作的優先級差到這麼多以上時，交通層不看時間差、照優先級；RM 排隊等站點的加分最多加到這個數減 1。0 是不用。跟自動"
+                                   "調度的卡片 L 是同一個設定，改要 admin 登入。"),
+    "orchestrtor.timer_period_sec": ("每隔這麼久處理一次工作包：開下一筆工作項、看做完了沒、循環的下一輪、自動調度開的工作包。調大：比較省資源，但工作包的下一步比"
+                                     "較慢開始。"),
+    "resource_monitor.near_radius_m": ("機器人離某個點這麼近以內，就算停在那個點上：到站、停在點上、停在精準對位的停靠位姿或預備點上。預設是機器人的車身半徑。調大："
+                                       "比較容易認成在點上。"),
+    "resource_monitor.stop_speed_mps": "安全停止時速度低於這個，就算停住、開始計時（見「安全停止判成停滯的秒數」）；還在動時，保守地當成佔著目前的路段。",
+    "resource_monitor.progress_m": "行駛中離上一次記下的位置超過這麼遠，才算有前進，停滯的計時重新開始。",
+    "resource_monitor.stall_sec": "行駛中這麼久沒有前進（沒到站、也不在站點等候），或待命時手上有工作卻不在目標站這麼久，就判成停滯。",
+    "resource_monitor.safety_stall_sec": "安全停止、而且停住超過這麼久，就判成停滯。",
+    "resource_monitor.aging_per_min": "排隊等站點時，每等一分鐘優先順序加這麼多：等太久的慢慢排到前面，避免一直被插隊。",
+    "resource_monitor.report_max_m": ("機器人回報「到站在某一點」或「在某一段路上」，但座標離那一點或那段路超過這麼遠時，不相信它的回報，當成定位不到（例如車被遙控"
+                                      "、推走之後，還回報原來那一點）。0 是照回報全信。"),
+    "resource_monitor.estimate_max_m": ("定位不到的車，最近的點在這麼遠以內時，把那一點當成被它佔著（標「推估」）：交通層、授權前的路線檢查、挑點都會避開那一點；自動"
+                                        "調度照舊不叫它。0 是不推估。"),
+    "mqtt.reconnect_sec": "跟 MQTT 伺服器斷線或連不上時，等這麼久再連。連線時才讀：改了要重新啟動接收、發送兩個程式才生效。",
+    "mqtt.keepalive_sec": ("MQTT 連線的心跳間隔：這麼久沒有往來時，互相確認連線還在；照伺服器文件設定。連線時才讀：改了要重新啟動接收、發送兩個程式"
+                           "才生效。"),
+    "mqtt_rx.default_priority": "機器人的規格資料沒寫優先順序時用這個值；數字越小越優先，排程決定誰讓路時用。跟機器人端的預設一樣。",
+    "mqtt_tx.resend_sec": ("送給機器人的行駛指令（包括確認之後放行的那一則）、取消指令，這麼久沒看到機器人的回應就再送一次（限速另外週期性送，見「限速再"
+                           "送的間隔」）。"),
+    "mqtt_tx.speed_period_sec": ("送給機器人的限速：值變了馬上送；值沒變時，機器人在線而且離上次送已經這麼久，就再送一次目前的值（掉了一則最慢這麼久補上）。預"
+                                 "設 0：調度系統每算一次就送一次（每秒 20 次，跟 ROS 2 一樣）；設大一點訊息比較少。"),
+    "mqtt_tx.abandon_sec": ("一筆工作這麼久沒再收到派工的授權（也沒有確認），就當成派工放棄了，送過的行駛指令會取消（這時還沒放行，車還沒動）。要比「任務"
+                            "授權與派工」的「派工的處理週期」長很多。"),
+    "mqtt_tx.state_fresh_sec": ("送行駛指令之前，這台機器人最近一次回報的狀態不能比這個更舊；太舊時先不送，等收到新的狀態。跟「車隊資料彙整」的「判成離線的秒"
+                                "數」一樣。"),
+    "mqtt_tx.closed_keep": "做完的工作記住最近這麼多筆；之後才收到的授權或確認，不會再送行駛指令。小於 1 當成 1。",
+}
 # 卡片照畫面的順序：(key, 名稱, ((tuning.yaml 的段落, 分組的名稱；最上面那一組是 None), …))（tuning_routes.py 的 SECTION_LABELS、SECTION_GROUPS）
 TUNING_CARDS = (("predictor", "時空預測", (("predictor", None),)),
                 ("scheduler", "衝突解決", (("scheduler", None), ("auto_dispatch", "讓路看優先級（自動調度的卡片 H、L：同一個設定，改要 admin）"))),
@@ -1636,7 +1740,7 @@ def settings_at(r, tq):
     _, tuning, auto = [x for x in r.settings if x[0] <= tq][-1]
     groups = {}
     for key, title, g, gtitle, params in _page(tuning):
-        groups.setdefault((key, title), []).append({"title": gtitle, "params": [dict({"path": p, "value": v, "name": n, "doc": ""},
+        groups.setdefault((key, title), []).append({"title": gtitle, "params": [dict({"path": p, "value": v, "name": n, "doc": TUNING_DOCS[p]},
                                                                                      **({"admin": True} if p in SHARED_KEYS else {}))
                                                                                 for p, n, v in params]})
     page = {"path": TUNING_FILE, "sections": [{"key": k, "title": t, "note": TUNING_NOTES.get(k), "groups": gs} for (k, t), gs in groups.items()]}

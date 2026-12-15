@@ -337,6 +337,28 @@ def _pages(node, folder, who):
     return out
 
 
+def explain(base, folder, rows):
+    """改動的那幾行（[(檔名:行號, 內容)]）寫到的參數，系統設定頁自己寫的名稱與說明（地圖的查法寫著 /api/<名稱>、資料夾裡有 <名稱>.json 的那幾頁，
+    _pages 讀的；每個參數的 path、name、doc——真的系統的 GET /api/tuning 每一個參數都附說明）→ {檔名:行號: [(路徑, 名稱, 說明)]}：整個路徑對上才算，
+    說明是空的不收（判根據附在改動旁邊，判的 AI 照說明判、不靠自己猜；沒有的照名稱判、回覆寫明，pushed._basis_check）。"""
+    docs = {}
+    maps, _ = load(base)
+    for name in dict.fromkeys(x for _, ns in maps for n in ns for x in _PAGE.findall(n["lines"].get("查法", ""))):
+        path = os.path.join(folder or "", f"{name}.json")
+        if not folder or f"{name}.json" == RESOURCES_SNAPSHOT or not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except ValueError:
+            continue
+        sections = data.get("sections") if isinstance(data, dict) else None
+        for p in [p for sec in sections or [] for g in sec.get("groups") or [] for p in g.get("params") or []]:
+            if p.get("path") and p.get("doc"):
+                docs[str(p["path"])] = (str(p.get("name") or ""), str(p["doc"]))
+    return {h: [(k, n, d) for k, (n, d) in docs.items() if re.search(rf"(?<![\w.]){re.escape(k)}(?![\w.])", body)] for h, body in rows}
+
+
 def changes(base, folder, push, last):
     """推來之前改了什麼：推來的那一行是哪一種事件（代碼），地圖「影響」寫著它的節（管這種事件的變更與設定），推來那一刻之前每一節的最後 last 筆
     紀錄（_record：整頁存檔的只列改了的）與設定頁現在的值（_pages）→ 已知的行：第一行「【推來之前改了什麼】…」，接著每一節的行（檔名:行號　內容），

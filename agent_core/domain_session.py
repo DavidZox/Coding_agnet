@@ -42,8 +42,8 @@ import time
 from skills_system.scripts import _results_common
 from . import answers, composite, gaps, limits, prompt_files, skill_spec
 from .config import (ANALYSIS_REPORT_HEAD, DOMAIN_GAP_CHECKS_MAX, DOMAIN_JOBS_DIRNAME, DOMAIN_JOBS_KEEP, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESELECT_MAX,
-                     DOMAIN_STEPS_MAX, DOMAIN_SYNTAX_LINES, DOMAIN_TURNS_MAX, DOMAIN_UNREACHABLE_MARKS, GUARD_DENIED_TAG, NUM_CTX, REPLY_ARGS_CHARS, REPLY_THOUGHT_CHARS,
-                     TOKEN_THRESHOLD, TOOL_RESULT_TOKEN_THRESHOLD, TOOL_SUMMARY_DEFAULT)
+                     DOMAIN_STEPS_MAX, DOMAIN_SYNTAX_LINES, DOMAIN_TURNS_MAX, DOMAIN_UNREACHABLE_MARKS, GUARD_DENIED_TAG, GUESS_VERDICTS, NUM_CTX, REPLY_ARGS_CHARS,
+                     REPLY_THOUGHT_CHARS, TOKEN_THRESHOLD, TOOL_RESULT_TOKEN_THRESHOLD, TOOL_SUMMARY_DEFAULT)
 from .jobstore import JobStore
 from .protocol import parse_answers, tool_result_message
 from .schemas import DOMAIN_REPLY_CHARS, domain_form_schema, domain_session_schema
@@ -894,6 +894,12 @@ class DomainSession:
                                            locate=lambda token: answers.rows_with(archives, token, job["cwd"], job.get("given")))
         for k, why in self._stale_refs(given).items():
             problems.setdefault(k, []).append(why)
+        # 要寫判定的項目寫了成立：出處要對到行（只寫整份 #編號 的看不出靠的是哪一行，之後判根據只看引用的行；框架討論紀錄第 4 節〈f6 量完之後〉）
+        for a in given or []:
+            if a.get("item") in (job.get("judge") or ()) and a.get("status") == "answered" and a.get("verdict") == GUESS_VERDICTS[0] and not any(
+                    self._cited(job, ref, archives, a.get("text") or "")[0] == "line"
+                    for ref in list(a.get("refs") or []) + [m.group() for m in answers.CITE.finditer(a.get("text") or "")]):
+                problems.setdefault(a["item"], []).append(_s("why_verdict_line"))
         return problems
 
     def _stale_refs(self, given):
@@ -981,13 +987,14 @@ class DomainSession:
         return {os.path.basename(str(it["path"])) for _, p in self._archives(job)
                 for it in (answers.load_json(p[:-3] + ".receipt.json") or {}).get("items") or [] if it.get("path")}
 
-    def cited_lines(self, job):
+    def cited_lines(self, job, item=None):
         """每一項回答引用過、程式讀得到的行（沒通過核對的、查不到附的出處也算；同一行只帶一次），寫成 given 的「檔案:行號　內容」→ 換方向時交給下一個方向，
         下一個方向可以直接當出處（pushed.py；框架討論紀錄第 4 節〈建議帶著 AI 去查與做 第 4 步〉）；往下一層照它列下一站。回答文字裡寫的 檔案:行號 也算
-        （核對本來就把內文的當出處；出處只寫整份 #編號時靠它，框架討論紀錄第 2 節〈第 2 步補兩個缺口，與第三班找出的三個通用修正（定案）〉）。"""
+        （核對本來就把內文的當出處；出處只寫整份 #編號時靠它，框架討論紀錄第 2 節〈第 2 步補兩個缺口，與第三班找出的三個通用修正（定案）〉）。
+        item：只看那一項的回答（判根據只看查證的第 1 項，建議那一項引用的不算；第 4 節〈f6 量完之後〉）；None 是每一項。"""
         archives, out, given = self._archives(job), {}, dict(answers.given_lines(job.get("given")))
         for a in job.get("answers") or []:
-            if not 1 <= a.get("item", 0) <= len(job["items"]):
+            if not 1 <= a.get("item", 0) <= len(job["items"]) or item not in (None, a["item"]):
                 continue
             text = a.get("text") or ""
             for ref in answers.expand_refs(a.get("refs") or [], archives, job["cwd"], text) + [m.group() for m in answers.CITE.finditer(text)]:

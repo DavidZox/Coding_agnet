@@ -9,9 +9,11 @@
 乾淨的 session 一次列最多 GUESSES_MAX 個猜測（猜什麼、如果是真的應該看得到什麼、程式能查的一種；不寫去哪查），一個猜測一個查證：程式先照那一種查
 （playbook.check：某種事件、某個對象的 log、資源快照），查到的行加進那一次交辦的已知，再交辦給領域 session（只給猜測，去哪查它自己決定）；
 回報那一項時另外寫判定（verdict：成立／不成立／查不到），程式照判定停——判定成立、而且回答過了核對才算成立（不看有沒有回答：寫了「不成立」也是回答），
-都沒成立時回覆列出查過的猜測、請值班的人確認。列不出猜測時照要查的那一題交辦一次。
+成立之後再判根據（_basis_check；框架討論紀錄第 4 節〈f6 量完之後〉）：乾淨的 session 只看查證第 1 項引用的那幾行，有一行寫著那個原因、或改動會讓這種事
+更容易發生才算；都沒成立時回覆列出查過的猜測、請值班的人確認。列不出猜測時照要查的那一題交辦一次。
 有資料地圖時（datamap.py；框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 1 步），列猜測與每一個查證都附上整份地圖（種類附推來那一刻資料裡實際的值與筆數）；
-查證成立之後往下一層一次（第 2 步，_deeper）：程式照地圖的關係列下一站，乾淨的 session 問「原因還是經過」，選了下一站或自己找就再交辦一次，判定成立才用它。
+查證成立之後往下一層一次（第 2 步，_deeper）：程式照地圖的關係列下一站，乾淨的 session 問「原因還是經過」，選了下一站或自己找就再交辦一次，判定成立、
+根據也算才用它。
 手冊沒對上或沒查到原因時，乾淨的 session 想一個要查的方向（附上的紀錄還沒回答的問題、要去哪裡查；〈第 28 步：第 9 件量完之後（定案）〉，使用者的方向清單），
 程式交辦給領域 session（子目標是那個方向，項目是那個方向的問題與處理建議；附上的已知讓「建議」那一項不收查不到），查到就停；查不到時程式把前面所有方向的
 經過（問什麼、技能、結果與沒過的原因、回答的前幾句、引用過的行）附上再想下一個（框架討論紀錄第 4 節〈想方向的 AI 也帶著經過〉；想不到了、或跟查過的一模一樣就停），
@@ -26,15 +28,14 @@
 """
 import json
 import os
-import re
 import time
 
 from . import answers, datamap, domain_session, playbook, prompt_files
-from .config import (BOOK_MATCH, CHANGE_EFFECTS, CHANGES_LINES, DEEPER_MAX, DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, DOMAIN_STEPS_MAX, DOMAIN_TURNS_MAX,
+from .config import (BASIS_KINDS, BOOK_MATCH, CHANGES_LINES, DEEPER_MAX, DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, DOMAIN_STEPS_MAX, DOMAIN_TURNS_MAX,
                      GUESS_CHECK_LINES, GUESS_VERDICTS, GUESSES_MAX, NUM_CTX, OWN_LOG_LINES, OWN_LOGS_MAX, PICKS_MAX, PLAN_JOBS_DIRNAME, PUSHED_FREE,
                      PUSHED_GUESS, UNREAD_FILES_MAX)
 from .jobstore import JobStore
-from .schemas import book_check_schema, change_check_schema, directions_schema, guesses_schema, pick_schema
+from .schemas import basis_check_schema, book_check_schema, directions_schema, guesses_schema, pick_schema
 
 
 def _p(key, /, **fields):
@@ -66,35 +67,12 @@ def _guess_row(t):
     how = "沒有" if t["checked"] is None else f"{t['check']} {t['target']}，" + (
         f"查到 {t['checked']} 筆" if t["checked"] else f"查到的 {t['already']} 筆已經在已知裡" if t["already"] else "查過、沒有")
     said = (t["verdict"] if t["found"] or t["verdict"] != GUESS_VERDICTS[0] else f"{t['verdict']}，但回答沒通過核對") if t["verdict"] else "沒有判定"
-    cc = t.get("change") or {}
-    if cc.get("effect") and cc["effect"] != CHANGE_EFFECTS[0]:      # 靠的是推來之前改了什麼，那個改動不會讓這種事更容易發生：不算成立
-        said = f"{t['verdict']}，但它靠的改動會讓這種事{cc['effect']}（{cc['reason']}）——不算成立"
+    b = t.get("basis") or {}
+    if b.get("why"):            # 判根據不算：引用的行沒有一行寫著它，或它靠的改動不會讓這種事更容易發生
+        said = f"{t['verdict']}，但{b['why']}——不算成立"
+    elif b.get("note"):         # 算成立、靠的改動系統沒寫說明：判的 AI 照名稱判的，請值班的人確認
+        said = f"{t['verdict']}（靠的改動 {b['line']}：{b['note']}，請確認）"
     return f"{t['n']}. {t['guess']}（應該看得到：{t['expect']}；程式查：{how}）——{said}"
-
-
-_TERM = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[._][A-Za-z0-9]+)+")      # 參數、開關、事件代碼這種帶 . 或 _ 的名稱
-
-
-def _relied(changed, cited, text):
-    """推來之前改了什麼（datamap.changes 的行）裡，查證成立的回答靠的那幾行：那一行被引用（cited：檔名:行號）；紀錄的那幾行（.log）另外算猜測與回答
-    寫到那一行改的參數、開關或事件代碼（全名，或 . 分開的最後一段；括號裡程式寫的說明不算）。設定頁的那幾行（現在的值、名稱很多）只算被引用的。"""
-    out = []
-    for ln in changed:
-        head, sep, body = ln.partition("　")
-        if not sep or not re.fullmatch(r"[\w.\-]+:\d+", head):
-            continue
-        if head in cited:
-            out.append(ln)
-            continue
-        if not head.rsplit(":", 1)[0].endswith(".log"):
-            continue
-        said = body.split("：", 1)[-1]
-        while re.search(r"（[^（）]*）", said):
-            said = re.sub(r"（[^（）]*）", "", said)
-        terms = {t for w in _TERM.findall(said) for t in (w, w.rsplit(".", 1)[-1]) if len(t) > 3}
-        if any(t in text for t in terms):
-            out.append(ln)
-    return out
 
 
 class PushedMixin:
@@ -105,7 +83,7 @@ class PushedMixin:
         最後用的那一個；沒有叫是 None）,
         "asked": [停下來問過的], "plan": 方向清單（只留猜測時是猜測）的存檔編號, "directions": [{n, question, where, job, found}]（只留猜測時一個猜測一筆：
         question 是猜什麼，另外有 expect、check、target、checked＝程式新查到幾筆（沒有查是 None）、already＝查到、但已經在已知裡的幾筆、
-        verdict＝查證的判定（沒寫是 None）、change＝靠的是推來之前改了什麼時再判的那一次（{job, effect, reason}；沒有是沒判））,
+        verdict＝查證的判定（沒寫是 None）、basis＝判定成立時判根據的那一次（_basis_check 的結果；沒有是沒判））,
         "playbook": 對上的手冊（{titles, settled, steps}；沒有對上的是 None）, "known": 交給 AI 的已知（推來的加上手冊查到的、推來之前改了什麼、選的查查到的）,
         "picks": 選的查（{id, say, reason, found}）, "pick": 選完怎麼走（answer、own；選的查都試過或到上限是 None）, "pick_job": 選的存檔編號,
         "deeper": 往下一層（_deeper 的第一個值；沒有問是 None；往下一層判定成立時 job 是往下一層的那一個）,
@@ -169,12 +147,10 @@ class PushedMixin:
             found = answered and verdict == GUESS_VERDICTS[0]          # 判定成立、而且回答過了核對
             tried.append(dict(g, n=n, question=g["guess"], where="", checked=looked and looked["found"], already=looked and looked["known"],
                               verdict=verdict, job=(job or {}).get("id"), found=found))
-            # 靠的是推來之前改了什麼時，再判一次那個改動會讓這種事怎樣：不是更容易發生，就不算成立（框架討論紀錄第 4 節〈f5 量完之後〉）
-            said = " ".join(str(a.get("text") or "") for a in (job or {}).get("answers") or [] if a.get("item") == 1)
-            relied = _relied(changed, {h for h, _ in answers.given_lines(session.cited_lines(job))}, g["guess"] + " " + said) if found else []
-            if relied:
-                tried[-1]["change"] = self._change_check(push, g["guess"], said, relied)
-                found = tried[-1]["found"] = tried[-1]["change"]["effect"] in (None, CHANGE_EFFECTS[0])
+            # 判根據（框架討論紀錄第 4 節〈f6 量完之後〉）：只看第 1 項引用的那幾行——有一行寫著這個原因、或改動會讓這種事更容易發生才算成立
+            if found:
+                tried[-1]["basis"] = self._basis_check(push, g["guess"], session.cited_lines(job, item=1), changed)
+                found = tried[-1]["found"] = tried[-1]["basis"]["ok"]
             if found:
                 got.append(job)
                 break
@@ -182,7 +158,7 @@ class PushedMixin:
         if again and not verified:          # 查證沒有成立——照手冊，只問處理建議
             d = {"question": push["ask"], "where": ""}
         # 往下一層（資料地圖第 2 步）：查證成立、有地圖時問一次原因還是經過（核對手冊的那一個不往下）
-        deep, djob = (self._deeper(session, push, base, allowed, tried[-1], got[0], atlas, answer, asked) if got and guesses and atlas and not recheck
+        deep, djob = (self._deeper(session, push, base, allowed, tried[-1], got[0], atlas, answer, asked, changed) if got and guesses and atlas and not recheck
                       else (None, None))
         while d:
             n = len(tried) + 1
@@ -318,38 +294,62 @@ class PushedMixin:
         store.save({"id": jid, "kind": "book_check", "ask": push["ask"], "match": out["match"], "guess": g, "error": err})
         return out
 
-    def _change_check(self, push, guess, said, lines):
-        """查證成立的猜測靠的是推來之前改了什麼時（lines：它靠的那幾行；框架討論紀錄第 4 節〈f5 量完之後〉）：乾淨的 session 只判一件事——照那幾行的
-        改動，推來的那一種事會更容易發生、更不容易發生，還是沒有關係（CHANGE_EFFECTS；schemas.change_check_schema）→ {job, effect, reason}；
-        呼叫失敗、回覆不是 JSON 的 effect 是 None（不擋）。存在 logs/plan_jobs/<編號>/（job.json：kind=change_check；calls.jsonl）。"""
+    def _basis_check(self, push, cause, lines, changed):
+        """判根據（框架討論紀錄第 4 節〈f6 量完之後〉；取代 f5 之後的判改動）：查證說成立之後，乾淨的 session 只看查證第 1 項引用的那幾行（lines：
+        DomainSession.cited_lines 的寫法；程式從紀錄取的原文，推來的那一行不給——playbook.trigger_ref），不看查證怎麼說，判那幾行是哪一種根據
+        （BASIS_KINDS；schemas.basis_check_schema：先寫靠的是哪一行，紀錄的行只能是有一行寫著或只是對得上，推來之前改了什麼的行（changed，
+        datamap.changes；標成【改動】、寫舊→新，下面附系統設定頁自己寫的那個參數的說明——datamap.explain）只能是改動會更容易或不會更容易）。
+        cause：說是原因的（猜測；往下一層是 basis_deeper）。
+        → {job, basis, line, reason, ok（有一行寫著、改動會更容易才算）, why（不算時回覆寫的原因；算的是空的）, note（靠的是改動、系統沒寫說明時：
+        判的 AI 照名稱判的，回覆寫明；其他是空的）}。除了推來的那一行沒有引用到行時不叫（不算）；呼叫失敗、回覆不是 JSON 的不擋（照查證的判定）。
+        存在 logs/plan_jobs/<編號>/（job.json：kind=basis_check；calls.jsonl）。"""
+        event, moved = playbook.trigger_ref(push), {h for h, _ in answers.given_lines(changed)}
+        cited = answers.given_lines(lines)
+        rows = [(h, b) for h, b in cited if h != event]
+        if not rows:
+            why = "引用的行只有推來的那一行" if cited else "沒有引用到讀得到的行"
+            return {"job": None, "basis": BASIS_KINDS[3], "line": "", "reason": "", "ok": False, "why": why, "note": ""}
         store = JobStore(os.path.join(self.script_dir, "logs", PLAN_JOBS_DIRNAME))
         jid = store.new_id()
-        system = _p("change_check_system", easier=CHANGE_EFFECTS[0], harder=CHANGE_EFFECTS[1], none=CHANGE_EFFECTS[2])
-        user = _p("change_check_user", event=push["event"], ask=push["ask"], guess=guess, answer=said, lines="\n".join(lines))
+        system = _p("basis_check_system", written=BASIS_KINDS[0], easier=BASIS_KINDS[1], harder=BASIS_KINDS[2], fits=BASIS_KINDS[3])
+        plain, changes = [h for h, _ in rows if h not in moved], [h for h, _ in rows if h in moved]
+        docs = datamap.explain(self.base_path, self.current_cwd, [(h, b) for h, b in rows if h in moved]) if changes else {}
+        user = _p("basis_check_user", event=push["event"], ask=push["ask"], cause=cause, lines="\n".join(
+            _p("basis_change" if h in moved else "basis_line", head=h, body=b)
+            + "".join("\n" + _p("basis_doc", path=k, name=n, doc=d) for k, n, d in docs.get(h) or []) for h, b in rows))
         t0, raw, err = time.time(), "", None
         try:
-            res = self._timed_chat("change_check", perf={"job": jid}, model=self.model,
+            res = self._timed_chat("basis_check", perf={"job": jid}, model=self.model,
                                    messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-                                   format=change_check_schema(CHANGE_EFFECTS), options={"temperature": 0.2, "num_ctx": NUM_CTX}, think=False)
+                                   format=basis_check_schema(BASIS_KINDS, plain, changes), options={"temperature": 0.2, "num_ctx": NUM_CTX}, think=False)
             raw = (res["message"]["content"] or "").strip()
             data = json.loads(raw)
-            if not isinstance(data, dict) or data.get("effect") not in CHANGE_EFFECTS:
-                raise ValueError("回覆不是 JSON 物件或 effect 不在選項裡")
+            if not isinstance(data, dict) or data.get("basis") not in BASIS_KINDS:
+                raise ValueError("回覆不是 JSON 物件或 basis 不在選項裡")
         except Exception as e:   # noqa: BLE001  判不了：照查證的判定（不擋）
             data, err = {}, f"{type(e).__name__}: {e}"
-        out = {"job": jid, "effect": data.get("effect"), "reason": " ".join(str(data.get("reason") or "").split())}
-        store.append(jid, "calls.jsonl", {"role": "change_check", "model": self.model, "system": system, "user": user, "response": raw, "error": err,
+        basis, line, reason = data.get("basis"), str(data.get("line") or ""), " ".join(str(data.get("reason") or "").split())
+        # 程式核對（文法之外再看一次）：有一行寫著要是紀錄的行、改動會更容易要是改動的行
+        ok = basis is None or (basis == BASIS_KINDS[0] and line in plain) or (basis == BASIS_KINDS[1] and line in changes)
+        # 靠的是改動、系統沒寫那個參數的說明：判的 AI 照名稱判的，回覆寫明（值班的人要自己確認）
+        note = "這是照名稱判的，系統沒寫說明" if basis in BASIS_KINDS[1:3] and line in changes and not docs.get(line) else ""
+        why = ("" if ok else f"它靠的改動（{line}）不會讓這種事更容易發生（{reason or '沒寫理由'}" + (f"；{note}" if note else "") + "）"
+               if basis == BASIS_KINDS[2] else f"引用的行沒有一行寫著它，只是對得上（{reason or '沒寫理由'}）" if basis == BASIS_KINDS[3]
+               else f"判的 AI 說靠的那一行（{line or '沒寫'}）不在引用的行裡")
+        out = {"job": jid, "basis": basis, "line": line, "reason": reason, "ok": ok, "why": why, "note": note if ok else ""}
+        store.append(jid, "calls.jsonl", {"role": "basis_check", "model": self.model, "system": system, "user": user, "response": raw, "error": err,
                                           "ms": round((time.time() - t0) * 1000)})
-        store.save({"id": jid, "kind": "change_check", "ask": push["ask"], "guess": guess, "lines": lines, "effect": out["effect"],
-                    "reason": out["reason"], "error": err})
+        store.save({"id": jid, "kind": "basis_check", "ask": push["ask"], "cause": cause, "lines": [f"{h}　{b}" for h, b in rows], "changes": changes,
+                    **{k: v for k, v in out.items() if k != "job"}, "error": err})
         return out
 
-    def _deeper(self, session, push, base, allowed, t, job, atlas, answer, asked):
+    def _deeper(self, session, push, base, allowed, t, job, atlas, answer, asked, changed):
         """資料地圖第 2 步：往下一層（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）——查證成立的猜測 t（回答在 job）：程式照地圖的關係列下一站
         （datamap.stops：回答引用的行提到的對象、地圖連到的地方，只列查得到新行的），乾淨的 session 問一次「原因還是經過」（pick：answer＝這就是原因、
-        下一站的編號、own＝自己找）；選了下一站或自己找，下一站查到的行加進已知、再交辦一次（回報照樣寫判定），判定成立、回答過了核對才用它；一件事最多一次。
-        → ({stops: [{id, say, found}], pick, reason, job（往下一層交辦的編號，沒交辦是 None）, verdict, found, rows（回覆【往下一層】那幾行）, ask_job},
-        往下一層的 job）。問的那一次存在 logs/plan_jobs/<編號>/（kind=deeper；calls.jsonl 是 prompt 與原文）。"""
+        下一站的編號、own＝自己找）；選了下一站或自己找，下一站查到的行加進已知、再交辦一次（回報照樣寫判定），判定成立、回答過了核對、根據也算
+        （_basis_check，說是原因的寫成 basis_deeper；changed：推來之前改了什麼的行）才用它；一件事最多一次。
+        → ({stops: [{id, say, found}], pick, reason, job（往下一層交辦的編號，沒交辦是 None）, verdict, found, basis（判根據的那一次，沒判是 None）,
+        rows（回覆【往下一層】那幾行）, ask_job}, 往下一層的 job）。問的那一次存在 logs/plan_jobs/<編號>/（kind=deeper；calls.jsonl 是 prompt 與原文）。"""
         cited = session.cited_lines(job)
         given = list(dict.fromkeys(push["known"] + push["facts"].split("\n") + cited))
         stops = datamap.stops(self.base_path, self.current_cwd, push, cited, {h for h, _ in answers.given_lines(given)}, OWN_LOG_LINES, PICKS_MAX)
@@ -376,7 +376,7 @@ class PushedMixin:
                                           "ms": round((time.time() - t0) * 1000)})
         stop = next((s for s in stops if s["id"] == pick), None)
         out = {"stops": [{k: s[k] for k in ("id", "say", "found")} for s in stops], "pick": pick, "reason": reason, "job": None, "verdict": None,
-               "found": False, "ask_job": jid}
+               "found": False, "basis": None, "ask_job": jid}
         head = f"問「{t['guess']}」是原因還是經過（下一站：" + ("；".join(f"{s['id']} {s['say']}，{s['found']} 行" for s in stops) or "沒有") + "）——"
         why = f"（{reason or '沒寫理由'}）"
         djob = None
@@ -392,8 +392,12 @@ class PushedMixin:
                                             given=list(dict.fromkeys(known + push["facts"].split("\n") + cited)), judge=[1])
             verdict = next((a.get("verdict") for a in (djob or {}).get("answers") or [] if a.get("item") == 1), None)
             found = answered and verdict == GUESS_VERDICTS[0]
-            out.update(job=(djob or {}).get("id"), verdict=verdict, found=found)
-            told = (verdict if found or verdict != GUESS_VERDICTS[0] else f"{verdict}，但回答沒通過核對") if verdict else "沒有判定"
+            basis = self._basis_check(push, _p("basis_deeper", guess=t["guess"]), session.cited_lines(djob, item=1), changed) if found else None
+            found = found and basis["ok"]
+            out.update(job=(djob or {}).get("id"), verdict=verdict, found=found, basis=basis)
+            told = ((f"{verdict}（靠的改動 {basis['line']}：{basis['note']}，請確認）" if basis and basis["note"] else verdict)
+                    if found or verdict != GUESS_VERDICTS[0] else f"{verdict}，但{basis['why']}（不算成立）" if basis
+                    else f"{verdict}，但回答沒通過核對") if verdict else "沒有判定"
             out["rows"] = [head + (f"選了 {stop['id']} {stop['say']}" if stop else "自己找") + why + f"；往下查的判定：{told}"
                            + ("" if found else "——照查證成立的回答")]
         store.save({"id": jid, "kind": "deeper", "ask": push["ask"], "guess": t["guess"], **{k: v for k, v in out.items() if k != "rows"}})

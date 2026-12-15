@@ -299,14 +299,19 @@ def line_text(row):
     return f"{fn}:{i}　{datetime.fromtimestamp(t).strftime('%H:%M:%S.%f')[:-3]} [{level}] {logger}：{msg}"
 
 
-def trigger_time(push, rows):
-    """推來的那一行在資料夾裡的時間：已知裡訊息跟推來的那一行一樣、時間（時:分:秒）也一樣的那一行（檔名:行號）——已知照時間排，同一個對象更早的
-    事件可能排在它前面（以前取第一行，B4、C2、D3、F3、F5 拿到的是更早的那一行）；時間對不上時取訊息一樣的第一行；已知裡沒有時用同一則訊息
-    最後出現的那一行；都沒有用最後一行。"""
+def trigger_ref(push):
+    """推來的那一行在已知裡是哪一行（檔名:行號）：訊息跟推來的那一行一樣、時間（時:分:秒）也一樣的那一行——已知照時間排，同一個對象更早的
+    事件可能排在它前面（以前取第一行，B4、C2、D3、F3、F5 拿到的是更早的那一行）；時間對不上時取訊息一樣的第一行；已知裡沒有是空的。"""
     body = push.get("event", "").split("：", 1)[-1].strip()
     when = re.search(r"\d\d:\d\d:\d\d", push.get("event", ""))
     same = [k for k in push.get("known") or [] if k.split("：", 1)[-1].strip() == body]
-    ref = next((k for k in same if when and k.split("　", 1)[-1].startswith(when.group(0))), same[0] if same else "").split("　")[0]
+    return next((k for k in same if when and k.split("　", 1)[-1].startswith(when.group(0))), same[0] if same else "").split("　")[0]
+
+
+def trigger_time(push, rows):
+    """推來的那一行在資料夾裡的時間：已知裡的那一行（trigger_ref）；已知裡沒有時用同一則訊息最後出現的那一行；都沒有用最後一行。"""
+    body = push.get("event", "").split("：", 1)[-1].strip()
+    ref = trigger_ref(push)
     for t, fn, i, *_ in rows:
         if f"{fn}:{i}" == ref:
             return t
