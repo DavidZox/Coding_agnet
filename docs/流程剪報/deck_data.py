@@ -32,6 +32,7 @@ RC = os.path.join(RES, "20261215_112600_rehearsal_gemma4-31b_guess_f3_1")   # �
 RD = os.path.join(RES, "20261215_115223_rehearsal_gemma4-31b_guess_f3_2")   # 路線二：D2（手冊沒對上 → 列猜測 → 查證 → 往下一層）
 RA = os.path.join(RES, "20261215_133641_flow_gemma4-26b")                    # 入口 A：doc_sched_iter（capture.py 重跑）
 RJ = os.path.join(RES, "20261215_book76_rerender_jia")   # 路線一第 11 站：同一件用現在的程式（#76 甲之後）重組的回覆（重放那一次的紀錄，不叫模型）
+PROMPTS_AT = "15a348a"   # 上面那幾次的紀錄是這一版的 prompts/ 送出去的：拆全文照這一版的範本（git 裡讀；換紀錄時一起改）
 DOMAINS = ["repo_analysis", "robotics_infra", "rmf_dispatch", "data_analysis", "multimodal"]   # 那時候領域 session 能選的（system 的〈領域〉）
 
 # ---------------------------------------------------------------- 讀紀錄與專案的檔案
@@ -152,8 +153,16 @@ class S:
         self.parts = parts
 
 
+def prompt_src(name):
+    """PROMPTS_AT 那一版的 prompts/<name>（紀錄是那一版送出去的，拆全文要用同一版的範本）。"""
+    got = subprocess.run(["git", "-C", P, "show", f"{PROMPTS_AT}:prompts/{name}"], capture_output=True, encoding="utf-8")
+    if got.returncode:
+        raise SystemExit(f"讀不到 {PROMPTS_AT} 那一版的 prompts/{name}：{got.stderr.strip()}")
+    return got.stdout
+
+
 def template(rel_, key):
-    text = pf.sections(pf._read(rel_) or "").get(key)
+    text = pf.sections(prompt_src(rel_)).get(key)
     if text is None:
         raise SystemExit(f"找不到範本：prompts/{rel_}〈{key}〉")
     return text
@@ -214,12 +223,12 @@ _TPL_LINES = []
 def _tpl_lines():
     if _TPL_LINES:
         return _TPL_LINES
-    root = os.path.join(P, "prompts")
-    for path in sorted(glob.glob(os.path.join(root, "**", "*.md"), recursive=True)):
-        name = os.path.relpath(path, root)
+    names = subprocess.run(["git", "-C", P, "ls-tree", "-r", "--name-only", PROMPTS_AT, "--", "prompts/"],
+                           capture_output=True, encoding="utf-8", check=True).stdout.split()
+    for name in sorted(os.path.relpath(x, "prompts") for x in names if x.endswith(".md")):
         if name == "README.md":
             continue
-        text = read(path)
+        text = prompt_src(name)
         secs = pf.sections(text) or {"": text}
         for key, body in secs.items():
             for ln in body.split("\n"):
@@ -1376,7 +1385,7 @@ mc = jl(os.path.join(LA, "model_calls.jsonl"))
 (a_dir, a_job, a_calls), = jobs(LA, "domain")
 assert len(mc) == 8 and mc[0]["messages"][0]["role"] == "system"
 main_sys = mc[0]["messages"][0]["content"]
-agent_md = read("prompts/AGENT.md").strip()
+agent_md = prompt_src("AGENT.md").strip()
 assert main_sys.startswith(agent_md + "\n\n## Context Mode"), "主 session 的 system 開頭不是 AGENT.md"
 
 
