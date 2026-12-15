@@ -2469,13 +2469,17 @@ def main():
                 assert "【核對手冊】查到的行跟手冊的說法對不上：" in res["reply"] and "——成立" in res["reply"] and "重新派 amr_08 的工作" in res["reply"], res["reply"]
                 assert "【請值班的人確認】" not in res["reply"] and "【往下一層】" not in res["reply"], "核對手冊不往下一層、不交給人"
                 # 對不上、查證不成立：照手冊（只問處理建議），回覆另外寫一行
+                # 照手冊只問建議的那一次有回答（建議由程式保證有答）：不能當成查證成立（f3 31b B2 第 1 次換掉了【原因】、寫成查證成立）
                 fake = FakeChat(book=[other], session=[ds("domains", domains=["repo_analysis"]),
                                                        ds("report", answers=[(1, "answered", "amr_08 的 log 寫收到取消，可是不是這一次", ["robot_amr_08.log:1"], "不成立"),
-                                                                             (2, "answered", "看 amr_07 的 log", [])], reply="不成立")])
+                                                                             (2, "answered", "看 amr_07 的 log", [])], reply="不成立"),
+                                                       ds("domains", domains=["repo_analysis"]),
+                                                       ds("report", answers=[(1, "answered", "照手冊把 amr_08 開走", [])], reply="建議")])
                 ollama.chat = fake
                 res = agent.investigate(push)
                 assert res["recheck"]["found"] is False and res["recheck"]["verdict"] == "不成立", res["recheck"]
                 assert cause in res["reply"] and "【核對手冊】查到的行跟手冊的說法對不上，查證沒有成立，照手冊：" in res["reply"] and "——不成立" in res["reply"], res["reply"]
+                assert "這一次的紀錄顯示" not in res["reply"] and "照手冊把 amr_08 開走" in res["reply"], ("查證不成立：不換手冊的說法，放只問建議的回答", res["reply"])
                 last = store.load(res["directions"][-1]["job"])["items"]
                 assert len(res["directions"]) == 2 and len(last) == 1 and "處理建議" in last[0], ("照手冊：最後只問處理建議", res["directions"], last)
             finally:

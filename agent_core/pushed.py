@@ -136,7 +136,8 @@ class PushedMixin:
             if found:
                 got.append(job)
                 break
-        if again and not got:      # 核對手冊：對不上的原因查證沒有成立——照手冊，只問處理建議
+        verified = bool(again and got)      # 核對手冊：對不上的原因查證成立了沒有（後面照手冊只問建議的那一次有答也不算）
+        if again and not verified:          # 查證沒有成立——照手冊，只問處理建議
             d = {"question": push["ask"], "where": ""}
         # 往下一層（資料地圖第 2 步）：查證成立、有地圖時問一次原因還是經過（核對手冊的那一個不往下）
         deep, djob = (self._deeper(session, push, base, allowed, tried[-1], got[0], atlas, answer, asked) if got and guesses and atlas and not recheck
@@ -170,14 +171,14 @@ class PushedMixin:
         if chose["tried"]:
             rows += ["【查過的建議】"] + [f"{t['id']} {t['say']}（{t['reason'] or '沒寫理由'}）——" + (f"查到 {t['found']} 行" if t["found"] else "沒有新的行")
                                          for t in chose["tried"]]
-        if causes and again and got:     # 核對手冊：對不上的原因查證成立，換掉手冊的說法
+        if causes and verified:     # 核對手冊：對不上的原因查證成立，換掉手冊的說法
             rows += ["【原因】手冊說的跟這一次的紀錄對不上（程式核對、查證成立才換）："] + [f"- 手冊說的是：〈{c['title']}〉{c['explain']}" for c in causes] + \
                     [f"- 這一次的紀錄顯示：{again['guess']}（查證成立，回答在下面）"]
         elif causes:
             rows += ["【原因】手冊查到的（程式照手冊寫的，AI 不改）："] + [x for c in causes for x in
                                                          [f"〈{c['title']}〉{c['explain']}"] + [f"- 這一次對上的：{a}" for a in c["advice"]]]
         if recheck:
-            rows += (["【核對手冊】查到的行跟手冊的說法" + ("對不上：" if got else "對不上，查證沒有成立，照手冊："), _guess_row(tried[0])] if again
+            rows += (["【核對手冊】查到的行跟手冊的說法" + ("對不上：" if verified else "對不上，查證沒有成立，照手冊："), _guess_row(tried[0])] if again
                      else ["【核對手冊】查到的行跟手冊的說法對得上"])
         if listed:
             rows += ["【查過的方向】"] + [f"{t['n']}. {t['question']}（查：{t['where']}）——{'查到' if t['found'] else '查不到'}" for t in tried]
@@ -201,7 +202,7 @@ class PushedMixin:
                 "directions": tried, "playbook": book and {"titles": book["titles"], "settled": book["settled"], "steps": book["steps"]},
                 "known": push["known"], "picks": chose["tried"], "pick": chose["choice"], "pick_job": chose["job"], "deeper": deep,
                 "recheck": recheck and {"job": recheck["job"], "match": recheck["match"], "guess": again or None,
-                                        "verdict": tried[0]["verdict"] if again else None, "found": bool(again and got)}}
+                                        "verdict": tried[0]["verdict"] if again else None, "found": verified}}
 
     @staticmethod
     def _delegate(session, question, goal, items, answer, asked, **kw):
