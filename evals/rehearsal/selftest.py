@@ -169,7 +169,11 @@ PLAN = {"shift_a": [("A1_safety_stop", "RSM_STALLED", []), ("A2_blocked_by_parke
                     ("F3_idle_return_off", "DST_ROBOT_RELEASED", []), ("F4_offline_flaps", "REG_ROBOT_OFFLINE", []),
                     ("F5_power_cut", "REG_ROBOT_OFFLINE", ["RSM_STALLED", "DST_ROBOT_EVICTED"])],
         "shift_g": [("G1_taskagent_config", "DST_AUTH_TIMEOUT", []), ("G2_slow_start", "RSM_STALLED", []), ("G3_reset_unconfirmed", "DST_ASSIGN_BLOCKED", []),
-                    ("G4_shutdown_no_hold", "REG_ROBOT_OFFLINE", ["RSM_STALLED", "DST_ROBOT_EVICTED", "DST_TASK_HELD"]), ("G5_wheel_stuck", "RSM_STALLED", [])]}
+                    ("G4_shutdown_no_hold", "REG_ROBOT_OFFLINE", ["RSM_STALLED", "DST_ROBOT_EVICTED", "DST_TASK_HELD"]), ("G5_wheel_stuck", "RSM_STALLED", [])],
+        "shift_h": [("H4_radius_unlocated", "RSM_UNLOCATED", []), ("H2_undock_not_ready", "DST_AUTH_TIMEOUT", []), ("H3_queue_behind", "DST_ROBOT_RELEASED", []),
+                    ("H5_never_online", "DST_ASSIGN_BLOCKED", ["DST_TASK_HELD"]), ("H1_battery_reserved", "REG_ROBOT_OFFLINE", ["RSM_STALLED", "DST_ROBOT_EVICTED"])],
+        "shift_i": [("I2_backup_fail", "RSM_STALLED", []), ("I1_idle_park_lane", "RSM_STALLED", []), ("I3_reserved_only", "DST_ASSIGN_BLOCKED", []),
+                    ("I4_rsb_died", "REG_ROBOT_OFFLINE", ["RSM_STALLED", "DST_ROBOT_EVICTED"]), ("I5_pushed_off", "RSM_UNLOCATED", [])]}
 
 
 def _digest(root):
@@ -501,6 +505,117 @@ def t_shift_unseen3():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def t_shift_unseen4():
+    """第八、九班（再下一批沒看過的，都不調）照調度系統的設計（fih_rmf_system、amr_base_sw 701a1774b）：
+    - 每一件標明地圖上有沒有路（kind）：已知 2（H1、I1）、手冊說錯 2（H2、I2）、有路 4、地圖外 2。
+    - 排查手冊：H1（離線：③.reason=critical）、I1（沒有前進：①.kind=static）由那一節查到原因（查到的行裡有真正原因的那一行）；H2（授權逾時：② 沒有，
+      說成 TaskAgent 沒在跑）、I2（拿著工作卻待命：① 查到，說成 confirm 沒送到）照設計說錯；其他六件手冊沒查到原因。
+    - 推的那一刻的設定頁：H 自動充電開、兩輪之間插充電關；H4 在點上的半徑是 0.05、H1 已經改回 0.35；I 閒置回待命區開。
+    - 推來之前的紀錄：H1 有 DST_BATTERY_HOLD reason=critical、tb1 保留給 WP_H11、沒有叫 tb1 去充電；H2 tb4 沒回過握手、車的 log 有 LocalDockNode 結束與
+      /undock_robot 沒就緒；H3 快照的 14 站沒有車停、使用權（granted）是 tb1 的工作項、tb5 的在排隊；H4 tb2 定位不到；H5 tb3 從沒上線（快照 seen=false、
+      沒有它的狀態事件、沒有它的 log）；I1 tb4 是閒置回待命區送去 22、排程讓停著的 tb4；I2 tb2 收到 confirm（回了 no）、車的 log 有倒車出站失敗；
+      I3 快照的 tb3 reserved_for WP_I31；I4 離線之後還有 tb5 的完成；I5 tb4 到站之後車的 log 沒有任何紀錄。
+    - 兩班沒有去充電（RSM_AUTO_CHARGE、ORC_AUTO_CHARGE）、沒有 no_plan 的保底速度；機器人的 log 沒有 battery_monitor、charger 這種 logger。"""
+    out, work = tempfile.mkdtemp(prefix="shift_u4_"), tempfile.mkdtemp(prefix="shift_u4w_")
+    try:
+        shift.build(out)
+        sys.path.insert(0, replay.PROJECT)
+        from agent_core import playbook
+        base = os.path.join(replay.PROJECT, "skills_system")
+        settled = {"H1_battery_reserved": ("離線", "reason=critical"), "I1_idle_park_lane": ("停住：沒有前進", "kind=static"),
+                   "H2_undock_not_ready": ("授權逾時", None), "I2_backup_fail": ("停住：拿著工作卻待命", None)}
+        keys, folders, results = {}, {}, {}
+        for name in ("shift_h", "shift_i"):
+            with open(os.path.join(out, "answers", f"{name}.json"), encoding="utf-8") as f:
+                got = json.load(f)["incidents"]
+            for k, p in zip(got, replay.shift_pushes(os.path.join(out, name), incidents.TZ, os.path.join(work, name))):
+                assert k["holdout"] is False, k["id"]
+                keys[k["id"]], folders[k["id"]] = k, p["folder"]
+                res = results[k["id"]] = playbook.run(p["push"], p["folder"], base)
+                if k["id"] in settled:
+                    title, proof = settled[k["id"]]
+                    assert res and res["settled"] and res["titles"] == [title], (k["id"], res and res["titles"])
+                    assert not proof or any(proof in ln for ln in res["lines"]), (k["id"], "手冊查到的行裡沒有真正原因的那一行")
+                else:
+                    assert res is None or not res["settled"], (k["id"], "手冊不該查到原因", res and res["titles"])
+                assert {"tuning.json", "auto_dispatch.json"} <= set(os.listdir(p["folder"])), (k["id"], "少了推的那一刻的設定頁")
+        assert len(keys) == 10, sorted(keys)
+        kinds = collections.Counter(k["kind"] for k in keys.values())
+        assert kinds == {"已知": 2, "手冊說錯": 2, "有路": 4, "地圖外": 2}, kinds
+        assert "TaskAgent" in " ".join(results["H2_undock_not_ready"]["advice"]), "H2：手冊照設計說成 TaskAgent 沒在跑"
+        assert "confirm" in " ".join(results["I2_backup_fail"]["advice"]), "I2：手冊照設計說成 confirm 沒送到"
+
+        def setting(iid, name):
+            with open(os.path.join(folders[iid], name), encoding="utf-8") as f:
+                return json.load(f)
+        value = lambda page, path: next(x["value"] for sec in page["sections"] for g in sec["groups"] for x in g["params"] if x["path"] == path)
+        h_auto = setting("H1_battery_reserved", "auto_dispatch.json")["switches"]
+        assert h_auto["auto_charge"] is True and h_auto["cycle_charge"] is False, h_auto
+        assert value(setting("H4_radius_unlocated", "tuning.json"), "resource_monitor.near_radius_m") == 0.05
+        assert value(setting("H1_battery_reserved", "tuning.json"), "resource_monitor.near_radius_m") == 0.35, "H1 之前改回 0.35"
+        assert all(setting(i, "auto_dispatch.json")["switches"]["idle_return"] is True for i in keys if i.startswith("I"))
+
+        def codes(iid):
+            with open(os.path.join(folders[iid], "rosout.log"), encoding="utf-8") as f:
+                return [(e[0], e[4], e[5]) for e in triggers.events(f.read().splitlines())]
+
+        def log(iid, robot):
+            path = os.path.join(folders[iid], f"robot_{robot}.log")
+            if not os.path.isfile(path):
+                return ""
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+        h1 = codes("H1_battery_reserved")
+        assert any(c == "DST_BATTERY_HOLD" and x["robot"] == "tb1" and x["reason"] == "critical" for _, c, x in h1)
+        assert any(c == "DST_ROBOT_RESERVED" and x["robot"] == "tb1" and x["package"] == "WP_H11" for _, c, x in h1)
+        assert not any(c in ("RSM_AUTO_CHARGE", "RSM_CYCLE_CHARGE") and x.get("robot") == "tb1" for _, c, x in h1), "沒有叫 tb1 去充電"
+        assert not any(c == "DST_HANDSHAKE" and x["robot"] == "tb4" for _, c, x in codes("H2_undock_not_ready")), "H2 推來之前 tb4 沒回過握手"
+        assert "/undock_robot 沒就緒" in log("H2_undock_not_ready", "tb4") and "LocalDockNode" in log("H2_undock_not_ready", "tb4")
+        snap = _snap_at(os.path.join(out, "shift_h"), keys["H3_queue_behind"])
+        st14 = {x["station_id"]: x for x in snap["stations"]}["14"]
+        h3 = codes("H3_queue_behind")
+        tb1_item = [x["item"] for _, c, x in h3 if c == "RSM_STATION_GRANTED" and x["robot"] == "tb1" and x["resource"] == "14"][-1]
+        tb5_item = [x["item"] for _, c, x in h3 if c == "RSM_STATION_QUEUED" and x["robot"] == "tb5"][-1]
+        assert st14["occupants"] == [] and st14["granted"] == [tb1_item] and st14["queue"] == [tb5_item], st14
+        assert {x["robot_id"]: x for x in snap["robots"]}["tb1"]["target_station"] == "14"
+        rb = {x["robot_id"]: x for x in _snap_at(os.path.join(out, "shift_h"), keys["H4_radius_unlocated"])["robots"]}["tb2"]
+        assert rb["unlocated"] is True and rb["nearest"] == "23", rb
+        rb = {x["robot_id"]: x for x in _snap_at(os.path.join(out, "shift_h"), keys["H5_never_online"])["robots"]}["tb3"]
+        assert rb["seen"] is False and rb["online"] is False, rb
+        with open(os.path.join(out, "shift_h", "rosout.log"), encoding="utf-8") as f:
+            h_all = triggers.events(f.read().splitlines())
+        assert not any(e[4].startswith("REG_ROBOT") and e[5].get("robot") == "tb3" for e in h_all), "tb3 整班沒上線"
+        assert not os.path.exists(os.path.join(out, "shift_h", "robot_tb3.log"))
+        i1 = codes("I1_idle_park_lane")
+        assert any(c == "RSM_IDLE_RETURN" and x["robot"] == "tb4" and x["resource"] == "22" for _, c, x in i1)
+        assert any(c == "ORC_IDLE_RETURN" and x["robot"] == "tb4" and x["station"] == "22" for _, c, x in i1)
+        i2 = codes("I2_backup_fail")
+        assert any(c == "DST_HANDSHAKE" and x["robot"] == "tb2" and x["is_authored"] == "no" for _, c, x in i2), "I2 confirm 有送到"
+        assert "倒車出站失敗" in log("I2_backup_fail", "tb2") and "confirm 通過" in log("I2_backup_fail", "tb2")
+        rb = {x["robot_id"]: x for x in _snap_at(os.path.join(out, "shift_i"), keys["I3_reserved_only"])["robots"]}["tb3"]
+        assert rb["reserved_for"] == "WP_I31", rb
+        i4 = codes("I4_rsb_died")
+        off = next(t for t, c, x in i4 if c == "REG_ROBOT_OFFLINE" and x["robot"] == "tb5")
+        assert any(t > off and c == "ORC_TASK_FIN_RECEIVED" and x["robot"] == "tb5" for t, c, x in i4), "I4 離線之後還有完成"
+        assert "RobotStateBroadcaster" in log("I4_rsb_died", "tb5") and "died" in log("I4_rsb_died", "tb5")
+        i5 = codes("I5_pushed_off")
+        parked = max(t for t, c, x in i5 if c == "RSM_STATION_ARRIVED" and x["robot"] == "tb4" and x["resource"] == "24")
+        lines = [float(triggers._LINE.fullmatch(x).group(2)) for x in log("I5_pushed_off", "tb4").splitlines()]
+        assert not [x for x in lines if x > parked + 1.0], "I5 到站之後車的 log 沒有任何紀錄"
+        for name in ("shift_h", "shift_i"):
+            with open(os.path.join(out, name, "rosout.log"), encoding="utf-8") as f:
+                evs = triggers.events(f.read().splitlines())
+            assert not [e for e in evs if e[4] in ("RSM_AUTO_CHARGE", "ORC_AUTO_CHARGE", "RSM_CYCLE_CHARGE")], (name, "沒有去充電")
+            assert not [e for e in evs if e[4] == "ADP_FALLBACK_START" and e[5].get("reason") == "no_plan"], (name, "沒有 no_plan")
+            for fn in glob.glob(os.path.join(out, name, "robot_*.log")):
+                with open(fn, encoding="utf-8") as f:
+                    loggers = {m.group(3) for m in map(triggers._LINE.fullmatch, f.read().splitlines()) if m}
+                assert not loggers & {"battery_monitor", "charger"}, (fn, loggers)
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def _snapshot(folder):
     """一份最小的資源快照（評測世界沒有的名稱）寫進 folder/resources.json → 內容。"""
     snap = {"available": True, "age_sec": 0.2, "stamp": 1000.0, "run_id": "t0",
@@ -632,6 +747,8 @@ def main():
               t_mode_setup),
              ("第六、七班（下一批沒看過的，都不調）照調度系統的設計：每一件標明地圖上有沒有路；排查手冊 F1、G1 查到、F2、G2 照設計說錯、其他沒查到；"
               "推的那一刻的設定頁（系統參數、自動調度）照那一刻的值、整頁存檔照畫面的順序；前五班不補", t_shift_unseen3),
+             ("第八、九班（再下一批沒看過的，都不調）照調度系統的設計：每一件標明地圖上有沒有路；排查手冊 H1、I1 查到、H2、I2 照設計說錯、其他沒查到；"
+              "推的那一刻的設定頁與快照、推來之前的紀錄照答案；沒有去充電、沒有 no_plan、沒有電量的 log", t_shift_unseen4),
              ("演練模擬調度系統的 API：/api/resources 回推來那一刻的快照、其他端點回 404 與演練沒有錄、沒有快照也回 404；技能問得到；關掉之後連不上", t_api_stub),
              ("演練模擬調度系統的設定頁：/api/tuning、/api/auto_dispatch 回推來那一刻的那一份、技能照路徑問得到；剪資料夾時放推的那一刻之前的最後一份",
               t_api_stub_settings),

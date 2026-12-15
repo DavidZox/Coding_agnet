@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 第 28 步：演練 H、I 兩班（第三批沒看過的事件）的產生（2026-12-16）：自我測試 `--save-baseline <20261216_013224_phase_check> --only rehearsal_selftest`（rehearsal 16：加了 t_shift_unseen4——第八、九班照調度系統 701a1774b 的程式：手冊 H1、I1 查到真正的原因、H2、I2 照設計說錯、其他六件沒查到，推的那一刻的設定頁與快照、推來之前的關鍵紀錄，沒有去充電、沒有 no_plan、沒有電量的 log；PLAN 多 H、I 兩班。incidents 照舊 14：事件目錄多 5 個代碼，t_events 照樣全對上）
 - 第 28 步：看到改了什麼就說是它（2026-12-16）：自我測試 `--save-baseline <20261216_001523_phase_check> --only domain_selftest`（domain 85：加了 t_pushed_change_check——查證成立的猜測靠的是推來之前改了什麼時再判一次那個改動會讓這種事怎樣，不是更容易發生就不算成立；t_datamap_changes 的整頁存檔改成寫舊→新）
 - 第 28 步：推來之前改了什麼（2026-12-15）：自我測試 `--save-baseline <20261215_224325_phase_check> --only domain_selftest`（domain 84：加了 t_datamap_changes——從推來的那一行出發，地圖「影響」寫著它的節推來之前的最後幾筆（整頁存檔只列改了的）、設定頁現在的值、推來那一刻取已知裡時間對得上的那一行；t_pushed_changes——放進已知，列猜測、查證都看得到；t_datamap_stops 改成管這種事件的節不再列成下一站）
 - 第 28 步：演練 F、G 兩班（第二批沒看過的事件）的產生（2026-12-15）：自我測試 `--save-baseline <20261215_201826_phase_check> --only rehearsal_selftest`（rehearsal 15：加了 t_shift_unseen3——第六、七班推來那一刻的快照與設定頁照調度系統的程式（系統參數頁整頁存檔、自動調度分頁一次改一個、等現場復位沒按已排除、離線被趕出扣住工作項），排查手冊照設計：F1、G1 查到真正的原因，F2、G2 照設計說錯，其他六件沒查到；PLAN 多 F、G 兩班。incidents 照舊 14：事件目錄多 3 個代碼，t_events 照樣全對上）
