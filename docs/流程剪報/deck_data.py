@@ -1666,6 +1666,8 @@ MAPCH = {
                ["依據", "設計文件的出處", "不給（給人看的）", "—"]],
     "raw_item": [x[1] for x in block(MAP_FILE, "## 工作項")], "ai_item": map_section("工作項", atlas_d2),
     "raw_param": [x[1] for x in block(MAP_FILE, "## 系統參數")], "ai_param": map_section("系統參數", atlas_d2),
+    "items": [{k: x[k] for k in ("item_id", "station", "robot_id", "stage")} for x in snap["items"]],
+    "push_line": d2["push"]["event"],
     "demo": {"item": {k: item_tb2[k] for k in ("item_id", "station", "robot_id", "stage", "held")},
              "robot": {k: robot_tb2[k] for k in ("robot_id", "state", "activity", "waiting", "item_id", "target_station")},
              "station": {k: station_15[k] for k in ("station_id", "object_type", "occupants", "granted", "queue")},
@@ -1688,6 +1690,10 @@ MAPCH = {
              "call_render": ref("agent_core/pushed.py", "atlas = datamap.render("), "call_stops": ref("agent_core/pushed.py", "stops = datamap.stops(")},
 }
 assert len(map_nodes) == sum(len(g[1]) for g in MAPCH["groups"])
+n_items = len(MAPCH["items"])
+assert f"items，{n_items} 筆" in "\n".join(MAPCH["ai_item"]), "畫給 AI 看的〈工作項〉筆數跟快照的 items 對不上"
+stages = collections.Counter(x["stage"] for x in MAPCH["items"])
+assert all(f"{v} {n}" in "\n".join(MAPCH["ai_item"]) for v, n in stages.items()), "畫給 AI 看的 stage 的值跟快照對不上"
 data = {
     "made": datetime.date.today().isoformat(),
     "head": subprocess.run(["git", "-C", P, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()

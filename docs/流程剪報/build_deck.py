@@ -884,8 +884,8 @@ table(s, 0.4, 1.25, 12.5, rows, [4.3, 4.4, 3.8], size=9, h_row=0.36)
 # ---------------------------------------------------------------- 資料地圖（知識拓樸）一章
 M = D["map"]
 section_mark("資料地圖（知識拓樸）")
-divider("資料地圖（知識拓樸）", ["一份人寫的文件：系統有哪些東西、記在哪、欄位的意思、跟誰有關",
-                           "程式怎麼把它放進 AI 的上下文、自己又怎麼照著它往下一層（路線二的兩個實例）",
+divider("資料地圖（知識拓樸）", ["推來那一刻系統給了哪兩樣（事件、快照）；一份人寫的地圖：系統有哪些東西、記在哪、欄位的意思、跟誰有關",
+                           "地圖檔＋那一刻的快照，怎麼變成給 AI 看的那一份；往下一層時程式怎麼照著地圖一筆一筆連（照路線二的順序）",
                            f"{M['file']}（{M['version']}，{M['chars']:,} 字）"])
 
 
@@ -910,6 +910,27 @@ def flow_box(s, x, y, w, h, who, head, body, size=9.5):
     return text(s, x, y, w, h, items, fill=col, tint=0.88 if who != "資料" else 0.93, after=2, name=head)
 
 
+# 0. 推來那一刻，系統給了哪兩樣
+s = content("推來那一刻，系統給了哪兩樣：事件與快照")
+flow_box(s, 0.4, 1.25, 6.1, 2.45, "程式", "① 推來的事件（調度系統記的紀錄）", [
+    "調度系統的每個程式把發生的事記成一行事件（rosout.log 裡 <程式>.event 的那幾行，例：" + M["push_line"].split("：", 1)[-1][:60] + "…）",
+    "推的那一邊照觸發表挑出要推的那一行，整理好推給 agent：推來的那一行、要查的一句、已知（照原文、附 檔名:行號）、附上的其他紀錄",
+    "演練：沒有真的系統，由程式（evals/incidents/triggers.py）照時間讀錄好的 rosout.log 代替"], size=9)
+flow_box(s, 6.8, 1.25, 6.1, 2.45, "程式", "② 那一刻的快照（調度系統的資源監控）", [
+    "資源監控一直在算每台車在做什麼、停在哪、手上的工作，每一站被誰占、誰在排隊；網頁服務用 GET /api/resources 給出去",
+    "它沒有歷史：問的時候給的就是當下那一份。推的那一邊在推的當下（觸發之後 30 秒）問一次，拿到的就是「推來那一刻」",
+    "演練：產生資料的程式（shift.py）算出每一件推的那一刻的快照、一件存一份；重播那一件時，模擬的 API 回這一份"], size=9)
+text(s, 0.4, 3.85, 12.5, 0.3, [[("兩樣各在哪裡用到", {"size": 12, "bold": True})]], margin=0.02, check=False)
+rows = [["用到的地方", "用事件（紀錄的行）", "用快照（那一刻的狀態）"],
+        ["翻手冊（路線一、二第 2 站）", "照查法表挑推來之前的行", "—"],
+        ["畫給 AI 看的地圖（列猜測、工作單）", "事件那幾節：推來之前有幾筆、哪幾種代碼", "清單那幾節：有幾筆、種類各幾筆（下兩張）"],
+        ["程式先查 AI 寫的猜測", "check＝事件、對象的 log", "check＝資源"],
+        ["往下一層（程式列下一站）", "管這種事件的節：那一節推來之前的行；對象自己的 log", "對象在快照裡的那一筆"],
+        ["AI 自己查（領域 session）", "讀 log 的技能（find_lines…）", "api_query rmf resources／robots／stations"]]
+table(s, 0.4, 4.2, 12.5, rows, [3.4, 4.6, 4.5], size=9.5, h_row=0.42)
+text(s, 0.4, 6.95, 12.5, 0.35, [[("同一個網頁服務另外有系統參數（/api/tuning）、自動調度（/api/auto_dispatch）兩頁，一樣是「問的時候給當下」；演練從 F、G 開始有。",
+                                 {"size": 9, "color": T.TEXT_2})]], margin=0, check=False)
+
 # 1. 地圖是什麼
 s = content("資料地圖是什麼：一種東西一節")
 y = 1.25
@@ -931,31 +952,7 @@ table(s, 5.9, 1.25, 7.0, rows, [0.75, 2.2, 2.0, 2.05], size=8.5, h_row=0.5)
 text(s, 5.9, 6.25, 7.0, 0.95, [[("地圖不寫兩件事：什麼情況是什麼原因（那是手冊的事），與個體（哪幾台車、哪幾站——程式從這一次的資料列）。"
                                  "所以一節只有幾行，「關係」也只寫一行：欄位 → 另一節。", {"size": 9.5})]], fill=T.ACCENT_4, tint=0.9, name="地圖不寫")
 
-# 2. 關係是什麼意思
-s = content("「robot_id → 車」是什麼意思：照關係把一筆資料連到別的節")
-dm_ = M["demo"]
-flow_box(s, 0.4, 1.25, 3.6, 1.35, "文件", "地圖〈工作項〉那一節寫的", ["- 資料：items（資源快照的那一份清單）", "- 關係：robot_id → 車；station → 站"])
-flow_box(s, 0.4, 2.95, 3.6, 1.9, "資料", "推來那一刻的快照：items 的一筆", [f"{k}＝{v}" for k, v in dm_["item"].items()], size=9)
-text(s, 0.4, 4.9, 3.6, 0.3, [[(dm_["snapshot"], {"size": 7, "color": T.TEXT_2})]], margin=0, check=False)
-arrow(s, 2.2, 2.6, 2.2, 2.95, T.ACCENT_4, 1.5)
-flow_box(s, 5.0, 1.25, 4.0, 1.75, "資料", "〈車〉robots 裡 robot_id＝tb2 那一筆", [f"{k}＝{v}" for k, v in dm_["robot"].items()], size=9)
-flow_box(s, 5.0, 3.45, 4.0, 1.6, "資料", f"〈站〉stations 裡 station_id＝{dm_['item']['station']} 那一筆", [f"{k}＝{v}" for k, v in dm_["station"].items()], size=9)
-flow_box(s, 9.9, 1.25, 3.0, 1.2, "資料", "〈車自己的紀錄〉", [f"{dm_['own_log']}：tb2 自己寫的紀錄（資料：{{車}} 的 log）"], size=9)
-arrow(s, 4.0, 3.6, 5.0, 2.1, T.ACCENT_1, 2)
-text(s, 3.55, 2.85, 1.2, 0.3, [[("robot_id＝tb2", {"size": 8.5, "bold": True, "color": T.ACCENT_1})]], margin=0, check=False)
-arrow(s, 4.0, 4.1, 5.0, 4.25, T.ACCENT_1, 2)
-text(s, 4.05, 4.3, 1.1, 0.3, [[(f"station＝{dm_['item']['station']}", {"size": 8.5, "bold": True, "color": T.ACCENT_1})]], margin=0, check=False)
-arrow(s, 9.0, 1.85, 9.9, 1.85, T.ACCENT_1, 2)
-text(s, 9.0, 1.95, 0.95, 0.5, [[("{車} 的 log", {"size": 8, "bold": True, "color": T.ACCENT_1})]], margin=0, check=False)
-text(s, 0.4, 5.3, 12.5, 1.85,
-     [[("「→」左邊是這一節資料裡的欄位，右邊是另一節的名稱：", {"size": 10.5, "bold": True}),
-       ("這個欄位的值，就是那一節裡的哪一個（tb2 是一台車、15 是一個站）。程式照它從一筆資料連到別的節，再連到那台車自己的 log。", {"size": 10.5})],
-      [("誰用它：", {"size": 10.5, "bold": True}),
-       ("AI 在【資料地圖】裡看到這一行，知道從一筆資料可以接著去查哪裡；程式在往下一層時自己照著連（實例二）。", {"size": 10.5})],
-      [("〈事件〉那一節的關係：", {"size": 10.5, "bold": True}), (M["event_relations"][0] + "（事件那一行的欄位）", {"size": 10.5})]],
-     fill=T.ACCENT_1, tint=0.92, after=4, name="關係的說明")
-
-# 3. 拓樸圖（原本在附錄）
+# 2. 拓樸圖（原本在附錄）
 if os.path.exists(TOPO):
     s = content("17 節連起來：知識拓樸")
     iw, ih = Image.open(TOPO).size
@@ -965,6 +962,48 @@ if os.path.exists(TOPO):
     text(s, 0.4, 6.8, 12.5, 0.45, [[("實線＝關係（欄位 → 哪一節）、虛線＝影響（這一節管哪幾種事件）。圖是程式讀地圖畫的（docs/流程剪報/topology.py）。"
                                      "東西是推來那一刻的狀態與紀錄；變更與設定是推來之前改了什麼，推來的車與站身上看不到，只能照「影響」連過去。", {"size": 9, "color": T.TEXT_2})]],
          margin=0, check=False)
+
+# 3. 畫給 AI 看的那一份怎麼來的：地圖檔＋快照（三欄）
+s = content("給 AI 看的那一份怎麼來的：地圖檔＋快照")
+cols = ((0.4, 3.8), (4.7, 3.6), (8.8, 3.8))
+y0, bh, sz = 1.25, 3.05, 8.5
+
+
+def line_y(lines, idx, w):
+    """doc_box 裡第 idx 行（折行之後的第一列）的中間高度。"""
+    mu = int((w - 0.16) * 144 / sz * 0.9)
+    k = sum(len(wrap(ln, mu)) for ln in lines[:idx])
+    return y0 + 0.3 + 0.08 + (k + 0.5) * sz * 1.18 / 72
+
+
+raw, ai = M["raw_item"], M["ai_item"]
+snap_lines = []
+for x in M["items"]:
+    snap_lines += [f"item_id＝{x['item_id']}", f"station＝{x['station']}", f"robot_id＝{x['robot_id']}", f"stage＝{x['stage']}", ""]
+snap_lines = snap_lines[:-1]
+doc_box(s, *cols[0][:1], y0, cols[0][1], bh, "① 地圖檔（人寫的）", M["file"], raw,
+        lambda ln: T.ACCENT_5 if ln.startswith("- 依據") else T.ACCENT_1 if ln.startswith(("- 資料：", "- 種類：")) else T.ACCENT_4)
+doc_box(s, cols[1][0], y0, cols[1][1], bh, f"② 那一刻的快照：items（{len(M['items'])} 筆）", M["demo"]["snapshot"], snap_lines,
+        lambda ln: T.ACCENT_1 if ln.startswith("stage＝") else T.TEXT_1)
+doc_box(s, cols[2][0], y0, cols[2][1], bh, "③ 給 AI 看的（程式畫的）", "datamap.render 的輸出（路線二第 3 站 user 的【資料地圖】）", ai,
+        lambda ln: T.ACCENT_1 if ln.startswith(("- 資料在哪：", "- 種類：")) else T.ACCENT_4)
+r_data, r_kind = next(i for i, ln in enumerate(raw) if ln.startswith("- 資料：")), next(i for i, ln in enumerate(raw) if ln.startswith("- 種類："))
+a_data, a_kind = next(i for i, ln in enumerate(ai) if ln.startswith("- 資料在哪：")), next(i for i, ln in enumerate(ai) if ln.startswith("- 種類："))
+mid = y0 + 0.3 + (bh - 0.3) / 2
+for ri, ai_i in ((r_data, a_data), (r_kind, a_kind)):
+    arrow(s, cols[0][0] + cols[0][1], line_y(raw, ri, cols[0][1]), cols[1][0], mid, T.ACCENT_1, 1.5)
+    arrow(s, cols[1][0] + cols[1][1], mid, cols[2][0], line_y(ai, ai_i, cols[2][1]), T.ACCENT_1, 1.5)
+n_items = len(M["items"])
+kinds = "、".join(f"{v} {c}" for v, c in sorted(__import__("collections").Counter(x["stage"] for x in M["items"]).items()))
+rows = [["③ 這一行", "從哪裡來"],
+        ["是什麼、查法、欄位、關係", "照抄 ①（人寫的）"],
+        [f"資料在哪：…快照（resources.json）的 items，{n_items} 筆", f"① 只寫「資料：items」→ 程式打開 ② 那一刻的快照，找到 items 這一份清單，數到 {n_items} 筆"],
+        [f"種類：stage（這一次：{kinds}）", f"① 寫「種類：stage」→ 程式把 ② 那 {n_items} 筆的 stage 數一數"],
+        ["（依據）", "不給（那是給人看的出處）"]]
+table(s, 0.4, 4.5, 12.5, rows, [4.6, 7.9], size=9.5, h_row=0.4)
+text(s, 0.4, 6.5, 12.5, 0.8, [[("③ 只放「有幾筆、種類各幾筆」，不放 ② 那幾筆本身（③ 裡沒有 tb2、沒有 15）。", {"size": 10, "bold": True}),
+                               ("17 節都這樣畫，接起來就是放進列猜測、工作單的【資料地圖】。一筆一筆連（tb2 是哪一台、在哪一站）是往下一層那一步才做的（後面）。",
+                                {"size": 10})]], fill=T.ACCENT_1, tint=0.92, name="只放筆數")
 
 # 4. 架構圖：地圖怎麼進到 AI 的上下文
 s = content("地圖怎麼進到 AI 的上下文：兩條路")
@@ -994,21 +1033,7 @@ text(s, 6.8, 5.75, 6.15, 1.45,
        ("手冊寫「什麼情況是什麼原因」（程式照它查、照它說原因）；地圖寫「有哪些資料、在哪、怎麼連」（給 AI 看，程式也照它往下一層）。", {"size": 9.5})]],
      fill=T.ACCENT_5, tint=0.88, after=3, name="沒有地圖的地方")
 
-# 5. 畫給 AI 看的那一份
-s = content("畫給 AI 看的那一份：程式改了哪些字（〈工作項〉，路線二）")
-doc_box(s, 0.4, 1.25, 6.1, 2.45, "地圖檔（人寫的）", M["file"], M["raw_item"],
-        lambda ln: T.ACCENT_5 if ln.startswith("- 依據") else T.ACCENT_1 if ln.startswith(("- 資料：", "- 種類：")) else T.ACCENT_4)
-doc_box(s, 6.8, 1.25, 6.1, 2.45, "給 AI 看的（程式畫的）", "datamap.render 的輸出：路線二第 3 站 user 的【資料地圖】", M["ai_item"],
-        lambda ln: T.ACCENT_1 if ln.startswith(("- 資料在哪：", "- 種類：")) else T.ACCENT_4)
-text(s, 0.4, 3.95, 12.5, 2.2,
-     [[("程式改的（藍字）：", {"size": 11, "bold": True})],
-      [("資料 → 資料在哪：", {"size": 10, "bold": True}), ("寫這一次的檔名、清單與筆數（快照的 items 有幾筆；事件的節寫推來之前有幾筆）。", {"size": 10})],
-      [("種類 → 附這一次的值：", {"size": 10, "bold": True}), ("stage（這一次：confirmed 2）——AI 看得到這一次實際有哪些值，target 可以照著寫。", {"size": 10})],
-      [("影響 → 只列歸它管的：", {"size": 10, "bold": True}), ("〈系統參數〉管 45 種事件，給 AI 看的只寫推來的那一種（實例二）。", {"size": 10})],
-      [("依據 → 不給；", {"size": 10, "bold": True}), ("這一次推來之前沒有紀錄、推來的事件也不歸它管的節，只寫一行。其他照原文。", {"size": 10})]],
-     fill=T.ACCENT_1, tint=0.92, after=3, name="程式改的")
-
-# 6. 實例一：列猜測
+# 5. 實例一：列猜測
 s = content("實例一：AI 看了地圖寫猜測（路線二第 3～5 站）")
 kinds = M["events_kinds"]
 targets = [g[1] for g in M["guesses"] if g[2] == "事件"]
@@ -1036,6 +1061,33 @@ doc_box(s, 0.4, 5.05, 12.5, 1.7, "【程式查證】", "第 5 站工作單（全
 arrow(s, 3.4, 4.55, 3.4, 4.75, T.ACCENT_1, 2)
 text(s, 0.4, 6.85, 12.5, 0.4, [[("地圖沒有替 AI 決定猜什麼；它讓 AI 知道有哪些代碼可以查，target 就從這裡抄。程式查不查得到，看 target 有沒有照紀錄的寫法（提示檔：不要翻譯、不要猜沒出現過的名稱）。",
                                  {"size": 9, "color": T.TEXT_2})]], margin=0, check=False)
+
+# 6. 往下一層：程式才照「關係」一筆一筆連（例：robot_id → 車）
+s = content("往下一層：程式才照「關係」一筆一筆連")
+dm_ = M["demo"]
+flow_box(s, 0.4, 1.25, 3.6, 1.35, "文件", "地圖〈工作項〉那一節寫的", ["- 資料：items（資源快照的那一份清單）", "- 關係：robot_id → 車；station → 站"])
+flow_box(s, 0.4, 2.95, 3.6, 1.9, "資料", "推來那一刻的快照：items 的一筆", [f"{k}＝{v}" for k, v in dm_["item"].items()], size=9)
+text(s, 0.4, 4.9, 3.6, 0.3, [[(dm_["snapshot"], {"size": 7, "color": T.TEXT_2})]], margin=0, check=False)
+arrow(s, 2.2, 2.6, 2.2, 2.95, T.ACCENT_4, 1.5)
+flow_box(s, 5.0, 1.25, 4.0, 1.75, "資料", "〈車〉robots 裡 robot_id＝tb2 那一筆", [f"{k}＝{v}" for k, v in dm_["robot"].items()], size=9)
+flow_box(s, 5.0, 3.45, 4.0, 1.6, "資料", f"〈站〉stations 裡 station_id＝{dm_['item']['station']} 那一筆", [f"{k}＝{v}" for k, v in dm_["station"].items()], size=9)
+flow_box(s, 9.9, 1.25, 3.0, 1.2, "資料", "〈車自己的紀錄〉", [f"{dm_['own_log']}：tb2 自己寫的紀錄（資料：{{車}} 的 log）"], size=9)
+arrow(s, 4.0, 3.6, 5.0, 2.1, T.ACCENT_1, 2)
+text(s, 3.55, 2.85, 1.2, 0.3, [[("robot_id＝tb2", {"size": 8.5, "bold": True, "color": T.ACCENT_1})]], margin=0, check=False)
+arrow(s, 4.0, 4.1, 5.0, 4.25, T.ACCENT_1, 2)
+text(s, 4.05, 4.3, 1.1, 0.3, [[(f"station＝{dm_['item']['station']}", {"size": 8.5, "bold": True, "color": T.ACCENT_1})]], margin=0, check=False)
+arrow(s, 9.0, 1.85, 9.9, 1.85, T.ACCENT_1, 2)
+text(s, 9.0, 1.95, 0.95, 0.5, [[("{車} 的 log", {"size": 8, "bold": True, "color": T.ACCENT_1})]], margin=0, check=False)
+text(s, 0.4, 5.3, 12.5, 1.85,
+     [[("這一步才一筆一筆連：", {"size": 10.5, "bold": True}),
+       ("往下一層時，程式從查證成立的回答引用的那一行出發，照「關係」連到別的節的那一筆，列成下一站；AI 自己用 api_query 查快照時也可以照著連。"
+        "這裡用 D2 推來那一刻的快照舉例（D2 這一次往下一層走的是「影響」，下一張）。", {"size": 10.5})],
+      [("「→」左邊是這一節資料裡的欄位，右邊是另一節的名稱：", {"size": 10.5, "bold": True}),
+       ("這個欄位的值，就是那一節裡的哪一個（tb2 是一台車、15 是一個站）。程式照它從一筆資料連到別的節，再連到那台車自己的 log。", {"size": 10.5})],
+      [("給 AI 看這一行是為了：", {"size": 10.5, "bold": True}),
+       ("領域 session 自己決定下一步查哪裡的時候，知道從一筆資料可以接著去哪一節查（程式只在固定的幾個時候自己拉資料）。", {"size": 10.5})],
+      [("〈事件〉那一節的關係：", {"size": 10.5, "bold": True}), (M["event_relations"][0] + "（事件那一行的欄位）", {"size": 10.5})]],
+     fill=T.ACCENT_1, tint=0.92, after=4, name="關係的說明")
 
 # 7. 實例二：往下一層
 s = content("實例二：程式照地圖往下一層（路線二第 7～9 站）")
