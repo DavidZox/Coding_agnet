@@ -1,11 +1,13 @@
-"""流程剪報說明的簡報（python-pptx）：讀 deck_data.py 寫的 JSON，排成「一件事一站一站走」的投影片——每一站同一個版面：誰叫它、
-讀了哪些文件、AI 收到的（照順序、每一塊多少字）、回覆格式、AI 回的、程式做了什麼；接著是那一站 AI 收到的全文（顏色標種類、編號標來源）。
+"""流程剪報說明的簡報（python-pptx）：讀 deck_data.py 寫的 JSON，排成「一件事一站一站走」的投影片——每一條路先一張整條路怎麼串起來；
+每一站的第一張是「從哪裡來、接到哪裡」（三欄），接著同一個版面：誰叫它、讀了哪些文件、AI 收到的（照順序、每一塊多少字）、回覆格式、
+AI 回的、程式做了什麼；再來是那一站 AI 收到的全文（顏色標種類、編號標來源）。提到的站都可以點（跳到那一站的第一張）。
 不是專案的程式。
 
 用法（裝了 python-pptx 的 Python；做法見同一個資料夾的 README.md）：
     ~/tools/pptx_venv/bin/python docs/流程剪報/build_deck.py <deck_data.py 寫的 JSON>
 寫到同一個資料夾的 流程剪報說明.pptx（附錄的拓樸圖用同一個資料夾的 知識拓樸.png）。
 """
+import collections
 import json
 import os
 import re
@@ -20,6 +22,7 @@ from pptx.enum.dml import MSO_LINE_DASH_STYLE
 from pptx.enum.dml import MSO_THEME_COLOR as T
 from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
+from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from pptx.oxml.ns import qn
 from pptx.util import Inches, Pt
 
@@ -27,6 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "流程剪報說明.pptx")
 TOPO = os.path.join(HERE, "知識拓樸.png")
 D = json.load(open(sys.argv[1], encoding="utf-8"))
+WALKS = {w["key"]: w for w in D["walks"]}
 FONT = "Microsoft JhengHei"
 THEME = {"dk1": "1F2A44", "lt1": "FFFFFF", "dk2": "4A5568", "lt2": "F2F4F7", "accent1": "2F6DB5", "accent2": "C9701E",
          "accent3": "2E8B57", "accent4": "7A4E9C", "accent5": "8A94A6", "accent6": "C0392B", "hlink": "2F6DB5", "folHlink": "7A4E9C"}
@@ -40,6 +44,9 @@ ACTN = {"程式": "程式", "AI": "AI", "系統": "系統（調度系統）", "�
 ROLEN = {"system": "system（這一步的規則）", "user": "user", "assistant": "assistant（AI 回過的）"}
 W, H = 13.333, 7.5
 WARN = []
+LINKS, TARGET = [], {}   # 可以點的（字或框，跳到哪一張的 key）；key → 投影片（最後一起接上：後面的投影片還沒產生時也能先登記）
+WALK_KEY = {"路線一": "C1", "路線二": "D2", "入口 A": "A"}
+REF_RX = re.compile(r"(路線一|路線二|入口 A ?)?第 ([0-9]+)((?:[～、][0-9]+)*) 站")   # 「第 5、6、9 站」接到第一個
 
 prs = Presentation()
 prs.slide_width, prs.slide_height = Inches(W), Inches(H)
@@ -126,6 +133,9 @@ def paras(tf, items, size=14, color=T.TEXT_1, align=PP_ALIGN.LEFT, spacing=1.05,
             r = p.add_run()
             r.text = t
             style(r, opt.get("size", size), opt.get("bold", False), opt.get("color", color), opt.get("italic", False))
+            if opt.get("link"):
+                r.font.underline = True
+                LINKS.append((r, opt["link"]))
 
 
 def rect(s, x, y, w, h, fill=None, tint=0.85, line=None, radius=0.06, shape=MSO_SHAPE.ROUNDED_RECTANGLE, dash=False, lw=0.75):
@@ -162,12 +172,13 @@ def text(s, x, y, w, h, items, size=12, color=T.TEXT_1, fill=None, tint=0.88, li
     return shape
 
 
-def arrow(s, x1, y1, x2, y2, color=T.TEXT_2, width=1.5):
+def arrow(s, x1, y1, x2, y2, color=T.TEXT_2, width=1.5, head=True):
     c = s.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x1), Inches(y1), Inches(x2), Inches(y2))
     c.line.color.theme_color = color
     c.line.width = Pt(width)
-    ln = c.line._get_or_add_ln()
-    etree.SubElement(ln, qn("a:tailEnd")).set("type", "triangle")
+    if head:
+        ln = c.line._get_or_add_ln()
+        etree.SubElement(ln, qn("a:tailEnd")).set("type", "triangle")
     return c
 
 
@@ -177,7 +188,45 @@ def chip(s, x, y, w, h, label, color, size=12, tint=0.8):
     return c
 
 
-def table(s, x, y, w, rows, colw, size=11, h_row=0.34, head=True, fills=None):
+def link_shape(shape, key):
+    """點這個框跳到 key 那一張（最後 resolve_links 才接上）。"""
+    LINKS.append((shape, key))
+    return shape
+
+
+def linked(text, wk, opt):
+    """字裡提到的站（「第 N 站」、「路線二第 N 站」…）變成可以點的：跳到那一站的第一張。wk：沒寫路線時是哪一條（None＝不接）。"""
+    runs, pos = [], 0
+    for m in REF_RX.finditer(text):
+        w = WALK_KEY[m.group(1).strip()] if m.group(1) else wk
+        if w is None or not any(st["n"] == int(m.group(2)) for st in WALKS[w]["stations"]):
+            continue
+        if m.start() > pos:
+            runs.append((text[pos:m.start()], opt))
+        runs.append((m.group(0), dict(opt, color=T.ACCENT_1, link=("conn", w, int(m.group(2))))))
+        pos = m.end()
+    if pos < len(text):
+        runs.append((text[pos:], opt))
+    return runs or [(text, opt)]
+
+
+def resolve_links():
+    """登記過的每一個連結接到那一張：框用 click_action，字用 hlinkClick（跳到投影片）。"""
+    for obj, key in LINKS:
+        sl = TARGET.get(key)
+        if sl is None:
+            WARN.append(f"連結找不到：{key}")
+            continue
+        if hasattr(obj, "click_action"):
+            obj.click_action.target_slide = sl
+            continue
+        hl = obj._r.get_or_add_rPr().get_or_add_hlinkClick()
+        hl.rId = obj.part.relate_to(sl.part, RT.SLIDE)
+        hl.action = "ppaction://hlinksldjump"
+
+
+def table(s, x, y, w, rows, colw, size=11, h_row=0.34, head=True, fills=None, wk=None):
+    """wk：表裡提到的站要不要可以點（沒寫路線的「第 N 站」算哪一條；None＝只接寫了路線的）。"""
     shape = s.shapes.add_table(len(rows), len(rows[0]), Inches(x), Inches(y), Inches(w), Inches(h_row * len(rows)))
     tb = shape.table
     for k, cw in enumerate(colw):
@@ -189,7 +238,8 @@ def table(s, x, y, w, rows, colw, size=11, h_row=0.34, head=True, fills=None):
             cell.margin_top = cell.margin_bottom = Inches(0.03)
             tf = cell.text_frame
             tf.word_wrap = True
-            paras(tf, [[(str(val), {"size": size, "bold": head and i == 0, "color": T.BACKGROUND_1 if head and i == 0 else T.TEXT_1})]], size)
+            opt = {"size": size, "bold": head and i == 0, "color": T.BACKGROUND_1 if head and i == 0 else T.TEXT_1}
+            paras(tf, [[(str(val), opt)] if head and i == 0 else linked(str(val), wk, opt)], size)
             cell.fill.solid()
             if head and i == 0:
                 cell.fill.fore_color.theme_color = T.TEXT_1
@@ -263,7 +313,9 @@ def minimap(s, walk, cur):
         paras(frame(c, 0.01, MSO_ANCHOR.MIDDLE), [[(f"{st['n']} {st['short']}", {"size": 8.5 if len(st["short"]) < 6 else 7.5, "bold": on,
                                                                                     "color": T.BACKGROUND_1 if on else ACTC[st["actor"]]})]],
               align=PP_ALIGN.CENTER)
-    text(s, 0.4, 0.47, 8.0, 0.22, [[(f"{walk['title']}（{walk['case']}）", {"size": 8.5, "color": T.TEXT_2})]], margin=0, check=False)
+        link_shape(c, ("conn", walk["key"], st["n"]))           # 點一站：跳到那一站的第一張（從哪裡來、接到哪裡）
+    text(s, 0.4, 0.47, 8.0, 0.22, [[(f"{walk['title']}（{walk['case']}）", {"size": 8.5, "color": T.TEXT_2}),
+                                    ("　整條路怎麼串起來", {"size": 8.5, "color": T.ACCENT_1, "link": ("lineage", walk["key"])})]], margin=0, check=False)
 
 
 # ---------------------------------------------------------------- 全文：一段一段排成彩色的行，再分頁
@@ -434,8 +486,8 @@ def box_height(rows, w, size):
     return n * size * 1.38 / 72 + 0.26
 
 
-def left_column(s, st):
-    """左邊三格：誰叫它、讀了哪些文件、交給下一站。"""
+def left_column(s, st, wk):
+    """左邊三格：誰叫它、讀了哪些文件、交給下一站（提到的站可以點）。"""
     x, w, y = 0.4, 4.2, 1.3
     rows = [[(st["when"], {"size": 10.5})]] + [[(c[0], {"size": 8, "color": T.ACCENT_1}), ("　" + c[1], {"size": 8.5, "color": T.TEXT_2})]
                                                for c in st["calls"]]
@@ -450,7 +502,7 @@ def left_column(s, st):
     text(s, x, y, w, 0.3, [[("讀了哪些文件（不是程式）", {"size": 11, "bold": True, "color": T.ACCENT_4})]], margin=0.02, check=False)
     text(s, x, y + 0.3, w, h2 - 0.3, rows, size=9, fill=T.ACCENT_4, tint=0.92, after=2, name="讀了哪些文件")
     y += h2 + 0.08
-    rows = [[(st["out"], {"size": 10.5})]] + [[("※ " + n, {"size": 8.5, "color": T.TEXT_2})] for n in st.get("notes") or []]
+    rows = [linked(st["out"], wk, {"size": 10.5})] + [linked("※ " + n, wk, {"size": 8.5, "color": T.TEXT_2}) for n in st.get("notes") or []]
     h3 = min(box_height(rows, w, 10.5) + 0.3, 7.05 - y)
     text(s, x, y, w, 0.3, [[("交給下一站", {"size": 11, "bold": True, "color": T.TEXT_1})]], margin=0.02, check=False)
     text(s, x, y + 0.3, w, h3 - 0.3, rows, size=10, fill=T.ACCENT_5, tint=0.85, after=2, name="交給下一站")
@@ -557,7 +609,7 @@ def box_page(s, x, y, w, h, b, rows, size, k=1, n=1):
     while src and sum(units(c) for c in src) + 2 > room:      # 放不下：從前面截掉，留下最後的檔名
         src = src[1:]
     src = src if src == b["src"] else "…" + src
-    text(s, x, y, w, 0.28, [[(title, {"size": 10, "bold": True}), ("　" + src, {"size": 7.5, "color": T.TEXT_2})]], margin=0.02, check=False)
+    text(s, x, y, w, 0.28, [[(title, {"size": 10, "bold": True})] + linked("　" + src, None, {"size": 7.5, "color": T.TEXT_2})], margin=0.02, check=False)
     rect(s, x, y + 0.3, w, h - 0.3, T.BACKGROUND_1, 0.0, T.ACCENT_5)
     box = s.shapes.add_textbox(Inches(x), Inches(y + 0.3), Inches(w), Inches(h - 0.3))
     tf = frame(box, 0.08)
@@ -673,7 +725,7 @@ def keys_pages(walk, st, rows, head, title, src=None, ms=None):
         """這個字級、這一次寫的留幾個字 → (每一列, 分頁)。"""
         body = [[[[(r["path"], {"bold": True})]], [r["rule"]], [[(trunc(r["value"], cut), {"color": T.ACCENT_2})]],
                  [r["prog"]] + ([[(r["code"], {"size": 7, "color": T.TEXT_2})]] if r["code"] else []),
-                 [[(r["to"], {"bold": r["who"] != "—"})]]] for r in rows]
+                 [linked(r["to"], walk["key"], {"bold": r["who"] != "—"})]] for r in rows]
         heights = [max(cell_lines(c, w, size) for c, w in zip(r, colw)) * size * 1.25 / 72 + 0.1 for r in body]
         pages, cur, used, room = [], [], 0.0, 7.0 - 1.85 - 0.3 - 0.12
         for r, h in zip(body, heights):
@@ -703,10 +755,260 @@ def keys_pages(walk, st, rows, head, title, src=None, ms=None):
         text(s, 0.4, 7.02, 12.5, 0.3, [legend], margin=0, check=False)
 
 
+# ---------------------------------------------------------------- 每一站的第一張：從哪裡來、接到哪裡（三欄；框與底線的字可以點）
+SRC_C = {"一樣": T.ACCENT_5, "同一站": T.ACCENT_2, "地圖": T.ACCENT_4, "紀錄": T.TEXT_2, "文件": T.ACCENT_4, "提示檔": T.ACCENT_3, "程式": T.ACCENT_1}
+DST_C = {"人": T.ACCENT_6, "存檔": T.ACCENT_5, "不用": T.ACCENT_5}
+
+
+def actor_of(wk, n):
+    return next(x["actor"] for x in WALKS[wk]["stations"] if x["n"] == n)
+
+
+def src_style(g, wk, n):
+    """從哪裡來的一格 → (顏色, 點了跳到哪)。"""
+    k = g["from"][0]
+    if k in ("站", "一樣"):
+        same = g["from"][1] == wk and g["from"][2] == n
+        return ACTC[actor_of(g["from"][1], g["from"][2])], None if same else ("conn", g["from"][1], g["from"][2])
+    return SRC_C[k], {"地圖": ("map3",), "文件": ("docs",), "提示檔": ("docs",)}.get(k)
+
+
+def dst_style(g, wk, n):
+    k = g["to"][0]
+    if k in WALKS:
+        same = k == wk and g["to"][1] == n
+        return ACTC[actor_of(k, g["to"][1])], None if same else ("conn", k, g["to"][1])
+    return DST_C[k], None
+
+
+def cut_lines(text, w, size, max_lines):
+    """折行之後超過 max_lines 行就截掉、補「…」（寬度估得保守一點：路徑、英文在 Noto 比較寬）。"""
+    mu = int((w - 0.2) * 144 / size * 0.8)
+    lines = wrap(text, mu)
+    if len(lines) <= max_lines:
+        return text, len(lines)
+    keep = "".join(lines[:max_lines])
+    return keep[:-2] + "…", max_lines
+
+
+FIT = ((8.5, 3, 3), (8.5, 3, 2), (8.5, 2, 1), (8, 2, 1), (8, 1, 1), (7.5, 1, 1))   # (字級, 站與地圖最多幾行, 其他最多幾行)
+
+
+def flow_groups(groups, w, room=5.35):
+    """每一格（head、body、main＝站或地圖）排得下的字級與行數：(size, [(head, body, 高度)])；先縮其他的、再縮站的。
+    行高照 1.5 倍估（Noto 的中文行高比 JhengHei 高；PowerPoint 裡會留一點空）。"""
+    for size, main_lines, other_lines in FIT:
+        out = []
+        for head, body, main in groups:
+            hl = len(wrap(head + "　12,345 字", int((w - 0.2) * 144 / (size + 1) * 0.8)))
+            b, bl = cut_lines(body, w, size, main_lines if main else other_lines) if body else ("", 0)
+            out.append((head, b, (hl * (size + 1) + bl * size) * 1.5 / 72 + 0.14))
+        if sum(h for *_, h in out) + 0.08 * (len(out) - 1) <= room:
+            return size, out
+    return size, out
+
+
+def src_body(g):
+    return "、".join(f"{a}（{b:,} 字）" if b else a for a, b in g["items"])
+
+
+def dst_body(g):
+    parts = []
+    for path, value, desc in g["items"]:
+        if path:
+            parts.append(f"{path} {trunc(value, 16)}" + (f"→ {desc}" if desc else ""))
+        elif desc:
+            parts.append(desc)
+    return "；".join(dict.fromkeys(parts))
+
+
+def conn_slide(walk, st):
+    wk, n = walk["key"], st["n"]
+    s = content(f"第 {n} 站　{st['name']}：從哪裡來、接到哪裡", st["actor"], size=20)
+    TARGET[("conn", wk, n)] = s
+    minimap(s, walk, n)
+    top, room = 1.55, 5.35
+    mid_x, mid_w = 5.2, 2.9
+    lx, lw, rx, rw = 0.4, 4.4, 8.5, 4.43
+    text(s, lx, 1.22, lw, 0.3, [[("從哪裡來（這一站收到的）", {"size": 11, "bold": True, "color": T.TEXT_2})]], margin=0.02, check=False)
+    text(s, rx, 1.22, rw, 0.3, [[("接到哪裡（這一站交出去的）", {"size": 11, "bold": True, "color": T.TEXT_2})]], margin=0.02, check=False)
+    # 中間：這一站
+    if st.get("ai"):
+        ai = st["ai"]
+        tops = list(dict.fromkeys(r["path"].split(" ")[0].split("、")[0].split(".")[0] for r in st.get("keys") or []))
+        body = [f"AI 收到 {ai['total']:,} 字（{len(ai['input'])} 則），{ai['ms'] / 1000:.1f} 秒", "照回覆格式寫這幾格：", ("、".join(tops), 8)]
+    elif st.get("prog") and st["prog"]["steps"]:
+        body = [trunc(x, 46) for x in st["prog"]["steps"][:3]]
+    else:
+        body = [trunc(st["when"], 80)]
+    my, mh = 2.45, 2.75
+    box = text(s, mid_x, my, mid_w, mh, [[(f"第 {n} 站", {"size": 11, "bold": True, "color": ACTC[st["actor"]]})],
+                                         [(st["name"], {"size": 12.5, "bold": True})]]
+               + [[(b, {"size": 9})] if isinstance(b, str) else [(b[0], {"size": b[1], "bold": True})] for b in body],
+               fill=ACTC[st["actor"]], tint=0.8, after=3, anchor=MSO_ANCHOR.MIDDLE, name="這一站")
+    link_shape(box, ("st", wk, n))
+    text(s, mid_x, my + mh + 0.08, mid_w, 0.5, [[("看這一站的細節（AI 收到的全文、回的每一格）→", {"size": 9, "color": T.ACCENT_1, "link": ("st", wk, n)})]],
+         align=PP_ALIGN.CENTER, margin=0.02, check=False)
+    # 左右兩欄
+    for side, groups, gx, gw in (("src", st["src"], lx, lw), ("dst", st["dst"], rx, rw)):
+        if not groups:
+            text(s, gx, top, gw, 0.6, [[("（沒有前一站：你在對話裡打的字）" if st["actor"] == "人" else "（沒有）", {"size": 10, "color": T.TEXT_2})]],
+                 margin=0.05, check=False)
+            continue
+        heads = [(("← " if side == "src" else "→ ") + g["head"]) for g in groups]
+        bodies = [src_body(g) if side == "src" else dst_body(g) for g in groups]
+        mains = [(g["from"][0] in ("站", "地圖")) if side == "src" else (g["to"][0] in WALKS) for g in groups]
+        size, laid = flow_groups(list(zip(heads, bodies, mains)), gw, room=room)
+        y = top
+        ends = []
+        for g, (head, body, h) in zip(groups, laid):
+            col, key = src_style(g, wk, n) if side == "src" else dst_style(g, wk, n)
+            hopt = {"size": size + 1, "bold": True, "color": col}
+            rows = [[(head, dict(hopt, link=key) if key else hopt)]
+                    + ([(f"　{g['chars']:,} 字", {"size": size - 0.5, "color": T.TEXT_2})] if side == "src" and g.get("chars") else [])]
+            if body:
+                rows.append([(body, {"size": size})])
+            b = text(s, gx, y, gw, h, rows, size=size, fill=col, tint=0.88, after=1, spacing=1.0, margin=0.06, check=False)
+            if key:
+                link_shape(b, key)
+            ends.append((y + h / 2, col))
+            y += h + 0.08
+        if y - 0.08 > top + room + 0.05:
+            WARN.append(f"〈{CUR['title']}〉{side} 放不下：{y - top:.2f} 吋")
+        k = len(ends)
+        for i, (yy, col) in enumerate(ends):
+            ty = my + 0.25 + (mh - 0.5) * (i + 0.5) / k
+            if side == "src":
+                arrow(s, gx + gw, yy, mid_x, ty, col, 1.0)
+            else:
+                arrow(s, mid_x + mid_w, ty, gx, yy, col, 1.0)
+    # 最下面：上一站、整條路、下一站
+    sts = walk["stations"]
+    prev = next((x for x in sts if x["n"] == n - 1), None)
+    nxt = next((x for x in sts if x["n"] == n + 1), None)
+    if prev:
+        text(s, 0.4, 6.95, 4.4, 0.3, [[(f"← 上一站：第 {prev['n']} 站　{trunc(prev['name'], 16)}", {"size": 9, "color": T.ACCENT_1, "link": ("conn", wk, prev["n"])})]],
+             margin=0, check=False)
+    text(s, 5.2, 6.95, 2.9, 0.3, [[("整條路怎麼串起來", {"size": 9, "color": T.ACCENT_1, "link": ("lineage", wk)})]], align=PP_ALIGN.CENTER, margin=0, check=False)
+    if nxt:
+        text(s, 8.5, 6.95, 4.0, 0.3, [[(f"下一站：第 {nxt['n']} 站　{trunc(nxt['name'], 16)} →", {"size": 9, "color": T.ACCENT_1, "link": ("conn", wk, nxt["n"])})]],
+             align=PP_ALIGN.RIGHT, margin=0, check=False)
+
+
+# ---------------------------------------------------------------- 每一條路一張：整條路怎麼串起來
+def key_name(path, desc):
+    """一個去處寫在線上的名稱：AI 寫的格子（answers 第 1 項的 text → answers）；程式交出的取說明的前幾個字。"""
+    if path:
+        return path.split(" ")[0].split("、")[0]
+    m = re.search(r"AI 寫的 ([A-Za-z_.]+)", desc)
+    return m.group(1).split(".")[0] if m else trunc(desc, 8)
+
+
+def lineage_slide(walk):
+    wk, sts = walk["key"], walk["stations"]
+    s = content(f"{walk['title']}：整條路怎麼串起來")
+    TARGET[("lineage", wk)] = s
+    n_all, gap = len(sts), 0.24
+    bw = (12.5 - gap * (n_all - 1)) / n_all
+    yN, hN = 3.35, 0.9
+    cx = {st["n"]: 0.4 + (st["n"] - 1) * (bw + gap) + bw / 2 for st in sts}
+    # 同一段對話（「第 6～9 站」這種去處）：框起來
+    spans = sorted([st["n"], g["to"][2]] for st in sts for g in st["dst"] if g["to"][0] == wk and len(g["to"]) > 2 and g["to"][2] != g["to"][1])
+    merged = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    for a, b in merged:
+        x1, x2 = cx[a] - bw / 2 - 0.08, cx[b] + bw / 2 + 0.08
+        rect(s, x1, yN - 0.1, x2 - x1, hN + 0.42, T.ACCENT_2, 0.9, radius=0.08)
+        text(s, x1, yN + hN + 0.06, x2 - x1, 0.24, [[("同一段對話（領域 session）：每一輪整段再送，後面看得到前面的", {"size": 7.5, "color": T.ACCENT_2})]],
+             align=PP_ALIGN.CENTER, margin=0, check=False)
+    for st in sts:
+        c = rect(s, cx[st["n"]] - bw / 2, yN, bw, hN, ACTC[st["actor"]], 0.72, radius=0.15)
+        paras(frame(c, 0.02, MSO_ANCHOR.MIDDLE), [[(str(st["n"]), {"size": 9, "bold": True, "color": ACTC[st["actor"]]})],
+                                                  [(st["short"], {"size": 9 if len(st["short"]) < 6 else 8, "bold": True})]],
+              align=PP_ALIGN.CENTER, spacing=0.95)
+        link_shape(c, ("conn", wk, st["n"]))
+        if st["n"] > 1:
+            arrow(s, cx[st["n"] - 1] + bw / 2, yN + hN / 2, cx[st["n"]] - bw / 2, yN + hN / 2, T.ACCENT_5, 1.25)
+    # 上面：跳過中間、交給後面（或前面）的站；同一站交出去的畫成一條，到每一個去處往下
+    shared = {sts[0]["n"]} | {st["n"] for st in sts if st["name"].startswith("翻手冊")}
+    fans = []
+    for st in sts:
+        if st["n"] in shared:
+            continue
+        outs = {}
+        for g in st["dst"]:
+            t = g["to"]
+            if t[0] != wk or len(t) < 3 or t[2] != t[1] or t[1] in (st["n"], st["n"] + 1):
+                continue
+            outs[t[1]] = list(dict.fromkeys(key_name(p, d) for p, _, d in g["items"]))
+        if outs:
+            fans.append((st, outs))
+    levels = []
+    drops = collections.Counter()
+    labels = []      # (層, 起點 x, 字, 顏色)：畫完線再放，同一層的字不疊到下一個
+    for st, outs in sorted(fans, key=lambda f: max(abs(t - f[0]["n"]) for t in f[1])):
+        lo, hi = min([st["n"], *outs]), max([st["n"], *outs])
+        lv = next((i for i, used in enumerate(levels) if all(not (lo < b and a < hi) for a, b in used)), len(levels))
+        if lv == len(levels):
+            levels.append([])
+        levels[lv].append((lo, hi))
+        y = yN - 0.32 - lv * 0.36
+        col = ACTC[st["actor"]]
+        x0 = cx[st["n"]] + 0.12
+        xs = {t: cx[t] - 0.3 + 0.15 * drops[t] for t in outs}
+        for t in outs:
+            drops[t] += 1
+        arrow(s, x0, yN, x0, y, col, 1.25, head=False)
+        arrow(s, min([x0, *xs.values()]), y, max([x0, *xs.values()]), y, col, 1.25, head=False)
+        for t, x in xs.items():
+            arrow(s, x, y, x, yN - (0.1 if any(a <= t <= b for a, b in merged) else 0), col, 1.25)
+        keys = list(dict.fromkeys(k for ks in outs.values() for k in ks))
+        labels.append((lv, min([x0, *xs.values()]) + 0.02, y, keys, f" → 第 {'、'.join(str(t) for t in sorted(outs))} 站", f"第 {st['n']} 站的 ", col))
+    for lv, x, y, keys, tail, head, col in labels:
+        right = min([x2 for lv2, x2, *_ in labels if lv2 == lv and x2 > x] + [12.9]) - 0.08
+        k = len(keys)
+        while True:
+            lab = head + "、".join(keys[:k]) + ("…" if k < len(keys) else "") + tail
+            if k <= 1 or sum(units(c) for c in lab) * 7.5 / 144 / 0.92 <= right - x:
+                break
+            k -= 1
+        text(s, x, y - 0.24, right - x, 0.22, [[(lab, {"size": 7.5, "color": col, "bold": True})]], margin=0, check=False)
+    # 下面：推來的內容、手冊、資料地圖送到哪幾站
+    buses = []
+    for src_n in sorted(shared):
+        users = sorted({x["n"] for x in sts for g in x["src"] if g["from"][0] == "站" and g["from"][1:] == [wk, src_n] and x["n"] != src_n})
+        if users:
+            name = next(x for x in sts if x["n"] == src_n)
+            buses.append((cx[src_n], users, ACTC[name["actor"]], f"第 {src_n} 站{name['short']}的內容 → 第 {'、'.join(map(str, users))} 站", ("conn", wk, src_n)))
+    users = sorted({x["n"] for x in sts for g in x["src"] if g["from"][0] == "地圖"})
+    if users:
+        buses.append((None, users, T.ACCENT_4, f"資料地圖（程式照地圖檔＋那一刻的快照畫的）→ 第 {'、'.join(map(str, users))} 站", ("map3",)))
+    yb = yN + hN + 0.6
+    for k, (x_src, users, col, lab, key) in enumerate(buses):
+        y = yb + k * 0.42
+        x_first = x_src if x_src is not None else 0.4
+        if x_src is not None:
+            arrow(s, x_src, yN + hN, x_src, y, col, 1.25, head=False)
+        arrow(s, x_first, y, cx[max(users)] + 0.06 + 0.1 * k, y, col, 1.25, head=False)
+        for u in users:
+            ux = cx[u] + 0.06 + 0.1 * k
+            arrow(s, ux, y, ux, yN + hN + (0.32 if any(a <= u <= b for a, b in merged) else 0), col, 1.25)
+        text(s, x_first + 0.05, y + 0.02, 8.0, 0.22, [[(lab, {"size": 7.5, "bold": True, "color": col, "link": key})]], margin=0, check=False)
+    text(s, 0.4, 6.75, 12.5, 0.55,
+         [[("上面的線：", {"size": 9, "bold": True}), ("一站寫的哪幾格跳過中間、交給後面哪幾站（下一站的箭頭不另外畫）。", {"size": 9}),
+           ("下面的線：", {"size": 9, "bold": True}), ("推來的內容、手冊、資料地圖這些共用的，送到哪幾站。", {"size": 9}),
+           ("點一站：", {"size": 9, "bold": True}), ("跳到那一站的「從哪裡來、接到哪裡」。", {"size": 9})]], margin=0, check=False)
+
+
 def station_slide(walk, st):
     s = content(f"第 {st['n']} 站　{st['name']}", st["actor"])
+    TARGET[("st", walk["key"], st["n"])] = s
     minimap(s, walk, st["n"])
-    left_column(s, st)
+    left_column(s, st, walk["key"])
     if st.get("ai"):
         ai_middle_right(s, st)
         if st.get("keys"):
@@ -723,7 +1025,6 @@ def station_slide(walk, st):
 
 
 # =========================== 投影片 ===========================
-WALKS = {w["key"]: w for w in D["walks"]}
 section_mark("封面與怎麼看")
 s = prs.slides.add_slide(L_TITLE)
 CUR["title"] = "封面"
@@ -744,15 +1045,20 @@ track(s)
 s = content("怎麼看這份簡報")
 text(s, 0.4, 1.3, 6.2, 0.4, [[("每一站同一個版面", {"size": 16, "bold": True})]], check=False)
 y = 1.8
-for a, b in (("最上面一排", "這一條路的每一站，現在這一站亮起來；顏色是誰做的"),
+for a, b in (("每一條路", "先一張「整條路怎麼串起來」：哪一站交給哪幾站，推來的內容、手冊、資料地圖送到哪幾站"),
+             ("每一站的第一張", "從哪裡來、接到哪裡：左邊收到的每一樣從哪一站來，右邊交出去的每一格接到哪一站"),
+             ("最上面一排", "這一條路的每一站，現在這一站亮起來；顏色是誰做的"),
              ("左邊三格", "誰叫它、什麼時候（程式的檔案:行號）／讀了哪些文件（不是程式）／交給下一站"),
              ("右邊（AI 的站）", "AI 收到的每一則與字數、回覆格式（AI 只能照它寫）、AI 回的"),
              ("右邊（程式的站）", "這一站做的步驟、讀到與做出來的原文"),
              ("AI 回的每一格", "AI 的站後面一張：這一次寫的每一格、程式拿去做什麼、接到哪一站的哪一段"),
              ("後面的灰底頁", "那一站 AI 收到的全文；前面站已經列過的只寫「跟第幾站一字不差」")):
-    text(s, 0.4, y, 1.9, 0.62, [[(a, {"size": 11.5, "bold": True})]], fill=T.ACCENT_5, tint=0.8, anchor=MSO_ANCHOR.MIDDLE, check=False)
-    text(s, 2.4, y, 4.3, 0.62, [b], size=10.5, anchor=MSO_ANCHOR.MIDDLE, check=False)
-    y += 0.72
+    text(s, 0.4, y, 1.9, 0.56, [[(a, {"size": 11, "bold": True})]], fill=T.ACCENT_5, tint=0.8, anchor=MSO_ANCHOR.MIDDLE, check=False)
+    text(s, 2.4, y, 4.3, 0.56, [b], size=10, anchor=MSO_ANCHOR.MIDDLE, check=False)
+    y += 0.62
+text(s, 0.4, y + 0.02, 6.3, 0.45, [[("可以點：", {"size": 10, "bold": True, "color": T.ACCENT_1}),
+                                   ("最上面一排的每一站、藍色底線的字、「從哪裡來、接到哪裡」的每一格——跳到那一站（放映時點；編輯畫面 Ctrl＋點）", {"size": 9.5})]],
+     margin=0.02, check=False)
 text(s, 7.0, 1.3, 6.0, 0.4, [[("誰做的（站的顏色）", {"size": 16, "bold": True})]], check=False)
 y = 1.8
 for a, b in (("系統", "推來事件；演練時由程式代替調度系統"), ("程式", "照寫好的規則做事：查紀錄、核對、組訊息、執行、組回覆"),
@@ -771,7 +1077,8 @@ s = content("三條路：每一站是誰做的、讀了什麼")
 y = 1.3
 for w in D["walks"]:
     sts = w["stations"]
-    text(s, 0.4, y, 12.5, 0.3, [[(w["title"], {"size": 12, "bold": True}), (f"（{w['case']}）", {"size": 10, "color": T.TEXT_2})]], margin=0, check=False)
+    text(s, 0.4, y, 12.5, 0.3, [[(w["title"], {"size": 12, "bold": True}), (f"（{w['case']}）", {"size": 10, "color": T.TEXT_2}),
+                                 ("　整條路怎麼串起來 →", {"size": 10, "color": T.ACCENT_1, "link": ("lineage", w["key"])})]], margin=0, check=False)
     gap = 0.06
     bw = (W - 0.8 - gap * (len(sts) - 1)) / len(sts)
     for st in sts:
@@ -780,13 +1087,14 @@ for w in D["walks"]:
         paras(frame(c, 0.02, MSO_ANCHOR.MIDDLE), [[(str(st["n"]), {"size": 9, "bold": True, "color": ACTC[st["actor"]]})],
                                                   [(st["short"], {"size": 10 if len(st["short"]) < 6 else 9, "bold": True, "color": T.TEXT_1})]],
               align=PP_ALIGN.CENTER, spacing=0.95)
+        link_shape(c, ("conn", w["key"], st["n"]))
         if st["n"] > 1:
             arrow(s, x - gap - 0.005, y + 0.75, x + 0.005, y + 0.75, T.ACCENT_5, 1)
         tags = list(dict.fromkeys(doc_tag(r[0]) for r in st["reads"]))
         if tags:
             text(s, x, y + 1.18, bw, 0.5, [[("、".join(tags), {"size": 7.5, "color": T.ACCENT_4})]], align=PP_ALIGN.CENTER, margin=0, check=False)
     y += 1.9
-text(s, 0.4, 7.05, 12.5, 0.3, [[("框的顏色：藍＝程式、橘＝AI、灰＝系統、紅＝你。框下的紫字：那一站讀的文件。路線一、二在第 2 站之後分開（下一張）。",
+text(s, 0.4, 7.05, 12.5, 0.3, [[("框的顏色：藍＝程式、橘＝AI、灰＝系統、紅＝你。框下的紫字：那一站讀的文件。點一站跳到那一站。路線一、二在第 2 站之後分開（下一張）。",
                                 {"size": 9, "color": T.TEXT_2})]], margin=0, check=False)
 
 s = content("在哪裡分岔、看什麼決定")
@@ -799,7 +1107,7 @@ rows = [["在哪裡", "看什麼（程式判斷）", "怎麼走"],
         ["領域 session 每一輪", "AI 寫的 state：domains／skill／report；程式核對它選的、填的、回報的", "照 state 走；核對沒過就交回同一段對話、請它改"],
         ["技能跑出來的原文太長", "超過門檻", "切段交給提煉的 AI 整理重點，領域 session 收到的是整理過的（路線二第 6 站）"],
         ["主 session 寫的 action", "null、用技能、或「交辦」；交辦的每一項要是你的原話", "交辦：開領域 session；做完把報告接回主 session（入口 A）"]]
-table(s, 0.4, 1.3, 12.5, rows, [2.6, 5.3, 4.6], size=10, h_row=0.6)
+table(s, 0.4, 1.3, 12.5, rows, [2.6, 5.3, 4.6], size=10, h_row=0.6, wk=None)
 
 s = content("一次叫 AI：送出去的是什麼")
 text(s, 0.4, 1.3, 6.2, 0.4, [[("每一次都是程式叫 ollama.chat，送四樣東西", {"size": 14, "bold": True})]], check=False)
@@ -827,7 +1135,7 @@ text(s, 6.9, 4.25, 6.0, 2.6, [[("一段對話（session）", {"size": 12, "bold"
 
 s = content("AI 回的格式：每一格都有去處")
 ex = next(st for st in WALKS["C1"]["stations"] if st["n"] == 3)
-text(s, 0.4, 1.2, 5.3, 0.35, [[("例：路線一第 3 站（核對手冊）AI 回的 JSON", {"size": 12, "bold": True})]], margin=0.02, check=False)
+text(s, 0.4, 1.2, 5.3, 0.35, [linked("例：路線一第 3 站（核對手冊）AI 回的 JSON", None, {"size": 12, "bold": True})], margin=0.02, check=False)
 jx, jy, jw = 0.4, 1.6, 5.3
 rect(s, jx, jy, jw, 0.45 + 0.5 * len(ex["keys"]), T.ACCENT_2, 0.92)
 text(s, jx + 0.1, jy + 0.05, 1.0, 0.3, [[("{", {"size": 12, "bold": True})]], margin=0, check=False)
@@ -873,11 +1181,12 @@ rows = [["回覆格式（agent_core/schemas.py）", "在哪幾站", "格子", "�
         ["TOOL_SUMMARY_MERGE_SCHEMA（提煉的整合）", "路線二第 6 站", "answer、not_covered、suggested_questions、related_records、index_hint",
          "answer：核對回答的字在原文裡"],
         ["agent_reply_schema（主 session）", "入口 A 第 2、11 站", "thought、reply、action（有交辦的報告時多 answers）", "action：交辦；answers：照項目排給你"]]
-table(s, 0.4, 1.25, 12.5, rows, [3.6, 3.1, 3.2, 2.6], size=9.5, h_row=0.6)
+table(s, 0.4, 1.25, 12.5, rows, [3.6, 3.1, 3.2, 2.6], size=9.5, h_row=0.6, wk=None)
 text(s, 0.4, 6.85, 12.5, 0.4, [[("每一個 AI 的站後面那一張「AI 回的每一格」，照這一次寫的值逐格說明；格式規定是程式從 schema 產生的，不是手寫的。",
                                  {"size": 9.5, "color": T.TEXT_2})]], margin=0, check=False)
 
 s = content("文件（不是程式）：誰、在哪一站讀")
+TARGET[("docs",)] = s
 rows = [["文件", "寫的是什麼", "在哪一站被讀"]] + [[d[0], d[1], d[2]] for d in D["docs"]]
 table(s, 0.4, 1.25, 12.5, rows, [4.3, 4.4, 3.8], size=9, h_row=0.36)
 
@@ -906,12 +1215,13 @@ def doc_box(s, x, y, w, h, title, src, lines, color_of=None, size=8.5):
 def flow_box(s, x, y, w, h, who, head, body, size=9.5):
     """圖裡的一格：who 決定顏色（程式、AI、人、—、文件、資料）。"""
     col = {"文件": T.ACCENT_4, "資料": T.TEXT_2}.get(who) or WHOC[who]
-    items = [[(head, {"size": size + 1, "bold": True, "color": col})]] + [[(b, {"size": size})] for b in body]
+    items = [[(head, {"size": size + 1, "bold": True, "color": col})]] + [linked(b, None, {"size": size}) for b in body]
     return text(s, x, y, w, h, items, fill=col, tint=0.88 if who != "資料" else 0.93, after=2, name=head)
 
 
 # 0. 推來那一刻，系統給了哪兩樣
 s = content("推來那一刻，系統給了哪兩樣：事件與快照")
+text(s, 0.4, 0.2, 12.5, 0.28, [linked("對應：路線一第 1 站、路線二第 1 站（推來）——點了跳到那一站", None, {"size": 9, "color": T.TEXT_2})], margin=0, check=False)
 flow_box(s, 0.4, 1.25, 6.1, 2.45, "程式", "① 推來的事件（調度系統記的紀錄）", [
     "調度系統的每個程式把發生的事記成一行事件（rosout.log 裡 <程式>.event 的那幾行，例：" + M["push_line"].split("：", 1)[-1][:60] + "…）",
     "推的那一邊照觸發表挑出要推的那一行，整理好推給 agent：推來的那一行、要查的一句、已知（照原文、附 檔名:行號）、附上的其他紀錄",
@@ -965,6 +1275,9 @@ if os.path.exists(TOPO):
 
 # 3. 畫給 AI 看的那一份怎麼來的：地圖檔＋快照（三欄）
 s = content("給 AI 看的那一份怎麼來的：地圖檔＋快照")
+TARGET[("map3",)] = s
+text(s, 0.4, 0.2, 12.5, 0.28, [linked("用在：路線一第 5 站（工作單）、路線二第 3 站（列猜測）、路線二第 5 站、路線二第 9 站（工作單）——點了跳到那一站", None,
+                                      {"size": 9, "color": T.TEXT_2})], margin=0, check=False)
 cols = ((0.4, 3.8), (4.7, 3.6), (8.8, 3.8))
 y0, bh, sz = 1.25, 3.05, 8.5
 
@@ -1035,6 +1348,7 @@ text(s, 6.8, 5.75, 6.15, 1.45,
 
 # 5. 實例一：列猜測
 s = content("實例一：AI 看了地圖寫猜測（路線二第 3～5 站）")
+text(s, 0.4, 0.2, 12.5, 0.28, [linked("對應：路線二第 3 站（列猜測）→ 第 4 站（程式先查）→ 第 5 站（查證）", "D2", {"size": 9, "color": T.TEXT_2})], margin=0, check=False)
 kinds = M["events_kinds"]
 targets = [g[1] for g in M["guesses"] if g[2] == "事件"]
 runs = []
@@ -1064,6 +1378,7 @@ text(s, 0.4, 6.85, 12.5, 0.4, [[("地圖沒有替 AI 決定猜什麼；它讓 AI
 
 # 6. 往下一層：程式才照「關係」一筆一筆連（例：robot_id → 車）
 s = content("往下一層：程式才照「關係」一筆一筆連")
+text(s, 0.4, 0.2, 12.5, 0.28, [linked("對應：路線二第 7 站（程式照地圖列下一站）、路線二第 8 站（AI 選一站）", None, {"size": 9, "color": T.TEXT_2})], margin=0, check=False)
 dm_ = M["demo"]
 flow_box(s, 0.4, 1.25, 3.6, 1.35, "文件", "地圖〈工作項〉那一節寫的", ["- 資料：items（資源快照的那一份清單）", "- 關係：robot_id → 車；station → 站"])
 flow_box(s, 0.4, 2.95, 3.6, 1.9, "資料", "推來那一刻的快照：items 的一筆", [f"{k}＝{v}" for k, v in dm_["item"].items()], size=9)
@@ -1091,6 +1406,8 @@ text(s, 0.4, 5.3, 12.5, 1.85,
 
 # 7. 實例二：往下一層
 s = content("實例二：程式照地圖往下一層（路線二第 7～9 站）")
+text(s, 0.4, 0.2, 12.5, 0.28, [linked("對應：路線二第 5 站（查證成立的回答）→ 第 7 站（程式列下一站）→ 第 8 站（AI 選）→ 第 9 站（再交辦）", "D2",
+                                      {"size": 9, "color": T.TEXT_2})], margin=0, check=False)
 text(s, 0.4, 1.2, 12.5, 0.3, [[("① 第 5 站查證成立的回答引用的行（answers 第 1 項的 refs）", {"size": 11, "bold": True, "color": T.ACCENT_2})]], margin=0.02, check=False)
 doc_box(s, 0.4, 1.5, 12.5, 0.85, "引用的行", "第 8 站 user 的「引用的行」", M["cited"], lambda ln: T.TEXT_1, size=8.5)
 text(s, 0.4, 2.5, 6.1, 0.3, [[("② 程式照地圖認（datamap._mentions）", {"size": 11, "bold": True, "color": T.ACCENT_1})]], margin=0.02, check=False)
@@ -1119,17 +1436,19 @@ arrow(s, 6.5, 6.1, 6.8, 6.1, T.ACCENT_2, 2)
 for key, label in (("C1", "路線一"), ("D2", "路線二"), ("A", "入口 A")):
     w = WALKS[key]
     section_mark(w["title"])
-    divider(w["title"], [w["case"], w["sub"], "紀錄：" + w["run"]])
+    TARGET[("walk", key)] = divider(w["title"], [w["case"], w["sub"], "紀錄：" + w["run"]])
     s = content(f"{w['title']}：每一站一覽")
     minimap(s, w, 0)
     rows = [["站", "誰", "做什麼", "誰叫它（程式）", "讀的文件", "交給下一站"]]
     for st in w["stations"]:
         rows.append([st["n"], ACTN[st["actor"]], st["name"], st["calls"][0][0] if st["calls"] else "—",
                      "、".join(dict.fromkeys(doc_tag(r[0]) for r in st["reads"])) or "—", trunc(st["out"], 46)])
-    table(s, 0.4, 1.2, 12.5, rows, [0.45, 0.95, 2.6, 3.0, 1.6, 3.9], size=8.5, h_row=0.42)
+    table(s, 0.4, 1.2, 12.5, rows, [0.45, 0.95, 2.6, 3.0, 1.6, 3.9], size=8.5, h_row=0.42, wk=key)
+    lineage_slide(w)
     cols = [m for m in D["matrix"] if m[0].startswith(label)]
     keys = list(dict.fromkeys(k for m in cols for k in m[2]))
     s = content(f"{w['title']}：每一次叫 AI 送出去的（字數）")
+    minimap(s, w, 0)
     rows = [["送出去的"] + [f"{m[0].replace(label, '').strip()}\n{m[1]}" for m in cols]]
     fills = {}
     for i, k in enumerate(keys, 1):
@@ -1146,6 +1465,7 @@ for key, label in (("C1", "路線一"), ("D2", "路線二"), ("A", "入口 A")):
     text(s, 0.4, 7.0, 12.5, 0.3, [[("一欄是一次叫 AI；格子越深字越多。領域 session、主 session 是同一段對話一輪一輪疊上去，所以越後面越長。", {"size": 9, "color": T.TEXT_2})]],
          margin=0, check=False)
     for st in w["stations"]:
+        conn_slide(w, st)
         station_slide(w, st)
 
 # ---------------------------------------------------------------- 附錄
@@ -1169,6 +1489,7 @@ text(s, 0.4, 1.3, 12.5, 5.6, [[("docs/流程剪報/README.md 寫了完整的步�
                               [("3. build_deck.py：排成這份簡報", {"size": 11})],
                               [("換別次的紀錄：改 deck_data.py 上面的 RC、RD、RA。", {"size": 11})]], after=8)
 
+resolve_links()
 prs.save(OUT)
 
 

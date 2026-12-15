@@ -3,7 +3,7 @@
 
 AI 收到的全文照 prompts/ 的範本拆開：範本的字、程式填的值各一段，填的值再標從哪裡來（推來的、手冊、地圖、程式查的、AI 前一站寫的…）。
 拆不回原文（範本改了、紀錄是別的版本的程式）就停下來，寫明是哪一則、從哪裡開始對不上。前面一站已經完整列過、一字不差的一大段，
-後面只寫「跟第幾站一字不差」（程式比對過才省略）。
+後面只寫「跟第幾站一字不差」（程式比對過才省略）。每一站另外算「從哪裡來、接到哪裡」（src、dst：簡報把整份串起來用；connect）。
 
 用法（專案的 Python；做法見同一個資料夾的 README.md）：
     ~/aiagent_venv_env/.venv/bin/python -B docs/流程剪報/deck_data.py <輸出的 JSON>
@@ -1626,6 +1626,218 @@ WALKS = [
      "sub": f"用現在的程式重跑（capture.py）、gemma4:26b：{qa['wall_seconds']} 秒、叫 AI {len(mc)} 次（主 session 2、領域 session {len(mc) - 2}）",
      "run": rel(RA), "stations": A_STATIONS},
 ]
+
+# ================================================================ 每一站：從哪裡來、接到哪裡（簡報用它把整份串起來）
+# 接到哪裡：AI 的站照「AI 回的每一格」寫的去處（keys 的 to），程式的站照「交給下一站」（out）；從哪裡來：AI 的站照全文每一段的出處標籤，
+# 程式的站照前面誰交給它。兩邊互相補齊（A 交給 B，B 的「從哪裡來」就有 A）。標籤認不出從哪裡來就停下來（FROM_LABEL 補一條）。
+WALK_KEY = {"路線一": "C1", "路線二": "D2", "入口 A": "A"}
+WALK_NAME = {v: k for k, v in WALK_KEY.items()}
+REF_RX = re.compile(r"(路線一|路線二|入口 A ?)?第 ([0-9]+)(?:([～、])([0-9]+))? 站")
+FROM_LABEL = [   # 全文裡一段的標籤（開頭）→ 從哪裡來：照站名找的那一站，或一種；「第 N 站 AI 寫的…」照數字
+    (("推來的那一行", "要查的那一句", "推來的已知", "附上的", "事件的意思", "對象的其他紀錄"), "推來"),
+    (("你問的原話",), "你問"),
+    (("手冊照〈查法表〉", "手冊寫的原因", "手冊建議的做法"), "翻手冊"),
+    (("程式照 AI 寫的 check",), "先查"),
+    (("下一站（datamap.stops",), "程式列下一站"),
+    (("往下一層 AI 寫的 pick",), "AI 選"),
+    (("執行結果",), "執行"),
+    (("那一段原文", "程式交回", "交辦的報告"), "上一站"),
+    (("AI 上一輪寫的", "上一輪的動作", "AI 回的（"), "上一輪"),
+    (("資料地圖",), "地圖"),
+    (("領域清單", "技能索引", "有骨架的技能", "工具（", "參數（", "長期記憶", "領域的名稱"), "文件"),
+    (("程式填的", "程式接的字", "第幾個猜測"), "程式"),
+]
+DOC_TAGS = (("prompts/Memory.md", "長期記憶"), ("長期記憶", "長期記憶"), ("skills_system/handbooks", "手冊"), ("skills_system/maps", "地圖檔"),
+            ("skills_system/tools", "工具說明"), ("工具（", "工具說明"), ("skills_system/SKILLS.md", "技能索引"), ("技能索引", "技能索引"),
+            ("領域清單", "領域清單"), ("領域的名稱", "領域清單"), ("skills_system/", "技能說明"), ("有骨架的技能", "技能說明"), ("參數（", "技能說明"),
+            ("evals/incidents/triggers.json", "觸發表"), ("evals/incidents/events.json", "事件目錄"))
+KIND_HEAD = {"地圖": "資料地圖（程式照地圖檔＋那一刻的快照畫的）", "文件": "文件",
+             "紀錄": "這一件的紀錄資料夾（log、那一刻的快照）", "提示檔": "提示檔（prompts/：人寫的規則與標題）",
+             "程式": "程式自己填的（上限、編號、接的字、目前狀態）", "同一站": "這一段對話前面幾輪（同一站）"}
+KIND_ORDER = ["站", "一樣", "同一站", "地圖", "紀錄", "文件", "提示檔", "程式"]
+
+
+def first_ref(text, walk_key):
+    """字裡第一個提到的站 → (路線, 第幾站, 到第幾站, match)；「第 4、5 站」到第幾站寫成 -5（兩站，不是一段）；沒有 → None。"""
+    m = REF_RX.search(text)
+    if not m:
+        return None
+    a = int(m.group(2))
+    b = a if not m.group(3) else int(m.group(4)) if m.group(3) == "～" else -int(m.group(4))
+    return (WALK_KEY[m.group(1).strip()] if m.group(1) else walk_key), a, b, m
+
+
+def st_name(walk_key, n):
+    return next(s["name"] for w in WALKS if w["key"] == walk_key for s in w["stations"] if s["n"] == n)
+
+
+def by_name(wk, test, before=None):
+    """這一條路名稱合 test 的站；before：第幾站之前最近的那一個。"""
+    sts = [s["n"] for w in WALKS if w["key"] == wk for s in w["stations"] if test(s["name"]) and (before is None or s["n"] < before)]
+    return (sts[-1] if before else sts[0]) if sts else None
+
+
+def to_key(frag, wk, st, last):
+    """「接到哪裡」的一段 → (去處, 說明)：去處是 (路線, 站, 到第幾站)、「人」或「不用」。"""
+    got = first_ref(frag, wk)
+    if got:
+        w, a, b, m = got
+        desc = (frag[:m.start()] + frag[m.end():]).replace("（）", "").strip(" ：:→")
+        return ([(w, a, a), (w, -b, -b)] if b < 0 else [(w, a, b)]), desc
+    if frag in ("—", ""):
+        return "不用", ""
+    if frag == "你" or frag.startswith(("回覆給值班的人", "你看到的回覆")):
+        return "人", "" if frag == "你" else frag
+    if frag.startswith("同一站"):
+        return (wk, st["n"], st["n"]), frag[3:].strip(" ：:")
+    if "回覆" in frag:
+        return (wk, last, last), frag
+    if frag.startswith("提煉"):            # 「提煉」＝提煉的那一站（路線二第 6 站，前一格寫過）
+        got = [(w["key"], s["n"]) for w in WALKS for s in w["stations"] if "提煉" in s["name"]]
+        if len(got) == 1:
+            return (got[0][0], got[0][1], got[0][1]), frag
+    if re.search(r"[\w-]+\.(md|json|jsonl)", frag):
+        return "存檔", frag
+    raise SystemExit(f"{WALK_NAME[wk]}第 {st['n']} 站：「{frag}」看不出接到哪一站（keys 的 to 或 out 要寫「第 N 站」）")
+
+
+def dst_of(w, st):
+    groups = {}
+    rows = (st.get("keys") or []) + ((st.get("keys_more") or {}).get("rows") or [])
+    last = w["stations"][-1]["n"]
+    for r in rows or [{"path": "", "value": "", "to": st["out"]}]:
+        for frag in [f.strip() for f in (r["to"].split("；") if rows else [r["to"]]) if f.strip()]:
+            keys, desc = to_key(frag, w["key"], st, last)
+            for key in (keys if isinstance(keys, list) else [keys]):
+                groups.setdefault(key, []).append([r["path"], r["value"], desc])
+    return groups
+
+
+def origin(w, st, label, dsts):
+    """全文一段的標籤 → 從哪裡來（("站", 路線, 第幾站) 或 (種類,)）。"""
+    m = re.match(r"第 (\d+) 站", label)
+    if m:
+        return ("站", w["key"], int(m.group(1)))
+    kind = next((k for heads, k in FROM_LABEL if label.startswith(heads)), None)
+    if kind is None:
+        raise SystemExit(f"{WALK_NAME[w['key']]}第 {st['n']} 站：不知道「{label}」從哪裡來（deck_data.py 的 FROM_LABEL 補一條）")
+    wk, n = w["key"], st["n"]
+    tests = {"推來": lambda s: s == "推來", "你問": lambda s: s == "你問", "翻手冊": lambda s: s.startswith("翻手冊"),
+             "先查": lambda s: "先查" in s, "程式列下一站": lambda s: "程式列下一站" in s, "AI 選": lambda s: "AI 選" in s}
+    if kind in tests:
+        got = by_name(wk, tests[kind])
+    elif kind == "執行":          # 前面最近的「執行」；沒有（整段領域 session 是一站）→ 照「接到哪裡」說執行結果交給這一站的
+        got = by_name(wk, lambda s: s == "執行", before=n) or next(
+            (s for s, gs in dsts[wk].items() for k, items in gs.items() if k != "人" and k != "不用" and k[1] == n and s != n
+             and any("執行結果" in it[2] for it in items)), None)
+    elif kind == "上一站":
+        got = n - 1
+    elif kind == "上一輪":        # 同一段對話：最後一次「整段再送」的那一站；這一站自己就是整段對話的 → 同一站
+        mine = [first_ref(x["ref"], wk) for x in st["ai"]["input"] if "ref" in x]
+        mine = [r[1] for r in mine if r[0] == wk]
+        return ("站", wk, mine[-1]) if mine else ("同一站",)
+    else:
+        return (kind,)
+    if got is None:
+        raise SystemExit(f"{WALK_NAME[wk]}第 {n} 站：「{label}」要從「{kind}」那一站來，這一條路沒有")
+    return ("站", wk, got)
+
+
+def short_label(label):
+    """標籤去掉括號裡的出處；「第 N 站 AI 寫的…」去掉站號（框的標題已經寫了）。"""
+    return re.sub(r"^第 \d+ 站 ", "", re.sub(r"（[^（）]*）$", "", label)) if label.startswith("第 ") else label.split("（")[0]
+
+
+def connect():
+    dsts = {w["key"]: {st["n"]: dst_of(w, st) for st in w["stations"]} for w in WALKS}
+    srcs = {}
+    for w in WALKS:
+        for st in w["stations"]:
+            groups = collections.OrderedDict()
+
+            def add(key, label, n):
+                groups.setdefault(key, collections.OrderedDict())
+                groups[key][label] = groups[key].get(label, 0) + n
+            if st.get("ai"):
+                for x in st["ai"]["input"]:
+                    if "ref" in x:
+                        rw, a, _, _ = first_ref(x["ref"], w["key"])
+                        if rw == w["key"]:
+                            add(("站", rw, a), "那一站送出的幾則（同一段對話，整段再送）", x["n"])
+                        else:            # 別條路列過、一字不差的（同一份 system、技能清單…）：合成一格
+                            add(("一樣", rw), f"第 {a} 站的 {x['role']}", x["n"])
+                        continue
+                    if "segs" not in x:      # 一段對話中間的每一輪（一輪一列的表）：這一站自己的
+                        add(("同一站",), "中間每一輪（AI 回的與程式接著給的）", x["n"])
+                        continue
+                    for sg in x["segs"]:
+                        key = ("提示檔",) if sg["c"] == "tpl" else origin(w, st, sg["l"], dsts)
+                        add(key, sg["l"], sg.get("n") or len(sg["t"]))
+                if st["ai"].get("tail"):
+                    add(("程式",), "目前狀態（每次送出時接在最後）", st["ai"]["tail"]["n"])
+            else:
+                for r in st["reads"]:
+                    for path in r[0].split("、"):
+                        add(("紀錄",) if path.startswith("evals/results") else ("提示檔",) if path.startswith("prompts/") else ("文件",), path, 0)
+            srcs[(w["key"], st["n"])] = groups
+    # 互相補齊：A 交給 B（剛好第 B 站），B 的從哪裡來要有 A；B 從 A 來，A 的接到哪裡要有 B
+    for w in WALKS:
+        for n, gs in dsts[w["key"]].items():
+            for key, items in gs.items():
+                if isinstance(key, tuple) and key[0] == w["key"] and key[1] == key[2] and key[1] != n:
+                    got = srcs[(w["key"], key[1])]
+                    if ("站", w["key"], n) not in got:
+                        got[("站", w["key"], n)] = collections.OrderedDict(
+                            (f"{p}「{trunc_(v, 24)}」" if p else (d or "交給下一站的"), 0) for p, v, d in items)
+    for (wk, n), gs in srcs.items():
+        for key, labels in gs.items():
+            if key[0] == "站" and key[2] != n:
+                got = dsts[wk][key[2]]
+                if not any(isinstance(k, tuple) and k[0] == wk and k[1] <= n <= k[2] for k in got):
+                    got[(wk, n, n)] = [["", "", "、".join(short_label(x) for x in labels)]]
+    for w in WALKS:
+        for st in w["stations"]:
+            gs = srcs[(w["key"], st["n"])]
+            out = []
+            for key in sorted(gs, key=lambda k: (KIND_ORDER.index(k[0]), k[1:] if k[0] in ("站", "一樣") else ())):
+                if key[0] == "站":
+                    head = f"第 {key[2]} 站　{st_name(key[1], key[2])}" if key[2] != st["n"] else KIND_HEAD["同一站"]
+                elif key[0] == "一樣":
+                    nums = list(dict.fromkeys(int(re.match(r"第 (\d+) 站", x).group(1)) for x in gs[key]))
+                    head = f"跟{WALK_NAME[key[1]]}第 {'、'.join(map(str, nums))} 站一字不差的幾則（同一份 system、清單）"
+                    out.append({"from": ["一樣", key[1], nums[0]], "head": head, "items": [[k, v] for k, v in gs[key].items()],
+                                "chars": sum(gs[key].values())})
+                    continue
+                elif key[0] == "文件":
+                    head = "文件（" + "、".join(dict.fromkeys(next((t for pre, t in DOC_TAGS if x.startswith(pre)), "文件") for x in gs[key])) + "）"
+                else:
+                    head = KIND_HEAD[key[0]]
+                out.append({"from": list(key), "head": head, "items": [[short_label(k) if key[0] != "提示檔" else k, v] for k, v in gs[key].items()],
+                            "chars": sum(gs[key].values())})
+            st["src"] = out
+            dd = []
+            for key, items in dsts[w["key"]][st["n"]].items():
+                if key == "人":
+                    head = "你" if w["key"] == "A" else "值班的人"
+                elif key == "存檔":
+                    head = "存檔（之後查得到）"
+                elif key == "不用":
+                    head = "不用（程式不拿；整則留在對話裡）"
+                elif key == (w["key"], st["n"], st["n"]):
+                    head = "同一站的下一步"
+                else:
+                    pre = "" if key[0] == w["key"] else WALK_NAME[key[0]]
+                    head = (f"{pre}第 {key[1]}～{key[2]} 站" if key[2] != key[1] else f"{pre}第 {key[1]} 站　{st_name(key[0], key[1])}")
+                dd.append({"to": list(key) if isinstance(key, tuple) else [key], "head": head, "items": items})
+            st["dst"] = sorted(dd, key=lambda g: (g["to"][0] in ("人", "存檔", "不用"), g["to"][0] == "不用", g["to"][0] != w["key"],
+                                                  g["to"][1:] if len(g["to"]) > 1 else []))
+
+
+def trunc_(s, n):
+    return s if len(s) <= n else s[:n] + "…"
+
+
+connect()
 map_text = read("skills_system/maps/rmf_dispatch.md")
 
 # ================================================================ 資料地圖（知識拓樸）一章：地圖檔、程式怎麼讀、在哪幾站進到 AI 的上下文
