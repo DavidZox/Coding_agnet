@@ -29,7 +29,7 @@ import os
 import time
 
 from . import answers, datamap, domain_session, playbook, prompt_files
-from .config import (BOOK_MATCH, DEEPER_MAX, DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, DOMAIN_STEPS_MAX, DOMAIN_TURNS_MAX,
+from .config import (BOOK_MATCH, CHANGES_LINES, DEEPER_MAX, DIRECTION_TRAIL_CHARS, DIRECTION_TRAIL_LINES, DIRECTIONS_MAX, DOMAIN_STEPS_MAX, DOMAIN_TURNS_MAX,
                      GUESS_CHECK_LINES, GUESS_VERDICTS, GUESSES_MAX, NUM_CTX, OWN_LOG_LINES, OWN_LOGS_MAX, PICKS_MAX, PLAN_JOBS_DIRNAME, PUSHED_FREE,
                      PUSHED_GUESS, UNREAD_FILES_MAX)
 from .jobstore import JobStore
@@ -77,7 +77,7 @@ class PushedMixin:
         "asked": [停下來問過的], "plan": 方向清單（只留猜測時是猜測）的存檔編號, "directions": [{n, question, where, job, found}]（只留猜測時一個猜測一筆：
         question 是猜什麼，另外有 expect、check、target、checked＝程式新查到幾筆（沒有查是 None）、already＝查到、但已經在已知裡的幾筆、
         verdict＝查證的判定（沒寫是 None））,
-        "playbook": 對上的手冊（{titles, settled, steps}；沒有對上的是 None）, "known": 交給 AI 的已知（推來的加上手冊查到的、選的查查到的）,
+        "playbook": 對上的手冊（{titles, settled, steps}；沒有對上的是 None）, "known": 交給 AI 的已知（推來的加上手冊查到的、推來之前改了什麼、選的查查到的）,
         "picks": 選的查（{id, say, reason, found}）, "pick": 選完怎麼走（answer、own；選的查都試過或到上限是 None）, "pick_job": 選的存檔編號,
         "deeper": 往下一層（_deeper 的第一個值；沒有問是 None；往下一層判定成立時 job 是往下一層的那一個）,
         "recheck": 手冊查到原因時的核對（只留猜測打開時；沒有核對是 None）：{job, match, guess（對不上時它認為的原因，否則 None）, verdict, found＝查證成立（回覆的【核對手冊】放它，【原因】照手冊）}}。"""
@@ -88,6 +88,13 @@ class PushedMixin:
         book = playbook.run(push, self.current_cwd, self.base_path)
         if book:      # 手冊查到的照原文加進已知（程式查的事實），其他附上的拿掉重複的行
             push = dict(push, known=push["known"] + book["lines"], facts=book["facts"])
+        # 推來之前改了什麼（框架討論紀錄第 4 節〈f4 量完之後〉）：從推來的那一行出發，照資料地圖的「影響」找管這種事件的節，推來那一刻之前的紀錄與
+        # 設定頁現在的值，程式先查、放進已知（核對手冊、列猜測、查證都看得到）；附上的紀錄拿掉重複的行
+        changed = datamap.changes(self.base_path, self.current_cwd, push, CHANGES_LINES)
+        if changed:
+            heads = {x.split("　")[0] for x in changed if "　" in x}
+            push = dict(push, known=push["known"] + changed,
+                        facts="\n".join(ln for ln in push["facts"].split("\n") if ln.split("　")[0] not in heads))
         looks = [o for o in (book or {}).get("options", []) if o["kind"] == "查（固定）"]
         chose = self._pick(push, book, looks) if looks else {"push": push, "tried": [], "choice": None, "job": None}
         push = chose["push"]

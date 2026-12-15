@@ -2163,7 +2163,7 @@ def main():
             # 資料地圖第 2 步（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：往下一層的下一站——查證成立的回答引用的行提到的對象照地圖的關係認
             # （事件的欄位、程式查的資源快照那一行的欄位；工具讀到的原文也認），每一個對象列地圖連到的地方：自己的紀錄（推來那一刻之前的最後幾行）、
             # 快照清單裡那一筆；已知、附上的、引用過的行不再列，查不到新行的不列，最多 limit 個；沒有地圖是空的
-            # （管這種事件的節例外：給過的行照樣列、寫出是哪幾行，全部是引用過的行才不列——見最後一段）
+            # （管這種事件的節不列：推來之前改了什麼一開始就放進已知——見最後一段、t_datamap_changes）
             from agent_core import datamap
             base = os.path.join(tmp, "stop_base")
             os.makedirs(os.path.join(base, "maps"), exist_ok=True)
@@ -2195,39 +2195,72 @@ def main():
             snap = ['resources.json:9　stations：station_id=p1 occupants=["amr_08"]']
             assert [s["say"] for s in datamap.stops(base, d, push, snap, set(), 15, 4)] == [got[2]["say"], got[3]["say"]], "快照那一行照清單的關係認"
             assert datamap.stops(base, d, push, ["robot_amr_07.log:1　等待放行"], set(), 15, 4) == [], "不是事件、也不是快照的行：沒有對象"
-            # 變更與設定：引用的行是「影響」寫到的那一種事件，那一節（指定代碼的事件）推來之前的最後幾行列成下一站；推來之後的不算、沒有就不列
+            # 變更與設定：管這種事件的節（「影響」寫到引用的那一種事件）不再列成下一站——推來之前改了什麼一開始就放進已知（datamap.changes；
+            # 框架討論紀錄第 4 節〈f4 量完之後〉的減法；以前先列管它的節、跟對象的站輪流列）；下一站只有對象自己的紀錄與快照那一筆
             with open(os.path.join(base, "maps", "t.md"), "a", encoding="utf-8") as f:
-                f.write("\n## 設定\n- 是什麼：系統的參數\n- 查法：看紀錄\n- 資料：事件 X_SET\n- 種類：changes\n- 影響：X_STOP\n")
-            stop_line = ["rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"]
-            assert [s["say"] for s in datamap.stops(base, d, push, stop_line, set(), 15, 4)
-                    if s["say"].startswith("設定")] == [], "推來之前沒有改過：不列"
-            with open(os.path.join(d, "rosout.log"), "a", encoding="utf-8") as f:
-                f.write("[INFO] [99.000000000] [x.event]: X_SET changes=a:1\n[INFO] [109.000000000] [x.event]: X_SET changes=b:2\n")
-            got = [s for s in datamap.stops(base, d, push, stop_line, set(), 15, 4) if s["say"].startswith("設定")]
-            assert [(s["say"], s["found"]) for s in got] == [("設定（推來那一刻之前的最後 1 筆紀錄）", 1)] and "X_SET changes=a:1" in got[0]["lines"][1], got
-            assert [s["say"] for s in datamap.stops(base, d, push, stop_line, set(), 15, 1)] == [got[0]["say"]], "管這種事件的節先列"
-            # 管它的節與對象的站輪流列（一行提到的對象可能很多、每個對象好幾站，管它的節也可能好幾節：兩種都排得進最多 limit 個）；
-            # log 裡含某些字的那一節（只記在車自己的 log 的變更）也一樣，找的是資料夾裡每一份 log
-            with open(os.path.join(base, "maps", "t.md"), "a", encoding="utf-8") as f:
-                f.write("\n## 重啟\n- 是什麼：服務重新啟動\n- 查法：看紀錄\n- 資料：事件 X_RESTART\n- 影響：X_STOP\n"
+                f.write("\n## 設定\n- 是什麼：系統的參數\n- 查法：看紀錄\n- 資料：事件 X_SET\n- 種類：changes\n- 影響：X_STOP\n"
                         "\n## 車上的圖\n- 是什麼：車自己載入的圖\n- 查法：看車的 log\n- 資料：log 裡含「map_v」的那幾行\n- 影響：X_STOP\n")
             with open(os.path.join(d, "rosout.log"), "a", encoding="utf-8") as f:
-                f.write("[INFO] [100.000000000] [x.event]: X_RESTART node=a\n")
+                f.write("[INFO] [99.000000000] [x.event]: X_SET changes=a:1\n")
             with open(os.path.join(d, "robot_amr_09.log"), "w", encoding="utf-8") as f:
                 f.write("[INFO] [98.000000000] [GP]: map_v 8\n")
-            mixed = datamap.stops(base, d, push, stop_line, set(), 15, 5)
-            assert [s["say"] for s in mixed] == ["設定（推來那一刻之前的最後 1 筆紀錄）", "amr_07 自己的紀錄（robot_amr_07.log，推來那一刻之前的最後 1 行）",
-                                                 "重啟（推來那一刻之前的最後 1 筆紀錄）", "amr_07 在推來那一刻的資源監控快照的 robots（車）",
-                                                 "車上的圖（推來那一刻之前的最後 1 筆紀錄）"], [s["say"] for s in mixed]
-            assert mixed[4]["lines"][1].startswith("robot_amr_09.log:1　") and "map_v 8" in mixed[4]["lines"][1], mixed[4]
-            assert [s["say"] for s in datamap.stops(base, d, push, stop_line, set(), 15, 3)] == [s["say"] for s in mixed[:3]], "最多 limit 個，兩種都排得進"
-            # 管這種事件的節：已知、附上的紀錄裡已經有的行照樣列（不然那一節最要緊的一行可能被拿掉，只剩不相關的——設計筆記 2.207），
-            # say 寫出是哪幾行；那一節的行全部是查證成立的回答引用過的，才不列
-            shown = [s for s in datamap.stops(base, d, push, stop_line, {"robot_amr_09.log:1"}, 15, 5) if s["say"].startswith("車上的圖")]
-            assert [(s["say"], s["found"]) for s in shown] == [("車上的圖（推來那一刻之前的最後 1 筆紀錄，其中 robot_amr_09.log:1 前面已經給過）", 1)] \
-                and "map_v 8" in shown[0]["lines"][1], shown
-            used = stop_line + ["robot_amr_09.log:1　98.000 [INFO] GP：map_v 8"]
-            assert not [s for s in datamap.stops(base, d, push, used, set(), 15, 5) if s["say"].startswith("車上的圖")], "全部是引用過的行：不列"
+            stop_line = ["rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"]
+            only = datamap.stops(base, d, push, stop_line, set(), 15, 5)
+            assert [s["say"] for s in only] == ["amr_07 自己的紀錄（robot_amr_07.log，推來那一刻之前的最後 1 行）", "amr_07 在推來那一刻的資源監控快照的 robots（車）"], \
+                ("管這種事件的節不列（推來之前改了什麼已經在已知），只列對象", [s["say"] for s in only])
+
+        def t_datamap_changes():
+            # 推來之前改了什麼（框架討論紀錄第 4 節〈f4 量完之後〉，2026-12-15 定案）：從推來的那一行出發，地圖「影響」寫著那一種事件的節，推來那一刻之前
+            # 每一節最後幾筆紀錄（整頁存檔只列跟前一次存檔不一樣的；沒有前一次列推來那種事件的程式的參數；只有一個的照原文）、查法寫著設定頁、資料夾裡有那一份的
+            # 列現在的值（參數頁列那個程式的參數、開關頁列開著的開關與數字），推來之前沒有紀錄的節寫一行；已經在已知的不再列；推來之後的不算；
+            # 沒有地圖、推來的不歸任何一節管、沒有資料夾是空的。推來那一刻＝已知裡跟推來的那一行一樣、時間也對得上的那一行（以前取已知的第一行）
+            from agent_core import datamap, playbook
+            base = os.path.join(tmp, "chg_base")
+            os.makedirs(os.path.join(base, "maps"), exist_ok=True)
+            d = os.path.join(tmp, "chg_logs")
+            shutil.copytree(pb_logs(), d, dirs_exist_ok=True)
+            push = {"event": "08:01:47 x.event：X_STOP robot=amr_07 reason=wait",
+                    "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait",
+                              "rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"]}
+            assert playbook.trigger_time(push, playbook.read_logs(d)) == 107.0, "已知裡同一個訊息有兩行：取時間對得上的那一行（以前取已知的第一行，105）"
+            assert datamap.changes(base, d, push, 3) == [], "沒有地圖：空的"
+            with open(os.path.join(base, "maps", "t.md"), "w", encoding="utf-8") as f:
+                f.write("## 車\n- 是什麼：一台\n- 查法：問系統\n- 資料：robots\n\n"
+                        "## 參數\n- 是什麼：系統的參數\n- 查法：api_query rmf /api/x_page（現在的值）\n- 資料：事件 X_SET\n- 影響：X_STOP\n\n"
+                        "## 自動\n- 是什麼：自動調度\n- 查法：api_query rmf /api/x_auto\n- 資料：事件 X_AUTO\n- 影響：X_STOP\n\n"
+                        "## 重啟\n- 是什麼：服務重新啟動\n- 查法：看紀錄\n- 資料：事件 X_RESTART\n- 影響：X_STOP\n\n"
+                        "## 名冊\n- 是什麼：有哪幾台\n- 查法：問系統\n- 資料：事件 X_ROSTER\n- 影響：X_NONE\n")
+            with open(os.path.join(d, "rosout.log"), "a", encoding="utf-8") as f:
+                f.write("[INFO] [90.000000000] [web.event]: X_SET changes=x.timeout:3,x.speed:1,y.gap:5\n"        # 第 6 行：第一次整頁存檔
+                        "[INFO] [95.000000000] [web.event]: X_SET changes=x.timeout:0.3,x.speed:1,y.gap:5\n"      # 第 7 行：改了 x.timeout
+                        "[INFO] [96.000000000] [web.event]: X_AUTO actor=admin changes=idle:false\n"              # 第 8 行：一次一個
+                        "[INFO] [97.000000000] [web.event]: X_ROSTER op=upsert\n"                                 # 第 9 行：不歸它管
+                        "[INFO] [108.000000000] [web.event]: X_SET changes=x.timeout:3,x.speed:1,y.gap:5\n")       # 第 10 行：推來之後
+            page = {"sections": [{"key": "x", "groups": [{"params": [{"path": "x.timeout", "value": 0.3, "name": "判成離線的秒數"},
+                                                                     {"path": "y.gap", "value": 5, "name": "間隔"}]}]}]}
+            auto = {"switches": {"idle": False, "confirm": True}, "numbers": {"sec": 60.0}}
+            for fn, data in (("x_page.json", page), ("x_auto.json", auto)):
+                with open(os.path.join(d, fn), "w", encoding="utf-8") as f:
+                    json.dump(data, f, ensure_ascii=False, indent=1)
+            page_at = next(k for k, ln in enumerate(open(os.path.join(d, "x_page.json"), encoding="utf-8").read().split("\n"), 1) if '"x.timeout"' in ln)
+            got = datamap.changes(base, d, push, 3)
+            assert got[0] == "【推來之前改了什麼】X_STOP 照資料地圖的「影響」歸〈參數〉〈自動〉〈重啟〉管；程式查的推來那一刻之前這幾節的紀錄（每一節最後 3 筆）與設定頁現在的值：", got[0]
+            assert got[1].startswith("rosout.log:6　") and got[1].endswith("X_SET changes=x.timeout:3,x.speed:1（整頁存檔 3 個參數，沒有前一次存檔可以比，"
+                                                                             "列推來那種事件的程式（x）的 2 個）"), ("沒有前一次：列 x 的參數", got[1])
+            assert got[2].startswith("rosout.log:7　") and got[2].endswith("X_SET changes=x.timeout:0.3（整頁存檔 3 個參數，跟前一次存檔（rosout.log:6）不一樣的 1 個）"), \
+                ("有前一次：只列改了的", got[2])
+            assert got[3] == f"x_page.json:{page_at}　推來那一刻的設定頁（/api/x_page）x 的參數：x.timeout=0.3（判成離線的秒數）", ("參數頁：那個程式的參數", got[3])
+            assert got[4].startswith("rosout.log:8　") and got[4].endswith("X_AUTO actor=admin changes=idle:false"), ("只有一個的照原文", got[4])
+            assert got[5].startswith("x_auto.json:") and got[5].endswith("推來那一刻的設定頁（/api/x_auto）開著的開關：confirm；數字：sec=60.0"), ("開關頁", got[5])
+            assert got[6:] == ["推來那一刻之前沒有紀錄：〈重啟〉"] and not any("rosout.log:9　" in x or "rosout.log:10　" in x for x in got), \
+                ("不歸它管的、推來之後的不列；沒有紀錄的節寫一行", got[6:])
+            last1 = datamap.changes(base, d, push, 1)
+            assert [x.split("　")[0] for x in last1[1:4]] == ["rosout.log:7", f"x_page.json:{page_at}", "rosout.log:8"] and "跟前一次存檔（rosout.log:6）" in last1[1], \
+                ("每一節最後 last 筆；前一次存檔照樣拿來比", last1)
+            known = dict(push, known=push["known"] + ["rosout.log:8　08:01:36.000 [INFO] web.event：X_AUTO actor=admin changes=idle:false"])
+            assert not any(x.startswith("rosout.log:8　") for x in datamap.changes(base, d, known, 3)[1:]), "已經在已知的不再列"
+            assert datamap.changes(base, d, dict(push, event="08:01:41 x.event：X_YIELD robot=amr_07 other=amr_08 kind=parked"), 3) == [], "推來的不歸任何一節管：空的"
+            assert datamap.changes(base, None, push, 3) == [], "沒有資料夾：空的"
 
         def t_pushed_guess_deeper():
             # 資料地圖第 2 步：往下一層（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉；只留猜測、有地圖時）：查證成立之後，程式照地圖的關係列下一站
@@ -2300,6 +2333,52 @@ def main():
                 ollama.chat = fake
                 res = agent.investigate(later)
                 assert not [c for c in fake.calls if c["role"] == "pick"] and res["deeper"] is None and "【往下一層】" not in res["reply"], res["reply"]
+            finally:
+                pushed_mod.PUSHED_GUESS = False
+                shutil.rmtree(real)
+                shutil.move(aside, real)
+                agent.current_cwd = tmp
+
+        def t_pushed_changes():
+            # 推來之前改了什麼放進已知（框架討論紀錄第 4 節〈f4 量完之後〉）：列猜測、查證的交辦都看得到，回答可以直接引用；附上的紀錄拿掉重複的行；
+            # 沒有地圖照舊
+            from agent_core import pushed as pushed_mod
+            real = os.path.join(tmp, "skills_system", "maps")
+            aside = os.path.join(tmp, "maps_aside_chg")
+            shutil.move(real, aside)
+            os.makedirs(real)
+            with open(os.path.join(real, "zz_chg.md"), "w", encoding="utf-8") as f:
+                f.write(stop_map + "\n## 參數\n- 是什麼：系統的參數\n- 查法：看紀錄\n- 資料：事件 X_SET\n- 影響：X_STOP\n")
+            d = os.path.join(tmp, "chg_push_logs")
+            shutil.copytree(pb_logs(), d, dirs_exist_ok=True)
+            with open(os.path.join(d, "rosout.log"), "a", encoding="utf-8") as f:
+                f.write("[INFO] [99.000000000] [web.event]: X_SET changes=x.wait:0.5\n")       # 第 6 行
+            agent.current_cwd = d
+            later = {"event": "08:01:47 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
+                     "known": ["rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"],
+                     "facts": "【對象的其他紀錄】\nrosout.log:6　08:01:39.000 [INFO] web.event：X_SET changes=x.wait:0.5\nrosout.log:1　08:01:40.000 [INFO] x.event：X_STATE robot=amr_08"}
+            g = {"guess": "等待的秒數被改小", "expect": "X_SET 改了 x.wait", "check": "事件", "target": "X_SET"}
+            session = [ds("domains", domains=["repo_analysis"]), ds("report", answers=[(1, "answered", "x.wait 改成 0.5", ["rosout.log:6"], "成立"),
+                                                                                       (2, "answered", "改回去", [])], reply="成立")]
+            pushed_mod.PUSHED_GUESS = True
+            try:
+                fake = FakeChat(guess=[{"guesses": [g]}], session=list(session))
+                ollama.chat = fake
+                res = agent.investigate(later)
+                user = next(c for c in fake.calls if c["role"] == "guess")["messages"][-1]["content"]
+                assert "【推來之前改了什麼】X_STOP 照資料地圖的「影響」歸〈參數〉管" in user and "web.event：X_SET changes=x.wait:0.5" in user, ("列猜測看得到", user[-900:])
+                assert any(k.startswith("rosout.log:6　") for k in res["known"]), ("放進已知", res["known"])
+                job = res["directions"][0]["job"]
+                question = JobStore(os.path.join(tmp, "logs", "domain_jobs")).load(job)["question"]
+                assert question.count("rosout.log:6　") == 1 and "rosout.log:1　" in question, ("附上的紀錄拿掉重複的行，其他的照舊", question[-900:])
+                assert res["directions"][0]["verdict"] == "成立", ("回答引用推來之前改了什麼的那一行，核對過得了", res["directions"])
+                # 沒有地圖：照舊
+                os.remove(os.path.join(real, "zz_chg.md"))
+                fake = FakeChat(guess=[{"guesses": [g]}], session=list(session))
+                ollama.chat = fake
+                res = agent.investigate(later)
+                user = next(c for c in fake.calls if c["role"] == "guess")["messages"][-1]["content"] if any(c["role"] == "guess" for c in fake.calls) else ""
+                assert "【推來之前改了什麼】" not in user and not any("推來之前改了什麼" in k for k in res["known"]), "沒有地圖：沒有這一段"
             finally:
                 pushed_mod.PUSHED_GUESS = False
                 shutil.rmtree(real)
@@ -3210,9 +3289,12 @@ def main():
                           "查到的加進那一次的已知、只給猜測）、成立就停、都沒成立請值班的人確認；列不出照要查的那一題；手冊查到原因照舊；關掉照舊", t_pushed_guess),
                          ("手冊說錯原因（只留猜測、手冊查到原因時）：先核對查到的行跟手冊的說法對不對得上；對得上照舊；對不上的原因當成猜測去查證，成立：原因照手冊寫、查到的放【核對手冊】（不寫對不上），不成立照手冊並寫一行；關掉不核對", t_pushed_book_check),
                          ("往下一層的下一站：查證成立的回答引用的行提到的對象照地圖的關係認（事件的欄位、快照那一行的欄位、工具讀到的原文也認），列自己的紀錄與快照那一筆；"
-                          "給過的行不再列、沒有新行的不列、最多 limit 個；沒有地圖是空的", t_datamap_stops),
+                          "給過的行不再列、沒有新行的不列、最多 limit 個；管這種事件的節不列（推來之前改了什麼已經在已知）；沒有地圖是空的", t_datamap_stops),
                          ("往下一層（只留猜測、有地圖）：查證成立之後問一次原因還是經過（下一站、這就是原因、自己找），選了下一站查到的行加進已知、再交辦一次；"
                           "每個下一站附上程式先查到的行；成立用往下一層的回答、查不到照查證成立的回答；回覆多【往下一層】；沒有地圖不問", t_pushed_guess_deeper),
+                         ("推來之前改了什麼：從推來的那一行出發，地圖「影響」寫著它的節推來之前的最後幾筆（整頁存檔只列改了的、沒有前一次列那個程式的參數）、"
+                          "設定頁現在的值、沒有紀錄的節寫一行；已知裡有的不再列；推來那一刻取已知裡時間對得上的那一行；沒有地圖、不歸任何一節管是空的", t_datamap_changes),
+                         ("推來之前改了什麼放進已知：列猜測、查證的交辦都看得到、回答可以直接引用；附上的紀錄拿掉重複的行；沒有地圖照舊", t_pushed_changes),
                          ("引用的行：出處只寫整份 #編號時，回答文字裡寫的 檔名:行號 也算（程式讀得到的才算）", t_cited_text),
                          ("照一個查（固定）的選項查：推來的那一刻之前的最後 N 行／筆、已經在已知裡的不重複（寫明幾行）、都沒有寫查過、沒有", t_playbook_look),
                          ("推來的事件的選：手冊有查的選項時程式先試查、只給有新行的（寫明幾行）、AI 一次選一個（編號、可以回答了、自己找）、程式照選項查、"

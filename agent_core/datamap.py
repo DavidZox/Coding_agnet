@@ -6,10 +6,10 @@
 第 2 步（往下一層，stops）：查證成立的回答引用的行提到的對象照地圖的「關係」認，列地圖連到的地方（那個對象自己的紀錄、快照裡那一筆）當下一站。
 變更與設定（框架討論紀錄第 4 節〈補知識拓樸：變更與設定〉）：資料可以是指定的那幾行——指定代碼的事件（「事件 代碼、代碼」，例如改設定、重新啟動的
 紀錄），或 log 裡含某些字的行（「log 裡含「字」、「字」的那幾行」，只記在車自己的 log 的變更）；「影響」寫這一節管哪幾種事件的行為——
-引用的行是那幾種事件時，那一節推來之前的紀錄也列成下一站（給過的行照樣列），給模型看的那一份只列這一次推來之前出現過的那幾種。
+推來的是那幾種事件時，程式一開始就列那一節推來之前的紀錄與設定頁現在的值（changes，放進已知；框架討論紀錄第 4 節〈f4 量完之後〉），
+給模型看的那一份只列這一次推來之前出現過的那幾種。
 """
 import collections
-import itertools
 import json
 import os
 import re
@@ -215,9 +215,8 @@ def _value(v):
 
 
 def _mentions(line, nodes):
-    """引用的一行（檔名:行號　內容）→ [(節的名稱, 值)]：事件的那一行先列「影響」寫著這個代碼的節（值是空的：那一節本身），再照資料是這種事件的節
-    （全部的事件、或指定代碼裡有它）的關係（欄位 → 節）；程式查的資源快照那一行（類別：欄位=值 …）照資料是那份清單的節的關係。
-    欄位是清單、或用逗號接的時候每一個都算；空的、- 不算。"""
+    """引用的一行（檔名:行號　內容）→ [(節的名稱, 值)]：事件的那一行照資料是這種事件的節（全部的事件、或指定代碼裡有它）的關係（欄位 → 節）；
+    程式查的資源快照那一行（類別：欄位=值 …）照資料是那份清單的節的關係。欄位是清單、或用逗號接的時候每一個都算；空的、- 不算。"""
     body = line.partition("　")[2] or line
     code, fields = playbook.event_of(body)
     snap = None if code else _SNAP_ROW.match(body.strip())
@@ -226,7 +225,7 @@ def _mentions(line, nodes):
     rel = [r for n in nodes for r in n["relations"]
            if (code and (n["source"] or {}).get("events") and code in (n["source"].get("codes") or [code]))
            or (snap and (n["source"] or {}).get("list") == snap.group(1))]
-    out = [(n["name"], "") for n in nodes if code and code in n["affects"]]
+    out = []
     for f, name in rel:
         v = fields.get(f)
         for x in v if isinstance(v, list) else str("" if v is None else v).split(","):
@@ -239,10 +238,8 @@ def _mentions(line, nodes):
 def stops(base, folder, push, lines, skip, last, limit):
     """往下一層的下一站（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：lines（查證成立的回答引用的行）提到的對象照地圖的關係認（_mentions），
     每一個對象列地圖連到的地方——有「{那一節} 的 log」的節：那個對象自己的紀錄（推來那一刻之前的最後 last 行）；資料是快照清單的節：快照裡那一筆
-    （最多 last 筆）；「影響」寫著那一行的代碼的節（管這種事件的節）：那一節的那幾行推來那一刻之前的最後 last 筆。管它的節與對象的站輪流列、
-    管它的節先（一行提到的對象可能很多、每個對象好幾站，管它的節也可能好幾節：兩種都排得進）。
-    只列查得到新行的（skip：已知、附上的、引用過的 檔名:行號）；管它的節例外——給過的行照樣列、say 寫出是哪幾行（那一節最要緊的一行可能就在
-    附上的紀錄裡，拿掉了只剩不相關的），那一節的行全部是 lines 引用過的才不列。最多 limit 個 →
+    （最多 last 筆）。管推來那種事件的節（變更與設定）一開始就由 changes 放進已知，這裡不再列（框架討論紀錄第 4 節〈f4 量完之後〉的減法）。
+    只列查得到新行的（skip：已知、附上的、引用過的 檔名:行號），最多 limit 個 →
     [{"id": "N1", "say": 那一站是什麼, "lines": [第一行「【往下一層】say：」、查到的行], "found": 新的行數}]；沒有地圖、沒有資料夾是空的。"""
     maps, _ = load(base)
     nodes = [n for _, ns in maps for n in ns]
@@ -250,31 +247,119 @@ def stops(base, folder, push, lines, skip, last, limit):
         return []
     logs = {(n["source"] or {}).get("log") for n in nodes} - {None}
     lists = {n["name"]: n["source"]["list"] for n in nodes if (n["source"] or {}).get("list")}
-    picks = {n["name"]: n for n in nodes if _picks(n)}
-    before = _before(playbook.read_logs(folder), push) if picks else []
-    cited = {ln.partition("　")[0] for ln in lines}
-    governing, objects, seen = [], [], set()
+    found, seen = [], set()
     for name, value in [m for ln in lines for m in _mentions(ln, nodes)]:
         if (name, value) in seen:
             continue
         seen.add((name, value))
-        if name in picks:
-            got = [x[0] for x in _picked(picks[name], before)][-last:]
-            heads = [f"{r[1]}:{r[2]}" for r in got]
-            if any(h not in cited for h in heads):
-                old = [h for h in heads if h in skip or h in cited]
-                governing.append((f"{name}（推來那一刻之前的最後 {len(got)} 筆紀錄" + (f"，其中 {'、'.join(old)} 前面已經給過" if old else "") + "）",
-                                  [playbook.line_text(r) for r in got]))
-            continue
         if name in logs and value:
             for fn, own in playbook.own_logs(folder, value, push, set(), last, 1):
                 new = [r for r in own if r.split("　")[0] not in skip]
                 if new:
-                    objects.append((f"{value} 自己的紀錄（{fn}，推來那一刻之前的最後 {len(own)} 行）", new))
+                    found.append((f"{value} 自己的紀錄（{fn}，推來那一刻之前的最後 {len(own)} 行）", new))
         if name in lists and value:
             got = playbook.snapshot(folder, [value], None) or {"lines": []}         # 全部對上的項目，再挑那一份清單的
             new = [r for r in got["lines"] if r.partition("　")[2].startswith(lists[name] + "：") and r.split("　")[0] not in skip][:last]
             if new:
-                objects.append((f"{value} 在推來那一刻的資源監控快照的 {lists[name]}（{name}）", new))
-    found = [x for pair in itertools.zip_longest(governing, objects) for x in pair if x]
+                found.append((f"{value} 在推來那一刻的資源監控快照的 {lists[name]}（{name}）", new))
     return [{"id": f"N{k}", "say": say, "lines": [f"【往下一層】{say}："] + new, "found": len(new)} for k, (say, new) in enumerate(found[:limit], 1)]
+
+
+# ---------------------------------------------------------------- 推來之前改了什麼（框架討論紀錄第 4 節〈f4 量完之後〉，2026-12-15 定案）
+_PAGE = re.compile(r"/api/(\w+)")
+_EMITTER = re.compile(r"(\S+)：\s*([A-Z][A-Z0-9_]+)\b")
+
+
+def _emitter(push, code):
+    """推來的那一行是哪個程式記的（logger 的第一段，例：registry.event → registry）；看不出來是 None。"""
+    for text in [push.get("event", "")] + list(push.get("known") or [])[:1]:
+        m = next((x for x in _EMITTER.finditer(text) if x.group(2) == code), None)
+        if m:
+            return m.group(1).split(".")[0].strip("[]")
+    return None
+
+
+def _items(fields):
+    """一則事件的 changes 列了好幾個「參數:值」（整頁存檔）→ [(參數, 值)]；只有一個或沒有是 None（照原文給）。"""
+    parts = [p.partition(":") for p in str(fields.get("changes") or "").split(",") if ":" in p]
+    return [(k, v) for k, _, v in parts] if len(parts) > 1 else None
+
+
+def _record(rec, earlier, who):
+    """那一節的一筆紀錄（rows 的一筆）→ 已知的一行；整頁存檔的只列跟前一次存檔（同一種代碼）不一樣的參數，沒有前一次時列推來那種事件的程式
+    （who）的參數，後面寫出整頁幾個、列了幾個。"""
+    text = playbook.line_text(rec[0])
+    items = _items(rec[2])
+    if not items:
+        return text
+    prev = next((x for x in reversed(earlier) if x[1] == rec[1] and _items(x[2])), None)
+    if prev:
+        old = dict(_items(prev[2]))
+        keep = [(k, v) for k, v in items if old.get(k) != v]
+        note = f"整頁存檔 {len(items)} 個參數，跟前一次存檔（{prev[0][1]}:{prev[0][2]}）不一樣的 {len(keep)} 個"
+    else:
+        keep = [(k, v) for k, v in items if who and k.split(".")[0] == who]
+        note = f"整頁存檔 {len(items)} 個參數，沒有前一次存檔可以比，列推來那種事件的程式（{who or '看不出來'}）的 {len(keep)} 個"
+    return re.sub(r"changes=\S+", lambda _: "changes=" + (",".join(f"{k}:{v}" for k, v in keep) or "（略）"), text, count=1) + f"（{note}）"
+
+
+def _pages(node, folder, who):
+    """查法寫著設定頁（/api/<名稱>）、紀錄資料夾裡有 <名稱>.json（推來那一刻的；演練剪資料夾時放的，上線時改讀系統的 API）→ 已知的行：
+    有 sections 的（系統參數頁）列推來那種事件的程式（who）的參數；有 switches 的（自動調度分頁）列開著的開關與數字。資源快照不在這裡（playbook.snapshot）。"""
+    out = []
+    for name in dict.fromkeys(_PAGE.findall(node["lines"].get("查法", ""))):
+        path = os.path.join(folder, f"{name}.json")
+        if f"{name}.json" == RESOURCES_SNAPSHOT or not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        try:
+            data = json.loads(text)
+        except ValueError:
+            continue
+        lines = text.split("\n")
+
+        def at(needle):
+            return next((k for k, ln in enumerate(lines, 1) if needle in ln), 1)
+        head = f"推來那一刻的設定頁（/api/{name}）"
+        if isinstance(data, dict) and isinstance(data.get("sections"), list):
+            params = [p for sec in data["sections"] for g in sec.get("groups") or [] for p in g.get("params") or []
+                      if who and str(p.get("path", "")).split(".")[0] == who]
+            if params:
+                out.append(f"{name}.json:{at(json.dumps(params[0]['path'], ensure_ascii=False))}　{head}{who} 的參數："
+                           + "、".join(f"{p['path']}={p.get('value')}（{p.get('name') or ''}）" for p in params))
+        elif isinstance(data, dict) and isinstance(data.get("switches"), dict):
+            on = [k for k, v in data["switches"].items() if v is True]
+            nums = data.get("numbers") or {}
+            sw = at('"switches"')
+            out.append(f"{name}.json:{sw}　{head}開著的開關：{'、'.join(on) or '沒有'}"
+                       + (f"；數字：{'、'.join(f'{k}={v}' for k, v in nums.items())}" if nums else ""))
+    return out
+
+
+def changes(base, folder, push, last):
+    """推來之前改了什麼：推來的那一行是哪一種事件（代碼），地圖「影響」寫著它的節（管這種事件的變更與設定），推來那一刻之前每一節的最後 last 筆
+    紀錄（_record：整頁存檔的只列改了的）與設定頁現在的值（_pages）→ 已知的行：第一行「【推來之前改了什麼】…」，接著每一節的行（檔名:行號　內容），
+    最後一行寫推來之前沒有紀錄的節。已經在已知裡的行不再列。沒有地圖、沒有資料夾、推來的不是事件、沒有節管它是空的。"""
+    code = playbook.event_of(push.get("event", ""))[0]
+    maps, _ = load(base)
+    governing = [n for _, ns in maps for n in ns if code and code in n["affects"]]
+    if not governing or not folder or not os.path.isdir(folder):
+        return []
+    who = _emitter(push, code)
+    before = _before(playbook.read_logs(folder), push)
+    given = {x.split("　")[0] for x in push.get("known") or []}
+    lines, empty = [], []
+    for n in governing:
+        mine = _picked(n, before)
+        got = [_record(r, mine[:k], who) for k, r in enumerate(mine) if k >= len(mine) - last and f"{r[0][1]}:{r[0][2]}" not in given]
+        got += _pages(n, folder, who)
+        if got:
+            lines += got
+        elif not mine:
+            empty.append(n["name"])
+    if not lines and not empty:
+        return []
+    names = "〉〈".join(n["name"] for n in governing)
+    return ([f"【推來之前改了什麼】{code} 照資料地圖的「影響」歸〈{names}〉管；程式查的推來那一刻之前這幾節的紀錄（每一節最後 {last} 筆）與設定頁現在的值："]
+            + lines + ([f"推來那一刻之前沒有紀錄：〈{'〉〈'.join(empty)}〉"] if empty else []))

@@ -300,14 +300,18 @@ def line_text(row):
 
 
 def trigger_time(push, rows):
-    """推來的那一行在資料夾裡的時間：已知的第一行（檔名:行號）；找不到時用同一則訊息最後出現的那一行。"""
-    ref = (push.get("known") or [""])[0].split("　")[0]
+    """推來的那一行在資料夾裡的時間：已知裡訊息跟推來的那一行一樣、時間（時:分:秒）也一樣的那一行（檔名:行號）——已知照時間排，同一個對象更早的
+    事件可能排在它前面（以前取第一行，B4、C2、D3、F3、F5 拿到的是更早的那一行）；時間對不上時取訊息一樣的第一行；已知裡沒有時用同一則訊息
+    最後出現的那一行；都沒有用最後一行。"""
+    body = push.get("event", "").split("：", 1)[-1].strip()
+    when = re.search(r"\d\d:\d\d:\d\d", push.get("event", ""))
+    same = [k for k in push.get("known") or [] if k.split("：", 1)[-1].strip() == body]
+    ref = next((k for k in same if when and k.split("　", 1)[-1].startswith(when.group(0))), same[0] if same else "").split("　")[0]
     for t, fn, i, *_ in rows:
         if f"{fn}:{i}" == ref:
             return t
-    body = push.get("event", "").split("：", 1)[-1].strip()
-    same = [r[0] for r in rows if r[5] == body]
-    return same[-1] if same else max((r[0] for r in rows), default=0.0)
+    times = [r[0] for r in rows if r[5] == body]
+    return times[-1] if times else max((r[0] for r in rows), default=0.0)
 
 
 def _own(fn, value):
