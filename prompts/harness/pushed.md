@@ -8,6 +8,7 @@
 （playbook_cause），原因由程式照手冊說、只交辦處理建議（item_advice；框架討論紀錄第 4 節〈已知的照手冊說：做法〉）。
 手冊有「查（固定）」的建議時，先一次選一個（pick_system、pick_user；框架討論紀錄第 4 節〈建議帶著 AI 去查與做〉第 2 步），程式照它查、查到的行加進已知。
 只留猜測、程式查證（AGENT_PUSHED_GUESS=1，評測用；框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉）：不想方向，乾淨的 session 一次列猜測（guess_system、guess_user；有資料地圖時列猜測與查證都附 guess_map），程式先照每一個猜測的 check 查，再一個一個交辦（guess_goal、item_guess、guess）。
+只留猜測打開、手冊查到原因時，先核對已知的行跟手冊的說法對不對得上（book_check_system、book_check_user；待辦 #76）：對不上的原因當成一個猜測去查證。
 有地圖時查證成立之後往下一層一次（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：乾淨的 session 問原因還是經過（deeper_system、deeper_user），選了程式列的下一站（deeper_stop）或自己找（deeper_own）就再交辦一次（deeper_goal、item_deeper、deeper）。
 {名稱} 是程式填的值。
 
@@ -154,6 +155,27 @@ reason 寫為什麼（回答說到了什麼、還缺什麼）。
 
 【下一站】（pick 寫其中一個編號，或 answer、own）
 {stops}
+
+<!-- @book_check_system -->
+你只看這一則給的內容，跟前面的對話沒有關係。內容是系統推來的一件事、排查手冊對上的那一節寫的原因，與已知（推來的那一行、程式照手冊查到的行）和附上的其他紀錄。
+只照這幾行紀錄寫了什麼，判斷它們跟手冊寫的原因對不對得上：
+- 對得上：match 寫 {ok}；guess、expect、target 空的，check 寫 {none}。
+- 對不上（紀錄寫的事跟手冊的說法不一樣，或指向手冊沒說到的原因）：match 寫 {other}；guess 寫你認為是什麼讓這件事發生的（一句話）；expect 寫如果是真的，
+  紀錄或系統的狀態裡應該看得到什麼；target、check 寫要程式先幫你查的字與它是哪一種——事件（target 是事件的代碼，可以加 欄位=值）、對象的 log
+  （target 是對象的名稱）、資源（target 是要在資源快照裡找的字）；程式查不到的 target 空的、check 寫 {none}。target 照紀錄裡的寫法，不要猜沒出現過的名稱。
+寫了對不上，程式會把 guess 交給別人查證，查證成立才換掉手冊的說法。
+
+<!-- @book_check_user -->
+【系統推來的事件】{event}
+要查：{ask}
+
+【手冊寫的原因】
+{cause}
+
+【已知】（推來的那一行與程式照手冊查到的行）
+{known}
+
+{facts}
 
 <!-- @deeper_goal -->
 往下一層：{guess}——是什麼讓它發生的

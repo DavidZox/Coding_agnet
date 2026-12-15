@@ -1,0 +1,54 @@
+@startuml
+' 知識拓樸（資料地圖 skills_system/maps/rmf_dispatch.md 0.4.1）：由 datamap.load 讀出的 17 節與連線產生；流程剪報說明用
+skinparam shadowing false
+skinparam defaultFontName "Microsoft JhengHei"
+skinparam defaultFontSize 15
+skinparam roundCorner 12
+skinparam packageStyle rectangle
+left to right direction
+title 知識拓樸（資料地圖 0.4.1）：一節一種東西；實線＝「關係」（欄位指到哪一節），虛線＝「影響」（這一節管哪幾種事件）
+package "變更與設定（9 節：推來之前改了什麼）" #FFF4E0 {
+  rectangle "**系統參數**\n資料：紀錄裡的 4 種事件\n影響 45 種事件（例：SCH_TRAFFIC_HOLD）" as N8 #FFE6CC
+  rectangle "**自動調度的設定**\n資料：紀錄裡的 20 種事件\n影響 79 種事件（例：RSM_AUTO_CHARGE_NONE）" as N9 #FFE6CC
+  rectangle "**服務的啟停與重新啟動**\n資料：紀錄裡的 24 種事件\n影響 16 種事件（例：API_WP_ABORTED）" as N10 #FFE6CC
+  rectangle "**資料庫與外部連線**\n資料：紀錄裡的 22 種事件\n影響 6 種事件（例：API_WP_ABORTED）" as N11 #FFE6CC
+  rectangle "**部署設定與時鐘**\n資料：紀錄裡的 7 種事件\n影響 7 種事件（例：ORC_RESTORED）" as N12 #FFE6CC
+  rectangle "**調度端的地圖**\n資料：紀錄裡的 12 種事件\n影響 10 種事件（例：PRD_UNKNOWN_STATION）" as N13 #FFE6CC
+  rectangle "**車上的地圖與軟體**\n資料：車的 log 裡含某些字的行\n影響 9 種事件（例：RSM_UNLOCATED）" as N14 #FFE6CC
+  rectangle "**名冊**\n資料：紀錄裡的 5 種事件\n影響 8 種事件（例：WEB_PLATFORM_SENT）" as N15 #FFE6CC
+  rectangle "**操作員的處置**\n資料：紀錄裡的 25 種事件\n影響 19 種事件（例：DST_HELD_ROBOTS）" as N16 #FFE6CC
+}
+package "東西（8 節：推來那一刻的狀態與紀錄）" #EEF4FB {
+  rectangle "**車**\n資料：推來那一刻的快照（robots）" as N0 #DAE8FC
+  rectangle "**站**\n資料：推來那一刻的快照（stations）" as N1 #DAE8FC
+  rectangle "**占用**\n資料：推來那一刻的快照（occupancies）" as N2 #DAE8FC
+  rectangle "**交通管制區**\n資料：推來那一刻的快照（areas）" as N3 #DAE8FC
+  rectangle "**工作項**\n資料：推來那一刻的快照（items）" as N4 #DAE8FC
+  rectangle "**請求**\n資料：推來那一刻的快照（wait_requests）" as N5 #DAE8FC
+  rectangle "**事件**\n資料：紀錄裡的每一種事件" as N6 #DAE8FC
+  rectangle "**車自己的紀錄**\n資料：每台車自己的 log" as N7 #DAE8FC
+}
+N0 --> N4 : item_id
+N0 --> N1 : target_station
+N1 --> N0 : occupants、users
+N1 --> N4 : granted、queue
+N2 --> N0 : robot_id
+N2 --> N1 : resource_id
+N3 --> N0 : robots
+N4 --> N0 : robot_id
+N4 --> N1 : station
+N5 --> N0 : robot_id
+N6 --> N0 : robot、other
+N6 --> N1 : resource、at
+N6 --> N4 : item
+N0 --> N7 : 那台車自己的 log
+N8 ..> N6 : 影響
+N9 ..> N6 : 影響
+N10 ..> N6 : 影響
+N11 ..> N6 : 影響
+N12 ..> N6 : 影響
+N13 ..> N6 : 影響
+N14 ..> N6 : 影響
+N15 ..> N6 : 影響
+N16 ..> N6 : 影響
+@enduml

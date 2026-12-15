@@ -138,16 +138,17 @@ def _items(fmt):
 
 class FakeChat:
     """假的 ollama.chat：照 format 的欄位分角色（主 session、領域 session（每一輪的決定與參數表單）、第 1 級修正、系統推來的事件列方向（plan）、
-    推來的事件的選（pick）、列猜測（guess）、其他＝提煉與摘要），各自依序取劇本；一則可以是函式（看對話決定回什麼），或 "RAW:" 開頭的字串（原樣回，測回覆不是 JSON）。"""
+    推來的事件的選（pick）、列猜測（guess）、核對手冊（book）、其他＝提煉與摘要），各自依序取劇本；一則可以是函式（看對話決定回什麼），或 "RAW:" 開頭的字串（原樣回，測回覆不是 JSON）。"""
 
-    def __init__(self, main=(), session=(), plan=(), pick=(), guess=()):
-        self.q = {"main": list(main), "session": list(session), "plan": list(plan), "pick": list(pick), "guess": list(guess)}
+    def __init__(self, main=(), session=(), plan=(), pick=(), guess=(), book=()):
+        self.q = {"main": list(main), "session": list(session), "plan": list(plan), "pick": list(pick), "guess": list(guess),
+                  "book": list(book)}
         self.calls = []
 
     def __call__(self, model=None, messages=None, format=None, **kw):
         props = set((format or {}).get("properties", {})) if isinstance(format, dict) else set()
         form = props in ({"thought", "params"}, {"thought", "args"})
-        role = ("fix" if "fixable" in props else "plan" if "directions" in props else "pick" if "pick" in props else "guess" if "guesses" in props
+        role = ("fix" if "fixable" in props else "book" if "match" in props else "plan" if "directions" in props else "pick" if "pick" in props else "guess" if "guesses" in props
                 else "session" if "state" in props or form else "main" if "action" in props else "other")
         self.calls.append({"role": role, "format": format, "messages": messages})
         if role == "fix":
@@ -158,6 +159,8 @@ class FakeChat:
             data = {"pick": "answer", "reason": "（測試）已知夠了"}
         elif role == "guess" and not self.q["guess"]:    # 列猜測的乾淨 session：劇本沒寫就是列不出猜測
             data = {"guesses": []}
+        elif role == "book" and not self.q["book"]:      # 核對手冊：劇本沒寫就是對得上
+            data = {"match": "對得上", "guess": "", "expect": "", "target": "", "check": "無"}
         elif role == "other":
             data = {"answer": "（摘要）", "facts": [], "errors": [], "not_covered": "無", "suggested_questions": [], "index_hint": "（摘要）",
                     "related_records": [], "overview": "（摘要）", "key_progress": [], "results_and_errors": [], "user_preferences": [],
@@ -2415,6 +2418,80 @@ def main():
             agent.investigate(dict(later, event="08:01:47 x.event：X_OTHER robot=amr_07"))
             assert [c for c in fake.calls if c["role"] == "plan"] and not [c for c in fake.calls if c["role"] == "guess"], "關掉：照舊列方向"
 
+        def t_pushed_book_check():
+            # 手冊說錯原因（待辦 #76；框架討論紀錄第 2 節〈f2 量完之後（定案）〉、第 4 節〈手冊說錯原因〉）：只留猜測打開、手冊查到原因時，乾淨的 session
+            # 先核對已知的行跟手冊的說法對不對得上——對得上照舊（原因程式照手冊說、只問建議）；對不上：它寫的原因當成一個猜測，程式先查、交辦查證，
+            # 判定成立而且回答過了核對才換掉手冊的說法（【原因】寫手冊說的與這一次的紀錄顯示的）；不成立照手冊、只問建議，回覆另外寫一行；關掉不核對
+            from agent_core import pushed as pushed_mod
+            from agent_core.config import BOOK_MATCH
+            hb = os.path.join(tmp, "skills_system", "handbooks", "zz_book.md")
+            with open(hb, "w", encoding="utf-8") as f:
+                f.write(pb_book)
+            mp = os.path.join(tmp, "skills_system", "maps", "zz_book.md")
+            os.makedirs(os.path.dirname(mp), exist_ok=True)
+            with open(mp, "w", encoding="utf-8") as f:
+                f.write("## 測試車\n- 是什麼：（測試）\n- 查法：（測試）\n- 資料：robots\n")
+            agent.current_cwd = pb_logs()
+            push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
+                    "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
+            other = {"match": "對不上", "guess": "amr_08 收到取消、停在原地", "expect": "amr_08 自己的 log 有取消", "check": "對象的 log", "target": "amr_08"}
+            store = JobStore(os.path.join(tmp, "logs", "domain_jobs"))
+            cause = "【原因】手冊查到的（程式照手冊寫的，AI 不改）：\n〈停住：讓路〉（測試）"
+            pushed_mod.PUSHED_GUESS = True
+            try:
+                # 對得上：照舊（只問處理建議），回覆多一行核對的結果
+                fake = FakeChat(book=[{"match": "對得上", "guess": "", "expect": "", "target": "", "check": "無"}])
+                ollama.chat = fake
+                res = agent.investigate(push)
+                book = [c for c in fake.calls if c["role"] == "book"]
+                assert len(book) == 1 and not [c for c in fake.calls if c["role"] in ("guess", "plan")], "手冊查到原因：核對一次、不列猜測"
+                user = book[0]["messages"][-1]["content"]
+                assert "〈停住：讓路〉（測試）" in user and "把 amr_08 開走（它 STANDBY）" in user and "robot_amr_08.log:1　" in user, \
+                    ("核對的那一則附手冊的原因、這一次對上的做法與查到的行", user)
+                assert book[0]["format"]["properties"]["match"]["enum"] == list(BOOK_MATCH), book[0]["format"]
+                items = fake.session_msgs(0)[-1]["content"].split("【要回答的項目】")[1].split("【")[0]
+                assert "處理建議" in items and "是不是因為" not in items, ("對得上：只問處理建議", items)
+                assert cause in res["reply"] and "【核對手冊】查到的行跟手冊的說法對得上" in res["reply"], res["reply"]
+                assert res["recheck"]["match"] == "對得上" and res["recheck"]["found"] is False, res["recheck"]
+                saved = json.load(open(os.path.join(tmp, "logs", "plan_jobs", res["recheck"]["job"], "job.json"), encoding="utf-8"))
+                assert saved["kind"] == "book_check" and saved["match"] == "對得上", saved
+                # 對不上、查證成立：換掉手冊的說法，回覆放查證的回答；不再只問建議
+                fake = FakeChat(book=[other], session=[ds("domains", domains=["repo_analysis"]),
+                                                       ds("report", answers=[(1, "answered", "amr_08 收到取消，停在原地", ["robot_amr_08.log:1"], "成立"),
+                                                                             (2, "answered", "重新派 amr_08 的工作", [])], reply="找到了")])
+                ollama.chat = fake
+                res = agent.investigate(push)
+                jobs = [store.load(t["job"]) for t in res["directions"]]
+                assert len(jobs) == 1 and jobs[0]["items"][0] == "amr_07 為什麼停了——是不是因為：amr_08 收到取消、停在原地", ("查證那一個原因", res["directions"])
+                assert "【資料地圖】" in jobs[0]["question"], "查證附上地圖"
+                assert res["recheck"]["found"] is True and cause not in res["reply"], res["reply"]
+                assert "- 手冊說的是：〈停住：讓路〉（測試）" in res["reply"] and "- 這一次的紀錄顯示：amr_08 收到取消、停在原地（查證成立，回答在下面）" in res["reply"], res["reply"]
+                assert "【核對手冊】查到的行跟手冊的說法對不上：" in res["reply"] and "——成立" in res["reply"] and "重新派 amr_08 的工作" in res["reply"], res["reply"]
+                assert "【請值班的人確認】" not in res["reply"] and "【往下一層】" not in res["reply"], "核對手冊不往下一層、不交給人"
+                # 對不上、查證不成立：照手冊（只問處理建議），回覆另外寫一行
+                fake = FakeChat(book=[other], session=[ds("domains", domains=["repo_analysis"]),
+                                                       ds("report", answers=[(1, "answered", "amr_08 的 log 寫收到取消，可是不是這一次", ["robot_amr_08.log:1"], "不成立"),
+                                                                             (2, "answered", "看 amr_07 的 log", [])], reply="不成立")])
+                ollama.chat = fake
+                res = agent.investigate(push)
+                assert res["recheck"]["found"] is False and res["recheck"]["verdict"] == "不成立", res["recheck"]
+                assert cause in res["reply"] and "【核對手冊】查到的行跟手冊的說法對不上，查證沒有成立，照手冊：" in res["reply"] and "——不成立" in res["reply"], res["reply"]
+                last = store.load(res["directions"][-1]["job"])["items"]
+                assert len(res["directions"]) == 2 and len(last) == 1 and "處理建議" in last[0], ("照手冊：最後只問處理建議", res["directions"], last)
+            finally:
+                pushed_mod.PUSHED_GUESS = False
+                os.remove(hb)
+                os.remove(mp)
+                agent.current_cwd = tmp
+            fake = FakeChat()
+            ollama.chat = fake
+            agent.current_cwd = pb_logs()
+            try:
+                res = agent.investigate(push)
+                assert not [c for c in fake.calls if c["role"] == "book"] and res["recheck"] is None, "關掉：不核對"
+            finally:
+                agent.current_cwd = tmp
+
         def t_pushed_cite():
             # 引用的核對（框架討論紀錄第 2 節〈第 28 步：第 3 步量完之後（定案）〉的 1）：推來的事件的問題裡附上的紀錄（其他附上的、事件的意思）不算本來就有的字——
             # 回答寫到附上的紀錄裡的名稱，要在它引用的那幾行裡（以前整個問題都算，寫錯行也不擋）；已知（程式給的事實）照舊算本來就有的。照原文寫的「欄位=值」
@@ -3124,6 +3201,7 @@ def main():
                          ("技能書裡的資料地圖每一節都讀得懂、關係連到有的節、清單是資源監控快照有的", t_datamap_real),
                          ("只留猜測（評測用的開關）：不想方向、列一次猜測（存檔、附上資料地圖、拿掉重複的、最多 GUESSES_MAX 個）、一個一個查證（程式先查、"
                           "查到的加進那一次的已知、只給猜測）、成立就停、都沒成立請值班的人確認；列不出照要查的那一題；手冊查到原因照舊；關掉照舊", t_pushed_guess),
+                         ("手冊說錯原因（只留猜測、手冊查到原因時）：先核對查到的行跟手冊的說法對不對得上；對得上照舊；對不上的原因當成猜測去查證，成立才換掉手冊的說法、不成立照手冊並寫一行；關掉不核對", t_pushed_book_check),
                          ("往下一層的下一站：查證成立的回答引用的行提到的對象照地圖的關係認（事件的欄位、快照那一行的欄位、工具讀到的原文也認），列自己的紀錄與快照那一筆；"
                           "給過的行不再列、沒有新行的不列、最多 limit 個；沒有地圖是空的", t_datamap_stops),
                          ("往下一層（只留猜測、有地圖）：查證成立之後問一次原因還是經過（下一站、這就是原因、自己找），選了下一站查到的行加進已知、再交辦一次；"

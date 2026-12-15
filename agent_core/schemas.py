@@ -110,6 +110,14 @@ def guesses_schema(n, checks, none):
     return {"type": "object", "properties": props, "required": list(props)}
 
 
+
+def book_check_schema(matches, checks, none):
+    """手冊查到原因時的核對（agent_core/pushed.py，只留猜測打開時；待辦 #76）：match——已知的行跟手冊的說法對得上或對不上（matches）；
+    對不上時 guess、expect、target、check 跟列猜測同一種寫法（它認為的原因、如果是真的應該看得到什麼、要程式先查的字與種類）；對得上時空的（程式不看）。"""
+    props = {"match": {"type": "string", "enum": list(matches)}, "guess": _text(DIRECTION_CHARS), "expect": _text(DIRECTION_CHARS),
+             "target": _text(DOMAIN_ITEM_CHARS), "check": {"type": "string", "enum": list(checks) + [none]}}
+    return {"type": "object", "properties": props, "required": list(props)}
+
 def pick_schema(ids):
     """系統推來的事件的「選」（agent_core/pushed.py）：pick——還沒查的「查（固定）」的編號、answer（已知夠回答了）或 own（建議都不對，自己找）；reason：為什麼。"""
     props = {"pick": {"type": "string", "enum": list(ids) + ["answer", "own"]}, "reason": _text(PICK_REASON_CHARS)}
