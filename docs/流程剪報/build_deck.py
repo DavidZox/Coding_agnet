@@ -1170,6 +1170,7 @@ text(s, 0.4, 6.35, 12.5, 0.95,
      fill=T.ACCENT_5, tint=0.88, name="格式從哪裡來")
 
 s = content("八種回覆格式：在哪幾站、哪一格決定下一步")
+TARGET[("formats",)] = s
 rows = [["回覆格式（agent_core/schemas.py）", "在哪幾站", "格子", "程式最看重的那一格"],
         ["book_check_schema（核對手冊）", "路線一第 3 站", "match、guess、expect、target、check", "match 決定查不查證；target＋check 由程式去查"],
         ["guesses_schema（列猜測）", "路線二第 3 站", "guesses：每一筆 guess、expect、target、check", "一筆一個猜測，程式照順序查證"],
@@ -1183,7 +1184,9 @@ rows = [["回覆格式（agent_core/schemas.py）", "在哪幾站", "格子", "�
         ["agent_reply_schema（主 session）", "入口 A 第 2、11 站", "thought、reply、action（有交辦的報告時多 answers）", "action：交辦；answers：照項目排給你"]]
 table(s, 0.4, 1.25, 12.5, rows, [3.6, 3.1, 3.2, 2.6], size=9.5, h_row=0.6, wk=None)
 text(s, 0.4, 6.85, 12.5, 0.4, [[("每一個 AI 的站後面那一張「AI 回的每一格」，照這一次寫的值逐格說明；格式規定是程式從 schema 產生的，不是手寫的。",
-                                 {"size": 9.5, "color": T.TEXT_2})]], margin=0, check=False)
+                                 {"size": 9.5, "color": T.TEXT_2}),
+                                ("　每一站只問一件事、只能照格式選——業界怎麼看這種做法 →〈跟業界比〉", {"size": 9.5, "color": T.ACCENT_1, "link": ("industry",)})]],
+     margin=0, check=False)
 
 s = content("文件（不是程式）：誰、在哪一站讀")
 TARGET[("docs",)] = s
@@ -1467,6 +1470,87 @@ for key, label in (("C1", "路線一"), ("D2", "路線二"), ("A", "入口 A")):
     for st in w["stations"]:
         conn_slide(w, st)
         station_slide(w, st)
+
+# ---------------------------------------------------------------- 跟業界比（回頭看整份簡報：把一件事拆成很多小判斷）
+section_mark("跟業界比")
+TARGET[("industry",)] = divider("跟業界比", ["回頭看這三條路：AI 的每一站都只問一件事、只能照回覆格式選",
+                                          "業界也這樣做嗎（尤其是小模型）、要注意什麼、下一步怎麼量"])
+
+s = content("把一件事拆成很多小判斷：業界也這樣做，尤其是小模型")
+text(s, 0.4, 1.25, 12.5, 0.75,
+     [[("這份簡報裡 AI 的每一站都是這樣：程式只問它一件事，它只能照回覆格式從幾個選項裡選（見〈", {"size": 11}),
+       ("八種回覆格式", {"size": 11, "color": T.ACCENT_1, "link": ("formats",)}),
+       ("〉）；判斷之後怎麼走、去查什麼，由程式接手。這是小模型最常見、也最被推薦的用法。", {"size": 11})]],
+     fill=T.ACCENT_2, tint=0.9, anchor=MSO_ANCHOR.MIDDLE, name="開頭")
+rows = [["業界的做法", "是什麼", "在這份簡報的哪幾站", "出處"],
+        ["先分流、再交辦", "先判斷是哪一種事，再交給對應的固定流程；能用固定流程就用固定流程",
+         "翻完手冊之後分成兩條路：查到原因走路線一，沒查到走路線二（路線一第 2 站、路線二第 2 站）", "Anthropic〈Building effective agents〉（2024）"],
+        ["一個寫、另一個只檢查", "寫的 AI 跟檢查的 AI 分開，檢查的只回對或不對",
+         "路線一第 3 站核對手冊；12-16 起，查證說成立之後多一站「判根據」（這份簡報的紀錄是之前的程式，還沒有這一站）", "同上"],
+        ["證據有沒有寫著", "只看引用的那幾行有沒有寫著這件事，不看推論",
+         "判根據；程式核對出處與數字（路線一第 10 站）", "AWS、Microsoft 雲端 AI 服務的「回答有沒有被來源支持」檢查；MiniCheck（2024）：很小的模型專門做這一件，準確度接近 GPT-4"],
+        ["小模型做窄的小任務、格式限死", "每一步範圍窄、只能從幾個選項選，比較省也比較穩",
+         "八種回覆格式：Ollama 只讓模型照 schema 寫", "NVIDIA〈Small Language Models are the Future of Agentic AI〉（2025）"]]
+table(s, 0.4, 2.15, 12.5, rows, [2.2, 3.2, 4.1, 3.0], size=9.5, h_row=0.78, wk=None)
+text(s, 0.4, 6.25, 12.5, 0.75,
+     [[("用大模型的系統（例如 Claude Code）反而少用：", {"size": 10.5, "bold": True}),
+       ("大模型自己就能邊查邊判。小模型邊查邊判容易走偏，所以拆成小判斷、每一步由程式接手——這也是這套做法「事實由程式判斷、AI 只在要判斷的地方出手」的由來。",
+        {"size": 10.5})]],
+     fill=T.ACCENT_5, tint=0.88, anchor=MSO_ANCHOR.MIDDLE, name="大模型")
+
+s = content("要注意的地方：一關一關疊起來，錯也會疊")
+text(s, 0.4, 1.2, 5.6, 0.4, [[("推來一件事（只留猜測），最多經過這幾關", {"size": 13, "bold": True})]], check=False)
+gates = [("選建議（手冊的「查（固定）」）", "這三條路沒走到"), ("核對手冊", "路線一第 3 站"), ("列猜測", "路線二第 3 站"),
+         ("查證（領域 session，一輪一輪）", "路線二第 5 站"), ("判根據", "12-16 加的"),
+         ("往下一層：原因還是經過", "路線二第 8 站"), ("往下一層：再查證", "路線二第 9 站"), ("往下一層：判根據", "12-16 加的")]
+y = 1.7
+for k, (name, where) in enumerate(gates, 1):
+    new = where.startswith("12-16")
+    text(s, 0.4, y, 0.42, 0.5, [[(str(k), {"size": 12, "bold": True, "color": T.ACCENT_2})]], fill=T.ACCENT_2, tint=0.8,
+         align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE, margin=0.02, check=False)
+    text(s, 0.9, y, 3.4, 0.5, [[(name, {"size": 10, "bold": True})]], fill=T.ACCENT_2, tint=0.92, anchor=MSO_ANCHOR.MIDDLE, margin=0.05, name="關")
+    text(s, 4.35, y, 1.65, 0.5, [linked(where, None, {"size": 9.5, "color": T.ACCENT_5 if new else T.TEXT_2})], anchor=MSO_ANCHOR.MIDDLE, margin=0.02, check=False)
+    if k < len(gates):
+        arrow(s, 0.61, y + 0.5, 0.61, y + 0.6, T.ACCENT_5, 1)
+    y += 0.6
+text(s, 0.4, y + 0.02, 5.6, 0.45, [[("每一關裡面還可能叫 AI 好幾次（查證是一段對話：選領域、選技能、填表單、回報）。「12-16 加的」：這份簡報的紀錄還沒有。",
+                                     {"size": 9, "color": T.TEXT_2})]], margin=0, check=False)
+text(s, 6.4, 1.2, 6.5, 1.45,
+     [[("1. 錯也會疊", {"size": 12, "bold": True, "color": T.ACCENT_6})],
+      [("假設每一關都有一成會判錯：一關 10%、三關約 27%、八關約 57% 至少錯一次。實際每一關準不準不一樣——所以要一關一關量。", {"size": 10.5})]],
+     fill=T.ACCENT_6, tint=0.92, after=3, name="錯也會疊")
+text(s, 6.4, 2.8, 6.5, 1.35,
+     [[("2. 只量最後的結果", {"size": 12, "bold": True, "color": T.ACCENT_6})],
+      [("我們的 f 幾都只看最後說對沒有，不知道是哪一關在掉分。業界會拿一批已知答案的例子，單獨量每一關判對幾成。", {"size": 10.5})]],
+     fill=T.ACCENT_6, tint=0.92, after=3, name="只量最後")
+text(s, 6.4, 4.3, 6.5, 1.35,
+     [[("3. 判的那一方不能看到被判那一方的說法", {"size": 12, "bold": True, "color": T.ACCENT_6})],
+      [("模型會傾向同意擺在眼前的理由。f6 的判改動就是這樣判反的（「雖然看似放寬，但查證明確指出……」）；判根據改成不給查證的說法。", {"size": 10.5})]],
+     fill=T.ACCENT_6, tint=0.92, after=3, name="不能看到")
+text(s, 6.4, 5.8, 6.5, 1.2,
+     [[("4. 自己檢查自己，效果有限", {"size": 12, "bold": True, "color": T.ACCENT_6})],
+      [("業界常用另一個比較強、或專門做這件事的模型來檢查；我們檢查和被檢查的都是同一個 26b 或 31b。", {"size": 10.5})]],
+     fill=T.ACCENT_6, tint=0.92, after=3, name="自己檢查")
+
+s = content("下一步：先量每一關，不加新的關")
+text(s, 0.4, 1.2, 12.5, 1.05,
+     [[("怎麼量（不用多跑模型）：", {"size": 11, "bold": True}),
+       ("每一關叫 AI 的紀錄本來就存著（logs/plan_jobs、logs/domain_jobs：判成什麼、看了哪幾行），每一件的正確答案也知道。"
+        "Claude 把每一個猜測標成三種——可證（紀錄裡有寫著它的行）、不可證（可能是對的，可是紀錄沒有寫著它的行，例如斷電）、錯——再照下表算每一關判對幾成。", {"size": 10.5})]],
+     fill=T.ACCENT_3, tint=0.9, anchor=MSO_ANCHOR.MIDDLE, name="怎麼量")
+rows = [["關", "怎樣算對", "錯分兩種"],
+        ["核對手冊（路線一第 3 站）", "手冊對的件說對得上、手冊說錯的件說對不上", "—"],
+        ["列猜測（路線二第 3 站）", "列的猜測裡有可證的（地圖外的件沒有可證的猜測，另外數）", "—"],
+        ["查證（路線二第 5 站）", "可證的判成立；不可證與錯的判不成立或查不到", "錯放：不該成立卻成立；錯擋：該成立卻沒成立"],
+        ["判根據", "可證的算；不可證與錯的不算（照名稱判的另外數）", "錯放、錯擋"],
+        ["往下一層（路線二第 8 站）", "已經是原因時選「這就是原因」；只是經過時選下一站或自己找；之後的查證與判根據照上面", "—"],
+        ["選建議（手冊的「查（固定）」）", "沒有標準答案：只數次數與選了什麼", "—"]]
+table(s, 0.4, 2.4, 12.5, rows, [3.0, 6.0, 3.5], size=9.5, h_row=0.48, wk=None)
+text(s, 0.4, 5.95, 12.5, 1.0,
+     [[("量完怎麼用：", {"size": 11, "bold": True}),
+       ("掉分最多的那一關先修；量出來沒有幫助的那一關拿掉（先減法，再考慮加）。第一次跟 f7（判根據的短量）一起算，規則先寫在框架討論紀錄第 5 節〈判根據（f7）〉，"
+        "看結果之前就定好怎樣算對。", {"size": 10.5})]],
+     fill=T.ACCENT_5, tint=0.88, anchor=MSO_ANCHOR.MIDDLE, name="量完")
 
 # ---------------------------------------------------------------- 附錄
 section_mark("附錄")
