@@ -141,16 +141,17 @@ class FakeChat:
     推來的事件的選（pick）、列猜測（guess）、核對手冊（book）、判根據（basis：照行分開寫的 anyOf）、其他＝提煉與摘要），各自依序取劇本；一則可以是函式
     （看對話決定回什麼），或 "RAW:" 開頭的字串（原樣回，測回覆不是 JSON）。"""
 
-    def __init__(self, main=(), session=(), plan=(), pick=(), guess=(), book=(), basis=()):
+    def __init__(self, main=(), session=(), plan=(), pick=(), guess=(), book=(), basis=(), direction=()):
         self.q = {"main": list(main), "session": list(session), "plan": list(plan), "pick": list(pick), "guess": list(guess),
-                  "book": list(book), "basis": list(basis)}
+                  "book": list(book), "basis": list(basis), "direction": list(direction)}
         self.calls = []
 
     def __call__(self, model=None, messages=None, format=None, **kw):
         props = set((format or {}).get("properties", {})) if isinstance(format, dict) else set()
         alt = (format or {}).get("anyOf") if isinstance(format, dict) else None
         form = props in ({"thought", "params"}, {"thought", "args"})
-        role = ("fix" if "fixable" in props else "basis" if alt and "basis" in alt[0].get("properties", {}) else "book" if "match" in props
+        role = ("fix" if "fixable" in props else "basis" if alt and "basis" in alt[0].get("properties", {}) else "direction" if props == {"reason", "answer"}
+                else "book" if "match" in props
                 else "plan" if "directions" in props else "pick" if "pick" in props else "guess" if "guesses" in props
                 else "session" if "state" in props or form else "main" if "action" in props else "other")
         self.calls.append({"role": role, "format": format, "messages": messages})
@@ -164,7 +165,9 @@ class FakeChat:
             data = {"guesses": []}
         elif role == "book" and not self.q["book"]:      # 核對手冊：劇本沒寫就是對得上
             data = {"match": "對得上", "guess": "", "expect": "", "target": "", "check": "無"}
-        elif role == "basis" and not self.q["basis"]:    # 判根據：劇本沒寫就是第一種寫法的第一行、第一種判法（有一行寫著，或改動會更容易：算成立）
+        elif role == "direction" and not self.q["direction"]:   # 判根據的一筆改動：劇本沒寫就是比較早或比較常（算成立）
+            data = {"reason": "（測試）", "answer": format["properties"]["answer"]["enum"][0]}
+        elif role == "basis" and not self.q["basis"]:    # 判根據：劇本沒寫就是第一種寫法的第一行、第一種判法（有一行寫著：算成立）
             first = alt[0]["properties"]
             data = {"line": first["line"]["enum"][0], "basis": first["basis"]["enum"][0], "reason": "（測試）"}
         elif role == "other":
@@ -2452,50 +2455,59 @@ def main():
                 assert "成立，但引用的行沒有一行寫著它，只是對得上（只寫著 amr_08 待命）——不算成立" in res["reply"] and res["job"]["id"] == d2["job"], res["reply"]
                 saved = json.load(open(os.path.join(tmp, "logs", "plan_jobs", d1["basis"]["job"], "job.json"), encoding="utf-8"))
                 assert saved["kind"] == "basis_check" and saved["basis"] == "只是對得上" and [x.split("　")[0] for x in saved["lines"]] == ["rosout.log:1"], saved
-                # 改動不會更容易：改動的行標【改動】、寫舊→新，只能選改動的兩種；不算，換下一個猜測
+                # 改動：每一筆單獨問方向（不在判紀錄行的那一題裡）；寫舊→新、程式算的方向、系統的說明；比較晚或比較少不算，換下一個猜測
                 fake = FakeChat(guess=[{"guesses": [g1, g2]}], session=yes1 + yes2,
-                                basis=[{"line": "rosout.log:7", "basis": "改了之後比較晚或比較少", "reason": "等得更久反而比較不會停"}])
+                                direction=[{"reason": "等得更久反而比較不會停", "answer": "比較晚或比較少發生"}])
                 ollama.chat = fake
                 res = agent.investigate(later)
-                ask = next(c for c in fake.calls if c["role"] == "basis")
-                assert [(b["properties"]["line"]["enum"], b["properties"]["basis"]["enum"]) for b in ask["format"]["anyOf"]] == \
-                    [(["rosout.log:7"], ["改了之後比較早或比較常", "改了之後比較晚或比較少", "改動跟這種事沒有關係"]), ([""], ["只是對得上"])], ask["format"]
-                assert list(ask["format"]["anyOf"][0]["properties"]) == ["line", "reason", "basis"], "先寫哪一行、怎麼想，再寫哪一種"
-                said = ask["messages"][-1]["content"]
-                assert "【改動】rosout.log:7　" in said and "x.wait:0.5→5" in said and "程式算的：x.wait 從 0.5 改成 5（變大）" in said, said
+                asks = [c for c in fake.calls if c["role"] == "direction"]
+                assert len(asks) == 1 and asks[0]["format"]["properties"]["answer"]["enum"] == ["比較早或比較常發生", "比較晚或比較少發生", "沒有關係"], asks
+                assert list(asks[0]["format"]["properties"]) == ["reason", "answer"], "先想再答"
+                said = asks[0]["messages"][-1]["content"]
+                assert "【推來之前的改動】rosout.log:7　" in said and "x.wait:0.5→5" in said and "程式算的：x.wait 從 0.5 改成 5（變大）" in said, said
                 assert "系統的說明：x.wait（等多久才停（秒））：等這麼久還沒動就停下來。調大：比較不會停。" in said and "不相干" not in said, \
                     ("改動旁邊附系統寫的那個參數的說明（整個名稱對上的才附）", said)
+                assert "x.wait 被調大，amr_07 才停" in asks[0]["messages"][-1]["content"], "說是原因的照樣給（只讓它知道在講什麼）"
+                first = [c for c in fake.calls if c["role"] in ("basis", "direction")]
+                assert first[0]["role"] == "direction", "猜測 1 只引用改動：只問方向、不問紀錄行那一題"
+                basis_asks = [c for c in fake.calls if c["role"] == "basis"]
+                assert basis_asks and list(basis_asks[0]["format"]["anyOf"][0]["properties"]) == ["line", "reason", "basis"], "紀錄行那一題先寫哪一行、怎麼想，再寫哪一種"
                 assert (res["directions"][0]["found"], res["directions"][1]["found"]) == (False, True), res["directions"]
                 assert "成立，但它靠的改動（rosout.log:7）改了之後，這種事反而比較晚或比較少發生（等得更久反而比較不會停）——不算成立" in res["reply"], res["reply"]
-                # 改了之後比較早或比較常：照算；有系統的說明、看得出改之前的值，回覆不另外寫
-                fake = FakeChat(guess=[{"guesses": [g1, g2]}], session=list(yes1),
-                                basis=[{"line": "rosout.log:7", "basis": "改了之後比較早或比較常", "reason": "會更常停"}])
+                # 比較早或比較常：照算；有系統的說明、看得出改之前的值，回覆不另外寫
+                fake = FakeChat(guess=[{"guesses": [g1, g2]}], session=list(yes1), direction=[{"reason": "會更常停", "answer": "比較早或比較常發生"}])
                 ollama.chat = fake
                 res = agent.investigate(later)
                 assert res["directions"][0]["found"] and len(res["directions"]) == 1 and "不算成立" not in res["reply"], res["directions"]
                 assert "照名稱判" not in res["reply"] and res["directions"][0]["basis"]["note"] == "", res["directions"][0]["basis"]
                 # 看不出改之前的值（整頁第一次存檔，第 6 行）：照算，回覆寫明是照現在的值判的、請值班的人確認
                 fake = FakeChat(guess=[{"guesses": [g1]}], session=yes(["rosout.log:6"], "x.wait 是 0.5"),
-                                basis=[{"line": "rosout.log:6", "basis": "改了之後比較早或比較常", "reason": "等很短就停"}])
+                                direction=[{"reason": "等很短就停", "answer": "比較早或比較常發生"}])
                 ollama.chat = fake
                 res = agent.investigate(later)
-                said = next(c for c in fake.calls if c["role"] == "basis")["messages"][-1]["content"]
+                said = next(c for c in fake.calls if c["role"] == "direction")["messages"][-1]["content"]
                 assert "程式算的：x.wait 現在是 0.5（紀錄裡看不出改之前是多少）" in said, said
                 assert res["directions"][0]["found"] and "成立（靠的改動 rosout.log:6：這是照現在的值判的，看不出改之前的值，請確認）" in res["reply"], res["reply"]
                 # 系統沒寫說明（設定頁沒有這個參數的說明）：照算，回覆寫明是照名稱判的、請值班的人確認；不算的那一種也寫
                 os.remove(os.path.join(d, "tuning.json"))
-                fake = FakeChat(guess=[{"guesses": [g1, g2]}], session=list(yes1),
-                                basis=[{"line": "rosout.log:7", "basis": "改了之後比較早或比較常", "reason": "會更常停"}])
+                fake = FakeChat(guess=[{"guesses": [g1, g2]}], session=list(yes1), direction=[{"reason": "會更常停", "answer": "比較早或比較常發生"}])
                 ollama.chat = fake
                 res = agent.investigate(later)
-                ask = next(c for c in fake.calls if c["role"] == "basis")
+                ask = next(c for c in fake.calls if c["role"] == "direction")
                 assert "系統的說明" not in ask["messages"][-1]["content"], ask["messages"][-1]["content"]
                 assert res["directions"][0]["found"] and "成立（靠的改動 rosout.log:7：這是照名稱判的，系統沒寫說明，請確認）" in res["reply"], res["reply"]
                 fake = FakeChat(guess=[{"guesses": [g1, g2]}], session=yes1 + yes2,
-                                basis=[{"line": "rosout.log:7", "basis": "改了之後比較晚或比較少", "reason": "等得更久反而比較不會停"}])
+                                direction=[{"reason": "等得更久反而比較不會停", "answer": "比較晚或比較少發生"}])
                 ollama.chat = fake
                 res = agent.investigate(later)
                 assert "反而比較晚或比較少發生（等得更久反而比較不會停；這是照名稱判的，系統沒寫說明）——不算成立" in res["reply"], res["reply"]
+                # 改動與紀錄行一起引用：改動判成比較早或比較常就算，不再問紀錄行那一題
+                g5 = {"guess": "x.wait 被調大，amr_07 讓 amr_08 讓太久", "expect": "X_YIELD", "check": "事件", "target": "X_YIELD robot=amr_07"}
+                fake = FakeChat(guess=[{"guesses": [g5]}], session=yes(["rosout.log:7", "rosout.log:2"], "x.wait 從 0.5 改成 5、amr_07 在讓 amr_08"),
+                                direction=[{"reason": "會更常停", "answer": "比較早或比較常發生"}])
+                ollama.chat = fake
+                res = agent.investigate(later)
+                assert res["directions"][0]["found"] and not [c for c in fake.calls if c["role"] == "basis"], [c["role"] for c in fake.calls]
                 # 推來之後才記的行：照樣給看（標【推來之後】）、選不到；只引用推來之後的行不叫、不算
                 g4 = {"guess": "amr_07 等太久逾時", "expect": "X_LATE", "check": "事件", "target": "X_YIELD robot=amr_07"}
                 fake = FakeChat(guess=[{"guesses": [g4]}], session=yes(["rosout.log:8", "rosout.log:2"], "X_LATE reason=timeout"),

@@ -118,15 +118,21 @@ def book_check_schema(matches, checks, none):
              "target": _text(DOMAIN_ITEM_CHARS), "check": {"type": "string", "enum": list(checks) + [none]}}
     return {"type": "object", "properties": props, "required": list(props)}
 
-def basis_check_schema(kinds, plain, changes):
-    """判根據（agent_core/pushed.py）：line——靠的是給的哪一行（檔名:行號；都不像是空的），reason——怎麼想的（一兩句），basis——那是哪一種根據（kinds：
-    有一行寫著、改了之後比較早或比較常、比較晚或比較少、改動跟這種事沒有關係、只是對得上）。先寫行、再寫怎麼想、最後寫哪一種，照行分開寫（anyOf，Ollama 的文法擋）：
-    紀錄的行（plain）只能是有一行寫著或只是對得上，改動的行（changes：推來之前改了什麼）只能是改動的三種，空的只能是只是對得上；沒有那一種行的那一種不給。
-    推來之後才記的行不在 plain、changes 裡（選不到）。"""
-    rows = ([(list(plain), [kinds[0], kinds[4]])] if plain else []) + ([(list(changes), list(kinds[1:4]))] if changes else []) + [([""], [kinds[4]])]
+def basis_check_schema(kinds, plain):
+    """判根據紀錄的行（agent_core/pushed.py）：line——靠的是給的哪一行（檔名:行號；都不像是空的），reason——怎麼想的（一兩句），basis——有一行寫著或只是對得上
+    （kinds 的第 0、4 個）。先寫行、再寫怎麼想、最後寫哪一種，照行分開寫（anyOf，Ollama 的文法擋）：紀錄的行（plain）兩種都可以，空的只能是只是對得上。
+    推來之後才記的行不在 plain 裡（選不到）；改動不在這一題（direction_schema）。"""
+    rows = ([(list(plain), [kinds[0], kinds[4]])] if plain else []) + [([""], [kinds[4]])]
     return {"anyOf": [{"type": "object", "properties": p, "required": list(p)}
                       for p in ({"line": {"type": "string", "enum": lines}, "reason": _text(DIRECTION_CHARS), "basis": {"type": "string", "enum": allowed}}
                                 for lines, allowed in rows)]}
+
+
+def direction_schema(answers):
+    """判根據的一筆改動（agent_core/pushed.py，小實驗驗過的問法）：reason——怎麼想的，answer——改了之後推來的那一種事會怎樣（answers：比較早或比較常、
+    比較晚或比較少、沒有關係）。先想再答。"""
+    props = {"reason": _text(DIRECTION_CHARS), "answer": {"type": "string", "enum": list(answers)}}
+    return {"type": "object", "properties": props, "required": list(props)}
 
 
 def pick_schema(ids):

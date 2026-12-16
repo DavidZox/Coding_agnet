@@ -242,29 +242,25 @@ def gates(tag, rules=None, data=DATA):
 
 # ---------------------------------------------------------------- 判改動的問法
 def probe(model, reps, cases_path):
-    """labels/change_probe.json 的每一筆改動（推來的、改動那一行、猜的、是不是原因），照現在的判根據提示問（一行【改動】、程式算的方向、系統的說明——
-    照 shift.TUNING_DOCS，真的系統 GET /api/tuning 每個參數都有），每一筆問 reps 次 → {件: [判對, 次數]}。要 Ollama（OLLAMA_HOST）。"""
+    """labels/change_probe.json 的每一筆改動（推來的、改動那一行、猜的、是不是原因），照判根據現在問改動的那一則問（pushed.direction_messages：
+    程式算的方向、系統的說明——照 shift.TUNING_DOCS，真的系統 GET /api/tuning 每個參數都有），每一筆問 reps 次 → {件: [判對, 次數]}。要 Ollama（OLLAMA_HOST）。"""
     import ollama
     import shift
     from agent_core import datamap
     from agent_core.config import BASIS_KINDS
-    from agent_core.pushed import _move, _p
-    from agent_core.schemas import basis_check_schema
+    from agent_core.pushed import direction_messages
+    from agent_core.schemas import direction_schema
     names = {p: n for p, n, _ in shift.TUNING_PAGE}
-    system = _p("basis_check_system", written=BASIS_KINDS[0], earlier=BASIS_KINDS[1], later=BASIS_KINDS[2], unrelated=BASIS_KINDS[3], fits=BASIS_KINDS[4])
     out = {}
     for c in json.load(open(cases_path, encoding="utf-8"))["cases"]:
-        head, body = c["line"].split("　", 1)
-        ways = datamap.moves(body)
-        rows = [_p("basis_change", head=head, body=body),
-                _p("basis_move", moves="、".join(_move(*x) for x in ways) or _p("move_page"))]
-        rows += [_p("basis_doc", path=k, name=names.get(k, ""), doc=shift.TUNING_DOCS[k]) for k, _, _, _ in ways if shift.TUNING_DOCS.get(k)]
-        user = _p("basis_check_user", event=c["event"], ask=c["ask"], cause=c["guess"], lines="\n".join(rows))
+        ways = datamap.moves(c["line"].split("　", 1)[1])
+        docs = [(k, names.get(k, ""), shift.TUNING_DOCS[k]) for k, _, _, _ in ways if shift.TUNING_DOCS.get(k)]
+        system, user = direction_messages(c["event"], c["ask"], c["guess"], c["line"], ways, docs)
         hit = 0
         for _ in range(reps):
             res = ollama.chat(model=model, messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-                              format=basis_check_schema(BASIS_KINDS, [], [head]), options={"temperature": 0.2, "num_ctx": 16384}, think=False)
-            hit += (json.loads(res["message"]["content"]).get("basis") == BASIS_KINDS[1]) == c["cause"]
+                              format=direction_schema(BASIS_KINDS[1:4]), options={"temperature": 0.2, "num_ctx": 16384}, think=False)
+            hit += (json.loads(res["message"]["content"]).get("answer") == BASIS_KINDS[1]) == c["cause"]
         out[c["case"]] = [hit, reps]
     return out
 
