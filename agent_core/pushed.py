@@ -28,6 +28,7 @@
 """
 import json
 import os
+import re
 import time
 
 from . import answers, datamap, domain_session, playbook, prompt_files
@@ -86,11 +87,53 @@ def _move(param, old, new, way):
 
 def direction_messages(event, ask, cause, line, ways, docs):
     """判根據的一筆改動單獨問的那一則（框架討論紀錄第 4 節〈f7 量完之後〉的小實驗驗過的問法；short_check.probe 也用）→ (system, user)：
-    推來的、說是原因的、改動那一行、程式算的方向（ways：datamap.moves）、系統設定頁寫的說明（docs：[(路徑, 名稱, 說明)]）。"""
+    推來的、說是原因的、改動那一行、程式算的方向（ways：datamap.moves）、系統寫的說明（docs：[(路徑, 名稱, 說明)]——設定頁那個參數的；
+    改動那一行是事件時，推來的時候附的那一種事件的說明 (代碼, 等級與欄位, 說明)，meanings）。"""
     system = _p("direction_system", earlier=BASIS_KINDS[1], later=BASIS_KINDS[2], unrelated=BASIS_KINDS[3])
     user = _p("direction_user", event=event, ask=ask, cause=cause, line=line, moves="、".join(_move(*w) for w in ways) or _p("move_page"),
               docs="".join("\n" + _p("basis_doc", path=k, name=n, doc=d) for k, n, d in docs))
     return system, user
+
+
+# 推送端附的事件說明（摘自系統自己的事件目錄）：標題那一行，接著一個代碼一行「- 代碼（等級；欄位 …）：什麼時候寫」（程式認的寫法）
+_MEANINGS = "【事件的意思】"
+_MEANING = re.compile(r"- ([A-Z][A-Z0-9_]+)（(.*?)）：(.+)")
+
+
+def meanings(push):
+    """推來的時候附的事件說明（推來的內容裡【事件的意思】那一段，推送端摘自系統自己的事件目錄）→ {代碼: (代碼, 括號裡的等級與欄位, 說明)}：
+    判根據在給看的行下面附上（_basis_check；框架討論紀錄第 4 節〈f8s 量完之後〉）。只認那一段裡「- 代碼（…）：…」的行，到第一行不是這種寫法為止；
+    沒有那一段是空的（推送端只解釋它附的那幾行裡有的代碼）。"""
+    lines = (push.get("facts") or "").split("\n")
+    start = next((i for i, x in enumerate(lines) if x.startswith(_MEANINGS)), None)
+    out = {}
+    for x in lines[start + 1:] if start is not None else []:
+        m = _MEANING.fullmatch(x.strip())
+        if not m:
+            break
+        out[m.group(1)] = m.groups()
+    return out
+
+
+_CODE_AT = re.compile(r"：\s*([A-Z][A-Z0-9_]+)(?=[\s（]|$)")
+
+
+def _code(body):
+    """給判根據看的一行的事件代碼：照事件的寫法認（playbook.event_of）；改動那一行程式加了說明（→ 新的值、整頁存檔…）認不出時，取 logger 後面的代碼。"""
+    m = _CODE_AT.search(body)
+    return playbook.event_of(body)[0] or (m.group(1) if m else None)
+
+
+def _basis_lines(rows, late, told):
+    """判根據那一題給看的行：推來之後才記的標【推來之後】；每一種代碼第一次出現的那一行下面，附推來的時候附的系統說明（told：meanings）。"""
+    out, seen = [], set()
+    for h, b in rows:
+        out.append(_p("basis_late" if h in late else "basis_line", head=h, body=b))
+        code = _code(b)
+        if code in told and code not in seen:
+            seen.add(code)
+            out.append(_p("basis_doc", path=code, name=told[code][1], doc=told[code][2]))
+    return "\n".join(out)
 
 
 def after_push(base, folder, push, heads):
@@ -361,10 +404,12 @@ class PushedMixin:
         查證第 1 項引用的那幾行（lines：DomainSession.cited_lines 的寫法；程式從紀錄取的原文，推來的那一行不給——playbook.trigger_ref），猜測只讓它知道在講什麼、
         查證的說法不給。
         - 改動：推來之前改了什麼的行（changed，datamap.changes）每一筆單獨問一次（小實驗驗過的問法：併進同一題時 26b 理由寫對、選項選反）——程式算的改的方向
-          （datamap.moves：變大、變小、打開、關掉；看不出改之前的寫明）與系統設定頁自己寫的那個參數的說明（datamap.explain），問改了之後推來的那一種事會比較早或
-          比較常、比較晚或比較少、還是沒有關係（direction_messages；schemas.direction_schema）；有一筆比較早或比較常就算，不再問下去。
+          （datamap.moves：變大、變小、打開、關掉；看不出改之前的寫明）與系統設定頁自己寫的那個參數的說明（datamap.explain；改動那一行是事件、推來的時候附了
+          那一種事件的說明的也給，meanings），問改了之後推來的那一種事會比較早或比較常、比較晚或比較少、還是沒有關係（direction_messages；
+          schemas.direction_schema）；有一筆比較早或比較常就算，不再問下去。
         - 紀錄的行：沒有改動算數時再問一次有沒有一行寫著這個原因（schemas.basis_check_schema：先寫靠的是哪一行、怎麼想，再寫有一行寫著或只是對得上）。
           推來之後才記的行（after_push：照紀錄的秒數；跟推來的那一行同一次處理記的算推來的那一刻）標【推來之後】、照樣給看，可是選不到——原因一定先發生。
+          每一種代碼第一次出現的那一行下面附推來的時候附的系統說明（meanings：欄位與值的意思照系統寫的讀，不照名稱猜；框架討論紀錄第 4 節〈f8s 量完之後〉）。
         cause：說是原因的（猜測；往下一層是 basis_deeper）。
         → {job, basis（BASIS_KINDS 之一：算的那一種，不算時是擋下的那一種；判不了是 None）, line, reason, ok（有一行寫著、比較早或比較常才算）,
         why（不算時回覆寫的原因；算的是空的）, note（靠的是改動、系統沒寫說明或看不出改之前的值時：判的 AI 照名稱或現在的值判的，回覆寫明）}。
@@ -381,8 +426,10 @@ class PushedMixin:
             return {"job": None, "basis": BASIS_KINDS[4], "line": "", "reason": "", "ok": False, "why": why, "note": ""}
         store = JobStore(os.path.join(self.script_dir, "logs", PLAN_JOBS_DIRNAME))
         jid = store.new_id()
-        body = dict(rows)
+        body, told = dict(rows), meanings(push)
         docs = datamap.explain(self.base_path, self.current_cwd, [(h, body[h]) for h in changes]) if changes else {}
+        # 改動那一行是事件、推來的時候附了它的說明：跟設定頁的說明一起給（也算系統寫了說明）
+        docs = {h: (docs.get(h) or []) + [told[c] for c in [_code(body[h])] if c in told] for h in changes}
         unknown = set()
         dirs, failed = {}, False
         for h in changes:                       # 改動：一筆一筆單獨問方向
@@ -399,8 +446,8 @@ class PushedMixin:
         main = {}
         if earlier is None and plain:           # 沒有改動算數：紀錄的行有沒有一行寫著
             system = _p("basis_check_system", written=BASIS_KINDS[0], fits=BASIS_KINDS[4])
-            user = _p("basis_check_user", event=push["event"], ask=push["ask"], cause=cause, lines="\n".join(
-                _p("basis_late" if h in late else "basis_line", head=h, body=b) for h, b in rows if h not in moved))
+            user = _p("basis_check_user", event=push["event"], ask=push["ask"], cause=cause,
+                      lines=_basis_lines([(h, b) for h, b in rows if h not in moved], late, told))
             main = self._judge("basis_check", jid, store, system, user, basis_check_schema(BASIS_KINDS, plain), "basis")
             failed = failed or main is None
             main = main or {}

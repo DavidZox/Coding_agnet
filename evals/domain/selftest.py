@@ -2468,6 +2468,7 @@ def main():
                 user = asks[0]["messages"][-1]["content"]
                 assert "amr_07 的程式當掉" in user and "rosout.log:1　" in user and "rosout.log:5" not in user and "查證的說法" not in user, \
                     ("給猜的原因與引用的行的原文；推來的那一行與查證的說法不給", user)
+                assert "系統的說明" not in user, ("推來的時候沒附事件的說明：不附", user)
                 user2 = asks[1]["messages"][-1]["content"]
                 assert "rosout.log:2　" in user2 and "rosout.log:7" not in user2 and len(asks[1]["format"]["anyOf"]) == 2, ("建議那一項引用的改動不算", user2)
                 d1, d2 = res["directions"][0], res["directions"][1]
@@ -2521,6 +2522,20 @@ def main():
                 ollama.chat = fake
                 res = agent.investigate(later)
                 assert "反而比較晚或比較少發生（等得更久反而比較不會停；這是照名稱判的，系統沒寫說明）——不算成立" in res["reply"], res["reply"]
+                # 改動那一行是事件、推來的時候附了那一種事件的說明（推送端摘自系統的事件目錄，框架討論紀錄第 4 節〈f8s 量完之後〉）：
+                # 跟設定頁的說明一樣附上、算系統寫了說明（回覆不寫照名稱判）；沒出現的代碼不附；那一段到空行為止
+                told = dict(later, facts=later["facts"] + "\n\n【事件的意思】（摘自系統的事件目錄）\n"
+                            "- X_SET（INFO；欄位 changes）：設定頁存檔（changes 是改了的參數與新的值）\n- X_ZZZ（INFO；欄位 a）：不相干\n\n"
+                            "【之後】\n- X_YIELD（INFO；欄位 robot）：不是那一段")
+                fake = FakeChat(guess=[{"guesses": [g1, g2]}], session=list(yes1), direction=[{"reason": "會更常停", "answer": "比較早或比較常發生"}])
+                ollama.chat = fake
+                res = agent.investigate(told)
+                said = next(c for c in fake.calls if c["role"] == "direction")["messages"][-1]["content"]
+                assert "系統的說明：X_SET（INFO；欄位 changes）：設定頁存檔（changes 是改了的參數與新的值）" in said and "X_ZZZ" not in said, said
+                assert res["directions"][0]["found"] and "照名稱判" not in res["reply"] and res["directions"][0]["basis"]["note"] == "", res["directions"][0]["basis"]
+                assert pushed_mod.meanings(told) == {"X_SET": ("X_SET", "INFO；欄位 changes", "設定頁存檔（changes 是改了的參數與新的值）"),
+                                                     "X_ZZZ": ("X_ZZZ", "INFO；欄位 a", "不相干")} and pushed_mod.meanings(later) == {}, \
+                    ("只認【事件的意思】那一段、到空行為止", pushed_mod.meanings(told))
                 # 改動與紀錄行一起引用：改動判成比較早或比較常就算，不再問紀錄行那一題
                 g5 = {"guess": "x.wait 被調大，amr_07 讓 amr_08 讓太久", "expect": "X_YIELD", "check": "事件", "target": "X_YIELD robot=amr_07"}
                 fake = FakeChat(guess=[{"guesses": [g5]}], session=yes(["rosout.log:7", "rosout.log:2"], "x.wait 從 0.5 改成 5、amr_07 在讓 amr_08"),
@@ -2585,7 +2600,10 @@ def main():
                         "known": ["rosout.log:6　08:02:00.000 [ERROR] sched.event：X_HOLD robots=amr_07 request=r-9"],
                         "facts": "【其他】\nrosout.log:7　08:02:00.010 [INFO] sched.event：X_PLAN robots=amr_07 capped=true request=r-9\n"
                                  "rosout.log:8　08:02:00.050 [INFO] sup.event：X_STALE robots=amr_07 request=r-9\n"
-                                 "rosout.log:9　08:02:00.060 [INFO] sched.event：X_PLAN robots=amr_07 capped=false request=r-10"}
+                                 "rosout.log:9　08:02:00.060 [INFO] sched.event：X_PLAN robots=amr_07 capped=false request=r-10\n\n"
+                                 "【事件的意思】（摘自系統的事件目錄）\n"
+                                 "- X_PLAN（INFO；欄位 robots、capped、request）：計畫發布之後（capped=true：到上限，剩下的沒排）\n"
+                                 "- X_ZZZ（INFO；欄位 a）：不相干"}
                 g6 = {"guess": "排程算到上限、排不開", "expect": "X_PLAN 寫 capped=true", "check": "事件", "target": "X_PLAN"}
                 cited = yes(["rosout.log:7", "rosout.log:8", "rosout.log:9"], "X_PLAN capped=true")
                 fake = FakeChat(guess=[{"guesses": [g6]}], session=list(cited))
@@ -2602,6 +2620,11 @@ def main():
                 said = ask["messages"][-1]["content"]
                 assert "- rosout.log:7　" in said and "【推來之後】rosout.log:8　" in said and "【推來之後】rosout.log:9　" in said, said
                 assert ask["format"]["anyOf"][0]["properties"]["line"]["enum"] == ["rosout.log:7"], ("同一次處理的可以選", ask["format"])
+                # 推來的時候附了事件的說明：那一種代碼第一次出現的那一行下面附上（欄位與值照系統寫的讀）；同一種只附一次、沒出現的代碼不附
+                rows7 = said.split("\n")
+                at7 = next(i for i, x in enumerate(rows7) if x.startswith("- rosout.log:7　"))
+                assert rows7[at7 + 1].strip() == "系統的說明：X_PLAN（INFO；欄位 robots、capped、request）：計畫發布之後（capped=true：到上限，剩下的沒排）", said
+                assert said.count("系統的說明：") == 1 and "X_ZZZ" not in said, ("同一種代碼只附一次、沒出現的代碼不附", said)
                 assert res["directions"][0]["found"] and res["directions"][0]["basis"]["line"] == "rosout.log:7", res["directions"]
                 saved = json.load(open(os.path.join(tmp, "logs", "plan_jobs", res["directions"][0]["basis"]["job"], "job.json"), encoding="utf-8"))
                 assert saved["same"] == ["rosout.log:7"] and saved["late"] == ["rosout.log:8", "rosout.log:9"], saved
@@ -3558,7 +3581,8 @@ def main():
                          ("判根據：查證成立之後只看第 1 項引用的行（推來的那一行、建議引用的、查證的說法不給；改動標出來、寫程式算的方向，推來之後的行"
                           "標出來、選不到），先寫哪一行、怎麼想，再寫哪一種（照行分開寫）；有一行寫著、改了之後比較早或比較常才算，其他換下一個猜測、回覆寫明"
                           "（沒有說明、看不出舊值的寫明照什麼判的）；只引用推來的那一行或都在推來之後不叫不算；寫的行不在推來之前的引用行裡不算；判不了不擋；"
-                          "往下一層一樣判；跟推來的那一行同一次處理記的（同一個程式、同一個編號）算推來的那一刻", t_pushed_basis_check),
+                          "往下一層一樣判；跟推來的那一行同一次處理記的（同一個程式、同一個編號）算推來的那一刻；推來的時候附了事件的說明的，"
+                          "給看的行下面附上（同一種只附一次，改動那一行也附、算系統寫了說明）", t_pushed_basis_check),
                          ("判定寫成立：出處要對到行——只寫整份 #編號 的交回，補上照收、沒補的不算成立", t_pushed_verdict_line),
                          ("引用的行：出處只寫整份 #編號時，回答文字裡寫的 檔名:行號 也算（程式讀得到的才算）", t_cited_text),
                          ("照一個查（固定）的選項查：推來的那一刻之前的最後 N 行／筆、已經在已知裡的不重複（寫明幾行）、都沒有寫查過、沒有", t_playbook_look),
