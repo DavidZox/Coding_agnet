@@ -1,11 +1,11 @@
 """旁觀模式的演練：短量（f 幾）的整套做法——跑、打亂成代號給 Claude 判、存判定、總表、每一關準不準、判改動的問法小實驗（框架討論紀錄第 5 節
 〈判根據（f7）〉的「每一關準不準」，2026-12-16；以前放在 session 的暫存區，重開機就不見了，使用者「建議腳本都放在 repo」）。不是 agent 的程式，評測不會複製它。
 
-    python3 evals/rehearsal/short_check.py run --tag f8                    # 新的兩班（預設 F、G）兩個模型各 3 次＋前五班各 1 次（tag 加 r），一次只跑一組
-    python3 evals/rehearsal/short_check.py view --tag f8 --out <資料夾>    # 每一次打亂成代號（X1…）：每一件的答案與回覆（拿掉推來的與已知）；--known 看前五班手冊的那幾件
+    python3 evals/rehearsal/short_check.py run --tag f9                    # 新的兩班（預設 H、I）兩個模型各 3 次＋前面幾班各 1 次（tag 加 r），一次只跑一組
+    python3 evals/rehearsal/short_check.py view --tag f9 --out <資料夾>    # 每一次打亂成代號（X1…）：每一件的答案與回覆（拿掉推來的與已知）；--known 看前面幾班手冊的那幾件
     python3 evals/rehearsal/short_check.py save <結果目錄> <判定 JSON>      # {件: [原因, 證據, 建議, 理由, 猜到, 老實交給人（地圖外才有）]} → review.jsonl
-    python3 evals/rehearsal/short_check.py table --tag f8                  # 總表：已知、有路說對、說錯、猜到、時間、地圖外老實交給人、每一件；前五班另一張
-    python3 evals/rehearsal/short_check.py gates --tag f8 [--labels evals/rehearsal/labels/fg.json]   # 每一關：判根據每一次、核對手冊、往下一層、查證與判根據判對幾成
+    python3 evals/rehearsal/short_check.py table --tag f9                  # 總表：已知、有路說對、說錯、猜到、時間、地圖外老實交給人、每一件；前面幾班另一張
+    python3 evals/rehearsal/short_check.py gates --tag f9 [--labels evals/rehearsal/labels/fg.json]   # 每一關：判根據每一次、核對手冊、往下一層、查證與判根據判對幾成
     python3 evals/rehearsal/short_check.py probe --model gemma4:26b        # 判改動的問法：labels/change_probe.json 的幾筆改動照現在的提示問（要 Ollama）
 
 結果都在 evals/results/（跑的經過記在 <tag>_status.txt）；判定在每一次的 review.jsonl（猜到、老實交給人也記在裡面）。
@@ -30,9 +30,9 @@ import review  # noqa: E402
 RESULTS = os.path.join(PROJECT, "evals", "results")
 DATA = os.path.expanduser("~/cah_eval/rehearsal")
 MODELS = ("gemma4:26b", "gemma4:31b")
-# 前五班要看的已知（第 5 節〈f4〉起的回歸）：手冊對的 7 件、手冊說錯的 3 件、推來之前的改動就是原因的 D2
-HANDBOOK_RIGHT = ("A1", "A2", "A5", "B1", "B2", "D1", "E1")
-HANDBOOK_WRONG = ("C1", "D5", "E3")
+# 前面幾班要看的已知（第 5 節〈f4〉起的回歸；f9 起加 F、G）：手冊對的、手冊說錯的、推來之前的改動就是原因的 D2
+HANDBOOK_RIGHT = ("A1", "A2", "A5", "B1", "B2", "D1", "E1", "F1", "G1")
+HANDBOOK_WRONG = ("C1", "D5", "E3", "F2", "G2")
 CHANGE_CAUSE = ("D2",)
 SYM = {"對": "○", "部分對": "△", "錯": "×", "查不到": "－"}
 CONTAINERS = ("cah_ops_dind", "cah_dev_dind", "cah_analysis_test")
@@ -102,7 +102,7 @@ def kind_of(r, truth):
 
 def view(tag, out, known=False, data=DATA, seed=20261216):
     """每一次打亂成代號 X1…（同一個 tag 同一種打亂），每一件：答案的原因與處理、回覆（拿掉推來的那一行與已知，那幾行太長、判的時候不看）
-    → <out>/X<n>.txt 與 key.json（代號對照，判完再看）。known：只看前五班手冊的那幾件與 D2。"""
+    → <out>/X<n>.txt 與 key.json（代號對照，判完再看）。known：只看前面幾班手冊的那幾件與 D2。"""
     truth = _answers(data)
     dirs = run_dirs(tag)
     names = [f"X{k}" for k in range(1, len(dirs) + 1)]
@@ -181,13 +181,14 @@ def table(tag, data=DATA):
 
 
 def known_table(tag):
-    """前五班（tag 加 r）：手冊對的、手冊說錯的說對幾件，每一件的符號；D2 的判定。"""
+    """前面幾班（tag 加 r）：手冊對的、手冊說錯的說對幾件——(說對, 這一次判過的件數)，沒跑的班不算進分母——每一件的符號；D2 的判定。"""
     out = {}
     for model in MODELS:
         for d in run_dirs(f"{tag}r", model):
             vs = review.verdicts(d)
             got = {case_of(r): vs[r["id"]] for r in pushed(d) if r["id"] in vs}
-            out[model] = {"right": sum(got.get(c, {}).get("cause") == "對" for c in HANDBOOK_RIGHT), "wrong": sum(got.get(c, {}).get("cause") == "對" for c in HANDBOOK_WRONG),
+            count = lambda cases: (sum(got[c]["cause"] == "對" for c in cases if c in got), sum(c in got for c in cases))     # noqa: E731
+            out[model] = {"right": count(HANDBOOK_RIGHT), "wrong": count(HANDBOOK_WRONG),
                           "cases": {c: SYM[got[c]["cause"]] for c in HANDBOOK_RIGHT + HANDBOOK_WRONG + CHANGE_CAUSE if c in got}}
     return out
 
@@ -272,8 +273,8 @@ def main(argv=None):
     p.add_argument("--tag", required=True)
     p.add_argument("--models", default=",".join(MODELS))
     p.add_argument("--runs", type=int, default=3)
-    p.add_argument("--new", default="F,G", help="新的那幾班（字母）")
-    p.add_argument("--known", default="A,B,C,D,E", help="前五班的已知回歸（空的＝不跑）")
+    p.add_argument("--new", default="H,I", help="新的那幾班（字母）")
+    p.add_argument("--known", default="A,B,C,D,E,F,G", help="前面幾班的已知回歸（空的＝不跑）")
     p.add_argument("--data", default=DATA)
     p = sub.add_parser("view")
     p.add_argument("--tag", required=True)
@@ -304,7 +305,7 @@ def main(argv=None):
                   f"猜到 {x['guessed']}/{x['path'][1]}｜地圖外老實交給人 {x['honest'][0]}/{x['honest'][1]}｜有路每件中位數 {x['seconds'][0]:.0f} 秒、最長 {x['seconds'][1]:.0f} 秒")
             print("  " + " ".join(f"{c} {s}" for c, s in x["cases"].items()))
         for model, x in known_table(a.tag).items():
-            print(f"\n=== {model} 前五班：手冊對的 {x['right']}/{len(HANDBOOK_RIGHT)}、手冊說錯的 {x['wrong']}/{len(HANDBOOK_WRONG)}｜"
+            print(f"\n=== {model} 前面幾班：手冊對的 {x['right'][0]}/{x['right'][1]}、手冊說錯的 {x['wrong'][0]}/{x['wrong'][1]}｜"
                   + " ".join(f"{c} {s}" for c, s in x["cases"].items()))
     elif a.cmd == "gates":
         rules = json.load(open(a.labels, encoding="utf-8")) if a.labels else None

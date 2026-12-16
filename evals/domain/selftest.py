@@ -2628,6 +2628,19 @@ def main():
                 assert res["directions"][0]["found"] and res["directions"][0]["basis"]["line"] == "rosout.log:7", res["directions"]
                 saved = json.load(open(os.path.join(tmp, "logs", "plan_jobs", res["directions"][0]["basis"]["job"], "job.json"), encoding="utf-8"))
                 assert saved["same"] == ["rosout.log:7"] and saved["late"] == ["rosout.log:8", "rosout.log:9"], saved
+                # 查證引用的是事件表匯出的一列（逗號分開，沒有「logger：代碼」那種寫法）：一樣照代碼附說明（框架討論紀錄第 4 節〈f8e 量完之後〉）
+                with open(os.path.join(d2, "events.csv"), "w", encoding="utf-8") as f:
+                    f.write("id,time,source,level,code,fields\n7,08:01:59.990,sched,info,X_PLAN,robots=amr_07 capped=true request=r-9\n")
+                read = yes(["events.csv:2"], "X_PLAN 寫著 capped=true")
+                fake = FakeChat(guess=[{"guesses": [g6]}], session=read[:1] + [ds("skill", skill="search_text"), fill(args='"capped=true" .')] + read[1:],
+                                basis=[{"line": "events.csv:2", "basis": "有一行寫著", "reason": "寫著到上限"}])
+                ollama.chat = fake
+                res = agent.investigate(held)
+                said = next(c for c in fake.calls if c["role"] == "basis")["messages"][-1]["content"]
+                rows2 = said.split("\n")
+                at2 = next(i for i, x in enumerate(rows2) if x.startswith("- events.csv:2　"))
+                assert rows2[at2 + 1].strip().startswith("系統的說明：X_PLAN（INFO；"), ("事件表匯出的一列也照代碼附說明", said)
+                assert res["directions"][0]["found"], res["directions"]
             finally:
                 pushed_mod.PUSHED_GUESS = False
                 shutil.rmtree(real)
@@ -3582,7 +3595,7 @@ def main():
                           "標出來、選不到），先寫哪一行、怎麼想，再寫哪一種（照行分開寫）；有一行寫著、改了之後比較早或比較常才算，其他換下一個猜測、回覆寫明"
                           "（沒有說明、看不出舊值的寫明照什麼判的）；只引用推來的那一行或都在推來之後不叫不算；寫的行不在推來之前的引用行裡不算；判不了不擋；"
                           "往下一層一樣判；跟推來的那一行同一次處理記的（同一個程式、同一個編號）算推來的那一刻；推來的時候附了事件的說明的，"
-                          "給看的行下面附上（同一種只附一次，改動那一行也附、算系統寫了說明）", t_pushed_basis_check),
+                          "給看的行下面附上（同一種只附一次，改動那一行也附、算系統寫了說明；事件表匯出的一列也照代碼認）", t_pushed_basis_check),
                          ("判定寫成立：出處要對到行——只寫整份 #編號 的交回，補上照收、沒補的不算成立", t_pushed_verdict_line),
                          ("引用的行：出處只寫整份 #編號時，回答文字裡寫的 檔名:行號 也算（程式讀得到的才算）", t_cited_text),
                          ("照一個查（固定）的選項查：推來的那一刻之前的最後 N 行／筆、已經在已知裡的不重複（寫明幾行）、都沒有寫查過、沒有", t_playbook_look),

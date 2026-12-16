@@ -115,13 +115,10 @@ def meanings(push):
     return out
 
 
-_CODE_AT = re.compile(r"：\s*([A-Z][A-Z0-9_]+)(?=[\s（]|$)")
-
-
-def _code(body):
-    """給判根據看的一行的事件代碼：照事件的寫法認（playbook.event_of）；改動那一行程式加了說明（→ 新的值、整頁存檔…）認不出時，取 logger 後面的代碼。"""
-    m = _CODE_AT.search(body)
-    return playbook.event_of(body)[0] or (m.group(1) if m else None)
+def _told_in(body, told):
+    """一行裡出現的、推來的時候解釋過的代碼（told：meanings；整個字對上，照 told 的順序）：不管那一行是 log、事件表匯出的一列（逗號分開），
+    還是程式加了說明的改動行——不靠哪一種寫法認代碼（框架討論紀錄第 4 節〈f8e 量完之後〉：事件表那一列以前認不出）。"""
+    return [c for c in told if re.search(rf"(?<![A-Z0-9_]){re.escape(c)}(?![A-Z0-9_])", body)]
 
 
 def _basis_lines(rows, late, told):
@@ -129,10 +126,10 @@ def _basis_lines(rows, late, told):
     out, seen = [], set()
     for h, b in rows:
         out.append(_p("basis_late" if h in late else "basis_line", head=h, body=b))
-        code = _code(b)
-        if code in told and code not in seen:
-            seen.add(code)
-            out.append(_p("basis_doc", path=code, name=told[code][1], doc=told[code][2]))
+        for code in _told_in(b, told):
+            if code not in seen:
+                seen.add(code)
+                out.append(_p("basis_doc", path=code, name=told[code][1], doc=told[code][2]))
     return "\n".join(out)
 
 
@@ -429,7 +426,7 @@ class PushedMixin:
         body, told = dict(rows), meanings(push)
         docs = datamap.explain(self.base_path, self.current_cwd, [(h, body[h]) for h in changes]) if changes else {}
         # 改動那一行是事件、推來的時候附了它的說明：跟設定頁的說明一起給（也算系統寫了說明）
-        docs = {h: (docs.get(h) or []) + [told[c] for c in [_code(body[h])] if c in told] for h in changes}
+        docs = {h: (docs.get(h) or []) + [told[c] for c in _told_in(body[h], told)] for h in changes}
         unknown = set()
         dirs, failed = {}, False
         for h in changes:                       # 改動：一筆一筆單獨問方向

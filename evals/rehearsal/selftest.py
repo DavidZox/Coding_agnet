@@ -732,7 +732,7 @@ def t_replay_api():
 
 def t_short_check():
     """短量的整套做法（short_check.py）：判定照件存進 review.jsonl（猜到、老實交給人也記）；總表照標準答案的 kind 分組（已知、有路、地圖外）；
-    每一關：判根據每一次（推來之後的行標出來）、核對手冊、照 labels 算查證與判根據的錯放錯擋；打亂成代號、代號對照另外寫、回覆拿掉推來的與已知那幾行。"""
+    每一關：判根據每一次（推來之後的行標出來）、核對手冊、照 labels 算查證與判根據的錯放錯擋；前面幾班照判過的件算；打亂成代號、代號對照另外寫、回覆拿掉推來的與已知那幾行。"""
     import short_check as sc
     tmp = tempfile.mkdtemp(prefix="short_check_")
     old = sc.RESULTS
@@ -779,6 +779,15 @@ def t_short_check():
         g = sc.gates("zz", {"Z2": [["壞", "錯"], ["", "可證"]]}, data)["gemma4-26b"]
         assert g["verify"] == [2, 0, 2, 0] and g["judge"] == [0, 0, 2, 2] and g["book"] == [2, 2], g
         assert g["basis"][0]["lines"] == ["【推來之後】rosout.log:9", "rosout.log:3"], g["basis"][0]
+        # 前面幾班（tag 加 r）：手冊對的、手冊說錯的照這一次判過的件算（F1、G1、F2、G2 也算；沒跑的班不算進分母）
+        d = os.path.join(sc.RESULTS, "20990103_000000_rehearsal_gemma4-26b_guess_zzr_1")
+        os.makedirs(d)
+        with open(os.path.join(d, "runs.jsonl"), "w", encoding="utf-8") as f:
+            f.writelines(json.dumps({"id": i, "pushed": True, "reply": reply}, ensure_ascii=False) + "\n"
+                         for i in ("shift_f_F1_a", "shift_g_G2_b", "shift_d_D2_c", "shift_a_A3_d"))
+        sc.save(d, {"F1": ["對", "有", "可行", "對"], "G2": ["錯", "有", "可行", "錯"], "D2": ["部分對", "有", "可行", "部分"], "A3": ["對", "有", "可行", "對"]})
+        k = sc.known_table("zz")["gemma4:26b"]
+        assert (k["right"], k["wrong"], k["cases"]) == ((1, 1), (0, 1), {"F1": "○", "G2": "×", "D2": "△"}), k
         out = os.path.join(tmp, "view")
         key = sc.view("zz", out, data=data)
         assert sorted(key) == ["X1", "X2"] and sorted(key.values()) == dirs, key
@@ -812,7 +821,7 @@ def main():
              ("演練模擬調度系統的設定頁：/api/tuning、/api/auto_dispatch 回推來那一刻的那一份、技能照路徑問得到；剪資料夾時放推的那一刻之前的最後一份",
               t_api_stub_settings),
              ("重播交給 agent 的每一件：worker 的調度系統位址指到這一件的模擬 API、跑完關掉", t_replay_api),
-             ("短量的整套做法：判定照件存進 review.jsonl（猜到、老實交給人）；總表照答案的 kind 分組；每一關照 labels 算錯放錯擋、推來之後的行標出來；"
+             ("短量的整套做法：判定照件存進 review.jsonl（猜到、老實交給人）；總表照答案的 kind 分組；每一關照 labels 算錯放錯擋、推來之後的行標出來；前面幾班照判過的件算；"
               "打亂成代號、回覆拿掉推來的與已知", t_short_check)]
     passed, failed = 0, []
     for name, fn in tests:
