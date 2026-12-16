@@ -93,6 +93,24 @@ def direction_messages(event, ask, cause, line, ways, docs):
     return system, user
 
 
+def after_push(base, folder, push, heads):
+    """引用的行（檔名:行號，可以帶路徑）→ (推來之後才記的, 跟推來的那一行同一次處理記的)：照紀錄的秒數（playbook.read_logs）比推來的那一行
+    （trigger_ref、trigger_time）晚的算推來之後——原因一定先發生；其中同一次處理記的（同一個程式、地圖「同一次」的欄位值一樣，datamap.same_cycle：
+    排程先記停車、晚幾毫秒才記計畫發布）算推來的那一刻，不算推來之後（框架討論紀錄第 4 節〈f8 量完之後〉）。沒有紀錄、紀錄裡找不到的行
+    （快照、設定頁那種沒有秒數的）都不算推來之後。判根據用（_basis_check）。"""
+    logs = playbook.read_logs(folder) if folder and os.path.isdir(folder) else []
+    rows = {f"{r[1]}:{r[2]}": r for r in logs}
+
+    def row(h):
+        name, _, n = h.rpartition(":")
+        return rows.get(f"{os.path.basename(name)}:{n}")
+    t0 = playbook.trigger_time(push, logs) if logs else None
+    first = rows.get(playbook.trigger_ref(push))
+    post = {h for h in heads if t0 is not None and row(h) and row(h)[0] > t0}
+    same = {h for h in post if datamap.same_cycle(base, first, row(h))}
+    return post - same, same
+
+
 def fmt_enum(fmt, field):
     """schema（可以是最外層 anyOf）裡 field 能寫的值。"""
     return {v for p in fmt.get("anyOf", [fmt]) for v in p["properties"][field].get("enum") or []}
@@ -346,19 +364,16 @@ class PushedMixin:
           （datamap.moves：變大、變小、打開、關掉；看不出改之前的寫明）與系統設定頁自己寫的那個參數的說明（datamap.explain），問改了之後推來的那一種事會比較早或
           比較常、比較晚或比較少、還是沒有關係（direction_messages；schemas.direction_schema）；有一筆比較早或比較常就算，不再問下去。
         - 紀錄的行：沒有改動算數時再問一次有沒有一行寫著這個原因（schemas.basis_check_schema：先寫靠的是哪一行、怎麼想，再寫有一行寫著或只是對得上）。
-          推來之後才記的行（照紀錄的秒數，playbook.read_logs、trigger_time）標【推來之後】、照樣給看，可是選不到——原因一定先發生。
+          推來之後才記的行（after_push：照紀錄的秒數；跟推來的那一行同一次處理記的算推來的那一刻）標【推來之後】、照樣給看，可是選不到——原因一定先發生。
         cause：說是原因的（猜測；往下一層是 basis_deeper）。
         → {job, basis（BASIS_KINDS 之一：算的那一種，不算時是擋下的那一種；判不了是 None）, line, reason, ok（有一行寫著、比較早或比較常才算）,
         why（不算時回覆寫的原因；算的是空的）, note（靠的是改動、系統沒寫說明或看不出改之前的值時：判的 AI 照名稱或現在的值判的，回覆寫明）}。
         除了推來的那一行沒有引用到行、或引用的都在推來之後時不叫（不算）；呼叫失敗、回覆不是 JSON 的不擋（照查證的判定）。
-        存在 logs/plan_jobs/<編號>/（job.json：kind=basis_check，directions 是每一筆改動判的；calls.jsonl）。"""
+        存在 logs/plan_jobs/<編號>/（job.json：kind=basis_check，directions 是每一筆改動判的，same 是推來之後記、但同一次處理的行；calls.jsonl）。"""
         event, moved = playbook.trigger_ref(push), {h for h, _ in answers.given_lines(changed)}
         cited = answers.given_lines(lines)
         rows = [(h, b) for h, b in cited if h != event]
-        logs = playbook.read_logs(self.current_cwd) if self.current_cwd and os.path.isdir(self.current_cwd) else []
-        at = {f"{fn}:{i}": t for t, fn, i, *_ in logs}
-        t0 = playbook.trigger_time(push, logs) if logs else None
-        late = {h for h, _ in rows if t0 is not None and at.get(f"{os.path.basename(h.rsplit(':', 1)[0])}:{h.rsplit(':', 1)[1]}", t0) > t0}
+        late, same = after_push(self.base_path, self.current_cwd, push, [h for h, _ in rows])
         plain = [h for h, _ in rows if h not in moved and h not in late]
         changes = [h for h, _ in rows if h in moved and h not in late]
         if not plain and not changes:
@@ -416,7 +431,7 @@ class PushedMixin:
                        else f"判的 AI 說靠的那一行（{line or '沒寫'}）不在推來之前的引用行裡")
         out = {"job": jid, "basis": basis, "line": line, "reason": reason, "ok": ok, "why": why, "note": note}
         store.save({"id": jid, "kind": "basis_check", "ask": push["ask"], "cause": cause, "lines": [f"{h}　{b}" for h, b in rows], "changes": changes,
-                    "late": sorted(late), "directions": {h: list(v) for h, v in dirs.items()}, **{k: v for k, v in out.items() if k != "job"}})
+                    "late": sorted(late), "same": sorted(same), "directions": {h: list(v) for h, v in dirs.items()}, **{k: v for k, v in out.items() if k != "job"}})
         return out
 
     def _deeper(self, session, push, base, allowed, t, job, atlas, answer, asked, changed):

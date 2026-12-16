@@ -1,7 +1,9 @@
 """資料地圖（框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 1 步）：系統有哪些東西、記在哪、欄位的意思、跟誰有關——一個系統一份 OKF 文件
 （skills_system/<MAPS_DIRNAME>/<系統>.md，開頭是 OKF 的 frontmatter），一種東西一節（`## 名稱`），每一節幾行「- 標籤：內容」（LABELS）。
 系統專用的知識只寫在地圖；這裡是通用的骨架：讀地圖（寫錯的地方指出哪一節）、組給模型看的那一份（render）——「資料」換成資料在哪（有推來那一刻的
-資源快照時寫檔名、清單與筆數），「種類」附推來那一刻資料裡實際的值與筆數（不列個體），「依據」與給人看的 `# ` 那幾節不給。
+資源快照時寫檔名、清單與筆數），「種類」附推來那一刻資料裡實際的值與筆數（不列個體），「依據」「同一次」與給人看的 `# ` 那幾節不給。
+同一次（框架討論紀錄第 4 節〈f8 量完之後〉）：事件的哪幾個欄位是同一次處理的編號——同一個程式記的、值一樣的行是系統同一次處理記的，誰先記不一定
+（same_cycle；判根據照它認推來的那一刻，pushed.after_push）；給程式看的。
 什麼情況是什麼原因寫在手冊（playbook.py），不在這裡。
 第 2 步（往下一層，stops）：查證成立的回答引用的行提到的對象照地圖的「關係」認，列地圖連到的地方（那個對象自己的紀錄、快照裡那一筆）當下一站。
 變更與設定（框架討論紀錄第 4 節〈補知識拓樸：變更與設定〉）：資料可以是指定的那幾行——指定代碼的事件（「事件 代碼、代碼」，例如改設定、重新啟動的
@@ -17,9 +19,9 @@ import re
 from . import playbook
 from .config import MAP_KIND_VALUES_MAX, MAPS_DIRNAME, RESOURCES_SNAPSHOT
 
-LABELS = ("是什麼", "查法", "資料", "欄位", "種類", "關係", "影響", "依據")
+LABELS = ("是什麼", "查法", "資料", "欄位", "種類", "關係", "影響", "同一次", "依據")
 NEEDED = ("是什麼", "查法", "資料")
-SHOWN = ("是什麼", "查法", "資料", "欄位", "種類", "關係", "影響")      # 給模型看的（依據是給人看的出處）
+SHOWN = ("是什麼", "查法", "資料", "欄位", "種類", "關係", "影響")      # 給模型看的（依據是給人看的出處，同一次是給程式看的）
 EVENTS = "事件"
 CODE = "代碼"                                                  # 事件那一節的種類：事件的代碼
 _CODE = re.compile(r"[A-Z][A-Z0-9_]+$")                         # 一個事件代碼（playbook.event_of 認的那種）
@@ -35,7 +37,8 @@ _SNAP_FIELD = re.compile(r"(\w+)=(\[[^\]]*\]|\{[^}]*\}|\S+)")
 def parse(text, path=""):
     """地圖的原文 → ([{name, lines: {標籤: 內容}, source, kinds, relations, affects}], [寫錯的地方])。source：{"list": 快照的清單}、
     {"events": True}（全部的事件）、{"events": True, "codes": [代碼]}（指定代碼的事件）、{"words": [字]}（log 裡含其中一個字的行）或
-    {"log": 對象}；relations：[(欄位, 連到的那一節)]；affects：「影響」寫的事件代碼（這一節管哪幾種事件的行為；只寫在資料是指定的那幾行的節）。"""
+    {"log": 對象}；relations：[(欄位, 連到的那一節)]；affects：「影響」寫的事件代碼（這一節管哪幾種事件的行為；只寫在資料是指定的那幾行的節）；
+    same：「同一次」寫的欄位（同一個程式記的、值一樣的行是同一次處理；只寫在資料是事件的節）。"""
     body = text.split("\n---\n", 1)[1] if text.startswith("---\n") and "\n---\n" in text else text
     nodes, problems, cur = [], [], None
     for ln in body.split("\n"):
@@ -70,6 +73,12 @@ def parse(text, path=""):
             else:
                 problems.append(f"{where}：影響「{part}」看不懂（寫事件的代碼，好幾個用「、」隔開；只寫在資料是指定的那幾行（{EVENTS} 代碼、代碼，"
                                 f"或 log 裡含「字」的那幾行）的節）")
+        n["same"] = []
+        for part in [p.strip() for p in n["lines"].get("同一次", "").split("、") if p.strip()]:
+            if _LIST.match(part) and (n["source"] or {}).get("events"):
+                n["same"].append(part)
+            else:
+                problems.append(f"{where}：同一次「{part}」看不懂（寫事件的欄位名稱，好幾個用「、」隔開；只寫在資料是{EVENTS}的節）")
         n["kinds"] = [x.strip() for x in n["lines"].get("種類", "").split("、") if x.strip()]
         n["relations"] = []
         for part in [p.strip() for p in n["lines"].get("關係", "").split("；") if p.strip()]:
@@ -263,6 +272,21 @@ def stops(base, folder, push, lines, skip, last, limit):
             if new:
                 found.append((f"{value} 在推來那一刻的資源監控快照的 {lists[name]}（{name}）", new))
     return [{"id": f"N{k}", "say": say, "lines": [f"【往下一層】{say}："] + new, "found": len(new)} for k, (say, new) in enumerate(found[:limit], 1)]
+
+
+def same_cycle(base, a, b):
+    """兩行紀錄（playbook.read_logs 的一筆）是不是系統同一次處理記的（框架討論紀錄第 4 節〈f8 量完之後〉）：同一個程式（logger 的第一段）記的事件，
+    地圖「同一次」寫的欄位（那一行的代碼歸的節寫的）有一個值一樣——例：排程同一次處理先記停車、晚幾毫秒才記計畫發布，兩行帶同一個編號。
+    同一個編號別的程式記的不算（編號跟著一整條處理走，別的程式收到、丟掉是之後的事）；地圖沒寫、有一行不是事件、沒有那個欄位的是 False。"""
+    if not a or not b or a[4].split(".")[0] != b[4].split(".")[0]:
+        return False
+    nodes = [n for _, ns in load(base)[0] for n in ns]
+
+    def ids(row):
+        code, fields = playbook.event_of(row[5])
+        keys = {f for n in nodes if code and (n["source"] or {}).get("events") and code in (n["source"].get("codes") or [code]) for f in n["same"]}
+        return {(k, str(fields[k])) for k in keys if str(fields.get(k) or "") not in ("", "-")}
+    return bool(ids(a) & ids(b))
 
 
 # ---------------------------------------------------------------- 推來之前改了什麼（框架討論紀錄第 4 節〈f4 量完之後〉，2026-12-15 定案）
