@@ -160,7 +160,7 @@ python3 evals/datagen/check_facts.py test_data/recordings/gen/s2/cases.json   # 
   (c)～(e) 檢查的是程式本身。評分標準沒有 (b)、(e) 的資料時那一欄是「—」；
   分析失敗的一次在適用的欄位都算沒過（不從分母裡消失）。全部由程式判，不需要人工標註。
   結果（`scorecard.md`、`scorecard.json`、`runs.json`）寫到 `--out`——請都給 `evals/results/…`：沒給時的預設是 `evals/analysis/results/analysis_<時間>/`，
-  不在 `.gitignore`。第九輪以前的根因評分在 `doc/archive/root_cause_reference/evals/`。換機器時把 `test_data/recordings/` 複製到那台的數據根目錄（或 `--data-root`）。
+  不在 `.gitignore`。第九輪以前的根因評分在 git 的 bbcfd1d 的 `doc/archive/root_cause_reference/evals/`（2026-12-17 從專案刪掉）。換機器時把 `test_data/recordings/` 複製到那台的數據根目錄（或 `--data-root`）。
 - **產物穩定性與報告的時間**：`test_data/tools/stability.py <runs.json>`（同一份數據 N 次：程式產物、事件、重點是否每次相同）、
   `test_data/tools/fact_check.py <runs.json>`（報告裡的每個 +秒 對 ground truth，只用在這台錄的 14 份）；phase_check 的實錄組兩支都會跑。
 - 這台錄的 14 份數據、ground truth 與評分標準在 `test_data/`（不進 git，見 `test_data/README.md`）。

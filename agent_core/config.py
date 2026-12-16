@@ -326,7 +326,7 @@ MODEL_SETTINGS_NAME = "model_settings.json"   # logs/ 下：Web Console 設定�
 
 # =========================================================
 # 📊 數據分析（agent_core/analysis_job.py，analysis_run 技能）：只要有 .mcap 就能用的事實報告——量到什麼、什麼時候、Log 說了什麼，
-# 不做因果推論（原因要對照源碼另外分析；第九輪的源碼脈絡與因果推論留在 doc/archive/root_cause_reference/）。2026-10-23 起全部由程式做：
+# 不做因果推論（原因要對照源碼另外分析；第九輪的源碼脈絡與因果推論在 git 的 bbcfd1d 的 doc/archive/root_cause_reference/（2026-12-17 從專案刪掉；那時的程式在 62e0534））。2026-10-23 起全部由程式做：
 # rosout_parser 把 Log 去重成唯一訊號；mcap_analyzer --facts 量全部的 Topic、全部的 Key，整理成有編號的事實（T#＝Topic、E#＝事件、
 # L#＝Log）、時間線與重要的時間點，重點照規則寫，不呼叫模型。模型在主對話依報告回答（回答寫的變化與值由程式核對，agent_core/claims.py）。
 # 每次的產物在 logs/analysis_jobs/<編號>/。

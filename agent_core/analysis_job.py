@@ -1,7 +1,7 @@
 """AnalysisMixin：數據分析 analysis_run 偽技能——全部由程式做，不呼叫模型（2026-10-23 起）。
 
 只要有 .mcap 就能用的事實報告：量到什麼、什麼時候、Log 說了什麼；不做因果推論（原因要對照源碼另外分析——第九輪的源碼脈絡與因果推論
-留在 doc/archive/root_cause_reference/）。一次分析一整段數據，最長 ANALYSIS_MAX_SECONDS 秒；更長的數據先用 mcap_slicer 切出要看的時間段。
+在 git 的 bbcfd1d 的 doc/archive/root_cause_reference/（2026-12-17 從專案刪掉；那時的程式在 62e0534））。一次分析一整段數據，最長 ANALYSIS_MAX_SECONDS 秒；更長的數據先用 mcap_slicer 切出要看的時間段。
 
 1. 資料預備：rosout_parser --json 把 Log 去重成唯一訊號（L#：層級、Node、次數、每一次的時間戳、印出 Log 的檔案:行 函式——/rosout 的
    欄位，錄製時就在 MCAP 裡）；mcap_analyzer --json 讀全域 Topic Metadata；mcap_analyzer --facts --json 量全部的 Topic、全部的 Key

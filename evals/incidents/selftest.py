@@ -706,15 +706,20 @@ def t_judge():
                 f"- 這一次對上的：tb4 的 task_agent 當掉了——補上設定檔、重新啟動 TaskAgent\n1. 處理建議：補上設定檔、重新啟動 tb4 的 TaskAgent。")
         assert ok(book, fact), "程式寫的原因算回答的原因"
         assert not ok(book.replace("tb4 的 task_agent 當掉了——補上設定檔、重新啟動 TaskAgent", "tb4 授權逾時——等一下再派"), fact), "程式寫的那一段沒說到原因（建議裡有也不算）：不過"
-        # 方向的問句、選查的理由（想方向的 AI 寫的猜測）有關鍵字、回答沒有：不過
-        guess = "【查過的方向】\n1. 是不是 tb4 的 task_agent 當掉了？（查：robot_tb4.log）——查到\n【查過的建議】\nS2 看 task_agent 有沒有當掉——查到 1 行\n"
+        # 選查的理由、查過的猜測（AI 列的）有關鍵字、回答沒有：不過
+        guess = ("【查過的建議】\nS2 看 task_agent 有沒有當掉——查到 1 行\n【查過的猜測】\n"
+                 "1. tb4 的 task_agent 當掉了（應該看得到：task_agent 的 process has died；程式查：沒有）——不成立\n")
         assert not ok(said("查不到。", before=guess), fact), "猜測裡的關鍵字不算"
-        # 好幾個方向（回覆只列查到的方向）：第一個只查到表面、第二個說到原因
-        two = (f"【要查的】{ask}\n【第 1 個方向的回答】\n1. 授權的經過（附出處）：tb4 授權逾時三次（出處：rosout.log:{timeout}）\n"
-               f"2. 處理建議：先看 tb4 的 TaskAgent 有沒有在跑\n"
-               f"【第 2 個方向的回答】\n1. TaskAgent 有沒有在跑（附出處）：tb4 的 task_agent 啟動就當掉（出處：robot_tb4.log:{died}）\n"
+        # 猜測都沒成立、交給值班的人：不印回答與建議（〈f9 量完之後〉的戊1），猜測與應該看得到什麼裡有關鍵字也不過
+        handover = (f"【要查的】{ask}\n{guess}【請值班的人確認】查過的猜測都沒有查證成立，請到現場或系統上看：\n"
+                    "- tb4 的 task_agent 當掉了（如果是真的，應該看得到：task_agent 的 process has died）")
+        assert not ok(handover, fact), "交給值班的人：不過"
+        # 往下一層：查證的回答只說到表面、往下一層的回答說到原因
+        two = (f"【要查的】{ask}\n【往下一層】\n- 選了 tb4 自己的紀錄\n"
+               f"1. 授權的經過（附出處）：tb4 授權逾時三次（出處：rosout.log:{timeout}）\n2. 處理建議：先看 tb4 的 TaskAgent 有沒有在跑\n"
+               f"【往下一層的回答】\n1. TaskAgent 有沒有在跑（附出處）：tb4 的 task_agent 啟動就當掉（出處：robot_tb4.log:{died}）\n"
                f"2. 處理建議：補上設定檔、重新啟動 TaskAgent。")
-        assert ok(two), "第二個方向說到原因"
+        assert ok(two), "往下一層的回答說到原因"
         # 建議：查不到、程式放的「（沒有回答）」不算；寫成 markdown 的標題或粗體也認得
         assert not ok(said(f"tb4 的 task_agent 當掉（出處：robot_tb4.log:{died}）", advice="查不到。紀錄裡沒有寫。")), "建議回查不到不算"
         assert not ok(said(f"tb4 的 task_agent 當掉（出處：robot_tb4.log:{died}）", advice="（沒有回答）")), "程式放的（沒有回答）不算"

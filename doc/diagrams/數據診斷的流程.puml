@@ -86,7 +86,7 @@ legend bottom
     重要的時間點與重點、報告組合
   ・程式核對：主對話依報告的回答不寫因果、不寫錯事實（agent_core/claims.py）
   ・模型：主對話理解使用者的問題、交辦、依報告回答與討論；領域 session 選 analysis_run、用數據技能細看
-  原因要對照源碼另外分析（第九輪以前的做法在 doc/archive/root_cause_reference/）；
+  原因要對照源碼另外分析（第九輪以前的做法在 git 的 62e0534）；
   第十一、十二輪由 Orchestrator → Workers → Synthesizer 寫說明與重點，2026-10-23 改成全部由程式做（設計筆記 2.15〈九〉）
 endlegend
 @enduml
