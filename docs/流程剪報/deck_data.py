@@ -25,7 +25,7 @@ P = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, P)
 from agent_core import answers, datamap, playbook, pushed, schemas  # noqa: E402
 from agent_core import prompt_files as pf  # noqa: E402
-from agent_core.config import (BASIS_KINDS, BOOK_MATCH, CHANGES_LINES, GUESS_CHECK_LINES, GUESSES_MAX, NUM_CTX, PICKS_MAX,  # noqa: E402
+from agent_core.config import (BASIS_KINDS, BOOK_MATCH, CHANGES_LINES, GUESS_VERDICTS, GUESS_CHECK_LINES, GUESSES_MAX, NUM_CTX, PICKS_MAX,  # noqa: E402
                                TOOL_RESULT_FRAME, TOOL_RESULT_TOKEN_THRESHOLD)
 from skills_system.scripts import _results_common  # noqa: E402
 
@@ -698,6 +698,7 @@ def keys_of(schema, resp, rows):
 # ---------------------------------------------------------------- 一段對話與每一站 AI 看到的
 SHOWN = {}       # 一大段原文（hash）→ 第一次完整列出的那一站
 SHOWN_MSG = {}   # 一整則（hash）→ 第一次完整列出的那一站
+VIEWS = {}       # 每一次叫 AI（ai_view）：這一站 → 送出去的（conv、前幾則、目前狀態）與回的（「看哪一段」那一頁照它核對）
 
 
 def h(text):
@@ -785,6 +786,7 @@ def ai_view(here, conv, upto, tail, resp, schema, ms, model, schema_src, note=""
     if upto < len(conv.msgs) and conv.msgs[upto]["role"] == "assistant":    # 這一次回的，下一站會在對話裡：記成這一站列過
         conv.where[upto] = here
         SHOWN_MSG.setdefault(h(conv.msgs[upto]["text"]), here)
+    VIEWS[here] = {"conv": conv, "upto": upto, "tail": tail, "resp": resp, "schema": schema, "view": view}
     return view
 
 
@@ -835,6 +837,111 @@ def matrix_add(here, short, conv, upto, tail):
 
 def code_box(title, src, rows, nums=None, segs=None):
     return {"title": title, "src": src, "lines": rows, "nums": nums, "segs": segs}
+
+
+# ---------------------------------------------------------------- AI 回的每一格：看哪一段 → 程式管到哪 → 接到哪裡
+# AI 收到的是一整段字；每一站有一段主要看的（說明裡那一句叫它看的），其他是輔助。程式管得到的程度：挑（只能從那一段列出來的項目選一個）、
+# 對（自己寫、程式拿去核對或去查）、信（程式管不到對不對，只靠說明那一句）、不用（程式不拿）。
+LEVELS = ("挑", "對", "信", "不用")
+
+
+def sec(head, *labels, what=""):
+    """AI 收到的字裡的一段：head 是它看到的標題（"" ＝沒有標題，照來源標籤認）；labels 是全文頁的來源標籤；what：這一次的內容（短）。"""
+    return {"head": head, "labels": list(labels), "what": what}
+
+
+def says(path, *needles):
+    """說明裡那一句：prompts/<path> 裡的一段或幾段字（每一段都要在 AI 收到的字裡、也要在提示檔裡）。"""
+    return {"path": path, "needles": list(needles)}
+
+
+def frow(path, main, aux, said, level, how, to, now="", field=None, gist=None):
+    """一格（或同一列的幾格，a|b）：main、aux 是主要看的與輔助的段（sec）；said：說明裡那一句（says）；level：挑、對、信、不用；how：程式怎麼管（通則，
+    總表也用）；now：這一次怎麼樣（只在這一站那一頁）；to：接到哪裡（寫「第 N 站」可以點）；field：總表裡這一格的寫法（沒給照格的名稱）；
+    gist：總表裡接到哪裡的寫法（沒給照 to）。"""
+    return {"path": path, "main": main, "aux": aux, "said": said, "level": level, "how": how, "to": to, "now": now, "field": field, "gist": gist}
+
+
+def _shown_at(here, label):
+    """這個來源標籤在這一站的全文頁有沒有列出來 → "這一站"，或列過的那一站（「路線一第 6 站」）。"""
+    x = VIEWS[here]
+    conv, view, other = x["conv"], x["view"], None
+    for i in range(x["upto"]):
+        if not any(s["l"] == label for s in conv.msgs[i]["segs"]):
+            continue
+        row = view["input"][i]
+        if "segs" in row:
+            hit = [s for s in row["segs"] if s["l"] == label]
+            if any("ref" not in s for s in hit):
+                return "這一站"
+            other = other or hit[0]["ref"]
+        else:
+            other = other or row.get("ref") or "這一站（一輪一列的表）"
+    t = view.get("tail")
+    if t and any(s["l"] == label for s in tail_split(x["tail"])):
+        if "segs" in t:
+            return "這一站"
+        other = other or t["ref"]
+    return other
+
+
+def _value(v):
+    if isinstance(v, list) and v and not all(isinstance(x, dict) for x in v):
+        return "；".join(f"{k}. {shown(x)}" for k, x in enumerate(v, 1))
+    return shown(v)
+
+
+def said_of(sd, text, where):
+    """說明裡那一句 → {text, src}：每一段要在 text（AI 收到的字）裡，行號照提示檔（現在的檔案；跟紀錄那一版一樣才拆得出全文）。"""
+    for nd in sd["needles"]:
+        if nd not in text:
+            raise SystemExit(f"{where}：AI 收到的字裡沒有這一句：{nd[:50]}")
+    return {"text": "…".join(sd["needles"]), "src": ref(f"prompts/{sd['path']}", sd["needles"][0])}
+
+
+def focus(here, kind, main, aux, rows, note=""):
+    """這一站「看哪一段 → 程式管到哪 → 接到哪裡」那一頁：main、aux＝這一站主要看的一段、輔助的；rows＝AI 回的每一格（frow）；kind＝總表裡的哪一種站。
+    核對（對不上就停下來）：標題要在送出去的字裡、來源標籤要是這一站收到的段（在標題之後）、說明裡那一句要在送出去的字裡、格要在回覆格式裡、
+    AI 回的每一格都要有一列。"""
+    x = VIEWS[here]
+    msgs = list(x["conv"].msgs[:x["upto"]]) + ([{"text": x["tail"], "segs": tail_split(x["tail"])}] if x["tail"] else [])
+    text = "".join(m["text"] for m in msgs)
+
+    def place(s):
+        if s["head"] and s["head"] not in text:
+            raise SystemExit(f"{here}：送出去的字裡沒有「{s['head']}」")
+        out = []
+        for lab in s["labels"]:
+            cat = None
+            for m in msgs:
+                pos, at_head = 0, m["text"].find(s["head"]) if s["head"] else 0
+                for sg in m["segs"]:
+                    pos += len(sg["t"])
+                    if sg["l"] == lab and at_head >= 0 and pos > at_head:
+                        cat = sg["c"]
+                        break
+                if cat:
+                    break
+            if cat is None:
+                raise SystemExit(f"{here}：「{s['head']}」那裡沒有「{lab}」這一段")
+            out.append({"l": lab, "c": cat, "at": _shown_at(here, lab)})
+        return {"head": s["head"], "labels": out, "what": s["what"]}
+    data = json.loads(x["resp"])
+    out = []
+    for r in rows:
+        paths = r["path"].split("|")
+        got = [walk(x["schema"], data, p) for p in paths]
+        name, short = human_many(paths)
+        if r["level"] not in LEVELS:
+            raise SystemExit(f"{here}：{name} 的程式管到哪寫了 {r['level']}")
+        out.append({"path": name, "field": r["field"] or name, "level": r["level"], "how": r["how"], "now": r["now"], "to": r["to"], "gist": r["gist"] or r["to"],
+                    "value": _value(got[0][1]) if len(paths) == 1 else "；".join(f"{k}＝{_value(v)}" for k, (_, v) in zip(short, got)),
+                    "main": [place(s) for s in r["main"]], "aux": [place(s) for s in r["aux"]],
+                    "said": [said_of(sd, text, here) for sd in r["said"]]})
+    top = {p.split(".")[0].split("[")[0] for r in rows for p in r["path"].split("|")}
+    if set(data) - top:
+        raise SystemExit(f"{here}：AI 回的這幾格沒有寫看哪一段：{sorted(set(data) - top)}")
+    return {"kind": kind, "main": [place(s) for s in main], "aux": [place(s) for s in aux], "rows": out, "note": note}
 
 
 # ================================================================ 路線一：C1
@@ -1436,13 +1543,15 @@ station(D2_STATIONS, n=6, name="查證猜測 1（領域 session）", actor="AI",
 here = "路線二第 7 站"
 x_dir, x_job, x_calls = ex[0]
 w0, syn = x_calls[0], x_calls[-1]
-x_conv = Conv("D2 提煉：第 1 段")
+w0_first = int(re.search(r"【這一段的原文】\n\s*(\d+)→", w0["user"]).group(1))          # 這一則的原文從第幾行開始 → 是第幾段
+w0_k = next(k for k, c in enumerate(x_job["chunks"], 1) if c["start"] + 1 == w0_first)
+x_conv = Conv(f"D2 提煉：第 {w0_k} 段")
 x_conv.add("system", w0["system"], line_cut(w0["system"], "tpl", "prompts/extract/worker.md"))
 x_conv.add("user", w0["user"], line_cut(w0["user"], "data", "那一段原文（技能跑出來的，程式切段、附行號）", "執行結果"))
 vx = ai_view(here, x_conv, 2, "", w0["response"], schemas.EXTRACT_WORKER_SCHEMA, w0["ms"], x_job["model"], ref("agent_core/schemas.py", "EXTRACT_WORKER_SCHEMA ="),
-             note=f"原文 {x_job['sources'][0]['chars']:,} 字切成 {len(x_job['chunks'])} 段，一段叫一次提煉的 AI（這是第 1 段），再整合一次；"
+             note=f"原文 {x_job['sources'][0]['chars']:,} 字切成 {len(x_job['chunks'])} 段，一段叫一次提煉的 AI（這一則是第 {w0_k} 段），再整合一次；"
                   "全文頁只列這一段的前 40 行", cap=40)
-matrix_add(here, "提煉（第 1 段）", x_conv, 2, "")
+matrix_add(here, f"提煉（第 {w0_k} 段）", x_conv, 2, "")
 station(D2_STATIONS, n=7, name="結果太長：提煉", actor="AI", short="提煉", talk="新開（每段一次）",
         when="技能的原文超過門檻 → 程式切段，每一段新開一次，照這一件要查的整理重點（每一條附原文的行號）；再新開一次整合。",
         calls=[[ref("agent_core/turn.py", "def _content_for_context("), "_content_for_context：太長才提煉"],
@@ -1739,6 +1848,613 @@ station(A_STATIONS, n=12, name="核對回答、排好給你", actor="程式", sh
         reads=[["prompts/harness/domain.md", "沒過時交回的說明（answers_fix、why_*）"]],
         out="你看到的回覆",
         prog={"steps": [], "boxes": [code_box("回覆（全文）", f"{rel(RA)}/runs.jsonl 的 reply", qa["reply"].split("\n"))]})
+
+# ================================================================ 每一站：看哪一段 → 程式管到哪 → 接到哪裡
+# AI 回的每一格各有一段主要看的（說明裡那一句叫它看的），其他是輔助。段的標題與來源標籤照上面拆好的全文核對（focus），說明裡那一句要在
+# 送出去的字裡、也在提示檔裡（行號照現在的檔案；prompts/ 跟紀錄那一版一樣）。
+L_ITEM_ADVICE = f"prompts/{PU}〈item_advice〉"
+L_ITEM_GUESS = f"prompts/{PU}〈item_guess〉"
+L_COMPOSITES = "有骨架的技能（skills_system/<領域>/<技能>.md 的說明、〈什麼時候用〉、parameters）"
+L_TOOLS = "工具（技能索引的那一行＋skills_system/tools/<工具>.md〈語法〉）"
+L_SYNTAX = "工具的 args 寫法（skills_system/tools/<工具>.md〈語法〉的參數部分：domain_session._syntax）"
+L_PARAMS = "參數（skills_system/<領域>/<技能>.md 的 parameters）"
+L_BACK = "程式交回（核對沒過的說明）"
+L_QA = "你問的原話"
+L_G1 = "第 4 站 AI 寫的 guesses 第 1 筆的 guess"
+L_RAW = "那一段原文（技能跑出來的，程式切段、附行號）"
+L_REPORT = "交辦的報告（orchestrator 照領域 session 的回報與核對寫的）"
+SYS_A, DOM_A, WORKER = "harness/system_prompt.md", "harness/domain.md", "extract/worker.md"
+NOT_THIS = "這一輪 state 是 {state}，程式不讀（寫空的也一樣）"
+KEEP = "程式不看；整則回覆留在這一段對話裡，之後每一輪 AI 都會再看到"
+NOT_REPORT = "程式不看（這一輪 state 是 report，只讀 answers）"
+FOCUS = {}
+
+
+def put(here, kind, main, aux, rows, note=""):
+    FOCUS[here] = focus(here, kind, main, aux, rows, note)
+
+
+S_DOMLIST = sec("## 領域", L_DOMAINS, what="每個領域的名稱、說明與「不包含」")
+SAY_DOMAINS = says(DS, "【要回答的項目】一項一項對照每個領域的說明與「不包含」，每一項用到的領域都選上。")
+SAY_REFS = says(DS, "refs 寫出處：結果開頭標的 #編號，或結果裡列的 檔案:行號。")
+SAY_TEXT = says(DS, "回答裡的數字、名稱照結果寫，不要自己估、不要用常識補。")
+SAY_ITEMS = says(DS, "answers 照【要回答的項目】的編號一項一筆")
+SAY_REPORT = says(DS, "查到能回答每一項就回報")
+HOW_TEXT = "核對：寫的事件代碼、數字、名稱與「欄位=值」要在 refs 指到的行裡（對不上交回）；寫得好不好、選得對不對，程式管不到"
+HOW_REFS = "要是讀過的結果（#編號，有骨架的技能要寫到行）或交辦時給的行（檔名:行號）；對不上交回。回覆附那一行的原文"
+HOW_STATUS = "每一項一筆；answered 要有出處，not_found 要寫原因（一定要答的項目只能寫 answered）"
+HOW_STATE = "照它走：report → 核對回報；skill、domains → 再查（該不該現在回報，程式管不到）"
+
+
+def domain_first(items, q, nxt, convo):
+    """領域 session 第 1 輪（選領域）的幾列：路線一第 6 站、入口 A 第 4 站一樣。"""
+    return [frow("domains", [items, S_DOMLIST], [q], [SAY_DOMAINS], "挑",
+                 "只能寫〈領域〉列的名稱（回覆格式只給這幾個值）；程式照選的領域讀技能說明、組【技能清單】接在對話後面",
+                 f"{nxt}：AI 收到的【技能清單】", gist="下一輪的【技能清單】"),
+            frow("state", [], [], [says(DS, "先選領域（state 寫 domains）")], "對", "第一輪一定要寫 domains，不是就交回", nxt, gist="照它走下一步"),
+            frow("skill|answers", [], [], [], "不用", NOT_THIS.format(state="domains"), "—"),
+            frow("thought|reply", [], [], [], "不用", KEEP, convo)]
+
+
+def domain_skill(skills, items, nxt, convo, extract):
+    """領域 session 選技能那一輪的幾列：路線一第 7 站、入口 A 第 5 站一樣。"""
+    return [frow("skill", [skills], [items], [says(DS, "skill 只寫技能清單裡的一個名稱。")], "對",
+                 "要是【技能清單】裡的名稱，不是就交回；過了程式讀這個技能的參數、組【參數表單】，下一輪的回覆格式換成這張表單",
+                 f"{nxt}：AI 收到的【參數表單】", gist="下一輪的【參數表單】"),
+            frow("state", [skills], [], [says(DS, "下一輪 state 寫 skill，從下面選一個技能")], "信",
+                 "照它走：skill → 接上參數表單；report → 去核對回報（該不該現在回報，程式管不到）", nxt, gist="照它走下一步"),
+            frow("thought", [skills], [], [says(DS, "thought 寫這一步為什麼這樣選（一到兩句）")], "信", "程式不核對；這一步的結果太長要提煉時，放進提煉 AI 的【這一步的目的】", extract,
+                 gist="結果太長時：提煉的【這一步的目的】"),
+            frow("domains|answers", [], [], [], "不用", NOT_THIS.format(state="skill"), "—"),
+            frow("reply", [], [], [], "不用", KEEP, convo)]
+
+
+# ---- 路線一
+c1_sent = json.loads(pk["response"])
+S1_OPTIONS = sec("【還沒查的建議】", L_OPTIONS, what="、".join(o["id"] for o, _ in offer) + "（程式先試查、有新的行的才列）")
+S1_KNOWN = sec("【已知】", L_PUSHKNOWN, L_BOOK, L_CHANGES, what="推來的行、手冊照〈查法表〉查到的、推來之前改了什麼")
+S1_ADVICE = sec("【手冊建議的做法】", L_ADVICE, what="手冊〈建議表〉的「做」")
+S1_EVENT = sec("【系統推來的事件】", L_EVENT, L_ASK, what=f"要查：{c1['push']['ask']}")
+put("路線一第 4 站", "選建議", [S1_OPTIONS], [S1_KNOWN, S1_ADVICE, S1_EVENT], [
+    frow("pick", [S1_OPTIONS], [S1_KNOWN], [says(PU, "pick 寫一個還沒查的建議的編號", "已知已經夠回答要查的問題就寫 answer；建議都不對、要自己找就寫 own。")],
+         "挑", "只能寫程式這一次列的編號或 answer、own（回覆格式只給這幾個值）；寫編號 → 程式照手冊那一列的查法去查，查到的行加進已知",
+         "第 5 站：核對手冊收到的已知多了【選的查】", now=f"選了 {c1_sent['pick']} → 程式查到 {pick_got['found']} 行", gist="程式照選的那一列去查，已知多幾行"),
+    frow("reason", [S1_KNOWN], [], [says(PU, "reason 寫為什麼（已知裡哪一行夠了，或還缺什麼）。")],
+         "信", "程式不核對，原文寫進回覆【查過的建議】那一行的括號裡", "第 12 站回覆【查過的建議】", gist="回覆【查過的建議】的括號")])
+
+bc_sent = json.loads(bc["response"])
+S1_CAUSE = sec("【手冊寫的原因】", L_CAUSE, what="〈" + "〉〈".join(c["title"] for c in book["causes"]) + "〉的說明與這一次對上的做法")
+S1_KNOWN5 = sec("【已知】", L_PUSHKNOWN, L_BOOK, L_CHANGES, L_PICKED, what="多了第 4 站選的查查到的行（【選的查】）")
+S1_EV = sec("【事件的意思】", L_EVENTS, what="每一種事件的說明（事件目錄）")
+S1_OTH = sec("【對象在這段時間的其他紀錄】", L_OTHERS, what="附上的：寫到 tb5 或這個工作項、不在已知裡的行")
+put("路線一第 5 站", "核對手冊", [S1_KNOWN5, S1_CAUSE], [S1_EV, S1_OTH], [
+    frow("match", [S1_KNOWN5, S1_CAUSE], [S1_EV, S1_OTH], [says(PU, "只照這幾行紀錄寫了什麼，判斷它們跟手冊寫的原因對不對得上：")],
+         "信", "只能寫「對得上」或「對不上」（回覆格式只給這兩個值）；哪一個才對，程式管不到——寫「對得上」就照手冊走，寫「對不上」就把 guess 當成猜測去查證",
+         "第 6 站：照手冊交辦一次、只問處理建議；第 12 站回覆【核對手冊】", now=f"寫了「{bc_sent['match']}」", gist="照手冊走，或把 guess 當猜測去查證"),
+    frow("guess|expect", [S1_KNOWN5], [S1_OTH], [says(PU, "guess 寫你認為是什麼讓這件事發生的（一句話）")],
+         "信", "寫「對不上」時原文照抄進查證的工作單（程式不核對）", "—（對不上時：當成猜測交給查證，同路線二第 6 站）", now="寫了「對得上」，空的",
+         gist="對不上時：查證的工作單"),
+    frow("target|check", [S1_KNOWN5], [S1_OTH], [says(PU, "target 照紀錄裡的寫法，不要猜沒出現過的名稱。")],
+         "對", "check 只能寫程式認的幾種；寫「對不上」時程式照 check 的種類去紀錄裡查 target，查到的行放進查證的工作單（查不到就沒有）",
+         "—（對不上時：程式先查，同路線二第 5 站）", now="寫了「對得上」，空的", gist="對不上時：程式先查")])
+
+S1_ITEMS = sec("【要回答的項目】", L_ITEM_ADVICE, what="只有「處理建議」（原因由程式照手冊說）")
+S1_Q = sec("【使用者的原始問題】", L_EVENT, L_PUSHKNOWN, L_CAUSE, L_ADVICE, what="推來的事件、已知、手冊查到的原因與建議")
+S1_GOAL = sec("【子目標】", L_ASK, what=c1["push"]["ask"])
+put("路線一第 6 站", "領域 session：選領域", [S1_ITEMS, S_DOMLIST], [S1_Q, S1_GOAL], domain_first(S1_ITEMS, S1_Q, "第 7 站", "第 7～10 站（同一段對話）"))
+
+S1_SKILLS = sec("【技能清單】", L_COMPOSITES, L_TOOLS, what="選的領域的技能：有骨架的技能與工具")
+put("路線一第 7 站", "領域 session：選技能", [S1_SKILLS], [S1_ITEMS, S1_Q],
+    domain_skill(S1_SKILLS, S1_ITEMS, "第 8 站", "第 8～10 站（同一段對話）", "第 9 站：提煉的【這一步的目的】（這一次提煉了、沒用上）"))
+
+S1_FORM = sec("【參數表單】", L_SYNTAX, what=f"{skill_c1} 的〈語法〉")
+put("路線一第 8 站", "領域 session：填表單", [S1_FORM], [S1_GOAL, S1_Q], [
+    frow("args", [S1_FORM], [S1_GOAL], [says(DS, "這一輪只填 args——一行參數，跟在指令列上打的一樣（不是 JSON）")],
+         "對", "先拿掉照抄的工具名稱，再照〈語法〉核對寫法 → 過了程式照這一行執行；沒過交回重填一次", "第 9 站：程式照這一行執行工具",
+         now=f"「{steps_c1[0]['args']}」→ 過了", field="args（工具）", gist="程式照這一行執行"),
+    frow("thought", [], [], [], "不用", KEEP, "第 9～10 站（同一段對話）")])
+
+S1_RESULT = sec("【第 1 步的結果】", L_RESULT, what=f"#1 {skill_c1} 跑出來的原文")
+S1_ADVICE_Q = sec("【手冊建議的做法】", L_ADVICE, what="工作單裡的（照它選一個、寫理由）")
+put("路線一第 10 站", "領域 session：回報", [S1_RESULT], [S1_ITEMS, S1_ADVICE_Q], [
+    frow("answers[item=1].text", [S1_RESULT, S1_ADVICE_Q], [S1_ITEMS],
+         [says(PU, "照已知裡手冊查到的選一個、寫理由；都不適用時寫自己的，寫明是自己提的"), SAY_TEXT],
+         "對", HOW_TEXT, "第 12 站回覆：處理建議", field="answers 的 text", gist="回覆的回答（附出處的原文）"),
+    frow("answers[item=1].refs", [S1_RESULT], [], [SAY_REFS], "對", HOW_REFS, "第 12 站回覆：出處與原文", field="answers 的 refs",
+         gist="回覆附那一行的原文"),
+    frow("answers[item=1].item|answers[item=1].status", [S1_ITEMS], [], [SAY_ITEMS], "對", HOW_STATUS, "第 11 站：程式核對",
+         field="answers 的 item、status", gist="程式核對"),
+    frow("state", [S1_RESULT], [], [SAY_REPORT], "信", HOW_STATE, "第 11 站", gist="照它走下一步"),
+    frow("thought|domains|skill", [], [], [], "不用", NOT_REPORT, "—"),
+    frow("reply", [], [], [], "不用", "一句總結：存進報告的「總結」那一行；推來的事件的回覆不用它", "—")])
+
+# ---- 路線二
+S2_EVENT = sec("【系統推來的事件】", L_EVENT, L_ASK, what=f"要查：{d2['push']['ask']}")
+S2_KNOWN = sec("【已知】", L_PUSHKNOWN, L_CHANGES, what="推來的行＋推來之前改了什麼（第 3 站）")
+S2_OTH = sec("【對象在這段時間的其他紀錄】", L_OTHERS, what="附上的：寫到 tb2、tb3、不在已知裡的行")
+S2_EV = sec("【事件的意思】", L_EVENTS, what="每一種事件的說明（事件目錄）")
+S2_MAP = sec("【資料地圖】", L_MAP, what="系統有哪些東西、記在哪、欄位的意思、跟誰有關")
+put("路線二第 4 站", "列猜測", [S2_KNOWN, S2_OTH], [S2_EVENT, S2_EV, S2_MAP], [
+    frow("guesses[*].guess", [S2_KNOWN, S2_OTH], [S2_EV],
+         [says(PU, "（最可能的放前面）：是什麼讓這件事發生的。", "guess：猜什麼（一句話）。已知與附上的紀錄已經說明白的不當猜測。")],
+         "信", "程式不核對是不是原因，照順序一個一個交給查證（原文照抄進工作單）", "第 6 站工作單：子目標、要回答的第 1 項；第 8 站「說是原因的」；第 10 站",
+         now="第 1、2 個是把附上的紀錄換句話說（說明叫它不要這樣）——見〈每一格看哪一段〉那一章", gist="查證的工作單（照順序一個一個查）"),
+    frow("guesses[*].expect", [S2_MAP, S2_KNOWN], [], [says(PU, "expect：如果是真的，紀錄或系統的狀態裡應該看得到什麼。")],
+         "信", "程式不核對；原文照抄進查證的工作單，都沒成立時寫進回覆給值班的人", "第 6 站工作單；回覆【請值班的人確認】",
+         gist="查證的工作單；都沒成立時給值班的人"),
+    frow("guesses[*].target|guesses[*].check", [S2_MAP, S2_OTH], [],
+         [says(PU, "target 照紀錄與資料地圖裡的寫法（代碼、名稱、編號、", "不要翻譯、不要猜沒出現過的名稱。")],
+         "對", "check 只能寫程式認的幾種；程式照 check 的種類去紀錄裡查 target（推來之前的最後幾筆），查到的放進工作單的【程式查證】",
+         "第 5 站：程式先查 → 第 6 站工作單的【程式查證】", now=f"猜測 1 查到 {looked['found']} 筆", gist="程式先查，放進【程式查證】")])
+
+ans_d2 = {a["item"]: a for a in v_job["answers"]}
+assert ans_d2[2]["refs"] == [changed_d2[1].split("　")[0]], "D2 的處理建議應該只引用推來之前的那一筆改動"
+S2_GUESS = sec("【這一次查證的猜測】", L_G1, "第 4 站 AI 寫的 guesses 第 1 筆的 expect", what="猜測 1，與如果是真的應該看得到什麼")
+S2_ITEMS = sec("【要回答的項目】", L_ITEM_GUESS, L_ITEM_ADVICE, what="1. 是不是因為猜測 1（要寫判定）；2. 處理建議")
+S2_KNOWN6 = sec("【已知】", L_PUSHKNOWN, L_CHANGES, L_CHECK, what="多了【程式查證】（第 5 站）")
+S2_RESULT = sec("【第 1 步的結果】", L_RESULT, what="技能的結果太長，提煉過的重點（第 7 站）")
+put("路線二第 6 站", "領域 session：回報", [S2_RESULT], [S2_GUESS, S2_ITEMS, S2_KNOWN6], [
+    frow("answers[item=1].verdict", [S2_RESULT], [S2_GUESS],
+         [says(PU, "verdict 寫判定：成立（查到寫著它的紀錄，refs 寫到那一行）、不成立（查到跟它相反的紀錄）、查不到（沒有能判斷的紀錄）")],
+         "信", "只能寫成立、不成立、查不到；寫成立時 refs 要對到一行（對不到就不算），可是那一行是不是真的寫著它，程式管不到——再交給判根據",
+         "第 8 站：判根據；回覆【查過的猜測】", now=f"「{ans_d2[1]['verdict']}」", field="answers 的 verdict（查證時）", gist="判根據；回覆【查過的猜測】"),
+    frow("answers[item=1].text", [S2_RESULT], [S2_GUESS], [SAY_TEXT], "對", HOW_TEXT, "第 10 站 AI 收到的「查證的回答」；第 11 站回覆",
+         field="answers 的 text", gist="回覆的回答（附出處的原文）"),
+    frow("answers[item=1].refs", [S2_RESULT], [], [SAY_REFS], "對", HOW_REFS, "第 8 站：判根據只看這幾行；第 9 站：照地圖找下一站；第 11 站回覆",
+         field="answers 的 refs", gist="回覆附那一行的原文"),
+    frow("answers[item=1].item|answers[item=1].status", [S2_ITEMS], [], [SAY_ITEMS], "對", HOW_STATUS, "同一站：程式核對（沒過交回同一段對話）",
+         field="answers 的 item、status", gist="程式核對"),
+    frow("answers[item=2].status|answers[item=2].text|answers[item=2].refs", [S2_KNOWN6], [S2_RESULT], [SAY_TEXT], "對", HOW_TEXT,
+         "第 11 站回覆：處理建議", now=f"引用了第 3 站的那一筆改動（{ans_d2[2]['refs'][0]}）", field="answers 的 text", gist="回覆的回答（附出處的原文）"),
+    frow("state", [S2_RESULT], [], [SAY_REPORT], "信", HOW_STATE, "同一站：程式核對", gist="照它走下一步"),
+    frow("thought|domains|skill", [], [], [], "不用", NOT_REPORT, "—"),
+    frow("reply", [], [], [], "不用", "一句總結：存進報告的「總結」那一行；推來的事件的回覆不用它", "—")],
+    note="這一段對話前面幾輪（選領域、選技能、填表單）跟路線一第 6～8 站一樣；這一頁是最後一輪（回報）")
+
+S2_RAW = sec("【這一段的原文】", L_RAW, what="技能跑出來的原文的一段（程式切的、每一行附行號）")
+S2_ANCHOR = sec("【使用者的目標】", f"prompts/{DS}〈anchor〉", what="子目標與要回答的項目（查證猜測 1）")
+S2_STEP = sec("【這一步的目的", "prompts/harness/extract_anchor.md〈step_thought〉", what="第 6 站 AI 選技能時寫的 thought")
+put("路線二第 7 站", "提煉", [S2_RAW], [S2_ANCHOR, S2_STEP], [
+    frow("facts", [S2_RAW], [S2_ANCHOR, S2_STEP], [says(WORKER, "只摘這一段裡跟使用者的目標或問題有關的事實")],
+         "對", "每一條核對：數字與名稱要在 lines 寫的那幾行裡，對不上的拿掉；留下的由程式列進結果、行號換成 檔名:行號",
+         "第 6 站：領域 session 收到的執行結果「相關事實」", gist="執行結果的「相關事實」"),
+    frow("errors", [S2_RAW], [], [says(WORKER, "`errors`：這一段裡的錯誤、警告、異常（照抄原文，附行號）")],
+         "對", "同 facts", "第 6 站：執行結果「錯誤／異常」", gist="執行結果的「錯誤／異常」"),
+    frow("relevant", [S2_RAW], [S2_ANCHOR], [says(WORKER, "這一段沒有相關的內容：`relevant` 填 false、`facts` 給空陣列，不要硬湊。")],
+         "信", "程式不核對；寫 false 又沒有事實 → 整合時這一段只寫一句「沒有相關的」", "同一站：整合", gist="整合"),
+    frow("summary", [S2_RAW], [], [says(WORKER, "`summary`：這一段跟問題有關的內容一句話")],
+         "信", "程式不核對；給整合的 AI 看（每一段一句）", "同一站：整合", gist="整合")],
+    note="同一站最後的整合也叫一次 AI：answer 的字程式核對要在原文裡（對）；not_covered、suggested_questions 不核對（信）")
+
+S2_CITED = sec("【引用的行】", L_CITED, what=f"查證第 1 項引用的 {len(bk_rows)} 行（推來的那一行不給）")
+S2_CAUSE = sec("【說是原因的】", "第 4 站 AI 寫的 guesses 第 1 筆的 guess（說是原因的）", what="猜測 1（只是讓它知道在講什麼）")
+S2_TOLD = sec("系統的說明：", L_TOLD, what="那一種事件的說明，附在行下面")
+put("路線二第 8 站", "判根據", [S2_CITED], [S2_CAUSE, S2_TOLD], [
+    frow("line", [S2_CITED], [], [says(PU, "先在 line 寫最像寫著這個原因的那一行（照給的 檔名:行號；都不像就空的）")],
+         "挑", "只能寫給看的、推來之前的那幾行之一或空的（回覆格式只給這幾個值；【推來之後】的選不到）", "第 9 站：算成立時靠的就是這一行",
+         now=f"寫了 {bk_job['line']}", gist="算成立時靠的那一行"),
+    frow("reason", [S2_CITED], [S2_CAUSE], [says(PU, "在 reason 寫你怎麼想（一兩句）")],
+         "信", "程式不核對；存檔，不算時寫進回覆【查過的猜測】那一行（「只是對得上」的理由）", "存檔（plan_jobs 的 job.json）；不算時回覆【查過的猜測】",
+         gist="不算時：回覆【查過的猜測】"),
+    frow("basis", [S2_CITED], [S2_CAUSE, S2_TOLD], [says(PU, "只判斷一件事：這幾行本身有沒有寫著這個原因。")],
+         "信", f"只能寫「{BASIS_KINDS[0]}」或「{BASIS_KINDS[4]}」；「{BASIS_KINDS[0]}」而且 line 是給看的那幾行之一 → 算成立、往下一層；"
+               f"「{BASIS_KINDS[4]}」→ 不算，查證下一個猜測。哪一個才對，程式管不到",
+         "第 9 站：程式照它決定往不往下", now=f"「{bk_job['basis']}」", gist="算不算成立（往下一層，或查下一個猜測）")])
+
+S2_DGUESS = sec("【查證成立的猜測】", "第 4 站 AI 寫的 guesses 第 1 筆的 guess（查證成立的猜測）", "第 6 站 AI 寫的 answers 第 1 項的 text（查證的回答）",
+                "第 6 站 AI 寫的 answers 的 refs 指到的行（每一項；程式從出處讀的原文）", what="猜測 1、查證的回答與引用的行")
+S2_STOPS = sec("【下一站】", L_STOPS, what="程式照地圖列的（這一次沒有）")
+S2_DKNOWN = sec("【已知】", L_PUSHKNOWN, L_CHANGES, what="推來的行＋推來之前改了什麼")
+put("路線二第 10 站", "往下一層", [S2_DGUESS, S2_STOPS], [S2_DKNOWN], [
+    frow("pick", [S2_DGUESS, S2_STOPS], [S2_DKNOWN],
+         [says(PU, "判斷這個猜測是原因（是什麼讓這件事發生的），還是只是經過", "下一站都不對、要自己找就寫 own。")],
+         "挑", "只能寫程式這一次列的下一站編號或 answer、own（回覆格式只給這幾個值）；寫編號 → 那一站先查到的行加進已知、再交辦一次。是原因還是經過，程式管不到",
+         "第 11 站：回覆照查證成立的回答", now=f"寫了 {dp_job['pick']}（這一次沒有下一站）", gist="再交辦一次往下找，或停在這裡回覆"),
+    frow("reason", [S2_DGUESS], [], [says(PU, "reason 寫為什麼（回答說到了什麼、還缺什麼）。")],
+         "信", "程式不核對，原文寫進回覆【往下一層】那一行的括號裡", "第 11 站回覆【往下一層】", gist="回覆【往下一層】的括號")])
+
+# ---- 入口 A
+SA_Q = sec("", L_QA, what=f"「{q_text}」")
+SA_AGENT = sec("", "prompts/AGENT.md（整份）", what="什麼時候交辦、回覆格式")
+SA_TASKS = sec("## Tasks", "領域清單（每個領域 SKILLS.md 的標題與第一行說明：orchestrator.domain_block）", what="交辦的寫法與領域清單")
+put("入口 A 第 2 站", "主 session：交辦", [SA_Q], [SA_AGENT, SA_TASKS], [
+    frow("action", [SA_Q], [SA_AGENT], [says("AGENT.md", "問設定值、參數在哪個檔案，或要看工作目錄裡的檔案（文字的 log 檔、文件、程式碼、設定檔）：交辦")],
+         "信", "照它做：null → 這一輪結束；command＋args → 執行一個技能；task → 交辦（格式由程式核對）。該做哪一種，程式管不到", "第 3 站",
+         now="task（交辦）", gist="結束、執行一個技能，或交辦"),
+    frow("action.task.items[*].quote", [SA_Q], [], [says(SYS_A, "quote 一字不改地抄使用者的原話裡、這一項在問的那一段")],
+         "對", "核對：每一句一字不差在你說過的話裡（不是的拿掉）→ 每一句就是要回答的一項",
+         "第 3 站核對 → 第 4 站工作單【要回答的項目】→ 第 11 站照項目回答", field="items 的 quote", gist="領域 session 的【要回答的項目】"),
+    frow("action.task.goal", [SA_Q], [], [says(SYS_A, "goal：照使用者的原話寫要找什麼、要做什麼")],
+         "信", "不能空的，內容程式不核對 → 放進工作單的【子目標】；結果太長要提煉時也是提煉的錨點", "第 4 站工作單【子目標】", field="goal",
+         gist="領域 session 的【子目標】"),
+    frow("action.task.background|action.task.constraints", [SA_Q], [],
+         [says(SYS_A, "說明現況、前提的話放 background，要求的做法、不能做的事放 constraints")],
+         "對", "核對是你的原話（不是的拿掉）", "第 4 站", now="空的", field="background、constraints", gist="領域 session 的工作單"),
+    frow("reply", [SA_Q], [], [says("AGENT.md", "\"reply\": \"要顯示給使用者看的說明、回答或計畫\"")], "信", "程式不核對，每一輪都先給你看", "你",
+         gist="你"),
+    frow("thought", [], [], [], "不用", "程式不看；整則留在主 session 的對話裡", "第 11 站：主 session 下一次整段再送")])
+
+SA_ITEMS = sec("【要回答的項目】", "第 2 站 AI 寫的 action.task.items 的 quote（你的原話，程式核對過）", what="你的原話三段（第 2 站寫、第 3 站核對過）")
+SA_ORIG = sec("【使用者的原始問題】", L_QA, what="你問的原話")
+SA_GOAL = sec("【子目標】", "第 2 站 AI 寫的 action.task.goal（子目標）", what="第 2 站 AI 寫的 goal")
+put("入口 A 第 4 站", "領域 session：選領域", [SA_ITEMS, S_DOMLIST], [SA_ORIG, SA_GOAL], domain_first(SA_ITEMS, SA_ORIG, "第 5 站", "第 5～10 站（同一段對話）"))
+
+SA_SKILLS = sec("【技能清單】", L_COMPOSITES, L_TOOLS, what="選的領域的技能：有骨架的技能與工具")
+put("入口 A 第 5 站", "領域 session：選技能", [SA_SKILLS], [SA_ITEMS, SA_ORIG],
+    domain_skill(SA_SKILLS, SA_ITEMS, "第 6 站", "第 6～10 站（同一段對話）", "第 8 站：結果太長時，提煉的【這一步的目的】（這一次不長）"))
+
+SA_FORM = sec("【參數表單】", L_PARAMS, what="doc_lookup 的 doc、words")
+SAY_QUOTE = says(DS, "quote：value 是從哪一段原文來的，一字不改地抄那一段", "value：照參數的種類寫")
+HOW_QUOTE = "核對：quote 要一字不差在原文裡、value 的每一段要是 quote 裡的名稱（不能自己補）；沒過不執行，交回只重填沒過的那幾個"
+put("入口 A 第 6 站", "領域 session：填表單", [SA_FORM], [SA_ITEMS, SA_ORIG], [
+    frow("params.doc.quote|params.doc.value", [SA_FORM, SA_ORIG], [SA_ITEMS], [SAY_QUOTE], "對", HOW_QUOTE, "第 7 站：程式交回的說明",
+         now="value 寫了原文沒有的「scheduler_specification.md」→ 沒過", field="params 的 quote、value（有骨架的技能）", gist="核對過才執行；沒過交回重填"),
+    frow("params.words.quote|params.words.value", [SA_FORM, SA_ORIG], [], [SAY_QUOTE], "對", HOW_QUOTE, "第 8 站：在文件裡搜這個名稱", now="過了",
+         field="params 的 quote、value（有骨架的技能）", gist="核對過才執行；沒過交回重填"),
+    frow("thought", [], [], [], "不用", KEEP, "第 7～10 站（同一段對話）")])
+
+SA_BACK = sec("【系統】", L_BACK, what="doc 的 value 原文沒有；這一輪只重填 doc")
+put("入口 A 第 7 站", "領域 session：填表單", [SA_BACK, SA_FORM], [SA_ORIG], [
+    frow("params.doc.quote|params.doc.value", [SA_BACK, SA_ORIG], [SA_FORM],
+         [says(DS, "這一輪只重填這幾個參數（quote 一字不改地從原文抄內容；value 照種類寫）")], "對", HOW_QUOTE, "第 8 站：doc_lookup 讀這一份、搜 words",
+         now="value 改成原文「fih_rmf_system 的 scheduler 規格書」→ 程式找到剛好一份 → 過了", field="params 的 quote、value（有骨架的技能）",
+         gist="核對過才執行；沒過交回重填"),
+    frow("thought", [], [], [], "不用", KEEP, "第 8～10 站（同一段對話）")])
+
+SA_RESULT = sec("【第 1 步的結果】", L_RESULT, what="#2 doc_lookup 的結果（在 scheduler.md 裡搜到的行）")
+ALL_A = "|".join(f"answers[item={k}].{{f}}" for k in (1, 2, 3))
+put("入口 A 第 9 站", "領域 session：回報", [SA_RESULT], [SA_ITEMS], [
+    frow("answers[item=1].refs", [SA_RESULT], [], [SAY_REFS], "對", HOW_REFS, "第 10 站：程式交回的說明",
+         now="只寫了整份 #2、沒寫到行 → 交回", field="answers 的 refs", gist="回覆附那一行的原文"),
+    frow(ALL_A.format(f="text"), [SA_RESULT], [SA_ITEMS], [SAY_TEXT], "對", HOW_TEXT, "第 10 站：程式核對", field="answers 的 text",
+         gist="回覆的回答（附出處的原文）"),
+    frow(ALL_A.format(f="status"), [SA_ITEMS], [], [SAY_ITEMS], "對", HOW_STATUS, "第 10 站：程式核對", field="answers 的 item、status", gist="程式核對"),
+    frow("state", [SA_RESULT], [], [SAY_REPORT], "信", HOW_STATE, "第 10 站", gist="照它走下一步"),
+    frow("thought|domains|skill", [], [], [], "不用", NOT_REPORT, "—"),
+    frow("reply", [], [], [], "不用", "一句總結：留在對話裡；報告用的是最後一次回報的那一句", "第 10 站（同一段對話）")])
+
+SA_GAPS = sec("系統核對你的回報", L_BACK, what="第 1 項的出處只寫了整份 #2：要寫到哪一行")
+put("入口 A 第 10 站", "領域 session：回報", [SA_GAPS], [SA_RESULT], [
+    frow("answers[item=1].refs", [SA_GAPS, SA_RESULT], [], [says(DS, "使用者會看到那一行的原文；不用再查。")], "對", HOW_REFS,
+         "第 11 站報告：第 1 項的出處（附那一行的原文）", now="寫到行（#2:59）→ 程式照收據對到 scheduler.md:59 → 過了", field="answers 的 refs",
+         gist="回覆附那一行的原文"),
+    frow(ALL_A.format(f="text"), [SA_RESULT], [SA_GAPS], [says(DS, "只改上面列出的那幾項，其他項照原樣回報；每一項都要有一筆。")], "對", HOW_TEXT,
+         "第 11 站報告", field="answers 的 text", gist="回覆的回答（附出處的原文）"),
+    frow(ALL_A.format(f="status"), [SA_GAPS], [], [SAY_ITEMS], "對", HOW_STATUS, "第 11 站報告", field="answers 的 item、status", gist="程式核對"),
+    frow("state", [SA_GAPS], [], [SAY_REPORT], "信", HOW_STATE, "第 11 站", gist="照它走下一步"),
+    frow("reply", [SA_RESULT], [], [says(DS, "reply 寫一句這一步在做什麼，回報時寫一句總結")], "信", "程式不核對：寫進報告的「總結」那一行",
+         "第 11 站：主 session 收到的報告", gist="報告的「總結」"),
+    frow("thought|domains|skill", [], [], [], "不用", NOT_REPORT, "—")])
+
+SA_REPORT = sec("交辦的報告", L_REPORT, what="領域 session 的回報（三項、出處）與每一步")
+SA_HINT = sec("這一回合要回答的項目", f"prompts/{DOM_A}〈answer_hint〉", what="你問的三句（answers 照這個編號）")
+put("入口 A 第 11 站", "主 session：照報告回答", [SA_REPORT], [SA_HINT, SA_Q], [
+    frow(ALL_A.format(f="text"), [SA_REPORT], [SA_HINT], [says(DOM_A, "不要自己補、也不要用常識猜")],
+         "對", "核對：數字與名稱要在出處那幾段裡；報告裡這一項寫的編號與數字，回答裡也要有", "第 12 站：你看到的回答", field="answers 的 text",
+         gist="你看到的回答"),
+    frow(ALL_A.format(f="refs"), [SA_REPORT], [], [says(DOM_A, "refs 寫報告裡的出處（檔案:行號，或 #編號；這一回合自己執行過的工具結果也算）")],
+         "對", "出處要在報告裡（或這一回合執行過的結果）→ 程式附那一行的原文", "第 12 站：出處與原文", field="answers 的 refs", gist="你看到的出處與原文"),
+    frow(ALL_A.format(f="status"), [SA_HINT], [], [says(DOM_A, "answers 照上面的編號一項一筆")], "對", HOW_STATUS, "第 12 站：程式核對",
+         field="answers 的 item、status", gist="程式核對"),
+    frow("reply", [SA_REPORT], [], [says(DOM_A, "reply 寫一句總結就好")], "信", "程式不核對，放在你看到的回覆最前面", "第 12 站", gist="你看到的回覆的第一句"),
+    frow("action", [SA_REPORT], [], [says(DOM_A, "回答時（action 是 null）")], "信", "照它做：null → 這一輪結束（報告沒答到的可以再交辦一次）", "—",
+         now="null", gist="結束，或再交辦"),
+    frow("thought", [], [], [], "不用", "程式不看", "—")])
+
+for pre, lst in (("路線一", C1_STATIONS), ("路線二", D2_STATIONS), ("入口 A ", A_STATIONS)):
+    for st in lst:
+        here = f"{pre}第 {st['n']} 站"
+        if st.get("ai") and here not in FOCUS:
+            raise SystemExit(f"{here}：叫了 AI，沒有寫看哪一段（FOCUS）")
+        if here in FOCUS:
+            if not st.get("ai"):
+                raise SystemExit(f"{here}：沒有叫 AI，卻寫了看哪一段")
+            st["focus"] = FOCUS[here]
+
+# ---------------------------------------------------------------- 路線二第 4 站：3 個猜測各從哪一段來（「每一格看哪一段」那一章的例子）
+
+
+def user_part(text, head):
+    """user 裡從 head 開始、到下一個空行接【 的標題之前 → 行的清單（標題那一行也在）。"""
+    rest = text[text.index(head):]
+    m = re.search(r"\n\n【", rest)
+    return (rest[:m.start()] if m else rest).split("\n")
+
+
+gu = gc["user"]
+part_known, part_others, part_mean = user_part(gu, "【已知】"), user_part(gu, "【對象在這段時間的其他紀錄】"), user_part(gu, "【事件的意思】")
+push_at = d2["push"]["known"][0].split("　")[0]
+conflicts = [x for x in part_others if "SCH_CONFLICT" in x and x.split("　")[0].split(":")[0] == push_at.split(":")[0]
+             and int(x.split("　")[0].split(":")[1]) < int(push_at.split(":")[1])]      # 推來之前的（同一份紀錄，照行號）
+published = [x for x in part_others if "SCH_PLAN_PUBLISHED" in x and "capped=true" in x]
+meaning_pub = [x for x in part_mean if x.startswith("- SCH_PLAN_PUBLISHED")]
+change_line = [x for x in part_known if "WEB_TUNING_UPDATED" in x]
+gs3 = g_job["guesses"]
+assert len(gs3) == 3 and [x["target"] for x in gs3] == ["SCH_PLAN_PUBLISHED", "SCH_CONFLICT", "WEB_TUNING_UPDATED"], "D2 列的猜測跟簡報寫的不一樣"
+assert published and meaning_pub and "capped=true：到疊代上限" in meaning_pub[0] and "capped=true" in gs3[0]["guess"], "猜測 1 的出處對不上"
+assert not any("SCH_PLAN_PUBLISHED" in x for x in part_known), "SCH_PLAN_PUBLISHED 那一行應該只在附上的紀錄裡"
+assert all(any(f"resource={r} " in x for x in conflicts) for r in ("St_4", "St_10", "Eg_4_to_10")) and all(r in gs3[1]["guess"] for r in ("St_4", "St_10", "Eg_4_to_10"))
+assert not any("SCH_CONFLICT" in x for x in part_known), "SCH_CONFLICT 應該只在附上的紀錄裡"
+assert len(change_line) == 1 and "scheduler.max_delay_threshold_iter" in change_line[0] and "scheduler.max_delay_threshold_iter" in gs3[2]["guess"]
+assert published[0].split("　")[0] == bk_job["line"] and bk_job["basis"] == BASIS_KINDS[0] and dp_job["pick"] == "answer"
+GTRACE = {
+    "here": "路線二第 4 站", "said": said_of(says(PU, "已知與附上的紀錄已經說明白的不當猜測。"), gc["system"], "路線二第 4 站"),
+    "rows": [
+        {"n": 1, "guess": gs3[0]["guess"], "target": f"{gs3[0]['check']} {gs3[0]['target']}",
+         "from": [["【對象在這段時間的其他紀錄】（附上的）", published[:1]], ["【事件的意思】（事件目錄的說明）", [trunc_(meaning_pub[0], 120)]]],
+         "where": "附上的", "read": "把附上的那一行（conflicts=6 capped=true）和事件目錄對 capped=true 的說明，換句話說"},
+        {"n": 2, "guess": gs3[1]["guess"], "target": f"{gs3[1]['check']} {gs3[1]['target']}",
+         "from": [["【對象在這段時間的其他紀錄】（附上的）", conflicts]], "where": "附上的",
+         "read": f"把附上的 {len(conflicts)} 行 SCH_CONFLICT（推來之前）換句話說"},
+        {"n": 3, "guess": gs3[2]["guess"], "target": f"{gs3[2]['check']} {gs3[2]['target']}",
+         "from": [["【已知】裡的【推來之前改了什麼】（第 3 站放的）", change_line]], "where": "已知",
+         "read": "已知裡推來之前 5 分鐘的那一筆改動——附上的紀錄沒有說明它，是真的要查的"}],
+    "result": f"猜測 1 查證「{ans_d2[1]['verdict']}」、判根據「{bk_job['basis']}」（{bk_job['line']}）、往下一層寫 {dp_job['pick']} → 停在猜測 1；"
+              "猜測 2、3 沒有查到（照順序，有一個算成立就停）",
+}
+
+# ================================================================ 短例子：一條路一件真的事（經過照紀錄產生，走的路照紀錄核對）
+R31 = os.path.join(RES, "20261216_202123_rehearsal_gemma4-31b_guess_f9r_1")      # 演練 f9 的回歸組、gemma4:31b 第 1 次（只留猜測打開）
+RDEF = os.path.join(RES, "20261216_221914_rehearsal_gemma4-26b_deckplan")       # 同一份演練的 shift_d、預設（只留猜測關著）、gemma4:26b
+GOAL_GUESS, GOAL_DEEPER = pf.load(PU, "guess_goal", guess=""), pf.load(PU, "deeper_goal", guess="").split("——")[0]
+ITEM_ADVICE = pf.load(PU, "item_advice")
+STEP_LOOK = {"翻手冊": "推來那一行的代碼 → 手冊每一節的「適用」；對上了照〈查法表〉查", "推來之前改了什麼": "推來那一行的代碼 → 地圖每一節的「影響」",
+             "選建議": "【還沒查的建議】", "核對手冊": "【已知】＋【手冊寫的原因】", "列猜測": "【已知】＋【對象在這段時間的其他紀錄】",
+             "想方向": "【已知】＋附上的紀錄（第 2 次起加【已經查過的方向】）", "判根據": "【引用的行】", "判改動方向": "【推來之前的改動】",
+             "往下一層": "【查證成立的猜測】＋【下一站】", "交辦": "每一輪的執行結果（【第 1 步的結果】…）"}
+STEP_LEVEL = {"選建議": "挑", "核對手冊": "信", "列猜測": "信", "想方向": "信", "判根據": "信", "判改動方向": "信", "往下一層": "挑"}
+
+
+def ex_events(log):
+    """一件事每一次叫 AI（plan_jobs 的每一次；domain_jobs 一段一筆）→ 照時間排的 [(時間, 0＝plan／1＝領域 session, job, call 或 calls, 第幾次)]。"""
+    out = []
+    for _, j, calls in jobs(log, "plan"):
+        out += [(c["ts"], 0, j, c, k) for k, c in enumerate(calls)]
+    for _, j, calls in jobs(log, "domain"):
+        out.append((j["created"], 1, j, calls, 0))
+    return sorted(out, key=lambda x: (x[0], x[1]))
+
+
+def ex_steps(log, reply, push):
+    """一件事的經過：程式先做的兩步（照回覆的【已知】）＋每一次叫 AI（想方向一次一列、領域 session 一段一列）→ [{who, step, look, level, wrote, next}]。"""
+    m = re.search(r"【手冊：(.+?)】", reply)
+    out = [{"who": "程式", "step": "翻手冊", "wrote": (f"對上〈{m.group(1)}〉，" + ("查到原因" if "【原因】手冊查到的" in reply else "沒有查到原因"))
+            if m else "沒有一節對上"}]
+    if "【推來之前改了什麼】" in reply:
+        moved = re.findall(r"^- ([\w.]+:\d+)　(.*)$", re.split(r"\n- 【|\n【", reply.split("【推來之前改了什麼】", 1)[1], 1)[0], re.M)
+        now = [w for w, t in moved if t.startswith("推來那一刻的設定頁")]          # 設定頁現在的值，不是改動
+        chg = [w for w, t in moved if w not in now]
+        out.append({"who": "程式", "step": "推來之前改了什麼",
+                    "wrote": "；".join([f"紀錄 {'、'.join(chg)}"] * bool(chg) + [f"設定頁現在的值 {'、'.join(now)}"] * bool(now)) or "推來之前沒有紀錄",
+                    "next": "放進已知"})
+    else:
+        code = playbook.event_of(push["event"])[0]
+        assert not [n for _, ns in datamap.load(SKILLS)[0] for n in ns if code in n["affects"]], f"{log}：有節管 {code}，回覆卻沒有【推來之前改了什麼】"
+        out.append({"who": "程式", "step": "推來之前改了什麼", "wrote": f"地圖沒有一節的「影響」寫著 {code}，不查", "next": ""})
+    n_guess = 0
+    for _, k, j, c, i in ex_events(log):
+        if k == 1:
+            a1 = next((a for a in j.get("answers") or [] if a.get("item") == 1), {})
+            prob = (j.get("problems") or {}).get("1") or []
+            if j["goal"].startswith(GOAL_GUESS):
+                n_guess += 1
+                step = f"查證猜測 {n_guess}"
+            elif j["goal"].startswith(GOAL_DEEPER):
+                step = "往下一層：再交辦"
+            elif j["items"] == [ITEM_ADVICE]:
+                step = "交辦：只問處理建議"
+            else:
+                step = "交辦：照要查的那一題" if j["goal"] == push["ask"] else "交辦：查這個方向"
+            refs = a1.get("refs") or []
+            out.append({"who": "AI", "step": step, "calls": len(c), "steps": len(j.get("steps") or []), "verdict": a1.get("verdict"), "status": a1.get("status"), "prob": prob[:1],
+                        "wrote": (f"第 1 項判定「{a1['verdict']}」" if a1.get("verdict") else f"第 1 項 {a1.get('status')}")
+                                 + (f"（出處 {'、'.join(refs[:3])}{'…' if len(refs) > 3 else ''}）" if refs else "")})
+            continue
+        r = json.loads(c["response"])
+        role = c["role"]
+        if role == "pick":
+            got = {t["id"]: t for t in j["tried"]}
+            p = r["pick"]
+            out.append({"who": "AI", "step": "選建議", "wrote": f"pick＝{p}",
+                        "next": f"程式照 {p} 查到 {got[p]['found']} 行、加進已知" if p in got else "已知夠了，不再選" if p == "answer" else "不照手冊"})
+        elif role == "book_check":
+            off = r["match"] == BOOK_MATCH[1]
+            out.append({"who": "AI", "step": "核對手冊", "wrote": f"match＝{r['match']}" + (f"；guess＝「{trunc_(r['guess'], 30)}」" if off else ""),
+                        "next": "把 guess 當成猜測 1 去查證" if off else "照手冊交辦、只問處理建議"})
+        elif role == "guess":
+            gl = r["guesses"]
+            out.append({"who": "AI", "step": "列猜測", "wrote": f"{len(gl)} 個：" + "；".join(f"{n}. {trunc_(x['guess'], 24)}" for n, x in enumerate(gl, 1)),
+                        "next": "照順序一個一個查證"})
+        elif role == "plan":
+            ds, why = r["directions"], j["rounds"][i]["why"]
+            out.append({"who": "AI", "step": "想方向", "wrote": f"「{trunc_(ds[0]['question'], 36)}」" if ds else "directions＝[]（空的）",
+                        "next": "交辦查這個方向" if ds else {"說到原因": "空的（前一個方向的回答說到原因了）→ 不再查", "想不到": "空的（想不到）→ 不再查"}[why]})
+        elif role == "basis_check":
+            out.append({"who": "AI", "step": "判根據", "wrote": f"basis＝{r['basis']}（line＝{r['line'] or '空的'}）", "ok": j["ok"], "why": j["why"]})
+        elif role == "basis_direction":
+            h = list(j["directions"])[i]
+            out.append({"who": "AI", "step": "判改動方向", "wrote": f"answer＝{r['answer']}（{h}）", "ok": j["ok"] and j["line"] == h, "why": j["why"],
+                        "note": j["note"]})
+        elif role == "deeper":
+            p = r["pick"]
+            stop = next((s for s in j["stops"] if s["id"] == p), None)
+            out.append({"who": "AI", "step": "往下一層", "wrote": f"pick＝{p}" + (f"（{len(j['stops'])} 個下一站裡選的）" if stop else ""),
+                        "next": "這就是原因 → 不再交辦" if p == "answer" else
+                                f"{stop['say']}：程式先查到的 {stop['found']} 行加進已知 → 再交辦一次" if stop else "自己找 → 再交辦一次"})
+        else:
+            raise SystemExit(f"{log}：不認得的一次叫 AI（{role}）")
+    # 程式接著怎麼走：看下一列是什麼（最後一列照回覆）
+    for x, nxt in zip(out, out[1:] + [None]):
+        then = ("判根據" if nxt and nxt["step"] in ("判根據", "判改動方向") else "查證下一個猜測" if nxt and nxt["step"].startswith("查證猜測")
+                else "往下一層" if nxt and nxt["step"] == "往下一層" else "照手冊，再交辦一次只問處理建議" if nxt and nxt["step"] == "交辦：只問處理建議"
+                else "帶著經過再想方向" if nxt and nxt["step"] == "想方向" else "再交辦一次" if nxt and nxt["step"].startswith("往下一層：")
+                else "回覆" + ("：交給值班的人" if "【請值班的人確認】" in reply else "") if nxt is None else nxt["step"])
+        if x["step"].startswith("查證猜測"):
+            ok = x["verdict"] == GUESS_VERDICTS[0] and x["status"] == "answered" and not x["prob"]
+            x["next"] = (f"成立、過了核對 → {then}" if ok else f"成立，但沒過核對（{trunc_(x['prob'][0], 30)}）→ 不算 → {then}"
+                         if x["verdict"] == GUESS_VERDICTS[0] else f"{x['verdict']} → {then}")
+        elif x["step"] in ("判根據", "判改動方向"):
+            x["next"] = (f"算成立{'（' + x['note'] + '）' if x.get('note') else ''} → {then}" if x["ok"] else f"不算（{trunc_(x['why'], 30)}）→ {then}")
+        elif x["who"] == "AI" and x["step"].startswith(("交辦", "往下一層：")):
+            x["next"] = (f"沒過核對（{trunc_(x['prob'][0], 30)}）→ 不算 → {then}" if x["prob"] else f"過了核對 → {then}")
+        x.setdefault("next", "")
+        if "calls" in x:          # 領域 session（交辦）：看每一輪的執行結果；查證的判定是信，沒過核對是程式擋下（對）
+            x["look"] = STEP_LOOK["交辦"] if x["steps"] else "工作單裡的【已知】（沒有用技能）"
+            x["level"] = "對" if x["prob"] or not x["step"].startswith("查證猜測") else "信"
+        else:
+            x["look"], x["level"] = STEP_LOOK.get(x["step"], ""), STEP_LEVEL.get(x["step"], "")
+    return out
+
+
+def reply_part(reply, head, n=None):
+    """回覆裡 head 開頭的那一行，與後面的幾行（n 行；沒給 n 到下一個【 為止）。"""
+    ls = reply.split("\n")
+    i = next(k for k, x in enumerate(ls) if x.startswith(head))
+    out = [ls[i]]
+    for x in ls[i + 1:]:
+        if x.startswith("【") or (n is not None and len(out) > n):
+            break
+        out.append(x)
+    return out
+
+
+EX_SPECS = [   # (編號, 紀錄, 情境, 標題, 經過的每一步（核對用）, 回覆要列的那幾段 [(標題, 幾行)], 這一條路的重點)
+    ("ex1", RDEF, "_D1_", "預設：手冊查到原因 → 只問處理建議", ["翻手冊", "推來之前改了什麼", "交辦：只問處理建議"], [("【原因】", None)],
+     "手冊照查法查到原因（程式判的）。預設不核對手冊：原因由程式照手冊寫，AI 只寫處理建議——這一次直接引用已知裡手冊查到的行，沒有再用技能"),
+    ("ex2", RDEF, "_D2_", "預設：手冊沒對上 → 想方向", ["翻手冊", "推來之前改了什麼", "想方向", "交辦：查這個方向", "想方向"], [("【查過的方向】", 1)],
+     "預設模式手冊沒對上：AI 想一個還要查的方向（question、where），程式照它交辦；查到了，帶著回答再問一次「說到原因沒有」——"
+     "這一次第 2 次寫空的，停（最多 3 個方向）。跟路線二同一件事：路線二是只留猜測打開時的走法"),
+    ("ex3", RC, "_D1_", "核對手冊「對不上」→ 查證成立 → 放在【核對手冊】", ["翻手冊", "推來之前改了什麼", "核對手冊", "查證猜測 1", "判根據"],
+     [("【原因】", None), ("【核對手冊】", 1)],
+     "手冊查到原因，可是核對時 AI 認為紀錄指向手冊沒說到的原因（定位失效）→ 當成猜測去查證 → 成立、判根據也算。"
+     "回覆的【原因】照樣照手冊，AI 提的放在【核對手冊】，不換掉手冊的說法；核對手冊的那一個不往下一層"),
+    ("ex4", R31, "_B2_", "核對手冊「對不上」→ 查證不成立 → 照手冊", ["翻手冊", "推來之前改了什麼", "選建議", "核對手冊", "查證猜測 1", "交辦：只問處理建議"],
+     [("【查過的建議】", 1), ("【核對手冊】", 1)],
+     "選建議查了 S2；核對時 AI 另提一個原因 → 查證判定不成立 → 照手冊再交辦一次、只問處理建議，回覆寫「查證沒有成立（照手冊）」"),
+    ("ex5", R31, "_C3_", "選建議寫 answer、手冊沒寫原因 → 照要查的交辦", ["翻手冊", "推來之前改了什麼", "選建議", "交辦：照要查的那一題"], [("【要查的】", None)],
+     "手冊對上〈離線〉、照查法查了，可是這一節沒有寫原因。選建議時 AI 寫 answer（已知夠了）→ 不列猜測，照要查的那一題交辦一次（問原因與處理建議）"),
+    ("ex6", RC, "_E2_", "查證不成立 → 查下一個猜測", ["翻手冊", "推來之前改了什麼", "列猜測", "查證猜測 1", "查證猜測 2", "查證猜測 3", "判根據", "往下一層"],
+     [("【查過的猜測】", 3)],
+     "猜測 1、2 查證判定不成立 → 照順序查下一個；猜測 3 成立、判根據「有一行寫著」→ 往下一層寫 answer，停"),
+    ("ex7", RC, "_G4_", "判根據不算 → 下一個；靠改動的判改動方向",
+     ["翻手冊", "推來之前改了什麼", "選建議", "列猜測", "查證猜測 1", "判根據", "查證猜測 2", "判改動方向", "往下一層"], [("【查過的猜測】", 2)],
+     "猜測 1 查證成立，可是判根據說引用的行只是對得上 → 不算、查下一個；猜測 2 引用了推來之前的一筆改動 → 那一筆單獨問"
+     "「改了之後這種事會比較早或比較常發生嗎」→ 是 → 算成立（回覆寫明看不出改之前的值）"),
+    ("ex8", RC, "_B5_", "查證說成立、出處沒寫到行 → 不算 → 都沒成立 → 交給值班的人", ["翻手冊", "推來之前改了什麼", "列猜測", "查證猜測 1", "查證猜測 2", "查證猜測 3"],
+     [("【查過的猜測】", 3), ("【請值班的人確認】", None)],
+     "猜測 1 判定成立，可是出處寫 #1:4、#1:5（查詢結果的行，不是紀錄檔裡的那一行）→ 程式：判定成立要寫到寫著它的那一行 → 沒過核對、不算；"
+     "猜測 2、3 不成立 → 回覆【請值班的人確認】，列每一個猜測如果是真的應該看得到什麼"),
+    ("ex9", RC, "_B3_", "往下一層選下一站 → 再交辦", ["翻手冊", "推來之前改了什麼", "列猜測", "查證猜測 1", "判根據", "往下一層", "往下一層：再交辦"],
+     [("【往下一層】", 1)],
+     "猜測 1 查證成立、判根據也算 → 往下一層：程式照地圖從引用的行列了下一站，AI 選 N2（tb1 自己的紀錄）→ 那幾行加進已知、再交辦一次問"
+     "「是什麼讓它發生的」→ 判定成立，可是回答沒過核對 → 回覆照原本查證成立的回答"),
+]
+EXAMPLES = []
+for key, run, case, title, expect, heads, point in EX_SPECS:
+    rr = run_of(run, case)
+    steps = ex_steps(os.path.join(run, "logs", rr["id"]), rr["reply"], rr["push"])
+    if [s["step"] for s in steps] != expect:
+        raise SystemExit(f"{key}（{rel(run)} {case}）走的路跟寫的不一樣：{[s['step'] for s in steps]}")
+    EXAMPLES.append({"key": key, "title": title, "case": rr["id"].split("_", 2)[2], "run": rel(run), "model": re.search(r"gemma4-\d+b", run).group().replace("-", ":"),
+                     "mode": "預設（只留猜測關著）" if run == RDEF else "只留猜測打開", "sec": rr["wall_seconds"], "calls": rr["model_calls"],
+                     "event": rr["push"]["event"], "ask": rr["push"]["ask"], "steps": steps, "point": point,
+                     "reply": [ln for hd, n in heads for ln in reply_part(rr["reply"], hd, n)]})
+ex_by = {x["key"]: x for x in EXAMPLES}
+assert ex_by["ex1"]["steps"][2]["calls"] == 2 and not jobs(os.path.join(RDEF, "logs", run_of(RDEF, "_D1_")["id"]), "domain")[0][1]["steps"], \
+    "ex1 應該沒有用技能、直接回報"
+assert "#1:4" in ex_by["ex8"]["steps"][3]["wrote"] and ex_by["ex8"]["steps"][3]["prob"], "ex8 的猜測 1 應該是出處沒寫到行"
+assert "照查證成立的回答" in ex_by["ex9"]["reply"][1], "ex9 的往下一層應該沒過核對、照查證成立的回答"
+
+# ---------------------------------------------------------------- 所有可能的路（推來的事件；pushed.investigate 的分岔）
+ROUTES = [   # (什麼時候, 怎麼走, 誰決定的（程式或 AI 的哪一格）, 例子：walk:C1、ex:ex1…；沒有寫為什麼沒有)
+    ("觸發表那一條沒有 ask", "不查，程式直接回推來的內容", "程式", "（觸發表 17 條都有 ask，現在走不到）"),
+    ("預設｜手冊查到原因", "原因照手冊；交辦一次只問處理建議", "程式（照手冊的查法查到）", "ex:ex1"),
+    ("預設｜手冊沒查到原因", "AI 想方向 → 交辦 → 查到了再問一次說到原因沒有（最多 3 個方向）", "AI 想方向（信）", "ex:ex2"),
+    ("自由查看打開（評測用）", "不想方向，照要查的那一題交辦一次（步數放寬）", "程式（開關）", "（這一份簡報沒有跑）"),
+    ("手冊有「查（固定）」", "先選建議：程式照選的查、已知多幾行，再選一次", "AI 選建議（挑）", "walk:C1:4"),
+    ("選建議寫 answer、手冊沒寫原因", "不列猜測，照要查的那一題交辦（問原因與處理建議）", "AI 選建議（挑）", "ex:ex5"),
+    ("選建議寫 own", "不照手冊的原因：只留猜測打開時列猜測，預設是想方向", "AI 選建議（挑）", "（這幾次都沒有寫 own）"),
+    ("只留猜測｜手冊查到原因", "核對手冊：對得上 → 照手冊，交辦只問處理建議", "AI 核對手冊（信）", "walk:C1"),
+    ("核對手冊「對不上」", "AI 提的原因當成猜測去查證：成立 → 放在【核對手冊】（原因照手冊）", "AI 核對手冊、查證（信）", "ex:ex3"),
+    ("核對手冊「對不上」、查證沒成立", "照手冊，再交辦一次只問處理建議", "AI 查證（信）＋程式核對（對）", "ex:ex4"),
+    ("只留猜測｜手冊沒查到原因", "列猜測 → 照順序一個一個查證", "AI 列猜測（信）", "walk:D2:4"),
+    ("查證判定不成立、查不到", "查下一個猜測", "AI 查證（信）", "ex:ex6"),
+    ("查證說成立、回答沒過核對", "不算成立，查下一個猜測", "程式核對（對）", "ex:ex8"),
+    ("查證成立 → 判根據「只是對得上」", "不算成立，查下一個猜測", "AI 判根據（信）", "ex:ex7"),
+    ("引用的行有推來之前的改動", "改動那一筆單獨判方向：比較早或比較常 → 算成立", "AI 判改動方向（信）", "ex:ex7"),
+    ("判根據算成立（有地圖、不是核對手冊的那一個）", "往下一層：寫 answer → 停在這裡回覆", "AI 往下一層（挑）", "walk:D2:10"),
+    ("往下一層選了下一站", "那一站先查到的行加進已知，再交辦一次「是什麼讓它發生的」", "AI 往下一層（挑）", "ex:ex9"),
+    ("往下一層寫 own", "不給下一站，再交辦一次、請它自己找", "AI 往下一層（挑）", "（短例子沒有；f9 的 31b I5 有一次）"),
+    ("猜測都沒有成立", "回覆【請值班的人確認】：每一個猜測如果是真的應該看得到什麼", "程式", "ex:ex8"),
+    ("你在對話裡問（入口 A）", "主 session 交辦 → 領域 session 查 → 照報告回答", "AI 主 session 的 action（信）", "walk:A"),
+]
+for r in ROUTES:
+    if r[3].startswith("ex:") and r[3][3:] not in ex_by:
+        raise SystemExit(f"所有可能的路：沒有 {r[3]} 這個例子")
+assert {x["key"] for x in EXAMPLES} <= {r[3][3:] for r in ROUTES if r[3].startswith("ex:")}, "有例子沒有放進所有可能的路"
+
+# ---------------------------------------------------------------- 總表：一種站、一格一列（不用的格不列）；想方向、判改動方向照例子的那一次
+
+
+def call_focus(where, call, kind, rows):
+    """沒有拆全文的那一次叫 AI（例子裡的）：標題、說明裡那一句要在送出去的字裡（rows：[(格, 主要看的標題, 程度, 程式管到哪, 接到哪裡, says)]）。"""
+    text = call["system"] + call["user"]
+    out = []
+    for field, heads, level, how, gist, sd in rows:
+        for hd in heads:
+            if hd not in text:
+                raise SystemExit(f"{where}：送出去的字裡沒有「{hd}」")
+        out.append({"kind": kind, "field": field, "level": level, "main": heads, "how": how, "gist": gist, "said": said_of(sd, text, where)})
+    return out
+
+
+plan_call = next(c for _, j, cs in jobs(os.path.join(RDEF, "logs", run_of(RDEF, "_D2_")["id"]), "plan") for c in cs)
+dir_call = next(c for _, j, cs in jobs(os.path.join(RC, "logs", run_of(RC, "_G4_")["id"]), "plan") for c in cs if c["role"] == "basis_direction")
+EXTRA = [("ex:ex2", x) for x in call_focus("例子 ex2 的想方向", plan_call, "想方向", [
+    ("directions 的 question、where", ["【已知】", "【對象在這段時間的其他紀錄】"], "信",
+     "程式不核對內容（跟查過的方向一模一樣的擋掉）；照它交辦一次，question 就是要回答的第 1 項；寫空的 → 不再查（最多 3 個方向）",
+     "交辦：子目標與要回答的第 1 項", says(PU, "question 寫一個附上的紀錄還沒回答的問題（為什麼、是不是），where 寫要去哪裡查"))])]
+EXTRA += [("ex:ex7", x) for x in call_focus("例子 ex7 的判改動方向", dir_call, "判改動方向", [
+    ("answer", ["【推來之前的改動】"], "信", f"只能寫三種之一；「{BASIS_KINDS[1]}」→ 算成立（系統沒寫說明或看不出改之前的值，回覆寫明請值班的人確認）；另外兩種 → 不算",
+     "算不算成立", says(PU, "只判斷一件事（說是原因的那一段只是讓你知道在講什麼，不代表它對）：照這筆改動之後的值，推來的這一種事會怎樣——")),
+    ("reason", ["【推來之前的改動】"], "信", "程式不核對；不算時寫進回覆【查過的猜測】那一行", "不算時：回覆【查過的猜測】",
+     says(PU, "先在 reason 寫你怎麼想（一兩句），再在 answer 寫其中一個。"))])]
+KIND_SEQ = ["選建議", "核對手冊", "列猜測", "想方向", "領域 session：選領域", "領域 session：選技能", "領域 session：填表單", "領域 session：回報", "提煉",
+            "判根據", "判改動方向", "往下一層", "主 session：交辦", "主 session：照報告回答"]
+groups = collections.OrderedDict()
+for here, f in FOCUS.items():
+    for r in f["rows"]:
+        if r["level"] == "不用":
+            continue
+        g = groups.setdefault((f["kind"], r["field"]), {"kind": f["kind"], "field": r["field"], "level": r["level"], "how": r["how"], "gist": r["gist"],
+                                                        "main": [], "at": []})
+        if g["level"] != r["level"]:
+            raise SystemExit(f"總表：{f['kind']} 的 {r['field']} 在 {here} 是 {r['level']}，前面是 {g['level']}")
+        for s in r["main"]:
+            hd = s["head"] or s["labels"][0]["l"].split("（")[0]
+            if hd not in g["main"]:
+                g["main"].append(hd)
+        if here not in g["at"]:
+            g["at"].append(here)
+for ex_at, x in EXTRA:
+    g = groups.setdefault((x["kind"], x["field"]), dict(x, main=list(x["main"]), at=[]))
+    g["at"].append(ex_at)
+if {k for k, _ in groups} - set(KIND_SEQ):
+    raise SystemExit(f"總表：沒有排順序的站：{sorted({k for k, _ in groups} - set(KIND_SEQ))}")
+FOCUS_SUM = sorted(groups.values(), key=lambda g: KIND_SEQ.index(g["kind"]))
+LEVEL_DEF = [["挑", "只能從那一段列出來的選一個（回覆格式只給那幾個值）", "值一定出自那一段；選得對不對是 AI 判斷", "pick、domains、判根據的 line"],
+             ["對", "AI 自己寫，程式拿去核對或去查", "寫錯的擋下、交回；核對看的是寫法與出處，不是意思", "refs、text、args、skill、quote、target"],
+             ["信", "程式管不到對不對，只靠說明裡那一句", "AI 判斷錯了程式看不出來，照它走", "match、verdict、basis、guess、directions、reason"],
+             ["不用", "程式不拿", "整則留在對話裡，或這一輪的 state 用不到", "thought、這一輪用不到的格"]]
+F9 = {"src": ref("docs/框架討論紀錄.md", "沒說對的分類（有路的六件"), "head": ref("docs/框架討論紀錄.md", "- **結果**（2026-12-16 18:56"),
+      "miss": "沒說對 26b 9 次、31b 11 次（共 20），都是地圖上有路、沒走到",
+      "rows": [["信", "列猜測的 guess", "甲：猜測只往「哪裡壞了」找，沒有一個是「系統照規則在排隊或保留」（H3、I3）", "12"],
+               ["信", "核對手冊的 match", "乙：該說對不上的說對得上，或另提的原因成立了、建議還是照手冊（H2、I2）", "5"],
+               ["對", "查證的 refs", "丙：只引用推來的那一行（程式擋下，26b H4）；引用的行不對（31b I2）", "2"],
+               ["信", "判改動方向的 answer", "丙：「看不出改之前的值」判成沒有關係（錯擋，31b H4）", "1"]],
+      "wrong": [["信", "判改動方向的 answer", "26b H3：改回原值的那一筆判成「比較早或比較常」，建議改回錯的值"],
+                ["信", "判根據的 basis", "31b H3 兩次：正常排隊的那一行當成寫著原因（錯放）"]],
+      "misplaced": "判根據錯放（只寫著狀態的行讀成寫著原因）：26b 4 次、31b 5 次；f8 的 F、G 都是 0"}
 
 # ================================================================ 文件（不是程式）在哪一站被讀
 DOCS = [
@@ -2070,7 +2786,9 @@ data = {
     "map_version": re.search(r"^version:\s*(\S+)", map_text, re.M).group(1),
     "num_ctx": NUM_CTX, "tool_threshold": TOOL_RESULT_TOKEN_THRESHOLD,
     "walks": WALKS, "docs": DOCS, "matrix": MATRIX, "map": MAPCH,
-    "code": {"main_chat": ref("agent_core/conversation.py", "response = ollama.chat("), "fit": ref("agent_core/domain_session.py", "def _fit(")},
+    "focus_sum": FOCUS_SUM, "levels": LEVEL_DEF, "f9": F9, "guess_trace": GTRACE, "examples": EXAMPLES, "routes": ROUTES,
+    "code": {"main_chat": ref("agent_core/conversation.py", "response = ollama.chat("), "fit": ref("agent_core/domain_session.py", "def _fit("),
+             "investigate": ref("agent_core/pushed.py", "def investigate(")},
 }
 json.dump(data, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 print(sys.argv[1], len(json.dumps(data, ensure_ascii=False)), "字；", sum(len(w["stations"]) for w in WALKS), "站；叫 AI", len(MATRIX), "次（矩陣）")

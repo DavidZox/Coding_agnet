@@ -1,6 +1,7 @@
 """流程剪報說明的簡報（python-pptx）：讀 deck_data.py 寫的 JSON，排成「一件事一站一站走」的投影片——每一條路先一張整條路怎麼串起來；
 每一站的第一張是「從哪裡來、接到哪裡」（三欄），接著同一個版面：誰叫它、讀了哪些文件、AI 收到的（照順序、每一塊多少字）、回覆格式、
-AI 回的、程式做了什麼；再來是那一站 AI 收到的全文（顏色標種類、編號標來源）。提到的站都可以點（跳到那一站的第一張）。
+AI 回的、程式做了什麼；AI 的站再加「每一格看哪一段」（主要看的一段 → 程式管到哪 → 接到哪裡）與「AI 回的每一格」；再來是那一站 AI 收到的
+全文（顏色標種類、編號標來源）。另外一章「每一格看哪一段」（實例、四種管法、所有的格子）、所有可能的路、短例子（一件一張）。提到的站都可以點。
 不是專案的程式。
 
 用法（裝了 python-pptx 的 Python；做法見同一個資料夾的 README.md）：
@@ -723,19 +724,27 @@ WHOC = {"程式": T.ACCENT_1, "AI": T.ACCENT_2, "人": T.ACCENT_6, "—": T.ACCE
 WHON = {"程式": "程式拿去用", "AI": "放進下一個 AI 的上下文", "人": "放進給人看的回覆", "—": "不用"}
 
 
-def cell_lines(cell, w, size):
-    """一格（好幾段，每一段 [(字, 樣式)]）折行之後幾行。"""
+def cell_lines(cell, w, size, wf=0.86):
+    """一格（好幾段，每一段 [(字, 樣式)]）折行之後幾行。wf：寬度估得多保守（越小越保守）。"""
     n = 0
     for p in cell:
         runs = [(p, {})] if isinstance(p, str) else p
         sz = max([o.get("size", size) for _, o in runs] or [size])
-        n += len(wrap("".join(t for t, _ in runs), int((w - 0.1) * 144 / sz * 0.86)))
+        n += len(wrap("".join(t for t, _ in runs), int((w - 0.1) * 144 / sz * wf)))
     return n
 
 
-def rich_table(s, x, y, rows, colw, size=9, fills=None):
+SNUG = {"lh": 1.55, "pad": 0.07, "wf": 0.8}    # 新加的表：行高照轉檔的 Noto 估（比 JhengHei 高；PowerPoint 裡會鬆一點），寬度估得保守一點
+
+
+def row_heights(body, colw, size, lh=1.25, pad=0.1, wf=0.86):
+    """rich_table 的每一列（不含標題列）估的高度。"""
+    return [max(cell_lines(c, w, size, wf) for c, w in zip(r, colw)) * size * lh / 72 + pad for r in body]
+
+
+def rich_table(s, x, y, rows, colw, size=9, fills=None, lh=1.25, pad=0.1, wf=0.86):
     """每一格是好幾段（字串或 [(字, 樣式)]）；列高照折行估（第一列是標題）→ 表的高度。"""
-    hs = [0.3] + [max(cell_lines(c, w, size) for c, w in zip(r, colw)) * size * 1.25 / 72 + 0.1 for r in rows[1:]]
+    hs = [0.3] + row_heights(rows[1:], colw, size, lh, pad, wf)
     shape = s.shapes.add_table(len(rows), len(colw), Inches(x), Inches(y), Inches(sum(colw)), Inches(sum(hs)))
     tb = shape.table
     for k, cw in enumerate(colw):
@@ -799,6 +808,121 @@ def keys_pages(walk, st, rows, head, title, src=None, ms=None):
         if src:
             legend += [("｜格式：" + src + (f"；這一次 {ms / 1000:.1f} 秒" if ms else ""), {"size": 8, "color": T.TEXT_2})]
         text(s, 0.4, 7.02, 12.5, 0.3, [legend], margin=0, check=False)
+
+
+# ---------------------------------------------------------------- 每一格看哪一段（每一個 AI 的站一張，放在「AI 回的每一格」前面）
+LEVC = {"挑": T.ACCENT_3, "對": T.ACCENT_1, "信": T.ACCENT_6, "不用": T.ACCENT_5}
+LEVN = {"挑": "只能從列好的選", "對": "程式核對或照著查", "信": "程式管不到", "不用": "程式不拿"}
+CHAP = {"〈每一格看哪一段〉": ("gtrace",)}
+CHAP_RX = re.compile("(" + "|".join(map(re.escape, CHAP)) + ")")
+
+
+def refs_linked(text, wk, opt):
+    """同 linked（提到的站可以點）；提到的章（〈每一格看哪一段〉）也可以點。"""
+    out = []
+    for part in CHAP_RX.split(text):
+        if part in CHAP:
+            out.append((part, dict(opt, color=T.ACCENT_1, link=CHAP[part])))
+        elif part:
+            out += linked(part, wk, opt)
+    return out or [(text, opt)]
+
+
+def sec_name(sec):
+    """一段的名稱：標題（【已知】、## 領域…）；沒有標題的（你問的原話）用來源標籤的前半。"""
+    return sec["head"] or sec["labels"][0]["l"].split("（")[0]
+
+
+def sec_runs(sec, legend, wk, size, what=False):
+    """一段 → [(字, 樣式)]：名稱；這一站全文頁列出來的來源標 [n]（跟全文頁同一個編號、同一個顏色）；前面的站列過的，寫是哪一站（可以點）。"""
+    runs = [(sec_name(sec), {"size": size, "bold": True})]
+    elsewhere = []
+    for lab in sec["labels"]:
+        if lab["l"] in legend:
+            n, c = legend[lab["l"]]
+            runs.append((f"[{n}]", {"size": size - 0.5, "bold": True, "color": CATC[c]}))
+        elif not lab["at"].startswith("這一站") and lab["at"] not in elsewhere:
+            elsewhere.append(lab["at"])
+    for at in elsewhere:
+        runs += linked(f"（{at}列過）", wk, {"size": size - 1, "color": T.TEXT_2})
+    if what and sec.get("what"):
+        runs.append(("：" + sec["what"], {"size": size - 0.5, "color": T.TEXT_2}))
+    return runs
+
+
+def level_runs(size=8.5):
+    """四種管法的顏色（表下面那一行）。"""
+    out = [("程式管到哪：", {"size": size, "bold": True, "color": T.TEXT_2})]
+    for lv, c in LEVC.items():
+        out += [(lv, {"size": size, "bold": True, "color": c}), (f" {LEVN[lv]}　", {"size": size, "color": T.TEXT_2})]
+    return out
+
+
+
+def paged(heights, first, rest):
+    """每一列的高度 → 分頁（每一頁是列的編號）；第一頁放得下 first 吋，之後每一頁 rest 吋。"""
+    pages, cur, used, room = [], [], 0.0, first
+    for i, h in enumerate(heights):
+        if cur and used + h > room:
+            pages.append(cur)
+            cur, used, room = [], 0.0, rest
+        cur.append(i)
+        used += h
+    return pages + [cur]
+
+
+def focus_pages(walk, st):
+    """AI 的站一張（放不下就分幾張）：上面是這一站主要看的一段與輔助；下面每一格：看哪一段 → 程式管到哪 → 接到哪裡。"""
+    f, wk = st["focus"], walk["key"]
+    _, legend = fulltext_items(st)
+    colw = [1.7, 1.9, 1.45, 2.75, 2.95, 1.75]
+    head = [["格子（這一次寫的）"], ["主要看的一段"], ["輔助"], ["說明裡那一句（提示檔:行）"], ["程式管到哪"], ["接到哪裡"]]
+    gray = {"color": T.TEXT_2}
+
+    def body_at(size, cut):
+        out = []
+        for r in f["rows"]:
+            said = [p for sd in r["said"] for p in ([("「" + sd["text"] + "」", {})], [(sd["src"], {"size": size - 1.5, "color": T.TEXT_2})])]
+            out.append([[[(r["path"], {"bold": True})]] + ([[(trunc(r["value"], cut), {"size": size - 0.5, "color": T.ACCENT_2})]] if r["value"] else []),
+                        [sec_runs(m, legend, wk, size) for m in r["main"]] or [[("—", gray)]],
+                        [sec_runs(a, legend, wk, size - 0.5) for a in r["aux"]] or [[("—", gray)]],
+                        said or [[("—", gray)]],
+                        [[(r["level"], {"bold": True, "color": LEVC[r["level"]]}), ("　" + r["how"], {})]]
+                        + ([refs_linked("這一次：" + r["now"], wk, {"size": size - 0.5, "color": T.ACCENT_2})] if r["now"] else []),
+                        [refs_linked(r["to"], wk, {"bold": r["level"] != "不用"})]])
+        return out
+
+    left = [[("這一站主要看的一段（要判斷的就在這裡）", {"size": 10.5, "bold": True, "color": T.ACCENT_2})]]
+    for m in f["main"]:
+        left.append(sec_runs(m, legend, wk, 10))
+        if m.get("what"):
+            left.append([("　" + m["what"], {"size": 8.5, "color": T.TEXT_2})])
+    if f.get("note"):
+        left.append([("※ " + f["note"], {"size": 8.5, "color": T.TEXT_2})])
+    right = [[("輔助（幫忙看懂；不是判斷的根據）", {"size": 10.5, "bold": True, "color": T.TEXT_2})]]
+    right += [sec_runs(a, legend, wk, 9, what=True) for a in f["aux"]] or [[("（沒有）", {"size": 9, "color": T.TEXT_2})]]
+    bh = min(max(box_height(left, 6.3, 9.5), box_height(right, 5.95, 9)), 1.9)
+    top = 1.2 + bh + 0.12
+    for size, cut in ((8.5, 70), (8, 54), (7.5, 40)):
+        body = body_at(size, cut)
+        pages = paged(row_heights(body, colw, size, **SNUG), 6.95 - top - 0.3, 6.95 - 1.25 - 0.3)
+        if len(pages) == 1:
+            break
+    for k, idx in enumerate(pages, 1):
+        s = content(f"第 {st['n']} 站　{st['name']}：每一格看哪一段" + (f"（{k}/{len(pages)}）" if len(pages) > 1 else ""), "AI", size=20,
+                    talk=st.get("talk"))
+        minimap(s, walk, st["n"])
+        y = 1.25
+        if k == 1:
+            TARGET[("focus", wk, st["n"])] = s
+            text(s, 0.4, 1.2, 6.3, bh, left, size=9.5, fill=T.ACCENT_2, tint=0.9, after=2, spacing=1.0, name="主要看的一段")
+            text(s, 6.85, 1.2, 6.05, bh, right, size=9, fill=T.ACCENT_5, tint=0.9, after=2, spacing=1.0, name="輔助")
+            y = top
+        fills = {(i, 4): (LEVC[f["rows"][j]["level"]], 0.9) for i, j in enumerate(idx, 1)}
+        rich_table(s, 0.4, y, [head] + [body[j] for j in idx], colw, size, fills, **SNUG)
+        text(s, 0.4, 7.02, 12.5, 0.3, [level_runs(8) + [("｜[n]＝全文頁的來源編號　", {"size": 8, "color": T.TEXT_2}),
+                                                      ("四種管法、f9 落在哪一格 →", {"size": 8, "color": T.ACCENT_1, "link": ("levels",)})]],
+             margin=0, check=False)
 
 
 # ---------------------------------------------------------------- 每一站的第一張：從哪裡來、接到哪裡（三欄；框與底線的字可以點）
@@ -1059,6 +1183,8 @@ def station_slide(walk, st):
     left_column(s, st, walk["key"])
     if st.get("ai"):
         ai_middle_right(s, st)
+        if st.get("focus"):
+            focus_pages(walk, st)
         if st.get("keys"):
             keys_pages(walk, st, st["keys"], st["keys_head"], "AI 回的每一格：程式拿去做什麼", st["ai"]["format_src"])
         if st.get("keys_more"):
@@ -1099,13 +1225,14 @@ for a, b in (("每一條路", "先一張「整條路怎麼串起來」：哪一�
              ("左邊三格", "誰叫它、什麼時候（程式的檔案:行號）／讀了哪些文件（不是程式）／交給下一站"),
              ("右邊（AI 的站）", "AI 收到的每一則與字數、回覆格式（AI 只能照它寫）、AI 回的"),
              ("右邊（程式的站）", "這一站做的步驟、讀到與做出來的原文"),
-             ("AI 回的每一格", "AI 的站後面一張：這一次寫的每一格、程式拿去做什麼、接到哪一站的哪一段"),
+             ("每一格看哪一段", "AI 的站後面一張：主要看的一段、輔助、說明裡那一句、程式管到哪（挑、對、信、不用）、接到哪裡"),
+             ("AI 回的每一格", "再一張：這一次寫的每一格、程式拿去做什麼、接到哪一站的哪一段"),
              ("後面的灰底頁", "那一站 AI 收到的全文；前面站已經列過的只寫「跟第幾站一字不差」")):
-    text(s, 0.4, y, 1.9, 0.56, [[(a, {"size": 11, "bold": True})]], fill=T.ACCENT_5, tint=0.8, anchor=MSO_ANCHOR.MIDDLE, check=False)
-    text(s, 2.4, y, 4.3, 0.56, [b], size=10, anchor=MSO_ANCHOR.MIDDLE, check=False)
-    y += 0.62
+    text(s, 0.4, y, 1.9, 0.5, [[(a, {"size": 11, "bold": True})]], fill=T.ACCENT_5, tint=0.8, anchor=MSO_ANCHOR.MIDDLE, check=False)
+    text(s, 2.4, y, 4.3, 0.5, [b], size=10, anchor=MSO_ANCHOR.MIDDLE, check=False)
+    y += 0.555
 text(s, 0.4, y + 0.02, 6.3, 0.45, [[("可以點：", {"size": 10, "bold": True, "color": T.ACCENT_1}),
-                                   ("最上面一排的每一站、藍色底線的字、「從哪裡來、接到哪裡」的每一格——跳到那一站（放映時點；編輯畫面 Ctrl＋點）", {"size": 9.5})]],
+                                   ("最上面一排的每一站、藍色字、方框——跳到那一頁（放映時點；編輯畫面 Ctrl＋點）；下一張是章節", {"size": 9.5})]],
      margin=0.02, check=False)
 text(s, 7.0, 1.3, 6.0, 0.4, [[("誰做的（站的顏色）", {"size": 16, "bold": True})]], check=False)
 y = 1.8
@@ -1123,8 +1250,25 @@ for c, n in CATN.items():
     text(s, 7.0, y, 6.0, 0.36, [[("■ ", {"size": 12, "color": CATC[c]}), (n, {"size": 10.5})]], margin=0.02, check=False)
     y += 0.37
 
+s = content("這份簡報的章節（點一章跳過去）")
+chapters = [("整條路", "三條路一覽、在哪裡分岔、所有可能的路、一次叫 AI 送什麼、回覆格式、文件", ("ch", "整條路")),
+            ("每一格看哪一段", "AI 的每一站：看哪一段 → 程式管到哪（挑對信不用）→ 接到哪裡；實例、f9、所有的格子", ("focus_ch",)),
+            ("資料地圖（知識拓樸）", "推來那一刻系統給的兩樣、地圖寫什麼、程式照地圖做的三件事", ("map_ch",))]
+chapters += [(w["title"], f"{trunc(w['case'], 40)}——逐站看全文、每一格", ("walk", w["key"])) for w in D["walks"]]
+chapters += [("短例子", f"{len(D['examples'])} 件真的跑過的事，一件一張：每一步誰判的、看哪一段、寫了什麼、接著怎麼走", ("examples",)),
+             ("跟業界比", "把一件事拆成很多小判斷：業界也這樣做嗎、要注意什麼、怎麼一關一關量", ("industry",)),
+             ("附錄", "這份簡報引用的程式、怎麼重產", ("appendix",))]
+y = 1.3
+for name, what, key in chapters:
+    b = text(s, 0.4, y, 3.4, 0.46, [[(name, {"size": 12, "bold": True, "color": T.ACCENT_1})]], fill=T.ACCENT_1, tint=0.88, anchor=MSO_ANCHOR.MIDDLE,
+             check=False)
+    link_shape(b, key)
+    text(s, 3.95, y, 8.95, 0.46, [[(what, {"size": 10.5})]], anchor=MSO_ANCHOR.MIDDLE, name="章節")
+    y += 0.56
+
 section_mark("整條路")
 s = content("三條路：每一站是誰做的、讀了什麼")
+TARGET[("ch", "整條路")] = s
 y = 1.22
 for w in D["walks"]:
     sts = w["stations"]
@@ -1184,6 +1328,56 @@ rows = [["在哪裡", "看什麼（程式判斷）", "怎麼走"],
          "切段交給提煉的 AI 整理重點（路線二第 7 站）；整理的不比原文短就給原文（路線一第 9 站）"],
         ["主 session 寫的 action", "null、用技能、或「交辦」；交辦的每一項要是你的原話", "交辦：開領域 session；做完把報告接回主 session（入口 A）"]]
 table(s, 0.4, 1.25, 12.5, rows, [2.9, 5.0, 4.6], size=9.5, h_row=0.5, wk=None)
+text(s, 0.4, 7.0, 12.5, 0.3, [[("每一個分岔怎麼走、各有一個真的例子 →〈所有可能的路〉", {"size": 9.5, "color": T.ACCENT_1, "link": ("routes",)})]], margin=0, check=False)
+
+# 所有可能的路：推來一件事的每一個分岔（pushed.investigate；例子可以點）
+WALK_NAME = {"C1": "路線一", "D2": "路線二", "A": "入口 A"}
+
+
+def ex_runs(v, size):
+    """例子那一格：ex:ex1 → 例子 1（跳到那一張）；walk:C1 → 路線一；walk:C1:4 → 路線一第 4 站；括號的是沒有例子的原因。"""
+    link = {"size": size, "color": T.ACCENT_1}
+    if v.startswith("ex:"):
+        return [(f"例子 {v[5:]}", dict(link, link=("ex", v[3:])))]
+    if v.startswith("walk:"):
+        p = v.split(":")
+        if len(p) == 2:
+            return [(WALK_NAME[p[1]], dict(link, link=("walk", p[1])))]
+        return [(f"{WALK_NAME[p[1]]} 第 {p[2]} 站".replace("路線一 ", "路線一").replace("路線二 ", "路線二"), dict(link, link=("conn", p[1], int(p[2]))))]
+    return [(v, {"size": size - 0.5, "color": T.TEXT_2})]
+
+
+def lv_runs(v, size, opt=None):
+    """字裡的（挑）（對）（信）用那一種管法的顏色。"""
+    out = []
+    for part in re.split(r"(（(?:挑|對|信)）)", v):
+        m = re.fullmatch(r"（(挑|對|信)）", part)
+        if m:
+            out.append((part, {"size": size, "bold": True, "color": LEVC[m.group(1)]}))
+        elif part:
+            out.append((part, dict(opt or {}, size=size)))
+    return out
+
+
+colw = [3.0, 5.15, 2.6, 1.75]
+head = [["什麼時候"], ["怎麼走"], ["誰決定的（管法）"], ["例子（可以點）"]]
+top = 1.62
+ROUTE_FIT = dict(SNUG, lh=1.45, pad=0.06)          # 這張大多是一行的列
+for size in (9.5, 9, 8.5, 8):
+    body = [[[[(a, {"bold": True})]], [b], [lv_runs(c, size)], [ex_runs(d, size)]] for a, b, c, d in D["routes"]]
+    pages = paged(row_heights(body, colw, size, **ROUTE_FIT), 6.95 - top - 0.3, 6.95 - 1.25 - 0.3)
+    if len(pages) == 1:
+        break
+for k, idx in enumerate(pages, 1):
+    s = content("所有可能的路：推來一件事的每一個分岔" + (f"（{k}/{len(pages)}）" if len(pages) > 1 else ""))
+    y = 1.25
+    if k == 1:
+        TARGET[("routes",)] = s
+        text(s, 0.4, 1.2, 12.5, 0.36,
+             [[("照 " + D["code"]["investigate"] + " 寫的；預設＝只留猜測關著（現在的設定）、只留猜測＝打開（f9 演練用）。括號是管法：", {"size": 9})]
+              + lv_runs("（挑）只能選、（對）程式核對、（信）程式管不到", 9)], size=9, margin=0.02, name="所有可能的路的說明")
+        y = top
+    rich_table(s, 0.4, y, [head] + [body[j] for j in idx], colw, size, **ROUTE_FIT)
 
 s = content("一次叫 AI：送出去的是什麼")
 text(s, 0.4, 1.3, 6.2, 0.4, [[("每一次都是程式叫 ollama.chat，送四樣東西", {"size": 14, "bold": True})]], check=False)
@@ -1276,11 +1470,121 @@ TARGET[("docs",)] = s
 rows = [["文件", "寫的是什麼", "在哪一站被讀"]] + [[d[0], d[1], d[2]] for d in D["docs"]]
 table(s, 0.4, 1.25, 12.5, rows, [4.3, 4.4, 3.8], size=9, h_row=0.36)
 
+# ---------------------------------------------------------------- 每一格看哪一段（一章：實例、四種管法、所有的格子）
+section_mark("每一格看哪一段")
+TARGET[("focus_ch",)] = divider("每一格看哪一段", [
+    "AI 收到的上下文很長，可是每一站要判斷的都有一段主要看的；其他的是輔助（幫忙看懂，不是判斷的根據）",
+    "每一格：看哪一段 → 程式管到哪（挑、對、信、不用）→ 接到哪裡",
+    "每一個 AI 的站多一張這種表（在「AI 回的每一格」前面）；這一章先看一個實例、四種管法，再看所有的格子"])
+
+
+def short_log(ln):
+    """紀錄的一行去掉時間與等級：「rosout.log:583　SCH_CONFLICT robot=tb2 …」。"""
+    m = re.match(r"^(\S+:\d+)　\S+ \[\w+\] [\w.]+：(.*)$", ln)
+    return f"{m.group(1)}　{m.group(2)}" if m else trunc(ln, 120)
+
+
+g = D["guess_trace"]
+s = content("實例：列猜測的 3 個猜測，各從哪一段來")
+TARGET[("gtrace",)] = s
+text(s, 0.4, 1.2, 12.5, 0.62,
+     [linked(f"{g['here']}（列猜測）主要看【已知】與【對象在這段時間的其他紀錄】（附上的），寫 3 個猜測，程式照順序一個一個查證。", None, {"size": 11}),
+      [("說明裡那一句：", {"size": 10, "bold": True}), (f"「{g['said']['text']}」", {"size": 10, "bold": True, "color": T.ACCENT_6}),
+       ("　" + g["said"]["src"], {"size": 8, "color": T.TEXT_2})]], margin=0.02, check=False)
+y = 1.9
+for x, w_, h_ in ((0.4, 6.0, "從哪一段來（AI 收到的原文）"), (6.75, 3.3, "AI 寫的猜測（guess、target）"), (10.25, 2.65, "怎麼來的")):
+    text(s, x, y, w_, 0.28, [[(h_, {"size": 10, "bold": True, "color": T.TEXT_2})]], margin=0.02, check=False)
+y += 0.3
+for r in g["rows"]:
+    real = r["where"] == "已知"
+    col = T.ACCENT_3 if real else T.ACCENT_6
+    src = []
+    for head_, ls in r["from"]:
+        src.append([(head_, {"size": 8.5, "bold": True})])
+        src += [[(short_log(ln), {"size": 7.5})] for ln in ls[:3]]
+        if len(ls) > 3:
+            src.append([(f"…（一共 {len(ls)} 行，後面 {len(ls) - 3} 行略）", {"size": 7.5, "color": T.TEXT_2})])
+    mid = [[(f"猜測 {r['n']}", {"size": 10, "bold": True, "color": T.ACCENT_2})], [(r["guess"], {"size": 9})],
+           [("target：" + r["target"], {"size": 8, "color": T.TEXT_2})]]
+    rgt = [[("已知裡的改動：真的要查的" if real else "把附上的換句話說", {"size": 10, "bold": True, "color": col})], [(r["read"], {"size": 9})]]
+    hh = max(box_height(src, 6.0, 7.8), box_height(mid, 3.3, 9), box_height(rgt, 2.65, 9))
+    text(s, 0.4, y, 6.0, hh, src, size=7.5, fill=T.BACKGROUND_1, tint=0.0, line=col, after=1, spacing=1.0, name="猜測的出處")
+    text(s, 6.75, y, 3.3, hh, mid, size=9, fill=T.ACCENT_2, tint=0.9, after=2, spacing=1.0, name="猜測")
+    text(s, 10.25, y, 2.65, hh, rgt, size=9, fill=col, tint=0.9, after=2, spacing=1.0, name="怎麼來的")
+    arrow(s, 6.4, y + hh / 2, 6.75, y + hh / 2, col, 1.75)
+    y += hh + 0.1
+text(s, 0.4, y + 0.02, 12.5, 6.98 - y - 0.02,
+     [[("結果：", {"size": 9.5, "bold": True}), (g["result"], {"size": 9.5})],
+      [("這一格程式管到哪：", {"size": 9.5, "bold": True}),
+       ("guess 是「信」：寫成什麼，程式都照著查（target、check 才是「對」）。說明裡那一句管不住它——3 個裡 2 個是把附上的換句話說。", {"size": 9.5})]],
+     size=9.5, fill=T.ACCENT_5, tint=0.88, after=3, spacing=1.0, name="結果")
+
+s = content("程式管到哪：挑、對、信、不用")
+TARGET[("levels",)] = s
+rows = [[["管法"], ["是什麼"], ["程式管得到的"], ["哪幾格（例）"]]] + [[[[(a, {"bold": True, "color": LEVC[a]})]], [b], [c], [d]] for a, b, c, d in D["levels"]]
+h = rich_table(s, 0.4, 1.25, rows, [1.0, 4.3, 4.3, 2.9], 9.5, {(i, 0): (LEVC[r[0]], 0.85) for i, r in enumerate(D["levels"], 1)}, **SNUG)
+F9 = D["f9"]
+by = collections.Counter()
+for r in F9["rows"]:
+    by[r[0]] += int(r[3])
+y = 1.25 + h + 0.22
+text(s, 0.4, y, 12.5, 0.32, [[("f9（H、I 兩組沒看過的事，每個模型 18 件）沒說對的，落在哪一格", {"size": 12, "bold": True}),
+                             ("　" + F9["miss"] + "（" + F9["src"] + "）", {"size": 8.5, "color": T.TEXT_2})]], margin=0.02, check=False)
+y += 0.36
+rows = [[["管法"], ["格子"], ["沒說對的是哪一種"], ["次數"]]] + [[[[(a, {"bold": True, "color": LEVC[a]})]], [b], [c], [[(d, {"bold": True})]]] for a, b, c, d in F9["rows"]]
+h = rich_table(s, 0.4, y, rows, [1.0, 2.6, 7.9, 1.0], 9, {(i, 0): (LEVC[r[0]], 0.85) for i, r in enumerate(F9["rows"], 1)}, **SNUG)
+y += h + 0.12
+text(s, 0.4, y, 12.5, 6.98 - y,
+     [[("說錯的（不是沒說對）：", {"size": 9.5, "bold": True})] + [x for a, b, c in F9["wrong"] for x in ((a, {"size": 9.5, "bold": True, "color": LEVC[a]}), (f" {b}：{c}　", {"size": 9.5}))],
+      [(F9["misplaced"], {"size": 9.5})],
+      [("看得出來：", {"size": 10, "bold": True}),
+       (f"沒說對的 {sum(by.values())} 次，{by['信']} 次在「信」的格子（程式管不到，只靠說明裡那一句），{by['對']} 次在「對」的格子（程式擋下或核對）。", {"size": 10})]],
+     fill=T.ACCENT_5, tint=0.88, after=3, spacing=1.0, name="f9 落在哪一格")
+
+
+def at_runs(at, size):
+    """「在哪幾站」的一筆 → 跳到那一站的「每一格看哪一段」；ex:ex2 → 例子 2。"""
+    link = {"size": size, "color": T.ACCENT_1}
+    if at.startswith("ex:"):
+        return [(f"例子 {at[5:]}", dict(link, link=("ex", at[3:])))]
+    m = REF_RX.fullmatch(at)
+    return [(at, dict(link, link=("focus", WALK_KEY[m.group(1).strip()], int(m.group(2)))))]
+
+
+FS = D["focus_sum"]
+colw = [1.45, 1.75, 0.55, 1.95, 3.9, 1.65, 1.25]
+head = [["哪一種站"], ["格子"], ["管法"], ["主要看的一段"], ["程式怎麼管"], ["接到哪裡"], ["在哪幾站"]]
+top = 1.85
+for size in (8.5, 8):
+    body = [[[[(r["kind"], {"bold": True})]], [[(r["field"], {"bold": True})]], [[(r["level"], {"bold": True, "color": LEVC[r["level"]]})]],
+             ["、".join(r["main"]) or "—"], [r["how"]], [r["gist"]], [at_runs(a, size) for a in r["at"]]] for r in FS]
+    pages = paged(row_heights(body, colw, size, **SNUG), 6.95 - top - 0.3, 6.95 - 1.25 - 0.3)
+    if len(pages) <= 4:
+        break
+for k, idx in enumerate(pages, 1):
+    s = content(f"所有的格子：看哪一段 → 程式管到哪 → 接到哪裡（{k}/{len(pages)}）", size=22)
+    y = 1.25
+    if k == 1:
+        TARGET[("fsum",)] = s
+        text(s, 0.4, 1.2, 12.5, 0.6, [[("每一種 AI 的站一組；同一種站在不同的路上、格子一樣的併成一列（例：領域 session 的回報在 4 站）。不列程式不拿的格（thought…）。", {"size": 9.5}),
+                                     ("「在哪幾站」可以點：跳到那一站的「每一格看哪一段」；例子跳到那一個短例子。", {"size": 9.5})]], margin=0.02, name="總表的說明")
+        y = top
+    rows, prev = [head], None
+    for i, j in enumerate(idx):
+        r = list(body[j])
+        if FS[j]["kind"] == prev and i:
+            r[0] = [""]                 # 同一種站：只在第一列（或換頁後的第一列）寫
+        prev = FS[j]["kind"]
+        TARGET.setdefault(("fsum", FS[j]["kind"]), s)
+        rows.append(r)
+    rich_table(s, 0.4, y, rows, colw, size, {(i, 2): (LEVC[FS[j]["level"]], 0.88) for i, j in enumerate(idx, 1)}, **SNUG)
+    text(s, 0.4, 7.02, 12.5, 0.3, [level_runs(8)], margin=0, check=False)
+
 # ---------------------------------------------------------------- 資料地圖（知識拓樸）一章
 M = D["map"]
 N_SEC = sum(len(rows) for _, rows in M["groups"])
 section_mark("資料地圖（知識拓樸）")
-divider("資料地圖（知識拓樸）", ["推來那一刻系統給了哪兩樣（事件、快照）；一份人寫的地圖：系統有哪些東西、記在哪、欄位的意思、跟誰有關、改了會影響哪幾種事件",
+TARGET[("map_ch",)] = divider("資料地圖（知識拓樸）", ["推來那一刻系統給了哪兩樣（事件、快照）；一份人寫的地圖：系統有哪些東西、記在哪、欄位的意思、跟誰有關、改了會影響哪幾種事件",
                            "程式照地圖做三件事：推來之前改了什麼（照「影響」）、畫給 AI 看的那一份（地圖檔＋那一刻的快照）、往下一層（照「關係」與「影響」）",
                            f"{M['file']}（{M['version']}，{M['chars']:,} 字）"])
 
@@ -1573,6 +1877,84 @@ for key, label in (("C1", "路線一"), ("D2", "路線二"), ("A", "入口 A")):
         conn_slide(w, st)
         station_slide(w, st)
 
+# ---------------------------------------------------------------- 短例子：每一條路走一次（真的跑過的事，一件一張）
+EX = D["examples"]
+section_mark("短例子")
+TARGET[("examples",)] = divider("短例子：每一條路走一次", [
+    f"{len(EX)} 件真的跑過的事（演練的紀錄），一件一張：經過的每一步、誰判的、看哪一段、寫了什麼、接著怎麼走",
+    "前面三條路是逐站看 AI 收到的全文；這裡只看路怎麼分岔（每一個分岔見〈所有可能的路〉）",
+    "每一步由 deck_data.py 照紀錄產生，並核對走的路跟標題寫的一樣"])
+STEP_FOCUS = (("選建議", ("focus", "C1", 4)), ("核對手冊", ("focus", "C1", 5)), ("列猜測", ("focus", "D2", 4)), ("查證猜測", ("focus", "D2", 6)),
+              ("判根據", ("focus", "D2", 8)), ("往下一層：", ("focus", "D2", 6)), ("往下一層", ("focus", "D2", 10)), ("交辦", ("focus", "C1", 6)),
+              ("想方向", ("fsum", "想方向")), ("判改動方向", ("fsum", "判改動方向")))
+
+
+def step_target(step):
+    """短例子的一步 → 點了跳到哪（那一種站的「每一格看哪一段」）；程式的步驟沒有。"""
+    return next((k for pre, k in STEP_FOCUS if step.startswith(pre)), None)
+
+
+s = content("短例子一覽")
+rows = [[["例子"], ["走的路"], ["要查的"], ["模型、設定"], ["叫 AI"], ["秒"]]]
+for x in EX:
+    rows.append([[[(f"例子 {x['key'][2:]}", {"bold": True, "color": T.ACCENT_1, "link": ("ex", x["key"])})]], [x["title"]], [x["ask"]],
+                 [f"{x['model']}，{x['mode']}"], [str(x["calls"])], [f"{x['sec']:.0f}"]])
+h = rich_table(s, 0.4, 1.25, rows, [0.95, 5.0, 2.9, 2.55, 0.55, 0.55], 9.5, **SNUG)
+text(s, 0.4, 1.25 + h + 0.15, 12.5, 0.95,
+     [[("紀錄：", {"size": 9, "bold": True, "color": T.TEXT_2}), ("、".join(dict.fromkeys(x["run"] for x in EX)), {"size": 8.5, "color": T.TEXT_2})],
+      [("「叫 AI」是那一件全部叫模型的次數（含領域 session 裡的每一輪、提煉）；每一步的「看哪一段」「管法」跟〈所有的格子〉同一套。", {"size": 9, "color": T.TEXT_2})]],
+     margin=0.02, name="短例子的紀錄")
+
+for x in EX:
+    s = content(f"例子 {x['key'][2:]}：{x['title']}", size=20 if len(x["title"]) <= 26 else 17)
+    TARGET[("ex", x["key"])] = s
+    text(s, 0.4, 1.12, 12.5, 0.56,
+         [[("要查的：", {"size": 10.5, "bold": True}), (x["ask"], {"size": 10.5}), ("　推來的：", {"size": 10, "bold": True}),
+           (trunc(x["event"], 84), {"size": 9, "color": T.TEXT_2})],
+          [(f"{x['case']}｜{x['model']}，{x['mode']}｜{x['sec']:.0f} 秒、叫 AI {x['calls']} 次｜紀錄：{x['run']}", {"size": 8, "color": T.TEXT_2})]],
+         margin=0.02, check=False)
+    colw = [0.32, 0.55, 1.75, 2.5, 3.85, 0.55, 2.98]
+    head = [["#"], ["誰"], ["這一步"], ["看哪一段"], ["寫了什麼"], ["管法"], ["接著"]]
+    EX_FIT = dict(SNUG, lh=1.65, pad=0.08)       # 下面還有兩個框：列高估得寬一點，免得表蓋到框
+
+    def ex_body(size):
+        out = []
+        for i, sp in enumerate(x["steps"], 1):
+            tgt = step_target(sp["step"]) if sp["who"] == "AI" else None
+            wrote = sp["wrote"] + (f"（領域 session，叫 AI {sp['calls']} 次）" if "calls" in sp else "")
+            out.append([[str(i)], [[(sp["who"], {"bold": True, "color": ACTC[sp["who"]]})]],
+                        [[(sp["step"], dict({"bold": True}, **({"color": T.ACCENT_1, "link": tgt} if tgt else {})))]],
+                        [sp["look"] or "—"], [wrote],
+                        [[(sp["level"], {"bold": True, "color": LEVC[sp["level"]]})]] if sp["level"] else [""],
+                        [sp.get("next") or "—"]])
+        return out
+    for size in (9, 8.5, 8, 7.5):
+        body = ex_body(size)
+        th = 0.3 + sum(row_heights(body, colw, size, **EX_FIT))
+        if 1.75 + th <= 5.25:
+            break
+    fills = {}
+    for i, sp in enumerate(x["steps"], 1):
+        fills[(i, 1)] = (ACTC[sp["who"]], 0.85)
+        if sp["level"]:
+            fills[(i, 5)] = (LEVC[sp["level"]], 0.88)
+    h = rich_table(s, 0.4, 1.75, [head] + body, colw, size, fills, **EX_FIT)
+    y = 1.75 + h + 0.18
+    hb = 6.98 - y
+    for ps in (9, 8.5, 8, 7.5):
+        rows = [[("這一條路的重點", {"size": 10.5, "bold": True})], [(x["point"], {"size": ps})]]
+        if box_height(rows, 4.6, ps) <= hb:
+            break
+    text(s, 0.4, y, 4.6, hb, rows, size=ps, fill=T.ACCENT_5, tint=0.88, after=2, spacing=1.0, name="重點")
+    quotes = [ln for ln in x["reply"] if ln.lstrip().startswith(">")]
+    lines = [ln for ln in x["reply"] if ln not in quotes]
+    for rs, cut in ((8.5, 150), (8, 120), (7.5, 96), (7.5, 70), (7, 56)):
+        rows = ([[("回覆裡的那一段（程式排的）", {"size": 10, "bold": True})]] + [[(trunc(ln, cut), {"size": rs})] for ln in lines]
+                + ([[(f"（下面附的出處原文 {len(quotes)} 行略）", {"size": rs - 0.5, "color": T.TEXT_2})]] if quotes else []))
+        if box_height(rows, 7.75, rs) <= hb:
+            break
+    text(s, 5.15, y, 7.75, hb, rows, size=rs, fill=T.BACKGROUND_2, tint=0.0, line=T.ACCENT_5, after=1, spacing=1.0, name="回覆")
+
 # ---------------------------------------------------------------- 跟業界比（回頭看整份簡報：把一件事拆成很多小判斷）
 section_mark("跟業界比")
 TARGET[("industry",)] = divider("跟業界比", ["回頭看這三條路：AI 的每一站都只問一件事、只能照回覆格式選",
@@ -1656,7 +2038,7 @@ text(s, 0.4, 5.95, 12.5, 1.0,
 
 # ---------------------------------------------------------------- 附錄
 section_mark("附錄")
-divider("附錄", ["這份簡報引用的程式、怎麼重產"])
+TARGET[("appendix",)] = divider("附錄", ["這份簡報引用的程式、怎麼重產"])
 refs = {}
 for w in D["walks"]:
     for st in w["stations"]:
@@ -1673,7 +2055,7 @@ text(s, 0.4, 1.3, 12.5, 5.6, [[("docs/流程剪報/README.md 寫了完整的步�
                               [("1. capture.py：入口 A 用現在的程式重跑一題，記下每一次送給 AI 的全文（評測平常只記 token 數）", {"size": 11})],
                               [("2. deck_data.py：從紀錄拆出每一站（照 prompts/ 的範本比對；拆不回原文就停下來）", {"size": 11})],
                               [("3. build_deck.py：排成這份簡報", {"size": 11})],
-                              [("換別次的紀錄：改 deck_data.py 上面的 RC、RD、RA。", {"size": 11})]], after=8)
+                              [("換別次的紀錄：改 deck_data.py 上面的 RC、RD、RA（三條路）與 RDEF、R31（短例子；也用 RC）。", {"size": 11})]], after=8)
 
 resolve_links()
 prs.save(OUT)
