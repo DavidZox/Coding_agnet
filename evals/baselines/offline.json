@@ -50,9 +50,9 @@
   "total": 19
  },
  "rehearsal_selftest": {
-  "label": "手動更新（2026-12-16）",
-  "passed": 16,
-  "total": 16
+  "label": "第 28 步：短量的做法放進 repo（2026-12-16）",
+  "passed": 17,
+  "total": 17
  },
  "repo_selftest": {
   "label": "第 18 步（分級的題目）（2026-12-01）",

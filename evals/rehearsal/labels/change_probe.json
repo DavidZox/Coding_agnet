@@ -1,0 +1,20 @@
+{
+ "_說明": "判改動的問法小實驗（short_check.py probe；框架討論紀錄第 4 節〈f7 量完之後〉）：f7 紀錄裡的五筆改動。cause：這個改動是不是推來的那件事的原因（是＝改了之後比較早或比較常才對）。系統的說明照 shift.TUNING_DOCS（真的 GET /api/tuning 都有；演練前五班沒有設定頁）。",
+ "cases": [
+  {"case": "F3", "event": "2026-12-19 09:18:32 distribute.event：DST_ROBOT_RELEASED robot=tb3 task=WP_F45::0::0::af23842c-1 reason=station_wait", "ask": "tb3 要去的站為什麼一直被占著",
+   "line": "rosout.log:787　09:11:40.000 [INFO] fastapi_resource_bridge.event：WEB_AUTO_DISPATCH_UPDATED actor=admin01 changes=idle_return:false",
+   "guess": "系統參數 idle_return 被關閉，導致機器人在完成任務後不會自動回位，進而佔住站點。", "cause": true},
+  {"case": "F4", "event": "2026-12-19 09:24:12 registry.event：REG_ROBOT_OFFLINE robot=tb5 prev=RUNNING", "ask": "tb5 為什麼離線",
+   "line": "rosout.log:1433　09:23:00.000 [INFO] fastapi_resource_bridge.event：WEB_TUNING_UPDATED changes=registry.timeout_threshold:0.3（整頁存檔 64 個參數，沒有前一次存檔可以比，列推來那種事件的程式（registry）的 1 個）",
+   "guess": "系統參數 registry.timeout_threshold 被調低至 0.3 秒，導致判斷離線的門檻過嚴，使 tb5 輕微網路抖動即被判定為離線。", "cause": true},
+  {"case": "F5", "event": "2026-12-19 09:31:48 registry.event：REG_ROBOT_OFFLINE robot=tb2 prev=STANDBY", "ask": "tb2 為什麼離線",
+   "line": "rosout.log:1939　09:31:00.000 [INFO] fastapi_resource_bridge.event：WEB_TUNING_UPDATED changes=registry.timeout_threshold:0.3→3（整頁存檔 64 個參數，跟前一次存檔（rosout.log:1433）不一樣的 1 個）",
+   "guess": "系統參數 registry.timeout_threshold 被調大，導致判斷離線的延遲增加，但隨後 tb2 仍因心跳逾時被判定離線。", "cause": false},
+  {"case": "G5", "event": "2026-12-20 09:31:43 resource_monitor.event：RSM_STALLED robot=tb4 resource=6->7 reason=no_progress", "ask": "tb4 為什麼停在 6->7（no_progress）",
+   "line": "rosout.log:1150　09:20:00.000 [INFO] fastapi_resource_bridge.event：WEB_TUNING_UPDATED changes=resource_monitor.stall_sec:5→30（整頁存檔 64 個參數，跟前一次存檔（rosout.log:458）不一樣的 1 個）",
+   "guess": "系統參數 resource_monitor.stall_sec 從 5 秒調大到 30 秒，導致原本短暫的停頓沒被及時偵測，直到累積到 30 秒才觸發事件。", "cause": false},
+  {"case": "D2", "event": "2026-12-17 09:11:40 scheduler.event：SCH_TRAFFIC_HOLD robots=tb2,tb3 holds=tb2:capped/St_18/tb3,tb3:capped/Eg_4_to_10/tb2 request=e2f4f5ad-91", "ask": "為什麼排程把 tb2,tb3 停住",
+   "line": "rosout.log:382　09:06:20.000 [INFO] fastapi_resource_bridge.event：WEB_TUNING_UPDATED changes=scheduler.max_delay_threshold_iter:6",
+   "guess": "scheduler.max_delay_threshold_iter 被改成 6，衝突排不完就停車。", "cause": true}
+ ]
+}

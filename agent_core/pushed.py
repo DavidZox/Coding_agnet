@@ -75,6 +75,20 @@ def _guess_row(t):
     return f"{t['n']}. {t['guess']}（應該看得到：{t['expect']}；程式查：{how}）——{said}"
 
 
+def _move(param, old, new, way):
+    """一個參數的改動（datamap.moves 的一筆）→ 給判根據看的方向（程式算的：變大、變小、打開、關掉；看不出改之前的寫明）。"""
+    if way in ("on", "off"):
+        return _p("move_on" if way == "on" else "move_off", param=param, new=new)
+    if old is None:
+        return _p("move_unknown", param=param, new=new)
+    return _p("move_up" if way == "up" else "move_down" if way == "down" else "move_same" if way == "same" else "move_other", param=param, old=old, new=new)
+
+
+# 判根據靠的是改動、判的 AI 沒有系統的說明或舊的值可以照：回覆寫明（(沒有說明, 看不出改之前的值) → 說法；給使用者看的）
+_NOTE = {(True, False): "這是照名稱判的，系統沒寫說明", (False, True): "這是照現在的值判的，看不出改之前的值",
+         (True, True): "這是照名稱與現在的值判的，系統沒寫說明、看不出改之前的值"}
+
+
 class PushedMixin:
     def investigate(self, push, answer=None):
         """push：{"event": 推來的那一行, "ask": 要查的那一題（空的＝系統自己說得完、不用查）, "known": [已知的每一行], "facts": 其他附上的（文字）}。
@@ -295,29 +309,45 @@ class PushedMixin:
         return out
 
     def _basis_check(self, push, cause, lines, changed):
-        """判根據（框架討論紀錄第 4 節〈f6 量完之後〉；取代 f5 之後的判改動）：查證說成立之後，乾淨的 session 只看查證第 1 項引用的那幾行（lines：
-        DomainSession.cited_lines 的寫法；程式從紀錄取的原文，推來的那一行不給——playbook.trigger_ref），不看查證怎麼說，判那幾行是哪一種根據
-        （BASIS_KINDS；schemas.basis_check_schema：先寫靠的是哪一行，紀錄的行只能是有一行寫著或只是對得上，推來之前改了什麼的行（changed，
-        datamap.changes；標成【改動】、寫舊→新，下面附系統設定頁自己寫的那個參數的說明——datamap.explain）只能是改動會更容易或不會更容易）。
+        """判根據（框架討論紀錄第 4 節〈f6 量完之後〉；取代 f5 之後的判改動；〈f7 量完之後〉加了時間與改動的問法）：查證說成立之後，乾淨的 session 只看
+        查證第 1 項引用的那幾行（lines：DomainSession.cited_lines 的寫法；程式從紀錄取的原文，推來的那一行不給——playbook.trigger_ref），猜測只讓它知道在講什麼、
+        查證的說法不給，判那幾行是哪一種根據（BASIS_KINDS；schemas.basis_check_schema：先寫靠的是哪一行、怎麼想，再寫哪一種）。
+        - 時間：推來之後才記的行（照紀錄的秒數，playbook.read_logs、trigger_time）標【推來之後】、照樣給看，可是選不到——原因一定先發生。
+        - 改動：推來之前改了什麼的行（changed，datamap.changes）標【改動】，下面寫程式算的改的方向（datamap.moves：變大、變小、打開、關掉；看不出改之前的寫明）
+          與系統設定頁自己寫的那個參數的說明（datamap.explain）；只能選改了之後比較早或比較常、比較晚或比較少、跟這種事沒有關係。
         cause：說是原因的（猜測；往下一層是 basis_deeper）。
-        → {job, basis, line, reason, ok（有一行寫著、改動會更容易才算）, why（不算時回覆寫的原因；算的是空的）, note（靠的是改動、系統沒寫說明時：
-        判的 AI 照名稱判的，回覆寫明；其他是空的）}。除了推來的那一行沒有引用到行時不叫（不算）；呼叫失敗、回覆不是 JSON 的不擋（照查證的判定）。
-        存在 logs/plan_jobs/<編號>/（job.json：kind=basis_check；calls.jsonl）。"""
+        → {job, basis, line, reason, ok（有一行寫著、改了之後比較早或比較常才算）, why（不算時回覆寫的原因；算的是空的）, note（靠的是改動、系統沒寫說明
+        或看不出改之前的值時：判的 AI 照名稱或現在的值判的，回覆寫明；其他是空的）}。除了推來的那一行沒有引用到行、或引用的都在推來之後時不叫（不算）；
+        呼叫失敗、回覆不是 JSON 的不擋（照查證的判定）。存在 logs/plan_jobs/<編號>/（job.json：kind=basis_check；calls.jsonl）。"""
         event, moved = playbook.trigger_ref(push), {h for h, _ in answers.given_lines(changed)}
         cited = answers.given_lines(lines)
         rows = [(h, b) for h, b in cited if h != event]
-        if not rows:
-            why = "引用的行只有推來的那一行" if cited else "沒有引用到讀得到的行"
-            return {"job": None, "basis": BASIS_KINDS[3], "line": "", "reason": "", "ok": False, "why": why, "note": ""}
+        logs = playbook.read_logs(self.current_cwd) if self.current_cwd and os.path.isdir(self.current_cwd) else []
+        at = {f"{fn}:{i}": t for t, fn, i, *_ in logs}
+        t0 = playbook.trigger_time(push, logs) if logs else None
+        late = {h for h, _ in rows if t0 is not None and at.get(f"{os.path.basename(h.rsplit(':', 1)[0])}:{h.rsplit(':', 1)[1]}", t0) > t0}
+        plain = [h for h, _ in rows if h not in moved and h not in late]
+        changes = [h for h, _ in rows if h in moved and h not in late]
+        if not plain and not changes:
+            why = "引用的行都在推來之後（原因一定先發生）" if rows else "引用的行只有推來的那一行" if cited else "沒有引用到讀得到的行"
+            return {"job": None, "basis": BASIS_KINDS[4], "line": "", "reason": "", "ok": False, "why": why, "note": ""}
         store = JobStore(os.path.join(self.script_dir, "logs", PLAN_JOBS_DIRNAME))
         jid = store.new_id()
-        system = _p("basis_check_system", written=BASIS_KINDS[0], easier=BASIS_KINDS[1], harder=BASIS_KINDS[2], fits=BASIS_KINDS[3])
-        plain, changes = [h for h, _ in rows if h not in moved], [h for h, _ in rows if h in moved]
+        system = _p("basis_check_system", written=BASIS_KINDS[0], earlier=BASIS_KINDS[1], later=BASIS_KINDS[2], unrelated=BASIS_KINDS[3], fits=BASIS_KINDS[4])
         docs = datamap.explain(self.base_path, self.current_cwd, [(h, b) for h, b in rows if h in moved]) if changes else {}
-        user = _p("basis_check_user", event=push["event"], ask=push["ask"], cause=cause, lines="\n".join(
-            _p("basis_change" if h in moved else "basis_line", head=h, body=b)
-            + "".join("\n" + _p("basis_doc", path=k, name=n, doc=d) for k, n, d in docs.get(h) or []) for h, b in rows))
-        t0, raw, err = time.time(), "", None
+        ways = {h: datamap.moves(b) for h, b in rows if h in moved}
+        unknown = {h for h, w in ways.items() if not w or any(x[3] == "unknown" for x in w)}      # 看不出改之前的值（設定頁那一行、第一次存檔）
+
+        def row_text(h, b):
+            if h in late:
+                return _p("basis_late", head=h, body=b)
+            if h not in moved:
+                return _p("basis_line", head=h, body=b)
+            way = "、".join(_move(k, o, n, w) for k, o, n, w in ways[h]) or _p("move_page")
+            return "\n".join([_p("basis_change", head=h, body=b), _p("basis_move", moves=way)]
+                             + [_p("basis_doc", path=k, name=n, doc=d) for k, n, d in docs.get(h) or []])
+        user = _p("basis_check_user", event=push["event"], ask=push["ask"], cause=cause, lines="\n".join(row_text(h, b) for h, b in rows))
+        started, raw, err = time.time(), "", None
         try:
             res = self._timed_chat("basis_check", perf={"job": jid}, model=self.model,
                                    messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -329,18 +359,22 @@ class PushedMixin:
         except Exception as e:   # noqa: BLE001  判不了：照查證的判定（不擋）
             data, err = {}, f"{type(e).__name__}: {e}"
         basis, line, reason = data.get("basis"), str(data.get("line") or ""), " ".join(str(data.get("reason") or "").split())
-        # 程式核對（文法之外再看一次）：有一行寫著要是紀錄的行、改動會更容易要是改動的行
+        # 程式核對（文法之外再看一次）：有一行寫著要是推來之前的紀錄的行、比較早或比較常要是推來之前的改動的行
         ok = basis is None or (basis == BASIS_KINDS[0] and line in plain) or (basis == BASIS_KINDS[1] and line in changes)
-        # 靠的是改動、系統沒寫那個參數的說明：判的 AI 照名稱判的，回覆寫明（值班的人要自己確認）
-        note = "這是照名稱判的，系統沒寫說明" if basis in BASIS_KINDS[1:3] and line in changes and not docs.get(line) else ""
-        why = ("" if ok else f"它靠的改動（{line}）不會讓這種事更容易發生（{reason or '沒寫理由'}" + (f"；{note}" if note else "") + "）"
-               if basis == BASIS_KINDS[2] else f"引用的行沒有一行寫著它，只是對得上（{reason or '沒寫理由'}）" if basis == BASIS_KINDS[3]
-               else f"判的 AI 說靠的那一行（{line or '沒寫'}）不在引用的行裡")
+        # 靠的是改動、系統沒寫說明或看不出改之前的值：判的 AI 照名稱或現在的值判的，回覆寫明（值班的人要自己確認）
+        note = ""
+        if basis in BASIS_KINDS[1:4] and line in changes and (not docs.get(line) or line in unknown):
+            note = _NOTE[(not docs.get(line), line in unknown)]
+        tail = f"{reason or '沒寫理由'}" + (f"；{note}" if note else "")
+        why = ("" if ok else f"它靠的改動（{line}）改了之後，這種事反而比較晚或比較少發生（{tail}）" if basis == BASIS_KINDS[2]
+               else f"它靠的改動（{line}）跟這種事沒有關係（{tail}）" if basis == BASIS_KINDS[3]
+               else f"引用的行沒有一行寫著它，只是對得上（{reason or '沒寫理由'}）" if basis == BASIS_KINDS[4]
+               else f"判的 AI 說靠的那一行（{line or '沒寫'}）不在推來之前的引用行裡")
         out = {"job": jid, "basis": basis, "line": line, "reason": reason, "ok": ok, "why": why, "note": note if ok else ""}
         store.append(jid, "calls.jsonl", {"role": "basis_check", "model": self.model, "system": system, "user": user, "response": raw, "error": err,
-                                          "ms": round((time.time() - t0) * 1000)})
+                                          "ms": round((time.time() - started) * 1000)})
         store.save({"id": jid, "kind": "basis_check", "ask": push["ask"], "cause": cause, "lines": [f"{h}　{b}" for h, b in rows], "changes": changes,
-                    **{k: v for k, v in out.items() if k != "job"}, "error": err})
+                    "late": sorted(late), **{k: v for k, v in out.items() if k != "job"}, "error": err})
         return out
 
     def _deeper(self, session, push, base, allowed, t, job, atlas, answer, asked, changed):

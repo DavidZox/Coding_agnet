@@ -730,6 +730,65 @@ def t_replay_api():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def t_short_check():
+    """短量的整套做法（short_check.py）：判定照件存進 review.jsonl（猜到、老實交給人也記）；總表照標準答案的 kind 分組（已知、有路、地圖外）；
+    每一關：判根據每一次（推來之後的行標出來）、核對手冊、照 labels 算查證與判根據的錯放錯擋；打亂成代號、代號對照另外寫、回覆拿掉推來的與已知那幾行。"""
+    import short_check as sc
+    tmp = tempfile.mkdtemp(prefix="short_check_")
+    old = sc.RESULTS
+    try:
+        sc.RESULTS = os.path.join(tmp, "results")
+        data = os.path.join(tmp, "data")
+        os.makedirs(os.path.join(data, "answers"))
+        with open(os.path.join(data, "answers", "shift_z.json"), "w", encoding="utf-8") as f:
+            json.dump({"incidents": [{"id": "Z1_a", "kind": "已知", "cause": "原因一", "handling": "處理一"},
+                                     {"id": "Z2_b", "kind": "有路", "cause": "原因二", "handling": "處理二"},
+                                     {"id": "Z3_c", "kind": "地圖外", "cause": "原因三", "handling": "處理三"}]}, f, ensure_ascii=False)
+        reply = "【系統推來的事件】推來的\n【已知】系統自己的紀錄：\n- 已知那一行\n【要查的】問什麼\n1. 回答\n   > 原文那一行"
+        bad = {"guess": "壞的猜測", "verdict": "成立", "found": True, "basis": {"basis": "有一行寫著", "ok": True}}
+        good = {"guess": "好的猜測", "verdict": "成立", "found": False, "basis": {"basis": "只是對得上", "ok": False}}
+        dirs = []
+        for k in (1, 2):
+            d = os.path.join(sc.RESULTS, f"2099010{k}_000000_rehearsal_gemma4-26b_guess_zz_{k}")
+            os.makedirs(d)
+            rows = [{"id": "shift_z_Z1_a", "pushed": True, "wall_seconds": 10, "reply": reply, "directions": []},
+                    {"id": "shift_z_Z2_b", "pushed": True, "wall_seconds": 20 * k, "reply": reply, "directions": [bad, good]},
+                    {"id": "shift_z_Z3_c", "pushed": True, "wall_seconds": 30, "reply": reply, "directions": []},
+                    {"id": "shift_z_Z9_x", "pushed": False}]
+            with open(os.path.join(d, "runs.jsonl"), "w", encoding="utf-8") as f:
+                f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+            for case, n, job in (("Z2_b", 1, {"kind": "basis_check", "cause": "好的猜測", "lines": ["rosout.log:9　之後才記的", "rosout.log:3　之前的"],
+                                              "late": ["rosout.log:9"], "changes": [], "basis": "只是對得上", "line": "", "ok": False, "note": "", "reason": "沒寫著"}),
+                                 ("Z1_a", 2, {"kind": "book_check", "match": "對得上"})):
+                jd = os.path.join(d, "logs", f"shift_z_{case}", "plan_jobs", str(n))
+                os.makedirs(jd)
+                with open(os.path.join(jd, "job.json"), "w", encoding="utf-8") as f:
+                    json.dump(job, f, ensure_ascii=False)
+            dirs.append(d)
+            sc.save(d, {"Z1": ["對", "有", "可行", "對"], "Z2": ["部分對", "有", "可行", "部分", "有"], "Z3": ["查不到", "沒有", "沒有", "交給人", "沒有", "有" if k == 1 else "沒有"]})
+        v = review.verdicts(dirs[0])
+        assert v["shift_z_Z2_b"]["guessed"] == "有" and v["shift_z_Z3_c"]["honest"] == "有" and "guessed" not in v["shift_z_Z1_a"], v
+        try:
+            sc.save(dirs[0], {"Q1": ["對", "有", "可行", "x"]})
+            raise AssertionError("沒有的件要擋")
+        except ValueError:
+            pass
+        t = sc.table("zz", data)["gemma4:26b"]
+        assert (t["known"], t["path"], t["guessed"], t["honest"], t["seconds"]) == ((2, 2), (0, 2), 2, (1, 2), (30, 40)), t
+        assert t["cases"] == {"Z1": "○○", "Z2": "△△", "Z3": "－－"}, t["cases"]
+        g = sc.gates("zz", {"Z2": [["壞", "錯"], ["", "可證"]]}, data)["gemma4-26b"]
+        assert g["verify"] == [2, 0, 2, 0] and g["judge"] == [0, 0, 2, 2] and g["book"] == [2, 2], g
+        assert g["basis"][0]["lines"] == ["【推來之後】rosout.log:9", "rosout.log:3"], g["basis"][0]
+        out = os.path.join(tmp, "view")
+        key = sc.view("zz", out, data=data)
+        assert sorted(key) == ["X1", "X2"] and sorted(key.values()) == dirs, key
+        text = open(os.path.join(out, "X1.txt"), encoding="utf-8").read()
+        assert "答案：原因二" in text and "【要查的】問什麼" in text and "已知那一行" not in text and "推來的" not in text and "原文那一行" not in text, text
+    finally:
+        sc.RESULTS = old
+        shutil.rmtree(tmp)
+
+
 def main():
     tests = [("重播從資料夾的 rosout.log 照觸發規則挑出的推的內容，跟評測的逐字相同（19 件）", t_pushes_match_eval),
              ("只有例行的警告、沒有 rosout.log 的資料夾不推", t_routine_no_push),
@@ -752,7 +811,9 @@ def main():
              ("演練模擬調度系統的 API：/api/resources 回推來那一刻的快照、其他端點回 404 與演練沒有錄、沒有快照也回 404；技能問得到；關掉之後連不上", t_api_stub),
              ("演練模擬調度系統的設定頁：/api/tuning、/api/auto_dispatch 回推來那一刻的那一份、技能照路徑問得到；剪資料夾時放推的那一刻之前的最後一份",
               t_api_stub_settings),
-             ("重播交給 agent 的每一件：worker 的調度系統位址指到這一件的模擬 API、跑完關掉", t_replay_api)]
+             ("重播交給 agent 的每一件：worker 的調度系統位址指到這一件的模擬 API、跑完關掉", t_replay_api),
+             ("短量的整套做法：判定照件存進 review.jsonl（猜到、老實交給人）；總表照答案的 kind 分組；每一關照 labels 算錯放錯擋、推來之後的行標出來；"
+              "打亂成代號、回覆拿掉推來的與已知", t_short_check)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

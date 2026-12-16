@@ -2392,11 +2392,12 @@ def main():
                 agent.current_cwd = tmp
 
         def t_pushed_basis_check():
-            # 判根據（框架討論紀錄第 4 節〈f6 量完之後〉；取代判改動）：查證說成立之後，乾淨的 session 只看查證第 1 項引用的那幾行（程式取原文；推來的那一行、
-            # 建議那一項引用的不給；查證的說法不給；推來之前改了什麼的行標【改動】、寫舊→新，下面附系統設定頁自己寫的那個參數的說明），先寫靠的是哪一行、
-            # 再寫哪一種——紀錄的行只能是有一行寫著或只是對得上、改動的行只能是會更容易或不會更容易（照行分開寫的 schema）；有一行寫著、改動會更容易才算成立，
-            # 其他的換下一個猜測、回覆寫明；靠的改動系統沒寫說明時回覆寫明是照名稱判的；只引用了推來的那一行不叫、不算；寫的行不在給的行裡也不算；
-            # 判不了（不是 JSON）不擋；往下一層成立時一樣判，不算就照查證成立的回答
+            # 判根據（框架討論紀錄第 4 節〈f6 量完之後〉、〈f7 量完之後〉；取代判改動）：查證說成立之後，乾淨的 session 只看查證第 1 項引用的那幾行（程式取原文；
+            # 推來的那一行、建議那一項引用的不給；查證的說法不給；推來之前改了什麼的行標【改動】、寫程式算的改的方向（變大、看不出改之前），下面附系統設定頁自己寫的
+            # 那個參數的說明；推來之後才記的行標【推來之後】、選不到），先寫靠的是哪一行、再寫哪一種——紀錄的行只能是有一行寫著或只是對得上、改動的行只能是
+            # 改了之後比較早或比較常、比較晚或比較少、沒有關係（照行分開寫的 schema）；有一行寫著、比較早或比較常才算成立，其他的換下一個猜測、回覆寫明；
+            # 靠的改動系統沒寫說明、看不出改之前的值時回覆寫明是照名稱、照現在的值判的；只引用了推來的那一行、或都在推來之後不叫、不算；寫的行不在推來之前的
+            # 引用行裡也不算；判不了（不是 JSON）不擋；往下一層成立時一樣判，不算就照查證成立的回答
             from agent_core import pushed as pushed_mod
             real = os.path.join(tmp, "skills_system", "maps")
             aside = os.path.join(tmp, "maps_aside_bc")
@@ -2413,10 +2414,12 @@ def main():
                 json.dump(page, f, ensure_ascii=False, indent=1)
             with open(os.path.join(d, "rosout.log"), "a", encoding="utf-8") as f:
                 f.write("[INFO] [90.000000000] [web.event]: X_SET changes=x.wait:0.5,y.v:1\n"        # 第 6 行
-                        "[INFO] [99.000000000] [web.event]: X_SET changes=x.wait:5,y.v:1\n")         # 第 7 行：x.wait 0.5→5
+                        "[INFO] [99.000000000] [web.event]: X_SET changes=x.wait:5,y.v:1\n"         # 第 7 行：x.wait 0.5→5
+                        "[INFO] [110.000000000] [x.event]: X_LATE robot=amr_07 reason=timeout\n")    # 第 8 行：推來（第 5 行，107 秒）之後才記的
             agent.current_cwd = d
             later = {"event": "08:01:47 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
-                     "known": ["rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
+                     "known": ["rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"],
+                     "facts": "【其他】\nrosout.log:8　08:01:50.000 [INFO] x.event：X_LATE robot=amr_07 reason=timeout"}
             g1 = {"guess": "x.wait 被調大，amr_07 才停", "expect": "X_SET 改了 x.wait", "check": "事件", "target": "X_SET"}
             g2 = {"guess": "amr_07 在讓 amr_08", "expect": "X_YIELD 寫 other=amr_08", "check": "事件", "target": "X_YIELD robot=amr_07"}
             g3 = {"guess": "amr_07 的程式當掉", "expect": "amr_07 之後沒有紀錄", "check": "事件", "target": "X_STATE robot=amr_08"}
@@ -2451,37 +2454,62 @@ def main():
                 assert saved["kind"] == "basis_check" and saved["basis"] == "只是對得上" and [x.split("　")[0] for x in saved["lines"]] == ["rosout.log:1"], saved
                 # 改動不會更容易：改動的行標【改動】、寫舊→新，只能選改動的兩種；不算，換下一個猜測
                 fake = FakeChat(guess=[{"guesses": [g1, g2]}], session=yes1 + yes2,
-                                basis=[{"line": "rosout.log:7", "basis": "改動不會更容易", "reason": "等得更久反而比較不會停"}])
+                                basis=[{"line": "rosout.log:7", "basis": "改了之後比較晚或比較少", "reason": "等得更久反而比較不會停"}])
                 ollama.chat = fake
                 res = agent.investigate(later)
                 ask = next(c for c in fake.calls if c["role"] == "basis")
                 assert [(b["properties"]["line"]["enum"], b["properties"]["basis"]["enum"]) for b in ask["format"]["anyOf"]] == \
-                    [(["rosout.log:7"], ["改動會更容易", "改動不會更容易"]), ([""], ["只是對得上"])], ask["format"]
+                    [(["rosout.log:7"], ["改了之後比較早或比較常", "改了之後比較晚或比較少", "改動跟這種事沒有關係"]), ([""], ["只是對得上"])], ask["format"]
+                assert list(ask["format"]["anyOf"][0]["properties"]) == ["line", "reason", "basis"], "先寫哪一行、怎麼想，再寫哪一種"
                 said = ask["messages"][-1]["content"]
-                assert "【改動】rosout.log:7　" in said and "x.wait:0.5→5" in said, said
+                assert "【改動】rosout.log:7　" in said and "x.wait:0.5→5" in said and "程式算的：x.wait 從 0.5 改成 5（變大）" in said, said
                 assert "系統的說明：x.wait（等多久才停（秒））：等這麼久還沒動就停下來。調大：比較不會停。" in said and "不相干" not in said, \
                     ("改動旁邊附系統寫的那個參數的說明（整個名稱對上的才附）", said)
                 assert (res["directions"][0]["found"], res["directions"][1]["found"]) == (False, True), res["directions"]
-                assert "成立，但它靠的改動（rosout.log:7）不會讓這種事更容易發生（等得更久反而比較不會停）——不算成立" in res["reply"], res["reply"]
-                # 改動會更容易：照算；有系統的說明，回覆不另外寫
-                fake = FakeChat(guess=[{"guesses": [g1, g2]}], session=list(yes1), basis=[{"line": "rosout.log:7", "basis": "改動會更容易", "reason": "會更常停"}])
+                assert "成立，但它靠的改動（rosout.log:7）改了之後，這種事反而比較晚或比較少發生（等得更久反而比較不會停）——不算成立" in res["reply"], res["reply"]
+                # 改了之後比較早或比較常：照算；有系統的說明、看得出改之前的值，回覆不另外寫
+                fake = FakeChat(guess=[{"guesses": [g1, g2]}], session=list(yes1),
+                                basis=[{"line": "rosout.log:7", "basis": "改了之後比較早或比較常", "reason": "會更常停"}])
                 ollama.chat = fake
                 res = agent.investigate(later)
                 assert res["directions"][0]["found"] and len(res["directions"]) == 1 and "不算成立" not in res["reply"], res["directions"]
                 assert "照名稱判" not in res["reply"] and res["directions"][0]["basis"]["note"] == "", res["directions"][0]["basis"]
+                # 看不出改之前的值（整頁第一次存檔，第 6 行）：照算，回覆寫明是照現在的值判的、請值班的人確認
+                fake = FakeChat(guess=[{"guesses": [g1]}], session=yes(["rosout.log:6"], "x.wait 是 0.5"),
+                                basis=[{"line": "rosout.log:6", "basis": "改了之後比較早或比較常", "reason": "等很短就停"}])
+                ollama.chat = fake
+                res = agent.investigate(later)
+                said = next(c for c in fake.calls if c["role"] == "basis")["messages"][-1]["content"]
+                assert "程式算的：x.wait 現在是 0.5（紀錄裡看不出改之前是多少）" in said, said
+                assert res["directions"][0]["found"] and "成立（靠的改動 rosout.log:6：這是照現在的值判的，看不出改之前的值，請確認）" in res["reply"], res["reply"]
                 # 系統沒寫說明（設定頁沒有這個參數的說明）：照算，回覆寫明是照名稱判的、請值班的人確認；不算的那一種也寫
                 os.remove(os.path.join(d, "tuning.json"))
-                fake = FakeChat(guess=[{"guesses": [g1, g2]}], session=list(yes1), basis=[{"line": "rosout.log:7", "basis": "改動會更容易", "reason": "會更常停"}])
+                fake = FakeChat(guess=[{"guesses": [g1, g2]}], session=list(yes1),
+                                basis=[{"line": "rosout.log:7", "basis": "改了之後比較早或比較常", "reason": "會更常停"}])
                 ollama.chat = fake
                 res = agent.investigate(later)
                 ask = next(c for c in fake.calls if c["role"] == "basis")
                 assert "系統的說明" not in ask["messages"][-1]["content"], ask["messages"][-1]["content"]
                 assert res["directions"][0]["found"] and "成立（靠的改動 rosout.log:7：這是照名稱判的，系統沒寫說明，請確認）" in res["reply"], res["reply"]
                 fake = FakeChat(guess=[{"guesses": [g1, g2]}], session=yes1 + yes2,
-                                basis=[{"line": "rosout.log:7", "basis": "改動不會更容易", "reason": "等得更久反而比較不會停"}])
+                                basis=[{"line": "rosout.log:7", "basis": "改了之後比較晚或比較少", "reason": "等得更久反而比較不會停"}])
                 ollama.chat = fake
                 res = agent.investigate(later)
-                assert "不會讓這種事更容易發生（等得更久反而比較不會停；這是照名稱判的，系統沒寫說明）——不算成立" in res["reply"], res["reply"]
+                assert "反而比較晚或比較少發生（等得更久反而比較不會停；這是照名稱判的，系統沒寫說明）——不算成立" in res["reply"], res["reply"]
+                # 推來之後才記的行：照樣給看（標【推來之後】）、選不到；只引用推來之後的行不叫、不算
+                g4 = {"guess": "amr_07 等太久逾時", "expect": "X_LATE", "check": "事件", "target": "X_YIELD robot=amr_07"}
+                fake = FakeChat(guess=[{"guesses": [g4]}], session=yes(["rosout.log:8", "rosout.log:2"], "X_LATE reason=timeout"),
+                                basis=[{"line": "rosout.log:8", "basis": "有一行寫著", "reason": "寫著逾時"}])
+                ollama.chat = fake
+                res = agent.investigate(later)
+                ask = next(c for c in fake.calls if c["role"] == "basis")
+                assert "【推來之後】rosout.log:8　" in ask["messages"][-1]["content"], ask["messages"][-1]["content"]
+                assert ask["format"]["anyOf"][0]["properties"]["line"]["enum"] == ["rosout.log:2"], ("推來之後的選不到", ask["format"])
+                assert not res["directions"][0]["found"] and "判的 AI 說靠的那一行（rosout.log:8）不在推來之前的引用行裡——不算成立" in res["reply"], res["reply"]
+                fake = FakeChat(guess=[{"guesses": [g4]}], session=yes(["rosout.log:8"], "X_LATE reason=timeout"))
+                ollama.chat = fake
+                res = agent.investigate(later)
+                assert not [c for c in fake.calls if c["role"] == "basis"] and "成立，但引用的行都在推來之後（原因一定先發生）——不算成立" in res["reply"], res["reply"]
                 # 只引用了推來的那一行：不叫、不算，交給值班的人
                 fake = FakeChat(guess=[{"guesses": [g3]}], session=yes(["rosout.log:5"], "amr_07 停了"))
                 ollama.chat = fake
@@ -2492,7 +2520,7 @@ def main():
                 fake = FakeChat(guess=[{"guesses": [g2]}], session=list(yes2), basis=[{"line": "rosout.log:9", "basis": "有一行寫著", "reason": "x"}])
                 ollama.chat = fake
                 res = agent.investigate(later)
-                assert not res["directions"][0]["found"] and "判的 AI 說靠的那一行（rosout.log:9）不在引用的行裡——不算成立" in res["reply"], res["reply"]
+                assert not res["directions"][0]["found"] and "判的 AI 說靠的那一行（rosout.log:9）不在推來之前的引用行裡——不算成立" in res["reply"], res["reply"]
                 # 判不了（回覆不是 JSON）：不擋
                 fake = FakeChat(guess=[{"guesses": [g2]}], session=list(yes2), basis=["RAW:不是 JSON"])
                 ollama.chat = fake
@@ -3460,9 +3488,10 @@ def main():
                          ("推來之前改了什麼：從推來的那一行出發，地圖「影響」寫著它的節推來之前的最後幾筆（整頁存檔只列改了的、沒有前一次列那個程式的參數）、"
                           "設定頁現在的值、沒有紀錄的節寫一行；已知裡有的不再列；推來那一刻取已知裡時間對得上的那一行；沒有地圖、不歸任何一節管是空的", t_datamap_changes),
                          ("推來之前改了什麼放進已知：列猜測、查證的交辦都看得到、回答可以直接引用；附上的紀錄拿掉重複的行；沒有地圖照舊", t_pushed_changes),
-                         ("判根據：查證成立之後只看第 1 項引用的行（推來的那一行、建議引用的、查證的說法不給；改動標出來、寫舊→新），先寫哪一行再寫哪一種"
-                          "（照行分開寫）；有一行寫著、改動會更容易才算，其他換下一個猜測、回覆寫明；只引用推來的那一行不叫不算；寫的行不在給的行裡不算；"
-                          "判不了不擋；往下一層一樣判", t_pushed_basis_check),
+                         ("判根據：查證成立之後只看第 1 項引用的行（推來的那一行、建議引用的、查證的說法不給；改動標出來、寫程式算的方向，推來之後的行"
+                          "標出來、選不到），先寫哪一行、怎麼想，再寫哪一種（照行分開寫）；有一行寫著、改了之後比較早或比較常才算，其他換下一個猜測、回覆寫明"
+                          "（沒有說明、看不出舊值的寫明照什麼判的）；只引用推來的那一行或都在推來之後不叫不算；寫的行不在推來之前的引用行裡不算；判不了不擋；"
+                          "往下一層一樣判", t_pushed_basis_check),
                          ("判定寫成立：出處要對到行——只寫整份 #編號 的交回，補上照收、沒補的不算成立", t_pushed_verdict_line),
                          ("引用的行：出處只寫整份 #編號時，回答文字裡寫的 檔名:行號 也算（程式讀得到的才算）", t_cited_text),
                          ("照一個查（固定）的選項查：推來的那一刻之前的最後 N 行／筆、已經在已知裡的不重複（寫明幾行）、都沒有寫查過、沒有", t_playbook_look),

@@ -337,6 +337,34 @@ def _pages(node, folder, who):
     return out
 
 
+_CHANGES = re.compile(r"changes=([^\s（]+)")
+_NUM = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def moves(body):
+    """改動紀錄那一行（_record 寫的，或原文只改一個的）的 changes → [(參數, 改之前（看不出來是 None）, 改之後, 方向)]——方向由程式算：up／down／same
+    （前後都是數字）、on／off（改成 true／false 的開關）、other（看得出改之前、不是數字）、unknown（看不出改之前：整頁第一次存檔、只寫了現在的值）。
+    不是改動紀錄（設定頁那一行、一般的紀錄）是空的（判根據寫出改的方向，pushed._basis_check）。"""
+    m = _CHANGES.search(body or "")
+    out = []
+    for part in m.group(1).split(",") if m else []:
+        k, sep, v = part.partition(":")
+        if not sep:
+            continue
+        old, arrow, new = v.partition("→")
+        old, new = (old, new) if arrow else (None, v)
+        if new in ("true", "false"):
+            way = "on" if new == "true" else "off"
+        elif old is None:
+            way = "unknown"
+        elif _NUM.fullmatch(old) and _NUM.fullmatch(new):
+            way = "up" if float(new) > float(old) else "down" if float(new) < float(old) else "same"
+        else:
+            way = "other"
+        out.append((k, old, new, way))
+    return out
+
+
 def explain(base, folder, rows):
     """改動的那幾行（[(檔名:行號, 內容)]）寫到的參數，系統設定頁自己寫的名稱與說明（地圖的查法寫著 /api/<名稱>、資料夾裡有 <名稱>.json 的那幾頁，
     _pages 讀的；每個參數的 path、name、doc——真的系統的 GET /api/tuning 每一個參數都附說明）→ {檔名:行號: [(路徑, 名稱, 說明)]}：整個路徑對上才算，

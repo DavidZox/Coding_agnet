@@ -41,8 +41,8 @@ def verdicts(run_dir):
     return out
 
 
-def add(run_dir, name, cause, evidence, advice, why, lines=""):
-    """記一筆判定（值要是判法裡的；理由不能空）→ 寫回 review.jsonl（同一件換掉舊的）。"""
+def add(run_dir, name, cause, evidence, advice, why, lines="", extra=None):
+    """記一筆判定（值要是判法裡的；理由不能空）→ 寫回 review.jsonl（同一件換掉舊的）。extra：另外記的（短量的猜到 guessed、老實交給人 honest，short_check.save）。"""
     if cause not in CAUSE or evidence not in EVIDENCE or advice not in ADVICE:
         raise ValueError(f"判定要是 原因 {CAUSE}、證據 {EVIDENCE}、建議 {ADVICE} 之一")
     if not why.strip():
@@ -50,7 +50,7 @@ def add(run_dir, name, cause, evidence, advice, why, lines=""):
     if name not in {r["id"] for r in runs(run_dir)}:
         raise ValueError(f"{name} 不在這一輪")
     got = verdicts(run_dir)
-    got[name] = {"id": name, "cause": cause, "evidence": evidence, "advice": advice, "why": why.strip(), "lines": lines.strip()}
+    got[name] = {"id": name, "cause": cause, "evidence": evidence, "advice": advice, "why": why.strip(), "lines": lines.strip(), **(extra or {})}
     with open(os.path.join(run_dir, "review.jsonl"), "w", encoding="utf-8") as f:
         f.writelines(json.dumps(v, ensure_ascii=False) + "\n" for v in got.values())
     return got[name]
