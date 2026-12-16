@@ -23,16 +23,17 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 P = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, P)
-from agent_core import datamap, playbook, schemas  # noqa: E402
+from agent_core import answers, datamap, playbook, pushed, schemas  # noqa: E402
 from agent_core import prompt_files as pf  # noqa: E402
-from agent_core.config import BOOK_MATCH, GUESSES_MAX, NUM_CTX, TOOL_RESULT_FRAME  # noqa: E402
+from agent_core.config import (BASIS_KINDS, BOOK_MATCH, CHANGES_LINES, GUESS_CHECK_LINES, GUESSES_MAX, NUM_CTX, PICKS_MAX,  # noqa: E402
+                               TOOL_RESULT_FRAME, TOOL_RESULT_TOKEN_THRESHOLD)
+from skills_system.scripts import _results_common  # noqa: E402
 
 RES = os.path.join(P, "evals", "results")
-RC = os.path.join(RES, "20261215_112600_rehearsal_gemma4-31b_guess_f3_1")   # 路線一：C1（手冊查到原因 → 核對手冊 → 查證）
-RD = os.path.join(RES, "20261215_115223_rehearsal_gemma4-31b_guess_f3_2")   # 路線二：D2（手冊沒對上 → 列猜測 → 查證 → 往下一層）
+RC = os.path.join(RES, "20261216_195632_rehearsal_gemma4-26b_guess_f9r_1")   # 路線一：C1（手冊查到原因 → 選建議 → 核對手冊對得上 → 只問處理建議）
+RD = os.path.join(RES, "20261216_180237_rehearsal_gemma4-31b_guess_f8e_1")   # 路線二：D2（手冊沒對上 → 列猜測 → 查證 → 判根據 → 往下一層）
 RA = os.path.join(RES, "20261215_133641_flow_gemma4-26b")                    # 入口 A：doc_sched_iter（capture.py 重跑）
-RJ = os.path.join(RES, "20261215_book76_rerender_jia")   # 路線一第 11 站：同一件用現在的程式（#76 甲之後）重組的回覆（重放那一次的紀錄，不叫模型）
-PROMPTS_AT = "15a348a"   # 上面那幾次的紀錄是這一版的 prompts/ 送出去的：拆全文照這一版的範本（git 裡讀；換紀錄時一起改）
+PROMPTS_AT = "9d38105"   # 上面那幾次的紀錄是這一版的 prompts/ 送出去的（RD 是 40969c8 跑的，prompts/ 跟這一版一樣）：拆全文照這一版的範本（git 裡讀；換紀錄時一起改）
 DOMAINS = ["repo_analysis", "robotics_infra", "rmf_dispatch", "data_analysis", "multimodal"]   # 那時候領域 session 能選的（system 的〈領域〉）
 
 # ---------------------------------------------------------------- 讀紀錄與專案的檔案
@@ -107,6 +108,10 @@ def pretty(raw):
         else:
             out.append(f'  "{k}": {json.dumps(v, ensure_ascii=False)}{end}')
     return "\n".join(out + ["}"])
+
+
+def trunc_(s, n):
+    return s if len(s) <= n else s[:n] + "…"
 
 
 # ---------------------------------------------------------------- 一段一段：字、種類、來源
@@ -281,6 +286,11 @@ L_DOMAINS = "領域清單（每個領域 skills_system/<領域>/SKILLS.md 的標
 L_TAIL = "目前狀態（每次送出時接在最後一則後面：prompts.build_state_tail）"
 L_RESULT = "執行結果（程式組的：步驟、技能跑出來的原文、照收據算的彙整）"
 L_LIMIT = "程式填的上限（config.DOMAIN_RESELECT_MAX、DOMAIN_STEPS_MAX）"
+L_CHANGES = "推來之前改了什麼（datamap.changes：地圖的「影響」寫著這種事件的節，推來那一刻之前的紀錄與設定頁的值）"
+L_PICKED = "選的查（選建議那一站 AI 選的，程式照手冊的查法查到的行：playbook.look）"
+L_OPTIONS = "還沒查的建議（手冊〈建議表〉的「查（固定）」，程式先試查、有新的行才列：pushed._pick）"
+L_CITED = "查證第 1 項引用的行（程式從紀錄取的原文：session.cited_lines；推來的那一行不給）"
+L_TOLD = "系統的說明（推來的時候附的【事件的意思】裡那一種事件的說明：pushed.meanings）"
 
 
 def known_split(push_known):
@@ -293,6 +303,16 @@ def known_split(push_known):
             if s.startswith("【手冊："):
                 mode = "book"
                 out.append(seg(ln, "prog", L_BOOK, "手冊查到的行"))
+            elif s.startswith("【推來之前改了什麼】"):
+                mode = "changes"
+                out.append(seg(ln, "prog", L_CHANGES, "推來之前改了什麼"))
+            elif s.startswith("【選的查】"):       # 「【選的查】編號 」程式寫的、建議的說法是手冊的、冒號之後程式寫的
+                mode = "picked"
+                m = re.match(r"(【選的查】\S+ )(.*?)(：.*)", ln, re.S)
+                out += [seg(m.group(1), "prog", L_PICKED, "選的查查到的行"), seg(m.group(2), "doc", L_PICKED, "選的查查到的行"),
+                        seg(m.group(3), "prog", L_PICKED, "選的查查到的行")]
+            elif mode == "changes" and s.startswith("推來那一刻之前沒有紀錄："):
+                out.append(seg(ln, "prog", L_CHANGES, "推來之前改了什麼"))
             elif s.startswith("【程式查證】"):
                 mode = "check"
                 out.append(seg(ln, "prog", L_CHECK, "程式先查的行"))
@@ -307,10 +327,41 @@ def known_split(push_known):
                 m = re.match(r"(.*：)(.*)", ln, re.S)
                 out += [seg(m.group(1), "doc", L_BOOK, "手冊查到的行"), seg(m.group(2), "prog", L_BOOK, "手冊查到的行")]
             else:
-                lab, k = {"book": (L_BOOK, "手冊查到的行"), "check": (L_CHECK, "程式先查的行"), "stop": (L_STOPLINES, "往下一層查到的行")}[mode]
+                lab, k = {"book": (L_BOOK, "手冊查到的行"), "check": (L_CHECK, "程式先查的行"), "stop": (L_STOPLINES, "往下一層查到的行"),
+                          "changes": (L_CHANGES, "推來之前改了什麼"), "picked": (L_PICKED, "選的查查到的行")}[mode]
                 out.append(seg(ln, "data", lab, k))
         return out
     return f
+
+
+def options_split(val):
+    """選建議的選項「- 編號：建議（有 N 行新的）」：編號與行數是程式寫的，建議的說法是手冊的。"""
+    out = []
+    for ln in lines_of(val):
+        m = re.fullmatch(r"(- \w+：)(.*)(（有 \d+ 行新的）\n?)", ln, re.S)
+        out += [seg(m.group(1), "prog", L_OPTIONS, "手冊寫的原因與建議"), seg(m.group(2), "doc", L_OPTIONS, "手冊寫的原因與建議"),
+                seg(m.group(3), "prog", L_OPTIONS, "手冊寫的原因與建議")]
+    return out
+
+
+def basis_split(val):
+    """判根據給看的行（pushed._basis_lines）：每一行的開頭是範本的字（basis_line、basis_late），行是紀錄的原文；系統的說明那一行是事件目錄的字。"""
+    out = []
+    for ln in lines_of(val):
+        s = ln.rstrip("\n")
+        nl = ln[len(s):]
+        d = re.fullmatch(r"(  系統的說明：)(.*?)（(.*?)）：(.*)", s)
+        m = re.fullmatch(r"(- (?:【推來之後】)?)(.*)", s)
+        if d:
+            src = f"prompts/{PU}〈basis_doc〉"
+            out += [seg(d.group(1), "tpl", src), seg(d.group(2), "doc", L_TOLD, "系統的說明"), seg("（", "tpl", src),
+                    seg(d.group(3), "doc", L_TOLD, "系統的說明"), seg("）：", "tpl", src), seg(d.group(4) + nl, "doc", L_TOLD, "系統的說明")]
+        elif m:
+            out += [seg(m.group(1), "tpl", f"prompts/{PU}〈{'basis_late' if '推來之後' in m.group(1) else 'basis_line'}〉"),
+                    seg(m.group(2) + nl, "data", L_CITED, "查證引用的行")]
+        else:
+            raise SystemExit(f"判根據的行認不出來：{s[:80]}")
+    return out
 
 
 def facts_split(val):
@@ -369,7 +420,7 @@ def atlas_split(val):
 
 
 def stops_split(val):
-    return [seg(ln, "prog" if ln.startswith("- ") else "data", L_STOPS, "往下一層的下一站") for ln in lines_of(val)]
+    return [seg(ln, "prog" if ln.startswith(("- ", "（沒有）")) else "data", L_STOPS, "往下一層的下一站") for ln in lines_of(val)]
 
 
 def memory_split(val):
@@ -442,6 +493,11 @@ def form_spec():
     return T(DS, "form_composite", skill=V("AI 上一輪寫的 skill", "ai"),
              params=V("參數（skills_system/<領域>/<技能>.md 的 parameters，一個一行）", "doc", "技能清單與參數",
                       split=lambda v: line_cut(v, "doc", "參數（skills_system/<領域>/<技能>.md 的 parameters）", "技能清單與參數")))
+
+
+def tool_form_spec():
+    return T(DS, "form_tool", skill=V("AI 上一輪寫的 skill", "ai"),
+             syntax=V("工具的 args 寫法（skills_system/tools/<工具>.md〈語法〉的參數部分：domain_session._syntax）", "doc", "技能清單與參數"))
 
 
 def tool_result_spec(action_c, content_label, content_c, content_k):
@@ -782,55 +838,115 @@ def code_box(title, src, rows, nums=None, segs=None):
 
 
 # ================================================================ 路線一：C1
+SKILLS = os.path.join(P, "skills_system")
+MAP_FILE = "skills_system/maps/rmf_dispatch.md"
+
+
+def pushed_known(push, folder):
+    """照 pushed.investigate 重算選建議之前的已知：手冊查到的行、推來之前改了什麼（附上的紀錄拿掉重複的行）→ (book, 改了什麼的行, push)。"""
+    book = playbook.run(push, folder, SKILLS)
+    if book:
+        push = dict(push, known=push["known"] + book["lines"], facts=book["facts"])
+    changed = datamap.changes(SKILLS, folder, push, CHANGES_LINES)
+    if changed:
+        heads = {x.split("　")[0] for x in changed if "　" in x}
+        push = dict(push, known=push["known"] + changed, facts="\n".join(ln for ln in push["facts"].split("\n") if ln.split("　")[0] not in heads))
+    return book, changed, push
+
+
+def governing_of(changed):
+    """【推來之前改了什麼】那一行寫的節（地圖「影響」寫著推來的那一種事件的節）。"""
+    return re.findall(r"〈(.*?)〉", changed[0].split("管；", 1)[0])
+
+
+def map_lines(name, code, width=110):
+    """地圖檔的一節（給人看的節錄）：長的行截短；「影響」那一行另外寫一共幾種、有沒有這個代碼。"""
+    out = []
+    for k, ln in block(MAP_FILE, f"## {name}"):
+        if ln.startswith("- 影響："):
+            kinds = ln[len("- 影響："):].split("、")
+            out.append([k, f"- 影響：（一共 {len(kinds)} 種事件{'，裡面有 ' + code if code in kinds else ''}）{trunc_(ln[len('- 影響：'):], 50)}"])
+        elif not ln.startswith("- 依據"):
+            out.append([k, trunc_(ln, width)])
+    return out
+
+
 c1 = run_of(RC, "_C1_")
 LC = os.path.join(RC, "logs", c1["id"])
-FOLDER_C1 = os.path.join(RC, "cut", "shift_c", "01")
-(bc_dir, bc_job, bc_calls), = [x for x in jobs(LC, "plan") if x[1]["kind"] == "book_check"]
-bc = bc_calls[0]
+FOLDER_C1 = c1["folder"] if os.path.isdir(c1["folder"]) else os.path.join(RC, "cut", "shift_c", "01")
+plans_c1 = jobs(LC, "plan")
+(pk_dir, pk_job, pk_calls), = [x for x in plans_c1 if x[1]["kind"] == "pick"]
+(bc_dir, _, bc_calls), = [x for x in plans_c1 if x[1]["kind"] == "book_check"]
 (dom_dir, dom_job, dom_calls), = jobs(LC, "domain")
-book = playbook.run(c1["push"], FOLDER_C1, os.path.join(P, "skills_system"))
-assert book and book["settled"] and book["lines"] == c1["known"][len(c1["push"]["known"]):], "手冊重算的跟那一次不一樣"
+(cx_dir, _, cx_calls), = jobs(LC, "extract")
+pk, bc = pk_calls[0], bc_calls[0]
+assert len(pk_calls) == 1 and len(bc_calls) == 1 and dom_job["items"] == [pf.load("harness/pushed.md", "item_advice")], "C1 應該選一次、核對一次、只問處理建議"
+book, changed_c1, push_c1 = pushed_known(c1["push"], FOLDER_C1)
+assert book and book["settled"], "C1 應該是手冊查到原因"
+code_c1 = playbook.event_of(c1["push"]["event"])[0]
+looks = [o for o in book["options"] if o["kind"] == "查（固定）"]
+have = {k.split("　")[0] for k in push_c1["known"] if "　" in k}
+tried_c1 = [(o, playbook.look(o, push_c1, FOLDER_C1, skip=have)) for o in looks]        # 選之前程式先試查的每一個
+offer = [(o, g) for o, g in tried_c1 if g["found"]]
+(pick_opt, pick_got), = [(o, g) for o, g in offer if o["id"] == pk_job["tried"][0]["id"]]
+assert c1["known"] == push_c1["known"] + pick_got["lines"], "手冊、推來之前改了什麼、選的查重算的已知跟那一次不一樣"
+have2 = {k.split("　")[0] for k in c1["known"] if "　" in k}
+again_c1 = [(o, playbook.look(o, dict(push_c1, known=c1["known"]), FOLDER_C1, skip=have2)) for o in looks if o is not pick_opt]
+assert not any(g["found"] for _, g in again_c1), "選完之後還有查得到新行的建議（應該再問一次）"
 causes_text = "\n".join(x for c in book["causes"] for x in [f"〈{c['title']}〉{c['explain']}"] + [f"- 這一次對上的：{a}" for a in c["advice"]])
 advice_text = "\n".join(f"- {a}" for a in book["advice"])
-looks = [o for o in book["options"] if o["kind"] == "查（固定）"]
-have = {k.split("　")[0] for k in c1["known"] if "　" in k}
-tried = [(o, playbook.look(o, c1["push"], FOLDER_C1, skip=have)) for o in looks]
-guess1 = bc_job["guess"]
+options_text = "\n".join(f"- {o['id']}：{o['say']}（有 {g['found']} 行新的）" for o, g in offer)
+L_WORDS = "程式填的字（config.BOOK_MATCH、BASIS_KINDS、playbook.NO_CHECK：程式認的那幾個值）"
 
-# 第 3 站：核對手冊（乾淨的一次）
+# 第 4 站：選建議（新開一次）
+pk_conv = Conv("C1 選建議")
+pk_conv.add("system", pk["system"], cut(T(PU, "pick_system"), pk["system"], "C1 選建議的 system"))
+pk_conv.add("user", pk["user"], cut(T(PU, "pick_user", event=V(L_EVENT, "data", "推來的事件與要查的", expect=c1["push"]["event"]),
+                                     ask=V(L_ASK, "data", "推來的事件與要查的", expect=c1["push"]["ask"]),
+                                     known=V("已知", split=known_split(c1["push"]["known"]), expect="\n".join(push_c1["known"])),
+                                     advice=V("建議", split=advice_split, expect=advice_text),
+                                     tried=V("程式填的（還沒選過：pushed._pick）", expect="（還沒有）"),
+                                     options=V("選項", split=options_split, expect=options_text)), pk["user"], "C1 選建議的 user"))
+
+# 第 5 站：核對手冊（新開一次）
 bc_conv = Conv("C1 核對手冊")
-L_WORDS = "程式填的字（config.BOOK_MATCH、playbook.NO_CHECK：程式認的那幾個值）"
 bc_conv.add("system", bc["system"], cut(T(PU, "book_check_system", ok=V(L_WORDS, expect=BOOK_MATCH[0]), other=V(L_WORDS, expect=BOOK_MATCH[1]),
                                           none=V(L_WORDS, expect=playbook.NO_CHECK)), bc["system"], "C1 核對手冊的 system"))
 bc_conv.add("user", bc["user"], cut(T(PU, "book_check_user", event=V(L_EVENT, "data", "推來的事件與要查的", expect=c1["push"]["event"]),
                                       ask=V(L_ASK, "data", "推來的事件與要查的", expect=c1["push"]["ask"]),
                                       cause=V("原因", split=cause_split, expect=causes_text),
                                       known=V("已知", split=known_split(c1["push"]["known"]), expect="\n".join(c1["known"])),
-                                      facts=V("附上的", split=facts_split, expect=book["facts"])), bc["user"], "C1 核對手冊的 user"))
+                                      facts=V("附上的", split=facts_split, expect=push_c1["facts"])), bc["user"], "C1 核對手冊的 user"))
 
-# 第 5～9 站：領域 session（一段對話，一輪一輪疊上去）
+
+def conv_rest(conv, msgs, name):
+    """一段對話第 2 則以後：AI 回的、技能清單、參數表單（有骨架的技能或工具）、執行結果、程式交回的說明。"""
+    for i in range(1, len(msgs)):
+        m = msgs[i]
+        if m["role"] == "assistant":
+            conv.add("assistant", m["content"], assistant(m["content"]))
+        elif m["content"].startswith("【技能清單】"):
+            conv.add("user", m["content"], cut(skills_spec(), m["content"], f"{name}的技能清單"))
+        elif re.match(r"【參數表單】\w+（工具）", m["content"]):
+            conv.add("user", m["content"], cut(tool_form_spec(), m["content"], f"{name}的第 {i + 1} 則"))
+        elif m["content"].startswith("【參數表單】"):
+            conv.add("user", m["content"], cut(form_spec(), m["content"], f"{name}的第 {i + 1} 則"))
+        elif m["content"].startswith("[tool result]"):
+            conv.add("user", m["content"], cut(tool_result_spec("ai", L_RESULT, "data", "執行結果"), m["content"], f"{name}的第 {i + 1} 則"))
+        else:
+            conv.add("user", m["content"], line_cut(m["content"], "prog", "程式交回（核對沒過的說明）", "程式交回的說明"))
+
+
+# 第 6～10 站：照手冊交辦一次、只問處理建議（一段對話，一輪一輪疊上去）
 dm = dom_job["messages"]
-d_conv = Conv("C1 領域 session")
+d_conv = Conv("C1 交辦")
 d_conv.add("system", dom_job["system"], cut(domain_system_spec(), dom_job["system"], "C1 領域 session 的 system"))
-looked_c1 = [ln for ln in dm[0]["content"].split("\n") if ln.startswith("【程式查證】")]
-known_c1 = "\n".join(c1["known"] + looked_c1)
-atlas_c1 = dm[0]["content"].split("【資料地圖】", 1)[1].split("\n", 1)[1].rsplit("\n\n先選領域", 1)[0]
 cause_q = "\n".join(f"〈{c['title']}〉{c['explain']}" for c in book["causes"])     # 交辦的問題只放說明（base()），核對手冊那一則多了對上的做法
-q_c1 = question_spec(c1, known_c1, book["facts"], cause_q, advice_text, tail=[
-    "\n\n", T(PU, "guess", n=V("第幾個猜測", expect="1"), guess=V("第 3 站 AI 寫的 guess（它認為的原因）", "ai", expect=guess1["guess"]),
-              expect=V("第 3 站 AI 寫的 expect（如果是真的應該看得到什麼）", "ai", expect=guess1["expect"])),
-    "\n\n", T(PU, "guess_map", map=V("地圖", split=atlas_split, expect=atlas_c1))])
-goal_c1 = T(PU, "guess_goal", guess=V("第 3 站 AI 寫的 guess（它認為的原因）", "ai"))
-items_c1 = S("1. ", T(PU, "item_guess", ask=V(L_ASK, "data", "推來的事件與要查的"), guess=V("第 3 站 AI 寫的 guess（它認為的原因）", "ai")), "\n2. ",
-             T(PU, "item_advice"))
-d_conv.add("user", dm[0]["content"], cut(first_spec(goal_c1, items_c1, q_c1), dm[0]["content"], "C1 工作單（領域 session 第 1 則）"))
-d_conv.add("assistant", dm[1]["content"], assistant(dm[1]["content"]))
-d_conv.add("user", dm[2]["content"], cut(skills_spec(), dm[2]["content"], "C1 技能清單"))
-d_conv.add("assistant", dm[3]["content"], assistant(dm[3]["content"]))
-d_conv.add("user", dm[4]["content"], cut(form_spec(), dm[4]["content"], "C1 參數表單"))
-d_conv.add("assistant", dm[5]["content"], assistant(dm[5]["content"]))
-d_conv.add("user", dm[6]["content"], cut(tool_result_spec("ai", L_RESULT, "data", "執行結果"), dm[6]["content"], "C1 執行結果"))
-d_conv.add("assistant", dm[7]["content"], assistant(dm[7]["content"]))
+q_c1 = question_spec(c1, "\n".join(c1["known"]), push_c1["facts"], cause_q, advice_text)
+d_conv.add("user", dm[0]["content"], cut(first_spec(V(L_ASK, "data", "推來的事件與要查的", expect=c1["push"]["ask"]), S("1. ", T(PU, "item_advice")), q_c1),
+                                         dm[0]["content"], "C1 工作單（領域 session 第 1 則）"))
+conv_rest(d_conv, dm, "C1 交辦")
+assert [m["role"] for m in dm] == ["user", "assistant"] * 4 and len(dom_calls) == 4, "C1 的交辦應該是 4 輪（選領域、選技能、填表單、回報）"
 
 
 def tail_of(call, msg):
@@ -838,28 +954,30 @@ def tail_of(call, msg):
     return call["user"][len(msg):]
 
 
-d_schema = schemas.domain_session_schema(DOMAINS, 2, must=[2], judge=[1])
+d_schema_c1 = schemas.domain_session_schema(DOMAINS, len(dom_job["items"]), must=[1], judge=dom_job.get("judge") or [])
+d_schema = schemas.domain_session_schema(DOMAINS, 2, must=[2], judge=[1])          # 查證一個猜測（路線二）：要查的那一項寫判定、處理建議一定要答
 d_schema_src = ref("agent_core/schemas.py", "def domain_session_schema(")
 NOT_READ_ALL = "這一輪不看（state 是 {state}，程式只讀那一格；寫空的也一樣）"
 
 
-def dkeys(state, nxt, convo, report=(), reply=None):
+def dkeys(state, nxt, convo, report=(), reply=None, extract="提煉（路線二第 7 站）"):
     """領域 session 一輪的每一格（照 schema 的順序）：state＝這一輪寫的那一種；nxt＝程式接著做的那一站；convo＝同一段對話後面的幾站
     （整則回覆留在對話裡，AI 會再看到；「—」＝沒有下一輪）；report：state 是 report 時 answers 的幾列（每一站接到的地方不一樣，由那一站寫）；
-    reply：state 是 report 時 reply 那一列的 (程式拿它做什麼, 接到哪裡, 接到誰)。"""
+    reply：state 是 report 時 reply 那一列的 (程式拿它做什麼, 接到哪裡, 接到誰)；extract：結果太長時 thought 放進提煉的那一站。"""
     step = ref("agent_core/domain_session.py", 'content, cut = self._shown(job, o["result_id"], {"thought": parsed["thought"]')
     more = "；這一步的結果太長要提煉時，也放進提煉 AI 的【這一步的目的】" if state == "skill" else ""
     later = "AI" if convo != "—" else "—"
     rows = [("thought", ("程式不看；整則回覆留在這一段對話裡" if later == "AI" else "程式不看（這是這一段對話的最後一輪）") + more,
-             convo + ("；提煉（路線二第 6 站）" if more else ""), later, step if more else ""),
+             convo + (f"；{extract}" if more else ""), later, step if more else ""),
             ("state", "照它走：domains → 核對選的領域、接上技能清單；skill → 核對技能、接上參數表單；report → 核對回報", nxt, "程式",
              ref("agent_core/domain_session.py", 'state = parsed["state"]'))]
     if state == "domains":
         rows.append(("domains", "要在清單裡 → 讀這些領域的技能說明（skills_system/<領域>/ 的技能、工具）組成【技能清單】接在對話後面",
                      f"{nxt}：AI 收到的【技能清單】", "AI", ref("agent_core/domain_session.py", "def _domains(")))
     if state == "skill":
-        rows.append(("skill", "要在前一輪給的技能清單裡 → 讀這個技能的參數（skills_system/<領域>/<技能>.md 的 parameters）組成【參數表單】；"
-                              "下一輪的回覆格式換成這張表單", f"{nxt}：AI 收到的【參數表單】與回覆格式", "AI", ref("agent_core/domain_session.py", "def _skill(")))
+        rows.append(("skill", "要在前一輪給的技能清單裡 → 讀這個技能的參數（有骨架的技能：skills_system/<領域>/<技能>.md 的 parameters；工具：〈語法〉）"
+                              "組成【參數表單】；下一輪的回覆格式換成這張表單", f"{nxt}：AI 收到的【參數表單】與回覆格式", "AI",
+                     ref("agent_core/domain_session.py", "def _skill(")))
     rest = [k for k in ("domains", "skill", "answers") if k != {"domains": "domains", "skill": "skill", "report": "answers"}[state]]
     rows.append(("|".join(rest), NOT_READ_ALL.format(state=state), "—", "—", ""))
     rows += list(report) if state == "report" else []
@@ -875,27 +993,23 @@ def form_keys(convo, rows):
              ref("agent_core/domain_session.py", '"thought": parsed["thought"], "reply": parsed["reply"]}'))] + list(rows)
 
 
-def answer_rows(n, verdict_prog, verdict_to, text_to, refs_to, second_to, judge=True, items=2):
-    """回報那一輪 answers 的幾列：第 1 項（要查的；judge＝要寫判定）與第 2 項（處理建議，一定要答）。"""
-    rows = [(f"answers[item=1].item|answers[item=1].status", "對到要回答的第 1 項；answered 要有出處、not_found 要寫原因", f"第 {n} 站：程式核對", "程式",
-             ref("agent_core/answers.py", "def answer_problems("))]
-    if judge:
-        rows.append(("answers[item=1].verdict", verdict_prog, verdict_to, "程式", ref("agent_core/pushed.py", "found = answered and verdict == GUESS_VERDICTS[0]")))
-    rows += [("answers[item=1].text", "核對：寫的事件代碼、「欄位=值」要在 refs 指到的行裡", text_to, "人", ref("agent_core/domain_session.py", "def answer_lines(")),
-             ("answers[item=1].refs", "核對：要是讀過的結果（#編號）或交辦時給的行（檔名:行號）→ 回覆附那一行的原文", refs_to, "人", "")]
-    if items > 1:
-        rows.append(("answers[item=2].status|answers[item=2].text", "處理建議：一定要答（附上的已知就是根據；Ollama 只讓它寫 answered、至少 8 字），一樣核對",
-                     second_to, "人", ref("agent_core/schemas.py", "def _answer(")))
-    return rows
-find_params = [p["name"] for p in json.loads(re.search(r"^parameters: (.*)$", read("skills_system/repo_analysis/find_lines.md"), re.M).group(1))]
+def answer_rows(check_to, verdict_prog, verdict_to, text_to, refs_to, second_to):
+    """查證一個猜測時回報的 answers：第 1 項（要查的：要寫判定）與第 2 項（處理建議，一定要答）。"""
+    return [("answers[item=1].item|answers[item=1].status", "對到要回答的第 1 項；answered 要有出處、not_found 要寫原因", check_to, "程式",
+             ref("agent_core/answers.py", "def answer_problems(")),
+            ("answers[item=1].verdict", verdict_prog, verdict_to, "程式", ref("agent_core/pushed.py", "found = answered and verdict == GUESS_VERDICTS[0]")),
+            ("answers[item=1].text", "核對：寫的事件代碼、「欄位=值」要在 refs 指到的行裡", text_to, "人", ref("agent_core/domain_session.py", "def answer_lines(")),
+            ("answers[item=1].refs", "核對：要是讀過的結果（#編號）或交辦時給的行（檔名:行號）→ 回覆附那一行的原文", refs_to, "人", ""),
+            ("answers[item=2].status|answers[item=2].text", "處理建議：一定要答（附上的已知就是根據；Ollama 只讓它寫 answered、至少 8 字），一樣核對",
+             second_to, "人", ref("agent_core/schemas.py", "def _answer("))]
+
+
 steps_c1 = dom_job["steps"]
 traj_c1 = jl(os.path.join(LC, "trajectory.jsonl"))
-reply_c1 = c1["reply"]
-jia_path = os.path.join(RJ, f"{os.path.basename(RC)}__{c1['id']}.json")
-jia = json.loads(read(jia_path))
-assert jia["old"] == reply_c1, "重組的那一份不是這一次的紀錄"
-jia_c1 = jia["new"]
 ans_c1 = dom_job["answers"]
+assert len(traj_c1) == 1 and steps_c1[0]["kind"] == "tool" and not steps_c1[0]["summarized"], "C1 應該執行一個工具、對話裡放原文"
+out_c1 = "\n".join(_results_common.read_body(os.path.join(LC, "tool_results", traj_c1[0]["result_file"]))[1])
+skill_c1 = json.loads(dm[3]["content"])["skill"]
 
 C1_STATIONS = []
 
@@ -926,7 +1040,7 @@ station(C1_STATIONS, n=1, name="推來", actor="系統", short="推來",
                         code_box("推來的內容（push）", f"{rel(RC)}/runs.jsonl 的 push",
                                  [f"event：{c1['push']['event']}", f"ask：{c1['push']['ask']}", "known（3 行）："] + [f"  {x}" for x in c1["push"]["known"]]
                                  + [f"facts（{len(c1['push']['facts'].splitlines())} 行）："] + [f"  {x}" for x in c1["push"]["facts"].splitlines()[:6]]
-                                 + ["  …（全文在第 3 站：AI 收到的「附上的其他紀錄」）"])]},
+                                 + ["  …（全文在第 5 站：核對手冊收到的「附上的其他紀錄」）"])]},
         notes=["真的系統裡，這一站是調度系統自己做的；現在用演練的程式代替（evals/incidents/）。"])
 
 here = "路線一第 2 站"
@@ -935,200 +1049,220 @@ station(C1_STATIONS, n=2, name="翻手冊", actor="程式", short="翻手冊",
         when="每一件推來的都先翻手冊（沒有例外）。",
         calls=[[ref("agent_core/pushed.py", "book = playbook.run("), "investigate：book = playbook.run(push, …)"],
                [ref("agent_core/playbook.py", "def run("), "run：推來那一行的代碼對上哪一節的「適用」"],
-               [ref("agent_core/playbook.py", "def run_book("), "run_book：照〈查法表〉一列一列查、看〈建議表〉對上哪一列"],
-               [ref("agent_core/pushed.py", "self._pick(push, book, looks)"), "_pick：〈建議表〉有「查（固定）」時先試查，有新的行才叫 AI 選"]],
+               [ref("agent_core/playbook.py", "def run_book("), "run_book：照〈查法表〉一列一列查、看〈建議表〉對上哪一列"]],
         reads=[["skills_system/handbooks/rmf_dispatch.md", f"〈授權逾時〉這一節（第 {hb[0][0]}～{hb[-1][0]} 行）"]],
         out=f"已知多了 {len(book['lines'])} 行（【手冊：授權逾時】…）；手冊查到原因（說明＋這一次對上的「做」）→ 第 3 站",
         prog={"steps": ["1. 推來那一行的代碼 DST_AUTH_TIMEOUT 對上〈授權逾時〉的「適用」",
                         "2. 照〈查法表〉①～④ 查推來那一刻之前的紀錄，查到的行照原文加進已知（② 查過、沒有）",
                         "3. 〈建議表〉：「② 沒有」對上了「做」那一列 → 手冊查到原因（原因由程式照手冊說，不用 AI 想）",
-                        "4. 兩列「查（固定）」程式先試查：" + "；".join(f"{o['say']}——新的行 {g['found']} 行" for o, g in tried)
-                        + " → 都沒有新的行，這一次不叫 AI 選"],
+                        f"4. 〈建議表〉另外有 {len(looks)} 列「查（固定）」（{'、'.join(o['id'] for o in looks)}）：留給第 4 站選建議"],
               "boxes": [code_box("手冊〈授權逾時〉", f"skills_system/handbooks/rmf_dispatch.md（第 {hb[0][0]}～{hb[-1][0]} 行）",
                                  [x[1] for x in hb], [x[0] for x in hb]),
                         code_box("程式查到、加進已知的", "playbook.run_book 的輸出", book["lines"])]})
 
 here = "路線一第 3 站"
+gov_c1 = governing_of(changed_c1)
+mp_c1 = [x for name in gov_c1 for x in map_lines(name, code_c1)]
+station(C1_STATIONS, n=3, name="推來之前改了什麼", actor="程式", short="改了什麼",
+        when="每一件推來的都做（不管手冊有沒有對上）：從推來那一行的代碼出發，照資料地圖的「影響」找管這種事件的節，程式先查推來那一刻之前改了什麼。",
+        calls=[[ref("agent_core/pushed.py", "changed = datamap.changes("), "investigate：changed = datamap.changes(…)，放進已知"],
+               [ref("agent_core/datamap.py", "def changes("), "changes：管這種事件的節，推來那一刻之前每一節的最後幾筆紀錄與設定頁現在的值"]],
+        reads=[[MAP_FILE, "每一節的「影響」（這一節管哪幾種事件）與「資料」"], [rel(FOLDER_C1), "推來那一刻之前的紀錄"]],
+        out=f"已知多了【推來之前改了什麼】（這一次：〈{'〉〈'.join(gov_c1)}〉推來之前沒有紀錄）→ 第 4 站",
+        prog={"steps": [f"1. 推來那一行的代碼 {code_c1} → 地圖裡「影響」寫著它的節：〈{'〉〈'.join(gov_c1)}〉",
+                        f"2. 每一節照「資料」找推來那一刻之前的紀錄，取最後 {CHANGES_LINES} 筆；設定頁那種沒有時間的，取現在的值",
+                        "3. 這一次：推來之前沒有紀錄 → 只加兩行（「沒有改」也是一件事實，之後的 AI 都看得到）",
+                        "4. 已經在已知裡的行不再列；附上的紀錄裡同一行拿掉"],
+              "boxes": [code_box(f"地圖裡「影響」寫著 {code_c1} 的節（節錄）", f"{MAP_FILE}（依據不列；影響只列幾種）",
+                                 [x[1] for x in mp_c1], [x[0] for x in mp_c1]),
+                        code_box("程式查到、加進已知的", "datamap.changes 的輸出", changed_c1)]})
+
+here = "路線一第 4 站"
+v = ai_view(here, pk_conv, 2, "", pk["response"], schemas.pick_schema([o["id"] for o, _ in offer]), pk["ms"], pk["model"],
+            ref("agent_core/schemas.py", "def pick_schema("))
+matrix_add(here, "選建議", pk_conv, 2, "")
+station(C1_STATIONS, n=4, name="選建議", actor="AI", short="選建議", talk="新開一次",
+        when=f"手冊對上的那一節〈建議表〉有「查（固定）」：程式先照每一個試查（跳過已經在已知裡的行），有新的行的才給 AI 選；一次選一個，最多 {PICKS_MAX} 次。"
+             "新開一次：只有 system＋一則 user，跟前後無關。",
+        calls=[[ref("agent_core/pushed.py", "chose = self._pick(push, book, looks)"), "investigate → _pick"],
+               [ref("agent_core/pushed.py", "def _pick("), "_pick：試查、組 system 與 user、叫 AI、照選的查"],
+               [ref("agent_core/playbook.py", "def look("), "look：照那一列建議的查法查，跳過已知裡的行"]],
+        reads=[["prompts/harness/pushed.md", "〈pick_system〉〈pick_user〉"], ["skills_system/handbooks/rmf_dispatch.md", "〈授權逾時〉〈建議表〉的「查（固定）」"]],
+        out=f"選了 {pick_opt['id']} → 程式照手冊的查法查到 {pick_got['found']} 行、加進已知（【選的查】）；剩下的再試查都沒有新的行 → 不再問 → 第 5 站",
+        ai=v, saved=rel(pk_dir) + "（job.json、calls.jsonl）",
+        keys_head="AI 只能回 2 格。pick 只能寫程式這一次列的編號（試查有新的行的）或 answer、own——要查什麼由手冊寫好，AI 只選。",
+        keys=keys_of(schemas.pick_schema([o["id"] for o, _ in offer]), pk["response"], [
+            ("pick", "編號 → 程式照那一列的查法查，查到的行加進已知（【選的查】），剩下的再試查、有新的行就再問一次；answer → 不再選；"
+                     "own → 不照手冊的原因，改列猜測（只留猜測打開時）", "第 5 站：核對手冊收到的已知多了【選的查】那幾行", "程式",
+             ref("agent_core/pushed.py", 'hit = next(((o, g) for o, g in offer if o["id"] == pick), None)')),
+            ("reason", "寫進回覆【查過的建議】那一行的括號裡", "第 12 站回覆【查過的建議】", "人", ref("agent_core/pushed.py", 'rows += ["【查過的建議】"]'))]),
+        notes=["程式先試查的：" + "；".join(f"{o['id']} {o['say']}——新的行 {g['found']} 行" for o, g in tried_c1) + "（0 行的不給 AI 選）"])
+
+here = "路線一第 5 站"
 v = ai_view(here, bc_conv, 2, "", bc["response"], schemas.book_check_schema(BOOK_MATCH, playbook.CHECKS, playbook.NO_CHECK), bc["ms"], bc["model"],
             ref("agent_core/schemas.py", "def book_check_schema("))
 matrix_add(here, "核對手冊", bc_conv, 2, "")
-station(C1_STATIONS, n=3, name="核對手冊", actor="AI", short="核對手冊",
-        when="手冊查到原因，而且「只留猜測」打開（AGENT_PUSHED_GUESS=1；現在只在評測打開）。開一個乾淨的 session，只問這一件。",
+station(C1_STATIONS, n=5, name="核對手冊", actor="AI", short="核對手冊", talk="新開一次",
+        when="手冊查到原因，而且「只留猜測」打開（AGENT_PUSHED_GUESS=1；現在只在評測打開）。新開一次，只問一件：已知的行跟手冊寫的原因對不對得上。",
         calls=[[ref("agent_core/pushed.py", "recheck = self._book_check("), "investigate：手冊查到原因 → _book_check"],
                [ref("agent_core/pushed.py", "def _book_check("), "_book_check：組 system 與 user、叫 AI 一次、讀回的 JSON"]],
         reads=[["prompts/harness/pushed.md", f"〈book_check_system〉（第 {at('prompts/harness/pushed.md', '<!-- @book_check_system -->')} 行）"
                                              f"〈book_check_user〉（第 {at('prompts/harness/pushed.md', '<!-- @book_check_user -->')} 行）"]],
-        out="「對不上」＋它認為的原因 → 第 4 站當成猜測 1 去查證；「對得上」→ 照手冊，交辦一次只問處理建議",
+        out="「對得上」→ 照手冊，交辦一次、只問處理建議（第 6 站）；「對不上」＋它認為的原因 → 當成猜測 1 去查證（跟路線二第 6 站一樣）",
         ai=v, saved=rel(bc_dir) + "（job.json、calls.jsonl）",
-        keys_head="AI 只能回這 5 格。match 決定走哪條路；guess、expect 的原文放進下一個 AI 的工作單；target＋check 是請程式先去查的（AI 自己不能查）。",
+        keys_head="AI 只能回這 5 格。match 決定走哪條路；寫「對不上」時 guess、expect 的原文放進查證的工作單，target＋check 請程式先去查（AI 自己不能查）。",
         keys=keys_of(schemas.book_check_schema(BOOK_MATCH, playbook.CHECKS, playbook.NO_CHECK), bc["response"], [
-            ("match", "寫「對不上」又寫了 guess → 把 guess 當成猜測 1 去查證；寫「對得上」（或對不上卻沒寫原因、叫 AI 失敗）→ 不查證，照手冊交辦一次、只問處理建議",
-             "第 4 站：程式決定走哪條路", "程式", ref("agent_core/pushed.py", 'g = g if data.get("match") == BOOK_MATCH[1]')),
-            ("guess", "當成猜測 1（原文照抄，程式不改）",
-             "第 5 站工作單：子目標「查證這個猜測：…」、要回答的第 1 項、「猜測 1：…」；第 11 站回覆的【核對手冊】", "AI",
-             ref("agent_core/pushed.py", 'items = [_p("item_guess"')),
-            ("expect", "原文照抄", "第 5 站工作單：「如果是真的，應該看得到：…」", "AI", ref("agent_core/pushed.py", '_p("guess", n=n, guess=g["guess"]')),
-            ("target", "交給程式去查的字", "第 4 站：程式照 check 的種類找這幾個字", "程式", ref("agent_core/pushed.py", "looked = playbook.check(")),
-            ("check", "選程式用哪一種查法——事件：紀錄裡推來之前這個代碼的最後幾筆；對象的 log：那個對象自己的 log 的最後幾行；"
-                      "資源：推來那一刻的資源快照裡含這幾個字的項目；無：不查。這一次：快照裡沒有這幾個字 →「查過、沒有」",
-             f"第 4 站 → 第 5 站工作單已知的最後一行：{looked_c1[0]}", "程式", ref("agent_core/playbook.py", "def check("))]))
+            ("match", "寫「對得上」（或對不上卻沒寫原因、叫 AI 失敗）→ 不查證，照手冊交辦一次、只問處理建議；寫「對不上」又寫了 guess → 把 guess 當成猜測 1 去查證",
+             "第 6 站：照手冊交辦一次、只問處理建議；第 12 站回覆【核對手冊】", "程式", ref("agent_core/pushed.py", 'g = g if data.get("match") == BOOK_MATCH[1]')),
+            ("guess|expect|target|check", "這一次寫「對得上」，程式不讀這幾格（對不上時：guess、expect 原文照抄進查證的工作單；target＋check 由程式先查）",
+             "—", "—", ref("agent_core/pushed.py", "again = recheck and recheck[\"guess\"]"))]))
 
-here = "路線一第 4 站"
-map_file = block("skills_system/maps/rmf_dispatch.md", "## 車")
-rendered_car = atlas_c1.split("## 站")[0].rstrip("\n").split("\n")
-station(C1_STATIONS, n=4, name="接手：猜測 1、畫地圖、先查", actor="程式", short="畫地圖、先查",
-        when="核對說「對不上」、也寫了它認為的原因 → 當成猜測 1，照查證的路走（查證成立也不換掉手冊的說法，回覆另外放在【核對手冊】）。",
-        calls=[[ref("agent_core/pushed.py", "atlas = datamap.render("), "datamap.render：照地圖畫給 AI 看的那一份"],
-               [ref("agent_core/pushed.py", "looked = playbook.check("), "playbook.check：猜測寫的那一種先查"],
-               [ref("agent_core/pushed.py", "job, answered = self._delegate(session, base(known)"), "_delegate：組工作單、開領域 session"]],
-        reads=[["skills_system/maps/rmf_dispatch.md", "資料地圖：17 節（是什麼、查法、資料在哪、欄位、種類、關係、影響）"],
-               [rel(FOLDER_C1) + "/resources.json", "推來那一刻的資源快照（種類的值與筆數、資源的查證）"]],
-        out="工作單：要查的問題（推來的＋已知＋手冊的原因與建議）＋這一次查證的猜測＋地圖；要回答兩項 → 第 5 站",
-        prog={"steps": ["1. 照地圖的 17 節寫「系統有哪些東西、記在哪、欄位的意思、跟誰有關」；「種類」填上推來那一刻資料裡實際的值與筆數；"
-                        "這一次沒有紀錄、推來的事件也不歸它管的節只寫一行",
-                        f"2. 猜測寫的是「{guess1['check']} {guess1['target']}」→ 程式在資源快照裡找這幾個字：" + looked_c1[0].split("：", 1)[1],
-                        "3. 要回答的兩項：「要查的——是不是因為：猜測」（要寫判定：成立、不成立、查不到）與「處理建議」（一定要答）"],
-              "boxes": [code_box("地圖檔的一節（人寫的）", f"skills_system/maps/rmf_dispatch.md（第 {map_file[0][0]}～{map_file[-1][0]} 行）",
-                                 [x[1] for x in map_file], [x[0] for x in map_file]),
-                        code_box("給 AI 看的那一節（程式畫的）", "datamap.render 的輸出（第 5 站工作單裡的【資料地圖】）", rendered_car,
-                                 segs=atlas_split("\n".join(rendered_car)))]})
-
-here = "路線一第 5 站"
-calls_d = dom_calls
-v = ai_view(here, d_conv, 2, tail_of(calls_d[0], dm[0]["content"]), calls_d[0]["response"], d_schema, calls_d[0]["ms"], calls_d[0]["model"], d_schema_src)
-matrix_add(here, "領域 session 第 1 輪", d_conv, 2, tail_of(calls_d[0], dm[0]["content"]))
-station(C1_STATIONS, n=5, name="領域 session 第 1 輪：選領域", actor="AI", short="選領域",
-        when="程式開一段新的對話（領域 session），第一則是工作單。之後每一輪送出的是整段對話（system＋到目前為止的每一則），最後一則後面接上目前狀態。",
-        calls=[[ref("agent_core/domain_session.py", "def start("), "DomainSession.start：組 system 與第一則"],
+here = "路線一第 6 站"
+v = ai_view(here, d_conv, 2, tail_of(dom_calls[0], dm[0]["content"]), dom_calls[0]["response"], d_schema_c1, dom_calls[0]["ms"], dom_calls[0]["model"],
+            d_schema_src)
+matrix_add(here, "交辦第 1 輪", d_conv, 2, tail_of(dom_calls[0], dm[0]["content"]))
+station(C1_STATIONS, n=6, name="交辦第 1 輪：選領域", actor="AI", short="選領域", talk="一段對話", conv="C1 交辦",
+        when="核對手冊對得上 → 照手冊交辦一次：程式開一段新的對話（領域 session），第一則是工作單（要查的、已知、手冊的原因與建議；要回答的只有"
+             "「處理建議」——原因由程式照手冊說，AI 推翻不了）。之後每一輪送出整段對話，最後一則後面接上目前狀態。",
+        calls=[[ref("agent_core/pushed.py", "job, found = self._delegate(session, question"), "investigate：照要查的那一題交辦（只問處理建議）"],
+               [ref("agent_core/domain_session.py", "def start("), "DomainSession.start：組 system 與第一則"],
                [ref("agent_core/domain_session.py", "def _fit("), "_fit：system＋存著的每一則，最後一則接上目前狀態"],
                [ref("agent_core/domain_session.py", "def _ask("), "_ask：叫 AI、記 calls.jsonl"]],
         reads=[["prompts/domain/session.md", "〈system〉〈domain_entry〉〈first〉"],
-               ["prompts/harness/pushed.md", "〈question〉〈playbook_cause〉〈playbook_advice〉〈guess〉〈guess_map〉〈guess_goal〉〈item_guess〉〈item_advice〉"],
-               ["skills_system/<領域>/SKILLS.md", "5 個領域的標題與說明"], ["prompts/Memory.md", "長期記憶（8 條）"],
+               ["prompts/harness/pushed.md", "〈question〉〈playbook_cause〉〈playbook_advice〉〈item_advice〉"],
+               ["skills_system/<領域>/SKILLS.md", "5 個領域的標題與說明"], ["prompts/Memory.md", "長期記憶"],
                ["prompts/harness/state_tail.md", "目前狀態（工作目錄、容器、ROS 2 Workspace、數據）"]],
-        out="選了 repo_analysis（讀工作目錄裡的檔案）→ 程式核對：領域在清單裡 → 第 6 站",
+        out="選了 " + "、".join(json.loads(dm[1]["content"])["domains"]) + " → 程式核對：領域在清單裡 → 第 7 站",
         ai=v, saved=rel(dom_dir) + "（job.json：整段對話；calls.jsonl：每一次送出的最後一則與回的）",
         keys_head="領域 session 每一輪都回同一種格式（6 格）。程式先看 state，只讀那一種要的格（這一輪是 domains），其他格寫空的、程式不看。",
-        keys=keys_of(d_schema, calls_d[0]["response"], dkeys("domains", "第 6 站", "第 6～9 站")))
-
-here = "路線一第 6 站"
-v = ai_view(here, d_conv, 4, tail_of(calls_d[1], dm[2]["content"]), calls_d[1]["response"], d_schema, calls_d[1]["ms"], calls_d[1]["model"], d_schema_src)
-matrix_add(here, "第 2 輪", d_conv, 4, tail_of(calls_d[1], dm[2]["content"]))
-station(C1_STATIONS, n=6, name="第 2 輪：技能清單 → 選技能", actor="AI", short="選技能",
-        when="選的領域核對過了 → 程式把那個領域的技能清單接在對話後面。",
-        calls=[[ref("agent_core/domain_session.py", "def _domains("), "_domains：核對選的領域、接上技能清單"],
-               [ref("agent_core/domain_session.py", "def _skills_text("), "_skills_text：照技能的說明組清單"]],
-        reads=[["skills_system/repo_analysis/SKILLS.md", "領域的標題"],
-               ["skills_system/repo_analysis/<技能>.md", "7 個有骨架的技能：說明、〈什麼時候用〉、parameters"],
-               ["skills_system/tools/<工具>.md", "9 個工具：技能索引的那一行、〈語法〉的參數寫法"]],
-        out="選了 find_lines → 程式核對：技能在清單裡 → 第 7 站", ai=v,
-        keys_head="同一種格式；這一輪 state 是 skill，程式只讀 skill 這一格（技能的名稱），參數下一輪才填。",
-        keys=keys_of(d_schema, calls_d[1]["response"], dkeys("skill", "第 7 站", "第 7～9 站")))
+        keys=keys_of(d_schema_c1, dom_calls[0]["response"], dkeys("domains", "第 7 站", "第 7～10 站")))
 
 here = "路線一第 7 站"
-v = ai_view(here, d_conv, 6, tail_of(calls_d[2], dm[4]["content"]), calls_d[2]["response"],
-            schemas.domain_form_schema(find_params), calls_d[2]["ms"], calls_d[2]["model"], ref("agent_core/schemas.py", "def domain_form_schema("))
-matrix_add(here, "參數表單", d_conv, 6, tail_of(calls_d[2], dm[4]["content"]))
-station(C1_STATIONS, n=7, name="參數表單", actor="AI", short="填表單",
-        when="選的技能在清單裡 → 程式接上那個技能的參數表單；這一輪只能填表單（回覆格式只有 thought 與每個參數的 quote、value）。",
-        calls=[[ref("agent_core/domain_session.py", "def _skill("), "_skill：核對選的技能、接上表單"],
-               [ref("agent_core/domain_session.py", "def _form_turn("), "_form_turn：叫 AI 填、核對每個參數"]],
-        reads=[["skills_system/repo_analysis/find_lines.md", "parameters（keyword、files、path、exclude）"]],
-        out="keyword＝safety_gate_status、files＝robot_tb5.log；程式核對：quote 抄得到原文、value 照參數的種類寫 → 過了 → 第 8 站", ai=v,
-        keys_head="選了技能之後，這一輪的格式只剩表單：每個參數一格，先抄原文（quote）再寫值（value）。程式核對過才照技能的骨架執行，AI 碰不到指令。",
-        keys=keys_of(schemas.domain_form_schema(find_params), calls_d[2]["response"], form_keys("第 8～9 站（同一段對話）", [
-            ("params.keyword.quote|params.keyword.value", "核對：quote 要一字不差在這段對話給過 AI 的字裡（不能自己編），value 要對得上 quote → 當成要搜的字",
-             "第 8 站：search_text 搜這個字", "程式", ref("agent_core/domain_session.py", "def _contract(")),
-            ("params.files.quote|params.files.value", "同上 → 只搜檔名符合的檔", "第 8 站：--include 這個檔名", "程式", ""),
-            ("params.path.value|params.exclude.value", "空的＝沒提到 → 用技能的預設值（整個工作目錄、不排除）", "第 8 站", "程式", "")])))
+v = ai_view(here, d_conv, 4, tail_of(dom_calls[1], dm[2]["content"]), dom_calls[1]["response"], d_schema_c1, dom_calls[1]["ms"], dom_calls[1]["model"],
+            d_schema_src)
+matrix_add(here, "第 2 輪", d_conv, 4, tail_of(dom_calls[1], dm[2]["content"]))
+station(C1_STATIONS, n=7, name="第 2 輪：技能清單 → 選技能", actor="AI", short="選技能", talk="一段對話", conv="C1 交辦",
+        when="選的領域核對過了 → 程式把那幾個領域的技能清單接在對話後面。",
+        calls=[[ref("agent_core/domain_session.py", "def _domains("), "_domains：核對選的領域、接上技能清單"],
+               [ref("agent_core/domain_session.py", "def _skills_text("), "_skills_text：照技能的說明組清單"]],
+        reads=[["skills_system/<領域>/SKILLS.md", "選的領域的標題"],
+               ["skills_system/<領域>/<技能>.md", "有骨架的技能：說明、〈什麼時候用〉、parameters"],
+               ["skills_system/tools/<工具>.md", "工具：技能索引的那一行、〈語法〉的參數寫法"]],
+        out=f"選了 {skill_c1}（工具）→ 程式核對：技能在清單裡 → 第 8 站", ai=v,
+        keys_head="同一種格式；這一輪 state 是 skill，程式只讀 skill 這一格（技能的名稱），參數下一輪才填。",
+        keys=keys_of(d_schema_c1, dom_calls[1]["response"], dkeys("skill", "第 8 站", "第 8～10 站",
+                                                                     extract="第 9 站：結果太長、提煉的【這一步的目的】（這一次提煉了、沒用上）")))
 
 here = "路線一第 8 站"
-comp = steps_c1[0]["composite"]
-station(C1_STATIONS, n=8, name="執行", actor="程式", short="執行",
-        when="表單核對過了 → 程式照技能的骨架執行（AI 不碰指令）。",
-        calls=[[ref("agent_core/domain_session.py", "def _composite("), "_composite：有骨架的技能交給 composite"],
-               [ref("agent_core/composite.py", "def run(self, domain"), "composite.Runner.run：照骨架一個節點一個節點跑（低階執行器 edg）"],
-               [ref("agent_core/domain_session.py", "def _record("), "_record：結果包成一則 [tool result] 接在對話後面"]],
-        reads=[["skills_system/repo_analysis/find_lines.md", "〈骨架〉：節點 hits＝search_text"], ["skills_system/tools/search_text.md", "search_text 的腳本與參數"]],
-        out="執行結果（存檔 #1 原文、#2 照收據算的彙整）接在對話後面 → 第 9 站",
-        prog={"steps": [f"1. 照 find_lines 的骨架：節點 hits ＝ search_text（{traj_c1[0]['command'].replace('EXECUTE: ', '')}）",
-                        f"2. 腳本跑完：{traj_c1[0]['output_head'].splitlines()[0]}",
-                        "3. 原文存成 #1；照收據（腳本回報的筆數）算的彙整存成 #2",
-                        "4. 結果不長，原樣給 AI（太長才交給提煉的 AI 整理，見路線二第 6 站）"],
-              "boxes": [code_box("執行的紀錄", rel(os.path.join(LC, "trajectory.jsonl")),
-                                 [f"#{t['id']} {t['command']}  → {t['status']}" for t in traj_c1] + [""] + traj_c1[0]["output_head"].splitlines()[:6])]})
+v = ai_view(here, d_conv, 6, tail_of(dom_calls[2], dm[4]["content"]), dom_calls[2]["response"], schemas.domain_form_schema(None),
+            dom_calls[2]["ms"], dom_calls[2]["model"], ref("agent_core/schemas.py", "def domain_form_schema("))
+matrix_add(here, "參數表單", d_conv, 6, tail_of(dom_calls[2], dm[4]["content"]))
+station(C1_STATIONS, n=8, name="參數表單（工具）", actor="AI", short="填表單", talk="一段對話", conv="C1 交辦",
+        when="選的是工具（不是有骨架的技能）→ 程式接上那個工具的表單：這一輪只填 args——一行參數，照工具〈語法〉的寫法（有骨架的技能的表單見入口 A 第 6 站）。",
+        calls=[[ref("agent_core/domain_session.py", "def _skill("), "_skill：核對選的技能、接上表單"],
+               [ref("agent_core/domain_session.py", "def _form_turn("), "_form_turn：叫 AI 填、核對"],
+               [ref("agent_core/domain_session.py", "def _args_problem("), "_args_problem：args 照〈語法〉的寫法核對"]],
+        reads=[[f"skills_system/tools/{skill_c1}.md", "〈語法〉：args 的寫法"]],
+        out=f"args＝{steps_c1[0]['args']}（thought 寫了「不需要再查」，args 還是填了）→ 程式核對寫法 → 過了 → 第 9 站", ai=v,
+        keys_head="選了工具之後，這一輪的格式只剩 thought 與 args 兩格。程式核對 args 的寫法過了，才照這一行執行；AI 碰不到工具名稱與腳本路徑。",
+        keys=keys_of(schemas.domain_form_schema(None), dom_calls[2]["response"], form_keys("第 9～10 站（同一段對話）", [
+            ("args", "核對：先拿掉照抄的工具名稱，再照〈語法〉看寫法對不對 → 過了就照這一行執行；沒過交回重填一次，還是沒過回到選技能",
+             "第 9 站：程式照這一行執行工具", "程式", ref("agent_core/domain_session.py", "def _args_problem("))])))
 
 here = "路線一第 9 站"
-v = ai_view(here, d_conv, 8, tail_of(calls_d[3], dm[6]["content"]), calls_d[3]["response"], d_schema, calls_d[3]["ms"], calls_d[3]["model"], d_schema_src)
-matrix_add(here, "第 3 輪", d_conv, 8, tail_of(calls_d[3], dm[6]["content"]))
-station(C1_STATIONS, n=9, name="第 3 輪：執行結果 → 回報", actor="AI", short="回報",
+station(C1_STATIONS, n=9, name="執行", actor="程式", short="執行", conv="C1 交辦",
+        when=f"表單核對過了 → 程式照 args 執行工具（AI 不碰指令）。結果超過門檻（{TOOL_RESULT_TOKEN_THRESHOLD} tokens）先交給提煉；提煉寫出來的不比原文短，就給原文。",
+        calls=[[ref("agent_core/domain_session.py", "def _tool("), "_tool：執行工具"],
+               [ref("agent_core/turn.py", "def _content_for_context("), "_content_for_context：太長才提煉；提煉的不比原文短給原文"],
+               [ref("agent_core/domain_session.py", "def _record("), "_record：結果包成一則 [tool result] 接在對話後面"]],
+        reads=[[f"skills_system/tools/{skill_c1}.md", "腳本與參數"], ["prompts/extract/worker.md、merger.md", "提煉（這一次寫出來的沒用上）"]],
+        out="執行結果（存檔 #1，原文）接在對話後面 → 第 10 站",
+        prog={"steps": [f"1. 照 args 執行：{traj_c1[0]['command'].replace('EXECUTE: ', '')}",
+                        f"2. 腳本跑完：{traj_c1[0]['output_head'].splitlines()[0][:90]}…",
+                        f"3. 原文 {len(out_c1):,} 字，超過門檻 → 交給提煉（新開：{len(cx_calls)} 次，一段＋整合；{rel(cx_dir)}）",
+                        "4. 提煉寫出來的不比原文短 → 對話裡放原文（提煉真的用上的例子：路線二第 7 站）"],
+              "boxes": [code_box("執行的紀錄（存檔 #1 的開頭）", rel(os.path.join(LC, "trajectory.jsonl")),
+                                 [f"#{t['id']} {t['command']}  → {t['status']}" for t in traj_c1] + [""] + out_c1.splitlines()[:8])]})
+
+here = "路線一第 10 站"
+v = ai_view(here, d_conv, 8, tail_of(dom_calls[3], dm[6]["content"]), dom_calls[3]["response"], d_schema_c1, dom_calls[3]["ms"], dom_calls[3]["model"],
+            d_schema_src)
+matrix_add(here, "第 4 輪", d_conv, 8, tail_of(dom_calls[3], dm[6]["content"]))
+station(C1_STATIONS, n=10, name="第 4 輪：執行結果 → 回報", actor="AI", short="回報", talk="一段對話", conv="C1 交辦",
         when="執行結果接在對話後面，再叫 AI 一次：要再用技能、還是回報。",
         calls=[[ref("agent_core/domain_session.py", "def _loop("), "_loop：每一輪叫 AI、照 state 走"]],
         reads=[["prompts/harness/tool_results.md", "〈frame〉〈frame_action〉〈frame_tail〉：結果的外框"],
-               ["prompts/domain/session.md", "〈step_head〉〈result_id〉〈composite_totals〉：結果的標頭"]],
-        out="回報兩項：第 1 項判定「成立」＋出處；第 2 項處理建議 → 第 10 站", ai=v,
-        keys_head="這一輪 state 是 report：程式讀 answers（要回答的每一項一筆）。判定與出處由程式核對（第 10 站），過了才放進回覆（第 11 站）。",
-        keys=keys_of(d_schema, calls_d[3]["response"], dkeys("report", "第 10 站", "—", answer_rows(
-            10, "判定成立、而且這一項過了核對 → 查證成立；不成立、查不到 → 照手冊交辦一次、只問處理建議（【核對手冊】寫查證沒有成立）",
-            "第 10 站 → 查證成立 → 第 11 站回覆【核對手冊】", "第 11 站回覆：第 1 項的回答", "第 11 站回覆：第 1 項的出處與原文",
-            "第 11 站回覆：第 2 項（處理建議）"))))
-
-here = "路線一第 10 站"
-station(C1_STATIONS, n=10, name="核對回報", actor="程式", short="核對回報",
-        when="AI 寫了 state＝report → 程式核對每一項；沒過的交回對話、請它改（這一次全部過了）。",
-        calls=[[ref("agent_core/domain_session.py", "def _report_state("), "_report_state：收到回報"],
-               [ref("agent_core/domain_session.py", "def _problems("), "_problems：讀過的結果＋交辦時給的行"],
-               [ref("agent_core/answers.py", "def answer_problems("), "answer_problems：一項一項核對"],
-               [ref("agent_core/pushed.py", "found = answered and verdict == GUESS_VERDICTS[0]"), "查證成立＝判定成立、而且回答過了核對"]],
-        reads=[["prompts/harness/domain.md、prompts/domain/session.md", "沒過時交回的說明（why_*、answers_fix）"]],
-        out="第 1 項判定「成立」、兩項都過了核對 → 查證成立 → 第 11 站",
-        prog={"steps": ["每一項都要有一筆；要查的那一項要寫判定（成立、不成立、查不到）",
-                        "出處要在讀過的結果裡：#1 是這一次的執行結果；robot_tb5.log:3、5～10 在交辦時給的行（已知）裡",
-                        "回答照原文寫的事件代碼與「欄位＝值」要在引用的那幾行裡",
-                        "處理建議那一項不收「查不到」（附上了已知，就是根據）",
-                        "→ 都過了；第 1 項判定「成立」→ 查證成立（判定成立、而且回答過了核對才算）"],
-              "boxes": [code_box("AI 回報的兩項（核對的對象）", rel(dom_dir) + "/job.json 的 answers",
-                                 [f"{a['item']}. [{a['status']}] {a.get('verdict') or ''} {a['text']}（出處：{'、'.join(a['refs'])}）" for a in ans_c1]
-                                 + ["", "核對的結果（problems）：" + (json.dumps(dom_job["problems"], ensure_ascii=False) if dom_job["problems"] else "沒有沒過的")])]})
+               ["prompts/domain/session.md", "〈step_head〉〈result_id〉：結果的標頭"]],
+        out="回報一項（處理建議）＋出處 → 第 11 站", ai=v,
+        keys_head="這一輪 state 是 report：程式讀 answers（要回答的每一項一筆；這一次只有處理建議一項，沒有判定）。出處與數字由程式核對（第 11 站），過了才放進回覆。",
+        keys=keys_of(d_schema_c1, dom_calls[3]["response"], dkeys("report", "第 11 站", "—", [
+            ("answers[item=1].item|answers[item=1].status", "對到要回答的第 1 項（處理建議）；一定要答：Ollama 只讓它寫 answered", "第 11 站：程式核對", "程式",
+             ref("agent_core/answers.py", "def answer_problems(")),
+            ("answers[item=1].text", "核對：寫的事件代碼、「欄位=值」要在 refs 指到的行裡（至少 8 字）", "第 12 站回覆：處理建議", "人",
+             ref("agent_core/domain_session.py", "def answer_lines(")),
+            ("answers[item=1].refs", "核對：要是讀過的結果（#編號）或交辦時給的行（檔名:行號）→ 回覆附那一行的原文", "第 12 站回覆：出處與原文", "人", "")])))
 
 here = "路線一第 11 站"
+station(C1_STATIONS, n=11, name="核對回報", actor="程式", short="核對回報",
+        when="AI 寫了 state＝report → 程式核對每一項；沒過的交回同一段對話、請它改（這一次全部過了）。",
+        calls=[[ref("agent_core/domain_session.py", "def _report_state("), "_report_state：收到回報"],
+               [ref("agent_core/domain_session.py", "def _problems("), "_problems：讀過的結果＋交辦時給的行"],
+               [ref("agent_core/answers.py", "def answer_problems("), "answer_problems：一項一項核對"]],
+        reads=[["prompts/harness/domain.md、prompts/domain/session.md", "沒過時交回的說明（why_*、answers_fix）"]],
+        out="處理建議過了核對 → 第 12 站",
+        prog={"steps": ["只有一項：處理建議（一定要答；附上的已知就是根據，schema 不給它寫查不到）",
+                        "出處要在讀過的結果裡：#1 是這一次的執行結果；robot_tb5.log:3、5 在交辦時給的行（已知）裡",
+                        "回答照原文寫的事件代碼與「欄位＝值」要在引用的那幾行裡",
+                        "→ 都過了"],
+              "boxes": [code_box("AI 回報的（核對的對象）", rel(dom_dir) + "/job.json 的 answers",
+                                 [f"{a['item']}. [{a['status']}] {a['text']}（出處：{'、'.join(a['refs'])}）" for a in ans_c1]
+                                 + ["", "核對的結果（problems）：" + (json.dumps(dom_job["problems"], ensure_ascii=False) if dom_job["problems"] else "沒有沒過的")])]})
+
+here = "路線一第 12 站"
 
 
-def reply_segs(reply, answers_list, push_known):
-    """回覆：程式排的（標題、已知、原因、核對）與 AI 寫的回答、出處的原文。"""
-    said = [a["text"] for a in answers_list]
-    out = []
-    for ln in lines_of(reply):
-        s = ln.rstrip("\n")
-        hit = next((t for t in said if t and t in s), None)
-        if hit:
-            a, b = s.split(hit, 1)
-            out += [seg(a, "prog", "程式排的（session.answer_lines）"), seg(hit, "ai", "領域 session 的回答（AI 寫的，核對過）"),
-                    seg(b + ln[len(s):], "prog", "程式排的（session.answer_lines）")]
-        elif re.match(r"- [\w./-]+:\d+　", s):
-            out.append(seg(ln, "data", "已知（程式照原文放的，AI 改不掉）"))
-        elif s.startswith("  > ") or s.startswith("   > "):
-            out.append(seg(ln, "data", "出處那一行的原文（程式從檔案讀的）"))
-        else:
-            out.append(seg(ln, "prog", "程式排的（pushed.investigate 的 rows、_pushed_reply）"))
+def reply_segs(reply, answers_list):
+    """回覆：程式排的（標題、已知、原因、核對）與 AI 寫的回答（可以好幾行）、出處的原文。"""
+    spans = []
+    for a in answers_list:
+        t = a.get("text") or ""
+        k = reply.find(t) if t else -1
+        while k >= 0:
+            spans.append((k, k + len(t)))
+            k = reply.find(t, k + len(t))
+    out, pos = [], 0
+
+    def rest(text):
+        for ln in lines_of(text):
+            s = ln.rstrip("\n")
+            if re.match(r"- [\w./-]+:\d+　", s):
+                out.append(seg(ln, "data", "已知（程式照原文放的，AI 改不掉）"))
+            elif s.lstrip().startswith("> "):
+                out.append(seg(ln, "data", "出處那一行的原文（程式從檔案讀的）"))
+            else:
+                out.append(seg(ln, "prog", "程式排的（pushed.investigate 的 rows、_pushed_reply、session.answer_lines）"))
+    for a, b in sorted(spans):
+        if a < pos:
+            continue
+        rest(reply[pos:a])
+        out.append(seg(reply[a:b], "ai", "領域 session 的回答（AI 寫的，核對過）"))
+        pos = b
+    rest(reply[pos:])
     return merge(out)
 
 
-station(C1_STATIONS, n=11, name="組回覆", actor="程式", short="組回覆",
-        when="查證成立 → 程式把整件事排成回覆（AI 不寫回覆的結構）。",
+station(C1_STATIONS, n=12, name="組回覆", actor="程式", short="組回覆",
+        when="交辦的回報過了核對 → 程式把整件事排成回覆（AI 不寫回覆的結構）。",
         calls=[[ref("agent_core/pushed.py", "rows = [f\"【要查的】"), "investigate：一列一列排"],
                [ref("agent_core/pushed.py", "def _pushed_reply("), "_pushed_reply：推來的那一行、已知放最前面"]],
         reads=[],
         out="回覆給值班的人（演練時另外由 Claude 盲判）",
-        prog={"steps": ["1. 推來的那一行、已知：程式照原文放（AI 改不掉、也丟不掉）",
-                        "2. 【原因】：照手冊寫（那一節的說明＋這一次對上的「做」）",
-                        "3. 【核對手冊】：核對時 AI 提出、查證成立的那一句＋查證的經過（#76 甲；之前的程式會把【原因】換成這一句，還寫「手冊對不上」）",
-                        "4. 領域 session 的每一項回答＋出處那一行的原文"],
-              "boxes": [code_box("現在的程式組的回覆", f"{rel(RJ)}/（重放那一次的紀錄重組；AI 回的不變）", jia_c1.split("\n"),
-                                 segs=reply_segs(jia_c1, ans_c1, c1["push"]["known"])),
-                        code_box("那一次的回覆（當時的程式）", f"{rel(RC)}/runs.jsonl 的 reply", reply_c1.split("\n"),
-                                 segs=reply_segs(reply_c1, ans_c1, c1["push"]["known"]))]},
-        notes=["左邊是現在的程式：用那一次的紀錄重放（核對手冊送出去的字跟紀錄一字不差、交辦用那一次的 job），只重組回覆。"])
+        prog={"steps": ["1. 推來的那一行、已知：程式照原文放（含手冊查到的、推來之前改了什麼、選的查；AI 改不掉、也丟不掉）",
+                        "2. 【查過的建議】：第 4 站選了什麼、理由、查到幾行",
+                        "3. 【原因】：照手冊寫（那一節的說明＋這一次對上的「做」）",
+                        "4. 【核對手冊】：第 5 站說對得上",
+                        "5. 交辦的回答（處理建議）＋出處那一行的原文"],
+              "boxes": [code_box("回覆（全文）", f"{rel(RC)}/runs.jsonl 的 reply", c1["reply"].split("\n"), segs=reply_segs(c1["reply"], ans_c1))]})
 
 # ================================================================ 路線二：D2
 d2 = run_of(RD, "_D2_")
@@ -1136,84 +1270,75 @@ LD = os.path.join(RD, "logs", d2["id"])
 FOLDER_D2 = d2["folder"] if os.path.isdir(d2["folder"]) else os.path.join(RD, "cut", "shift_d", "02")
 plans = jobs(LD, "plan")
 (g_dir, g_job, g_calls), = [x for x in plans if x[1]["kind"] == "guess"]
+(bk_dir, bk_job, bk_calls), = [x for x in plans if x[1]["kind"] == "basis_check"]
 (dp_dir, dp_job, dp_calls), = [x for x in plans if x[1]["kind"] == "deeper"]
-(v_dir, v_job, v_calls), (dd_dir, dd_job, dd_calls) = jobs(LD, "domain")
-assert v_job["goal"].startswith("查證這個猜測") and dd_job["goal"].startswith("往下一層")
+(v_dir, v_job, v_calls), = jobs(LD, "domain")
+assert v_job["goal"].startswith("查證這個猜測") and not dp_job["job"], "D2 應該只查證一次、往下一層沒有再交辦"
 ex = jobs(LD, "extract")
-gc, dc = g_calls[0], dp_calls[0]
+gc, bkc, dc = g_calls[0], bk_calls[0], dp_calls[0]
+assert [c["role"] for c in bk_calls] == ["basis_check"], "D2 的判根據應該只問一次（沒有改動的行）"
+book_d2, changed_d2, push_d2 = pushed_known(d2["push"], FOLDER_D2)
+assert book_d2 is None, "D2 應該沒有一節對上"
+assert d2["known"] == push_d2["known"], "推來之前改了什麼重算的跟那一次不一樣"
+assert len(changed_d2) == 3 and "　" in changed_d2[1], "D2 的推來之前改了什麼應該是一節有一筆改動、一節沒有紀錄"
+code_d2 = playbook.event_of(d2["push"]["event"])[0]
 atlas_d2 = gc["user"].split("【資料地圖】", 1)[1].split("\n", 1)[1]
-assert playbook.run(d2["push"], FOLDER_D2, os.path.join(P, "skills_system")) is None, "D2 應該沒有一節對上"
+assert atlas_d2 == datamap.render(SKILLS, FOLDER_D2, push_d2), "資料地圖重算的跟那一次不一樣"
 
 g_conv = Conv("D2 列猜測")
 g_conv.add("system", gc["system"], cut(T(PU, "guess_system", max=V("程式填的上限（config.GUESSES_MAX）", expect=str(GUESSES_MAX))), gc["system"],
                                        "D2 列猜測的 system"))
 g_conv.add("user", gc["user"], cut(T(PU, "guess_user", event=V(L_EVENT, "data", "推來的事件與要查的", expect=d2["push"]["event"]),
                                      ask=V(L_ASK, "data", "推來的事件與要查的", expect=d2["push"]["ask"]),
-                                     known=V("已知", split=known_split(d2["push"]["known"]), expect="\n".join(d2["push"]["known"])),
-                                     facts=V("附上的", split=facts_split, expect=d2["push"]["facts"]),
+                                     known=V("已知", split=known_split(d2["push"]["known"]), expect="\n".join(push_d2["known"])),
+                                     facts=V("附上的", split=facts_split, expect=push_d2["facts"]),
                                      map=T(PU, "guess_map", map=V("地圖", split=atlas_split, expect=atlas_d2))), gc["user"], "D2 列猜測的 user"))
 g1 = g_job["guesses"][0]
+looked = playbook.check(g1["check"], g1["target"], push_d2, FOLDER_D2, f"【程式查證】猜測 1（{g1['check']} {g1['target']}）", GUESS_CHECK_LINES,
+                        skip={h for h, _ in answers.given_lines(push_d2["known"])})
+looked_d2 = looked["lines"]
 
 vm = v_job["messages"]
 v_conv = Conv("D2 查證")
 v_conv.add("system", v_job["system"], cut(domain_system_spec(), v_job["system"], "D2 查證的 system"))
-looked_d2 = vm[0]["content"].split("【程式查證】", 1)[1].split("\n\n", 1)[0]
-known_d2 = "\n".join(d2["push"]["known"]) + "\n【程式查證】" + looked_d2
-q_d2 = question_spec(d2, known_d2, d2["push"]["facts"], tail=[
-    "\n\n", T(PU, "guess", n=V("第幾個猜測", expect="1"), guess=V("第 3 站 AI 寫的 guesses 第 1 筆的 guess", "ai", expect=g1["guess"]),
-              expect=V("第 3 站 AI 寫的 guesses 第 1 筆的 expect", "ai", expect=g1["expect"])),
+q_d2 = question_spec(d2, "\n".join(push_d2["known"] + looked_d2), push_d2["facts"], tail=[
+    "\n\n", T(PU, "guess", n=V("第幾個猜測", expect="1"), guess=V("第 4 站 AI 寫的 guesses 第 1 筆的 guess", "ai", expect=g1["guess"]),
+              expect=V("第 4 站 AI 寫的 guesses 第 1 筆的 expect", "ai", expect=g1["expect"])),
     "\n\n", T(PU, "guess_map", map=V("地圖", split=atlas_split, expect=atlas_d2))])
-v_conv.add("user", vm[0]["content"], cut(first_spec(T(PU, "guess_goal", guess=V("第 3 站 AI 寫的 guesses 第 1 筆的 guess", "ai")),
-                                                    S("1. ", T(PU, "item_guess", ask=V(L_ASK, "data", "推來的事件與要查的"), guess=V("第 3 站 AI 寫的 guesses 第 1 筆的 guess", "ai")),
+v_conv.add("user", vm[0]["content"], cut(first_spec(T(PU, "guess_goal", guess=V("第 4 站 AI 寫的 guesses 第 1 筆的 guess", "ai")),
+                                                    S("1. ", T(PU, "item_guess", ask=V(L_ASK, "data", "推來的事件與要查的"), guess=V("第 4 站 AI 寫的 guesses 第 1 筆的 guess", "ai")),
                                                       "\n2. ", T(PU, "item_advice")), q_d2), vm[0]["content"], "D2 查證的工作單"))
-for i in range(1, len(vm)):
-    m = vm[i]
-    if m["role"] == "assistant":
-        v_conv.add("assistant", m["content"], assistant(m["content"]))
-    elif m["content"].startswith("【技能清單】"):
-        v_conv.add("user", m["content"], cut(skills_spec(), m["content"], "D2 查證的技能清單"))
-    elif m["content"].startswith("【參數表單】"):
-        v_conv.add("user", m["content"], cut(form_spec(), m["content"], "D2 查證的參數表單"))
-    else:
-        v_conv.add("user", m["content"], cut(tool_result_spec("ai", L_RESULT, "data", "執行結果"), m["content"], f"D2 查證的第 {i + 1} 則"))
+conv_rest(v_conv, vm, "D2 查證")
+
+# 判根據（新開一次）：用現在的程式重算給看的行（推來之後的、系統的說明），跟那一次一字不差才拆
+bk_rows = [tuple(x.split("　", 1)) for x in bk_job["lines"]]
+told_d2 = pushed.meanings(push_d2)
+late_d2, same_d2 = pushed.after_push(SKILLS, FOLDER_D2, push_d2, [h for h, _ in bk_rows])
+assert (sorted(late_d2), sorted(same_d2)) == (bk_job["late"], bk_job["same"]), "推來之後的行重算的跟那一次不一樣"
+bk_lines = pushed._basis_lines(bk_rows, late_d2, told_d2)
+plain_d2 = [h for h, _ in bk_rows if h not in late_d2]
+bk_schema = schemas.basis_check_schema(BASIS_KINDS, plain_d2)
+bk_conv = Conv("D2 判根據")
+bk_conv.add("system", bkc["system"], cut(T(PU, "basis_check_system", written=V(L_WORDS, expect=BASIS_KINDS[0]), fits=V(L_WORDS, expect=BASIS_KINDS[4])),
+                                         bkc["system"], "D2 判根據的 system"))
+bk_conv.add("user", bkc["user"], cut(T(PU, "basis_check_user", event=V(L_EVENT, "data", "推來的事件與要查的", expect=d2["push"]["event"]),
+                                       ask=V(L_ASK, "data", "推來的事件與要查的", expect=d2["push"]["ask"]),
+                                       cause=V("第 4 站 AI 寫的 guesses 第 1 筆的 guess（說是原因的）", "ai", expect=g1["guess"]),
+                                       lines=V("引用的行", split=basis_split, expect=bk_lines)), bkc["user"], "D2 判根據的 user"))
 
 dp_conv = Conv("D2 往下一層：選下一站")
 dp_conv.add("system", dc["system"], cut(T(PU, "deeper_system"), dc["system"], "D2 往下一層的 system"))
-v_ans1 = next(a for a in v_job["answers"] if a["item"] == 1)
 dp_conv.add("user", dc["user"], cut(T(PU, "deeper_user", event=V(L_EVENT, "data", "推來的事件與要查的", expect=d2["push"]["event"]),
                                       ask=V(L_ASK, "data", "推來的事件與要查的", expect=d2["push"]["ask"]),
-                                      known=V("已知", split=known_split(d2["push"]["known"]), expect="\n".join(d2["push"]["known"])),
-                                      guess=V("第 3 站 AI 寫的 guesses 第 1 筆的 guess（查證成立的猜測）", "ai", expect=g1["guess"]),
-                                      answer=V("第 5 站 AI 寫的 answers 第 1 項的 text（查證的回答）", "ai"),
-                                      cited=V("第 5 站 AI 寫的 answers 第 1 項的 refs 指到的行（程式從出處讀的原文）", "data", "推來的已知"),
+                                      known=V("已知", split=known_split(d2["push"]["known"]), expect="\n".join(push_d2["known"])),
+                                      guess=V("第 4 站 AI 寫的 guesses 第 1 筆的 guess（查證成立的猜測）", "ai", expect=g1["guess"]),
+                                      answer=V("第 6 站 AI 寫的 answers 第 1 項的 text（查證的回答）", "ai"),
+                                      cited=V("第 6 站 AI 寫的 answers 的 refs 指到的行（每一項；程式從出處讀的原文）", "data", "查證引用的行"),
                                       stops=V("下一站", split=stops_split)), dc["user"], "D2 往下一層的 user"))
-
-ddm = dd_job["messages"]
-dd_conv = Conv("D2 往下一層：再交辦")
-dd_conv.add("system", dd_job["system"], cut(domain_system_spec(), dd_job["system"], "D2 再交辦的 system"))
-stop1 = next(s for s in dp_job["stops"] if s["id"] == dp_job["pick"])
-stop_block = ddm[0]["content"].split("\n【往下一層】", 1)[1].split("\n\n", 1)[0]
-known_dd = "\n".join(d2["push"]["known"]) + "\n【往下一層】" + stop_block
-q_dd = question_spec(d2, known_dd, d2["push"]["facts"], tail=[
-    "\n\n", T(PU, "deeper", guess=V("第 3 站 AI 寫的 guesses 第 1 筆的 guess（查證成立的猜測）", "ai"), answer=V("第 5 站 AI 寫的 answers 第 1 項的 text（查證的回答）", "ai"),
-              where=T(PU, "deeper_stop", say=V("第 8 站 AI 寫的 pick 選的那一站（datamap.stops 的說法）", "prog", "往下一層的下一站"))),
-    "\n\n", T(PU, "guess_map", map=V("地圖", split=atlas_split, expect=atlas_d2))])
-dd_conv.add("user", ddm[0]["content"], cut(first_spec(T(PU, "deeper_goal", guess=V("第 3 站 AI 寫的 guesses 第 1 筆的 guess（查證成立的猜測）", "ai")),
-                                                     S("1. ", T(PU, "item_deeper", ask=V(L_ASK, "data", "推來的事件與要查的"),
-                                                                guess=V("第 3 站 AI 寫的 guesses 第 1 筆的 guess（查證成立的猜測）", "ai")), "\n2. ", T(PU, "item_advice")), q_dd),
-                                           ddm[0]["content"], "D2 再交辦的工作單"))
-for i in range(1, len(ddm)):
-    m = ddm[i]
-    if m["role"] == "assistant":
-        dd_conv.add("assistant", m["content"], assistant(m["content"]))
-    elif m["content"].startswith("【技能清單】"):
-        dd_conv.add("user", m["content"], cut(skills_spec(), m["content"], "D2 再交辦的技能清單"))
-    elif m["content"].startswith("【參數表單】"):
-        dd_conv.add("user", m["content"], cut(form_spec(), m["content"], f"D2 再交辦的第 {i + 1} 則"))
-    elif m["content"].startswith("[tool result]"):
-        dd_conv.add("user", m["content"], cut(tool_result_spec("ai", L_RESULT, "data", "執行結果"), m["content"], f"D2 再交辦的第 {i + 1} 則"))
-    else:
-        dd_conv.add("user", m["content"], line_cut(m["content"], "prog", "程式交回（核對沒過的說明）", "程式交回的說明"))
+cited_d2 = dc["user"].split("引用的行：\n", 1)[1].split("\n\n", 1)[0].split("\n")
+stops_d2 = dc["user"].split("【下一站】", 1)[1].split("\n", 1)[1].split("\n")
+guess_change = next((k for k, g in enumerate(g_job["guesses"], 1) if g["target"] in changed_d2[1] or any(
+    w in g["guess"] for w in re.findall(r"[\w.]+_[\w.]+", changed_d2[1]))), None)      # 列的猜測裡，講的是推來之前那一筆改動的是第幾個
 
 D2_STATIONS = []
 here = "路線二第 1 站"
@@ -1228,161 +1353,186 @@ station(D2_STATIONS, n=1, name="推來", actor="系統", short="推來",
                                                           ensure_ascii=False)]),
                                      code_box("推來的內容（push）", f"{rel(RD)}/runs.jsonl 的 push",
                                               [f"event：{d2['push']['event']}", f"ask：{d2['push']['ask']}", f"known（{len(d2['push']['known'])} 行）："]
-                                              + [f"  {x}" for x in d2["push"]["known"]] + [f"facts（{len(d2['push']['facts'].splitlines())} 行）：全文在第 3 站"])]})
+                                              + [f"  {x}" for x in d2["push"]["known"]] + [f"facts（{len(d2['push']['facts'].splitlines())} 行）：全文在第 4 站"])]})
 here = "路線二第 2 站"
 titles = [[k + 1, ln] for k, ln in enumerate(read("skills_system/handbooks/rmf_dispatch.md").split("\n")) if ln.startswith("## ") or ln.startswith("- 適用：")]
 station(D2_STATIONS, n=2, name="翻手冊：沒有一節對上", actor="程式", short="翻手冊",
         when="一樣先翻手冊。",
         calls=[[ref("agent_core/playbook.py", "def run("), "run：SCH_TRAFFIC_HOLD 不在任何一節的「適用」→ 回 None"]],
         reads=[["skills_system/handbooks/rmf_dispatch.md", "每一節的「適用」"]],
-        out="手冊沒有對上 → 不核對手冊，改由 AI 列猜測 → 第 3 站",
-        prog={"steps": ["手冊 8 節的「適用」都沒有 SCH_TRAFFIC_HOLD → 沒有查法、沒有原因", "→ 只留猜測打開：先畫地圖、請 AI 列猜測（下一站）"],
+        out="手冊沒有對上 → 沒有查法、沒有原因 → 第 3 站（之後由 AI 列猜測）",
+        prog={"steps": ["手冊每一節的「適用」都沒有 SCH_TRAFFIC_HOLD → 沒有查法、沒有原因", "→ 只留猜測打開：先查推來之前改了什麼（下一站），再請 AI 列猜測"],
               "boxes": [code_box("手冊每一節的「適用」", "skills_system/handbooks/rmf_dispatch.md", [x[1] for x in titles], [x[0] for x in titles])]})
 
 here = "路線二第 3 站"
+gov_d2 = governing_of(changed_d2)
+mp_d2 = [x for name in gov_d2 for x in map_lines(name, code_d2, 90)]
+station(D2_STATIONS, n=3, name="推來之前改了什麼", actor="程式", short="改了什麼",
+        when="跟路線一第 3 站一樣：照資料地圖的「影響」找管這種事件的節，程式先查推來那一刻之前改了什麼，放進已知（列猜測、查證、往下一層都看得到）。",
+        calls=[[ref("agent_core/pushed.py", "changed = datamap.changes("), "investigate：changed = datamap.changes(…)"],
+               [ref("agent_core/datamap.py", "def changes("), "changes：管這種事件的節，推來那一刻之前每一節的最後幾筆紀錄與設定頁的值"]],
+        reads=[[MAP_FILE, "每一節的「影響」與「資料」"], [rel(FOLDER_D2), "推來那一刻之前的紀錄"]],
+        out=f"已知多了【推來之前改了什麼】：{changed_d2[1].split('　')[0]} 有人改了參數（{trunc_(changed_d2[1].split('changes=', 1)[-1], 40)}）→ 第 4 站",
+        prog={"steps": [f"1. 推來那一行的代碼 {code_d2} → 地圖裡「影響」寫著它的節：〈{'〉〈'.join(gov_d2)}〉",
+                        f"2. 每一節照「資料」找推來那一刻之前的紀錄，取最後 {CHANGES_LINES} 筆；設定頁那種沒有時間的，取現在的值",
+                        "3. 〈系統參數〉：09:06:20 有一筆改動（推來之前 5 分鐘）；〈自動調度的設定〉：推來之前沒有紀錄",
+                        "4. 附上的紀錄裡同一行拿掉（不重複）"],
+              "boxes": [code_box(f"地圖裡「影響」寫著 {code_d2} 的節（節錄）", f"{MAP_FILE}（依據不列；影響只列幾種）",
+                                 [x[1] for x in mp_d2], [x[0] for x in mp_d2]),
+                        code_box("程式查到、加進已知的", "datamap.changes 的輸出", changed_d2)]})
+
+here = "路線二第 4 站"
 v = ai_view(here, g_conv, 2, "", gc["response"], schemas.guesses_schema(GUESSES_MAX, playbook.CHECKS, playbook.NO_CHECK), gc["ms"], gc["model"],
             ref("agent_core/schemas.py", "def guesses_schema("))
 matrix_add(here, "列猜測", g_conv, 2, "")
-station(D2_STATIONS, n=3, name="畫地圖、列猜測", actor="AI", short="列猜測",
-        when="手冊沒對上（或對上了但沒查到原因），而且只留猜測打開 → 程式先畫地圖（同路線一第 4 站），再開一個乾淨的 session 請 AI 列最多 3 個猜測。",
-        calls=[[ref("agent_core/pushed.py", "listing = self._guesses("), "investigate → _guesses"],
+station(D2_STATIONS, n=4, name="畫地圖、列猜測", actor="AI", short="列猜測", talk="新開一次",
+        when=f"手冊沒對上（或對上了但沒查到原因），而且只留猜測打開 → 程式先畫資料地圖，再新開一次請 AI 列最多 {GUESSES_MAX} 個猜測（已知裡有第 3 站的改動）。",
+        calls=[[ref("agent_core/pushed.py", "atlas = datamap.render("), "datamap.render：照地圖畫給 AI 看的那一份"],
+               [ref("agent_core/pushed.py", "listing = self._guesses("), "investigate → _guesses"],
                [ref("agent_core/pushed.py", "def _guesses("), "_guesses：組 system 與 user、叫 AI 一次"]],
-        reads=[["prompts/harness/pushed.md", "〈guess_system〉〈guess_user〉〈guess_map〉"], ["skills_system/maps/rmf_dispatch.md", "資料地圖（datamap.render）"]],
-        out="3 個猜測（猜什麼、應該看得到什麼、要程式先查的字與種類）→ 一個一個查證，第 4 站", ai=v, saved=rel(g_dir),
+        reads=[["prompts/harness/pushed.md", "〈guess_system〉〈guess_user〉〈guess_map〉"], [MAP_FILE, "資料地圖（datamap.render）"]],
+        out=f"{len(g_job['guesses'])} 個猜測（猜什麼、應該看得到什麼、要程式先查的字與種類）→ 一個一個查證，第 5 站", ai=v, saved=rel(g_dir),
         keys_head="只有一格 guesses：最多 3 個猜測，每一個 4 格。程式照順序一個一個查證；target 寫的字常常是從資料地圖抄的（這一次是〈事件〉那一節列的代碼）。",
         keys=keys_of(schemas.guesses_schema(GUESSES_MAX, playbook.CHECKS, playbook.NO_CHECK), gc["response"], [
-            ("guesses", "照順序一個一個查證，有一個查證成立就停", "第 4、5 站：從第 1 筆開始", "程式", ref("agent_core/pushed.py", "for n, g in enumerate(guesses, 1):")),
-            ("guesses[1].guess", "猜測 1（原文照抄）", "第 5 站工作單：子目標、要回答的第 1 項、「猜測 1：…」；第 8、9 站：往下一層問的就是這一句", "AI",
-             ref("agent_core/pushed.py", 'items = [_p("item_guess"')),
-            ("guesses[1].expect", "原文照抄；猜測都沒查證成立時，也寫進回覆給值班的人", "第 5 站工作單：「如果是真的，應該看得到：…」；回覆【請值班的人確認】", "AI",
+            ("guesses", "照順序一個一個查證，有一個查證成立、判根據也算就停", "第 5 站：從第 1 筆開始", "程式", ref("agent_core/pushed.py", "for n, g in enumerate(guesses, 1):")),
+            ("guesses[1].guess", "猜測 1（原文照抄）", "第 6 站工作單：子目標、要回答的第 1 項、「猜測 1：…」；第 8 站：判根據的「說是原因的」；第 10 站：往下一層問的就是這一句",
+             "AI", ref("agent_core/pushed.py", 'items = [_p("item_guess"')),
+            ("guesses[1].expect", "原文照抄；猜測都沒查證成立時，也寫進回覆給值班的人", "第 6 站工作單：「如果是真的，應該看得到：…」；回覆【請值班的人確認】", "AI",
              ref("agent_core/pushed.py", "【請值班的人確認】")),
-            ("guesses[1].target|guesses[1].check", f"程式照 check 的種類查 target：事件 → 紀錄資料夾裡推來之前這個代碼的最後幾筆（這一次查到 {len(looked_d2.splitlines()) - 1} 筆）",
-             "第 4 站 → 第 5 站工作單已知的【程式查證】", "程式", ref("agent_core/playbook.py", "def check(")),
-            ("guesses[2].guess|guesses[3].guess", "猜測 1 查證成立就停 → 這一次沒用到（不成立才照順序查下一個）", "—", "—", "")]))
-
-here = "路線二第 4 站"
-station(D2_STATIONS, n=4, name="程式先查猜測 1", actor="程式", short="先查",
-        when="一個猜測一個查證，照順序；查證成立就停。",
-        calls=[[ref("agent_core/pushed.py", "looked = playbook.check("), "playbook.check(猜測寫的種類, 字, …)"]],
-        reads=[[rel(FOLDER_D2), "推來那一刻之前的紀錄"]],
-        out="查到的行加進這一次交辦的已知（可以直接引用）→ 第 5 站",
-        prog={"steps": [f"猜測 1 寫的是「{g1['check']} {g1['target']}」→ 程式找推來那一刻之前、這種事件的最後幾筆"],
-              "boxes": [code_box("程式先查到的（加進已知）", "playbook.check 的輸出（第 5 站工作單裡的【程式查證】）", ("【程式查證】" + looked_d2).split("\n"))]})
+            ("guesses[1].target|guesses[1].check", f"程式照 check 的種類查 target：事件 → 紀錄資料夾裡推來之前這個代碼的最後幾筆（這一次查到 {looked['found']} 筆）",
+             "第 5 站 → 第 6 站工作單已知的【程式查證】", "程式", ref("agent_core/playbook.py", "def check(")),
+            ("guesses[2].guess|guesses[3].guess", "猜測 1 算成立就停 → 這一次沒用到（不成立才照順序查下一個）"
+             + (f"；猜測 {guess_change} 講的就是第 3 站的那一筆改動" if guess_change else ""), "—", "—", "")]))
 
 here = "路線二第 5 站"
-vcalls = v_calls
-v = ai_view(here, v_conv, len(vm), tail_of(vcalls[-1], vm[-2]["content"]), vcalls[-1]["response"], d_schema, sum(c["ms"] for c in vcalls),
-            vcalls[-1]["model"], d_schema_src,
-            note=f"這一段對話一共叫了 AI {len(vcalls)} 次（選領域、選技能、填表單、回報），跟路線一第 5～9 站同一種；這裡一次列出整段，最後一次的回覆在右邊")
-matrix_add(here, "查證（最後一輪）", v_conv, len(vm), tail_of(vcalls[-1], vm[-2]["content"]))
-station(D2_STATIONS, n=5, name="查證猜測 1（領域 session）", actor="AI", short="查證",
-        when="跟路線一第 5～10 站同一條路：工作單 → 選領域 → 選技能 → 填表單 → 執行 → 回報 → 核對。",
-        calls=[[ref("agent_core/pushed.py", "job, answered = self._delegate(session, base(known)"), "_delegate → DomainSession.start"]],
-        reads=[["prompts/domain/session.md、prompts/harness/pushed.md", "同路線一第 5～9 站"]],
-        out="第 1 項判定「成立」、過了核對 → 查證成立 → 往下一層（第 7 站；執行結果太長時先提煉，見第 6 站）", ai=v, saved=rel(v_dir),
-        keys_head="右邊是最後一輪（state 是 report）的每一格；前面幾輪（選領域、選技能、填表單）的格子跟路線一第 5～7 站一樣。"
-                  "這裡的 refs 很要緊：程式從它指到的行照地圖找往下一層的下一站。",
-        keys=keys_of(d_schema, vcalls[-1]["response"], dkeys("report", "第 7 站", "—", answer_rows(
-            7, "判定成立、而且這一項過了核對 → 查證成立、不再查下一個猜測；不成立、查不到 → 查證下一個猜測；都沒成立 → 回覆【請值班的人確認】",
-            "查證成立 → 第 7 站往下一層；回覆【查過的猜測】寫判定", "第 8 站 AI 收到的「查證的回答」；第 10 站回覆",
-            "第 7 站：程式讀 refs 指到的行，照地圖找下一站（datamap.stops）；第 8 站「引用的行」；第 10 站回覆", "第 10 站回覆：處理建議"))),
-        notes=["執行結果太長（grep 的原文 2 萬多字）時，程式先交給提煉的 AI 整理（第 6 站），這一則收到的是整理過的重點"])
+station(D2_STATIONS, n=5, name="程式先查猜測 1", actor="程式", short="先查",
+        when="一個猜測一個查證，照順序；查證成立、判根據也算就停。",
+        calls=[[ref("agent_core/pushed.py", "looked = playbook.check("), "playbook.check(猜測寫的種類, 字, …)"]],
+        reads=[[rel(FOLDER_D2), "推來那一刻之前的紀錄"]],
+        out="查到的行加進這一次交辦的已知（可以直接引用）→ 第 6 站",
+        prog={"steps": [f"猜測 1 寫的是「{g1['check']} {g1['target']}」→ 程式找推來那一刻之前、這種事件的最後幾筆（最多 {GUESS_CHECK_LINES} 筆）"],
+              "boxes": [code_box("程式先查到的（加進已知）", "playbook.check 的輸出（第 6 站工作單裡的【程式查證】）", looked_d2)]})
 
 here = "路線二第 6 站"
+v = ai_view(here, v_conv, len(vm), tail_of(v_calls[-1], vm[-2]["content"]), v_calls[-1]["response"], d_schema, sum(c["ms"] for c in v_calls),
+            v_calls[-1]["model"], d_schema_src,
+            note=f"這一段對話一共叫了 AI {len(v_calls)} 次（選領域、選技能、填表單、回報），跟路線一第 6～10 站同一種；這裡一次列出整段，最後一次的回覆在右邊")
+matrix_add(here, "查證（最後一輪）", v_conv, len(vm), tail_of(v_calls[-1], vm[-2]["content"]))
+station(D2_STATIONS, n=6, name="查證猜測 1（領域 session）", actor="AI", short="查證", talk="一段對話", conv="D2 查證",
+        when="跟路線一第 6～11 站同一條路：工作單 → 選領域 → 選技能 → 填表單 → 執行 → 回報 → 核對；這一次要回答兩項：要查的（是不是因為猜測 1，要寫判定）與處理建議。",
+        calls=[[ref("agent_core/pushed.py", "job, answered = self._delegate(session, base(known)"), "_delegate → DomainSession.start"]],
+        reads=[["prompts/domain/session.md、prompts/harness/pushed.md", "同路線一第 6～10 站；多了〈guess〉〈guess_goal〉〈item_guess〉"]],
+        out="第 1 項判定「成立」、過了核對 → 判根據（第 8 站；執行結果太長時先提煉，見第 7 站）", ai=v, saved=rel(v_dir),
+        keys_head="右邊是最後一輪（state 是 report）的每一格；前面幾輪（選領域、選技能、填表單）的格子跟路線一第 6～8 站一樣。"
+                  "這裡的 refs 很要緊：判根據只看第 1 項引用的行，往下一層從每一項引用的行照地圖找下一站。",
+        keys=keys_of(d_schema, v_calls[-1]["response"], dkeys("report", "第 8 站", "—", answer_rows(
+            "同一站：程式核對（沒過交回同一段對話）",
+            "判定成立、而且這一項過了核對 → 再判根據；不成立、查不到 → 查證下一個猜測；都沒成立 → 回覆【請值班的人確認】",
+            "第 8 站：判根據；回覆【查過的猜測】寫判定", "第 10 站 AI 收到的「查證的回答」；第 11 站回覆",
+            "第 8 站：判根據只看第 1 項引用的行；第 9 站：程式從每一項引用的行照地圖找下一站；第 11 站回覆", "第 11 站回覆：處理建議"))),
+        notes=[f"執行結果太長（{v_job['steps'][0]['skill']} 的原文 {ex[0][1]['sources'][0]['chars']:,} 字）時，程式先交給提煉的 AI 整理（第 7 站），這一則收到的是整理過的重點",
+               f"第 2 項（處理建議）引用了第 3 站的那一筆改動（{next(a for a in v_job['answers'] if a['item'] == 2)['refs'][0]}）"])
+
+here = "路線二第 7 站"
 x_dir, x_job, x_calls = ex[0]
 w0, syn = x_calls[0], x_calls[-1]
 x_conv = Conv("D2 提煉：第 1 段")
 x_conv.add("system", w0["system"], line_cut(w0["system"], "tpl", "prompts/extract/worker.md"))
 x_conv.add("user", w0["user"], line_cut(w0["user"], "data", "那一段原文（技能跑出來的，程式切段、附行號）", "執行結果"))
-s_conv = Conv("D2 提煉：整合")
-s_conv.add("system", syn["system"], line_cut(syn["system"], "tpl", "prompts/extract/merger.md"))
-s_conv.add("user", syn["user"], line_cut(syn["user"], "ai", "每一段提煉的 AI 回的重點（程式排好）", "AI 前面寫的"))
 vx = ai_view(here, x_conv, 2, "", w0["response"], schemas.EXTRACT_WORKER_SCHEMA, w0["ms"], x_job["model"], ref("agent_core/schemas.py", "EXTRACT_WORKER_SCHEMA ="),
-             note=f"原文 {x_job['sources'][0]['chars']} 字切成 {len(x_job['chunks'])} 段，一段叫一次提煉的 AI（這是第 1 段），再整合一次；"
+             note=f"原文 {x_job['sources'][0]['chars']:,} 字切成 {len(x_job['chunks'])} 段，一段叫一次提煉的 AI（這是第 1 段），再整合一次；"
                   "全文頁只列這一段的前 40 行", cap=40)
 matrix_add(here, "提煉（第 1 段）", x_conv, 2, "")
-station(D2_STATIONS, n=6, name="結果太長：提煉", actor="AI", short="提煉",
-        when="技能的原文超過門檻 → 程式切段，每一段交給乾淨的 session，照這一件要查的整理重點（每一條附原文的行號）；再整合一次。",
+station(D2_STATIONS, n=7, name="結果太長：提煉", actor="AI", short="提煉", talk="新開（每段一次）",
+        when="技能的原文超過門檻 → 程式切段，每一段新開一次，照這一件要查的整理重點（每一條附原文的行號）；再新開一次整合。",
         calls=[[ref("agent_core/turn.py", "def _content_for_context("), "_content_for_context：太長才提煉"],
                [ref("agent_core/extract.py", "def _worker("), "Extraction：切段、每段叫一次（_worker）、再整合"]],
         reads=[["prompts/extract/worker.md、prompts/extract/merger.md、prompts/extract/inputs.md", "提煉的規則與每一則的寫法"]],
-        out="整理過的重點（附原文行號與存檔編號）放進執行結果 → 領域 session 照它回報", ai=vx, saved=rel(x_dir),
-        keys_head="每一段的 AI 只摘事實、附行號；事實由程式核對、程式列。整合的 AI 只寫回答與沒看到的地方（下一張）。兩種都是乾淨的一次。",
+        out="整理過的重點（附原文行號與存檔編號）放進執行結果 → 第 6 站的領域 session 照它回報", ai=vx, saved=rel(x_dir),
+        keys_head="每一段的 AI 只摘事實、附行號；事實由程式核對、程式列。整合的 AI 只寫回答與沒看到的地方（下一張）。兩種都是新開一次。",
         keys=keys_of(schemas.EXTRACT_WORKER_SCHEMA, w0["response"], [
             ("relevant", "這一段有沒有跟要查的有關；寫 false 又沒有事實 → 整合時這一段只寫一句「沒有相關的」", "同一站：整合", "程式",
              ref("agent_core/extract.py", '"relevant": bool(data.get("relevant"))')),
             ("facts", "每一條核對：數字與名稱要在 lines 寫的那幾行（含上下層）裡，對不上的拿掉；留下的由程式列進結果，行號換成 檔名:行號",
-             "第 5 站：領域 session 收到的執行結果「相關事實」", "AI", ref("agent_core/extract.py", "facts, dropped = self._ground_all(")),
-            ("errors", "同 facts（錯誤訊息）", "第 5 站：執行結果「錯誤／異常」", "AI", ""),
+             "第 6 站：領域 session 收到的執行結果「相關事實」", "AI", ref("agent_core/extract.py", "facts, dropped = self._ground_all(")),
+            ("errors", "同 facts（錯誤訊息）", "第 6 站：執行結果「錯誤／異常」", "AI", ""),
             ("summary", "一句話：給整合的 AI 看（每一段一句）", "同一站：整合", "AI", ref("agent_core/extract.py", '_x("merge_chunk_summary"'))]),
         keys_more={"title": "整合（同一站最後一次叫 AI）", "src": ref("agent_core/schemas.py", "TOOL_SUMMARY_MERGE_SCHEMA ="), "ms": syn["ms"],
                    "rows": keys_of(schemas.TOOL_SUMMARY_MERGE_SCHEMA, syn["response"], [
-                       ("answer", "核對：回答的字要在原文裡（找不到的字標出來）", "第 5 站：執行結果「回答：…」", "AI", ref("agent_core/extract.py", "def _check(")),
-                       ("not_covered", "原文沒有、或沒讀到的部分", "第 5 站：執行結果「未涵蓋：…」", "AI", ref("agent_core/tool_summary.py", 'lines.append(f"未涵蓋：')),
-                       ("suggested_questions", "最多 3 個", "第 5 站：執行結果「使用者接下來可能還想知道」", "AI", ""),
-                       ("related_records", "只留檢索清單裡真的有的編號", "第 5 站：執行結果（這一次是空的）", "AI", ""),
-                       ("index_hint", "一句話：這一份存檔是什麼 → 記進工具使用的檢索清單（之後找這一份用）", "檢索清單（tools_use_index.md）", "—", ref("agent_core/tool_summary.py", "self._append_tool_use_index(result_id"))])},
+                       ("answer", "核對：回答的字要在原文裡（找不到的字標出來）", "第 6 站：執行結果「回答：…」", "AI", ref("agent_core/extract.py", "def _check(")),
+                       ("not_covered", "原文沒有、或沒讀到的部分", "第 6 站：執行結果「未涵蓋：…」", "AI", ref("agent_core/tool_summary.py", 'lines.append(f"未涵蓋：')),
+                       ("suggested_questions", "最多 3 個", "第 6 站：執行結果「使用者接下來可能還想知道」", "AI", ""),
+                       ("related_records", "只留檢索清單裡真的有的編號", "第 6 站：執行結果（這一次是空的）", "AI", ""),
+                       ("index_hint", "一句話：這一份存檔是什麼 → 記進工具使用的檢索清單（之後找這一份用）", "檢索清單（tools_use_index.md）", "—",
+                        ref("agent_core/tool_summary.py", "self._append_tool_use_index(result_id"))])},
         notes=[f"這一件一共提煉了 {len(ex)} 次（{sum(len(x[2]) for x in ex)} 次叫 AI），都在 {rel(os.path.join(LD, 'extract_jobs'))}"])
 
-here = "路線二第 7 站"
-station(D2_STATIONS, n=7, name="往下一層：程式列下一站", actor="程式", short="列下一站",
-        when="查證成立、有地圖、不是核對手冊的那一個 → 問一次「這是原因，還是只是經過」（一件事最多一次）。",
-        calls=[[ref("agent_core/pushed.py", "deep, djob = (self._deeper("), "investigate → _deeper"],
-               [ref("agent_core/datamap.py", "def stops("), "datamap.stops：從回答引用的行提到的對象，照地圖的關係列下一站"]],
-        reads=[["skills_system/maps/rmf_dispatch.md", "每一節的「關係」「影響」（誰管哪些事件）"], [rel(FOLDER_D2), "每一站先查的行"]],
-        out="下一站 N1：系統參數（推來那一刻之前的最後 1 筆紀錄）→ 第 8 站",
-        prog={"steps": ["1. 回答引用的行：SCH_TRAFFIC_HOLD（rosout.log:589）", "2. 地圖：「系統參數」那一節的「影響」管這種事件 → 那一節的事件，推來之前的最後一筆",
-                        "3. 只列查得到新行的站"],
-              "boxes": [code_box("程式列的下一站（每一站下面是程式先查到的行）", rel(dp_dir) + "/calls.jsonl 的 user〈下一站〉",
-                                 dc["user"].split("【下一站】", 1)[1].split("\n", 1)[1].split("\n"))]})
-
 here = "路線二第 8 站"
+v = ai_view(here, bk_conv, 2, "", bkc["response"], bk_schema, bkc["ms"], bkc["model"], ref("agent_core/schemas.py", "def basis_check_schema("))
+matrix_add(here, "判根據", bk_conv, 2, "")
+station(D2_STATIONS, n=8, name="判根據", actor="AI", short="判根據", talk="新開一次",
+        when="查證說成立、回答也過了核對 → 再判一次根據：新開一次，只給查證第 1 項引用的那幾行（程式從紀錄取的原文；推來的那一行不給）；"
+             "猜測只讓它知道在講什麼，查證怎麼說的不給。引用的行裡有第 3 站的改動時，那幾筆先一筆一筆單獨問（這一次沒有）。",
+        calls=[[ref("agent_core/pushed.py", 'tried[-1]["basis"] = self._basis_check('), "investigate：查證成立 → _basis_check"],
+               [ref("agent_core/pushed.py", "def _basis_check("), "_basis_check：分出推來之後的行、改動的行，組 system 與 user、叫 AI"],
+               [ref("agent_core/pushed.py", "def after_push("), "after_push：照紀錄的秒數分出推來之後才記的行（同一次處理記的不算）"],
+               [ref("agent_core/pushed.py", "def _basis_lines("), "_basis_lines：給看的行＋每一種代碼第一次出現時附系統的說明"]],
+        reads=[["prompts/harness/pushed.md", "〈basis_check_system〉〈basis_check_user〉〈basis_line〉〈basis_late〉〈basis_doc〉"]],
+        out=f"「{bk_job['basis']}」（{bk_job['line']}）→ 算成立 → 往下一層（第 9 站）", ai=v, saved=rel(bk_dir),
+        keys_head="AI 只能回 3 格：先寫靠的是哪一行、怎麼想，最後才寫是哪一種。line 只能是推來之前的那幾行；標【推來之後】的選不到（原因一定先發生）。",
+        keys=keys_of(bk_schema, bkc["response"], [
+            ("line", "要是給看的、推來之前的那幾行之一（【推來之後】的選不到）", "第 9 站：算成立才往下一層", "程式",
+             ref("agent_core/pushed.py", 'written = main.get("basis") == BASIS_KINDS[0]')),
+            ("reason", "存檔；不算時寫進回覆【查過的猜測】那一行（「不算成立」的理由）", "plan_jobs 的 job.json（存檔）", "—",
+             ref("agent_core/pushed.py", "why = (f\"引用的行沒有一行寫著它")),
+            ("basis", f"「{BASIS_KINDS[0]}」→ 算成立 → 往下一層；「{BASIS_KINDS[4]}」→ 不算，當成這個猜測沒成立、查證下一個猜測",
+             "第 9 站：程式照它決定往不往下", "程式", ref("agent_core/pushed.py", "if earlier or written:"))]),
+        notes=[f"{'、'.join(sorted(same_d2))} 比推來的那一行晚幾毫秒，可是同一次處理記的（排程先記停車、再記計畫發布），算推來的那一刻，照樣可以選；"
+               f"{'、'.join(sorted(late_d2))} 是推來之後才記的"])
+
+here = "路線二第 9 站"
+station(D2_STATIONS, n=9, name="往下一層：程式列下一站", actor="程式", short="列下一站",
+        when="判根據也算了、有地圖、不是核對手冊的那一個 → 問一次「這是原因，還是只是經過」（一件事最多一次）。程式先照地圖列下一站。",
+        calls=[[ref("agent_core/pushed.py", "deep, djob = (self._deeper("), "investigate → _deeper"],
+               [ref("agent_core/datamap.py", "def stops("), "datamap.stops：從回答引用的行提到的對象，照地圖的關係、影響列下一站"]],
+        reads=[[MAP_FILE, "每一節的「關係」「影響」"], [rel(FOLDER_D2), "每一站先查的行"]],
+        out="這一次沒有下一站 → 第 10 站（管這種事件的節，推來之前的改動已經在已知裡，沒有新的行）",
+        prog={"steps": ["1. 查證的回答每一項引用的行：" + "、".join(x.split("　")[0] for x in cited_d2),
+                        "2. 照地圖：行裡提到的對象（「關係」：robot_id → 車…）、管這種事件的節（「影響」）→ 每一個候選先查推來之前的行",
+                        "3. 只列查得到新行的站：〈系統參數〉的改動第 3 站已經放進已知、〈自動調度的設定〉推來之前沒有紀錄 → 這一次一站都沒有"],
+              "boxes": [code_box("回答引用的行（程式從這裡出發）", rel(dp_dir) + "/calls.jsonl 的 user「引用的行」", cited_d2),
+                        code_box("程式列的下一站", rel(dp_dir) + "/calls.jsonl 的 user【下一站】", stops_d2)]})
+
+here = "路線二第 10 站"
 v = ai_view(here, dp_conv, 2, "", dc["response"], schemas.pick_schema([s["id"] for s in dp_job["stops"]]), dc["ms"], dc["model"],
             ref("agent_core/schemas.py", "def pick_schema("))
 matrix_add(here, "往下一層", dp_conv, 2, "")
-station(D2_STATIONS, n=8, name="往下一層：AI 選", actor="AI", short="選下一站",
-        when="乾淨的 session，只問一件：查證成立的那一句是原因、還是經過；是經過就選一個下一站（或自己找）。",
+station(D2_STATIONS, n=10, name="往下一層：AI 選", actor="AI", short="選下一站", talk="新開一次",
+        when="新開一次，只問一件：查證成立的那一句是原因、還是經過；是經過就選一個下一站（或自己找）。這一次沒有下一站，只能寫 answer 或 own。",
         calls=[[ref("agent_core/pushed.py", "def _deeper("), "_deeper：組 system 與 user、叫 AI 一次"]],
         reads=[["prompts/harness/pushed.md", "〈deeper_system〉〈deeper_user〉"]],
-        out=f"選了 {dp_job['pick']} → 那一站的行加進已知、再交辦一次（第 9 站）", ai=v, saved=rel(dp_dir),
-        keys_head="pick 能寫的值是程式這一次列的下一站編號（N1…）加上 answer、own——下一站是程式照地圖算的，AI 只選。",
+        out=f"寫 {dp_job['pick']}（這就是原因）→ 不再交辦 → 第 11 站", ai=v, saved=rel(dp_dir),
+        keys_head="pick 能寫的值是程式這一次列的下一站編號（N1…）加上 answer、own——下一站是程式照地圖算的，AI 只選。這一次沒有下一站。",
         keys=keys_of(schemas.pick_schema([s["id"] for s in dp_job["stops"]]), dc["response"], [
-            ("pick", "下一站的編號 → 那一站程式先查到的行加進已知，再交辦一次問「是什麼讓它發生的」；answer → 這就是原因，不再交辦；own → 不給下一站、交辦時請它自己找",
-             "第 9 站工作單：已知多了【往下一層】那幾行、問題多一段「往下一層」", "AI", ref("agent_core/pushed.py", 'stop = next((s for s in stops if s["id"] == pick), None)')),
-            ("reason", "寫進回覆【往下一層】那一行的括號裡", "第 10 站回覆【往下一層】", "人", ref("agent_core/pushed.py", 'why = f"（{reason or'))]))
+            ("pick", "下一站的編號 → 那一站程式先查到的行加進已知，再交辦一次問「是什麼讓它發生的」（判定成立、判根據也算才用）；answer → 這就是原因，不再交辦；"
+                     "own → 不給下一站、交辦時請它自己找", "第 11 站：回覆照查證成立的回答（沒有往下一層的回答）", "程式",
+             ref("agent_core/pushed.py", 'stop = next((s for s in stops if s["id"] == pick), None)')),
+            ("reason", "寫進回覆【往下一層】那一行的括號裡", "第 11 站回覆【往下一層】", "人", ref("agent_core/pushed.py", 'why = f"（{reason or'))]),
+        notes=["理由提到了第 3 站的那一筆改動，可是寫的是「這就是原因」：原因停在機制（到疊代上限），改動只出現在已知與理由裡——設計筆記第 98 條記的限制"])
 
-here = "路線二第 9 站"
-ddc = dd_calls
-v = ai_view(here, dd_conv, len(ddm), tail_of(ddc[-1], ddm[-2]["content"]), ddc[-1]["response"], d_schema, sum(c["ms"] for c in ddc),
-            ddc[-1]["model"], d_schema_src,
-            note=f"這一段對話叫了 AI {len(ddc)} 次、用了 {len(dd_job['steps'])} 個技能；全文頁只列工作單與最後的回報，中間每一輪見下一張表"
-                 "（同一種對話路線一第 5～9 站一字一字列過）", brief=True)
-matrix_add(here, "再交辦（最後一輪）", dd_conv, len(ddm), tail_of(ddc[-1], ddm[-2]["content"]))
-station(D2_STATIONS, n=9, name="再交辦一次（領域 session）", actor="AI", short="再查",
-        when="選了下一站 → 那一站的行加進已知、問「是什麼讓它發生的」，再交辦一次；判定成立、過了核對才用它。",
-        calls=[[ref("agent_core/pushed.py", "djob, answered = self._delegate("), "_deeper → _delegate"]],
-        reads=[["prompts/harness/pushed.md", "〈deeper〉〈deeper_stop〉〈deeper_goal〉〈item_deeper〉"]],
-        out="判定「成立」、過了核對：09:06:20 有人把 scheduler.max_delay_threshold_iter 改成 6 → 第 10 站", ai=v, saved=rel(dd_dir),
-        keys_head=f"最後一輪（state 是 report）的每一格；前面 {len(ddc) - 1} 輪的格子跟路線一第 5～7 站一樣（一輪一列見後面的表）。",
-        keys=keys_of(d_schema, ddc[-1]["response"], dkeys("report", "第 10 站", "—", answer_rows(
-            10, "判定成立、而且這一項過了核對 → 回覆多放往下一層的回答；不成立、查不到 → 回覆只用第 5 站查證成立的回答",
-            "第 10 站回覆【往下一層的回答】", "第 10 站回覆【往下一層的回答】第 1 項",
-            "第 10 站回覆：第 1 項的出處與原文", "第 10 站回覆【往下一層的回答】第 2 項（處理建議）"))),
-        notes=["步驟：" + "；".join(f"{k}. {s['skill']}（{s.get('head') or s.get('status')}）" for k, s in enumerate(dd_job["steps"], 1))])
-
-here = "路線二第 10 站"
-station(D2_STATIONS, n=10, name="組回覆", actor="程式", short="組回覆",
-        when="同路線一第 11 站；多了【查過的猜測】【往下一層】與往下一層的回答。",
+here = "路線二第 11 站"
+station(D2_STATIONS, n=11, name="組回覆", actor="程式", short="組回覆",
+        when="同路線一第 12 站；多了【查過的猜測】【往下一層】。",
         calls=[[ref("agent_core/pushed.py", "def _pushed_reply("), "_pushed_reply"]], reads=[],
         out="回覆給值班的人",
         prog={"steps": [], "boxes": [code_box("回覆（全文）", f"{rel(RD)}/runs.jsonl 的 reply", d2["reply"].split("\n"),
-                                              segs=reply_segs(d2["reply"], v_job["answers"] + dd_job["answers"], d2["push"]["known"]))]})
+                                              segs=reply_segs(d2["reply"], v_job["answers"]))]})
 
 # ================================================================ 入口 A：你在對話裡問
 qa = jl(os.path.join(RA, "runs.jsonl"))[0]
 LA = os.path.join(RA, "logs", qa["id"])
 mc = jl(os.path.join(LA, "model_calls.jsonl"))
-(a_dir, a_job, a_calls), = jobs(LA, "domain")
+(a_dir, a_job, _), = jobs(LA, "domain")
 assert len(mc) == 8 and mc[0]["messages"][0]["role"] == "system"
 main_sys = mc[0]["messages"][0]["content"]
 agent_md = prompt_src("AGENT.md").strip()
@@ -1457,7 +1607,7 @@ station(A_STATIONS, n=1, name="你問", actor="人", short="你問",
 here = "入口 A 第 2 站"
 v = ai_view(here, m_conv, 2, tail0, mc[0]["response"], mc[0]["format"], mc[0]["ms"], mc[0]["model"], ref("agent_core/schemas.py", "def agent_reply_schema("))
 matrix_add(here, "主 session 第 1 次", m_conv, 2, tail0)
-station(A_STATIONS, n=2, name="主 session：交辦", actor="AI", short="主 session",
+station(A_STATIONS, n=2, name="主 session：交辦", actor="AI", short="主 session", talk="一段對話", conv="A 主 session",
         when="主 session 的 system（AGENT.md＋規則＋長期記憶＋交辦的說明＋技能索引）＋你的話＋目前狀態。",
         calls=[[ref("agent_core/prompt.py", "def get_system_prompt("), "get_system_prompt：一塊一塊組 system"],
                [ref("agent_core/conversation.py", "def _chat_once("), "_chat_once：叫 AI（format＝agent_reply_schema）"]],
@@ -1489,8 +1639,8 @@ station(A_STATIONS, n=3, name="程式核對交辦", actor="程式", short="核�
 
 A_CHECK = ref("agent_core/answers.py", "def answer_problems(")
 A_KEYS = {
-    4: ("同路線一第 5 站：這一輪 state 是 domains，程式只讀 domains。", dkeys("domains", "第 5 站", "第 5～10 站")),
-    5: ("同路線一第 6 站：這一輪 state 是 skill，程式只讀 skill（domains 這一次也寫了，程式不看）。", dkeys("skill", "第 6 站", "第 6～10 站")),
+    4: ("同路線一第 6 站：這一輪 state 是 domains，程式只讀 domains。", dkeys("domains", "第 5 站", "第 5～10 站")),
+    5: ("同路線一第 7 站：這一輪 state 是 skill，程式只讀 skill（domains 這一次也寫了，程式不看）。", dkeys("skill", "第 6 站", "第 6～10 站")),
     6: ("表單：doc_lookup 有兩個參數。doc 的 value 寫了原文沒有的檔名 → 程式不執行，交回只重填 doc。", form_keys("第 7～10 站（同一段對話）", [
         ("params.doc.quote|params.doc.value", "核對：value 的每一段要是 quote 抄的原文裡的名稱（不能自己補檔名）→ 這一次寫了原文沒有的"
                                                "「scheduler_specification.md」→ 沒過：不執行", "第 7 站：程式交回的說明，這一輪只重填 doc", "AI",
@@ -1528,11 +1678,11 @@ for n, name, short, ci, upto, out in a_specs:
     v = ai_view(here, a_conv, upto, a_tail(call), call["response"], schema, call["ms"], call["model"],
                 ref("agent_core/schemas.py", "def domain_form_schema(") if "params" in json.dumps(schema) else d_schema_src)
     matrix_add(here, short, a_conv, upto, a_tail(call))
-    station(A_STATIONS, n=n, name=name, actor="AI", short=short,
+    station(A_STATIONS, n=n, name=name, actor="AI", short=short, talk="一段對話", conv="A 領域 session",
             when={4: "主 session 的交辦核對過 → 程式開領域 session，第一則是工作單（子目標、要回答的項目＝你的原話、你的原始問題）。",
-                  5: "同路線一第 6 站。", 6: "同路線一第 7 站。",
+                  5: "同路線一第 7 站。", 6: "選的是有骨架的技能 → 程式接上那個技能的參數表單：每個參數先抄原文（quote）再寫值（value）（工具的表單只填一行 args，見路線一第 8 站）。",
                   7: "程式核對表單：doc 的 value 每一段都要是 quote 抄的原文裡的名稱（不能自己編檔名）→ 沒過：不執行，交回只重填 doc。",
-                  9: "執行結果接在對話後面（同路線一第 9 站）。",
+                  9: "執行結果接在對話後面（同路線一第 10 站）。",
                   10: "程式核對回報：第 1 項的出處只寫了整份 #2 → 交回：要寫到 #2 的哪一行（使用者會看到那一行的原文）。"}[n],
             calls={4: [[ref("agent_core/orchestrator.py", "def run_task("), "run_task → DomainSession.start"]],
                    5: [[ref("agent_core/domain_session.py", "def _domains("), "_domains"]],
@@ -1551,7 +1701,7 @@ for n, name, short, ci, upto, out in a_specs:
     if n == 7:
         here = "入口 A 第 8 站"
         t_a = jl(os.path.join(LA, "trajectory.jsonl"))
-        station(A_STATIONS, n=8, name="執行", actor="程式", short="執行",
+        station(A_STATIONS, n=8, name="執行", actor="程式", short="執行", conv="A 領域 session",
                 when="表單過了 → 程式照 doc_lookup 的骨架執行：先照原文找到那一份文件，再在裡面搜名稱。",
                 calls=[[ref("agent_core/composite.py", "def run(self, domain"), "composite.Runner.run"]],
                 reads=[["skills_system/repo_analysis/doc_lookup.md", "〈骨架〉"]],
@@ -1564,7 +1714,7 @@ for n, name, short, ci, upto, out in a_specs:
 here = "入口 A 第 11 站"
 v = ai_view(here, m_conv, 4, tail7, mc[7]["response"], mc[7]["format"], mc[7]["ms"], mc[7]["model"], ref("agent_core/schemas.py", "def agent_reply_schema("))
 matrix_add(here, "主 session 第 2 次", m_conv, 4, tail7)
-station(A_STATIONS, n=11, name="報告交回主 session → 回答", actor="AI", short="主 session 回答",
+station(A_STATIONS, n=11, name="報告交回主 session → 回答", actor="AI", short="主 session 回答", talk="一段對話", conv="A 主 session",
         when="領域 session 做完 → 程式把它的回報與每一步寫成一份報告，接在主 session 的對話後面（主 session 只看到報告，看不到領域 session 裡面的對話）。",
         calls=[[ref("agent_core/orchestrator.py", "def _task_finish("), "_task_finish：寫報告"],
                [ref("agent_core/conversation.py", "def _chat_once("), "_chat_once：format 多了 answers"]],
@@ -1593,20 +1743,20 @@ station(A_STATIONS, n=12, name="核對回答、排好給你", actor="程式", sh
 # ================================================================ 文件（不是程式）在哪一站被讀
 DOCS = [
     ["evals/incidents/triggers.json", "觸發表：哪些事件要推、要查的那一句", "路線一、二第 1 站（演練；真的系統是調度系統）"],
-    ["evals/incidents/events.json", "事件目錄：每一種事件的意思（摘自調度系統）", "第 1 站 → 附上的「事件的意思」"],
-    ["skills_system/handbooks/rmf_dispatch.md", "排查手冊：一類事件一節（適用、查法表、建議表）", "第 2 站 playbook.run"],
-    ["skills_system/maps/rmf_dispatch.md", "資料地圖：一種東西一節（是什麼、查法、欄位、關係、影響）", "路線一第 4 站、路線二第 3 站 datamap.render；路線二第 7 站 datamap.stops"],
-    ["prompts/harness/pushed.md", "推來的事件：每一次叫 AI 的字（核對手冊、列猜測、往下一層、工作單的問題與項目）", "路線一第 3、5 站；路線二第 3、5、8、9 站"],
+    ["evals/incidents/events.json", "事件目錄：每一種事件的意思（摘自調度系統）", "第 1 站 → 附上的「事件的意思」；路線二第 8 站判根據附在行下面"],
+    ["skills_system/handbooks/rmf_dispatch.md", "排查手冊：一類事件一節（適用、查法表、建議表）", "第 2 站 playbook.run；路線一第 4 站選建議（〈建議表〉的「查（固定）」）"],
+    ["skills_system/maps/rmf_dispatch.md", "資料地圖：一種東西一節（是什麼、查法、欄位、關係、影響）", "路線一、二第 3 站 datamap.changes（「影響」）；路線二第 4 站 datamap.render；路線二第 9 站 datamap.stops"],
+    ["prompts/harness/pushed.md", "推來的事件：每一次叫 AI 的字（選建議、核對手冊、列猜測、判根據、往下一層、工作單的問題與項目）", "路線一第 4、5、6 站；路線二第 4、6、8、10 站"],
     ["prompts/domain/session.md", "領域 session 看到的字：system、工作單、技能清單、表單、結果的標頭、交回的說明", "每一段領域 session 的每一輪"],
     ["prompts/harness/tool_results.md", "執行結果的外框", "每一則執行結果、交辦的報告"],
     ["prompts/harness/state_tail.md", "目前狀態（接在送出的最後一則後面）", "領域 session、主 session 的每一次"],
     ["prompts/Memory.md", "長期記憶", "領域 session 與主 session 的 system"],
     ["skills_system/<領域>/SKILLS.md", "領域的標題與說明（不包含什麼）", "領域 session 的 system、主 session 的〈交辦〉"],
-    ["skills_system/repo_analysis/<技能>.md", "有骨架的技能：說明、什麼時候用、參數、骨架", "技能清單、參數表單、執行"],
+    ["skills_system/<領域>/<技能>.md", "有骨架的技能：說明、什麼時候用、參數、骨架", "技能清單、參數表單、執行"],
     ["skills_system/tools/<工具>.md、skills_system/SKILLS.md", "工具的說明與參數寫法、技能索引", "技能清單、主 session 的 system"],
     ["prompts/AGENT.md、prompts/context_modes/harness.md、prompts/harness/system_prompt.md", "主 session 的角色、規則、回覆格式", "入口 A 第 2、11 站"],
     ["prompts/harness/domain.md", "交辦的報告、依報告回答的說明、交回的說明", "入口 A 第 3、11、12 站；回報的核對"],
-    ["prompts/extract/worker.md、merger.md、inputs.md", "提煉：每一段怎麼整理、怎麼整合", "路線二第 6 站"],
+    ["prompts/extract/worker.md、merger.md、inputs.md", "提煉：每一段怎麼整理、怎麼整合", "路線二第 7 站（路線一第 9 站也提煉了，寫出來的不比原文短，沒用上）"],
 ]
 for d in DOCS:
     for p in re.split(r"、", d[0]):
@@ -1614,13 +1764,17 @@ for d in DOCS:
         if "<" not in p:
             assert os.path.exists(os.path.join(P, p)), p
 
+n_ex = sum(len(x[2]) for x in ex)
+assert c1["model_calls"] == len(pk_calls) + len(bc_calls) + len(dom_calls) + len(cx_calls), "C1 叫 AI 的次數對不上"
+assert d2["model_calls"] == len(g_calls) + len(v_calls) + n_ex + len(bk_calls) + len(dp_calls), "D2 叫 AI 的次數對不上"
 WALKS = [
     {"key": "C1", "title": "路線一：手冊查到原因", "case": "C1：tb5 沒有回應授權",
-     "sub": f"演練 f3、gemma4:31b 第 1 次：{c1['wall_seconds']} 秒、叫 AI {c1['model_calls']} 次（核對手冊 1、領域 session 4）",
+     "sub": f"演練 f9 的回歸組、gemma4:26b 第 1 次：{c1['wall_seconds']} 秒、叫 AI {c1['model_calls']} 次（選建議 {len(pk_calls)}、核對手冊 {len(bc_calls)}、"
+            f"交辦的對話 {len(dom_calls)}、提煉 {len(cx_calls)}——提煉寫出來的不比原文短，沒用上）",
      "run": rel(RC), "stations": C1_STATIONS},
     {"key": "D2", "title": "路線二：手冊沒查到原因", "case": "D2：排程把 tb2、tb3 停住",
-     "sub": f"演練 f3、gemma4:31b 第 2 次：{d2['wall_seconds']} 秒、叫 AI {d2['model_calls']} 次（列猜測 1、領域 session {len(v_calls) + len(dd_calls)}、"
-            f"往下一層 1、提煉 {sum(len(x[2]) for x in ex)}）",
+     "sub": f"演練 f8e、gemma4:31b 第 1 次：{d2['wall_seconds']} 秒、叫 AI {d2['model_calls']} 次（列猜測 {len(g_calls)}、查證的對話 {len(v_calls)}、"
+            f"提煉 {n_ex}、判根據 {len(bk_calls)}、往下一層 {len(dp_calls)}）",
      "run": rel(RD), "stations": D2_STATIONS},
     {"key": "A", "title": "入口 A：你在對話裡問", "case": "doc_sched_iter：scheduler.max_delay_threshold_iter 是什麼的上限",
      "sub": f"用現在的程式重跑（capture.py）、gemma4:26b：{qa['wall_seconds']} 秒、叫 AI {len(mc)} 次（主 session 2、領域 session {len(mc) - 2}）",
@@ -1636,7 +1790,11 @@ REF_RX = re.compile(r"(路線一|路線二|入口 A ?)?第 ([0-9]+)(?:([～、])
 FROM_LABEL = [   # 全文裡一段的標籤（開頭）→ 從哪裡來：照站名找的那一站，或一種；「第 N 站 AI 寫的…」照數字
     (("推來的那一行", "要查的那一句", "推來的已知", "附上的", "事件的意思", "對象的其他紀錄"), "推來"),
     (("你問的原話",), "你問"),
-    (("手冊照〈查法表〉", "手冊寫的原因", "手冊建議的做法"), "翻手冊"),
+    (("手冊照〈查法表〉", "手冊寫的原因", "手冊建議的做法", "還沒查的建議"), "翻手冊"),
+    (("推來之前改了什麼",), "改了什麼"),
+    (("選的查",), "選建議"),
+    (("系統的說明",), "推來"),
+    (("查證第 1 項引用的行",), "查證"),
     (("程式照 AI 寫的 check",), "先查"),
     (("下一站（datamap.stops",), "程式列下一站"),
     (("往下一層 AI 寫的 pick",), "AI 選"),
@@ -1644,11 +1802,11 @@ FROM_LABEL = [   # 全文裡一段的標籤（開頭）→ 從哪裡來：照站
     (("那一段原文", "程式交回", "交辦的報告"), "上一站"),
     (("AI 上一輪寫的", "上一輪的動作", "AI 回的（"), "上一輪"),
     (("資料地圖",), "地圖"),
-    (("領域清單", "技能索引", "有骨架的技能", "工具（", "參數（", "長期記憶", "領域的名稱"), "文件"),
+    (("領域清單", "技能索引", "有骨架的技能", "工具（", "工具的 args", "參數（", "長期記憶", "領域的名稱"), "文件"),
     (("程式填的", "程式接的字", "第幾個猜測"), "程式"),
 ]
 DOC_TAGS = (("prompts/Memory.md", "長期記憶"), ("長期記憶", "長期記憶"), ("skills_system/handbooks", "手冊"), ("skills_system/maps", "地圖檔"),
-            ("skills_system/tools", "工具說明"), ("工具（", "工具說明"), ("skills_system/SKILLS.md", "技能索引"), ("技能索引", "技能索引"),
+            ("skills_system/tools", "工具說明"), ("工具（", "工具說明"), ("工具的 args", "工具說明"), ("skills_system/SKILLS.md", "技能索引"), ("技能索引", "技能索引"),
             ("領域清單", "領域清單"), ("領域的名稱", "領域清單"), ("skills_system/", "技能說明"), ("有骨架的技能", "技能說明"), ("參數（", "技能說明"),
             ("evals/incidents/triggers.json", "觸發表"), ("evals/incidents/events.json", "事件目錄"))
 KIND_HEAD = {"地圖": "資料地圖（程式照地圖檔＋那一刻的快照畫的）", "文件": "文件",
@@ -1723,7 +1881,8 @@ def origin(w, st, label, dsts):
         raise SystemExit(f"{WALK_NAME[w['key']]}第 {st['n']} 站：不知道「{label}」從哪裡來（deck_data.py 的 FROM_LABEL 補一條）")
     wk, n = w["key"], st["n"]
     tests = {"推來": lambda s: s == "推來", "你問": lambda s: s == "你問", "翻手冊": lambda s: s.startswith("翻手冊"),
-             "先查": lambda s: "先查" in s, "程式列下一站": lambda s: "程式列下一站" in s, "AI 選": lambda s: "AI 選" in s}
+             "先查": lambda s: "先查" in s, "程式列下一站": lambda s: "程式列下一站" in s, "AI 選": lambda s: "AI 選" in s,
+             "改了什麼": lambda s: s.startswith("推來之前改了什麼"), "選建議": lambda s: s == "選建議", "查證": lambda s: s.startswith("查證")}
     if kind in tests:
         got = by_name(wk, tests[kind])
     elif kind == "執行":          # 前面最近的「執行」；沒有（整段領域 session 是一站）→ 照「接到哪裡」說執行結果交給這一站的
@@ -1833,16 +1992,11 @@ def connect():
                                                   g["to"][1:] if len(g["to"]) > 1 else []))
 
 
-def trunc_(s, n):
-    return s if len(s) <= n else s[:n] + "…"
-
-
 connect()
 map_text = read("skills_system/maps/rmf_dispatch.md")
 
 # ================================================================ 資料地圖（知識拓樸）一章：地圖檔、程式怎麼讀、在哪幾站進到 AI 的上下文
-MAP_FILE = "skills_system/maps/rmf_dispatch.md"
-map_nodes = [n for _, ns in datamap.load(os.path.join(P, "skills_system"))[0] for n in ns]
+map_nodes = [n for _, ns in datamap.load(SKILLS)[0] for n in ns]
 change_at = map_text.index("\n# 變更與設定")
 
 
@@ -1864,13 +2018,11 @@ item_tb2 = next(x for x in snap["items"] if x["robot_id"] == "tb2")
 robot_tb2 = next(x for x in snap["robots"] if x["robot_id"] == "tb2")
 station_15 = next(x for x in snap["stations"] if x["station_id"] == item_tb2["station"])
 assert os.path.exists(os.path.join(FOLDER_D2, "robot_tb2.log"))
-cited_d2 = dc["user"].split("引用的行：\n", 1)[1].split("\n\n", 1)[0].split("\n")
-mentions_d2 = datamap._mentions(cited_d2[0], map_nodes)
 ev_node = next(n for n in map_nodes if n["name"] == "事件")
 ev_line = next(x for x in map_section("事件", atlas_d2) if x.startswith("- 種類："))
 assert all(g["target"] in ev_line for g in g_job["guesses"][:2] if g["check"] == "事件"), "列猜測的 target 不在地圖〈事件〉列的代碼裡"
-governing = [(name, map_section(name, atlas_d2)) for name, v in mentions_d2 if not v]
-stop_lines = dc["user"].split("【下一站】", 1)[1].split("\n", 1)[1].split("\n")
+assert sorted(n["name"] for n in map_nodes if code_d2 in n["affects"]) == sorted(gov_d2), "「影響」寫著推來那一種事件的節，跟推來之前改了什麼寫的不一樣"
+v_ans2 = next(a for a in v_job["answers"] if a["item"] == 2)
 MAPCH = {
     "file": MAP_FILE, "version": re.search(r"^version:\s*(\S+)", map_text, re.M).group(1), "chars": len(map_text),
     "groups": [[g, [[n["name"], map_where(n), "、".join(f"{f} → {t}" for f, t in n["relations"]), len(n["affects"])]
@@ -1879,36 +2031,31 @@ MAPCH = {
     "labels": [["是什麼", "一兩句", "照原文", "—"],
                ["查法", "問系統的哪一種查詢（api_query …）", "照原文", "—"],
                ["資料", "程式查的地方：快照的哪一份清單、事件、指定代碼的事件、log 裡含某些字的行、{車} 的 log", "換成「資料在哪」：這一次的檔名、筆數",
-                "render 數這一次有幾筆；stops 照它找下一站的資料"],
+                "render 數這一次有幾筆；changes、stops 照它找推來之前的紀錄"],
                ["欄位", "要解釋的欄位與意思", "照原文（這一次沒有資料時不給）", "—"],
                ["種類", "哪幾個欄位是「種類」", "後面附上這一次資料裡實際的值與筆數", "render 從這一次的資料算"],
                ["關係", "欄位 → 另一節：這個欄位的值，是另一節的哪一個", "照原文", "stops：回答引用的行裡這個欄位的值 → 那一節的對象 → 下一站"],
-               ["影響", "這一節管哪幾種事件的行為", "只列推來的事件裡歸它管的（寫它一共管幾種）", "stops：引用的行是這幾種事件 → 這一節推來之前的紀錄列成下一站"],
+               ["影響", "這一節管哪幾種事件的行為", "只列推來的事件裡歸它管的（寫它一共管幾種）",
+                "changes：推來的是這幾種事件 → 先查這一節推來之前改了什麼、放進已知；stops：引用的行是這幾種 → 列成下一站（已知裡有的不列）"],
                ["依據", "設計文件的出處", "不給（給人看的）", "—"]],
     "raw_item": [x[1] for x in block(MAP_FILE, "## 工作項")], "ai_item": map_section("工作項", atlas_d2),
-    "raw_param": [x[1] for x in block(MAP_FILE, "## 系統參數")], "ai_param": map_section("系統參數", atlas_d2),
     "items": [{k: x[k] for k in ("item_id", "station", "robot_id", "stage")} for x in snap["items"]],
-    "push_line": d2["push"]["event"],
+    "push_line": d2["push"]["event"], "push_code": code_d2,
     "demo": {"item": {k: item_tb2[k] for k in ("item_id", "station", "robot_id", "stage", "held")},
              "robot": {k: robot_tb2[k] for k in ("robot_id", "state", "activity", "waiting", "item_id", "target_station")},
              "station": {k: station_15[k] for k in ("station_id", "object_type", "occupants", "granted", "queue")},
              "own_log": "robot_tb2.log", "snapshot": rel(os.path.join(FOLDER_D2, "resources.json"))},
     "events_kinds": ev_line, "guesses": [[g["guess"], g["target"], g["check"]] for g in g_job["guesses"]],
-    "looked": ("【程式查證】" + looked_d2).split("\n"),
-    "cited": cited_d2, "mentions": mentions_d2, "event_relations": ["、".join(f"{f} → {t}" for f, t in ev_node["relations"])],
-    "cited_fields": sorted(playbook.event_of(cited_d2[0].partition("　")[2])[1]),
-    "governing": governing, "stops": stop_lines, "pick": dp_job["pick"], "reason": dp_job["reason"],
-    "found": next(a for a in dd_job["answers"] if a["item"] == 1)["text"],
-    "where": [["路線一第 3 站 核對手冊", "—", "不給地圖", 0],
-              ["路線一第 5～9 站 查證（領域 session）", "datamap.render", "工作單最後的【資料地圖】（之後每一輪整段再送）", len(atlas_c1)],
-              ["路線二第 3 站 列猜測", "datamap.render", "user 最後的【資料地圖】", len(atlas_d2)],
-              ["路線二第 5 站 查證（領域 session）", "datamap.render", "工作單最後的【資料地圖】", len(atlas_d2)],
-              ["路線二第 7～8 站 往下一層", "datamap.stops", "第 8 站的【下一站】（程式照關係、影響算好的，每一站附先查到的行）", len("\n".join(stop_lines))],
-              ["路線二第 9 站 再交辦（領域 session）", "datamap.render", "工作單最後的【資料地圖】", len(atlas_d2)],
-              ["入口 A（你問）", "—", "不用地圖（這一題不經過推來的事件那一條路）", 0]],
+    "looked": looked_d2, "event_relations": ["、".join(f"{f} → {t}" for f, t in ev_node["relations"])],
+    "governing": [[name, [x[1] for x in map_lines(name, code_d2, 80)]] for name in gov_d2], "changes": changed_d2,
+    "change_guess": guess_change, "change_answer": [v_ans2["text"], v_ans2["refs"]],
+    "pick": dp_job["pick"], "reason": dp_job["reason"],
+    "where": [["路線一、二第 3 站 推來之前改了什麼", "datamap.changes", "已知裡的【推來之前改了什麼】（之後每一站的已知都有）", len("\n".join(changed_d2))],
+              ["路線二第 4 站 列猜測", "datamap.render", "user 最後的【資料地圖】", len(atlas_d2)],
+              ["路線二第 6 站 查證（領域 session）", "datamap.render", "工作單最後的【資料地圖】（之後每一輪整段再送）", len(atlas_d2)],
+              ["路線二第 9～10 站 往下一層", "datamap.stops", "第 10 站的【下一站】（這一次沒有）", len("\n".join(stops_d2))]],
     "code": {"render": ref("agent_core/datamap.py", "def render("), "stops": ref("agent_core/datamap.py", "def stops("),
-             "mentions": ref("agent_core/datamap.py", "def _mentions("), "parse": ref("agent_core/datamap.py", "def parse("),
-             "call_render": ref("agent_core/pushed.py", "atlas = datamap.render("), "call_stops": ref("agent_core/pushed.py", "stops = datamap.stops(")},
+             "changes": ref("agent_core/datamap.py", "def changes(")},
 }
 assert len(map_nodes) == sum(len(g[1]) for g in MAPCH["groups"])
 n_items = len(MAPCH["items"])
@@ -1921,11 +2068,9 @@ data = {
             + ("＋還沒 commit 的修改" if subprocess.run(["git", "-C", P, "status", "--porcelain", "--", "agent_core", "prompts", "skills_system"],
                                                    capture_output=True, text=True, check=True).stdout.strip() else ""),
     "map_version": re.search(r"^version:\s*(\S+)", map_text, re.M).group(1),
-    "num_ctx": NUM_CTX,
+    "num_ctx": NUM_CTX, "tool_threshold": TOOL_RESULT_TOKEN_THRESHOLD,
     "walks": WALKS, "docs": DOCS, "matrix": MATRIX, "map": MAPCH,
-    "code": {"chat": ref("agent_core/perf.py", "res = ollama.chat("), "main_chat": ref("agent_core/conversation.py", "response = ollama.chat("),
-             "investigate": ref("agent_core/pushed.py", "def investigate("), "settled": ref("agent_core/pushed.py", "answer_now = "),
-             "guess_flag": ref("agent_core/config.py", "PUSHED_GUESS ="), "fit": ref("agent_core/domain_session.py", "def _fit(")},
+    "code": {"main_chat": ref("agent_core/conversation.py", "response = ollama.chat("), "fit": ref("agent_core/domain_session.py", "def _fit(")},
 }
 json.dump(data, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 print(sys.argv[1], len(json.dumps(data, ensure_ascii=False)), "字；", sum(len(w["stations"]) for w in WALKS), "站；叫 AI", len(MATRIX), "次（矩陣）")
