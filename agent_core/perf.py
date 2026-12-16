@@ -34,7 +34,6 @@ class PerfMixin:
         get = getattr(response, "get", None)
         rec = {
             "ts": time.strftime("%Y-%m-%d %H:%M:%S"), "session": self.session_id, "kind": kind, "model": model,
-            "context_mode": getattr(self, "context_mode", None),
             "prompt_tokens": get("prompt_eval_count") if get else None,
             "prompt_ms": _ms(get("prompt_eval_duration")) if get else None,
             "eval_tokens": get("eval_count") if get else None,

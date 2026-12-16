@@ -64,8 +64,7 @@ class ConversationMixin:
 
             # 硬水位：呼叫模型前的最後一道檢查（唯一的硬水位檢查點）。使用者貼了一大段文字或工具
             # 回傳剛加入之後就直接送模型，這裡確保壓縮一定發生在 Ollama 於 num_ctx 處靜默截斷之前。
-            # 軟水位（回合結束後順手壓縮）在 after_turn_compression。claude_code 模式會先清除舊的工具回傳（auto_cleared）。
-            self.auto_cleared = None
+            # 軟水位（回合結束後順手壓縮）在 after_turn_compression。
             self.auto_compressed = self.ensure_context_budget()
 
             # 送出的是快照：背景壓縮執行緒可能在這次呼叫期間原地修改 self.messages，

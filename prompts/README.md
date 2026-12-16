@@ -9,15 +9,13 @@ harness 送給模型的字都在這裡：改字不用改程式，存檔之後下
 | 檔案 | 給誰 | 程式 |
 |---|---|---|
 | `AGENT.md` | 主對話的 system prompt（角色、跨領域的做法、執行協議、記憶協議、溝通風格；只屬於一個領域的做法在那個領域 `SKILLS.md` 的〈做法〉，選了那個領域時列在領域 session 的技能清單裡） | `prompt.get_system_prompt` |
-| `context_modes/harness.md`、`claude_code.md` | 主對話：目前上下文模式的規則（接在 AGENT.md 後面） | `context_mode.context_mode_rules` |
 | `Memory.md` | 主對話：長期記憶——**資料，不是規則**：使用者要求時 `modify_memory` 寫入 | `prompt.load_long_term_memory` |
-| `harness/system_prompt.md` | 主對話 system prompt 裡程式組的部分：各節的標題、長期記憶開頭的說明、接回舊摘要時的提醒、「交辦」一節（`tasks`：交辦的寫法——子目標與要回報的項目（每一項附使用者的原話 quote）、不指定領域；依報告回答的 answers、再交辦與次數的上限、Available Skills 列的你自己直接用；每個領域一行 `task_domain`） | `prompt.py`、`orchestrator.py` |
+| `harness/system_prompt.md` | 主對話 system prompt 裡程式組的部分：工具回傳怎麼進上下文的規則（`context_rules`，接在 AGENT.md 後面）、各節的標題、長期記憶開頭的說明、接回舊摘要時的提醒、「交辦」一節（`tasks`：交辦的寫法——子目標與要回報的項目（每一項附使用者的原話 quote）、不指定領域；依報告回答的 answers、再交辦與次數的上限、Available Skills 列的你自己直接用；每個領域一行 `task_domain`） | `prompt.py`、`orchestrator.py` |
 | `harness/domain.md` | 主 session 這一側的交辦：交辦之後程式交回主模型的文字（交辦的報告 `report`、停在確認關卡 `ask_waiting`、使用者回答之後接著做完、取消、依報告回答的說明 `answer_hint`），擋領域的工具與有骨架的技能（`tool_blocked`、`skill_blocked`）、交辦沒過核對的說明（`err_*`；原話不在使用者說過的話裡 `err_quote`）、依報告回答時 answers 沒有通過核對的說明（`answers_fix`、`why_*`，漏了報告的編號與數字 `why_dropped`；`why_*` 也用在領域 session 回報的核對） | `orchestrator.py`、`answers.py`、`domain_session.py` |
-| `harness/pushed.md` | 系統推來的事件：列方向的乾淨 session（`plan_system`、`plan_user`）；程式照編號交辦給領域 session 的項目（方向的問題 `item_ask`、處理建議 `item_advice`）、交給它的問題（`question`：推來的那一行、要查的、【已知】、其他附上的）與這一次查的方向（`direction`）；對上排查手冊時附在問題後面的手冊建議（`playbook_advice`）；只留猜測（評測用的開關）列猜測的乾淨 session（`guess_system`、`guess_user`、資料地圖 `guess_map`，查證的問題也附）與每一個猜測的交辦（子目標 `guess_goal`、項目 `item_guess`、問題後面的 `guess`） | `pushed.py` |
-| `harness/tool_use_index.md` | system prompt 尾端的工具使用檢索清單（兩種模式各一則）、過去的對話片段、動態區的最新一筆 | `tool_use_index.py` |
+| `harness/pushed.md` | 系統推來的事件（只有一條路，2026-12-17 收斂）：交給領域 session 的問題（`question`：推來的那一行、要查的、【已知】、其他附上的）；對上排查手冊時附在問題後面的手冊建議（`playbook_advice`）、手冊說的原因（`playbook_cause`、`playbook_other`）；選（`pick_*`）；核對手冊（`book_check_*`）；列猜測的乾淨 session（`guess_system`、`guess_user`、資料地圖 `guess_map`，查證的問題也附）與每一個猜測的交辦（子目標 `guess_goal`、項目 `item_guess`、問題後面的 `guess`）；列不出猜測時的項目（`item_ask`、`item_advice`）；判根據（`basis_*`、`direction_*`、`move_*`）；往下一層（`deeper*`、`item_deeper`） | `pushed.py` |
+| `harness/tool_use_index.md` | system prompt 尾端的工具使用檢索清單、過去的對話片段、動態區的最新一筆 | `tool_use_index.py` |
 | `harness/state_tail.md` | 動態區：目前狀態（工作目錄、容器、Workspace、目前的數據）、Objective | `prompt.build_state_tail`、`analysis_job.analysis_state_line` |
 | `harness/tool_results.md` | 每一則工具結果的框架句、使用者捨棄結果的通知、沒有提煉時只給成功／失敗的那一則 | `protocol.tool_result_message`、`turn.py` |
-| `harness/raw_results.md` | claude_code 模式：原文太長時中間省略的說明、清除舊回傳的佔位 | `context_mode.py` |
 | `harness/skill_docs.md` | 用技能名稱當 action 時，規格前面那句「這一輪只是載入規格、下一輪要做什麼」 | `dispatch.py` |
 | `harness/reminders.md` | 程式核對後的提醒：同樣的動作一直失敗、沒動作卻說做了或說要做、依數據報告回答時寫成因果或寫錯事實、空白回覆、寫到長度上限被截斷（`reply_cut`）；截斷的欄位後面接的說明（`cut_mark`） | `turn_guard.py`、`conversation.ask_ai`、`protocol.drop_cut` |
 | `harness/followup.md` | 提煉結果最後的下一步建議（還要哪幾份存檔、沒讀到的段落、缺口、已經回答） | `tool_summary._followup_guidance` |

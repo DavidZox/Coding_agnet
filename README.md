@@ -43,13 +43,12 @@ Web 左欄是對話，右欄是系統與工具回傳（另一個分頁是「📊
 |---|---|
 | `/auto on`、`/hybrid on` | 工具結果自動加入、連續執行到做完（Web 最多 25 輪）／每次問要不要加入 |
 | `/analyze [問題]`、`/analysis_help` | 數據分析（見下面）／數據分析的全部指令 |
-| `/context_mode harness`、`/context_mode claude_code` | 切換上下文模式（見〈[架構說明 1.1](doc/架構說明.md#11-兩種上下文模式context_mode-harnessclaude_code)〉） |
 | `/guard on`、`/guard off` | 執行前確認的開關（預設開；關閉只限這次執行） |
 | `/skill <名稱>`、`/skills` | 手動載入某技能的規格／列出所有技能 |
 | `/compress`、`/clear`、`/menu` | 手動壓縮上下文／清空對話／列出全部指令 |
 
 常用的環境變數：`WEB_CONSOLE_MODEL`（Web 的主模型，預設 `gemma4:e4b`；在 🧠 設定過之後以畫面上的為準）、`AGENT_NUM_CTX`（context
-上限，預設 32768）、`AGENT_CONTEXT_MODE`、`RMF_WEB_CONSOLE_URL`（預設 `http://localhost:8020`）、`VISION_MODEL`。全部的常數與環境變數見
+上限，預設 32768）、`RMF_WEB_CONSOLE_URL`（預設 `http://localhost:8020`）、`VISION_MODEL`。全部的常數與環境變數見
 〈[架構說明 §10](doc/架構說明.md#10-常數與環境變數)〉。
 
 ## 數據解析（`analysis_run`；凍結）
@@ -99,9 +98,9 @@ Web 左欄是對話，右欄是系統與工具回傳（另一個分頁是「📊
 
 1. 主 session 每輪回一個 JSON `{thought, reply, action}`，harness **只看 `action`**，`reply` 裡的文字不會被執行。
 2. `action` 填技能名稱 → 回傳該技能的規格文件（這一輪不執行）；填規格標明的腳本路徑 → 才真的執行。
-3. 每次執行的完整原文都存成 `#編號`。回傳怎麼進主對話看上下文模式：**harness**（預設）超過 500 tokens 時交給獨立 session 依問題提煉——
-   長的輸出由程式依結構切段、每段一個 worker、再整合，每條事實附原文的行號、由程式核對，全部的中間產物存在 `logs/extract_jobs/`；
-   **claude_code** 原文直接進上下文，太大保留頭尾並標明存檔編號與中間有哪幾節。使用者之後追問舊資料時，模型用 `result_recall <編號>` 回到原文重新提煉。
+3. 每次執行的完整原文都存成 `#編號`。回傳超過 500 tokens 時交給獨立 session 依問題提煉——
+   長的輸出由程式依結構切段、每段一個 worker、再整合，每條事實附原文的行號、由程式核對，全部的中間產物存在 `logs/extract_jobs/`。
+   使用者之後追問舊資料時，模型用 `result_recall <編號>` 回到原文重新提煉。
 4. system prompt 只放不常變的內容（KV cache 才能重用）；工作目錄、目標容器、Objective 這些常變的小東西，每次接在送出內容的最後面。
 5. 上下文超過水位時，舊對話融合成一份滾動摘要；使用者的原話由程式逐字保留，被壓掉的對話也存成 `#編號`。
 6. 主對話的程式把關（`turn_guard.py`）：同樣的動作一直得到同樣的結果時提醒、第四次停下；沒有執行卻宣稱做完時提醒一次；依數據分析的
@@ -112,9 +111,9 @@ Web 左欄是對話，右欄是系統與工具回傳（另一個分頁是「📊
 ## 系統推來的事件（第 28 步；2026-12-16 先告一段落）
 
 調度系統推來一件事（推來的那一行、已知、要查的一句「為什麼」），不經過主 session：程式先照排查手冊的查法表查、照資料地圖查推來之前改了什麼，
-手冊查到原因時原因由程式照手冊寫；沒查到時預設由 AI 想方向、交辦領域 session 去查；評測用的開關「只留猜測」打開時 AI 列猜測、程式先查、
+手冊查到原因時原因由程式照手冊寫（AI 先核對一次）；沒查到時 AI 列猜測、程式先查、
 一個一個交辦查證，判根據、往下一層一次，都沒成立就交給值班的人（`agent_core/pushed.py` 的 `investigate`）。量到的：程式做的那幾段穩，要 AI 自己猜沒看過的原因只說對四、五成（設計筆記已知限制 99）；
-使用者決定先停在這裡，接下來想做調度系統自己的資訊統整（框架討論紀錄第 4 節，待討論）。接回來從待辦 #80 開始。
+使用者決定先停在這裡，接下來做調度系統自己的資訊統整（〈[調度系統資訊統整規劃書](docs/調度系統資訊統整規劃書.md)〉，第 0 階段是收斂：2026-12-17 推來的事件只留上面這一條路、評測用的開關與第二種上下文模式拿掉；框架討論紀錄第 4 節）。第 28 步接回來從待辦 #80 開始。
 
 | 想知道的 | 看哪裡 |
 |---|---|
@@ -145,7 +144,7 @@ Web 左欄是對話，右欄是系統與工具回傳（另一個分頁是「📊
 
 | 對象 | 不用模型（改程式之後先跑） | 真模型或真的容器 |
 |---|---|---|
-| 主對話 | `evals/chat/selftest.py` | `evals/chat/run.py`（兩種上下文模式 × 情境） |
+| 主對話 | `evals/chat/selftest.py` | `evals/chat/run.py`（情境 × 次數） |
 | 技能腳本 | `evals/skills/selftest.py`（需要容器的在沙盒裡跑，沒有就略過） | — |
 | 數據解析 | `evals/analysis/selftest.py`、`evals/datagen/check_facts.py` | `evals/analysis/regression.py`（這台的實錄與隨機情境產生器 `evals/datagen/` 的錄製；不呼叫模型，要容器）、`evals/analysis/tools_live.py` |
 | 多步驟維運 | `evals/ops/selftest.py`（維運技能） | `evals/ops/run.py`（Docker-in-Docker 沙盒裡真的執行） |
@@ -169,7 +168,6 @@ Coding_agnet/            （資料夾名稱沿用；原本的 coding agent 已�
 ├── prompts/             給模型的文字，全部在這裡（可以直接改，不用改程式；README.md＝每個檔案給誰、範本的寫法）
 │   ├── AGENT.md         主對話的 system prompt
 │   ├── Memory.md        長期記憶（modify_memory 寫入，每輪常駐）
-│   ├── context_modes/   兩種上下文模式的規則
 │   ├── harness/         程式組進主對話的字：system prompt 各節、檢索清單、動態區、工具結果的包裝、提醒、下一步建議…
 │   ├── summary/         滾動摘要
 │   ├── extract/         工具回傳的提煉：worker、整合、user 訊息的標籤
@@ -181,7 +179,7 @@ Coding_agnet/            （資料夾名稱沿用；原本的 coding agent 已�
 ├── evals/               評測：chat/、skills/、analysis/、datagen/、ops/、extract/、repo/、edg/、domain/、integrity/、phase_check.py、baselines/；
 │                        results/（.gitignore）
 ├── doc/                 文件（現在的程式）；diagrams/（圖的 .puml）、images/（產生的 PNG）、archive/（第一～九輪的根因版本，只供閱讀）
-├── docs/                〈框架討論紀錄.md〉：單一迴圈的框架的討論與決定；〈視覺模態說明.md〉：看圖的能力（圖在 images/、來源在 diagrams/）
+├── docs/                〈框架討論紀錄.md〉：單一迴圈的框架的討論與決定；〈調度系統資訊統整規劃書.md〉；〈視覺模態說明.md〉：看圖的能力（圖在 images/、來源在 diagrams/）
 ├── test_data/           實機錄製、正確答案、回歸工具（只在本機，.gitignore）
 └── logs/                執行時產生：工具回傳存檔、檢索清單、軌跡、摘要、extract_jobs/、analysis_jobs/、
                          domain_jobs/、edg_jobs/（.gitignore）
@@ -194,6 +192,7 @@ Coding_agnet/            （資料夾名稱沿用；原本的 coding agent 已�
 - 〈[技能撰寫規範](doc/技能撰寫規範.md)〉：新增或修改技能腳本的規則與怎麼測
 - 〈[待辦清單](doc/待辦清單.md)〉：已記錄、還沒做的——框架的步驟（目前的重點）、凍結的工具的下一步
 - 〈[長期願景](doc/長期願景.md)〉：AGV/AMR 車隊調度場景的構想、心跳機制與定時任務要注意的事
+- 〈[調度系統資訊統整規劃書](docs/調度系統資訊統整規劃書.md)〉：打算怎麼走到調度系統——第 0 階段收斂（開關拿掉、一條路），接著對齊最新的調度系統、有人問才統整、總覽有狀況時主動統整、旁觀試跑、一步一步加上操作（之後會改）
 - 〈[視覺模態說明](docs/視覺模態說明.md)〉：看圖的能力做到哪裡——切塊放大走一遍、真實工廠照片的測試、佔據地圖與拓撲圖的整合、26b 與 e4b 的比較（有圖；程式改了就更新）
 - 〈[評測](evals/README.md)〉、〈[隨機情境的錄製產生器](evals/datagen/README.md)〉
 - 圖的來源在 `doc/diagrams/`，怎麼重新產生見〈[文件導覽](doc/README.md)〉

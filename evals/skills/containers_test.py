@@ -472,8 +472,7 @@ def _fresh(name, *run_args, start=True):
 
 
 def _script(name, *args, target="", env=None, timeout=150):
-    e = {"DOCKER_HOST": DEV, "TARGET_CONTAINER": target, "CONTAINER_CWD": "", "ROS2_WORKSPACE": "", "ROS2_WORKSPACE_CONTAINER": "",
-         "AGENT_ABLATE": ""}
+    e = {"DOCKER_HOST": DEV, "TARGET_CONTAINER": target, "CONTAINER_CWD": "", "ROS2_WORKSPACE": "", "ROS2_WORKSPACE_CONTAINER": ""}
     e.update(env or {})
     rc, out = run_script(name, *args, env=e, timeout=timeout)
     if rc == 0 and name.startswith("ROS2_") and out.startswith("[ERROR]") and "逾時" in first_line(out):

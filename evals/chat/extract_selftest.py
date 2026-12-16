@@ -10,10 +10,10 @@
   還是不行就標明；交出去的事實由程式列（worker 核對過的全部，整合不挑、不寫事實；放得進一段的也一樣，設計筆記 2.65）；整合失敗時回答留空、事實一樣由程式列；每一次的切段、模型呼叫、結果都存在 logs/extract_jobs/<編號>/；
 - result_recall：好幾份一起讀（加起來放得進一段的合成一段、一個 worker 一起讀，事實附 record、照那一份核對；放不進的每一份各自切段；
   設計筆記 2.66）、編號錯／檔案被清掉的說明、提煉失敗照實回報；
-- 行號：result_view、result_grep、提煉結果、claude_code 模式的截斷說明都是原文的行號；result_view --outline；
+- 行號：result_view、result_grep、提煉結果都是原文的行號；result_view --outline；
   檔案的行號（待辦 4k ②）：照收據把存檔的每一行對到檔案（只認收據裡的絕對路徑，result_grep 的存檔編號不算），事實附「檔案:行號」，
   回答把存檔的行號寫成檔案的行號交回修一次、還是錯就標明；
-- 領域 session 的說法：提煉結尾的下一步建議、沒有提煉時的說明、claude_code 的截斷說明只寫 result_grep、result_view；
+- 領域 session 的說法：提煉結尾的下一步建議、沒有提煉時的說明只寫 result_grep、result_view；
 - 工具給的讀法（「（讀法：…）」開頭的行，_results_common.NOTE_MARK）照原文接在重點後面（提煉與 result_recall）；
 - 存檔：刪最舊的照編號（#1000 不會排在 #999 前面）、清單不列原始檔已經被清掉的；
 - dispatch：只認輸出最後的狀態標記；工作目錄不能用時換回專案目錄並回 [ERROR]。
@@ -339,7 +339,7 @@ def main():
         def t_listing_raw():
             # 程式整理好的清單（規格寫了 listing 的技能：每一行一筆、附路徑或行號，總數也是程式算的）放得進一段：直接給原文、不提煉——
             # 提煉只能從清單挑，e4b 的 worker 有時只摘開頭的總數（設計筆記 2.68）。照存檔的收據寫的技能認；放不進一段、不是清單型、
-            # 沒有收據（凍結的工具）的照舊提煉；claude_code 模式不變
+            # 沒有收據（凍結的工具）的照舊提煉
             from agent_core.config import EXTRACT_CHUNK_CHARS, TOOL_RESULT_TOKEN_THRESHOLD
             from agent_core.turn import _content_for_context, listing_raw
 
@@ -365,12 +365,6 @@ def main():
             for skill in ("view_file", None):      # 看檔案內容的；沒有收據的（凍結的工具）
                 text, tokens, out, fake = run(skill, 25)
                 assert fake.calls and not listing_raw(agent, text), (skill, "不是清單型：照舊提煉")
-            text = run("search_text", 25)[0]
-            agent.context_mode = "claude_code"
-            try:
-                assert not listing_raw(agent, text), "claude_code 模式不變（原文本來就直接進上下文）"
-            finally:
-                agent.context_mode = "harness"
 
         def t_line_numbers():
             text = "\n".join(f"line {i}" for i in range(1, 301))
@@ -383,15 +377,6 @@ def main():
             assert "  120→line 120" in out and "  121→line 121" in out, out
             out = run("result_grep_cmd.py", str(rid), "line 150$")
             assert ">  150→line 150" in out, out
-            agent.context_mode = "claude_code"
-            try:
-                agent.last_result_id = rid
-                raw = agent.raw_result_for_context(text * 20 if False else "\n".join(f"line {i}" for i in range(1, 3001)), 9000)
-                m = re.search(r"result_view \d+ --from (\d+)", raw)
-                first_omitted = int(m.group(1))
-                assert f"line {first_omitted - 1}" in raw.split("…（")[0], "截斷說明的行號＝原文的行號"
-            finally:
-                agent.context_mode = "harness"
             out = run("result_view_cmd.py", str(archive(fleet_yaml())), "--outline")
             assert "- 行 2：## 機器人（40 台）" in out, out
 
@@ -609,8 +594,8 @@ def main():
             assert got == [("行號為 7", "src/node.cpp:13")], ("整合的回答認「行號為 N」", got)
 
         def t_sub_guidance():
-            # 領域 session 沒有 result_recall、也沒有使用者可以問——提煉結尾的下一步建議、沒有提煉時的說明、
-            # claude_code 模式的截斷說明只寫它能用的 result_grep、result_view；主對話照舊
+            # 領域 session 沒有 result_recall、也沒有使用者可以問——提煉結尾的下一步建議、沒有提煉時的說明
+            # 只寫它能用的 result_grep、result_view；主對話照舊
             from agent_core.turn import _content_for_context
             data = {"answer": "a", "facts": [], "errors": [], "not_covered": "無", "suggested_questions": [], "related_records": []}
             cases = {"answered": {"structured": True, "data": data},
@@ -629,12 +614,6 @@ def main():
             sub = _content_for_context(text, 9000, agent, use_summary=False, sub=True)
             main = _content_for_context(text, 9000, agent, use_summary=False)
             assert "result_recall" not in sub and "result_grep" in sub and "result_recall" in main, (sub, main)
-            agent.context_mode = "claude_code"
-            try:
-                sub, main = agent.raw_result_for_context(text, 9000, sub=True), agent.raw_result_for_context(text, 9000)
-            finally:
-                agent.context_mode = "harness"
-            assert "result_recall" not in sub and "result_view" in sub and "result_recall" in main, "claude_code 的截斷說明"
 
         def t_reading_notes():
             # 工具給的讀法（「（讀法：…）」開頭的行）不是事實、整理時會被拿掉（s4 有讀法的查法結果 49 次、10 次被整理掉，設計筆記 2.140）：
@@ -664,8 +643,8 @@ def main():
                          ("好幾份加起來放得進一段（設計筆記 2.66）：合成一段、一個 worker 一起讀（每一份標存檔編號、record 只能填這幾份）→ 事實寫是哪一份、"
                           "整合的輸入也寫；record 填另一份的照那一份核對、拿掉；合成的一段失敗時每一份都寫進未涵蓋", t_together),
                          ("程式整理好的清單（規格寫了 listing 的技能，照存檔的收據認；設計筆記 2.68）放得進一段：直接給原文、沒有模型呼叫"
-                          "（/summarize off 也是）；放不進一段、不是清單型、沒有收據的照舊提煉；claude_code 模式不變", t_listing_raw),
-                         ("行號：result_view、result_grep、claude_code 的截斷說明同一套；result_view --outline", t_line_numbers),
+                          "（/summarize off 也是）；放不進一段、不是清單型、沒有收據的照舊提煉", t_listing_raw),
+                         ("行號：result_view、result_grep 同一套；result_view --outline", t_line_numbers),
                          ("存檔：照編號排（#1000 在 #999 後面）、新編號接在目錄裡最大的編號後面", t_prune_order),
                          ("狀態標記只認輸出最後的那幾行", t_trailing_markers),
                          ("工作目錄不能用：換回專案目錄並回 [ERROR]，下一次照常執行", t_bad_cwd),
@@ -679,7 +658,7 @@ def main():
                           "行號換成存檔的（via file_line）；原本就收的不變；檔名或數值寫錯、兩個檔案都對得上、沒有收據的照舊拿掉", t_ground_origins),
                          ("事實的文字寫的行號是檔案的（第 31 輪）：兩種解讀都對得上時照檔案的行號收；文字沒寫行號、寫的跟換算的一樣、"
                           "兩個檔案都對得上的照舊；整合的回答認「行號為 N」", t_ground_written),
-                         ("領域 session 的下一步建議：提煉結尾、沒有提煉時、claude_code 的截斷說明只寫 result_grep、result_view，"
+                         ("領域 session 的下一步建議：提煉結尾、沒有提煉時只寫 result_grep、result_view，"
                           "不寫 result_recall、不叫它問使用者；主對話照舊", t_sub_guidance),
                          ("工具給的讀法（「（讀法：…）」開頭的行）照原文接在重點後面、同一則只一次；沒有讀法照舊；result_recall 也一樣", t_reading_notes)]:
             check(name, fn)

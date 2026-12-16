@@ -8,7 +8,6 @@ from .analysis_job import AnalysisMixin
 from .archive import ArchiveMixin
 from .compression import CompressionMixin
 from .config import (
-    CONTEXT_MODE_DEFAULT,
     DEFAULT_CHARS_PER_TOKEN,
     GUARD_DEFAULT,
     MAIN_THINK_DEFAULT,
@@ -19,7 +18,6 @@ from .config import (
     PROMPTS_DIR,
     SUMMARY_MODEL,
 )
-from .context_mode import ContextModeMixin
 from .conversation import ConversationMixin
 from .dispatch import DispatchMixin
 from .guard import GuardMixin
@@ -33,7 +31,7 @@ from .trajectory import TrajectoryMixin
 from .turn_guard import TurnGuardMixin
 
 
-class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin, ContextModeMixin,
+class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
                  ToolSummaryMixin, ToolUseIndexMixin, ArchiveMixin, TrajectoryMixin, CompressionMixin,
                  PerfMixin, TurnGuardMixin, AnalysisMixin, DomainMixin, PushedMixin):
     def __init__(self, model="gemma4:e4b", max_history=None, summary_model=None):
@@ -76,8 +74,7 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin, Cont
         self.messages = []
         self.max_history = max_history
 
-        # 🔀 上下文管理模式（harness／claude_code，見 config.CONTEXT_MODES 與 context_mode.py）與 🛡️ 執行前關卡
-        self.context_mode = CONTEXT_MODE_DEFAULT
+        # 🛡️ 執行前關卡
         self.guard_enabled = GUARD_DEFAULT
 
         if not os.path.exists(self.index_file):
@@ -97,8 +94,6 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin, Cont
         self.last_prompt_chars = None    # 該次 prompt 的字元數，之後用來估算增量
         self.last_eval_tokens = None     # 最近一次 ask_ai 產生的 token 數（精確）
         self.auto_compressed = False     # 最近一次 ask_ai 呼叫前是否因超過門檻而自動壓縮（供 UI 顯示）
-        self.auto_cleared = None         # 最近一次 ask_ai 呼叫前 claude_code 模式清除舊工具回傳的統計（供 UI 顯示）
-        self.last_clearing = None        # 最近一次清除舊工具回傳的統計 {results, tokens}
         self.last_tail_chars = 0         # 最近一次送出時動態區（build_state_tail）的字元數，context_tokens 估算用
         self._tokenize_unavailable = False
 

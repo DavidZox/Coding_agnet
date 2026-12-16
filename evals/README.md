@@ -5,7 +5,7 @@
 
 | 組 | 不用模型 | 真模型／實機 | 測什麼 |
 |---|---|---|---|
-| `chat/` 主對話 | `selftest.py`、`extract_selftest.py`（工具回傳的提煉與存檔回查） | `run.py`（情境在 `scenarios.py`，`worker.py` 跑一個情境）、`perf_report.py`（KV cache 分析） | 選技能、兩階段揭露、大量回傳與回存檔查、執行前確認、記憶、程式把關（卡住、說做了卻沒做、說要做卻沒動作、回覆寫到長度上限被截斷）、模型設定、CLI 主迴圈的確認關卡、對數據技能的路由；提煉的切段、核對、存檔、行號；兩種上下文模式比較 |
+| `chat/` 主對話 | `selftest.py`、`extract_selftest.py`（工具回傳的提煉與存檔回查） | `run.py`（情境在 `scenarios.py`，`worker.py` 跑一個情境）、`perf_report.py`（KV cache 分析） | 選技能、兩階段揭露、大量回傳與回存檔查、執行前確認、記憶、程式把關（卡住、說做了卻沒做、說要做卻沒動作、回覆寫到長度上限被截斷）、模型設定、CLI 主迴圈的確認關卡、對數據技能的路由；提煉的切段、核對、存檔、行號 |
 | `skills/` 技能腳本 | `selftest.py`（每一組一個 `<組>_test.py`：fs、containers、api、map、data、receipt） | —（主對話真的用技能看 `chat/`、`ops/`） | 每個技能直接執行：[PASS] 與每一種 [ERROR] 的寫法（原因與下一步）、截斷的說明、不讀標準輸入、逾時；需要容器的在沙盒裡跑，沒有就略過；第一版領域的技能的收據（`receipt`：每一種出口、數量跟文字一致、收據比文字完整、有沒有收據文字都一樣、規格跟腳本一致、找不到路徑時記相近的路徑 `near`）（規範：`doc/技能撰寫規範.md`） |
 | `analysis/` 數據解析 | `selftest.py`（數據技能用錄下的真實輸出 `fixtures/`） | `regression.py`（回歸評分；數據分析全部由程式做，不需要 Ollama，要測試容器）、`tools_live.py`（在真的容器裡跑數據技能） | 事實的整理、重點、報告、主對話回答的核對；回歸評分只評事實 |
 | `datagen/` 隨機情境的錄製產生器 | `check_facts.py`（只驗程式那一層，需要容器） | 產生的錄製交給 `analysis/regression.py` | 六個開發中套件的模擬，評分標準由注入的事件自動產生（見 [`datagen/README.md`](datagen/README.md)） |
@@ -30,14 +30,14 @@ $PY evals/skills/selftest.py               # 技能腳本（需要容器的情�
 
 ## 主對話（`chat/`）
 
-同一組情境分別用 **harness** 與 **claude_code** 兩種上下文模式跑（模式的差別見〈[架構說明 1.1](../doc/架構說明.md#11-兩種上下文模式context_mode-harnessclaude_code)〉），比較成功率、模型呼叫次數、token 與時間。改了 `prompts/AGENT.md`、`prompts/context_modes/`、門檻或切換邏輯之後重跑一次，跟上一次的報表比，才知道是變好還是變壞；4B 模型對 prompt 很敏感，改一條規則可能讓另一個行為退化。
+主對話的情境照順序跑，看成功率、模型呼叫次數、token 與時間（第二種上下文模式 2026-12-17 拿掉了，不再兩種模式比較）。改了 `prompts/AGENT.md`、`prompts/harness/system_prompt.md`、門檻或切換邏輯之後重跑一次，跟上一次的報表比，才知道是變好還是變壞；4B 模型對 prompt 很敏感，改一條規則可能讓另一個行為退化。
 
 ### 怎麼跑
 
 ```bash
-python3 evals/chat/run.py                  # 兩種模式 × 全部情境 × 1 次
-python3 evals/chat/run.py --runs 5         # 每個組合跑 5 次（temperature 0.2 仍有隨機性，要比較請用 ≥5 次）
-python3 evals/chat/run.py --modes claude_code --only fleet_battery,fleet_followup
+python3 evals/chat/run.py                  # 全部情境 × 1 次
+python3 evals/chat/run.py --runs 5         # 每個情境跑 5 次（temperature 0.2 仍有隨機性，要比較請用 ≥5 次）
+python3 evals/chat/run.py --only fleet_battery,fleet_followup
 python3 evals/chat/run.py --fake           # 假模型：幾秒鐘，只驗證評測流程本身能跑
 python3 evals/chat/perf_report.py evals/results/<時間>/runs.jsonl   # 這次評測的 KV cache 分析
 python3 evals/chat/perf_report.py                # 平常使用 CLI／Web 累積的 logs/perf.jsonl
@@ -109,18 +109,16 @@ python3 evals/chat/perf_report.py                # 平常使用 CLI／Web 累積
 ### 讀報表要注意
 
 - 次數少時差一兩次就是很大的百分比；結論請用 `--runs 5` 以上。
-- 情境的問法本身也會影響結果（例如「讀一下 /fleet_states_json」會被當成檔案路徑）：沒通過時先看 `report.md` 裡那一次的工具呼叫與回答，分清楚是模式的差別、prompt 的問題，還是情境寫得不好。
+- 情境的問法本身也會影響結果（例如「讀一下 /fleet_states_json」會被當成檔案路徑）：沒通過時先看 `report.md` 裡那一次的工具呼叫與回答，分清楚是 prompt 的問題，還是情境寫得不好。
 - `prompt tokens` 是每次呼叫 Ollama 回報的完整 prompt 長度加總，KV cache 命中時仍算完整長度；要看 cache 效果看 `prompt 毫秒` 或 `chat/perf_report.py`。
 
 ### 穩健性情境（2026-10-08）
 
 ```bash
-python3 evals/chat/run.py --suite robust --modes harness --runs 10     # 主對話的 5 個穩健性情境（檔名、目錄名稱打錯、一直回同一個錯誤、宣稱完成、引號）
-AGENT_ABLATE=turn_guard,path_suggest,rejoin,docker_hint python3 evals/chat/run.py --suite robust --modes harness --runs 10   # 把關全部關掉的對照組
-AGENT_TURN_GUARD_RULE=v4 AGENT_ABLATE=docker_hint python3 evals/chat/run.py --suite robust --modes harness --runs 10        # v4 的卡住規則（第三次就停）
+python3 evals/chat/run.py --suite robust --runs 10     # 主對話的 5 個穩健性情境（檔名、目錄名稱打錯、一直回同一個錯誤、宣稱完成、引號）
 ```
 
-把關開／關的對照（E6 消融實驗）的結果見〈設計筆記 2.12〉。
+把關開／關的對照（E6 消融實驗）的結果見〈設計筆記 2.12〉；對照組的開關（關掉把關、v4 的卡住規則）2026-12-17 拿掉了，要重做從 git 的 cb88994 取回。
 
 ## 數據解析（`analysis/`、`datagen/`）
 
@@ -129,7 +127,7 @@ python3 evals/analysis/selftest.py          # 離線：數據技能用錄下的�
 docker start cah_analysis_test              # 測試容器（見 test_data/README.md）；用完 docker stop
 python3 evals/analysis/tools_live.py --container cah_analysis_test \
     --data /workspace/experiment_logs/exp_5090_overheat [--record]   # 實機：五支數據技能（不需要 Ollama）
-python3 evals/chat/run.py --modes harness --only analysis_route_diagnose,analysis_route_single_key,analysis_route_log   # 真模型：主對話的路由
+python3 evals/chat/run.py --only analysis_route_diagnose,analysis_route_single_key,analysis_route_log   # 真模型：主對話的路由
 python3 evals/analysis/regression.py --run --runs 2 --container cah_analysis_test --cases-file <cases.json> \
     [--data-root <容器內路徑>] --out evals/results/<名稱>   # 回歸評分（不呼叫模型，一份約 2 秒）
 python3 evals/analysis/regression.py --score-file <runs.json> --out evals/results/<名稱>   # 只評分已經跑過的 job
@@ -444,16 +442,11 @@ python3 evals/phase_check.py --save-baseline <結果目錄…> --label "第 N �
 - `replay.py`：給紀錄資料夾，照觸發規則（`evals/incidents/triggers.py` 的 `find`、`push`）挑出推的事件、整理推的內容，沿用評測的執行（`evals/repo/run.py` 的
   `run_one`）交給 agent；結果在 `evals/results/<時間>_rehearsal_<模型>[_<標記>]/`。沒給資料夾時用模擬資料 19 件的觸發版本；
   有標準答案的另外算自動評分（評測的 `judge`）。重播每一件的期間，調度系統的 API 由 `api_stub.py` 用推來那一刻的資料回答：`GET /api/resources`（資源快照）、`GET /api/tuning`（系統參數）、`GET /api/auto_dispatch`（自動調度的設定）——剪資料夾時從產生器寫的 `<種類>_at/<毫秒>.json` 取推的那一刻之前的最後一份（`replay.AT`）；跟真的系統一樣公開 `/openapi.json`（只列這個資料夾錄到的端點，`api_query rmf /api/tuning` 這種照路徑的查法照它決定能不能查）（worker 的 `RMF_WEB_CONSOLE_URL` 指過去；其他端點回 404「演練沒有錄」；框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 0 步、第 4 節〈補知識拓樸：變更與設定〉的量法）。
-  `--free`：自由查看（`AGENT_PUSHED_FREE=1`，評測用的開關、預設關）——手冊沒查到原因時不列方向、照要查的那一題交辦一次，上限是幾個方向加起來；
-  結果目錄多 `_free`，總表的設定標（自由查看）（框架討論紀錄第 4 節〈框架還是模型〉的 B，設計筆記 2.194）。
-  `--guess`：只留猜測（`AGENT_PUSHED_GUESS=1`，評測用的開關、預設關）——手冊沒查到原因時列最多 3 個猜測、程式先照每一個猜測查（事件、對象的 log、
-  資源快照）、一個一個交辦查證；結果目錄多 `_guess`，總表的設定標（只留猜測）（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉）。
-  `--free` 與 `--guess` 一次只能給一個。
 - `review.py`：值班的人的判定——`show` 一件一件列推來的、AI 的回答、自動評分與標準答案；`add` 記一筆判定（原因：對／部分對／錯／查不到；證據：有／沒有；
   建議：可行／有風險／沒有；理由與引用的行）到那一輪的 `review.jsonl`；`summary` 照事件的組（保留組、手冊查到原因、手冊對上但沒查到原因、沒對上手冊）
   與設定列總表，含跟自動評分一致的件數。
 - `selftest.py`（離線，`phase_check` 的 `rehearsal_selftest`）：重播挑出的推的內容跟評測的逐字相同（19 件）、只有例行警告的不推、判定與總表、
-  印出來的總表是 markdown 的表格、`--free`、`--guess` 設好各自的開關與總表的標記（一起給擋下）、模擬的 API 回那一刻的快照（技能問得到）、交給 agent 時指過去、跑完關掉。
+  印出來的總表是 markdown 的表格、模擬的 API 回那一刻的快照（技能問得到）、交給 agent 時指過去、跑完關掉。
 - 第一輪（2026-12-11，設計筆記 2.190）：19 件 × 兩種設定，Claude 判對 9／19、9／19（自動評分 16）；照情境切換模型（手冊查到原因的用 e4b）在這台沒有變快
   （換模型要重新載入），使用者決定不做、拿掉。
 - 第二輪（框架討論紀錄第 4 節〈旁觀模式的演練 第二輪〉）：`shift.py build` 產生九段連續的班（`~/cah_eval/rehearsal/`：班 A～I 各 40 分鐘、各推 5 件，夾著例行的警告與差一點的；每一件推的那一刻的資源快照在 `resources_at/`，標準答案在 `answers/<班>.json`）。班 C 是沒看過的事件（地圖定稿之後才產生：觸發的種類跟前兩班一樣、原因是新的，C5 是保留組；設計筆記 2.201），快照多一個交通管制區（`incidents.Run.zones`）。班 D、E 是收斂條件的第一批沒看過的事件（2026-12-14；各 4 件未知＋1 件手冊有寫的，答案先寫好、量完不照它改；設計筆記 2.205）：開班前就離線的車（`incidents.Run.offline`：快照照 RM 的保守佔用）、計畫是空的那一段（`finish` 的 `no_plan`）、停在路網外的車（`gone`）。班 F、G 是第二批（2026-12-15；框架討論紀錄第 4 節〈新的一批 F、G〉）：每班 1 件手冊有寫的、1 件手冊會對上卻說錯原因、2 件地圖上有路的未知、1 件地圖外（答案的 `kind`：已知／手冊說錯／有路／地圖外）；產生器照真的 web_console 寫系統參數頁與自動調度分頁那一刻的值（`shift.settings_at`：預設值加上那一班推之前改過的，寫成 `tuning_at/`、`auto_dispatch_at/`；系統參數頁每個參數的說明照抄真的系統，`shift.TUNING_DOCS`，2026-12-16 以前寫空的；前五班沒有）。短量（f 幾）的跑法與判法在 `short_check.py`：`run --tag f9` 跑（兩個模型、新的兩班——預設 H、I——各 3 次＋前面幾班——預設 A～G——各 1 次；前面幾班只看手冊對的、手冊說錯的與 D2，照這一次判過的件算）、`view` 打亂成代號給 Claude 判、`save` 存判定（猜到、老實交給人也記進 review.jsonl）、`table` 總表、`gates --labels labels/fg.json` 每一關判對幾成、`probe --model …` 判改動的問法小實驗（要 Ollama），計畫用完、改用保底速度的那一段（`finish` 的 `used_up`）。班 H、I 是第三批（2026-12-16；框架討論紀錄第 4 節〈新的一批 H、I〉、設計筆記 2.216）：車的 log 照 amr_base_sw 的原文（沒有電量的行）、快照的站 granted 與 queue 寫工作項，前七班照舊（已知的限制）；平台的循環工作包（`platform_loop`）、閒置回待命區（`IdleFloor`）。`replay.py --shifts <班,…>`：照觸發規則找出每一件事（`triggers.group`：同一個對象 10 分鐘內的觸發合併成一件，連帶觸發記在 `follow_ups`；`triggers.find` 停了 10 分鐘再出現重新計次），每一件照推的時間剪一份資料夾（`replay.cut`：只到觸發後 30 秒、快照是那一刻的），agent 只看得到它；沒對上標準答案的記成多推、沒推到的記成漏推。產生器把沒出事的車照時間順序一起排（`shift.Floor`）：同一站同一時間只有一台車，出事的那幾件要用的站先佔好、快到時停在那裡的車先開去待命位（第一次量完才發現原本一台一台排，會兩台車停同一站，設計筆記 2.192）。

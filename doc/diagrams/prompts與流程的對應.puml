@@ -16,24 +16,22 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
     rectangle P_AGENT #D1E5F0 [
       **AGENT.md**：角色、做法、執行協議（回覆只能是 JSON）、
       記憶寫入協議、溝通風格
-      **context_modes/**：目前上下文模式的規則
       **Memory.md**：長期記憶（資料，不是規則；modify_memory 寫入）
     ]
     rectangle P_HARNESS #D1E5F0 [
       **harness/**（程式組進主對話的字）
-      system_prompt：各節標題、記憶的說明、接回舊摘要的提醒、
+      system_prompt：工具回傳怎麼進上下文的規則 context_rules、
+        各節標題、記憶的說明、接回舊摘要的提醒、
         「交辦」一節 tasks（交辦的格式 {task: {goal, background,
         constraints, items}}、先分出背景與限制、每一筆 quote 抄使用者的原話、
         收到報告之後怎麼填 answers、沒答到的再交辦、
         每個領域一行 task_domain）
-      tool_use_index：檢索清單（兩種模式；每一行的事實：之前的 session
+      tool_use_index：檢索清單（每一行的事實：之前的 session
         index_earlier、即時狀態 index_live、動作的紀錄 index_action）、
         對話片段、最新一筆、最近執行過的動作 actions_index
       state_tail：動態區（工作目錄、容器、Workspace、數據、Objective）
       tool_results：工具結果的框架句、捨棄通知、只給成功／失敗
         （領域 session 的 reduced_sub 只寫 result_grep、result_view）
-      raw_results：claude_code 模式的省略說明、清除的佔位
-        （領域 session 不加 result_recall 那一句 gap_recall）
       skill_docs：載入規格之後「下一輪要做什麼」
       reminders：程式核對後的提醒（重複、沒動作卻說做了、
         依報告回答寫成因果、空白回覆、寫到長度上限被截斷）

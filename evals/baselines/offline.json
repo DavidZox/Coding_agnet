@@ -5,9 +5,9 @@
   "total": 13
  },
  "chat_selftest": {
-  "label": "第 54 輪（評測的派工單假工具比照真的腳本）（2026-11-27）",
-  "passed": 24,
-  "total": 24
+  "label": "資訊統整第 0 階段：收斂（推來的事件只留一條路、拿掉評測用的開關與第二種上下文模式）（2026-12-17）",
+  "passed": 23,
+  "total": 23
  },
  "containers_sandbox": {
   "label": "查 log 的減法：拿掉 t_runcmd_host_paths（2026-12-04）",
@@ -20,9 +20,9 @@
   "total": 9
  },
  "domain_selftest": {
-  "label": "第 28 步：判根據（2026-12-16）",
-  "passed": 86,
-  "total": 86
+  "label": "資訊統整第 0 階段：收斂（推來的事件只留一條路、拿掉評測用的開關與第二種上下文模式）（2026-12-17）",
+  "passed": 82,
+  "total": 82
  },
  "edg_selftest": {
   "label": "第 58 輪（續）（第 1 級修正拿掉整個包在一對引號裡的新參數的引號）（2026-11-30）",
@@ -40,9 +40,9 @@
   "total": 14
  },
  "integrity": {
-  "label": "評測程式設定工作目錄時都設定可用的範圍（t_eval_fs_root）、記憶裡有舊觀察的那一題也收 docker_ctl（2026-12-03）",
-  "passed": 13,
-  "total": 13
+  "label": "資訊統整第 0 階段：收斂（推來的事件只留一條路、拿掉評測用的開關與第二種上下文模式）（2026-12-17）",
+  "passed": 14,
+  "total": 14
  },
  "ops_selftest": {
   "label": "評測 worker 的可用範圍（t_worker_fs_root）、沒回應的寫法補「收不到」「publisher 0 個」（2026-12-03）",
@@ -50,9 +50,9 @@
   "total": 19
  },
  "rehearsal_selftest": {
-  "label": "第 28 步：短量的做法放進 repo（2026-12-16）",
-  "passed": 17,
-  "total": 17
+  "label": "資訊統整第 0 階段：收斂（推來的事件只留一條路、拿掉評測用的開關與第二種上下文模式）（2026-12-17）",
+  "passed": 16,
+  "total": 16
  },
  "repo_selftest": {
   "label": "第 18 步（分級的題目）（2026-12-01）",

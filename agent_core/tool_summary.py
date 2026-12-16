@@ -119,10 +119,10 @@ class ToolSummaryMixin:
         data["related_records"] = out
         return out
 
-    def _followup_guidance(self, ids, out, recalled=False, directive=True, sub=False):
+    def _followup_guidance(self, ids, out, recalled=False, sub=False):
         """接在提煉結果後面、給 main session 的下一步建議——獨立 session 看過完整原文與檢索清單後的判斷，依序：還需要之前的存檔 → 把
         「這一份＋那幾份」一起 recall（一起讀才比得了）；有沒讀到的段落或缺口 → 自然地問使用者或用更具體的問題 recall；已經回答 → 直接回答。
-        提煉沒有成功（回覆不是 JSON）時照實說，不說成「已經回答」。directive=False（claude_code 模式）：只陳述事實，下一步由模型自己決定。
+        提煉沒有成功（回覆不是 JSON）時照實說，不說成「已經回答」。
         sub=True（領域 session，agent_core/domain_session.py）：照它能用的工具寫（共用的 result_grep、result_view 回原文看；它沒有
         result_recall），也沒有使用者可以問。"""
         ids = [str(i) for i in (ids if isinstance(ids, (list, tuple)) else [ids]) if i]
@@ -146,16 +146,6 @@ class ToolSummaryMixin:
             if out.get("notes"):
                 return base + _f("sub_unread", id=ids[0])
             return base + _f("sub_gap" if has_gap else "sub_answered")
-        if not directive:
-            parts = [_f("cc_where", label=label)]
-            if new:
-                reasons = "；".join(_f("cc_related_item", id=r["id"], reason=r.get("reason") or _f("cc_no_reason"))
-                                   for r in data["related_records"] if str(r["id"]) in new)
-                parts.append(_f("cc_related", reasons=reasons))
-            if has_gap:
-                parts.append(_f("cc_gap"))
-            parts.append(_f("cc_next"))
-            return "".join(parts)
         if recalled:
             base = _f("recalled_base", label=label, view=view)
         else:
@@ -310,13 +300,12 @@ class ToolSummaryMixin:
         if extra:
             notes.append(f"一次最多讀 {RECALL_MAX_RECORDS} 份，{'、'.join('#' + r.lstrip('#') for r in extra)} 這次沒有讀（要的話另外 recall）。")
         gone = "".join(f"（{n}）\n" for n in notes) + "".join(f"{f}\n" for f in facts if f)
-        harness = self.context_mode == "harness"
         how = f"，分 {out['chunks']} 段由獨立 session 各讀一段再整合" if (out.get("chunks") or 0) > 1 else ""
         job = f"；提煉過程存在 logs/extract_jobs/{out['job']}/" if out.get("job") else ""
         output_text = (f"{TOOL_SUMMARY_TAG}\n重新讀取存檔 {label} 的完整原文{how}，針對「{primary}」"
                        f"{'（聚焦：' + focus + '）' if focus else ''}提煉：\n{gone}{body}{self._notes_block(*[ln for _, _, ln in loaded])}\n"
                        f"（以上是獨立 session 回到完整原文、針對使用者的問題提煉的重點{job}。"
-                       f"{self._followup_guidance(ids, out, recalled=True, directive=harness)}）")
+                       f"{self._followup_guidance(ids, out, recalled=True)}）")
         self._record_trajectory(
             "result_recall_cmd.py", [ref_arg, question], output_text,
             self.current_cwd, self.container_cwd, self.target_container,

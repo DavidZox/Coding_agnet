@@ -11,7 +11,6 @@ from .config import (
     TOOL_RESULTS_DIRNAME,
     TOOL_SUMMARY_DEFAULT,
 )
-from .context_mode import CONTEXT_MODE_DESCRIPTIONS
 from .protocol import attach_skill_docs, is_exempt_result, tool_result_message
 from .turn import (_append_discarded_tool_result, _content_for_context, after_turn_compression, context_kind, listing_raw,
                    oversized_notice)
@@ -84,8 +83,7 @@ def main():
 
     print("\n" + "="*50)
     print("ROS 2 數據解析 Agent + Token Tracker 已啟動（/analyze [問題]＝數據分析：事實報告）")
-    print(f"上下文模式：{agent.context_mode}（/context_mode harness|claude_code 切換）；"
-          f"執行前關卡：{'開' if agent.guard_enabled else '關'}（/guard on|off）")
+    print(f"執行前關卡：{'開' if agent.guard_enabled else '關'}（/guard on|off）")
     print("="*50)
     for notice in agent.pop_notices():   # 例如長期記憶超過載入上限
         print(notice)
@@ -98,9 +96,6 @@ def main():
             ai_msg = agent.ask_ai()
             ai_tokens = agent.last_ai_tokens(ai_msg)
             agent.total_ai_tokens += ai_tokens
-            if agent.auto_cleared:
-                print(f"🧹 上下文超過門檻，呼叫前先把 {agent.auto_cleared['results']} 則舊的工具回傳清成存檔編號"
-                      f"（騰出約 {agent.auto_cleared['tokens']} tokens，原文仍在存檔）。")
             if agent.auto_compressed:
                 print("📦 上下文超過門檻，呼叫前已自動壓縮並歸檔。")
             parsed = agent.parse_reply(ai_msg)  # 回覆協議：顯示 reply／thought，執行只看 action
@@ -308,18 +303,6 @@ def main():
                 continue
             if user_msg.lower() == '/trajectory':
                 print(agent.format_trajectory())
-                continue
-            if user_msg.lower() == '/context_mode' or user_msg.lower().startswith('/context_mode '):
-                arg = user_msg[len('/context_mode'):].strip()
-                if not arg:
-                    print(f"目前的上下文模式：{agent.context_mode}——{CONTEXT_MODE_DESCRIPTIONS[agent.context_mode]}"
-                          f"\n可切換：/context_mode harness｜/context_mode claude_code")
-                    continue
-                try:
-                    mode = agent.set_context_mode(arg)
-                    print(f"🔀 已切換上下文模式：{mode}——{CONTEXT_MODE_DESCRIPTIONS[mode]}（之後的工具回傳才照新模式處理）")
-                except ValueError as e:
-                    print(f"⚠️ {e}")
                 continue
             if user_msg.lower() in ('/guard on', '/guard off'):
                 agent.guard_enabled = user_msg.lower() == '/guard on'

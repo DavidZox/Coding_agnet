@@ -188,7 +188,7 @@ def suite_model(only, tools=False):
             res.append(extract_result(report_dir(out), model) if report_dir(out) else
                        {"key": f"extract:{model}", "title": f"提煉（{model}）", "kind": "extract", "error": out[-600:]})
     if want("chat"):
-        rc, out = run([PY, "evals/chat/run.py", "--modes", "harness", "--runs", "3", "--only", CHAT_SCENARIOS, "--model", CHAT_MODEL,
+        rc, out = run([PY, "evals/chat/run.py", "--runs", "3", "--only", CHAT_SCENARIOS, "--model", CHAT_MODEL,
                        "--tag", "phase"], timeout=7200)
         res.append(chat_result([report_dir(out)]) if report_dir(out) else {"key": "chat", "title": "主對話", "kind": "chat", "error": out[-600:]})
     if want("edg"):

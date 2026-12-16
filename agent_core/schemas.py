@@ -91,15 +91,8 @@ def domain_session_schema(domains, items, states=("domains", "skill", "report"),
     return {"type": "object", "properties": props, "required": list(props)}
 
 
-def directions_schema(n):
-    """系統推來的事件的方向清單（agent_core/pushed.py，乾淨的 session）：最多 n 個方向——question：附上的紀錄還沒回答的問題，where：要去哪裡查。"""
-    row = {"type": "object", "properties": {"question": _text(DIRECTION_CHARS), "where": _text(DIRECTION_CHARS)}, "required": ["question", "where"]}
-    props = {"directions": {"type": "array", "items": row, "maxItems": n}}
-    return {"type": "object", "properties": props, "required": list(props)}
-
-
 def guesses_schema(n, checks, none):
-    """系統推來的事件的猜測（agent_core/pushed.py，只留猜測、程式查證）：最多 n 個——guess：猜什麼，expect：如果是真的應該看得到什麼，
+    """系統推來的事件的猜測（agent_core/pushed.py，列猜測、程式查證）：最多 n 個——guess：猜什麼，expect：如果是真的應該看得到什麼，
     target：要程式先查的字（事件代碼、對象的名稱、資源快照裡的字），check：那是哪一種（checks 之一）。不寫去哪查。
     兩種寫法（anyOf）：target 有寫、check 是 checks 之一；或 target 空的、check 是 none（不查）——寫了字又說不查、說要查又沒寫字的，Ollama 的文法擋。"""
     head = {"guess": _text(DIRECTION_CHARS), "expect": _text(DIRECTION_CHARS)}
@@ -112,7 +105,7 @@ def guesses_schema(n, checks, none):
 
 
 def book_check_schema(matches, checks, none):
-    """手冊查到原因時的核對（agent_core/pushed.py，只留猜測打開時；待辦 #76）：match——已知的行跟手冊的說法對得上或對不上（matches）；
+    """手冊查到原因時的核對（agent_core/pushed.py；待辦 #76）：match——已知的行跟手冊的說法對得上或對不上（matches）；
     對不上時 guess、expect、target、check 跟列猜測同一種寫法（它認為的原因、如果是真的應該看得到什麼、要程式先查的字與種類）；對得上時空的（程式不看）。"""
     props = {"match": {"type": "string", "enum": list(matches)}, "guess": _text(DIRECTION_CHARS), "expect": _text(DIRECTION_CHARS),
              "target": _text(DOMAIN_ITEM_CHARS), "check": {"type": "string", "enum": list(checks) + [none]}}

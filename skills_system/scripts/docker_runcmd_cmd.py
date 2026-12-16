@@ -43,10 +43,7 @@ DOCKER_CLI_HINT = ("docker_runcmd 是在容器『裡面』執行指令（容器�
 
 
 def docker_cli_misuse(command):
-    """模型想用 docker_runcmd 跑 docker CLI（docker start／restart／ps…）：回提示文字，否則 None。評測的對照組用
-    AGENT_ABLATE=docker_hint 關掉。"""
-    if "docker_hint" in os.environ.get("AGENT_ABLATE", ""):
-        return None
+    """模型想用 docker_runcmd 跑 docker CLI（docker start／restart／ps…）：回提示文字，否則 None。"""
     words = (command or "").strip().split()
     return DOCKER_CLI_HINT if words[:1] == ["docker"] or words[:2] == ["sudo", "docker"] else None
 

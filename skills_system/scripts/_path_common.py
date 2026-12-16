@@ -94,10 +94,7 @@ def near_paths(path, want="any", limit=5):
     另外認得三種寫法（框架討論紀錄第 53 輪）：整個包在 [ ] 裡（照抄用法的 [路徑]）→ 拿掉方括號存在的排第一個；含 * ? 而且前面有目錄
     （<目錄>/*.md：工具不經過 shell，萬用字元不會展開）→ 只列那個目錄（不存在就照它找相近的目錄；不列對到的檔案，只列幾個的話下一步
     可能只搜那幾個），要檔案的（want=file）不算；名稱一樣的都找不到 → 名稱含這一段的（照相似度排）——只給像程式名稱的字（_PART_NAME：
-    有底線、點、連字號、數字或大小寫混寫）；一般的單字（stop、UDP）多半是被拆開的關鍵字，列含它的檔名只會帶偏（框架討論紀錄第 58 輪）。
-    評測的對照組用 AGENT_ABLATE=path_suggest 關掉（平常不要設）。"""
-    if "path_suggest" in os.environ.get("AGENT_ABLATE", ""):
-        return []
+    有底線、點、連字號、數字或大小寫混寫）；一般的單字（stop、UDP）多半是被拆開的關鍵字，列含它的檔名只會帶偏（框架討論紀錄第 58 輪）。"""
     raw = str(path).strip()
     if want != "file" and ("*" in raw or "?" in raw):
         head = raw[:min(raw.index(c) for c in "*?" if c in raw)]

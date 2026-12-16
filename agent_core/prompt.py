@@ -1,7 +1,7 @@
 """PromptMixin：組 system prompt 與每次送出時附在最尾端的動態區。
 
 排列依「多久變一次」決定（Ollama 只重用跟上一次請求相同的開頭，從第一個不同的 token 開始全部重算）：
-- system prompt（get_system_prompt）只放不常變的：AGENT.md、目前上下文模式的規則、長期記憶、滾動摘要、
+- system prompt（get_system_prompt）只放不常變的：AGENT.md、工具回傳怎麼進上下文的規則、長期記憶、滾動摘要、
   使用者原話、交辦（orchestrator.py）、技能索引（領域的工具不列）、工具使用檢索清單。清單一千多 tokens、只在跑完獨立 session 時多一筆，留在這裡最划算。
 - 動態區（build_state_tail）放小而常變的：Current Agent State、Objective、檢索清單最新一筆。
   每次呼叫只接在送出快照的最後一則訊息後面（ask_ai），不寫進 self.messages——切目錄不再讓整段歷史重算，
@@ -9,7 +9,7 @@
 import os
 import re
 from . import prompt_files
-from .config import CONTEXT_MODES, MEMORY_MAX_CHARS
+from .config import MEMORY_MAX_CHARS
 
 # 摘要裡「看起來是技能」的名稱：反引號包住的 snake_case（可帶 scripts/ 前綴與 _cmd.py／.py 後綴），或 scripts/<x>_cmd.py
 _SKILL_REF_RE = re.compile(r"`(?:scripts/)?([a-z][a-z0-9]*(?:_[a-z0-9]+)+?)(?:_cmd)?(?:\.py)?`|scripts/([a-z][a-z0-9_]*?)_cmd\.py")
@@ -112,12 +112,12 @@ class PromptMixin:
         """文字裡提到、但目前不存在的技能名稱（沒有 tools/<名稱>.md，也沒有 scripts/<名稱>_cmd.py）。
         滾動摘要跨啟動接回，裡面可能還寫著已經移除的技能（實測：plan_task 移除後，舊摘要的未完成事項寫著「指導系統
         執行 plan_task 技能」，新 session 的模型照著去叫，拿到的是一個不存在的技能）。只看同一行有「技能」或是
-        scripts/ 路徑的名稱，上下文模式名稱（claude_code）不算，避免把一般的識別字當成技能。"""
+        scripts/ 路徑的名稱，避免把一般的識別字當成技能。"""
         names = set()
         for line in str(text or "").splitlines():
             for m in _SKILL_REF_RE.finditer(line):
                 name = m.group(1) or m.group(2)
-                if not name or name in CONTEXT_MODES or (m.group(1) and "技能" not in line):
+                if not name or (m.group(1) and "技能" not in line):
                     continue
                 if os.path.exists(os.path.join(self.tools_dir, f"{name}.md")) or \
                         os.path.exists(os.path.join(self.base_path, "scripts", f"{name}_cmd.py")):
@@ -152,10 +152,9 @@ class PromptMixin:
             with open(self.profile_file, "r", encoding="utf-8") as f:
                 profile = f.read().strip()
         skills = self.skills_index_text()      # 領域的工具交給領域做，不列（orchestrator.py）
-        mode_rules = self.context_mode_rules()
         blocks = [
             profile,
-            _sp("context_mode_rules", mode=self.context_mode, rules=mode_rules) if mode_rules else _sp("context_mode", mode=self.context_mode),
+            _sp("context_rules"),
             _sp("memory", memory=self.load_long_term_memory()),
             _sp("summary", summary=self._summary_block()),
             self._user_words_block(),

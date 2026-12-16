@@ -45,13 +45,10 @@ def protect_tail(text):
 
 
 def rejoin_args(args):
-    """參數 list → 一行指令；只有一個參數時原樣傳回（那是模型用引號包好的整串指令）。
-    評測的對照組用 AGENT_ABLATE=rejoin 換回舊的接法（直接用空白接起來，引號會不見；平常不要設）。"""
+    """參數 list → 一行指令；只有一個參數時原樣傳回（那是模型用引號包好的整串指令）。"""
     args = list(args)
     if len(args) == 1:
         return args[0]
-    if "rejoin" in os.environ.get("AGENT_ABLATE", ""):
-        return " ".join(args)
     out = []
     for a in args:
         if a in _SHELL_OPS or _REDIRECT_RE.match(a) or not _NEEDS_QUOTE_RE.search(a):

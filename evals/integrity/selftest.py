@@ -37,6 +37,7 @@ import glob
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import traceback
@@ -599,6 +600,32 @@ def t_eval_fs_root():
     assert seen >= 3, "維運、真實專案、數據題的評測都會設工作目錄"
 
 
+def phase_check_bad_args(text):
+    """phase_check 的文字裡每一個 [PY, "evals/….py", "--參數", …]：給了、那一支的 --help 裡沒有的參數 → [(腳本, [參數])]。"""
+    bad = []
+    for script, rest in re.findall(r'\[PY,\s*"(evals/[\w/]+\.py)"(.*?)\]', text, re.S):
+        flags = sorted(set(re.findall(r'"(--[\w-]+)"', rest)))
+        if not flags:
+            continue
+        out = subprocess.run([sys.executable, "-B", os.path.join(PROJECT, script), "--help"], capture_output=True, text=True, timeout=120,
+                             cwd=PROJECT, env=dict(os.environ, OLLAMA_HOST="127.0.0.1:9")).stdout
+        missing = [x for x in flags if not re.search(r"(?<![\w-])" + re.escape(x) + r"(?![\w-])", out)]
+        if missing:
+            bad.append((script, missing))
+    return bad
+
+
+def t_phase_check_args():
+    """phase_check 叫每一支評測時給的參數，那一支都認得：評測拿掉或改了參數、phase_check 沒跟著改時擋下——那幾行只有真模型的階段驗證
+    （--model）才跑到，以前離線擋不到（2026-12-17：主對話評測拿掉 --modes，phase_check 還在給）。"""
+    with open(os.path.join(PROJECT, "evals", "phase_check.py"), encoding="utf-8") as f:
+        text = f.read()
+    assert len(re.findall(r'\[PY,\s*"evals/', text)) >= 8, "phase_check 叫評測的寫法變了，這個檢查要跟著改"
+    assert phase_check_bad_args(text) == [], phase_check_bad_args(text)
+    planted = 'run([PY, "evals/chat/run.py", "--runs", "3",\n "--modes", "harness"])'
+    assert phase_check_bad_args(planted) == [("evals/chat/run.py", ["--modes"])], "抓得到：給了評測不認得的參數（跨行也算）"
+
+
 def t_baseline_save():
     sys.path.insert(0, os.path.join(PROJECT, "evals"))
     import phase_check as pc
@@ -755,7 +782,8 @@ def main():
                      ("階段驗證的維運比對：只跑一部分時跟基準裡同一組情境的每一次比", t_ops_compare),
                      ("存基準（維運與主對話）：只換這次有跑的情境、其他不動，停用與刪掉的情境拿掉；主對話的總分跟同一組情境比", t_baseline_save),
                      ("主對話的檢查：問現在的狀態，docker_ctl status 也算重新查（記憶裡有舊觀察的那一題也是）；沒有重新查的照舊不過", t_chat_rerun_tools),
-                     ("評測程式設定 agent 的工作目錄時，都一起設定本機檔案技能的可用範圍（HARNESS_FS_ROOT）", t_eval_fs_root)]:
+                     ("評測程式設定 agent 的工作目錄時，都一起設定本機檔案技能的可用範圍（HARNESS_FS_ROOT）", t_eval_fs_root),
+                     ("phase_check 叫每一支評測時給的參數，那一支都認得（看 --help）：評測改了參數、phase_check 沒跟著改時擋下", t_phase_check_args)]:
         check(name, fn)
     failed = [r for r in results if not r[1]]
     for name, _, tb in failed:

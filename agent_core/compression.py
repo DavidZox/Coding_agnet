@@ -478,16 +478,11 @@ class CompressionMixin:
     def ensure_context_budget(self):
         """硬水位：上下文超過 TOKEN_THRESHOLD 就一定要在呼叫模型前壓下來，確保壓縮先於
         Ollama 於 num_ctx 處的靜默截斷。有背景壓縮進行中就先等它（不重複跑），等完仍超標才同步壓縮。
-        claude_code 模式先清除舊的工具回傳（clear_old_tool_results：不呼叫模型、原文在存檔），清完夠了就不壓縮，
-        清除的統計留在 auto_cleared 給 UI 顯示。回傳 True 代表這次確實有壓縮（同步、或剛等完的背景），供 UI 顯示。"""
+        回傳 True 代表這次確實有壓縮（同步、或剛等完的背景），供 UI 顯示。"""
         if self.context_tokens() <= TOKEN_THRESHOLD:
             return False
         waited = self.compression_in_progress()
         self.wait_for_background_compression()
         if self.context_tokens() <= TOKEN_THRESHOLD:
             return waited
-        if self.context_mode == "claude_code" and self.clear_old_tool_results():
-            self.auto_cleared = dict(self.last_clearing)
-            if self.context_tokens() <= TOKEN_THRESHOLD:
-                return False
         return self.compress_context_to_file()

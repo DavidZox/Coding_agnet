@@ -39,9 +39,10 @@ CONTAINERS = ("cah_ops_dind", "cah_dev_dind", "cah_analysis_test")
 
 
 def run_dirs(tag, model=None):
-    """這個 tag 的每一次（*_guess_<tag>_<次>）照時間排；model 給了只取那個模型的。"""
+    """這個 tag 的每一次（*_rehearsal_<模型>_<tag>_<次>；2026-12-17 收斂之前的結果目錄名稱多一段 _guess）照時間排；model 給了只取那個模型的。"""
     who = (model or "gemma4-*").replace(":", "-")
-    return sorted(glob.glob(os.path.join(RESULTS, f"*_rehearsal_{who}_guess_{tag}_[0-9]*")))
+    return sorted(set(glob.glob(os.path.join(RESULTS, f"*_rehearsal_{who}_{tag}_[0-9]*"))
+                      + glob.glob(os.path.join(RESULTS, f"*_rehearsal_{who}_guess_{tag}_[0-9]*"))), key=os.path.basename)
 
 
 def case_of(r):
@@ -79,7 +80,7 @@ def run(tag, models, runs, new, known, data):
         out = os.path.join(RESULTS, f"{sub}_{model.replace(':', '-')}.log")
         log(f"{model} {sub} start")
         with open(out, "w", encoding="utf-8") as f:
-            rc = subprocess.call([py, "-B", "evals/rehearsal/replay.py", "--model", model, "--shifts", folders, "--guess", "--tag", sub],
+            rc = subprocess.call([py, "-B", "evals/rehearsal/replay.py", "--model", model, "--shifts", folders, "--tag", sub],
                                  cwd=PROJECT, stdout=f, stderr=subprocess.STDOUT)
         last = [ln for ln in open(out, encoding="utf-8") if ln.startswith("結果：")]
         log(f"{model} {sub} exit={rc} {last[-1].strip() if last else ''}")

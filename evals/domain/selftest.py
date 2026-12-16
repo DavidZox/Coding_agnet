@@ -137,12 +137,12 @@ def _items(fmt):
 
 
 class FakeChat:
-    """假的 ollama.chat：照 format 的欄位分角色（主 session、領域 session（每一輪的決定與參數表單）、第 1 級修正、系統推來的事件列方向（plan）、
+    """假的 ollama.chat：照 format 的欄位分角色（主 session、領域 session（每一輪的決定與參數表單）、第 1 級修正、
     推來的事件的選（pick）、列猜測（guess）、核對手冊（book）、判根據（basis：照行分開寫的 anyOf）、其他＝提煉與摘要），各自依序取劇本；一則可以是函式
     （看對話決定回什麼），或 "RAW:" 開頭的字串（原樣回，測回覆不是 JSON）。"""
 
-    def __init__(self, main=(), session=(), plan=(), pick=(), guess=(), book=(), basis=(), direction=()):
-        self.q = {"main": list(main), "session": list(session), "plan": list(plan), "pick": list(pick), "guess": list(guess),
+    def __init__(self, main=(), session=(), pick=(), guess=(), book=(), basis=(), direction=()):
+        self.q = {"main": list(main), "session": list(session), "pick": list(pick), "guess": list(guess),
                   "book": list(book), "basis": list(basis), "direction": list(direction)}
         self.calls = []
 
@@ -152,13 +152,11 @@ class FakeChat:
         form = props in ({"thought", "params"}, {"thought", "args"})
         role = ("fix" if "fixable" in props else "basis" if alt and "basis" in alt[0].get("properties", {}) else "direction" if props == {"reason", "answer"}
                 else "book" if "match" in props
-                else "plan" if "directions" in props else "pick" if "pick" in props else "guess" if "guesses" in props
+                else "pick" if "pick" in props else "guess" if "guesses" in props
                 else "session" if "state" in props or form else "main" if "action" in props else "other")
         self.calls.append({"role": role, "format": format, "messages": messages})
         if role == "fix":
             data = {"reason": "（測試）不修", "fixable": False, "args": []}
-        elif role == "plan" and not self.q["plan"]:      # 列方向的乾淨 session：劇本沒寫就是列不出方向
-            data = {"directions": []}
         elif role == "pick" and not self.q["pick"]:      # 推來的事件的選：劇本沒寫就是可以回答了
             data = {"pick": "answer", "reason": "（測試）已知夠了"}
         elif role == "guess" and not self.q["guess"]:    # 列猜測的乾淨 session：劇本沒寫就是列不出猜測
@@ -1630,6 +1628,7 @@ def main():
             ollama.chat = fake
             res = agent.investigate(push)
             assert [c for c in fake.calls if c["role"] == "main"] == [], "不經過主 session"
+            assert [c["role"] for c in fake.calls][0] == "guess", ("只有一條路：沒對上手冊先列猜測（列不出照要查的那一題交辦）", [c["role"] for c in fake.calls][:3])
             job = res["job"]
             assert (job["goal"], job["items"], job["known"]) == ("amr_07 為什麼停了", ["amr_07 為什麼停了（附出處）", "處理建議"], push["known"]), job["items"]
             first = fake.session_msgs(0)[-1]["content"]
@@ -1662,63 +1661,6 @@ def main():
             assert fake.calls == [] and res["job"] is None and push["known"][0] in res["reply"] and res["answers"] == "", "沒有要查的那一題：不叫模型"
             rec = domain_calls.job_steps({"steps": []})
             assert rec == [], rec
-
-        def t_pushed_directions():
-            # 方向清單接在系統推來的事件上（框架討論紀錄第 2 節〈第 28 步：第 9 件量完之後（定案）〉，(甲)）：交辦之前乾淨的 session 想方向（存檔），程式交辦
-            # （子目標是那個方向、項目是方向的問題與處理建議、問題裡寫這一次查的方向），查到就停；回覆列查過的方向與結果。想方向一次想一個（第 4 節〈想方向的 AI
-            # 也帶著經過〉）：沒查到時附上前面所有方向的經過再想下一個（或想不到了），最多 DIRECTIONS_MAX 個，問題跟查過的一模一樣的不交辦
-            from agent_core.config import DIRECTIONS_MAX
-            push = {"event": "00:00:05 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
-                    "known": ["pkg/mod.py:1　00:00:01 [WARN] x.event：X_STOP robot=amr_07"], "facts": "【其他附上的】pkg/use.py 呼叫 alpha"}
-            dirs = [{"question": "alpha 是不是改了", "where": "pkg/mod.py"}, {"question": "呼叫 alpha 的地方是不是改了", "where": "pkg/use.py"}]
-            fake = FakeChat(plan=[{"directions": [dirs[0]]}, {"directions": [dirs[1]]}])   # 領域 session 照預設：每一項都查不到；第 3 次劇本沒寫＝想不到了
-            ollama.chat = fake
-            res = agent.investigate(push)
-            assert [c["role"] for c in fake.calls][0] == "plan" and not [c for c in fake.calls if c["role"] == "main"], "先想方向、不經過主 session"
-            assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, False), (2, False)], ("查不到換下一個", res["directions"])
-            plans = [c for c in fake.calls if c["role"] == "plan"]
-            asked_plan = [c["messages"][-1]["content"] for c in plans]
-            assert len(plans) == 3 and all(c["format"]["properties"]["directions"]["maxItems"] == 1 for c in plans), ("一次想一個；第 3 次想不到了", len(plans))
-            assert "【已經查過的方向】" not in asked_plan[0], asked_plan[0][-400:]
-            assert f"第 1 個方向：{dirs[0]['question']}" in asked_plan[1] and "查不到" in asked_plan[1] and "第 2 個方向" not in asked_plan[1], asked_plan[1][-700:]
-            assert f"第 1 個方向：{dirs[0]['question']}" in asked_plan[2] and f"第 2 個方向：{dirs[1]['question']}" in asked_plan[2], "帶著前面所有方向的經過"
-            store = JobStore(os.path.join(tmp, "logs", "domain_jobs"))
-            jobs = [store.load(d["job"]) for d in res["directions"]]
-            assert [(j["goal"], j["items"]) for j in jobs] == [(d["question"], [f"{d['question']}（附出處）", "處理建議"]) for d in dirs], [j["items"] for j in jobs]
-            firsts = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "session"]
-            assert any("【這一次查的方向】第 2 個：呼叫 alpha 的地方是不是改了（查：pkg/use.py）" in m for m in firsts), "問題裡寫這一次查的方向"
-            assert "【查過的方向】\n1. alpha 是不是改了（查：pkg/mod.py）——查不到\n2. 呼叫 alpha 的地方是不是改了（查：pkg/use.py）——查不到" in res["reply"], res["reply"]
-            assert f"- {push['known'][0]}" in res["reply"] and res["answers"] in res["reply"]
-            last_plan = lambda: json.load(open(os.path.join(tmp, "logs", "plan_jobs", res["plan"], "job.json"), encoding="utf-8"))
-            saved = last_plan()
-            assert saved["directions"] == dirs and saved["ask"] == push["ask"] and [r["why"] for r in saved["rounds"]] == [None, None, "想不到"], saved
-            # 想出來的問題跟查過的一模一樣：不交辦，當成想不到了
-            fake = FakeChat(plan=[{"directions": [dirs[0]]}, {"directions": [dirs[0]]}])
-            ollama.chat = fake
-            res = agent.investigate(push)
-            assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, False)] and [r["why"] for r in last_plan()["rounds"]] == [None, "一模一樣"], \
-                (res["directions"], last_plan()["rounds"])
-            # 一直想得出新的：交辦到 DIRECTIONS_MAX 個就停，不再想方向
-            fake = FakeChat(plan=[{"directions": [{"question": f"方向 {k}", "where": "pkg"}]} for k in range(DIRECTIONS_MAX + 2)])
-            ollama.chat = fake
-            res = agent.investigate(push)
-            assert len(res["directions"]) == DIRECTIONS_MAX and len([c for c in fake.calls if c["role"] == "plan"]) == DIRECTIONS_MAX, res["directions"]
-            # 第 1 個方向查到：想方向的 AI 看了查到的回答再決定（第 4 節〈停在機制這一層〉；劇本沒寫＝說到原因了）——停
-            fake = FakeChat(plan=[{"directions": [dirs[0]]}],
-                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"def alpha" pkg'),
-                                     ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"]),
-                                                           (2, "answered", "照舊使用 alpha", [])], reply="找到了")])
-            ollama.chat = fake
-            res = agent.investigate(push)
-            assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, True)] and len([c for c in fake.calls if c["role"] == "plan"]) == 2, \
-                ("查到之後問一次、說到原因就停", res["directions"])
-            assert [r["why"] for r in last_plan()["rounds"]] == [None, "說到原因"], last_plan()["rounds"]
-            assert "1. alpha 是不是改了（查：pkg/mod.py）——查到" in res["reply"] and "定義在 pkg/mod.py 第 1 行" in res["reply"], res["reply"]
-            # 列不出方向：照要查的那一題交辦，不列查過的方向
-            fake = FakeChat()
-            ollama.chat = fake
-            res = agent.investigate(push)
-            assert len(res["directions"]) == 1 and res["directions"][0]["question"] == push["ask"] and "【查過的方向】" not in res["reply"], res["directions"]
 
         pb_book = ("# 測試手冊\n\n## 停住：讓路\n\n- 適用：X_STOP reason=wait；X_HALT\n- 說明：（測試）\n- 依據：（測試）\n\n"
                    "| # | 查什麼 | 查哪裡 | 只在這時候查 | 記下 |\n|---|---|---|---|---|\n"
@@ -1876,7 +1818,7 @@ def main():
         def t_pushed_pick():
             # 推來的事件的「選」（框架討論紀錄第 4 節〈建議帶著 AI 去查與做〉第 2 步）：手冊對上、有查（固定）的選項時，AI 一次選一個（編號、answer、own）——
             # 程式先試查，只給有新行的（寫明幾行；第 2 步的小修正），都沒有就不叫選——
-            # 選了查：程式照選項查、新的行加進已知（交辦時看得到、可以直接引用）、再選；查（開放）這一步不給選；可以回答了＝照現在的路交辦一次；自己找＝列方向；
+            # 選了查：程式照選項查、新的行加進已知（交辦時看得到、可以直接引用）、再選；查（開放）這一步不給選；可以回答了＝照現在的路交辦一次；自己找＝列猜測；
             # 查的都試過就照現在的路；選不出來當成可以回答了；回覆列查過的建議；沒有查的選項、沒有對上手冊的不叫選
             hb = os.path.join(tmp, "skills_system", "handbooks", "zz_pick.md")
             with open(hb, "w", encoding="utf-8") as f:
@@ -1897,24 +1839,24 @@ def main():
                 assert res["picks"] == [{"id": "S2", "say": "看 amr_08 自己的 log 更早的紀錄", "reason": "看它停下來之前做了什麼", "found": 2}], res["picks"]
                 asked = fake.session_msgs(0)[-1]["content"]
                 assert "robot_amr_08.log:1　" in asked and "robot_amr_08.log:2　" in asked and asked.count("robot_amr_08.log:3　") == 1, asked[:1500]
-                assert not [c for c in fake.calls if c["role"] == "plan"] and res["pick"] is None, "手冊查到原因、查的都試過：不列方向"
+                assert not [c for c in fake.calls if c["role"] == "guess"] and res["pick"] is None, "手冊查到原因、查的都試過：不列猜測"
                 assert "【查過的建議】\nS2 看 amr_08 自己的 log 更早的紀錄（看它停下來之前做了什麼）——查到 2 行" in res["reply"], res["reply"][:900]
                 assert any(k.startswith("robot_amr_08.log:1") for k in res["known"]), res["known"]
                 fake = FakeChat(pick=[{"pick": "own", "reason": "建議都不對"}])
                 ollama.chat = fake
                 res = agent.investigate(push)
-                assert res["pick"] == "own" and res["picks"] == [] and [c for c in fake.calls if c["role"] == "plan"], "自己找：列方向"
+                assert res["pick"] == "own" and res["picks"] == [] and [c for c in fake.calls if c["role"] == "guess"], "自己找：列猜測"
                 fake = FakeChat(pick=["RAW:不是 JSON"])
                 ollama.chat = fake
                 res = agent.investigate(push)
-                assert res["pick"] == "answer" and not [c for c in fake.calls if c["role"] == "plan"] and fake.session_msgs(0), "選不出來：照現在的路"
+                assert res["pick"] == "answer" and not [c for c in fake.calls if c["role"] == "guess"] and fake.session_msgs(0), "選不出來：照現在的路"
                 with open(hb, "w", encoding="utf-8") as f:
                     f.write(pick_book().replace("| ①.kind=parked | 查（固定） | 看 {①.other} 自己的 log 更早的紀錄 | {①.other} 的 log，最後 3 行 |\n", ""))
                 fake = FakeChat()
                 ollama.chat = fake
                 res = agent.investigate(push)
                 assert not [c for c in fake.calls if c["role"] == "pick"] and res["pick_job"] is None and fake.session_msgs(0), "查的選項都沒有新行：不叫選、照現在的路"
-                assert not [c for c in fake.calls if c["role"] == "plan"], "手冊查到原因：不列方向"
+                assert not [c for c in fake.calls if c["role"] == "guess"], "手冊查到原因：不列猜測"
                 with open(hb, "w", encoding="utf-8") as f:
                     f.write(pb_book)
                 fake = FakeChat()
@@ -1931,8 +1873,8 @@ def main():
 
         def t_pushed_playbook():
             # 推來的事件先照手冊查（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：對上的那一節查到的行照原文加進已知（回覆看得到、AI 可以直接引用），
-            # 其他附上的拿掉重複的行；手冊查到原因時不列方向、照要查的那一題交辦、問題裡附手冊的建議；沒查到原因時照舊列方向（乾淨的 session 看得到手冊查過的）；
-            # 沒有對上的手冊照舊
+            # 其他附上的拿掉重複的行；手冊查到原因時不列猜測、照要查的那一題交辦、問題裡附手冊的建議；沒查到原因時列猜測（乾淨的 session 看得到手冊查過的）；
+            # 沒有對上的手冊也列猜測
             from agent_core import playbook
             hb = os.path.join(tmp, "skills_system", "handbooks", "zz_test.md")
             with open(hb, "w", encoding="utf-8") as f:
@@ -1945,7 +1887,7 @@ def main():
                 fake = FakeChat()
                 ollama.chat = fake
                 res = agent.investigate(push)
-                assert not [c for c in fake.calls if c["role"] in ("plan", "main")], "手冊查到原因：不列方向"
+                assert not [c for c in fake.calls if c["role"] in ("guess", "main")], "手冊查到原因：不列猜測"
                 assert res["playbook"]["settled"] and res["playbook"]["titles"] == ["停住：讓路"], res["playbook"]
                 first = fake.session_msgs(0)[-1]["content"]
                 assert "【手冊：停住：讓路】" in first and first.count("rosout.log:2　") == 1 and "【其他】留著" in first, ("加進已知、附上的拿掉重複的", first[:1200])
@@ -1955,12 +1897,12 @@ def main():
                 fake = FakeChat()
                 ollama.chat = fake
                 res = agent.investigate(later)
-                plans = [c for c in fake.calls if c["role"] == "plan"]
-                assert plans and not res["playbook"]["settled"] and "【手冊：停住：讓路】" in plans[0]["messages"][-1]["content"], "沒查到原因：照舊列方向，看得到手冊查過的"
+                listing = [c for c in fake.calls if c["role"] == "guess"]
+                assert listing and not res["playbook"]["settled"] and "【手冊：停住：讓路】" in listing[0]["messages"][-1]["content"], "沒查到原因：列猜測，看得到手冊查過的"
                 fake = FakeChat()
                 ollama.chat = fake
                 res = agent.investigate(dict(push, event="08:01:45 x.event：X_OTHER robot=amr_07"))
-                assert res["playbook"] is None and [c for c in fake.calls if c["role"] == "plan"], "沒有對上的手冊：照舊"
+                assert res["playbook"] is None and [c for c in fake.calls if c["role"] == "guess"], "沒有對上的手冊：列猜測"
             finally:
                 os.remove(hb)
                 agent.current_cwd = tmp
@@ -1994,43 +1936,8 @@ def main():
                 os.remove(hb)
                 agent.current_cwd = tmp
 
-        def t_pushed_free():
-            # 自由查看（框架討論紀錄第 4 節〈框架還是模型〉的 B；AGENT_PUSHED_FREE=1，預設關）：手冊沒查到原因時不叫想方向的 AI、照要查的那一題
-            # 交辦一次、技能次數與回合的上限是 DIRECTIONS_MAX 個方向加起來（系統提示也照這個寫）；手冊查到原因的照舊（原因程式說、上限照舊）
-            from agent_core import pushed as pushed_mod
-            from agent_core.config import DIRECTIONS_MAX, DOMAIN_STEPS_MAX, DOMAIN_TURNS_MAX
-            hb = os.path.join(tmp, "skills_system", "handbooks", "zz_free.md")
-            with open(hb, "w", encoding="utf-8") as f:
-                f.write(pb_book)
-            agent.current_cwd = pb_logs()
-            push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
-                    "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
-            later = dict(push, known=["rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"])
-            pushed_mod.PUSHED_FREE = True
-            try:
-                fake = FakeChat()
-                ollama.chat = fake
-                res = agent.investigate(later)
-                assert not [c for c in fake.calls if c["role"] == "plan"], "自由查看：不叫想方向的 AI"
-                assert len(res["directions"]) == 1 and res["directions"][0]["question"] == later["ask"] and "【查過的方向】" not in res["reply"], res["directions"]
-                big = {"steps": DIRECTIONS_MAX * DOMAIN_STEPS_MAX, "turns": DIRECTIONS_MAX * DOMAIN_TURNS_MAX}
-                assert res["job"]["budget"] == big, ("上限是幾個方向加起來", res["job"]["budget"])
-                assert f"最多用 {big['steps']} 個技能" in fake.session_msgs(0)[0]["content"], "系統提示照這一次的上限寫"
-                fake = FakeChat()
-                ollama.chat = fake
-                res = agent.investigate(push)
-                assert res["job"]["budget"]["steps"] == DOMAIN_STEPS_MAX and "【原因】" in res["reply"], "手冊查到原因的照舊"
-            finally:
-                pushed_mod.PUSHED_FREE = False
-                os.remove(hb)
-                agent.current_cwd = tmp
-            fake = FakeChat()
-            ollama.chat = fake
-            res = agent.investigate(dict(later, event="08:01:47 x.event：X_OTHER robot=amr_07"))
-            assert [c for c in fake.calls if c["role"] == "plan"] and res["job"]["budget"]["steps"] == DOMAIN_STEPS_MAX, "關掉：照舊列方向、上限照舊"
-
         def t_playbook_check():
-            # 只留猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉）：猜測寫的那一種程式先查——事件（代碼與 欄位=值）、對象的 log
+            # 列猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉）：猜測寫的那一種程式先查——事件（代碼與 欄位=值）、對象的 log
             # （第一個字照檔名認）照推來的那一刻之前的最後 N 筆／行（同手冊的查法）；資源：推來那一刻的資源快照裡每一個字都對上的項目（值或類別名稱，
             # 不分大小寫、前後不接英數字），附 檔名:行號（那一項開始的行）、空的欄位不列、超過上限寫還有幾項；沒有快照寫明；無、看不懂的不查（None）
             from agent_core import playbook
@@ -2292,10 +2199,9 @@ def main():
             assert datamap.changes(base, None, push, 3) == [], "沒有資料夾：空的"
 
         def t_pushed_guess_deeper():
-            # 資料地圖第 2 步：往下一層（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉；只留猜測、有地圖時）：查證成立之後，程式照地圖的關係列下一站
+            # 資料地圖第 2 步：往下一層（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉；有地圖時）：查證成立之後，程式照地圖的關係列下一站
             # （回答引用的行提到的對象自己的紀錄、快照那一筆），乾淨的 session 問一次「原因還是經過」（answer＝這就是原因、下一站、own＝自己找）；選了下一站，
             # 查到的行加進已知、再交辦一次（子目標往下一層、判定）；成立就用往下一層的回答，查不到照查證成立的回答；回覆多【往下一層】；沒有地圖不問
-            from agent_core import pushed as pushed_mod
             real = os.path.join(tmp, "skills_system", "maps")
             aside = os.path.join(tmp, "maps_aside")
             shutil.move(real, aside)
@@ -2313,7 +2219,6 @@ def main():
             first = [ds("domains", domains=["repo_analysis"]), ds("report", answers=[(1, "answered", "amr_07 在讓停著的 amr_08", ["rosout.log:2"], "成立"),
                                                                                      (2, "answered", "把 amr_08 開走", [])], reply="成立")]
             store = JobStore(os.path.join(tmp, "logs", "domain_jobs"))
-            pushed_mod.PUSHED_GUESS = True
             try:
                 # 選下一站：往下一層查證成立——用往下一層的回答
                 fake = FakeChat(guess=[{"guesses": [g]}], pick=[{"pick": "N1", "reason": "還沒說 amr_08 為什麼停著"}],
@@ -2363,7 +2268,6 @@ def main():
                 res = agent.investigate(later)
                 assert not [c for c in fake.calls if c["role"] == "pick"] and res["deeper"] is None and "【往下一層】" not in res["reply"], res["reply"]
             finally:
-                pushed_mod.PUSHED_GUESS = False
                 shutil.rmtree(real)
                 shutil.move(aside, real)
                 agent.current_cwd = tmp
@@ -2371,7 +2275,6 @@ def main():
         def t_pushed_changes():
             # 推來之前改了什麼放進已知（框架討論紀錄第 4 節〈f4 量完之後〉）：列猜測、查證的交辦都看得到，回答可以直接引用；附上的紀錄拿掉重複的行；
             # 沒有地圖照舊
-            from agent_core import pushed as pushed_mod
             real = os.path.join(tmp, "skills_system", "maps")
             aside = os.path.join(tmp, "maps_aside_chg")
             shutil.move(real, aside)
@@ -2389,7 +2292,6 @@ def main():
             g = {"guess": "等待的秒數被改小", "expect": "X_SET 改了 x.wait", "check": "事件", "target": "X_SET"}
             session = [ds("domains", domains=["repo_analysis"]), ds("report", answers=[(1, "answered", "x.wait 改成 0.5", ["rosout.log:6"], "成立"),
                                                                                        (2, "answered", "改回去", [])], reply="成立")]
-            pushed_mod.PUSHED_GUESS = True
             try:
                 fake = FakeChat(guess=[{"guesses": [g]}], session=list(session))
                 ollama.chat = fake
@@ -2409,7 +2311,6 @@ def main():
                 user = next(c for c in fake.calls if c["role"] == "guess")["messages"][-1]["content"] if any(c["role"] == "guess" for c in fake.calls) else ""
                 assert "【推來之前改了什麼】" not in user and not any("推來之前改了什麼" in k for k in res["known"]), "沒有地圖：沒有這一段"
             finally:
-                pushed_mod.PUSHED_GUESS = False
                 shutil.rmtree(real)
                 shutil.move(aside, real)
                 agent.current_cwd = tmp
@@ -2453,7 +2354,6 @@ def main():
             yes1 = yes(["rosout.log:7"], "x.wait 從 0.5 改成 5")
             yes2 = yes(["rosout.log:2"], "amr_07 在讓停著的 amr_08", advice_refs=["rosout.log:7"])     # 建議那一項引用改動：不算進根據
             yes3 = yes(["rosout.log:1", "rosout.log:5"], "（查證的說法）amr_08 待命之後 amr_07 就沒有紀錄了，符合程式當掉")
-            pushed_mod.PUSHED_GUESS = True
             try:
                 # 只是對得上：猜測 3 不算成立，換猜測 2；判的 AI 看不到查證的說法、推來的那一行、建議那一項引用的行
                 fake = FakeChat(guess=[{"guesses": [g3, g2]}], session=yes3 + yes2,
@@ -2642,7 +2542,6 @@ def main():
                 assert rows2[at2 + 1].strip().startswith("系統的說明：X_PLAN（INFO；"), ("事件表匯出的一列也照代碼附說明", said)
                 assert res["directions"][0]["found"], res["directions"]
             finally:
-                pushed_mod.PUSHED_GUESS = False
                 shutil.rmtree(real)
                 shutil.move(aside, real)
                 agent.current_cwd = tmp
@@ -2650,7 +2549,6 @@ def main():
         def t_pushed_verdict_line():
             # 要寫判定的那一項寫成立：出處要對到行（框架討論紀錄第 4 節〈f6 量完之後〉）——只寫整份 #編號 的交回、寫明要寫到寫著它的那一行；
             # 補上了照收（再判根據），還是只寫整份 #編號 的不算成立（回答沒通過核對）
-            from agent_core import pushed as pushed_mod
             d = os.path.join(tmp, "vl_logs")
             shutil.copytree(pb_logs(), d, dirs_exist_ok=True)
             agent.current_cwd = d
@@ -2665,7 +2563,6 @@ def main():
                     refs = ["rosout.log:2"] if fix and back in messages[-1]["content"] else [f"#{rid}"]
                     return ds("report", answers=[(1, "answered", "amr_07 在讓停著的 amr_08", refs, "成立"), (2, "answered", "把 amr_08 開走", [])], reply="成立")
                 return one
-            pushed_mod.PUSHED_GUESS = True
             try:
                 for fix in (True, False):
                     fake = FakeChat(guess=[{"guesses": [g]}], session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"),
@@ -2677,7 +2574,6 @@ def main():
                     assert res["directions"][0]["found"] is fix, (fix, res["directions"])
                     assert fix or "成立，但回答沒通過核對" in res["reply"], res["reply"]
             finally:
-                pushed_mod.PUSHED_GUESS = False
                 agent.current_cwd = tmp
 
         def t_cited_text():
@@ -2691,10 +2587,10 @@ def main():
             assert sess.cited_lines(job) == [line], ("回答文字的 檔名:行號 也算、讀不到的不算", sess.cited_lines(job))
 
         def t_pushed_guess():
-            # 只留猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉；AGENT_PUSHED_GUESS=1，預設關）：手冊沒查到原因時不想方向，
+            # 列猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉；2026-12-17 起是唯一的路，沒有開關）：手冊沒查到原因時，
             # 乾淨的 session 一次列猜測（存檔；有資源快照時列出有哪幾類；拿掉重複的、最多 GUESSES_MAX 個）；一個猜測一個查證——程式先照猜測的那一種查、
             # 查到的行加進那一次交辦的已知（可以直接引用），交辦只給猜測（子目標是查證它、不寫去哪查）；查證成立就停、回覆列查過的猜測；都沒成立
-            # 請值班的人確認；列不出猜測照要查的那一題；手冊查到原因的照舊（不叫列猜測）；關掉照舊列方向
+            # 請值班的人確認；列不出猜測照要查的那一題；手冊查到原因的不叫列猜測；沒對上手冊的也列猜測
             from agent_core import playbook
             from agent_core import pushed as pushed_mod
             from agent_core.config import GUESS_VERDICTS, GUESSES_MAX
@@ -2718,7 +2614,6 @@ def main():
                  {"guess": "amr_08 在資源裡是停著", "expect": "資源快照裡 amr_08 是 parked", "check": "資源", "target": "amr_08"},
                  {"guess": "多的一個", "expect": "—", "check": "無", "target": ""}]
             store = JobStore(os.path.join(tmp, "logs", "domain_jobs"))
-            pushed_mod.PUSHED_GUESS = True
             try:
                 # 第 1 個：回答了、判定是不成立（寫了不成立也是回答）——不算成立，換下一個；後面兩個照預設查不到、沒有判定
                 fake = FakeChat(guess=[{"guesses": [g[0], g[0]] + g[1:]}],
@@ -2732,7 +2627,7 @@ def main():
                 assert judged and all(r["properties"]["item"]["enum"] == [1] and r["properties"]["verdict"]["enum"] == list(GUESS_VERDICTS)
                                       for r in judged), ("只有第 1 項要寫判定", judged[:1])
                 calls = [c for c in fake.calls if c["role"] == "guess"]
-                assert not [c for c in fake.calls if c["role"] == "plan"] and len(calls) == 1, "不想方向、列一次猜測"
+                assert len(calls) == 1, "列一次猜測"
                 row = calls[0]["format"]["properties"]["guesses"]
                 look, skip = [x["properties"] for x in row["items"]["anyOf"]]
                 assert row["maxItems"] == GUESSES_MAX and list(look) == ["guess", "expect", "target", "check"], ("先寫要查的字、再寫哪一種", row)
@@ -2783,23 +2678,21 @@ def main():
                 fake = FakeChat()
                 ollama.chat = fake
                 res = agent.investigate(push)
-                assert not [c for c in fake.calls if c["role"] in ("guess", "plan")] and "【原因】" in res["reply"], "手冊查到原因的照舊"
+                assert not [c for c in fake.calls if c["role"] == "guess"] and "【原因】" in res["reply"], "手冊查到原因的照舊"
             finally:
-                pushed_mod.PUSHED_GUESS = False
                 os.remove(hb)
                 os.remove(mp)
                 agent.current_cwd = tmp
             fake = FakeChat()
             ollama.chat = fake
             agent.investigate(dict(later, event="08:01:47 x.event：X_OTHER robot=amr_07"))
-            assert [c for c in fake.calls if c["role"] == "plan"] and not [c for c in fake.calls if c["role"] == "guess"], "關掉：照舊列方向"
+            assert [c["role"] for c in fake.calls if c["role"] in ("guess", "book")] == ["guess"], "沒對上手冊：列猜測（只有這一條路，沒有開關）"
 
         def t_pushed_book_check():
-            # 手冊說錯原因（待辦 #76；框架討論紀錄第 2 節〈f2 量完之後（定案）〉、第 4 節〈手冊說錯原因〉）：只留猜測打開、手冊查到原因時，乾淨的 session
+            # 手冊說錯原因（待辦 #76；框架討論紀錄第 2 節〈f2 量完之後（定案）〉、第 4 節〈手冊說錯原因〉）：手冊查到原因時，乾淨的 session
             # 先核對已知的行跟手冊的說法對不對得上——對得上照舊（原因程式照手冊說、只問建議）；對不上：它寫的原因當成一個猜測，程式先查、交辦查證，
             # 判定成立而且回答過了核對：【原因】照手冊寫，查到的放【核對手冊】（甲：不換掉手冊的說法、程式不寫「對不上」，f3 的 B2 讀錯手冊也被換掉）；
-            # 不成立照手冊、只問建議，回覆另外寫一行；關掉不核對
-            from agent_core import pushed as pushed_mod
+            # 不成立照手冊、只問建議，回覆另外寫一行；每一件手冊查到原因的都核對（沒有開關）
             from agent_core.config import BOOK_MATCH
             hb = os.path.join(tmp, "skills_system", "handbooks", "zz_book.md")
             with open(hb, "w", encoding="utf-8") as f:
@@ -2817,14 +2710,13 @@ def main():
 
             def told(q):    # 查證、往下一層的工作單只寫手冊說的，不說它就是這一次的原因（框架討論紀錄第 4 節〈f9 量完之後〉的乙1）
                 return "【手冊說的原因】" in q and "〈停住：讓路〉（測試）" in q and "就是這一次的原因" not in q
-            pushed_mod.PUSHED_GUESS = True
             try:
                 # 對得上：照舊（只問處理建議），回覆多一行核對的結果
                 fake = FakeChat(book=[{"match": "對得上", "guess": "", "expect": "", "target": "", "check": "無"}])
                 ollama.chat = fake
                 res = agent.investigate(push)
                 book = [c for c in fake.calls if c["role"] == "book"]
-                assert len(book) == 1 and not [c for c in fake.calls if c["role"] in ("guess", "plan")], "手冊查到原因：核對一次、不列猜測"
+                assert len(book) == 1 and not [c for c in fake.calls if c["role"] == "guess"], "手冊查到原因：核對一次、不列猜測"
                 user = book[0]["messages"][-1]["content"]
                 assert "〈停住：讓路〉（測試）" in user and "把 amr_08 開走（它 STANDBY）" in user and "robot_amr_08.log:1　" in user, \
                     ("核對的那一則附手冊的原因、這一次對上的做法與查到的行", user)
@@ -2880,17 +2772,8 @@ def main():
                     ("查證另提的原因只寫手冊說的；沒成立、照手冊只問建議的那一次照舊說手冊的原因就是這一次的原因", asks[1][-600:])
                 assert res["deeper"] is None, "查證沒有成立不往下一層"
             finally:
-                pushed_mod.PUSHED_GUESS = False
                 os.remove(hb)
                 os.remove(mp)
-                agent.current_cwd = tmp
-            fake = FakeChat()
-            ollama.chat = fake
-            agent.current_cwd = pb_logs()
-            try:
-                res = agent.investigate(push)
-                assert not [c for c in fake.calls if c["role"] == "book"] and res["recheck"] is None, "關掉：不核對"
-            finally:
                 agent.current_cwd = tmp
 
         def t_pushed_cite():
@@ -2974,39 +2857,9 @@ def main():
             finally:
                 agent.current_cwd = tmp
 
-        def t_pushed_trail():
-            # 換方向時帶著經過（框架討論紀錄第 4 節〈建議帶著 AI 去查與做 第 4 步〉，待辦 #61）：沒查到的方向由程式整理一筆經過交給下一個方向——第一則訊息多一段
-            # 【前面的方向】（問什麼、用了哪些技能、結果與沒過的原因、回答的前幾句、引用過的行），引用過的行沒有用工具讀過也可以當出處（核對照樣看那一行）。
-            # 以前每個方向是新的領域 session、從頭查（第 10 件遮掉：前兩個方向查到了、出處寫錯，第三個看不到）
-            push = {"event": "00:00:05 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
-                    "known": ["x.log:1　00:00:01 [WARN] x.event：X_STOP robot=amr_07", "pkg/use.py:5　00:00:09 return alpha(3)"],
-                    "facts": "【其他附上的】（沒有）"}
-            dirs = [{"question": "alpha 回傳什麼", "where": "pkg/mod.py"}, {"question": "alpha 是不是改了", "where": "pkg/mod.py"}]
-            wrong = [(1, "answered", "alpha 回傳 x + 9137", ["pkg/mod.py:2", "pkg/use.py:5"]), (2, "answered", "改回原本的寫法", [])]
-            fake = FakeChat(plan=[{"directions": [dirs[0]]}, {"directions": [dirs[1]]}],
-                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"return" pkg'),
-                                     ds("report", answers=wrong, reply="找到了"), ds("report", answers=wrong, reply="找到了"),   # 第 1 個方向：數字寫錯，交回之後照舊
-                                     ds("domains", domains=["repo_analysis"]),
-                                     ds("report", answers=[(1, "answered", "alpha 回傳 x + 1", ["pkg/mod.py:2"]), (2, "answered", "照舊", [])], reply="找到了")])
-            ollama.chat = fake
-            res = agent.investigate(push)
-            assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, False), (2, True)], ("第 2 個方向直接引用第 1 個方向引用過的行", res["directions"])
-            store = JobStore(os.path.join(tmp, "logs", "domain_jobs"))
-            one, two = [store.load(d["job"]) for d in res["directions"]]
-            assert "【前面的方向】" not in one["messages"][0]["content"] and not one["previous"], "第 1 個方向沒有前面的方向"
-            first, line = two["messages"][0]["content"], "pkg/mod.py:2　return x + 1"
-            for want in ("【前面的方向】", f"第 1 個方向：{dirs[0]['question']}", "search_text", "答了，但沒通過核對", "alpha 回傳 x + 9137", line):
-                assert want in first, (want, first[-900:])
-            assert line in two["given"] and not two.get("problems"), ("引用過的行可以直接當出處", two["given"], two.get("problems"))
-            # 經過裡同一行只帶一次：工具讀到的原文與已知裡的寫法（時:分:秒）都對得到時，用已知的寫法
-            assert [x for x in two["previous"][0]["lines"] if x.startswith("pkg/use.py:5")] == ["pkg/use.py:5　00:00:09 return alpha(3)"], two["previous"][0]["lines"]
-            assert two["previous_kind"] == "direction" and two["attempt"] == 2, (two.get("previous_kind"), two.get("attempt"))
-            assert "- 第 2 個方向（之前：第 1 個 答了，但沒通過核對）" in two["result"]["report"], two["result"]["report"][:500]
-
-        def t_pushed_own_logs():
-            # 程式補看對象自己的紀錄（框架討論紀錄第 4 節〈沒去看另一個對象自己的紀錄〉）：方向查完、還要再想方向時，回答提到的對象（帶數字的名稱）在資料夾裡
-            # 有自己的 log（檔名寫著它）、這幾個方向都還沒讀過的，程式讀推來那一刻之前的最後 OWN_LOG_LINES 行放進經過（可以直接當出處）；想方向的那一則列出
-            # 還沒有方向讀過的紀錄檔。以前回答提到另一台車、它自己的 log 卻沒人去看（第 18 件）
+        def t_playbook_own_logs():
+            # 對象自己的紀錄（往下一層列下一站時用，datamap.stops）：回答提到的對象（帶數字的名稱）在資料夾裡自己的 log（檔名寫著它），
+            # 讀推來那一刻之前的最後 last 行；讀過的跳過、沒提到的對象不讀、最多 limit 份
             from agent_core import playbook
             from agent_core.config import OWN_LOG_LINES
             d = os.path.join(tmp, "own_logs")
@@ -3019,71 +2872,16 @@ def main():
                         + "[WARN] [101.000000000] [task_agent]: amr_09 前方有東西，停車等候\n[INFO] [105.000000000] [task_agent]: 繼續前進\n")
             with open(os.path.join(d, "robot_amr_05.log"), "w", encoding="utf-8") as f:
                 f.write("[INFO] [90.000000000] [task_agent]: 待命中\n")
-            agent.current_cwd = d
-            try:
-                push = {"event": "08:01:42 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
-                        "known": ["rosout.log:2　08:01:42.000 [INFO] x.event：X_STOP robot=amr_07"], "facts": "【其他附上的】（沒有）"}
-                d1, d2 = {"question": "amr_07 在等誰", "where": "rosout.log"}, {"question": "amr_09 為什麼沒過去", "where": "amr_09 的紀錄"}
-                cause = "robot_amr_09.log:" + str(OWN_LOG_LINES + 3)
-
-                def act(messages):       # 照對話決定（第幾個方向、在哪一步）：程式交回幾次都一樣
-                    if "先選領域" in messages[-1]["content"] or "還沒選領域" in messages[-1]["content"]:
-                        return ds("domains", domains=["repo_analysis"])
-                    if "【這一次查的方向】第 2 個" in messages[1]["content"]:
-                        return ds("report", answers=[(1, "answered", "amr_09 前方有東西、停車等候，沒過去", [cause]),
-                                                     (2, "answered", "清掉 amr_09 前方的東西", [])], reply="找到了")
-                    return ds("report", answers=[(1, "not_found", "amr_07 在等 amr_09 讓路，查不到 amr_09 為什麼沒過去", []),
-                                                 (2, "answered", "先看 amr_09 的狀態", [])], reply="查不到")
-                fake = FakeChat(plan=[{"directions": [d1]}, {"directions": [d2]}], session=[act] * 12)
-                ollama.chat = fake
-                res = agent.investigate(push)
-                assert [(x["n"], x["found"]) for x in res["directions"]] == [(1, False), (2, True)], ("補看的行可以直接當出處", res["directions"])
-                store = JobStore(os.path.join(tmp, "logs", "domain_jobs"))
-                two = store.load(res["directions"][1]["job"])
-                looked = two["previous"][0].get("looked") or []
-                assert len(looked) == OWN_LOG_LINES and looked[-1].startswith(cause + "　") and "繼續前進" not in " ".join(looked), \
-                    ("推來那一刻之前的最後 N 行", looked[-3:])
-                assert all(x in two["given"] for x in looked) and "程式補看" in two["messages"][0]["content"], two["messages"][0]["content"][-700:]
-                plans = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "plan"]
-                assert "前方有東西，停車等候" in plans[1] and "robot_amr_05.log" in plans[1] and "robot_amr_09.log（" not in plans[1], plans[1][-900:]
-                # 讀過的不補看、沒提到的對象不補看、最多 limit 份
-                assert playbook.own_logs(d, "等 amr_09", push, {"robot_amr_09.log"}, OWN_LOG_LINES, 3) == []
-                assert [fn for fn, _ in playbook.own_logs(d, "等 amr_09 與 amr_05", push, set(), OWN_LOG_LINES, 1)] == ["robot_amr_05.log"]
-                assert playbook.own_logs(d, "等 amr_07 讓路", push, set(), OWN_LOG_LINES, 3) == []
-            finally:
-                agent.current_cwd = tmp
-
-        def t_pushed_deeper():
-            # 停在機制這一層（框架討論紀錄第 4 節〈停在機制這一層〉）：一個方向查到、還沒到上限時，想方向的 AI 看了查到的回答再決定——說到原因就停，
-            # 還沒說到就往下一層（帶著前面所有方向的經過）；回覆放每一個查到的方向的回答，往下一層沒查到時保留前面查到的（以前查到就停，停在機制那一層）
-            push = {"event": "00:00:05 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
-                    "known": ["x.log:1　00:00:01 [WARN] x.event：X_STOP robot=amr_07"], "facts": "【其他附上的】（沒有）"}
-            d1, d2 = {"question": "alpha 在哪裡定義", "where": "pkg"}, {"question": "alpha 回傳什麼", "where": "pkg/mod.py"}
-            first = [ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"def alpha" pkg'),
-                     ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"]), (2, "answered", "照舊使用 alpha", [])],
-                        reply="找到了")]
-            second = [ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"return x" pkg'),
-                      ds("report", answers=[(1, "answered", "alpha 回傳 x + 1", ["pkg/mod.py:2"]), (2, "answered", "照舊", [])], reply="找到了")]
-            fake = FakeChat(plan=[{"directions": [d1]}, {"directions": [d2]}], session=first + second)
-            ollama.chat = fake
-            res = agent.investigate(push)
-            assert [(d["n"], d["found"]) for d in res["directions"]] == [(1, True), (2, True)], ("還沒說到原因：往下一層", res["directions"])
-            plans = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "plan"]
-            # 往下一層一件事最多一次（第 4 節〈往下一層一件事最多一次〉）：往下一層的方向又查到就停，不再問（以前第 2 個查到之後又問一次）
-            assert len(plans) == 2, ("第 1 次、第 1 個查到之後；往下一層又查到就停", len(plans))
-            assert "說到的是原因" in plans[1] and "定義在 pkg/mod.py 第 1 行" in plans[1] and f"第 1 個方向：{d1['question']}" in plans[1], plans[1][-900:]
-            assert "定義在 pkg/mod.py 第 1 行" in res["reply"] and "alpha 回傳 x + 1" in res["reply"], ("回覆放每一個查到的方向的回答", res["reply"][-900:])
-            saved = json.load(open(os.path.join(tmp, "logs", "plan_jobs", res["plan"], "job.json"), encoding="utf-8"))
-            assert [r["why"] for r in saved["rounds"]] == [None, None], saved["rounds"]
-            # 往下一層沒查到：回覆保留前面查到的回答，job 是查到的那一個
-            fake = FakeChat(plan=[{"directions": [d1]}, {"directions": [d2]}], session=first)      # 第 2 個方向照預設：每一項都查不到
-            ollama.chat = fake
-            res = agent.investigate(push)
-            assert [(d["n"], d["found"]) for d in res["directions"]][:2] == [(1, True), (2, False)], res["directions"]
-            assert "定義在 pkg/mod.py 第 1 行" in res["reply"] and res["job"]["id"] == res["directions"][0]["job"], ("保留前面查到的", res["reply"][-900:])
-            # 往下一層沒查到：照舊換方向（想一個不一樣的，不是再問一次往下一層）
-            plans = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "plan"]
-            assert len(plans) == 3 and "說到的是原因" not in plans[2] and "最後一個沒有查到" in plans[2], plans[2][-500:]
+            push = {"event": "08:01:42 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了",
+                    "known": ["rosout.log:2　08:01:42.000 [INFO] x.event：X_STOP robot=amr_07"], "facts": ""}
+            got = playbook.own_logs(d, "amr_07 在等 amr_09", push, set(), OWN_LOG_LINES, 3)
+            assert [fn for fn, _ in got] == ["robot_amr_09.log"], got
+            rows = got[0][1]
+            assert len(rows) == OWN_LOG_LINES and rows[-1].startswith(f"robot_amr_09.log:{OWN_LOG_LINES + 3}　") and "繼續前進" not in " ".join(rows), \
+                ("推來那一刻之前的最後 N 行", rows[-3:])
+            assert playbook.own_logs(d, "等 amr_09", push, {"robot_amr_09.log"}, OWN_LOG_LINES, 3) == []
+            assert [fn for fn, _ in playbook.own_logs(d, "等 amr_09 與 amr_05", push, set(), OWN_LOG_LINES, 1)] == ["robot_amr_05.log"]
+            assert playbook.own_logs(d, "等 amr_07 讓路", push, set(), OWN_LOG_LINES, 3) == []
 
         def t_cite_clock():
             # 時間的兩種寫法（設計筆記 2.178）：工具讀到的 log 行寫秒數（ROS 2 的 [1795849921.630…]），推來的已知寫時:分:秒；AI 照已知的寫法寫時間、引用工具讀到的那一行，
@@ -3584,29 +3382,25 @@ def main():
                          ("沒有交辦直接回答：使用者列了編號的項目時核對每一項都答了，漏了交回一次、交回過照收；縮排的編號、沒有編號的問題不核對", t_direct_items),
                          ("系統推來的事件：不經過主 session、程式直接交辦（要查的那一題與處理建議）、回覆由程式組（已知照原文）、AI 答的那幾行另外交回；"
                           "附上已知時建議由程式保證有答（schema 只給 answered、字開頭寫查不到交回）；確認關卡照 answer 回答；沒有要查的那一題不叫模型", t_pushed),
-                         ("系統推來的事件的方向清單（甲）：先由乾淨的 session 列方向（存檔）、程式照編號一個一個交辦（子目標是方向、問題裡寫這一次查的方向）、"
-                          "查到就停、查不到換下一個、回覆列查過的方向與結果；列不出方向時照要查的那一題", t_pushed_directions),
                          ("排查手冊：一份人看得懂的 .md（查法表與建議表）、通用的骨架照表查（對上事件、推來的那一刻之前的行、後面的列用前面記下的值、條件沒對上不查）、"
                           "建議有條件的對上了＝查到原因；寫錯指出哪一節哪一列；技能書裡的手冊每一節都讀得懂、代碼都在事件目錄裡", t_playbook),
                          ("建議表的四欄：種類是做、查（固定）、查（開放），怎麼做照種類讀（查哪裡的寫法；範圍、查到、最多幾步、技能；動手前、步驟、做完核對）、"
                           "值照記下的填好；給人的建議與查到原因只看做；選項照順序編號（S1…）；舊的兩欄讀成做、結果不變；寫錯指出哪一列", t_playbook_options),
-                         ("系統推來的事件先照手冊查：查到的行加進已知（回覆看得到）、附上的拿掉重複的；查到原因時不列方向、問題附建議；沒查到原因照舊列方向；"
-                          "沒有對上的手冊照舊", t_pushed_playbook),
+                         ("系統推來的事件先照手冊查：查到的行加進已知（回覆看得到）、附上的拿掉重複的；查到原因時不列猜測、問題附建議；沒查到原因列猜測；"
+                          "沒有對上的手冊也列猜測", t_pushed_playbook),
                          ("已知的照手冊說：手冊查到原因時問題附上那一節的說明、只問處理建議、回覆先放程式寫的【原因】（說明與對上的做法）；"
                           "沒查到原因照舊問兩項、沒有【原因】", t_pushed_known),
-                         ("自由查看（評測用的開關）：手冊沒查到原因時不叫想方向的 AI、照要查的那一題交辦一次、上限是幾個方向加起來（系統提示照這個寫）；"
-                          "手冊查到原因的照舊；關掉照舊列方向", t_pushed_free),
-                         ("只留猜測的程式查證：事件（代碼與 欄位=值）、對象的 log 照手冊的查法；資源快照裡每一個字都對上的項目（值或類別名稱）附 檔名:行號、"
+                         ("列猜測的程式查證：事件（代碼與 欄位=值）、對象的 log 照手冊的查法；資源快照裡每一個字都對上的項目（值或類別名稱）附 檔名:行號、"
                           "空的欄位不列、超過上限寫還有幾項；整串對不到時快照裡沒有的字不用、剩下的再查（寫明）；沒有快照寫明；無、看不懂的不查", t_playbook_check),
                          ("資料地圖：一種東西一節、寫錯指出哪一節；給模型看的那一份資料換成在哪、種類附這一次的值與筆數、依據、同一次與寫法不給；沒有地圖是空的；"
                           "同一個程式、同一次寫的欄位值一樣的兩行是同一次處理", t_datamap),
                          ("技能書裡的資料地圖每一節都讀得懂、關係連到有的節、清單是資源監控快照有的、同一次的欄位有好幾種事件帶著", t_datamap_real),
-                         ("只留猜測（評測用的開關）：不想方向、列一次猜測（存檔、附上資料地圖、拿掉重複的、最多 GUESSES_MAX 個）、一個一個查證（程式先查、"
-                          "查到的加進那一次的已知、只給猜測）、成立就停、都沒成立請值班的人確認；列不出照要查的那一題；手冊查到原因照舊；關掉照舊", t_pushed_guess),
-                         ("手冊說錯原因（只留猜測、手冊查到原因時）：先核對查到的行跟手冊的說法對不對得上；對得上照舊；對不上的原因當成猜測去查證，成立：原因照手冊寫、查到的放【核對手冊】（不寫對不上），不成立照手冊並寫一行；關掉不核對", t_pushed_book_check),
+                         ("列猜測、程式查證（唯一的路）：列一次猜測（存檔、附上資料地圖、拿掉重複的、最多 GUESSES_MAX 個）、一個一個查證（程式先查、"
+                          "查到的加進那一次的已知、只給猜測）、成立就停、都沒成立請值班的人確認；列不出照要查的那一題；手冊查到原因的不列；沒對上手冊的也列（唯一的路）", t_pushed_guess),
+                         ("手冊說錯原因（手冊查到原因時，每一件都核對）：先核對查到的行跟手冊的說法對不對得上；對得上照舊；對不上的原因當成猜測去查證，成立：原因照手冊寫、查到的放【核對手冊】（不寫對不上），不成立照手冊並寫一行", t_pushed_book_check),
                          ("往下一層的下一站：查證成立的回答引用的行提到的對象照地圖的關係認（事件的欄位、快照那一行的欄位、工具讀到的原文也認），列自己的紀錄與快照那一筆；"
                           "給過的行不再列、沒有新行的不列、最多 limit 個；管這種事件的節不列（推來之前改了什麼已經在已知）；沒有地圖是空的", t_datamap_stops),
-                         ("往下一層（只留猜測、有地圖）：查證成立之後問一次原因還是經過（下一站、這就是原因、自己找），選了下一站查到的行加進已知、再交辦一次；"
+                         ("往下一層（有地圖）：查證成立之後問一次原因還是經過（下一站、這就是原因、自己找），選了下一站查到的行加進已知、再交辦一次；"
                           "每個下一站附上程式先查到的行；成立用往下一層的回答、查不到照查證成立的回答；回覆多【往下一層】；沒有地圖不問", t_pushed_guess_deeper),
                          ("推來之前改了什麼：從推來的那一行出發，地圖「影響」寫著它的節推來之前的最後幾筆（整頁存檔只列改了的、沒有前一次列那個程式的參數）、"
                           "設定頁現在的值、沒有紀錄的節寫一行；已知裡有的不再列；推來那一刻取已知裡時間對得上的那一行；沒有地圖、不歸任何一節管是空的", t_datamap_changes),
@@ -3620,17 +3414,12 @@ def main():
                          ("引用的行：出處只寫整份 #編號時，回答文字裡寫的 檔名:行號 也算（程式讀得到的才算）", t_cited_text),
                          ("照一個查（固定）的選項查：推來的那一刻之前的最後 N 行／筆、已經在已知裡的不重複（寫明幾行）、都沒有寫查過、沒有", t_playbook_look),
                          ("推來的事件的選：手冊有查的選項時程式先試查、只給有新行的（寫明幾行）、AI 一次選一個（編號、可以回答了、自己找）、程式照選項查、"
-                          "新的行加進已知、回覆列查過的建議；自己找列方向、選不出來照現在的路；都沒有新行、沒有查的選項或沒對上手冊不叫選", t_pushed_pick),
+                          "新的行加進已知、回覆列查過的建議；自己找列猜測、選不出來照現在的路；都沒有新行、沒有查的選項或沒對上手冊不叫選", t_pushed_pick),
                          ("引用的核對：推來的事件附上的紀錄不算本來就有的字（寫到要在引用的行裡；已知照舊算有）；照原文寫的欄位=值在讀過的結果裡有、"
                           "引用的行裡沒有也交回", t_pushed_cite),
                          ("推來的事件裡程式給的行（已知與附上的紀錄，附 檔名:行號）沒有用工具讀過也可以當出處、回覆附那一行；核對照樣看引用的那一行，"
                           "照原文寫的欄位=值在附上的行裡、引用的行裡沒有的交回並附寫著它的那一行", t_pushed_given),
-                         ("換方向時帶著經過：沒查到的方向整理成一筆經過交給下一個方向（第一則訊息的【前面的方向】：問什麼、技能、結果與沒過的原因、"
-                          "回答的前幾句、引用過的行），引用過的行沒有用工具讀過也可以當出處；報告寫第幾個方向", t_pushed_trail),
-                         ("程式補看對象自己的紀錄：回答提到的對象有自己的 log、還沒讀過的，程式讀推來那一刻之前的最後幾行放進經過（可以直接當出處、最多幾份）；"
-                          "想方向的那一則列出還沒有方向讀過的紀錄檔", t_pushed_own_logs),
-                         ("停在機制這一層：方向查到之後想方向的 AI 看了查到的回答再決定——說到原因就停、還沒說到就往下一層（帶著經過，一件事最多一次："
-                          "往下一層又查到就停）；回覆放每一個查到的方向的回答，往下一層沒查到時保留前面查到的、照舊換方向", t_pushed_deeper),
+                         ("對象自己的紀錄（往下一層列下一站用）：回答提到的對象自己的 log，推來那一刻之前的最後幾行；讀過的、沒提到的不讀、最多幾份", t_playbook_own_logs),
                          ("時間的兩種寫法：工具讀到的行寫秒數、AI 照已知寫時:分:秒，核對把秒數換算之後一起比", t_cite_clock),
                          ("看得到的行都可以引用：搜尋的前後幾行（收據沒記）的原文出現在讀過的結果裡就算看過；寫的事實不在那一行、只有一行寫著的程式補進出處", t_cite_seen),
                          ("引用錯行時程式補上：照原文寫的事實只有一行寫著，程式把那一行補進出處、不交回，回覆標出來、job 記下；好幾行的照舊交回", t_cite_fix),

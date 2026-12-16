@@ -43,8 +43,8 @@ rectangle State2 #F5F5F5 [
   動態區（接在最後一則訊息後、不寫進歷史）：
   Current Agent State（含目前的數據）→ Objective → 清單最新一筆
   ----
-  超過硬水位（NUM_CTX×75%）→ claude_code 先清除舊回傳，
-  不夠再同步壓縮，然後才呼叫模型
+  超過硬水位（NUM_CTX×75%）→ 先同步壓縮，
+  然後才呼叫模型
 ]
 
 rectangle State3 #FFE6CC [
@@ -210,15 +210,12 @@ rectangle State6b #FFD580 [
 
 rectangle State6c #FFCC80 [
   **6c. 決定進主對話的內容（只在「加入」時算）**
-  harness 模式：
   * (A) 規格文件、≤500 tokens、本身已是提煉結果、
     或程式整理好的報告（數據分析、交辦的報告）→ 原文
   * (B) >500 tokens → 工具摘要 session：重點 + 下一步建議，
     並把一句話描述寫進工具使用檢索清單；提煉沒成功照實說、
     附下一步；重點不比原文短改給原文
   * (C) /summarize off 或摘要的程式出錯 → 只給成功／失敗＋#編號
-  claude_code 模式：
-  * (D) 原文＋存檔編號；>3000 tokens 保留頭尾、標出省略的行號
   ----
   包成 [tool result] +「系統回傳、不是使用者提供」框架句
 ]
@@ -226,8 +223,7 @@ rectangle State6c #FFCC80 [
 rectangle State7 #E1D5E7 [
   **7. End of turn（回合結束）**
   * 使用者看到最終 reply（依交辦的報告回答時：程式照項目排好的）
-  * 超過軟水位（NUM_CTX×60%）：claude_code 先清除舊回傳；
-    還超過且可壓內容夠多 → 舊訊息 + 上一份摘要融合成新摘要、
+  * 超過軟水位（NUM_CTX×60%）且可壓內容夠多 → 舊訊息 + 上一份摘要融合成新摘要、
     歸檔（使用者原話逐字保留、被壓掉的對話存成 #編號）
   * [vision result] 當系統內容：不算使用者原話、不寫成偏好；
     整段留在被壓掉的對話存檔裡，附圖分析本身另有 #編號

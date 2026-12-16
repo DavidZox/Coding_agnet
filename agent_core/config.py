@@ -5,7 +5,7 @@ import os
 # 專案根目錄（prompts/、skills_system/、logs/ 所在）：agent_core/ 的上一層
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # 給模型的文字都在 prompts/（可以直接改，不用改程式；讀法見 agent_core/prompt_files.py，各檔案給誰見 prompts/README.md）：
-# AGENT.md（主對話的 system prompt）、Memory.md（長期記憶）、context_modes/（兩種上下文模式的規則）、harness/（主對話的 system prompt
+# AGENT.md（主對話的 system prompt）、Memory.md（長期記憶）、harness/（主對話的 system prompt
 # 與動態區裡程式組的部分、程式核對後的提醒、工具結果的包裝）、summary/（滾動摘要）、extract/（工具回傳的提煉）、vision/（附圖的影像提取）
 PROMPTS_DIR = os.path.join(PROJECT_ROOT, "prompts")
 
@@ -215,27 +215,16 @@ REPLY_ARGS_CHARS = 2000
 DOMAIN_INDEX_NAME = "DOMAIN.md"
 # 交辦的結果（報告、要確認的事）的開頭：程式整理好的，不再交給提煉（protocol.is_exempt_result）
 DOMAIN_RESULT_HEAD = "[PASS] 🗺️ "
-# 系統推來的事件的方向清單（第 28 步，使用者的想法；框架討論紀錄第 2 節〈第 28 步：第 9 件量完之後（定案）〉）：交辦之前乾淨的 session 想一個方向
-# （附上的紀錄還沒回答的問題、要去哪裡查），沒查到時附上前面所有方向的經過再想下一個（第 4 節〈想方向的 AI 也帶著經過〉），最多交辦 DIRECTIONS_MAX 個
-# （agent_core/pushed.py）；存檔在 logs/plan_jobs/
-DIRECTIONS_MAX = 3
+# 系統推來的事件（agent_core/pushed.py）：乾淨的 session 列猜測、核對手冊、選建議、判根據、往下一層的存檔在 logs/plan_jobs/；
+# 猜測、應該看得到什麼、理由每一欄最多 DIRECTION_CHARS 個字（schemas）
 DIRECTION_CHARS = 200
 PLAN_JOBS_DIRNAME = "plan_jobs"
 # 建議帶著 AI 去查與做（框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉第 2 步）：推來的事件對上手冊、有「查（固定）」的選項時，AI 一次選一個
 # （或可以回答了、自己找），程式照選項查、查到的行加進已知，最多選 PICKS_MAX 次（agent_core/pushed.py；存檔在 logs/plan_jobs/，kind=pick）
 PICKS_MAX = 4
 PICK_REASON_CHARS = 200
-# 換方向時帶著經過（框架討論紀錄第 4 節〈建議帶著 AI 去查與做 第 4 步〉，待辦 #61）：沒查到的方向由程式整理一筆經過交給下一個方向（agent_core/pushed.py）——
-# 回答的前 DIRECTION_TRAIL_CHARS 個字、引用過的行最多 DIRECTION_TRAIL_LINES 行（那幾行下一個方向可以直接當出處）
-DIRECTION_TRAIL_CHARS = 300
-DIRECTION_TRAIL_LINES = 8
-# 往下一層一件事最多問幾次（框架討論紀錄第 4 節〈往下一層一件事最多一次〉）：方向查到之後問想方向的 AI 說到原因沒有，問過這麼多次之後再查到就停
-DEEPER_MAX = 1
-# 程式補看對象自己的紀錄（框架討論紀錄第 4 節〈沒去看另一個對象自己的紀錄〉）：方向查完、還要再想方向時，回答提到的對象在資料夾裡自己的 log、還沒讀過的，
-# 程式讀推來那一刻之前的最後 OWN_LOG_LINES 行放進經過，一次最多 OWN_LOGS_MAX 份；想方向的那一則列出還沒有方向讀過的紀錄檔，最多 UNREAD_FILES_MAX 份
+# 往下一層列下一站時（datamap.stops），對象自己的紀錄讀推來那一刻之前的最後 OWN_LOG_LINES 行
 OWN_LOG_LINES = 15
-OWN_LOGS_MAX = 3
-UNREAD_FILES_MAX = 10
 # 排查手冊（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：推來的事件先照手冊查（agent_core/playbook.py），手冊放在技能書底下的這個資料夾
 # （skills_system/<這個>/<系統>.md，一個系統一份、人看得懂的表格）
 HANDBOOKS_DIRNAME = "handbooks"
@@ -258,18 +247,14 @@ DOMAIN_JOBS_KEEP = int(os.environ.get("AGENT_DOMAIN_JOBS_KEEP", "300"))
 DOMAIN_STEPS_MAX = 10
 DOMAIN_RESELECT_MAX = 2
 DOMAIN_TURNS_MAX = 24
-# 自由查看（框架討論紀錄第 4 節〈框架還是模型〉的 B；評測用，預設關）：推來的事件手冊沒查到原因時不列方向，照要查的那一題交辦一次，
-# 上限給 DIRECTIONS_MAX 個方向加起來的技能次數與回合（agent_core/pushed.py）
-PUSHED_FREE = os.environ.get("AGENT_PUSHED_FREE", "").strip() == "1"
-# 只留猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉；評測用，預設關）：推來的事件手冊沒查到原因時，乾淨的 session 一次列最多
-# GUESSES_MAX 個猜測（猜什麼、如果是真的應該看得到什麼、程式能查的一種），不寫去哪查；一個猜測一個查證——程式先照那一種查（某種事件、某個對象的 log、
+# 列猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉；2026-12-17 起是推來的事件唯一的路）：手冊沒對上或沒查到原因時，乾淨的 session
+# 一次列最多 GUESSES_MAX 個猜測（猜什麼、如果是真的應該看得到什麼、程式能查的一種），不寫去哪查；一個猜測一個查證——程式先照那一種查（某種事件、某個對象的 log、
 # 資源快照；最多 GUESS_CHECK_LINES 筆），查到的加進那一次交辦的已知，再交辦給領域 session；查證成立就停（agent_core/pushed.py、playbook.check）
-PUSHED_GUESS = os.environ.get("AGENT_PUSHED_GUESS", "").strip() == "1"
 GUESSES_MAX = 3
 GUESS_CHECK_LINES = 15
 # 查證一個猜測的判定（領域 session 回報那一項時填的 verdict；schemas._answer 的 judge）：第一個＝成立（程式只認這個才停）
 GUESS_VERDICTS = ("成立", "不成立", "查不到")
-# 手冊查到原因時的核對（只留猜測打開時；待辦 #76）：乾淨的 session 看已知的行跟手冊的說法對不對得上（schemas.book_check_schema 的 match）；
+# 手冊查到原因時的核對（待辦 #76）：乾淨的 session 看已知的行跟手冊的說法對不對得上（schemas.book_check_schema 的 match）；
 # 第二個＝對不上（它寫的原因當成一個猜測去查證；成立的放在回覆的【核對手冊】，【原因】照手冊寫）
 BOOK_MATCH = ("對得上", "對不上")
 # 推來之前改了什麼（框架討論紀錄第 4 節〈f4 量完之後〉，2026-12-15 定案）：程式從推來的那一行出發，照資料地圖的「影響」找管這種事件的節，
@@ -301,28 +286,6 @@ MODEL_LIMITS = {"gemma4:e4b": ("multi_file_count", "cap_ask")}
 # 對這類結果一律放行、不套用 TOOL_RESULT_TOKEN_THRESHOLD，Web Console 也不標記 ⚠️。
 # 規格書本身仍應維持精簡（以 400 tokens／約 800 字元以內為原則），節省每次載入的上下文成本。
 SKILL_DOC_PREFIX = "📘 已載入技能"
-
-# =========================================================
-# 🔀 上下文管理模式（/context_mode harness|claude_code；AGENT_CONTEXT_MODE 設預設值）
-# harness：harness 替模型做決定——大量回傳交給獨立 session 依問題擷取、附下一步建議（原本的設計）。
-# claude_code：相信模型——回傳原文直接進上下文（太大保留頭尾＋存檔編號），要查細節、要不要委派獨立 session
-#   （result_recall）由模型自己決定；harness 只提供截斷、清除舊回傳、滾動摘要這些安全網。
-# 兩種模式共用：原文存檔、檢索清單、執行前關卡、記憶、滾動摘要。規則文字在 prompts/context_modes/<模式>.md。
-# =========================================================
-CONTEXT_MODES = ("harness", "claude_code")
-CONTEXT_MODE_DEFAULT = os.environ.get("AGENT_CONTEXT_MODE", "harness").strip().lower()
-if CONTEXT_MODE_DEFAULT not in CONTEXT_MODES:
-    CONTEXT_MODE_DEFAULT = "harness"
-CONTEXT_MODES_DIRNAME = "context_modes"
-# claude_code 模式：單一工具回傳進主對話的上限（token）。超過時保留頭尾（6:4），中間換成一行「省略多少、存檔編號、怎麼查」。
-# 預設 3000 ≈ num_ctx 32768 的 9%（Claude Code 的 Bash 輸出上限約 30000 字元，對 200K context 約 4%；小 context 給寬一點）。
-RAW_RESULT_MAX_TOKENS = int(os.environ.get("AGENT_RAW_RESULT_MAX_TOKENS", "3000"))
-# claude_code 模式：上下文超過水位時，先把舊的工具回傳清成「#編號」佔位（原文在存檔，可還原），不夠才做滾動摘要。
-# 最新 CLEAR_KEEP_RECENT_RESULTS 則不清；小於 CLEAR_MIN_TOKENS 的不清（省不了多少，還會讓 KV cache 從那裡開始失效）。
-CLEAR_KEEP_RECENT_RESULTS = int(os.environ.get("AGENT_CLEAR_KEEP_RESULTS", "3"))
-CLEAR_MIN_TOKENS = 300
-TOOL_TRUNCATED_TAG = "[tool result - 原文頭尾]"   # claude_code 模式超過上限、中間被截掉的回傳（UI 依此標示）
-TOOL_CLEARED_TAG = "[tool result - 已清除]"       # 被清成佔位的舊回傳
 
 # =========================================================
 # 🛡️ 執行前關卡：會改變實體／外部狀態的技能，執行前一律由程式要求使用者確認（不靠模型記得要問）。

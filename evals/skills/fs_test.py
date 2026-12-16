@@ -48,7 +48,7 @@ def _read(p):
 
 def _env(d, **extra):
     e = {"HARNESS_LOGS_DIR": os.path.join(d, "_logs"), "HARNESS_MEMORY_FILE": os.path.join(d, "Memory.md"),
-         "HARNESS_RAW_ARGS": "", "TARGET_CONTAINER": "", "AGENT_ABLATE": ""}
+         "HARNESS_RAW_ARGS": "", "TARGET_CONTAINER": ""}
     e.update(extra)
     return e
 

@@ -3,7 +3,7 @@
 寫法寫在手冊的開頭。這裡是通用的骨架：讀手冊、找到跟推來的事件對得上的那一節、照查法表一列一列在資料夾的 log 裡挑行（key=value 的事件照代碼與
 欄位、對象自己的 log 照檔名）、記下每一步查到的行或「查過、沒有」、照建議表挑出對得上的做法。哪一類事件該查哪裡（系統專用的知識）只寫在手冊裡。
 查到的行照「檔名:行號　時間 [等級] logger：訊息」寫（跟推來的已知同一種寫法），由 agent_core/pushed.py 加進已知；建議表有條件的那幾列對上了
-＝手冊查到原因（settled）：不再讓 AI 列方向自己找，只照已知與建議回答；沒對上就照原本的方向清單交給 AI，從手冊查過的地方往下找。
+＝手冊查到原因（settled）：不再讓 AI 列猜測自己找，只照已知與建議回答；沒對上就由 AI 列猜測、程式查證，從手冊查過的地方往下找。
 建議表也可以寫四欄（查到｜種類｜建議｜怎麼做；框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉）：種類是「做」（處理的做法）、「查（固定）」（下一步查哪裡，
 怎麼做跟查法表的「查哪裡」同一種寫法，程式直接查）或「查（開放）」（方向寫好、怎麼查交給 AI：範圍、查到、最多幾步、技能）；舊的兩欄都讀成「做」。
 照手冊查完另外回有編號的選項（options：S1、S2…）；給人看的建議與 settled 只看「做」。
@@ -328,7 +328,7 @@ _NAMED = re.compile(r"[A-Za-z][A-Za-z0-9_]*\d[A-Za-z0-9_]*")       # 帶數字�
 
 def own_logs(folder, text, push, seen, last, limit):
     """回答（text）提到的對象（帶數字的名稱）在資料夾裡自己的 log（檔名寫著它，_own；手冊「{對象} 的 log」同一種認法），seen（讀過的檔名）以外的
-    → [(檔名, [那幾行（line_text）])]：推來的那一刻之前的最後 last 行，最多 limit 份（框架討論紀錄第 4 節〈沒去看另一個對象自己的紀錄〉）。"""
+    → [(檔名, [那幾行（line_text）])]：推來的那一刻之前的最後 last 行，最多 limit 份（往下一層列下一站時用，datamap.stops）。"""
     if not folder or not os.path.isdir(folder):
         return []
     names = set(_NAMED.findall(text or ""))
@@ -344,20 +344,6 @@ def own_logs(folder, text, push, seen, last, limit):
         if len(out) >= limit:
             break
     return out
-
-
-def unread_files(folder, seen, limit):
-    """資料夾裡 seen（讀過的檔名）以外的紀錄檔 → [(檔名, 行數)]，最多 limit 份（點開頭的不算）：想方向的那一則列給它參考。"""
-    if not folder or not os.path.isdir(folder):
-        return []
-    out = []
-    for fn in sorted(os.listdir(folder)):
-        path = os.path.join(folder, fn)
-        if fn.startswith(".") or fn in seen or not os.path.isfile(path):
-            continue
-        with open(path, encoding="utf-8", errors="replace") as f:
-            out.append((fn, sum(1 for _ in f)))
-    return out[:limit]
 
 
 def run_book(book, fields, rows, t0):
@@ -456,7 +442,7 @@ def snapshot(folder, words, limit):
 
 
 def check(kind, target, push, folder, head, last, skip=()):
-    """只留猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉）：猜測寫的那一種程式能查的照 target 查 → {"lines": [第一行「head：…」，
+    """列猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉）：猜測寫的那一種程式能查的照 target 查 → {"lines": [第一行「head：…」，
     接著查到的行], "found": 新查到幾筆, "known": 查到、但已經在已知裡的幾筆}；不查（NO_CHECK）或 target 看不懂回 None。事件：target 裡的代碼（大寫英文與底線）與 欄位=值；對象的 log：target 的
     第一個字（檔名寫著它，_own）——這兩種照 look 查推來的那一刻之前的最後 last 筆／行；資源：資源快照裡含 target 每一個字的項目（snapshot），最多 last 項；
     整串對不到時，快照裡完全沒有的字（例：寫成查詢指令、服務的名稱）不用、剩下的再查一次，第一行寫明沒用哪幾個字（框架討論紀錄第 2 節

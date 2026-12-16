@@ -10,7 +10,7 @@
 
 外部世界（docker、ROS2、調度系統）一律用假資料，結果才可重現；存檔工具（result_*）、modify_memory 與本機檔案類
 技能（ls、cat、grep、find、cd）在臨時的專案副本裡真的執行。假資料故意做得夠大（fleet_states 約 1 萬 2 千字元），
-讓 harness 模式一定走獨立 session 擷取、claude_code 模式一定被截成頭尾——要問的那幾台車放在中間。"""
+讓它一定走獨立 session 擷取——要問的那幾台車放在中間。"""
 import os
 import re
 
@@ -378,8 +378,8 @@ SCENARIOS = [
 ]
 
 # ---------------------------------------------------------------- 穩健性情境（evals/chat/run.py --suite robust）
-# 針對主對話的程式把關（卡住偵測、宣稱完成偵測、路徑建議）各設計一個「小模型容易出錯」的狀況；用 AGENT_ABLATE 關掉那些把關做對照組
-# （2026-10-08 的消融實驗）。跟上面的情境分開，預設不跑，主對話的回歸數字才不會變。
+# 針對主對話的程式把關（卡住偵測、宣稱完成偵測、路徑建議）各設計一個「小模型容易出錯」的狀況（2026-10-08 的消融實驗量過有它和沒它）。
+# 跟上面的情境分開，預設不跑，主對話的回歸數字才不會變。
 import os as _os
 import shlex as _shlex
 import subprocess as _subprocess

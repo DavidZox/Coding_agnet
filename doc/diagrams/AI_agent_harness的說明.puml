@@ -52,9 +52,8 @@ rectangle NodeAgent #D1E5F0 [
     會改變實體狀態的動作先由程式請使用者確認
   * 執行腳本 → 記軌跡 → 原文存檔 #編號（檔頭記種類：
     動作、即時狀態、檔案內容）
-  * 依上下文模式決定工具回傳怎麼進主對話：
-    harness＝獨立 session 提煉重點（長的切段、每段一個 worker、再整合）；
-    claude_code＝原文（太大保留頭尾，註明中間有哪幾節）
+  * 工具回傳太長時交給獨立 session 提煉重點
+    （長的切段、每段一個 worker、再整合）
   * 替模型維護狀態：工作目錄、目標容器、任務線
   * 上下文超過水位就壓成滾動摘要（使用者原話逐字保留、
     被壓掉的對話存檔）
@@ -87,7 +86,7 @@ rectangle NodeSub #FCE5CD [
   **一次性獨立 session（不碰主對話、做完即丟）**
   ----
   * 工具回傳的提煉 summarize_tool_result：>500 tokens 的回傳
-    （只在 harness 模式；領域 session 的結果也走這裡，
+    （領域 session 的結果也走這裡，
      錨點是交辦的子目標、項目與使用者前面的話）
   * 回原文提煉 result_recall：main session 主動選
     （兩者共用 extract.py：程式依結構切段 → 每段一個 worker（附行號）
@@ -161,10 +160,11 @@ rectangle NodePushed #EDE7F6 [
     已知（系統自己的事件，附 檔名:行號）、其他附上的紀錄
   * 先照排查手冊查（playbook.py 照 skills_system/handbooks/<系統>.md：
     一類事件一節，查法表＋建議表）：查到的行照原文加進已知、
-    挑出對得上的建議；手冊查到原因時不列方向
-  * 沒查到：獨立的 session 列出要查的方向，程式一個一個交辦
-    給領域 session（每個方向都帶已知，已知可以直接當出處）
-  * 回覆由程式組（推來的那一行、已知、查過的方向、每一項的回答）；
+    挑出對得上的建議；手冊查到原因時先核對一次、不列猜測
+  * 沒查到：獨立的 session 列猜測，程式先查、一個一個交辦
+    給領域 session 查證（每一次都帶已知，已知可以直接當出處）；
+    都沒成立就交給值班的人
+  * 回覆由程式組（推來的那一行、已知、查過的猜測、每一項的回答）；
     建議只給人看，AI 不自己動手
 ]
 
@@ -221,7 +221,7 @@ NodeDomain -[#548235]left-> NodeAgent : 報告 #編號（每一項的回答與�
 NodeDomain -[#548235]down-> NodeSkills : 有骨架的技能：照骨架執行腳本（讀收據）\n／工具：一次一個
 NodeSub -[hidden]down-> NodeDomain
 NodeWorld -[#7E57C2,bold]up-> NodePushed : **推來的事件**（調度系統：\n推來的那一行、要查的、已知）
-NodePushed -[#7E57C2,bold]up-> NodeDomain : **交辦**（已知＋手冊查到的、\n手冊的建議、這一次的方向）
+NodePushed -[#7E57C2,bold]up-> NodeDomain : **交辦**（已知＋手冊查到的、\n手冊的建議、這一個猜測）
 NodeDomain -[#7E57C2]down-> NodePushed : 每一項的回答與出處
 NodePushed -[#7E57C2]-> NodeUser : 回覆（程式組）
 NodeStore -right-> NodeAgent : 檢索清單、最新摘要與使用者原話、\n常駐記憶；recall 讀回原文

@@ -1,19 +1,6 @@
-主對話 system prompt 尾端的兩個清單（agent_core/tool_use_index.py）：工具使用檢索清單（依上下文模式：harness 照獨立 session 的判斷
-下指令、claude_code 只列線索）、過去的對話片段；動態區最後一行的最新一筆（index_pointer）。{rows}＝程式排好的清單
+主對話 system prompt 尾端的兩個清單（agent_core/tool_use_index.py）：工具使用檢索清單（照獨立 session 的判斷下指令）、過去的對話片段；動態區最後一行的最新一筆（index_pointer）。{rows}＝程式排好的清單
 （每筆「- #編號（時間，程式算的事實）：描述」：之前的 session index_earlier、技能、即時狀態 index_live 或動作的紀錄 index_action，
-框架討論紀錄第 42 輪）。最近執行過的動作 actions_index（system prompt 尾端，{rows} 每筆「- #編號（時間）：技能 參數（狀態）：結果的第一行」）。index_harness／index_claude_code 每一行前面的空白是原本程式碼裡的縮排，模型收到的就是這樣，照原樣留著。
-
-<!-- @index_claude_code -->
-
-            ## 工具使用檢索清單（Tool Use Index）
-            以下每筆是過去某次工具回傳的存檔（可能是很早之前、甚至上次啟動的）：當時使用者的問題與執行的指令，最上面最新；
-            開頭標〔附圖分析〕的是使用者附圖時系統的影像分析（原圖沒有保存，只有這份文字）。原文不在這裡：
-            {rows}
-
-            需要舊資料時由你決定怎麼取回：看某一段用 result_view <編號>、找某個字串用 result_grep <編號> "<關鍵字>"、
-            要依問題整理一大份內容用 result_recall <編號> "<問題>"（交給獨立 session，只回重點）。
-            問的是「現在」「目前」的狀態 → 重新執行工具；跟清單都無關 → 當作新問題。
-            
+框架討論紀錄第 42 輪）。最近執行過的動作 actions_index（system prompt 尾端，{rows} 每筆「- #編號（時間）：技能 參數（狀態）：結果的第一行」）。index_harness 每一行前面的空白是原本程式碼裡的縮排，模型收到的就是這樣，照原樣留著。
 
 <!-- @index_harness -->
 

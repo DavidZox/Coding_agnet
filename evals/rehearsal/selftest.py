@@ -117,41 +117,6 @@ def t_summary_print():
 
 
 
-def t_mode_setup():
-    """自由查看（框架討論紀錄第 4 節〈框架還是模型〉的 B）、只留猜測（第 2 節〈方向只留猜測、程式查證（定案）〉）：--free 設 AGENT_PUSHED_FREE=1、
-    --guess 設 AGENT_PUSHED_GUESS=1（評測的 worker 繼承）、setup 記下來；總表的設定標（自由查看）、（只留猜測）；都沒給不設、照舊。"""
-    names = ("AGENT_PUSHED_FREE", "AGENT_PUSHED_GUESS")
-    old = {k: os.environ.pop(k, None) for k in names}
-    d = tempfile.mkdtemp(prefix="rehearsal_f_")
-    try:
-        class A:
-            model, free, guess = "m1", False, False
-        assert replay.setup_of(A) == {"model": "m1", "free": False, "guess": False} and not set(names) & set(os.environ), "都沒給：照舊"
-        for flag, env, label in (("free", "AGENT_PUSHED_FREE", "m1（自由查看）"), ("guess", "AGENT_PUSHED_GUESS", "m1（只留猜測）")):
-            os.environ.pop("AGENT_PUSHED_FREE", None)
-            os.environ.pop("AGENT_PUSHED_GUESS", None)
-            A.free, A.guess = flag == "free", flag == "guess"
-            setup = replay.setup_of(A)
-            assert setup == {"model": "m1", "free": A.free, "guess": A.guess} and os.environ.get(env) == "1", setup
-            assert [k for k in names if os.environ.get(k)] == [env], ("只設這一個", flag)
-            with open(os.path.join(d, "runs.jsonl"), "w", encoding="utf-8") as f:
-                f.write(json.dumps({"id": "a", "pushed": True, "set": "main", "playbook": None, "score": {"passed": True},
-                                    "wall_seconds": 10, "setup": setup}) + "\n")
-            review.add(d, "a", "對", "有", "可行", "原因與證據都對")
-            assert review.summary([d])[0]["setup"] == label, review.summary([d])
-        try:
-            replay.main(["--free", "--guess", "--folders", d])
-            raise AssertionError("--free 與 --guess 一起給應該擋下")
-        except SystemExit as e:
-            assert e.code == 2, e.code
-    finally:
-        for k in names:
-            os.environ.pop(k, None)
-            if old[k] is not None:
-                os.environ[k] = old[k]
-        shutil.rmtree(d, ignore_errors=True)
-
-
 PLAN = {"shift_a": [("A1_safety_stop", "RSM_STALLED", []), ("A2_blocked_by_parked", "RSM_STALLED", []),
                     ("A3_offline_wifi", "REG_ROBOT_OFFLINE", ["RSM_STALLED", "DST_ASSIGN_BLOCKED", "DST_ROBOT_EVICTED", "DST_TASK_HELD"]),
                     ("A4_no_candidate", "DST_ASSIGN_BLOCKED", []), ("A5_safety_stop_again", "RSM_STALLED", [])],
@@ -811,8 +776,6 @@ def main():
               "車的 log 寫了拒絕的原因；前兩班沒有交通管制區", t_shift_unseen),
              ("第四、五班（沒看過的原因，都不調）推來那一刻的快照照調度系統的設計（離線的保守佔用、停車告警、定位不到與推估佔用、充電站、急停）；"
               "排查手冊照設計：D1、E1 由那一節查到真正的原因，D5、E3 照設計說錯，其他六件沒查到", t_shift_unseen2),
-             ("自由查看與只留猜測：--free、--guess 設各自的環境變數、setup 記下來、總表的設定標（自由查看）（只留猜測）；一起給擋下、都沒給照舊",
-              t_mode_setup),
              ("第六、七班（下一批沒看過的，都不調）照調度系統的設計：每一件標明地圖上有沒有路；排查手冊 F1、G1 查到、F2、G2 照設計說錯、其他沒查到；"
               "推的那一刻的設定頁（系統參數、自動調度）照那一刻的值、整頁存檔照畫面的順序；前五班不補", t_shift_unseen3),
              ("第八、九班（再下一批沒看過的，都不調）照調度系統的設計：每一件標明地圖上有沒有路；排查手冊 H1、I1 查到、H2、I2 照設計說錯、其他沒查到；"

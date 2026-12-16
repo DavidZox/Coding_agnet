@@ -1,7 +1,7 @@
 """跑一個評測情境（evals/chat/run.py 在臨時的專案副本裡呼叫它；不要直接在正式專案目錄執行）。
 
     python3 evals/chat/worker.py <情境 id> <輸出 json>
-環境變數：AGENT_CONTEXT_MODE（harness／claude_code）、EVAL_MODEL（預設 gemma4:e4b）、EVAL_FAKE=1（假模型，只測流程）。
+環境變數：EVAL_MODEL（預設 gemma4:e4b）、EVAL_FAKE=1（假模型，只測流程）。
 
 流程比照 CLI 的 auto 模式（工具結果自動加入上下文、連續執行到模型不再下 action），差別只有：外部工具換成
 scenarios 的假資料、執行前關卡依情境自動回答、每一句使用者訊息最多 MAX_STEPS 次模型回覆。"""
@@ -14,7 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 
-MAX_STEPS = 20   # 每一句使用者訊息最多幾次模型回覆（Web 的 auto 上限是 25；claude_code 模式每步還要自己打勾，給太少不公平）
+MAX_STEPS = 20   # 每一句使用者訊息最多幾次模型回覆（Web 的 auto 上限是 25）
 RESULT_SCRIPTS = {"result_recall_cmd.py", "result_grep_cmd.py", "result_view_cmd.py", "result_list_cmd.py"}
 
 
@@ -212,7 +212,7 @@ def main():
         if c["script"] not in RESULT_SCRIPTS and key in seen:
             reruns += 1
         seen.add(key)
-    out = {"scenario": scenario_id, "mode": agent.context_mode, "model": agent.model,
+    out = {"scenario": scenario_id, "model": agent.model,
            "passed": all(t["passed"] for t in turns), "turns": turns, "reruns": reruns,
            "seconds": round(time.time() - started, 1), "perf": agent.perf_calls,
            "context_tokens_end": agent.context_tokens()}

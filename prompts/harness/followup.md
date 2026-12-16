@@ -1,7 +1,7 @@
 提煉結果（summarize_tool_result、result_recall）最後給主對話的下一步建議（agent_core/tool_summary.py 的 _followup_guidance）：
 獨立 session 看過完整原文與檢索清單之後的判斷，依序挑一則接在「完整原始輸出已存成…」（base）或「不要再對…重複」（recalled_base）後面。
-claude_code 模式（cc_*）只陳述原文在哪、哪裡沒涵蓋，下一步由模型自己決定。領域 session（sub_*）照它能用的工具寫：回原文看用共用的
-result_grep、result_view（它沒有 result_recall），也沒有使用者可以問。{名稱} 是程式填的值。
+領域 session（sub_*）照它能用的工具寫：回原文看用共用的 result_grep、result_view（它沒有 result_recall），也沒有使用者可以問。
+{名稱} 是程式填的值。
 
 <!-- @no_ids -->
 你看不到原始輸出：需要其他資訊時，換更精確的參數重新執行工具，不要憑空補上。
@@ -11,18 +11,6 @@ result_grep、result_view（它沒有 result_recall），也沒有使用者可�
 
 <!-- @failed -->
 提煉沒有成功（獨立 session 的回覆不是預期的格式），上面是它的原文，可能不完整：需要細節時用 result_recall {id} "<使用者的問題>" 再提煉一次，或用 result_view／result_grep 自己看存檔 {label} 的原文；不要憑空補上。
-
-<!-- @cc_where -->
-原文在存檔 {label}。
-
-<!-- @cc_related -->
-獨立 session 認為這個問題可能還需要之前的存檔（{reasons}）。
-
-<!-- @cc_gap -->
-「未涵蓋」的部分原文裡沒有，或這次沒讀到。
-
-<!-- @cc_next -->
-接下來怎麼做由你決定：看某一段用 result_view、找某個字串用 result_grep、換個問題再 result_recall，或直接回答。
 
 <!-- @recalled_base -->
 不要再對 {label} 重複同一個問題的 recall。{view}
@@ -44,12 +32,6 @@ result_grep、result_view（它沒有 result_recall），也沒有使用者可�
 
 <!-- @answered -->
 上面已經回答了使用者的問題：直接據此回答或做任務的下一步，不需要再 recall；後面列的方向只是額外可能有興趣的，順口提一句或略過都可以。
-
-<!-- @cc_related_item -->
-#{id}：{reason}
-
-<!-- @cc_no_reason -->
-（未給理由）
 
 <!-- @sub_base -->
 完整原始輸出已存成 #{id}：要上面沒寫到的內容就回原文看——找某個字串用 result_grep {id} "<關鍵字>"、看某一段用 result_view {id} --from <行號> --lines 30，不要重新執行同一個工具。

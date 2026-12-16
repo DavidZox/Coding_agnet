@@ -13,7 +13,6 @@
    跟那份報告的事實對不上（agent_core/claims.py，事實從 job 讀）。提醒一次改寫。報告的原文（Log）本來就有的字、否定或條件的說法
    （不代表誰造成誰、如果…）不算。實測：Web 的 /analyze，主對話的第一個回答寫了因果，也寫錯過變化的方向（「status.level 從 0 變為 2（E6）」）。
 回合的起點是使用者送出新訊息（set_current_task 會呼叫 begin_turn）。
-評測的對照組（evals/chat/run.py --suite robust 的穩健性情境）用環境變數 AGENT_ABLATE=turn_guard 把兩個把關都關掉；平常不要設。
 """
 import json
 import os
@@ -24,8 +23,8 @@ from .config import ANALYSIS_ANSWER_NOTE, ANALYSIS_REPORT_HEAD
 from .protocol import action_text
 
 REPEAT_HINT_AT = 2
-# v4.1：第 2 次提醒、第 3 次加強提醒（要它換技能或參數）、第 4 次才停——E6 穩健性實驗裡「第 3 次就停」切斷了模型自己
-# 換做法的機會；不連續、但同樣的錯誤也提醒（以前沒提醒就直接停）。評測的對照組用 AGENT_TURN_GUARD_RULE=v4 換回舊規則。
+# 第 2 次提醒、第 3 次加強提醒（要它換技能或參數）、第 4 次才停——E6 穩健性實驗裡「第 3 次就停」切斷了模型自己
+# 換做法的機會；不連續、但同樣的錯誤也提醒。
 REPEAT_STOP_AT = int(os.environ.get("AGENT_REPEAT_STOP_AT", "4"))
 # 只認子句開頭（回覆開頭、標點之後）或「我／我們」後面的「已經…」：前面有主詞的「指令已停止發布」「系統已完成初始化」
 # 是在描述數據或系統的狀態，不是 AI 說自己做了（實測：回答數據分析報告的追問被當成宣稱已停止，模型改口道歉、沒回答問題）
@@ -55,16 +54,13 @@ def _g(key, /, **fields):
 
 class RepeatTracker:
     """卡住偵測的計數（主對話的一個回合用一個）：同樣的動作（command＋args）得到同樣的結果，第 REPEAT_HINT_AT 次起在結果後面附
-    提醒，第 REPEAT_STOP_AT 次算卡住；同一個錯誤（同樣的動作、同樣的 [ERROR] 開頭）不連續也算。評測的對照組：AGENT_TURN_GUARD_RULE=v4
-    （第 3 次就停、不加強提醒）、AGENT_ABLATE=turn_guard（關掉）。"""
+    提醒，第 REPEAT_STOP_AT 次算卡住；同一個錯誤（同樣的動作、同樣的 [ERROR] 開頭）不連續也算。"""
 
     def __init__(self):
         self.key, self.count, self.errors = None, 0, {}
 
     def note(self, action, output):
         """→ (可能附了提醒的 output, 卡住時是第幾次、沒卡住是 None)。"""
-        if "turn_guard" in os.environ.get("AGENT_ABLATE", ""):
-            return output, None
         key = (action.strip(), output.strip()[:500])
         if key == self.key:
             self.count += 1
@@ -73,15 +69,13 @@ class RepeatTracker:
         errors = 0
         if output.lstrip().startswith("[ERROR]"):
             self.errors[key] = errors = self.errors.get(key, 0) + 1
-        v4 = os.environ.get("AGENT_TURN_GUARD_RULE") == "v4"
-        stop_at = 3 if v4 else REPEAT_STOP_AT
         times = max(self.count, errors)
-        if self.count >= stop_at or errors >= stop_at:
+        if times >= REPEAT_STOP_AT:
             return output + "\n" + _g("repeat_stop", times=times), times
-        if not v4 and times >= REPEAT_HINT_AT + 1:
-            return output + "\n" + _g("repeat_strong", times=times, warn=_g("repeat_last_warning") if times >= stop_at - 1 else ""), None
-        if self.count >= REPEAT_HINT_AT or (not v4 and errors >= REPEAT_HINT_AT):
-            warn = _g("repeat_last_warning") if times >= stop_at - 1 else ""
+        if times >= REPEAT_HINT_AT + 1:
+            return output + "\n" + _g("repeat_strong", times=times, warn=_g("repeat_last_warning") if times >= REPEAT_STOP_AT - 1 else ""), None
+        if times >= REPEAT_HINT_AT:
+            warn = _g("repeat_last_warning") if times >= REPEAT_STOP_AT - 1 else ""
             return output + "\n" + _g("repeat_hint", warn=warn), None
         return output, None
 
@@ -134,8 +128,6 @@ class TurnGuardMixin:
             self.begin_turn()
         if self._claim_nudged or self.turn_tool_runs or not parsed or parsed.get("action") or not parsed.get("valid", True):
             return None
-        if "turn_guard" in os.environ.get("AGENT_ABLATE", ""):
-            return None
         reply = (parsed.get("reply") or "").strip()
         if _HEDGE_RE.search(reply):
             return None
@@ -167,8 +159,6 @@ class TurnGuardMixin:
         報告裡本來就有的字（Log 原文）、同一個子句前面有否定或條件的說法不算。"""
         ctx = getattr(self, "_analysis_ctx", None)
         if not ctx or getattr(self, "_analysis_nudged", False) or not parsed or parsed.get("action") or not parsed.get("valid", True):
-            return None
-        if "turn_guard" in os.environ.get("AGENT_ABLATE", ""):
             return None
         report = ctx["report"]
         # 依交辦的報告回答時，回答寫在 answers（數據分析在領域 session 裡執行）：每一項的回答文字一起核對（出處不算）

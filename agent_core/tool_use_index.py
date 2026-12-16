@@ -56,15 +56,12 @@ class ToolUseIndexMixin:
         呼叫都有；檔案本身不裁剪、跨 session（甚至跨這支程式的重新啟動）持續累加，這裡只裁「顯示視窗」——
         目的是讓再久以前的工具回傳，只要現在的問題看起來有關，都有機會被發現，而不必模型自己記得存檔編號。
         每次組 system prompt 都重新讀檔案、重新塞入，不會被滑動視窗或壓縮摘要沖掉；只在多一筆時才變，KV cache 大多命中
-        （最新一筆另外在動態區提示一次，見 tool_use_index_pointer）。說明文字依上下文模式不同：harness 模式照獨立 session 的
-        判斷下指令，claude_code 模式只列線索、怎麼取回由模型決定。TOOL_USE_INDEX_SHOW<=0 時關閉（環境變數可調／可關）。"""
+        （最新一筆另外在動態區提示一次，見 tool_use_index_pointer）。說明文字照獨立 session 的判斷下指令。
+        TOOL_USE_INDEX_SHOW<=0 時關閉（環境變數可調／可關）。"""
         rows = self._tool_use_index_rows(kind="tool")
         if not rows:
             return ""
         rows_text = "\n".join(f"- #{rid}（{ts}）：{hint}" for rid, ts, hint in rows)
-        if getattr(self, "context_mode", "harness") == "claude_code":
-            # claude_code 模式：清單只是線索（程式寫的「當時的問題＋指令」），怎麼取回、要不要取回由模型決定
-            return _i("index_claude_code", rows=rows_text)
         return _i("index_harness", rows=rows_text)
 
     def _conversation_index_block(self):
@@ -215,8 +212,8 @@ class ToolUseIndexMixin:
         """把這筆任務導向擷取記進 tools_use_index.md：日後（可能是完全不同一次啟動、不同 session）main
         session 才有機會發現「現在的問題」跟「某次工具回傳」有關，進而用 result_recall 依編號重新讀原文提煉——
         這不是給模型翻找細節用的（細節查 result_grep／result_view），只存一句話關聯敘述，不存原文。
-        四個地方會呼叫：summarize_tool_result 處理「原始工具」的大量回傳（result_* 這類看舊存檔的衍生輸出不記，見
-        DERIVED_RESULT_SCRIPTS）、claude_code 模式的大量原文（raw_result_for_context）、壓縮時存下的對話片段
+        三個地方會呼叫：summarize_tool_result 處理「原始工具」的大量回傳（result_* 這類看舊存檔的衍生輸出不記，見
+        DERIVED_RESULT_SCRIPTS）、壓縮時存下的對話片段
         （_archive_conversation_segment，描述是 segment_hint）、附圖的視覺分析（archive_vision_result，描述是視覺模型寫的
         index_hint）。永遠 append、不受 _prune_tool_results 影響，即使原始檔
         之後被清掉也留著當歷史軌跡；system prompt 依種類分兩區各顯示最近幾筆（_tool_use_index_block、_conversation_index_block）。沒有 result_id、拿不到檔名、或

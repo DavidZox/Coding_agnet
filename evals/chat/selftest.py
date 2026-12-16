@@ -118,15 +118,6 @@ def main():
             assert "系統提醒" in tools[2], "不連續、但同樣的錯誤第二次也要提醒（v4.1）"
             assert fake.calls == 7 and agent.stuck, (fake.calls, agent.stuck)
 
-        def t_v4_rule():
-            os.environ["AGENT_TURN_GUARD_RULE"] = "v4"
-            try:
-                fake, tools, system = turn("看一下 nope.txt", [step("scripts/cat_cmd.py", "nope.txt")] * 6)
-            finally:
-                del os.environ["AGENT_TURN_GUARD_RULE"]
-            assert fake.calls == 3 and agent.stuck, "評測對照組的舊規則：第三次就停"
-            assert "再重複一次，這一回合就會停下來" in tools[1], tools[1][-120:]
-
         def t_reset_each_turn():
             fake, tools, system = turn("再試一次別的", [say("好的，請告訴我正確的檔名。")])
             assert agent.stuck is None and fake.calls == 1, (agent.stuck, fake.calls)
@@ -186,12 +177,12 @@ def main():
             assert mapping["ls_cmd.py"] == "list_dir" and mapping["cat_cmd.py"] == "view_file"
 
         def t_prompts_loaded():
-            # 給模型的文字都在 prompts/：路徑錯了不會報錯（AGENT.md、模式規則、記憶、維運／提煉的 prompt 都會默默變成空的），所以直接檢查讀到的內容
+            # 給模型的文字都在 prompts/：路徑錯了不會報錯（AGENT.md、上下文的規則、記憶、維運／提煉的 prompt 都會默默變成空的），所以直接檢查讀到的內容
             text = agent.get_system_prompt()
-            for rel in ("AGENT.md", os.path.join("context_modes", agent.context_mode + ".md")):
-                with open(os.path.join(tmp, "prompts", rel), encoding="utf-8") as f:
-                    first = next(line for line in f.read().splitlines() if line.strip())
-                assert first in text, f"system prompt 裡沒有 prompts/{rel}"
+            with open(os.path.join(tmp, "prompts", "AGENT.md"), encoding="utf-8") as f:
+                first = next(line for line in f.read().splitlines() if line.strip())
+            assert first in text, "system prompt 裡沒有 prompts/AGENT.md"
+            assert "## Context Mode：harness\n" in text and "工具使用檢索清單" in text, "system prompt 裡沒有上下文的規則（system_prompt.md 的 context_rules）"
             assert agent._memory_entries(), "讀不到 prompts/Memory.md 的條目"
             from agent_core.extract import read_prompt as extract_prompt
             for name in ("worker.md", "merger.md"):
@@ -500,7 +491,6 @@ def main():
 
         for name, fn in [("卡住偵測：同樣的動作第二次附提醒、第三次加強提醒、第四次停下這一回合（v4.1）", t_stuck),
                          ("卡住偵測：同一個錯誤不管中間做了什麼，第二次提醒、第四次算卡住", t_same_error_not_consecutive),
-                         ("卡住偵測：評測對照組的舊規則（AGENT_TURN_GUARD_RULE=v4，第三次就停）", t_v4_rule),
                          ("卡住偵測：每個新回合重新計數", t_reset_each_turn),
                          ("沒有執行卻宣稱做完：提醒一次", t_claim),
                          ("沒有執行卻宣稱做完：每回合最多提醒一次", t_claim_only_once),

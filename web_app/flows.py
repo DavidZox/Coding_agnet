@@ -61,7 +61,6 @@ def build_stats():
 
     return {
         "mode": current_mode_label(),
-        "context_mode": agent.context_mode,   # harness／claude_code（/context_mode 切換）
         "guard": agent.guard_enabled,          # 執行前關卡（/guard on|off）
         "memory_dropped": agent.memory_dropped,
         "tool_summary_mode": state["tool_summary_mode"],
@@ -122,10 +121,6 @@ def _emit_context_event(content, events, tool_tokens=None, result=None):
                        "text": f"result_recall 的回傳本身就是獨立 session 提煉的重點（≈{n} tokens），與上方卡片相同。"})
     elif kind in ("summary", "reduced"):
         events.append({"channel": "summary", "kind": kind, "text": content, "tokens": n})
-    elif kind == "truncated":
-        events.append({"channel": "summary", "kind": kind, "tokens": n, "text": (
-            f"原文頭尾（≈{n} tokens）：中間省略的部分在存檔 #{agent.last_result_id}，要不要回查由 AI 自己決定"
-            f"（claude_code 模式）。頭尾與上方系統回傳卡片相同。")})
     elif kind == "doc":
         events.append({"channel": "summary", "kind": kind, "text": f"完整規格文件（≈{n} tokens，不受門檻限制），與上方卡片相同。", "tokens": n})
     else:
@@ -261,10 +256,6 @@ def run_turn(events):
         ai_msg = agent.ask_ai()
         ai_tokens = agent.last_ai_tokens(ai_msg)
         agent.total_ai_tokens += ai_tokens
-        if agent.auto_cleared:
-            events.append({"channel": "system", "text": (
-                f"🧹 上下文超過門檻，呼叫前先把 {agent.auto_cleared['results']} 則舊的工具回傳清成存檔編號"
-                f"（騰出約 {agent.auto_cleared['tokens']} tokens，原文仍在存檔、AI 可取回）。")})
         if agent.auto_compressed:
             events.append({"channel": "system", "text": "📦 上下文超過門檻，呼叫前已自動壓縮並歸檔。"})
         agent.messages.append({'role': 'assistant', 'content': ai_msg})

@@ -57,8 +57,6 @@
   }
   .entry.guard { background: #3a2323; border: 1px solid #b0473f; color: #f3d3cf; }
   .entry.guard .tag { color: #ff9a8f; opacity: 1; }
-  .entry.summary.truncated { background: transparent; border: 1px dashed #b0873f; color: #d9c49a; padding: 4px 8px; font-size: 12px; }
-  .entry.summary.truncated .tag { color: #e6b95c; }
   footer { border-top: 1px solid #3a3c40; padding: 10px 12px; background: #2b2d31; }
   #decision-bar, #guard-bar, #domain-bar { display: none; margin-bottom: 8px; gap: 8px; align-items: center; font-size: 13px; flex-wrap: wrap; }
   #decision-bar.show, #guard-bar.show, #domain-bar.show { display: flex; }
@@ -238,7 +236,6 @@
   <div id="status">
     <span id="stat-model" title="主對話用的模型；點一下可以換模型與 thinking 開關" onclick="toggleModelPanel()">🧠 -</span>
     <span id="stat-mode">mode: manual</span>
-    <span id="stat-cmode" title="上下文模式（/context_mode 切換）：harness＝大量回傳由獨立 session 擷取重點；claude_code＝原文進上下文，查不查細節由 AI 決定">ctx-mode: -</span>
     <span id="stat-analysis" title="最近一次數據分析 job（點一下打開數據分析面板）" onclick="showTab('analysis')"></span>
     <span id="stat-data" title="目前分析的數據（CURRENT_ANALYSIS_DATA）：數據技能省略路徑時用；數據技能成功操作某份數據後自動帶入">data: -</span>
     <span id="stat-cwd">cwd: -</span>
@@ -389,7 +386,6 @@ function renderEvents(events) {
       const labels = {
         summary: '🧠 AI 實際收到的內容：任務導向摘要（獨立 session）',
         reduced: '🧠 AI 實際收到的內容：只有成功／失敗判定（/summarize off 或摘要失敗）',
-        truncated: '🧠 AI 實際收到的內容：原文頭尾（claude_code 模式，中間在存檔）',
         raw: '🧠 AI 實際收到的內容：完整原文',
         doc: '🧠 AI 實際收到的內容：完整規格文件',
       };
@@ -418,9 +414,7 @@ function updateStatus(stats) {
     sm.textContent = '🧠 ' + stats.main_model + (stats.main_think ? ' · thinking' : '');
   }
   document.getElementById('stat-mode').textContent =
-    'mode: ' + stats.mode + (stats.parallel_cal ? ' · parallel_cal' : '');
-  document.getElementById('stat-cmode').textContent =
-    'ctx-mode: ' + (stats.context_mode || '-') + (stats.guard === false ? ' · ⚠️ guard off' : '');
+    'mode: ' + stats.mode + (stats.parallel_cal ? ' · parallel_cal' : '') + (stats.guard === false ? ' · ⚠️ guard off' : '');
   document.getElementById('stat-cwd').textContent = 'cwd: ' + stats.current_cwd;
   document.getElementById('stat-container').textContent = 'container: ' + (stats.target_container || '-');
   const workspaceEl = document.getElementById('stat-ros2-workspace');

@@ -4,12 +4,10 @@ from agent_core.config import (
     KEEP_RECENT_TOKENS,
     MIN_COMPRESS_TOKENS,
     NUM_CTX,
-    RAW_RESULT_MAX_TOKENS,
     SOFT_TOKEN_THRESHOLD,
     TOKEN_THRESHOLD,
     TOOL_RESULT_TOKEN_THRESHOLD,
 )
-from agent_core.context_mode import CONTEXT_MODE_DESCRIPTIONS
 from .state import agent, clear_pending, load_pending_skill, state
 
 
@@ -23,15 +21,12 @@ SLASH_COMMANDS = [
     {"cmd": "/summarize off", "desc": "改為只給成功／失敗判定（不多花一次模型呼叫）", "group": "模式開關"},
     {"cmd": "/parallel_cal on", "desc": "軟水位壓縮改在背景執行緒進行", "group": "模式開關"},
     {"cmd": "/parallel_cal off", "desc": "壓縮改回序列處理", "group": "模式開關"},
-    {"cmd": "/context_mode harness", "desc": "上下文模式：harness 替模型做決定（大量回傳由獨立 session 擷取重點，預設）", "group": "模式開關"},
-    {"cmd": "/context_mode claude_code", "desc": "上下文模式：相信模型（原文進上下文、太大保留頭尾，查不查細節由 AI 決定）", "group": "模式開關"},
     {"cmd": "/guard on", "desc": "執行前關卡：會改變系統狀態的技能（改檔案、重啟容器、改 ROS 2 參數、發 ROS 2 訊息…）執行前先問你（預設）", "group": "模式開關"},
     {"cmd": "/guard off", "desc": "關閉執行前關卡（只限這次執行，不建議）", "group": "模式開關"},
     {"cmd": "/skill ", "desc": "手動載入某技能的規格，隨下一則訊息送出（直接點下方技能清單更快）", "group": "動作與查詢", "args": True},
     {"cmd": "/skills", "desc": "列出所有可用技能", "group": "動作與查詢"},
     {"cmd": "/menu", "desc": "顯示完整指令說明", "group": "動作與查詢"},
     {"cmd": "/compress", "desc": "手動壓縮並歸檔目前的歷史對話", "group": "動作與查詢"},
-    {"cmd": "/context_mode", "desc": "查看目前的上下文模式", "group": "動作與查詢"},
     {"cmd": "/trajectory", "desc": "列出本次 session 記錄到的腳本執行軌跡（步驟編號、成功／失敗）", "group": "動作與查詢"},
     {"cmd": "/objective set ", "desc": "設定 Sticky Objective（後面接內容）", "group": "動作與查詢", "args": True},
     {"cmd": "/objective show", "desc": "查看目前的 Objective", "group": "動作與查詢"},
@@ -64,7 +59,6 @@ MENU_TEXT = """可用指令：
 /hybrid on / /hybrid off 切換 Hybrid 模式（每次工具結果都詢問是否加入上下文）
 /summarize on / /summarize off 切換工具回傳的任務導向摘要（見下方說明，預設開啟）
 /parallel_cal on / /parallel_cal off 切換平行壓縮（回合結束後的軟水位壓縮改在背景執行緒做，預設關閉）
-/context_mode [模式]    查看或切換上下文模式：harness（預設）／claude_code，見下方說明
 /guard on / /guard off  執行前關卡（預設開啟）：會改變系統狀態的技能執行前先問你
 /objective set <內容>   設定 Sticky Objective（最高優先任務，會持續提醒 AI）
 /objective show         查看目前的 Objective
@@ -96,18 +90,11 @@ AI 的每一次回覆都是固定的 JSON（thought／reply／action），由 Ol
 載入規格或執行腳本，reply 裡不論寫了什麼指令文字都不會被執行；回覆不是合法 JSON 時降級為純文字顯示、
 該輪不執行任何東西。
 
-上下文模式（/context_mode）決定工具回傳怎麼進主對話，兩種都會把完整原文存成 #編號：
-- harness（預設，下一段的說明）：harness 替模型做決定，大量回傳由獨立 session 依問題擷取重點、附下一步建議。
-- claude_code：相信模型，原文直接進上下文；超過 {raw_max} tokens 保留頭尾、中間註明省略多少與存檔編號，
-  要不要回存檔查（result_grep／result_view／result_recall）由 AI 自己決定。上下文超過水位時，先把舊的工具回傳
-  清成「原文在存檔 #N」的佔位（不呼叫模型、可取回），不夠才做滾動摘要。
-兩種模式可以隨時切換比較（之後的工具回傳才照新模式處理）；evals/ 有同一組情境跑兩種模式的評測。
-
 執行前關卡（/guard，預設開啟）：建容器、啟停容器、改檔案、改 ROS 2 參數、發 ROS 2 訊息、
 容器內非唯讀的指令（ls、cat、ros2 topic echo 這類唯讀指令直接放行），執行前畫面下方會出現「✅ 同意執行／🚫 拒絕」。
 auto 模式也一樣會停下來問；是由系統不執行保證的，不是提醒 AI 而已。拒絕時 AI 會收到「沒有執行」，等你說明怎麼調整。
 
-單一工具回傳若超過 {threshold} tokens（harness 模式），不會直接進主對話：
+單一工具回傳若超過 {threshold} tokens，不會直接進主對話（完整原文都存成 #編號）：
 預設交給一個獨立、乾淨的 session 做「任務導向摘要」——它拿到完整原始輸出、
 使用者的目標（Objective／這一輪任務的原始敘述）與這一步的目的
 （AI 剛才的想法與執行的工具），只擷取跟任務有關的事實，名稱與數值照抄、不推測，
@@ -147,7 +134,7 @@ prompt_eval_count），使用者輸入與工具回傳以每次呼叫後校準的
 與主模型不同時，摘要才會與主對話同時推論；目前版本的 Ollama 對多模態模型（gemma4）強制
 單 slot，同模型的背景摘要會讓你的下一次對話在 Ollama 內排隊，等待只是搬到下一次呼叫。
 算力弱的設備建議維持關閉（序列處理）。""".format(
-    threshold=TOOL_RESULT_TOKEN_THRESHOLD, vision_model=VISION_MODEL, raw_max=RAW_RESULT_MAX_TOKENS,
+    threshold=TOOL_RESULT_TOKEN_THRESHOLD, vision_model=VISION_MODEL,
     token_threshold=TOKEN_THRESHOLD, soft_threshold=SOFT_TOKEN_THRESHOLD,
     keep_recent=KEEP_RECENT_TOKENS, num_ctx=NUM_CTX, min_compress=MIN_COMPRESS_TOKENS,
     soft_pct=round(SOFT_TOKEN_THRESHOLD / NUM_CTX * 100), hard_pct=round(TOKEN_THRESHOLD / NUM_CTX * 100),
@@ -212,21 +199,6 @@ def handle_slash_command(message, events):
     if lower == "/summarize off":
         state["tool_summary_mode"] = False
         events.append({"channel": "system", "text": "🧠 已關閉工具回傳的任務導向摘要：超過門檻的結果只給 AI 成功/失敗判定（不多花一次模型呼叫）"})
-        return True
-    if lower == "/context_mode" or lower.startswith("/context_mode "):
-        arg = text[len("/context_mode"):].strip()
-        if not arg:
-            events.append({"channel": "system", "text": (
-                f"🔀 目前的上下文模式：{agent.context_mode}——{CONTEXT_MODE_DESCRIPTIONS[agent.context_mode]}。"
-                f"可切換：/context_mode harness｜/context_mode claude_code")})
-            return True
-        try:
-            mode = agent.set_context_mode(arg)
-        except ValueError as e:
-            events.append({"channel": "system", "text": f"⚠️ {e}"})
-            return True
-        events.append({"channel": "system", "text": (
-            f"🔀 已切換上下文模式：{mode}——{CONTEXT_MODE_DESCRIPTIONS[mode]}（之後的工具回傳才照新模式處理）")})
         return True
     if lower in ("/guard on", "/guard off"):
         agent.guard_enabled = lower == "/guard on"
