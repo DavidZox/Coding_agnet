@@ -9,7 +9,8 @@
 手冊有「查（固定）」的建議時，先一次選一個（pick_system、pick_user；框架討論紀錄第 4 節〈建議帶著 AI 去查與做〉第 2 步），程式照它查、查到的行加進已知。
 只留猜測、程式查證（AGENT_PUSHED_GUESS=1，評測用；框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉）：不想方向，乾淨的 session 一次列猜測（guess_system、guess_user；有資料地圖時列猜測與查證都附 guess_map），程式先照每一個猜測的 check 查，再一個一個交辦（guess_goal、item_guess、guess）。
 只留猜測打開、手冊查到原因時，先核對已知的行跟手冊的說法對不對得上（book_check_system、book_check_user；待辦 #76）：對不上的原因當成一個猜測去查證。
-有地圖時查證成立之後往下一層一次（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：乾淨的 session 問原因還是經過（deeper_system、deeper_user），選了程式列的下一站（deeper_stop）或自己找（deeper_own）就再交辦一次（deeper_goal、item_deeper、deeper）。
+查證猜測（含核對手冊另提的原因）與往下一層的問題附的是手冊說的原因（playbook_other），不說它就是這一次的原因（框架討論紀錄第 4 節〈f9 量完之後〉的乙1）。
+有地圖時查證成立之後往下一層一次（核對手冊另提的原因也是；框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：乾淨的 session 問原因還是經過（deeper_system、deeper_user），選了程式列的下一站（deeper_stop）或自己找（deeper_own）就再交辦一次（deeper_goal、item_deeper、deeper）。
 查證說成立之後（往下一層與核對手冊的那一個也是），乾淨的 session 只看查證第 1 項引用的那幾行判根據（basis_check_system、basis_check_user；每一行 basis_line，
 推來之後才記的 basis_late；每一種事件代碼第一次出現的那一行下面附推來的時候附的系統說明 basis_doc，框架討論紀錄第 4 節〈f8s 量完之後〉；改動不在這一題：每一筆單獨問方向（direction_system、direction_user：程式算的改的方向每一個參數 move_*、設定頁那一行 move_page，附系統設定頁寫的那個參數的說明、改動那一行是事件時推來的時候附的那一種事件的說明 basis_doc）；往下一層說是原因的寫法 basis_deeper；框架討論紀錄第 4 節〈f6 量完之後〉）：有一行寫著那個原因、或改了之後這種事會比較早或比較常發生才算成立。
 {名稱} 是程式填的值。
@@ -34,6 +35,10 @@
 
 <!-- @playbook_cause -->
 【手冊查到的原因】（程式照手冊查的，就是這一次的原因；處理建議照它寫，不用再查原因）
+{cause}
+
+<!-- @playbook_other -->
+【手冊說的原因】（排查手冊對上的那一節寫的；這一次查證的是下面的猜測，手冊說的不一定是這一次的原因）
 {cause}
 
 <!-- @playbook_advice -->

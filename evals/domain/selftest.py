@@ -2763,6 +2763,8 @@ def main():
                     pushed_mod._guess_row(dict(row, verdict=None, found=False)).endswith("——沒有判定"), "判定成立、回答沒過核對；沒有判定"
                 tail = res["reply"].split("【請值班的人確認】")[-1]
                 assert "【請值班的人確認】" in res["reply"] and "- amr_08 被取消（如果是真的，應該看得到：amr_08 自己的 log 有取消）" in tail, ("都沒成立：請值班的人確認", res["reply"])
+                # 交給值班的人：只列查過的猜測與應該看得到什麼，不印最後那一個沒成立的回答與建議（框架討論紀錄第 4 節〈f9 量完之後〉的戊1）
+                assert "是不是因為：" not in res["reply"] and "處理建議：" not in res["reply"], ("交給值班的人不印沒成立的回答與建議", res["reply"])
                 # 第 1 個猜測查證成立：停、回覆放它的回答，不請值班的人確認
                 fake = FakeChat(guess=[{"guesses": g[:2]}],
                                 session=[ds("domains", domains=["repo_analysis"]),
@@ -2812,6 +2814,9 @@ def main():
             other = {"match": "對不上", "guess": "amr_08 收到取消、停在原地", "expect": "amr_08 自己的 log 有取消", "check": "對象的 log", "target": "amr_08"}
             store = JobStore(os.path.join(tmp, "logs", "domain_jobs"))
             cause = "【原因】手冊查到的（程式照手冊寫的，AI 不改）：\n〈停住：讓路〉（測試）"
+
+            def told(q):    # 查證、往下一層的工作單只寫手冊說的，不說它就是這一次的原因（框架討論紀錄第 4 節〈f9 量完之後〉的乙1）
+                return "【手冊說的原因】" in q and "〈停住：讓路〉（測試）" in q and "就是這一次的原因" not in q
             pushed_mod.PUSHED_GUESS = True
             try:
                 # 對得上：照舊（只問處理建議），回覆多一行核對的結果
@@ -2830,20 +2835,31 @@ def main():
                 assert res["recheck"]["match"] == "對得上" and res["recheck"]["found"] is False, res["recheck"]
                 saved = json.load(open(os.path.join(tmp, "logs", "plan_jobs", res["recheck"]["job"], "job.json"), encoding="utf-8"))
                 assert saved["kind"] == "book_check" and saved["match"] == "對得上", saved
-                # 對不上、查證成立：【原因】照手冊，【核對手冊】放查到的那一句與查證的回答；不再只問建議
-                fake = FakeChat(book=[other], session=[ds("domains", domains=["repo_analysis"]),
-                                                       ds("report", answers=[(1, "answered", "amr_08 收到取消，停在原地", ["robot_amr_08.log:1"], "成立"),
-                                                                             (2, "answered", "重新派 amr_08 的工作", [])], reply="找到了")])
+                # 對不上、查證成立：【原因】照手冊，【核對手冊】放查到的那一句與查證的回答；不再只問建議；跟其他猜測一樣往下一層一次
+                # （框架討論紀錄第 4 節〈f9 量完之後〉的乙1：查證與往下一層的工作單只寫手冊說的，不說手冊的原因就是這一次的原因）
+                fake = FakeChat(book=[other], pick=[{"pick": "own", "reason": "還沒說 amr_08 為什麼收到取消"}],
+                                session=[ds("domains", domains=["repo_analysis"]),
+                                         ds("report", answers=[(1, "answered", "amr_08 收到取消，停在原地", ["robot_amr_08.log:1"], "成立"),
+                                                               (2, "answered", "重新派 amr_08 的工作", [])], reply="找到了"),
+                                         ds("domains", domains=["repo_analysis"]),
+                                         ds("report", answers=[(1, "not_found", "沒有更早的紀錄", [], "查不到"), (2, "answered", "重新派 amr_08 的工作", [])],
+                                            reply="查不到")])
                 ollama.chat = fake
                 res = agent.investigate(push)
                 jobs = [store.load(t["job"]) for t in res["directions"]]
                 assert len(jobs) == 1 and jobs[0]["items"][0] == "amr_07 為什麼停了——是不是因為：amr_08 收到取消、停在原地", ("查證那一個原因", res["directions"])
                 assert "【資料地圖】" in jobs[0]["question"], "查證附上地圖"
+                assert told(jobs[0]["question"]), ("查證另提的原因：工作單只寫手冊說的", jobs[0]["question"][-900:])
+                assert res["deeper"] and res["deeper"]["job"], ("查證成立：往下一層", res["deeper"])
+                deep = store.load(res["deeper"]["job"])
+                assert told(deep["question"]), ("往下一層的工作單也只寫手冊說的", deep["question"][-900:])
+                assert "【往下一層】" in res["reply"] and "自己找（還沒說 amr_08 為什麼收到取消）；往下查的判定：查不到——照查證成立的回答" in res["reply"], \
+                    ("核對手冊另提的原因查證成立：跟其他猜測一樣往下一層一次", res["reply"])
                 assert res["recheck"]["found"] is True and cause in res["reply"], ("查證成立也照手冊寫原因", res["reply"])
                 assert "【核對手冊】這一次的紀錄另外查到的（核對時 AI 提出、程式查證成立；回答與出處在下面）：\n1. amr_08 收到取消、停在原地" in res["reply"] \
                     and "——成立" in res["reply"] and "重新派 amr_08 的工作" in res["reply"], res["reply"]
                 assert "對不上" not in res["reply"] and "這一次的紀錄顯示" not in res["reply"], ("程式不說手冊對不上", res["reply"])
-                assert "【請值班的人確認】" not in res["reply"] and "【往下一層】" not in res["reply"], "核對手冊不往下一層、不交給人"
+                assert "【請值班的人確認】" not in res["reply"], "查證成立不交給人"
                 # 對不上、查證不成立：照手冊（只問處理建議），回覆另外寫一行
                 # 照手冊只問建議的那一次有回答（建議由程式保證有答）：不能當成查證成立（f3 31b B2 第 1 次換掉了【原因】、寫成查證成立）
                 fake = FakeChat(book=[other], session=[ds("domains", domains=["repo_analysis"]),
@@ -2859,6 +2875,10 @@ def main():
                 assert "這一次的紀錄顯示" not in res["reply"] and "照手冊把 amr_08 開走" in res["reply"], ("查證不成立：不換手冊的說法，放只問建議的回答", res["reply"])
                 last = store.load(res["directions"][-1]["job"])["items"]
                 assert len(res["directions"]) == 2 and len(last) == 1 and "處理建議" in last[0], ("照手冊：最後只問處理建議", res["directions"], last)
+                asks = [store.load(t["job"])["question"] for t in res["directions"]]
+                assert told(asks[0]) and "【手冊查到的原因】（程式照手冊查的，就是這一次的原因" in asks[1] and "【手冊說的原因】" not in asks[1], \
+                    ("查證另提的原因只寫手冊說的；沒成立、照手冊只問建議的那一次照舊說手冊的原因就是這一次的原因", asks[1][-600:])
+                assert res["deeper"] is None, "查證沒有成立不往下一層"
             finally:
                 pushed_mod.PUSHED_GUESS = False
                 os.remove(hb)

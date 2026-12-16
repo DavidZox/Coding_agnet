@@ -10,9 +10,9 @@
 （playbook.check：某種事件、某個對象的 log、資源快照），查到的行加進那一次交辦的已知，再交辦給領域 session（只給猜測，去哪查它自己決定）；
 回報那一項時另外寫判定（verdict：成立／不成立／查不到），程式照判定停——判定成立、而且回答過了核對才算成立（不看有沒有回答：寫了「不成立」也是回答），
 成立之後再判根據（_basis_check；框架討論紀錄第 4 節〈f6 量完之後〉）：乾淨的 session 只看查證第 1 項引用的那幾行，有一行寫著那個原因、或改動會讓這種事
-更容易發生才算；都沒成立時回覆列出查過的猜測、請值班的人確認。列不出猜測時照要查的那一題交辦一次。
+更容易發生才算；都沒成立時回覆只列出查過的猜測（不印沒成立的回答與建議）、請值班的人確認。列不出猜測時照要查的那一題交辦一次。
 有資料地圖時（datamap.py；框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 1 步），列猜測與每一個查證都附上整份地圖（種類附推來那一刻資料裡實際的值與筆數）；
-查證成立之後往下一層一次（第 2 步，_deeper）：程式照地圖的關係列下一站，乾淨的 session 問「原因還是經過」，選了下一站或自己找就再交辦一次，判定成立、
+查證成立之後（核對手冊另提的原因也是）往下一層一次（第 2 步，_deeper）：程式照地圖的關係列下一站，乾淨的 session 問「原因還是經過」，選了下一站或自己找就再交辦一次，判定成立、
 根據也算才用它。
 手冊沒對上或沒查到原因時，乾淨的 session 想一個要查的方向（附上的紀錄還沒回答的問題、要去哪裡查；〈第 28 步：第 9 件量完之後（定案）〉，使用者的方向清單），
 程式交辦給領域 session（子目標是那個方向，項目是那個方向的問題與處理建議；附上的已知讓「建議」那一項不收查不到），查到就停；查不到時程式把前面所有方向的
@@ -206,10 +206,10 @@ class PushedMixin:
         d = None if guesses else plan["direction"] if listed else {"question": push["ask"], "where": ""}
         advice_only = bool(causes) and not listed      # 手冊查到原因、照要查的那一題交辦：原因程式說，AI 只寫處理建議（推翻不了）
 
-        def base(known):
+        def base(known, verify=False):
             text = _p("question", event=push["event"], ask=push["ask"], known="\n".join(known), facts=push["facts"])
-            if causes:
-                text += "\n\n" + _p("playbook_cause", cause="\n".join(f"〈{c['title']}〉{c['explain']}" for c in causes))
+            if causes:    # 查證猜測（含核對手冊另提的原因）與往下一層：只寫手冊說的，不說它就是這一次的原因（框架討論紀錄第 4 節〈f9 量完之後〉的乙1）
+                text += "\n\n" + _p("playbook_other" if verify else "playbook_cause", cause="\n".join(f"〈{c['title']}〉{c['explain']}" for c in causes))
             if book and book["advice"]:
                 text += "\n\n" + _p("playbook_advice", advice="\n".join(f"- {a}" for a in book["advice"]))
             return text
@@ -224,7 +224,7 @@ class PushedMixin:
                                     GUESS_CHECK_LINES, skip={h for h, _ in answers.given_lines(push["known"])})
             known = push["known"] + (looked["lines"] if looked else [])
             items = [_p("item_guess", ask=push["ask"], guess=g["guess"]), _p("item_advice")]
-            job, answered = self._delegate(session, base(known) + "\n\n" + _p("guess", n=n, guess=g["guess"], expect=g["expect"])
+            job, answered = self._delegate(session, base(known, verify=True) + "\n\n" + _p("guess", n=n, guess=g["guess"], expect=g["expect"])
                                            + ("\n\n" + _p("guess_map", map=atlas) if atlas else ""),
                                            _p("guess_goal", guess=g["guess"]), items, answer, asked, attempt=n, known=known,
                                            allowed=allowed + ("\n" + "\n".join(looked["lines"]) if looked else ""),
@@ -243,9 +243,9 @@ class PushedMixin:
         verified = bool(again and got)      # 核對手冊：對不上的原因查證成立了沒有（後面照手冊只問建議的那一次有答也不算）
         if again and not verified:          # 查證沒有成立——照手冊，只問處理建議
             d = {"question": push["ask"], "where": ""}
-        # 往下一層（資料地圖第 2 步）：查證成立、有地圖時問一次原因還是經過（核對手冊的那一個不往下）
-        deep, djob = (self._deeper(session, push, base, allowed, tried[-1], got[0], atlas, answer, asked, changed) if got and guesses and atlas and not recheck
-                      else (None, None))
+        # 往下一層（資料地圖第 2 步）：查證成立、有地圖時問一次原因還是經過（核對手冊另提的原因也是；框架討論紀錄第 4 節〈f9 量完之後〉的乙1）
+        deep, djob = (self._deeper(session, push, lambda k: base(k, verify=True), allowed, tried[-1], got[0], atlas, answer, asked, changed)
+                      if got and guesses and atlas else (None, None))
         while d:
             n = len(tried) + 1
             items = [_p("item_advice")] if advice_only else [_p("item_ask", ask=d["question"]), _p("item_advice")]
@@ -290,14 +290,15 @@ class PushedMixin:
             rows += ["【查過的猜測】"] + [_guess_row(t) for t in tried]
         if deep:
             rows += ["【往下一層】"] + deep["rows"]
+        handover = bool(guesses and not got and not recheck)    # 猜測都沒有查證成立：交給值班的人
         if len(got) > 1:          # 查到的每一個方向的回答都放（往下一層的在後面）
             for t, j in zip([t for t in tried if t["found"]], got):
                 rows += [f"【第 {t['n']} 個方向的回答】"] + session.answer_lines(j)
-        else:                     # 查到一個放那一個；都沒查到放最後一個
+        elif not handover:        # 查到一個放那一個；都沒查到放最後一個（交給值班的人時不印沒成立的回答與建議；框架討論紀錄第 4 節〈f9 量完之後〉的戊1）
             rows += session.answer_lines((got or [job])[-1]) if (got or [job])[-1] else []
         if deep and deep["found"]:
             rows += ["【往下一層的回答】"] + session.answer_lines(djob)
-        if guesses and not got and not recheck:   # 猜測都沒有查證成立：交給值班的人（每一個猜測如果是真的應該看得到什麼）
+        if handover:              # 每一個猜測如果是真的應該看得到什麼
             rows += ["【請值班的人確認】查過的猜測都沒有查證成立，請到現場或系統上看："] + [f"- {t['guess']}（如果是真的，應該看得到：{t['expect']}）"
                                                                             for t in tried]
         job = djob if deep and deep["found"] else (got or [job])[-1]
