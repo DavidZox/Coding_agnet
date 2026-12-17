@@ -10,7 +10,7 @@
 - question：使用者問的話後面接 SUFFIX，資料是 <編號>/（對照用；跑主對話）。
 
 自動評分（judge；框架討論紀錄第 4 節〈自動評分的修法〉，#67）只看 AI 的回答——推來的事件是 AI 答的那幾行裡回答的那幾段（程式列的事實、
-選查的理由、方向的問句、「查不到」的那一段都不算），人問的是整個回覆：寫出是哪台機器人；說到原因（answers 的原因關鍵字，推來的字本來就有的那一組
+選查的理由、問句與猜測、「查不到」的那一段都不算），人問的是整個回覆：寫出是哪台機器人；說到原因（answers 的原因關鍵字，推來的字本來就有的那一組
 不算）；證據——回答寫出檔案與行號引用的、或程式列的事實裡，有一行是真正原因的那幾行（answers 的 proof；#編號、推來的那一行不算）；有給處理建議
 （不是「查不到」）。建議好不好由使用者看（報表列出每一次的建議）。
 
@@ -64,6 +64,9 @@ _CITE_FILE = re.compile(r"(?<![\w/.-])([\w.-]+\.(?:log|csv|json))\s*[:：]\s*(\d
 _CITE_FILE_ZH = re.compile(r"(?<![\w/.-])([\w.-]+\.(?:log|csv|json))`?\s*(?:的)?\s*第\s*(\d+)(?:\s*[-~～至到]\s*(\d+))?\s*行")
 _ANSWER = re.compile(r"（附出處）[：:]\s*(.*?)(?=\n\s*2\.\s*處理建議|\n【|\Z)", re.S)
 _CAUSE = re.compile(r"【原因】[^\n]*\n(.*?)(?=\n【|\n\s*\d+\.\s|\Z)", re.S)    # 程式照手冊寫的原因（到下一個【】或編號的回答）
+# 列猜測那一條路的回答（pushed.py 的 item_guess、item_deeper：「要查的——是不是因為：猜測：回答」「要查的——「猜測」是什麼讓它發生的：回答」）
+_GUESS_ROW = re.compile(r"(?m)^\d+\.\s*(.+?)（應該看得到：")
+_GUESS_ANSWER = re.compile(r"——(?:是不是因為：|「)(.*?)(?=\n\s*2\.\s*處理建議|\n【|\Z)", re.S)
 
 
 def _cited_lines(text, folder):
@@ -79,11 +82,25 @@ def _cited_lines(text, folder):
     return out
 
 
+def _guess_answers(text):
+    """列猜測那一條路印的回答：照回覆列的猜測（「N. 猜測（應該看得到：」）切掉前面的問句與猜測，只留回答（2026-12-17 收斂成這一條路之後，
+    判法原本只認「（附出處）：」，查證成立的回答都沒算到）。核對手冊時 AI 另提、查證沒成立（照手冊）時印的是沒成立的那一個，不算。"""
+    if "查證沒有成立（照手冊）" in text:
+        return []
+    heads = sorted({h for g in _GUESS_ROW.findall(text) for h in (f"{g}：", f"{g}」是什麼讓它發生的：")}, key=len, reverse=True)  # 長的先比
+    out = []
+    for rest in _GUESS_ANSWER.findall(text):
+        head = next((h for h in heads if rest.startswith(h)), None)
+        if head:
+            out.append(rest[len(head):])
+    return out
+
+
 def _answer_bodies(text):
-    """推來的事件回答的那幾段：每一個回答（查證成立的、往下一層的）「（附出處）：」後面到處理建議之前（引用的原文也在裡面）；
-    開頭是「查不到」的那一段不算；手冊查到原因時程式照手冊寫的【原因】那一段也算（原因由程式說，AI 只寫處理建議；
-    框架討論紀錄第 4 節〈已知的照手冊說：做法〉）。程式列的事實、選查的理由、查過的猜測與交給值班的人那一段都不在裡面。"""
-    return "\n".join([b for b in _ANSWER.findall(text) if not b.strip().startswith("查不到")] + _CAUSE.findall(text))
+    """推來的事件回答的那幾段：每一個回答（查證成立的、往下一層的）「（附出處）：」後面、或列猜測那一條路的猜測後面（_guess_answers）
+    到處理建議之前（引用的原文也在裡面）；開頭是「查不到」的那一段不算；手冊查到原因時程式照手冊寫的【原因】那一段也算（原因由程式說，
+    AI 只寫處理建議；框架討論紀錄第 4 節〈已知的照手冊說：做法〉）。程式列的事實、選查的理由、查過的猜測與交給值班的人那一段都不在裡面。"""
+    return "\n".join([b for b in _ANSWER.findall(text) + _guess_answers(text) if not b.strip().startswith("查不到")] + _CAUSE.findall(text))
 
 
 _ADVICE_HEAD = re.compile(r"(?m)^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*)?\d+\.[ \t]*(?:\*\*)?[^：:\n]*(?:處理|建議)[^\n]*$")

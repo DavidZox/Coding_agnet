@@ -215,7 +215,7 @@ def gates(tag, rules=None, data=DATA):
     rules（labels 檔）給了再算查證與判根據（第一層）判對幾成：可證的要成立／算，不可證與錯的不成立／不算——錯放、錯擋分開數。"""
     out, truth = {}, _answers(data)
     for d in run_dirs(tag):
-        model = d.split("_rehearsal_")[1].split("_guess_")[0]
+        model = os.path.basename(d).split("_rehearsal_")[1].split("_")[0]      # 模型名稱沒有底線；2026-12-17 收斂之前多一段 _guess
         t = out.setdefault(model, {"basis": [], "book": [0, 0], "deeper": [], "verify": [0, 0, 0, 0], "judge": [0, 0, 0, 0]})
         kinds = {case_of(r): kind_of(r, truth) for r in pushed(d)}
         for case, j in _jobs(d, "basis_check"):

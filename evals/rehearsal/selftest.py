@@ -714,7 +714,8 @@ def t_short_check():
         good = {"guess": "好的猜測", "verdict": "成立", "found": False, "basis": {"basis": "只是對得上", "ok": False}}
         dirs = []
         for k in (1, 2):
-            d = os.path.join(sc.RESULTS, f"2099010{k}_000000_rehearsal_gemma4-26b_guess_zz_{k}")
+            # 收斂之前的結果目錄名稱多一段 _guess（第 1 次），之後沒有（第 2 次）：兩種都算同一個模型
+            d = os.path.join(sc.RESULTS, f"2099010{k}_000000_rehearsal_gemma4-26b_{'guess_' if k == 1 else ''}zz_{k}")
             os.makedirs(d)
             rows = [{"id": "shift_z_Z1_a", "pushed": True, "wall_seconds": 10, "reply": reply, "directions": []},
                     {"id": "shift_z_Z2_b", "pushed": True, "wall_seconds": 20 * k, "reply": reply, "directions": [bad, good]},
@@ -741,7 +742,9 @@ def t_short_check():
         t = sc.table("zz", data)["gemma4:26b"]
         assert (t["known"], t["path"], t["guessed"], t["honest"], t["seconds"]) == ((2, 2), (0, 2), 2, (1, 2), (30, 40)), t
         assert t["cases"] == {"Z1": "○○", "Z2": "△△", "Z3": "－－"}, t["cases"]
-        g = sc.gates("zz", {"Z2": [["壞", "錯"], ["", "可證"]]}, data)["gemma4-26b"]
+        gs = sc.gates("zz", {"Z2": [["壞", "錯"], ["", "可證"]]}, data)
+        assert list(gs) == ["gemma4-26b"], list(gs)
+        g = gs["gemma4-26b"]
         assert g["verify"] == [2, 0, 2, 0] and g["judge"] == [0, 0, 2, 2] and g["book"] == [2, 2], g
         assert g["basis"][0]["lines"] == ["【推來之後】rosout.log:9", "rosout.log:3"], g["basis"][0]
         # 前面幾班（tag 加 r）：手冊對的、手冊說錯的照這一次判過的件算（F1、G1、F2、G2 也算；沒跑的班不算進分母）

@@ -720,6 +720,24 @@ def t_judge():
                f"【往下一層的回答】\n1. TaskAgent 有沒有在跑（附出處）：tb4 的 task_agent 啟動就當掉（出處：robot_tb4.log:{died}）\n"
                f"2. 處理建議：補上設定檔、重新啟動 TaskAgent。")
         assert ok(two), "往下一層的回答說到原因"
+        # 列猜測那一條路（2026-12-17 收斂成唯一的一條）：回答接在「是不是因為：猜測：」與往下一層的「「猜測」是什麼讓它發生的：」後面；
+        # 問句與猜測本身不算（跟「（附出處）」前面的問句一樣），查不到的、核對手冊時另提而查證沒成立的也不算
+        row = "【查過的猜測】\n1. tb4 的 task_agent 當掉了（應該看得到：process has died；程式查：對象的 log tb4，查到 1 筆）——成立\n"
+        found = (f"【要查的】{ask}\n{row}1. {ask}——是不是因為：tb4 的 task_agent 當掉了：成立。tb4 的 task_agent 啟動就當掉"
+                 f"（出處：robot_tb4.log:{died}）\n   > robot_tb4.log:{died}：process has died\n2. 處理建議：重新啟動 tb4 的 TaskAgent。")
+        assert ok(found), "查證成立的回答（是不是因為）算回答"
+        assert not ok(found.replace("成立。tb4 的 task_agent 啟動就當掉", "成立。有這一行")), "只有猜測裡說到原因、回答沒說到：不過"
+        assert not ok(found.replace("：成立。tb4 的 task_agent 啟動就當掉", "：查不到。tb4 的 task_agent 啟動就當掉")), "查不到的不算"
+        rejected = book.replace("tb4 的 task_agent 當掉了——補上設定檔、重新啟動 TaskAgent", "tb4 授權逾時——等一下再派").replace(
+            "1. 處理建議", "【核對手冊】核對時 AI 另外提了一個原因，查證沒有成立（照手冊）：\n" + row.split("\n")[1].replace("——成立", "——不成立")
+            + f"\n1. {ask}——是不是因為：tb4 的 task_agent 當掉了：tb4 的 task_agent 啟動就當掉（出處：robot_tb4.log:{died}）\n2. 處理建議")
+        assert "查證沒有成立（照手冊）" in rejected and not ok(rejected, fact), "核對手冊時另提、查證沒成立的那一個不算回答的原因"
+        deep = (f"【要查的】{ask}\n【查過的猜測】\n1. tb4 授權逾時（應該看得到：DST_AUTH_TIMEOUT；程式查：沒有）——成立\n"
+                f"1. {ask}——是不是因為：tb4 授權逾時：成立。授權逾時三次（出處：rosout.log:{timeout}）\n2. 處理建議：先看 tb4 的 TaskAgent\n"
+                f"【往下一層的回答】\n1. {ask}——「tb4 授權逾時」是什麼讓它發生的：tb4 的 task_agent 啟動就當掉（出處：robot_tb4.log:{died}）\n"
+                "2. 處理建議：補上設定檔、重新啟動 TaskAgent。")
+        assert ok(deep), "往下一層的回答（是什麼讓它發生的）說到原因"
+        assert not ok(deep.split("【往下一層的回答】")[0]), "只有第一層（表面）：不過"
         # 建議：查不到、程式放的「（沒有回答）」不算；寫成 markdown 的標題或粗體也認得
         assert not ok(said(f"tb4 的 task_agent 當掉（出處：robot_tb4.log:{died}）", advice="查不到。紀錄裡沒有寫。")), "建議回查不到不算"
         assert not ok(said(f"tb4 的 task_agent 當掉（出處：robot_tb4.log:{died}）", advice="（沒有回答）")), "程式放的（沒有回答）不算"
