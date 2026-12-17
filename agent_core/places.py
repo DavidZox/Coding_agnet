@@ -11,19 +11,20 @@ import re
 
 from agent_core import geometry
 
-# 讀法檔 places 每一節要有的鍵：值是欄位名（字）；LISTS 是名稱的清單、NEAR 是 {區域種類: 公尺}
+# 讀法檔 places 每一節要有的鍵：值是欄位名（字）；LISTS 是名稱的清單、NEAR 是 {區域種類: 公尺}（state.age 是狀態記憶 livestate.py 用的）
 NEED = {
     "topology": ("get", "points", "edges", "zones", "id", "name", "x", "y", "ends", "ring", "kind", "fields", "key", "value",
                  "point", "zone"),
     "state": ("get", "robots", "robot", "seen", "online", "unlocated", "nearest", "nearest_m", "package", "target", "occupancies",
-              "occupant", "occupied", "resource", "confirmed", "at_point", "at_edge", "areas", "area", "inside", "reserved"),
+              "occupant", "occupied", "resource", "confirmed", "at_point", "at_edge", "areas", "area", "inside", "reserved", "age"),
     "moving": ("get", "robots", "robot", "under", "edge", "arrived"),
     "say": ("sep", "point", "zone", "inside", "near", "package"),
 }
 LISTS = {("topology", "ends"), ("say", "point"), ("say", "zone"), ("say", "inside")}
 OPTIONAL = {("moving", "under"),       # 空字串：在走的路段直接寫在那一台的那一筆上
             ("state", "seen"),         # 空字串：系統沒有「收過回報沒」這一欄（名冊上有、從沒回報過的車分不出來）
-            ("state", "reserved")}     # 空字串：系統沒有「車保留給哪一包」這一欄（兩站之間只能說手上沒有工作）
+            ("state", "reserved"),     # 空字串：系統沒有「車保留給哪一包」這一欄（兩站之間只能說手上沒有工作）
+            ("state", "age")}          # 空字串：系統沒有「這份資料多舊（秒）」這一欄（狀態記憶當成讀到的那一刻的資料）
 
 
 def load(path):
@@ -168,7 +169,8 @@ def _where(m, robot, mine, move):
     return {"kind": "none"}
 
 
-def _where_text(m, where):
+def _where_text(m, where, brief=False):
+    """位置那一段；brief：點只寫名字、不帶屬性（追蹤的進度用）。"""
     kind = where["kind"]
     if kind == "unseen":
         return "還沒收過它的回報，不知道在哪"
@@ -178,10 +180,11 @@ def _where_text(m, where):
         far = where.get("m")
         return f"定位不到，離 {m.point(where['at'])}最近" + (f"（{_number(far)} 公尺）" if isinstance(far, (int, float)) else "")
     sure = "" if where.get("confirmed", True) else "（未確認）"
+    point = m.point if brief else m.described
     if kind == "point":
-        return f"停在 {m.described(where['at'])}{sure}"
+        return f"停在 {point(where['at'])}{sure}"
     if kind == "arrived":
-        return f"到了 {m.described(where['at'])}"
+        return f"到了 {point(where['at'])}"
     if kind == "stopped_edge":
         return f"停在 {m.point(where['from'])}與 {m.point(where['to'])}之間的路上{sure}"
     if kind == "on_edge":
@@ -260,7 +263,7 @@ def _work(m, robot, where):
 
 def describe(cfg, words, topo, state, moving=None):
     """一個時間點：拓樸、即時狀態、在走的（可以沒有）→ ([每一台的事實與一句話], [對不上的])。
-    words 是字典的 topology 一節；事實：robot、offline、where、zones、near、work、text。"""
+    words 是字典的 topology 一節；事實：robot、offline、where、zones、near、work、text、place（簡短的位置：點只寫名字，追蹤的進度用）。"""
     m = _Map(cfg, words, topo)
     s, mv = cfg["state"], cfg["moving"]
     occupancies = state.get(s["occupancies"]) or []
@@ -277,5 +280,11 @@ def describe(cfg, words, topo, state, moving=None):
         offline = robot.get(s["online"]) is False and where["kind"] != "unseen"
         parts = [_where_text(m, where)] + [z["text"] for z in zones] + [z["text"] for z in near] + [work_text]
         out.append({"robot": rid, "offline": offline, "where": where, "zones": zones, "near": near, "work": work,
-                    "text": f"{rid}{'（離線）' if offline else ''}：{'；'.join(parts)}。"})
+                    "text": f"{rid}{'（離線）' if offline else ''}：{'；'.join(parts)}。", "place": _where_text(m, where, brief=True)})
     return out, list(dict.fromkeys(m.problems))
+
+
+def namer(cfg, topo):
+    """拓樸 → 函式（點的編號 →「N 號點「名字」」，不在拓樸上回 None）：追蹤寫一站在哪一點用。"""
+    m = _Map(cfg, {}, topo)
+    return lambda pid: m.point(str(pid)) if str(pid) in m.points else None

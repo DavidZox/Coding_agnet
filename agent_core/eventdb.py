@@ -121,6 +121,15 @@ def first(conn, cfg, pairs):
     return int(rows[0][0]) if rows and rows[0][0] is not None else None
 
 
+def recent(conn, cfg, codes, rows=EVENT_READ_ROWS):
+    """某幾種代碼最近的紀錄，新的在前、最多 rows 筆 → [紀錄]：追蹤對名字時看最近送了哪些、哪些已經結束。"""
+    if not codes:
+        return []
+    c = cfg["cols"]
+    sql = f"{_select(cfg)} WHERE {c['code']} = ANY(%s) AND {c['ts']} >= now() - %s ORDER BY {c['id']} DESC LIMIT %s"
+    return [_row(v) for v in _query(conn, sql, (sorted(set(codes)), cfg["window"], int(rows)))]
+
+
 def ordered(rows):
     """照時間排，時間一樣照編號（編號是寫進去的順序，不同程式幾乎同時記的可能差幾微秒）。"""
     return sorted(rows, key=lambda r: (datetime.fromisoformat(r["ts"]), r.get("id") or 0))

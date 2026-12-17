@@ -6,6 +6,8 @@
 - 錄到的事件照事件字典核對：代碼在不在、是不是使用中、欄位是不是那一種事件有的。
 - 送的工作包照流程卡走；跟著讀（harness 的讀法 agent_core/eventdb.py）跟整份匯出的比、斷線重連、唯讀的擋法（假的資料庫）。
 - 位置（harness 的 agent_core/places.py）：照流程卡走出來的每一輪切段、每秒的句子跟段對、從句子讀回來對拓樸與字典（假的一次錄的）。
+- 追蹤（harness 的 agent_core/tracking.py、livestate.py）：照紀錄的時間重播、每一步的進度與通知跟整份紀錄照卡走的對、讀回來核對、
+  存檔被改或句子寫錯各指出（假的一次錄的；本機有錄好的 S1 時也重播）。
 
     python3 evals/rmf_sim/selftest.py
 """
@@ -142,7 +144,7 @@ def s1_rows(package: str, robot: str, stops: list[str]) -> list[dict]:
                      'fields': fields})
     add('RSM_STATION_ARRIVED', robot=robot, resource='park')        # 送之前停在停車位：不帶工作項，不算這一包
     add('WEB_PLATFORM_SENT', task='S1 模擬', package=package)
-    add('ORC_PACKAGE_RECEIVED', package=package)
+    add('ORC_PACKAGE_RECEIVED', package=package, stations=','.join(stops), loop='false', loop_count='1')
     for k, st in enumerate(stops):
         item = f'{package}::0::{k}::x-{k + 1}'
         add('ORC_ITEM_DISPATCHED', item=item, package=package, station=st)
@@ -385,6 +387,122 @@ def t_place():
         assert sim.read_back(wrong, ['amr_07'], ix, words, cfg) == [said], (said, sim.read_back(wrong, ['amr_07'], ix, words, cfg))
 
 
+def track_live(base: datetime, t: int) -> dict:
+    """追蹤重播用的每一秒（照 t_place 那一包的時間：配到車 60 秒、車接下 100、到站 120、做完 140、下一輪車接下 210、到站 230、完成 260）。"""
+    owned = {'target': 'p0', 'package': 'WP_0815'}
+    if t < 100:
+        return place_line(base, t, occ='p9', **(owned if t >= 60 else {}))
+    if t < 120:
+        return place_line(base, t, edge=('p9->m1', False) if t < 110 else ('m1->p0', False), inside=t >= 110, **owned)
+    if t < 140:
+        return place_line(base, t, edge=('m1->p0', True), inside=True, **owned)
+    if t < 210:
+        return place_line(base, t, occ='p0', inside=True, held='WP_0815')
+    if t < 260:
+        return place_line(base, t, edge=('m1->p1', t >= 230), target='p1', package='WP_0815')
+    return place_line(base, t, occ='p1')
+
+
+def t_track():
+    base = datetime(2026, 12, 17, 16, 12, tzinfo=timezone(timedelta(hours=8)))
+    meta = {'package': 'WP_0815', 'robot': 'amr_07', 'stops': ['p0', 'p1'], 'start': 'p9', 'document': {'task': 'S1 模擬'}}
+    rows = s1_rows(meta['package'], meta['robot'], meta['stops'])
+    for n, r in enumerate(rows):                       # 每一筆隔 10 秒（同 t_place）：送出 20 秒、完成 260
+        r['ts'] = (base + timedelta(seconds=10 * (n + 1))).isoformat()
+    meta['flow'] = sim.against_flow(rows, meta)
+
+    def at(sec: float) -> float:
+        return (base + timedelta(seconds=sec)).timestamp()
+
+    def hms(sec: float) -> str:
+        return (base + timedelta(seconds=sec)).astimezone().strftime('%H:%M:%S')
+    done = f'「S1 模擬」完成 ✓ {hms(260)}，送出後 4 分（第 1 站 1 分 40 秒、第 2 站 1 分 40 秒）｜amr_07 停在 p1 號點「送貨乙」'
+    last = ('「S1 模擬」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 p0 號點「取貨甲」 ✓ 1 分 40 秒 → 第 2 站 p1 號點「送貨乙」 ✓ 1 分 40 秒 → 完成 ✓'
+            '｜amr_07 停在 p1 號點「送貨乙」')
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp)
+        (run / 'api' / 'before').mkdir(parents=True)
+        (run / 'api' / 'before' / 'topology.json').write_text(json.dumps({'status': 200, 'body': place_topology()}), encoding='utf-8')
+        (run / 'api' / 'live.jsonl').write_text(''.join(json.dumps(track_live(base, t), ensure_ascii=False) + '\n' for t in range(281)),
+                                                encoding='utf-8')
+        (run / 'events.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows), encoding='utf-8')
+        got = sim.track_report(run, meta)
+        assert got['problems'] == [], got['problems']
+        replay, restart = got['replay'], got['restart']
+        assert (replay['notices'], replay['last'], replay['seen'], replay['started'], replay['read_first'], replay['read_last']) == (
+            [done], last, at(21), at(21), at(21), at(261)), replay
+        assert replay['lags'] and all(v[:2] == [1.0, 1.0] for v in replay['lags'].values()), ('每一步：看得到之後的第一秒', replay['lags'])
+        assert (restart['resumed'], restart['notices'], restart['last']) == ([replay['folder']], [done], last), restart
+        ix = sim.place_index(place_topology(), sim.place_cfg())
+
+        def back(text: str, notice: bool = False) -> list[str]:
+            return sim.track_back(text, 0.0, meta, ix, ['amr_07'], notice)
+        mid = '「S1 模擬」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 p0 號點「取貨甲」 ✓ 1 分 40 秒 → 下一步…（等了 1 秒）｜amr_07 停在 p0 號點「取貨甲」'
+        assert back(last) == [] and back(done, True) == [] and back(mid) == [], (back(last), back(done, True), back(mid))
+        assert back(last.replace('（2 站）', '')) == [], '還沒讀到計畫：不寫共幾站'
+        for wrong, said in ((last.replace('（2 站）', '（3 站）'), '寫了 3 站，送的是 2 站：'),
+                            (last.replace('「S1 模擬」', '「S2 模擬」'), '名字不是送出那一筆的「S1 模擬」'),
+                            (last.replace('第 2 站 p1 號點「送貨乙」', '第 2 站 p0 號點「取貨甲」'), "第 2 站寫 p0，送的是 ['p0', 'p1']"),
+                            (last.replace('p0 號點「取貨甲」', 'p0 號點「取貨乙」'), '第 1 站的 p0 號點「取貨乙」跟拓樸對不上'),
+                            (last.replace('✓ 1 分 40 秒 → 第 2', '✓ 1 分 41 秒 → 第 2'), '第 1 站寫花了 1 分 41 秒，照紀錄是 1 分 40 秒'),
+                            (last.replace('送出 ✓', '寄出 ✓'), '步驟「寄出」不是卡上的'),
+                            (mid.replace('下一步…', '配車…'), '等的步驟「配車」不是卡上的'),
+                            (last.replace('完成 ✓', '作廢 ✗'), '結束寫「作廢」，卡上沒有'),
+                            (last.replace('｜amr_07', '｜amr_08'), '位置那一段的車不是資源監控列的：amr_08'),
+                            (last.replace('停在 p1 號點「送貨乙」', '停在 p7 號點「送貨乙」'), 'p7 號點不在拓樸上'),
+                            (last.replace('停在 p1 號點「送貨乙」', '在 p9 號點「停車」往 p0 號點「取貨甲」的路上'), 'p9、p0 之間拓樸上沒有路段')):
+            assert any(x.startswith(said) for x in back(wrong)), (said, back(wrong))
+        assert any(x.startswith(f'完成的通知要有「{hms(260)}，送出後 4 分（') for x in back(done.replace(hms(260), hms(259)), True))
+        assert '通知的開頭看不懂：完成了' in back('完成了', True)
+        root = run / 'mine'
+        whole = sim.replay(run, meta, root)
+        assert sim.against_tracking(run, root, meta, whole, True)['problems'] == [], '重播的時間也在實際跑要的 3 秒裡'
+        folder = next(root.iterdir())
+        prog, notes = folder / 'progress.jsonl', folder / 'notices.jsonl'
+        keep = (prog.read_text(encoding='utf-8'), notes.read_text(encoding='utf-8'))
+        lines, end = [json.loads(x) for x in keep[0].splitlines()], json.loads(keep[1].splitlines()[0])['at']
+
+        def problems(progress: list | None = None, notices: str | None = None, live: bool = False, **changed) -> list[str]:
+            prog.write_text(''.join(json.dumps(x, ensure_ascii=False) + '\n' for x in progress) if progress is not None else keep[0], encoding='utf-8')
+            notes.write_text(keep[1] if notices is None else notices, encoding='utf-8')
+            return sim.against_tracking(run, root, meta, {**whole, **changed}, live)['problems']
+        assert problems(notices=keep[1] * 2) == ["通知要剛好是 ['完成']，是 ['完成', '完成']"], '完成說了兩次'
+        assert problems(progress=lines + [{**lines[-1], 'at': end + 5}]) == [f'走完之後還有進度（{end + 5:.1f}）'], '走完之後還寫進度'
+        fewer = lines[:2] + [{**lines[0], 'at': (lines[1]['at'] + lines[2]['at']) / 2}] + lines[2:]
+        assert any('到過的步驟變少了' in x for x in problems(progress=fewer)), '到過的步驟變少了'
+        assert any('進度裡沒有出現過' in x for x in problems(progress=[x for x in lines if '完成 ✓' not in x['line']])), '有一步沒出現在進度裡'
+        bare = [{**x, 'line': x['line'].replace('（2 站）', '')} for x in lines]
+        assert any('已經讀到計畫，開頭沒寫共幾站' in x for x in problems(progress=bare)), '讀到計畫之後要寫共幾站'
+        assert lines[0]['view']['plan'] is None and lines[0]['line'].startswith('「S1 模擬」：送出 ✓ → 收下…'), ('收下還沒看得到：還不知道幾站', lines[0])
+        assert problems(read_first=whole['started'] - 1)[0].startswith('讀網頁要在開始追之後'), '開始追之前讀網頁'
+        assert problems(read_last=whole['finished'] + 1)[0].startswith('走完之後還在讀網頁'), '走完之後還在讀網頁'
+        assert any('超過 3.0 秒' in x for x in problems(progress=[{**x, 'at': x['at'] + 5} for x in lines], live=True)), '實際跑：慢了'
+        respelled = [{**x, 'view': json.loads(json.dumps(x['view'], ensure_ascii=False).replace('+08:00"', '.000000+08:00"'))} for x in lines]
+        assert respelled != lines and problems(progress=respelled) == [], '同一刻寫法不同（資料庫讀到的、整份匯出的）：算同一個'
+        assert problems() == [] and sim.against_tracking(run, run / 'none', meta, whole, False)['problems'][0].startswith('追蹤的存檔要剛好一個')
+    ticks = iter(range(100))
+
+    class Board:                                                       # 開始時先讀網頁（跟 tracking.Board.start 一樣）
+        read_first = None
+
+        def start(self, target: str):
+            self.read_first = next(ticks)
+            return {'started': 'x'} if target == 'S1 模擬' else None
+    board = Board()
+    at = sim.begin(board, 'S1 模擬', lambda: next(ticks))
+    assert at is not None and at < board.read_first and sim.begin(Board(), '別的', lambda: next(ticks)) is None, \
+        '開始的時間是說的那一刻：開始時讀網頁在它之後'
+    runs = sorted((sim.ROOT / 'runs').glob('*/meta.json'), reverse=True) if (sim.ROOT / 'runs').is_dir() else []
+    real = next((p.parent for p in runs if (p.parent / 'api' / 'live.jsonl').exists()
+                 and json.loads(p.read_text(encoding='utf-8')).get('document')), None)
+    if real:                                                           # 本機錄好的 S1（不進版控）：重播追蹤也要每一步都對
+        meta = json.loads((real / 'meta.json').read_text(encoding='utf-8'))
+        meta['flow'] = sim.against_flow([json.loads(x) for x in (real / 'events.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()], meta)
+        with tempfile.TemporaryDirectory() as tmp:
+            got = sim.against_tracking(real, Path(tmp) / 'r', meta, sim.replay(real, meta, Path(tmp) / 'r'), False)
+        assert got['problems'] == [] and len(got['notices']) == 1, (real, got['problems'])
+
+
 def main():
     tests = [("讀部署腳本的地圖（各取第一個；改了寫法就停）、robots.yaml 的車（註解、數字開頭的不算）", t_deploy_and_roster),
              ("挑出發點與兩站：路網跟模擬車一樣（單行道、另一頭不在圖上的不算），只挑走得到也走得回的，兩站先挑工作站、出發點先挑停車位，"
@@ -404,7 +522,12 @@ def main():
              ("位置（harness 的 places，假的一次錄的）：照流程卡走出來的每一輪切段（車接下、到站；第一輪配到車到完成之間手上有這一包、"
               "兩站之間保留給它，之前與之後沒有工作），每秒的句子跟段對；在路上說停著、兩站之間沒說這一包、完成之後還有工作、一段都沒錄到、"
               "有車沒有句子各指出；從句子讀回來：車、點、名字、路段、"
-              "值與區域種類的字、禁行區的距離與種類對不上各指出", t_place)]
+              "值與區域種類的字、禁行區的距離與種類對不上各指出", t_place),
+             ("追蹤（harness 的 tracking，假的一次錄的照紀錄的時間重播）：送出看得到之後的第一秒就開始、每一步看得到之後的第一秒進度就有、"
+              "完成說一次、最後一則與完成的寫法對、讀網頁只在追的時候、中途丟掉從存檔重新開也一樣；讀回來核對：名字、站數、第幾站、點與名字、"
+              "花多久、步驟、等的步驟（走完一輪寫下一步）、結束、車、點、路段、通知的時間寫錯各指出；存檔被改：通知重複、走完還有進度、"
+              "步驟變少、少了一步、讀到計畫之後沒寫共幾站、讀網頁在開始之前或走完之後、實際跑超過 3 秒各指出，同一刻寫法不同不算錯；"
+              "開始的時間是說的那一刻（開始時讀網頁在它之後）；本機有錄好的 S1 時重播也每一步都對", t_track)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

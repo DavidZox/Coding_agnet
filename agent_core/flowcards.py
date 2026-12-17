@@ -1,6 +1,7 @@
 """流程卡（docs/調度系統資訊統整規劃書.md 第 4 步的流程卡，第 2 步之二先寫）：一個流程每一步等哪一筆紀錄——一個系統一份 .md
 （skills_system/<FLOWS_DIRNAME>/<系統>.md，開頭是 OKF 的 frontmatter），一個流程一節（`## 名稱`）：幾行「- 標籤：內容」（LABELS）與一張步驟表（HEAD）。
-系統專用的（代碼、欄位、跟著哪一種東西走）只寫在卡與資料地圖；這裡是通用的骨架：讀卡（寫錯的地方指出哪一節）、照卡把一串紀錄走一遍（walk）。
+系統專用的（代碼、欄位、跟著哪一種東西走）只寫在卡與資料地圖；這裡是通用的骨架：讀卡（寫錯的地方指出哪一節）、照卡把一串紀錄走一遍（walk）；
+追蹤（tracking.py）照走出來的寫進度，「一輪」「計畫」是給進度用的（一輪叫什麼、一開始寫了要走哪幾輪）。
 紀錄怎麼串照資料地圖事件的「關係」（欄位 → 節，datamap.py）：卡的「對象」「重複」寫地圖的節名，帶著連到那一節的欄位的紀錄才認得出來。
 走法：
 - 帶著對象的值的紀錄算它的；帶著「重複」那一節的值、這個值又是這個對象的（有一筆紀錄同時帶著兩個）也算；只帶別的（例：只寫車）不算。
@@ -16,7 +17,7 @@ import re
 from . import datamap
 from .config import FLOWS_DIRNAME
 
-LABELS = ("是什麼", "對象", "重複", "名字", "結束", "依據")
+LABELS = ("是什麼", "對象", "重複", "一輪", "名字", "計畫", "結束", "依據")
 NEEDED = ("是什麼", "對象")
 HEAD = ["步驟", "等哪一筆", "重複"]
 MARK = "✓"
@@ -52,10 +53,14 @@ def _check(flow, rows):
         bad.append(f"最後一步不能打 {MARK}（走到最後一步＝整個走完）")
     if bool(marks) != ("重複" in flow["lines"]):
         bad.append(f"有打 {MARK} 的步驟要寫「- 重複：」，寫了就要有打 {MARK} 的步驟")
-    label = flow["lines"].get("名字")
-    m = _NAME.match(label) if label else None
-    if label and not m:
-        bad.append(f"名字「{label}」看不懂（寫 代碼 的 欄位）")
+    found = {}
+    for say in ("名字", "計畫"):
+        text = flow["lines"].get(say)
+        found[say] = _NAME.match(text) if text else None
+        if text and not found[say]:
+            bad.append(f"{say}「{text}」看不懂（寫 代碼 的 欄位）")
+    if "一輪" in flow["lines"] and "重複" not in flow["lines"]:
+        bad.append("寫了「- 一輪：」就要有「- 重複：」（一輪是重複的那幾步）")
     ends = {}
     for part in [p.strip() for p in flow["lines"].get("結束", "").split("、") if p.strip()]:
         e = _END.match(part)
@@ -63,13 +68,15 @@ def _check(flow, rows):
             bad.append(f"結束「{part}」看不懂或是一步（寫 代碼 說法，好幾種用「、」隔開；不寫步驟的代碼）")
             continue
         ends[e.group(1)] = e.group(2)
-    flow.update(object=flow["lines"].get("對象"), repeat=flow["lines"].get("重複"), label=m.groups() if m else None, ends=ends, steps=steps)
+    flow.update(object=flow["lines"].get("對象"), repeat=flow["lines"].get("重複"), round=flow["lines"].get("一輪"),
+                label=found["名字"].groups() if found["名字"] else None, plan=found["計畫"].groups() if found["計畫"] else None,
+                ends=ends, steps=steps)
     return bad
 
 
 def parse(text, path=""):
-    """流程卡的原文 → ([{name, path, lines: {標籤: 內容}, object, repeat, label: (代碼, 欄位) 或 None, ends: {代碼: 說法},
-    steps: [{say, codes, repeat}]}], [寫錯的地方])；寫錯的那一節不收。"""
+    """流程卡的原文 → ([{name, path, lines: {標籤: 內容}, object, repeat, round（一輪叫什麼：地圖的節名，沒寫是 None）,
+    label、plan: (代碼, 欄位) 或 None, ends: {代碼: 說法}, steps: [{say, codes, repeat}]}], [寫錯的地方])；寫錯的那一節不收。"""
     body = text.split("\n---\n", 1)[1] if text.startswith("---\n") and "\n---\n" in text else text
     found, cur = [], None
     for ln in body.split("\n"):
@@ -96,7 +103,7 @@ def parse(text, path=""):
 
 
 def load(base):
-    """skills_system/<FLOWS_DIRNAME>/ 每一份流程卡的每一節 → ([流程], [寫錯的地方（附檔名）])；卡的「對象」「重複」要有事件的欄位照資料地圖的
+    """skills_system/<FLOWS_DIRNAME>/ 每一份流程卡的每一節 → ([流程], [寫錯的地方（附檔名）])；卡的「對象」「重複」「一輪」要有事件的欄位照資料地圖的
     關係連到它，不然程式串不起來。"""
     root = os.path.join(base, FLOWS_DIRNAME)
     maps, _ = datamap.load(base)
@@ -109,7 +116,7 @@ def load(base):
             problems += bad
             for fl in got:
                 problems += [f"{fn}〈{fl['name']}〉：{say}「{fl[k]}」沒有事件的欄位連到它（資料地圖事件的關係寫 欄位 → {fl[k]}）"
-                             for say, k in (("對象", "object"), ("重複", "repeat")) if fl[k] and fl[k] not in targets]
+                             for say, k in (("對象", "object"), ("重複", "repeat"), ("一輪", "round")) if fl[k] and fl[k] not in targets]
             flows += got
     return flows, problems
 
@@ -132,11 +139,14 @@ def _reach(state, k, ts):
     return False
 
 
-def walk(flow, rows, key, maps):
-    """照流程卡（parse 的一節）把一串紀錄（[{ts, code, fields, level}]，照時間排好）走一遍，跟著 key（對象的值；maps：datamap.load 的地圖）→
-    {flow, key, name（卡寫的名字，沒有是 key）, at（現在在哪一步，還沒有是 None）, since（那一步幾點到）, steps: {不重複的步驟: [幾點到]},
-     rounds: [{key, at, since, steps: {步驟: [幾點到]}, again（退回幾次）, values: {地圖的節: 值}（這一輪的步驟紀錄連到的別的東西，例：車、站）}],
-     trouble: [{ts, code, round, fields}], ended: None 或 {code, say, ts}, records（算這個對象的有幾筆）}。"""
+def fields_to(maps, node):
+    """事件的哪幾個欄位照地圖的關係連到 node（地圖的節名）：要找帶著某個對象的第一筆時，每一個欄位都要找。"""
+    return sorted({f for _, ns in maps for n in ns if (n["source"] or {}).get("events") for f, to in n["relations"] if to == node})
+
+
+def related(flow, maps):
+    """一張卡、地圖 → (links, values)：links(代碼) → 那一種紀錄的 [(欄位, 節)]（照地圖事件的關係）；values(紀錄, 節) → 那一筆連到那一節的值
+    （名字那一格不算：送出那一筆的名字欄連到別的節，寫的卻是名字）。walk 與追蹤（只留帶著對象或重複的紀錄）共用。"""
     cache = {}
 
     def links(code):
@@ -146,14 +156,32 @@ def walk(flow, rows, key, maps):
         return cache[code]
 
     def values(row, node):
-        name = flow["label"][1] if flow["label"] and row.get("code") == flow["label"][0] else None   # 名字那一格不是別的東西的值
-        fields = row.get("fields") or {}
-        return [str(fields[f]) for f, to in links(row.get("code")) if to == node and f != name and fields.get(f) not in (None, "", "-")]
+        name = flow["label"][1] if flow["label"] and row.get("code") == flow["label"][0] else None
+        got = row.get("fields") or {}
+        return [str(got[f]) for f, to in links(row.get("code")) if to == node and f != name and got.get(f) not in (None, "", "-")]
+    return links, values
 
+
+def _plan(value):
+    """計畫那一格的值 → [要走的值]（清單照原樣；字用「,」「、」隔開）；沒有值是 None。"""
+    if isinstance(value, list):
+        return [str(v) for v in value] or None
+    if value in (None, ""):
+        return None
+    return [v.strip() for v in re.split(r"[,、]", str(value)) if v.strip()] or None
+
+
+def walk(flow, rows, key, maps):
+    """照流程卡（parse 的一節）把一串紀錄（[{ts, code, fields, level}]，照時間排好）走一遍，跟著 key（對象的值；maps：datamap.load 的地圖）→
+    {flow, key, name（卡寫的名字，沒有是 key）, plan（卡寫的計畫：要走的值，沒有是 None）, at（現在在哪一步，還沒有是 None）, since（那一步幾點到）,
+     steps: {不重複的步驟: [幾點到]},
+     rounds: [{key, at, since, steps: {步驟: [幾點到]}, again（退回幾次）, values: {地圖的節: 值}（這一輪的步驟紀錄連到的別的東西，例：車、站）}],
+     trouble: [{ts, code, level, round, fields}], ended: None 或 {code, say, ts, fields}, records（算這個對象的有幾筆）}。"""
+    links, values = related(flow, maps)
     owned = {v for r in rows if key in values(r, flow["object"]) for v in values(r, flow["repeat"])} if flow["repeat"] else set()
     index = {c: k for k, st in enumerate(flow["steps"]) for c in st["codes"]}
     top, rounds = _state(None), {}
-    out = {"flow": flow["name"], "key": key, "name": key, "at": None, "since": None, "trouble": [], "ended": None, "records": 0}
+    out = {"flow": flow["name"], "key": key, "name": key, "plan": None, "at": None, "since": None, "trouble": [], "ended": None, "records": 0}
     for r in rows:
         code, fields, ts = r.get("code"), r.get("fields") or {}, r.get("ts")
         rep = next((v for v in values(r, flow["repeat"]) if v in owned), None) if flow["repeat"] else None
@@ -162,13 +190,15 @@ def walk(flow, rows, key, maps):
         out["records"] += 1
         if flow["label"] and code == flow["label"][0] and fields.get(flow["label"][1]):
             out["name"] = str(fields[flow["label"][1]])
+        if flow["plan"] and code == flow["plan"][0] and out["plan"] is None:
+            out["plan"] = _plan(fields.get(flow["plan"][1]))
         if code in flow["ends"]:
-            out["ended"] = {"code": code, "say": flow["ends"][code], "ts": ts}
+            out["ended"] = {"code": code, "say": flow["ends"][code], "ts": ts, "fields": fields}
             break
         k = index.get(code)
         if k is None:
             if str(r.get("level") or "").upper() in TROUBLE:
-                out["trouble"].append({"ts": ts, "code": code, "round": rep, "fields": fields})
+                out["trouble"].append({"ts": ts, "code": code, "level": str(r.get("level") or "").upper(), "round": rep, "fields": fields})
             continue
         step = flow["steps"][k]
         if step["repeat"] and rep is None:
@@ -180,7 +210,7 @@ def walk(flow, rows, key, maps):
             state["values"].update({to: str(fields[f]) for f, to in links(code)
                                     if to not in (flow["object"], flow["repeat"]) and fields.get(f) not in (None, "", "-")})
         if k == len(flow["steps"]) - 1:
-            out["ended"] = {"code": code, "say": step["say"], "ts": ts}
+            out["ended"] = {"code": code, "say": step["say"], "ts": ts, "fields": fields}
             break
     say = [st["say"] for st in flow["steps"]]
     return {**out, "steps": {say[k]: t for k, t in sorted(top["steps"].items())},

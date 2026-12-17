@@ -44,7 +44,7 @@ from pathlib import Path
 
 SKILLS = Path(__file__).resolve().parents[2] / 'skills_system'
 sys.path.insert(0, str(SKILLS.parent))
-from agent_core import datamap, eventdb, flowcards, places  # noqa: E402  讀事件資料庫、照流程卡走、位置（通用的程式；讀法、卡與地圖在 skills_system）
+from agent_core import datamap, eventdb, flowcards, places, tracking  # noqa: E402  讀事件資料庫、照流程卡走、位置、追蹤（通用的程式；讀法、卡與地圖在 skills_system）
 
 REPO = Path(os.environ.get('CAH_RMF_REPO', '~/fih_humanoid_amr')).expanduser()
 ROOT = Path(os.environ.get('CAH_RMF_SIM', '~/cah_eval/rmf_sim')).expanduser()
@@ -63,6 +63,7 @@ SECRETS = ('credentials', 'dispatch_api/keys', 'dispatch_api/clients.yaml')  # �
 SNAPSHOTS = ('/api/resources', '/api/interruptions', '/api/schedule', '/api/robots', '/api/stations', '/api/map_info', '/api/topology',
              '/api/tuning', '/api/auto_dispatch', '/api/roster', '/api/dispatch/work_packages')
 END_CODES = ('ORC_PACKAGE_DONE', 'ORC_PACKAGE_ABORTED', 'ORC_PACKAGE_CANCELLED', 'ORC_PACKAGE_PAUSED')   # S1 等到其中一筆就往下
+S1_TASK = 'S1 模擬：兩站'                                       # S1 送的工作包的名字（平台格式的 task）；追蹤照這個名字開始
 TUNING_KEY = 'scheduler.l2_window_ms'                           # S1 最後改的參數（資料區的 overrides.yaml 記誰改的）
 STATE = ROOT / 'state.json'                                     # 起著的這一套：紀錄的位置、資料庫的密碼（權限 600，down 時刪）
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # 只連本機，不走代理
@@ -296,7 +297,7 @@ def pick(stations: list[str], kinds: dict[str, str], adj: dict[str, set[str]]) -
 def platform_doc(map_id: str, stops: list[str], robot: str) -> dict:
     """網頁「直接送」的平台格式（schema 2.0，照 fih_rmf_system 的 docs/design/RESTful_API_req/task_sample_V2.json）：
     每一站一個步驟；x_candidate_robots 只給模擬的那一台（網頁送的才接受延伸欄位）。"""
-    return {'schema_version': '2.0', 'work_package_id': str(uuid.uuid4()), 'task': 'S1 模擬：兩站', 'target_map': map_id,
+    return {'schema_version': '2.0', 'work_package_id': str(uuid.uuid4()), 'task': S1_TASK, 'target_map': map_id,
             'priority': 50, 'x_candidate_robots': [robot],
             'process': [{'station_id': f'sim-{i}', 'subtask': f'第 {i} 站', 'target_node': node, 'on_failure': 'pause',
                          'steps': [{'step_id': f'sim-{i}-s1', 'function': 'Pick', 'description': '模擬的一步',
@@ -614,10 +615,11 @@ def against_read(dump: list[dict], got: list[dict], start: int) -> list[str]:
 
 
 def walk_view(walked: dict) -> dict:
-    """照流程卡走的結果裡要比的部分（時間換成時間點，寫法不同也算同一個）：走到哪、怎麼結束、出事、幾筆、每一步與每一輪。"""
+    """照流程卡走的結果裡要比的部分（時間換成時間點，寫法不同也算同一個）：名字、計畫、走到哪、怎麼結束、出事、幾筆、每一步與每一輪。"""
     def times(steps: dict) -> dict:
         return {k: [datetime.fromisoformat(t) for t in v] for k, v in steps.items()}
-    return {'at': walked.get('at'), 'ended': (walked.get('ended') or {}).get('code'), 'records': walked.get('records'),
+    return {'name': walked.get('name'), 'plan': walked.get('plan'), 'at': walked.get('at'), 'ended': (walked.get('ended') or {}).get('code'),
+            'records': walked.get('records'),
             'trouble': [t['code'] for t in walked.get('trouble') or []], 'steps': times(walked.get('steps') or {}),
             'rounds': [{'at': r['at'], 'again': r['again'], 'values': r['values'], 'steps': times(r['steps'])} for r in walked.get('rounds') or []]}
 
@@ -867,9 +869,361 @@ def against_places(run_dir: Path, meta: dict, cfg: dict) -> dict:
             'problems': problems[:20] + ([f'另外還有 {len(problems) - 20} 個'] if len(problems) > 20 else [])}
 
 
-def record(state: dict, result: dict, error: str, follow: Follow, cfg: dict, watch: Watch, where: dict) -> dict:
+# ---------- 追蹤（harness 的 agent_core/tracking.py、livestate.py；框架討論紀錄第 5 節〈st4t〉） ----------
+
+TRACK_SEEN = 1.0      # 重播：一筆紀錄在事件的時間之後幾秒資料庫才看得到（事件紀錄每 1 秒寫一批，量過最慢 1.04 秒：設計筆記 2.227）
+TRACK_LAG = 3.0       # 規則 2：實際跑時，事件的時間到進度裡第一次有這一步最慢幾秒
+TRACK_RESTART = 2.0   # 規則 3：重播時第一站「到站」之後幾秒把追蹤丟掉、從存檔重新開
+SPAN_RE = r'(?:\d+ 小時(?: \d+ 分)?|\d+ 分(?: \d+ 秒)?|\d+ 秒)'
+
+
+class Recorded:
+    """錄下來的一次當成事件資料庫（重播用，跟 tracking.Events 一樣的三個讀法）：每一筆在「到它為止最晚的事件時間＋TRACK_SEEN」之後才看得到
+    （照編號不跳號：前面的還沒看得到，後面的也不給）；clock() 是重播的時鐘。"""
+
+    def __init__(self, rows: list[dict], clock):
+        self.rows, self.clock, self.vis, seen = sorted(rows, key=lambda r: r['id']), clock, [], float('-inf')
+        for r in self.rows:
+            seen = max(seen, datetime.fromisoformat(r['ts']).timestamp() + TRACK_SEEN)
+            self.vis.append(seen)
+
+    def visible(self) -> list[dict]:
+        now = self.clock()
+        return [r for r, v in zip(self.rows, self.vis) if v <= now]
+
+    def first(self, pairs: list) -> int | None:
+        ids = [r['id'] for r in self.visible() if any(str((r.get('fields') or {}).get(f)) == str(v) for f, v in pairs)]
+        return min(ids) if ids else None
+
+    def after(self, last: int) -> tuple[list[dict], int]:
+        got = [r for r in self.visible() if r['id'] > last]
+        return got, (got[-1]['id'] if got else last)
+
+    def recent(self, wanted: list[str], rows: int) -> list[dict]:
+        return [r for r in reversed(self.visible()) if r['code'] in wanted][:rows]
+
+
+class Seen(tracking.Events):
+    """harness 讀事件資料庫的讀法（tracking.Events），再記下每一筆第一次讀到的時間（規則 2：meta 記資料庫看得到到程式拿到）。"""
+
+    def __init__(self, conn, cfg: dict, seen: dict):
+        super().__init__(conn, cfg)
+        self.seen = seen
+
+    def after(self, last: int) -> tuple[list[dict], int]:
+        rows, last = super().after(last)
+        at = time.time()
+        for r in rows:
+            self.seen.setdefault(r['id'], at)
+        return rows, last
+
+
+def track_board(root: Path, source, get, clock) -> tracking.Board:
+    """一組追蹤：流程卡〈FLOW〉、讀法檔的 places、事件字典（topology、events）。"""
+    flow, maps = card()
+    if flow is None:
+        fail(f'流程卡沒有〈{FLOW}〉這一節，或寫錯了')
+    words = json.loads(DICTIONARY.read_text(encoding='utf-8'))
+    return tracking.Board(str(root), flow, maps, source, get, place_cfg(), words['topology'], words['events'], clock)
+
+
+def begin(board: tracking.Board, name: str, clock) -> float | None:
+    """說「追蹤 <名字>」試著開始 → 開始的時間（說的那一刻；開始時讀網頁在它之後，規則 7），還沒對到是 None。"""
+    at = clock()
+    return at if (board.start(tracking.asked(f'追蹤 {name}')) or {}).get('started') else None
+
+
+def web_body(path: str):
+    """網頁的一個路由 → 回應本體（讀不到、不是 200 是 None）。"""
+    try:
+        status, payload, _ = http('GET', path)
+    except OSError:
+        return None
+    return payload if status == 200 else None
+
+
+class Track(threading.Thread):
+    """追蹤跟著跑（規則 2、7）：每 every 秒一次——還沒開始時用「追蹤 <名字>」試著開始（對到之前只讀事件資料庫），開始之後 tick，走完了就停。
+    seen 是每一筆第一次讀到的時間；started、finished 是開始追與走完的時間。"""
+
+    def __init__(self, cfg: dict, root: Path, name: str, every: float = 1.0):
+        super().__init__(daemon=True)
+        self.cfg, self.root, self.name, self.every = cfg, root, name, every
+        self.seen, self.started, self.finished, self.error, self.board = {}, None, None, '', None
+        self.done = threading.Event()
+
+    def run(self) -> None:
+        conn = None
+        try:
+            conn = eventdb.connect(self.cfg)
+            self.board = track_board(self.root, Seen(conn, self.cfg, self.seen), web_body, time.time)
+            while not self.done.wait(self.every):
+                if self.started is None:
+                    self.started = begin(self.board, self.name, time.time)
+                elif self.board.trackers:
+                    self.board.tick()
+                if self.started is not None and not self.board.trackers:
+                    self.finished = time.time()
+                    return
+        except Exception as e:                          # 讀不到就停；比的時候寫出來
+            self.error = f'{type(e).__name__}: {e}'
+        finally:
+            if conn is not None:
+                conn.close()
+
+    def finish(self) -> None:
+        self.done.set()
+        self.join(timeout=60)
+
+
+def replay(run_dir: Path, meta: dict, root: Path, cut: float | None = None) -> dict:
+    """照紀錄的時間重播（規則 1、3、4、7）：每一秒（api/live.jsonl 的時間點）照那時資料庫看得到的紀錄（Recorded）與那一秒錄的網頁，
+    還沒開始時用「追蹤 <名字>」開始、開始之後 tick；cut：過了這個時間把追蹤整個丟掉、只從存檔重新開（resume，像 harness 重新啟動）。
+    進度與通知寫在 root（先清掉）→ {started、finished（時間）, reads、read_first、read_last（讀網頁）, walked（走完的那一個照卡走的）,
+    restarted（從存檔重新開的編號）, snapshots {時間: 那一秒錄的}, seen（送出那一筆看得到的時間）}。"""
+    cfg = place_cfg()
+    rows = [json.loads(x) for x in (run_dir / 'events.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
+    lines = [json.loads(x) for x in (run_dir / 'api' / 'live.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
+    topo = json.loads((run_dir / 'api' / 'before' / f'{route_name(cfg["topology"]["get"])}.json').read_text(encoding='utf-8'))['body']
+    shutil.rmtree(root, ignore_errors=True)
+    tick = {'at': lines[0]['at'], 'line': lines[0]}
+
+    def clock() -> float:
+        return tick['at']
+
+    def get(path: str):
+        if path == cfg['topology']['get']:
+            return topo
+        got = tick['line'].get(route_name(path)) or {}
+        return got.get('body') if got.get('status') == 200 else None
+    source = Recorded(rows, clock)
+    flow, _ = card()
+    label = next((v for r, v in zip(source.rows, source.vis) if flow['label'] and r['code'] == flow['label'][0]
+                  and (r.get('fields') or {}).get('package') == meta['package']), None)
+    boards, started, finished, restarted = [track_board(root, source, get, clock)], None, None, []
+    for line in lines:
+        tick.update(at=line['at'], line=line)
+        if cut is not None and started is not None and finished is None and line['at'] > cut and not restarted:
+            boards.append(track_board(root, source, get, clock))
+            restarted = boards[-1].resume()
+        board = boards[-1]
+        if started is None:
+            started = begin(board, meta['document']['task'], clock)
+        elif board.trackers:
+            board.tick()
+        if started is not None and finished is None and not board.trackers:
+            finished = line['at']
+    done = [t for b in boards for t in b.finished]
+    return {'started': started, 'finished': finished, 'reads': sum(b.reads for b in boards),
+            'read_first': min((b.read_first for b in boards if b.read_first), default=None),
+            'read_last': max((b.read_last for b in boards if b.read_last), default=None),
+            'walked': done[-1].walked if done else None, 'restarted': restarted, 'seen': label,
+            'snapshots': {x['at']: x for x in lines}}
+
+
+def span_text(sec: float) -> str:
+    """評測這邊自己寫的秒數說法（跟 tracking 的寫法核對）：「36 秒」「1 分 27 秒」「2 小時 5 分」（四捨五入：0.5 進位）。"""
+    s = int(max(sec, 0) + 0.5)
+    if s < 60:
+        return f'{s} 秒'
+    if s < 3600:
+        return f'{s // 60} 分' + (f' {s % 60} 秒' if s % 60 else '')
+    return f'{s // 3600} 小時' + (f' {s % 3600 // 60} 分' if s % 3600 // 60 else '')
+
+
+def epoch(ts: str) -> float:
+    return datetime.fromisoformat(ts).timestamp()
+
+
+def occurrences(walked: dict) -> set:
+    """照卡走出來的每一步的每一次 {(一輪的 key 或 None, 步驟, 時間點)}：時間換成時間點，同一刻寫法不同也算同一個
+    （harness 從資料庫讀到的寫「.249600」、整份匯出的寫「.2496」）。"""
+    return ({(None, s, datetime.fromisoformat(t)) for s, ts in (walked.get('steps') or {}).items() for t in ts}
+            | {(r['key'], s, datetime.fromisoformat(t)) for r in walked.get('rounds') or [] for s, ts in r['steps'].items() for t in ts})
+
+
+def occurrence_text(o: tuple) -> str:
+    key, step, at = o
+    return f'{step}（{key or "不重複的步驟"}，{at.isoformat()}）'
+
+
+def place_back(part: str, robots: list[str], ix: dict) -> list[str]:
+    """位置那一段讀回來（規則 4）：每一台是資源監控列的、點在拓樸上且名字一樣、路段在拓樸上。"""
+    out = []
+    for piece in part.split('；'):
+        robot = re.match(r'(\S+?)(?:（離線）)?[ ：的]', piece + ' ')
+        if not robot or robot.group(1) not in robots:
+            out.append(f'位置那一段的車不是資源監控列的：{piece[:30]}')
+    for pid, name in POINT_RE.findall(part):
+        if pid not in ix['points']:
+            out.append(f'{pid} 號點不在拓樸上')
+        elif name != ix['points'][pid][0]:
+            out.append(f'{pid} 號點的名字寫「{name}」，拓樸是「{ix["points"][pid][0]}」')
+    out += [f'{a}、{b} 之間拓樸上沒有路段' for a, b in WAY_RE.findall(part) + BETWEEN_RE.findall(part) if frozenset((a, b)) not in ix['edges']]
+    return out
+
+
+def track_back(text: str, at: float, meta: dict, ix: dict, robots: list[str], notice: bool = False) -> list[str]:
+    """一則進度或通知讀回來核對（規則 4，評測這邊自己讀，不經過 tracking）：名字是送出那一筆的、共幾站（有寫的話）是送的站數、第 k 站是送的第 k 站
+    且是拓樸上的點、名字一樣；步驟名是卡上的；每一站花多久、送出後多久、幾點照紀錄的時間算得出來；「等了幾秒」對得上那一則的時間；位置那一段。"""
+    flow = meta['flow']
+    card_flow, _ = card()
+    says, ends = [st['say'] for st in card_flow['steps']], set(card_flow['ends'].values())
+    task, stops, word = meta['document']['task'], [str(s) for s in meta['stops']], card_flow['round']
+    body, _, part = text.partition('｜')
+    out = [] if body.startswith(f'「{task}」') else [f'名字不是送出那一筆的「{task}」：{text[:40]}']
+    rounds = flow['rounds']
+    spans = [span_text(epoch(r['since']) - min(epoch(t) for ts in r['steps'].values() for t in ts)) for r in rounds]
+    for k, pid, name in re.findall(rf'第 (\d+) {word} (\S+?) 號點「([^」]*)」', body):
+        k = int(k)
+        if k > len(stops) or pid != stops[k - 1]:
+            out.append(f'第 {k} {word}寫 {pid}，送的是 {stops}')
+        if pid not in ix['points'] or ix['points'][pid][0] != name:
+            out.append(f'第 {k} {word}的 {pid} 號點「{name}」跟拓樸對不上')
+    if notice:
+        head = re.match(rf'「[^」]*」(\S+) [✓✗⚠] (\d\d:\d\d:\d\d)', body)
+        if not head:
+            out.append(f'通知的開頭看不懂：{text[:40]}')
+        elif head.group(1) == says[-1]:
+            done = flow['steps'][says[-1]][-1]
+            first = min(t.timestamp() for _, _, t in occurrences(flow))
+            want = (f'{datetime.fromisoformat(done).astimezone().strftime("%H:%M:%S")}，{says[0]}後 {span_text(epoch(done) - first)}'
+                    f'（{"、".join(f"第 {k} {word} {s}" for k, s in enumerate(spans, 1))}）')
+            out += [] if want in body else [f'完成的通知要有「{want}」：{body}']
+    else:
+        head = re.match(rf'「{re.escape(task)}」(?:（(\d+) {word}）)?：', body)
+        if not head:
+            out.append(f'開頭要寫「{task}」：{body[:40]}')
+        elif head.group(1) and int(head.group(1)) != len(stops):
+            out.append(f'寫了 {head.group(1)} {word}，送的是 {len(stops)} {word}：{body[:40]}')
+        for k, said in re.findall(rf'第 (\d+) {word} \S+ 號點「[^」]*」 ✓ ({SPAN_RE})', body):
+            if int(k) > len(spans) or said != spans[int(k) - 1]:
+                out.append(f'第 {k} {word}寫花了 {said}，照紀錄是 {spans[int(k) - 1] if int(k) <= len(spans) else "（沒有這一站）"}')
+        for step in re.findall(r'(?:^|：| → )([^ →：…]+) ✓', body.split('：', 1)[1] if '：' in body else ''):
+            if step not in says:
+                out.append(f'步驟「{step}」不是卡上的')
+        for step in re.findall(r'(?:^|：| → )([^ →：…]*)…（', body):
+            if step and step not in says and step != tracking.NEXT:
+                out.append(f'等的步驟「{step}」不是卡上的')
+        out += [f'結束寫「{x}」，卡上沒有' for x in re.findall(r' → (\S+) ✗', body) if x not in ends]
+    return out + place_back(part, robots, ix) if part else out
+
+
+def against_tracking(run_dir: Path, root: Path, meta: dict, run: dict, live: bool) -> dict:
+    """追蹤的結果（規則 1～4、7）：root 底下的進度與通知、跑的時候的時間（run：replay 或 Track 給的）跟整份紀錄照卡走的（meta 的 flow）比
+    → {started, lags（每一步：事件的時間到進度裡第一次有它的秒數）, notices, progress（幾則）, reads, problems}。live：實際跑的（規則 2 要達到）。"""
+    flow, problems = meta['flow'], []
+    folders = [d for d in root.iterdir() if d.is_dir()] if root.is_dir() else []
+    if len(folders) != 1:
+        return {'problems': [f'追蹤的存檔要剛好一個，有 {len(folders)} 個（{root}）']}
+    folder = folders[0]
+    saved = json.loads((folder / 'track.json').read_text(encoding='utf-8'))
+    progress = [json.loads(x) for x in (folder / 'progress.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
+    notes = [json.loads(x) for x in (folder / 'notices.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()] \
+        if (folder / 'notices.jsonl').exists() else []
+    problems += [] if saved['status'] == 'done' else [f'追蹤沒有走完：{saved["status"]}']
+    if run.get('walked') is not None and walk_view(run['walked']) != walk_view(flow):
+        problems.append('追蹤照卡走的跟整份紀錄照卡走的不一樣')
+    want = {f'出事 {t["ts"]} {t["code"]}' for t in flow['trouble']} | ({'完成'} if (flow.get('ended') or {}).get('say') == '完成' else {'結束'})
+    ids = [n['id'] for n in notes]
+    problems += [] if sorted(ids) == sorted(want) else [f'通知要剛好是 {sorted(want)}，是 {ids}']
+    end = max((n['at'] for n in notes if n['kind'] in ('完成', '結束')), default=None)
+    problems += [f'走完之後還有進度（{p["at"]:.1f}）' for p in progress if end is not None and p['at'] > end]
+    occ, seen, lags, prev = occurrences(flow), {}, {}, set()
+    for p in progress:
+        now = occurrences(p['view'])
+        if not prev <= now:
+            problems.append(f'{p["at"]:.1f} 到過的步驟變少了：{"、".join(sorted(map(occurrence_text, prev - now))[:3])}')
+        for o in now - prev:
+            seen.setdefault(o, p['at'])
+        prev = now
+    problems += [f'進度裡沒有出現過：{x}' for x in sorted(map(occurrence_text, occ - set(seen)))]
+    problems += [f'進度裡多了紀錄沒有的：{x}' for x in sorted(map(occurrence_text, prev - occ))]
+    for (key, step, ts), at in seen.items():
+        if (key, step, ts) in occ:
+            lags.setdefault(step, []).append(round(at - ts.timestamp(), 2))
+    if live:
+        problems += [f'「{s}」從事件到進度 {max(v):.2f} 秒，超過 {TRACK_LAG} 秒' for s, v in lags.items() if max(v) > TRACK_LAG]
+        done = next((n for n in notes if n['kind'] == '完成'), None)
+        if done and done['at'] - epoch(done['ts']) > TRACK_LAG:
+            problems.append(f'完成的通知晚了 {done["at"] - epoch(done["ts"]):.2f} 秒')
+    cfg = place_cfg()
+    topo_file = run_dir / 'api' / 'before' / f'{route_name(cfg["topology"]["get"])}.json'
+    ix = place_index(json.loads(topo_file.read_text(encoding='utf-8'))['body'], cfg)
+    words = json.loads(DICTIONARY.read_text(encoding='utf-8'))['topology']
+    word = card()[0]['round']
+    for p in progress:
+        problems += [f'{p["at"]:.1f} {x}' for x in track_back(p['line'], p['at'], meta, ix, [meta['robot']])]
+        if p['view'].get('plan') and not re.match(rf'「[^」]*」（\d+ {word}）：', p['line']):
+            problems.append(f'{p["at"]:.1f} 已經讀到計畫，開頭沒寫共幾{word}：{p["line"][:40]}')
+        body, _, part = p['line'].partition('｜')
+        if part != '；'.join(p['place'].values()):
+            problems.append(f'{p["at"]:.1f} 位置那一段跟存的記憶不一樣：{part}')
+        waited = re.search(r'…（等了 (\d+) 秒）', body)
+        last = max((t.timestamp() for _, _, t in occurrences(p['view'])), default=None)
+        if waited and last is not None and abs(int(waited.group(1)) - (p['at'] - last)) > 1:
+            problems.append(f'{p["at"]:.1f} 等了 {waited.group(1)} 秒，照紀錄是 {p["at"] - last:.1f} 秒')
+        snap = (run.get('snapshots') or {}).get(p['at'])
+        if snap is not None:                             # 重播：跟那一秒餵進去的網頁寫出來的一樣
+            facts = {f['robot']: f for f in places.describe(cfg, words, json.loads(topo_file.read_text(encoding='utf-8'))['body'],
+                                                             snap['resources']['body'], snap['schedule']['body'])[0]}
+            for robot, said in p['place'].items():
+                f = facts.get(robot)
+                if f is None or said != f'{robot}{"（離線）" if f["offline"] else ""} {f["place"]}':
+                    problems.append(f'{p["at"]:.1f} {robot} 的位置跟那一秒的網頁不一樣：{said}')
+    for n in notes:
+        problems += [f'{n["at"]:.1f} 通知：{x}' for x in track_back(n['text'], n['at'], meta, ix, [meta['robot']], notice=True)]
+    if run.get('started') is None or (run.get('read_first') is not None and run['read_first'] < run['started']):
+        problems.append(f'讀網頁要在開始追之後（開始 {run.get("started")}、第一次讀 {run.get("read_first")}）')
+    if run.get('read_last') is not None and run.get('finished') is not None and run['read_last'] > run['finished']:
+        problems.append(f'走完之後還在讀網頁（走完 {run["finished"]}、最後一次讀 {run["read_last"]}）')
+    problems = list(dict.fromkeys(problems))
+    return {'folder': folder.name, 'started': run.get('started'), 'finished': run.get('finished'), 'progress': len(progress),
+            'notices': [n['text'] for n in notes], 'lags': {s: [min(v), max(v), len(v)] for s, v in lags.items()},
+            'reads': run.get('reads'), 'read_first': run.get('read_first'), 'read_last': run.get('read_last'),
+            'last': progress[-1]['line'] if progress else '',
+            'problems': problems[:20] + ([f'另外還有 {len(problems) - 20} 個'] if len(problems) > 20 else [])}
+
+
+def track_report(run_dir: Path, meta: dict, live: dict | None = None) -> dict:
+    """追蹤寫進 meta.json 的 tracking（規則 1～4、7）：實際跑的（live：Track 跑的時間，進度在 tracking/；規則 2）、重播（tracking_replay/）、
+    重播到第一站「到站」之後丟掉、從存檔重新開（tracking_restart/；規則 3：通知與最後一則跟沒停過的一樣、不重複）。"""
+    out, problems = {}, []
+    if live is not None:
+        out['live'] = {**live, **against_tracking(run_dir, run_dir / 'tracking', meta, live, True)}
+        problems += [f'實際跑：{x}' for x in ([live['error']] if live.get('error') else []) + out['live']['problems']]
+    whole = replay(run_dir, meta, run_dir / 'tracking_replay')
+    out['replay'] = against_tracking(run_dir, run_dir / 'tracking_replay', meta, whole, False)
+    first = min((at for at in whole['snapshots'] if whole['seen'] is not None and at >= whole['seen']), default=None)
+    out['replay']['seen'] = whole['seen']
+    if whole['started'] is None or whole['started'] != first:
+        out['replay']['problems'].append(f'送出那一筆看得到之後的第一秒（{first}）就要對到，開始的是 {whole["started"]}')
+    cut = epoch(meta['flow']['rounds'][0]['steps']['到站'][0]) + TRACK_RESTART
+    again = replay(run_dir, meta, run_dir / 'tracking_restart', cut)
+    out['restart'] = {**against_tracking(run_dir, run_dir / 'tracking_restart', meta, again, False), 'cut': cut, 'resumed': again['restarted']}
+    notes = {name: [json.loads(x) for d in (run_dir / name).iterdir() if d.is_dir() for x in
+                    ((d / 'notices.jsonl').read_text(encoding='utf-8').splitlines() if (d / 'notices.jsonl').exists() else []) if x.strip()]
+             for name in ('tracking_replay', 'tracking_restart')}
+    if not again['restarted']:
+        out['restart']['problems'].append('沒有從存檔重新開（到站之後追蹤已經停了？）')
+    if [(n['id'], n['text']) for n in notes['tracking_replay']] != [(n['id'], n['text']) for n in notes['tracking_restart']]:
+        out['restart']['problems'].append('中途重新開之後的通知跟沒停過的不一樣')
+    if out['restart'].get('last') != out['replay'].get('last'):
+        out['restart']['problems'].append('中途重新開之後最後一則進度跟沒停過的不一樣')
+    problems += [f'重播：{x}' for x in out['replay']['problems']] + [f'中途重新開：{x}' for x in out['restart']['problems']]
+    return {**out, 'problems': problems}
+
+
+def read_lags(events: list[dict], seen: dict, started: float | None) -> dict:
+    """實際跑時每一筆第一次讀到的時間 → 開始追之後讀到的那些：資料庫看得到到程式拿到之前的總時間（事件的時間到讀到）中位、九成、最慢。"""
+    lags = sorted(seen[e['id']] - epoch(e['ts']) for e in events if e['id'] in seen and started is not None and seen[e['id']] > started)
+    pick = (lambda q: round(lags[min(len(lags) - 1, int(q * len(lags)))], 2)) if lags else (lambda q: None)
+    return {'rows': len(lags), 'median': pick(0.5), 'p90': pick(0.9), 'max': round(lags[-1], 2) if lags else None}
+
+
+def record(state: dict, result: dict, error: str, follow: Follow, cfg: dict, watch: Watch, where: dict, track: Track) -> dict:
     """錄下來：全部的事件（唯讀帳號讀 analytics.events）、部署腳本的輸出、資料區（金鑰除外），寫 meta.json
-    （跟著讀的在 read、每秒的位置在 places）。"""
+    （跟著讀的在 read、每秒的位置在 places、追蹤在 tracking）。"""
     run_dir = Path(state['run_dir'])
     rows = psql('SELECT row_to_json(e) FROM (SELECT * FROM analytics.events ORDER BY id) e', reader=True, check=False)
     (run_dir / 'events.jsonl').write_text(rows.stdout, encoding='utf-8')
@@ -886,6 +1240,15 @@ def record(state: dict, result: dict, error: str, follow: Follow, cfg: dict, wat
     meta['read'] = read_report(events, follow, cfg, meta)
     if 'flow' in meta:
         meta['places'] = {'watched': watch.count, **against_places(run_dir, meta, where)}
+        board = track.board
+        live = {'started': track.started, 'finished': track.finished, 'error': track.error,
+                'walked': board.finished[-1].walked if board and board.finished else None,
+                'reads': board.reads if board else 0, 'read_first': board.read_first if board else None,
+                'read_last': board.read_last if board else None,
+                'sent_to_start': round(track.started - epoch(meta['flow']['steps']['送出'][0]), 2) if track.started else None,
+                'read_lag': read_lags(events, track.seen, track.started)}
+        meta['tracking'] = track_report(run_dir, meta, live)
+        meta['tracking']['live'].pop('walked', None)
     (run_dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
     return meta
 
@@ -899,8 +1262,10 @@ def cmd_run(args) -> None:
     finally:
         conn.close()
     follow, watch = Follow(cfg, eventdb.connect, start), Watch(Path(state['run_dir']), (where['state']['get'], where['moving']['get']))
+    track = Track(cfg, Path(state['run_dir']) / 'tracking', S1_TASK)
     follow.start()
     watch.start()
+    track.start()
     result, error = {}, ''
     try:
         result = s1(state)
@@ -908,7 +1273,8 @@ def cmd_run(args) -> None:
         error = str(e)
     follow.finish()
     watch.finish()
-    meta = record(state, result, error, follow, cfg, watch, where)
+    track.finish()
+    meta = record(state, result, error, follow, cfg, watch, where, track)
     if not args.keep:
         cmd_down(args)
     if error:
@@ -920,11 +1286,16 @@ def cmd_run(args) -> None:
         fail(f'S1 錄好了，跟著讀的對不上（{state["run_dir"]} 的 meta.json 的 read）：{"；".join(read["problems"])}')
     if at['problems']:
         fail(f'S1 錄好了，位置對不上（{state["run_dir"]} 的 meta.json 的 places）：{"；".join(at["problems"])}')
+    tr = meta['tracking']
+    if tr['problems']:
+        fail(f'S1 錄好了，追蹤對不上（{state["run_dir"]} 的 meta.json 的 tracking）：{"；".join(tr["problems"][:10])}')
+    worst = max(v[1] for v in tr['live']['lags'].values())
     say(f'[PASS] S1 錄好了：{state["run_dir"]}；事件 {meta["events"]} 筆，工作包 {meta["end"]}，照流程卡走到「{walked["at"]}」、'
         f'{len(walked["rounds"])} 站；跟著讀 {read["rows"]} 筆（每秒讀一次、讀了 {read["polls"]} 次，一次最多讀到 {read["most"]} 筆，{read["paged"]} 次讀滿 {read["size"]} 筆接著讀；斷線重連 {read["restarts"]} 次）'
         f'跟整份匯出的一樣，照流程卡走的也一樣；從這一包的第一筆往後讀（{read["history"]["rows"]} 筆）也一樣；唯讀擋得住寫入與內部的資料表；'
         f'位置每秒錄了 {at["snapshots"]} 次、判了 {at["judged"]} 次（切換前後 {at["skipped"]} 次、車開始回報之前 {at["unseen"]} 次不判），每一段都跟流程卡走的對得上、'
-        f'句子裡的點、路段、區域都在拓樸上、字照字典；資料區 {len(meta["appdata"])} 個檔')
+        f'句子裡的點、路段、區域都在拓樸上、字照字典；追蹤：送出後 {tr["live"]["sent_to_start"]} 秒對到名字開始追，進度 {tr["live"]["progress"]} 則、'
+        f'每一步從事件到進度最慢 {worst} 秒，完成說了一次，重播與中途重新開也一樣；資料區 {len(meta["appdata"])} 個檔')
 
 
 def cmd_down(_args) -> None:
@@ -959,16 +1330,22 @@ def cmd_check(args) -> None:
         meta['flow'] = against_flow(rows, meta)
     if meta.get('flow') and (run_dir / 'api' / 'live.jsonl').exists():
         meta['places'] = {**meta.get('places', {}), **against_places(run_dir, meta, place_cfg())}
+        live = (meta.get('tracking') or {}).get('live')
+        meta['tracking'] = track_report(run_dir, meta, {k: live.get(k) for k in ('started', 'finished', 'error', 'reads', 'read_first', 'read_last',
+                                                                               'sent_to_start', 'read_lag')} if live else None)
     (run_dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
     bad = [f'{got["checked"]} 筆裡有對不上事件字典的（meta.json 的 dictionary）：字典沒有的 {got["unknown"]}、已移除的 {got["retired"]}、'
            f'欄位 {got["fields"]}'] if got['unknown'] or got['retired'] or got['fields'] else []
     bad += [f'照流程卡走對不上劇本（meta.json 的 flow）：{"；".join(meta["flow"]["problems"])}'] if meta.get('flow', {}).get('problems') else []
     bad += [f'位置對不上（meta.json 的 places）：{"；".join(meta["places"]["problems"])}'] if meta.get('places', {}).get('problems') else []
+    bad += [f'追蹤對不上（meta.json 的 tracking）：{"；".join(meta["tracking"]["problems"][:10])}'] if meta.get('tracking', {}).get('problems') else []
     if bad:
         fail(f'{run_dir}：' + '；'.join(bad))
     walked = f'；照流程卡走到「{meta["flow"]["at"]}」、{len(meta["flow"]["rounds"])} 站，都對上劇本（meta.json 的 flow）' if meta.get('flow') else ''
     where = (f'；位置 {meta["places"]["snapshots"]} 個時間點、判了 {meta["places"]["judged"]} 個都對得上（meta.json 的 places）'
              if meta.get('places') else '')
+    where += (f'；追蹤重播進度 {meta["tracking"]["replay"]["progress"]} 則、每一步都對、完成說一次，中途重新開也一樣（meta.json 的 tracking）'
+              if meta.get('tracking') else '')
     say(f'[PASS] {run_dir}：{got["checked"]} 筆都對上事件字典（代碼都在、都使用中、欄位都是那一種事件有的；meta.json 的 dictionary）{walked}{where}')
 
 

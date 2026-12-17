@@ -198,8 +198,9 @@ def dictionary_problems(maps, books, flows, events):
     """資料地圖（datamap.load 的 [(檔名, 節)]）、排查手冊（playbook.load 的節）與流程卡（flowcards.load 的流程）照調度系統的事件字典
     （events：代碼 → fields、in_use）核對 → [對不上的地方]：寫到的代碼要在字典裡、是使用中；手冊篩的欄位（適用與查哪裡的 欄位=值）那一列的
     每一種代碼都要有（沒有的那一種永遠篩不到），記下的欄位至少一種有（從最後一筆記、有才記；code 是代碼本身）；地圖同一次的欄位要有好幾種事件帶著；
-    流程卡每一步的代碼要帶著照地圖的關係連到對象的欄位（打 ✓ 的連到重複那一節）、結束的連到對象、名字的欄位是那一種事件有的，有重複時
-    要有一步同時帶著兩個（名字那一格不算）——不然程式串不起來（框架討論紀錄第 5 節〈st2b〉規則 1）。"""
+    流程卡每一步的代碼要帶著照地圖的關係連到對象的欄位（打 ✓ 的連到重複那一節）、結束的連到對象、名字與計畫的欄位是那一種事件有的，
+    寫了一輪時打 ✓ 的步驟至少一種帶著連到它的欄位（一輪叫得出名字），有重複時要有一步同時帶著兩個（名字那一格不算）——不然程式串不起來
+    （框架討論紀錄第 5 節〈st2b〉規則 1、〈st4t〉）。"""
     out = []
 
     def codes(where, cs):
@@ -245,9 +246,12 @@ def dictionary_problems(maps, books, flows, events):
             out.extend(f"{where}「{st['say']}」：{c} 沒有連到{node}的欄位" for c in st["codes"] if c in events and not linked(c, node, skip.get(c)))
         codes(f"{where}結束", list(fl["ends"]))
         out.extend(f"{where}結束：{c} 沒有連到{fl['object']}的欄位" for c in fl["ends"] if c in events and not linked(c, fl["object"], None))
-        if fl["label"]:
-            codes(f"{where}名字", fl["label"][:1])
-            filters(f"{where}名字", fl["label"][:1], fl["label"][1:])
+        for say, pick in (("名字", fl["label"]), ("計畫", fl["plan"])):
+            if pick:
+                codes(f"{where}{say}", pick[:1])
+                filters(f"{where}{say}", pick[:1], pick[1:])
+        if fl["round"] and not any(linked(c, fl["round"], skip.get(c)) for st in fl["steps"] if st["repeat"] for c in st["codes"]):
+            out.append(f"{where}一輪：打 ✓ 的步驟都沒有連到{fl['round']}的欄位（一輪叫不出名字）")
         if fl["repeat"] and not any(linked(c, fl["object"], skip.get(c)) and linked(c, fl["repeat"], skip.get(c))
                                     for st in fl["steps"] for c in st["codes"]):
             out.append(f"{where}：沒有一步同時帶著連到{fl['object']}與{fl['repeat']}的欄位（程式不知道哪些{fl['repeat']}是這個{fl['object']}的）")
@@ -1815,12 +1819,13 @@ def main():
                     "## 自己的紀錄\n- 是什麼：車的 log\n- 查法：看檔案\n- 資料：{車} 的 log\n")   # 往下一層的測試地圖（t_datamap_stops、t_pushed_guess_deeper）
 
         # 流程卡的測試（t_flowcards、t_dictionary_real）：假的第二個系統——倉庫的訂單，名字、代碼、欄位都跟調度系統不一樣；
-        # 收單那一筆的 sku 寫的是訂單的名字（跟調度系統送出那一筆的 task 一樣：欄位照地圖連到貨品，寫的卻是名字）
+        # 收單那一筆的 sku 寫的是訂單的名字（跟調度系統送出那一筆的 task 一樣：欄位照地圖連到貨品，寫的卻是名字）、bins 寫要去哪幾個架位（計畫）
         fc_map = ("## 事件\n- 是什麼：系統的事件\n- 查法：看紀錄\n- 資料：事件\n- 關係：order → 訂單；sku → 貨品；bin → 架位\n\n"
                   "## 訂單\n- 是什麼：一張訂單\n- 查法：看訂單\n- 資料：orders\n\n## 貨品\n- 是什麼：一樣貨品\n- 查法：看貨品\n- 資料：skus\n\n"
                   "## 架位\n- 是什麼：放貨品的格子\n- 查法：看架位\n- 資料：bins\n")
         fc_card = ("---\ntype: Flow\ntitle: 測試\n---\n\n# 寫法\n\n- 對象：不是這裡的（給人看的那一節不讀）\n\n"
-                   "## 訂單\n- 是什麼：一張訂單從收單到出貨，一樣貨品揀一次、裝一次\n- 對象：訂單\n- 重複：貨品\n- 名字：Y_IN 的 sku\n"
+                   "## 訂單\n- 是什麼：一張訂單從收單到出貨，一樣貨品揀一次、裝一次\n- 對象：訂單\n- 重複：貨品\n- 一輪：架位\n- 名字：Y_IN 的 sku\n"
+                   "- 計畫：Y_IN 的 bins\n"
                    "- 結束：Y_DROP 取消\n- 依據：（測試）\n\n| 步驟 | 等哪一筆 | 重複 |\n|---|---|---|\n| 收單 | Y_IN | |\n| 揀貨 | Y_PICK | ✓ |\n"
                    "| 裝箱 | Y_PACK、Y_BOX | ✓ |\n| 出貨 | Y_OUT | |\n")
 
@@ -2241,7 +2246,7 @@ def main():
             # 框架討論紀錄第 5 節〈st2a〉規則 3、5）：地圖（資料與影響）與手冊（適用、查法、建議）寫的代碼都在字典、都使用中，手冊篩的欄位每一種代碼都有、
             # 記下的至少一種有，地圖同一次的欄位有好幾種事件帶著；放到錯的上面會擋：字典沒有的代碼、已移除的代碼、事件沒有的欄位、只有一種帶著的同一次。
             # 流程卡（〈st2b〉規則 1）：每一步、結束、名字的代碼都在字典、都使用中，每一步帶著連到對象（打 ✓ 的連到重複那一節）的欄位，有一步同時帶著兩個；
-            # 放到錯的上面會擋：字典沒有的、已移除的、連不到的、名字的欄位沒有、沒有一步同時帶著兩個（名字那一格不算）
+            # 放到錯的上面會擋：字典沒有的、已移除的、連不到的、名字與計畫的欄位沒有、沒有一步同時帶著兩個（名字那一格不算）、一輪叫不出名字
             from agent_core import datamap, flowcards, playbook
             with open(DICTIONARY, encoding="utf-8") as f:
                 events = json.load(f)["events"]
@@ -2253,22 +2258,26 @@ def main():
             assert got == [], got
             fmap, _ = datamap.parse(fc_map, "f.md")
             fcard, _ = flowcards.parse(fc_card, "f.md")
-            fev = {c: {"fields": fs, "in_use": True} for c, fs in {"Y_IN": ["order", "sku"], "Y_PICK": ["order", "sku", "bin"], "Y_PACK": ["sku", "bin"],
-                                                                     "Y_BOX": ["sku"], "Y_OUT": ["order"], "Y_DROP": ["order"]}.items()}
+            fok = {"Y_IN": ["order", "sku", "bins"], "Y_PICK": ["order", "sku", "bin"], "Y_PACK": ["sku", "bin"], "Y_BOX": ["sku"], "Y_OUT": ["order"],
+                   "Y_DROP": ["order"]}
+            fev = {c: {"fields": fs, "in_use": True} for c, fs in fok.items()}
             assert dictionary_problems([("f.md", fmap)], [], fcard, fev) == [], dictionary_problems([("f.md", fmap)], [], fcard, fev)
             del fev["Y_BOX"]
             fev["Y_OUT"]["in_use"] = False
             fev["Y_PACK"]["fields"] = ["bin"]                               # 裝箱連不到貨品
             fev["Y_DROP"]["fields"] = ["reason"]                            # 結束連不到訂單
-            fev["Y_IN"]["fields"] = ["order"]                               # 名字的欄位沒有
+            fev["Y_IN"]["fields"] = ["order"]                               # 名字、計畫的欄位沒有
             fev["Y_PICK"]["fields"] = ["sku", "bin"]                        # 揀貨不再帶著訂單：沒有一步同時帶著兩個（收單的 sku 是名字，不算）
             got = dictionary_problems([("f.md", fmap)], [], fcard, fev)
             assert got == ["f.md〈訂單〉「裝箱」：Y_BOX 不在字典", "f.md〈訂單〉「裝箱」：Y_PACK 沒有連到貨品的欄位", "f.md〈訂單〉「出貨」：Y_OUT 已移除",
-                           "f.md〈訂單〉結束：Y_DROP 沒有連到訂單的欄位", "f.md〈訂單〉名字：Y_IN 沒有欄位 sku",
+                           "f.md〈訂單〉結束：Y_DROP 沒有連到訂單的欄位", "f.md〈訂單〉名字：Y_IN 沒有欄位 sku", "f.md〈訂單〉計畫：Y_IN 沒有欄位 bins",
                            "f.md〈訂單〉：沒有一步同時帶著連到訂單與貨品的欄位（程式不知道哪些貨品是這個訂單的）"], got
             fev["Y_IN"]["fields"] = ["order", "sku"]
             assert "f.md〈訂單〉：沒有一步同時帶著連到訂單與貨品的欄位（程式不知道哪些貨品是這個訂單的）" in dictionary_problems([("f.md", fmap)], [], fcard, fev), \
                 "名字那一格（收單的 sku）不算帶著貨品"
+            binless = {c: {"fields": [f for f in fs if f != "bin"], "in_use": True} for c, fs in fok.items()}
+            assert dictionary_problems([("f.md", fmap)], [], fcard, binless) == ["f.md〈訂單〉一輪：打 ✓ 的步驟都沒有連到架位的欄位（一輪叫不出名字）"], \
+                dictionary_problems([("f.md", fmap)], [], fcard, binless)
             small, _ = datamap.parse("## 事件\n- 是什麼：系統的事件\n- 查法：看 log\n- 資料：事件\n- 同一次：request\n\n"
                                      "## 設定\n- 是什麼：參數\n- 查法：看紀錄\n- 資料：事件 X_SET、X_CFG\n- 影響：X_STOP、X_GONE\n", "t.md")
             book, _ = playbook.parse(pb_book, "t.md")
@@ -2290,15 +2299,18 @@ def main():
         def t_flowcards():
             # 流程卡（agent_core/flowcards.py；框架討論紀錄第 5 節〈st2b〉規則 3、4）：照假的第二個系統（倉庫的訂單）的卡走——跟著對象、一樣貨品一輪、
             # 後面的步驟往前走、到過的又出現退回並記一次、沒到過的前面的步驟晚到只補時間、不是步驟的 WARN 記成出事、名字那一格不算貨品、
-            # 別的訂單與沒帶對象的不算、走到最後一步或結束的紀錄就停；寫錯的卡指出哪一節哪一步；對象、重複沒有欄位連到它時指出
+            # 別的訂單與沒帶對象的不算、走到最後一步或結束的紀錄就停（結束那一筆的欄位帶著）；出事記下等級；計畫照收單那一筆的 bins
+            # （字用「、」「,」隔開、清單照原樣）；寫錯的卡指出哪一節哪一步；對象、重複、一輪沒有欄位連到它時指出
             from agent_core import datamap, flowcards
             cards, bad = flowcards.parse(fc_card, "f.md")
             assert bad == [] and [c["name"] for c in cards] == ["訂單"], ("給人看的那一節不讀", cards, bad)
             card = cards[0]
-            assert (card["object"], card["repeat"], card["label"], card["ends"]) == ("訂單", "貨品", ("Y_IN", "sku"), {"Y_DROP": "取消"}), card
+            assert (card["object"], card["repeat"], card["round"], card["label"], card["plan"], card["ends"]) == (
+                "訂單", "貨品", "架位", ("Y_IN", "sku"), ("Y_IN", "bins"), {"Y_DROP": "取消"}), card
             assert [(s["say"], s["codes"], s["repeat"]) for s in card["steps"]] == [
                 ("收單", ["Y_IN"], False), ("揀貨", ["Y_PICK"], True), ("裝箱", ["Y_PACK", "Y_BOX"], True), ("出貨", ["Y_OUT"], False)], card["steps"]
-            wrong = ("## 甲\n- 是什麼：x\n- 對像：訂單\n- 名字：Y_IN sku\n- 結束：Y_IN 收單、Y_DROP\n\n| 步驟 | 等哪一筆 | 重複 |\n|---|---|---|\n"
+            wrong = ("## 甲\n- 是什麼：x\n- 對像：訂單\n- 名字：Y_IN sku\n- 計畫：bins\n- 一輪：架位\n- 結束：Y_IN 收單、Y_DROP\n\n"
+                     "| 步驟 | 等哪一筆 | 重複 |\n|---|---|---|\n"
                      "| 收單 | Y_IN | |\n| 揀貨 | y_pick | ✓ |\n| 裝箱 | Y_PACK | x |\n| 再收 | Y_IN | |\n| 出貨 | Y_OUT | ✓ |\n\n"
                      "## 乙\n- 是什麼：y\n- 對象：訂單\n\n| 步 | 代碼 |\n|---|---|\n| a | Y_A |\n\n"
                      "## 丙\n- 是什麼：z\n- 對象：訂單\n- 重複：貨品\n\n| 步驟 | 等哪一筆 | 重複 |\n|---|---|---|\n| 一 | Y_A | ✓ |\n| 二 | Y_B | |\n"
@@ -2307,14 +2319,16 @@ def main():
             assert got == [] and [b.split("（")[0] for b in bad] == [
                 "w.md〈甲〉：「- 對像：訂單」看不懂", "w.md〈甲〉：少了 對象", "w.md〈甲〉：第 2 步「揀貨」看不懂", "w.md〈甲〉：第 3 步「裝箱」看不懂",
                 "w.md〈甲〉：Y_IN 寫在「收單」和「再收」兩步", "w.md〈甲〉：最後一步不能打 ✓", "w.md〈甲〉：有打 ✓ 的步驟要寫「- 重複：」，寫了就要有打 ✓ 的步驟",
-                "w.md〈甲〉：名字「Y_IN sku」看不懂", "w.md〈甲〉：結束「Y_IN 收單」看不懂或是一步", "w.md〈甲〉：結束「Y_DROP」看不懂或是一步",
+                "w.md〈甲〉：名字「Y_IN sku」看不懂", "w.md〈甲〉：計畫「bins」看不懂", "w.md〈甲〉：寫了「- 一輪：」就要有「- 重複：」",
+                "w.md〈甲〉：結束「Y_IN 收單」看不懂或是一步", "w.md〈甲〉：結束「Y_DROP」看不懂或是一步",
                 "w.md〈乙〉：要有一張步驟表，欄位是 步驟｜等哪一筆｜重複", "w.md〈丙〉：打 ✓ 的步驟要連在一起"], bad
             base = os.path.join(tmp, "flowcard_base")
-            for rel, text in (("maps/f.md", fc_map.replace("；sku → 貨品", "")), ("flows/f.md", fc_card)):
+            for rel, text in (("maps/f.md", fc_map.replace("；sku → 貨品", "").replace("；bin → 架位", "")), ("flows/f.md", fc_card)):
                 os.makedirs(os.path.dirname(os.path.join(base, rel)), exist_ok=True)
                 with open(os.path.join(base, rel), "w", encoding="utf-8") as f:
                     f.write(text)
-            assert flowcards.load(base)[1] == ["f.md〈訂單〉：重複「貨品」沒有事件的欄位連到它（資料地圖事件的關係寫 欄位 → 貨品）"], flowcards.load(base)[1]
+            assert flowcards.load(base)[1] == ["f.md〈訂單〉：重複「貨品」沒有事件的欄位連到它（資料地圖事件的關係寫 欄位 → 貨品）",
+                                               "f.md〈訂單〉：一輪「架位」沒有事件的欄位連到它（資料地圖事件的關係寫 欄位 → 架位）"], flowcards.load(base)[1]
             with open(os.path.join(base, "maps", "f.md"), "w", encoding="utf-8") as f:
                 f.write(fc_map)
             assert flowcards.load(base) == (cards, []), flowcards.load(base)
@@ -2322,7 +2336,8 @@ def main():
 
             def rec(t, code, level="info", **fields):
                 return {"ts": f"2026-12-17T08:00:{t:02d}+08:00", "code": code, "level": level, "fields": fields}
-            rows = [rec(1, "Y_IN", order="o1", sku="第一單"), rec(2, "Y_PICK", order="o1", sku="s1", bin="b7"), rec(3, "Y_PACK", sku="s1", bin="b8"),
+            rows = [rec(1, "Y_IN", order="o1", sku="第一單", bins="b7、b9,"), rec(2, "Y_PICK", order="o1", sku="s1", bin="b7"),
+                    rec(3, "Y_PACK", sku="s1", bin="b8"),
                     rec(4, "Y_PICK", order="o1", sku="s1", bin="b7"),          # 到過的步驟又出現：退回揀貨、記一次
                     rec(5, "Y_BOX", sku="s1"),                                  # 裝箱的另一種紀錄
                     rec(6, "Y_BOX", sku="s2"), rec(7, "Y_PICK", order="o1", sku="s2", bin="b9"),   # s2 的揀貨晚到：只補時間
@@ -2332,26 +2347,32 @@ def main():
                     rec(14, "Y_OUT", order="o1"), rec(15, "Y_PACK", sku="s1")]  # 最後一步：走完，之後的不看
             t = [r["ts"] for r in rows]
             got = flowcards.walk(card, rows, "o1", maps)
-            assert {k: got[k] for k in ("flow", "key", "name", "at", "since", "steps", "ended", "records")} == {
-                "flow": "訂單", "key": "o1", "name": "第一單", "at": "出貨", "since": t[13], "steps": {"收單": [t[0]], "出貨": [t[13]]},
-                "ended": {"code": "Y_OUT", "say": "出貨", "ts": t[13]}, "records": 10}, got
+            assert {k: got[k] for k in ("flow", "key", "name", "plan", "at", "since", "steps", "ended", "records")} == {
+                "flow": "訂單", "key": "o1", "name": "第一單", "plan": ["b7", "b9"], "at": "出貨", "since": t[13],
+                "steps": {"收單": [t[0]], "出貨": [t[13]]}, "ended": {"code": "Y_OUT", "say": "出貨", "ts": t[13], "fields": {"order": "o1"}},
+                "records": 10}, got
             assert got["rounds"] == [
                 {"key": "s1", "at": "裝箱", "since": t[4], "again": 1, "values": {"架位": "b7"}, "steps": {"揀貨": [t[1], t[3]], "裝箱": [t[2], t[4]]}},
                 {"key": "s2", "at": "裝箱", "since": t[5], "again": 0, "values": {"架位": "b9"}, "steps": {"揀貨": [t[6]], "裝箱": [t[5]]}}], got["rounds"]
-            assert got["trouble"] == [{"ts": t[7], "code": "Y_JAM", "round": "s2", "fields": {"sku": "s2"}}], got["trouble"]
+            assert got["trouble"] == [{"ts": t[7], "code": "Y_JAM", "level": "WARN", "round": "s2", "fields": {"sku": "s2"}}], got["trouble"]
             cut = flowcards.walk(card, rows[:2] + [rec(16, "Y_DROP", "warn", order="o1"), rows[13]], "o1", maps)
             assert (cut["at"], cut["ended"], cut["trouble"], [r["at"] for r in cut["rounds"]]) == (
-                "揀貨", {"code": "Y_DROP", "say": "取消", "ts": rec(16, "")["ts"]}, [], ["揀貨"]), ("結束的紀錄：停在那裡，不算出事", cut)
+                "揀貨", {"code": "Y_DROP", "say": "取消", "ts": rec(16, "")["ts"], "fields": {"order": "o1"}}, [], ["揀貨"]), \
+                ("結束的紀錄：停在那裡，不算出事", cut)
+            listed = flowcards.walk(card, [rec(1, "Y_IN", order="o1", bins=["b7", 9]), rec(2, "Y_IN", order="o1", bins="b1")], "o1", maps)
+            assert (listed["plan"], listed["name"]) == (["b7", "9"], "o1"), ("清單照原樣、第一筆的計畫為準；沒有名字用對象的值", listed)
+            assert flowcards.walk(card, [rec(1, "Y_IN", order="o1", bins=" 、")], "o1", maps)["plan"] is None, "計畫是空的：None"
             plain = flowcards.parse("## 收發\n- 是什麼：收到再發出\n- 對象：訂單\n\n| 步驟 | 等哪一筆 | 重複 |\n|---|---|---|\n| 收 | Y_IN | |\n"
                                     "| 發 | Y_OUT | |\n", "p.md")[0][0]
             got = flowcards.walk(plain, rows, "o1", maps)
-            assert (got["name"], got["at"], got["rounds"], got["ended"]["say"], got["records"]) == ("o1", "發", [], "發", 6), \
-                ("沒有重複的卡：只跟著對象，名字沒寫用對象的值", got)
+            assert (got["name"], got["plan"], got["at"], got["rounds"], got["ended"]["say"], got["records"]) == ("o1", None, "發", [], "發", 6), \
+                ("沒有重複的卡：只跟著對象，名字沒寫用對象的值、沒寫計畫是 None", got)
 
         def t_eventdb():
             # 讀服務的事件資料庫（agent_core/eventdb.py；框架討論紀錄第 5 節〈st3r〉規則 4、5）：技能書的讀法檔讀得懂；假的第二個系統（倉庫的日誌：
             # view、欄位名都不一樣）照它的讀法組查詢——名稱加上引號、值都當參數帶（不進查詢的字）、每次都帶時間範圍與筆數上限；讀到的換成標準的七欄；
-            # 讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；照時間、再照編號排；連線設定檔的名稱可以用環境變數換；寫錯的讀法指出哪裡（名稱不合格的擋下）
+            # 讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；某幾種代碼最近的幾筆（新的在前；追蹤對名字用）；照時間、再照編號排；
+            # 連線設定檔的名稱可以用環境變數換；寫錯的讀法指出哪裡（名稱不合格的擋下）
             from datetime import datetime, timedelta, timezone
             from agent_core import eventdb
             real, bad = eventdb.load(os.path.join(PROJECT, "skills_system", "services", "rmf.json"))
@@ -2391,6 +2412,9 @@ def main():
                         pairs = list(zip(params[1::2], params[2::2]))
                         hit = [r[0] for r in journal if any(r[5].get(k) == v for k, v in pairs)]
                         self.out = [(min(hit) if hit else None,)]
+                    elif "= ANY(" in sql:
+                        wanted, _, n = params
+                        self.out = sorted((r for r in journal if r[4] in wanted), key=lambda r: -r[0])[:n]
                     else:
                         last, _, n = params
                         self.out = [r for r in journal if r[0] > last][:n]
@@ -2420,6 +2444,15 @@ def main():
             assert calls[-1] == ('SELECT min("seq") FROM "wms"."journal" WHERE "at" >= now() - %s AND ("data" ->> %s = %s OR "data" ->> %s = %s)',
                                  (window, "order", "o0", "ref", "o0")), calls[-1]
             assert eventdb.first(conn, wms, [("order", "o9")]) is None and eventdb.first(conn, wms, []) is None
+            journal.append((8, datetime(2026, 1, 2, 8, 0, 8, tzinfo=tz), "packer", "warn", "Y_PACK", {"order": "o0"}, "Y_PACK order=o0"))
+            got = eventdb.recent(conn, wms, ["Y_PICK", "Y_PACK", "Y_PICK"], 3)
+            assert calls[-1] == ('SELECT "seq", "at", "source", "sev", "kind", "data", "raw" FROM "wms"."journal" '
+                                 'WHERE "kind" = ANY(%s) AND "at" >= now() - %s ORDER BY "seq" DESC LIMIT %s', (["Y_PACK", "Y_PICK"], window, 3)), \
+                calls[-1]
+            assert [(r["id"], r["code"]) for r in got] == [(8, "Y_PACK"), (7, "Y_PICK"), (6, "Y_PICK")], ("新的在前、最多 3 筆", got)
+            n = len(calls)
+            assert eventdb.recent(conn, wms, [], 3) == [] and len(calls) == n, "沒有要看的代碼：不查"
+            journal.pop()
             assert all("o0" not in q and "o9" not in q for q, _ in calls), "值都當參數帶，不進查詢的字"
             assert [r["id"] for r in eventdb.ordered([{"id": 5, "ts": "2026-01-02T08:00:00.000010+08:00"},
                                                       {"id": 6, "ts": "2026-01-02T08:00:00.000005+08:00"},
@@ -2433,25 +2466,52 @@ def main():
                                   "columns 的 ts「j.at」不是合格的名稱", "columns 少了 line",
                                   "columns 多了 colour（只認 id、ts、node、level、code、fields、line）", "window_h 要是大於 0 的數字（往前看幾小時）"]), got
 
-        def t_places():
-            # 位置（agent_core/places.py；框架討論紀錄第 5 節〈st3p〉規則 5）：技能書的讀法檔讀得懂；假的第二個系統（倉庫：貨架、走道、單行區，
-            # 欄位名、編號、路段的寫法都不一樣）照它的讀法與字典寫出一樣格式的句子——停在、到了、在路上、停在路段上（未確認）、定位不到、沒有位置、
-            # 離線；屬性的值照字典說（括號裡的補充不說、數字帶單位、指到點的寫點）；只說讀法檔說的那幾種區域與區域裡幾台；附近的區域只在停著時量、
-            # 超過距離不說；手上的工作、就在要去的那一點、兩站之間保留給哪一包（系統沒有這一欄就說手上沒有工作）；拓樸沒有的點、路段、區域與
-            # 字典沒有的值照實寫、列出來；寫錯的讀法指出哪裡
-            from agent_core import places
-            real, bad = places.load(os.path.join(PROJECT, "skills_system", "services", "rmf.json"))
-            assert bad == [] and real["say"]["near"] and real["moving"]["under"] and real["state"]["reserved"], (real, bad)
-            cfg = {"topology": {"get": "/v1/layout", "points": "spots", "edges": "aisles", "zones": "areas", "id": "code", "name": "title",
+        # 位置、狀態記憶、追蹤的測試（t_places、t_livestate、t_tracking）：假的第二個系統——倉庫（貨架、走道、單行區），讀法、欄位名、編號、
+        # 路段的寫法都跟調度系統不一樣
+        wms_cfg = {"topology": {"get": "/v1/layout", "points": "spots", "edges": "aisles", "zones": "areas", "id": "code", "name": "title",
                                 "x": "px", "y": "py", "ends": ["a", "b"], "ring": "outline", "kind": "area_type", "fields": "props",
                                 "key": "name", "value": "val", "point": "Spot", "zone": "Area"},
                    "state": {"get": "/v1/fleet", "robots": "carts", "robot": "cart", "seen": "", "online": "connected", "unlocated": "lost",
                              "nearest": "near_spot", "nearest_m": "near_m", "package": "order", "target": "goal", "occupancies": "holds",
                              "occupant": "cart", "occupied": "on", "resource": "what", "confirmed": "sure", "at_point": "spot",
-                             "at_edge": "aisle", "areas": "zones", "area": "zone", "inside": "carts", "reserved": "hold_for"},
+                             "at_edge": "aisle", "areas": "zones", "area": "zone", "inside": "carts", "reserved": "hold_for", "age": "stale_s"},
                    "moving": {"get": "/v1/motion", "robots": "carts", "robot": "cart", "under": "", "edge": "leg", "arrived": "done"},
                    "say": {"sep": "~", "point": ["role", "slots", "buffer"], "zone": ["limit", "gate", "rule"], "inside": ["ONEWAY"],
                            "near": {"NOGO": 2.0}, "package": "訂單"}}
+        wms_words = {"Spot:role": {"label": "用途", "type": "enum", "values": {"SHELF": "貨架", "DOCK": "月台（卸貨口）"}},
+                     "Spot:slots": {"label": "車位（台）", "type": "int"},
+                     "Spot:buffer": {"label": "等候位", "type": "id_list", "ref": "Spot"},
+                     "Area:area_type": {"label": "區域種類", "type": "enum", "values": {"ONEWAY": "單行區（新）", "NOGO": "禁區", "SLOW": "慢行區"}},
+                     "Area:limit": {"label": "最多（台）", "type": "int"},
+                     "Area:gate": {"label": "入口", "type": "id_list", "ref": "Spot"},
+                     "Area:rule": {"label": "順序", "type": "enum", "values": {"FIFO": "先到先進"}}}
+
+        def wms_spot(code, title, x, y, **props):
+            return {"code": code, "title": title, "px": x, "py": y, "props": [{"name": k, "val": v} for k, v in props.items()]}
+
+        def wms_area(code, title, kind, ring, **props):
+            return {"code": code, "title": title, "area_type": kind, "outline": ring, "props": [{"name": k, "val": v} for k, v in props.items()]}
+        wms_square = [[-1, -1], [6, -1], [6, 1], [-1, 1]]
+        wms_topo = {"spots": [wms_spot("A-1", "A 排貨架", 0.0, 0.0, role="SHELF", slots=1, buffer=["W-1"]),
+                              wms_spot("W-1", "等候位", 0.0, 2.0, role="COLD"),
+                              wms_spot("X-1", "", 5.0, 0.0), wms_spot("D-1", "月台", 10.0, 0.0, role="DOCK", slots=2.0, buffer=[])],
+                    "aisles": [{"a": "A-1", "b": "X-1"}, {"a": "X-1", "b": "D-1"}, {"a": "A-1", "b": "W-1"}],
+                    "areas": [wms_area(7, "A 走道", "ONEWAY", wms_square, limit=1, gate=["X-1"], rule="FIFO"),
+                              wms_area(8, "", "NOGO", [[-1, -3], [1, -3], [1, -1.5], [-1, -1.5]]),
+                              wms_area(9, "冷凍庫", "NOGO", [[9, -1], [11, -1], [11, 1], [9, 1]]),
+                              wms_area(10, "慢行", "SLOW", wms_square)]}
+
+        def t_places():
+            # 位置（agent_core/places.py；框架討論紀錄第 5 節〈st3p〉規則 5）：技能書的讀法檔讀得懂；假的第二個系統（倉庫：貨架、走道、單行區，
+            # 欄位名、編號、路段的寫法都不一樣）照它的讀法與字典寫出一樣格式的句子——停在、到了、在路上、停在路段上（未確認）、定位不到、沒有位置、
+            # 離線；屬性的值照字典說（括號裡的補充不說、數字帶單位、指到點的寫點）；只說讀法檔說的那幾種區域與區域裡幾台；附近的區域只在停著時量、
+            # 超過距離不說；手上的工作、就在要去的那一點、兩站之間保留給哪一包（系統沒有這一欄就說手上沒有工作）；拓樸沒有的點、路段、區域與
+            # 字典沒有的值照實寫、列出來；寫錯的讀法指出哪裡；追蹤用的簡短位置（點只寫名字、不帶屬性）與點的名字（namer）；
+            # 讀法檔要寫 state.age（資料多舊，狀態記憶用；系統沒有這一欄寫空字串）
+            from agent_core import places
+            real, bad = places.load(os.path.join(PROJECT, "skills_system", "services", "rmf.json"))
+            assert bad == [] and real["say"]["near"] and real["moving"]["under"] and real["state"]["reserved"], (real, bad)
+            cfg, words, topo = wms_cfg, wms_words, wms_topo
             path = os.path.join(tmp, "wms_places.json")
 
             def spec(section):
@@ -2460,27 +2520,6 @@ def main():
                 return path
             wms, bad = places.load(spec(cfg))
             assert bad == [] and wms == cfg, bad
-            words = {"Spot:role": {"label": "用途", "type": "enum", "values": {"SHELF": "貨架", "DOCK": "月台（卸貨口）"}},
-                     "Spot:slots": {"label": "車位（台）", "type": "int"},
-                     "Spot:buffer": {"label": "等候位", "type": "id_list", "ref": "Spot"},
-                     "Area:area_type": {"label": "區域種類", "type": "enum", "values": {"ONEWAY": "單行區（新）", "NOGO": "禁區", "SLOW": "慢行區"}},
-                     "Area:limit": {"label": "最多（台）", "type": "int"},
-                     "Area:gate": {"label": "入口", "type": "id_list", "ref": "Spot"},
-                     "Area:rule": {"label": "順序", "type": "enum", "values": {"FIFO": "先到先進"}}}
-
-            def spot(code, title, x, y, **props):
-                return {"code": code, "title": title, "px": x, "py": y, "props": [{"name": k, "val": v} for k, v in props.items()]}
-
-            def area(code, title, kind, ring, **props):
-                return {"code": code, "title": title, "area_type": kind, "outline": ring, "props": [{"name": k, "val": v} for k, v in props.items()]}
-            square = [[-1, -1], [6, -1], [6, 1], [-1, 1]]
-            topo = {"spots": [spot("A-1", "A 排貨架", 0.0, 0.0, role="SHELF", slots=1, buffer=["W-1"]), spot("W-1", "等候位", 0.0, 2.0, role="COLD"),
-                              spot("X-1", "", 5.0, 0.0), spot("D-1", "月台", 10.0, 0.0, role="DOCK", slots=2.0, buffer=[])],
-                    "aisles": [{"a": "A-1", "b": "X-1"}, {"a": "X-1", "b": "D-1"}, {"a": "A-1", "b": "W-1"}],
-                    "areas": [area(7, "A 走道", "ONEWAY", square, limit=1, gate=["X-1"], rule="FIFO"),
-                              area(8, "", "NOGO", [[-1, -3], [1, -3], [1, -1.5], [-1, -1.5]]),
-                              area(9, "冷凍庫", "NOGO", [[9, -1], [11, -1], [11, 1], [9, 1]]),
-                              area(10, "慢行", "SLOW", square)]}
             carts = [("c1", True, "SO-9", "D-1"), ("c2", True, "", ""), ("c3", True, "SO-7", "A-1"), ("c4", False, "", ""),
                      ("c5", True, "", ""), ("c6", True, "", ""), ("c7", True, "SO-1", "Z-9"), ("c8", True, "", "")]
             state = {"carts": [{"cart": c, "connected": on, "order": o, "goal": g} for c, on, o, g in carts],
@@ -2507,6 +2546,13 @@ def main():
             }, said
             assert sorted(problems) == sorted(["路段 A-1~D-1 不在拓樸上", "區域 99 不在拓樸上", "要去的點 Z-9 不在拓樸上",
                                                "字典沒有 Spot:role 的值 COLD 的說法"]), problems
+            assert {f["robot"]: f["place"] for f in facts} == {
+                "c1": "在 X-1 號點往 D-1 號點「月台」的路上", "c2": "停在 A-1 號點「A 排貨架」", "c3": "到了 A-1 號點「A 排貨架」",
+                "c4": "停在 X-1 號點與 D-1 號點「月台」之間的路上（未確認）", "c5": "定位不到，離 W-1 號點「等候位」最近（1.25 公尺）",
+                "c6": "沒有位置的資料（沒有占著點或路段，也沒有在走的路段）", "c7": "停在 D-1 號點「月台」", "c8": "停在 W-1 號點「等候位」"}, \
+                ("簡短的位置（追蹤的進度用）：點只寫名字、不帶屬性", facts)
+            name = places.namer(wms, topo)
+            assert (name("A-1"), name("X-1"), name("Z-9")) == ("A-1 號點「A 排貨架」", "X-1 號點", None), "點的編號 → 名字；拓樸沒有的回 None"
             c1 = next(f for f in facts if f["robot"] == "c1")
             assert (c1["where"], c1["work"], c1["near"], [z["id"] for z in c1["zones"]]) == (
                 {"kind": "on_edge", "from": "X-1", "to": "D-1"}, {"package": "SO-9", "target": "D-1", "reserved": ""}, [], ["7"]), "結構化的事實跟句子一樣"
@@ -2530,9 +2576,226 @@ def main():
             assert places.load(spec(broken)) == (None, ["places.topology.ends 沒寫或寫錯", "places.topology.ring 沒寫或寫錯", "places 少了 state",
                                                         "places.say.sep 沒寫或寫錯", "places.say.point 沒寫或寫錯", "places.say.near 沒寫或寫錯"]), \
                 places.load(spec(broken))
+            ageless = {**cfg, "state": {k: v for k, v in cfg["state"].items() if k != "age"}}
+            assert places.load(spec(ageless))[1] == ["places.state.age 沒寫或寫錯"], places.load(spec(ageless))
+            assert places.load(spec({**cfg, "state": {**cfg["state"], "age": ""}}))[1] == [], "系統沒有資料多舊這一欄：寫空字串"
             with open(path, "w", encoding="utf-8") as f:
                 f.write("{")
             assert places.load(path)[1][0].startswith("讀法檔讀不到"), "讀法檔壞了"
+
+        def t_livestate():
+            # 狀態記憶（agent_core/livestate.py；框架討論紀錄第 5 節〈st4t〉規則 4）：假的第二個系統（倉庫）——還沒讀到、讀不到、資料太舊
+            # （超過 LIVE_STALE_SEC 秒沒有新的）、即時狀態沒有這一台都照實說，不拿舊的當現在；讀不到時舊的留著、照樣變舊；資料的時間是讀到的時間
+            # 減掉資料多舊（讀法檔 state.age；系統沒有這一欄、值不是數字或小於 0 當成剛讀的）；位置那一段照 places 的簡短位置（離線的照寫）；
+            # 點的名字照拓樸；對不上的照 places 列出來
+            from agent_core.config import LIVE_STALE_SEC
+            from agent_core.livestate import Memory
+            state = {"carts": [{"cart": "c1", "connected": True, "order": "SO-9", "goal": "Z-9"}, {"cart": "c4", "connected": False, "order": "", "goal": ""}],
+                     "holds": [{"cart": "c4", "on": "aisle", "what": "X-1~D-1", "sure": False}], "zones": [], "stale_s": 0.4}
+            motion = {"carts": [{"cart": "c1", "leg": "X-1~D-1", "done": False}]}
+            m = Memory(wms_cfg, wms_words, wms_topo)
+            assert m.say("c1", 100.0) == "c1 的位置：還沒有讀到即時狀態" and not m.knows("c1")
+            m.update(100.0, None)
+            assert m.say("c1", 100.5) == "c1 的位置：還沒有讀到即時狀態（即時狀態讀不到）", m.say("c1", 100.5)
+            m.update(101.0, state, motion)
+            assert abs(m.at - 100.6) < 1e-9 and m.error == "" and m.problems == ["要去的點 Z-9 不在拓樸上"], (m.at, m.error, m.problems)
+            assert (m.say("c1", 102.0), m.say("c4", 102.0)) == (
+                "c1 在 X-1 號點往 D-1 號點「月台」的路上", "c4（離線） 停在 X-1 號點與 D-1 號點「月台」之間的路上（未確認）"), m.robots
+            assert m.knows("c1") and m.knows("c4") and not m.knows("SO-9") and m.say("c9", 102.0) == "c9：即時狀態裡沒有這一台"
+            assert m.say("c1", 100.6 + LIVE_STALE_SEC) == "c1 在 X-1 號點往 D-1 號點「月台」的路上", "剛好 LIVE_STALE_SEC 秒還算新的"
+            assert m.say("c1", 100.6 + LIVE_STALE_SEC + 1.2) == f"c1 的位置：{int(LIVE_STALE_SEC + 1.2)} 秒沒有新的資料", m.say("c1", 107.0)
+            m.update(110.0, None)                                          # 讀不到：舊的留著、照樣變舊、說原因
+            assert m.knows("c1") and m.say("c1", 110.0) == "c1 的位置：9 秒沒有新的資料（即時狀態讀不到）", m.say("c1", 110.0)
+            for age in ("x", -1, True, None):
+                m.update(120.0, {**state, "stale_s": age}, motion)
+                assert m.at == 120.0 and m.error == "", (age, m.at)
+            m.update(121.0, {**state, "carts": state["carts"][1:]}, motion)
+            assert m.say("c1", 121.0) == "c1：即時狀態裡沒有這一台" and not m.knows("c1"), "新的一份沒有列它：不留舊的"
+            plain = Memory({**wms_cfg, "state": {**wms_cfg["state"], "age": ""}}, wms_words, wms_topo)
+            plain.update(50.0, state, motion)
+            assert plain.at == 50.0, "系統沒有資料多舊這一欄：當成讀到的那一刻"
+            assert (m.point("A-1"), m.point("X-1"), m.point("Z-9")) == ("A-1 號點「A 排貨架」", "X-1 號點", None)
+
+        def t_tracking():
+            # 追蹤（agent_core/tracking.py；框架討論紀錄第 5 節〈st4t〉規則 3～7）：假的第二個系統（倉庫的訂單與推車：自己的卡、地圖、讀法與字典，
+            # 系統的名稱只在資料）照同一份程式追——「/track」「追蹤」後面那一段；名字一樣的先、編號開頭（至少 TRACK_ID_MIN 個字）、名字裡有，
+            # 好幾個列出來（還沒結束的只有一個就是它）、對不到交回（「追蹤是什麼意思」不搶）；只留帶著這一張或它的貨品的紀錄；進度照卡寫（名字、
+            # 幾個架位、做完的一輪收成一格與花多久、正在走的每一步、退回幾次、等的那一步與等了多久、走完一輪寫「下一步」、車在哪照狀態記憶），
+            # 到過的步驟或位置變了才寫新的一則；出事、完成、結束各說一次（字典的說明、欄位、停在哪）；狀態記憶太舊照實說；存檔、重新開從存檔
+            # 接著讀（送過的不再送、沒變不重寫；走完的、別的卡、讀不到的不接）；沒有在追不讀網頁、不留狀態記憶
+            from datetime import datetime, timedelta, timezone
+            from agent_core import datamap, flowcards, tracking
+            from agent_core.config import TRACK_ID_MIN
+            tmap, bad = datamap.parse(fc_map.replace("bin → 架位", "bin → 架位；cart → 車") + "\n## 車\n- 是什麼：一台推車\n- 查法：看推車\n- 資料：carts\n",
+                                      "f.md")
+            assert bad == [], bad
+            maps, card = [("f.md", tmap)], flowcards.parse(fc_card, "f.md")[0][0]
+            base = datetime(2026, 12, 17, 8, 0, 0, tzinfo=timezone(timedelta(hours=8)))
+
+            def rec(i, t, code, level="info", **fields):
+                return {"id": i, "ts": (base + timedelta(seconds=t)).isoformat(), "node": "wms", "level": level, "code": code, "fields": fields,
+                        "line": code}
+
+            def hms(t):
+                return (base + timedelta(seconds=t)).astimezone().strftime("%H:%M:%S")
+            rows = [rec(1, 0, "Y_IN", order="ord-0001", sku="第一單", bins="A-1、D-1"), rec(2, 1, "Y_IN", order="ord-0002", sku="第二單", bins="D-1"),
+                    rec(3, 2, "Y_PICK", order="ord-0001", sku="s1", bin="A-1", cart="c3"),
+                    rec(4, 3, "Y_MOVE", cart="c3"),                                         # 只寫車：不留
+                    rec(5, 5, "Y_PACK", sku="s1", bin="A-1"),
+                    rec(6, 6, "Y_PICK", order="ord-0002", sku="s9", bin="D-1"), rec(7, 7, "Y_PACK", sku="s9", bin="D-1"),   # 別的訂單與它的貨品
+                    rec(8, 8, "Y_PICK", order="ord-0001", sku="s2", bin="D-1", cart="c1"), rec(9, 9, "Y_JAM", "warn", sku="s2", belt="3"),
+                    rec(10, 10, "Y_PICK", order="ord-0001", sku="s2", bin="D-1", cart="c1"),   # 到過的又出現：退回揀貨
+                    rec(11, 12, "Y_BOX", sku="s2"), rec(12, 14, "Y_OUT", order="ord-0001"), rec(13, 15, "Y_DROP", order="ord-0002", reason="缺貨")]
+            assert [tracking.asked(x) for x in ("/track 第一單", "/track「第一單」", "/tracking 第一單", "追蹤 「第一單」", "追蹤第一單", "追蹤", "/track",
+                                                "/track  ", "請追蹤第一單", "追蹤是什麼意思")] == [
+                "第一單", "第一單", None, "第一單", "第一單", None, None, None, None, "是什麼意思"]
+            assert tracking.codes(card) == ["Y_DROP", "Y_IN", "Y_OUT"], tracking.codes(card)
+            seen = [rec(3, 2, "Y_IN", order="ord-0003", sku="第一單-補"), rec(2, 1, "Y_IN", order="ord-0002", sku="第二單"),
+                    rec(1, 0, "Y_IN", order="ord-0001", sku="第一單")]                     # 最近的紀錄：新的在前
+
+            def keys(target, got=seen):
+                return [c["key"] for c in tracking.find(card, maps, got, target)]
+            everyone = ["ord-0003", "ord-0002", "ord-0001"]
+            assert keys("第一單") == ["ord-0001"] and keys("單") == everyone, "名字一樣的先；名字裡有的好幾個都列"
+            assert keys("ord-0002") == ["ord-0002"] and keys("ord-0001"[:TRACK_ID_MIN]) == everyone and keys("ord-0001"[:TRACK_ID_MIN - 1]) == []
+            assert keys("是什麼意思") == [] and keys("「」") == [], "對不到：交回一般的對話"
+            closed = [rec(5, 4, "Y_DROP", order="ord-0003"), rec(4, 3, "Y_OUT", order="ord-0002")] + seen
+            assert keys("單", closed) == ["ord-0001"] and keys("第二單", closed) == ["ord-0002"], "好幾個都對到時還沒結束的只有一個就是它；名字一樣的結束了也對得到"
+            assert [(c["key"], c["name"], c["ended"], c["ts"]) for c in tracking.candidates(card, maps, closed)] == [
+                ("ord-0003", "第一單-補", True, closed[0]["ts"]), ("ord-0002", "第二單", True, closed[1]["ts"]), ("ord-0001", "第一單", False, seen[2]["ts"])]
+
+            class Source:                                                  # 假的事件資料庫：前 n 筆看得到
+                def __init__(self):
+                    self.n, self.asked = 0, []
+
+                def visible(self):
+                    return rows[:self.n]
+
+                def first(self, pairs):
+                    ids = [r["id"] for r in self.visible() if any(str(r["fields"].get(f)) == str(v) for f, v in pairs)]
+                    return min(ids) if ids else None
+
+                def after(self, last):
+                    got = [r for r in self.visible() if r["id"] > last]
+                    return got, (got[-1]["id"] if got else last)
+
+                def recent(self, wanted, n):
+                    self.asked.append(sorted(wanted))
+                    return [r for r in reversed(self.visible()) if r["code"] in wanted][:n]
+            src, web, reads, now = Source(), {}, [], [0.0]
+
+            def get(path):
+                reads.append(path)
+                return {"/v1/layout": wms_topo, **web}.get(path)
+
+            def clock():
+                return base.timestamp() + now[0]
+
+            def fleet(c3="W-1", c1_leg=None):
+                web["/v1/fleet"] = {"carts": [{"cart": "c3", "connected": True, "order": "", "goal": ""}, {"cart": "c1", "connected": True, "order": "", "goal": ""}],
+                                    "holds": [{"cart": "c3", "on": "spot", "what": c3, "sure": True}], "zones": [], "stale_s": 0.3}
+                web["/v1/motion"] = {"carts": [{"cart": "c1", "leg": c1_leg, "done": False}] if c1_leg else []}
+            root = os.path.join(tmp, "tracking_test")
+            meanings = {"Y_JAM": {"meaning": "輸送帶卡住了。要人去清。"}, "Y_DROP": {"meaning": "訂單取消了"}}
+
+            def board():
+                return tracking.Board(root, card, maps, src, get, wms_cfg, wms_words, meanings, clock)
+            folder = ""
+
+            def lines():
+                with open(os.path.join(folder, "progress.jsonl"), encoding="utf-8") as f:
+                    return [json.loads(x)["line"] for x in f]
+
+            def notices():
+                path = os.path.join(folder, "notices.jsonl")
+                if not os.path.exists(path):
+                    return []
+                with open(path, encoding="utf-8") as f:
+                    return [(n["kind"], n["text"]) for n in map(json.loads, f)]
+
+            def saved():
+                with open(os.path.join(folder, "track.json"), encoding="utf-8") as f:
+                    return json.load(f)
+            b = board()
+            fleet()
+            b.tick()
+            assert reads == [] and b.memory is None, "沒有在追：不讀網頁"
+            src.n, now[0] = 2, 1.6
+            got = b.start("單")
+            assert [c["name"] for c in got["choices"]] == ["第二單", "第一單"] and reads == [] and not os.path.exists(root), ("好幾個：列出來、不開始", got)
+            assert b.start("是什麼意思") is None and src.asked[-1] == ["Y_DROP", "Y_IN", "Y_OUT"] and reads == []
+            tid = b.start(tracking.asked("追蹤「第一單」"))["started"]
+            assert tid.endswith("_ord-0001") and reads == ["/v1/layout", "/v1/fleet", "/v1/motion"] and b.start("第一單") == {"already": tid}, (tid, reads)
+            folder = os.path.join(root, tid)
+            head = "「第一單」（2 架位）：收單 ✓ → "
+            assert lines() == [head + "揀貨…（等了 2 秒）"] and notices() == [], lines()
+            src.n, now[0] = 3, 3.2
+            b.tick()
+            first = "第 1 架位 A-1 號點「A 排貨架」"
+            assert lines()[-1] == head + f"{first}：揀貨 ✓ → 裝箱…（等了 1 秒）｜c3 停在 W-1 號點「等候位」", lines()
+            now[0] = 4.5
+            b.tick()
+            assert len(lines()) == 2, "沒有新的紀錄、位置沒變：不寫新的一則（等了幾秒不算變）"
+            fleet(c3="A-1")
+            src.n, now[0] = 4, 4.8
+            b.tick()
+            assert lines()[-1] == head + f"{first}：揀貨 ✓ → 裝箱…（等了 3 秒）｜c3 停在 A-1 號點「A 排貨架」", lines()
+            src.n, now[0] = 7, 7.4
+            b.tick()
+            assert [r["id"] for r in b.trackers[0].rows] == [1, 3, 5], "只留帶著這一張、或它的貨品的紀錄"
+            assert lines()[-1] == head + f"{first} ✓ 3 秒 → 下一步…（等了 2 秒）｜c3 停在 A-1 號點「A 排貨架」", lines()
+            fleet(c3="A-1", c1_leg="X-1~D-1")
+            src.n, now[0] = 9, 9.3
+            b.tick()
+            second, c1 = "第 2 架位 D-1 號點「月台」", "c1 在 X-1 號點往 D-1 號點「月台」的路上"
+            assert lines()[-1] == head + f"{first} ✓ 3 秒 → {second}：揀貨 ✓ → 裝箱…（等了 1 秒）｜{c1}", lines()
+            jam, jam_id = ("出事", f"「第一單」出事 ⚠ {hms(9)}（{second}）：WARN Y_JAM 輸送帶卡住了。（belt=3）｜{c1}"), f"出事 {rows[8]['ts']} Y_JAM"
+            assert notices() == [jam], notices()
+            now[0] = 9.6
+            b.tick()
+            assert notices() == [jam] and len(lines()) == 5, "出事只說一次"
+            b2 = board()                                                   # harness 重新開
+            assert b2.resume() == [tid] and b2.resume() == [] and b2.trackers[0].sent == {jam_id}, "從存檔接著追；在追的不再加"
+            b2.tick()
+            assert notices() == [jam] and len(lines()) == 5, "重新開：送過的不再送、沒變不重寫"
+            src.n, now[0] = 10, 10.7
+            b2.tick()
+            assert lines()[-1] == head + f"{first} ✓ 3 秒 → {second}（退回 1 次）：揀貨 ✓ → 裝箱…（等了不到 1 秒）｜{c1}", lines()
+            src.n, now[0] = 11, 13.1
+            b2.tick()
+            both = f"{first} ✓ 3 秒 → {second} ✓ 4 秒"
+            assert lines()[-1] == head + f"{both} → 下一步…（等了 1 秒）｜{c1}", lines()
+            web["/v1/fleet"] = None
+            now[0] = 19.3
+            b2.tick()
+            assert lines()[-1] == head + f"{both} → 下一步…（等了 7 秒）｜c1 的位置：6 秒沒有新的資料（即時狀態讀不到）", lines()
+            fleet(c3="A-1", c1_leg="X-1~D-1")
+            src.n, now[0] = 12, 20.2
+            b2.tick()
+            final = head + f"{both} → 出貨 ✓｜{c1}"
+            assert lines()[-1] == final and notices() == [jam, ("完成", f"「第一單」出貨 ✓ {hms(14)}，收單後 14 秒（第 1 架位 3 秒、第 2 架位 4 秒）｜{c1}")], \
+                (lines()[-1], notices())
+            assert b2.trackers == [] and [t.id for t in b2.finished] == [tid] and b2.memory is None, "走完：拿掉、狀態記憶清掉"
+            assert {k: saved()[k] for k in ("status", "name", "key", "first", "last", "line", "sent")} == {
+                "status": "done", "name": "第一單", "key": "ord-0001", "first": 1, "last": 12, "line": final, "sent": sorted(["完成", jam_id])}, saved()
+            done = b2.finished[0]
+            kept = len(done.rows)
+            done.feed(rows[:12])
+            assert len(done.rows) == kept and jam_id in done.sent, "讀過的（編號不大於讀到的）不再收"
+            n = len(reads)
+            now[0] = 21.0
+            b2.tick()
+            assert len(reads) == n and b2.memory is None and board().resume() == [], "沒有在追：不讀網頁；走完的不再接著追"
+            src.n, now[0] = 13, 21.5
+            folder = os.path.join(root, b2.start("第二單")["started"])
+            assert lines() == ["「第二單」（1 架位）：收單 ✓ → 第 1 架位 D-1 號點「月台」 ✓ 1 秒 → 取消 ✗"], lines()
+            assert notices() == [("結束", f"「第二單」取消 ✗ {hms(15)}，收單後 14 秒，停在第 1 架位 D-1 號點「月台」的「裝箱」：訂單取消了（reason=缺貨）")], notices()
+            assert saved()["status"] == "ended" and b2.trackers == [], saved()
+            for name, text in (("x_other", json.dumps({"status": "tracking", "flow": "別的", "key": "k", "first": 1})), ("x_broken", "{")):
+                os.makedirs(os.path.join(root, name), exist_ok=True)
+                with open(os.path.join(root, name, "track.json"), "w", encoding="utf-8") as f:
+                    f.write(text)
+            assert board().resume() == [], "別的卡、讀不到的存檔：不接"
 
         def t_datamap_stops():
             # 資料地圖第 2 步（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：往下一層的下一站——查證成立的回答引用的行提到的對象照地圖的關係認
@@ -3835,18 +4098,25 @@ def main():
                           "同一個程式、同一次寫的欄位值一樣的兩行是同一次處理", t_datamap),
                          ("技能書裡的資料地圖每一節都讀得懂、關係連到有的節、清單是資源監控快照有的", t_datamap_real),
                          ("知識拓樸與手冊照調度系統的事件字典：地圖與手冊寫的代碼都在字典、都使用中，手冊篩的欄位每一種代碼都有、記下的至少一種有，"
-                          "地圖同一次的欄位有好幾種事件帶著；流程卡的代碼在字典、每一步連得到對象或重複那一節、有一步同時帶著兩個；"
-                          "字典沒有的、已移除的代碼與事件沒有的欄位、連不到的步驟會擋", t_dictionary_real),
+                          "地圖同一次的欄位有好幾種事件帶著；流程卡的代碼在字典、每一步連得到對象或重複那一節、有一步同時帶著兩個、"
+                          "名字與計畫的欄位那一種事件有、一輪叫得出名字；字典沒有的、已移除的代碼與事件沒有的欄位、連不到的步驟會擋", t_dictionary_real),
                          ("流程卡（假的第二個系統）：跟著對象、一樣東西一輪；後面的步驟往前走、到過的又出現退回並記一次、沒到過的晚到只補時間；"
-                          "不是步驟的 WARN 記成出事；名字那一格不算；別的對象不算；走到最後一步或結束的紀錄就停；寫錯指出哪一節哪一步；"
-                          "對象、重複在地圖沒有欄位連到它時指出", t_flowcards),
+                          "不是步驟的 WARN 記成出事（帶著等級）；名字那一格不算；別的對象不算；走到最後一步或結束的紀錄就停（帶著那一筆的欄位）；"
+                          "計畫照卡寫的那一格（字、清單、空的）；寫錯指出哪一節哪一步（名字、計畫看不懂、一輪沒有重複）；"
+                          "對象、重複、一輪在地圖沒有欄位連到它時指出", t_flowcards),
                          ("讀服務的事件資料庫（假的第二個系統）：照讀法組查詢（名稱加引號、值當參數、每次都帶時間範圍與筆數上限），讀到的換成標準的七欄；"
-                          "讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；照時間再照編號排；連線設定檔的名稱可以用環境變數換；寫錯的讀法指出哪裡；"
-                          "技能書的讀法檔讀得懂", t_eventdb),
+                          "讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；某幾種代碼最近的幾筆（新的在前，沒有代碼不查）；照時間再照編號排；"
+                          "連線設定檔的名稱可以用環境變數換；寫錯的讀法指出哪裡；技能書的讀法檔讀得懂", t_eventdb),
                          ("位置（假的第二個系統：倉庫，欄位名、編號、路段的寫法都不一樣）：照讀法與字典寫出一樣格式的句子——停在、到了、在路上、"
                           "停在路段上（未確認）、定位不到、沒有位置、離線；值照字典說、數字帶單位、指到點的寫點；只說讀法檔說的區域、區域裡幾台；"
                           "附近的區域只在停著時量、超過距離不說；手上的工作與就在要去的那一點；拓樸沒有的、字典沒有的照實寫並列出來；"
-                          "寫錯的讀法指出哪裡；技能書的讀法檔讀得懂", t_places),
+                          "追蹤用的簡短位置（點只寫名字）與點的名字；寫錯的讀法指出哪裡（要寫 state.age，可以空）；技能書的讀法檔讀得懂", t_places),
+                         ("狀態記憶（假的第二個系統）：還沒讀到、讀不到、太舊、即時狀態沒有這一台都照實說，不拿舊的當現在（讀不到時舊的照樣變舊）；"
+                          "資料的時間是讀到的時間減掉資料多舊（沒有這一欄、值不對當成剛讀的）；位置那一段照簡短的位置、離線照寫", t_livestate),
+                         ("追蹤（假的第二個系統：倉庫的訂單與推車）：「/track」「追蹤」後面那一段照名字、編號開頭、名字裡有對，好幾個列出來"
+                          "（還沒結束的只有一個就是它）、對不到交回；只留帶著這一張或它的貨品的紀錄；進度照卡寫（做完的一輪收成一格、退回幾次、"
+                          "等了多久、走完一輪寫下一步、車在哪），變了才寫新的一則；出事、完成、結束各說一次；狀態記憶太舊照實說；"
+                          "重新開從存檔接著讀、送過的不再送；沒有在追不讀網頁、不留狀態記憶", t_tracking),
                          ("列猜測、程式查證（唯一的路）：列一次猜測（存檔、附上資料地圖、拿掉重複的、最多 GUESSES_MAX 個）、一個一個查證（程式先查、"
                           "查到的加進那一次的已知、只給猜測）、成立就停、都沒成立請值班的人確認；列不出照要查的那一題；手冊查到原因的不列；沒對上手冊的也列（唯一的路）", t_pushed_guess),
                          ("手冊說錯原因（手冊查到原因時，每一件都核對）：先核對查到的行跟手冊的說法對不對得上；對得上照舊；對不上的原因當成猜測去查證，成立：原因照手冊寫、查到的放【核對手冊】（不寫對不上），不成立照手冊並寫一行", t_pushed_book_check),
