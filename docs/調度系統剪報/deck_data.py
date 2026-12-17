@@ -1,6 +1,6 @@
 """調度系統剪報的資料（不是專案的程式）：照 12.7 模擬錄的一次 S1（RUN），用現在的程式重算每一站——事件字典核對、流程卡走這一包、
 每一秒的位置——跟那一次錄下來的 meta.json 對，對不上就停下來（程式改了做法，要換成新的紀錄再重產）。跟著讀的數字取自那一次的紀錄
-（要連資料庫，重產時不重跑）。程式與文件的行號照函式名稱、標題找：程式改了，重產就跟著變。寫成一個 JSON，給同一個資料夾的
+（要連資料庫，重產時不重跑）。多快（讀網頁、寫一句、網頁的資料多舊、車變了到句子對上）從三次錄下來的離線算，寫一句的時間是跑這支的電腦算的；資源監控多久重算、網頁多久重讀從那一次建置用的調度系統程式讀（只用 git 讀）。程式與文件的行號照函式名稱、標題找：程式改了，重產就跟著變。寫成一個 JSON，給同一個資料夾的
 build_deck.py 排成簡報。
 
 用法（在專案的根目錄）：
@@ -10,6 +10,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -195,6 +196,66 @@ for r in RUNS:
     if p.get("problems") or (m.get("flow") or {}).get("problems") or rd.get("problems"):
         fail(f"量的那一次 {r} 有對不上的：換 RUNS")
 
+
+# ---------------------------------------------------------------- 多快（三次錄下來的離線算）
+def timing(run):
+    """一次的每秒紀錄 → (讀網頁一次的秒數, 網頁的資料讀到時過了幾秒, 寫一句的秒數, {車接下｜到站: [事件到句子第一次對上的秒數]})。
+    每秒讀一次：相鄰兩次開始的時間差減 1 秒＝讀兩個網址花的。對上照量法（sim.against_places）同一種寫法。"""
+    d, m, _ = load_run(run)
+    lines = [json.loads(x) for x in (d / "api" / "live.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    tp = json.loads((d / "api" / "before" / "topology.json").read_text(encoding="utf-8"))["body"]
+    reads = [b["at"] - a["at"] - 1.0 for a, b in zip(lines, lines[1:])]
+    ages = [x["resources"]["body"]["age_sec"] for x in lines if (x["resources"].get("body") or {}).get("available")]
+    says, said = [], []
+    for x in lines:
+        if x["resources"].get("status") != 200:
+            continue
+        spent = []
+        for _ in range(20):
+            t0 = time.perf_counter()
+            facts, _ = places.describe(cfg, words, tp, x["resources"]["body"], x["schedule"]["body"])
+            spent.append(time.perf_counter() - t0)
+        says.append(sorted(spent)[len(spent) // 2])
+        said.append((x["at"], next((f["text"] for f in facts if f["robot"] == m["robot"]), "")))
+    cut_segs, cuts, _ = sim.place_plan(m)
+    owned = f"手上有{cfg['say']['package']} {m['package']}"
+    lags = {"車接下": [], "到站": []}
+    for k, cut in enumerate(cuts):                      # 每一輪兩個切換：車接下（往這一站的路上）、到站（停在這一站）
+        kind, node = next(sg for sg in cut_segs if sg[0] <= cut < sg[1])[2]
+        for at, text in said:
+            ok = (re.match(rf"{re.escape(m['robot'])}：(停在|到了) {re.escape(node)} 號點", text) if kind == "at"
+                  else sim.WAY_RE.match(text.split("：", 1)[-1]) and f"{owned}，要去 {node} 號點" in text)
+            if at >= cut - 3 and ok:
+                lags["到站" if k % 2 else "車接下"].append(at - cut)
+                break
+    return reads, ages, says, lags
+
+
+def mid(xs):
+    return sorted(xs)[len(xs) // 2]
+
+
+def system_value(path, pattern):
+    """那一次建置用的調度系統程式（meta 的 src，只用 git 讀）裡的一個數字。"""
+    found = re.search(pattern, sim.git("show", f"{meta['src']}:{sim.SRC}/fih_rmf_system/fih_rmf_system/{path}"), re.M)
+    if not found:
+        fail(f"調度系統 {meta['src']} 的 {path} 找不到「{pattern}」")
+    return float(found.group(1))
+
+
+reads, ages, says, lags = [], [], [], {"車接下": [], "到站": []}
+for r in RUNS:
+    a, b, c, d_ = timing(r)
+    reads, ages, says = reads + a, ages + b, says + c
+    for k in lags:
+        lags[k] += d_[k]
+if not reads or not says or not all(lags.values()):
+    fail("多快算不出來（每秒的紀錄或切換對不上）")
+speed = {"points": len(says), "read_ms": [mid(reads) * 1000, max(reads) * 1000], "say_ms": [mid(says) * 1000, max(says) * 1000],
+         "age_s": [mid(ages), max(ages)], "lag_s": {k: [min(v), max(v), len(v)] for k, v in lags.items()},
+         "rm_tick_s": system_value("resource_monitor/resource_monitor_node.py", r"^TICK_PERIOD_SEC = ([\d.]+)"),
+         "web_poll_s": system_value("web_console/console.html", r"setInterval\(refreshResources, (\d+)\)") / 1000}
+
 # ---------------------------------------------------------------- 程式與文件的行號
 R = {
     "sim.s1": ref("evals/rmf_sim/sim.py", "s1"), "sim.Follow": ref("evals/rmf_sim/sim.py", "Follow"),
@@ -247,7 +308,9 @@ out = {
                "watched": meta["places"].get("watched"), "segments": placed["segments"], "skip": list(sim.PLACE_SKIP),
                "examples": [picked[k] for k in ("start", "way", "between", "end")], "near_m": cfg["say"]["near"],
                "say_point": cfg["say"]["point"], "say_zone": cfg["say"]["zone"]},
-    "runs": runs, "refs": R, "docs": DOCS,
+    "runs": runs, "speed": speed, "refs": R, "docs": DOCS,
 }
 Path(sys.argv[1]).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-print(f"[PASS] {sys.argv[1]}：{RUN}，事件 {meta['events']} 筆、流程卡 {len(step_rows)} 步、位置 {placed['judged']} 秒、四個時間點")
+print(f"[PASS] {sys.argv[1]}：{RUN}，事件 {meta['events']} 筆、流程卡 {len(step_rows)} 步、位置對了 {placed['judged']} 句、四個時間點；"
+      f"讀網頁 {speed['read_ms'][0]:.1f} 毫秒、寫一句 {speed['say_ms'][0]:.3f} 毫秒、車變了到句子對上 "
+      f"{min(v[0] for v in speed['lag_s'].values()):.1f}～{max(v[1] for v in speed['lag_s'].values()):.1f} 秒")

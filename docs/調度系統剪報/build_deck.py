@@ -15,6 +15,7 @@ import zipfile
 
 from lxml import etree
 from pptx import Presentation
+from pptx.enum.dml import MSO_LINE_DASH_STYLE
 from pptx.enum.dml import MSO_THEME_COLOR as T
 from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
@@ -153,10 +154,12 @@ def text(s, x, y, w, h, items, size=12, color=T.TEXT_1, fill=None, tint=0.88, li
     return shape
 
 
-def arrow(s, x1, y1, x2, y2, color=T.TEXT_2, width=1.5):
+def arrow(s, x1, y1, x2, y2, color=T.TEXT_2, width=1.5, dash=False):
     c = s.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x1), Inches(y1), Inches(x2), Inches(y2))
     c.line.color.theme_color = color
     c.line.width = Pt(width)
+    if dash:
+        c.line.dash_style = MSO_LINE_DASH_STYLE.DASH
     etree.SubElement(c.line._get_or_add_ln(), qn("a:tailEnd")).set("type", "triangle")
     return c
 
@@ -375,7 +378,7 @@ sub = s.placeholders[1]
 sub.text = ""
 paras(sub.text_frame, [[("一站一站走：誰叫它（程式的檔案:行號）、讀了哪些文件、讀到的原文、做出來的、交給下一站", {"size": 16, "bold": True, "color": T.BACKGROUND_1})],
                        [(f"{D['made']}｜程式 {D['head']}｜例子：12.7 模擬錄的 S1（{D['run']}）", {"size": 13, "color": T.BACKGROUND_2})],
-                       [(f"一個兩站的工作包（{PK}）交給 {C['robot']}：系統記了 {C['events']} 筆事件，程式把它們讀進來、查字典、照流程卡走、每一秒寫車在哪",
+                       [(f"一個兩站的工作包（{PK}）交給 {C['robot']}：系統記了 {C['events']} 筆事件；程式一邊照事件跟著這一包走（讀、查字典、照流程卡走），一邊照網頁寫車在哪",
                          {"size": 12, "color": T.BACKGROUND_2})],
                        [("數字與原文全部取自那一次的紀錄；deck_data.py 用現在的程式重算一次，跟錄下來的對不上就不會產生這份簡報",
                          {"size": 11, "color": T.BACKGROUND_2})]], align=PP_ALIGN.LEFT, after=6)
@@ -387,8 +390,8 @@ y = 1.8
 for a, b in (("最上面一排", "整條路的六站，現在這一站亮起來；顏色是誰做的；點一站跳過去"),
              ("左邊三格", "誰叫它、什麼時候（程式的檔案:行號）／讀了哪些文件（不是程式）／交給下一站"),
              ("右邊", "這一站做的步驟、讀到的與做出來的原文（那一次的紀錄）"),
-             ("整條路", "下一張：六站各做了什麼、交給誰；AI 現在還沒有出場"),
-             ("最後", "怎麼量的（規則與三次的數字）、還沒做的、附錄（引用的程式、怎麼重產）")):
+             ("整條路", "下一張：兩條路、六站各做了什麼、交給誰；AI 現在還沒有出場"),
+             ("最後", "怎麼量的（規則與三次的數字）、多快、還沒做的、附錄（引用的程式、怎麼重產）")):
     text(s, 0.4, y, 1.9, 0.55, [[(a, {"size": 11, "bold": True})]], fill=T.ACCENT_5, tint=0.8, anchor=MSO_ANCHOR.MIDDLE, check=False)
     text(s, 2.4, y, 4.3, 0.55, [b], size=10.5, anchor=MSO_ANCHOR.MIDDLE, check=False)
     y += 0.62
@@ -410,35 +413,47 @@ text(s, 7.0, y + 0.1, 6.0, 1.2, [[("讀了哪些文件", {"size": 11, "bold": Tr
 
 # ---------------------------------------------------------------- 整條路
 section_mark("整條路")
-s = content("整條路：六站，每一站交給下一站什麼")
+s = content("整條路：兩條路、六站，每一站交給下一站什麼")
 TARGET[("overview",)] = s
-rd = D["read"]
+rd, SP = D["read"], D["speed"]
+LAG = (min(v[0] for v in SP["lag_s"].values()), max(v[1] for v in SP["lag_s"].values()))
 outs = [
     (f"網頁「直接送」一個兩站的工作包：{'、'.join(C['stops'])} 號點，給 {C['robot']}", "工作包"),
     (f"全部程式的事件寫進同一張表：這一次 {C['events']} 筆，一筆一個編號", "事件（有編號）"),
     (f"每秒讀一次、一次最多 {rd['size']} 筆、讀滿了接著讀：讀到 {rd['rows']} 筆，跟整份匯出的一模一樣", "依序的事件"),
     (f"每一筆的代碼查字典：{D['dictionary']['check']['checked']} 筆都查得到、都使用中、欄位都對", "每一筆的意思"),
     (f"照〈工作包〉九步走：走到「{D['walk_at']}」、{len(D['rounds'])} 站，每一步幾點到", "走到哪一步、幾點"),
-    (f"每一秒每一台寫一句：{P['snapshots']} 秒、判了 {P['judged']} 秒都對得上流程卡", "人看得懂的一句話"),
+    (f"問的當下讀網頁（資源監控、排程），每一台寫一句：讀一次約 {SP['read_ms'][0]:.0f} 毫秒，寫一句不到 0.1 毫秒", "人看得懂的一句話"),
 ]
-w, gap, y = 1.95, 0.16, 1.45
+w, gap, wide, y = 1.9, 0.12, 0.5, 1.8
+xs = [0.4 + k * (w + gap) for k in range(5)]
+xs.append(xs[4] + w + wide)
+text(s, xs[0], 1.3, xs[4] + w - xs[0], 0.38, [[("事件這條路（資料庫）：跟著這一包走到第幾步、幾點", {"size": 11, "bold": True, "color": T.ACCENT_1})]],
+     fill=T.ACCENT_1, tint=0.9, anchor=MSO_ANCHOR.MIDDLE, check=False)
+text(s, xs[5], 1.3, w, 0.38, [[("網頁這條路：車現在在哪", {"size": 10, "bold": True, "color": T.ACCENT_4})]],
+     fill=T.ACCENT_4, tint=0.88, anchor=MSO_ANCHOR.MIDDLE, check=False)
 for k, (st, (o, give)) in enumerate(zip(STATIONS, outs)):
-    x = 0.4 + k * (w + gap)
+    x = xs[k]
     c = rect(s, x, y, w, 0.55, ACTC[st["actor"]], 0.0, radius=0.25)
     paras(frame(c, 0.04, MSO_ANCHOR.MIDDLE), [[(f"{st['n']} {st['short']}", {"size": 12, "bold": True, "color": T.BACKGROUND_1})]], align=PP_ALIGN.CENTER)
     LINKS.append((c, ("st", st["n"])))
     chip(s, x, y + 0.62, w, 0.32, ACTN[st["actor"]], ACTC[st["actor"]], 8.5)
-    text(s, x, y + 1.02, w, 1.55, [o], size=10.5, fill=ACTC[st["actor"]], tint=0.92, name=f"第 {k + 1} 站")
+    text(s, x, y + 1.02, w, 1.55, [o], size=10, fill=ACTC[st["actor"]], tint=0.92, name=f"第 {k + 1} 站")
     text(s, x, y + 2.65, w, 0.5, [[("交出去：", {"size": 9, "color": T.TEXT_2}), (give, {"size": 9.5, "bold": True})]], margin=0.04, check=False)
-    if k < len(STATIONS) - 1:
-        arrow(s, x + w + 0.01, y + 0.28, x + w + gap - 0.01, y + 0.28)
-text(s, 0.4, 4.85, 12.5, 1.9,
-     [[("這一段（資訊統整第 1 階段）只有程式：", {"size": 12, "bold": True}),
-       ("第 3～6 站都照文件做、結果由程式核對。下一步是追蹤（照流程卡一步一步等、等太久提醒）；AI 在使用者問、多台車要合成一件事、"
-        "手冊沒寫的狀況這幾種地方才出手（規劃書第 0 節）。", {"size": 11})],
-      [("這份簡報怎麼來的：", {"size": 12, "bold": True}),
-       (f"12.7 在這台用調度系統自己的模擬車跑了一套（不改調度系統），S1 劇本送一包、錄下全部事件與每一秒的即時狀態（{D['run_dir']}）。", {"size": 11})]],
-     fill=T.ACCENT_5, tint=0.9, after=6, name="說明")
+    if k < 4:
+        arrow(s, x + w + 0.01, y + 0.28, xs[k + 1] - 0.01, y + 0.28)
+arrow(s, xs[4] + w + 0.02, y + 1.8, xs[5] - 0.02, y + 1.8, dash=True)
+text(s, 0.4, 5.05, 12.55, 1.95,
+     [[("兩條路：", {"size": 11, "bold": True}),
+       ("第 1～5 站是事件這條路，跟著這一包走到第幾步、幾點；第 6 站是網頁這條路，資源監控每一秒都有每一台現在的樣子，問的當下現讀、"
+        f"幾毫秒寫好一句，不用等事件走完（比實際晚的 {LAG[0]:.1f}～{LAG[1]:.1f} 秒是系統自己的，見「多快」）。虛線：量的時候，第 5 站照流程卡切的段當答案，"
+        "對第 6 站每一秒的句子。", {"size": 10})],
+      [("這一段（資訊統整第 1 階段）只有程式：", {"size": 11, "bold": True}),
+       ("第 3～6 站都照文件做、結果由程式核對。下一步是追蹤：背景每秒讀事件與資源監控、記住每一台現在怎樣（狀態記憶），照流程卡一步一步等、"
+        "等太久提醒；AI 在使用者問、多台車要合成一件事、手冊沒寫的狀況這幾種地方才出手（規劃書第 0 節）。", {"size": 10})],
+      [("這份簡報怎麼來的：", {"size": 11, "bold": True}),
+       (f"12.7 在這台用調度系統自己的模擬車跑了一套（不改調度系統），S1 劇本送一包、錄下全部事件與每一秒的即時狀態（{D['run_dir']}）。", {"size": 10})]],
+     fill=T.ACCENT_5, tint=0.9, after=5, name="說明")
 
 # ---------------------------------------------------------------- 第 1 站
 section_mark("一站一站走")
@@ -549,7 +564,7 @@ text(s, 4.85, 5.1, 8.1, 1.8,
 # ---------------------------------------------------------------- 第 6 站：一句話怎麼來（兩站之間那一秒）
 EX = {e["tag"]: e for e in P["examples"]}
 e = EX["between"]
-s = station(6, "S1 跑的時候每秒錄一次即時狀態；跑完每一秒、每一台寫一句（真的系統裡是問「tb1 在哪」與追蹤時）",
+s = station(6, "真的系統裡：問「tb1 在哪」的當下讀網頁、幾毫秒寫好一句（追蹤時背景每秒讀、記住）；量的時候：S1 跑的時候每秒錄一次，跑完每一秒都寫一句",
             [(R["sim.Watch"], "Watch：每秒錄 /api/resources、/api/schedule"), (R["places.describe"], "describe：每一台寫事實與一句話"),
              (R["places._where"], "_where：在哪個點或哪段路"), (R["places._zones"], "_zones：在哪一區、區裡幾台"),
              (R["places._near"], "_near：附近的禁行區（3 公尺內）"), (R["places._work"], "_work：手上的工作、保留給哪一包"),
@@ -598,17 +613,18 @@ s = station(6, "同上：跑完照流程卡走出來的時間切段，每一秒�
             [(R["sim.place_plan"], "place_plan：照流程卡切段"), (R["sim.against_places"], "against_places：每一秒對"),
              (R["sim.read_back"], "read_back：從句子讀回來核對")],
             [(DOC["rules_st3p"], "量的規則（跑之前寫）")],
-            f"這一次：錄了 {P['snapshots']} 秒、判了 {P['judged']} 秒，都對得上", suffix="：整趟每一秒")
+            f"這一趟 {P['snapshots']} 秒，每一秒都寫一句拿去對：對了 {P['judged']} 句，都對得上", suffix="：整趟每一秒")
 segname = {"at": "停在", "way": "在路上，要去"}
-rows = [["段", "流程卡怎麼切", "判了幾秒", "那一段的第一句（原文）"]]
+rows = [["段", "流程卡怎麼切", "對了幾句", "那一段的第一句（原文）"]]
 cuts = ["出發到第 1 站「車接下」", "第 1 站車接下 → 到站", "第 1 站到站 → 第 2 站車接下", "第 2 站車接下 → 到站", "第 2 站到站 → 錄完"]
 for k, sg in enumerate(P["segments"]):
     kind, node = sg["expect"].split()
     rows.append([f"{segname[kind]} {node}", cuts[k] if k < len(cuts) else "", str(sg["judged"]), short(sg["example"].split("：", 1)[1], 95)])
 table(s, 4.85, 1.3, 8.1, rows, [1.3, 1.9, 0.75, 4.15], size=7.5, h_row=0.72)
 text(s, 4.85, 5.75, 8.1, 1.15,
-     [[("不判的：", {"size": 9.5, "bold": True}),
-       (f"切換的前 {P['skip'][0]:g} 秒到後 {P['skip'][1]:g} 秒（{P['skipped']} 秒）——網頁的快照比事件晚 1～3.5 秒；車開始回報之前（{P['unseen']} 秒）系統也不知道車在哪。", {"size": 9})],
+     [[("不對的：", {"size": 9.5, "bold": True}),
+       (f"切換的前 {P['skip'][0]:g} 秒到後 {P['skip'][1]:g} 秒（{P['skipped']} 句）——車的狀態變了，網頁要 {LAG[0]:.1f}～{LAG[1]:.1f} 秒才看得到（三次量的，見「多快」）；"
+        f"車開始回報之前（{P['unseen']} 句）系統也不知道車在哪。", {"size": 9})],
       [("工作也對：", {"size": 9.5, "bold": True}),
        ("第一輪配到車之前、完成之後要說手上沒有工作；中間每一秒都要說到這一包（手上有、或兩站之間保留給它）。", {"size": 9})]],
      fill=T.ACCENT_3, tint=0.9, after=3, name="不判")
@@ -647,11 +663,11 @@ for a, t in rules:
     text(s, 0.4, y, 2.6, 0.5, [[(a, {"size": 10, "bold": True})]], fill=T.ACCENT_3, tint=0.85, anchor=MSO_ANCHOR.MIDDLE, check=False)
     text(s, 3.1, y, 4.2, 0.5, [t], size=8.5, anchor=MSO_ANCHOR.MIDDLE, name=a)
     y += 0.56
-rows = [["那一次", "事件", "流程卡", "跟著讀", "位置：錄／判／不判／回報前", "對不上"]]
+rows = [["那一次", "事件", "流程卡", "跟著讀", "每秒一句：錄／對了／切換前後／回報前", "對不上"]]
 for r in D["runs"]:
     rows.append([r["run"], str(r["events"]), r["flow_at"], f"{r['read_rows']} 筆", f"{r['watched']}／{r['judged']}／{r['skipped']}／{r['unseen']}", str(r["problems"])])
 table(s, 7.5, 1.3, 5.45, rows, [1.45, 0.55, 0.65, 0.75, 1.5, 0.55], size=8, h_row=0.45)
-seg_rows = [["每一段判了幾秒"] + [r["run"][-6:] for r in D["runs"]]]
+seg_rows = [["每一段對了幾句"] + [r["run"][-6:] for r in D["runs"]]]
 for k, sg in enumerate(D["runs"][0]["segments"]):
     seg_rows.append([sg[0]] + [str(r["segments"][k][1]) for r in D["runs"]])
 table(s, 7.5, 3.3, 5.45, seg_rows, [2.0, 1.15, 1.15, 1.15], size=8.5, h_row=0.33)
@@ -661,8 +677,34 @@ text(s, 0.4, 5.62, 12.55, 1.35,
       [("② 兩站之間的那 2 秒句子寫「手上沒有工作」——改成照 reserved_for 說保留給這一包，規則加嚴（前一張）。", {"size": 9.5})]],
      fill=T.ACCENT_5, tint=0.9, after=3, name="改過")
 
+# ---------------------------------------------------------------- 多快
+s = content("多快：問的當下幾毫秒就有句子，比實際晚的是系統自己")
+text(s, 0.4, 1.3, 12.55, 0.75,
+     [[(f"{P['snapshots']} 秒是什麼：", {"size": 11, "bold": True}),
+       (f"S1 這一趟工作本身從送出到做完的長度。量的時候在這一趟裡每一秒寫一句拿去對（對了 {P['judged']} 句），不是寫一句要 {P['snapshots']} 秒。",
+        {"size": 11})]], fill=T.ACCENT_6, tint=0.88, anchor=MSO_ANCHOR.MIDDLE, name="一趟多久")
+lag = SP["lag_s"]
+rows = [["哪一段", f"多久（三次，{SP['points']} 個時間點）", "誰的"],
+        ["程式讀網頁一次（資源監控＋排程兩個網址）", f"中位 {SP['read_ms'][0]:.1f} 毫秒，最慢 {SP['read_ms'][1]:.1f} 毫秒", "程式"],
+        ["程式寫句子（五台一起）", f"中位 {SP['say_ms'][0]:.3f} 毫秒，最慢 {SP['say_ms'][1]:.3f} 毫秒（這台電腦重算）", "程式"],
+        ["網頁那份資料讀到時已經過了多久（網頁自己給的 age_sec）", f"中位 {SP['age_s'][0]:g} 秒，最多 {SP['age_s'][1]:g} 秒",
+         f"系統：資源監控每 {SP['rm_tick_s']:g} 秒重算、有變就發、至少每秒一次"],
+        ["車的狀態變了到句子對上：車接下（開始往這一站走）", f"{lag['車接下'][0]:.1f}～{lag['車接下'][1]:.1f} 秒（{lag['車接下'][2]} 次）",
+         "系統＋每秒才拍一次（最多多算 1 秒）"],
+        ["車的狀態變了到句子對上：到站", f"{lag['到站'][0]:.1f}～{lag['到站'][1]:.1f} 秒（{lag['到站'][2]} 次）", "同上"]]
+table(s, 0.4, 2.25, 12.55, rows, [4.9, 3.6, 4.05], size=9.5, h_row=0.5, head_h=0.35)
+text(s, 0.4, 5.45, 12.55, 1.55,
+     [[("所以：", {"size": 11, "bold": True}),
+       (f"程式自己只多幾毫秒；比實際晚的 {LAG[0]:.1f}～{LAG[1]:.1f} 秒是調度系統自己的，人看網頁也一樣（網頁每 {SP['web_poll_s']:g} 秒重讀一次）。", {"size": 10.5})],
+      [("經過 AI 的時候：", {"size": 11, "bold": True}),
+       ("慢的是 AI（本機的模型要想好幾秒）。下一步追蹤用狀態記憶：背景每秒讀一次、記住每一台現在怎樣，問的時候直接拿，句子寫上是幾點幾秒的資料。", {"size": 10.5})],
+      [("怎麼算的：", {"size": 10, "bold": True}),
+       ("每秒錄的 api/live.jsonl：相鄰兩次開始的時間差減 1 秒＝讀網頁花的；寫一句是 deck_data.py 照錄下來的每一秒重算（20 次取中位）；"
+        "對上照量法同一種寫法；資源監控多久重算、網頁多久重讀照那一次建置的調度系統程式。", {"size": 9.5})]],
+     fill=T.ACCENT_5, tint=0.9, after=4, name="所以")
+
 s = content("還沒做的：下一步與 AI 在哪裡出手")
-items = [("追蹤（下一步）", "照流程卡一步一步等一個工作包：每一步到了記下幾點到；系統自己判太久、記下的事件推給人；用第 3 站的讀法接著讀"),
+items = [("追蹤（下一步）", "背景每秒讀事件與資源監控、記住每一台現在怎樣（狀態記憶）；照流程卡一步一步等一包，到了記幾點到，太久、出事推給人"),
          ("提醒", "人說「這包到 FL取貨 跟我說」：背景照卡等那一步，到了用第 6 站的句子說（「tb1 到 FR取貨了，下一站 FL取貨」）"),
          ("位置第二段", "兩台車搶同一個一次一台的交通管制區：誰在等誰、在哪裡等、等多久（衝突排解的基礎）"),
          ("位置第三段", "聊天問「tb1 在哪」：AI 聽懂問法、選查位置的技能、照程式寫的回答")]
