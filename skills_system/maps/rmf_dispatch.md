@@ -62,6 +62,13 @@ review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b
 - 關係：robots → 車
 - 依據：resource_monitor.md RSM-D08 的 areas
 
+## 工作包
+- 是什麼：一次送出的一串站（平台格式；網頁「任務派發」直接送的也是）：任務協調一站一站派，一站一個工作項；狀態有送出中、已接受、已指派、執行中、暫停（等處置）、拒收、已完成、已取消、中止，暫停時等人在「工作包」分頁處置（重試此站、略過此站、中止）
+- 查法：api_query rmf packages（即時畫面的工作包：狀態、走到第幾站、目前的工作項、負責的車）
+- 資料：事件 WEB_PLATFORM_SENT、ORC_PACKAGE_RECEIVED、ORC_ITEM_DISPATCHED、ORC_ITEM_DONE、ORC_PACKAGE_PAUSED、ORC_PACKAGE_RESOLVED、ORC_PACKAGE_DONE、ORC_PACKAGE_ABORTED、ORC_PACKAGE_CANCELLED
+- 欄位：package 工作包的編號；task 送出那一筆是工作包的名字；stations 要去的站；item 這一站的工作項；station 這一站要去的站；decision 處置（retry 重試此站、skip 略過此站、abort 中止）
+- 依據：參考表的〈工作包狀態〉與〈事件〉（fih_rmf_system 的 docs/manual，f9bd6c614）；12.7 模擬調度系統 S1 錄到的工作包（送出那一筆的 task 是送的工作包的 task）；一步一步等哪一筆寫在流程卡（flows/rmf_dispatch.md）
+
 ## 工作項
 - 是什麼：工作包裡的一站一站的工作：要去哪一站、配給哪台車、走到哪一步
 - 查法：api_query rmf resources；工作包與 distribute 的佇列看 api_query rmf snapshot
@@ -84,9 +91,9 @@ review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b
 - 是什麼：系統自己記的事件（代碼＋欄位，一行一件），推來的那一行也是
 - 查法：api_query rmf events（資源監控最近的事件）；完整的在紀錄資料夾的 rosout.log（`<來源>.event` 那幾行）
 - 資料：事件
-- 欄位：robot 哪一台；other 另一台（衝突、讓路的對象）；resource 哪一個點、路段或站；at 車現在所在的點（例：要去充電時 resource 是充電站、at 是車停的地方）；task、item 工作項；package 工作包；reason 原因
+- 欄位：robot 哪一台；other 另一台（衝突、讓路的對象）；resource 哪一個點、路段或站；at 車現在所在的點（例：要去充電時 resource 是充電站、at 是車停的地方）；station 工作項要去的站；task、item 工作項（送出工作包那一筆 WEB_PLATFORM_SENT 的 task 是工作包的名字）；package 工作包；reason 原因
 - 種類：代碼
-- 關係：robot → 車；other → 車；resource → 站；at → 站；item → 工作項
+- 關係：robot → 車；other → 車；resource → 站；at → 站；station → 站；item、task → 工作項；package → 工作包
 - 同一次：request
 - 依據：overview.md 的事件目錄（例：RSM_AUTO_CHARGE 的 resource 是充電站、at 是車所在的點；SCH_CONFLICT 的 other 是另一台）；排程（scheduler）發布計畫的那一段程式：同一次排程先記 SCH_TRAFFIC_HOLD、再記 SCH_PLAN_PUBLISHED，兩行帶同一個 request（註解寫明用它對上 predictor 的原始計畫與這一份）；supervisor 收到、丟掉那一份計畫也帶它，是之後的事
 

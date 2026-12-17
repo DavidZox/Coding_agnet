@@ -194,10 +194,12 @@ class FakeChat:
         return [c["messages"] for c in self.calls if c["role"] == "session"][k]
 
 
-def dictionary_problems(maps, books, events):
-    """資料地圖（datamap.load 的 [(檔名, 節)]）與排查手冊（playbook.load 的節）照調度系統的事件字典（events：代碼 → fields、in_use）核對
-    → [對不上的地方]：寫到的代碼要在字典裡、是使用中；手冊篩的欄位（適用與查哪裡的 欄位=值）那一列的每一種代碼都要有（沒有的那一種永遠篩不到），
-    記下的欄位至少一種有（從最後一筆記、有才記；code 是代碼本身）；地圖同一次的欄位要有好幾種事件帶著。"""
+def dictionary_problems(maps, books, flows, events):
+    """資料地圖（datamap.load 的 [(檔名, 節)]）、排查手冊（playbook.load 的節）與流程卡（flowcards.load 的流程）照調度系統的事件字典
+    （events：代碼 → fields、in_use）核對 → [對不上的地方]：寫到的代碼要在字典裡、是使用中；手冊篩的欄位（適用與查哪裡的 欄位=值）那一列的
+    每一種代碼都要有（沒有的那一種永遠篩不到），記下的欄位至少一種有（從最後一筆記、有才記；code 是代碼本身）；地圖同一次的欄位要有好幾種事件帶著；
+    流程卡每一步的代碼要帶著照地圖的關係連到對象的欄位（打 ✓ 的連到重複那一節）、結束的連到對象、名字的欄位是那一種事件有的，有重複時
+    要有一步同時帶著兩個（名字那一格不算）——不然程式串不起來（框架討論紀錄第 5 節〈st2b〉規則 1）。"""
     out = []
 
     def codes(where, cs):
@@ -229,6 +231,26 @@ def dictionary_problems(maps, books, events):
             src = a.get("source", {})
             codes(f"〈{b['title']}〉建議「{a['say']}」", src.get("code", []))
             filters(f"〈{b['title']}〉建議「{a['say']}」", src.get("code", []), src.get("where", {}))
+
+    def linked(code, node, skip):
+        """這種事件帶著的欄位裡，照地圖的關係連到 node 的（skip：名字那一格）。"""
+        return [f for _, ns in maps for n in ns if (n["source"] or {}).get("events") and code in (n["source"].get("codes") or [code])
+                for f, to in n["relations"] if to == node and f != skip and f in events.get(code, {}).get("fields", [])]
+
+    for fl in flows:
+        where, skip = f"{fl['path']}〈{fl['name']}〉", dict([fl["label"]]) if fl["label"] else {}
+        for st in fl["steps"]:
+            node = fl["repeat"] if st["repeat"] else fl["object"]
+            codes(f"{where}「{st['say']}」", st["codes"])
+            out.extend(f"{where}「{st['say']}」：{c} 沒有連到{node}的欄位" for c in st["codes"] if c in events and not linked(c, node, skip.get(c)))
+        codes(f"{where}結束", list(fl["ends"]))
+        out.extend(f"{where}結束：{c} 沒有連到{fl['object']}的欄位" for c in fl["ends"] if c in events and not linked(c, fl["object"], None))
+        if fl["label"]:
+            codes(f"{where}名字", fl["label"][:1])
+            filters(f"{where}名字", fl["label"][:1], fl["label"][1:])
+        if fl["repeat"] and not any(linked(c, fl["object"], skip.get(c)) and linked(c, fl["repeat"], skip.get(c))
+                                    for st in fl["steps"] for c in st["codes"]):
+            out.append(f"{where}：沒有一步同時帶著連到{fl['object']}與{fl['repeat']}的欄位（程式不知道哪些{fl['repeat']}是這個{fl['object']}的）")
     return out
 
 
@@ -1792,6 +1814,16 @@ def main():
                     "## 事件\n- 是什麼：系統的事件\n- 查法：看 log\n- 資料：事件\n- 關係：robot、other → 車；resource → 站\n\n"
                     "## 自己的紀錄\n- 是什麼：車的 log\n- 查法：看檔案\n- 資料：{車} 的 log\n")   # 往下一層的測試地圖（t_datamap_stops、t_pushed_guess_deeper）
 
+        # 流程卡的測試（t_flowcards、t_dictionary_real）：假的第二個系統——倉庫的訂單，名字、代碼、欄位都跟調度系統不一樣；
+        # 收單那一筆的 sku 寫的是訂單的名字（跟調度系統送出那一筆的 task 一樣：欄位照地圖連到貨品，寫的卻是名字）
+        fc_map = ("## 事件\n- 是什麼：系統的事件\n- 查法：看紀錄\n- 資料：事件\n- 關係：order → 訂單；sku → 貨品；bin → 架位\n\n"
+                  "## 訂單\n- 是什麼：一張訂單\n- 查法：看訂單\n- 資料：orders\n\n## 貨品\n- 是什麼：一樣貨品\n- 查法：看貨品\n- 資料：skus\n\n"
+                  "## 架位\n- 是什麼：放貨品的格子\n- 查法：看架位\n- 資料：bins\n")
+        fc_card = ("---\ntype: Flow\ntitle: 測試\n---\n\n# 寫法\n\n- 對象：不是這裡的（給人看的那一節不讀）\n\n"
+                   "## 訂單\n- 是什麼：一張訂單從收單到出貨，一樣貨品揀一次、裝一次\n- 對象：訂單\n- 重複：貨品\n- 名字：Y_IN 的 sku\n"
+                   "- 結束：Y_DROP 取消\n- 依據：（測試）\n\n| 步驟 | 等哪一筆 | 重複 |\n|---|---|---|\n| 收單 | Y_IN | |\n| 揀貨 | Y_PICK | ✓ |\n"
+                   "| 裝箱 | Y_PACK、Y_BOX | ✓ |\n| 出貨 | Y_OUT | |\n")
+
         def pb_logs():
             d = os.path.join(tmp, "pb_logs")
             os.makedirs(d, exist_ok=True)
@@ -2207,32 +2239,114 @@ def main():
         def t_dictionary_real():
             # 知識拓樸與手冊照調度系統的事件字典（skills_system/maps/rmf_dispatch_dictionary.json，docs/調度系統文件/make_dictionary.py 從參考表產生；
             # 框架討論紀錄第 5 節〈st2a〉規則 3、5）：地圖（資料與影響）與手冊（適用、查法、建議）寫的代碼都在字典、都使用中，手冊篩的欄位每一種代碼都有、
-            # 記下的至少一種有，地圖同一次的欄位有好幾種事件帶著；放到錯的上面會擋：字典沒有的代碼、已移除的代碼、事件沒有的欄位、只有一種帶著的同一次
-            from agent_core import datamap, playbook
+            # 記下的至少一種有，地圖同一次的欄位有好幾種事件帶著；放到錯的上面會擋：字典沒有的代碼、已移除的代碼、事件沒有的欄位、只有一種帶著的同一次。
+            # 流程卡（〈st2b〉規則 1）：每一步、結束、名字的代碼都在字典、都使用中，每一步帶著連到對象（打 ✓ 的連到重複那一節）的欄位，有一步同時帶著兩個；
+            # 放到錯的上面會擋：字典沒有的、已移除的、連不到的、名字的欄位沒有、沒有一步同時帶著兩個（名字那一格不算）
+            from agent_core import datamap, flowcards, playbook
             with open(DICTIONARY, encoding="utf-8") as f:
                 events = json.load(f)["events"]
             maps, bad = datamap.load(os.path.join(PROJECT, "skills_system"))
             books, bad2 = playbook.load(os.path.join(PROJECT, "skills_system"))
-            assert maps and books and bad == bad2 == [], (bad, bad2)
-            got = dictionary_problems(maps, books, events)
+            cards, bad3 = flowcards.load(os.path.join(PROJECT, "skills_system"))
+            assert maps and books and cards and bad == bad2 == bad3 == [], (bad, bad2, bad3)
+            got = dictionary_problems(maps, books, cards, events)
             assert got == [], got
+            fmap, _ = datamap.parse(fc_map, "f.md")
+            fcard, _ = flowcards.parse(fc_card, "f.md")
+            fev = {c: {"fields": fs, "in_use": True} for c, fs in {"Y_IN": ["order", "sku"], "Y_PICK": ["order", "sku", "bin"], "Y_PACK": ["sku", "bin"],
+                                                                     "Y_BOX": ["sku"], "Y_OUT": ["order"], "Y_DROP": ["order"]}.items()}
+            assert dictionary_problems([("f.md", fmap)], [], fcard, fev) == [], dictionary_problems([("f.md", fmap)], [], fcard, fev)
+            del fev["Y_BOX"]
+            fev["Y_OUT"]["in_use"] = False
+            fev["Y_PACK"]["fields"] = ["bin"]                               # 裝箱連不到貨品
+            fev["Y_DROP"]["fields"] = ["reason"]                            # 結束連不到訂單
+            fev["Y_IN"]["fields"] = ["order"]                               # 名字的欄位沒有
+            fev["Y_PICK"]["fields"] = ["sku", "bin"]                        # 揀貨不再帶著訂單：沒有一步同時帶著兩個（收單的 sku 是名字，不算）
+            got = dictionary_problems([("f.md", fmap)], [], fcard, fev)
+            assert got == ["f.md〈訂單〉「裝箱」：Y_BOX 不在字典", "f.md〈訂單〉「裝箱」：Y_PACK 沒有連到貨品的欄位", "f.md〈訂單〉「出貨」：Y_OUT 已移除",
+                           "f.md〈訂單〉結束：Y_DROP 沒有連到訂單的欄位", "f.md〈訂單〉名字：Y_IN 沒有欄位 sku",
+                           "f.md〈訂單〉：沒有一步同時帶著連到訂單與貨品的欄位（程式不知道哪些貨品是這個訂單的）"], got
+            fev["Y_IN"]["fields"] = ["order", "sku"]
+            assert "f.md〈訂單〉：沒有一步同時帶著連到訂單與貨品的欄位（程式不知道哪些貨品是這個訂單的）" in dictionary_problems([("f.md", fmap)], [], fcard, fev), \
+                "名字那一格（收單的 sku）不算帶著貨品"
             small, _ = datamap.parse("## 事件\n- 是什麼：系統的事件\n- 查法：看 log\n- 資料：事件\n- 同一次：request\n\n"
                                      "## 設定\n- 是什麼：參數\n- 查法：看紀錄\n- 資料：事件 X_SET、X_CFG\n- 影響：X_STOP、X_GONE\n", "t.md")
             book, _ = playbook.parse(pb_book, "t.md")
             ok = {"X_STOP": ["robot", "reason", "request"], "X_HALT": ["robot"], "X_YIELD": ["robot", "other", "kind"],
                   "X_STATE": ["robot", "next", "request"], "X_NONE": ["robot"], "X_SET": ["changes"], "X_CFG": ["changes"], "X_GONE": []}
             fake = {c: {"fields": fs, "in_use": True} for c, fs in ok.items()}
-            assert dictionary_problems([("t.md", small)], book, fake) == [], dictionary_problems([("t.md", small)], book, fake)
+            assert dictionary_problems([("t.md", small)], book, [], fake) == [], dictionary_problems([("t.md", small)], book, [], fake)
             del fake["X_GONE"], fake["X_NONE"]
             fake["X_CFG"]["in_use"] = fake["X_HALT"]["in_use"] = False
             fake["X_STOP"]["fields"] = ["robot", "request"]                 # 適用篩 reason=wait
             fake["X_YIELD"]["fields"] = ["robot", "other"]                  # ① 記下 other、kind
             fake["X_STATE"]["fields"] = ["next"]                            # ② 照 robot 篩；同一次的 request 只剩一種帶著
-            got = dictionary_problems([("t.md", small)], book, fake)
+            got = dictionary_problems([("t.md", small)], book, [], fake)
             assert got == ["t.md〈事件〉：同一次的 request 不到兩種事件帶著", "t.md〈設定〉：X_CFG 已移除", "t.md〈設定〉：X_GONE 不在字典",
                            "〈停住：讓路〉適用：X_STOP 沒有欄位 reason", "〈停住：讓路〉適用：X_HALT 已移除",
                            "〈停住：讓路〉查法 ①：X_YIELD 都沒有欄位 kind", "〈停住：讓路〉查法 ②：X_STATE 沒有欄位 robot",
                            "〈停住：讓路〉查法 ④：X_NONE 不在字典"], got
+
+        def t_flowcards():
+            # 流程卡（agent_core/flowcards.py；框架討論紀錄第 5 節〈st2b〉規則 3、4）：照假的第二個系統（倉庫的訂單）的卡走——跟著對象、一樣貨品一輪、
+            # 後面的步驟往前走、到過的又出現退回並記一次、沒到過的前面的步驟晚到只補時間、不是步驟的 WARN 記成出事、名字那一格不算貨品、
+            # 別的訂單與沒帶對象的不算、走到最後一步或結束的紀錄就停；寫錯的卡指出哪一節哪一步；對象、重複沒有欄位連到它時指出
+            from agent_core import datamap, flowcards
+            cards, bad = flowcards.parse(fc_card, "f.md")
+            assert bad == [] and [c["name"] for c in cards] == ["訂單"], ("給人看的那一節不讀", cards, bad)
+            card = cards[0]
+            assert (card["object"], card["repeat"], card["label"], card["ends"]) == ("訂單", "貨品", ("Y_IN", "sku"), {"Y_DROP": "取消"}), card
+            assert [(s["say"], s["codes"], s["repeat"]) for s in card["steps"]] == [
+                ("收單", ["Y_IN"], False), ("揀貨", ["Y_PICK"], True), ("裝箱", ["Y_PACK", "Y_BOX"], True), ("出貨", ["Y_OUT"], False)], card["steps"]
+            wrong = ("## 甲\n- 是什麼：x\n- 對像：訂單\n- 名字：Y_IN sku\n- 結束：Y_IN 收單、Y_DROP\n\n| 步驟 | 等哪一筆 | 重複 |\n|---|---|---|\n"
+                     "| 收單 | Y_IN | |\n| 揀貨 | y_pick | ✓ |\n| 裝箱 | Y_PACK | x |\n| 再收 | Y_IN | |\n| 出貨 | Y_OUT | ✓ |\n\n"
+                     "## 乙\n- 是什麼：y\n- 對象：訂單\n\n| 步 | 代碼 |\n|---|---|\n| a | Y_A |\n\n"
+                     "## 丙\n- 是什麼：z\n- 對象：訂單\n- 重複：貨品\n\n| 步驟 | 等哪一筆 | 重複 |\n|---|---|---|\n| 一 | Y_A | ✓ |\n| 二 | Y_B | |\n"
+                     "| 三 | Y_C | ✓ |\n| 四 | Y_D | |\n")
+            got, bad = flowcards.parse(wrong, "w.md")
+            assert got == [] and [b.split("（")[0] for b in bad] == [
+                "w.md〈甲〉：「- 對像：訂單」看不懂", "w.md〈甲〉：少了 對象", "w.md〈甲〉：第 2 步「揀貨」看不懂", "w.md〈甲〉：第 3 步「裝箱」看不懂",
+                "w.md〈甲〉：Y_IN 寫在「收單」和「再收」兩步", "w.md〈甲〉：最後一步不能打 ✓", "w.md〈甲〉：有打 ✓ 的步驟要寫「- 重複：」，寫了就要有打 ✓ 的步驟",
+                "w.md〈甲〉：名字「Y_IN sku」看不懂", "w.md〈甲〉：結束「Y_IN 收單」看不懂或是一步", "w.md〈甲〉：結束「Y_DROP」看不懂或是一步",
+                "w.md〈乙〉：要有一張步驟表，欄位是 步驟｜等哪一筆｜重複", "w.md〈丙〉：打 ✓ 的步驟要連在一起"], bad
+            base = os.path.join(tmp, "flowcard_base")
+            for rel, text in (("maps/f.md", fc_map.replace("；sku → 貨品", "")), ("flows/f.md", fc_card)):
+                os.makedirs(os.path.dirname(os.path.join(base, rel)), exist_ok=True)
+                with open(os.path.join(base, rel), "w", encoding="utf-8") as f:
+                    f.write(text)
+            assert flowcards.load(base)[1] == ["f.md〈訂單〉：重複「貨品」沒有事件的欄位連到它（資料地圖事件的關係寫 欄位 → 貨品）"], flowcards.load(base)[1]
+            with open(os.path.join(base, "maps", "f.md"), "w", encoding="utf-8") as f:
+                f.write(fc_map)
+            assert flowcards.load(base) == (cards, []), flowcards.load(base)
+            maps = datamap.load(base)[0]
+
+            def rec(t, code, level="info", **fields):
+                return {"ts": f"2026-12-17T08:00:{t:02d}+08:00", "code": code, "level": level, "fields": fields}
+            rows = [rec(1, "Y_IN", order="o1", sku="第一單"), rec(2, "Y_PICK", order="o1", sku="s1", bin="b7"), rec(3, "Y_PACK", sku="s1", bin="b8"),
+                    rec(4, "Y_PICK", order="o1", sku="s1", bin="b7"),          # 到過的步驟又出現：退回揀貨、記一次
+                    rec(5, "Y_BOX", sku="s1"),                                  # 裝箱的另一種紀錄
+                    rec(6, "Y_BOX", sku="s2"), rec(7, "Y_PICK", order="o1", sku="s2", bin="b9"),   # s2 的揀貨晚到：只補時間
+                    rec(8, "Y_JAM", "warn", sku="s2"), rec(9, "Y_NOTE", order="o1"),             # 不是步驟：WARN 是出事、INFO 不是
+                    rec(10, "Y_PACK", sku="第一單"),                            # 名字那一格不是貨品
+                    rec(11, "Y_PICK", order="o2", sku="s3"), rec(12, "Y_PACK", sku="s3"), rec(13, "Y_JAM", "warn"),   # 別的訂單、沒帶對象
+                    rec(14, "Y_OUT", order="o1"), rec(15, "Y_PACK", sku="s1")]  # 最後一步：走完，之後的不看
+            t = [r["ts"] for r in rows]
+            got = flowcards.walk(card, rows, "o1", maps)
+            assert {k: got[k] for k in ("flow", "key", "name", "at", "since", "steps", "ended", "records")} == {
+                "flow": "訂單", "key": "o1", "name": "第一單", "at": "出貨", "since": t[13], "steps": {"收單": [t[0]], "出貨": [t[13]]},
+                "ended": {"code": "Y_OUT", "say": "出貨", "ts": t[13]}, "records": 10}, got
+            assert got["rounds"] == [
+                {"key": "s1", "at": "裝箱", "since": t[4], "again": 1, "values": {"架位": "b7"}, "steps": {"揀貨": [t[1], t[3]], "裝箱": [t[2], t[4]]}},
+                {"key": "s2", "at": "裝箱", "since": t[5], "again": 0, "values": {"架位": "b9"}, "steps": {"揀貨": [t[6]], "裝箱": [t[5]]}}], got["rounds"]
+            assert got["trouble"] == [{"ts": t[7], "code": "Y_JAM", "round": "s2", "fields": {"sku": "s2"}}], got["trouble"]
+            cut = flowcards.walk(card, rows[:2] + [rec(16, "Y_DROP", "warn", order="o1"), rows[13]], "o1", maps)
+            assert (cut["at"], cut["ended"], cut["trouble"], [r["at"] for r in cut["rounds"]]) == (
+                "揀貨", {"code": "Y_DROP", "say": "取消", "ts": rec(16, "")["ts"]}, [], ["揀貨"]), ("結束的紀錄：停在那裡，不算出事", cut)
+            plain = flowcards.parse("## 收發\n- 是什麼：收到再發出\n- 對象：訂單\n\n| 步驟 | 等哪一筆 | 重複 |\n|---|---|---|\n| 收 | Y_IN | |\n"
+                                    "| 發 | Y_OUT | |\n", "p.md")[0][0]
+            got = flowcards.walk(plain, rows, "o1", maps)
+            assert (got["name"], got["at"], got["rounds"], got["ended"]["say"], got["records"]) == ("o1", "發", [], "發", 6), \
+                ("沒有重複的卡：只跟著對象，名字沒寫用對象的值", got)
 
         def t_datamap_stops():
             # 資料地圖第 2 步（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：往下一層的下一站——查證成立的回答引用的行提到的對象照地圖的關係認
@@ -3535,7 +3649,11 @@ def main():
                           "同一個程式、同一次寫的欄位值一樣的兩行是同一次處理", t_datamap),
                          ("技能書裡的資料地圖每一節都讀得懂、關係連到有的節、清單是資源監控快照有的", t_datamap_real),
                          ("知識拓樸與手冊照調度系統的事件字典：地圖與手冊寫的代碼都在字典、都使用中，手冊篩的欄位每一種代碼都有、記下的至少一種有，"
-                          "地圖同一次的欄位有好幾種事件帶著；字典沒有的、已移除的代碼與事件沒有的欄位會擋", t_dictionary_real),
+                          "地圖同一次的欄位有好幾種事件帶著；流程卡的代碼在字典、每一步連得到對象或重複那一節、有一步同時帶著兩個；"
+                          "字典沒有的、已移除的代碼與事件沒有的欄位、連不到的步驟會擋", t_dictionary_real),
+                         ("流程卡（假的第二個系統）：跟著對象、一樣東西一輪；後面的步驟往前走、到過的又出現退回並記一次、沒到過的晚到只補時間；"
+                          "不是步驟的 WARN 記成出事；名字那一格不算；別的對象不算；走到最後一步或結束的紀錄就停；寫錯指出哪一節哪一步；"
+                          "對象、重複在地圖沒有欄位連到它時指出", t_flowcards),
                          ("列猜測、程式查證（唯一的路）：列一次猜測（存檔、附上資料地圖、拿掉重複的、最多 GUESSES_MAX 個）、一個一個查證（程式先查、"
                           "查到的加進那一次的已知、只給猜測）、成立就停、都沒成立請值班的人確認；列不出照要查的那一題；手冊查到原因的不列；沒對上手冊的也列（唯一的路）", t_pushed_guess),
                          ("手冊說錯原因（手冊查到原因時，每一件都核對）：先核對查到的行跟手冊的說法對不對得上；對得上照舊；對不上的原因當成猜測去查證，成立：原因照手冊寫、查到的放【核對手冊】（不寫對不上），不成立照手冊並寫一行", t_pushed_book_check),

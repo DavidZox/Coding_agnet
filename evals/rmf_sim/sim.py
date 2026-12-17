@@ -17,7 +17,8 @@ fleet_sim.py（docs/hw_spec_analysis/scripts/load/）。劇本扮演在網頁按
   python3 evals/rmf_sim/sim.py up         只起一套（開發時讀它用），不跑劇本
   python3 evals/rmf_sim/sim.py down       關掉、刪掉容器與網路（紀錄留著）
   python3 evals/rmf_sim/sim.py status     現在的狀態
-  python3 evals/rmf_sim/sim.py check [紀錄]  錄到的事件照事件字典重新核對（預設最新的一次；字典換版之後用），寫進那一次的 meta.json
+  python3 evals/rmf_sim/sim.py check [紀錄]  錄到的事件照事件字典重新核對、送的工作包照流程卡再走一次（預設最新的一次；字典或卡改了之後用），
+                                           寫進那一次的 meta.json
 環境變數：CAH_RMF_REPO（fih_humanoid_amr 的位置，預設 ~/fih_humanoid_amr）、CAH_RMF_SIM（放資料的地方，預設 ~/cah_eval/rmf_sim）。
 """
 from __future__ import annotations
@@ -29,6 +30,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -36,6 +38,10 @@ import uuid
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
+
+SKILLS = Path(__file__).resolve().parents[2] / 'skills_system'
+sys.path.insert(0, str(SKILLS.parent))
+from agent_core import datamap, flowcards  # noqa: E402  照流程卡走（通用的程式；卡與地圖在 skills_system）
 
 REPO = Path(os.environ.get('CAH_RMF_REPO', '~/fih_humanoid_amr')).expanduser()
 ROOT = Path(os.environ.get('CAH_RMF_SIM', '~/cah_eval/rmf_sim')).expanduser()
@@ -57,7 +63,8 @@ END_CODES = ('ORC_PACKAGE_DONE', 'ORC_PACKAGE_ABORTED', 'ORC_PACKAGE_CANCELLED',
 TUNING_KEY = 'scheduler.l2_window_ms'                           # S1 最後改的參數（資料區的 overrides.yaml 記誰改的）
 STATE = ROOT / 'state.json'                                     # 起著的這一套：紀錄的位置、資料庫的密碼（權限 600，down 時刪）
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # 只連本機，不走代理
-DICTIONARY = Path(__file__).resolve().parents[2] / 'skills_system' / 'maps' / 'rmf_dispatch_dictionary.json'   # 調度系統的事件字典
+DICTIONARY = SKILLS / 'maps' / 'rmf_dispatch_dictionary.json'   # 調度系統的事件字典
+FLOW = '工作包'                                                  # 劇本送的工作包照流程卡的這一節走（skills_system/flows/rmf_dispatch.md）
 
 
 def say(text: str) -> None:
@@ -499,6 +506,31 @@ def against_dictionary(rows: list[dict], events: dict) -> dict:
     return {'checked': len(rows), 'unknown': dict(unknown), 'retired': dict(retired), 'fields': fields}
 
 
+def ordered(rows: list[dict]) -> list[dict]:
+    """事件照時間排：資料庫的編號是寫進去的順序，不同程式幾乎同時記的幾筆可能差幾微秒；時間一樣照編號。"""
+    return sorted(rows, key=lambda r: (datetime.fromisoformat(r['ts']), r.get('id') or 0))
+
+
+def against_flow(rows: list[dict], meta: dict) -> dict:
+    """錄到的事件照流程卡〈工作包〉走劇本送的那一包（agent_core/flowcards.py；框架討論紀錄第 5 節〈st2b〉規則 2）→ 走到哪（flowcards.walk 的結果）
+    加 problems（對不上劇本的地方）：S1 是一般的一包——要走到最後一步、一站一輪而且站照送的順序、每一輪走到一輪的最後一步、車是模擬的那一台、沒有出事。"""
+    maps, _ = datamap.load(str(SKILLS))
+    flow = next((f for f in flowcards.load(str(SKILLS))[0] if f['name'] == FLOW), None)
+    if flow is None:
+        return {'problems': [f'流程卡沒有〈{FLOW}〉這一節，或寫錯了（skills_system/flows/；domain 的自我測試會指出哪裡）']}
+    got = flowcards.walk(flow, ordered(rows), meta['package'], maps)
+    last, round_end = flow['steps'][-1]['say'], [st['say'] for st in flow['steps'] if st['repeat']][-1]
+    stops = [r['values'].get('站') for r in got['rounds']]
+    cars = sorted({r['values'].get('車') or '（沒有）' for r in got['rounds']})
+    problems = [f'沒有走完：停在「{got["at"]}」' + (f'，{got["ended"]["say"]}了' if got['ended'] else '')] \
+        if (got['ended'] or {}).get('say') != last else []
+    problems += [f'站對不上：走到的是 {stops}，送的是 {meta["stops"]}'] if stops != [str(s) for s in meta['stops']] else []
+    problems += [f'第 {k} 站（{r["values"].get("站")}）停在「{r["at"]}」' for k, r in enumerate(got['rounds'], 1) if r['at'] != round_end]
+    problems += [f'車對不上：{cars}，劇本只給 {meta["robot"]}'] if cars != [meta['robot']] else []
+    problems += [f'出事：{"、".join(t["code"] for t in got["trouble"])}'] if got['trouble'] else []
+    return {**got, 'problems': problems}
+
+
 def record(state: dict, result: dict, error: str) -> dict:
     """錄下來：全部的事件（唯讀帳號讀 analytics.events）、部署腳本的輸出、資料區（金鑰除外），寫 meta.json。"""
     run_dir = Path(state['run_dir'])
@@ -514,6 +546,8 @@ def record(state: dict, result: dict, error: str) -> dict:
             'events': sum(codes.values()), 'codes': dict(codes.most_common()), 'dictionary': against_dictionary(events, dictionary_events()),
             'ai_agent_read_only': probe.returncode != 0 and 'read-only' in probe.stderr,
             'appdata': copy_appdata(run_dir / 'home' / '.fih_rmf', run_dir / 'appdata'), **result}
+    if result.get('package'):
+        meta['flow'] = against_flow(events, meta)
     (run_dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
     return meta
 
@@ -530,8 +564,11 @@ def cmd_run(args) -> None:
         cmd_down(args)
     if error:
         fail(f'{error.removeprefix("[ERROR] ")}（錄到的在 {state["run_dir"]}）')
-    say(f'[PASS] S1 錄好了：{state["run_dir"]}；事件 {meta["events"]} 筆，工作包 {meta["end"]}，'
-        f'唯讀帳號擋得住寫入：{meta["ai_agent_read_only"]}；資料區 {len(meta["appdata"])} 個檔')
+    walked = meta['flow']
+    if walked['problems']:
+        fail(f'S1 錄好了，照流程卡走對不上劇本（{state["run_dir"]} 的 meta.json 的 flow）：{"；".join(walked["problems"])}')
+    say(f'[PASS] S1 錄好了：{state["run_dir"]}；事件 {meta["events"]} 筆，工作包 {meta["end"]}，照流程卡走到「{walked["at"]}」、'
+        f'{len(walked["rounds"])} 站；唯讀帳號擋得住寫入：{meta["ai_agent_read_only"]}；資料區 {len(meta["appdata"])} 個檔')
 
 
 def cmd_down(_args) -> None:
@@ -562,11 +599,16 @@ def cmd_check(args) -> None:
     rows = [json.loads(line) for line in (run_dir / 'events.jsonl').read_text(encoding='utf-8').splitlines() if line.strip()]
     meta = json.loads((run_dir / 'meta.json').read_text(encoding='utf-8'))
     meta['dictionary'] = got = against_dictionary(rows, dictionary_events())
+    if meta.get('package'):
+        meta['flow'] = against_flow(rows, meta)
     (run_dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
-    if got['unknown'] or got['retired'] or got['fields']:
-        fail(f'{run_dir}：{got["checked"]} 筆裡有對不上事件字典的（寫進 meta.json 的 dictionary）：字典沒有的 {got["unknown"]}、'
-             f'已移除的 {got["retired"]}、欄位 {got["fields"]}')
-    say(f'[PASS] {run_dir}：{got["checked"]} 筆都對上事件字典（代碼都在、都使用中、欄位都是那一種事件有的；寫進 meta.json 的 dictionary）')
+    bad = [f'{got["checked"]} 筆裡有對不上事件字典的（meta.json 的 dictionary）：字典沒有的 {got["unknown"]}、已移除的 {got["retired"]}、'
+           f'欄位 {got["fields"]}'] if got['unknown'] or got['retired'] or got['fields'] else []
+    bad += [f'照流程卡走對不上劇本（meta.json 的 flow）：{"；".join(meta["flow"]["problems"])}'] if meta.get('flow', {}).get('problems') else []
+    if bad:
+        fail(f'{run_dir}：' + '；'.join(bad))
+    walked = f'；照流程卡走到「{meta["flow"]["at"]}」、{len(meta["flow"]["rounds"])} 站，都對上劇本（meta.json 的 flow）' if meta.get('flow') else ''
+    say(f'[PASS] {run_dir}：{got["checked"]} 筆都對上事件字典（代碼都在、都使用中、欄位都是那一種事件有的；meta.json 的 dictionary）{walked}')
 
 
 def main() -> None:
@@ -583,7 +625,7 @@ def main() -> None:
     run.set_defaults(func=cmd_run)
     sub.add_parser('down', help='關掉、刪掉容器與網路').set_defaults(func=cmd_down)
     sub.add_parser('status', help='現在的狀態').set_defaults(func=cmd_status)
-    check = sub.add_parser('check', help='錄到的事件照事件字典重新核對，寫進 meta.json')
+    check = sub.add_parser('check', help='錄到的事件照事件字典重新核對、送的工作包照流程卡再走一次，寫進 meta.json')
     check.add_argument('run', nargs='?', help='紀錄的資料夾（預設最新的一次）')
     check.set_defaults(func=cmd_check)
     args = parser.parse_args()

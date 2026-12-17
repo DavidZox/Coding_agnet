@@ -271,6 +271,9 @@ RESOURCES_SNAPSHOT = "resources.json"
 # （skills_system/<這個>/<系統>.md，一種東西一節；agent_core/datamap.py）；給模型看的那一份「種類」附推來那一刻資料裡實際的值與筆數，一個種類最多列 MAP_KIND_VALUES_MAX 個值
 MAPS_DIRNAME = "maps"
 MAP_KIND_VALUES_MAX = 12
+# 流程卡（docs/調度系統資訊統整規劃書.md 第 4 步，第 2 步之二先寫）：一個流程每一步等哪一筆紀錄——一個系統一份，放在技能書底下的這個資料夾
+# （skills_system/<這個>/<系統>.md，一個流程一節；agent_core/flowcards.py）；不放手冊的資料夾：那裡每一份的每一節都當狀況卡讀
+FLOWS_DIRNAME = "flows"
 # 領域的工具回 [ERROR]、第一行有這幾個字＝連不到正在跑的系統（工具自己寫的字：skills_system/scripts/_docker_common.py）：那個領域這一次交辦
 # 拿掉，沒有別的領域就交回重選（程式要的重選不算在 DOMAIN_RESELECT_MAX 裡；框架討論紀錄第 15 步第 1 條）
 DOMAIN_UNREACHABLE_MARKS = ("無法連線到 Docker daemon",)

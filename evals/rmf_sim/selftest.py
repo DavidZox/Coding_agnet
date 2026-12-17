@@ -130,6 +130,66 @@ def t_dictionary():
     assert real and all(isinstance(e['fields'], list) and isinstance(e['in_use'], bool) for e in real.values())
 
 
+def s1_rows(package: str, robot: str, stops: list[str]) -> list[dict]:
+    """照 S1 錄到的樣子做的一包（代碼、欄位、先後跟 2026-12-17 錄的一樣；名字換成評測世界沒有的）。"""
+    rows = []
+
+    def add(code: str, level: str = 'info', **fields) -> None:
+        rows.append({'id': len(rows) + 1, 'ts': f'2026-12-17T16:12:{len(rows) + 1:02d}.500000+08:00', 'level': level, 'code': code,
+                     'fields': fields})
+    add('RSM_STATION_ARRIVED', robot=robot, resource='park')        # 送之前停在停車位：不帶工作項，不算這一包
+    add('WEB_PLATFORM_SENT', task='S1 模擬', package=package)
+    add('ORC_PACKAGE_RECEIVED', package=package)
+    for k, st in enumerate(stops):
+        item = f'{package}::0::{k}::x-{k + 1}'
+        add('ORC_ITEM_DISPATCHED', item=item, package=package, station=st)
+        add('DST_TASK_RECEIVED', task=item, station=st)
+        add('DST_TASK_ASSIGNED', mode='auto' if k == 0 else 'reserved', task=item, robot=robot)
+        add('RSM_STATION_GRANTED', item=item, robot=robot, reason='free', resource=st)
+        add('DST_AUTH_START', task=item, robot=robot, station=st)
+        add('DST_HANDSHAKE', robot=robot)
+        add('DST_TASK_CONFIRMED', task=item, robot=robot, station=st)
+        add('RSM_STATION_LEFT', robot=robot, resource='park' if k == 0 else stops[k - 1])
+        add('RSM_STATION_ARRIVED', item=item, robot=robot, resource=st)
+        add('DST_TASK_FIN', task=item, robot=robot)
+        add('ORC_ITEM_DONE', item=item, robot=robot, package=package, station=st)
+    add('ORC_PACKAGE_DONE', package=package)
+    add('DST_RESERVATION_RELEASED', robot=robot, reason='completed', package=package)
+    return rows
+
+
+def t_flow():
+    meta = {'package': 'WP_0815', 'robot': 'amr_07', 'stops': ['p0', 'p1']}
+    rows = s1_rows(**meta)
+    got = sim.against_flow(rows, meta)
+    assert got['problems'] == [] and got['name'] == 'S1 模擬' and got['ended']['say'] == '完成' and got['trouble'] == [], got
+    assert [(r['values'], r['at'], r['again'], list(r['steps'])) for r in got['rounds']] == [
+        ({'站': st, '車': 'amr_07'}, '這站做完', 0, ['派出', '配到車', '授權', '車接下', '到站', '這站做完']) for st in ('p0', 'p1')], got['rounds']
+    swapped = [dict(r) for r in rows]                                  # 送出與收下幾乎同時：收下的時間早一點
+    swapped[1]['ts'], swapped[2]['ts'] = rows[2]['ts'], rows[1]['ts']
+    got = sim.against_flow(swapped, meta)
+    assert got['problems'] == [] and list(got['steps']) == ['送出', '收下', '完成'], ('晚到的前面的步驟只補時間', got)
+    no_done = [r for r in rows if not (r['code'] == 'ORC_ITEM_DONE' and r['fields']['station'] == 'p1')]
+    assert sim.against_flow(no_done, meta)['problems'] == ['第 2 站（p1）停在「到站」'], sim.against_flow(no_done, meta)['problems']
+    assert sim.against_flow([r for r in rows if r['code'] != 'ORC_PACKAGE_DONE'], meta)['problems'] == ['沒有走完：停在「這站做完」']
+    k = next(i for i, r in enumerate(rows) if r['code'] == 'ORC_ITEM_DONE')
+    aborted = rows[:k + 1] + [{**rows[k], 'id': 99, 'code': 'ORC_PACKAGE_ABORTED', 'level': 'warn',
+                               'fields': {'package': 'WP_0815', 'reason': 'x', 'by': 'resolve'}}]
+    assert sim.against_flow(aborted, meta)['problems'] == ['沒有走完：停在「這站做完」，中止了', "站對不上：走到的是 ['p0']，送的是 ['p0', 'p1']"]
+    j = next(i for i, r in enumerate(rows) if r['code'] == 'DST_AUTH_START' and r['fields']['station'] == 'p1')
+    item = rows[j]['fields']['task']
+    retry = rows[:j + 1] + [{**rows[j], 'code': 'DST_AUTH_TIMEOUT', 'level': 'warn', 'fields': {'task': item, 'robot': 'amr_07', 'timeout_sec': '10'}},
+                            {**rows[j], 'code': 'DST_TASK_ASSIGNED', 'fields': {'mode': 'auto', 'task': item, 'robot': 'amr_08'}}] + rows[j + 1:]
+    got = sim.against_flow(retry, meta)                                # 授權逾時、換一台配：退回配到車、記一次；出事記下來
+    assert got['rounds'][1]['again'] == 1 and got['problems'] == ['出事：DST_AUTH_TIMEOUT'], got
+    runs = sorted((p for p in (sim.ROOT / 'runs').glob('*/meta.json')), reverse=True) if (sim.ROOT / 'runs').is_dir() else []
+    run = next((p.parent for p in runs if json.loads(p.read_text(encoding='utf-8')).get('package')), None)
+    if run:                                                            # 本機錄好的 S1（不進版控）：照卡也要走完
+        real = [json.loads(line) for line in (run / 'events.jsonl').read_text(encoding='utf-8').splitlines() if line.strip()]
+        got = sim.against_flow(real, json.loads((run / 'meta.json').read_text(encoding='utf-8')))
+        assert got['problems'] == [], (run, got['problems'])
+
+
 def main():
     tests = [("讀部署腳本的地圖（各取第一個；改了寫法就停）、robots.yaml 的車（註解、數字開頭的不算）", t_deploy_and_roster),
              ("挑出發點與兩站：路網跟模擬車一樣（單行道、另一頭不在圖上的不算），只挑走得到也走得回的，兩站先挑工作站、出發點先挑停車位，"
@@ -140,7 +200,9 @@ def main():
              ("等車：只認看得到、在線、閒著的那一台，網頁還沒好算還沒有；等工作包：用唯讀帳號、只找這個工作包在送出之後的結束代碼", t_waits),
              ("資料區照原本的路徑複製，金鑰、憑證、檔案鎖不複製（名字只是開頭一樣的照樣複製）", t_appdata),
              ("錄到的事件照事件字典核對：字典沒有的代碼、已移除的代碼、那一種事件沒有的欄位各記下來（沒有代碼的也算）；"
-              "都對上只有筆數；字典讀得到", t_dictionary)]
+              "都對上只有筆數；字典讀得到", t_dictionary),
+             ("送的工作包照流程卡〈工作包〉走（照 S1 的樣子做的一包）：走完、一站一輪、站照送的順序、車是那一台、沒有出事；照時間排（幾乎同時的晚到只補時間）；"
+              "少一站的做完、少了完成、中途中止、授權逾時換車各指出哪裡；本機有錄好的 S1 時也照卡走完", t_flow)]
     passed, failed = 0, []
     for name, fn in tests:
         try:
