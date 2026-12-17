@@ -1,0 +1,553 @@
+#!/usr/bin/env python3
+"""在這台用調度系統自己的模擬車跑一套調度系統，錄下真實的事件與資料區（docs/調度系統資訊統整規劃書.md 12.7）。
+
+調度系統（fih_humanoid_amr 的 fih_rmf_system）一個檔都不改：
+- 原始碼用 git archive 匯出一份（只讀 git），唯讀掛進容器；
+- 映像照它的 Dockerfile 另建，名字 cah_rmf_sim:<Dockerfile 最後改的 commit>，不蓋掉 fih_rmf_system:latest；
+- 建置、資料區、紀錄都寫在 ~/cah_eval/rmf_sim/（容器用自己的 uid 執行，檔案是自己的，不用 sudo 就能刪）。
+主機上別人的東西不碰：自己的 docker 網路 cah-rmf-sim（不用主機的網路）、ROS_DOMAIN_ID 66（98、11 測試人員常用）、
+port 只開在 127.0.0.1 的 18020（網頁）與 15432（資料庫），容器 cah_rmf_pg、cah_rmf_sim 用完就關。
+帶起照部署的方式：deploy_manager 的 rmf_deploy.sh，開事件紀錄（RMF_ENABLE_EVENT_RECORDER）；車用 fih_rmf_system 自己的
+fleet_sim.py（docs/hw_spec_analysis/scripts/load/）。劇本扮演在網頁按的人（登入、名冊、送工作包、改參數），只對這一套模擬。
+
+用法（照順序；做過的會略過）：
+  python3 evals/rmf_sim/sim.py image      建映像、下載 postgres:17（第一次要下載，約 10 分鐘）
+  python3 evals/rmf_sim/sim.py build      匯出原始碼、建置 fih_rmf_msgs、fih_rmf_maps、fih_rmf_system
+  python3 evals/rmf_sim/sim.py run s1     起一套、跑劇本 S1、錄下來（~/cah_eval/rmf_sim/runs/<時間>/），跑完關掉；--keep 留著
+  python3 evals/rmf_sim/sim.py up         只起一套（開發時讀它用），不跑劇本
+  python3 evals/rmf_sim/sim.py down       關掉、刪掉容器與網路（紀錄留著）
+  python3 evals/rmf_sim/sim.py status     現在的狀態
+環境變數：CAH_RMF_REPO（fih_humanoid_amr 的位置，預設 ~/fih_humanoid_amr）、CAH_RMF_SIM（放資料的地方，預設 ~/cah_eval/rmf_sim）。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import time
+import urllib.error
+import urllib.request
+import uuid
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+
+REPO = Path(os.environ.get('CAH_RMF_REPO', '~/fih_humanoid_amr')).expanduser()
+ROOT = Path(os.environ.get('CAH_RMF_SIM', '~/cah_eval/rmf_sim')).expanduser()
+SRC = 'amr_base/src'
+PACKAGES = ('fih_rmf_msgs', 'fih_rmf_maps', 'fih_rmf_system')   # 建置的（照 fih_rmf_system 的 test/run_ros2_tests.sh）
+DEPLOY = 'deploy_manager'                                       # rmf_deploy.sh：照部署的方式帶起
+FLEET = 'fih_rmf_system/docs/hw_spec_analysis/scripts'          # fleet_sim.py 與它 import 的 sites.py；docs 其他的不匯出
+IMAGE_DIR, IMAGE_FILES = 'amr_base/rmf_env_deployment', ('Dockerfile', 'pip-constraints.txt')
+PG_IMAGE = 'postgres:17'
+NETWORK, PG, SIM = 'cah-rmf-sim', 'cah_rmf_pg', 'cah_rmf_sim'
+DOMAIN = '66'
+WEB_PORT, PG_PORT = 18020, 15432
+WEB = f'http://127.0.0.1:{WEB_PORT}'
+WS, BUILD, HOME, LOGS = '/sim/ws', '/sim/build', '/sim/home', '/sim/logs'   # 容器裡的位置（建置與執行用同一組，install 的路徑才對得上）
+SECRETS = ('credentials', 'dispatch_api/keys', 'dispatch_api/clients.yaml')  # 資料區裡的金鑰、憑證：不匯出
+SNAPSHOTS = ('/api/resources', '/api/interruptions', '/api/schedule', '/api/robots', '/api/stations', '/api/map_info',
+             '/api/tuning', '/api/auto_dispatch', '/api/roster', '/api/dispatch/work_packages')
+END_CODES = ('ORC_PACKAGE_DONE', 'ORC_PACKAGE_ABORTED', 'ORC_PACKAGE_CANCELLED', 'ORC_PACKAGE_PAUSED')   # S1 等到其中一筆就往下
+TUNING_KEY = 'scheduler.l2_window_ms'                           # S1 最後改的參數（資料區的 overrides.yaml 記誰改的）
+STATE = ROOT / 'state.json'                                     # 起著的這一套：紀錄的位置、資料庫的密碼（權限 600，down 時刪）
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # 只連本機，不走代理
+
+
+def say(text: str) -> None:
+    print(text, flush=True)
+
+
+def fail(text: str):
+    raise SystemExit(f'[ERROR] {text}')
+
+
+def now() -> str:
+    return datetime.now().astimezone().isoformat(timespec='seconds')
+
+
+def sh(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess:
+    """跑一個指令（不經 shell）；check 時失敗就停，附最後的輸出。"""
+    done = subprocess.run(cmd, text=True, capture_output=True)
+    if check and done.returncode:
+        fail(f'{" ".join(cmd[:4])}… 結束碼 {done.returncode}：{(done.stderr or done.stdout)[-800:]}')
+    return done
+
+
+def private(path: Path, text: str) -> Path:
+    """只有自己能讀的檔（權限 600）：密碼放這裡交給 docker 的 --env-file，不放在指令列。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        f.write(text)
+    path.chmod(0o600)
+    return path
+
+
+# ---------- fih_humanoid_amr：只讀 git ----------
+
+def git(*args: str) -> str:
+    return sh(['git', '--no-optional-locks', '-C', str(REPO), *args]).stdout.strip()
+
+
+def last_commit(paths: list[str]) -> str:
+    """這幾個路徑最後一次改的 commit（短的）：映像、建置照它分開放，沒改就沿用。"""
+    return git('log', '-1', '--format=%h', '--', *paths)
+
+
+def src_key() -> str:
+    return last_commit([f'{SRC}/{p}' for p in PACKAGES + (DEPLOY,)])
+
+
+def image_name() -> str:
+    return 'cah_rmf_sim:' + last_commit([f'{IMAGE_DIR}/{f}' for f in IMAGE_FILES])
+
+
+def export(commit: str, paths: list[str], dest: Path, strip: int, exclude: tuple = ()) -> None:
+    """git archive 那個 commit 的這幾個路徑，解到 dest（去掉前 strip 層）；fih_humanoid_amr 的工作區不動。"""
+    dest.mkdir(parents=True, exist_ok=True)
+    spec = [*paths, *(f':(exclude){x}' for x in exclude)]
+    archive = subprocess.Popen(['git', '--no-optional-locks', '-C', str(REPO), 'archive', '--format=tar', commit, '--', *spec],
+                               stdout=subprocess.PIPE)
+    untar = subprocess.run(['tar', '-x', f'--strip-components={strip}', '-C', str(dest)], stdin=archive.stdout)
+    archive.stdout.close()
+    if archive.wait() or untar.returncode:
+        fail(f'匯出 {paths} 失敗')
+
+
+# ---------- docker ----------
+
+def exists(kind: str, name: str) -> bool:
+    """docker 的 image、container、network 在不在。"""
+    return sh(['docker', kind, 'inspect', name], check=False).returncode == 0
+
+
+def as_me() -> list[str]:
+    return ['-u', f'{os.getuid()}:{os.getgid()}']
+
+
+def load_state() -> dict:
+    if not STATE.exists():
+        fail('還沒有起：先 python3 evals/rmf_sim/sim.py up（或 run s1）')
+    return json.loads(STATE.read_text(encoding='utf-8'))
+
+
+def psql(sql: str, reader: bool = False, check: bool = True) -> subprocess.CompletedProcess:
+    """在資料庫的容器裡用 psql 執行（-At 只印值）。reader 時用唯讀帳號 ai_agent 經 TCP 連，跟 harness 之後的讀法一樣。"""
+    if reader:
+        cmd = ['docker', 'exec', '-e', f'PGPASSWORD={load_state()["ai_password"]}', PG, 'psql', '-h', '127.0.0.1', '-U', 'ai_agent']
+    else:
+        cmd = ['docker', 'exec', PG, 'psql', '-U', 'rmf']
+    return sh([*cmd, '-d', 'rmf', '-v', 'ON_ERROR_STOP=1', '-At', '-c', sql], check=check)
+
+
+# ---------- 網頁（扮演在網頁按的人） ----------
+
+def http(method: str, path: str, body=None, cookie: str = '', timeout: float = 10.0) -> tuple[int, object, str]:
+    """對模擬的網頁送一個請求 → (狀態碼, 內容（JSON 解得開就解）, 回來的 cookie)。"""
+    data = None if body is None else json.dumps(body).encode('utf-8')
+    headers = {**({'Content-Type': 'application/json'} if data else {}), **({'Cookie': cookie} if cookie else {})}
+    request = urllib.request.Request(WEB + path, data=data, method=method, headers=headers)
+    try:
+        with OPENER.open(request, timeout=timeout) as res:
+            raw, status, set_cookie = res.read().decode('utf-8'), res.status, res.headers.get('Set-Cookie', '')
+    except urllib.error.HTTPError as e:
+        raw, status, set_cookie = e.read().decode('utf-8'), e.code, ''
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        payload = raw
+    return status, payload, set_cookie.split(';', 1)[0]
+
+
+def get(path: str) -> dict:
+    status, payload, _ = http('GET', path)
+    if status != 200 or not isinstance(payload, dict):
+        fail(f'GET {path} → HTTP {status} {str(payload)[:200]}')
+    return payload
+
+
+def login(account: str, role: str) -> str:
+    """網頁的簡化登入（POST /api/login，只帶帳號與角色）→ 之後要帶的 Cookie。"""
+    status, payload, cookie = http('POST', '/api/login', {'account': account, 'role': role})
+    if status != 200 or not cookie:
+        fail(f'登入 {account}（{role}）失敗：HTTP {status} {str(payload)[:200]}')
+    return cookie
+
+
+def wait(what: str, check, timeout: float, every: float = 1.0):
+    """每 every 秒問一次 check()，回傳第一個有值的結果；timeout 秒還沒有就停。連不上算還沒有。"""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            got = check()
+        except OSError:
+            got = None
+        if got:
+            return got
+        time.sleep(every)
+    fail(f'等「{what}」超過 {timeout:.0f} 秒')
+
+
+def snapshot(run_dir: Path, tag: str) -> None:
+    """網頁 GET 讀得到的現在的狀態，存成 api/<tag>/<路由>.json（HTTP 狀態碼一起存）。"""
+    out = run_dir / 'api' / tag
+    out.mkdir(parents=True, exist_ok=True)
+    for path in SNAPSHOTS:
+        try:
+            status, payload, _ = http('GET', path)
+        except OSError as e:
+            status, payload = None, str(e)
+        name = path.removeprefix('/api/').replace('/', '_')
+        (out / f'{name}.json').write_text(json.dumps({'status': status, 'body': payload}, ensure_ascii=False, indent=1),
+                                          encoding='utf-8')
+
+
+# ---------- 劇本用的（純邏輯，自我測試測這幾個） ----------
+
+def deploy_map(text: str) -> tuple[str, str]:
+    """rmf_deploy.sh 裡部署用的地圖：(MAP_SCENARIO, MAP_FILENAME)，各取第一個。"""
+    found = {}
+    for key, value in re.findall(r'^(MAP_SCENARIO|MAP_FILENAME)=(\S+)\s*$', text, flags=re.M):
+        found.setdefault(key, value)
+    if set(found) != {'MAP_SCENARIO', 'MAP_FILENAME'}:
+        fail('rmf_deploy.sh 裡找不到 MAP_SCENARIO、MAP_FILENAME（部署腳本改了寫法）')
+    return found['MAP_SCENARIO'], found['MAP_FILENAME']
+
+
+def roster_ids(text: str) -> list[str]:
+    """robots.yaml 的 robot id（照檔案的順序）。"""
+    return re.findall(r'^\s*-\s*id:\s*["\']?([A-Za-z][A-Za-z0-9_.:-]*)', text, flags=re.M)
+
+
+def site_graph(geojson: dict) -> tuple[dict[str, str], dict[str, set[str]]]:
+    """拓譜圖 → (每個點的種類 object_type, 路網)。路網跟模擬車（fleet_sim 用的 sites.load_site）一樣：LineString 的 startid → endid，
+    is_bidirectional 為真的兩個方向都算；端點不在圖上的路段不算。"""
+    kinds, adj = {}, {}
+    for feature in geojson.get('features') or []:
+        if feature['geometry']['type'] == 'Point':
+            kinds[str(feature['properties']['id'])] = feature['properties'].get('object_type') or ''
+    for feature in geojson.get('features') or []:
+        props = feature['properties']
+        if feature['geometry']['type'] == 'LineString' and 'startid' in props:
+            a, b = str(props['startid']), str(props['endid'])
+            if a in kinds and b in kinds:
+                adj.setdefault(a, set()).add(b)
+                if props.get('is_bidirectional'):
+                    adj.setdefault(b, set()).add(a)
+    return kinds, adj
+
+
+def round_trip(adj: dict[str, set[str]]) -> set[str]:
+    """走得到也走得回的最大一群點（強連通）：沒接路的點、單行道走進去出不來的點不在裡面。"""
+    back = {}
+    for a, nbrs in adj.items():
+        for b in nbrs:
+            back.setdefault(b, set()).add(a)
+
+    def reach(graph, start):
+        seen, todo = {start}, [start]
+        while todo:
+            for v in graph.get(todo.pop(), ()):
+                if v not in seen:
+                    seen.add(v)
+                    todo.append(v)
+        return seen
+    return max((reach(adj, n) & reach(back, n) for n in adj), key=len, default=set())
+
+
+def pick(stations: list[str], kinds: dict[str, str], adj: dict[str, set[str]]) -> tuple[str, list[str]]:
+    """出發點與兩站，都在走得到也走得回的那一群（round_trip）裡、照編號排（數字照大小）：兩站先挑工作站（WORKSTATION），
+    出發點挑剩下的、停車位（PARKING、TEMP_PARKING）優先。"""
+    ok = round_trip(adj)
+    ids = [s for s in sorted(dict.fromkeys(stations), key=lambda s: (not s.isdigit(), int(s) if s.isdigit() else 0, s))
+           if s in ok]
+    work = [s for s in ids if kinds.get(s) == 'WORKSTATION']
+    stops = (work if len(work) >= 2 else ids)[:2]
+    rest = sorted((s for s in ids if s not in stops), key=lambda s: kinds.get(s) not in ('PARKING', 'TEMP_PARKING'))
+    if len(stops) < 2 or not rest:
+        fail(f'走得到也走得回的站不到 3 個（{ids}）：S1 要一個出發點、兩站')
+    return rest[0], stops
+
+
+def platform_doc(map_id: str, stops: list[str], robot: str) -> dict:
+    """網頁「直接送」的平台格式（schema 2.0，照 fih_rmf_system 的 docs/design/RESTful_API_req/task_sample_V2.json）：
+    每一站一個步驟；x_candidate_robots 只給模擬的那一台（網頁送的才接受延伸欄位）。"""
+    return {'schema_version': '2.0', 'work_package_id': str(uuid.uuid4()), 'task': 'S1 模擬：兩站', 'target_map': map_id,
+            'priority': 50, 'x_candidate_robots': [robot],
+            'process': [{'station_id': f'sim-{i}', 'subtask': f'第 {i} 站', 'target_node': node, 'on_failure': 'pause',
+                         'steps': [{'step_id': f'sim-{i}-s1', 'function': 'Pick', 'description': '模擬的一步',
+                                    'pipelines': [{'name': 'SimPipeline', 'args': {}}]}]}
+                        for i, node in enumerate(stops, 1)]}
+
+
+def sent(payload) -> bool:
+    """POST /api/work_packages 的回應（{"results": [{work_package_id, accepted, reason}]}，照送的順序）：送的那一個被收下了沒有。"""
+    rows = payload.get('results') if isinstance(payload, dict) else None
+    return bool(rows) and isinstance(rows[0], dict) and rows[0].get('accepted') is True
+
+
+def tuning_value(payload: dict, key: str):
+    """GET /api/tuning 的 sections → groups → params 裡 path 是 key 的值。"""
+    for section in payload.get('sections') or []:
+        for group in section.get('groups') or []:
+            for param in group.get('params') or []:
+                if param.get('path') == key:
+                    return param.get('value')
+    fail(f'系統參數頁沒有 {key}')
+
+
+def robot_ready(robot: str) -> bool:
+    """資源監控看得到這台、在線、閒著（GET /api/resources 的 robots；harness 的 rmf.json 也讀這裡）。"""
+    status, payload, _ = http('GET', '/api/resources')
+    rows = (payload.get('robots') or []) if status == 200 and isinstance(payload, dict) else []
+    return any(r.get('robot_id') == robot and r.get('seen') and r.get('online') and r.get('activity') == 'idle' for r in rows)
+
+
+def package_end(package: str, after: int) -> str:
+    """事件資料庫裡這個工作包結束或暫停的那一筆的代碼（END_CODES；用唯讀帳號讀）；還沒有時是空字串。"""
+    codes = ', '.join(f"'{c}'" for c in END_CODES)
+    sql = (f"SELECT code FROM analytics.events WHERE id > {int(after)} AND code IN ({codes}) "
+           f"AND (fields->>'package' = '{package}' OR line LIKE '%{package}%') ORDER BY id LIMIT 1")
+    return psql(sql, reader=True).stdout.strip()
+
+
+def secret(rel: str) -> bool:
+    """資料區裡的金鑰、憑證（SECRETS 底下的）：不匯出。"""
+    rel = rel.strip('/')
+    return any(rel == s or rel.startswith(s + '/') for s in SECRETS)
+
+
+def copy_appdata(src: Path, dest: Path) -> list[str]:
+    """資料區照原本的路徑複製到 dest，金鑰、憑證與檔案鎖不複製；回傳複製了哪些（相對路徑）。"""
+    copied = []
+    for path in sorted(src.rglob('*')) if src.exists() else []:
+        rel = path.relative_to(src).as_posix()
+        if path.is_file() and not secret(rel) and path.name != '.lock':
+            (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, dest / rel)
+            copied.append(rel)
+    return copied
+
+
+# ---------- 指令 ----------
+
+def cmd_image(_args) -> None:
+    name = image_name()
+    if exists('image', name):
+        say(f'映像 {name} 已經有了')
+    else:
+        key = name.split(':', 1)[1]
+        ctx = ROOT / 'image' / key
+        shutil.rmtree(ctx, ignore_errors=True)
+        export(key, [f'{IMAGE_DIR}/{f}' for f in IMAGE_FILES], ctx, strip=2)
+        log = ROOT / 'image' / f'{key}.log'
+        say(f'建映像 {name}（照 {IMAGE_DIR}/Dockerfile；log：{log}）')
+        with open(log, 'w', encoding='utf-8') as out:
+            code = subprocess.run(['docker', 'build', '-t', name, str(ctx)], stdout=out, stderr=subprocess.STDOUT).returncode
+        if code:
+            fail(f'建映像失敗，看 {log} 的最後幾行')
+    if not exists('image', PG_IMAGE):
+        say(f'下載 {PG_IMAGE}')
+        sh(['docker', 'pull', PG_IMAGE])
+    say(f'[PASS] 映像：{name}、{PG_IMAGE}')
+
+
+def cmd_build(args) -> None:
+    key, name = src_key(), image_name()
+    if not exists('image', name):
+        fail(f'還沒有映像 {name}：先 python3 evals/rmf_sim/sim.py image')
+    src, out = ROOT / 'src' / key, ROOT / 'build' / key
+    if not (src / '.exported').exists():
+        shutil.rmtree(src, ignore_errors=True)
+        export(key, [f'{SRC}/{p}' for p in PACKAGES + (DEPLOY,)], src, strip=1, exclude=(f'{SRC}/fih_rmf_system/docs',))
+        export(key, [f'{SRC}/{FLEET}'], src, strip=1)
+        (src / '.exported').write_text(key + '\n', encoding='utf-8')
+    if (out / 'install' / 'setup.bash').exists() and not args.force:
+        say(f'[PASS] 已經建置過：{out}（要重建加 --force）')
+        return
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    script = ('source /opt/ros/jazzy/setup.bash && colcon --log-base {b}/log build --base-paths {paths} --packages-select {pkgs} '
+              '--build-base {b}/build --install-base {b}/install > {b}/build.log 2>&1').format(
+                  b=BUILD, paths=' '.join(f'{WS}/src/{p}' for p in PACKAGES), pkgs=' '.join(PACKAGES))
+    say(f'建置 {"、".join(PACKAGES)}（{key}）→ {out}')
+    code = subprocess.run(['docker', 'run', '--rm', '--network', 'none', *as_me(), '-e', 'HOME=/tmp',
+                           '-v', f'{src}:{WS}:ro', '-v', f'{out}:{BUILD}', '--entrypoint', 'bash', name, '-c', script]).returncode
+    if code:
+        fail(f'建置失敗，看 {out}/build.log')
+    say(f'[PASS] 建置好了：{out}')
+
+
+def cmd_up(_args) -> dict:
+    if exists('container', SIM) or exists('container', PG):
+        fail(f'已經有一套在跑（{SIM}、{PG}）：先 python3 evals/rmf_sim/sim.py down')
+    key, name = src_key(), image_name()
+    src, out = ROOT / 'src' / key, ROOT / 'build' / key
+    if not (out / 'install' / 'setup.bash').exists() or not exists('image', PG_IMAGE):
+        fail('還沒準備好：先 python3 evals/rmf_sim/sim.py image，再 build')
+    run_dir = ROOT / 'runs' / datetime.now().strftime('%Y%m%d_%H%M%S')
+    for sub in ('home', 'logs', 'api'):
+        (run_dir / sub).mkdir(parents=True)
+    state = {'run_dir': str(run_dir), 'image': name, 'src': key, 'started': now(),
+             'pg_password': secrets.token_hex(16), 'ai_password': secrets.token_hex(16)}
+    private(STATE, json.dumps(state, ensure_ascii=False, indent=1))
+    if not exists('network', NETWORK):
+        sh(['docker', 'network', 'create', NETWORK])
+    pg_env = private(ROOT / 'pg.env', f'POSTGRES_PASSWORD={state["pg_password"]}\n')
+    sh(['docker', 'run', '-d', '--name', PG, '--network', NETWORK, '-p', f'127.0.0.1:{PG_PORT}:5432', '-e', 'TZ=Asia/Taipei',
+        '-e', 'POSTGRES_DB=rmf', '-e', 'POSTGRES_USER=rmf', '--env-file', str(pg_env), PG_IMAGE])
+    wait('PostgreSQL', lambda: sh(['docker', 'exec', PG, 'pg_isready', '-h', '127.0.0.1', '-U', 'rmf', '-d', 'rmf'],
+                                  check=False).returncode == 0, 60)
+    env = {'HOME': HOME, 'TZ': 'Asia/Taipei', 'ROS_DOMAIN_ID': DOMAIN, 'RMW_IMPLEMENTATION': 'rmw_cyclonedds_cpp',
+           'PYTHONDONTWRITEBYTECODE': '1', 'PGHOST': PG, 'PGPORT': '5432', 'PGDATABASE': 'rmf', 'PGUSER': 'rmf',
+           'PGPASSWORD': state['pg_password'], 'RMF_ENABLE_EVENT_RECORDER': 'true', 'RMF_MIGRATE_WITHOUT_BACKUP': 'true'}
+    sim_env = private(ROOT / 'sim.env', ''.join(f'{k}={v}\n' for k, v in env.items()))
+    script = f'source /opt/ros/jazzy/setup.bash && source {BUILD}/install/setup.bash && exec bash {WS}/src/{DEPLOY}/scripts/rmf_deploy.sh'
+    sh(['docker', 'run', '-d', '--name', SIM, '--network', NETWORK, '-p', f'127.0.0.1:{WEB_PORT}:8020', *as_me(),
+        '--env-file', str(sim_env), '-v', f'{src}:{WS}:ro', '-v', f'{out}:{BUILD}:ro', '-v', f'{run_dir / "home"}:{HOME}',
+        '-v', f'{run_dir / "logs"}:{LOGS}', '--entrypoint', 'bash', name, '-c', script])
+    say(f'帶起調度系統（ROS_DOMAIN_ID {DOMAIN}；資料庫的 migration、event_recorder、RMF 的各部分，約 1～2 分鐘）')
+    wait('網頁回應', lambda: http('GET', '/')[0] == 200, 240, every=2)
+    wait('唯讀的群組 rmf_reader', lambda: psql("SELECT 1 FROM pg_roles WHERE rolname = 'rmf_reader'", check=False).stdout.strip(), 60)
+    for sql in ('CREATE ROLE ai_agent LOGIN IN ROLE rmf_reader',            # fih_rmf_system 的 docs/design/postgresql/guide.md 第 4 節
+                f"ALTER ROLE ai_agent PASSWORD '{state['ai_password']}'",   # 那裡用 \password 互動設定
+                'ALTER ROLE ai_agent SET default_transaction_read_only = on',
+                "ALTER ROLE ai_agent SET statement_timeout = '30s'",
+                'ALTER ROLE ai_agent CONNECTION LIMIT 5'):
+        psql(sql)
+    say(f'[PASS] 起好了：網頁 {WEB}、資料庫 127.0.0.1:{PG_PORT}（唯讀帳號 ai_agent，密碼在 {STATE}）；紀錄在 {run_dir}')
+    return state
+
+
+def s1(state: dict) -> dict:
+    """劇本 S1：一台車、一個兩站的工作包、正常做完；最後在網頁改一個參數。回傳劇本做了什麼、什麼時候（之後寫答案用）。"""
+    run_dir, src = Path(state['run_dir']), ROOT / 'src' / state['src']
+    scenario, map_file = deploy_map((src / 'src' / DEPLOY / 'scripts' / 'rmf_deploy.sh').read_text(encoding='utf-8'))
+    robot = roster_ids((src / 'src' / 'fih_rmf_maps' / 'maps' / scenario / 'robots.yaml').read_text(encoding='utf-8'))[0]
+    map_id = get('/api/map_info').get('map_id')
+    if not map_id:
+        fail('GET /api/map_info 沒有 map_id：平台格式的 target_map 要它')
+    kinds, adj = site_graph(json.loads((src / 'src' / 'fih_rmf_maps' / 'maps' / scenario / map_file).read_text(encoding='utf-8')))
+    start, stops = pick([str(s.get('id')) for s in get('/api/stations').get('stations') or []], kinds, adj)
+    steps = []
+
+    def note(what: str, **detail) -> None:
+        steps.append({'at': now(), 'what': what, **detail})
+        say(f'  {what} {json.dumps(detail, ensure_ascii=False) if detail else ""}')
+
+    admin = login('admin01', 'admin')
+    status, payload, _ = http('POST', '/api/roster/from_robots_yaml', cookie=admin)
+    note('名冊從 robots.yaml 帶入（admin01）', status=status)
+    if status != 200:
+        fail(f'名冊帶入失敗：HTTP {status} {str(payload)[:200]}')
+    fleet = (f'source /opt/ros/jazzy/setup.bash && source {BUILD}/install/setup.bash && exec python3 {WS}/src/{FLEET}/load/fleet_sim.py '
+             f'--map {WS}/src/fih_rmf_maps/maps/{scenario}/{map_file} --robots {robot}:{start} --stats {LOGS}/fleet_stats.json '
+             f'> {LOGS}/fleet.log 2>&1')
+    sh(['docker', 'exec', '-d', *as_me(), SIM, 'bash', '-c', fleet])
+    note('模擬車開始回報', robot=robot, start=start)
+    wait(f'{robot} 在線、閒著', lambda: robot_ready(robot), 90)
+    snapshot(run_dir, 'before')
+    first = int(psql('SELECT coalesce(max(id), 0) FROM analytics.events', reader=True).stdout.strip() or 0) + 1
+    operator = login('operator01', 'operator')
+    doc = platform_doc(map_id, stops, robot)
+    status, payload, _ = http('POST', '/api/work_packages', doc, cookie=operator)
+    note('送出工作包（operator01）', package=doc['work_package_id'], stops=stops, status=status)
+    if status != 200 or not sent(payload):
+        fail(f'工作包沒被收下：HTTP {status} {str(payload)[:300]}')
+    end = wait('工作包結束', lambda: package_end(doc['work_package_id'], first - 1), 900, every=2)
+    note('工作包結束', code=end)
+    snapshot(run_dir, 'done')
+    engineer = login('engineer01', 'engineer')
+    old = tuning_value(get('/api/tuning'), TUNING_KEY)
+    status, payload, _ = http('PUT', '/api/tuning', {'values': {TUNING_KEY: old + 1000}}, cookie=engineer)
+    note('改參數（engineer01）', key=TUNING_KEY, old=old, new=old + 1000, status=status)
+    if status != 200:
+        fail(f'改參數失敗：HTTP {status} {str(payload)[:200]}')
+    time.sleep(6)            # 各部分最慢約 5 秒讀到新值；event_recorder 一批最多等 1 秒
+    snapshot(run_dir, 'after')
+    return {'scenario': 's1', 'robot': robot, 'start': start, 'stops': stops, 'map': f'{scenario}/{map_file}', 'map_id': map_id,
+            'package': doc['work_package_id'], 'document': doc, 'first_event_id': first, 'end': end, 'steps': steps}
+
+
+def record(state: dict, result: dict, error: str) -> dict:
+    """錄下來：全部的事件（唯讀帳號讀 analytics.events）、部署腳本的輸出、資料區（金鑰除外），寫 meta.json。"""
+    run_dir = Path(state['run_dir'])
+    rows = psql('SELECT row_to_json(e) FROM (SELECT * FROM analytics.events ORDER BY id) e', reader=True, check=False)
+    (run_dir / 'events.jsonl').write_text(rows.stdout, encoding='utf-8')
+    probe = psql('CREATE TABLE analytics.cah_probe (i int)', reader=True, check=False)
+    logs = sh(['docker', 'logs', SIM], check=False)
+    (run_dir / 'logs' / 'deploy.log').write_text(logs.stdout + logs.stderr, encoding='utf-8')
+    codes = Counter(json.loads(line)['code'] for line in rows.stdout.splitlines() if line.strip())
+    meta = {'error': error, 'repo_head': git('rev-parse', '--short=9', 'HEAD'), 'src': state['src'], 'image': state['image'],
+            'domain': DOMAIN, 'web': WEB, 'pg': f'127.0.0.1:{PG_PORT}', 'started': state['started'], 'recorded': now(),
+            'events': sum(codes.values()), 'codes': dict(codes.most_common()),
+            'ai_agent_read_only': probe.returncode != 0 and 'read-only' in probe.stderr,
+            'appdata': copy_appdata(run_dir / 'home' / '.fih_rmf', run_dir / 'appdata'), **result}
+    (run_dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
+    return meta
+
+
+def cmd_run(args) -> None:
+    state = cmd_up(args)
+    result, error = {}, ''
+    try:
+        result = s1(state)
+    except SystemExit as e:          # 劇本中途失敗：錄到的照樣留下來，方便查
+        error = str(e)
+    meta = record(state, result, error)
+    if not args.keep:
+        cmd_down(args)
+    if error:
+        fail(f'{error.removeprefix("[ERROR] ")}（錄到的在 {state["run_dir"]}）')
+    say(f'[PASS] S1 錄好了：{state["run_dir"]}；事件 {meta["events"]} 筆，工作包 {meta["end"]}，'
+        f'唯讀帳號擋得住寫入：{meta["ai_agent_read_only"]}；資料區 {len(meta["appdata"])} 個檔')
+
+
+def cmd_down(_args) -> None:
+    for name in (SIM, PG):
+        if exists('container', name):
+            sh(['docker', 'rm', '-f', '-v', name])
+    if exists('network', NETWORK):
+        sh(['docker', 'network', 'rm', NETWORK])
+    for path in (STATE, ROOT / 'pg.env', ROOT / 'sim.env'):
+        path.unlink(missing_ok=True)
+    say(f'[PASS] 關掉了：{SIM}、{PG} 與網路 {NETWORK} 都刪了（紀錄留在 {ROOT / "runs"}）')
+
+
+def cmd_status(_args) -> None:
+    name = image_name()
+    say(f'fih_humanoid_amr：{REPO}（原始碼 {src_key()}，HEAD {git("rev-parse", "--short=9", "HEAD")}）')
+    say(f'映像 {name}：{"有" if exists("image", name) else "沒有"}；{PG_IMAGE}：{"有" if exists("image", PG_IMAGE) else "沒有"}；'
+        f'建置：{"有" if (ROOT / "build" / src_key() / "install" / "setup.bash").exists() else "沒有"}')
+    for container in (PG, SIM):
+        running = sh(['docker', 'inspect', '-f', '{{.State.Status}}', container], check=False).stdout.strip()
+        say(f'{container}：{running or "沒有"}')
+    if STATE.exists():
+        say(f'起著的這一套：網頁 {WEB}、資料庫 127.0.0.1:{PG_PORT}；紀錄 {load_state()["run_dir"]}')
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
+    sub = parser.add_subparsers(dest='cmd', required=True)
+    sub.add_parser('image', help='建映像、下載 postgres:17').set_defaults(func=cmd_image)
+    build = sub.add_parser('build', help='匯出原始碼、建置')
+    build.add_argument('--force', action='store_true', help='已經建置過也重建')
+    build.set_defaults(func=cmd_build)
+    sub.add_parser('up', help='只起一套，不跑劇本').set_defaults(func=cmd_up)
+    run = sub.add_parser('run', help='起一套、跑劇本、錄下來')
+    run.add_argument('scenario', choices=['s1'])
+    run.add_argument('--keep', action='store_true', help='跑完不關（開發時接著讀它）')
+    run.set_defaults(func=cmd_run)
+    sub.add_parser('down', help='關掉、刪掉容器與網路').set_defaults(func=cmd_down)
+    sub.add_parser('status', help='現在的狀態').set_defaults(func=cmd_status)
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == '__main__':
+    main()

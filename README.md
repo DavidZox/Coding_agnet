@@ -1,7 +1,9 @@
-# Agent Harness（本地模型；目前重點：找檔案、文件與程式分析）
+# Agent Harness（本地模型；目前重點：調度系統的資訊統整）
 
 以本地 Ollama 模型（預設 `gemma4:e4b`）為核心的 agent harness，有 CLI 與 Web 兩種介面；決策模型只用本地模型（離線的工廠環境）。
 
+- **目前的重點**（2026-12-17 起）：調度系統的資訊統整——使用者問的、或調度系統推來的狀況，照調度系統自己的文件把散在各處的紀錄整合成人一眼看得懂的幾件事（不是找根因）。
+  規劃與現在的狀態在〈[調度系統資訊統整規劃書](docs/調度系統資訊統整規劃書.md)〉；接手開發（新的 session）先讀〈[接續開發說明](docs/接續開發說明.md)〉。
 - **框架**（2026-11-23 起；討論與決定在〈[框架討論紀錄](docs/框架討論紀錄.md)〉）：主 session 把要用技能的事「交辦」給**領域 session**
   （`agent_core/domain_session.py`）——它先選領域（`skills_system/DOMAIN.md`，可以多個），再從那些領域的技能清單一次用一個技能：
   有骨架的技能（`agent_core/composite.py`；`skills_system/repo_analysis/` 的 `py_usage`、`count_in_scope`、`find_lines`、`doc_lookup`、
@@ -15,7 +17,7 @@
   （確認關卡）、**多段處理長內容**（太長的工具輸出由程式切段、每段一個 worker 提煉、每條事實附行號由程式核對）、**存檔與回顧**（每次的
   原文存成 `#編號`，之後用 `result_recall` 等回到原文）。要用領域的技能的事交辦給領域 session；主對話自己留著的工具（共用的工具、change_dir、file_ops、csv_query、host_runcmd）照舊一次一個動作。
 - **凍結的工具**（照現在的樣子保留、能用，不再開發；〈[架構說明 §14](doc/架構說明.md#14-凍結的工具2026-11-17-起不再開發)〉）：
-  ROS 2／MCAP 的數據解析（`analysis_run`：程式整理的事實報告）、機器人維運（Docker 容器、容器內的 ROS 2、fih_rmf_system 的調度系統）、
+  ROS 2／MCAP 的數據解析（`analysis_run`：程式整理的事實報告）、機器人維運（Docker 容器、容器內的 ROS 2；fih_rmf_system 的調度系統 2026-12-17 起解凍、先只讀，見上面的規劃書）、
   視覺（Web 附圖、`image_inspect`、框選小工具）與語音轉文字。登記成領域，交辦給領域 session 用。
 
 核心想法是**模型不寫程式、只挑技能**：可用的能力是一份技能索引，加上按需載入的規格與既有腳本；會改變實體狀態的動作（派工單、

@@ -41,6 +41,7 @@ OFFLINE = [("skills", "技能自我測試", ["evals/skills/selftest.py"]),
                                "程式算的彙整、狀態與上限、確認關卡、提煉、依報告回答的核對與完整性）", ["evals/domain/selftest.py"]),
            ("incidents_selftest", "第 28 步的模擬事件資料的自我測試（照調度系統的設計：格式、逾時、證據）", ["evals/incidents/selftest.py"]),
            ("rehearsal_selftest", "旁觀模式的演練的自我測試（重播的推的內容跟評測的逐字相同、例行警告不推、值班的人的判定與總表）", ["evals/rehearsal/selftest.py"]),
+           ("rmf_sim_selftest", "模擬調度系統的自我測試（劇本用的純邏輯：地圖與名冊、挑站、工作包、等車、資料區不匯出金鑰）", ["evals/rmf_sim/selftest.py"]),
            ("integrity", "評測的完整性（模型會讀的文字沒有評測世界的名稱）", ["evals/integrity/selftest.py"])]
 TEST_CONTAINER = "cah_analysis_test"
 LIVE_DATA = ["/workspace/experiment_logs/gen/s1/gen_s1_005", "/workspace/experiment_logs/exp_5090_overheat"]

@@ -1,0 +1,48 @@
+# 模擬的調度系統（`evals/rmf_sim/`）
+
+在這台用調度系統自己的模擬車跑一套調度系統，錄下**真實的**事件與資料區，給資訊統整的開發與量測用
+（[規劃書 12.7](../../docs/調度系統資訊統整規劃書.md)）。演練（`evals/rehearsal/`）的資料是我們照設計產生的；這裡的是調度系統自己記的。
+
+## 不碰的東西
+
+- **調度系統一個檔都不改**：原始碼用 `git archive` 從 `~/fih_humanoid_amr` 匯出一份（只讀 git，不 checkout、不 pull），唯讀掛進容器。
+- 映像照它的 `amr_base/rmf_env_deployment/Dockerfile` 另建，叫 `cah_rmf_sim:<Dockerfile 最後改的 commit>`，不蓋掉 `fih_rmf_system:latest`。
+- 主機上別人的東西：自己的 docker 網路 `cah-rmf-sim`（不用主機的網路）、**ROS_DOMAIN_ID 66**（98、11 測試人員常用；77、78 是調度系統自己的測試用的）、
+  port 只開在 127.0.0.1 的 18020（網頁）與 15432（資料庫）。容器 `cah_rmf_pg`、`cah_rmf_sim` 用完就關（`run` 跑完自己關）。
+- 建置、資料區、紀錄都在 `~/cah_eval/rmf_sim/`（不進版控）；容器用自己的 uid 執行，檔案不用 sudo 就能刪。
+- 資料區裡的金鑰、憑證（`credentials/`、`dispatch_api/keys/`、`dispatch_api/clients.yaml`）不匯出。
+
+## 怎麼跑
+
+```bash
+PY=~/aiagent_venv_env/.venv/bin/python
+$PY evals/rmf_sim/sim.py image      # 建映像、下載 postgres:17（第一次約 10 分鐘；有了就略過）
+$PY evals/rmf_sim/sim.py build      # 匯出原始碼、建置 fih_rmf_msgs、fih_rmf_maps、fih_rmf_system（原始碼沒變就略過；--force 重建）
+$PY evals/rmf_sim/sim.py run s1     # 起一套、跑劇本 S1、錄下來，跑完關掉（--keep 留著）
+$PY evals/rmf_sim/sim.py up         # 只起一套（開發時讀它用）；down 關掉；status 看現在的狀態
+$PY evals/rmf_sim/selftest.py       # 自我測試（不用 docker，幾秒；phase_check 的 rmf_sim_selftest）
+```
+
+帶起的方式照部署：`deploy_manager/scripts/rmf_deploy.sh`（資料庫的 migration、event_recorder、RMF 的各部分），開事件紀錄
+（`RMF_ENABLE_EVENT_RECORDER=true`）；資料庫是一次性的 PostgreSQL 17。唯讀帳號 `ai_agent` 照 fih_rmf_system 的
+`docs/design/postgresql/guide.md` 第 4 節建（rmf_reader 群組、預設唯讀、30 秒逾時、最多 5 個連線），harness 之後也用這種帳號讀。
+車用 fih_rmf_system 自己的 `docs/hw_spec_analysis/scripts/load/fleet_sim.py`。
+
+## 劇本
+
+| 劇本 | 做什麼 | 狀態 |
+|---|---|---|
+| S1 照預期走 | 名冊從 robots.yaml 帶入（admin01）→ 一台模擬車在線 → 送一個兩站的工作包（operator01，平台格式 schema 2.0，網頁「直接送」的路）→ 等它結束 → 在系統參數頁改一個參數（engineer01） | 跑過（2026-12-17：事件 208 筆，約 1.5 分鐘做完；規劃書 12.7〈現在的狀態〉） |
+| S2 出事 | 車在半路報失敗（fleet_sim 的 `SimRobot.fail()`）、工作包暫停 | 還沒寫 |
+
+劇本扮演在網頁按的人，只對這一套模擬；站與車從這一套自己讀（部署腳本的地圖、robots.yaml、`/api/stations`、`/api/map_info`），不寫死。
+
+## 錄下來的（`~/cah_eval/rmf_sim/runs/<時間>/`）
+
+| 檔案 | 內容 |
+|---|---|
+| `meta.json` | 劇本做了什麼、什麼時候（`steps`）、送的工作包、結束的代碼、事件的筆數與每種代碼幾筆、唯讀帳號擋不擋得住寫入、原始碼與映像的版本、錄到的資料區檔案 |
+| `events.jsonl` | 事件資料庫的全部事件（唯讀帳號讀 `analytics.events`，一行一筆） |
+| `api/before/`、`api/done/`、`api/after/` | 送工作包前、結束後、改參數後，網頁 GET 讀得到的狀態（資源、中斷、排程、車、站、地圖、系統參數、自動調度、名冊、工作包） |
+| `appdata/` | 資料區（`/root/.fih_rmf`）照原本的路徑，金鑰、憑證除外：`settings/overrides.yaml`（誰改的、什麼時候）、`startup/<次>/`、`fleet_roster.json`… |
+| `logs/deploy.log`、`logs/fleet.log` | 部署腳本與模擬車的輸出（一般的 log 不進事件資料庫，要看就看這裡） |

@@ -1,6 +1,6 @@
 # 評測（evals）
 
-評測依對象分成十二組，外加每個階段結束時跑的總執行器（`phase_check.py`，見最後一節）。**不用模型**的自我測試（假的 `ollama.chat` 照劇本回答，或直接執行腳本，幾秒到一分多鐘）改程式之後先跑；**真模型／實機**的評測要 Ollama、容器或沙盒。
+評測依對象分成十三組，外加每個階段結束時跑的總執行器（`phase_check.py`，見最後一節）。**不用模型**的自我測試（假的 `ollama.chat` 照劇本回答，或直接執行腳本，幾秒到一分多鐘）改程式之後先跑；**真模型／實機**的評測要 Ollama、容器或沙盒。
 每一次都在臨時目錄複製一份專案來跑，不碰正式的 `logs/` 與 `prompts/Memory.md`（數據分析回歸例外：job 照常寫進正式的 `logs/analysis_jobs/`，評分從那裡讀）；結果寫到 `evals/results/`（已在 `.gitignore`）。
 
 | 組 | 不用模型 | 真模型／實機 | 測什麼 |
@@ -15,16 +15,17 @@
 | `repo/` 真實專案 | `selftest.py`（核對、每一題答得出來、答案跟快照一致、碰不到真的容器與主機的家目錄、分層、分級的題目） | `run.py`（題目在 `questions.py`，答案 `answers.json` 由程式從固定版本的快照算；借用 `ops/worker.py` 跑一題；分級的題目在 `ladder.py`）；`layers.py`（沒過的分到第一個出錯的層或站、推是哪一種錯；每個模型的邊界表） | 在真實專案（amr_base_sw、amr_base_hw、fih_rmf_system）裡找檔案與計數、讀長文件、Python 的定義與呼叫、C++、跨檔案的調查；最後的回覆由程式核對 |
 | `edg/` 低階執行器（有骨架的技能的圖由它執行） | `selftest.py`（寫好的圖、假的修正模型） | `run.py`（題目在 `cases.py`：一個工具節點故意錯一個參數，工作目錄是真實專案評測的快照） | 照決策圖執行、照收據守門、從收據帶入參數、重排；第 1 級修正：修得好的有沒有修好（收據的欄位與範圍由程式核對）、修不好的有沒有往上交 |
 | `domain/` 交辦與領域 session | `selftest.py`（假的主模型與領域 session 的模型、真的有骨架的技能、低階與工具，直接驅動 Web 的回合） | —（真模型看 `repo/run.py`） | 交辦與原話、領域 session 的每一輪與上限、參數表單與合約、有骨架的技能（回退、彙整）、確認關卡、依報告回答的核對與完整性 |
+| `rmf_sim/` 模擬的調度系統（規劃書 12.7） | `selftest.py`（劇本用的純邏輯：讀部署腳本的地圖與 robots.yaml、挑站、平台格式的工作包、等車與等工作包結束、資料區不匯出金鑰） | `sim.py`（`image`、`build`、`run s1`：照部署的方式帶起一套、用它自己的模擬車跑劇本，錄下事件資料庫、網頁讀得到的狀態與資料區；ROS_DOMAIN_ID 66，見 [`rmf_sim/README.md`](rmf_sim/README.md)） | 開發與量測用的真實資料（調度系統自己記的，不是我們產生的） |
 | `incidents/` 出事時找原因的模擬資料（第 28 步） | `selftest.py`（值的寫法、toolkit 讀得了、時間照設計的逾時、證據在紀錄裡、產生兩次一樣、量測的計分、觸發與推的內容：事件的意思、對象的紀錄） | `run.py`（沿用 `repo/run.py` 的跑法與計分，工作目錄是那一件的資料夾） | 照調度系統 fih_rmf_system（2fc5e44e）的設計產生 8 件出事前後的紀錄（rosout.log、資料庫的匯出 events.csv、/api/resources 的快照、機器人那一側的 log）；資料在專案外、答案另外放 |
 
 改程式之後先跑不用模型的自我測試：
 
 ```bash
 PY=~/aiagent_venv_env/.venv/bin/python     # 有 ollama 套件的 Python
-$PY evals/phase_check.py                   # 下面這幾組一次跑完、跟基準比（約 2 分鐘，見最後一節）
+$PY evals/phase_check.py                   # 下面這幾組一次跑完、跟基準比（約 3 分鐘，見最後一節）
 $PY evals/chat/selftest.py && $PY evals/chat/extract_selftest.py && $PY evals/analysis/selftest.py && $PY evals/ops/selftest.py \
   && $PY evals/repo/selftest.py && $PY evals/edg/selftest.py && $PY evals/domain/selftest.py \
-  && $PY evals/integrity/selftest.py && $PY evals/incidents/selftest.py
+  && $PY evals/integrity/selftest.py && $PY evals/incidents/selftest.py && $PY evals/rmf_sim/selftest.py
 $PY evals/skills/selftest.py               # 技能腳本（需要容器的情境沒有沙盒就略過）；只跑某幾組：selftest.py fs containers api data
 ```
 
@@ -409,7 +410,7 @@ events.csv 跟事件行一一對上、resources.json 的形狀、時間照設計
 ## 持續驗證：每個階段結束時（`phase_check.py`）
 
 ```bash
-python3 evals/phase_check.py                  # 離線（約 2 分鐘）：九組自我測試與評測的完整性（凍結的工具的自我測試也跑）
+python3 evals/phase_check.py                  # 離線（約 3 分鐘）：十一組自我測試與評測的完整性（凍結的工具的自我測試也跑）
 python3 evals/phase_check.py --model          # 再加上 harness 的真模型評測（約 100 分鐘）：提煉（26b、e4b）、主對話（e4b 11 個情境 ×3）、
                                               #   低階執行器的第 1 級修正（26b、e4b，11 題 ×3）、
                                               #   真實專案（交辦與領域 session；26b、e4b，30 題 ×3）、
@@ -423,7 +424,7 @@ python3 evals/phase_check.py --compare <結果目錄…>          # 不跑，只
 python3 evals/phase_check.py --save-baseline <結果目錄…> --label "第 N 階段（<commit>）" [--only <項目>]   # 階段 commit 之後更新基準
 ```
 
-- `--only` 的名稱：離線 `skills`、`chat_selftest`、`extract_selftest`、`ops_selftest`、`analysis_selftest`、`repo_selftest`、`edg_selftest`、`domain_selftest`、`incidents_selftest`、`rehearsal_selftest`、`integrity`；
+- `--only` 的名稱：離線 `skills`、`chat_selftest`、`extract_selftest`、`ops_selftest`、`analysis_selftest`、`repo_selftest`、`edg_selftest`、`domain_selftest`、`incidents_selftest`、`rehearsal_selftest`、`rmf_sim_selftest`、`integrity`；
   `--tools` 的 `skills_sandbox`、`containers_sandbox`、`data_live`、`tools_live`、`analysis_regression`；`--model` 的 `extract`、`chat`、`edg`、`mid`、`repo`、`ops`
   （維運的檔案與調查），加 `--tools` 時另有 `ops_tools`（維運的其他情境）。
   `--save-baseline` 的 `--only` 用 summary.md 第一欄括號裡的名稱，有冒號的取冒號前面（`analysis`、`tools_live`、`extract`、`edg`、`mid`），見 [`baselines/README.md`](baselines/README.md)。
