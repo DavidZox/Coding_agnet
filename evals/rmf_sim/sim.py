@@ -17,6 +17,7 @@ fleet_sim.py（docs/hw_spec_analysis/scripts/load/）。劇本扮演在網頁按
   python3 evals/rmf_sim/sim.py up         只起一套（開發時讀它用），不跑劇本
   python3 evals/rmf_sim/sim.py down       關掉、刪掉容器與網路（紀錄留著）
   python3 evals/rmf_sim/sim.py status     現在的狀態
+  python3 evals/rmf_sim/sim.py check [紀錄]  錄到的事件照事件字典重新核對（預設最新的一次；字典換版之後用），寫進那一次的 meta.json
 環境變數：CAH_RMF_REPO（fih_humanoid_amr 的位置，預設 ~/fih_humanoid_amr）、CAH_RMF_SIM（放資料的地方，預設 ~/cah_eval/rmf_sim）。
 """
 from __future__ import annotations
@@ -56,6 +57,7 @@ END_CODES = ('ORC_PACKAGE_DONE', 'ORC_PACKAGE_ABORTED', 'ORC_PACKAGE_CANCELLED',
 TUNING_KEY = 'scheduler.l2_window_ms'                           # S1 最後改的參數（資料區的 overrides.yaml 記誰改的）
 STATE = ROOT / 'state.json'                                     # 起著的這一套：紀錄的位置、資料庫的密碼（權限 600，down 時刪）
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # 只連本機，不走代理
+DICTIONARY = Path(__file__).resolve().parents[2] / 'skills_system' / 'maps' / 'rmf_dispatch_dictionary.json'   # 調度系統的事件字典
 
 
 def say(text: str) -> None:
@@ -474,6 +476,29 @@ def s1(state: dict) -> dict:
             'package': doc['work_package_id'], 'document': doc, 'first_event_id': first, 'end': end, 'steps': steps}
 
 
+def dictionary_events() -> dict:
+    """事件字典的 events（代碼 → 欄位、使用中…；docs/調度系統文件/make_dictionary.py 從調度系統的參考表產生）。"""
+    return json.loads(DICTIONARY.read_text(encoding='utf-8'))['events']
+
+
+def against_dictionary(rows: list[dict], events: dict) -> dict:
+    """錄到的事件（analytics.events 的每一列：code、fields）照事件字典核對 → {checked 幾筆、unknown 字典沒有的代碼：筆數、
+    retired 已移除的代碼：筆數、fields 代碼 → 那一種事件沒有的欄位}（框架討論紀錄第 5 節〈st2a〉規則 4）。"""
+    unknown, retired, fields = Counter(), Counter(), {}
+    for r in rows:
+        code = r.get('code') or '（沒有代碼）'
+        entry = events.get(code)
+        if entry is None:
+            unknown[code] += 1
+            continue
+        if not entry['in_use']:
+            retired[code] += 1
+        extra = set(r.get('fields') or {}) - set(entry['fields'])
+        if extra:
+            fields[code] = sorted(extra | set(fields.get(code, [])))
+    return {'checked': len(rows), 'unknown': dict(unknown), 'retired': dict(retired), 'fields': fields}
+
+
 def record(state: dict, result: dict, error: str) -> dict:
     """錄下來：全部的事件（唯讀帳號讀 analytics.events）、部署腳本的輸出、資料區（金鑰除外），寫 meta.json。"""
     run_dir = Path(state['run_dir'])
@@ -482,10 +507,11 @@ def record(state: dict, result: dict, error: str) -> dict:
     probe = psql('CREATE TABLE analytics.cah_probe (i int)', reader=True, check=False)
     logs = sh(['docker', 'logs', SIM], check=False)
     (run_dir / 'logs' / 'deploy.log').write_text(logs.stdout + logs.stderr, encoding='utf-8')
-    codes = Counter(json.loads(line)['code'] for line in rows.stdout.splitlines() if line.strip())
+    events = [json.loads(line) for line in rows.stdout.splitlines() if line.strip()]
+    codes = Counter(e['code'] for e in events)
     meta = {'error': error, 'repo_head': git('rev-parse', '--short=9', 'HEAD'), 'src': state['src'], 'image': state['image'],
             'domain': DOMAIN, 'web': WEB, 'pg': f'127.0.0.1:{PG_PORT}', 'started': state['started'], 'recorded': now(),
-            'events': sum(codes.values()), 'codes': dict(codes.most_common()),
+            'events': sum(codes.values()), 'codes': dict(codes.most_common()), 'dictionary': against_dictionary(events, dictionary_events()),
             'ai_agent_read_only': probe.returncode != 0 and 'read-only' in probe.stderr,
             'appdata': copy_appdata(run_dir / 'home' / '.fih_rmf', run_dir / 'appdata'), **result}
     (run_dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
@@ -531,6 +557,18 @@ def cmd_status(_args) -> None:
         say(f'起著的這一套：網頁 {WEB}、資料庫 127.0.0.1:{PG_PORT}；紀錄 {load_state()["run_dir"]}')
 
 
+def cmd_check(args) -> None:
+    run_dir = Path(args.run) if args.run else max(p for p in (ROOT / 'runs').iterdir() if p.is_dir())
+    rows = [json.loads(line) for line in (run_dir / 'events.jsonl').read_text(encoding='utf-8').splitlines() if line.strip()]
+    meta = json.loads((run_dir / 'meta.json').read_text(encoding='utf-8'))
+    meta['dictionary'] = got = against_dictionary(rows, dictionary_events())
+    (run_dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
+    if got['unknown'] or got['retired'] or got['fields']:
+        fail(f'{run_dir}：{got["checked"]} 筆裡有對不上事件字典的（寫進 meta.json 的 dictionary）：字典沒有的 {got["unknown"]}、'
+             f'已移除的 {got["retired"]}、欄位 {got["fields"]}')
+    say(f'[PASS] {run_dir}：{got["checked"]} 筆都對上事件字典（代碼都在、都使用中、欄位都是那一種事件有的；寫進 meta.json 的 dictionary）')
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
     sub = parser.add_subparsers(dest='cmd', required=True)
@@ -545,6 +583,9 @@ def main() -> None:
     run.set_defaults(func=cmd_run)
     sub.add_parser('down', help='關掉、刪掉容器與網路').set_defaults(func=cmd_down)
     sub.add_parser('status', help='現在的狀態').set_defaults(func=cmd_status)
+    check = sub.add_parser('check', help='錄到的事件照事件字典重新核對，寫進 meta.json')
+    check.add_argument('run', nargs='?', help='紀錄的資料夾（預設最新的一次）')
+    check.set_defaults(func=cmd_check)
     args = parser.parse_args()
     args.func(args)
 

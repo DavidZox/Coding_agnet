@@ -20,6 +20,7 @@ $PY evals/rmf_sim/sim.py image      # 建映像、下載 postgres:17（第一次
 $PY evals/rmf_sim/sim.py build      # 匯出原始碼、建置 fih_rmf_msgs、fih_rmf_maps、fih_rmf_system（原始碼沒變就略過；--force 重建）
 $PY evals/rmf_sim/sim.py run s1     # 起一套、跑劇本 S1、錄下來，跑完關掉（--keep 留著）
 $PY evals/rmf_sim/sim.py up         # 只起一套（開發時讀它用）；down 關掉；status 看現在的狀態
+$PY evals/rmf_sim/sim.py check      # 錄到的事件照事件字典重新核對（預設最新的一次，可以給紀錄的資料夾；字典換版之後用）
 $PY evals/rmf_sim/selftest.py       # 自我測試（不用 docker，幾秒；phase_check 的 rmf_sim_selftest）
 ```
 
@@ -41,7 +42,7 @@ $PY evals/rmf_sim/selftest.py       # 自我測試（不用 docker，幾秒；ph
 
 | 檔案 | 內容 |
 |---|---|
-| `meta.json` | 劇本做了什麼、什麼時候（`steps`）、送的工作包、結束的代碼、事件的筆數與每種代碼幾筆、唯讀帳號擋不擋得住寫入、原始碼與映像的版本、錄到的資料區檔案 |
+| `meta.json` | 劇本做了什麼、什麼時候（`steps`）、送的工作包、結束的代碼、事件的筆數與每種代碼幾筆、照事件字典核對的結果（`dictionary`：字典沒有的代碼、已移除的代碼、那一種事件沒有的欄位；都對上時三個都是空的）、唯讀帳號擋不擋得住寫入、原始碼與映像的版本、錄到的資料區檔案 |
 | `events.jsonl` | 事件資料庫的全部事件（唯讀帳號讀 `analytics.events`，一行一筆） |
 | `api/before/`、`api/done/`、`api/after/` | 送工作包前、結束後、改參數後，網頁 GET 讀得到的狀態（資源、中斷、排程、車、站、地圖、系統參數、自動調度、名冊、工作包） |
 | `appdata/` | 資料區（`/root/.fih_rmf`）照原本的路徑，金鑰、憑證除外：`settings/overrides.yaml`（誰改的、什麼時候）、`startup/<次>/`、`fleet_roster.json`… |

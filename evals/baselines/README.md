@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 資訊統整第 1 階段第 2 步之一：事件字典（2026-12-17）：自我測試 `--save-baseline <20261217_193051_phase_check> --only domain_selftest,integrity,rmf_sim_selftest`（domain 84：加了 t_dictionary_real——地圖與手冊寫的代碼都在事件字典、都使用中，手冊篩的欄位每一種代碼都有、記下的至少一種有，地圖的代碼與同一次從 t_datamap_real 搬過來；integrity 16：加了 t_dictionary——字典的筆數、不該進版控的字、跟本機的參考表一致，產生的程式本身，t_generality 改照字典的 421 種代碼；rmf_sim 6：加了 t_dictionary——錄到的事件照字典核對；incidents 底下原本只有名稱的代碼表刪掉；設計筆記 2.225）
 - 資訊統整 12.7：模擬調度系統的劇本（2026-12-17）：自我測試 `--save-baseline <20261217_164721_phase_check> --only rmf_sim_selftest`（rmf_sim 5：新的一組——讀部署腳本的地圖與名冊、照地圖的路挑站、平台格式的工作包與送出的回應、等車與等工作包結束、資料區不匯出金鑰；`evals/rmf_sim/`，規劃書 12.7）
 - 資訊統整第 1 階段第 1 步：出處認得查 API 拿到的結果、通用性的自我測試（2026-12-17，b38516a）：自我測試 `--save-baseline <20261217_144356_phase_check> --only domain_selftest,integrity`（domain 83：加了查 API 結果的行換成「#N 原文第 k 行」；integrity 15：加了 t_generality——agent_core 連註解都不能有系統的事件代碼與評測世界的車、站；設計筆記 2.224）
 - 資訊統整第 0 階段：收斂（2026-12-17）：自我測試 `--save-baseline <20261217_064450_phase_check> --only chat_selftest,domain_selftest,rehearsal_selftest,integrity`（chat_selftest 23：拿掉 t_v4_rule；domain 82：拿掉只測想方向、自由查看的 t_pushed_directions、t_pushed_free、t_pushed_trail、t_pushed_deeper，t_pushed_own_logs 換成 t_playbook_own_logs；rehearsal 16：拿掉 t_mode_setup；integrity 14：加了 t_phase_check_args——phase_check 叫每一支評測時給的參數，那一支都認得；設計筆記 2.223）

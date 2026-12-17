@@ -25,6 +25,10 @@ file_ops 的範例正好是那一題的答案；設計筆記 2.17）。這裡把
 主對話的檢查（chat/worker.evaluate）：問現在的狀態時，docker_ctl status 也算重新查（記憶裡有舊觀察的那一題也是）。
 評測程式設定 agent 的工作目錄（OPS_FS_ROOT=）時都一起設定本機檔案技能的可用範圍（HARNESS_FS_ROOT=，設計筆記 2.143）。
 
+還有調度系統的事件字典（2026-12-17，skills_system/maps/rmf_dispatch_dictionary.json，docs/調度系統文件/make_dictionary.py 從參考表產生）：
+筆數、不該進版控的字（IP、網址、email、密碼與 token 的值）、跟本機的參考表一致，與產生的程式本身。字典是調度系統自己的字（例子用到 tb1
+這種名字），跟 evals/incidents/events.json 一樣不是我們寫給模型的範例，不掃評測世界的名稱。
+
 評測世界的名稱：機器人（tb1…）、工作包（WP_…）、站點與交通管制區（組裝1、充電區…：sim_world 的世界）、場域、容器、映像、檔案沙盒的路徑、
 設定檔裡的設定名稱、錯誤碼、數據的編號（exp_…）。調度系統本身的協定名稱（distribute、handshake_states、threshold_recovery_sec…）
 是技能要描述的領域知識，評測沙盒照真的系統做，所以不算（ALLOWED）。範例要用 `<檔案>`、`<名稱>` 或評測世界沒有的名稱
@@ -33,7 +37,10 @@ file_ops 的範例正好是那一題的答案；設計筆記 2.17）。這裡把
     python3 evals/integrity/selftest.py
 """
 import ast
+import copy
 import glob
+import importlib.util
+import io
 import json
 import os
 import re
@@ -41,9 +48,12 @@ import subprocess
 import sys
 import tempfile
 import traceback
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
+DICTIONARY = os.path.join(PROJECT, "skills_system", "maps", "rmf_dispatch_dictionary.json")   # 調度系統的事件字典
+GENERATOR = os.path.join(PROJECT, "docs", "調度系統文件", "make_dictionary.py")                 # 從參考表產生字典的程式
 DATASET = os.path.join(PROJECT, "evals", "ops", "dataset")
 SOURCES = ["evals/ops/dataset/scenarios.py", "evals/ops/dataset/scenarios_holdout.py", "evals/ops/dataset/scenarios_inv.py",
            "evals/ops/dataset/fs_world.py", "evals/ops/dataset/sim_world.py",
@@ -601,13 +611,12 @@ def t_eval_fs_root():
 
 
 def generality_leaks(root=PROJECT, codes=None, names=None):
-    """規劃書 0.2 的通用性：agent_core/ 的程式（連註解與 docstring）不能有系統的事件代碼（evals/incidents/system_codes.json：調度系統的事件目錄）
+    """規劃書 0.2 的通用性：agent_core/ 的程式（連註解與 docstring）不能有系統的事件代碼（調度系統的事件字典 DICTIONARY，已移除的也算）
     與評測世界的車、站的名字（eval_names 的機器人、站點、交通管制區）——系統的東西寫在資料（地圖、手冊、技能的服務說明），程式是通用的零件；
     例子用評測世界沒有的名稱（amr_07、WP_0815）。→ [(檔案:行號, 那個字)]。名字前後接英數字、底線、- 的不算（tb1 不算 tb12 裡有）。"""
     if codes is None:
-        with open(os.path.join(PROJECT, "evals", "incidents", "system_codes.json"), encoding="utf-8") as f:
-            data = json.load(f)
-            codes = set(data["codes"] if isinstance(data, dict) else data)
+        with open(DICTIONARY, encoding="utf-8") as f:
+            codes = set(json.load(f)["events"])
     if names is None:
         names = {n for n, kind in eval_names().items() if kind in ("機器人", "站點", "交通管制區")}
     words = sorted(set(codes) | set(names), key=len, reverse=True)
@@ -629,6 +638,136 @@ def t_generality():
             f.write('"""例：RSM_STALLED robot=tb3；amr_07、WP_0815、tb30、RSM_STALLED_X 不算"""\nX = 1  # 去出貨1\n')
         got = generality_leaks(d, {"RSM_STALLED"}, {"tb3", "出貨1"})
         assert [w for _, w in got] == ["RSM_STALLED", "tb3", "出貨1"] and got[0][0] == "agent_core/x.py:1", got
+
+
+def _generator():
+    spec = importlib.util.spec_from_file_location("make_dictionary", GENERATOR)
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    return gen
+
+
+def _strings(x, at=""):
+    """JSON 裡每一個字（鍵也算）→ (在哪裡, 字)。"""
+    if isinstance(x, dict):
+        for k, v in x.items():
+            yield f"{at}/{k}", k
+            yield from _strings(v, f"{at}/{k}")
+    elif isinstance(x, list):
+        for i, v in enumerate(x):
+            yield from _strings(v, f"{at}[{i}]")
+    elif isinstance(x, str):
+        yield at, x
+
+
+def _esc(s):
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _xlsx(sheets, shared=()):
+    """測試用的小 xlsx（記憶體裡）：{表名: [[格]]}；格是 None 的不寫（跳過的格）、數字寫成數值；shared 裡的字寫成共用字串
+    （分兩段的格式化字，再加一段注音），其他寫成行內字串。"""
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    shared, buf = list(shared), io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("xl/workbook.xml", f'<workbook xmlns="{main}" xmlns:r="{rel}"><sheets>' + "".join(
+            f'<sheet name="{_esc(n)}" sheetId="{i}" r:id="rId{i}"/>' for i, n in enumerate(sheets, 1)) + "</sheets></workbook>")
+        z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   + "".join(f'<Relationship Id="rId{i}" Type="{rel}/worksheet" Target="worksheets/sheet{i}.xml"/>'
+                             for i in range(1, len(sheets) + 1)) + "</Relationships>")
+        for i, rows in enumerate(sheets.values(), 1):
+            xml = []
+            for r, cells in enumerate(rows, 1):
+                cs = []
+                for c, v in enumerate(cells):
+                    ref = f"{'ABCDEFGHIJ'[c]}{r}"
+                    if isinstance(v, (int, float)):
+                        cs.append(f'<c r="{ref}"><v>{v}</v></c>')
+                    elif v in shared:
+                        cs.append(f'<c r="{ref}" t="s"><v>{shared.index(v)}</v></c>')
+                    elif v is not None:
+                        cs.append(f'<c r="{ref}" t="inlineStr"><is><t>{_esc(v)}</t></is></c>')
+                xml.append(f'<row r="{r}">{"".join(cs)}</row>')
+            z.writestr(f"xl/worksheets/sheet{i}.xml", f'<worksheet xmlns="{main}"><sheetData>{"".join(xml)}</sheetData></worksheet>')
+        if shared:
+            z.writestr("xl/sharedStrings.xml", f'<sst xmlns="{main}">' + "".join(
+                f'<si><r><t>{_esc(s[:1])}</t></r><r><t xml:space="preserve">{_esc(s[1:])}</t></r><rPh sb="0" eb="1"><t>ㄔ</t></rPh></si>'
+                for s in shared) + "</sst>")
+    buf.seek(0)
+    return buf
+
+
+def t_dictionary():
+    """調度系統的事件字典（框架討論紀錄第 5 節〈st2a〉規則 1、2）：git 裡的那一份筆數跟它記的〈怎麼讀〉一樣、沒有 IP、網址、email、密碼與 token 的值；
+    本機有參考表（只留在本機）時照它重新產生要一模一樣（沒有手改、換了參考表有重新產生）。產生的程式：讀得了行內字串、共用字串（格式化的字、
+    注音不算）、跳過的格與數字；只收五張表、不收「給維護的人」那一欄與其他的表；欄位寧可多收、不只是名稱的留原文；
+    故意放的 IP、網址、密碼擋下來並指出哪一張哪一格；表頭多一欄、筆數跟〈怎麼讀〉不一樣也擋。"""
+    gen = _generator()
+    with open(DICTIONARY, encoding="utf-8") as f:
+        text = f.read()
+    d = json.loads(text)
+    ev = d["events"]
+    got = {"events": len(ev), "events_in_use": sum(e["in_use"] for e in ev.values()), "routes": len(d["routes"]),
+           "errors": len(d["errors"]), "package_states": len(d["package_states"]), "params": len(d["params"])}
+    assert got == d["source"]["counts"], (got, d["source"]["counts"])
+    leaks = [(at, kind) for at, s in _strings(d) for kind, _ in gen.sensitive(s)]
+    assert not leaks, ("字典裡有不該進版控的字", leaks[:5])
+    if os.path.isfile(gen.SOURCE):
+        again, problems = gen.build(gen.SOURCE)
+        assert not problems and gen.dump(again) == text, \
+            ("字典跟參考表對不上：換了參考表要重新產生（python3 docs/調度系統文件/make_dictionary.py），不要手改", problems[:5])
+
+    assert gen.read_xlsx(_xlsx({"表": [["a", None, 3], ["共用"]]}, shared=["共用"])) == {"表": [["a", "", "3"], ["共用"]]}
+    assert gen.fields_of("task、robot、mode；改派另有 prev") == (["task", "robot", "mode", "prev"], "task、robot、mode；改派另有 prev")
+    assert gen.fields_of(" robot、reason ") == (["robot", "reason"], None) and gen.fields_of("—") == ([], None)
+    assert [gen.sensitive(s) for s in ("http://<主機>:8020/", "http://127.0.0.1:8020", "token_type: Bearer", "VDA 5050 2.0.0")] == [[]] * 4
+    assert [k for k, _ in gen.sensitive("寄給 ops@example.com；Bearer eyJhbGciOiJIUzI1NiJ9.x")] == ["email", "金鑰"]
+    book = {
+        "事件": [["代碼", "哪一個部分", "等級", "說明", "什麼時候記（原文）", "欄位", "狀態", "給維護的人：規格編號"],
+                 ["X_GO", "甲", "INFO", "車出發", "出發時", "robot、task", "使用中", "S-1"],
+                 ["X_OLD", "甲", "WARN", "舊的", None, "robot（另有 reason）", "已移除（舊的紀錄才有）", "S-2"],
+                 ["X_NOW", "乙", "INFO", "開機", "開機時", "—", "使用中"]],
+        "工作包狀態": [["狀態", "網頁上的字", "意思", "哪些事件（webhook）會換成這個狀態", "取消（R4）", "處置（R5）", "已經結束", "之後可以怎麼做"],
+                     ["running", "執行中", "在做", "step.started", "可以", "不能", "否", "做完是 completed"],
+                     ["completed", "已完成", "做完", "completed", "不能", "不能", "是", "已經結束"],
+                     ["操作", "看什麼", "回應"]],
+        "錯誤代碼": [["代碼", "HTTP 狀態", "意思", "呼叫的一方該怎麼做", "哪些路由會回"], ["NOT_FOUND", 404, "沒有這一筆", "看 id", "GET /api/x"]],
+        "HTTP 路由": [["服務", "方法", "路徑", "用途", "誰能用", "request", "response（成功）", "錯誤（狀態碼、代碼、什麼時候）", "給維護的人：規格與程式"],
+                     ["網頁", "GET", "/api/x", "看 x", "登入", "沒有", "200 {x}", "404 NOT_FOUND", "x.py:1"],
+                     ["平台 API", "GET", "/api/x", "看 x", "token", "沒有", "200 {x}", "—"]],
+        "系統參數": [["在網頁哪裡改", "卡片", "參數（tuning.yaml 的路徑）", "中文名稱", "預設值", "單位、範圍", "說明"],
+                    ["系統參數", "預測", "p0.speed", "速度", 0.7, "0.01～5", "預測用的速度"]],
+        "怎麼讀": [["項目", "內容"], ["數量", "事件 3 種（使用中 2 種）；HTTP 路由 2 個；錯誤代碼 1 種；工作包狀態 2 種；系統參數 1 個"]]
+                  + [[n, f"{n}（測試）"] for n in gen.NOTES],
+        "憑證（MQTT）": [["檔", "用途"], ["ca.crt", "連 192.0.2.10 的憑證"]],          # 不收的表：裡面的位址不算
+    }
+    d, problems = gen.build(_xlsx(book, shared=["車出發", "robot、task", "執行中"]))
+    assert problems == [] and json.loads(gen.dump(d)) == d, problems
+    assert d["events"] == {"X_GO": {"part": "甲", "level": "INFO", "meaning": "車出發", "when": "出發時", "fields": ["robot", "task"], "in_use": True},
+                           "X_OLD": {"part": "甲", "level": "WARN", "meaning": "舊的", "when": "", "fields": ["robot", "reason"], "in_use": False,
+                                     "fields_note": "robot（另有 reason）"},
+                           "X_NOW": {"part": "乙", "level": "INFO", "meaning": "開機", "when": "開機時", "fields": [], "in_use": True}}, d["events"]
+    assert d["package_states"] == {
+        "running": {"label": "執行中", "meaning": "在做", "set_by": "step.started", "cancel": "可以", "action": "不能", "ended": False, "next": "做完是 completed"},
+        "completed": {"label": "已完成", "meaning": "做完", "set_by": "completed", "cancel": "不能", "action": "不能", "ended": True, "next": "已經結束"}}, d
+    assert d["errors"] == {"NOT_FOUND": {"http": "404", "meaning": "沒有這一筆", "caller": "看 id", "routes": "GET /api/x"}}, d["errors"]
+    assert [(r["service"], r["errors"]) for r in d["routes"]] == [("網頁", "404 NOT_FOUND"), ("平台 API", "—")] and "x.py:1" not in str(d), d["routes"]
+    assert d["params"] == {"p0.speed": {"where": "系統參數", "card": "預測", "name": "速度", "default": "0.7", "unit": "0.01～5", "meaning": "預測用的速度"}}
+    assert d["notes"] == {n: f"{n}（測試）" for n in gen.NOTES} and d["source"]["counts"] == {
+        "events": 3, "events_in_use": 2, "routes": 2, "errors": 1, "package_states": 2, "params": 1}, d["source"]
+    bad = copy.deepcopy(book)
+    bad["事件"][1][3] = "車出發，連 192.0.2.10"
+    bad["HTTP 路由"][1][3] = "看 http://intranet.example:8080/x"
+    bad["系統參數"][1][6] = "password=Hunter2xyz"
+    d, problems = gen.build(_xlsx(bad))
+    assert d is None and problems == ["〈事件〉D2：有IP", "〈HTTP 路由〉D2：有網址", "〈系統參數〉G2：有密碼或 token 的值"], problems
+    bad = copy.deepcopy(book)
+    bad["錯誤代碼"][0].append("新的一欄")
+    bad["怎麼讀"][1][1] = bad["怎麼讀"][1][1].replace("事件 3 種", "事件 4 種")
+    d, problems = gen.build(_xlsx(bad))
+    assert d is None and "〈錯誤代碼〉多了「新的一欄」這幾欄：要不要收，改 make_dictionary.py 的 TABLES" in problems \
+        and "〈怎麼讀〉寫 events 有 4 筆，表裡收到 3 筆" in problems, problems
 
 
 def phase_check_bad_args(text):
@@ -815,7 +954,9 @@ def main():
                      ("主對話的檢查：問現在的狀態，docker_ctl status 也算重新查（記憶裡有舊觀察的那一題也是）；沒有重新查的照舊不過", t_chat_rerun_tools),
                      ("評測程式設定 agent 的工作目錄時，都一起設定本機檔案技能的可用範圍（HARNESS_FS_ROOT）", t_eval_fs_root),
                      ("phase_check 叫每一支評測時給的參數，那一支都認得（看 --help）：評測改了參數、phase_check 沒跟著改時擋下", t_phase_check_args),
-                     ("通用性（規劃書 0.2）：agent_core 的程式連註解都沒有系統的事件代碼與評測世界的車、站的名字；掃描抓得到埋的", t_generality)]:
+                     ("通用性（規劃書 0.2）：agent_core 的程式連註解都沒有系統的事件代碼與評測世界的車、站的名字；掃描抓得到埋的", t_generality),
+                     ("調度系統的事件字典：筆數跟〈怎麼讀〉一樣、沒有 IP、網址、email、密碼與 token 的值、跟本機的參考表一致；產生的程式讀得了 xlsx、"
+                      "只收五張表、擋得住故意放的位址與密碼、多一欄與筆數不對", t_dictionary)]:
         check(name, fn)
     failed = [r for r in results if not r[1]]
     for name, _, tb in failed:

@@ -571,7 +571,7 @@ def t_rearm_and_group():
 
 def t_events():
     """事件的意思（events.json）：資料裡出現的每一個代碼都有說明；多收的只能是排查手冊用到的（手冊照現在的程式寫、模擬資料沒有的代碼）或旁觀模式
-    演練的一段班（evals/rehearsal/shift.py）用到的；每一個都在調度系統的事件目錄（system_codes.json）；每一則自己讀得懂（沒有「同上」「下一列」、
+    演練的一段班（evals/rehearsal/shift.py）用到的；每一個都在調度系統的事件字典（skills_system/maps/rmf_dispatch_dictionary.json）；每一則自己讀得懂（沒有「同上」「下一列」、
     刪節號、修改紀錄的日期與規格編號）。"""
     with open(triggers.EVENTS, encoding="utf-8") as f:
         table = json.load(f)["codes"]
@@ -595,9 +595,9 @@ def t_events():
     finally:
         shutil.rmtree(out, ignore_errors=True)
         shutil.rmtree(shifts, ignore_errors=True)
-    with open(os.path.join(HERE, "system_codes.json"), encoding="utf-8") as f:
-        system = set(json.load(f)["codes"])
-    assert set(table) <= system, ("不在調度系統的事件目錄（system_codes.json）", sorted(set(table) - system))
+    with open(os.path.join(PROJECT, "skills_system", "maps", "rmf_dispatch_dictionary.json"), encoding="utf-8") as f:
+        system = set(json.load(f)["events"])
+    assert set(table) <= system, ("不在調度系統的事件字典（rmf_dispatch_dictionary.json）", sorted(set(table) - system))
     dangling = re.compile(r"同上|上一列|下一列|…|\.\.\.|20\d\d-\d\d-\d\d|\b[A-Z]{2,4}-[A-Z]*\d")
     for code, v in table.items():
         assert v["level"] and v["fields"] and v["meaning"] and not dangling.search(v["meaning"]), (code, v)

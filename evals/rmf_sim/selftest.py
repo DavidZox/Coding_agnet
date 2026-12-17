@@ -3,6 +3,7 @@
 - 讀部署腳本的地圖、robots.yaml 的車、挑出發點與兩站、平台格式的工作包、系統參數頁的值；
 - 等車與等工作包結束：只認在線又閒著的那一台；查事件用唯讀帳號、只找這個工作包的結束代碼；
 - 資料區照原本的路徑複製，金鑰、憑證與檔案鎖不複製。
+- 錄到的事件照事件字典核對：代碼在不在、是不是使用中、欄位是不是那一種事件有的。
 
     python3 evals/rmf_sim/selftest.py
 """
@@ -116,6 +117,19 @@ def t_appdata():
         assert sim.copy_appdata(Path(tmp, 'none'), dest) == []
 
 
+def t_dictionary():
+    events = {'X_GO': {'fields': ['robot', 'task'], 'in_use': True}, 'X_OLD': {'fields': ['robot'], 'in_use': False}}
+    rows = [{'code': 'X_GO', 'fields': {'robot': 'amr_07', 'task': 'p0'}}, {'code': 'X_GO', 'fields': {'robot': 'amr_07', 'note': 'x'}},
+            {'code': 'X_GO', 'fields': {'task': 'p0', 'eta': '3'}}, {'code': 'X_OLD', 'fields': {'robot': 'amr_07'}},
+            {'code': 'X_NEW', 'fields': {}}, {'code': None, 'fields': {}}]
+    got = sim.against_dictionary(rows, events)
+    assert got == {'checked': 6, 'unknown': {'X_NEW': 1, '（沒有代碼）': 1}, 'retired': {'X_OLD': 1},
+                   'fields': {'X_GO': ['eta', 'note']}}, got
+    assert sim.against_dictionary(rows[:1], events) == {'checked': 1, 'unknown': {}, 'retired': {}, 'fields': {}}
+    real = sim.dictionary_events()
+    assert real and all(isinstance(e['fields'], list) and isinstance(e['in_use'], bool) for e in real.values())
+
+
 def main():
     tests = [("讀部署腳本的地圖（各取第一個；改了寫法就停）、robots.yaml 的車（註解、數字開頭的不算）", t_deploy_and_roster),
              ("挑出發點與兩站：路網跟模擬車一樣（單行道、另一頭不在圖上的不算），只挑走得到也走得回的，兩站先挑工作站、出發點先挑停車位，"
@@ -124,7 +138,9 @@ def main():
               t_pick_and_doc),
              ("系統參數頁照路徑找得到值；沒有就停", t_tuning_value),
              ("等車：只認看得到、在線、閒著的那一台，網頁還沒好算還沒有；等工作包：用唯讀帳號、只找這個工作包在送出之後的結束代碼", t_waits),
-             ("資料區照原本的路徑複製，金鑰、憑證、檔案鎖不複製（名字只是開頭一樣的照樣複製）", t_appdata)]
+             ("資料區照原本的路徑複製，金鑰、憑證、檔案鎖不複製（名字只是開頭一樣的照樣複製）", t_appdata),
+             ("錄到的事件照事件字典核對：字典沒有的代碼、已移除的代碼、那一種事件沒有的欄位各記下來（沒有代碼的也算）；"
+              "都對上只有筆數；字典讀得到", t_dictionary)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

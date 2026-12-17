@@ -8,7 +8,7 @@
 |---|---|---|
 | `2026-12-03_調度系統現行功能說明.pptx`（59 張） | 系統內部怎麼運作：任務層與交通層、派工與挑車、資源監控、交通管制區、讓路的方法、停車告警、異常監督、工作包的狀態與事件、失敗處理（卡片 M）、遙控交接（卡片 N）、總覽「要人處理的」清單 | 地圖的關係與影響；狀況卡的「說明」（系統會怎麼處理） |
 | `web_console_guide.pptx`（143 張，〈調度系統網頁 使用說明〉） | 網頁每一個分頁看得到什麼、按得到什麼、誰能按；自動調度 A～N；系統參數；第 6 章常見狀況（看到什麼 → 為什麼 → 怎麼處理）；第 7 章圖資 | 狀況卡（第 6 章：看到什麼、系統會怎麼處理、人要做什麼）；地圖每一節在哪個分頁看得到；建議寫到哪一頁、按什麼、要什麼角色 |
-| `system_reference.xlsx`（16 張表） | 事件 421 種（代碼、哪一個部分、等級、什麼時候記、欄位）、HTTP 路由 84 個（誰能用、request、response、錯誤）、webhook、錯誤代碼、工作包狀態、MQTT、ROS 2、系統參數 169 個、部署設定、憑證（只寫用途，不寫密碼） | 事件字典（事件、欄位、參數的意思）；狀況卡的「適用」與查法表的代碼、欄位；地圖的事件與欄位；查法（`skills_system/services/rmf.json`） |
+| `system_reference.xlsx`（16 張表） | 事件 421 種（代碼、哪一個部分、等級、什麼時候記、欄位）、HTTP 路由 84 個（誰能用、request、response、錯誤）、webhook、錯誤代碼、工作包狀態、MQTT、ROS 2、系統參數 169 個、部署設定、憑證（只寫用途，不寫密碼） | 事件字典（`skills_system/maps/rmf_dispatch_dictionary.json`，`make_dictionary.py` 產生：事件、工作包狀態、錯誤代碼、HTTP 路由、系統參數）；狀況卡的「適用」與查法表的代碼、欄位；地圖的事件與欄位；查法（`skills_system/services/rmf.json`） |
 
 - **版本**：比本機 fih_humanoid_amr 的 633f7e150（2026-12-15，origin/feature/picoscan150-integration）新一點——事件 421 種、HTTP 路由 84 個
   （633f7e150 是 414、83）。
@@ -16,4 +16,9 @@
   `docs/manual/scripts/reference/` 的 JSON 產生）。fih_rmf_system 只有維護者能改，這邊只讀（`git show`）。
 - **不進版控**：這個 repo 推到 GitHub，這三份是公司內部的文件（有內網的位址、平台 API 與憑證的做法），原本就在公司的 GitLab；
   只留在本機（`.gitignore`），這份說明進版控。
-- **換新版**：使用者給新版時換掉同名的檔、改上面的版本；程式重新產生事件字典，狀況卡與地圖照新版對一次（事件代碼與欄位由自我測試核對）。
+- **換新版**：使用者給新版時換掉同名的檔、改上面的版本；在專案根目錄跑 `python3 docs/調度系統文件/make_dictionary.py` 重新產生事件字典
+  （只用標準函式庫讀 xlsx；收的每一格有 IP、網址、email、密碼或 token 的值，或表頭、筆數跟〈怎麼讀〉對不上就不產生，印出哪一張哪一格），
+  再跑完整的離線測試：地圖與手冊寫的代碼、欄位照新的字典核對（`evals/domain/selftest.py` 的 `t_dictionary_real`），字典跟本機的參考表要一致
+  （`evals/integrity/selftest.py` 的 `t_dictionary`）；錄過的模擬資料用 `evals/rmf_sim/sim.py check` 重新核對。
+- **字典裡沒有的**：webhook、MQTT、ROS 2、部署設定、憑證那幾張，與「給維護的人」那一欄（規格編號、程式的位置）——要用時改 `make_dictionary.py` 的 `TABLES`，
+  照樣過擋的那一關。

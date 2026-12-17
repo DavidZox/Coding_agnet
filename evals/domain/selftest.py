@@ -50,6 +50,7 @@ import traceback
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 COPY = ["agent_core", "skills_system", "prompts", "web_app", "vision"]
+DICTIONARY = os.path.join(PROJECT, "skills_system", "maps", "rmf_dispatch_dictionary.json")   # 調度系統的事件字典（make_dictionary.py 產生）
 HIDDEN = ("search_text", "view_file", "code_ast_reader")     # 領域讀內容的工具：主 session 不直接用
 SHARED = ("list_dir", "find_file", "result_list", "result_grep", "result_view")   # 共用的工具（DOMAIN.md）
 FILES = {
@@ -191,6 +192,44 @@ class FakeChat:
     def session_msgs(self, k=-1):
         """領域 session 第 k 次被呼叫時看到的對話（最後一則）。"""
         return [c["messages"] for c in self.calls if c["role"] == "session"][k]
+
+
+def dictionary_problems(maps, books, events):
+    """資料地圖（datamap.load 的 [(檔名, 節)]）與排查手冊（playbook.load 的節）照調度系統的事件字典（events：代碼 → fields、in_use）核對
+    → [對不上的地方]：寫到的代碼要在字典裡、是使用中；手冊篩的欄位（適用與查哪裡的 欄位=值）那一列的每一種代碼都要有（沒有的那一種永遠篩不到），
+    記下的欄位至少一種有（從最後一筆記、有才記；code 是代碼本身）；地圖同一次的欄位要有好幾種事件帶著。"""
+    out = []
+
+    def codes(where, cs):
+        out.extend(f"{where}：{c} 不在字典" if c not in events else f"{where}：{c} 已移除" for c in cs
+                   if c not in events or not events[c]["in_use"])
+
+    def filters(where, cs, names):
+        out.extend(f"{where}：{c} 沒有欄位 {n}" for c in cs if c in events for n in names if n not in events[c]["fields"])
+
+    def takes(where, cs, names):
+        known = [c for c in cs if c in events]
+        out.extend(f"{where}：{'、'.join(known)} 都沒有欄位 {n}" for n in names
+                   if known and n != "code" and not any(n in events[c]["fields"] for c in known))
+
+    for fn, nodes in maps:
+        for n in nodes:
+            codes(f"{fn}〈{n['name']}〉", (n["source"] or {}).get("codes", []) + n.get("affects", []))
+            out.extend(f"{fn}〈{n['name']}〉：同一次的 {f} 不到兩種事件帶著" for f in n["same"]
+                       if sum(f in e["fields"] for e in events.values()) < 2)
+    for b in books:
+        for a in b["applies"]:
+            codes(f"〈{b['title']}〉適用", [a["code"]])
+            filters(f"〈{b['title']}〉適用", [a["code"]], a["where"])
+        for st in b["steps"]:
+            codes(f"〈{b['title']}〉查法 {st['id']}", st.get("code", []))
+            filters(f"〈{b['title']}〉查法 {st['id']}", st.get("code", []), st.get("where", {}))
+            takes(f"〈{b['title']}〉查法 {st['id']}", st.get("code", []), st["take"])
+        for a in b["advice"]:
+            src = a.get("source", {})
+            codes(f"〈{b['title']}〉建議「{a['say']}」", src.get("code", []))
+            filters(f"〈{b['title']}〉建議「{a['say']}」", src.get("code", []), src.get("where", {}))
+    return out
 
 
 def make_env():
@@ -1768,7 +1807,7 @@ def main():
         def t_playbook():
             # 排查手冊（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：手冊是一份人看得懂的 .md（一類事件一節、查法表與建議表），通用的骨架照表查——
             # 對上推來的事件、照列的順序在資料夾的 log 裡挑推來的那一刻之前的行（事件照代碼與欄位、對象自己的 log 照檔名），後面的列用前面記下的值、條件沒對上不查；
-            # 建議有條件的對上了＝查到原因；寫錯的地方指出哪一節哪一列；技能書裡的手冊每一節都讀得懂、寫到的代碼都在調度系統的事件目錄裡
+            # 建議有條件的對上了＝查到原因；寫錯的地方指出哪一節哪一列；技能書裡的手冊每一節都讀得懂、寫到的代碼都有模擬事件的說明（events.json；照字典核對在 t_dictionary_real）
             from agent_core import playbook
             books, problems = playbook.parse(pb_book, "t.md")
             assert problems == [] and [b["title"] for b in books] == ["停住：讓路"], problems
@@ -2154,23 +2193,46 @@ def main():
             assert none.endswith("## 名冊\n- 這一次推來之前沒有這一節的紀錄，推來的事件也不歸它管"), ("沒有紀錄、推來的也不歸它管的節只寫一行", none)
 
         def t_datamap_real():
-            # 技能書裡的資料地圖：每一節都讀得懂（是什麼、查法、資料；關係連到有的節）、清單是資源監控快照有的那幾份（調度系統的 RSM-D08）、
-            # 資料與影響寫的代碼都在調度系統的事件目錄（evals/incidents/system_codes.json）；同一次寫的欄位有好幾種事件帶著（evals/incidents/events.json 的欄位）
+            # 技能書裡的資料地圖：每一節都讀得懂（是什麼、查法、資料；關係連到有的節）、清單是資源監控快照有的那幾份（調度系統的 RSM-D08）；
+            # 代碼與同一次的欄位照事件字典核對在 t_dictionary_real
             from agent_core import datamap
             maps, problems = datamap.load(os.path.join(PROJECT, "skills_system"))
             assert maps and problems == [], problems
             lists = {"robots", "stations", "occupancies", "areas", "items", "wait_requests"}
-            catalog = set(json.load(open(os.path.join(PROJECT, "evals", "incidents", "system_codes.json"), encoding="utf-8"))["codes"])
-            fields = [str(e.get("fields") or "").split("、")
-                      for e in json.load(open(os.path.join(PROJECT, "evals", "incidents", "events.json"), encoding="utf-8"))["codes"].values()]
             for fn, nodes in maps:
                 for n in nodes:
                     src = n["source"] or {}
                     assert "list" not in src or src["list"] in lists, (fn, n["name"], src)
-                    assert set(src.get("codes", [])) <= catalog and set(n.get("affects", [])) <= catalog, \
-                        (fn, n["name"], set(src.get("codes", [])) - catalog, set(n.get("affects", [])) - catalog)
-                    for f in n["same"]:
-                        assert sum(f in x for x in fields) >= 2, (fn, n["name"], f, "同一次的欄位要有好幾種事件帶著")
+
+        def t_dictionary_real():
+            # 知識拓樸與手冊照調度系統的事件字典（skills_system/maps/rmf_dispatch_dictionary.json，docs/調度系統文件/make_dictionary.py 從參考表產生；
+            # 框架討論紀錄第 5 節〈st2a〉規則 3、5）：地圖（資料與影響）與手冊（適用、查法、建議）寫的代碼都在字典、都使用中，手冊篩的欄位每一種代碼都有、
+            # 記下的至少一種有，地圖同一次的欄位有好幾種事件帶著；放到錯的上面會擋：字典沒有的代碼、已移除的代碼、事件沒有的欄位、只有一種帶著的同一次
+            from agent_core import datamap, playbook
+            with open(DICTIONARY, encoding="utf-8") as f:
+                events = json.load(f)["events"]
+            maps, bad = datamap.load(os.path.join(PROJECT, "skills_system"))
+            books, bad2 = playbook.load(os.path.join(PROJECT, "skills_system"))
+            assert maps and books and bad == bad2 == [], (bad, bad2)
+            got = dictionary_problems(maps, books, events)
+            assert got == [], got
+            small, _ = datamap.parse("## 事件\n- 是什麼：系統的事件\n- 查法：看 log\n- 資料：事件\n- 同一次：request\n\n"
+                                     "## 設定\n- 是什麼：參數\n- 查法：看紀錄\n- 資料：事件 X_SET、X_CFG\n- 影響：X_STOP、X_GONE\n", "t.md")
+            book, _ = playbook.parse(pb_book, "t.md")
+            ok = {"X_STOP": ["robot", "reason", "request"], "X_HALT": ["robot"], "X_YIELD": ["robot", "other", "kind"],
+                  "X_STATE": ["robot", "next", "request"], "X_NONE": ["robot"], "X_SET": ["changes"], "X_CFG": ["changes"], "X_GONE": []}
+            fake = {c: {"fields": fs, "in_use": True} for c, fs in ok.items()}
+            assert dictionary_problems([("t.md", small)], book, fake) == [], dictionary_problems([("t.md", small)], book, fake)
+            del fake["X_GONE"], fake["X_NONE"]
+            fake["X_CFG"]["in_use"] = fake["X_HALT"]["in_use"] = False
+            fake["X_STOP"]["fields"] = ["robot", "request"]                 # 適用篩 reason=wait
+            fake["X_YIELD"]["fields"] = ["robot", "other"]                  # ① 記下 other、kind
+            fake["X_STATE"]["fields"] = ["next"]                            # ② 照 robot 篩；同一次的 request 只剩一種帶著
+            got = dictionary_problems([("t.md", small)], book, fake)
+            assert got == ["t.md〈事件〉：同一次的 request 不到兩種事件帶著", "t.md〈設定〉：X_CFG 已移除", "t.md〈設定〉：X_GONE 不在字典",
+                           "〈停住：讓路〉適用：X_STOP 沒有欄位 reason", "〈停住：讓路〉適用：X_HALT 已移除",
+                           "〈停住：讓路〉查法 ①：X_YIELD 都沒有欄位 kind", "〈停住：讓路〉查法 ②：X_STATE 沒有欄位 robot",
+                           "〈停住：讓路〉查法 ④：X_NONE 不在字典"], got
 
         def t_datamap_stops():
             # 資料地圖第 2 步（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：往下一層的下一站——查證成立的回答引用的行提到的對象照地圖的關係認
@@ -3460,7 +3522,7 @@ def main():
                          ("系統推來的事件：不經過主 session、程式直接交辦（要查的那一題與處理建議）、回覆由程式組（已知照原文）、AI 答的那幾行另外交回；"
                           "附上已知時建議由程式保證有答（schema 只給 answered、字開頭寫查不到交回）；確認關卡照 answer 回答；沒有要查的那一題不叫模型", t_pushed),
                          ("排查手冊：一份人看得懂的 .md（查法表與建議表）、通用的骨架照表查（對上事件、推來的那一刻之前的行、後面的列用前面記下的值、條件沒對上不查）、"
-                          "建議有條件的對上了＝查到原因；寫錯指出哪一節哪一列；技能書裡的手冊每一節都讀得懂、代碼都在事件目錄裡", t_playbook),
+                          "建議有條件的對上了＝查到原因；寫錯指出哪一節哪一列；技能書裡的手冊每一節都讀得懂、代碼都有模擬事件的說明", t_playbook),
                          ("建議表的四欄：種類是做、查（固定）、查（開放），怎麼做照種類讀（查哪裡的寫法；範圍、查到、最多幾步、技能；動手前、步驟、做完核對）、"
                           "值照記下的填好；給人的建議與查到原因只看做；選項照順序編號（S1…）；舊的兩欄讀成做、結果不變；寫錯指出哪一列", t_playbook_options),
                          ("系統推來的事件先照手冊查：查到的行加進已知（回覆看得到）、附上的拿掉重複的；查到原因時不列猜測、問題附建議；沒查到原因列猜測；"
@@ -3471,7 +3533,9 @@ def main():
                           "空的欄位不列、超過上限寫還有幾項；整串對不到時快照裡沒有的字不用、剩下的再查（寫明）；沒有快照寫明；無、看不懂的不查", t_playbook_check),
                          ("資料地圖：一種東西一節、寫錯指出哪一節；給模型看的那一份資料換成在哪、種類附這一次的值與筆數、依據、同一次與寫法不給；沒有地圖是空的；"
                           "同一個程式、同一次寫的欄位值一樣的兩行是同一次處理", t_datamap),
-                         ("技能書裡的資料地圖每一節都讀得懂、關係連到有的節、清單是資源監控快照有的、同一次的欄位有好幾種事件帶著", t_datamap_real),
+                         ("技能書裡的資料地圖每一節都讀得懂、關係連到有的節、清單是資源監控快照有的", t_datamap_real),
+                         ("知識拓樸與手冊照調度系統的事件字典：地圖與手冊寫的代碼都在字典、都使用中，手冊篩的欄位每一種代碼都有、記下的至少一種有，"
+                          "地圖同一次的欄位有好幾種事件帶著；字典沒有的、已移除的代碼與事件沒有的欄位會擋", t_dictionary_real),
                          ("列猜測、程式查證（唯一的路）：列一次猜測（存檔、附上資料地圖、拿掉重複的、最多 GUESSES_MAX 個）、一個一個查證（程式先查、"
                           "查到的加進那一次的已知、只給猜測）、成立就停、都沒成立請值班的人確認；列不出照要查的那一題；手冊查到原因的不列；沒對上手冊的也列（唯一的路）", t_pushed_guess),
                          ("手冊說錯原因（手冊查到原因時，每一件都核對）：先核對查到的行跟手冊的說法對不對得上；對得上照舊；對不上的原因當成猜測去查證，成立：原因照手冊寫、查到的放【核對手冊】（不寫對不上），不成立照手冊並寫一行", t_pushed_book_check),
