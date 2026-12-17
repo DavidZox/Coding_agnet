@@ -10,6 +10,13 @@
     "機器人回的交握不在這個服務：/<機器人>/handshake_states（ROS2_topic_echo）",
     "這個技能只讀：派工、取消、手動交握不提供，使用者要做就請他在調度系統的網頁操作"
   ],
+  "events_db": {
+    "service": {"env": "RMF_PG_SERVICE", "default": "rmf_read",
+                "how": "fih_rmf_system 的事件資料庫（PostgreSQL，event_recorder 寫的；部署的 .env 要開 RMF_ENABLE_EVENT_RECORDER）。唯讀帳號照它的 docs/design/postgresql/guide.md 第 4 節建，連線設定放 ~/.pg_service.conf、密碼放 ~/.pgpass（第 5.2 節）"},
+    "view": "analytics.events",
+    "columns": {"id": "id", "ts": "ts", "node": "node", "level": "level", "code": "code", "fields": "fields", "line": "line"},
+    "window_h": 24
+  },
   "names": {
     "node": {"get": "/api/topology", "rows": "nodes", "key": "id", "name": "name"},
     "area": {"get": "/api/resources", "rows": "areas", "key": "area_id", "name": "name"}

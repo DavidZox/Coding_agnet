@@ -2348,6 +2348,91 @@ def main():
             assert (got["name"], got["at"], got["rounds"], got["ended"]["say"], got["records"]) == ("o1", "發", [], "發", 6), \
                 ("沒有重複的卡：只跟著對象，名字沒寫用對象的值", got)
 
+        def t_eventdb():
+            # 讀服務的事件資料庫（agent_core/eventdb.py；框架討論紀錄第 5 節〈st3r〉規則 4、5）：技能書的讀法檔讀得懂；假的第二個系統（倉庫的日誌：
+            # view、欄位名都不一樣）照它的讀法組查詢——名稱加上引號、值都當參數帶（不進查詢的字）、每次都帶時間範圍與筆數上限；讀到的換成標準的七欄；
+            # 讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；照時間、再照編號排；連線設定檔的名稱可以用環境變數換；寫錯的讀法指出哪裡（名稱不合格的擋下）
+            from datetime import datetime, timedelta, timezone
+            from agent_core import eventdb
+            real, bad = eventdb.load(os.path.join(PROJECT, "skills_system", "services", "rmf.json"))
+            assert bad == [] and real["view"] == '"analytics"."events"' and real["window"] == timedelta(hours=24), (real, bad)
+            path = os.path.join(tmp, "wms.json")
+
+            def spec(events_db):
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump({"title": "倉庫", "events_db": events_db} if events_db else {"title": "倉庫"}, f)
+                return path
+            cols = {"id": "seq", "ts": "at", "node": "source", "level": "sev", "code": "kind", "fields": "data", "line": "raw"}
+            wms, bad = eventdb.load(spec({"service": {"env": "WMS_PG_SERVICE", "default": "wms_read"}, "view": "wms.journal",
+                                          "columns": cols, "window_h": 2}))
+            assert bad == [] and wms["service"] == "wms_read", (wms, bad)
+            os.environ["WMS_PG_SERVICE"] = "wms_night"
+            try:
+                assert eventdb.load(path)[0]["service"] == "wms_night", "連線設定檔的名稱可以用環境變數換"
+            finally:
+                del os.environ["WMS_PG_SERVICE"]
+            tz = timezone(timedelta(hours=8))
+            journal = [(i, datetime(2026, 1, 2, 8, 0, i, tzinfo=tz), "picker", "info", "Y_PICK", {"order": f"o{i % 2}"}, f"Y_PICK order=o{i % 2}")
+                       for i in range(1, 8)]
+            calls = []
+
+            class Cur:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def execute(self, sql, params):
+                    calls.append((sql, params))
+                    if sql.startswith("SELECT max("):
+                        self.out = [(journal[-1][0],)]
+                    elif sql.startswith("SELECT min("):
+                        pairs = list(zip(params[1::2], params[2::2]))
+                        hit = [r[0] for r in journal if any(r[5].get(k) == v for k, v in pairs)]
+                        self.out = [(min(hit) if hit else None,)]
+                    else:
+                        last, _, n = params
+                        self.out = [r for r in journal if r[0] > last][:n]
+
+                def fetchall(self):
+                    return self.out
+
+            class Conn:
+                def cursor(self):
+                    return Cur()
+            conn, window = Conn(), timedelta(hours=2)
+            assert eventdb.latest(conn, wms) == 7
+            assert calls[-1] == ('SELECT max("seq") FROM "wms"."journal" WHERE "at" >= now() - %s', (window,)), calls[-1]
+            rows = eventdb.after(conn, wms, 2, 3)
+            assert calls[-1] == ('SELECT "seq", "at", "source", "sev", "kind", "data", "raw" FROM "wms"."journal" '
+                                 'WHERE "seq" > %s AND "at" >= now() - %s ORDER BY "seq" LIMIT %s', (2, window, 3)), calls[-1]
+            assert rows[0] == {"id": 3, "ts": "2026-01-02T08:00:03+08:00", "node": "picker", "level": "info", "code": "Y_PICK",
+                               "fields": {"order": "o1"}, "line": "Y_PICK order=o1"}, ("換成標準的七欄、時間是 ISO 8601", rows[0])
+            n = len(calls)
+            got, last = eventdb.catch_up(conn, wms, 0, 3)
+            assert [r["id"] for r in got] == list(range(1, 8)) and last == 7 and len(calls) - n == 3, "讀滿了接著讀（3、3、1 筆），不滿就停"
+            n = len(calls)
+            got, last = eventdb.catch_up(conn, wms, 1, 3)
+            assert [r["id"] for r in got] == list(range(2, 8)) and len(calls) - n == 3, "剛好讀滿（3、3）還要再問一次，問到不滿才停"
+            assert eventdb.catch_up(conn, wms, 7, 3) == ([], 7), "沒有新的：編號不變"
+            assert eventdb.first(conn, wms, [("order", "o0"), ("ref", "o0")]) == 2
+            assert calls[-1] == ('SELECT min("seq") FROM "wms"."journal" WHERE "at" >= now() - %s AND ("data" ->> %s = %s OR "data" ->> %s = %s)',
+                                 (window, "order", "o0", "ref", "o0")), calls[-1]
+            assert eventdb.first(conn, wms, [("order", "o9")]) is None and eventdb.first(conn, wms, []) is None
+            assert all("o0" not in q and "o9" not in q for q, _ in calls), "值都當參數帶，不進查詢的字"
+            assert [r["id"] for r in eventdb.ordered([{"id": 5, "ts": "2026-01-02T08:00:00.000010+08:00"},
+                                                      {"id": 6, "ts": "2026-01-02T08:00:00.000005+08:00"},
+                                                      {"id": 4, "ts": "2026-01-02T00:00:00.000010+00:00"}])] == [6, 4, 5], \
+                "照時間（同一個時間點寫法不同也一樣）、再照編號"
+            assert eventdb.load(spec(None)) == (None, []), "沒有 events_db：沒有讀法、不算寫錯"
+            got = eventdb.load(spec({"service": {}, "view": "wms.journal; DROP TABLE x",
+                                     "columns": {**{k: v for k, v in cols.items() if k != "line"}, "ts": "j.at", "colour": "c"}, "window_h": True}))
+            assert got == (None, ["service 要寫 env 或 default（連線設定檔裡的名稱）",
+                                  "view「wms.journal; DROP TABLE x」不是合格的名稱（英文、數字、底線，可以寫 schema.名稱）",
+                                  "columns 的 ts「j.at」不是合格的名稱", "columns 少了 line",
+                                  "columns 多了 colour（只認 id、ts、node、level、code、fields、line）", "window_h 要是大於 0 的數字（往前看幾小時）"]), got
+
         def t_datamap_stops():
             # 資料地圖第 2 步（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：往下一層的下一站——查證成立的回答引用的行提到的對象照地圖的關係認
             # （事件的欄位、程式查的資源快照那一行的欄位；工具讀到的原文也認），每一個對象列地圖連到的地方：自己的紀錄（推來那一刻之前的最後幾行）、
@@ -3654,6 +3739,9 @@ def main():
                          ("流程卡（假的第二個系統）：跟著對象、一樣東西一輪；後面的步驟往前走、到過的又出現退回並記一次、沒到過的晚到只補時間；"
                           "不是步驟的 WARN 記成出事；名字那一格不算；別的對象不算；走到最後一步或結束的紀錄就停；寫錯指出哪一節哪一步；"
                           "對象、重複在地圖沒有欄位連到它時指出", t_flowcards),
+                         ("讀服務的事件資料庫（假的第二個系統）：照讀法組查詢（名稱加引號、值當參數、每次都帶時間範圍與筆數上限），讀到的換成標準的七欄；"
+                          "讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；照時間再照編號排；連線設定檔的名稱可以用環境變數換；寫錯的讀法指出哪裡；"
+                          "技能書的讀法檔讀得懂", t_eventdb),
                          ("列猜測、程式查證（唯一的路）：列一次猜測（存檔、附上資料地圖、拿掉重複的、最多 GUESSES_MAX 個）、一個一個查證（程式先查、"
                           "查到的加進那一次的已知、只給猜測）、成立就停、都沒成立請值班的人確認；列不出照要查的那一題；手冊查到原因的不列；沒對上手冊的也列（唯一的路）", t_pushed_guess),
                          ("手冊說錯原因（手冊查到原因時，每一件都核對）：先核對查到的行跟手冊的說法對不對得上；對得上照舊；對不上的原因當成猜測去查證，成立：原因照手冊寫、查到的放【核對手冊】（不寫對不上），不成立照手冊並寫一行", t_pushed_book_check),

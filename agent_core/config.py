@@ -274,6 +274,9 @@ MAP_KIND_VALUES_MAX = 12
 # 流程卡（docs/調度系統資訊統整規劃書.md 第 4 步，第 2 步之二先寫）：一個流程每一步等哪一筆紀錄——一個系統一份，放在技能書底下的這個資料夾
 # （skills_system/<這個>/<系統>.md，一個流程一節；agent_core/flowcards.py）；不放手冊的資料夾：那裡每一份的每一節都當狀況卡讀
 FLOWS_DIRNAME = "flows"
+# 讀服務的事件資料庫（規劃書第 3 步的「讀」；agent_core/eventdb.py）：一次查詢最多幾筆（讀滿了接著再讀，catch_up）；
+# 讀哪一個 view、欄位叫什麼、往前看多久是系統的事，寫在讀法檔（skills_system/services/<服務>.json 的 events_db）
+EVENT_READ_ROWS = 200
 # 領域的工具回 [ERROR]、第一行有這幾個字＝連不到正在跑的系統（工具自己寫的字：skills_system/scripts/_docker_common.py）：那個領域這一次交辦
 # 拿掉，沒有別的領域就交回重選（程式要的重選不算在 DOMAIN_RESELECT_MAX 裡；框架討論紀錄第 15 步第 1 條）
 DOMAIN_UNREACHABLE_MARKS = ("無法連線到 Docker daemon",)

@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 資訊統整第 1 階段第 3 步的「讀」：事件資料庫（2026-12-17）：自我測試 `--save-baseline <20261217_213341_phase_check> --only domain_selftest,rmf_sim_selftest`（domain 86：加了 t_eventdb——讀法檔讀得懂、寫錯的指出、查詢只照讀法檔組（名稱加引號、值另外傳）、都有時間範圍與上限、讀滿了接著讀，在假的第二個系統上量；rmf_sim 8：加了 t_read——跟著讀的跟整份匯出的逐筆對（漏、重複、順序、內容）、中途重連、照讀到的走流程卡跟整份的一樣、唯讀擋得住；設計筆記 2.227）
 - 資訊統整第 1 階段第 2 步之二：工作包的流程卡（2026-12-17）：自我測試 `--save-baseline <20261217_202815_phase_check> --only domain_selftest,rmf_sim_selftest`（domain 85：加了 t_flowcards——讀卡、寫錯的指出、照卡走（往前、退回、晚到、出事、結束）都在假的第二個系統上量，t_dictionary_real 加了流程卡對字典與地圖的核對；rmf_sim 7：加了 t_flow——照 S1 的樣子做的一包照卡走，加上本機錄好的 S1；設計筆記 2.226）
 - 資訊統整第 1 階段第 2 步之一：事件字典（2026-12-17）：自我測試 `--save-baseline <20261217_193051_phase_check> --only domain_selftest,integrity,rmf_sim_selftest`（domain 84：加了 t_dictionary_real——地圖與手冊寫的代碼都在事件字典、都使用中，手冊篩的欄位每一種代碼都有、記下的至少一種有，地圖的代碼與同一次從 t_datamap_real 搬過來；integrity 16：加了 t_dictionary——字典的筆數、不該進版控的字、跟本機的參考表一致，產生的程式本身，t_generality 改照字典的 421 種代碼；rmf_sim 6：加了 t_dictionary——錄到的事件照字典核對；incidents 底下原本只有名稱的代碼表刪掉；設計筆記 2.225）
 - 資訊統整 12.7：模擬調度系統的劇本（2026-12-17）：自我測試 `--save-baseline <20261217_164721_phase_check> --only rmf_sim_selftest`（rmf_sim 5：新的一組——讀部署腳本的地圖與名冊、照地圖的路挑站、平台格式的工作包與送出的回應、等車與等工作包結束、資料區不匯出金鑰；`evals/rmf_sim/`，規劃書 12.7）

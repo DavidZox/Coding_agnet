@@ -1,0 +1,126 @@
+"""讀服務的事件資料庫（docs/調度系統資訊統整規劃書.md 第 3 步的「讀」、12.1 第 2 點、12.5〈讀事件〉）：照編號往後讀，不漏、不重複。
+
+系統的部分只寫在讀法檔（skills_system/services/<服務>.json 的 events_db）：連線設定檔裡的名稱（libpq 的 service；位址、帳號在
+~/.pg_service.conf，密碼在 ~/.pgpass，程式與對話裡都沒有密碼）、讀哪一個 view、標準的七欄（COLUMNS）各叫什麼、往前看多久（window_h）。
+這裡是通用的骨架：
+- 查詢只照讀法檔組：名稱照讀法檔、檢查過再加上引號，值一律用參數帶；沒有收別人給的查詢的入口。每次都帶時間範圍與筆數上限
+  （時間範圍用資料庫自己的時鐘；往前看的要放得下資料庫斷線後補寫的、時間比較舊的紀錄）。
+- 連線一律唯讀（帳號本身也該是唯讀的，這裡多一層）。
+- 讀到的每一筆換成標準的樣子：{id, ts（ISO 8601，帶時區）, node, level, code, fields, line}；flowcards.walk 照這個走。
+- 編號是寫進去的順序；不同程式幾乎同時記的幾筆，時間可能跟編號差幾微秒：要照時間走的用 ordered 排。
+"""
+import json
+import os
+import re
+from datetime import datetime, timedelta
+
+from .config import EVENT_READ_ROWS
+
+COLUMNS = ("id", "ts", "node", "level", "code", "fields", "line")    # 標準的七欄：編號、時間、哪個程式、等級、代碼、欄位、原文
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _quote(name):
+    """一個名稱（可以是 schema.名稱）→ 加上引號的寫法；不合格的回 None。"""
+    parts = str(name or "").split(".")
+    if not 1 <= len(parts) <= 2 or not all(_NAME.match(p) for p in parts):
+        return None
+    return ".".join(f'"{p}"' for p in parts)
+
+
+def load(path):
+    """讀法檔（services/<服務>.json）的 events_db → (讀法, [寫錯的地方])；沒有這一節回 (None, [])。
+    讀法：{service, view, cols（標準欄名 → 加上引號的欄名）, window（timedelta）}。"""
+    with open(path, encoding="utf-8") as f:
+        spec = (json.load(f) or {}).get("events_db")
+    if spec is None:
+        return None, []
+    problems = []
+    svc = spec.get("service") or {}
+    service = os.environ.get(svc.get("env") or "") or svc.get("default") or ""
+    if not service:
+        problems.append("service 要寫 env 或 default（連線設定檔裡的名稱）")
+    view = _quote(spec.get("view"))
+    if view is None:
+        problems.append(f"view「{spec.get('view')}」不是合格的名稱（英文、數字、底線，可以寫 schema.名稱）")
+    given = spec.get("columns") or {}
+    cols = {k: _quote(given.get(k)) for k in COLUMNS}
+    problems += [f"columns 少了 {k}" if not given.get(k) else f"columns 的 {k}「{given[k]}」不是合格的名稱"
+                 for k in COLUMNS if cols[k] is None or "." in str(given.get(k))]
+    problems += [f"columns 多了 {k}（只認 {'、'.join(COLUMNS)}）" for k in given if k not in COLUMNS]
+    window = spec.get("window_h")
+    if not isinstance(window, (int, float)) or isinstance(window, bool) or window <= 0:
+        problems.append("window_h 要是大於 0 的數字（往前看幾小時）")
+    if problems:
+        return None, problems
+    return {"service": service, "view": view, "cols": cols, "window": timedelta(hours=window)}, []
+
+
+def connect(cfg):
+    """照連線設定檔裡的名稱連（libpq：PGSERVICEFILE、PGPASSFILE 可以指到別的檔），唯讀、自動 commit（每個查詢一個交易，看得到最新寫進去的）。"""
+    import psycopg2
+    conn = psycopg2.connect(f"service={cfg['service']}")
+    conn.set_session(readonly=True, autocommit=True)
+    return conn
+
+
+def _select(cfg):
+    return "SELECT " + ", ".join(cfg["cols"][k] for k in COLUMNS) + f" FROM {cfg['view']}"
+
+
+def _row(values):
+    r = dict(zip(COLUMNS, values))
+    if isinstance(r["ts"], datetime):
+        r["ts"] = r["ts"].isoformat()
+    if isinstance(r["fields"], str):
+        r["fields"] = json.loads(r["fields"] or "{}")
+    r["fields"] = r["fields"] or {}
+    return r
+
+
+def _query(conn, sql, params):
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        return cur.fetchall()
+
+
+def latest(conn, cfg):
+    """現在最後一筆的編號（往前看的範圍裡沒有紀錄時是 0）：從這裡開始跟著讀，之前的不算。"""
+    c = cfg["cols"]
+    rows = _query(conn, f"SELECT max({c['id']}) FROM {cfg['view']} WHERE {c['ts']} >= now() - %s", (cfg["window"],))
+    return int(rows[0][0] or 0) if rows else 0
+
+
+def after(conn, cfg, last, rows=EVENT_READ_ROWS):
+    """編號 last 之後的紀錄，照編號、最多 rows 筆 → [紀錄]。"""
+    c = cfg["cols"]
+    sql = f"{_select(cfg)} WHERE {c['id']} > %s AND {c['ts']} >= now() - %s ORDER BY {c['id']} LIMIT %s"
+    return [_row(v) for v in _query(conn, sql, (int(last), cfg["window"], int(rows)))]
+
+
+def catch_up(conn, cfg, last, rows=EVENT_READ_ROWS):
+    """從編號 last 之後一直讀到沒有新的（每次最多 rows 筆，讀滿了接著再讀）→ ([紀錄], 最後一筆的編號)。"""
+    got = []
+    while True:
+        batch = after(conn, cfg, last, rows)
+        got += batch
+        if batch:
+            last = batch[-1]["id"]
+        if len(batch) < rows:
+            return got, last
+
+
+def first(conn, cfg, pairs):
+    """帶著某一組欄位的值（[(欄位, 值)]，哪一組都算）的第一筆的編號（沒有是 None）：追蹤已經開始的，從這一筆的前面往後讀（catch_up）。"""
+    if not pairs:
+        return None
+    c = cfg["cols"]
+    match = " OR ".join(f"{c['fields']} ->> %s = %s" for _ in pairs)
+    rows = _query(conn, f"SELECT min({c['id']}) FROM {cfg['view']} WHERE {c['ts']} >= now() - %s AND ({match})",
+                  (cfg["window"], *[str(x) for kv in pairs for x in kv]))
+    return int(rows[0][0]) if rows and rows[0][0] is not None else None
+
+
+def ordered(rows):
+    """照時間排，時間一樣照編號（編號是寫進去的順序，不同程式幾乎同時記的可能差幾微秒）。"""
+    return sorted(rows, key=lambda r: (datetime.fromisoformat(r["ts"]), r.get("id") or 0))

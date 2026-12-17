@@ -4,6 +4,7 @@
 - 等車與等工作包結束：只認在線又閒著的那一台；查事件用唯讀帳號、只找這個工作包的結束代碼；
 - 資料區照原本的路徑複製，金鑰、憑證與檔案鎖不複製。
 - 錄到的事件照事件字典核對：代碼在不在、是不是使用中、欄位是不是那一種事件有的。
+- 送的工作包照流程卡走；跟著讀（harness 的讀法 agent_core/eventdb.py）跟整份匯出的比、斷線重連、唯讀的擋法（假的資料庫）。
 
     python3 evals/rmf_sim/selftest.py
 """
@@ -190,6 +191,95 @@ def t_flow():
         assert got['problems'] == [], (run, got['problems'])
 
 
+class FakeConn:
+    """假的資料庫連線：查詢交給 src(sql, params) 回答；記下有沒有關掉。"""
+
+    def __init__(self, src):
+        self.src, self.closed = src, False
+
+    def cursor(self):
+        conn = self
+
+        class Cur:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def execute(self, sql, params=None):
+                self.out = conn.src(sql, params)
+
+            def fetchall(self):
+                return self.out
+        return Cur()
+
+    def close(self):
+        self.closed = True
+
+
+def t_read():
+    meta = {'package': 'WP_0815', 'robot': 'amr_07', 'stops': ['p0', 'p1']}
+    rows = [{**r, 'node': 'orchestrtor', 'line': r['code']} for r in s1_rows(**meta)]
+    # 跟著讀到的跟整份匯出的比（規則 1、2）：只比 start 之後、讀到的最後一筆以前；時間是同一個時間點就算一樣
+    assert sim.against_read(rows, rows[3:], 3) == [] and sim.against_read(rows, rows[3:10], 3) == []
+    assert sim.against_read(rows, rows[3:6] + rows[7:], 3) == ['漏了 1 筆：編號 [7]']
+    assert sim.against_read(rows, rows[3:] + rows[-1:], 3) == [f'重複讀到：編號 [{rows[-1]["id"]}]']
+    assert sim.against_read(rows, rows[4:5] + rows[3:4] + rows[5:], 3) == ['沒有照編號']
+    other = [dict(r) for r in rows[3:]]
+    other[0]['ts'] = '2026-12-17T08:12:04.5+00:00'                      # 同一個時間點，寫法不同
+    assert sim.against_read(rows, other, 3) == []
+    other[1]['fields'] = {'package': 'WP_0816'}
+    assert sim.against_read(rows, other, 3) == ['內容不一樣 1 筆：編號 [5]']
+    extra = {**rows[-1], 'id': 999}
+    assert sim.against_read(rows, rows[3:] + [extra], 3) == ['多了 1 筆（整份匯出的沒有）：編號 [999]']
+    # 照流程卡走的比：要比的部分一樣就算一樣（時間寫法不同也一樣），少了一筆就不一樣
+    whole = sim.walk_view(sim.against_flow(rows, meta))
+    assert sim.walk_view(sim.against_flow(rows[1:], meta)) == whole, '不是這一包的那一筆不影響'
+    moved = [dict(r) for r in rows]
+    moved[3]['ts'] = '2026-12-17T08:12:04.5+00:00'                       # 派出那一筆：同一個時間點，寫法不同
+    assert sim.walk_view(sim.against_flow(moved, meta)) == whole
+    assert sim.walk_view(sim.against_flow([r for r in rows if r['code'] != 'ORC_ITEM_DONE'], meta)) != whole
+    # 跟著讀（假的資料庫：每問一次多寫進 4 筆；都寫完了叫它停）：每次最多 3 筆、讀滿了接著讀；讀到 10 筆斷線、從記下的編號重連；不漏、不重複
+    cfg, _ = sim.eventdb.load(sim.SERVICE)
+    arrived, connects = [], []
+
+    def src(sql, params):
+        if len(arrived) < len(rows):
+            arrived.extend(rows[len(arrived):len(arrived) + 4])
+        else:
+            follow.done.set()
+        last, _, n = params
+        return [tuple(r[k] for k in sim.eventdb.COLUMNS) for r in arrived if r['id'] > last][:n]
+
+    def connect(_cfg):
+        connects.append(FakeConn(src))
+        return connects[-1]
+
+    follow = sim.Follow(cfg, connect, 0, size=3, every=0, drop=10)
+    follow.run()
+    assert follow.error == '' and [r['id'] for r in follow.rows] == [r['id'] for r in rows], (follow.error, [r['id'] for r in follow.rows])
+    assert follow.restarts == 1 and len(connects) == 2 and all(c.closed for c in connects), (follow.restarts, len(connects))
+    assert follow.most > 3 and follow.paged >= 1, ('一次讀到超過 3 筆＝讀滿了接著讀', follow.most, follow.paged)
+    assert sim.against_read(rows, follow.rows, 0) == []
+
+    def refuse(_cfg):
+        raise OSError('連不上')
+    broken = sim.Follow(cfg, refuse, 0, every=0)
+    broken.run()
+    assert broken.error == 'OSError: 連不上' and broken.rows == []
+    # 唯讀（規則 4）：照錯誤訊息認是不是被擋；別的錯（例：斷線）不算擋住
+
+    def says(text):
+        def src(sql, params):
+            raise RuntimeError(text(sql))
+        return FakeConn(src)
+    assert sim.blocked(says(lambda sql: 'cannot execute CREATE TABLE in a read-only transaction' if sql.startswith('CREATE')
+                            else 'permission denied for schema rmf')) == {'write': True, 'internal': True}
+    assert sim.blocked(says(lambda sql: 'server closed the connection unexpectedly')) == {'write': False, 'internal': False}
+    assert sim.blocked(FakeConn(lambda sql, params: [])) == {'write': False, 'internal': False}
+
+
 def main():
     tests = [("讀部署腳本的地圖（各取第一個；改了寫法就停）、robots.yaml 的車（註解、數字開頭的不算）", t_deploy_and_roster),
              ("挑出發點與兩站：路網跟模擬車一樣（單行道、另一頭不在圖上的不算），只挑走得到也走得回的，兩站先挑工作站、出發點先挑停車位，"
@@ -202,7 +292,10 @@ def main():
              ("錄到的事件照事件字典核對：字典沒有的代碼、已移除的代碼、那一種事件沒有的欄位各記下來（沒有代碼的也算）；"
               "都對上只有筆數；字典讀得到", t_dictionary),
              ("送的工作包照流程卡〈工作包〉走（照 S1 的樣子做的一包）：走完、一站一輪、站照送的順序、車是那一台、沒有出事；照時間排（幾乎同時的晚到只補時間）；"
-              "少一站的做完、少了完成、中途中止、授權逾時換車各指出哪裡；本機有錄好的 S1 時也照卡走完", t_flow)]
+              "少一站的做完、少了完成、中途中止、授權逾時換車各指出哪裡；本機有錄好的 S1 時也照卡走完", t_flow),
+             ("跟著讀（harness 的讀法，假的資料庫一批一批寫進去）：每次最多幾筆、讀滿了接著讀，讀到一半斷線、從記下的編號重連，不漏、不重複；"
+              "跟整份匯出的比（只比讀到的那一段，同一個時間點寫法不同也算一樣）：漏了、重複、沒照編號、內容不一樣、多了各指出；"
+              "照流程卡走的結果比要比的部分；連不上記下錯；唯讀照錯誤訊息認（別的錯不算擋住）", t_read)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

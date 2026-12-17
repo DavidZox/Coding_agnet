@@ -13,8 +13,10 @@ fleet_sim.py（docs/hw_spec_analysis/scripts/load/）。劇本扮演在網頁按
 用法（照順序；做過的會略過）：
   python3 evals/rmf_sim/sim.py image      建映像、下載 postgres:17（第一次要下載，約 10 分鐘）
   python3 evals/rmf_sim/sim.py build      匯出原始碼、建置 fih_rmf_msgs、fih_rmf_maps、fih_rmf_system
-  python3 evals/rmf_sim/sim.py run s1     起一套、跑劇本 S1、錄下來（~/cah_eval/rmf_sim/runs/<時間>/），跑完關掉；--keep 留著
-  python3 evals/rmf_sim/sim.py up         只起一套（開發時讀它用），不跑劇本
+  python3 evals/rmf_sim/sim.py run s1     起一套、跑劇本 S1、錄下來（~/cah_eval/rmf_sim/runs/<時間>/），跑完關掉；--keep 留著。
+                                          跑的時候 harness 的讀法（agent_core/eventdb.py）跟著讀事件資料庫，跑完跟整份匯出的比（meta.json 的 read）
+  python3 evals/rmf_sim/sim.py up         只起一套（開發時讀它用），不跑劇本。harness 的讀法連這一套：
+                                          PGSERVICEFILE=~/cah_eval/rmf_sim/pg_service.conf PGPASSFILE=~/cah_eval/rmf_sim/pgpass（up 寫、down 刪）
   python3 evals/rmf_sim/sim.py down       關掉、刪掉容器與網路（紀錄留著）
   python3 evals/rmf_sim/sim.py status     現在的狀態
   python3 evals/rmf_sim/sim.py check [紀錄]  錄到的事件照事件字典重新核對、送的工作包照流程卡再走一次（預設最新的一次；字典或卡改了之後用），
@@ -31,6 +33,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -41,7 +44,7 @@ from pathlib import Path
 
 SKILLS = Path(__file__).resolve().parents[2] / 'skills_system'
 sys.path.insert(0, str(SKILLS.parent))
-from agent_core import datamap, flowcards  # noqa: E402  照流程卡走（通用的程式；卡與地圖在 skills_system）
+from agent_core import datamap, eventdb, flowcards  # noqa: E402  讀事件資料庫、照流程卡走（通用的程式；讀法、卡與地圖在 skills_system）
 
 REPO = Path(os.environ.get('CAH_RMF_REPO', '~/fih_humanoid_amr')).expanduser()
 ROOT = Path(os.environ.get('CAH_RMF_SIM', '~/cah_eval/rmf_sim')).expanduser()
@@ -65,6 +68,9 @@ STATE = ROOT / 'state.json'                                     # 起著的這�
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # 只連本機，不走代理
 DICTIONARY = SKILLS / 'maps' / 'rmf_dispatch_dictionary.json'   # 調度系統的事件字典
 FLOW = '工作包'                                                  # 劇本送的工作包照流程卡的這一節走（skills_system/flows/rmf_dispatch.md）
+SERVICE = SKILLS / 'services' / 'rmf.json'                       # 讀法檔：events_db 是 harness 讀事件資料庫的讀法
+PG_SERVICE_FILE, PG_PASS_FILE = ROOT / 'pg_service.conf', ROOT / 'pgpass'   # 這一套的連線設定檔與密碼檔（權限 600，up 寫、down 刪）
+FOLLOW_ROWS, FOLLOW_DROP = 5, 50                                  # 跟著讀：每次最多幾筆（故意小：S1 一秒最多約 20 筆，5 筆才會讀滿接著讀）、讀到幾筆之後斷線重連一次
 
 
 def say(text: str) -> None:
@@ -429,7 +435,11 @@ def cmd_up(_args) -> dict:
                 "ALTER ROLE ai_agent SET statement_timeout = '30s'",
                 'ALTER ROLE ai_agent CONNECTION LIMIT 5'):
         psql(sql)
-    say(f'[PASS] 起好了：網頁 {WEB}、資料庫 127.0.0.1:{PG_PORT}（唯讀帳號 ai_agent，密碼在 {STATE}）；紀錄在 {run_dir}')
+    cfg = reader_cfg()                # harness 的讀法照連線設定檔裡的名稱連（fih_rmf_system 的 guide.md 5.2）：這一套的放在 ROOT
+    private(PG_SERVICE_FILE, f'[{cfg["service"]}]\nhost=127.0.0.1\nport={PG_PORT}\ndbname=rmf\nuser=ai_agent\n')
+    private(PG_PASS_FILE, f'127.0.0.1:{PG_PORT}:rmf:ai_agent:{state["ai_password"]}\n')
+    say(f'[PASS] 起好了：網頁 {WEB}、資料庫 127.0.0.1:{PG_PORT}（唯讀帳號 ai_agent，密碼在 {STATE}；harness 的讀法用 PGSERVICEFILE={PG_SERVICE_FILE}、'
+        f'PGPASSFILE={PG_PASS_FILE}）；紀錄在 {run_dir}')
     return state
 
 
@@ -506,19 +516,19 @@ def against_dictionary(rows: list[dict], events: dict) -> dict:
     return {'checked': len(rows), 'unknown': dict(unknown), 'retired': dict(retired), 'fields': fields}
 
 
-def ordered(rows: list[dict]) -> list[dict]:
-    """事件照時間排：資料庫的編號是寫進去的順序，不同程式幾乎同時記的幾筆可能差幾微秒；時間一樣照編號。"""
-    return sorted(rows, key=lambda r: (datetime.fromisoformat(r['ts']), r.get('id') or 0))
+def card() -> tuple:
+    """流程卡〈FLOW〉那一節（沒有是 None）與資料地圖。"""
+    maps, _ = datamap.load(str(SKILLS))
+    return next((f for f in flowcards.load(str(SKILLS))[0] if f['name'] == FLOW), None), maps
 
 
 def against_flow(rows: list[dict], meta: dict) -> dict:
     """錄到的事件照流程卡〈工作包〉走劇本送的那一包（agent_core/flowcards.py；框架討論紀錄第 5 節〈st2b〉規則 2）→ 走到哪（flowcards.walk 的結果）
     加 problems（對不上劇本的地方）：S1 是一般的一包——要走到最後一步、一站一輪而且站照送的順序、每一輪走到一輪的最後一步、車是模擬的那一台、沒有出事。"""
-    maps, _ = datamap.load(str(SKILLS))
-    flow = next((f for f in flowcards.load(str(SKILLS))[0] if f['name'] == FLOW), None)
+    flow, maps = card()
     if flow is None:
         return {'problems': [f'流程卡沒有〈{FLOW}〉這一節，或寫錯了（skills_system/flows/；domain 的自我測試會指出哪裡）']}
-    got = flowcards.walk(flow, ordered(rows), meta['package'], maps)
+    got = flowcards.walk(flow, eventdb.ordered(rows), meta['package'], maps)
     last, round_end = flow['steps'][-1]['say'], [st['say'] for st in flow['steps'] if st['repeat']][-1]
     stops = [r['values'].get('站') for r in got['rounds']]
     cars = sorted({r['values'].get('車') or '（沒有）' for r in got['rounds']})
@@ -531,12 +541,129 @@ def against_flow(rows: list[dict], meta: dict) -> dict:
     return {**got, 'problems': problems}
 
 
-def record(state: dict, result: dict, error: str) -> dict:
+# ---------- 跟著讀（harness 的讀法 agent_core/eventdb.py；框架討論紀錄第 5 節〈st3r〉） ----------
+
+def reader_cfg() -> dict:
+    """讀法檔的 events_db；連線設定檔與密碼檔指到這一套的（這個程式自己的環境變數，libpq 照它找）。"""
+    os.environ['PGSERVICEFILE'], os.environ['PGPASSFILE'] = str(PG_SERVICE_FILE), str(PG_PASS_FILE)
+    cfg, problems = eventdb.load(SERVICE)
+    if cfg is None:
+        fail(f'讀法檔 {SERVICE} 沒有 events_db 或寫錯了：{"；".join(problems) or "沒有這一節"}')
+    return cfg
+
+
+class Follow(threading.Thread):
+    """跟著讀（規則 1、2）：從編號 start 之後，每 every 秒讀到沒有新的（每次最多 size 筆，讀滿了接著讀）；讀到 drop 筆之後斷線一次、
+    從記下的編號重連接著讀；finish 之後再讀一次就停。讀到的照讀的順序放在 rows；most 是一次讀到最多幾筆，paged 是幾次讀滿了接著讀。"""
+
+    def __init__(self, cfg: dict, connect, start: int, size: int = FOLLOW_ROWS, every: float = 1.0, drop: int = FOLLOW_DROP):
+        super().__init__(daemon=True)
+        self.cfg, self.connect, self.start_id, self.last = cfg, connect, start, start
+        self.size, self.every, self.drop = size, every, drop
+        self.rows, self.polls, self.restarts, self.error, self.most, self.paged = [], 0, 0, '', 0, 0
+        self.done = threading.Event()
+
+    def run(self) -> None:
+        conn = None
+        try:
+            conn = self.connect(self.cfg)
+            while True:
+                stopping = self.done.wait(self.every)
+                got, self.last = eventdb.catch_up(conn, self.cfg, self.last, self.size)
+                self.polls += 1
+                self.rows += got
+                self.most, self.paged = max(self.most, len(got)), self.paged + (len(got) >= self.size)
+                if not self.restarts and len(self.rows) >= self.drop:
+                    conn.close()
+                    conn = self.connect(self.cfg)       # 重連：只帶著記下的編號（self.last）
+                    self.restarts += 1
+                if stopping:
+                    return
+        except Exception as e:                          # 讀不到就停；比的時候寫出來
+            self.error = f'{type(e).__name__}: {e}'
+        finally:
+            if conn is not None:
+                conn.close()
+
+    def finish(self) -> None:
+        self.done.set()
+        self.join(timeout=120)
+
+
+def against_read(dump: list[dict], got: list[dict], start: int) -> list[str]:
+    """跟著讀到的（got）跟整份匯出的（dump）比（規則 1、2）：編號 start 之後、讀到的最後一筆以前要一模一樣——不漏、不重複、照編號，
+    時間（同一個時間點就算）、哪個程式、等級、代碼、欄位、原文都一樣 → [對不上的地方]。"""
+    ids = [r['id'] for r in got]
+    seen = {r['id']: r for r in got}
+    end = max(ids) if ids else start
+    want = {r['id']: r for r in dump if start < r['id'] <= end}
+    twice = sorted(i for i, n in Counter(ids).items() if n > 1)
+    out = [f'重複讀到：編號 {twice[:10]}'] if twice else []
+    out += ['沒有照編號'] if ids != sorted(ids) else []
+    missing, extra = sorted(set(want) - set(seen)), sorted(set(seen) - set(want))
+    out += [f'漏了 {len(missing)} 筆：編號 {missing[:10]}'] if missing else []
+    out += [f'多了 {len(extra)} 筆（整份匯出的沒有）：編號 {extra[:10]}'] if extra else []
+    differ = [i for i in sorted(set(want) & set(seen)) if datetime.fromisoformat(want[i]['ts']) != datetime.fromisoformat(seen[i]['ts'])
+              or any(want[i].get(k) != seen[i].get(k) for k in ('node', 'level', 'code', 'fields', 'line'))]
+    out += [f'內容不一樣 {len(differ)} 筆：編號 {differ[:10]}'] if differ else []
+    return out
+
+
+def walk_view(walked: dict) -> dict:
+    """照流程卡走的結果裡要比的部分（時間換成時間點，寫法不同也算同一個）：走到哪、怎麼結束、出事、幾筆、每一步與每一輪。"""
+    def times(steps: dict) -> dict:
+        return {k: [datetime.fromisoformat(t) for t in v] for k, v in steps.items()}
+    return {'at': walked.get('at'), 'ended': (walked.get('ended') or {}).get('code'), 'records': walked.get('records'),
+            'trouble': [t['code'] for t in walked.get('trouble') or []], 'steps': times(walked.get('steps') or {}),
+            'rounds': [{'at': r['at'], 'again': r['again'], 'values': r['values'], 'steps': times(r['steps'])} for r in walked.get('rounds') or []]}
+
+
+def blocked(conn) -> dict:
+    """同一個連線設定檔連的：寫入、讀系統內部的資料表都要被擋（規則 4）→ {write: 擋住了, internal: 擋住了}。"""
+    out = {}
+    for name, sql, said in (('write', 'CREATE TABLE analytics.cah_probe (i int)', 'read-only'),
+                            ('internal', 'SELECT 1 FROM rmf.events LIMIT 1', 'permission denied')):
+        try:
+            with conn.cursor() as cur:
+                cur.execute(sql)
+            out[name] = False
+        except Exception as e:                          # psycopg2 的錯：照錯誤訊息認是不是被擋
+            out[name] = said in str(e)
+    return out
+
+
+def read_report(events: list[dict], follow: Follow, cfg: dict, meta: dict) -> dict:
+    """跟著讀的結果寫進 meta.json 的 read（規則 1～4）：跟整份匯出的比、照流程卡走的比、從這一包的第一筆往後讀、唯讀。"""
+    out = {'start': follow.start_id, 'size': follow.size, 'polls': follow.polls, 'rows': len(follow.rows), 'most': follow.most,
+           'paged': follow.paged, 'restarts': follow.restarts}
+    problems = [f'跟著讀的時候出錯：{follow.error}'] if follow.error else []
+    problems += against_read(events, follow.rows, follow.start_id)
+    problems += [] if follow.restarts else [f'沒有斷線重連過（讀到 {len(follow.rows)} 筆，不到 {follow.drop} 筆）']
+    conn = eventdb.connect(cfg)
+    try:
+        flow, maps = card()
+        if meta.get('package') and flow is not None and 'flow' in meta:
+            same = walk_view(against_flow(follow.rows, meta)) == walk_view(meta['flow'])
+            problems += [] if same else ['跟著讀到的照流程卡走，跟用整份匯出的走的不一樣']
+            fields = sorted({f for _, ns in maps for n in ns if (n['source'] or {}).get('events')
+                             for f, to in n['relations'] if to == flow['object']})
+            start = eventdb.first(conn, cfg, [(f, meta['package']) for f in fields])
+            rows = eventdb.catch_up(conn, cfg, start - 1)[0] if start else []
+            out['history'] = {'fields': fields, 'first': start, 'rows': len(rows)}
+            if not start or walk_view(against_flow(rows, meta)) != walk_view(meta['flow']):
+                problems.append(f'從這一包的第一筆（{start}）往後讀，照流程卡走的跟用整份匯出的走的不一樣')
+        out['blocked'] = blocked(conn)
+        problems += [f'唯讀沒擋住：{k}' for k, v in out['blocked'].items() if not v]
+    finally:
+        conn.close()
+    return {**out, 'problems': problems}
+
+
+def record(state: dict, result: dict, error: str, follow: Follow, cfg: dict) -> dict:
     """錄下來：全部的事件（唯讀帳號讀 analytics.events）、部署腳本的輸出、資料區（金鑰除外），寫 meta.json。"""
     run_dir = Path(state['run_dir'])
     rows = psql('SELECT row_to_json(e) FROM (SELECT * FROM analytics.events ORDER BY id) e', reader=True, check=False)
     (run_dir / 'events.jsonl').write_text(rows.stdout, encoding='utf-8')
-    probe = psql('CREATE TABLE analytics.cah_probe (i int)', reader=True, check=False)
     logs = sh(['docker', 'logs', SIM], check=False)
     (run_dir / 'logs' / 'deploy.log').write_text(logs.stdout + logs.stderr, encoding='utf-8')
     events = [json.loads(line) for line in rows.stdout.splitlines() if line.strip()]
@@ -544,31 +671,44 @@ def record(state: dict, result: dict, error: str) -> dict:
     meta = {'error': error, 'repo_head': git('rev-parse', '--short=9', 'HEAD'), 'src': state['src'], 'image': state['image'],
             'domain': DOMAIN, 'web': WEB, 'pg': f'127.0.0.1:{PG_PORT}', 'started': state['started'], 'recorded': now(),
             'events': sum(codes.values()), 'codes': dict(codes.most_common()), 'dictionary': against_dictionary(events, dictionary_events()),
-            'ai_agent_read_only': probe.returncode != 0 and 'read-only' in probe.stderr,
             'appdata': copy_appdata(run_dir / 'home' / '.fih_rmf', run_dir / 'appdata'), **result}
     if result.get('package'):
         meta['flow'] = against_flow(events, meta)
+    meta['read'] = read_report(events, follow, cfg, meta)
     (run_dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
     return meta
 
 
 def cmd_run(args) -> None:
     state = cmd_up(args)
+    cfg = reader_cfg()
+    conn = eventdb.connect(cfg)
+    try:
+        start = eventdb.latest(conn, cfg)                # 從現在開始跟著讀，之前的不算
+    finally:
+        conn.close()
+    follow = Follow(cfg, eventdb.connect, start)
+    follow.start()
     result, error = {}, ''
     try:
         result = s1(state)
     except SystemExit as e:          # 劇本中途失敗：錄到的照樣留下來，方便查
         error = str(e)
-    meta = record(state, result, error)
+    follow.finish()
+    meta = record(state, result, error, follow, cfg)
     if not args.keep:
         cmd_down(args)
     if error:
         fail(f'{error.removeprefix("[ERROR] ")}（錄到的在 {state["run_dir"]}）')
-    walked = meta['flow']
+    walked, read = meta['flow'], meta['read']
     if walked['problems']:
         fail(f'S1 錄好了，照流程卡走對不上劇本（{state["run_dir"]} 的 meta.json 的 flow）：{"；".join(walked["problems"])}')
+    if read['problems']:
+        fail(f'S1 錄好了，跟著讀的對不上（{state["run_dir"]} 的 meta.json 的 read）：{"；".join(read["problems"])}')
     say(f'[PASS] S1 錄好了：{state["run_dir"]}；事件 {meta["events"]} 筆，工作包 {meta["end"]}，照流程卡走到「{walked["at"]}」、'
-        f'{len(walked["rounds"])} 站；唯讀帳號擋得住寫入：{meta["ai_agent_read_only"]}；資料區 {len(meta["appdata"])} 個檔')
+        f'{len(walked["rounds"])} 站；跟著讀 {read["rows"]} 筆（每秒讀一次、讀了 {read["polls"]} 次，一次最多讀到 {read["most"]} 筆，{read["paged"]} 次讀滿 {read["size"]} 筆接著讀；斷線重連 {read["restarts"]} 次）'
+        f'跟整份匯出的一樣，照流程卡走的也一樣；從這一包的第一筆往後讀（{read["history"]["rows"]} 筆）也一樣；唯讀擋得住寫入與內部的資料表；'
+        f'資料區 {len(meta["appdata"])} 個檔')
 
 
 def cmd_down(_args) -> None:
@@ -577,7 +717,7 @@ def cmd_down(_args) -> None:
             sh(['docker', 'rm', '-f', '-v', name])
     if exists('network', NETWORK):
         sh(['docker', 'network', 'rm', NETWORK])
-    for path in (STATE, ROOT / 'pg.env', ROOT / 'sim.env'):
+    for path in (STATE, ROOT / 'pg.env', ROOT / 'sim.env', PG_SERVICE_FILE, PG_PASS_FILE):
         path.unlink(missing_ok=True)
     say(f'[PASS] 關掉了：{SIM}、{PG} 與網路 {NETWORK} 都刪了（紀錄留在 {ROOT / "runs"}）')
 

@@ -18,7 +18,7 @@
 PY=~/aiagent_venv_env/.venv/bin/python
 $PY evals/rmf_sim/sim.py image      # 建映像、下載 postgres:17（第一次約 10 分鐘；有了就略過）
 $PY evals/rmf_sim/sim.py build      # 匯出原始碼、建置 fih_rmf_msgs、fih_rmf_maps、fih_rmf_system（原始碼沒變就略過；--force 重建）
-$PY evals/rmf_sim/sim.py run s1     # 起一套、跑劇本 S1、錄下來，跑完關掉（--keep 留著）
+$PY evals/rmf_sim/sim.py run s1     # 起一套、跑劇本 S1、錄下來，跑完關掉（--keep 留著）；跑的時候 harness 的讀法跟著讀事件資料庫
 $PY evals/rmf_sim/sim.py up         # 只起一套（開發時讀它用）；down 關掉；status 看現在的狀態
 $PY evals/rmf_sim/sim.py check      # 錄到的事件照事件字典重新核對、送的工作包照流程卡再走一次（預設最新的一次，可以給紀錄的資料夾；字典或卡改了之後用）
 $PY evals/rmf_sim/selftest.py       # 自我測試（不用 docker，幾秒；phase_check 的 rmf_sim_selftest）
@@ -26,7 +26,10 @@ $PY evals/rmf_sim/selftest.py       # 自我測試（不用 docker，幾秒；ph
 
 帶起的方式照部署：`deploy_manager/scripts/rmf_deploy.sh`（資料庫的 migration、event_recorder、RMF 的各部分），開事件紀錄
 （`RMF_ENABLE_EVENT_RECORDER=true`）；資料庫是一次性的 PostgreSQL 17。唯讀帳號 `ai_agent` 照 fih_rmf_system 的
-`docs/design/postgresql/guide.md` 第 4 節建（rmf_reader 群組、預設唯讀、30 秒逾時、最多 5 個連線），harness 之後也用這種帳號讀。
+`docs/design/postgresql/guide.md` 第 4 節建（rmf_reader 群組、預設唯讀、30 秒逾時、最多 5 個連線），harness 也用這種帳號讀。
+harness 的讀法（`agent_core/eventdb.py`，讀法檔 `skills_system/services/rmf.json` 的 `events_db`）照連線設定檔裡的名稱連（guide.md 5.2）：
+`up` 在 `~/cah_eval/rmf_sim/` 寫這一套的 `pg_service.conf` 與 `pgpass`（權限 600，`down` 刪），用的時候設
+`PGSERVICEFILE=~/cah_eval/rmf_sim/pg_service.conf PGPASSFILE=~/cah_eval/rmf_sim/pgpass`。
 車用 fih_rmf_system 自己的 `docs/hw_spec_analysis/scripts/load/fleet_sim.py`。
 
 ## 劇本
@@ -42,8 +45,8 @@ $PY evals/rmf_sim/selftest.py       # 自我測試（不用 docker，幾秒；ph
 
 | 檔案 | 內容 |
 |---|---|
-| `meta.json` | 劇本做了什麼、什麼時候（`steps`）、送的工作包、結束的代碼、事件的筆數與每種代碼幾筆、照事件字典核對的結果（`dictionary`：字典沒有的代碼、已移除的代碼、那一種事件沒有的欄位；都對上時三個都是空的）、送的工作包照流程卡走到哪（`flow`：`agent_core/flowcards.py` 的 `walk` 加 `problems`——S1 要走到「完成」、一站一輪、站照送的順序、車是模擬的那一台、沒有出事）、唯讀帳號擋不擋得住寫入、原始碼與映像的版本、錄到的資料區檔案 |
-| `events.jsonl` | 事件資料庫的全部事件（唯讀帳號讀 `analytics.events`，一行一筆） |
+| `meta.json` | 劇本做了什麼、什麼時候（`steps`）、送的工作包、結束的代碼、事件的筆數與每種代碼幾筆、照事件字典核對的結果（`dictionary`：字典沒有的代碼、已移除的代碼、那一種事件沒有的欄位；都對上時三個都是空的）、送的工作包照流程卡走到哪（`flow`：`agent_core/flowcards.py` 的 `walk` 加 `problems`——S1 要走到「完成」、一站一輪、站照送的順序、車是模擬的那一台、沒有出事）、跟著讀的結果（`read`：harness 的讀法從送之前的最後一筆每秒往後讀——每次最多 5 筆（故意小：S1 最忙的一秒約 20 筆）、讀滿了接著讀、讀到 50 筆斷線重連一次——跟整份匯出的比；`most` 一次最多讀到幾筆、`paged` 幾次讀滿接著讀；`history` 從這一包的第一筆往後讀；`blocked` 同一個連線設定檔寫入與讀內部的資料表有沒有被擋；`problems` 對不上的地方）、原始碼與映像的版本、錄到的資料區檔案 |
+| `events.jsonl` | 事件資料庫的全部事件（唯讀帳號用 psql 讀 `analytics.events`，一行一筆；跟 harness 的讀法是兩條路，拿來比） |
 | `api/before/`、`api/done/`、`api/after/` | 送工作包前、結束後、改參數後，網頁 GET 讀得到的狀態（資源、中斷、排程、車、站、地圖、系統參數、自動調度、名冊、工作包） |
 | `appdata/` | 資料區（`/root/.fih_rmf`）照原本的路徑，金鑰、憑證除外：`settings/overrides.yaml`（誰改的、什麼時候）、`startup/<次>/`、`fleet_roster.json`… |
 | `logs/deploy.log`、`logs/fleet.log` | 部署腳本與模擬車的輸出（一般的 log 不進事件資料庫，要看就看這裡） |
