@@ -20,6 +20,13 @@ PROJECT = os.path.dirname(os.path.dirname(HERE))
 COPY = ["agent_core", "skills_system", "prompts"]
 
 
+def forget_copy():
+    """忘掉已經載入的 agent_core、skills_system：情境開始時改讀複製的那一份；結束時那一份刪掉了，也要忘掉，
+    不然後面同一個程序裡的測試（例：sim_test 載入的 site_map 用 agent_core.geometry）會到刪掉的資料夾找。"""
+    for m in [m for m in sys.modules if m.startswith(("agent_core", "skills_system"))]:
+        del sys.modules[m]
+
+
 def scenario(name, fn, results):
     tmp = tempfile.mkdtemp(prefix="ops_selftest_")
     for it in COPY:
@@ -34,8 +41,7 @@ def scenario(name, fn, results):
         f.write("controller:\n  max_vel_x: 0.26\n  min_vel_x: 0.0\n")
     os.environ["AGENT_PERF_LOG"] = "0"
     sys.path.insert(0, tmp)
-    for m in [m for m in sys.modules if m.startswith(("agent_core", "skills_system"))]:
-        del sys.modules[m]
+    forget_copy()
     cwd = os.getcwd()
     os.chdir(tmp)
     try:
@@ -53,6 +59,7 @@ def scenario(name, fn, results):
     finally:
         os.chdir(cwd)
         sys.path.remove(tmp)
+        forget_copy()
         shutil.rmtree(tmp, ignore_errors=True)
 
 

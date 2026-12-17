@@ -2433,6 +2433,107 @@ def main():
                                   "columns 的 ts「j.at」不是合格的名稱", "columns 少了 line",
                                   "columns 多了 colour（只認 id、ts、node、level、code、fields、line）", "window_h 要是大於 0 的數字（往前看幾小時）"]), got
 
+        def t_places():
+            # 位置（agent_core/places.py；框架討論紀錄第 5 節〈st3p〉規則 5）：技能書的讀法檔讀得懂；假的第二個系統（倉庫：貨架、走道、單行區，
+            # 欄位名、編號、路段的寫法都不一樣）照它的讀法與字典寫出一樣格式的句子——停在、到了、在路上、停在路段上（未確認）、定位不到、沒有位置、
+            # 離線；屬性的值照字典說（括號裡的補充不說、數字帶單位、指到點的寫點）；只說讀法檔說的那幾種區域與區域裡幾台；附近的區域只在停著時量、
+            # 超過距離不說；手上的工作、就在要去的那一點、兩站之間保留給哪一包（系統沒有這一欄就說手上沒有工作）；拓樸沒有的點、路段、區域與
+            # 字典沒有的值照實寫、列出來；寫錯的讀法指出哪裡
+            from agent_core import places
+            real, bad = places.load(os.path.join(PROJECT, "skills_system", "services", "rmf.json"))
+            assert bad == [] and real["say"]["near"] and real["moving"]["under"] and real["state"]["reserved"], (real, bad)
+            cfg = {"topology": {"get": "/v1/layout", "points": "spots", "edges": "aisles", "zones": "areas", "id": "code", "name": "title",
+                                "x": "px", "y": "py", "ends": ["a", "b"], "ring": "outline", "kind": "area_type", "fields": "props",
+                                "key": "name", "value": "val", "point": "Spot", "zone": "Area"},
+                   "state": {"get": "/v1/fleet", "robots": "carts", "robot": "cart", "seen": "", "online": "connected", "unlocated": "lost",
+                             "nearest": "near_spot", "nearest_m": "near_m", "package": "order", "target": "goal", "occupancies": "holds",
+                             "occupant": "cart", "occupied": "on", "resource": "what", "confirmed": "sure", "at_point": "spot",
+                             "at_edge": "aisle", "areas": "zones", "area": "zone", "inside": "carts", "reserved": "hold_for"},
+                   "moving": {"get": "/v1/motion", "robots": "carts", "robot": "cart", "under": "", "edge": "leg", "arrived": "done"},
+                   "say": {"sep": "~", "point": ["role", "slots", "buffer"], "zone": ["limit", "gate", "rule"], "inside": ["ONEWAY"],
+                           "near": {"NOGO": 2.0}, "package": "訂單"}}
+            path = os.path.join(tmp, "wms_places.json")
+
+            def spec(section):
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump({"title": "倉庫", **({"places": section} if section is not None else {})}, f, ensure_ascii=False)
+                return path
+            wms, bad = places.load(spec(cfg))
+            assert bad == [] and wms == cfg, bad
+            words = {"Spot:role": {"label": "用途", "type": "enum", "values": {"SHELF": "貨架", "DOCK": "月台（卸貨口）"}},
+                     "Spot:slots": {"label": "車位（台）", "type": "int"},
+                     "Spot:buffer": {"label": "等候位", "type": "id_list", "ref": "Spot"},
+                     "Area:area_type": {"label": "區域種類", "type": "enum", "values": {"ONEWAY": "單行區（新）", "NOGO": "禁區", "SLOW": "慢行區"}},
+                     "Area:limit": {"label": "最多（台）", "type": "int"},
+                     "Area:gate": {"label": "入口", "type": "id_list", "ref": "Spot"},
+                     "Area:rule": {"label": "順序", "type": "enum", "values": {"FIFO": "先到先進"}}}
+
+            def spot(code, title, x, y, **props):
+                return {"code": code, "title": title, "px": x, "py": y, "props": [{"name": k, "val": v} for k, v in props.items()]}
+
+            def area(code, title, kind, ring, **props):
+                return {"code": code, "title": title, "area_type": kind, "outline": ring, "props": [{"name": k, "val": v} for k, v in props.items()]}
+            square = [[-1, -1], [6, -1], [6, 1], [-1, 1]]
+            topo = {"spots": [spot("A-1", "A 排貨架", 0.0, 0.0, role="SHELF", slots=1, buffer=["W-1"]), spot("W-1", "等候位", 0.0, 2.0, role="COLD"),
+                              spot("X-1", "", 5.0, 0.0), spot("D-1", "月台", 10.0, 0.0, role="DOCK", slots=2.0, buffer=[])],
+                    "aisles": [{"a": "A-1", "b": "X-1"}, {"a": "X-1", "b": "D-1"}, {"a": "A-1", "b": "W-1"}],
+                    "areas": [area(7, "A 走道", "ONEWAY", square, limit=1, gate=["X-1"], rule="FIFO"),
+                              area(8, "", "NOGO", [[-1, -3], [1, -3], [1, -1.5], [-1, -1.5]]),
+                              area(9, "冷凍庫", "NOGO", [[9, -1], [11, -1], [11, 1], [9, 1]]),
+                              area(10, "慢行", "SLOW", square)]}
+            carts = [("c1", True, "SO-9", "D-1"), ("c2", True, "", ""), ("c3", True, "SO-7", "A-1"), ("c4", False, "", ""),
+                     ("c5", True, "", ""), ("c6", True, "", ""), ("c7", True, "SO-1", "Z-9"), ("c8", True, "", "")]
+            state = {"carts": [{"cart": c, "connected": on, "order": o, "goal": g} for c, on, o, g in carts],
+                     "holds": [{"cart": "c2", "on": "spot", "what": "A-1", "sure": True}, {"cart": "c4", "on": "aisle", "what": "X-1~D-1", "sure": False},
+                               {"cart": "c7", "on": "spot", "what": "D-1", "sure": True}, {"cart": "c8", "on": "spot", "what": "W-1"}],
+                     "zones": [{"zone": 7, "carts": ["c2", "c1"]}, {"zone": 10, "carts": ["c2"]}, {"zone": 99, "carts": ["c7"]}]}
+            state["carts"][4].update(lost=True, near_spot="W-1", near_m=1.25)
+            state["carts"][7].update(hold_for="SO-3")
+            motion = {"carts": [{"cart": "c1", "leg": "X-1~D-1", "done": False}, {"cart": "c3", "leg": "X-1~A-1", "done": True},
+                                {"cart": "c6", "leg": "A-1~D-1", "done": False}]}
+            facts, problems = places.describe(wms, words, topo, state, motion)
+            said = {f["robot"]: f["text"] for f in facts}
+            zone7 = "在單行區「A 走道」裡（最多 1 台，入口 X-1 號點，先到先進，裡面現在 2 台：c2、c1）"
+            shelf = "A-1 號點「A 排貨架」（貨架，車位 1 台，等候位 W-1 號點「等候位」）"
+            assert said == {
+                "c1": f"c1：在 X-1 號點往 D-1 號點「月台」的路上；{zone7}；手上有訂單 SO-9，要去 D-1 號點「月台」。",
+                "c2": f"c2：停在 {shelf}；{zone7}；離 8 號禁區 1.5 公尺；手上沒有工作。",
+                "c3": f"c3：到了 {shelf}；離 8 號禁區 1.5 公尺；手上有訂單 SO-7，就在要去的這一點。",
+                "c4": "c4（離線）：停在 X-1 號點與 D-1 號點「月台」之間的路上（未確認）；手上沒有工作。",
+                "c5": "c5：定位不到，離 W-1 號點「等候位」最近（1.25 公尺）；手上沒有工作。",
+                "c6": "c6：沒有位置的資料（沒有占著點或路段，也沒有在走的路段）；手上沒有工作。",
+                "c7": "c7：停在 D-1 號點「月台」（月台，車位 2 台）；在禁區「冷凍庫」裡面；手上有訂單 SO-1，要去的點寫 Z-9（拓樸上沒有）。",
+                "c8": "c8：停在 W-1 號點「等候位」（COLD）；保留給訂單 SO-3，還沒有要去的點。",
+            }, said
+            assert sorted(problems) == sorted(["路段 A-1~D-1 不在拓樸上", "區域 99 不在拓樸上", "要去的點 Z-9 不在拓樸上",
+                                               "字典沒有 Spot:role 的值 COLD 的說法"]), problems
+            c1 = next(f for f in facts if f["robot"] == "c1")
+            assert (c1["where"], c1["work"], c1["near"], [z["id"] for z in c1["zones"]]) == (
+                {"kind": "on_edge", "from": "X-1", "to": "D-1"}, {"package": "SO-9", "target": "D-1", "reserved": ""}, [], ["7"]), "結構化的事實跟句子一樣"
+            assert facts[7]["work"] == {"package": "", "target": "", "reserved": "SO-3"}, facts[7]
+            unheld = {**wms, "state": {**wms["state"], "reserved": ""}}
+            assert places.describe(unheld, words, topo, state, motion)[0][7]["text"] == "c8：停在 W-1 號點「等候位」（COLD）；手上沒有工作。", \
+                "系統沒有「保留給哪一包」這一欄：照舊說手上沒有工作"
+            assert places.describe(wms, words, topo, state)[0][0]["text"].startswith("c1：沒有位置的資料"), "沒有在走的資料：只看占用"
+            ever = {**wms, "state": {**wms["state"], "seen": "ever"}}
+            quiet = {**state, "carts": [{"cart": "c9", "connected": False, "ever": False, "order": "", "goal": ""}] + state["carts"][1:2]}
+            assert [f["text"] for f in places.describe(ever, words, topo, quiet)[0]] == [
+                "c9：還沒收過它的回報，不知道在哪；手上沒有工作。", f"c2：停在 {shelf}；{zone7}；離 8 號禁區 1.5 公尺；手上沒有工作。"], \
+                ("有「收過回報沒」那一欄的系統：沒收過的照實說（不說離線）；收過的照舊", places.describe(ever, words, topo, quiet)[0])
+            bare = places.describe(wms, {}, topo, state, motion)
+            assert "字典沒有 Spot:role" in bare[1] and "字典沒有區域種類 ONEWAY 的說法" in bare[1] and "（role：SHELF，slots：1" in bare[0][1]["text"], \
+                ("沒有字典：照原樣寫、列出來", bare)
+            assert places.load(spec(None)) == (None, []), "沒有 places：沒有讀法、不算寫錯"
+            broken = {**cfg, "topology": {k: v for k, v in cfg["topology"].items() if k != "ring"}, "state": "x",
+                      "say": {**cfg["say"], "near": {"NOGO": -1}, "point": [], "sep": 3}}
+            broken["topology"]["ends"] = ["a"]
+            assert places.load(spec(broken)) == (None, ["places.topology.ends 沒寫或寫錯", "places.topology.ring 沒寫或寫錯", "places 少了 state",
+                                                        "places.say.sep 沒寫或寫錯", "places.say.point 沒寫或寫錯", "places.say.near 沒寫或寫錯"]), \
+                places.load(spec(broken))
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("{")
+            assert places.load(path)[1][0].startswith("讀法檔讀不到"), "讀法檔壞了"
+
         def t_datamap_stops():
             # 資料地圖第 2 步（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：往下一層的下一站——查證成立的回答引用的行提到的對象照地圖的關係認
             # （事件的欄位、程式查的資源快照那一行的欄位；工具讀到的原文也認），每一個對象列地圖連到的地方：自己的紀錄（推來那一刻之前的最後幾行）、
@@ -3742,6 +3843,10 @@ def main():
                          ("讀服務的事件資料庫（假的第二個系統）：照讀法組查詢（名稱加引號、值當參數、每次都帶時間範圍與筆數上限），讀到的換成標準的七欄；"
                           "讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；照時間再照編號排；連線設定檔的名稱可以用環境變數換；寫錯的讀法指出哪裡；"
                           "技能書的讀法檔讀得懂", t_eventdb),
+                         ("位置（假的第二個系統：倉庫，欄位名、編號、路段的寫法都不一樣）：照讀法與字典寫出一樣格式的句子——停在、到了、在路上、"
+                          "停在路段上（未確認）、定位不到、沒有位置、離線；值照字典說、數字帶單位、指到點的寫點；只說讀法檔說的區域、區域裡幾台；"
+                          "附近的區域只在停著時量、超過距離不說；手上的工作與就在要去的那一點；拓樸沒有的、字典沒有的照實寫並列出來；"
+                          "寫錯的讀法指出哪裡；技能書的讀法檔讀得懂", t_places),
                          ("列猜測、程式查證（唯一的路）：列一次猜測（存檔、附上資料地圖、拿掉重複的、最多 GUESSES_MAX 個）、一個一個查證（程式先查、"
                           "查到的加進那一次的已知、只給猜測）、成立就停、都沒成立請值班的人確認；列不出照要查的那一題；手冊查到原因的不列；沒對上手冊的也列（唯一的路）", t_pushed_guess),
                          ("手冊說錯原因（手冊查到原因時，每一件都核對）：先核對查到的行跟手冊的說法對不對得上；對得上照舊；對不上的原因當成猜測去查證，成立：原因照手冊寫、查到的放【核對手冊】（不寫對不上），不成立照手冊並寫一行", t_pushed_book_check),

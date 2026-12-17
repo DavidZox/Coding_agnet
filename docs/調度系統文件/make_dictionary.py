@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""調度系統的事件字典：從參考表（同一個資料夾的 system_reference.xlsx）產生 skills_system/maps/rmf_dispatch_dictionary.json。
+"""調度系統的事件字典：從參考表（同一個資料夾的 system_reference.xlsx）與拓譜欄位表（fields.json）產生 skills_system/maps/rmf_dispatch_dictionary.json。
 
 參考表是調度系統（fih_rmf_system）docs/manual 照自己的資料檔產生的，公司內部的文件、只留在本機；字典是程式與 AI 要用的那一部分，進版控：
 - 收：事件（代碼 → 哪一個部分、等級、說明、什麼時候記、欄位、使用中）、工作包狀態、錯誤代碼、HTTP 路由、系統參數，
@@ -8,6 +8,9 @@
 - 擋：收的每一格先查，有 IP（127.0.0.1 以外）、網址（主機不是 <主機> 這種代稱、127.0.0.1、localhost）、email、密碼與 token 的值，
   就不產生，印出在哪一張哪一格、是哪一種（不印那個值）。表頭多了沒列的欄也不產生（要不要收由人決定）。
 - 筆數照〈怎麼讀〉的「數量」核對。
+- 拓譜欄位（topology）：導航拓樸（拓譜圖的點、路段、區域）每一個欄位的中文名稱、型別、值的說法、指到哪一種物件、什麼物件才有、說明，
+  從調度系統的拓譜欄位表（fih_rmf_system 的 docs/design/resource_monitor/BadeMap1020/rm_requirements/fields.json，資源監控器需求的設計文件）收；
+  鍵是「幾何:欄位」（例：Point:station_role）。不收狀態、誰在用、出處、預設值這幾項（給維護的人）。一樣過擋的那一關。
 - 欄位：參考表欄位那一格大多只寫名稱，有的夾了說明（例：「task、robot、mode；改派另有 prev」）；fields 收那一格裡每一個小寫英文開頭的名稱
   （寧可多收：夾在說明裡的值也收），那一格不只是名稱時原文另存 fields_note。
 
@@ -24,6 +27,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 SOURCE = os.path.join(HERE, "system_reference.xlsx")
+TOPOLOGY = os.path.join(HERE, "fields.json")
 TARGET = os.path.join(PROJECT, "skills_system", "maps", "rmf_dispatch_dictionary.json")
 
 # 收的表：(表名, 字典的鍵, 當鍵的那一欄（None：每一列照順序放進清單）, ((欄名的開頭, 字典裡的名稱), …), 下一段表的第一格)
@@ -145,6 +149,46 @@ def sensitive(text):
     return hits
 
 
+# 拓譜欄位表收的：(那一項, 字典裡的名稱)；values 另外照「值 → 說法」收
+TOPOLOGY_ITEMS = (("label", "label"), ("type", "type"), ("ref", "ref"), ("when", "when"), ("help", "meaning"))
+
+
+def topology(src=TOPOLOGY):
+    """拓譜欄位表 → ({「幾何:欄位」: {label, type, values, ref, when, meaning}}, [問題])。"""
+    problems, out = [], {}
+    try:
+        with open(src, encoding="utf-8") as f:
+            table = json.load(f)
+    except (OSError, ValueError) as e:
+        return {}, [f"拓譜欄位表讀不到：{e}"]
+    for n, field in enumerate(table.get("fields") or []):
+        key, geometry = field.get("key"), field.get("geometry") or []
+        if not key or not geometry:
+            problems.append(f"拓譜欄位表第 {n + 1} 個欄位沒有 key 或 geometry")
+            continue
+        row = {name: field[item] for item, name in TOPOLOGY_ITEMS if field.get(item) not in (None, "", [], {})}
+        if field.get("values"):
+            row["values"] = {str(v["value"]): v["label"] for v in field["values"]}
+        problems += [f"拓譜欄位表 {key}：有{kind}" for text in _strings_of(row) for kind, _ in sensitive(text)]
+        for g in geometry:
+            name = f"{g}:{key}"
+            if name in out:
+                problems.append(f"拓譜欄位表 {name} 重複")
+            out[name] = row
+    if not out:
+        problems.append("拓譜欄位表沒有欄位（fields）")
+    return out, problems
+
+
+def _strings_of(value):
+    """一筆裡所有的字（擋的那一關要每一段都看）。"""
+    if isinstance(value, dict):
+        return [t for k, v in value.items() for t in [str(k), *_strings_of(v)]]
+    if isinstance(value, list):
+        return [t for v in value for t in _strings_of(v)]
+    return [str(value)]
+
+
 # ---------------------------------------------------------------- 產生
 def _table(book, sheet, keycol, cols, until, problems):
     """一張表 → [({字典裡的名稱: 那一格的字}, {字典裡的名稱: 格的位置})]；表頭對不上記進 problems、回 []。"""
@@ -173,9 +217,11 @@ def _table(book, sheet, keycol, cols, until, problems):
     return out
 
 
-def build(src=SOURCE):
-    """參考表 → (字典, [問題])；有問題（擋下的格、表頭或筆數對不上）時字典是 None。"""
+def build(src=SOURCE, topo=TOPOLOGY):
+    """參考表與拓譜欄位表 → (字典, [問題])；有問題（擋下的格、表頭或筆數對不上）時字典是 None。"""
     book, problems, found = read_xlsx(src), [], {}
+    topo_fields, topo_problems = topology(topo)
+    problems += topo_problems
     for sheet, key, keycol, cols, until in TABLES:
         table = {} if keycol else []
         for row, at in _table(book, sheet, keycol, cols, until, problems):
@@ -219,10 +265,13 @@ def build(src=SOURCE):
         "_說明": ("調度系統（fih_rmf_system）的事件字典：每一種事件（events：哪一個部分、等級、說明、什麼時候記、欄位、使用中）、"
                   "工作包狀態（package_states）、錯誤代碼（errors）、HTTP 路由（routes）、系統參數（params），與參考表〈怎麼讀〉裡讀這幾張用的說明（notes）。"
                   "由 docs/調度系統文件/make_dictionary.py 從調度系統的參考表產生，不要手改：調度系統換版時換上新的參考表、重新產生。"
-                  "fields 是參考表欄位那一格裡每一個小寫英文開頭的名稱（寧可多收：夾在說明裡的值也收），那一格不只是名稱時原文在 fields_note。"),
-        "source": {"file": os.path.relpath(SOURCE, PROJECT), "counts": counts},
+                  "fields 是參考表欄位那一格裡每一個小寫英文開頭的名稱（寧可多收：夾在說明裡的值也收），那一格不只是名稱時原文在 fields_note。"
+                  "topology 是導航拓樸（拓譜圖的點 Point、路段 LineString、區域 Polygon）每一個欄位：中文名稱、型別、值的說法、指到哪一種物件（ref）、"
+                  "什麼物件才有（when）、說明，鍵是「幾何:欄位」，從調度系統的拓譜欄位表產生。"),
+        "source": {"file": os.path.relpath(SOURCE, PROJECT), "counts": counts,
+                   "topology": {"file": os.path.relpath(topo, PROJECT), "fields": len(topo_fields)}},
         "notes": {n: guide[n] for n in NOTES},
-        "events": events, "package_states": states, "errors": errors, "routes": routes, "params": params,
+        "events": events, "package_states": states, "errors": errors, "routes": routes, "params": params, "topology": topo_fields,
     }, []
 
 
@@ -243,16 +292,18 @@ def dump(d):
 
 
 def main():
-    if not os.path.isfile(SOURCE):
-        sys.exit(f"找不到參考表 {SOURCE}（調度系統的原始文件只留在本機，見同一個資料夾的 README.md）")
-    d, problems = build(SOURCE)
+    for path, what in ((SOURCE, "參考表"), (TOPOLOGY, "拓譜欄位表")):
+        if not os.path.isfile(path):
+            sys.exit(f"找不到{what} {path}（調度系統的原始文件只留在本機，見同一個資料夾的 README.md）")
+    d, problems = build(SOURCE, TOPOLOGY)
     if problems:
         sys.exit("不產生字典：\n" + "\n".join(f"  {p}" for p in problems))
     with open(TARGET, "w", encoding="utf-8") as f:
         f.write(dump(d))
     c = d["source"]["counts"]
     print(f"寫好 {os.path.relpath(TARGET, PROJECT)}：事件 {c['events']} 種（使用中 {c['events_in_use']} 種）、HTTP 路由 {c['routes']} 個、"
-          f"錯誤代碼 {c['errors']} 種、工作包狀態 {c['package_states']} 種、系統參數 {c['params']} 個")
+          f"錯誤代碼 {c['errors']} 種、工作包狀態 {c['package_states']} 種、系統參數 {c['params']} 個、"
+          f"拓譜欄位 {d['source']['topology']['fields']} 個")
 
 
 if __name__ == "__main__":

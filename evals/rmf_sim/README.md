@@ -18,9 +18,9 @@
 PY=~/aiagent_venv_env/.venv/bin/python
 $PY evals/rmf_sim/sim.py image      # 建映像、下載 postgres:17（第一次約 10 分鐘；有了就略過）
 $PY evals/rmf_sim/sim.py build      # 匯出原始碼、建置 fih_rmf_msgs、fih_rmf_maps、fih_rmf_system（原始碼沒變就略過；--force 重建）
-$PY evals/rmf_sim/sim.py run s1     # 起一套、跑劇本 S1、錄下來，跑完關掉（--keep 留著）；跑的時候 harness 的讀法跟著讀事件資料庫
+$PY evals/rmf_sim/sim.py run s1     # 起一套、跑劇本 S1、錄下來，跑完關掉（--keep 留著）；跑的時候 harness 的讀法跟著讀事件資料庫、每秒錄位置要的即時狀態
 $PY evals/rmf_sim/sim.py up         # 只起一套（開發時讀它用）；down 關掉；status 看現在的狀態
-$PY evals/rmf_sim/sim.py check      # 錄到的事件照事件字典重新核對、送的工作包照流程卡再走一次（預設最新的一次，可以給紀錄的資料夾；字典或卡改了之後用）
+$PY evals/rmf_sim/sim.py check      # 錄到的事件照事件字典重新核對、送的工作包照流程卡再走一次、每秒的位置重寫重對（預設最新的一次，可以給紀錄的資料夾；字典、卡或位置的程式改了之後用）
 $PY evals/rmf_sim/selftest.py       # 自我測試（不用 docker，幾秒；phase_check 的 rmf_sim_selftest）
 ```
 
@@ -45,8 +45,9 @@ harness 的讀法（`agent_core/eventdb.py`，讀法檔 `skills_system/services/
 
 | 檔案 | 內容 |
 |---|---|
-| `meta.json` | 劇本做了什麼、什麼時候（`steps`）、送的工作包、結束的代碼、事件的筆數與每種代碼幾筆、照事件字典核對的結果（`dictionary`：字典沒有的代碼、已移除的代碼、那一種事件沒有的欄位；都對上時三個都是空的）、送的工作包照流程卡走到哪（`flow`：`agent_core/flowcards.py` 的 `walk` 加 `problems`——S1 要走到「完成」、一站一輪、站照送的順序、車是模擬的那一台、沒有出事）、跟著讀的結果（`read`：harness 的讀法從送之前的最後一筆每秒往後讀——每次最多 5 筆（故意小：S1 最忙的一秒約 20 筆）、讀滿了接著讀、讀到 50 筆斷線重連一次——跟整份匯出的比；`most` 一次最多讀到幾筆、`paged` 幾次讀滿接著讀；`history` 從這一包的第一筆往後讀；`blocked` 同一個連線設定檔寫入與讀內部的資料表有沒有被擋；`problems` 對不上的地方）、原始碼與映像的版本、錄到的資料區檔案 |
+| `meta.json` | 劇本做了什麼、什麼時候（`steps`）、送的工作包、結束的代碼、事件的筆數與每種代碼幾筆、照事件字典核對的結果（`dictionary`：字典沒有的代碼、已移除的代碼、那一種事件沒有的欄位；都對上時三個都是空的）、送的工作包照流程卡走到哪（`flow`：`agent_core/flowcards.py` 的 `walk` 加 `problems`——S1 要走到「完成」、一站一輪、站照送的順序、車是模擬的那一台、沒有出事）、跟著讀的結果（`read`：harness 的讀法從送之前的最後一筆每秒往後讀——每次最多 5 筆（故意小：S1 最忙的一秒約 20 筆）、讀滿了接著讀、讀到 50 筆斷線重連一次——跟整份匯出的比；`most` 一次最多讀到幾筆、`paged` 幾次讀滿接著讀；`history` 從這一包的第一筆往後讀；`blocked` 同一個連線設定檔寫入與讀內部的資料表有沒有被擋；`problems` 對不上的地方）、位置（`places`：每秒錄的即時狀態，harness 的 `agent_core/places.py` 每一台寫一句，照流程卡走出來的段對——第一輪車接下之前停在出發點、車接下到到站在往這一站的路上、到站之後停在這一站，第一輪配到車到完成之間手上有這一包或保留給它、之前與之後沒有工作，切換的前 1 秒到後 3 秒不判；句子讀回來跟拓樸與字典核對；`watched` 錄了幾次、`judged` 判了幾次、`skipped` 切換前後不判的、`unseen` 車開始回報之前的、`segments` 每一段判了幾次與例句、`problems`；框架討論紀錄第 5 節〈st3p〉）、原始碼與映像的版本、錄到的資料區檔案 |
 | `events.jsonl` | 事件資料庫的全部事件（唯讀帳號用 psql 讀 `analytics.events`，一行一筆；跟 harness 的讀法是兩條路，拿來比） |
-| `api/before/`、`api/done/`、`api/after/` | 送工作包前、結束後、改參數後，網頁 GET 讀得到的狀態（資源、中斷、排程、車、站、地圖、系統參數、自動調度、名冊、工作包） |
+| `api/before/`、`api/done/`、`api/after/` | 送工作包前、結束後、改參數後，網頁 GET 讀得到的狀態（資源、中斷、排程、車、站、地圖、導航拓樸、系統參數、自動調度、名冊、工作包） |
+| `api/live.jsonl` | 跑的時候每秒錄一次讀法檔 `places` 說的即時狀態（`/api/resources`、`/api/schedule`），一個時間點一行（`at` 是 epoch 秒） |
 | `appdata/` | 資料區（`/root/.fih_rmf`）照原本的路徑，金鑰、憑證除外：`settings/overrides.yaml`（誰改的、什麼時候）、`startup/<次>/`、`fleet_roster.json`… |
 | `logs/deploy.log`、`logs/fleet.log` | 部署腳本與模擬車的輸出（一般的 log 不進事件資料庫，要看就看這裡） |

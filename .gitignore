@@ -14,3 +14,4 @@ test_data/
 # 說明與版本寫在 docs/調度系統文件/README.md（進版控）
 docs/調度系統文件/*.pptx
 docs/調度系統文件/*.xlsx
+docs/調度系統文件/fields.json

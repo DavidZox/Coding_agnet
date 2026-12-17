@@ -42,6 +42,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 資訊統整第 1 階段第 3 步的「位置」第一段（2026-12-17）：自我測試 `--save-baseline <20261217_233735_phase_check> --only domain_selftest,rmf_sim_selftest`（domain 87：加了 t_places——導航拓樸＋即時狀態寫成每一台一句話（停在、到了、在路上、停在路段上、定位不到、沒有位置、還沒收過回報、離線；屬性照字典說；交通管制區與附近的禁行區；手上的工作、兩站之間保留給哪一包），在假的第二個系統（倉庫）上量，讀法寫錯的指出；rmf_sim 9：加了 t_place——照流程卡切段、每一秒的句子跟段對（位置與工作）、從句子讀回來核對九種寫錯；ops 19 不變（情境結束時忘掉複製的模組：site_map 改用 agent_core 的幾何之後，同一個程序後面的測試會到刪掉的暫存資料夾找）；設計筆記 2.228）
 - 資訊統整第 1 階段第 3 步的「讀」：事件資料庫（2026-12-17）：自我測試 `--save-baseline <20261217_213341_phase_check> --only domain_selftest,rmf_sim_selftest`（domain 86：加了 t_eventdb——讀法檔讀得懂、寫錯的指出、查詢只照讀法檔組（名稱加引號、值另外傳）、都有時間範圍與上限、讀滿了接著讀，在假的第二個系統上量；rmf_sim 8：加了 t_read——跟著讀的跟整份匯出的逐筆對（漏、重複、順序、內容）、中途重連、照讀到的走流程卡跟整份的一樣、唯讀擋得住；設計筆記 2.227）
 - 資訊統整第 1 階段第 2 步之二：工作包的流程卡（2026-12-17）：自我測試 `--save-baseline <20261217_202815_phase_check> --only domain_selftest,rmf_sim_selftest`（domain 85：加了 t_flowcards——讀卡、寫錯的指出、照卡走（往前、退回、晚到、出事、結束）都在假的第二個系統上量，t_dictionary_real 加了流程卡對字典與地圖的核對；rmf_sim 7：加了 t_flow——照 S1 的樣子做的一包照卡走，加上本機錄好的 S1；設計筆記 2.226）
 - 資訊統整第 1 階段第 2 步之一：事件字典（2026-12-17）：自我測試 `--save-baseline <20261217_193051_phase_check> --only domain_selftest,integrity,rmf_sim_selftest`（domain 84：加了 t_dictionary_real——地圖與手冊寫的代碼都在事件字典、都使用中，手冊篩的欄位每一種代碼都有、記下的至少一種有，地圖的代碼與同一次從 t_datamap_real 搬過來；integrity 16：加了 t_dictionary——字典的筆數、不該進版控的字、跟本機的參考表一致，產生的程式本身，t_generality 改照字典的 421 種代碼；rmf_sim 6：加了 t_dictionary——錄到的事件照字典核對；incidents 底下原本只有名稱的代碼表刪掉；設計筆記 2.225）

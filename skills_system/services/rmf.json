@@ -17,6 +17,19 @@
     "columns": {"id": "id", "ts": "ts", "node": "node", "level": "level", "code": "code", "fields": "fields", "line": "line"},
     "window_h": 24
   },
+  "places": {
+    "_說明": "給程式看的（agent_core/places.py；規劃書第 13 節）：每一台車在哪、那裡是什麼、在哪一區、附近的禁行區、手上的工作。topology 是導航拓樸（點、路段、區域與各自的欄位列；point、zone 是字典 topology 一節的幾何名稱），state 是資源監控（每台車、占用、區域裡有誰；reserved 是兩站之間車保留給哪一包），moving 是排程（每台在走的路段、到了沒）。say：路段怎麼寫（sep）、點與區域要說哪些屬性（值的說法照字典）、哪幾種區域說在裡面、哪幾種說多近（公尺）、工作包叫什麼",
+    "topology": {"get": "/api/topology", "points": "nodes", "edges": "edges", "zones": "zones", "id": "id", "name": "name", "x": "x", "y": "y",
+                 "ends": ["start_id", "end_id"], "ring": "points", "kind": "type", "fields": "fields", "key": "key", "value": "value",
+                 "point": "Point", "zone": "Polygon"},
+    "state": {"get": "/api/resources", "robots": "robots", "robot": "robot_id", "seen": "seen", "online": "online", "unlocated": "unlocated",
+              "nearest": "nearest", "nearest_m": "nearest_m", "package": "package_id", "target": "target_station",
+              "occupancies": "occupancies", "occupant": "robot_id", "occupied": "kind", "resource": "resource_id", "confirmed": "confirmed",
+              "at_point": "node", "at_edge": "edge", "areas": "areas", "area": "area_id", "inside": "robots", "reserved": "reserved_for"},
+    "moving": {"get": "/api/schedule", "robots": "robots", "robot": "robot_id", "under": "supervisor", "edge": "current_edge", "arrived": "is_arrived"},
+    "say": {"sep": "->", "point": ["object_type", "station_role", "capacity", "queue_nodes"], "zone": ["capacity", "entry_nodes", "lock_strategy"],
+            "inside": ["traffic_zone"], "near": {"keepout": 3}, "package": "工作包"}
+  },
   "names": {
     "node": {"get": "/api/topology", "rows": "nodes", "key": "id", "name": "name"},
     "area": {"get": "/api/resources", "rows": "areas", "key": "area_id", "name": "name"}

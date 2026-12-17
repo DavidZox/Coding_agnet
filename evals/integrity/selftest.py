@@ -702,7 +702,9 @@ def t_dictionary():
     """調度系統的事件字典（框架討論紀錄第 5 節〈st2a〉規則 1、2）：git 裡的那一份筆數跟它記的〈怎麼讀〉一樣、沒有 IP、網址、email、密碼與 token 的值；
     本機有參考表（只留在本機）時照它重新產生要一模一樣（沒有手改、換了參考表有重新產生）。產生的程式：讀得了行內字串、共用字串（格式化的字、
     注音不算）、跳過的格與數字；只收五張表、不收「給維護的人」那一欄與其他的表；欄位寧可多收、不只是名稱的留原文；
-    故意放的 IP、網址、密碼擋下來並指出哪一張哪一格；表頭多一欄、筆數跟〈怎麼讀〉不一樣也擋。"""
+    故意放的 IP、網址、密碼擋下來並指出哪一張哪一格；表頭多一欄、筆數跟〈怎麼讀〉不一樣也擋。
+    拓譜欄位（框架討論紀錄第 5 節〈st3p〉）：個數跟它記的一樣；本機也有拓譜欄位表時一起重新產生；收中文名稱、型別、值的說法、指到哪一種、
+    什麼物件才有、說明，不收狀態與預設值；一個欄位用在好幾種幾何各一筆；沒有 key、重複、讀不到、空的、夾了密碼都擋。"""
     gen = _generator()
     with open(DICTIONARY, encoding="utf-8") as f:
         text = f.read()
@@ -711,12 +713,43 @@ def t_dictionary():
     got = {"events": len(ev), "events_in_use": sum(e["in_use"] for e in ev.values()), "routes": len(d["routes"]),
            "errors": len(d["errors"]), "package_states": len(d["package_states"]), "params": len(d["params"])}
     assert got == d["source"]["counts"], (got, d["source"]["counts"])
+    assert len(d["topology"]) == d["source"]["topology"]["fields"] and all(f.get("label") for f in d["topology"].values()), d["source"]
     leaks = [(at, kind) for at, s in _strings(d) for kind, _ in gen.sensitive(s)]
     assert not leaks, ("字典裡有不該進版控的字", leaks[:5])
-    if os.path.isfile(gen.SOURCE):
-        again, problems = gen.build(gen.SOURCE)
+    if os.path.isfile(gen.SOURCE) and os.path.isfile(gen.TOPOLOGY):
+        again, problems = gen.build(gen.SOURCE, gen.TOPOLOGY)
         assert not problems and gen.dump(again) == text, \
-            ("字典跟參考表對不上：換了參考表要重新產生（python3 docs/調度系統文件/make_dictionary.py），不要手改", problems[:5])
+            ("字典跟參考表、拓譜欄位表對不上：換了要重新產生（python3 docs/調度系統文件/make_dictionary.py），不要手改", problems[:5])
+    with tempfile.TemporaryDirectory() as tmp:
+        _dictionary_cases(gen, tmp)
+
+
+def _topology_file(tmp, name, table):
+    path = os.path.join(tmp, name)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(table if isinstance(table, str) else json.dumps(table, ensure_ascii=False))
+    return path
+
+
+def _dictionary_cases(gen, tmp):
+    """產生的程式（假的參考表與拓譜欄位表；不用本機的原始檔）。"""
+    role = {"key": "role", "geometry": ["Point"], "label": "功能", "type": "enum", "when": {"kind": ["DOCK"]}, "help": "停靠的點才有",
+            "values": [{"value": "IN", "label": "進貨"}, {"value": "OUT", "label": "出貨（暫名）"}], "status": "新", "default": "IN"}
+    ident = {"key": "id", "geometry": ["Point", "Polygon"], "label": "編號", "type": "int", "ref": None}
+    near = {"key": "near", "geometry": ["Polygon"], "label": "靠近的點", "type": "id_list", "ref": "Point"}
+    topo = _topology_file(tmp, "fields.json", {"fields": [role, ident, near]})
+    fields, problems = gen.topology(topo)
+    assert problems == [] and fields == {
+        "Point:role": {"label": "功能", "type": "enum", "when": {"kind": ["DOCK"]}, "meaning": "停靠的點才有", "values": {"IN": "進貨", "OUT": "出貨（暫名）"}},
+        "Point:id": {"label": "編號", "type": "int"}, "Polygon:id": {"label": "編號", "type": "int"},
+        "Polygon:near": {"label": "靠近的點", "type": "id_list", "ref": "Point"}}, fields
+    bad = [{"geometry": ["Point"], "label": "沒有 key"}, role, dict(role, help="帳號 password=Hunter2xyz")]
+    assert gen.topology(_topology_file(tmp, "bad.json", {"fields": bad}))[1] == [
+        "拓譜欄位表第 1 個欄位沒有 key 或 geometry", "拓譜欄位表 role：有密碼或 token 的值", "拓譜欄位表 Point:role 重複"], \
+        gen.topology(_topology_file(tmp, "bad.json", {"fields": bad}))[1]
+    assert gen.topology(_topology_file(tmp, "empty.json", {"fields": []})) == ({}, ["拓譜欄位表沒有欄位（fields）"])
+    assert gen.topology(_topology_file(tmp, "broken.json", "{"))[1][0].startswith("拓譜欄位表讀不到")
+    assert gen.topology(os.path.join(tmp, "none.json"))[1][0].startswith("拓譜欄位表讀不到")
 
     assert gen.read_xlsx(_xlsx({"表": [["a", None, 3], ["共用"]]}, shared=["共用"])) == {"表": [["a", "", "3"], ["共用"]]}
     assert gen.fields_of("task、robot、mode；改派另有 prev") == (["task", "robot", "mode", "prev"], "task、robot、mode；改派另有 prev")
@@ -742,8 +775,9 @@ def t_dictionary():
                   + [[n, f"{n}（測試）"] for n in gen.NOTES],
         "憑證（MQTT）": [["檔", "用途"], ["ca.crt", "連 192.0.2.10 的憑證"]],          # 不收的表：裡面的位址不算
     }
-    d, problems = gen.build(_xlsx(book, shared=["車出發", "robot、task", "執行中"]))
+    d, problems = gen.build(_xlsx(book, shared=["車出發", "robot、task", "執行中"]), topo)
     assert problems == [] and json.loads(gen.dump(d)) == d, problems
+    assert d["topology"] == fields and d["source"]["topology"] == {"file": os.path.relpath(topo, gen.PROJECT), "fields": 4}, d["source"]
     assert d["events"] == {"X_GO": {"part": "甲", "level": "INFO", "meaning": "車出發", "when": "出發時", "fields": ["robot", "task"], "in_use": True},
                            "X_OLD": {"part": "甲", "level": "WARN", "meaning": "舊的", "when": "", "fields": ["robot", "reason"], "in_use": False,
                                      "fields_note": "robot（另有 reason）"},
@@ -760,12 +794,12 @@ def t_dictionary():
     bad["事件"][1][3] = "車出發，連 192.0.2.10"
     bad["HTTP 路由"][1][3] = "看 http://intranet.example:8080/x"
     bad["系統參數"][1][6] = "password=Hunter2xyz"
-    d, problems = gen.build(_xlsx(bad))
+    d, problems = gen.build(_xlsx(bad), topo)
     assert d is None and problems == ["〈事件〉D2：有IP", "〈HTTP 路由〉D2：有網址", "〈系統參數〉G2：有密碼或 token 的值"], problems
     bad = copy.deepcopy(book)
     bad["錯誤代碼"][0].append("新的一欄")
     bad["怎麼讀"][1][1] = bad["怎麼讀"][1][1].replace("事件 3 種", "事件 4 種")
-    d, problems = gen.build(_xlsx(bad))
+    d, problems = gen.build(_xlsx(bad), topo)
     assert d is None and "〈錯誤代碼〉多了「新的一欄」這幾欄：要不要收，改 make_dictionary.py 的 TABLES" in problems \
         and "〈怎麼讀〉寫 events 有 4 筆，表裡收到 3 筆" in problems, problems
 
@@ -955,8 +989,9 @@ def main():
                      ("評測程式設定 agent 的工作目錄時，都一起設定本機檔案技能的可用範圍（HARNESS_FS_ROOT）", t_eval_fs_root),
                      ("phase_check 叫每一支評測時給的參數，那一支都認得（看 --help）：評測改了參數、phase_check 沒跟著改時擋下", t_phase_check_args),
                      ("通用性（規劃書 0.2）：agent_core 的程式連註解都沒有系統的事件代碼與評測世界的車、站的名字；掃描抓得到埋的", t_generality),
-                     ("調度系統的事件字典：筆數跟〈怎麼讀〉一樣、沒有 IP、網址、email、密碼與 token 的值、跟本機的參考表一致；產生的程式讀得了 xlsx、"
-                      "只收五張表、擋得住故意放的位址與密碼、多一欄與筆數不對", t_dictionary)]:
+                     ("調度系統的事件字典：筆數跟〈怎麼讀〉一樣、沒有 IP、網址、email、密碼與 token 的值、跟本機的參考表與拓譜欄位表一致；"
+                      "產生的程式讀得了 xlsx、只收五張表、擋得住故意放的位址與密碼、多一欄與筆數不對；拓譜欄位收對、擋得住沒有 key、重複、讀不到",
+                      t_dictionary)]:
         check(name, fn)
     failed = [r for r in results if not r[1]]
     for name, _, tb in failed:

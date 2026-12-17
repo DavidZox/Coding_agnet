@@ -44,7 +44,7 @@ from pathlib import Path
 
 SKILLS = Path(__file__).resolve().parents[2] / 'skills_system'
 sys.path.insert(0, str(SKILLS.parent))
-from agent_core import datamap, eventdb, flowcards  # noqa: E402  讀事件資料庫、照流程卡走（通用的程式；讀法、卡與地圖在 skills_system）
+from agent_core import datamap, eventdb, flowcards, places  # noqa: E402  讀事件資料庫、照流程卡走、位置（通用的程式；讀法、卡與地圖在 skills_system）
 
 REPO = Path(os.environ.get('CAH_RMF_REPO', '~/fih_humanoid_amr')).expanduser()
 ROOT = Path(os.environ.get('CAH_RMF_SIM', '~/cah_eval/rmf_sim')).expanduser()
@@ -60,7 +60,7 @@ WEB_PORT, PG_PORT = 18020, 15432
 WEB = f'http://127.0.0.1:{WEB_PORT}'
 WS, BUILD, HOME, LOGS = '/sim/ws', '/sim/build', '/sim/home', '/sim/logs'   # 容器裡的位置（建置與執行用同一組，install 的路徑才對得上）
 SECRETS = ('credentials', 'dispatch_api/keys', 'dispatch_api/clients.yaml')  # 資料區裡的金鑰、憑證：不匯出
-SNAPSHOTS = ('/api/resources', '/api/interruptions', '/api/schedule', '/api/robots', '/api/stations', '/api/map_info',
+SNAPSHOTS = ('/api/resources', '/api/interruptions', '/api/schedule', '/api/robots', '/api/stations', '/api/map_info', '/api/topology',
              '/api/tuning', '/api/auto_dispatch', '/api/roster', '/api/dispatch/work_packages')
 END_CODES = ('ORC_PACKAGE_DONE', 'ORC_PACKAGE_ABORTED', 'ORC_PACKAGE_CANCELLED', 'ORC_PACKAGE_PAUSED')   # S1 等到其中一筆就往下
 TUNING_KEY = 'scheduler.l2_window_ms'                           # S1 最後改的參數（資料區的 overrides.yaml 記誰改的）
@@ -208,6 +208,11 @@ def wait(what: str, check, timeout: float, every: float = 1.0):
     fail(f'等「{what}」超過 {timeout:.0f} 秒')
 
 
+def route_name(path: str) -> str:
+    """路由 → 錄下來的名字（快照的檔名、api/live.jsonl 的鍵）。"""
+    return path.removeprefix('/api/').replace('/', '_')
+
+
 def snapshot(run_dir: Path, tag: str) -> None:
     """網頁 GET 讀得到的現在的狀態，存成 api/<tag>/<路由>.json（HTTP 狀態碼一起存）。"""
     out = run_dir / 'api' / tag
@@ -217,8 +222,7 @@ def snapshot(run_dir: Path, tag: str) -> None:
             status, payload, _ = http('GET', path)
         except OSError as e:
             status, payload = None, str(e)
-        name = path.removeprefix('/api/').replace('/', '_')
-        (out / f'{name}.json').write_text(json.dumps({'status': status, 'body': payload}, ensure_ascii=False, indent=1),
+        (out / f'{route_name(path)}.json').write_text(json.dumps({'status': status, 'body': payload}, ensure_ascii=False, indent=1),
                                           encoding='utf-8')
 
 
@@ -659,8 +663,213 @@ def read_report(events: list[dict], follow: Follow, cfg: dict, meta: dict) -> di
     return {**out, 'problems': problems}
 
 
-def record(state: dict, result: dict, error: str, follow: Follow, cfg: dict) -> dict:
-    """錄下來：全部的事件（唯讀帳號讀 analytics.events）、部署腳本的輸出、資料區（金鑰除外），寫 meta.json。"""
+# ---------- 位置（harness 的 agent_core/places.py；框架討論紀錄第 5 節〈st3p〉） ----------
+
+PLACE_SKIP = (1.0, 3.0)      # 切換的前 1 秒到後 3 秒不判（規則 1：網頁的快照比事件晚 1～3.5 秒，探路那一次 runs/20261217_223924 量的）
+POINT_RE = re.compile(r'(\S+?) 號點(?:「([^」]*)」)?')
+WAY_RE = re.compile(r'在 (\S+?) 號點(?:「[^」]*」)?往 (\S+?) 號點(?:「[^」]*」)?的路上')
+BETWEEN_RE = re.compile(r'停在 (\S+?) 號點(?:「[^」]*」)?與 (\S+?) 號點(?:「[^」]*」)?之間的路上')
+ATTRS_RE = re.compile(r'(?:停在|到了) (\S+?) 號點(?:「[^」]*」)?（([^）]*)）')
+ZONE_RE = re.compile(r'在([^「 ]+)「([^」]+)」裡（(.*)）')                                      # 一段：在哪一區
+NEAR_RE = re.compile(r'(?:離(?: (\S+) 號(\S+?)|([^「 ]+)「([^」]+)」) ([\d.]+) 公尺|在(?: (\S+) 號(\S+?)|([^「 ]+)「([^」]+)」)裡面)')
+
+
+def place_cfg() -> dict:
+    """讀法檔的 places：每秒錄哪幾個路由、各欄位叫什麼、句子要說哪些。"""
+    cfg, problems = places.load(SERVICE)
+    if cfg is None:
+        fail(f'讀法檔 {SERVICE} 沒有 places 或寫錯了：{"；".join(problems) or "沒有這一節"}')
+    return cfg
+
+
+class Watch(threading.Thread):
+    """跑的時候每 every 秒錄一次 paths 的路由（位置要的即時狀態，讀法檔的 places），一個時間點一行寫進 api/live.jsonl
+    （at 是錄的時間，epoch 秒；鍵是 route_name）。"""
+
+    def __init__(self, run_dir: Path, paths: tuple, every: float = 1.0):
+        super().__init__(daemon=True)
+        self.path, self.paths, self.every, self.count = Path(run_dir) / 'api' / 'live.jsonl', paths, every, 0
+        self.done = threading.Event()
+
+    def run(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open('w', encoding='utf-8') as out:
+            while not self.done.wait(self.every):
+                line = {'at': time.time()}
+                for path in self.paths:
+                    try:
+                        status, payload, _ = http('GET', path)
+                    except OSError as e:
+                        status, payload = None, str(e)
+                    line[route_name(path)] = {'status': status, 'body': payload}
+                out.write(json.dumps(line, ensure_ascii=False) + '\n')
+                out.flush()
+                self.count += 1
+
+    def finish(self) -> None:
+        self.done.set()
+        self.join(timeout=30)
+
+
+def place_plan(meta: dict) -> tuple[list, list, list]:
+    """照流程卡走出來的每一輪切段（規則 1）→ (位置的段 [(開始, 結束, ('at'｜'way', 點))], 位置切換的時間（車接下、到站）,
+    工作切換的時間 [第一輪配到車, 完成])：第一輪車接下之前停在出發的點；每一輪車接下到到站在路上、要去這一輪的站；
+    到站到下一輪車接下（最後一輪到錄完）在這一輪的站。第一輪配到車到完成之間手上有這一包或保留給它，之前與之後沒有工作。時間是 epoch 秒。"""
+    rounds = meta['flow']['rounds']
+
+    def take(walked: dict, step: str) -> float:
+        return datetime.fromisoformat(walked['steps'][step][0]).timestamp()
+
+    where, cuts, begin, here = [], [], float('-inf'), str(meta['start'])
+    for r in rounds:
+        go, there, stop = take(r, '車接下'), take(r, '到站'), str(r['values']['站'])
+        where += [(begin, go, ('at', here)), (go, there, ('way', stop))]
+        cuts += [go, there]
+        begin, here = there, stop
+    where.append((begin, float('inf'), ('at', here)))
+    return where, cuts, [take(rounds[0], '配到車'), take(meta['flow'], '完成')]
+
+
+def place_index(topo: dict, cfg: dict) -> dict:
+    """評測這邊自己讀拓樸（不經過 places）：點 {編號: (名字, 屬性)}、路段 {兩端}、區域 {編號: (名字, 種類, 屬性)}。"""
+    t = cfg['topology']
+    a, b = t['ends']
+
+    def props(obj: dict) -> dict:
+        return {r.get(t['key']): r.get(t['value']) for r in obj.get(t['fields']) or []}
+    return {'points': {str(p[t['id']]): (str(p.get(t['name']) or ''), props(p)) for p in topo.get(t['points']) or []},
+            'edges': {frozenset((str(e[a]), str(e[b]))) for e in topo.get(t['edges']) or []},
+            'zones': {str(z[t['id']]): (str(z.get(t['name']) or ''), z.get(t['kind']), props(z)) for z in topo.get(t['zones']) or []}}
+
+
+def plain(words: dict, geometry: str, key: str, value) -> str | None:
+    """字典裡那個值的說法（括號裡的補充不算）；字典沒有的 None。"""
+    said = ((words.get(f'{geometry}:{key}') or {}).get('values') or {}).get(str(value))
+    return re.sub(r'（[^（）]*）$', '', said) if said else None
+
+
+def read_back(text: str, robots: list[str], ix: dict, words: dict, cfg: dict) -> list[str]:
+    """從句子讀回來核對（規則 2、4）：車是資源監控列的；點的編號在拓樸、名字一樣；路段在拓樸上；區域的名字、種類的字對得上；
+    禁行區是拓樸上的、在讀法檔說的距離內；點與區域的屬性用的是字典裡那個值的說法。"""
+    t, say = cfg['topology'], cfg['say']
+    out = []
+    head = re.match(r'(\S+?)(?:（離線）)?：', text)
+    if not head or head.group(1) not in robots:
+        out.append(f'句子開頭不是資源監控列的車：{text[:30]}')
+    for pid, name in POINT_RE.findall(text):
+        if pid not in ix['points']:
+            out.append(f'{pid} 號點不在拓樸上')
+        elif name != ix['points'][pid][0]:
+            out.append(f'{pid} 號點的名字寫「{name}」，拓樸是「{ix["points"][pid][0]}」')
+    for a, b in WAY_RE.findall(text) + BETWEEN_RE.findall(text):
+        if frozenset((a, b)) not in ix['edges']:
+            out.append(f'{a}、{b} 之間拓樸上沒有路段')
+    for pid, attrs in ATTRS_RE.findall(text):
+        props = (ix['points'].get(pid) or ('', {}))[1]
+        for key in say['point']:
+            want = plain(words, t['point'], key, props.get(key)) if props.get(key) is not None else None
+            if want and want not in attrs.split('，'):
+                out.append(f'{pid} 號點的 {key} 沒照字典說（要「{want}」）')
+    for part in text.partition('：')[2].rstrip('。').split('；'):
+        zone = ZONE_RE.fullmatch(part)
+        if zone:
+            out += zone_back(*zone.groups(), ix, words, cfg)
+            continue
+        near = NEAR_RE.fullmatch(part)
+        if near:
+            zid, word, nword, name, far, inid, inword, inname_word, inname = near.groups()
+            out += near_back(zid or inid, name or inname, word or nword or inword or inname_word, float(far) if far else 0.0, ix, words, cfg)
+    return out
+
+
+def zone_back(word: str, name: str, attrs: str, ix: dict, words: dict, cfg: dict) -> list[str]:
+    """「在<種類>「名字」裡（屬性，…）」：名字是拓樸上的區域、種類與屬性的字照字典。"""
+    t = cfg['topology']
+    found = [z for z in ix['zones'].values() if z[0] == name]
+    if not found:
+        return [f'區域「{name}」不在拓樸上']
+    _, kind, props = found[0]
+    out = [] if word == plain(words, t['zone'], t['kind'], kind) else [f'區域「{name}」的種類寫「{word}」，字典是「{plain(words, t["zone"], t["kind"], kind)}」']
+    for key in cfg['say']['zone']:
+        want = plain(words, t['zone'], key, props.get(key)) if props.get(key) is not None else None
+        if want and want not in attrs.split('，'):
+            out.append(f'區域「{name}」的 {key} 沒照字典說（要「{want}」）')
+    return out
+
+
+def near_back(zid: str | None, name: str | None, word: str, far: float, ix: dict, words: dict, cfg: dict) -> list[str]:
+    """「離 N 號<種類> d 公尺」「在<種類>「名字」裡面」：是拓樸上的區域、種類是讀法檔說要量距離的、距離在那個公尺內。"""
+    t = cfg['topology']
+    zone = ix['zones'].get(zid) if zid else next((z for z in ix['zones'].values() if z[0] == name), None)
+    if zone is None:
+        return [f'{zid or name} 不在拓樸上']
+    if zone[1] not in cfg['say']['near'] or word != plain(words, t['zone'], t['kind'], zone[1]):
+        return [f'{zid or name} 不是讀法檔說要量距離的區域（寫「{word}」）']
+    return [f'{zid or name} 寫 {far:g} 公尺，超過 {cfg["say"]["near"][zone[1]]} 公尺'] if far > cfg['say']['near'][zone[1]] else []
+
+
+def near(at: float, cuts: list[float]) -> bool:
+    """在某一個切換的前 PLACE_SKIP[0] 秒到後 PLACE_SKIP[1] 秒裡（不判）。"""
+    return any(c - PLACE_SKIP[0] <= at <= c + PLACE_SKIP[1] for c in cuts)
+
+
+def against_places(run_dir: Path, meta: dict, cfg: dict) -> dict:
+    """位置（規則 1～4）：跑的時候每秒錄的即時狀態，每一台寫一句（agent_core/places.py），跟照流程卡走出來的段、拓樸、字典對 →
+    meta.json 的 places（幾個時間點、判了幾個、每一段的例子、對不上的）。規則 1 從第一次收到劇本那一台的回報起才判（之前系統也不知道它在哪，
+    記在 unseen）；之後每一秒都判，不見了算錯。"""
+    words = json.loads(DICTIONARY.read_text(encoding='utf-8'))['topology']
+    topo_file, live = run_dir / 'api' / 'before' / f'{route_name(cfg["topology"]["get"])}.json', run_dir / 'api' / 'live.jsonl'
+    if not topo_file.exists() or not live.exists():
+        return {'problems': ['沒有錄到拓樸或每秒的即時狀態（api/before、api/live.jsonl）']}
+    topo = json.loads(topo_file.read_text(encoding='utf-8'))['body']
+    ix, (where, moves, works) = place_index(topo, cfg), place_plan(meta)
+    robot, word, package = meta['robot'], cfg['say']['package'], meta['package']
+    owned, held = f'手上有{word} {package}', f'保留給{word} {package}'
+    keys = (route_name(cfg['state']['get']), route_name(cfg['moving']['get']))
+    judged, examples, problems, count, skipped, unseen, seen = Counter(), {}, [], 0, 0, 0, False
+    for line in (json.loads(x) for x in live.read_text(encoding='utf-8').splitlines() if x.strip()):
+        count += 1
+        state, moving = (line.get(k) or {} for k in keys)
+        if state.get('status') != 200:
+            problems.append(f'{line["at"]:.1f} 資源監控讀不到（{state.get("status")}）')
+            continue
+        facts, said = places.describe(cfg, words, topo, state['body'], moving['body'] if moving.get('status') == 200 else None)
+        robots = [str(r.get(cfg['state']['robot'])) for r in state['body'].get(cfg['state']['robots']) or []]
+        problems += said + ([f'{line["at"]:.1f} 有車沒有句子（{robots}）'] if sorted(f['robot'] for f in facts) != sorted(robots) else [])
+        problems += [p for f in facts for p in read_back(f['text'], robots, ix, words, cfg)]
+        mine = next((f['text'] for f in facts if f['robot'] == robot), '')
+        at = line['at']
+        seen = seen or any(str(r.get(cfg['state']['robot'])) == robot and r.get(cfg['state']['seen']) is not False
+                           for r in state['body'].get(cfg['state']['robots']) or [])
+        if not seen:
+            unseen += 1
+            continue
+        busy = works[0] <= at < works[1]
+        if not near(at, works) and not busy and '手上沒有工作' not in mine:
+            problems.append(f'{at:.1f} 要說手上沒有工作：{mine}')
+        if not near(at, works) and busy and owned not in mine and held not in mine:
+            problems.append(f'{at:.1f} 要說手上有{word} {package} 或保留給它：{mine}')
+        if near(at, moves):
+            skipped += 1
+            continue
+        n = next(i for i, (t0, t1, _) in enumerate(where) if t0 <= at < t1)
+        kind, node = where[n][2]
+        judged[n] += 1
+        examples.setdefault(n, mine)
+        if kind == 'at' and not re.match(rf'{re.escape(robot)}：(停在|到了) {re.escape(node)} 號點', mine):
+            problems.append(f'{at:.1f} 要在 {node}：{mine}')
+        if kind == 'way' and not (WAY_RE.match(mine.split('：', 1)[-1]) and f'{owned}，要去 {node} 號點' in mine):
+            problems.append(f'{at:.1f} 要在往 {node} 的路上：{mine}')
+    segments = [{'expect': f'{kind} {node}', 'judged': judged[n], 'example': examples.get(n, '')} for n, (_, _, (kind, node)) in enumerate(where)]
+    problems += [f'第 {n + 1} 段（{s["expect"]}）一秒都沒判到' for n, s in enumerate(segments) if not s['judged']]
+    problems = list(dict.fromkeys(problems))
+    return {'snapshots': count, 'judged': sum(judged.values()), 'skipped': skipped, 'unseen': unseen, 'segments': segments,
+            'problems': problems[:20] + ([f'另外還有 {len(problems) - 20} 個'] if len(problems) > 20 else [])}
+
+
+def record(state: dict, result: dict, error: str, follow: Follow, cfg: dict, watch: Watch, where: dict) -> dict:
+    """錄下來：全部的事件（唯讀帳號讀 analytics.events）、部署腳本的輸出、資料區（金鑰除外），寫 meta.json
+    （跟著讀的在 read、每秒的位置在 places）。"""
     run_dir = Path(state['run_dir'])
     rows = psql('SELECT row_to_json(e) FROM (SELECT * FROM analytics.events ORDER BY id) e', reader=True, check=False)
     (run_dir / 'events.jsonl').write_text(rows.stdout, encoding='utf-8')
@@ -675,40 +884,47 @@ def record(state: dict, result: dict, error: str, follow: Follow, cfg: dict) -> 
     if result.get('package'):
         meta['flow'] = against_flow(events, meta)
     meta['read'] = read_report(events, follow, cfg, meta)
+    if 'flow' in meta:
+        meta['places'] = {'watched': watch.count, **against_places(run_dir, meta, where)}
     (run_dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
     return meta
 
 
 def cmd_run(args) -> None:
     state = cmd_up(args)
-    cfg = reader_cfg()
+    cfg, where = reader_cfg(), place_cfg()
     conn = eventdb.connect(cfg)
     try:
         start = eventdb.latest(conn, cfg)                # 從現在開始跟著讀，之前的不算
     finally:
         conn.close()
-    follow = Follow(cfg, eventdb.connect, start)
+    follow, watch = Follow(cfg, eventdb.connect, start), Watch(Path(state['run_dir']), (where['state']['get'], where['moving']['get']))
     follow.start()
+    watch.start()
     result, error = {}, ''
     try:
         result = s1(state)
     except SystemExit as e:          # 劇本中途失敗：錄到的照樣留下來，方便查
         error = str(e)
     follow.finish()
-    meta = record(state, result, error, follow, cfg)
+    watch.finish()
+    meta = record(state, result, error, follow, cfg, watch, where)
     if not args.keep:
         cmd_down(args)
     if error:
         fail(f'{error.removeprefix("[ERROR] ")}（錄到的在 {state["run_dir"]}）')
-    walked, read = meta['flow'], meta['read']
+    walked, read, at = meta['flow'], meta['read'], meta['places']
     if walked['problems']:
         fail(f'S1 錄好了，照流程卡走對不上劇本（{state["run_dir"]} 的 meta.json 的 flow）：{"；".join(walked["problems"])}')
     if read['problems']:
         fail(f'S1 錄好了，跟著讀的對不上（{state["run_dir"]} 的 meta.json 的 read）：{"；".join(read["problems"])}')
+    if at['problems']:
+        fail(f'S1 錄好了，位置對不上（{state["run_dir"]} 的 meta.json 的 places）：{"；".join(at["problems"])}')
     say(f'[PASS] S1 錄好了：{state["run_dir"]}；事件 {meta["events"]} 筆，工作包 {meta["end"]}，照流程卡走到「{walked["at"]}」、'
         f'{len(walked["rounds"])} 站；跟著讀 {read["rows"]} 筆（每秒讀一次、讀了 {read["polls"]} 次，一次最多讀到 {read["most"]} 筆，{read["paged"]} 次讀滿 {read["size"]} 筆接著讀；斷線重連 {read["restarts"]} 次）'
         f'跟整份匯出的一樣，照流程卡走的也一樣；從這一包的第一筆往後讀（{read["history"]["rows"]} 筆）也一樣；唯讀擋得住寫入與內部的資料表；'
-        f'資料區 {len(meta["appdata"])} 個檔')
+        f'位置每秒錄了 {at["snapshots"]} 次、判了 {at["judged"]} 次（切換前後 {at["skipped"]} 次、車開始回報之前 {at["unseen"]} 次不判），每一段都跟流程卡走的對得上、'
+        f'句子裡的點、路段、區域都在拓樸上、字照字典；資料區 {len(meta["appdata"])} 個檔')
 
 
 def cmd_down(_args) -> None:
@@ -741,14 +957,19 @@ def cmd_check(args) -> None:
     meta['dictionary'] = got = against_dictionary(rows, dictionary_events())
     if meta.get('package'):
         meta['flow'] = against_flow(rows, meta)
+    if meta.get('flow') and (run_dir / 'api' / 'live.jsonl').exists():
+        meta['places'] = {**meta.get('places', {}), **against_places(run_dir, meta, place_cfg())}
     (run_dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
     bad = [f'{got["checked"]} 筆裡有對不上事件字典的（meta.json 的 dictionary）：字典沒有的 {got["unknown"]}、已移除的 {got["retired"]}、'
            f'欄位 {got["fields"]}'] if got['unknown'] or got['retired'] or got['fields'] else []
     bad += [f'照流程卡走對不上劇本（meta.json 的 flow）：{"；".join(meta["flow"]["problems"])}'] if meta.get('flow', {}).get('problems') else []
+    bad += [f'位置對不上（meta.json 的 places）：{"；".join(meta["places"]["problems"])}'] if meta.get('places', {}).get('problems') else []
     if bad:
         fail(f'{run_dir}：' + '；'.join(bad))
     walked = f'；照流程卡走到「{meta["flow"]["at"]}」、{len(meta["flow"]["rounds"])} 站，都對上劇本（meta.json 的 flow）' if meta.get('flow') else ''
-    say(f'[PASS] {run_dir}：{got["checked"]} 筆都對上事件字典（代碼都在、都使用中、欄位都是那一種事件有的；meta.json 的 dictionary）{walked}')
+    where = (f'；位置 {meta["places"]["snapshots"]} 個時間點、判了 {meta["places"]["judged"]} 個都對得上（meta.json 的 places）'
+             if meta.get('places') else '')
+    say(f'[PASS] {run_dir}：{got["checked"]} 筆都對上事件字典（代碼都在、都使用中、欄位都是那一種事件有的；meta.json 的 dictionary）{walked}{where}')
 
 
 def main() -> None:
@@ -765,7 +986,7 @@ def main() -> None:
     run.set_defaults(func=cmd_run)
     sub.add_parser('down', help='關掉、刪掉容器與網路').set_defaults(func=cmd_down)
     sub.add_parser('status', help='現在的狀態').set_defaults(func=cmd_status)
-    check = sub.add_parser('check', help='錄到的事件照事件字典重新核對、送的工作包照流程卡再走一次，寫進 meta.json')
+    check = sub.add_parser('check', help='錄到的事件照事件字典重新核對、送的工作包照流程卡再走一次、每秒的位置重寫重對，寫進 meta.json')
     check.add_argument('run', nargs='?', help='紀錄的資料夾（預設最新的一次）')
     check.set_defaults(func=cmd_check)
     args = parser.parse_args()

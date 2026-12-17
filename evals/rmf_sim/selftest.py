@@ -5,6 +5,7 @@
 - 資料區照原本的路徑複製，金鑰、憑證與檔案鎖不複製。
 - 錄到的事件照事件字典核對：代碼在不在、是不是使用中、欄位是不是那一種事件有的。
 - 送的工作包照流程卡走；跟著讀（harness 的讀法 agent_core/eventdb.py）跟整份匯出的比、斷線重連、唯讀的擋法（假的資料庫）。
+- 位置（harness 的 agent_core/places.py）：照流程卡走出來的每一輪切段、每秒的句子跟段對、從句子讀回來對拓樸與字典（假的一次錄的）。
 
     python3 evals/rmf_sim/selftest.py
 """
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import traceback
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -280,6 +282,109 @@ def t_read():
     assert sim.blocked(FakeConn(lambda sql, params: [])) == {'write': False, 'internal': False}
 
 
+def place_topology() -> dict:
+    """位置用的小拓樸（調度系統的寫法）：停車 p9 — m1 — 取貨甲 p0；m1 — 送貨乙 p1 — 排隊 q1；取貨區（交通管制區）圍著 p0，禁行區 z2 離 p0 1 公尺。"""
+    def node(nid, name, x, y, **props):
+        return {'id': nid, 'name': name, 'x': x, 'y': y, 'fields': [{'key': k, 'label': k, 'value': v} for k, v in props.items()]}
+
+    def zone(zid, name, kind, ring, **props):
+        return {'id': zid, 'name': name, 'type': kind, 'points': ring, 'fields': [{'key': k, 'label': k, 'value': v} for k, v in props.items()]}
+    return {'nodes': [node('p9', '停車', 0.0, 0.0, object_type='TEMP_PARKING', capacity=1), node('m1', '', 5.0, 0.0, object_type='WAYPOINT'),
+                      node('p0', '取貨甲', 10.0, 0.0, object_type='WORKSTATION', station_role='PICKUP', capacity=1),
+                      node('p1', '送貨乙', 5.0, 5.0, object_type='WORKSTATION', station_role='DROPOFF', capacity=1, queue_nodes=['q1']),
+                      node('q1', '排隊', 5.0, 7.0, object_type='QUEUE')],
+            'edges': [{'id': n, 'start_id': a, 'end_id': b} for n, (a, b) in enumerate((('p9', 'm1'), ('m1', 'p0'), ('m1', 'p1'), ('p1', 'q1')))],
+            'zones': [zone('z1', '取貨區', 'traffic_zone', [[8, -1], [12, -1], [12, 0.5], [8, 0.5]], capacity=1, entry_nodes=['m1'], lock_strategy='FIFO'),
+                      zone('z2', None, 'keepout', [[9, 1], [11, 1], [11, 2], [9, 2]])]}
+
+
+def place_line(base: datetime, at: float, occ: str = '', edge: tuple = (), target: str = '', package: str = '', inside: bool = False,
+               robots: int = 1, held: str = '') -> dict:
+    """一秒錄到的（資源監控與排程）：amr_07 占著 occ、在走 edge=(路段, 到了沒)、要去 target、手上的 package、在不在取貨區裡、
+    保留給哪一包（held，兩站之間）；robots=0 是資源監控還沒列它、-1 是列了但還沒收過它的回報；名冊上另一台 amr_08 從沒回報過。"""
+    robot = {'robot_id': 'amr_07', 'seen': robots > 0, 'online': robots > 0, 'unlocated': False, 'package_id': package, 'target_station': target,
+             'reserved_for': held}
+    quiet = {'robot_id': 'amr_08', 'seen': False, 'online': False, 'unlocated': False, 'package_id': '', 'target_station': ''}
+    return {'at': (base + timedelta(seconds=at)).timestamp(),
+            'resources': {'status': 200, 'body': {
+                'robots': [robot, quiet] if robots else [], 'occupancies': [{'robot_id': 'amr_07', 'kind': 'node', 'resource_id': occ, 'confirmed': True}] if occ else [],
+                'areas': [{'area_id': 'z1', 'robots': ['amr_07'] if inside else []}]}},
+            'schedule': {'status': 200, 'body': {'robots': [
+                {'robot_id': 'amr_07', 'supervisor': {'current_edge': edge[0], 'is_arrived': edge[1]} if edge else None}]}}}
+
+
+def t_place():
+    cfg = sim.place_cfg()
+    base = datetime(2026, 12, 17, 16, 12, tzinfo=timezone(timedelta(hours=8)))
+    meta = {'package': 'WP_0815', 'robot': 'amr_07', 'stops': ['p0', 'p1'], 'start': 'p9'}
+    rows = s1_rows(meta['package'], meta['robot'], meta['stops'])
+    for n, r in enumerate(rows):                       # 每一筆隔 10 秒：車接下 100 秒、到站 120、下一輪車接下 210、到站 230、完成 260
+        r['ts'] = (base + timedelta(seconds=10 * (n + 1))).isoformat()
+    meta['flow'] = sim.against_flow(rows, meta)
+
+    def at(sec: float) -> float:
+        return (base + timedelta(seconds=sec)).timestamp()
+    inf = float('inf')
+    assert sim.place_plan(meta) == ([(-inf, at(100), ('at', 'p9')), (at(100), at(120), ('way', 'p0')), (at(120), at(210), ('at', 'p0')),
+                                     (at(210), at(230), ('way', 'p1')), (at(230), inf, ('at', 'p1'))],
+                                    [at(100), at(120), at(210), at(230)], [at(60), at(260)]), sim.place_plan(meta)
+    owned = {'target': 'p0', 'package': 'WP_0815'}
+    good = [place_line(base, 10, robots=0), place_line(base, 20, robots=-1),       # 車開始回報之前：不判
+            place_line(base, 30, occ='p9'), place_line(base, 80, occ='p9', **owned),
+            place_line(base, 105, edge=('p9->m1', False), **owned), place_line(base, 110, edge=('m1->p0', False), inside=True, **owned),
+            place_line(base, 130, edge=('m1->p0', True), inside=True, **owned), place_line(base, 150, occ='p0', inside=True, held='WP_0815'),
+            place_line(base, 220, edge=('m1->p1', False), target='p1', package='WP_0815'),
+            place_line(base, 240, edge=('m1->p1', True), target='p1', package='WP_0815'), place_line(base, 270, occ='p1')]
+
+    def run(lines: list[dict]) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'api' / 'before').mkdir(parents=True)
+            (Path(tmp) / 'api' / 'before' / 'topology.json').write_text(json.dumps({'status': 200, 'body': place_topology()}), encoding='utf-8')
+            (Path(tmp) / 'api' / 'live.jsonl').write_text(''.join(json.dumps(x, ensure_ascii=False) + '\n' for x in lines), encoding='utf-8')
+            return sim.against_places(Path(tmp), meta, cfg)
+    got = run(good)
+    assert got['problems'] == [] and (got['snapshots'], got['judged'], got['skipped'], got['unseen']) == (11, 9, 0, 2), got
+    assert [(x['expect'], x['judged']) for x in got['segments']] == [('at p9', 2), ('way p0', 2), ('at p0', 2), ('way p1', 1), ('at p1', 2)], got
+    assert got['segments'][2]['example'].startswith('amr_07：到了 p0 號點「取貨甲」（業務站點，取貨，容量 1 台）；在交通管制區「取貨區」裡（區域容量 1 台，'
+                                                    '入口 m1 號點，先到先進，裡面現在只有它）；離 z2 號禁行區 1 公尺；手上有工作包 WP_0815，就在要去的這一點'), got
+    ok = ('amr_07：停在 p0 號點「取貨甲」（業務站點，取貨，容量 1 台）；在交通管制區「取貨區」裡（區域容量 1 台，入口 m1 號點，先到先進，裡面現在只有它）；'
+          '離 z2 號禁行區 1 公尺；手上沒有工作。')
+    lines = [dict(x) for x in good]
+    lines[5] = place_line(base, 110, occ='p9', **owned)                  # 在路上的時候說還停在出發點
+    lines[7] = place_line(base, 150, occ='p0', inside=True)              # 兩站之間沒說保留給這一包（系統沒給、或句子漏了）
+    lines[10] = place_line(base, 270, occ='p1', target='p1', package='WP_0815')   # 完成之後還說手上有工作
+    bad = run(lines[:8] + lines[9:])                                      # 往 p1 的路上一秒都沒錄到
+    assert bad['problems'] == [f'{at(110):.1f} 要在往 p0 的路上：amr_07：停在 p9 號點「停車」（暫時停靠位，容量 1 台）；手上有工作包 WP_0815，要去 p0 號點「取貨甲」。',
+                               f'{at(150):.1f} 要說手上有工作包 WP_0815 或保留給它：{ok}',
+                               f'{at(270):.1f} 要說手上沒有工作：amr_07：停在 p1 號點「送貨乙」（業務站點，送貨，容量 1 台，專屬排隊位 q1 號點「排隊」）；'
+                               '手上有工作包 WP_0815，就在要去的這一點。', '第 4 段（way p1）一秒都沒判到'], bad['problems']
+    real = sim.places.describe
+    sim.places.describe = lambda *a, **k: ([], [])
+    try:
+        assert run(good[2:3])['problems'][0].endswith("有車沒有句子（['amr_07', 'amr_08']）"), '每一台都要有一句'
+    finally:
+        sim.places.describe = real
+    gone = run(good[:7] + [place_line(base, 150, robots=0)] + good[8:])  # 回報過之後資源監控不列它了：照判、算錯
+    assert gone['problems'] == [f'{at(150):.1f} 要說手上有工作包 WP_0815 或保留給它：', f'{at(150):.1f} 要在 p0：'], gone['problems']
+    ix, words = sim.place_index(place_topology(), cfg), json.loads(sim.DICTIONARY.read_text(encoding='utf-8'))['topology']
+    said = [f['text'] for f in sim.places.describe(cfg, words, place_topology(), good[2]['resources']['body'], good[2]['schedule']['body'])[0]]
+    assert said[1] == 'amr_08：還沒收過它的回報，不知道在哪；手上沒有工作。', ('名冊上從沒回報過的那一台照實說（不說離線）', said)
+    between = sim.places.describe(cfg, words, place_topology(), good[7]['resources']['body'], good[7]['schedule']['body'])[0][0]['text']
+    assert between == ok.replace('手上沒有工作', '保留給工作包 WP_0815，還沒有要去的點'), ('兩站之間：保留給這一包', between)
+    assert sim.read_back(ok, ['amr_07'], ix, words, cfg) == [] and sim.read_back(between, ['amr_07'], ix, words, cfg) == []
+    for wrong, said in ((ok.replace('amr_07：', 'amr_08：'), '句子開頭不是資源監控列的車：amr_08：停在 p0 號點「取貨甲」（業務站點，取貨，容'),
+                        (ok.replace('取貨甲', '取貨乙'), 'p0 號點的名字寫「取貨乙」，拓樸是「取貨甲」'),
+                        (ok.replace('停在 p0', '停在 p7'), 'p7 號點不在拓樸上'),
+                        (ok.replace('業務站點，取貨', '業務站點，送貨'), 'p0 號點的 station_role 沒照字典說（要「取貨」）'),
+                        (ok.replace('在交通管制區', '在禁行區'), '區域「取貨區」的種類寫「禁行區」，字典是「交通管制區」'),
+                        (ok.replace('先到先進，', ''), '區域「取貨區」的 lock_strategy 沒照字典說（要「先到先進」）'),
+                        (ok.replace('離 z2 號禁行區 1 公尺', '離 z2 號禁行區 3.5 公尺'), 'z2 寫 3.5 公尺，超過 3 公尺'),
+                        (ok.replace('離 z2 號禁行區', '離 z1 號交通管制區'), 'z1 不是讀法檔說要量距離的區域（寫「交通管制區」）'),
+                        (ok.replace('停在 p0 號點「取貨甲」（業務站點，取貨，容量 1 台）', '在 p9 號點「停車」往 p0 號點「取貨甲」的路上'),
+                         'p9、p0 之間拓樸上沒有路段')):
+        assert sim.read_back(wrong, ['amr_07'], ix, words, cfg) == [said], (said, sim.read_back(wrong, ['amr_07'], ix, words, cfg))
+
+
 def main():
     tests = [("讀部署腳本的地圖（各取第一個；改了寫法就停）、robots.yaml 的車（註解、數字開頭的不算）", t_deploy_and_roster),
              ("挑出發點與兩站：路網跟模擬車一樣（單行道、另一頭不在圖上的不算），只挑走得到也走得回的，兩站先挑工作站、出發點先挑停車位，"
@@ -295,7 +400,11 @@ def main():
               "少一站的做完、少了完成、中途中止、授權逾時換車各指出哪裡；本機有錄好的 S1 時也照卡走完", t_flow),
              ("跟著讀（harness 的讀法，假的資料庫一批一批寫進去）：每次最多幾筆、讀滿了接著讀，讀到一半斷線、從記下的編號重連，不漏、不重複；"
               "跟整份匯出的比（只比讀到的那一段，同一個時間點寫法不同也算一樣）：漏了、重複、沒照編號、內容不一樣、多了各指出；"
-              "照流程卡走的結果比要比的部分；連不上記下錯；唯讀照錯誤訊息認（別的錯不算擋住）", t_read)]
+              "照流程卡走的結果比要比的部分；連不上記下錯；唯讀照錯誤訊息認（別的錯不算擋住）", t_read),
+             ("位置（harness 的 places，假的一次錄的）：照流程卡走出來的每一輪切段（車接下、到站；第一輪配到車到完成之間手上有這一包、"
+              "兩站之間保留給它，之前與之後沒有工作），每秒的句子跟段對；在路上說停著、兩站之間沒說這一包、完成之後還有工作、一段都沒錄到、"
+              "有車沒有句子各指出；從句子讀回來：車、點、名字、路段、"
+              "值與區域種類的字、禁行區的距離與種類對不上各指出", t_place)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

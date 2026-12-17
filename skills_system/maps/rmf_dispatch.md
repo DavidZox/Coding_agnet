@@ -2,8 +2,8 @@
 type: Map
 title: 調度系統（fih_rmf_system）的資料地圖
 description: 調度系統有哪些東西、記在哪、欄位的意思、跟誰有關——查證時找證據用；什麼情況是什麼原因寫在手冊（handbooks/rmf_dispatch.md）
-version: 0.4.2
-review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b）：docs/specs/nodes/resource_monitor.md 的 RSM-D08（資源監控的快照）、RSM-F34（站點）；docs/specs/overview.md 的事件目錄、SYS-D14（參數）、SYS-D15（地圖與名冊）、SYS-D18～D19（重新啟動）；各 node 的參數表；web_console 的系統參數與自動調度；機器人端導航程式的 GlobalPlanner、TaskAgent", "kind": "專用", "why": "調度系統的資料長什麼樣是這套系統專用的知識，只寫在這份地圖；讀地圖、照一節查的骨架是通用的", "bound": "fih_rmf_system 的資源監控快照與事件目錄"}
+version: 0.4.3
+review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b）：docs/specs/nodes/resource_monitor.md 的 RSM-D08（資源監控的快照）、RSM-F34（站點）；docs/specs/overview.md 的事件目錄、SYS-D14（參數）、SYS-D15（地圖與名冊）、SYS-D18～D19（重新啟動）；各 node 的參數表；web_console 的系統參數與自動調度；機器人端導航程式的 GlobalPlanner、TaskAgent；導航拓樸的對法照 f9bd6c614 的 web_console/map_routes.py（/api/topology）、site_map.py（resources）與 resource_monitor/resource_ledger.py（占用）", "kind": "專用", "why": "調度系統的資料長什麼樣是這套系統專用的知識，只寫在這份地圖；讀地圖、照一節查的骨架是通用的", "bound": "fih_rmf_system 的資源監控快照與事件目錄"}
 ---
 
 # 寫法
@@ -36,7 +36,7 @@ review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b
 - 依據：resource_monitor.md RSM-D08 的 robots
 
 ## 站
-- 是什麼：業務站點與充電站、待命位這類點：誰停著、誰要來、誰拿到使用權、誰在排隊
+- 是什麼：業務站點與充電站、待命位這類點：誰停著、誰要來、誰拿到使用權、誰在排隊；是導航拓樸（〈調度端的地圖〉）上的點，station_id 就是拓樸上那一點的 id
 - 查法：api_query rmf stations [站]（種類、停著、要來、使用權、排隊；只列有車停著、要來或排隊的站）；全部的點與種類看拓樸 api_query rmf /api/topology --select nodes --fields id,name,object_type
 - 資料：stations
 - 欄位：object_type 站的種類；capacity 同時能停幾台；occupants 停在站上的車；users 手上工作的目標站是這一站的車；granted 拿到這一站使用權的工作項；queue 排隊等這一站的工作項（依序）
@@ -48,13 +48,13 @@ review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b
 - 是什麼：停著的車占著哪一個點或路段（在走的車不算占用）
 - 查法：api_query rmf resources [車]
 - 資料：occupancies
-- 欄位：kind 占的是點（node）還是路段（edge）；resource_id 點或站的 id；basis 怎麼認的（到站、推估…）；confirmed 確認過；since 從什麼時候
+- 欄位：kind 占的是點（node）還是路段（edge）；resource_id 點的 id（kind node：導航拓樸上的點，也是站的 id），或「起點->終點」（kind edge：edge_ids 是導航拓樸上連這兩點的路段 id）；basis 怎麼認的（到站、推估…）；confirmed 確認過；since 從什麼時候
 - 種類：kind、basis
 - 關係：robot_id → 車；resource_id → 站
 - 依據：resource_monitor.md RSM-D08 的 occupancies
 
 ## 交通管制區
-- 是什麼：同時只能進幾台的一塊區域（交通管制區、互斥群組）
+- 是什麼：同時只能進幾台的一塊區域（交通管制區、互斥群組）；交通管制區是導航拓樸上框的區域（area_id 就是拓樸上那一區的 id，入口、進入的順序、嚴重阻塞門檻寫在拓樸的欄位），互斥群組是 resource_group_id 一樣的點與路段（拓樸上沒有框）
 - 查法：api_query rmf zones [區]
 - 資料：areas
 - 欄位：kind 交通管制區（traffic_zone）或互斥群組（mutex_group）；capacity 同時能進幾台；robots 在裡面的車
@@ -151,7 +151,7 @@ review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b
 - 依據：overview.md SYS-P10、SYS-P15、SYS-P21～P23；current_state.md 第 3 節、GAP-09；docs/reports/2026-12-03-sim-restart-robot-stays-online.md；deploy_manager/scripts/rmf_deploy.sh
 
 ## 調度端的地圖
-- 是什麼：調度系統用的拓撲圖（路網、站點、交通管制區），由 launch 參數 map_package、map_scenario、map_filename 決定；scheduler 每一則計畫都重讀，predictor、resource_monitor、distribute 只在 configure 讀（換了檔案、沒重新啟動的照舊用舊的），網頁每次請求讀；dispatch_api 設了平台網址時每 60 秒比對一次版本
+- 是什麼：調度系統用的拓撲圖（路網、站點、交通管制區），由 launch 參數 map_package、map_scenario、map_filename 決定；scheduler 每一則計畫都重讀，predictor、resource_monitor、distribute 只在 configure 讀（換了檔案、沒重新啟動的照舊用舊的），網頁每次請求讀；dispatch_api 設了平台網址時每 60 秒比對一次版本；地圖裡有點（站、路口、路網點）、路段（兩端的點、單雙向、限速）與區域（交通管制區、禁行區），每一個欄位與值的中文說法在事件字典的 topology 一節（從調度系統的拓譜欄位表產生）
 - 查法：api_query rmf /api/map_info（map_id、version、map_filename）；api_query rmf /api/topology
 - 資料：事件 WEB_SCENE、PRD_MAP_LOADED、RSM_MAP_WARNING、API_MAP_RECORDED、API_MAP_UPDATED、PRD_MAP_ERROR、SCH_MAP_ERROR、RSM_MAP_ERROR、MQR_MAP_ERROR、MQT_MAP_ERROR、DST_STATION_NAMES_ERROR、API_SITE_UNREADABLE
 - 欄位：version、previous_version 地圖庫的版號；stations、edges、nodes、zones 讀到幾個（predictor 啟動時讀到的寫在 PRD_STARTED）；err、detail——地圖庫的選用（history.jsonl、active.yaml）不會讓調度端換圖；沒有 API_MAP_UPDATED 不代表地圖沒改

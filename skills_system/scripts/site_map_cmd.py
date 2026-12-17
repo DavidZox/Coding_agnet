@@ -22,6 +22,11 @@ import os
 import sys
 import time
 
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+from agent_core.geometry import closest as _closest, to_ring  # noqa: E402  點到線段、點到多邊形（跟位置共用）
+
 DEFAULT_MAPS = "~/fih_humanoid_amr/amr_base/src/fih_rmf_maps"
 ROBOT_M = 0.6
 # 站的種類的中文名稱：跟調度系統的畫面一樣（fih_rmf_system/site_map.py 的 TYPE_LABELS）
@@ -547,24 +552,6 @@ def _point_text(m, i):
 
 
 # ---------------------------------------------------------------- 焦點的局部（--at）
-def _closest(px, py, x1, y1, x2, y2):
-    """點到線段：(距離, 投影的比例 0～1, 最近的點 x, y)。"""
-    dx, dy = x2 - x1, y2 - y1
-    l2 = dx * dx + dy * dy
-    t = 0.0 if l2 == 0 else max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
-    qx, qy = x1 + t * dx, y1 + t * dy
-    return math.hypot(px - qx, py - qy), t, qx, qy
-
-
-def _in_poly(x, y, ring):
-    inside = False
-    for k in range(len(ring)):
-        (x1, y1), (x2, y2) = ring[k], ring[(k + 1) % len(ring)]
-        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
-            inside = not inside
-    return inside
-
-
 def _side(angle_deg, yaw):
     """方位：有朝向時照機器人（前方、左邊、後方、右邊），沒有時照圖（圖的右邊是 +x、上方是 +y）。angle_deg 是地圖座標的角度。"""
     rel = angle_deg - (math.degrees(yaw) if yaw is not None else 0.0)
@@ -728,9 +715,7 @@ def local(m, f, focus, radius=RADIUS_M):
         q, ring = p["props"], p["ring"]
         if len(ring) < 3:
             continue
-        inside = _in_poly(x, y, ring)
-        d, qx, qy = min(((c[0], c[2], c[3]) for c in (_closest(x, y, *ring[k], *ring[(k + 1) % len(ring)]) for k in range(len(ring)))),
-                        key=lambda c: c[0])
+        inside, d, qx, qy = to_ring(x, y, ring)
         side = _side(math.degrees(math.atan2(qy - y, qx - x)), yaw) if d > 0.01 else "這裡"
         if q.get("type") == "traffic_zone":
             z = next((z for z in f["zones"] if z["id"] == q.get("id") and z["name"] == (q.get("name") or "")), None)
