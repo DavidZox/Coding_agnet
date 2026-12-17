@@ -817,7 +817,7 @@ class DomainSession:
             k, refs = a.get("item"), [str(r) for r in a.get("refs") or []]
             if a.get("status") != "answered" or not (isinstance(k, int) and 1 <= k <= len(job["items"])):
                 continue
-            if any(self._cited(job, r, archives, a.get("text") or "")[0] == "line" for r in refs):
+            if any(self._cited(job, r, archives, a.get("text") or "", refs)[0] == "line" for r in refs):
                 continue
             ids = [m.group(1) for m in (answers.ID.search(r) for r in refs) if m and m.group(1) in docs]
             if ids:
@@ -834,12 +834,16 @@ class DomainSession:
                     out.append((rid, path))
         return out
 
-    def _cited(self, job, ref, archives, text=""):
+    def _cited(self, job, ref, archives, text="", refs=()):
         """一個出處 → (種類, 對到的行, 那幾段的文字, 行號)：#編號 要是這個 session 的存檔；檔案:行號 要在它們的收據裡（那一行由程式從檔案讀）
         或是交辦時程式給的行（job 的 given：系統推來的事件的已知與附上的紀錄，那幾行的原文就是那一段，框架討論紀錄第 2 節〈第 28 步：第 4 步量完之後
         （定案）〉）；#編號加行號（#2: 595）、只寫行號的照收據對到 檔案:行號（answers.archive_lines，框架討論紀錄第 60 輪；行號是檔案的還是存檔原文的，
-        兩種讀到不同的行時照這一項的回答 text 選，第 60 輪（續））；#編號 是有骨架的技能的彙整時，那幾段加上同一步的其他結果（_totals_sources，
-        第 61 輪）。"""
+        兩種讀到不同的行時照這一項的回答 text 選，第 60 輪（續））；沒有檔案的結果（查 API 拿到的）裡的行、#編號: 那一行的內容換成 #N 原文第 k 行
+        （數法照這一項的 text 與全部的出處 refs 一起選；answers.result_row 讀，規劃書 4.3 第 1 步）；#編號 是有骨架的技能的彙整時，那幾段加上
+        同一步的其他結果（_totals_sources，第 61 輪）。"""
+        got = answers.result_row(ref, archives)
+        if got:
+            return got
         m = answers.CITE.search(ref)
         if m:
             path, first, last = answers.span(m)
@@ -847,7 +851,7 @@ class DomainSession:
             more, shown = answers.given_rows(job.get("given"), path, first, last, job["cwd"])
             rows, texts = rows + more, texts + shown
             return ("line" if rows else "unknown"), rows, texts, list(range(first, last + 1))
-        lines = answers.archive_lines(ref, archives, job["cwd"], text)
+        lines = answers.archive_lines(ref, archives, job["cwd"], text, refs)
         if lines:
             return answers.merged([self._cited(job, c, archives) for c in lines])
         m = answers.ID.search(ref)
@@ -872,7 +876,8 @@ class DomainSession:
         archives = self._archives(job)
         # 讀過的結果：這個 session 的存檔，加上交辦時程式給的行（已知與附上的紀錄）——照原文寫的事實照樣要在引用的那一行（exact_facts）
         source = "\n".join([answers.read(p) for _, p in archives] + list(job.get("given") or []))
-        problems = answers.answer_problems(job["items"], given, lambda ref, text="": self._cited(job, ref, archives, text), self._allowed(job), source,
+        problems = answers.answer_problems(job["items"], given, lambda ref, text="", refs=(): self._cited(job, ref, archives, text, refs),
+                                           self._allowed(job), source,
                                            unknown=lambda ref: self._ref_unknown(job, ref, archives), known=bool(job.get("known")),
                                            locate=lambda token: answers.rows_with(archives, token, job["cwd"], job.get("given")))
         for k, why in self._stale_refs(given).items():
@@ -880,7 +885,7 @@ class DomainSession:
         # 要寫判定的項目寫了成立：出處要對到行（只寫整份 #編號 的看不出靠的是哪一行，之後判根據只看引用的行；框架討論紀錄第 4 節〈f6 量完之後〉）
         for a in given or []:
             if a.get("item") in (job.get("judge") or ()) and a.get("status") == "answered" and a.get("verdict") == GUESS_VERDICTS[0] and not any(
-                    self._cited(job, ref, archives, a.get("text") or "")[0] == "line"
+                    self._cited(job, ref, archives, a.get("text") or "", a.get("refs") or [])[0] == "line"
                     for ref in list(a.get("refs") or []) + [m.group() for m in answers.CITE.finditer(a.get("text") or "")]):
                 problems.setdefault(a["item"], []).append(_s("why_verdict_line"))
         return problems

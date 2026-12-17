@@ -600,6 +600,37 @@ def t_eval_fs_root():
     assert seen >= 3, "維運、真實專案、數據題的評測都會設工作目錄"
 
 
+def generality_leaks(root=PROJECT, codes=None, names=None):
+    """規劃書 0.2 的通用性：agent_core/ 的程式（連註解與 docstring）不能有系統的事件代碼（evals/incidents/system_codes.json：調度系統的事件目錄）
+    與評測世界的車、站的名字（eval_names 的機器人、站點、交通管制區）——系統的東西寫在資料（地圖、手冊、技能的服務說明），程式是通用的零件；
+    例子用評測世界沒有的名稱（amr_07、WP_0815）。→ [(檔案:行號, 那個字)]。名字前後接英數字、底線、- 的不算（tb1 不算 tb12 裡有）。"""
+    if codes is None:
+        with open(os.path.join(PROJECT, "evals", "incidents", "system_codes.json"), encoding="utf-8") as f:
+            data = json.load(f)
+            codes = set(data["codes"] if isinstance(data, dict) else data)
+    if names is None:
+        names = {n for n, kind in eval_names().items() if kind in ("機器人", "站點", "交通管制區")}
+    words = sorted(set(codes) | set(names), key=len, reverse=True)
+    pat = re.compile(r"(?<![A-Za-z0-9_-])(?:" + "|".join(re.escape(x) for x in words) + r")(?![A-Za-z0-9_-])")
+    out = []
+    for path in sorted(glob.glob(os.path.join(root, "agent_core", "*.py"))):
+        with open(path, encoding="utf-8") as f:
+            for i, line in enumerate(f, 1):
+                out += [(f"{os.path.relpath(path, root)}:{i}", m.group()) for m in pat.finditer(line)]
+    return out
+
+
+def t_generality():
+    leaks = generality_leaks()
+    assert not leaks, "agent_core 寫了系統的事件代碼或評測世界的車、站：" + "、".join(f"{w}（{at}）" for at, w in leaks[:12])
+    with tempfile.TemporaryDirectory() as d:        # 掃描抓得到：埋一個代碼、一台車、一個站；中性的名稱與包含它的長名稱不算
+        os.makedirs(os.path.join(d, "agent_core"))
+        with open(os.path.join(d, "agent_core", "x.py"), "w", encoding="utf-8") as f:
+            f.write('"""例：RSM_STALLED robot=tb3；amr_07、WP_0815、tb30、RSM_STALLED_X 不算"""\nX = 1  # 去出貨1\n')
+        got = generality_leaks(d, {"RSM_STALLED"}, {"tb3", "出貨1"})
+        assert [w for _, w in got] == ["RSM_STALLED", "tb3", "出貨1"] and got[0][0] == "agent_core/x.py:1", got
+
+
 def phase_check_bad_args(text):
     """phase_check 的文字裡每一個 [PY, "evals/….py", "--參數", …]：給了、那一支的 --help 裡沒有的參數 → [(腳本, [參數])]。"""
     bad = []
@@ -783,7 +814,8 @@ def main():
                      ("存基準（維運與主對話）：只換這次有跑的情境、其他不動，停用與刪掉的情境拿掉；主對話的總分跟同一組情境比", t_baseline_save),
                      ("主對話的檢查：問現在的狀態，docker_ctl status 也算重新查（記憶裡有舊觀察的那一題也是）；沒有重新查的照舊不過", t_chat_rerun_tools),
                      ("評測程式設定 agent 的工作目錄時，都一起設定本機檔案技能的可用範圍（HARNESS_FS_ROOT）", t_eval_fs_root),
-                     ("phase_check 叫每一支評測時給的參數，那一支都認得（看 --help）：評測改了參數、phase_check 沒跟著改時擋下", t_phase_check_args)]:
+                     ("phase_check 叫每一支評測時給的參數，那一支都認得（看 --help）：評測改了參數、phase_check 沒跟著改時擋下", t_phase_check_args),
+                     ("通用性（規劃書 0.2）：agent_core 的程式連註解都沒有系統的事件代碼與評測世界的車、站的名字；掃描抓得到埋的", t_generality)]:
         check(name, fn)
     failed = [r for r in results if not r[1]]
     for name, _, tb in failed:

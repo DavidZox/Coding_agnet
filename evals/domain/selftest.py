@@ -845,7 +845,7 @@ def main():
 
             def problems(text, ref):
                 return answers.answer_problems(job["items"], [{"item": 1, "status": "answered", "text": text, "refs": [ref]}],
-                                               lambda r, t="": sess._cited(job, r, archives, t), sess._allowed(job), source)
+                                               lambda r, t="", rs=(): sess._cited(job, r, archives, t, rs), sess._allowed(job), source)
             assert not problems("pkg/use.py 用 from pkg.mod import alpha 匯入", f"#{rid}"), "同一步的節點結果裡有"
             assert problems("pkg/use.py 用 from pkg.core import alpha 匯入", f"#{rid}"), "那一步的結果裡都沒有的照舊交回"
             node = next((r for r in st["result_ids"][1:] if "pkg.mod" not in answers.read(agent.result_file_path(r))), None)
@@ -1221,7 +1221,7 @@ def main():
             shown = final_reply(events)
             assert "⚠️" not in shown and "SPEC-A12" in shown, shown
 
-            def cited(ref, text=""):
+            def cited(ref, text="", refs=()):
                 return ("id", [], ["#4 第 2 行：alpha"], [])
 
             said = [{"item": 1, "status": "answered", "text": "#4 裡寫 alpha", "refs": ["#4"]}]
@@ -1251,7 +1251,7 @@ def main():
             assert "這一項要的是建議" in told, ("主 session 的回答：交回修一次", told[:400])
             assert "⚠️" not in final_reply(events), final_reply(events)
 
-            def cited(ref, text=""):
+            def cited(ref, text="", refs=()):
                 return ("line", ["docs/spec.md:5"], ["| SPEC-A12 | WAITING | 不同編號的確認 | 不變：繼續等，最多 30 秒 |"], [5])
 
             got = {"item": 1, "status": "answered", "text": "繼續等，最多 30 秒", "refs": ["docs/spec.md:5"]}
@@ -1266,7 +1266,7 @@ def main():
             assert 2 not in answers.answer_problems(items, [got, plan], cited, "", ""), "建議不要求出處"
             assert 2 in answers.answer_problems(fact, [got, dict(plan, item=2)], cited, "", ""), "事實的項目照樣要出處"
             bad = dict(plan, refs=["第三段"])
-            assert 2 in answers.answer_problems(items, [got, bad], lambda ref, text="": ("form", [], [], []), "", ""), "寫了出處的照樣核對寫法"
+            assert 2 in answers.answer_problems(items, [got, bad], lambda ref, text="", refs=(): ("form", [], [], []), "", ""), "寫了出處的照樣核對寫法"
 
         def t_direct_items():
             # 沒有交辦、直接回答（框架討論紀錄第 2 節〈第 28 步：第四次量之後…（定案）〉）：使用者列了編號的項目時核對每一項都答了，漏了交回一次、
@@ -1551,6 +1551,83 @@ def main():
             assert answers.doc_search(agent.result_file_path(seen["rid"])) is None, "範圍是目錄"
             assert not any("出處只寫了整份" in str(m.get("content")) for c in fake.calls if c["role"] == "session" for m in c["messages"])
 
+        def t_result_rows():
+            # 沒有檔案的結果（查 API 拿到的、看另一份存檔的）裡的行當出處（規劃書 4.3 第 1 步；演練 s0ab 判成立、出處卻寫成「#4:4」「#1: 那一行的內容」
+            # 被擋下）：#N: 那一行的內容照內容找那一份裡唯一的一行；#N: 行號照三種數法（存檔原文的第 k 行、第一行之後的第 k 行、看另一份存檔的「k→」）
+            # 跟同一項回答的全部出處一起選、一樣多不認；換成「#N 原文第 k 行」——核對、報告的原文、判根據都讀得到那一行
+            d = agent.results_dir()
+            os.makedirs(d, exist_ok=True)
+            rid = max(getattr(agent, "trajectory_seq", 0), agent._max_archived_id()) + 1
+            vid = rid + 1
+            head = ["---", "session: 20260926_103000", "ts: 2026-09-26 10:30:00", "container: ", "status: PASS", "chars: 300", "task: ", "memory: live", "---"]
+            body = ["[PASS] 調度系統｜站點：5 筆；0.4 秒前的資料", "- 41：種類 WORKSTATION｜停著 amr_01｜要來 amr_01",
+                    "- 42：種類 WORKSTATION｜停著 amr_02｜要來 amr_02", "- 43：種類 WORKSTATION｜停著 amr_07｜要來 amr_07",
+                    "- 71：種類 CHARGER｜停著 amr_03｜要來 amr_03", "- 72：種類 CHARGER｜停著 amr_05｜要來 amr_05", "（名稱表讀不到：只寫 id）"]
+            api = os.path.join(d, f"20260926_103000_{rid:03d}_api_query.md")
+            with open(api, "w", encoding="utf-8") as f:
+                f.write("\n".join(head[:1] + [f"id: {rid}", "script: api_query_cmd.py", "skill: api_query", f"cwd: {tmp}",
+                                              "command: EXECUTE: scripts/api_query_cmd.py <服務> stations"] + head[1:] + body) + "\n")
+            view = os.path.join(d, f"20260926_103000_{vid:03d}_result_view.md")
+            with open(view, "w", encoding="utf-8") as f:
+                f.write("\n".join(head[:1] + [f"id: {vid}", "script: result_view_cmd.py", "skill: result_view", f"cwd: {tmp}",
+                                              f"command: EXECUTE: scripts/result_view_cmd.py {rid}"] + head[1:]
+                                  + [f"[PASS] #{rid} api_query_cmd.py｜原文共 7 行；顯示第 1～7 行，已到最後一行：", f"（#{rid} 是查的即時狀態）"]
+                                  + [f"{k:>6}→{x}" for k, x in enumerate(body, 1)]) + "\n")
+            with open(view[:-3] + ".receipt.json", "w", encoding="utf-8") as f:
+                json.dump({"id": vid, "tool": "result_view", "cwd": tmp, "status": "pass", "items": [{"id": rid, "from": 1, "to": 7}]}, f)
+            arch = [(rid, api), (vid, view)]
+            both = "成立：充電站都有車，71 停著 amr_03、72 停著 amr_05，amr_07 沒有地方充電"
+            refs = [f"#{rid}:4", f"#{rid}:5"]
+
+            def lines(ref, text=both, every=()):
+                return answers.archive_lines(ref, arch, tmp, text, list(every) or [ref])
+            # 從資料的第一筆數（26b 寫的）：兩個行號一起選——第一行之後的第 4、5 行（71、72）比原文的第 4、5 行（43、71）對得上的多
+            assert lines(refs[0], every=refs) == [f"#{rid} 原文第 5 行"] and lines(refs[1], every=refs) == [f"#{rid} 原文第 6 行"], lines(refs[0], every=refs)
+            assert answers.expand_refs(refs, arch, tmp, both) == [f"#{rid} 原文第 5 行", f"#{rid} 原文第 6 行"], answers.expand_refs(refs, arch, tmp, both)
+            assert lines(refs[1]) == [], "只看一個行號：原文第 5 行（71）與第 6 行（72）對得上的一樣多，不認（照舊當成整份 #N）"
+            # 連 [PASS] 那一行一起數（e4b 寫的；「:行 5, 行 6」也認得）；只寫一個數字的也照回答選
+            assert lines(f"#{rid}:行 5, 行 6") == [f"#{rid} 原文第 5 行", f"#{rid} 原文第 6 行"], lines(f"#{rid}:行 5, 行 6")
+            assert lines(f"#{rid}: 行 4", "amr_07 停在 43") == [f"#{rid} 原文第 4 行"] and lines(f"#{rid}: 9") == [], "超出範圍的數法不算"
+            # 照內容找：唯一的一行才認；可以只抄一段、用 … 省略、前後加引號
+            for ref in (f"#{rid}: 71：種類 CHARGER", f"#{rid}: 「- 71：種類 CHARGER｜停著 amr_03｜要來 amr_03」", f"#{rid}：71…停著 amr_03"):
+                assert lines(ref) == [f"#{rid} 原文第 5 行"], (ref, lines(ref))
+            assert lines(f"#{rid}: CHARGER") == [] and lines(f"#{rid}: amr_99") == [] and lines(f"#{rid + 50}: amr_03") == [], "不只一行、沒有、不是這個 session 的"
+            # 看另一份存檔的結果：「k→」是那一份原文的第 k 行
+            assert lines(f"#{vid}:5", "71 停著 amr_03") == [f"#{rid} 原文第 5 行"], lines(f"#{vid}:5", "71 停著 amr_03")
+            # 程式換好的寫法：讀那一行、顯示照原樣、程式給的行也認得
+            row = f"#{rid} 原文第 5 行：- 71：種類 CHARGER｜停著 amr_03｜要來 amr_03"
+            assert answers.result_row(f"#{rid} 原文第 5 行", arch)[:2] == ("line", [row]) and answers.result_row(f"#{rid} 原文第 99 行", arch) is None
+            assert answers.result_row(f"#{rid + 50} 原文第 1 行", arch) is None and answers.result_row(f"#{rid}:5", arch) is None
+            assert answers.ref_label(f"#{rid} 原文第 5 行") == f"#{rid} 原文第 5 行"
+            assert answers.given_lines([row.replace("：", "　", 1)]) == [(f"#{rid} 原文第 5 行", row.split("：", 1)[1])]
+            # 領域 session 的核對：判定成立、出處是那兩行 → 沒有交回；引用的行（判根據看的）與報告附的原文都是那兩行
+            sess = domain_session.DomainSession(agent, agent.domain_registry())
+            job = {"items": ["amr_07 為什麼找不到充電站——是不是因為：充電站都被占", "處理建議"], "steps": [{"result_ids": [rid, vid]}], "cwd": tmp,
+                   "given": [], "judge": [1], "question": "amr_07 為什麼找不到充電站", "goal": "查證充電站都被占", "earlier": [], "allowed": None,
+                   "known": [], "answers": [{"item": 1, "status": "answered", "text": both, "refs": refs, "verdict": "成立"},
+                                            {"item": 2, "status": "answered", "text": "等 amr_03 或 amr_05 充完", "refs": []}]}
+            first = getattr(agent, "_turn_first_id", None)
+            agent._turn_first_id = rid
+            try:
+                assert not sess._problems(job, job["answers"]), sess._problems(job, job["answers"])
+                cited = sess.cited_lines(job, item=1)
+                assert cited == [row.replace("：", "　", 1), f"#{rid} 原文第 6 行　- 72：種類 CHARGER｜停著 amr_05｜要來 amr_05"], cited
+                shown = "\n".join(sess.answer_lines(job, {}))
+                assert f"（出處：#{rid} 原文第 5 行、#{rid} 原文第 6 行）" in shown and f"   > {row}" in shown, shown
+                # 只寫整份 #N 的照舊交回（這一步不改）
+                whole = dict(job["answers"][0], refs=[f"#{rid}"])
+                assert "判定寫成立，出處卻沒有寫到行" in "；".join(sess._problems(job, [whole, job["answers"][1]]).get(1, [])), "只寫整份 #N 照舊交回"
+                # 判根據看得到、選得到那一行
+                fake = FakeChat(basis=[{"line": f"#{rid} 原文第 5 行", "basis": "有一行寫著", "reason": "71 停著 amr_03"}])
+                ollama.chat = fake
+                push = {"event": "08:01:47 x.event：X_CHARGE_NONE robot=amr_07", "ask": "amr_07 為什麼找不到充電站",
+                        "known": ["rosout.log:5　08:01:47.000 [WARN] x.event：X_CHARGE_NONE robot=amr_07"], "facts": ""}
+                got = agent._basis_check(push, "充電站都被占", cited, [])
+                said = next(c for c in fake.calls if c["role"] == "basis")["messages"][-1]["content"]
+                assert got["ok"] and got["line"] == f"#{rid} 原文第 5 行" and f"#{rid} 原文第 6 行" in said, (got, said[-500:])
+            finally:
+                agent._turn_first_id = first
+
         def t_stale_refs():
             # 回報的出處引用了這一回合之前存的即時狀態（框架討論紀錄第 42 輪的 D3）：交回一次，說明附那一份是什麼時候查的、問現在的要重新執行工具
             d = agent.results_dir()
@@ -1644,7 +1721,7 @@ def main():
             assert "anyOf" not in plain and plain["properties"]["status"]["enum"] == ["answered", "not_found"], "其他交辦照舊"
             said = answers.answer_problems(job["items"], [{"item": 1, "status": "not_found", "text": "沒寫", "refs": []},
                                                           {"item": 2, "status": "answered", "text": "查不到，紀錄裡沒有建議", "refs": []}],
-                                           lambda ref, text="": ("unknown", [], [], []), "", "", known=True)
+                                           lambda ref, text="", refs=(): ("unknown", [], [], []), "", "", known=True)
             assert list(said) == [2] and advice_back in said[2][0], ("schema 只給 answered、字還是寫查不到：交回", said)
             reply = res["reply"]
             assert reply.startswith("【系統推來的事件】00:00:05 x.event：X_STOP robot=amr_07") and f"- {push['known'][0]}" in reply, reply
@@ -3431,6 +3508,8 @@ def main():
                          ("出處把原文的行號寫成 #N：收據裡有某個檔案的第 N 行時交回的說明寫明檔案與存檔，對不到的照舊", t_ref_line),
                          ("出處寫成 #N 加行號、只寫行號：照收據對到 檔案:行號、附原文（#N 的行號是檔案的或存檔原文的，兩種讀到不同的行照回答的字選、一樣多不認）；"
                           "在一份文件裡搜的結果只寫 #N 時交回一次問是哪一行", t_archive_lines),
+                         ("沒有檔案的結果（查 API 拿到的、看另一份存檔的）裡的行當出處：#N: 那一行的內容找唯一的一行；#N: 行號的三種數法跟同一項回答的出處一起選、"
+                          "一樣多不認；換成 #N 原文第 k 行，核對、報告的原文、判根據都讀得到", t_result_rows),
                          ("交辦時分清楚問題、限制與背景：各放進自己的欄、沒有歸屬的交回、問句只放進背景的由程式放進項目、背景與限制只記在 job（第一則訊息與提煉的錨點不放）、評測的紀錄", t_task_context),
                          ("背景與限制不是使用者的原話的由程式拿掉、不交回：交辦照收、job 只記原話的、拿掉的記在 job 與評測的紀錄、改寫的那一段照樣算沒放進", t_context_dropped),
                          ("工具表單填「``」當成沒有參數照樣執行", t_args_backticks_domain),

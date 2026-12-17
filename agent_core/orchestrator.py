@@ -535,12 +535,16 @@ class DomainMixin:
         turn = self._domain_turn
         return {str(x["result_id"]) for x in turn["tasks"] if x.get("result_id")} | {str(r["id"]) for r, _ in self._turn_results()}
 
-    def _cited(self, ref, text=""):
-        """一個出處 → (種類, 對到的行, 那幾段的文字, 行號)；text 是這一項的回答（#編號加行號的兩種讀法照它選，answers.archive_lines）。種類：line（檔案:行號）、id（#編號）、unknown（報告與這一回合的工具結果都沒有）、
+    def _cited(self, ref, text="", refs=()):
+        """一個出處 → (種類, 對到的行, 那幾段的文字, 行號)；text、refs 是這一項的回答與全部的出處（#編號加行號的讀法照它們選，answers.archive_lines；
+        沒有檔案的結果裡的行換成 #N 原文第 k 行，answers.result_row）。種類：line（檔案:行號）、id（#編號）、unknown（報告與這一回合的工具結果都沒有）、
         form（寫法看不懂）。報告裡沒有的，再看這一回合執行過的工具（收據裡有的 檔案:行號、存檔的 #編號）。行號的出處要在報告的某一行
         （後面不能再接數字：a.py:4 不算 a.py:48），那幾段是那幾行所在的整節；#編號 是報告裡出現的編號或交辦的結果本身，那幾段是提到它的節，
         加上那份存檔的原文。"""
         reports = self._domain_turn["reports"]
+        got = answers.result_row(ref, self._ref_archives())
+        if got:
+            return got
         m = answers.CITE.search(ref)
         if m:
             path, first, last = answers.span(m)
@@ -552,7 +556,7 @@ class DomainMixin:
             if not rows:                                    # 報告裡沒有：這一回合執行過的工具（收據裡有這一行）
                 rows, texts = answers.rows_from_archives([a for _, a in self._turn_results()], path, first, last, self.current_cwd)
             return ("line" if rows else "unknown"), rows, texts, list(range(first, last + 1))
-        lines = answers.archive_lines(ref, self._ref_archives(), self.current_cwd, text)     # #2: 595、只寫行號（框架討論紀錄第 60 輪、（續））
+        lines = answers.archive_lines(ref, self._ref_archives(), self.current_cwd, text, refs)     # #2: 595、只寫行號（框架討論紀錄第 60 輪、（續））
         if lines:
             return answers.merged([self._cited(c) for c in lines])
         m = answers.ID.search(ref)

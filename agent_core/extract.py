@@ -89,7 +89,7 @@ _LINE_WRITTEN = re.compile(r"第\s*" + _RANGE + r"\s*行|(?:行號\s*(?:為|是)
 def _has_name(name, text):
     """名稱（小寫）整個出現在 text（小寫）裡：開頭是英數字的，前面不能接英數字；結尾是英數字的，後面不能接英數字（待辦 4j ①：以前用子字串比，
     寫錯的 av2_test 因為在 nav2_test 裡面就算對上）。底線、斜線、點、冒號都算分隔：nav2 對得上 nav2_test，mod.py 對得上 pkg/mod.py，WP_A 對得上
-    WP_A::0；開頭是斜線的 /odom 對得上 /tb1/odom（不要求前面）。"""
+    WP_A::0；開頭是斜線的 /odom 對得上 /amr_07/odom（不要求前面）。"""
     left = r"(?<![a-z0-9])" if name[:1].isalnum() else ""
     right = r"(?![a-z0-9])" if name[-1:].isalnum() else ""
     return re.search(left + re.escape(name) + right, text) is not None
@@ -122,8 +122,8 @@ def missing_tokens(text, evidence, source, allowed="", counts=(), refs=()):
     """text 裡對不上的字（清單）：
     - 數字要在 evidence（引用的那幾行）裡，寫法不同但數值一樣也算（15.5＝15.50）；
     - 看起來像名稱的英數字要在 evidence 裡：含底線、斜線、點、冒號的（tb_1、/odom、rmf_sim、exp_5090），或字母加數字、而原文別的地方有
-      同樣寫法的（引用的行沒有＝寫錯對象；原文有 tb1～tb12、寫了 tb13＝編出來的）。名稱要整個對上（_has_name：av2_test 不算 nav2_test 裡有、
-      tb1 不算 tb12 裡有；數字開頭的 9c19c17b-1 連前面的數字一起比；WP_L2 的 L2 不當成行號拿掉）。只有字母加數字、原文完全沒有這種寫法的（ROS2）
+      同樣寫法的（引用的行沒有＝寫錯對象；原文有 amr_1～amr_12、寫了 amr_13＝編出來的）。名稱要整個對上（_has_name：av2_test 不算 nav2_test 裡有、
+      amr_1 不算 amr_12 裡有；數字開頭的 9c19c17b-1 連前面的數字一起比；WP_L2 的 L2 不當成行號拿掉）。只有字母加數字、原文完全沒有這種寫法的（ROS2）
       是一般的詞，不核對；
     - allowed（使用者的問題、執行的指令）裡本來就有的字不核對（「電量低於 20%」的 20）；10 以下的整數不核對（自己數的幾個）。
     - 總數（共 7 台、合計 3 筆）不管大小都核對，而且要是原文裡單獨出現的數字（原文沒有寫總數＝模型自己數的，數錯過）；counts 是程式
@@ -192,13 +192,13 @@ def lines_text(nums):
 
 
 def _indent(line):
-    """行首的空白有幾個（YAML 清單的「- 」不算空白：「- name: tb6」是它下面「  battery: 41」的上層）。"""
+    """行首的空白有幾個（YAML 清單的「- 」不算空白：「- name: amr_06」是它下面「  battery: 41」的上層）。"""
     return len(line) - len(line.lstrip(" \t"))
 
 
 def evidence_lines(lines, nums, span=EVIDENCE_SPAN):
-    """引用的行（1-based）→ 核對用的行號：前後 span 行（不跨到別的紀錄：遇到一筆紀錄的開頭、表格的另一列、空行就停——不然 tb6 那一行
-    前後兩行可能是 tb5、tb7 的值），加上縮排的上層（往上找縮排比較少的行，最多 4 層：巢狀的輸出名稱常在上面幾行）與縮排更深的下層
+    """引用的行（1-based）→ 核對用的行號：前後 span 行（不跨到別的紀錄：遇到一筆紀錄的開頭、表格的另一列、空行就停——不然 amr_06 那一行
+    前後兩行可能是 amr_05、amr_07 的值），加上縮排的上層（往上找縮排比較少的行，最多 4 層：巢狀的輸出名稱常在上面幾行）與縮排更深的下層
     （最多 EVIDENCE_CHILDREN 行：引用一筆紀錄的開頭時，它底下的欄位也算）。"""
     out = set()
     n = len(lines)
@@ -216,7 +216,7 @@ def evidence_lines(lines, nums, span=EVIDENCE_SPAN):
                 break
             out.add(k)
         base = _indent(lines[x - 1])
-        for k in range(x + 1, min(n, x + EVIDENCE_CHILDREN) + 1):   # 縮排更深的下層（引用「- name: tb6」那一行時，它下面的電量也算）
+        for k in range(x + 1, min(n, x + EVIDENCE_CHILDREN) + 1):   # 縮排更深的下層（引用「- name: amr_06」那一行時，它下面的電量也算）
             if not lines[k - 1].strip() or _indent(lines[k - 1]) <= base:
                 break
             out.add(k)
