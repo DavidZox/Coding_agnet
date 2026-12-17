@@ -1200,7 +1200,7 @@ station(C1_STATIONS, n=4, name="選建議", actor="AI", short="選建議", talk=
         keys_head="AI 只能回 2 格。pick 只能寫程式這一次列的編號（試查有新的行的）或 answer、own——要查什麼由手冊寫好，AI 只選。",
         keys=keys_of(schemas.pick_schema([o["id"] for o, _ in offer]), pk["response"], [
             ("pick", "編號 → 程式照那一列的查法查，查到的行加進已知（【選的查】），剩下的再試查、有新的行就再問一次；answer → 不再選；"
-                     "own → 不照手冊的原因，改列猜測（只留猜測打開時）", "第 5 站：核對手冊收到的已知多了【選的查】那幾行", "程式",
+                     "own → 不照手冊的原因，改列猜測", "第 5 站：核對手冊收到的已知多了【選的查】那幾行", "程式",
              ref("agent_core/pushed.py", 'hit = next(((o, g) for o, g in offer if o["id"] == pick), None)')),
             ("reason", "寫進回覆【查過的建議】那一行的括號裡", "第 12 站回覆【查過的建議】", "人", ref("agent_core/pushed.py", 'rows += ["【查過的建議】"]'))]),
         notes=["程式先試查的：" + "；".join(f"{o['id']} {o['say']}——新的行 {g['found']} 行" for o, g in tried_c1) + "（0 行的不給 AI 選）"])
@@ -1210,7 +1210,7 @@ v = ai_view(here, bc_conv, 2, "", bc["response"], schemas.book_check_schema(BOOK
             ref("agent_core/schemas.py", "def book_check_schema("))
 matrix_add(here, "核對手冊", bc_conv, 2, "")
 station(C1_STATIONS, n=5, name="核對手冊", actor="AI", short="核對手冊", talk="新開一次",
-        when="手冊查到原因，而且「只留猜測」打開（AGENT_PUSHED_GUESS=1；現在只在評測打開）。新開一次，只問一件：已知的行跟手冊寫的原因對不對得上。",
+        when="手冊查到原因。新開一次，只問一件：已知的行跟手冊寫的原因對不對得上。",
         calls=[[ref("agent_core/pushed.py", "recheck = self._book_check("), "investigate：手冊查到原因 → _book_check"],
                [ref("agent_core/pushed.py", "def _book_check("), "_book_check：組 system 與 user、叫 AI 一次、讀回的 JSON"]],
         reads=[["prompts/harness/pushed.md", f"〈book_check_system〉（第 {at('prompts/harness/pushed.md', '<!-- @book_check_system -->')} 行）"
@@ -1231,7 +1231,7 @@ matrix_add(here, "交辦第 1 輪", d_conv, 2, tail_of(dom_calls[0], dm[0]["cont
 station(C1_STATIONS, n=6, name="交辦第 1 輪：選領域", actor="AI", short="選領域", talk="一段對話", conv="C1 交辦",
         when="核對手冊對得上 → 照手冊交辦一次：程式開一段新的對話（領域 session），第一則是工作單（要查的、已知、手冊的原因與建議；要回答的只有"
              "「處理建議」——原因由程式照手冊說，AI 推翻不了）。之後每一輪送出整段對話，最後一則後面接上目前狀態。",
-        calls=[[ref("agent_core/pushed.py", "job, found = self._delegate(session, question"), "investigate：照要查的那一題交辦（只問處理建議）"],
+        calls=[[ref("agent_core/pushed.py", 'job, found = self._delegate(session, base(push["known"]), ask'), "investigate：照要查的那一題交辦（只問處理建議）"],
                [ref("agent_core/domain_session.py", "def start("), "DomainSession.start：組 system 與第一則"],
                [ref("agent_core/domain_session.py", "def _fit("), "_fit：system＋存著的每一則，最後一則接上目前狀態"],
                [ref("agent_core/domain_session.py", "def _ask("), "_ask：叫 AI、記 calls.jsonl"]],
@@ -1468,7 +1468,7 @@ station(D2_STATIONS, n=2, name="翻手冊：沒有一節對上", actor="程式",
         calls=[[ref("agent_core/playbook.py", "def run("), "run：SCH_TRAFFIC_HOLD 不在任何一節的「適用」→ 回 None"]],
         reads=[["skills_system/handbooks/rmf_dispatch.md", "每一節的「適用」"]],
         out="手冊沒有對上 → 沒有查法、沒有原因 → 第 3 站（之後由 AI 列猜測）",
-        prog={"steps": ["手冊每一節的「適用」都沒有 SCH_TRAFFIC_HOLD → 沒有查法、沒有原因", "→ 只留猜測打開：先查推來之前改了什麼（下一站），再請 AI 列猜測"],
+        prog={"steps": ["手冊每一節的「適用」都沒有 SCH_TRAFFIC_HOLD → 沒有查法、沒有原因", "→ 先查推來之前改了什麼（下一站），再請 AI 列猜測"],
               "boxes": [code_box("手冊每一節的「適用」", "skills_system/handbooks/rmf_dispatch.md", [x[1] for x in titles], [x[0] for x in titles])]})
 
 here = "路線二第 3 站"
@@ -1493,9 +1493,9 @@ v = ai_view(here, g_conv, 2, "", gc["response"], schemas.guesses_schema(GUESSES_
             ref("agent_core/schemas.py", "def guesses_schema("))
 matrix_add(here, "列猜測", g_conv, 2, "")
 station(D2_STATIONS, n=4, name="畫地圖、列猜測", actor="AI", short="列猜測", talk="新開一次",
-        when=f"手冊沒對上（或對上了但沒查到原因），而且只留猜測打開 → 程式先畫資料地圖，再新開一次請 AI 列最多 {GUESSES_MAX} 個猜測（已知裡有第 3 站的改動）。",
+        when=f"手冊沒對上（或對上了但沒查到原因）→ 程式先畫資料地圖，再新開一次請 AI 列最多 {GUESSES_MAX} 個猜測（已知裡有第 3 站的改動）。",
         calls=[[ref("agent_core/pushed.py", "atlas = datamap.render("), "datamap.render：照地圖畫給 AI 看的那一份"],
-               [ref("agent_core/pushed.py", "listing = self._guesses("), "investigate → _guesses"],
+               [ref("agent_core/pushed.py", "listing = None if answer_now else self._guesses("), "investigate → _guesses"],
                [ref("agent_core/pushed.py", "def _guesses("), "_guesses：組 system 與 user、叫 AI 一次"]],
         reads=[["prompts/harness/pushed.md", "〈guess_system〉〈guess_user〉〈guess_map〉"], [MAP_FILE, "資料地圖（datamap.render）"]],
         out=f"{len(g_job['guesses'])} 個猜測（猜什麼、應該看得到什麼、要程式先查的字與種類）→ 一個一個查證，第 5 站", ai=v, saved=rel(g_dir),
@@ -1649,14 +1649,20 @@ assert main_sys.startswith(agent_md + "\n\n## Context Mode"), "主 session 的 s
 
 
 def main_system_segs(text):
-    """主 session 的 system（prompt.get_system_prompt）：AGENT.md 整份、上下文模式、長期記憶、摘要、交辦、技能索引，一塊一塊照來源標。"""
+    """主 session 的 system（prompt.get_system_prompt）：AGENT.md 整份、上下文的規則、長期記憶、摘要、交辦、技能索引，一塊一塊照來源標。
+    上下文的規則那一段：紀錄是 PROMPTS_AT 送的（那時在 prompts/context_modes/harness.md），2026-12-17 搬進 system_prompt.md〈context_rules〉、
+    字一樣（程式核對），照現在的來源整段標。"""
     out = [seg(agent_md, "tpl", "prompts/AGENT.md（整份）")]
     rest = text[len(agent_md):]
     marks = ["\n\n## Context Mode", "\n\n## Long Term Memory", "\n\n## Recent Compressed History Summary", "\n\n## Tasks", "\n\n## Available Skills"]
     pos = [rest.index(m) for m in marks] + [len(rest)]
     for k, m in enumerate(marks):
         part = rest[pos[k]:pos[k + 1]]
-        c, lab, kk = {0: ("tpl", "prompts/context_modes/harness.md（上下文模式的規則）", None),
+        if k == 0:
+            assert part == "\n\n" + pf.load("harness/system_prompt.md", "context_rules"), "上下文的規則跟現在的 system_prompt.md〈context_rules〉不一樣"
+            out.append(seg(part, "tpl", "prompts/harness/system_prompt.md〈context_rules〉"))
+            continue
+        c, lab, kk = {
                       1: ("doc", L_MEM, "領域清單與長期記憶"),
                       2: ("tpl", "prompts/harness/system_prompt.md〈summary〉", None),
                       3: ("doc", "領域清單（每個領域 SKILLS.md 的標題與第一行說明：orchestrator.domain_block）", "領域清單與長期記憶"),
@@ -1720,7 +1726,7 @@ station(A_STATIONS, n=2, name="主 session：交辦", actor="AI", short="主 ses
         when="主 session 的 system（AGENT.md＋規則＋長期記憶＋交辦的說明＋技能索引）＋你的話＋目前狀態。",
         calls=[[ref("agent_core/prompt.py", "def get_system_prompt("), "get_system_prompt：一塊一塊組 system"],
                [ref("agent_core/conversation.py", "def _chat_once("), "_chat_once：叫 AI（format＝agent_reply_schema）"]],
-        reads=[["prompts/AGENT.md", "主 session 的角色、規則、回覆格式"], ["prompts/context_modes/harness.md", "上下文模式"],
+        reads=[["prompts/AGENT.md", "主 session 的角色、規則、回覆格式"], ["prompts/harness/system_prompt.md", "〈context_rules〉上下文的規則"],
                ["prompts/Memory.md", "長期記憶"], ["prompts/harness/system_prompt.md", "〈tasks〉〈task_domain〉〈skills〉…"],
                ["skills_system/SKILLS.md", "技能索引（拿掉交給領域的）"], ["skills_system/<領域>/SKILLS.md", "領域清單"]],
         out="action＝交辦：goal（子目標）、items（你的原話三段）→ 第 3 站", ai=v,
@@ -2194,20 +2200,19 @@ GTRACE = {
 }
 
 # ================================================================ 短例子：一條路一件真的事（經過照紀錄產生，走的路照紀錄核對）
-R31 = os.path.join(RES, "20261216_202123_rehearsal_gemma4-31b_guess_f9r_1")      # 演練 f9 的回歸組、gemma4:31b 第 1 次（只留猜測打開）
-RDEF = os.path.join(RES, "20261216_221914_rehearsal_gemma4-26b_deckplan")       # 同一份演練的 shift_d、預設（只留猜測關著）、gemma4:26b
+R31 = os.path.join(RES, "20261216_202123_rehearsal_gemma4-31b_guess_f9r_1")      # 演練 f9 的回歸組、gemma4:31b 第 1 次
 RFIX = os.path.join(RES, "20261216_234550_rehearsal_gemma4-26b_guess_f9fix_1")  # f9fix（1286fda：核對手冊另提的原因成立也往下一層）、gemma4:26b 第 1 次
 GOAL_GUESS, GOAL_DEEPER = pf.load(PU, "guess_goal", guess=""), pf.load(PU, "deeper_goal", guess="").split("——")[0]
 ITEM_ADVICE = pf.load(PU, "item_advice")
 STEP_LOOK = {"翻手冊": "推來那一行的代碼 → 手冊每一節的「適用」；對上了照〈查法表〉查", "推來之前改了什麼": "推來那一行的代碼 → 地圖每一節的「影響」",
              "選建議": "【還沒查的建議】", "核對手冊": "【已知】＋【手冊寫的原因】", "列猜測": "【已知】＋【對象在這段時間的其他紀錄】",
-             "想方向": "【已知】＋附上的紀錄（第 2 次起加【已經查過的方向】）", "判根據": "【引用的行】", "判改動方向": "【推來之前的改動】",
+             "判根據": "【引用的行】", "判改動方向": "【推來之前的改動】",
              "往下一層": "【查證成立的猜測】＋【下一站】", "交辦": "每一輪的執行結果（【第 1 步的結果】…）"}
-STEP_LEVEL = {"選建議": "挑", "核對手冊": "信", "列猜測": "信", "想方向": "信", "判根據": "信", "判改動方向": "信", "往下一層": "挑"}
+STEP_LEVEL = {"選建議": "挑", "核對手冊": "信", "列猜測": "信", "判根據": "信", "判改動方向": "信", "往下一層": "挑"}
 
 
 def ex_events(log):
-    """一件事每一次叫 AI（plan_jobs 的每一次；domain_jobs 一段一筆）→ 照時間排的 [(時間, 0＝plan／1＝領域 session, job, call 或 calls, 第幾次)]。"""
+    """一件事每一次叫 AI（plan_jobs 的每一次：選建議、核對手冊、列猜測、判根據、往下一層；domain_jobs 一段一筆）→ 照時間排的 [(時間, 0＝plan／1＝領域 session, job, call 或 calls, 第幾次)]。"""
     out = []
     for _, j, calls in jobs(log, "plan"):
         out += [(c["ts"], 0, j, c, k) for k, c in enumerate(calls)]
@@ -2217,7 +2222,7 @@ def ex_events(log):
 
 
 def ex_steps(log, reply, push):
-    """一件事的經過：程式先做的兩步（照回覆的【已知】）＋每一次叫 AI（想方向一次一列、領域 session 一段一列）→ [{who, step, look, level, wrote, next}]。"""
+    """一件事的經過：程式先做的兩步（照回覆的【已知】）＋每一次叫 AI（plan_jobs 一次一列、領域 session 一段一列）→ [{who, step, look, level, wrote, next}]。"""
     m = re.search(r"【手冊：(.+?)】", reply)
     out = [{"who": "程式", "step": "翻手冊", "wrote": (f"對上〈{m.group(1)}〉，" + ("查到原因" if "【原因】手冊查到的" in reply else "沒有查到原因"))
             if m else "沒有一節對上"}]
@@ -2245,7 +2250,8 @@ def ex_steps(log, reply, push):
             elif j["items"] == [ITEM_ADVICE]:
                 step = "交辦：只問處理建議"
             else:
-                step = "交辦：照要查的那一題" if j["goal"] == push["ask"] else "交辦：查這個方向"
+                assert j["goal"] == push["ask"], f"{log}：認不出這一次交辦（{j['goal'][:40]}）"
+                step = "交辦：照要查的那一題"
             refs = a1.get("refs") or []
             out.append({"who": "AI", "step": step, "calls": len(c), "steps": len(j.get("steps") or []), "verdict": a1.get("verdict"), "status": a1.get("status"), "prob": prob[:1],
                         "wrote": (f"第 1 項判定「{a1['verdict']}」" if a1.get("verdict") else f"第 1 項 {a1.get('status')}")
@@ -2266,10 +2272,6 @@ def ex_steps(log, reply, push):
             gl = r["guesses"]
             out.append({"who": "AI", "step": "列猜測", "wrote": f"{len(gl)} 個：" + "；".join(f"{n}. {trunc_(x['guess'], 24)}" for n, x in enumerate(gl, 1)),
                         "next": "照順序一個一個查證"})
-        elif role == "plan":
-            ds, why = r["directions"], j["rounds"][i]["why"]
-            out.append({"who": "AI", "step": "想方向", "wrote": f"「{trunc_(ds[0]['question'], 36)}」" if ds else "directions＝[]（空的）",
-                        "next": "交辦查這個方向" if ds else {"說到原因": "空的（前一個方向的回答說到原因了）→ 不再查", "想不到": "空的（想不到）→ 不再查"}[why]})
         elif role == "basis_check":
             out.append({"who": "AI", "step": "判根據", "wrote": f"basis＝{r['basis']}（line＝{r['line'] or '空的'}）", "ok": j["ok"], "why": j["why"]})
         elif role == "basis_direction":
@@ -2288,7 +2290,7 @@ def ex_steps(log, reply, push):
     for x, nxt in zip(out, out[1:] + [None]):
         then = ("判根據" if nxt and nxt["step"] in ("判根據", "判改動方向") else "查證下一個猜測" if nxt and nxt["step"].startswith("查證猜測")
                 else "往下一層" if nxt and nxt["step"] == "往下一層" else "照手冊，再交辦一次只問處理建議" if nxt and nxt["step"] == "交辦：只問處理建議"
-                else "帶著經過再想方向" if nxt and nxt["step"] == "想方向" else "再交辦一次" if nxt and nxt["step"].startswith("往下一層：")
+                else "再交辦一次" if nxt and nxt["step"].startswith("往下一層：")
                 else "回覆" + ("：交給值班的人" if "【請值班的人確認】" in reply else "") if nxt is None else nxt["step"])
         if x["step"].startswith("查證猜測"):
             ok = x["verdict"] == GUESS_VERDICTS[0] and x["status"] == "answered" and not x["prob"]
@@ -2320,33 +2322,28 @@ def reply_part(reply, head, n=None):
 
 
 EX_SPECS = [   # (編號, 紀錄, 情境, 標題, 經過的每一步（核對用）, 回覆要列的那幾段 [(標題, 幾行)], 這一條路的重點)
-    ("ex1", RDEF, "_D1_", "預設：手冊查到原因 → 只問處理建議", ["翻手冊", "推來之前改了什麼", "交辦：只問處理建議"], [("【原因】", None)],
-     "手冊照查法查到原因（程式判的）。預設不核對手冊：原因由程式照手冊寫，AI 只寫處理建議——這一次直接引用已知裡手冊查到的行，沒有再用技能"),
-    ("ex2", RDEF, "_D2_", "預設：手冊沒對上 → 想方向", ["翻手冊", "推來之前改了什麼", "想方向", "交辦：查這個方向", "想方向"], [("【查過的方向】", 1)],
-     "預設模式手冊沒對上：AI 想一個還要查的方向（question、where），程式照它交辦；查到了，帶著回答再問一次「說到原因沒有」——"
-     "這一次第 2 次寫空的，停（最多 3 個方向）。跟路線二同一件事：路線二是只留猜測打開時的走法"),
-    ("ex3", RFIX, "_D1_", "核對手冊「對不上」→ 查證成立 → 放在【核對手冊】→ 往下一層",
+    ("ex1", RFIX, "_D1_", "核對手冊「對不上」→ 查證成立 → 放在【核對手冊】→ 往下一層",
      ["翻手冊", "推來之前改了什麼", "核對手冊", "查證猜測 1", "判根據", "往下一層"], [("【原因】", None), ("【核對手冊】", 1), ("【往下一層】", 1)],
      "手冊查到原因，可是核對時 AI 認為紀錄指向手冊沒說到的原因（定位失效）→ 當成猜測去查證（工作單只寫「手冊說的原因」，不說它就是這一次的原因）"
      "→ 成立、判根據也算 → 跟其他猜測一樣往下一層問一次「原因還是經過」→ 這就是原因。回覆的【原因】照樣照手冊，AI 提的放在【核對手冊】；"
      "建議跟著查證成立的原因（定位失效、現場復位）——1286fda 之前 26b 八次都照抄手冊的前方障礙物"),
-    ("ex4", R31, "_B2_", "核對手冊「對不上」→ 查證不成立 → 照手冊", ["翻手冊", "推來之前改了什麼", "選建議", "核對手冊", "查證猜測 1", "交辦：只問處理建議"],
+    ("ex2", R31, "_B2_", "核對手冊「對不上」→ 查證不成立 → 照手冊", ["翻手冊", "推來之前改了什麼", "選建議", "核對手冊", "查證猜測 1", "交辦：只問處理建議"],
      [("【查過的建議】", 1), ("【核對手冊】", 1)],
      "選建議查了 S2；核對時 AI 另提一個原因 → 查證判定不成立 → 照手冊再交辦一次、只問處理建議，回覆寫「查證沒有成立（照手冊）」"),
-    ("ex5", R31, "_C3_", "選建議寫 answer、手冊沒寫原因 → 照要查的交辦", ["翻手冊", "推來之前改了什麼", "選建議", "交辦：照要查的那一題"], [("【要查的】", None)],
+    ("ex3", R31, "_C3_", "選建議寫 answer、手冊沒寫原因 → 照要查的交辦", ["翻手冊", "推來之前改了什麼", "選建議", "交辦：照要查的那一題"], [("【要查的】", None)],
      "手冊對上〈離線〉、照查法查了，可是這一節沒有寫原因。選建議時 AI 寫 answer（已知夠了）→ 不列猜測，照要查的那一題交辦一次（問原因與處理建議）"),
-    ("ex6", RC, "_E2_", "查證不成立 → 查下一個猜測", ["翻手冊", "推來之前改了什麼", "列猜測", "查證猜測 1", "查證猜測 2", "查證猜測 3", "判根據", "往下一層"],
+    ("ex4", RC, "_E2_", "查證不成立 → 查下一個猜測", ["翻手冊", "推來之前改了什麼", "列猜測", "查證猜測 1", "查證猜測 2", "查證猜測 3", "判根據", "往下一層"],
      [("【查過的猜測】", 3)],
      "猜測 1、2 查證判定不成立 → 照順序查下一個；猜測 3 成立、判根據「有一行寫著」→ 往下一層寫 answer，停"),
-    ("ex7", RC, "_G4_", "判根據不算 → 下一個；靠改動的判改動方向",
+    ("ex5", RC, "_G4_", "判根據不算 → 下一個；靠改動的判改動方向",
      ["翻手冊", "推來之前改了什麼", "選建議", "列猜測", "查證猜測 1", "判根據", "查證猜測 2", "判改動方向", "往下一層"], [("【查過的猜測】", 2)],
      "猜測 1 查證成立，可是判根據說引用的行只是對得上 → 不算、查下一個；猜測 2 引用了推來之前的一筆改動 → 那一筆單獨問"
      "「改了之後這種事會比較早或比較常發生嗎」→ 是 → 算成立（回覆寫明看不出改之前的值）"),
-    ("ex8", RC, "_B5_", "查證說成立、出處沒寫到行 → 不算 → 都沒成立 → 交給值班的人", ["翻手冊", "推來之前改了什麼", "列猜測", "查證猜測 1", "查證猜測 2", "查證猜測 3"],
+    ("ex6", RC, "_B5_", "查證說成立、出處沒寫到行 → 不算 → 都沒成立 → 交給值班的人", ["翻手冊", "推來之前改了什麼", "列猜測", "查證猜測 1", "查證猜測 2", "查證猜測 3"],
      [("【查過的猜測】", 3), ("【請值班的人確認】", None)],
      "猜測 1 判定成立，可是出處寫 #1:4、#1:5（查詢結果的行，不是紀錄檔裡的那一行）→ 程式：判定成立要寫到寫著它的那一行 → 沒過核對、不算；"
      "猜測 2、3 不成立 → 回覆【請值班的人確認】，列每一個猜測如果是真的應該看得到什麼。這一次錄的是 1286fda 之前的程式，兩段中間還印了猜測 3 沒成立的回答與建議；現在不印"),
-    ("ex9", RC, "_B3_", "往下一層選下一站 → 再交辦", ["翻手冊", "推來之前改了什麼", "列猜測", "查證猜測 1", "判根據", "往下一層", "往下一層：再交辦"],
+    ("ex7", RC, "_B3_", "往下一層選下一站 → 再交辦", ["翻手冊", "推來之前改了什麼", "列猜測", "查證猜測 1", "判根據", "往下一層", "往下一層：再交辦"],
      [("【往下一層】", 1)],
      "猜測 1 查證成立、判根據也算 → 往下一層：程式照地圖從引用的行列了下一站，AI 選 N2（tb1 自己的紀錄）→ 那幾行加進已知、再交辦一次問"
      "「是什麼讓它發生的」→ 判定成立，可是回答沒過核對 → 回覆照原本查證成立的回答"),
@@ -2358,36 +2355,31 @@ for key, run, case, title, expect, heads, point in EX_SPECS:
     if [s["step"] for s in steps] != expect:
         raise SystemExit(f"{key}（{rel(run)} {case}）走的路跟寫的不一樣：{[s['step'] for s in steps]}")
     EXAMPLES.append({"key": key, "title": title, "case": rr["id"].split("_", 2)[2], "run": rel(run), "model": re.search(r"gemma4-\d+b", run).group().replace("-", ":"),
-                     "mode": "預設（只留猜測關著）" if run == RDEF else "只留猜測打開", "sec": rr["wall_seconds"], "calls": rr["model_calls"],
+                     "sec": rr["wall_seconds"], "calls": rr["model_calls"],
                      "event": rr["push"]["event"], "ask": rr["push"]["ask"], "steps": steps, "point": point,
                      "reply": [ln for hd, n in heads for ln in reply_part(rr["reply"], hd, n)]})
 ex_by = {x["key"]: x for x in EXAMPLES}
-assert ex_by["ex1"]["steps"][2]["calls"] == 2 and not jobs(os.path.join(RDEF, "logs", run_of(RDEF, "_D1_")["id"]), "domain")[0][1]["steps"], \
-    "ex1 應該沒有用技能、直接回報"
-assert "#1:4" in ex_by["ex8"]["steps"][3]["wrote"] and ex_by["ex8"]["steps"][3]["prob"], "ex8 的猜測 1 應該是出處沒寫到行"
-assert "照查證成立的回答" in ex_by["ex9"]["reply"][1], "ex9 的往下一層應該沒過核對、照查證成立的回答"
+assert "#1:4" in ex_by["ex6"]["steps"][3]["wrote"] and ex_by["ex6"]["steps"][3]["prob"], "ex6 的猜測 1 應該是出處沒寫到行"
+assert "照查證成立的回答" in ex_by["ex7"]["reply"][1], "ex7 的往下一層應該沒過核對、照查證成立的回答"
 
 # ---------------------------------------------------------------- 所有可能的路（推來的事件；pushed.investigate 的分岔）
 ROUTES = [   # (什麼時候, 怎麼走, 誰決定的（程式或 AI 的哪一格）, 例子：walk:C1、ex:ex1…；沒有寫為什麼沒有)
     ("觸發表那一條沒有 ask", "不查，程式直接回推來的內容", "程式", "（觸發表 17 條都有 ask，現在走不到）"),
-    ("預設｜手冊查到原因", "原因照手冊；交辦一次只問處理建議", "程式（照手冊的查法查到）", "ex:ex1"),
-    ("預設｜手冊沒查到原因", "AI 想方向 → 交辦 → 查到了再問一次說到原因沒有（最多 3 個方向）", "AI 想方向（信）", "ex:ex2"),
-    ("自由查看打開（評測用）", "不想方向，照要查的那一題交辦一次（步數放寬）", "程式（開關）", "（這一份簡報沒有跑）"),
     ("手冊有「查（固定）」", "先選建議：程式照選的查、已知多幾行，再選一次", "AI 選建議（挑）", "walk:C1:4"),
-    ("選建議寫 answer、手冊沒寫原因", "不列猜測，照要查的那一題交辦（問原因與處理建議）", "AI 選建議（挑）", "ex:ex5"),
-    ("選建議寫 own", "不照手冊的原因：只留猜測打開時列猜測，預設是想方向", "AI 選建議（挑）", "（這幾次都沒有寫 own）"),
-    ("只留猜測｜手冊查到原因", "核對手冊：對得上 → 照手冊，交辦只問處理建議", "AI 核對手冊（信）", "walk:C1"),
-    ("核對手冊「對不上」", "AI 提的原因當成猜測去查證：成立 → 放在【核對手冊】、往下一層（原因照手冊）", "AI 核對手冊、查證（信）", "ex:ex3"),
-    ("核對手冊「對不上」、查證沒成立", "照手冊，再交辦一次只問處理建議", "AI 查證（信）＋程式核對（對）", "ex:ex4"),
-    ("只留猜測｜手冊沒查到原因", "列猜測 → 照順序一個一個查證", "AI 列猜測（信）", "walk:D2:4"),
-    ("查證判定不成立、查不到", "查下一個猜測", "AI 查證（信）", "ex:ex6"),
-    ("查證說成立、回答沒過核對", "不算成立，查下一個猜測", "程式核對（對）", "ex:ex8"),
-    ("查證成立 → 判根據「只是對得上」", "不算成立，查下一個猜測", "AI 判根據（信）", "ex:ex7"),
-    ("引用的行有推來之前的改動", "改動那一筆單獨判方向：比較早或比較常 → 算成立", "AI 判改動方向（信）", "ex:ex7"),
+    ("選建議寫 answer、手冊沒寫原因", "不列猜測，照要查的那一題交辦（問原因與處理建議）", "AI 選建議（挑）", "ex:ex3"),
+    ("選建議寫 own", "不照手冊的原因：列猜測（跟手冊沒查到原因一樣）", "AI 選建議（挑）", "（這幾次都沒有寫 own）"),
+    ("手冊查到原因", "核對手冊：對得上 → 照手冊，交辦只問處理建議", "AI 核對手冊（信）", "walk:C1"),
+    ("核對手冊「對不上」", "AI 提的原因當成猜測去查證：成立 → 放在【核對手冊】、往下一層（原因照手冊）", "AI 核對手冊、查證（信）", "ex:ex1"),
+    ("核對手冊「對不上」、查證沒成立", "照手冊，再交辦一次只問處理建議", "AI 查證（信）＋程式核對（對）", "ex:ex2"),
+    ("手冊沒對上、沒查到原因", "列猜測 → 照順序一個一個查證", "AI 列猜測（信）", "walk:D2:4"),
+    ("查證判定不成立、查不到", "查下一個猜測", "AI 查證（信）", "ex:ex4"),
+    ("查證說成立、回答沒過核對", "不算成立，查下一個猜測", "程式核對（對）", "ex:ex6"),
+    ("查證成立 → 判根據「只是對得上」", "不算成立，查下一個猜測", "AI 判根據（信）", "ex:ex5"),
+    ("引用的行有推來之前的改動", "改動那一筆單獨判方向：比較早或比較常 → 算成立", "AI 判改動方向（信）", "ex:ex5"),
     ("判根據算成立（有地圖）", "往下一層：寫 answer → 停在這裡回覆", "AI 往下一層（挑）", "walk:D2:10"),
-    ("往下一層選了下一站", "那一站先查到的行加進已知，再交辦一次「是什麼讓它發生的」", "AI 往下一層（挑）", "ex:ex9"),
+    ("往下一層選了下一站", "那一站先查到的行加進已知，再交辦一次「是什麼讓它發生的」", "AI 往下一層（挑）", "ex:ex7"),
     ("往下一層寫 own", "不給下一站，再交辦一次、請它自己找", "AI 往下一層（挑）", "（短例子沒有；f9 的 31b I5 有一次）"),
-    ("猜測都沒有成立", "回覆【請值班的人確認】：每個猜測是真的該看得到什麼（不印沒成立的回答）", "程式", "ex:ex8"),
+    ("猜測都沒有成立", "回覆【請值班的人確認】：每個猜測是真的該看得到什麼（不印沒成立的回答）", "程式", "ex:ex6"),
     ("你在對話裡問（入口 A）", "主 session 交辦 → 領域 session 查 → 照報告回答", "AI 主 session 的 action（信）", "walk:A"),
 ]
 for r in ROUTES:
@@ -2395,7 +2387,7 @@ for r in ROUTES:
         raise SystemExit(f"所有可能的路：沒有 {r[3]} 這個例子")
 assert {x["key"] for x in EXAMPLES} <= {r[3][3:] for r in ROUTES if r[3].startswith("ex:")}, "有例子沒有放進所有可能的路"
 
-# ---------------------------------------------------------------- 總表：一種站、一格一列（不用的格不列）；想方向、判改動方向照例子的那一次
+# ---------------------------------------------------------------- 總表：一種站、一格一列（不用的格不列）；判改動方向照例子的那一次
 
 
 def call_focus(where, call, kind, rows):
@@ -2410,18 +2402,13 @@ def call_focus(where, call, kind, rows):
     return out
 
 
-plan_call = next(c for _, j, cs in jobs(os.path.join(RDEF, "logs", run_of(RDEF, "_D2_")["id"]), "plan") for c in cs)
 dir_call = next(c for _, j, cs in jobs(os.path.join(RC, "logs", run_of(RC, "_G4_")["id"]), "plan") for c in cs if c["role"] == "basis_direction")
-EXTRA = [("ex:ex2", x) for x in call_focus("例子 ex2 的想方向", plan_call, "想方向", [
-    ("directions 的 question、where", ["【已知】", "【對象在這段時間的其他紀錄】"], "信",
-     "程式不核對內容（跟查過的方向一模一樣的擋掉）；照它交辦一次，question 就是要回答的第 1 項；寫空的 → 不再查（最多 3 個方向）",
-     "交辦：子目標與要回答的第 1 項", says(PU, "question 寫一個附上的紀錄還沒回答的問題（為什麼、是不是），where 寫要去哪裡查"))])]
-EXTRA += [("ex:ex7", x) for x in call_focus("例子 ex7 的判改動方向", dir_call, "判改動方向", [
+EXTRA = [("ex:ex5", x) for x in call_focus("例子 ex5 的判改動方向", dir_call, "判改動方向", [
     ("answer", ["【推來之前的改動】"], "信", f"只能寫三種之一；「{BASIS_KINDS[1]}」→ 算成立（系統沒寫說明或看不出改之前的值，回覆寫明請值班的人確認）；另外兩種 → 不算",
      "算不算成立", says(PU, "只判斷一件事（說是原因的那一段只是讓你知道在講什麼，不代表它對）：照這筆改動之後的值，推來的這一種事會怎樣——")),
     ("reason", ["【推來之前的改動】"], "信", "程式不核對；不算時寫進回覆【查過的猜測】那一行", "不算時：回覆【查過的猜測】",
      says(PU, "先在 reason 寫你怎麼想（一兩句），再在 answer 寫其中一個。"))])]
-KIND_SEQ = ["選建議", "核對手冊", "列猜測", "想方向", "領域 session：選領域", "領域 session：選技能", "領域 session：填表單", "領域 session：回報", "提煉",
+KIND_SEQ = ["選建議", "核對手冊", "列猜測", "領域 session：選領域", "領域 session：選技能", "領域 session：填表單", "領域 session：回報", "提煉",
             "判根據", "判改動方向", "往下一層", "主 session：交辦", "主 session：照報告回答"]
 groups = collections.OrderedDict()
 for here, f in FOCUS.items():
@@ -2472,7 +2459,7 @@ DOCS = [
     ["skills_system/<領域>/SKILLS.md", "領域的標題與說明（不包含什麼）", "領域 session 的 system、主 session 的〈交辦〉"],
     ["skills_system/<領域>/<技能>.md", "有骨架的技能：說明、什麼時候用、參數、骨架", "技能清單、參數表單、執行"],
     ["skills_system/tools/<工具>.md、skills_system/SKILLS.md", "工具的說明與參數寫法、技能索引", "技能清單、主 session 的 system"],
-    ["prompts/AGENT.md、prompts/context_modes/harness.md、prompts/harness/system_prompt.md", "主 session 的角色、規則、回覆格式", "入口 A 第 2、11 站"],
+    ["prompts/AGENT.md、prompts/harness/system_prompt.md", "主 session 的角色、規則、回覆格式", "入口 A 第 2、11 站"],
     ["prompts/harness/domain.md", "交辦的報告、依報告回答的說明、交回的說明", "入口 A 第 3、11、12 站；回報的核對"],
     ["prompts/extract/worker.md、merger.md、inputs.md", "提煉：每一段怎麼整理、怎麼整合", "路線二第 7 站（路線一第 9 站也提煉了，寫出來的不比原文短，沒用上）"],
 ]

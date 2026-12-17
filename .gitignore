@@ -10,3 +10,7 @@ evals/results/
 
 # 實機測試資料（錄製檔約 2 GB、正確答案、評分標準與工具，見 test_data/README.md）：只留在本機
 test_data/
+# 調度系統的原始文件（fih_rmf_system docs/manual 產生的簡報與參考表；公司內部的文件、有內網的位址；原本就在公司的 GitLab）：只留在本機，
+# 說明與版本寫在 docs/調度系統文件/README.md（進版控）
+docs/調度系統文件/*.pptx
+docs/調度系統文件/*.xlsx

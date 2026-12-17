@@ -1374,7 +1374,7 @@ for k, idx in enumerate(pages, 1):
     if k == 1:
         TARGET[("routes",)] = s
         text(s, 0.4, 1.2, 12.5, 0.36,
-             [[("照 " + D["code"]["investigate"] + " 寫的；預設＝只留猜測關著（現在的設定）、只留猜測＝打開（f9 演練用）。括號是管法：", {"size": 9})]
+             [[("照 " + D["code"]["investigate"] + " 寫的（2026-12-17 起只有這一條路）。括號是管法：", {"size": 9})]
               + lv_runs("（挑）只能選、（對）程式核對、（信）程式管不到", 9)], size=9, margin=0.02, name="所有可能的路的說明")
         y = top
     rich_table(s, 0.4, y, [head] + [body[j] for j in idx], colw, size, **ROUTE_FIT)
@@ -1459,8 +1459,7 @@ rows = [["回覆格式（agent_core/schemas.py）", "在哪幾站", "格子", "�
          "answer：核對回答的字在原文裡"],
         ["agent_reply_schema（主 session）", "入口 A 第 2、11 站", "thought、reply、action（有交辦的報告時多 answers）", "action：交辦；answers：照項目排給你"]]
 table(s, 0.4, 1.25, 12.5, rows, [3.5, 3.3, 3.2, 2.5], size=9, h_row=0.5, wk=None)
-text(s, 0.4, 6.85, 12.5, 0.4, [[("每一個 AI 的站後面那一張「AI 回的每一格」，照這一次寫的值逐格說明；格式規定是程式從 schema 產生的，不是手寫的。"
-                                 "另外 directions_schema（想方向）只在只留猜測關掉時用，這份簡報沒有。",
+text(s, 0.4, 6.85, 12.5, 0.4, [[("每一個 AI 的站後面那一張「AI 回的每一格」，照這一次寫的值逐格說明；格式規定是程式從 schema 產生的，不是手寫的。",
                                  {"size": 9.5, "color": T.TEXT_2}),
                                 ("　每一站只問一件事、只能照格式選——業界怎麼看這種做法 →〈跟業界比〉", {"size": 9.5, "color": T.ACCENT_1, "link": ("industry",)})]],
      margin=0, check=False)
@@ -1886,7 +1885,7 @@ TARGET[("examples",)] = divider("短例子：每一條路走一次", [
     "每一步由 deck_data.py 照紀錄產生，並核對走的路跟標題寫的一樣"])
 STEP_FOCUS = (("選建議", ("focus", "C1", 4)), ("核對手冊", ("focus", "C1", 5)), ("列猜測", ("focus", "D2", 4)), ("查證猜測", ("focus", "D2", 6)),
               ("判根據", ("focus", "D2", 8)), ("往下一層：", ("focus", "D2", 6)), ("往下一層", ("focus", "D2", 10)), ("交辦", ("focus", "C1", 6)),
-              ("想方向", ("fsum", "想方向")), ("判改動方向", ("fsum", "判改動方向")))
+              ("判改動方向", ("fsum", "判改動方向")))
 
 
 def step_target(step):
@@ -1895,10 +1894,10 @@ def step_target(step):
 
 
 s = content("短例子一覽")
-rows = [[["例子"], ["走的路"], ["要查的"], ["模型、設定"], ["叫 AI"], ["秒"]]]
+rows = [[["例子"], ["走的路"], ["要查的"], ["模型"], ["叫 AI"], ["秒"]]]
 for x in EX:
     rows.append([[[(f"例子 {x['key'][2:]}", {"bold": True, "color": T.ACCENT_1, "link": ("ex", x["key"])})]], [x["title"]], [x["ask"]],
-                 [f"{x['model']}，{x['mode']}"], [str(x["calls"])], [f"{x['sec']:.0f}"]])
+                 [x["model"]], [str(x["calls"])], [f"{x['sec']:.0f}"]])
 h = rich_table(s, 0.4, 1.25, rows, [0.95, 5.0, 2.9, 2.55, 0.55, 0.55], 9.5, **SNUG)
 text(s, 0.4, 1.25 + h + 0.15, 12.5, 0.95,
      [[("紀錄：", {"size": 9, "bold": True, "color": T.TEXT_2}), ("、".join(dict.fromkeys(x["run"] for x in EX)), {"size": 8.5, "color": T.TEXT_2})],
@@ -1911,7 +1910,7 @@ for x in EX:
     text(s, 0.4, 1.12, 12.5, 0.56,
          [[("要查的：", {"size": 10.5, "bold": True}), (x["ask"], {"size": 10.5}), ("　推來的：", {"size": 10, "bold": True}),
            (trunc(x["event"], 84), {"size": 9, "color": T.TEXT_2})],
-          [(f"{x['case']}｜{x['model']}，{x['mode']}｜{x['sec']:.0f} 秒、叫 AI {x['calls']} 次｜紀錄：{x['run']}", {"size": 8, "color": T.TEXT_2})]],
+          [(f"{x['case']}｜{x['model']}｜{x['sec']:.0f} 秒、叫 AI {x['calls']} 次｜紀錄：{x['run']}", {"size": 8, "color": T.TEXT_2})]],
          margin=0.02, check=False)
     colw = [0.32, 0.55, 1.75, 2.5, 3.85, 0.55, 2.98]
     head = [["#"], ["誰"], ["這一步"], ["看哪一段"], ["寫了什麼"], ["管法"], ["接著"]]
@@ -1983,7 +1982,7 @@ text(s, 0.4, 6.25, 12.5, 0.75,
      fill=T.ACCENT_5, tint=0.88, anchor=MSO_ANCHOR.MIDDLE, name="大模型")
 
 s = content("要注意的地方：一關一關疊起來，錯也會疊")
-text(s, 0.4, 1.2, 5.6, 0.4, [[("推來一件事（只留猜測），最多經過這幾關", {"size": 13, "bold": True})]], check=False)
+text(s, 0.4, 1.2, 5.6, 0.4, [[("推來一件事，最多經過這幾關", {"size": 13, "bold": True})]], check=False)
 gates = [("選建議（手冊的「查（固定）」）", "路線一第 4 站"), ("核對手冊", "路線一第 5 站"), ("列猜測", "路線二第 4 站"),
          ("查證（領域 session，一輪一輪）", "路線二第 6 站"), ("判根據", "路線二第 8 站"),
          ("往下一層：原因還是經過", "路線二第 10 站"), ("往下一層：再查證", "這一次沒走到"), ("往下一層：判根據", "這一次沒走到")]
