@@ -36,9 +36,6 @@ def _d(key, /, **fields):
 # 腳本輸出最後幾行的狀態標記（見 _trailing_markers；規範見 doc/技能撰寫規範.md）：跟腳本共用同一份清單（_shell_common.protect_tail 也用它）
 from skills_system.scripts._shell_common import STATE_MARKERS  # noqa: E402
 
-# 數據分析（agent_core/analysis_job.py，全部由程式做）：在 _run_tool_once 裡攔下、交給 AnalysisMixin
-ANALYSIS_PSEUDO_SCRIPTS = ("analysis_run_cmd.py",)
-
 
 class DispatchMixin:
 
@@ -109,7 +106,7 @@ class DispatchMixin:
     
     @staticmethod
     def _trailing_markers(output_text):
-        """輸出最後連續的狀態標記行（[CWD_CHANGED]、[TARGET_CONTAINER]、[ANALYSIS_DATA]、[ROS2_WORKSPACE]、[CONTAINER_CWD] 與它下一行的路徑）。
+        """輸出最後連續的狀態標記行（[CWD_CHANGED]、[TARGET_CONTAINER]、[ROS2_WORKSPACE]、[CONTAINER_CWD] 與它下一行的路徑）。
         只認最後這一段：原文（容器的 log、指令的輸出）裡剛好出現同樣的字，不會被當成標記改掉 harness 的狀態。"""
         lines = output_text.rstrip().splitlines()
         j = len(lines) - 1
@@ -122,7 +119,7 @@ class DispatchMixin:
         return lines[j + 1:]
 
     def _sync_state_from_tool_output(self, output_text):
-        """解析工具輸出最後的狀態標記（_trailing_markers），同步工作目錄、容器目錄、目前的數據、目標容器與 ROS 2 Workspace。"""
+        """解析工具輸出最後的狀態標記（_trailing_markers），同步工作目錄、容器目錄、目標容器與 ROS 2 Workspace。"""
         import json
 
         lines = self._trailing_markers(output_text)
@@ -136,12 +133,6 @@ class DispatchMixin:
             # 抓取 [CONTAINER_CWD] 標記的下一行作為路徑
             if line.startswith("[CONTAINER_CWD]") and i + 1 < len(lines):
                 self.container_cwd = lines[i + 1].strip()
-
-            # 目前分析的數據（ROS 2 數據技能成功操作某份數據後印的末行標記，比照目標容器）
-            if line.startswith("[ANALYSIS_DATA]"):
-                path = line[len("[ANALYSIS_DATA]"):].strip()
-                if path:
-                    self.analysis_data = path
 
             # 目標容器：沿用既有狀態同步機制
             if line.startswith("[TARGET_CONTAINER]"):
@@ -175,20 +166,20 @@ class DispatchMixin:
                         "path": workspace,
                     }
 
-    def run_tool(self, ai_response, approved=False, direct=False):
+    def run_tool(self, ai_response, approved=False):
         """執行 AI 回覆的 action（見 _run_tool_once），再交給 note_tool_result 做卡住偵測：同一個回合裡同樣的動作得到同樣的
         結果，第二次在回傳後面附提醒、第三次設 self.stuck（回合迴圈看到就停下來，見 turn_guard.py）。
-        執行之前先看這個模型做不穩的問題（limit_check，硬限制第二輪：主 session 的工具與交辦都算，使用者直接指定的不看）——
+        執行之前先看這個模型做不穩的問題（limit_check，硬限制第二輪：主 session 的工具與交辦都算）——
         要先問使用者時設 domain_pending、回等回答的說明，不執行（回答由 answer_domain 接回，「是」才執行這個動作）。"""
         parsed = ai_response if isinstance(ai_response, dict) else parse_agent_reply(ai_response)
-        stop = self.limit_check(parsed, approved) if parsed.get("action") and not direct else None
+        stop = self.limit_check(parsed, approved) if parsed.get("action") else None
         if stop is not None:
             self.last_result_id = self.last_result_file = None
             self.last_receipt = None
             return stop
-        return self.note_tool_result(parsed, self._run_tool_once(parsed, approved, direct))
+        return self.note_tool_result(parsed, self._run_tool_once(parsed, approved))
 
-    def _run_tool_once(self, ai_response, approved=False, direct=False):
+    def _run_tool_once(self, ai_response, approved=False):
         """依 AI 回覆 JSON 的 action 欄位執行（ai_response 可以是原始 JSON 字串或 parse_reply 的結果）。
         action 為 null／回覆不是合法 JSON → 不執行、回傳 None；reply 裡的文字完全不看。
         有 action 時行為分兩種：
@@ -200,8 +191,7 @@ class DispatchMixin:
            規格書中標明的實際腳本路徑（例如 scripts/cd_cmd.py）才會真正執行。
         2. 否則將 command 視為實際腳本路徑，以 args 為參數執行對應的 CLI 腳本並回傳結果。
         3. 「交辦」{"task": {"goal", "items"}}：交給領域 session（orchestrator.run_task：核對、領域 session 選領域與技能做完、報告存成 #編號）。
-           領域的工具（技能名稱或腳本）這一回合沒有放行就不執行、也不給規格，回 [ERROR]（domain_gate）。direct＝使用者直接指定的指令
-           （/analyze：不經過主模型選擇，CLI 與 Web），照舊直接執行、不擋（第 5 步 5-2：analysis_run 登記在 data_analysis）。
+           領域的工具（技能名稱或腳本）這一回合沒有放行就不執行、也不給規格，回 [ERROR]（domain_gate）。
 
         執行前關卡：會改變狀態的技能（guard_check）沒有 approved=True 就不執行，回 [DENIED]。CLI／Web 先用
         guard_check 問使用者，同意後才以 approved=True 呼叫；其他呼叫端漏接確認時這裡也擋得住。
@@ -221,7 +211,7 @@ class DispatchMixin:
             raw_token = os.path.basename(parts[0])
             remainder = parts[1] if len(parts) > 1 else ""
 
-            blocked = None if direct else self.domain_gate(raw_token)
+            blocked = self.domain_gate(raw_token)
             if blocked:
                 return blocked
             skill_doc = self._load_skill_doc(raw_token)
@@ -273,16 +263,9 @@ class DispatchMixin:
                     print(f"🛡️ {guard['skill']} 需要使用者確認才能執行，這次沒有執行。")
                     return self.guard_blocked_text(guard)
             clean_args = self._parse_script_args(script_name, remainder)
-            if script_name in ANALYSIS_PSEUDO_SCRIPTS:
-                # 偽技能：在本 process 內做（agent_core/analysis_job.py：job 資料夾、進度推到 Web 右欄、目前的數據同步）；
-                # 報告記一筆軌跡並存檔（#編號），之後可以 result_recall
-                cwd_before, container_before, target_before = self.current_cwd, self.container_cwd, self.target_container
-                output_text = self.analysis_run(remainder)
-                self._record_trajectory(script_name, clean_args, output_text, cwd_before, container_before, target_before)
-                return output_text
             return self.run_script(script_name, clean_args, remainder)   # remainder：原始的參數字串（file_ops 的內容含引號時，shlex 拆過的會壞掉）
 
-        except Exception as e:   # noqa: BLE001  偽技能（ops／analysis）或 harness 自己的錯：照實回報，[ERROR] 開頭才會被當成失敗
+        except Exception as e:   # noqa: BLE001  偽技能（result_recall）或 harness 自己的錯：照實回報，[ERROR] 開頭才會被當成失敗
             return (f"[ERROR] 執行時發生未預期的錯誤（{type(e).__name__}: {e}）。下一步：確認參數（引號要成對）後重試一次；"
                     f"同樣的錯誤再出現就把這段訊息告訴使用者，不要一直重試。")
 
@@ -326,9 +309,8 @@ class DispatchMixin:
         env["HARNESS_SESSION"] = self.session_id         # 讓 result_grep 16 優先解析成目前 session 的 #16
         env["HARNESS_RAW_ARGS"] = getattr(self, "_raw_args", "") or ""   # action.args 原文（給要自己解析內容的技能）
         ws = getattr(self, "current_ros2_workspace", None) or {}
-        env["ROS2_WORKSPACE"] = ws.get("path", "")                 # ROS 2 數據技能在容器內載入這個 Workspace（自訂訊息型別）
+        env["ROS2_WORKSPACE"] = ws.get("path", "")                 # ROS 2 技能在容器內載入這個 Workspace（自訂訊息型別）
         env["ROS2_WORKSPACE_CONTAINER"] = ws.get("container", "")
-        env.update(self.analysis_env())                  # 目前分析的數據、數據根目錄（ROS 2 數據技能省略數據路徑時用）
         if extra_env:
             env.update(extra_env)
         fd, receipt_path = tempfile.mkstemp(prefix="agent_receipt_", suffix=".json")

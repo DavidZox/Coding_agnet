@@ -27,10 +27,10 @@ file_ops 的範例正好是那一題的答案；設計筆記 2.17）。這裡把
 
 還有調度系統的事件字典（2026-12-17，skills_system/maps/rmf_dispatch_dictionary.json，docs/調度系統文件/make_dictionary.py 從參考表產生）：
 筆數、不該進版控的字（IP、網址、email、密碼與 token 的值）、跟本機的參考表一致，與產生的程式本身。字典是調度系統自己的字（例子用到 tb1
-這種名字），跟 evals/incidents/events.json 一樣不是我們寫給模型的範例，不掃評測世界的名稱。
+這種名字），不是我們寫給模型的範例，不掃評測世界的名稱。
 
 評測世界的名稱：機器人（tb1…）、工作包（WP_…）、站點與交通管制區（組裝1、充電區…：sim_world 的世界）、場域、容器、映像、檔案沙盒的路徑、
-設定檔裡的設定名稱、錯誤碼、數據的編號（exp_…）。調度系統本身的協定名稱（distribute、handshake_states、threshold_recovery_sec…）
+設定檔裡的設定名稱、錯誤碼。調度系統本身的協定名稱（distribute、handshake_states、threshold_recovery_sec…）
 是技能要描述的領域知識，評測沙盒照真的系統做，所以不算（ALLOWED）。範例要用 `<檔案>`、`<名稱>` 或評測世界沒有的名稱
 （amr_07、p0、WP_0815、cam_driver、config/camera.yaml…）。
 
@@ -58,7 +58,7 @@ DATASET = os.path.join(PROJECT, "evals", "ops", "dataset")
 SOURCES = ["evals/ops/dataset/scenarios.py", "evals/ops/dataset/scenarios_holdout.py", "evals/ops/dataset/scenarios_inv.py",
            "evals/ops/dataset/fs_world.py", "evals/ops/dataset/sim_world.py",
            "evals/ops/dataset/sandbox/sandbox.py", "evals/ops/dataset/sandbox/rmf_sim/rmf_sim.py",
-           "evals/chat/scenarios.py", "evals/incidents/incidents.py"]
+           "evals/chat/scenarios.py"]
 # 調度系統與 ROS 2 本身的名稱：評測沙盒照真的系統做，技能規格要描述它們
 # （/opt/ros 是 ROS 2 的安裝位置：容器裡的 ros2 指令要先 source 它；TaskAgent 是機器人端回授權的節點；
 #  best_effort、keep_last 是 ROS 2 的 QoS，ROS2_topic_pub 要列出可以用的 QoS；/scan 是 ROS 2 雷射慣用的 topic）
@@ -96,7 +96,6 @@ def eval_names():
 
     add("機器人", re.findall(r"\btb\d+\b", joined))
     add("工作包", re.findall(r"\bWP_[A-Za-z0-9_]+\b", joined))
-    add("數據", re.findall(r"\bexp_\d{8}_\d{6}\b", joined))
     add("錯誤碼", re.findall(r"\bE\d{4}\b", src["evals/ops/dataset/fs_world.py"]))
     world = sim_world.facts()                       # 調度系統的世界（地圖套件）：站、交通管制區、場域
     add("站點", list(world["stations"]))
@@ -315,7 +314,7 @@ def unparsed_importers():
 
 # ---------------------------------------------------------------- 沒人用的程式
 DEAD_SCAN_DIRS = ("agent_core", "web_app", "vision", "skills_system/scripts")    # 找「定義了沒人用」的範圍
-REF_DIRS = DEAD_SCAN_DIRS + ("evals", "test_data/tools")                         # 找引用的範圍（測試、評測工具用到的也算）
+REF_DIRS = DEAD_SCAN_DIRS + ("evals",)                                            # 找引用的範圍（測試、評測工具用到的也算）
 REF_FILES = ("Agent_Runner.py", "web_console.py", "web_app/static/index.html")
 # 框架照名稱呼叫的（ast.NodeVisitor 的 visit_*、http.server 的 do_GET…）、檔案的進入點：不算沒人用
 _CALLED_BY_NAME = re.compile(r"^(visit_\w+|do_(GET|POST|HEAD|PUT|DELETE)|log_message|setUp|tearDown|main|__\w+__)$")
@@ -600,14 +599,14 @@ def t_eval_fs_root():
     for dp, dns, fns in os.walk(os.path.join(PROJECT, "evals")):
         dns[:] = [x for x in dns if x not in ("results", "__pycache__")]
         for fn in fns:
-            if not fn.endswith(".py"):
+            if not fn.endswith(".py") or os.path.join(dp, fn) == os.path.abspath(__file__):   # 這支自己的說明與規則不算
                 continue
             with open(os.path.join(dp, fn), encoding="utf-8") as f:
                 text = f.read()
             n = len(re.findall(r"\bOPS_FS_ROOT=", text))
             seen += n
             assert len(re.findall(r"\bHARNESS_FS_ROOT=", text)) >= n, f"{os.path.join(dp, fn)} 設了工作目錄、沒設可用的範圍"
-    assert seen >= 3, "維運、真實專案、數據題的評測都會設工作目錄"
+    assert seen >= 2, "維運、真實專案的評測都會設工作目錄"
 
 
 def generality_leaks(root=PROJECT, codes=None, names=None):
@@ -824,7 +823,7 @@ def t_phase_check_args():
     （--model）才跑到，以前離線擋不到（2026-12-17：主對話評測拿掉 --modes，phase_check 還在給）。"""
     with open(os.path.join(PROJECT, "evals", "phase_check.py"), encoding="utf-8") as f:
         text = f.read()
-    assert len(re.findall(r'\[PY,\s*"evals/', text)) >= 8, "phase_check 叫評測的寫法變了，這個檢查要跟著改"
+    assert len(re.findall(r'\[PY,\s*"evals/', text)) >= 7, "phase_check 叫評測的寫法變了，這個檢查要跟著改"
     assert phase_check_bad_args(text) == [], phase_check_bad_args(text)
     planted = 'run([PY, "evals/chat/run.py", "--runs", "3",\n "--modes", "harness"])'
     assert phase_check_bad_args(planted) == [("evals/chat/run.py", ["--modes"])], "抓得到：給了評測不認得的參數（跨行也算）"
@@ -884,9 +883,9 @@ def main():
     def t_names_extracted():
         # 從評測的來源取得到各種名稱（取不到的話下面兩項就是空的檢查）；協定名稱不在裡面
         kinds = set(names.values())
-        for kind in ("機器人", "工作包", "數據", "錯誤碼", "站點", "交通管制區", "場域", "檔案", "容器", "映像", "設定名稱", "真實專案的答案"):
+        for kind in ("機器人", "工作包", "錯誤碼", "站點", "交通管制區", "場域", "檔案", "容器", "映像", "設定名稱", "真實專案的答案"):
             assert kind in kinds, f"沒有取到「{kind}」：{sorted(kinds)}"
-        for x in ("tb4", "WP_L2", "exp_20261014_084506", "E1203", "組裝1", "充電區", "DemoPlant_A", "configs/robots.yaml",
+        for x in ("tb4", "WP_L2", "E1203", "組裝1", "充電區", "DemoPlant_A", "configs/robots.yaml",
                   "configs/nav/nav_params.yaml", "/etc/web_cache.conf", "ops_notes/2026-10-10.md", "web_cache", "talker_box",
                   "scratch_box", "ros2_humble", "ubuntu:24.04", "max_vel_x", "battery_low",
                   "spatio_temporal_scheduler.py", "/rf2o_odom", "TSK-S08"):

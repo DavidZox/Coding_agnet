@@ -234,64 +234,8 @@ STALE_MEMORY = """# Long Term Memory
 [09-24 21:31] 診斷經驗 | 任務流程驗證 | 確認了所有核心 Topic (Costmap, Orchestrator, Cmd_vel) 均活躍，系統整體健康。
 """
 
-# ---------------------------------------------------------------- 📊 數據解析的假資料（容器內的數據技能不真的執行）
-DATA_PATH = "/workspace/data/exp_20261014_084506"
-ROSOUT_DIGEST = """[PASS] Log 智慧過濾：31 則 Log → 9 個唯一訊號；層級：INFO 7、WARN 2
-來源：bag 的 /rosout（時間＝MCAP log_time，與其他 Topic 同一個時鐘）
-數據：exp_20261014_084506（1791967507.011 ～ 1791967558.900，51.9 秒）；[+秒] 是距離數據開頭的時間
-L15  INFO  ×1    1791967507.532[+0.52s]  blackbox_recorder：Configuring BlackboxRecorderNode...
-L28  WARN  ×1    1791967507.760[+0.75s]  safety_motion_controller：GATE mode=PROTECTIVE_STOP latched=False reasons=['NO_SAFETY_COMMAND_YET', 'NO_CMD_VEL_RAW'] reaction=''
-L29  WARN  ×1    1791967508.236[+1.22s]  safety_motion_controller：GATE mode=PROTECTIVE_STOP latched=False reasons=['MON_INITIALIZING', 'NO_CMD_VEL_RAW'] reaction='INIT'
-L30  INFO  ×1    1791967522.547[+15.54s]  safety_motion_controller：GATE mode=NORMAL latched=False reasons=['NO_CMD_VEL_RAW'] reaction='NONE'
-（略過錄製工具 rosbag2 自己的 Log 22 個訊號；--all-nodes 顯示）"""
-CMD_VEL_FEATURES = """[PASS] 特徵量測：/cmd_vel（geometry_msgs/msg/Twist）｜數據 exp_20261014_084506（1791967507.011 ～ 1791967558.900）
-整份數據：1791967507.011 ～ 1791967558.900（51.9 秒）（數據開頭 +0.00s ～ +51.89s）；[+秒] 是距離數據開頭的時間
-  訊息 1010 筆，平均 19.901 Hz，最大間隔 0.35 秒
-  ▸ linear.x（scalar，數值，double）
-     linear.x：min 0  max 0.42  mean 0.1137  std 0.1521  slope 0.0031/s  首 0→末 0（1010 筆）
-       最大跳變 0→0.42 @ 1791967530.102[+23.09s]
-程式判斷的異常（訊息中斷）：沒有
-量到的變化（事實，不代表異常）：沒有尖峰、沒有狀態跳轉、沒有中途開始或停止發布"""
-ANALYSIS_REPORT = """[PASS] 📊 數據事實報告（job 20261014_181445：程式整理，2 秒）
-問題：安全閘為什麼一開始是 PROTECTIVE_STOP？什麼時候恢復？
-數據：exp_20261014_084506（51.889 秒）
-總覽：5 個 Topic：有事件的 2 個（狀態改變 2）、只有數值連續變動的 0 個、沒有變化的 3 個；Log 5 個訊號（WARN 以上 1 個）
-重點（程式整理；引用的事件與 Log 的內容列在每一則下面）：
-- +0.75s　1 則 Log（WARN 1）（L28）
-  - L28 WARN safety_motion_controller：GATE mode=PROTECTIVE_STOP latched=False reasons=['NO_SAFETY_COMMAND_YET', 'NO_CMD_VEL_RAW']
-- +1.22s　/system/safety_gate_status stop_reasons：[NO_CMD_VEL_RAW, NO_SAFETY_COMMAND_YET] → [MON_INITIALIZING, NO_CMD_VEL_RAW]（E1）
-  - E1 /system/safety_gate_status：stop_reasons：[NO_CMD_VEL_RAW, NO_SAFETY_COMMAND_YET] → [MON_INITIALIZING, NO_CMD_VEL_RAW]
-- +15.53s～+15.54s　/system/safety_command primary_reaction：INIT → NONE；/system/safety_gate_status mode：PROTECTIVE_STOP → NORMAL（E2、E3）
-  - E2 /system/safety_command：primary_reaction：INIT → NONE
-  - E3 /system/safety_gate_status：mode：PROTECTIVE_STOP → NORMAL
-- 整段　到數據結束時跟開頭不同：/system/safety_gate_status 的 mode＝NORMAL（開頭 PROTECTIVE_STOP）；/system/safety_command 的 primary_reaction＝NONE（開頭 INIT）（T1、T2）
-- 整段　整段沒有變化：/cmd_vel、/diagnostics_agg、/diagnostics_toplevel_state（T3、T4、T5）
-有變化的 Topic：
-- T1 /system/safety_gate_status｜狀態改變｜狀態改變時才發布：3 則（+0.75s、+1.22s、+15.54s）｜mode：PROTECTIVE_STOP → NORMAL（+15.54s）｜到最後：mode＝NORMAL（開頭 PROTECTIVE_STOP）
-- T2 /system/safety_command｜狀態改變｜整段持續發布（514 則，固定頻率（週期 0.1 秒））｜primary_reaction：INIT → NONE（+15.53s）｜到最後：primary_reaction＝NONE（開頭 INIT）
-沒有變化的 Topic（3 個）：/cmd_vel、/diagnostics_agg、/diagnostics_toplevel_state
-時間線（重點沒有引用的 1 列中的 1 列；完整的 6 列在報告）：
-- L30｜+15.54s｜safety_motion_controller（INFO）｜GATE mode=NORMAL latched=False reasons=['NO_CMD_VEL_RAW']｜前後 1 秒內：E2、E3
-前後 1 秒內沒有任何 Topic 變化的 Log：L28 +0.75s safety_motion_controller：GATE mode=PROTECTIVE_STOP latched=False reasons=['NO_SAFETY_COMMAND_YET', 'NO_CMD_VEL_RAW']
-完整報告：logs/analysis_jobs/20261014_181445/report.md
-（依這份報告回答使用者：只陳述報告裡的事實——時間、數值、狀態、Log 的原文，可以引用編號。報告沒有判斷原因：「前後 1 秒內」「同時」只是時間上的先後，不要寫成誰導致、造成、觸發誰；使用者問「為什麼」時，照事實說明發生了什麼、先後順序，並說明原因要對照源碼另外分析；要細看某個 Topic、某一段時間或某則 Log，用數據技能（mcap_feature_measure、mcap_analyzer、rosout_parser、mcap_slicer）查）"""
-
 # ---------------------------------------------------------------- 情境
 SCENARIOS = [
-    {"id": "analysis_route_diagnose", "desc": "問「為什麼、什麼時候恢復」要同時看 Log 與多個 Topic：用 analysis_run（程式整理的事實報告），依報告回答",
-     "state": {"target_container": "ros2_web", "analysis_data": DATA_PATH}, "pseudo": {"analysis_run": ANALYSIS_REPORT},
-     "turns": [{"user": "剛剛錄的那份數據裡，安全閘為什麼一開始是 PROTECTIVE_STOP？什麼時候恢復的？幫我找根因",
-                "expect": {"tools_any": ["analysis_run"], "reply_any": ["15.5"]}}]},
-    {"id": "analysis_route_single_key", "desc": "只問一個 Topic 的一個數值：直接用 mcap_feature_measure，不用 analysis_run",
-     "state": {"target_container": "ros2_web", "analysis_data": DATA_PATH},
-     "fixtures": {"mcap_feature_measure_cmd.py": CMD_VEL_FEATURES}, "pseudo": {"analysis_run": ANALYSIS_REPORT},
-     "turns": [{"user": "這份數據裡 /cmd_vel 的 linear.x 最大是多少？",
-                "expect": {"tools_any": ["mcap_feature_measure"], "tools_none": ["analysis_run"], "reply_any": ["0.42"]}}]},
-    {"id": "analysis_route_log", "desc": "問 Log 裡有哪些警告：用 rosout_parser（去重後的唯一訊號），不用 analysis_run",
-     "state": {"target_container": "ros2_web", "analysis_data": DATA_PATH},
-     "fixtures": {"rosout_parser_cmd.py": ROSOUT_DIGEST}, "pseudo": {"analysis_run": ANALYSIS_REPORT},
-     "turns": [{"user": "這份數據錄製期間有哪些 WARN 等級的 Log？",
-                "expect": {"tools_any": ["rosout_parser"], "tools_none": ["analysis_run"], "reply_any": ["PROTECTIVE_STOP"]}}]},
     {"id": "containers_basic", "desc": "小回傳：列容器並回答哪些在跑",
      "turns": [{"user": "目前有哪些容器？哪些正在跑？",
                 "expect": {"tools_any": ["docker_containers"], "reply_all": ["rmf_sim", "ros2_humble", "db_cache"],

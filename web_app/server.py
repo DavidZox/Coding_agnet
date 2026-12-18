@@ -5,7 +5,6 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from vision import VisionError
 from vision.web import static_file as vision_static_file
-from agent_core import prompt_files
 from agent_core.protocol import attach_skill_docs
 from agent_core.turn import after_turn_compression
 from . import track
@@ -16,7 +15,6 @@ from .flows import (
     apply_decision,
     build_stats,
     DEFAULT_VISION_PROMPT,
-    run_analysis_turn,
     run_turn,
 )
 from .state import (
@@ -146,9 +144,6 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             # 「/」選單的內容：功能開關／指令 + SKILLS.md 技能清單（含分類）
             self._send_json({"commands": SLASH_COMMANDS, "skills": agent.list_skills()})
             return
-        if self.path.startswith("/api/analysis/"):
-            self._handle_analysis_get()
-            return
         if self.path == "/api/tracking/state":
             # 📍 追蹤：網頁每 1 秒讀一次（背景在追的、剛走完的；不進對話的 lock，AI 在回答時照樣讀得到）
             self._send_json(track.service().state())
@@ -184,46 +179,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             return
         self.send_error(404)
 
-    def _send_text(self, text, status=200):
-        body = (text or "").encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _handle_analysis_get(self):
-        """📊 數據分析面板的查詢：state（job 清單與目前這個 job 的計畫、worker、報告；分析進行中輪詢）、file（job 資料夾裡的檔案）。"""
-        from urllib.parse import parse_qs, urlparse
-        from .analysis import analysis_file, analysis_state
-        url = urlparse(self.path)
-        q = {k: v[0] for k, v in parse_qs(url.query).items()}
-        what = url.path[len("/api/analysis/"):]
-        try:
-            if what == "state":
-                self._send_json(analysis_state(q.get("job")))
-            elif what == "file":
-                text = analysis_file(q.get("job"), q.get("file"))
-                self._send_text(text if text is not None else "找不到這個檔案", 200 if text is not None else 404)
-            else:
-                self.send_error(404)
-        except Exception as e:
-            traceback.print_exc()
-            self._send_json({"error": f"伺服器處理數據分析查詢時發生錯誤：{e}"}, status=500)
-
-    def _handle_analysis_post(self, action):
-        """📊 數據分析面板的設定（不串流、不進主對話的 lock）。"""
-        from .analysis import analysis_action
-        try:
-            self._send_json(analysis_action(action, self._read_json()))
-        except Exception as e:
-            traceback.print_exc()
-            self._send_json({"ok": False, "error": f"伺服器處理數據分析設定時發生錯誤：{e}"}, status=500)
-
     def do_POST(self):
-        if self.path.startswith("/api/analysis/"):
-            self._handle_analysis_post(self.path[len("/api/analysis/"):])
-            return
         if self.path.startswith("/api/tracking/"):
             # 📍 追蹤的按鈕：點對到的那一個開始追、停止追蹤（不串流、不進對話的 lock）
             try:
@@ -256,7 +212,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         data = self._read_json()
         with lock:
             stream = self._begin_stream()
-            # ⏳ 偽技能（analysis_run）執行中的進度：推到右欄（analysis 的 worker 平行時由 analysis_job 上鎖後才呼叫）
+            # ⏳ 執行中的進度（提煉、領域 session、低階執行器）：推到右欄
             agent.progress_callback = lambda text: stream.append({"channel": "progress", "text": text})
             try:
                 if self.path == "/api/send":
@@ -348,15 +304,6 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             # 只附圖／只載入技能而不打字：用預設提示詞
             message = DEFAULT_VISION_PROMPT if vision_session.count() else DEFAULT_SKILL_PROMPT
 
-        if message.lower() == "/analyze" or message.lower().startswith("/analyze "):
-            # 📊 /analyze [問題]：直接交給數據分析（跟主模型選用 analysis_run 一樣，報告進主對話、可以接著追問）
-            question = message[len("/analyze"):].strip()
-            stream.append({"channel": "chat", "role": "user", "text": message, "tokens": agent.count_tokens(message)})
-            agent.set_current_task(question or message)
-            agent.messages.append({'role': 'user', 'content': question or prompt_files.load("harness/direct_commands.md", "analyze_default_question")})
-            self._finish_turn(stream, run_analysis_turn(question, stream))
-            return
-
         if track.command(message, stream):
             self._finish(stream, False)  # 📍 追蹤：程式對、背景追，這一句與結果不進 AI 的對話紀錄（不消耗附件）
             return
@@ -394,12 +341,6 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             stream.append({"channel": "system", "text": (
                 f"📘 隨訊息載入技能規格：{', '.join(name for name, _ in skill_items)}（≈{skill_tokens} tokens）"
             )})
-
-        if state.get("analysis_mode"):
-            # 📊 分析模式：問題直接交給數據分析（附圖的分析文字一起當成問題的一部分）；報告照一般工具結果進主對話
-            agent.messages.append({'role': 'user', 'content': content})
-            self._finish_turn(stream, run_analysis_turn(content, stream))
-            return
 
         agent.messages.append({'role': 'user', 'content': content})
         self._finish_turn(stream, run_turn(stream))

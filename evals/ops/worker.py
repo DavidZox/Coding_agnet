@@ -2,8 +2,7 @@
 （evals/repo/run.py）也用它跑一題：工作目錄是快照，確認關卡一律拒絕，Docker 與調度系統的位址指到不存在的地方。
 
     python3 evals/ops/worker.py <情境 json> <輸出 json>
-情境可以帶 state（agent 的屬性，例：target_container、analysis_data），開始前照它設好（分析的真的題目 evals/analysis/qa.py 用）；
-帶 pushed（系統推來的事件：event、ask、known、facts）時不跑主對話，照 agent.investigate 直接交辦（第 28 步的事件題，evals/incidents/run.py）。
+情境可以帶 state（agent 的屬性，例：target_container），開始前照它設好。
 環境變數：EVAL_MODEL、OPS_FS_ROOT（agent 的工作目錄：檔案沙盒或快照）、DOCKER_HOST（沙盒 daemon）、RMF_WEB_CONSOLE_URL（沙盒的調度系統）。
 
 跟 evals/chat/worker.py 一樣比照 CLI 的 auto 模式（工具結果自動加入上下文、連續執行到模型不再下 action），差別是工具都真的執行
@@ -33,7 +32,7 @@ def main():
     agent.reset_conversation()
     fs_root = os.environ["OPS_FS_ROOT"]
     agent.current_cwd = fs_root
-    for k, v in (sc.get("state") or {}).items():      # 情境帶的 agent 狀態（分析的真的題目：目標容器、目前的數據；evals/analysis/qa.py）
+    for k, v in (sc.get("state") or {}).items():      # 情境帶的 agent 狀態（目標容器…）
         setattr(agent, k, v)
     all_perf = []                            # 不設上限的模型呼叫紀錄（agent.perf_calls 只留最近 200 筆）
     record = agent._perf_record
@@ -45,15 +44,6 @@ def main():
     skill_map = agent._script_skill_map()
     started = time.time()
     turns, replies = [], []
-    if sc.get("pushed"):        # 系統推來的事件：不經過主 session，程式直接交辦（agent_core/pushed.py）；確認關卡照情境的 guard
-        res = agent.investigate(sc["pushed"], answer=(lambda what: True) if sc.get("guard", "approve") == "approve" else None)
-        turns.append({"user": sc["pushed"]["event"], "steps": [{"thought": "", "reply": res["reply"], "action": None, "valid": True}],
-                      "tool_calls": domain_calls.job_steps(res["job"]), "guards": len(res["asked"]), "hit_step_limit": False,
-                      "known": res["known"], "answers_text": res["answers"],     # 已知（程式放的，含手冊查到的）與 AI 答的那幾行分開記（評測另算 AI 的部分）
-                      "plan": res["plan"], "directions": res["directions"],              # 方向清單的存檔與查過的每一個方向
-                      "playbook": res["playbook"],                                       # 對上的手冊、查到原因沒有
-                      "main_calls": 0, "side_calls": len(all_perf), "seconds": round(time.time() - started, 1)})
-        replies.append(res["reply"])
     for spec in sc.get("turns") or []:
         t0 = time.time()
         perf_before = len(all_perf)

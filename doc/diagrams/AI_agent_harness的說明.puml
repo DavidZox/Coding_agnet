@@ -47,7 +47,7 @@ rectangle NodeAgent #D1E5F0 [
   ----
   * system prompt 只放不常變的（尾端附工具使用檢索清單（附程式算的
     事實）與最近執行過的動作）；
-    工作目錄、目標容器、目前的數據每次接在最後一則訊息後（動態區）
+    工作目錄、目標容器每次接在最後一則訊息後（動態區）
   * 呼叫主 session，**只看 action** 派發；
     會改變實體狀態的動作先由程式請使用者確認
   * 執行腳本 → 記軌跡 → 原文存檔 #編號（檔頭記種類：
@@ -104,11 +104,10 @@ rectangle NodeSkills #D5E8D4 [
   * tools/<name>.md：規格（按需載入；開頭寫讀哪個系統、通用還是專用與理由，
     給程式看）
   * services/<服務>.json：api_query 讀的服務說明檔（查法、代號、名稱對照）
-  * 偽技能（規格在 tools/，在本程式內執行）：result_recall、
-    analysis_run（數據分析，全部由程式做）
+  * 偽技能（規格在 tools/，在本程式內執行）：result_recall
   * scripts/<name>_cmd.py：真正執行的腳本
   * 檔案系統／存檔回查／記憶（harness 的重點）；
-    容器與 ROS2／調度系統／數據解析／多模態凍結（2026-11-17 起不再開發；
+    容器與 ROS2／調度系統／多模態凍結（2026-11-17 起不再開發；
     2026-12-02 起多模態第 24～26 步重新開發：site_map、image_zoom；
     24-2c：調度技能照現在的調度系統改、semantic_map 拿掉；
     2026-12-03：讀系統的 API 改成通用的 api_query（每個服務一份說明檔，
@@ -204,8 +203,6 @@ rectangle NodeStore #E1D5E7 [
     可以 result_recall；原圖不保存，保留上限另計（100 份）
   * extract_jobs/<編號>/：每一次提煉的切段、每段的結果與核對、整合、
     每次模型呼叫的 prompt 與回覆（留最近 500 次）
-  * analysis_jobs/<編號>/：每一次數據分析的事實、重點、報告與進度
-    （留最近 300 次）
   * domain_jobs/<編號>/：每一次交辦的領域 session（job.json：每一步
     選的領域、技能、參數與原文、核對、結果的 #編號；calls.jsonl、
     events.jsonl、report.md）；edg_jobs/<編號>/：有骨架的技能每一次

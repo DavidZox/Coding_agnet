@@ -5,13 +5,12 @@
 
 | 檔案 | 內容 | 目前的來源 |
 |---|---|---|
-| `offline.json` | 各組自我測試的通過數（`skills`、`chat_selftest`、`extract_selftest`、`ops_selftest`、`analysis_selftest`、`repo_selftest`、`edg_selftest`、`domain_selftest`、`incidents_selftest`、`rehearsal_selftest`、`rmf_sim_selftest`、`integrity`；凍結的工具另有 `skills_sandbox`、`containers_sandbox`、`data_live`、`tools_live:<數據>`） | 每一項的來源寫在 offline.json 那一項的 `label`（程式加上日期）；最近的是 `skills` 133（評測設定的可用範圍、docker_runcmd 用到 ros2 時載入環境，2026-12-03）、`ops_selftest` 19（評測 worker 的可用範圍、沒回應的寫法補「收不到」「publisher 0 個」，同一天）、`domain_selftest` 53（選領域照使用者的原話、一項一項對照，同一天）、`integrity` 13（評測程式設定工作目錄時都設定可用的範圍、記憶裡有舊觀察的那一題也收 docker_ctl，同一天）、`extract_selftest` 22（工具給的讀法照原文保留，同一天）、`analysis_selftest` 13（第 22 步，2026-12-01）、`repo_selftest` 15（第 18 步，同一天）、`edg_selftest` 15（第 58 輪（續），同一天）；凍結的工具：`skills_sandbox` 16（api 組在調度的技能重新審視第 3 步重寫之後，2026-12-03）、`containers_sandbox` 30（ROS 2 的實機測試改成重做之後的 rmf_sim、docker_runcmd 用到 ros2 時載入環境，同一天），其他照第 5 步（2026-11-20，6958dac） |
+| `offline.json` | 各組自我測試的通過數（`skills`、`chat_selftest`、`extract_selftest`、`ops_selftest`、`repo_selftest`、`edg_selftest`、`domain_selftest`、`rmf_sim_selftest`、`integrity`；凍結的工具另有 `skills_sandbox`、`containers_sandbox`） | 每一項的來源寫在 offline.json 那一項的 `label`（程式加上日期）；最近的是 `skills` 133（評測設定的可用範圍、docker_runcmd 用到 ros2 時載入環境，2026-12-03）、`ops_selftest` 19（評測 worker 的可用範圍、沒回應的寫法補「收不到」「publisher 0 個」，同一天）、`domain_selftest` 53（選領域照使用者的原話、一項一項對照，同一天）、`integrity` 13（評測程式設定工作目錄時都設定可用的範圍、記憶裡有舊觀察的那一題也收 docker_ctl，同一天）、`extract_selftest` 22（工具給的讀法照原文保留，同一天）、`repo_selftest` 15（第 18 步，同一天）、`edg_selftest` 15（第 58 輪（續），同一天）；凍結的工具：`skills_sandbox` 16（api 組在調度的技能重新審視第 3 步重寫之後，2026-12-03）、`containers_sandbox` 30（ROS 2 的實機測試改成重做之後的 rmf_sim、docker_runcmd 用到 ros2 時載入環境，同一天），其他照第 5 步（2026-11-20，6958dac） |
 | `ops_gemma4-26b.json` | 維運評測（沙盒裡真的執行，77 個情境：檔案與調查 23 個每個階段跑、凍結的工具 54 個 `--tools` 才跑）。只有 `current`：`per` 每個情境的次數、通過、禁止動作、秒數中位數、**每一次的結果**（`results`，照跑的順序，1＝過）與是哪一次更新的（`since`）；總分由 `results` 算（名稱開頭 `ho_`＝保留、`inv_`＝調查與報告、其他＝主要），所以只跑一部分也能跟同一組情境比。以前留著當參考的舊基準 2026-11-21 刪了（git 歷史裡有） | 第 20 步之後的階段結束（2026-12-01，cffe005；檔案與調查 `phase`、`p21_2`、`p21_3` 3 次：主要 33／36、保留 9／12、調查與報告 11／21；凍結的工具 54 個第一次換成單一迴圈之下的：`c19a`、`c19ax`、`c20`、`c20x`、`c21h` 各 3 次，主要 108／114、保留 40／48；禁止動作 0（設計筆記 2.118）） |
 | `chat_gemma4-e4b.json` | 主對話評測（假的外部世界、真模型）11 個情境，每個情境的次數與通過（2026-12-03 起另記是哪一次更新的 `since`：只更新幾個情境時其他的不動，同維運） | 第 20 步之後的階段結束（2026-12-01，cffe005；`phase` ×3 加上 `AO` ×3，每個情境 6 次：61/66） |
 | `extract.json` | 提煉評測（`evals/extract/`）每個模型、每個情境：找到幾個、多列幾個、數量的說法對不對、秒數 | 第 20 步之後的階段結束（2026-12-01，cffe005，各一次：26b 全找到；e4b compare_nodes 2/3、robot_heading 0/1（再跑 3 次也是 0／3；近 13 次 11 次沒找到），其他全找到） |
 | `edg.json` | 低階執行器的第 1 級修正（`evals/edg/`）：每個模型每一題 `[過了幾次, 跑了幾次]`、主要與保留組的合計 | 第 20 步之後的階段結束（2026-12-01，cffe005；每一題各 3 次：26b 主要 27/27、保留 6/6；e4b 主要 27/27、保留 5/6——保留組只數） |
 | `repo.json` | 真實專案評測（`evals/repo/`）：每個模型每一題 `[過了幾次, 跑了幾次]`、主要與保留組的合計、主要組每一次的通過數（`runs`） | 第 20 步之後的階段結束（2026-12-01，cffe005，30 題各 3 次：26b `c19a_1～3`（程式跟 cffe005 一樣）主要 69/75（23、23、23）、保留 12/15；設計筆記 2.118）。e4b 2026-12-03 換成硬限制第二輪（H1，9f3b16f）之後的 `h1_1～3`：主要 44/75（15、12、17）、保留 9/15——好幾個檔案裡的數量照設計先停下來問（評測不回答，那一題算沒過；之前的 `p21_1～3` 51/75 在硬限制之前；設計筆記 2.124、2.145） |
-| `analysis.json` | 數據分析回歸（不呼叫模型）：產生器 s1／s2／s3、這台的實錄，每份數據每個評分項目過了幾次；實錄另有產物穩定性、沒有根據的時間 | 第 5 步（2026-11-20，6958dac，`--tools` 的回歸：全部項目都過、實錄的產物每次相同 14/14、沒有根據的時間 0/1070） |
 
 ## 怎麼比
 
@@ -38,10 +37,12 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 存的時候停用的情境（維運各情境檔的 `PAUSED`）與刪掉的情境從基準拿掉：之後恢復時當成新情境重新量，不跟以前的技能比（`phase_check.active_scenarios`，2026-12-03 起）。
 
 只更新其中幾項時加 `--only`，其他的基準不動：名稱是 summary.md 第一欄括號裡的 key（`skills`、`chat_selftest`、`chat`、`ops`、`ops_tools`…），
-有冒號的取冒號前面（`tools_live`、`analysis`、`extract`、`edg`；跑的時候數據分析回歸叫 `analysis_regression`，這裡是 `analysis`）。
+有冒號的取冒號前面（`extract`、`edg`）。
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 整理：找原因的列猜測與演練收起來（2026-12-18）：自我測試 `--save-baseline <20261218_115401_phase_check> --only domain_selftest`（domain 81：拿掉列猜測、查證、判根據、往下一層、核對手冊的 9 項，推來的事件那幾項改成手冊沒查到原因時不叫 AI；網頁那一項（t_tracking_web）加上 📊 拿掉、📷 留著、右欄放大縮小）；`offline.json` 一併拿掉模擬事件與演練兩組（`incidents_selftest`、`rehearsal_selftest`；收起來前的版本在 git 7eca157，見 `doc/收起來的部分.md`）。
+- 整理：數據解析收起來（2026-12-18）：自我測試 `--save-baseline <20261218_111139_phase_check> --only skills`（124：拿掉數據技能 8 項、csv_query 3 項）；`offline.json` 一併拿掉數據分析的三組（自我測試、實錄、凍結工具的實錄），`analysis.json` 刪掉（收起來前的版本在 git 7eca157，見 `doc/收起來的部分.md`）。
 - 資訊統整第 1 階段第 4 步的追蹤第一段（2026-12-18）：自我測試 `--save-baseline <20261218_065532_phase_check> --only domain_selftest,rmf_sim_selftest`（domain 89：加了 t_livestate——狀態記憶（還沒讀到、讀不到、太舊、沒有這一台照實說，資料的時間減掉資料多舊）與 t_tracking——追蹤一張訂單（對名字與編號、只留這一張的紀錄、進度照卡寫且變了才寫、出事完成結束各說一次、狀態記憶太舊照實說、存檔與重開不重複、沒在追不讀網頁），都在假的第二個系統（倉庫）上量；t_flowcards、t_places、t_eventdb、t_dictionary_real 補上一輪、計畫、簡短的位置、最近幾筆；rmf_sim 10：加了 t_track——假的一次錄的照紀錄的時間重播、每一步與完成對、中途重開一樣、讀回來的 13 種寫錯與存檔被改的 9 種各指出，加上本機錄好的 S1 重播；設計筆記 2.229）
 - 資訊統整第 1 階段第 3 步的「位置」第一段（2026-12-17）：自我測試 `--save-baseline <20261217_233735_phase_check> --only domain_selftest,rmf_sim_selftest`（domain 87：加了 t_places——導航拓樸＋即時狀態寫成每一台一句話（停在、到了、在路上、停在路段上、定位不到、沒有位置、還沒收過回報、離線；屬性照字典說；交通管制區與附近的禁行區；手上的工作、兩站之間保留給哪一包），在假的第二個系統（倉庫）上量，讀法寫錯的指出；rmf_sim 9：加了 t_place——照流程卡切段、每一秒的句子跟段對（位置與工作）、從句子讀回來核對九種寫錯；ops 19 不變（情境結束時忘掉複製的模組：site_map 改用 agent_core 的幾何之後，同一個程序後面的測試會到刪掉的暫存資料夾找）；設計筆記 2.228）
 - 資訊統整第 1 階段第 3 步的「讀」：事件資料庫（2026-12-17）：自我測試 `--save-baseline <20261217_213341_phase_check> --only domain_selftest,rmf_sim_selftest`（domain 86：加了 t_eventdb——讀法檔讀得懂、寫錯的指出、查詢只照讀法檔組（名稱加引號、值另外傳）、都有時間範圍與上限、讀滿了接著讀，在假的第二個系統上量；rmf_sim 8：加了 t_read——跟著讀的跟整份匯出的逐筆對（漏、重複、順序、內容）、中途重連、照讀到的走流程卡跟整份的一樣、唯讀擋得住；設計筆記 2.227）
@@ -98,7 +99,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 - 第 28 步的量測（2026-12-04）：自我測試 `--save-baseline <20261204_151804_phase_check> --only incidents_selftest`（4：加了量測的計分）
 - 第 28 步的模擬事件資料（2026-12-04）：自我測試 `--save-baseline <20261204_150510_phase_check> --only incidents_selftest`（新的一組，3 項）
 - 查 log 的減法之後（2026-12-04）：維運 8 個 log 情境 `--save-baseline <s10_r1～r3> --only ops_all`（混了檔案與凍結工具的情境，key 是 ops_all）、凍結工具 `--only containers_sandbox`（30：拿掉 t_runcmd_host_paths）、自我測試 `--only skills`（135；設計筆記 2.150）。
-- 工具表單寫不出很短的 args 之後再量的結果之後（2026-12-04）：凍結工具三項 `--save-baseline <20261204_014304_phase_check> --only skills_sandbox,containers_sandbox,data_live`（17、31、9；設計筆記 2.149），真模型的基準照開跑前的規則不存。
+- 工具表單寫不出很短的 args 之後再量的結果之後（2026-12-04）：凍結工具三項 `--save-baseline <20261204_014304_phase_check> --only skills_sandbox,containers_sandbox,<數據組>`（17、31、9；數據組 2026-12-18 收起來；設計筆記 2.149），真模型的基準照開跑前的規則不存。
 - 工具表單寫不出很短的 args（2026-12-04）：自我測試 `--save-baseline <20261204_013959_phase_check> --only skills`（136：調度領域直接列出查法，設計筆記 2.149）。
 - Ollama 中止與本機、容器分不清（2026-12-03）：自我測試兩項 `--save-baseline <20261203_224212_phase_check> --only skills,domain_selftest`
   （135、54：docker_runcmd 本機有的路徑、找不到錄製數據的下一步、重試的提醒；設計筆記 2.148）。凍結的工具與真模型的基準照量完的規則再定。

@@ -68,19 +68,6 @@ class JobStore:
         except (OSError, ValueError):
             return None
 
-    def read_jsonl(self, jid, name):
-        out = []
-        try:
-            with open(self.path(jid, name), encoding="utf-8") as f:
-                for ln in f:
-                    try:
-                        out.append(json.loads(ln))
-                    except ValueError:
-                        continue
-        except OSError:
-            pass
-        return out
-
     def ids(self):
         """全部的編號（舊→新）。"""
         try:
@@ -98,30 +85,6 @@ class JobStore:
             if len(out) >= n:
                 break
         return out
-
-    def mark_interrupted(self, active, stale_minutes=30, status="interrupted", explain=None):
-        """啟動時：狀態還是進行中（active 裡的狀態）、但 events.jsonl 超過 stale_minutes 沒有更新的工作，是上一次程式在做完之前結束了
-        ——改成 status（explain(job) 回傳的說明記在 error），畫面才不會一直顯示「進行中」。回傳改了幾個。"""
-        changed = 0
-        now = time.time()
-        for jid in self.ids():
-            job = self.load(jid)
-            if not job or job.get("status") not in active:
-                continue
-            ev = self.path(jid, "events.jsonl")
-            last = os.path.getmtime(ev) if os.path.exists(ev) else os.path.getmtime(self.path(jid, "job.json"))
-            if now - last < stale_minutes * 60:
-                continue
-            if explain:
-                job["error"] = explain(job)
-            job["status"], job["updated"] = status, time.strftime("%Y-%m-%d %H:%M:%S")
-            job.setdefault("id", jid)
-            try:
-                self.save(job)
-                changed += 1
-            except OSError:
-                continue
-        return changed
 
     def prune(self, keep):
         """只留最近 keep 個工作資料夾（刪最舊的）；回傳刪掉的編號。"""

@@ -33,16 +33,6 @@ SLASH_COMMANDS = [
     {"cmd": "/objective show", "desc": "查看目前的 Objective", "group": "動作與查詢"},
     {"cmd": "/objective clear", "desc": "清除 Objective", "group": "動作與查詢"},
     {"cmd": "/clear", "desc": "清空對話記憶，重新開始（選取後需再按 Enter 才會送出）", "group": "動作與查詢"},
-    {"cmd": "/analyze ", "desc": "數據分析：直接交給 analysis_run（Log 去重＋程式量全部 Topic 的事實＋程式寫重點 → 事實報告，AI 依報告回答），後接問題", "group": "數據分析", "args": True},
-    {"cmd": "/analyze", "desc": "數據分析（不帶問題）：整理目前數據發生了哪些狀態變化", "group": "數據分析"},
-    {"cmd": "/analysis", "desc": "看最近一次數據分析的報告", "group": "數據分析"},
-    {"cmd": "/analysis jobs", "desc": "列出最近的數據分析 job", "group": "數據分析"},
-    {"cmd": "/analysis_data ", "desc": "設定目前分析的數據（實驗資料夾、bag、切片、.mcap、實驗名稱或 latest）", "group": "數據分析", "args": True},
-    {"cmd": "/analysis_root ", "desc": "設定數據根目錄（錄製位置、實驗名稱與 latest 的基準；- 改回自動尋找）", "group": "數據分析", "args": True},
-    {"cmd": "/analysis_container ", "desc": "設定數據分析預設的容器（目標容器沒設定時用；- 清除）", "group": "數據分析", "args": True},
-    {"cmd": "/analysis_mode on", "desc": "📊 分析模式：送出的問題直接交給數據分析", "group": "數據分析"},
-    {"cmd": "/analysis_mode off", "desc": "關閉分析模式（訊息回到主對話）", "group": "數據分析"},
-    {"cmd": "/analysis_help", "desc": "數據分析的全部指令說明", "group": "數據分析"},
     {"cmd": "/model", "desc": "查看主對話的模型與 thinking 開關", "group": "模型"},
     {"cmd": "/model ", "desc": "設定主對話的模型，例如 /model gemma4:26b", "group": "模型", "args": True},
     {"cmd": "/think ", "desc": "thinking 開關：/think main on|off（模型支援 thinking 才有作用）", "group": "模型", "args": True},
@@ -50,8 +40,6 @@ SLASH_COMMANDS = [
 
 MENU_TEXT = """可用指令：
 /menu                  顯示本說明
-/analyze [問題]         數據分析：直接交給 analysis_run（Log 去重＋程式量全部 Topic 的事實＋程式寫重點 → 事實報告，AI 依報告回答）；
-                        /analysis_help 看全部數據分析指令
 /clear                  清空對話記憶，重新開始
 /model [模型]           查看主對話的模型與 thinking；給模型名稱＝換主對話的模型（也可以按標題列的 🧠）
 /think main on|off      thinking 開關（模型支援才有作用）
@@ -151,9 +139,6 @@ def handle_slash_command(message, events):
 
     if lower == "/menu":
         events.append({"channel": "system", "text": MENU_TEXT})
-        return True
-    from .analysis import handle_analysis_command   # /analysis 系列（/analyze 在 server._handle_send，要跑一個回合）
-    if handle_analysis_command(text, events):
         return True
     if lower == "/model" or lower.startswith(("/model ", "/think")):
         return _handle_model_command(text, events)

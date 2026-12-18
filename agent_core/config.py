@@ -10,7 +10,6 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROMPTS_DIR = os.path.join(PROJECT_ROOT, "prompts")
 
 
-
 # =========================================================
 # 🔢 Token 計量與上下文預算（全部為「真實 token」尺度）
 # =========================================================
@@ -157,11 +156,6 @@ TOOL_RESULT_TOKEN_THRESHOLD = 500
 TOOL_SUMMARY_DEFAULT = os.environ.get("AGENT_TOOL_SUMMARY", "1").strip().lower() not in ("0", "off", "false", "no")
 # summarize_tool_result() 產生的內容固定以這個標籤開頭：CLI 據此印出、Web 據此推 🧠 卡片，讓使用者看到主對話實際收到的內容。
 TOOL_SUMMARY_TAG = "[tool result - 任務導向摘要]"
-# analysis_run 的回傳（程式整理好的事實報告）固定以這個開頭：它本身就是整理好、有編號的事實，跟 result_recall
-# 一樣不再交給摘要 session（is_exempt_result），主對話直接收到完整的報告。
-ANALYSIS_REPORT_HEAD = "[PASS] 📊 數據事實報告"
-# 報告最後一行（給主對話的回答說明）的開頭：turn_guard 核對回答時，這一行的字（「不要寫成誰導致…」）不算報告裡本來就有的字
-ANALYSIS_ANSWER_NOTE = "（依這份報告回答使用者"
 # _content_for_context 退回「只給成功／失敗判定」時的固定開頭（/summarize off 或摘要 session 失敗）；UI 據此標示 AI 實際收到的是哪一種。
 TOOL_REDUCED_TAG = "[tool result - 已精簡]"
 # 🧩 工具回傳的提煉（agent_core/extract.py；summarize_tool_result 與 result_recall 共用）：程式依原文的結構切段 → 每段一個 worker
@@ -215,16 +209,12 @@ REPLY_ARGS_CHARS = 2000
 DOMAIN_INDEX_NAME = "DOMAIN.md"
 # 交辦的結果（報告、要確認的事）的開頭：程式整理好的，不再交給提煉（protocol.is_exempt_result）
 DOMAIN_RESULT_HEAD = "[PASS] 🗺️ "
-# 系統推來的事件（agent_core/pushed.py）：乾淨的 session 列猜測、核對手冊、選建議、判根據、往下一層的存檔在 logs/plan_jobs/；
-# 猜測、應該看得到什麼、理由每一欄最多 DIRECTION_CHARS 個字（schemas）
-DIRECTION_CHARS = 200
+# 系統推來的事件（agent_core/pushed.py）：乾淨的 session 選建議的存檔在 logs/plan_jobs/
 PLAN_JOBS_DIRNAME = "plan_jobs"
 # 建議帶著 AI 去查與做（框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉第 2 步）：推來的事件對上手冊、有「查（固定）」的選項時，AI 一次選一個
-# （或可以回答了、自己找），程式照選項查、查到的行加進已知，最多選 PICKS_MAX 次（agent_core/pushed.py；存檔在 logs/plan_jobs/，kind=pick）
+# （或已知夠了、建議都不對），程式照選項查、查到的行加進已知，最多選 PICKS_MAX 次（agent_core/pushed.py；存檔在 logs/plan_jobs/，kind=pick）
 PICKS_MAX = 4
 PICK_REASON_CHARS = 200
-# 往下一層列下一站時（datamap.stops），對象自己的紀錄讀推來那一刻之前的最後 OWN_LOG_LINES 行
-OWN_LOG_LINES = 15
 # 排查手冊（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：推來的事件先照手冊查（agent_core/playbook.py），手冊放在技能書底下的這個資料夾
 # （skills_system/<這個>/<系統>.md，一個系統一份、人看得懂的表格）
 HANDBOOKS_DIRNAME = "handbooks"
@@ -247,30 +237,14 @@ DOMAIN_JOBS_KEEP = int(os.environ.get("AGENT_DOMAIN_JOBS_KEEP", "300"))
 DOMAIN_STEPS_MAX = 10
 DOMAIN_RESELECT_MAX = 2
 DOMAIN_TURNS_MAX = 24
-# 列猜測、程式查證（框架討論紀錄第 2 節〈方向只留猜測、程式查證（定案）〉；2026-12-17 起是推來的事件唯一的路）：手冊沒對上或沒查到原因時，乾淨的 session
-# 一次列最多 GUESSES_MAX 個猜測（猜什麼、如果是真的應該看得到什麼、程式能查的一種），不寫去哪查；一個猜測一個查證——程式先照那一種查（某種事件、某個對象的 log、
-# 資源快照；最多 GUESS_CHECK_LINES 筆），查到的加進那一次交辦的已知，再交辦給領域 session；查證成立就停（agent_core/pushed.py、playbook.check）
-GUESSES_MAX = 3
-GUESS_CHECK_LINES = 15
-# 查證一個猜測的判定（領域 session 回報那一項時填的 verdict；schemas._answer 的 judge）：第一個＝成立（程式只認這個才停）
-GUESS_VERDICTS = ("成立", "不成立", "查不到")
-# 手冊查到原因時的核對（待辦 #76）：乾淨的 session 看已知的行跟手冊的說法對不對得上（schemas.book_check_schema 的 match）；
-# 第二個＝對不上（它寫的原因當成一個猜測去查證；成立的放在回覆的【核對手冊】，【原因】照手冊寫）
-BOOK_MATCH = ("對得上", "對不上")
 # 推來之前改了什麼（框架討論紀錄第 4 節〈f4 量完之後〉，2026-12-15 定案）：程式從推來的那一行出發，照資料地圖的「影響」找管這種事件的節，
-# 推來那一刻之前每一節最後 CHANGES_LINES 筆紀錄與設定頁現在的值放進已知（datamap.changes；核對手冊、列猜測、查證都看得到）
+# 推來那一刻之前每一節最後 CHANGES_LINES 筆紀錄與設定頁現在的值放進已知（datamap.changes；選建議、問處理建議都看得到，回覆也照原文列）
 CHANGES_LINES = 3
-# 判根據（框架討論紀錄第 4 節〈f6 量完之後〉，2026-12-16 定案；取代 f5 之後的判改動；改動的問法照〈f7 量完之後〉改）：查證說成立之後，乾淨的 session
-# 只看查證第 1 項引用的那幾行，判它們是哪一種根據——紀錄的行問有一行寫著還是只是對得上（第 0、4 個；schemas.basis_check_schema 的 basis），推來之前改了什麼的行
-# 每一筆單獨問改了之後推來的那一種事會比較早或比較常、比較晚或比較少、還是沒有關係（第 1～3 個；schemas.direction_schema 的 answer）。
-# 有一行寫著、比較早或比較常才算成立，其他照沒成立走（pushed._basis_check）
-BASIS_KINDS = ("有一行寫著", "比較早或比較常發生", "比較晚或比較少發生", "沒有關係", "只是對得上")
-# 推來那一刻的資源快照在紀錄資料夾裡的檔名（系統的 GET /api/resources；演練剪資料夾時放的，evals/rehearsal/replay.py；上線時改讀系統的 API）
+# 推來那一刻的資源快照在紀錄資料夾裡的檔名（系統的 GET /api/resources）：不是設定頁，推來之前改了什麼不讀它（datamap._pages）
 RESOURCES_SNAPSHOT = "resources.json"
 # 資料地圖（框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 1 步）：系統有哪些東西、記在哪、欄位的意思、跟誰有關——一個系統一份，放在技能書底下的這個資料夾
-# （skills_system/<這個>/<系統>.md，一種東西一節；agent_core/datamap.py）；給模型看的那一份「種類」附推來那一刻資料裡實際的值與筆數，一個種類最多列 MAP_KIND_VALUES_MAX 個值
+# （skills_system/<這個>/<系統>.md，一種東西一節；agent_core/datamap.py）
 MAPS_DIRNAME = "maps"
-MAP_KIND_VALUES_MAX = 12
 # 流程卡（docs/調度系統資訊統整規劃書.md 第 4 步，第 2 步之二先寫）：一個流程每一步等哪一筆紀錄——一個系統一份，放在技能書底下的這個資料夾
 # （skills_system/<這個>/<系統>.md，一個流程一節；agent_core/flowcards.py）；不放手冊的資料夾：那裡每一份的每一節都當狀況卡讀
 FLOWS_DIRNAME = "flows"
@@ -339,22 +313,3 @@ TOOL_EXEC_TIMEOUT = 600
 # =========================================================
 MAIN_THINK_DEFAULT = os.environ.get("AGENT_MAIN_THINK", "").strip().lower() in ("1", "on", "true", "yes")
 MODEL_SETTINGS_NAME = "model_settings.json"   # logs/ 下：Web Console 設定的主對話模型與 thinking 開關，重開也記得
-
-# =========================================================
-# 📊 數據分析（agent_core/analysis_job.py，analysis_run 技能）：只要有 .mcap 就能用的事實報告——量到什麼、什麼時候、Log 說了什麼，
-# 不做因果推論（原因要對照源碼另外分析；第九輪的源碼脈絡與因果推論在 git 的 bbcfd1d 的 doc/archive/root_cause_reference/（2026-12-17 從專案刪掉；那時的程式在 62e0534））。2026-10-23 起全部由程式做：
-# rosout_parser 把 Log 去重成唯一訊號；mcap_analyzer --facts 量全部的 Topic、全部的 Key，整理成有編號的事實（T#＝Topic、E#＝事件、
-# L#＝Log）、時間線與重要的時間點，重點照規則寫，不呼叫模型。模型在主對話依報告回答（回答寫的變化與值由程式核對，agent_core/claims.py）。
-# 每次的產物在 logs/analysis_jobs/<編號>/。
-# =========================================================
-ANALYSIS_JOBS_DIRNAME = "analysis_jobs"
-ANALYSIS_JOBS_KEEP = int(os.environ.get("AGENT_ANALYSIS_JOBS_KEEP", "300"))   # 只留最近幾次（每次幾百 KB：事實、報告、索引）
-ANALYSIS_SETTINGS_NAME = "analysis_settings.json"   # logs/ 下：數據根目錄、預設容器（Web 的 📊 分析面板 ⚙️ 設定）
-# 數據根目錄（容器內或主機路徑都可以，主機路徑會依 bind mount 換成容器路徑）：mcap_recorder 錄到這裡、實驗名稱與 latest 相對於它；
-# 沒設定時工具在容器的 /workspace 底下找 experiment_logs
-ANALYSIS_DATA_ROOT = os.environ.get("AGENT_ANALYSIS_DATA_ROOT", "").strip()
-# 一次分析最長幾秒（以整秒算）：量整段數據，事實才不會漏掉一段。更長的數據先用 mcap_slicer 切成這個長度以內的片段再分析
-ANALYSIS_MAX_SECONDS = int(os.environ.get("AGENT_ANALYSIS_MAX_SECONDS", "180"))
-# 事實的對照（程式）：Topic 的變化與 Log 前後這麼多秒內就列在一起（只寫時間差，不代表誰造成誰）；不同 Topic 這麼多秒內一起變化＝「同時」
-ANALYSIS_ALIGN_SEC = 1.0
-ANALYSIS_SAME_TIME_SEC = 0.1

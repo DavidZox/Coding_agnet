@@ -1,6 +1,6 @@
 """docker / docker exec 共用層：統一逾時機制、錯誤回報格式、容器名稱的判斷與 ROS 2 環境。
 
-所有容器相關的技能腳本（docker_* / ROS2_* / 數據技能）都透過這裡執行 docker CLI，確保：
+所有容器相關的技能腳本（docker_* / ROS2_*）都透過這裡執行 docker CLI，確保：
 
 1. 每一次呼叫都有逾時上限；宿主機端的 docker CLI 在自己的程序群組裡跑，逾時結束整個群組（host_run）。
    在容器內執行指令時，優先用容器內的 `timeout` 包住指令：逾時時對容器內的程序送 TERM（KILL_AFTER_SECONDS 秒後補 KILL），
@@ -175,7 +175,7 @@ def clip(text, n=120):
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
-_MARKER_LINE_RE = re.compile(r"^(\[(?:TARGET_CONTAINER|CWD_CHANGED|CONTAINER_CWD|ANALYSIS_DATA|ROS2_WORKSPACE)\])", re.M)
+_MARKER_LINE_RE = re.compile(r"^(\[(?:TARGET_CONTAINER|CWD_CHANGED|CONTAINER_CWD|ROS2_WORKSPACE)\])", re.M)
 
 
 def neutralize_markers(text):
@@ -527,8 +527,7 @@ def _endless_hint(toks):
                     f"\"timeout -s INT 10 ros2 topic {verb} /odom\"（時間到被結束是正常的，會回 [PASS]）；"
                     "ROS2_topic_echo <topic> --duration 10 也會算頻率")
         if group == "bag" and verb == "record":
-            return ("`ros2 bag record` 不會自己結束。下一步：錄製用 mcap_recorder（有時長）；一定要用 docker_runcmd 就加 "
-                    "timeout -s INT <秒數>")
+            return ("`ros2 bag record` 不會自己結束。下一步：前面加 timeout -s INT <秒數>（時間到被結束是正常的，會回 [PASS]）")
     if cmd == "ros2" and args[:1] == ["launch"]:
         return ("`ros2 launch` 會一直跑。下一步：要在背景啟動就寫成 \"nohup ros2 launch … > /tmp/launch.log 2>&1 &\"，"
                 "之後用 docker_runcmd \"tail -n 50 /tmp/launch.log\" 看輸出；只看前幾秒的輸出就在前面加 timeout -s INT 20")

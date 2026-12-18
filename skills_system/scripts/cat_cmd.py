@@ -25,10 +25,10 @@ USAGE = ("用法: scripts/cat_cmd.py <檔案> [--from N] [--lines M] | [--tail N
          f"--tail N 只看最後 N 行；--around N 看第 N 行前後各 M 行（-C M，預設 {AROUND_DEFAULT}）。\n  每行開頭的「行號→」是顯示用的，不是檔案的內容。")
 _BINARY_HINTS = [
     ((".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff"), "影像檔：用 image_inspect 看內容"),
-    ((".mcap", ".db3", ".bag"), "ROS 2 bag：Topic 與數據用 mcap_analyzer／mcap_feature_measure，Log 用 rosout_parser"),
+    ((".mcap", ".db3", ".bag"), "ROS 2 bag（錄好的數據）：沒有讀 bag 的技能；正在跑的 topic 用 ROS2_topic_echo 讀"),
     ((".pdf",), "PDF：沒有讀 PDF 的技能，請使用者轉成文字檔，或用 host_runcmd 的 pdftotext（有安裝的話）"),
     ((".zip", ".tar", ".gz", ".tgz", ".xz", ".bz2", ".7z", ".zst"), "壓縮檔：用 host_runcmd 看清單（tar -tf、unzip -l），解開後再看裡面的文字檔"),
-    ((".xlsx", ".xls", ".docx", ".pptx"), "Office 檔：請使用者另存成 CSV／文字檔（表格用 csv_query）"),
+    ((".xlsx", ".xls", ".docx", ".pptx"), "Office 檔：請使用者另存成 CSV／文字檔"),
     ((".sqlite", ".sqlite3", ".db"), "資料庫檔：用 host_runcmd 的 sqlite3（有安裝的話）查詢"),
     ((".pyc", ".so", ".o", ".a", ".bin", ".exe", ".pt", ".onnx", ".engine"), "編譯過的二進位檔：看原始碼或文件"),
 ]

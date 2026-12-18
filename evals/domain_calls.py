@@ -51,8 +51,7 @@ def calls(agent, parsed, result):
 
 
 def job_steps(job):
-    """領域 session 的 job 用過的每一個技能 → tool_calls 的紀錄（有骨架的技能另外列它執行的每一個工具）；交辦與系統推來的事件
-    （agent_core/pushed.py，evals/ops/worker.py）共用。"""
+    """領域 session 的 job 用過的每一個技能 → tool_calls 的紀錄（有骨架的技能另外列它執行的每一個工具）。"""
     out = []
     for st in (job or {}).get("steps") or []:
         args = ([str(v["value"]) if not isinstance(v["value"], list) else "、".join(map(str, v["value"])) for v in st["params"].values()]

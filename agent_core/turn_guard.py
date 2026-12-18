@@ -8,18 +8,12 @@
 2. 沒有執行卻宣稱做完了（claim_without_action）：這一回合一個工具都沒有執行，回覆卻說「已重新啟動／已建立／已刪除…」，
    多半是模型以為說了就等於做了（跟 coding worker「沒有改任何檔案就回報完成」同一類）。提醒一次：要做就填 action，
    只是說明就不要說已經做了。用否定、疑問、條件句的回覆（還沒、如果、要不要…嗎）不算。
-3. 依數據分析的報告回答時把事實寫成因果、或寫錯事實（analysis_reply_check）：這一回合執行了 analysis_run，回覆卻寫「L16 觸發…導致…」——
-   報告只有事實與先後順序（「前後 1 秒內」只是時間上的對照），誰造成誰要對照源碼另外分析；或回答裡的變化、某一刻的值、「回到初始」
-   跟那份報告的事實對不上（agent_core/claims.py，事實從 job 讀）。提醒一次改寫。報告的原文（Log）本來就有的字、否定或條件的說法
-   （不代表誰造成誰、如果…）不算。實測：Web 的 /analyze，主對話的第一個回答寫了因果，也寫錯過變化的方向（「status.level 從 0 變為 2（E6）」）。
 回合的起點是使用者送出新訊息（set_current_task 會呼叫 begin_turn）。
 """
-import json
 import os
 import re
 
-from . import claims, prompt_files
-from .config import ANALYSIS_ANSWER_NOTE, ANALYSIS_REPORT_HEAD
+from . import prompt_files
 from .protocol import action_text
 
 REPEAT_HINT_AT = 2
@@ -38,13 +32,6 @@ _PROMISE_RE = re.compile(
     r"(?:讓我|我(?:現在|馬上|立刻|接著|這就)?(?:會|將|來|去)|我先|接下來我?(?:會|將)?|我們(?:先|來|會))\s*(?:先|再|來|去)?\s*"
     r"(?:幫你|為你|替你)?\s*(查詢|查看|查一下|查|檢查|確認|讀取|讀|看一下|看看|搜尋|尋找|找出|找|列出|執行|分析|重新啟動|重啟|啟動|修改|改|派)"
     r"(?![了過到完])")
-# 依數據分析的報告回答時不能有的說法：把先後寫成誰造成誰（報告只有事實與時間上的對照）
-_CAUSAL_WORDS = ("導致", "造成", "引起", "引發", "觸發", "使得", "歸因", "根因")
-# 回覆的一行寫到報告的哪裡：報告裡的編號（E#、L#、T#）、Topic 名稱、+秒（之後的回合只核對這種行，跟報告無關的回答不核對）
-_REPORT_REF = re.compile(r"(?<![A-Za-z0-9_])[ELT]\d+(?![0-9])|(?<![A-Za-z0-9_/])/[A-Za-z0-9_][A-Za-z0-9_/]*|[+＋]\s?\d{1,4}\.\d+\s?(?:s|秒)")
-# 同一個子句裡在它前面有這些字＝否定或條件的說法（「時間上的先後不代表誰造成誰」「如果是…造成的」「是否…導致」），不算
-_CAUSAL_HEDGE = re.compile(r"(不代表|不表示|不等於|不能說|不能確定|無法判斷|無法確定|看不出|不是|並非|沒有|未|是否|有沒有|如果|若|假如|"
-                           r"要對照|需要對照|另外分析|源碼)")
 
 
 def _g(key, /, **fields):
@@ -87,9 +74,6 @@ class TurnGuardMixin:
         self.stuck = None
         self.turn_tool_runs = 0
         self._claim_nudged = False
-        self._analysis_report = None
-        self._analysis_job_id = None
-        self._analysis_nudged = False
         # 這一回合第一份存檔的編號：比它小的是之前的回合或之前的 session 存的（領域 session 的回報核對 _stale_refs；框架討論紀錄第 42 輪）
         self._turn_first_id = (max(getattr(self, "trajectory_seq", 0), self._max_archived_id()) + 1
                                if getattr(self, "script_dir", None) else None)     # 建立 agent 時（還沒有存檔目錄）沒有回合
@@ -102,8 +86,6 @@ class TurnGuardMixin:
         if not hasattr(self, "_rep"):
             self.begin_turn()
         self.turn_tool_runs += 1
-        if output.startswith(ANALYSIS_REPORT_HEAD):
-            self.note_analysis_report(output)
         action = action_text(parsed["action"]).strip()
         output, times = self._rep.note(action, output)
         if times:
@@ -111,15 +93,6 @@ class TurnGuardMixin:
             self._add_notice(f"⛔ AI 用同樣的動作 {times} 次都得到同樣的結果（{action[:60]}），這一回合先停在這裡，避免一直重試；"
                              "可以補充說明、指出正確的路徑或參數，或換個方式要求。")
         return output
-
-    def note_analysis_report(self, output):
-        """數據分析的事實報告（ANALYSIS_REPORT_HEAD 開頭）：這一回合的回覆要依這份報告，analysis_reply_check 核對（最後那行回答的說明不算
-        報告的字）；之後的回合（追問、討論這份報告）也核對寫到報告的那幾行：最近一份報告一直算數，直到下一份報告或 /clear。主對話自己執行的
-        （note_tool_result）與領域 session 裡執行、原樣附在報告裡交回的（orchestrator._task_finish）都走這裡。"""
-        self._analysis_report = "\n".join(ln for ln in output.splitlines() if not ln.startswith(ANALYSIS_ANSWER_NOTE))
-        m = re.search(r"（job ([^\s：）]+)", output.splitlines()[0])
-        self._analysis_job_id = m.group(1) if m else None
-        self._analysis_ctx = {"report": self._analysis_report, "job": self._analysis_job_id}
 
     def claim_without_action(self, parsed):
         """這一回合沒有執行任何工具、回覆卻宣稱已經做了某件事，或說要去做卻沒有動作：回傳要接在對話後面的提醒（每回合最多一次），
@@ -144,68 +117,8 @@ class TurnGuardMixin:
         return _g("claim_done", said=m.group(0))
 
     def reply_check(self, parsed):
-        """回答前的核對（cli、Web、主對話與維運的評測共用）：沒動作卻說做了、依數據分析的報告、依交辦的報告（orchestrator.domain_reply_check）、
+        """回答前的核對（cli、Web、主對話與維運的評測共用）：沒動作卻說做了、依交辦的報告（orchestrator.domain_reply_check）、
         沒有交辦直接回答時使用者列的編號項目都答了（orchestrator.direct_reply_check）——
         第一個沒過的回提醒的文字（呼叫端接進對話、再問一次），都過了回 None。引用之前存的即時狀態或動作不交回：清單與讀回寫了程式算的事實
         （什麼時候查的、即時狀態、動作的紀錄），問的是現在還是當時由模型判斷（框架討論紀錄第 43 輪；第 42 輪交回之後，模型把問之前查的當成問現在）。"""
-        return (self.claim_without_action(parsed) or self.analysis_reply_check(parsed) or self.domain_reply_check(parsed)
-                or self.direct_reply_check(parsed))
-
-    def analysis_reply_check(self, parsed):
-        """依數據分析的報告回答：回覆把報告的事實寫成因果（導致、造成、觸發…），或寫的變化、值跟報告的事實對不上 → 回傳要接在對話
-        後面的提醒（每回合最多一次），否則 None。執行 analysis_run 的那一回合核對整個回覆；之後的回合（追問、討論那份報告）只核對寫到
-        報告的那幾行（_about_report：報告裡的編號、Topic、+秒），跟報告無關的回答不核對。最近一份報告一直算數，直到下一份報告或 /clear
-        （實測：追問「為什麼一直鎖著」的回答寫了「觸發了緊急停止鎖定機制」「LiDAR 斷線導致…」，以前只核對執行報告的那一回合，沒有提醒）。
-        報告裡本來就有的字（Log 原文）、同一個子句前面有否定或條件的說法不算。"""
-        ctx = getattr(self, "_analysis_ctx", None)
-        if not ctx or getattr(self, "_analysis_nudged", False) or not parsed or parsed.get("action") or not parsed.get("valid", True):
-            return None
-        report = ctx["report"]
-        # 依交辦的報告回答時，回答寫在 answers（數據分析在領域 session 裡執行）：每一項的回答文字一起核對（出處不算）
-        reply = "\n".join([parsed.get("reply") or ""] + [a.get("text") or "" for a in parsed.get("answers") or []])
-        if not getattr(self, "_analysis_report", None):   # 不是這一回合的報告：只看寫到報告的那幾行
-            reply = _about_report(reply, report)
-            if not reply:
-                return None
-        hits = []
-        for w in _CAUSAL_WORDS:
-            if w in report:
-                continue
-            for m in re.finditer(w, reply):
-                start = max(reply.rfind(p, 0, m.start()) for p in "，。；;,、\n！？!?") + 1
-                if not _CAUSAL_HEDGE.search(reply[start:m.start()]):
-                    hits.append(w)
-                    break
-        facts = self._analysis_report_facts(ctx.get("job"))
-        wrong = claims.reply_problems(reply, facts) if facts else []
-        if not hits and not wrong:
-            return None
-        self._analysis_nudged = True
-        parts = []
-        if hits:
-            self._add_notice(f"⚠️ AI 依數據分析的報告回答時寫了「{'、'.join(hits)}」（把先後寫成因果），報告只有事實：已請它改寫。")
-            parts.append(_g("analysis_causal", words="、".join(hits)))
-        if wrong:
-            self._add_notice("⚠️ AI 的回答有 " + str(len(wrong)) + " 處跟報告的事實對不上（" + "；".join(wrong)[:200] + "）：已請它改正。")
-            parts.append(_g("analysis_wrong", problems="\n".join(f"- {w}" for w in wrong)))
-        return _g("analysis_wrapper", parts="\n\n".join(parts))
-
-    def _analysis_report_facts(self, jid=None):
-        """數據分析報告的事實（logs/analysis_jobs/<job>/job.json 的 facts）；讀不到就是 None（只核對因果的用詞）。"""
-        jid = jid or getattr(self, "_analysis_job_id", None)
-        jobs_dir = getattr(self, "analysis_jobs_dir", None)
-        if not jid or not jobs_dir:
-            return None
-        try:
-            with open(os.path.join(jobs_dir(), os.path.basename(jid), "job.json"), encoding="utf-8") as f:
-                return json.load(f).get("facts")
-        except (OSError, ValueError):
-            return None
-
-
-def _about_report(reply, report):
-    """回覆裡寫到這份報告的那幾行：有報告裡出現過的編號（E#、L#、T#）、Topic 名稱或 +秒。"""
-    known = set(m.group().replace("＋", "+").replace(" ", "") for m in _REPORT_REF.finditer(report))
-    keep = [ln for ln in reply.splitlines()
-            if any(m.group().replace("＋", "+").replace(" ", "") in known for m in _REPORT_REF.finditer(ln))]
-    return "\n".join(keep)
+        return self.claim_without_action(parsed) or self.domain_reply_check(parsed) or self.direct_reply_check(parsed)

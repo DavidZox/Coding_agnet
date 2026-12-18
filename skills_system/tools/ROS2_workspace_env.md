@@ -9,7 +9,7 @@ review: {"source": "容器裡的 ROS 2 Workspace", "kind": "通用"}
 ---
 
 # 用途
-確認成功後系統記錄 CURRENT_ROS2_WORKSPACE（綁這個容器），之後 ROS2_*、數據技能自動載入它（自訂訊息型別才讀得到）。
+確認成功後系統記錄 CURRENT_ROS2_WORKSPACE（綁這個容器），之後 ROS2_* 技能自動載入它（自訂訊息型別才讀得到）。
 不知道路徑先 `--discover`，從結果挑（有 src、套件多的）；挑不出來才問使用者。不會建置或修改 Workspace。
 
 # 語法

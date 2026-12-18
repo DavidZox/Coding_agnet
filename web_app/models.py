@@ -1,14 +1,25 @@
-"""「🧠 模型」設定的後端：主對話的模型與 thinking 開關（數據分析 2026-10-23 起全部由程式做，沒有自己的模型）。
+"""「🧠 模型」設定的後端：主對話的模型與 thinking 開關。
 
 GET /api/models 回傳目前的設定、Ollama 裡的模型、每個模型支不支援 thinking（畫面只在支援時顯示開關）；
 POST /api/models 一次套用（沒給的欄位不變）。設定存在 logs/model_settings.json，重開 Web Console 也記得。
 /model 與 /think 指令（commands.py）走同一組函式。"""
 from agent_core.model_caps import supports_thinking
-from .analysis import available_models
 from .state import agent
 
 ROLE_LABELS = {"main": "主對話"}
 ALL_ROLES = ("main",)
+
+
+def available_models():
+    """Ollama 裡的模型名稱（排序）；連不到時回空清單。"""
+    try:
+        import ollama
+        res = ollama.list()
+        models = res.get("models") if hasattr(res, "get") else getattr(res, "models", [])
+        names = {(m.get("model") or m.get("name")) if hasattr(m, "get") else getattr(m, "model", "") for m in models or []}
+        return sorted(n for n in names if n)
+    except Exception:   # noqa: BLE001
+        return []
 
 
 def thinking_map(names):

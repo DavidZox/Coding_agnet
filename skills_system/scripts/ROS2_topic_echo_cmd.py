@@ -1,5 +1,4 @@
-"""ROS2_topic_echo：讀取 topic 的一筆訊息，或用 --duration 觀察一段時間、量測每個欄位——跟錄好的數據（mcap_feature_measure、analysis_run）
-用同一套 Key 目錄與量測（_ros2_data_common）。
+"""ROS2_topic_echo：讀取 topic 的一筆訊息，或用 --duration 觀察一段時間、量測每個欄位（Key 目錄與量測在 _ros2_data_common）。
 
 在目標容器內執行（_ros2_data_common.run_in_container：載入 /opt/ros、Workspace overlay 與執行中節點的 ROS_DOMAIN_ID），用 rclpy 直接訂閱：
 - 型別：從 ROS 圖查（不用使用者給）；自訂訊息讀不到時回 [ERROR] 並指向 ROS2_workspace_env。
@@ -23,7 +22,7 @@ MIN_DURATION_SECONDS = 2
 MAX_DURATION_SECONDS = 300
 DISCOVERY_SECONDS = 4.0          # 找 topic 與 publisher（DDS discovery）最多等幾秒
 GRACE_SECONDS = 40               # 容器內啟動 Python、載入 ROS 2 的餘裕（加在 duration／timeout 上當作外層逾時）
-SAMPLE_MESSAGES = 60             # 前幾則訊息用來判斷每個 Key 的類別（同 mcap_analyzer 的抽樣）
+SAMPLE_MESSAGES = 60             # 前幾則訊息用來判斷每個 Key 的類別
 DEFAULT_RAW, MAX_RAW = 10, 100   # --duration 附幾則原始訊息（前一半、後一半）
 MAX_RAW_CHARS = 12000            # 原始訊息區的篇幅上限
 USAGE = ("用法: scripts/ROS2_topic_echo_cmd.py [container_name] <topic_name> [timeout_seconds] [--duration 秒] [--where 欄位<值]... [--raw N]\n"
@@ -57,7 +56,7 @@ def parse_cli(argv):
             if i + 1 >= len(args):
                 return None, f"[ERROR] {a} 後面要接值。\n{USAGE}"
             val = _seconds(args[i + 1]) if a in ("--duration", "--timeout") else args[i + 1]
-            if a in ("--topic", "--container"):   # 跟 mcap_* 一樣的寫法（--topic /odom）也接受
+            if a in ("--topic", "--container"):   # 具名的寫法（--topic /odom）也接受
                 named[a] = val
             elif a == "--where":
                 c, err = rd.parse_where(val)

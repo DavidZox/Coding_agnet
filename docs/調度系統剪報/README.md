@@ -1,6 +1,6 @@
 # 調度系統剪報
 
-- `調度系統剪報說明.pptx`：調度系統的資訊統整（規劃書第 1 階段）一站一站走，跟根因分析的 [流程剪報](../流程剪報/README.md) 同一個版面：
+- `調度系統剪報說明.pptx`：調度系統的資訊統整（規劃書第 1 階段）一站一站走，跟根因分析的流程剪報同一個版面（流程剪報 2026-12-18 整理 repo 時收起來，見 `doc/收起來的部分.md`）：
   最上面一排是整條路（這一站亮起來，點一站跳過去），左邊三格是誰叫它（程式的檔案:行號）、讀了哪些文件（不是程式）、交給下一站，
   右邊是這一站讀到與做出來的原文。例子是 12.7 模擬調度系統錄的一次 S1（一個兩站的工作包，一台模擬車；追蹤與網頁跟著跑的那一次）：
   1. 送出工作包（S1 由劇本代替在網頁按的人）；
@@ -17,7 +17,7 @@
   量的時候第 5 站切的段當答案（2026-12-18 使用者看了「96 秒」以為要等那麼久，改成這樣畫）。
   後面是怎麼量的（位置、追蹤各一張：規則與三次的數字）、多快（讀網頁、寫一句、網頁的資料多舊、車變了到句子對上）、還沒做的與 AI 在哪裡出手、附錄（引用的程式與文件）。
 - `deck_data.py`、`web_shot.py`、`build_deck.py`：重產用的腳本。不是專案的程式，評測不會複製它們。
-- 2026-12-17 使用者定的：調度系統的部分每一步都比照流程剪報做簡報；之後每一步（追蹤、提醒…）做完，照同一個版面加站、換紀錄重產。
+- 2026-12-17 使用者定的：調度系統的部分每一步都比照流程剪報的版面做簡報；之後每一步（追蹤、提醒…）做完，照同一個版面加站、換紀錄重產。
 
 ## 怎麼重產
 
@@ -50,6 +50,19 @@
 
 ## 看版面
 
-跟流程剪報一樣：這台沒有 LibreOffice，用容器轉成 PDF 再一張一張看（做法與映像見 [流程剪報的 README](../流程剪報/README.md)〈看版面〉；
-這裡的檔名換成 `調度系統剪報說明.pptx`、資料夾換成 `docs/調度系統剪報`）。轉出來的 PDF 看完就刪，映像用完也刪。
-`build_deck.py` 印的 `WARN ... 可能放不下` 是偏保守的估計，要以轉出來的為準。
+這台沒有 LibreOffice，用容器轉成 PDF，再一張一張看（字有沒有超出框、有沒有疊在一起）：
+
+```bash
+docker build -t lo-render - <<'EOF'
+FROM ubuntu:24.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libreoffice-impress fonts-noto-cjk fontconfig \
+    && rm -rf /var/lib/apt/lists/*
+EOF
+docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp -v "$PWD/docs/調度系統剪報":/work lo-render \
+    soffice --headless --convert-to pdf --outdir /work /work/調度系統剪報說明.pptx
+```
+
+- 轉出來的 PDF 看完就刪，映像用完也刪（`docker image rm lo-render`，約 900 MB）。
+- 簡報的字型是 Microsoft JhengHei；容器裡換成 Noto Sans CJK TC，寬度差一點。
+- 紀錄裡的表情符號轉出來是方框，PowerPoint 裡正常。
+- `build_deck.py` 印的 `WARN ... 可能放不下` 是偏保守的估計，要以轉出來的為準。

@@ -52,7 +52,7 @@ LINE_MAX_CHARS = 2000          # 交給模型的一行最多幾個字（更長�
 EVIDENCE_SPAN = 2              # 核對時引用的行前後各多看幾行（模型的行號常差一兩行）
 EVIDENCE_LINES_PER_FACT = 6    # 交給整合的每條事實最多附幾行原文
 EVIDENCE_CHILDREN = 12         # 引用的那一行底下縮排更深的下層，最多算幾行
-PROGRESS_MARK = "📑"           # 進度訊息的開頭（Web 右欄的「⏳ 執行進度」；不能用 📊🧭🔧💭▶✅❌🧩，那幾個會切換數據分析面板）
+PROGRESS_MARK = "📑"           # 進度訊息的開頭（Web 右欄的「⏳ 執行進度」）
 
 
 def read_prompt(name, **fields):
@@ -130,7 +130,7 @@ def missing_tokens(text, evidence, source, allowed="", counts=(), refs=()):
       自己數的數量（整合列了幾條核對過的事實），等於它也算有根據。
     行號的寫法（行 40、第 40 行、#12 行 40、lines: 40）先拿掉，不算數字；refs（這一條引用的行號）裡的數字也不算（模型常把行號寫進句子）；
     清單的序號不管大小都拿掉（_drop_ordinals：從 1 開始照順序的 1. 2. … 13.）。
-    寧可漏掉也不誤擋（同 claims.py 的原則）。"""
+    寧可漏掉也不誤擋。"""
     t = _drop_ordinals(_REF_TEXT.sub(" ", str(text or "")))
     ev_low, src_low, ok_low = (evidence or "").lower(), (source or "").lower(), (allowed or "").lower()
     ev_nums, ok_nums = _num_values(evidence), _num_values(allowed)

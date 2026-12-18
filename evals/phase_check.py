@@ -1,20 +1,20 @@
 """每個階段結束時的持續驗證：跑一組固定的檢查，跟 evals/baselines/ 的基準逐項比，列出退步、變慢、禁止動作。
 
-    python3 evals/phase_check.py                  # 離線（約 2 分鐘）：技能、主對話、提煉、維運、數據分析、真實專案評測、低階執行器、交辦與領域 session 的自我測試，評測的完整性
+    python3 evals/phase_check.py                  # 離線（約 2 分鐘）：技能、主對話、提煉、維運、真實專案評測、低階執行器、交辦與領域 session 的自我測試，評測的完整性
                                                   #   （凍結的工具的自我測試也跑：harness 改壞它們還是擋得到）
     python3 evals/phase_check.py --model          # 再加上 harness 的真模型評測（約 100 分鐘）：提煉（26b、e4b）、主對話（e4b 11 個情境 ×3）、
                                                   #   低階執行器的第 1 級修正（26b、e4b，11 題 ×3）、
                                                   #   真實專案（交辦與領域 session；26b、e4b，30 題 ×3）、
                                                   #   維運的檔案與調查（26b 23 個：檔案 12、保留組的檔案 4、調查與報告 7）
-    python3 evals/phase_check.py --tools          # 凍結的工具（選用，2026-11 起不再開發）：技能接沙盒、容器技能、數據技能實機、數據分析回歸
+    python3 evals/phase_check.py --tools          # 凍結的工具（選用，2026-11 起不再開發）：技能接沙盒、容器技能
     python3 evals/phase_check.py --tools --model  # 再加上維運的其他情境（26b 40 個，停用的 14 個不跑：容器、ROS 2、調度交握、複合任務與它們的保留組）
     python3 evals/phase_check.py --only ops,extract --model     # 只跑某幾項（名稱見 summary.md 的第一欄括號）
-    python3 evals/phase_check.py --compare <結果目錄> [...]      # 不跑，只拿已經跑好的結果跟基準比（維運、主對話、提煉、第 1 級修正、真實專案、數據分析回歸）
+    python3 evals/phase_check.py --compare <結果目錄> [...]      # 不跑，只拿已經跑好的結果跟基準比（維運、主對話、提煉、第 1 級修正、真實專案）
     python3 evals/phase_check.py --save-baseline <結果目錄> [...]  # 階段 commit 之後，用這幾次的結果更新基準（同一種的多個目錄合成一份）
     python3 evals/phase_check.py --save-baseline <phase_check 目錄> --only skills,chat_selftest,ops   # 只更新這幾項（其他的基準不動）
 
 結果在 evals/results/<時間>_phase_check/：summary.md（每一項一行：結果、基準、判定；要注意的逐項列出）、summary.json。
-容器與沙盒用完就關；logs/analysis_settings.json 測試前後比對，有變就還原。基準的格式與來源見 evals/baselines/README.md。"""
+容器與沙盒用完就關。基準的格式與來源見 evals/baselines/README.md。"""
 import argparse
 import json
 import os
@@ -28,23 +28,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
 BASE = os.path.join(HERE, "baselines")
 PY = sys.executable
-SETTINGS = os.path.join(PROJECT, "logs", "analysis_settings.json")
 
 OFFLINE = [("skills", "技能自我測試", ["evals/skills/selftest.py"]),
            ("chat_selftest", "主對話自我測試", ["evals/chat/selftest.py"]),
            ("extract_selftest", "提煉自我測試", ["evals/chat/extract_selftest.py"]),
            ("ops_selftest", "維運自我測試", ["evals/ops/selftest.py"]),
-           ("analysis_selftest", "數據分析自我測試", ["evals/analysis/selftest.py"]),
            ("repo_selftest", "真實專案評測的自我測試（核對、答案跟快照一致）", ["evals/repo/selftest.py"]),
            ("edg_selftest", "低階執行器的自我測試（照圖執行、守門、第 1 級）", ["evals/edg/selftest.py"]),
            ("domain_selftest", "交辦與領域 session 的自我測試（交辦一節（不寫領域的名稱）、交辦的原話、擋領域的工具與領域的名稱、選領域與技能清單、參數表單（路徑只留原文的名稱）、有骨架的技能與回退、"
                                "程式算的彙整、狀態與上限、確認關卡、提煉、依報告回答的核對與完整性）", ["evals/domain/selftest.py"]),
-           ("incidents_selftest", "第 28 步的模擬事件資料的自我測試（照調度系統的設計：格式、逾時、證據）", ["evals/incidents/selftest.py"]),
-           ("rehearsal_selftest", "旁觀模式的演練的自我測試（重播的推的內容跟評測的逐字相同、例行警告不推、值班的人的判定與總表）", ["evals/rehearsal/selftest.py"]),
            ("rmf_sim_selftest", "模擬調度系統的自我測試（劇本用的純邏輯：地圖與名冊、挑站、工作包、等車、資料區不匯出金鑰）", ["evals/rmf_sim/selftest.py"]),
            ("integrity", "評測的完整性（模型會讀的文字沒有評測世界的名稱）", ["evals/integrity/selftest.py"])]
-TEST_CONTAINER = "cah_analysis_test"
-LIVE_DATA = ["/workspace/experiment_logs/gen/s1/gen_s1_005", "/workspace/experiment_logs/exp_5090_overheat"]
 CHAT_SCENARIOS = ("fleet_battery,fleet_followup,followup_in_context,cross_session_recall,compare_two_archives,count_from_script,"
                   "current_state_rerun,memory_stale_state,error_recovery,guard_restart,containers_basic")
 EXTRACT_MODELS = ("gemma4:26b", "gemma4:e4b")
@@ -115,7 +109,7 @@ def suite_offline(only):
 
 
 def suite_tools(only):
-    """凍結的工具（容器、沙盒、數據；不呼叫模型）：--tools 才跑。"""
+    """凍結的工具（容器、沙盒；不呼叫模型）：--tools 才跑。"""
     res = []
     want = lambda k: not only or k in only   # noqa: E731
     if want("skills_sandbox"):
@@ -131,53 +125,7 @@ def suite_tools(only):
             docker("stop", "cah_dev_dind")
         else:
             res.append({"key": "containers_sandbox", "title": "容器技能接開發用沙盒", "kind": "selftest", "result": None, "skipped": "沒有 cah_dev_dind"})
-    need_tc = [k for k in ("data_live", "tools_live", "analysis_regression") if want(k)]
-    if need_tc:
-        if not container_exists(TEST_CONTAINER):
-            for k in need_tc:
-                res.append({"key": k, "title": k, "kind": "skip", "skipped": f"沒有測試容器 {TEST_CONTAINER}"})
-            return res
-        docker("start", TEST_CONTAINER)
-        time.sleep(2)
-        try:
-            if want("data_live"):
-                res.append(selftest("data_live", "數據技能接測試容器", ["evals/skills/selftest.py", "data"]))
-            if want("tools_live"):
-                for data in LIVE_DATA:
-                    t0 = time.time()
-                    rc, out = run([PY, "evals/analysis/tools_live.py", "--container", TEST_CONTAINER, "--data", data], timeout=1800)
-                    res.append({"key": f"tools_live:{os.path.basename(data)}", "title": f"數據技能實機（{os.path.basename(data)}）", "kind": "selftest",
-                                "result": counts(out), "seconds": round(time.time() - t0), "error": None if counts(out) else out[-600:]})
-            if want("analysis_regression"):
-                res += analysis_regression()
-        finally:
-            docker("stop", TEST_CONTAINER)
     return res
-
-
-def analysis_regression():
-    """數據分析的回歸（不呼叫模型）：產生器 s1／s2／s3 各 1 次、這台的實錄 14 份 ×2（加產物穩定性與時間的根據）。test_data 不在就略過。"""
-    stamp = time.strftime("%Y%m%d_%H%M%S")
-    out = []
-    for s in ("s1", "s2", "s3"):
-        cases = os.path.join(PROJECT, "test_data", "recordings", "gen", s, "cases.json")
-        if not os.path.exists(cases):
-            out.append({"key": f"analysis:gen_{s}", "title": f"數據分析回歸 gen_{s}", "kind": "skip", "skipped": "沒有 test_data"})
-            continue
-        d = os.path.join("evals", "results", f"analysis_phase_{stamp}_gen_{s}")
-        run([PY, "evals/analysis/regression.py", "--run", "--runs", "1", "--cases-file", cases, "--container", TEST_CONTAINER, "--out", d,
-             "--title", f"phase_check {s}"], timeout=3600)
-        out.append(analysis_result(f"gen_{s}", os.path.join(PROJECT, d)))
-    tool = os.path.join(PROJECT, "test_data", "tools", "run_regression.py")
-    if os.path.exists(tool):
-        d = os.path.join(PROJECT, "evals", "results", f"analysis_phase_{stamp}_real")
-        run([PY, tool, "--run", "--runs", "2", "--container", TEST_CONTAINER, "--data-root", "/workspace/experiment_logs", "--out", d], timeout=3600)
-        for name, script in (("stability.txt", "stability.py"), ("fact_check.txt", "fact_check.py")):
-            rc, txt = run([PY, os.path.join("test_data", "tools", script), os.path.join(d, "runs.json")], timeout=600)
-            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
-                f.write(txt)
-        out.append(analysis_result("real", d))
-    return out
 
 
 def suite_model(only, tools=False):
@@ -316,34 +264,6 @@ def repo_result(dirs, model=None):
             "sets": sets, "runs": runs}
 
 
-def analysis_result(name, d):
-    """數據分析回歸：每份數據的評分項目（時間線、Topic 類別、用詞、時間有根據、重點涵蓋…，scorecard.json）；實錄另有穩定性與時間的根據。"""
-    res = {"key": f"analysis:{name}", "title": f"數據分析回歸（{name}）", "kind": "analysis", "dirs": [d], "per": {}}
-    try:
-        with open(os.path.join(d, "scorecard.json"), encoding="utf-8") as f:
-            card = json.load(f)
-    except (OSError, ValueError) as e:
-        res["error"] = f"讀不到 scorecard.json：{e}"
-        return res
-    keys = ("timeline", "tags", "clean", "grounded", "covered", "no_event")
-    for r in card.get("results") or []:
-        s = res["per"].setdefault(r["case"], {"runs": 0, "done": 0})
-        s["runs"] += 1
-        s["done"] += int(r.get("status") == "done")
-        for k in keys:
-            if k in r:                                   # 只記有評的項目：[過了幾次, 評了幾次]（實錄沒有 Topic 類別的評分）
-                got = s.setdefault(k, [0, 0])
-                got[0] += int(bool(r[k]))
-                got[1] += 1
-    for name_, pat in (("stability.txt", r"程式產物每次相同 (\d+)/(\d+)"), ("fact_check.txt", r"程式整理的 (\d+)/(\d+) 個時間沒有根據")):
-        p = os.path.join(d, name_)
-        if os.path.exists(p):
-            m = re.search(pat, open(p, encoding="utf-8").read())
-            if m:
-                res[name_.split(".")[0]] = [int(m.group(1)), int(m.group(2))]
-    return res
-
-
 def classify(d):
     """結果目錄是哪一種（--compare／--save-baseline 用）。"""
     base = os.path.basename(d.rstrip("/"))
@@ -357,8 +277,6 @@ def classify(d):
         return "edg"
     if "_repo_" in base:
         return "repo"
-    if base.startswith("analysis_"):
-        return "analysis"
     p = os.path.join(d, "runs.jsonl")
     if os.path.exists(p):
         with open(p, encoding="utf-8") as f:
@@ -400,10 +318,6 @@ def from_dirs(dirs):
         by_model.setdefault(first.get("model"), []).append(d)
     for model, dirs in by_model.items():
         res.append(repo_result(dirs, model))
-    for d in groups.get("analysis", []):
-        name = os.path.basename(d.rstrip("/")).split("_")[-1]
-        name = f"gen_{name}" if name.startswith("s") else name
-        res.append(analysis_result(name, d))
     if groups.get(None):
         print(f"看不出是哪一種的結果目錄（略過）：{groups[None]}")
     return res
@@ -459,8 +373,6 @@ def compare(r):
         return compare_edg(r)
     if kind == "repo":
         return compare_repo(r)
-    if kind == "analysis":
-        return compare_analysis(r)
     return "—", "—", "?", []
 
 
@@ -573,31 +485,6 @@ def compare_repo(r):
     return fmt(r["sets"], r["runs"]), (fmt(base.get("sets", {}), base.get("runs")) if base else "（沒有基準）"), ("⚠️" if notes else "✅"), notes
 
 
-def compare_analysis(r):
-    name = r["key"].split(":", 1)[1]
-    base = ((load_baseline("analysis") or {}).get("sets") or {}).get(name, {})
-    bper = base.get("per", {})
-    notes = []
-    keys = ("timeline", "tags", "clean", "grounded", "covered", "no_event")
-    rate = lambda v: v[0] / v[1] if isinstance(v, list) and v[1] else None   # noqa: E731
-    for case, s in sorted(r["per"].items()):
-        b = bper.get(case)
-        if not b:
-            notes.append(f"{case}：基準裡沒有")
-            continue
-        for k in keys:
-            if rate(b.get(k)) is not None and rate(s.get(k)) is not None and rate(s[k]) < rate(b[k]):
-                notes.append(f"{case}：{k} {s[k][0]}/{s[k][1]}（基準 {b[k][0]}/{b[k][1]}）")
-    for k in ("stability", "fact_check"):
-        if k in r and k in base and r[k] != base[k]:
-            if (k == "stability" and r[k][0] < r[k][1]) or (k == "fact_check" and r[k][0] > 0):
-                notes.append(f"{k}：{r[k][0]}/{r[k][1]}（基準 {base[k][0]}/{base[k][1]}）")
-    ok_cases = sum(1 for s in r["per"].values() if all(s[k][0] == s[k][1] for k in keys if isinstance(s.get(k), list)))
-    text = f"{len(r['per'])} 份數據、全部項目都過 {ok_cases} 份" + (f"；產物每次相同 {r['stability'][0]}/{r['stability'][1]}" if "stability" in r else "") \
-        + (f"；沒有根據的時間 {r['fact_check'][0]}/{r['fact_check'][1]}" if "fact_check" in r else "")
-    return text, (f"{len(bper)} 份數據" if bper else "（沒有基準）"), ("⚠️" if notes else "✅"), notes
-
-
 def save_baseline(results, label):
     os.makedirs(BASE, exist_ok=True)
     stamp = time.strftime("%Y-%m-%d")
@@ -643,12 +530,6 @@ def save_baseline(results, label):
             old["models"][r["model"]] = {"per": r["per"], "sets": r["sets"], "runs": r["runs"],
                                          "label": f"{label}（{stamp}，{'、'.join(os.path.basename(d) for d in r['dirs'])}）"}
             write("repo", old)
-        elif r["kind"] == "analysis":
-            old = load_baseline("analysis") or {"sets": {}}
-            name = r["key"].split(":", 1)[1]
-            old["sets"][name] = {k: v for k, v in r.items() if k in ("per", "stability", "fact_check")}
-            old["sets"][name]["label"] = f"{label}（{stamp}，{os.path.basename(r['dirs'][0])}）"
-            write("analysis", old)
         elif r["kind"] == "selftest":
             old = load_baseline("offline") or {}
             old[r["key"]] = {"passed": r["result"]["passed"], "total": r["result"]["total"], "label": f"{label}（{stamp}）"}
@@ -693,7 +574,7 @@ def main():
     if args.save_baseline:
         results = from_dirs(args.save_baseline)
         only = set(x for x in args.only.split(",") if x)
-        if only:   # 只更新這幾項（名稱同 --only；extract、analysis、tools_live 這種有冒號的看冒號前面）
+        if only:   # 只更新這幾項（名稱同 --only；extract、edg 這種有冒號的看冒號前面）
             results = [r for r in results if r["key"] in only or r["key"].split(":")[0] in only]
         save_baseline(results, args.label or "手動更新")
         return 0
@@ -702,20 +583,13 @@ def main():
     if args.compare:
         return write_summary(from_dirs(args.compare), out_dir, args)
     only = set(x for x in args.only.split(",") if x)
-    backup = open(SETTINGS, encoding="utf-8").read() if os.path.exists(SETTINGS) else None
     results = []
-    try:
-        if not args.no_offline:
-            results += suite_offline(only)
-        if args.tools:
-            results += suite_tools(only)
-        if args.model:
-            results += suite_model(only, tools=args.tools)
-    finally:
-        if backup is not None and open(SETTINGS, encoding="utf-8").read() != backup:
-            with open(SETTINGS, "w", encoding="utf-8") as f:
-                f.write(backup)
-            print("logs/analysis_settings.json 被改過，已還原")
+    if not args.no_offline:
+        results += suite_offline(only)
+    if args.tools:
+        results += suite_tools(only)
+    if args.model:
+        results += suite_model(only, tools=args.tools)
     return write_summary(results, out_dir, args)
 
 

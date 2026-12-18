@@ -139,29 +139,15 @@
   .entry.skillload { background: #1f2a24; border: 1px dashed #4fa37a; font-family: "Cascadia Code", Consolas, monospace; }
   .entry.skillload .tag { color: #7fd8a8; opacity: 1; }
 
-  /* ===== 📊 數據分析面板（沿用 job／item 卡片的樣式） ===== */
-  .tabs { display: flex; background: #26282c; border-bottom: 1px solid #3a3c40; }
-  .tab { background: transparent; color: #9aa0a6; border-radius: 0; padding: 8px 14px; font-size: 13px; cursor: pointer; border-bottom: 2px solid transparent; }
-  .tab:hover { color: #e3e3e3; }
-  .tab.active { color: #e3e3e3; border-bottom-color: #3a6df0; background: #2b2d31; }
+  /* ===== 右欄的標題列（放大／縮小）與小按鈕 ===== */
   #right-panel.wide { flex: 1.9; }
-  .tab .badge { display: none; margin-left: 6px; background: #e0a23a; color: #1e1f22; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: bold; }
-  .tab .badge.show { display: inline-block; }
-  .tab .badge.alert { background: #ff7a6b; }
-  #analysis-panel { display: none; font-size: 13px; }
-  .code-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; color: #b8bcc2; }
-  .code-toolbar select, .code-toolbar input, .code-settings input, .code-settings select {
-    background: #1e1f22; color: #e3e3e3; border: 1px solid #3a3c40; border-radius: 5px; padding: 4px 6px; font-size: 12px; }
-  .code-toolbar .ws { font-family: "Cascadia Code", Consolas, monospace; color: #cfe6f0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 30%; }
-  .code-toolbar > select { max-width: 40%; }
-  .code-toolbar > button { margin-left: auto; }
+  .panel-head { display: flex; justify-content: space-between; align-items: center; }
+  .panel-head .mini-btn { padding: 0 8px; font-size: 11px; font-weight: normal; }
   .mini-btn { background: #34363b; color: #e3e3e3; padding: 3px 9px; font-size: 12px; border-radius: 5px; cursor: pointer; border: 1px solid #45474c; }
   .mini-btn:hover { background: #3a6df0; border-color: #3a6df0; }
   .mini-btn.primary { background: #2f9e58; border-color: #2f9e58; }
   .mini-btn.warn { background: #8a5a1a; border-color: #8a5a1a; }
   .mini-btn.danger { background: #b0473f; border-color: #b0473f; }
-  .code-settings { display: none; background: #23262b; border: 1px solid #3a3c40; border-radius: 8px; padding: 10px; margin-bottom: 10px; font-size: 12px; }
-  .code-settings.show { display: grid; grid-template-columns: max-content 1fr; gap: 6px 10px; align-items: center; }
   .think-wrap { margin-left: 8px; white-space: nowrap; }
   .think-na { margin-left: 8px; color: #7d828a; font-size: 11px; }
   #stat-model { cursor: pointer; color: #c9d4ff; }
@@ -172,71 +158,8 @@
   #model-panel .mp-grid { display: grid; grid-template-columns: max-content 1fr; gap: 8px 10px; align-items: center; margin-bottom: 8px; }
   #model-panel select { background: #1d1f23; color: #e3e3e3; border: 1px solid #45474c; border-radius: 5px; padding: 3px 6px; font-size: 12px; }
   #model-panel .mp-note { color: #9aa0a6; line-height: 1.5; margin-bottom: 8px; }
-  .code-empty { color: #9aa0a6; line-height: 1.7; padding: 10px; border: 1px dashed #45474c; border-radius: 8px; }
-  .code-empty code, .job-card code, .item-card code { background: #1e1f22; padding: 1px 5px; border-radius: 4px; font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; }
-  .job-card { background: #23262b; border: 1px solid #3a3c40; border-radius: 10px; padding: 12px; margin-bottom: 10px; }
-  .job-top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .job-id { font-weight: bold; color: #8ab4f8; }
-  .job-time { color: #9aa0a6; font-size: 12px; margin-left: auto; }
-  .job-task { margin: 8px 0; font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
-  .job-meta { color: #9aa0a6; font-size: 12px; margin-top: 6px; display: flex; gap: 14px; flex-wrap: wrap; }
-  .status-badge { padding: 2px 9px; border-radius: 10px; font-size: 12px; font-weight: bold; background: #4a4c50; }
-  .s-preparing, .s-planning { background: #3d4f7a; } .s-working, .s-synthesizing, .s-checking { background: #2a5fb0; }
-  .s-done { background: #2f7d4a; } .s-failed { background: #8a2f2f; }
-  .an-steps { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12px; margin: 6px 0; }
-  .an-step { padding: 2px 8px; border-radius: 10px; background: #2b2d31; color: #8f96a0; border: 1px solid #3a3c40; }
-  .an-step.done { color: #9fe0b8; border-color: #2f7d4a; } .an-step.now { color: #fff; background: #2a5fb0; border-color: #2a5fb0; }
-  .an-arrow { color: #5f646b; }
-  .progress { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #b8bcc2; }
-  .progress .bar { flex: 1; height: 8px; background: #1e1f22; border-radius: 4px; overflow: hidden; border: 1px solid #3a3c40; }
-  .progress .bar div { height: 100%; background: linear-gradient(90deg, #2f9e58, #4fd88a); transition: width .4s; }
-  .btn-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
-  .needs-box { border-radius: 10px; padding: 12px; margin-bottom: 10px; border: 1px solid #b0873f; background: #2e2717; }
-  .needs-box.failure { border-color: #b0473f; background: #2e1d1b; }
-  .needs-box h3 { margin: 0 0 6px; font-size: 14px; color: #f0d78a; }
-  .needs-box.failure h3 { color: #ff9a8f; }
-  .needs-box textarea { width: 100%; min-height: 48px; margin-top: 8px; background: #1e1f22; color: #e3e3e3; border: 1px solid #3a3c40; border-radius: 6px; padding: 6px; font-size: 12px; font-family: inherit; }
-  .plan-notes { font-size: 12px; color: #c9c2a8; margin: 6px 0; line-height: 1.6; }
-  .plan-notes b { color: #f0d78a; }
-  .section-title { font-size: 12px; color: #9aa0a6; margin: 12px 0 6px; letter-spacing: .04em; display: flex; justify-content: space-between; align-items: center; }
-  .item-card { background: #23262b; border: 1px solid #3a3c40; border-left: 4px solid #4a4c50; border-radius: 8px; margin-bottom: 8px; }
-  .item-card.st-running { border-left-color: #3a6df0; box-shadow: 0 0 0 1px #2a5fb0 inset; }
-  .item-card.st-done { border-left-color: #2f9e58; }
-  .item-card.st-failed { border-left-color: #b0473f; }
-  .item-card.st-skipped { border-left-color: #777; opacity: .8; }
-  .item-head { display: flex; gap: 8px; align-items: center; padding: 8px 10px; cursor: pointer; }
-  .item-head:hover { background: #2a2d32; }
-  .item-title { font-weight: bold; flex: 1; }
-  .item-meta { color: #9aa0a6; font-size: 11px; white-space: nowrap; }
-  .item-sub { padding: 0 10px 8px 34px; font-size: 12px; color: #b8bcc2; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-  .chip { background: #1f2a24; border: 1px solid #2f4a3a; color: #bfe3cf; border-radius: 10px; padding: 1px 8px; font-size: 11px; font-family: "Cascadia Code", Consolas, monospace; }
-  .chip.verify { background: #1f2533; border-color: #34507a; color: #b9cff0; }
-  .chip.new { background: #33281f; border-color: #6a4f2f; color: #f0d2a8; }
-  .item-body { padding: 0 10px 10px 34px; font-size: 12px; }
-  .item-goal { white-space: pre-wrap; color: #d3d6da; line-height: 1.55; background: #1e1f22; border-radius: 6px; padding: 8px; }
-  .item-summary { margin-top: 6px; color: #9fe0b8; white-space: pre-wrap; }
-  .timeline { margin-top: 8px; border-left: 2px solid #3a3c40; padding-left: 10px; }
-  .tl { margin: 5px 0; line-height: 1.45; }
-  .tl .ts { color: #6f757c; font-size: 11px; margin-right: 6px; font-family: "Cascadia Code", Consolas, monospace; }
-  .tl .thought { color: #8f96a0; font-style: italic; }
-  .tl .act { font-family: "Cascadia Code", Consolas, monospace; color: #c4b0ff; }
-  .tl.ok .head { color: #9fe0b8; } .tl.err .head { color: #ff9a8f; }
-  .tl details summary { cursor: pointer; color: #8ab4f8; font-size: 11px; }
-  .tl pre, .code-pre { white-space: pre-wrap; word-break: break-word; background: #1a1b1e; border: 1px solid #33363b; border-radius: 6px; padding: 8px; font-size: 11.5px; max-height: 360px; overflow: auto; font-family: "Cascadia Code", Consolas, monospace; margin: 4px 0; }
-  .item-edit { padding: 8px 10px 10px 34px; display: grid; gap: 6px; }
-  .item-edit input, .item-edit textarea { background: #1e1f22; color: #e3e3e3; border: 1px solid #3a3c40; border-radius: 6px; padding: 6px; font-size: 12px; font-family: inherit; }
-  .item-edit textarea { min-height: 90px; }
-  #viewer-modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 300; }
-  #viewer-modal.show { display: flex; align-items: center; justify-content: center; }
-  #viewer-modal .box { width: min(1100px, 94vw); height: 86vh; background: #1e1f22; border: 1px solid #45474c; border-radius: 10px; display: flex; flex-direction: column; }
-  #viewer-modal .bar { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid #3a3c40; }
-  #viewer-body { flex: 1; overflow: auto; padding: 10px 14px; margin: 0; white-space: pre-wrap; word-break: break-word; font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; color: #dfe3e8; }
-  .entry.analysis { background: #1f2533; border: 1px solid #34507a; color: #cfe0ff; }
-  .entry.analysis .tag { color: #8ab4f8; opacity: 1; }
-  .entry .goto { display: inline-block; margin-top: 6px; font-size: 12px; color: #8ab4f8; cursor: pointer; text-decoration: underline; }
-  button.analysis-on { background: #2a5fb0; }
-  #stat-analysis { cursor: pointer; }
-  #stat-analysis.running { color: #9fc7ff; font-weight: bold; }
+  .entry.progress { background: #1f2533; border: 1px solid #34507a; color: #cfe0ff; }
+  .entry.progress .tag { color: #8ab4f8; opacity: 1; }
 </style>
 </head>
 <body>
@@ -246,8 +169,6 @@
   <div id="status">
     <span id="stat-model" title="主對話用的模型；點一下可以換模型與 thinking 開關" onclick="toggleModelPanel()">🧠 -</span>
     <span id="stat-mode">mode: manual</span>
-    <span id="stat-analysis" title="最近一次數據分析 job（點一下打開數據分析面板）" onclick="showTab('analysis')"></span>
-    <span id="stat-data" title="目前分析的數據（CURRENT_ANALYSIS_DATA）：數據技能省略路徑時用；數據技能成功操作某份數據後自動帶入">data: -</span>
     <span id="stat-cwd">cwd: -</span>
     <span id="stat-container" title="目前的目標容器：預設空白；AI 成功操作某個容器後自動帶入，之後容器技能可省略名稱。要換容器直接跟 AI 說。">container: -</span>
     <span id="stat-ros2-workspace" title="目前 ROS 2 Workspace；只有所屬容器與目前目標容器一致時才能沿用。">ROS 2 WS: -</span>
@@ -263,13 +184,8 @@
     <div class="log" id="chat-log"></div>
   </section>
   <section class="panel" id="right-panel">
-    <div class="tabs">
-      <button class="tab active" data-tab="tools" onclick="showTab('tools')">🛠️ 系統 / 工具回傳</button>
-      <button class="tab" data-tab="analysis" onclick="showTab('analysis')">📊 數據分析<span class="badge" id="analysis-badge"></span></button>
-      <button class="tab" id="widen-btn" style="margin-left:auto" title="放大／縮小右欄（看 worker 的說明與報告比較清楚）" onclick="toggleWide()">⇔ 放大</button>
-    </div>
+    <h2 class="panel-head">🛠️ 系統 / 工具回傳<button class="mini-btn" id="widen-btn" title="放大／縮小右欄（看工具回傳比較清楚）" onclick="toggleWide()">⇔ 放大</button></h2>
     <div class="log" id="tool-log"></div>
-    <div class="log" id="analysis-panel"></div>
   </section>
 </main>
 
@@ -304,19 +220,11 @@
       <button onclick="attachFromFile()">📁 選擇檔案</button>
     </div>
     <button class="secondary" id="attach-btn" title="附加影像：框選畫面或選擇檔案" onclick="toggleAttachMenu()">📷</button>
-    <button class="secondary" id="analysis-btn" title="📊 分析模式：開啟後，送出的問題直接交給數據分析（程式量全部的事實、整理成事實報告，AI 依報告回答），數據用目前的數據" onclick="toggleAnalysisMode()">📊 分析</button>
-    <textarea id="msg" placeholder="輸入訊息；打「/」選擇功能開關或手動載入技能規格...（Enter 送出，Shift+Enter 換行；📷 可附加影像）"></textarea>
+    <textarea id="msg" placeholder="問調度系統的事（例如：這個工作包做到哪了？某台車現在在哪？最近有沒有警告？）；打「/」選功能開關或載入技能規格（Enter 送出，Shift+Enter 換行；📷 可附加影像）"></textarea>
     <button id="send-btn" onclick="sendMessage()">送出</button>
     <input type="file" id="file-input" accept="image/*" multiple style="display:none">
   </div>
 </footer>
-
-<div id="viewer-modal" onclick="if (event.target === this) closeViewer()">
-  <div class="box">
-    <div class="bar"><b id="viewer-title">檔案</b><span><button class="mini-btn" onclick="closeViewer()">關閉（Esc）</button></span></div>
-    <pre id="viewer-body"></pre>
-  </div>
-</div>
 
 <script src="/static/vision/snip.js"></script>
 <script>
@@ -333,10 +241,6 @@ const attachStrip = document.getElementById('attach-strip');
 const attachMenu = document.getElementById('attach-menu');
 const attachBtn = document.getElementById('attach-btn');
 const fileInput = document.getElementById('file-input');
-const analysisBtn = document.getElementById('analysis-btn');
-const analysisPanel = document.getElementById('analysis-panel');
-const DEFAULT_PLACEHOLDER = msgBox.placeholder;
-let analysisModeOn = false;  // updateStatus() 依 stats.analysis_mode 同步；只用來決定按鈕外觀與切換方向
 
 function renderEntry(container, cls, tag, text, oversized) {
   const div = document.createElement('div');
@@ -421,9 +325,8 @@ function renderEvents(events) {
     } else if (ev.channel === 'system') {
       renderEntry(toolLog, 'system', '系統', ev.text);
     } else if (ev.channel === 'progress') {
-      // ⏳ 偽技能（analysis_run）執行中的進度：右欄的卡片；數據分析的進度另外讓面板切到那個 job
-      renderEntry(toolLog, 'analysis', '⏳ 執行進度', ev.text);
-      if (/^[📊🔧💭▶✅❌🧩]/u.test(ev.text)) noteAnalysisEvent(ev.text);
+      // ⏳ 執行中的進度（提煉、領域 session、低階執行器）：右欄的卡片
+      renderEntry(toolLog, 'progress', '⏳ 執行進度', ev.text);
     }
   });
 }
@@ -480,21 +383,6 @@ function updateStatus(stats) {
     clearInterval(compressPoll);
     compressPoll = null;
   }
-  // 📊 分析模式按鈕、標題列的數據分析 job 與目前的數據
-  analysisModeOn = !!stats.analysis_mode;
-  analysisBtn.classList.toggle('analysis-on', analysisModeOn);
-  analysisBtn.textContent = analysisModeOn ? '📊 分析 ✓' : '📊 分析';
-  msgBox.placeholder = analysisModeOn
-    ? '📊 分析模式：輸入要分析的問題（例如「底盤在錄製中途停下來的前後發生了什麼？什麼時候恢復？」），送出後直接交給數據分析…'
-    : DEFAULT_PLACEHOLDER;
-  const sa = document.getElementById('stat-analysis');
-  const aj = stats.analysis;
-  sa.textContent = aj ? `📊 ${aj.id} ${aj.label}` : '';
-  sa.classList.toggle('running', !!(aj && AN_ACTIVE.has(aj.status)));
-  const dataPath = stats.analysis_data || '';
-  const sd = document.getElementById('stat-data');
-  sd.textContent = 'data: ' + (dataPath ? dataPath.split('/').filter(Boolean).slice(-2).join('/') : '-');
-  sd.title = '目前分析的數據（CURRENT_ANALYSIS_DATA）：' + (dataPath || '未設定') + '\n數據技能省略路徑時用；數據技能成功操作某份數據後自動帶入';
   // 伺服器端附件已被消費（送出新任務）或清空時，同步清掉輸入框上方的縮圖
   if (stats.attachments === 0) clearAttachStrip();
   // 📘 待送的技能規格以伺服器狀態為準
@@ -505,7 +393,6 @@ function setBusy(busy) {
   sendBtn.disabled = busy;
   msgBox.disabled = busy;
   attachBtn.disabled = busy;
-  analysisBtn.disabled = busy;
 }
 
 function showDecisionBar(pendingMode) {
@@ -902,24 +789,9 @@ msgBox.addEventListener('keydown', (e) => {
 });
 
 
-// =====================================================================
-// 📊 數據分析面板：analysis_run 的 job（全部由程式做；2026-10-22 以前的 job 另有 Orchestrator 的計畫與 Workers）。分析在主對話的回合裡同步執行，進度同時推到
-// 右欄的系統卡片；面板讀 job 資料夾的檔案，分析進行中或面板打開時每 1.5 秒輪詢 /api/analysis/state。
-// =====================================================================
-const AN_STATUS = { preparing: '資料預備', done: '完成', failed: '失敗' };
-const AN_STEPS = ['preparing'];   // 2026-10-23 起全部由程式做：資料預備（Log 去重、量全部 Topic 的事實）之後直接出報告
-const AN_ACTIVE = new Set(['preparing']);
-const an = { jobId: null, data: null, timer: null, lastKey: '', settingsOpen: false, open: new Set() };
-
+// ================================================================ 共用：跳脫 HTML、右欄放大／縮小
 function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
-function showTab(name) {
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-  toolLog.style.display = name === 'tools' ? 'block' : 'none';
-  analysisPanel.style.display = name === 'analysis' ? 'block' : 'none';
-  if (name === 'analysis') { pollAnalysis(); ensureAnalysisPolling(); }
-}
-function analysisTabVisible() { return analysisPanel.style.display === 'block'; }
 function toggleWide(force) {
   const panel = document.getElementById('right-panel');
   const wide = typeof force === 'boolean' ? force : !panel.classList.contains('wide');
@@ -928,191 +800,6 @@ function toggleWide(force) {
   try { localStorage.setItem('rightPanelWide', wide ? '1' : '0'); } catch (e) {}
 }
 try { if (localStorage.getItem('rightPanelWide') === '1') toggleWide(true); } catch (e) {}
-
-async function toggleAnalysisMode() {
-  setBusy(true);
-  try { applyDone(await streamPost('/api/send', { message: analysisModeOn ? '/analysis_mode off' : '/analysis_mode on' })); }
-  catch (e) { renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e); }
-  finally { setBusy(false); msgBox.focus(); }
-}
-
-function noteAnalysisEvent(text) {
-  // analysis_run 開始時的第一則進度帶 job 編號：面板切到這個 job、開始輪詢
-  const m = String(text).match(/數據分析 job (\d{8}_\d{6}\S*)：/);
-  if (m) { an.jobId = m[1]; an.lastKey = ''; an.open.clear(); }
-  pollAnalysis();
-  ensureAnalysisPolling();
-}
-
-function ensureAnalysisPolling() {
-  if (an.timer) return;
-  an.timer = setInterval(() => {
-    const st = an.data && an.data.detail && an.data.detail.job.status;
-    if (AN_ACTIVE.has(st) || analysisTabVisible()) pollAnalysis();
-    else { clearInterval(an.timer); an.timer = null; }
-  }, 1500);
-}
-
-let anPolling = false;
-async function pollAnalysis() {
-  if (anPolling) return;
-  anPolling = true;
-  try {
-    const d = await (await fetch(`/api/analysis/state?job=${encodeURIComponent(an.jobId || '')}`)).json();
-    if (d.error) return;
-    an.data = d;
-    if (!an.jobId && d.detail) an.jobId = d.detail.job.id;
-    updateAnalysisBadge();
-    const job = d.detail && d.detail.job;
-    const key = JSON.stringify([job && job.updated, job && job.status, d.detail && d.detail.events.length, (d.jobs || []).length,
-      d.data, d.container, d.settings, an.settingsOpen, [...an.open]]);
-    const typing = analysisPanel.contains(document.activeElement) && /^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement.tagName);
-    if (key !== an.lastKey && !typing) { an.lastKey = key; renderAnalysisPanel(); }
-  } catch (e) {}
-  finally { anPolling = false; }
-}
-
-function updateAnalysisBadge() {
-  const b = document.getElementById('analysis-badge');
-  const job = an.data && an.data.detail && an.data.detail.job;
-  const active = !!(job && AN_ACTIVE.has(job.status));
-  b.textContent = active ? AN_STATUS[job.status] : '';
-  b.classList.toggle('show', active);
-}
-
-function selectAnalysisJob(id) { an.jobId = id || null; an.lastKey = ''; an.open.clear(); pollAnalysis(); }
-function toggleAnOpen(k) { if (an.open.has(k)) an.open.delete(k); else an.open.add(k); an.lastKey = ''; renderAnalysisPanel(); }
-
-function anRel(ns, baseSec) { if (ns == null || baseSec == null) return '-'; const d = ns / 1e9 - baseSec; return (d >= 0 ? '+' : '-') + Math.abs(d).toFixed(2) + 's'; }
-function stripFrontmatter(text) { return String(text || '').replace(/^---\n[\s\S]*?\n---\n/, '').trim(); }
-
-function anStepsHtml(status) {
-  const idx = AN_STEPS.indexOf(status);
-  return '<div class="an-steps">' + AN_STEPS.map((s, i) => {
-    const cls = status === 'done' || (idx >= 0 && i < idx) ? 'done' : (i === idx ? 'now' : '');
-    return `<span class="an-step ${cls}">${i + 1}. ${AN_STATUS[s]}</span>`;
-  }).join('<span class="an-arrow">→</span>') + (status === 'failed' ? '<span class="status-badge s-failed" style="margin-left:8px">失敗</span>' : '') + '</div>';
-}
-
-function renderAnalysisSettings(d) {
-  const s = d.settings || {};
-  return `<div class="code-settings ${an.settingsOpen ? 'show' : ''}">
-      <span title="mcap_recorder 錄到這裡；實驗名稱與 latest 相對於它；空白＝在容器的 /workspace 底下找 experiment_logs">數據根目錄</span>
-      <span><input id="an-root" style="width:70%" value="${esc(s.data_root)}" placeholder="自動尋找 experiment_logs"></span>
-      <span title="數據技能都在這個容器內執行（目標容器沒設定時用）">預設容器</span>
-      <span><input id="an-container" style="width:50%" value="${esc(s.container)}" placeholder="例如 ros2_web_container">　目前的目標容器：<code>${esc(d.container || '（沒有）')}</code></span>
-      <span></span>
-      <span>全部由程式做（量全部的 Topic、程式寫重點，不呼叫模型；一次最多 3 分鐘）　<button class="mini-btn primary" onclick="saveAnalysisSettings()">套用</button></span>
-      <span>目前的數據</span>
-      <span><input id="an-data" style="width:70%" value="${esc(d.data)}" placeholder="實驗資料夾、bag、切片、實驗名稱或 latest"> <button class="mini-btn" onclick="saveAnalysisData()">設定</button></span>
-    </div>`;
-}
-
-function renderAnalysisPanel() {
-  const d = an.data || {};
-  const det = d.detail;
-  const j = det && det.job;
-  const opts = (d.jobs || []).map(x => `<option value="${esc(x.id)}" ${j && x.id === j.id ? 'selected' : ''}>${esc(x.id)} ${esc(AN_STATUS[x.status] || x.status)}｜${esc(x.data_label || '')}｜${esc((x.question || '').slice(0, 26))}</option>`).join('');
-  let html = `<div class="code-toolbar">
-      ${opts ? `<select onchange="selectAnalysisJob(this.value)">${opts}</select>` : ''}
-      <span title="目前分析的數據（數據技能省略路徑時用）">📁 數據：</span><span class="ws" title="${esc(d.data)}">${esc(d.data || '（未設定）')}</span>
-      <button class="mini-btn" onclick="an.settingsOpen = !an.settingsOpen; an.lastKey=''; renderAnalysisPanel()">⚙️ 設定</button>
-    </div>` + renderAnalysisSettings(d);
-  if (!j) {
-    html += `<div class="code-empty">還沒有數據分析 job。<br>
-      ① 數據：用現有的實驗資料夾，或跟 AI 說「錄 30 秒的核心 Topic」（mcap_recorder，錄完自動建立 Topic Metadata 索引）。<br>
-      ② 問問題：直接跟 AI 說（像「為什麼車子在這段時間停下來？」，它會選 analysis_run），或輸入 <code>/analyze &lt;問題&gt;</code>，或按輸入框旁的 <b>📊 分析</b>。<br>
-      ③ 這裡會顯示：進度、去重後的 Log、全部 Topic 的事實、最後的事實報告（全部由程式整理：重點、各 Topic 的結果、時間線；不判斷原因）。AI 依報告回答你的問題。</div>`;
-    analysisPanel.innerHTML = html;
-    return;
-  }
-  const base = (j.time_range || [])[0];
-  const files = det.files || {};
-  html += `<div class="job-card">
-      <div class="job-top"><span class="status-badge s-${esc(j.status)}">${esc(AN_STATUS[j.status] || j.status)}</span>
-        <span class="job-id">job ${esc(j.id)}</span><span class="job-time">${esc(j.created || '')}${j.seconds ? `，${Math.round(j.seconds)} 秒` : ''}${j.model_calls ? `，模型呼叫 ${j.model_calls} 次` : ''}</span></div>
-      <div class="job-task">${esc(j.question)}</div>
-      ${anStepsHtml(j.status)}
-      <div class="job-meta"><span>📁 ${esc(j.data_label || j.data)}${j.duration_sec ? `（${esc(j.duration_sec)} 秒）` : ''}</span>
-        ${j.models ? `<span>🧠 ${esc(j.models.orchestrator)}／${esc(j.models.worker)}／${esc(j.models.synthesizer)}</span>` : '<span>🧮 程式整理</span>'}
-        ${j.log_source ? `<span>📜 Log：${esc(j.log_source.split('（')[0])}</span>` : ''}</div>
-      ${j.error ? `<div class="needs-box failure"><h3>❌ 分析中斷</h3>${esc(j.error)}</div>` : ''}
-      <div class="btn-row">${files['log_digest.md'] ? `<button class="mini-btn" onclick="openAnalysisFile('log_digest.md', '去重後的 Log')">📜 去重後的 Log</button>` : ''}
-        ${files['topic_metadata.md'] ? `<button class="mini-btn" onclick="openAnalysisFile('topic_metadata.md', '全域 Topic Metadata')">🗂️ Topic Metadata</button>` : ''}
-        ${files['report.md'] ? `<button class="mini-btn primary" onclick="openAnalysisFile('report.md', '數據事實報告')">📄 完整報告</button>` : ''}</div>
-    </div>`;
-  const plan = j.plan;
-  if (plan) {
-    const rel = (plan.related || []).map(r => `<div class="plan-notes"><b>${esc(r.id)}</b> ${esc(r.why)}</div>`).join('');
-    html += `<div class="section-title"><span>🧭 Orchestrator 的計畫</span></div>
-      <div class="item-card st-done"><div class="item-body" style="padding:10px">
-        <div class="item-goal">${esc(plan.understanding || '（沒有）')}</div>
-        ${rel ? `<div style="margin-top:6px">${rel}</div>` : '<div class="plan-notes">沒有挑相關的 Log 訊號</div>'}
-        ${(plan.followups || []).length ? `<div class="plan-notes"><b>補派</b> ${esc(plan.followups.map(a => a.topic + '（為了 ' + (a.signal || '-') + '）').join('、'))}</div>` : ''}
-        ${(plan.issues || []).length ? `<div class="plan-notes">⚠️ 程式檢查：${esc(plan.issues.join('；'))}</div>` : ''}
-      </div></div>`;
-  }
-  // worker：做完的從 job.workers 讀；還在做的從事件（kind=worker*、worker=N）組
-  const events = det.events || [];
-  const done = {};
-  (j.workers || []).forEach(w => { done[w.n] = w; });
-  const assigns = ((plan && plan.assignments) || []).concat((plan && plan.followups) || []);
-  const tagsOf = {};
-  (j.workers || []).forEach(w => { tagsOf[w.n] = w.tags || []; });
-  if (assigns.length) html += `<div class="section-title"><span>🔧 Workers（每個 worker 一個 Topic）</span></div>`;
-  assigns.forEach((a, i) => {
-    const n = i + 1, w = done[n];
-    const evs = events.filter(e => e.worker === n);
-    const running = !w && evs.length && !evs.some(e => e.kind === 'worker_done' || e.kind === 'worker_error');
-    const st = w ? (w.status === 'failed' ? 'failed' : 'done') : (running ? 'running' : 'pending');
-    const mark = w ? (w.status === 'failed' ? '❌' : '✅') : (running ? '🔄' : '⬜');
-    const open = an.open.has('w' + n) || running;
-    let body = `<div class="item-goal">${esc(a.subtask)}</div>`;
-    if (w) {
-      body += `<div class="item-summary">${(w.notes || []).map(h => `<div>${esc(h.time || '整段')}　${esc(h.text)}（${esc((h.refs || []).join('、'))}）</div>`).join('') || esc(w.error || '（沒有說明）')}</div>`;
-      if ((w.dropped || []).length) body += `<div class="plan-notes">⚠️ ${w.dropped.length} 則說明沒有通過程式核對，沒有列出</div>`;
-      if (w.file) body += `<div class="btn-row"><button class="mini-btn" onclick="openAnalysisFile('${esc(w.file)}', 'W${n} ${esc(a.topic)} 的說明')">📄 說明（Frontmatter Markdown）</button></div>`;
-    }
-    if (evs.length) body += `<div class="timeline">${evs.slice(-12).map(e => `<div class="tl"><span class="ts">${esc(e.ts)}</span>${esc(e.text)}</div>`).join('')}</div>`;
-    html += `<div class="item-card st-${st}">
-        <div class="item-head" onclick="toggleAnOpen('w${n}')"><span>${mark}</span><span class="item-title">W${n} ${esc(a.topic)}</span>
-          <span class="item-meta">${w ? `${esc((tagsOf[n] || []).join('、') || w.data_type || '')}${w.tid ? ' · ' + esc(w.tid) : ''}${w.round ? ' · 補派' : ''}` : (running ? '分析中' : '等待')}</span></div>
-        ${open ? `<div class="item-body">${body}</div>` : ''}
-      </div>`;
-  });
-  if (files['report.md']) {
-    html += `<div class="section-title"><span>📄 事實報告${j.models ? '（程式整理的事實＋Synthesizer 的重點）' : '（程式整理）'}</span><span><button class="mini-btn" onclick="openAnalysisFile('report.md', '數據事實報告')">開啟（含 Frontmatter）</button></span></div>
-      <div class="item-card st-done"><div class="item-body" style="padding:10px"><div class="item-goal">${esc(stripFrontmatter(files['report.md']))}</div></div></div>`;
-  }
-  html += `<details style="margin-top:10px"><summary class="section-title" style="display:list-item">全部進度（${events.length} 筆）</summary>
-    <div class="timeline">${events.map(e => `<div class="tl"><span class="ts">${esc(e.ts)}</span>${esc(e.text)}</div>`).join('')}</div></details>`;
-  const keep = analysisPanel.scrollTop;
-  analysisPanel.innerHTML = html;
-  analysisPanel.scrollTop = keep;
-}
-
-async function analysisPost(action, body) {
-  try {
-    const d = await (await fetch('/api/analysis/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })).json();
-    renderEntry(toolLog, 'system', '📊 數據分析', d.ok ? d.message : ('⚠️ ' + (d.error || '設定失敗')));
-  } catch (e) { renderEntry(toolLog, 'system', '錯誤', '設定失敗：' + e); }
-  an.lastKey = '';
-  pollAnalysis();
-  fetch('/api/status').then(r => r.json()).then(updateStatus).catch(() => {});
-}
-function saveAnalysisSettings() {
-  analysisPost('settings', { data_root: document.getElementById('an-root').value.trim(), container: document.getElementById('an-container').value.trim() });
-}
-function saveAnalysisData() { analysisPost('data', { path: document.getElementById('an-data').value.trim() }); }
-
-async function openAnalysisFile(rel, title) {
-  const text = await (await fetch(`/api/analysis/file?job=${encodeURIComponent(an.jobId || '')}&file=${encodeURIComponent(rel)}`)).text();
-  document.getElementById('viewer-title').textContent = title || rel;
-  document.getElementById('viewer-body').textContent = text;
-  document.getElementById('viewer-modal').classList.add('show');
-}
-function closeViewer() { document.getElementById('viewer-modal').classList.remove('show'); }
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeViewer(); });
 
 // ================================================================ 🧠 模型設定（主對話）
 const modelCfg = { open: false, data: null };
@@ -1145,7 +832,7 @@ function renderModelPanel() {
     <div class="mp-grid">${MODEL_ROLES.map(row).join('')}</div>
     <div class="mp-note">摘要模型（壓縮對話、整理工具回傳）：${esc(d.summary_model)}${d.summary_follows_main ? '，跟著主對話換' : '，由 AGENT_SUMMARY_MODEL 指定'}。<br>
       thinking 開關只在模型支援時出現（依 Ollama 回報的模型能力）；有些模型（例如 deepseek-r1）關掉也還是會思考。<br>
-      設定會存檔，下一輪生效。數據分析全部由程式做，不用模型。</div>
+      設定會存檔，下一輪生效。</div>
     <div><button class="mini-btn primary" onclick="saveModelPanel()">套用</button></div>`;
   MODEL_ROLES.forEach(([role]) => mpSync(role));
 }
@@ -1169,13 +856,7 @@ async function saveModelPanel() {
     renderEntry(toolLog, 'system', '系統', '⚠️ 設定失敗：' + e);
   }
   fetch('/api/status').then(r => r.json()).then(updateStatus).catch(() => {});
-  an.lastKey = '';
-  pollAnalysis();
 }
-
-// 啟動時：有 job 就載入；網址是 /#analysis 時直接打開數據分析面板
-pollAnalysis();
-if (location.hash === '#analysis') showTab('analysis');
 
 // 初始載入時抓一次目前狀態；📍 有在追的（重新整理網頁、伺服器重新啟動後接著追的）畫出來、接著每秒讀
 fetch('/api/status').then(r => r.json()).then(updateStatus);

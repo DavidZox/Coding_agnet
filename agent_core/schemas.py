@@ -1,6 +1,6 @@
 """給 Ollama format= 的 JSON schema：主對話回覆、領域 session 的回覆、滾動摘要、工具摘要、提煉、第 1 級修正。"""
-from .config import (DIRECTION_CHARS, DOMAIN_ANSWER_CHARS, DOMAIN_GOAL_CHARS, DOMAIN_ITEM_CHARS, DOMAIN_ITEMS_MAX, DOMAIN_REFS_MAX,
-                     GUESS_VERDICTS, PICK_REASON_CHARS, REPLY_ARGS_CHARS, REPLY_COMMAND_CHARS, REPLY_THOUGHT_CHARS, SCHEMA_MAX_CHARS)
+from .config import (DOMAIN_ANSWER_CHARS, DOMAIN_GOAL_CHARS, DOMAIN_ITEM_CHARS, DOMAIN_ITEMS_MAX, DOMAIN_REFS_MAX, PICK_REASON_CHARS,
+                     REPLY_ARGS_CHARS, REPLY_COMMAND_CHARS, REPLY_THOUGHT_CHARS, SCHEMA_MAX_CHARS)
 
 DOMAIN_REPLY_CHARS = 600         # 領域 session 每一輪的 reply（一句這一步在做什麼，回報時一句總結）
 DOMAIN_SKILL_CHARS = 80          # 領域 session 選的技能名稱
@@ -32,19 +32,15 @@ def _text(n):
 # （給使用者的回答可能比 2000 字長，Ollama 又不套用超過 2000 的上限；config 的說明）。
 
 
-def _answer(items, must=(), judge=()):
+def _answer(items, must=()):
     """answers 的一筆。must：程式知道一定答得出來的項目編號（系統推來的事件的建議：附上了已知就是根據；框架討論紀錄第 2 節〈第 28 步：分好已知量完之後
-    （定案）〉）——照項目分開寫（anyOf）：這幾項的 status 只有 answered、文字至少 DOMAIN_MUST_MIN_CHARS 個字，Ollama 的文法照它擋；其他項目照舊。
-    judge：要寫判定的項目編號（系統推來的事件查證一個猜測：最後多一欄 verdict，GUESS_VERDICTS 之一；程式照它判斷成立沒有，不看有沒有回答）。"""
-    def one(nums, statuses, text, verdict=False):
+    （定案）〉）——照項目分開寫（anyOf）：這幾項的 status 只有 answered、文字至少 DOMAIN_MUST_MIN_CHARS 個字，Ollama 的文法照它擋；其他項目照舊。"""
+    def one(nums, statuses, text):
         p = {"item": {"type": "integer", "enum": nums}, "status": {"type": "string", "enum": statuses},
              "text": text, "refs": {"type": "array", "items": _text(DOMAIN_ITEM_CHARS), "maxItems": DOMAIN_REFS_MAX}}
-        if verdict:
-            p["verdict"] = {"type": "string", "enum": list(GUESS_VERDICTS)}
         return {"type": "object", "properties": p, "required": list(p)}
-    free = [k for k in range(1, items + 1) if k not in must and k not in judge]
+    free = [k for k in range(1, items + 1) if k not in must]
     rows = ([one(free, ["answered", "not_found"], _text(DOMAIN_ANSWER_CHARS))] if free else []) \
-        + ([one(sorted(judge), ["answered", "not_found"], _text(DOMAIN_ANSWER_CHARS), verdict=True)] if judge else []) \
         + ([one(sorted(must), ["answered"], dict(_text(DOMAIN_ANSWER_CHARS), minLength=DOMAIN_MUST_MIN_CHARS))] if must else [])
     return rows[0] if len(rows) == 1 else {"anyOf": rows}
 
@@ -77,59 +73,22 @@ def agent_reply_schema(tasks=False, items=0):
     return {"type": "object", "properties": props, "required": list(props)}
 
 
-def domain_session_schema(domains, items, states=("domains", "skill", "report"), must=(), judge=()):
+def domain_session_schema(domains, items, states=("domains", "skill", "report"), must=()):
     """領域 session 每一輪的回覆（agent_core/domain_session.py，F4）：state 是三種之一——domains（選領域）、skill（用一個技能：只寫名稱，
     參數在下一輪的表單填，domain_form_schema）、report（回報）。欄位都要寫（用不到的寫空的），程式照 state 取用與核對；欄位的順序就是
     生成的順序（先寫理由與狀態，最後一句 reply）。states：這一輪可以寫的 state（用到上限、請它照做到的回報時只有 report）；
-    must：回報時一定要答的項目、judge：要寫判定的項目（_answer）。"""
+    must：回報時一定要答的項目（_answer）。"""
     props = {"thought": _text(REPLY_THOUGHT_CHARS),
              "state": {"type": "string", "enum": list(states)},
              "domains": {"type": "array", "items": {"type": "string", "enum": list(domains)}, "maxItems": max(1, len(domains))},
              "skill": _text(DOMAIN_SKILL_CHARS),
-             "answers": {"type": "array", "items": _answer(max(1, items), must, judge), "maxItems": max(1, items)},
+             "answers": {"type": "array", "items": _answer(max(1, items), must), "maxItems": max(1, items)},
              "reply": _text(DOMAIN_REPLY_CHARS)}
     return {"type": "object", "properties": props, "required": list(props)}
 
 
-def guesses_schema(n, checks, none):
-    """系統推來的事件的猜測（agent_core/pushed.py，列猜測、程式查證）：最多 n 個——guess：猜什麼，expect：如果是真的應該看得到什麼，
-    target：要程式先查的字（事件代碼、對象的名稱、資源快照裡的字），check：那是哪一種（checks 之一）。不寫去哪查。
-    兩種寫法（anyOf）：target 有寫、check 是 checks 之一；或 target 空的、check 是 none（不查）——寫了字又說不查、說要查又沒寫字的，Ollama 的文法擋。"""
-    head = {"guess": _text(DIRECTION_CHARS), "expect": _text(DIRECTION_CHARS)}
-    look = dict(head, target=dict(_text(DOMAIN_ITEM_CHARS), minLength=1), check={"type": "string", "enum": list(checks)})
-    skip = dict(head, target={"type": "string", "maxLength": 0}, check={"type": "string", "enum": [none]})
-    row = {"anyOf": [{"type": "object", "properties": p, "required": list(p)} for p in (look, skip)]}
-    props = {"guesses": {"type": "array", "items": row, "maxItems": n}}
-    return {"type": "object", "properties": props, "required": list(props)}
-
-
-
-def book_check_schema(matches, checks, none):
-    """手冊查到原因時的核對（agent_core/pushed.py；待辦 #76）：match——已知的行跟手冊的說法對得上或對不上（matches）；
-    對不上時 guess、expect、target、check 跟列猜測同一種寫法（它認為的原因、如果是真的應該看得到什麼、要程式先查的字與種類）；對得上時空的（程式不看）。"""
-    props = {"match": {"type": "string", "enum": list(matches)}, "guess": _text(DIRECTION_CHARS), "expect": _text(DIRECTION_CHARS),
-             "target": _text(DOMAIN_ITEM_CHARS), "check": {"type": "string", "enum": list(checks) + [none]}}
-    return {"type": "object", "properties": props, "required": list(props)}
-
-def basis_check_schema(kinds, plain):
-    """判根據紀錄的行（agent_core/pushed.py）：line——靠的是給的哪一行（檔名:行號；都不像是空的），reason——怎麼想的（一兩句），basis——有一行寫著或只是對得上
-    （kinds 的第 0、4 個）。先寫行、再寫怎麼想、最後寫哪一種，照行分開寫（anyOf，Ollama 的文法擋）：紀錄的行（plain）兩種都可以，空的只能是只是對得上。
-    推來之後才記的行不在 plain 裡（選不到）；改動不在這一題（direction_schema）。"""
-    rows = ([(list(plain), [kinds[0], kinds[4]])] if plain else []) + [([""], [kinds[4]])]
-    return {"anyOf": [{"type": "object", "properties": p, "required": list(p)}
-                      for p in ({"line": {"type": "string", "enum": lines}, "reason": _text(DIRECTION_CHARS), "basis": {"type": "string", "enum": allowed}}
-                                for lines, allowed in rows)]}
-
-
-def direction_schema(answers):
-    """判根據的一筆改動（agent_core/pushed.py，小實驗驗過的問法）：reason——怎麼想的，answer——改了之後推來的那一種事會怎樣（answers：比較早或比較常、
-    比較晚或比較少、沒有關係）。先想再答。"""
-    props = {"reason": _text(DIRECTION_CHARS), "answer": {"type": "string", "enum": list(answers)}}
-    return {"type": "object", "properties": props, "required": list(props)}
-
-
 def pick_schema(ids):
-    """系統推來的事件的「選」（agent_core/pushed.py）：pick——還沒查的「查（固定）」的編號、answer（已知夠回答了）或 own（建議都不對，自己找）；reason：為什麼。"""
+    """系統推來的事件的「選」（agent_core/pushed.py）：pick——還沒查的「查（固定）」的編號、answer（已知夠回答了）或 own（建議都不對）；reason：為什麼。"""
     props = {"pick": {"type": "string", "enum": list(ids) + ["answer", "own"]}, "reason": _text(PICK_REASON_CHARS)}
     return {"type": "object", "properties": props, "required": list(props)}
 

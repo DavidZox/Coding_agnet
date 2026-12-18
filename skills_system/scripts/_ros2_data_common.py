@@ -1,18 +1,19 @@
-"""ROS 2 數據分析技能（mcap_recorder／rosout_parser／mcap_slicer／mcap_analyzer／mcap_feature_measure）的共用層。
+"""ROS 2 技能共用的一層：在容器內訂閱、量測 Topic（ROS2_topic_echo）、Log 去重（docker_ctl 的 logs）、
+容器 mount 與主機路徑的對照（image_inspect）、狀態變遷（api_query）。
 
-移植自 diagnostics_package/toolkit 的人工工具（rosout_formatter.py、mcap_slicer.py 的 Log 去重與時間切片、
-mcap_analyzer.py 的欄位維度、mcap_feature_measure.py 的特徵量測），改成非互動、由 agent 呼叫、數字一律由程式算好。
+移植自 diagnostics_package/toolkit 的人工工具（rosout_formatter.py 與 mcap_slicer.py 的 Log 去重、mcap_analyzer.py 的欄位維度、
+mcap_feature_measure.py 的特徵量測），改成非互動、由 agent 呼叫、數字一律由程式算好。
 
 分兩半：
 1. 主機端（harness 執行的入口腳本）：run_in_container() 把入口腳本連同本模組（與附檔）打包，經 stdin 送進目標容器的
    暫存目錄，載入 ROS 2 環境（/opt/ros、Workspace overlay）後以 ROS2_TOOL_WORKER=1 執行、結束後刪掉暫存目錄——主機不需要
-   ROS 2。主機路徑依容器的 bind mount 換成容器內路徑（to_container_path）。
-2. 容器端（入口腳本的 worker_main）：實驗資料的定位（resolve_data）、MCAP 讀取、rosout 解析與去重（Log 智慧過濾）、
-   全域 Topic Metadata 索引（每個 Key 的型別、維度與資料類別，快取成 topic_metadata.json）、時間窗、特徵量測。
+   ROS 2。容器內的路徑依容器的 bind mount 換回主機路徑（to_host_path）。
+2. 容器端（入口腳本的 worker_main）：ROS 型別與 Key 的分類（describe_keys：每個 Key 的型別、維度與資料類別）、
+   Log 解析與去重、特徵量測。
 
-資料類別（量測的方式；analysis_run 的事實由 scan_facts 一次量全部 Topic 的全部 Key，見 agent_core/analysis_job.py）：
-- log（/rosout）：rosout_parser 去重成唯一訊號；text（自由文字）：只量訊息流，不量內容——字串裡的 JSON（抽樣八成以上是
-  JSON 物件或清單，JSON_MIN_SHARE）展開成 Key，跟一般欄位一樣量；
+資料類別（量測的方式）：
+- text（自由文字）：只量訊息流，不量內容——字串裡的 JSON（抽樣八成以上是 JSON 物件或清單，JSON_MIN_SHARE）展開成 Key，
+  跟一般欄位一樣量；
 - numeric（純量）、vector（向量分量）：數值統計（極值與時間、均值、變異數、斜率）、只有幾種值的列每次切換、連續變化的找尖峰；
   array：長度與元素平均；matrix（共變異數）：不量；
 - state（uint8／bool／列舉字串／代碼集合）、kv（DiagnosticStatus 的 key-value）：狀態變遷偵測（Edge Detection）；
@@ -22,7 +23,6 @@ mcap_analyzer.py 的欄位維度、mcap_feature_measure.py 的特徵量測），
 """
 import base64
 import functools
-import glob
 import io
 import json
 import math
@@ -36,13 +36,6 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKER_ENV = "ROS2_TOOL_WORKER"
-ANALYSIS_DATA_MARKER = "[ANALYSIS_DATA]"   # 末行狀態標記：harness 據此同步「目前分析的數據」（比照 [TARGET_CONTAINER]）
-INDEX_NAME = "topic_metadata"             # 全域 Topic Metadata 索引的檔名（.json 給程式、.yaml 給人看），放在 bag 資料夾
-INDEX_VERSION = 5                         # Key 分類規則改了就加一（舊的快取自動重建）；4：加 msg 定義（MCAP 的 schema，含註解與常數）；
-                                          # 5：字串裡的 JSON 物件展開成 Key（std_msgs/String 裝的狀態）
-MSG_DEFINITION_MAX = 2400                 # 每個型別的 msg 定義最多存幾個字（只存最上層，不含巢狀型別的 MSG: 段落）
-LOG_TOPICS = ("/rosout", "/rosout_agg")
-SAMPLES_PER_TOPIC = 120                   # 建索引時每個 Topic 反序列化幾筆來判斷 Key 的類別（平均分散在整段錄製裡）
 STATE_MAX_DISTINCT = 12                   # 字串欄位相異值不超過這個數、而且都很短 → 當列舉（state），否則是自由文字（text）
 STATE_MAX_LEN = 64
 STATE_FEW_DISTINCT = 8                    # 相異值只有這麼少的字串（即使是長句子，例如 winning_reason）也當狀態：變了就是一次狀態變遷
@@ -52,13 +45,8 @@ SET_MAX_LEN = 16                          # 整數／字串序列平均長度不
 MAX_DEPTH = 4
 NAME_FIELDS = ("name", "child_frame_id", "key", "id", "label", "frame_id")
 TIME_TYPES = {"builtin_interfaces/msg/Time", "builtin_interfaces/msg/Duration"}
-LEVEL_NAMES = {10: "DEBUG", 20: "INFO", 30: "WARN", 40: "ERROR", 50: "FATAL"}
 LEVEL_RANK = {"DEBUG": 0, "INFO": 1, "UNKNOWN": 1, "WARN": 2, "ERROR": 3, "FATAL": 4}
-WORKER_CATEGORIES = ("numeric", "vector", "state", "kv", "matrix", "array")
-CATEGORY_LABELS = {"numeric": "數值", "vector": "向量", "state": "狀態", "kv": "鍵值", "matrix": "矩陣", "array": "陣列",
-                   "text": "文字", "time": "時間"}
-CORE_TOPICS = ["/sensor_scan", "/cmd_vel", "/cmd_vel_raw", "/diagnostics", "/diagnostics_agg", "/system/safety_command",
-               "/tf", "/tf_static"]   # toolkit 的「預設核心 Topic 組合」
+SCAN_CATEGORIES = ("numeric", "vector", "state", "kv", "array")   # 矩陣（共變異數）不量：多半是常數或濾波器內部的值
 
 
 def in_worker():
@@ -79,21 +67,6 @@ def container_mounts(container):
     pairs = [(m.get("Source", ""), m.get("Destination", "")) for m in data or []
              if isinstance(m, dict) and m.get("Source") and m.get("Destination")]
     return sorted(pairs, key=lambda p: -len(p[0]))
-
-
-def to_container_path(path, mounts):
-    """主機路徑 → 容器內路徑：在某個 bind mount 底下才換；不在主機上（本來就是容器路徑、實驗名稱、latest）的原樣傳回。"""
-    if not path:
-        return path
-    expanded = os.path.expanduser(path)
-    if not os.path.isabs(expanded) or not os.path.exists(expanded):
-        return path
-    real = os.path.realpath(expanded)
-    for src, dst in mounts:
-        src_r = os.path.realpath(src).rstrip("/")
-        if real == src_r or real.startswith(src_r + "/"):
-            return dst.rstrip("/") + real[len(src_r):]
-    return path
 
 
 def to_host_path(path, mounts):
@@ -140,109 +113,9 @@ def run_in_container(script_file, worker_args, *, container=None, timeout=120, w
     return 0, with_target_marker((stdout or "").strip() or "[PASS] 完成（沒有輸出）。", container)
 
 
-_TEXT_EXT = (".log", ".txt", ".csv", ".md", ".yaml", ".yml", ".json", ".out", ".err")
-_MCAP_SCAN_ENTRIES = 3000      # 主機端找 .mcap 最多看幾個項目；看完還沒找到就不判斷（大資料夾交給容器端），不是行為門檻
-
-
-def _has_mcap(d, depth=3, budget=None):
-    """d 底下 depth 層以內有沒有 .mcap（實驗資料夾的 bag 在第二層、數據根目錄的實驗在第三層）：True／False；
-    看了 _MCAP_SCAN_ENTRIES 個項目還沒有結論就回 None。"""
-    budget = [_MCAP_SCAN_ENTRIES] if budget is None else budget
-    try:
-        entries = list(os.scandir(d))
-    except OSError:
-        return None
-    subdirs = []
-    for e in entries:
-        budget[0] -= 1
-        if budget[0] < 0:
-            return None
-        try:
-            if e.name.endswith(".mcap") and e.is_file():
-                return True
-            if e.is_dir(follow_symlinks=False):
-                subdirs.append(e.path)
-        except OSError:
-            continue
-    if depth > 1:
-        for sd in subdirs:
-            r = _has_mcap(sd, depth - 1, budget)
-            if r is not False:
-                return r
-    return False
-
-
-def not_recording(data, skill):
-    """主機端、找容器之前：給的數據路徑在主機上存在、卻不是錄製數據（不是 .mcap、底下三層內也沒有 .mcap）就回 [ERROR]，
-    下一步指到對的技能（主機上的文字檔用 search_text／view_file，不需要容器）——不然先回的是「沒有指定容器」，agent 照著去開容器、
-    走錯路（2026-10-23 維運評測 cx_incident_timeline：rosout_parser logs/2026-10-10/ 用掉整步的 10 輪）。主機上不存在的路徑
-    （容器內的路徑、數據根目錄底下的實驗名稱）不判斷，交給容器端的 resolve_data。回傳 [ERROR] 文字或 None。"""
-    p = (data or "").strip()
-    if not p or p in ("latest", "最新", "newest"):
-        return None
-    root = (os.environ.get("ANALYSIS_DATA_ROOT") or "").strip()
-    cands = [os.path.join(os.path.expanduser(root), p)] if root and not os.path.isabs(p) else []
-    cands.append(os.path.abspath(os.path.expanduser(p)))
-    hp = next((c for c in cands if os.path.exists(c)), None)
-    if hp is None:
-        return None
-    if os.path.isfile(hp):
-        if hp.endswith(".mcap"):
-            return None
-        files, what = [hp], f"{p} 是一個檔案，不是 .mcap"
-    else:
-        if _has_mcap(hp) is not False:
-            return None
-        try:
-            files = sorted(e.path for e in os.scandir(hp) if e.is_file())
-        except OSError:
-            files = []
-        names = [os.path.basename(f) for f in files]
-        what = f"{p} 是一個資料夾，底下三層內沒有 .mcap" + (
-            f"（裡面有 {len(names)} 個檔案：{'、'.join(names[:6])}{'…' if len(names) > 6 else ''}）" if names else "（裡面沒有檔案）")
-    texts = [f for f in files if f.lower().endswith(_TEXT_EXT)]
-    nxt = []
-    if texts:
-        nxt.append(f"主機上的文字檔用 search_text \"ERROR|WARN\" {p} 找（換成要找的關鍵字、錯誤碼都可以，不需要容器），"
-                   f"view_file <檔案> 看整份" + ("，CSV 用 csv_query" if any(f.lower().endswith(".csv") for f in texts) else ""))
-    nxt.append("要分析錄製數據就給有 .mcap 的實驗資料夾、bag 資料夾或 .mcap 檔（latest＝數據根目錄裡最新的實驗）")
-    return f"[ERROR] {skill} 讀的是 ROS 2 錄製數據（MCAP／rosbag2）；{what}，不是錄製數據。下一步：{'；'.join(nxt)}。"
-
-
-def host_common_args(argv_container, data_path, mounts, data_root=None):
-    """主機端：把「數據」路徑（省略時用 harness 傳入的目前分析數據 ANALYSIS_DATA）與數據根目錄換成容器內路徑。
-    回傳要接在 worker 參數最前面的清單。"""
-    out = []
-    data = data_path or (os.environ.get("ANALYSIS_DATA") or "").strip()
-    if data:
-        out += ["--data", to_container_path(data, mounts)]
-    root = data_root or (os.environ.get("ANALYSIS_DATA_ROOT") or "").strip()
-    if root:
-        out += ["--data-root", to_container_path(root, mounts)]
-    return out
-
-
 # =====================================================================================================================
 # 容器端：時間
 # =====================================================================================================================
-def parse_time(text, base_ns=None):
-    """時間參數 → 奈秒整數。可以是：epoch 秒（1791967507.719913285，保留到奈秒、不經過 float）、奈秒整數（16 位以上）、
-    或「+12.5」＝數據開頭之後 12.5 秒（需要 base_ns）。"""
-    s = str(text).strip()
-    s = re.sub(r"(s|sec|秒)$", "", s, flags=re.I).strip()   # 「+0.75s」「12秒」：模型常照抄畫面上的寫法
-    if s.startswith("+"):
-        if base_ns is None:
-            raise ValueError(f"相對時間 {s} 需要數據的開頭時間")
-        return base_ns + int(round(float(s[1:] or 0) * 1e9))
-    if re.fullmatch(r"\d{16,}", s):
-        return int(s)
-    m = re.fullmatch(r"(\d+)(?:\.(\d*))?", s)
-    if not m:
-        raise ValueError(f"看不懂的時間：{text}（用 epoch 秒，例如 1791967507.72，或 +12.5 表示數據開頭之後 12.5 秒）")
-    if int(m.group(1)) < 1_000_000_000 and base_ns is not None:
-        return base_ns + int(round(float(s) * 1e9))   # 小於 10 億秒（2001 年以前）不可能是 epoch：當成距離數據開頭的秒數
-    frac = (m.group(2) or "")[:9].ljust(9, "0")
-    return int(m.group(1)) * 1_000_000_000 + int(frac)
 
 
 def fmt_t(ns):
@@ -286,172 +159,8 @@ def short(text, n=160):
 
 
 # =====================================================================================================================
-# 容器端：數據定位
+# 容器端：ROS 型別
 # =====================================================================================================================
-def autodetect_data_root():
-    """沒有設定數據根目錄時：在 /workspace（及家目錄）底下 4 層內找名為 experiment_logs 的資料夾（toolkit 的慣例）。"""
-    skip = {"build", "install", "log", "node_modules", "__pycache__", ".git"}
-    for base in ("/workspace", os.path.expanduser("~"), "/data"):
-        if not os.path.isdir(base):
-            continue
-        found = []
-        for dirpath, dirnames, _ in os.walk(base):
-            depth = dirpath[len(base):].count(os.sep)
-            if os.path.basename(dirpath) == "experiment_logs":
-                found.append(dirpath)
-                dirnames[:] = []
-                continue
-            if depth >= 4:
-                dirnames[:] = []
-                continue
-            dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in skip and not d.startswith("sliced_bag_")]
-        if found:
-            return sorted(found)[0]
-    return None
-
-
-def list_experiments(root):
-    """數據根目錄底下的實驗（有 .mcap 的子資料夾），新的在前：[(路徑, mtime)]。"""
-    out = []
-    if not root or not os.path.isdir(root):
-        return out
-    for name in os.listdir(root):
-        p = os.path.join(root, name)
-        if os.path.isdir(p) and (glob.glob(os.path.join(p, "*.mcap")) or glob.glob(os.path.join(p, "*", "*.mcap"))):
-            out.append((p, os.path.getmtime(p)))
-    return sorted(out, key=lambda x: -x[1])
-
-
-def _mcaps_in(d):
-    return sorted(glob.glob(os.path.join(d, "*.mcap")))
-
-
-def resolve_data(path, data_root=None):
-    """實驗資料夾／bag 資料夾／切片資料夾（sliced_bag_*）／黑盒子快照（incident_*）／.mcap 檔／實驗名稱（相對於數據根目錄）／
-    latest → {"input", "exp_dir", "bag_dir", "mcap_files", "rosout_log", "kind", "data_root"}。找不到回 (None, 錯誤說明)。"""
-    root = data_root or autodetect_data_root()
-    p = (path or "").strip()
-    if not p:
-        return None, "沒有指定數據：給實驗資料夾、bag 資料夾、切片資料夾或 .mcap 檔的路徑（或 latest＝最新的實驗）"
-    if p in ("latest", "最新", "newest"):
-        exps = list_experiments(root)
-        if not exps:
-            return None, f"數據根目錄 {root or '（沒有找到）'} 底下沒有任何實驗"
-        p = exps[0][0]
-    elif not os.path.isabs(p):
-        cands = [os.path.join(root, p)] if root else []
-        cands.append(os.path.abspath(p))
-        p = next((c for c in cands if os.path.exists(c)), cands[0])
-    p = os.path.normpath(p)
-    if os.path.isfile(p):
-        if not p.endswith(".mcap"):
-            return None, f"{p} 不是 .mcap 檔"
-        mcaps, bag_dir = [p], os.path.dirname(p)
-    elif os.path.isdir(p):
-        mcaps, bag_dir = _mcaps_in(p), p
-        if not mcaps:
-            subs = [d for d in sorted(glob.glob(os.path.join(p, "*"))) if os.path.isdir(d) and _mcaps_in(d)
-                    and not os.path.basename(d).startswith("sliced_bag_")]
-            pref = [d for d in subs if os.path.basename(d) in ("bag", "mcap")]
-            pick = pref or subs
-            if len(pick) != 1:
-                hint = f"（有 {len(pick)} 個子資料夾有 .mcap：{', '.join(os.path.basename(d) for d in pick[:6])}，請指定其中一個）" if pick else ""
-                return None, f"{p} 底下找不到 .mcap{hint}"
-            bag_dir = pick[0]
-            mcaps = _mcaps_in(bag_dir)
-    else:
-        hint = f"；數據根目錄 {root} 底下的實驗：{', '.join(os.path.basename(e[0]) for e in list_experiments(root)[:8])}" if root else ""
-        return None, f"找不到 {p}（路徑要是容器內看得到的路徑{hint}）"
-    parent = os.path.dirname(bag_dir)
-    if os.path.exists(os.path.join(bag_dir, "rosout.log")):
-        exp_dir = bag_dir
-    elif (os.path.basename(bag_dir) in ("bag", "mcap") or os.path.basename(bag_dir).startswith("sliced_bag_")
-          or os.path.exists(os.path.join(parent, "rosout.log"))):
-        exp_dir = parent
-    else:
-        exp_dir = bag_dir
-    base = os.path.basename(bag_dir)
-    kind = ("slice" if base.startswith("sliced_bag_") else "incident" if os.path.basename(exp_dir).startswith("incident_")
-            else "experiment" if exp_dir != bag_dir else "bag")
-    rosout_log = os.path.join(exp_dir, "rosout.log") if kind != "slice" else os.path.join(bag_dir, "rosout.log")
-    return {"input": p, "exp_dir": exp_dir, "bag_dir": bag_dir, "mcap_files": mcaps, "kind": kind,
-            "rosout_log": rosout_log if os.path.isfile(rosout_log) else None, "data_root": root}, None
-
-
-def data_label(data):
-    """給人看的數據名稱：實驗資料夾名稱（切片再加上切片名）。"""
-    exp = os.path.basename(data["exp_dir"])
-    if data["kind"] == "slice":
-        return f"{exp}/{os.path.basename(data['bag_dir'])}"
-    return exp if data["exp_dir"] != data["bag_dir"] else os.path.basename(data["bag_dir"])
-
-
-# =====================================================================================================================
-# 容器端：MCAP 與 ROS 型別
-# =====================================================================================================================
-def iter_messages(mcap_files, topics=None, start_ns=None, end_ns=None):
-    """依時間順序讀訊息（分割成多個檔案的 bag 一個接一個讀）；end_ns 包含在內。"""
-    from mcap.reader import make_reader
-    for f in mcap_files:
-        with open(f, "rb") as stream:
-            reader = make_reader(stream)
-            yield from reader.iter_messages(topics=topics, start_time=start_ns,
-                                            end_time=None if end_ns is None else end_ns + 1, log_time_order=True)
-
-
-def last_record_before(mcap_files, topic, t_ns):
-    """t_ns 之前（不含）這個 Topic 的最後一則：(schema, channel, message)，沒有就 None。從後往前讀（mcap 的 reverse），
-    讀到一則就停；舊版 mcap 沒有 reverse 時從頭讀到 t_ns。"""
-    from mcap.reader import make_reader
-    for f in reversed(mcap_files):
-        with open(f, "rb") as stream:
-            reader = make_reader(stream)
-            try:
-                for rec in reader.iter_messages(topics=[topic], end_time=t_ns, log_time_order=True, reverse=True):
-                    return rec
-            except TypeError:
-                last = None
-                for rec in reader.iter_messages(topics=[topic], end_time=t_ns, log_time_order=True):
-                    last = rec
-                if last is not None:
-                    return last
-    return None
-
-
-def last_message_before(mcap_files, topic, t_ns):
-    """t_ns 之前（不含）這個 Topic 的最後一則原始訊息，沒有就 None。"""
-    rec = last_record_before(mcap_files, topic, t_ns)
-    return rec[2] if rec else None
-
-
-def bag_overview(mcap_files):
-    """不反序列化：{start_ns, end_ns, message_count, topics: {topic: {type, encoding, count}}}（有 summary 就用 summary）。"""
-    from mcap.reader import make_reader
-    topics, start, end, total, need_scan = {}, None, None, 0, False
-    for f in mcap_files:
-        with open(f, "rb") as stream:
-            summ = make_reader(stream).get_summary()
-        if summ is None or summ.statistics is None:
-            need_scan = True
-            continue
-        st = summ.statistics
-        for ch in summ.channels.values():
-            sc = summ.schemas.get(ch.schema_id)
-            t = topics.setdefault(ch.topic, {"type": sc.name if sc else None, "encoding": ch.message_encoding, "count": 0})
-            t["count"] += st.channel_message_counts.get(ch.id, 0)
-        if st.message_count:
-            start = st.message_start_time if start is None else min(start, st.message_start_time)
-            end = st.message_end_time if end is None else max(end, st.message_end_time)
-        total += st.message_count
-    if need_scan:
-        topics, start, end, total = {}, None, None, 0
-        for schema, ch, m in iter_messages(mcap_files):
-            t = topics.setdefault(ch.topic, {"type": schema.name if schema else None, "encoding": ch.message_encoding, "count": 0})
-            t["count"] += 1
-            start = m.log_time if start is None else min(start, m.log_time)
-            end = m.log_time if end is None else max(end, m.log_time)
-            total += 1
-    return {"start_ns": start, "end_ns": end, "message_count": total, "topics": topics}
 
 
 _CLASS_CACHE = {}
@@ -473,11 +182,6 @@ def msg_class(type_name):
         except Exception as e:   # noqa: BLE001
             _CLASS_CACHE[type_name] = (None, f"{type(e).__name__}: {e}")
     return _CLASS_CACHE[type_name]
-
-
-def deserialize(data, cls):
-    from rclpy.serialization import deserialize_message
-    return deserialize_message(data, cls)
 
 
 _FLOATS = {"float", "double", "float32", "float64", "long double"}
@@ -576,7 +280,7 @@ def _seq_value(seq, rest):
 
 # ---- 字串裡的 JSON（std_msgs/String 常裝 JSON 的狀態：{"status": "OK", "code": ""}）--------------------------------------------
 # 欄位展開成 Key（data.status、data.robots.battery 依 name 展開成對照表），跟 ROS 訊息的欄位一樣量測。ROS2_topic_echo 一直這樣做；
-# 以前數據技能把整個字串當成「文字」，只量訊息流，狀態在 JSON 裡變了也看不到。
+# 不展開的話整個字串只能當成「文字」、只量訊息流，狀態在 JSON 裡變了也看不到。
 class _Absent(KeyError):
     """這一則訊息沒有這個 Key（JSON 字串是空的、不是 JSON、或少了這個欄位）：跳過這一則，不算取值錯誤。"""
 
@@ -927,234 +631,10 @@ def _top_values(vals, n):
 
 
 # =====================================================================================================================
-# 容器端：全域 Topic Metadata 索引（預先建立、快取）
-# =====================================================================================================================
-def _files_signature(files):
-    return [{"path": f, "size": os.path.getsize(f), "mtime": int(os.path.getmtime(f))} for f in files]
-
-
-def _index_paths(data):
-    return (os.path.join(data["bag_dir"], INDEX_NAME + ".json"), os.path.join(data["bag_dir"], INDEX_NAME + ".yaml"))
-
-
-def load_index(data):
-    path, _ = _index_paths(data)
-    try:
-        with open(path, encoding="utf-8") as f:
-            idx = json.load(f)
-    except (OSError, ValueError):
-        return None
-    if idx.get("version") != INDEX_VERSION or idx.get("source_files") != _files_signature(data["mcap_files"]):
-        return None
-    return idx
-
-
-def build_index(data, refresh=False, write=True):
-    """全域 Topic Metadata：時間範圍、每個 Topic 的型別、筆數、頻率、起訖、角色（worker／log／text_only／empty／undecodable）
-    與 Key 目錄。結果快取在 bag 資料夾的 topic_metadata.json（.yaml 給人看）；來源檔案沒變就直接讀快取。"""
-    if not refresh:
-        cached = load_index(data)
-        if cached:
-            cached["cached"] = True
-            return cached
-    ov = bag_overview(data["mcap_files"])
-    counts = {t: v["count"] for t, v in ov["topics"].items()}
-    strides = {t: max(1, c // SAMPLES_PER_TOPIC) for t, c in counts.items()}
-    seen, samples, first, last, decode_err = {}, {}, {}, {}, {}
-    for schema, ch, m in iter_messages(data["mcap_files"]):
-        t = ch.topic
-        first.setdefault(t, m.log_time)
-        last[t] = m.log_time
-        i = seen.get(t, 0)
-        seen[t] = i + 1
-        if t in LOG_TOPICS or i % strides.get(t, 1) or len(samples.get(t, ())) >= SAMPLES_PER_TOPIC or t in decode_err:
-            continue
-        cls, err = msg_class(schema.name) if schema else (None, "沒有 schema")
-        if cls is None:
-            decode_err[t] = err
-            continue
-        try:
-            samples.setdefault(t, []).append(deserialize(m.data, cls))
-        except Exception as e:   # noqa: BLE001
-            decode_err[t] = f"{type(e).__name__}: {e}"
-    topics = []
-    duration = (ov["end_ns"] - ov["start_ns"]) / 1e9 if ov["start_ns"] is not None else 0
-    for t, info in sorted(ov["topics"].items()):
-        n = info["count"]
-        entry = {"topic": t, "type": info["type"], "message_count": n,
-                 "first_sec": sec(first.get(t)), "last_sec": sec(last.get(t))}
-        if n and duration > 0:
-            entry["avg_frequency_hz"] = round(n / duration, 3)   # 同 toolkit：筆數 ÷ 整段時間（只有幾筆的 Topic 才不會算出幾千 Hz）
-        if t in LOG_TOPICS:
-            entry["role"] = "log"
-        elif n == 0:
-            entry["role"] = "empty"
-        elif t in decode_err:
-            entry["role"], entry["error"] = "undecodable", decode_err[t]
-        else:
-            cls, err = msg_class(info["type"])
-            keys = describe_keys(cls, samples.get(t, [])) if cls else []
-            entry["keys"] = keys
-            usable = [k for k in keys if k["category"] in WORKER_CATEGORIES]
-            entry["role"] = "worker" if usable else "text_only"
-        topics.append(entry)
-    idx = {"version": INDEX_VERSION, "created": time.strftime("%Y-%m-%d %H:%M:%S"), "label": data_label(data),
-           "bag_dir": data["bag_dir"], "exp_dir": data["exp_dir"], "kind": data["kind"],
-           "source_files": _files_signature(data["mcap_files"]), "rosout_log": data["rosout_log"],
-           "start_ns": ov["start_ns"], "end_ns": ov["end_ns"], "start_sec": sec(ov["start_ns"]), "end_sec": sec(ov["end_ns"]),
-           "duration_sec": round((ov["end_ns"] - ov["start_ns"]) / 1e9, 3) if ov["start_ns"] is not None else 0,
-           "message_count": ov["message_count"], "topics": topics,
-           "msg_definitions": msg_definitions(data["mcap_files"])}
-    if write:
-        idx["index_file"] = write_index(data, idx)
-    return idx
-
-
-def msg_definitions(mcap_files):
-    """MCAP 的 schema（ros2msg＝.msg 原文，含註解與常數）→ {型別: 最上層的定義}：錄製時就存在 MCAP 裡的源碼脈絡
-    （例如 SystemSafetyStatus 的註解寫「MON 在 active 時每收到一筆 /diagnostics_agg 就發布一筆」）。巢狀型別的「MSG: …」段落不存。"""
-    from mcap.reader import make_reader
-    out = {}
-    for f in mcap_files:
-        try:
-            with open(f, "rb") as stream:
-                summ = make_reader(stream).get_summary()
-        except Exception:   # noqa: BLE001  沒有 summary 的 MCAP：不影響其他索引
-            continue
-        for sc in (summ.schemas.values() if summ else ()):
-            if sc.name in out or sc.encoding != "ros2msg":
-                continue
-            text = sc.data.decode("utf-8", errors="replace")
-            top = re.split(r"^={10,}\s*$", text, maxsplit=1, flags=re.M)[0].strip()
-            out[sc.name] = top[:MSG_DEFINITION_MAX]
-    return out
-
-
-def write_index(data, idx):
-    jpath, ypath = _index_paths(data)
-    try:
-        with open(jpath, "w", encoding="utf-8") as f:
-            json.dump(idx, f, ensure_ascii=False, indent=1)
-        try:
-            import yaml
-            with open(ypath, "w", encoding="utf-8") as f:
-                yaml.safe_dump(idx, f, allow_unicode=True, sort_keys=False, width=140)
-        except Exception:   # noqa: BLE001  沒有 PyYAML：只寫 json
-            pass
-        return jpath
-    except OSError:
-        return None
-
-
-def key_summary(entry, limit=8):
-    """一個 Topic 的 Key 一行摘要：linear(vector[3]) mode(state)…；Orchestrator 與 mcap_analyzer 的總表用。"""
-    parts = []
-    for k in entry.get("keys", []):
-        if k["category"] in ("time",) or k["key"].startswith("header."):
-            continue
-        tag = k["category"]
-        if k["category"] == "vector":
-            tag = k["dim"].replace(" ", "")
-        if k.get("map_by"):
-            tag += f"×{k.get('entries', '?')}"
-        parts.append(f"{k['key']}({tag})")
-    more = f" …共 {len(parts)} 個" if len(parts) > limit else ""
-    return " ".join(parts[:limit]) + more
-
-
-def find_topic(idx, topic):
-    for e in idx["topics"]:
-        if e["topic"] == topic:
-            return e
-    # 容錯：少了開頭的 /、大小寫
-    norm = "/" + topic.strip().lstrip("/")
-    for e in idx["topics"]:
-        if e["topic"].lower() == norm.lower():
-            return e
-    return None
-
-
-def find_key(entry, key):
-    for k in entry.get("keys", []):
-        if k["key"] == key:
-            return k
-    # 向量分量（linear.x）、對照表的子項目：用最長的前綴找描述
-    best = None
-    for k in entry.get("keys", []):
-        if key.startswith(k["key"] + ".") or key.startswith(k["key"] + "["):
-            if best is None or len(k["key"]) > len(best["key"]):
-                best = k
-    if best:
-        d = dict(best)
-        d["key"] = key
-        if best["category"] == "vector":
-            d["category"], d["dim"] = "numeric", "scalar"
-        return d
-    return None
-
-
-# =====================================================================================================================
 # 容器端：rosout（Log 智慧過濾）
 # =====================================================================================================================
 _LINE_RE = re.compile(r"^\[(?P<level>DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\]\s+\[(?P<sec>\d+)(?:\.(?P<frac>\d+))?\]\s+"
                       r"\[(?P<node>[^\]]*)\]:\s?(?P<msg>.*)$")
-
-
-def _yaml_block_event(block):
-    """`ros2 topic echo /rosout` 的原始 YAML 區塊（舊版錄製工具沒有經過 rosout_formatter）→ 事件；同 toolkit 的 process_doc。"""
-    secs, nsec, level, name, msg_lines, in_msg = None, 0, 20, "unknown", [], False
-    for line in block.splitlines():
-        s = line.strip()
-        if s.startswith("sec:") and secs is None:
-            secs = int(s.split(":", 1)[1].strip() or 0)
-        elif s.startswith("nanosec:"):
-            nsec = int(s.split(":", 1)[1].strip() or 0)
-        elif s.startswith("level:"):
-            level = int(s.split(":", 1)[1].strip() or 20)
-        elif s.startswith("name:"):
-            name = s.split(":", 1)[1].strip().strip("'\"")
-            in_msg = False
-        elif s.startswith("msg:"):
-            in_msg = True
-            msg_lines.append(s.split(":", 1)[1].strip().strip("'\""))
-        elif s.startswith(("file:", "function:", "line:", "stamp:")):
-            in_msg = False
-        elif in_msg:
-            msg_lines.append(s)
-    if secs is None:
-        return None
-    return {"t_ns": secs * 1_000_000_000 + nsec, "level": LEVEL_NAMES.get(level, "INFO"), "node": name,
-            "msg": " ".join(msg_lines).strip()}
-
-
-def parse_rosout_file(path):
-    """rosout.log（toolkit 的 rosout_formatter 格式：[LEVEL] [sec.nanosec] [node]: msg；多行訊息接在後面）或原始的 YAML 區塊。
-    回傳 (events, 無法解析的行數)。"""
-    with open(path, encoding="utf-8", errors="replace") as f:
-        text = f.read()
-    events, unparsed = [], 0
-    if re.search(r"^---\s*$", text, re.M) and re.search(r"^\s*level:\s*\d+", text, re.M) and not _LINE_RE.search(text):
-        for block in re.split(r"^---\s*$", text, flags=re.M):
-            e = _yaml_block_event(block) if block.strip() else None
-            if e:
-                events.append(e)
-        return events, 0
-    for line_no, raw in enumerate(text.splitlines(), 1):
-        line = raw.rstrip()
-        if not line.strip():
-            continue
-        m = _LINE_RE.match(line.strip())
-        if m:
-            frac = (m.group("frac") or "")[:9].ljust(9, "0")
-            level = m.group("level").upper()
-            events.append({"t_ns": int(m.group("sec")) * 1_000_000_000 + int(frac),
-                           "level": "WARN" if level == "WARNING" else level,
-                           "node": m.group("node"), "msg": m.group("msg").strip(), "line": line_no})
-        elif events:
-            events[-1]["msg"] = (events[-1]["msg"] + " " + line.strip()).strip()   # 多行訊息的續行
-        else:
-            unparsed += 1
-    return events, unparsed
 
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -1228,58 +708,7 @@ def parse_log_lines(lines, glue_unmatched=False):
     return events
 
 
-def rosout_from_bag(mcap_files):
-    """bag 裡的 /rosout（沒有就用 /rosout_agg）→ 事件；時間用 MCAP log_time（跟其他 Topic 同一個時鐘）。"""
-    cls, err = msg_class("rcl_interfaces/msg/Log")
-    if cls is None:
-        return None, f"載入 rcl_interfaces/msg/Log 失敗：{err}"
-    for topic in LOG_TOPICS:
-        events = []
-        for schema, ch, m in iter_messages(mcap_files, topics=[topic]):
-            try:
-                log = deserialize(m.data, cls)
-            except Exception:   # noqa: BLE001
-                continue
-            lv = log.level
-            lv = lv[0] if isinstance(lv, (bytes, bytearray)) else int(lv)
-            e = {"t_ns": m.log_time, "level": LEVEL_NAMES.get(lv, "INFO"), "node": str(log.name),
-                 "msg": " ".join(str(log.msg).split()), "stamp_ns": log.stamp.sec * 1_000_000_000 + log.stamp.nanosec}
-            if log.file:   # Log 的源碼位置（rcl_interfaces/msg/Log 的 file、function、line）：源碼索引用它對回程式碼
-                e["src"] = (str(log.file), str(log.function), int(log.line))
-            events.append(e)
-        if events:
-            return events, topic
-    return [], None
-
-
-def load_log_events(data, source="auto"):
-    """Log 事件與來源說明。auto：bag 裡有 /rosout 就用它（最完整、時間跟其他 Topic 對齊），否則用 rosout.log。
-    回傳 (events, 來源說明, 錯誤)。"""
-    errors = []
-    if source in ("auto", "bag"):
-        events, topic = rosout_from_bag(data["mcap_files"])
-        if events:
-            return events, f"bag 的 {topic}（時間＝MCAP log_time，與其他 Topic 同一個時鐘）", None
-        if events is None:
-            errors.append(topic)
-        if source == "bag":
-            return [], "", "bag 裡沒有 /rosout 訊息" + (f"（{errors[0]}）" if errors else "")
-    if data.get("rosout_log"):
-        events, unparsed = parse_rosout_file(data["rosout_log"])
-        note = f"{data['rosout_log']}（時間＝Log 的 stamp；與 MCAP log_time 同一台機器的時鐘）"
-        if unparsed:
-            note += f"；{unparsed} 行無法解析"
-        return events, note, None
-    return [], "", "找不到 Log：bag 裡沒有 /rosout，實驗資料夾也沒有 rosout.log（錄製時要加 /rosout）"
-
-
 _NUM_RE = re.compile(r"(?<![A-Za-z_])[-+]?\d+(?:\.\d+)?")
-RECORDER_NODES = re.compile(r"^(rosbag2(_\w+)?|ros2_bag\w*)$")
-
-
-def is_recorder_node(node):
-    """錄製工具自己的 Log（rosbag2_recorder 的 Subscribed to topic…）：跟受測系統無關，預設不列、不交給 Orchestrator。"""
-    return bool(RECORDER_NODES.match(str(node or "").strip("/").split("/")[-1]))
 
 
 def dedup_events(events, merge_numbers=True):
@@ -1304,62 +733,6 @@ def dedup_events(events, merge_numbers=True):
         g["id"] = f"L{i}"
         g["first_ns"], g["last_ns"] = g["times_ns"][0], g["times_ns"][-1]
     return order
-
-
-def signal_json(g, base_ns=None, max_times=50):
-    d = {"id": g["id"], "level": g["level"], "node": g["node"], "count": g["count"], "message": g["message"],
-         "first_sec": sec(g["first_ns"]), "last_sec": sec(g["last_ns"]),
-         "times_sec": [sec(t) for t in g["times_ns"][:max_times]]}
-    if base_ns is not None:
-        d["first_rel"] = round((g["first_ns"] - base_ns) / 1e9, 3)
-    if len(g["variants"]) > 1:
-        d["variants"] = g["variants"]
-    if g.get("sources"):
-        d["sources"] = [{"file": f, "function": fn, "line": ln} for f, fn, ln in g["sources"]]
-    return d
-
-
-def source_text(g):
-    """Log 訊號的源碼位置一行：「＠檔名:行 函式」（只有 bag 的 /rosout 有；rosout.log 沒有）。"""
-    srcs = g.get("sources") or []
-    return "；".join(f"＠{os.path.basename(f)}:{ln} {fn}".rstrip() for f, fn, ln in srcs[:2])
-
-
-# =====================================================================================================================
-# 容器端：時間窗
-# =====================================================================================================================
-def parse_window(text, base_ns=None):
-    """--window S,E[,錨點[,標籤]] → {start_ns, end_ns, anchor_ns, label}；S／E 可以是 epoch 秒或 +相對秒（標籤是 mcap_slicer 切片的名稱）。"""
-    raw = str(text).strip()
-    if "," in raw:
-        parts = [p.strip() for p in raw.split(",")]
-    else:   # 「+0.00s～+30.54s」「0.00s_30.54s」「10 to 20」「3.37s-31.79s」：模型常照抄畫面上的寫法（負號不算分隔）
-        parts = [p.strip() for p in re.split(r"\s*(?:～|~|_|\bto\b|至|到)\s*|(?<=[\ds])\s*-\s*(?=[+\d])", raw) if p.strip()]
-    if len(parts) < 2:
-        raise ValueError(f"時間窗要寫成「開始,結束」（epoch 秒或 +相對秒，例如 +10,+20），收到：{text}")
-    start, end = parse_time(parts[0], base_ns), parse_time(parts[1], base_ns)
-    if end < start:
-        start, end = end, start
-    anchor = parse_time(parts[2], base_ns) if len(parts) > 2 and parts[2] else None
-    label = parts[3] if len(parts) > 3 else ""
-    return {"start_ns": start, "end_ns": end, "anchor_ns": anchor, "label": label}
-
-
-def window_text(w, base_ns=None):
-    rel = f"（數據開頭 {fmt_rel(w['start_ns'], base_ns)} ～ {fmt_rel(w['end_ns'], base_ns)}）" if base_ns is not None else ""
-    anc = (f"；錨點 {fmt_t(w['anchor_ns'])}" + (f"[{fmt_rel(w['anchor_ns'], base_ns)}]" if base_ns is not None else "")) if w.get("anchor_ns") else ""
-    return f"{fmt_t(w['start_ns'])} ～ {fmt_t(w['end_ns'])}（{(w['end_ns'] - w['start_ns']) / 1e9:.1f} 秒）{rel}{anc}"
-
-
-def clamp_window(w, start_ns, end_ns):
-    """時間窗限制在數據範圍內（錨點不動）；完全不重疊時回 None。"""
-    if start_ns is None or w["end_ns"] < start_ns or w["start_ns"] > end_ns:
-        return None
-    out = dict(w)
-    out["start_ns"], out["end_ns"] = max(w["start_ns"], start_ns), min(w["end_ns"], end_ns)
-    if (out["start_ns"], out["end_ns"]) != (w["start_ns"], w["end_ns"]):
-        out["clamped"] = True
-    return out
 
 
 # =====================================================================================================================
@@ -1403,25 +776,6 @@ def _fast_array(desc):
     return desc.get("category") == "array" and not desc.get("map_by") and not desc.get("json")
 
 
-def collect_series(mcap_files, topic, type_name, keys, window, descs=None):
-    """時間窗內這個 Topic 的訊息時間與每個 Key 攤平後的值：(times_ns, {key: {項目: [(t, v)]}}, {key: 錯誤})。
-    descs（Key 的描述）有給時，陣列 Key 走 array_point（只取長度與平均）。"""
-    cls, err = msg_class(type_name)
-    if cls is None:
-        raise RuntimeError(f"載入訊息型別 {type_name} 失敗：{err}（自訂訊息要先載入 Workspace，見 ROS2_workspace_env）")
-    descs = descs or {}
-    times, series, errors = [], {k: {} for k in keys}, {}
-    for schema, ch, m in iter_messages(mcap_files, topics=[topic], start_ns=window["start_ns"], end_ns=window["end_ns"]):
-        times.append(m.log_time)
-        try:
-            msg = deserialize(m.data, cls)
-        except Exception as e:   # noqa: BLE001
-            errors.setdefault("_deserialize", f"{type(e).__name__}: {e}")
-            continue
-        _collect(msg, m.log_time, keys, descs, series, errors)
-    return times, series, errors
-
-
 def _collect(msg, t, keys, descs, series, errors):
     for k in keys:
         try:
@@ -1434,27 +788,6 @@ def _collect(msg, t, keys, descs, series, errors):
             continue
         for entry, v in flat.items():
             series[k].setdefault(entry, []).append((t, v))
-
-
-def carry_in_values(mcap_files, topic, type_name, keys, t_ns):
-    """時間窗開始前這個 Topic 最後一則訊息、每個 Key 攤平後的值：{key: {項目: (t, 值)}}（沒有就空的）。
-    只在狀態改變時才發布的 Topic（例如 TRANSIENT_LOCAL 的狀態），時間窗開始時的狀態是之前的最後一則；不沿用的話，
-    窗內第一則被當成起始狀態、少算一次跳轉（實測 /system/safety_gate_status：[NO_CMD_VEL_RAW] → [] 沒有算到）。"""
-    m = last_message_before(mcap_files, topic, t_ns)
-    cls, _ = msg_class(type_name)
-    if m is None or cls is None:
-        return {}
-    try:
-        msg = deserialize(m.data, cls)
-    except Exception:   # noqa: BLE001
-        return {}
-    out = {}
-    for k in keys:
-        try:
-            out[k] = {entry: (m.log_time, v) for entry, v in flatten(extract(msg, k)).items()}
-        except Exception:   # noqa: BLE001
-            continue
-    return out
 
 
 # ---- 發布方式與訊息流 -------------------------------------------------------------------------------------------------
@@ -1646,13 +979,8 @@ def state_text(v):
     return _state_str(_state_key(v))
 
 
-def state_features(points, window_end_ns, initial=None, window_start_ns=None):
-    """狀態的跳轉與占比（跳轉全部列出；輸出前用 trim_changes 只留頭尾）。initial＝時間窗開始前最後一則的 (t, 值)：
-    當成時間窗開頭的狀態（跳轉、占比從時間窗開頭算），窗內第一則跟它不同就算一次跳轉。"""
-    carried = None
-    if initial is not None and window_start_ns is not None and initial[0] < points[0][0]:
-        carried = initial[0]
-        points = [(window_start_ns, initial[1])] + list(points)
+def state_features(points, window_end_ns):
+    """狀態的跳轉與占比（跳轉全部列出；輸出前用 trim_changes 只留頭尾）。"""
     ts = [t for t, _ in points]
     vals = [_state_key(v) for _, v in points]
     transitions, dwell = [], {}
@@ -1670,13 +998,9 @@ def state_features(points, window_end_ns, initial=None, window_start_ns=None):
     dwell[cur] = dwell.get(cur, 0) + (end - seg_start)
     total = sum(dwell.values()) or 1
     share = sorted(((_state_str(k), round(v / total, 3)) for k, v in dwell.items()), key=lambda x: -x[1])
-    out = {"kind": "state", "samples": len(vals) - (carried is not None), "first": _state_str(vals[0]),
-           "last": _state_str(vals[-1]), "distinct": len(dwell), "transition_count": len(transitions),
-           "transitions": transitions, "time_share": share[:6], "first_t_ns": ts[0]}
-    if carried is not None:
-        out["carried_from_ns"] = carried
-        out["carried_age_sec"] = round((window_start_ns - carried) / 1e9, 3)
-    return out
+    return {"kind": "state", "samples": len(vals), "first": _state_str(vals[0]),
+            "last": _state_str(vals[-1]), "distinct": len(dwell), "transition_count": len(transitions),
+            "transitions": transitions, "time_share": share[:6], "first_t_ns": ts[0]}
 
 
 def _state_str(v):
@@ -1733,9 +1057,8 @@ def entry_name(key, label, desc):
     return f"{key}.{label}"
 
 
-def measure_key(entries, desc, window, key="", carry=None):
+def measure_key(entries, desc, window, key=""):
     """一個 Key 在一個時間窗的特徵：每個項目各自量（向量分量、對照表的每個名稱）。flags 是量到的變化的文字。
-    carry＝carry_in_values 這個 Key 的部分（{項目: (t, 值)}）：狀態項目沿用成時間窗開頭的狀態。
     特徵裡的跳轉、切換是完整的（發布方式要用全部的時間）；輸出前用 trim_changes。"""
     hint = desc.get("category") if desc else None
     out, flags = {}, []
@@ -1754,7 +1077,7 @@ def measure_key(entries, desc, window, key="", carry=None):
         elif kind == "array":
             f = array_features(points)
         else:
-            f = state_features(points, window["end_ns"], initial=(carry or {}).get(label), window_start_ns=window["start_ns"])
+            f = state_features(points, window["end_ns"])
             if f["transition_count"]:
                 flags.append(f"{name} 狀態跳轉 {f['transition_count']} 次")
         out[label] = f
@@ -1782,17 +1105,6 @@ def trim_changes(f):
     if f.get("kind") == "numeric" and len(f.get("steps") or ()) > sum(KEEP_CHANGES):
         return dict(f, steps=_keep(f["steps"]))
     return f
-
-
-def data_type_of(desc):
-    """frontmatter 的 data_type：scalar／vector_3d／state／key_value／matrix／array。"""
-    if not desc:
-        return "unknown"
-    c = desc.get("category")
-    if c == "vector":
-        m = re.search(r"\[(\d+)\]", desc.get("dim", ""))
-        return f"vector_{m.group(1)}d" if m else "vector"
-    return {"numeric": "scalar", "state": "state", "kv": "key_value", "matrix": "matrix", "array": "array"}.get(c, c or "unknown")
 
 
 def changed(f):
@@ -1978,13 +1290,10 @@ def feature_lines(label, f, base_ns, indent="     ", more="見 --json"):
                          f"std {fmt_num(em['std'])}" + (f"，尖峰 {em['spike_count']} 個" if em["spike_count"] else ""))
         return lines
     share = "、".join(f"{v} {round(p * 100)}%" for v, p in f["time_share"][:4])
-    # 沿用的那一則比時間窗開頭早 1 秒以上才註明（固定頻率的 Topic 沿用的是前一則，不用講）
-    carried = (f"；時間窗開始時的狀態沿用 {fmt_t(f['carried_from_ns'])}[{fmt_rel(f['carried_from_ns'], base_ns)}] 的最後一則"
-               if f.get("carried_age_sec", 0) > 1.0 else "")
     if not f["transition_count"]:
-        return [f"{indent}{label}：狀態不變 = {short(f['first'], 80)}（{f['samples']} 筆{carried}）"]
+        return [f"{indent}{label}：狀態不變 = {short(f['first'], 80)}（{f['samples']} 筆）"]
     lines = [f"{indent}{label}：狀態跳轉 {f['transition_count']} 次（首 {short(f['first'], 60)} → 末 {short(f['last'], 60)}；"
-             f"占比 {share}{carried}）"]
+             f"占比 {share}）"]
     for tr in f["transitions"][:6]:
         extra = ""
         if "added" in tr:
@@ -1997,220 +1306,15 @@ def feature_lines(label, f, base_ns, indent="     ", more="見 --json"):
 
 
 # =====================================================================================================================
-# 容器端：全部 Topic 的事實（一次讀完整份數據，程式量測，快取成 topic_facts.json）
+# 主機端：輸出的收尾
 # =====================================================================================================================
-SCAN_NAME = "topic_facts"
-SCAN_VERSION = 5                # 量測或輸出的規則改了就加一（舊的快取自動重建）；2：尖峰要回到原來的水準；3：尖峰要夠陡；
-                                # 4：每個項目第一次出現的時間 first_t（核對「回到初始」用：中途才出現的項目沒有錄製開始時的值）；
-                                # 5：字串裡的 JSON 欄位也量（索引 5）
-SCAN_CATEGORIES = ("numeric", "vector", "state", "kv", "array")   # 矩陣（共變異數）不量：多半是常數或濾波器內部的值
-LISTED_SPIKES = 10
-
-
-def _scan_path(data):
-    return os.path.join(data["bag_dir"], SCAN_NAME + ".json")
-
-
-def load_scan(data):
-    try:
-        with open(_scan_path(data), encoding="utf-8") as f:
-            s = json.load(f)
-    except (OSError, ValueError):
-        return None
-    if (s.get("version"), s.get("index_version")) != (SCAN_VERSION, INDEX_VERSION) or \
-            s.get("source_files") != _files_signature(data["mcap_files"]):
-        return None
-    return s
-
-
-def _num_out(v):
-    return float(f"{v:.6g}") if isinstance(v, float) and math.isfinite(v) else v
-
-
-def fact_item(name, f):
-    """一個項目的特徵 → 事實（時間是 epoch 秒；跳轉、切換只留頭尾，count 是總數）。"""
-    kind = f["kind"]
-    it = {"name": name, "kind": kind}
-    if f.get("first_t_ns") is not None:
-        it["first_t"] = sec(f["first_t_ns"])
-    f = trim_changes(f)
-    if kind == "state":
-        it.update(first=f["first"], last=f["last"], count=f["transition_count"], share=f["time_share"],
-                  changes=[{"t": sec(x["t_ns"]), "from": x["from"], "to": x["to"]} for x in f["transitions"]])
-    elif kind == "numeric":
-        it.update({k: _num_out(f[k]) for k in ("first", "last", "min", "max", "mean", "std")})
-        it.update(min_t=sec(f["min_t_ns"]), max_t=sec(f["max_t_ns"]), constant=f["constant"], samples=f["samples"])
-        if f.get("steps"):
-            it.update(levels=f["levels"], count=f["step_count"],
-                      changes=[{"t": sec(s["t_ns"]), "from": _num_out(s["from"]), "to": _num_out(s["to"])} for s in f["steps"]])
-        if f["spike_count"]:
-            it.update(spike_count=f["spike_count"],
-                      spikes=[{"t": sec(s["t_ns"]), "value": _num_out(s["value"]), "baseline": _num_out(s["baseline"])}
-                              for s in f["spikes"][:LISTED_SPIKES]])
-    elif kind == "array":
-        it.update({k: f[k] for k in ("length_min", "length_max") if k in f})
-        em = f.get("element_mean")
-        if em:
-            it["element_mean"] = {k: _num_out(em[k]) for k in ("first", "last", "min", "max", "mean")}
-            it["element_mean"].update(min_t=sec(em["min_t_ns"]), max_t=sec(em["max_t_ns"]), constant=em["constant"])
-    return it
-
-
-def scan_facts(data, idx, refresh=False, write=True):
-    """全部可以解碼的 Topic 的事實：一次讀完整份數據，每個 Topic 量它全部的 Key（數值、向量、狀態、鍵值、陣列；header 與
-    矩陣除外）與訊息流（rate_features，發布方式由內容與時間判斷）。事實不靠模型挑：哪個 Topic、哪個 Key 都量，報告每次一樣。
-    只有文字欄位的 Topic 量訊息流。依名稱展開的項目（DiagnosticArray 的 status…）只留有變化的，沒變的記數量與值。
-    結果快取在 bag 資料夾的 topic_facts.json（來源檔案、版本沒變就直接讀）。"""
-    if not refresh:
-        cached = load_scan(data)
-        if cached:
-            cached["cached"] = True
-            return cached
-    t_start = time.time()
-    window = {"start_ns": idx["start_ns"], "end_ns": idx["end_ns"]}
-    plans = {}
-    for e in idx["topics"]:
-        if e["role"] not in ("worker", "text_only"):
-            continue
-        cls, _ = msg_class(e["type"])
-        keys = [k for k in e.get("keys", []) if e["role"] == "worker" and k["category"] in SCAN_CATEGORIES
-                and not k["key"].startswith("header.")]
-        plans[e["topic"]] = (cls, keys, {k["key"]: k for k in keys})
-    times = {t: [] for t in plans}
-    series = {t: {k["key"]: {} for k in keys} for t, (_, keys, _) in plans.items()}
-    errors = {t: {} for t in plans}
-    for schema, ch, m in iter_messages(data["mcap_files"]):
-        plan = plans.get(ch.topic)
-        if plan is None:
-            continue
-        times[ch.topic].append(m.log_time)
-        cls, keys, descs = plan
-        if not keys or cls is None:
-            continue
-        try:
-            msg = deserialize(m.data, cls)
-        except Exception as e:   # noqa: BLE001
-            errors[ch.topic].setdefault("_deserialize", f"{type(e).__name__}: {e}")
-            continue
-        _collect(msg, m.log_time, [k["key"] for k in keys], descs, series[ch.topic], errors[ch.topic])
-    topics = {}
-    for t, (cls, keys, descs) in plans.items():
-        items, quiet, feats_all = [], {}, []
-        for k in keys:
-            feats, _ = measure_key(series[t][k["key"]], k, window, k["key"])
-            feats_all += list(feats.values())
-            is_map = bool(k.get("map_by")) or k["category"] == "kv"
-            still = []
-            for label, f in feats.items():
-                if is_map and not changed(f):
-                    still.append(f)
-                    continue
-                items.append(fact_item(entry_name(k["key"], label, k), f))
-            if still:
-                vals = {}
-                for f in still:
-                    v = short(fmt_num(f["first"]) if f["kind"] == "numeric" and isinstance(f.get("first"), float)
-                              else (f.get("first") if f["kind"] in ("state", "numeric") else f["kind"]), 24)
-                    vals[v] = vals.get(v, 0) + 1
-                quiet[k["key"]] = {"count": len(still), "values": "、".join(f"{v}×{c}" for v, c in
-                                                                         sorted(vals.items(), key=lambda x: -x[1])[:5])}
-        rate = rate_features(times[t], window, data_start_ns=idx["start_ns"], change_times=change_times(feats_all))
-        entry = {"rate": rate, "items": items}
-        if quiet:
-            entry["quiet"] = quiet
-        errs = {k: v for k, v in errors[t].items()}
-        if errs:
-            entry["errors"] = errs
-        topics[t] = entry
-    out = {"version": SCAN_VERSION, "index_version": INDEX_VERSION, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
-           "label": idx.get("label"), "source_files": _files_signature(data["mcap_files"]), "start_ns": idx["start_ns"],
-           "end_ns": idx["end_ns"], "seconds": round(time.time() - t_start, 2), "topics": topics}
-    out = jsonable(out)
-    if write:
-        try:
-            with open(_scan_path(data), "w", encoding="utf-8") as f:
-                json.dump(out, f, ensure_ascii=False)
-            out["scan_file"] = _scan_path(data)
-        except OSError:
-            pass
-    return out
-
-
-def jsonable(obj):
-    """量測結果 → 可以 json.dumps：奈秒時間另外附秒。"""
-    if isinstance(obj, dict):
-        out = {}
-        for k, v in obj.items():
-            if k.endswith("t_ns") and isinstance(v, int):   # t_ns → t_sec、min_t_ns → min_t_sec
-                out[k[:-4] + "t_sec"] = sec(v)
-            out[k] = jsonable(v)
-        return out
-    if isinstance(obj, (list, tuple)):
-        return [jsonable(x) for x in obj]
-    if isinstance(obj, float) and (math.isnan(obj) or math.isinf(obj)):
-        return str(obj)
-    return obj
-
-
-def data_path(data):
-    """狀態標記與 harness 記錄用的數據路徑：實驗／快照記資料夾，bag 與切片記 bag 資料夾。"""
-    return data["exp_dir"] if data["kind"] in ("experiment", "incident") else data["bag_dir"]
-
-
-def marker_line(data):
-    """輸出末行的狀態標記（容器端一律印；主機端 finalize_output 跟目前的分析數據相同時拿掉）。"""
-    return f"\n{ANALYSIS_DATA_MARKER} {data_path(data)}"
-
-
-# =====================================================================================================================
-# 兩端共用：參數解析
-# =====================================================================================================================
-class CliParser:
-    """argparse 的包裝：參數錯誤時印 [ERROR]＋用法（中文、跟其他技能的回報一致），而不是 argparse 的英文訊息與 exit 2。"""
-
-    def __init__(self, usage, description=""):
-        import argparse
-
-        class _P(argparse.ArgumentParser):
-            def error(self, message):
-                print(f"[ERROR] 參數錯誤：{message}\n用法：{usage}")
-                raise SystemExit(2)
-
-        self.p = _P(prog="", usage=usage, description=description, add_help=False)
-        self.usage = usage
-
-    def add(self, *a, **k):
-        self.p.add_argument(*a, **k)
-        return self
-
-    def parse(self, argv, lenient=False):
-        """lenient（主機端用）：不認識的參數不擋，記在 self.ignored、由 ignored_note() 附在輸出後面——實測小模型常自己加
-        不存在的選項（--measure max），這些都是唯讀工具，照認得的參數做完比回錯誤、再讓模型重送一次省一輪。"""
-        if not lenient:
-            return self.p.parse_args(argv)
-        args, extra = self.p.parse_known_args(argv)
-        self.ignored = extra
-        return args
-
-    def ignored_note(self):
-        extra = getattr(self, "ignored", None)
-        return f"\n（已忽略不認識的參數：{' '.join(extra)}；用法：{self.usage}）" if extra else ""
 
 
 def finalize_output(text, note=""):
-    """主機端：容器輸出末行的 [ANALYSIS_DATA] 跟 harness 傳入的目前分析數據相同就拿掉（不同才讓 harness 同步）；note（略過的參數…）
-    放在最後的狀態標記之前——harness 只認輸出最後連續的標記行。"""
-    current = (os.environ.get("ANALYSIS_DATA") or "").strip()
-    lines = text.rstrip().splitlines()
-    out = []
-    for ln in lines:
-        if ln.startswith(ANALYSIS_DATA_MARKER):
-            path = ln[len(ANALYSIS_DATA_MARKER):].strip()
-            if not path or path == current:
-                continue
-        out.append(ln)
+    """主機端：note（略過的參數…）放在最後的狀態標記之前——harness 只認輸出最後連續的標記行。"""
+    out = text.rstrip().splitlines()
     k = len(out)
-    while k > 0 and out[k - 1].startswith(("[ANALYSIS_DATA]", "[TARGET_CONTAINER]")):
+    while k > 0 and out[k - 1].startswith("[TARGET_CONTAINER]"):
         k -= 1
     body, markers = out[:k], out[k:]
     if note.strip():

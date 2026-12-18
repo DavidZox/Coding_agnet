@@ -29,12 +29,12 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
       tool_use_index：檢索清單（每一行的事實：之前的 session
         index_earlier、即時狀態 index_live、動作的紀錄 index_action）、
         對話片段、最新一筆、最近執行過的動作 actions_index
-      state_tail：動態區（工作目錄、容器、Workspace、數據、Objective）
+      state_tail：動態區（工作目錄、容器、Workspace、Objective）
       tool_results：工具結果的框架句、捨棄通知、只給成功／失敗
         （領域 session 的 reduced_sub 只寫 result_grep、result_view）
       skill_docs：載入規格之後「下一輪要做什麼」
       reminders：程式核對後的提醒（重複、沒動作卻說做了、
-        依報告回答寫成因果、空白回覆、寫到長度上限被截斷）
+        空白回覆、寫到長度上限被截斷）
       domain：交辦的結果（報告 report、這一回合要回答的項目
         answer_hint、停在確認關卡 ask_waiting、回答之後做完
         answered、取消 cancelled、這個模型做不穩的問題先問
@@ -48,8 +48,8 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
         why_archive_id；領域 session 回報的核對也用 why_*）
       followup：提煉結果最後的下一步建議（領域 session 的 sub_*：
         回原文看用 result_grep／result_view，沒有問使用者）
-      direct_commands、attachments：/analyze、附圖、
-        手動載入技能時放進對話的訊息；數據報告的回答規則
+      attachments：附圖、
+        手動載入技能時放進對話的訊息
     ]
   }
   package "獨立 session" {
@@ -161,12 +161,11 @@ package "用到它們的 session" {
 package "留在程式裡的（不是給模型的指示）" {
   rectangle C_LIST #ECECEC [
     * 程式的輸出：技能與工具的 [PASS]／[ERROR]／[DENIED]（附下一步）、
-      數據分析的報告、領域 session 的報告（每一項的回答、出處那一行的原文、
+      領域 session 的報告（每一項的回答、出處那一行的原文、
       做了哪些步驟）、提煉結果的排版、檢查的證據、
       依報告回答的排版（每一項附出處那一行的原文）
     * 程式認的標記：[tool result]、【系統回傳】、[vision result]、
-      [skill loaded]、（完整原文存檔 #N…）、交辦的結果的開頭（DOMAIN_RESULT_HEAD）、
-      （依這份報告回答使用者——
+      [skill loaded]、（完整原文存檔 #N…）、交辦的結果的開頭（DOMAIN_RESULT_HEAD）——
       範本裡用 {prefix}、{marker} 由程式填
     * 給使用者看的字（提示、確認關卡的說明）、比對用的詞表
   ]

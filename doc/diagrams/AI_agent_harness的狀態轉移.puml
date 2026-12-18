@@ -17,8 +17,6 @@ rectangle State1 #D1E5F0 [
   * 附圖（Web）：只有新任務會取出影像清單，先做視覺提取（1b）；
     只附圖沒打字時，使用者訊息用預設的描述提示詞
   * /skill：規格以 [skill loaded] 附在訊息後
-  * /analyze：使用者直接指定數據分析（不經過模型選擇），
-    harness 放進一則「AI 的動作」→ 確認關卡照常（3b）→ 執行（4）
 ]
 
 rectangle StateVision #DDEEF6 [
@@ -43,7 +41,7 @@ rectangle State2 #F5F5F5 [
   → **工具使用檢索清單（最近 30 筆，含〔附圖分析〕；每一行附程式算的事實）**
   → 最近執行過的動作（當時做了什麼，不是現在的狀態）
   動態區（接在最後一則訊息後、不寫進歷史）：
-  Current Agent State（含目前的數據）→ Objective → 清單最新一筆
+  Current Agent State → Objective → 清單最新一筆
   ----
   超過硬水位（NUM_CTX×75%）→ 先同步壓縮，
   然後才呼叫模型
@@ -87,8 +85,6 @@ rectangle State4 #FFF2CC [
     （領域的工具在領域 session 裡用，5f）
   * 技能名稱 → 回規格文件，不執行、不存檔
   * result_recall_cmd.py → 在本程序內 recall（5）
-  * 偽技能（在本程序內做；報告記軌跡、存 #編號）（5）：
-    analysis_run → 數據分析：全部由程式做，回事實報告
   * 腳本路徑 → 執行（5）；找不到 → [ERROR] 指引先載規格；
     被擋的技能沒有 approved → [DENIED]
 ]
@@ -101,7 +97,6 @@ rectangle State5 #D5E8D4 [
     vision.analyze()，結果照一般工具回傳處理
   * result_recall：讀出存檔原文 → 獨立 session 依
     使用者的問題提煉（見「工具回傳管線」圖）
-  * 偽技能：數據分析見「數據分析的流程」圖
 ]
 
 rectangle State5d #E2F0D9 [
@@ -123,7 +118,6 @@ rectangle State5d #E2F0D9 [
   * 領域 session 停在確認關卡 → 5e（程式轉問、接回同一步）
   * 結果：報告存成 #編號（domain_task），交回、不提煉——
     每一項的回答與出處那一行的原文、做了哪些步驟
-    （領域 session 裡跑的數據分析報告原樣附上）
     ＋這一回合要回答的項目，照報告填 answers；
     沒答到的可以只帶那幾項再交辦（主 session 決定）
 ]
@@ -131,7 +125,6 @@ rectangle State5d #E2F0D9 [
 rectangle StateCheck #F8CECC [
   **3c. 回答前的核對（action null 時；每一種交回一次）**
   * 沒執行工具卻說做完了 → [harness] 提醒
-  * 依數據分析的報告回答 → 先後寫成因果、寫錯事實
   * **依交辦的報告回答（answers）**：每一項都有；答到的出處
     在這一回合的報告（或自己執行過的工具結果）裡；回答的
     數字與名稱在出處那幾段裡（對不上附相近的寫法；內文寫的
@@ -213,7 +206,7 @@ rectangle State6b #FFD580 [
 rectangle State6c #FFCC80 [
   **6c. 決定進主對話的內容（只在「加入」時算）**
   * (A) 規格文件、≤500 tokens、本身已是提煉結果、
-    或程式整理好的報告（數據分析、交辦的報告）→ 原文
+    或程式整理好的報告（交辦的報告）→ 原文
   * (B) >500 tokens → 工具摘要 session：重點 + 下一步建議，
     並把一句話描述寫進工具使用檢索清單；提煉沒成功照實說、
     附下一步；重點不比原文短改給原文
@@ -267,7 +260,6 @@ StateCheck -[#CC0000,bold]down-> State7 : 過了／修過一次
 State6b -[#CC0000]left-> State7 : manual 的 n／stop
 State7 -[#6A5ACD,dashed]down-> State8 : 使用者再說一句
 State8 -[#6A5ACD,dashed]up-> State1
-State1 -[#999999,dashed]right-> StateGuard : /analyze\n（直接指定）
 
 note right of State4
   **狀態轉移的單一來源：**

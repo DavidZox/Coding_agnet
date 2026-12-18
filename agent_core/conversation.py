@@ -25,7 +25,6 @@ class ConversationMixin:
         if self.domain_pending:     # /clear 時領域 session 還在等使用者確認：取消（紀錄寫明使用者取消），不再接著做
             self.cancel_domain(follow=False)
         self.begin_turn()
-        self._analysis_ctx = None   # /clear：之後的回答不再對照上一份數據分析的報告（turn_guard.analysis_reply_check）
         self.current_task = None  # /clear：避免舊任務敘述殘留誤導下一次的摘要 session
         self.task_history = []
         self.add_trajectory_boundary("clear")  # 軌跡本身保留（/trajectory 仍看得到），只記一個起點

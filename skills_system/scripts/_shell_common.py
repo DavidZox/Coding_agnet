@@ -32,7 +32,7 @@ MAX_LINE_BYTES = 1 << 20      # 逐行處理時單行最多保留 1MB（一行 5
 
 
 # harness 認得的狀態標記（agent_core/dispatch.py 的 STATE_MARKERS）：只認輸出最後連續的標記行
-STATE_MARKERS = ("[CWD_CHANGED]", "[CONTAINER_CWD]", "[ANALYSIS_DATA]", "[TARGET_CONTAINER]", "[ROS2_WORKSPACE]")
+STATE_MARKERS = ("[CWD_CHANGED]", "[CONTAINER_CWD]", "[TARGET_CONTAINER]", "[ROS2_WORKSPACE]")
 
 
 def protect_tail(text):

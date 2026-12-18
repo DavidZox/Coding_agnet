@@ -1,8 +1,8 @@
 """回覆協議與訊息包裝：解析主模型的 JSON 回覆、把工具結果包成主對話訊息、判斷回傳是不是規格文件或已提煉的結果。"""
 import json
 import os
-from .config import (ANALYSIS_REPORT_HEAD, DOMAIN_RESULT_HEAD, GUESS_VERDICTS, REPLY_ARGS_CHARS, REPLY_COMMAND_CHARS, REPLY_THOUGHT_CHARS,
-                     SKILL_DOC_PREFIX, TOOL_RESULT_FRAME, TOOL_SUMMARY_TAG)
+from .config import (DOMAIN_RESULT_HEAD, REPLY_ARGS_CHARS, REPLY_COMMAND_CHARS, REPLY_THOUGHT_CHARS, SKILL_DOC_PREFIX, TOOL_RESULT_FRAME,
+                     TOOL_SUMMARY_TAG)
 from . import prompt_files
 
 _FRAME = "harness/tool_results.md"   # 工具結果的框架句（【系統回傳】是程式認的標記，留在程式）
@@ -29,8 +29,8 @@ def quote_cli_arg(arg):
 
 
 def parse_answers(value):
-    """依報告回答的 answers（主對話與領域 session 的回報）→ [{"item": int, "status": "answered"／"not_found", "text": str, "refs": [str]}]
-    （查證猜測的那一項另外有 verdict：GUESS_VERDICTS 之一，schemas._answer 的 judge）；格式不對的那一筆不要。"""
+    """依報告回答的 answers（主對話與領域 session 的回報）→ [{"item": int, "status": "answered"／"not_found", "text": str, "refs": [str]}]；
+    格式不對的那一筆不要。"""
     out = []
     for a in value if isinstance(value, list) else []:
         if not isinstance(a, dict):
@@ -43,8 +43,7 @@ def parse_answers(value):
         refs = [" ".join(str(x).split()) for x in (refs if isinstance(refs, list) else [refs]) if x is not None and str(x).strip()]
         status = str(a.get("status") or "").strip()
         status = status if status in ("answered", "not_found") else "answered"
-        out.append({"item": item, "status": status, "text": str(a.get("text") or "").strip(), "refs": refs}
-                   | ({"verdict": a["verdict"]} if a.get("verdict") in GUESS_VERDICTS else {}))
+        out.append({"item": item, "status": status, "text": str(a.get("text") or "").strip(), "refs": refs})
     return out
 
 
@@ -187,6 +186,5 @@ def is_exempt_result(result, tool_tokens):
     TOOL_SUMMARY_TAG 開頭）——後者再摘要一次只會摘要的摘要、多一次模型呼叫。所有腳本輸出（包括分析型的
     --watch／--duration／語義地圖）都走同一套規則——超過門檻就交給獨立 session 做任務導向擷取。
     CLI／Web 的 ⚠️ 標記與 _content_for_context 共用這個判斷。"""
-    # analysis_run 的事實報告（ANALYSIS_REPORT_HEAD 開頭）同理：它本身就是程式整理好、有編號的事實；交辦的結果（領域 session 的報告，
-    # 程式整理、出處核對過，DOMAIN_RESULT_HEAD 開頭）也是
-    return is_skill_doc_result(result) or result.startswith((TOOL_SUMMARY_TAG, ANALYSIS_REPORT_HEAD, DOMAIN_RESULT_HEAD))
+    # 交辦的結果（領域 session 的報告，程式整理、出處核對過，DOMAIN_RESULT_HEAD 開頭）同理
+    return is_skill_doc_result(result) or result.startswith((TOOL_SUMMARY_TAG, DOMAIN_RESULT_HEAD))

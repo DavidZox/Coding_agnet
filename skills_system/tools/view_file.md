@@ -30,7 +30,7 @@ review: {"source": "本機的文字檔", "kind": "通用"}
 
 # 異常
 * `[ERROR] 找不到檔案`：照「相近的路徑」修正；找檔名用 find_file。`[ERROR] … 是目錄`：用 list_dir。
-* `[ERROR] … 是二進位檔`：照訊息改用對的技能（影像 image_inspect、bag 用 mcap_analyzer／rosout_parser）。
+* `[ERROR] … 是二進位檔`：照訊息的下一步做（影像用 image_inspect）。
 * `[ERROR] 沒有權限讀取`：請使用者處理（不會用 sudo）。`[ERROR] 不是一般檔案`（裝置、FIFO）：不要讀。
 * `[ERROR] 只有 N 行，--from 超過了`：改 --from 或用 --tail。`沒有給要看的檔案`／`一次只能看一個`／`不認識的選項`／`--from 後面要是正整數`／`--tail 不能跟 --from 一起用`：照語法改。
 * `[ERROR] … 太大`：用 search_text 找關鍵字，或 --from 看開頭。

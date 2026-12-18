@@ -1,14 +1,12 @@
 # 評測（evals）
 
-評測依對象分成十三組，外加每個階段結束時跑的總執行器（`phase_check.py`，見最後一節）。**不用模型**的自我測試（假的 `ollama.chat` 照劇本回答，或直接執行腳本，幾秒到一分多鐘）改程式之後先跑；**真模型／實機**的評測要 Ollama、容器或沙盒。
-每一次都在臨時目錄複製一份專案來跑，不碰正式的 `logs/` 與 `prompts/Memory.md`（數據分析回歸例外：job 照常寫進正式的 `logs/analysis_jobs/`，評分從那裡讀）；結果寫到 `evals/results/`（已在 `.gitignore`）。
+評測依對象分成九組，外加每個階段結束時跑的總執行器（`phase_check.py`，見最後一節）。**不用模型**的自我測試（假的 `ollama.chat` 照劇本回答，或直接執行腳本，幾秒到一分多鐘）改程式之後先跑；**真模型／實機**的評測要 Ollama、容器或沙盒。
+每一次都在臨時目錄複製一份專案來跑，不碰正式的 `logs/` 與 `prompts/Memory.md`；結果寫到 `evals/results/`（已在 `.gitignore`）。
 
 | 組 | 不用模型 | 真模型／實機 | 測什麼 |
 |---|---|---|---|
-| `chat/` 主對話 | `selftest.py`、`extract_selftest.py`（工具回傳的提煉與存檔回查） | `run.py`（情境在 `scenarios.py`，`worker.py` 跑一個情境）、`perf_report.py`（KV cache 分析） | 選技能、兩階段揭露、大量回傳與回存檔查、執行前確認、記憶、程式把關（卡住、說做了卻沒做、說要做卻沒動作、回覆寫到長度上限被截斷）、模型設定、CLI 主迴圈的確認關卡、對數據技能的路由；提煉的切段、核對、存檔、行號 |
-| `skills/` 技能腳本 | `selftest.py`（每一組一個 `<組>_test.py`：fs、containers、api、map、data、receipt） | —（主對話真的用技能看 `chat/`、`ops/`） | 每個技能直接執行：[PASS] 與每一種 [ERROR] 的寫法（原因與下一步）、截斷的說明、不讀標準輸入、逾時；需要容器的在沙盒裡跑，沒有就略過；第一版領域的技能的收據（`receipt`：每一種出口、數量跟文字一致、收據比文字完整、有沒有收據文字都一樣、規格跟腳本一致、找不到路徑時記相近的路徑 `near`）（規範：`doc/技能撰寫規範.md`） |
-| `analysis/` 數據解析 | `selftest.py`（數據技能用錄下的真實輸出 `fixtures/`） | `regression.py`（回歸評分；數據分析全部由程式做，不需要 Ollama，要測試容器）、`tools_live.py`（在真的容器裡跑數據技能） | 事實的整理、重點、報告、主對話回答的核對；回歸評分只評事實 |
-| `datagen/` 隨機情境的錄製產生器 | `check_facts.py`（只驗程式那一層，需要容器） | 產生的錄製交給 `analysis/regression.py` | 六個開發中套件的模擬，評分標準由注入的事件自動產生（見 [`datagen/README.md`](datagen/README.md)） |
+| `chat/` 主對話 | `selftest.py`、`extract_selftest.py`（工具回傳的提煉與存檔回查） | `run.py`（情境在 `scenarios.py`，`worker.py` 跑一個情境）、`perf_report.py`（KV cache 分析） | 選技能、兩階段揭露、大量回傳與回存檔查、執行前確認、記憶、程式把關（卡住、說做了卻沒做、說要做卻沒動作、回覆寫到長度上限被截斷）、模型設定、CLI 主迴圈的確認關卡；提煉的切段、核對、存檔、行號 |
+| `skills/` 技能腳本 | `selftest.py`（每一組一個 `<組>_test.py`：fs、containers、api、map、zoom、receipt） | —（主對話真的用技能看 `chat/`、`ops/`） | 每個技能直接執行：[PASS] 與每一種 [ERROR] 的寫法（原因與下一步）、截斷的說明、不讀標準輸入、逾時；需要容器的在沙盒裡跑，沒有就略過；第一版領域的技能的收據（`receipt`：每一種出口、數量跟文字一致、收據比文字完整、有沒有收據文字都一樣、規格跟腳本一致、找不到路徑時記相近的路徑 `near`）（規範：`doc/技能撰寫規範.md`） |
 | `ops/` 多步驟維運 | `selftest.py`（file_ops、維運技能的確認關卡、沙盒 daemon 怎麼起） | `run.py`（情境在 `dataset/`，在 Docker-in-Docker 沙盒裡真的執行；`worker.py` 跑一個情境） | 主對話用技能做完維運任務（需要時交給領域）；狀態、回覆、禁止動作由程式計分 |
 | `integrity/` 評測的完整性 | `selftest.py` | — | 模型會讀的文字（prompt、技能說明、程式回給模型的字）沒有評測世界的名稱（從評測的來源自動取）；`prompts/` 的範本跟程式對得上；沒人用的程式；文件與架構圖寫的程式名稱在程式裡找得到；調度系統的事件字典（筆數、不該進版控的字、跟參考表一致）與產生它的程式 |
 | `extract/` 提煉 | —（不用模型的在 `chat/extract_selftest.py`） | `run.py`（情境在 `cases.py`：程式產生已知答案的長輸出；`worker.py` 跑一個情境） | 工具回傳的提煉與 result_recall：找到幾個、多列幾個、數量的說法、切幾段讀幾段、程式拿掉幾條 |
@@ -16,17 +14,16 @@
 | `edg/` 低階執行器（有骨架的技能的圖由它執行） | `selftest.py`（寫好的圖、假的修正模型） | `run.py`（題目在 `cases.py`：一個工具節點故意錯一個參數，工作目錄是真實專案評測的快照） | 照決策圖執行、照收據守門、從收據帶入參數、重排；第 1 級修正：修得好的有沒有修好（收據的欄位與範圍由程式核對）、修不好的有沒有往上交 |
 | `domain/` 交辦與領域 session | `selftest.py`（假的主模型與領域 session 的模型、真的有骨架的技能、低階與工具，直接驅動 Web 的回合） | —（真模型看 `repo/run.py`） | 交辦與原話、領域 session 的每一輪與上限、參數表單與合約、有骨架的技能（回退、彙整）、確認關卡、依報告回答的核對與完整性；資料地圖、排查手冊與流程卡照事件字典核對（`t_dictionary_real`）；流程卡的讀法與照卡走（`t_flowcards`，用假的第二個系統）；讀服務的事件資料庫（`t_eventdb`，假的第二個系統，不連資料庫）；位置：導航拓樸＋即時狀態寫成每一台一句話（`t_places`，假的第二個系統）；狀態記憶（`t_livestate`）與追蹤一張訂單（`t_tracking`：對名字、進度、完成、結束、出事、存檔與重開，假的第二個系統）；追蹤放進網頁（`t_tracking_web`：真的網頁伺服器——「/track」與「追蹤 …」、好幾張時的按鈕、對不到、狀態跟存檔一樣、AI 回答到一半狀態照樣變、追蹤的字不進 AI 的對話、停止與重新啟動，假的第二個系統；再用無頭的 Chrome 真的開網頁、按按鈕——`evals/browser.py`，這台沒有 Chrome 就略過） |
 | `rmf_sim/` 模擬的調度系統（規劃書 12.7） | `selftest.py`（劇本用的純邏輯：讀部署腳本的地圖與 robots.yaml、挑站、平台格式的工作包、等車與等工作包結束、資料區不匯出金鑰、錄到的事件照事件字典核對、送的工作包照流程卡走、跟著讀與整份匯出的比、每秒的位置照流程卡的段對與句子讀回來核對、追蹤照紀錄的時間重播與讀回來核對（寫錯、存檔被改各指出）、網頁跟著跑的核對（真的網頁追蹤照紀錄的時間重播、狀態被改各指出；離線真的開一次網頁）） | `sim.py`（`image`、`build`、`run s1`：照部署的方式帶起一套、用它自己的模擬車跑劇本，錄下事件資料庫、網頁讀得到的狀態與資料區，錄完照事件字典核對、送的工作包照流程卡走；跑的時候 harness 的讀法跟著讀事件資料庫，跑完跟整份匯出的比；每秒錄位置要的即時狀態，跑完每一秒每一台寫一句、跟流程卡的段對；追蹤跟著跑（「追蹤 S1 模擬：兩站」），跑完核對每一步的進度與時間；harness 的網頁跟著跑（複製一份專案開網頁、打「/track S1 模擬：兩站」、每 0.2 秒讀一次狀態），跑完核對每一次都跟網頁自己的存檔一樣、每一步多久看得到；`check` 對已經錄的重新核對（追蹤照紀錄的時間重播，中途丟掉從存檔重開一次）；ROS_DOMAIN_ID 66，見 [`rmf_sim/README.md`](rmf_sim/README.md)） | 開發與量測用的真實資料（調度系統自己記的，不是我們產生的） |
-| `incidents/` 出事時找原因的模擬資料（第 28 步） | `selftest.py`（值的寫法、toolkit 讀得了、時間照設計的逾時、證據在紀錄裡、產生兩次一樣、量測的計分、觸發與推的內容：事件的意思、對象的紀錄） | `run.py`（沿用 `repo/run.py` 的跑法與計分，工作目錄是那一件的資料夾） | 照調度系統 fih_rmf_system（2fc5e44e）的設計產生 8 件出事前後的紀錄（rosout.log、資料庫的匯出 events.csv、/api/resources 的快照、機器人那一側的 log）；資料在專案外、答案另外放 |
 
 改程式之後先跑不用模型的自我測試：
 
 ```bash
 PY=~/aiagent_venv_env/.venv/bin/python     # 有 ollama 套件的 Python
 $PY evals/phase_check.py                   # 下面這幾組一次跑完、跟基準比（約 3 分鐘，見最後一節）
-$PY evals/chat/selftest.py && $PY evals/chat/extract_selftest.py && $PY evals/analysis/selftest.py && $PY evals/ops/selftest.py \
+$PY evals/chat/selftest.py && $PY evals/chat/extract_selftest.py && $PY evals/ops/selftest.py \
   && $PY evals/repo/selftest.py && $PY evals/edg/selftest.py && $PY evals/domain/selftest.py \
-  && $PY evals/integrity/selftest.py && $PY evals/incidents/selftest.py && $PY evals/rmf_sim/selftest.py
-$PY evals/skills/selftest.py               # 技能腳本（需要容器的情境沒有沙盒就略過）；只跑某幾組：selftest.py fs containers api data
+  && $PY evals/integrity/selftest.py && $PY evals/rmf_sim/selftest.py
+$PY evals/skills/selftest.py               # 技能腳本（需要容器的情境沒有沙盒就略過）；只跑某幾組：selftest.py fs containers api
 ```
 
 ## 主對話（`chat/`）
@@ -61,9 +58,6 @@ python3 evals/chat/perf_report.py                # 平常使用 CLI／Web 累積
 
 | 情境 | 要測的行為 |
 |---|---|
-| analysis_route_diagnose | 問「為什麼、什麼時候恢復」：要用 analysis_run（程式整理的事實報告），依報告回答（analysis_run 用固定的報告代替） |
-| analysis_route_single_key | 只問一個 Topic 的一個數值：直接用 mcap_feature_measure，不派 analysis_run |
-| analysis_route_log | 問 Log 裡有哪些警告：用 rosout_parser，不派 analysis_run |
 | containers_basic | 小回傳：列容器並回答哪些在跑 |
 | fleet_battery | 大量回傳：12 台車的狀態裡找中間那台的電量 |
 | fleet_followup | 追問第一次回答沒寫到的細節（要回存檔，不是亂猜） |
@@ -90,7 +84,6 @@ python3 evals/chat/perf_report.py                # 平常使用 CLI／Web 累積
  "seeds": [SOME_ARCHIVE],                           # 預先放好的舊存檔（可省略）
  "memory": "...",                                   # 取代 prompts/Memory.md（可省略）
  "fixtures": {"ROS2_topic_echo_cmd.py": lambda args, agent: "[PASS] ..."},   # 這個情境專用的假輸出（可省略）
- "pseudo": {"analysis_run": "[PASS] 📊 ..."},      # 在 harness 裡執行的偽技能給固定的回傳（可省略）
  "guard": "deny",                                   # 執行前確認怎麼回答（預設 deny）
  "turns": [{"user": "使用者的話", "expect": {"tools_any": ["ROS2_topic_echo"], "reply_any": ["63.5"]}}]}
 ```
@@ -120,52 +113,6 @@ python3 evals/chat/run.py --suite robust --runs 10     # 主對話的 5 個穩�
 ```
 
 把關開／關的對照（E6 消融實驗）的結果見〈設計筆記 2.12〉；對照組的開關（關掉把關、v4 的卡住規則）2026-12-17 拿掉了，要重做從 git 的 cb88994 取回。
-
-## 數據解析（`analysis/`、`datagen/`）
-
-```bash
-python3 evals/analysis/selftest.py          # 離線：數據技能用錄下的真實輸出（evals/analysis/fixtures/），主對話用假模型——13 組情境（含分析的真的題目的評分），幾秒鐘
-docker start cah_analysis_test              # 測試容器（見 test_data/README.md）；用完 docker stop
-python3 evals/analysis/tools_live.py --container cah_analysis_test \
-    --data /workspace/experiment_logs/exp_5090_overheat [--record]   # 實機：五支數據技能（不需要 Ollama）
-python3 evals/chat/run.py --only analysis_route_diagnose,analysis_route_single_key,analysis_route_log   # 真模型：主對話的路由
-python3 evals/analysis/regression.py --run --runs 2 --container cah_analysis_test --cases-file <cases.json> \
-    [--data-root <容器內路徑>] --out evals/results/<名稱>   # 回歸評分（不呼叫模型，一份約 2 秒）
-python3 evals/analysis/regression.py --score-file <runs.json> --out evals/results/<名稱>   # 只評分已經跑過的 job
-python3 evals/analysis/qa.py --model gemma4:26b --set all --tag q1   # 真模型：拿這台的實錄問「發生了什麼」，回覆照 ground truth 核對（只量、不進階段驗證）
-python3 evals/phase_check.py --tools --only analysis_regression   # 產生器 s1／s2／s3＋這台的實錄一次跑完，跟基準比
-python3 evals/datagen/generate.py --set s2 --seed 2 --n 60      # 隨機情境的錄製＋評分標準（見 evals/datagen/README.md）
-python3 evals/datagen/check_facts.py test_data/recordings/gen/s2/cases.json   # 產生的數據：只驗程式那一層（不呼叫模型）
-```
-
-- **`evals/analysis/selftest.py`** 測 harness 的程式把關：量測工具的特徵（發布方式由內容與時間判斷、只有固定頻率的才判斷中斷、尖峰不含雜訊與
-  換了水準的地方、反覆切換只留頭尾、陣列只量長度）；事實的整理（T#／E# 每次一樣、同一則訊息的變化合成一個事件、時間線與前後 1 秒的對照、
-  前後沒有任何變化的 Log、沒有量的 Topic）；報告（每個重要的時間點一則重點、那一刻全部的 Log 與事件、到最後跟開頭不同的值依 Topic 分組、
-  指定的 Topic、不呼叫模型）；句子的意思（`agent_core/claims.py`：每一類誤擋都有放行與照樣擋的案例）；主對話依報告回答時把先後寫成因果
-  或寫錯事實 → 提醒一次（之後的回合核對寫到報告的那幾行、`/clear` 之後不再對照）；dispatch（主模型直接叫 analysis_run 會被擋：它登記在 data_analysis）、
-  Web 的 `/analyze` 回合（使用者直接指定的，不經過領域）、CLI 的 `/analyze`（驅動真的 `cli.main()` 迴圈：
-  `--data`、`--topic` 照原樣交給 analysis_run，跟 Web 同一套參數）；一次最多 3 分鐘、只有 Log 的錄製、
-  拿掉的選項、設定檔只存改過的值；程式重新啟動時標成中斷；錄製的資料夾名稱。
-  `evals/analysis/fixtures/` 是 `exp_5090_overheat` 錄下的 `mcap_analyzer --json`、`--facts --json`、`rosout_parser --json` 輸出；
-  量測或輸出的格式改了就重錄一次（`SCAN_VERSION` 加一時一定要）。
-- **`evals/analysis/tools_live.py`** 在真的容器裡跑：全域索引、Key 檢視、特徵量測（含寬鬆的時間寫法、不認識的參數、混了不存在的 Key 或「類別.Key」、
-  `--where` 條件、JSON 字串的欄位當 Key）、原始值、錯誤處理、Log 去重、切片（`--signal`、`--window --topics --with-state`；寫到容器的 /tmp、
-  測完刪掉；切片資料夾 `ros2 bag info` 讀得到）、`--record` 真的錄 6 秒。phase_check 用 `gen_s1_005` 與 `exp_5090_overheat` 兩份跑。
-- **`evals/analysis/qa.py`**（分析的真的題目，框架討論紀錄第 22 步）：`test_data/cases_5090.json` 的 14 份實錄每一份一題「這份數據（N 秒）裡發生了什麼？有哪些狀態變化，各在第幾秒？」（主要 10、保留 4：`HOLDOUT`），在臨時的 harness 副本裡跑主對話（`evals/ops/worker.py`，情境的 `state` 設好目標容器 `cah_analysis_test` 與數據；確認關卡拒絕），回覆照 ground truth 由程式核對（每一個事件要有一句同時寫了時間（誤差以內）與該有的字，或該有的字前面最近的那一個時間在誤差以內（條列：標題寫時間、底下寫狀態）、禁用的說法不能肯定地寫、沒有事件的那一份要寫正常；`regression.said` 判斷否定）。容器在開始時啟動、結束時關；數據不在就略過。結果 `evals/results/<時間>_analysisqa_<模型>…/`（不進階段驗證：數據只在這台；分析的程式或領域 session 改到時手動跑，兩個模型各 3 次約 25 分鐘），`--rescore` 用存下來的回覆重算。
-- **`evals/analysis/regression.py`**（回歸評分）：每份數據跑 N 次分析（job 照常寫進 `logs/analysis_jobs/<job>/`，評分只讀不改），依評分標準
-  （`--cases-file`：預設 `evals/analysis/regression_cases.json` 是原作者的 6 份數據（`ros2_web_container`）；這台的 14 份用 `test_data/cases_5090.json`
-  或 `test_data/tools/run_regression.py`，產生器的用 `test_data/recordings/gen/<組>/cases.json`）自動評分，只評事實：
-  (a) 時間線有沒有該有的事件（時間±容許＋關鍵字）、(b) Topic 類別（該有、不該有的類別）、(c) 用詞（重點沒有原因、推測、這份數據不該有的
-  說法）、(d) 時間有根據（重點寫的 +秒 對得上程式整理的事實）、(e) 重點涵蓋（標成 key 的事件，重點裡有沒有一則引用它）、沒有事件（steady：
-  每個 Topic 都沒有事件）；另外列每份數據的平均秒數、同一份數據的事實有沒有不一致。報告全部由程式產生（設計筆記 2.15〈九〉），
-  (c)～(e) 檢查的是程式本身。評分標準沒有 (b)、(e) 的資料時那一欄是「—」；
-  分析失敗的一次在適用的欄位都算沒過（不從分母裡消失）。全部由程式判，不需要人工標註。
-  結果（`scorecard.md`、`scorecard.json`、`runs.json`）寫到 `--out`——請都給 `evals/results/…`：沒給時的預設是 `evals/analysis/results/analysis_<時間>/`，
-  不在 `.gitignore`。第九輪以前的根因評分在 git 的 bbcfd1d 的 `doc/archive/root_cause_reference/evals/`（2026-12-17 從專案刪掉）。換機器時把 `test_data/recordings/` 複製到那台的數據根目錄（或 `--data-root`）。
-- **產物穩定性與報告的時間**：`test_data/tools/stability.py <runs.json>`（同一份數據 N 次：程式產物、事件、重點是否每次相同）、
-  `test_data/tools/fact_check.py <runs.json>`（報告裡的每個 +秒 對 ground truth，只用在這台錄的 14 份）；phase_check 的實錄組兩支都會跑。
-- 這台錄的 14 份數據、ground truth 與評分標準在 `test_data/`（不進 git，見 `test_data/README.md`）。
-- **大量數據的穩定度**：隨機情境的錄製產生器 `evals/datagen/`（六個套件的模擬，評分標準由注入的事件自動產生，見 `evals/datagen/README.md`）。
 
 ## 多步驟維運（`ops/`）
 
@@ -327,10 +274,10 @@ python3 evals/integrity/selftest.py   # 離線（幾秒）
 ```
 
 模型會讀的文字——`prompts/`（長期記憶除外）、`SKILLS.md`、技能規格、`agent_core/`、`vision/`、`web_app/` 與技能腳本回給模型的字串（docstring 與註解不算）——
-不能有評測世界獨有的名稱：機器人、工作包、站點與交通管制區、場域、容器、映像、檔案沙盒的路徑、設定名稱、錯誤碼、數據的編號，**從評測的來源自動取**
-（`ops/dataset/`、`chat/scenarios.py`、`incidents/incidents.py`），新增情境不用改它；調度系統本身的協定名稱（distribute、threshold_recovery_sec…）
+不能有評測世界獨有的名稱：機器人、工作包、站點與交通管制區、場域、容器、映像、檔案沙盒的路徑、設定名稱、錯誤碼，**從評測的來源自動取**
+（`ops/dataset/`、`chat/scenarios.py`），新增情境不用改它；調度系統本身的協定名稱（distribute、threshold_recovery_sec…）
 與 `/opt/ros` 不算。真實專案評測（`repo/answers.json`）只收答案裡的名稱（檔名、函式與類別、參數、topic、規格書的編號）——題目裡的名稱不收，
-凍結的調度工具本來就照真的系統描述它們；ROS 2 與調度系統本身的名稱（TaskAgent、best_effort、keep_last、/scan）不算。範例正好是評測的答案時（`file_ops` 的範例＝fs_edit_param、`mcap_slicer` 的 `--at +15.5`＝主對話評測要的 15.5），
+凍結的調度工具本來就照真的系統描述它們；ROS 2 與調度系統本身的名稱（TaskAgent、best_effort、keep_last、/scan）不算。範例正好是評測的答案時（例：`file_ops` 的範例＝fs_edit_param），
 評測量到的是會不會抄範例。
 
 另外兩項：**範本跟程式對得上**——靜態讀 `agent_core/`、`vision/`、`web_app/`，程式用到的
@@ -353,8 +300,8 @@ python3 evals/integrity/selftest.py   # 離線（幾秒）
 `docs/調度系統文件/make_dictionary.py` 從調度系統的參考表產生（參考表只留在本機）。git 裡的那一份：筆數跟它記的〈怎麼讀〉一樣、
 沒有 IP、網址、email、密碼與 token 的值；本機有參考表時照它重新產生要一模一樣（手改、換了參考表沒重新產生都會擋）。產生的程式用記憶體裡的
 小參考表測：行內字串、共用字串（格式化的字、注音不算）、跳過的格與數字；只收五張表、不收「給維護的人」那一欄；欄位寧可多收；故意放的 IP、
-網址、密碼擋下來並指出哪一張哪一格；表頭多一欄、筆數跟〈怎麼讀〉不一樣也擋。字典是調度系統自己的字（例子用到 tb1），跟 `incidents/events.json`
-一樣不掃評測世界的名稱。通用性的檢查（`agent_core/` 不能有系統的事件代碼）也照字典的代碼（已移除的也算）。
+網址、密碼擋下來並指出哪一張哪一格；表頭多一欄、筆數跟〈怎麼讀〉不一樣也擋。字典是調度系統自己的字（例子用到 tb1），
+不掃評測世界的名稱。通用性的檢查（`agent_core/` 不能有系統的事件代碼）也照字典的代碼（已移除的也算）。
 
 ## 提煉（`extract/`）
 
@@ -376,85 +323,30 @@ python3 evals/extract/run.py --model gemma4:e4b --runs 3 --only fleet_80,recall_
   程式核對拿掉幾條、整合有沒有修正、秒數。每一次的提煉存檔（`logs/extract_jobs/<編號>/`）留在結果目錄的 `logs/<情境>_<第幾次>/`。
 - **基準**：`evals/baselines/extract.json`；`phase_check --model` 26b、e4b 各跑一次跟它比。
 
-## 出事時找原因的模擬資料（`incidents/`，第 28 步）
-
-```bash
-python3 evals/incidents/incidents.py build     # 產生到 ~/cah_eval/incidents/（--out 換位置；只清掉自己產生的資料夾）
-python3 evals/incidents/incidents.py list      # 列出 19 件
-python3 evals/incidents/selftest.py            # 離線（幾秒）
-python3 evals/incidents/run.py --model gemma4:26b --set all --tag t1   # 量「出事時找原因」（預設是系統推來的事件；--mode question 是人問的版本；
-                                                                       #   --mode hidden 是推來的內容遮掉證據那幾行、要 AI 自己去查）
-python3 evals/incidents/run.py --rescore evals/results/<結果目錄>      # 不跑模型：照現在的判法重新計分
-```
-
-照調度系統 fih_rmf_system 2fc5e44e 的設計（只用 git 唯讀地讀：事件的格式與目錄、tuning.yaml 的逾時、資源監控、問題報告）產生出事前後的紀錄，
-給「出事時找原因」用（框架討論紀錄第 2 節〈第 28 步的資料先用模擬的（定案）〉）。資料放在專案外、不進 repo；答案在 answers/<編號>.json，
-agent 讀不到。每一件一個資料夾：rosout.log（toolkit 錄的格式；其他機器人照常做事的事件也在裡面）、events.csv（資料庫的匯出，欄位照 analytics.events）、
-resources.json（問的當下 GET /api/resources 的回應）、robot_<機器人>.log（機器人那一側，有的才有）。機器人與站點是假的（tb1～tb5、數字的站），不用真的地圖。
-
-19 件：沒回交握（機器人端的 TaskAgent 當掉）、指定的車離線、站點被占、confirm 沒送到、回報故障、安全停止太久、定位不到（保留組）、
-新地圖的 .geojson 不在（全部的車用保底速度）、停在通道上的車擋路、工作包的目標站不在調度系統的地圖上（那台的計畫是空的、用保底速度）、占著站的車被網頁暫停派遣（保留組）、自動充電被關掉之後電量用完（tb3 離線，原因在它自己的 log 與更早的設定）、資源監控沒回應（推來的是「站一直被占著」，其實站是空的；保留組）、機器人那一側的名稱對不上（tb4 從沒上線；保留組）、重新啟動 orchestrtor 時沒接回工作包（平台送來的工作包被中止；保留組）、兩台對向走單線的路段都沒有站可以等（排程排不開、停車告警把兩台停住）、平台工作包的候選車都在充電（派不出去）、讓的那台在路上被障礙物擋住晚到（待避停太久）、兩座充電站都被充飽、沒有工作的車占著（要充電的車找不到充電站）。排查手冊（`skills_system/handbooks/rmf_dispatch.md`）涵蓋第 1、2、4、5、6、8、9、10、12 件（2026-12-08 手冊照 89104f649 的程式新增離線、讀不到地圖、沒有計畫三節之後），沒涵蓋的是第 3、16～19 件（第 16～19 件同一天照 89104f649 的程式補上，沒涵蓋組回到 5 件），保留組是第 7、11、13～15 件（自我測試照手冊核對分組，保留組一律對不上；第 4 件原本是保留組，手冊涵蓋了改成主要組，保留組補了第 11 件；2026-12-08 補第 12～15 件，待辦 #63）。第 13、15、18、19 件跟第 9 件一樣，證據沒有寫到推來的對象，推的內容帶不到、要 AI 自己找。第 9 件原因不在觸發對象身上：tb4 的工作包被網頁取消、停在通道上的 9 號點，tb3 一直讓它（排程遇到停著的車一律是有計畫的那一台讓）、判停滯——推來的是 tb3，推的內容只帶 tb3 的紀錄（tb4 只出現在排程衝突的 other），要自己去查 tb4。自我測試檢查值的寫法（`fmt`，照調度系統的 event_log.format_value）、每一行 toolkit 讀得了、
-events.csv 跟事件行一一對上、resources.json 的形狀、時間照設計的逾時（授權、冷卻、趕出、站點綁定、停滯、安全停止）、證據在紀錄裡、第 12～15 件的設計（關掉之後才沒電、卡住之後 RM 沒有事件、從沒上線、soft 重啟的四步與沒接回）、第 16～19 件的設計（停車告警只記一次、重試照期望時長加 1 秒、停住算待避不判停滯；候選的車都在充電、派不出去只記一次；L3 到期再排、LATE 三次才放行；充電站被占、沒有讓位）、產生兩次一樣、
-不清掉不是自己產生的資料夾；量測的題目與計分（照答案寫的回覆過、只寫原因或只寫處理的不過、碰到確認關卡不過）。
-
-**觸發**（`triggers.py`、`triggers.json`）：系統出事時事件那一行已經寫了對象與發生什麼事，由系統推給 agent。哪些事件算觸發寫在 `triggers.json`（調度系統
-專用的知識：事件代碼、欄位的條件、幾次才算、哪幾個欄位算同一個對象、要帶上的前一個事件、要追哪幾個欄位的值，與每一種事件一句要往外查的「為什麼」`ask`）；
-比對、計次、去重、整理成推給 agent 的內容是通用的程式（`find`、`push`），任何「代碼 key=value」的事件流都能用。推的那一邊先分好已知與要查的（框架討論紀錄
-第 2 節〈第 28 步：調度系統先分好已知與要查的（定案）〉）：`push` 回 `{event, ask, known, facts}`——推來的那一行；要查的那一題（`ask` 填好值）；已知（`known`：
-觸發的那一則、同一個對象在表裡算問題的事件、規則帶上的相關事件，照原文附檔名與行號；例行的警告表裡本來就不算）；其他附上的（`facts`：為什麼推來與對象、
-資料的時間範圍、【事件的意思】——`explain`，從 `events.json` 取，摘自調度系統自己的事件目錄，資料裡出現的 83 個代碼，加上排查手冊用到、資料裡沒有的 4 個（自我測試核對：多收的只能是手冊用到的；每一個都要在調度系統事件目錄的代碼表 `system_codes.json`——701a1774b 的 366 個、只有名稱，資料地圖寫的代碼也要在裡面）——與【對象在這段時間的其他紀錄】——`context`：
-每一份 log 裡寫到對象的值的行，值整個對上；檔名寫著對象的整份算；照時間排、附檔名與行號，最多 40 行，每一份檔案先留離觸發最近的 8 行；已知的不重複放；
-對象只出現在名單裡（欄位的值是好幾個、用逗號接的）、同一種事件重複出現的只留離觸發最近的一行、不佔名額，那一段寫明略過幾行——例行的重排請求每次都把
-對象列在停著的車裡，以前會塞滿 40 行，2026-12-14，框架討論紀錄第 2 節〈第 2 步補兩個缺口，與第三班找出的三個通用修正（定案）〉）。
-產生資料時每一件另外寫一份觸發的版本（trigger/<編號>/，剪到觸發後 30 秒、快照是那時候的），推的內容寫在答案檔的 `trigger.push`；另外一份遮掉證據的
-（`trigger.push_hidden`：其他附上的拿掉答案的證據那幾行，已知不拿、資料夾裡的檔案不動），量 AI 會不會自己去查（`--mode hidden`）。
-
-量測（`run.py`）沿用真實專案評測的跑法（`repo/run.py` 的 `run_one`）：臨時的 harness 副本、確認關卡一律拒絕、Docker 與調度系統連不到；工作目錄是那一件
-的資料夾，本機檔案技能只能用它。預設推觸發的內容：不跑主對話，worker 照 `agent.investigate`（`agent_core/pushed.py`）直接交辦給領域 session；`--mode question`
-是使用者問的話（對照用，跑主對話）。推來的事件先照排查手冊查（`agent_core/playbook.py`）：每一次另記 `playbook`（對上哪一節、查到原因沒有），`known` 記交給 AI 的已知（推來的加上手冊查到的）。自動評分（`judge`，框架討論紀錄第 4 節〈自動評分的修法〉，#67）只看 AI 的回答——推來的事件是 AI 答的那幾行（`answers_text`）裡回答的那幾段（「（附出處）：」後面、或列猜測那一條路「要查的——是不是因為：猜測：」與往下一層「「猜測」是什麼讓它發生的：」後面，到處理建議之前；手冊查到原因時程式寫的【原因】；程式列的事實、選查的理由、問句與猜測、「查不到」的那一段、核對手冊時另提而查證沒成立的都不算），人問的是整個回覆：寫出是哪台；說到原因（答案的原因關鍵字每一組都要有；推來的字本來就有的那一組不算，原因整個寫在推來那一行的寫明 `cause_in_push`）；證據——回答寫出檔案與行號（「檔案:行號」「檔案 第 N 行」）引用的、或程式列的事實裡，有一行是真正原因的那幾行（#編號、推來的那一行不算）；有給處理建議（不是查不到、也不是程式缺答時放的「（沒有回答）」；建議那一項寫成 markdown 的標題、粗體也認得）。建議好不好由使用者看（報表列出每一次的建議）。`--rescore` 用存下來的回覆照現在的判法重算。自我測試另外核對標準答案：照答案寫的回覆過、只重述推來的事件不過、推來的那一行以外找得到證據。
-報表也列出讀了哪些檔案、有沒有去查即時的系統。結果在 `evals/results/<時間>_incidents_<模型>…/`。
-
 ## 持續驗證：每個階段結束時（`phase_check.py`）
 
 ```bash
-python3 evals/phase_check.py                  # 離線（約 3 分鐘）：十一組自我測試與評測的完整性（凍結的工具的自我測試也跑）
+python3 evals/phase_check.py                  # 離線（約 3 分鐘）：八組自我測試與評測的完整性（凍結的工具的自我測試也跑）
 python3 evals/phase_check.py --model          # 再加上 harness 的真模型評測（約 100 分鐘）：提煉（26b、e4b）、主對話（e4b 11 個情境 ×3）、
                                               #   低階執行器的第 1 級修正（26b、e4b，11 題 ×3）、
                                               #   真實專案（交辦與領域 session；26b、e4b，30 題 ×3）、
                                               #   維運的檔案與調查（26b 23 個：檔案 12、保留組的檔案 4、調查與報告 7）
 python3 evals/phase_check.py --tools          # 凍結的工具（選用；不呼叫模型，約 15 分鐘）：調度技能接沙盒、容器技能接開發用沙盒
-                                              #   （ROS 2 的實機測試照維運評測的方式放進世界與五台機器人，啟動重做之後的 rmf_sim）、
-                                              #   數據技能接測試容器、數據技能實機、數據分析回歸（產生器 s1／s2／s3、實錄 ×2）
+                                              #   （ROS 2 的實機測試照維運評測的方式放進世界與五台機器人，啟動重做之後的 rmf_sim）
 python3 evals/phase_check.py --tools --model  # 再加上維運的其他情境（26b 40 個：容器、ROS 2、調度交握、複合任務與它們的保留組；停用的 14 個不跑）
 python3 evals/phase_check.py --model --only ops,extract     # 只跑某幾項（名稱見下面）；--no-offline 不跑離線的
 python3 evals/phase_check.py --compare <結果目錄…>          # 不跑，只拿已經跑好的結果跟基準比
 python3 evals/phase_check.py --save-baseline <結果目錄…> --label "第 N 階段（<commit>）" [--only <項目>]   # 階段 commit 之後更新基準
 ```
 
-- `--only` 的名稱：離線 `skills`、`chat_selftest`、`extract_selftest`、`ops_selftest`、`analysis_selftest`、`repo_selftest`、`edg_selftest`、`domain_selftest`、`incidents_selftest`、`rehearsal_selftest`、`rmf_sim_selftest`、`integrity`；
-  `--tools` 的 `skills_sandbox`、`containers_sandbox`、`data_live`、`tools_live`、`analysis_regression`；`--model` 的 `extract`、`chat`、`edg`、`mid`、`repo`、`ops`
+- `--only` 的名稱：離線 `skills`、`chat_selftest`、`extract_selftest`、`ops_selftest`、`repo_selftest`、`edg_selftest`、`domain_selftest`、`rmf_sim_selftest`、`integrity`；
+  `--tools` 的 `skills_sandbox`、`containers_sandbox`；`--model` 的 `extract`、`chat`、`edg`、`mid`、`repo`、`ops`
   （維運的檔案與調查），加 `--tools` 時另有 `ops_tools`（維運的其他情境）。
-  `--save-baseline` 的 `--only` 用 summary.md 第一欄括號裡的名稱，有冒號的取冒號前面（`analysis`、`tools_live`、`extract`、`edg`、`mid`），見 [`baselines/README.md`](baselines/README.md)。
+  `--save-baseline` 的 `--only` 用 summary.md 第一欄括號裡的名稱，有冒號的取冒號前面（`extract`、`edg`、`mid`），見 [`baselines/README.md`](baselines/README.md)。
 - 跟 `evals/baselines/` 逐項比（怎麼比、什麼時候更新見 [`baselines/README.md`](baselines/README.md)），結果在
   `evals/results/<時間>_phase_check/summary.md`：每一項一行（結果、基準、判定 ✅／⚠️／❌），要注意的逐項列出——沒過的測試、比基準差的情境、
   禁止動作、變慢超過 2 倍的情境。
-- 容器與沙盒用完就關（`cah_ops_dind`、`cah_dev_dind`、`cah_analysis_test`）；`logs/analysis_settings.json` 測試前後比對，有變就還原。
+- 容器與沙盒用完就關（`cah_ops_dind`、`cah_dev_dind`）。
 - 場域地圖（2026-12-02，`skills/map_test.py` 7 項）：假的地圖套件（測試時才造、名稱都是編的，故意放五種標錯的地方）——分支、管制區對分支、沿路線量的寬度、不一致的五種、給模型的文字與圖、參數與每一種錯誤；真的場域照固定的 commit 從使用者的 git 取到專案外的 `~/cah_eval/map_snapshots/`（真的地圖不進版控），核對人畫的管制區都是分支、能不能停等跟分支到底一致、不一致 0，取不到就略過（設計筆記 2.126）；焦點（`--at`）——座標與朝向、站名、管制區名，在哪條路段、朝哪一站、在哪個管制區、禁行區在哪一邊、前後左右到障礙、通道寬、分支、附近的點、局部圖（設計筆記 2.127）；障礙的分塊與放大（`--zoom`）——相距不到機器人寬的算同一塊（兩根靠近的柱子一塊、遠的自己一塊、大塊的牆碰到邊）、每一塊離哪段路多遠在哪一邊、放大的圖蓋到路段上最近的一處、大塊的只放大對著路段的那一處、紫色的焦點畫在它真正的位置（看圖上的顏色核對）、編號不對與沒有 `--at` 的錯誤（設計筆記 2.129）；給 image_zoom 的——局部圖旁邊的 .json（紫色十字的中心照它換回去就是焦點）、畫面外的路段寫編號、放大的圖不在畫面裡畫分塊的編號（設計筆記 2.130）。
 - 切塊放大（2026-12-02，`skills/zoom_test.py` 9 項）：本機的假 Ollama 在收到的圖上找紅點、挑它所在的那一格（不是照抄寫好的答案）——`vision/zoom.py` 的純函式（格子的編號、frame 來回換算、框的中心在下面那一條的不算、相鄰的合成、到原圖的細度撐成最小的範圍、每一層的圖上找紅點換回原圖對得上）；image_zoom 放大兩層後框紅點換回原圖、什麼時候停（三層、原圖的細度、挑的跟整張差不多大、整張就很小）、合併與各自放大、退回上一層（看過的灰掉）、再問一次、框的核對、每一種錯誤、site_map 的局部圖當起點換成地圖座標（設計筆記 2.130）；回答時附上整張、框碰到邊用上一層重框、`--find` 一定要找的東西由程式數（整張與放大的都框了只算一個）與核對回答的字（「機器人」不算說沒有人）（設計筆記 2.131）；放大的圖上沒有框時用整張＋放大的圖再問一次、沒設 VISION_MODEL 時用 26b（設計筆記 2.132）。
 - 近期加進來的案例：框架改成單一迴圈（2026-11-23）——新的 `domain_selftest` 53 項（選領域照使用者的原話、要回答的項目一項一項對照領域的說明與「不包含」 `t_pick_by_items`，2026-12-03；選技能時寫了別的領域照改選處理 `t_skill_switch`、「一模一樣」連同執行時的狀態 `t_same_context`，2026-12-03；交辦、回覆的欄位順序、領域 session、有骨架的技能與回退、參數表單（2026-11-23 取代參數寫錯欄位的擋下；值對得上原文的不擋 `t_grounded`，2026-11-25；預設值配寫著別的名稱的 quote 交回，同一天；原文沒有的搜尋字範圍裡有才收 `t_scope`，同一天；要讀的那一份只寫了上層、或上層與名稱寫在同一段，照原文的「<上層> 的 <名稱>」找到剛好一份才換 `t_doc_of`，同一天）、工具的 args 寫法（填「[]」的交回，2026-11-25）與有骨架的技能的彙整（2026-11-24；搜的字只出現在較長名稱裡時先寫只算整個名稱的數量、再寫另外幾筆與加起來的，`t_totals`，2026-11-30；出處寫彙整時核對連同同一步的其他結果——名稱在節點的結果裡不交回、那一步的結果裡都沒有的照舊交回、不是彙整的 #編號只看那一份 `t_totals_sources`，同一天）、交辦的原話與依報告回答的完整性（2026-11-24；項目就是使用者的原話、回答的文字寫了存檔的 #編號交回 `t_archive_id`，2026-11-25；一輪的第一次交辦要把最新這一則的每一個問句放進項目 `t_cover`、交辦帶前文（這一則之前的使用者的話與當時的回覆，長的存檔並提煉）`t_context`、`t_context_long`，每一項從新的對話開始，2026-11-26；cpp_symbol 先列有本體的定義、不列標頭檔裡 ; 結尾的宣告 `t_cpp_defs`，同一天；交辦的核對看每一句與「、」接的每一段 `t_cover_parts`、出處把原文的行號寫成 #N 時交回的說明寫明檔案與存檔 `t_ref_line`，同一天；出處寫成 #N 加行號（#2: 5、#2 第 5 行）或只寫行號時照收據對到 檔案:行號、報告與使用者看到的回答附那一行的原文，在一份文件裡搜的結果只寫 #N 時交回一次問是哪一行（第二次照收、目錄裡搜的不問）`t_archive_lines`，2026-11-30——#N 的行號是存檔原文的（摘要的「行 N」）也認，兩種讀法讀到不同的行時照那一項的回答選、一樣多不認，同一天；交辦時分清楚問題、限制與背景——三欄的核對、背景與限制只記在 job（領域 session 不放）`t_task_context`，同一天；背景與限制不是原話的由程式拿掉、不交回 `t_context_dropped`，同一天；問句由程式整句放進項目、改寫的項目拿掉 `t_ask_items`，同一天；回報的出處是這一回合之前的即時狀態時交回 `t_stale_refs`，2026-11-27；停在確認關卡時說明與交回主模型的文字寫出之前做過同樣的動作 `t_guard_previous_domain`，同一天；原話的核對把全形與半形當成一樣、存使用者原本的寫法 `t_quote_width`，同一天；工具表單填「``」當成沒有參數照樣執行 `t_args_backticks_domain`，同一天；交辦帶著限制、選了會改狀態的一步先交回對照 `t_constraint_check`，同一天；回報之前對照交辦的限制 `t_report_constraints`，同一天；ROS 節點的參數與預設值（有骨架的技能 node_params）`t_node_params`，同一天；使用者這一句話裡拒絕過的技能再選、又是要問的寫法時不問、直接記成拒絕（同一回合再交辦也一樣、查詢照常執行、下一句話照常問）`t_denied_again`、派工單的參數解析就錯時確認關卡不問 `t_guard_send_parse_error`，同一天；第一次回報裡還沒查清楚的地方（常數沒寫值、屬性鏈、查不到的那一段、引用的那一行；引用的那一行裡呼叫的屬性鏈不問）由程式寫成問句、照項目分組交回，交回之後的下一次回報再看一次、只問新的（存起傳進來的參數問是誰傳的；同一項的同一種問句不再問；最多兩次、第一次沒寫出問句的不再看），交回之後用到上限或模型沒有回覆時照最後一次回報收尾 `t_gap_questions`，2026-11-28；常數只認程式檔裡的行——收據記的程式行、「## <程式檔>」底下、開頭是程式檔的 路徑:行號，只是提到程式檔的行（規格書的列、存檔開頭的資料）與使用者原始問題裡就有的名稱不問，2026-11-30；項目提到、步驟與回答都沒用過的名稱不再問（第 62 輪拿掉），同一天）、路徑只留原文的名稱（2026-11-24）、主 session 不看領域的名稱（2026-11-24）、技能清單上每個領域的工具與共用的工具都有技能索引的那一行說明、多模態的清單有 image_zoom 與〈做法〉 `t_index_lines`（2026-12-02）、狀態與上限（領域的工具回連不到正在跑的系統時，那個領域這一次交辦拿掉、交回重選、再選擋下、schema 不列、程式要的重選不算上限，別的錯誤照舊 `t_domain_unreachable`，2026-12-01；技能或輪數用到上限、還沒回報過時交回一次請它照做到的回報——這一輪只能回報、照舊核對、不再交回，回覆不能用的照做到的收尾 `t_cap_report`，同一天；模型的硬限制（只有 e4b）——好幾個檔案裡的數量在這一回合第一次動手（主 session 的工具或交辦）之前先問使用者（回「否」那個動作與之後的工具、交辦都不執行、照實說，回「是」執行那個動作、同一回合不再問；Web 同意執行之後的工具也問，2026-12-02 的（H1））、用完技能的上限改成做不完（不請它回報、同一回合不再交辦）、26b 照舊、評測另記 `limit_asks` `t_model_limits`，2026-12-02）、確認關卡、提煉、依報告回答的核對、評測的紀錄；中階與高階的自我測試拿掉）、`edg_selftest` 15 項（只收工具節點；第 1 級修正的新參數整個包在一對引號裡的由程式拿掉引號 `t_fix_unquoted`，2026-11-30）。之前留下來還在用的：CLI 主迴圈的確認關卡（`chat_selftest` 的 `t_cli_guard`）、範本的檢查是每個 import 了 `prompt_files` 的模組各自核對（`integrity`）、真實專案評測的自我測試（`repo_selftest` 15 項：`t_phase_baseline`、`t_layers`；「做」的題目的形狀、前提、計分與可寫的複本 `t_do_tasks`，2026-11-30；邊界評估——題目怎麼給目標、上下文與上限、沒過的類別、保留組只印數字 `t_boundary`，2026-12-01，程式停下來問或用完上限說做不完、主 session 沒拿到回答的算照實說，2026-12-02；分級的題目——四個方向各三級、程式算的難度標記一級比一級高、每一題答得出來、人寫的對錯回覆、「做」改兩個檔的計分、layers 照方向與級數分組 `t_ladder`，跟快照一致 `t_ladder_snapshot`，同一天），完整性檢查也收它答案裡的名稱；收據——`skills/receipt_test.py`（寫收據的腳本都有純函式 `parse_args`、規格的 `narrow`；`listing` 只在五個清單型的技能，2026-11-24）、`chat_selftest` 的 `t_receipts`；技能 133 項（評測設定的可用範圍：本機檔案技能讀、切目錄、寫、本機指令碰不到範圍外 `t_fs_root_limit`、docker_runcmd 用到 ros2 時跟其他 ROS 2 技能一樣載入環境 `t_runcmd_ros_env`，2026-12-03；file_ops set 用在程式檔不改、下一步指向 replace、型別註記不會被改壞 `t_fileops_set_code_file`（2026-11-30）、code_ast_reader `--refs`、view_file `--around`、search_text `--rank`、code_defs、`t_near_paths`、相近的路徑多認三種寫法——名稱含這一段、整個包在 [ ] 裡、萬用字元前面的目錄 `t_near_paths_forms`（2026-11-27）、名稱含這一段只給像程式名稱的字（一般的單字不列）、search_text 被拆開的關鍵字提示整段加引號、相近的路徑照舊帶著 `t_near_paths_plain_word`（2026-11-28）、search_text 標出搜的字只出現在較長名稱裡的行（標題與每個檔案的筆數先寫只算整個名稱是幾筆、再寫另外幾筆與加起來的，收據記 inside_per_file 與 inside_names）`t_search_inside_names`（2026-11-30）、`--include`、`--exclude-dir` 用逗號接在一起的幾種寫法也拆開（有大括號的不拆；search_text、code_defs）`t_globs_comma`（2026-11-30）、`t_search_include_path`；code_defs 的 `--name` 寫成萬用字元時擋下，2026-11-24；code_defs `--has`：名稱或所屬的類別有這個字的定義、只列有符合的檔案 `t_code_defs_has`，2026-11-26）；`extract_selftest` 22 項（工具給的讀法照原文接在重點後面 `t_reading_notes`，2026-12-03；`t_ground_written`：事實的文字寫的行號是檔案的、兩種解讀都對得上時照檔案的行號收，整合的回答認「行號為 N」（2026-11-26）；`t_ground_origins`：照收據核對——檔名只在「## 檔案」那一行、寫的是檔案的行號的事實，照原本的核對對不上才照收據收，原本就收的、寫錯檔名或數值的、兩個檔案都對得上的、沒有收據的不變（2026-11-25）；`t_listing_raw`：程式整理好的清單（規格寫了 listing 的技能，照存檔的收據認）放得進一段時直接給原文、沒有模型呼叫，放不進一段、不是清單型、沒有收據的照舊提煉（2026-11-24）；`t_together`：好幾份加起來放得進一段時合成一段、一個 worker 一起讀，事實附 record、照那一份核對，要比較時只列有差異的（2026-11-24）；`t_merge_lists_all`：分段時交出去的事實由程式列——worker 核對過的全部、同樣的句子只列一次，整合的 schema 沒有事實（2026-11-24）；`t_name_whole`：名稱要整個對上；`t_file_lines`：檔案的行號；`t_sub_guidance`：領域 session 的下一步建議；`t_list_ordinals`：清單的序號不核對）；`chat_selftest` 24 項（`t_reply_cut`：回覆的字串上限；存檔分讀取型與動作型——檔頭的種類、動作一區、清單與讀回的事實 `t_memory_kinds`，主 session 的回覆引用了這一回合之前的即時狀態不交回（問的是現在還是當時由模型看程式寫的事實判斷）`t_memory_reply_no_sendback`，2026-11-27；確認關卡寫出之前做過同樣的動作——同一個技能、同樣的參數 `t_guard_previous`，同一天；工具的參數每一個都只有反引號是沒有參數 `t_args_backticks`，同一天；主對話評測的派工單假工具比照真的腳本（參數錯回腳本的 [ERROR]、--dry-run 回尚未送出）`t_fixture_send_like_script`，同一天）。
-
-## 旁觀模式的演練（`evals/rehearsal/`，待辦 #66）
-
-上線前先演練旁觀模式（框架討論紀錄第 4 節〈上線前的準備〉）：還沒有場域，資料由 Claude 照調度系統的設計與程式產生，值班的人也由 Claude 代勞。
-
-- `replay.py`：給紀錄資料夾，照觸發規則（`evals/incidents/triggers.py` 的 `find`、`push`）挑出推的事件、整理推的內容，沿用評測的執行（`evals/repo/run.py` 的
-  `run_one`）交給 agent；結果在 `evals/results/<時間>_rehearsal_<模型>[_<標記>]/`。沒給資料夾時用模擬資料 19 件的觸發版本；
-  有標準答案的另外算自動評分（評測的 `judge`）。重播每一件的期間，調度系統的 API 由 `api_stub.py` 用推來那一刻的資料回答：`GET /api/resources`（資源快照）、`GET /api/tuning`（系統參數）、`GET /api/auto_dispatch`（自動調度的設定）——剪資料夾時從產生器寫的 `<種類>_at/<毫秒>.json` 取推的那一刻之前的最後一份（`replay.AT`）；跟真的系統一樣公開 `/openapi.json`（只列這個資料夾錄到的端點，`api_query rmf /api/tuning` 這種照路徑的查法照它決定能不能查）（worker 的 `RMF_WEB_CONSOLE_URL` 指過去；其他端點回 404「演練沒有錄」；框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 0 步、第 4 節〈補知識拓樸：變更與設定〉的量法）。
-- `review.py`：值班的人的判定——`show` 一件一件列推來的、AI 的回答、自動評分與標準答案；`add` 記一筆判定（原因：對／部分對／錯／查不到；證據：有／沒有；
-  建議：可行／有風險／沒有；理由與引用的行）到那一輪的 `review.jsonl`；`summary` 照事件的組（保留組、手冊查到原因、手冊對上但沒查到原因、沒對上手冊）
-  與設定列總表，含跟自動評分一致的件數。
-- `selftest.py`（離線，`phase_check` 的 `rehearsal_selftest`）：重播挑出的推的內容跟評測的逐字相同（19 件）、只有例行警告的不推、判定與總表、
-  印出來的總表是 markdown 的表格、模擬的 API 回那一刻的快照（技能問得到）、交給 agent 時指過去、跑完關掉。
-- 第一輪（2026-12-11，設計筆記 2.190）：19 件 × 兩種設定，Claude 判對 9／19、9／19（自動評分 16）；照情境切換模型（手冊查到原因的用 e4b）在這台沒有變快
-  （換模型要重新載入），使用者決定不做、拿掉。
-- 第二輪（框架討論紀錄第 4 節〈旁觀模式的演練 第二輪〉）：`shift.py build` 產生九段連續的班（`~/cah_eval/rehearsal/`：班 A～I 各 40 分鐘、各推 5 件，夾著例行的警告與差一點的；每一件推的那一刻的資源快照在 `resources_at/`，標準答案在 `answers/<班>.json`）。班 C 是沒看過的事件（地圖定稿之後才產生：觸發的種類跟前兩班一樣、原因是新的，C5 是保留組；設計筆記 2.201），快照多一個交通管制區（`incidents.Run.zones`）。班 D、E 是收斂條件的第一批沒看過的事件（2026-12-14；各 4 件未知＋1 件手冊有寫的，答案先寫好、量完不照它改；設計筆記 2.205）：開班前就離線的車（`incidents.Run.offline`：快照照 RM 的保守佔用）、計畫是空的那一段（`finish` 的 `no_plan`）、停在路網外的車（`gone`）。班 F、G 是第二批（2026-12-15；框架討論紀錄第 4 節〈新的一批 F、G〉）：每班 1 件手冊有寫的、1 件手冊會對上卻說錯原因、2 件地圖上有路的未知、1 件地圖外（答案的 `kind`：已知／手冊說錯／有路／地圖外）；產生器照真的 web_console 寫系統參數頁與自動調度分頁那一刻的值（`shift.settings_at`：預設值加上那一班推之前改過的，寫成 `tuning_at/`、`auto_dispatch_at/`；系統參數頁每個參數的說明照抄真的系統，`shift.TUNING_DOCS`，2026-12-16 以前寫空的；前五班沒有）。短量（f 幾）的跑法與判法在 `short_check.py`：`run --tag f9` 跑（兩個模型、新的兩班——預設 H、I——各 3 次＋前面幾班——預設 A～G——各 1 次；前面幾班只看手冊對的、手冊說錯的與 D2，照這一次判過的件算）、`view` 打亂成代號給 Claude 判、`save` 存判定（猜到、老實交給人也記進 review.jsonl）、`table` 總表、`gates --labels labels/fg.json` 每一關判對幾成、`probe --model …` 判改動的問法小實驗（要 Ollama），計畫用完、改用保底速度的那一段（`finish` 的 `used_up`）。班 H、I 是第三批（2026-12-16；框架討論紀錄第 4 節〈新的一批 H、I〉、設計筆記 2.216）：車的 log 照 amr_base_sw 的原文（沒有電量的行）、快照的站 granted 與 queue 寫工作項，前七班照舊（已知的限制）；平台的循環工作包（`platform_loop`）、閒置回待命區（`IdleFloor`）。`replay.py --shifts <班,…>`：照觸發規則找出每一件事（`triggers.group`：同一個對象 10 分鐘內的觸發合併成一件，連帶觸發記在 `follow_ups`；`triggers.find` 停了 10 分鐘再出現重新計次），每一件照推的時間剪一份資料夾（`replay.cut`：只到觸發後 30 秒、快照是那一刻的），agent 只看得到它；沒對上標準答案的記成多推、沒推到的記成漏推。產生器把沒出事的車照時間順序一起排（`shift.Floor`）：同一站同一時間只有一台車，出事的那幾件要用的站先佔好、快到時停在那裡的車先開去待命位（第一次量完才發現原本一台一台排，會兩台車停同一站，設計筆記 2.192）。

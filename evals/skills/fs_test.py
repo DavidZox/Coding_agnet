@@ -1,4 +1,4 @@
-"""本機檔案與指令類技能的離線測試：list_dir、search_text、find_file、code_ast_reader、code_defs、change_dir、view_file、host_runcmd、csv_query、
+"""本機檔案與指令類技能的離線測試：list_dir、search_text、find_file、code_ast_reader、code_defs、change_dir、view_file、host_runcmd、
 file_ops、modify_memory、stt_engine、image_inspect（規範見 doc/技能撰寫規範.md）。
 
 每個情境在新的臨時目錄跑（cwd＝臨時目錄）；會寫檔的技能用 HARNESS_LOGS_DIR／HARNESS_MEMORY_FILE 指到臨時目錄，不碰正式的 logs/ 與
@@ -761,58 +761,6 @@ def t_host_args_and_long_output():
     assert "## 輸出（100000 行）" in out and "中間省略" in out and out.splitlines()[-1] == "100000", out[-300:]
 
 
-# ================================================================ csv_query
-CSV = ("stamp,robot,station,battery,note\n"
-       "1729650000999999999,tb1,007,21.5,\n"
-       "1729650001000000001,tb2,012,80,ok\n"
-       "1729650002000000002,tb1,007,19.25,low\n"
-       "1729650003000000003,tb3,003,,missing\n")
-
-
-def t_csv_raw_cells_regression():
-    """csv_query：格子照原文顯示（以前奈秒時間戳被 float 改掉、站點 007 變 7），整數加總不失真"""
-    d = _tmp()
-    _w(d, "bat.csv", CSV)
-    out = run("csv_query_cmd.py", "bat.csv", d=d)
-    assert first_line(out).startswith("[PASS] bat.csv：4 筆、5 個欄位"), out
-    assert "1729650000999999999 ｜ tb1 ｜ 007" in out and "最小 003" in out, out
-    out = run("csv_query_cmd.py", "bat.csv", "--sum", "stamp", d=d)
-    assert "6918600007000000005" in out, out
-
-
-def t_csv_where_sort_group_count():
-    """csv_query：== 運算子、空白格不算符合數字比較、--sort 遇到空白格不當掉、只給 --group 算每組筆數、0 筆的 --count 回 0"""
-    d = _tmp()
-    _w(d, "bat.csv", CSV)
-    out = run("csv_query_cmd.py", "bat.csv", "--where", "robot==tb1", d=d)
-    assert "符合 robot=tb1 的有 2 筆" in first_line(out), out
-    out = run("csv_query_cmd.py", "bat.csv", "--where", "battery<25", d=d)
-    assert "的有 2 筆" in first_line(out) and "tb3" not in out.split("\n", 1)[1], out
-    out = run("csv_query_cmd.py", "bat.csv", "--sort", "note", d=d)
-    assert out.startswith("[PASS]") and "空白排最後" in out and out.splitlines()[-1].startswith("1729650000999999999"), out
-    out = run("csv_query_cmd.py", "bat.csv", "--group", "robot", d=d)
-    assert "每一組（robot）的筆數，共 3 組" in out and "tb1 ｜ 2" in out, out
-    out = run("csv_query_cmd.py", "bat.csv", "--where", "robot=tb9", "--count", d=d)
-    assert "的有 0 筆" in first_line(out) and "筆數：0" in out and "tb1、tb2、tb3" in out, out
-
-
-def t_csv_head_cap_and_errors():
-    """csv_query：--head 上限 60 並說還有幾筆；欄位不存在、--where 格式、不認識的參數、找不到檔案、空檔案、非數值欄位都是 [ERROR]"""
-    d = _tmp()
-    _w(d, "big.csv", "n,v\n" + "".join(f"{i},{i * 2}\n" for i in range(100)))
-    out = run("csv_query_cmd.py", "big.csv", "--sort", "v", "--desc", "--head", "80", d=d)
-    assert "列出 60／100 筆" in out and "--head 上限 60" in out and "還有 40 筆" in out.splitlines()[-1], out[-300:]
-    _w(d, "bat.csv", CSV)
-    _w(d, "empty.csv", "")
-    assert_error(run("csv_query_cmd.py", "bat.csv", "--max", "nope", d=d), "沒有欄位「nope」", "欄位有：", "下一步")
-    assert_error(run("csv_query_cmd.py", "bat.csv", "--where", "robot", d=d), "--where 的格式", "下一步")
-    assert_error(run("csv_query_cmd.py", "bat.csv", "--bogus", d=d), "不認識的參數", "用法")
-    assert_error(run("csv_query_cmd.py", "bat.csv", "--head", "x", d=d), "--head")
-    assert_error(run("csv_query_cmd.py", "bt.csv", d=d), "找不到檔案", "bat.csv")
-    assert_error(run("csv_query_cmd.py", "empty.csv", d=d), "是空的", "下一步")
-    assert_error(run("csv_query_cmd.py", "bat.csv", "--avg", "robot", d=d), "沒有數值", "下一步")
-
-
 # ================================================================ file_ops
 def t_fileops_option_order_no_corruption():
     """file_ops：--new 在 --old 前面也對（以前把 `0.3" --old "max_vel_x: 0.5` 寫進檔案）；內容在路徑前面也對（以前建出名為 --text 的檔案）"""
@@ -1131,7 +1079,7 @@ def t_fs_root_limit():
     lim = {"HARNESS_FS_ROOT": d}
     for name, args in (("cat_cmd.py", [secret]), ("ls_cmd.py", [out]), ("cd_cmd.py", [out]), ("grep_cmd.py", ["s3cret", out]),
                        ("find_file_cmd.py", ["secret", out]), ("cat_cmd.py", ["link.txt"]),
-                       ("cat_cmd.py", [f"../{os.path.basename(out)}/secret_zq.txt"]), ("csv_query_cmd.py", [secret]),
+                       ("cat_cmd.py", [f"../{os.path.basename(out)}/secret_zq.txt"]),
                        ("cat_cmd.py", [os.path.join(out, "secret_zz.txt")])):
         o = run(name, *args, d=d, **lim)
         assert_error(o, "不在可以使用的範圍裡", f"CURRENT_WORKING_DIRECTORY：{d}")

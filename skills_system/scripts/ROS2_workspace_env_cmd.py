@@ -1,5 +1,5 @@
 """ROS2_workspace_env：確認容器裡的 ROS 2 Workspace（install/setup.bash 載入得了）並記錄成目前的 Workspace（末行
-[ROS2_WORKSPACE] 標記，之後 ROS2_*、數據技能會自動載入它）；可在同一個 shell 執行一個指令（--command）；
+[ROS2_WORKSPACE] 標記，之後 ROS2_* 技能會自動載入它）；可在同一個 shell 執行一個指令（--command）；
 --discover 列出容器裡有 install/setup.bash 的 Workspace（不知道路徑時自己找，不必先問使用者）。
 
 - 參數（parse_args，純函式；guard 用 command 判斷要不要請使用者確認）：--workspace <路徑>（根目錄或它的 install 都可以，
@@ -189,7 +189,7 @@ def confirm(container, ws, command, timeout):
     summary = _ws_summary(info)
     if not command:
         body = (f"[PASS] 已確認{where}的 ROS 2 Workspace：{path}（{summary}；{dom}）。已記錄為目前的 Workspace："
-                f"之後的 ROS2_*、數據技能會自動載入它（自訂訊息型別才讀得到）。")
+                f"之後的 ROS2_* 技能會自動載入它（自訂訊息型別才讀得到）。")
         return f"{with_target_marker(body, container).rstrip()}\n{marker}"
     s_tag, e_tag = f"__CAH_CMD_{tag}__", f"__CAH_END_{tag}__"
     cmd_out = out.split(s_tag, 1)[1] if s_tag in out else ""

@@ -489,7 +489,7 @@ def render(o, col, r, perm, other, excludes, per_file, total_cap, fixed, single_
         hints = []
         binaries = _binary_note(o["paths"])
         if binaries:
-            hints.append(f"{'、'.join(binaries)} 是二進位檔，search_text 不搜（影像用 image_inspect；mcap 用 mcap_analyzer／rosout_parser）")
+            hints.append(f"{'、'.join(binaries)} 是二進位檔，search_text 不搜（影像用 image_inspect）")
         if not fixed and "|" not in o["pattern"]:
             hints.append("可以用 | 加同義詞再搜一次，例如 error|fail|exception")
         if excludes and searched_dirs:

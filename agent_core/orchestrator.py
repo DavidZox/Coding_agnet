@@ -449,9 +449,6 @@ class DomainMixin:
         if too_big:
             self._domain_turn["limit_stop"] = "too_big"
         report = (job.get("result") or {}).get("report") or ""
-        analysis = domain_session.analysis_reports(self, job)
-        if analysis:                # 領域 session 裡執行的數據分析（原樣附在報告裡），主對話的回答照它核對（analysis_reply_check）
-            self.note_analysis_report(analysis[-1][1])
         self._domain_turn["reports"].append(report)
         entry["report"] = report
         text = prefix + _d("report", status=domain_session.STATUS_TEXT.get(job["status"], job["status"]), report=report)

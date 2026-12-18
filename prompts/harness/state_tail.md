@@ -1,5 +1,5 @@
 動態區（agent_core/prompt.py 的 build_state_tail）：每次呼叫主模型時接在最後一則訊息後面、不寫進對話歷史——目前狀態（工作目錄、
-容器、ROS 2 Workspace、目前的數據）、Objective、檢索清單的最新一筆（tool_use_index.md 的 index_pointer）。{名稱} 是程式填的值。
+容器、ROS 2 Workspace）、Objective、檢索清單的最新一筆（tool_use_index.md 的 index_pointer）。{名稱} 是程式填的值。
 
 <!-- @objective -->
 ## CURRENT PRIMARY OBJECTIVE
@@ -26,15 +26,6 @@
 <!-- @header -->
 [harness state]
 （以下是系統每次附上的目前狀態，不是使用者說的話；請回應上面那則訊息）
-
-<!-- @analysis_data -->
-- CURRENT_ANALYSIS_DATA: {data}
-
-<!-- @analysis_data_none -->
-（未設定：數據技能第一次指定數據後會記住；也可以給實驗名稱或 latest）
-
-<!-- @analysis_last_job -->
-- LAST_ANALYSIS_JOB: {id}（{status}；報告 logs/{dirname}/{id}/report.md）
 
 <!-- @target_none -->
 （未設定：需要容器時先用 docker_containers 查、docker_open 選定）

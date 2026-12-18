@@ -4,7 +4,6 @@ import ollama
 import os
 import threading
 import time
-from .analysis_job import AnalysisMixin
 from .archive import ArchiveMixin
 from .compression import CompressionMixin
 from .config import (
@@ -33,7 +32,7 @@ from .turn_guard import TurnGuardMixin
 
 class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
                  ToolSummaryMixin, ToolUseIndexMixin, ArchiveMixin, TrajectoryMixin, CompressionMixin,
-                 PerfMixin, TurnGuardMixin, AnalysisMixin, DomainMixin, PushedMixin):
+                 PerfMixin, TurnGuardMixin, DomainMixin, PushedMixin):
     def __init__(self, model="gemma4:e4b", max_history=None, summary_model=None):
         # max_history：訊息「則數」滑動視窗，預設停用（None）。上下文大小統一以 token 門檻
         # （TOKEN_THRESHOLD）觸發壓縮歸檔；這個參數只保留作為極端情境的保險絲，需要時再開。
@@ -161,16 +160,7 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         self.trajectory_seq = self._max_archived_id()
 
         self.last_reply_retry = None  # 最近一次 ask_ai 是否因「空白回覆」或「寫到長度上限被截斷」自動重試過（給 UI 顯示的說明），見 ask_ai
-        # 📊 數據解析（analysis_job.py）：目前分析的數據（容器內路徑；ROS 2 數據技能末行的 [ANALYSIS_DATA] 同步，比照目標容器）、
-        # 數據根目錄與預設容器（logs/analysis_settings.json）、最近一次 analysis_run、寫進度（events.jsonl）的鎖，
-        # 以及執行中回報進度的 callback（Web 執行工具時設定，把進度推到右欄；CLI 直接 print）
-        self.analysis_data = ""
-        self.analysis_cfg = self.load_analysis_settings()
-        if not self.target_container and self.analysis_cfg.get("container"):
-            self.target_container = self.analysis_cfg["container"]   # 📊 面板設定的預設容器（數據技能都在容器內執行）
-        self.analysis_last = None
-        self.analysis_mark_interrupted()   # 上一次沒做完就結束的 job 標成中斷（面板才不會一直顯示分析中）
-        self._analysis_lock = threading.RLock()
+        # 執行中回報進度的 callback（Web 執行工具時設定，把提煉、領域 session、低階執行器的進度推到右欄；CLI 直接 print）
         self.progress_callback = None
 
     # ---------------------------------------------------------------- 🧠 主對話的模型與 thinking（Web Console 的「🧠 模型」）

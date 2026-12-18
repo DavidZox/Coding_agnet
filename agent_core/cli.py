@@ -1,6 +1,5 @@
 """CLI 介面（python3 Agent_Runner.py）：互動迴圈、slash 指令。"""
 
-from . import prompt_files
 from .agent import SkillAgent
 from .config import (
     NUM_CTX,
@@ -14,8 +13,6 @@ from .config import (
 from .protocol import attach_skill_docs, is_exempt_result, tool_result_message
 from .turn import (_append_discarded_tool_result, _content_for_context, after_turn_compression, context_kind, listing_raw,
                    oversized_notice)
-
-_DIRECT = "harness/direct_commands.md"   # /analyze 替使用者與 AI 放進主對話的那兩則
 
 
 def _context_content_for_cli(agent, result, tool_tokens, use_summary):
@@ -35,40 +32,6 @@ def _context_content_for_cli(agent, result, tool_tokens, use_summary):
         print(f"🧠 主對話收到：完整原文（≈{tool_tokens} tokens，未縮減）")
     return content
 
-def _handle_analysis_command(agent, text):
-    """CLI 的 /analysis 系列設定（/analyze 要跑一個回合，在 main() 處理；Web 是 web_app/analysis.py）。回傳 True＝已處理。"""
-    lower = text.lower()
-    if not lower.startswith("/analysis"):
-        return False
-    cmd, _, arg = text.partition(" ")
-    cmd, arg = cmd.lower(), arg.strip()
-    if cmd == "/analysis_data":
-        if arg:
-            agent.analysis_data = "" if arg == "-" else arg
-        print(f"📊 目前分析的數據：{agent.analysis_data or '（沒有；工具會用 latest 或你指定的數據）'}")
-    elif cmd == "/analysis_root":
-        if arg:
-            agent.analysis_cfg["data_root"] = "" if arg == "-" else arg
-            agent.save_analysis_settings()
-        print(f"📊 數據根目錄：{agent.analysis_cfg.get('data_root') or '自動尋找（容器的 /workspace 底下的 experiment_logs）'}")
-    elif cmd == "/analysis_container":
-        if arg:
-            agent.analysis_cfg["container"] = "" if arg == "-" else arg
-            agent.save_analysis_settings()
-            if agent.analysis_cfg["container"] and not agent.target_container:
-                agent.target_container = agent.analysis_cfg["container"]
-        print(f"📊 預設容器：{agent.analysis_cfg.get('container') or '（沒有）'}；目前的目標容器：{agent.target_container or '（沒有）'}")
-    elif cmd == "/analysis":
-        jobs = agent.analysis_list_jobs(10)
-        for j in jobs:
-            print(f"- {j['id']}｜{j['status']}｜{j['data_label']}｜重點 {j['highlights']} 則｜{j['question'][:50]}")
-        if not jobs:
-            print("📊 還沒有數據分析 job：/analyze [問題] 開始。")
-    else:
-        print("📊 /analyze [問題]、/analysis（最近的 job）、/analysis_data <數據>、/analysis_root <路徑>、/analysis_container <容器>")
-    return True
-
-
 def main():
     agent = SkillAgent(
         model="gemma4:e4b",
@@ -82,7 +45,7 @@ def main():
     pending_skill_blocks = []  # 👈 /skill <名稱> 手動載入的技能規格，隨下一則新任務訊息一起送出
 
     print("\n" + "="*50)
-    print("ROS 2 數據解析 Agent + Token Tracker 已啟動（/analyze [問題]＝數據分析：事實報告）")
+    print("AI Agent（調度系統的資訊整合）+ Token Tracker 已啟動")
     print(f"執行前關卡：{'開' if agent.guard_enabled else '關'}（/guard on|off）")
     print("="*50)
     for notice in agent.pop_notices():   # 例如長期記憶超過載入上限
@@ -213,27 +176,6 @@ def main():
             # --- 基礎指令 ---
             if user_msg.lower() in ['exit', 'quit']:
                 break
-            if user_msg.strip().lower() == "/analyze" or user_msg.strip().lower().startswith("/analyze "):
-                # 📊 直接交給數據分析（同主模型選用 analysis_run），報告進主對話後讓 AI 依報告回答、可以接著追問
-                import json as _json
-                question = user_msg.strip()[len("/analyze"):].strip()
-                agent.set_current_task(question or user_msg.strip())
-                agent.messages.append({'role': 'user', 'content': question or prompt_files.load(_DIRECT, "analyze_default_question")})
-                # 「/analyze --data exp_x 問題」的選項照原樣交給 analysis_run（跟 Web 共用 analyze_command_args）
-                action = {"command": "scripts/analysis_run_cmd.py", "args": agent.analyze_command_args(question)}
-                agent.messages.append({'role': 'assistant', 'content': _json.dumps(
-                    {"thought": prompt_files.load(_DIRECT, "analyze_thought"), "reply": prompt_files.load(_DIRECT, "analyze_reply_cli"),
-                     "action": action}, ensure_ascii=False)})
-                result = agent.run_tool({"action": action}, approved=True, direct=True)     # 使用者直接指定的：不經過領域
-                print(f"\n🚀 系統回傳:\n{'-'*30}\n{result}\n{'-'*30}")
-                tokens = agent.count_tokens(result)
-                agent.total_tool_tokens += tokens
-                agent.messages.append({'role': 'user', 'content': tool_result_message(
-                    _context_content_for_cli(agent, result, tokens, tool_summary_mode), action)})
-                execute_turn()
-                continue
-            if _handle_analysis_command(agent, user_msg.strip()):   # 📊 /analysis、/analysis_data、/analysis_root…
-                continue
             if user_msg.lower() == '/clear':
                 agent.reset_conversation()
                 print("🧹 記憶已清空。")

@@ -1,9 +1,4 @@
 {
- "analysis_selftest": {
-  "label": "第 22 步：分析的真的題目（評分與出題的自我測試）（2026-12-01）",
-  "passed": 13,
-  "total": 13
- },
  "chat_selftest": {
   "label": "資訊統整第 0 階段：收斂（推來的事件只留一條路、拿掉評測用的開關與第二種上下文模式）（2026-12-17）",
   "passed": 23,
@@ -14,15 +9,10 @@
   "passed": 30,
   "total": 30
  },
- "data_live": {
-  "label": "凍結工具的自我測試：api 組加 t_domain_lists_views、容器組加 t_runcmd_host_paths、數據組加 t_not_found_next（2026-12-04）",
-  "passed": 9,
-  "total": 9
- },
  "domain_selftest": {
-  "label": "資訊統整第 1 階段第 4 步的追蹤第二段（網頁）（2026-12-18）",
-  "passed": 90,
-  "total": 90
+  "label": "整理：找原因的列猜測與演練收起來（拿掉列猜測、查證、判根據、往下一層、核對手冊的 9 項；網頁那一項加 📊 拿掉、📷 留著、右欄放大）（2026-12-18）",
+  "passed": 81,
+  "total": 81
  },
  "edg_selftest": {
   "label": "第 58 輪（續）（第 1 級修正拿掉整個包在一對引號裡的新參數的引號）（2026-11-30）",
@@ -34,11 +24,6 @@
   "passed": 22,
   "total": 22
  },
- "incidents_selftest": {
-  "label": "第 28 步 第 2 步補兩個缺口與三個通用的修正（2026-12-14）",
-  "passed": 14,
-  "total": 14
- },
  "integrity": {
   "label": "資訊統整第 1 階段第 2 步之一（事件字典）（2026-12-17）",
   "passed": 16,
@@ -48,11 +33,6 @@
   "label": "評測 worker 的可用範圍（t_worker_fs_root）、沒回應的寫法補「收不到」「publisher 0 個」（2026-12-03）",
   "passed": 19,
   "total": 19
- },
- "rehearsal_selftest": {
-  "label": "資訊統整第 0 階段：收斂（推來的事件只留一條路、拿掉評測用的開關與第二種上下文模式）（2026-12-17）",
-  "passed": 16,
-  "total": 16
  },
  "repo_selftest": {
   "label": "第 18 步（分級的題目）（2026-12-01）",
@@ -65,23 +45,13 @@
   "total": 11
  },
  "skills": {
-  "label": "第 28 步 調度系統的機器人與站點查法列出查證要用的欄位（2026-12-12）",
-  "passed": 135,
-  "total": 135
+  "label": "整理：數據解析收起來（拿掉 csv_query 3 項、數據技能 8 項）（2026-12-18）",
+  "passed": 124,
+  "total": 124
  },
  "skills_sandbox": {
   "label": "凍結工具的自我測試：api 組加 t_domain_lists_views、容器組加 t_runcmd_host_paths、數據組加 t_not_found_next（2026-12-04）",
   "passed": 17,
   "total": 17
- },
- "tools_live:exp_5090_overheat": {
-  "label": "第 5 步（6958dac）（2026-11-20）",
-  "passed": 21,
-  "total": 21
- },
- "tools_live:gen_s1_005": {
-  "label": "第 5 步（6958dac）（2026-11-20）",
-  "passed": 24,
-  "total": 24
  }
 }

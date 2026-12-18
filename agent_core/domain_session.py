@@ -41,8 +41,8 @@ import time
 
 from skills_system.scripts import _results_common
 from . import answers, composite, gaps, limits, prompt_files, skill_spec
-from .config import (ANALYSIS_REPORT_HEAD, DOMAIN_GAP_CHECKS_MAX, DOMAIN_JOBS_DIRNAME, DOMAIN_JOBS_KEEP, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESELECT_MAX,
-                     DOMAIN_STEPS_MAX, DOMAIN_SYNTAX_LINES, DOMAIN_TURNS_MAX, DOMAIN_UNREACHABLE_MARKS, GUARD_DENIED_TAG, GUESS_VERDICTS, NUM_CTX, REPLY_ARGS_CHARS,
+from .config import (DOMAIN_GAP_CHECKS_MAX, DOMAIN_JOBS_DIRNAME, DOMAIN_JOBS_KEEP, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESELECT_MAX,
+                     DOMAIN_STEPS_MAX, DOMAIN_SYNTAX_LINES, DOMAIN_TURNS_MAX, DOMAIN_UNREACHABLE_MARKS, GUARD_DENIED_TAG, NUM_CTX, REPLY_ARGS_CHARS,
                      REPLY_THOUGHT_CHARS, TOKEN_THRESHOLD, TOOL_RESULT_TOKEN_THRESHOLD, TOOL_SUMMARY_DEFAULT)
 from .jobstore import JobStore
 from .protocol import parse_answers, tool_result_message
@@ -132,18 +132,6 @@ def parse_form(raw, params=None):
     return out
 
 
-def analysis_reports(agent, job):
-    """這個 session 裡 analysis_run 的事實報告：[(#編號, 原文)]（從存檔讀；原樣附在報告裡，主對話的回答照它核對）。"""
-    out = []
-    for st in job.get("steps") or []:
-        if st.get("skill") == "analysis_run" and st.get("status") == "PASS" and st.get("result_ids"):
-            path = agent.result_file_path(st["result_ids"][0])
-            text = "\n".join(_results_common.read_body(path)[1]).strip() if path else ""
-            if text.startswith(ANALYSIS_REPORT_HEAD):
-                out.append((st["result_ids"][0], text))
-    return out
-
-
 def steps_text(job):
     """每一步的一行（主 session 再交辦時的「上一次的經過」、評測的紀錄）。"""
     return "；".join(f"{st['skill']}（{st['how']}）→ {st['status']}" for st in job.get("steps") or []) or "沒有用技能"
@@ -178,7 +166,7 @@ class DomainSession:
 
     # ---------------------------------------------------------------- 進入點
     def start(self, question, goal, items, previous=None, attempt=1, earlier=None, background=None, constraints=None, dropped=None, added=None,
-              denied=None, known=None, allowed=None, given=None, judge=()):
+              denied=None, known=None, allowed=None, given=None):
         """items：要回答的項目——每一項是使用者的原話（orchestrator 核對過；框架討論紀錄第 27 輪）。previous：同一個問題之前交辦的經過
         （[{"n", "job", "status_text", "note", "steps"}]，orchestrator 從這一回合的紀錄取）。earlier：這一則之前的對話（[{"user", "reply"}]，
         orchestrator._earlier_turns）→【前文】（_context；框架討論紀錄第 28 輪）。background、constraints：使用者說明的背景與要求的限制
@@ -189,8 +177,7 @@ class DomainSession:
         allowed：回答的核對裡本來就有的字（_allowed）；None＝問題整則算。系統推來的事件只給推來的那一行、要查的、已知與手冊的建議——問題裡附上的紀錄
         不算，寫到要在引用的行裡（框架討論紀錄第 2 節〈第 28 步：第 3 步量完之後（定案）〉的 1）。
         given：程式給的、附 檔名:行號 的行（系統推來的事件的已知與附上的紀錄；只收「檔名:行號　內容」的）→ 沒有用工具讀過也可以當出處，
-        核對照樣看那一行（_cited；〈第 28 步：第 4 步量完之後（定案）〉）。
-        judge：回報時要寫判定（verdict：成立／不成立／查不到）的項目編號（推來的事件查證一個猜測；schemas._answer）。"""
+        核對照樣看那一行（_cited；〈第 28 步：第 4 步量完之後（定案）〉）。"""
         jid = self.store.new_id()
         self.store.prune(DOMAIN_JOBS_KEEP)
         job = {"id": jid, "kind": "domain", "status": "running", "created": _now(), "updated": _now(), "cwd": self.agent.current_cwd,
@@ -200,7 +187,6 @@ class DomainSession:
                "given": [f"{h}　{b}" for h, b in answers.given_lines(given)],
                "previous": list(previous or []), "earlier": list(earlier or []), "context": None, "domains": [], "picks": [], "unreachable": {}, "messages": [], "steps": [], "turns": 0, "form": None, "forms": 0,
                "blocked": [], "sources": "", "need_user": None, "asked": [], "nudged": False, "answers": [], "problems": {}, "result": None}
-        job["judge"] = list(judge)
         job["system"] = self._system()
         job["context"] = self._context(job)
         job["messages"].append({"role": "user", "content": self._first(job)})
@@ -247,8 +233,7 @@ class DomainSession:
                 return self._end(job, "stopped", f"技能用了 {DOMAIN_STEPS_MAX} 次（上限）", "照做到的收尾")
             if job["turns"] >= DOMAIN_TURNS_MAX:
                 return self._end(job, "stopped", f"回了 {DOMAIN_TURNS_MAX} 輪還沒有回報（上限）", "照做到的收尾")
-            parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), must=self._must(job),
-                                                               judge=job.get("judge") or ()), parse_reply)
+            parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), must=self._must(job)), parse_reply)
             if parsed is None:
                 return self._end(job, "failed", "領域 session 的模型沒有回覆（或回覆不是 JSON）")
             job["turns"] += 1
@@ -292,8 +277,7 @@ class DomainSession:
         report；回報照 _problems 核對、帶著核對的結果收尾（狀態照舊是 stopped；不再交回修、不問程式寫的問句、不對照限制：沒有步數了）。
         回覆不是 JSON、state 不是 report 或沒有 answers 回 None（照做到的收尾）。"""
         self._tell(job, _s("cap_report", why=why), f"{why}：請它照做到的回報一次")
-        parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), states=("report",), must=self._must(job),
-                                                           judge=job.get("judge") or ()),
+        parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), states=("report",), must=self._must(job)),
                                 parse_reply)
         if parsed is None:
             return None
@@ -548,11 +532,10 @@ class DomainSession:
         return bool(prev)
 
     def _state_now(self):
-        """執行一步時的狀態（同樣的技能與參數在不同的狀態下結果不同）：工作目錄、目標容器與容器裡的目錄、ROS 2 工作區、數據。"""
+        """執行一步時的狀態（同樣的技能與參數在不同的狀態下結果不同）：工作目錄、目標容器與容器裡的目錄、ROS 2 工作區。"""
         a = self.agent
         ws = getattr(a, "current_ros2_workspace", None) or {}
-        return [a.current_cwd or "", a.container_cwd or "", a.target_container or "", ws.get("container") or "", ws.get("path") or "",
-                getattr(a, "analysis_data", None) or ""]
+        return [a.current_cwd or "", a.container_cwd or "", a.target_container or "", ws.get("container") or "", ws.get("path") or ""]
 
     def _contract(self, job, spec, cells):
         """表單的每一欄（{參數: {"quote", "value"}}）→ ({名稱: {"value", "quote"（核對過的那一段）, "source"}}, [沒過的說明], [沒過的參數])。
@@ -882,12 +865,6 @@ class DomainSession:
                                            locate=lambda token: answers.rows_with(archives, token, job["cwd"], job.get("given")))
         for k, why in self._stale_refs(given).items():
             problems.setdefault(k, []).append(why)
-        # 要寫判定的項目寫了成立：出處要對到行（只寫整份 #編號 的看不出靠的是哪一行，之後判根據只看引用的行；框架討論紀錄第 4 節〈f6 量完之後〉）
-        for a in given or []:
-            if a.get("item") in (job.get("judge") or ()) and a.get("status") == "answered" and a.get("verdict") == GUESS_VERDICTS[0] and not any(
-                    self._cited(job, ref, archives, a.get("text") or "", a.get("refs") or [])[0] == "line"
-                    for ref in list(a.get("refs") or []) + [m.group() for m in answers.CITE.finditer(a.get("text") or "")]):
-                problems.setdefault(a["item"], []).append(_s("why_verdict_line"))
         return problems
 
     def _stale_refs(self, given):
@@ -965,27 +942,7 @@ class DomainSession:
                              + ("（使用者同意）" if st.get("guard") else ""))
         if not job["steps"]:
             lines.append("（沒有用任何技能）")
-        for rid, text in analysis_reports(self.agent, job):      # 數據分析的報告原樣附上（主對話照它核對回答）
-            lines += ["", f"## 數據分析的報告（#{rid}，原樣）", text]
         return "\n".join(lines)
-
-    def cited_lines(self, job, item=None):
-        """每一項回答引用過、程式讀得到的行（沒通過核對的、查不到附的出處也算；同一行只帶一次），寫成 given 的「檔案:行號　內容」→ 往下一層照它列下一站
-        （pushed.py）。回答文字裡寫的 檔案:行號 也算
-        （核對本來就把內文的當出處；出處只寫整份 #編號時靠它，框架討論紀錄第 2 節〈第 2 步補兩個缺口，與第三班找出的三個通用修正（定案）〉）。
-        item：只看那一項的回答（判根據只看查證的第 1 項，建議那一項引用的不算；第 4 節〈f6 量完之後〉）；None 是每一項。"""
-        archives, out, given = self._archives(job), {}, dict(answers.given_lines(job.get("given")))
-        for a in job.get("answers") or []:
-            if not 1 <= a.get("item", 0) <= len(job["items"]) or item not in (None, a["item"]):
-                continue
-            text = a.get("text") or ""
-            for ref in answers.expand_refs(a.get("refs") or [], archives, job["cwd"], text) + [m.group() for m in answers.CITE.finditer(text)]:
-                kind, rows, _, _ = self._cited(job, ref, archives)
-                for r in rows if kind == "line" else []:
-                    head, _, body = r.partition("：")       # 對到的行寫成 檔案:行號：內容
-                    # 同一行只帶一次：工具讀到的原文（秒數）與程式給的寫法（時:分:秒）都對得到時，用程式給的（跟已知的寫法一樣）
-                    out.setdefault(head, given.get(head, body))
-        return [f"{h}　{b}" for h, b in out.items()]
 
     def answer_lines(self, job, problems=None):
         """每一項的回答（報告與系統推來的事件的回覆共用，pushed.py）：答到的附出處（#2: 595 列成對到的 檔案:行號）與那一行的原文、查不到的寫原因、

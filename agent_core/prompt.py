@@ -206,7 +206,6 @@ class PromptMixin:
         blocks = [
             state,
             workspace_line,
-            self.analysis_state_line(),   # 📊 目前分析的數據、最近一次 analysis_run（analysis_job.py）
             self._build_objective_prompt(),
             self.tool_use_index_pointer(),
         ]

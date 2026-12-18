@@ -88,20 +88,12 @@ def build_stats():
         "main_think": bool(agent.main_think),
         "summary_model": agent.summary_model,
         "parallel_cal": state["parallel_cal"],
-        "analysis_mode": state.get("analysis_mode", False),   # 📊 分析模式
-        "analysis": _analysis_header(),                         # 最近一次數據分析 job
-        "analysis_data": agent.analysis_data,                   # 目前分析的數據（CURRENT_ANALYSIS_DATA）
         "compressing": agent.compression_in_progress(),
         "last_compression": agent.last_compression,
         # 背景壓縮完成／失敗的通知：每次組 stats 時取走（stats 會隨每個事件與 /api/status 送到前端，
         # 前端把它們渲染成系統訊息），同一則不會重複出現
         "notices": agent.pop_notices(),
     }
-
-
-def _analysis_header():
-    from .analysis import header_label   # analysis.py 匯入 state，延後匯入避免循環
-    return header_label()
 
 
 def _current_tool_action():
@@ -335,21 +327,6 @@ def answer_domain_turn(text, events, cancel=False):
     if not result:
         return False
     outcome = _handle_tool_result(result, events)
-    if outcome == "continue":
-        return run_turn(events)
-    return outcome == "await"
-
-
-def run_analysis_turn(question, events, data=None):
-    """📊 /analyze 與分析模式：不經過主模型決定，直接執行 analysis_run（同主模型選用它時的 action），報告照一般工具結果
-    進主對話（auto 直接加入、manual／hybrid 等你決定），之後主模型依報告回答、可以接著追問。回傳是否在等使用者決策。"""
-    import json
-    action = {"command": "scripts/analysis_run_cmd.py", "args": agent.analyze_command_args(question, data)}   # 選項的處理跟 CLI 共用
-    reply = prompt_files.load("harness/direct_commands.md", "analyze_reply_web")
-    agent.messages.append({"role": "assistant", "content": json.dumps(
-        {"thought": prompt_files.load("harness/direct_commands.md", "analyze_thought"), "reply": reply, "action": action}, ensure_ascii=False)})
-    events.append({"channel": "chat", "role": "assistant", "text": reply, "action": action_text(action)})
-    outcome = _handle_tool_result(agent.run_tool({"action": action}, approved=True, direct=True), events)   # 使用者直接指定的：不經過領域
     if outcome == "continue":
         return run_turn(events)
     return outcome == "await"
