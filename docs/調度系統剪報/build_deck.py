@@ -932,6 +932,42 @@ text(s, 4.85 + 6.3 + 0.15, y_note, 8.1 - 6.3 - 0.15, y - y_note - 0.12,
       [("實際跑：", {"size": 9.5, "bold": True}), (f"網頁跟著跑點的同一個，從事件到網頁讀到 {WR['lag']:.2f} 秒（怎麼量的（提醒））。", {"size": 8.5})]],
      fill=T.ACCENT_3, tint=0.9, after=4, name="怎麼拍的")
 
+
+# ---------------------------------------------------------------- 第 8 站的例外：資料庫重建了也接著追（〈st4d〉，正式跑的那一次）
+RB = D["rebuild"]
+s = station(8, f"每秒讀之前：先問讀到的那一號還是不是原來那一筆（量的時候：第 1 站到站之後把資料庫的容器連資料刪掉重建，{RB['run']}）",
+            [(R["tracking.Board._moved"], "_moved：讀到的那一號還在不在、時間一不一樣"),
+             (R["eventdb.upto"], "upto：編號不大於那一號的最後一筆（照編號往回找一筆）"),
+             (R["tracking.Tracker.reset"], "reset：說一次，之後從新的資料庫照新的編號讀"),
+             (R["tracking._ident"], "_ident：同一筆再讀到不再留（時間、哪個程式、原文都一樣）"),
+             (R["tracking.tick"], "tick：讀不到事件資料庫時，車的位置與進度照樣寫"),
+             (R["tracking.resume"], "resume：重新開照存檔接著追，不回資料庫重讀"),
+             (R["sim.rebuild_db"], "rebuild_db：量的時候刪掉、重建資料庫的容器（量法，不是產品）")],
+            [(DOC["rules_st4d"], "規則 1～5（跑之前寫）")],
+            "對話裡另外一則「⚠ 資料庫重建」，只說一次；之後照新的編號追到完成；存檔多記這一包自己的紀錄（rows.jsonl），重新開不回資料庫重讀",
+            ["唯讀帳號要照部署的方式重建；在那之前網頁上方照實說「讀不到事件資料庫」"], suffix="：資料庫重建了也接著追")
+ICON = {"資料庫重建": "⚠ ", "提醒": "⏰ ", "沒等到": "⏰ "}
+rows = [["從刪掉起", f"發生什麼（{RB['run']} 那一次；追蹤說的照原文）"]]
+timeline = ([(0.0, [(f"把資料庫的容器連資料刪掉（{RB['removed'][:8]}；舊的資料庫寫到第 {RB['before']} 號、追蹤讀到第 {RB['read']} 號）", {})]),
+             (RB["ready"], [("調度系統自己重新連上、建好資料表；暫存在記憶體的照原本的時間、新的編號寫進去", {})]),
+             (RB["reader"], [("唯讀帳號照部署的方式建好（在這之前 harness 讀不到）", {})])]
+            + [(n["s"], [(ICON.get(n["kind"], "📍 ") + n["kind"] + "　", {"bold": True}), (n["text"], {})]) for n in RB["notices"]])
+for sec, cell in sorted(timeline, key=lambda x: x[0]):
+    rows.append([f"{sec:g} 秒", cell])
+table(s, 4.85, 1.3, 8.1, rows, [0.85, 7.25], size=8, h_row=0.4, head_h=0.28)
+y = 1.3 + 0.28 + 0.4 * (len(rows) - 1) + 0.15
+seq = " → ".join(f"{x['s']:g} 秒「{x['tail']}」" for x in RB["outage"])
+text(s, 4.85, y, 8.1, 7.05 - y,
+     [[(f"讀不到的那 {RB['blind_s'][1] - RB['blind_s'][0]:.1f} 秒：", {"size": 10, "bold": True}),
+       (f"網頁上方寫「讀不到事件資料庫」，進度那一則的「車在哪」照樣更新：{seq}。", {"size": 9})],
+      [("多快：", {"size": 10, "bold": True}),
+       (f"唯讀帳號建好之後，追蹤 {RB['reset_lag']} 秒、網頁 {RB['web_reset_lag']} 秒說「資料庫重建」；之後每一步最慢 {RB['worst']}、{RB['web_worst']} 秒，追到完成。"
+        f"網頁讀了 {RB['polls']} 次，每一次都跟存檔一樣；讀不到 {RB['blind']} 次，都在重建的時候。", {"size": 9})],
+      [("錄過的每一次：", {"size": 10, "bold": True}),
+       (f"{RB['replayed']['runs']} 次的紀錄改成從 1 重新編號再重播，都說一次（{RB['replayed']['lag'][0]}～{RB['replayed']['lag'][1]} 秒）；"
+        f"重建的時候沒在跑、之後才重新開的 {RB['replayed']['restart'][0]}～{RB['replayed']['restart'][1]} 秒；其他的通知跟沒改號的一樣。", {"size": 9})]],
+     fill=T.ACCENT_3, tint=0.9, after=4, name="讀不到的那幾秒")
+
 # ---------------------------------------------------------------- 怎麼量
 section_mark("怎麼量、還沒做的")
 s = content("怎麼量的（位置）：規則跑之前寫，三次都要達到")

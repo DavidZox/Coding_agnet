@@ -1,4 +1,4 @@
-"""給 Ollama format= 的 JSON schema：主對話回覆、領域 session 的回覆、滾動摘要、工具摘要、提煉、第 1 級修正。"""
+"""給 Ollama format= 的 JSON schema：主對話回覆、領域 session 的回覆、滾動摘要、工具摘要、提煉、第 1 級修正、聽懂人說的話（從程式列的挑）。"""
 from .config import (DOMAIN_ANSWER_CHARS, DOMAIN_GOAL_CHARS, DOMAIN_ITEM_CHARS, DOMAIN_ITEMS_MAX, DOMAIN_REFS_MAX, PICK_REASON_CHARS,
                      REPLY_ARGS_CHARS, REPLY_COMMAND_CHARS, REPLY_THOUGHT_CHARS, SCHEMA_MAX_CHARS)
 
@@ -90,6 +90,13 @@ def domain_session_schema(domains, items, states=("domains", "skill", "report"),
 def pick_schema(ids):
     """系統推來的事件的「選」（agent_core/pushed.py）：pick——還沒查的「查（固定）」的編號、answer（已知夠回答了）或 own（建議都不對）；reason：為什麼。"""
     props = {"pick": {"type": "string", "enum": list(ids) + ["answer", "own"]}, "reason": _text(PICK_REASON_CHARS)}
+    return {"type": "object", "properties": props, "required": list(props)}
+
+
+def hear_schema(ids, none):
+    """聽懂人說的話（agent_core/hear.py；〈st4r2〉用說的設提醒）：reason——一句為什麼（先寫，再挑）；pick——程式列的編號或 none（都不是）；
+    exact——挑的就是人說的那一刻（不是的話挑的是最接近的）。"""
+    props = {"reason": _text(PICK_REASON_CHARS), "pick": {"type": "string", "enum": list(ids) + [none]}, "exact": {"type": "boolean"}}
     return {"type": "object", "properties": props, "required": list(props)}
 
 

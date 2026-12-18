@@ -57,7 +57,8 @@ def main(run_dir, out, moments, remind=None):
     if parts is None:
         sys.exit(f"[停下來] 讀法檔的 track 一節：{'；'.join(bad) or '沒有'}")
     board = tracking.make(parts, str(COPY / "logs" / "tracking"), sim.Recorded(rows, clock), get, clock)
-    service = track._service["it"] = track.Service([track.Group(board, parts["db"]["window"].total_seconds() / 3600, parts["flow"]["object"])])
+    service = track._service["it"] = track.Service([track.Group(board, parts["db"]["window"].total_seconds() / 3600, parts["flow"]["object"])],
+                                                   str(COPY / "logs" / "remind_jobs"))
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.ConsoleHandler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     chrome = browser.chrome_path()

@@ -211,6 +211,7 @@ DOMAIN_INDEX_NAME = "DOMAIN.md"
 DOMAIN_RESULT_HEAD = "[PASS] 🗺️ "
 # 系統推來的事件（agent_core/pushed.py）：乾淨的 session 選建議的存檔在 logs/plan_jobs/
 PLAN_JOBS_DIRNAME = "plan_jobs"
+REMIND_JOBS_DIRNAME = "remind_jobs"   # 用說的設提醒（〈st4r2〉）：每一句一筆（選了什麼、為什麼；規劃書第 0 節第 7 條）
 # 建議帶著 AI 去查與做（框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉第 2 步）：推來的事件對上手冊、有「查（固定）」的選項時，AI 一次選一個
 # （或已知夠了、建議都不對），程式照選項查、查到的行加進已知，最多選 PICKS_MAX 次（agent_core/pushed.py；存檔在 logs/plan_jobs/，kind=pick）
 PICKS_MAX = 4

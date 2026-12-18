@@ -202,7 +202,7 @@
     <button class="secondary" onclick="trackBar.classList.remove('show')">✖ 都不是</button>
   </div>
   <div id="remind-bar">
-    <span>⏰ <span id="remind-name"></span>到了跟你說：</span>
+    <span id="remind-head"></span>
     <span id="remind-opts"></span><span id="remind-more"></span>
     <button class="secondary" onclick="closeRemind()">✖ 不用了</button>
   </div>
@@ -329,11 +329,15 @@ function renderEvents(events) {
       renderEntry(chatLog, 'domain_ask', askTitle, ev.text);
       domainCandidates = ev.candidates || [];
     } else if (ev.channel === 'track') {
-      // 📍 追蹤的開始（/track、追蹤 …、點按鈕）：開始了就讀狀態（進度那一則由 pollTracking 畫）；好幾個列按鈕；對不到、讀不到照實說
-      if (ev.already) renderEntry(chatLog, 'system', '📍 追蹤', `已經在追「${ev.name}」了`);
-      if (ev.started || ev.already) pollTracking();
-      else if (ev.choices) showTrackChoices(ev);
-      else renderEntry(chatLog, 'system', '📍 追蹤', ev.none || ev.problem || '');
+      // 📍 追蹤的開始（/track、追蹤 …、點按鈕）：開始了就讀狀態（進度那一則由 pollTracking 畫）；好幾個列按鈕；對不到、讀不到照實說。
+      // ⏰ 用說的設提醒（提醒 …）：ev.ask 是給人看的那一張（showAsk）
+      if (ev.ask) showAsk(ev.ask);
+      else {
+        if (ev.already) renderEntry(chatLog, 'system', '📍 追蹤', `已經在追「${ev.name}」了`);
+        if (ev.started || ev.already) pollTracking();
+        else if (ev.choices) showTrackChoices(ev);
+        else renderEntry(chatLog, 'system', '📍 追蹤', ev.none || ev.problem || '');
+      }
     } else if (ev.channel === 'system') {
       renderEntry(toolLog, 'system', '系統', ev.text);
     } else if (ev.channel === 'progress') {
@@ -634,7 +638,7 @@ function showRemindOptions() {
   if (remindBar.dataset.sig === sig) return;
   remindBar.dataset.sig = sig;
   const id = track.asking;
-  document.getElementById('remind-name').textContent = `「${o.name}」`;
+  document.getElementById('remind-head').textContent = `⏰ 「${o.name}」到了跟你說：`;
   const box = document.getElementById('remind-opts');
   box.innerHTML = '';
   o.options.forEach(c => {
@@ -645,6 +649,41 @@ function showRemindOptions() {
   });
   document.getElementById('remind-more').textContent = o.more ? `（還有 ${o.more} 個，前面的到了再列）` : '';
   remindBar.classList.add('show');
+}
+
+function showAsk(a) {
+  // ⏰ 用說的設提醒（〈st4r2〉）：對到的那一個問「對嗎？」（按「對」才等），其他還沒到的列成按鈕（挑錯了直接點對的）；
+  // 挑到的已經到了直接說；沒對到照實說、列按鈕；沒對到或不是剛好再寫一行照卡的通用說法（不寫哪一站）
+  let text = a.none || '';
+  if (a.pick && a.already) text = `${a.pick.text} 已經到了（${a.already}），不用等`;
+  else if (a.pick) text = `我會在 ${a.pick.text} 時提醒你。對嗎？` + (a.exact ? '' : '（你說的那一刻系統沒有記，這是最接近的）');
+  const why = a.by === '程式' ? (a.found && a.found.length ? `程式對到的字：${a.found.join('、')}` : '') : (a.reason ? `AI：${a.reason}` : '');
+  renderEntry(chatLog, 'system', '⏰ 提醒', [text, why ? `（${why}）` : '', a.hint || ''].filter(Boolean).join('\n'));
+  track.asking = null;
+  remindBar.dataset.sig = 'ask:' + (a.ask || '');
+  const box = document.getElementById('remind-opts');
+  box.innerHTML = '';
+  const add = (label, o) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = () => pressAsk(a, o);
+    box.appendChild(b);
+  };
+  if (a.pick && !a.already) add('對', a.pick);
+  (a.others || []).forEach(o => add(o.text, o));
+  if (!box.children.length) { closeRemind(); return; }
+  document.getElementById('remind-head').textContent = a.pick && !a.already ? '⏰ 對嗎？不是的話點一個：' : '⏰ 點一個時機，到了跟你說：';
+  document.getElementById('remind-more').textContent = a.more ? `（還有 ${a.more} 個，前面的到了再列）` : '';
+  remindBar.classList.add('show');
+}
+
+async function pressAsk(a, o) {
+  closeRemind();
+  try {
+    const got = await trackPost('remind', { id: o.id, key: o.key, ask: a.ask || '' });
+    if (got.problem) renderEntry(chatLog, 'system', '⏰ 提醒', got.problem);
+  } catch (e) { renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e); }
+  pollTracking();
 }
 
 function closeRemind() {

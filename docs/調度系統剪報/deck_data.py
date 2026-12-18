@@ -3,7 +3,7 @@
 meta.json 對，對不上就停下來（程式改了做法，要換成新的紀錄再重產）。提醒（〈st4r〉）：實際跑的照現在的量法再核對、重播與改成取消的那一次
 用現在的程式再跑一次，跟錄下來的對。網頁的截圖：同一個資料夾的 web_shot.py 在一份複製的專案裡照紀錄的時間重播進真的網頁、用無頭的 Chrome 拍
 （要有 Chrome）——追蹤的兩張寫在輸出的 JSON 旁邊的 <名字>_web/，提醒的三張（按「⏰ 提醒我」、點了在等、到了）寫在 <名字>_remind/。
-追蹤量的三次（TRACK_RUNS）、網頁量的三次（WEB_RUNS）、提醒量的三次（REMIND_RUNS）與錄過的每一次的提醒重播取自各自的 meta.json。跟著讀的數字取自那一次的紀錄
+追蹤量的三次（TRACK_RUNS）、網頁量的三次（WEB_RUNS）、提醒量的三次（REMIND_RUNS）、資料庫重建正式跑的那一次（REBUILD_RUN）與錄過的每一次的提醒、重建重播取自各自的 meta.json。跟著讀的數字取自那一次的紀錄
 （要連資料庫，重產時不重跑）。多快（讀網頁、寫一句、網頁的資料多舊、車變了到句子對上）從三次錄下來的離線算，寫一句的時間是跑這支的電腦算的；資源監控多久重算、網頁多久重讀從那一次建置用的調度系統程式讀（只用 git 讀）。程式與文件的行號照函式名稱、標題找：程式改了，重產就跟著變。寫成一個 JSON，給同一個資料夾的
 build_deck.py 排成簡報。
 
@@ -34,6 +34,7 @@ RUNS = ("20261217_233020", "20261217_233213", "20261217_233406")   # 位置第�
 TRACK_RUNS = ("20261218_070707", "20261218_070900", "20261218_071052")   # 追蹤第一段正式量的三次（〈st4t〉）
 WEB_RUNS = ("20261218_084433", "20261218_084639", "20261218_084834")     # 追蹤第二段（網頁）正式量的三次（〈st4w〉）
 REMIND_RUNS = ("20261218_161051", "20261218_161251", "20261218_161443")  # 提醒第一段正式量的三次（〈st4r〉）
+REBUILD_RUN = "20261218_184108"              # 事件資料庫重建正式跑的那一次（〈st4d〉規則 4，commit 07da024 之後）
 
 
 def fail(text):
@@ -473,6 +474,46 @@ remind = {
                  "live_bad": [x["run"] for x in replayed if x["live_bad"]]},
 }
 
+# ---------------------------------------------------------------- 資料庫重建（〈st4d〉）：正式跑的那一次（刪掉、接上、說一次、追到完成；讀不到的那幾秒網頁上那一則）、錄過的每一次的重建重播
+brun, bmeta, _ = load_run(REBUILD_RUN)
+rb, btr, bweb = bmeta.get("rebuilt") or {}, bmeta.get("tracking") or {}, bmeta.get("tracking_web") or {}
+blv = btr.get("live") or {}
+if not rb or btr.get("problems") or bweb.get("problems") or blv.get("reset_lag") is None or bweb.get("reset_lag") is None:
+    fail(f"重建的那一次 {REBUILD_RUN} 沒有重建的紀錄或有對不上的：換 REBUILD_RUN（sim.py run s1 --rebuild）")
+bnotes = jsonl(brun / "tracking" / blv["folder"] / "notices.jsonl")
+bresets = [n for n in bnotes if n["kind"] == sim.tracking.RESET]
+wresets = [n for d_ in (brun / "tracking_web" / "files").iterdir() for n in jsonl(d_ / "notices.jsonl") if n["kind"] == sim.tracking.RESET]
+if len(bresets) != 1 or len(wresets) != 1 or bresets[0]["text"] != wresets[0]["text"]:
+    fail(f"重建的那一次「{sim.tracking.RESET}」要追蹤、網頁各說一次、字一樣：{[n['text'] for n in bresets]}、{[n['text'] for n in wresets]}")
+blind = bweb.get("blind") or [rb["at"], rb["at"], 0]
+seen_tail, outage_lines = None, []
+for st in jsonl(brun / "tracking_web" / "states.jsonl"):
+    if not blind[0] <= st["at"] <= blind[1] or not st.get("trackings"):
+        continue
+    tail = st["trackings"][0]["line"].partition("｜")[2]
+    if tail != seen_tail:
+        outage_lines.append({"s": round(st["at"] - rb["at"], 1), "tail": tail})
+        seen_tail = tail
+replayed_rebuild = []                              # 錄過的每一次（sim.py check 照現在的量法重算、寫回 meta.json 的）：把紀錄改成從 1 重新編號的重播
+for d_ in sorted(p for p in (sim.ROOT / "runs").iterdir() if (p / "meta.json").exists()):
+    t_ = json.loads((d_ / "meta.json").read_text(encoding="utf-8")).get("tracking") or {}
+    a_, b_ = t_.get("rebuild") or {}, t_.get("rebuild_restart") or {}
+    if "reset_lag" in a_ and "reset_lag" in b_:
+        replayed_rebuild.append({"run": d_.name, "lag": a_["reset_lag"], "restart": b_["reset_lag"], "ok": not a_["problems"] and not b_["problems"]})
+if not replayed_rebuild or not all(x["ok"] for x in replayed_rebuild):
+    fail(f"錄過的重建重播沒都對：{[x['run'] for x in replayed_rebuild if not x['ok']]}（先 sim.py check）")
+rebuild = {
+    "run": REBUILD_RUN, "removed": clock(rb["at"]), "ready": round(rb["ready"] - rb["at"], 1), "reader": round(rb["reader"] - rb["at"], 1),
+    "before": max(r["id"] for r in jsonl(brun / "events_before.jsonl")), "after": rb["after"], "merged": rb["merged"], "read": bresets[0]["id"].split()[1],
+    "reset": bresets[0]["text"], "reset_lag": blv["reset_lag"], "web_reset_lag": bweb["reset_lag"],
+    "misses": len(blv.get("missed") or []), "blind": blind[2], "blind_s": [round(blind[0] - rb["at"], 1), round(blind[1] - rb["at"], 1)],
+    "polls": bweb["polls"], "worst": max(v[1] for v in blv["lags"].values()), "web_worst": max(v[1] for v in bweb["lags"].values()),
+    "notices": [{"kind": n["kind"], "at": clock(n["at"]), "s": round(n["at"] - rb["at"], 1), "text": n["text"]} for n in bnotes],
+    "outage": outage_lines,
+    "replayed": {"runs": len(replayed_rebuild), "lag": [min(x["lag"] for x in replayed_rebuild), max(x["lag"] for x in replayed_rebuild)],
+                 "restart": [min(x["restart"] for x in replayed_rebuild), max(x["restart"] for x in replayed_rebuild)]},
+}
+
 # ---------------------------------------------------------------- 程式與文件的行號
 R = {
     "sim.s1": ref("evals/rmf_sim/sim.py", "s1"), "sim.Follow": ref("evals/rmf_sim/sim.py", "Follow"),
@@ -522,6 +563,9 @@ R = {
     "index.setRemind": where("web_app/static/index.html", r"^async function setRemind\("),
     "sim.click_new": ref("evals/rmf_sim/sim.py", "click_new"), "sim.cancelled": ref("evals/rmf_sim/sim.py", "cancelled"),
     "sim.against_reminders": ref("evals/rmf_sim/sim.py", "against_reminders"), "sim.against_cancel": ref("evals/rmf_sim/sim.py", "against_cancel"),
+    "tracking.Board._moved": ref_in("agent_core/tracking.py", "Board", "_moved"), "tracking.Tracker.reset": ref_in("agent_core/tracking.py", "Tracker", "reset"),
+    "eventdb.upto": ref("agent_core/eventdb.py", "upto"), "tracking._ident": ref("agent_core/tracking.py", "_ident"),
+    "sim.rebuild_db": ref("evals/rmf_sim/sim.py", "rebuild_db"), "sim.against_rebuild": ref("evals/rmf_sim/sim.py", "against_rebuild"),
 }
 DOCS = {
     "events_db": where("skills_system/services/rmf.json", r'"events_db"'),
@@ -546,6 +590,7 @@ DOCS = {
     "rules_st4r": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步的提醒（st4r）：草案與規則"),
     "results_st4r": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步的提醒第一段（st4r）：量完的結果"),
     "todo85": where("doc/待辦清單.md", r"^\| 85 \|"),
+    "rules_st4d": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步：事件資料庫重建過時照實說"),
 }
 head = subprocess.run(["git", "-C", str(PROJECT), "rev-parse", "--short=7", "HEAD"], capture_output=True, text=True).stdout.strip()
 dirty = subprocess.run(["git", "-C", str(PROJECT), "status", "--porcelain", "--", "agent_core", "evals/rmf_sim", "skills_system"],
@@ -591,10 +636,12 @@ out = {
             "tick_s": TRACK_TICK_SEC, "choices_max": TRACK_CHOICES_MAX, "answer": tw["answer"],
             "same_as_example": shots[0]["lines"][0] == picks[4][1]["line"]},     # 第 1 張跟第 8 站拆開看的那一則（同一刻）一字不差
     "remind": remind,
+    "rebuild": rebuild,
 }
 Path(sys.argv[1]).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
 print(f"[PASS] {sys.argv[1]}：{RUN}，事件 {meta['events']} 筆、流程卡 {len(step_rows)} 步、位置對了 {placed['judged']} 句、四個時間點、"
       f"追蹤進度 {tr['live']['progress']} 則（重播一樣）；網頁 {tw['polls']} 次都跟存檔一樣、截圖 {len(shots)} 張（{shot_dir}）；"
       f"提醒 {len(rsaved)} 個都說了（重播、改成取消的一樣），網頁的提醒截圖 {len(rshots)} 張（{remind_dir}），錄過的 {len(replayed)} 次重播都對；"
+      f"資料庫重建（{REBUILD_RUN}）說一次 {rebuild['reset_lag']}／{rebuild['web_reset_lag']} 秒，錄過的 {len(replayed_rebuild)} 次重建重播都對；"
       f"讀網頁 {speed['read_ms'][0]:.1f} 毫秒、寫一句 {speed['say_ms'][0]:.3f} 毫秒、車變了到句子對上 "
       f"{min(v[0] for v in speed['lag_s'].values()):.1f}～{max(v[1] for v in speed['lag_s'].values()):.1f} 秒")

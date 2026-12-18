@@ -10,6 +10,7 @@
   存檔被改或句子寫錯各指出（假的一次錄的；本機有錄好的 S1 時也重播）。
 - 網頁跟著跑（harness 網頁的追蹤 web_app/track.py）：照紀錄的時間重播、每 0.2 秒讀的狀態跟網頁自己的存檔一樣、每一步多久看得到；
   狀態被改各指出；真的開一次網頁（離線：讀不到資料庫照實回、停得掉）。
+- 用說的設提醒的真模型評測（remind_ask.py）本身：再做一包、評分的每一種不對；本機有錄好的 S1 時用假的 AI 照答案整個跑一次。
 
     python3 evals/rmf_sim/selftest.py
 """
@@ -454,6 +455,27 @@ def t_track():
         assert (replay['reminders'], replay['remind_lags']) == ({k: 'said' for k in keys}, {k: 1.0 for k in keys}), \
             ('提醒（〈st4r〉規則 1）：讀到計畫列出來就全部點，每一個在進度第一次有那一步的那一次讀說', replay['reminders'], replay['remind_lags'])
         assert (restart['resumed'], restart['notices'], restart['last']) == ([replay['folder']], reminds + [done], last), restart
+        # 用說的設（〈st4r2〉規則 5）：每一個時機說一句、按「對」——照按鈕的字說的程式對到，只說那一步的假的 AI 照答案挑；通知跟點按鈕的同一次讀說、
+        # 提醒多附那一句；中途重新開也一樣；每一句存一筆（人按了什麼也記著）；核對抓得到：沒附、挑錯、照按鈕的字說卻叫了 AI
+        spoken, said_as = got['spoken'], [(f'第 1 站 {p0}到站', '程式'), ('這站做完的時候叫我', 'AI'), (f'第 2 站 {p1}到站', '程式'), ('這站做完的時候叫我', 'AI')]
+        assert [(k, a['said'], a['by'], a['pick']) for k, a in spoken['asked'].items()] == [(k, s, b, k) for k, (s, b) in zip(keys, said_as)], spoken['asked']
+        assert spoken['notices'] == [r + f'｜你說：「{s}」' for r, (s, _) in zip(reminds, said_as)] + [done], spoken['notices']
+        assert (got['spoken_restart']['notices'], got['spoken_restart']['problems']) == (spoken['notices'], []), got['spoken_restart']
+        jobs = [json.loads((d / 'job.json').read_text(encoding='utf-8')) for d in (run / 'tracking_spoken_asks').iterdir()]
+        assert sorted((j['said'], j['pressed'][0]['key'], j['card']['by']) for j in jobs) == sorted((s, k, b) for k, (s, b) in zip(keys, said_as)), jobs
+        told_file = next((run / 'tracking_spoken').iterdir()) / 'notices.jsonl'
+        kept_told = told_file.read_text(encoding='utf-8')
+
+        def spoken_problems(asked: dict, text: str = kept_told) -> list[str]:
+            told_file.write_text(text, encoding='utf-8')
+            return sim.against_spoken(run / 'tracking_replay', run / 'tracking_spoken', {'spoken': asked})['problems']
+        assert spoken_problems(spoken['asked']) == []
+        bare = spoken_problems(spoken['asked'], kept_told.replace('｜你說：「這站做完的時候叫我」', '', 1))
+        assert len(bare) == 1 and bare[0].startswith('通知要跟點按鈕的一樣、提醒多附你說的那一句：'), ('沒附那一句', bare)
+        wrong = {**spoken['asked'], '2:到站': {**spoken['asked']['2:到站'], 'pick': '2:這站做完', 'by': 'AI'}}
+        assert spoken_problems(wrong) == [f'2:到站：說「第 2 站 {p1}到站」，挑到的是 2:這站做完', f'2:到站：照按鈕的字說「第 2 站 {p1}到站」要程式對到，是 AI'], \
+            spoken_problems(wrong)
+        assert spoken_problems(spoken['asked']) == []
         gone, stop = f'取消 ✗ {hms(133)}，', f'停在第 1 站 {p0}的「到站」'
         heads = [n.split('｜')[0] for n in cancel['notices']]
         assert (heads[0], heads[2:], cancel['cut']) == (f'「S1 模擬」第 1 站 {p0}到站 ✓ {hms(120)}（點的時候已經到了）', [
@@ -629,18 +651,58 @@ def t_track():
         meta['flow'] = sim.against_flow([json.loads(x) for x in (real / 'events.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()], meta)
         with tempfile.TemporaryDirectory() as tmp:
             got = sim.against_tracking(real, Path(tmp) / 'r', meta, sim.replay(real, meta, Path(tmp) / 'r'), False)
+            spoken = sim.against_spoken(Path(tmp) / 'r', Path(tmp) / 's', sim.replay(real, meta, Path(tmp) / 's', spoken=True))
             cut = sim.cancel_cut(meta)
             gone = sim.against_cancel(real, Path(tmp) / 'c', meta, sim.replay(real, meta, Path(tmp) / 'c', cancel=cut), cut)
         assert got['problems'] == [] and len(got['notices']) == 5 and got['reminders'] == {k: 'said' for k in sim.occasion_keys(meta)}, \
             (real, got['problems'], got['reminders'])
         assert gone['problems'] == [], (real, gone['problems'])
+        assert spoken['problems'] == [] and len(spoken['asked']) == len(got['reminders']), (real, spoken['problems'])
 
 
-def web_replay(run: Path, meta: dict) -> tuple[list[dict], dict]:
+def t_remind_ask():
+    import remind_ask
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        rows = [{'id': 1, 'ts': 't1', 'code': 'A', 'fields': {'package': 'pk-0001'}, 'line': 'A'},
+                {'id': 2, 'ts': 't2', 'code': 'B', 'fields': {'task': '名字', 'package': 'pk-0001'}, 'line': 'B 名字'},
+                {'id': 3, 'ts': 't3', 'code': 'C', 'fields': {'robot': 'r1'}, 'line': 'C'}]
+        got = remind_ask.again(rows, 'pk-0001', '名字', ('pk-0002', '別的'))
+        assert [(r['id'], r['code'], r['fields']) for r in got] == [
+            (1, 'A', {'package': 'pk-0001'}), (2, 'A', {'package': 'pk-0002'}), (3, 'B', {'task': '名字', 'package': 'pk-0001'}),
+            (4, 'B', {'task': '別的', 'package': 'pk-0002'}), (5, 'C', {'robot': 'r1'})] and got[3]['line'] == 'B 別的', \
+            ('再做一包：帶著那一包的抄一份、緊接著原來那一筆、編號重排，包的編號與名字換掉；不帶的不抄', got)
+        service = remind_ask.wms_world_service(tmp / 'w', tmp / 'j')
+        occ = {o['key']: o for o in service.occasions()}
+
+        def card(key: str | None = None, by: str = 'AI', exact: bool = True) -> dict:
+            o = occ.get(key)
+            return {'by': by, 'pick': {'id': o['id'], 'key': key, 'text': o['text']}, 'exact': exact} if o else {'by': by, 'none': '沒有對到'}
+        s = {'want': {'key': '2:揀貨', 'exact': True}}
+        assert remind_ask.grade(s, card('2:揀貨'), service) == '' and remind_ask.grade({'want': {'none': True}}, card(), service) == ''
+        assert remind_ask.grade({**s, 'by': '程式'}, card('2:揀貨'), service) == '該程式對到的叫了 AI'
+        assert remind_ask.grade(s, card('2:裝箱'), service) == f'該挑 2:揀貨，挑了「{occ["2:裝箱"]["text"]}」'
+        assert remind_ask.grade(s, card(), service) == '該挑 2:揀貨，說「沒有對到」'
+        assert remind_ask.grade(s, card('2:揀貨', exact=False), service) == '是不是剛好該是 True，說 False'
+        assert remind_ask.grade({'want': {'none': True}}, card('1:揀貨'), service) == f'該說沒有，挑了「{occ["1:揀貨"]["text"]}」'
+        try:
+            code = remind_ask.main(['--fake', '--runs', '1', '--out', str(tmp / 'out')])
+        except SystemExit as e:
+            if '沒有錄好的 S1' not in str(e):
+                raise
+            print('   （這台沒有錄好的 S1：remind_ask 整個跑的那一段略過）')
+            return
+        n = len(json.loads(remind_ask.DATA.read_text(encoding='utf-8'))['sentences'])
+        report = (tmp / 'out' / 'report.md').read_text(encoding='utf-8')
+        assert code == 0 and f'規則 3（每一句每一次都對）：達到——{n}/{n}' in report, report
+
+
+def web_replay(run: Path, meta: dict, say: bool = False) -> tuple[list[dict], dict]:
     """網頁跟著跑、照紀錄的時間重播（時鐘、資料庫、網頁同 sim.replay）：真的網頁追蹤（web_app/track.py——對話框的「/track <名字>」、背景的 tick、
     /api/tracking/state 給的狀態），像 sim.Page 那樣：還沒開始時每秒打一次，開始之後每秒 tick、每 TRACK_POLL 秒讀一次狀態，狀態裡列出
-    sim.REMIND_AT 就點一次（網頁的按鈕走的 track.action；〈st4r〉規則 2），走完就停 → ([每一次讀到的 {at, **狀態}], {started, finished, answer,
-    reminded})；網頁的存檔寫在 run/tracking_web/files。"""
+    sim.REMIND_AT 就點一次（網頁的按鈕走的 track.action；〈st4r〉規則 2；say：用說的設——Service.ask 說 sim.REMIND_SAY，假的 AI 照答案挑，
+    按「對」帶那一筆的編號，〈st4r2〉規則 6），走完就停 → ([每一次讀到的 {at, **狀態}], {started, finished, answer, reminded})；
+    網頁的存檔寫在 run/tracking_web/files。"""
     cfg = sim.place_cfg()
     rows = [json.loads(x) for x in (run / 'events.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
     lines = [json.loads(x) for x in (run / 'api' / 'live.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
@@ -656,7 +718,7 @@ def web_replay(run: Path, meta: dict) -> tuple[list[dict], dict]:
         got = now['line'].get(sim.route_name(path)) or {}
         return got.get('body') if got.get('status') == 200 else None
     board = sim.track_board(run / 'tracking_web' / 'files', sim.Recorded(rows, clock), get, clock)
-    kept, service = dict(track._service), track.Service([track.Group(board, 24, '工作包')])
+    kept, service = dict(track._service), track.Service([track.Group(board, 24, '工作包')], str(run / 'tracking_web' / 'remind_jobs'))
     track._service['it'] = service
     states, page = [], {'started': None, 'finished': None, 'answer': {}, 'reminded': {}}
     try:
@@ -675,7 +737,12 @@ def web_replay(run: Path, meta: dict) -> tuple[list[dict], dict]:
                 now['at'] = line['at'] + k * sim.TRACK_POLL
                 states.append({'at': now['at'], **service.state()})
                 listed = next((t for t in states[-1]['trackings'] if sim.REMIND_AT in {o['key'] for o in t['options'] or []}), None)
-                if not page['reminded'] and listed:
+                if not page['reminded'] and listed and say:
+                    aim = next(o for o in service.occasions() if o['key'] == sim.REMIND_AT)
+                    card = service.ask(sim.REMIND_SAY, sim.answer_key(f'「{aim["name"]}」{aim["text"]}'), lambda _note: None)
+                    page['reminded'] = {'at': now['at'], 'said': sim.REMIND_SAY, 'card': card, 'ask_ms': 0, 'answer': track.action(
+                        'remind', {'id': card['pick']['id'], 'key': card['pick']['key'], 'ask': card['ask']})}
+                elif not page['reminded'] and listed:
                     page['reminded'] = {'at': now['at'], 'answer': track.action('remind', {'id': listed['id'], 'key': sim.REMIND_AT})}
                 if any(t['status'] != 'tracking' for t in states[-1]['trackings']):
                     page['finished'] = now['at']
@@ -773,6 +840,20 @@ def t_web():
         none = problems([])
         assert '最後讀到的不是走完、或跟存檔最後一則不一樣' in none and any(x.startswith('狀態裡沒有出現過') for x in none), none
         assert problems() == []
+    with tempfile.TemporaryDirectory() as tmp:          # 〈st4r2〉規則 6：用說的設（假的 AI 照答案挑、按「對」）——到了的那一則附上那一句
+        run = Path(tmp)
+        meta = track_run(run)
+        states, page = web_replay(run, meta, say=True)
+        (run / 'tracking_web' / 'states.jsonl').write_text(''.join(json.dumps(x, ensure_ascii=False) + '\n' for x in states), encoding='utf-8')
+        got = sim.against_web(run, meta, page)
+        assert got['problems'] == [] and got['remind_lag'] == 1.0 and page['reminded']['card']['by'] == 'AI' \
+            and got['notices'][0].endswith(f'｜你說：「{sim.REMIND_SAY}」'), (got['problems'], page['reminded'], got['notices'])
+        other = {**page['reminded'], 'said': '別的話'}
+        assert sim.against_web(run, meta, {**page, 'reminded': other})['problems'] == [f'提醒 2:到站 要附上你說的那一句：{got["notices"][0]}'], \
+            '附的不是說的那一句'
+        mine = {**page['reminded'], 'card': {**page['reminded']['card'], 'by': '程式'}}
+        assert sim.against_web(run, meta, {**page, 'reminded': mine})['problems'][0].startswith(f'網頁跟著跑：說「{sim.REMIND_SAY}」要叫 AI、挑到 2:到站'), \
+            '用說的那一句沒叫 AI'
     with tempfile.TemporaryDirectory() as tmp:          # sim.Page 那一條線：複製的專案開得起網頁、打得進「/track」，讀不到資料庫照實回、停得掉
         keep = {k: os.environ.get(k) for k in ('PGSERVICEFILE', 'PGPASSFILE')}
         os.environ['PGSERVICEFILE'], os.environ['PGPASSFILE'] = str(Path(tmp) / 'none.conf'), str(Path(tmp) / 'none')   # 離線：連線設定檔不存在
@@ -828,7 +909,10 @@ def main():
               "每一步看得到之後的那一次讀狀態就有、完成一次、每一次都跟存檔最新的一則一樣（等了幾秒照讀的時候算，不寫存檔）；狀態被改：慢了、"
               "存檔有新的一則狀態還是舊的、通知重複、通知沒出現、最後沒走完、同一包兩個、有一步沒出現過、跟著跑出錯、一直沒開始（寫出最後一次回的）、"
               "網頁自己的存檔不對各指出，只差等了幾秒不算錯；真的開一次網頁（複製的專案）：打得進 /track、讀不到資料庫照實回、"
-              "沒開始不讀狀態、停得掉、複製的刪掉", t_web)]
+              "沒開始不讀狀態、停得掉、複製的刪掉", t_web),
+             ("用說的設提醒的真模型評測（remind_ask.py）本身：再做一包（抄一份、換編號與名字、緊接著原來那一筆）；評分：該程式對到的叫了 AI、"
+              "挑錯、該挑說沒有、該說沒有卻挑、是不是剛好說錯各指出；本機有錄好的 S1 時假的 AI 照答案整個跑一次（世界列的時機跟句子清單一樣、"
+              "該程式對到的沒叫 AI、每一句都對）", t_remind_ask)]
     passed, failed = 0, []
     for name, fn in tests:
         try:
