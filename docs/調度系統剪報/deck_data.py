@@ -1,5 +1,6 @@
 """調度系統剪報的資料（不是專案的程式）：照 12.7 模擬錄的一次 S1（RUN），用現在的程式重算每一站——事件字典核對、流程卡走這一包、
-每一秒的位置——跟那一次錄下來的 meta.json 對，對不上就停下來（程式改了做法，要換成新的紀錄再重產）。跟著讀的數字取自那一次的紀錄
+每一秒的位置、追蹤（實際跑的照現在的量法再核對、重播用現在的程式再跑一次）——跟那一次錄下來的 meta.json 對，對不上就停下來
+（程式改了做法，要換成新的紀錄再重產）。追蹤量的三次（TRACK_RUNS）取自各自的 meta.json。跟著讀的數字取自那一次的紀錄
 （要連資料庫，重產時不重跑）。多快（讀網頁、寫一句、網頁的資料多舊、車變了到句子對上）從三次錄下來的離線算，寫一句的時間是跑這支的電腦算的；資源監控多久重算、網頁多久重讀從那一次建置用的調度系統程式讀（只用 git 讀）。程式與文件的行號照函式名稱、標題找：程式改了，重產就跟著變。寫成一個 JSON，給同一個資料夾的
 build_deck.py 排成簡報。
 
@@ -10,6 +11,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -20,9 +22,11 @@ sys.path.insert(0, str(PROJECT))
 sys.path.insert(0, str(PROJECT / "evals" / "rmf_sim"))
 import sim                                    # noqa: E402  12.7 的劇本與量法（常數、核對都用它的，不另寫一份）
 from agent_core import places                 # noqa: E402
+from agent_core.config import LIVE_STALE_SEC, TRACK_FIND_ROWS, TRACK_ID_MIN   # noqa: E402
 
-RUN = "20261217_233406"                       # 一站一站走的那一次（S1）；程式改了做法之後換成新的紀錄
+RUN = "20261218_071052"                       # 一站一站走的那一次（S1，追蹤跟著跑）；程式改了做法之後換成新的紀錄
 RUNS = ("20261217_233020", "20261217_233213", "20261217_233406")   # 位置第一段正式量的三次（框架討論紀錄第 5 節〈st3p〉）
+TRACK_RUNS = ("20261218_070707", "20261218_070900", "20261218_071052")   # 追蹤第一段正式量的三次（〈st4t〉）
 
 
 def fail(text):
@@ -79,6 +83,70 @@ placed = sim.against_places(run_dir, meta, cfg)
 mine = {k: meta["places"][k] for k in ("snapshots", "judged", "skipped", "unseen", "segments", "problems")}
 if not same(placed, mine) or placed["problems"]:
     fail("位置重算跟錄下來的不一樣（places.py 或量法改了：先 sim.py check 這一次，或換新的紀錄）")
+
+# ---------------------------------------------------------------- 追蹤：實際跑的照現在的量法再核對一次、用現在的程式重播一次，跟錄下來的對
+tr = meta.get("tracking") or {}
+if not tr.get("live") or tr.get("problems"):
+    fail("這一次沒有追蹤跟著跑的紀錄，或有對不上的（換成追蹤跟著跑的那一次）")
+TRACK_KEYS = ("progress", "notices", "lags", "last", "problems")
+live_run = {k: tr["live"].get(k) for k in ("started", "finished", "reads", "read_first", "read_last")}
+if not same({k: v for k, v in sim.against_tracking(run_dir, run_dir / "tracking", meta, live_run, True).items() if k in TRACK_KEYS},
+            {k: tr["live"][k] for k in TRACK_KEYS}):
+    fail("實際跑的追蹤照現在的量法核對，跟錄下來的不一樣（先 sim.py check 這一次）")
+with tempfile.TemporaryDirectory() as tmp:
+    again = sim.replay(run_dir, meta, Path(tmp) / "replay")
+    if not same({k: v for k, v in sim.against_tracking(run_dir, Path(tmp) / "replay", meta, again, False).items() if k in TRACK_KEYS},
+                {k: tr["replay"][k] for k in TRACK_KEYS}):
+        fail("用現在的程式重播追蹤，跟錄下來的不一樣（tracking.py、livestate.py 或流程卡改了：換新的紀錄）")
+tfolder = run_dir / "tracking" / tr["live"]["folder"]
+progress = [json.loads(x) for x in (tfolder / "progress.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+notices = [json.loads(x) for x in (tfolder / "notices.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+tsaved = json.loads((tfolder / "track.json").read_text(encoding="utf-8"))
+occ, first_seen, prev = sim.occurrences(meta["flow"]), {}, set()
+for p_ in progress:
+    now_ = sim.occurrences(p_["view"])
+    for o in now_ - prev:
+        first_seen.setdefault(o, p_["at"])
+    prev = now_
+round_no = {r["key"]: n for n, r in enumerate(meta["flow"]["rounds"], 1)}
+track_steps = sorted(({"step": st_, "round": round_no.get(k_), "event": clock(t_.timestamp()), "shown": clock(first_seen[(k_, st_, t_)]),
+                       "lag": round(first_seen[(k_, st_, t_)] - t_.timestamp(), 2), "t": t_.timestamp(), "seen": first_seen[(k_, st_, t_)]}
+                      for k_, st_, t_ in occ),
+                     key=lambda x: x["t"])
+if len(track_steps) != len(occ):
+    fail("追蹤的進度裡少了照卡走出來的步驟")
+
+
+def shown_at(step, rnd):
+    return next(x["seen"] for x in track_steps if x["step"] == step and x["round"] == rnd)
+
+
+def last_before(at):
+    return max((p_ for p_ in progress if p_["at"] < at), key=lambda p_: p_["at"])
+
+
+picks = [("開始追的第一則（還沒配到車，位置那一段不寫）", progress[0]),
+         ("配到車之後：位置那一段照狀態記憶", next(p_ for p_ in progress if p_["place"])),
+         ("往第 1 站的路上（到站之前的最後一則）", last_before(shown_at("到站", 1))),
+         ("第 1 站做完、第 2 站派出", next(p_ for p_ in progress if p_["at"] >= shown_at("這站做完", 1))),
+         ("往第 2 站的路上（到站之前的最後一則）", last_before(shown_at("到站", 2))),
+         ("最後一則（完成）", progress[-1])]
+memory_picks = [("出發前（剛配到車）", picks[1][1]), ("往第 1 站的路上", picks[2][1]), ("第 1 站做完", picks[3][1]), ("做完", progress[-1])]
+track_runs = []
+for r in TRACK_RUNS:
+    rd_, m_, _ = load_run(r)
+    t_ = m_.get("tracking") or {}
+    lv = t_.get("live") or {}
+    if t_.get("problems") or not lv:
+        fail(f"追蹤量的那一次 {r} 沒有紀錄或有對不上的：換 TRACK_RUNS")
+    ns = [json.loads(x) for x in (rd_ / "tracking" / lv["folder"] / "notices.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    done = next(n for n in ns if n["kind"] == "完成")
+    track_runs.append({"run": r, "events": m_.get("events"), "progress": lv["progress"], "worst": max(v[1] for v in lv["lags"].values()),
+                       "best": min(v[0] for v in lv["lags"].values()), "done_lag": round(done["at"] - datetime.fromisoformat(done["ts"]).timestamp(), 2),
+                       "start": lv["sent_to_start"], "reads": lv["reads"], "read_lag": [lv["read_lag"]["median"], lv["read_lag"]["max"]],
+                       "first_read": round(lv["read_first"] - lv["started"], 3), "last_read": round(lv["finished"] - lv["read_last"], 3),
+                       "replay": t_["replay"]["progress"], "restart_same": t_["restart"]["notices"] == t_["replay"]["notices"]
+                       and t_["restart"]["last"] == t_["replay"]["last"], "notice": done["text"]})
 
 # ---------------------------------------------------------------- 流程卡的每一步 ↔ 那一筆事件
 flow, _ = sim.card()
@@ -271,6 +339,20 @@ R = {
     "places._where": ref("agent_core/places.py", "_where"), "places._zones": ref("agent_core/places.py", "_zones"),
     "places._near": ref("agent_core/places.py", "_near"), "places._work": ref("agent_core/places.py", "_work"),
     "geometry.to_ring": ref("agent_core/geometry.py", "to_ring"),
+    "sim.Track": ref("evals/rmf_sim/sim.py", "Track"), "sim.begin": ref("evals/rmf_sim/sim.py", "begin"),
+    "sim.replay": ref("evals/rmf_sim/sim.py", "replay"), "sim.against_tracking": ref("evals/rmf_sim/sim.py", "against_tracking"),
+    "sim.track_back": ref("evals/rmf_sim/sim.py", "track_back"), "sim.track_report": ref("evals/rmf_sim/sim.py", "track_report"),
+    "tracking.asked": ref("agent_core/tracking.py", "asked"), "tracking.find": ref("agent_core/tracking.py", "find"),
+    "tracking.candidates": ref("agent_core/tracking.py", "candidates"), "tracking.Tracker": ref("agent_core/tracking.py", "Tracker"),
+    "tracking.feed": ref("agent_core/tracking.py", "feed"), "tracking.look": ref("agent_core/tracking.py", "look"),
+    "tracking.line": ref("agent_core/tracking.py", "line"), "tracking._notices": ref("agent_core/tracking.py", "_notices"),
+    "tracking.Board": ref("agent_core/tracking.py", "Board"), "tracking.start": ref("agent_core/tracking.py", "start"),
+    "tracking.tick": ref("agent_core/tracking.py", "tick"), "tracking.resume": ref("agent_core/tracking.py", "resume"),
+    "tracking._live": ref("agent_core/tracking.py", "_live"),
+    "livestate.Memory": ref("agent_core/livestate.py", "Memory"), "livestate.update": ref("agent_core/livestate.py", "update"),
+    "livestate.say": ref("agent_core/livestate.py", "say"),
+    "eventdb.recent": ref("agent_core/eventdb.py", "recent"), "flowcards.related": ref("agent_core/flowcards.py", "related"),
+    "flowcards.fields_to": ref("agent_core/flowcards.py", "fields_to"), "places.namer": ref("agent_core/places.py", "namer"),
     "make_dictionary.build": ref("docs/調度系統文件/make_dictionary.py", "build"),
     "make_dictionary.topology": ref("docs/調度系統文件/make_dictionary.py", "topology"),
 }
@@ -286,6 +368,10 @@ DOCS = {
     "map_site": where("skills_system/maps/rmf_dispatch.md", r"^## 調度端的地圖"),
     "rules_st3p": where("docs/框架討論紀錄.md", r"^### 2026-12-17 資訊統整第 1 階段第 3 步的「位置」第一段"),
     "plan13": where("docs/調度系統資訊統整規劃書.md", r"^## 13\. "),
+    "card_labels": where("skills_system/flows/rmf_dispatch.md", r"^- 一輪："),
+    "rules_st4t": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步的追蹤第一段（st4t）：開跑前的規則"),
+    "results_st4t": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步的追蹤第一段（st4t）：量完的結果"),
+    "plan14": where("docs/調度系統資訊統整規劃書.md", r"^## 14\. "),
 }
 head = subprocess.run(["git", "-C", str(PROJECT), "rev-parse", "--short=7", "HEAD"], capture_output=True, text=True).stdout.strip()
 dirty = subprocess.run(["git", "-C", str(PROJECT), "status", "--porcelain", "--", "agent_core", "evals/rmf_sim", "skills_system"],
@@ -309,8 +395,26 @@ out = {
                "examples": [picked[k] for k in ("start", "way", "between", "end")], "near_m": cfg["say"]["near"],
                "say_point": cfg["say"]["point"], "say_zone": cfg["say"]["zone"]},
     "runs": runs, "speed": speed, "refs": R, "docs": DOCS,
+    "tracking": {"live": {k: tr["live"][k] for k in ("progress", "reads", "sent_to_start", "read_lag", "lags", "last", "notices")},
+                 "first_read": round(tr["live"]["read_first"] - tr["live"]["started"], 3), "last_read": round(tr["live"]["finished"] - tr["live"]["read_last"], 3),
+                 "started": clock(tr["live"]["started"]), "finished": clock(tr["live"]["finished"]),
+                 "replay": {k: tr["replay"][k] for k in ("progress", "reads", "last", "notices")},
+                 "restart": {"cut": clock(tr["restart"]["cut"]), "progress": tr["restart"]["progress"], "same": tr["restart"]["notices"] == tr["replay"]["notices"]
+                             and tr["restart"]["last"] == tr["replay"]["last"]},
+                 "steps": [{k: v for k, v in x.items() if k not in ("t", "seen")} for x in track_steps],
+                 "lines": [{"title": t, "at": clock(p_["at"]), "line": p_["line"]} for t, p_ in picks],
+                 "memory": [{"title": t, "at": clock(p_["at"]), "data_at": clock(p_["data_at"]), "old": round(p_["at"] - p_["data_at"], 2),
+                             "place": "；".join(p_["place"].values())} for t, p_ in memory_picks],
+                 "notice": notices[0] | {"at": clock(notices[0]["at"]), "lag": round(notices[0]["at"] - datetime.fromisoformat(notices[0]["ts"]).timestamp(), 2)},
+                 "saved": {k: tsaved[k] for k in ("id", "key", "name", "first", "last", "status")},
+                 "find_rows": TRACK_FIND_ROWS, "id_min": TRACK_ID_MIN, "stale": LIVE_STALE_SEC,
+                 "window_h": json.loads((PROJECT / "skills_system/services/rmf.json").read_text(encoding="utf-8"))["events_db"]["window_h"],
+                 "codes": sim.tracking.codes(flow), "label": list(flow["label"] or []), "plan": list(flow["plan"] or []),
+                 "round_word": flow["round"]},
+    "track_runs": track_runs,
 }
 Path(sys.argv[1]).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-print(f"[PASS] {sys.argv[1]}：{RUN}，事件 {meta['events']} 筆、流程卡 {len(step_rows)} 步、位置對了 {placed['judged']} 句、四個時間點；"
+print(f"[PASS] {sys.argv[1]}：{RUN}，事件 {meta['events']} 筆、流程卡 {len(step_rows)} 步、位置對了 {placed['judged']} 句、四個時間點、"
+      f"追蹤進度 {tr['live']['progress']} 則（重播一樣）；"
       f"讀網頁 {speed['read_ms'][0]:.1f} 毫秒、寫一句 {speed['say_ms'][0]:.3f} 毫秒、車變了到句子對上 "
       f"{min(v[0] for v in speed['lag_s'].values()):.1f}～{max(v[1] for v in speed['lag_s'].values()):.1f} 秒")
