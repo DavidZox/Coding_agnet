@@ -1,5 +1,5 @@
 """調度系統剪報的簡報（python-pptx；不是專案的程式）：讀 deck_data.py 寫的 JSON，排成「一個工作包一站一站走」的投影片——
-跟根因分析的流程剪報（2026-12-18 收起來，doc/收起來的部分.md）同一個版面（八站：送出 → 記事件 → 照編號讀 → 查字典 → 照流程卡走；寫位置 → 狀態記憶；追蹤）：最上面一排是整條路（這一站亮起來，可以點），左邊三格是誰叫它（程式的檔案:行號）、
+跟根因分析的流程剪報（2026-12-18 收起來，doc/收起來的部分.md）同一個版面（九站：送出 → 記事件 → 照編號讀 → 查字典 → 照流程卡走；寫位置 → 狀態記憶；追蹤；提醒）：最上面一排是整條路（這一站亮起來，可以點），左邊三格是誰叫它（程式的檔案:行號）、
 讀了哪些文件（不是程式）、交給下一站，右邊是這一站讀到與做出來的原文（取自 12.7 模擬錄的那一次 S1）。
 
 用法（裝了 python-pptx 的 Python；做法見同一個資料夾的 README.md）：
@@ -33,7 +33,7 @@ ACTC = {"程式": T.ACCENT_1, "AI": T.ACCENT_2, "系統": T.ACCENT_5, "人": T.A
 ACTN = {"程式": "程式", "AI": "AI", "系統": "系統（調度系統）", "人": "人（S1 由劇本代替）"}
 W, H = 13.333, 7.5
 WARN, LINKS, TARGET, CALLS = [], [], {}, {}   # CALLS：每一站左邊引用的程式（附錄照它列）
-C, P, R, DOC, TK = D["case"], D["places"], D["refs"], D["docs"], D["tracking"]
+C, P, R, DOC, TK, RM = D["case"], D["places"], D["refs"], D["docs"], D["tracking"], D["remind"]
 PKG = C["package"]
 PK = PKG[:8] + "…"
 
@@ -263,7 +263,7 @@ def divider(title, sub):
     return s
 
 
-# ---------------------------------------------------------------- 整條路：八站
+# ---------------------------------------------------------------- 整條路：九站
 STATIONS = [
     {"n": 1, "short": "送出", "name": "送出工作包", "actor": "人"},
     {"n": 2, "short": "記事件", "name": "系統記下每一件事", "actor": "系統"},
@@ -273,6 +273,7 @@ STATIONS = [
     {"n": 6, "short": "寫位置", "name": "每一秒寫車在哪", "actor": "程式"},
     {"n": 7, "short": "狀態記憶", "name": "追的時候每秒記住每一台", "actor": "程式"},
     {"n": 8, "short": "追蹤", "name": "照流程卡追這一包", "actor": "程式"},
+    {"n": 9, "short": "提醒", "name": "人點的時機到了另外說", "actor": "程式"},
 ]
 
 
@@ -381,7 +382,7 @@ sub.text = ""
 paras(sub.text_frame, [[("一站一站走：誰叫它（程式的檔案:行號）、讀了哪些文件、讀到的原文、做出來的、交給下一站", {"size": 16, "bold": True, "color": T.BACKGROUND_1})],
                        [(f"{D['made']}｜程式 {D['head']}｜例子：12.7 模擬錄的 S1（{D['run']}）", {"size": 13, "color": T.BACKGROUND_2})],
                        [(f"一個兩站的工作包（{PK}）交給 {C['robot']}：系統記了 {C['events']} 筆事件；程式一邊照事件跟著這一包走（讀、查字典、照流程卡走），一邊照網頁寫車在哪；"
-                         "追蹤把兩邊接起來：網頁上一則一直更新的進度，做完說一次", {"size": 12, "color": T.BACKGROUND_2})],
+                         "追蹤把兩邊接起來：網頁上一則一直更新的進度，做完說一次；人點一個時機（提醒），到了另外說一次", {"size": 12, "color": T.BACKGROUND_2})],
                        [("數字與原文全部取自那一次的紀錄；deck_data.py 用現在的程式重算一次，跟錄下來的對不上就不會產生這份簡報",
                          {"size": 11, "color": T.BACKGROUND_2})]], align=PP_ALIGN.LEFT, after=6)
 track(s)
@@ -389,11 +390,11 @@ track(s)
 s = content("怎麼看這份簡報")
 text(s, 0.4, 1.3, 6.2, 0.4, [[("每一站同一個版面（跟根因分析的流程剪報一樣）", {"size": 15, "bold": True})]], check=False)
 y = 1.8
-for a, b in (("最上面一排", "整條路的八站，現在這一站亮起來；顏色是誰做的；點一站跳過去"),
+for a, b in (("最上面一排", "整條路的九站，現在這一站亮起來；顏色是誰做的；點一站跳過去"),
              ("左邊三格", "誰叫它、什麼時候（程式的檔案:行號）／讀了哪些文件（不是程式）／交給下一站"),
              ("右邊", "這一站做的步驟、讀到的與做出來的原文（那一次的紀錄）"),
-             ("整條路", "下一張：兩條路、八站各做了什麼、交給誰；追蹤（第 7、8 站）把兩條路接起來；AI 現在還沒有出場"),
-             ("最後", "怎麼量的（位置、追蹤）、多快、還沒做的、附錄（引用的程式、怎麼重產）")):
+             ("整條路", "下一張：兩條路、九站各做了什麼、交給誰；追蹤（第 7、8 站）把兩條路接起來，提醒（第 9 站）掛在追蹤上；AI 現在還沒有出場"),
+             ("最後", "怎麼量的（位置、追蹤、提醒）、多快、還沒做的、附錄（引用的程式、怎麼重產）")):
     text(s, 0.4, y, 1.9, 0.55, [[(a, {"size": 11, "bold": True})]], fill=T.ACCENT_5, tint=0.8, anchor=MSO_ANCHOR.MIDDLE, check=False)
     text(s, 2.4, y, 4.3, 0.55, [b], size=10.5, anchor=MSO_ANCHOR.MIDDLE, check=False)
     y += 0.62
@@ -415,35 +416,41 @@ text(s, 7.0, y + 0.1, 6.0, 1.2, [[("讀了哪些文件", {"size": 11, "bold": Tr
 
 # ---------------------------------------------------------------- 整條路
 section_mark("整條路")
-s = content("整條路：兩條路、八站，追蹤把兩條路接起來")
+s = content("整條路：兩條路、九站，追蹤把兩條路接起來，提醒掛在追蹤上")
 TARGET[("overview",)] = s
 rd, SP = D["read"], D["speed"]
 LAG = (min(v[0] for v in SP["lag_s"].values()), max(v[1] for v in SP["lag_s"].values()))
 TLAG = (min(x["lag"] for x in TK["steps"]), max(x["lag"] for x in TK["steps"]))
+RLAG = (min(o["lag"] for o in RM["occasions"]), max(o["lag"] for o in RM["occasions"]))
 outs = [
     (f"網頁「直接送」一個兩站的工作包：{'、'.join(C['stops'])} 號點，給 {C['robot']}", "工作包"),
     (f"全部程式的事件寫進同一張表：這一次 {C['events']} 筆，一筆一個編號", "事件（有編號）"),
-    (f"每秒讀一次、一次最多 {rd['size']} 筆、讀滿了接著讀：讀到 {rd['rows']} 筆，跟整份匯出的一模一樣", "依序的事件"),
+    (f"每秒讀一次、一次最多 {rd['size']} 筆、讀滿了接著讀：讀到 {rd['rows']} 筆，跟整份匯出的一樣", "依序的事件"),
     (f"每一筆的代碼查字典：{D['dictionary']['check']['checked']} 筆都查得到、都使用中、欄位都對", "每一筆的意思"),
-    (f"照〈工作包〉九步走：走到「{D['walk_at']}」、{len(D['rounds'])} 站，每一步幾點到", "走到哪一步、幾點"),
-    (f"問的當下讀網頁（資源監控、排程），每一台寫一句：讀一次約 {SP['read_ms'][0]:.0f} 毫秒，寫一句不到 0.1 毫秒", "人看得懂的一句話"),
+    (f"照〈工作包〉九步走：走到「{D['walk_at']}」、{len(D['rounds'])} 站，每一步幾點到", "到哪一步、幾點"),
+    (f"問的當下讀網頁（資源監控、排程）寫一句：讀一次約 {SP['read_ms'][0]:.0f} 毫秒，寫一句不到 0.1 毫秒", "看得懂的一句話"),
     (f"有在追的時候每秒讀一次網頁、記住每一台現在在哪：這一趟讀了 {TK['live']['reads']} 次；沒有在追就不讀", "每一台現在在哪"),
-    (f"說「追蹤 <名字>」就開始；每秒照卡再走一次，一行進度改寫了 {TK['live']['progress']} 次（每一步最慢 {TLAG[1]:.1f} 秒就寫上），做完說一次",
+    (f"說「追蹤 <名字>」就開始；每秒照卡再走一次，一行進度改寫了 {TK['live']['progress']} 次（每一步最慢 {TLAG[1]:.1f} 秒寫上），做完說一次",
      "一行進度、完成的通知"),
+    (f"人點一個時機，程式等：跟進度同一次讀，到了另外說一次；這一次點了 {len(RM['occasions'])} 個都說了，最慢 {RLAG[1]:.1f} 秒",
+     "人要的那一刻"),
 ]
-w, gap, ya, yb, ch = 1.78, 0.14, 1.72, 3.8, 1.74
+w, gap, ya, yb, th = 1.55, 0.1, 1.72, 3.86, 1.05            # th：每一站下面那一格字的高度
+ch = 0.47 + th + 0.34                                       # 一站整個的高度（名字、那一格、交出去）
 xs = [0.4 + k * (w + gap) for k in range(5)]
-x8, w8 = 10.55, 2.4
+x8, w8, x9, w9 = 8.9, 1.9, 11.12, 1.81
 pos = {1: (xs[0], ya, w), 2: (xs[1], ya, w), 3: (xs[2], ya, w), 4: (xs[3], ya, w), 5: (xs[4], ya, w),
-       6: (xs[4], yb, w), 7: (x8, yb, w8), 8: (x8, ya, w8)}
+       6: (xs[4], yb, w), 7: (x8, yb, w8), 8: (x8, ya, w8), 9: (x9, ya, w9)}
 text(s, xs[0], 1.3, xs[4] + w - xs[0], 0.36, [[("事件這條路（資料庫）：跟著這一包走到第幾步、幾點", {"size": 11, "bold": True, "color": T.ACCENT_1})]],
      fill=T.ACCENT_1, tint=0.9, anchor=MSO_ANCHOR.MIDDLE, check=False)
-text(s, x8, 1.3, w8, 0.36, [[("追蹤：兩條路接起來", {"size": 11, "bold": True, "color": T.ACCENT_3})]],
+text(s, x8, 1.3, w8, 0.36, [[("追蹤：兩條路接起來", {"size": 10.5, "bold": True, "color": T.ACCENT_3})]],
+     fill=T.ACCENT_3, tint=0.88, anchor=MSO_ANCHOR.MIDDLE, check=False)
+text(s, x9, 1.3, w9, 0.36, [[("提醒：掛在追蹤上", {"size": 10.5, "bold": True, "color": T.ACCENT_3})]],
      fill=T.ACCENT_3, tint=0.88, anchor=MSO_ANCHOR.MIDDLE, check=False)
 text(s, xs[0], yb, xs[3] + w - xs[0], ch,
      [[("網頁這條路（資源監控）：車現在在哪", {"size": 11, "bold": True, "color": T.ACCENT_4})],
       [("第 6 站：問的當下讀網頁、幾毫秒寫好一句，不用等事件走完。", {"size": 10})],
-      [("第 7 站：有在追的時候每秒讀一次、記住每一台（狀態記憶）；追蹤每一則進度「｜」後面那一段就是它。沒有在追就不讀。", {"size": 10})],
+      [("第 7 站：有在追的時候每秒讀一次、記住每一台（狀態記憶）；追蹤每一則進度、提醒的「｜」後面那一段就是它。沒有在追就不讀。", {"size": 10})],
       [("虛線：量位置的時候，第 5 站照流程卡切的段當答案，對第 6 站每一秒的句子。", {"size": 9.5, "color": T.TEXT_2})]],
      fill=T.ACCENT_4, tint=0.92, after=4, name="網頁這條路")
 for st, (o, give) in zip(STATIONS, outs):
@@ -451,23 +458,31 @@ for st, (o, give) in zip(STATIONS, outs):
     c = rect(s, x, y, ww, 0.42, ACTC[st["actor"]], 0.0, radius=0.25)
     paras(frame(c, 0.04, MSO_ANCHOR.MIDDLE), [[(f"{st['n']} {st['short']}", {"size": 12, "bold": True, "color": T.BACKGROUND_1})]], align=PP_ALIGN.CENTER)
     LINKS.append((c, ("st", st["n"])))
-    text(s, x, y + 0.47, ww, 0.95, [o], size=9, fill=ACTC[st["actor"]], tint=0.92, name=f"第 {st['n']} 站")
-    text(s, x, y + 1.44, ww, 0.3, [[("交出去：", {"size": 8.5, "color": T.TEXT_2}), (give, {"size": 9, "bold": True})]], margin=0.04, check=False)
+    text(s, x, y + 0.47, ww, th, [o], size=9, fill=ACTC[st["actor"]], tint=0.92, name=f"第 {st['n']} 站")
+    text(s, x, y + 0.49 + th, ww, 0.3, [[("交出去：", {"size": 8.5, "color": T.TEXT_2}), (give, {"size": 9, "bold": True})]], margin=0.04, check=False)
+chip(s, x9, yb, w9, 0.42, "人：點一個時機", ACTC["人"], 11)
+text(s, x9, yb + 0.47, w9, th, ["追蹤的那一則按「⏰ 提醒我」，點程式列的一顆（流程卡寫的幾步 × 這一包的每一站）"], size=9,
+     fill=ACTC["人"], tint=0.92, name="人點時機")
 for k in range(4):
     arrow(s, xs[k] + w + 0.01, ya + 0.21, xs[k + 1] - 0.01, ya + 0.21)
 arrow(s, xs[4] + w + 0.02, ya + 0.21, x8 - 0.02, ya + 0.21)                  # 5 → 8
+arrow(s, x8 + w8 + 0.02, ya + 0.21, x9 - 0.02, ya + 0.21)                    # 8 → 9
 arrow(s, xs[4] + w + 0.02, yb + 0.21, x8 - 0.02, yb + 0.21)                  # 6 → 7
 arrow(s, x8 + w8 / 2, yb - 0.02, x8 + w8 / 2, ya + ch + 0.02)                # 7 → 8（往上）
+arrow(s, x9 + w9 / 2, yb - 0.02, x9 + w9 / 2, ya + ch + 0.02)                # 人 → 9（往上）
 arrow(s, xs[4] + w / 2, ya + ch + 0.02, xs[4] + w / 2, yb - 0.02, dash=True)  # 5 ⇢ 6：量位置時的答案
-text(s, 0.4, 5.66, 12.55, 1.34,
-     [[("追蹤（第 7、8 站）：", {"size": 10.5, "bold": True}),
-       (f"說「追蹤 <名字或編號>」，程式對到剛好一包就開始，從它的第一筆往後讀；每秒照流程卡再走一次，到過的步驟或車的位置變了就改寫那一行，"
-        f"做完、結束、出事各說一次。全部是程式、不用 AI；從事件到那一行寫上 {TLAG[0]:.1f}～{TLAG[1]:.1f} 秒（系統每秒寫一次資料庫、程式每秒讀一次）。", {"size": 9.5})],
-      [("AI 什麼時候出場：", {"size": 10.5, "bold": True}),
-       ("人用自己的話說要追什麼時，程式先列出追得到的，AI 只把話對到其中一包（還沒做）；現在對到好幾包時程式列成按鈕讓人點，網頁上一則一直更新（第 8 站最後一張）。", {"size": 9.5})],
-      [("這份簡報怎麼來的：", {"size": 10.5, "bold": True}),
-       (f"12.7 在這台用調度系統自己的模擬車跑了一套（不改調度系統），S1 劇本送一包，錄下全部事件、每一秒的即時狀態與追蹤寫的每一則（{D['run_dir']}）。", {"size": 9.5})]],
-     fill=T.ACCENT_5, tint=0.9, after=3, name="說明")
+text(s, 0.4, yb + ch + 0.1, 12.55, H - 0.45 - (yb + ch + 0.1),
+     [[("追蹤（第 7、8 站）：", {"size": 10, "bold": True}),
+       (f"說「追蹤 <名字或編號>」，程式對到剛好一包就開始；每秒照流程卡再走一次，變了就改寫那一行，做完、結束、出事各說一次。"
+        f"從事件到那一行寫上 {TLAG[0]:.1f}～{TLAG[1]:.1f} 秒（系統每秒寫一次資料庫、程式每秒讀一次）。", {"size": 9})],
+      [("提醒（第 9 站）：", {"size": 10, "bold": True}),
+       ("人點的那一步第一次出現就另外說一次；這一包先結束了，還在等的說一次「沒等到」、寫停在哪。兩站都全部是程式、不用 AI。", {"size": 9})],
+      [("AI 什麼時候出場：", {"size": 10, "bold": True}),
+       ("人用自己的話說要追什麼、要等什麼時，程式先列出來，AI 只把話對到其中一個（還沒做）；現在程式列成按鈕讓人點。", {"size": 9})],
+      [("這份簡報怎麼來的：", {"size": 10, "bold": True}),
+       (f"12.7 在這台用調度系統自己的模擬車跑（不改調度系統），S1 劇本送一包，錄下全部事件、每一秒的即時狀態、追蹤與提醒寫的每一則（{D['run_dir']}）。",
+        {"size": 9})]],
+     fill=T.ACCENT_5, tint=0.9, after=2, name="說明")
 
 # ---------------------------------------------------------------- 第 1 站
 section_mark("一站一站走")
@@ -780,7 +795,7 @@ s = station(8, f"網頁伺服器在背景每 {WB['tick_s']:g} 秒一次；網頁
             [(DOC["track"], "讀法檔的 track 一節：照哪一張卡、哪一份字典"), (DOC["rules_st4w"], "第二段的規則（跑之前寫）")],
             "人在網頁上看到的：對話裡一則一直更新的進度、做完另外一則通知；追蹤的字不進 AI 的對話紀錄（AI 在回答時照樣更新）",
             [f"對到好幾包時，輸入框上面一排按鈕（最多 {WB['choices_max']} 顆）讓人點；按「停止追蹤」之後不再讀、不再寫"], suffix="：網頁上長這樣")
-y, iw = 1.3, 6.3
+y, iw = 1.3, 6.0
 for k, sh in enumerate(WB["shots"]):
     note = "（跟第 8 站第一張拆開看的那一則同一刻，一字不差）" if k == 0 and WB["same_as_example"] else ""
     text(s, 4.85, y, 8.1, 0.3, [[(f"{sh['at'][:8]}　{sh['title']}", {"size": 10.5, "bold": True, "color": T.ACCENT_1}), (note, {"size": 9, "color": T.TEXT_2})]],
@@ -798,13 +813,124 @@ text(s, 4.85 + iw + 0.15, 1.62, 8.1 - iw - 0.15, y - 1.74,
       [("一則一直更新：", {"size": 9.5, "bold": True}),
        (f"網頁每 {WB['page_poll_s']:g} 秒讀一次，伺服器照現在的時間算「等了幾秒」。", {"size": 8.5})],
       [("走完：", {"size": 9.5, "bold": True}),
-       ("那一則變成虛線框、停止的按鈕收起來；「完成」另外一則，只出現一次（重新整理網頁也一樣）。", {"size": 8.5})]],
+       ("那一則變成虛線框、停止的按鈕收起來；「完成」另外一則，只出現一次（重新整理網頁也一樣）。", {"size": 8.5})],
+      [("「⏰ 提醒我」：", {"size": 9.5, "bold": True}), ("第 9 站（提醒）。", {"size": 8.5})]],
      fill=T.ACCENT_3, tint=0.9, after=4, name="怎麼拍的")
 rows = [["量的那一次（網頁跟著跑）", f"讀了幾次（每 {WB['poll_s']:g} 秒）", "每一步網頁上看到", "伺服器存檔最慢", "完成的通知", "讀一次最慢"]]
 for r in WB["runs"]:
     rows.append([r["run"], f"{r['polls']} 次，都跟存檔一樣", f"{r['best']:.2f}～{r['worst']:.2f} 秒", f"{r['saved']:.2f} 秒", f"晚 {r['done_lag']:.2f} 秒",
                  f"{r['slowest'] * 1000:.0f} 毫秒"])
 table(s, 4.85, y, 8.1, rows, [1.75, 1.65, 1.45, 1.15, 1.05, 1.05], size=8, h_row=0.26, head_h=0.28)
+
+# ---------------------------------------------------------------- 第 9 站：時機怎麼列、點了等
+OCC = RM["occasions"]
+NAME = {o["key"]: o["text"] for o in OCC}
+s = station(9, "追蹤中的那一則按「⏰ 提醒我」、點一個時機（S1 由劇本代替人：追蹤那一條一列出來就全部點；網頁跟著跑時點「第 2 站到站」）",
+            [(R["index.showRemindOptions"], "showRemindOptions：輸入框上面一排時機的按鈕"), (R["index.setRemind"], "setRemind：點了送 /api/tracking/remind"),
+             (R["track.action"], "action：remind、unremind 兩個按鈕"), (R["track.remind"], "Service.remind：交給在追這一包的那一組"),
+             (R["tracking.options"], "options：還沒到、還沒在等的時機與按鈕的字"), (R["tracking._occasions"], "_occasions：卡的「提醒」那幾步 × 這一包的每一站"),
+             (R["tracking.Tracker.remind"], "Tracker.remind：點了就等；已經到了直接說"), (R["tracking.Board.remind"], "Board.remind：設的寫進那一包的存檔")],
+            [(DOC["card_remind"], f"流程卡〈工作包〉的「提醒：{'、'.join(RM['steps'])}」"), (DOC["card_labels"], "卡的一輪（站）、計畫（收下那一筆的站）"),
+             (DOC["rules_st4r"], "提醒的草案與規則（跑之前寫）")],
+            "在等的提醒（存在那一包的 track.json 的 reminders；伺服器重新啟動接著等）→ 每秒照卡走完之後看（下一張）",
+            [f"按鈕最多 {RM['choices_max']} 顆，多的寫還有幾個；卡上沒寫「提醒」的流程不顯示「⏰ 提醒我」"], suffix="：時機怎麼列、點了等")
+TARGET[("st", 9)] = s
+steps_box(s, 1.3, [f"流程卡寫哪幾步可以提醒：「提醒：{'、'.join(RM['steps'])}」——是資料，之後要加步驟改卡就好，程式不用改",
+                   f"乘上這一包的每一站：共幾站照計畫（收下那一筆），站的名字照拓樸 → 這一包 {len(OCC)} 個時機；完成、結束、出事追蹤本來就會說，不另外列",
+                   "只列還沒到、還沒在等的，網頁上是一排按鈕，字是程式寫的；點了就等，進度下面多一行「⏰ 等：…」與 ✖（取消）",
+                   "點的時候那一步已經過了（按鈕是一秒前列的）：直接說幾點到了，不等"], 1.75, size=10)
+rows = [["時機（編號）", "按鈕上的字", "點的時候", "那一步的事件", "說的時間", "差幾秒"]]
+for o in OCC:
+    rows.append([o["key"], o["text"], f"開始追後 {o['set']:.2f} 秒", o["event"][:11], o["said"][:11], f"{o['lag']:.2f}"])
+table(s, 4.85, 3.5, 8.1, rows, [0.95, 2.75, 1.25, 1.15, 1.15, 0.85], size=8.5, h_row=0.34, head_h=0.3)
+text(s, 4.85, 5.4, 8.1, 1.55,
+     [[("這一次：", {"size": 10, "bold": True}),
+       (f"開始追就把列出來的 {len(OCC)} 個時機都點上；{len(OCC)} 個都等到了，各說一次（下一張）。", {"size": 9.5})],
+      [("編號「第幾輪:步驟」：", {"size": 10, "bold": True}), ("「2:到站」是第 2 站的到站；不重複的步驟寫 0（S1 的卡只寫了一站一輪的兩步）。", {"size": 9.5})],
+      [("差幾秒：", {"size": 10, "bold": True}),
+       (f"從那一步的事件到說，跟追蹤的進度同一次讀：{RLAG[0]:.2f}～{RLAG[1]:.2f} 秒（系統每秒寫一次資料庫、程式每秒讀一次）。", {"size": 9.5})]],
+     fill=T.ACCENT_3, tint=0.9, after=3, name="這一次")
+
+# ---------------------------------------------------------------- 第 9 站：到了說一次
+s = station(9, "開始之後每秒一次：追蹤讀了新的紀錄、照卡走完之後，看在等的提醒",
+            [(R["tracking.look"], "look：照卡走完之後看提醒；同一次讀的通知照順序"),
+             (R["tracking._reminded"], "_reminded：第一次出現說一次；結束了還沒到說「沒等到」"),
+             (R["tracking._remind_notice"], "_remind_notice：「名字」時機 ✓ 幾點到｜車在哪"),
+             (R["tracking._missed_notice"], "_missed_notice：沒等到：結束的說法、幾點、停在哪"),
+             (R["tracking.Board.unremind"], "Board.unremind：按 ✖ 的不說"), (R["tracking.Board.stop"], "Board.stop：停止追蹤，在等的一起收掉、不說")],
+            [(DOC["card"], "流程卡〈工作包〉：每一步等哪一種事件、結束的幾種怎麼說")],
+            "對話裡另外一則「⏰ 提醒」（或「⏰ 沒等到」），只說一次；存在那一次的 notices.jsonl，重新開不再說",
+            ["同一次讀的通知照這個順序：出事、到了的提醒、完成或結束、沒等到"], suffix="：到了說一次")
+rows = [["說的時間", "那一則（原文）", "差幾秒"]]
+for n in RM["notices"]:
+    rows.append([n["at"][:8], [(("⏰ " if n["kind"] in ("提醒", "沒等到") else "📍 ") + n["kind"] + "　", {"bold": True}), (n["text"], {})], f"{n['lag']:.2f}"])
+table(s, 4.85, 1.3, 8.1, rows, [0.8, 6.55, 0.75], size=8, h_row=0.5, head_h=0.28)
+at_occ = next(o for o in OCC if o["key"] == RM["web"]["key"])
+tail_live, tail_replay = at_occ["notice"].partition("｜")[2], at_occ["replay"].partition("｜")[2]
+note = [[("「｜」後面：", {"size": 10, "bold": True}), ("說的那一刻的狀態記憶（第 7 站），跟追蹤的進度同一個。", {"size": 9.5})]]
+if "路上" in tail_live:
+    note.append([(f"「{at_occ['text']}」寫「在路上」：", {"size": 10, "bold": True}),
+                 (f"事件已經記了到站，調度系統自己的網頁還沒更新（網頁比事件晚，多快那一張）；這一次說得快（{at_occ['lag']:.2f} 秒）。"
+                  f"照紀錄重播時說的那一秒，錄到的網頁已經更新，寫的是「{tail_replay}」。記進待辦 #85：做位置的下一段時一起想怎麼寫（例如寫明那是幾點的位置）。",
+                  {"size": 9.5})])
+note.append([("只說一次：", {"size": 10, "bold": True}),
+             ("說過的照通知的編號（「提醒 2:到站」）記在存檔；中途重新開、重新整理網頁、伺服器重新啟動都不再說。", {"size": 9.5})])
+text(s, 4.85, 4.45, 8.1, 2.5, note, fill=T.ACCENT_3, tint=0.9, after=4, name="怎麼讀")
+
+# ---------------------------------------------------------------- 第 9 站：等不到也說一次（改成取消的那一次）
+CN = RM["cancel"]
+WHAT = {"提醒": "過了才點的：點的那一刻直接說", "結束": "追蹤本來就說的（取消）", "沒等到": "還在等的：沒等到，寫停在哪"}
+STATUS = {"said": "說了", "missed": "沒等到", "cancelled": "取消了（不說）", "dropped": "收掉了（不說）", "waiting": "還在等"}
+s = station(9, "量的時候：錄下來的紀錄改成第 1 站到站之後被取消，照紀錄的時間重播（量法，不是產品的一部分；改的是紀錄，不動調度系統）",
+            [(R["sim.cancelled"], "cancelled：紀錄切掉、補一筆取消"), (R["sim.replay"], "replay：照紀錄的時間重播，列出來的時機都點"),
+             (R["sim.click_new"], "click_new：新列出來的時機都點"), (R["sim.against_cancel"], "against_cancel：該說的各說一次、不該說的不說"),
+             (R["sim.against_reminders"], "against_reminders：每一則讀回來跟紀錄、拓樸對")],
+            [(DOC["rules_st4r"], "規則 3、4（跑之前寫）")],
+            "還在等的各說一次「沒等到」、寫停在哪；按 ✖ 的不說；過了才點的直接說幾點到",
+            [f"錄過的 {RM['replayed']['runs']} 次都這樣重播一次，都對（怎麼量的（提醒）那一張）"], suffix="：等不到也說一次")
+steps_box(s, 1.3, [f"開始追就把列出來的 {len(OCC)} 個時機都點上",
+                   "、".join(f"「{NAME[k]}」" for k in CN["drop"]) + " 點了馬上按 ✖",
+                   f"「{NAME[CN['late']]}」等它過了再點一次（點的時候已經到了）",
+                   f"紀錄在第 1 站到站與這站做完的正中間（{CN['cut'][:8]}）切掉，{CN['after']:g} 秒後補一筆取消"], 1.45, size=10)
+rows = [["說的時間", "那一則（原文）", "是什麼"]]
+for n in CN["notices"]:
+    rows.append([n["at"][:8], n["text"], WHAT.get(n["kind"], n["kind"])])
+table(s, 4.85, 3.2, 8.1, rows, [0.8, 5.6, 1.7], size=8, h_row=0.55, head_h=0.28)
+text(s, 4.85, 5.85, 8.1, 1.1,
+     [[("最後每一個：", {"size": 10, "bold": True}),
+       ("；".join(f"「{NAME[k]}」{STATUS.get(v, v)}" for k, v in CN["reminders"].items()), {"size": 9.5})],
+      [("沒等到的寫停在哪：", {"size": 10, "bold": True}), ("取消之前最後到的那一步（第 1 站的到站）；正常走完還沒到的寫「這一步沒有出現」。", {"size": 9.5})]],
+     fill=T.ACCENT_6, tint=0.92, after=3, name="最後")
+
+# ---------------------------------------------------------------- 第 9 站：網頁上長這樣
+WR = RM["web"]
+s = station(9, f"網頁每 {WB['page_poll_s']:g} 秒讀一次狀態（提醒跟追蹤同一份）；點了送 POST /api/tracking/remind",
+            [(R["index.renderReminders"], "renderReminders：進度下面在等、說了、沒等到的那幾行"),
+             (R["index.showRemindOptions"], "showRemindOptions：一排時機的按鈕（伺服器列的）"),
+             (R["index.renderTracking"], "renderTracking：提醒、沒等到各另外一則，只出一次"), (R["track.state"], "state：每一包多 reminders、options"),
+             (R["sim.Page"], "Page：量的時候開一份網頁跟著跑，點「第 2 站到站」")],
+            [(DOC["rules_st4r"], "規則 2、3、5、7（跑之前寫）")],
+            "人在網頁上看到的：「⏰ 提醒我」→ 一排時機 → 「⏰ 等」那一行 → 到了另外一則「⏰ 提醒」、那一行打勾",
+            ["重新整理網頁、伺服器重新啟動都不重複（照通知的編號只顯示一次）"], suffix="：網頁上長這樣")
+y = 1.3
+for k, sh in enumerate(WR["shots"]):
+    iw = 8.1 if k == 0 else 6.3
+    text(s, 4.85, y, 8.1, 0.3, [[(f"{sh['at'][:8]}　{sh['title']}", {"size": 10.5, "bold": True, "color": T.ACCENT_1})]], margin=0.02, check=False)
+    ih = iw * sh["size"][1] / sh["size"][0]
+    pic = s.shapes.add_picture(sh["file"], Inches(4.85), Inches(y + 0.32), width=Inches(iw), height=Inches(ih))
+    pic.name = f"提醒的網頁截圖 {k + 1}"
+    pic._element.nvPicPr.cNvPr.set("descr", f"harness 網頁，{sh['at'][:8]}：" + "／".join(x.replace(chr(10), " ") for x in sh["page"]))
+    pic.line.color.theme_color = T.ACCENT_5
+    pic.line.width = Pt(0.75)
+    if k == 1:
+        y_note = y + 0.32
+    y += 0.32 + ih + 0.12
+text(s, 4.85 + 6.3 + 0.15, y_note, 8.1 - 6.3 - 0.15, y - y_note - 0.12,
+     [[("怎麼拍的：", {"size": 9.5, "bold": True}),
+       (f"跟第 8 站一樣照紀錄重播進真的網頁，在 {WR['clicked'][:8]} 前後按「⏰ 提醒我」、點「{WR['text']}」，用無頭的 Chrome 拍；不是畫的。", {"size": 8.5})],
+      [("到了：", {"size": 9.5, "bold": True}), ("另外一則只出現一次；進度下面那一行變成打勾與幾點到。", {"size": 8.5})],
+      [("實際跑：", {"size": 9.5, "bold": True}), (f"網頁跟著跑點的同一個，從事件到網頁讀到 {WR['lag']:.2f} 秒（怎麼量的（提醒））。", {"size": 8.5})]],
+     fill=T.ACCENT_3, tint=0.9, after=4, name="怎麼拍的")
 
 # ---------------------------------------------------------------- 怎麼量
 section_mark("怎麼量、還沒做的")
@@ -867,6 +993,52 @@ text(s, 0.4, 5.5, 12.55, 1.47,
         {"size": 9.5})]],
      fill=T.ACCENT_6, tint=0.92, after=3, name="改過")
 
+# ---------------------------------------------------------------- 怎麼量的（提醒）
+RR, RP = RM["runs"], RM["replayed"]
+s = content(f"怎麼量的（提醒）：規則跑之前寫，重播 {RP['runs']} 次、實際跑三次")
+rules = [("1 每一個都等得到（重播）", "錄過的每一次照紀錄的時間重播，開始追就把列出來的都點上：每一個說一次，跟進度第一次有那一步同一次讀"),
+         ("2 準即時（實際跑）", "網頁跟著跑時點「第 2 站到站」：從事件到網頁讀的狀態裡出現最慢 3 秒"),
+         ("3 只說一次", "中途重新開、重新整理網頁、伺服器重新啟動都不重複；取消的、停止追蹤的不說"),
+         ("4 等不到照實說", "紀錄改成第 1 站到站之後取消：還在等的各說一次「沒等到」、寫停在哪；過了才點的直接說"),
+         ("5 選項是程式列的", "按鈕的字跟程式列的一樣、只列還沒到的；卡上沒寫「提醒」的不列"),
+         ("6 通用、不用 AI", "假的倉庫訂單照自己的卡（「提醒：揀貨、裝箱」）設、等、說；全部在模型連不到時跑"),
+         ("7 網頁本身", "無頭的 Chrome 按「⏰ 提醒我」→ 點一個 → 到了另外一則；按 ✖ 的不說"),
+         ("8 離線測試", "改之前、改之後完整的離線測試全過；新的測試在原本的程式上都失敗")]
+y = 1.3
+for a, t in rules:
+    text(s, 0.4, y, 2.3, 0.46, [[(a, {"size": 9.5, "bold": True})]], fill=T.ACCENT_3, tint=0.85, anchor=MSO_ANCHOR.MIDDLE, check=False)
+    text(s, 2.8, y, 4.5, 0.46, [t], size=8.5, anchor=MSO_ANCHOR.MIDDLE, name=a)
+    y += 0.51
+
+
+def counted(statuses):
+    got = {}
+    for v in statuses.values():
+        got[STATUS.get(v, v)] = got.get(STATUS.get(v, v), 0) + 1
+    return "、".join(f"{k} {n}" for k, n in got.items())
+
+
+rows = [["實際跑的那一次", "網頁點的「第 2 站到站」", "追蹤那一條", "重播（秒）", "重新開", "改成取消"]]
+for r in RR:
+    rows.append([r["run"], f"{r['web_lag']:.2f} 秒", f"{r['said']}／{r['set']} 說了，{r['live'][0]:.2f}～{r['live'][1]:.2f} 秒",
+                 f"{r['replay'][0]:.2f}～{r['replay'][1]:.2f}", "一樣" if r["restart_same"] else "不一樣", counted(r["cancel"])])
+table(s, 7.5, 1.3, 5.45, rows, [1.25, 0.95, 1.2, 0.7, 0.5, 0.85], size=8, h_row=0.5)
+bad = [f"{x[9:11]}:{x[11:13]}" for x in RP["live_bad"]]
+text(s, 7.5, 3.45, 5.45, 1.85,
+     [[(f"錄過的 {RP['runs']} 次重播：", {"size": 9.5, "bold": True}),
+       (f"{RP['first'][4:6]}-{RP['first'][6:8]} {RP['first'][9:11]}:{RP['first'][11:13]} 起有追蹤的每一次，含上面三次。{RP['said']}／{RP['set']} 個都說一次，"
+        f"從事件到說 {RP['lag'][0]:.2f}～{RP['lag'][1]:.2f} 秒；中途重新開說的一樣；改成取消的那一次 {RP['runs']} 次都對。", {"size": 9})],
+      [("看到的：", {"size": 9.5, "bold": True}),
+       (f"{'、'.join(bad)} 那 {len(bad)} 次實際跑那一段照舊報當時量的程式的錯（追蹤第一輪，本來就不算）；提醒的部分都對。" if bad else "都對。", {"size": 9})]],
+     fill=T.ACCENT_5, tint=0.9, after=3, name="重播")
+on_way = [r for r in RR if "路上" in r["tail"]["track"]]
+text(s, 0.4, 5.5, 12.55, 1.47,
+     [[(f"到站的提醒，實際跑三次有 {len(on_way)} 次寫「在路上」：", {"size": 10.5, "bold": True})],
+      [(f"「｜」後面那一段照調度系統自己的網頁寫（狀態記憶），網頁比事件晚（多快那一張：網頁的資料讀到時已經過了中位 {SP['age_s'][0]:g} 秒、最多 {SP['age_s'][1]:g} 秒）。"
+        f"例：「{RR[0]['web']} ✓…｜{RR[0]['tail']['track']}」；追蹤、網頁兩條一樣。追蹤的進度本來就這樣寫，提醒是人特別要的那一刻，比較顯眼。", {"size": 9.5})],
+      [("記進待辦 #85：", {"size": 10, "bold": True}), ("做位置的下一段時一起想怎麼寫，例如寫明那是幾點的位置；追蹤的通知一起改。", {"size": 9.5})]],
+     fill=T.ACCENT_6, tint=0.92, after=3, name="在路上")
+
 # ---------------------------------------------------------------- 多快
 s = content("多快：問的當下幾毫秒就有句子，比實際晚的是系統自己")
 text(s, 0.4, 1.3, 12.55, 0.75,
@@ -894,7 +1066,8 @@ text(s, 0.4, 5.45, 12.55, 1.55,
      fill=T.ACCENT_5, tint=0.9, after=4, name="所以")
 
 s = content("還沒做的：下一步與 AI 在哪裡出手")
-items = [("提醒（下一個，等你定）", "人說「這包到 FL取貨 跟我說」：AI 只聽懂要等哪一步，背景照卡等，到了用第 6 站的句子說（「tb1 到 FR取貨了，下一站 FL取貨」）"),
+items = [("提醒第二段", "人用自己的話說要等什麼：程式先對，不清楚的才叫 AI 從程式列的時機挑一個；給人看一次，按對才開始等（先寫規則給你定）"),
+         ("「車在哪」比那一步舊", "到站的提醒有時寫「在路上」：待辦 #85，做位置的下一段時一起想怎麼寫，例如寫明那是幾點的位置"),
          ("S2 與狀況卡", "工作包半路暫停、等人處置：追蹤會碰到的幾種（暫停等處置、授權逾時、離線）先寫成狀況卡，用 12.7 的 S2 量"),
          ("位置第二段", "兩台車搶同一個一次一台的交通管制區：誰在等誰、在哪裡等、等多久（衝突排解的基礎）"),
          ("位置第三段", "聊天問「tb1 在哪」：AI 聽懂問法、選查位置的技能、照程式寫的回答")]
@@ -931,13 +1104,15 @@ DOC_NAMES = {"events_db": "讀法檔：讀事件資料庫", "places": "讀法檔
              "dict_topology": "事件字典：拓樸欄位", "map_station": "資料地圖〈站〉", "map_zone": "資料地圖〈交通管制區〉", "map_occupancy": "資料地圖〈占用〉",
              "map_site": "資料地圖〈調度端的地圖〉", "rules_st3p": "位置第一段的規則與結果", "plan13": "規劃書第 13 節（位置）",
              "card_labels": "流程卡的一輪、名字、計畫", "rules_st4t": "追蹤第一段的規則", "results_st4t": "追蹤第一段的結果", "plan14": "規劃書第 14 節（追蹤）",
-             "track": "讀法檔：追蹤（track 一節）", "rules_st4w": "追蹤第二段（網頁）的規則", "results_st4w": "追蹤第二段（網頁）的結果"}
+             "track": "讀法檔：追蹤（track 一節）", "rules_st4w": "追蹤第二段（網頁）的規則", "results_st4w": "追蹤第二段（網頁）的結果",
+             "card_remind": "流程卡〈工作包〉的「提醒」一行", "rules_st4r": "提醒的草案與規則", "results_st4r": "提醒第一段的結果",
+             "todo85": "待辦 #85：「車在哪」比那一步舊"}
 rows = [["文件:行號", "是什麼"]] + [[v, DOC_NAMES.get(k, k)] for k, v in D["docs"].items()]
-table(s, 0.4, 1.25, 7.0, rows, [4.4, 2.6], size=7.5, h_row=0.27)
+table(s, 0.4, 1.25, 7.0, rows, [4.4, 2.6], size=7, h_row=0.235)
 text(s, 7.6, 1.25, 5.35, 5.6,
      [[("docs/調度系統剪報/README.md 有完整的步驟。簡單說：", {"size": 11})],
-      [("1. 12.7 跑一次 S1（sim.py run s1），把 deck_data.py 上面的 RUN 換成那一次（追蹤量的三次換 TRACK_RUNS、網頁量的三次換 WEB_RUNS）", {"size": 10})],
-      [("2. deck_data.py：用現在的程式重算（字典、流程卡、位置、追蹤的重播、網頁的核對），跟那一次錄的對不上就停下來；網頁的兩張截圖由 web_shot.py 照紀錄重播進真的網頁拍（要有 Chrome）", {"size": 10})],
+      [("1. 12.7 跑一次 S1（sim.py run s1），把 deck_data.py 上面的 RUN 換成那一次（追蹤量的三次換 TRACK_RUNS、網頁量的三次換 WEB_RUNS、提醒量的三次換 REMIND_RUNS）", {"size": 10})],
+      [("2. deck_data.py：用現在的程式重算（字典、流程卡、位置、追蹤與提醒的重播、改成取消的那一次、網頁的核對），跟那一次錄的對不上就停下來；網頁的截圖（追蹤兩張、提醒三張）由 web_shot.py 照紀錄重播進真的網頁拍（要有 Chrome）", {"size": 10})],
       [("3. build_deck.py：排成這份簡報", {"size": 10})],
       [("之後每一步（追蹤、提醒…）做完，照同一個版面加站、換紀錄重產。", {"size": 10})]], after=8, name="重產")
 

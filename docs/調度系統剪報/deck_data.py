@@ -1,8 +1,9 @@
 """調度系統剪報的資料（不是專案的程式）：照 12.7 模擬錄的一次 S1（RUN），用現在的程式重算每一站——事件字典核對、流程卡走這一包、
 每一秒的位置、追蹤（實際跑的照現在的量法再核對、重播用現在的程式再跑一次）、網頁跟著跑的（照現在的量法再核對）——跟那一次錄下來的
-meta.json 對，對不上就停下來（程式改了做法，要換成新的紀錄再重產）。網頁的兩張截圖：同一個資料夾的 web_shot.py 在一份複製的專案裡
-照紀錄的時間重播進真的網頁、用無頭的 Chrome 拍（要有 Chrome），寫在輸出的 JSON 旁邊的 <名字>_web/。追蹤量的三次（TRACK_RUNS）、
-網頁量的三次（WEB_RUNS）取自各自的 meta.json。跟著讀的數字取自那一次的紀錄
+meta.json 對，對不上就停下來（程式改了做法，要換成新的紀錄再重產）。提醒（〈st4r〉）：實際跑的照現在的量法再核對、重播與改成取消的那一次
+用現在的程式再跑一次，跟錄下來的對。網頁的截圖：同一個資料夾的 web_shot.py 在一份複製的專案裡照紀錄的時間重播進真的網頁、用無頭的 Chrome 拍
+（要有 Chrome）——追蹤的兩張寫在輸出的 JSON 旁邊的 <名字>_web/，提醒的三張（按「⏰ 提醒我」、點了在等、到了）寫在 <名字>_remind/。
+追蹤量的三次（TRACK_RUNS）、網頁量的三次（WEB_RUNS）、提醒量的三次（REMIND_RUNS）與錄過的每一次的提醒重播取自各自的 meta.json。跟著讀的數字取自那一次的紀錄
 （要連資料庫，重產時不重跑）。多快（讀網頁、寫一句、網頁的資料多舊、車變了到句子對上）從三次錄下來的離線算，寫一句的時間是跑這支的電腦算的；資源監控多久重算、網頁多久重讀從那一次建置用的調度系統程式讀（只用 git 讀）。程式與文件的行號照函式名稱、標題找：程式改了，重產就跟著變。寫成一個 JSON，給同一個資料夾的
 build_deck.py 排成簡報。
 
@@ -28,10 +29,11 @@ import sim                                    # noqa: E402  12.7 的劇本與量
 from agent_core import places                 # noqa: E402
 from agent_core.config import LIVE_STALE_SEC, TRACK_CHOICES_MAX, TRACK_ID_MIN, TRACK_TICK_SEC   # noqa: E402
 
-RUN = "20261218_084433"                       # 一站一站走的那一次（S1，追蹤與網頁跟著跑）；程式改了做法之後換成新的紀錄
+RUN = "20261218_161051"                       # 一站一站走的那一次（S1，追蹤、提醒與網頁跟著跑）；程式改了做法之後換成新的紀錄
 RUNS = ("20261217_233020", "20261217_233213", "20261217_233406")   # 位置第一段正式量的三次（框架討論紀錄第 5 節〈st3p〉）
 TRACK_RUNS = ("20261218_070707", "20261218_070900", "20261218_071052")   # 追蹤第一段正式量的三次（〈st4t〉）
 WEB_RUNS = ("20261218_084433", "20261218_084639", "20261218_084834")     # 追蹤第二段（網頁）正式量的三次（〈st4w〉）
+REMIND_RUNS = ("20261218_161051", "20261218_161251", "20261218_161443")  # 提醒第一段正式量的三次（〈st4r〉）
 
 
 def fail(text):
@@ -45,6 +47,22 @@ def ref(path, name):
         if re.match(rf"\s*(def|class) {re.escape(name)}\b", line):
             return f"{path}:{no}"
     fail(f"{path} 找不到 {name}")
+
+
+def ref_in(path, cls, name):
+    """class cls 裡的 def name（同名的方法有好幾個時用）→ 「檔案:行號」；找不到就停。"""
+    lines = (PROJECT / path).read_text(encoding="utf-8").splitlines()
+    start = next((k for k, line in enumerate(lines) if re.match(rf"class {re.escape(cls)}\b", line)), None)
+    for no, line in enumerate(lines[start + 1:] if start is not None else [], start + 2 if start is not None else 0):
+        if re.match(r"class ", line):
+            break
+        if re.match(rf"\s+def {re.escape(name)}\b", line):
+            return f"{path}:{no}"
+    fail(f"{path} 的 {cls} 找不到 {name}")
+
+
+def jsonl(path):
+    return [json.loads(x) for x in Path(path).read_text(encoding="utf-8").splitlines() if x.strip()] if Path(path).exists() else []
 
 
 def where(path, pattern):
@@ -94,19 +112,28 @@ tr = meta.get("tracking") or {}
 if not tr.get("live") or tr.get("problems"):
     fail("這一次沒有追蹤跟著跑的紀錄，或有對不上的（換成追蹤跟著跑的那一次）")
 TRACK_KEYS = ("progress", "notices", "lags", "last", "problems")
+REMIND_KEYS = TRACK_KEYS + ("reminders", "remind_lags")      # 這一次有提醒（〈st4r〉）：設了哪些、各說了沒、多快也要一樣
+CANCEL_KEYS = ("notices", "late", "reminders", "problems")
 live_run = {k: tr["live"].get(k) for k in ("started", "finished", "reads", "read_first", "read_last")}
-if not same({k: v for k, v in sim.against_tracking(run_dir, run_dir / "tracking", meta, live_run, True).items() if k in TRACK_KEYS},
-            {k: tr["live"][k] for k in TRACK_KEYS}):
-    fail("實際跑的追蹤照現在的量法核對，跟錄下來的不一樣（先 sim.py check 這一次）")
+if not tr["live"].get("reminded") or not same({k: v for k, v in sim.against_tracking(run_dir, run_dir / "tracking", meta, live_run, True).items()
+                                               if k in REMIND_KEYS}, {k: tr["live"][k] for k in REMIND_KEYS}):
+    fail("實際跑的追蹤與提醒照現在的量法核對，跟錄下來的不一樣，或這一次沒有點提醒（先 sim.py check 這一次，或換成有提醒的那一次）")
 with tempfile.TemporaryDirectory() as tmp:
     again = sim.replay(run_dir, meta, Path(tmp) / "replay")
-    if not same({k: v for k, v in sim.against_tracking(run_dir, Path(tmp) / "replay", meta, again, False).items() if k in TRACK_KEYS},
-                {k: tr["replay"][k] for k in TRACK_KEYS}):
-        fail("用現在的程式重播追蹤，跟錄下來的不一樣（tracking.py、livestate.py 或流程卡改了：換新的紀錄）")
+    if not same({k: v for k, v in sim.against_tracking(run_dir, Path(tmp) / "replay", meta, again, False).items() if k in REMIND_KEYS},
+                {k: tr["replay"][k] for k in REMIND_KEYS}):
+        fail("用現在的程式重播追蹤與提醒，跟錄下來的不一樣（tracking.py、livestate.py 或流程卡改了：換新的紀錄）")
+    replay_said = {n["key"]: n for d_ in (Path(tmp) / "replay").iterdir() for n in jsonl(d_ / "notices.jsonl") if n["kind"] == sim.tracking.REMIND}
+    cut = sim.cancel_cut(meta)
+    gone = sim.against_cancel(run_dir, Path(tmp) / "cancel", meta, sim.replay(run_dir, meta, Path(tmp) / "cancel", cancel=cut), cut)
+    if gone["problems"] or not same({k: gone[k] for k in CANCEL_KEYS}, {k: tr["cancel"][k] for k in CANCEL_KEYS}):
+        fail("用現在的程式重播改成取消的那一次，跟錄下來的不一樣（先 sim.py check 這一次）")
+    cancel_notes = [n for d_ in (Path(tmp) / "cancel").iterdir() for n in jsonl(d_ / "notices.jsonl")]
 tfolder = run_dir / "tracking" / tr["live"]["folder"]
-progress = [json.loads(x) for x in (tfolder / "progress.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
-notices = [json.loads(x) for x in (tfolder / "notices.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+progress = jsonl(tfolder / "progress.jsonl")
+notices = jsonl(tfolder / "notices.jsonl")
 tsaved = json.loads((tfolder / "track.json").read_text(encoding="utf-8"))
+done_notice = next(n for n in notices if n["kind"] == "完成")
 occ, first_seen, prev = sim.occurrences(meta["flow"]), {}, set()
 for p_ in progress:
     now_ = sim.occurrences(p_["view"])
@@ -158,24 +185,35 @@ tw = meta.get("tracking_web") or {}
 if not tw.get("polls") or tw.get("problems") or tw.get("error"):
     fail("這一次沒有網頁跟著跑的紀錄，或有對不上的（換成網頁跟著跑的那一次）")
 if not same(sim.against_web(run_dir, meta, {"started": tw.get("started"), "finished": tw.get("finished"), "slowest": tw.get("slowest_poll"),
-                                            "error": tw.get("error"), "answer": tw.get("answer")}), tw):
+                                            "error": tw.get("error"), "answer": tw.get("answer"), "reminded": tw.get("reminded")}), tw):
     fail("網頁跟著跑的照現在的量法核對，跟錄下來的不一樣（先 sim.py check 這一次）")
 web_picks = [("往第 2 站的路上：同一則每秒更新", picks[4][1]["at"]), ("走完：那一則收起來，完成另外一則", tw["finished"] + 2)]
+web_done = [n["text"] for d_ in (run_dir / "tracking_web" / "files").iterdir() for n in jsonl(d_ / "notices.jsonl") if n["kind"] == "完成"]
+if len(web_done) != 1 or web_done[0] not in tw["notices"]:
+    fail(f"網頁跟著跑的存檔裡完成的通知要剛好一則：{web_done}")
+
+
+def web_shot(folder, moments, remind=None):
+    """在一份複製的專案裡跑 web_shot.py（網頁伺服器的存檔寫在複製的那一份，不動專案的 logs/）→ shots.json 的內容。"""
+    copy = Path(tempfile.mkdtemp(prefix="deck_web_"))
+    try:
+        for name in sim.WEB_COPY:
+            (shutil.copytree if (PROJECT / name).is_dir() else shutil.copy2)(PROJECT / name, copy / name)
+        got = subprocess.run([sys.executable, "-B", str(HERE / "web_shot.py"), str(run_dir), str(folder)] + (["--remind", remind] if remind else [])
+                             + [repr(t) for t in moments], cwd=copy, env={**os.environ, "OLLAMA_HOST": "127.0.0.1:9"},
+                             capture_output=True, text=True, timeout=300)
+    finally:
+        shutil.rmtree(copy, ignore_errors=True)
+    if got.returncode != 0:
+        fail(f"網頁的截圖沒拍成：{(got.stdout + got.stderr)[-800:]}")
+    return json.loads((folder / "shots.json").read_text(encoding="utf-8"))
+
+
 shot_dir = Path(sys.argv[1]).resolve().with_name(Path(sys.argv[1]).stem + "_web")
-copy = Path(tempfile.mkdtemp(prefix="deck_web_"))        # 網頁伺服器的存檔寫在複製的那一份，不動專案的 logs/
-try:
-    for name in sim.WEB_COPY:
-        (shutil.copytree if (PROJECT / name).is_dir() else shutil.copy2)(PROJECT / name, copy / name)
-    got = subprocess.run([sys.executable, "-B", str(HERE / "web_shot.py"), str(run_dir), str(shot_dir)] + [repr(t) for _, t in web_picks],
-                         cwd=copy, env={**os.environ, "OLLAMA_HOST": "127.0.0.1:9"}, capture_output=True, text=True, timeout=300)
-finally:
-    shutil.rmtree(copy, ignore_errors=True)
-if got.returncode != 0:
-    fail(f"網頁的截圖沒拍成：{(got.stdout + got.stderr)[-800:]}")
-shots = json.loads((shot_dir / "shots.json").read_text(encoding="utf-8"))
+shots = web_shot(shot_dir, [t for _, t in web_picks])
 if not (len(shots) == 2 and shots[0]["page"][-1].startswith("📍 追蹤中\n") and len(shots[0]["lines"]) == 1
         and shots[0]["page"][-1].split("\n")[1] == shots[0]["lines"][0]
-        and shots[1]["page"][-2:] == [f"📍 追蹤：走完了\n{tw['last']}", f"📍 完成\n{tw['notices'][0]}"]):
+        and shots[1]["page"][-2:] == [f"📍 追蹤：走完了\n{tw['last']}", f"📍 完成\n{web_done[0]}"]):
     fail(f"網頁上拍到的不是要的那幾則：{[x['page'] for x in shots]}")
 web_runs = []
 for r in WEB_RUNS:
@@ -365,6 +403,76 @@ speed = {"points": len(says), "read_ms": [mid(reads) * 1000, max(reads) * 1000],
          "rm_tick_s": system_value("resource_monitor/resource_monitor_node.py", r"^TICK_PERIOD_SEC = ([\d.]+)"),
          "web_poll_s": system_value("web_console/console.html", r"setInterval\(refreshResources, (\d+)\)") / 1000}
 
+# ---------------------------------------------------------------- 提醒（〈st4r〉）：實際跑的每一個、網頁照紀錄重播點一個拍三張、改成取消的那一次、量的三次、錄過的每一次
+rsaved = tsaved.get("reminders") or []
+rsaid = {n["key"]: n for n in notices if n["kind"] == sim.tracking.REMIND}
+if {r["key"] for r in rsaved} != sim.occasion_keys(meta) or any(r["status"] != "said" or r["key"] not in rsaid for r in rsaved):
+    fail("實際跑的那一次，列出來的時機要都點了、都說了（換成追蹤跟著跑、有點提醒的那一次）")
+if sim.REMIND_AT not in replay_said:
+    fail(f"重播沒有說 {sim.REMIND_AT} 的提醒")
+remind_picks = [("點了：進度下面多一行「⏰ 等」，旁邊 ✖", picks[2][1]["at"]),
+                ("到了：另外一則「⏰ 提醒」，等的那一行打勾", replay_said[sim.REMIND_AT]["at"] + 0.5)]
+remind_dir = Path(sys.argv[1]).resolve().with_name(Path(sys.argv[1]).stem + "_remind")
+rshots = web_shot(remind_dir, [t for _, t in remind_picks], sim.REMIND_AT)
+bar = rshots[0] if rshots and rshots[0].get("kind") == "bar" else {}
+at_text = next((o["text"] for o in bar.get("options") or [] if o["key"] == sim.REMIND_AT), None)
+said_text = replay_said[sim.REMIND_AT]["text"]
+if not (len(rshots) == 3 and bar.get("buttons") == [o["text"] for o in bar["options"]] and {o["key"] for o in bar["options"]} == sim.occasion_keys(meta)
+        and any(x.startswith(f"⏰ 等：{at_text}") for x in rshots[1]["rem"])
+        and f"⏰ 提醒\n{said_text}" in rshots[2]["page"] and any(x.startswith(f"⏰ {at_text} ✓ ") for x in rshots[2]["rem"])):
+    fail(f"網頁上拍到的提醒不是要的那幾則：{[{k: x.get(k) for k in ('buttons', 'rem', 'page')} for x in rshots]}")
+remind_runs = []
+for r in REMIND_RUNS:
+    _, m_, _ = load_run(r)
+    t_, w_ = m_.get("tracking") or {}, m_.get("tracking_web") or {}
+    lv = t_.get("live") or {}
+    if t_.get("problems") or w_.get("problems") or not lv.get("remind_lags") or w_.get("remind_lag") is None:
+        fail(f"提醒量的那一次 {r} 沒有紀錄或有對不上的：換 REMIND_RUNS")
+    rd_ = sim.ROOT / "runs" / r
+    tails = {name: [n["text"].partition("｜")[2] for d_ in folders for n in jsonl(d_ / "notices.jsonl") if n.get("key") == sim.REMIND_AT
+                    and n["kind"] == sim.tracking.REMIND]
+             for name, folders in (("track", [rd_ / "tracking" / lv.get("folder", "")]), ("web", list((rd_ / "tracking_web" / "files").iterdir())))}
+    if any(len(v) != 1 for v in tails.values()):
+        fail(f"提醒量的那一次 {r}：{sim.REMIND_AT} 的提醒要追蹤、網頁各說一次：{tails}")
+    remind_runs.append({"run": r, "web": (w_.get("reminded") or {}).get("answer", {}).get("wait"), "web_lag": w_["remind_lag"], "polls": w_["polls"],
+                        "tail": {k: v[0] for k, v in tails.items()},
+                        "set": len(lv["reminders"]), "said": sum(v == "said" for v in lv["reminders"].values()),
+                        "live": [min(lv["remind_lags"].values()), max(lv["remind_lags"].values())],
+                        "replay": [min(t_["replay"]["remind_lags"].values()), max(t_["replay"]["remind_lags"].values())],
+                        "restart_same": t_["restart"]["notices"] == t_["replay"]["notices"], "cancel": t_["cancel"]["reminders"]})
+replayed = []                                     # 錄過的每一次（sim.py check 照現在的量法重算、寫回 meta.json 的）
+for d_ in sorted(p for p in (sim.ROOT / "runs").iterdir() if (p / "meta.json").exists()):
+    t_ = json.loads((d_ / "meta.json").read_text(encoding="utf-8")).get("tracking") or {}
+    rp = t_.get("replay") or {}
+    if "reminders" not in rp:
+        continue
+    rs, cn = t_.get("restart") or {}, t_.get("cancel") or {}
+    replayed.append({"run": d_.name, "set": len(rp["reminders"]), "said": sum(v == "said" for v in rp["reminders"].values()),
+                     "lags": list(rp["remind_lags"].values()), "same": not rp["problems"] and not rs.get("problems") and rs.get("notices") == rp["notices"],
+                     "cancel": bool(cn) and not cn.get("problems"), "live_bad": [p for p in t_.get("problems") or [] if not p.startswith(("重播", "中途", "取消"))]})
+if not replayed or not all(x["same"] and x["cancel"] and x["said"] == x["set"] for x in replayed):
+    fail(f"錄過的有提醒重播沒都對：{[x['run'] for x in replayed if not (x['same'] and x['cancel'] and x['said'] == x['set'])]}")
+remind = {
+    "steps": list(flow["remind"]), "keys_order": [r["key"] for r in rsaved], "choices_max": TRACK_CHOICES_MAX,
+    "occasions": [{"key": r["key"], "text": r["text"], "set": round(r["set"] - tr["live"]["started"], 2), "event": clock(sim.epoch(r["ts"])),
+                   "said": clock(rsaid[r["key"]]["at"]), "lag": round(rsaid[r["key"]]["at"] - sim.epoch(r["ts"]), 2), "notice": rsaid[r["key"]]["text"],
+                   "replay": replay_said[r["key"]]["text"] if r["key"] in replay_said else ""} for r in rsaved],
+    "notices": [{"kind": n["kind"], "key": n.get("key"), "at": clock(n["at"]), "text": n["text"],
+                 "lag": round(n["at"] - sim.epoch(n["ts"]), 2)} for n in notices],
+    "cancel": {"cut": clock(cut), "after": sim.CANCEL_AFTER, "drop": list(sim.CANCEL_DROP), "late": sim.CANCEL_LATE,
+               "late_at": clock(tr["cancel"]["late"]["at"]), "late_answer": tr["cancel"]["late"]["answer"], "reminders": tr["cancel"]["reminders"],
+               "notices": [{"kind": n["kind"], "key": n.get("key"), "at": clock(n["at"]), "text": n["text"]} for n in cancel_notes]},
+    "web": {"key": sim.REMIND_AT, "text": at_text, "lag": tw["remind_lag"], "clicked": clock(tw["reminded"]["at"]),
+            "shots": [{"title": "按「⏰ 提醒我」：輸入框上面列出還沒到的時機（程式列的）", "at": clock(bar["at"]), "file": bar["file"], "size": bar["size"],
+                       "page": bar["buttons"]}]
+            + [{"title": t, "at": clock(x["at"]), "file": x["file"], "size": x["size"], "page": x["page"]} for (t, _), x in zip(remind_picks, rshots[1:])],
+            "said": said_text},
+    "runs": remind_runs,
+    "replayed": {"runs": len(replayed), "first": replayed[0]["run"], "last": replayed[-1]["run"], "set": sum(x["set"] for x in replayed),
+                 "said": sum(x["said"] for x in replayed), "lag": [min(v for x in replayed for v in x["lags"]), max(v for x in replayed for v in x["lags"])],
+                 "live_bad": [x["run"] for x in replayed if x["live_bad"]]},
+}
+
 # ---------------------------------------------------------------- 程式與文件的行號
 R = {
     "sim.s1": ref("evals/rmf_sim/sim.py", "s1"), "sim.Follow": ref("evals/rmf_sim/sim.py", "Follow"),
@@ -401,6 +509,19 @@ R = {
     "sim.Page": ref("evals/rmf_sim/sim.py", "Page"), "sim.against_web": ref("evals/rmf_sim/sim.py", "against_web"),
     "make_dictionary.build": ref("docs/調度系統文件/make_dictionary.py", "build"),
     "make_dictionary.topology": ref("docs/調度系統文件/make_dictionary.py", "topology"),
+    "tracking._occasions": ref("agent_core/tracking.py", "_occasions"), "tracking.options": ref("agent_core/tracking.py", "options"),
+    "tracking.Tracker.remind": ref_in("agent_core/tracking.py", "Tracker", "remind"),
+    "tracking._reminded": ref_in("agent_core/tracking.py", "Tracker", "_reminded"),
+    "tracking._remind_notice": ref("agent_core/tracking.py", "_remind_notice"), "tracking._missed_notice": ref("agent_core/tracking.py", "_missed_notice"),
+    "tracking.Board.remind": ref_in("agent_core/tracking.py", "Board", "remind"),
+    "tracking.Board.unremind": ref_in("agent_core/tracking.py", "Board", "unremind"),
+    "tracking.Board.stop": ref_in("agent_core/tracking.py", "Board", "stop"),
+    "track.remind": ref_in("web_app/track.py", "Service", "remind"), "track.action": ref("web_app/track.py", "action"),
+    "index.renderReminders": where("web_app/static/index.html", r"^function renderReminders\("),
+    "index.showRemindOptions": where("web_app/static/index.html", r"^function showRemindOptions\("),
+    "index.setRemind": where("web_app/static/index.html", r"^async function setRemind\("),
+    "sim.click_new": ref("evals/rmf_sim/sim.py", "click_new"), "sim.cancelled": ref("evals/rmf_sim/sim.py", "cancelled"),
+    "sim.against_reminders": ref("evals/rmf_sim/sim.py", "against_reminders"), "sim.against_cancel": ref("evals/rmf_sim/sim.py", "against_cancel"),
 }
 DOCS = {
     "events_db": where("skills_system/services/rmf.json", r'"events_db"'),
@@ -421,6 +542,10 @@ DOCS = {
     "track": where("skills_system/services/rmf.json", r'"track"'),
     "rules_st4w": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步的追蹤第二段（st4w）：定了"),
     "results_st4w": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步的追蹤第二段（st4w）：量完的結果"),
+    "card_remind": where("skills_system/flows/rmf_dispatch.md", r"^- 提醒："),
+    "rules_st4r": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步的提醒（st4r）：草案與規則"),
+    "results_st4r": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步的提醒第一段（st4r）：量完的結果"),
+    "todo85": where("doc/待辦清單.md", r"^\| 85 \|"),
 }
 head = subprocess.run(["git", "-C", str(PROJECT), "rev-parse", "--short=7", "HEAD"], capture_output=True, text=True).stdout.strip()
 dirty = subprocess.run(["git", "-C", str(PROJECT), "status", "--porcelain", "--", "agent_core", "evals/rmf_sim", "skills_system"],
@@ -454,7 +579,7 @@ out = {
                  "lines": [{"title": t, "at": clock(p_["at"]), "line": p_["line"]} for t, p_ in picks],
                  "memory": [{"title": t, "at": clock(p_["at"]), "data_at": clock(p_["data_at"]), "old": round(p_["at"] - p_["data_at"], 2),
                              "place": "；".join(p_["place"].values())} for t, p_ in memory_picks],
-                 "notice": notices[0] | {"at": clock(notices[0]["at"]), "lag": round(notices[0]["at"] - datetime.fromisoformat(notices[0]["ts"]).timestamp(), 2)},
+                 "notice": done_notice | {"at": clock(done_notice["at"]), "lag": round(done_notice["at"] - datetime.fromisoformat(done_notice["ts"]).timestamp(), 2)},
                  "saved": {k: tsaved[k] for k in ("id", "key", "name", "first", "last", "status")},
                  "id_min": TRACK_ID_MIN, "stale": LIVE_STALE_SEC,
                  "window_h": json.loads((PROJECT / "skills_system/services/rmf.json").read_text(encoding="utf-8"))["events_db"]["window_h"],
@@ -465,9 +590,11 @@ out = {
             "runs": web_runs, "polls": tw["polls"], "poll_s": sim.TRACK_POLL, "page_poll_s": int(page_poll.group(1)) / 1000,
             "tick_s": TRACK_TICK_SEC, "choices_max": TRACK_CHOICES_MAX, "answer": tw["answer"],
             "same_as_example": shots[0]["lines"][0] == picks[4][1]["line"]},     # 第 1 張跟第 8 站拆開看的那一則（同一刻）一字不差
+    "remind": remind,
 }
 Path(sys.argv[1]).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
 print(f"[PASS] {sys.argv[1]}：{RUN}，事件 {meta['events']} 筆、流程卡 {len(step_rows)} 步、位置對了 {placed['judged']} 句、四個時間點、"
       f"追蹤進度 {tr['live']['progress']} 則（重播一樣）；網頁 {tw['polls']} 次都跟存檔一樣、截圖 {len(shots)} 張（{shot_dir}）；"
+      f"提醒 {len(rsaved)} 個都說了（重播、改成取消的一樣），網頁的提醒截圖 {len(rshots)} 張（{remind_dir}），錄過的 {len(replayed)} 次重播都對；"
       f"讀網頁 {speed['read_ms'][0]:.1f} 毫秒、寫一句 {speed['say_ms'][0]:.3f} 毫秒、車變了到句子對上 "
       f"{min(v[0] for v in speed['lag_s'].values()):.1f}～{max(v[1] for v in speed['lag_s'].values()):.1f} 秒")
