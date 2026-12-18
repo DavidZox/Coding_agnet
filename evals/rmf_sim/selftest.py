@@ -11,10 +11,14 @@
 - 網頁跟著跑（harness 網頁的追蹤 web_app/track.py）：照紀錄的時間重播、每 0.2 秒讀的狀態跟網頁自己的存檔一樣、每一步多久看得到；
   狀態被改各指出；真的開一次網頁（離線：讀不到資料庫照實回、停得掉）。
 - 用說的設提醒的真模型評測（remind_ask.py）本身：再做一包、評分的每一種不對；本機有錄好的 S1 時用假的 AI 照答案整個跑一次。
+- 看圖用現在的調度系統再看一次（look.py）本身：挑位置、朝向與區域、挑哪幾張、判分的每一種；不叫模型整個跑一次（網頁用假的拍的，
+  地圖在這台有匯出的原始碼時用現在部署的那一張）；拍網頁那段用假的調度系統網頁（這台有 Chrome 時）：沒登入會登入、拍到的車的位置、
+  登入畫面又跳出來的那一張不留。
 
     python3 evals/rmf_sim/selftest.py
 """
 import json
+import math
 import os
 import sys
 import tempfile
@@ -696,6 +700,111 @@ def t_remind_ask():
         assert code == 0 and f'規則 3（每一句每一次都對）：達到——{n}/{n}' in report, report
 
 
+FAKE_CONSOLE = """<!doctype html><html><body style="margin:0">
+<div id="userBox"></div><div id="loginOverlay" style="position:fixed;inset:0;background:#eee;z-index:9"></div>
+<button class="tab-btn" data-tab="map" onclick="draw()">map</button>
+<div id="topoStage" style="position:absolute;left:100px;top:50px;width:800px;height:600px">
+<svg id="topoSvg" width="800" height="600" style="display:block"></svg></div>
+<script>
+let topoRobots = {};
+function showLogin() { document.getElementById('userBox').classList.remove('show'); document.getElementById('loginOverlay').style.display = 'flex'; }
+function submitLogin() { document.getElementById('userBox').classList.add('show'); document.getElementById('loginOverlay').style.display = 'none'; }
+function fitTopo() {}
+function draw() {
+  let s = '';
+  for (let i = 0; i < 21; i++) s += '<circle cx="' + (10 + 30 * i) + '" cy="20" r="3"></circle>';
+  document.getElementById('topoSvg').innerHTML = s + '<g id="robotLayer"><circle cx="400" cy="300" r="8" data-robot="r1"></circle></g>';
+  topoRobots = {r1: {x: 1.0, y: 2.0, theta: 0.5}};
+}
+setTimeout(showLogin, 300);
+</script></body></html>"""   # look.py capture 的網頁那段用：跟調度系統的網頁同樣的元素與函式名稱，打開 0.3 秒後才知道沒登入（同它的 /api/me）
+
+
+def t_look():
+    import look
+    # 挑位置：照名稱排序先挑第一個，之後每次挑離已經挑的最遠的（一樣遠的取名稱在前的）
+    pts = [('B', 1.0, 0.0, 1), ('A', 0.0, 0.0, 0), ('C', 5.0, 0.0, 2), ('D', 2.0, 0.0, 3), ('E', 3.0, 0.0, 4)]
+    assert [p[0] for p in look.pick_foci(pts, 3)] == ['A', 'C', 'D'], look.pick_foci(pts, 3)
+    assert [p[0] for p in look.pick_foci(pts[:2], 8)] == ['A', 'B'], '點不夠時有幾個挑幾個'
+    # 朝向 → 畫面的方向（網頁的地圖 y 朝上）；離斜 45° 15° 以內不問
+    assert [look.heading_word(math.radians(d)) for d in (0, 89, 180, 270, -90, 20)] == ['右', '上', '左', '下', '下', '右']
+    assert look.heading_word(math.radians(40)) is None and look.heading_word(math.radians(135 + 14)) is None and look.heading_word(None) is None
+    # 在不在區域裡、離邊多遠
+    sq = [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]]
+    assert look.inside(sq, 2, 2) and not look.inside(sq, 5, 2) and abs(look.to_edge(sq, 2, 0.2) - 0.2) < 1e-9
+    # 判分：名稱照最長的對（區名「往FR取貨」不會再算成站名 FR取貨）；只寫了答案的那一個才算對；說看不清楚、沒給答案的另算
+    names = ['FR取貨', 'FL取貨', '往FR取貨', '站點那排']
+    st, zn = {'FR取貨', 'FL取貨'}, {'往FR取貨', '站點那排'}
+    cases = [('station', '15 FL取貨', 'FL取貨', st, '對'), ('station', 'fl取貨旁邊', 'FL取貨', st, '對'),
+             ('station', 'FL取貨 或 FR取貨', 'FL取貨', st, '錯'), ('station', '在往FR取貨那一區', 'FR取貨', st, '錯'),
+             ('station', '不在站旁邊', look.NOT_HERE, st, '對'), ('station', '不在站旁邊，靠近 FR取貨', look.NOT_HERE, st, '錯'),
+             ('station', '看不清楚', 'FL取貨', st, '看不清楚'), ('station', '看不清楚，可能是 FR取貨', 'FL取貨', st, '錯'),
+             ('station', '72', 'FL取貨', st, '錯'),
+             ('zone', '在 64 站點那排 容量 2 裡', '站點那排', zn, '對'), ('zone', '不在', '不在', zn, '對'),
+             ('zone', '往FR取貨', '站點那排', zn, '錯'),
+             ('heading', '朝右', '右', set(look.WORDS), '對'), ('heading', '畫面上的 tb1 車頭朝右', '右', set(look.WORDS), '對'),
+             ('heading', '右上', '右', set(look.WORDS), '錯'), ('heading', '看不清楚', '上', set(look.WORDS), '看不清楚')]
+    for kind, said, key, mine, want in cases:
+        assert look.judge(kind, said, key, names, mine) == want, (kind, said, key, look.judge(kind, said, key, names, mine))
+    # 框：中心離答案 10 cm 內算中；答案不在最後的圖裡算挑錯格
+    r = {'boxes': [{'center': [1.05, 2.0]}], 'finals': [{'rect': [0, 0, 3, 3]}]}
+    assert look.judge_box([1.0, 2.0], r)[0] and look.judge_box([1.0, 2.2], r)[:1] == (False,) and \
+        look.judge_box([5, 5], {'boxes': [], 'finals': [{'rect': [0, 0, 3, 3]}]}) == (False, None, False)
+    # 挑哪幾張：停著（4 秒內動不到 0.1 m）而且離有名字的點 1 m 內、在走（動 0.3 m 以上）而且 2 m 以上，每一段的中間那一張
+    topo = {'nodes': [{'name': 'S1', 'x': 0.0, 'y': 0.0}, {'name': '', 'x': 3.0, 'y': 0.0}, {'name': 'S2', 'x': 10.0, 'y': 0.0}],
+            'zones': [{'type': 'traffic_zone', 'name': 'Z', 'points': [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]]},
+                      {'type': 'keepout', 'name': None, 'points': [[4, 4], [5, 4], [5, 5], [4, 4]]}]}
+    xs = [0.0] * 5 + [1.0, 2.5, 4.0, 5.5, 7.0, 8.5] + [10.0] * 5
+    frames = [{'k': k, 'at': 2.0 * k, 'robots': {'r1': {'x': x, 'y': 0.0, 'theta': 0.0}, 'r2': {'x': None, 'y': None}}}
+              for k, x in enumerate(xs)]
+    got = look.choose(frames, 'r1', topo)
+    assert [(p['k'], p['keys']['station'], p['keys']['zone']) for p in got] == [(3, 'S1', 'Z'), (8, look.NOT_HERE, '不在'), (14, 'S2', '不在')], got
+    assert all(p['keys']['heading'] == '右' for p in got)
+    near_edge = [{'k': k, 'at': 2.0 * k, 'robots': {'r1': {'x': 0.75, 'y': 0.0, 'theta': math.pi / 2}}} for k in range(4)]
+    got = look.choose(near_edge, 'r1', topo)       # 停在管制區裡、離邊 0.25 m：這一張不問管制區
+    assert [(p['k'], p['keys']['station'], p['keys']['zone'], p['keys']['heading']) for p in got] == [(3, 'S1', None, '上')], got
+    # 整個跑一次（不叫模型，照答案回）：web 用假的拍的（三張）；site 在這台有匯出的地圖套件時跑
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        shots = tmp / 'look_shots'
+        (shots / 'frames').mkdir(parents=True)
+        from PIL import Image
+        for fr in frames:
+            Image.new('RGB', (64, 36), (255, 255, 255)).save(shots / 'frames' / f'{fr["k"]:03d}.png')
+        (shots / 'frames.json').write_text(json.dumps({'robot': 'r1', 'frames': frames}), encoding='utf-8')
+        (shots / 'topology.json').write_text(json.dumps(topo), encoding='utf-8')
+        assert look.main(['web', '--shots', str(shots), '--fake', '--out', str(tmp / 'web')]) == 0
+        report = (tmp / 'web' / 'report.md').read_text(encoding='utf-8')
+        n = 3 * 3 * len(look.ROUNDS)
+        assert f'- 切塊放大：對 {n}/{n}' in report and '——達到' in report, report
+        # capture 的網頁那段（這台有 Chrome 時）：假的調度系統網頁，打開時先問登入了沒、沒登入就用登入畫面蓋住整頁
+        chrome = look.browser.chrome_path()
+        if not chrome:
+            print('   （這台沒有 Chrome：capture 的網頁那段略過）')
+        else:
+            (tmp / 'console.html').write_text(FAKE_CONSOLE, encoding='utf-8')
+            page = look.browser.Page(chrome, str(tmp / 'browser'), 1000, 700)
+            try:
+                assert look.open_map(page, (tmp / 'console.html').as_uri()) == [100, 50, 800, 600]
+                png, fr, why = look.shoot(page)
+                assert why is None and png[:4] == b'\x89PNG' and fr['robots'] == {'r1': {'x': 1.0, 'y': 2.0, 'theta': 0.5}}, (why, fr)
+                assert [round(v) for v in fr['px']['r1']] == [500, 350, 16], fr['px']
+                page.js('showLogin()')       # 拍的時候登入畫面又跳出來（網頁重新啟動過）：那一張不留、重新登入
+                png, fr, why = look.shoot(page)
+                assert (fr, why) == (None, '登入畫面') and page.js(look.LOGGED_IN), (fr, why)
+            finally:
+                page.close()
+        try:
+            path = look.deployed_map()
+        except SystemExit:
+            print('   （這台沒有匯出的調度系統原始碼：site 整個跑的那一段略過）')
+            return
+        assert path.exists(), path
+        assert look.main(['site', '--fake', '--out', str(tmp / 'site')]) == 0
+        report = (tmp / 'site' / 'report.md').read_text(encoding='utf-8')
+        assert '——達到' in report and '挑錯格（答案不在最後的圖裡）：0/' in report, report
+
+
 def web_replay(run: Path, meta: dict, say: bool = False) -> tuple[list[dict], dict]:
     """網頁跟著跑、照紀錄的時間重播（時鐘、資料庫、網頁同 sim.replay）：真的網頁追蹤（web_app/track.py——對話框的「/track <名字>」、背景的 tick、
     /api/tracking/state 給的狀態），像 sim.Page 那樣：還沒開始時每秒打一次，開始之後每秒 tick、每 TRACK_POLL 秒讀一次狀態，狀態裡列出
@@ -910,7 +1019,13 @@ def main():
               "沒開始不讀狀態、停得掉、複製的刪掉", t_web),
              ("用說的設提醒的真模型評測（remind_ask.py）本身：再做一包（抄一份、換編號與名字、緊接著原來那一筆）；評分：該程式對到的叫了 AI、"
               "挑錯、該挑說沒有、該說沒有卻挑各指出；本機有錄好的 S1 時假的 AI 照答案整個跑一次（世界列的時機跟句子清單一樣、"
-              "該程式對到的沒叫 AI、每一句都對）", t_remind_ask)]
+              "該程式對到的沒叫 AI、每一句都對）", t_remind_ask),
+             ("看圖用現在的調度系統再看一次（look.py，框架討論紀錄〈v1〉）本身：8 個位置照名稱排序再挑最遠的；朝向換成畫面的上下左右（離斜 45° 15° 以內不問）；"
+              "在不在交通管制區與離邊多遠；挑哪幾張（停著而且在站旁邊、在走而且離站遠，每一段的中間那一張；離區域的邊太近不問區域）；"
+              "判分：名稱照最長的對、只寫了答案的那一個才算對、寫了別的名稱或多寫一個都算錯、說看不清楚另算；框的中心 10 cm 內算中、"
+              "答案不在最後的圖裡算挑錯格；不叫模型整個跑一次（網頁用假的拍的三張；這台有匯出的原始碼時地圖用現在部署的那一張）；"
+              "拍網頁：假的調度系統網頁打開就被登入畫面蓋住→用它的登入框登入、拍到的車在畫面上的位置對、登入畫面又跳出來的那一張不留"
+              "（這台有 Chrome 時）", t_look)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

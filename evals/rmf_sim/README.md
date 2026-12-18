@@ -22,6 +22,9 @@ $PY evals/rmf_sim/sim.py run s1     # 起一套、跑劇本 S1、錄下來，跑
 $PY evals/rmf_sim/sim.py run s1 --rebuild   # 同上，但跟著跑的追蹤與網頁都讀到第一站到站之後，把資料庫的容器連資料刪掉、照同樣的設定重建（調度系統自己重連、建資料表），唯讀帳號照部署的方式重建（同一個密碼）；這一次不跟著讀（編號重新算）。框架討論紀錄第 5 節〈st4d〉規則 4
 $PY evals/rmf_sim/sim.py run s1 --say gemma4:26b   # 同 run s1，但網頁的提醒改成用說的設：網頁選這個模型、對話框打「/remind 第二站車一到就跟我說」（沒有按鈕上的字，程式對不出來、叫 AI 挑），挑到「第 2 站到站」就按「對」，看到了說一次、附人說的那一句。〈st4r2〉規則 6
 $PY evals/rmf_sim/remind_ask.py --model gemma4:26b --runs 3   # 用說的設提醒：remind_ask.json 的 16 句（答案跑之前寫好）一句一句問，看挑到的時機、該程式對到的有沒有叫 AI、多久；--fake 是假的 AI 照答案挑（只驗證評測本身）。〈st4r2〉規則 3、4
+$PY evals/rmf_sim/look.py site      # 看圖用現在的調度系統再看一次（框架討論紀錄〈v1〉）A：現在部署用的那一張地圖的局部圖，8 個位置照名稱排序再挑最遠的，框站的紅點、框機器人（26b，4 輪）；--fake 不叫模型
+$PY evals/rmf_sim/look.py capture   # 〈v1〉B 之一：起一套跑 S1，無頭的 Chrome 開調度系統自己的「即時地圖」（1920×1080、全圖），每 2 秒拍一張整頁，拍之前、之後各記一次頁面畫的車（一樣才留）；跑完關掉
+$PY evals/rmf_sim/look.py web       # 〈v1〉B 之二：照規則挑 capture 拍的幾張（停在站旁邊、在走的每一段的中間那一張），每張三題（在哪一站旁邊、車頭朝哪、在哪一個交通管制區；答案由程式從同一刻的車與拓樸算），切塊放大與一次看整張各 4 輪；--shots 給拍的那一次（預設最新）；--fake 不叫模型
 $PY evals/rmf_sim/sim.py up         # 只起一套（開發時讀它用）；down 關掉；status 看現在的狀態
 $PY evals/rmf_sim/sim.py check      # 錄到的事件照事件字典重新核對、送的工作包照流程卡再走一次、每秒的位置重寫重對、追蹤照紀錄的時間重播（含提醒、改成取消的那一次、資料庫重建的那兩次、用說的設的那兩次）、網頁跟著跑的重新核對（預設最新的一次，可以給紀錄的資料夾；字典、卡、位置或追蹤的程式改了之後用）
 $PY evals/rmf_sim/selftest.py       # 自我測試（不用 docker，幾秒；phase_check 的 rmf_sim_selftest）
