@@ -711,17 +711,17 @@ def line_parts(line):
 ex = TK["lines"][4]
 s = station(8, "說「追蹤 <名字或編號前幾碼>」（S1 由劇本在送出後說「追蹤 S1 模擬：兩站」）；開始之後每秒一次",
             [(R["sim.Track"], "Track：送出後說「追蹤 <名字>」、每秒 tick"), (R["tracking.asked"], "asked：「/track」「追蹤」後面那一段"),
-             (R["tracking.find"], "find：照最近的紀錄對名字或編號"), (R["eventdb.recent"], "recent：那幾種代碼最近的幾筆"),
+             (R["tracking.find"], "find：照往前看的範圍裡的紀錄對名字或編號"), (R["eventdb.recent"], "recent：那幾種代碼往前看的範圍裡全部（分批讀）"),
              (R["tracking.start"], "start：剛好一包才開始，從它的第一筆讀"), (R["eventdb.first"], "first：帶著這一包的第一筆"),
              (R["tracking.line"], "line：一行進度的寫法")],
             [(DOC["card"], "流程卡〈工作包〉：九步，每一步等哪一種事件"),
              (DOC["card_labels"], "卡的一輪、名字、計畫"), (DOC["events_db"], "讀法檔的 events_db：往前看幾小時")],
             "一行一直更新的進度（下一張：整趟的幾則原文與做完的通知）",
-            [f"對名字時看最近 {TK['find_rows']} 筆「送出、收下、完成、中止、取消、拒收」（一包三筆）、{TK['window_h']} 小時內；編號開頭至少 {TK['id_min']} 個字"],
+            [f"對名字時看 {TK['window_h']} 小時內全部的「送出、收下、完成、中止、取消、拒收」（一包三筆，分批讀）；編號開頭至少 {TK['id_min']} 個字"],
             suffix="：怎麼開始、一行怎麼來")
 TARGET[("st", 8)] = s
 steps_box(s, 1.3, [f"「追蹤 {TK['saved']['name']}」：後面那一段是名字或編號的開頭（「/track」也可以）",
-                   f"照最近的紀錄對：名字一樣的先，再來編號開頭，再來名字裡有這一段的；剛好一包就開始，好幾包列出來讓人選，對不到交回一般的對話",
+                   f"照 {TK['window_h']} 小時內的紀錄對：名字一樣的先，再來編號開頭，再來名字裡有這一段的；剛好一包就開始，好幾包列出來讓人選，對不到交回一般的對話",
                    f"從這一包的第一筆（第 {TK['saved']['first']} 筆）往後讀，只留帶著這一包或它的工作項的紀錄；這一次送出後 {TK['live']['sent_to_start']:.2f} 秒就開始了",
                    "之後每秒：讀新的紀錄 → 照流程卡再走一次 → 到過的步驟或車的位置變了，就改寫那一行"], 1.6, size=10)
 text(s, 4.85, 3.3, 8.1, 0.3, [[(f"{ex['at'][:8]} 那一則（{ex['title']}）拆開看", {"size": 11, "bold": True, "color": T.ACCENT_1})]],

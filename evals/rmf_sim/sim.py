@@ -31,8 +31,10 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -874,6 +876,9 @@ def against_places(run_dir: Path, meta: dict, cfg: dict) -> dict:
 TRACK_SEEN = 1.0      # 重播：一筆紀錄在事件的時間之後幾秒資料庫才看得到（事件紀錄每 1 秒寫一批，量過最慢 1.04 秒：設計筆記 2.227）
 TRACK_LAG = 3.0       # 規則 2：實際跑時，事件的時間到進度裡第一次有這一步最慢幾秒
 TRACK_RESTART = 2.0   # 規則 3：重播時第一站「到站」之後幾秒把追蹤丟掉、從存檔重新開
+TRACK_POLL = 0.2      # 追蹤放進網頁（〈st4w〉規則 3）：網頁跟著跑時每幾秒問一次 /api/tracking/state
+WEB_COPY = ('agent_core', 'skills_system', 'prompts', 'web_app', 'vision', 'web_console.py')   # 網頁跟著跑時複製的（存檔寫在複製的那一份）
+WAIT_RE = re.compile(r'（等了[^）]*）')
 SPAN_RE = r'(?:\d+ 小時(?: \d+ 分)?|\d+ 分(?: \d+ 秒)?|\d+ 秒)'
 
 
@@ -899,8 +904,8 @@ class Recorded:
         got = [r for r in self.visible() if r['id'] > last]
         return got, (got[-1]['id'] if got else last)
 
-    def recent(self, wanted: list[str], rows: int) -> list[dict]:
-        return [r for r in reversed(self.visible()) if r['code'] in wanted][:rows]
+    def recent(self, wanted: list[str]) -> list[dict]:
+        return [r for r in reversed(self.visible()) if r['code'] in wanted]
 
 
 class Seen(tracking.Events):
@@ -919,12 +924,11 @@ class Seen(tracking.Events):
 
 
 def track_board(root: Path, source, get, clock) -> tracking.Board:
-    """一組追蹤：流程卡〈FLOW〉、讀法檔的 places、事件字典（topology、events）。"""
-    flow, maps = card()
-    if flow is None:
-        fail(f'流程卡沒有〈{FLOW}〉這一節，或寫錯了')
-    words = json.loads(DICTIONARY.read_text(encoding='utf-8'))
-    return tracking.Board(str(root), flow, maps, source, get, place_cfg(), words['topology'], words['events'], clock)
+    """一組追蹤：照讀法檔的 track 一節（流程卡〈FLOW〉、事件字典；網頁的追蹤用同一份：tracking.setup）。"""
+    parts, problems = tracking.setup(str(SKILLS), str(SERVICE))
+    if parts is None or parts['flow']['name'] != FLOW:
+        fail(f'讀法檔 {SERVICE} 的 track 一節沒有、寫錯了或不是〈{FLOW}〉：{"；".join(problems) or "看 track 一節"}')
+    return tracking.make(parts, str(root), source, get, clock)
 
 
 def begin(board: tracking.Board, name: str, clock) -> float | None:
@@ -1214,6 +1218,146 @@ def track_report(run_dir: Path, meta: dict, live: dict | None = None) -> dict:
     return {**out, 'problems': problems}
 
 
+def web_send(base: str, message: str) -> list[dict]:
+    """harness 的網頁的對話框送一句 → 串流回來的事件（NDJSON 的 event）。"""
+    request = urllib.request.Request(base + '/api/send', data=json.dumps({'message': message}).encode('utf-8'),
+                                     headers={'Content-Type': 'application/json'})
+    with urllib.request.urlopen(request, timeout=60) as res:
+        lines = [json.loads(x) for x in res.read().decode('utf-8').splitlines() if x.strip()]
+    return [m['event'] for m in lines if m.get('type') == 'event']
+
+
+def web_json(url: str):
+    with urllib.request.urlopen(url, timeout=10) as res:
+        return json.loads(res.read().decode('utf-8'))
+
+
+class Page(threading.Thread):
+    """網頁跟著跑（框架討論紀錄第 5 節〈st4w〉規則 2、3）：用一份複製的專案開 harness 的網頁（web_console.py；讀法照這一套：連線設定檔、
+    網頁的位址；模型連不到也照樣追），還沒開始時每秒在對話框打「/track <名字>」（answer 是最後一次回的），開始之後每 TRACK_POLL 秒讀一次
+    /api/tracking/state，讀到的每一次寫進 tracking_web/states.jsonl（at 是讀到的時間）；走完就停。網頁自己的存檔（logs/tracking）跑完複製到
+    tracking_web/files，網頁的輸出在 tracking_web/server.log。"""
+
+    def __init__(self, run_dir: Path, name: str):
+        super().__init__(daemon=True)
+        self.dir, self.name = Path(run_dir) / 'tracking_web', name
+        self.started, self.finished, self.error, self.polls, self.slowest, self.answer = None, None, '', 0, 0.0, {}
+        self.done = threading.Event()
+
+    def run(self) -> None:
+        copy, proc = Path(tempfile.mkdtemp(prefix='cah_rmf_web_')), None
+        try:
+            for name in WEB_COPY:
+                (shutil.copytree if (SKILLS.parent / name).is_dir() else shutil.copy2)(SKILLS.parent / name, copy / name)
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1', 0))
+                port = sock.getsockname()[1]
+            env = {**os.environ, 'WEB_CONSOLE_HOST': '127.0.0.1', 'WEB_CONSOLE_PORT': str(port), 'RMF_WEB_CONSOLE_URL': WEB,
+                   'OLLAMA_HOST': '127.0.0.1:9', 'PYTHONDONTWRITEBYTECODE': '1'}
+            self.dir.mkdir(parents=True, exist_ok=True)
+            with (self.dir / 'server.log').open('w', encoding='utf-8') as log:
+                proc = subprocess.Popen([sys.executable, '-B', 'web_console.py'], cwd=copy, env=env, stdout=log, stderr=subprocess.STDOUT)
+                self._follow(f'http://127.0.0.1:{port}', proc)
+        except Exception as e:                          # 讀不到就停；比的時候寫出來
+            self.error = f'{type(e).__name__}: {e}'
+        finally:
+            if proc is not None:
+                proc.terminate()
+                proc.wait(timeout=30)
+            if (copy / 'logs' / 'tracking').is_dir():
+                shutil.copytree(copy / 'logs' / 'tracking', self.dir / 'files', dirs_exist_ok=True)
+            shutil.rmtree(copy, ignore_errors=True)
+
+    def _follow(self, base: str, proc: subprocess.Popen) -> None:
+        for _ in range(120):
+            if proc.poll() is not None:
+                raise RuntimeError(f'網頁沒開起來（結束碼 {proc.returncode}，看 {self.dir / "server.log"}）')
+            try:
+                web_json(base + '/api/status')
+                break
+            except OSError:
+                time.sleep(0.5)
+        with (self.dir / 'states.jsonl').open('w', encoding='utf-8') as out:
+            while not self.done.is_set():
+                if self.started is None:
+                    at = time.time()
+                    self.answer = next((e for e in web_send(base, f'/track {self.name}') if e.get('channel') == 'track'), {})
+                    if self.answer.get('started'):
+                        self.started = at
+                    else:
+                        self.done.wait(1.0)
+                    continue
+                t0 = time.time()
+                state = web_json(base + '/api/tracking/state')
+                at = time.time()
+                self.slowest = max(self.slowest, at - t0)
+                out.write(json.dumps({'at': at, **state}, ensure_ascii=False) + '\n')
+                out.flush()
+                self.polls += 1
+                if any(t['status'] != 'tracking' for t in state['trackings']):
+                    self.finished = at
+                    return
+                self.done.wait(TRACK_POLL)
+
+    def finish(self) -> None:
+        self.done.set()
+        self.join(timeout=90)
+
+
+def against_web(run_dir: Path, meta: dict, page: dict) -> dict:
+    """網頁跟著跑的結果（〈st4w〉規則 2、3）：tracking_web/states.jsonl（每 TRACK_POLL 秒讀一次的 /api/tracking/state）跟網頁自己的存檔
+    （tracking_web/files）與整份紀錄照卡走的（meta 的 flow）比 → {polls, lags（每一步：事件的時間到狀態裡第一次有它的秒數）, done, notices, problems}。
+    規則 2：每一次讀到的那一則，跟那一份算的時候（at）存檔最新的一則一樣（拿掉「等了幾秒」那一段）；通知一個 id 一則、照存檔、最後跟存檔一樣。
+    規則 3：每一步從事件到狀態裡有它最慢 TRACK_LAG 秒，完成的通知也是。網頁自己的存檔照第一段的規則再核對一次（against_tracking）。"""
+    folder = run_dir / 'tracking_web'
+    path = folder / 'states.jsonl'
+    states = [json.loads(x) for x in path.read_text(encoding='utf-8').splitlines() if x.strip()] if path.exists() else []
+    files = against_tracking(run_dir, folder / 'files', meta, {'started': page.get('started'), 'finished': page.get('finished')}, True)
+    problems = [f'網頁的存檔：{x}' for x in files['problems']] + ([f'網頁跟著跑：{page["error"]}'] if page.get('error') else [])
+    if page.get('started') is None:
+        problems.append(f'網頁跟著跑：沒有開始追（最後一次打「/track」回的：{json.dumps(page.get("answer") or {}, ensure_ascii=False)[:160]}）')
+    dirs = [d for d in (folder / 'files').iterdir() if d.is_dir()] if (folder / 'files').is_dir() else []
+    saved = [json.loads(x) for x in (dirs[0] / 'progress.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()] if len(dirs) == 1 else []
+    notes = [json.loads(x) for x in (dirs[0] / 'notices.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()] \
+        if len(dirs) == 1 and (dirs[0] / 'notices.jsonl').exists() else []
+    occ, seen, shown, last = occurrences(meta['flow']), {}, {}, None
+    for st in states:
+        mine = [t for t in st['trackings'] if t['key'] == meta['package']]
+        if len(mine) != 1:
+            problems.append(f'{st["at"]:.1f} 狀態裡這一包要剛好一個，有 {len(mine)} 個')
+            continue
+        t = last = mine[0]
+        before = [p for p in saved if p['at'] <= t['at']]
+        if not before or WAIT_RE.sub('', t['line']) != WAIT_RE.sub('', before[-1]['line']):
+            problems.append(f'{st["at"]:.1f} 狀態的那一則跟存檔最新的一則不一樣：{t["line"][:60]}')
+        for o in occurrences(t['view'] or {}):
+            seen.setdefault(o, st['at'])
+        ids = [n['id'] for n in t['notices']]
+        if len(ids) != len(set(ids)):
+            problems.append(f'{st["at"]:.1f} 同一個通知出現兩次：{ids}')
+        for n in t['notices']:
+            shown.setdefault(n['id'], (st['at'], n))
+    problems += [f'狀態裡沒有出現過：{x}' for x in sorted(map(occurrence_text, occ - set(seen)))]
+    lags = {}
+    for (key, step, ts), at in seen.items():
+        if (key, step, ts) in occ:
+            lags.setdefault(step, []).append(round(at - ts.timestamp(), 2))
+    problems += [f'「{s}」從事件到網頁的狀態 {max(v):.2f} 秒，超過 {TRACK_LAG} 秒' for s, v in lags.items() if max(v) > TRACK_LAG]
+    if [n['id'] for n in notes] != list(shown) or any(shown[n['id']][1] != n for n in notes):
+        problems.append(f'狀態裡的通知跟存檔不一樣：狀態 {list(shown)}、存檔 {[n["id"] for n in notes]}')
+    done = shown.get('完成')
+    done_lag = round(done[0] - epoch(done[1]['ts']), 2) if done else None
+    problems += [] if done_lag is not None and done_lag <= TRACK_LAG else [f'完成的通知到網頁的狀態 {done_lag} 秒（要有、最慢 {TRACK_LAG} 秒）']
+    if last is None or last['status'] != 'done' or (saved and last['line'] != saved[-1]['line']):
+        problems.append('最後讀到的不是走完、或跟存檔最後一則不一樣')
+    problems = list(dict.fromkeys(problems))
+    return {'polls': len(states), 'started': page.get('started'), 'finished': page.get('finished'), 'slowest_poll': page.get('slowest'),
+            'error': page.get('error') or '', 'answer': page.get('answer') or {},
+            'lags': {s: [min(v), max(v), len(v)] for s, v in lags.items()}, 'done_lag': done_lag, 'notices': [n['text'] for n in notes],
+            'saved_lags': files.get('lags'), 'last': last['line'] if last else '',
+            'problems': problems[:20] + ([f'另外還有 {len(problems) - 20} 個'] if len(problems) > 20 else [])}
+
+
 def read_lags(events: list[dict], seen: dict, started: float | None) -> dict:
     """實際跑時每一筆第一次讀到的時間 → 開始追之後讀到的那些：資料庫看得到到程式拿到之前的總時間（事件的時間到讀到）中位、九成、最慢。"""
     lags = sorted(seen[e['id']] - epoch(e['ts']) for e in events if e['id'] in seen and started is not None and seen[e['id']] > started)
@@ -1221,9 +1365,9 @@ def read_lags(events: list[dict], seen: dict, started: float | None) -> dict:
     return {'rows': len(lags), 'median': pick(0.5), 'p90': pick(0.9), 'max': round(lags[-1], 2) if lags else None}
 
 
-def record(state: dict, result: dict, error: str, follow: Follow, cfg: dict, watch: Watch, where: dict, track: Track) -> dict:
+def record(state: dict, result: dict, error: str, follow: Follow, cfg: dict, watch: Watch, where: dict, track: Track, page: Page) -> dict:
     """錄下來：全部的事件（唯讀帳號讀 analytics.events）、部署腳本的輸出、資料區（金鑰除外），寫 meta.json
-    （跟著讀的在 read、每秒的位置在 places、追蹤在 tracking）。"""
+    （跟著讀的在 read、每秒的位置在 places、追蹤在 tracking、網頁跟著跑的追蹤在 tracking_web）。"""
     run_dir = Path(state['run_dir'])
     rows = psql('SELECT row_to_json(e) FROM (SELECT * FROM analytics.events ORDER BY id) e', reader=True, check=False)
     (run_dir / 'events.jsonl').write_text(rows.stdout, encoding='utf-8')
@@ -1249,6 +1393,8 @@ def record(state: dict, result: dict, error: str, follow: Follow, cfg: dict, wat
                 'read_lag': read_lags(events, track.seen, track.started)}
         meta['tracking'] = track_report(run_dir, meta, live)
         meta['tracking']['live'].pop('walked', None)
+        meta['tracking_web'] = against_web(run_dir, meta, {'started': page.started, 'finished': page.finished, 'error': page.error,
+                                                           'slowest': round(page.slowest, 3), 'answer': page.answer})
     (run_dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
     return meta
 
@@ -1263,9 +1409,11 @@ def cmd_run(args) -> None:
         conn.close()
     follow, watch = Follow(cfg, eventdb.connect, start), Watch(Path(state['run_dir']), (where['state']['get'], where['moving']['get']))
     track = Track(cfg, Path(state['run_dir']) / 'tracking', S1_TASK)
+    page = Page(Path(state['run_dir']), S1_TASK)
     follow.start()
     watch.start()
     track.start()
+    page.start()
     result, error = {}, ''
     try:
         result = s1(state)
@@ -1274,7 +1422,8 @@ def cmd_run(args) -> None:
     follow.finish()
     watch.finish()
     track.finish()
-    meta = record(state, result, error, follow, cfg, watch, where, track)
+    page.finish()
+    meta = record(state, result, error, follow, cfg, watch, where, track, page)
     if not args.keep:
         cmd_down(args)
     if error:
@@ -1286,16 +1435,20 @@ def cmd_run(args) -> None:
         fail(f'S1 錄好了，跟著讀的對不上（{state["run_dir"]} 的 meta.json 的 read）：{"；".join(read["problems"])}')
     if at['problems']:
         fail(f'S1 錄好了，位置對不上（{state["run_dir"]} 的 meta.json 的 places）：{"；".join(at["problems"])}')
-    tr = meta['tracking']
+    tr, tw = meta['tracking'], meta['tracking_web']
     if tr['problems']:
         fail(f'S1 錄好了，追蹤對不上（{state["run_dir"]} 的 meta.json 的 tracking）：{"；".join(tr["problems"][:10])}')
+    if tw['problems']:
+        fail(f'S1 錄好了，網頁的追蹤對不上（{state["run_dir"]} 的 meta.json 的 tracking_web）：{"；".join(tw["problems"][:10])}')
     worst = max(v[1] for v in tr['live']['lags'].values())
+    web_worst = max(v[1] for v in tw['lags'].values())
     say(f'[PASS] S1 錄好了：{state["run_dir"]}；事件 {meta["events"]} 筆，工作包 {meta["end"]}，照流程卡走到「{walked["at"]}」、'
         f'{len(walked["rounds"])} 站；跟著讀 {read["rows"]} 筆（每秒讀一次、讀了 {read["polls"]} 次，一次最多讀到 {read["most"]} 筆，{read["paged"]} 次讀滿 {read["size"]} 筆接著讀；斷線重連 {read["restarts"]} 次）'
         f'跟整份匯出的一樣，照流程卡走的也一樣；從這一包的第一筆往後讀（{read["history"]["rows"]} 筆）也一樣；唯讀擋得住寫入與內部的資料表；'
         f'位置每秒錄了 {at["snapshots"]} 次、判了 {at["judged"]} 次（切換前後 {at["skipped"]} 次、車開始回報之前 {at["unseen"]} 次不判），每一段都跟流程卡走的對得上、'
         f'句子裡的點、路段、區域都在拓樸上、字照字典；追蹤：送出後 {tr["live"]["sent_to_start"]} 秒對到名字開始追，進度 {tr["live"]["progress"]} 則、'
-        f'每一步從事件到進度最慢 {worst} 秒，完成說了一次，重播與中途重新開也一樣；資料區 {len(meta["appdata"])} 個檔')
+        f'每一步從事件到進度最慢 {worst} 秒，完成說了一次，重播與中途重新開也一樣；網頁跟著跑：每 {TRACK_POLL} 秒問一次、問了 {tw["polls"]} 次，'
+        f'每一步從事件到網頁的狀態最慢 {web_worst} 秒、完成 {tw["done_lag"]} 秒，每一次都跟存檔一樣；資料區 {len(meta["appdata"])} 個檔')
 
 
 def cmd_down(_args) -> None:
@@ -1333,12 +1486,18 @@ def cmd_check(args) -> None:
         live = (meta.get('tracking') or {}).get('live')
         meta['tracking'] = track_report(run_dir, meta, {k: live.get(k) for k in ('started', 'finished', 'error', 'reads', 'read_first', 'read_last',
                                                                                'sent_to_start', 'read_lag')} if live else None)
+        if (run_dir / 'tracking_web').is_dir():
+            web = meta.get('tracking_web') or {}
+            meta['tracking_web'] = against_web(run_dir, meta, {'started': web.get('started'), 'finished': web.get('finished'),
+                                                               'slowest': web.get('slowest_poll'), 'error': web.get('error'), 'answer': web.get('answer')})
     (run_dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
     bad = [f'{got["checked"]} 筆裡有對不上事件字典的（meta.json 的 dictionary）：字典沒有的 {got["unknown"]}、已移除的 {got["retired"]}、'
            f'欄位 {got["fields"]}'] if got['unknown'] or got['retired'] or got['fields'] else []
     bad += [f'照流程卡走對不上劇本（meta.json 的 flow）：{"；".join(meta["flow"]["problems"])}'] if meta.get('flow', {}).get('problems') else []
     bad += [f'位置對不上（meta.json 的 places）：{"；".join(meta["places"]["problems"])}'] if meta.get('places', {}).get('problems') else []
     bad += [f'追蹤對不上（meta.json 的 tracking）：{"；".join(meta["tracking"]["problems"][:10])}'] if meta.get('tracking', {}).get('problems') else []
+    bad += [f'網頁的追蹤對不上（meta.json 的 tracking_web）：{"；".join(meta["tracking_web"]["problems"][:10])}'] \
+        if meta.get('tracking_web', {}).get('problems') else []
     if bad:
         fail(f'{run_dir}：' + '；'.join(bad))
     walked = f'；照流程卡走到「{meta["flow"]["at"]}」、{len(meta["flow"]["rounds"])} 站，都對上劇本（meta.json 的 flow）' if meta.get('flow') else ''
@@ -1346,6 +1505,8 @@ def cmd_check(args) -> None:
              if meta.get('places') else '')
     where += (f'；追蹤重播進度 {meta["tracking"]["replay"]["progress"]} 則、每一步都對、完成說一次，中途重新開也一樣（meta.json 的 tracking）'
               if meta.get('tracking') else '')
+    where += (f'；網頁跟著跑的 {meta["tracking_web"]["polls"]} 次狀態都跟存檔一樣、每一步最慢 '
+              f'{max(v[1] for v in meta["tracking_web"]["lags"].values())} 秒（meta.json 的 tracking_web）' if meta.get('tracking_web') else '')
     say(f'[PASS] {run_dir}：{got["checked"]} 筆都對上事件字典（代碼都在、都使用中、欄位都是那一種事件有的；meta.json 的 dictionary）{walked}{where}')
 
 

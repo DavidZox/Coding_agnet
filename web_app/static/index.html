@@ -57,10 +57,20 @@
   }
   .entry.guard { background: #3a2323; border: 1px solid #b0473f; color: #f3d3cf; }
   .entry.guard .tag { color: #ff9a8f; opacity: 1; }
+  .entry.track { background: #1d2b36; border: 1px solid #3f6f8f; }
+  .entry.track .tag { color: #8fc3e6; opacity: 1; }
+  .entry.track.over { border-style: dashed; opacity: 0.85; }
+  .entry.track .track-problem { color: #e6b95c; font-size: 12px; }
+  .entry.track .track-stop { margin-top: 6px; cursor: pointer; }
+  .entry.notice { background: #1f2a24; border: 1px solid #3f8f5a; }
+  .entry.notice.trouble { background: #33261f; border-color: #b0873f; }
+  .entry.notice.ended { background: #3a2323; border-color: #b0473f; }
+  .entry.notice .tag { opacity: 1; }
   footer { border-top: 1px solid #3a3c40; padding: 10px 12px; background: #2b2d31; }
-  #decision-bar, #guard-bar, #domain-bar { display: none; margin-bottom: 8px; gap: 8px; align-items: center; font-size: 13px; flex-wrap: wrap; }
-  #decision-bar.show, #guard-bar.show, #domain-bar.show { display: flex; }
-  #decision-bar button, #guard-bar button, #domain-bar button { cursor: pointer; }
+  #decision-bar, #guard-bar, #domain-bar, #track-bar { display: none; margin-bottom: 8px; gap: 8px; align-items: center; font-size: 13px; flex-wrap: wrap; }
+  #decision-bar.show, #guard-bar.show, #domain-bar.show, #track-bar.show { display: flex; }
+  #decision-bar button, #guard-bar button, #domain-bar button, #track-bar button { cursor: pointer; }
+  #track-cands { display: inline-flex; gap: 8px; flex-wrap: wrap; }
   .entry.domain_ask { background: #1d2f3a; border: 1px solid #3f8fb0; color: #d3eaf3; }
   .entry.domain_ask .tag { color: #8fd3f3; opacity: 1; }
   .input-row { display: flex; gap: 8px; }
@@ -264,6 +274,11 @@
 </main>
 
 <footer>
+  <div id="track-bar">
+    <span>📍 對到好幾個，點一個開始追：</span>
+    <span id="track-cands"></span><span id="track-more"></span>
+    <button class="secondary" onclick="trackBar.classList.remove('show')">✖ 都不是</button>
+  </div>
   <div id="guard-bar">
     <span>🛡️ AI 要執行會改變系統狀態的動作（內容見左欄紅色卡片）：</span>
     <button class="danger" onclick="sendDecision('y')">✅ 同意執行</button>
@@ -312,6 +327,7 @@ const sendBtn = document.getElementById('send-btn');
 const decisionBar = document.getElementById('decision-bar');
 const guardBar = document.getElementById('guard-bar');
 const domainBar = document.getElementById('domain-bar');
+const trackBar = document.getElementById('track-bar');
 let domainCandidates = [];   // 🗺️ 領域 session 停在確認關卡時的按鈕（domain_ask 事件）
 const attachStrip = document.getElementById('attach-strip');
 const attachMenu = document.getElementById('attach-menu');
@@ -396,6 +412,12 @@ function renderEvents(events) {
       const askTitle = ev.kind === 'limit' ? '🗺️ 交辦之前要確認（下方按是／否或取消）' : '🗺️ 領域 session 要確認（下方按是／否或取消）';
       renderEntry(chatLog, 'domain_ask', askTitle, ev.text);
       domainCandidates = ev.candidates || [];
+    } else if (ev.channel === 'track') {
+      // 📍 追蹤的開始（/track、追蹤 …、點按鈕）：開始了就讀狀態（進度那一則由 pollTracking 畫）；好幾個列按鈕；對不到、讀不到照實說
+      if (ev.already) renderEntry(chatLog, 'system', '📍 追蹤', `已經在追「${ev.name}」了`);
+      if (ev.started || ev.already) pollTracking();
+      else if (ev.choices) showTrackChoices(ev);
+      else renderEntry(chatLog, 'system', '📍 追蹤', ev.none || ev.problem || '');
     } else if (ev.channel === 'system') {
       renderEntry(toolLog, 'system', '系統', ev.text);
     } else if (ev.channel === 'progress') {
@@ -514,6 +536,7 @@ function showDecisionBar(pendingMode) {
 }
 
 function hideDecisionBar() {
+  trackBar.classList.remove('show');
   decisionBar.classList.remove('show');
   guardBar.classList.remove('show');
   domainBar.classList.remove('show');
@@ -611,6 +634,99 @@ async function sendDecision(action) {
     setBusy(false);
     msgBox.focus();
   }
+}
+
+// ===== 📍 追蹤（框架討論紀錄第 5 節〈st4w〉）：伺服器在背景追，網頁每 1 秒讀一次 /api/tracking/state——一個追蹤在對話裡一則進度、
+// 同一則一直更新（「等了幾秒」伺服器照現在算），完成、結束、出事另外一則（照通知的 id 只顯示一次，重新整理網頁也一樣）；
+// 對到好幾個時輸入框上面列按鈕。追蹤跟對話分開：AI 在回答的時候照樣讀。 =====
+const TRACK_POLL_MS = 1000;
+const TRACK_STATUS = { tracking: '📍 追蹤中', done: '📍 追蹤：走完了', ended: '📍 追蹤：結束了', stopped: '📍 追蹤：已停止' };
+const TRACK_KIND = { '完成': 'done', '結束': 'ended', '出事': 'trouble' };
+const track = { entries: new Map(), shown: new Set(), timer: null, live: false };
+
+function trackEntry(t) {
+  let e = track.entries.get(t.id);
+  if (e) return e;
+  const div = document.createElement('div');
+  div.className = 'entry track';
+  const tag = document.createElement('div');
+  tag.className = 'tag';
+  const text = document.createElement('div');
+  const warn = document.createElement('div');
+  warn.className = 'track-problem';
+  const stop = document.createElement('button');
+  stop.className = 'mini-btn track-stop';
+  stop.textContent = '⏹ 停止追蹤';
+  stop.onclick = () => stopTrack(t.id, stop);
+  [tag, text, warn, stop].forEach(x => div.appendChild(x));
+  chatLog.appendChild(div);
+  chatLog.scrollTop = chatLog.scrollHeight;
+  e = { div, tag, text, warn, stop };
+  track.entries.set(t.id, e);
+  return e;
+}
+
+function renderTracking(d) {
+  let live = false;
+  (d.trackings || []).forEach(t => {
+    const e = trackEntry(t);
+    const on = t.status === 'tracking';
+    e.tag.textContent = TRACK_STATUS[t.status] || t.status;
+    e.text.textContent = t.line || '';
+    e.warn.textContent = on && d.problem ? '⚠ ' + d.problem : '';
+    e.stop.style.display = on ? 'inline-block' : 'none';
+    e.div.classList.toggle('over', !on);
+    live = live || on;
+    (t.notices || []).forEach(n => {
+      const k = t.id + '|' + n.id;
+      if (track.shown.has(k)) return;
+      track.shown.add(k);
+      renderEntry(chatLog, 'notice ' + (TRACK_KIND[n.kind] || ''), '📍 ' + n.kind, n.text);
+    });
+  });
+  return live;
+}
+
+async function pollTracking() {
+  clearTimeout(track.timer);
+  track.timer = null;
+  try {
+    track.live = renderTracking(await (await fetch('/api/tracking/state')).json());
+  } catch (e) { /* 伺服器斷了（重新啟動中）：有在追的就下一秒再讀 */ }
+  if (track.live) track.timer = setTimeout(pollTracking, TRACK_POLL_MS);
+}
+
+function showTrackChoices(ev) {
+  const box = document.getElementById('track-cands');
+  box.innerHTML = '';
+  ev.choices.forEach(c => {
+    const b = document.createElement('button');
+    b.textContent = c.text;
+    b.onclick = () => startTrack(c.key);
+    box.appendChild(b);
+  });
+  document.getElementById('track-more').textContent = ev.more ? `（還有 ${ev.more} 個也對得到，打完整一點的名字或編號）` : '';
+  trackBar.classList.add('show');
+}
+
+async function trackPost(what, body) {
+  const res = await fetch('/api/tracking/' + what, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return res.json();
+}
+
+async function startTrack(key) {
+  trackBar.classList.remove('show');
+  try {
+    renderEvents([{ channel: 'track', ...(await trackPost('start', { key })) }]);
+  } catch (e) {
+    renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e);
+  }
+}
+
+async function stopTrack(id, btn) {
+  btn.disabled = true;
+  try { await trackPost('stop', { id }); } catch (e) { renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e); }
+  pollTracking();
 }
 
 // ===== 📷 影像附件：框選畫面／選擇檔案。附件本體存在伺服器端的 VisionSession，
@@ -1061,8 +1177,9 @@ async function saveModelPanel() {
 pollAnalysis();
 if (location.hash === '#analysis') showTab('analysis');
 
-// 初始載入時抓一次目前狀態
+// 初始載入時抓一次目前狀態；📍 有在追的（重新整理網頁、伺服器重新啟動後接著追的）畫出來、接著每秒讀
 fetch('/api/status').then(r => r.json()).then(updateStatus);
+pollTracking();
 </script>
 
 </body>

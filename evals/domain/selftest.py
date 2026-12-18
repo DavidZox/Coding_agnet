@@ -2371,7 +2371,7 @@ def main():
         def t_eventdb():
             # 讀服務的事件資料庫（agent_core/eventdb.py；框架討論紀錄第 5 節〈st3r〉規則 4、5）：技能書的讀法檔讀得懂；假的第二個系統（倉庫的日誌：
             # view、欄位名都不一樣）照它的讀法組查詢——名稱加上引號、值都當參數帶（不進查詢的字）、每次都帶時間範圍與筆數上限；讀到的換成標準的七欄；
-            # 讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；某幾種代碼最近的幾筆（新的在前；追蹤對名字用）；照時間、再照編號排；
+            # 讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；某幾種代碼往前看的範圍裡全部（新的在前、讀滿了接著往前讀；追蹤對名字用）；照時間、再照編號排；
             # 連線設定檔的名稱可以用環境變數換；寫錯的讀法指出哪裡（名稱不合格的擋下）
             from datetime import datetime, timedelta, timezone
             from agent_core import eventdb
@@ -2413,8 +2413,8 @@ def main():
                         hit = [r[0] for r in journal if any(r[5].get(k) == v for k, v in pairs)]
                         self.out = [(min(hit) if hit else None,)]
                     elif "= ANY(" in sql:
-                        wanted, _, n = params
-                        self.out = sorted((r for r in journal if r[4] in wanted), key=lambda r: -r[0])[:n]
+                        wanted, n, before = params[0], params[-1], (params[2] if len(params) == 4 else None)
+                        self.out = sorted((r for r in journal if r[4] in wanted and (before is None or r[0] < before)), key=lambda r: -r[0])[:n]
                     else:
                         last, _, n = params
                         self.out = [r for r in journal if r[0] > last][:n]
@@ -2445,11 +2445,15 @@ def main():
                                  (window, "order", "o0", "ref", "o0")), calls[-1]
             assert eventdb.first(conn, wms, [("order", "o9")]) is None and eventdb.first(conn, wms, []) is None
             journal.append((8, datetime(2026, 1, 2, 8, 0, 8, tzinfo=tz), "packer", "warn", "Y_PACK", {"order": "o0"}, "Y_PACK order=o0"))
+            n = len(calls)
             got = eventdb.recent(conn, wms, ["Y_PICK", "Y_PACK", "Y_PICK"], 3)
-            assert calls[-1] == ('SELECT "seq", "at", "source", "sev", "kind", "data", "raw" FROM "wms"."journal" '
-                                 'WHERE "kind" = ANY(%s) AND "at" >= now() - %s ORDER BY "seq" DESC LIMIT %s', (["Y_PACK", "Y_PICK"], window, 3)), \
-                calls[-1]
-            assert [(r["id"], r["code"]) for r in got] == [(8, "Y_PACK"), (7, "Y_PICK"), (6, "Y_PICK")], ("新的在前、最多 3 筆", got)
+            head = 'SELECT "seq", "at", "source", "sev", "kind", "data", "raw" FROM "wms"."journal" WHERE "kind" = ANY(%s) AND "at" >= now() - %s'
+            assert calls[n:] == [(head + ' ORDER BY "seq" DESC LIMIT %s', (["Y_PACK", "Y_PICK"], window, 3)),
+                                 (head + ' AND "seq" < %s ORDER BY "seq" DESC LIMIT %s', (["Y_PACK", "Y_PICK"], window, 6, 3)),
+                                 (head + ' AND "seq" < %s ORDER BY "seq" DESC LIMIT %s', (["Y_PACK", "Y_PICK"], window, 3, 3))], calls[n:]
+            assert [r["id"] for r in got] == [8, 7, 6, 5, 4, 3, 2, 1], ("往前看的範圍裡全部、新的在前：讀滿了接著往前讀（3、3、2 筆），不滿就停", got)
+            n = len(calls)
+            assert [r["id"] for r in eventdb.recent(conn, wms, ["Y_PACK"], 1)] == [8] and len(calls) - n == 2, "剛好讀滿還要再問一次，問到不滿才停"
             n = len(calls)
             assert eventdb.recent(conn, wms, [], 3) == [] and len(calls) == n, "沒有要看的代碼：不查"
             journal.pop()
@@ -2661,8 +2665,11 @@ def main():
             assert keys("是什麼意思") == [] and keys("「」") == [], "對不到：交回一般的對話"
             closed = [rec(5, 4, "Y_DROP", order="ord-0003"), rec(4, 3, "Y_OUT", order="ord-0002")] + seen
             assert keys("單", closed) == ["ord-0001"] and keys("第二單", closed) == ["ord-0002"], "好幾個都對到時還沒結束的只有一個就是它；名字一樣的結束了也對得到"
-            assert [(c["key"], c["name"], c["ended"], c["ts"]) for c in tracking.candidates(card, maps, closed)] == [
-                ("ord-0003", "第一單-補", True, closed[0]["ts"]), ("ord-0002", "第二單", True, closed[1]["ts"]), ("ord-0001", "第一單", False, seen[2]["ts"])]
+            listed = tracking.candidates(card, maps, closed)
+            assert [(c["key"], c["name"], c["ended"], c["since"]) for c in listed] == [
+                ("ord-0003", "第一單-補", True, seen[0]["ts"]), ("ord-0002", "第二單", True, seen[1]["ts"]), ("ord-0001", "第一單", False, seen[2]["ts"])], \
+                "看得到的最早那一筆的時間（新的在前讀，留最後一筆的）"
+            assert [tracking.choice(c) for c in listed[1:]] == [f"「第二單」{hms(1)}，已經結束", f"「第一單」{hms(0)}，還在走"], "按鈕的字：名字、時間、走完了沒"
 
             class Source:                                                  # 假的事件資料庫：前 n 筆看得到
                 def __init__(self):
@@ -2679,9 +2686,9 @@ def main():
                     got = [r for r in self.visible() if r["id"] > last]
                     return got, (got[-1]["id"] if got else last)
 
-                def recent(self, wanted, n):
+                def recent(self, wanted):
                     self.asked.append(sorted(wanted))
-                    return [r for r in reversed(self.visible()) if r["code"] in wanted][:n]
+                    return [r for r in reversed(self.visible()) if r["code"] in wanted]
             src, web, reads, now = Source(), {}, [], [0.0]
 
             def get(path):
@@ -2796,6 +2803,291 @@ def main():
                 with open(os.path.join(root, name, "track.json"), "w", encoding="utf-8") as f:
                     f.write(text)
             assert board().resume() == [], "別的卡、讀不到的存檔：不接"
+            # 找得到的範圍（〈st4w〉規則 1；使用者 2026-12-18 問「送出去一陣子還抓得到嗎」）：要追的那一張之後又收、出 300 張（一張兩筆，超過以前看的
+            # 最近 500 筆），名字與編號照樣對得到——對名字看往前看的範圍裡那幾種代碼的全部（範圍是讀法檔的 window_h，SQL 的測試在 t_eventdb）
+            busy = [rec(1, 0, "Y_IN", order="ord-0100", sku="早上那單", bins="A-1")]
+            for k in range(300):
+                busy += [rec(2 + 2 * k, 1 + k, "Y_IN", order=f"ord-{k + 200:04d}", sku=f"後來的 {k}", bins="D-1"),
+                         rec(3 + 2 * k, 2 + k, "Y_OUT", order=f"ord-{k + 200:04d}")]
+            rows[:] = busy
+            src.n, now[0] = len(busy), 400.0
+            far = tracking.Board(os.path.join(tmp, "tracking_far"), card, maps, src, get, wms_cfg, wms_words, meanings, clock)
+            assert far.start("早上那單")["started"].endswith("_ord-0100") and far.start("ord-0100") == {"already": far.trackers[0].id}, \
+                "之後又收、出了 300 張：名字與編號照樣對得到"
+
+        def t_tracking_web():
+            # 追蹤放進網頁（web_app/track.py；框架討論紀錄第 5 節〈st4w〉規則 1～7）：假的第二個系統（倉庫的訂單）照讀法檔的 track 一節建
+            # （tracking.setup：流程卡、地圖、字典、讀法都在資料；沒有這一節不追、寫錯指出哪裡），走網頁真的路由——「/track」對到好幾張列按鈕
+            # （程式寫的字、最多 TRACK_CHOICES_MAX 顆、其餘說還有幾張），點了開始那一張；/api/tracking/state 的那一則跟存檔最新那一則只差
+            # 「等了幾秒」（讀的時候照現在算）、通知照存檔一個 id 一則；AI 回答到一半停住時狀態照樣讀得到、進度照樣變（背景跟對話分開）；
+            # 「追蹤 …」對不到交回一般的對話（右欄寫一行）、/track 對不到照實說（往前幾小時、對象叫什麼照資料）、「/tracking」不搶；追蹤的字不進
+            # AI 的對話紀錄；伺服器重新開接著追、送過的不再送；「停止追蹤」之後不讀、不寫、重新開不接；網頁每 1 秒讀、照通知的 id 只顯示一次
+            import threading
+            import time
+            import urllib.request
+            from datetime import datetime, timedelta, timezone
+            from http.server import ThreadingHTTPServer
+            import ollama
+            from agent_core import tracking
+            from agent_core.config import TRACK_CHOICES_MAX
+            from evals import browser
+            from web_app import server, track
+            base = os.path.join(tmp, "track_web_base")
+            for sub in ("services", "flows", "maps"):
+                os.makedirs(os.path.join(base, sub), exist_ok=True)
+            meanings = {"Y_JAM": {"meaning": "輸送帶卡住了。要人去清。"}, "Y_DROP": {"meaning": "訂單取消了"}}
+            files = {"flows/wms.md": fc_card, "maps/wms_words.json": json.dumps({"topology": wms_words, "events": meanings}, ensure_ascii=False),
+                     "maps/wms.md": fc_map.replace("bin → 架位", "bin → 架位；cart → 車") + "\n## 車\n- 是什麼：一台推車\n- 查法：看推車\n- 資料：carts\n"}
+            for rel, text in files.items():
+                with open(os.path.join(base, rel), "w", encoding="utf-8") as f:
+                    f.write(text)
+            path = os.path.join(base, "services", "wms.json")
+            cols = {"id": "seq", "ts": "at", "node": "source", "level": "sev", "code": "kind", "fields": "data", "line": "raw"}
+            spec = {"title": "倉庫", "url": {"env": "WMS_WEB_URL", "default": "http://127.0.0.1:9"},
+                    "events_db": {"service": {"env": "WMS_PG_SERVICE", "default": "wms_read"}, "view": "wms.journal", "columns": cols, "window_h": 2},
+                    "places": wms_cfg, "track": {"flow": "訂單", "dictionary": "maps/wms_words.json"}}
+
+            def write(s):
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(s, f, ensure_ascii=False)
+            write({k: v for k, v in spec.items() if k != "track"})
+            assert tracking.setup(base, path) == (None, []), "沒有 track 一節：不追、不算寫錯"
+            write({**spec, "track": {"flow": "沒有這張", "dictionary": "maps/沒有.json"}})
+            got = tracking.setup(base, path)
+            assert got == (None, ["流程卡沒有〈沒有這張〉這一節", "讀不到字典 maps/沒有.json：FileNotFoundError"]), got
+            write(spec)
+            parts, bad = tracking.setup(base, path)
+            assert bad == [] and (parts["flow"]["name"], parts["url"], parts["title"], parts["events"]) == ("訂單", "http://127.0.0.1:9", "倉庫", meanings), bad
+            os.environ["WMS_WEB_URL"] = "http://127.0.0.1:8"
+            try:
+                assert tracking.setup(base, path)[0]["url"] == "http://127.0.0.1:8", "網頁的位址可以用環境變數換"
+            finally:
+                del os.environ["WMS_WEB_URL"]
+            groups, bad = track.groups_from(base, os.path.join(tmp, "track_web_files"))
+            assert bad == [] and [(g.hours, g.thing) for g in groups] == [(2.0, "訂單")], "技能書底下有 track 一節的讀法檔一份一組"
+            real, bad = tracking.setup(os.path.join(tmp, "skills_system"), os.path.join(tmp, "skills_system", "services", "rmf.json"))
+            assert real is not None and bad == [], ("技能書的讀法檔讀得懂", bad)
+
+            when = datetime(2026, 12, 18, 8, 0, 0, tzinfo=timezone(timedelta(hours=8)))
+            rows = []
+
+            def rec(t, code, level="info", **fields):
+                rows.append({"id": len(rows) + 1, "ts": (when + timedelta(seconds=t)).isoformat(), "node": "wms", "level": level, "code": code,
+                             "fields": fields, "line": code})
+
+            def hms(t):
+                return (when + timedelta(seconds=t)).astimezone().strftime("%H:%M:%S")
+            rec(0, "Y_IN", order="ord-0001", sku="同名單", bins="A-1")
+            rec(1, "Y_IN", order="ord-0002", sku="同名單", bins="D-1")
+            rec(2, "Y_IN", order="ord-0003", sku="同名單", bins="D-1")
+            rec(3, "Y_OUT", order="ord-0003")                                   # 三張同名：一張出貨了
+            for k in range(TRACK_CHOICES_MAX + 2):                              # 名字裡有「批」的比按鈕多兩張
+                rec(4, "Y_IN", order=f"ord-{100 + k}", sku=f"批 {k}", bins="D-1")
+            heads = len(rows)
+            rec(5, "Y_PICK", order="ord-0001", sku="s1", bin="A-1", cart="c3")
+            rec(6, "Y_JAM", "warn", sku="s1", belt="2")
+            rec(7, "Y_PACK", sku="s1", bin="A-1")
+            rec(9, "Y_OUT", order="ord-0001")
+
+            class Source:                                                       # 假的事件資料庫：前 n 筆看得到
+                n = heads
+
+                def visible(self):
+                    return rows[:self.n]
+
+                def first(self, pairs):
+                    ids = [r["id"] for r in self.visible() if any(str(r["fields"].get(f)) == str(v) for f, v in pairs)]
+                    return min(ids) if ids else None
+
+                def after(self, last):
+                    got = [r for r in self.visible() if r["id"] > last]
+                    return got, (got[-1]["id"] if got else last)
+
+                def recent(self, wanted):
+                    return [r for r in reversed(self.visible()) if r["code"] in wanted]
+            src, reads, now = Source(), [], [20.0]
+            web = {"/v1/layout": wms_topo, "/v1/motion": {"carts": []},
+                   "/v1/fleet": {"carts": [{"cart": "c3", "connected": True, "order": "", "goal": ""}],
+                                 "holds": [{"cart": "c3", "on": "spot", "what": "A-1", "sure": True}], "zones": [], "stale_s": 0.3}}
+
+            def get(p):
+                reads.append(p)
+                return web.get(p)
+            root = os.path.join(tmp, "track_web_logs")
+
+            def service():
+                board = tracking.make(parts, root, src, get, lambda: when.timestamp() + now[0])
+                return track.Service([track.Group(board, 2, parts["flow"]["object"])], every=0.05)
+            svc = track._service["it"] = service()
+            httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.ConsoleHandler)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+            def call(p, body=None):
+                req = urllib.request.Request(url + p, data=None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                                             headers={"Content-Type": "application/json"})
+                t0 = time.monotonic()
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    raw = r.read().decode("utf-8")
+                call.took = time.monotonic() - t0
+                return [json.loads(x) for x in raw.splitlines() if x.strip()] if p == "/api/send" else json.loads(raw)
+
+            def said(lines, channel):
+                return [m["event"] for m in lines if m.get("type") == "event" and m["event"].get("channel") == channel]
+
+            def strip(text):
+                return re.sub(r"（等了[^）]*）", "", text)
+            folder = ""
+
+            def saved_lines():
+                with open(os.path.join(folder, "progress.jsonl"), encoding="utf-8") as f:
+                    return [json.loads(x)["line"] for x in f]
+
+            def saved_notices():
+                with open(os.path.join(folder, "notices.jsonl"), encoding="utf-8") as f:
+                    return [json.loads(x) for x in f]
+            try:
+                ollama.chat = FakeChat()                                         # 追蹤的路上不叫模型：叫了就會看到這一個的紀錄
+                lines = call("/api/send", {"message": "/track 同名單"})
+                got = said(lines, "track")
+                assert got == [{"channel": "track", "more": 0, "choices": [
+                    {"key": "ord-0003", "text": f"「同名單」{hms(2)}，已經結束"}, {"key": "ord-0002", "text": f"「同名單」{hms(1)}，還在走"},
+                    {"key": "ord-0001", "text": f"「同名單」{hms(0)}，還在走"}]}], got
+                assert said(lines, "chat") == [{"channel": "chat", "role": "user", "text": "/track 同名單", "tokens": 0}], said(lines, "chat")
+                assert agent.messages[1:] == [] and ollama.chat.calls == [] and reads == [] and not os.path.exists(root), \
+                    "列出來：不開始、不讀網頁、不進 AI 的對話紀錄、不叫模型"
+                many = said(call("/api/send", {"message": "/track 批"}), "track")[0]
+                assert [c["key"] for c in many["choices"]] == [f"ord-{100 + k}" for k in range(TRACK_CHOICES_MAX + 1, 1, -1)] and many["more"] == 2, many
+                started = call("/api/tracking/start", {"key": "ord-0001"})
+                tid = started.get("started") or ""
+                assert started == {"started": tid, "name": "同名單"} and tid.endswith("_ord-0001"), started
+                assert call("/api/tracking/start", {"key": "ord-0001"}) == {"already": tid, "name": "同名單"}
+                folder = os.path.join(root, tid)
+                now[0] = 27.0
+                one = call("/api/tracking/state")["trackings"][0]
+                head = "「同名單」（1 架位）：收單 ✓ → 揀貨…"
+                assert saved_lines() == [head + "（等了 20 秒）"] and one["line"] == head + "（等了 27 秒）", (saved_lines(), one)
+                assert (one["status"], one["name"], one["key"], one["notices"]) == ("tracking", "同名單", "ord-0001", []), one
+                src.n, now[0] = heads + 2, 30.0
+                svc.tick()
+                jam = f"「同名單」出事 ⚠ {hms(6)}（第 1 架位 A-1 號點「A 排貨架」）：WARN Y_JAM 輸送帶卡住了。（belt=2）｜c3 停在 A-1 號點「A 排貨架」"
+                svc.tick()
+                one = call("/api/tracking/state")["trackings"][0]
+                assert [n["text"] for n in one["notices"]] == [n["text"] for n in saved_notices()] == [jam], (one["notices"], saved_notices())
+                assert strip(one["line"]) == strip(saved_lines()[-1]) and len(saved_lines()) == 2, (one["line"], saved_lines())
+                # AI 回答到一半停住（對話的鎖拿著）：背景照樣讀、狀態照樣讀得到、進度照樣變；「追蹤 …」對不到交回一般的對話
+                gate, entered = threading.Event(), threading.Event()
+                fake = FakeChat(main=[say("追蹤就是一直看著它走到哪。")])
+
+                def slow(**kw):
+                    entered.set()
+                    gate.wait(20)
+                    return fake(**kw)
+                ollama.chat = slow
+                box = {}
+                talk = threading.Thread(target=lambda: box.update(lines=call("/api/send", {"message": "追蹤是什麼意思"})))
+                talk.start()
+                svc.begin()
+                try:
+                    assert entered.wait(10), "AI 開始回答了"
+                    before = call("/api/tracking/state")["trackings"][0]["line"]
+                    src.n, now[0] = heads + 3, 33.0
+                    took, changed = [], False
+                    for _ in range(40):
+                        changed = call("/api/tracking/state")["trackings"][0]["line"] != before
+                        took.append(call.took)
+                        if changed:
+                            break
+                        time.sleep(0.05)
+                    assert changed and max(took) < 0.5 and not box, ("AI 在回答：狀態照樣讀得到（不等對話的鎖）、進度照樣變", changed, took)
+                finally:
+                    gate.set()
+                    talk.join(30)
+                    svc.end()
+                note = [e["text"] for e in said(box["lines"], "system") if e["text"].startswith("📍")]
+                assert note == ["📍 追蹤：往前 2 小時的紀錄裡，沒有名字或編號對得到「是什麼意思」的訂單；這一句交給 AI。"], note
+                assert [e["text"] for e in said(box["lines"], "chat") if e.get("role") == "assistant"] == ["追蹤就是一直看著它走到哪。"]
+                said_to_ai = [m["content"] for m in agent.messages if m["role"] == "user"]
+                assert said_to_ai == ["追蹤是什麼意思"], ("追蹤的字不進 AI 的對話紀錄；交回的那一句照舊給 AI", said_to_ai)
+                ollama.chat = FakeChat(main=[say("沒有這個指令。")])
+                assert said(call("/api/send", {"message": "/tracking 同名單"}), "track") == [], "/tracking 不是追蹤"
+                none = said(call("/api/send", {"message": "/track 沒有這單"}), "track")
+                assert none == [{"channel": "track", "none": "往前 2 小時的紀錄裡，沒有名字或編號對得到「沒有這單」的訂單"}], none
+                # 網頁本身（無頭的 Chrome，evals/browser.py；這台沒有 Chrome 就略過、照實印出來）：一包一則、同一則照讀到的一直更新；通知一則
+                # （重新整理也一樣）；好幾張列成按鈕（字是程式寫的、多的說還有幾張），點了開始那一張；停止追蹤；/track 對不到照實說
+                chrome = browser.chrome_path()
+                if chrome is None:
+                    print("   （這台沒有 Chrome：t_tracking_web 的網頁本身那一段略過）")
+                else:
+                    page = browser.Page(chrome, os.path.join(tmp, "browser"))
+                    entries = ("[...chatLog.querySelectorAll('.entry.track')].map(e => [e.children[0].textContent, e.children[1].textContent, "
+                               "e.querySelector('.track-stop').style.display])")
+                    shown = "[...chatLog.querySelectorAll('.entry.notice')].map(e => e.children[1].textContent)"
+
+                    def lines_now():
+                        return {t["id"]: t for t in call("/api/tracking/state")["trackings"]}
+
+                    def js_text(text):
+                        return json.dumps(text, ensure_ascii=False)
+                    try:
+                        page.go(url, ready=f"{entries}.length === 1")
+                        assert page.js(entries) == [["📍 追蹤中", lines_now()[tid]["line"], "inline-block"]] and page.js(shown) == [jam], \
+                            ("打開網頁：在追的一則、通知一則", page.js(entries), page.js(shown))
+                        now[0] = 36.0                                                   # 伺服器照現在算的「等了幾秒」變了：同一則跟著變
+                        page.until(f"{entries}.length === 1 && {entries}[0][1] === {js_text(lines_now()[tid]['line'])}", what="同一則照讀到的更新")
+                        page.js("msgBox.value = '/track 批'; sendMessage(); 1")
+                        bar = page.until("trackBar.classList.contains('show') && [...document.querySelectorAll('#track-cands button')].map(b => b.textContent)",
+                                         what="好幾張列成按鈕")
+                        assert bar == [c["text"] for c in many["choices"]] and "還有 2 個" in page.js("document.getElementById('track-more').textContent") \
+                            and len(page.js(entries)) == 1, ("按鈕的字是程式寫的、多的說還有幾張；還沒開始", bar)
+                        page.js("document.querySelectorAll('#track-cands button')[0].click(); 1")
+                        two = page.until(f"{entries}.length === 2 && !trackBar.classList.contains('show') && {entries}", what="點了：開始那一張")
+                        picked = next(t for t in lines_now().values() if t["key"] == many["choices"][0]["key"])
+                        assert two[1] == ["📍 追蹤中", picked["line"], "inline-block"] and picked["line"].startswith(f"「{picked['name']}」"), two
+                        page.js("[...chatLog.querySelectorAll('.entry.track')][1].querySelector('.track-stop').click(); 1")
+                        page.until(f"{entries}[1][0] === '📍 追蹤：已停止' && {entries}[1][2] === 'none'", what="停止追蹤")
+                        assert lines_now()[picked["id"]]["status"] == "stopped", "網頁按的停止：伺服器停了"
+                        page.reload(ready=f"{entries}.length === 2 && {shown}.length === 1")
+                        time.sleep(1.5)                                                 # 再讀一兩次：不多出來
+                        assert [x[0] for x in page.js(entries)] == ["📍 追蹤中", "📍 追蹤：已停止"] and page.js(shown) == [jam], \
+                            ("重新整理：每一則一次", page.js(entries), page.js(shown))
+                        said_none = f"[...chatLog.querySelectorAll('.entry.system')].filter(e => e.textContent.includes({js_text(none[0]['none'])})).length"
+                        before = page.js(said_none)
+                        page.js("msgBox.value = '/track 沒有這單'; sendMessage(); 1")
+                        page.until(f"{said_none} === {before + 1}", what="/track 對不到照實說")
+                    finally:
+                        page.close()
+                # 伺服器重新開：接著追、送過的不再送；停止之後不讀、不寫、重新開不接
+                svc = track._service["it"] = service()
+                svc.tick()
+                one = call("/api/tracking/state")["trackings"][0]
+                assert one["id"] == tid and [n["text"] for n in one["notices"]] == [jam] and len(saved_notices()) == 1, "重新開：接著追，送過的不再送"
+                assert call("/api/tracking/stop", {"id": tid}) == {"ok": True} and call("/api/tracking/stop", {"id": tid}) == {"ok": False}
+                n, kept = len(reads), saved_lines()
+                src.n, now[0] = heads + 4, 40.0
+                svc.tick()
+                one = call("/api/tracking/state")["trackings"][0]
+                assert len(reads) == n and saved_lines() == kept and (one["status"], one["line"]) == ("stopped", kept[-1]), "停了：不讀、不寫"
+                with open(os.path.join(folder, "track.json"), encoding="utf-8") as f:
+                    assert json.load(f)["status"] == "stopped"
+                svc = track._service["it"] = service()
+                svc.tick()
+                assert call("/api/tracking/state")["trackings"] == [], "停掉的：重新開不接"
+                assert call("/api/tracking/stop", {"id": "沒有"}) == {"ok": False}
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                track._service.pop("it", None)
+            # 網頁：每 1 秒讀一次、照通知的 id 只顯示一次；網頁與伺服器這一層的字沒有系統的名稱（系統的東西只在資料）
+            with open(os.path.join(tmp, "web_app", "static", "index.html"), encoding="utf-8") as f:
+                page = f.read()
+            part = page.split("// ===== 📍 追蹤")[1].split("// ===== 📷")[0]
+            assert "const TRACK_POLL_MS = 1000;" in part and "fetch('/api/tracking/state')" in part and "setTimeout(pollTracking, TRACK_POLL_MS)" in part
+            assert "track.shown.has(k)" in part and "const k = t.id + '|' + n.id;" in part, "通知照 id 只顯示一次"
+            with open(os.path.join(tmp, "web_app", "track.py"), encoding="utf-8") as f:
+                code = f.read()
+            for word in ("工作包", "調度", "rmf", "tb1", "WEB_PLATFORM"):
+                assert word not in part and word not in code, word
 
         def t_datamap_stops():
             # 資料地圖第 2 步（框架討論紀錄第 2 節〈資料地圖第 2 步與地圖定稿（定案）〉）：往下一層的下一站——查證成立的回答引用的行提到的對象照地圖的關係認
@@ -4105,7 +4397,7 @@ def main():
                           "計畫照卡寫的那一格（字、清單、空的）；寫錯指出哪一節哪一步（名字、計畫看不懂、一輪沒有重複）；"
                           "對象、重複、一輪在地圖沒有欄位連到它時指出", t_flowcards),
                          ("讀服務的事件資料庫（假的第二個系統）：照讀法組查詢（名稱加引號、值當參數、每次都帶時間範圍與筆數上限），讀到的換成標準的七欄；"
-                          "讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；某幾種代碼最近的幾筆（新的在前，沒有代碼不查）；照時間再照編號排；"
+                          "讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；某幾種代碼往前看的範圍裡全部（新的在前、讀滿了接著往前讀，沒有代碼不查）；照時間再照編號排；"
                           "連線設定檔的名稱可以用環境變數換；寫錯的讀法指出哪裡；技能書的讀法檔讀得懂", t_eventdb),
                          ("位置（假的第二個系統：倉庫，欄位名、編號、路段的寫法都不一樣）：照讀法與字典寫出一樣格式的句子——停在、到了、在路上、"
                           "停在路段上（未確認）、定位不到、沒有位置、離線；值照字典說、數字帶單位、指到點的寫點；只說讀法檔說的區域、區域裡幾台；"
@@ -4116,7 +4408,11 @@ def main():
                          ("追蹤（假的第二個系統：倉庫的訂單與推車）：「/track」「追蹤」後面那一段照名字、編號開頭、名字裡有對，好幾個列出來"
                           "（還沒結束的只有一個就是它）、對不到交回；只留帶著這一張或它的貨品的紀錄；進度照卡寫（做完的一輪收成一格、退回幾次、"
                           "等了多久、走完一輪寫下一步、車在哪），變了才寫新的一則；出事、完成、結束各說一次；狀態記憶太舊照實說；"
-                          "重新開從存檔接著讀、送過的不再送；沒有在追不讀網頁、不留狀態記憶", t_tracking),
+                          "重新開從存檔接著讀、送過的不再送；沒有在追不讀網頁、不留狀態記憶；之後又收、出了 300 張照樣對得到", t_tracking),
+                         ("追蹤放進網頁（假的第二個系統，照讀法檔的 track 一節建）：/track 對到好幾張列按鈕（程式寫的字、最多幾顆）、點了開始；"
+                          "網頁讀的那一則跟存檔只差等了幾秒、通知照存檔；AI 回答到一半時照樣讀得到、進度照樣變；對不到照實說或交回一般的對話；"
+                          "追蹤的字不進 AI 的對話紀錄；重新開接著追、送過的不再送；停了不讀不寫、重新開不接；網頁每 1 秒讀、通知只顯示一次；"
+                          "無頭的 Chrome 真的開網頁（沒有 Chrome 略過）：一包一則照讀到的更新、按鈕、點了開始、停止、重新整理不重複、對不到照實說", t_tracking_web),
                          ("列猜測、程式查證（唯一的路）：列一次猜測（存檔、附上資料地圖、拿掉重複的、最多 GUESSES_MAX 個）、一個一個查證（程式先查、"
                           "查到的加進那一次的已知、只給猜測）、成立就停、都沒成立請值班的人確認；列不出照要查的那一題；手冊查到原因的不列；沒對上手冊的也列（唯一的路）", t_pushed_guess),
                          ("手冊說錯原因（手冊查到原因時，每一件都核對）：先核對查到的行跟手冊的說法對不對得上；對得上照舊；對不上的原因當成猜測去查證，成立：原因照手冊寫、查到的放【核對手冊】（不寫對不上），不成立照手冊並寫一行", t_pushed_book_check),

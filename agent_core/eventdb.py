@@ -122,12 +122,21 @@ def first(conn, cfg, pairs):
 
 
 def recent(conn, cfg, codes, rows=EVENT_READ_ROWS):
-    """某幾種代碼最近的紀錄，新的在前、最多 rows 筆 → [紀錄]：追蹤對名字時看最近送了哪些、哪些已經結束。"""
+    """往前看的範圍裡某幾種代碼的紀錄全部，新的在前（每次最多 rows 筆，讀滿了接著往前讀）→ [紀錄]：追蹤對名字時看送了哪些、哪些已經結束
+    （以前只看最近幾筆，之後又送出、做完的一多就對不到：使用者 2026-12-18 問「送出去一陣子還抓得到嗎」）。"""
     if not codes:
         return []
     c = cfg["cols"]
-    sql = f"{_select(cfg)} WHERE {c['code']} = ANY(%s) AND {c['ts']} >= now() - %s ORDER BY {c['id']} DESC LIMIT %s"
-    return [_row(v) for v in _query(conn, sql, (sorted(set(codes)), cfg["window"], int(rows)))]
+    got, before = [], None
+    while True:
+        older = f" AND {c['id']} < %s" if before is not None else ""
+        sql = f"{_select(cfg)} WHERE {c['code']} = ANY(%s) AND {c['ts']} >= now() - %s{older} ORDER BY {c['id']} DESC LIMIT %s"
+        params = (sorted(set(codes)), cfg["window"], *([before] if before is not None else []), int(rows))
+        batch = [_row(v) for v in _query(conn, sql, params)]
+        got += batch
+        if len(batch) < rows:
+            return got
+        before = batch[-1]["id"]
 
 
 def ordered(rows):

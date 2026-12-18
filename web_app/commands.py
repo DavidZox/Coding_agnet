@@ -28,6 +28,7 @@ SLASH_COMMANDS = [
     {"cmd": "/menu", "desc": "顯示完整指令說明", "group": "動作與查詢"},
     {"cmd": "/compress", "desc": "手動壓縮並歸檔目前的歷史對話", "group": "動作與查詢"},
     {"cmd": "/trajectory", "desc": "列出本次 session 記錄到的腳本執行軌跡（步驟編號、成功／失敗）", "group": "動作與查詢"},
+    {"cmd": "/track ", "desc": "📍 追蹤：後面接名字或編號的開頭（也可以說「追蹤 …」）；伺服器在背景每秒讀，對話裡一則進度一直更新，做完、結束、出事另外說；不用 AI", "group": "動作與查詢", "args": True},
     {"cmd": "/objective set ", "desc": "設定 Sticky Objective（後面接內容）", "group": "動作與查詢", "args": True},
     {"cmd": "/objective show", "desc": "查看目前的 Objective", "group": "動作與查詢"},
     {"cmd": "/objective clear", "desc": "清除 Objective", "group": "動作與查詢"},
@@ -66,6 +67,8 @@ MENU_TEXT = """可用指令：
 /skills                 列出所有可用技能
 /skill <技能名稱>        手動載入該技能的規格，隨你下一則訊息一起送出
 /trajectory             列出本次 session 記錄到的腳本執行軌跡（步驟編號、成功／失敗、所屬技能）
+/track <名字或編號開頭>  追蹤（也可以說「追蹤 …」）：伺服器在背景每秒讀，對話裡一則進度一直更新，做完、結束、出事另外說；
+                        對到好幾個時下面列按鈕，點一個開始；進度旁邊有「停止追蹤」。全部是程式，不用 AI，追的時候照樣可以跟 AI 對話
 
 在輸入框打「/」會彈出選單：上半是功能開關與指令，下半是 SKILLS.md 裡的技能（依分類）。
 ↑↓ 移動、Enter／Tab 選取、Esc 關閉，也可以繼續打字過濾。選指令只會填入輸入框、要再按

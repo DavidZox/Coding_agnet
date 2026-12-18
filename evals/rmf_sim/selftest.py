@@ -8,12 +8,16 @@
 - 位置（harness 的 agent_core/places.py）：照流程卡走出來的每一輪切段、每秒的句子跟段對、從句子讀回來對拓樸與字典（假的一次錄的）。
 - 追蹤（harness 的 agent_core/tracking.py、livestate.py）：照紀錄的時間重播、每一步的進度與通知跟整份紀錄照卡走的對、讀回來核對、
   存檔被改或句子寫錯各指出（假的一次錄的；本機有錄好的 S1 時也重播）。
+- 網頁跟著跑（harness 網頁的追蹤 web_app/track.py）：照紀錄的時間重播、每 0.2 秒讀的狀態跟網頁自己的存檔一樣、每一步多久看得到；
+  狀態被改各指出；真的開一次網頁（離線：讀不到資料庫照實回、停得掉）。
 
     python3 evals/rmf_sim/selftest.py
 """
 import json
+import os
 import sys
 import tempfile
+import time
 import traceback
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -22,6 +26,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sim  # noqa: E402
+from web_app import track  # noqa: E402  網頁的追蹤（sim 把專案的根加進了 sys.path）
 
 
 def stops_with_error(fn, *args) -> str:
@@ -403,13 +408,27 @@ def track_live(base: datetime, t: int) -> dict:
     return place_line(base, t, occ='p1')
 
 
-def t_track():
-    base = datetime(2026, 12, 17, 16, 12, tzinfo=timezone(timedelta(hours=8)))
+TRACK_BASE = datetime(2026, 12, 17, 16, 12, tzinfo=timezone(timedelta(hours=8)))   # 追蹤用的假的一次錄的從這一刻開始
+
+
+def track_run(run: Path) -> dict:
+    """追蹤用的假的一次錄的（t_track、t_web）寫進 run：照 S1 的樣子的一包，每一筆隔 10 秒（同 t_place：送出 20 秒、完成 260），
+    每秒錄一次網頁（track_live）、拓樸（place_topology）→ meta（含照流程卡走的 flow）。"""
     meta = {'package': 'WP_0815', 'robot': 'amr_07', 'stops': ['p0', 'p1'], 'start': 'p9', 'document': {'task': 'S1 模擬'}}
     rows = s1_rows(meta['package'], meta['robot'], meta['stops'])
-    for n, r in enumerate(rows):                       # 每一筆隔 10 秒（同 t_place）：送出 20 秒、完成 260
-        r['ts'] = (base + timedelta(seconds=10 * (n + 1))).isoformat()
+    for n, r in enumerate(rows):
+        r['ts'] = (TRACK_BASE + timedelta(seconds=10 * (n + 1))).isoformat()
     meta['flow'] = sim.against_flow(rows, meta)
+    (run / 'api' / 'before').mkdir(parents=True)
+    (run / 'api' / 'before' / 'topology.json').write_text(json.dumps({'status': 200, 'body': place_topology()}), encoding='utf-8')
+    (run / 'api' / 'live.jsonl').write_text(''.join(json.dumps(track_live(TRACK_BASE, t), ensure_ascii=False) + '\n' for t in range(281)),
+                                            encoding='utf-8')
+    (run / 'events.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows), encoding='utf-8')
+    return meta
+
+
+def t_track():
+    base = TRACK_BASE
 
     def at(sec: float) -> float:
         return (base + timedelta(seconds=sec)).timestamp()
@@ -421,11 +440,7 @@ def t_track():
             '｜amr_07 停在 p1 號點「送貨乙」')
     with tempfile.TemporaryDirectory() as tmp:
         run = Path(tmp)
-        (run / 'api' / 'before').mkdir(parents=True)
-        (run / 'api' / 'before' / 'topology.json').write_text(json.dumps({'status': 200, 'body': place_topology()}), encoding='utf-8')
-        (run / 'api' / 'live.jsonl').write_text(''.join(json.dumps(track_live(base, t), ensure_ascii=False) + '\n' for t in range(281)),
-                                                encoding='utf-8')
-        (run / 'events.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows), encoding='utf-8')
+        meta = track_run(run)
         got = sim.track_report(run, meta)
         assert got['problems'] == [], got['problems']
         replay, restart = got['replay'], got['restart']
@@ -503,6 +518,158 @@ def t_track():
         assert got['problems'] == [] and len(got['notices']) == 1, (real, got['problems'])
 
 
+def web_replay(run: Path, meta: dict) -> tuple[list[dict], dict]:
+    """網頁跟著跑、照紀錄的時間重播（時鐘、資料庫、網頁同 sim.replay）：真的網頁追蹤（web_app/track.py——對話框的「/track <名字>」、背景的 tick、
+    /api/tracking/state 給的狀態），像 sim.Page 那樣：還沒開始時每秒打一次，開始之後每秒 tick、每 TRACK_POLL 秒讀一次狀態，走完就停
+    → ([每一次讀到的 {at, **狀態}], {started, finished, answer})；網頁的存檔寫在 run/tracking_web/files。"""
+    cfg = sim.place_cfg()
+    rows = [json.loads(x) for x in (run / 'events.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
+    lines = [json.loads(x) for x in (run / 'api' / 'live.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
+    topo = json.loads((run / 'api' / 'before' / f'{sim.route_name(cfg["topology"]["get"])}.json').read_text(encoding='utf-8'))['body']
+    now = {'at': lines[0]['at'], 'line': lines[0]}
+
+    def clock() -> float:
+        return now['at']
+
+    def get(path: str):
+        if path == cfg['topology']['get']:
+            return topo
+        got = now['line'].get(sim.route_name(path)) or {}
+        return got.get('body') if got.get('status') == 200 else None
+    board = sim.track_board(run / 'tracking_web' / 'files', sim.Recorded(rows, clock), get, clock)
+    kept, service = dict(track._service), track.Service([track.Group(board, 24, '工作包')])
+    track._service['it'] = service
+    states, page = [], {'started': None, 'finished': None, 'answer': {}}
+    try:
+        for line in lines:
+            now.update(at=line['at'], line=line)
+            if page['started'] is None:
+                stream = []
+                track.command(f'/track {meta["document"]["task"]}', stream)
+                page['answer'] = next((e for e in stream if e.get('channel') == 'track'), {})
+                if not page['answer'].get('started'):
+                    continue
+                page['started'] = line['at']
+            else:
+                service.tick()
+            for k in range(round(1 / sim.TRACK_POLL)):
+                now['at'] = line['at'] + k * sim.TRACK_POLL
+                states.append({'at': now['at'], **service.state()})
+                if any(t['status'] != 'tracking' for t in states[-1]['trackings']):
+                    page['finished'] = now['at']
+                    return states, page
+        return states, page
+    finally:
+        track._service.clear()
+        track._service.update(kept)
+
+
+def t_web():
+    wait = sim.WAIT_RE
+    t0 = TRACK_BASE.timestamp()
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp)
+        meta = track_run(run)
+        states, page = web_replay(run, meta)
+        folder = run / 'tracking_web'
+        mine = next((folder / 'files').iterdir())
+        saved = [json.loads(x) for x in (mine / 'progress.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
+        notes = (mine / 'notices.jsonl').read_text(encoding='utf-8')
+
+        def problems(changed: list | None = None, notices: str | None = None, **more) -> list[str]:
+            (folder / 'states.jsonl').write_text(''.join(json.dumps(x, ensure_ascii=False) + '\n' for x in (states if changed is None else changed)),
+                                                 encoding='utf-8')
+            (mine / 'notices.jsonl').write_text(notes if notices is None else notices, encoding='utf-8')
+            return sim.against_web(run, meta, {**page, **more})['problems']
+
+        def edited(change) -> list[dict]:
+            out = json.loads(json.dumps(states, ensure_ascii=False))
+            change(out)
+            return out
+        assert problems() == [], problems()
+        got = sim.against_web(run, meta, page)
+        assert (page['started'], page['finished'], got['polls'], got['done_lag']) == (t0 + 21, t0 + 261, len(states), 1.0), \
+            ('送出看得到的那一秒就開始、完成看得到的那一秒狀態就走完', page, got['polls'], got['done_lag'])
+        assert got['lags'] and all(v[:2] == [1.0, 1.0] for v in got['lags'].values()), ('每一步：看得到之後的那一次 tick、緊接著的那一次讀狀態', got['lags'])
+        assert got['notices'] == [json.loads(notes)['text']] and got['notices'][0].startswith('「S1 模擬」完成 ✓'), got['notices']
+        assert got['last'] == saved[-1]['line'] and states[-1]['trackings'][0]['status'] == 'done', got['last']
+
+        def latest(at: float) -> str:
+            return [x for x in saved if x['at'] <= at][-1]['line']
+        moved = [x['trackings'][0] for x in states if x['trackings'][0]['line'] != latest(x['trackings'][0]['at'])]
+        assert moved and all(wait.sub('', t['line']) == wait.sub('', latest(t['at'])) for t in moved), \
+            '狀態裡的「等了幾秒」照讀的時候算（存檔照舊是步驟或位置變了才寫一則），其他一樣'
+        assert len(saved) < len({x['trackings'][0]['line'] for x in states}), '存檔的則數比狀態裡出現過的句子少（等了幾秒不寫存檔）'
+        assert all(x['trackings'][0]['notices'] == [] for x in states[:-1]) and len(states[-1]['trackings'][0]['notices']) == 1, '完成的通知在走完的那一次才有'
+
+        late = problems([{**x, 'at': x['at'] + 5} for x in states])
+        assert any('超過 3.0 秒' in x for x in late) and any(x.startswith('完成的通知到網頁的狀態 6.0 秒') for x in late), late
+        change = next(i for i in range(1, len(states)) if wait.sub('', states[i]['trackings'][0]['line']) != wait.sub('', states[i - 1]['trackings'][0]['line']))
+
+        def stale(out: list) -> None:
+            out[change]['trackings'][0]['line'] = out[change - 1]['trackings'][0]['line']
+        assert any('狀態的那一則跟存檔最新的一則不一樣' in x for x in problems(edited(stale))), '存檔已經有新的一則，狀態還是舊的'
+        waiting = next(i for i, x in enumerate(states) if wait.search(x['trackings'][0]['line']))
+
+        def longer(out: list) -> None:
+            out[waiting]['trackings'][0]['line'] = wait.sub('（等了 99 秒）', out[waiting]['trackings'][0]['line'])
+        assert problems(edited(longer)) == [], '只有「等了幾秒」不一樣不算錯'
+
+        def twice(out: list) -> None:
+            out[-1]['trackings'][0]['notices'] *= 2
+        assert any('同一個通知出現兩次' in x for x in problems(edited(twice))), '同一個通知出現兩次'
+
+        def silent(out: list) -> None:
+            for x in out:
+                x['trackings'][0]['notices'] = []
+        quiet = problems(edited(silent))
+        assert any(x.startswith('狀態裡的通知跟存檔不一樣') for x in quiet) and any(x.startswith('完成的通知到網頁的狀態 None 秒') for x in quiet), quiet
+
+        def unfinished(out: list) -> None:
+            out[-1]['trackings'][0]['status'] = 'tracking'
+        assert '最後讀到的不是走完、或跟存檔最後一則不一樣' in problems(edited(unfinished)), '最後沒有走完'
+
+        def double(out: list) -> None:
+            out[50]['trackings'].append(dict(out[50]['trackings'][0]))
+        assert any('狀態裡這一包要剛好一個，有 2 個' in x for x in problems(edited(double))), '同一包出現兩個'
+
+        def unseen(out: list) -> None:
+            for x in out:
+                x['trackings'][0]['view']['steps'].pop('完成', None)
+        assert any(x.startswith('狀態裡沒有出現過：完成') for x in problems(edited(unseen))), '有一步沒在狀態裡出現過'
+        assert '網頁跟著跑：OSError: x' in problems(error='OSError: x'), '跟著跑的程式出錯'
+        assert any(x.startswith('網頁跟著跑：沒有開始追（最後一次打「/track」回的：{"problem": "讀不到事件資料庫：x"}')
+                   for x in problems(started=None, answer={'problem': '讀不到事件資料庫：x'})), '一直沒開始：寫出最後一次回的'
+        assert any(x.startswith('網頁的存檔：通知要剛好是') for x in problems(notices=notes * 2)), '網頁自己的存檔照第一段的規則核對'
+        none = problems([])
+        assert '最後讀到的不是走完、或跟存檔最後一則不一樣' in none and any(x.startswith('狀態裡沒有出現過') for x in none), none
+        assert problems() == []
+    with tempfile.TemporaryDirectory() as tmp:          # sim.Page 那一條線：複製的專案開得起網頁、打得進「/track」，讀不到資料庫照實回、停得掉
+        keep = {k: os.environ.get(k) for k in ('PGSERVICEFILE', 'PGPASSFILE')}
+        os.environ['PGSERVICEFILE'], os.environ['PGPASSFILE'] = str(Path(tmp) / 'none.conf'), str(Path(tmp) / 'none')   # 離線：連線設定檔不存在
+        copies = set(Path(tempfile.gettempdir()).glob('cah_rmf_web_*'))
+        try:
+            page = sim.Page(Path(tmp), 'S1 模擬')
+            page.start()
+            deadline = time.time() + 60
+            while not page.answer and page.is_alive() and time.time() < deadline:
+                time.sleep(0.2)
+            answer = page.answer
+            page.finish()
+        finally:
+            for k, v in keep.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        log = Path(tmp) / 'tracking_web' / 'server.log'
+        assert page.error == '' and not page.is_alive(), (page.error, log.read_text(encoding='utf-8')[-800:] if log.exists() else '')
+        assert str(answer.get('problem', '')).startswith('讀不到事件資料庫：'), answer
+        assert (page.started, page.polls, (Path(tmp) / 'tracking_web' / 'states.jsonl').read_text(encoding='utf-8')) == (None, 0, ''), \
+            '沒開始就不讀狀態'
+        assert set(Path(tempfile.gettempdir()).glob('cah_rmf_web_*')) == copies, '複製的專案跑完刪掉'
+
+
 def main():
     tests = [("讀部署腳本的地圖（各取第一個；改了寫法就停）、robots.yaml 的車（註解、數字開頭的不算）", t_deploy_and_roster),
              ("挑出發點與兩站：路網跟模擬車一樣（單行道、另一頭不在圖上的不算），只挑走得到也走得回的，兩站先挑工作站、出發點先挑停車位，"
@@ -527,7 +694,12 @@ def main():
               "完成說一次、最後一則與完成的寫法對、讀網頁只在追的時候、中途丟掉從存檔重新開也一樣；讀回來核對：名字、站數、第幾站、點與名字、"
               "花多久、步驟、等的步驟（走完一輪寫下一步）、結束、車、點、路段、通知的時間寫錯各指出；存檔被改：通知重複、走完還有進度、"
               "步驟變少、少了一步、讀到計畫之後沒寫共幾站、讀網頁在開始之前或走完之後、實際跑超過 3 秒各指出，同一刻寫法不同不算錯；"
-              "開始的時間是說的那一刻（開始時讀網頁在它之後）；本機有錄好的 S1 時重播也每一步都對", t_track)]
+              "開始的時間是說的那一刻（開始時讀網頁在它之後）；本機有錄好的 S1 時重播也每一步都對", t_track),
+             ("網頁跟著跑（harness 網頁的追蹤 web_app/track.py，假的一次錄的照紀錄的時間重播、每 0.2 秒讀一次狀態）：送出看得到的那一秒就開始、"
+              "每一步看得到之後的那一次讀狀態就有、完成一次、每一次都跟存檔最新的一則一樣（等了幾秒照讀的時候算，不寫存檔）；狀態被改：慢了、"
+              "存檔有新的一則狀態還是舊的、通知重複、通知沒出現、最後沒走完、同一包兩個、有一步沒出現過、跟著跑出錯、一直沒開始（寫出最後一次回的）、"
+              "網頁自己的存檔不對各指出，只差等了幾秒不算錯；真的開一次網頁（複製的專案）：打得進 /track、讀不到資料庫照實回、"
+              "沒開始不讀狀態、停得掉、複製的刪掉", t_web)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

@@ -22,7 +22,7 @@ sys.path.insert(0, str(PROJECT))
 sys.path.insert(0, str(PROJECT / "evals" / "rmf_sim"))
 import sim                                    # noqa: E402  12.7 的劇本與量法（常數、核對都用它的，不另寫一份）
 from agent_core import places                 # noqa: E402
-from agent_core.config import LIVE_STALE_SEC, TRACK_FIND_ROWS, TRACK_ID_MIN   # noqa: E402
+from agent_core.config import LIVE_STALE_SEC, TRACK_ID_MIN   # noqa: E402
 
 RUN = "20261218_071052"                       # 一站一站走的那一次（S1，追蹤跟著跑）；程式改了做法之後換成新的紀錄
 RUNS = ("20261217_233020", "20261217_233213", "20261217_233406")   # 位置第一段正式量的三次（框架討論紀錄第 5 節〈st3p〉）
@@ -407,7 +407,7 @@ out = {
                              "place": "；".join(p_["place"].values())} for t, p_ in memory_picks],
                  "notice": notices[0] | {"at": clock(notices[0]["at"]), "lag": round(notices[0]["at"] - datetime.fromisoformat(notices[0]["ts"]).timestamp(), 2)},
                  "saved": {k: tsaved[k] for k in ("id", "key", "name", "first", "last", "status")},
-                 "find_rows": TRACK_FIND_ROWS, "id_min": TRACK_ID_MIN, "stale": LIVE_STALE_SEC,
+                 "id_min": TRACK_ID_MIN, "stale": LIVE_STALE_SEC,
                  "window_h": json.loads((PROJECT / "skills_system/services/rmf.json").read_text(encoding="utf-8"))["events_db"]["window_h"],
                  "codes": sim.tracking.codes(flow), "label": list(flow["label"] or []), "plan": list(flow["plan"] or []),
                  "round_word": flow["round"]},

@@ -1,7 +1,7 @@
 """追蹤（規劃書第 14 節；框架討論紀錄第 5 節〈st4t〉）：照流程卡等一個東西（例：一個工作包）一步一步走——對話裡一則進度一直更新，
 完成、結束、出事另外說一則。全部是程式，不叫 AI。
 
-- 開始：「/track …」「追蹤 …」後面那一段（asked）照最近的紀錄對（find）：名字一樣的先，沒有就編號開頭一樣的（至少 TRACK_ID_MIN 個字），
+- 開始：「/track …」「追蹤 …」後面那一段（asked）照往前看的範圍裡的紀錄對（find）：名字一樣的先，沒有就編號開頭一樣的（至少 TRACK_ID_MIN 個字），
   再沒有就名字裡有這一段的；好幾個都對到時，還沒結束的只有一個就是它。對不到回空的（交回一般的對話）。
 - 一個追蹤（Tracker）：從那個東西的第一筆往後讀，只留帶著對象或重複那兩節的值的紀錄；有新的就用 flowcards.walk 再走一次、寫那一則進度
   （規劃書 14.2 的寫法；到過的步驟或位置那一段變了才寫一則新的）；完成、結束、出事各說一次。
@@ -16,13 +16,14 @@ import re
 import time
 from datetime import datetime
 
-from agent_core import eventdb, flowcards
-from agent_core.config import TRACK_FIND_ROWS, TRACK_ID_MIN
+from agent_core import datamap, eventdb, flowcards, places
+from agent_core.config import TRACK_ID_MIN
 from agent_core.livestate import Memory
 
 ASK = ("/track", "追蹤")                      # 開始追的說法（程式認的）；後面那一段是名字或編號
 QUOTES = "「」『』\"'“”‘’ 　"
 DONE, ENDED, TROUBLE = "完成", "結束", "出事"   # 通知的三種
+TRACKING, STOPPED = "tracking", "stopped"     # 存檔的 status：在追、人停掉的（另外兩種是 done、ended：Tracker.look）
 OK, BAD, WARN = "✓", "✗", "⚠"
 NEXT = "下一步"                                # 走完一輪、下一筆還沒到：再一輪還是最後一步，紀錄來了才知道（不猜）
 
@@ -68,19 +69,25 @@ def codes(flow):
 
 
 def candidates(flow, maps, rows):
-    """最近的紀錄（codes 那幾種）→ [{key, name, ended, ts}]：對象的值、名字（卡的「名字」那一欄，沒有是值本身）、
-    結束了沒（走到最後一步或結束的那幾種）；照紀錄的順序（新的在前）。"""
+    """往前看的範圍裡的紀錄（codes 那幾種，新的在前）→ [{key, name, ended, since}]：對象的值、名字（卡的「名字」那一欄，沒有是值本身）、
+    結束了沒（走到最後一步或結束的那幾種）、看得到的最早那一筆的時間；照紀錄的順序（新的在前）。"""
     _, values = flowcards.related(flow, maps)
     last = set(flow["steps"][-1]["codes"]) | set(flow["ends"])
     out = {}
     for r in rows:
         fields = r.get("fields") or {}
         for key in values(r, flow["object"]):
-            c = out.setdefault(key, {"key": key, "name": key, "ended": False, "ts": r.get("ts")})
+            c = out.setdefault(key, {"key": key, "name": key, "ended": False})
+            c["since"] = r.get("ts")
             if flow["label"] and r.get("code") == flow["label"][0] and fields.get(flow["label"][1]):
                 c["name"] = str(fields[flow["label"][1]])
             c["ended"] = c["ended"] or r.get("code") in last
     return list(out.values())
+
+
+def choice(c):
+    """對到好幾個時給人點的那一顆的字（網頁的按鈕；〈st4w〉）：「名字」看得到的最早那一筆的時間、還在走或已經結束。"""
+    return f"「{c['name']}」{_clock(c['since'])}，{'已經結束' if c['ended'] else '還在走'}"
 
 
 def find(flow, maps, rows, target):
@@ -116,7 +123,8 @@ class Tracker:
         self.id, self.flow, self.maps, self.key, self.first, self.events = tid, flow, maps, key, first, events or {}
         self.values = flowcards.related(flow, maps)[1]
         self.rows, self.last, self.foreign = [], first - 1, set()
-        self.sent, self.sig, self.status, self.walked, self.line, self.started = set(sent), sig, "tracking", None, "", None
+        self.sent, self.sig, self.status, self.walked, self.line, self.started = set(sent), sig, TRACKING, None, "", None
+        self.over = None                                # 走完、結束或停掉的時間
 
     def feed(self, rows):
         """新讀到的紀錄（照編號）：讀過的（編號不大於 last）不要；帶著別的對象的不留，它帶著的重複的值記成別人的。"""
@@ -268,7 +276,7 @@ def _notices(flow, w, now, memory, events):
 
 
 class Events:
-    """讀事件資料庫（eventdb）給 Board：開始追時找第一筆（first）、之後往後讀（after）、對名字時看最近的（recent）。"""
+    """讀事件資料庫（eventdb）給 Board：開始追時找第一筆（first）、之後往後讀（after）、對名字時看往前看的範圍裡那幾種代碼的全部（recent）。"""
 
     def __init__(self, conn, cfg):
         self.conn, self.cfg = conn, cfg
@@ -279,8 +287,42 @@ class Events:
     def after(self, last):
         return eventdb.catch_up(self.conn, self.cfg, last)
 
-    def recent(self, wanted, rows):
-        return eventdb.recent(self.conn, self.cfg, wanted, rows)
+    def recent(self, wanted):
+        return eventdb.recent(self.conn, self.cfg, wanted)
+
+
+def setup(base, path):
+    """讀法檔（services/<服務>.json）的 track 一節 → ({flow, maps, places, db, words, events, url, title}, [寫錯的地方])；沒有這一節是 (None, [])。
+    track：flow（流程卡的節名）、dictionary（字典，技能書底下的相對路徑：topology 是位置的說法、events 是每一種事件的說明）；
+    讀事件照同一份的 events_db、車在哪照 places、網頁的位址照 url（env 有設用 env）。"""
+    with open(path, encoding="utf-8") as f:
+        spec = json.load(f)
+    track = spec.get("track")
+    if track is None:
+        return None, []
+    db, bad = eventdb.load(path)
+    cfg, more = places.load(path)
+    problems = bad + more + ([] if db else ["沒有 events_db"]) + ([] if cfg else ["沒有 places"])
+    flow = next((fl for fl in flowcards.load(base)[0] if fl["name"] == track.get("flow")), None)
+    if flow is None:
+        problems.append(f"流程卡沒有〈{track.get('flow')}〉這一節")
+    try:
+        with open(os.path.join(base, str(track.get("dictionary"))), encoding="utf-8") as f:
+            words = json.load(f)
+    except (OSError, ValueError) as e:
+        words = {}
+        problems.append(f"讀不到字典 {track.get('dictionary')}：{type(e).__name__}")
+    url = spec.get("url") or {}
+    if problems:
+        return None, problems
+    return {"flow": flow, "maps": datamap.load(base)[0], "places": cfg, "db": db, "words": words.get("topology") or {},
+            "events": words.get("events") or {}, "url": os.environ.get(url.get("env") or "") or url.get("default"),
+            "title": spec.get("title") or os.path.basename(path)}, []
+
+
+def make(parts, root, source, get, clock=time.time):
+    """setup 的結果 → 一組追蹤（Board）：source 讀事件、get 讀網頁（測試與重播換成假的）。"""
+    return Board(root, parts["flow"], parts["maps"], source, get, parts["places"], parts["words"], parts["events"], clock)
 
 
 def _tid(now, key):
@@ -292,6 +334,14 @@ def _write(path, obj):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=1)
     os.replace(tmp, path)
+
+
+def _read(path):
+    """一行一則的存檔 → [每一則]（還沒有這個檔是空的）。"""
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(x) for x in f if x.strip()]
 
 
 def _append(path, obj):
@@ -317,7 +367,7 @@ class Board:
     def start(self, target):
         """說的那一段（asked）→ 開始追：{"started": 編號}、{"already": 編號}（已經在追）或 {"choices": [對到的]}（好幾個，讓人選）；
         對不到回 None（交回一般的對話）。"""
-        got = find(self.flow, self.maps, self.source.recent(codes(self.flow), TRACK_FIND_ROWS), target)
+        got = find(self.flow, self.maps, self.source.recent(codes(self.flow)), target)
         if len(got) != 1:
             return {"choices": got} if got else None
         key = got[0]["key"]
@@ -345,7 +395,7 @@ class Board:
                     saved = json.load(f)
             except (OSError, ValueError):
                 continue
-            if saved.get("status") != "tracking" or saved.get("flow") != self.flow["name"] or any(t.id == tid for t in self.trackers):
+            if saved.get("status") != TRACKING or saved.get("flow") != self.flow["name"] or any(t.id == tid for t in self.trackers):
                 continue
             t = Tracker(tid, self.flow, self.maps, saved["key"], saved["first"], self.events, saved.get("sent") or [], saved.get("sig") or "")
             t.line, t.started = saved.get("line") or "", saved.get("started")
@@ -379,6 +429,32 @@ class Board:
         moving = self.get(self.cfg["moving"]["get"])
         self.memory.update(self.clock(), state, moving)
 
+    def stop(self, tid):
+        """人停掉一個（網頁的「停止追蹤」）：之後不再讀、不再寫，存檔的 status 是 stopped（重新開也不接）→ 有這一個在追是 True。"""
+        t = next((t for t in self.trackers if t.id == tid), None)
+        if t is None:
+            return False
+        t.status = STOPPED
+        self._save(t, self.clock())
+        if not self.trackers:
+            self.memory = None
+        return True
+
+    def view(self, keep):
+        """給網頁看的（〈st4w〉）：在追的與 keep 秒內走完、停掉的 → [{id, key, name, status, started, at, line, view, notices}]。在追的那一則用現在的
+        時間（at）再寫一次（「等了幾秒」照現在算；存檔照舊是步驟或位置變了才寫一則），走完的是最後那一則；通知照存檔（網頁照 id 只顯示一次）。
+        超過 keep 秒的從 finished 拿掉。"""
+        now = self.clock()
+        self.finished = [t for t in self.finished if now - t.over <= keep]
+        out = []
+        for t in self.trackers + self.finished:
+            live = t.status == TRACKING and t.walked is not None
+            out.append({"id": t.id, "key": t.key, "name": (t.walked or {}).get("name") or t.key, "status": t.status, "started": t.started, "at": now,
+                        "line": line(self.flow, t.walked, now, self.memory) if live else t.line,
+                        "view": _view(self.flow, t.walked) if t.walked else None,
+                        "notices": _read(os.path.join(self.root, t.id, "notices.jsonl"))})
+        return out
+
     def _look(self, t, now):
         progress, notices = t.look(now, self.memory)
         folder = os.path.join(self.root, t.id)
@@ -387,10 +463,15 @@ class Board:
             _append(os.path.join(folder, "progress.jsonl"), progress)
         for n in notices:
             _append(os.path.join(folder, "notices.jsonl"), n)
-        _write(os.path.join(folder, "track.json"),
+        self._save(t, now)
+
+    def _save(self, t, now):
+        """寫 track.json；走完、結束、停掉的從在追的拿掉（留在 finished，紀錄丟掉：一包追完就丟）。"""
+        _write(os.path.join(self.root, t.id, "track.json"),
                {"id": t.id, "flow": self.flow["name"], "key": t.key, "name": (t.walked or {}).get("name") or t.key, "first": t.first,
                 "last": t.last, "status": t.status, "started": t.started, "at": now, "line": t.line,
                 "sent": sorted(t.sent), "sig": t.sig})
-        if t.status != "tracking":
+        if t.status != TRACKING:
+            t.over, t.rows = now, []
             self.trackers.remove(t)
             self.finished.append(t)

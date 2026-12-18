@@ -1,4 +1,4 @@
-"""HTTP 伺服器：路由（/、/api/*、/static/vision/*）、NDJSON 串流（EventStream）與主程式 main()。"""
+"""HTTP 伺服器：路由（/、/api/*、/static/vision/*）、NDJSON 串流（EventStream）與主程式 main()（追蹤的背景在這裡開：track.py）。"""
 import json
 import os
 import traceback
@@ -8,6 +8,7 @@ from vision.web import static_file as vision_static_file
 from agent_core import prompt_files
 from agent_core.protocol import attach_skill_docs
 from agent_core.turn import after_turn_compression
+from . import track
 from .commands import handle_slash_command, SLASH_COMMANDS
 from .flows import (
     answer_domain_turn,
@@ -148,6 +149,10 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/analysis/"):
             self._handle_analysis_get()
             return
+        if self.path == "/api/tracking/state":
+            # 📍 追蹤：網頁每 1 秒讀一次（背景在追的、剛走完的；不進對話的 lock，AI 在回答時照樣讀得到）
+            self._send_json(track.service().state())
+            return
         if self.path == "/api/models":
             # 🧠 主對話的模型與 thinking 開關
             from .models import model_view
@@ -218,6 +223,16 @@ class ConsoleHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith("/api/analysis/"):
             self._handle_analysis_post(self.path[len("/api/analysis/"):])
+            return
+        if self.path.startswith("/api/tracking/"):
+            # 📍 追蹤的按鈕：點對到的那一個開始追、停止追蹤（不串流、不進對話的 lock）
+            try:
+                self._send_json(track.action(self.path[len("/api/tracking/"):], self._read_json()))
+            except ValueError as e:
+                self._send_json({"error": str(e)}, status=404)
+            except Exception as e:
+                traceback.print_exc()
+                self._send_json({"error": f"伺服器處理追蹤時發生錯誤：{e}"}, status=500)
             return
         if self.path == "/api/models":
             from .models import model_update
@@ -342,6 +357,10 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             self._finish_turn(stream, run_analysis_turn(question, stream))
             return
 
+        if track.command(message, stream):
+            self._finish(stream, False)  # 📍 追蹤：程式對、背景追，這一句與結果不進 AI 的對話紀錄（不消耗附件）
+            return
+
         if handle_slash_command(message, stream):
             self._finish(stream, False)  # slash 指令不消耗附件
             return
@@ -408,6 +427,7 @@ def main():
     host = os.environ.get("WEB_CONSOLE_HOST", "127.0.0.1")
     port = int(os.environ.get("WEB_CONSOLE_PORT", "8765"))
     server = ThreadingHTTPServer((host, port), ConsoleHandler)
+    track.service().begin()   # 📍 追蹤的背景：先從存檔接著追，之後每秒讀一次（沒有在追的時候不讀）
 
     print("\n" + "=" * 50)
     print(f"🌐 SkillAgent Web Console 已啟動: http://{host}:{port}")
@@ -418,4 +438,5 @@ def main():
         server.serve_forever()
     except KeyboardInterrupt:
         print("\n👋 Bye")
+        track.service().end()
         server.shutdown()

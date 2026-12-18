@@ -277,12 +277,16 @@ FLOWS_DIRNAME = "flows"
 # 讀服務的事件資料庫（規劃書第 3 步的「讀」；agent_core/eventdb.py）：一次查詢最多幾筆（讀滿了接著再讀，catch_up）；
 # 讀哪一個 view、欄位叫什麼、往前看多久是系統的事，寫在讀法檔（skills_system/services/<服務>.json 的 events_db）
 EVENT_READ_ROWS = 200
-# 追蹤（規劃書第 14 節；agent_core/tracking.py、livestate.py）：對名字時看最近幾筆（流程卡的名字、不重複的步驟、結束那幾種代碼，新的在前；
-# 一包只有幾筆）；編號開頭至少幾個字才對（太短會對到一堆）；狀態記憶的資料超過幾秒沒有新的就照實說（每秒讀一次，網頁的資料讀到時最多 1.5 秒舊：
+# 追蹤（規劃書第 14 節；agent_core/tracking.py、livestate.py）：編號開頭至少幾個字才對（太短會對到一堆；對名字時看往前看的範圍裡
+# 流程卡的名字、不重複的步驟、結束那幾種代碼的全部）；狀態記憶的資料超過幾秒沒有新的就照實說（每秒讀一次，網頁的資料讀到時最多 1.5 秒舊：
 # 設計筆記 2.228）
-TRACK_FIND_ROWS = 500
 TRACK_ID_MIN = 4
 LIVE_STALE_SEC = 5.0
+# 追蹤放進網頁（框架討論紀錄第 5 節〈st4w〉；web_app/track.py）：背景多久讀一次（事件資料庫、狀態記憶；讀網頁的一個路由最多等這麼久）；
+# 走完、停掉的在網頁的狀態裡再留多久（重新整理網頁也看得到最後那一則與通知，之後只在存檔）；對到好幾個時最多列幾顆按鈕（新的在前，其餘說還有幾個）
+TRACK_TICK_SEC = 1.0
+TRACK_SHOW_DONE_SEC = 3600
+TRACK_CHOICES_MAX = 8
 # 領域的工具回 [ERROR]、第一行有這幾個字＝連不到正在跑的系統（工具自己寫的字：skills_system/scripts/_docker_common.py）：那個領域這一次交辦
 # 拿掉，沒有別的領域就交回重選（程式要的重選不算在 DOMAIN_RESELECT_MAX 裡；框架討論紀錄第 15 步第 1 條）
 DOMAIN_UNREACHABLE_MARKS = ("無法連線到 Docker daemon",)
