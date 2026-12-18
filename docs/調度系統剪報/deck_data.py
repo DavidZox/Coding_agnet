@@ -1,6 +1,8 @@
 """調度系統剪報的資料（不是專案的程式）：照 12.7 模擬錄的一次 S1（RUN），用現在的程式重算每一站——事件字典核對、流程卡走這一包、
-每一秒的位置、追蹤（實際跑的照現在的量法再核對、重播用現在的程式再跑一次）——跟那一次錄下來的 meta.json 對，對不上就停下來
-（程式改了做法，要換成新的紀錄再重產）。追蹤量的三次（TRACK_RUNS）取自各自的 meta.json。跟著讀的數字取自那一次的紀錄
+每一秒的位置、追蹤（實際跑的照現在的量法再核對、重播用現在的程式再跑一次）、網頁跟著跑的（照現在的量法再核對）——跟那一次錄下來的
+meta.json 對，對不上就停下來（程式改了做法，要換成新的紀錄再重產）。網頁的兩張截圖：同一個資料夾的 web_shot.py 在一份複製的專案裡
+照紀錄的時間重播進真的網頁、用無頭的 Chrome 拍（要有 Chrome），寫在輸出的 JSON 旁邊的 <名字>_web/。追蹤量的三次（TRACK_RUNS）、
+網頁量的三次（WEB_RUNS）取自各自的 meta.json。跟著讀的數字取自那一次的紀錄
 （要連資料庫，重產時不重跑）。多快（讀網頁、寫一句、網頁的資料多舊、車變了到句子對上）從三次錄下來的離線算，寫一句的時間是跑這支的電腦算的；資源監控多久重算、網頁多久重讀從那一次建置用的調度系統程式讀（只用 git 讀）。程式與文件的行號照函式名稱、標題找：程式改了，重產就跟著變。寫成一個 JSON，給同一個資料夾的
 build_deck.py 排成簡報。
 
@@ -8,7 +10,9 @@ build_deck.py 排成簡報。
     ~/aiagent_venv_env/.venv/bin/python -B docs/調度系統剪報/deck_data.py <輸出的 JSON>
 """
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,11 +26,12 @@ sys.path.insert(0, str(PROJECT))
 sys.path.insert(0, str(PROJECT / "evals" / "rmf_sim"))
 import sim                                    # noqa: E402  12.7 的劇本與量法（常數、核對都用它的，不另寫一份）
 from agent_core import places                 # noqa: E402
-from agent_core.config import LIVE_STALE_SEC, TRACK_ID_MIN   # noqa: E402
+from agent_core.config import LIVE_STALE_SEC, TRACK_CHOICES_MAX, TRACK_ID_MIN, TRACK_TICK_SEC   # noqa: E402
 
-RUN = "20261218_071052"                       # 一站一站走的那一次（S1，追蹤跟著跑）；程式改了做法之後換成新的紀錄
+RUN = "20261218_084433"                       # 一站一站走的那一次（S1，追蹤與網頁跟著跑）；程式改了做法之後換成新的紀錄
 RUNS = ("20261217_233020", "20261217_233213", "20261217_233406")   # 位置第一段正式量的三次（框架討論紀錄第 5 節〈st3p〉）
 TRACK_RUNS = ("20261218_070707", "20261218_070900", "20261218_071052")   # 追蹤第一段正式量的三次（〈st4t〉）
+WEB_RUNS = ("20261218_084433", "20261218_084639", "20261218_084834")     # 追蹤第二段（網頁）正式量的三次（〈st4w〉）
 
 
 def fail(text):
@@ -147,6 +152,42 @@ for r in TRACK_RUNS:
                        "first_read": round(lv["read_first"] - lv["started"], 3), "last_read": round(lv["finished"] - lv["read_last"], 3),
                        "replay": t_["replay"]["progress"], "restart_same": t_["restart"]["notices"] == t_["replay"]["notices"]
                        and t_["restart"]["last"] == t_["replay"]["last"], "notice": done["text"]})
+
+# ---------------------------------------------------------------- 網頁：實際跑的照現在的量法再核對；照紀錄的時間重播進真的網頁、拍兩張
+tw = meta.get("tracking_web") or {}
+if not tw.get("polls") or tw.get("problems") or tw.get("error"):
+    fail("這一次沒有網頁跟著跑的紀錄，或有對不上的（換成網頁跟著跑的那一次）")
+if not same(sim.against_web(run_dir, meta, {"started": tw.get("started"), "finished": tw.get("finished"), "slowest": tw.get("slowest_poll"),
+                                            "error": tw.get("error"), "answer": tw.get("answer")}), tw):
+    fail("網頁跟著跑的照現在的量法核對，跟錄下來的不一樣（先 sim.py check 這一次）")
+web_picks = [("往第 2 站的路上：同一則每秒更新", picks[4][1]["at"]), ("走完：那一則收起來，完成另外一則", tw["finished"] + 2)]
+shot_dir = Path(sys.argv[1]).resolve().with_name(Path(sys.argv[1]).stem + "_web")
+copy = Path(tempfile.mkdtemp(prefix="deck_web_"))        # 網頁伺服器的存檔寫在複製的那一份，不動專案的 logs/
+try:
+    for name in sim.WEB_COPY:
+        (shutil.copytree if (PROJECT / name).is_dir() else shutil.copy2)(PROJECT / name, copy / name)
+    got = subprocess.run([sys.executable, "-B", str(HERE / "web_shot.py"), str(run_dir), str(shot_dir)] + [repr(t) for _, t in web_picks],
+                         cwd=copy, env={**os.environ, "OLLAMA_HOST": "127.0.0.1:9"}, capture_output=True, text=True, timeout=300)
+finally:
+    shutil.rmtree(copy, ignore_errors=True)
+if got.returncode != 0:
+    fail(f"網頁的截圖沒拍成：{(got.stdout + got.stderr)[-800:]}")
+shots = json.loads((shot_dir / "shots.json").read_text(encoding="utf-8"))
+if not (len(shots) == 2 and shots[0]["page"][-1].startswith("📍 追蹤中\n") and len(shots[0]["lines"]) == 1
+        and shots[0]["page"][-1].split("\n")[1] == shots[0]["lines"][0]
+        and shots[1]["page"][-2:] == [f"📍 追蹤：走完了\n{tw['last']}", f"📍 完成\n{tw['notices'][0]}"]):
+    fail(f"網頁上拍到的不是要的那幾則：{[x['page'] for x in shots]}")
+web_runs = []
+for r in WEB_RUNS:
+    _, m_, _ = load_run(r)
+    w_ = m_.get("tracking_web") or {}
+    if not w_.get("polls") or w_.get("problems") or w_.get("error"):
+        fail(f"網頁量的那一次 {r} 沒有紀錄或有對不上的：換 WEB_RUNS")
+    web_runs.append({"run": r, "polls": w_["polls"], "best": min(v[0] for v in w_["lags"].values()), "worst": max(v[1] for v in w_["lags"].values()),
+                     "saved": max(v[1] for v in w_["saved_lags"].values()), "done_lag": w_["done_lag"], "slowest": w_["slowest_poll"]})
+page_poll = re.search(r"^const TRACK_POLL_MS = (\d+);", (PROJECT / "web_app/static/index.html").read_text(encoding="utf-8"), re.M)
+if not page_poll:
+    fail("web_app/static/index.html 找不到 TRACK_POLL_MS（網頁多久讀一次）")
 
 # ---------------------------------------------------------------- 流程卡的每一步 ↔ 那一筆事件
 flow, _ = sim.card()
@@ -353,6 +394,11 @@ R = {
     "livestate.say": ref("agent_core/livestate.py", "say"),
     "eventdb.recent": ref("agent_core/eventdb.py", "recent"), "flowcards.related": ref("agent_core/flowcards.py", "related"),
     "flowcards.fields_to": ref("agent_core/flowcards.py", "fields_to"), "places.namer": ref("agent_core/places.py", "namer"),
+    "track.command": ref("web_app/track.py", "command"), "track.Service": ref("web_app/track.py", "Service"),
+    "track.state": ref("web_app/track.py", "state"), "tracking.view": ref("agent_core/tracking.py", "view"),
+    "index.pollTracking": where("web_app/static/index.html", r"^async function pollTracking\("),
+    "index.renderTracking": where("web_app/static/index.html", r"^function renderTracking\("),
+    "sim.Page": ref("evals/rmf_sim/sim.py", "Page"), "sim.against_web": ref("evals/rmf_sim/sim.py", "against_web"),
     "make_dictionary.build": ref("docs/調度系統文件/make_dictionary.py", "build"),
     "make_dictionary.topology": ref("docs/調度系統文件/make_dictionary.py", "topology"),
 }
@@ -372,6 +418,9 @@ DOCS = {
     "rules_st4t": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步的追蹤第一段（st4t）：開跑前的規則"),
     "results_st4t": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步的追蹤第一段（st4t）：量完的結果"),
     "plan14": where("docs/調度系統資訊統整規劃書.md", r"^## 14\. "),
+    "track": where("skills_system/services/rmf.json", r'"track"'),
+    "rules_st4w": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步的追蹤第二段（st4w）：定了"),
+    "results_st4w": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步的追蹤第二段（st4w）：量完的結果"),
 }
 head = subprocess.run(["git", "-C", str(PROJECT), "rev-parse", "--short=7", "HEAD"], capture_output=True, text=True).stdout.strip()
 dirty = subprocess.run(["git", "-C", str(PROJECT), "status", "--porcelain", "--", "agent_core", "evals/rmf_sim", "skills_system"],
@@ -412,9 +461,13 @@ out = {
                  "codes": sim.tracking.codes(flow), "label": list(flow["label"] or []), "plan": list(flow["plan"] or []),
                  "round_word": flow["round"]},
     "track_runs": track_runs,
+    "web": {"shots": [{"title": t, "at": clock(x["at"]), "file": x["file"], "page": x["page"], "size": x["size"]} for (t, _), x in zip(web_picks, shots)],
+            "runs": web_runs, "polls": tw["polls"], "poll_s": sim.TRACK_POLL, "page_poll_s": int(page_poll.group(1)) / 1000,
+            "tick_s": TRACK_TICK_SEC, "choices_max": TRACK_CHOICES_MAX, "answer": tw["answer"],
+            "same_as_example": shots[0]["lines"][0] == picks[4][1]["line"]},     # 第 1 張跟第 8 站拆開看的那一則（同一刻）一字不差
 }
 Path(sys.argv[1]).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
 print(f"[PASS] {sys.argv[1]}：{RUN}，事件 {meta['events']} 筆、流程卡 {len(step_rows)} 步、位置對了 {placed['judged']} 句、四個時間點、"
-      f"追蹤進度 {tr['live']['progress']} 則（重播一樣）；"
+      f"追蹤進度 {tr['live']['progress']} 則（重播一樣）；網頁 {tw['polls']} 次都跟存檔一樣、截圖 {len(shots)} 張（{shot_dir}）；"
       f"讀網頁 {speed['read_ms'][0]:.1f} 毫秒、寫一句 {speed['say_ms'][0]:.3f} 毫秒、車變了到句子對上 "
       f"{min(v[0] for v in speed['lag_s'].values()):.1f}～{max(v[1] for v in speed['lag_s'].values()):.1f} 秒")

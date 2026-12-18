@@ -6,7 +6,7 @@ skinparam nodesep 60
 skinparam shadowing false
 skinparam defaultFontName "Microsoft JhengHei"
 
-title AI_agent_harness 架構：一個主 session 負責「挑技能、交辦」，一次性獨立 session 負責「讀原文」與「看影像」，\n交辦的事由領域 session 在一個迴圈裡做完（選領域、一次用一個技能、太長的結果交給提煉、決定回報或再選）；\n系統推來的事件先照排查手冊查、再交給領域 session（不經過主 session）
+title AI_agent_harness 架構：一個主 session 負責「挑技能、交辦」，一次性獨立 session 負責「讀原文」與「看影像」，\n交辦的事由領域 session 在一個迴圈裡做完（選領域、一次用一個技能、太長的結果交給提煉、決定回報或再選）；\n系統推來的事件先照排查手冊查、再交給領域 session（不經過主 session）；\n網頁的 <:1f4cd:> 追蹤全部是程式（背景每秒讀事件資料庫與系統網頁，不叫 AI）
 
 rectangle NodeUser #F5F5F5 [
   **使用者介面**
@@ -168,11 +168,24 @@ rectangle NodePushed #EDE7F6 [
     建議只給人看，AI 不自己動手
 ]
 
+rectangle NodeTrack #FBE4D5 [
+  **<:1f4cd:> 追蹤（Web 伺服器的背景：web_app/track.py ＋ agent_core/tracking.py；**
+  **全部是程式，不叫 AI、不經過主 session）**
+  ----
+  * 開始：對話框「/track …」「追蹤 …」→ 照流程卡（讀法檔的 track 一節）
+    在事件資料庫往前看的範圍裡對名字或編號：剛好一個就開始追；
+    好幾個列成按鈕（最多 8 顆）；對不到照實說（「追蹤 …」交回一般的對話）
+  * 每 1 秒：讀新的事件（唯讀）＋系統網頁的即時狀態（狀態記憶）→
+    照流程卡走到第幾步、等了幾秒、車在哪；完成、結束、出事各通知一次
+  * 自己一把鎖（不是對話的那一把）：AI 回答時進度照樣更新；
+    追蹤的字不進 AI 的對話紀錄；伺服器重新啟動從存檔接著追；「停止追蹤」
+]
+
 rectangle NodeWorld #FFF2CC [
   **被操作的環境**
   ----
   宿主機檔案系統、Docker 容器與容器內 ROS2、
-  fih_rmf_system web_console（:8020）
+  fih_rmf_system web_console（:8020）與事件資料庫（唯讀）
 ]
 
 rectangle NodeStore #E1D5E7 [
@@ -197,6 +210,8 @@ rectangle NodeStore #E1D5E7 [
     選的領域、技能、參數與原文、核對、結果的 #編號；calls.jsonl、
     events.jsonl、report.md）；edg_jobs/<編號>/：有骨架的技能每一次
     排的圖、每個節點的嘗試、收據與修正
+  * tracking/<編號>/：每一個追蹤的 track.json（追哪一個、讀到第幾號、
+    最新那一則、送過的通知）、progress.jsonl、notices.jsonl
   * trajectory.jsonl（操作軌跡）、summary_*.md／.json（滾動摘要＋
     使用者原話）、perf.jsonl（每次模型呼叫的耗時）
   * prompts/Memory.md（長期記憶，整份常駐；記憶只寫這裡）
@@ -225,6 +240,10 @@ NodePushed -[#7E57C2,bold]up-> NodeDomain : **交辦**（已知＋手冊查到�
 NodeDomain -[#7E57C2]down-> NodePushed : 每一項的回答與出處
 NodePushed -[#7E57C2]-> NodeUser : 回覆（程式組）
 NodeStore -right-> NodeAgent : 檢索清單、最新摘要與使用者原話、\n常駐記憶；recall 讀回原文
+NodeUser -[#C0392B,bold]left-> NodeTrack : **「/track …」「追蹤 …」**\n**按鈕（選哪一個、停止）**
+NodeTrack -[#C0392B]right-> NodeUser : 網頁每 1 秒讀 /api/tracking/state：\n一個追蹤一則（原地更新）、通知\n／對到好幾個的按鈕
+NodeWorld -[#C0392B,bold]up-> NodeTrack : **每 1 秒：新的事件（事件資料庫）**\n**＋即時狀態（系統網頁）**
+NodeTrack -[#C0392B]down-> NodeStore : 進度、通知、track.json
 NodeLLM -[hidden]down-> NodeSub
 NodeVision -[hidden]down-> NodeLLM
 
