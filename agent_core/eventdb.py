@@ -4,7 +4,7 @@
 ~/.pg_service.conf，密碼在 ~/.pgpass，程式與對話裡都沒有密碼）、讀哪一個 view、標準的七欄（COLUMNS）各叫什麼、往前看多久（window_h）。
 這裡是通用的骨架：
 - 查詢只照讀法檔組：名稱照讀法檔、檢查過再加上引號，值一律用參數帶；沒有收別人給的查詢的入口。每次都帶時間範圍與筆數上限
-  （時間範圍用資料庫自己的時鐘；往前看的要放得下資料庫斷線後補寫的、時間比較舊的紀錄）。
+  （時間範圍用資料庫自己的時鐘；往前看的要放得下資料庫斷線後補寫的、時間比較舊的紀錄）；只有 upto 照編號往回找一筆、不帶時間範圍（見那裡）。
 - 連線一律唯讀（帳號本身也該是唯讀的，這裡多一層）。
 - 讀到的每一筆換成標準的樣子：{id, ts（ISO 8601，帶時區）, node, level, code, fields, line}；flowcards.walk 照這個走。
 - 編號是寫進去的順序；不同程式幾乎同時記的幾筆，時間可能跟編號差幾微秒：要照時間走的用 ordered 排。
@@ -68,10 +68,13 @@ def _select(cfg):
     return "SELECT " + ", ".join(cfg["cols"][k] for k in COLUMNS) + f" FROM {cfg['view']}"
 
 
+def _ts(value):
+    return value.isoformat() if isinstance(value, datetime) else value
+
+
 def _row(values):
     r = dict(zip(COLUMNS, values))
-    if isinstance(r["ts"], datetime):
-        r["ts"] = r["ts"].isoformat()
+    r["ts"] = _ts(r["ts"])
     if isinstance(r["fields"], str):
         r["fields"] = json.loads(r["fields"] or "{}")
     r["fields"] = r["fields"] or {}
@@ -89,6 +92,14 @@ def latest(conn, cfg):
     c = cfg["cols"]
     rows = _query(conn, f"SELECT max({c['id']}) FROM {cfg['view']} WHERE {c['ts']} >= now() - %s", (cfg["window"],))
     return int(rows[0][0] or 0) if rows else 0
+
+
+def upto(conn, cfg, ident):
+    """編號不大於 ident 的最後一筆 → {id, ts}（沒有是 None）：追蹤每次讀之前看讀到的那一筆還是不是原來那一筆（〈st4d〉：資料庫重建或還原過，
+    那一號不在了、換成別的，或新的資料庫還沒長到那一號）。照主鍵往回找一筆，不帶時間範圍——帶了的話，很久沒有新紀錄時要從那一號一直往回掃。"""
+    c = cfg["cols"]
+    rows = _query(conn, f"SELECT {c['id']}, {c['ts']} FROM {cfg['view']} WHERE {c['id']} <= %s ORDER BY {c['id']} DESC LIMIT 1", (int(ident),))
+    return {"id": int(rows[0][0]), "ts": _ts(rows[0][1])} if rows else None
 
 
 def after(conn, cfg, last, rows=EVENT_READ_ROWS):

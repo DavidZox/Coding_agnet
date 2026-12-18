@@ -38,6 +38,9 @@ class Source(tracking.Events):
     def recent(self, wanted):
         return self._use(eventdb.recent, wanted)
 
+    def upto(self, ident):
+        return self._use(eventdb.upto, ident)
+
     def close(self):
         if self.conn is not None:
             try:

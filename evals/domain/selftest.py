@@ -2258,7 +2258,7 @@ def main():
         def t_eventdb():
             # 讀服務的事件資料庫（agent_core/eventdb.py；框架討論紀錄第 5 節〈st3r〉規則 4、5）：技能書的讀法檔讀得懂；假的第二個系統（倉庫的日誌：
             # view、欄位名都不一樣）照它的讀法組查詢——名稱加上引號、值都當參數帶（不進查詢的字）、每次都帶時間範圍與筆數上限；讀到的換成標準的七欄；
-            # 讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；某幾種代碼往前看的範圍裡全部（新的在前、讀滿了接著往前讀；追蹤對名字用）；照時間、再照編號排；
+            # 讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；編號不大於某一號的最後一筆（〈st4d〉）；某幾種代碼往前看的範圍裡全部（新的在前、讀滿了接著往前讀；追蹤對名字用）；照時間、再照編號排；
             # 連線設定檔的名稱可以用環境變數換；寫錯的讀法指出哪裡（名稱不合格的擋下）
             from datetime import datetime, timedelta, timezone
             from agent_core import eventdb
@@ -2302,6 +2302,8 @@ def main():
                     elif "= ANY(" in sql:
                         wanted, n, before = params[0], params[-1], (params[2] if len(params) == 4 else None)
                         self.out = sorted((r for r in journal if r[4] in wanted and (before is None or r[0] < before)), key=lambda r: -r[0])[:n]
+                    elif sql.endswith("DESC LIMIT 1"):
+                        self.out = [r[:2] for r in journal if r[0] <= params[0]][-1:]
                     else:
                         last, _, n = params
                         self.out = [r for r in journal if r[0] > last][:n]
@@ -2331,6 +2333,9 @@ def main():
             assert calls[-1] == ('SELECT min("seq") FROM "wms"."journal" WHERE "at" >= now() - %s AND ("data" ->> %s = %s OR "data" ->> %s = %s)',
                                  (window, "order", "o0", "ref", "o0")), calls[-1]
             assert eventdb.first(conn, wms, [("order", "o9")]) is None and eventdb.first(conn, wms, []) is None
+            assert eventdb.upto(conn, wms, 5) == {"id": 5, "ts": "2026-01-02T08:00:05+08:00"} and eventdb.upto(conn, wms, 0) is None
+            assert calls[-1] == ('SELECT "seq", "at" FROM "wms"."journal" WHERE "seq" <= %s ORDER BY "seq" DESC LIMIT 1', (0,)), \
+                ("編號不大於它的最後一筆：照主鍵往回找一筆、不帶時間範圍（很久沒有新紀錄時不用一直往回掃）", calls[-1])
             journal.append((8, datetime(2026, 1, 2, 8, 0, 8, tzinfo=tz), "packer", "warn", "Y_PACK", {"order": "o0"}, "Y_PACK order=o0"))
             n = len(calls)
             got = eventdb.recent(conn, wms, ["Y_PICK", "Y_PACK", "Y_PICK"], 3)
@@ -2576,6 +2581,10 @@ def main():
                 def recent(self, wanted):
                     self.asked.append(sorted(wanted))
                     return [r for r in reversed(self.visible()) if r["code"] in wanted]
+
+                def upto(self, ident):
+                    got = [r for r in self.visible() if r["id"] <= ident]
+                    return {"id": got[-1]["id"], "ts": got[-1]["ts"]} if got else None
             src, web, reads, now = Source(), {}, [], [0.0]
 
             def get(path):
@@ -2702,6 +2711,193 @@ def main():
             assert far.start("早上那單")["started"].endswith("_ord-0100") and far.start("ord-0100") == {"already": far.trackers[0].id}, \
                 "之後又收、出了 300 張：名字與編號照樣對得到"
 
+        def t_tracking_rebuild():
+            # 事件資料庫重建或還原過（agent_core/tracking.py；框架討論紀錄第 5 節〈st4d〉規則 1、2）：假的第二個系統（倉庫的訂單）——跟一份照編號
+            # 一直接下去的資料庫（沒有重建）比：中途換成編號從 1 重新算的，在追的每一張各說一次、之後的步驟與完成照樣說、進度一樣；新的資料庫還沒有
+            # 紀錄時看不出來、不說；新的資料庫已經長過讀到的那一號也看得出來；還原成比較舊的備份（前面幾筆一樣）同一筆不再留（不多一次、不變成退回）；
+            # 很久沒有新紀錄、斷線重連、那一號之前的都清掉了都不說；重新開照存檔接著讀（不回資料庫重讀：資料庫裡已經沒有前面的，進度照樣不倒退）；
+            # 重建的時候沒在跑、之後才重新開也說一次；存檔多記這一張自己的紀錄（rows.jsonl）、讀到的那一筆的時間、別人的重複的值；
+            # 讀不到事件資料庫的時候車的位置照樣讀、進度照樣寫（網頁的那一則跟存檔一樣）
+            from datetime import datetime, timedelta, timezone
+            from agent_core import datamap, flowcards, tracking
+            tmap, bad = datamap.parse(fc_map.replace("bin → 架位", "bin → 架位；cart → 車") + "\n## 車\n- 是什麼：一台推車\n- 查法：看推車\n- 資料：carts\n",
+                                      "f.md")
+            assert bad == [], bad
+            maps, card = [("f.md", tmap)], flowcards.parse(fc_card, "f.md")[0][0]
+            base = datetime(2026, 12, 18, 10, 0, 0, tzinfo=timezone(timedelta(hours=8)))
+
+            def rec(t, code, **fields):
+                return {"id": 0, "ts": (base + timedelta(seconds=t)).isoformat(), "node": "wms", "level": "info", "code": code, "fields": fields,
+                        "line": f"{code} " + " ".join(f"{k}={v}" for k, v in fields.items())}
+
+            def numbered(rows, start=1):
+                return [dict(r, id=start + k) for k, r in enumerate(rows)]
+            before = numbered([rec(0, "Y_IN", order="ord-0001", sku="第一單", bins="A-1、D-1"), rec(1, "Y_IN", order="ord-0002", sku="第二單", bins="D-1"),
+                               rec(2, "Y_PICK", order="ord-0001", sku="s1", bin="A-1", cart="c3"), rec(3, "Y_MOVE", cart="c3"),
+                               rec(5, "Y_PACK", sku="s1", bin="A-1")])
+            later = [rec(8, "Y_PICK", order="ord-0001", sku="s2", bin="D-1", cart="c1"), rec(9, "Y_PICK", order="ord-0002", sku="s9", bin="D-1"),
+                     rec(12, "Y_BOX", sku="s2"), rec(14, "Y_OUT", order="ord-0001")]
+            whole = before + numbered(later, 6)                            # 沒有重建：一份資料庫照編號接下去
+            fresh = numbered(later)                                         # 重建：新的資料庫從 1 重新算
+
+            class Source:                                                  # 假的事件資料庫：db 是現在的那一份（重建、還原時換掉），前 n 筆看得到
+                def __init__(self, db, n):
+                    self.db, self.n, self.reads, self.down = db, n, [], False
+
+                def visible(self):
+                    if self.down:
+                        raise OSError("連不上")
+                    return self.db[:self.n]
+
+                def first(self, pairs):
+                    ids = [r["id"] for r in self.visible() if any(str(r["fields"].get(f)) == str(v) for f, v in pairs)]
+                    return min(ids) if ids else None
+
+                def after(self, last):
+                    self.reads.append(last)
+                    got = [r for r in self.visible() if r["id"] > last]
+                    return got, (got[-1]["id"] if got else last)
+
+                def recent(self, wanted):
+                    return [r for r in reversed(self.visible()) if r["code"] in wanted]
+
+                def upto(self, ident):
+                    got = [r for r in self.visible() if r["id"] <= ident]
+                    return {"id": got[-1]["id"], "ts": got[-1]["ts"]} if got else None
+            web = {"/v1/layout": wms_topo, "/v1/motion": {"carts": []},
+                   "/v1/fleet": {"carts": [{"cart": "c3", "connected": True, "order": "", "goal": ""}],
+                                 "holds": [{"cart": "c3", "on": "spot", "what": "A-1", "sure": True}], "zones": [], "stale_s": 0.3}}
+            now = [5.5]
+
+            def board(src, name):
+                return tracking.Board(os.path.join(tmp, "rebuild", name), card, maps, src, web.get, wms_cfg, wms_words, {},
+                                      lambda: base.timestamp() + now[0])
+
+            def files(b, tid, name):
+                path = os.path.join(b.root, tid, name)
+                if not os.path.exists(path):
+                    return []
+                with open(path, encoding="utf-8") as f:
+                    return json.load(f) if name.endswith(".json") else [json.loads(x) for x in f if x.strip()]
+
+            def said(b, tid, kind=None):
+                return [(n["kind"], n["text"]) for n in files(b, tid, "notices.jsonl") if kind is None or n["kind"] == kind]
+
+            def lines(b, tid):
+                return [p["line"] for p in files(b, tid, "progress.jsonl")]
+
+            def reset(name, k):
+                return (tracking.RESET, f"「{name}」⚠ 事件資料庫重建或還原過（讀到的第 {k} 號已經不是原來那一筆）：進度照已經記下的，之後照新的編號接著追")
+
+            def go(b, src, steps):
+                """照 steps（[(看得到幾筆, 時間)]）一次一次讀。"""
+                for n, t in steps:
+                    src.n, now[0] = n, t
+                    b.tick()
+            ref_src = Source(whole, 5)                                      # 對照：沒有重建
+            now[0] = 5.5
+            ref = board(ref_src, "ref")
+            r1, r2 = ref.start("第一單")["started"], ref.start("第二單")["started"]
+            go(ref, ref_src, [(5, 7.0), (7, 9.5), (7, 10.5), (9, 14.5)])
+            done = f"「第一單」出貨 ✓ {(base + timedelta(seconds=14)).astimezone().strftime('%H:%M:%S')}，收單後 14 秒（第 1 架位 3 秒、第 2 架位 4 秒）"
+            assert [k for k, _ in said(ref, r1)] == ["完成"] and said(ref, r1)[0][1].startswith(done) and said(ref, r2) == [], said(ref, r1)
+            src = Source(before, 5)                                         # 重建：讀到第 5 號之後換成從 1 重新算的
+            now[0] = 5.5
+            b = board(src, "rebuilt")
+            t1, t2 = b.start("第一單")["started"], b.start("第二單")["started"]
+            src.db = fresh
+            go(b, src, [(0, 7.0)])
+            assert said(b, t1) == said(b, t2) == [] and lines(b, t1) == lines(ref, r1)[:len(lines(b, t1))], "新的資料庫還沒有紀錄：看不出來、不說"
+            go(b, src, [(2, 9.5)])
+            assert said(b, t1) == [reset("第一單", 5)] and said(b, t2) == [reset("第二單", 5)], ("在追的每一張各說一次", said(b, t1), said(b, t2))
+            go(b, src, [(2, 10.5), (4, 14.5)])
+            assert said(b, t1) == [reset("第一單", 5)] + said(ref, r1) and said(b, t2, tracking.RESET) == [reset("第二單", 5)], \
+                ("只說一次；之後的步驟與完成照樣說", said(b, t1))
+            assert lines(b, t1) == lines(ref, r1) and lines(b, t2) == lines(ref, r2), ("進度跟沒有重建的一樣", lines(b, t1), lines(ref, r1))
+            kept = files(b, t1, "rows.jsonl")
+            assert [(r["id"], r["code"]) for r in kept] == [(1, "Y_IN"), (3, "Y_PICK"), (5, "Y_PACK"), (1, "Y_PICK"), (3, "Y_BOX"), (4, "Y_OUT")], \
+                ("存檔多記這一張自己的紀錄：重建前後的都在", kept)
+            info = files(b, t2, "track.json")
+            assert (info["last"], info["last_ts"], info["foreign"], info["status"]) == (4, fresh[3]["ts"], ["s1", "s2"], "tracking"), info
+            # 新的資料庫已經長過讀到的那一號（第 5 號換成別的）：看得出來
+            grown = numbered([rec(6 + k / 10, "Y_MOVE", cart="c9") for k in range(5)] + later)
+            src = Source(before, 5)
+            now[0] = 5.5
+            b = board(src, "grown")
+            tg = b.start("第一單")["started"]
+            src.db = grown
+            go(b, src, [(9, 14.5)])
+            assert said(b, tg) == [reset("第一單", 5)] + said(ref, r1) and lines(b, tg)[-1] == lines(ref, r1)[-1], said(b, tg)
+            # 還原成比較舊的備份：前 3 筆一樣（同一筆不再留），之後的編號接著 3 往下
+            restored = before[:3] + numbered(later, 4)
+            src = Source(before, 5)
+            now[0] = 5.5
+            b = board(src, "restored")
+            tr = b.start("第一單")["started"]
+            src.db = restored
+            go(b, src, [(7, 14.5)])
+            kept = files(b, tr, "rows.jsonl")
+            assert said(b, tr) == [reset("第一單", 5)] + said(ref, r1) and lines(b, tr)[-1] == lines(ref, r1)[-1] and "退回" not in lines(b, tr)[-1], \
+                ("還原過：再讀到的同一筆不再留（不會多一次、不會變成退回）", lines(b, tr))
+            assert len(kept) == len({(r["ts"], r["line"]) for r in kept}) == 6, kept
+            # 不是重建：很久沒有新紀錄、斷線重連、那一號之前的都清掉了——都不說；重新開照存檔接著讀，不回資料庫重讀
+            src = Source(whole, 5)
+            now[0] = 5.5
+            b = board(src, "plain")
+            tp = b.start("第一單")["started"]
+            go(b, src, [(5, 60.0), (5, 3600.0)])
+            src.down = True
+            try:
+                b.tick()
+                raise AssertionError("斷線要往外拋（網頁照實說讀不到）")
+            except OSError:
+                pass
+            src.down = False
+            go(b, src, [(5, 3601.0)])
+            src.db = whole[5:]                                              # 那一號之前的都清掉了（例：過了往前看的範圍），新的還沒來
+            go(b, src, [(0, 3602.0)])
+            assert said(b, tp) == [], ("很久沒有新紀錄、斷線重連、那一號之前的都清掉了：不說", said(b, tp))
+            src.reads.clear()
+            b2 = board(src, "plain")                                        # harness 重新開：資料庫裡已經沒有前 5 筆
+            assert b2.resume() == [tp] and src.reads == [], ("重新開：照存檔接著讀，不回資料庫重讀", src.reads)
+            go(b2, src, [(2, 3603.0)])
+            assert src.reads == [5] and said(b2, tp) == [] and lines(b2, tp)[-1].startswith("「第一單」（2 架位）：收單 ✓ → 第 1 架位"), \
+                ("從讀到的那一號接著讀、進度不倒退", src.reads, lines(b2, tp)[-1])
+            # 重建的時候 harness 沒在跑，之後才重新開：也說一次、進度跟沒有重建的一樣
+            src = Source(before, 5)
+            now[0] = 5.5
+            b = board(src, "down")
+            td = b.start("第一單")["started"]
+            src.db, src.n, now[0] = fresh, 2, 9.5
+            b2 = board(src, "down")
+            assert b2.resume() == [td]
+            go(b2, src, [(2, 9.5), (2, 10.5), (4, 14.5)])
+            assert said(b2, td) == [reset("第一單", 5)] + said(ref, r1) and lines(b2, td)[-1] == lines(ref, r1)[-1], (said(b2, td), lines(b2, td))
+            # 事件資料庫讀不到的時候（重建中、唯讀帳號還沒建好）：車的位置照樣讀、進度照樣寫（位置變了寫一則），讀不到照樣往外拋（網頁照實說）——
+            # 網頁上的那一則跟存檔一樣，不會因為讀不到事件資料庫就說車「幾秒沒有新的資料」（12.7 實際重建資料庫的試跑看到的）
+            src = Source(whole, 5)
+            now[0] = 5.5
+            b = board(src, "outage")
+            to = b.start("第一單")["started"]
+            go(b, src, [(5, 7.0)])
+            fleet = web["/v1/fleet"]
+            web["/v1/fleet"] = dict(fleet, holds=[{"cart": "c3", "on": "spot", "what": "D-1", "sure": True}])
+            src.down = True
+            for t in (8.0, 10.0, 12.0, 14.0):                               # 讀不到超過 LIVE_STALE_SEC 秒
+                now[0] = t
+                try:
+                    b.tick()
+                    raise AssertionError("讀不到要往外拋（網頁照實說讀不到）")
+                except OSError:
+                    pass
+            web["/v1/fleet"], src.down = fleet, False
+            shown = next(v["line"] for v in b.view(0) if v["id"] == to)
+
+            def unwaited(text):
+                return re.sub(r"（等了[^）]*）", "", text)
+            assert "D-1" in lines(b, to)[-1] and "沒有新的資料" not in shown and unwaited(shown) == unwaited(lines(b, to)[-1]), \
+                ("讀不到事件資料庫：位置照樣讀、進度照樣寫，網頁的那一則跟存檔一樣", lines(b, to)[-1], shown)
+
         def t_reminders():
             # 提醒（agent_core/tracking.py、web_app/track.py；框架討論紀錄第 5 節〈st4r〉規則 1、3～6）：假的第二個系統（倉庫的訂單）的卡寫
             # 「- 提醒：揀貨、裝箱」，照同一份程式——還沒到的時機照卡、計畫與拓樸列（一個架位兩個，照會發生的順序，字是程式寫的；在等的、到了的
@@ -2751,6 +2947,10 @@ def main():
 
                 def recent(self, wanted):
                     return [r for r in reversed(self.visible()) if r["code"] in wanted]
+
+                def upto(self, ident):
+                    got = [r for r in self.visible() if r["id"] <= ident]
+                    return {"id": got[-1]["id"], "ts": got[-1]["ts"]} if got else None
             src, now = Source(), [1.0]
             web = {"/v1/layout": wms_topo, "/v1/motion": {"carts": []},
                    "/v1/fleet": {"carts": [{"cart": "c3", "connected": True, "order": "", "goal": ""}],
@@ -2951,6 +3151,10 @@ def main():
 
                 def recent(self, wanted):
                     return [r for r in reversed(self.visible()) if r["code"] in wanted]
+
+                def upto(self, ident):
+                    got = [r for r in self.visible() if r["id"] <= ident]
+                    return {"id": got[-1]["id"], "ts": got[-1]["ts"]} if got else None
             src, reads, now = Source(), [], [20.0]
             web = {"/v1/layout": wms_topo, "/v1/motion": {"carts": []},
                    "/v1/fleet": {"carts": [{"cart": "c3", "connected": True, "order": "", "goal": ""}],
@@ -3902,7 +4106,7 @@ def main():
                           "計畫照卡寫的那一格（字、清單、空的）；寫錯指出哪一節哪一步（名字、計畫看不懂、一輪沒有重複）；"
                           "對象、重複、一輪在地圖沒有欄位連到它時指出", t_flowcards),
                          ("讀服務的事件資料庫（假的第二個系統）：照讀法組查詢（名稱加引號、值當參數、每次都帶時間範圍與筆數上限），讀到的換成標準的七欄；"
-                          "讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；某幾種代碼往前看的範圍裡全部（新的在前、讀滿了接著往前讀，沒有代碼不查）；照時間再照編號排；"
+                          "讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；編號不大於某一號的最後一筆（照主鍵找一筆、不帶時間範圍）；某幾種代碼往前看的範圍裡全部（新的在前、讀滿了接著往前讀，沒有代碼不查）；照時間再照編號排；"
                           "連線設定檔的名稱可以用環境變數換；寫錯的讀法指出哪裡；技能書的讀法檔讀得懂", t_eventdb),
                          ("位置（假的第二個系統：倉庫，欄位名、編號、路段的寫法都不一樣）：照讀法與字典寫出一樣格式的句子——停在、到了、在路上、"
                           "停在路段上（未確認）、定位不到、沒有位置、離線；值照字典說、數字帶單位、指到點的寫點；只說讀法檔說的區域、區域裡幾台；"
@@ -3914,6 +4118,9 @@ def main():
                           "（還沒結束的只有一個就是它）、對不到交回；只留帶著這一張或它的貨品的紀錄；進度照卡寫（做完的一輪收成一格、退回幾次、"
                           "等了多久、走完一輪寫下一步、車在哪），變了才寫新的一則；出事、完成、結束各說一次；狀態記憶太舊照實說；"
                           "重新開從存檔接著讀、送過的不再送；沒有在追不讀網頁、不留狀態記憶；之後又收、出了 300 張照樣對得到", t_tracking),
+                         ("追蹤時事件資料庫重建或還原過（假的第二個系統）：在追的每一張各說一次、之後的步驟與完成照樣說、進度跟沒有重建的一樣；"
+                          "新的資料庫還沒有紀錄時不說、已經長過讀到的那一號也看得出來；還原成舊的備份同一筆不再留；很久沒有新紀錄、斷線重連、"
+                          "前面的清掉了不說；重新開照存檔接著讀、不回資料庫重讀；重建之後才重新開也說一次；存檔多記這一張自己的紀錄；讀不到事件資料庫時車的位置與進度照樣寫", t_tracking_rebuild),
                          ("提醒（假的第二個系統：卡寫「提醒：揀貨、裝箱」）：還沒到的時機照卡、計畫與拓樸列（照會發生的順序、在等的與到了的不再列、"
                           "網頁最多列幾個、卡上沒寫不列）；點了等，第一次出現時跟進度同一次讀說一次（字照實際的那一站）；點的時候已經到了直接說幾點到；"
                           "不是時機的照實說；取消的、停止追蹤的不說；結束了還沒到的說一次沒等到、寫停在哪；先說到了的再說完成；重新開接著等、不重說；"

@@ -47,6 +47,7 @@ from pathlib import Path
 SKILLS = Path(__file__).resolve().parents[2] / 'skills_system'
 sys.path.insert(0, str(SKILLS.parent))
 from agent_core import datamap, eventdb, flowcards, places, tracking  # noqa: E402  讀事件資料庫、照流程卡走、位置、追蹤（通用的程式；讀法、卡與地圖在 skills_system）
+from web_app import track as web_track  # noqa: E402  網頁讀事件資料庫的讀法（讀不到就斷開，下一次重連）
 
 REPO = Path(os.environ.get('CAH_RMF_REPO', '~/fih_humanoid_amr')).expanduser()
 ROOT = Path(os.environ.get('CAH_RMF_SIM', '~/cah_eval/rmf_sim')).expanduser()
@@ -420,11 +421,7 @@ def cmd_up(_args) -> dict:
     private(STATE, json.dumps(state, ensure_ascii=False, indent=1))
     if not exists('network', NETWORK):
         sh(['docker', 'network', 'create', NETWORK])
-    pg_env = private(ROOT / 'pg.env', f'POSTGRES_PASSWORD={state["pg_password"]}\n')
-    sh(['docker', 'run', '-d', '--name', PG, '--network', NETWORK, '-p', f'127.0.0.1:{PG_PORT}:5432', '-e', 'TZ=Asia/Taipei',
-        '-e', 'POSTGRES_DB=rmf', '-e', 'POSTGRES_USER=rmf', '--env-file', str(pg_env), PG_IMAGE])
-    wait('PostgreSQL', lambda: sh(['docker', 'exec', PG, 'pg_isready', '-h', '127.0.0.1', '-U', 'rmf', '-d', 'rmf'],
-                                  check=False).returncode == 0, 60)
+    pg_up(state)
     env = {'HOME': HOME, 'TZ': 'Asia/Taipei', 'ROS_DOMAIN_ID': DOMAIN, 'RMW_IMPLEMENTATION': 'rmw_cyclonedds_cpp',
            'PYTHONDONTWRITEBYTECODE': '1', 'PGHOST': PG, 'PGPORT': '5432', 'PGDATABASE': 'rmf', 'PGUSER': 'rmf',
            'PGPASSWORD': state['pg_password'], 'RMF_ENABLE_EVENT_RECORDER': 'true', 'RMF_MIGRATE_WITHOUT_BACKUP': 'true'}
@@ -435,13 +432,7 @@ def cmd_up(_args) -> dict:
         '-v', f'{run_dir / "logs"}:{LOGS}', '--entrypoint', 'bash', name, '-c', script])
     say(f'帶起調度系統（ROS_DOMAIN_ID {DOMAIN}；資料庫的 migration、event_recorder、RMF 的各部分，約 1～2 分鐘）')
     wait('網頁回應', lambda: http('GET', '/')[0] == 200, 240, every=2)
-    wait('唯讀的群組 rmf_reader', lambda: psql("SELECT 1 FROM pg_roles WHERE rolname = 'rmf_reader'", check=False).stdout.strip(), 60)
-    for sql in ('CREATE ROLE ai_agent LOGIN IN ROLE rmf_reader',            # fih_rmf_system 的 docs/design/postgresql/guide.md 第 4 節
-                f"ALTER ROLE ai_agent PASSWORD '{state['ai_password']}'",   # 那裡用 \password 互動設定
-                'ALTER ROLE ai_agent SET default_transaction_read_only = on',
-                "ALTER ROLE ai_agent SET statement_timeout = '30s'",
-                'ALTER ROLE ai_agent CONNECTION LIMIT 5'):
-        psql(sql)
+    reader_up(state)
     cfg = reader_cfg()                # harness 的讀法照連線設定檔裡的名稱連（fih_rmf_system 的 guide.md 5.2）：這一套的放在 ROOT
     private(PG_SERVICE_FILE, f'[{cfg["service"]}]\nhost=127.0.0.1\nport={PG_PORT}\ndbname=rmf\nuser=ai_agent\n')
     private(PG_PASS_FILE, f'127.0.0.1:{PG_PORT}:rmf:ai_agent:{state["ai_password"]}\n')
@@ -450,8 +441,51 @@ def cmd_up(_args) -> dict:
     return state
 
 
-def s1(state: dict) -> dict:
-    """劇本 S1：一台車、一個兩站的工作包、正常做完；最後在網頁改一個參數。回傳劇本做了什麼、什麼時候（之後寫答案用）。"""
+def pg_up(state: dict) -> None:
+    """資料庫的容器：照這一套的密碼起、等它接受連線（up 與〈st4d〉規則 4 的重建用同一份）。"""
+    pg_env = private(ROOT / 'pg.env', f'POSTGRES_PASSWORD={state["pg_password"]}\n')
+    sh(['docker', 'run', '-d', '--name', PG, '--network', NETWORK, '-p', f'127.0.0.1:{PG_PORT}:5432', '-e', 'TZ=Asia/Taipei',
+        '-e', 'POSTGRES_DB=rmf', '-e', 'POSTGRES_USER=rmf', '--env-file', str(pg_env), PG_IMAGE])
+    wait('PostgreSQL', lambda: sh(['docker', 'exec', PG, 'pg_isready', '-h', '127.0.0.1', '-U', 'rmf', '-d', 'rmf'],
+                                  check=False).returncode == 0, 60)
+
+
+def reader_up(state: dict) -> None:
+    """唯讀帳號：等調度系統建好唯讀的群組 rmf_reader（它連上資料庫時套用 migration），照部署的方式建 ai_agent（密碼照這一套的）。"""
+    wait('唯讀的群組 rmf_reader', lambda: psql("SELECT 1 FROM pg_roles WHERE rolname = 'rmf_reader'", check=False).stdout.strip(), 120)
+    for sql in ('CREATE ROLE ai_agent LOGIN IN ROLE rmf_reader',            # fih_rmf_system 的 docs/design/postgresql/guide.md 第 4 節
+                f"ALTER ROLE ai_agent PASSWORD '{state['ai_password']}'",   # 那裡用 \password 互動設定
+                'ALTER ROLE ai_agent SET default_transaction_read_only = on',
+                "ALTER ROLE ai_agent SET statement_timeout = '30s'",
+                'ALTER ROLE ai_agent CONNECTION LIMIT 5'):
+        psql(sql)
+
+
+def rebuild_db(state: dict) -> dict:
+    """〈st4d〉規則 4：資料庫的容器連資料刪掉、照同樣的設定重建（調度系統的事件紀錄自己重連、建資料表），唯讀帳號照部署的方式重建（同一個密碼：
+    harness 的連線設定不用改）。刪掉之前把整份事件匯出到 events_before.jsonl（record 合起來核對）→ {at（刪掉）, ready（新的接受連線）,
+    reader（唯讀帳號建好）, before（匯出幾筆）}。"""
+    rows = psql('SELECT row_to_json(e) FROM (SELECT * FROM analytics.events ORDER BY id) e', reader=True).stdout
+    (Path(state['run_dir']) / 'events_before.jsonl').write_text(rows, encoding='utf-8')
+    at = time.time()
+    sh(['docker', 'rm', '-f', '-v', PG])
+    pg_up(state)
+    ready = time.time()
+    reader_up(state)
+    return {'at': at, 'ready': ready, 'reader': time.time(), 'before': len([x for x in rows.splitlines() if x.strip()])}
+
+
+def arrived(track: 'Track', page: 'Page') -> bool:
+    """〈st4d〉規則 4 什麼時候重建：harness 的兩個讀法（跟著跑的 Track、網頁）都讀到第一站「到站」了（之前寫進去的都讀到了）。"""
+    def first(view: dict | None) -> bool:
+        return bool((((view or {}).get('rounds') or [{}])[0].get('steps') or {}).get('到站'))
+    mine = track.board.trackers if track.board else []
+    return bool(mine) and first(mine[0].walked) and any(first(t.get('view')) for t in (page.last or {}).get('trackings') or [])
+
+
+def s1(state: dict, rebuild=None) -> dict:
+    """劇本 S1：一台車、一個兩站的工作包、正常做完；最後在網頁改一個參數。回傳劇本做了什麼、什麼時候（之後寫答案用）。
+    rebuild：送出之後叫它（〈st4d〉規則 4：等讀到第一站到站、資料庫連資料重建；rebuild_db 的結果記在 rebuilt），之後新的資料庫從 1 編號。"""
     run_dir, src = Path(state['run_dir']), ROOT / 'src' / state['src']
     scenario, map_file = deploy_map((src / 'src' / DEPLOY / 'scripts' / 'rmf_deploy.sh').read_text(encoding='utf-8'))
     robot = roster_ids((src / 'src' / 'fih_rmf_maps' / 'maps' / scenario / 'robots.yaml').read_text(encoding='utf-8'))[0]
@@ -485,7 +519,10 @@ def s1(state: dict) -> dict:
     note('送出工作包（operator01）', package=doc['work_package_id'], stops=stops, status=status)
     if status != 200 or not sent(payload):
         fail(f'工作包沒被收下：HTTP {status} {str(payload)[:300]}')
-    end = wait('工作包結束', lambda: package_end(doc['work_package_id'], first - 1), 900, every=2)
+    rebuilt = rebuild() if rebuild else None
+    if rebuilt:
+        note('資料庫連資料重建（〈st4d〉規則 4）', **rebuilt)
+    end = wait('工作包結束', lambda: package_end(doc['work_package_id'], 0 if rebuilt else first - 1), 900, every=2)
     note('工作包結束', code=end)
     snapshot(run_dir, 'done')
     engineer = login('engineer01', 'engineer')
@@ -497,7 +534,8 @@ def s1(state: dict) -> dict:
     time.sleep(6)            # 各部分最慢約 5 秒讀到新值；event_recorder 一批最多等 1 秒
     snapshot(run_dir, 'after')
     return {'scenario': 's1', 'robot': robot, 'start': start, 'stops': stops, 'map': f'{scenario}/{map_file}', 'map_id': map_id,
-            'package': doc['work_package_id'], 'document': doc, 'first_event_id': first, 'end': end, 'steps': steps}
+            'package': doc['work_package_id'], 'document': doc, 'first_event_id': first, 'end': end, 'steps': steps,
+            **({'rebuilt': rebuilt} if rebuilt else {})}
 
 
 def dictionary_events() -> dict:
@@ -887,18 +925,23 @@ SPAN_RE = r'(?:\d+ 小時(?: \d+ 分)?|\d+ 分(?: \d+ 秒)?|\d+ 秒)'
 
 
 class Recorded:
-    """錄下來的一次當成事件資料庫（重播用，跟 tracking.Events 一樣的三個讀法）：每一筆在「到它為止最晚的事件時間＋TRACK_SEEN」之後才看得到
-    （照編號不跳號：前面的還沒看得到，後面的也不給）；clock() 是重播的時鐘。"""
+    """錄下來的一次當成事件資料庫（重播用，跟 tracking.Events 一樣的讀法）：每一筆在「到它為止最晚的事件時間＋TRACK_SEEN」之後才看得到
+    （照編號不跳號：前面的還沒看得到，後面的也不給）；clock() 是重播的時鐘。rebuild（〈st4d〉規則 3）：資料庫在這個時間（那一次讀完）連資料
+    重建——那時看得到的之後都不見了，之後才看得到的照原本的順序從 1 重新編號（renumbered 是重新編號的第一筆看得到的時間）。"""
 
-    def __init__(self, rows: list[dict], clock):
+    def __init__(self, rows: list[dict], clock, rebuild: float | None = None):
         self.rows, self.clock, self.vis, seen = sorted(rows, key=lambda r: r['id']), clock, [], float('-inf')
         for r in self.rows:
             seen = max(seen, datetime.fromisoformat(r['ts']).timestamp() + TRACK_SEEN)
             self.vis.append(seen)
+        new = {k: n for n, k in enumerate((k for k, v in enumerate(self.vis) if rebuild is not None and v > rebuild), 1)}
+        self.until = [rebuild if rebuild is not None and k not in new else float('inf') for k in range(len(self.rows))]
+        self.rows = [dict(r, id=new[k]) if k in new else r for k, r in enumerate(self.rows)]
+        self.renumbered = self.vis[min(new)] if new else None
 
     def visible(self) -> list[dict]:
         now = self.clock()
-        return [r for r, v in zip(self.rows, self.vis) if v <= now]
+        return [r for r, v, u in zip(self.rows, self.vis, self.until) if v <= now <= u]
 
     def first(self, pairs: list) -> int | None:
         ids = [r['id'] for r in self.visible() if any(str((r.get('fields') or {}).get(f)) == str(v) for f, v in pairs)]
@@ -911,12 +954,17 @@ class Recorded:
     def recent(self, wanted: list[str]) -> list[dict]:
         return [r for r in reversed(self.visible()) if r['code'] in wanted]
 
+    def upto(self, ident: int) -> dict | None:
+        got = [r for r in self.visible() if r['id'] <= ident]
+        return {'id': got[-1]['id'], 'ts': got[-1]['ts']} if got else None
 
-class Seen(tracking.Events):
-    """harness 讀事件資料庫的讀法（tracking.Events），再記下每一筆第一次讀到的時間（規則 2：meta 記資料庫看得到到程式拿到）。"""
 
-    def __init__(self, conn, cfg: dict, seen: dict):
-        super().__init__(conn, cfg)
+class Seen(web_track.Source):
+    """harness 讀事件資料庫的讀法（網頁用的那一份：要用的時候才連、讀不到就斷開，下一次重連），再記下每一筆第一次讀到的時間
+    （規則 2：meta 記資料庫看得到到程式拿到）。"""
+
+    def __init__(self, cfg: dict, seen: dict):
+        super().__init__(cfg)
         self.seen = seen
 
     def after(self, last: int) -> tuple[list[dict], int]:
@@ -952,34 +1000,37 @@ def web_body(path: str):
 
 class Track(threading.Thread):
     """追蹤跟著跑（規則 2、7）：每 every 秒一次——還沒開始時用「追蹤 <名字>」試著開始（對到之前只讀事件資料庫），開始之後 tick，列出來的提醒的
-    時機一列出來就點（〈st4r〉），走完了就停。seen 是每一筆第一次讀到的時間；started、finished 是開始追與走完的時間；reminded 是點過的時機。"""
+    時機一列出來就點（〈st4r〉），走完了就停。seen 是每一筆第一次讀到的時間；started、finished 是開始追與走完的時間；reminded 是點過的時機；
+    missed 是讀不到的那幾次 [時間, 原因]（跟網頁一樣下一次重連；〈st4d〉規則 4 的資料庫重建時才會有）。"""
 
     def __init__(self, cfg: dict, root: Path, name: str, every: float = 1.0):
         super().__init__(daemon=True)
         self.cfg, self.root, self.name, self.every = cfg, root, name, every
-        self.seen, self.started, self.finished, self.error, self.board, self.reminded = {}, None, None, '', None, []
+        self.seen, self.started, self.finished, self.error, self.board, self.reminded, self.missed = {}, None, None, '', None, [], []
         self.done = threading.Event()
 
     def run(self) -> None:
-        conn = None
+        source = Seen(self.cfg, self.seen)
         try:
-            conn = eventdb.connect(self.cfg)
-            self.board = track_board(self.root, Seen(conn, self.cfg, self.seen), web_body, time.time)
+            self.board = track_board(self.root, source, web_body, time.time)
             while not self.done.wait(self.every):
-                if self.started is None:
-                    self.started = begin(self.board, self.name, time.time)
-                elif self.board.trackers:
-                    self.board.tick()
+                try:
+                    if self.started is None:
+                        self.started = begin(self.board, self.name, time.time)
+                    elif self.board.trackers:
+                        self.board.tick()
+                except Exception as e:                  # noqa: BLE001  讀不到：記下來，下一次重連（Seen 已經斷開）
+                    self.missed.append([round(time.time(), 3), f'{type(e).__name__}: {e}'.strip()[:200]])
+                    continue
                 if self.board.trackers:
                     click_new(self.board, self.reminded)          # 提醒（〈st4r〉規則 1）：列出來就點
                 if self.started is not None and not self.board.trackers:
                     self.finished = time.time()
                     return
-        except Exception as e:                          # 讀不到就停；比的時候寫出來
+        except Exception as e:                          # 開不起來就停；比的時候寫出來
             self.error = f'{type(e).__name__}: {e}'
         finally:
-            if conn is not None:
-                conn.close()
+            source.close()
 
     def finish(self) -> None:
         self.done.set()
@@ -1008,13 +1059,14 @@ def cancelled(rows: list[dict], meta: dict, cut: float) -> list[dict]:
                     'fields': {'package': meta['package'], 'reason': 'replay_cancel'}}]
 
 
-def replay(run_dir: Path, meta: dict, root: Path, cut: float | None = None, cancel: float | None = None) -> dict:
+def replay(run_dir: Path, meta: dict, root: Path, cut: float | None = None, cancel: float | None = None, rebuild: float | None = None) -> dict:
     """照紀錄的時間重播（規則 1、3、4、7）：每一秒（api/live.jsonl 的時間點）照那時資料庫看得到的紀錄（Recorded）與那一秒錄的網頁，
     還沒開始時用「追蹤 <名字>」開始、開始之後 tick，列出來的提醒的時機一列出來就點（〈st4r〉規則 1）；cut：過了這個時間把追蹤整個丟掉、
     只從存檔重新開（resume，像 harness 重新啟動）；cancel：紀錄改成這一包在那一刻之後被取消（cancelled；〈st4r〉規則 3、4：CANCEL_DROP
-    點下去之後馬上取消，CANCEL_LATE 過了才點）。進度與通知寫在 root（先清掉）→ {started、finished（時間）, reads、read_first、read_last（讀網頁）,
+    點下去之後馬上取消，CANCEL_LATE 過了才點）；rebuild：資料庫在這個時間連資料重建（Recorded；〈st4d〉規則 3），跟 cut 一起給的是重建的時候
+    harness 沒在跑、cut 才重新開。進度與通知寫在 root（先清掉）→ {started、finished（時間）, reads、read_first、read_last（讀網頁）,
     walked（走完的那一個照卡走的）, restarted（從存檔重新開的編號）, snapshots {時間: 那一秒錄的}, seen（送出那一筆看得到的時間）,
-    reminded（點過的時機）, late（過了才點的：{at, answer}）}。"""
+    reminded（點過的時機）, late（過了才點的：{at, answer}）, renumbered（重建之後第一筆看得到的時間）}。"""
     cfg = place_cfg()
     rows = [json.loads(x) for x in (run_dir / 'events.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
     rows = cancelled(rows, meta, cancel) if cancel is not None else rows
@@ -1031,7 +1083,7 @@ def replay(run_dir: Path, meta: dict, root: Path, cut: float | None = None, canc
             return topo
         got = tick['line'].get(route_name(path)) or {}
         return got.get('body') if got.get('status') == 200 else None
-    source = Recorded(rows, clock)
+    source = Recorded(rows, clock, rebuild)
     flow, _ = card()
     label = next((v for r, v in zip(source.rows, source.vis) if flow['label'] and r['code'] == flow['label'][0]
                   and (r.get('fields') or {}).get('package') == meta['package']), None)
@@ -1041,6 +1093,8 @@ def replay(run_dir: Path, meta: dict, root: Path, cut: float | None = None, canc
         if cut is not None and started is not None and finished is None and line['at'] > cut and not restarted:
             boards.append(track_board(root, source, get, clock))
             restarted = boards[-1].resume()
+        elif cut is not None and rebuild is not None and not restarted and rebuild < line['at']:
+            continue                                     # 重建的時候 harness 沒在跑（〈st4d〉規則 3），cut 才重新開
         board = boards[-1]
         if started is None:
             started = begin(board, meta['document']['task'], clock)
@@ -1059,7 +1113,7 @@ def replay(run_dir: Path, meta: dict, root: Path, cut: float | None = None, canc
             'read_first': min((b.read_first for b in boards if b.read_first), default=None),
             'read_last': max((b.read_last for b in boards if b.read_last), default=None),
             'walked': done[-1].walked if done else None, 'restarted': restarted, 'seen': label,
-            'snapshots': {x['at']: x for x in lines}, 'reminded': clicked, 'late': late}
+            'snapshots': {x['at']: x for x in lines}, 'reminded': clicked, 'late': late, 'renumbered': source.renumbered}
 
 
 def key_reached(board: tracking.Board, key: str, clicked: list[str]) -> bool:
@@ -1244,24 +1298,38 @@ def against_reminders(saved: dict, progress: list[dict], notes: list[dict], meta
     return out
 
 
-def against_tracking(run_dir: Path, root: Path, meta: dict, run: dict, live: bool) -> dict:
-    """追蹤的結果（規則 1～4、7）：root 底下的進度與通知、跑的時候的時間（run：replay 或 Track 給的）跟整份紀錄照卡走的（meta 的 flow）比
-    → {started, lags（每一步：事件的時間到進度裡第一次有它的秒數）, notices, progress（幾則）, reads, reminders（設的提醒 {key: 狀態}）,
-    remind_lags（說了的：事件的時間到說的秒數）, problems}。live：實際跑的（規則 2 要達到）。提醒的通知另外核對（against_reminders）。"""
-    flow, problems = meta['flow'], []
+def track_files(root: Path) -> tuple:
+    """追蹤的存檔（root 底下要剛好一個）→ (問題, 資料夾, track.json, [進度], [通知])；不是剛好一個時問題有字、其他是空的。"""
     folders = [d for d in root.iterdir() if d.is_dir()] if root.is_dir() else []
     if len(folders) != 1:
-        return {'problems': [f'追蹤的存檔要剛好一個，有 {len(folders)} 個（{root}）']}
-    folder = folders[0]
-    saved = json.loads((folder / 'track.json').read_text(encoding='utf-8'))
-    progress = [json.loads(x) for x in (folder / 'progress.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
-    notes = [json.loads(x) for x in (folder / 'notices.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()] \
-        if (folder / 'notices.jsonl').exists() else []
+        return f'追蹤的存檔要剛好一個，有 {len(folders)} 個（{root}）', None, {}, [], []
+    f = folders[0]
+    progress, notes = ([json.loads(x) for x in (f / name).read_text(encoding='utf-8').splitlines() if x.strip()]
+                       if (f / name).exists() else [] for name in ('progress.jsonl', 'notices.jsonl'))
+    return '', f, json.loads((f / 'track.json').read_text(encoding='utf-8')), progress, notes
+
+
+def late(at: float, ts: float, since: float | None) -> float:
+    """事件的時間（ts）到 at 幾秒；since 之前的事件從 since 算（〈st4d〉規則 4：資料庫重建、唯讀帳號建好之前讀不到）。"""
+    return round(at - max(ts, since if since is not None else float('-inf')), 2)
+
+
+def against_tracking(run_dir: Path, root: Path, meta: dict, run: dict, live: bool, since: float | None = None, resets: int = 0) -> dict:
+    """追蹤的結果（規則 1～4、7）：root 底下的進度與通知、跑的時候的時間（run：replay 或 Track 給的）跟整份紀錄照卡走的（meta 的 flow）比
+    → {started, lags（每一步：事件的時間到進度裡第一次有它的秒數）, notices, progress（幾則）, reads, reminders（設的提醒 {key: 狀態}）,
+    remind_lags（說了的：事件的時間到說的秒數）, problems}。live：實際跑的（規則 2 要達到）。提醒的通知另外核對（against_reminders）。
+    〈st4d〉：「資料庫重建」要剛好說 resets 次（沒有重建的是 0：重建以外不能說）；since 見 late。"""
+    flow, problems = meta['flow'], []
+    problem, folder, saved, progress, notes = track_files(root)
+    if problem:
+        return {'problems': [problem]}
     problems += [] if saved['status'] == 'done' else [f'追蹤沒有走完：{saved["status"]}']
     if run.get('walked') is not None and walk_view(run['walked']) != walk_view(flow):
         problems.append('追蹤照卡走的跟整份紀錄照卡走的不一樣')
     want = {f'出事 {t["ts"]} {t["code"]}' for t in flow['trouble']} | ({'完成'} if (flow.get('ended') or {}).get('say') == '完成' else {'結束'})
-    own = [n for n in notes if n['kind'] not in (tracking.REMIND, tracking.MISSED)]
+    own = [n for n in notes if n['kind'] not in (tracking.REMIND, tracking.MISSED, tracking.RESET)]    # 提醒另外核對、資料庫重建另外比（against_rebuild）
+    told = sum(n['kind'] == tracking.RESET for n in notes)
+    problems += [] if told == resets else [f'「{tracking.RESET}」要說 {resets} 次，說了 {told} 次']
     ids = [n['id'] for n in own]
     problems += [] if sorted(ids) == sorted(want) else [f'通知要剛好是 {sorted(want)}，是 {ids}']
     end = max((n['at'] for n in own if n['kind'] in ('完成', '結束')), default=None)
@@ -1278,12 +1346,12 @@ def against_tracking(run_dir: Path, root: Path, meta: dict, run: dict, live: boo
     problems += [f'進度裡多了紀錄沒有的：{x}' for x in sorted(map(occurrence_text, prev - occ))]
     for (key, step, ts), at in seen.items():
         if (key, step, ts) in occ:
-            lags.setdefault(step, []).append(round(at - ts.timestamp(), 2))
+            lags.setdefault(step, []).append(late(at, ts.timestamp(), since))
     if live:
         problems += [f'「{s}」從事件到進度 {max(v):.2f} 秒，超過 {TRACK_LAG} 秒' for s, v in lags.items() if max(v) > TRACK_LAG]
         done = next((n for n in notes if n['kind'] == '完成'), None)
-        if done and done['at'] - epoch(done['ts']) > TRACK_LAG:
-            problems.append(f'完成的通知晚了 {done["at"] - epoch(done["ts"]):.2f} 秒')
+        if done and late(done['at'], epoch(done['ts']), since) > TRACK_LAG:
+            problems.append(f'完成的通知晚了 {late(done["at"], epoch(done["ts"]), since):.2f} 秒')
     cfg = place_cfg()
     topo_file = run_dir / 'api' / 'before' / f'{route_name(cfg["topology"]["get"])}.json'
     ix = place_index(json.loads(topo_file.read_text(encoding='utf-8'))['body'], cfg)
@@ -1311,7 +1379,7 @@ def against_tracking(run_dir: Path, root: Path, meta: dict, run: dict, live: boo
     for n in own:
         problems += [f'{n["at"]:.1f} 通知：{x}' for x in track_back(n['text'], n['at'], meta, ix, [meta['robot']], notice=True)]
     problems += against_reminders(saved, progress, notes, meta, ix)
-    reminds = {n['key']: round(n['at'] - epoch(n['ts']), 2) for n in notes if n['kind'] == tracking.REMIND and '（點的時候已經到了）' not in n['text']}
+    reminds = {n['key']: late(n['at'], epoch(n['ts']), since) for n in notes if n['kind'] == tracking.REMIND and '（點的時候已經到了）' not in n['text']}
     if live:
         problems += [f'提醒 {k} 從事件到說了 {v:.2f} 秒，超過 {TRACK_LAG} 秒' for k, v in reminds.items() if v > TRACK_LAG]
     if run.get('started') is None or (run.get('read_first') is not None and run['read_first'] < run['started']):
@@ -1337,12 +1405,9 @@ def against_cancel(run_dir: Path, root: Path, meta: dict, run: dict, cut: float)
     """取消的那一次重播（〈st4r〉規則 3、4；紀錄照 cancelled 改的）：結束（取消）說一次；點過、沒取消、到 cut 還沒到的各說一次「沒等到」——
     跟結束同一次讀、寫停在 cut 之前最後到的那一步；點下去馬上取消的（CANCEL_DROP）不說；過了才點的（CANCEL_LATE）點的那一刻直接說幾點到
     → {folder, cut, notices, late, reminders, problems}。"""
-    folders = [d for d in root.iterdir() if d.is_dir()] if root.is_dir() else []
-    if len(folders) != 1:
-        return {'problems': [f'追蹤的存檔要剛好一個，有 {len(folders)} 個（{root}）']}
-    saved = json.loads((folders[0] / 'track.json').read_text(encoding='utf-8'))
-    progress, notes = ([json.loads(x) for x in (folders[0] / name).read_text(encoding='utf-8').splitlines() if x.strip()]
-                       if (folders[0] / name).exists() else [] for name in ('progress.jsonl', 'notices.jsonl'))
+    problem, folder, saved, progress, notes = track_files(root)
+    if problem:
+        return {'problems': [problem]}
     keys = occasion_keys(meta)
     reached = {key for key in keys if (key_time(meta, key) or float('inf')) <= cut}
     want = {tracking.ENDED, f'{tracking.REMIND} {CANCEL_LATE}'} | {f'{tracking.MISSED} {key}' for key in keys - set(CANCEL_DROP) - reached}
@@ -1358,18 +1423,63 @@ def against_cancel(run_dir: Path, root: Path, meta: dict, run: dict, cut: float)
     problems += [f'{n["at"]:.1f} 通知：{x}' for n in notes if n['kind'] == tracking.ENDED
                  for x in track_back(n['text'], n['at'], meta, ix, [meta['robot']], notice=True)]
     problems += against_reminders(saved, progress, notes, meta, ix, {'say': '取消', 'k': last[0], 'step': last[1]} if last else None)
-    return {'folder': folders[0].name, 'cut': cut, 'notices': [n['text'] for n in notes], 'late': run.get('late'),
+    return {'folder': folder.name, 'cut': cut, 'notices': [n['text'] for n in notes], 'late': run.get('late'),
             'reminders': {r['key']: r['status'] for r in saved.get('reminders') or []}, 'problems': problems}
+
+
+def rebuild_cut(plain: Path) -> float | None:
+    """〈st4d〉規則 3 的重建時間：沒改號的那一次重播（plain），進度第一次有第一站「到站」的那一次讀（讀完就重建：之前寫進去的都讀到了；
+    中間隔著沒讀到的，重建了就永遠少了——那是真的會少，不是這裡要量的）。"""
+    return next((p['at'] for p in track_files(plain)[3] if ((p['view'].get('rounds') or [{}])[0].get('steps') or {}).get('到站')), None)
+
+
+def outage(missed: list | None, rebuilt: dict | None) -> list[str]:
+    """讀不到事件資料庫的那幾次（[時間, 原因]）：沒有重建的一次都不能有；重建的那一次只能在刪掉到唯讀帳號建好之後 TRACK_LAG 秒之間（〈st4d〉規則 4）。"""
+    lo, hi = (rebuilt['at'], rebuilt['reader'] + TRACK_LAG) if rebuilt else (0.0, -1.0)
+    return [f'{at:.1f} 讀不到事件資料庫：{why}' for at, why in missed or [] if not lo <= at <= hi]
+
+
+def against_rebuild(plain: Path, root: Path, run: dict, restart: float | None = None) -> dict:
+    """資料庫重建的那一次重播（〈st4d〉規則 3：Recorded 的 rebuild 改的紀錄；restart：重建的時候沒在跑、這時候才重新開）跟沒改號的那一次
+    （plain）比：「資料庫重建」（第一則）在重新編號的第一筆看得到（重新開的：重新開）之後最慢 TRACK_LAG 秒；其他的通知（id、字）一樣、
+    每一則最多晚 1 秒（重新開之前該說的：重新開之後 1 秒內）；最後一則進度、提醒的狀態一樣 → {reset（說的字）, reset_lag, problems}。"""
+    problem, _, saved, progress, notes = track_files(root)
+    bad, _, want_saved, want_progress, want_notes = track_files(plain)
+    if problem or bad:
+        return {'problems': [x for x in (problem, bad) if x]}
+    resets = [n for n in notes if n['kind'] == tracking.RESET]          # 說幾次：against_tracking 的 resets
+    rest = [n for n in notes if n['kind'] != tracking.RESET]
+    problems = []
+    since = max(run['renumbered'], restart or float('-inf')) if run.get('renumbered') is not None else None
+    lag = round(resets[0]['at'] - since, 2) if resets and since is not None else None
+    problems += [] if lag is not None and 0 <= lag <= TRACK_LAG else [f'「{tracking.RESET}」在重新編號之後 {lag} 秒說（要有、最慢 {TRACK_LAG} 秒）']
+    if [(n['id'], n['text']) for n in rest] != [(n['id'], n['text']) for n in want_notes]:
+        problems.append(f'其他的通知跟沒改號的不一樣：{[n["id"] for n in rest]}、{[n["id"] for n in want_notes]}')
+    else:
+        problems += [f'{n["id"]} 晚了 {n["at"] - w["at"]:.2f} 秒' for n, w in zip(rest, want_notes)
+                     if not w['at'] <= n['at'] <= max(w['at'], restart or float('-inf')) + 1]
+    if not progress or not want_progress or progress[-1]['line'] != want_progress[-1]['line']:
+        problems.append('最後一則進度跟沒改號的不一樣')
+    if {r['key']: r['status'] for r in saved.get('reminders') or []} != {r['key']: r['status'] for r in want_saved.get('reminders') or []}:
+        problems.append('提醒的狀態跟沒改號的不一樣')
+    return {'reset': resets[0]['text'] if resets else '', 'reset_lag': lag, 'problems': problems}
 
 
 def track_report(run_dir: Path, meta: dict, live: dict | None = None) -> dict:
     """追蹤寫進 meta.json 的 tracking（規則 1～4、7）：實際跑的（live：Track 跑的時間，進度在 tracking/；規則 2）、重播（tracking_replay/）、
     重播到第一站「到站」之後丟掉、從存檔重新開（tracking_restart/；規則 3：通知與最後一則跟沒停過的一樣、不重複）。提醒（〈st4r〉）：實際跑與重播
     列出來的時機都點了（點過的要是卡寫的那幾步×送的每一站），每一個說一次；紀錄改成第一站到站之後被取消再重播一次（tracking_cancel/；
-    規則 3、4：against_cancel）。"""
+    規則 3、4：against_cancel）。資料庫重建（〈st4d〉規則 3）：同一刻（rebuild_cut）資料庫連資料重建、之後的紀錄從 1 重新編號再重播兩次——
+    一直在跑的（tracking_rebuild/）、重建的時候沒在跑之後才重新開的（tracking_rebuild_restart/）：against_tracking 照舊、against_rebuild 跟沒改號的比。"""
     out, problems, keys = {}, [], occasion_keys(meta)
+    rebuilt = meta.get('rebuilt')                       # 〈st4d〉規則 4：實際跑時資料庫重建過（rebuild_db）
     if live is not None:
-        out['live'] = {**live, **against_tracking(run_dir, run_dir / 'tracking', meta, live, True)}
+        out['live'] = {**live, **against_tracking(run_dir, run_dir / 'tracking', meta, live, True, (rebuilt or {}).get('reader'), 1 if rebuilt else 0)}
+        out['live']['problems'] += outage(live.get('missed'), rebuilt)
+        if rebuilt:                                     # 唯讀帳號建好之後最慢 TRACK_LAG 秒說「資料庫重建」
+            told = next((n for n in track_files(run_dir / 'tracking')[4] if n['kind'] == tracking.RESET), None)
+            lag = out['live']['reset_lag'] = round(told['at'] - rebuilt['reader'], 2) if told else None
+            out['live']['problems'] += [] if lag is not None and lag <= TRACK_LAG else [f'「{tracking.RESET}」在唯讀帳號建好之後 {lag} 秒說（最慢 {TRACK_LAG} 秒）']
         if live.get('reminded') is not None and set(live['reminded']) != keys:     # 加提醒之前錄的沒有這一項：不比
             out['live']['problems'].append(f'點過的時機要是 {sorted(keys)}，是 {live["reminded"]}')
         problems += [f'實際跑：{x}' for x in ([live['error']] if live.get('error') else []) + out['live']['problems']]
@@ -1384,9 +1494,7 @@ def track_report(run_dir: Path, meta: dict, live: dict | None = None) -> dict:
     cut = epoch(meta['flow']['rounds'][0]['steps']['到站'][0]) + TRACK_RESTART
     again = replay(run_dir, meta, run_dir / 'tracking_restart', cut)
     out['restart'] = {**against_tracking(run_dir, run_dir / 'tracking_restart', meta, again, False), 'cut': cut, 'resumed': again['restarted']}
-    notes = {name: [json.loads(x) for d in (run_dir / name).iterdir() if d.is_dir() for x in
-                    ((d / 'notices.jsonl').read_text(encoding='utf-8').splitlines() if (d / 'notices.jsonl').exists() else []) if x.strip()]
-             for name in ('tracking_replay', 'tracking_restart')}
+    notes = {name: track_files(run_dir / name)[4] for name in ('tracking_replay', 'tracking_restart')}
     if not again['restarted']:
         out['restart']['problems'].append('沒有從存檔重新開（到站之後追蹤已經停了？）')
     if [(n['id'], n['text']) for n in notes['tracking_replay']] != [(n['id'], n['text']) for n in notes['tracking_restart']]:
@@ -1395,8 +1503,18 @@ def track_report(run_dir: Path, meta: dict, live: dict | None = None) -> dict:
         out['restart']['problems'].append('中途重新開之後最後一則進度跟沒停過的不一樣')
     cut = cancel_cut(meta)
     out['cancel'] = against_cancel(run_dir, run_dir / 'tracking_cancel', meta, replay(run_dir, meta, run_dir / 'tracking_cancel', cancel=cut), cut)
+    cut = rebuild_cut(run_dir / 'tracking_replay')
+    for name, restart in (('rebuild', None), ('rebuild_restart', cut + TRACK_RESTART if cut else None)):     # 〈st4d〉規則 3：同一刻資料庫重建
+        if cut is None:
+            out[name] = {'problems': ['沒改號的那一次進度裡沒有第一站「到站」：不知道在哪裡重建']}
+            continue
+        got = replay(run_dir, meta, run_dir / f'tracking_{name}', restart, rebuild=cut)
+        found = against_tracking(run_dir, run_dir / f'tracking_{name}', meta, got, False, resets=1)
+        more = against_rebuild(run_dir / 'tracking_replay', run_dir / f'tracking_{name}', got, restart)
+        out[name] = {**found, **more, 'cut': cut, 'problems': found['problems'] + more['problems']}
     problems += ([f'重播：{x}' for x in out['replay']['problems']] + [f'中途重新開：{x}' for x in out['restart']['problems']]
-                 + [f'取消的那一次：{x}' for x in out['cancel']['problems']])
+                 + [f'取消的那一次：{x}' for x in out['cancel']['problems']] + [f'資料庫重建的那一次：{x}' for x in out['rebuild']['problems']]
+                 + [f'資料庫重建、之後才重新開的那一次：{x}' for x in out['rebuild_restart']['problems']])
     return {**out, 'problems': problems}
 
 
@@ -1422,12 +1540,13 @@ class Page(threading.Thread):
     網頁的位址；模型連不到也照樣追），還沒開始時每秒在對話框打「/track <名字>」（answer 是最後一次回的），開始之後每 TRACK_POLL 秒讀一次
     /api/tracking/state，讀到的每一次寫進 tracking_web/states.jsonl（at 是讀到的時間）；狀態裡列出 REMIND_AT 這個時機就點一次
     （/api/tracking/remind，〈st4r〉規則 2；reminded 是點的時間與回的）；走完就停。網頁自己的存檔（logs/tracking）跑完複製到
-    tracking_web/files，網頁的輸出在 tracking_web/server.log。"""
+    tracking_web/files，網頁的輸出在 tracking_web/server.log；last 是最後一次讀到的狀態（〈st4d〉規則 4：網頁也讀到第一站到站才重建資料庫）。"""
 
     def __init__(self, run_dir: Path, name: str):
         super().__init__(daemon=True)
         self.dir, self.name = Path(run_dir) / 'tracking_web', name
         self.started, self.finished, self.error, self.polls, self.slowest, self.answer, self.reminded = None, None, '', 0, 0.0, {}, {}
+        self.last = {}
         self.done = threading.Event()
 
     def run(self) -> None:
@@ -1476,7 +1595,7 @@ class Page(threading.Thread):
                 t0 = time.time()
                 state = web_json(base + '/api/tracking/state')
                 at = time.time()
-                self.slowest = max(self.slowest, at - t0)
+                self.slowest, self.last = max(self.slowest, at - t0), state
                 out.write(json.dumps({'at': at, **state}, ensure_ascii=False) + '\n')
                 out.flush()
                 self.polls += 1
@@ -1498,12 +1617,18 @@ def against_web(run_dir: Path, meta: dict, page: dict) -> dict:
     （tracking_web/files）與整份紀錄照卡走的（meta 的 flow）比 → {polls, lags（每一步：事件的時間到狀態裡第一次有它的秒數）, done, notices, problems}。
     規則 2：每一次讀到的那一則，跟那一份算的時候（at）存檔最新的一則一樣（拿掉「等了幾秒」那一段）；通知一個 id 一則、照存檔、最後跟存檔一樣。
     規則 3：每一步從事件到狀態裡有它最慢 TRACK_LAG 秒，完成的通知也是。網頁自己的存檔照第一段的規則再核對一次（against_tracking）。
-    提醒（〈st4r〉規則 2）：跟著跑的點了 REMIND_AT（page 的 reminded；加提醒之前錄的沒有這一項，不比），那一步從事件到狀態裡有提醒最慢 TRACK_LAG 秒。"""
+    提醒（〈st4r〉規則 2）：跟著跑的點了 REMIND_AT（page 的 reminded；加提醒之前錄的沒有這一項，不比），那一步從事件到狀態裡有提醒最慢 TRACK_LAG 秒。
+    資料庫重建過的（meta 的 rebuilt；〈st4d〉規則 4）：「資料庫重建」狀態裡、存檔裡都剛好一則（沒有重建的一則都不能有）；網頁說讀不到只能在刪掉到
+    唯讀帳號建好之後 TRACK_LAG 秒之間（沒有重建的一次都不能有）；那之前的事件從唯讀帳號建好算慢了幾秒（late）。"""
     folder = run_dir / 'tracking_web'
     path = folder / 'states.jsonl'
     states = [json.loads(x) for x in path.read_text(encoding='utf-8').splitlines() if x.strip()] if path.exists() else []
-    files = against_tracking(run_dir, folder / 'files', meta, {'started': page.get('started'), 'finished': page.get('finished')}, True)
+    rebuilt = meta.get('rebuilt')
+    since, resets = (rebuilt or {}).get('reader'), 1 if rebuilt else 0
+    files = against_tracking(run_dir, folder / 'files', meta, {'started': page.get('started'), 'finished': page.get('finished')}, True, since, resets)
     problems = [f'網頁的存檔：{x}' for x in files['problems']] + ([f'網頁跟著跑：{page["error"]}'] if page.get('error') else [])
+    blind = [[st['at'], st['problem']] for st in states if st.get('problem')]
+    problems += [f'網頁：{x}' for x in outage(blind, rebuilt)]
     if page.get('started') is None:
         problems.append(f'網頁跟著跑：沒有開始追（最後一次打「/track」回的：{json.dumps(page.get("answer") or {}, ensure_ascii=False)[:160]}）')
     dirs = [d for d in (folder / 'files').iterdir() if d.is_dir()] if (folder / 'files').is_dir() else []
@@ -1531,15 +1656,20 @@ def against_web(run_dir: Path, meta: dict, page: dict) -> dict:
     lags = {}
     for (key, step, ts), at in seen.items():
         if (key, step, ts) in occ:
-            lags.setdefault(step, []).append(round(at - ts.timestamp(), 2))
+            lags.setdefault(step, []).append(late(at, ts.timestamp(), since))
     problems += [f'「{s}」從事件到網頁的狀態 {max(v):.2f} 秒，超過 {TRACK_LAG} 秒' for s, v in lags.items() if max(v) > TRACK_LAG]
+    told = [at for at, n in shown.values() if n['kind'] == tracking.RESET]
+    problems += [] if len(told) == resets else [f'狀態裡「{tracking.RESET}」要 {resets} 則，有 {len(told)} 則']
+    reset_lag = round(told[0] - since, 2) if told and since is not None else None
+    problems += [] if not rebuilt or (reset_lag is not None and reset_lag <= TRACK_LAG) else [
+        f'「{tracking.RESET}」在唯讀帳號建好之後 {reset_lag} 秒才到網頁的狀態（最慢 {TRACK_LAG} 秒）']
     if [n['id'] for n in notes] != list(shown) or any(shown[n['id']][1] != n for n in notes):
         problems.append(f'狀態裡的通知跟存檔不一樣：狀態 {list(shown)}、存檔 {[n["id"] for n in notes]}')
     done = shown.get('完成')
-    done_lag = round(done[0] - epoch(done[1]['ts']), 2) if done else None
+    done_lag = late(done[0], epoch(done[1]['ts']), since) if done else None
     problems += [] if done_lag is not None and done_lag <= TRACK_LAG else [f'完成的通知到網頁的狀態 {done_lag} 秒（要有、最慢 {TRACK_LAG} 秒）']
     reminded, said = page.get('reminded'), shown.get(f'{tracking.REMIND} {REMIND_AT}')
-    remind_lag = round(said[0] - epoch(said[1]['ts']), 2) if said else None
+    remind_lag = late(said[0], epoch(said[1]['ts']), since) if said else None
     if reminded is not None:
         problems += [] if 'wait' in (reminded.get('answer') or {}) else [
             f'網頁跟著跑：沒有點到提醒 {REMIND_AT}（{json.dumps(reminded, ensure_ascii=False)[:120]}）']
@@ -1551,7 +1681,7 @@ def against_web(run_dir: Path, meta: dict, page: dict) -> dict:
     return {'polls': len(states), 'started': page.get('started'), 'finished': page.get('finished'), 'slowest_poll': page.get('slowest'),
             'error': page.get('error') or '', 'answer': page.get('answer') or {},
             'lags': {s: [min(v), max(v), len(v)] for s, v in lags.items()}, 'done_lag': done_lag, 'notices': [n['text'] for n in notes],
-            'reminded': reminded, 'remind_lag': remind_lag,
+            'reminded': reminded, 'remind_lag': remind_lag, 'blind': [blind[0][0], blind[-1][0], len(blind)] if blind else None, 'reset_lag': reset_lag,
             'saved_lags': files.get('lags'), 'last': last['line'] if last else '',
             'problems': problems[:20] + ([f'另外還有 {len(problems) - 20} 個'] if len(problems) > 20 else [])}
 
@@ -1563,15 +1693,31 @@ def read_lags(events: list[dict], seen: dict, started: float | None) -> dict:
     return {'rows': len(lags), 'median': pick(0.5), 'p90': pick(0.9), 'max': round(lags[-1], 2) if lags else None}
 
 
-def record(state: dict, result: dict, error: str, follow: Follow, cfg: dict, watch: Watch, where: dict, track: Track, page: Page) -> dict:
+def merged(before: list[dict], after: list[dict]) -> list[dict]:
+    """〈st4d〉規則 4：重建之前匯出的與之後的合成一份「沒有重建的話」的紀錄——之前的照原本的編號，之後的編號接在後面；同一筆（時間、程式、原文
+    都一樣：重建那一刻兩邊都寫到的）只留一次。"""
+    def key(e: dict) -> tuple:
+        return datetime.fromisoformat(e['ts']), e.get('node'), e.get('line')
+    top, old = max((e['id'] for e in before), default=0), {key(e) for e in before}
+    return before + [dict(e, id=top + k) for k, e in enumerate((e for e in after if key(e) not in old), 1)]
+
+
+def record(state: dict, result: dict, error: str, follow: Follow | None, cfg: dict, watch: Watch, where: dict, track: Track, page: Page) -> dict:
     """錄下來：全部的事件（唯讀帳號讀 analytics.events）、部署腳本的輸出、資料區（金鑰除外），寫 meta.json
-    （跟著讀的在 read、每秒的位置在 places、追蹤在 tracking、網頁跟著跑的追蹤在 tracking_web）。"""
+    （跟著讀的在 read、每秒的位置在 places、追蹤在 tracking、網頁跟著跑的追蹤在 tracking_web）。資料庫重建過的（result 的 rebuilt；
+    〈st4d〉規則 4）：重建之後的另存 events_after.jsonl，events.jsonl 是跟重建之前的合起來的（merged）；沒有跟著讀（follow 是 None）。"""
     run_dir = Path(state['run_dir'])
     rows = psql('SELECT row_to_json(e) FROM (SELECT * FROM analytics.events ORDER BY id) e', reader=True, check=False)
-    (run_dir / 'events.jsonl').write_text(rows.stdout, encoding='utf-8')
+    events, rebuilt = [json.loads(line) for line in rows.stdout.splitlines() if line.strip()], result.get('rebuilt')
+    if rebuilt:
+        (run_dir / 'events_after.jsonl').write_text(rows.stdout, encoding='utf-8')
+        before = [json.loads(x) for x in (run_dir / 'events_before.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
+        rebuilt.update(after=len(events), merged=len(merged(before, events)))
+        events = merged(before, events)
+    (run_dir / 'events.jsonl').write_text(''.join(json.dumps(e, ensure_ascii=False) + '\n' for e in events) if rebuilt else rows.stdout,
+                                          encoding='utf-8')
     logs = sh(['docker', 'logs', SIM], check=False)
     (run_dir / 'logs' / 'deploy.log').write_text(logs.stdout + logs.stderr, encoding='utf-8')
-    events = [json.loads(line) for line in rows.stdout.splitlines() if line.strip()]
     codes = Counter(e['code'] for e in events)
     meta = {'error': error, 'repo_head': git('rev-parse', '--short=9', 'HEAD'), 'src': state['src'], 'image': state['image'],
             'domain': DOMAIN, 'web': WEB, 'pg': f'127.0.0.1:{PG_PORT}', 'started': state['started'], 'recorded': now(),
@@ -1579,7 +1725,7 @@ def record(state: dict, result: dict, error: str, follow: Follow, cfg: dict, wat
             'appdata': copy_appdata(run_dir / 'home' / '.fih_rmf', run_dir / 'appdata'), **result}
     if result.get('package'):
         meta['flow'] = against_flow(events, meta)
-    meta['read'] = read_report(events, follow, cfg, meta)
+    meta['read'] = read_report(events, follow, cfg, meta) if follow else {'skipped': '資料庫重建的那一次不跟著讀（編號重新算）', 'problems': []}
     if 'flow' in meta:
         meta['places'] = {'watched': watch.count, **against_places(run_dir, meta, where)}
         board = track.board
@@ -1588,7 +1734,7 @@ def record(state: dict, result: dict, error: str, follow: Follow, cfg: dict, wat
                 'reads': board.reads if board else 0, 'read_first': board.read_first if board else None,
                 'read_last': board.read_last if board else None,
                 'sent_to_start': round(track.started - epoch(meta['flow']['steps']['送出'][0]), 2) if track.started else None,
-                'read_lag': read_lags(events, track.seen, track.started), 'reminded': track.reminded}
+                'read_lag': None if rebuilt else read_lags(events, track.seen, track.started), 'reminded': track.reminded, 'missed': track.missed}
         meta['tracking'] = track_report(run_dir, meta, live)
         meta['tracking']['live'].pop('walked', None)
         meta['tracking_web'] = against_web(run_dir, meta, {'started': page.started, 'finished': page.finished, 'error': page.error,
@@ -1605,19 +1751,24 @@ def cmd_run(args) -> None:
         start = eventdb.latest(conn, cfg)                # 從現在開始跟著讀，之前的不算
     finally:
         conn.close()
-    follow, watch = Follow(cfg, eventdb.connect, start), Watch(Path(state['run_dir']), (where['state']['get'], where['moving']['get']))
+    follow = None if args.rebuild else Follow(cfg, eventdb.connect, start)     # 資料庫重建的那一次不跟著讀（編號重新算）
+    watch = Watch(Path(state['run_dir']), (where['state']['get'], where['moving']['get']))
     track = Track(cfg, Path(state['run_dir']) / 'tracking', S1_TASK)
     page = Page(Path(state['run_dir']), S1_TASK)
-    follow.start()
-    watch.start()
-    track.start()
-    page.start()
+    for thread in (follow, watch, track, page):
+        if thread:
+            thread.start()
+
+    def rebuild() -> dict:
+        wait('跟著跑的追蹤與網頁都讀到第一站「到站」', lambda: arrived(track, page), 600, every=0.2)
+        return rebuild_db(state)
     result, error = {}, ''
     try:
-        result = s1(state)
+        result = s1(state, rebuild if args.rebuild else None)
     except SystemExit as e:          # 劇本中途失敗：錄到的照樣留下來，方便查
         error = str(e)
-    follow.finish()
+    if follow:
+        follow.finish()
     watch.finish()
     track.finish()
     page.finish()
@@ -1641,6 +1792,15 @@ def cmd_run(args) -> None:
     worst = max(v[1] for v in tr['live']['lags'].values())
     web_worst = max(v[1] for v in tw['lags'].values())
     remind_worst = max(tr['live']['remind_lags'].values(), default=None)
+    if args.rebuild:
+        rb = meta['rebuilt']
+        say(f'[PASS] S1（資料庫重建）錄好了：{state["run_dir"]}；第一站到站之後資料庫的容器連資料刪掉、重建：{rb["ready"] - rb["at"]:.1f} 秒接受連線、'
+            f'{rb["reader"] - rb["at"]:.1f} 秒唯讀帳號建好（重建之前 {rb["before"]} 筆、之後 {rb["after"]} 筆，合起來 {rb["merged"]} 筆，照流程卡走到「{walked["at"]}」、'
+            f'{len(walked["rounds"])} 站）；跟著跑的追蹤：讀不到 {len(tr["live"].get("missed") or [])} 次（都在重建的時候），「資料庫重建」說一次'
+            f'（唯讀帳號建好之後 {tr["live"]["reset_lag"]} 秒），每一步最慢 {worst} 秒（重建之前的從唯讀帳號建好算），追到完成；重播與改紀錄的那幾次也一樣；'
+            f'網頁：說讀不到 {(tw["blind"] or [0, 0, 0])[2]} 次（都在重建的時候），「資料庫重建」一則（{tw["reset_lag"]} 秒），每一步最慢 {web_worst} 秒，'
+            f'每一次都跟存檔一樣、追到完成')
+        return
     say(f'[PASS] S1 錄好了：{state["run_dir"]}；事件 {meta["events"]} 筆，工作包 {meta["end"]}，照流程卡走到「{walked["at"]}」、'
         f'{len(walked["rounds"])} 站；跟著讀 {read["rows"]} 筆（每秒讀一次、讀了 {read["polls"]} 次，一次最多讀到 {read["most"]} 筆，{read["paged"]} 次讀滿 {read["size"]} 筆接著讀；斷線重連 {read["restarts"]} 次）'
         f'跟整份匯出的一樣，照流程卡走的也一樣；從這一包的第一筆往後讀（{read["history"]["rows"]} 筆）也一樣；唯讀擋得住寫入與內部的資料表；'
@@ -1687,7 +1847,7 @@ def cmd_check(args) -> None:
         meta['places'] = {**meta.get('places', {}), **against_places(run_dir, meta, place_cfg())}
         live = (meta.get('tracking') or {}).get('live')
         meta['tracking'] = track_report(run_dir, meta, {k: live.get(k) for k in ('started', 'finished', 'error', 'reads', 'read_first', 'read_last',
-                                                                               'sent_to_start', 'read_lag', 'reminded')} if live else None)
+                                                                               'sent_to_start', 'read_lag', 'reminded', 'missed')} if live else None)
         if (run_dir / 'tracking_web').is_dir():
             web = meta.get('tracking_web') or {}
             meta['tracking_web'] = against_web(run_dir, meta, {'started': web.get('started'), 'finished': web.get('finished'),
@@ -1725,6 +1885,7 @@ def main() -> None:
     run = sub.add_parser('run', help='起一套、跑劇本、錄下來')
     run.add_argument('scenario', choices=['s1'])
     run.add_argument('--keep', action='store_true', help='跑完不關（開發時接著讀它）')
+    run.add_argument('--rebuild', action='store_true', help='第一站到站之後把資料庫的容器連資料刪掉、重建（〈st4d〉規則 4；這一次不跟著讀）')
     run.set_defaults(func=cmd_run)
     sub.add_parser('down', help='關掉、刪掉容器與網路').set_defaults(func=cmd_down)
     sub.add_parser('status', help='現在的狀態').set_defaults(func=cmd_status)

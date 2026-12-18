@@ -6,8 +6,11 @@
 - 一個追蹤（Tracker）：從那個東西的第一筆往後讀，只留帶著對象或重複那兩節的值的紀錄；有新的就用 flowcards.walk 再走一次、寫那一則進度
   （規劃書 14.2 的寫法；到過的步驟或位置那一段變了才寫一則新的）；完成、結束、出事各說一次。
 - 一組追蹤（Board）：tick 一次讀一次新的紀錄給每一個；有在追的時候才讀即時狀態、更新狀態記憶（livestate.Memory），沒有在追就不讀、清掉
-  （使用者 2026-12-18：「追蹤時就好，有需要在記感覺比較合理」）。存檔在 root/<編號>/：track.json（追的是哪一個、從第幾號、讀到第幾號、
-  最新的那一則、送過的通知、設的提醒）、progress.jsonl（每一則進度）、notices.jsonl（每一則通知）；重新開的時候（resume）從存檔接著讀，送過的不再送。
+  （使用者 2026-12-18：「追蹤時就好，有需要在記感覺比較合理」）。存檔在 root/<編號>/：track.json（追的是哪一個、從第幾號、讀到第幾號與那一筆的時間、
+  別人的重複的值、最新的那一則、送過的通知、設的提醒）、rows.jsonl（留下的紀錄）、progress.jsonl（每一則進度）、notices.jsonl（每一則通知）；
+  重新開的時候（resume）照存檔接著讀、不回資料庫重讀，送過的不再送。
+- 資料庫重建或還原過（框架討論紀錄第 5 節〈st4d〉）：每次讀之前看讀到的那一筆還是不是原來那一筆（編號一樣、時間一樣）；不是了（那一號不在了、
+  換成別的）說一次、從新的資料庫往前看的範圍的第一筆接著讀，留下的紀錄照舊（進度不倒退；同一筆再讀到不再留）。重新開之前重建過的一樣。
 - 提醒（框架討論紀錄第 5 節〈st4r〉第一段）：掛在一個在追的上面，時機是卡的「提醒」那幾步（重複的步驟每一輪一個，共幾輪照計畫）；
   還沒到的列給人點（options），點了（remind）跟進度同一次讀、同一次照卡走，那一步第一次出現說一次，點的時候已經到了直接說到了幾點；
   這一個結束了還沒到的說一次「沒等到」、寫停在哪；人取消（unremind）、停止追蹤的不說。
@@ -26,6 +29,7 @@ from agent_core.livestate import Memory
 ASK = ("/track", "追蹤")                      # 開始追的說法（程式認的）；後面那一段是名字或編號
 QUOTES = "「」『』\"'“”‘’ 　"
 DONE, ENDED, TROUBLE = "完成", "結束", "出事"   # 通知的三種
+RESET = "資料庫重建"                           # 事件資料庫重建或還原過（〈st4d〉）：一個追蹤說一次
 REMIND, MISSED = "提醒", "沒等到"              # 提醒的通知：那一步到了（或點的時候已經到了）、這一個結束了還沒到
 TRACKING, STOPPED = "tracking", "stopped"     # 存檔的 status：在追、人停掉的（另外兩種是 done、ended：Tracker.look）
 WAIT, SAID, LOST, CANCELLED, DROPPED = "waiting", "said", "missed", "cancelled", "dropped"   # 一個提醒：在等、說了、沒等到、人取消、停止追蹤收掉
@@ -46,6 +50,11 @@ def asked(text):
 
 def _sec(ts):
     return datetime.fromisoformat(ts).timestamp()
+
+
+def _ident(r):
+    """同一筆的認法：時間（同一刻寫法不同也算）、哪個程式、原文都一樣。"""
+    return datetime.fromisoformat(r["ts"]), r.get("node"), r.get("line")
 
 
 def _clock(ts):
@@ -121,37 +130,53 @@ def _fields(fields, skip):
 
 
 class Tracker:
-    """追一個（流程卡的對象的一個值 key）：rows 是留下的紀錄（帶著對象、或帶著重複的值又不是別的對象的），last 是讀到第幾號；
-    look 照卡再走一次，回這一次的進度與新的通知。status：tracking、done（走到最後一步）、ended（結束的那幾種）。
-    reminders：設的提醒 {key: {key, text, set（點的時間）, status, ts（那一步幾點到）}}（〈st4r〉）。"""
+    """追一個（流程卡的對象的一個值 key）：rows 是留下的紀錄（帶著對象、或帶著重複的值又不是別的對象的；seen 是它們的認法，saved 是存檔寫了幾筆），
+    last 是讀到第幾號、last_ts 是那一筆的時間（〈st4d〉：下一次讀之前看它還是不是原來那一筆）；look 照卡再走一次，回這一次的進度與新的通知。
+    status：tracking、done（走到最後一步）、ended（結束的那幾種）。reminders：設的提醒 {key: {key, text, set（點的時間）, status, ts（那一步幾點到）}}（〈st4r〉）。"""
 
     def __init__(self, tid, flow, maps, key, first, events=None, sent=(), sig="", reminders=()):
         self.id, self.flow, self.maps, self.key, self.first, self.events = tid, flow, maps, key, first, events or {}
         self.values = flowcards.related(flow, maps)[1]
-        self.rows, self.last, self.foreign = [], first - 1, set()
+        self.rows, self.last, self.last_ts, self.foreign, self.seen, self.saved = [], first - 1, None, set(), set(), 0
         self.sent, self.sig, self.status, self.walked, self.line, self.started = set(sent), sig, TRACKING, None, "", None
         self.reminders = {r["key"]: dict(r) for r in reminders}
         self.over = None                                # 走完、結束或停掉的時間
 
     def feed(self, rows):
-        """新讀到的紀錄（照編號）：讀過的（編號不大於 last）不要；帶著別的對象的不留，它帶著的重複的值記成別人的。"""
+        """新讀到的紀錄（照編號）：讀過的（編號不大於 last）不要；帶著別的對象的不留，它帶著的重複的值記成別人的；已經留過的同一筆
+        （_ident：資料庫還原過再讀到一次）不再留。"""
         flow = self.flow
         for r in rows:
             if r["id"] <= self.last:
                 continue
-            self.last = r["id"]
+            self.last, self.last_ts = r["id"], r["ts"]
             mine = self.values(r, flow["object"])
             reps = self.values(r, flow["repeat"]) if flow["repeat"] else []
-            if self.key in mine:
-                self.rows.append(r)
-            elif mine:
+            if mine and self.key not in mine:
                 self.foreign.update(reps)
-            elif reps and not set(reps) <= self.foreign:
+            elif (self.key in mine or (reps and not set(reps) <= self.foreign)) and _ident(r) not in self.seen:
+                self.seen.add(_ident(r))
                 self.rows.append(r)
+
+    def reset(self, now):
+        """事件資料庫重建或還原過（〈st4d〉）→ [要說的通知]：說一次（RESET，寫讀到的那一號），之後從新的資料庫往前看的範圍的第一筆讀
+        （last 歸零）；留下的紀錄照舊（進度不倒退；同一筆再讀到不再留：feed）。"""
+        n = {"at": now, "id": f"{RESET} {self.last} {self.last_ts}", "kind": RESET, "ts": None,
+             "text": f"「{(self.walked or {}).get('name') or self.key}」{WARN} 事件資料庫重建或還原過（讀到的第 {self.last} 號已經不是原來那一筆）："
+                     "進度照已經記下的，之後照新的編號接著追"}
+        self.last, self.last_ts = 0, None
+        notices = [n] if n["id"] not in self.sent else []
+        self.sent.update(x["id"] for x in notices)
+        return notices
+
+    def walk(self):
+        """照卡把留下的紀錄走一次（walked）。"""
+        self.walked = flowcards.walk(self.flow, eventdb.ordered(self.rows), self.key, self.maps)
+        return self.walked
 
     def look(self, now, memory=None):
         """照卡再走一次 → (這一則進度：{at, line, view, place, data_at}，跟上一則一樣是 None；[新的通知 {at, id, kind, text, ts}])。"""
-        w = self.walked = flowcards.walk(self.flow, eventdb.ordered(self.rows), self.key, self.maps)
+        w = self.walk()
         view, place = _view(self.flow, w), _place(self.flow, w, memory, now)
         sig = json.dumps([view, place], ensure_ascii=False, sort_keys=True)
         progress = None
@@ -386,7 +411,8 @@ def _notices(flow, w, now, memory, events):
 
 
 class Events:
-    """讀事件資料庫（eventdb）給 Board：開始追時找第一筆（first）、之後往後讀（after）、對名字時看往前看的範圍裡那幾種代碼的全部（recent）。"""
+    """讀事件資料庫（eventdb）給 Board：開始追時找第一筆（first）、之後往後讀（after）、對名字時看往前看的範圍裡那幾種代碼的全部（recent）、
+    每次讀之前看讀到的那一筆還是不是原來那一筆（upto：編號不大於它的最後一筆；〈st4d〉）。"""
 
     def __init__(self, conn, cfg):
         self.conn, self.cfg = conn, cfg
@@ -399,6 +425,9 @@ class Events:
 
     def recent(self, wanted):
         return eventdb.recent(self.conn, self.cfg, wanted)
+
+    def upto(self, ident):
+        return eventdb.upto(self.conn, self.cfg, ident)
 
 
 def setup(base, path):
@@ -496,8 +525,9 @@ class Board:
         return {"started": t.id}
 
     def resume(self):
-        """從存檔接著追（harness 重新開）：root 底下還在追的（track.json 的 status 是 tracking、同一張卡）每一個從第一筆往後重讀，
-        送過的通知不再送 → [編號]。"""
+        """從存檔接著追（harness 重新開）：root 底下還在追的（track.json 的 status 是 tracking、同一張卡）每一個照存檔接著讀——留下的紀錄
+        （rows.jsonl）、讀到第幾號與那一筆的時間、別人的重複的值，不回資料庫重讀（〈st4d〉）；送過的通知不再送 → [編號]。
+        重新開之前資料庫重建過的，下一次讀之前看得出來（tick）。"""
         got = []
         for tid in sorted(os.listdir(self.root)) if os.path.isdir(self.root) else []:
             try:
@@ -510,17 +540,28 @@ class Board:
             t = Tracker(tid, self.flow, self.maps, saved["key"], saved["first"], self.events, saved.get("sent") or [], saved.get("sig") or "",
                         saved.get("reminders") or [])
             t.line, t.started = saved.get("line") or "", saved.get("started")
-            t.feed(self.source.after(saved["first"] - 1)[0])
+            t.last, t.last_ts, t.foreign = saved["last"], saved.get("last_ts"), set(saved.get("foreign") or [])
+            t.rows = _read(os.path.join(self.root, tid, "rows.jsonl"))
+            t.seen, t.saved = {_ident(r) for r in t.rows}, len(t.rows)
+            t.walk()
             self.trackers.append(t)
             got.append(tid)
         return got
 
     def tick(self):
-        """讀一次：新的紀錄給每一個追蹤、有在追的時候讀即時狀態，寫進度與通知；走完的拿掉，沒有在追的就清掉狀態記憶。"""
+        """讀一次：先看每一個讀到的那一筆還是不是原來那一筆（_moved），新的紀錄給每一個追蹤、有在追的時候讀即時狀態，寫進度與通知；
+        走完的拿掉，沒有在追的就清掉狀態記憶。事件資料庫讀不到（重建中、斷線）時，即時狀態是另一個來源：照樣讀、進度照樣寫（只是沒有新的紀錄），
+        讀不到的原因寫完之後照樣往外拋（網頁照實說）——不然車的位置會因為讀不到事件資料庫變成「幾秒沒有新的資料」。"""
         if not self.trackers:
             self.memory = None
             return
-        rows = self.source.after(min(t.last for t in self.trackers))[0]
+        rows, failed = [], None
+        try:
+            for t in self.trackers:
+                self._moved(t)
+            rows = self.source.after(min(t.last for t in self.trackers))[0]
+        except Exception as e:     # noqa: BLE001  讀不到：位置與進度照樣寫，原因寫完再拋
+            failed = e
         self._live()
         now = self.clock()
         for t in list(self.trackers):
@@ -528,6 +569,20 @@ class Board:
             self._look(t, now)
         if not self.trackers:
             self.memory = None
+        if failed is not None:
+            raise failed
+
+    def _moved(self, t):
+        """t 讀到的那一筆（編號 last、時間 last_ts）在資料庫裡還是原來那一筆嗎（〈st4d〉）：編號不大於它的最後一筆不是它（那一號不在了、
+        換成別的：重建或還原過）→ 說一次（Tracker.reset），之後從新的資料庫往前看的範圍的第一筆讀。一筆都沒有（新的資料庫還沒有紀錄、
+        那一號之前的都清掉了）看不出來，下一次再看。"""
+        if t.last_ts is None:
+            return
+        got = self.source.upto(t.last)
+        if got is None or (got["id"] == t.last and datetime.fromisoformat(got["ts"]) == datetime.fromisoformat(t.last_ts)):
+            return
+        for n in t.reset(self.clock()):
+            _append(os.path.join(self.root, t.id, "notices.jsonl"), n)
 
     def _live(self):
         """有在追的時候讀即時狀態：第一次先讀拓樸（讀不到下次再試），之後讀即時狀態與在走的。"""
@@ -599,6 +654,9 @@ class Board:
         progress, notices = t.look(now, self.memory)
         folder = os.path.join(self.root, t.id)
         os.makedirs(folder, exist_ok=True)
+        for r in t.rows[t.saved:]:
+            _append(os.path.join(folder, "rows.jsonl"), r)
+        t.saved = len(t.rows)
         if progress:
             _append(os.path.join(folder, "progress.jsonl"), progress)
         for n in notices:
@@ -609,7 +667,7 @@ class Board:
         """寫 track.json；走完、結束、停掉的從在追的拿掉（留在 finished，紀錄丟掉：一包追完就丟）。"""
         _write(os.path.join(self.root, t.id, "track.json"),
                {"id": t.id, "flow": self.flow["name"], "key": t.key, "name": (t.walked or {}).get("name") or t.key, "first": t.first,
-                "last": t.last, "status": t.status, "started": t.started, "at": now, "line": t.line,
+                "last": t.last, "last_ts": t.last_ts, "foreign": sorted(t.foreign), "status": t.status, "started": t.started, "at": now, "line": t.line,
                 "sent": sorted(t.sent), "sig": t.sig, "reminders": list(t.reminders.values())})
         if t.status != TRACKING:
             t.over, t.rows = now, []

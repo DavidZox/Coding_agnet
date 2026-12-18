@@ -542,7 +542,7 @@ async function sendDecision(action) {
 // 下面（在等的有 ✖），到了、沒等到各另外一則（跟通知一樣照 id 只顯示一次）。 =====
 const TRACK_POLL_MS = 1000;
 const TRACK_STATUS = { tracking: '📍 追蹤中', done: '📍 追蹤：走完了', ended: '📍 追蹤：結束了', stopped: '📍 追蹤：已停止' };
-const TRACK_KIND = { '完成': 'done', '結束': 'ended', '出事': 'trouble', '提醒': 'remind', '沒等到': 'missed' };
+const TRACK_KIND = { '完成': 'done', '結束': 'ended', '出事': 'trouble', '資料庫重建': 'trouble', '提醒': 'remind', '沒等到': 'missed' };
 const REMIND_KINDS = new Set(['提醒', '沒等到']);
 const REMIND_LINE = {
   waiting: r => `⏰ 等：${r.text}`,

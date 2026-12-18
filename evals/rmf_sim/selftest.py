@@ -475,6 +475,73 @@ def t_track():
         assert any(x.startswith('提醒 1:這站做完 要寫') for x in cancel_problems(kept.replace(stop, f'停在第 1 站 {p0}的「這站做完」'))), '停在哪寫錯'
         assert any(x.startswith('過了才點的 1:到站 要直接說到了') for x in cancel_problems(late={})), '過了才點沒有直接說'
         assert any(x.startswith('點過的時機要是') for x in cancel_problems(reminded=keys[:2])), '列出來的沒有都點'
+        rebuilt, down = got['rebuild'], got['rebuild_restart']        # 〈st4d〉規則 3：讀到第一站「到站」的那一次讀完資料庫就重建（121 秒）
+        reset = rebuilt['reset']
+        assert reset.startswith('「S1 模擬」⚠ 事件資料庫重建或還原過（讀到的第 ') and reset.endswith('號已經不是原來那一筆）：進度照已經記下的，之後照新的編號接著追')
+        assert (rebuilt['cut'], rebuilt['reset_lag'], rebuilt['notices'], rebuilt['last']) == (at(121), 0.0, reminds[:1] + [reset] + reminds[1:] + [done], last), \
+            ('重建之後第一筆（130 秒那一筆）看得到的那一次讀就說一次、之後的跟沒改號的一樣', rebuilt)
+        assert (down['reset_lag'], down['notices'], down['last'], down['reminders']) == (0.0, rebuilt['notices'], last, {k: 'said' for k in keys}), \
+            ('重建的時候沒在跑、123 秒才重新開：新的資料庫還沒有紀錄時看不出來，第一筆看得到時說一次', down)
+        book = sim.Recorded([{'id': k, 'ts': (base + timedelta(seconds=10 * k)).isoformat()} for k in (1, 2, 3, 4)], lambda: now, at(21))
+        seen = []
+        for now in (at(21), at(22), at(31), at(41)):
+            seen.append(([r['id'] for r in book.visible()], book.upto(2)))
+        assert seen == [([1, 2], {'id': 2, 'ts': (base + timedelta(seconds=20)).isoformat()}), ([], None), ([1], {'id': 1, 'ts': (base + timedelta(seconds=30)).isoformat()}),
+                        ([1, 2], {'id': 2, 'ts': (base + timedelta(seconds=40)).isoformat()})] and book.renumbered == at(31), \
+            ('重建那一刻看得到的之後都不見，之後的從 1 重新編號', seen)
+        folder = next((run / 'tracking_rebuild').iterdir())
+        kept = {name: (folder / name).read_text(encoding='utf-8') for name in ('notices.jsonl', 'progress.jsonl', 'track.json')}
+        notes = [json.loads(x) for x in kept['notices.jsonl'].splitlines()]
+
+        def rebuild_problems(name: str = '', text: str = '') -> list[str]:
+            for k, v in kept.items():
+                (folder / k).write_text(text if k == name else v, encoding='utf-8')
+            return sim.against_rebuild(run / 'tracking_replay', run / 'tracking_rebuild', {'renumbered': at(131)})['problems']
+
+        def lines(rows: list[dict]) -> str:
+            return ''.join(json.dumps(x, ensure_ascii=False) + '\n' for x in rows)
+        first = next(n for n in notes if n['kind'] == sim.tracking.RESET)
+        assert rebuild_problems() == [], rebuild_problems()
+        assert rebuild_problems('notices.jsonl', lines([n for n in notes if n is not first])) == [
+            '「資料庫重建」在重新編號之後 None 秒說（要有、最慢 3.0 秒）'], '沒說'
+
+        def counted(resets: int) -> list[str]:
+            return [x for x in sim.against_tracking(run, run / 'tracking_rebuild', meta, {'started': at(21)}, False, resets=resets)['problems']
+                    if '資料庫重建' in x]
+        rebuild_problems('notices.jsonl', lines(notes + [first]))
+        assert counted(1) == ['「資料庫重建」要說 1 次，說了 2 次'], '說了兩次'
+        rebuild_problems()
+        assert counted(1) == [] and counted(0) == ['「資料庫重建」要說 0 次，說了 1 次'], '沒有重建卻說了'
+        assert rebuild_problems('notices.jsonl', lines([dict(n, at=n['at'] + 4) if n is first else n for n in notes])) == [
+            '「資料庫重建」在重新編號之後 4.0 秒說（要有、最慢 3.0 秒）'], '說晚了'
+        assert rebuild_problems('notices.jsonl', lines([dict(n, at=n['at'] + 2) if n['kind'] == '完成' else n for n in notes])) == [
+            '完成 晚了 2.00 秒'], '之後的通知晚了'
+        assert rebuild_problems('notices.jsonl', lines([dict(n, text=n['text'] + '！') if n['kind'] == '完成' else n for n in notes]))[0].startswith(
+            '其他的通知跟沒改號的不一樣'), '之後的通知不一樣'
+        steps = [json.loads(x) for x in kept['progress.jsonl'].splitlines()]
+        assert rebuild_problems('progress.jsonl', lines(steps[:-1])) == ['最後一則進度跟沒改號的不一樣'], '進度沒走完'
+        assert rebuild_problems('track.json', kept['track.json'].replace('"status": "said"', '"status": "missed"', 1)) == [
+            '提醒的狀態跟沒改號的不一樣'], '提醒的狀態不一樣'
+        assert rebuild_problems() == []
+        assert (sim.late(10.0, 5.0, None), sim.late(10.0, 5.0, 8.0), sim.late(10.0, 9.0, 8.0)) == (5.0, 2.0, 1.0), '重建之前的事件從唯讀帳號建好算'
+        window = {'at': 4.0, 'reader': 6.0}
+        assert (sim.outage(None, None), sim.outage([[5.0, 'x']], None), sim.outage([[5.0, 'x'], [9.0, 'y'], [9.5, 'z']], window)) == (
+            [], ['5.0 讀不到事件資料庫：x'], ['9.5 讀不到事件資料庫：z']), '讀不到：沒有重建的一次都不能有；重建的只能在刪掉到唯讀帳號建好之後 3 秒之間'
+        old_rows = [{'id': k, 'ts': (base + timedelta(seconds=k)).isoformat(), 'node': 'n', 'line': f'L{k}'} for k in (1, 2, 3)]
+        new_rows = [dict(old_rows[2], id=1, ts=(base + timedelta(seconds=3)).isoformat().replace('+08:00', '.000000+08:00')),
+                    {'id': 2, 'ts': (base + timedelta(seconds=9)).isoformat(), 'node': 'n', 'line': 'L9'}]
+        assert [(r['id'], r['line']) for r in sim.merged(old_rows, new_rows)] == [(1, 'L1'), (2, 'L2'), (3, 'L3'), (4, 'L9')], \
+            '合起來：之前的照原本的編號、之後的接在後面，兩邊都寫到的同一筆（同一刻寫法不同也算）只留一次'
+        here = {'rounds': [{'steps': {'到站': ['x']}}]}
+        mine = SimpleNamespace(walked={'rounds': [{'steps': {'授權': ['x']}}]})
+        track, page = SimpleNamespace(board=None), SimpleNamespace(last={})
+        assert not sim.arrived(track, page), '還沒開始追'
+        track.board = SimpleNamespace(trackers=[mine])
+        page.last = {'trackings': [{'view': here}]}
+        assert not sim.arrived(track, page), '跟著跑的還沒讀到第一站到站'
+        mine.walked = here
+        assert sim.arrived(track, page) and not sim.arrived(track, SimpleNamespace(last={'trackings': [{'view': None}]})), \
+            '兩個讀法（跟著跑的、網頁）都讀到第一站到站才重建'
         ix = sim.place_index(place_topology(), sim.place_cfg())
 
         def back(text: str, notice: bool = False) -> list[str]:
