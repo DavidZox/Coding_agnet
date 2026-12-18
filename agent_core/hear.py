@@ -1,6 +1,6 @@
 """聽懂人說的話（規劃書 0.1 的第 1 種；框架討論紀錄第 5 節〈st4r2〉用說的設提醒）：程式先對不出來時，AI 只從程式列的清單挑一個
-（或說「沒有」），先寫一句為什麼，再說是不是剛好就是人說的那一刻（不是的話挑的是最接近的）。格式只允許程式給的編號
-（schemas.hear_schema），清單的字永遠是程式寫的。給模型的字在 prompts/harness/hear.md。
+（或說「沒有」），先寫一句為什麼。格式只允許程式給的編號（schemas.hear_schema），清單的字永遠是程式寫的。給模型的字在 prompts/harness/hear.md。
+「是不是剛好那一刻」2026-12-18 拿掉（三個模型都判不準；人看得到挑的是哪一個，反正要按「對」）。
 挑不出來（不是 JSON、呼叫失敗）當成沒有：程式照樣把時機列成按鈕，不擋、不重問。"""
 import hashlib
 import json
@@ -24,7 +24,7 @@ def version():
 
 def pick(chat, model, said, lines):
     """chat(**kwargs) → 模型的回應（照 ollama.chat 的參數）；said 是人的那一句；lines 是程式寫的每一個時機（照順序編號 1、2…）
-    → {pick: 第幾個（0 起；沒有、挑不出來是 None）, none: AI 說都不是, exact, reason, model, ms, error, system, user, raw}。"""
+    → {pick: 第幾個（0 起；沒有、挑不出來是 None）, none: AI 說都不是, reason, model, ms, error, system, user, raw}。"""
     system = _p("system")
     user = _p("user", said=said, options="\n".join(f"{n}. {x}" for n, x in enumerate(lines, 1)))
     ids = [str(n) for n in range(1, len(lines) + 1)]
@@ -39,6 +39,6 @@ def pick(chat, model, said, lines):
     except Exception as e:   # noqa: BLE001  挑不出來：當成沒有，程式照樣列按鈕（不擋）
         err, got = f"{type(e).__name__}: {e}", {}
     p = str(got.get("pick") or "")
-    return {"pick": int(p) - 1 if p in ids else None, "none": p == NONE, "exact": got.get("exact") is True,
+    return {"pick": int(p) - 1 if p in ids else None, "none": p == NONE,
             "reason": " ".join(str(got.get("reason") or "").split()), "model": model, "ms": round((time.time() - t0) * 1000),
             "error": err, "system": system, "user": user, "raw": raw}

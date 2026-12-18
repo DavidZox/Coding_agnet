@@ -675,15 +675,14 @@ def t_remind_ask():
         service = remind_ask.wms_world_service(tmp / 'w', tmp / 'j')
         occ = {o['key']: o for o in service.occasions()}
 
-        def card(key: str | None = None, by: str = 'AI', exact: bool = True) -> dict:
+        def card(key: str | None = None, by: str = 'AI') -> dict:
             o = occ.get(key)
-            return {'by': by, 'pick': {'id': o['id'], 'key': key, 'text': o['text']}, 'exact': exact} if o else {'by': by, 'none': '沒有對到'}
-        s = {'want': {'key': '2:揀貨', 'exact': True}}
+            return {'by': by, 'pick': {'id': o['id'], 'key': key, 'text': o['text']}} if o else {'by': by, 'none': '沒有對到'}
+        s = {'want': {'key': '2:揀貨'}}
         assert remind_ask.grade(s, card('2:揀貨'), service) == '' and remind_ask.grade({'want': {'none': True}}, card(), service) == ''
         assert remind_ask.grade({**s, 'by': '程式'}, card('2:揀貨'), service) == '該程式對到的叫了 AI'
         assert remind_ask.grade(s, card('2:裝箱'), service) == f'該挑 2:揀貨，挑了「{occ["2:裝箱"]["text"]}」'
         assert remind_ask.grade(s, card(), service) == '該挑 2:揀貨，說「沒有對到」'
-        assert remind_ask.grade(s, card('2:揀貨', exact=False), service) == '是不是剛好該是 True，說 False'
         assert remind_ask.grade({'want': {'none': True}}, card('1:揀貨'), service) == f'該說沒有，挑了「{occ["1:揀貨"]["text"]}」'
         try:
             code = remind_ask.main(['--fake', '--runs', '1', '--out', str(tmp / 'out')])
@@ -911,7 +910,7 @@ def main():
               "網頁自己的存檔不對各指出，只差等了幾秒不算錯；真的開一次網頁（複製的專案）：打得進 /track、讀不到資料庫照實回、"
               "沒開始不讀狀態、停得掉、複製的刪掉", t_web),
              ("用說的設提醒的真模型評測（remind_ask.py）本身：再做一包（抄一份、換編號與名字、緊接著原來那一筆）；評分：該程式對到的叫了 AI、"
-              "挑錯、該挑說沒有、該說沒有卻挑、是不是剛好說錯各指出；本機有錄好的 S1 時假的 AI 照答案整個跑一次（世界列的時機跟句子清單一樣、"
+              "挑錯、該挑說沒有、該說沒有卻挑各指出；本機有錄好的 S1 時假的 AI 照答案整個跑一次（世界列的時機跟句子清單一樣、"
               "該程式對到的沒叫 AI、每一句都對）", t_remind_ask)]
     passed, failed = 0, []
     for name, fn in tests:

@@ -176,8 +176,9 @@ class Service:
         """「提醒 …」後面那一句（〈st4r2〉）→ 給人看的那一張。程式先對（tracking.narrow：只認按鈕上的字），剩一個就是它；剩好幾個或一個都不剩
         才叫 heard(said, [每一個時機那一行]) → hear.pick 的結果（連不到、回的不能用是 error，當成沒有），叫之前 note(字) 在右欄寫一行。
         挑到的已經到了：直接說到了幾點（Board.remind，不用按）。
-        → {ask: 這一筆的編號, said, by: 程式／AI, found: 程式對到的字, pick: {id, key, text}（挑到的）, exact, reason（AI 的）, already: 幾點到（挑到的已經到了）,
-           none: 沒對到的說法, others: [{id, key, text}]（其他還沒到、還沒在等的，最多 TRACK_CHOICES_MAX 個）, more, hint: 通用的說法（沒對到、不是剛好）}。
+        → {ask: 這一筆的編號, said, by: 程式／AI, found: 程式對到的字, pick: {id, key, text}（挑到的）, reason（AI 的）, already: 幾點到（挑到的已經到了）,
+           none: 沒對到的說法, others: [{id, key, text}]（其他還沒到、還沒在等的，最多 TRACK_CHOICES_MAX 個）, more,
+           hint: 通用的說法（叫了 AI 的都附：程式自己對不出來，教人下次用按鈕上的字）}。
         每一句存一筆（jobs/<編號>/job.json：原話、列的時機、程式對到的字、剩下哪幾個、AI 挑的與為什麼、給人看的、人按了什麼、提示與流程卡的版本；
         calls.jsonl：叫 AI 的那一次；規劃書第 0 節第 7 條）。"""
         options = self.occasions()
@@ -199,7 +200,6 @@ class Service:
             card["none"] = "卡上可以提醒的時機裡沒有對到你說的" + ("（AI 連不到或回的不能用）" if got["error"] else "")
         else:
             card["pick"] = {"id": chosen["id"], "key": chosen["key"], "text": chosen["label"]}
-            card["exact"] = got["exact"] if got else True
             if chosen["ts"]:
                 with self.lock:
                     answer = next((g.board.remind(chosen["id"], chosen["key"], said) for g in self.groups
@@ -208,7 +208,7 @@ class Service:
         rest = [o for o in options if not o["ts"] and not o["waiting"] and o is not chosen]
         card.update(others=[{"id": o["id"], "key": o["key"], "text": o["label"]} for o in rest[:TRACK_CHOICES_MAX]],
                     more=max(0, len(rest) - TRACK_CHOICES_MAX))
-        if chosen is None or not card["exact"]:
+        if got is not None:
             card["hint"] = "；".join(dict.fromkeys(tracking.hint(g.board.flow) for k, g in enumerate(self.groups)
                                                   if any(o["group"] == k for o in options)))
         return self._keep(card, options, found, left, got)
@@ -223,7 +223,7 @@ class Service:
         self.jobs.save({"id": jid, "at": time.time(), "said": card["said"],
                         "options": [{k: o[k] for k in ("n", "group", "id", "name", "key", "text", "words", "ts", "waiting")} for o in options],
                         "found": found, "left": [o["n"] for o in left],
-                        "hear": {k: got[k] for k in ("model", "pick", "none", "exact", "reason", "ms", "error")} if got else None,
+                        "hear": {k: got[k] for k in ("model", "pick", "none", "reason", "ms", "error")} if got else None,
                         "card": {k: v for k, v in card.items() if k != "ask"}, "pressed": [],
                         "versions": {"prompt": hear.version(), "cards": [_version(g.board.flow) for g in self.groups]}})
         return card

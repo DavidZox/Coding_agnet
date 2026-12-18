@@ -94,9 +94,9 @@ def pick_schema(ids):
 
 
 def hear_schema(ids, none):
-    """聽懂人說的話（agent_core/hear.py；〈st4r2〉用說的設提醒）：reason——一句為什麼（先寫，再挑）；pick——程式列的編號或 none（都不是）；
-    exact——挑的就是人說的那一刻（不是的話挑的是最接近的）。"""
-    props = {"reason": _text(PICK_REASON_CHARS), "pick": {"type": "string", "enum": list(ids) + [none]}, "exact": {"type": "boolean"}}
+    """聽懂人說的話（agent_core/hear.py；〈st4r2〉用說的設提醒）：reason——一句為什麼（先寫，再挑）；pick——程式列的編號或 none（都不是）。
+    「是不是剛好那一刻」2026-12-18 拿掉（三個模型都判不準；人反正要按「對」）。"""
+    props = {"reason": _text(PICK_REASON_CHARS), "pick": {"type": "string", "enum": list(ids) + [none]}}
     return {"type": "object", "properties": props, "required": list(props)}
 
 

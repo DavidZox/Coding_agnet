@@ -653,10 +653,10 @@ function showRemindOptions() {
 
 function showAsk(a) {
   // ⏰ 用說的設提醒（〈st4r2〉）：對到的那一個問「對嗎？」（按「對」才等），其他還沒到的列成按鈕（挑錯了直接點對的）；
-  // 挑到的已經到了直接說；沒對到照實說、列按鈕；沒對到或不是剛好再寫一行照卡的通用說法（不寫哪一站）
+  // 挑到的已經到了直接說；沒對到照實說、列按鈕；叫了 AI 的（程式自己對不出來）再寫一行照卡的通用說法（不寫哪一站）
   let text = a.none || '';
   if (a.pick && a.already) text = `${a.pick.text} 已經到了（${a.already}），不用等`;
-  else if (a.pick) text = `我會在 ${a.pick.text} 時提醒你。對嗎？` + (a.exact ? '' : '（你說的那一刻系統沒有記，這是最接近的）');
+  else if (a.pick) text = `我會在 ${a.pick.text} 時提醒你。對嗎？`;
   const why = a.by === '程式' ? (a.found && a.found.length ? `程式對到的字：${a.found.join('、')}` : '') : (a.reason ? `AI：${a.reason}` : '');
   renderEntry(chatLog, 'system', '⏰ 提醒', [text, why ? `（${why}）` : '', a.hint || ''].filter(Boolean).join('\n'));
   track.asking = null;

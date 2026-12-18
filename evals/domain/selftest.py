@@ -3009,7 +3009,7 @@ def main():
             # 框架討論紀錄第 5 節〈st4r2〉規則 1、7、8）：假的第二個系統（倉庫的訂單）照它自己的卡（「揀貨」「裝箱」）——程式只認按鈕上的字
             # （名字、第幾架位、點與點的名字、步驟；空白不算；數字前後不能接數字），剩一個不叫 AI；剩好幾個或一個都不剩才叫 AI 從程式列的挑
             # （格式只允許編號或「沒有」；回的不能用、連不到當成沒有）；給人看一次、按了才等（原話照那一筆存的，不收網頁送的字）；挑到的已經到了
-            # 直接說；沒對到或不是剛好給照卡的通用說法（不寫哪一站）；好幾包在追時字前面加名字；每一句存一筆固定的欄位；到了、沒等到附上原話；
+            # 直接說；叫了 AI 的都給照卡的通用說法（不寫哪一站）；好幾包在追時字前面加名字；每一句存一筆固定的欄位；到了、沒等到附上原話；
             # 重新開接著等（原話也在）
             from datetime import datetime, timedelta, timezone
             from agent_core import datamap, flowcards, hear, tracking
@@ -3052,10 +3052,10 @@ def main():
                     return [json.loads(x) for x in f]
             heard, notes = [], []
 
-            def fake(pick=None, none=False, exact=True, error=None):            # 假的 AI：照劇本挑（hear.pick 的結果的樣子）
+            def fake(pick=None, none=False, error=None):                        # 假的 AI：照劇本挑（hear.pick 的結果的樣子）
                 def call(said, lines):
                     heard.append((said, lines))
-                    return {"pick": pick, "none": none, "exact": exact, "reason": "（測試）為什麼", "model": "假的", "ms": 7, "error": error,
+                    return {"pick": pick, "none": none, "reason": "（測試）為什麼", "model": "假的", "ms": 7, "error": error,
                             "system": "（測試）system", "user": f"人說的話：{said}", "raw": "{}"}
                 return call
             # 說法：「提醒 …」「/remind …」後面那一段照抄（引號留著）；「追蹤 …」照舊去掉引號
@@ -3094,7 +3094,7 @@ def main():
             three = flowcards.parse("## 收發\n- 是什麼：收到、檢查再發出\n- 對象：訂單\n- 提醒：檢\n\n| 步驟 | 等哪一筆 | 重複 |\n|---|---|---|\n"
                                     "| 收 | Y_IN | |\n| 檢 | Y_CHECK | |\n| 發 | Y_OUT | |\n", "p.md")[0][0]
             assert tracking.hint(three) == "卡上可以提醒的是「檢」；要別的時機可以再說一次，例：「提醒 檢」", tracking.hint(three)
-            # hear.pick（假的 chat）：格式只允許程式給的編號或「沒有」（reason 在前）；回的不能用、連不到當成沒有、記下原因
+            # hear.pick（假的 chat）：格式只允許程式給的編號或「沒有」（reason 在前；2026-12-18 起不問「是不是剛好」）；回的不能用、連不到當成沒有、記下原因
             calls = []
 
             def chat(answer):
@@ -3105,15 +3105,15 @@ def main():
                     return {"message": {"content": answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)}}
                 return call
             lines = ["「第一單」" + d1 + "揀貨", "「第一單」" + d1 + "裝箱"]
-            got = hear.pick(chat({"reason": "  放好\n是裝箱 ", "pick": "2", "exact": False}), "m", "月台放好叫我", lines)
-            assert (got["pick"], got["none"], got["exact"], got["reason"], got["error"], got["model"]) == (1, False, False, "放好 是裝箱", None, "m"), got
+            got = hear.pick(chat({"reason": "  放好\n是裝箱 ", "pick": "2"}), "m", "月台放好叫我", lines)
+            assert (got["pick"], got["none"], got["reason"], got["error"], got["model"]) == (1, False, "放好 是裝箱", None, "m") and "exact" not in got, got
             kw = calls[-1]
-            assert kw["format"] == hear_schema(["1", "2"], hear.NONE) and list(kw["format"]["properties"]) == ["reason", "pick", "exact"] \
+            assert kw["format"] == hear_schema(["1", "2"], hear.NONE) and list(kw["format"]["properties"]) == ["reason", "pick"] \
                 and kw["format"]["properties"]["pick"]["enum"] == ["1", "2", "沒有"] and kw["think"] is False and kw["options"]["temperature"] == 0.2, kw
             assert kw["messages"][0]["content"] == got["system"] and kw["messages"][1]["content"] == got["user"] \
                 and got["user"].endswith(f"人說的話：月台放好叫我\n\n程式列出來的時機：\n1. {lines[0]}\n2. {lines[1]}"), got["user"]
-            assert hear.pick(chat({"reason": "不是", "pick": "沒有", "exact": False}), "m", "x", lines)["none"]
-            for answer in ({"reason": "x", "pick": "9", "exact": True}, "不是 JSON", RuntimeError("連不到")):
+            assert hear.pick(chat({"reason": "不是", "pick": "沒有"}), "m", "x", lines)["none"]
+            for answer in ({"reason": "x", "pick": "9"}, "不是 JSON", RuntimeError("連不到")):
                 got = hear.pick(chat(answer), "m", "x", lines)
                 assert got["pick"] is None and not got["none"] and got["error"], (answer, got)
             assert re.fullmatch("[0-9a-f]{12}", hear.version()) and hear.version() == hear.version()
@@ -3121,7 +3121,7 @@ def main():
             card1 = svc.ask("月台 揀貨", fake(0), notes.append)
             jid1 = card1.get("ask") or ""
             assert card1 == {"said": "月台 揀貨", "by": "程式", "found": ["揀貨", "月台"], "pick": {"id": tid, "key": "2:揀貨", "text": d1 + "揀貨"},
-                             "exact": True, "others": [{"id": tid, "key": "1:裝箱", "text": a1 + "裝箱"}, {"id": tid, "key": "2:裝箱", "text": d1 + "裝箱"}],
+                             "others": [{"id": tid, "key": "1:裝箱", "text": a1 + "裝箱"}, {"id": tid, "key": "2:裝箱", "text": d1 + "裝箱"}],
                              "more": 0, "ask": jid1} and track.ASK_ID.fullmatch(jid1), card1
             assert heard == [] and notes == [] and board.trackers[0].reminders == {}, "程式對到的：不叫 AI、不寫右欄；沒按之前不等"
             j = job(jid1)
@@ -3144,18 +3144,18 @@ def main():
             assert notes == ["⏰ 程式對不出是哪一個（對到的字：月台），請 AI 從 2 個時機裡挑一個…"], notes
             assert {k: v for k, v in card2.items() if k != "ask"} == {
                 "said": "到月台跟我說，我要去排下一包", "by": "AI", "found": ["月台"], "reason": "（測試）為什麼",
-                "pick": {"id": tid, "key": "2:裝箱", "text": d1 + "裝箱"}, "exact": True, "others": [{"id": tid, "key": "1:裝箱", "text": a1 + "裝箱"}],
-                "more": 0}, ("挑到的問「對嗎？」；其他還沒到、還沒在等的列成按鈕；剛好就不給通用的說法", card2)
+                "pick": {"id": tid, "key": "2:裝箱", "text": d1 + "裝箱"}, "others": [{"id": tid, "key": "1:裝箱", "text": a1 + "裝箱"}],
+                "more": 0, "hint": hint}, ("挑到的問「對嗎？」；其他還沒到、還沒在等的列成按鈕；叫了 AI 的都給照卡的通用說法", card2)
             j = job(card2["ask"])
-            assert j["left"] == [3, 4] and j["hear"] == {"model": "假的", "pick": 1, "none": False, "exact": True, "reason": "（測試）為什麼", "ms": 7,
+            assert j["left"] == [3, 4] and j["hear"] == {"model": "假的", "pick": 1, "none": False, "reason": "（測試）為什麼", "ms": 7,
                                                         "error": None}, j
             with open(os.path.join(jobs, card2["ask"], "calls.jsonl"), encoding="utf-8") as f:
                 kept = [json.loads(x) for x in f]
             assert [(c["role"], c["model"], c["user"], c["response"], c["error"], c["ms"]) for c in kept] == [
                 ("hear", "假的", "人說的話：到月台跟我說，我要去排下一包", "{}", None, 7)], kept
-            # 不是剛好：多給照卡的通用說法；AI 說沒有、回的不能用：列全部還沒到的、說法照實、給通用的說法（不寫哪一站）
-            card3 = svc.ask("月台把貨放好的時候", fake(1, exact=False), notes.append)
-            assert (card3["pick"]["key"], card3["exact"], card3["hint"]) == ("2:裝箱", False, hint), card3
+            # 同一個時機換個說法再問一次（下面「又說了一次」用）；AI 說沒有、回的不能用：列全部還沒到的、說法照實、給通用的說法（不寫哪一站）
+            card3 = svc.ask("月台把貨放好的時候", fake(1), notes.append)
+            assert (card3["pick"]["key"], card3["hint"]) == ("2:裝箱", hint), card3
             heard.clear()
             card4 = svc.ask("車去充電的時候", fake(None, none=True), notes.append)
             assert [x for x in heard[0][1]] == [f"「第一單」{a1}揀貨（已經到了 {hms(2)}）", f"「第一單」{a1}裝箱", f"「第一單」{d1}揀貨（已經在等了）",
@@ -3449,7 +3449,7 @@ def main():
                         picked = next(t for t in lines_now().values() if t["key"] == many["choices"][0]["key"])
                         assert two[1] == ["📍 追蹤中", picked["line"], "inline-block"] and picked["line"].startswith(f"「{picked['name']}」"), two
                         # 用說的設提醒（〈st4r2〉規則 2）：打「提醒 …」→ 對話裡「對嗎？」與按鈕，沒按之前一個都沒在等；按「對」→「⏰ 等」那一行（原話跟著存）；
-                        # AI 回的不能用 → 照實說、列全部還沒到的按鈕（不擋）、給照卡的通用說法，點一個就等那一個；AI 挑的不是剛好 → 多一句，點下面別的 →
+                        # AI 回的不能用 → 照實說、列全部還沒到的按鈕（不擋）、給照卡的通用說法，點一個就等那一個；AI 挑的 → 也給通用的說法，點下面別的 →
                         # 等的是點的那一個；程式對不出時右欄寫一行；「提醒 …」的字不進 AI 的對話紀錄。每一次試完 ✖ 取消（下面點按鈕的那一段照舊）
                         cards = "[...chatLog.querySelectorAll('.entry.track')]"
                         waits = f"[...{cards}[1].querySelectorAll('.track-remind')].map(r => r.firstChild.textContent)"
@@ -3489,9 +3489,9 @@ def main():
                             ("一個字都沒對到：給 AI 全部（一定寫名字、到了的寫幾點到）", heard_lines)
                         assert page.js(noted) == ["⏰ 程式對不出是哪一個（對到的字：沒有），請 AI 從 4 個時機裡挑一個…"], page.js(noted)
                         press(1, m1 + "裝箱", "車去充電的時候")
-                        got = say_remind("提醒 月台把貨放好", 3, {"reason": "（測試）放好是裝箱", "pick": "2", "exact": False})
+                        got = say_remind("提醒 月台把貨放好", 3, {"reason": "（測試）放好是裝箱", "pick": "2"})
                         assert got == ["⏰ 對嗎？不是的話點一個：", "對", f"「{name}」{m1}揀貨"], got
-                        assert page.js(ask_cards)[-1] == (f"我會在 「{name}」{m1}裝箱 時提醒你。對嗎？（你說的那一刻系統沒有記，這是最接近的）\n"
+                        assert page.js(ask_cards)[-1] == (f"我會在 「{name}」{m1}裝箱 時提醒你。對嗎？\n"
                                                           f"（AI：（測試）放好是裝箱）\n{hint}"), page.js(ask_cards)[-1]
                         press(1, m1 + "揀貨", "月台把貨放好")
                         assert agent.messages == talk_before, "「提醒 …」的字不進 AI 的對話紀錄"
@@ -4307,7 +4307,7 @@ def main():
                           "不重複的步驟一個時機", t_reminders),
                          ("用說的設提醒（假的第二個系統，照它自己的卡）：「提醒 …」後面照抄；程式只認按鈕上的字（空白不算、數字前後不接數字），剩一個不叫 AI；"
                           "剩好幾個或一個都不剩才叫 AI 從程式列的挑（只給剩下的、寫名字；格式只允許編號或沒有；回的不能用當成沒有）；給人看一次、按了才等"
-                          "（原話照那一筆存的）；已經到了直接說；沒對到或不是剛好給照卡的通用說法；兩包時加名字；每一句存一筆；到了、沒等到附原話；"
+                          "（原話照那一筆存的）；已經到了直接說；叫了 AI 的都給照卡的通用說法；兩包時加名字；每一句存一筆；到了、沒等到附原話；"
                           "重新開接著等", t_remind_ask),
                          ("追蹤放進網頁（假的第二個系統，照讀法檔的 track 一節建）：/track 對到好幾張列按鈕（程式寫的字、最多幾顆）、點了開始；"
                           "網頁讀的那一則跟存檔只差等了幾秒、通知照存檔；AI 回答到一半時照樣讀得到、進度照樣變；對不到照實說或交回一般的對話；"

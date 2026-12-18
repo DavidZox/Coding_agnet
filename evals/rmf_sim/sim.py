@@ -1051,12 +1051,12 @@ def click_new(board: tracking.Board, clicked: list[str]) -> None:
             board.remind(tid, key)
 
 
-def answer_key(want: str | None, exact: bool = True):
+def answer_key(want: str | None):
     """假的 AI（〈st4r2〉規則 5「假的模型照答案挑」；remind_ask.py 的 --fake）：程式列的那幾行裡剛好是 want 的那一行（沒有、None 就說沒有）
-    → hear.pick 的結果的樣子（exact：是不是剛好）。"""
+    → hear.pick 的結果的樣子。"""
     def pick(_said: str, lines: list[str]) -> dict:
         k = lines.index(want) if want in lines else None
-        return {'pick': k, 'none': k is None, 'exact': exact, 'reason': '（假的）照答案挑', 'model': '照答案', 'ms': 0, 'error': None,
+        return {'pick': k, 'none': k is None, 'reason': '（假的）照答案挑', 'model': '照答案', 'ms': 0, 'error': None,
                 'system': '', 'user': '', 'raw': ''}
     return pick
 

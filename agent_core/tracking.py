@@ -348,7 +348,7 @@ def narrow(text, options):
 
 
 def hint(flow):
-    """用說的設提醒沒對到、或不是剛好時給人的說法（〈st4r2〉使用者定的：通用的、不寫哪一站）：照卡的「提醒」那幾步與「一輪」寫。"""
+    """用說的設提醒叫了 AI 的時候（程式自己對不出來）給人的說法（〈st4r2〉使用者定的：通用的、不寫哪一站）：照卡的「提醒」那幾步與「一輪」寫。"""
     word = flow["round"] or "輪"
     reps = [st["say"] for st in flow["steps"] if st["repeat"] and st["say"] in flow["remind"]]
     once = [x for x in flow["remind"] if x not in reps]

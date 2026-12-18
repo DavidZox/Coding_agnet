@@ -2,7 +2,7 @@
 三個世界：S1——錄過的一次 S1（~/cah_eval/rmf_sim/runs，不進版控），照紀錄的時間重播到剛收下（四個時機都還沒到）；two——同一份紀錄
 再做一包（包的編號與名字換掉、緊接著原來那一筆），兩包同時在追；wms——假的倉庫訂單（evals/domain/wms_world.py，照它自己的卡）。
 每一句走跟網頁同一條路（web_app/track.py 的 Service.ask：程式先對，剩好幾個或一個都不剩才叫 AI——agent_core/hear.py，用 --model 的模型），
-看挑到的時機（哪一包、哪一個）、是不是剛好、該程式對到的有沒有叫 AI、花多久（規則 4：程式對到的 1 秒內；叫 AI 的看最慢的）。
+看挑到的時機（哪一包、哪一個）、該程式對到的有沒有叫 AI、花多久（規則 4：程式對到的 1 秒內；叫 AI 的看最慢的）。
 開始前先叫一次模型（載入的時間不算）；世界列的時機跟 remind_ask.json 寫的不一樣（錄的那一次的站不一樣）就停。
 
     python3 evals/rmf_sim/remind_ask.py --model gemma4:26b --runs 3
@@ -133,7 +133,7 @@ def wanted(service: web_track.Service, want: dict) -> dict | None:
 
 
 def grade(s: dict, card: dict, service: web_track.Service) -> str:
-    """一句的結果 → 不對的原因（對了是空字串）：該程式對到的不能叫 AI；該說沒有的不能挑；挑的要是答案那一包的那一個、是不是剛好也要對。"""
+    """一句的結果 → 不對的原因（對了是空字串）：該程式對到的不能叫 AI；該說沒有的不能挑；挑的要是答案那一包的那一個。"""
     want, pick = s['want'], card.get('pick')
     if s.get('by') == '程式' and card.get('by') != '程式':
         return '該程式對到的叫了 AI'
@@ -143,9 +143,7 @@ def grade(s: dict, card: dict, service: web_track.Service) -> str:
     if pick is None:
         return f'該挑 {aim}，說「{card.get("none")}」'
     target = wanted(service, want)
-    if (pick['id'], pick['key']) != (target['id'], target['key']):
-        return f'該挑 {aim}，挑了「{pick["text"]}」'
-    return '' if card.get('exact') == want['exact'] else f'是不是剛好該是 {want["exact"]}，說 {card.get("exact")}'
+    return '' if (pick['id'], pick['key']) == (target['id'], target['key']) else f'該挑 {aim}，挑了「{pick["text"]}」'
 
 
 def evaluate(data: dict, services: dict, heard_of, runs: int, jobs: Path) -> list[dict]:
@@ -170,7 +168,7 @@ def evaluate(data: dict, services: dict, heard_of, runs: int, jobs: Path) -> lis
 def fake_heard(s: dict, service: web_track.Service):
     """--fake：假的 AI 照答案挑（答案那一個的那一行；該說沒有的說沒有）。"""
     target = wanted(service, s['want'])
-    return sim.answer_key(f'「{target["name"]}」{target["text"]}' if target else None, s['want'].get('exact', True))
+    return sim.answer_key(f'「{target["name"]}」{target["text"]}' if target else None)
 
 
 def model_heard(model: str):
@@ -192,7 +190,7 @@ def report(data: dict, got: list[dict], model: str, runs: int, run_dir: Path, wa
     rows, ok = [], not any(r['wrong'] for r in got)
     for n, s in enumerate(data['sentences'], 1):
         mine = [r for r in got if r['n'] == n]
-        want = '沒有' if s['want'].get('none') else f'{s["want"].get("name", "")} {s["want"]["key"]}{"" if s["want"]["exact"] else "（不是剛好）"}'.strip()
+        want = '沒有' if s['want'].get('none') else f'{s["want"].get("name", "")} {s["want"]["key"]}'.strip()
         cells = ' | '.join(('✓' if not r['wrong'] else f'✗ {r["wrong"]}') + f'（{r["by"]} {r["ms"]} ms）' for r in mine)
         rows.append(f'| {n} | {s["kind"]} | {s["world"]} | {s["said"]} | {want} | {cells} |')
     program = [r['ms'] for r in got if r['by'] == '程式']
