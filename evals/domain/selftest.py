@@ -2895,7 +2895,7 @@ def main():
                 none = said(call("/api/send", {"message": "/track 沒有這單"}), "track")
                 assert none == [{"channel": "track", "none": "往前 2 小時的紀錄裡，沒有名字或編號對得到「沒有這單」的訂單"}], none
                 # 網頁本身（無頭的 Chrome，evals/browser.py；這台沒有 Chrome 就略過、照實印出來）：一包一則、同一則照讀到的一直更新；通知一則
-                # （重新整理也一樣）；好幾張列成按鈕（字是程式寫的、多的說還有幾張），點了開始那一張；停止追蹤；/track 對不到照實說
+                # （重新整理也一樣）；一般的對話照樣通；好幾張列成按鈕（字是程式寫的、多的說還有幾張），點了開始那一張；停止追蹤；/track 對不到照實說
                 chrome = browser.chrome_path()
                 if chrome is None:
                     print("   （這台沒有 Chrome：t_tracking_web 的網頁本身那一段略過）")
@@ -2922,6 +2922,14 @@ def main():
                         assert page.js(widen) == [True, "⇔ 縮小"], ("右欄放大", page.js(widen))
                         page.js("document.getElementById('widen-btn').click(); 1")
                         assert page.js(widen) == [False, "⇔ 放大"], ("右欄縮小", page.js(widen))
+                        # 對話：網頁上打一般的一句，送到伺服器、AI（假的模型）回答，對話欄多「你」與「AI」兩則；追蹤那一則照舊在
+                        ollama.chat = FakeChat(main=[say("網頁上的對話照樣通。")])
+                        talks = "[...chatLog.querySelectorAll('.entry.user, .entry.assistant')].map(e => [e.children[0].textContent, e.children[1].textContent])"
+                        n_talk = len(page.js(talks))
+                        page.js("msgBox.value = '網頁上問一句'; sendMessage(); 1")
+                        got = page.until(f"{talks}.length === {n_talk + 2} && {talks}", what="網頁上的對話")
+                        assert got[-2:] == [["你", "網頁上問一句"], ["AI", "網頁上的對話照樣通。"]] and len(page.js(entries)) == 1, \
+                            ("網頁上的對話：你說的、AI 回的都在對話欄", got[-2:])
                         now[0] = 36.0                                                  # 伺服器照現在算的「等了幾秒」變了：同一則跟著變
                         page.until(f"{entries}.length === 1 && {entries}[0][1] === {js_text(lines_now()[tid]['line'])}", what="同一則照讀到的更新")
                         page.js("msgBox.value = '/track 批'; sendMessage(); 1")
@@ -3704,7 +3712,7 @@ def main():
                          ("追蹤放進網頁（假的第二個系統，照讀法檔的 track 一節建）：/track 對到好幾張列按鈕（程式寫的字、最多幾顆）、點了開始；"
                           "網頁讀的那一則跟存檔只差等了幾秒、通知照存檔；AI 回答到一半時照樣讀得到、進度照樣變；對不到照實說或交回一般的對話；"
                           "追蹤的字不進 AI 的對話紀錄；重新開接著追、送過的不再送；停了不讀不寫、重新開不接；網頁每 1 秒讀、通知只顯示一次；"
-                          "無頭的 Chrome 真的開網頁（沒有 Chrome 略過）：一包一則照讀到的更新、按鈕、點了開始、停止、重新整理不重複、對不到照實說", t_tracking_web),
+                          "無頭的 Chrome 真的開網頁（沒有 Chrome 略過）：一包一則照讀到的更新、📊 拿掉 📷 留著、右欄放大縮小、一般的對話照樣通、按鈕、點了開始、停止、重新整理不重複、對不到照實說", t_tracking_web),
                          ("推來之前改了什麼：從推來的那一行出發，地圖「影響」寫著它的節推來之前的最後幾筆（整頁存檔只列改了的、沒有前一次列那個程式的參數）、"
                           "設定頁現在的值、沒有紀錄的節寫一行；已知裡有的不再列；推來那一刻取已知裡時間對得上的那一行；沒有地圖、不歸任何一節管是空的", t_datamap_changes),
                          ("推來之前改了什麼放進已知：問處理建議的交辦看得到、可以直接引用；附上的紀錄拿掉重複的行；沒查到原因不叫模型時回覆照樣列；沒有地圖照舊", t_pushed_changes),

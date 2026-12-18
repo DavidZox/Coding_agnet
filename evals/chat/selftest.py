@@ -251,7 +251,7 @@ def main():
             agent.set_main_model(old)
             note = agent.load_model_settings({old})     # 存的模型已經不在 Ollama 裡：不套用、說明原因
             assert agent.model == old and "不在 Ollama 裡" in (note or ""), note
-            # Web 的 🧠：主對話的模型與 thinking（模型支援才送）、/think、/model（數據分析全部由程式做，沒有自己的模型）
+            # Web 的 🧠：主對話的模型與 thinking（模型支援才送）、/think、/model
             from agent_core.model_caps import think_arg
             from web_app.models import model_update, model_view
             view = model_view()

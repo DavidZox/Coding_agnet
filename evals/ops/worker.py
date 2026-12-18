@@ -67,7 +67,7 @@ def main():
             # 領域 session 停在確認關卡：照情境的 guard 回答（evals/domain_calls.py）
             result = domain_calls.settle(agent, parsed, agent.run_tool(parsed, approved=bool(guard)), turn, guard=sc.get("guard", "approve"))
             if not result:
-                # 跟 CLI／Web 一樣：沒執行卻說做完了、依數據分析的報告回答卻寫成因果、依領域的報告回答時 answers 沒有通過核對，提醒一次
+                # 跟 CLI／Web 一樣：沒執行卻說做完了、依領域的報告回答時 answers 沒有通過核對、列了編號的項目沒有都答，交回一次
                 claim = agent.reply_check(parsed)
                 domain_calls.record_answers(agent, parsed, turn)
                 if claim:

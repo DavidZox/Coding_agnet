@@ -50,8 +50,8 @@
   "total": 124
  },
  "skills_sandbox": {
-  "label": "凍結工具的自我測試：api 組加 t_domain_lists_views、容器組加 t_runcmd_host_paths、數據組加 t_not_found_next（2026-12-04）",
-  "passed": 17,
-  "total": 17
+  "label": "凍結工具的自我測試：api 組加 t_rmf_hidden_fields（12-12 加的，整理之後第一次跑 --tools）（2026-12-18）",
+  "passed": 18,
+  "total": 18
  }
 }

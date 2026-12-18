@@ -184,7 +184,7 @@ def is_skill_doc_result(result):
 def is_exempt_result(result, tool_tokens):
     """不套用工具回傳門檻的結果：技能規格文件，以及本身已經是任務導向擷取的結果（result_recall 的輸出，以
     TOOL_SUMMARY_TAG 開頭）——後者再摘要一次只會摘要的摘要、多一次模型呼叫。所有腳本輸出（包括分析型的
-    --watch／--duration／語義地圖）都走同一套規則——超過門檻就交給獨立 session 做任務導向擷取。
+    --watch／--duration、場域地圖）都走同一套規則——超過門檻就交給獨立 session 做任務導向擷取。
     CLI／Web 的 ⚠️ 標記與 _content_for_context 共用這個判斷。"""
     # 交辦的結果（領域 session 的報告，程式整理、出處核對過，DOMAIN_RESULT_HEAD 開頭）同理
     return is_skill_doc_result(result) or result.startswith((TOOL_SUMMARY_TAG, DOMAIN_RESULT_HEAD))

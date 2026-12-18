@@ -31,7 +31,7 @@ def _content_for_context(result, tool_tokens, agent=None, use_summary=True, step
     - use_summary=True（預設）且提供 agent：交給 agent.summarize_tool_result()——獨立、乾淨的 session 拿完整原始輸出
       + 使用者目標 + 這一步的目的做任務導向提煉（長的依結構切段、每段一個 worker 再整合，見 agent_core/extract.py），
       主對話收到的是跟任務有關的重點（每條附原文的行號）。例外是 is_exempt_result 的那幾種：規格文件、
-      已經是提煉結果的、程式整理好的報告（數據分析、交辦的報告）——直接原文；還有程式整理好的清單（規格寫了 listing 的技能）
+      已經是提煉結果的、程式整理好的交辦的報告——直接原文；還有程式整理好的清單（規格寫了 listing 的技能）
       放得進一段的（listing_raw）——直接原文，/summarize off 也是。
     - use_summary=False（/summarize off）、沒有 agent、或摘要 session 失敗：退回只給成功／失敗判定——零延遲，
       但模型拿不到內容，只能換更精確的參數重查。

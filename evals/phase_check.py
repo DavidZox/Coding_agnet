@@ -563,7 +563,7 @@ def write_summary(results, out_dir, args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--tools", action="store_true", help="也跑凍結的工具（容器、沙盒、數據；加 --model 時再加維運的其他情境）")
+    ap.add_argument("--tools", action="store_true", help="也跑凍結的工具（技能接沙盒、容器技能；加 --model 時再加維運的其他情境）")
     ap.add_argument("--model", action="store_true")
     ap.add_argument("--no-offline", action="store_true", help="不跑離線的自我測試")
     ap.add_argument("--only", default="", help="只跑這幾項（逗號分隔，例如 skills,ops,extract）")
