@@ -61,16 +61,22 @@
   .entry.track .tag { color: #8fc3e6; opacity: 1; }
   .entry.track.over { border-style: dashed; opacity: 0.85; }
   .entry.track .track-problem { color: #e6b95c; font-size: 12px; }
-  .entry.track .track-stop { margin-top: 6px; cursor: pointer; }
+  .entry.track .track-stop, .entry.track .track-ask { margin-top: 6px; margin-right: 6px; cursor: pointer; }
+  .entry.track .track-remind { font-size: 12px; color: #c9b8f0; margin-top: 4px; }
+  .entry.track .track-remind.said { color: #9fd6a8; }
+  .entry.track .track-remind.missed { color: #b0b0b0; }
+  .entry.track .track-remind .mini-btn { margin-left: 6px; padding: 0 6px; }
   .entry.notice { background: #1f2a24; border: 1px solid #3f8f5a; }
   .entry.notice.trouble { background: #33261f; border-color: #b0873f; }
   .entry.notice.ended { background: #3a2323; border-color: #b0473f; }
+  .entry.notice.remind { background: #262a3a; border-color: #6f7fd0; }
+  .entry.notice.missed { background: #2c2c2e; border-color: #8a8a8a; border-style: dashed; }
   .entry.notice .tag { opacity: 1; }
   footer { border-top: 1px solid #3a3c40; padding: 10px 12px; background: #2b2d31; }
-  #decision-bar, #guard-bar, #domain-bar, #track-bar { display: none; margin-bottom: 8px; gap: 8px; align-items: center; font-size: 13px; flex-wrap: wrap; }
-  #decision-bar.show, #guard-bar.show, #domain-bar.show, #track-bar.show { display: flex; }
-  #decision-bar button, #guard-bar button, #domain-bar button, #track-bar button { cursor: pointer; }
-  #track-cands { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+  #decision-bar, #guard-bar, #domain-bar, #track-bar, #remind-bar { display: none; margin-bottom: 8px; gap: 8px; align-items: center; font-size: 13px; flex-wrap: wrap; }
+  #decision-bar.show, #guard-bar.show, #domain-bar.show, #track-bar.show, #remind-bar.show { display: flex; }
+  #decision-bar button, #guard-bar button, #domain-bar button, #track-bar button, #remind-bar button { cursor: pointer; }
+  #track-cands, #remind-opts { display: inline-flex; gap: 8px; flex-wrap: wrap; }
   .entry.domain_ask { background: #1d2f3a; border: 1px solid #3f8fb0; color: #d3eaf3; }
   .entry.domain_ask .tag { color: #8fd3f3; opacity: 1; }
   .input-row { display: flex; gap: 8px; }
@@ -195,6 +201,11 @@
     <span id="track-cands"></span><span id="track-more"></span>
     <button class="secondary" onclick="trackBar.classList.remove('show')">✖ 都不是</button>
   </div>
+  <div id="remind-bar">
+    <span>⏰ <span id="remind-name"></span>到了跟你說：</span>
+    <span id="remind-opts"></span><span id="remind-more"></span>
+    <button class="secondary" onclick="closeRemind()">✖ 不用了</button>
+  </div>
   <div id="guard-bar">
     <span>🛡️ AI 要執行會改變系統狀態的動作（內容見左欄紅色卡片）：</span>
     <button class="danger" onclick="sendDecision('y')">✅ 同意執行</button>
@@ -236,6 +247,7 @@ const decisionBar = document.getElementById('decision-bar');
 const guardBar = document.getElementById('guard-bar');
 const domainBar = document.getElementById('domain-bar');
 const trackBar = document.getElementById('track-bar');
+const remindBar = document.getElementById('remind-bar');
 let domainCandidates = [];   // 🗺️ 領域 session 停在確認關卡時的按鈕（domain_ask 事件）
 const attachStrip = document.getElementById('attach-strip');
 const attachMenu = document.getElementById('attach-menu');
@@ -525,11 +537,19 @@ async function sendDecision(action) {
 
 // ===== 📍 追蹤（框架討論紀錄第 5 節〈st4w〉）：伺服器在背景追，網頁每 1 秒讀一次 /api/tracking/state——一個追蹤在對話裡一則進度、
 // 同一則一直更新（「等了幾秒」伺服器照現在算），完成、結束、出事另外一則（照通知的 id 只顯示一次，重新整理網頁也一樣）；
-// 對到好幾個時輸入框上面列按鈕。追蹤跟對話分開：AI 在回答的時候照樣讀。 =====
+// 對到好幾個時輸入框上面列按鈕。追蹤跟對話分開：AI 在回答的時候照樣讀。
+// ⏰ 提醒（〈st4r〉）：在追的那一則有「⏰ 提醒我」，點了輸入框上面列還沒到的時機（伺服器列的，最多 8 個），點一個就等；設的提醒寫在進度
+// 下面（在等的有 ✖），到了、沒等到各另外一則（跟通知一樣照 id 只顯示一次）。 =====
 const TRACK_POLL_MS = 1000;
 const TRACK_STATUS = { tracking: '📍 追蹤中', done: '📍 追蹤：走完了', ended: '📍 追蹤：結束了', stopped: '📍 追蹤：已停止' };
-const TRACK_KIND = { '完成': 'done', '結束': 'ended', '出事': 'trouble' };
-const track = { entries: new Map(), shown: new Set(), timer: null, live: false };
+const TRACK_KIND = { '完成': 'done', '結束': 'ended', '出事': 'trouble', '提醒': 'remind', '沒等到': 'missed' };
+const REMIND_KINDS = new Set(['提醒', '沒等到']);
+const REMIND_LINE = {
+  waiting: r => `⏰ 等：${r.text}`,
+  said: r => `⏰ ${r.text} ✓ ${new Date(r.ts).toLocaleTimeString('en-GB')}`,
+  missed: r => `⏰ ${r.text}：沒等到`,
+};
+const track = { entries: new Map(), shown: new Set(), timer: null, live: false, asking: null, options: new Map() };
 
 function trackEntry(t) {
   let e = track.entries.get(t.id);
@@ -541,14 +561,19 @@ function trackEntry(t) {
   const text = document.createElement('div');
   const warn = document.createElement('div');
   warn.className = 'track-problem';
+  const rem = document.createElement('div');
+  const ask = document.createElement('button');
+  ask.className = 'mini-btn track-ask';
+  ask.textContent = '⏰ 提醒我';
+  ask.onclick = () => { track.asking = t.id; remindBar.dataset.sig = ''; showRemindOptions(); };
   const stop = document.createElement('button');
   stop.className = 'mini-btn track-stop';
   stop.textContent = '⏹ 停止追蹤';
   stop.onclick = () => stopTrack(t.id, stop);
-  [tag, text, warn, stop].forEach(x => div.appendChild(x));
+  [tag, text, rem, warn, ask, stop].forEach(x => div.appendChild(x));
   chatLog.appendChild(div);
   chatLog.scrollTop = chatLog.scrollHeight;
-  e = { div, tag, text, warn, stop };
+  e = { div, tag, text, rem, warn, ask, stop, remSig: '' };
   track.entries.set(t.id, e);
   return e;
 }
@@ -562,16 +587,85 @@ function renderTracking(d) {
     e.text.textContent = t.line || '';
     e.warn.textContent = on && d.problem ? '⚠ ' + d.problem : '';
     e.stop.style.display = on ? 'inline-block' : 'none';
+    e.ask.style.display = on && t.options && t.options.length ? 'inline-block' : 'none';
     e.div.classList.toggle('over', !on);
+    track.options.set(t.id, { name: t.name, options: on ? t.options || [] : [], more: t.more || 0 });
+    renderReminders(e, t, on);
     live = live || on;
     (t.notices || []).forEach(n => {
       const k = t.id + '|' + n.id;
       if (track.shown.has(k)) return;
       track.shown.add(k);
-      renderEntry(chatLog, 'notice ' + (TRACK_KIND[n.kind] || ''), '📍 ' + n.kind, n.text);
+      renderEntry(chatLog, 'notice ' + (TRACK_KIND[n.kind] || ''), (REMIND_KINDS.has(n.kind) ? '⏰ ' : '📍 ') + n.kind, n.text);
     });
   });
+  if (track.asking) showRemindOptions();
   return live;
+}
+
+function renderReminders(e, t, on) {
+  // 設的提醒寫在進度下面：在等的、說了的、沒等到的；內容變了才重畫（不然每秒重畫，✖ 會點不到）
+  const list = t.reminders || [];
+  const sig = JSON.stringify([on, list.map(r => [r.key, r.status, r.text])]);
+  if (e.remSig === sig) return;
+  e.remSig = sig;
+  e.rem.innerHTML = '';
+  list.forEach(r => {
+    const row = document.createElement('div');
+    row.className = 'track-remind ' + r.status;
+    row.textContent = (REMIND_LINE[r.status] || (x => '⏰ ' + x.text))(r);
+    if (on && r.status === 'waiting') {
+      const x = document.createElement('button');
+      x.className = 'mini-btn';
+      x.textContent = '✖';
+      x.title = '不用提醒了';
+      x.onclick = () => unremind(t.id, r.key, x);
+      row.appendChild(x);
+    }
+    e.rem.appendChild(row);
+  });
+}
+
+function showRemindOptions() {
+  // 輸入框上面列還沒到的時機（伺服器每秒給的；到了的自己不見）；都到了、這一個走完了就收起來
+  const o = track.options.get(track.asking);
+  if (!o || !o.options.length) { closeRemind(); return; }
+  const sig = JSON.stringify([track.asking, o]);
+  if (remindBar.dataset.sig === sig) return;
+  remindBar.dataset.sig = sig;
+  const id = track.asking;
+  document.getElementById('remind-name').textContent = `「${o.name}」`;
+  const box = document.getElementById('remind-opts');
+  box.innerHTML = '';
+  o.options.forEach(c => {
+    const b = document.createElement('button');
+    b.textContent = c.text;
+    b.onclick = () => setRemind(id, c.key);
+    box.appendChild(b);
+  });
+  document.getElementById('remind-more').textContent = o.more ? `（還有 ${o.more} 個，前面的到了再列）` : '';
+  remindBar.classList.add('show');
+}
+
+function closeRemind() {
+  track.asking = null;
+  remindBar.dataset.sig = '';
+  remindBar.classList.remove('show');
+}
+
+async function setRemind(id, key) {
+  closeRemind();
+  try {
+    const got = await trackPost('remind', { id, key });
+    if (got.problem) renderEntry(chatLog, 'system', '⏰ 提醒', got.problem);
+  } catch (e) { renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e); }
+  pollTracking();
+}
+
+async function unremind(id, key, btn) {
+  btn.disabled = true;
+  try { await trackPost('unremind', { id, key }); } catch (e) { renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e); }
+  pollTracking();
 }
 
 async function pollTracking() {

@@ -7,8 +7,11 @@
   （規劃書 14.2 的寫法；到過的步驟或位置那一段變了才寫一則新的）；完成、結束、出事各說一次。
 - 一組追蹤（Board）：tick 一次讀一次新的紀錄給每一個；有在追的時候才讀即時狀態、更新狀態記憶（livestate.Memory），沒有在追就不讀、清掉
   （使用者 2026-12-18：「追蹤時就好，有需要在記感覺比較合理」）。存檔在 root/<編號>/：track.json（追的是哪一個、從第幾號、讀到第幾號、
-  最新的那一則、送過的通知）、progress.jsonl（每一則進度）、notices.jsonl（每一則通知）；重新開的時候（resume）從存檔接著讀，送過的不再送。
-系統的東西只在資料：讀哪裡（讀法檔）、流程卡（步驟、名字、計畫、一輪）、地圖（欄位連到哪一節）、字典（那一種事件是什麼意思）。
+  最新的那一則、送過的通知、設的提醒）、progress.jsonl（每一則進度）、notices.jsonl（每一則通知）；重新開的時候（resume）從存檔接著讀，送過的不再送。
+- 提醒（框架討論紀錄第 5 節〈st4r〉第一段）：掛在一個在追的上面，時機是卡的「提醒」那幾步（重複的步驟每一輪一個，共幾輪照計畫）；
+  還沒到的列給人點（options），點了（remind）跟進度同一次讀、同一次照卡走，那一步第一次出現說一次，點的時候已經到了直接說到了幾點；
+  這一個結束了還沒到的說一次「沒等到」、寫停在哪；人取消（unremind）、停止追蹤的不說。
+系統的東西只在資料：讀哪裡（讀法檔）、流程卡（步驟、名字、計畫、一輪、提醒）、地圖（欄位連到哪一節）、字典（那一種事件是什麼意思）。
 """
 import json
 import os
@@ -23,7 +26,9 @@ from agent_core.livestate import Memory
 ASK = ("/track", "追蹤")                      # 開始追的說法（程式認的）；後面那一段是名字或編號
 QUOTES = "「」『』\"'“”‘’ 　"
 DONE, ENDED, TROUBLE = "完成", "結束", "出事"   # 通知的三種
+REMIND, MISSED = "提醒", "沒等到"              # 提醒的通知：那一步到了（或點的時候已經到了）、這一個結束了還沒到
 TRACKING, STOPPED = "tracking", "stopped"     # 存檔的 status：在追、人停掉的（另外兩種是 done、ended：Tracker.look）
+WAIT, SAID, LOST, CANCELLED, DROPPED = "waiting", "said", "missed", "cancelled", "dropped"   # 一個提醒：在等、說了、沒等到、人取消、停止追蹤收掉
 OK, BAD, WARN = "✓", "✗", "⚠"
 NEXT = "下一步"                                # 走完一輪、下一筆還沒到：再一輪還是最後一步，紀錄來了才知道（不猜）
 
@@ -117,13 +122,15 @@ def _fields(fields, skip):
 
 class Tracker:
     """追一個（流程卡的對象的一個值 key）：rows 是留下的紀錄（帶著對象、或帶著重複的值又不是別的對象的），last 是讀到第幾號；
-    look 照卡再走一次，回這一次的進度與新的通知。status：tracking、done（走到最後一步）、ended（結束的那幾種）。"""
+    look 照卡再走一次，回這一次的進度與新的通知。status：tracking、done（走到最後一步）、ended（結束的那幾種）。
+    reminders：設的提醒 {key: {key, text, set（點的時間）, status, ts（那一步幾點到）}}（〈st4r〉）。"""
 
-    def __init__(self, tid, flow, maps, key, first, events=None, sent=(), sig=""):
+    def __init__(self, tid, flow, maps, key, first, events=None, sent=(), sig="", reminders=()):
         self.id, self.flow, self.maps, self.key, self.first, self.events = tid, flow, maps, key, first, events or {}
         self.values = flowcards.related(flow, maps)[1]
         self.rows, self.last, self.foreign = [], first - 1, set()
         self.sent, self.sig, self.status, self.walked, self.line, self.started = set(sent), sig, TRACKING, None, "", None
+        self.reminders = {r["key"]: dict(r) for r in reminders}
         self.over = None                                # 走完、結束或停掉的時間
 
     def feed(self, rows):
@@ -151,11 +158,54 @@ class Tracker:
         if sig != self.sig:
             self.sig, self.line = sig, line(self.flow, w, now, memory)
             progress = {"at": now, "line": self.line, "view": view, "place": place, "data_at": memory.at if memory else None}
-        notices = [n for n in _notices(self.flow, w, now, memory, self.events) if n["id"] not in self.sent]
+        own = _notices(self.flow, w, now, memory, self.events)
+        said, lost = self._reminded(w, now, memory)
+        ordered = [n for n in own if n["kind"] == TROUBLE] + said + [n for n in own if n["kind"] != TROUBLE] + lost
+        notices = [n for n in ordered if n["id"] not in self.sent]
         self.sent.update(n["id"] for n in notices)
         if w["ended"]:
             self.status = "done" if w["ended"]["code"] in self.flow["steps"][-1]["codes"] else "ended"
         return progress, notices
+
+    def _reminded(self, w, now, memory):
+        """在等的提醒（〈st4r〉）：那一步第一次出現了說一次（REMIND）；這一個結束了還沒到說一次（MISSED，寫停在哪）→ ([到了的], [沒等到的])。
+        說的時候字照現在知道的重寫（第 k 輪是照時機的順序對的：開始了的寫實際的那一站，計畫的順序跟實際不一樣時照實際）。"""
+        said, lost = [], []
+        for key, r in self.reminders.items():
+            if r["status"] != WAIT:
+                continue
+            k, step = _occasion_key(key)
+            ts = _reached(w, k, step)
+            if ts is None and not w["ended"]:
+                continue
+            r.update(text=_occasion(self.flow, w, k, step, memory), status=LOST if ts is None else SAID, ts=ts)
+            if ts is None:
+                lost.append(_missed_notice(self.flow, w, r, now, memory))
+            else:
+                said.append(_remind_notice(self.flow, w, r, now, memory))
+        return said, lost
+
+    def remind(self, key, now, memory=None):
+        """人點了一個時機（options 的 key）→ ({wait: 字}（開始等）/ {said: 字, ts}（已經到了：直接說到了幾點，說過的不再說）/ {problem: 原因},
+        [要說的通知])；已經在等的不再加。"""
+        w = self.walked
+        if self.status != TRACKING or w is None:
+            return {"problem": "沒有在追這一個"}, []
+        found = {f"{k}:{s}": (k, s) for k, s in _occasions(self.flow, w)}
+        if key not in found:
+            return {"problem": f"「{key}」不是這一個可以設提醒的時機"}, []
+        k, step = found[key]
+        r = self.reminders.get(key)
+        if r and r["status"] in (WAIT, SAID):
+            return ({"wait": r["text"]} if r["status"] == WAIT else {"said": r["text"], "ts": r["ts"]}), []
+        r = self.reminders[key] = {"key": key, "text": _occasion(self.flow, w, k, step, memory), "set": now, "status": WAIT, "ts": None}
+        ts = _reached(w, k, step)
+        if ts is None:
+            return {"wait": r["text"]}, []
+        r.update(status=SAID, ts=ts)
+        notices = [n for n in [_remind_notice(self.flow, w, r, now, memory, early=True)] if n["id"] not in self.sent]
+        self.sent.update(n["id"] for n in notices)
+        return {"said": r["text"], "ts": ts}, notices
 
 
 def _view(flow, w):
@@ -182,11 +232,72 @@ def _place(flow, w, memory, now):
     return {robot: memory.say(robot, now) for robot in _robots(flow, w, memory)}
 
 
-def _round_name(flow, k, r, memory):
-    """「第 k 站 8 號點「名字」」：一輪叫的那個值是拓樸上的點就寫點的名字。"""
-    label = r["values"].get(flow["round"]) if flow["round"] else None
+def _round_title(flow, k, label, memory):
+    """「第 k 站 8 號點「名字」」：一輪叫的那個值（label）是拓樸上的點就寫點的名字。"""
     point = memory.point(label) if memory and label else None
     return f"第 {k} {flow['round'] or '輪'}" + (f" {point or label}" if label else "")
+
+
+def _round_name(flow, k, r, memory):
+    return _round_title(flow, k, r["values"].get(flow["round"]) if flow["round"] else None, memory)
+
+
+def _occasions(flow, w):
+    """可以設提醒的時機（〈st4r〉）→ [(k, 步驟)]：卡的「提醒」那幾步；不重複的步驟 k 是 0，重複的步驟每一輪一個——共幾輪照計畫（還沒讀到計畫
+    只算已經開始的那幾輪）；照會發生的順序（重複的那一段之前的、一輪一輪、之後的）。"""
+    steps, remind = flow["steps"], flow["remind"]
+    lo = next((k for k, st in enumerate(steps) if st["repeat"]), len(steps))
+    reps = [st["say"] for st in steps if st["repeat"] and st["say"] in remind]
+    rounds = max(len(w["plan"] or []), len(w["rounds"])) if reps else 0
+    return ([(0, st["say"]) for st in steps[:lo] if st["say"] in remind] + [(k, s) for k in range(1, rounds + 1) for s in reps]
+            + [(0, st["say"]) for st in steps[lo:] if not st["repeat"] and st["say"] in remind])
+
+
+def _occasion_key(key):
+    k, _, step = key.partition(":")
+    return int(k), step
+
+
+def _reached(w, k, step):
+    """那個時機第一次到的時間（紀錄的 ts；還沒到是 None）。"""
+    times = w["steps"].get(step) if k == 0 else (w["rounds"][k - 1]["steps"].get(step) if k <= len(w["rounds"]) else None)
+    return times[0] if times else None
+
+
+def _occasion(flow, w, k, step, memory):
+    """一個時機給人看的字：「第 2 站 15 號點「名字」到站」（開始了的那幾輪照實際的那一站，還沒開始的照計畫）；不重複的步驟就是步驟。"""
+    if k == 0:
+        return step
+    title = (_round_name(flow, k, w["rounds"][k - 1], memory) if k <= len(w["rounds"])
+             else _round_title(flow, k, w["plan"][k - 1] if flow["round"] else None, memory))
+    return title + ("" if title.endswith("」") else " ") + step
+
+
+def options(flow, w, memory=None, skip=()):
+    """還沒到的時機（網頁的按鈕；〈st4r〉）→ [{key: 「k:步驟」, text}]：字是程式寫的；skip 是已經在等的（不再列）。"""
+    return [{"key": f"{k}:{s}", "text": _occasion(flow, w, k, s, memory)} for k, s in _occasions(flow, w)
+            if _reached(w, k, s) is None and f"{k}:{s}" not in skip]
+
+
+def _tail(flow, w, memory, now):
+    """通知最後的位置那一段：「｜車在哪」（沒有就空的）。"""
+    where = _place(flow, w, memory, now)
+    return f"｜{'；'.join(where.values())}" if where else ""
+
+
+def _remind_notice(flow, w, r, now, memory, early=False):
+    """提醒到了：「名字」那個時機 ✓ 幾點到｜車在哪；點的時候已經到了的多寫一句。"""
+    return {"at": now, "id": f"{REMIND} {r['key']}", "kind": REMIND, "ts": r["ts"], "key": r["key"],
+            "text": f"「{w['name']}」{r['text']} {OK} {_clock(r['ts'])}" + ("（點的時候已經到了）" if early else "") + _tail(flow, w, memory, now)}
+
+
+def _missed_notice(flow, w, r, now, memory):
+    """這一個結束了、提醒的那一步還沒到：「名字」那個時機沒等到：結束的說法 幾點，停在哪（走完了寫這一步沒有出現）。"""
+    ended = w["ended"]
+    done = ended["code"] in flow["steps"][-1]["codes"]
+    return {"at": now, "id": f"{MISSED} {r['key']}", "kind": MISSED, "ts": ended["ts"], "key": r["key"],
+            "text": f"「{w['name']}」{r['text']}沒等到：{ended['say']} {OK if done else BAD} {_clock(ended['ts'])}，"
+                    + ("這一步沒有出現" if done else f"停在{_stopped(flow, w, memory)}") + _tail(flow, w, memory, now)}
 
 
 def _round_span(r):
@@ -246,8 +357,7 @@ def _notices(flow, w, now, memory, events):
     """完成、結束、出事 → [{at, id, kind, text, ts}]：id 一樣的只說一次（完成、結束各一次；出事一筆紀錄一次）。"""
     rounds = {r["key"]: (k, r) for k, r in enumerate(w["rounds"], 1)}
     skip = {w["key"], *rounds}
-    where = _place(flow, w, memory, now)
-    tail = f"｜{'；'.join(where.values())}" if where else ""
+    tail = _tail(flow, w, memory, now)
     word = flow["round"] or "輪"
     out = []
     for t in w["trouble"]:
@@ -397,7 +507,8 @@ class Board:
                 continue
             if saved.get("status") != TRACKING or saved.get("flow") != self.flow["name"] or any(t.id == tid for t in self.trackers):
                 continue
-            t = Tracker(tid, self.flow, self.maps, saved["key"], saved["first"], self.events, saved.get("sent") or [], saved.get("sig") or "")
+            t = Tracker(tid, self.flow, self.maps, saved["key"], saved["first"], self.events, saved.get("sent") or [], saved.get("sig") or "",
+                        saved.get("reminders") or [])
             t.line, t.started = saved.get("line") or "", saved.get("started")
             t.feed(self.source.after(saved["first"] - 1)[0])
             self.trackers.append(t)
@@ -430,29 +541,58 @@ class Board:
         self.memory.update(self.clock(), state, moving)
 
     def stop(self, tid):
-        """人停掉一個（網頁的「停止追蹤」）：之後不再讀、不再寫，存檔的 status 是 stopped（重新開也不接）→ 有這一個在追是 True。"""
+        """人停掉一個（網頁的「停止追蹤」）：之後不再讀、不再寫，存檔的 status 是 stopped（重新開也不接）；在等的提醒一起收掉、不說
+        → 有這一個在追是 True。"""
         t = next((t for t in self.trackers if t.id == tid), None)
         if t is None:
             return False
         t.status = STOPPED
+        for r in t.reminders.values():
+            r["status"] = DROPPED if r["status"] == WAIT else r["status"]
         self._save(t, self.clock())
         if not self.trackers:
             self.memory = None
         return True
 
+    def remind(self, tid, key):
+        """人點了一個時機（網頁的按鈕；〈st4r〉）→ Tracker.remind 的結果（點的時候已經到了的那一則寫進存檔）；不是在追的回 problem。"""
+        t = next((t for t in self.trackers if t.id == tid), None)
+        if t is None:
+            return {"problem": "沒有在追這一個"}
+        now = self.clock()
+        got, notices = t.remind(key, now, self.memory)
+        for n in notices:
+            _append(os.path.join(self.root, t.id, "notices.jsonl"), n)
+        self._save(t, now)
+        return got
+
+    def unremind(self, tid, key):
+        """人按了在等的那一個的 ✖ → 有這一個在等是 True（之後不說）。"""
+        t = next((t for t in self.trackers if t.id == tid), None)
+        r = t.reminders.get(key) if t else None
+        if r is None or r["status"] != WAIT:
+            return False
+        r["status"] = CANCELLED
+        self._save(t, self.clock())
+        return True
+
     def view(self, keep):
-        """給網頁看的（〈st4w〉）：在追的與 keep 秒內走完、停掉的 → [{id, key, name, status, started, at, line, view, notices}]。在追的那一則用現在的
-        時間（at）再寫一次（「等了幾秒」照現在算；存檔照舊是步驟或位置變了才寫一則），走完的是最後那一則；通知照存檔（網頁照 id 只顯示一次）。
+        """給網頁看的（〈st4w〉）：在追的與 keep 秒內走完、停掉的 → [{id, key, name, status, started, at, line, view, notices, reminders, options}]。
+        在追的那一則用現在的時間（at）再寫一次（「等了幾秒」照現在算；存檔照舊是步驟或位置變了才寫一則），走完的是最後那一則；通知照存檔（網頁照 id
+        只顯示一次）。reminders 是設的提醒（取消的、收掉的不列）；options 是還沒到、還沒設的時機（〈st4r〉；卡上沒寫「提醒」、不是在追的是 None）。
         超過 keep 秒的從 finished 拿掉。"""
         now = self.clock()
         self.finished = [t for t in self.finished if now - t.over <= keep]
         out = []
         for t in self.trackers + self.finished:
             live = t.status == TRACKING and t.walked is not None
+            waiting = {k for k, r in t.reminders.items() if r["status"] == WAIT}
             out.append({"id": t.id, "key": t.key, "name": (t.walked or {}).get("name") or t.key, "status": t.status, "started": t.started, "at": now,
                         "line": line(self.flow, t.walked, now, self.memory) if live else t.line,
                         "view": _view(self.flow, t.walked) if t.walked else None,
-                        "notices": _read(os.path.join(self.root, t.id, "notices.jsonl"))})
+                        "notices": _read(os.path.join(self.root, t.id, "notices.jsonl")),
+                        "reminders": [r for r in t.reminders.values() if r["status"] not in (CANCELLED, DROPPED)],
+                        "options": options(self.flow, t.walked, self.memory, waiting) if live and self.flow["remind"] else None})
         return out
 
     def _look(self, t, now):
@@ -470,7 +610,7 @@ class Board:
         _write(os.path.join(self.root, t.id, "track.json"),
                {"id": t.id, "flow": self.flow["name"], "key": t.key, "name": (t.walked or {}).get("name") or t.key, "first": t.first,
                 "last": t.last, "status": t.status, "started": t.started, "at": now, "line": t.line,
-                "sent": sorted(t.sent), "sig": t.sig})
+                "sent": sorted(t.sent), "sig": t.sig, "reminders": list(t.reminders.values())})
         if t.status != TRACKING:
             t.over, t.rows = now, []
             self.trackers.remove(t)

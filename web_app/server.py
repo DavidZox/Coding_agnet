@@ -181,7 +181,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if self.path.startswith("/api/tracking/"):
-            # 📍 追蹤的按鈕：點對到的那一個開始追、停止追蹤（不串流、不進對話的 lock）
+            # 📍 追蹤的按鈕：點對到的那一個開始追、停止追蹤、設提醒與取消（不串流、不進對話的 lock）
             try:
                 self._send_json(track.action(self.path[len("/api/tracking/"):], self._read_json()))
             except ValueError as e:

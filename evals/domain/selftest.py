@@ -2190,6 +2190,12 @@ def main():
                 "訂單", "貨品", "架位", ("Y_IN", "sku"), ("Y_IN", "bins"), {"Y_DROP": "取消"}), card
             assert [(s["say"], s["codes"], s["repeat"]) for s in card["steps"]] == [
                 ("收單", ["Y_IN"], False), ("揀貨", ["Y_PICK"], True), ("裝箱", ["Y_PACK", "Y_BOX"], True), ("出貨", ["Y_OUT"], False)], card["steps"]
+            # 提醒（〈st4r〉規則 5、8）：寫哪幾步可以設提醒（照步驟表的順序）；沒寫是空的；不是一步、最後一步指出來
+            assert card["remind"] == [], ("沒寫提醒：不列", card["remind"])
+            asks = flowcards.parse(fc_card.replace("- 結束：Y_DROP 取消\n", "- 結束：Y_DROP 取消\n- 提醒：裝箱、揀貨\n"), "f.md")
+            assert asks[1] == [] and asks[0][0]["remind"] == ["揀貨", "裝箱"], ("提醒照步驟表的順序", asks)
+            got, bad = flowcards.parse(fc_card.replace("- 結束：Y_DROP 取消\n", "- 結束：Y_DROP 取消\n- 提醒：揀貨、打包、出貨\n"), "f.md")
+            assert got == [] and [b.split("（")[0] for b in bad] == ["f.md〈訂單〉：提醒「打包」不是步驟表的一步", "f.md〈訂單〉：提醒不寫最後一步「出貨」"], bad
             wrong = ("## 甲\n- 是什麼：x\n- 對像：訂單\n- 名字：Y_IN sku\n- 計畫：bins\n- 一輪：架位\n- 結束：Y_IN 收單、Y_DROP\n\n"
                      "| 步驟 | 等哪一筆 | 重複 |\n|---|---|---|\n"
                      "| 收單 | Y_IN | |\n| 揀貨 | y_pick | ✓ |\n| 裝箱 | Y_PACK | x |\n| 再收 | Y_IN | |\n| 出貨 | Y_OUT | ✓ |\n\n"
@@ -2696,6 +2702,162 @@ def main():
             assert far.start("早上那單")["started"].endswith("_ord-0100") and far.start("ord-0100") == {"already": far.trackers[0].id}, \
                 "之後又收、出了 300 張：名字與編號照樣對得到"
 
+        def t_reminders():
+            # 提醒（agent_core/tracking.py、web_app/track.py；框架討論紀錄第 5 節〈st4r〉規則 1、3～6）：假的第二個系統（倉庫的訂單）的卡寫
+            # 「- 提醒：揀貨、裝箱」，照同一份程式——還沒到的時機照卡、計畫與拓樸列（一個架位兩個，照會發生的順序，字是程式寫的；在等的、到了的
+            # 不再列；網頁最多列 TRACK_CHOICES_MAX 個、其餘說還有幾個；卡上沒寫提醒不列）；點了等，那一步第一次出現時跟進度同一次讀說一次
+            # （字照實際的那一站）；點的時候已經到了直接說幾點到（說過的不再說）；不是時機的照實說；取消的、停止追蹤的不說；這一個結束了
+            # 還沒到的說一次「沒等到」、寫停在哪；同一次讀到時先說到了的、再說完成；存檔、重新開接著等（說過的不再說）；不重複的步驟一個時機
+            from datetime import datetime, timedelta, timezone
+            from agent_core import datamap, flowcards, tracking
+            from agent_core.config import TRACK_CHOICES_MAX
+            from web_app import track
+            tmap, bad = datamap.parse(fc_map.replace("bin → 架位", "bin → 架位；cart → 車") + "\n## 車\n- 是什麼：一台推車\n- 查法：看推車\n- 資料：carts\n",
+                                      "f.md")
+            assert bad == [], bad
+            maps = [("f.md", tmap)]
+            card = flowcards.parse(fc_card.replace("- 結束：Y_DROP 取消\n", "- 結束：Y_DROP 取消\n- 提醒：揀貨、裝箱\n"), "f.md")[0][0]
+            base = datetime(2026, 12, 18, 9, 0, 0, tzinfo=timezone(timedelta(hours=8)))
+
+            def rec(i, t, code, level="info", **fields):
+                return {"id": i, "ts": (base + timedelta(seconds=t)).isoformat(), "node": "wms", "level": level, "code": code, "fields": fields,
+                        "line": code}
+
+            def hms(t):
+                return (base + timedelta(seconds=t)).astimezone().strftime("%H:%M:%S")
+            rows = [rec(1, 0, "Y_IN", order="ord-0001", sku="第一單", bins="A-1、D-1"),
+                    rec(2, 2, "Y_PICK", order="ord-0001", sku="s1", bin="A-1", cart="c3"), rec(3, 5, "Y_PACK", sku="s1", bin="A-1"),
+                    rec(4, 8, "Y_PICK", order="ord-0001", sku="s2", bin="D-1", cart="c3"), rec(5, 12, "Y_BOX", sku="s2"),
+                    rec(6, 14, "Y_OUT", order="ord-0001"),
+                    rec(7, 15, "Y_IN", order="ord-0002", sku="第二單", bins="A-1、D-1"),
+                    rec(8, 16, "Y_PICK", order="ord-0002", sku="s5", bin="D-1", cart="c3"),   # 計畫先去 A-1，實際先去 D-1
+                    rec(9, 18, "Y_DROP", order="ord-0002", reason="缺貨"),
+                    rec(10, 19, "Y_IN", order="ord-0003", sku="第三單", bins="A-1"),
+                    rec(11, 20, "Y_IN", order="ord-0004", sku="第四單", bins="A-1、D-1、A-1、D-1、A-1")]
+
+            class Source:                                                  # 假的事件資料庫：前 n 筆看得到
+                n = 1
+
+                def visible(self):
+                    return rows[:self.n]
+
+                def first(self, pairs):
+                    ids = [r["id"] for r in self.visible() if any(str(r["fields"].get(f)) == str(v) for f, v in pairs)]
+                    return min(ids) if ids else None
+
+                def after(self, last):
+                    got = [r for r in self.visible() if r["id"] > last]
+                    return got, (got[-1]["id"] if got else last)
+
+                def recent(self, wanted):
+                    return [r for r in reversed(self.visible()) if r["code"] in wanted]
+            src, now = Source(), [1.0]
+            web = {"/v1/layout": wms_topo, "/v1/motion": {"carts": []},
+                   "/v1/fleet": {"carts": [{"cart": "c3", "connected": True, "order": "", "goal": ""}],
+                                 "holds": [{"cart": "c3", "on": "spot", "what": "A-1", "sure": True}], "zones": [], "stale_s": 0.3}}
+            root = os.path.join(tmp, "remind_test")
+
+            def board(flow=card, folder=root):
+                return tracking.Board(folder, flow, maps, src, web.get, wms_cfg, wms_words, {"Y_DROP": {"meaning": "訂單取消了"}},
+                                      lambda: base.timestamp() + now[0])
+
+            def view(b, tid):
+                return next(v for v in b.view(3600) if v["id"] == tid)
+
+            def notices(tid):
+                path = os.path.join(root, tid, "notices.jsonl")
+                if not os.path.exists(path):
+                    return []
+                with open(path, encoding="utf-8") as f:
+                    return [json.loads(x) for x in f]
+
+            def saved(tid, name="track.json"):
+                with open(os.path.join(root, tid, name), encoding="utf-8") as f:
+                    return json.load(f) if name == "track.json" else [json.loads(x) for x in f]
+            b = board()
+            tid = b.start("第一單")["started"]
+            a1, d1, spot = "第 1 架位 A-1 號點「A 排貨架」", "第 2 架位 D-1 號點「月台」", "｜c3 停在 A-1 號點「A 排貨架」"
+            opts = view(b, tid)["options"]
+            assert opts == [{"key": "1:揀貨", "text": a1 + "揀貨"}, {"key": "1:裝箱", "text": a1 + "裝箱"},
+                            {"key": "2:揀貨", "text": d1 + "揀貨"}, {"key": "2:裝箱", "text": d1 + "裝箱"}], ("照卡、計畫與拓樸列，照會發生的順序", opts)
+            assert b.remind(tid, "2:揀貨") == {"wait": d1 + "揀貨"} and b.remind(tid, "2:揀貨") == {"wait": d1 + "揀貨"}, "點了等；再點一次照舊"
+            assert b.remind(tid, "9:揀貨") == {"problem": "「9:揀貨」不是這一個可以設提醒的時機"} and "problem" in b.remind(tid, "0:收單")
+            assert b.remind("沒有", "1:揀貨") == {"problem": "沒有在追這一個"} and not b.unremind("沒有", "1:揀貨")
+            assert b.remind(tid, "1:揀貨") == {"wait": a1 + "揀貨"} and b.unremind(tid, "1:揀貨") and not b.unremind(tid, "1:揀貨"), "取消在等的"
+            v = view(b, tid)
+            assert [r["key"] for r in v["reminders"]] == ["2:揀貨"] and [o["key"] for o in v["options"]] == ["1:揀貨", "1:裝箱", "2:裝箱"], \
+                ("在等的不再列；取消的不算設的、又可以點", v)
+            assert b.remind(tid, "1:裝箱") == {"wait": a1 + "裝箱"}
+            src.n, now[0] = 2, 2.5
+            b.tick()
+            assert notices(tid) == [] and [o["key"] for o in view(b, tid)["options"]] == ["2:裝箱"], "取消的到了不說；到了的不再列"
+            src.n, now[0] = 3, 5.4
+            b.tick()
+            got = notices(tid)
+            assert [(n["kind"], n["text"]) for n in got] == [("提醒", f"「第一單」{a1}裝箱 ✓ {hms(5)}{spot}")], got
+            last = saved(tid, "progress.jsonl")[-1]
+            assert last["at"] == got[0]["at"] and f"{a1} ✓" in last["line"], ("跟進度同一次讀說", last, got)
+            now[0] = 6.0
+            b.tick()
+            assert len(notices(tid)) == 1, "說一次"
+            b2 = board()                                                   # harness 重新開
+            assert b2.resume() == [tid] and {k: r["status"] for k, r in b2.trackers[0].reminders.items()} == {
+                "2:揀貨": "waiting", "1:揀貨": "cancelled", "1:裝箱": "said"}, saved(tid)["reminders"]
+            b2.tick()
+            assert len(notices(tid)) == 1, "重新開：說過的不再說"
+            now[0] = 6.5
+            early = b2.remind(tid, "1:揀貨")
+            assert early == {"said": a1 + "揀貨", "ts": rows[1]["ts"]}, early
+            assert notices(tid)[-1]["text"] == f"「第一單」{a1}揀貨 ✓ {hms(2)}（點的時候已經到了）{spot}", notices(tid)[-1]
+            assert b2.remind(tid, "1:揀貨") == early and len(notices(tid)) == 2, "點的時候已經到了：說過的不再說"
+            src.n, now[0] = 4, 8.3
+            b2.tick()
+            assert notices(tid)[-1]["text"] == f"「第一單」{d1}揀貨 ✓ {hms(8)}{spot}", notices(tid)[-1]
+            assert b2.remind(tid, "2:裝箱") == {"wait": d1 + "裝箱"}
+            src.n, now[0] = 6, 14.5
+            b2.tick()
+            kinds = [n["kind"] for n in notices(tid)]
+            assert kinds == ["提醒", "提醒", "提醒", "提醒", "完成"] and notices(tid)[3]["text"] == f"「第一單」{d1}裝箱 ✓ {hms(12)}{spot}", \
+                ("同一次讀到：先說到了的、再說完成", notices(tid))
+            assert view(b2, tid)["options"] is None and b2.trackers == [], "走完：不列"
+            src.n, now[0] = 7, 15.5
+            tid2 = b2.start("第二單")["started"]
+            assert view(b2, tid2)["options"][0]["text"] == a1 + "揀貨", "還沒開始的那幾輪：站照計畫"
+            assert [b2.remind(tid2, k)["wait"] for k in ("1:揀貨", "1:裝箱", "2:揀貨")] == [a1 + "揀貨", a1 + "裝箱", d1 + "揀貨"]
+            src.n, now[0] = 9, 18.2
+            b2.tick()
+            first = "第 1 架位 D-1 號點「月台」"
+            stopped = f"取消 ✗ {hms(18)}，"
+            assert [(n["kind"], n["text"]) for n in notices(tid2)] == [
+                ("提醒", f"「第二單」{first}揀貨 ✓ {hms(16)}{spot}"),
+                ("結束", f"「第二單」{stopped}收單後 3 秒，停在{first}的「揀貨」：訂單取消了（reason=缺貨）{spot}"),
+                ("沒等到", f"「第二單」{first}裝箱沒等到：{stopped}停在{first}的「揀貨」{spot}"),
+                ("沒等到", f"「第二單」{d1}揀貨沒等到：{stopped}停在{first}的「揀貨」{spot}")], \
+                ("字照實際的那一站；結束了還沒到的各說一次沒等到、寫停在哪", notices(tid2))
+            assert [(r["key"], r["status"]) for r in view(b2, tid2)["reminders"]] == [("1:揀貨", "said"), ("1:裝箱", "missed"), ("2:揀貨", "missed")]
+            src.n, now[0] = 10, 19.5
+            tid3 = b2.start("第三單")["started"]
+            assert b2.remind(tid3, "1:揀貨") == {"wait": a1 + "揀貨"} and b2.stop(tid3)
+            v = view(b2, tid3)
+            assert (v["reminders"], v["options"], saved(tid3)["reminders"][0]["status"]) == ([], None, "dropped"), ("停止追蹤：收掉、不列", v)
+            assert b2.remind(tid3, "1:揀貨") == {"problem": "沒有在追這一個"} and not b2.unremind(tid3, "1:揀貨") and notices(tid3) == []
+            src.n, now[0] = 11, 20.5
+            svc = track.Service([track.Group(b2, 2, "訂單")])
+            tid4 = svc.start("第四單")["started"]
+            v = next(x for x in svc.state()["trackings"] if x["id"] == tid4)
+            assert len(v["options"]) == TRACK_CHOICES_MAX and v["more"] == 10 - TRACK_CHOICES_MAX and v["options"][-1]["key"] == "4:裝箱", \
+                ("網頁最多列幾個、其餘說還有幾個", v)
+            assert svc.remind(tid4, "5:裝箱") == {"wait": "第 5 架位 A-1 號點「A 排貨架」裝箱"} and svc.unremind(tid4, "5:裝箱") \
+                and not svc.unremind(tid4, "5:裝箱") and svc.remind("沒有", "1:揀貨") == {"problem": "沒有在追這一個"}
+            plain = board(flowcards.parse(fc_card, "f.md")[0][0], os.path.join(tmp, "remind_plain"))
+            tid5 = plain.start("第四單")["started"]
+            assert view(plain, tid5)["options"] is None and plain.remind(tid5, "1:揀貨") == {"problem": "「1:揀貨」不是這一個可以設提醒的時機"}, \
+                "卡上沒寫提醒：不列、點了照實說"
+            three = flowcards.parse("## 收發\n- 是什麼：收到、檢查再發出\n- 對象：訂單\n- 提醒：檢\n\n| 步驟 | 等哪一筆 | 重複 |\n|---|---|---|\n"
+                                    "| 收 | Y_IN | |\n| 檢 | Y_CHECK | |\n| 發 | Y_OUT | |\n", "p.md")[0][0]
+            assert tracking.options(three, flowcards.walk(three, rows[:1], "ord-0001", maps)) == [{"key": "0:檢", "text": "檢"}], "不重複的步驟：一個時機"
+            assert tracking.options(three, flowcards.walk(three, rows[:1] + [rec(12, 3, "Y_CHECK", order="ord-0001")], "ord-0001", maps)) == []
+
         def t_tracking_web():
             # 追蹤放進網頁（web_app/track.py；框架討論紀錄第 5 節〈st4w〉規則 1～7）：假的第二個系統（倉庫的訂單）照讀法檔的 track 一節建
             # （tracking.setup：流程卡、地圖、字典、讀法都在資料；沒有這一節不追、寫錯指出哪裡），走網頁真的路由——「/track」對到好幾張列按鈕
@@ -2717,7 +2879,8 @@ def main():
             for sub in ("services", "flows", "maps"):
                 os.makedirs(os.path.join(base, sub), exist_ok=True)
             meanings = {"Y_JAM": {"meaning": "輸送帶卡住了。要人去清。"}, "Y_DROP": {"meaning": "訂單取消了"}}
-            files = {"flows/wms.md": fc_card, "maps/wms_words.json": json.dumps({"topology": wms_words, "events": meanings}, ensure_ascii=False),
+            files = {"flows/wms.md": fc_card.replace("- 結束：Y_DROP 取消\n", "- 結束：Y_DROP 取消\n- 提醒：揀貨、裝箱\n"),
+                     "maps/wms_words.json": json.dumps({"topology": wms_words, "events": meanings}, ensure_ascii=False),
                      "maps/wms.md": fc_map.replace("bin → 架位", "bin → 架位；cart → 車") + "\n## 車\n- 是什麼：一台推車\n- 查法：看推車\n- 資料：carts\n"}
             for rel, text in files.items():
                 with open(os.path.join(base, rel), "w", encoding="utf-8") as f:
@@ -2768,6 +2931,8 @@ def main():
             rec(5, "Y_PICK", order="ord-0001", sku="s1", bin="A-1", cart="c3")
             rec(6, "Y_JAM", "warn", sku="s1", belt="2")
             rec(7, "Y_PACK", sku="s1", bin="A-1")
+            rec(8, "Y_PICK", order=f"ord-{100 + TRACK_CHOICES_MAX + 1}", sku="s7", bin="D-1", cart="c3")   # 網頁上點的那一張（提醒）
+            rec(8, "Y_PACK", sku="s7", bin="D-1")
             rec(9, "Y_OUT", order="ord-0001")
 
             class Source:                                                       # 假的事件資料庫：前 n 筆看得到
@@ -2844,6 +3009,16 @@ def main():
                 assert started == {"started": tid, "name": "同名單"} and tid.endswith("_ord-0001"), started
                 assert call("/api/tracking/start", {"key": "ord-0001"}) == {"already": tid, "name": "同名單"}
                 folder = os.path.join(root, tid)
+                # 提醒（〈st4r〉規則 5）：網頁讀的狀態帶還沒到的時機（程式寫的字）；點了等、取消、不是時機的照實說；取消的到了不說
+                a1, spot = "第 1 架位 A-1 號點「A 排貨架」", "｜c3 停在 A-1 號點「A 排貨架」"
+                one = call("/api/tracking/state")["trackings"][0]
+                assert (one["options"], one["more"], one["reminders"]) == (
+                    [{"key": "1:揀貨", "text": a1 + "揀貨"}, {"key": "1:裝箱", "text": a1 + "裝箱"}], 0, []), one
+                assert [call("/api/tracking/remind", {"id": tid, "key": k}) for k in ("1:揀貨", "1:裝箱", "2:揀貨")] == [
+                    {"wait": a1 + "揀貨"}, {"wait": a1 + "裝箱"}, {"problem": "「2:揀貨」不是這一個可以設提醒的時機"}]
+                assert [call("/api/tracking/unremind", {"id": tid, "key": "1:揀貨"}) for _ in range(2)] == [{"ok": True}, {"ok": False}]
+                one = call("/api/tracking/state")["trackings"][0]
+                assert ([o["key"] for o in one["options"]], [(r["key"], r["status"]) for r in one["reminders"]]) == (["1:揀貨"], [("1:裝箱", "waiting")]), one
                 now[0] = 27.0
                 one = call("/api/tracking/state")["trackings"][0]
                 head = "「同名單」（1 架位）：收單 ✓ → 揀貨…"
@@ -2874,8 +3049,8 @@ def main():
                     before = call("/api/tracking/state")["trackings"][0]["line"]
                     src.n, now[0] = heads + 3, 33.0
                     took, changed = [], False
-                    for _ in range(40):
-                        changed = call("/api/tracking/state")["trackings"][0]["line"] != before
+                    for _ in range(40):                                  # 「等了幾秒」讀的時候照現在算，不算變：要背景讀到新的那一筆
+                        changed = strip(call("/api/tracking/state")["trackings"][0]["line"]) != strip(before)
                         took.append(call.took)
                         if changed:
                             break
@@ -2885,6 +3060,9 @@ def main():
                     gate.set()
                     talk.join(30)
                     svc.end()
+                remind_text = f"「同名單」{a1}裝箱 ✓ {hms(7)}{spot}"
+                assert [(n["kind"], n["text"]) for n in saved_notices()] == [("出事", jam), ("提醒", remind_text)], \
+                    ("背景讀到裝箱：提醒說一次；取消的揀貨不說", saved_notices())
                 note = [e["text"] for e in said(box["lines"], "system") if e["text"].startswith("📍")]
                 assert note == ["📍 追蹤：往前 2 小時的紀錄裡，沒有名字或編號對得到「是什麼意思」的訂單；這一句交給 AI。"], note
                 assert [e["text"] for e in said(box["lines"], "chat") if e.get("role") == "assistant"] == ["追蹤就是一直看著它走到哪。"]
@@ -2912,8 +3090,8 @@ def main():
                         return json.dumps(text, ensure_ascii=False)
                     try:
                         page.go(url, ready=f"{entries}.length === 1")
-                        assert page.js(entries) == [["📍 追蹤中", lines_now()[tid]["line"], "inline-block"]] and page.js(shown) == [jam], \
-                            ("打開網頁：在追的一則、通知一則", page.js(entries), page.js(shown))
+                        assert page.js(entries) == [["📍 追蹤中", lines_now()[tid]["line"], "inline-block"]] and page.js(shown) == [jam, remind_text], \
+                            ("打開網頁：在追的一則、通知與提醒各一則", page.js(entries), page.js(shown))
                         # 2026-12-18 整理：數據分析的 📊（分頁與按鈕）拿掉了，看圖的 📷 留著；右欄可以放大、縮小（看工具回傳）
                         assert page.js("!document.body.innerText.includes('📊') && document.getElementById('attach-btn').textContent") == "📷", \
                             ("📊 拿掉、📷 留著", page.js("document.body.innerText.includes('📊')"))
@@ -2941,12 +3119,38 @@ def main():
                         two = page.until(f"{entries}.length === 2 && !trackBar.classList.contains('show') && {entries}", what="點了：開始那一張")
                         picked = next(t for t in lines_now().values() if t["key"] == many["choices"][0]["key"])
                         assert two[1] == ["📍 追蹤中", picked["line"], "inline-block"] and picked["line"].startswith(f"「{picked['name']}」"), two
+                        # 提醒（〈st4r〉規則 7）：還有沒到的時機的那一則才有「⏰ 提醒我」；點了輸入框上面列時機（字照伺服器的），點一個就等、
+                        # 進度下面寫「⏰ 等：…」、在等的不再列；✖ 取消；那一步到了另外一則（⏰ 提醒），取消的不說
+                        cards = "[...chatLog.querySelectorAll('.entry.track')]"
+                        asks = f"{cards}.map(e => e.querySelector('.track-ask').style.display)"
+                        assert page.js(asks) == ["none", "inline-block"], ("第一張的時機都到了；點的那一張有", page.js(asks))
+                        texts = [o["text"] for o in picked["options"]]
+                        opened = "remindBar.classList.contains('show') && [...document.querySelectorAll('#remind-opts button')].map(b => b.textContent)"
+                        page.js(f"{cards}[1].querySelector('.track-ask').click(); 1")
+                        assert page.until(opened, what="列時機") == texts and len(texts) == 2, (page.js(opened), texts)
+                        waits = f"[...{cards}[1].querySelectorAll('.track-remind')].map(r => r.firstChild.textContent)"
+                        page.js("document.querySelectorAll('#remind-opts button')[0].click(); 1")
+                        page.until(f"!remindBar.classList.contains('show') && {waits}.length === 1", what="點了：等")
+                        page.js(f"{cards}[1].querySelector('.track-ask').click(); 1")
+                        assert page.until(opened, what="在等的不再列") == texts[1:], page.js(opened)
+                        page.js("document.querySelectorAll('#remind-opts button')[0].click(); 1")
+                        assert page.until(f"{waits}.length === 2 && {waits}", what="兩個都在等") == [f"⏰ 等：{t}" for t in texts]
+                        page.js(f"{cards}[1].querySelectorAll('.track-remind button')[1].click(); 1")
+                        page.until(f"{waits}.length === 1", what="✖ 取消")
+                        assert [r["key"] for r in lines_now()[picked["id"]]["reminders"]] == ["1:揀貨"], "網頁按的取消：伺服器取消了"
+                        src.n = heads + 5                                              # 點的那一張揀貨、裝箱都到了：揀貨說一次，取消的裝箱不說
+                        svc.tick()
+                        picked_said = f"「{picked['name']}」{texts[0]} ✓ {hms(8)}{spot}"
+                        reminds = "[...chatLog.querySelectorAll('.entry.notice.remind')].map(e => [e.children[0].textContent, e.children[1].textContent])"
+                        got = page.until(f"{reminds}.length === 2 && {reminds}", what="到了：另外一則")
+                        assert got == [["⏰ 提醒", remind_text], ["⏰ 提醒", picked_said]], got
+                        assert page.until(f"{waits}[0].includes('✓') && {waits}", what="打勾") == [f"⏰ {texts[0]} ✓ {hms(8)}"], page.js(waits)
                         page.js("[...chatLog.querySelectorAll('.entry.track')][1].querySelector('.track-stop').click(); 1")
                         page.until(f"{entries}[1][0] === '📍 追蹤：已停止' && {entries}[1][2] === 'none'", what="停止追蹤")
                         assert lines_now()[picked["id"]]["status"] == "stopped", "網頁按的停止：伺服器停了"
-                        page.reload(ready=f"{entries}.length === 2 && {shown}.length === 1")
+                        page.reload(ready=f"{entries}.length === 2 && {shown}.length === 3")
                         time.sleep(1.5)                                                 # 再讀一兩次：不多出來
-                        assert [x[0] for x in page.js(entries)] == ["📍 追蹤中", "📍 追蹤：已停止"] and page.js(shown) == [jam], \
+                        assert [x[0] for x in page.js(entries)] == ["📍 追蹤中", "📍 追蹤：已停止"] and page.js(shown) == [jam, remind_text, picked_said], \
                             ("重新整理：每一則一次", page.js(entries), page.js(shown))
                         said_none = f"[...chatLog.querySelectorAll('.entry.system')].filter(e => e.textContent.includes({js_text(none[0]['none'])})).length"
                         before = page.js(said_none)
@@ -2958,7 +3162,8 @@ def main():
                 svc = track._service["it"] = service()
                 svc.tick()
                 one = call("/api/tracking/state")["trackings"][0]
-                assert one["id"] == tid and [n["text"] for n in one["notices"]] == [jam] and len(saved_notices()) == 1, "重新開：接著追，送過的不再送"
+                assert one["id"] == tid and [n["text"] for n in one["notices"]] == [jam, remind_text] and len(saved_notices()) == 2, \
+                    "重新開：接著追，送過的（提醒也是）不再送"
                 assert call("/api/tracking/stop", {"id": tid}) == {"ok": True} and call("/api/tracking/stop", {"id": tid}) == {"ok": False}
                 n, kept = len(reads), saved_lines()
                 src.n, now[0] = heads + 4, 40.0
@@ -3709,10 +3914,16 @@ def main():
                           "（還沒結束的只有一個就是它）、對不到交回；只留帶著這一張或它的貨品的紀錄；進度照卡寫（做完的一輪收成一格、退回幾次、"
                           "等了多久、走完一輪寫下一步、車在哪），變了才寫新的一則；出事、完成、結束各說一次；狀態記憶太舊照實說；"
                           "重新開從存檔接著讀、送過的不再送；沒有在追不讀網頁、不留狀態記憶；之後又收、出了 300 張照樣對得到", t_tracking),
+                         ("提醒（假的第二個系統：卡寫「提醒：揀貨、裝箱」）：還沒到的時機照卡、計畫與拓樸列（照會發生的順序、在等的與到了的不再列、"
+                          "網頁最多列幾個、卡上沒寫不列）；點了等，第一次出現時跟進度同一次讀說一次（字照實際的那一站）；點的時候已經到了直接說幾點到；"
+                          "不是時機的照實說；取消的、停止追蹤的不說；結束了還沒到的說一次沒等到、寫停在哪；先說到了的再說完成；重新開接著等、不重說；"
+                          "不重複的步驟一個時機", t_reminders),
                          ("追蹤放進網頁（假的第二個系統，照讀法檔的 track 一節建）：/track 對到好幾張列按鈕（程式寫的字、最多幾顆）、點了開始；"
                           "網頁讀的那一則跟存檔只差等了幾秒、通知照存檔；AI 回答到一半時照樣讀得到、進度照樣變；對不到照實說或交回一般的對話；"
                           "追蹤的字不進 AI 的對話紀錄；重新開接著追、送過的不再送；停了不讀不寫、重新開不接；網頁每 1 秒讀、通知只顯示一次；"
-                          "無頭的 Chrome 真的開網頁（沒有 Chrome 略過）：一包一則照讀到的更新、📊 拿掉 📷 留著、右欄放大縮小、一般的對話照樣通、按鈕、點了開始、停止、重新整理不重複、對不到照實說", t_tracking_web),
+                          "提醒的路由（列的時機、設、取消、不是時機的照實說；到了的通知寫進存檔）；"
+                          "無頭的 Chrome 真的開網頁（沒有 Chrome 略過）：一包一則照讀到的更新、📊 拿掉 📷 留著、右欄放大縮小、一般的對話照樣通、按鈕、點了開始、停止、重新整理不重複、對不到照實說；"
+                          "「⏰ 提醒我」列時機、點了一行在等、✖ 取消的不說、到了另外一則與打勾、重新整理與重新啟動不重複", t_tracking_web),
                          ("推來之前改了什麼：從推來的那一行出發，地圖「影響」寫著它的節推來之前的最後幾筆（整頁存檔只列改了的、沒有前一次列那個程式的參數）、"
                           "設定頁現在的值、沒有紀錄的節寫一行；已知裡有的不再列；推來那一刻取已知裡時間對得上的那一行；沒有地圖、不歸任何一節管是空的", t_datamap_changes),
                          ("推來之前改了什麼放進已知：問處理建議的交辦看得到、可以直接引用；附上的紀錄拿掉重複的行；沒查到原因不叫模型時回覆照樣列；沒有地圖照舊", t_pushed_changes),

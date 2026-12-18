@@ -436,6 +436,10 @@ def t_track():
     def hms(sec: float) -> str:
         return (base + timedelta(seconds=sec)).astimezone().strftime('%H:%M:%S')
     done = f'「S1 模擬」完成 ✓ {hms(260)}，送出後 4 分（第 1 站 1 分 40 秒、第 2 站 1 分 40 秒）｜amr_07 停在 p1 號點「送貨乙」'
+    p0, p1 = 'p0 號點「取貨甲」', 'p1 號點「送貨乙」'
+    reminds = [f'「S1 模擬」第 1 站 {p0}到站 ✓ {hms(120)}｜amr_07 到了 {p0}', f'「S1 模擬」第 1 站 {p0}這站做完 ✓ {hms(140)}｜amr_07 停在 {p0}',
+               f'「S1 模擬」第 2 站 {p1}到站 ✓ {hms(230)}｜amr_07 到了 {p1}', f'「S1 模擬」第 2 站 {p1}這站做完 ✓ {hms(250)}｜amr_07 到了 {p1}']
+    keys = ['1:到站', '1:這站做完', '2:到站', '2:這站做完']
     last = ('「S1 模擬」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 p0 號點「取貨甲」 ✓ 1 分 40 秒 → 第 2 站 p1 號點「送貨乙」 ✓ 1 分 40 秒 → 完成 ✓'
             '｜amr_07 停在 p1 號點「送貨乙」')
     with tempfile.TemporaryDirectory() as tmp:
@@ -443,11 +447,34 @@ def t_track():
         meta = track_run(run)
         got = sim.track_report(run, meta)
         assert got['problems'] == [], got['problems']
-        replay, restart = got['replay'], got['restart']
+        replay, restart, cancel = got['replay'], got['restart'], got['cancel']
         assert (replay['notices'], replay['last'], replay['seen'], replay['started'], replay['read_first'], replay['read_last']) == (
-            [done], last, at(21), at(21), at(21), at(261)), replay
+            reminds + [done], last, at(21), at(21), at(21), at(261)), replay
         assert replay['lags'] and all(v[:2] == [1.0, 1.0] for v in replay['lags'].values()), ('每一步：看得到之後的第一秒', replay['lags'])
-        assert (restart['resumed'], restart['notices'], restart['last']) == ([replay['folder']], [done], last), restart
+        assert (replay['reminders'], replay['remind_lags']) == ({k: 'said' for k in keys}, {k: 1.0 for k in keys}), \
+            ('提醒（〈st4r〉規則 1）：讀到計畫列出來就全部點，每一個在進度第一次有那一步的那一次讀說', replay['reminders'], replay['remind_lags'])
+        assert (restart['resumed'], restart['notices'], restart['last']) == ([replay['folder']], reminds + [done], last), restart
+        gone, stop = f'取消 ✗ {hms(133)}，', f'停在第 1 站 {p0}的「到站」'
+        heads = [n.split('｜')[0] for n in cancel['notices']]
+        assert (heads[0], heads[2:], cancel['cut']) == (f'「S1 模擬」第 1 站 {p0}到站 ✓ {hms(120)}（點的時候已經到了）', [
+            f'「S1 模擬」第 1 站 {p0}這站做完沒等到：{gone}{stop}', f'「S1 模擬」第 2 站 {p1}到站沒等到：{gone}{stop}'], at(130)), cancel
+        assert heads[1].startswith(f'「S1 模擬」{gone}送出後 1 分 53 秒，{stop}：') and cancel['reminders'] == {
+            '1:到站': 'said', '1:這站做完': 'missed', '2:到站': 'missed', '2:這站做完': 'cancelled'}, cancel
+        assert cancel['late'] == {'at': at(121), 'answer': {'said': f'第 1 站 {p0}到站', 'ts': meta['flow']['rounds'][0]['steps']['到站'][0]}}, \
+            ('過了才點：點的那一刻直接說幾點到（規則 4）', cancel['late'])
+        again = sim.replay(run, meta, run / 'cancel_again', cancel=sim.cancel_cut(meta))
+        said = next((run / 'cancel_again').iterdir()) / 'notices.jsonl'
+        kept = said.read_text(encoding='utf-8')
+
+        def cancel_problems(text: str | None = None, **changed) -> list[str]:
+            said.write_text(kept if text is None else text, encoding='utf-8')
+            return sim.against_cancel(run, run / 'cancel_again', meta, {**again, **changed}, at(130))['problems']
+        assert cancel_problems() == [], cancel_problems()
+        fewer = cancel_problems(''.join(x + '\n' for x in kept.splitlines() if '到站沒等到' not in x))
+        assert any(x.startswith('通知要剛好是') for x in fewer) and '提醒 2:到站 要剛好說一次：到了 0 則、沒等到 0 則' in fewer, fewer
+        assert any(x.startswith('提醒 1:這站做完 要寫') for x in cancel_problems(kept.replace(stop, f'停在第 1 站 {p0}的「這站做完」'))), '停在哪寫錯'
+        assert any(x.startswith('過了才點的 1:到站 要直接說到了') for x in cancel_problems(late={})), '過了才點沒有直接說'
+        assert any(x.startswith('點過的時機要是') for x in cancel_problems(reminded=keys[:2])), '列出來的沒有都點'
         ix = sim.place_index(place_topology(), sim.place_cfg())
 
         def back(text: str, notice: bool = False) -> list[str]:
@@ -473,15 +500,35 @@ def t_track():
         whole = sim.replay(run, meta, root)
         assert sim.against_tracking(run, root, meta, whole, True)['problems'] == [], '重播的時間也在實際跑要的 3 秒裡'
         folder = next(root.iterdir())
-        prog, notes = folder / 'progress.jsonl', folder / 'notices.jsonl'
-        keep = (prog.read_text(encoding='utf-8'), notes.read_text(encoding='utf-8'))
-        lines, end = [json.loads(x) for x in keep[0].splitlines()], json.loads(keep[1].splitlines()[0])['at']
+        prog, notes, track_file = folder / 'progress.jsonl', folder / 'notices.jsonl', folder / 'track.json'
+        keep = (prog.read_text(encoding='utf-8'), notes.read_text(encoding='utf-8'), track_file.read_text(encoding='utf-8'))
+        said = [json.loads(x) for x in keep[1].splitlines()]
+        lines, end = [json.loads(x) for x in keep[0].splitlines()], next(n['at'] for n in said if n['kind'] == '完成')
 
-        def problems(progress: list | None = None, notices: str | None = None, live: bool = False, **changed) -> list[str]:
+        def problems(progress: list | None = None, notices: str | None = None, live: bool = False, status: dict | None = None, **changed) -> list[str]:
             prog.write_text(''.join(json.dumps(x, ensure_ascii=False) + '\n' for x in progress) if progress is not None else keep[0], encoding='utf-8')
             notes.write_text(keep[1] if notices is None else notices, encoding='utf-8')
+            saved = json.loads(keep[2])
+            for r in saved['reminders']:
+                r['status'] = (status or {}).get(r['key'], r['status'])
+            track_file.write_text(json.dumps(saved, ensure_ascii=False), encoding='utf-8')
             return sim.against_tracking(run, root, meta, {**whole, **changed}, live)['problems']
-        assert problems(notices=keep[1] * 2) == ["通知要剛好是 ['完成']，是 ['完成', '完成']"], '完成說了兩次'
+
+        def told(add: dict | None = None, drop: str = '', change: tuple = ()) -> str:
+            """通知改一下寫回去：add 多一則、drop 拿掉那一個 id、change＝(id, {欄位: 值}) 改那一則。"""
+            out = [n for n in said if n['id'] != drop] + ([add] if add else [])
+            return ''.join(json.dumps({**n, **change[1]} if change and n['id'] == change[0] else n, ensure_ascii=False) + '\n' for n in out)
+        first = said[0]
+        assert problems(notices=told(add=said[-1])) == ["通知要剛好是 ['完成']，是 ['完成', '完成']"], '完成說了兩次'
+        assert any(x.startswith('提醒 1:到站 要剛好說一次：到了 2 則') for x in problems(notices=told(add=first))), '提醒說了兩次'
+        assert any(x.startswith('提醒 1:到站 要剛好說一次：到了 0 則') for x in problems(notices=told(drop=first['id']))), '提醒沒說'
+        wrong = told(change=(first['id'], {'text': first['text'].replace(f'第 1 站 {p0}', f'第 1 站 {p1}')}))
+        assert any(x.startswith('提醒 1:到站 要寫「') for x in problems(notices=wrong)), '站寫錯（評測照送的站與拓樸自己寫）'
+        assert any('要在進度第一次有它的那一次讀' in x for x in problems(notices=told(change=(first['id'], {'at': first['at'] + 1})))), '晚一次讀才說'
+        assert '提醒 2:到站 是 cancelled，卻說了' in problems(status={'2:到站': 'cancelled'}), '取消的說了'
+        assert '提醒 2:到站 走完了還在等' in problems(notices=told(drop='提醒 2:到站'), status={'2:到站': 'waiting'}), '走完了還在等'
+        assert any(x.startswith('提醒 1:到站 從事件到說了 6.00 秒，超過 3.0 秒')
+                   for x in problems(notices=told(change=(first['id'], {'at': first['at'] + 5})), live=True)), '實際跑：提醒慢了'
         assert problems(progress=lines + [{**lines[-1], 'at': end + 5}]) == [f'走完之後還有進度（{end + 5:.1f}）'], '走完之後還寫進度'
         fewer = lines[:2] + [{**lines[0], 'at': (lines[1]['at'] + lines[2]['at']) / 2}] + lines[2:]
         assert any('到過的步驟變少了' in x for x in problems(progress=fewer)), '到過的步驟變少了'
@@ -515,13 +562,18 @@ def t_track():
         meta['flow'] = sim.against_flow([json.loads(x) for x in (real / 'events.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()], meta)
         with tempfile.TemporaryDirectory() as tmp:
             got = sim.against_tracking(real, Path(tmp) / 'r', meta, sim.replay(real, meta, Path(tmp) / 'r'), False)
-        assert got['problems'] == [] and len(got['notices']) == 1, (real, got['problems'])
+            cut = sim.cancel_cut(meta)
+            gone = sim.against_cancel(real, Path(tmp) / 'c', meta, sim.replay(real, meta, Path(tmp) / 'c', cancel=cut), cut)
+        assert got['problems'] == [] and len(got['notices']) == 5 and got['reminders'] == {k: 'said' for k in sim.occasion_keys(meta)}, \
+            (real, got['problems'], got['reminders'])
+        assert gone['problems'] == [], (real, gone['problems'])
 
 
 def web_replay(run: Path, meta: dict) -> tuple[list[dict], dict]:
     """網頁跟著跑、照紀錄的時間重播（時鐘、資料庫、網頁同 sim.replay）：真的網頁追蹤（web_app/track.py——對話框的「/track <名字>」、背景的 tick、
-    /api/tracking/state 給的狀態），像 sim.Page 那樣：還沒開始時每秒打一次，開始之後每秒 tick、每 TRACK_POLL 秒讀一次狀態，走完就停
-    → ([每一次讀到的 {at, **狀態}], {started, finished, answer})；網頁的存檔寫在 run/tracking_web/files。"""
+    /api/tracking/state 給的狀態），像 sim.Page 那樣：還沒開始時每秒打一次，開始之後每秒 tick、每 TRACK_POLL 秒讀一次狀態，狀態裡列出
+    sim.REMIND_AT 就點一次（網頁的按鈕走的 track.action；〈st4r〉規則 2），走完就停 → ([每一次讀到的 {at, **狀態}], {started, finished, answer,
+    reminded})；網頁的存檔寫在 run/tracking_web/files。"""
     cfg = sim.place_cfg()
     rows = [json.loads(x) for x in (run / 'events.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
     lines = [json.loads(x) for x in (run / 'api' / 'live.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
@@ -539,7 +591,7 @@ def web_replay(run: Path, meta: dict) -> tuple[list[dict], dict]:
     board = sim.track_board(run / 'tracking_web' / 'files', sim.Recorded(rows, clock), get, clock)
     kept, service = dict(track._service), track.Service([track.Group(board, 24, '工作包')])
     track._service['it'] = service
-    states, page = [], {'started': None, 'finished': None, 'answer': {}}
+    states, page = [], {'started': None, 'finished': None, 'answer': {}, 'reminded': {}}
     try:
         for line in lines:
             now.update(at=line['at'], line=line)
@@ -555,6 +607,9 @@ def web_replay(run: Path, meta: dict) -> tuple[list[dict], dict]:
             for k in range(round(1 / sim.TRACK_POLL)):
                 now['at'] = line['at'] + k * sim.TRACK_POLL
                 states.append({'at': now['at'], **service.state()})
+                listed = next((t for t in states[-1]['trackings'] if sim.REMIND_AT in {o['key'] for o in t['options'] or []}), None)
+                if not page['reminded'] and listed:
+                    page['reminded'] = {'at': now['at'], 'answer': track.action('remind', {'id': listed['id'], 'key': sim.REMIND_AT})}
                 if any(t['status'] != 'tracking' for t in states[-1]['trackings']):
                     page['finished'] = now['at']
                     return states, page
@@ -591,7 +646,10 @@ def t_web():
         assert (page['started'], page['finished'], got['polls'], got['done_lag']) == (t0 + 21, t0 + 261, len(states), 1.0), \
             ('送出看得到的那一秒就開始、完成看得到的那一秒狀態就走完', page, got['polls'], got['done_lag'])
         assert got['lags'] and all(v[:2] == [1.0, 1.0] for v in got['lags'].values()), ('每一步：看得到之後的那一次 tick、緊接著的那一次讀狀態', got['lags'])
-        assert got['notices'] == [json.loads(notes)['text']] and got['notices'][0].startswith('「S1 模擬」完成 ✓'), got['notices']
+        assert got['notices'] == [json.loads(x)['text'] for x in notes.splitlines()] and got['notices'][0].startswith(
+            f'「S1 模擬」第 2 站 p1 號點「送貨乙」到站 ✓ ') and got['notices'][1].startswith('「S1 模擬」完成 ✓'), got['notices']
+        assert (page['reminded']['answer'], got['remind_lag']) == ({'wait': '第 2 站 p1 號點「送貨乙」到站'}, 1.0), \
+            ('〈st4r〉規則 2：列出來就點、看得到之後的那一次 tick 就說', page['reminded'], got['remind_lag'])
         assert got['last'] == saved[-1]['line'] and states[-1]['trackings'][0]['status'] == 'done', got['last']
 
         def latest(at: float) -> str:
@@ -600,10 +658,14 @@ def t_web():
         assert moved and all(wait.sub('', t['line']) == wait.sub('', latest(t['at'])) for t in moved), \
             '狀態裡的「等了幾秒」照讀的時候算（存檔照舊是步驟或位置變了才寫一則），其他一樣'
         assert len(saved) < len({x['trackings'][0]['line'] for x in states}), '存檔的則數比狀態裡出現過的句子少（等了幾秒不寫存檔）'
-        assert all(x['trackings'][0]['notices'] == [] for x in states[:-1]) and len(states[-1]['trackings'][0]['notices']) == 1, '完成的通知在走完的那一次才有'
+        counts = [len(x['trackings'][0]['notices']) for x in states]
+        assert counts == sorted(counts) and counts[-2:] == [1, 2] and states[counts.index(1)]['at'] == t0 + 231, \
+            '提醒在第 2 站到站看得到的那一秒才有、完成的通知在走完的那一次才有'
 
         late = problems([{**x, 'at': x['at'] + 5} for x in states])
-        assert any('超過 3.0 秒' in x for x in late) and any(x.startswith('完成的通知到網頁的狀態 6.0 秒') for x in late), late
+        assert any('超過 3.0 秒' in x for x in late) and any(x.startswith('完成的通知到網頁的狀態 6.0 秒') for x in late) \
+            and any(x.startswith('提醒 2:到站 到網頁的狀態 6.0 秒') for x in late), late
+        assert any(x.startswith('網頁跟著跑：沒有點到提醒 2:到站') for x in problems(reminded={'at': t0, 'answer': {'problem': 'x'}})), '沒有點到'
         change = next(i for i in range(1, len(states)) if wait.sub('', states[i]['trackings'][0]['line']) != wait.sub('', states[i - 1]['trackings'][0]['line']))
 
         def stale(out: list) -> None:

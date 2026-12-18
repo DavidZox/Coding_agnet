@@ -1,6 +1,7 @@
 """追蹤放進網頁（規劃書 14.6 第 2 段；框架討論紀錄第 5 節〈st4w〉）：伺服器在背景每 TRACK_TICK_SEC 秒讀一次（agent_core/tracking.py 的 Board），
 跟對話分開——不用對話的那一把鎖，AI 在回答的時候進度照樣更新、通知照樣出現；追蹤的字（開始、進度、通知）不進 AI 的對話紀錄。
-開始：「/track …」「追蹤 …」（command）或點對到的那幾個的按鈕（start）；停止（stop）；網頁每 1 秒讀的狀態（state）。全部是程式，不叫 AI。
+開始：「/track …」「追蹤 …」（command）或點對到的那幾個的按鈕（start）；停止（stop）；提醒（〈st4r〉）：點一個還沒到的時機（remind）、
+取消在等的（unremind）；網頁每 1 秒讀的狀態（state）。全部是程式，不叫 AI；提醒的字也不進 AI 的對話紀錄。
 哪個系統、照哪一張卡追只在資料：技能書底下讀法檔（services/*.json）有 track 一節的那幾份，一份一組（tracking.setup）。"""
 import glob
 import json
@@ -142,10 +143,22 @@ class Service:
         with self.lock:
             return any(g.board.stop(tid) for g in self.groups)
 
-    def state(self):
-        """網頁每 1 秒讀的：{trackings: [Board.view 的每一個（多帶 group：第幾組）], problem, every}。"""
+    def remind(self, tid, key):
+        """點了一個時機（〈st4r〉）→ 那一組的 Board.remind：{wait}（開始等）、{said, ts}（已經到了）、{problem}。"""
         with self.lock:
-            out = [dict(v, group=k) for k, g in enumerate(self.groups) for v in g.board.view(TRACK_SHOW_DONE_SEC)]
+            got = [g.board.remind(tid, key) for g in self.groups if any(t.id == tid for t in g.board.trackers)]
+            return got[0] if got else {"problem": "沒有在追這一個"}
+
+    def unremind(self, tid, key):
+        with self.lock:
+            return any(g.board.unremind(tid, key) for g in self.groups)
+
+    def state(self):
+        """網頁每 1 秒讀的：{trackings: [Board.view 的每一個（多帶 group：第幾組；options 最多 TRACK_CHOICES_MAX 個，more 是還有幾個）], problem, every}。"""
+        with self.lock:
+            out = [dict(v, group=k, options=None if v["options"] is None else v["options"][:TRACK_CHOICES_MAX],
+                        more=max(0, len(v["options"] or []) - TRACK_CHOICES_MAX))
+                   for k, g in enumerate(self.groups) for v in g.board.view(TRACK_SHOW_DONE_SEC)]
             return {"trackings": out, "problem": "；".join(x for x in (self.problem, self.broken) if x), "every": self.every}
 
 
@@ -189,9 +202,13 @@ def command(message, stream):
 
 
 def action(what, body):
-    """網頁的按鈕：start（按鈕帶的編號）、stop（追蹤的編號）。"""
+    """網頁的按鈕：start（按鈕帶的編號）、stop（追蹤的編號）、remind 與 unremind（追蹤的編號 id、時機 key）。"""
     if what == "start":
         return service().start(str(body.get("key") or ""))
     if what == "stop":
         return {"ok": service().stop(str(body.get("id") or ""))}
+    if what == "remind":
+        return service().remind(str(body.get("id") or ""), str(body.get("key") or ""))
+    if what == "unremind":
+        return {"ok": service().unremind(str(body.get("id") or ""), str(body.get("key") or ""))}
     raise ValueError(f"沒有 {what} 這個動作")

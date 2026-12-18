@@ -41,6 +41,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 資訊統整第 1 階段第 4 步的提醒第一段（2026-12-18）：自我測試 `--save-baseline <20261218_160718_phase_check> --only domain_selftest`（domain 82：加了 t_reminders——卡寫「提醒」的那幾步列成時機、點了等、到了說一次、點的時候已經到了、取消、停止追蹤、沒等到、重新開不重說，假的第二個系統；t_flowcards 補提醒那一行、t_tracking_web 補提醒的路由與無頭的 Chrome；rmf_sim 照舊 11，t_track、t_web 補提醒與改成取消的重播；設計筆記 2.232）。
 - 整理：csv_query 拿回來（2026-12-18）：自我測試 `--save-baseline <20261218_142049_phase_check> --only skills`（127：加回 csv_query 3 項；它原本跟數據分析一起收了，量到維運在用，見設計筆記 2.231）。
 - 凍結的工具（2026-12-18，整理之後第一次跑 `--tools`）：`--save-baseline <20261218_134841_phase_check> --only skills_sandbox`（18：api 組 12-12 加的 `t_rmf_hidden_fields` 之前沒跑過 `--tools`，基準還是 17）；`containers_sandbox` 30 照舊。
 - 整理：找原因的列猜測與演練收起來（2026-12-18）：自我測試 `--save-baseline <20261218_115401_phase_check> --only domain_selftest`（domain 81：拿掉列猜測、查證、判根據、往下一層、核對手冊的 9 項，推來的事件那幾項改成手冊沒查到原因時不叫 AI；網頁那一項（t_tracking_web）加上 📊 拿掉、📷 留著、右欄放大縮小）；`offline.json` 一併拿掉模擬事件與演練兩組的自我測試（收起來前的版本在 git 7eca157，見 `doc/收起來的部分.md`）。
