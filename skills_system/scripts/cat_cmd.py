@@ -28,7 +28,7 @@ _BINARY_HINTS = [
     ((".mcap", ".db3", ".bag"), "ROS 2 bag（錄好的數據）：沒有讀 bag 的技能；正在跑的 topic 用 ROS2_topic_echo 讀"),
     ((".pdf",), "PDF：沒有讀 PDF 的技能，請使用者轉成文字檔，或用 host_runcmd 的 pdftotext（有安裝的話）"),
     ((".zip", ".tar", ".gz", ".tgz", ".xz", ".bz2", ".7z", ".zst"), "壓縮檔：用 host_runcmd 看清單（tar -tf、unzip -l），解開後再看裡面的文字檔"),
-    ((".xlsx", ".xls", ".docx", ".pptx"), "Office 檔：請使用者另存成 CSV／文字檔"),
+    ((".xlsx", ".xls", ".docx", ".pptx"), "Office 檔：請使用者另存成 CSV／文字檔（表格用 csv_query）"),
     ((".sqlite", ".sqlite3", ".db"), "資料庫檔：用 host_runcmd 的 sqlite3（有安裝的話）查詢"),
     ((".pyc", ".so", ".o", ".a", ".bin", ".exe", ".pt", ".onnx", ".engine"), "編譯過的二進位檔：看原始碼或文件"),
 ]

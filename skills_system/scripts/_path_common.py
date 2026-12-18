@@ -1,5 +1,5 @@
 """本機路徑的共用層：list_dir（ls）、search_text（grep）、find_file、code_ast_reader、change_dir（cd）、view_file（cat）、
-file_ops、image_inspect 共用。只用標準庫。
+csv_query、file_ops、image_inspect 共用。只用標準庫。
 
 1. resolve()：把模型給的路徑換成絕對路徑（`~`、`$HOME` 展開；相對路徑相對於目前的工作目錄＝harness 的 cwd），檢查存在、
    種類（目錄／檔案）與權限，錯誤訊息一律是「[ERROR] 原因。下一步：…」。

@@ -15,7 +15,7 @@
   2026-11-18～23 的三階層（高階分工、中階、子工作階段）試過的與教訓在〈[設計筆記](doc/設計筆記與已知限制.md)〉2.55。
 - **harness 本身**（框架沿用的基礎；目標是找檔案、文件與程式分析做到穩定）：一次一個動作的主對話迴圈、會改變狀態的動作先問使用者
   （確認關卡）、**多段處理長內容**（太長的工具輸出由程式切段、每段一個 worker 提煉、每條事實附行號由程式核對）、**存檔與回顧**（每次的
-  原文存成 `#編號`，之後用 `result_recall` 等回到原文）。要用領域的技能的事交辦給領域 session；主對話自己留著的工具（共用的工具、change_dir、file_ops、host_runcmd）照舊一次一個動作。
+  原文存成 `#編號`，之後用 `result_recall` 等回到原文）。要用領域的技能的事交辦給領域 session；主對話自己留著的工具（共用的工具、change_dir、file_ops、csv_query、host_runcmd）照舊一次一個動作。
 - **凍結的工具**（照現在的樣子保留、能用，不再開發；〈[架構說明 §14](doc/架構說明.md#14-凍結的工具2026-11-17-起不再開發)〉）：
   機器人維運（Docker 容器、容器內的 ROS 2；fih_rmf_system 的調度系統 2026-12-17 起解凍、先只讀，見上面的規劃書）、
   視覺（Web 附圖、`image_inspect`、框選小工具）與語音轉文字。登記成領域，交辦給領域 session 用。
@@ -85,7 +85,7 @@ Web 左欄是對話，右欄是系統與工具回傳：每次工具回傳有兩�
 
 | 分類 | 技能 |
 |---|---|
-| 檔案系統 | `list_dir`、`search_text`、`find_file`、`change_dir`、`view_file`、`code_ast_reader`、`code_defs`、`host_runcmd`、`file_ops`（`search_text`、`view_file`、`code_ast_reader`、`code_defs` 是領域 `repo_analysis` 的工具，領域 session 用） |
+| 檔案系統 | `list_dir`、`search_text`、`find_file`、`change_dir`、`view_file`、`code_ast_reader`、`code_defs`、`host_runcmd`、`file_ops`、`csv_query`（`search_text`、`view_file`、`code_ast_reader`、`code_defs` 是領域 `repo_analysis` 的工具，領域 session 用） |
 | 容器（凍結；領域 `robotics_infra`） | `docker_containers`、`docker_images`、`docker_est`、`docker_open`、`docker_runcmd`、`docker_ctl`、`ROS2_workspace_env` |
 | ROS 2（容器內，凍結；領域 `robotics_infra`） | `ROS2_domain_id`、`ROS2_topic_list`、`ROS2_topic_echo`、`ROS2_node_list`、`ROS2_node_info`、`ROS2_param`、`ROS2_topic_pub` |
 | 系統的 API（唯讀；調度系統的領域 `rmf_dispatch` 用） | `api_query`（讀登記過的服務已經算好的結果：每個服務一份說明檔 `skills_system/services/<服務>.json` 寫查法，系統自己公開的 API 說明列出端點；程式本身不綁任何一套系統。調度系統是 `rmf`：工作包的進度、資源監控的判斷——每台在做什麼、停滯與原因、停在哪，每站的占用與排隊）；會改狀態的（派工、取消、手動交握）先拿掉 |

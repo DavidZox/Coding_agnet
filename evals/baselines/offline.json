@@ -45,9 +45,9 @@
   "total": 11
  },
  "skills": {
-  "label": "整理：數據解析收起來（拿掉 csv_query 3 項、數據技能 8 項）（2026-12-18）",
-  "passed": 124,
-  "total": 124
+  "label": "整理：csv_query 拿回來（加回 csv_query 3 項）（2026-12-18）",
+  "passed": 127,
+  "total": 127
  },
  "skills_sandbox": {
   "label": "凍結工具的自我測試：api 組加 t_rmf_hidden_fields（12-12 加的，整理之後第一次跑 --tools）（2026-12-18）",
