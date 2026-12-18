@@ -1,5 +1,6 @@
 動態區（agent_core/prompt.py 的 build_state_tail）：每次呼叫主模型時接在最後一則訊息後面、不寫進對話歷史——目前狀態（工作目錄、
-容器、ROS 2 Workspace）、Objective、檢索清單的最新一筆（tool_use_index.md 的 index_pointer）。{名稱} 是程式填的值。
+容器、ROS 2 Workspace）、Objective、檢索清單的最新一筆（tool_use_index.md 的 index_pointer）、網頁背景的現況（background：在追的、
+在等的提醒、最近的通知；只有網頁有，沒有就不寫）。{名稱} 是程式填的值。
 
 <!-- @objective -->
 ## CURRENT PRIMARY OBJECTIVE
@@ -32,3 +33,11 @@
 
 <!-- @workspace_no_target -->
 未設定
+
+<!-- @background -->
+## 背景（網頁的追蹤與提醒，程式寫的現況）
+{lines}
+使用者問背景在追什麼、在等什麼、剛剛通知了什麼，照這幾行回答，不用交辦去查。
+
+<!-- @background_more -->
+…（還有 {n} 行沒寫）

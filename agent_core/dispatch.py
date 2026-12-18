@@ -7,7 +7,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
-from .config import SKILL_DOC_PREFIX, SKILL_LOADED_MARKER, TOOL_EXEC_TIMEOUT
+from .config import SKILL_DOC_PREFIX, TOOL_EXEC_TIMEOUT
 
 from . import prompt_files, skill_spec
 from .protocol import action_text, parse_agent_reply
@@ -41,7 +41,7 @@ class DispatchMixin:
 
     def list_skills(self):
         """解析 SKILLS.md 索引：每個技能的名稱、一行描述、所屬分類（## 標題）。
-        只列出 tools/<name>.md 真的存在的技能。Web Console 的「/」選單與 CLI 的 /skills 都用這個。"""
+        只列出 tools/<name>.md 真的存在的技能。「/」的清單（direct.direct_catalog：Web Console 的「/」選單與 /skills）照它排。"""
         skills = []
         category = "其他"
         try:
@@ -61,16 +61,6 @@ class DispatchMixin:
             desc = line.split("—", 1)[1].strip() if "—" in line else ""
             skills.append({"name": name, "description": desc, "category": category})
         return skills
-
-    def manual_skill_block(self, skill_name):
-        """使用者手動按需載入技能規格時，要附在下一則使用者訊息後面的區塊。
-        內容等同 AI 自己 EXECUTE 技能名稱後系統回傳的規格，讓 AI 可以直接依其中的腳本路徑執行、
-        省掉一輪「先載規格」。技能不存在回傳 None。"""
-        doc = self._load_skill_doc(skill_name)
-        if doc is None:
-            return None
-        name = skill_name[:-3] if skill_name.endswith(".md") else skill_name
-        return _d("manual", marker=SKILL_LOADED_MARKER, prefix=SKILL_DOC_PREFIX, name=name, how=_d("manual_how"), doc=doc.rstrip())
 
     def _load_skill_doc(self, skill_name):
         """若 skill_name 對應到 tools/<skill_name>.md，回傳其內容；否則回傳 None。
@@ -190,6 +180,7 @@ class DispatchMixin:
            不做技能名稱 -> 腳本檔名的猜測或對照；AI 讀完規格後，下一輪需改用
            規格書中標明的實際腳本路徑（例如 scripts/cd_cmd.py）才會真正執行。
         2. 否則將 command 視為實際腳本路徑，以 args 為參數執行對應的 CLI 腳本並回傳結果。
+           規格寫了 background 的技能（追蹤、提醒：沒有腳本、在網頁的背景跑）用技能名稱就執行，交給網頁登記的那一段（direct.run_background）。
         3. 「交辦」{"task": {"goal", "items"}}：交給領域 session（orchestrator.run_task：核對、領域 session 選領域與技能做完、報告存成 #編號）。
            領域的工具（技能名稱或腳本）這一回合沒有放行就不執行、也不給規格，回 [ERROR]（domain_gate）。
 
@@ -214,6 +205,8 @@ class DispatchMixin:
             blocked = self.domain_gate(raw_token)
             if blocked:
                 return blocked
+            if self.background_spec(raw_token):     # 在網頁的背景跑的技能（規格寫了 background，沒有腳本）：交給網頁登記的那一段（direct.py）
+                return self.run_background(self.background_spec(raw_token), remainder)
             skill_doc = self._load_skill_doc(raw_token)
             if skill_doc is not None:
                 print(f"📖 Agent 選擇技能索引: {raw_token}（載入規格文件，尚未執行）")

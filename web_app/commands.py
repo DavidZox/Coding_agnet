@@ -1,4 +1,5 @@
-"""slash 指令：「/」選單的清單（SLASH_COMMANDS）、/menu 的說明文字、handle_slash_command。"""
+"""內建的指令：「/」選單的指令（SLASH_COMMANDS）、/menu 的說明文字、handle_slash_command。「/<技能名> <參數>」直接叫技能不在這裡
+（agent_core/direct.py、flows.direct_turn；技能的名字不能跟這裡的指令撞到，evals/chat/selftest.py 的 t_direct 擋）。"""
 from vision import DEFAULT_MODEL as VISION_MODEL
 from agent_core.config import (
     KEEP_RECENT_TOKENS,
@@ -8,10 +9,10 @@ from agent_core.config import (
     TOKEN_THRESHOLD,
     TOOL_RESULT_TOKEN_THRESHOLD,
 )
-from .state import agent, clear_pending, load_pending_skill, state
+from .state import agent, clear_pending, state
 
 
-# 「/」選單裡的功能開關與指令（技能清單另由 agent.list_skills() 提供）。args=True 代表選取後只填入、等使用者接參數。
+# 「/」選單裡的功能開關與指令（可以直接叫的技能另由 agent.direct_catalog() 提供）。args=True 代表選取後只填入、等使用者接參數。
 SLASH_COMMANDS = [
     {"cmd": "/auto on", "desc": "Auto Continue：工具結果自動帶入下一輪，不需確認", "group": "模式開關"},
     {"cmd": "/auto off", "desc": "關閉 Auto Continue（回到手動確認）", "group": "模式開關"},
@@ -23,12 +24,10 @@ SLASH_COMMANDS = [
     {"cmd": "/parallel_cal off", "desc": "壓縮改回序列處理", "group": "模式開關"},
     {"cmd": "/guard on", "desc": "執行前關卡：會改變系統狀態的技能（改檔案、重啟容器、改 ROS 2 參數、發 ROS 2 訊息…）執行前先問你（預設）", "group": "模式開關"},
     {"cmd": "/guard off", "desc": "關閉執行前關卡（只限這次執行，不建議）", "group": "模式開關"},
-    {"cmd": "/skill ", "desc": "手動載入某技能的規格，隨下一則訊息送出（直接點下方技能清單更快）", "group": "動作與查詢", "args": True},
-    {"cmd": "/skills", "desc": "列出所有可用技能", "group": "動作與查詢"},
+    {"cmd": "/skills", "desc": "列出可以直接叫的技能與用法（「/<技能名> <參數>」：程式直接執行、不叫 AI）", "group": "動作與查詢"},
     {"cmd": "/menu", "desc": "顯示完整指令說明", "group": "動作與查詢"},
     {"cmd": "/compress", "desc": "手動壓縮並歸檔目前的歷史對話", "group": "動作與查詢"},
     {"cmd": "/trajectory", "desc": "列出本次 session 記錄到的腳本執行軌跡（步驟編號、成功／失敗）", "group": "動作與查詢"},
-    {"cmd": "/track ", "desc": "📍 追蹤：後面接名字或編號的開頭（也可以說「追蹤 …」）；伺服器在背景每秒讀，對話裡一則進度一直更新，做完、結束、出事另外說；不用 AI", "group": "動作與查詢", "args": True},
     {"cmd": "/objective set ", "desc": "設定 Sticky Objective（後面接內容）", "group": "動作與查詢", "args": True},
     {"cmd": "/objective show", "desc": "查看目前的 Objective", "group": "動作與查詢"},
     {"cmd": "/objective clear", "desc": "清除 Objective", "group": "動作與查詢"},
@@ -52,17 +51,16 @@ MENU_TEXT = """可用指令：
 /objective set <內容>   設定 Sticky Objective（最高優先任務，會持續提醒 AI）
 /objective show         查看目前的 Objective
 /objective clear        清除 Objective
-/skills                 列出所有可用技能
-/skill <技能名稱>        手動載入該技能的規格，隨你下一則訊息一起送出
+/skills                 列出可以直接叫的技能與用法
 /trajectory             列出本次 session 記錄到的腳本執行軌跡（步驟編號、成功／失敗、所屬技能）
-/track <名字或編號開頭>  追蹤（也可以說「追蹤 …」）：伺服器在背景每秒讀，對話裡一則進度一直更新，做完、結束、出事另外說；
-                        對到好幾個時下面列按鈕，點一個開始；進度旁邊有「停止追蹤」。全部是程式，不用 AI，追的時候照樣可以跟 AI 對話
+/<技能名> <參數>         直接叫一個技能（程式照技能的規格讀參數、經過執行前關卡、結果存成 #編號，放進對話與 AI 的紀錄；不叫 AI）。
+                        例：/track <名字或編號開頭>（追蹤：伺服器在背景每秒讀，對話裡一則進度一直更新，做完、結束、出事另外說；
+                        對到好幾個時下面列按鈕）、/remind <什麼時候提醒你>（程式先對卡上的時機，對不出來才請 AI 從列的挑，你按「對」才等）、
+                        有骨架的技能照順序填參數或 --<參數名> <值>。用自己的話說（「幫我盯著 …」「… 到了跟我說」）的交給 AI。
 
-在輸入框打「/」會彈出選單：上半是功能開關與指令，下半是 SKILLS.md 裡的技能（依分類）。
-↑↓ 移動、Enter／Tab 選取、Esc 關閉，也可以繼續打字過濾。選指令只會填入輸入框、要再按
-Enter 才送出（避免誤點 /clear）；選技能等同 /skill <名稱>：規格立刻顯示在右欄、輸入框上方
-出現 📘 chip，下一則訊息送出時附在後面，AI 就能直接依規格裡的腳本路徑執行，省掉一輪
-「先載規格」。chip 可個別移除；slash 指令、工具決策不會消耗它。
+在輸入框打「/」會彈出選單：上半是功能開關與指令，下半是可以直接叫的技能（依分類；有骨架的照領域）。
+↑↓ 移動、Enter／Tab 選取、Esc 關閉，也可以繼續打字過濾。選指令或技能只會把「/<名字> 」填入輸入框
+（技能的用法寫在選單那一行），接著打參數、按 Enter 才送出（避免誤點 /clear）。
 
 標題列的 🧠 是主對話用的模型：點一下可以換模型，模型支援 thinking 時旁邊會有
 thinking 開關（Ollama 的 think 模式：先想再回答，比較慢；思考內容顯示在右欄的「🧠 模型的思考」卡片，不進對話）。
@@ -209,32 +207,8 @@ def handle_slash_command(message, events):
         events.append({"channel": "system", "text": agent.format_trajectory()})
         return True
     if lower == "/skills":
-        lines, cat = ["📘 可用技能（/skill <名稱> 或「/」選單可手動載入規格）："], None
-        for sk in agent.list_skills():
-            if sk["category"] != cat:
-                cat = sk["category"]; lines.append(f"\n【{cat}】")
-            lines.append(f"  {sk['name']} — {sk['description']}")
-        events.append({"channel": "system", "text": "\n".join(lines)})
+        events.append({"channel": "system", "text": agent.skills_text()})
         return True
-    if lower == "/skill" or lower.startswith("/skill "):
-        try:
-            info = load_pending_skill(text[len("/skill"):])
-        except ValueError as e:
-            events.append({"channel": "system", "text": f"⚠️ {e}"})
-            return True
-        if info["already"]:
-            events.append({"channel": "system", "text": f"ℹ️ 技能 {info['name']} 的規格已在待送清單。"})
-            return True
-        events.append({
-            "channel": "skillload", "name": info["name"], "tokens": info["tokens"],
-            "text": info["doc"],
-        })
-        events.append({"channel": "system", "text": (
-            f"📘 已手動載入技能 {info['name']} 的規格（≈{info['tokens']} tokens），會隨你下一則訊息一起送出；"
-            f"輸入框上方的 chip 可移除。"
-        )})
-        return True
-
     return False
 
 

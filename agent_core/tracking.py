@@ -1,8 +1,8 @@
 """追蹤（規劃書第 14 節；框架討論紀錄第 5 節〈st4t〉）：照流程卡等一個東西（例：一個工作包）一步一步走——對話裡一則進度一直更新，
 完成、結束、出事另外說一則。全部是程式，不叫 AI。
 
-- 開始：「/track …」「追蹤 …」後面那一段（asked）照往前看的範圍裡的紀錄對（find）：名字一樣的先，沒有就編號開頭一樣的（至少 TRACK_ID_MIN 個字），
-  再沒有就名字裡有這一段的；好幾個都對到時，還沒結束的只有一個就是它。對不到回空的（交回一般的對話）。
+- 開始：技能 track 的參數（名字或編號的開頭；「/track …」或領域 session 交給它的，web_app/track.py 的 run_track）照往前看的範圍裡的紀錄對（find）：名字一樣的先，沒有就編號開頭一樣的（至少 TRACK_ID_MIN 個字），
+  再沒有就名字裡有這一段的；好幾個都對到時，還沒結束的只有一個就是它。對不到回空的（照實說）。
 - 一個追蹤（Tracker）：從那個東西的第一筆往後讀，只留帶著對象或重複那兩節的值的紀錄；有新的就用 flowcards.walk 再走一次、寫那一則進度
   （規劃書 14.2 的寫法；到過的步驟或位置那一段變了才寫一則新的）；完成、結束、出事各說一次。
 - 一組追蹤（Board）：tick 一次讀一次新的紀錄給每一個；有在追的時候才讀即時狀態、更新狀態記憶（livestate.Memory），沒有在追就不讀、清掉
@@ -14,7 +14,7 @@
 - 提醒（框架討論紀錄第 5 節〈st4r〉第一段）：掛在一個在追的上面，時機是卡的「提醒」那幾步（重複的步驟每一輪一個，共幾輪照計畫）；
   還沒到的列給人點（options），點了（remind）跟進度同一次讀、同一次照卡走，那一步第一次出現說一次，點的時候已經到了直接說到了幾點；
   這一個結束了還沒到的說一次「沒等到」、寫停在哪；人取消（unremind）、停止追蹤的不說。
-- 用說的設提醒（〈st4r2〉第二段）：「提醒 …」「/remind …」（asked 換成 REMIND_ASK）；在追的每一個卡上的時機連同按鈕上的字（Board.asks）給程式先對
+- 用說的設提醒（〈st4r2〉第二段）：技能 remind 的參數（人的原話；「/remind …」或領域 session 交給它的）；在追的每一個卡上的時機連同按鈕上的字（Board.asks）給程式先對
   （narrow：只認按鈕上的字）；剩一個就是它，剩好幾個或一個都不剩才叫 AI 從程式列的挑（web_app/track.py、agent_core/hear.py）；人按了才等（remind 的 said
   是那一句原話，到了附在提醒後面）。對不到時給人的說法照卡寫、不寫哪一站（hint）。
 系統的東西只在資料：讀哪裡（讀法檔）、流程卡（步驟、名字、計畫、一輪、提醒）、地圖（欄位連到哪一節）、字典（那一種事件是什麼意思）。
@@ -29,8 +29,6 @@ from agent_core import datamap, eventdb, flowcards, places
 from agent_core.config import TRACK_ID_MIN
 from agent_core.livestate import Memory
 
-ASK = ("/track", "追蹤")                      # 開始追的說法（程式認的）；後面那一段是名字或編號
-REMIND_ASK = ("/remind", "提醒")              # 用說的設提醒（〈st4r2〉）的說法（程式認的）；整句交給程式先對
 QUOTES = "「」『』\"'“”‘’ 　"
 DONE, ENDED, TROUBLE = "完成", "結束", "出事"   # 通知的三種
 RESET = "資料庫重建"                           # 事件資料庫重建或還原過（〈st4d〉）：一個追蹤說一次
@@ -39,18 +37,6 @@ TRACKING, STOPPED = "tracking", "stopped"     # 存檔的 status：在追、人�
 WAIT, SAID, LOST, CANCELLED, DROPPED = "waiting", "said", "missed", "cancelled", "dropped"   # 一個提醒：在等、說了、沒等到、人取消、停止追蹤收掉
 OK, BAD, WARN = "✓", "✗", "⚠"
 NEXT = "下一步"                                # 走完一輪、下一筆還沒到：再一輪還是最後一步，紀錄來了才知道（不猜）
-
-
-def asked(text, words=ASK, verbatim=False):
-    """「/track …」「追蹤 …」（words 是 REMIND_ASK 時「/remind …」「提醒 …」）→ 後面那一段（去掉引號與空白；verbatim：用說的設提醒
-    照抄原話，只去掉前後的空白）；不是這樣開頭的（「/tracking」也不是）、後面沒有東西的回 None。"""
-    text = (text or "").strip()
-    for word in words:
-        rest = text[len(word):] if text.startswith(word) else None
-        if rest is None or (word.isascii() and rest[:1] and rest[:1] not in QUOTES + "\t"):
-            continue
-        return (rest.strip() if verbatim else rest.strip(QUOTES)) or None
-    return None
 
 
 def _sec(ts):
@@ -353,7 +339,7 @@ def hint(flow):
     reps = [st["say"] for st in flow["steps"] if st["repeat"] and st["say"] in flow["remind"]]
     once = [x for x in flow["remind"] if x not in reps]
     can = "、".join(([f"每一{word}的" + "".join(f"「{x}」" for x in reps)] if reps else []) + [f"「{x}」" for x in once])
-    return f"卡上可以提醒的是{can}；要別的時機可以再說一次，例：「提醒 {f'第幾{word}{reps[0]}' if reps else once[0]}」"
+    return f"卡上可以提醒的是{can}；要別的時機可以再說一次，例：「/remind {f'第幾{word}{reps[0]}' if reps else once[0]}」"
 
 
 def options(flow, w, memory=None, skip=()):

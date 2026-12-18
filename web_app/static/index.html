@@ -134,16 +134,12 @@
   .slash-item .desc { color: #b8bcc2; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .slash-item:hover .desc, .slash-item.active .desc { color: #e8eefc; }
   .slash-empty { padding: 8px 10px; color: #9aa0a6; }
-  #skill-strip { display: none; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; align-items: center; }
-  #skill-strip.show { display: flex; }
-  #skill-hint { font-size: 12px; color: #9aa0a6; }
-  .skill-chip {
-    background: #1f2a24; border: 1px solid #2f4a3a; color: #bfe3cf; border-radius: 12px; padding: 2px 8px;
-    font-size: 12px; display: inline-flex; gap: 6px; align-items: center;
-  }
-  .skill-chip .rm { cursor: pointer; color: #e6b95c; }
-  .entry.skillload { background: #1f2a24; border: 1px dashed #4fa37a; font-family: "Cascadia Code", Consolas, monospace; }
-  .entry.skillload .tag { color: #7fd8a8; opacity: 1; }
+  /* 🛠️ 對話框直接叫的技能（「/<技能名> <參數>」，〈mc1〉）：用法的提示、對話欄的結果與候選的按鈕 */
+  #usage-hint { display: none; margin-bottom: 6px; font-size: 12px; color: #9aa0a6; font-family: "Cascadia Code", Consolas, monospace; white-space: pre-wrap; }
+  #usage-hint.show { display: block; }
+  .entry.skill { background: #1f2a24; border: 1px solid #2f4a3a; font-family: "Cascadia Code", Consolas, monospace; white-space: pre-wrap; }
+  .entry.skill .tag { color: #7fd8a8; opacity: 1; }
+  .skill-cands { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 
   /* ===== 右欄的標題列（放大／縮小）與小按鈕 ===== */
   #right-panel.wide { flex: 1.9; }
@@ -223,7 +219,7 @@
     <button class="danger" id="decision-stop" onclick="sendDecision('stop')">⏹️ 停止本回合</button>
   </div>
   <div id="attach-strip"><span id="attach-hint">📎 已附加影像（送出時一起分析）：</span></div>
-  <div id="skill-strip"><span id="skill-hint">📘 已載入技能規格（隨下一則訊息一起送出）：</span></div>
+  <div id="usage-hint"></div>
   <div class="input-row">
     <div id="slash-menu"></div>
     <div id="attach-menu">
@@ -231,7 +227,7 @@
       <button onclick="attachFromFile()">📁 選擇檔案</button>
     </div>
     <button class="secondary" id="attach-btn" title="附加影像：框選畫面或選擇檔案" onclick="toggleAttachMenu()">📷</button>
-    <textarea id="msg" placeholder="問調度系統的事（例如：這個工作包做到哪了？某台車現在在哪？最近有沒有警告？）；打「/」選功能開關或載入技能規格（Enter 送出，Shift+Enter 換行；📷 可附加影像）"></textarea>
+    <textarea id="msg" placeholder="問調度系統的事（例如：這個工作包做到哪了？某台車現在在哪？最近有沒有警告？）；打「/」選功能開關或直接叫技能（Enter 送出，Shift+Enter 換行；📷 可附加影像）"></textarea>
     <button id="send-btn" onclick="sendMessage()">送出</button>
     <input type="file" id="file-input" accept="image/*" multiple style="display:none">
   </div>
@@ -296,16 +292,14 @@ function renderEvents(events) {
   events.forEach(ev => {
     if (ev.channel === 'chat') {
       let note = (ev.role === 'user' && ev.attachments) ? `\n📎 附加了 ${ev.attachments} 張影像` : '';
-      if (ev.role === 'user' && ev.skills && ev.skills.length) note += `\n📘 附加了技能規格：${ev.skills.join(', ')}`;
       if (ev.role === 'assistant' && ev.action) note += `\n▶ action: ${ev.action}`;
+      if (ev.role === 'skill') { renderSkill(ev); return; }
       renderEntry(chatLog, ev.role, ev.role === 'user' ? '你' : 'AI', ev.text + note);
     } else if (ev.channel === 'thought') {
       renderEntry(toolLog, 'thought', '💭 思考', ev.text);
     } else if (ev.channel === 'thinking') {
       const t = ev.text.length > 4000 ? ev.text.slice(0, 4000) + `\n…（後面還有 ${ev.text.length - 4000} 字，省略）` : ev.text;
       renderEntry(toolLog, 'thought', '🧠 模型的思考（thinking 模式；只給你看，不進對話）', t);
-    } else if (ev.channel === 'skillload') {
-      renderEntry(toolLog, 'skillload', `📘 手動載入技能規格：${ev.name}（≈${ev.tokens} tokens，隨下一則訊息送出）`, ev.text);
     } else if (ev.channel === 'vision') {
       renderEntry(toolLog, 'vision', `🖼️ 視覺分析（獨立 session，${ev.count} 張影像）` + (ev.result_id ? ` · 📄 已存檔 #${ev.result_id}` : ''), ev.text, ev.oversized);
       if (ev.result_id) attachResultLink(toolLog, ev.result_id);
@@ -329,8 +323,8 @@ function renderEvents(events) {
       renderEntry(chatLog, 'domain_ask', askTitle, ev.text);
       domainCandidates = ev.candidates || [];
     } else if (ev.channel === 'track') {
-      // 📍 追蹤的開始（/track、追蹤 …、點按鈕）：開始了就讀狀態（進度那一則由 pollTracking 畫）；好幾個列按鈕；對不到、讀不到照實說。
-      // ⏰ 用說的設提醒（提醒 …）：ev.ask 是給人看的那一張（showAsk）
+      // 📍 追蹤的開始（技能 track：/track 或交辦的領域 session 叫的、點按鈕）：開始了就讀狀態（進度那一則由 pollTracking 畫）；好幾個列按鈕；
+      // 對不到、讀不到照實說。⏰ 用說的設提醒（技能 remind）：ev.ask 是給人看的那一張（showAsk）
       if (ev.ask) showAsk(ev.ask);
       else {
         if (ev.already) renderEntry(chatLog, 'system', '📍 追蹤', `已經在追「${ev.name}」了`);
@@ -401,8 +395,6 @@ function updateStatus(stats) {
   }
   // 伺服器端附件已被消費（送出新任務）或清空時，同步清掉輸入框上方的縮圖
   if (stats.attachments === 0) clearAttachStrip();
-  // 📘 待送的技能規格以伺服器狀態為準
-  if (stats.pending_skills) syncSkillStrip(stats.pending_skills);
 }
 
 function setBusy(busy) {
@@ -413,7 +405,7 @@ function setBusy(busy) {
 
 function showDecisionBar(pendingMode) {
   // 🛡️ 執行前關卡：動作還沒執行，按鈕是「同意執行／拒絕」（同一個 /api/decision，後端依 pending mode 分流）
-  if (pendingMode === 'guard') {
+  if (pendingMode === 'guard' || pendingMode === 'direct') {   // direct：對話框直接叫的技能要確認（同一個按鈕）
     guardBar.classList.add('show');
     return;
   }
@@ -497,12 +489,13 @@ function applyDone(data) {
 
 async function sendMessage() {
   const text = msgBox.value.trim();
-  const hasPending = skillStrip.querySelectorAll('.skill-chip').length > 0 || attachStrip.querySelectorAll('.attach-item').length > 0;
-  if (!text && !hasPending) return;   // 只有 chip／附件沒有文字時，伺服器會用預設提示詞
+  const hasPending = attachStrip.querySelectorAll('.attach-item').length > 0;
+  if (!text && !hasPending) return;   // 只有附件沒有文字時，伺服器會用預設提示詞
   hideSlashMenu();
   setBusy(true);
   hideDecisionBar();
   msgBox.value = '';
+  updateUsageHint();
   try {
     applyDone(await streamPost('/api/send', { message: text }));
   } catch (e) {
@@ -805,9 +798,9 @@ VisionSnip.init({
   onError: (t) => renderEntry(toolLog, 'system', '錯誤', t),
 });
 
-// ===== 「/」選單：功能開關／指令 + 技能（選技能 = 手動按需載入規格，隨下一則訊息送出）=====
+// ===== 「/」選單：功能開關／指令 + 可以直接叫的技能（選了＝把「/<名字> 」放進輸入框，下面寫用法；送出才執行，〈mc1〉）=====
 const slashMenu = document.getElementById('slash-menu');
-const skillStrip = document.getElementById('skill-strip');
+const usageHint = document.getElementById('usage-hint');
 let catalog = { commands: [], skills: [] };
 let slashItems = [];   // 目前顯示的可選項目（扁平，供 ↑↓ 移動）
 let slashActive = -1;
@@ -822,7 +815,9 @@ function updateSlashMenu() {
   const q = slashQuery();
   if (q === null) { hideSlashMenu(); return; }
   const cmds = catalog.commands.filter(c => c.cmd.toLowerCase().includes(q) || (c.desc || '').toLowerCase().includes(q));
-  const skills = catalog.skills.filter(s => s.name.toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q) || (s.category || '').toLowerCase().includes(q));
+  const word = q.split(/\s/)[0];
+  const skills = q.includes(' ') ? [] : catalog.skills.filter(s => s.name.toLowerCase().includes(word) || (s.description || '').toLowerCase().includes(word) || (s.group || '').toLowerCase().includes(word));
+  if (!cmds.length && !skills.length && q.includes(' ')) { hideSlashMenu(); return; }   // 在打技能的參數：選單收起來
   slashItems = []; slashMenu.innerHTML = '';
   const addSection = (title) => { const h = document.createElement('div'); h.className = 'slash-section'; h.textContent = title; slashMenu.appendChild(h); };
   const addGroup = (title) => { const g = document.createElement('div'); g.className = 'slash-group'; g.textContent = title; slashMenu.appendChild(g); };
@@ -840,11 +835,11 @@ function updateSlashMenu() {
     cmds.forEach(c => { if (c.group !== last) { addGroup(c.group); last = c.group; } addItem({ type: 'command', ...c }, c.cmd, c.desc); });
   }
   if (skills.length) {
-    addSection('📘 技能（選取 = 手動載入規格，隨下一則訊息送出）');
+    addSection('🛠️ 直接叫技能（選了放進輸入框，接著打參數再送出；程式執行、不叫 AI）');
     let last = null;
     skills.forEach(s => {
-      if (s.category !== last) { addGroup(s.category); last = s.category; }
-      addItem({ type: 'skill', ...s }, '/skill ' + s.name, s.description);
+      if (s.group !== last) { addGroup(s.group); last = s.group; }
+      addItem({ type: 'skill', ...s }, '/' + s.name, s.description || s.usage[0]);
     });
   }
   if (!slashItems.length) { const e = document.createElement('div'); e.className = 'slash-empty'; e.textContent = '沒有符合的指令或技能'; slashMenu.appendChild(e); }
@@ -867,33 +862,40 @@ async function selectSlashItem(item) {
     msgBox.setSelectionRange(msgBox.value.length, msgBox.value.length);
     return;
   }
-  msgBox.value = '';
-  await loadSkill(item.name);
+  fillInput('/' + item.name + ' ');
+}
+function fillInput(text) {
+  // 把一句放進輸入框（不送出）：選了技能、點了候選的按鈕都走這裡；用法寫在下面
+  msgBox.value = text;
   msgBox.focus();
+  msgBox.setSelectionRange(msgBox.value.length, msgBox.value.length);
+  updateUsageHint();
 }
-async function loadSkill(name) {
-  try {
-    const data = await VisionSnip.postJSON('/api/skill/load', { name });
-    if (data.error) { renderEntry(toolLog, 'system', '錯誤', data.error); return; }
-    if (data.already) { renderEntry(toolLog, 'system', '系統', `ℹ️ 技能 ${name} 的規格已在待送清單。`); return; }
-    renderEntry(toolLog, 'skillload', `📘 手動載入技能規格：${data.name}（≈${data.tokens} tokens，隨下一則訊息送出）`, data.doc);
-    syncSkillStrip(data.pending);
-  } catch (e) {
-    renderEntry(toolLog, 'system', '錯誤', '載入技能規格失敗：' + e);
-  }
+function updateUsageHint() {
+  // 輸入框是「/<技能名> …」：下面寫那個技能的用法（伺服器照規格寫的）；不是就收起來
+  const m = /^\/([A-Za-z_][A-Za-z0-9_]*)(\s|$)/.exec(msgBox.value);
+  const sk = m && catalog.skills.find(s => s.name === m[1]);
+  usageHint.textContent = sk ? '用法：' + sk.usage.join('\n　　　') : '';
+  usageHint.classList.toggle('show', !!sk);
 }
-function syncSkillStrip(names) {
-  skillStrip.querySelectorAll('.skill-chip').forEach(el => el.remove());
-  (names || []).forEach(name => {
-    const chip = document.createElement('span'); chip.className = 'skill-chip'; chip.dataset.name = name;
-    const t = document.createElement('span'); t.textContent = '📘 ' + name; chip.appendChild(t);
-    const rm = document.createElement('span'); rm.className = 'rm'; rm.textContent = '✕'; rm.title = '移除（不會隨下一則訊息送出）';
-    rm.onclick = async () => { const d = await VisionSnip.postJSON('/api/skill/remove', { name }); syncSkillStrip(d.pending); };
-    chip.appendChild(rm); skillStrip.appendChild(chip);
+function renderSkill(ev) {
+  // 🛠️ 直接叫的技能的結果（對話欄；全文在右欄與 #編號）：要人決定的候選做成按鈕，點了把改好的那一句放進輸入框
+  renderEntry(chatLog, 'skill', '🛠️ /' + ev.name + (ev.result_id ? ` · 📄 #${ev.result_id}` : ''), ev.text);
+  if (ev.result_id) attachResultLink(chatLog, ev.result_id);
+  if (!(ev.candidates || []).length) return;
+  const box = document.createElement('div');
+  box.className = 'skill-cands';
+  ev.candidates.forEach(c => {
+    const b = document.createElement('button');
+    b.className = 'secondary';
+    b.textContent = c.text;
+    b.title = c.fill;
+    b.onclick = () => fillInput(c.fill);
+    box.appendChild(b);
   });
-  skillStrip.classList.toggle('show', (names || []).length > 0);
+  chatLog.lastElementChild.appendChild(box);
 }
-msgBox.addEventListener('input', updateSlashMenu);
+msgBox.addEventListener('input', () => { updateSlashMenu(); updateUsageHint(); });
 document.addEventListener('click', (e) => {
   if (!slashMenu.contains(e.target) && e.target !== msgBox) hideSlashMenu();
 });

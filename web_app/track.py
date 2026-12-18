@@ -1,8 +1,11 @@
 """追蹤放進網頁（規劃書 14.6 第 2 段；框架討論紀錄第 5 節〈st4w〉）：伺服器在背景每 TRACK_TICK_SEC 秒讀一次（agent_core/tracking.py 的 Board），
-跟對話分開——不用對話的那一把鎖，AI 在回答的時候進度照樣更新、通知照樣出現；追蹤的字（開始、進度、通知）不進 AI 的對話紀錄。
-開始：「/track …」「追蹤 …」（command）或點對到的那幾個的按鈕（start）；停止（stop）；提醒（〈st4r〉）：點一個還沒到的時機（remind）、
-取消在等的（unremind）；網頁每 1 秒讀的狀態（state）。這些全部是程式，不叫 AI；提醒的字也不進 AI 的對話紀錄。
-用說的設提醒（〈st4r2〉）：「提醒 …」「/remind …」（command → ask）——程式先對（tracking.narrow），剩一個就是它；剩好幾個或一個都不剩才叫 AI
+跟對話分開——不用對話的那一把鎖，AI 在回答的時候進度照樣更新、通知照樣出現；進度與通知不寫進 AI 的對話紀錄（每一輪接在最後的背景現況才有）。
+開始與用說的設提醒是兩個技能（〈mc1〉：skills_system/tools/track.md、remind.md，規格寫了 background＝在網頁的背景跑）：對話框的
+「/track …」「/remind …」（agent_core/direct.py；你打的那一句與結果寫進對話紀錄）與領域 session 選了它們（交辦）都交給這裡登記的那一段
+（register：run_track、run_remind），回給 AI／人看的字與網頁要畫的事件；主對話每一輪接在最後的背景現況也從這裡讀（status_lines）。
+按鈕：點對到的那幾個的一個（start）、停止（stop）、點一個還沒到的時機（remind）、取消在等的（unremind）；網頁每 1 秒讀的狀態（state）。
+這些按鈕全部是程式，不叫 AI，也不寫進 AI 的對話紀錄。
+用說的設提醒（〈st4r2〉）：remind 的參數（原話）→ Service.ask——程式先對（tracking.narrow），剩一個就是它；剩好幾個或一個都不剩才叫 AI
 從程式列的挑（agent_core/hear.py，用網頁選的模型）；給人看一次，人按了（remind 帶著那一筆的編號）才等，原話照抄、到了附上。每一句存一筆
 （logs/remind_jobs/<編號>/：選了什麼、為什麼）。
 哪個系統、照哪一張卡追只在資料：技能書底下讀法檔（services/*.json）有 track 一節的那幾份，一份一組（tracking.setup）。"""
@@ -17,7 +20,7 @@ import urllib.request
 from datetime import datetime
 
 from agent_core import eventdb, hear, tracking
-from agent_core.config import REMIND_JOBS_DIRNAME, TRACK_CHOICES_MAX, TRACK_SHOW_DONE_SEC, TRACK_TICK_SEC
+from agent_core.config import BACKGROUND_NOTICES, REMIND_JOBS_DIRNAME, TRACK_CHOICES_MAX, TRACK_SHOW_DONE_SEC, TRACK_TICK_SEC
 from agent_core.jobstore import JobStore
 
 ASK_ID = re.compile(r"\d{8}_\d{6}(_\d+)?")          # 用說的設提醒那一筆的編號（網頁按的時候帶回來；別的字不收）
@@ -173,7 +176,7 @@ class Service:
             return [dict(o, group=k) for k, g in enumerate(self.groups) for o in g.board.asks()]
 
     def ask(self, said, heard, note):
-        """「提醒 …」後面那一句（〈st4r2〉）→ 給人看的那一張。程式先對（tracking.narrow：只認按鈕上的字），剩一個就是它；剩好幾個或一個都不剩
+        """remind 的參數（人的原話，〈st4r2〉）→ 給人看的那一張。程式先對（tracking.narrow：只認按鈕上的字），剩一個就是它；剩好幾個或一個都不剩
         才叫 heard(said, [每一個時機那一行]) → hear.pick 的結果（連不到、回的不能用是 error，當成沒有），叫之前 note(字) 在右欄寫一行。
         挑到的已經到了：直接說到了幾點（Board.remind，不用按）。
         → {ask: 這一筆的編號, said, by: 程式／AI, found: 程式對到的字, pick: {id, key, text}（挑到的）, reason（AI 的）, already: 幾點到（挑到的已經到了）,
@@ -183,7 +186,7 @@ class Service:
         calls.jsonl：叫 AI 的那一次；規劃書第 0 節第 7 條）。"""
         options = self.occasions()
         if not options:
-            return {"said": said, "none": "沒有可以設提醒的時機：提醒掛在在追的那一包上（先「追蹤 <名字>」），時機照流程卡的「提醒」那一行"}
+            return {"said": said, "none": "沒有可以設提醒的時機：提醒掛在在追的那一包上（先「/track <名字>」），時機照流程卡的「提醒」那一行"}
         many = len({o["id"] for o in options}) > 1
         for n, o in enumerate(options, 1):
             o.update(n=n, label=(f"「{o['name']}」" if many else "") + o["text"])
@@ -287,34 +290,70 @@ def _heard(said, lines):
     return hear.pick(lambda **kw: agent._timed_chat("hear", **kw), agent.model, said, lines)
 
 
-def command(message, stream):
-    """對話框的「/track …」「追蹤 …」、「/remind …」「提醒 …」→ 處理了回 True（使用者那一句與結果寫在對話裡，不進 AI 的對話紀錄）；
-    不是這幾種說法回 False；「追蹤 …」對不到、沒有在追的時候說「提醒 …」也回 False（右欄寫一行，這一句交回一般的對話：「追蹤是什麼意思」
-    這種問題 AI 照舊回答）。"""
-    target = tracking.asked(message)
-    if target is None:
-        return _remind(message, stream)
+def register(agent):
+    """在網頁的背景跑的兩個技能（規格寫了 background）登記到 agent（direct.run_background 交給它們），主對話的背景現況也從這裡讀。"""
+    agent.background_skills.update(track=run_track, remind=run_remind)
+    agent.background_status = status_lines
+
+
+def run_track(raw):
+    """技能 track（skills_system/tools/track.md）：參數是名字或編號的開頭（引號去掉）→ (給 AI／人看的字：第一行 [PASS]／[ERROR], 網頁的事件)。
+    開始了、已經在追的、對到好幾個（網頁列成按鈕，點了才開始）都是 [PASS]；對不到、讀不到是 [ERROR] 附下一步。"""
+    target = (raw or "").strip().strip(tracking.QUOTES)
+    if not target:
+        return "[ERROR] 沒有寫要追哪一個：參數寫名字或編號的開頭。", []
     got = service().start(target)
-    if ("none" in got or "problem" in got) and not message.startswith("/"):
-        stream.append({"channel": "system", "text": f"📍 追蹤：{got.get('none') or got.get('problem')}；這一句交給 AI。"})
-        return False
-    stream.append({"channel": "chat", "role": "user", "text": message, "tokens": 0})
-    stream.append({"channel": "track", **got})
-    return True
+    events = [{"channel": "track", **got}]
+    if "started" in got:
+        return f"[PASS] 開始追「{got['name']}」：伺服器在背景每秒讀，網頁上一則進度一直更新；做完、結束、出事另外通知。", events
+    if "already" in got:
+        return f"[PASS] 已經在追「{got['name']}」了。", events
+    if "choices" in got:
+        rows = "\n".join(f"- {c['text']}" for c in got["choices"]) + (f"\n（還有 {got['more']} 個沒列）" if got["more"] else "")
+        return f"[PASS] 「{target}」對到 {len(got['choices']) + got['more']} 個，列成按鈕給使用者點一個（點了才開始追）：\n{rows}", events
+    if "problem" in got:
+        return f"[ERROR] {got['problem']}。下一步：把這個原因告訴使用者（背景讀不到系統的紀錄，等一下再試）。", events
+    return f"[ERROR] {got['none']}。下一步：照使用者說的名字或編號的開頭再試一次；不知道是哪一個就問使用者。", events
 
 
-def _remind(message, stream):
-    """「/remind …」「提醒 …」（〈st4r2〉）：在追的有可以設提醒的時機才接（「/remind」都接、照實說）；給人看的那一張寫在對話裡。
-    交給程式與 AI 的、到了附上的是「提醒」後面那一段（照抄，引號也留著）。"""
-    said = tracking.asked(message, tracking.REMIND_ASK, verbatim=True)
-    if said is None:
-        return False
-    if not service().occasions() and not message.startswith("/"):
-        stream.append({"channel": "system", "text": "⏰ 提醒：現在沒有在追的（提醒掛在在追的那一包上）；這一句交給 AI。"})
-        return False
-    stream.append({"channel": "chat", "role": "user", "text": message, "tokens": 0})
-    stream.append({"channel": "track", "ask": service().ask(said, _heard, lambda text: stream.append({"channel": "progress", "text": text}))})
-    return True
+def run_remind(raw):
+    """技能 remind（skills_system/tools/remind.md）：參數是人的原話（照抄）→ (給 AI／人看的字, 網頁的事件：給人看的那一張，Service.ask)。
+    叫 AI 挑之前寫在右欄的那一行也是事件（progress）。有挑到的、沒對到但列了還沒到的時機的都是 [PASS]（等不等由人按）；沒有可以設的時機是 [ERROR]。"""
+    said = (raw or "").strip()
+    if not said:
+        return "[ERROR] 沒有寫什麼時候提醒：參數寫使用者的原話。", []
+    events = []
+    card = service().ask(said, _heard, lambda text: events.append({"channel": "progress", "text": text}))
+    events.append({"channel": "track", "ask": card})
+    pick = card.get("pick")
+    if pick and card.get("already"):
+        return f"[PASS] 「{pick['text']}」已經到了（{card['already']}），不用等；給使用者看了。", events
+    if pick:
+        return (f"[PASS] 給使用者看了一張：「我會在 {pick['text']} 時提醒你。對嗎？」——使用者按了「對」才開始等"
+                f"（{card['by']}挑的；不對的話使用者點下面列的別的時機）。", events)
+    if card.get("others"):
+        rows = "\n".join(f"- {o['text']}" for o in card["others"])
+        return f"[PASS] {card['none']}；列了還沒到的時機給使用者點一個（點了才開始等）：\n{rows}", events
+    return f"[ERROR] {card['none']}。下一步：照實告訴使用者（要先追蹤那一包，或卡上沒有這種時機）。", events
+
+
+def status_lines():
+    """主對話每一輪接在最後的背景現況（〈mc1〉做法 3；prompt.build_state_tail）：在追的、剛走完的每一包（進度那一行，程式寫的）、在等的提醒、
+    最近 BACKGROUND_NOTICES 則通知（照說的時間）。沒有在追、沒有通知是 []。"""
+    st = service().state()
+    lines, notices = [], []
+    for t in st["trackings"]:
+        lines.append(f"- {_STATUS.get(t['status'], t['status'])}：{t['line']}")
+        lines += [f"  - 在等的提醒：{r['text']}" + (f"（原話：{r['said']}）" if r.get("said") else "") for r in t["reminders"] if r["status"] == tracking.WAIT]
+        notices += t["notices"]
+    notices.sort(key=lambda n: n.get("at") or 0)
+    lines += [f"- 通知：{n['text']}" for n in notices[-BACKGROUND_NOTICES:]]
+    if st["problem"]:
+        lines.append(f"- 背景讀不到：{st['problem']}")
+    return lines
+
+
+_STATUS = {tracking.TRACKING: "在追", "done": "走完了", "ended": "結束了", tracking.STOPPED: "停了"}
 
 
 def action(what, body):

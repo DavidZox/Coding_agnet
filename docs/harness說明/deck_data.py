@@ -1,0 +1,323 @@
+"""harness 系統說明的資料（不是專案的程式）：照現在的程式與文件算出簡報要的檔案:行號、數字與原文，寫成一個 JSON 給 build_deck.py；
+知識拓樸的圖由同一份資料地圖畫（本機的 PlantUML，照 doc/README.md〈圖〉）；「程式框架與所有文件」的圖與表由 framework.py 照現在的檔案算。要引用的那一行在程式裡找不到就停——簡報不會寫到不存在的程式。
+
+用法（專案的 Python；做法見同一個資料夾的 README.md）：
+    ~/aiagent_venv_env/.venv/bin/python -B docs/harness說明/deck_data.py <輸出的 JSON> [--ask <capture.py 錄的資料夾>] [--run <模擬錄的一次>]
+--ask 沒給就不產第 1 章；--run 是第 4 章「導航拓樸＋狀態記憶」那一張的例子（沒給用 --ask 那一次錄的 S1，再沒有用最新的一次），第 8 章「用最新的調度系統再看一次」也讀這一次的網頁 API 與地圖套件。
+"""
+import argparse
+import collections
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+P = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, P)
+from agent_core import composite, datamap, flowcards, orchestrator, playbook  # noqa: E402
+
+RUNS = os.path.expanduser("~/cah_eval/rmf_sim/runs")
+PLANTUML = os.path.expanduser("~/tools/plantuml")
+SK = os.path.join(P, "skills_system")
+
+
+def read(rel):
+    with open(os.path.join(P, rel), encoding="utf-8") as f:
+        return f.read()
+
+
+def ref(rel, needle):
+    """程式裡第一個含 needle 的那一行 → 「檔案:行號」；找不到就停。"""
+    for n, line in enumerate(read(rel).splitlines(), 1):
+        if needle in line:
+            return f"{rel}:{n}"
+    sys.exit(f"[ERROR] {rel} 找不到「{needle}」：程式改了，deck_data.py 的引用要跟著改")
+
+
+def lines(rel, start, end):
+    """原文的第 start～end 行（含）→ {path, start, lines}。"""
+    got = read(rel).splitlines()[start - 1:end]
+    return {"path": rel, "start": start, "lines": got}
+
+
+def find_line(rel, needle, after=0):
+    for n, line in enumerate(read(rel).splitlines(), 1):
+        if n > after and needle in line:
+            return n
+    sys.exit(f"[ERROR] {rel} 找不到「{needle}」")
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", P, *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+# ---------------------------------------------------------------- 第 0 章：每一塊做什麼、在哪裡
+def parts():
+    """一塊一列：名稱、做什麼（一句）、誰判斷、程式（檔案:行號）、讀的資料。"""
+    R = ref
+    return [
+        {"name": "網頁", "lane": "人", "who": "程式", "what": "對話框、按鈕、右欄；一次處理一句（一把鎖），追蹤與提醒另外每秒讀；「/」開頭的程式直接叫技能",
+         "refs": [(R("web_app/server.py", "/api/send"), "收一句"), (R("web_app/flows.py", "def run_turn"), "跑一回合"),
+                  (R("web_app/flows.py", "def direct_turn"), "「/」直接叫")],
+         "data": []},
+        {"name": "主對話（主 session）", "lane": "前景", "who": "AI", "what": "聽懂人要什麼：自己回答，或把要用技能的事交辦出去；最後依報告回答",
+         "refs": [(R("agent_core/prompt.py", "def get_system_prompt"), "組 system prompt"), (R("agent_core/conversation.py", "def ask_ai"), "叫模型")],
+         "data": ["prompts/AGENT.md"]},
+        {"name": "交辦", "lane": "前景", "who": "程式", "what": "收下主對話寫的任務（目標、背景、限制、每一項的原話），核對原話，開領域 session",
+         "refs": [(R("agent_core/protocol.py", "def parse_agent_reply"), "讀回覆"), (R("agent_core/orchestrator.py", "def run_task"), "交辦")],
+         "data": ["skills_system/DOMAIN.md"]},
+        {"name": "領域 session", "lane": "前景", "who": "AI", "what": "選領域 → 選一個技能與參數 → 看結果 → 再選或回報；每一步的狀態由程式管、全部存檔",
+         "refs": [(R("agent_core/domain_session.py", "class DomainSession"), "領域 session")],
+         "data": ["skills_system/<領域>/SKILLS.md", "prompts/domain/session.md"]},
+        {"name": "技能", "lane": "前景", "who": "程式", "what": "照規格執行腳本（第一行 [PASS]／[ERROR]）；會改狀態的先過確認關卡；人打「/技能名 參數」的照規格讀參數、直接執行（不叫 AI）",
+         "refs": [(R("agent_core/dispatch.py", "def run_tool"), "執行"), (R("agent_core/guard.py", "def guard_check"), "確認關卡"),
+                  (R("agent_core/direct.py", "def run_direct"), "「/」直接叫")],
+         "data": ["skills_system/tools/*.md", "skills_system/scripts/"]},
+        {"name": "提煉", "lane": "前景", "who": "AI", "what": "結果太長時分段摘重點；事實由程式核對過才收",
+         "refs": [(R("agent_core/extract.py", "class Extraction"), "分段、核對")], "data": ["prompts/extract/"]},
+        {"name": "回報與核對", "lane": "前景", "who": "程式", "what": "每一項的回答要有出處，程式照存檔核對；對不上交回修一次",
+         "refs": [(R("agent_core/answers.py", "def rows_from_archives"), "照收據讀那一行"), (R("agent_core/turn_guard.py", "def reply_check"), "沒做卻說做了")],
+         "data": []},
+        {"name": "存檔與回憶", "lane": "存檔", "who": "程式", "what": "每一次結果存成 #編號（有收據另存）、每一件工作存一個資料夾；對話太長壓縮成摘要，之後照 #編號讀回",
+         "refs": [(R("agent_core/archive.py", "def _archive_tool_result"), "#編號"), (R("agent_core/jobstore.py", "class JobStore"), "工作的資料夾"),
+                  (R("agent_core/compression.py", "def summarize_messages"), "壓縮")],
+         "data": ["logs/"]},
+        {"name": "追蹤", "lane": "背景", "who": "程式", "what": "技能 track：照流程卡一步一步等一個工作包，每秒讀事件資料庫，進度一直更新，做完、出事另外說；主對話每一輪帶幾行現況",
+         "refs": [(R("agent_core/tracking.py", "class Board"), "一組追蹤"), (R("agent_core/flowcards.py", "def walk"), "照卡走"),
+                  (R("agent_core/eventdb.py", "def after"), "照編號讀"), (R("web_app/track.py", "def status_lines"), "背景現況")],
+         "data": ["skills_system/flows/", "skills_system/services/rmf.json"]},
+        {"name": "狀態記憶", "lane": "背景", "who": "程式", "what": "追的時候每秒記住每一台車最新的一句（在哪、往哪）與那份資料是幾點的",
+         "refs": [(R("agent_core/livestate.py", "class Memory"), "記住"), (R("agent_core/places.py", "def describe"), "寫成一句")],
+         "data": ["skills_system/services/rmf.json"]},
+        {"name": "提醒", "lane": "背景", "who": "程式＋AI", "what": "技能 remind：照卡列可以等的時機；用說的：程式先對按鈕上的字，對不出來才叫 AI 從列的挑",
+         "refs": [(R("agent_core/tracking.py", "def narrow"), "程式先對"), (R("agent_core/hear.py", "def pick"), "AI 挑")],
+         "data": ["skills_system/flows/", "prompts/harness/hear.md"]},
+        {"name": "推來的事件", "lane": "背景", "who": "程式＋AI", "what": "系統推來一行：先照手冊查、照資料地圖找推來之前改了什麼，再請領域 session 給建議（寫好、還沒接上網頁）",
+         "refs": [(R("agent_core/pushed.py", "def investigate"), "推來的"), (R("agent_core/playbook.py", "def run("), "照手冊查")],
+         "data": ["skills_system/handbooks/", "skills_system/maps/"]},
+    ]
+
+
+def ai_calls():
+    """harness 叫 AI 的每一個地方：什麼時候（由程式判）、給它看什麼、它只能回什麼、程式怎麼收。"""
+    R = ref
+    return [
+        {"where": "主對話", "when": "人說了一句；工具或交辦的結果回來", "sees": "prompts/AGENT.md＋程式組的幾節（技能索引、交辦、動態區：含背景現況）＋之前的對話（含「/」直接叫的結果）",
+         "reply": "thought、reply、answers、action（交辦或技能）", "check": "原話、出處、沒做卻說做了；對不上交回一次",
+         "refs": [R("agent_core/schemas.py", "def agent_reply_schema"), R("agent_core/turn_guard.py", "def reply_check")]},
+        {"where": "領域 session", "when": "交辦之後，每一步", "sees": "prompts/domain/session.md＋領域與技能清單＋任務＋到目前的經過",
+         "reply": "選領域／選技能與參數／回報（三種狀態，程式決定這一步能選哪幾種）", "check": "參數照規格、回報的出處照存檔與收據",
+         "refs": [R("agent_core/schemas.py", "def domain_session_schema"), R("agent_core/domain_session.py", "class DomainSession")]},
+        {"where": "提煉", "when": "結果太長，放不進對話", "sees": "prompts/extract/worker.md、merger.md＋那一段原文＋要回答的問題",
+         "reply": "事實（附哪一份、哪一行）、回答、還缺什麼", "check": "事實要在原文裡找得到，程式只列核對過的",
+         "refs": [R("agent_core/extract.py", "class Extraction")]},
+        {"where": "壓縮", "when": "對話太長", "sees": "prompts/summary/rolling.md＋要壓縮的那一段", "reply": "摘要（原話另外存檔，查得回來）",
+         "check": "原話與對話片段由程式存檔", "refs": [R("agent_core/compression.py", "def summarize_messages")]},
+        {"where": "用說的設提醒", "when": "程式對不出是哪一個時機", "sees": "prompts/harness/hear.md＋人說的話＋程式列的時機",
+         "reply": "reason、pick（只能是列的編號或「沒有」）", "check": "人按「對」才等；回的不能用就列全部按鈕",
+         "refs": [R("agent_core/schemas.py", "def hear_schema"), R("agent_core/hear.py", "def pick")]},
+        {"where": "推來的事件", "when": "手冊有幾種查法可選；查到原因要建議", "sees": "prompts/harness/pushed.md＋查到的行",
+         "reply": "選哪一種查法；建議交給領域 session", "check": "原因照手冊說（AI 不改）；建議由程式保證有答",
+         "refs": [R("agent_core/schemas.py", "def pick_schema"), R("agent_core/pushed.py", "def _pick")]},
+        {"where": "低階執行器的修正", "when": "有骨架的技能裡一個工具參數錯或逾時", "sees": "prompts/edg/fix.md＋規格、參數、錯誤",
+         "reply": "只改字面的參數（修不好就說修不好）", "check": "照規格再檢查一次", "refs": [R("agent_core/edg.py", "class ModelFixer")]},
+    ]
+
+
+# ---------------------------------------------------------------- 第 4 章：資料（程式以外的文件）
+def data_items(run, ask=""):
+    R = ref
+    maps, map_bad = datamap.parse(read("skills_system/maps/rmf_dispatch.md"), "rmf_dispatch.md")
+    flows, flow_bad = flowcards.parse(read("skills_system/flows/rmf_dispatch.md"), "rmf_dispatch.md")
+    book = playbook.parse(read("skills_system/handbooks/rmf_dispatch.md"), "rmf_dispatch.md")
+    sections = book[0] if isinstance(book, tuple) else book
+    dic = json.loads(read("skills_system/maps/rmf_dispatch_dictionary.json"))
+    reg = orchestrator.load_registry(SK, os.path.join(SK, "tools"))
+    assert reg["domains"] and not reg["problems"], reg["problems"]
+    assert not map_bad and not flow_bad, (map_bad, flow_bad)
+    car = find_line("skills_system/maps/rmf_dispatch.md", "## 車")
+    pkg = find_line("skills_system/flows/rmf_dispatch.md", "## 工作包")
+    stuck = find_line("skills_system/handbooks/rmf_dispatch.md", "## 停住：沒有前進")
+    nxt = find_line("skills_system/handbooks/rmf_dispatch.md", "## ", after=stuck)
+    dom = find_line("skills_system/DOMAIN.md", "## 領域")
+    way = find_line("skills_system/rmf_dispatch/SKILLS.md", "## 做法")
+    ev = dic["events"]["RSM_STATION_ARRIVED"]
+    rel = sum(len(n["relations"]) for n in maps)
+    items = [
+        {"key": "domain", "title": "領域清單與技能說明", "path": "skills_system/DOMAIN.md、<領域>/SKILLS.md、tools/<技能>.md",
+         "what": "有哪些領域、每個領域管什麼（不包含什麼）、怎麼做、有哪些技能；每個技能的規格（怎麼用、參數、給程式看的欄位）",
+         "who": [(R("agent_core/orchestrator.py", "def load_registry"), "主對話的「交辦」一節照它組"),
+                 (R("agent_core/composite.py", "def load_domain"), "領域 session 的技能清單照它組")],
+         "grow": "加一個領域＝在 DOMAIN.md 加一行、寫那個領域的 SKILLS.md 與技能規格；程式不用改",
+         "facts": [f"現在 {len(reg['domains'])} 個領域：{'、'.join(composite.domain_label(d) for d in reg['domains'].values())}",
+                   f"能直接用的技能（SKILLS.md 的索引）與領域的技能分開：主對話叫不到領域的技能（{len(reg['hidden'])} 個）"],
+         "snips": [lines("skills_system/DOMAIN.md", dom, dom + 5), lines("skills_system/rmf_dispatch/SKILLS.md", 1, 4),
+                   lines("skills_system/rmf_dispatch/SKILLS.md", way, way + 3)]},
+        {"key": "service", "title": "讀法檔（一個系統一份）", "path": "skills_system/services/rmf.json",
+         "what": "怎麼讀這個系統：網頁的網址、有哪些查法、事件資料庫的哪一個 view 與欄位、車與點的欄位叫什麼、要追蹤哪一張卡",
+         "who": [(R("skills_system/scripts/api_query_cmd.py", "skills_system/services/<服務>.json"), "api_query 照它查"),
+                 (R("agent_core/eventdb.py", "def load"), "讀事件資料庫"), (R("agent_core/tracking.py", "def setup"), "追蹤照它建")],
+         "grow": "接一套新的系統＝寫一份讀法檔；程式只有通用的讀、串、追",
+         "facts": ["欄位的名字照系統自己的 API（不是我們取的）"],
+         "snips": [lines("skills_system/services/rmf.json", 1, 6),
+                   lines("skills_system/services/rmf.json", find_line("skills_system/services/rmf.json", '"events_db"'),
+                         find_line("skills_system/services/rmf.json", '"window_h"'))]},
+        {"key": "dictionary", "title": "事件字典", "path": "skills_system/maps/rmf_dispatch_dictionary.json",
+         "what": "每一種事件代碼是什麼意思、什麼時候記、帶哪些欄位、等級；從調度系統自己的參考表產生（不手寫）",
+         "who": [(R("agent_core/tracking.py", "track.get(\"dictionary\")"), "追蹤照它寫事件的意思"),
+                 (R("evals/integrity/selftest.py", "make_dictionary.py"), "完整性檢查核對它跟參考表一致")],
+         "grow": "調度系統改了事件：重新產生（docs/調度系統文件/make_dictionary.py），不手改",
+         "facts": [f"{len(dic['events'])} 種事件代碼", "例：RSM_STATION_ARRIVED（車到了一個站點）"],
+         "snips": [{"path": "skills_system/maps/rmf_dispatch_dictionary.json（events 的一筆）", "start": 0,
+                    "lines": ['"RSM_STATION_ARRIVED": ' + json.dumps(ev, ensure_ascii=False, indent=1).replace("\n", "\n  ")]}]},
+        {"key": "map", "title": "資料地圖（知識拓樸）", "path": "skills_system/maps/rmf_dispatch.md",
+         "what": "系統裡有哪些東西（車、站、工作包、事件…）、記在哪、怎麼查、欄位的意思、跟誰有關係——把系統寫成 AI 與程式都讀得懂的字",
+         "who": [(R("agent_core/flowcards.py", "def related"), "追蹤照「關係」把紀錄串到工作包"),
+                 (R("agent_core/datamap.py", "def changes"), "推來的事件照它找推來之前改了什麼")],
+         "grow": "多一種東西＝多一節；關係寫「欄位 → 節」，圖就多一條線",
+         "facts": [f"{len(maps)} 節、{rel} 條「關係」", f"版本 {re.search(r'^version:\s*(\S+)', read('skills_system/maps/rmf_dispatch.md'), re.M).group(1)}"],
+         "snips": [lines("skills_system/maps/rmf_dispatch.md", car, car + 7)]},
+        {"key": "flow", "title": "流程卡", "path": "skills_system/flows/rmf_dispatch.md",
+         "what": "一個流程每一步等哪一種紀錄（只寫「等哪一筆」，不寫程式）；哪幾步可以設提醒",
+         "who": [(R("agent_core/flowcards.py", "def walk"), "照卡走"), (R("agent_core/tracking.py", "class Tracker"), "追蹤一包")],
+         "grow": "多一種流程＝多一節卡；改步驟只改表",
+         "facts": [f"{len(flows)} 張卡：{'、'.join(f['name'] for f in flows)}", f"〈工作包〉{len(flows[0]['steps'])} 步"],
+         "snips": [lines("skills_system/flows/rmf_dispatch.md", pkg, pkg + 9),
+                   lines("skills_system/flows/rmf_dispatch.md", find_line("skills_system/flows/rmf_dispatch.md", "| 步驟 |", after=pkg),
+                         find_line("skills_system/flows/rmf_dispatch.md", "| 完成 |", after=pkg))]},
+        {"key": "handbook", "title": "排查手冊", "path": "skills_system/handbooks/rmf_dispatch.md",
+         "what": "推來的每一類事件：查哪裡、什麼條件是什麼原因、建議怎麼做；照調度系統的設計文件寫，不照某一次的事件寫",
+         "who": [(R("agent_core/playbook.py", "def run("), "照手冊查"), (R("agent_core/pushed.py", "def investigate"), "推來的事件先走它")],
+         "grow": "多一類事件＝多一節；之後的狀況卡也寫在這裡",
+         "facts": [f"{len(sections)} 節：{'、'.join(s['title'] if isinstance(s, dict) and 'title' in s else str(s.get('name', '')) for s in sections)}"
+                   if sections and isinstance(sections[0], dict) else ""],
+         "snips": [lines("skills_system/handbooks/rmf_dispatch.md", stuck, min(stuck + 8, nxt - 1))]},
+    ]
+    items.append(topo_item(run, ask))
+    return items
+
+
+def topo_item(run, ask=""):
+    """導航拓樸（調度系統自己的 /api/topology，開始追的時候讀一次）＋狀態記憶（追的時候每秒讀資源監控與排程）：為什麼有它、用在哪、
+    錄到的例子（ask 給了：問的那一刻 AI 答的與狀態記憶寫的對照）、還沒做的。"""
+    R = ref
+    from agent_core.config import LIVE_STALE_SEC
+    topo = json.load(open(os.path.join(run, "api", "before", "topology.json"), encoding="utf-8"))
+    body = topo.get("body", topo)
+    prog = []
+    for f in sorted(glob.glob(os.path.join(run, "tracking", "*", "progress.jsonl"))):
+        prog += [json.loads(x) for x in open(f, encoding="utf-8")]
+    said = [p["line"] for p in prog if "｜" in p["line"]]
+    picks, seen = [], set()
+    for line in said:
+        tail = line.split("｜", 1)[1]
+        kind = "路上" if "路上" in tail else "停在"
+        if kind not in seen:
+            seen.add(kind)
+            picks.append(line)
+    snips = [{"path": "為什麼有它（2026-12-18）", "start": 0,
+              "lines": ["使用者看到追蹤的例子寫「96 秒」，以為要等那麼久才知道車在哪：「要花96秒會不會太久，有考慮用網頁嗎，做狀態記憶就好，不然等判完事情都是一分鍾前了」。",
+                        "（96 秒是那一趟車走的時間；讀一次網頁約 3 毫秒。）決定：「追蹤時就好，有需要在記感覺比較合理」——只在有追蹤的時候開。"]},
+             {"path": f"現在做什麼（有追蹤時每秒一次；超過 {LIVE_STALE_SEC:g} 秒沒有新的就照實說，不拿舊的當現在）", "start": 0,
+              "lines": ["每秒讀資源監控與排程，每一台車只記最新的一句（在哪、往哪）與那份資料是幾點的；用在三個地方：",
+                        "・進度那一行「｜」後面：" + R("agent_core/tracking.py", "line(self.flow, t.walked, now, self.memory)"),
+                        "・提醒的選項（按鈕）寫點的名字：" + R("agent_core/tracking.py", "options(self.flow, t.walked, self.memory, waiting)"),
+                        "・設提醒時說車在哪：" + R("agent_core/tracking.py", "t.remind(key, now, self.memory, said)"),
+                        "那一次（" + os.path.basename(run) + "）的進度，「｜」後面就是它寫的："] + [f"「{x}」" for x in picks[:2]]}]
+    if ask:
+        import ask_data   # noqa: E402  同一個資料夾
+        a = json.load(open(os.path.join(ask, "ask.json"), encoding="utf-8"))
+        o = json.load(open(os.path.join(ask, "out.json"), encoding="utf-8"))
+        p = ask_data.progress_at(a)
+        ans = o["turns"][0]["steps"][-1]["answers"][0]["text"]
+        snips.append({"path": "第 1 章那一次的對照（同一刻）", "start": 0,
+                      "lines": [f"人在對話裡問「{a['ask']}」，AI 答「在哪」：「{ans}」——它查的機器人清單那一刻沒有位置。",
+                                f"同一刻（問完 {p['after']:.2f} 秒）狀態記憶寫的：「{p['tail']}」。"]})
+    snips.append({"path": "還沒做的", "start": 0,
+                  "lines": ["・對話問「在哪」時用它回答（位置的第三段）：上面那個對照就是要補的地方。",
+                            "・「停了多久」：只記最新的一句，沒記從什麼時候開始。"]})
+    return {"key": "topology", "title": "導航拓樸＋狀態記憶", "path": "調度系統的 /api/topology、/api/resources、排程（讀法檔的 places 一節）",
+            "what": "導航拓樸是調度系統自己的（點、路段、區域，不是我們的檔）；狀態記憶是追蹤的時候每秒記住每一台車最新的一句與資料是幾點的",
+            "who": [(R("agent_core/places.py", "def describe"), "點與路段 → 一句話"), (R("agent_core/livestate.py", "class Memory"), "記住每一台最新的一句"),
+                    (R("agent_core/livestate.py", "def say"), "問某一台：太舊、沒讀到照實說")],
+            "grow": "換一套系統：讀法檔的 places 寫欄位叫什麼；句子怎麼說照字典",
+            "facts": [f"拓樸 {len(body.get('nodes', []))} 個點、{len(body.get('edges', []))} 條路段、{len(body.get('zones', []))} 個區域（{os.path.basename(run)} 那一次）",
+                      f"那一次的進度 {len(prog)} 則，{len(said)} 則帶「｜車在哪」"],
+            "snips": snips}
+
+
+def topology_png():
+    """知識拓樸的圖：資料地圖的每一節與「關係」→ 知識拓樸.puml → 本機的 PlantUML 產生 知識拓樸.png（做法同 git c292e5e^ 的流程剪報 topology.py）。"""
+    maps, problems = datamap.load(SK)
+    assert maps and not problems, problems
+    version = re.search(r"^version:\s*(\S+)", read("skills_system/maps/rmf_dispatch.md"), re.M).group(1)
+    nodes = [n for _, ns in maps for n in ns]
+    alias = {n["name"]: f"N{k}" for k, n in enumerate(nodes)}
+    things = [n for n in nodes if not n["affects"]]
+    changes = [n for n in nodes if n["affects"]]
+    out = ["@startuml", f"' 知識拓樸（資料地圖 skills_system/maps/rmf_dispatch.md {version}）：datamap.load 讀出的 {len(nodes)} 節與「關係」；harness 系統說明用",
+           "skinparam shadowing false", 'skinparam defaultFontName "Microsoft JhengHei"', "skinparam defaultFontSize 15",
+           "skinparam roundCorner 12", "skinparam packageStyle rectangle", "left to right direction",
+           f'package "東西（{len(things)} 節：狀態與紀錄）" #EEF4FB {{']
+    out += [f'  rectangle "**{n["name"]}**" as {alias[n["name"]]} #DAE8FC' for n in things]
+    out += ["}", f'package "變更與設定（{len(changes)} 節：推來之前改了什麼）" #FFF4E0 {{']
+    out += [f'  rectangle "**{n["name"]}**\\n影響 {len(n["affects"])} 種事件" as {alias[n["name"]]} #FFE6CC' for n in changes]
+    out.append("}")
+    edges = collections.OrderedDict()
+    for n in nodes:
+        for field, target in n["relations"]:
+            edges.setdefault((n["name"], target), []).append(field)
+    out += [f'{alias[a]} --> {alias[b]} : {"、".join(fields)}' for (a, b), fields in edges.items()]
+    out += [f'{alias[n["name"]]} ..> {alias["事件"]}' for n in changes]
+    src = os.path.join(HERE, "知識拓樸.puml")
+    with open(src, "w", encoding="utf-8") as f:
+        f.write("\n".join(out + ["@enduml"]) + "\n")
+    tmp = tempfile.mkdtemp(prefix="topo_")
+    try:
+        with open(src, encoding="utf-8") as f, open(os.path.join(tmp, "知識拓樸.puml"), "w", encoding="utf-8") as g:
+            g.write(f.read().replace('"Microsoft JhengHei"', '"Noto Sans CJK TC"'))
+        subprocess.run([os.path.join(PLANTUML, "jre", "bin", "java"), "-Djava.awt.headless=true", "-DPLANTUML_LIMIT_SIZE=16384",
+                        "-jar", os.path.join(PLANTUML, "plantuml.jar"), "-tpng", "-charset", "UTF-8", "-failfast2",
+                        os.path.join(tmp, "知識拓樸.puml")], check=True)
+        shutil.copy(os.path.join(tmp, "知識拓樸.png"), os.path.join(HERE, "知識拓樸.png"))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return {"png": os.path.join(HERE, "知識拓樸.png"), "nodes": len(nodes), "edges": len(edges), "version": version,
+            "things": len(things), "changes": len(changes)}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out")
+    ap.add_argument("--ask", default="")
+    ap.add_argument("--run", default="")
+    args = ap.parse_args()
+    run = args.run
+    if not run and args.ask:
+        run = json.load(open(os.path.join(args.ask, "ask.json"), encoding="utf-8")).get("run", "")
+    if not run:
+        run = sorted(d for d in glob.glob(os.path.join(RUNS, "*")) if os.path.isdir(os.path.join(d, "tracking")))[-1]
+    head = git("rev-parse", "--short", "HEAD")
+    data = {"made": time.strftime("%Y-%m-%d %H:%M"), "head": head + ("（有還沒 commit 的改動）" if git("status", "--porcelain", "--", "agent_core",
+                                                                                               "web_app", "prompts", "skills_system") else ""),
+            "parts": parts(), "ai_calls": ai_calls(), "data": data_items(run, args.ask), "topology": topology_png(), "ask": None}
+    import framework   # noqa: E402  第 0 章「程式框架與所有文件」的圖與表（同一個資料夾）
+    data["framework"] = framework.build()
+    import vision_data   # noqa: E402  第 8 章「看圖」：視覺模態說明的例子與數字、最新的格式（同一個資料夾）
+    data["vision"] = vision_data.collect(run, ref)
+    if args.ask:
+        import ask_data   # noqa: E402  第 1 章：capture.py 錄的那一次（同一個資料夾）
+        data["ask"] = ask_data.collect(args.ask, ref)
+    with open(args.out, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    print(args.out)
+
+
+if __name__ == "__main__":
+    main()

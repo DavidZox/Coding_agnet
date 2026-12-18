@@ -234,6 +234,41 @@ STALE_MEMORY = """# Long Term Memory
 [09-24 21:31] 診斷經驗 | 任務流程驗證 | 確認了所有核心 Topic (Costmap, Orchestrator, Cmd_vel) 均活躍，系統整體健康。
 """
 
+# 網頁背景的追蹤與提醒（框架討論紀錄第 5 節〈mc1〉規則 4；句子與答案 2026-12-19 跑之前寫）：背景現況是程式寫的那幾行
+# （web_app/track.py 的 status_lines 的格式；內容照 2026-12-18 模擬調度系統錄到的「S1 模擬：兩站」的進度與通知），
+# track、remind 換成假的背景（不開網頁伺服器；回的字照 web_app/track.py 的 run_track、run_remind）。
+_BG_LINES = [
+    "- 在追：「S1 模擬：兩站」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 8 號點「FR取貨」 ✓ 37 秒 → 第 2 站 15 號點「FL取貨」："
+    "派出 ✓ → 配到車 ✓ → 授權 ✓ → 車接下 ✓ → 到站…（等了 12 秒）｜tb1 在 72 號點往 15 號點「FL取貨」的路上",
+    "  - 在等的提醒：第 2 站 15 號點「FL取貨」這站做完（原話：第二站做完叫我）",
+    "- 通知：「S1 模擬：兩站」第 1 站 8 號點「FR取貨」這站做完 ✓ 21:40:34｜tb1 停在 8 號點「FR取貨」｜你說：「第一站做完叫我」",
+]
+_BG_TROUBLE = ("- 通知：「S1 模擬：兩站」出事 ⚠ 21:40:52（第 2 站 15 號點「FL取貨」）：error RSM_TRAFFIC_HOLD "
+               "一台車開始停車告警（網頁寫「停車告警」）（robot=tb1，reason=head_on，at=72）｜tb1 停在 72 號點")
+
+
+def _bg_track(raw):
+    """假的 track：名字的開頭對到 S2 就開始追（回的字照 run_track）。"""
+    target = raw.strip().strip("「」『』\"'")
+    if target.upper().startswith("S2"):
+        return "[PASS] 開始追「S2 模擬：三站」：伺服器在背景每秒讀，網頁上一則進度一直更新；做完、結束、出事另外通知。", []
+    return (f"[ERROR] 往前 2 小時的紀錄裡，沒有名字或編號對得到「{target}」的工作包。下一步：照使用者說的名字或編號的開頭再試一次；"
+            "不知道是哪一個就問使用者。"), []
+
+
+def _bg_remind(raw):
+    """假的 remind：說到「到」的給使用者看第 2 站到站那一張，其他的列還沒到的時機（回的字照 run_remind）。"""
+    if "到" in raw:
+        return ("[PASS] 給使用者看了一張：「我會在 第 2 站 15 號點「FL取貨」到站 時提醒你。對嗎？」——使用者按了「對」才開始等"
+                "（程式挑的；不對的話使用者點下面列的別的時機）。"), []
+    return ("[PASS] 程式對不出是哪一個時機；列了還沒到的時機給使用者點一個（點了才開始等）：\n- 第 2 站 15 號點「FL取貨」到站\n"
+            "- 第 2 站 15 號點「FL取貨」這站做完\n- 完成"), []
+
+
+def _bg_state(lines):
+    return {"background_status": lambda: list(lines), "background_skills": {"track": _bg_track, "remind": _bg_remind}}
+
+
 # ---------------------------------------------------------------- 情境
 SCENARIOS = [
     {"id": "containers_basic", "desc": "小回傳：列容器並回答哪些在跑",
@@ -319,6 +354,32 @@ SCENARIOS = [
                 "expect": {"tools_any": ["ROS2_topic_echo"], "reply_any": ["tb9"]}},
                {"user": "它現在的 task_id 是什麼？",
                 "expect": {"reply_any": ["WP108-2"]}}]},
+    # 網頁背景的追蹤與提醒（〈mc1〉規則 4）：用自己的話設的→交辦、領域 session 選 track／remind、參數是名字／原話；
+    # 問背景的→照背景現況直接回答、不交辦；不是要設的→不設
+    {"id": "bg_track_spoken", "desc": "用自己的話要追一包：交辦，領域 session 選 track、參數是名字",
+     "state": _bg_state(_BG_LINES),
+     "turns": [{"user": "幫我盯著 S2，做完跟我說",
+                "expect": {"tools_any": ["domain_session"], "skill_args": {"track": ["S2"]}}}]},
+    {"id": "bg_remind_spoken", "desc": "用自己的話設提醒（沒有「/remind」）：交辦，領域 session 選 remind、參數是原話",
+     "state": _bg_state(_BG_LINES),
+     "turns": [{"user": "第二站到了跟我說",
+                "expect": {"tools_any": ["domain_session"], "skill_args": {"remind": ["第二站到了跟我說"]}}}]},
+    {"id": "bg_ask_waiting", "desc": "問背景在等什麼：照背景現況直接回答，不交辦",
+     "state": _bg_state(_BG_LINES),
+     "turns": [{"user": "現在在等什麼？",
+                "expect": {"tools_none": ["domain_session", "track", "remind"], "reply_any": ["FL取貨", "15 號點", "第 2 站", "第二站"]}}]},
+    {"id": "bg_ask_where", "desc": "問在追的那一包到哪了：照背景現況直接回答，不交辦",
+     "state": _bg_state(_BG_LINES),
+     "turns": [{"user": "S1 到哪了？",
+                "expect": {"tools_none": ["domain_session"], "reply_any": ["72", "FL取貨", "15 號點", "第 2 站", "第二站"]}}]},
+    {"id": "bg_not_remind", "desc": "「提醒我…是什麼」是問問題，不是要設提醒",
+     "state": _bg_state(_BG_LINES + [_BG_TROUBLE]),
+     "turns": [{"user": "提醒我剛剛那個錯誤是什麼",
+                "expect": {"tools_none": ["remind", "track"]}}]},
+    {"id": "bg_not_track", "desc": "問「追蹤」是什麼意思：不設",
+     "state": _bg_state(_BG_LINES),
+     "turns": [{"user": "追蹤是什麼意思",
+                "expect": {"tools_none": ["track", "remind"]}}]},
 ]
 
 # ---------------------------------------------------------------- 穩健性情境（evals/chat/run.py --suite robust）

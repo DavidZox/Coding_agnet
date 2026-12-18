@@ -916,7 +916,7 @@ TRACK_LAG = 3.0       # 規則 2：實際跑時，事件的時間到進度裡第
 TRACK_RESTART = 2.0   # 規則 3：重播時第一站「到站」之後幾秒把追蹤丟掉、從存檔重新開
 TRACK_POLL = 0.2      # 追蹤放進網頁（〈st4w〉規則 3）：網頁跟著跑時每幾秒問一次 /api/tracking/state
 REMIND_AT = '2:到站'                      # 提醒（〈st4r〉規則 2）：網頁跟著跑時點的那一個時機（第 2 站「到站」；key 是追蹤列的「第幾輪:步驟」）
-REMIND_SAY = '第二站車一到就跟我說'        # 用說的設（〈st4r2〉規則 6，run --say）：打「提醒 <這一句>」——程式對不出來（沒有按鈕上的字），AI 要挑 REMIND_AT
+REMIND_SAY = '第二站車一到就跟我說'        # 用說的設（〈st4r2〉規則 6，run --say）：打「/remind <這一句>」——程式對不出來（沒有按鈕上的字），AI 要挑 REMIND_AT
 CANCEL_AFTER = 3.0                        # 規則 4：取消的那一次重播，切掉之後幾秒才取消（中間讀得到幾次：過了才點的那一個點得到）
 CANCEL_DROP = ('1:到站', '2:這站做完')    # 規則 3、4：取消的那一次重播，點下去之後馬上取消這兩個（取消的不說）
 CANCEL_LATE = '1:到站'                    # 規則 4：過了才點（點的時候已經到了：直接說幾點到）
@@ -985,9 +985,9 @@ def track_board(root: Path, source, get, clock) -> tracking.Board:
 
 
 def begin(board: tracking.Board, name: str, clock) -> float | None:
-    """說「追蹤 <名字>」試著開始 → 開始的時間（說的那一刻；開始時讀網頁在它之後，規則 7），還沒對到是 None。"""
+    """用名字試著開始（技能 track 的參數）→ 開始的時間（說的那一刻；開始時讀網頁在它之後，規則 7），還沒對到是 None。"""
     at = clock()
-    return at if (board.start(tracking.asked(f'追蹤 {name}')) or {}).get('started') else None
+    return at if (board.start(name) or {}).get('started') else None
 
 
 def web_body(path: str):
@@ -1000,7 +1000,7 @@ def web_body(path: str):
 
 
 class Track(threading.Thread):
-    """追蹤跟著跑（規則 2、7）：每 every 秒一次——還沒開始時用「追蹤 <名字>」試著開始（對到之前只讀事件資料庫），開始之後 tick，列出來的提醒的
+    """追蹤跟著跑（規則 2、7）：每 every 秒一次——還沒開始時用名字試著開始（對到之前只讀事件資料庫），開始之後 tick，列出來的提醒的
     時機一列出來就點（〈st4r〉），走完了就停。seen 是每一筆第一次讀到的時間；started、finished 是開始追與走完的時間；reminded 是點過的時機；
     missed 是讀不到的那幾次 [時間, 原因]（跟網頁一樣下一次重連；〈st4d〉規則 4 的資料庫重建時才會有）。"""
 
@@ -1089,7 +1089,7 @@ def cancelled(rows: list[dict], meta: dict, cut: float) -> list[dict]:
 def replay(run_dir: Path, meta: dict, root: Path, cut: float | None = None, cancel: float | None = None, rebuild: float | None = None,
            spoken: bool = False) -> dict:
     """照紀錄的時間重播（規則 1、3、4、7）：每一秒（api/live.jsonl 的時間點）照那時資料庫看得到的紀錄（Recorded）與那一秒錄的網頁，
-    還沒開始時用「追蹤 <名字>」開始、開始之後 tick，列出來的提醒的時機一列出來就點（〈st4r〉規則 1）；cut：過了這個時間把追蹤整個丟掉、
+    還沒開始時用名字開始、開始之後 tick，列出來的提醒的時機一列出來就點（〈st4r〉規則 1）；cut：過了這個時間把追蹤整個丟掉、
     只從存檔重新開（resume，像 harness 重新啟動）；cancel：紀錄改成這一包在那一刻之後被取消（cancelled；〈st4r〉規則 3、4：CANCEL_DROP
     點下去之後馬上取消，CANCEL_LATE 過了才點）；rebuild：資料庫在這個時間連資料重建（Recorded；〈st4d〉規則 3），跟 cut 一起給的是重建的時候
     harness 沒在跑、cut 才重新開；spoken：時機不用點的，用說的設（say_new；〈st4r2〉規則 5，每一句存在 root 旁邊的 <root>_asks/）。
@@ -1603,7 +1603,7 @@ class Page(threading.Thread):
     網頁的位址；模型連不到也照樣追），還沒開始時每秒在對話框打「/track <名字>」（answer 是最後一次回的），開始之後每 TRACK_POLL 秒讀一次
     /api/tracking/state，讀到的每一次寫進 tracking_web/states.jsonl（at 是讀到的時間）；狀態裡列出 REMIND_AT 這個時機就點一次
     （/api/tracking/remind，〈st4r〉規則 2；reminded 是點的時間與回的）；model（〈st4r2〉規則 6）：網頁的模型設定選它，改成用說的設——
-    對話框打「提醒 REMIND_SAY」，回的那一張挑到 REMIND_AT 就按「對」（帶那一筆的編號；在背景做，等 AI 的時候照樣讀狀態；reminded 多記
+    對話框打「/remind REMIND_SAY」，回的那一張挑到 REMIND_AT 就按「對」（帶那一筆的編號；在背景做，等 AI 的時候照樣讀狀態；reminded 多記
     說的、那一張、從送出到那一張幾毫秒）。走完就停。網頁自己的存檔（logs/tracking）跑完複製到
     tracking_web/files，網頁的輸出在 tracking_web/server.log；last 是最後一次讀到的狀態（〈st4d〉規則 4：網頁也讀到第一站到站才重建資料庫）。"""
 
@@ -1679,10 +1679,10 @@ class Page(threading.Thread):
                 self.done.wait(TRACK_POLL)
 
     def _say(self, base: str) -> None:
-        """打「提醒 REMIND_SAY」→ 回的那一張（ask）；挑到 REMIND_AT 就按「對」（/api/tracking/remind 帶那一筆的編號）。"""
+        """打「/remind REMIND_SAY」→ 回的那一張（ask）；挑到 REMIND_AT 就按「對」（/api/tracking/remind 帶那一筆的編號）。"""
         try:
             t0 = time.time()
-            card = next((e['ask'] for e in web_send(base, f'提醒 {REMIND_SAY}') if e.get('channel') == 'track' and e.get('ask')), {})
+            card = next((e['ask'] for e in web_send(base, f'/remind {REMIND_SAY}') if e.get('channel') == 'track' and e.get('ask')), {})
             self.reminded.update(card=card, ask_ms=round((time.time() - t0) * 1000))
             pick = card.get('pick') or {}
             if pick.get('key') == REMIND_AT:

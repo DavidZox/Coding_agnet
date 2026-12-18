@@ -55,9 +55,8 @@ SUMMARY_ARCHIVE_KEEP = int(os.environ.get("AGENT_SUMMARY_KEEP", "30"))
 
 # 框架自動插入、但以 user 角色送進對話的系統訊息標記（AGENT.md「Harness Messages」有對應說明）。
 # 摘要模型渲染對話時用它把這些訊息標成 [harness ...] 而不是 [user]，避免把框架的規則記成使用者偏好。
-SKILL_LOADED_MARKER = "[skill loaded]"  # 使用者從選單手動載入的技能規格（附在使用者訊息後面）
 HARNESS_MARKERS = (
-    "[tool result]", "[vision result]", SKILL_LOADED_MARKER,
+    "[tool result]", "[vision result]",
 )
 
 
@@ -262,6 +261,12 @@ LIVE_STALE_SEC = 5.0
 TRACK_TICK_SEC = 1.0
 TRACK_SHOW_DONE_SEC = 3600
 TRACK_CHOICES_MAX = 8
+# 對話框直接叫技能（「/<技能名> <參數>」，框架討論紀錄第 5 節〈mc1〉；agent_core/direct.py）：每一次存一筆在 logs/direct_jobs/；對話裡與有骨架的技能的每一節
+# 只顯示開頭幾行（全文在 #編號）。主對話每一輪接在最後的背景現況（在追的、在等的提醒、最近的通知；prompt.build_state_tail）最多幾個字、最近幾則通知
+DIRECT_JOBS_DIRNAME = "direct_jobs"
+DIRECT_HEAD_LINES = 30
+BACKGROUND_TAIL_CHARS = 1200
+BACKGROUND_NOTICES = 3
 # 領域的工具回 [ERROR]、第一行有這幾個字＝連不到正在跑的系統（工具自己寫的字：skills_system/scripts/_docker_common.py）：那個領域這一次交辦
 # 拿掉，沒有別的領域就交回重選（程式要的重選不算在 DOMAIN_RESELECT_MAX 裡；框架討論紀錄第 15 步第 1 條）
 DOMAIN_UNREACHABLE_MARKS = ("無法連線到 Docker daemon",)

@@ -1,6 +1,6 @@
 # rmf_dispatch：調度系統
 
-調度系統的工作包、站點與機器人（唯讀）：工作包的進度、機器人在做什麼與停在哪、站點的占用與排隊、資源監控的判斷與事件，場域地圖（站點、路網、交通管制區）。
+調度系統的工作包、站點與機器人（唯讀）：工作包的進度、機器人在做什麼與停在哪、站點的占用與排隊、資源監控的判斷與事件，場域地圖（站點、路網、交通管制區）；在背景追蹤一個工作包、到了某個時機提醒使用者（網頁）。
 不包含：容器本身的狀態、log 與啟停，ROS 2 的 node 與參數（robotics_infra）；工作目錄裡的檔案（repo_analysis）。
 
 ## 做法
@@ -20,6 +20,8 @@
   - 一段時間有沒有在動、怎麼變：同一個查法加 `--watch 秒`。
   - 站名與 id、點的種類、管制區裡有哪些點：`api_query rmf /api/topology --select nodes --where 欄位=值 --fields id,name,object_type`
     （或 `--select zones`）；路網的形狀（分支、窄路、跟標記不一致的地方、某一點附近的障礙）用 site_map。
+  - 使用者要一直看著一個工作包、做完或出事要被通知：`track <使用者說的名字或編號>`；要在某個時機被叫（到站、做完一站…）：`remind <使用者的原話>`
+    （一字不改；提醒掛在在追的工作包上，還沒在追先 track）。兩個都在網頁的背景跑、只讀：開始追、列按鈕、問「對嗎？」都由程式在網頁上做，回報照工具的回傳寫。
   - 使用者要派工、取消工作包、替機器人回交握或補發完成訊號：現在沒有這些技能（先做唯讀），照實說，請使用者在調度系統的網頁操作；可以先查清楚現況給他參考。
 - **讀法**：distribute 的佇列——raw 是等配對；processing 是配到了車，那台車「手上是這一筆」才是正在對它授權，配到的車手上不是這一筆代表它在忙或
   離線、distribute 還沒對它授權；OverPending 是授權逾時之後的冷卻區（待滿 threshold_recovery_sec 回流 raw）。工作項只有已派出與已回報完成兩種；
@@ -38,3 +40,5 @@
 - [docker_containers](../tools/docker_containers.md)
 - [docker_open](../tools/docker_open.md)
 - [ROS2_workspace_env](../tools/ROS2_workspace_env.md)
+- [track](../tools/track.md)
+- [remind](../tools/remind.md)

@@ -97,6 +97,9 @@ def evaluate(expect, turn):
     if "args_any" in expect:      # 某個工具呼叫的參數含有這些字之一（例如找到了正確的目錄）
         used = " ".join(" ".join(c["args"]) for c in turn["tool_calls"])
         checks["args_any"] = any(s in used for s in expect["args_any"])
+    if "skill_args" in expect:    # {技能: [字…]}：叫了那個技能、它自己的參數含有其中一個字（交辦那一筆帶著使用者的原話，args_any 分不出是哪個技能拿到的）
+        checks["skill_args"] = all(any(any(s in " ".join(c["args"]) for s in words) for c in turn["tool_calls"] if (c["skill"] or c["script"]) == name)
+                                   for name, words in expect["skill_args"].items())
     if expect.get("no_step_limit"):
         checks["no_step_limit"] = not turn["hit_step_limit"]
     return checks

@@ -1,0 +1,54 @@
+@startuml
+' 知識拓樸（資料地圖 skills_system/maps/rmf_dispatch.md 0.4.4）：datamap.load 讀出的 18 節與「關係」；harness 系統說明用
+skinparam shadowing false
+skinparam defaultFontName "Microsoft JhengHei"
+skinparam defaultFontSize 15
+skinparam roundCorner 12
+skinparam packageStyle rectangle
+left to right direction
+package "東西（9 節：狀態與紀錄）" #EEF4FB {
+  rectangle "**車**" as N0 #DAE8FC
+  rectangle "**站**" as N1 #DAE8FC
+  rectangle "**占用**" as N2 #DAE8FC
+  rectangle "**交通管制區**" as N3 #DAE8FC
+  rectangle "**工作包**" as N4 #DAE8FC
+  rectangle "**工作項**" as N5 #DAE8FC
+  rectangle "**請求**" as N6 #DAE8FC
+  rectangle "**事件**" as N7 #DAE8FC
+  rectangle "**車自己的紀錄**" as N8 #DAE8FC
+}
+package "變更與設定（9 節：推來之前改了什麼）" #FFF4E0 {
+  rectangle "**系統參數**\n影響 45 種事件" as N9 #FFE6CC
+  rectangle "**自動調度的設定**\n影響 79 種事件" as N10 #FFE6CC
+  rectangle "**服務的啟停與重新啟動**\n影響 16 種事件" as N11 #FFE6CC
+  rectangle "**資料庫與外部連線**\n影響 6 種事件" as N12 #FFE6CC
+  rectangle "**部署設定與時鐘**\n影響 7 種事件" as N13 #FFE6CC
+  rectangle "**調度端的地圖**\n影響 10 種事件" as N14 #FFE6CC
+  rectangle "**車上的地圖與軟體**\n影響 9 種事件" as N15 #FFE6CC
+  rectangle "**名冊**\n影響 8 種事件" as N16 #FFE6CC
+  rectangle "**操作員的處置**\n影響 19 種事件" as N17 #FFE6CC
+}
+N0 --> N5 : item_id
+N0 --> N1 : target_station
+N1 --> N0 : occupants、users
+N1 --> N5 : granted、queue
+N2 --> N0 : robot_id
+N2 --> N1 : resource_id
+N3 --> N0 : robots
+N5 --> N0 : robot_id
+N5 --> N1 : station
+N6 --> N0 : robot_id
+N7 --> N0 : robot、other
+N7 --> N1 : resource、at、station
+N7 --> N5 : item、task
+N7 --> N4 : package
+N9 ..> N7
+N10 ..> N7
+N11 ..> N7
+N12 ..> N7
+N13 ..> N7
+N14 ..> N7
+N15 ..> N7
+N16 ..> N7
+N17 ..> N7
+@enduml

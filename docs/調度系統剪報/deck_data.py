@@ -3,6 +3,9 @@
 meta.json 對，對不上就停下來（程式改了做法，要換成新的紀錄再重產）。提醒（〈st4r〉）：實際跑的照現在的量法再核對、重播與改成取消的那一次
 用現在的程式再跑一次，跟錄下來的對。網頁的截圖：同一個資料夾的 web_shot.py 在一份複製的專案裡照紀錄的時間重播進真的網頁、用無頭的 Chrome 拍
 （要有 Chrome）——追蹤的兩張寫在輸出的 JSON 旁邊的 <名字>_web/，提醒的三張（按「⏰ 提醒我」、點了在等、到了）寫在 <名字>_remind/。
+用說的設（〈st4r2〉）：再量的三次（SAY_RUNS，sim.py run s1 --say）取自各自的 meta.json；網頁照第一次的紀錄重播（AI 那一步換成那一次存的回答，
+程式列的時機跟錄的對不上就停），拍「對嗎？」那一則、那一排、到了那一則，寫在 <名字>_say/；16 句的真模型評測（ASK_EVALS，evals/rmf_sim/remind_ask.py
+寫在 evals/results/ 的，不進版控）照 runs.jsonl 數，句子要跟現在的 remind_ask.json 一樣。
 追蹤量的三次（TRACK_RUNS）、網頁量的三次（WEB_RUNS）、提醒量的三次（REMIND_RUNS）、資料庫重建正式跑的那一次（REBUILD_RUN）與錄過的每一次的提醒、重建重播取自各自的 meta.json。跟著讀的數字取自那一次的紀錄
 （要連資料庫，重產時不重跑）。多快（讀網頁、寫一句、網頁的資料多舊、車變了到句子對上）從三次錄下來的離線算，寫一句的時間是跑這支的電腦算的；資源監控多久重算、網頁多久重讀從那一次建置用的調度系統程式讀（只用 git 讀）。程式與文件的行號照函式名稱、標題找：程式改了，重產就跟著變。寫成一個 JSON，給同一個資料夾的
 build_deck.py 排成簡報。
@@ -26,7 +29,7 @@ PROJECT = HERE.parent.parent
 sys.path.insert(0, str(PROJECT))
 sys.path.insert(0, str(PROJECT / "evals" / "rmf_sim"))
 import sim                                    # noqa: E402  12.7 的劇本與量法（常數、核對都用它的，不另寫一份）
-from agent_core import places                 # noqa: E402
+from agent_core import hear, places, schemas  # noqa: E402
 from agent_core.config import LIVE_STALE_SEC, TRACK_CHOICES_MAX, TRACK_ID_MIN, TRACK_TICK_SEC   # noqa: E402
 
 RUN = "20261218_161051"                       # 一站一站走的那一次（S1，追蹤、提醒與網頁跟著跑）；程式改了做法之後換成新的紀錄
@@ -35,6 +38,8 @@ TRACK_RUNS = ("20261218_070707", "20261218_070900", "20261218_071052")   # 追�
 WEB_RUNS = ("20261218_084433", "20261218_084639", "20261218_084834")     # 追蹤第二段（網頁）正式量的三次（〈st4w〉）
 REMIND_RUNS = ("20261218_161051", "20261218_161251", "20261218_161443")  # 提醒第一段正式量的三次（〈st4r〉）
 REBUILD_RUN = "20261218_184108"              # 事件資料庫重建正式跑的那一次（〈st4d〉規則 4，commit 07da024 之後）
+SAY_RUNS = ("20261218_213116", "20261218_213309", "20261218_213501")       # 用說的設再量的三次（〈st4r2〉規則 6，commit 577bbda 之後）；第一次拍網頁
+ASK_EVALS = ("remind_ask_20261218_213059_gemma4_26b", "remind_ask_20261218_213652_gemma4_e4b", "remind_ask_20261218_213706_gemma4_31b")   # 規則 3、4 再量
 
 
 def fail(text):
@@ -194,13 +199,15 @@ if len(web_done) != 1 or web_done[0] not in tw["notices"]:
     fail(f"網頁跟著跑的存檔裡完成的通知要剛好一則：{web_done}")
 
 
-def web_shot(folder, moments, remind=None):
-    """在一份複製的專案裡跑 web_shot.py（網頁伺服器的存檔寫在複製的那一份，不動專案的 logs/）→ shots.json 的內容。"""
+def web_shot(folder, moments, remind=None, run=None, say=False):
+    """在一份複製的專案裡跑 web_shot.py（網頁伺服器的存檔寫在複製的那一份，不動專案的 logs/）→ shots.json 的內容。
+    run：照哪一次的紀錄（沒給是 RUN）；say：用說的設（〈st4r2〉，那一次要是 run s1 --say 錄的）。"""
     copy = Path(tempfile.mkdtemp(prefix="deck_web_"))
     try:
         for name in sim.WEB_COPY:
             (shutil.copytree if (PROJECT / name).is_dir() else shutil.copy2)(PROJECT / name, copy / name)
-        got = subprocess.run([sys.executable, "-B", str(HERE / "web_shot.py"), str(run_dir), str(folder)] + (["--remind", remind] if remind else [])
+        got = subprocess.run([sys.executable, "-B", str(HERE / "web_shot.py"), str(sim.ROOT / "runs" / run if run else run_dir), str(folder)]
+                             + (["--remind", remind] if remind else []) + (["--say"] if say else [])
                              + [repr(t) for t in moments], cwd=copy, env={**os.environ, "OLLAMA_HOST": "127.0.0.1:9"},
                              capture_output=True, text=True, timeout=300)
     finally:
@@ -474,6 +481,62 @@ remind = {
                  "live_bad": [x["run"] for x in replayed if x["live_bad"]]},
 }
 
+# ---------------------------------------------------------------- 用說的設（〈st4r2〉）：再量的三次、網頁照第一次重播拍（AI 那一步用錄的回答）、16 句的真模型評測
+say_runs = []
+for r in SAY_RUNS:
+    _, m_, _ = load_run(r)
+    w_ = m_.get("tracking_web") or {}
+    rec = w_.get("reminded") or {}
+    card_ = rec.get("card") or {}
+    if (w_.get("problems") or (m_.get("tracking") or {}).get("problems") or rec.get("said") != sim.REMIND_SAY or card_.get("by") != "AI"
+            or (card_.get("pick") or {}).get("key") != sim.REMIND_AT or (rec.get("answer") or {}).get("wait") != card_["pick"]["text"]):
+        fail(f"用說的設量的那一次 {r}：要是 run s1 --say、AI 挑到 {sim.REMIND_AT}、按了對、沒有對不上的")
+    say_runs.append({"run": r, "ask_ms": rec["ask_ms"], "lag": w_["remind_lag"], "reason": card_["reason"], "pick": card_["pick"]["text"],
+                     "buttons": ["對"] + [o["text"] for o in card_["others"]], "hint": card_.get("hint", "")})
+say_dir = Path(sys.argv[1]).resolve().with_name(Path(sys.argv[1]).stem + "_say")
+sshots = web_shot(say_dir, [], run=SAY_RUNS[0], say=True)
+say_first = say_runs[0]
+said_line = f"｜你說：「{sim.REMIND_SAY}」"
+if not (len(sshots) == 2 and sshots[0]["kind"] == "say" and sshots[0]["page"][0] == f"你\n/remind {sim.REMIND_SAY}"
+        and sshots[0]["page"][1].startswith(f"⏰ 提醒\n我會在 {say_first['pick']} 時提醒你。對嗎？\n（AI：{say_first['reason']}）")
+        and sshots[0]["buttons"] == say_first["buttons"] and len(sshots[0]["lines"]) == len(say_first["buttons"])
+        and sshots[1]["page"][-1].startswith("⏰ 提醒\n") and sshots[1]["page"][-1].endswith(said_line)):
+    fail(f"網頁上拍到的用說的設不是要的那幾則：{[x.get('page') for x in sshots]}")
+ids_ = [str(n) for n in range(1, len(sshots[0]["lines"]) + 1)]
+say_pick = next(k for k, x in enumerate(sshots[0]["lines"]) if x.endswith(say_first["pick"])) + 1
+ask_cases = json.loads((PROJECT / "evals/rmf_sim/remind_ask.json").read_text(encoding="utf-8"))["sentences"]
+ask_evals = []
+for name in ASK_EVALS:
+    head_ = (PROJECT / "evals/results" / name / "report.md").read_text(encoding="utf-8").splitlines()[0]
+    model_ = re.match(r"# 用說的設提醒：(\S+)（(\d+) 次）", head_)
+    got_ = jsonl(PROJECT / "evals/results" / name / "runs.jsonl")
+    if not model_ or not got_ or {(r["n"], r["said"]) for r in got_} != {(k, c["said"]) for k, c in enumerate(ask_cases, 1)}:
+        fail(f"用說的設的評測 {name}：沒有結果，或句子跟現在的 evals/rmf_sim/remind_ask.json 不一樣（換 ASK_EVALS：照現在的句子重量）")
+    ai_ = sorted(r["ms"] for r in got_ if r["by"] == "AI")
+    kinds_ = {}
+    for r in got_:
+        kinds_.setdefault(r["kind"], [0, 0])
+        kinds_[r["kind"]][0] += not r["wrong"]
+        kinds_[r["kind"]][1] += 1
+    wrong_ = {}
+    for r in got_:
+        if r["wrong"]:
+            wrong_.setdefault((r["n"], r["said"], r["wrong"]), []).append(r["run"])
+    ask_evals.append({"model": model_.group(1), "times": int(model_.group(2)), "ok": sum(not r["wrong"] for r in got_), "n": len(got_),
+                      "kinds": kinds_, "ai_ms": [mid(ai_), ai_[-1]], "prog_ms": max(r["ms"] for r in got_ if r["by"] == "程式"),
+                      "by_prog": len({r["n"] for r in got_ if r["by"] == "程式"}),
+                      "wrong": [{"n": n, "said": t, "why": w, "times": len(v)} for (n, t, w), v in sorted(wrong_.items())],
+                      "run": name})
+say = {
+    "said": sim.REMIND_SAY, "key": sim.REMIND_AT, "runs": say_runs,
+    "lines": sshots[0]["lines"], "picked": say_pick,
+    "system": hear._p("system"), "user": hear._p("user", said=sim.REMIND_SAY, options="\n".join(f"{n}. {x}" for n, x in enumerate(sshots[0]["lines"], 1))),
+    "schema": schemas.hear_schema(ids_, hear.NONE), "version": hear.version(),
+    "shots": {"card": sshots[0]["files"][0], "bar": sshots[0]["files"][1], "sizes": sshots[0]["sizes"], "page": sshots[0]["page"], "head": sshots[0]["head"],
+              "at": clock(sshots[0]["at"]), "arrived": {"file": sshots[1]["file"], "size": sshots[1]["size"], "at": clock(sshots[1]["at"]), "page": sshots[1]["page"]}},
+    "evals": ask_evals, "sentences": len(ask_cases), "kinds": list(dict.fromkeys(c["kind"] for c in ask_cases)),
+}
+
 # ---------------------------------------------------------------- 資料庫重建（〈st4d〉）：正式跑的那一次（刪掉、接上、說一次、追到完成；讀不到的那幾秒網頁上那一則）、錄過的每一次的重建重播
 brun, bmeta, _ = load_run(REBUILD_RUN)
 rb, btr, bweb = bmeta.get("rebuilt") or {}, bmeta.get("tracking") or {}, bmeta.get("tracking_web") or {}
@@ -532,7 +595,7 @@ R = {
     "sim.Track": ref("evals/rmf_sim/sim.py", "Track"), "sim.begin": ref("evals/rmf_sim/sim.py", "begin"),
     "sim.replay": ref("evals/rmf_sim/sim.py", "replay"), "sim.against_tracking": ref("evals/rmf_sim/sim.py", "against_tracking"),
     "sim.track_back": ref("evals/rmf_sim/sim.py", "track_back"), "sim.track_report": ref("evals/rmf_sim/sim.py", "track_report"),
-    "tracking.asked": ref("agent_core/tracking.py", "asked"), "tracking.find": ref("agent_core/tracking.py", "find"),
+    "direct.parse_direct": ref("agent_core/direct.py", "parse_direct"), "track.run_track": ref("web_app/track.py", "run_track"), "tracking.find": ref("agent_core/tracking.py", "find"),
     "tracking.candidates": ref("agent_core/tracking.py", "candidates"), "tracking.Tracker": ref("agent_core/tracking.py", "Tracker"),
     "tracking.feed": ref("agent_core/tracking.py", "feed"), "tracking.look": ref("agent_core/tracking.py", "look"),
     "tracking.line": ref("agent_core/tracking.py", "line"), "tracking._notices": ref("agent_core/tracking.py", "_notices"),
@@ -543,7 +606,7 @@ R = {
     "livestate.say": ref("agent_core/livestate.py", "say"),
     "eventdb.recent": ref("agent_core/eventdb.py", "recent"), "flowcards.related": ref("agent_core/flowcards.py", "related"),
     "flowcards.fields_to": ref("agent_core/flowcards.py", "fields_to"), "places.namer": ref("agent_core/places.py", "namer"),
-    "track.command": ref("web_app/track.py", "command"), "track.Service": ref("web_app/track.py", "Service"),
+    "flows.direct_turn": ref("web_app/flows.py", "direct_turn"), "track.Service": ref("web_app/track.py", "Service"),
     "track.state": ref("web_app/track.py", "state"), "tracking.view": ref("agent_core/tracking.py", "view"),
     "index.pollTracking": where("web_app/static/index.html", r"^async function pollTracking\("),
     "index.renderTracking": where("web_app/static/index.html", r"^function renderTracking\("),
@@ -566,6 +629,13 @@ R = {
     "tracking.Board._moved": ref_in("agent_core/tracking.py", "Board", "_moved"), "tracking.Tracker.reset": ref_in("agent_core/tracking.py", "Tracker", "reset"),
     "eventdb.upto": ref("agent_core/eventdb.py", "upto"), "tracking._ident": ref("agent_core/tracking.py", "_ident"),
     "sim.rebuild_db": ref("evals/rmf_sim/sim.py", "rebuild_db"), "sim.against_rebuild": ref("evals/rmf_sim/sim.py", "against_rebuild"),
+    "track.run_remind": ref("web_app/track.py", "run_remind"), "track.ask": ref_in("web_app/track.py", "Service", "ask"),
+    "track._line": ref("web_app/track.py", "_line"), "track._keep": ref_in("web_app/track.py", "Service", "_keep"),
+    "tracking.narrow": ref("agent_core/tracking.py", "narrow"), "tracking.hint": ref("agent_core/tracking.py", "hint"),
+    "tracking.Board.asks": ref_in("agent_core/tracking.py", "Board", "asks"), "hear.pick": ref("agent_core/hear.py", "pick"),
+    "schemas.hear_schema": ref("agent_core/schemas.py", "hear_schema"),
+    "index.showAsk": where("web_app/static/index.html", r"^function showAsk\("),
+    "sim.say_new": ref("evals/rmf_sim/sim.py", "say_new"), "remind_ask.main": ref("evals/rmf_sim/remind_ask.py", "main"),
 }
 DOCS = {
     "events_db": where("skills_system/services/rmf.json", r'"events_db"'),
@@ -590,6 +660,9 @@ DOCS = {
     "rules_st4r": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步的提醒（st4r）：草案與規則"),
     "results_st4r": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步的提醒第一段（st4r）：量完的結果"),
     "todo85": where("doc/待辦清單.md", r"^\| 85 \|"),
+    "hear_md": where("prompts/harness/hear.md", r"^<!-- @system -->"),
+    "rules_st4r2": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步的提醒第二段（st4r2）"),
+    "remind_ask_json": where("evals/rmf_sim/remind_ask.json", r'"sentences"'),
     "rules_st4d": where("docs/框架討論紀錄.md", r"^### 2026-12-18 資訊統整第 1 階段第 4 步：事件資料庫重建過時照實說"),
 }
 head = subprocess.run(["git", "-C", str(PROJECT), "rev-parse", "--short=7", "HEAD"], capture_output=True, text=True).stdout.strip()
@@ -636,12 +709,15 @@ out = {
             "tick_s": TRACK_TICK_SEC, "choices_max": TRACK_CHOICES_MAX, "answer": tw["answer"],
             "same_as_example": shots[0]["lines"][0] == picks[4][1]["line"]},     # 第 1 張跟第 8 站拆開看的那一則（同一刻）一字不差
     "remind": remind,
+    "say": say,
     "rebuild": rebuild,
 }
 Path(sys.argv[1]).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
 print(f"[PASS] {sys.argv[1]}：{RUN}，事件 {meta['events']} 筆、流程卡 {len(step_rows)} 步、位置對了 {placed['judged']} 句、四個時間點、"
       f"追蹤進度 {tr['live']['progress']} 則（重播一樣）；網頁 {tw['polls']} 次都跟存檔一樣、截圖 {len(shots)} 張（{shot_dir}）；"
       f"提醒 {len(rsaved)} 個都說了（重播、改成取消的一樣），網頁的提醒截圖 {len(rshots)} 張（{remind_dir}），錄過的 {len(replayed)} 次重播都對；"
+      f"用說的設 {len(say_runs)} 次都挑到 {sim.REMIND_AT}、網頁截圖 {len(sshots[0]['files']) + 1} 張（{say_dir}）、評測 "
+      f"{'、'.join(f"{x['model']} {x['ok']}/{x['n']}" for x in ask_evals)}；"
       f"資料庫重建（{REBUILD_RUN}）說一次 {rebuild['reset_lag']}／{rebuild['web_reset_lag']} 秒，錄過的 {len(replayed_rebuild)} 次重建重播都對；"
       f"讀網頁 {speed['read_ms'][0]:.1f} 毫秒、寫一句 {speed['say_ms'][0]:.3f} 毫秒、車變了到句子對上 "
       f"{min(v[0] for v in speed['lag_s'].values()):.1f}～{max(v[1] for v in speed['lag_s'].values()):.1f} 秒")

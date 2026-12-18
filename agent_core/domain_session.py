@@ -53,7 +53,7 @@ STATES = ("domains", "skill", "report")
 STATUS_TEXT = {"running": "執行中", "need_user": "等使用者回答", "done": "做完", "stopped": "停下來（步數用完或卡住）",
                "cancelled": "使用者取消", "failed": "失敗（模型沒有回覆）"}
 _KEEP_RESULTS = 3                           # 對話太長時，最新的這幾份結果不清
-_SYNTAX = re.compile(r"`EXECUTE:\s*scripts/[\w.-]+\s*([^`]*)`")
+_SYNTAX = re.compile(r"`EXECUTE:\s*(?:scripts/)?[\w.-]+\s*([^`]*)`")   # 在網頁背景跑的技能沒有腳本：寫 `EXECUTE: <技能名> <參數>`
 _PLACEHOLDER = re.compile(r"<[^<>`\s][^<>`]*>|\[[^\[\]`]+\]")   # 〈語法〉的佔位符：<名稱>、[路徑]（args 照抄了它＝沒有換成值）
 _EMPTY_ARG = re.compile(r"(?<!\S)\[\s*\](?!\S)")    # args 裡單獨的「[]」：〈語法〉裡可以不寫的部分填成空的中括號（沒有換成值；引號裡的不算）
 # args 裡照抄了表單欄位的名稱（「docker_containers args: ""」「api_query rmf args: "rmf robots"」）：取最後一個後面的部分（s6～s8 22 次，

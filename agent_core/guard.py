@@ -250,10 +250,10 @@ class GuardMixin:
         return dict(same[0], count=len(same), earlier=same[0]["session"] != getattr(self, "session_id", None))
 
     @staticmethod
-    def guard_prompt_text(info):
+    def guard_prompt_text(info, by="AI "):
         """給使用者看的確認說明（CLI 印出、Web 顯示在確認列上方；領域 session 停在確認關卡時也交回主模型）。同樣的動作之前做過時多一行
-        （_previous_action；不擋，做不做照舊由使用者決定，框架討論紀錄第 45 輪）。"""
-        text = (f"🛡️ AI 要執行會改變系統狀態的動作，需要你確認：\n"
+        （_previous_action；不擋，做不做照舊由使用者決定，框架討論紀錄第 45 輪）。by：誰要執行（對話框直接叫的是「你打的這一句」，direct.py）。"""
+        text = (f"🛡️ {by}要執行會改變系統狀態的動作，需要你確認：\n"
                 f"- 技能：{info['skill']}（{info['reason']}）\n"
                 f"- 指令：{info['command']}")
         p = info.get("previous")

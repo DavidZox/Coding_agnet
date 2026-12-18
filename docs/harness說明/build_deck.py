@@ -1,0 +1,806 @@
+"""harness 系統說明的簡報（python-pptx；不是專案的程式）：讀 deck_data.py 寫的 JSON，排成一章一章的投影片。
+版面跟調度系統剪報一樣（docs/調度系統剪報/build_deck.py：顏色是誰做的、左邊三格、右邊原文；小工具照抄那一份，改一邊記得看另一邊）。
+
+用法（裝了 python-pptx 的 Python；做法見同一個資料夾的 README.md）：
+    ~/tools/pptx_venv/bin/python docs/harness說明/build_deck.py <deck_data.py 寫的 JSON>
+寫到同一個資料夾的 harness系統說明.pptx。
+"""
+import json
+import os
+import re
+import sys
+import uuid
+import zipfile
+
+from lxml import etree
+from PIL import Image
+from pptx import Presentation
+from pptx.enum.dml import MSO_LINE_DASH_STYLE
+from pptx.enum.dml import MSO_THEME_COLOR as T
+from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
+from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
+from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+from pptx.oxml.ns import qn
+from pptx.util import Inches, Pt
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "harness系統說明.pptx")
+D = json.load(open(sys.argv[1], encoding="utf-8"))
+FONT = "Microsoft JhengHei"
+THEME = {"dk1": "1F2A44", "lt1": "FFFFFF", "dk2": "4A5568", "lt2": "F2F4F7", "accent1": "2F6DB5", "accent2": "C9701E",
+         "accent3": "2E8B57", "accent4": "7A4E9C", "accent5": "8A94A6", "accent6": "C0392B", "hlink": "2F6DB5", "folHlink": "7A4E9C"}
+ACTC = {"程式": T.ACCENT_1, "AI": T.ACCENT_2, "系統": T.ACCENT_5, "人": T.ACCENT_6, "程式＋AI": T.ACCENT_2, "資料": T.ACCENT_4, "存檔": T.ACCENT_3}
+ACTN = {"程式": "程式", "AI": "AI", "系統": "系統（調度系統）", "人": "人", "程式＋AI": "程式＋AI"}
+W, H = 13.333, 7.5
+WARN, LINKS, TARGET = [], [], {}
+
+prs = Presentation()
+prs.slide_width, prs.slide_height = Inches(W), Inches(H)
+L_TITLE, L_SECTION, L_CONTENT = prs.slide_layouts[0], prs.slide_layouts[2], prs.slide_layouts[5]
+
+
+def place(ph, x, y, w, h):
+    ph.left, ph.top, ph.width, ph.height = Inches(x), Inches(y), Inches(w), Inches(h)
+
+
+for lay, geo in ((L_TITLE, {0: (0.8, 1.6, 11.7, 1.4), 1: (0.8, 3.1, 11.7, 3.8)}), (L_SECTION, {0: (0.8, 2.5, 11.7, 1.2), 1: (0.8, 3.8, 11.7, 2.4)}),
+                 (L_CONTENT, {0: (0.4, 0.4, 10.6, 0.7)})):
+    for ph in lay.placeholders:
+        if ph.placeholder_format.idx in geo:
+            place(ph, *geo[ph.placeholder_format.idx])
+for lay in (L_TITLE, L_SECTION):
+    lay.background.fill.solid()
+    lay.background.fill.fore_color.theme_color = T.TEXT_1
+
+
+# ---------------------------------------------------------------- 字的寬度、折行（照調度系統剪報）
+def units(ch):
+    if ord(ch) > 0x2E7F:
+        return 2.0
+    if ch == " ":
+        return 0.55
+    if ch.isupper() or ch in "@#%&Mmw":
+        return 1.3
+    if ch.isdigit():
+        return 1.1
+    if ch in ".,:;'|!il[]()`":
+        return 0.6
+    return 1.05
+
+
+NO_START = "。，、：；）」』】〉》！？,.:;)]}\"'…"
+
+
+def wrap(text, max_units):
+    out, cur, cu = [], "", 0.0
+    for ch in text:
+        u = units(ch)
+        if cu + u > max_units and cur and ch not in NO_START:
+            out.append(cur)
+            cur, cu = "", 0.0
+        cur += ch
+        cu += u
+    out.append(cur)
+    return out
+
+
+def capacity(w, h, size, margin=0.1, spacing=1.25):
+    return int((w - 2 * margin) * 144 / size * 0.92), int((h - 2 * margin) * 72 / (size * spacing))
+
+
+# ---------------------------------------------------------------- 形狀與字（照調度系統剪報）
+def style(run, size=14, bold=False, color=T.TEXT_1, italic=False):
+    f = run.font
+    f.size, f.bold, f.italic = Pt(size), bold, italic
+    f.color.theme_color = color
+
+
+def frame(shape, margin=0.1, anchor=MSO_ANCHOR.TOP):
+    tf = shape.text_frame
+    tf.word_wrap, tf.auto_size, tf.vertical_anchor = True, MSO_AUTO_SIZE.NONE, anchor
+    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = Inches(margin)
+    return tf
+
+
+def paras(tf, items, size=14, color=T.TEXT_1, align=PP_ALIGN.LEFT, spacing=1.05, after=0):
+    """items：每一段是字串，或 [(字, {size, bold, color, italic, link}) …]。"""
+    first = True
+    for it in items:
+        p = tf.paragraphs[0] if first else tf.add_paragraph()
+        first = False
+        p.alignment, p.line_spacing = align, spacing
+        p.space_after = Pt(after)
+        for t, opt in ([(it, {})] if isinstance(it, str) else it):
+            r = p.add_run()
+            r.text = t
+            style(r, opt.get("size", size), opt.get("bold", False), opt.get("color", color), opt.get("italic", False))
+            if opt.get("link"):
+                r.font.underline = True
+                LINKS.append((r, opt["link"]))
+
+
+def rect(s, x, y, w, h, fill=None, tint=0.85, line=None, radius=0.06, shape=MSO_SHAPE.ROUNDED_RECTANGLE, lw=0.75, dash=False):
+    r = s.shapes.add_shape(shape, Inches(x), Inches(y), Inches(w), Inches(h))
+    if shape == MSO_SHAPE.ROUNDED_RECTANGLE:
+        r.adjustments[0] = radius
+    if fill is None:
+        r.fill.background()
+    else:
+        r.fill.solid()
+        r.fill.fore_color.theme_color = fill
+        r.fill.fore_color.brightness = tint
+    if line is None:
+        r.line.fill.background()
+    else:
+        r.line.color.theme_color = line
+        r.line.width = Pt(lw)
+        if dash:
+            r.line.dash_style = MSO_LINE_DASH_STYLE.DASH
+    r.shadow.inherit = False
+    return r
+
+
+def text(s, x, y, w, h, items, size=12, color=T.TEXT_1, fill=None, tint=0.88, line=None, align=PP_ALIGN.LEFT, anchor=MSO_ANCHOR.TOP,
+         margin=0.1, spacing=1.05, after=0, check=True, name="", dash=False):
+    shape = s.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h)) if fill is None and line is None else \
+        rect(s, x, y, w, h, fill, tint, line, dash=dash)
+    tf = frame(shape, margin, anchor)
+    paras(tf, items, size, color, align, spacing, after)
+    if check:
+        mu, ml = capacity(w, h, size, margin, spacing * 1.2)
+        need = sum(len(wrap("".join(t for t, _ in ([(i, {})] if isinstance(i, str) else i)), mu)) for i in items)
+        if need > ml:
+            WARN.append(f"〈{CUR['title']}〉{name or '文字'}可能放不下：{need} 行 > {ml} 行（{str(items[0])[:40]}…）")
+    return shape
+
+
+def arrow(s, x1, y1, x2, y2, color=T.TEXT_2, width=1.5, dash=False):
+    c = s.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x1), Inches(y1), Inches(x2), Inches(y2))
+    c.line.color.theme_color = color
+    c.line.width = Pt(width)
+    if dash:
+        c.line.dash_style = MSO_LINE_DASH_STYLE.DASH
+    etree.SubElement(c.line._get_or_add_ln(), qn("a:tailEnd")).set("type", "triangle")
+    return c
+
+
+def chip(s, x, y, w, h, label, color, size=12, tint=0.8):
+    c = rect(s, x, y, w, h, color, tint, radius=0.5)
+    paras(frame(c, 0.02, MSO_ANCHOR.MIDDLE), [[(label, {"size": size, "bold": True, "color": color})]], align=PP_ALIGN.CENTER)
+    return c
+
+
+def table(s, x, y, w, rows, colw, size=11, h_row=0.34, fills=None, bold_col=None):
+    shape = s.shapes.add_table(len(rows), len(rows[0]), Inches(x), Inches(y), Inches(w), Inches(h_row * len(rows)))
+    tb = shape.table
+    for k, cw in enumerate(colw):
+        tb.columns[k].width = Inches(cw)
+    for i, row in enumerate(rows):
+        for j, val in enumerate(row):
+            cell = tb.cell(i, j)
+            cell.margin_left = cell.margin_right = Inches(0.06)
+            cell.margin_top = cell.margin_bottom = Inches(0.03)
+            tf = cell.text_frame
+            tf.word_wrap = True
+            head = i == 0
+            items = val if isinstance(val, list) else [(str(val), {})]
+            paras(tf, [[(t, {"size": o.get("size", size), "bold": head or o.get("bold", False) or j == bold_col,
+                              "color": T.BACKGROUND_1 if head else o.get("color", T.TEXT_1)}) for t, o in items]], size)
+            cell.fill.solid()
+            if head:
+                cell.fill.fore_color.theme_color = T.TEXT_1
+            elif fills and fills.get((i, j)) is not None:
+                cell.fill.fore_color.theme_color = fills[(i, j)][0]
+                cell.fill.fore_color.brightness = fills[(i, j)][1]
+            else:
+                cell.fill.fore_color.theme_color = T.BACKGROUND_1 if i % 2 else T.BACKGROUND_2
+    return shape
+
+
+def picture(s, path, x, y, w, h):
+    """圖放進 (x, y, w, h) 裡、不變形、置中。"""
+    pw, ph = Image.open(path).size
+    k = min(w / pw, h / ph)
+    s.shapes.add_picture(path, Inches(x + (w - pw * k) / 2), Inches(y + (h - ph * k) / 2), Inches(pw * k), Inches(ph * k))
+
+
+def resolve_links():
+    for obj, key in LINKS:
+        sl = TARGET.get(key)
+        if sl is None:
+            WARN.append(f"連結找不到：{key}")
+            continue
+        if hasattr(obj, "click_action"):
+            obj.click_action.target_slide = sl
+            continue
+        hl = obj._r.get_or_add_rPr().get_or_add_hlinkClick()
+        hl.rId = obj.part.relate_to(sl.part, RT.SLIDE)
+        hl.action = "ppaction://hlinksldjump"
+
+
+# ---------------------------------------------------------------- 投影片與分節
+SECTIONS, CUR = [], {"title": ""}
+
+
+def section_mark(name):
+    SECTIONS.append([name, []])
+
+
+def track(slide):
+    SECTIONS[-1][1].append(slide.slide_id)
+
+
+def number(s):
+    n = len(prs.slides._sldIdLst)
+    text(s, W - 1.0, H - 0.36, 0.7, 0.28, [[(str(n), {"size": 9, "color": T.TEXT_2})]], align=PP_ALIGN.RIGHT, margin=0, check=False)
+
+
+def content(title, actor=None, size=24, key=None, sub=""):
+    s = prs.slides.add_slide(L_CONTENT)
+    CUR["title"] = title
+    s.shapes.title.text = title
+    for p in s.shapes.title.text_frame.paragraphs:
+        p.alignment = PP_ALIGN.LEFT
+        for r in p.runs:
+            style(r, size, True, T.TEXT_1)
+    s.shapes.title.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+    if actor:
+        chip(s, W - 2.55, 0.52, 2.15, 0.44, ACTN.get(actor, actor), ACTC[actor], 11)
+    if sub:
+        text(s, 0.4, 1.08, 12.5, 0.3, [[(sub, {"size": 10.5, "color": T.TEXT_2})]], margin=0.02, check=False)
+    if key:
+        TARGET[key] = s
+    number(s)
+    track(s)
+    return s
+
+
+def divider(title, sub, key=None):
+    s = prs.slides.add_slide(L_SECTION)
+    CUR["title"] = title
+    s.shapes.title.text = title
+    for r in s.shapes.title.text_frame.paragraphs[0].runs:
+        style(r, 38, True, T.BACKGROUND_1)
+    body = s.placeholders[1]
+    body.text = ""
+    paras(body.text_frame, [[(x, {"size": 17, "color": T.BACKGROUND_2})] for x in sub], after=6)
+    if key:
+        TARGET[key] = s
+    track(s)
+    return s
+
+
+def refs_items(refs, size=9):
+    """[(檔案:行號, 做什麼)] → 一行一個（藍字是程式的位置）。"""
+    return [[(r, {"size": size, "color": T.ACCENT_1}), ("　" + say, {"size": size, "color": T.TEXT_2})] for r, say in refs]
+
+
+def snippet(s, x, y, w, h, snip, size=8.5, title=None):
+    """原文：上面一行寫哪一份、第幾行起，下面照原文（行號在前）。"""
+    head = snip["path"] + (f"（第 {snip['start']} 行起）" if snip.get("start") else "")
+    text(s, x, y, w, 0.28, [[(title or head, {"size": 9.5, "bold": True, "color": T.ACCENT_4})]], margin=0.02, check=False)
+    body = []
+    for k, line in enumerate(snip["lines"]):
+        for part in line.split("\n"):
+            no = f"{snip['start'] + k:>3}│" if snip.get("start") and part == line.split("\n")[0] else "    "
+            body.append([(no, {"size": size - 1, "color": T.TEXT_2}), (part if len(part) <= 400 else part[:400] + "…", {"size": size})])
+    text(s, x, y + 0.28, w, h - 0.28, body, size=size, fill=T.ACCENT_4, tint=0.94, spacing=1.0, name="原文")
+
+
+CHAPTERS = [
+    ("ch0", "第 0 章", "一張圖看全部", "有哪些部分、各做什麼、在哪個檔案；程式框架與所有文件的連結圖；AI 在哪裡出手", True),
+    ("ch1", "第 1 章", "走一次「有人問」", "一句問題從對話框進來，經過主對話、交辦、領域 session、技能、核對，回到人", bool(D.get("ask"))),
+    ("ch2", "第 2 章", "走一次「背景等」", "追蹤與提醒（先看 docs/調度系統剪報/）", False),
+    ("ch3", "第 3 章", "走一次「系統推來」", "排查手冊 → 資料地圖 → 建議（寫好、還沒接上網頁）", False),
+    ("ch4", "第 4 章", "資料：程式以外的文件", "手冊、知識拓樸、流程卡、事件字典、讀法檔、技能說明：各是什麼、誰讀、怎麼長", True),
+    ("ch5", "第 5 章", "存檔與回憶", "#編號、收據、工作的資料夾、壓縮與回顧、選了什麼與為什麼", False),
+    ("ch6", "第 6 章", "守門", "確認關卡、程式核對、測試與完整性檢查", False),
+    ("ch7", "第 7 章", "怎麼長大", "加一個技能、一節手冊、一張卡、一個領域，各動哪些資料；之後的背景排隊", False),
+    ("ch8", "第 8 章", "看圖（保留的技能）", "切塊放大走一次、量到的數字、地圖；用最新的調度系統再看一次（提案）；之後的用法", bool(D.get("vision"))),
+]
+
+# =========================== 投影片 ===========================
+section_mark("封面與怎麼看")
+s = prs.slides.add_slide(L_TITLE)
+CUR["title"] = "封面"
+s.shapes.title.text = "AI agent harness 系統說明"
+s.shapes.title.text_frame.paragraphs[0].alignment = PP_ALIGN.LEFT
+for r in s.shapes.title.text_frame.paragraphs[0].runs:
+    style(r, 36, True, T.BACKGROUND_1)
+sub = s.placeholders[1]
+sub.text = ""
+done = "、".join(f"{c[1]}" for c in CHAPTERS if c[4])
+paras(sub.text_frame, [[("從主對話一路到領域、技能、手冊、知識拓樸、存檔與回憶：每一塊做什麼、在哪個檔案、讀哪些資料、AI 在哪裡出手",
+                         {"size": 16, "bold": True, "color": T.BACKGROUND_1})],
+                       [(f"{D['made']}｜程式 {D['head']}｜這一版有：{done}；其他章照同一個版面陸續補（邊發展邊更新）", {"size": 13, "color": T.BACKGROUND_2})],
+                       [("檔案:行號、數字與原文都由 deck_data.py 照現在的程式與紀錄現找；程式改了重產一次就跟著改，找不到要引用的那一行就不產生",
+                         {"size": 11, "color": T.BACKGROUND_2})]], align=PP_ALIGN.LEFT, after=6)
+track(s)
+
+s = content("怎麼看這份簡報")
+text(s, 0.4, 1.3, 6.3, 0.4, [[("章節（灰色的之後補）", {"size": 15, "bold": True})]], check=False)
+y = 1.8
+for key, no, name, say, ok in CHAPTERS:
+    c = chip(s, 0.4, y, 1.1, 0.5, no, T.ACCENT_1 if ok else T.ACCENT_5, 11, 0.75 if ok else 0.85)
+    if ok:
+        LINKS.append((c, key))
+    text(s, 1.6, y - 0.03, 5.1, 0.58, [[(name, {"size": 11.5, "bold": True, "color": T.TEXT_1 if ok else T.TEXT_2})],
+                                       [(say, {"size": 9, "color": T.TEXT_2})]], margin=0.02, check=False)
+    y += 0.57
+text(s, 7.0, 1.3, 6.0, 0.4, [[("顏色＝誰做的", {"size": 15, "bold": True})]], check=False)
+y = 1.8
+for a, b in (("程式", "harness 照寫好的規則做事：讀、串、核對、存檔、等"),
+             ("AI", "只在程式確定不了的地方出手；能回什麼由程式給的格式限定，回來的由程式核對"),
+             ("系統", "調度系統自己：派車、記事件、資源監控。我們只讀、一個檔都不改"),
+             ("人", "在網頁問、按按鈕、按「對」的人")):
+    chip(s, 7.0, y, 2.2, 0.42, ACTN[a], ACTC[a], 10.5)
+    text(s, 9.3, y - 0.04, 3.7, 0.62, [b], size=10, check=False)
+    y += 0.68
+text(s, 7.0, y + 0.1, 6.0, 0.95, [[("紫色", {"size": 10.5, "bold": True, "color": T.ACCENT_4}),
+                                  ("＝資料（不是程式）：手冊、知識拓樸、流程卡、事件字典、讀法檔、技能說明。換一套系統，換的是這些。", {"size": 10.5})],
+                                 [("綠色", {"size": 10.5, "bold": True, "color": T.ACCENT_3}), ("＝存檔：每一步做了什麼都留下來，之後查得到、讀得回來。", {"size": 10.5})]],
+     fill=T.ACCENT_4, tint=0.93, check=False)
+text(s, 7.0, y + 1.15, 6.0, 0.5, [[("可以點：", {"size": 10, "bold": True, "color": T.ACCENT_1}),
+                                  ("章節的按鈕、藍色字（放映時點；編輯畫面 Ctrl＋點）", {"size": 10})]], margin=0.02, check=False)
+
+# ---------------------------------------------------------------- 第 0 章
+section_mark("第 0 章　一張圖看全部")
+divider("第 0 章　一張圖看全部", ["有哪些部分、各做什麼、在哪個檔案", "程式框架與所有文件：誰叫誰、誰讀哪一份、誰寫哪裡", "AI 在哪裡出手、程式怎麼收",
+                                "為什麼這樣分"], key="ch0")
+
+s = content("整個 harness：前景回答人、背景替人等、都存檔", sub="（一塊一個方框；顏色是誰做的；虛線＝寫好、還沒接上網頁；兩邊讀同一份資料）")
+PART = {p["name"]: p for p in D["parts"]}
+
+
+def box(s, x, y, w, h, name, say, who, dash=False, size=10.5):
+    c = rect(s, x, y, w, h, ACTC[who], 0.82, line=ACTC[who] if dash else None, dash=dash, lw=1.25)
+    paras(frame(c, 0.05, MSO_ANCHOR.MIDDLE), [[(name, {"size": size, "bold": True, "color": ACTC[who]})], [(say, {"size": 8, "color": T.TEXT_1})]],
+          align=PP_ALIGN.CENTER)
+    return c
+
+
+chip(s, 0.35, 1.55, 1.25, 0.4, "人", ACTC["人"], 11)
+box(s, 0.35, 2.05, 1.25, 1.0, "網頁", "對話框、按鈕；一次一句", "程式")
+text(s, 1.75, 1.45, 9.4, 0.3, [[("前景：有人問（一次一句；AI 回答時下一句要等）", {"size": 10.5, "bold": True, "color": T.TEXT_2})]], margin=0.02, check=False)
+fx = [("主對話", "聽懂、交辦、依報告回答", "AI"), ("交辦", "任務與原話，程式核對", "程式"), ("領域 session", "選技能與參數、回報", "AI"),
+      ("技能", "照規格執行、確認關卡", "程式"), ("回報與核對", "出處照存檔核對", "程式")]
+for k, (n, say, who) in enumerate(fx):
+    x = 1.75 + k * 1.9
+    box(s, x, 1.8, 1.7, 0.95, n, say, who)
+    if k:
+        arrow(s, x - 0.2, 2.27, x, 2.27)
+arrow(s, 1.6, 2.4, 1.75, 2.27)
+box(s, 1.75 + 3 * 1.9, 2.9, 1.7, 0.6, "提煉", "太長時分段摘", "AI")
+arrow(s, 1.75 + 3 * 1.9 + 0.85, 2.75, 1.75 + 3 * 1.9 + 0.85, 2.9)
+arrow(s, 1.75 + 4 * 1.9 + 0.3, 2.75, 1.75 + 0.6, 2.75, dash=True)
+text(s, 3.9, 2.95, 3.6, 0.3, [[("報告交回主對話 → 回答人", {"size": 8.5, "color": T.TEXT_2})]], margin=0.0, check=False)
+text(s, 1.75, 3.65, 9.4, 0.3, [[("背景：替人等（程式每秒讀；通知另外一則，不打斷對話）", {"size": 10.5, "bold": True, "color": T.TEXT_2})]], margin=0.02, check=False)
+bx = [("追蹤", "照流程卡等一個工作包", "程式", False), ("狀態記憶", "每台車最新的一句", "程式", False),
+      ("提醒", "時機到了另外說；用說的才叫 AI", "程式＋AI", False), ("推來的事件", "照手冊查、給建議", "程式＋AI", True)]
+for k, (n, say, who, dash) in enumerate(bx):
+    box(s, 1.75 + k * 2.37, 3.95, 2.17, 0.85, n, say, who, dash)
+box(s, 11.45, 1.8, 1.55, 3.0, "調度系統", "網頁 API：資源監控、排程、拓樸\n\n事件資料庫\n\n（只讀）", "系統", size=11)
+arrow(s, 1.75 + 3 * 1.9 + 0.85, 1.8, 1.75 + 3 * 1.9 + 0.85, 1.7, color=T.ACCENT_5)
+arrow(s, 1.75 + 3 * 1.9 + 0.85, 1.7, 11.45, 1.7, color=T.ACCENT_5)
+text(s, 9.6, 1.47, 1.8, 0.24, [[("技能讀（唯讀）", {"size": 8, "color": T.TEXT_2})]], margin=0, check=False)
+arrow(s, 1.75 + 3 * 2.37 + 2.17, 4.37, 11.45, 4.37)
+text(s, 0.35, 5.0, 12.65, 0.28, [[("資料（不是程式；紫色）：每一塊照它做，換系統換的是這些", {"size": 10, "bold": True, "color": T.ACCENT_4})]], margin=0.02, check=False)
+dx = ["領域清單與技能說明", "讀法檔", "事件字典", "資料地圖（知識拓樸）", "流程卡", "排查手冊"]
+for k, n in enumerate(dx):
+    c = chip(s, 0.35 + k * 2.11, 5.3, 2.0, 0.42, n, ACTC["資料"], 9.5)
+    LINKS.append((c, ("data", k)))
+text(s, 0.35, 5.85, 12.65, 0.28, [[("存檔與回憶（綠色）：每一步都留下來", {"size": 10, "bold": True, "color": T.ACCENT_3})]], margin=0.02, check=False)
+for k, (n, say) in enumerate((("#編號存檔", "每一次的結果全文；有收據另存"), ("工作的資料夾", "logs/<種類>_jobs：每一次 AI 的呼叫、選了什麼"),
+                              ("壓縮與摘要", "對話太長時摘要，原話另存"), ("回顧", "之後照 #編號讀回、搜"))):
+    text(s, 0.35 + k * 3.17, 6.15, 3.05, 0.62, [[(n, {"size": 10, "bold": True, "color": T.ACCENT_3})], [(say, {"size": 8.5})]],
+         fill=T.ACCENT_3, tint=0.88, anchor=MSO_ANCHOR.MIDDLE, check=False)
+
+for title, lanes in (("每一塊做什麼、在哪裡（一）：網頁、前景、存檔", ("人", "前景", "存檔")), ("每一塊做什麼、在哪裡（二）：背景", ("背景",))):
+    s = content(title, sub="誰判斷：程式／AI；程式的位置是現在的檔案:行號（重產時現找）")
+    rows = [["部分", "做什麼", "誰判斷", "程式在哪", "讀的資料"]]
+    fills = {}
+    for p in [p for p in D["parts"] if p["lane"] in lanes]:
+        fills[(len(rows), 2)] = (ACTC[p["who"]], 0.8)
+        rows.append([[(p["name"], {"bold": True})], p["what"], [(p["who"], {"bold": True, "color": ACTC[p["who"]]})],
+                     [(f"{r}　{say}\n" if k < len(p["refs"]) - 1 else f"{r}　{say}", {"size": 8, "color": T.ACCENT_1}) for k, (r, say) in enumerate(p["refs"])],
+                     [("\n".join(p["data"]) or "—", {"size": 8, "color": T.ACCENT_4})]])
+    table(s, 0.4, 1.45, 12.5, rows, [1.7, 4.2, 1.0, 3.6, 2.0], size=9.5, h_row=0.62, fills=fills)
+    if lanes == ("背景",):
+        text(s, 0.4, 5.0, 12.5, 1.5, [[("背景跟前景分開：", {"size": 11, "bold": True}),
+                                      ("追蹤、提醒是調度系統領域的兩個技能，在網頁伺服器的背景每秒讀（自己一把鎖，不是對話那一把），AI 在回答時照樣更新；通知另外一則，"
+                                       "不進 AI 的對話紀錄——主對話每一輪最後只帶程式寫的幾行背景現況（在追的、在等的提醒、最近 3 則通知），問背景的事照著答。"
+                                       "推來的事件的程式寫好、量過，還沒接上網頁；之後跟「從主對話出發」第二步一起接。", {"size": 11})]],
+             fill=T.ACCENT_1, tint=0.93, check=False)
+
+# ---------------------------------------------------------------- 第 0 章：程式框架與所有文件（framework.py 算的圖與表）
+F = D["framework"]
+GN = {g["key"]: g["name"] for g in F["code"] + F["runtime"] + F["human"]}
+GN.update({"系統": "調度系統", "程式框架": "程式框架（每一組）", "給 AI 的字": "給 AI 的字（prompts/）", "系統的知識": "系統的知識（skills_system/）"})
+
+
+def brk(text):
+    """「、」後面加一個看不到的斷點（LibreOffice 不會在英文字之間的「、」換行，整串當成一個字硬切）。"""
+    return text.replace("、", "、\u200b")
+
+
+def lines_of(refs):
+    """[(檔案, 行號)] → 「檔案:行、行」（同一個檔案的併在一起）。"""
+    by = {}
+    for f, n in refs:
+        by.setdefault(f, []).append(str(n))
+    return "\n".join(f"{f}:{'、'.join(ns)}" for f, ns in by.items())
+
+
+# 一張圖：上＝人看的文件、中＝程式框架（一組一格；左邊是調度系統）、下＝程式讀的文件與存檔。位置照組的 key 排（新的組沒有位置就停）；
+# 線照 framework.py 算的：黑＝誰叫誰（每一條都畫，畫不出來就停）、紫／綠＝這一層讀／寫那一包（每一份誰讀寫在框裡）、灰虛線＝寫哪一塊。
+POS = {"web": (0, 0), "main": (1, 0), "task": (2, 0), "skill": (3, 0), "extract": (4, 0), "base": (5, 0),
+       "track": (0, 1), "pushed": (1, 1), "check": (2, 1), "archive": (3, 1), "vision": (4, 1), "evals": (5, 1)}
+H_ORDER = ["h_source", "h_now", "h_entry", "h_plan", "h_why", "h_todo", "h_decks"]
+PKGS = [("系統的知識", "skills_system/；換一套系統，換的是這些", T.ACCENT_4, 0.88, 2.9, 2),
+        ("技能說明", "skills_system/", T.ACCENT_4, 0.94, 2.55, 2), ("給 AI 的字", "prompts/；改字不用改程式", T.ACCENT_2, 0.9, 4.1, 3)]
+if set(POS) != {g["key"] for g in F["code"]} or set(H_ORDER) != {g["key"] for g in F["human"]}:
+    sys.exit("[ERROR] framework.py 的組變了：build_deck.py 的 POS（程式）或 H_ORDER（人看的文件）要給新的組位置")
+Y1, H1, Y2, H2, Y3, DH = 1.42, 0.9, 2.55, 2.36, 5.15, 0.8
+CX0, BW, BH, GX, YA, YB = 1.72, 1.56, 0.7, 1.93, 2.87, 3.95
+SYS_L, SYS_R, STRIP, LOW = 0.55, 1.5, 2.72, 4.78
+
+
+def gx(c):
+    return CX0 + c * GX
+
+
+def gy(r):
+    return (YA, YB)[r]
+
+
+def seg(s, x1, y1, x2, y2, color, dash=False, width=1.25):
+    c = s.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x1), Inches(y1), Inches(x2), Inches(y2))
+    c.line.color.theme_color = color
+    c.line.width = Pt(width)
+    if dash:
+        c.line.dash_style = MSO_LINE_DASH_STYLE.DASH
+
+
+def route(s, pts, color, dash=False, width=1.25):
+    """折線：最後一段有箭頭。"""
+    for (x1, y1), (x2, y2) in zip(pts[:-2], pts[1:-1]):
+        seg(s, x1, y1, x2, y2, color, dash, width)
+    arrow(s, *pts[-2], *pts[-1], color, width, dash)
+
+
+def label(s, x, y, w, say, align=PP_ALIGN.LEFT, color=T.TEXT_2):
+    text(s, x, y, w, 0.17, [[(say, {"size": 7, "color": color})]], margin=0, align=align, check=False)
+
+
+def spot(files):
+    """一包文件放在哪：一份寫檔名；短的寫檔名；同名的寫「*/名字」；其他寫資料夾與份數。"""
+    fs = [f.split("/", 1)[1] if f.startswith(("prompts/", "skills_system/")) else f for f in files]
+    names = "、".join(fs)
+    if len(fs) == 1 or len(names) <= 22:
+        return names
+    base = {os.path.basename(f) for f in fs}
+    if len(base) == 1:
+        return f"*/{base.pop()}：{len(fs)} 份"
+    return "、".join(dict.fromkeys(os.path.dirname(f) + "/" for f in fs)) + f"：{len(fs)} 份"
+
+
+def flow(s, a, b, say):
+    """黑線的畫法：旁邊的直接連；左上到調度系統走最上面那一條；第一排到第二排更遠的走最下面那一條。"""
+    if b == "系統":
+        c, r = POS[a]
+        if c == 0:
+            route(s, [(gx(0), gy(r) + BH / 2), (SYS_R, gy(r) + BH / 2)], T.TEXT_1)
+            return
+        if r == 0:
+            x = gx(c) + BW / 2
+            route(s, [(x, YA), (x, STRIP), (SYS_R, STRIP)], T.TEXT_1)
+            label(s, x - 2.6, STRIP - 0.17, 2.5, say, PP_ALIGN.RIGHT)
+            return
+    elif b in POS:
+        (c1, r1), (c2, r2) = POS[a], POS[b]
+        if r1 == r2 and abs(c1 - c2) == 1:
+            x1, x2 = (gx(c1) + BW, gx(c2)) if c2 > c1 else (gx(c1), gx(c2) + BW)
+            route(s, [(x1, gy(r1) + BH / 2), (x2, gy(r1) + BH / 2)], T.TEXT_1)
+            return
+        if c1 == c2 and abs(r1 - r2) == 1:
+            x = gx(c1) + BW / 2
+            y1, y2 = (gy(r1) + BH, gy(r2)) if r2 > r1 else (gy(r1), gy(r2) + BH)
+            route(s, [(x, y1), (x, y2)], T.TEXT_1)
+            label(s, x - 1.56, (YA + BH + YB) / 2 - 0.09, 1.5, say, PP_ALIGN.RIGHT)
+            return
+        if abs(c1 - c2) == 1 and abs(r1 - r2) == 1:
+            k1, k2 = (0.8, 0.2) if c2 > c1 else (0.2, 0.8)
+            y1, y2 = (gy(r1) + BH, gy(r2)) if r2 > r1 else (gy(r1), gy(r2) + BH)
+            p1, p2 = (gx(c1) + k1 * BW, y1), (gx(c2) + k2 * BW, y2)
+            route(s, [p1, p2], T.TEXT_1)
+            mx = (p1[0] + p2[0]) / 2
+            if (c2 > c1) == (r2 > r1):
+                label(s, mx + 0.12, (YA + BH + YB) / 2 - 0.15, 1.6, say)
+            else:
+                label(s, mx - 1.75, (YA + BH + YB) / 2 - 0.02, 1.6, say, PP_ALIGN.RIGHT)
+            return
+        if r1 == r2 == 0 and c2 > c1 + 1:          # 第一排隔了幾格：從框的上面繞（在往調度系統那一條的下面），字寫在起點的左邊
+            x1, x2, y = gx(c1) + 0.72 * BW, gx(c2) + 0.28 * BW, YA - 0.075
+            route(s, [(x1, YA), (x1, y), (x2, y), (x2, YA)], T.TEXT_1)
+            label(s, gx(c1), YA - 0.16, x1 - gx(c1) - 0.06, say, PP_ALIGN.RIGHT)
+            return
+        if r1 == 0 and r2 == 1 and c2 > c1 + 1:
+            gap = gx(c1) + BW + (GX - BW) / 2
+            tx = gx(c2) + BW / 2
+            route(s, [(gx(c1) + BW, YA + BH - 0.12), (gap, YA + BH - 0.12), (gap, LOW), (tx, LOW), (tx, YB + BH)], T.TEXT_1)
+            label(s, gap + 0.1, LOW + 0.01, 2.0, say)
+            return
+    sys.exit(f"[ERROR] 黑線 {a} → {b} 在圖上沒有畫法：POS 換位置，或在 build_deck.py 的 flow() 加一種")
+
+
+s = content("程式框架與所有文件：一張圖", key="frame",
+            sub="黑線＝誰叫誰；紫＝程式讀這一包（每一份誰讀寫在框裡）；綠＝寫存檔；灰虛線＝這一份寫那一塊。線都在程式裡找得到那一行（後面三張表）")
+# 上：人看的文件
+rect(s, 0.3, Y1, W - 0.6, H1, T.TEXT_2, 0.92)
+text(s, 0.38, Y1 + 0.02, 6, 0.2, [[("人看的文件（開發用；程式不讀）", {"size": 8.5, "bold": True, "color": T.TEXT_2})]], margin=0, check=False)
+HX = {k: 0.4 + n * 1.82 for n, k in enumerate(H_ORDER)}
+for g in F["human"]:
+    text(s, HX[g["key"]], Y1 + 0.22, 1.62, H1 - 0.28, [[(g["name"], {"size": 8.5, "bold": True})], [(g["what"], {"size": 7, "color": T.TEXT_2})]],
+         size=7, fill=T.BACKGROUND_1, tint=0, margin=0.05, name=g["name"])
+skipped = []
+for e in F["explains"]:
+    x = HX[e["from"]] + 0.81
+    if e["to"] == "程式框架":
+        route(s, [(x, Y1 + H1 - 0.06), (x, Y2)], T.TEXT_2, dash=True)
+    elif e["to"] in HX and abs(H_ORDER.index(e["to"]) - H_ORDER.index(e["from"])) == 1:
+        x1, x2 = (HX[e["from"]] + 1.62, HX[e["to"]]) if HX[e["to"]] > HX[e["from"]] else (HX[e["from"]], HX[e["to"]] + 1.62)
+        route(s, [(x1, Y1 + 0.22 + (H1 - 0.28) / 2), (x2, Y1 + 0.22 + (H1 - 0.28) / 2)], T.TEXT_2, dash=True)
+    elif e["to"] == "系統的知識" and H_ORDER.index(e["from"]) == 0:
+        route(s, [(0.45, Y1 + H1 - 0.06), (0.45, Y3)], T.TEXT_2, dash=True)
+    else:
+        skipped.append(e)
+# 中：程式框架與左邊的調度系統
+rect(s, 1.62, Y2, W - 0.3 - 1.62, H2, T.ACCENT_1, 0.95)
+text(s, 7.6, Y2 + 0.02, W - 0.3 - 7.7, 0.2, [[("程式框架（藍＝程式判斷、橘＝AI 判斷、淺橘＝程式為主；虛線＝寫好、還沒接上網頁）",
+                                               {"size": 8, "bold": True, "color": T.ACCENT_1})]], margin=0, align=PP_ALIGN.RIGHT, check=False)
+box(s, SYS_L, Y2, SYS_R - SYS_L, H2, "調度系統", "網頁 API、事件資料庫\n\n只讀，一個檔都不改", "系統", size=9.5)
+for g in F["code"]:
+    c, r = POS[g["key"]]
+    n = len([f for f in g["files"] if f.endswith(".py")])
+    box(s, gx(c), gy(r), BW, BH, g["name"], f"{g['say']}\n{n} 支程式", g["who"], dash=not g["wired"], size=9)
+for f in F["flows"]:
+    flow(s, f["a"], f["b"], f["say"])
+# 下：程式讀的三包與存檔
+readers = {}
+for r in F["reads"]:
+    readers.setdefault(r["to"], [])
+    short = next(g["short"] for g in F["code"] if g["key"] == r["from"])
+    if short not in readers[r["to"]]:
+        readers[r["to"]].append(short)
+x = 0.3
+for pkg, sub_, color, tint, w, cols in PKGS:
+    rect(s, x, Y3, w, 7.1 - Y3, color, tint)
+    text(s, x + 0.08, Y3 + 0.02, w - 0.1, 0.2, [[(pkg, {"size": 8.5, "bold": True, "color": color}), (f"（{sub_}）", {"size": 7, "color": T.TEXT_2})]],
+         margin=0, check=False)
+    groups = [g for g in F["runtime"] if g["pkg"] == pkg]
+    bw = (w - 0.1 * (cols + 1)) / cols
+    for k, g in enumerate(groups):
+        bx, by = x + 0.1 + (k % cols) * (bw + 0.1), Y3 + 0.25 + (k // cols) * (DH + 0.06)
+        text(s, bx, by, bw, DH, [[(g["name"], {"size": 8, "bold": True, "color": color})], [(brk(spot(g["files"])), {"size": 6.5, "color": T.TEXT_2})],
+                                 [("← " + "、".join(readers[g["key"]]), {"size": 7, "color": T.ACCENT_1})]],
+             size=7, fill=T.BACKGROUND_1, tint=0, margin=0.04, name=g["name"])
+    route(s, [(x + w / 2, Y2 + H2), (x + w / 2, Y3)], T.ACCENT_4 if color == T.ACCENT_4 else T.ACCENT_2, width=1.75)
+    label(s, x + w / 2 + 0.06, Y2 + H2 + 0.05, 2.5, "每一個 AI 的地方讀自己的字" if pkg == "給 AI 的字" else "讀", color=color)
+    x += w + 0.12
+w = W - 0.3 - x
+rect(s, x, Y3, w, 7.1 - Y3, T.ACCENT_3, 0.88)
+text(s, x + 0.08, Y3 + 0.02, w - 0.1, 0.2, [[("存檔", {"size": 8.5, "bold": True, "color": T.ACCENT_3}), ("（logs/；每一步都留下來）", {"size": 7, "color": T.TEXT_2})]],
+     margin=0, check=False)
+text(s, x + 0.1, Y3 + 0.25, w - 0.2, 7.1 - Y3 - 0.32,
+     [[(wr["what"], {"size": 7}), (" ← " + next(g["short"] for g in F["code"] if g["key"] == wr["from"]), {"size": 7, "color": T.ACCENT_1})]
+      for wr in F["writes"]], size=7, fill=T.BACKGROUND_1, tint=0, margin=0.05, spacing=1.0, name="存檔")
+route(s, [(x + w / 2, Y2 + H2), (x + w / 2, Y3)], T.ACCENT_3, width=1.75)
+label(s, x + w / 2 + 0.06, Y2 + H2 + 0.05, 1.5, "寫", color=T.ACCENT_3)
+if skipped:
+    WARN.append("〈程式框架與所有文件〉沒畫的灰虛線（表上有）：" + "、".join(f"{e['from']}→{e['to']}" for e in skipped))
+
+s = content("程式框架：每一組的檔案、叫誰（黑線）、寫哪裡（綠線）", sub="叫誰、寫哪裡後面是那一行（檔案:行號）；「設定與讀字」大家都用、「評測與守門」測全部，不畫線")
+rows = [["組", "誰判斷", "檔案", "叫誰（黑線）", "寫的存檔（綠線）"]]
+fills = {}
+for g in F["code"]:
+    fills[(len(rows), 1)] = (ACTC[g["who"]], 0.8)
+    calls = [f for f in F["flows"] if f["a"] == g["key"]]
+    writes = [w for w in F["writes"] if w["from"] == g["key"]]
+    call_runs, write_runs = [], []
+    for k, f in enumerate(calls):
+        call_runs += [(f"{GN[f['b']]}：{f['say']}　", {"size": 7.5}), (f["ref"] + ("\n" if k < len(calls) - 1 else ""), {"size": 7, "color": T.ACCENT_1})]
+    for k, w in enumerate(writes):
+        write_runs += [(w["what"].split("：")[0] + "　", {"size": 7.5}),
+                       (f"{w['by']}:{w['line']}" + ("\n" if k < len(writes) - 1 else ""), {"size": 7, "color": T.ACCENT_1})]
+    rows.append([[(g["name"], {"bold": True, "size": 8.5})], [(g["who"], {"bold": True, "color": ACTC[g["who"]], "size": 8})], [(brk(g["text"]), {"size": 7.5})],
+                 call_runs or [("—", {"size": 7.5})], write_runs or [("—", {"size": 7.5})]])
+table(s, 0.4, 1.42, 12.5, rows, [1.3, 0.6, 3.75, 4.25, 2.6], size=8, h_row=0.28, fills=fills)
+
+prompt_rows = {}
+for r in F["reads"]:
+    if r["doc"].startswith("prompts/"):
+        prompt_rows.setdefault(r["doc"], []).append((r["by"], r["line"]))
+s = content(f"給 AI 的字：{len(prompt_rows)} 份，每一份誰讀（改了影響哪裡）", "AI",
+            sub="照程式裡寫的檔名找出來的（prompt_files 讀）；改字不用改程式，改了跑對應的真模型評測（CLAUDE.md〈每一次修改的測試〉第 3 條）")
+docs_ = sorted(prompt_rows)
+half = (len(docs_) + 1) // 2
+for col, chunk in enumerate((docs_[:half], docs_[half:])):
+    rows = [["文件（prompts/）", "讀它的程式（檔案:行號）", "哪一組"]]
+    for doc in chunk:
+        refs = prompt_rows[doc]
+        groups = "、".join(dict.fromkeys(next(g["name"] for g in F["code"] if f in g["files"]) for f, _ in refs))
+        rows.append([[(doc[len("prompts/"):], {"bold": True, "size": 8, "color": T.ACCENT_2})], [(lines_of(refs), {"size": 7, "color": T.ACCENT_1})],
+                     [(groups, {"size": 7.5})]])
+    table(s, 0.4 + col * 6.3, 1.45, 6.15, rows, [1.75, 2.75, 1.65], size=8, h_row=0.4)
+
+rows = [["文件（skills_system/）", "哪一類", "讀它的程式（檔案:行號）", "讀來做什麼", "哪一組"]]
+fills = {}
+for r in [r for r in F["reads"] if not r["doc"].startswith("prompts/")]:
+    pkg = next(g["pkg"] for g in F["runtime"] if g["key"] == r["to"])
+    fills[(len(rows), 1)] = (ACTC["資料"], 0.85 if pkg == "系統的知識" else 0.92)
+    rows.append([[(r["doc"][len("skills_system/"):], {"bold": True, "size": 8.5, "color": T.ACCENT_4})], [(f"{pkg}：{GN[r['to']]}", {"size": 7.5})],
+                 [(f"{r['by']}:{r['line']}", {"size": 7.5, "color": T.ACCENT_1})], [(r["what"], {"size": 8})],
+                 [(GN[next(g["key"] for g in F["code"] if r["by"] in g["files"])], {"size": 7.5})]])
+s = content("技能說明與系統的知識：每一份誰讀", sub="紫色深的是系統的知識（換一套系統換的是這些，第 4 章），淺的是技能說明；改了這一份，影響右邊那個地方")
+table(s, 0.4, 1.45, 12.5, rows, [2.5, 2.8, 3.2, 2.6, 1.4], size=8, h_row=0.33, fills=fills)
+
+rows = [["哪一類", "檔案", "寫什麼", "什麼時候改", "寫哪一塊（那一份裡的一行）"]]
+for g in F["human"]:
+    ex = [e for e in F["explains"] if e["from"] == g["key"]]
+    runs = []
+    for k, e in enumerate(ex):
+        runs += [(f"{GN[e['to']]}　", {"size": 7.5}), (e["ref"] + ("\n" if k < len(ex) - 1 else ""), {"size": 7, "color": T.ACCENT_1})]
+    rows.append([[(g["name"], {"bold": True, "size": 9})], [(brk(g["text"]), {"size": 7.5})], [(g["what"], {"size": 8})], [(g["when"], {"size": 8})],
+                 runs or [("—", {"size": 7.5})]])
+s = content("人看的文件：每一類寫什麼、什麼時候改", "人",
+            sub="開發用的文件（程式不讀）；文件寫的函式、常數、檔案在程式裡找不到時，完整性檢查會擋（evals/integrity/selftest.py）")
+table(s, 0.4, 1.45, 12.5, rows, [1.6, 3.6, 3.0, 1.8, 2.5], size=8, h_row=0.62)
+
+s = content("AI 在哪裡出手：程式先限定它能回什麼，回來再核對", "AI",
+            sub="什麼時候叫由程式判；給它看的字都在 prompts/（改字不用改程式）；格式是 Ollama 的 format（只能照欄位回）")
+rows = [["哪裡", "什麼時候叫", "給它看什麼", "它只能回什麼", "程式怎麼收"]]
+for c in D["ai_calls"]:
+    rows.append([[(c["where"], {"bold": True}), ("\n" + "\n".join(c["refs"]), {"size": 7.5, "color": T.ACCENT_1})], c["when"], c["sees"], c["reply"], c["check"]])
+table(s, 0.4, 1.45, 12.5, rows, [2.6, 2.0, 3.2, 2.5, 2.2], size=9, h_row=0.66)
+
+s = content("為什麼這樣分：五條原則，每一條都有一個這裡的例子")
+cards = [("程式能確定的，程式自己說", "AI 只在程式確定不了的地方出手；什麼時候叫 AI 由程式判。",
+          "例：打「/remind 8 號點到站」，程式自己對到「第 1 站到站」，不叫 AI；「車一到第一站就叫我」程式對不出來，才請 AI 從列的時機裡挑。"),
+         ("事實與做完了沒，由程式判", "AI 寫的出處，程式照存檔核對；對不上交回修一次。",
+          "例：追蹤的「完成」照事件資料庫的紀錄判，不聽 AI；回答裡的「第 186 行」程式自己打開檔案讀那一行附上。"),
+         ("會改狀態的先問人", "確認關卡：會改東西的動作執行前先問；看不出來的當成會改。",
+          "例：調度系統只讀；派工、取消請人在調度系統的網頁按。"),
+         ("選了什麼、為什麼，都記下來", "會做選擇的程式在重要的時刻記固定的欄位（規劃書第 0 節第 7 條）。",
+          "例：每一句用說的設的提醒存一筆（程式對到的字、AI 的理由、人按了什麼、提示的版本）；每一次「/」直接叫也存一筆（參數怎麼讀的、確認關卡怎麼判、花多久）。"),
+         ("換一套系統，換資料不改程式", "系統的知識寫在資料（第 4 章）；程式只有通用的零件，測試守住。",
+          "例：假的第二個系統（倉庫的訂單）用同一套程式，照它自己的卡追蹤、設提醒；agent_core 裡不能有調度系統的名稱。")]
+for k, (head, say, ex) in enumerate(cards):
+    x, y = 0.4 + (k % 3) * 4.2, 1.45 + (k // 3) * 2.85
+    text(s, x, y, 4.0, 2.65, [[(head, {"size": 13, "bold": True, "color": T.ACCENT_1})], [(say, {"size": 10.5})], [(ex, {"size": 9.5, "color": T.TEXT_2})]],
+         fill=T.ACCENT_1, tint=0.93, after=6, name=head)
+
+# ---------------------------------------------------------------- 第 1 章（capture.py 錄的那一次；ask_slides.py）
+if D.get("ask"):
+    import ask_slides   # noqa: E402  同一個資料夾：第 1 章一站一站
+    ask_slides.build(sys.modules[__name__], D["ask"])
+
+# ---------------------------------------------------------------- 第 4 章
+section_mark("第 4 章　資料：程式以外的文件")
+divider("第 4 章　資料：程式以外的文件", ["系統的知識寫在這些文件裡，程式照它們做", "每一份：是什麼、誰讀它（程式:行號）、怎麼長、一段原文",
+                                        "換一套系統，換的是這些；程式不用改"], key="ch4")
+s = content("資料總覽：六份文件＋調度系統自己的拓樸", sub="點名字跳到那一份")
+rows = [["資料", "放在哪", "是什麼", "誰讀它", "怎麼長"]]
+for k, it in enumerate(D["data"]):
+    rows.append([[(it["title"], {"bold": True, "color": T.ACCENT_4})], [(it["path"], {"size": 8})], it["what"],
+                 [("\n".join(f"{r}" for r, _ in it["who"]), {"size": 7.5, "color": T.ACCENT_1})], it["grow"]])
+tb = table(s, 0.4, 1.45, 12.5, rows, [1.8, 2.2, 4.0, 2.4, 2.1], size=8.5, h_row=0.7)
+for k in range(len(D["data"])):
+    for p in tb.table.cell(k + 1, 0).text_frame.paragraphs:
+        for r in p.runs:
+            r.font.underline = True
+            LINKS.append((r, ("data", k)))
+
+for k, it in enumerate(D["data"]):
+    s = content(it["title"], key=("data", k), sub=it["path"])
+    x, w, y = 0.4, 4.3, 1.45
+    text(s, x, y, w, 1.35, [[("是什麼", {"size": 10.5, "bold": True, "color": T.ACCENT_4})], [(it["what"], {"size": 10})]],
+         fill=T.ACCENT_4, tint=0.9, name="是什麼")
+    y += 1.45
+    text(s, x, y, w, 0.3, [[("誰讀它", {"size": 10.5, "bold": True, "color": T.ACCENT_1})]], margin=0.02, check=False)
+    hh = 0.32 + 0.42 * len(it["who"])
+    text(s, x, y + 0.3, w, hh, refs_items(it["who"], 9), fill=T.ACCENT_1, tint=0.92, after=3, name="誰讀它")
+    y += 0.3 + hh + 0.1
+    text(s, x, y, w, 0.3, [[("怎麼長", {"size": 10.5, "bold": True, "color": T.ACCENT_3})]], margin=0.02, check=False)
+    text(s, x, y + 0.3, w, 0.85, [[(it["grow"], {"size": 10})]], fill=T.ACCENT_3, tint=0.9, name="怎麼長")
+    y += 1.25
+    facts = [f for f in it["facts"] if f]
+    if facts:
+        text(s, x, y, w, 7.0 - y, [[("• " + f, {"size": 9.5})] for f in facts], fill=T.ACCENT_5, tint=0.88, after=2, name="數字")
+    sx, sw, sy = 4.95, 8.0, 1.45
+    room = 7.05 - sy
+    weights = [max(3, sum(len(x.split("\n")) for x in sn["lines"])) for sn in it["snips"]]
+    for sn, wt in zip(it["snips"], weights):
+        hgt = room * wt / sum(weights)
+        snippet(s, sx, sy, sw, hgt - 0.08, sn)
+        sy += hgt
+    if it["key"] == "map":
+        tp = D["topology"]
+        s = content(f"知識拓樸：資料地圖的 {tp['nodes']} 節與「關係」畫成一張圖", key="topology",
+                    sub=f"資料地圖 {tp['version']}；實線＝關係（欄位指到哪一節；同兩節之間的幾個欄位併成一條），虛線＝改了會影響事件；"
+                        "圖由 deck_data.py 照地圖重畫（本機的 PlantUML）")
+        picture(s, tp["png"], 0.4, 1.45, 12.5, 5.65)
+
+s = content("換一套系統，換的是這些文件：假的第二個系統走同一套程式")
+text(s, 0.4, 1.45, 6.1, 3.2, [[("怎麼知道程式真的是通用的", {"size": 13, "bold": True, "color": T.ACCENT_1})],
+                              [("測試裡有一個假的第二個系統（倉庫的訂單：架位、揀貨、裝箱），它有自己的資料地圖、流程卡、字典、讀法，"
+                                "用同一套程式追蹤、設提醒、用說的設——程式沒有為它多寫一行。", {"size": 11})],
+                              [("完整性檢查擋住 agent_core 裡出現調度系統的事件代碼與車、站的名字（連註解都不行）；評測世界的名字也不能出現在給模型的字裡。",
+                                {"size": 11})],
+                              [("所以調度系統改了、或要接另一套系統：改或加第 4 章這些文件；程式只有讀、串、照卡走、等、核對這些通用的零件。", {"size": 11})]],
+     fill=T.ACCENT_1, tint=0.94, after=8, name="通用")
+text(s, 6.8, 1.45, 6.1, 3.2, [[("領域這一層也一樣（使用者 2026-12-18 定的方向）", {"size": 13, "bold": True, "color": T.ACCENT_4})],
+                              [("加一個領域＝在 DOMAIN.md 加一行、寫它的 SKILLS.md（管什麼、不包含什麼、怎麼做）與技能的規格。主對話的「交辦」一節、"
+                                "領域 session 的技能清單都由程式照這些組。", {"size": 11})],
+                              [("「/技能名 參數」（〈mc1〉，2026-12-18 定的）：程式照技能的規格讀參數、經過確認關卡直接執行，不叫 AI；保留的技能、有骨架的技能也一樣。"
+                                "追蹤、提醒是調度系統領域的技能（規格在 tools/，在網頁的背景跑）：加一種背景回報＝寫規格、列進領域的 SKILLS.md，「/」的清單、"
+                                "領域 session 的清單都照這份資料。", {"size": 11})]],
+     fill=T.ACCENT_4, tint=0.94, after=8, name="領域")
+
+# ---------------------------------------------------------------- 第 8 章（vision_data.py 的資料；vision_slides.py）
+if D.get("vision"):
+    import vision_slides   # noqa: E402  同一個資料夾：第 8 章看圖
+    vision_slides.build(sys.modules[__name__], D["vision"])
+
+resolve_links()
+prs.save(OUT)
+
+
+def patch(path):
+    zin = zipfile.ZipFile(path)
+    items = {n: zin.read(n) for n in zin.namelist()}
+    zin.close()
+    a = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    for name in [n for n in items if re.match(r"ppt/theme/theme\d+\.xml$", n)]:
+        root = etree.fromstring(items[name])
+        cs = root.find(f".//{a}clrScheme")
+        cs.set("name", "harness 系統說明")
+        for key, val in THEME.items():
+            el = cs.find(f"{a}{key}")
+            for ch in list(el):
+                el.remove(ch)
+            etree.SubElement(el, f"{a}srgbClr").set("val", val)
+        fs = root.find(f".//{a}fontScheme")
+        fs.set("name", "harness 系統說明")
+        for kind in ("majorFont", "minorFont"):
+            f = fs.find(f"{a}{kind}")
+            f.find(f"{a}latin").set("typeface", FONT)
+            f.find(f"{a}ea").set("typeface", FONT)
+        items[name] = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+    p = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+    root = etree.fromstring(items["ppt/presentation.xml"])
+    ext_lst = root.find(f"{p}extLst")
+    if ext_lst is None:
+        ext_lst = etree.SubElement(root, f"{p}extLst")
+    p14 = "http://schemas.microsoft.com/office/powerpoint/2010/main"
+    ext = etree.SubElement(ext_lst, f"{p}ext")
+    ext.set("uri", "{521415D9-36F7-43E2-AB2F-B90AF26B5E84}")
+    lst = etree.SubElement(ext, f"{{{p14}}}sectionLst", nsmap={"p14": p14})
+    for name, ids in SECTIONS:
+        sec_el = etree.SubElement(lst, f"{{{p14}}}section")
+        sec_el.set("name", name)
+        sec_el.set("id", "{" + str(uuid.uuid5(uuid.NAMESPACE_URL, "harness系統說明/" + name)).upper() + "}")
+        ids_el = etree.SubElement(sec_el, f"{{{p14}}}sldIdLst")
+        for sid in ids:
+            etree.SubElement(ids_el, f"{{{p14}}}sldId").set("id", str(sid))
+    items["ppt/presentation.xml"] = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+    tmp = path + ".tmp"
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, b in items.items():
+            z.writestr(n, b)
+    os.replace(tmp, path)
+
+
+patch(OUT)
+print(OUT, len(prs.slides._sldIdLst), "張")
+for w_ in WARN:
+    print("WARN", w_)

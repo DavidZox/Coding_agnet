@@ -13,6 +13,8 @@
 - CLI 的主迴圈（真的 cli.main()）：會改變狀態的技能先問 y/n，n 不執行、y 才執行；
 - 說要去做卻沒有動作（「我會先查…」、action 是 null）：提醒一次；問使用者的、做過的事不提醒。
 - 收據：寫收據的腳本執行完讀得到收據、軌跡記摘要、存檔旁邊存一份、刪存檔時一起刪；規格裡給程式看的欄位不給模型。
+- 對話框直接叫技能（「/<技能名> <參數>」，框架討論紀錄第 5 節〈mc1〉）：不叫 AI、照規格讀參數、確認關卡、#編號與主對話的紀錄、
+  在網頁背景跑的（追蹤、提醒）與背景現況、CLI、有骨架的技能、每一次存一筆。
 - 回覆的字串上限（第 5 步 5-1b）：schema 的 thought、command、args 有上限（都在 SCHEMA_MAX_CHARS 以內）、reply 沒有；command 寫成 null 當成沒有動作；寫到上限被截斷的不執行、
   重問一次（提醒只放進那一次送出的快照），還是被截斷就不執行那個動作，對話裡不留那段截斷的參數。
 每一個情境都在臨時目錄複製一份專案，不碰正式的 logs/。"""
@@ -467,6 +469,53 @@ def main():
             assert ctl(["status", "nav2_test"], agent).startswith("[PASS] 容器 'nav2_test' 的狀態")
             assert ctl(["restart", "nav2_test"], agent) == "[PASS] 已重新啟動容器 'nav2_test'"
 
+        def t_eval_background():
+            # 主對話評測的背景追蹤與提醒（〈mc1〉規則 4）：檢查 skill_args 只看那個技能自己的參數（交辦那一筆帶著使用者的原話，args_any 分不出來）；
+            # 假的 track、remind 回的字跟真的 run_track、run_remind 一字不差（真的那一段換成假的背景服務）
+            import importlib.util
+            from web_app import track
+            here, path0, loaded = os.getcwd(), list(sys.path), {}
+            for name in ("scenarios", "worker"):        # worker 載入時會切目錄、加 sys.path：載完還原
+                spec = importlib.util.spec_from_file_location(f"chat_{name}", os.path.join(PROJECT, "evals", "chat", f"{name}.py"))
+                loaded[name] = importlib.util.module_from_spec(spec)
+                try:
+                    spec.loader.exec_module(loaded[name])
+                finally:
+                    os.chdir(here)
+                    sys.path[:] = path0
+            scen, evaluate = loaded["scenarios"], loaded["worker"].evaluate
+            turn = {"steps": [{"reply": "好"}], "guards": [], "hit_step_limit": False, "tool_calls": [
+                {"skill": "domain_session", "script": None, "args": ["盯著 S2", "幫我盯著 S2，做完跟我說"]},
+                {"skill": "track", "script": None, "args": ["S1"]}]}
+            assert evaluate({"args_any": ["S2"], "skill_args": {"track": ["S2"]}}, turn) == {"args_any": True, "skill_args": False}
+            turn["tool_calls"][1]["args"] = ["S2"]
+            assert evaluate({"skill_args": {"track": ["S2"]}}, turn) == {"skill_args": True}
+            assert evaluate({"skill_args": {"track": ["S2"], "remind": ["S2"]}}, turn) == {"skill_args": False}, "每一個技能都要叫到"
+
+            class Svc:
+                def __init__(self, got, card=None):
+                    self.got, self.card = got, card
+
+                def start(self, target):
+                    return self.got
+
+                def ask(self, said, heard, note):
+                    return self.card
+            try:
+                for raw, got in (("S2", {"started": "t1", "name": "S2 模擬：三站"}),
+                                 ("S9", {"none": "往前 2 小時的紀錄裡，沒有名字或編號對得到「S9」的工作包"})):
+                    track._service["it"] = Svc(got)
+                    assert track.run_track(raw)[0] == scen._bg_track(raw)[0], (track.run_track(raw)[0], scen._bg_track(raw)[0])
+                for said, card in (("第二站到了跟我說", {"pick": {"text": "第 2 站 15 號點「FL取貨」到站"}, "by": "程式"}),
+                                   ("等一下叫我", {"none": "程式對不出是哪一個時機", "others": [
+                                       {"text": t} for t in ("第 2 站 15 號點「FL取貨」到站", "第 2 站 15 號點「FL取貨」這站做完", "完成")]})):
+                    track._service["it"] = Svc(None, card)
+                    assert track.run_remind(said)[0] == scen._bg_remind(said)[0], (track.run_remind(said)[0], scen._bg_remind(said)[0])
+            finally:
+                track._service.pop("it", None)
+            bg = [s for s in scen.SCENARIOS if s["id"].startswith("bg_")]
+            assert len(bg) == 6 and all(s["state"]["background_status"]()[:3] == scen._BG_LINES for s in bg), "六句都帶著背景現況"
+
         def t_guard_previous():
             # 確認關卡寫出之前做過同樣的動作（框架討論紀錄第 45 輪）：同一個技能、同樣的參數照 actions_index.md 記的寫法比；
             # 沒做過的跟以前一樣，做過兩次寫「一共 2 次」，參數不一樣的不寫；不擋（照樣要確認）
@@ -488,6 +537,211 @@ def main():
             assert p("docker_containers_cmd.py", "``") == [] and p("docker_containers_cmd.py", "`` ``") == [], p("docker_containers_cmd.py", "``")
             assert p("grep_cmd.py", "``` docs/") == ["```", "docs/"], "跟別的參數寫在一起的照舊"
             assert p("ls_cmd.py", '. ""') == ["."], "空字串照舊丟掉"
+
+        def t_direct():
+            # 對話框直接叫技能（框架討論紀錄第 5 節〈mc1〉，agent_core/direct.py；使用者 2026-12-18 定的）：「/<技能名> <參數>」程式照規格執行、
+            # 不叫 AI（規則 1）——讀不懂照實說用法、會改東西的經過同一個確認關卡（拒絕的不執行、記下來）、結果存成 #編號、你打的那一句與結果
+            # 寫進主對話的紀錄（長的只寫成功／失敗與 #編號）；名字不能跟內建的指令撞；在網頁背景跑的（track、remind）交給網頁登記的那一段，
+            # 網頁的事件推給畫面（AI 選的也一樣），主對話每一輪接在最後的背景現況照程式寫的那幾行（規則 3，有上限）；CLI 沒有背景照實說；
+            # 有骨架的技能照 parameters 讀（照順序或 --<參數名>），照圖執行、不交給修正的模型，要人決定的列候選、候選附上改好的那一句（規則 1、7）
+            import re
+            from agent_core.config import BACKGROUND_TAIL_CHARS, DIRECT_HEAD_LINES, DIRECT_JOBS_DIRNAME, TOOL_REDUCED_TAG
+            from agent_core.direct import composite_args, parse_direct
+            from web_app import commands, track
+            from web_app.state import pending
+
+            def boom(**kw):
+                raise AssertionError("直接叫技能不叫模型")
+            jobs_dir = os.path.join(tmp, "logs", DIRECT_JOBS_DIRNAME)
+
+            def last_job(k=1):                       # 照叫的時間（同一秒的編號 _2、_10 照字排不對）
+                got = []
+                for name in os.listdir(jobs_dir):
+                    with open(os.path.join(jobs_dir, name, "job.json"), encoding="utf-8") as f:
+                        got.append(json.load(f))
+                return sorted(got, key=lambda j: j["at"])[-k]
+
+            def direct(line):
+                ollama.chat = boom
+                ev, before = [], len(agent.messages)
+                waiting = flows.direct_turn(line, ev)
+                return waiting, ev, [m["content"] for m in agent.messages[before:]]
+
+            def chan(ev, c, role=None):
+                return [e for e in ev if e.get("channel") == c and (role is None or e.get("role") == role)]
+            told_head = "[harness] 使用者在對話框直接叫了技能"
+            # 寫法：「/」後面是名字（英數字、底線），接空白或中文字；路徑開頭的照舊交給主對話
+            assert [parse_direct(x) for x in ("/list_dir agent_core", "  /list_dir  ", "/track第一單", "/home/x 看一下", "/", "/1abc", "list_dir x",
+                                              "/list_dir/x")] == [("list_dir", "agent_core"), ("list_dir", ""), ("track", "第一單")] + [None] * 5
+            assert flows.direct_turn("/home/x 看一下", []) is None and flows.direct_turn("幫我列出來", []) is None, "不是這種寫法：交給主對話"
+            # 唯讀的工具：跑、#編號、右欄與對話欄、寫進主對話的紀錄、存一筆（規則 7）
+            os.makedirs(os.path.join(tmp, "direct_small"), exist_ok=True)
+            for fname in ("a.txt", "b.txt"):
+                with open(os.path.join(tmp, "direct_small", fname), "w", encoding="utf-8") as f:
+                    f.write("x\n")
+            waiting, ev, told = direct("/list_dir direct_small")
+            user, tool, skill = chan(ev, "chat", "user"), chan(ev, "tool"), chan(ev, "chat", "skill")
+            assert waiting is False and [e["text"] for e in user] == ["/list_dir direct_small"] and user[0]["tokens"] > 0, user
+            assert len(tool) == 1 and tool[0]["text"].startswith("[PASS]") and tool[0]["result_id"], tool
+            rid = tool[0]["result_id"]
+            assert [(e["name"], e["result_id"], e["candidates"]) for e in skill] == [("list_dir", rid, [])] and skill[0]["text"] == tool[0]["text"], skill
+            assert len(told) == 1 and told[0].startswith(told_head) and f"/list_dir direct_small\n結果（#{rid}）：\n{tool[0]['text']}" in told[0], told
+            j = last_job()
+            assert (j["said"], j["skill"], j["args"], j["kind"], j["status"], j["result_id"], j["approved"], j["after"]) == (
+                "/list_dir direct_small", "list_dir", "direct_small", "tool", "ran", rid, False, None), j
+            assert j["parse"] == {"script": "ls_cmd.py", "argv": ["direct_small"], "checked": "parse_args", "error": None} \
+                and j["guard"] == {"asked": False, "reason": None} and isinstance(j["ms"], int), j
+            # 快（規則 5）：從送出到看到結果＝技能本身的時間＋1 秒內（程式自己的部分：認名字、讀參數、確認關卡、存檔、寫進紀錄、推給畫面）
+            spent, real_exec = [], agent._exec_script
+
+            def timed_exec(*a, **kw):
+                t = time.monotonic()
+                try:
+                    return real_exec(*a, **kw)
+                finally:
+                    spent.append(time.monotonic() - t)
+            agent._exec_script = timed_exec
+            try:
+                t = time.monotonic()
+                direct("/list_dir direct_small")
+                total = time.monotonic() - t
+            finally:
+                del agent._exec_script
+            assert len(spent) == 1 and total - spent[0] < 1.0, (total, spent)
+            # 長的：對話欄只有開頭（全文在右欄與 #編號），主對話的紀錄只寫成功／失敗與 #編號（不提煉、不叫 AI）
+            waiting, ev, told = direct("/view_file agent_core/direct.py")
+            tool, skill = chan(ev, "tool"), chan(ev, "chat", "skill")
+            rows, rid = tool[0]["text"].split("\n"), tool[0]["result_id"]
+            assert len(rows) > DIRECT_HEAD_LINES + 10 and skill[0]["text"] == "\n".join(rows[:DIRECT_HEAD_LINES]) + \
+                f"\n…（後面還有 {len(rows) - DIRECT_HEAD_LINES} 行：全文在右欄與 #{rid}）", skill[0]["text"][-200:]
+            assert len(told) == 1 and TOOL_REDUCED_TAG in told[0] and f"#{rid}" in told[0] and "def run_direct" not in told[0], told
+            # 讀不懂：照實說用法（規格〈語法〉換成「/」的寫法），不執行、不寫進紀錄、不交給 AI 猜
+            waiting, ev, told = direct("/list_dir --newest x y")
+            skill = chan(ev, "chat", "skill")
+            assert chan(ev, "tool") == [] and told == [] and len(skill) == 1 and skill[0]["result_id"] is None \
+                and skill[0]["text"].endswith("\n用「/」叫的寫法：\n/list_dir [path] [--filter 關鍵字] [--newest [N]]"), skill
+            assert (last_job()["status"], last_job()["parse"]["error"] is not None) == ("usage", True)
+            # 沒有這個技能：列名字接近的
+            waiting, ev, told = direct("/lst_dir agent_core")
+            assert told == [] and chan(ev, "tool") == [] and chan(ev, "chat", "skill")[0]["text"].startswith(
+                "[ERROR] 沒有 /lst_dir 這個指令或技能。名字接近的：/list_dir"), chan(ev, "chat", "skill")
+            assert (last_job()["kind"], last_job()["status"]) == (None, "unknown")
+            # 會改東西的：同一個確認關卡；拒絕的不執行、記在那一筆；同意了照同一句再叫一次（記問的那一筆）
+            target = os.path.join(tmp, "direct_a.txt")
+            for answer in ("n", "y"):
+                waiting, ev, told = direct("/file_ops write direct_a.txt --text hi")
+                asked = last_job()
+                assert waiting is True and pending["mode"] == "direct" and told == [] and not os.path.exists(target), (answer, ev)
+                assert chan(ev, "guard")[0]["text"].startswith("🛡️ 你打的這一句要執行會改變系統狀態的動作，需要你確認：") \
+                    and (asked["status"], asked["guard"]["asked"]) == ("guard", True), (chan(ev, "guard"), asked)
+                ev, before = [], len(agent.messages)
+                assert flows.apply_decision(answer, ev) == "stop" and pending["mode"] is None
+                if answer == "n":
+                    assert [e["text"] for e in chan(ev, "chat", "skill")] == ["🚫 沒有執行 file_ops（你按了拒絕），系統狀態沒有改變。"] \
+                        and not os.path.exists(target) and len(agent.messages) == before, ev
+                    assert last_job()["guard"]["approved"] is False and last_job()["id"] == asked["id"], last_job()
+                else:
+                    with open(target, encoding="utf-8") as f:
+                        assert f.read().strip() == "hi"
+                    done = last_job()
+                    assert (done["approved"], done["after"], done["status"], done["guard"]) == (True, asked["id"], "ran", {"asked": True, "approved": True}), done
+                    assert chan(ev, "tool")[0]["text"].startswith("[PASS]") and len(agent.messages) == before + 1, ev
+            # 在網頁背景跑的（track、remind）：交給網頁登記的那一段（這裡換成假的背景），網頁的事件推給畫面、對話欄不多寫一則
+            class FakeService:
+                def __init__(self):
+                    self.started, self.asked, self.st = [], [], {"trackings": [], "problem": ""}
+
+                def start(self, target):
+                    self.started.append(target)
+                    return {"started": "t1", "name": target}
+
+                def ask(self, said, heard, note):
+                    self.asked.append(said)
+                    note("⏰ 程式對不出是哪一個（對到的字：沒有），請 AI 從 3 個時機裡挑一個…")
+                    return {"said": said, "by": "AI", "pick": {"id": "t1", "key": "2:到站", "text": "第 2 站 到站"}, "found": [], "reason": "（測試）"}
+
+                def state(self):
+                    return self.st
+            svc = track._service["it"] = FakeService()
+            try:
+                waiting, ev, told = direct("/track 「S2」")
+                assert svc.started == ["S2"] and chan(ev, "track") == [{"channel": "track", "started": "t1", "name": "S2"}] and chan(ev, "chat", "skill") == [], ev
+                assert chan(ev, "tool")[0]["text"].startswith("[PASS] 開始追「S2」") and len(told) == 1 and "/track 「S2」" in told[0], (ev, told)
+                assert last_job()["parse"] == {"checked": "交給網頁登記的那一段", "registered": True} and last_job()["kind"] == "background"
+                waiting, ev, told = direct("/remind 第二站到了跟我說")
+                assert svc.asked == ["第二站到了跟我說"] and [e["channel"] for e in ev] == ["chat", "progress", "track", "tool"], ev
+                assert chan(ev, "tool")[0]["text"].startswith("[PASS] 給使用者看了一張：「我會在 第 2 站 到站 時提醒你。對嗎？」") and len(told) == 1, ev
+                # AI 選的也一樣（主對話這裡沒有領域：直接選；網頁的事件在這一步結束時推給畫面）
+                fake = FakeMain([step("track", "S3"), say("開始追 S3 了。")])
+                ollama.chat = fake
+                agent.set_current_task("幫我盯著 S3")
+                agent.messages.append({"role": "user", "content": "幫我盯著 S3"})
+                ev = []
+                flows.run_turn(ev)
+                assert svc.started[-1] == "S3" and chan(ev, "track") == [{"channel": "track", "started": "t1", "name": "S3"}] \
+                    and agent.pop_ui_events() == [] and fake.calls == 2, ev
+                # 背景現況（規則 3）：程式寫的那幾行接在每一輪的最後；沒有在追、沒有通知不寫；最多 BACKGROUND_TAIL_CHARS 個字
+                assert "## 背景" not in agent.build_state_tail(), "沒有在追、沒有通知：不寫"
+                svc.st = {"problem": "", "trackings": [{"status": "tracking", "line": "「S2」：派車 ✓ → 第 1 站…（等了 3 秒）", "notices": [
+                    {"at": 3, "text": "n3"}, {"at": 1, "text": "n1"}, {"at": 4, "text": "n4"}, {"at": 2, "text": "n2"}],
+                    "reminders": [{"status": "waiting", "text": "第 2 站 到站", "said": "第二站到了跟我說"}, {"status": "said", "text": "第 1 站 到站", "said": ""}]}]}
+                assert ("## 背景（網頁的追蹤與提醒，程式寫的現況）\n- 在追：「S2」：派車 ✓ → 第 1 站…（等了 3 秒）\n"
+                        "  - 在等的提醒：第 2 站 到站（原話：第二站到了跟我說）\n- 通知：n2\n- 通知：n3\n- 通知：n4\n") in agent.build_state_tail(), \
+                    agent.build_state_tail()[-400:]
+                svc.st = {"problem": "讀不到事件資料庫", "trackings": [
+                    {"status": "done", "line": f"「W{k:02d}」：派車 ✓ → 第 1 站 ✓ → 第 2 站 ✓ → 完成", "notices": [], "reminders": []} for k in range(60)]}
+                tail = agent.build_state_tail()
+                block = tail.split("## 背景（網頁的追蹤與提醒，程式寫的現況）\n")[1].split("\n使用者問背景")[0]
+                more = re.search(r"…（還有 (\d+) 行沒寫）$", block)
+                assert more and len(block) <= BACKGROUND_TAIL_CHARS + 30 and block.count("- 走完了：") + int(more.group(1)) == 61, block[-200:]
+            finally:
+                track._service.pop("it", None)
+            # CLI：直接叫、印結果與 #編號；會改東西的問 y/n；沒有網頁的背景照實說；都不叫模型
+            fake = FakeMain([])
+            out, asked = run_cli(["/list_dir agent_core", "/track S2", "/file_ops write direct_cli.txt --text hi", "n"], fake)
+            assert "🛠️ /list_dir：" in out and "📄 已存檔 #" in out and fake.calls == 0, out[-1500:]
+            assert "[ERROR] track 在網頁的背景跑（規格寫了 background），這裡沒有那個背景（CLI 沒有）。" in out and last_job(2)["parse"]["registered"] is False, out[-1500:]
+            assert "確定執行？(y/n): " in asked and "🚫 已拒絕，這個動作沒有執行。" in out and not os.path.exists(os.path.join(tmp, "direct_cli.txt")), out[-800:]
+            # 有骨架的技能（領域的；這裡的環境拿掉了領域的清單，放回來測）
+            shutil.copy2(os.path.join(PROJECT, "skills_system", "DOMAIN.md"), os.path.join(tmp, "skills_system", "DOMAIN.md"))
+            try:
+                catalog = {c["name"]: c for c in agent.direct_catalog()}
+                assert (catalog["py_usage"]["kind"], catalog["py_usage"]["usage"]) == ("composite", ["/py_usage <name> [--path <path>] [--exclude <exclude>]"]) \
+                    and catalog["py_usage"]["group"].endswith("（有骨架的技能）") and catalog["track"]["kind"] == "background", catalog["py_usage"]
+                # 名字不撞內建的指令（網頁的 SLASH_COMMANDS、CLI 的 if 鏈）：撞了內建的先接，那個技能就叫不到
+                web_builtin = {c["cmd"].split()[0][1:] for c in commands.SLASH_COMMANDS}
+                with open(os.path.join(tmp, "agent_core", "cli.py"), encoding="utf-8") as f:
+                    cli_builtin = set(re.findall(r"""['"]/([a-z_]+)""", f.read()))
+                assert {"skills", "model", "clear"} <= web_builtin and {"skills", "clear", "guard"} <= cli_builtin, (web_builtin, cli_builtin)
+                assert not set(catalog) & (web_builtin | cli_builtin), set(catalog) & (web_builtin | cli_builtin)
+                params = agent.domain_registry()["domains"]["repo_analysis"]["skills"]["cpp_symbol"]["parameters"]
+                got, err = composite_args(params, "a、b --path x y")
+                assert err is None and {k: (v["value"], v["source"]) for k, v in got.items()} == {
+                    "names": (["a", "b"], "user"), "path": ("x", "user"), "exclude": (["y"], "user")}, got
+                assert [composite_args(params, x)[1] for x in ("", "a b c d", "a --path", "a --exclude 'x y'")] == [
+                    "少了必填的參數：names", "多了參數：d", "--path 後面要接值", "exclude「x y」要是目錄的名稱（好幾個用「、」或「,」分開）"]
+                waiting, ev, told = direct("/py_usage 1bad")
+                assert told == [] and chan(ev, "chat", "skill")[0]["text"].startswith(
+                    "[ERROR] name「1bad」要是一個名稱（英文字母或底線開頭，只有英數字與底線）\n用法：/py_usage <name> [--path <path>] [--exclude <exclude>]"), ev
+                waiting, ev, told = direct("/py_usage run_direct agent_core")
+                text, j = chan(ev, "tool")[0]["text"], last_job()
+                assert text.startswith("[PASS] /py_usage：跑完（有骨架的技能，程式照圖執行，沒有叫 AI）\n- 參數：name＝run_direct；path＝agent_core") \
+                    and "agent_core/direct.py" in text and "（彙整存成 #" in text, text[:600]
+                assert j["kind"] == "composite" and j["composite"]["status"] == "done" and len(j["result_ids"]) >= 2 and j["result_id"] == j["result_ids"][0], j
+                assert len(told) == 1 and "、".join(f"#{r}" for r in j["result_ids"]) in told[0], told
+                waiting, ev, told = direct("/cpp_symbol a、b --path x y")
+                skill, j = chan(ev, "chat", "skill")[0], last_job()
+                assert waiting is False and j["status"] == "need" and j["composite"]["need"]["param"] == "path" and len(skill["candidates"]) >= 2, (skill, j)
+                for c in skill["candidates"]:              # 候選附上改好的那一句：再讀一次是同樣的參數、只換那一個
+                    name, rest = parse_direct(c["fill"])
+                    again, err = composite_args(params, rest)
+                    assert name == "cpp_symbol" and err is None and {k: v["value"] for k, v in again.items()} == {
+                        "names": ["a", "b"], "path": c["text"], "exclude": ["y"]}, c
+            finally:
+                os.remove(os.path.join(tmp, "skills_system", "DOMAIN.md"))
+            ollama.chat = boom
+            ev = []
+            assert commands.handle_slash_command("/skills", ev) and "/track <名字或編號的開頭>" in ev[-1]["text"] and "/list_dir [path]" in ev[-1]["text"], ev
 
         for name, fn in [("卡住偵測：同樣的動作第二次附提醒、第三次加強提醒、第四次停下這一回合（v4.1）", t_stuck),
                          ("卡住偵測：同一個錯誤不管中間做了什麼，第二次提醒、第四次算卡住", t_same_error_not_consecutive),
@@ -511,7 +765,12 @@ def main():
                          ("主 session 的回覆引用了這一回合之前的即時狀態：不交回（問的是現在還是當時由模型看程式寫的事實判斷）", t_memory_reply_no_sendback),
                          ("確認關卡寫出之前做過同樣的動作：同一個技能、同樣的參數；沒做過、參數不一樣的不寫；做過兩次寫一共幾次", t_guard_previous),
                          ("主對話評測的派工單假工具比照真的腳本：參數錯回腳本的 [ERROR]、--dry-run 回尚未送出、其他回已送出", t_fixture_ctl_like_script),
-                         ("工具的參數每一個都只有反引號（「``」）是沒有參數；跟別的參數寫在一起的照舊", t_args_backticks)]:
+                         ("主對話評測的背景追蹤與提醒（〈mc1〉規則 4）：skill_args 只看那個技能自己的參數；假的 track、remind 回的字跟真的一字不差", t_eval_background),
+                         ("工具的參數每一個都只有反引號（「``」）是沒有參數；跟別的參數寫在一起的照舊", t_args_backticks),
+                         ("對話框直接叫技能（「/<技能名> <參數>」，〈mc1〉）：不叫 AI；讀不懂照實說用法；會改東西的經過確認關卡（拒絕的記下來）；#編號、"
+                          "寫進主對話的紀錄（長的只寫成功／失敗與 #編號）；沒有的列名字接近的；名字不撞內建的指令；在網頁背景跑的交給登記的那一段、"
+                          "事件推給畫面（AI 選的也一樣）、背景現況接在每一輪的最後（有上限）；CLI 沒有背景照實說；有骨架的照 parameters 讀、照圖執行、"
+                          "候選附上改好的那一句；每一次存一筆", t_direct)]:
             check(name, fn)
     finally:
         os.chdir(cwd)

@@ -9,7 +9,7 @@
 import os
 import re
 from . import prompt_files
-from .config import MEMORY_MAX_CHARS
+from .config import BACKGROUND_TAIL_CHARS, MEMORY_MAX_CHARS
 
 # 摘要裡「看起來是技能」的名稱：反引號包住的 snake_case（可帶 scripts/ 前綴與 _cmd.py／.py 後綴），或 scripts/<x>_cmd.py
 _SKILL_REF_RE = re.compile(r"`(?:scripts/)?([a-z][a-z0-9]*(?:_[a-z0-9]+)+?)(?:_cmd)?(?:\.py)?`|scripts/([a-z][a-z0-9_]*?)_cmd\.py")
@@ -208,9 +208,26 @@ class PromptMixin:
             workspace_line,
             self._build_objective_prompt(),
             self.tool_use_index_pointer(),
+            self._background_block(),
         ]
 
         body = "\n\n".join(b for b in blocks if b)
 
         return _st("header") + "\n" + body
+
+    def _background_block(self):
+        """網頁背景的現況（框架討論紀錄第 5 節〈mc1〉做法 3）：background_status() 的每一行（在追的、在等的提醒、最近的通知；web_app/track.py
+        的 status_lines），最多 BACKGROUND_TAIL_CHARS 個字（照行截、寫明還有幾行）；沒有登記（CLI）、沒有在追也沒有通知是空的（不寫）。"""
+        fn = getattr(self, "background_status", None)
+        lines = fn() if fn else []
+        if not lines:
+            return ""
+        kept, used = [], 0
+        for ln in lines:
+            if used + len(ln) + 1 > BACKGROUND_TAIL_CHARS:
+                kept.append(_st("background_more", n=len(lines) - len(kept)))
+                break
+            kept.append(ln)
+            used += len(ln) + 1
+        return _st("background", lines="\n".join(kept))
 

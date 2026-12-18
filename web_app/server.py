@@ -5,7 +5,6 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from vision import VisionError
 from vision.web import static_file as vision_static_file
-from agent_core.protocol import attach_skill_docs
 from agent_core.turn import after_turn_compression
 from . import track
 from .commands import handle_slash_command, SLASH_COMMANDS
@@ -15,18 +14,14 @@ from .flows import (
     apply_decision,
     build_stats,
     DEFAULT_VISION_PROMPT,
+    direct_turn,
     run_turn,
 )
 from .state import (
     agent,
-    DEFAULT_SKILL_PROMPT,
-    load_pending_skill,
     lock,
     pending,
-    pending_skill_names,
-    remove_pending_skill,
     state,
-    take_all_pending_skills,
     vision_session,
 )
 
@@ -141,8 +136,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             self._send_json(build_stats())
             return
         if self.path == "/api/commands":
-            # 「/」選單的內容：功能開關／指令 + SKILLS.md 技能清單（含分類）
-            self._send_json({"commands": SLASH_COMMANDS, "skills": agent.list_skills()})
+            # 「/」選單的內容：功能開關／指令 + 可以直接叫的技能（direct_catalog：技能索引的分類、有骨架的照領域；每個附用法）
+            self._send_json({"commands": SLASH_COMMANDS, "skills": agent.direct_catalog()})
             return
         if self.path == "/api/tracking/state":
             # 📍 追蹤：網頁每 1 秒讀一次（背景在追的、剛走完的；不進對話的 lock，AI 在回答時照樣讀得到）
@@ -203,9 +198,6 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/vision/"):
             self._handle_vision(self.path[len("/api/vision/"):])
             return
-        if self.path.startswith("/api/skill/"):
-            self._handle_skill(self.path[len("/api/skill/"):])
-            return
         if self.path not in ("/api/send", "/api/decision"):
             self.send_error(404)
             return
@@ -227,27 +219,6 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._finish(stream, bool(pending["mode"]))
             finally:
                 agent.progress_callback = None
-
-    def _handle_skill(self, action):
-        """📘 手動載入技能規格的 JSON 端點（不串流、不進 agent 的 lock，狀態在 pending_skills 自己的 lock）。"""
-        data = self._read_json()
-        try:
-            if action == "load":
-                self._send_json(load_pending_skill(data.get("name")))
-            elif action == "remove":
-                self._send_json({"pending": remove_pending_skill(data.get("name"))})
-            elif action == "clear":
-                take_all_pending_skills()
-                self._send_json({"pending": []})
-            elif action == "status":
-                self._send_json({"pending": pending_skill_names()})
-            else:
-                self.send_error(404)
-        except ValueError as e:
-            self._send_json({"error": str(e)}, status=400)
-        except Exception as e:
-            traceback.print_exc()
-            self._send_json({"error": f"伺服器處理技能規格時發生錯誤：{e}"}, status=500)
 
     def _handle_vision(self, action):
         """📷 影像附件的一般 JSON 端點（不串流）。附件狀態在 vision_session 自己的 lock 裡，
@@ -298,30 +269,28 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             return
 
         if not message:
-            if vision_session.count() == 0 and not pending_skill_names():
+            if vision_session.count() == 0:
                 self._finish(stream, False)
                 return
-            # 只附圖／只載入技能而不打字：用預設提示詞
-            message = DEFAULT_VISION_PROMPT if vision_session.count() else DEFAULT_SKILL_PROMPT
-
-        if track.command(message, stream):
-            self._finish(stream, False)  # 📍 追蹤：程式對、背景追，這一句與結果不進 AI 的對話紀錄（不消耗附件）
-            return
+            message = DEFAULT_VISION_PROMPT     # 只附圖不打字：用預設提示詞
 
         if handle_slash_command(message, stream):
-            self._finish(stream, False)  # slash 指令不消耗附件
+            self._finish(stream, False)  # 內建的指令（/skills、/model…）不消耗附件
             return
 
-        # 📷📘 只有「新任務」才消費附件與手動載入的技能規格（slash 指令不會）
+        got = direct_turn(message, stream)
+        if got is not None:
+            self._finish(stream, got)    # 「/<技能名> <參數>」：程式直接叫、不叫 AI（〈mc1〉）；要確認的等按鈕；不消耗附件
+            return
+
+        # 📷 只有「新任務」才消費附件（指令與直接叫的技能不會）
         attachments = vision_session.take_all_items()
-        skill_items = take_all_pending_skills()
 
         user_tokens = agent.count_tokens(message)
         agent.total_user_tokens += user_tokens
         stream.append({
             "channel": "chat", "role": "user", "text": message,
             "tokens": user_tokens, "attachments": len(attachments),
-            "skills": [name for name, _ in skill_items],
         })
 
         # 記下使用者這句話（任務線：最近 3 句），跟 CLI 版（agent_core.cli.main）一致；
@@ -331,16 +300,6 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         # 有附加影像：先跑獨立視覺 sub-session，把分析結果以文字併入這次的使用者訊息，
         # 主 Agent 拿到的是「原文 + 影像分析」的純文字
         content = _run_vision_subsession(message, attachments, stream) if attachments else message
-
-        # 📘 手動載入的技能規格附在這則訊息後面（AI 可直接依規格裡的腳本路徑執行，省掉一輪「先載規格」）
-        if skill_items:
-            blocks = [block for _, block in skill_items]
-            skill_tokens = sum(agent.count_tokens(b) for b in blocks)
-            agent.total_tool_tokens += skill_tokens
-            content = attach_skill_docs(content, blocks)
-            stream.append({"channel": "system", "text": (
-                f"📘 隨訊息載入技能規格：{', '.join(name for name, _ in skill_items)}（≈{skill_tokens} tokens）"
-            )})
 
         agent.messages.append({'role': 'user', 'content': content})
         self._finish_turn(stream, run_turn(stream))

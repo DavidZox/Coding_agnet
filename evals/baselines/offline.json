@@ -1,8 +1,8 @@
 {
  "chat_selftest": {
-  "label": "資訊統整第 0 階段：收斂（推來的事件只留一條路、拿掉評測用的開關與第二種上下文模式）（2026-12-17）",
-  "passed": 23,
-  "total": 23
+  "label": "〈mc1〉從主對話直接叫技能（t_direct）與主對話評測的背景檢查（t_eval_background）（2026-12-19）",
+  "passed": 25,
+  "total": 25
  },
  "containers_sandbox": {
   "label": "查 log 的減法：拿掉 t_runcmd_host_paths（2026-12-04）",

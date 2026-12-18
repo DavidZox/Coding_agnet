@@ -2510,6 +2510,7 @@ def main():
             # 接著讀（送過的不再送、沒變不重寫；走完的、別的卡、讀不到的不接）；沒有在追不讀網頁、不留狀態記憶
             from datetime import datetime, timedelta, timezone
             from agent_core import datamap, flowcards, tracking
+            from agent_core.direct import parse_direct
             from agent_core.config import TRACK_ID_MIN
             tmap, bad = datamap.parse(wms_world.CART_MAP, "f.md")
             assert bad == [], bad
@@ -2530,9 +2531,10 @@ def main():
                     rec(8, 8, "Y_PICK", order="ord-0001", sku="s2", bin="D-1", cart="c1"), rec(9, 9, "Y_JAM", "warn", sku="s2", belt="3"),
                     rec(10, 10, "Y_PICK", order="ord-0001", sku="s2", bin="D-1", cart="c1"),   # 到過的又出現：退回揀貨
                     rec(11, 12, "Y_BOX", sku="s2"), rec(12, 14, "Y_OUT", order="ord-0001"), rec(13, 15, "Y_DROP", order="ord-0002", reason="缺貨")]
-            assert [tracking.asked(x) for x in ("/track 第一單", "/track「第一單」", "/tracking 第一單", "追蹤 「第一單」", "追蹤第一單", "追蹤", "/track",
-                                                "/track  ", "請追蹤第一單", "追蹤是什麼意思")] == [
-                "第一單", "第一單", None, "第一單", "第一單", None, None, None, None, "是什麼意思"]
+            assert [parse_direct(x) for x in ("/track 第一單", "/track「第一單」", "/track第一單", "/track", "/track  ", "/tracking 第一單", "追蹤 「第一單」",
+                                              "請追蹤第一單", "/home/x 第一單", "/track/第一單")] == [
+                ("track", "第一單"), ("track", "「第一單」"), ("track", "第一單"), ("track", ""), ("track", ""), ("tracking", "第一單"),
+                None, None, None, None], "開頭是「/track」（直接叫技能；名字後面空白或中文字都算分開）；「追蹤 …」不再是程式認的開頭，交給 AI"
             assert tracking.codes(card) == ["Y_DROP", "Y_IN", "Y_OUT"], tracking.codes(card)
             seen = [rec(3, 2, "Y_IN", order="ord-0003", sku="第一單-補"), rec(2, 1, "Y_IN", order="ord-0002", sku="第二單"),
                     rec(1, 0, "Y_IN", order="ord-0001", sku="第一單")]                     # 最近的紀錄：新的在前
@@ -2543,6 +2545,7 @@ def main():
             assert keys("第一單") == ["ord-0001"] and keys("單") == everyone, "名字一樣的先；名字裡有的好幾個都列"
             assert keys("ord-0002") == ["ord-0002"] and keys("ord-0001"[:TRACK_ID_MIN]) == everyone and keys("ord-0001"[:TRACK_ID_MIN - 1]) == []
             assert keys("是什麼意思") == [] and keys("「」") == [], "對不到：交回一般的對話"
+            assert keys("「第一單」") == ["ord-0001"] and keys(" 『第一單』 ") == ["ord-0001"], "引號與前後的空白去掉再對"
             closed = [rec(5, 4, "Y_DROP", order="ord-0003"), rec(4, 3, "Y_OUT", order="ord-0002")] + seen
             assert keys("單", closed) == ["ord-0001"] and keys("第二單", closed) == ["ord-0002"], "好幾個都對到時還沒結束的只有一個就是它；名字一樣的結束了也對得到"
             listed = tracking.candidates(card, maps, closed)
@@ -2593,7 +2596,7 @@ def main():
             got = b.start("單")
             assert [c["name"] for c in got["choices"]] == ["第二單", "第一單"] and reads == [] and not os.path.exists(root), ("好幾個：列出來、不開始", got)
             assert b.start("是什麼意思") is None and src.asked[-1] == ["Y_DROP", "Y_IN", "Y_OUT"] and reads == []
-            tid = b.start(tracking.asked("追蹤「第一單」"))["started"]
+            tid = b.start("「第一單」")["started"]
             assert tid.endswith("_ord-0001") and reads == ["/v1/layout", "/v1/fleet", "/v1/motion"] and b.start("第一單") == {"already": tid}, (tid, reads)
             folder = os.path.join(root, tid)
             head = "「第一單」（2 架位）：收單 ✓ → "
@@ -3013,6 +3016,7 @@ def main():
             # 重新開接著等（原話也在）
             from datetime import datetime, timedelta, timezone
             from agent_core import datamap, flowcards, hear, tracking
+            from agent_core.direct import parse_direct
             from agent_core.schemas import hear_schema
             from web_app import track
             tmap, bad = datamap.parse(wms_world.CART_MAP, "f.md")
@@ -3058,14 +3062,12 @@ def main():
                     return {"pick": pick, "none": none, "reason": "（測試）為什麼", "model": "假的", "ms": 7, "error": error,
                             "system": "（測試）system", "user": f"人說的話：{said}", "raw": "{}"}
                 return call
-            # 說法：「提醒 …」「/remind …」後面那一段照抄（引號留著）；「追蹤 …」照舊去掉引號
-            assert [tracking.asked(x, tracking.REMIND_ASK, verbatim=True) for x in (
-                "提醒 「月台」揀貨叫我", "/remind 月台", "提醒我月台揀貨", "提醒", "/reminder 月台", "追蹤 月台")] == [
-                "「月台」揀貨叫我", "月台", "我月台揀貨", None, None, None]
-            assert tracking.asked("提醒 月台") is None and tracking.asked("追蹤 「第一單」") == "第一單"
+            # 說法：「/remind <原話>」後面那一段照抄（引號留著，direct.parse_direct）；「提醒 …」不再是程式認的開頭，交給 AI
+            assert [parse_direct(x) for x in ("/remind 「月台」揀貨叫我", "/remind 月台", "/remind月台揀貨", "提醒 月台", "/reminder 月台")] == [
+                ("remind", "「月台」揀貨叫我"), ("remind", "月台"), ("remind", "月台揀貨"), None, ("reminder", "月台")]
             svc = service()
             assert svc.occasions() == [] and svc.ask("月台揀貨", fake(0), notes.append) == {
-                "said": "月台揀貨", "none": "沒有可以設提醒的時機：提醒掛在在追的那一包上（先「追蹤 <名字>」），時機照流程卡的「提醒」那一行"} \
+                "said": "月台揀貨", "none": "沒有可以設提醒的時機：提醒掛在在追的那一包上（先「/track <名字>」），時機照流程卡的「提醒」那一行"} \
                 and heard == [] and not os.path.exists(jobs), "沒有在追：照實說、不叫 AI、不存"
             tid = svc.start("第一單")["started"]
             board = svc.groups[0].board
@@ -3089,11 +3091,11 @@ def main():
             near = [{"words": ["2 號點"]}, {"words": ["12 號點"]}, {"words": ["車 1"]}]
             assert tracking.narrow("12號點到了", near) == (["12 號點"], [near[1]]) and tracking.narrow("提醒 2 號點", near) == (["2 號點"], [near[0]]) \
                 and tracking.narrow("車12 到了", near) == ([], []), "數字開頭、結尾的字：前後不能接數字"
-            hint = "卡上可以提醒的是每一架位的「揀貨」「裝箱」；要別的時機可以再說一次，例：「提醒 第幾架位揀貨」"
+            hint = "卡上可以提醒的是每一架位的「揀貨」「裝箱」；要別的時機可以再說一次，例：「/remind 第幾架位揀貨」"
             assert tracking.hint(card) == hint, tracking.hint(card)
             three = flowcards.parse("## 收發\n- 是什麼：收到、檢查再發出\n- 對象：訂單\n- 提醒：檢\n\n| 步驟 | 等哪一筆 | 重複 |\n|---|---|---|\n"
                                     "| 收 | Y_IN | |\n| 檢 | Y_CHECK | |\n| 發 | Y_OUT | |\n", "p.md")[0][0]
-            assert tracking.hint(three) == "卡上可以提醒的是「檢」；要別的時機可以再說一次，例：「提醒 檢」", tracking.hint(three)
+            assert tracking.hint(three) == "卡上可以提醒的是「檢」；要別的時機可以再說一次，例：「/remind 檢」", tracking.hint(three)
             # hear.pick（假的 chat）：格式只允許程式給的編號或「沒有」（reason 在前；2026-12-18 起不問「是不是剛好」）；回的不能用、連不到當成沒有、記下原因
             calls = []
 
@@ -3208,8 +3210,10 @@ def main():
             # （tracking.setup：流程卡、地圖、字典、讀法都在資料；沒有這一節不追、寫錯指出哪裡），走網頁真的路由——「/track」對到好幾張列按鈕
             # （程式寫的字、最多 TRACK_CHOICES_MAX 顆、其餘說還有幾張），點了開始那一張；/api/tracking/state 的那一則跟存檔最新那一則只差
             # 「等了幾秒」（讀的時候照現在算）、通知照存檔一個 id 一則；AI 回答到一半停住時狀態照樣讀得到、進度照樣變（背景跟對話分開）；
-            # 「追蹤 …」對不到交回一般的對話（右欄寫一行）、/track 對不到照實說（往前幾小時、對象叫什麼照資料）、「/tracking」不搶；追蹤的字不進
-            # AI 的對話紀錄；伺服器重新開接著追、送過的不再送；「停止追蹤」之後不讀、不寫、重新開不接；網頁每 1 秒讀、照通知的 id 只顯示一次
+            # 「/track」「/remind」是直接叫技能（〈mc1〉，agent_core/direct.py）：不叫 AI，你打的那一句與結果寫進主對話的紀錄（之後問得到），
+            # 進度與通知不寫（主對話每一輪接在最後的背景現況才有）；「追蹤 …」不再是程式認的開頭，整句交給 AI、不寫右欄的那一行；
+            # /track 對不到照實說（往前幾小時、對象叫什麼照資料）；「/tracking」沒有這個技能照實說、列名字接近的、不叫 AI；
+            # 伺服器重新開接著追、送過的不再送；「停止追蹤」之後不讀、不寫、重新開不接；網頁每 1 秒讀、照通知的 id 只顯示一次
             import threading
             import time
             import urllib.request
@@ -3328,9 +3332,14 @@ def main():
                 assert got == [{"channel": "track", "more": 0, "choices": [
                     {"key": "ord-0003", "text": f"「同名單」{hms(2)}，已經結束"}, {"key": "ord-0002", "text": f"「同名單」{hms(1)}，還在走"},
                     {"key": "ord-0001", "text": f"「同名單」{hms(0)}，還在走"}]}], got
-                assert said(lines, "chat") == [{"channel": "chat", "role": "user", "text": "/track 同名單", "tokens": 0}], said(lines, "chat")
-                assert agent.messages[1:] == [] and ollama.chat.calls == [] and reads == [] and not os.path.exists(root), \
-                    "列出來：不開始、不讀網頁、不進 AI 的對話紀錄、不叫模型"
+                chat = said(lines, "chat")
+                assert [(e["role"], e["text"]) for e in chat] == [("user", "/track 同名單")] and chat[0]["tokens"] > 0, chat
+                card = [e["text"] for e in said(lines, "tool")]
+                assert len(card) == 1 and card[0].startswith("[PASS] 「同名單」對到 3 個，列成按鈕給使用者點一個（點了才開始追）："), card
+                told = [m["content"] for m in agent.messages[1:]]
+                assert len(told) == 1 and told[0].startswith("[harness] 使用者在對話框直接叫了技能") and "/track 同名單" in told[0] \
+                    and card[0] in told[0], ("你打的那一句與結果寫進主對話的紀錄（之後問得到）", told)
+                assert ollama.chat.calls == [] and reads == [] and not os.path.exists(root), "列出來：不開始、不讀網頁、不叫模型"
                 many = said(call("/api/send", {"message": "/track 批"}), "track")[0]
                 assert [c["key"] for c in many["choices"]] == [f"ord-{100 + k}" for k in range(TRACK_CHOICES_MAX + 1, 1, -1)] and many["more"] == 2, many
                 started = call("/api/tracking/start", {"key": "ord-0001"})
@@ -3360,7 +3369,7 @@ def main():
                 one = call("/api/tracking/state")["trackings"][0]
                 assert [n["text"] for n in one["notices"]] == [n["text"] for n in saved_notices()] == [jam], (one["notices"], saved_notices())
                 assert strip(one["line"]) == strip(saved_lines()[-1]) and len(saved_lines()) == 2, (one["line"], saved_lines())
-                # AI 回答到一半停住（對話的鎖拿著）：背景照樣讀、狀態照樣讀得到、進度照樣變；「追蹤 …」對不到交回一般的對話
+                # AI 回答到一半停住（對話的鎖拿著）：背景照樣讀、狀態照樣讀得到、進度照樣變；「追蹤 …」整句交給 AI
                 gate, entered = threading.Event(), threading.Event()
                 fake = FakeChat(main=[say("追蹤就是一直看著它走到哪。")])
 
@@ -3393,14 +3402,23 @@ def main():
                 assert [(n["kind"], n["text"]) for n in saved_notices()] == [("出事", jam), ("提醒", remind_text)], \
                     ("背景讀到裝箱：提醒說一次；取消的揀貨不說", saved_notices())
                 note = [e["text"] for e in said(box["lines"], "system") if e["text"].startswith("📍")]
-                assert note == ["📍 追蹤：往前 2 小時的紀錄裡，沒有名字或編號對得到「是什麼意思」的訂單；這一句交給 AI。"], note
+                assert note == [] and said(box["lines"], "track") == [], ("「追蹤 …」不是程式認的開頭：不對、不寫右欄", note)
                 assert [e["text"] for e in said(box["lines"], "chat") if e.get("role") == "assistant"] == ["追蹤就是一直看著它走到哪。"]
-                said_to_ai = [m["content"] for m in agent.messages if m["role"] == "user"]
-                assert said_to_ai == ["追蹤是什麼意思"], ("追蹤的字不進 AI 的對話紀錄；交回的那一句照舊給 AI", said_to_ai)
+                said_to_ai = [m["content"] for m in agent.messages if m["role"] == "user" and not m["content"].startswith("[harness]")]
+                assert said_to_ai == ["追蹤是什麼意思"], ("那一句照舊給 AI；進度與通知不寫進對話紀錄", said_to_ai)
+                tail = fake.calls[0]["messages"][-1]["content"]
+                assert "## 背景" in tail and "- 在追：「同名單」" in tail and f"- 通知：{jam}" in tail, \
+                    ("主對話每一輪接在最後的背景現況：在追的那一包（程式寫的進度）與最近的通知", tail[-600:])
                 ollama.chat = FakeChat(main=[say("沒有這個指令。")])
-                assert said(call("/api/send", {"message": "/tracking 同名單"}), "track") == [], "/tracking 不是追蹤"
-                none = said(call("/api/send", {"message": "/track 沒有這單"}), "track")
+                lines = call("/api/send", {"message": "/tracking 同名單"})
+                wrong = [e["text"] for e in said(lines, "chat") if e.get("role") == "skill"]
+                assert said(lines, "track") == [] and ollama.chat.calls == [] and len(wrong) == 1 \
+                    and wrong[0].startswith("[ERROR] 沒有 /tracking 這個指令或技能。名字接近的：/track"), ("/tracking 不是追蹤：照實說、列名字接近的、不叫 AI", wrong)
+                lines = call("/api/send", {"message": "/track 沒有這單"})
+                none = said(lines, "track")
                 assert none == [{"channel": "track", "none": "往前 2 小時的紀錄裡，沒有名字或編號對得到「沒有這單」的訂單"}], none
+                assert [e["text"].split("。")[0] for e in said(lines, "tool")] == ["[ERROR] 往前 2 小時的紀錄裡，沒有名字或編號對得到「沒有這單」的訂單"], \
+                    said(lines, "tool")
                 # 網頁本身（無頭的 Chrome，evals/browser.py；這台沒有 Chrome 就略過、照實印出來）：一包一則、同一則照讀到的一直更新；通知一則
                 # （重新整理也一樣）；一般的對話照樣通；好幾張列成按鈕（字是程式寫的、多的說還有幾張），點了開始那一張；停止追蹤；/track 對不到照實說
                 chrome = browser.chrome_path()
@@ -3448,9 +3466,9 @@ def main():
                         two = page.until(f"{entries}.length === 2 && !trackBar.classList.contains('show') && {entries}", what="點了：開始那一張")
                         picked = next(t for t in lines_now().values() if t["key"] == many["choices"][0]["key"])
                         assert two[1] == ["📍 追蹤中", picked["line"], "inline-block"] and picked["line"].startswith(f"「{picked['name']}」"), two
-                        # 用說的設提醒（〈st4r2〉規則 2）：打「提醒 …」→ 對話裡「對嗎？」與按鈕，沒按之前一個都沒在等；按「對」→「⏰ 等」那一行（原話跟著存）；
+                        # 用說的設提醒（〈st4r2〉規則 2）：打「/remind …」→ 對話裡「對嗎？」與按鈕，沒按之前一個都沒在等；按「對」→「⏰ 等」那一行（原話跟著存）；
                         # AI 回的不能用 → 照實說、列全部還沒到的按鈕（不擋）、給照卡的通用說法，點一個就等那一個；AI 挑的 → 也給通用的說法，點下面別的 →
-                        # 等的是點的那一個；程式對不出時右欄寫一行；「提醒 …」的字不進 AI 的對話紀錄。每一次試完 ✖ 取消（下面點按鈕的那一段照舊）
+                        # 等的是點的那一個；程式對不出時右欄寫一行；主對話的紀錄只多你打的那一句與結果（〈mc1〉）。每一次試完 ✖ 取消（下面點按鈕的那一段照舊）
                         cards = "[...chatLog.querySelectorAll('.entry.track')]"
                         waits = f"[...{cards}[1].querySelectorAll('.track-remind')].map(r => r.firstChild.textContent)"
                         ask_cards = ("[...chatLog.querySelectorAll('.entry.system')].filter(e => e.children[0].textContent === '⏰ 提醒')"
@@ -3459,7 +3477,7 @@ def main():
                                    "...[...document.querySelectorAll('#remind-opts button')].map(b => b.textContent)]")
                         noted = "[...toolLog.querySelectorAll('.entry.progress')].map(e => e.children[1].textContent).filter(t => t.startsWith('⏰'))"
                         name, m1 = picked["name"], "第 1 架位 D-1 號點「月台」"
-                        hint = "卡上可以提醒的是每一架位的「揀貨」「裝箱」；要別的時機可以再說一次，例：「提醒 第幾架位揀貨」"
+                        hint = "卡上可以提醒的是每一架位的「揀貨」「裝箱」；要別的時機可以再說一次，例：「/remind 第幾架位揀貨」"
                         talk_before = list(agent.messages)
 
                         def say_remind(text, n, pick=None):
@@ -3474,13 +3492,13 @@ def main():
                             assert [(x["text"], x["status"], x["said"]) for x in r] == [(want, "waiting", said_text)], r
                             page.js(f"{cards}[1].querySelector('.track-remind button').click(); 1")
                             page.until(f"{waits}.length === 0", what="✖ 取消")
-                        got = say_remind("提醒 月台 裝箱", 1)
+                        got = say_remind("/remind 月台 裝箱", 1)
                         assert got == ["⏰ 對嗎？不是的話點一個：", "對", f"「{name}」{m1}揀貨"], ("程式對到一個：問對嗎；其他還沒到的列成按鈕（兩包加名字）", got)
                         assert page.js(ask_cards) == [f"我會在 「{name}」{m1}裝箱 時提醒你。對嗎？\n（程式對到的字：裝箱、月台）"], page.js(ask_cards)
                         assert lines_now()[picked["id"]]["reminders"] == [] and ollama.chat.calls == [] and page.js(noted) == [], \
                             "沒按之前不等；程式對到的不叫模型、右欄不寫"
                         press(0, m1 + "裝箱", "月台 裝箱")
-                        got = say_remind("提醒 車去充電的時候", 2)                                  # 劇本沒寫：AI 回的不是程式給的編號
+                        got = say_remind("/remind 車去充電的時候", 2)                                  # 劇本沒寫：AI 回的不是程式給的編號
                         assert got == ["⏰ 點一個時機，到了跟你說：", f"「{name}」{m1}揀貨", f"「{name}」{m1}裝箱"], ("AI 回的不能用：列按鈕、不擋", got)
                         assert page.js(ask_cards)[-1] == f"卡上可以提醒的時機裡沒有對到你說的（AI 連不到或回的不能用）\n{hint}", page.js(ask_cards)[-1]
                         heard_lines = ollama.chat.calls[0]["messages"][1]["content"].split("程式列出來的時機：\n")[1].splitlines()
@@ -3489,12 +3507,15 @@ def main():
                             ("一個字都沒對到：給 AI 全部（一定寫名字、到了的寫幾點到）", heard_lines)
                         assert page.js(noted) == ["⏰ 程式對不出是哪一個（對到的字：沒有），請 AI 從 4 個時機裡挑一個…"], page.js(noted)
                         press(1, m1 + "裝箱", "車去充電的時候")
-                        got = say_remind("提醒 月台把貨放好", 3, {"reason": "（測試）放好是裝箱", "pick": "2"})
+                        got = say_remind("/remind 月台把貨放好", 3, {"reason": "（測試）放好是裝箱", "pick": "2"})
                         assert got == ["⏰ 對嗎？不是的話點一個：", "對", f"「{name}」{m1}揀貨"], got
                         assert page.js(ask_cards)[-1] == (f"我會在 「{name}」{m1}裝箱 時提醒你。對嗎？\n"
                                                           f"（AI：（測試）放好是裝箱）\n{hint}"), page.js(ask_cards)[-1]
                         press(1, m1 + "揀貨", "月台把貨放好")
-                        assert agent.messages == talk_before, "「提醒 …」的字不進 AI 的對話紀錄"
+                        added = [m["content"] for m in agent.messages[len(talk_before):]]
+                        assert agent.messages[:len(talk_before)] == talk_before and [a.split("\n")[1] for a in added] == [
+                            "/remind 月台 裝箱", "/remind 車去充電的時候", "/remind 月台把貨放好"] \
+                            and all(a.startswith("[harness] 使用者在對話框直接叫了技能") for a in added), ("主對話的紀錄只多你打的那一句與結果", added)
                         # 提醒（〈st4r〉規則 7）：還有沒到的時機的那一則才有「⏰ 提醒我」；點了輸入框上面列時機（字照伺服器的），點一個就等、
                         # 進度下面寫「⏰ 等：…」、在等的不再列；✖ 取消；那一步到了另外一則（⏰ 提醒），取消的不說
                         asks = f"{cards}.map(e => e.querySelector('.track-ask').style.display)"
@@ -3550,16 +3571,18 @@ def main():
                 svc.tick()
                 assert call("/api/tracking/state")["trackings"] == [], "停掉的：重新開不接"
                 assert call("/api/tracking/stop", {"id": "沒有"}) == {"ok": False}
-                # 沒有在追的時候（〈st4r2〉做法 1）：「提醒 …」交回一般的對話（右欄寫一行）；「/remind …」照實說、不叫模型
+                # 沒有在追的時候（〈st4r2〉做法 1）：「/remind …」照實說、不叫模型；「提醒 …」不再是程式認的開頭，整句交給 AI、不寫右欄的那一行
                 ollama.chat = FakeChat(main=[say("提醒要先追蹤。")])
                 lines = call("/api/send", {"message": "提醒 月台揀貨"})
-                assert [e["text"] for e in said(lines, "system") if e["text"].startswith("⏰")] == [
-                    "⏰ 提醒：現在沒有在追的（提醒掛在在追的那一包上）；這一句交給 AI。"] \
+                assert [e["text"] for e in said(lines, "system") if e["text"].startswith("⏰")] == [] and said(lines, "track") == [] \
                     and [e["text"] for e in said(lines, "chat") if e.get("role") == "assistant"] == ["提醒要先追蹤。"], lines
                 ollama.chat = FakeChat()
-                got = said(call("/api/send", {"message": "/remind 月台揀貨"}), "track")
-                assert got == [{"channel": "track", "ask": {"said": "月台揀貨", "none": "沒有可以設提醒的時機：提醒掛在在追的那一包上（先「追蹤 <名字>」），"
+                lines = call("/api/send", {"message": "/remind 月台揀貨"})
+                got = said(lines, "track")
+                assert got == [{"channel": "track", "ask": {"said": "月台揀貨", "none": "沒有可以設提醒的時機：提醒掛在在追的那一包上（先「/track <名字>」），"
                                                                                        "時機照流程卡的「提醒」那一行"}}] and ollama.chat.calls == [], got
+                assert [e["text"].split("。")[0] for e in said(lines, "tool")] == ["[ERROR] 沒有可以設提醒的時機：提醒掛在在追的那一包上（先「/track <名字>」），"
+                                                                                  "時機照流程卡的「提醒」那一行"], said(lines, "tool")
             finally:
                 httpd.shutdown()
                 httpd.server_close()
@@ -4294,7 +4317,7 @@ def main():
                           "追蹤用的簡短位置（點只寫名字）與點的名字；寫錯的讀法指出哪裡（要寫 state.age，可以空）；技能書的讀法檔讀得懂", t_places),
                          ("狀態記憶（假的第二個系統）：還沒讀到、讀不到、太舊、即時狀態沒有這一台都照實說，不拿舊的當現在（讀不到時舊的照樣變舊）；"
                           "資料的時間是讀到的時間減掉資料多舊（沒有這一欄、值不對當成剛讀的）；位置那一段照簡短的位置、離線照寫", t_livestate),
-                         ("追蹤（假的第二個系統：倉庫的訂單與推車）：「/track」「追蹤」後面那一段照名字、編號開頭、名字裡有對，好幾個列出來"
+                         ("追蹤（假的第二個系統：倉庫的訂單與推車）：「/track」後面那一段（引號去掉）照名字、編號開頭、名字裡有對，好幾個列出來"
                           "（還沒結束的只有一個就是它）、對不到交回；只留帶著這一張或它的貨品的紀錄；進度照卡寫（做完的一輪收成一格、退回幾次、"
                           "等了多久、走完一輪寫下一步、車在哪），變了才寫新的一則；出事、完成、結束各說一次；狀態記憶太舊照實說；"
                           "重新開從存檔接著讀、送過的不再送；沒有在追不讀網頁、不留狀態記憶；之後又收、出了 300 張照樣對得到", t_tracking),
@@ -4305,13 +4328,14 @@ def main():
                           "網頁最多列幾個、卡上沒寫不列）；點了等，第一次出現時跟進度同一次讀說一次（字照實際的那一站）；點的時候已經到了直接說幾點到；"
                           "不是時機的照實說；取消的、停止追蹤的不說；結束了還沒到的說一次沒等到、寫停在哪；先說到了的再說完成；重新開接著等、不重說；"
                           "不重複的步驟一個時機", t_reminders),
-                         ("用說的設提醒（假的第二個系統，照它自己的卡）：「提醒 …」後面照抄；程式只認按鈕上的字（空白不算、數字前後不接數字），剩一個不叫 AI；"
+                         ("用說的設提醒（假的第二個系統，照它自己的卡）：「/remind …」後面照抄；程式只認按鈕上的字（空白不算、數字前後不接數字），剩一個不叫 AI；"
                           "剩好幾個或一個都不剩才叫 AI 從程式列的挑（只給剩下的、寫名字；格式只允許編號或沒有；回的不能用當成沒有）；給人看一次、按了才等"
                           "（原話照那一筆存的）；已經到了直接說；叫了 AI 的都給照卡的通用說法；兩包時加名字；每一句存一筆；到了、沒等到附原話；"
                           "重新開接著等", t_remind_ask),
                          ("追蹤放進網頁（假的第二個系統，照讀法檔的 track 一節建）：/track 對到好幾張列按鈕（程式寫的字、最多幾顆）、點了開始；"
-                          "網頁讀的那一則跟存檔只差等了幾秒、通知照存檔；AI 回答到一半時照樣讀得到、進度照樣變；對不到照實說或交回一般的對話；"
-                          "追蹤的字不進 AI 的對話紀錄；重新開接著追、送過的不再送；停了不讀不寫、重新開不接；網頁每 1 秒讀、通知只顯示一次；"
+                          "網頁讀的那一則跟存檔只差等了幾秒、通知照存檔；AI 回答到一半時照樣讀得到、進度照樣變；對不到照實說；「追蹤 …」整句交給 AI；"
+                          "「/track」「/remind」不叫 AI、你打的那一句與結果寫進主對話的紀錄，進度與通知只在每一輪的背景現況；「/tracking」照實說、列名字接近的；"
+                          "重新開接著追、送過的不再送；停了不讀不寫、重新開不接；網頁每 1 秒讀、通知只顯示一次；"
                           "提醒的路由（列的時機、設、取消、不是時機的照實說；到了的通知寫進存檔）；"
                           "無頭的 Chrome 真的開網頁（沒有 Chrome 略過）：一包一則照讀到的更新、📊 拿掉 📷 留著、右欄放大縮小、一般的對話照樣通、按鈕、點了開始、停止、重新整理不重複、對不到照實說；"
                           "「⏰ 提醒我」列時機、點了一行在等、✖ 取消的不說、到了另外一則與打勾、重新整理與重新啟動不重複", t_tracking_web),

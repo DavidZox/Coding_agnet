@@ -323,8 +323,9 @@ def left_column(s, st, calls, reads, out, notes=()):
     text(s, x, y + 0.3, w, h3 - 0.3, r3, size=10 * k, fill=T.ACCENT_5, tint=0.85, after=2, name="交給下一站")
 
 
-def station(n, when, calls, reads, out, notes=(), suffix=""):
-    st = dict(STATIONS[n - 1], when=when)
+def station(n, when, calls, reads, out, notes=(), suffix="", actor=None):
+    """actor：這一張的主角跟整站不一樣時（例：提醒的用說的設叫了 AI）。"""
+    st = dict(STATIONS[n - 1], when=when, **({"actor": actor} if actor else {}))
     for ref_, say_ in calls:
         CALLS.setdefault(ref_, say_)
     s = content(f"第 {n} 站　{st['name']}{suffix}", st["actor"])
@@ -430,7 +431,7 @@ outs = [
     (f"照〈工作包〉九步走：走到「{D['walk_at']}」、{len(D['rounds'])} 站，每一步幾點到", "到哪一步、幾點"),
     (f"問的當下讀網頁（資源監控、排程）寫一句：讀一次約 {SP['read_ms'][0]:.0f} 毫秒，寫一句不到 0.1 毫秒", "看得懂的一句話"),
     (f"有在追的時候每秒讀一次網頁、記住每一台現在在哪：這一趟讀了 {TK['live']['reads']} 次；沒有在追就不讀", "每一台現在在哪"),
-    (f"說「追蹤 <名字>」就開始；每秒照卡再走一次，一行進度改寫了 {TK['live']['progress']} 次（每一步最慢 {TLAG[1]:.1f} 秒寫上），做完說一次",
+    (f"打「/track <名字>」就開始（用說的交給 AI）；每秒照卡走一次，一行進度改寫 {TK['live']['progress']} 次（每一步最慢 {TLAG[1]:.1f} 秒寫上），做完說一次",
      "一行進度、完成的通知"),
     (f"人點一個時機，程式等：跟進度同一次讀，到了另外說一次；這一次點了 {len(RM['occasions'])} 個都說了，最慢 {RLAG[1]:.1f} 秒",
      "人要的那一刻"),
@@ -473,12 +474,13 @@ arrow(s, x9 + w9 / 2, yb - 0.02, x9 + w9 / 2, ya + ch + 0.02)                # �
 arrow(s, xs[4] + w / 2, ya + ch + 0.02, xs[4] + w / 2, yb - 0.02, dash=True)  # 5 ⇢ 6：量位置時的答案
 text(s, 0.4, yb + ch + 0.1, 12.55, H - 0.45 - (yb + ch + 0.1),
      [[("追蹤（第 7、8 站）：", {"size": 10, "bold": True}),
-       (f"說「追蹤 <名字或編號>」，程式對到剛好一包就開始；每秒照流程卡再走一次，變了就改寫那一行，做完、結束、出事各說一次。"
+       (f"打「/track <名字或編號>」，程式對到剛好一包就開始（用自己的話說的，主對話交辦給調度系統領域、選 track）；每秒照流程卡再走一次，變了就改寫那一行，做完、結束、出事各說一次。"
         f"從事件到那一行寫上 {TLAG[0]:.1f}～{TLAG[1]:.1f} 秒（系統每秒寫一次資料庫、程式每秒讀一次）。", {"size": 9})],
       [("提醒（第 9 站）：", {"size": 10, "bold": True}),
        ("人點的那一步第一次出現就另外說一次；這一包先結束了，還在等的說一次「沒等到」、寫停在哪。兩站都全部是程式、不用 AI。", {"size": 9})],
       [("AI 什麼時候出場：", {"size": 10, "bold": True}),
-       ("人用自己的話說要追什麼、要等什麼時，程式先列出來，AI 只把話對到其中一個（還沒做）；現在程式列成按鈕讓人點。", {"size": 9})],
+       ("人用自己的話說要等什麼時，程式先對、對不出來才請 AI 從程式列的時機挑一個，人按「對」才等（第 9 站）；用自己的話說要追哪一包、要等什麼，"
+        "主對話交辦給調度系統領域、選 track 或 remind。打「/track」「/remind」的程式直接叫、不叫 AI。", {"size": 9})],
       [("這份簡報怎麼來的：", {"size": 10, "bold": True}),
        (f"12.7 在這台用調度系統自己的模擬車跑（不改調度系統），S1 劇本送一包，錄下全部事件、每一秒的即時狀態、追蹤與提醒寫的每一則（{D['run_dir']}）。",
         {"size": 9})]],
@@ -724,8 +726,9 @@ def line_parts(line):
 
 
 ex = TK["lines"][4]
-s = station(8, "說「追蹤 <名字或編號前幾碼>」（S1 由劇本在送出後說「追蹤 S1 模擬：兩站」）；開始之後每秒一次",
-            [(R["sim.Track"], "Track：送出後說「追蹤 <名字>」、每秒 tick"), (R["tracking.asked"], "asked：「/track」「追蹤」後面那一段"),
+s = station(8, "打「/track <名字或編號前幾碼>」（S1 由劇本在送出後照名字開始「S1 模擬：兩站」）；開始之後每秒一次",
+            [(R["sim.Track"], "Track：送出後照名字開始、每秒 tick"), (R["direct.parse_direct"], "parse_direct：「/track」後面那一段"),
+             (R["track.run_track"], "run_track：技能 track（在網頁的背景跑）"),
              (R["tracking.find"], "find：照往前看的範圍裡的紀錄對名字或編號"), (R["eventdb.recent"], "recent：那幾種代碼往前看的範圍裡全部（分批讀）"),
              (R["tracking.start"], "start：剛好一包才開始，從它的第一筆讀"), (R["eventdb.first"], "first：帶著這一包的第一筆"),
              (R["tracking.line"], "line：一行進度的寫法")],
@@ -735,8 +738,8 @@ s = station(8, "說「追蹤 <名字或編號前幾碼>」（S1 由劇本在送�
             [f"對名字時看 {TK['window_h']} 小時內全部的「送出、收下、完成、中止、取消、拒收」（一包三筆，分批讀）；編號開頭至少 {TK['id_min']} 個字"],
             suffix="：怎麼開始、一行怎麼來")
 TARGET[("st", 8)] = s
-steps_box(s, 1.3, [f"「追蹤 {TK['saved']['name']}」：後面那一段是名字或編號的開頭（「/track」也可以）",
-                   f"照 {TK['window_h']} 小時內的紀錄對：名字一樣的先，再來編號開頭，再來名字裡有這一段的；剛好一包就開始；好幾包在網頁上列成按鈕讓人點；對不到照實說（「追蹤 …」交回一般的對話）",
+steps_box(s, 1.3, [f"「/track {TK['saved']['name']}」：後面那一段是名字或編號的開頭（引號去掉）；用自己的話說的，主對話交辦、領域 session 選 track",
+                   f"照 {TK['window_h']} 小時內的紀錄對：名字一樣的先，再來編號開頭，再來名字裡有這一段的；剛好一包就開始；好幾包在網頁上列成按鈕讓人點；對不到照實說（[ERROR] 附下一步）",
                    f"從這一包的第一筆（第 {TK['saved']['first']} 筆）往後讀，只留帶著這一包或它的工作項的紀錄；這一次送出後 {TK['live']['sent_to_start']:.2f} 秒就開始了",
                    "之後每秒：讀新的紀錄 → 照流程卡再走一次 → 到過的步驟或車的位置變了，就改寫那一行"], 1.6, size=10)
 text(s, 4.85, 3.3, 8.1, 0.3, [[(f"{ex['at'][:8]} 那一則（{ex['title']}）拆開看", {"size": 11, "bold": True, "color": T.ACCENT_1})]],
@@ -787,8 +790,8 @@ text(s, 10.25, 1.3, 2.7, 4.62,
 
 # ---------------------------------------------------------------- 第 8 站：網頁上長這樣
 WB = D["web"]
-s = station(8, f"網頁伺服器在背景每 {WB['tick_s']:g} 秒一次；網頁每 {WB['page_poll_s']:g} 秒讀一次狀態；對話框打「/track <名字>」或「追蹤 <名字>」開始",
-            [(R["track.command"], "command：對話框的「/track」「追蹤」先給追蹤"), (R["track.Service"], "Service：自己一把鎖，背景每秒 tick"),
+s = station(8, f"網頁伺服器在背景每 {WB['tick_s']:g} 秒一次；網頁每 {WB['page_poll_s']:g} 秒讀一次狀態；對話框打「/track <名字>」開始（程式直接叫、不叫 AI）",
+            [(R["flows.direct_turn"], "direct_turn：對話框的「/<技能名>」程式直接叫"), (R["track.Service"], "Service：自己一把鎖，背景每秒 tick"),
              (R["track.state"], "state：網頁每秒讀的那一份"), (R["tracking.view"], "view：在追的那一則照現在的時間重寫「等了幾秒」"),
              (R["index.pollTracking"], "pollTracking：網頁每 1 秒讀一次"), (R["index.renderTracking"], "renderTracking：一個追蹤一則、同一則更新；通知只出一次"),
              (R["sim.Page"], "Page：量的時候開一份網頁跟著跑"), (R["sim.against_web"], "against_web：每一次讀到的跟存檔比")],
@@ -931,6 +934,94 @@ text(s, 4.85 + 6.3 + 0.15, y_note, 8.1 - 6.3 - 0.15, y - y_note - 0.12,
       [("到了：", {"size": 9.5, "bold": True}), ("另外一則只出現一次；進度下面那一行變成打勾與幾點到。", {"size": 8.5})],
       [("實際跑：", {"size": 9.5, "bold": True}), (f"網頁跟著跑點的同一個，從事件到網頁讀到 {WR['lag']:.2f} 秒（怎麼量的（提醒））。", {"size": 8.5})]],
      fill=T.ACCENT_3, tint=0.9, after=4, name="怎麼拍的")
+
+# ---------------------------------------------------------------- 第 9 站：用說的設（〈st4r2〉；再量的第一次照紀錄重播進真的網頁，AI 那一步用那一次存的回答）
+SY = D["say"]
+SH = SY["shots"]
+s = station(9, f"追蹤中在對話框打「/remind <一句話>」（用自己的話說的，主對話交辦、選 remind；量的時候網頁跟著跑時打「/remind {SY['said']}」，sim.py run s1 --say）",
+            [(R["track.run_remind"], "run_remind：技能 remind，「/remind」後面那一句照原話"),
+             (R["tracking.Board.asks"], "Board.asks：在追的每一包卡上的時機，每一個帶按鈕上的字"),
+             (R["tracking.narrow"], "narrow：程式先對（只認按鈕上的字）"),
+             (R["track.ask"], "Service.ask：剩一個程式挑；剩好幾個或一個都沒對到才叫 AI（下一張）"),
+             (R["tracking.hint"], "hint：叫了 AI 的附一行照卡的通用說法"),
+             (R["index.showAsk"], "showAsk：「對嗎？」那一則與一排按鈕"),
+             (R["track._keep"], "_keep：每一句存一筆（列的、對到的字、AI 的理由、按了什麼、版本）")],
+            [(DOC["card_remind"], f"流程卡的「提醒：{'、'.join(RM['steps'])}」（能挑的只有卡上的）"), (DOC["hear_md"], "給 AI 的字（下一張）"),
+             (DOC["rules_st4r2"], "用說的設的規則（跑之前寫）")],
+            "人按「對」→ 跟點按鈕同一條路（Service.remind，帶這一筆的編號）；到了另外一則，最後附「｜你說：「那一句」」",
+            ["說得清楚的（例「/remind FL取貨 到站」）程式自己對到一個，不叫 AI、直接問「對嗎？」"], suffix="：用說的設", actor="AI")
+steps_box(s, 1.3, ["程式先對：那一句裡有沒有按鈕上的字（包的名字、第幾站、幾號點、站名、卡上的步驟）；剩一個就是它，不叫 AI",
+                   f"這一次「{SY['said']}」一個字都沒對到 → 叫 AI 從程式列的 {len(SY['lines'])} 個時機挑一個或說「沒有」（只能回列的編號；"
+                   f"實際跑三次都挑「{SY['runs'][0]['pick']}」）",
+                   "對話裡一則「我會在…時提醒你。對嗎？」，輸入框上面［對］與其他還沒到的；挑錯了直接點對的",
+                   "按了才等；到了另外一則，最後附人說的那一句（原話照抄，不經過 AI）"], 1.25, size=9.5)
+y = 1.3 + 0.3 + 1.25 + 0.1
+text(s, 4.85, y, 8.1, 0.28, [[(f"{SH['at'][:8]}　打了之後（照 {SY['runs'][0]['run']} 那一次重播進真的網頁；AI 那一步用那一次存的回答，不是畫的）",
+                               {"size": 9.5, "bold": True, "color": T.ACCENT_1})]], margin=0.02, check=False)
+y += 0.3
+iw = 5.55
+ih = iw * SH["sizes"][0][1] / SH["sizes"][0][0]
+pic = s.shapes.add_picture(SH["card"], Inches(4.85), Inches(y), width=Inches(iw), height=Inches(ih))
+pic.name = "用說的設：對話裡那兩則"
+pic._element.nvPicPr.cNvPr.set("descr", "harness 網頁：" + "／".join(x.replace(chr(10), " ") for x in SH["page"]))
+rows = [["實際跑（26b）", "打了到「對嗎？」", "到了到網頁"]] + [[r["run"][9:11] + ":" + r["run"][11:13], f"{r['ask_ms'] / 1000:.2f} 秒", f"{r['lag']:.2f} 秒"]
+                                                             for r in SY["runs"]]
+table(s, 10.55, y, 2.4, rows, [0.72, 0.9, 0.78], size=7.5, h_row=0.32, head_h=0.36)
+y += ih + 0.08
+bw = 8.1
+bh = bw * SH["sizes"][1][1] / SH["sizes"][1][0]
+pic = s.shapes.add_picture(SH["bar"], Inches(4.85), Inches(y), width=Inches(bw), height=Inches(bh))
+pic.name = "用說的設：輸入框上面那一排"
+pic._element.nvPicPr.cNvPr.set("descr", SH["head"] + "／".join(SY["runs"][0]["buttons"]))
+y += bh + 0.1
+AR = SH["arrived"]
+text(s, 4.85, y, 8.1, 0.28, [[(f"{AR['at'][:8]}　按了對、車到第 2 站：另外一則，最後附人說的那一句", {"size": 9.5, "bold": True, "color": T.ACCENT_1})]],
+     margin=0.02, check=False)
+y += 0.3
+ah = min(7.02 - y, iw * AR["size"][1] / AR["size"][0])
+pic = s.shapes.add_picture(AR["file"], Inches(4.85), Inches(y), width=Inches(ah * AR["size"][0] / AR["size"][1]), height=Inches(ah))
+pic.name = "用說的設：到了那一則"
+pic._element.nvPicPr.cNvPr.set("descr", "harness 網頁：" + AR["page"][-1].replace(chr(10), " "))
+for sh_ in list(s.shapes)[-4:]:
+    if sh_.shape_type == 13:
+        sh_.line.color.theme_color = T.ACCENT_5
+        sh_.line.width = Pt(0.75)
+
+# ---------------------------------------------------------------- 第 9 站：用說的設——AI 收到什麼、回什麼
+props = SY["schema"]["properties"]
+s = station(9, "程式對不出是哪一個時（剩好幾個或一個字都沒對到）才叫；用網頁選的模型（量的時候 26b）",
+            [(R["hear.pick"], "hear.pick：組兩則、叫模型、只收列的編號或「沒有」"),
+             (R["schemas.hear_schema"], "hear_schema：回覆格式（只有 reason、pick 兩格）"),
+             (R["track._line"], "_line：給 AI 看的一行（一定寫那一包的名字）")],
+            [(DOC["hear_md"], "prompts/harness/hear.md 的〈system〉〈user〉兩則（{名稱} 是程式填的）")],
+            "pick 的編號 → 程式拿那一行的時機（字是程式寫的）放進「對嗎？」；reason 照寫在「（AI：…）」給人看；挑不出來（不是 JSON、連不到）當成沒有，照樣列按鈕",
+            [f"AI 只看到這兩則（{len(SY['system']) + len(SY['user'])} 個字）：看不到資料庫、對話紀錄、別的提醒", f"給 AI 的字的版本 {SY['version']}（每一筆都記著）"],
+            suffix="：AI 收到什麼、回什麼", actor="AI")
+text(s, 4.85, 1.3, 8.1, 0.3, [[("AI 收到的（兩則）", {"size": 11, "bold": True, "color": T.ACCENT_2})]], margin=0.02, check=False)
+body = [[("〈system〉prompts/harness/hear.md 照原文", {"size": 8.5, "bold": True, "color": T.ACCENT_4})]]
+body += [[(x, {"size": 8.5})] for x in SY["system"].split("\n") if x.strip()]
+body += [[("〈user〉範本的字是黑的；藍的是程式填的，紅的是人說的", {"size": 8.5, "bold": True, "color": T.ACCENT_4})]]
+for x in SY["user"].split("\n"):
+    if not x.strip():
+        continue
+    if x.startswith("人說的話："):
+        body.append([("人說的話：", {"size": 8.5}), (x[len("人說的話："):], {"size": 8.5, "bold": True, "color": T.ACCENT_6})])
+    elif re.match(r"\d+\. ", x):
+        body.append([(x, {"size": 8.5, "color": T.ACCENT_1, "bold": x.startswith(f"{SY['picked']}. ")})])
+    else:
+        body.append([(x, {"size": 8.5})])
+text(s, 4.85, 1.6, 8.1, 3.15, body, size=8.5, fill=T.ACCENT_2, tint=0.93, after=1, spacing=1.0, name="AI 收到的")
+text(s, 4.85, 4.85, 3.95, 0.3, [[("回覆格式（只能照這兩格回）", {"size": 11, "bold": True, "color": T.ACCENT_2})]], margin=0.02, check=False)
+rows = [["格", "只能填", "程式拿去做什麼"],
+        ["reason", "一句話", "照寫在「（AI：…）」給人看"],
+        ["pick", "、".join(props["pick"]["enum"]), "編號 → 那一行的時機；「沒有」→ 照實說、列按鈕"]]
+table(s, 4.85, 5.15, 3.95, rows, [0.65, 1.2, 2.1], size=8, h_row=0.42, head_h=0.3)
+text(s, 9.0, 4.85, 3.95, 0.3, [[("AI 回的（錄的那一次）", {"size": 11, "bold": True, "color": T.ACCENT_2})]], margin=0.02, check=False)
+text(s, 9.0, 5.15, 3.95, 1.85,
+     [[("pick：", {"size": 9, "bold": True}), (f"{SY['picked']}（{SY['lines'][SY['picked'] - 1]}）", {"size": 9, "color": T.ACCENT_1})],
+      [("reason：", {"size": 9, "bold": True}), (SY["runs"][0]["reason"], {"size": 9})],
+      [(f"{SY['runs'][0]['run']}，叫到回來 {SY['runs'][0]['ask_ms']} 毫秒（26b）；另外兩次挑的一樣。", {"size": 8, "color": T.TEXT_2})]],
+     fill=T.ACCENT_2, tint=0.9, after=3, name="AI 回的")
 
 
 # ---------------------------------------------------------------- 第 8 站的例外：資料庫重建了也接著追（〈st4d〉，正式跑的那一次）
@@ -1075,6 +1166,42 @@ text(s, 0.4, 5.5, 12.55, 1.47,
       [("記進待辦 #85：", {"size": 10, "bold": True}), ("做位置的下一段時一起想怎麼寫，例如寫明那是幾點的位置；追蹤的通知一起改。", {"size": 9.5})]],
      fill=T.ACCENT_6, tint=0.92, after=3, name="在路上")
 
+s = content(f"怎麼量的（用說的設）：{SY['sentences']} 句、三個模型各 {SY['evals'][0]['times']} 次，答案跑之前寫")
+rules = [("3 AI 挑得對", f"{SY['sentences']} 句六類（{'、'.join(SY['kinds'])}），答案跑之前寫在 remind_ask.json；主力 26b 每一句每一次都要對"),
+         ("4 快", "程式對到的 1 秒內；叫 AI 的 26b 最慢 10 秒（另外兩個照實記）"),
+         ("5 附原話、只說一次", "錄過的每一次重播改成用說的設：每一個都說一次、附原話；重新開不重複"),
+         ("6 準即時", "模擬實際跑三次（26b）打一句要叫 AI 的、按對：從事件到網頁最慢 3 秒"),
+         ("1、2、7、8", "對得到的不叫 AI；按了才等；每一句存一筆；假的倉庫訂單一樣用（離線，都達到）")]
+y = 1.3
+for a, t in rules:
+    text(s, 0.4, y, 2.0, 0.56, [[(a, {"size": 9.5, "bold": True})]], fill=T.ACCENT_3, tint=0.85, anchor=MSO_ANCHOR.MIDDLE, check=False)
+    text(s, 2.5, y, 4.4, 0.56, [t], size=8.5, anchor=MSO_ANCHOR.MIDDLE, name=a)
+    y += 0.62
+rows = [["類"] + [e["model"] for e in SY["evals"]]]
+for kind in SY["kinds"]:
+    rows.append([kind] + [f"{e['kinds'][kind][0]}／{e['kinds'][kind][1]}" for e in SY["evals"]])
+rows.append([[("全部", {"bold": True})]] + [[(f"{e['ok']}／{e['n']}", {"bold": True})] for e in SY["evals"]])
+rows.append(["叫 AI 的（中位／最慢）"] + [f"{e['ai_ms'][0]:.0f}／{e['ai_ms'][1]} 毫秒" for e in SY["evals"]])
+rows.append(["程式對到的（最慢）"] + [f"{e['prog_ms']} 毫秒" for e in SY["evals"]])
+table(s, 7.1, 1.3, 5.85, rows, [2.25, 1.2, 1.2, 1.2], size=8.5, h_row=0.33, head_h=0.3)
+miss = [f"{e['model']}：#{w['n']}「{w['said']}」{w['times']} 次都{w['why'].split('，', 1)[1]}（{w['why'].split('，', 1)[0]}）"
+        for e in SY["evals"] for w in e["wrong"]]
+yb = 1.3 + 0.3 + 0.33 * (len(rows) - 1) + 0.15
+text(s, 7.1, yb, 5.85, 7.0 - yb,
+     [[("挑錯的（照實記；不照結果改句子、答案或提示）：", {"size": 9.5, "bold": True})]] + [[("・" + m, {"size": 8.5})] for m in miss]
+     + [[("算穩：", {"size": 9.5, "bold": True}), ("主力 26b 每一句都對（規則 3）；e4b、31b 照使用者定的以 26b 為主、它們為輔（2026-12-18）。", {"size": 8.5})]],
+     fill=T.ACCENT_5, tint=0.9, after=3, name="挑錯的")
+text(s, 0.4, 4.55, 6.5, 2.45,
+     [[("怎麼量的：", {"size": 9.5, "bold": True}),
+       ("evals/rmf_sim/remind_ask.py 走網頁同一條路（Service.ask），不經過主對話；三個世界：錄過的 S1（只追這一包）、同一份紀錄再做一包（兩包同時在追）、"
+        "假的倉庫訂單（自己的卡）。每一句先看程式對不對得到，對不到才叫 AI；評只看挑的對不對。", {"size": 8.5})],
+      [("「是不是剛好」拿掉了：", {"size": 9.5, "bold": True}),
+       ("第一次量 AI 還要判「是不是剛好那一刻」，三個模型都判不準（「把貨放好」算不算「這站做完」有兩種讀法）；使用者定了拿掉——人看得到挑的是哪一個，"
+        "反正要按「對」。現在叫了 AI 的都附一行照卡的通用說法。", {"size": 8.5})],
+      [("看紀錄：", {"size": 9.5, "bold": True}),
+       ("每一次的結果在 evals/results/remind_ask_<時間>_<模型>/（report.md、runs.jsonl、每一句存的那一筆）；不進版控。", {"size": 8.5})]],
+     fill=T.ACCENT_1, tint=0.94, after=3, name="怎麼量")
+
 # ---------------------------------------------------------------- 多快
 s = content("多快：問的當下幾毫秒就有句子，比實際晚的是系統自己")
 text(s, 0.4, 1.3, 12.55, 0.75,
@@ -1102,7 +1229,7 @@ text(s, 0.4, 5.45, 12.55, 1.55,
      fill=T.ACCENT_5, tint=0.9, after=4, name="所以")
 
 s = content("還沒做的：下一步與 AI 在哪裡出手")
-items = [("提醒第二段", "人用自己的話說要等什麼：程式先對，不清楚的才叫 AI 從程式列的時機挑一個；給人看一次，按對才開始等（先寫規則給你定）"),
+items = [("從主對話出發", "第一步離線做好：track、remind 是調度系統領域的技能，主對話看得到背景現況，「/技能名 參數」直接叫；還要量真模型。第二步：背景的 AI 排隊"),
          ("「車在哪」比那一步舊", "到站的提醒有時寫「在路上」：待辦 #85，做位置的下一段時一起想怎麼寫，例如寫明那是幾點的位置"),
          ("S2 與狀況卡", "工作包半路暫停、等人處置：追蹤會碰到的幾種（暫停等處置、授權逾時、離線）先寫成狀況卡，用 12.7 的 S2 量"),
          ("位置第二段", "兩台車搶同一個一次一台的交通管制區：誰在等誰、在哪裡等、等多久（衝突排解的基礎）"),

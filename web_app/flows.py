@@ -1,4 +1,4 @@
-"""回合流程：run_turn（ask_ai → run_tool 迴圈）、工具結果的決策、附圖的視覺 sub-session、狀態列。"""
+"""回合流程：run_turn（ask_ai → run_tool 迴圈）、工具結果的決策、附圖的視覺 sub-session、對話框直接叫技能（direct_turn）、狀態列。"""
 from vision import (
     DEFAULT_MODEL as VISION_MODEL,
     VisionError,
@@ -13,13 +13,15 @@ from agent_core.config import (
     TOKEN_THRESHOLD,
     TOOL_RESULT_TOKEN_THRESHOLD,
 )
+from agent_core.config import DIRECT_HEAD_LINES
+from agent_core.direct import parse_direct
 from agent_core.protocol import action_text, is_exempt_result, tool_result_message
 from agent_core.turn import _append_discarded_tool_result, _content_for_context, context_kind, listing_raw, oversized_notice
 from agent_core import prompt_files
 
-_ATTACH = "harness/attachments.md"   # 附圖、手動載入技能時放進主對話的字
+_ATTACH = "harness/attachments.md"   # 附圖時放進主對話的字
 
-from .state import agent, clear_pending, pending, pending_skill_names, state, vision_session
+from .state import agent, clear_pending, pending, state, vision_session
 
 
 MAX_AUTO_ITERATIONS = 25  # 安全防護：避免 auto 模式下模型無限迴圈卡住伺服器
@@ -82,7 +84,6 @@ def build_stats():
         "num_ctx": NUM_CTX,
         "chars_per_token": round(agent.chars_per_token, 2),
         "attachments": vision_session.count(),
-        "pending_skills": pending_skill_names(),
         "vision_model": VISION_MODEL,
         "main_model": agent.model,             # 🧠 主對話的模型與 thinking（「🧠 模型」設定、/model、/think）
         "main_think": bool(agent.main_think),
@@ -271,6 +272,7 @@ def run_turn(events):
             return True
 
         result = agent.run_tool(parsed)
+        _ui(events)                          # 交辦的領域 session 叫了在網頁背景跑的技能（追蹤、提醒）：它要畫的（按鈕、對嗎？）
         if agent.domain_pending:             # 交辦之後領域 session 停在確認關卡：程式直接問（不經過主模型），等回答（answer_domain_turn）
             return _await_domain(result, parsed, events)
         outcome = _handle_tool_result(result, events)
@@ -322,6 +324,7 @@ def answer_domain_turn(text, events, cancel=False):
     """使用者回答確認關卡（按是／否）或取消：交給領域 session 接回同一步（orchestrator.answer_domain／cancel_domain）。
     還要再確認（下一個確認關卡）就再推一次；做完就照一般的工具結果進主對話，接著跑回合。回傳是否在等使用者決策。"""
     result = agent.cancel_domain() if cancel else agent.answer_domain(text)
+    _ui(events)
     if agent.domain_pending:
         return _ask_domain(events)
     clear_pending()
@@ -333,6 +336,46 @@ def answer_domain_turn(text, events, cancel=False):
     return outcome == "await"
 
 
+def _ui(events):
+    """在網頁背景跑的技能（direct.run_background）要畫的事件（追蹤的按鈕、提醒的「對嗎？」）拿出來推給畫面。"""
+    for ev in agent.pop_ui_events():
+        events.append(ev)
+
+
+def direct_turn(message, events, after=None):
+    """對話框的「/<技能名> <參數>」（框架討論紀錄第 5 節〈mc1〉；agent_core/direct.py）：程式直接叫、不叫 AI。不是這種寫法回 None（交給主對話）；
+    回傳是否在等使用者決策——會改東西的先問（pending mode＝direct，畫面上同一個「同意執行／拒絕」），按了同意 apply_decision 照同一句再叫一次
+    （after＝問的那一筆的編號）。對話欄：你打的那一句與結果（長的只有開頭，全文在右欄與 #編號；有骨架的技能要人決定時候選是按鈕）；右欄：完整的結果。
+    在網頁背景跑的（追蹤、提醒）照舊畫它們自己的那一則（按鈕、對嗎？），對話欄不再多寫一則。"""
+    if after is None:
+        if parse_direct(message) is None:
+            return None
+        tokens = agent.count_tokens(message)
+        agent.total_user_tokens += tokens
+        events.append({"channel": "chat", "role": "user", "text": message, "tokens": tokens})
+    out = agent.run_direct(message, approved=after is not None, after=after)
+    if out["status"] == "guard":
+        pending.update(mode="direct", parsed={"said": message, "job": out["job"]}, guard=out["guard"])
+        events.append({"channel": "guard", "text": out["text"], "skill": out["guard"]["skill"], "command": out["guard"]["command"]})
+        return True
+    ui = out.get("events") or []
+    for ev in ui:                           # 串流（server.EventStream）只有 append
+        events.append(ev)
+    if out["status"] in ("ran", "need"):
+        tokens = agent.count_tokens(out["text"])
+        agent.total_tool_tokens += tokens
+        events.append({"channel": "tool", "text": out["text"], "tokens": tokens, "oversized": False,
+                       "result_id": out.get("result_id"), "result_file": out.get("result_file")})
+    if not ui:
+        rows = out["text"].split("\n")
+        text = "\n".join(rows[:DIRECT_HEAD_LINES]) + (f"\n…（後面還有 {len(rows) - DIRECT_HEAD_LINES} 行：全文在右欄"
+                                                      + (f"與 #{out['result_id']}" if out.get("result_id") else "") + "）"
+                                                      if len(rows) > DIRECT_HEAD_LINES else "")
+        events.append({"channel": "chat", "role": "skill", "name": out["name"], "text": text, "result_id": out.get("result_id"),
+                       "candidates": out.get("candidates") or []})
+    return False
+
+
 def apply_decision(action, events):
     """套用使用者對待決策事項的決定。回傳 "continue"（接著跑 run_turn）／"await"（又在等下一個決策）／"stop"（回合結束）。
     - guard（執行前關卡）：y＝以 approved=True 執行、之後照一般工具結果處理；其他＝拒絕，告訴 AI 沒有執行，回合結束等使用者說明。
@@ -342,10 +385,21 @@ def apply_decision(action, events):
     parsed, guard = pending.get("parsed"), pending.get("guard")
     clear_pending()
 
+    if mode == "direct":                    # 對話框直接叫的技能要確認（direct_turn）：同意＝照同一句再叫一次（approved），拒絕＝不執行、記下來
+        if action == "y":
+            events.append({"channel": "system", "text": f"✅ 你已同意執行 {guard['skill']}。"})
+            direct_turn(parsed["said"], events, after=parsed["job"])
+        else:
+            agent.direct_denied(parsed["job"])
+            events.append({"channel": "chat", "role": "skill", "name": guard["skill"], "result_id": None, "candidates": [],
+                           "text": f"🚫 沒有執行 {guard['skill']}（你按了拒絕），系統狀態沒有改變。"})
+        return "stop"
+
     if mode == "guard":
         if action == "y":
             events.append({"channel": "system", "text": f"✅ 你已同意執行 {guard['skill']}。"})
             result = agent.run_tool(parsed, approved=True)
+            _ui(events)
             if agent.domain_pending:        # 這個模型做不穩的問題先問（limit_check）：等回答
                 _await_domain(result, parsed, events)
                 return "await"

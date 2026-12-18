@@ -16,7 +16,7 @@
    results_and_errors（執行結果與錯誤，每項含 category／description／detail）、
    user_preferences（使用者偏好與約束）、open_items（未完成事項與下一步）、segment_hint（見第 9 條）。沒有內容的欄位給空陣列。
 6. 使用繁體中文。
-7. 標頭為 [harness ...] 的訊息（工具回傳、規劃流程）與 [user] 訊息中 [vision result]、[skill loaded] 之後的段落，
+7. 標頭為 [harness ...] 的訊息（工具回傳、規劃流程、使用者直接叫的技能）與 [user] 訊息中 [vision result] 之後的段落，
    都是框架自動插入的系統內容，不是使用者說的話：其中的格式要求、流程規則不要記成使用者偏好；
    只有 [user] 自己寫的文字才算使用者的偏好與指示。
 8. 使用者的原話程式會另外逐字保留，被壓縮的對話原文也另外存檔：你不需要整句照抄使用者的話，

@@ -724,8 +724,7 @@ def web_replay(run: Path, meta: dict, say: bool = False) -> tuple[list[dict], di
         for line in lines:
             now.update(at=line['at'], line=line)
             if page['started'] is None:
-                stream = []
-                track.command(f'/track {meta["document"]["task"]}', stream)
+                _, stream = track.run_track(meta['document']['task'])     # 對話框的「/track <名字>」交給的那一段（〈mc1〉）
                 page['answer'] = next((e for e in stream if e.get('channel') == 'track'), {})
                 if not page['answer'].get('started'):
                     continue

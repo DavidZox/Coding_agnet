@@ -10,16 +10,6 @@ _CAPS = (("thought", REPLY_THOUGHT_CHARS),)            # 回覆的字串上限�
 _ACTION_CAPS = (("command", REPLY_COMMAND_CHARS), ("args", REPLY_ARGS_CHARS))
 
 
-def attach_skill_docs(message, blocks):
-    """把使用者手動載入的技能規格區塊（manual_skill_block 的回傳）附在這則使用者訊息後面。
-    跟 📷 影像分析結果同一種做法：使用者原文在前、系統插入的內容在後，主對話維持純文字單一訊息，
-    不會出現連續兩則 user 訊息。"""
-    blocks = [b for b in (blocks or []) if b]
-    if not blocks:
-        return message
-    return message + "\n\n" + "\n\n".join(blocks)
-
-
 def quote_cli_arg(arg):
     """含空白／引號的參數以雙引號包住（與規格範例一致，shlex 可還原）。"""
     arg = str(arg)

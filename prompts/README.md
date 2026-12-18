@@ -13,16 +13,17 @@ harness 送給模型的字都在這裡：改字不用改程式，存檔之後下
 | `harness/system_prompt.md` | 主對話 system prompt 裡程式組的部分：工具回傳怎麼進上下文的規則（`context_rules`，接在 AGENT.md 後面）、各節的標題、長期記憶開頭的說明、接回舊摘要時的提醒、「交辦」一節（`tasks`：交辦的寫法——子目標與要回報的項目（每一項附使用者的原話 quote）、不指定領域；依報告回答的 answers、再交辦與次數的上限、Available Skills 列的你自己直接用；每個領域一行 `task_domain`） | `prompt.py`、`orchestrator.py` |
 | `harness/domain.md` | 主 session 這一側的交辦：交辦之後程式交回主模型的文字（交辦的報告 `report`、停在確認關卡 `ask_waiting`、使用者回答之後接著做完、取消、依報告回答的說明 `answer_hint`），擋領域的工具與有骨架的技能（`tool_blocked`、`skill_blocked`）、交辦沒過核對的說明（`err_*`；原話不在使用者說過的話裡 `err_quote`）、依報告回答時 answers 沒有通過核對的說明（`answers_fix`、`why_*`，漏了報告的編號與數字 `why_dropped`；`why_*` 也用在領域 session 回報的核對） | `orchestrator.py`、`answers.py`、`domain_session.py` |
 | `harness/pushed.md` | 系統推來的事件（只有一條路，2026-12-18 整理）：手冊有「查（固定）」的建議時的選（`pick_system`、`pick_user`）；手冊查到原因時交給領域 session 的問題（`question`：推來的那一行、要查的、【已知】、其他附上的），後面附手冊說的原因（`playbook_cause`）與手冊建議的做法（`playbook_advice`），項目只有處理建議（`item_advice`）；手冊沒查到原因時不叫模型 | `pushed.py` |
-| `harness/hear.md` | 網頁上用說的設提醒（2026-12-18，〈st4r2〉）：人打「提醒 …」、程式對不出是哪一個時機時，AI 從程式列的時機挑一個或說「沒有」（`system`：只看人說的「什麼時候」、先寫一句 reason、系統沒有記的那一刻挑同一包同一個地方最接近的那一步；`user`：人說的話與程式列的時機） | `hear.pick`（`web_app/track.py` 叫） |
+| `harness/hear.md` | 網頁上用說的設提醒（2026-12-18，〈st4r2〉）：技能 remind（「/remind …」或領域 session 交給它的原話）、程式對不出是哪一個時機時，AI 從程式列的時機挑一個或說「沒有」（`system`：只看人說的「什麼時候」、先寫一句 reason、系統沒有記的那一刻挑同一包同一個地方最接近的那一步；`user`：人說的話與程式列的時機） | `hear.pick`（`web_app/track.py` 叫） |
 | `harness/tool_use_index.md` | system prompt 尾端的工具使用檢索清單、過去的對話片段、動態區的最新一筆 | `tool_use_index.py` |
-| `harness/state_tail.md` | 動態區：目前狀態（工作目錄、容器、Workspace）、Objective | `prompt.build_state_tail` |
+| `harness/state_tail.md` | 動態區：目前狀態（工作目錄、容器、Workspace）、Objective、網頁背景的現況（在追的、在等的提醒、最近的通知；〈mc1〉） | `prompt.build_state_tail` |
+| `harness/direct.md` | 對話框直接叫技能（「/<技能名> <參數>」，〈mc1〉）跑了之後寫進主對話紀錄的那一則 | `direct.py` |
 | `harness/tool_results.md` | 每一則工具結果的框架句、使用者捨棄結果的通知、沒有提煉時只給成功／失敗的那一則 | `protocol.tool_result_message`、`turn.py` |
 | `harness/skill_docs.md` | 用技能名稱當 action 時，規格前面那句「這一輪只是載入規格、下一輪要做什麼」 | `dispatch.py` |
 | `harness/reminders.md` | 程式核對後的提醒：同樣的動作一直失敗、沒動作卻說做了或說要做、空白回覆、寫到長度上限被截斷（`reply_cut`）；截斷的欄位後面接的說明（`cut_mark`） | `turn_guard.py`、`conversation.ask_ai`、`protocol.drop_cut` |
 | `harness/followup.md` | 提煉結果最後的下一步建議（還要哪幾份存檔、沒讀到的段落、缺口、已經回答） | `tool_summary._followup_guidance` |
 | `harness/extract_anchor.md` | 交給提煉的「使用者想知道什麼」：這一步的目的、recall 的問題與每份存檔的背景 | `tool_summary.py` |
 | `harness/anchor.md` | 交給獨立 session 的「使用者的目標」（Objective、最新一句、任務線） | `prompt._build_task_anchor_text` |
-| `harness/attachments.md` | Web：只附圖或只載入技能沒打字時的訊息、影像分析接在訊息後面的說明 | `web_app/flows.py`、`state.py` |
+| `harness/attachments.md` | Web：只附圖沒打字時的訊息、影像分析接在訊息後面的說明 | `web_app/flows.py` |
 | `summary/rolling.md` | 滾動摘要 session | `compression._summary_prompts` |
 | `extract/worker.md`、`merger.md` | 工具回傳的提煉：worker（每段摘事實；放得進一段時讀全部）、整合（事實由程式列，它只寫回答、未涵蓋、之後可能想知道的、檢索清單的描述、還需要的舊存檔） | `extract.py` |
 | `extract/inputs.md` | 提煉的 user 訊息裡程式組的標籤、程式的說明、修一次的說明 | `extract.py` |
@@ -43,7 +44,7 @@ harness 送給模型的字都在這裡：改字不用改程式，存檔之後下
 
 - **程式的輸出**：工具與技能的結果（`[PASS]`／`[ERROR]`／`[DENIED]` 與下一步，照〈技能撰寫規範〉）、
   提煉結果的排版、檢查的證據——這些是程式算出來的結果，不是給模型的指示。
-- **程式認的標記**：`[tool result]`、`【系統回傳】`、`[vision result]`、`[skill loaded]`、`📘 已載入技能`、`（完整原文存檔 #N，…）`——
+- **程式認的標記**：`[tool result]`、`【系統回傳】`、`[vision result]`、`📘 已載入技能`、`（完整原文存檔 #N，…）`——
   程式靠它們辨認訊息（壓縮、清除、核對），範本裡用 `{prefix}`、`{marker}` 這種名稱由程式填。
 - 給使用者看的字（畫面上的提示、確認關卡的說明）、比對用的詞表（正規表示式）。
 

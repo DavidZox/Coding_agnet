@@ -18,6 +18,7 @@ from .config import (
     SUMMARY_MODEL,
 )
 from .conversation import ConversationMixin
+from .direct import DirectMixin
 from .dispatch import DispatchMixin
 from .guard import GuardMixin
 from .orchestrator import DomainMixin
@@ -32,7 +33,7 @@ from .turn_guard import TurnGuardMixin
 
 class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
                  ToolSummaryMixin, ToolUseIndexMixin, ArchiveMixin, TrajectoryMixin, CompressionMixin,
-                 PerfMixin, TurnGuardMixin, DomainMixin, PushedMixin):
+                 PerfMixin, TurnGuardMixin, DomainMixin, PushedMixin, DirectMixin):
     def __init__(self, model="gemma4:e4b", max_history=None, summary_model=None):
         # max_history：訊息「則數」滑動視窗，預設停用（None）。上下文大小統一以 token 門檻
         # （TOKEN_THRESHOLD）觸發壓縮歸檔；這個參數只保留作為極端情境的保險絲，需要時再開。
@@ -162,6 +163,12 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         self.last_reply_retry = None  # 最近一次 ask_ai 是否因「空白回覆」或「寫到長度上限被截斷」自動重試過（給 UI 顯示的說明），見 ask_ai
         # 執行中回報進度的 callback（Web 執行工具時設定，把提煉、領域 session、低階執行器的進度推到右欄；CLI 直接 print）
         self.progress_callback = None
+        # 在網頁的背景跑的技能（規格寫了 background：追蹤、提醒；direct.run_background）：網頁登記 名字 → 那一段（web_app/track.py 的 register）；
+        # 它們給網頁畫的事件先放在 _ui_events（網頁在這一輪結束時拿出來，pop_ui_events）；background_status 是主對話每一輪接在最後的
+        # 背景現況（在追的、在等的提醒、最近的通知；prompt.build_state_tail）。CLI 都沒有。
+        self.background_skills = {}
+        self._ui_events = []
+        self.background_status = None
 
     # ---------------------------------------------------------------- 🧠 主對話的模型與 thinking（Web Console 的「🧠 模型」）
     def set_main_model(self, model):

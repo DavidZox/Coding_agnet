@@ -20,7 +20,7 @@ $PY evals/rmf_sim/sim.py image      # 建映像、下載 postgres:17（第一次
 $PY evals/rmf_sim/sim.py build      # 匯出原始碼、建置 fih_rmf_msgs、fih_rmf_maps、fih_rmf_system（原始碼沒變就略過；--force 重建）
 $PY evals/rmf_sim/sim.py run s1     # 起一套、跑劇本 S1、錄下來，跑完關掉（--keep 留著）；跑的時候 harness 的讀法跟著讀事件資料庫、每秒錄位置要的即時狀態、追蹤跟著跑（列出來的提醒都點）、harness 的網頁跟著跑（點「第 2 站到站」的提醒）
 $PY evals/rmf_sim/sim.py run s1 --rebuild   # 同上，但跟著跑的追蹤與網頁都讀到第一站到站之後，把資料庫的容器連資料刪掉、照同樣的設定重建（調度系統自己重連、建資料表），唯讀帳號照部署的方式重建（同一個密碼）；這一次不跟著讀（編號重新算）。框架討論紀錄第 5 節〈st4d〉規則 4
-$PY evals/rmf_sim/sim.py run s1 --say gemma4:26b   # 同 run s1，但網頁的提醒改成用說的設：網頁選這個模型、對話框打「提醒 第二站車一到就跟我說」（沒有按鈕上的字，程式對不出來、叫 AI 挑），挑到「第 2 站到站」就按「對」，看到了說一次、附人說的那一句。〈st4r2〉規則 6
+$PY evals/rmf_sim/sim.py run s1 --say gemma4:26b   # 同 run s1，但網頁的提醒改成用說的設：網頁選這個模型、對話框打「/remind 第二站車一到就跟我說」（沒有按鈕上的字，程式對不出來、叫 AI 挑），挑到「第 2 站到站」就按「對」，看到了說一次、附人說的那一句。〈st4r2〉規則 6
 $PY evals/rmf_sim/remind_ask.py --model gemma4:26b --runs 3   # 用說的設提醒：remind_ask.json 的 16 句（答案跑之前寫好）一句一句問，看挑到的時機、該程式對到的有沒有叫 AI、多久；--fake 是假的 AI 照答案挑（只驗證評測本身）。〈st4r2〉規則 3、4
 $PY evals/rmf_sim/sim.py up         # 只起一套（開發時讀它用）；down 關掉；status 看現在的狀態
 $PY evals/rmf_sim/sim.py check      # 錄到的事件照事件字典重新核對、送的工作包照流程卡再走一次、每秒的位置重寫重對、追蹤照紀錄的時間重播（含提醒、改成取消的那一次、資料庫重建的那兩次、用說的設的那兩次）、網頁跟著跑的重新核對（預設最新的一次，可以給紀錄的資料夾；字典、卡、位置或追蹤的程式改了之後用）

@@ -1,4 +1,4 @@
-"""CLI 介面（python3 Agent_Runner.py）：互動迴圈、slash 指令。"""
+"""CLI 介面（python3 Agent_Runner.py）：互動迴圈、內建的指令、「/<技能名> <參數>」直接叫技能（agent_core/direct.py；在網頁背景跑的追蹤、提醒 CLI 沒有）。"""
 
 from .agent import SkillAgent
 from .config import (
@@ -10,7 +10,7 @@ from .config import (
     TOOL_RESULTS_DIRNAME,
     TOOL_SUMMARY_DEFAULT,
 )
-from .protocol import attach_skill_docs, is_exempt_result, tool_result_message
+from .protocol import is_exempt_result, tool_result_message
 from .turn import (_append_discarded_tool_result, _content_for_context, after_turn_compression, context_kind, listing_raw,
                    oversized_notice)
 
@@ -32,6 +32,26 @@ def _context_content_for_cli(agent, result, tool_tokens, use_summary):
         print(f"🧠 主對話收到：完整原文（≈{tool_tokens} tokens，未縮減）")
     return content
 
+def direct_cli(agent, user_msg):
+    """「/<技能名> <參數>」（agent_core/direct.py）：程式直接叫、印結果；會改東西的先問 y/n。不是這種寫法回 False（交給主對話）。"""
+    out = agent.run_direct(user_msg)
+    if out is None:
+        return False
+    if out["status"] == "guard":
+        print(f"\n{out['text']}")
+        if input("確定執行？(y/n): ").strip().lower() != "y":
+            agent.direct_denied(out["job"])
+            print("🚫 已拒絕，這個動作沒有執行。")
+            return True
+        out = agent.run_direct(user_msg, approved=True, after=out["job"])
+    print(f"\n🛠️ /{out['name']}：\n{'-'*30}\n{out['text']}\n{'-'*30}")
+    if out.get("result_file"):
+        print(f"📄 已存檔 #{out['result_id']}（logs/{TOOL_RESULTS_DIRNAME}/{out['result_file']}）")
+    for c in out.get("candidates") or []:
+        print(f"  候選：{c['fill']}")
+    return True
+
+
 def main():
     agent = SkillAgent(
         model="gemma4:e4b",
@@ -42,7 +62,6 @@ def main():
     hybrid_mode = False  # 👈 新增狀態
     tool_summary_mode = TOOL_SUMMARY_DEFAULT  # 👈 工具回傳超過門檻時交給獨立 session 做任務導向摘要（預設開；/summarize off 改成只給成功／失敗）
     parallel_cal = PARALLEL_CAL_DEFAULT  # 👈 軟水位壓縮改在背景執行緒做（需 Ollama 有 ≥2 個 parallel slot 才真的平行）
-    pending_skill_blocks = []  # 👈 /skill <名稱> 手動載入的技能規格，隨下一則新任務訊息一起送出
 
     print("\n" + "="*50)
     print("AI Agent（調度系統的資訊整合）+ Token Tracker 已啟動")
@@ -224,24 +243,7 @@ def main():
                 print("🔁 已關閉平行壓縮：改回序列處理，回合結束後超過軟水位時同步壓縮完再等待輸入")
                 continue
             if user_msg.lower() == '/skills':
-                cat = None
-                for sk in agent.list_skills():
-                    if sk["category"] != cat:
-                        cat = sk["category"]; print(f"\n【{cat}】")
-                    print(f"  {sk['name']:<20} {sk['description']}")
-                print("\n輸入 /skill <名稱> 可手動載入規格，隨下一則訊息一起送出")
-                continue
-            if user_msg.lower().startswith('/skill ') or user_msg.lower() == '/skill':
-                name = user_msg[len('/skill'):].strip()
-                block = agent.manual_skill_block(name) if name else None
-                if block is None:
-                    print(f"⚠️ 找不到技能 '{name}'，輸入 /skills 查看可用名稱" if name else "用法：/skill <技能名稱>")
-                    continue
-                if any(b == block for b in pending_skill_blocks):
-                    print(f"ℹ️ 技能 {name} 的規格已在待送清單")
-                    continue
-                pending_skill_blocks.append(block)
-                print(f"\n📘 已載入技能 {name} 的規格（≈{agent.count_tokens(block)} tokens），會隨你下一則訊息一起送出：\n{'-'*30}\n{block}\n{'-'*30}")
+                print(agent.skills_text())
                 continue
             if user_msg.lower() == '/trajectory':
                 print(agent.format_trajectory())
@@ -270,6 +272,10 @@ def main():
                 print("🧹 已清除 Sticky Objective")
                 continue
 
+            # --- 🛠️ 「/<技能名> <參數>」：程式直接叫、不叫 AI（〈mc1〉；內建的指令在上面先接）---
+            if direct_cli(agent, user_msg):
+                continue
+
             # --- 📥 USER TOKEN 計算 ---
             user_tokens = agent.count_tokens(user_msg)
             agent.total_user_tokens += user_tokens
@@ -279,15 +285,7 @@ def main():
             # 拿它當「使用者的目標」的一部分（見 _build_task_anchor_text）
             agent.set_current_task(user_msg)
 
-            # 📘 手動載入的技能規格附在這則訊息後面一起送出（與 Web Console 一致）
-            content = user_msg
-            if pending_skill_blocks:
-                content = attach_skill_docs(user_msg, pending_skill_blocks)
-                agent.total_tool_tokens += sum(agent.count_tokens(b) for b in pending_skill_blocks)
-                print(f"📘 隨訊息載入 {len(pending_skill_blocks)} 份技能規格")
-                pending_skill_blocks.clear()
-
-            agent.messages.append({'role': 'user', 'content': content})
+            agent.messages.append({'role': 'user', 'content': user_msg})
 
             execute_turn()
 

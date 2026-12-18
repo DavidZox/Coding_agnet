@@ -11,6 +11,8 @@ frontmatter 的這幾個欄位是給程式看的，值寫成一行 JSON（JSON �
   領域 session 的回報引用了這一回合之前的就交回一次（框架討論紀錄第 42、43 輪；skills_system/scripts/_results_common.py 的 memory_kind、archive_facts）。
 - review：這個技能的必要性與通用性（doc/技能撰寫規範.md 第 0 節）——source（讀哪個系統）、kind（通用／專用）、why（專用的理由）、
   bound（綁在哪一套系統或格式時寫）；evals/integrity/selftest.py 核對每個技能都寫了。
+- background：`true`＝沒有腳本，在網頁的背景跑（追蹤、提醒：web_app/track.py 登記的那一段；agent_core/direct.py 的 run_background）——
+  對話框的「/」與領域 session 叫它都交給登記的那一段，CLI 沒有登記照實說（框架討論紀錄第 5 節〈mc1〉）。
 載入規格給模型看時拿掉這幾行（for_model），模型讀到的跟以前一樣。
 
 有骨架的技能（skills_system/<領域>/<名稱>.md，agent_core/composite.py 讀；寫法見 doc/技能撰寫規範.md）另外有：
@@ -21,7 +23,7 @@ frontmatter 的這幾個欄位是給程式看的，值寫成一行 JSON（JSON �
 import json
 import re
 
-_MACHINE = re.compile(r"^(parameters|receipt|narrow|listing|live|review|topology|answers):\s*(.*)$")
+_MACHINE = re.compile(r"^(parameters|receipt|narrow|listing|live|review|background|topology|answers):\s*(.*)$")
 _EXECUTE = re.compile(r"EXECUTE:\s*scripts/([A-Za-z0-9_]+\.py)")
 MACHINE_SECTIONS = ("骨架", "回退")      # 複合技能正文裡給程式看的章節
 _FENCE = re.compile(r"^\s*```")

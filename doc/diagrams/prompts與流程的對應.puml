@@ -29,7 +29,8 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
       tool_use_index：檢索清單（每一行的事實：之前的 session
         index_earlier、即時狀態 index_live、動作的紀錄 index_action）、
         對話片段、最新一筆、最近執行過的動作 actions_index
-      state_tail：動態區（工作目錄、容器、Workspace、Objective）
+      state_tail：動態區（工作目錄、容器、Workspace、Objective、
+        網頁背景的現況 background：在追的、在等的提醒、最近的通知）
       tool_results：工具結果的框架句、捨棄通知、只給成功／失敗
         （領域 session 的 reduced_sub 只寫 result_grep、result_view）
       skill_docs：載入規格之後「下一輪要做什麼」
@@ -48,8 +49,9 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
         why_archive_id；領域 session 回報的核對也用 why_*）
       followup：提煉結果最後的下一步建議（領域 session 的 sub_*：
         回原文看用 result_grep／result_view，沒有問使用者）
-      attachments：附圖、
-        手動載入技能時放進對話的訊息
+      attachments：附圖
+      direct：使用者在對話框直接叫了技能（「/<技能名>」，不經過
+        模型）時寫進對話紀錄的字 called
     ]
   }
   package "獨立 session" {
@@ -67,6 +69,11 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
     rectangle P_VISION #DDEEF6 [
       **vision/extraction.md**：附圖的影像提取
       （system、純文字的退路、user 訊息）
+    ]
+    rectangle P_HEAR #FFF2CC [
+      **harness/hear.md**（用說的設提醒，程式對不出來時）：
+      system（只從程式列的時機挑一個或說「沒有」、先寫為什麼）、
+      user（人的那一句、程式列的時機）
     ]
     rectangle P_EDG #E2F0D9 [
       **edg/**（低階執行器，有骨架的技能用）：fix.md（第 1 級修正
@@ -107,7 +114,7 @@ package "skills_system/：也是模型會讀的" {
     **DOMAIN.md**：領域的清單與共用的工具（給程式讀，不直接給模型）
     **tools/<name>.md**：技能的規格（主對話按需載入；領域 session 的
     技能清單列它〈語法〉的參數寫法；給程式看的 parameters、receipt、
-    narrow、listing、live 載入時拿掉）
+    narrow、listing、live、background 載入時拿掉）
   ]
   rectangle K_DOMAIN #D5E8D4 [
     **<領域>/SKILLS.md**（repo_analysis 與凍結的四個）：
@@ -151,6 +158,11 @@ package "用到它們的 session" {
   rectangle S_VISION #DDEEF6 [
     **視覺 session**：extraction_schema(張數)
   ]
+  rectangle S_HEAR #FFF2CC [
+    **聽懂人說的話**（agent_core/hear.py；網頁的 remind）：
+    hear_schema(編號, 沒有)（reason、pick 只能是程式給的編號或「沒有」）；
+    挑的給人看一次、按「對」才等
+  ]
   rectangle S_EDG #E2F0D9 [
     **第 1 級修正**（低階執行器；領域 session 用有骨架的技能時跑）：
     工具節點參數錯或逾時，每個節點一次；EDG_FIX_SCHEMA
@@ -165,7 +177,7 @@ package "留在程式裡的（不是給模型的指示）" {
       做了哪些步驟）、提煉結果的排版、檢查的證據、
       依報告回答的排版（每一項附出處那一行的原文）
     * 程式認的標記：[tool result]、【系統回傳】、[vision result]、
-      [skill loaded]、（完整原文存檔 #N…）、交辦的結果的開頭（DOMAIN_RESULT_HEAD）——
+      （完整原文存檔 #N…）、交辦的結果的開頭（DOMAIN_RESULT_HEAD）——
       範本裡用 {prefix}、{marker} 由程式填
     * 給使用者看的字（提示、確認關卡的說明）、比對用的詞表
   ]
@@ -178,6 +190,7 @@ P_SUMMARY --> S_SUMMARY
 P_EXTRACT --> S_EXTRACT
 P_VISION --> S_VISION
 P_EDG --> S_EDG
+P_HEAR --> S_HEAR
 K_ALL --> S_EDG
 P_DOMAIN --> S_DOMAIN
 P_HARNESS --> S_DOMAIN
@@ -190,7 +203,7 @@ legend bottom
   **用哪個模型**（獨立 session 一律關閉 thinking）
   ・主 session：主模型（Web 的模型設定，預設 gemma4:e4b）；提煉、滾動摘要：summary_model（AGENT_SUMMARY_MODEL，沒設定時跟著主模型）
   ・領域 session：DOMAIN_MODEL（AGENT_DOMAIN_MODEL，空＝主模型）；第 1 級修正：EDG_MODEL（AGENT_EDG_MODEL，空＝主模型）
-  ・附圖：VISION_MODEL
+  ・附圖：VISION_MODEL；聽懂人說的話（用說的設提醒）：網頁選的主模型
   範本的寫法：一個檔案好幾則時每則用一行 <!~-- @名稱 ~--> 開頭；{名稱} 是程式填的值（prompts/README.md）。
   改這些字＝改模型會讀的文字：跑對應的真模型評測、跟基準比；範例不用評測世界的名稱
 endlegend
