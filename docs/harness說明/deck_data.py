@@ -20,7 +20,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 P = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, P)
-from agent_core import composite, datamap, flowcards, orchestrator, playbook  # noqa: E402
+from agent_core import composite, datamap, flowcards, gate, orchestrator, playbook  # noqa: E402
 
 RUNS = os.path.expanduser("~/cah_eval/rmf_sim/runs")
 PLANTUML = os.path.expanduser("~/tools/plantuml")
@@ -66,11 +66,16 @@ def parts():
          "refs": [(R("web_app/server.py", "/api/send"), "收一句"), (R("web_app/flows.py", "def run_turn"), "跑一回合"),
                   (R("web_app/flows.py", "def direct_turn"), "「/」直接叫")],
          "data": []},
-        {"name": "主對話（主 session）", "lane": "前景", "who": "AI", "what": "聽懂人要什麼：自己回答，或把要用技能的事交辦出去；最後依報告回答",
+        {"name": "第一關", "lane": "前景", "who": "程式＋AI", "what": "人說的每一句先過：程式先接確定的（「/」、按鈕、在等「對嗎？」時打的對／不對）；"
+                                                              "其他的照對話手冊列清單、AI 挑一種，程式照那一種做（直接回、照地圖回、自己做、交辦、列按鈕）",
+         "refs": [(R("agent_core/gate.py", "def start_turn"), "一句進來"), (R("agent_core/gate.py", "def options"), "照手冊列清單"),
+                  (R("agent_core/gate.py", "def decide"), "照挑的決定")],
+         "data": ["skills_system/conversation.md", "prompts/harness/gate.md"]},
+        {"name": "主對話（主 session）", "lane": "前景", "who": "AI", "what": "照第一關挑的做：直接回答、照現在的狀況回答、用自己的技能；交辦的報告回來依報告回答",
          "refs": [(R("agent_core/prompt.py", "def get_system_prompt"), "組 system prompt"), (R("agent_core/conversation.py", "def ask_ai"), "叫模型")],
          "data": ["prompts/AGENT.md"]},
-        {"name": "交辦", "lane": "前景", "who": "程式", "what": "收下主對話寫的任務（目標、背景、限制、每一項的原話），核對原話，開領域 session",
-         "refs": [(R("agent_core/protocol.py", "def parse_agent_reply"), "讀回覆"), (R("agent_core/orchestrator.py", "def run_task"), "交辦")],
+        {"name": "交辦", "lane": "前景", "who": "程式", "what": "交辦單第一次由程式照原話組（要做什麼＝原話，每一句一項）；主對話只帶沒答到的再交辦；核對原話，開領域 session",
+         "refs": [(R("agent_core/gate.py", "def task_of"), "照原話組"), (R("agent_core/orchestrator.py", "def run_task"), "交辦")],
          "data": ["skills_system/DOMAIN.md"]},
         {"name": "領域 session", "lane": "前景", "who": "AI", "what": "選領域 → 選一個技能與參數 → 看結果 → 再選或回報；每一步的狀態由程式管、全部存檔",
          "refs": [(R("agent_core/domain_session.py", "class DomainSession"), "領域 session")],
@@ -108,7 +113,11 @@ def ai_calls():
     """harness 叫 AI 的每一個地方：什麼時候（由程式判）、給它看什麼、它只能回什麼、程式怎麼收。"""
     R = ref
     return [
-        {"where": "主對話", "when": "人說了一句；工具或交辦的結果回來", "sees": "prompts/AGENT.md＋程式組的幾節（技能索引、交辦、動態區：含背景現況）＋之前的對話（含「/」直接叫的結果）",
+        {"where": "第一關", "when": "人說了一句（「/」、按鈕、在等「對嗎？」時打的對／不對以外）",
+         "sees": "prompts/harness/gate.md＋人說的話＋現在的狀況（對話的地圖：在等的「對嗎？」、背景、最近 3 個存過的結果）＋程式照對話手冊列的清單",
+         "reply": "reason、pick（清單上的編號，一個或兩個）", "check": "編號不在清單上再問一次，還是不行列按鈕；兩個做法不一樣只列那兩個按鈕",
+         "refs": [R("agent_core/schemas.py", "def gate_schema"), R("agent_core/gate.py", "def ask(")]},
+        {"where": "主對話", "when": "第一關挑了直接回、照地圖回、自己做；工具或交辦的結果回來", "sees": "prompts/AGENT.md＋程式組的幾節（技能索引、交辦、動態區：含背景現況）＋之前的對話（含「/」直接叫的結果）",
          "reply": "thought、reply、answers、action（交辦或技能）", "check": "原話、出處、沒做卻說做了；對不上交回一次",
          "refs": [R("agent_core/schemas.py", "def agent_reply_schema"), R("agent_core/turn_guard.py", "def reply_check")]},
         {"where": "領域 session", "when": "交辦之後，每一步", "sees": "prompts/domain/session.md＋領域與技能清單＋任務＋到目前的經過",
@@ -149,7 +158,21 @@ def data_items(run, ask=""):
     way = find_line("skills_system/rmf_dispatch/SKILLS.md", "## 做法")
     ev = dic["events"]["RSM_STATION_ARRIVED"]
     rel = sum(len(n["relations"]) for n in maps)
+    conv, conv_bad = gate.parse(read("skills_system/conversation.md"), "conversation.md")
+    assert not conv_bad, conv_bad
+    c_conf = find_line("skills_system/conversation.md", "## 回「對嗎？」")
+    c_chat = find_line("skills_system/conversation.md", "## 一般對話")
+    c_task = find_line("skills_system/conversation.md", "## 領域的事")
     items = [
+        {"key": "conv", "title": "對話手冊（主 session 的第一關）", "path": "skills_system/conversation.md",
+         "what": "人說的一句是哪一種事、程式接著怎麼做：程式自己判的一種（回「對嗎？」）、第一關給 AI 挑的幾種、程式判出來的非預期幾種；不寫任何系統的名字",
+         "who": [(R("agent_core/gate.py", "def load"), "讀、寫錯的指出哪一節"), (R("agent_core/gate.py", "def options"), "照它列第一關的清單"),
+                 (R("agent_core/gate.py", "def yes_no"), "打的對／不對")],
+         "grow": "多一種事＝多一節（做法只能是直接回、照地圖回、自己做、交辦、列按鈕）；領域那一項不寫名字，程式照領域的清單每個領域列一行",
+         "facts": [f"第一關 {len(conv['kinds'])} 種：{'、'.join(k['name'] for k in conv['kinds'])}",
+                   f"版本 {conv['version']}；對／不對的字 {len(conv['yes'])}＋{len(conv['no'])} 個（例：{conv['yes'][-1]}、{conv['no'][-1]}）"],
+         "snips": [lines("skills_system/conversation.md", c_conf, c_conf + 5), lines("skills_system/conversation.md", c_chat, c_chat + 4),
+                   lines("skills_system/conversation.md", c_task, c_task + 3)]},
         {"key": "domain", "title": "領域清單與技能說明", "path": "skills_system/DOMAIN.md、<領域>/SKILLS.md、tools/<技能>.md",
          "what": "有哪些領域、每個領域管什麼（不包含什麼）、怎麼做、有哪些技能；每個技能的規格（怎麼用、參數、給程式看的欄位）",
          "who": [(R("agent_core/orchestrator.py", "def load_registry"), "主對話的「交辦」一節照它組"),

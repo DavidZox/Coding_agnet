@@ -13,7 +13,8 @@ P = os.path.abspath(os.path.join(HERE, "..", ".."))
 # 程式：一組一個框（key, 名稱, 誰判斷, 一句話, [檔案]）；每一個程式檔都要在某一組（照順序，先對到的算）；SHORT 是圖上「誰讀」寫的簡稱
 CODE = [
     ("web", "網頁", "程式", "對話框、按鈕；背景的追蹤與提醒", ["web_app/*.py", "web_app/static/*", "web_console.py"]),
-    ("main", "主對話", "AI", "組 system prompt、叫模型、讀回覆、動手", ["agent_core/agent.py", "agent_core/conversation.py", "agent_core/prompt.py",
+    ("main", "主對話", "AI", "第一關挑一種；組 system prompt、叫模型、讀回覆、動手", ["agent_core/agent.py", "agent_core/gate.py",
+                                                         "agent_core/conversation.py", "agent_core/prompt.py",
                                                          "agent_core/protocol.py", "agent_core/turn.py", "agent_core/tool_use_index.py",
                                                          "agent_core/schemas.py", "agent_core/model_caps.py", "agent_core/limits.py", "agent_core/cli.py",
                                                          "Agent_Runner.py"]),
@@ -29,7 +30,8 @@ CODE = [
                                                                 "agent_core/geometry.py", "agent_core/flowcards.py", "agent_core/eventdb.py",
                                                                 "agent_core/hear.py"]),
     ("pushed", "推來的事件", "程式＋AI", "照手冊查、照地圖找改了什麼（還沒接上網頁）", ["agent_core/pushed.py", "agent_core/playbook.py", "agent_core/datamap.py"]),
-    ("base", "設定與讀字", "程式", "常數；讀 prompts/（大家都用，不畫線）", ["agent_core/config.py", "agent_core/prompt_files.py", "agent_core/__init__.py"]),
+    ("base", "設定與讀字", "程式", "常數；讀 prompts/、知識文件通用的讀法（大家都用，不畫線）", ["agent_core/config.py", "agent_core/prompt_files.py",
+                                                                     "agent_core/knowledge.py", "agent_core/__init__.py"]),
     ("vision", "看圖與聽（凍結）", "AI", "切塊放大、語音轉文字", ["vision/*.py"]),
     ("evals", "評測與守門", "程式", "自我測試、真模型評測、模擬調度系統、完整性檢查", ["evals/**/*.py"]),
 ]
@@ -46,7 +48,7 @@ RUNTIME = [
     ("p_extract", "提煉與壓縮的字", "給 AI 的字", ["prompts/extract/*.md", "prompts/summary/*.md"]),
     ("p_edg", "低階執行器的字", "給 AI 的字", ["prompts/edg/*.md"]),
     ("p_vision", "看圖的字", "給 AI 的字", ["prompts/vision/*.md"]),
-    ("s_index", "技能索引與領域清單", "技能說明", ["skills_system/SKILLS.md", "skills_system/DOMAIN.md"]),
+    ("s_index", "技能索引、領域清單與對話手冊", "技能說明", ["skills_system/SKILLS.md", "skills_system/DOMAIN.md", "skills_system/conversation.md"]),
     ("s_domain", "每個領域的說明", "技能說明", ["skills_system/*/SKILLS.md"]),
     ("s_tools", "技能的規格", "技能說明", ["skills_system/tools/*.md"]),
     ("s_composite", "有骨架的技能", "技能說明", ["skills_system/repo_analysis/*.md"]),
@@ -75,6 +77,7 @@ HUMAN_SCOPE = ["*.md", "doc/**", "docs/**", "prompts/README.md", "evals/README.m
 READS = [
     ("skills_system/SKILLS.md", "agent_core/agent.py", 'os.path.join(self.base_path, "SKILLS.md")', "主對話的技能索引"),
     ("skills_system/DOMAIN.md", "agent_core/orchestrator.py", "os.path.join(base_path, DOMAIN_INDEX_NAME)", "領域清單 → 主對話的「交辦」一節"),
+    ("skills_system/conversation.md", "agent_core/gate.py", "path = os.path.join(base, CONVERSATION_NAME)", "對話手冊 → 第一關的清單與做法"),
     ("skills_system/*/SKILLS.md", "agent_core/composite.py", 'os.path.join(base_path, name, "SKILLS.md")', "領域的說明、做法、技能清單"),
     ("skills_system/repo_analysis/*.md", "agent_core/composite.py", "os.path.join(base_path, name, rel)", "有骨架的技能的規格"),
     ("skills_system/tools/*.md", "agent_core/agent.py", 'os.path.join(self.base_path, "tools")', "技能的規格（「/」直接叫的清單、用法與參數）"),
@@ -100,6 +103,7 @@ WRITES = [
     ("tracking/：每一包的進度與通知", "web_app/track.py", '"logs", "tracking"'),
     ("remind_jobs/：每一句用說的設的提醒", "web_app/track.py", '"logs", REMIND_JOBS_DIRNAME'),
     ("direct_jobs/：每一次「/」直接叫", "agent_core/direct.py", '"logs", DIRECT_JOBS_DIRNAME'),
+    ("gate_jobs/：第一關的每一句", "agent_core/gate.py", '"logs", GATE_JOBS_DIRNAME'),
     ("summary_*.md：對話的摘要", "agent_core/compression.py", 'f"summary_{timestamp}.md"'),
     ("trajectory.jsonl：每一次執行", "agent_core/trajectory.py", "os.path.join(log_dir, TRAJECTORY_LOG)"),
     ("perf.jsonl：每一次叫模型多久", "agent_core/perf.py", "os.path.join(log_dir, PERF_LOG)"),

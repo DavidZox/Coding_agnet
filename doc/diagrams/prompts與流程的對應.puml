@@ -70,6 +70,13 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
       **vision/extraction.md**：附圖的影像提取
       （system、純文字的退路、user 訊息）
     ]
+    rectangle P_GATE #FCE4D6 [
+      **harness/gate.md**（第一關，〈role〉第一步）：
+      system（從程式列的清單挑一種、「現在的狀況」寫了答案就挑問這些的那一行、
+      兩行都像填兩個、先寫為什麼）、user（人說的話、現在的狀況、清單）、
+      state_*（對話的地圖每一行的寫法）、again（對不到再問一次）、
+      program_task（挑到領域時程式組的那一則的 thought 與 reply）
+    ]
     rectangle P_HEAR #FFF2CC [
       **harness/hear.md**（用說的設提醒，程式對不出來時）：
       system（只從程式列的時機挑一個或說「沒有」、先寫為什麼）、
@@ -116,6 +123,12 @@ package "skills_system/：也是模型會讀的" {
     技能清單列它〈語法〉的參數寫法；給程式看的 parameters、receipt、
     narrow、listing、live、background 載入時拿掉）
   ]
+  rectangle K_CONV #FCE4D6 [
+    **conversation.md**（對話手冊；給程式讀、也給 AI 看）：
+    一種一節（關、是什麼、例、做法、什麼時候、對、不對）；
+    第一關的每一種一行組成清單（「領域的事」由程式換成每個領域一行：
+    <領域>/SKILLS.md 開頭那一句）；回「對嗎？」的對／不對由程式比對
+  ]
   rectangle K_DOMAIN #D5E8D4 [
     **<領域>/SKILLS.md**（repo_analysis 與凍結的四個）：
     領域的說明（含不包含什麼）、〈做法〉、有骨架的技能與工具的清單；
@@ -130,7 +143,9 @@ package "skills_system/：也是模型會讀的" {
 
 package "用到它們的 session" {
   rectangle S_MAIN #D1E5F0 [
-    **主 session（主對話）**：每一輪；agent_reply_schema(交辦, 項目數)
+    **主 session（主對話）**：第一關之後；agent_reply_schema(交辦過了沒, 項目數, 能不能用技能)
+    （第一關挑了直接回：action 只能 null；這一回合還沒交辦過：沒有「交辦」——
+    第一次交辦由程式照原話組）
     （欄位依序 thought、reply、answers、action；thought、command、
     args 有長度上限，2000 字以內）（action 多「交辦」
     {task: {goal, background, constraints, items}}：項目 1～6，每一筆 {quote}（使用者的原話）；這一回合有交辦的報告時
@@ -157,6 +172,11 @@ package "用到它們的 session" {
   ]
   rectangle S_VISION #DDEEF6 [
     **視覺 session**：extraction_schema(張數)
+  ]
+  rectangle S_GATE #FCE4D6 [
+    **第一關**（agent_core/gate.py；人說的每一句）：gate_schema(編號)
+    （reason 先寫、pick 是清單的編號一個或兩個）；不看對話歷史；
+    程式照挑的那一種接著做，每一句存一筆 logs/gate_jobs/
   ]
   rectangle S_HEAR #FFF2CC [
     **聽懂人說的話**（agent_core/hear.py；網頁的 remind）：
@@ -191,6 +211,9 @@ P_EXTRACT --> S_EXTRACT
 P_VISION --> S_VISION
 P_EDG --> S_EDG
 P_HEAR --> S_HEAR
+P_GATE --> S_GATE
+K_CONV --> S_GATE
+K_DOMAIN --> S_GATE
 K_ALL --> S_EDG
 P_DOMAIN --> S_DOMAIN
 P_HARNESS --> S_DOMAIN

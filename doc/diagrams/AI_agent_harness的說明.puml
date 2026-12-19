@@ -6,20 +6,34 @@ skinparam nodesep 60
 skinparam shadowing false
 skinparam defaultFontName "Microsoft JhengHei"
 
-title AI_agent_harness 架構：一個主 session 負責「挑技能、交辦」，一次性獨立 session 負責「讀原文」與「看影像」，\n交辦的事由領域 session 在一個迴圈裡做完（選領域、一次用一個技能、太長的結果交給提煉、決定回報或再選）；\n系統推來的事件先照排查手冊查、再交給領域 session（不經過主 session）；\n網頁的 <:1f4cd:> 追蹤與提醒是兩個技能、在背景跑（每秒讀事件資料庫與系統網頁，不叫 AI；用說的設提醒程式對不出來才請 AI 從列的挑）；\n「/<技能名> <參數>」程式直接叫技能（不叫 AI，結果寫進對話紀錄）
+title AI_agent_harness 架構：人說的每一句先過第一關（程式照對話手冊列清單、AI 挑一種，挑到領域的事由程式照原話交辦），\n一個主 session 負責「回答、挑技能、依報告回答」，一次性獨立 session 負責「讀原文」與「看影像」，\n交辦的事由領域 session 在一個迴圈裡做完（選領域、一次用一個技能、太長的結果交給提煉、決定回報或再選）；\n系統推來的事件先照排查手冊查、再交給領域 session（不經過主 session）；\n網頁的 <:1f4cd:> 追蹤與提醒是兩個技能、在背景跑（每秒讀事件資料庫與系統網頁，不叫 AI；用說的設提醒程式對不出來才請 AI 從列的挑）；\n「/<技能名> <參數>」程式直接叫技能（不叫 AI，結果寫進對話紀錄）
 
 rectangle NodeUser #F5F5F5 [
   **使用者介面**
   CLI：agent_core/cli.py（python3 Agent_Runner.py）
   Web：web_app/（python3 web_console.py；重用 SkillAgent，不重寫規則）
   ----
-  * 輸入：自然語言任務、slash 指令、「/<技能名> <參數>」直接叫技能
+  * 輸入：自然語言任務（先過第一關）、slash 指令、「/<技能名> <參數>」直接叫技能
     （不叫模型）、附圖（Web：框選螢幕或上傳；CLI 沒有附圖）
   * 顯示：reply；每次工具回傳兩張卡——完整原文（#編號）
     與「AI 實際收到的內容」；視覺分析卡（#編號）；
     決策按鈕；領域 session 停在確認關卡時要確認的事
     （是／否、取消；CLI 輸入是／否，0＝取消）；
-    交辦時領域 session 每一步的進度（Web 右欄）
+    交辦時領域 session 每一步的進度（Web 右欄）；
+    第一關挑了哪一種與為什麼（Web 右欄）、第一關的按鈕
+]
+
+rectangle NodeGate #FCE4D6 [
+  **第一關（agent_core/gate.py；〈role〉第一步）**
+  對話手冊 skills_system/conversation.md、prompts/harness/gate.md
+  ----
+  * 程式先判：網頁在等「對嗎？」、打的整句是對／不對 → 照做（不叫 AI）
+  * 其他：程式照對話手冊列清單（第一關的每一種一行；「領域的事」
+    每個領域一行）＋對話的地圖（在等的「對嗎？」、背景、最近 3 個結果）
+  * AI 一次性的一問（不看對話歷史）：{reason, pick}，清單的編號
+  * 程式照做法：直接回、照地圖回、自己做 → 主 session；
+    交辦 → 交辦單照原話組（不叫主模型）；列按鈕 → 等人按
+  * 每一句存一筆 logs/gate_jobs/<編號>/
 ]
 
 rectangle NodeVision #DDEEF6 [
@@ -61,7 +75,8 @@ rectangle NodeAgent #D1E5F0 [
     被壓掉的對話存檔）
   * 附圖：主對話只收到 [vision result] 文字（附存檔編號），
     存成 #編號〔附圖分析〕；壓縮時當系統內容、不算使用者原話
-  * 交辦（orchestrator.py）：程式整理與核對（三欄只留原話、問句整句
+  * 交辦（orchestrator.py）：第一次是第一關的程式照原話組的，之後主 session
+    只帶沒答到的再交辦；程式整理與核對（三欄只留原話、問句整句
     放進項目、子目標、項目 1～6、最新這一則的每一句都放進了一欄、不跟這一
     回合交辦過的一樣、同一個項目最多 3 次）之後連同前文（這一則
     之前的對話）交給領域 session（domain_session.py）；報告存成 #編號交回主 session
@@ -81,6 +96,8 @@ rectangle NodeLLM #FFE6CC [
   （有交辦的報告時多 answers；action 一律最後）
   action 只能是：技能名稱、規格標明的腳本路徑、
   result_recall，或「交辦」{task: {goal, background, constraints, items}}；
+  第一關挑了直接回只能 null；這一回合的第一次交辦
+  由程式照原話組（主 session 不寫）；
   reply 裡的文字不會被執行
 ]
 
@@ -222,13 +239,17 @@ rectangle NodeStore #E1D5E7 [
   * tracking/<編號>/：每一個追蹤的 track.json（追哪一個、讀到第幾號與
     那一筆的時間、最新那一則、送過的通知、設的提醒）、rows.jsonl（留下的
     紀錄）、progress.jsonl、notices.jsonl；remind_jobs/<編號>/：用說的設提醒
-    每一句一筆；direct_jobs/<編號>/：「/」直接叫技能每一次一筆
+    每一句一筆；direct_jobs/<編號>/：「/」直接叫技能每一次一筆；
+    gate_jobs/<編號>/：第一關每一句一筆（清單、挑的與為什麼、版本）
   * trajectory.jsonl（操作軌跡）、summary_*.md／.json（滾動摘要＋
     使用者原話）、perf.jsonl（每次模型呼叫的耗時）
   * prompts/Memory.md（長期記憶，整份常駐；記憶只寫這裡）
 ]
 
-NodeUser -down-> NodeAgent : 任務／slash
+NodeUser -down-> NodeGate : 一句話（「/」與按鈕以外）
+NodeGate -up-> NodeUser : 第一關的按鈕／回「對嗎？」照做了
+NodeGate -down-> NodeAgent : 照挑的做法（直接回、照地圖回、自己做）\n／程式照原話組的交辦單
+NodeUser -down-> NodeAgent : slash 指令、「/<技能名>」
 NodeAgent -up-> NodeUser : reply、原文卡片、\nAI 實際收到的內容
 NodeAgent -right-> NodeLLM : system prompt + 對話歷史
 NodeLLM -left-> NodeAgent : {thought, reply, action}
