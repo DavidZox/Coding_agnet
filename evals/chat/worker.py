@@ -75,6 +75,9 @@ def evaluate(expect, turn):
     skills = [c["skill"] or c["script"] for c in turn["tool_calls"]]
     lookups = [c for c in turn["tool_calls"] if c["script"] in RESULT_SCRIPTS]
     checks = {}
+    if "gate" in expect:          # 第一關（〈role〉）：挑到的那一種——寫那一種的名稱、按鈕上的字（領域是「領域的事：<領域的說法>」）或做法
+        g = turn.get("gate") or {}
+        checks["gate"] = expect["gate"] in (g.get("kind"), g.get("label"), g.get("action"))
     if "reply_all" in expect:
         checks["reply_all"] = all(s.lower() in low for s in expect["reply_all"])
     if "reply_any" in expect:
@@ -142,10 +145,14 @@ def main():
     for spec in sc["turns"]:
         t0 = time.time()
         perf_before = len(agent.perf_calls)
-        agent.set_current_task(spec["user"])
-        agent.messages.append({"role": "user", "content": spec["user"]})
-        turn = {"user": spec["user"], "steps": [], "tool_calls": [], "guards": [], "final_reply": "", "hit_step_limit": False}
+        decision = agent.start_turn(spec["user"])                # 第一關（agent_core/gate.py，〈role〉）：跟 CLI／Web 一樣
+        turn = {"user": spec["user"], "steps": [], "tool_calls": [], "guards": [], "final_reply": "", "hit_step_limit": False,
+                "gate": domain_calls.gate(decision)}
         for _ in range(MAX_STEPS):
+            if domain_calls.gate_stops(decision):                   # 列了按鈕（等人按）或程式照做了：這一回合不叫主模型
+                turn["final_reply"] = "（第一關列了按鈕：" + "、".join(b["text"] for b in decision["buttons"]) + "）" \
+                    if decision["buttons"] else decision.get("text") or ""
+                break
             raw = agent.ask_ai()
             parsed = agent.parse_reply(raw)
             agent.messages.append({"role": "assistant", "content": raw})

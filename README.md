@@ -4,6 +4,7 @@
 
 - **目前的重點**（2026-12-17 起）：調度系統的資訊統整——使用者問的、或調度系統推來的狀況，照調度系統自己的文件把散在各處的紀錄整合成人一眼看得懂的幾件事（不是找根因）。
   規劃與現在的狀態在〈[調度系統資訊統整規劃書](docs/調度系統資訊統整規劃書.md)〉；接手開發（新的 session）先讀〈[接續開發說明](docs/接續開發說明.md)〉。
+- **第一關**（2026-12-19 起；`agent_core/gate.py`、對話手冊 `skills_system/conversation.md`；框架討論紀錄第 5 節〈role〉）：人說的每一句，程式先做它確定的（「/」開頭、按鈕、網頁在等「對嗎？」時打的對／不對），其他的由 AI 從程式列的清單挑一種——一般對話、問先前的、主 session 自己做、哪個領域的事、不清楚（列按鈕）——程式照那一種的做法接著做；挑到領域時交辦單由程式照原話組，主模型不寫第一次的交辦。每一句存一筆（`logs/gate_jobs/`）。
 - **框架**（2026-11-23 起；討論與決定在〈[框架討論紀錄](docs/框架討論紀錄.md)〉）：主 session 把要用技能的事「交辦」給**領域 session**
   （`agent_core/domain_session.py`）——它先選領域（`skills_system/DOMAIN.md`，可以多個），再從那些領域的技能清單一次用一個技能：
   有骨架的技能（`agent_core/composite.py`；`skills_system/repo_analysis/` 的 `py_usage`、`count_in_scope`、`find_lines`、`doc_lookup`、
@@ -55,6 +56,8 @@ Web 左欄是對話，右欄是系統與工具回傳：每次工具回傳有兩�
 ## harness 怎麼運作
 
 ![架構圖](doc/images/AI_agent_harness的說明.png)
+
+人說的每一句先過第一關（上面〈第一關〉）；照它挑的做法，主 session 接著這樣跑：
 
 1. 主 session 每輪回一個 JSON `{thought, reply, action}`，harness **只看 `action`**，`reply` 裡的文字不會被執行。
 2. `action` 填技能名稱 → 回傳該技能的規格文件（這一輪不執行）；填規格標明的腳本路徑 → 才真的執行。

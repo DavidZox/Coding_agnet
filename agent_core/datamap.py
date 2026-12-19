@@ -1,5 +1,6 @@
 """資料地圖（框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 1 步）：系統有哪些東西、記在哪、欄位的意思、跟誰有關——一個系統一份 OKF 文件
-（skills_system/<MAPS_DIRNAME>/<系統>.md，開頭是 OKF 的 frontmatter），一種東西一節（`## 名稱`），每一節幾行「- 標籤：內容」（LABELS）。
+（skills_system/<MAPS_DIRNAME>/<系統>.md，開頭是 OKF 的 frontmatter），一種東西一節（`## 名稱`），每一節幾行「- 標籤：內容」（LABELS）；
+讀法是知識文件通用的那一份（knowledge.py），這裡只寫地圖自己的標籤與核對。
 系統專用的知識只寫在地圖；這裡是通用的骨架：讀地圖（寫錯的地方指出哪一節）。程式用到的：追蹤與流程卡照「關係」把紀錄串到對象
 （flowcards.py）；系統推來的事件照「影響」列推來之前改了什麼（changes）。「種類」「同一次」（事件的哪幾個欄位是同一次處理的編號；
 自我測試照調度系統的事件字典核對）、「依據」與給人看的 `# ` 那幾節是說明，程式不用（2026-12-18 找原因的列猜測收起來，doc/收起來的部分.md）。
@@ -12,7 +13,7 @@ import json
 import os
 import re
 
-from . import playbook
+from . import knowledge, playbook
 from .config import MAPS_DIRNAME, RESOURCES_SNAPSHOT
 
 LABELS = ("是什麼", "查法", "資料", "欄位", "種類", "關係", "影響", "同一次", "依據")
@@ -31,20 +32,9 @@ def parse(text, path=""):
     {"events": True}（全部的事件）、{"events": True, "codes": [代碼]}（指定代碼的事件）、{"words": [字]}（log 裡含其中一個字的行）或
     {"log": 對象}；relations：[(欄位, 連到的那一節)]；affects：「影響」寫的事件代碼（這一節管哪幾種事件的行為；只寫在資料是指定的那幾行的節）；
     same：「同一次」寫的欄位（同一個程式記的、值一樣的行是同一次處理；只寫在資料是事件的節）。"""
-    body = text.split("\n---\n", 1)[1] if text.startswith("---\n") and "\n---\n" in text else text
-    nodes, problems, cur = [], [], None
-    for ln in body.split("\n"):
-        if ln.startswith("## "):
-            cur = {"name": ln[3:].strip(), "lines": {}}
-            nodes.append(cur)
-        elif ln.startswith("# "):
-            cur = None                                         # 給人看的那幾節（寫法）
-        elif cur is not None and ln.startswith("- "):
-            label, sep, rest = ln[2:].partition("：")
-            if not sep or label not in LABELS or not rest.strip():
-                problems.append(f"{path}〈{cur['name']}〉：「{ln}」看不懂（寫 - 標籤：內容，標籤是 {'、'.join(LABELS)}）")
-                continue
-            cur["lines"][label] = rest.strip()
+    _, found = knowledge.sections(text, LABELS)                # 開頭、一件一節、標籤寫錯的指出哪一節：通用的讀法
+    nodes = [{"name": s["name"], "lines": s["lines"]} for s in found]
+    problems = [f"{path}〈{s['name']}〉：{b}" for s in found for b in s["bad"]]
     names = {n["name"] for n in nodes}
     for n in nodes:
         where = f"{path}〈{n['name']}〉"

@@ -1,4 +1,5 @@
-"""評測的 worker（evals/chat/worker.py、evals/ops/worker.py）共用：主模型「交辦」的那一步怎麼收尾、怎麼記（系統推來的事件直接交辦時，job 的每一步照 job_steps 記）。
+"""評測的 worker（evals/chat/worker.py、evals/ops/worker.py）共用：第一關的決定怎麼記（gate）、「交辦」的那一步怎麼收尾、怎麼記（系統推來的事件
+直接交辦時，job 的每一步照 job_steps 記）。
 
 - 確認關卡（領域 session 碰到會改狀態的工具）照情境的 guard 回答（approve 同意、deny 不同意），跟主對話的確認關卡一樣算進 guards。
 - 記成 tool_calls：交辦一筆（skill＝domain_session，附子目標、模型寫的項目、背景與限制、其中不是原話被拿掉的（dropped）、程式整句放進項目的
@@ -11,7 +12,18 @@ import os
 import shlex
 
 from agent_core.config import DOMAIN_JOBS_DIRNAME
+from agent_core.gate import BUTTONS, PROGRAM
 from agent_core.jobstore import JobStore
+
+
+def gate(decision):
+    """第一關的決定（agent.start_turn；〈role〉）→ 這一回合記的那一筆。"""
+    return {k: decision.get(k) for k in ("action", "case", "kind", "label", "domain", "reason", "job", "buttons")}
+
+
+def gate_stops(decision):
+    """第一關列了按鈕（等人按）或程式照做了（回「對嗎？」）：這一回合不叫主模型。"""
+    return decision["action"] in (BUTTONS, PROGRAM)
 
 
 def settle(agent, parsed, result, turn, guard="approve"):

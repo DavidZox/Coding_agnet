@@ -10,6 +10,7 @@ from .config import (
     TOOL_RESULTS_DIRNAME,
     TOOL_SUMMARY_DEFAULT,
 )
+from .gate import BUTTONS as GATE_BUTTONS, PROGRAM as GATE_PROGRAM
 from .protocol import is_exempt_result, tool_result_message
 from .turn import (_append_discarded_tool_result, _content_for_context, after_turn_compression, context_kind, listing_raw,
                    oversized_notice)
@@ -281,13 +282,20 @@ def main():
             agent.total_user_tokens += user_tokens
             print(f"📥 User Tokens: {user_tokens}")
 
-            # 記下使用者這句話（任務線：最近 3 句），獨立 session 摘要或 recall 時
-            # 拿它當「使用者的目標」的一部分（見 _build_task_anchor_text）
-            agent.set_current_task(user_msg)
-
-            agent.messages.append({'role': 'user', 'content': user_msg})
-
-            execute_turn()
+            # 第一關（agent_core/gate.py，〈role〉）：記下這句話（任務線）→ AI 從清單挑一種 → 程式照做法接著做；
+            # 看不出是哪一種、兩種都像時列出來讓你挑（網頁是按鈕），不挑就照常等下一句
+            decision = agent.start_turn(user_msg)
+            for notice in agent.pop_notices():   # 對話手冊有問題（照「直接回」做）
+                print(notice)
+            print(f"🧭 第一關：「{decision.get('label') or '—'}」→ {decision['action']}" + (f"（{decision['reason']}）" if decision.get("reason") else ""))
+            while decision["action"] == GATE_BUTTONS:
+                print("是哪一種？" + "  ".join(f"{b['id']}. {b['text']}" for b in decision["buttons"]))
+                pick = input("編號（直接 Enter＝不挑）: ").strip()
+                if not pick:
+                    break
+                decision = agent.gate_choose(decision["job"], pick) or decision
+            if decision["action"] not in (GATE_BUTTONS, GATE_PROGRAM):     # 程式照做的（回「對嗎？」）只有網頁有
+                execute_turn()
 
         except KeyboardInterrupt:
             print("\n👋 Bye")

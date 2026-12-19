@@ -185,9 +185,6 @@ class DomainMixin:
                 out.append((path, None))
         return tuple(out)
 
-    def domain_names(self):
-        return list(self.domain_registry()["domains"])
-
     def domain_block(self):
         """system prompt 的「交辦」一節；沒有領域時是空的。"""
         reg = self.domain_registry()

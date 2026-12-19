@@ -20,6 +20,7 @@ from .config import (
 from .conversation import ConversationMixin
 from .direct import DirectMixin
 from .dispatch import DispatchMixin
+from .gate import GateMixin
 from .guard import GuardMixin
 from .orchestrator import DomainMixin
 from .perf import PerfMixin
@@ -33,7 +34,7 @@ from .turn_guard import TurnGuardMixin
 
 class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
                  ToolSummaryMixin, ToolUseIndexMixin, ArchiveMixin, TrajectoryMixin, CompressionMixin,
-                 PerfMixin, TurnGuardMixin, DomainMixin, PushedMixin, DirectMixin):
+                 PerfMixin, TurnGuardMixin, DomainMixin, PushedMixin, DirectMixin, GateMixin):
     def __init__(self, model="gemma4:e4b", max_history=None, summary_model=None):
         # max_history：訊息「則數」滑動視窗，預設停用（None）。上下文大小統一以 token 門檻
         # （TOKEN_THRESHOLD）觸發壓縮歸檔；這個參數只保留作為極端情境的保險絲，需要時再開。
@@ -169,6 +170,11 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         self.background_skills = {}
         self._ui_events = []
         self.background_status = None
+        # 第一關（gate.py；〈role〉）：這一回合的做法（直接回、照地圖回、自己做、交辦；沒經過第一關是 None）、程式照原話組好的交辦那一則（ask_ai 先回它）、
+        # 列了按鈕在等人按的那一題
+        self._gate_mode = None
+        self._program_reply = None
+        self._gate_pending = None
 
     # ---------------------------------------------------------------- 🧠 主對話的模型與 thinking（Web Console 的「🧠 模型」）
     def set_main_model(self, model):

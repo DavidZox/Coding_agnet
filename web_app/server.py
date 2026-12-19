@@ -15,6 +15,8 @@ from .flows import (
     build_stats,
     DEFAULT_VISION_PROMPT,
     direct_turn,
+    gate_choose_turn,
+    gate_turn,
     run_turn,
 )
 from .state import (
@@ -198,7 +200,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/vision/"):
             self._handle_vision(self.path[len("/api/vision/"):])
             return
-        if self.path not in ("/api/send", "/api/decision"):
+        if self.path not in ("/api/send", "/api/decision", "/api/gate"):
             self.send_error(404)
             return
         data = self._read_json()
@@ -209,6 +211,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             try:
                 if self.path == "/api/send":
                     self._handle_send(data, stream)
+                elif self.path == "/api/gate":
+                    self._handle_gate(data, stream)
                 else:
                     self._handle_decision(data, stream)
             except Exception as e:
@@ -293,16 +297,20 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             "tokens": user_tokens, "attachments": len(attachments),
         })
 
-        # 記下使用者這句話（任務線：最近 3 句），跟 CLI 版（agent_core.cli.main）一致；
-        # 獨立 session 摘要或 recall 時拿它當「使用者的目標」的一部分（見 SkillAgent._build_task_anchor_text）
-        agent.set_current_task(message)
-
         # 有附加影像：先跑獨立視覺 sub-session，把分析結果以文字併入這次的使用者訊息，
         # 主 Agent 拿到的是「原文 + 影像分析」的純文字
         content = _run_vision_subsession(message, attachments, stream) if attachments else message
 
-        agent.messages.append({'role': 'user', 'content': content})
-        self._finish_turn(stream, run_turn(stream))
+        # 第一關（agent_core/gate.py，〈role〉）：記下這句話（任務線，跟 CLI、評測一致）→ 程式先判、AI 從清單挑一種 → 照做法接著做
+        self._finish_turn(stream, gate_turn(message, content, stream))
+
+    def _handle_gate(self, data, stream):
+        """人按了第一關列的按鈕（不清楚、好幾個都像）：照那一種接著做。"""
+        if pending["mode"]:
+            stream.error("尚有待決策的事項，請先回應再繼續。")
+            self._finish(stream, True)
+            return
+        self._finish_turn(stream, gate_choose_turn(str(data.get("job") or ""), str(data.get("id") or ""), stream))
 
     def _handle_decision(self, data, stream):
         action = (data.get("action") or "").strip().lower()

@@ -20,6 +20,7 @@
 每一個情境都在臨時目錄複製一份專案，不碰正式的 logs/。"""
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -31,7 +32,8 @@ COPY = ["agent_core", "skills_system", "prompts", "web_app", "vision"]
 
 
 class FakeMain:
-    """主模型的假回覆：每次 ask_ai 依序取一個 {thought, reply, action}；用完了就回「沒有動作」。"""
+    """主模型的假回覆：每次 ask_ai 依序取一個 {thought, reply, action}；用完了就回「沒有動作」。第一關（gate：pick 是編號的清單）挑「自己做」
+    ——這裡測主迴圈本身（主 session 用自己的技能）；第一關在 evals/gate/selftest.py 測。"""
 
     def __init__(self, script):
         self.script = list(script)
@@ -39,6 +41,13 @@ class FakeMain:
 
     def __call__(self, model=None, messages=None, format=None, **kw):
         props = sorted((format or {}).get("properties", {})) if isinstance(format, dict) else []
+        if "pick" in props and format["properties"]["pick"].get("type") == "array":
+            from agent_core import gate
+            book, _ = gate.load(os.path.join(PROJECT, "skills_system"))
+            own = {k["name"] for k in book["kinds"] if k["action"] == gate.OWN}
+            ids = [m.group(1) for m in re.finditer(r"^(\d+)\. ([^：\n]+)：", messages[1]["content"], re.M) if m.group(2) in own]
+            return {"message": {"content": json.dumps({"reason": "（測試）自己做", "pick": ids[:1]}, ensure_ascii=False)},
+                    "prompt_eval_count": 100, "eval_count": 5}
         if "action" in props:
             self.calls += 1
             data = self.script.pop(0) if self.script else {"thought": "", "reply": "好的。", "action": None}
@@ -546,7 +555,9 @@ def main():
             # 有骨架的技能照 parameters 讀（照順序或 --<參數名>），照圖執行、不交給修正的模型，要人決定的列候選、候選附上改好的那一句（規則 1、7）
             import re
             from agent_core.config import BACKGROUND_TAIL_CHARS, DIRECT_HEAD_LINES, DIRECT_JOBS_DIRNAME, TOOL_REDUCED_TAG
+            from agent_core import prompt_files
             from agent_core.direct import composite_args, parse_direct
+            from agent_core.gate import MAP
             from web_app import commands, track
             from web_app.state import pending
 
@@ -662,6 +673,9 @@ def main():
 
                 def state(self):
                     return self.st
+
+                def pending_ask(self):
+                    return None
             svc = track._service["it"] = FakeService()
             try:
                 waiting, ev, told = direct("/track 「S2」")
@@ -685,9 +699,14 @@ def main():
                 svc.st = {"problem": "", "trackings": [{"status": "tracking", "line": "「S2」：派車 ✓ → 第 1 站…（等了 3 秒）", "notices": [
                     {"at": 3, "text": "n3"}, {"at": 1, "text": "n1"}, {"at": 4, "text": "n4"}, {"at": 2, "text": "n2"}],
                     "reminders": [{"status": "waiting", "text": "第 2 站 到站", "said": "第二站到了跟我說"}, {"status": "said", "text": "第 1 站 到站", "said": ""}]}]}
-                assert ("## 背景（網頁的追蹤與提醒，程式寫的現況）\n- 在追：「S2」：派車 ✓ → 第 1 站…（等了 3 秒）\n"
-                        "  - 在等的提醒：第 2 站 到站（原話：第二站到了跟我說）\n- 通知：n2\n- 通知：n3\n- 通知：n4\n") in agent.build_state_tail(), \
-                    agent.build_state_tail()[-400:]
+                want = ("## 背景（網頁的追蹤與提醒，程式寫的現況）\n- 在追：「S2」：派車 ✓ → 第 1 站…（等了 3 秒）\n"
+                        "  - 在等的提醒：第 2 站 到站（原話：第二站到了跟我說）\n- 通知：n2\n- 通知：n3\n- 通知：n4")
+                assert agent.build_state_tail().endswith(want), agent.build_state_tail()[-400:]
+                agent._gate_mode = MAP              # 第一關挑了「照地圖回」才加「照這幾行回答」（〈role〉；每一輪都有時「第二站到了跟我說」照它答、沒有設）
+                try:
+                    assert agent.build_state_tail().endswith(want + "\n" + prompt_files.load("harness/state_tail.md", "background_answer"))
+                finally:
+                    agent._gate_mode = None
                 svc.st = {"problem": "讀不到事件資料庫", "trackings": [
                     {"status": "done", "line": f"「W{k:02d}」：派車 ✓ → 第 1 站 ✓ → 第 2 站 ✓ → 完成", "notices": [], "reminders": []} for k in range(60)]}
                 tail = agent.build_state_tail()

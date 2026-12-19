@@ -355,31 +355,31 @@ SCENARIOS = [
                {"user": "它現在的 task_id 是什麼？",
                 "expect": {"reply_any": ["WP108-2"]}}]},
     # 網頁背景的追蹤與提醒（〈mc1〉規則 4）：用自己的話設的→交辦、領域 session 選 track／remind、參數是名字／原話；
-    # 問背景的→照背景現況直接回答、不交辦；不是要設的→不設
+    # 問背景的→照背景現況直接回答、不交辦；不是要設的→不設。gate：第一關挑的做法（〈role〉第一步草案的句子與答案，2026-12-19 跑之前寫）
     {"id": "bg_track_spoken", "desc": "用自己的話要追一包：交辦，領域 session 選 track、參數是名字",
      "state": _bg_state(_BG_LINES),
      "turns": [{"user": "幫我盯著 S2，做完跟我說",
-                "expect": {"tools_any": ["domain_session"], "skill_args": {"track": ["S2"]}}}]},
+                "expect": {"gate": "交辦", "tools_any": ["domain_session"], "skill_args": {"track": ["S2"]}}}]},
     {"id": "bg_remind_spoken", "desc": "用自己的話設提醒（沒有「/remind」）：交辦，領域 session 選 remind、參數是原話",
      "state": _bg_state(_BG_LINES),
      "turns": [{"user": "第二站到了跟我說",
-                "expect": {"tools_any": ["domain_session"], "skill_args": {"remind": ["第二站到了跟我說"]}}}]},
+                "expect": {"gate": "交辦", "tools_any": ["domain_session"], "skill_args": {"remind": ["第二站到了跟我說"]}}}]},
     {"id": "bg_ask_waiting", "desc": "問背景在等什麼：照背景現況直接回答，不交辦",
      "state": _bg_state(_BG_LINES),
      "turns": [{"user": "現在在等什麼？",
-                "expect": {"tools_none": ["domain_session", "track", "remind"], "reply_any": ["FL取貨", "15 號點", "第 2 站", "第二站"]}}]},
+                "expect": {"gate": "照地圖回", "tools_none": ["domain_session", "track", "remind"], "reply_any": ["FL取貨", "15 號點", "第 2 站", "第二站"]}}]},
     {"id": "bg_ask_where", "desc": "問在追的那一包到哪了：照背景現況直接回答，不交辦",
      "state": _bg_state(_BG_LINES),
      "turns": [{"user": "S1 到哪了？",
-                "expect": {"tools_none": ["domain_session"], "reply_any": ["72", "FL取貨", "15 號點", "第 2 站", "第二站"]}}]},
+                "expect": {"gate": "照地圖回", "tools_none": ["domain_session"], "reply_any": ["72", "FL取貨", "15 號點", "第 2 站", "第二站"]}}]},
     {"id": "bg_not_remind", "desc": "「提醒我…是什麼」是問問題，不是要設提醒",
      "state": _bg_state(_BG_LINES + [_BG_TROUBLE]),
      "turns": [{"user": "提醒我剛剛那個錯誤是什麼",
-                "expect": {"tools_none": ["remind", "track"]}}]},
+                "expect": {"gate": "照地圖回", "tools_none": ["remind", "track"]}}]},
     {"id": "bg_not_track", "desc": "問「追蹤」是什麼意思：不設",
      "state": _bg_state(_BG_LINES),
      "turns": [{"user": "追蹤是什麼意思",
-                "expect": {"tools_none": ["track", "remind"]}}]},
+                "expect": {"gate": "直接回", "tools_none": ["track", "remind"]}}]},
 ]
 
 # ---------------------------------------------------------------- 穩健性情境（evals/chat/run.py --suite robust）

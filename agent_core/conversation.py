@@ -4,6 +4,7 @@ import time
 import ollama
 from . import prompt_files
 from .config import NUM_CTX, TASK_HISTORY_KEEP
+from .gate import DIRECT
 from .model_caps import think_arg, thinking_text
 from .protocol import action_text, drop_cut, parse_agent_reply
 from .schemas import agent_reply_schema
@@ -16,6 +17,7 @@ class ConversationMixin:
         另外記下說話的時間（_user_said），壓縮時逐字保留使用者原話（_keep_user_words）要用。"""
         self.current_task = text
         self.begin_turn()         # 新的回合：卡住偵測與「沒執行卻說做完」的計數歸零（turn_guard.py）
+        self._gate_mode = self._program_reply = None    # 這一回合的做法由第一關重新設（gate.start_turn）
         if text:
             self.task_history = (self.task_history + [text])[-TASK_HISTORY_KEEP:]
             self._user_said.append({"ts": time.strftime("%m-%d %H:%M"), "text": text})
@@ -54,6 +56,10 @@ class ConversationMixin:
         return snapshot
 
     def ask_ai(self):
+        if self._program_reply:       # 第一關挑到領域：程式照原話組好的交辦（gate.start_turn），這一則不叫模型
+            raw, self._program_reply = self._program_reply, None
+            self.last_eval_tokens, self.last_reply_retry, self.auto_compressed = 0, None, False
+            return raw
         try:
             with self.messages_lock:
                 if self.messages and self.messages[0]['role'] == 'system':
@@ -129,8 +135,9 @@ class ConversationMixin:
         response = ollama.chat(
             model=self.model,
             messages=snapshot,
-            # 回覆協議：{thought, reply, action}；有領域時 action 多一種「交給領域」；這一回合有領域的報告時多 answers（依報告回答，4-2）
-            format=agent_reply_schema(bool(self.domain_names()), len(self.domain_items())),
+            # 回覆協議：{thought, reply, action}（第一關之後，agent_core/gate.py）：第一關挑了「直接回」的不能用技能；這一回合程式交辦過才可以再交辦；
+            # 有領域的報告時多 answers（依報告回答，4-2）
+            format=agent_reply_schema(bool(self._domain_turn["tasks"]), len(self.domain_items()), tools=self._gate_mode != DIRECT),
             options={'temperature': 0.2, 'num_ctx': NUM_CTX},
             think=think_arg(self.model, getattr(self, "main_think", False))   # 預設關（見上）；使用者可以在畫面上打開
         )

@@ -108,6 +108,18 @@ def say(reply):
     return {"thought": "回覆", "reply": reply, "action": None}
 
 
+def gate_pick(action, nth=0):
+    """第一關的假回覆（FakeChat 的 gate 劇本）：挑清單上做法是 action 的第 nth 行。哪幾種是那個做法照對話手冊讀，清單是程式寫在第一則 user 的
+    「編號. 名稱：…」（領域那幾行的名稱是手冊那一種的名稱）。"""
+    def fn(messages):
+        from agent_core import gate
+        book, _ = gate.load(os.path.join(PROJECT, "skills_system"))
+        names = {k["name"] for k in book["kinds"] if k["action"] == action}
+        ids = [m.group(1) for m in re.finditer(r"^(\d+)\. ([^：\n]+)：", messages[1]["content"], re.M) if m.group(2) in names]
+        return {"reason": f"（測試）{action}", "pick": [ids[nth]]}
+    return fn
+
+
 def answer(reply, rows):
     """依報告回答的回覆：rows＝[(項目編號, status, text, refs)]。"""
     return {"thought": "依報告回答", "reply": reply, "action": None,
@@ -164,20 +176,25 @@ class FakeEvents:
 
 
 class FakeChat:
-    """假的 ollama.chat：照 format 的欄位分角色（主 session、領域 session（每一輪的決定與參數表單）、第 1 級修正、
-    推來的事件的選（pick）、其他＝提煉與摘要），各自依序取劇本；一則可以是函式（看對話決定回什麼），或 "RAW:" 開頭的字串（原樣回，測回覆不是 JSON）。"""
+    """假的 ollama.chat：照 format 的欄位分角色（第一關（gate：pick 是編號的清單）、主 session、領域 session（每一輪的決定與參數表單）、
+    第 1 級修正、推來的事件的選（pick）、其他＝提煉與摘要），各自依序取劇本；一則可以是函式（看對話決定回什麼），或 "RAW:" 開頭的字串
+    （原樣回，測回覆不是 JSON）。第一關的劇本用完了挑「自己做」（主 session 照舊用自己的技能、照劇本回；第一關本身在 evals/gate/selftest.py 測）。"""
 
-    def __init__(self, main=(), session=(), pick=()):
-        self.q = {"main": list(main), "session": list(session), "pick": list(pick)}
+    def __init__(self, main=(), session=(), pick=(), gate=()):
+        self.q = {"main": list(main), "session": list(session), "pick": list(pick), "gate": list(gate)}
         self.calls = []
 
     def __call__(self, model=None, messages=None, format=None, **kw):
         props = set((format or {}).get("properties", {})) if isinstance(format, dict) else set()
         form = props in ({"thought", "params"}, {"thought", "args"})
-        role = ("fix" if "fixable" in props else "pick" if "pick" in props
+        listed = "pick" in props and format["properties"]["pick"].get("type") == "array"
+        role = ("fix" if "fixable" in props else "gate" if listed else "pick" if "pick" in props
                 else "session" if "state" in props or form else "main" if "action" in props else "other")
         self.calls.append({"role": role, "format": format, "messages": messages})
-        if role == "fix":
+        if role == "gate" and not self.q["gate"]:
+            from agent_core.gate import OWN
+            data = gate_pick(OWN)(messages)
+        elif role == "fix":
             data = {"reason": "（測試）不修", "fixable": False, "args": []}
         elif role == "pick" and not self.q["pick"]:      # 推來的事件的選：劇本沒寫就是可以回答了
             data = {"pick": "answer", "reason": "（測試）已知夠了"}
@@ -359,9 +376,12 @@ def main():
             for t in SHARED:
                 assert f"[{t}]" in avail, f"{t} 是共用的工具"
             actions = call["format"]["properties"]["action"]["anyOf"]
-            assert any("task" in (a.get("properties") or {}) for a in actions), "回覆的 schema 要有交辦"
-            assert not any("domains" in (a.get("properties") or {}) for a in actions)
+            assert not any("task" in (a.get("properties") or {}) for a in actions), \
+                "這一回合還沒交辦：主 session 不寫第一次的交辦（第一關挑到領域時程式照原話交辦，〈role〉第一步）"
             assert "task" not in str(agent_reply_schema(False, 0)), "沒有領域時沒有交辦"
+            actions = agent_reply_schema(True)["properties"]["action"]["anyOf"]      # 這一回合程式交辦過：報告沒答到可以再交辦
+            assert any("task" in (a.get("properties") or {}) for a in actions), "交辦過的回合，回覆的 schema 要有交辦"
+            assert not any("domains" in (a.get("properties") or {}) for a in actions)
             items = next(a for a in actions if "task" in (a.get("properties") or {}))["properties"]["task"]["properties"]["items"]["items"]
             assert list(items["properties"]) == ["quote"], "交辦的每一項只寫使用者的原話（項目就是原話）"
             raw = {"goal": " 找  alpha ", "items": [{"quote": " 在 哪 ", "item": " 哪裡 "}, {"quote": "", "item": " "}, {"quote": "", "item": "在哪"}, "只寫字串"]}
@@ -3155,9 +3175,21 @@ def main():
                 kept = [json.loads(x) for x in f]
             assert [(c["role"], c["model"], c["user"], c["response"], c["error"], c["ms"]) for c in kept] == [
                 ("hear", "假的", "人說的話：到月台跟我說，我要去排下一包", "{}", None, 7)], kept
+            # 打字回「對嗎？」（第一關接到這裡，〈role〉）：在等的是最新那一張；「不對」不設、記下來，其他還沒到的照舊給人點；回過的照實說
+            assert svc.pending_ask() == {"ask": card2["ask"], "text": f"我會在 {d1}裝箱 時提醒你。對嗎？"}, svc.pending_ask()
+            no = svc.answer_ask(card2["ask"], False)
+            assert no["events"] == [{"channel": "track", "answered": {"ask": card2["ask"], "yes": False, "text": no["text"], "others": card2["others"],
+                                                                      "more": 0}}] and no["text"].startswith("⏰ 好，不設這個時機。") \
+                and "2:裝箱" not in board.trackers[0].reminders and job(card2["ask"])["pressed"][-1]["answer"] == "不對" and svc.pending_ask() is None, no
+            assert svc.answer_ask(card2["ask"], True) == {"text": "那一張「對嗎？」已經回過了。", "events": []}
             # 同一個時機換個說法再問一次（下面「又說了一次」用）；AI 說沒有、回的不能用：列全部還沒到的、說法照實、給通用的說法（不寫哪一站）
             card3 = svc.ask("月台把貨放好的時候", fake(1), notes.append)
             assert (card3["pick"]["key"], card3["hint"]) == ("2:裝箱", hint), card3
+            yes = svc.answer_ask(card3["ask"], True)                             # 打字回「對」：跟按「對」一樣（原話照那一筆）
+            assert yes == {"text": f"⏰ 好，{d1}裝箱 時提醒你。", "events": [{"channel": "track", "answered": {"ask": card3["ask"], "yes": True,
+                                                                                                     "text": yes["text"]}}]} \
+                and board.trackers[0].reminders["2:裝箱"]["said"] == "月台把貨放好的時候" and svc.pending_ask() is None, yes
+            assert svc.unremind(tid, "2:裝箱")                                   # 還原成沒在等（取消；下面照沒在等的往下測）
             heard.clear()
             card4 = svc.ask("車去充電的時候", fake(None, none=True), notes.append)
             assert [x for x in heard[0][1]] == [f"「第一單」{a1}揀貨（已經到了 {hms(2)}）", f"「第一單」{a1}裝箱", f"「第一單」{d1}揀貨（已經在等了）",
@@ -3169,9 +3201,11 @@ def main():
             assert (card5["found"], card5["none"], card5["hint"], len(card5["others"])) == (
                 ["A 排貨架", "月台"], "卡上可以提醒的時機裡沒有對到你說的（AI 連不到或回的不能用）", hint, 2), card5
             assert job(card5["ask"])["hear"]["error"] == "ValueError: 不是 JSON" and job(card5["ask"])["left"] == []
+            assert svc.pending_ask() is None, "沒挑到：沒有在等的「對嗎？」"
             # 挑到的已經到了：直接說到了幾點（不用按、附上原話）；說過的不再說
             card6 = svc.ask("第 1 架位揀貨", fake(0), notes.append)
             assert (card6["by"], card6["pick"]["key"], card6["already"]) == ("程式", "1:揀貨", hms(2)), card6
+            assert svc.pending_ask() is None, "挑到的已經到了：不問「對嗎？」"
             early = f"「第一單」{a1}揀貨 ✓ {hms(2)}（點的時候已經到了）{spot}｜你說：「第 1 架位揀貨」"
             assert [n["text"] for n in notices(tid)] == [early], notices(tid)
             # 兩包同時在追：字前面加名字；名字對得到的就是那一包
@@ -3406,7 +3440,7 @@ def main():
                 assert [e["text"] for e in said(box["lines"], "chat") if e.get("role") == "assistant"] == ["追蹤就是一直看著它走到哪。"]
                 said_to_ai = [m["content"] for m in agent.messages if m["role"] == "user" and not m["content"].startswith("[harness]")]
                 assert said_to_ai == ["追蹤是什麼意思"], ("那一句照舊給 AI；進度與通知不寫進對話紀錄", said_to_ai)
-                tail = fake.calls[0]["messages"][-1]["content"]
+                tail = next(c for c in fake.calls if c["role"] == "main")["messages"][-1]["content"]
                 assert "## 背景" in tail and "- 在追：「同名單」" in tail and f"- 通知：{jam}" in tail, \
                     ("主對話每一輪接在最後的背景現況：在追的那一包（程式寫的進度）與最近的通知", tail[-600:])
                 ollama.chat = FakeChat(main=[say("沒有這個指令。")])
@@ -4331,7 +4365,7 @@ def main():
                          ("用說的設提醒（假的第二個系統，照它自己的卡）：「/remind …」後面照抄；程式只認按鈕上的字（空白不算、數字前後不接數字），剩一個不叫 AI；"
                           "剩好幾個或一個都不剩才叫 AI 從程式列的挑（只給剩下的、寫名字；格式只允許編號或沒有；回的不能用當成沒有）；給人看一次、按了才等"
                           "（原話照那一筆存的）；已經到了直接說；叫了 AI 的都給照卡的通用說法；兩包時加名字；每一句存一筆；到了、沒等到附原話；"
-                          "重新開接著等", t_remind_ask),
+                          "重新開接著等；打字回「對嗎？」（第一關）：對＝跟按對一樣、不對＝不設記下來、回過的照實說、沒挑到或已經到了不問", t_remind_ask),
                          ("追蹤放進網頁（假的第二個系統，照讀法檔的 track 一節建）：/track 對到好幾張列按鈕（程式寫的字、最多幾顆）、點了開始；"
                           "網頁讀的那一則跟存檔只差等了幾秒、通知照存檔；AI 回答到一半時照樣讀得到、進度照樣變；對不到照實說；「追蹤 …」整句交給 AI；"
                           "「/track」「/remind」不叫 AI、你打的那一句與結果寫進主對話的紀錄，進度與通知只在每一輪的背景現況；「/tracking」照實說、列名字接近的；"

@@ -1,4 +1,5 @@
-"""回合流程：run_turn（ask_ai → run_tool 迴圈）、工具結果的決策、附圖的視覺 sub-session、對話框直接叫技能（direct_turn）、狀態列。"""
+"""回合流程：第一關（gate_turn、gate_choose_turn）、run_turn（ask_ai → run_tool 迴圈）、工具結果的決策、附圖的視覺 sub-session、對話框直接叫技能
+（direct_turn）、狀態列。"""
 from vision import (
     DEFAULT_MODEL as VISION_MODEL,
     VisionError,
@@ -15,6 +16,7 @@ from agent_core.config import (
 )
 from agent_core.config import DIRECT_HEAD_LINES
 from agent_core.direct import parse_direct
+from agent_core.gate import BUTTONS, PROGRAM, SEVERAL, UNMATCHED
 from agent_core.protocol import action_text, is_exempt_result, tool_result_message
 from agent_core.turn import _append_discarded_tool_result, _content_for_context, context_kind, listing_raw, oversized_notice
 from agent_core import prompt_files
@@ -237,6 +239,43 @@ def _handle_tool_result(result, events):
     pending["mode"] = "hybrid" if state["hybrid_mode"] else "manual"
     pending["tokens"] = tool_tokens
     return "await"
+
+
+_GATE_ASK = {None: "看不出要做什麼，點一個：", SEVERAL: "這兩種都像，點一個：", UNMATCHED: "AI 沒有挑出是哪一種，點一個："}
+
+
+def gate_turn(message, content, events):
+    """一句話進來（「/」與在等的確認關卡已經接走）：第一關（agent_core/gate.py；〈role〉）——程式先判、AI 從清單挑一種、程式照做法接著做。
+    回傳是否在等使用者決策。content：附圖的分析接在後面的那一則（沒有就是 message）。"""
+    return _gate_go(agent.start_turn(message, content), events)
+
+
+def gate_choose_turn(job, option_id, events):
+    """人按了第一關列的按鈕：照那一種接著做（gate_choose）；不是等著的那一題照實說。"""
+    decision = agent.gate_choose(job, option_id)
+    if decision is None:
+        events.append({"channel": "system", "text": "那一題已經過了（之後又說了別的），按鈕不再有用；要的話再說一次。"})
+        return False
+    return _gate_go(decision, events)
+
+
+def _gate_go(decision, events):
+    """第一關的決定給人看、接著做：右欄一行（挑了哪一種、為什麼）；回「對嗎？」照做了；列按鈕的在對話欄放按鈕（gate）、回合先結束；其他照常跑回合。"""
+    for notice in agent.pop_notices():           # 對話手冊有問題（照「直接回」做）
+        events.append({"channel": "system", "text": notice})
+    if decision["action"] == PROGRAM:            # 在等「對嗎？」時打了對／不對：程式照做，不叫 AI
+        events.append({"channel": "progress", "text": f"🧭 第一關：你回了「對嗎？」（{decision['case']}），程式照做、沒有叫 AI"})
+        for ev in decision.get("events") or []:
+            events.append(ev)
+        return False
+    why = f"（{decision['reason']}）" if decision.get("reason") else ""
+    head = {"按鈕": "你按了", None: "AI 挑了"}.get(decision["case"], f"{decision['case']}：")
+    events.append({"channel": "progress", "text": f"🧭 第一關：{head}「{decision.get('label') or '—'}」→ {decision['action']}{why}"})
+    if decision["action"] == BUTTONS:
+        events.append({"channel": "gate", "job": decision["job"], "text": _GATE_ASK.get(decision["case"], _GATE_ASK[None]),
+                       "buttons": decision["buttons"]})
+        return False
+    return run_turn(events)
 
 
 def run_turn(events):

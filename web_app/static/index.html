@@ -325,13 +325,16 @@ function renderEvents(events) {
     } else if (ev.channel === 'track') {
       // 📍 追蹤的開始（技能 track：/track 或交辦的領域 session 叫的、點按鈕）：開始了就讀狀態（進度那一則由 pollTracking 畫）；好幾個列按鈕；
       // 對不到、讀不到照實說。⏰ 用說的設提醒（技能 remind）：ev.ask 是給人看的那一張（showAsk）
-      if (ev.ask) showAsk(ev.ask);
+      if (ev.answered) answerAsk(ev.answered);
+      else if (ev.ask) showAsk(ev.ask);
       else {
         if (ev.already) renderEntry(chatLog, 'system', '📍 追蹤', `已經在追「${ev.name}」了`);
         if (ev.started || ev.already) pollTracking();
         else if (ev.choices) showTrackChoices(ev);
         else renderEntry(chatLog, 'system', '📍 追蹤', ev.none || ev.problem || '');
       }
+    } else if (ev.channel === 'gate') {
+      showGate(ev);
     } else if (ev.channel === 'system') {
       renderEntry(toolLog, 'system', '系統', ev.text);
     } else if (ev.channel === 'progress') {
@@ -652,6 +655,11 @@ function showAsk(a) {
   else if (a.pick) text = `我會在 ${a.pick.text} 時提醒你。對嗎？`;
   const why = a.by === '程式' ? (a.found && a.found.length ? `程式對到的字：${a.found.join('、')}` : '') : (a.reason ? `AI：${a.reason}` : '');
   renderEntry(chatLog, 'system', '⏰ 提醒', [text, why ? `（${why}）` : '', a.hint || ''].filter(Boolean).join('\n'));
+  fillAsk(a);
+}
+
+function fillAsk(a) {
+  // 「對嗎？」那一排按鈕：挑到的問「對」，其他還沒到的時機列成按鈕（打字回了「不對」時只剩其他的，answerAsk）
   track.asking = null;
   remindBar.dataset.sig = 'ask:' + (a.ask || '');
   const box = document.getElementById('remind-opts');
@@ -668,6 +676,42 @@ function showAsk(a) {
   document.getElementById('remind-head').textContent = a.pick && !a.already ? '⏰ 對嗎？不是的話點一個：' : '⏰ 點一個時機，到了跟你說：';
   document.getElementById('remind-more').textContent = a.more ? `（還有 ${a.more} 個，前面的到了再列）` : '';
   remindBar.classList.add('show');
+}
+
+function answerAsk(a) {
+  // ⏰ 打字回了「對嗎？」（第一關認出整句是對或不對，〈role〉；agent_core/gate.py）：對＝跟按「對」一樣；不對＝不設，其他還沒到的時機照舊列
+  renderEntry(chatLog, 'system', '⏰ 提醒', a.text);
+  if (a.yes || !(a.others || []).length) closeRemind();
+  else fillAsk({ ask: a.ask, others: a.others, more: a.more });
+  pollTracking();
+}
+
+function showGate(ev) {
+  // 🧭 第一關（〈role〉）：看不出是哪一種、或兩種都像——程式把清單列成按鈕，點了照那一種接著做（/api/gate）
+  renderEntry(chatLog, 'system', '🧭 是哪一種？', ev.text);
+  const box = document.createElement('div');
+  box.className = 'skill-cands';
+  (ev.buttons || []).forEach(o => {
+    const b = document.createElement('button');
+    b.className = 'secondary';
+    b.textContent = o.text;
+    b.onclick = () => { box.remove(); sendGate(ev.job, o.id); };
+    box.appendChild(b);
+  });
+  chatLog.lastElementChild.appendChild(box);
+}
+
+async function sendGate(job, id) {
+  setBusy(true);
+  hideDecisionBar();
+  try {
+    applyDone(await streamPost('/api/gate', { job, id }));
+  } catch (e) {
+    renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e);
+  } finally {
+    setBusy(false);
+    msgBox.focus();
+  }
 }
 
 async function pressAsk(a, o) {

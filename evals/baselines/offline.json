@@ -24,6 +24,11 @@
   "passed": 22,
   "total": 22
  },
+ "gate_selftest": {
+  "label": "〈role〉第一步：主 session 的第一關（2026-12-19）",
+  "passed": 10,
+  "total": 10
+ },
  "integrity": {
   "label": "資訊統整第 1 階段第 2 步之一（事件字典）（2026-12-17）",
   "passed": 16,

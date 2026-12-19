@@ -52,11 +52,14 @@ def _task_item():
     return {"type": "object", "properties": p, "required": list(p)}
 
 
-def agent_reply_schema(tasks=False, items=0):
-    actions = [
-        {"type": "null"},
-        {"type": "object", "properties": {"command": _text(REPLY_COMMAND_CHARS), "args": _text(REPLY_ARGS_CHARS)}, "required": ["command", "args"]},
-    ]
+def agent_reply_schema(tasks=False, items=0, tools=True):
+    """主模型的回覆 {thought, reply, action}（第一關之後；agent_core/gate.py）：tools＝可以用技能（第一關挑了「直接回」的那一種時沒有：action 只能是 null）；
+    tasks＝可以再交辦（這一回合程式已經照原話交辦過、報告回來了才有——第一次交辦一定是程式從原話組的，主模型不寫）；items＝這一回合交辦的報告
+    要回答的項目數（有才多 answers）。"""
+    actions = [{"type": "null"}]
+    if tools:
+        actions.append({"type": "object", "properties": {"command": _text(REPLY_COMMAND_CHARS), "args": _text(REPLY_ARGS_CHARS)},
+                        "required": ["command", "args"]})
     if tasks:
         # 背景與限制排在 items 前面：先挑出使用者說明的現況與要求的限制，剩下的問的、要做的才是要回報的項目（框架討論紀錄第 32 輪的 U1）
         task = {"type": "object", "properties": {
@@ -90,6 +93,14 @@ def domain_session_schema(domains, items, states=("domains", "skill", "report"),
 def pick_schema(ids):
     """系統推來的事件的「選」（agent_core/pushed.py）：pick——還沒查的「查（固定）」的編號、answer（已知夠回答了）或 own（建議都不對）；reason：為什麼。"""
     props = {"pick": {"type": "string", "enum": list(ids) + ["answer", "own"]}, "reason": _text(PICK_REASON_CHARS)}
+    return {"type": "object", "properties": props, "required": list(props)}
+
+
+def gate_schema(ids):
+    """第一關（agent_core/gate.py；框架討論紀錄第 5 節〈role〉）：reason——一句為什麼（先寫，再挑）；pick——清單的編號，一個或兩個（兩種都像時兩個，
+    最像的在前面）。"""
+    props = {"reason": _text(PICK_REASON_CHARS),
+             "pick": {"type": "array", "items": {"type": "string", "enum": list(ids)}, "minItems": 1, "maxItems": 2}}
     return {"type": "object", "properties": props, "required": list(props)}
 
 

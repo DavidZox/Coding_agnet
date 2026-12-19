@@ -204,8 +204,15 @@ REPLY_COMMAND_CHARS = 200
 REPLY_ARGS_CHARS = 2000
 
 # 🗺️ 交辦（agent_core/orchestrator.py、domain_session.py；docs/框架討論紀錄.md）：skills_system/DOMAIN.md 列領域（每個領域一行，
-# 連到它的 SKILLS.md）與〈共用的工具〉；主模型在回覆的 action 填「交辦」{"task": {"goal", "items"}}，由領域 session 選領域、一次用一個技能做完。
+# 連到它的 SKILLS.md）與〈共用的工具〉；第一關挑到領域時程式照使用者的原話組「交辦」{"task": {"goal", "items"}}（agent_core/gate.py），
+# 由領域 session 選領域、一次用一個技能做完；同一回合報告沒答到的，主模型可以在 action 再交辦一次。
 DOMAIN_INDEX_NAME = "DOMAIN.md"
+# 第一關（agent_core/gate.py；框架討論紀錄第 5 節〈role〉，2026-12-19 定的）：主 session 的對話手冊（skills_system/ 底下的這一份）；
+# 每一句一筆存在 logs/<GATE_JOBS_DIRNAME>/（挑了什麼、為什麼、用的版本；規劃書第 0 節第 7 條）；對話的地圖列最近幾個存過的結果（#編號）
+CONVERSATION_NAME = "conversation.md"
+GATE_JOBS_DIRNAME = "gate_jobs"
+GATE_JOBS_KEEP = int(os.environ.get("AGENT_GATE_JOBS_KEEP", "500"))
+GATE_RECENT_RESULTS = 3
 # 交辦的結果（報告、要確認的事）的開頭：程式整理好的，不再交給提煉（protocol.is_exempt_result）
 DOMAIN_RESULT_HEAD = "[PASS] 🗺️ "
 # 系統推來的事件（agent_core/pushed.py）：乾淨的 session 選建議的存檔在 logs/plan_jobs/

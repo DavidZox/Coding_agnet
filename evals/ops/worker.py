@@ -47,10 +47,11 @@ def main():
     for spec in sc.get("turns") or []:
         t0 = time.time()
         perf_before = len(all_perf)
-        agent.set_current_task(spec["user"])
-        agent.messages.append({"role": "user", "content": spec["user"]})
-        turn = {"user": spec["user"], "steps": [], "tool_calls": [], "guards": 0, "hit_step_limit": False}
+        decision = agent.start_turn(spec["user"])                # 第一關（agent_core/gate.py，〈role〉）：跟 CLI／Web 一樣
+        turn = {"user": spec["user"], "steps": [], "tool_calls": [], "guards": 0, "hit_step_limit": False, "gate": domain_calls.gate(decision)}
         for _ in range(MAX_STEPS):
+            if domain_calls.gate_stops(decision):                   # 列了按鈕（等人按）或程式照做了：這一回合不叫主模型
+                break
             raw = agent.ask_ai()
             parsed = agent.parse_reply(raw)
             agent.messages.append({"role": "assistant", "content": raw})
