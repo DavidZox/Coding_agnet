@@ -603,8 +603,11 @@ def main():
             assert any("command" in p for p in kinds) and not any("task" in p for p in kinds), kinds
             listed = seen[gate.OWN][2]
             track_sec, note_sec, result_sec = section("背景的追蹤"), section("背景的通知"), section("檢索清單")
-            assert f"- {track_sec}：1 行——{what[track_sec]}" in listed and f"- {note_sec}：沒有——{what[note_sec]}" in listed \
-                and re.search(rf"- {result_sec}：[1-9] 行——", listed), listed
+            assert f"- {track_sec}：1 行——{what[track_sec]}" in listed and re.search(rf"- {result_sec}：[1-9] 行——", listed), listed
+            assert f"- {note_sec}：" not in listed and what[note_sec] not in listed, "沒有東西的那幾節不列（2.240：照著說明硬湊）"
+            none = gate.index_lines(book["map"], {})
+            assert len(none) == 1 and none[0].startswith("- ") and not any(s["name"] in none[0] or s["what"] in none[0] for s in book["map"]["sections"]), \
+                ("先前的都沒有：只寫一句", none)
             assert "ZQ7" not in listed and f"#{rid}" not in listed and "（測試）列出 agent_core" not in listed, "第一關只看目錄，不給內容"
             assert "「ZQ7 試跑」" in seen[gate.OWN][1], "主模型的現況照舊有背景的那幾行"
             assert prompt_files.load("harness/state_tail.md", "recall_open", rids="#0").split("\n")[0] not in seen[gate.OWN][1]
@@ -735,22 +738,25 @@ def main():
             agent.run_tool({"thought": "", "reply": "", "action": {"command": "scripts/ls_cmd.py", "args": "agent_core"}})
             rid = agent.last_result_id
             agent._append_tool_use_index(rid, agent.last_result_file, "（測試）列出 agent_core 的檔案")
-            with staged([]):
-                fake = FakeChat(gate=[lambda m: pick(row)], recall=[cite(f"#{rid}（", "")], main=[say("那一筆是 agent_core 的檔案清單。")])
-                ollama.chat = fake
-                events = []
-                flows.gate_turn("剛剛列的那些再說一次", None, events)
-                assert fake.roles()[:3] == ["gate", "recall", "main"], fake.roles()
-                job = last_job()
-                assert job["decision"]["case"] == gate.OPEN and [str(r) for r in job["decision"]["open"]] == [str(rid)], job["decision"]
-                main = fake.first("main")
-                kinds = [a.get("properties", {}) for a in actions(main)]
-                assert any("command" in p for p in kinds) and not any("task" in p for p in kinds), kinds
-                assert prompt_files.load("harness/state_tail.md", "recall_open", rids=f"#{rid}") in main["messages"][-1]["content"]
-                fake = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT))])
-                ollama.chat = fake
-                agent.start_turn("好")
-                assert agent._gate_open is None, "下一句就不再寫「照先前的找到的」"
+            # AI 照存檔時寫的那一句寫了答案也不收：照的是存過的結果就一律打開（2.240）
+            for written in ("", "那一筆是 agent_core 的檔案，共幾個。"):
+                with staged([]):
+                    fake = FakeChat(gate=[lambda m: pick(row)], recall=[cite(f"#{rid}（", written)], main=[say("那一筆是 agent_core 的檔案清單。")])
+                    ollama.chat = fake
+                    events = []
+                    flows.gate_turn("剛剛列的那些再說一次", None, events)
+                    assert fake.roles()[:3] == ["gate", "recall", "main"], (written, fake.roles())
+                    job = last_job()
+                    assert job["decision"]["case"] == gate.OPEN and [str(r) for r in job["decision"]["open"]] == [str(rid)], (written, job["decision"])
+                    assert replies(events) == ["那一筆是 agent_core 的檔案清單。"] and not agent.last_reply_program, (written, events)
+                    main = fake.first("main")
+                    kinds = [a.get("properties", {}) for a in actions(main)]
+                    assert any("command" in p for p in kinds) and not any("task" in p for p in kinds), kinds
+                    assert prompt_files.load("harness/state_tail.md", "recall_open", rids=f"#{rid}") in main["messages"][-1]["content"]
+                    fake = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT))])
+                    ollama.chat = fake
+                    agent.start_turn("好")
+                    assert agent._gate_open is None, "下一句就不再寫「照先前的找到的」"
             # 同時挑了領域：答到了答案下面多「去<領域>查最新的」（附理由），按了是新的一回合、照原話交辦；說了別的就過期
             with staged(BG):
                 fake = FakeChat(gate=[lambda m: pick(row, dom)], recall=[cite("在追：「K5 試跑」", "K5 在第 2 站。")])
@@ -810,7 +816,9 @@ def main():
             assert job["said"] == "你好" and job["model"] == agent.model and job["versions"] == {
                 "handbook": knowledge.front(good)[0]["version"], "map": knowledge.front(good_map)[0]["version"], "prompt": prompt}, job
             book, _ = gate.load(agent.base_path)
-            assert len(job["index"]) == len(book["map"]["sections"]) and all(x.startswith("- ") for x in job["index"]), job["index"]
+            names = [s["name"] for s in book["map"]["sections"]]
+            assert job["index"] and all(x.startswith("- ") for x in job["index"]) \
+                and [x[2:].split("：", 1)[0] for x in job["index"]] == [n for n in names if f"- {n}：" in "\n".join(job["index"])], job["index"]
             assert [o["id"] for o in job["options"]] == [o["id"] for o in opts()] and set(job["options"][0]) == {"id", "kind", "action", "domain", "label", "text"}
             assert job["ai"]["pick"] == [opt(gate.DIRECT)["id"]] and job["ai"]["reason"] == "（測試）" and job["ai"]["error"] is None and job["ai"]["ms"] >= 0
             assert {k: job["decision"][k] for k in ("action", "case", "kind")} == {"action": gate.DIRECT, "case": None, "kind": opt(gate.DIRECT)["kind"]}, job["decision"]

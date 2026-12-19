@@ -161,9 +161,10 @@ def version(book):
 
 
 def index_lines(cmap, current):
-    """第一關看的目錄：拓樸每一節一行（名稱、是什麼、現在有幾行），不給內容。"""
-    return [_g("index_line", name=name, what=what, n=n) if n else _g("index_empty", name=name, what=what)
-            for name, what, n in convmap.index(cmap, current)]
+    """第一關看的目錄：拓樸裡現在有東西的那幾節，一節一行（名稱、現在有幾行、是什麼），不給內容；一節都沒有只寫一句（index_none）——
+    沒有的不列，AI 才不會照著那幾節的說明硬湊成問先前的（設計筆記 2.240）。"""
+    rows = [_g("index_line", name=name, what=what, n=n) for name, what, n in convmap.index(cmap, current) if n]
+    return rows or [_g("index_none")]
 
 
 def _ask_json(chat, model, system, user, schema, check, again, tries=2):
@@ -250,8 +251,9 @@ def recall(chat, model, said, loaded, tries=2):
 
 def settle(decision, got, loaded, opts):
     """照先前的答之後程式的決定（got：recall 回的；一行都沒載入時 got 是 None）：
-    - 答到了（FOUND）：照地圖回、answer 是要回的那一句、cited 是照的那幾行；挑的另一個是領域時 buttons 是「去<領域>查最新的」（附理由）。
-    - 指著存過的結果、答案在那一筆裡面（OPEN）：照地圖回、open 是那幾筆的 #編號（主模型打開再回答）；按鈕同上。
+    - 指著存過的結果（OPEN）：照的行裡有存過的結果（帶 #編號的那幾行）就一律交給主模型打開那幾筆再回答（照地圖回、open 是那幾筆的 #編號）——
+      那一行只是存檔時寫的一句，內容在那一筆裡面，AI 照那一句寫的答案不收（設計筆記 2.240）；挑的另一個是領域時 buttons 是「去<領域>查最新的」（附理由）。
+    - 答到了（FOUND）：照的都是別的節的行、有答案：照地圖回、answer 是要回的那一句、cited 是照的那幾行；按鈕同上。
     - 沒寫到（MISSING）：挑的另一個能做就照它做；沒有就列按鈕（主 session 自己做、每個領域），附理由。"""
     by_n = {x["n"]: x for x in loaded}
     cited = [by_n[n] for n in (got or {}).get("lines", []) if n in by_n]
@@ -260,11 +262,11 @@ def settle(decision, got, loaded, opts):
                    why="上面照的是先前的紀錄（" + "、".join(dict.fromkeys(c["section"] for c in cited)) + f"）；這個交給{then['title']}查現在的："
                    + then["why"])] if then and then["action"] == TASK and cited else []
     keep = {"picked": decision["picked"], "then": then, "cited": [c["n"] for c in cited]}
-    if got and got["answer"] and cited:
-        return {**keep, "action": MAP, "case": FOUND, "answer": got["answer"], "buttons": follow}
     rids = list(dict.fromkeys(c["rid"] for c in cited if c.get("rid")))
     if rids:
         return {**keep, "action": MAP, "case": OPEN, "open": rids, "buttons": follow}
+    if got and got["answer"] and cited:
+        return {**keep, "action": MAP, "case": FOUND, "answer": got["answer"], "buttons": follow}
     if then and then["action"] != BUTTONS:
         return {**keep, "action": then["action"], "case": MISSING, "picked": [then], "buttons": []}
     return {**keep, "action": BUTTONS, "case": MISSING, "buttons": [o for o in opts if o["action"] in (OWN, TASK)]}
