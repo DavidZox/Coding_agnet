@@ -41,6 +41,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 〈role〉第一段：問先前的（2026-12-19）：自我測試 `--save-baseline <20261219_200900_phase_check> --only skills,chat_selftest,gate_selftest`（gate 12：加了 t_sources——背景分成在追的與通知、這段對話的截法；t_recall——照「要看」載入、沒東西不叫 AI、出處核對、答到了程式直接回、指著存過的結果交給主模型打開、沒寫到列按鈕附理由、兩個都挑時答案下面的「去<領域>查最新的」；t_handbook 補拓樸寫錯與「要看」連不到；chat 26：加了 t_eval_dispatch_world——評測世界的假 api_query 跑真的腳本、跟背景對得上；skills 128：api 組加了 t_package_names——工作包列名字、用名字的開頭找；設計筆記 2.239）。
 - 資訊統整第 1 階段第 4 步的資料庫重建（2026-12-18）：自我測試 `--save-baseline <20261218_180606_phase_check> --only domain_selftest`（domain 83：加了 t_tracking_rebuild——事件資料庫重建或還原過，在追的每一張各說一次、之後照新的編號接著追（進度、提醒、完成跟沒重建的一樣）、新的資料庫還是空的不說、已經長過原來的編號也看得出來、從舊的備份還原不重複也不退回、很久沒有新紀錄、連線斷了又好、舊的紀錄清掉都不說、重新啟動不再讀資料庫、重新啟動之前重建過也說一次，假的第二個系統；t_eventdb 補照編號往回找一筆；rmf_sim 照舊 11，t_track 補重建的重播（照跑、中途關掉）與指出的 8 種；設計筆記 2.233）。
 - 資訊統整第 1 階段第 4 步的提醒第一段（2026-12-18）：自我測試 `--save-baseline <20261218_160718_phase_check> --only domain_selftest`（domain 82：加了 t_reminders——卡寫「提醒」的那幾步列成時機、點了等、到了說一次、點的時候已經到了、取消、停止追蹤、沒等到、重新開不重說，假的第二個系統；t_flowcards 補提醒那一行、t_tracking_web 補提醒的路由與無頭的 Chrome；rmf_sim 照舊 11，t_track、t_web 補提醒與改成取消的重播；設計筆記 2.232）。
 - 整理：csv_query 拿回來（2026-12-18）：自我測試 `--save-baseline <20261218_142049_phase_check> --only skills`（127：加回 csv_query 3 項；它原本跟數據分析一起收了，量到維運在用，見設計筆記 2.231）。

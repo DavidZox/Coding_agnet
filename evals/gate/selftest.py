@@ -1,28 +1,40 @@
-"""第一關的離線自我測試（agent_core/gate.py、skills_system/conversation.md、prompts/harness/gate.md；框架討論紀錄第 5 節〈role〉第一步，
-規則 1 寫在動手之前）：假的 ollama.chat 照劇本回答，幾秒鐘跑完、不需要 Ollama。
+"""第一關的離線自我測試（agent_core/gate.py、agent_core/convmap.py、skills_system/conversation.md、skills_system/conversation_map.md、
+prompts/harness/gate.md；框架討論紀錄第 5 節〈role〉第一步與第一段，規則 1 寫在動手之前）：假的 ollama.chat 照劇本回答，幾秒鐘跑完、不需要 Ollama。
 
     python3 evals/gate/selftest.py
 
-- 對話手冊寫錯的指出哪一節（少了做法、做法看不懂、關看不懂、程式認得的節少了或改名、交辦或列按鈕不是剛好一節、對與不對重複、行的寫法、開頭的欄位）；
-  手冊有問題時這一句照「直接回」做：不叫第一關的 AI、通知寫明哪一節、主模型這一輪的回覆格式只有 null。
-- 清單照手冊與領域的清單列：加一個假的領域只有清單多一行（那個領域開頭那一句），手冊、提示、程式都不用改；手冊、第一關的提示與程式不寫
-  任何領域的名稱或說法。
-- 在等「對嗎？」時打的對／不對：程式照做、不叫 AI、不進對話、不算新的一句；打了別的照第一關判（非預期〈在等「對嗎？」時說了別的〉），
-  那一張「對嗎？」寫在第一關與主模型看到的現況裡。
+- 對話手冊與對話知識拓樸寫錯的指出哪一節（手冊：少了做法、做法看不懂、關看不懂、程式認得的節少了或改名、交辦或列按鈕不是剛好一節、
+  對與不對重複、照地圖回少了要看、要看的節不在拓樸、行的寫法、開頭的欄位；拓樸：少了是什麼／來源／給 AI 看、來源看不懂或寫了兩節、
+  關係的寫法與連到沒有的節、一節寫兩次、開頭、讀不到）；有問題時這一句照「直接回」做：不叫第一關的 AI、通知寫明哪一節、主模型這一輪的
+  回覆格式只有 null。
+- 清單照手冊與領域的清單列：加一個假的領域只有清單多一行（那個領域開頭那一句），手冊、拓樸、提示、程式都不用改；手冊、拓樸、第一關的提示
+  與程式不寫任何領域的名稱或說法。
+- 在等「對嗎？」時打的對／不對：程式照做、不叫 AI、不進對話、不算新的一句；打了別的照第一關判（非預期〈在等「對嗎？」時說了別的〉）：
+  第一關的目錄只寫那一節有一行（不給問的那一句），主模型的現況照舊有那一句；問「你剛剛問什麼」照那一行答，「對嗎？」不被回掉。
 - 對不到（不是 JSON、編號不在清單上）：再問一次；還是不行列按鈕（清單上「列按鈕」那一種以外的都列）。
-- 好幾個都像：兩種的做法不一樣只列那兩種；做法一樣（兩個領域）照那個做法。
-- 不清楚：列按鈕、這一句先不進對話；按了照那一種做（網頁 /api/gate、CLI 打編號，直接 Enter 不挑）；按的不是等著的那一題照實說。
+- 好幾個都像：兩種的做法不一樣只列那兩種；做法一樣（兩個領域）照那個做法；其中一種是問先前的不算（先照先前的答）。
+- 不清楚：列按鈕、這一句先不進對話；按了照那一種做（網頁 /api/gate、CLI 打編號，直接 Enter 不挑）；按的不是等著的那一題照實說；
+  每個按鈕附理由（網頁每個按鈕下面一行小字、CLI 寫在編號後面；無頭的 Chrome 真的看，答案下面的「去<領域>查最新的」也是）。
 - 交辦：程式照原話組交辦單（要做什麼＝原話、每一句一項；網頁附圖時要做什麼後面接著附圖的分析，領域 session 才看得到），主模型不寫第一次的交辦；
   報告回來主模型照報告回答，這時回覆的格式才有交辦。
-- 直接回：主模型這一輪的回覆格式只有 null；照地圖回：背景現況後面多一句「照這幾行回答」，別的做法沒有；第一關看得到對話的地圖
-  （背景的每一行、最近存過的結果）。
-- 每一句存一筆（logs/gate_jobs/<編號>/）：原話、對話的地圖、清單、AI 挑的與為什麼、程式決定的、人按了什麼、手冊與提示的版本、模型；
-  calls.jsonl 是叫 AI 的每一次。
-- 真模型量測（run.py）本身：假的 AI 照答案挑，每一句都對、程式照做的那一句不叫 AI；判分（做法、第一個挑的領域、「對嗎？」照做或留著）。
+- 直接回：主模型這一輪的回覆格式只有 null；自己做：有技能、沒有交辦；第一關只看目錄（拓樸每一節現在有幾行），背景與存過的結果的內容不在
+  第一關的提示裡（主模型的現況照舊有背景的那幾行）。
+- 對話知識拓樸的來源：背景的那幾行（web_app/track.py 的 status_lines）分成〈在追的〉（在等的提醒標 └ 跟著那一件）與〈通知〉（背景讀不到也算）；
+  這段對話一句一行（人說的、AI 回的；框架插入的與附圖的分析不算），太長的截掉，只留最近的幾句。
+- 問先前的（第一段）：程式照「要看」載入那幾節（剛好那幾節、拓樸的順序、一行一個編號）；一行都沒有不叫 AI；④ 的出處程式核對（沒有的編號、
+  沒有出處的答案不收，再問一次，還是不行算沒寫到）；答到了程式直接回（不叫主模型、不核對）；指著存過的結果交給主模型打開（有技能、不能交辦、
+  動態區寫明哪一筆）；沒寫到列按鈕問交給哪裡查（主 session 自己做、每個領域，附理由），按了照那一種做；同時挑了領域：答到了答案下面多
+  「去<領域>查最新的」（按了是新的一回合、照原話交辦；說了別的就過期），答不到就交辦；在「不清楚」的按鈕裡按了問先前的也照先前的答。
+- 每一句存一筆（logs/gate_jobs/<編號>/）：原話、目錄、清單、AI 挑的與為什麼、載入的每一行、照先前的答（哪幾行、答案）、程式決定的、人按了什麼、
+  手冊、拓樸與提示的版本、模型；calls.jsonl 是叫 AI 的每一次（第一關 gate、照先前的答 answer）。
+- 真模型量測（run.py）本身：假的 AI 照答案挑、照答案指那一行，每一句都對、程式照做的那一句不叫 AI；判分（做法、第一個挑的領域、照的那幾行、
+  答案提到的字、「對嗎？」照做或留著）。
 每一個情境都在臨時目錄複製一份專案，不碰正式的 logs/。"""
+import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,22 +46,28 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 COPY = ["agent_core", "skills_system", "prompts", "web_app", "vision"]
+# 背景的那幾行（web_app/track.py status_lines 的寫法）：在追的一件＋它在等的提醒、走完的一件、一則通知、背景讀不到
+BG = ["- 在追：「K5 試跑」（2 站）：送出 ✓ → 第 1 站 3 號點 ✓ → 第 2 站 6 號點：到站…（等了 5 秒）",
+      "  - 在等的提醒：第 2 站 6 號點 這站做完（原話：第二站做完叫我）",
+      "- 走完了：「K4 試跑」（1 站）：送出 ✓ → 第 1 站 3 號點 ✓ → 完成",
+      "- 通知：「K5 試跑」出事 ⚠ 10:02：error E_TEST_HOLD 一台車停住",
+      "- 背景讀不到：事件資料庫連不上"]
 
 
 class FakeChat:
-    """假的 ollama.chat：照 format 分角色——第一關（gate：pick 是編號的清單）、主 session（action）、領域 session（state，或參數表單）、
-    其他（提煉與摘要）——各自依序取劇本（一則可以是函式：看對話決定回什麼；"RAW:" 開頭的字串原樣回）。劇本用完：第一關回不是 JSON 的、
-    主 session 回「好的。」、領域 session 回報每一項都查不到。"""
+    """假的 ollama.chat：照 format 分角色——第一關（gate：pick 是編號的清單）、照先前的答（recall：reason、lines、answer）、主 session（action）、
+    領域 session（state，或參數表單）、其他（提煉與摘要）——各自依序取劇本（一則可以是函式：看對話決定回什麼；"RAW:" 開頭的字串原樣回）。
+    劇本用完：第一關回不是 JSON 的、照先前的答回沒寫到、主 session 回「好的。」、領域 session 回報每一項都查不到。"""
 
-    def __init__(self, gate=(), main=(), session=()):
-        self.q = {"gate": list(gate), "main": list(main), "session": list(session)}
+    def __init__(self, gate=(), recall=(), main=(), session=()):
+        self.q = {"gate": list(gate), "recall": list(recall), "main": list(main), "session": list(session)}
         self.calls = []
 
     def __call__(self, model=None, messages=None, format=None, **kw):
         props = (format or {}).get("properties", {}) if isinstance(format, dict) else {}
         form = set(props) in ({"thought", "params"}, {"thought", "args"})
-        role = ("gate" if (props.get("pick") or {}).get("type") == "array" else "main" if "action" in props
-                else "session" if "state" in props or form else "other")
+        role = ("gate" if (props.get("pick") or {}).get("type") == "array" else "recall" if set(props) == {"reason", "lines", "answer"}
+                else "main" if "action" in props else "session" if "state" in props or form else "other")
         self.calls.append({"role": role, "format": format, "messages": messages})
         q = self.q.get(role)
         if q:
@@ -57,6 +75,8 @@ class FakeChat:
             data = item(messages) if callable(item) else item
         elif role == "gate":
             data = "RAW:（劇本沒寫）"
+        elif role == "recall":
+            data = {"reason": "（劇本沒寫）", "lines": [], "answer": ""}
         elif role == "main":
             data = say("好的。")
         elif role == "session":
@@ -81,6 +101,22 @@ def say(reply):
     return {"thought": "回覆", "reply": reply, "action": None}
 
 
+def cite(word, answer):
+    """假的照先前的答：載入的那幾行裡第一個有 word 的那一行，照它回答（answer 空：只指那一行）；找不到回沒寫到（後面的檢查會指出來）。"""
+    def reply(messages):
+        for ln in messages[1]["content"].split("\n"):
+            num, _, text = ln.partition(". ")
+            if num.isdigit() and word in text:
+                return {"reason": "（測試）", "lines": [int(num)], "answer": answer}
+        return {"reason": f"（測試）載入的那幾行沒有「{word}」", "lines": [], "answer": ""}
+    return reply
+
+
+def put(path, text):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
 def make_env():
     tmp = tempfile.mkdtemp(prefix="gate_selftest_")
     for item in COPY:
@@ -101,14 +137,20 @@ def main():
     try:
         import ollama
         ollama.list = lambda: {"models": []}
-        from agent_core import composite, gate, knowledge, prompt_files
+        from agent_core import composite, convmap, gate, knowledge, prompt_files
+        from agent_core.config import CONVERSATION_MAP_NAME, CONVERSATION_NAME, GATE_DIALOG_LINES, GATE_LINE_CHARS
         from web_app import flows
         from web_app.state import agent, state
         agent.current_cwd = tmp
         state["auto_mode"] = True
-        handbook = os.path.join(tmp, "skills_system", "conversation.md")
+        handbook = os.path.join(tmp, "skills_system", CONVERSATION_NAME)
+        mapfile = os.path.join(tmp, "skills_system", CONVERSATION_MAP_NAME)
         with open(handbook, encoding="utf-8") as f:
             good = f.read()
+        with open(mapfile, encoding="utf-8") as f:
+            good_map = f.read()
+        recall_name = next(k["name"] for k in gate.parse(good)[0]["kinds"] if k["action"] == gate.MAP)      # 〈寫法〉也有「- 要看：」（說明那個標籤）
+        look_line = next(ln for ln in good.split(f"## {recall_name}\n")[1].split("\n## ")[0].split("\n") if ln.startswith("- 要看："))
 
         def opts():
             book, _ = gate.load(agent.base_path)
@@ -117,14 +159,46 @@ def main():
         def opt(action=None, domain=None, n=0):
             return [o for o in opts() if (action is None or o["action"] == action) and (domain is None or o["domain"] == domain)][n]
 
+        def section(source):
+            """拓樸裡來源是 source 的那一節的名稱（照文件讀，不寫死）。"""
+            book, _ = gate.load(agent.base_path)
+            return next(s["name"] for s in book["map"]["sections"] if s["source"] == source)
+
         def pick(*rows):
             return {"reason": "（測試）", "pick": [o["id"] for o in rows]}
 
         def job_of(decision):
             return agent.gate_store().load(decision["job"])
 
+        def last_job():
+            """最新的那一筆：照 job 記的時間（同一秒的編號 _2、_10 照字排不對）。"""
+            store = agent.gate_store()
+            return max((store.load(j) for j in store.ids()), key=lambda job: job["at"])
+
+        def calls_of(jid):
+            with open(agent.gate_store().path(jid, "calls.jsonl"), encoding="utf-8") as f:
+                return [json.loads(x) for x in f]
+
         def actions(call):
             return call["format"]["properties"]["action"]["anyOf"]
+
+        def replies(events):
+            return [e["text"] for e in events if e["channel"] == "chat" and e.get("role") == "assistant"]
+
+        @contextlib.contextmanager
+        def staged(lines=(), confirm=None, answered=None):
+            """擺好網頁登記的那三個（背景的那幾行、在等的「對嗎？」、回了對不對：web_app/track.py register），離開時放回去。"""
+            saved = {k: getattr(agent, k) for k in ("background_status", "pending_confirm", "answer_confirm")}
+            got = [] if answered is None else answered
+            agent.background_status = lambda: list(lines)
+            agent.pending_confirm = lambda: {"ask": "a1", "text": confirm} if confirm else None
+            agent.answer_confirm = lambda a, yes: got.append((a, yes)) or {
+                "text": "好。", "events": [{"channel": "track", "answered": {"ask": a, "yes": yes}}]}
+            try:
+                yield
+            finally:
+                for k, v in saved.items():
+                    setattr(agent, k, v)
 
         def check(name, fn):
             try:
@@ -135,12 +209,13 @@ def main():
                 results.append((name, False, traceback.format_exc()))
                 print(f"❌ {name}")
 
-        # ------------------------------------------------------------ 對話手冊
+        # ------------------------------------------------------------ 對話手冊與對話知識拓樸
         def t_handbook():
             book, problems = gate.parse(good)
             assert problems == [] and sorted(k["action"] for k in book["kinds"]) == sorted(gate.ACTIONS), (problems, book["kinds"])
             assert book["yes"] and book["no"] and book["version"] == knowledge.front(good)[0]["version"]
             first = next(k for k in book["kinds"] if k["action"] == gate.DIRECT)["name"]       # 照手冊讀：直接回的那一節
+            recall_kind = next(k for k in book["kinds"] if k["action"] == gate.MAP)["name"]
             sec = good.split(f"## {first}\n")[1].split("\n## ")[0]
             yes_line = next(ln for ln in good.split("\n") if ln.startswith("- 對："))
             no_line = next(ln for ln in good.split("\n") if ln.startswith("- 不對："))
@@ -157,27 +232,79 @@ def main():
                 (good.replace(sec, sec.replace(ex_line, ex_line.replace("- 例：", "- 例 "))), f"〈{first}〉：「{ex_line.replace('- 例：', '- 例 ')}」看不懂"),
                 (good.replace("type: Conversation", "type: Handbook"), "開頭的 type 要是 Conversation"),
                 (good.replace(next(ln for ln in good.split("\n") if ln.startswith("description:")) + "\n", ""), "開頭少了 description"),
+                (good.replace(look_line + "\n", ""), f"〈{recall_kind}〉：做法是「{gate.MAP}」的要寫 要看"),
             ]
             for text, want in broken:
                 assert text != good, want
                 _, problems = gate.parse(text, "conversation.md")
                 assert any(want in p for p in problems), (want, problems)
-            # 手冊有問題：照「直接回」做，不叫第一關的 AI；通知寫明哪一節；主模型這一輪不能用技能
-            with open(handbook, "w", encoding="utf-8") as f:
-                f.write(broken[0][0])
-            try:
-                fake = FakeChat(main=[say("你好！")])
-                ollama.chat = fake
-                events = []
-                flows.gate_turn("你好", None, events)
-                assert fake.roles() == ["main"], fake.roles()
-                assert actions(fake.first("main")) == [{"type": "null"}], actions(fake.first("main"))
-                notes = [e["text"] for e in events if e["channel"] == "system" and "對話手冊" in e["text"]]
-                assert len(notes) == 1 and f"〈{first}〉：少了 做法" in notes[0], notes
-                assert job_of({"job": agent.gate_store().ids()[-1]})["decision"]["case"] == "手冊有問題"
-            finally:
-                with open(handbook, "w", encoding="utf-8") as f:
-                    f.write(good)
+            # 對話知識拓樸：照文件讀那一節（來源是背景的通知的那一節），改壞一個地方
+            cmap, problems = convmap.parse(good_map)
+            assert problems == [] and sorted(s["source"] for s in cmap["sections"]) == sorted(convmap.SOURCES), (problems, cmap)
+            note = next(s["name"] for s in cmap["sections"] if s["source"] == "背景的通知")
+            msec = good_map.split(f"## {note}\n")[1].split("\n## ")[0]
+
+            def line_of(label):
+                return next(ln for ln in msec.split("\n") if ln.startswith(f"- {label}："))
+
+            def drop(label):
+                return good_map.replace(msec, "\n".join(ln for ln in msec.split("\n") if not ln.startswith(f"- {label}：")))
+            src_line, rel_line = line_of("來源"), line_of("關係")
+            rel_what = rel_line.split("：", 1)[1].rpartition("→")[0].strip()
+            map_broken = [
+                (drop("是什麼"), f"{CONVERSATION_MAP_NAME}〈{note}〉：少了 是什麼"),
+                (drop("來源"), f"〈{note}〉：少了 來源"),
+                (drop("給 AI 看"), f"〈{note}〉：少了 給 AI 看"),
+                (good_map.replace(msec, msec.replace(src_line, "- 來源：背景的訊息")), f"〈{note}〉：來源「背景的訊息」看不懂"),
+                (good_map.replace(msec, msec.replace(src_line, "- 來源：背景的追蹤")), "來源「背景的追蹤」寫了 2 節"),
+                (good_map.replace(msec, msec.replace(rel_line, f"- 關係：{rel_what}")), f"〈{note}〉：關係「{rel_what}」要寫成「X → 另一節」"),
+                (good_map.replace(msec, msec.replace(rel_line, f"- 關係：{rel_what} → 沒有這節")), "連到沒有的節〈沒有這節〉"),
+                (good_map.replace("type: ConversationMap", "type: DataMap"), "開頭的 type 要是 ConversationMap"),
+                (good_map.replace(next(ln for ln in good_map.split("\n") if ln.startswith("version:")) + "\n", ""), "開頭少了 version"),
+                (good_map + f"\n## {note}\n{msec}\n", f"〈{note}〉寫了兩節"),
+            ]
+            for text, want in map_broken:
+                assert text != good_map, want
+                _, problems = convmap.parse(text)
+                assert any(want in p for p in problems), (want, problems)
+            # 手冊的「要看」連到拓樸（gate.load 核對）：寫了拓樸沒有的節、拓樸的節改了名、拓樸讀不到
+            base = os.path.join(tmp, "load_check")
+            os.makedirs(base, exist_ok=True)
+
+            def load_problems(book_text, map_text):
+                put(os.path.join(base, CONVERSATION_NAME), book_text)
+                if map_text is None:
+                    os.remove(os.path.join(base, CONVERSATION_MAP_NAME))
+                else:
+                    put(os.path.join(base, CONVERSATION_MAP_NAME), map_text)
+                return gate.load(base)[1]
+            assert load_problems(good, good_map) == []
+            renamed = good_map.replace(f"## {note}\n", f"## {note}們\n")
+            for book_text, map_text, want in [
+                    (good.replace(look_line, look_line.replace("- 要看：", "- 要看：沒有這節、")), good_map,
+                     f"〈{recall_kind}〉：要看的〈沒有這節〉不是對話知識拓樸"),
+                    (good, renamed, f"〈{recall_kind}〉：要看的〈{note}〉不是對話知識拓樸"),
+                    (good, renamed, f"連到沒有的節〈{note}〉"),
+                    (good, None, f"{CONVERSATION_MAP_NAME}：讀不到")]:
+                problems = load_problems(book_text, map_text)
+                assert any(want in p for p in problems), (want, problems)
+            # 手冊或拓樸有問題：照「直接回」做，不叫第一關的 AI；通知寫明哪一節；主模型這一輪不能用技能
+            for path, text, want in ((handbook, broken[0][0], f"〈{first}〉：少了 做法"),
+                                     (mapfile, map_broken[3][0], f"〈{note}〉：來源「背景的訊息」看不懂")):
+                put(path, text)
+                try:
+                    fake = FakeChat(main=[say("你好！")])
+                    ollama.chat = fake
+                    events = []
+                    flows.gate_turn("你好", None, events)
+                    assert fake.roles() == ["main"], fake.roles()
+                    assert actions(fake.first("main")) == [{"type": "null"}], actions(fake.first("main"))
+                    notes = [e["text"] for e in events if e["channel"] == "system" and "對話手冊" in e["text"]]
+                    assert len(notes) == 1 and want in notes[0], notes
+                    assert last_job()["decision"]["case"] == "手冊有問題"
+                finally:
+                    put(handbook, good)
+                    put(mapfile, good_map)
 
         # ------------------------------------------------------------ 清單
         def t_list():
@@ -185,23 +312,22 @@ def main():
             reg = agent.domain_registry()
             assert len([o for o in before if o["action"] == gate.TASK]) == len(reg["domains"]) > 0, before
             texts = {}
-            for rel in ("skills_system/conversation.md", "prompts/harness/gate.md", "agent_core/gate.py"):
+            for rel in (f"skills_system/{CONVERSATION_NAME}", f"skills_system/{CONVERSATION_MAP_NAME}", "prompts/harness/gate.md",
+                        "agent_core/gate.py", "agent_core/convmap.py"):
                 with open(os.path.join(tmp, rel), encoding="utf-8") as f:
                     texts[rel] = f.read()
             for name, d in reg["domains"].items():
                 for word in (name, composite.domain_label(d)):
                     hits = [rel for rel, t in texts.items() if word in t]
-                    assert not hits, (f"手冊、第一關的提示與程式不寫領域的名稱或說法：{word}", hits)
+                    assert not hits, (f"手冊、拓樸、第一關的提示與程式不寫領域的名稱或說法：{word}", hits)
             fake_dir = os.path.join(tmp, "skills_system", "zz_fake")
             domain_md = os.path.join(tmp, "skills_system", "DOMAIN.md")
             with open(domain_md, encoding="utf-8") as f:
                 orig = f.read()
             last = [ln for ln in orig.split("## 共用的工具")[0].split("\n") if ln.startswith("- [")][-1]
             os.makedirs(fake_dir)
-            with open(os.path.join(fake_dir, "SKILLS.md"), "w", encoding="utf-8") as f:
-                f.write("# zz_fake：假的倉儲\n\n假的倉儲的庫存與出貨（唯讀）。\n不包含：別的。\n\n## 工具\n- [image_inspect](../tools/image_inspect.md)\n")
-            with open(domain_md, "w", encoding="utf-8") as f:
-                f.write(orig.replace(last + "\n", last + "\n- [zz_fake](zz_fake/SKILLS.md)\n"))
+            put(os.path.join(fake_dir, "SKILLS.md"), "# zz_fake：假的倉儲\n\n假的倉儲的庫存與出貨（唯讀）。\n不包含：別的。\n\n## 工具\n- [image_inspect](../tools/image_inspect.md)\n")
+            put(domain_md, orig.replace(last + "\n", last + "\n- [zz_fake](zz_fake/SKILLS.md)\n"))
             try:
                 reg2 = agent.domain_registry()
                 assert "zz_fake" in reg2["domains"] and not reg2["problems"], reg2["problems"]
@@ -209,29 +335,26 @@ def main():
                 added = [o for o in after if o not in before]
                 assert len(added) == 1 and added[0]["domain"] == "zz_fake" and added[0]["label"].endswith("：假的倉儲") \
                     and added[0]["text"].endswith("——假的倉儲的庫存與出貨（唯讀）。") and [o for o in after if o not in added] == before, added
+                assert opt(domain="zz_fake")["why"] == "假的倉儲的庫存與出貨（唯讀）。", "按鈕的理由是那個領域開頭那一句"
                 fake = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT))], main=[say("你好！")])
                 ollama.chat = fake
                 flows.gate_turn("你好", None, [])
                 listed = fake.first("gate")["messages"][1]["content"]
                 assert f"{opt(domain='zz_fake')['id']}. {added[0]['text']}" in listed, listed
             finally:
-                with open(domain_md, "w", encoding="utf-8") as f:
-                    f.write(orig)
+                put(domain_md, orig)
                 shutil.rmtree(fake_dir)
             assert "zz_fake" not in agent.domain_registry()["domains"]
 
         # ------------------------------------------------------------ 在等「對嗎？」
         def t_confirm():
             answered = []
-            saved = {k: agent.__dict__.get(k) for k in ("pending_confirm", "answer_confirm")}
             ask = "我會在 第 2 站 到站 時提醒你。對嗎？"
-            agent.pending_confirm = lambda: {"ask": "a1", "text": ask}
-            agent.answer_confirm = lambda a, yes: answered.append((a, yes)) or {
-                "text": "好。", "events": [{"channel": "track", "answered": {"ask": a, "yes": yes}}]}
-            try:
+            confirm_sec = section("在等的對嗎")
+            book, _ = gate.load(agent.base_path)
+            with staged(confirm=ask, answered=answered):
                 fake = FakeChat()
                 ollama.chat = fake
-                book, _ = gate.load(agent.base_path)
                 n, task = len(agent.messages), agent.current_task
                 for said, yes in ((book["yes"][0], True), (f" {book['yes'][-1]}！", True), (book["no"][0] + "。", False), (book["no"][-1], False)):
                     events = []
@@ -240,25 +363,29 @@ def main():
                         (said, answered, fake.roles(), agent.current_task)
                     assert events[0]["channel"] == "progress" and "沒有叫 AI" in events[0]["text"] \
                         and events[1] == {"channel": "track", "answered": {"ask": "a1", "yes": yes}}, events
-                job = agent.gate_store().load(agent.gate_store().ids()[-1])
+                job = last_job()
                 assert job["decision"]["action"] == gate.PROGRAM and job["decision"]["case"] == gate.CONFIRM and job["answer"] == "不對" \
                     and job["confirm"]["ask"] == "a1" and "calls" not in job, job
-                # 說了別的：照第一關判，那一張「對嗎？」寫在第一關與主模型看到的現況
-                fake = FakeChat(gate=[lambda m: pick(opt(gate.MAP))], main=[say("在等第 2 站到站。")])
+                # 說了別的：照第一關判；第一關的目錄只寫那一節有一行（不給問的那一句），主模型的現況照舊有那一句
+                fake = FakeChat(gate=[lambda m: pick(opt(gate.OWN))], main=[say("這個資料夾有這些。")])
                 ollama.chat = fake
-                said = "現在在等什麼？"
+                said = "這個資料夾有什麼？"
                 decision = agent.start_turn(said)
                 flows.run_turn([])
-                assert len(answered) == 4 and decision["action"] == gate.MAP and decision["case"] == gate.OTHER, (answered, decision)
+                assert len(answered) == 4 and decision["action"] == gate.OWN and decision["case"] == gate.OTHER, (answered, decision)
+                listed = fake.first("gate")["messages"][1]["content"]
+                assert ask not in listed and f"- {confirm_sec}：1 行——" in listed, listed
                 line = prompt_files.load("harness/gate.md", "state_confirm", text=ask)
-                assert line in fake.first("gate")["messages"][1]["content"] and line in fake.first("main")["messages"][-1]["content"]
+                assert line in fake.first("main")["messages"][-1]["content"]
                 assert agent.current_task == said and any(m["role"] == "user" and m["content"] == said for m in agent.messages[-3:])
-            finally:
-                for k, v in saved.items():
-                    if v is None:
-                        agent.__dict__.pop(k, None)
-                    else:
-                        setattr(agent, k, v)
+                # 問剛剛問了什麼：照先前的答載入那一節、照那一行答；「對嗎？」不被回掉
+                fake = FakeChat(gate=[lambda m: pick(opt(gate.MAP))], recall=[cite(ask, "剛剛問的是：第 2 站到站時提醒你，對嗎？")])
+                ollama.chat = fake
+                decision = agent.start_turn("你剛剛問什麼？")
+                shown = fake.first("recall")["messages"][1]["content"]
+                assert decision["case"] == gate.FOUND and len(answered) == 4 and ask in shown and f"〈{confirm_sec}〉" in shown, (decision, shown)
+                assert job_of(decision)["confirm"]["ask"] == "a1"
+                flows.run_turn([])
             fake = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT))])          # 沒有在等的「對嗎？」：「對」照第一關判
             ollama.chat = fake
             assert agent.start_turn(book["yes"][0])["action"] == gate.DIRECT and fake.roles() == ["gate"]
@@ -293,6 +420,7 @@ def main():
             box = [e for e in events if e["channel"] == "gate"]
             assert len(box) == 1 and [b["id"] for b in box[0]["buttons"]] == [opt(gate.DIRECT)["id"], opt(gate.OWN)["id"]] \
                 and box[0]["text"].startswith("這兩種都像"), box
+            assert [b["reason"] for b in box[0]["buttons"]] == [opt(gate.DIRECT)["why"], opt(gate.OWN)["why"]] and all(b["reason"] for b in box[0]["buttons"])
             assert job_of(box[0])["decision"]["case"] == gate.SEVERAL
             fake = FakeChat(gate=[lambda m: pick(opt(gate.OWN), opt(gate.BUTTONS))])      # 一種是「列按鈕」：只列能做的那一種
             ollama.chat = fake
@@ -303,8 +431,13 @@ def main():
             d = agent.start_turn("看一下")
             assert d["action"] == gate.TASK and d["domain"] == opt(gate.TASK, n=0)["domain"] and agent._program_reply, d
             agent.set_current_task("（清掉）")
+            # 其中一種是問先前的：不算好幾個都像，先照先前的答，挑的另一個是答不到時的下一步（不管挑的順序）
+            rows = opts()
+            for got in (pick(opt(gate.MAP), opt(gate.DIRECT)), pick(opt(gate.DIRECT), opt(gate.MAP))):
+                d = gate.decide(rows, got)
+                assert d["action"] == gate.MAP and d["case"] is None and d["then"]["action"] == gate.DIRECT and d["buttons"] == [], d
 
-        # ------------------------------------------------------------ 不清楚：列按鈕，按了照那一種做
+        # ------------------------------------------------------------ 不清楚：列按鈕（附理由），按了照那一種做
         def t_buttons():
             from http.server import ThreadingHTTPServer
             from web_app import server
@@ -317,6 +450,8 @@ def main():
                                              headers={"Content-Type": "application/json"})
                 with urllib.request.urlopen(req, timeout=30) as r:
                     return [m["event"] for m in map(json.loads, filter(str.strip, r.read().decode("utf-8").splitlines())) if m.get("type") == "event"]
+            own = opt(gate.OWN)
+            dom = opt(gate.TASK, n=0)
             try:
                 said = "幫我處理一下"
                 fake = FakeChat(gate=[lambda m: pick(opt(gate.BUTTONS))], main=[say("這個資料夾有這些。")])
@@ -324,21 +459,22 @@ def main():
                 n = len(agent.messages)
                 got = call("/api/send", {"message": said})
                 box = [e for e in got if e["channel"] == "gate"]
-                rest = [o["id"] for o in opts() if o["action"] != gate.BUTTONS]
-                assert len(box) == 1 and [b["id"] for b in box[0]["buttons"]] == rest and box[0]["text"].startswith("看不出要做什麼"), got
+                rest = [o for o in opts() if o["action"] != gate.BUTTONS]
+                assert len(box) == 1 and [b["id"] for b in box[0]["buttons"]] == [o["id"] for o in rest] and box[0]["text"] == gate.ASKS[None] \
+                    and box[0]["title"] == "🧭 是哪一種？", got
+                assert [b["reason"] for b in box[0]["buttons"]] == [o["why"] for o in rest] and all(b["reason"] for b in box[0]["buttons"]), box
                 assert fake.roles() == ["gate"] and len(agent.messages) == n, (fake.roles(), agent.messages[n:])
-                own = opt(gate.OWN)
                 got = call("/api/gate", {"job": box[0]["job"], "id": own["id"]})
                 assert fake.roles() == ["gate", "main"] and agent.messages[n] == {"role": "user", "content": said}, (fake.roles(), agent.messages[n:])
-                assert [e["text"] for e in got if e["channel"] == "chat" and e.get("role") == "assistant"] == ["這個資料夾有這些。"], got
+                assert replies(got) == ["這個資料夾有這些。"], got
                 assert any(e["channel"] == "progress" and f"你按了「{own['label']}」→ {gate.OWN}" in e["text"] for e in got), got
                 job = job_of(box[0])
                 assert [p["id"] for p in job["pressed"]] == [own["id"]] and job["pressed"][0]["text"] == own["label"], job["pressed"]
                 got = call("/api/gate", {"job": box[0]["job"], "id": own["id"]})      # 同一題再按：已經過了
                 assert [e["text"] for e in got if e["channel"] == "system"] == ["那一題已經過了（之後又說了別的），按鈕不再有用；要的話再說一次。"] \
                     and fake.roles() == ["gate", "main"], got
-                # 網頁本身（無頭的 Chrome，evals/browser.py；這台沒有 Chrome 就略過）：打一句、列成按鈕（字是程式寫的）、點了照那一種做、按鈕收起來；
-                # 打字回了「對嗎？」（answerAsk）：不對只剩其他的時機、對就關掉那一排
+                # 網頁本身（無頭的 Chrome，evals/browser.py；這台沒有 Chrome 就略過）：打一句、列成按鈕（字是程式寫的）、每個按鈕下面一行理由、
+                # 點了照那一種做、按鈕收起來；照先前的答到了，答案下面放「去<領域>查最新的」；打字回了「對嗎？」（answerAsk）：不對只剩其他的時機、對就關掉那一排
                 from evals import browser
                 chrome = browser.chrome_path()
                 if chrome is None:
@@ -346,18 +482,27 @@ def main():
                 else:
                     page = browser.Page(chrome, os.path.join(tmp, "browser"))
                     cands = "[...chatLog.querySelectorAll('.skill-cands button')].map(b => b.textContent)"
-                    replies = "[...chatLog.querySelectorAll('.entry.assistant')].map(e => e.children[1].textContent)"
+                    whys = "[...chatLog.querySelectorAll('.skill-cands .gate-why')].map(b => b.textContent)"
+                    shown = "[...chatLog.querySelectorAll('.entry.assistant')].map(e => e.children[1].textContent)"
                     try:
                         page.go(url, ready="typeof sendMessage === 'function'")
                         fake = FakeChat(gate=[lambda m: pick(opt(gate.BUTTONS))], main=[say("網頁上照那一種做了。")])
                         ollama.chat = fake
                         page.js("msgBox.value = '幫我處理一下'; sendMessage(); 1")
                         labels = page.until(f"{cands}.length && {cands}", what="第一關列成按鈕")
-                        rest = [o for o in opts() if o["action"] != gate.BUTTONS]
                         assert labels == [o["label"] for o in rest] and fake.roles() == ["gate"], (labels, fake.roles())
+                        assert page.js(whys) == [o["why"] for o in rest], page.js(whys)
                         page.js(f"[...chatLog.querySelectorAll('.skill-cands button')][{[o['id'] for o in rest].index(own['id'])}].click(); 1")
-                        got = page.until(f"{replies}.includes('網頁上照那一種做了。') && {replies}", what="點了照那一種做")
+                        got = page.until(f"{shown}.includes('網頁上照那一種做了。') && {shown}", what="點了照那一種做")
                         assert page.js(f"{cands}.length") == 0 and fake.roles() == ["gate", "main"], (got, fake.roles())
+                        with staged(BG):
+                            fake = FakeChat(gate=[lambda m: pick(opt(gate.MAP), dom)], recall=[cite("在追：「K5 試跑」", "K5 在第 2 站。")])
+                            ollama.chat = fake
+                            page.js("msgBox.value = 'K5 到哪了？'; sendMessage(); 1")
+                            labels = page.until(f"{cands}.length && {cands}", what="答案下面的按鈕")
+                            assert labels == [f"去{dom['title']}查最新的"] and "K5 在第 2 站。" in page.js(shown), (labels, page.js(shown))
+                            assert dom["why"] in page.js(whys)[0] and "🧭 要現在的嗎？" in page.js("chatLog.innerText"), page.js(whys)
+                            assert fake.roles() == ["gate", "recall"], fake.roles()
                         bar = "[remindBar.classList.contains('show'), [...document.querySelectorAll('#remind-opts button')].map(b => b.textContent)]"
                         page.js("renderEvents([{channel: 'track', answered: {ask: 'a1', yes: false, text: '⏰ 好，不設這個時機。', "
                                 "others: [{id: 't1', key: 'k2', text: '第 2 站 到站'}], more: 0}}]); 1")
@@ -368,20 +513,19 @@ def main():
                         page.close()
             finally:
                 httpd.shutdown()
-            # CLI：列出來打編號；直接 Enter 不挑、這一句不進對話
+            # CLI：列出來（附理由）打編號；直接 Enter 不挑、這一句不進對話；照先前的答到了，回答之後列「去<領域>查最新的」
             import builtins
-            import contextlib
             import io
             from agent_core import cli
-            for typed, mains in ((opt(gate.OWN)["id"], 1), ("", 0)):
-                lines, asked = ["幫我處理一下", typed], []
+
+            def run_cli(typed, fake):
+                lines, asked = list(typed), []
 
                 def fake_input(prompt=""):
                     asked.append(prompt)
                     if not lines:
                         raise KeyboardInterrupt
                     return lines.pop(0)
-                fake = FakeChat(gate=[lambda m: pick(opt(gate.BUTTONS))], main=[say("好，我來看。")])
                 ollama.chat = fake
                 real, buf = builtins.input, io.StringIO()
                 builtins.input = fake_input
@@ -390,9 +534,20 @@ def main():
                         cli.main()
                 finally:
                     builtins.input = real
-                out = buf.getvalue()
-                assert asked.count("編號（直接 Enter＝不挑）: ") == 1 and "是哪一種？" in out, (asked, out[-800:])
+                return buf.getvalue(), asked
+            for typed, mains in ((own["id"], 1), ("", 0)):
+                fake = FakeChat(gate=[lambda m: pick(opt(gate.BUTTONS))], main=[say("好，我來看。")])
+                out, asked = run_cli(["幫我處理一下", typed], fake)
+                assert asked.count("編號（直接 Enter＝不挑）: ") == 1 and gate.ASKS[None] in out and f"  {own['id']}. {own['label']}——{own['why']}" in out, \
+                    (asked, out[-800:])
                 assert fake.roles().count("main") == mains and ("好，我來看。" in out) == bool(mains), (typed, fake.roles(), out[-800:])
+            fake = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT)), lambda m: pick(opt(gate.MAP), dom)],
+                            main=[say("好。")], recall=[cite("K7 在第 3 站", "K7 在第 3 站。")])
+            out, asked = run_cli(["記住：K7 在第 3 站", "K7 到哪了？", ""], fake)
+            assert [r for r in fake.roles() if r != "other"] == ["gate", "main", "gate", "recall"], fake.roles()
+            assert "→ 照地圖回，照第 " in out and "K7 在第 3 站。" in out and gate.ASKS[gate.FOUND] in out \
+                and f"  {dom['id']}. 去{dom['title']}查最新的——" in out and out.index("K7 在第 3 站。") < out.index(gate.ASKS[gate.FOUND]), out[-1500:]
+            assert asked.count("編號（直接 Enter＝不挑）: ") == 1, asked
 
         # ------------------------------------------------------------ 交辦：程式照原話組交辦單
         def t_task():
@@ -429,33 +584,219 @@ def main():
             assert "E_TEST_TIMEOUT at step 3" in fake.first("session")["messages"][-1]["content"], "領域 session 看得到附圖的分析"
             assert any(m["role"] == "user" and m["content"] == f"{said}\n\n{seen}" for m in agent.messages), "主 session 收到的那一則照舊（原話＋附圖的分析）"
 
-        # ------------------------------------------------------------ 直接回、照地圖回、自己做
+        # ------------------------------------------------------------ 直接回、自己做；第一關只看目錄
         def t_modes():
             agent.run_tool({"thought": "", "reply": "", "action": {"command": "scripts/ls_cmd.py", "args": "agent_core"}})
             rid = agent.last_result_id
             agent._append_tool_use_index(rid, agent.last_result_file, "（測試）列出 agent_core")   # 長的結果提煉完才寫這一行（tool_summary）
-            saved = agent.__dict__.get("background_status")
-            agent.background_status = lambda: ["- 在追：「S2」：派車 ✓ → 第 1 站…"]
-            sentence = prompt_files.load("harness/state_tail.md", "background_answer")
-            try:
+            book, _ = gate.load(agent.base_path)
+            what = {s["name"]: s["what"] for s in book["map"]["sections"]}
+            with staged(["- 在追：「ZQ7 試跑」：派車 ✓ → 第 1 站…"]):
                 seen = {}
-                for action in (gate.DIRECT, gate.MAP, gate.OWN):
+                for action in (gate.DIRECT, gate.OWN):
                     fake = FakeChat(gate=[lambda m, a=action: pick(opt(a))], main=[say("好。")])
                     ollama.chat = fake
                     flows.gate_turn("現在在追哪一個？", None, [])
                     seen[action] = (actions(fake.first("main")), fake.first("main")["messages"][-1]["content"], fake.first("gate")["messages"][1]["content"])
-                assert seen[gate.DIRECT][0] == [{"type": "null"}], seen[gate.DIRECT][0]
-                for action in (gate.MAP, gate.OWN):
-                    kinds = [a.get("properties", {}) for a in seen[action][0]]
-                    assert any("command" in p for p in kinds) and not any("task" in p for p in kinds), (action, kinds)
-                assert sentence in seen[gate.MAP][1] and sentence not in seen[gate.OWN][1] and sentence not in seen[gate.DIRECT][1]
-                listed = seen[gate.OWN][2]
-                assert "- 在追：「S2」：派車 ✓ → 第 1 站…" in listed and f"- 存過的結果 #{rid}（" in listed and "（測試）列出 agent_core" in listed, listed
+            assert seen[gate.DIRECT][0] == [{"type": "null"}], seen[gate.DIRECT][0]
+            kinds = [a.get("properties", {}) for a in seen[gate.OWN][0]]
+            assert any("command" in p for p in kinds) and not any("task" in p for p in kinds), kinds
+            listed = seen[gate.OWN][2]
+            track_sec, note_sec, result_sec = section("背景的追蹤"), section("背景的通知"), section("檢索清單")
+            assert f"- {track_sec}：1 行——{what[track_sec]}" in listed and f"- {note_sec}：沒有——{what[note_sec]}" in listed \
+                and re.search(rf"- {result_sec}：[1-9] 行——", listed), listed
+            assert "ZQ7" not in listed and f"#{rid}" not in listed and "（測試）列出 agent_core" not in listed, "第一關只看目錄，不給內容"
+            assert "「ZQ7 試跑」" in seen[gate.OWN][1], "主模型的現況照舊有背景的那幾行"
+            assert prompt_files.load("harness/state_tail.md", "recall_open", rids="#0").split("\n")[0] not in seen[gate.OWN][1]
+
+        # ------------------------------------------------------------ 拓樸的來源：背景分成在追的與通知；這段對話
+        def t_sources():
+            from web_app import track
+            st = {"problem": "讀不到事件資料庫", "trackings": [
+                {"status": "tracking", "line": "「K5 試跑」：派車 ✓ → 第 1 站…", "notices": [{"at": 2, "text": "「K5 試跑」第 1 站 到站"}],
+                 "reminders": [{"status": "waiting", "text": "第 2 站 到站", "said": "第二站到了跟我說"}, {"status": "said", "text": "第 1 站 到站", "said": ""}]},
+                {"status": "done", "line": "「K4 試跑」：派車 ✓ → 第 1 站 ✓ → 完成", "notices": [{"at": 1, "text": "「K4 試跑」走完了"}], "reminders": []}]}
+
+            class Svc:
+                def state(self):
+                    return st
+
+                def pending_ask(self):
+                    return None
+            assert agent.background_status is track.status_lines, "網頁登記的背景現況就是 status_lines"
+            saved = track._service.get("it")
+            track._service["it"] = Svc()
+            try:
+                src = agent.map_sources()
             finally:
                 if saved is None:
-                    agent.__dict__.pop("background_status", None)
+                    track._service.pop("it", None)
                 else:
-                    agent.background_status = saved
+                    track._service["it"] = saved
+            assert [r["text"] for r in src["背景的追蹤"]] == ["在追：「K5 試跑」：派車 ✓ → 第 1 站…", "└ 在等的提醒：第 2 站 到站（原話：第二站到了跟我說）",
+                                                           "走完了：「K4 試跑」：派車 ✓ → 第 1 站 ✓ → 完成"], src["背景的追蹤"]
+            assert [r["text"] for r in src["背景的通知"]] == ["通知：「K4 試跑」走完了", "通知：「K5 試跑」第 1 站 到站", "背景讀不到：讀不到事件資料庫"], src["背景的通知"]
+            assert src["在等的對嗎"] == [], src["在等的對嗎"]
+            # 這段對話：一句一行（人：／AI：），框架插入的與附圖的分析不算、AI 回的不是 JSON 不算，太長的截掉，只留最近的幾句
+            long = "很長的一句" * 100
+            keep = list(agent.messages)
+            with agent.messages_lock:
+                agent.messages[:] = [{"role": "system", "content": "（system）"}] + [
+                    {"role": "user", "content": f"第 {k} 句"} if k % 2 else {"role": "assistant", "content": json.dumps(say(f"回第 {k} 句"), ensure_ascii=False)}
+                    for k in range(1, 9)] + [{"role": "user", "content": "[tool result] 工具的結果"},
+                                             {"role": "user", "content": long + "\n\n[vision result]\n圖上寫的"},
+                                             {"role": "assistant", "content": "不是 JSON"}]
+            try:
+                dialog = [r["text"] for r in agent.map_sources()["這段對話"]]
+            finally:
+                with agent.messages_lock:
+                    agent.messages[:] = keep
+            assert len(dialog) == GATE_DIALOG_LINES and dialog[:-1] == ["AI：回第 4 句", "人：第 5 句", "AI：回第 6 句", "人：第 7 句", "AI：回第 8 句"][-(GATE_DIALOG_LINES - 1):], dialog
+            assert dialog[-1].startswith("人：很長的一句") and len(dialog[-1]) == GATE_LINE_CHARS and dialog[-1].endswith("…") \
+                and "圖上寫的" not in "".join(dialog) and "工具的結果" not in "".join(dialog), dialog[-1]
+
+        # ------------------------------------------------------------ 問先前的：載入、照先前的答、三種結果
+        def t_recall():
+            row = opt(gate.MAP)
+            dom = opt(gate.TASK, n=0)
+            track_sec, note_sec = section("背景的追蹤"), section("背景的通知")
+            book, _ = gate.load(agent.base_path)
+            said = "K5 到哪了？"
+            # 答到了：② 只看目錄、③ 照「要看」載入、④ 照那一行答，程式直接回（不叫主模型）
+            with staged(BG):
+                fake = FakeChat(gate=[lambda m: pick(row)], recall=[cite("在追：「K5 試跑」", "K5 在第 2 站 6 號點，到站中。")])
+                ollama.chat = fake
+                events = []
+                assert flows.gate_turn(said, None, events) is False
+                assert fake.roles() == ["gate", "recall"], fake.roles()
+                listed = fake.first("gate")["messages"][1]["content"]
+                assert f"- {track_sec}：3 行——" in listed and f"- {note_sec}：2 行——" in listed, listed
+                assert not any(w in listed for w in ("第 1 站 3 號點", "E_TEST_HOLD", "事件資料庫連不上")), "第一關只看目錄"
+                shown = fake.first("recall")["messages"][1]["content"]
+                assert said in shown and f"〈{track_sec}〉" in shown and "└ 在等的提醒：第 2 站 6 號點 這站做完" in shown \
+                    and "背景讀不到：事件資料庫連不上" in shown, shown
+                assert replies(events) == ["K5 在第 2 站 6 號點，到站中。"] and not [e for e in events if e["channel"] == "gate"], events
+                job = last_job()
+                loaded, n = job["loaded"], job["answer"]["lines"][0]
+                assert [x["n"] for x in loaded] == list(range(1, len(loaded) + 1)) and loaded[n - 1]["section"] == track_sec \
+                    and loaded[n - 1]["text"].startswith("在追：「K5 試跑」"), loaded
+                order = [s["name"] for s in book["map"]["sections"] if s["name"] in row["look"]]
+                got = list(dict.fromkeys(x["section"] for x in loaded))
+                assert {track_sec, note_sec} <= set(got) and got == [s for s in order if s in got], (got, order)
+                assert job["decision"]["case"] == gate.FOUND and job["decision"]["cited"] == [n] and job["decision"]["answer"] == "K5 在第 2 站 6 號點，到站中。" \
+                    and job["answer"]["error"] is None, job
+                assert any(e["channel"] == "progress" and f"照第 {n} 行" in e["text"] for e in events), events
+                assert agent.last_reply_program and agent.messages[-2] == {"role": "user", "content": said} \
+                    and json.loads(agent.messages[-1]["content"])["reply"] == "K5 在第 2 站 6 號點，到站中。", agent.messages[-2:]
+                assert [c["role"] for c in calls_of(job["id"])] == ["gate", "answer"]
+            # 載入的剛好是「要看」那幾節；那幾節一行都沒有：不叫 ④，算沒寫到、列按鈕（主 session 自己做、每個領域，附理由）
+            put(handbook, good.replace(look_line, f"- 要看：{note_sec}"))
+            try:
+                with staged(BG):
+                    fake = FakeChat(gate=[lambda m: pick(opt(gate.MAP))], recall=[cite("E_TEST_HOLD", "出事了：E_TEST_HOLD。")])
+                    ollama.chat = fake
+                    d = agent.start_turn("剛剛那個錯誤是什麼")
+                    shown = fake.first("recall")["messages"][1]["content"]
+                    assert [x["section"] for x in job_of(d)["loaded"]] == [note_sec, note_sec] and "第 1 站 3 號點" not in shown, shown
+                    assert d["case"] == gate.FOUND, d
+                    flows.run_turn([])
+                with staged([]):
+                    fake = FakeChat(gate=[lambda m: pick(opt(gate.MAP))])
+                    ollama.chat = fake
+                    n0 = len(agent.messages)
+                    d = agent.start_turn("剛剛那個錯誤是什麼")
+                    mine = [o for o in opts() if o["action"] in (gate.OWN, gate.TASK)]
+                    assert fake.roles() == ["gate"] and d["action"] == gate.BUTTONS and d["case"] == gate.MISSING and len(agent.messages) == n0, (fake.roles(), d)
+                    assert [b["id"] for b in d["buttons"]] == [o["id"] for o in mine] and [b["reason"] for b in d["buttons"]] == [o["why"] for o in mine] \
+                        and d["ask"] == gate.ASKS[gate.MISSING], d
+                    assert job_of(d)["loaded"] == [] and job_of(d)["answer"] is None
+            finally:
+                put(handbook, good)
+            # ④ 的出處程式核對：沒有的編號、沒有出處的答案不收，再問一次；還是不行算沒寫到。按了「主 session 自己做」照那一種做
+            with staged(BG):
+                fake = FakeChat(gate=[lambda m: pick(row)], recall=[{"reason": "（測試）", "lines": [99], "answer": "在第 9 站"},
+                                                                    {"reason": "（測試）", "lines": [], "answer": "在第 9 站"}])
+                ollama.chat = fake
+                n0 = len(agent.messages)
+                d = agent.start_turn(said)
+                assert fake.roles() == ["gate", "recall", "recall"] and d["action"] == gate.BUTTONS and d["case"] == gate.MISSING \
+                    and len(agent.messages) == n0, (fake.roles(), d)
+                again = fake.calls[2]["messages"]
+                assert again[-2]["role"] == "assistant" and again[-1]["content"].startswith("上一次回的不能用") and "[99]" in again[-1]["content"], again[-2:]
+                job = job_of(d)
+                assert job["answer"]["lines"] == [] and job["answer"]["answer"] == "" and "answer 有寫" in job["answer"]["error"], job["answer"]
+                fake = FakeChat(main=[say("我用自己的技能看看。")])
+                ollama.chat = fake
+                events = []
+                flows.gate_choose_turn(d["job"], opt(gate.OWN)["id"], events)
+                assert fake.roles() == ["main"] and agent.messages[n0] == {"role": "user", "content": said} and replies(events) == ["我用自己的技能看看。"], \
+                    (fake.roles(), events)
+            # 指著存過的結果、答案在那一筆裡面：交給主模型打開（有技能、不能交辦、動態區寫明哪一筆）
+            agent.run_tool({"thought": "", "reply": "", "action": {"command": "scripts/ls_cmd.py", "args": "agent_core"}})
+            rid = agent.last_result_id
+            agent._append_tool_use_index(rid, agent.last_result_file, "（測試）列出 agent_core 的檔案")
+            with staged([]):
+                fake = FakeChat(gate=[lambda m: pick(row)], recall=[cite(f"#{rid}（", "")], main=[say("那一筆是 agent_core 的檔案清單。")])
+                ollama.chat = fake
+                events = []
+                flows.gate_turn("剛剛列的那些再說一次", None, events)
+                assert fake.roles()[:3] == ["gate", "recall", "main"], fake.roles()
+                job = last_job()
+                assert job["decision"]["case"] == gate.OPEN and [str(r) for r in job["decision"]["open"]] == [str(rid)], job["decision"]
+                main = fake.first("main")
+                kinds = [a.get("properties", {}) for a in actions(main)]
+                assert any("command" in p for p in kinds) and not any("task" in p for p in kinds), kinds
+                assert prompt_files.load("harness/state_tail.md", "recall_open", rids=f"#{rid}") in main["messages"][-1]["content"]
+                fake = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT))])
+                ollama.chat = fake
+                agent.start_turn("好")
+                assert agent._gate_open is None, "下一句就不再寫「照先前的找到的」"
+            # 同時挑了領域：答到了答案下面多「去<領域>查最新的」（附理由），按了是新的一回合、照原話交辦；說了別的就過期
+            with staged(BG):
+                fake = FakeChat(gate=[lambda m: pick(row, dom)], recall=[cite("在追：「K5 試跑」", "K5 在第 2 站。")])
+                ollama.chat = fake
+                events = []
+                flows.gate_turn(said, None, events)
+                box = [e for e in events if e["channel"] == "gate"]
+                assert fake.roles() == ["gate", "recall"] and replies(events) == ["K5 在第 2 站。"] and len(box) == 1, (fake.roles(), events)
+                assert events.index(box[0]) > max(i for i, e in enumerate(events) if e["channel"] == "chat"), "按鈕在答案下面"
+                b = box[0]["buttons"]
+                assert [x["text"] for x in b] == [f"去{dom['title']}查最新的"] and b[0]["id"] == dom["id"] and box[0]["text"] == gate.ASKS[gate.FOUND] \
+                    and box[0]["title"] == "🧭 要現在的嗎？", box
+                assert track_sec in b[0]["reason"] and dom["why"] in b[0]["reason"], b[0]["reason"]
+                agent.turn_tool_runs = 5
+                d = agent.gate_choose(box[0]["job"], b[0]["id"])
+                assert d["action"] == gate.TASK and d["domain"] == dom["domain"] and agent.turn_tool_runs == 0, d
+                task = json.loads(agent._program_reply)["action"]["task"]
+                assert task["goal"] == said and task["items"] == [{"quote": said}] and agent.messages[-1] == {"role": "user", "content": said}, task
+                assert agent.gate_choose(box[0]["job"], b[0]["id"]) is None and job_of(box[0])["pressed"][-1]["text"] == f"去{dom['title']}查最新的"
+                agent.set_current_task("（清掉）")
+                fake = FakeChat(gate=[lambda m: pick(row, dom)], recall=[cite("在追：「K5 試跑」", "K5 在第 2 站。")])
+                ollama.chat = fake
+                d = agent.start_turn(said)
+                flows.run_turn([])
+                fake = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT))])
+                ollama.chat = fake
+                agent.start_turn("謝謝")
+                assert d["buttons"] and agent.gate_choose(d["job"], d["buttons"][0]["id"]) is None, "說了別的，答案下面的按鈕就過期"
+                # 答不到：照挑的另一個做（領域就交辦）
+                fake = FakeChat(gate=[lambda m: pick(row, dom)])
+                ollama.chat = fake
+                d = agent.start_turn("K5 的車是哪一台？")
+                assert fake.roles() == ["gate", "recall"] and d["action"] == gate.TASK and d["case"] == gate.MISSING and d["domain"] == dom["domain"], d
+                assert json.loads(agent._program_reply)["action"]["task"]["goal"] == "K5 的車是哪一台？"
+                agent.set_current_task("（清掉）")
+                # 「不清楚」的按鈕裡按了問先前的：也照先前的答（存在按的那一筆）
+                fake = FakeChat(gate=["RAW:x", "RAW:y"], recall=[cite("在追：「K5 試跑」", "K5 在第 2 站。")])
+                ollama.chat = fake
+                d = agent.start_turn(said)
+                assert d["case"] == gate.UNMATCHED, d
+                events = []
+                flows.gate_choose_turn(d["job"], row["id"], events)
+                job = job_of(d)
+                assert fake.roles() == ["gate", "gate", "recall"] and replies(events) == ["K5 在第 2 站。"], (fake.roles(), events)
+                assert job["pressed"][-1]["answer"]["answer"] == "K5 在第 2 站。" and job["pressed"][-1]["loaded"], job["pressed"]
+                assert [c["role"] for c in calls_of(d["job"])] == ["gate", "gate", "answer"]
 
         # ------------------------------------------------------------ 每一句存一筆
         def t_log():
@@ -464,16 +805,17 @@ def main():
             decision = agent.start_turn("你好")
             flows.run_turn([])
             job = job_of(decision)
-            store = agent.gate_store()
             with open(os.path.join(tmp, "prompts", "harness", "gate.md"), encoding="utf-8") as f:
                 prompt = hashlib.sha1(f.read().encode("utf-8")).hexdigest()[:12]
-            assert job["said"] == "你好" and job["model"] == agent.model and job["versions"] == {"handbook": knowledge.front(good)[0]["version"], "prompt": prompt}, job
+            assert job["said"] == "你好" and job["model"] == agent.model and job["versions"] == {
+                "handbook": knowledge.front(good)[0]["version"], "map": knowledge.front(good_map)[0]["version"], "prompt": prompt}, job
+            book, _ = gate.load(agent.base_path)
+            assert len(job["index"]) == len(book["map"]["sections"]) and all(x.startswith("- ") for x in job["index"]), job["index"]
             assert [o["id"] for o in job["options"]] == [o["id"] for o in opts()] and set(job["options"][0]) == {"id", "kind", "action", "domain", "label", "text"}
             assert job["ai"]["pick"] == [opt(gate.DIRECT)["id"]] and job["ai"]["reason"] == "（測試）" and job["ai"]["error"] is None and job["ai"]["ms"] >= 0
             assert {k: job["decision"][k] for k in ("action", "case", "kind")} == {"action": gate.DIRECT, "case": None, "kind": opt(gate.DIRECT)["kind"]}, job["decision"]
-            assert isinstance(job["state"], list) and job["pressed"] == [], job
-            with open(store.path(decision["job"], "calls.jsonl"), encoding="utf-8") as f:
-                calls = [json.loads(x) for x in f]
+            assert job["pressed"] == [] and "loaded" not in job and "state" not in job, job
+            calls = calls_of(decision["job"])
             assert [c["raw"] for c in calls] == ["不對", json.dumps(pick(opt(gate.DIRECT)), ensure_ascii=False)] and calls[0]["error"] and calls[1]["error"] is None
             assert all(c["role"] == "gate" and c["model"] == agent.model and c["system"] and "人說的話：你好" in c["user"] for c in calls[:1]), calls
 
@@ -486,7 +828,11 @@ def main():
             assert proc.returncode == 0, (proc.stdout[-1500:], proc.stderr[-1500:])
             with open(os.path.join(out, "runs.jsonl"), encoding="utf-8") as f:
                 rows = [json.loads(x) for x in f]
-            assert rows and all(r["ok"] for r in rows) and all(r["ai_calls"] == (0 if r["want"] == gate.PROGRAM else 1) for r in rows), rows
+            assert rows and all(r["ok"] for r in rows), [r for r in rows if not r["ok"]]
+            assert all(r["ai_calls"] == {gate.PROGRAM: 0, gate.MAP: 2}.get(r["want_action"], 1) for r in rows), rows
+            recalled = [r for r in rows if r["want_action"] == gate.MAP]
+            assert recalled and all(r["cited"] and r["answer_ms"] for r in recalled), recalled
+            assert {r["case"] for r in recalled} == {gate.FOUND, gate.OPEN}, "答到了、交給主 session 打開兩種都走過"
             assert len(os.listdir(os.path.join(out, "jobs", "fake"))) == len(rows)
             check = ("import sys; sys.path.insert(0, sys.argv[1]); import run\n"
                      "w = {'action': '交辦', 'domain': 'rmf_dispatch'}\n"
@@ -495,20 +841,33 @@ def main():
                      "assert run.judge({**w, 'keep_confirm': True}, {'action': '交辦', 'domain': 'rmf_dispatch'}, [('c1', True)], 1)[0] is False\n"
                      "assert run.judge({'action': '程式', 'answer': True}, {'action': '程式'}, [('c1', True)], 1) == (False, '叫了 AI 1 次')\n"
                      "assert run.judge({'action': '程式', 'answer': True}, {'action': '程式'}, [('c1', False)], 0)[0] is False\n"
-                     "assert run.judge(w, {'action': '交辦', 'domain': 'rmf_dispatch'}, [], 1) == (True, '')\n")
+                     "assert run.judge(w, {'action': '交辦', 'domain': 'rmf_dispatch'}, [], 1) == (True, '')\n"
+                     "m = {'action': '照地圖回', 'cite': ('通知', 'E1'), 'says': ('E1',)}\n"
+                     "ld = [{'n': 1, 'section': '在追的', 'text': 'K5 在第 2 站'}, {'n': 2, 'section': '通知', 'text': '出事 E1'}]\n"
+                     "ok = {'action': '照地圖回', 'case': run.FOUND, 'cited': [2], 'answer': '是 E 1'}\n"
+                     "assert run.judge(m, ok, [], 2, ld) == (True, ''), run.judge(m, ok, [], 2, ld)\n"
+                     "assert run.judge(m, {**ok, 'cited': [1]}, [], 2, ld)[0] is False\n"
+                     "assert run.judge(m, {**ok, 'answer': '不知道'}, [], 2, ld)[0] is False\n"
+                     "assert run.judge(m, {**ok, 'case': run.OPEN, 'answer': ''}, [], 2, ld)[0] is False\n"
+                     "assert run.judge({**m, 'open_ok': True, 'says': ()}, {**ok, 'case': run.OPEN, 'answer': ''}, [], 2, ld) == (True, '')\n"
+                     "assert run.judge(m, {'action': '列按鈕', 'case': '先前的沒有寫到'}, [], 2, ld)[0] is False\n")
             proc = subprocess.run([sys.executable, "-B", "-c", check, HERE], capture_output=True, text=True, timeout=120, env=env)
             assert proc.returncode == 0, proc.stderr[-1500:]
 
-        for name, fn in [("對話手冊寫錯的指出哪一節；手冊有問題時照「直接回」做、不叫第一關的 AI、通知寫明哪一節", t_handbook),
-                         ("清單照手冊與領域的清單列：加一個假的領域只有清單多一行；手冊、提示、程式不寫領域的名稱或說法", t_list),
-                         ("在等「對嗎？」時打的對／不對：程式照做、不叫 AI、不進對話；打了別的照第一關判、那一張寫在現況裡", t_confirm),
+        for name, fn in [("對話手冊與對話知識拓樸寫錯的指出哪一節（要看連不到也是）；有問題時照「直接回」做、不叫第一關的 AI、通知寫明哪一節", t_handbook),
+                         ("清單照手冊與領域的清單列：加一個假的領域只有清單多一行；手冊、拓樸、提示、程式不寫領域的名稱或說法", t_list),
+                         ("在等「對嗎？」時打的對／不對：程式照做、不叫 AI、不進對話；打了別的照第一關判、目錄只寫有一行；問剛剛問什麼照那一行答", t_confirm),
                          ("對不到：再問一次，還是不行列按鈕；第二次對得到照那一種做", t_unmatched),
-                         ("好幾個都像：做法不一樣只列那兩種（列按鈕那一種不列）；兩個領域照交辦做", t_several),
-                         ("不清楚：列按鈕、這一句先不進對話；網頁按了照那一種做、同一題再按照實說；無頭的 Chrome 真的點；打字回「對嗎？」那一排；CLI 打編號、直接 Enter 不挑", t_buttons),
+                         ("好幾個都像：做法不一樣只列那兩種（附理由）；兩個領域照交辦做；其中一種是問先前的先照先前的答", t_several),
+                         ("不清楚：列按鈕附理由、這一句先不進對話；網頁按了照那一種做、同一題再按照實說；無頭的 Chrome 真的點、看理由與答案下面的按鈕；"
+                          "打字回「對嗎？」那一排；CLI 打編號、直接 Enter 不挑、答了再列「去<領域>查最新的」", t_buttons),
                          ("交辦：程式照原話組交辦單（每一句一項；附圖時要做什麼接著附圖的分析），主模型不寫第一次的交辦；報告回來才可以再交辦", t_task),
-                         ("直接回只能回 null；照地圖回才多「照這幾行回答」；第一關看得到背景與最近存過的結果", t_modes),
-                         ("每一句存一筆：原話、地圖、清單、AI 挑的與為什麼、決定、版本、模型；calls.jsonl 每一次", t_log),
-                         ("真模型量測（run.py）本身：假的 AI 照答案挑每一句都對、程式照做的不叫 AI、每一次存一筆；判分指出哪裡不對", t_run)]:
+                         ("直接回只能回 null、自己做有技能沒交辦；第一關只看目錄（幾行），背景與存過的結果的內容不在第一關的提示裡", t_modes),
+                         ("拓樸的來源：背景的那幾行分成在追的（提醒跟著那一件）與通知；這段對話一句一行、截長、只留最近的", t_sources),
+                         ("問先前的：照要看載入、沒東西不叫 AI、出處程式核對；答到了程式直接回、指著存過的結果交給主模型打開、沒寫到列按鈕附理由；"
+                          "同時挑了領域：答到了多「去<領域>查最新的」、答不到交辦", t_recall),
+                         ("每一句存一筆：原話、目錄、清單、AI 挑的與為什麼、決定、手冊拓樸與提示的版本、模型；calls.jsonl 每一次", t_log),
+                         ("真模型量測（run.py）本身：假的 AI 照答案挑、照答案指那一行，每一句都對、程式照做的不叫 AI、每一次存一筆；判分指出哪裡不對", t_run)]:
             check(name, fn)
     finally:
         os.chdir(cwd)

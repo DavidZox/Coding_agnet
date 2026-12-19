@@ -162,6 +162,7 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         self.trajectory_seq = self._max_archived_id()
 
         self.last_reply_retry = None  # 最近一次 ask_ai 是否因「空白回覆」或「寫到長度上限被截斷」自動重試過（給 UI 顯示的說明），見 ask_ai
+        self.last_reply_program = False  # 最近一次 ask_ai 回的是第一關程式寫好的那一則（不是模型說的：reply_check 不核對）
         # 執行中回報進度的 callback（Web 執行工具時設定，把提煉、領域 session、低階執行器的進度推到右欄；CLI 直接 print）
         self.progress_callback = None
         # 在網頁的背景跑的技能（規格寫了 background：追蹤、提醒；direct.run_background）：網頁登記 名字 → 那一段（web_app/track.py 的 register）；
@@ -170,10 +171,11 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         self.background_skills = {}
         self._ui_events = []
         self.background_status = None
-        # 第一關（gate.py；〈role〉）：這一回合的做法（直接回、照地圖回、自己做、交辦；沒經過第一關是 None）、程式照原話組好的交辦那一則（ask_ai 先回它）、
-        # 列了按鈕在等人按的那一題
+        # 第一關（gate.py；〈role〉）：這一回合的做法（直接回、照地圖回、自己做、交辦；沒經過第一關是 None）、程式寫好的那一則（照原話組好的交辦、
+        # 照先前的答到了；ask_ai 先回它）、答案要打開的存過的結果（#編號，主模型接手）、列了按鈕在等人按的那一題
         self._gate_mode = None
         self._program_reply = None
+        self._gate_open = None
         self._gate_pending = None
 
     # ---------------------------------------------------------------- 🧠 主對話的模型與 thinking（Web Console 的「🧠 模型」）

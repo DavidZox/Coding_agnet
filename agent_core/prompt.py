@@ -10,7 +10,6 @@ import os
 import re
 from . import prompt_files
 from .config import BACKGROUND_TAIL_CHARS, MEMORY_MAX_CHARS
-from .gate import MAP
 
 # 摘要裡「看起來是技能」的名稱：反引號包住的 snake_case（可帶 scripts/ 前綴與 _cmd.py／.py 後綴），或 scripts/<x>_cmd.py
 _SKILL_REF_RE = re.compile(r"`(?:scripts/)?([a-z][a-z0-9]*(?:_[a-z0-9]+)+?)(?:_cmd)?(?:\.py)?`|scripts/([a-z][a-z0-9_]*?)_cmd\.py")
@@ -210,6 +209,7 @@ class PromptMixin:
             self._build_objective_prompt(),
             self.tool_use_index_pointer(),
             self._background_block(),
+            _st("recall_open", rids="、".join(f"#{r}" for r in self._gate_open)) if self._gate_open else "",
         ]
 
         body = "\n\n".join(b for b in blocks if b)
@@ -219,8 +219,8 @@ class PromptMixin:
     def _background_block(self):
         """網頁背景的現況（框架討論紀錄第 5 節〈mc1〉做法 3）：對話的地圖的現況（gate.waiting_lines：在等人回的「對嗎？」、在追的、在等的提醒、
         最近的通知；web_app/track.py 的 status_lines），最多 BACKGROUND_TAIL_CHARS 個字（照行截、寫明還有幾行）；沒有登記（CLI）、沒有在追也沒有通知
-        是空的（不寫）。「照這幾行回答，不用交辦去查」只在第一關挑了「問先前的」（照地圖回）時才加（〈role〉；〈mc1〉的查原因 D2：每一輪都有這一句時，
-        「第二站到了跟我說」三個模型都照它答、沒有設）。"""
+        是空的（不寫）。問先前的由第一關照載入的那幾行回答（gate.recall；〈role〉第一段），這裡不加字；主模型只在答案要打開存過的結果時接手
+        （build_state_tail 的 recall_open）。"""
         lines = self.waiting_lines()
         if not lines:
             return ""
@@ -231,5 +231,5 @@ class PromptMixin:
                 break
             kept.append(ln)
             used += len(ln) + 1
-        return _st("background", lines="\n".join(kept)) + ("\n" + _st("background_answer") if self._gate_mode == MAP else "")
+        return _st("background", lines="\n".join(kept))
 

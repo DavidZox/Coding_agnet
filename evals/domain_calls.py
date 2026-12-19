@@ -17,8 +17,8 @@ from agent_core.jobstore import JobStore
 
 
 def gate(decision):
-    """第一關的決定（agent.start_turn；〈role〉）→ 這一回合記的那一筆。"""
-    return {k: decision.get(k) for k in ("action", "case", "kind", "label", "domain", "reason", "job", "buttons")}
+    """第一關的決定（agent.start_turn；〈role〉）→ 這一回合記的那一筆（問先前的：照的那幾行、答案、要打開的存過的結果）。"""
+    return {k: decision.get(k) for k in ("action", "case", "kind", "label", "domain", "reason", "job", "buttons", "cited", "answer", "open")}
 
 
 def gate_stops(decision):

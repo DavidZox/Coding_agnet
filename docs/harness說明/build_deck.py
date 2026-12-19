@@ -693,7 +693,8 @@ rows = [["資料", "放在哪", "是什麼", "誰讀它", "怎麼長"]]
 for k, it in enumerate(D["data"]):
     rows.append([[(it["title"], {"bold": True, "color": T.ACCENT_4})], [(it["path"], {"size": 8})], it["what"],
                  [("\n".join(f"{r}" for r, _ in it["who"]), {"size": 7.5, "color": T.ACCENT_1})], it["grow"]])
-tb = table(s, 0.4, 1.45, 12.5, rows, [1.8, 2.2, 4.0, 2.4, 2.1], size=8.5, h_row=min(0.7, 5.55 / len(rows)))
+tb = table(s, 0.4, 1.45, 12.5, rows, [1.6, 1.9, 4.2, 2.3, 2.5], size=8.5, h_row=min(0.6, 4.6 / len(rows)))
+tb.table.rows[0].height = Inches(0.32)   # 標題列一行就夠；長的列自己撐高，整張要留在 7.1 吋以內
 for k in range(len(D["data"])):
     for p in tb.table.cell(k + 1, 0).text_frame.paragraphs:
         for r in p.runs:
@@ -704,14 +705,14 @@ for k, it in enumerate(D["data"]):
     s = content(it["title"], key=("data", k), sub=it["path"])
     x, w, y = 0.4, 4.3, 1.45
     text(s, x, y, w, 1.35, [[("是什麼", {"size": 10.5, "bold": True, "color": T.ACCENT_4})], [(it["what"], {"size": 10})]],
-         fill=T.ACCENT_4, tint=0.9, name="是什麼")
+         size=10, fill=T.ACCENT_4, tint=0.9, name="是什麼")
     y += 1.45
     text(s, x, y, w, 0.3, [[("誰讀它", {"size": 10.5, "bold": True, "color": T.ACCENT_1})]], margin=0.02, check=False)
-    hh = 0.32 + 0.42 * len(it["who"])
-    text(s, x, y + 0.3, w, hh, refs_items(it["who"], 9), fill=T.ACCENT_1, tint=0.92, after=3, name="誰讀它")
+    hh = 0.2 + 0.3 * len(it["who"])
+    text(s, x, y + 0.3, w, hh, refs_items(it["who"], 9), size=9, fill=T.ACCENT_1, tint=0.92, after=3, name="誰讀它")
     y += 0.3 + hh + 0.1
     text(s, x, y, w, 0.3, [[("怎麼長", {"size": 10.5, "bold": True, "color": T.ACCENT_3})]], margin=0.02, check=False)
-    text(s, x, y + 0.3, w, 0.85, [[(it["grow"], {"size": 10})]], fill=T.ACCENT_3, tint=0.9, name="怎麼長")
+    text(s, x, y + 0.3, w, 0.85, [[(it["grow"], {"size": 10})]], size=10, fill=T.ACCENT_3, tint=0.9, name="怎麼長")
     y += 1.25
     facts = [f for f in it["facts"] if f]
     if facts:
@@ -747,9 +748,10 @@ text(s, 6.8, 1.45, 6.1, 3.2, [[("領域這一層也一樣（使用者 2026-12-18
      fill=T.ACCENT_4, tint=0.94, after=8, name="領域")
 
 # 第 4 章最後：〈role〉（使用者 2026-12-19 定的）——文件照角色分兩套、中間兩張清單；實線＝現在就有、虛線＝要做（做了就改成實線）。
-# 第一步（主 session 的第一關，commit 4cf2b98）做好了：對話手冊、對話的地圖、第一關、交辦單由程式組改成實線；第二張清單與第二關還是虛線。
-s = content("文件照角色分兩套，中間用兩張清單接起來（第一步做好了）", key="role",
-            sub="使用者 12-19 定的（框架討論紀錄〈role〉）：懂的那一邊寫、要挑的那一邊讀；實線＝現在就有（第一步 12-19 做好），虛線＝第二步；①～⑤＝「第二站到了跟我說」照設計走的順序")
+# 第一步（主 session 的第一關，commit 4cf2b98）做好了：對話手冊、第一關、交辦單由程式組改成實線；第一段（問先前的）對話知識拓樸做好了；
+# 第二張清單與第二關還是虛線。
+s = content("文件照角色分兩套，中間用兩張清單接起來（第一步、第一段做好了）", key="role",
+            sub="使用者 12-19 定的（框架討論紀錄〈role〉）：懂的那一邊寫、要挑的那一邊讀；實線＝現在就有（第一步、第一段 12-19 做好），虛線＝第二步；①～⑤＝「第二站到了跟我說」照設計走的順序")
 for x, w, say, who in ((0.35, 3.85, "主 session（人 ↔ AI）：聽懂是哪一種事", "人"), (4.6, 4.1, "中間：兩張清單", "資料"),
                        (9.1, 3.85, "領域 session（AI ↔ 系統）：每個領域一套", "系統")):
     text(s, x, 1.45, w, 0.3, [[(say, {"size": 11, "bold": True, "color": ACTC[who]})]], margin=0.02, check=False)
@@ -757,9 +759,9 @@ chip(s, 0.35, 1.93, 1.05, 0.42, "人說一句", ACTC["人"], 10)
 box(s, 1.6, 1.8, 2.6, 0.7, "① 程式先做確定的", "「/」指令、按鈕；\n在等「對嗎？」時回的對／不對", "程式")
 arrow(s, 1.4, 2.14, 1.6, 2.14)
 box(s, 0.35, 2.75, 1.7, 1.3, "對話手冊", "第一關五種：一般對話、問先前的、主 session 自己做、領域的事、不清楚；非預期三種；不寫系統的名字", "資料", size=10)
-box(s, 2.35, 2.75, 1.85, 1.3, "對話的地圖（程式寫）", "現在的狀況：在等的「對嗎？」、背景在追的、在等的、最近的通知、最近 3 個存過的結果", "程式", size=10)
+box(s, 2.35, 2.75, 1.85, 1.3, "對話知識拓樸", "這段對話、存過的結果、在追的、通知、在等的「對嗎？」；第一關只看目錄，挑了問先前的才載入（第一段）", "資料", size=10)
 arrow(s, 2.2, 2.5, 2.2, 4.3)
-box(s, 0.35, 4.3, 3.85, 0.75, "② AI 第一關：從清單挑一種", "程式核對挑的在清單上、照那一種的做法做、記下挑了什麼與為什麼", "AI")
+box(s, 0.35, 4.3, 3.85, 0.75, "② AI 第一關：從清單挑一種", "程式核對挑的在清單上、照那一種的做法做（問先前的：載入那幾節、AI 照那幾行答、程式核對出處）", "AI")
 arrow(s, 1.2, 4.05, 1.2, 4.3)
 arrow(s, 3.27, 4.05, 3.27, 4.3)
 box(s, 0.35, 5.3, 3.85, 0.72, "挑到領域：程式從原話組交辦單", "主 session 的 AI 不寫交辦單，也就不會先答應「會通知你」", "程式")
@@ -795,7 +797,7 @@ for k, say in enumerate(("開頭：type、title、description（一句話）、v
 # 第一步做好之後：一句話從人到領域 session 走哪條路（使用者 12-19「人的問題 → 主 session 的上下文 → 對話手冊和對話知識拓樸 → 交辦單 → 領域 session
 # → 先前的流程，我有排錯再調整，簡報畫出來」）：中間一條是交辦這一條，左邊是第一關的 AI 看的三樣，右邊是挑到別的四種與主 session 的上下文
 s = content("第一關做好了：人的一句話怎麼走到領域 session", key="chain",
-            sub="〈role〉第一步（commit 4cf2b98）；中間①～⑥是挑到「領域的事」的那一條（例：「第二站到了跟我說」）；藍＝程式、橘＝AI、紫＝資料、紅＝人")
+            sub="〈role〉第一步（commit 4cf2b98）、第一段（問先前的，下一張）；中間①～⑥是挑到「領域的事」的那一條（例：「第二站到了跟我說」）；藍＝程式、橘＝AI、紫＝資料、紅＝人")
 CX, CW = 4.35, 4.0
 MID = CX + CW / 2
 chip(s, CX, 1.5, CW, 0.4, "人說一句（例：第二站到了跟我說）", ACTC["人"], 10)
@@ -815,7 +817,7 @@ for name, say, who, h in spine:
 # 左：第一關的 AI 看的三樣
 text(s, 0.35, 1.5, 3.75, 0.3, [[("② 的 AI 看的三樣（程式組好）", {"size": 10.5, "bold": True, "color": ACTC["AI"]})]], margin=0.02, check=False)
 left = [("人說的話", "整句原話", "人", 1.85, 0.5),
-        ("對話的地圖（對話知識拓樸）", "現在的狀況，程式寫：在等的「對嗎？」、背景在追的、在等的、最近的通知、最近 3 個存過的結果", "程式", 2.42, 0.78),
+        ("目錄（對話知識拓樸，程式寫）", "每一節一行：名稱、現在有幾行、是什麼；不給內容（挑了問先前的，程式才載入那幾節：下一張）", "程式", 2.42, 0.78),
         ("清單＝對話手冊＋領域的清單", "對話手冊第一關五種：一般對話、問先前的、主 session 自己做、領域的事、不清楚；「領域的事」程式換成每個領域一行（各領域 SKILLS.md 開頭那一句）",
          "資料", 3.27, 0.95)]
 for name, say, who, ly, lh in left:
@@ -834,13 +836,13 @@ text(s, 0.35, ty + 1.03, 3.75, 0.7, [[("領域 session 看：交辦單、原始�
 # 右上：使用者排的順序，調整一處
 text(s, 8.6, 1.5, 4.4, 1.6, [[("你排的：", {"size": 9.5, "bold": True}), ("人的問題 → 主 session 的上下文 → 對話手冊、對話知識拓樸 → 交辦單 → 領域 session → 先前的流程", {"size": 9.5})],
                             [("程式裡：", {"size": 9.5, "bold": True, "color": ACTC["程式"]}),
-                             ("中間的 ①～⑥。對話手冊、對話知識拓樸在 ②；主 session 的上下文移到 ⑥", {"size": 9.5})],
+                             ("中間的 ①～⑥。對話手冊在 ②；對話知識拓樸 ② 只看目錄，挑了問先前的才載入；主 session 的上下文移到 ⑥", {"size": 9.5})],
                             [("差一處：", {"size": 9.5, "bold": True, "color": ACTC["人"]}),
                              ("第一關只看左邊三樣，不看主 session 的上下文；走交辦這一條，主 session 的 AI 到報告回來（⑥）才出手", {"size": 9.5})]],
-     fill=ACTC["程式"], tint=0.93, after=4, margin=0.08, name="你排的")
+     size=9.5, fill=ACTC["程式"], tint=0.93, after=4, margin=0.08, name="你排的")
 # 右：挑到別的四種
 text(s, 8.6, 3.2, 4.4, 0.25, [[("③ 挑到別的四種", {"size": 10, "bold": True, "color": ACTC["程式"]})]], margin=0.02, check=False)
-branch = [("直接回", "主 session 的 AI 回答，這一輪不能用技能", "AI"), ("照地圖回", "照背景那幾行回答（多一句「照這幾行回答」）", "AI"),
+branch = [("直接回", "主 session 的 AI 回答，這一輪不能用技能", "AI"), ("問先前的", "程式載入那幾節、AI 照那幾行答、程式核對（下一張）", "程式"),
           ("自己做", "主 session 的 AI 用自己的技能（讀檔、算表、記住…）", "AI"), ("列按鈕", "看不出要做什麼、好幾個都像：人按一個 → 回到 ③", "人")]
 by = [3.48 + k * 0.5 for k in range(len(branch))]
 for (name, say, who), yy in zip(branch, by):
@@ -851,12 +853,69 @@ seg(s, 8.47, by[0] + 0.22, 8.47, by[-1] + 0.22, T.TEXT_2)
 box(s, 10.95, 3.48, 2.05, 1.44, "主 session 的上下文", "system prompt：AGENT.md、記憶、交辦一節、技能索引、檢索清單\n＋對話紀錄\n＋動態區：Objective、背景那幾行", "AI", size=9.5)
 for yy in by[:3]:
     arrow(s, 10.75, yy + 0.22, 10.95, yy + 0.22)
-text(s, 8.6, 5.48, 2.3, 0.5, [[("這三種：主 session 的 AI 照上下文回答 → 人", {"size": 8.5, "color": T.TEXT_2})]], margin=0.02, check=False)
+text(s, 8.6, 5.48, 2.3, 0.5, [[("直接回、自己做：主 session 的 AI 照上下文回答；問先前的答到了程式直接回", {"size": 8.5, "color": T.TEXT_2})]], margin=0.02, check=False)
 route(s, [(11.97, 4.92), (11.97, ys[5][0] + ys[5][1] / 2), (CX + CW, ys[5][0] + ys[5][1] / 2)], T.TEXT_2)
 text(s, 9.2, ys[5][0] + ys[5][1] / 2 - 0.25, 2.7, 0.22, [[("⑥ 也是用這一份", {"size": 8.5, "color": T.TEXT_2})]], margin=0, check=False)
 text(s, 0.35, 6.72, 12.6, 0.3, [[("每一句都記一筆：", {"size": 9, "bold": True, "color": ACTC["存檔"]}),
-                               ("logs/gate_jobs/<編號>/（原話、對話的地圖、清單、AI 挑的與為什麼、程式決定的、人按了什麼、手冊與提示的版本、花多久）", {"size": 9})]],
+                               ("logs/gate_jobs/<編號>/（原話、目錄、清單、AI 挑的與為什麼、載入的每一行與照先前的答、程式決定的、人按了什麼、手冊拓樸與提示的版本、花多久）", {"size": 9})]],
      margin=0.02, check=False)
+
+# 第一段（問先前的，使用者 12-19 第七次提、第八次定的流程：挑 → 按需載入 → 補齊 → 按鈕附理由）：一句「S1 到哪了？」走一次。
+# 目錄、載入的那幾行、按鈕與理由是 deck_data.recall_walk 照現在的程式算的；④ AI 回的是格式的例子（真模型量完換成實際那一次）。
+if D.get("recall"):
+    RC = D["recall"]
+    s = content("問先前的怎麼走：只看目錄 → 載入那幾節 → 照那幾行答 → 程式核對", key="recall",
+                sub=f"〈role〉第一段（對話手冊 {RC['versions']['handbook']}、對話知識拓樸 {RC['versions']['map']}）；例：背景在追 S1 時問「{RC['said']}」。"
+                    "目錄、載入的那幾行、按鈕與理由是現在的程式算的；④ AI 回的是格式的例子（真模型量完換成實際那一次）")
+    chip(s, 0.35, 1.5, 3.1, 0.4, f"人說一句：{RC['said']}", ACTC["人"], 10)
+    cols = ((0.35, 3.1), (3.65, 3.45), (7.3, 2.75), (10.25, 2.75))
+    heads = ("② 第一關看的目錄（程式寫）", f"③ 程式照「要看」載入（{len(RC['loaded'])} 行）", "④ AI 只照那幾行答", "⑤ 程式照結果決定")
+    whos = ("AI", "程式", "AI", "程式")
+    for (x, w), say, who in zip(cols, heads, whos):
+        text(s, x, 2.0, w, 0.3, [[(say, {"size": 10.5, "bold": True, "color": ACTC[who]})]], margin=0.02, check=False)
+    # ② 目錄：每一節一行，現在有幾行；不給內容
+    text(s, 0.35, 2.32, 3.1, 2.25, [[(ln, {"size": 8})] for ln in RC["index"]], size=8, fill=ACTC["程式"], tint=0.92, after=3, margin=0.06, name="目錄")
+    box(s, 0.35, 4.7, 3.1, 0.78, f"AI 挑：{RC['kind']}", "只看原話、目錄、清單（不看內容）；也挑了領域的，那一個是答不到時的下一步", "AI", size=10)
+    text(s, 0.35, 5.55, 3.1, 0.9, [[("要看（對話手冊〈" + RC["kind"] + "〉）：", {"size": 8.5, "bold": True, "color": ACTC["資料"]}),
+                                   ("、".join(RC["look"]), {"size": 8.5})]], fill=ACTC["資料"], tint=0.92, margin=0.06, name="要看")
+    # ③ 載入的那幾行：一節一段、一行一個編號
+    body, last = [], None
+    for x in RC["loaded"]:
+        if x["section"] != last:
+            body.append([(f"〈{x['section']}〉", {"size": 8, "bold": True, "color": ACTC["資料"]})])
+            last = x["section"]
+        body.append([(f"{x['n']}. ", {"size": 8, "bold": True}), (x["text"], {"size": 7.5})])
+    text(s, 3.65, 2.32, 3.45, 3.3, body, fill=ACTC["程式"], tint=0.92, after=2, margin=0.06, name="載入的")
+    text(s, 3.65, 5.7, 3.45, 0.75, [[("只載入「要看」那幾節；一行都沒有就不叫 AI，直接算沒寫到。這段對話最近 6 句、存過的結果最近 3 筆（一筆只有存檔時寫的一句）",
+                                     {"size": 8.5, "color": T.TEXT_2})]], margin=0.02, check=False)
+    # ④ AI 回的（格式的例子）＋程式核對
+    ex = RC["example"]
+    text(s, 7.3, 2.32, 2.75, 2.0, [[("例（格式）", {"size": 8.5, "bold": True, "color": ACTC["AI"]})],
+                                  [(f'"reason": "{ex["reason"]}"', {"size": 8})], [(f'"lines": {ex["lines"]}', {"size": 8})],
+                                  [(f'"answer": "{ex["answer"]}"', {"size": 8})]], fill=ACTC["AI"], tint=0.9, after=3, margin=0.06, name="④")
+    box(s, 7.3, 4.45, 2.75, 1.1, "程式核對出處", "lines 都要是載入的編號；有答案一定要有行（沒有出處的不收）；不對再問一次，還是不行算沒寫到", "程式", size=10)
+    # ⑤ 三種結果
+    outs = (("答到了 → 程式直接回", "這一則不叫主 session 的 AI；也挑了領域的，答案下面多一個按鈕（附理由）", "程式", 2.32, 0.8),
+            ("指著存過的結果 → 主 session 打開", "答案在 #N 的內容裡：交給主 session 的 AI 打開再答（這一輪不能交辦）", "AI", 3.97, 0.8),
+            ("沒寫到 → 列按鈕問交給哪裡查", "主 session 自己做、每個領域；每個按鈕附理由", "人", 4.85, 0.7))
+    for name, say, who, yy, hh in outs:
+        box(s, 10.25, yy, 2.75, hh, name, say, who, size=9.5)
+    fl = RC["follow"][0]
+    chip(s, 10.35, 3.17, 2.55, 0.28, fl["text"], ACTC["人"], 8.5)
+    # 理由＝程式寫的那一段＋領域清單上那一句（很長，網頁上整句都有）；這裡只留到那一句的第一個冒號
+    head, sep, tail = fl["reason"].partition("查現在的：")
+    why = head + sep + tail.split("：")[0] + "…" if sep else fl["reason"]
+    text(s, 10.25, 3.46, 2.75, 0.47, [[("理由：", {"size": 7, "bold": True, "color": T.TEXT_2}), (why, {"size": 7, "color": T.TEXT_2})]],
+         margin=0.02, check=False)
+    text(s, 10.25, 5.6, 2.75, 0.85, [[("沒寫到時問的：", {"size": 8, "bold": True}), (RC["ask_missing"], {"size": 8})],
+                                    [("　".join(b["text"] for b in RC["missing"]), {"size": 7.5, "color": T.TEXT_2})]],
+         size=8, fill=ACTC["人"], tint=0.93, margin=0.05, name="沒寫到")
+    for (x1, w1), (x2, _) in zip(cols[:-1], cols[1:]):
+        arrow(s, x1 + w1 + 0.02, 3.4, x2 - 0.02, 3.4)
+    text(s, 0.35, 6.55, 12.6, 0.48, [[("每一句都記一筆：", {"size": 9, "bold": True, "color": ACTC["存檔"]}),
+                                     ("logs/gate_jobs/<編號>/（目錄、載入的每一行、④ 回的：為什麼、哪幾行、答案、花多久；程式怎麼判）　", {"size": 9})],
+                                    refs_items(RC["refs"], 8)[0] + [("　" + "　".join(r + "　" + say for r, say in RC["refs"][1:]), {"size": 8, "color": T.ACCENT_1})]],
+         margin=0.02, check=False)
 
 # ---------------------------------------------------------------- 第 8 章（vision_data.py 的資料；vision_slides.py）
 if D.get("vision"):

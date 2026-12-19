@@ -283,19 +283,31 @@ def main():
             print(f"📥 User Tokens: {user_tokens}")
 
             # 第一關（agent_core/gate.py，〈role〉）：記下這句話（任務線）→ AI 從清單挑一種 → 程式照做法接著做；
-            # 看不出是哪一種、兩種都像時列出來讓你挑（網頁是按鈕），不挑就照常等下一句
+            # 看不出是哪一種、兩種都像、先前的沒寫到時列出來讓你挑（網頁是按鈕，每個附理由），不挑就照常等下一句；
+            # 照先前的答到了，回答之後列「去<領域>查最新的」
             decision = agent.start_turn(user_msg)
             for notice in agent.pop_notices():   # 對話手冊有問題（照「直接回」做）
                 print(notice)
-            print(f"🧭 第一關：「{decision.get('label') or '—'}」→ {decision['action']}" + (f"（{decision['reason']}）" if decision.get("reason") else ""))
-            while decision["action"] == GATE_BUTTONS:
-                print("是哪一種？" + "  ".join(f"{b['id']}. {b['text']}" for b in decision["buttons"]))
+            ran = False
+            while True:
+                cited = f"，照第 {'、'.join(map(str, decision['cited']))} 行" if decision.get("cited") else ""
+                if not ran:
+                    print(f"🧭 第一關：「{decision.get('label') or '—'}」→ {decision['action']}{cited}"
+                          + (f"（{decision['reason']}）" if decision.get("reason") else ""))
+                if not ran and decision["action"] not in (GATE_BUTTONS, GATE_PROGRAM):     # 程式照做的（回「對嗎？」）只有網頁有
+                    execute_turn()
+                ran = True
+                if not decision.get("buttons"):
+                    break
+                print(decision["ask"])
+                for b in decision["buttons"]:
+                    print(f"  {b['id']}. {b['text']}" + (f"——{b['reason']}" if b.get("reason") else ""))
                 pick = input("編號（直接 Enter＝不挑）: ").strip()
                 if not pick:
                     break
-                decision = agent.gate_choose(decision["job"], pick) or decision
-            if decision["action"] not in (GATE_BUTTONS, GATE_PROGRAM):     # 程式照做的（回「對嗎？」）只有網頁有
-                execute_turn()
+                nxt = agent.gate_choose(decision["job"], pick)
+                if nxt is not None:
+                    decision, ran = nxt, False
 
         except KeyboardInterrupt:
             print("\n👋 Bye")

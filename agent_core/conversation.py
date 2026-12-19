@@ -17,7 +17,7 @@ class ConversationMixin:
         另外記下說話的時間（_user_said），壓縮時逐字保留使用者原話（_keep_user_words）要用。"""
         self.current_task = text
         self.begin_turn()         # 新的回合：卡住偵測與「沒執行卻說做完」的計數歸零（turn_guard.py）
-        self._gate_mode = self._program_reply = None    # 這一回合的做法由第一關重新設（gate.start_turn）
+        self._gate_mode = self._program_reply = self._gate_open = None    # 這一回合的做法由第一關重新設（gate.start_turn）
         if text:
             self.task_history = (self.task_history + [text])[-TASK_HISTORY_KEEP:]
             self._user_said.append({"ts": time.strftime("%m-%d %H:%M"), "text": text})
@@ -56,10 +56,11 @@ class ConversationMixin:
         return snapshot
 
     def ask_ai(self):
-        if self._program_reply:       # 第一關挑到領域：程式照原話組好的交辦（gate.start_turn），這一則不叫模型
+        if self._program_reply:       # 第一關程式寫好的這一則（gate.start_turn：挑到領域照原話組的交辦、照先前的答到了），不叫模型
             raw, self._program_reply = self._program_reply, None
-            self.last_eval_tokens, self.last_reply_retry, self.auto_compressed = 0, None, False
+            self.last_eval_tokens, self.last_reply_retry, self.auto_compressed, self.last_reply_program = 0, None, False, True
             return raw
+        self.last_reply_program = False
         try:
             with self.messages_lock:
                 if self.messages and self.messages[0]['role'] == 'system':

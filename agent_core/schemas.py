@@ -104,6 +104,15 @@ def gate_schema(ids):
     return {"type": "object", "properties": props, "required": list(props)}
 
 
+def recall_schema(n):
+    """第一關挑了「問先前的」之後照先前的答（agent_core/gate.py 的 recall；〈role〉第一段）：reason——一句為什麼（先寫）；lines——答案寫在
+    程式載入的哪幾行（1～n 的編號，可以是空的）；answer——照那幾行回答（沒寫到是空字串）。"""
+    props = {"reason": _text(PICK_REASON_CHARS),
+             "lines": {"type": "array", "items": {"type": "integer", "enum": list(range(1, n + 1))}, "maxItems": n},
+             "answer": _text(DOMAIN_ANSWER_CHARS)}
+    return {"type": "object", "properties": props, "required": list(props)}
+
+
 def hear_schema(ids, none):
     """聽懂人說的話（agent_core/hear.py；〈st4r2〉用說的設提醒）：reason——一句為什麼（先寫，再挑）；pick——程式列的編號或 none（都不是）。
     「是不是剛好那一刻」2026-12-18 拿掉（三個模型都判不準；人反正要按「對」）。"""

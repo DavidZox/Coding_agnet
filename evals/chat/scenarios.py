@@ -180,6 +180,54 @@ def _docker_ctl(args, agent):
     return f"[PASS] 已{ {'restart': '重新啟動', 'stop': '停止', 'start': '啟動'}.get(p['action'], p['action'])}容器 '{p['container']}'"
 
 
+# 調度系統（假的；框架討論紀錄第 5 節〈role〉第一段：評測世界前後一致）：跟背景那幾行（_BG_LINES）同一個時刻的一幀即時畫面與資源監控——
+# 「S1 模擬：兩站」第 1 站 8 號點「FR取貨」做完、第 2 站 15 號點「FL取貨」tb1 接下了、在 72 號點往 15 號點的路上；「S2 模擬：三站」（_bg_track
+# 認得的那一包）剛送出、第 1 站在 raw 等車（只有 tb1，在忙）。以前的假 api_query 不管查什麼都回「工作包：0 筆」，跟背景與 track 對不上。
+# api_query 照真的腳本與真的說明檔（skills_system/services/rmf.json）讀這一份（_api_query），格式跟真的一樣。
+_RMF_T = 1797600052.0
+_S1, _S2 = "3f0c9e2a-51d4-4b8e-9a61-7c2d0e5b1a01", "8a7d1c3e-2b9f-4e06-b1d2-5f9c3a6e2b02"
+_S1_ITEM, _S2_ITEM = f"{_S1}::0::1::e5c1-2", f"{_S2}::0::0::e5c1-3"
+RMF_DATA = {
+    ("get", "/api/topology"): {"nodes": [{"id": "8", "name": "FR取貨"}, {"id": "15", "name": "FL取貨"}, {"id": "72", "name": ""}]},
+    ("stream", "/api/ws"): {
+        "step_counter": 2400, "raw_tasks": [{"id": _S2_ITEM, "robot": "", "station": "8", "age": 6}], "processing_tasks": [],
+        "overpending_tasks": [], "buffer_tasks": [], "events": [],
+        "robots": {"tb1": {"status": "ONLINE", "state": "duty", "real_state": "running", "last_task_id": _S1_ITEM, "target_id": "15"}},
+        "orchestrtor": {"step_counter": 1800, "events": [], "packages": [
+            {"package_id": _S1, "task": "S1 模擬：兩站", "status": "RUNNING", "station_index": 1, "station_count": 2, "stations": ["8", "15"],
+             "items_done": 1, "items_total": 2, "updated_at": _RMF_T - 20,
+             "current_item": {"item_id": _S1_ITEM, "station": "15", "status": "DISPATCHED", "robot_id": "tb1", "waiting_for_robot": False}},
+            {"package_id": _S2, "task": "S2 模擬：三站", "status": "RUNNING", "station_index": 0, "station_count": 3, "stations": ["8", "15", "8"],
+             "items_done": 0, "items_total": 1, "updated_at": _RMF_T - 6,
+             "current_item": {"item_id": _S2_ITEM, "station": "8", "status": "DISPATCHED", "robot_id": None, "waiting_for_robot": True}}]}},
+    ("get", "/api/resources"): {
+        "available": True, "age_sec": 0.4, "stamp": _RMF_T, "areas": [], "events": [],
+        "occupancies": [{"robot_id": "tb1", "resource_id": "72->15", "basis": "on_edge", "since": _RMF_T - 8}],
+        "robots": [{"robot_id": "tb1", "seen": True, "online": True, "state": "running", "activity": "moving", "item_id": _S1_ITEM,
+                    "item_stage": "confirmed", "target_station": "15"}],
+        "stations": [{"station_id": "15", "occupants": [], "users": ["tb1"], "granted": [_S1_ITEM], "queue": []},
+                     {"station_id": "8", "occupants": [], "users": [], "granted": [], "queue": [_S2_ITEM]}],
+        "items": [{"item_id": _S1_ITEM, "package_id": _S1, "station": "15", "robot_id": "tb1", "stage": "confirmed"},
+                  {"item_id": _S2_ITEM, "package_id": _S2, "station": "8", "robot_id": "", "stage": "waiting"}]},
+}
+
+
+def _api_query(args, agent):
+    """比照真實腳本：參數照 api_query 的 parse_args、查法照真的說明檔與真的 run_view，讀上面這一份（--watch 當成讀一次）；
+    這個假世界只有調度系統的查法（路徑、說明、別的服務沒有）。"""
+    import copy
+    from skills_system.scripts import api_query_cmd as qc
+    p = qc.parse_args(list(args))
+    if p["error"]:
+        return p["error"]
+    svc = qc.ac.load_services()[0].get(p["service"] or "")
+    if svc is None or p["service"] != "rmf" or (p["query"] or "") not in svc.spec["views"]:
+        return "[ERROR] （評測環境）這個假的世界只有調度系統的查法：api_query rmf <查法> [對象]。"
+    ctx = qc.Ctx(svc, "http://127.0.0.1:9")
+    ctx.cache.update(copy.deepcopy(RMF_DATA))
+    return qc.run_view(ctx, p["query"], p["target"], p["limit"])
+
+
 COMMON_FIXTURES = {
     "docker_containers_cmd.py": lambda args, agent: containers_table(),
     "docker_open_cmd.py": _docker_open,
@@ -189,7 +237,7 @@ COMMON_FIXTURES = {
     "ROS2_node_list_cmd.py": _node_list,
     "ROS2_node_info_cmd.py": _node_info,
     "docker_ctl_cmd.py": _docker_ctl,
-    "api_query_cmd.py": lambda args, agent: "[PASS] 調度系統（fih_rmf_system 的 web_console）｜工作包：0 筆",
+    "api_query_cmd.py": _api_query,
 }
 # 在臨時副本裡真的執行的腳本（不碰外部世界）
 REAL_SCRIPTS = {"result_grep_cmd.py", "result_view_cmd.py", "result_list_cmd.py", "modify_memory_cmd.py",

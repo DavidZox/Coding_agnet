@@ -360,6 +360,31 @@ def t_views_from_snapshot_data():
 
 
 
+def t_package_names():
+    """工作包的查法列人取的名字、用名字的開頭找得到（〈role〉第一段的評測世界一致：調度系統的快照每一包帶著 task——網頁的標題看它、
+    fih_rmf_system 的 ORC-D09——說明檔以前沒列，查法看不到名字、也不能用名字找）；沒有名字的包（舊的網頁格式）那一行不寫名字（假的快照，不連網路）"""
+    qc, ac = load("api_query_cmd"), load("_api_common")
+    with open(os.path.join(PROJECT, "skills_system", "services", "rmf.json"), encoding="utf-8") as fh:
+        spec = json.load(fh)
+    ctx = qc.Ctx(ac.Service("rmf", spec), "http://127.0.0.1:9")
+    ctx.tables.update({"node": {"7": "p7", "9": "p9"}, "area": {}})
+    pk = [{"package_id": "a1b2-0001", "task": "P1 試跑：兩站", "status": "RUNNING", "station_index": 1, "station_count": 2, "stations": ["7", "9"],
+           "updated_at": 2, "current_item": {"item_id": "a1b2-0001::0::1::x-2", "station": "9", "status": "DISPATCHED", "robot_id": "amr_07"}},
+          {"package_id": "a1b2-0002", "task": "P12 試跑：三站", "status": "RUNNING", "station_index": 0, "station_count": 3,
+           "stations": ["9", "7", "9"], "updated_at": 1},
+          {"package_id": "a1b2-0003", "task": "", "status": "COMPLETED", "station_count": 1, "stations": ["7"], "updated_at": 0}]
+    ctx.cache[("stream", "/api/ws")] = {"step_counter": 5, "raw_tasks": [], "processing_tasks": [], "robots": {},
+                                        "orchestrtor": {"step_counter": 9, "packages": pk, "events": []}, "events": []}
+    out = qc.run_view(ctx, "packages", None, None)
+    assert "- a1b2-0001：名字 P1 試跑：兩站｜RUNNING｜已走完的站數 1｜共幾站 2｜目前這一站 p9" in out, out
+    assert "- a1b2-0003：COMPLETED｜共幾站 1" in out and "名字 ｜" not in out, "沒有名字的包不寫名字"
+    for target in ("P1", "P1 試跑：兩站"):
+        out = qc.run_view(ctx, "packages", target, None)
+        assert f"（只看 {target}）" in first_line(out) and "a1b2-0001" in out and "a1b2-0002" not in out and "a1b2-0003" not in out, (target, out)
+    assert first_line(qc.run_view(ctx, "packages", "P", None)).startswith("[ERROR]"), "名字的開頭要是整個字（P 不算 P1 的開頭）"
+    assert "a1b2-0002" in qc.run_view(ctx, "snapshot", "P12", None), "即時畫面也用名字找得到"
+
+
 def t_rmf_hidden_fields():
     """資源監控的機器人與站點也列查證要用的欄位（第 28 步，框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉：資料地圖寫的欄位，查法要看得到）：
     暫停派遣與原因、失效判斷與原因、定位不到與最近的點（只在是的時候寫）、站的種類；平常的車那一行不變（假的快照，不連網路）"""

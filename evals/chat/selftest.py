@@ -525,6 +525,37 @@ def main():
             bg = [s for s in scen.SCENARIOS if s["id"].startswith("bg_")]
             assert len(bg) == 6 and all(s["state"]["background_status"]()[:3] == scen._BG_LINES for s in bg), "六句都帶著背景現況"
 
+        def t_eval_dispatch_world():
+            # 評測世界前後一致（框架討論紀錄第 5 節〈role〉第一段）：假的 api_query 跑真的腳本與真的說明檔，讀一份假的即時畫面——背景在追的那一包、
+            # 假的 track 認得的那一包，工作包的清單都列得出名字、用名字的開頭找得到；背景寫的那一站、那台車、車在哪，查法寫的一樣
+            # （以前不管查什麼都回「工作包：0 筆」）
+            import importlib.util
+            here, path0 = os.getcwd(), list(sys.path)
+            spec = importlib.util.spec_from_file_location("chat_scenarios_world", os.path.join(PROJECT, "evals", "chat", "scenarios.py"))
+            scen = importlib.util.module_from_spec(spec)
+            try:
+                spec.loader.exec_module(scen)
+            finally:
+                os.chdir(here)
+                sys.path[:] = path0
+            query = scen.COMMON_FIXTURES["api_query_cmd.py"]
+            listed = query(["rmf", "packages"], agent)
+            tracked = [re.search(r"在追：「([^」]+)」", ln).group(1) for ln in scen._BG_LINES if ln.startswith("- 在追：")]
+            known = re.search(r"開始追「([^」]+)」", scen._bg_track("S2")[0]).group(1)
+            assert tracked and listed.startswith("[PASS]") and all(f"名字 {n}｜" in listed for n in tracked + [known]), (tracked, known, listed[:600])
+            for name in tracked + [known]:
+                one = query(["rmf", "packages", name.split()[0]], agent)
+                rows = [ln for ln in one.splitlines() if ln.startswith("- ")]
+                assert len(rows) == 1 and f"名字 {name}｜" in rows[0], (name, one[:600])
+            s1 = next(ln for ln in query(["rmf", "packages", tracked[0]], agent).splitlines() if ln.startswith("- "))
+            step = re.search(r"→ 第 (\d+) 站 (\d+) 號點「([^」]+)」：派出", scen._BG_LINES[0])
+            assert step and f"已走完的站數 {int(step.group(1)) - 1}｜" in s1 and f"目前這一站 {step.group(3)}｜" in s1, (step and step.groups(), s1)
+            car = re.search(r"｜(\w+) 在 (\d+) 號點往 (\d+) 號點「([^」]+)」的路上", scen._BG_LINES[0])
+            assert car and f"負責的車 {car.group(1)}" in s1, (car and car.groups(), s1)
+            robot = query(["rmf", "robots", car.group(1)], agent)
+            assert f"位置 id {car.group(2)}→{car.group(4)}｜依據 在路段上" in robot and f"目標 {car.group(4)}" in robot, robot
+            assert query(["rmf", "/api/topology"], agent).startswith("[ERROR]") and query(["rmf", "packages", "--limit", "x"], agent).startswith("[ERROR]")
+
         def t_guard_previous():
             # 確認關卡寫出之前做過同樣的動作（框架討論紀錄第 45 輪）：同一個技能、同樣的參數照 actions_index.md 記的寫法比；
             # 沒做過的跟以前一樣，做過兩次寫「一共 2 次」，參數不一樣的不寫；不擋（照樣要確認）
@@ -702,15 +733,18 @@ def main():
                 want = ("## 背景（網頁的追蹤與提醒，程式寫的現況）\n- 在追：「S2」：派車 ✓ → 第 1 站…（等了 3 秒）\n"
                         "  - 在等的提醒：第 2 站 到站（原話：第二站到了跟我說）\n- 通知：n2\n- 通知：n3\n- 通知：n4")
                 assert agent.build_state_tail().endswith(want), agent.build_state_tail()[-400:]
-                agent._gate_mode = MAP              # 第一關挑了「照地圖回」才加「照這幾行回答」（〈role〉；每一輪都有時「第二站到了跟我說」照它答、沒有設）
+                # 照地圖回本身不加字（〈role〉第一段：問先前的由第一關照載入的那幾行回答）；答案要打開存過的結果時才多一段 recall_open（寫明哪幾筆）
+                agent._gate_mode = MAP
                 try:
-                    assert agent.build_state_tail().endswith(want + "\n" + prompt_files.load("harness/state_tail.md", "background_answer"))
+                    assert agent.build_state_tail().endswith(want), agent.build_state_tail()[-300:]
+                    agent._gate_open = ["7", "9"]
+                    assert agent.build_state_tail().endswith(want + "\n\n" + prompt_files.load("harness/state_tail.md", "recall_open", rids="#7、#9"))
                 finally:
-                    agent._gate_mode = None
+                    agent._gate_mode = agent._gate_open = None
                 svc.st = {"problem": "讀不到事件資料庫", "trackings": [
                     {"status": "done", "line": f"「W{k:02d}」：派車 ✓ → 第 1 站 ✓ → 第 2 站 ✓ → 完成", "notices": [], "reminders": []} for k in range(60)]}
                 tail = agent.build_state_tail()
-                block = tail.split("## 背景（網頁的追蹤與提醒，程式寫的現況）\n")[1].split("\n使用者問背景")[0]
+                block = tail.split("## 背景（網頁的追蹤與提醒，程式寫的現況）\n")[1]
                 more = re.search(r"…（還有 (\d+) 行沒寫）$", block)
                 assert more and len(block) <= BACKGROUND_TAIL_CHARS + 30 and block.count("- 走完了：") + int(more.group(1)) == 61, block[-200:]
             finally:
@@ -785,6 +819,7 @@ def main():
                          ("確認關卡寫出之前做過同樣的動作：同一個技能、同樣的參數；沒做過、參數不一樣的不寫；做過兩次寫一共幾次", t_guard_previous),
                          ("主對話評測的派工單假工具比照真的腳本：參數錯回腳本的 [ERROR]、--dry-run 回尚未送出、其他回已送出", t_fixture_ctl_like_script),
                          ("主對話評測的背景追蹤與提醒（〈mc1〉規則 4）：skill_args 只看那個技能自己的參數；假的 track、remind 回的字跟真的一字不差", t_eval_background),
+                         ("評測世界前後一致（〈role〉第一段）：假的 api_query 跑真的腳本與說明檔，背景在追的、track 認得的那一包都列得出名字、用名字找得到，站、車、位置跟背景寫的一樣", t_eval_dispatch_world),
                          ("工具的參數每一個都只有反引號（「``」）是沒有參數；跟別的參數寫在一起的照舊", t_args_backticks),
                          ("對話框直接叫技能（「/<技能名> <參數>」，〈mc1〉）：不叫 AI；讀不懂照實說用法；會改東西的經過確認關卡（拒絕的記下來）；#編號、"
                           "寫進主對話的紀錄（長的只寫成功／失敗與 #編號）；沒有的列名字接近的；名字不撞內建的指令；在網頁背景跑的交給登記的那一段、"

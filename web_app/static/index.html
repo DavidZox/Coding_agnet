@@ -140,6 +140,9 @@
   .entry.skill { background: #1f2a24; border: 1px solid #2f4a3a; font-family: "Cascadia Code", Consolas, monospace; white-space: pre-wrap; }
   .entry.skill .tag { color: #7fd8a8; opacity: 1; }
   .skill-cands { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  /* 🧭 第一關的按鈕（〈role〉第一段）：每個按鈕下面一行小字寫理由（程式知道的：那一種是什麼、那個領域開頭那一句） */
+  .gate-opt { display: flex; flex-direction: column; gap: 2px; max-width: 320px; }
+  .gate-why { font-size: 11px; color: #9aa0a6; line-height: 1.35; }
 
   /* ===== 右欄的標題列（放大／縮小）與小按鈕 ===== */
   #right-panel.wide { flex: 1.9; }
@@ -687,16 +690,26 @@ function answerAsk(a) {
 }
 
 function showGate(ev) {
-  // 🧭 第一關（〈role〉）：看不出是哪一種、或兩種都像——程式把清單列成按鈕，點了照那一種接著做（/api/gate）
-  renderEntry(chatLog, 'system', '🧭 是哪一種？', ev.text);
+  // 🧭 第一關（〈role〉）：看不出是哪一種、兩種都像、先前的沒寫到——程式把清單列成按鈕；照先前的答到了，答案下面放「去<領域>查最新的」。
+  // 問的那一句由程式寫（ev.text）；每個按鈕下面一行小字寫理由；點了照那一種接著做（/api/gate）
+  renderEntry(chatLog, 'system', ev.title || '🧭 是哪一種？', ev.text);
   const box = document.createElement('div');
   box.className = 'skill-cands';
   (ev.buttons || []).forEach(o => {
+    const opt = document.createElement('div');
+    opt.className = 'gate-opt';
     const b = document.createElement('button');
     b.className = 'secondary';
     b.textContent = o.text;
     b.onclick = () => { box.remove(); sendGate(ev.job, o.id); };
-    box.appendChild(b);
+    opt.appendChild(b);
+    if (o.reason) {
+      const why = document.createElement('span');
+      why.className = 'gate-why';
+      why.textContent = o.reason;
+      opt.appendChild(why);
+    }
+    box.appendChild(opt);
   });
   chatLog.lastElementChild.appendChild(box);
 }
