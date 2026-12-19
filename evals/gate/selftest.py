@@ -603,11 +603,24 @@ def main():
             assert any("command" in p for p in kinds) and not any("task" in p for p in kinds), kinds
             listed = seen[gate.OWN][2]
             track_sec, note_sec, result_sec = section("背景的追蹤"), section("背景的通知"), section("檢索清單")
-            assert f"- {track_sec}：1 行——{what[track_sec]}" in listed and re.search(rf"- {result_sec}：[1-9] 行——", listed), listed
-            assert f"- {note_sec}：" not in listed and what[note_sec] not in listed, "沒有東西的那幾節不列（2.240：照著說明硬湊）"
-            none = gate.index_lines(book["map"], {})
+            assert f"- {track_sec}：1 行——{what[track_sec]}" in listed and f"- {note_sec}：沒有——{what[note_sec]}" in listed \
+                and re.search(rf"- {result_sec}：[1-9] 行——", listed), listed
+            none = gate.index_lines(book["map"], {})       # 先前的一行都沒有：只寫一句，不列五節各帶說明的「沒有」（2.240：照著說明硬湊）
             assert len(none) == 1 and none[0].startswith("- ") and not any(s["name"] in none[0] or s["what"] in none[0] for s in book["map"]["sections"]), \
                 ("先前的都沒有：只寫一句", none)
+            saved_msgs = agent.messages                   # 這段對話、存過的結果、背景、在等的都沒有時，第一關的提示裡只有那一句
+            agent.messages = [m for m in saved_msgs if m["role"] == "system"]
+            agent._tool_use_index_rows = lambda **kw: []
+            try:
+                with staged([]):
+                    fake = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT))])
+                    ollama.chat = fake
+                    agent.start_turn("你好")
+            finally:
+                agent.messages = saved_msgs
+                del agent._tool_use_index_rows
+            empty_listed = fake.first("gate")["messages"][1]["content"]
+            assert none[0] in empty_listed and not any(f"- {s['name']}：" in empty_listed for s in book["map"]["sections"]), empty_listed
             assert "ZQ7" not in listed and f"#{rid}" not in listed and "（測試）列出 agent_core" not in listed, "第一關只看目錄，不給內容"
             assert "「ZQ7 試跑」" in seen[gate.OWN][1], "主模型的現況照舊有背景的那幾行"
             assert prompt_files.load("harness/state_tail.md", "recall_open", rids="#0").split("\n")[0] not in seen[gate.OWN][1]
@@ -816,9 +829,7 @@ def main():
             assert job["said"] == "你好" and job["model"] == agent.model and job["versions"] == {
                 "handbook": knowledge.front(good)[0]["version"], "map": knowledge.front(good_map)[0]["version"], "prompt": prompt}, job
             book, _ = gate.load(agent.base_path)
-            names = [s["name"] for s in book["map"]["sections"]]
-            assert job["index"] and all(x.startswith("- ") for x in job["index"]) \
-                and [x[2:].split("：", 1)[0] for x in job["index"]] == [n for n in names if f"- {n}：" in "\n".join(job["index"])], job["index"]
+            assert len(job["index"]) == len(book["map"]["sections"]) and all(x.startswith("- ") for x in job["index"]), job["index"]
             assert [o["id"] for o in job["options"]] == [o["id"] for o in opts()] and set(job["options"][0]) == {"id", "kind", "action", "domain", "label", "text"}
             assert job["ai"]["pick"] == [opt(gate.DIRECT)["id"]] and job["ai"]["reason"] == "（測試）" and job["ai"]["error"] is None and job["ai"]["ms"] >= 0
             assert {k: job["decision"][k] for k in ("action", "case", "kind")} == {"action": gate.DIRECT, "case": None, "kind": opt(gate.DIRECT)["kind"]}, job["decision"]

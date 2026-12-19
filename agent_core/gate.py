@@ -161,10 +161,12 @@ def version(book):
 
 
 def index_lines(cmap, current):
-    """第一關看的目錄：拓樸裡現在有東西的那幾節，一節一行（名稱、現在有幾行、是什麼），不給內容；一節都沒有只寫一句（index_none）——
-    沒有的不列，AI 才不會照著那幾節的說明硬湊成問先前的（設計筆記 2.240）。"""
-    rows = [_g("index_line", name=name, what=what, n=n) for name, what, n in convmap.index(cmap, current) if n]
-    return rows or [_g("index_none")]
+    """第一關看的目錄：拓樸每一節一行（名稱、是什麼、現在有幾行），不給內容；先前的東西一行都沒有時只寫一句（index_none）——
+    五節都寫「沒有」又各帶說明，AI 會照著說明硬湊成問先前的（設計筆記 2.240；有東西時只列有的那幾節，量到會把別的句子帶偏，所以只在全空時）。"""
+    rows = convmap.index(cmap, current)
+    if not any(n for _, _, n in rows):
+        return [_g("index_none")]
+    return [_g("index_line", name=name, what=what, n=n) if n else _g("index_empty", name=name, what=what) for name, what, n in rows]
 
 
 def _ask_json(chat, model, system, user, schema, check, again, tries=2):
