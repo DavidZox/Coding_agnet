@@ -310,7 +310,7 @@ def main():
     import framework   # noqa: E402  第 0 章「程式框架與所有文件」的圖與表（同一個資料夾）
     data["framework"] = framework.build()
     import vision_data   # noqa: E402  第 8 章「看圖」：視覺模態說明的例子與數字、最新的格式（同一個資料夾）
-    data["vision"] = vision_data.collect(run, ref)
+    data["vision"] = vision_data.collect(run, ref, os.path.splitext(args.out)[0] + "_v1")   # 〈v1〉的圖寫在 JSON 旁邊
     if args.ask:
         import ask_data   # noqa: E402  第 1 章：capture.py 錄的那一次（同一個資料夾）
         data["ask"] = ask_data.collect(args.ask, ref)

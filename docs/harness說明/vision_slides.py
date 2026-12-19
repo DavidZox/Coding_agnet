@@ -1,6 +1,8 @@
 """第 8 章「看圖」的投影片（build_deck.py 叫它，小工具用 build_deck.py 的；資料是 vision_data.py 寫的）。
 版面照第 1 章：例子一站一張——最上面一排是整條路（這一站亮起來）、左邊三格（誰叫它／給 AI 的字／交給下一站）、中間是那一站的圖、
-右邊是程式做的、AI 回的與文件的原文；後面是量到的數字、地圖、用最新的格式再看一次（提案）、之後的用法、還沒解決的。"""
+右邊是程式做的、AI 回的與文件的原文；後面是量到的數字、地圖、用現在的調度系統再看一次（〈v1〉量完：地圖、網頁、一個例子）、之後的用法、還沒解決的。"""
+import re
+
 M = V = T = None
 WHO = "程式＋AI"
 
@@ -131,34 +133,76 @@ def maps():
     M.text(s, 9.35, 1.78, 3.6, 5.25, items, size=10, fill=T.ACCENT_1, tint=0.93, after=6, name="分工")
 
 
-def latest():
-    lt = V["latest"]
-    api, sm = lt["api"], lt["site_map"]
-    zones = "、".join(f"{ {'traffic_zone': '交通管制區', 'keepout': '禁行區'}.get(k, k)} {v}" for k, v in api["zones"].items())
-    s = M.content("用最新的調度系統再看一次（提案，還沒跑）", "人",
-                  sub="你 2026-12-18 問的：用調度系統現在的拓樸格式與地圖的網頁畫面，把之前看地圖的量測再做一次；草案在框架討論紀錄第 5 節〈v1〉，你定了才跑")
-    M.text(s, 0.4, 1.5, 6.15, 2.6, [[("現在的調度系統給的（模擬錄的那一次）", {"size": 12, "bold": True, "color": M.ACTC["系統"]})],
-                                    [(f"網頁 API 的拓樸：點 {api['nodes']}、路段 {api['edges']}、{zones}；底圖每一格 {api['resolution']} m，"
-                                      f"附原點（跟 ROS 的地圖一樣）；網頁上另有即時的地圖頁。", {"size": 10.5})],
-                                    [(f"地圖套件：site_map 照舊讀得了——站 {sm['stations']}、路口 {sm['junctions']}、分支 {sm['branches']}、窄的路段 {sm['narrow']}、"
-                                      f"交通管制區 {sm['zones']}、跟現在的標記不一致 {sm['mismatch']}（這一份簡報產生時現讀的）。看圖的程式不用改。", {"size": 10.5})]],
-           fill=M.ACTC["系統"], tint=0.9, after=5, name="現在的")
-    M.text(s, 0.4, 4.3, 6.15, 2.75, [[("要量的兩件（規則跑之前寫）", {"size": 12, "bold": True, "color": M.ACTC["AI"]})],
-                                     [("A　現在的地圖：", {"size": 10.5, "bold": True}),
-                                      ("照之前的題目（8 個位置：框站的紅點、框機器人）再量 4 輪。規則跟之前一樣：紅點誤差的中位數 8 cm 內、挑錯格兩成內、機器人有框的 28／32 以上。", {"size": 10})],
-                                     [("B　網頁的地圖頁：", {"size": 10.5, "bold": True}),
-                                      ("模擬的 S1 跑的時候拍幾個時刻，問程式知道答案的題（某台車在哪一站附近、哪幾站有車）；每一輪答對八成以上，看不清楚要說看不清楚。", {"size": 10})]],
-           fill=M.ACTC["AI"], tint=0.92, after=5, name="要量的")
-    M.text(s, 6.8, 1.5, 6.15, 3.2, [[("要你定的", {"size": 12, "bold": True, "color": M.ACTC["人"]})],
-                                    [("1. 做不做：", {"size": 10.5, "bold": True}), ("要起模擬的調度系統與 Ollama（先 commit 再量，約半小時）。", {"size": 10.5})],
-                                    [("2. B 的題目：", {"size": 10.5, "bold": True}), ("先只問程式知道答案的；要不要加「網頁上標的警示」這類 API 沒有的。", {"size": 10.5})],
-                                    [("3. 圖能不能放進簡報：", {"size": 10.5, "bold": True}),
-                                     ("實際廠區的地圖與網頁的截圖現在只留在這台（簡報只寫數字）；repo 是 private，你說可以才放。", {"size": 10.5})]],
-           fill=M.ACTC["人"], tint=0.9, after=5, name="要你定的")
-    M.text(s, 6.8, 4.9, 6.15, 2.15, [[("為什麼值得再看一次：", {"size": 11, "bold": True}),
-                                      ("之前量的是當時的地圖套件；現在調度系統的拓樸多了網頁 API 與即時的地圖頁，下面「之後的用法」的第 2、3 種都從這兩樣開始。"
-                                       "先知道現在的格式上準不準，再談接上。", {"size": 10.5})]],
-           fill=T.ACCENT_5, tint=0.88, name="為什麼")
+def stack(s, x, y, w, boxes, bottom=7.05, gap=0.1):
+    """幾格由上往下排，每一格的高度照字數算（box_height）；排到 bottom 以下就記一筆 WARN。boxes＝[(items, size, fill, tint, name)]。"""
+    for items, size, fill, tint, name in boxes:
+        h = box_height(items, w, size)
+        M.text(s, x, y, w, h, items, size=size, fill=fill, tint=tint, after=3, name=name)
+        y += h + gap
+    if y - gap > bottom:
+        M.WARN.append(f"〈{M.CUR['title']}〉右邊那一欄排到 {y - gap:.2f} 吋（最多 {bottom}）")
+
+
+def v1_map():
+    v, sm = V["v1"], V["latest"]["site_map"]
+    ex = v["site"]
+    s = M.content("現在部署的地圖：挑格子都對，框往上偏（〈v1〉A）", "AI",
+                  sub=f"用現在的調度系統再看一次（你 12-19 定的：以現在的調度系統的實際情況量）；題目、判法同之前，8 個位置由程式挑；26b，4 輪；做法與規則跑之前寫（框架討論紀錄〈v1〉）；{V['doc']} 5.1")
+    M.picture(s, ex["png"], 0.4, 1.45, 4.5, 5.6)
+    rows = [list(r) for r in v["site_table"]]
+    rows[0][1] = "之前的地圖"
+    M.table(s, 5.15, 1.5, 7.8, rows, [3.6, 2.1, 2.1], size=10.5, h_row=0.4)
+    stack(s, 5.15, 3.62, 7.8, [
+        ([[("規則（跑之前寫）：", {"size": 10.5, "bold": True}), (v["rules"][0], {"size": 10.5})]], 10.5, M.ACTC["人"], 0.9, "規則"),
+        ([[(h + "：", {"size": 10.5, "bold": True, "color": M.ACTC["AI"]}), (say, {"size": 10})] for h, say in v["seen_site"]], 10, M.ACTC["AI"], 0.93, "看起來"),
+        ([[(f"左邊是那一題（{ex['focus']}的機器人，溫度 0 那一輪）模型重框時看的局部圖：紫色方框是機器人真正的位置，橘色是模型的框——"
+            f"左右差 {ex['dx']} cm、上下差 {ex['dy']} cm。site_map 照舊讀得了現在的地圖套件（站 {sm['stations']}、路口 {sm['junctions']}、"
+            f"交通管制區 {sm['zones']}）。", {"size": 9, "color": T.TEXT_2})]], 9, None, 0, "左邊的圖")])
+
+
+def v1_web():
+    v, api = V["v1"], V["latest"]["api"]
+    w = v["web"]
+    s = M.content("網頁的即時地圖：整頁讀不出車在哪一站、哪一區（〈v1〉B）", "AI",
+                  sub=f"用現在的調度系統再看一次：模擬的 S1 跑的時候拍調度系統自己的「即時地圖」（1920×1080），程式挑 6 張、17 題；答案由程式從同一刻的車與網頁 API 的拓樸"
+                      f"（點 {api['nodes']}、路段 {api['edges']}）算；{V['doc']} 5.1")
+    M.picture(s, w["png"]["page"], 0.4, 1.45, 6.3, 3.6)
+    M.text(s, 0.4, 5.05, 6.3, 0.3, [[(f"第 {w['k']} 張（只裁地圖那一塊；紅圈是 tb1）", {"size": 9, "color": T.TEXT_2})]], margin=0.02, check=False)
+    for k, (want, say) in enumerate((("上", "車頭朝上：箭頭被車名 tb1 蓋住（左邊的「←」是路段的方向）"), ("右", "車頭朝右：看得到箭頭"))):
+        x = 0.4 + k * 3.2
+        M.picture(s, w["png"][want], x, 5.38, 3.1, 1.1)
+        M.text(s, x, 6.5, 3.1, 0.55, [[(f"第 {w['heads'][want]} 張　{say}", {"size": 8.5, "color": T.TEXT_2})]], margin=0.02, name=f"朝{want}")
+    M.table(s, 6.95, 1.5, 6.0, v["web_table"], [2.0, 2.0, 2.0], size=9.5, h_row=0.36)
+    seen = []
+    for h, say in v["seen_web"]:
+        if "例：" in say:     # 為什麼、例子在下一張：這裡只留第一句
+            say = say.split("。")[0] + "。（為什麼、一個例子：下一張）"
+        seen.append([(h + "：", {"size": 10, "bold": True, "color": M.ACTC["AI"]}), (say, {"size": 9.5})])
+    stack(s, 6.95, 3.42, 6.0, [
+        ([[("規則（跑之前寫）：", {"size": 10, "bold": True}), (v["rules"][1], {"size": 10})]], 10, M.ACTC["人"], 0.9, "規則"),
+        (seen, 9.5, M.ACTC["AI"], 0.93, "看起來"),
+        ([[("所以：", {"size": 10, "bold": True}), (v["end"], {"size": 9.5})]], 9.5, T.ACCENT_5, 0.88, "所以")])
+
+
+def v1_example():
+    w = V["v1"]["web"]
+    say = next(x for h, x in V["v1"]["seen_web"] if "例：" in x)
+    why, ex = say.split("例：", 1)
+    note = re.search(r"模型回「[^」]+」（([^）]+)）", ex)
+    seen = next((x + "。" for x in ex.split("。") if x.startswith("縮小的整頁上")), "")
+    s = M.content("例子：問「tb1 在哪一站旁邊？」，挑格子回了空的清單", WHO,
+                  sub=f"第 {w['k']} 張、溫度 0、切塊放大（{V['doc']} 5.1 的例子）；答案（程式算的）：{w['key']}")
+    M.picture(s, w["png"]["view"], 0.4, 1.45, 6.6, 4.7)
+    M.text(s, 0.4, 6.2, 6.6, 0.85, [[("模型第一眼看到的（黃色的格線與編號是可以挑的格子；頁首寫地圖名稱的那一格塗掉了，灰色）。" + seen,
+                                      {"size": 9, "color": T.TEXT_2})]], margin=0.02, name="左邊的圖")
+    steps = [("程式", "拍的那一張整頁縮小、切 3×3，問：「" + w["question"].split("？")[0] + "？」先挑要放大哪幾格"),
+             ("AI", "挑格子：" + w["pick"]["raw"]),
+             ("程式", "清單是空的 → 當成「沒有挑」，用這一張（縮小的整頁）回答"),
+             ("AI", "回答：「" + w["answer"] + "」"),
+             ("程式", f"判分：{w['verdict']}（答案是「{w['key']}」" + (f"；{note.group(1)}" if note else "") + "）")]
+    stack(s, 7.2, 1.5, 5.75, [([[(f"{k}. {who}：", {"size": 10.5, "bold": True, "color": M.ACTC[who]}), (line, {"size": 10})]], 10.5, M.ACTC[who], 0.92,
+                                f"第{k}步") for k, (who, line) in enumerate(steps, 1)]
+          + [([[("為什麼：", {"size": 10.5, "bold": True}), (why.strip(), {"size": 9.5})]], 9.5, T.ACCENT_5, 0.88, "為什麼")], gap=0.08)
 
 
 def future():
@@ -200,7 +244,8 @@ def limits():
     for k, items in enumerate(cards):
         M.text(s, 0.4 + k * 6.35, 1.5, 6.15, h, items, size=10, fill=T.ACCENT_6, tint=0.93, after=4, name=f"限制{k}")
     M.text(s, 0.4, 1.5 + h + 0.3, 12.5, 0.75, [[("下一步（還沒排）：", {"size": 11, "bold": True}),
-                                               ("機器人或廠區的相機接上之後，用實拍的畫面照同一套題目再量；先做〈用最新的調度系統再看一次〉那張的 A、B（你定了才跑）。", {"size": 11})]],
+                                               ("先修挑格子回空的清單（待辦 #92，你定了才改），再量一次現在的地圖、網頁與真實照片；框的上下不準先查原因（#93）；"
+                                                "車在哪一站、哪一區由程式讀網頁 API（#94）；相機接上之後用實拍的畫面照同一套題目再量。", {"size": 11})]],
            fill=T.ACCENT_5, tint=0.88, name="下一步")
 
 
@@ -209,13 +254,15 @@ def build(mod, data):
     M, V, T = mod, data, mod.T
     M.section_mark("第 8 章　看圖")
     M.divider("第 8 章　看圖（保留的技能）", ["一個例子走一遍：照片裡堆高機的車號（四站）", "量到的數字：真實照片、畫的圖與地圖、26b 與 e4b",
-                                       "地圖：幾何交給程式，AI 框看得到的東西", "用最新的調度系統再看一次（提案）、之後的用法、還沒解決的"], key="ch8")
+                                       "地圖：幾何交給程式，AI 框看得到的東西", "用現在的調度系統再看一次（量完）、之後的用法、還沒解決的"], key="ch8")
     overview()
     for st in V["stations"]:
         station(st)
     measured()
     drawn()
     maps()
-    latest()
+    v1_map()
+    v1_web()
+    v1_example()
     future()
     limits()

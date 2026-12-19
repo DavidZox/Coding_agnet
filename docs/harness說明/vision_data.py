@@ -5,7 +5,10 @@
   prompts/vision/zoom.md 找（找不到就停）。
 - 量到的數字：照那份文件的表與句子（4.3 真實照片、4.4 整個 agent、5 畫的圖與地圖、6 26b 與 e4b）；欄位或那幾句變了就停。
 - 最新的格式：模擬錄的那一次的網頁 API（api/before/ 的 topology、map_info）與那一次建置用的地圖套件——site_map 照舊讀一次
-  （在暫存的資料夾跑，畫的圖跟著刪），只取第一行的數字。實際廠區的地圖不放進簡報，只寫數字。"""
+  （在暫存的資料夾跑，畫的圖跟著刪），只取第一行的數字。
+- 用現在的調度系統再看一次（〈v1〉，那份文件 5.1）：數字、規則、看起來與兩個例子照文件；圖用文件寫的結果目錄（evals/results/look_*，不進版控）裡存的——
+  實際廠區的地圖與網頁截圖（使用者 2026-12-19 同意放進簡報）：A 的例子在模型重框時看的那一張局部圖上畫出它的框；B 只裁地圖那一塊、圈出車；
+  B 的例子是模型第一眼看到的整頁，頁首寫地圖檔名的那一格塗掉（檔名不放進簡報與文件）。圖寫在 out 那個資料夾。"""
 import json
 import os
 import re
@@ -14,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 P = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -23,6 +26,9 @@ FIG = "docs/images/視覺模態"
 ZOOM_MD = "prompts/vision/zoom.md"
 PY = os.path.expanduser("~/aiagent_venv_env/.venv/bin/python")
 SIM = os.path.expanduser(os.environ.get("CAH_RMF_SIM", "~/cah_eval/rmf_sim"))
+RESULTS = os.path.join(P, "evals", "results")
+BADGE = (440, 84, 800, 122)   # 網頁截圖（1920×1080）頁首寫地圖檔名的那一格（「調度系統現在用：…」）：放進簡報前塗掉
+ORANGE, RED = (255, 140, 0), (220, 30, 30)
 
 
 def _read(rel):
@@ -229,7 +235,114 @@ def latest(run):
             "site_map": dict(zip(keys, m.groups()))}
 
 
-def collect(run, ref):
+def _jsonl(path):
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(x) for x in f if x.strip()]
+
+
+def _row(rows, **want):
+    got = [r for r in rows if all(r.get(k) == v for k, v in want.items())]
+    if len(got) != 1:
+        _stop(f"〈v1〉的結果裡 {want} 有 {len(got)} 筆（要剛好一筆）")
+    return got[0]
+
+
+def v1(doc, out):
+    """文件 5.1（〈v1〉）→ 兩張表、規則、看起來、兩個例子與它們的圖（寫在 out）。"""
+    sec = block(doc, "### 5.1 ")
+    if "**B　網頁的即時地圖**" not in sec:
+        _stop(f"{DOC} 5.1 沒有「**B　網頁的即時地圖**」")
+    a, b = sec.split("**B　網頁的即時地圖**", 1)
+    dirs = {}
+    for kind in ("site", "capture", "web"):
+        m = re.search(r"(look_\d+_\d+_%s)" % kind, sec)
+        if not m or not os.path.isdir(os.path.join(RESULTS, m.group(1))):
+            _stop(f"{DOC} 5.1 寫的 look_…_{kind} 不在 evals/results/（換機器時結果目錄沒有跟著搬）")
+        dirs[kind] = os.path.join(RESULTS, m.group(1))
+    rules = re.findall(r"^- 規則（跑之前寫）：(.+)$", sec, re.M)
+    end = re.search(r"^- 結論：(.+?)(?=\n- |\n\n|\Z)", b, re.M | re.S)
+    if len(rules) != 2 or not end:
+        _stop(f"{DOC} 5.1 的「規則（跑之前寫）」不是兩條，或 B 沒有「結論」")
+    os.makedirs(out, exist_ok=True)   # 規則的 ❌、✅ 換成字：簡報的字型沒有這兩個符號
+    return {"site_table": md_table(sec, "**A　現在部署的地圖**"), "web_table": md_table(sec, "**B　網頁的即時地圖**"),
+            "rules": [flat(x).replace(" ❌", "：沒達到").replace(" ✅", "：達到") for x in rules], "seen_site": bullets(a), "seen_web": bullets(b.split("\n- 結論：", 1)[0]), "end": flat(end.group(1)),
+            "intro": flat(sentence(sec, r"(?s)\*\*B　網頁的即時地圖\*\*（[^）]+）：(.+?)\n\n")[0]),
+            "site": _v1_site(a, dirs["site"], out), "web": _v1_web(b, dirs["capture"], dirs["web"], out),
+            "dirs": {k: os.path.basename(v) for k, v in dirs.items()}}
+
+
+def _v1_site(a, d, out):
+    """A 的例子（「例：<位置>的機器人」）：溫度 0 那一輪，模型最後的框（框碰到邊、用上一層的圖重框的那一次）畫在它重框時看的那一張（rebox1.png）上。"""
+    focus = sentence(a, r"例：(\S+?)的機器人")[0]
+    with open(os.path.join(d, "questions.json"), encoding="utf-8") as f:
+        q = next((q for q in json.load(f) if q["focus"] == focus and q["kind"] == "robot"), None)
+    if q is None:
+        _stop(f"{d} 沒有「{focus}」的機器人那一題")
+    r = _row(_jsonl(os.path.join(d, "runs.jsonl")), id=q["id"], tag="t0")
+    again = [c for c in r["calls"] if c["step"] == "rebox"]
+    if len(again) != 1 or [f["depth"] for f in r["finals"]] != [1]:
+        _stop(f"{d} {q['id']} 溫度 0 那一輪不是「放大一層、碰到邊用上一層重框一次」（例子換了）")
+    y1, x1, y2, x2 = json.loads(again[0]["response"])["box_2d"]
+    im = Image.open(os.path.join(d, "jobs", f"{q['id']}_t0", "rebox1.png")).convert("RGB")
+    W, H = im.size
+    ImageDraw.Draw(im).rectangle([x1 * W / 1000, y1 * H / 1000, x2 * W / 1000, y2 * H / 1000], outline=ORANGE, width=5)
+    path = os.path.join(out, "v1_site.png")
+    im.save(path)
+    (cx, cy), (tx, ty) = r["boxes"][0]["center"], q["truth"]
+    return {"png": path, "focus": focus, "question": q["question"], "answer": r["answer"], "dx": round(abs(cx - tx) * 100), "dy": round(abs(cy - ty) * 100),
+            "size": [W, H]}
+
+
+def _v1_web(b, cap, d, out):
+    """B 的圖：例子那一張（「（第 N 張）」）只裁地圖那一塊、圈出車；車頭朝上與朝右各一張的車放大；例子那一題（在哪一站旁邊、溫度 0、切塊放大）
+    模型第一眼看到的整頁（頁首的地圖檔名塗掉）、挑格子與回答的原文。"""
+    k = int(sentence(b, r"（第 (\d+) 張）")[0])
+    with open(os.path.join(cap, "frames.json"), encoding="utf-8") as f:
+        meta = json.load(f)
+    with open(os.path.join(d, "questions.json"), encoding="utf-8") as f:
+        qs = json.load(f)
+    robot, (sx, sy, sw, sh) = meta["robot"], meta["stage"]
+    frame = {fr["k"]: fr for fr in meta["frames"]}
+
+    def shot(n):
+        im = Image.open(os.path.join(cap, "frames", f"{n:03d}.png")).convert("RGB")
+        if im.size != (1920, 1080):
+            _stop(f"{cap} 的第 {n} 張不是 1920×1080（頁首塗掉的位置是照這個大小量的）")
+        return im, frame[n]["px"][robot]
+    im, (u, v, w) = shot(k)
+    page = im.crop((round(sx), round(sy), round(sx + sw), round(sy + sh)))
+    ImageDraw.Draw(page).ellipse([u - sx - 3 * w, v - sy - 3 * w, u - sx + 3 * w, v - sy + 3 * w], outline=RED, width=4)
+    paths = {"page": os.path.join(out, "v1_web.png")}
+    page.save(paths["page"])
+    heads = {}
+    for want in ("上", "右"):
+        p = next((p for p in qs["picked"] if p["keys"]["heading"] == want), None)
+        if p is None:
+            _stop(f"{d} 沒有車頭朝{want}的那一張")
+        im2, (u2, v2, w2) = shot(p["k"])
+        paths[want] = os.path.join(out, f"v1_head_{want}.png")
+        box = (round(u2 - 5 * w2), round(v2 - 3 * w2), round(u2 + 5 * w2), round(v2 + 3 * w2))
+        im2.crop(box).resize(((box[2] - box[0]) * 4, (box[3] - box[1]) * 4), Image.NEAREST).save(paths[want])
+        heads[want] = p["k"]
+    q = next((q for q in qs["questions"] if q["frame"] == k and q["kind"] == "station"), None)
+    if q is None:
+        _stop(f"{d} 第 {k} 張沒有「在哪一站旁邊」那一題")
+    r = _row(_jsonl(os.path.join(d, "runs.jsonl")), id=q["id"], tag="t0", cond="zoom")
+    steps = {c["step"]: c["response"] for c in r["calls"]}
+    if set(steps) != {"pick", "answer"}:
+        _stop(f"{d} {q['id']} 溫度 0 的切塊放大不是「挑格子、回答」兩次（例子換了）")
+    view = Image.open(os.path.join(d, "jobs", f"{q['id']}_zoom_t0", "view0.png")).convert("RGB")
+    s = view.size[0] / 1920
+    ImageDraw.Draw(view).rectangle([BADGE[0] * s, BADGE[1] * s, BADGE[2] * s, BADGE[3] * s], fill=(205, 205, 205))
+    paths["view"] = os.path.join(out, "v1_view.png")
+    view.save(paths["view"])
+    pick = json.loads(steps["pick"])
+    return {"png": paths, "k": k, "heads": heads, "question": q["question"], "key": q["key"], "verdict": r["verdict"],
+            "pick": {"picks": pick["picks"], "why": pick["why"], "raw": " ".join(steps["pick"].split())},
+            "answer": json.loads(steps["answer"])["answer"], "view_size": list(view.size)}
+
+
+def collect(run, ref, out):
     doc = _read(DOC)
     zp = sections(ZOOM_MD)
     z, cmd, sm = "vision/zoom.py", "skills_system/scripts/image_zoom_cmd.py", "skills_system/scripts/site_map_cmd.py"
@@ -247,4 +360,4 @@ def collect(run, ref):
     figs = {k: figure(v) for k, v in (("overlay", "地圖_佔據加拓撲.png"), ("local", "地圖_局部圖.png"))}
     q, size = sentence(" ".join(doc.split()), r"問題：「([^」]+)」照片是 (\d+×\d+) 像素")
     return {"stations": stations(doc, ref, zp), "skills": skills, "how": how, "numbers": numbers(doc), "figs": figs,
-            "latest": latest(run), "doc": DOC, "ask": {"question": q, "size": size}}
+            "latest": latest(run), "v1": v1(doc, out), "doc": DOC, "ask": {"question": q, "size": size}}
