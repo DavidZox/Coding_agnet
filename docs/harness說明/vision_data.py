@@ -8,7 +8,8 @@
   （在暫存的資料夾跑，畫的圖跟著刪），只取第一行的數字。
 - 用現在的調度系統再看一次（〈v1〉，那份文件 5.1）：數字、規則、看起來與兩個例子照文件；圖用文件寫的結果目錄（evals/results/look_*，不進版控）裡存的——
   實際廠區的地圖與網頁截圖（使用者 2026-12-19 同意放進簡報）：A 的例子在模型重框時看的那一張局部圖上畫出它的框；B 只裁地圖那一塊、圈出車；
-  B 的例子是模型第一眼看到的整頁，頁首寫地圖檔名的那一格塗掉（檔名不放進簡報與文件）。圖寫在 out 那個資料夾。"""
+  B 的例子是模型第一眼看到的整頁，頁首寫地圖檔名的那一格塗掉（檔名不放進簡報與文件）。圖寫在 out 那個資料夾。
+- 修了再量（那份文件 5.2 最後的「修四個之後量的」）：表與表後面的幾條照文件。"""
 import json
 import os
 import re
@@ -342,6 +343,18 @@ def _v1_web(b, cap, d, out):
             "answer": json.loads(steps["answer"])["answer"], "view_size": list(view.size)}
 
 
+def fixed(doc):
+    """文件 5.2 最後的「修四個之後量的」→ 表（之前、#92＋#93、修四個、規則）與表後面的幾條（「- **頭**：說明」）。"""
+    sec = block(doc, "### 5.2 ")
+    head = "- **修四個之後量的**"
+    if head not in sec:
+        _stop(f"{DOC} 5.2 沒有「{head}」")
+    table, points = md_table(sec, head), bullets(sec.split(head, 1)[1])
+    if len(table[0]) != 5 or len(points) < 2:
+        _stop(f"{DOC} 5.2「修四個之後量的」的表不是五欄（項目、之前、#92＋#93、修四個、規則），或表後面少於兩條")
+    return {"table": table, "points": points}
+
+
 def collect(run, ref, out):
     doc = _read(DOC)
     zp = sections(ZOOM_MD)
@@ -360,4 +373,4 @@ def collect(run, ref, out):
     figs = {k: figure(v) for k, v in (("overlay", "地圖_佔據加拓撲.png"), ("local", "地圖_局部圖.png"))}
     q, size = sentence(" ".join(doc.split()), r"問題：「([^」]+)」照片是 (\d+×\d+) 像素")
     return {"stations": stations(doc, ref, zp), "skills": skills, "how": how, "numbers": numbers(doc), "figs": figs,
-            "latest": latest(run), "v1": v1(doc, out), "doc": DOC, "ask": {"question": q, "size": size}}
+            "latest": latest(run), "v1": v1(doc, out), "fixed": fixed(doc), "doc": DOC, "ask": {"question": q, "size": size}}

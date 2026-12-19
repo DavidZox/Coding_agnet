@@ -1,6 +1,6 @@
 """第 8 章「看圖」的投影片（build_deck.py 叫它，小工具用 build_deck.py 的；資料是 vision_data.py 寫的）。
 版面照第 1 章：例子一站一張——最上面一排是整條路（這一站亮起來）、左邊三格（誰叫它／給 AI 的字／交給下一站）、中間是那一站的圖、
-右邊是程式做的、AI 回的與文件的原文；後面是量到的數字、地圖、用現在的調度系統再看一次（〈v1〉量完：地圖、網頁、一個例子）、之後的用法、還沒解決的。"""
+右邊是程式做的、AI 回的與文件的原文；後面是量到的數字、地圖、用現在的調度系統再看一次（〈v1〉量完：地圖、網頁、一個例子）、修了再量（收尾）、之後的用法、還沒解決的。"""
 import re
 
 M = V = T = None
@@ -205,6 +205,20 @@ def v1_example():
           + [([[("為什麼：", {"size": 10.5, "bold": True}), (why.strip(), {"size": 9.5})]], 9.5, T.ACCENT_5, 0.88, "為什麼")], gap=0.08)
 
 
+FIXED_TITLE = "修了再量（收尾）：框準了，剩的是模型找不到時不說「不在這裡」"
+
+
+def fixes():
+    f = V["fixed"]
+    s = M.content(FIXED_TITLE, "AI", sub=f"你 12-19 定的：修四個、照同樣的規則再量一次，量完不論結果都收尾；26b，4 輪；規則跑之前寫（框架討論紀錄〈v1〉）；{V['doc']} 5.2")
+    rows = [list(r) for r in f["table"]]
+    fills = {(i, 4): ((T.ACCENT_6, 0.8) if "沒達到" in r[4] else (T.ACCENT_3, 0.8) if "達到" in r[4] else None) for i, r in enumerate(rows) if i}
+    M.table(s, 0.4, 1.5, 8.2, rows, [2.75, 1.3, 1.3, 1.3, 1.55], size=8.5, h_row=0.3, fills=fills)
+    look = {"修好的": (T.ACCENT_3, 0.9), "還沒過的": (T.ACCENT_6, 0.93)}
+    stack(s, 8.8, 1.5, 4.15, [([[(h + "：", {"size": 10, "bold": True}), (say, {"size": 9.5})]], 9.5, *look.get(h, (T.ACCENT_5, 0.88)), h)
+                              for h, say in f["points"]])
+
+
 def future():
     s = M.content("之後的用法：你規劃的三種", sub="都照同一條原則：程式能確定的程式說（座標、距離、對到哪一站），AI 只看程式看不到的（有沒有、是什麼）；每一筆附時間與出處")
     cols = [
@@ -244,8 +258,8 @@ def limits():
     for k, items in enumerate(cards):
         M.text(s, 0.4 + k * 6.35, 1.5, 6.15, h, items, size=10, fill=T.ACCENT_6, tint=0.93, after=4, name=f"限制{k}")
     M.text(s, 0.4, 1.5 + h + 0.3, 12.5, 0.75, [[("下一步（還沒排）：", {"size": 11, "bold": True}),
-                                               ("#92、#93 修了、量了；量到的四個漏洞（重框收了整張圖的框、再問少列「不在這裡」、越放越扁、"
-                                                "橫的圖補白往上偏）修不修等你定；車在哪一站由程式讀網頁 API（#94）；相機接上後用實拍的畫面再量。", {"size": 11})]],
+                                               ("看圖這一段收尾了（修了什麼、量到的在「修了再量」那一張；還沒過的是上面的 8、9）；"
+                                                "車在哪一站由程式讀網頁 API（#94）；相機接上後用實拍的畫面再量；之後的三種用法（#91）等你排。", {"size": 11})]],
            fill=T.ACCENT_5, tint=0.88, name="下一步")
 
 
@@ -254,7 +268,7 @@ def build(mod, data):
     M, V, T = mod, data, mod.T
     M.section_mark("第 8 章　看圖")
     M.divider("第 8 章　看圖（保留的技能）", ["一個例子走一遍：照片裡堆高機的車號（四站）", "量到的數字：真實照片、畫的圖與地圖、26b 與 e4b",
-                                       "地圖：幾何交給程式，AI 框看得到的東西", "用現在的調度系統再看一次（量完）、之後的用法、還沒解決的"], key="ch8")
+                                       "地圖：幾何交給程式，AI 框看得到的東西", "用現在的調度系統再看一次、修了再量（收尾）、之後的用法、還沒解決的"], key="ch8")
     overview()
     for st in V["stations"]:
         station(st)
@@ -264,5 +278,6 @@ def build(mod, data):
     v1_map()
     v1_web()
     v1_example()
+    fixes()
     future()
     limits()
