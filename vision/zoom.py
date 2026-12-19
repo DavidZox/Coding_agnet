@@ -226,7 +226,8 @@ ANSWER_RESERVE = 60   # 留給最後回答的秒數：剩下不到這麼多就�
 EDGE = 0.02           # 框離畫面那一塊的邊不到長邊的這麼多＝碰到邊（東西可能被切掉）
 MAX_REBOX = 3         # 一個工作最多重框幾個
 BOX_SCHEMA = {"type": "object", "properties": {"box_2d": {"type": "array", "items": {"type": "integer"}}}, "required": ["box_2d"]}
-PICK_SCHEMA = {"type": "object", "properties": {"picks": {"type": "array", "items": {"type": "string"}}, "enough": {"type": "boolean"},
+# picks 數字或字串都收：格子的編號是數字、障礙的分塊是 B1… ——只收字串時，模型想寫數字寫不出來，就吐空白、交出空的清單（待辦 #92）
+PICK_SCHEMA = {"type": "object", "properties": {"picks": {"type": "array", "items": {"type": ["integer", "string"]}}, "enough": {"type": "boolean"},
                                                 "not_here": {"type": "boolean"}, "why": {"type": "string"}},
                "required": ["picks", "enough", "not_here", "why"]}
 ANSWER_SCHEMA = {"type": "object", "properties": {
@@ -335,9 +336,12 @@ def run(src, question, ask, save, deadline, max_depth=None, find=None):
         timeout = max(10, deadline - time.time() - ANSWER_RESERVE)
         reply = ask("pick", _p("pick_system"), user, [img], PICK_SCHEMA, timeout)
         picks = _ids((reply or {}).get("picks"))
-        if reply is not None and picks and not [x for x in picks if x in ids] and not reply.get("enough") and not fix_used:
+        # 再挑一次（一個工作一次）：挑的編號都不在圖上；或清單是空的、卻說還要放大（enough、not_here 都是 false）
+        wrong = picks and not [x for x in picks if x in ids]
+        empty = not picks and not (reply or {}).get("not_here")
+        if reply is not None and (wrong or empty) and not reply.get("enough") and not fix_used:
             fix_used = True
-            fix = _p("pick_fix", bad="、".join(picks), ids="、".join(ids))
+            fix = _p("pick_fix", bad="、".join(picks), ids="、".join(ids)) if wrong else _p("pick_empty", ids="、".join(ids))
             reply = ask("pick_fix", _p("pick_system"), user + "\n" + fix, [img], PICK_SCHEMA, timeout)
             picks = _ids((reply or {}).get("picks"))
         if reply is None:

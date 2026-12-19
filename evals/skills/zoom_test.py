@@ -166,6 +166,8 @@ def t_zoom_pure():
     assert zoom.span(two) < zoom.NO_ZOOM * zoom.span(zoom.area_world(f)), ("挑相鄰的兩格要放大（以前照範圍多看，大到不放大）", two)
     assert zoom._ids([",5", " 2、6 ", "第3格", "b2", "[7]", ""]) == ["5", "2", "6", "3", "B2", "7"], "一個字串寫好幾個編號的拆開"
     assert zoom.fit([990, 10, 1000, 30], 128, [0, 0, 1000, 1000]) == ([872.0, 0, 1000, 128.0], True) and zoom.fit([0, 0, 300, 200], 128) == ([0, 0, 300, 200], False)
+    assert zoom.PICK_SCHEMA["properties"]["picks"]["items"] == {"type": ["integer", "string"]} and zoom._ids([5, "B1", ", 6"]) == ["5", "B1", "6"], \
+        ("挑格子的編號數字或字串都收（待辦 #92）", zoom.PICK_SCHEMA["properties"]["picks"])
     d = tempfile.mkdtemp(prefix="zoom_")
     try:
         _photo(os.path.join(d, "p.png"), (3000, 2000), (2210, 1530))
@@ -251,7 +253,8 @@ def t_zoom_stops():
 
 def t_zoom_merge_back_fix():
     """挑好幾格：相鄰的合成一塊放大、離得遠的各自放大並一起回答（兩張圖）；「這裡面沒有」退回上一張、看過的格子灰掉（紅點不在那裡）再挑；
-    挑的編號不在圖上再問一次（附可以挑的編號），還是不在就照這一張回答"""
+    挑的編號不在圖上再問一次（附可以挑的編號），還是不在就照這一張回答；清單是空的、卻說還要放大也再問一次（待辦 #92），
+    再問挑了數字（9）就照那一格放大，還是空的才照這一張回答"""
     _need()
     d = tempfile.mkdtemp(prefix="zoom_")
     jdirs = []
@@ -278,10 +281,15 @@ def t_zoom_merge_back_fix():
         jdirs.append(jdir)
         assert "沒有這幾個編號：12。可以挑的是：1、2、3" in fake.seen[1]["user"] and "挑的編號不在圖上（13）" in out \
             and "挑的編號都不在這張圖上（13），照這一張回答" in out and len(fake.seen) == 3, (fake.seen[1]["user"], out)
-        out, fake, jdir = _zoom_run([{"picks": [], "enough": False, "not_here": False, "why": "看不到"}, {"answer": "看不到", "boxes": []}],
-                                    "shot.png", "紫色的星形在哪", d=d)
+        empty = {"picks": [], "enough": False, "not_here": False, "why": "看不到"}
+        out, fake, jdir = _zoom_run([empty, empty, {"answer": "看不到", "boxes": []}], "shot.png", "紫色的星形在哪", d=d)
         jdirs.append(jdir)
-        assert "模型沒有挑格子（找不到或看不清楚），照這一張回答" in out and len(fake.seen) == 2, out
+        assert "picks 是空的，可是 enough、not_here 都是 false" in fake.seen[1]["user"] and "可以挑的是：1、2、3" in fake.seen[1]["user"] \
+            and "模型沒有挑格子（找不到或看不清楚），照這一張回答" in out and len(fake.seen) == 3, (fake.seen[1]["user"], out)
+        out, fake, jdir = _zoom_run([dict(empty, why="要放大"), {"picks": [9], "enough": False, "not_here": False, "why": "紅點在第 9 格"},
+                                     "enough", "box_dot", "box_dot"], "shot.png", "紅點在哪", d=d)
+        jdirs.append(jdir)
+        assert "挑 9——紅點在第 9 格" in out and "整張 → 第 9 格（放大" in out and abs(_center(out)[0] - 2600) <= 3, out
     finally:
         shutil.rmtree(d, ignore_errors=True)
         for j in jdirs:
