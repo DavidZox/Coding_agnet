@@ -71,11 +71,13 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
       （system、純文字的退路、user 訊息）
     ]
     rectangle P_GATE #FCE4D6 [
-      **harness/gate.md**（第一關，〈role〉第一步）：
-      system（從程式列的清單挑一種、「現在的狀況」寫了答案就挑問這些的那一行、
-      兩行都像填兩個、先寫為什麼）、user（人說的話、現在的狀況、清單）、
-      state_*（對話的地圖每一行的寫法）、again（對不到再問一次）、
-      program_task（挑到領域時程式組的那一則的 thought 與 reply）
+      **harness/gate.md**（第一關，〈role〉第一步、第一段）：
+      system（從程式列的清單挑一種、問的是目錄裡先前的東西挑問先前的、
+      兩行都像填兩個、先寫為什麼）、user（人說的話、目錄、清單）、
+      index_*（目錄每一行的寫法）、state_*（載入時存過的結果與在等的「對嗎？」的寫法）、
+      again（對不到再問一次）、answer_*（照那幾行答：只照程式載入的那幾行、
+      寫照哪幾行；答案在存過的結果裡 answer 留空；沒寫到都留空）、
+      program_task／program_answer（程式寫好的那一則的 thought 與 reply）
     ]
     rectangle P_HEAR #FFF2CC [
       **harness/hear.md**（用說的設提醒，程式對不出來時）：
@@ -125,9 +127,16 @@ package "skills_system/：也是模型會讀的" {
   ]
   rectangle K_CONV #FCE4D6 [
     **conversation.md**（對話手冊；給程式讀、也給 AI 看）：
-    一種一節（關、是什麼、例、做法、什麼時候、對、不對）；
+    一種一節（關、是什麼、例、做法、要看、什麼時候、對、不對）；
     第一關的每一種一行組成清單（「領域的事」由程式換成每個領域一行：
-    <領域>/SKILLS.md 開頭那一句）；回「對嗎？」的對／不對由程式比對
+    <領域>/SKILLS.md 開頭那一句）；回「對嗎？」的對／不對由程式比對；
+    〈問先前的〉的「要看」連到對話知識拓樸的節
+  ]
+  rectangle K_CMAP #FCE4D6 [
+    **conversation_map.md**（對話知識拓樸；給程式讀、也給 AI 看）：
+    一件一節（是什麼、來源、給 AI 看、人會怎麼說、關係）；
+    來源只能是程式認得的五個（這段對話、檢索清單、背景的追蹤、
+    背景的通知、在等的對嗎）；第一關只看目錄，挑了問先前的才載入
   ]
   rectangle K_DOMAIN #D5E8D4 [
     **<領域>/SKILLS.md**（repo_analysis 與凍結的四個）：
@@ -176,7 +185,8 @@ package "用到它們的 session" {
   rectangle S_GATE #FCE4D6 [
     **第一關**（agent_core/gate.py；人說的每一句）：gate_schema(編號)
     （reason 先寫、pick 是清單的編號一個或兩個）；不看對話歷史；
-    程式照挑的那一種接著做，每一句存一筆 logs/gate_jobs/
+    挑了問先前的再叫一次 recall_schema(行數)（reason、lines 只能是載入的編號、
+    answer），程式核對照的行；程式照挑的那一種接著做，每一句存一筆 logs/gate_jobs/
   ]
   rectangle S_HEAR #FFF2CC [
     **聽懂人說的話**（agent_core/hear.py；網頁的 remind）：
@@ -213,6 +223,7 @@ P_EDG --> S_EDG
 P_HEAR --> S_HEAR
 P_GATE --> S_GATE
 K_CONV --> S_GATE
+K_CMAP --> S_GATE
 K_DOMAIN --> S_GATE
 K_ALL --> S_EDG
 P_DOMAIN --> S_DOMAIN

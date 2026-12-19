@@ -35,20 +35,24 @@ rectangle StateVision #DDEEF6 [
 ]
 
 rectangle StateGate #FCE4D6 [
-  **1c. 第一關（gate.start_turn；〈role〉第一步）**
+  **1c. 第一關（gate.start_turn；〈role〉第一步、第一段）**
   * 網頁在等「對嗎？」、打的整句是對話手冊寫的對／不對
     → 程式照按了那個鈕做（不叫 AI、不進對話）→ 7
   * 其他：程式照對話手冊（skills_system/conversation.md）列清單
     （第一關的每一種一行；「領域的事」換成每個領域一行）
-    ＋對話的地圖（在等的「對嗎？」、背景每一行、最近 3 個存過的結果）
+    ＋目錄（對話知識拓樸 conversation_map.md 每一節現在有幾行，不給內容）
   * AI 回 {reason, pick}（gate_schema：清單的編號，一個或兩個；
     不看對話紀錄）；對不到再問一次
-  * 直接回（action 只能 null）、照地圖回（動態區多「照這幾行回答」）、
-    自己做 → 2；交辦 → 程式照原話組交辦單（要做什麼＝原話、
-    每一句一項），不叫主模型 → 5d
-  * 列按鈕（不清楚、好幾個都像、對不到兩次）→ 這一句先不進對話，
-    等人按（gate_choose）→ 照按的那一種
-  * 每一句存一筆 logs/gate_jobs/；手冊寫錯指出哪一節、照直接回
+  * 問先前的：程式照手冊的「要看」載入那幾節（一行一個編號）
+    → 一行都沒有：不叫 AI、算沒寫到；有：叫一次短的 AI 只照那幾行答
+    （recall_schema：reason、lines、answer），程式核對照的行
+    → 答到了：程式直接回（不叫主模型）→ 7；指著存過的結果 → 2（主模型打開）；
+      沒寫到：挑的另一個能做就照它做，沒有就列按鈕（附理由）
+  * 直接回（action 只能 null）、自己做 → 2；交辦 → 程式照原話組交辦單
+    （要做什麼＝原話、每一句一項），不叫主模型 → 5d
+  * 列按鈕（不清楚、好幾個都像、對不到兩次、先前的沒寫到；每個附理由）
+    → 這一句先不進對話，等人按（gate_choose）→ 照按的那一種
+  * 每一句存一筆 logs/gate_jobs/；手冊或拓樸寫錯指出哪一節、照直接回
 ]
 
 rectangle State2 #F5F5F5 [
@@ -61,8 +65,8 @@ rectangle State2 #F5F5F5 [
   → 最近執行過的動作（當時做了什麼，不是現在的狀態）
   動態區（接在最後一則訊息後、不寫進歷史）：
   Current Agent State → Objective → 清單最新一筆
-  → 網頁背景的現況（在追的、在等的提醒、最近的通知；
-    「照這幾行回答」只在第一關挑了照地圖回）
+  → 網頁背景的現況（在追的、在等的提醒、最近的通知）
+  → 問先前的答案要打開存過的結果時，寫明哪幾筆（recall_open）
   ----
   超過硬水位（NUM_CTX×75%）→ 先同步壓縮，
   然後才呼叫模型
@@ -263,9 +267,9 @@ rectangle State8 #DDEBF7 [
 State1 -down-> StateGate : 沒有附圖
 State1 -[#1F77B4,bold]left-> StateVision : **有附圖（Web）**
 StateVision -[#1F77B4,bold]down-> StateGate : 原文＋[vision result]
-StateGate -down-> State2 : 直接回／照地圖回／自己做
+StateGate -down-> State2 : 直接回／自己做／\n打開存過的結果
 StateGate -[#548235,bold]right-> State5d : **交辦**\n（程式照原話組，不叫主模型）
-StateGate -[#6A5ACD,dashed]right-> State7 : 回「對嗎？」程式照做／\n列按鈕（等人按）
+StateGate -[#6A5ACD,dashed]right-> State7 : 回「對嗎？」程式照做／\n照先前的答到了／列按鈕（等人按）
 State2 -down-> State3
 State3 -down-> StateGuard
 StateGuard -down-> State4 : 不用確認／同意

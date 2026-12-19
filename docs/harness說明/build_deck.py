@@ -861,12 +861,16 @@ text(s, 0.35, 6.72, 12.6, 0.3, [[("每一句都記一筆：", {"size": 9, "bold"
      margin=0.02, check=False)
 
 # 第一段（問先前的，使用者 12-19 第七次提、第八次定的流程：挑 → 按需載入 → 補齊 → 按鈕附理由）：一句「S1 到哪了？」走一次。
-# 目錄、載入的那幾行、按鈕與理由是 deck_data.recall_walk 照現在的程式算的；④ AI 回的是格式的例子（真模型量完換成實際那一次）。
+# 目錄、載入的那幾行、按鈕與理由是 deck_data.recall_walk 照現在的程式算的；④ AI 回的是第一關的真模型量測裡 26b 這一句第一次真的回的
+# （deck_data --recall；沒給是格式的例子）。
 if D.get("recall"):
     RC = D["recall"]
+    RR = RC.get("real")
     s = content("問先前的怎麼走：只看目錄 → 載入那幾節 → 照那幾行答 → 程式核對", key="recall",
                 sub=f"〈role〉第一段（對話手冊 {RC['versions']['handbook']}、對話知識拓樸 {RC['versions']['map']}）；例：背景在追 S1 時問「{RC['said']}」。"
-                    "目錄、載入的那幾行、按鈕與理由是現在的程式算的；④ AI 回的是格式的例子（真模型量完換成實際那一次）")
+                    "目錄、載入的那幾行、按鈕與理由是現在的程式算的；"
+                    + (f"挑的與 ④ 回的是 {RR['model']} 真的那一次（{RR['dir']}：第一關 {RR['gate_ms']} 毫秒挑了「{'」＋「'.join(RR['pick'])}」，"
+                       f"④ {RR['answer_ms']} 毫秒）" if RR else "④ AI 回的是格式的例子"))
     chip(s, 0.35, 1.5, 3.1, 0.4, f"人說一句：{RC['said']}", ACTC["人"], 10)
     cols = ((0.35, 3.1), (3.65, 3.45), (7.3, 2.75), (10.25, 2.75))
     heads = ("② 第一關看的目錄（程式寫）", f"③ 程式照「要看」載入（{len(RC['loaded'])} 行）", "④ AI 只照那幾行答", "⑤ 程式照結果決定")
@@ -888,9 +892,10 @@ if D.get("recall"):
     text(s, 3.65, 2.32, 3.45, 3.3, body, fill=ACTC["程式"], tint=0.92, after=2, margin=0.06, name="載入的")
     text(s, 3.65, 5.7, 3.45, 0.75, [[("只載入「要看」那幾節；一行都沒有就不叫 AI，直接算沒寫到。這段對話最近 6 句、存過的結果最近 3 筆（一筆只有存檔時寫的一句）",
                                      {"size": 8.5, "color": T.TEXT_2})]], margin=0.02, check=False)
-    # ④ AI 回的（格式的例子）＋程式核對
+    # ④ AI 回的（真的那一次；沒給是格式的例子）＋程式核對
     ex = RC["example"]
-    text(s, 7.3, 2.32, 2.75, 2.0, [[("例（格式）", {"size": 8.5, "bold": True, "color": ACTC["AI"]})],
+    text(s, 7.3, 2.32, 2.75, 2.0, [[(f"這一次（{RR['model'].split(':')[-1]}，{RR['answer_ms']} 毫秒）" if RR else "例（格式）",
+                                    {"size": 8.5, "bold": True, "color": ACTC["AI"]})],
                                   [(f'"reason": "{ex["reason"]}"', {"size": 8})], [(f'"lines": {ex["lines"]}', {"size": 8})],
                                   [(f'"answer": "{ex["answer"]}"', {"size": 8})]], fill=ACTC["AI"], tint=0.9, after=3, margin=0.06, name="④")
     box(s, 7.3, 4.45, 2.75, 1.1, "程式核對出處", "lines 都要是載入的編號；有答案一定要有行（沒有出處的不收）；不對再問一次，還是不行算沒寫到", "程式", size=10)
@@ -916,6 +921,45 @@ if D.get("recall"):
                                      ("logs/gate_jobs/<編號>/（目錄、載入的每一行、④ 回的：為什麼、哪幾行、答案、花多久；程式怎麼判）　", {"size": 9})],
                                     refs_items(RC["refs"], 8)[0] + [("　" + "　".join(r + "　" + say for r, say in RC["refs"][1:]), {"size": 8, "color": T.ACCENT_1})]],
          margin=0.02, check=False)
+
+# 主 session 的 AI 是同一個模型分三次叫（〈role〉第九次：使用者問進手冊的 AI 是不是跟主 session 分開了）：什麼時候、看到什麼、回什麼照現在的程式
+# （deck_data.main_calls 照 ai_calls），長度與時間照 --perf 給的那一次主對話評測（每一種的中位數；沒給就不寫數字）。
+if D.get("main_calls"):
+    MC = D["main_calls"]
+    measured = MC["dir"] and all(c["tokens"] for c in MC["calls"])
+    s = content("主 session 的 AI：同一個模型分三次叫，每次只給那一步要看的", key="main_calls",
+                sub="使用者 12-19 問「進手冊的 AI 是不是跟主 session 分開了」：分工一樣（手冊與拓樸只在主 session 這一邊用），差在不是一次叫完。"
+                    + (f"長度與時間：{MC['dir']}（{MC['model']}，每一種的中位數；token 是模型算長度的單位）" if measured else ""))
+    chip(s, 0.35, 1.5, 2.2, 0.4, "人說一句", ACTC["人"], 11)
+    text(s, 2.7, 1.52, 10.2, 0.4, [[("① 每一句都叫　→　挑了問先前的才有 ②　→　要主 session 接手時才叫 ③（直接回、自己做、打開存過的結果、交辦的報告回來）",
+                                    {"size": 10, "color": T.TEXT_2})]], margin=0.02, check=False)
+    xs, cw, top, ch = (0.35, 4.725, 9.1), 3.85, 2.05, 2.8      # 三欄等寬，中間留箭頭
+    for x, c in zip(xs, MC["calls"]):
+        body = [[(c["title"], {"size": 12, "bold": True, "color": ACTC["AI"]})],
+                [("什麼時候：", {"size": 9, "bold": True}), (c["when"], {"size": 9})],
+                [("看到：", {"size": 9, "bold": True}), (c["sees"], {"size": 9})],
+                [("回：", {"size": 9, "bold": True}), (c["reply"], {"size": 9})]]
+        if measured:
+            body.append([(f"{c['tokens']:,} token · {c['ms'] / 1000:.2f} 秒", {"size": 15, "bold": True, "color": ACTC["AI"]}),
+                         (f"　（{c['n']} 次）", {"size": 8, "color": T.TEXT_2})])
+        body.append([(c["site"], {"size": 8, "color": T.ACCENT_1})])
+        text(s, x, top, cw, ch, body, size=9, fill=ACTC["AI"], tint=0.9, after=3, margin=0.08, name=c["kind"])
+        arrow(s, x + cw / 2, top + ch + 0.02, x + cw / 2, 5.03)
+    for x1, x2 in zip(xs[:-1], xs[1:]):
+        arrow(s, x1 + cw + 0.04, top + ch / 2, x2 - 0.04, top + ch / 2, dash=True)
+    text(s, 0.35, 5.05, 12.6, 0.42, [[("三種的結果都記進主 session 的對話紀錄", {"size": 11, "bold": True, "color": ACTC["存檔"]}),
+                                      ("：人問的那句、程式回的答案都在裡面，下一句 ③ 看得到——對人來說是同一個主 session", {"size": 10})]],
+         size=10, fill=ACTC["存檔"], tint=0.88, margin=0.08, anchor=MSO_ANCHOR.MIDDLE, name="記進對話")
+    first = MC["calls"][0]
+    cost = f"一般對話多叫一次 ①（{first['ms'] / 1000:.1f} 秒左右）；" if measured else "一般對話多叫一次 ①；"
+    for x, head, say, who in ((xs[0], "只有挑到領域的事", "程式照原話寫交辦單 → 領域 session。領域 session 看交辦單與自己領域的技能清單、排查手冊、資料地圖，"
+                                                     "不看對話手冊與對話知識拓樸", "程式"),
+                              (xs[1], "為什麼拆開", "「第二站到了跟我說」由 ③ 在整段裡自己決定時，三個模型都 0/3（背景那一段最後一句帶偏；設計筆記 2.235）；"
+                                               "拆成 ① 之後 26b、31b 3/3（2.238）。e4b 看的東西一長就變差，挑哪一種是挑錯代價最大的一步", "AI"),
+                              (xs[2], "代價", cost + "① 看不到之前的對話——「那 S2 呢？」照原話交辦會少了前文；第二段補齊時照需要載入〈這段對話〉，"
+                                             "這種句子先寫進規則與評測", "人")):
+        text(s, x, 5.62, cw, 1.38, [[(head, {"size": 10.5, "bold": True, "color": ACTC[who]})], [(say, {"size": 9})]],
+             size=9, fill=ACTC[who], tint=0.9, after=2, margin=0.08, name=head)
 
 # ---------------------------------------------------------------- 第 8 章（vision_data.py 的資料；vision_slides.py）
 if D.get("vision"):

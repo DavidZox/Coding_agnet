@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -335,10 +336,11 @@ def topology_png():
             "things": len(things), "changes": len(changes)}
 
 
-def recall_walk():
+def recall_walk(gate_dir=""):
     """第 4 章「問先前的怎麼走」（〈role〉第一段）：背景在追 S1 時人問「S1 到哪了？」（背景那幾行是主對話評測 bg_* 的那一份，照模擬的 S1 寫的）——
     第一關看的目錄、程式照「要看」載入的那幾行、答到了答案下面的按鈕與理由、沒寫到列的按鈕，都由現在的程式算（gate、convmap）；
-    ④ AI 回的是格式的例子（真模型量完換成實際那一次）。"""
+    ④ AI 回的：gate_dir（第一關的真模型量測 evals/gate/run.py 的結果目錄）給了就用 26b 這一句第一次真的回的（那一次載入的跟現在的程式算的
+    不一樣就停），沒給是格式的例子。"""
     from evals.chat.scenarios import _BG_LINES
     book, bad = gate.load(SK)
     assert not bad, bad
@@ -352,12 +354,25 @@ def recall_walk():
     loaded = convmap.numbered(book["map"], current, recall["look"])
     example = {"reason": "問 S1 走到哪；〈在追的〉第 1 行寫著。", "lines": [1],
                "answer": "「S1 模擬：兩站」走到第 2 站 15 號點「FL取貨」：車接下了、正在到站；tb1 在 72 號點往 15 號點的路上。"}
+    real = None
+    if gate_dir:
+        for path in sorted(glob.glob(os.path.join(gate_dir, "jobs", "*", "*", "job.json"))):
+            job = json.load(open(path, encoding="utf-8"))
+            if job["model"] == "gemma4:26b" and job["said"] == "S1 到哪了？" and (job.get("answer") or {}).get("answer"):
+                real = job
+                break
+        assert real, f"{gate_dir} 沒有 26b「S1 到哪了？」照先前的答到了的那一次"
+        assert [x["text"] for x in real["loaded"]] == [x["text"] for x in loaded], "那一次載入的跟現在的程式算的不一樣：背景那幾行或拓樸改了，重量"
+        example = {k: real["answer"][k] for k in ("reason", "lines", "answer")}
+        names = {o["id"]: o["title"] for o in opts}
+        real = {"dir": os.path.basename(os.path.normpath(gate_dir)), "model": real["model"], "pick": [names[i] for i in real["ai"]["pick"]],
+                "gate_ms": real["ai"]["ms"], "answer_ms": real["answer"]["ms"], "case": real["decision"]["case"]}
     found = gate.settle({"action": gate.MAP, "picked": [recall, dom], "then": dom}, example, loaded, opts)
     missing = gate.settle({"action": gate.MAP, "picked": [recall], "then": None}, {"lines": [], "answer": ""}, loaded, opts)
     assert found["case"] == gate.FOUND and found["buttons"] and missing["case"] == gate.MISSING, (found, missing)
     R = ref
     return {"said": "S1 到哪了？", "index": gate.index_lines(book["map"], current), "kind": recall["kind"], "look": recall["look"],
-            "domain": dom["title"], "loaded": [{k: x[k] for k in ("n", "section", "text")} for x in loaded], "example": example,
+            "domain": dom["title"], "loaded": [{k: x[k] for k in ("n", "section", "text")} for x in loaded], "example": example, "real": real,
             "follow": [{"text": b["label"], "reason": b["why"]} for b in found["buttons"]], "ask_found": gate.ASKS[gate.FOUND],
             "ask_missing": gate.ASKS[gate.MISSING], "missing": [{"text": b["label"], "reason": b["why"]} for b in missing["buttons"]],
             "versions": {"handbook": book["version"], "map": book["map"]["version"]},
@@ -365,11 +380,39 @@ def recall_walk():
                      (R("agent_core/gate.py", "def recall("), "④ 叫 AI、核對出處"), (R("agent_core/gate.py", "def settle"), "照結果決定")]}
 
 
+def main_calls(calls, perf_dir):
+    """第 4 章「主 session 的 AI：同一個模型分三次叫」（〈role〉第九次，使用者問進手冊的 AI 是不是跟主 session 分開了）：
+    什麼時候叫、看到什麼、回什麼照 ai_calls（現在的程式）；長度與時間照量的那一次——主對話評測的結果目錄（evals/chat/run.py 的 runs.jsonl，
+    每一次叫模型記一筆 perf：kind、prompt_tokens、prompt_ms＋eval_ms），每一種取中位數。perf_dir 沒給就只有程式的部分。"""
+    by_where = {c["where"]: c for c in calls}
+    stats, model = {}, ""
+    if perf_dir:
+        for line in open(os.path.join(perf_dir, "runs.jsonl"), encoding="utf-8"):
+            row = json.loads(line)
+            model = model or row.get("model", "")
+            for p in row.get("perf") or []:
+                stats.setdefault(p.get("kind"), []).append(p)
+    out = []
+    sites = {"gate": ref("agent_core/gate.py", "def ask("), "gate_answer": ref("agent_core/gate.py", "def recall("),
+             "main": ref("agent_core/conversation.py", "def ask_ai")}       # 叫模型的那一行
+    for kind, where, title in (("gate", "第一關", "① 第一關：這句是哪一種"), ("gate_answer", "照先前的答", "② 照那幾行答（只有問先前的）"),
+                               ("main", "主對話", "③ 主 session 的對話")):
+        c, ps = by_where[where], stats.get(kind, [])
+        tok = [p["prompt_tokens"] for p in ps if p.get("prompt_tokens")]
+        ms = [(p.get("prompt_ms") or 0) + (p.get("eval_ms") or 0) for p in ps]
+        assert not perf_dir or (tok and ms), f"{perf_dir} 沒有 {kind} 的紀錄"
+        out.append({"kind": kind, "title": title, "when": c["when"], "sees": c["sees"], "reply": c["reply"], "site": sites[kind],
+                    "tokens": round(statistics.median(tok)) if tok else None, "ms": round(statistics.median(ms)) if ms else None, "n": len(ps)})
+    return {"model": model, "dir": os.path.basename(os.path.normpath(perf_dir)) if perf_dir else "", "calls": out}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--ask", default="")
     ap.add_argument("--run", default="")
+    ap.add_argument("--perf", default="", help="主對話評測的結果目錄（第 4 章「同一個模型分三次叫」的長度與時間）")
+    ap.add_argument("--recall", default="", help="第一關的真模型量測的結果目錄（第 4 章「問先前的怎麼走」④ 用 26b 真的回的那一次）")
     args = ap.parse_args()
     run = args.run
     if not run and args.ask:
@@ -382,7 +425,8 @@ def main():
             "parts": parts(), "ai_calls": ai_calls(), "data": data_items(run, args.ask), "topology": topology_png(), "ask": None}
     import framework   # noqa: E402  第 0 章「程式框架與所有文件」的圖與表（同一個資料夾）
     data["framework"] = framework.build()
-    data["recall"] = recall_walk()
+    data["recall"] = recall_walk(args.recall)
+    data["main_calls"] = main_calls(data["ai_calls"], args.perf)
     import vision_data   # noqa: E402  第 8 章「看圖」：視覺模態說明的例子與數字、最新的格式（同一個資料夾）
     data["vision"] = vision_data.collect(run, ref, os.path.splitext(args.out)[0] + "_v1")   # 〈v1〉的圖寫在 JSON 旁邊
     if args.ask:
