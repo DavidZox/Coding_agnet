@@ -22,7 +22,10 @@ image_zoom（skills_system/scripts/image_zoom_cmd.py）給視覺模型的字：�
 沒有這幾個編號：{bad}。可以挑的是：{ids}。照圖上寫的編號再挑一次。
 
 <!-- @pick_empty -->
-picks 是空的，可是 enough、not_here 都是 false（還要放大）。要放大的話，picks 寫圖上的編號（可以挑的是：{ids}）；這張已經看得夠清楚，enough 寫 true。
+picks 是空的，可是 enough、not_here 都是 false（還要放大）。三種回法選一種：
+- 要放大：picks 寫圖上的編號（可以挑的是：{ids}）。
+- 這張已經看得夠清楚、可以回答：enough 寫 true，picks 給空的。
+- 這張是放大過的，而且要找的東西不在這張裡面：not_here 寫 true（程式會退回上一張，換別的格子）。
 
 <!-- @answer_system -->
 你在回答一個關於圖的問題。給你的是程式挑好、放大過的圖（一張或幾張）；每張圖下面那一條是說明：左邊的小圖是整張，紅框是這張在整張裡的位置。

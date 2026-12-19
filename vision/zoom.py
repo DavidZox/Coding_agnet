@@ -7,14 +7,16 @@
 - 切法：格子——畫面那一塊平均切成 GRID×GRID（cells）；放大時四邊各多看一格的 OVERLAP（margin、grow；東西剛好壓在線上也會完整出現在放大的圖裡；
   照一格算，不照挑的範圍算——挑兩格時照範圍算會大到不放大）。
 - 挑：相鄰的（邊或角碰在一起、或重疊）合成一塊，離得遠的各自一塊（groups）。
-- 放大：照片每次從原圖重新截（photo_area，不是把縮過的圖再放大）；範圍小到原圖的細度（min_size）就撐到 min_size、不再往下（fit）。
-- 給模型看的圖（compose）：格線與編號（挑的時候）＋下面一條——小的全圖（紅框是現在看的地方）與經過，不蓋到畫面；最後補白成正方形、置中
-  （square；不是正方形時模型的框上下會錯開，待辦 #93）。模型的框照送出去的那一張換回（每一張視圖的 sent＝sent_frame）。
+- 放大：照片每次從原圖重新截（photo_area，不是把縮過的圖再放大）；範圍一律以中心撐成正方形（一直挑左右兩格時不會越放越扁），
+  小到原圖的細度（min_size）就撐到 min_size、不再往下（fit）。
+- 給模型看的圖（compose）：格線與編號（挑的時候）＋下面一條——小的全圖（紅框是現在看的地方）與經過，不蓋到畫面；直的（高比寬大）最後
+  左右補白成正方形、置中，橫的照原樣（square：直的不補框上下會錯開、橫的補了框整個往上偏，待辦 #93、設計筆記 2.237）。
+  模型的框照送出去的那一張換回（每一張視圖的 sent＝sent_frame）。
 - 流程（run）：挑 → 放大 → 再挑…；什麼時候停（原圖的細度、MAX_DEPTH、時間）由程式決定；「這裡面沒有」退回上一層一次（看過的格子灰掉）；
   挑的編號不在圖上再問一次（一個工作一次）；離得遠的幾塊各自放大、一起回答；回答時一定附上整張（要全貌的看它），框另外問、只給放大的圖
   （兩張一起給時框會跑到別的東西上，設計筆記 2.131）；回答的框由程式核對
-  （第幾張圖、中心在畫面裡）並換回原圖座標，框在放大的圖裡碰到邊的用上一層的圖重框；給了 find（一定要找的東西）再問一次，由程式數、去掉重複、
-  核對回答的字（說「沒有」卻框出了）。
+  （第幾張圖、中心在畫面裡）並換回原圖座標，框在放大的圖裡碰到邊的用上一層的圖重框（重框回來的框四邊都碰到＝框住整個畫面，
+  不算，留原本的框）；給了 find（一定要找的東西）再問一次，由程式數、去掉重複、核對回答的字（說「沒有」卻框出了）。
   來源（src）：Photo（一般的影像）或 image_zoom 技能裡 site_map 的局部圖——都有 first、view、overview、dist、min_size、bounds。
 """
 import math
@@ -121,11 +123,10 @@ def groups(rects):
 
 
 def fit(rect, min_size, bounds=None):
-    """放大的範圍：長邊不到 min_size（原圖的細度）時，以中心撐成 min_size 見方（給了 bounds 就往裡面移，不縮）→ (範圍, 到了原圖的細度沒)。"""
+    """放大的範圍以中心撐成正方形：邊長是長邊，不到 min_size（原圖的細度）時撐到 min_size；給了 bounds 就往裡面移、不縮（比 bounds 大的那一邊
+    切成 bounds）→ (範圍, 到了原圖的細度沒)。以前照挑的格子的形狀放大，一直挑左右兩格時越放越扁（設計筆記 2.237）。"""
     x1, y1, x2, y2 = rect
-    if max(x2 - x1, y2 - y1) > min_size:
-        return list(rect), False
-    cx, cy, h = (x1 + x2) / 2, (y1 + y2) / 2, min_size / 2
+    cx, cy, h = (x1 + x2) / 2, (y1 + y2) / 2, max(x2 - x1, y2 - y1, min_size) / 2
     out = [cx - h, cy - h, cx + h, cy + h]
     if bounds:
         for lo, hi in ((0, 2), (1, 3)):
@@ -135,7 +136,7 @@ def fit(rect, min_size, bounds=None):
             if out[hi] > bounds[hi]:
                 out[lo] = max(bounds[lo], out[lo] - (out[hi] - bounds[hi]))
                 out[hi] = bounds[hi]
-    return out, True
+    return out, max(x2 - x1, y2 - y1) <= min_size
 
 
 def photo_area(img, rect, view_px=VIEW_PX):
@@ -151,14 +152,14 @@ def photo_area(img, rect, view_px=VIEW_PX):
 
 
 def square(size):
-    """補白成正方形（長邊不變、置中）：(寬, 高) → (邊長, 左邊補的, 上面補的)。"""
+    """直的（高比寬大）左右補白成正方形、置中；橫的照原樣：(寬, 高) → ((送出去的寬, 高), 左邊補的, 上面補的)。
+    四種都量過：直的不補框上下會錯開、補了準；橫的不補準、補了框整個往上偏（約高度的 2%）——待辦 #93、設計筆記 2.237。"""
     W, H = size
-    S = max(W, H)
-    return S, (S - W) // 2, (S - H) // 2
+    return ((H, H), (H - W) // 2, 0) if H > W else ((W, H), 0, 0)
 
 
 def sent_frame(frame, content):
-    """frame 換成送給模型的那一張（compose 畫好、補成正方形）的像素：畫面那一塊照補的寬度移過去。"""
+    """frame 換成送給模型的那一張（compose 畫好、直的補成正方形）的像素：畫面那一塊照補的寬度移過去。"""
     _, ox, oy = square((content.width, content.height + STRIP_PX))
     ax, ay, aw, ah = frame["area"]
     return dict(frame, area=[ax + ox, ay + oy, aw, ah])
@@ -187,7 +188,7 @@ def _wrap(draw, text, font, width):
 def compose(content, frame, lines, overview=None, picks=None, excluded=()):
     """給模型看的一張圖：content（畫面那一塊在 frame["area"]）＋挑的時候的格線與編號（picks＝cells 的結果；excluded 裡的灰掉、不寫編號）
     ＋下面一條：小的全圖（overview＝(圖, 它的 frame, 現在看的範圍)，紅框是現在看的地方）與說明（lines，一行一句）
-    → PIL 圖，補白成正方形、置中（frame 不變；這一張上的像素用 sent_frame）。"""
+    → PIL 圖，直的補白成正方形、置中，橫的照原樣（square；frame 不變，這一張上的像素用 sent_frame）。"""
     from PIL import Image, ImageDraw
     W, H = content.size
     canvas = Image.new("RGB", (W, H + STRIP_PX), "white")
@@ -233,8 +234,10 @@ def compose(content, frame, lines, overview=None, picks=None, excluded=()):
                 break
             dr.text((left, y), row, fill="black", font=font)
             y += 26
-    S, ox, oy = square(canvas.size)
-    out = Image.new("RGB", (S, S), "white")
+    size, ox, oy = square(canvas.size)
+    if size == canvas.size:
+        return canvas
+    out = Image.new("RGB", size, "white")
     out.paste(canvas, (ox, oy))
     return out
 
@@ -459,7 +462,9 @@ def run(src, question, ask, save, deadline, max_depth=None, find=None):
         save(f"rebox{reboxed}.png", pimg)
         again = ask("rebox", _p("answer_system"), _p("rebox", label=b["label"]), [pimg], BOX_SCHEMA, max(10, deadline - time.time()))
         got = _box(1, (again or {}).get("box_2d"), [parent], [pimg], [], b["label"])
-        if got:
+        if got and all(_sides(parent["sent"], pimg.size, again["box_2d"])):
+            notes.append(f"「{b['label']}」在放大的圖裡碰到邊，用上一層重框，回來的框把整個畫面都框住了（不算框到），照原本的框")
+        elif got:
             b.update(world=got["world"], center=got["center"], dist=src.dist(*got["center"]), rebox=parent["n"])
             notes.append(f"「{b['label']}」在放大的圖裡碰到邊，用上一層的圖重框")
         else:
@@ -502,15 +507,20 @@ def _box(i, box, shown, imgs, notes, name):
     return {"image": i, "world": world, "center": [(world[0] + world[2]) / 2, (world[1] + world[3]) / 2]}
 
 
-def _touches(frame, size, box):
-    """框（0～1000）離畫面那一塊的邊不到 EDGE（長邊的比例）＝碰到邊。"""
+def _sides(frame, size, box):
+    """框（0～1000）碰到畫面那一塊的哪幾邊（離邊不到 EDGE＝長邊的比例）→ [左, 上, 右, 下]：四邊都碰到＝框住了整個畫面，沒有指出東西在哪。"""
     W, H = size
     y1, x1, y2, x2 = [float(b) for b in box]
     u1, u2 = sorted((x1 * W / 1000, x2 * W / 1000))
     v1, v2 = sorted((y1 * H / 1000, y2 * H / 1000))
     ax, ay, aw, ah = frame["area"]
     m = EDGE * max(aw, ah)
-    return u1 <= ax + m or v1 <= ay + m or u2 >= ax + aw - m or v2 >= ay + ah - m
+    return [u1 <= ax + m, v1 <= ay + m, u2 >= ax + aw - m, v2 >= ay + ah - m]
+
+
+def _touches(frame, size, box):
+    """框碰到畫面那一塊的任何一邊＝東西可能被切掉（用上一層的圖重框）。"""
+    return any(_sides(frame, size, box))
 
 
 def _inside(rect, pt):
