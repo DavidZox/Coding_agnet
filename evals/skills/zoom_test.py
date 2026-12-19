@@ -1,6 +1,7 @@
 """切塊、編號與放大（image_zoom、vision/zoom.py）的自我測試：不用真的模型——本機的假 Ollama 照寫好的動作一則一則回
 （"dot"＝在收到的圖上找紅點、挑它所在的那一格；"box_dot"＝框紅點（從放得最大的那一張找起）；"rebox_dot"＝重框時框紅點；"find_dot"＝一定要找的：
-每一張看得到紅點的都框成「人」、另外在第一張框一個「車輛」；"enough"＝夠清楚了；dict＝照寫的回；"garbage"＝不是 JSON），記下每次收到的圖與提示詞。
+每一張看得到紅點的都框成「人」、另外在第一張框一個「車輛」；"edge"＝框畫面的左上角（碰到邊）；"enough"＝夠清楚了；dict＝照寫的回；"garbage"＝不是 JSON），
+記下每次收到的圖與提示詞。收到的圖是補白成正方形的：假模型跟真的一樣只看圖，自己找畫面在哪（_picture）。
 照片是程式畫的圖（灰色的雜物＋一個紅點，答案程式知道），地圖用 map_test 的假場域（site_map --at 的局部圖與它的 .json）。
 每個情境跑完刪掉自己的存檔（logs/image_zoom_jobs/<編號>/、logs/site_map/ 的圖）。"""
 import base64
@@ -47,22 +48,39 @@ def _photo(path, size, dot, radius=16, seed=7):
     im.save(path)
 
 
-def _find_dot(im, area_h):
-    """圖上畫面那一塊（上面 area_h 列）的紅點中心 → (u, v)；沒有回 None（灰掉的格子裡的紅點會變暗，找不到）。"""
-    w = im.size[0]
-    px = im.crop((0, 0, w, area_h)).load()
-    pts = [(x + 0.5, y + 0.5) for y in range(area_h) for x in range(w) if px[x, y][0] > 200 and px[x, y][1] < 70 and px[x, y][2] < 70]
+def _picture(im):
+    """收到的圖上畫面那一塊 (x0, y0, x1, y1)：從上面第一列不是全白的開始，到下一列全白的為止（畫的照片底色不是白的；畫面跟下面那一條之間
+    有全白的幾列，補的白邊也是全白）。"""
+    W, H = im.size
+    px = im.load()
+    blank = [all(px[x, y] == (255, 255, 255) for x in range(0, W, 2)) for y in range(H)]
+    y0 = blank.index(False)
+    y1 = blank.index(True, y0) if True in blank[y0:] else H
+    cols = [x for x in range(W) if any(px[x, y] != (255, 255, 255) for y in range(y0, y1, 3))]
+    return cols[0], y0, cols[-1] + 1, y1
+
+
+def _find_dot(im, box):
+    """圖上 box（畫面那一塊）裡的紅點中心 → 整張圖上的 (u, v)；沒有回 None（灰掉的格子裡的紅點會變暗，找不到）。"""
+    x0, y0, x1, y1 = box
+    px = im.load()
+    pts = [(x + 0.5, y + 0.5) for y in range(y0, y1) for x in range(x0, x1) if px[x, y][0] > 200 and px[x, y][1] < 70 and px[x, y][2] < 70]
     return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)) if pts else None
 
 
+def _box_at(u, v, size, half=8):
+    """(u, v) 附近 ±half 像素的框 → box_2d（0～1000，照整張圖）。"""
+    W, H = size
+    return [round((v - half) / H * 1000), round((u - half) / W * 1000), round((v + half) / H * 1000), round((u + half) / W * 1000)]
+
+
 class _Fake:
-    """本機的假 Ollama（照片的畫面那一塊在左上角、下面一條 STRIP_PX）。"""
+    """本機的假 Ollama（看的是收到的圖：畫面那一塊自己找）。"""
 
     def __init__(self, actions):
         from http.server import BaseHTTPRequestHandler, HTTPServer
         from PIL import Image
         fake, self.actions, self.seen = self, list(actions), []
-        strip = _zoom().STRIP_PX
 
         def reply(act, imgs):
             if act == "garbage":
@@ -73,27 +91,27 @@ class _Fake:
                 return json.dumps({"picks": [], "enough": True, "not_here": False, "why": "看得夠清楚"})
             if act == "dot":
                 im = imgs[0]
-                u, v = _find_dot(im, im.size[1] - strip)
-                w, h = im.size[0], im.size[1] - strip
-                cell = min(2, int(v * 3 / h)) * 3 + min(2, int(u * 3 / w)) + 1
+                x0, y0, x1, y1 = _picture(im)
+                u, v = _find_dot(im, (x0, y0, x1, y1))
+                cell = min(2, int((v - y0) * 3 / (y1 - y0))) * 3 + min(2, int((u - x0) * 3 / (x1 - x0))) + 1
                 return json.dumps({"picks": [str(cell)], "enough": False, "not_here": False, "why": "紅點在這一格"})
+            if act == "edge":
+                x0, y0, _, _ = _picture(imgs[0])
+                return json.dumps({"boxes": [{"image": 1, "label": "紅點", "box_2d": _box_at(x0 + 15, y0 + 15, imgs[0].size, 15)}]}, ensure_ascii=False)
             if act in ("rebox_dot", "find_dot"):
                 boxes = []
                 for k, im in enumerate(imgs, 1):
-                    hit = _find_dot(im, im.size[1] - strip)
+                    hit = _find_dot(im, _picture(im))
                     if hit:
-                        (u, v), (W, H) = hit, im.size
-                        boxes.append((k, [round((v - 8) / H * 1000), round((u - 8) / W * 1000), round((v + 8) / H * 1000), round((u + 8) / W * 1000)]))
+                        boxes.append((k, _box_at(*hit, im.size)))
                 if act == "rebox_dot":
                     return json.dumps({"box_2d": boxes[0][1] if boxes else [0, 0, 10, 10]})
                 items = [{"kind": "人", "image": k, "box_2d": b} for k, b in boxes] + [{"kind": "車輛", "image": 1, "box_2d": [80, 80, 120, 120]}]
                 return json.dumps({"items": items}, ensure_ascii=False)
             for k, im in reversed(list(enumerate(imgs, 1))):  # box_dot：從放得最大的那一張（最後一張）找起
-                hit = _find_dot(im, im.size[1] - strip)
+                hit = _find_dot(im, _picture(im))
                 if hit:
-                    (u, v), (W, H) = hit, im.size
-                    box = [round((v - 8) / H * 1000), round((u - 8) / W * 1000), round((v + 8) / H * 1000), round((u + 8) / W * 1000)]
-                    return json.dumps({"answer": "紅點在這裡", "boxes": [{"image": k, "label": "紅點", "box_2d": box}]}, ensure_ascii=False)
+                    return json.dumps({"answer": "紅點在這裡", "boxes": [{"image": k, "label": "紅點", "box_2d": _box_at(*hit, im.size)}]}, ensure_ascii=False)
             return json.dumps({"answer": "看不到紅點", "boxes": []}, ensure_ascii=False)
 
         class H(BaseHTTPRequestHandler):
@@ -144,7 +162,7 @@ def _center(out):
 def t_zoom_pure():
     """vision/zoom 的純函式：格子由左而右、由上而下編號；地圖的 frame（y 往上）換算來回一致；框換回原圖（中心在下面那一條的不算）；
     相鄰的（邊或角）合成一塊、離得遠的各自一塊；四邊多看、切在原圖裡；到原圖的細度撐成最小的範圍並移進原圖；照片從原圖重新截——
-    在每一層的圖上找紅點換回原圖，跟畫的位置對得上"""
+    給模型的圖補白成正方形（待辦 #93；橫的、直的照片都是），在每一層的圖上找紅點、照 sent_frame 換回原圖，跟畫的位置對得上"""
     _need()
     zoom = _zoom()
     from PIL import Image
@@ -170,25 +188,31 @@ def t_zoom_pure():
         ("挑格子的編號數字或字串都收（待辦 #92）", zoom.PICK_SCHEMA["properties"]["picks"])
     d = tempfile.mkdtemp(prefix="zoom_")
     try:
-        _photo(os.path.join(d, "p.png"), (3000, 2000), (2210, 1530))
-        img = Image.open(os.path.join(d, "p.png")).convert("RGB")
-        rect = [0, 0, 3000, 2000]
-        for level, tol in ((0, 4.0), (1, 2.0), (2, 1.0)):
-            content, fr = zoom.photo_area(img, rect)
-            canvas = zoom.compose(content, fr, ["經過"], overview=(img, {"origin": [0, 0], "scale": [1, 1], "area": [0, 0, 3000, 2000]}, rect),
-                                  picks=zoom.cells(fr))
-            assert canvas.size == (content.size[0], content.size[1] + zoom.STRIP_PX), (canvas.size, content.size)
-            x, y = zoom.to_world(fr, *_find_dot(canvas, content.size[1]))
-            assert abs(x - 2210) < tol and abs(y - 1530) < tol, (f"第 {level} 層的紅點換回原圖", x, y)
-            cell = next(c for c in zoom.cells(fr) if c["world"][0] <= 2210 <= c["world"][2] and c["world"][1] <= 1530 <= c["world"][3])
-            rect, _ = zoom.fit(zoom.grow(cell["world"], zoom.margin(fr), [0, 0, 3000, 2000]), zoom.MIN_SRC_PX, [0, 0, 3000, 2000])
+        for size, (dx, dy) in (((3000, 2000), (2210, 1530)), ((1400, 3000), (380, 2450))):
+            _photo(os.path.join(d, "p.png"), size, (dx, dy))
+            img = Image.open(os.path.join(d, "p.png")).convert("RGB")
+            rect = whole = [0, 0, *size]
+            for level, tol in ((0, 4.0), (1, 2.0), (2, 1.0)):
+                content, fr = zoom.photo_area(img, rect)
+                canvas = zoom.compose(content, fr, ["經過"], overview=(img, {"origin": [0, 0], "scale": [1, 1], "area": [0, 0, *size]}, rect),
+                                      picks=zoom.cells(fr))
+                S = max(content.size[0], content.size[1] + zoom.STRIP_PX)
+                assert canvas.size == (S, S), ("給模型的圖補白成正方形（待辦 #93）", size, level, canvas.size, content.size)
+                sent = zoom.sent_frame(fr, content)
+                ax, ay, aw, ah = sent["area"]
+                x, y = zoom.to_world(sent, *_find_dot(canvas, (ax, ay, ax + aw, ay + ah)))
+                assert abs(x - dx) < tol and abs(y - dy) < tol, (f"{size} 第 {level} 層的紅點換回原圖", x, y)
+                world, inside = zoom.box_to_world(sent, canvas.size, _box_at(*zoom.to_canvas(sent, dx, dy), canvas.size))
+                assert inside and abs((world[0] + world[2]) / 2 - dx) < tol and abs((world[1] + world[3]) / 2 - dy) < tol, ("框照送出去的那一張換回原圖", world)
+                cell = next(c for c in zoom.cells(fr) if c["world"][0] <= dx <= c["world"][2] and c["world"][1] <= dy <= c["world"][3])
+                rect, _ = zoom.fit(zoom.grow(cell["world"], zoom.margin(fr), whole), zoom.MIN_SRC_PX, whole)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
 
 def t_zoom_photo_flow():
     """image_zoom：模型（假的）在收到的圖上找紅點、挑那一格，程式從原圖重新截出來放大兩層，最後框紅點——位置換回原圖的像素跟畫的對得上；
-    每一張圖長邊 1024 加下面一條；提示詞有問題與可以挑的編號；存檔有每一張圖、job.json、calls.jsonl（每次呼叫一行）"""
+    每一張圖長邊 1024 加下面一條、補白成 1024×1024；提示詞有問題與可以挑的編號；存檔有每一張圖（就是送給模型的那一張）、job.json、calls.jsonl（每次呼叫一行）"""
     _need()
     d = tempfile.mkdtemp(prefix="zoom_")
     jdir = None
@@ -202,7 +226,7 @@ def t_zoom_photo_flow():
         assert abs(cx - 1500) <= 3 and abs(cy - 1700) <= 3, ("紅點換回原圖", cx, cy, out)
         assert "- 整張圖（3000×2000 像素）：挑 8——紅點在這一格" in out and "整張 → 第 8 格 → 第 5 格" in out, out
         zoom = _zoom()
-        assert [s["sizes"][0][0] for s in fake.seen] == [1024] * 5 and fake.seen[0]["sizes"][0][1] == 683 + zoom.STRIP_PX, fake.seen
+        assert [s["sizes"][0] for s in fake.seen] == [(1024, 1024)] * 5, ("送給模型的圖補白成正方形（待辦 #93）", fake.seen)
         assert "問題：紅點在哪" in fake.seen[0]["user"] and "可以挑的編號：1、2、3、4、5、6、7、8、9" in fake.seen[0]["user"], fake.seen[0]["user"]
         assert "黃色的格線" in fake.seen[0]["system"] and "圖 1：整張圖（全貌；細節看後面放大的圖）" in fake.seen[3]["user"] \
             and "圖 2：整張 → 第 8 格 → 第 5 格（放大" in fake.seen[3]["user"] and len(fake.seen[3]["sizes"]) == 2, ("回答時一定附上整張", fake.seen[3])
@@ -215,6 +239,9 @@ def t_zoom_photo_flow():
         with open(os.path.join(jdir, "job.json"), encoding="utf-8") as fh:
             job = json.load(fh)
         assert job["mode"] == "photo" and job["finals"] == [2] and [v["label"] for v in job["views"]] == ["整張", "第 8 格", "第 5 格"], job["views"]
+        from PIL import Image
+        assert Image.open(os.path.join(jdir, "view0.png")).size == (1024, 1024) and job["views"][0]["sent"]["area"] == [0, 95, 1024, 683], \
+            ("存的圖就是送給模型的那一張；畫面那一塊在補白之後的位置", job["views"][0]["sent"])
     finally:
         shutil.rmtree(d, ignore_errors=True)
         if jdir:
@@ -384,7 +411,7 @@ def t_zoom_map():
         assert f"可以挑的編號：1、2、3、4、5、6、7、8、9、B1" in fake.seen[0]["user"] and f"挑 {ab['id']}——柱子" in out and "（7 m 見方）" in out, out
         with open(os.path.join(jdir, "job.json"), encoding="utf-8") as fh:
             job = json.load(fh)
-        world, _ = zoom.box_to_world(job["views"][1]["frame"], Image.open(os.path.join(jdir, "final2.png")).size, box)
+        world, _ = zoom.box_to_world(job["views"][1]["sent"], Image.open(os.path.join(jdir, "final2.png")).size, box)
         cx, cy = _center(out)
         assert job["mode"] == "map" and abs(cx - (world[0] + world[2]) / 2) < 0.006 and abs(cy - (world[1] + world[3]) / 2) < 0.006, (cx, cy, world)
         assert job["views"][1]["frame"] == sm.local_frame(sm.zoom_view(m, f, sm.focus_point(m, f, "9.5,5.0,1.5708")[0], ab)), "只挑一塊：照 --zoom 放大"
@@ -443,8 +470,7 @@ def t_zoom_rebox_find():
     jdirs = []
     try:
         _photo(os.path.join(d, "shot.png"), (3000, 2000), (1500, 1700))
-        edge = {"boxes": [{"image": 1, "label": "紅點", "box_2d": [0, 0, 30, 30]}]}
-        out, fake, jdir = _zoom_run(["dot", "enough", {"answer": "紅點在這裡"}, edge, "rebox_dot"], "shot.png", "紅點在哪", d=d)
+        out, fake, jdir = _zoom_run(["dot", "enough", {"answer": "紅點在這裡"}, "edge", "rebox_dot"], "shot.png", "紅點在哪", d=d)
         jdirs.append(jdir)
         assert "- 紅點：圖 2（碰到邊，用上一層的圖重框）" in out and "「紅點」在放大的圖裡碰到邊，用上一層的圖重框" in out, out
         assert len(fake.seen) == 5 and len(fake.seen[4]["sizes"]) == 1 and "碰到畫面的邊" in fake.seen[4]["user"], fake.seen[4]

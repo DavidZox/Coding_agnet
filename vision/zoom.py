@@ -8,7 +8,8 @@
   照一格算，不照挑的範圍算——挑兩格時照範圍算會大到不放大）。
 - 挑：相鄰的（邊或角碰在一起、或重疊）合成一塊，離得遠的各自一塊（groups）。
 - 放大：照片每次從原圖重新截（photo_area，不是把縮過的圖再放大）；範圍小到原圖的細度（min_size）就撐到 min_size、不再往下（fit）。
-- 給模型看的圖（compose）：格線與編號（挑的時候）＋下面一條——小的全圖（紅框是現在看的地方）與經過，不蓋到畫面。
+- 給模型看的圖（compose）：格線與編號（挑的時候）＋下面一條——小的全圖（紅框是現在看的地方）與經過，不蓋到畫面；最後補白成正方形、置中
+  （square；不是正方形時模型的框上下會錯開，待辦 #93）。模型的框照送出去的那一張換回（每一張視圖的 sent＝sent_frame）。
 - 流程（run）：挑 → 放大 → 再挑…；什麼時候停（原圖的細度、MAX_DEPTH、時間）由程式決定；「這裡面沒有」退回上一層一次（看過的格子灰掉）；
   挑的編號不在圖上再問一次（一個工作一次）；離得遠的幾塊各自放大、一起回答；回答時一定附上整張（要全貌的看它），框另外問、只給放大的圖
   （兩張一起給時框會跑到別的東西上，設計筆記 2.131）；回答的框由程式核對
@@ -149,6 +150,20 @@ def photo_area(img, rect, view_px=VIEW_PX):
     return area, {"origin": [x1, y1], "scale": [w / aw, h / ah], "area": [0, 0, aw, ah]}
 
 
+def square(size):
+    """補白成正方形（長邊不變、置中）：(寬, 高) → (邊長, 左邊補的, 上面補的)。"""
+    W, H = size
+    S = max(W, H)
+    return S, (S - W) // 2, (S - H) // 2
+
+
+def sent_frame(frame, content):
+    """frame 換成送給模型的那一張（compose 畫好、補成正方形）的像素：畫面那一塊照補的寬度移過去。"""
+    _, ox, oy = square((content.width, content.height + STRIP_PX))
+    ax, ay, aw, ah = frame["area"]
+    return dict(frame, area=[ax + ox, ay + oy, aw, ah])
+
+
 def _font(size):
     from PIL import ImageFont
     for fp in _FONTS:
@@ -171,7 +186,8 @@ def _wrap(draw, text, font, width):
 
 def compose(content, frame, lines, overview=None, picks=None, excluded=()):
     """給模型看的一張圖：content（畫面那一塊在 frame["area"]）＋挑的時候的格線與編號（picks＝cells 的結果；excluded 裡的灰掉、不寫編號）
-    ＋下面一條：小的全圖（overview＝(圖, 它的 frame, 現在看的範圍)，紅框是現在看的地方）與說明（lines，一行一句）。→ PIL 圖（frame 不變）。"""
+    ＋下面一條：小的全圖（overview＝(圖, 它的 frame, 現在看的範圍)，紅框是現在看的地方）與說明（lines，一行一句）
+    → PIL 圖，補白成正方形、置中（frame 不變；這一張上的像素用 sent_frame）。"""
     from PIL import Image, ImageDraw
     W, H = content.size
     canvas = Image.new("RGB", (W, H + STRIP_PX), "white")
@@ -217,7 +233,10 @@ def compose(content, frame, lines, overview=None, picks=None, excluded=()):
                 break
             dr.text((left, y), row, fill="black", font=font)
             y += 26
-    return canvas
+    S, ox, oy = square(canvas.size)
+    out = Image.new("RGB", (S, S), "white")
+    out.paste(canvas, (ox, oy))
+    return out
 
 
 
@@ -313,11 +332,12 @@ def _ids(picks):
 def run(src, question, ask, save, deadline, max_depth=None, find=None):
     """切塊、挑、放大、回答的整個過程。ask(step, system, user, images, schema, timeout) → dict 或 None；save(檔名, 圖) → 路徑；
     deadline＝time.time() 的期限；max_depth＝最多放大幾層（0＝一次看整張直接回答）；find＝一定要找的東西（種類的清單，給了才多問一次）。
-    → {"views"（每一張：從哪一張來、怎麼來的、範圍、每一次挑了什麼）, "finals"（最後放大的是哪幾張）, "shown"（回答時給的圖：整張＋放大的）,
+    → {"views"（每一張：從哪一張來、怎麼來的、範圍、每一次挑了什麼；sent＝送給模型的那一張上的 frame）, "finals"（最後放大的是哪幾張）, "shown"（回答時給的圖：整張＋放大的）,
     "answer", "boxes"（換回原圖座標；重框的記 rebox）, "boxes_again"（放大的圖上沒有框，用整張＋放大的圖再問過）, "notes", "find",
     "found"（一定要找的：每一個的種類與位置）}。"""
     max_depth = MAX_DEPTH if max_depth is None else max_depth
     root = dict(src.first(), n=0, parent=None, depth=0, label=_p("label_root"), came_from=[], asks=[])
+    root["sent"] = sent_frame(root["frame"], root["content"])
     root["limit"] = span(root["rect"]) <= src.min_size
     views, excluded, notes = [root], {}, []
     w0 = span(root["rect"])
@@ -386,7 +406,8 @@ def run(src, question, ask, save, deadline, max_depth=None, find=None):
             kids = [(src.view(rect), limit, members) for rect, limit, members in planned]
         made = []
         for child, limit, members in kids:
-            child.update(n=len(views), parent=v["n"], depth=v["depth"] + 1, label=_label(members), limit=limit, came_from=members, asks=[])
+            child.update(n=len(views), parent=v["n"], depth=v["depth"] + 1, label=_label(members), limit=limit, came_from=members, asks=[],
+                         sent=sent_frame(child["frame"], child["content"]))
             views.append(child)
             made.append(child)
         if len(made) > 1:
@@ -430,7 +451,7 @@ def run(src, question, ask, save, deadline, max_depth=None, find=None):
     reboxed = 0
     for b in boxes:
         fv = shown[b["image"] - 1]
-        if fv["parent"] is None or reboxed >= MAX_REBOX or not _touches(fv["frame"], imgs[b["image"] - 1].size, b["box_2d"]):
+        if fv["parent"] is None or reboxed >= MAX_REBOX or not _touches(fv["sent"], imgs[b["image"] - 1].size, b["box_2d"]):
             continue
         reboxed += 1
         parent = views[fv["parent"]]
@@ -469,12 +490,12 @@ def run(src, question, ask, save, deadline, max_depth=None, find=None):
 
 
 def _box(i, box, shown, imgs, notes, name):
-    """模型的一個框（第幾張圖、box_2d）→ {"image", "world", "center"}；寫錯、中心不在畫面裡的回 None（寫進 notes）。"""
+    """模型的一個框（第幾張圖、box_2d，照送出去的那一張）→ {"image", "world", "center"}；寫錯、中心不在畫面裡（補的白邊、下面那一條）的回 None（寫進 notes）。"""
     if not isinstance(i, int) or not 1 <= i <= len(shown) or not isinstance(box, list) or len(box) != 4 \
             or not all(isinstance(x, (int, float)) for x in box):
         notes.append(f"略過一個框（{name}）：第幾張圖或 box_2d 寫錯")
         return None
-    world, inside = box_to_world(shown[i - 1]["frame"], imgs[i - 1].size, box)
+    world, inside = box_to_world(shown[i - 1]["sent"], imgs[i - 1].size, box)
     if not inside:
         notes.append(f"略過一個框（{name}）：框的中心不在畫面裡（框到下面的說明或邊上）")
         return None
