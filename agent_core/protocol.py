@@ -152,6 +152,8 @@ def tool_result_message(content, action=None):
     為什麼寫在每一則裡而不是只寫在 AGENT.md：工具結果只能以 user 角色進入主對話——實測 Ollama 的 gemma4 模板會把
     role=tool 的訊息整個丟掉（模型完全看不到內容）；而 AGENT.md 的 Harness Messages 規則對 4B 模型不夠，實測仍回
     「感謝您提供的語義地圖」。影像分析結果（web_app.flows._run_vision_subsession）用的是同一招。
+    不改成系統的角色（program_message）：工具結果是工具帶回來的外面的資料（檔案、紀錄、網頁的字），不是程式自己寫的話；系統的話模型
+    照著做、權限最高，外面的資料不升到那一層（使用者 2026-12-21；參考資料 R68、R69），照舊放使用者的位置、開頭標明是系統回傳的。
     action 可給 parse_reply 的 action dict 或指令字串，只取腳本檔名放進框架句方便模型對應。"""
     label = ""
     if isinstance(action, dict) and action.get("task"):
@@ -172,6 +174,8 @@ PROGRAM_ROLE = "system"     # 程式寫給模型、放在對話中間的話的�
 def program_message(text):
     """程式寫給模型、放在對話中間的一則（交回重挑、再問一次、載入的先前的東西、提醒）：角色是系統，不是使用者——AI 習慣說「使用者說…」，
     標成系統它才不會把程式的話說成人說的（使用者 2026-12-20；第一關的交回重挑實測兩個模型都說成「使用者指出」，設計筆記 2.244）。
+    第一關的那幾則只放進那一次送出的快照；程式核對後交回的提醒（turn_guard.reply_check）由 CLI、Web、主對話與維運的評測接進對話
+    （設計筆記 2.245）——〈這段對話〉、壓縮時留下的使用者原話都只收使用者的角色，摘要與存檔標 [harness]。工具結果不用這個（tool_result_message）。
     Ollama 的 gemma4 把對話中間的 system 照原位放（實測 e4b、26b 都答得出是系統說的、照著它給的事實回答）。"""
     return {"role": PROGRAM_ROLE, "content": text}
 

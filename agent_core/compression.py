@@ -19,7 +19,7 @@ from .config import (
     USER_WORDS_MAX_CHARS,
 )
 from . import prompt_files
-from .protocol import action_text, answers_text, parse_agent_reply
+from .protocol import PROGRAM_ROLE, action_text, answers_text, parse_agent_reply
 from .schemas import SUMMARY_SCHEMA
 from .tool_use_index import tidy_hint
 
@@ -66,8 +66,8 @@ class CompressionMixin:
     @staticmethod
     def _render_messages_for_summary(msgs):
         """渲染成給摘要模型看的純文字：[user]／[assistant]／[harness <標記>] 標頭 + 原文。
-        以 HARNESS_MARKERS 開頭的 user 訊息是框架插入的系統訊息（工具回傳、規劃流程），標成 harness，
-        摘要模型才不會把框架的規則記成「使用者偏好」。
+        以 HARNESS_MARKERS 開頭的 user 訊息是框架插入的系統訊息（工具回傳、規劃流程），標成 harness；角色是系統的（程式寫的話：
+        核對後交回的提醒，protocol.program_message）也標成 [harness]，摘要模型才不會把框架的規則記成「使用者偏好」。
         舊版直接把 list 的 repr 塞進 prompt，夾帶 {'role': ...} 與 \\n 轉義，浪費 token 又難讀。"""
         parts = []
         for m in msgs:
@@ -79,6 +79,8 @@ class CompressionMixin:
                     role = f"harness {marker}"
                     # 工具結果第二行的框架句（tool_result_message）是給主模型的提醒，不進摘要
                     content = "\n".join(ln for ln in content.splitlines() if not ln.startswith(TOOL_RESULT_FRAME))
+            elif role == PROGRAM_ROLE:
+                role = "harness"
             elif role == 'assistant':
                 # 回覆協議的 JSON：只保留給使用者的文字與這輪的 action，thought 與 JSON 語法不進摘要
                 parsed = parse_agent_reply(content)
@@ -305,7 +307,7 @@ class CompressionMixin:
 
     @staticmethod
     def _render_messages_for_archive(msgs):
-        """被壓縮的對話片段存檔用的純文字：跟 _render_messages_for_summary 一樣標 [user]／[assistant]／[harness …]，
+        """被壓縮的對話片段存檔用的純文字：跟 _render_messages_for_summary 一樣標 [user]／[assistant]／[harness …]（程式寫的話標 [harness]），
         但不刪任何內容（AI 的想法、工具回傳全文都留著）——這份是給日後 result_recall 回原文用的。"""
         parts = []
         for m in msgs:
@@ -323,6 +325,8 @@ class CompressionMixin:
                 marker = next((mk for mk in HARNESS_MARKERS if content.startswith(mk)), None)
                 if marker:
                     role = f"harness {marker}"
+            elif role == PROGRAM_ROLE:
+                role = "harness"
             parts.append(f"[{role}]\n{content}")
         return "\n\n".join(parts)
 

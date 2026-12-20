@@ -1,8 +1,8 @@
 {
  "chat_selftest": {
-  "label": "〈role〉第一段：問先前的照對話知識拓樸答（gate 12）、評測世界前後一致（chat 26）、工作包的名字（skills 128）（2026-12-19）",
-  "passed": 26,
-  "total": 26
+  "label": "〈role〉第三十一次：程式核對後交回的提醒改成系統（2026-12-21）",
+  "passed": 27,
+  "total": 27
  },
  "containers_sandbox": {
   "label": "查 log 的減法：拿掉 t_runcmd_host_paths（2026-12-04）",
@@ -30,9 +30,9 @@
   "total": 14
  },
  "integrity": {
-  "label": "〈role〉拆乾淨：主 session 的字沒有領域的名稱（t_main_session_words）（2026-12-20）",
-  "passed": 17,
-  "total": 17
+  "label": "〈role〉第三十一次：程式核對後交回的提醒改成系統（2026-12-21）",
+  "passed": 18,
+  "total": 18
  },
  "ops_selftest": {
   "label": "評測 worker 的可用範圍（t_worker_fs_root）、沒回應的寫法補「收不到」「publisher 0 個」（2026-12-03）",

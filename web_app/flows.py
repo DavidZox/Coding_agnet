@@ -17,7 +17,7 @@ from agent_core.config import (
 from agent_core.config import DIRECT_HEAD_LINES
 from agent_core.direct import parse_direct
 from agent_core.gate import BUTTONS, PROGRAM
-from agent_core.protocol import action_text, is_exempt_result, tool_result_message
+from agent_core.protocol import action_text, is_exempt_result, program_message, tool_result_message
 from agent_core.turn import _append_discarded_tool_result, _content_for_context, context_kind, listing_raw, oversized_notice
 from agent_core import prompt_files
 
@@ -332,7 +332,7 @@ def run_turn(events):
             if claim:
                 if answering:
                     events.append({"channel": "system", "text": "🔎 回答沒有通過程式的核對，交回 AI 修一次。"})
-                agent.messages.append({'role': 'user', 'content': claim})
+                agent.messages.append(program_message(claim))   # 程式核對後交回的提醒：角色是系統（protocol.program_message）
                 continue
             if answering:                    # 照項目排好的回答（每一項附出處那一行的原文；沒過核對的標出來）
                 events.append({"channel": "chat", "role": "assistant", "tokens": ai_tokens,

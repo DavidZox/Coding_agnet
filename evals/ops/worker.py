@@ -24,7 +24,7 @@ def main():
     with open(sc_path, encoding="utf-8") as f:
         sc = json.load(f)
     from agent_core.agent import SkillAgent
-    from agent_core.protocol import action_text, tool_result_message
+    from agent_core.protocol import action_text, program_message, tool_result_message
     from evals import domain_calls
     from agent_core.turn import _content_for_context, after_turn_compression
 
@@ -74,7 +74,7 @@ def main():
                 if claim:
                     turn.setdefault("claim_nudges", 0)
                     turn["claim_nudges"] += 1
-                    agent.messages.append({"role": "user", "content": claim})
+                    agent.messages.append(program_message(claim))   # 跟 CLI／Web 一樣：程式的提醒，角色是系統
                     continue
                 rendered = domain_calls.finalize(agent, parsed, turn)    # 依報告回答：使用者看到的是程式照項目排好的回答
                 if rendered is not None:

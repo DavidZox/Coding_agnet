@@ -119,7 +119,7 @@ class TurnGuardMixin:
     def reply_check(self, parsed):
         """回答前的核對（cli、Web、主對話與維運的評測共用）：沒動作卻說做了、依交辦的報告（orchestrator.domain_reply_check）、
         沒有交辦直接回答時使用者列的編號項目都答了（orchestrator.direct_reply_check）——
-        第一個沒過的回提醒的文字（呼叫端接進對話、再問一次），都過了回 None。引用之前存的即時狀態或動作不交回：清單與讀回寫了程式算的事實
+        第一個沒過的回提醒的文字（呼叫端用 protocol.program_message 接進對話——程式的話，角色是系統——再問一次），都過了回 None。引用之前存的即時狀態或動作不交回：清單與讀回寫了程式算的事實
         （什麼時候查的、即時狀態、動作的紀錄），問的是現在還是當時由模型判斷（框架討論紀錄第 43 輪；第 42 輪交回之後，模型把問之前查的當成問現在）。"""
         if self.last_reply_program:     # 第一關程式寫好的那一則（照先前的答到了；gate.py）：不是模型說的，不核對、不交回
             return None

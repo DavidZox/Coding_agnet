@@ -11,7 +11,7 @@ from .config import (
     TOOL_SUMMARY_DEFAULT,
 )
 from .gate import BUTTONS as GATE_BUTTONS, PROGRAM as GATE_PROGRAM
-from .protocol import is_exempt_result, tool_result_message
+from .protocol import is_exempt_result, program_message, tool_result_message
 from .turn import (_append_discarded_tool_result, _content_for_context, after_turn_compression, context_kind, listing_raw,
                    oversized_notice)
 
@@ -142,7 +142,7 @@ def main():
                 if claim:
                     if answering:
                         print("🔎 回答沒有通過程式的核對，交回 AI 修一次。")
-                    agent.messages.append({'role': 'user', 'content': claim})
+                    agent.messages.append(program_message(claim))   # 程式核對後交回的提醒：角色是系統（protocol.program_message）
                     continue
                 if answering:            # 照項目排好的回答（每一項附出處那一行的原文；沒過核對的標出來）
                     shown = dict(parsed, reply=agent.domain_render(parsed) or parsed["reply"])

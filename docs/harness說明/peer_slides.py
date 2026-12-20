@@ -69,7 +69,7 @@ def slide(key):
 def overview():
     """〈參考資料〉的第一張：每一張業界對照一句話（點了跳過去）。"""
     s = M.content("業界對照一覽：我們的每一塊、業界或論文怎麼做、一樣嗎", key="peer_all",
-                  sub=f"點左邊跳到那一張；資料一共 {len(R['REFS'])} 份（2026-10-23～12-20 討論時查的，後面幾張）；摘要照查的那天讀到的寫，細節以原文為準")
+                  sub=f"點左邊跳到那一張；資料一共 {len(R['REFS'])} 份（{R['SPAN']} 討論時查的，後面幾張）；摘要照查的那天讀到的寫，細節以原文為準")
     rows = [["我們的哪一塊", "一句話", "資料"]]
     for c in R["COMPARE"]:
         used = list(dict.fromkeys(x for row in c["rows"] for x in row["refs"]))

@@ -609,6 +609,35 @@ def t_eval_fs_root():
     assert seen >= 2, "維運、真實專案的評測都會設工作目錄"
 
 
+def t_reply_check_role():
+    """程式核對後交回的提醒（turn_guard.reply_check 回的字）是程式寫的話：接進主對話的每一個地方（CLI、Web、主對話與維運的評測）都用
+    protocol.program_message（角色是系統；設計筆記 2.245）。以前四個地方各自寫 {"role": "user"}；評測的迴圈跟產品不一樣，量到的就不是產品，
+    新加的迴圈也不能漏。"""
+    seen = []
+    for top in ("agent_core", "web_app", "evals"):
+        for dp, dns, fns in os.walk(os.path.join(PROJECT, top)):
+            dns[:] = [x for x in dns if x not in ("results", "__pycache__")]
+            for fn in fns:
+                path = os.path.join(dp, fn)
+                if not fn.endswith(".py") or path == os.path.abspath(__file__):
+                    continue
+                with open(path, encoding="utf-8") as f:
+                    tree = ast.parse(f.read())
+                names = {t.id for node in ast.walk(tree) if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
+                         and getattr(node.value.func, "attr", None) == "reply_check" for t in node.targets if isinstance(t, ast.Name)}
+                for node in ast.walk(tree):
+                    if not (names and isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "append" and node.args
+                            and getattr(node.func.value, "attr", None) == "messages"):
+                        continue
+                    arg = node.args[0]
+                    if {n.id for n in ast.walk(arg) if isinstance(n, ast.Name)} & names:
+                        ok = isinstance(arg, ast.Call) and getattr(arg.func, "id", getattr(arg.func, "attr", None)) == "program_message"
+                        seen.append((os.path.relpath(path, PROJECT), node.lineno, ok))
+    bad = [f"{p}:{ln}" for p, ln, ok in seen if not ok]
+    assert not bad, "程式核對後交回的提醒要用 program_message 接進對話（角色是系統）：" + "、".join(bad)
+    assert len(seen) >= 4, f"CLI、Web、主對話與維運的評測都會接提醒：{seen}"
+
+
 def generality_leaks(root=PROJECT, codes=None, names=None):
     """規劃書 0.2 的通用性：agent_core/ 的程式（連註解與 docstring）不能有系統的事件代碼（調度系統的事件字典 DICTIONARY，已移除的也算）
     與評測世界的車、站的名字（eval_names 的機器人、站點、交通管制區）——系統的東西寫在資料（地圖、手冊、技能的服務說明），程式是通用的零件；
@@ -1049,6 +1078,7 @@ def main():
                      ("存基準（維運與主對話）：只換這次有跑的情境、其他不動，停用與刪掉的情境拿掉；主對話的總分跟同一組情境比", t_baseline_save),
                      ("主對話的檢查：問現在的狀態，docker_ctl status 也算重新查（記憶裡有舊觀察的那一題也是）；沒有重新查的照舊不過", t_chat_rerun_tools),
                      ("評測程式設定 agent 的工作目錄時，都一起設定本機檔案技能的可用範圍（HARNESS_FS_ROOT）", t_eval_fs_root),
+                     ("程式核對後交回的提醒：接進主對話的每一個地方（CLI、Web、評測的迴圈）都用系統的角色（program_message）", t_reply_check_role),
                      ("phase_check 叫每一支評測時給的參數，那一支都認得（看 --help）：評測改了參數、phase_check 沒跟著改時擋下", t_phase_check_args),
                      ("通用性（規劃書 0.2）：agent_core 的程式連註解都沒有系統的事件代碼與評測世界的車、站的名字；掃描抓得到埋的", t_generality),
                      ("主 session 自己的字（角色、對話的規則、第一關、動態區、對話手冊與拓樸）不寫領域的名稱（從每個領域的標題取；共用的工具不算；〈Operations〉待辦 #101）；掃描抓得到埋的", t_main_session_words),

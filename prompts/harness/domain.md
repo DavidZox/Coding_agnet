@@ -4,7 +4,7 @@
 依報告回答時 answers 沒有通過核對的說明（answers_fix、answers_problem、answers_lead、why_*，漏了報告的編號與數字 why_dropped，
 回答的文字寫了存檔的 #編號 why_archive_id，要建議的項目別的項目查到了卻回查不到 why_advice（系統推來的事件附上了已知時 why_advice_known）；
 why_* 也用在使用者看到的「沒有通過核對」與領域 session 回報的核對，agent_core/answers.py）、沒有交辦直接回答時漏了使用者列的編號項目
-（items_missing，orchestrator.direct_reply_check）。開頭的 [PASS] 🗺️／[ERROR] 由程式加。{名稱} 是程式填的值。
+（items_missing，orchestrator.direct_reply_check；answers_fix 與 items_missing 由呼叫端接進對話、角色是系統：protocol.program_message）。開頭的 [PASS] 🗺️／[ERROR] 由程式加。{名稱} 是程式填的值。
 
 <!-- @report -->
 交辦的報告（{status}）：

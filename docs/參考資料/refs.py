@@ -11,7 +11,7 @@
 改了以後：build_index.py 重寫 README.md；簡報照 docs/harness說明/README.md〈重產〉的 3。
 """
 
-SPAN = "2026-10-23～12-20"
+SPAN = "2026-10-23～12-21"
 
 TOPICS = [
     {"key": "principles", "title": "程式先做、AI 只在需要的地方；小模型"},
@@ -736,6 +736,29 @@ REFS = [
      "says": "2025 年另一個模型（granite3.1-dense）也出現同樣的錯；維護者說這個限制看的是輸出的 token，超過上下文的緩衝也可能觸發。",
      "ours": "同上一筆，用來確認這是 Ollama 本身的機制（框架討論紀錄 12-03 查證 Ollama 的中止）。",
      "note": ""},
+    # ── 誰說的：訊息的角色與信任（2026-12-21，〈role〉第三十次之後的草案）────────────────────
+    {"id": "R68", "topic": "harness", "short": "Instruction Hierarchy（OpenAI）",
+     "title": "The Instruction Hierarchy: Training LLMs to Prioritize Privileged Instructions",
+     "org": "OpenAI（Wallace 等）", "kind": "論文", "year": "2024", "found": "2026-12-21",
+     "url": "https://arxiv.org/abs/2404.13208",
+     "more": [],
+     "license": "arXiv 預設授權（只有 arXiv 能散布，只留網址）",
+     "copies": [],
+     "says": "摘要：模型容易被夾帶的指示與越獄帶走，主要原因之一是把系統提示（應用的開發者寫的）跟不可信的使用者、第三方的字看成一樣重；論文定一個「指示的層級」，衝突時照層級做，用產生的資料教模型不理低層的指示（GPT-3.5 上明顯變穩，一般能力幾乎沒掉）。",
+     "ours": "主 session 的工具結果帶著外面來的字（檔案、log、調度系統的紀錄）：照舊放在使用者的位置、開頭標【系統回傳】，不升到 system；程式自己寫的話（再問一次、交回重挑、核對的提醒）才用 system（〈role〉第三十一次定了，設計筆記 2.245）。",
+     "note": "只讀了摘要頁；組織與「工具輸出在最低層」是搜尋結果的說法（摘要寫的是「第三方」），沒讀全文確認。"},
+    {"id": "R69", "topic": "harness", "short": "Role Spoofing（角色混淆）",
+     "title": "Understanding and Mitigating Role Spoofing in LLMs",
+     "org": "Edelman、Edelman、Goel、Malach", "kind": "論文", "year": "2026", "found": "2026-12-21",
+     "url": "https://arxiv.org/abs/2610.40396",
+     "more": [],
+     "license": "CC BY 4.0",
+     "copies": [
+         {"file": "原文/R69_arXiv-2610.40396v1.pdf", "title": "Understanding and Mitigating Role Spoofing in LLMs", "authors": "Ezra Edelman, Benjamin Edelman, Surbhi Goel, Eran Malach", "source": "https://arxiv.org/abs/2610.40396v1", "version": "2610.40396v1", "license": "CC BY 4.0"},
+     ],
+     "says": "摘要：模型常照文字的樣子（內容、寫法）判斷是誰說的，不是照標示的角色（「角色混淆」）；工具結果裡的惡意文字（例：代理讀到的網頁）可以靠這點冒充使用者。模型分辨「誰說的」同時用內容與結構（控制記號、格式）兩種線索；只訓練它不理內容上的夾帶，結構上的冒充還是擋不住；提出用探針（linear probe）偵測。",
+     "ours": "跟「AI 說成使用者說的」是同一件事：程式的話放在使用者的位置，AI 照字的樣子當成人說的。我們用結構的線索（角色寫系統，protocol.program_message）加上開頭的標記（【系統回傳】、【系統核對】、[harness]）；工具結果裡外面的字不升到 system（上一筆）。",
+     "note": "只讀了摘要頁；2026-10 的 v1。"},
 ]
 
 COMPARE = [
@@ -773,6 +796,9 @@ COMPARE = [
          {"ours": "選了什麼、為什麼都記下來；同樣的判斷下次照樣再問 AI。",
           "peer": "HarnessMM（論文）：把決定好的步驟存成可以執行的決策圖，條件符合就由程式直接做、不再問模型；報告的例子每題用的字少了約 88%。",
           "same": "不一樣：我們記下來給人查、給評測，還沒拿來重用（凍結的低階執行器做過類似的）。", "refs": ["R05"]},
+         {"ours": "誰說的：程式寫給 AI 的話（再問一次、交回重挑、核對後交回的提醒）角色寫系統；工具帶回來的外面的資料照舊放使用者的位置、開頭標明是系統回傳的。",
+          "peer": "指示的層級（論文）：開發者寫的系統提示最高，使用者與第三方的字較低，衝突時照層級、不理低層夾帶的指示；角色混淆（論文）：模型常照字的樣子、不照標示的角色判斷是誰說的。",
+          "same": "一樣：照來源分高低，外面的字不升到系統。不一樣：我們靠角色加開頭的標記，沒有訓練模型。", "refs": ["R68", "R69"]},
      ]},
     {"key": "models", "title": "模型：本機的 Gemma 4", "where": "第 0 章最後",
      "gist": "業界多用雲端的大模型；我們用本機的 Gemma 4（26b 主力、e4b 快、31b 難的調查），靠程式核對、手冊與地圖補；別人遇到的毛病我們也遇到，由程式接住。",

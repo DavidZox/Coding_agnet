@@ -6,6 +6,7 @@
 測的是 harness 的程式把關（不是模型能力；模型能力用 evals/chat/run.py 量）：
 - 卡住偵測：同樣的動作第二次得到同樣的結果時附提醒、第三次加強提醒（換技能或參數）、第四次停下這一回合（⛔），不會一直跑到步數上限；
 - 沒有執行卻宣稱做完：這一回合沒有跑任何工具、回覆卻說「已經重新啟動了」→ 提醒一次；條件句、疑問句、真的有執行過工具的不提醒；
+- 程式核對後交回的提醒（上一條、列了編號的項目沒有都答…）是程式寫的話：網頁與 CLI 的迴圈用系統的角色接進對話，不當成使用者的話（設計筆記 2.245）；
 - 路徑找不到時列出相近的路徑（view_file／list_dir／change_dir）；
 - 兩階段揭露照舊：技能名稱回規格文件、腳本路徑才執行；不在技能清單裡的名稱（例如 2026-11 拿掉的 workflow_run、task_run）不會被當成技能；
 - 🧠 模型設定：主對話換模型、thinking 開關只對支援的模型送出、設定存檔與載入、/model 與 /think；
@@ -137,10 +138,50 @@ def main():
             fake, tools, system = turn("再試一次別的", [say("好的，請告訴我正確的檔名。")])
             assert agent.stuck is None and fake.calls == 1, (agent.stuck, fake.calls)
 
+        def reminded(fake, head, messages=None):
+            """程式核對後交回的提醒（turn_guard.reply_check）是程式寫的話：接進對話的那一則角色是系統（protocol.program_message），
+            不在使用者的位置；下一次送出時動態區接在它後面（_with_state_tail）。設計筆記 2.245。"""
+            from agent_core.protocol import PROGRAM_ROLE
+            if messages is not None:
+                told = [m for m in messages if m["content"].startswith(head)]
+                assert len(told) == 1 and told[0]["role"] == PROGRAM_ROLE, [(m["role"], m["content"][:40]) for m in told]
+            last = fake.sent[1][-1]          # 提醒之後那一次送出的最後一則
+            assert last["role"] == PROGRAM_ROLE and last["content"].startswith(head), (last["role"], last["content"][:60])
+            assert "## Current Agent State" in last["content"], "動態區接在提醒的後面（同一則）"
+
+        def t_check_reminder_system():
+            # 程式核對後交回的提醒有兩種開頭：[harness]（沒做卻說做了、說要做卻沒動作）與【系統核對】（列了編號的項目沒有都答、依報告回答的 answers
+            # 沒過核對）。以前四個迴圈都用使用者的角色接進對話，【系統核對】那幾種被當成使用者的話：〈這段對話〉寫成「人：【系統核對】…」、
+            # 壓縮時當成使用者的原話留下、摘要與存檔標 [user]（7b48a1d 的主對話量測：照先前的答那一次載入的〈這段對話〉就有這一行）
+            from agent_core.protocol import PROGRAM_ROLE
+            head = "【系統核對】"
+            ask = "幫我整理 amr_07 的狀況：1. 原因 2. 處理建議"
+            script = [say("原因：amr_07 的電量太低。"), say("原因：amr_07 的電量太低。\n處理建議：先送去充電。")]
+            fake, tools, system = turn(ask, script)
+            assert fake.calls == 2, f"漏了第 2 項：交回一次再問，實際 {fake.calls} 次"
+            reminded(fake, head, agent.messages)
+            dialog = [x["text"] for x in agent.map_sources()["這段對話"]]
+            assert any(t.startswith("人：幫我整理") for t in dialog) and not any(head in t for t in dialog), dialog
+            keep = (list(agent.user_words), agent.user_words_dropped)
+            try:                                  # 壓縮時逐字留下的使用者原話
+                agent._keep_user_words(agent.messages[1:])
+                kept = [w["text"] for w in agent.user_words]
+                assert any(t.startswith("幫我整理") for t in kept) and not any(head in t for t in kept), kept
+            finally:
+                agent.user_words[:], agent.user_words_dropped = keep
+            for render in (agent._render_messages_for_summary, agent._render_messages_for_archive):
+                text = render(agent.messages[1:])
+                assert f"[harness]\n{head}" in text and f"[user]\n{head}" not in text and "[system]" not in text, text[-600:]
+            # CLI 的主迴圈（真的 cli.main()）也一樣
+            fake = FakeMain(list(script))
+            out, asked = run_cli(["/auto on", ask], fake)
+            assert fake.calls == 2, (fake.calls, out[-800:])
+            reminded(fake, head)
+
         def t_claim():
             fake, tools, system = turn("幫我重新啟動 nav2", [say("已經幫你重新啟動 nav2 了。"), say("抱歉，我還沒有執行任何動作；要重新啟動 nav2 需要先確認容器。")])
             assert fake.calls == 2, f"應該提醒一次後再問一次，實際 {fake.calls} 次"
-            assert any(m["role"] == "user" and m["content"].startswith("[harness] 你在這一回合沒有執行任何工具") for m in agent.messages)
+            reminded(fake, "[harness] 你在這一回合沒有執行任何工具")
             assert any("沒有執行任何工具" in s for s in system), system
 
         def t_claim_only_once():
@@ -289,7 +330,7 @@ def main():
             # 說要去做卻沒有動作（「我會先查…」、action 是 null）：提醒一次，它接著真的去做；問使用者的、做過的事不提醒
             fake, tools, system = turn("amr_07 的設定在哪裡", [say("我會先查 amr_07 的設定檔。"), step("scripts/ls_cmd.py", "."), say("在目前的目錄。")])
             assert fake.calls == 3 and tools, (fake.calls, tools)
-            assert any(m["role"] == "user" and m["content"].startswith("[harness] 你說要「我會先查」") for m in agent.messages)
+            reminded(fake, "[harness] 你說要「我會先查」")
             assert any("卻沒有執行任何工具" in s for s in system), system
             for reply in ("請問要我先查哪一台？", "我查到設定在 config/amr.yaml。", "我先查了一下，設定在 config/amr.yaml。"):
                 fake, tools, system = turn("設定在哪", [say(reply)])
@@ -830,7 +871,8 @@ def main():
         for name, fn in [("卡住偵測：同樣的動作第二次附提醒、第三次加強提醒、第四次停下這一回合（v4.1）", t_stuck),
                          ("卡住偵測：同一個錯誤不管中間做了什麼，第二次提醒、第四次算卡住", t_same_error_not_consecutive),
                          ("卡住偵測：每個新回合重新計數", t_reset_each_turn),
-                         ("沒有執行卻宣稱做完：提醒一次", t_claim),
+                         ("沒有執行卻宣稱做完：提醒一次（角色是系統、動態區接在它後面）", t_claim),
+                         ("程式核對後交回的提醒是系統說的（網頁與 CLI）：〈這段對話〉、壓縮時留下的使用者原話不收它，摘要與存檔標 [harness]", t_check_reminder_system),
                          ("沒有執行卻宣稱做完：每回合最多提醒一次", t_claim_only_once),
                          ("描述數據或系統的狀態（前面有主詞的「已停止」「已完成」）不是宣稱做了", t_claim_describes_state),
                          ("條件句、疑問句、否定句不提醒", t_hedge_no_nudge),
@@ -840,7 +882,7 @@ def main():
                          ("prompts/ 裡的文字都讀得到：AGENT.md、上下文模式的規則、長期記憶、提煉（worker、整合）", t_prompts_loaded),
                          ("🧠 主對話 thinking：支援的模型才送 think=True，思考內容推到右欄、不進對話", t_think_main),
                          ("🧠 模型設定：換主模型（摘要跟著換）、存檔與載入、thinking 只對支援的模型送、/model 與 /think", t_model_settings),
-                         ("說要去做卻沒有動作（「我會先查…」）：提醒一次；問使用者的、做過的事不提醒", t_promise),
+                         ("說要去做卻沒有動作（「我會先查…」）：提醒一次（角色是系統）；問使用者的、做過的事不提醒", t_promise),
                          ("腳本 → 技能的對照：規格裡 EXECUTE 指令位置的腳本都對回那個技能（只提到的不算）", t_script_skill_map),
                          ("收據：寫收據的腳本執行完讀得到、軌跡記摘要、存檔旁邊存一份、刪存檔時一起刪；規格裡給程式看的欄位不給模型", t_receipts),
                          ("CLI 的主迴圈：會改變狀態的技能先問 y/n，n 不執行、y 才執行", t_cli_guard),
