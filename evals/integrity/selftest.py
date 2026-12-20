@@ -639,6 +639,69 @@ def t_generality():
         assert [w for _, w in got] == ["RSM_STALLED", "tb3", "出貨1"] and got[0][0] == "agent_core/x.py:1", got
 
 
+
+# 主 session 自己的字（〈role〉拆乾淨，使用者 2026-12-20「主session主要處理對話或是存檔回想的問題，跟單一領域的部分要盡量拆乾淨」）：
+# 檔案 → 要看的那幾則（None：整份；有範本的看每一則，開頭給人看的說明不算）。AGENT.md〈Operations〉還沒定（待辦 #101），先不看。
+MAIN_SESSION_TEXTS = (("prompts/AGENT.md", None), ("prompts/harness/system_prompt.md", None), ("prompts/harness/gate.md", None),
+                      ("prompts/harness/state_tail.md", ("header", "main_state", "objective", "drawers", "recall_open")),
+                      ("skills_system/conversation.md", None), ("skills_system/conversation_map.md", None))
+MAIN_SESSION_LATER = "## Operations"
+
+
+def domain_words(root=PROJECT):
+    """領域的名稱（DOMAIN.md〈領域〉每一行連到的 SKILLS.md 的標題「# <代號>：<標題>」）：代號、標題照「、」「與」拆開的每一段；
+    〈共用的工具〉（每一層都用）在技能索引的那一行寫到的不算（例：找檔案），純英文的普通字不算（例：log；跟 gate.names 一樣）。"""
+    def read(rel):
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            return f.read()
+    domain = read("skills_system/DOMAIN.md")
+    own, shared = domain.split("## 共用的工具")
+    index = read("skills_system/SKILLS.md")
+    used = "\n".join(ln for t in re.findall(r"^- \[(\w+)\]", shared, re.M) for ln in index.splitlines() if ln.startswith(f"- [{t}]"))
+    words = set()
+    for rel in re.findall(r"^- \[\w+\]\(([^)]+)\)", own, re.M):
+        code, title = read(os.path.join("skills_system", rel)).split("\n", 1)[0].lstrip("# ").split("：", 1)
+        words.add(code.strip())
+        words |= {w.strip() for part in title.split("、") for w in part.split("與")
+                  if w.strip() and w.strip() not in used and not re.fullmatch(r"[A-Za-z ]+", w.strip())}
+    return words
+
+
+def main_session_leaks(root=PROJECT, words=None, texts=MAIN_SESSION_TEXTS):
+    """主 session 自己的字寫了領域的名稱 → [(檔案〈那一則〉, 那個字)]。英數字的名稱前後接英數字的不算（log 不算 dialog、logs），
+    中間的空白可有可無（ROS 2、ROS2）。"""
+    from agent_core import prompt_files
+    words = domain_words(root) if words is None else words
+    pats = [(w, re.compile(r"(?<![A-Za-z0-9_])" + r"\s*".join(map(re.escape, w.split())) + r"(?![A-Za-z0-9])", re.I)
+             if re.fullmatch(r"[A-Za-z0-9_ ]+", w) else re.compile(re.escape(w))) for w in sorted(words)]
+    out = []
+    for rel, names in texts:
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            text = f.read()
+        parts = prompt_files.sections(text)
+        if names is not None:
+            parts = {k: v for k, v in parts.items() if k in names}
+        elif not parts:
+            later = re.search(rf"^{re.escape(MAIN_SESSION_LATER)}.*?(?=^## |\Z)", text, re.M | re.S)
+            parts = {"": text.replace(later.group(), "") if later else text}
+        out += [(f"{rel}〈{k}〉" if k else rel, w) for k, v in parts.items() for w, pat in pats if pat.search(v)]
+    return out
+
+
+def t_main_session_words():
+    words = domain_words()
+    assert {"repo_analysis", "調度系統", "容器", "ROS 2", "音檔"} <= words and not {"找檔案", "log"} & words, sorted(words)
+    leaks = main_session_leaks()
+    assert not leaks, "主 session 自己的字寫了領域的名稱（單一領域的事放那個領域）：" + "、".join(f"{w}（{at}）" for at, w in leaks[:12])
+    with tempfile.TemporaryDirectory() as d:        # 掃描抓得到：埋的領域名稱、ROS2 寫在一起；共用的工具與包含它的英文字、待辦的那一節不算
+        os.makedirs(os.path.join(d, "p"))
+        with open(os.path.join(d, "p", "a.md"), "w", encoding="utf-8") as f:
+            f.write("# x\n你是調度系統的助理；看 ROS2_topic 與 dialog、logs。找檔案。\n## Operations\n容器\n## 下一節\n")
+        with open(os.path.join(d, "p", "b.md"), "w", encoding="utf-8") as f:
+            f.write("說明\n<!-- @one -->\n查 log 檔\n<!-- @two -->\n容器\n")
+        got = main_session_leaks(d, {"調度系統", "容器", "ROS 2", "log"}, (("p/a.md", None), ("p/b.md", ("one",))))
+        assert sorted(got) == [("p/a.md", "ROS 2"), ("p/a.md", "調度系統"), ("p/b.md〈one〉", "log")], got
+
 def _generator():
     spec = importlib.util.spec_from_file_location("make_dictionary", GENERATOR)
     gen = importlib.util.module_from_spec(spec)
@@ -988,6 +1051,7 @@ def main():
                      ("評測程式設定 agent 的工作目錄時，都一起設定本機檔案技能的可用範圍（HARNESS_FS_ROOT）", t_eval_fs_root),
                      ("phase_check 叫每一支評測時給的參數，那一支都認得（看 --help）：評測改了參數、phase_check 沒跟著改時擋下", t_phase_check_args),
                      ("通用性（規劃書 0.2）：agent_core 的程式連註解都沒有系統的事件代碼與評測世界的車、站的名字；掃描抓得到埋的", t_generality),
+                     ("主 session 自己的字（角色、對話的規則、第一關、動態區、對話手冊與拓樸）不寫領域的名稱（從每個領域的標題取；共用的工具不算；〈Operations〉待辦 #101）；掃描抓得到埋的", t_main_session_words),
                      ("調度系統的事件字典：筆數跟〈怎麼讀〉一樣、沒有 IP、網址、email、密碼與 token 的值、跟本機的參考表與拓譜欄位表一致；"
                       "產生的程式讀得了 xlsx、只收五張表、擋得住故意放的位址與密碼、多一欄與筆數不對；拓譜欄位收對、擋得住沒有 key、重複、讀不到",
                       t_dictionary)]:

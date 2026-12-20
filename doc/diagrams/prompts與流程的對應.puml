@@ -14,7 +14,8 @@ title prompts/ 與流程的對應：給模型的字都在 prompts/（程式只�
 package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程式對得上）" {
   package "主對話" {
     rectangle P_AGENT #D1E5F0 [
-      **AGENT.md**：角色、做法、執行協議（回覆只能是 JSON）、
+      **AGENT.md**：角色（通用的資訊整合助理：管對話與存檔回想，
+      不寫哪一個領域）、做法、執行協議（回覆只能是 JSON）、
       記憶寫入協議、溝通風格
       **Memory.md**：長期記憶（資料，不是規則；modify_memory 寫入）
     ]
@@ -22,15 +23,19 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
       **harness/**（程式組進主對話的字）
       system_prompt：工具回傳怎麼進上下文的規則 context_rules、
         各節標題、記憶的說明、接回舊摘要的提醒、
-        「交辦」一節 tasks（交辦的格式 {task: {goal, background,
+        「交辦」一節 tasks（下面列的領域的事交給領域 session，
+        開頭不寫領域的名稱；交辦的格式 {task: {goal, background,
         constraints, items}}、先分出背景與限制、每一筆 quote 抄使用者的原話、
         收到報告之後怎麼填 answers、沒答到的再交辦、
         每個領域一行 task_domain）
       tool_use_index：檢索清單（每一行的事實：之前的 session
         index_earlier、即時狀態 index_live、動作的紀錄 index_action）、
         對話片段、最新一筆、最近執行過的動作 actions_index
-      state_tail：動態區（工作目錄、容器、Workspace、Objective、
-        先前的東西的目錄 drawers：對話知識拓樸每一節現在幾行）
+      state_tail：動態區——主 session 的（main_state 工作目錄、
+        Objective、先前的東西的目錄 drawers：對話知識拓樸每一節
+        現在幾行、要打開的那幾筆 recall_open）；領域 session 的
+        （agent_state 工作目錄、容器、目標容器；workspace_*：
+        ROS 2 Workspace；Objective）
       tool_results：工具結果的框架句、捨棄通知、只給成功／失敗
         （領域 session 的 reduced_sub 只寫 result_grep、result_view）
       skill_docs：載入規格之後「下一輪要做什麼」
@@ -186,7 +191,8 @@ package "用到它們的 session" {
   ]
   rectangle S_GATE #FCE4D6 [
     **第一關**（agent_core/gate.py；人說的每一句）：不另外叫 AI，照主 session
-    第一次回覆挑的做；挑了問先前的程式先翻抽屜（沒有就在同一段對話裡交回重挑），
+    第一次回覆挑的做；挑了問先前的程式先翻抽屜（名字不在那幾行的，再到存過的
+    結果的內容找：都找到了交給主模型打開那一筆；哪裡都沒有就在同一段對話裡交回重挑），
     有就在同一段對話裡再問一次 recall_schema(行數)（reason、lines 只能是載入的編號、
     answer），程式核對照的行與名字（照的是存過的結果一律交給主模型打開）；
     按了領域在同一段對話裡寫 goal：goal_schema；每一句存一筆 logs/gate_jobs/

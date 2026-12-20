@@ -44,7 +44,7 @@ class ConversationMixin:
                 self.messages[:] = [self.messages[0]] + self.messages[-self.max_history:]
 
     def _with_state_tail(self, snapshot):
-        """送出快照的最後一則訊息後面接上動態區（build_state_tail：目前狀態、Objective、檢索清單最新一筆）。
+        """送出快照的最後一則訊息後面接上動態區（build_state_tail：工作目錄、Objective、檢索清單最新一筆、先前的東西的目錄）。
         只改這次送出的副本，不寫進 self.messages：下一輪動態區換新的，歷史本身一個字都沒變，Ollama 的 KV cache
         從 system prompt 一路命中到上一則訊息。跟 Claude Code 把 <system-reminder> 接在最新訊息後面同一種做法；
         接在同一則訊息裡（不另開一則 user 訊息），小模型才不會把狀態當成要回應的對象。"""

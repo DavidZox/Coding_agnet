@@ -747,6 +747,9 @@ def main():
                     return prompt_files.load("harness/state_tail.md", "drawers", lines="\n".join(lines))
                 tail = agent.build_state_tail()
                 assert tail.endswith(drawers()) and f"- {sec['背景的追蹤']}：沒有——" in tail and f"- {sec['背景的通知']}：沒有——" in tail, tail[-600:]
+                # 容器與 ROS 2 是領域的狀態，只接在領域 session（〈role〉拆乾淨；evals/domain/selftest.py）：主 session 的動態區只有工作目錄
+                assert "CURRENT_WORKING_DIRECTORY" in tail and not any(k in tail for k in ("CURRENT_TARGET_CONTAINER", "CURRENT_CONTAINER_DIRECTORY",
+                                                                                           "CURRENT_ROS2_WORKSPACE")), tail[:400]
                 svc.st = {"problem": "", "trackings": [{"status": "tracking", "line": "「S2」：派車 ✓ → 第 1 站…（等了 3 秒）", "notices": [
                     {"at": 3, "text": "事件丙"}, {"at": 1, "text": "事件甲"}, {"at": 4, "text": "事件丁"}, {"at": 2, "text": "事件乙"}],
                     "reminders": [{"status": "waiting", "text": "第 2 站 到站", "said": "第二站到了跟我說"}, {"status": "said", "text": "第 1 站 到站", "said": ""}]}]}

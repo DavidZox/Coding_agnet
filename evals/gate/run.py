@@ -286,7 +286,7 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir):
                         "action": decision["action"], "case": decision.get("case"), "domain": decision.get("domain"), "label": decision.get("label"),
                         "reason": decision.get("reason", ""), "first": [label.get(p, p) for p in (job.get("ai") or {}).get("pick") or []],
                         "returns": 1 if recheck else 0, "repick": [label.get(p, p) for p in (recheck or {}).get("pick") or []],
-                        "missing": (recheck or {}).get("missing"), "loaded": len(loaded),
+                        "missing": (recheck or {}).get("missing"), "inside": job.get("inside"), "loaded": len(loaded),
                         "cited": [f"〈{by_n[n]['section']}〉{by_n[n]['text']}" for n in decision.get("cited") or [] if n in by_n],
                         "answer": decision.get("answer", ""), "open": decision.get("open"), "unnamed": decision.get("unnamed"), "ai_calls": ai_calls[0],
                         "goal": job.get("goal"), "first_ms": [c["ms"] for c in calls if c.get("role") == "first"],

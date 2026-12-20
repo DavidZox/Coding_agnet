@@ -30,9 +30,9 @@
   "total": 12
  },
  "integrity": {
-  "label": "資訊統整第 1 階段第 2 步之一（事件字典）（2026-12-17）",
-  "passed": 16,
-  "total": 16
+  "label": "〈role〉拆乾淨：主 session 的字沒有領域的名稱（t_main_session_words）（2026-12-20）",
+  "passed": 17,
+  "total": 17
  },
  "ops_selftest": {
   "label": "評測 worker 的可用範圍（t_worker_fs_root）、沒回應的寫法補「收不到」「publisher 0 個」（2026-12-03）",

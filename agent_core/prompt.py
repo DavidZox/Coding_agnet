@@ -4,9 +4,10 @@
 - system prompt（get_system_prompt）只放不常變的：AGENT.md、工具回傳怎麼進上下文的規則、長期記憶、滾動摘要、
   使用者原話、交辦（orchestrator.py）、技能索引（領域的工具不列）、工具使用檢索清單、對話手冊的清單（gate.handbook_block）。清單一千多 tokens、
   只在跑完獨立 session 時多一筆，留在這裡最划算。
-- 動態區（build_state_tail）放小而常變的：Current Agent State、Objective、檢索清單最新一筆、先前的東西的目錄（gate.drawer_index）。
+- 動態區（build_state_tail）放小而常變的：工作目錄、Objective、檢索清單最新一筆、先前的東西的目錄（gate.drawer_index）。
   每次呼叫只接在送出快照的最後一則訊息後面（ask_ai），不寫進 self.messages——切目錄不再讓整段歷史重算，
-  而且它們離生成點最近，小模型最看得到。"""
+  而且它們離生成點最近，小模型最看得到。目標容器與 ROS 2 Workspace 是領域的狀態，只接在領域 session（build_domain_tail）；
+  主 session 管對話與存檔回想（〈role〉拆乾淨）。"""
 import os
 import re
 from . import prompt_files
@@ -169,54 +170,40 @@ class PromptMixin:
         return "\n\n".join(b for b in blocks if b)
 
     # ---------------------------------------------------------------- 動態區（每次送出時附在最尾端）
-    
     def build_state_tail(self):
-        """每次呼叫主模型時附加目前狀態，不寫進 self.messages。"""
-
-        state = (
-            _st("agent_state", cwd=self.current_cwd, container_cwd=self.container_cwd, target=self.target_container or _st("target_none"))
-        )
-
-        # 只有 Workspace 所屬容器與目前目標容器相同時，
-        # 才將它當成目前可直接沿用的 Workspace。
-        workspace_state = getattr(
-            self,
-            "current_ros2_workspace",
-            {"container": "", "path": ""},
-        ) or {}
-
-        workspace_container = workspace_state.get("container", "")
-        workspace_path = workspace_state.get("path", "")
-
-        if (
-            workspace_container
-            and workspace_path
-            and workspace_container == self.target_container
-        ):
-            workspace_line = (
-                _st("workspace_ok", path=workspace_path, container=workspace_container)
-            )
-        elif workspace_path:
-            workspace_line = (
-                _st("workspace_other", target=self.target_container or _st("workspace_no_target"), container=workspace_container)
-            )
-        else:
-            workspace_line = (
-                _st("workspace_none")
-            )
-
-        blocks = [
-            state,
-            workspace_line,
+        """主 session 每次呼叫主模型時附加的目前狀態（不寫進 self.messages）：工作目錄、Objective、檢索清單最新一筆、先前的東西的目錄、
+        照先前的找到答案在哪幾筆（recall_open）。目標容器與 ROS 2 Workspace 只接在領域 session（build_domain_tail；〈role〉拆乾淨）。"""
+        return self._tail([
+            _st("main_state", cwd=self.current_cwd),
             self._build_objective_prompt(),
             self.tool_use_index_pointer(),
             self._drawers_block(),
             _st("recall_open", rids="、".join(f"#{r}" for r in self._gate_open)) if self._gate_open else "",
-        ]
+        ])
 
-        body = "\n\n".join(b for b in blocks if b)
+    def build_domain_tail(self):
+        """領域 session 每一輪接在最後的目前狀態（domain_session._fit）：工作目錄、容器裡的目錄、目標容器、ROS 2 Workspace、Objective、
+        檢索清單最新一筆；不接主 session 的先前的東西的目錄與 recall_open（〈role〉拆乾淨）。"""
+        return self._tail([
+            _st("agent_state", cwd=self.current_cwd, container_cwd=self.container_cwd, target=self.target_container or _st("target_none")),
+            self._workspace_line(),
+            self._build_objective_prompt(),
+            self.tool_use_index_pointer(),
+        ])
 
-        return _st("header") + "\n" + body
+    @staticmethod
+    def _tail(blocks):
+        return _st("header") + "\n" + "\n\n".join(b for b in blocks if b)
+
+    def _workspace_line(self):
+        """ROS 2 Workspace 那一行：Workspace 所屬的容器就是目前的目標容器時，才當成可以直接沿用的。"""
+        ws = getattr(self, "current_ros2_workspace", None) or {}
+        container, path = ws.get("container", ""), ws.get("path", "")
+        if container and path and container == self.target_container:
+            return _st("workspace_ok", path=path, container=container)
+        if path:
+            return _st("workspace_other", target=self.target_container or _st("workspace_no_target"), container=container)
+        return _st("workspace_none")
 
     def _drawers_block(self):
         """先前的東西的目錄（〈role〉第三版：使用者的按需載入）：對話知識拓樸每一節現在幾行（gate.drawer_index：這段對話、存過的結果、網頁背景

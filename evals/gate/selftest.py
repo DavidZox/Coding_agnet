@@ -895,6 +895,26 @@ def main():
                     ollama.chat = fake
                     agent.start_turn("好")
                     assert agent._gate_open is None, "下一句就不再寫「照先前的找到的」"
+            # 人說的名字抽屜那幾行沒有、在存過的結果的內容裡（那一行只寫存檔時的一句）：程式直接交給主模型打開那一筆，不交回、不多問一次
+            # （〈role〉拆乾淨的第 6 項：「那 tb7 的座標」）；有名字哪裡都沒有才交回重挑，程式的話只寫那個名字
+            with staged([]):
+                said_in = "剛剛列的那些裡有 domain_session.py 嗎？"
+                fake = FakeChat(gate=[lambda m: pick(row)], main=[say("有，domain_session.py 在那一筆的清單裡。")])
+                ollama.chat = fake
+                events = []
+                flows.gate_turn(said_in, None, events)
+                assert fake.roles()[:2] == ["gate", "main"] and "recall" not in fake.roles(), fake.roles()
+                job = last_job()
+                assert job["inside"] == {"domain_session.py": rid} and "recheck" not in job and "answer" not in job, job
+                assert job["decision"]["case"] == gate.OPEN and [str(r) for r in job["decision"]["open"]] == [str(rid)], job["decision"]
+                assert prompt_files.load("harness/state_tail.md", "recall_open", rids=f"#{rid}") in fake.first("main")["messages"][-1]["content"]
+                assert replies(events) == ["有，domain_session.py 在那一筆的清單裡。"], events
+                fake = FakeChat(gate=[lambda m: pick(row), lambda m: pick(opt(gate.DIRECT), reply="沒有 zz_none.py。")])
+                ollama.chat = fake
+                d = agent.start_turn("剛剛列的那些裡有 domain_session.py 跟 zz_none.py 嗎？")
+                assert fake.roles() == ["gate", "gate"] and d["missing"] == ["zz_none.py"], (fake.roles(), d)
+                assert tail_of(fake.calls[1]).startswith(prompt_files.load("harness/gate.md", "recheck_names", names="zz_none.py")), tail_of(fake.calls[1])[:200]
+                agent.set_current_task("（清掉）")
             # 同時挑了領域：答到了答案下面多「去<領域>查最新的」（附理由），按了是新的一回合、主 session 在同一段對話裡寫 goal 交辦；說了別的就過期
             with staged(BG):
                 fake = FakeChat(gate=[lambda m: pick(row, dom)], recall=[cite("在追：「K5 試跑」", "K5 在第 2 站。")])
@@ -1078,7 +1098,8 @@ def main():
                          ("第一次回覆在主 session 的同一段對話裡（system prompt 有清單、動態區只有目錄）；一般對話、自己做能用的就是回覆（不再叫主模型）、"
                           "不能用的照舊叫一次（直接回只有 null、自己做沒交辦）；同一回合後面的回覆沒有 pick", t_modes),
                          ("拓樸的來源：背景的那幾行分成在追的（提醒跟著那一件）與通知；這段對話一句一行、截長、只留最近的", t_sources),
-                         ("問先前的：程式先翻抽屜——都沒有、或人說的名字都沒有，在同一段對話裡交回一次重挑、照重挑的做（還是問先前的列按鈕）；有的話載入、"
+                         ("問先前的：程式先翻抽屜——人說的名字那幾行沒有、在存過的結果的內容裡，直接交給主模型打開那一筆；都沒有、或有名字哪裡都沒有，"
+                          "在同一段對話裡交回一次重挑、照重挑的做（還是問先前的列按鈕）；有的話載入、"
                           "在同一段對話裡再問一次照那幾行答、出處程式核對；答到了程式直接回、指著存過的結果交給主模型打開、沒寫到列按鈕附理由；"
                           "同時挑了領域：答到了多「去<領域>查最新的」（按了主 session 寫 goal）、答不到交辦", t_recall),
                          ("每一句存一筆：原話、目錄、清單、第一次回覆（挑的、為什麼、原文）、決定、手冊拓樸與提示（三份）的版本、模型；calls.jsonl 每一次送出的全文", t_log),

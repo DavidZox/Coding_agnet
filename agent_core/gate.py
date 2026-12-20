@@ -15,13 +15,15 @@
     不再叫主模型；不能用（寫了不該寫的動作、空的、被截斷）照舊叫一次主模型（這一輪的格式只給那一種能用的：一般對話只有 null、自己做不能交辦）。
   - 交辦：第一次回覆寫的 goal 核對名字（checked_goal：人說的名字沒掉、goal 裡的名字人說過或在先前的東西裡）——過了用 goal，沒過或空的用原話；
     程式照欄位寫交辦單（task_of：要回答的項目照原話分），ask_ai 先回這一則。
-  - 問先前的（_gate_recall）：程式先翻手冊「要看」的那幾節（convmap.numbered）——一行都沒有、或人說的名字那幾節都沒有：答案不可能在先前的東西裡，
-    在同一段對話裡交回一次重挑（附上程式查到的），照重挑的做（還是挑問先前的列按鈕問人交給哪裡查）；有的話在同一段對話裡再問一次，照那幾行答
+  - 問先前的（_gate_recall）：程式先翻手冊「要看」的那幾節（convmap.numbered）；人說的名字那幾行沒有，再翻那幾行裡存過的結果的內容（inside）——
+    都在某一筆的內容裡：交給主模型打開那幾筆（不再問一次）；一行都沒有、或有名字哪裡都沒有：答案不可能在先前的東西裡，
+    在同一段對話裡交回一次重挑（附上程式查到的），照重挑的做（還是挑問先前的列按鈕問人交給哪裡查）；其他的在同一段對話裡再問一次，照那幾行答
     （schemas.recall_schema），程式核對出處與名字（settle）——答到了程式寫好那一則；指著存過的結果交給主模型打開（不能交辦）；沒寫到照挑的另一個做
     （領域：goal 用第一次回覆寫的），沒有就列按鈕。答到了而挑的另一個是領域，下面多一個「去<領域>查最新的」。
   - 列按鈕：這一句先不進對話，人按了（gate_choose）再照那一種做（按了領域：主 session 在同一段對話裡寫 goal；按了問先前的：照上面答）。
   每個按鈕附理由（那一種是什麼、那個領域開頭那一句）；按鈕上面問的那一句照這一句的情況（ASKS），網頁與 CLI 共用。
-- 每一句存一筆（logs/<GATE_JOBS_DIRNAME>/<編號>/job.json：原話、目錄、清單、第一次回覆（挑的、為什麼、原文）、交回重挑、載入的每一行、照先前的答、
+- 每一句存一筆（logs/<GATE_JOBS_DIRNAME>/<編號>/job.json：原話、目錄、清單、第一次回覆（挑的、為什麼、原文）、交回重挑、載入的每一行、名字在哪一筆的
+  內容裡（inside）、照先前的答、
   goal 的核對、程式決定的、人按了什麼、手冊、拓樸與提示的版本、模型；calls.jsonl 是叫主模型的每一次——first、recheck、answer、goal；規劃書第 0 節
   第 7 條「程式記決定的理由」）。
 給模型的字在 prompts/harness/gate.md。
@@ -83,6 +85,21 @@ def lost(src, text):
     """src 裡的名字、text 裡沒有的（不分大小寫、不管空白）：goal 掉了人說的名字或編了名字、先前的東西沒有人問的名字、照的那幾行沒有人問的名字。"""
     flat = "".join((text or "").split()).casefold()
     return [n for n in names(src) if "".join(n.split()).casefold() not in flat]
+
+
+def inside(missing, bodies):
+    """抽屜那幾行沒有的名字（missing）在存過的結果的內容裡找（bodies：[(#編號, 內文)]，照檢索清單的順序新 → 舊；比對跟 lost 一樣不分大小寫、不管空白）
+    → ({名字: 內文有它的最新一筆的編號}, [哪一筆都沒有的名字])。存過的結果在抽屜裡一筆只有存檔時寫的一句，名字常在那一筆的內容裡
+    （例：「那 amr_07 的座標」——讀過整個車隊的那一筆裡才有 amr_07；〈role〉拆乾淨的第 6 項）。"""
+    flat = [(rid, "".join((body or "").split()).casefold()) for rid, body in bodies]
+    found, left = {}, []
+    for n in missing:
+        hits = [rid for rid, text in flat if "".join(n.split()).casefold() in text]
+        if hits:
+            found[n] = hits[0]
+        else:
+            left.append(n)
+    return found, left
 
 
 # ---------------------------------------------------------------- 對話手冊
@@ -457,12 +474,18 @@ class GateMixin:
         return out
 
     def _gate_recall(self, job, book, current, opts, decision, got, extra, said):
-        """挑了問先前的：程式先翻手冊「要看」的那幾節（一行一個編號）——一行都沒有、或人說的名字那幾節都沒有：答案不可能在先前的東西裡，在同一段
-        對話裡交回一次重挑（有第一次回覆才交回：got["raw"]；照重挑的做，還是挑問先前的列按鈕）；有的話在同一段對話裡再問一次照那幾行答，程式核對
-        出處與名字（settle）→ (決定, 用的那一次回覆)。"""
+        """挑了問先前的：程式先翻手冊「要看」的那幾節（一行一個編號）。人說的名字那幾行沒有的，再翻那幾行裡存過的結果每一筆的內容（inside）：
+        都在某一筆的內容裡 → 照先前的答、答案在那幾筆（settle 的打開存過的結果：主 session 打開看了再回答），不再問一次；一行都沒有、或有名字
+        哪裡都沒有：答案不可能在先前的東西裡，在同一段對話裡交回一次重挑（有第一次回覆才交回：got["raw"]；照重挑的做，還是挑問先前的列按鈕）；
+        其他的在同一段對話裡再問一次照那幾行答，程式核對出處與名字（settle）→ (決定, 用的那一次回覆)。"""
         loaded = convmap.numbered(book["map"], current, decision["picked"][0]["look"])
         missing = lost(said, "\n".join(x["text"] for x in loaded)) if loaded else []
+        found, missing = inside(missing, [(x["rid"], self._result_body(x["rid"])) for x in loaded if x.get("rid")]) if missing else ({}, [])
         job["loaded"] = loaded
+        if found and not missing:                                       # 名字都在存過的結果的內容裡：交給主 session 打開那幾筆
+            job["inside"] = found
+            rids = set(found.values())
+            return settle(decision, {"lines": [x["n"] for x in loaded if x.get("rid") in rids], "answer": "", "reason": ""}, loaded, opts, said), got
         if not loaded or missing:
             if not got.get("raw"):                                      # 按鈕按的：沒有可以交回的，照沒寫到做
                 return settle(decision, None, loaded, opts, said), got

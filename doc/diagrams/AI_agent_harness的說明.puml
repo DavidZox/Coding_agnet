@@ -6,7 +6,7 @@ skinparam nodesep 60
 skinparam shadowing false
 skinparam defaultFontName "Microsoft JhengHei"
 
-title AI_agent_harness 架構：人說的每一句先過第一關（程式照對話手冊列清單、AI 只看目錄挑一種；問先前的照對話知識拓樸載入那幾行答、程式核對；挑到領域的事由程式照原話交辦），\n一個主 session 負責「回答、挑技能、依報告回答」，一次性獨立 session 負責「讀原文」與「看影像」，\n交辦的事由領域 session 在一個迴圈裡做完（選領域、一次用一個技能、太長的結果交給提煉、決定回報或再選）；\n系統推來的事件先照排查手冊查、再交給領域 session（不經過主 session）；\n網頁的 <:1f4cd:> 追蹤與提醒是兩個技能、在背景跑（每秒讀事件資料庫與系統網頁，不叫 AI；用說的設提醒程式對不出來才請 AI 從列的挑）；\n「/<技能名> <參數>」程式直接叫技能（不叫 AI，結果寫進對話紀錄）
+title AI_agent_harness 架構：人說的每一句先過第一關（主 session 在同一段對話裡先從對話手冊的清單挑一種；問先前的照對話知識拓樸載入那幾行答、程式核對；挑到領域的事由程式照 goal 交辦），\n主 session 管對話與存檔回想，只屬於一個領域的事（容器、ROS 2…）放領域 session，\n一個主 session 負責「回答、挑技能、依報告回答」，一次性獨立 session 負責「讀原文」與「看影像」，\n交辦的事由領域 session 在一個迴圈裡做完（選領域、一次用一個技能、太長的結果交給提煉、決定回報或再選）；\n系統推來的事件先照排查手冊查、再交給領域 session（不經過主 session）；\n網頁的 <:1f4cd:> 追蹤與提醒是兩個技能、在背景跑（每秒讀事件資料庫與系統網頁，不叫 AI；用說的設提醒程式對不出來才請 AI 從列的挑）；\n「/<技能名> <參數>」程式直接叫技能（不叫 AI，結果寫進對話紀錄）
 
 rectangle NodeUser #F5F5F5 [
   **使用者介面**
@@ -24,22 +24,25 @@ rectangle NodeUser #F5F5F5 [
 ]
 
 rectangle NodeGate #FCE4D6 [
-  **第一關（agent_core/gate.py；〈role〉第一步、第一段）**
+  **第一關（agent_core/gate.py；〈role〉第三版：主 session 是第一層）**
   對話手冊 skills_system/conversation.md、對話知識拓樸 conversation_map.md
   （convmap.py）、prompts/harness/gate.md
   ----
   * 程式先判：網頁在等「對嗎？」、打的整句是對／不對 → 照做（不叫 AI）
-  * 其他：程式照對話手冊列清單（第一關的每一種一行；「領域的事」
-    每個領域一行）＋目錄（拓樸每一節現在有幾行，不給內容；
-    一行都沒有時只寫一句「先前的東西：都還沒有」）
-  * AI 一次性的一問（不看對話歷史）：{reason, pick}，清單的編號
-  * 問先前的：程式照「要看」載入那幾節 → 一次短的 AI 只照那幾行答
-    → 程式核對照的行；照的行裡有存過的結果一律交給主 session 打開
-    （不收照存檔時那一句寫的答案），照別的節答到了程式直接回，
-    沒寫到照挑的另一個或列按鈕（附理由）
-  * 程式照做法：直接回、自己做 → 主 session；
-    交辦 → 交辦單照原話組（不叫主模型）；列按鈕（附理由）→ 等人按
-  * 同一個模型另外叫的短呼叫；結果都記進主 session 的對話
+  * 其他：主 session 在同一段對話裡的第一次回覆先挑一種（看得到整段
+    對話；system prompt 有對話手冊的清單：第一關的每一種一行、「領域
+    的事」每個領域一行；動態區有目錄：拓樸每一節現在有幾行，不給內容）
+    → {reason, pick, thought, reply, action}，程式照 pick 做
+  * 問先前的：程式照「要看」載入那幾節；人說的名字那幾行沒有的，
+    再到存過的結果的內容找——都找到了交給主 session 打開那一筆；
+    哪裡都沒有 → 在同一段對話裡交回重挑；其他 → 在同一段對話裡
+    只照那幾行答 → 程式核對照的行；照的行裡有存過的結果一律交給
+    主 session 打開，照別的節答到了程式直接回，沒寫到照挑的另一個
+    或列按鈕（附理由）
+  * 程式照做法：直接回、自己做 → 第一次回覆能用就是回覆；
+    交辦 → 交辦單照 goal（名字核對過，沒過照原話）組（不再叫主模型）；
+    列按鈕（附理由）→ 等人按
+  * 不另外叫看不到這段對話的 AI（那樣會上下文斷裂）
   * 每一句存一筆 logs/gate_jobs/<編號>/
 ]
 
@@ -70,7 +73,8 @@ rectangle NodeAgent #D1E5F0 [
   ----
   * system prompt 只放不常變的（尾端附工具使用檢索清單（附程式算的
     事實）與最近執行過的動作）；
-    工作目錄、目標容器每次接在最後一則訊息後（動態區）
+    工作目錄、先前的東西的目錄每次接在最後一則訊息後（動態區；
+    目標容器、ROS 2 Workspace 只接在領域 session 的動態區）
   * 呼叫主 session，**只看 action** 派發；
     會改變實體狀態的動作先由程式請使用者確認
   * 執行腳本 → 記軌跡 → 原文存檔 #編號（檔頭記種類：
@@ -159,6 +163,8 @@ rectangle NodeDomain #E2F0D9 [
     domains 選領域（可以好幾個；程式載入這些領域的技能清單）→
     skill 用一個技能（只寫名稱；下一輪填程式給的參數表單）→
     report 回報
+  * 每一輪最後一則接領域 session 的動態區（工作目錄、目標容器、
+    ROS 2 Workspace、Objective；沒有主 session 的先前的東西的目錄）
   * 有骨架的技能（composite.py）：表單每個參數一欄（一字不改的
     原文、值），程式核對（合約；沒過的只重填那幾個，一次）→
     〈骨架〉代入參數排圖 → 低階 edg.py 照圖執行工具節點
@@ -212,8 +218,8 @@ rectangle NodeTrack #FBE4D5 [
     的字，剩一個就是它；對不出來才請 AI 從程式列的挑（hear.py）；
     給人看一次「我會在 … 時提醒你。對嗎？」，按了才等；每一句存一筆
   * 自己一把鎖（不是對話的那一把）：AI 回答時進度照樣更新；
-    進度與通知不寫進 AI 的對話紀錄，主對話每一輪的動態區有程式寫的
-    背景現況；伺服器重新啟動照存檔接著追（不回資料庫重讀）；「停止追蹤」
+    進度與通知不寫進 AI 的對話紀錄，主對話每一輪的動態區有目錄
+    （在追的、通知各幾行），挑了問先前的才載入那幾行；伺服器重新啟動照存檔接著追（不回資料庫重讀）；「停止追蹤」
 ]
 
 rectangle NodeWorld #FFF2CC [
@@ -285,7 +291,7 @@ NodeTrack -[#C0392B]right-> NodeUser : 網頁每 1 秒讀 /api/tracking/state：
 NodeWorld -[#C0392B,bold]up-> NodeTrack : **每 1 秒：新的事件（事件資料庫）**\n**＋即時狀態（系統網頁）**
 NodeTrack -[#C0392B]down-> NodeStore : 進度、通知、track.json
 NodeAgent -[#C0392B]left-> NodeTrack : AI 選的 track、remind\n（交辦的領域 session 選的也是）
-NodeTrack -[#C0392B]right-> NodeAgent : 背景現況（動態區）
+NodeTrack -[#C0392B]right-> NodeAgent : 背景現況（拓樸的在追的、通知；\n挑了問先前的才載入）
 NodeLLM -[hidden]down-> NodeSub
 NodeVision -[hidden]down-> NodeLLM
 

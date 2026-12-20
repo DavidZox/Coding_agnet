@@ -508,6 +508,20 @@ def main():
             events, _ = turn(q, fake)
             first = fake.session_msgs(0)
             assert SESSION_MARK in first[0]["content"] and "repo_analysis" in first[0]["content"], "system prompt 有領域清單"
+            # 領域 session 接自己的動態區（build_domain_tail）：工作目錄、目標容器、ROS 2 Workspace；主 session 的先前的東西的目錄、
+            # 要打開哪幾筆不接（〈role〉拆乾淨）
+            from agent_core import prompt_files
+            heads = [prompt_files.load("harness/state_tail.md", name, lines="", rids="").split("\n")[0] for name in ("drawers", "recall_open")]
+            for msgs in (first, fake.session_msgs(1)):
+                assert "CURRENT_TARGET_CONTAINER" in msgs[-1]["content"] and "CURRENT_ROS2_WORKSPACE" in msgs[-1]["content"] \
+                    and not any(h in msgs[-1]["content"] for h in heads), msgs[-1]["content"][-600:]
+            main_tail = next(c for c in fake.calls if c["role"] == "main")["messages"][-1]["content"]
+            assert heads[0] in main_tail and "CURRENT_TARGET_CONTAINER" not in main_tail, main_tail[-600:]
+            agent._gate_open = ["7"]
+            try:
+                assert not any(h in agent.build_domain_tail() for h in heads) and heads[1] in agent.build_state_tail()
+            finally:
+                agent._gate_open = None
             assert "【子目標】" in first[-1]["content"] and "先選領域" in first[-1]["content"]
             listing = fake.session_msgs(1)[-1]["content"]
             assert "【技能清單】" in listing and "py_usage" in listing and "參數：" in listing, listing[:500]
@@ -4302,7 +4316,7 @@ def main():
                          ("回覆的欄位順序（主 session 的 action 最後；領域 session 照說明的順序）", t_reply_order), ("擋領域的工具與有骨架的技能", t_gate),
                          ("主 session 把領域的名稱當技能：說明要交辦；看到的字不寫識別名稱", t_domain_named),
                          ("交辦的核對", t_task_checks), ("交辦的每一項是使用者的原話（核對、帶到領域 session、追問時用之前的訊息）", t_quote),
-                         ("領域 session 用工具：選領域、技能清單、結果、回報、主 session 照項目回答", t_tool_flow),
+                         ("領域 session 用工具：選領域、技能清單、結果、回報、主 session 照項目回答；領域 session 接自己的動態區（目標容器、ROS 2 Workspace），不接主 session 的先前的東西的目錄", t_tool_flow),
                          ("評測的紀錄（domain_calls）", t_tool_records),
                          ("有骨架的技能：合約、執行、一模一樣的不執行", t_composite),
                          ("路徑的一段混了說明的字或萬用字元：只留原文裡的名稱、結果裡寫明", t_path_names),

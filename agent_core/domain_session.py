@@ -1010,10 +1010,10 @@ class DomainSession:
         return None, raw
 
     def _fit(self, job):
-        """送給模型的對話：system prompt＋存著的對話，最後一則接上動態區（工作目錄、目標容器…）。超過硬水位時，舊的結果換成存檔編號
-        （最新 _KEEP_RESULTS 份不動；存著的對話不改）。"""
+        """送給模型的對話：system prompt＋存著的對話，最後一則接上領域 session 的動態區（build_domain_tail：工作目錄、目標容器、ROS 2 Workspace…；
+        主 session 的先前的東西的目錄不接，〈role〉拆乾淨）。超過硬水位時，舊的結果換成存檔編號（最新 _KEEP_RESULTS 份不動；存著的對話不改）。"""
         msgs = [{"role": "system", "content": job["system"]}] + [dict(m) for m in job["messages"]]
-        msgs[-1]["content"] += "\n\n" + self.agent.build_state_tail()
+        msgs[-1]["content"] += "\n\n" + self.agent.build_domain_tail()
         results = [i for i, m in enumerate(msgs) if m["role"] == "user" and m["content"].startswith("[tool result]")]
         size = sum(self.agent.count_tokens(m["content"]) for m in msgs)
         for k, i in enumerate(results[:-_KEEP_RESULTS] if len(results) > _KEEP_RESULTS else []):
