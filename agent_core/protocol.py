@@ -166,6 +166,16 @@ def tool_result_message(content, action=None):
     return f"[tool result]\n{frame}\n{content}\n{tail}"
 
 
+PROGRAM_ROLE = "system"     # 程式寫給模型、放在對話中間的話的角色（使用者 2026-12-20：程式做的，角色都寫系統）
+
+
+def program_message(text):
+    """程式寫給模型、放在對話中間的一則（交回重挑、再問一次、載入的先前的東西、提醒）：角色是系統，不是使用者——AI 習慣說「使用者說…」，
+    標成系統它才不會把程式的話說成人說的（使用者 2026-12-20；第一關的交回重挑實測兩個模型都說成「使用者指出」，設計筆記 2.244）。
+    Ollama 的 gemma4 把對話中間的 system 照原位放（實測 e4b、26b 都答得出是系統說的、照著它給的事實回答）。"""
+    return {"role": PROGRAM_ROLE, "content": text}
+
+
 def is_skill_doc_result(result):
     """result 是否為 run_tool 載入規格文件的回傳（而非腳本執行結果）。"""
     return bool(result) and result.lstrip().startswith(SKILL_DOC_PREFIX)

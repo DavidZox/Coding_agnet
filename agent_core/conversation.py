@@ -7,7 +7,7 @@ from . import prompt_files
 from .config import NUM_CTX, TASK_HISTORY_KEEP
 from .gate import DIRECT
 from .model_caps import think_arg, thinking_text
-from .protocol import action_text, drop_cut, parse_agent_reply
+from .protocol import PROGRAM_ROLE, action_text, drop_cut, parse_agent_reply, program_message
 from .schemas import agent_reply_schema
 
 
@@ -47,13 +47,14 @@ class ConversationMixin:
         """送出快照的最後一則訊息後面接上動態區（build_state_tail：工作目錄、Objective、檢索清單最新一筆、先前的東西的目錄）。
         只改這次送出的副本，不寫進 self.messages：下一輪動態區換新的，歷史本身一個字都沒變，Ollama 的 KV cache
         從 system prompt 一路命中到上一則訊息。跟 Claude Code 把 <system-reminder> 接在最新訊息後面同一種做法；
-        接在同一則訊息裡（不另開一則 user 訊息），小模型才不會把狀態當成要回應的對象。"""
+        接在同一則訊息裡（不另開一則），小模型才不會把狀態當成要回應的對象。最後一則是程式的話（program_message：交回重挑、再問一次…）
+        就接在它後面；最後一則是 AI 的（很少）另開一則系統的。"""
         tail = self.build_state_tail()
         self.last_tail_chars = len(tail) + 2
-        if snapshot and snapshot[-1]['role'] == 'user':
+        if snapshot and (snapshot[-1]['role'] == 'user' or (len(snapshot) > 1 and snapshot[-1]['role'] == PROGRAM_ROLE)):
             snapshot[-1] = {**snapshot[-1], 'content': snapshot[-1]['content'] + "\n\n" + tail}
         else:
-            snapshot.append({'role': 'user', 'content': tail})
+            snapshot.append(program_message(tail))
         return snapshot
 
     def ask_ai(self):
@@ -94,9 +95,9 @@ class ConversationMixin:
             parsed = parse_agent_reply(raw_content)
             if parsed["valid"] and not parsed["reply"] and not parsed["action"]:
                 tail = parsed["thought"][-30:].replace("\n", " ")
-                nudge = {'role': 'user', 'content': prompt_files.load(
+                nudge = program_message(prompt_files.load(
                     "harness/reminders.md", "empty_reply",
-                    cut=prompt_files.load("harness/reminders.md", "empty_reply_cut", tail=tail) if tail else "")}
+                    cut=prompt_files.load("harness/reminders.md", "empty_reply_cut", tail=tail) if tail else ""))
                 raw_content, eval_retry = self._chat_once(snapshot + [nudge])
                 spent.append(eval_retry)
                 parsed = parse_agent_reply(raw_content)
@@ -109,7 +110,7 @@ class ConversationMixin:
             # token、JSON 解析不了，整段當成回覆、回合結束）
             if parsed["cut"]:
                 fields = "、".join(parsed["cut"])
-                nudge = {'role': 'user', 'content': prompt_files.load("harness/reminders.md", "reply_cut", fields=fields)}
+                nudge = program_message(prompt_files.load("harness/reminders.md", "reply_cut", fields=fields))
                 raw_content, eval_retry = self._chat_once(snapshot + [nudge])
                 spent.append(eval_retry)
                 parsed = parse_agent_reply(raw_content)
@@ -131,7 +132,8 @@ class ConversationMixin:
     def _main_json(self, extra, schema, check, again, tries=2):
         """主 session 在同一段對話裡回一次 JSON（第一次回覆、交回重挑、照先前的答、按了領域寫 goal；agent_core/gate.py）：照 ask_ai 的做法（system
         prompt 換新、上下文的水位、動態區接在最後一則）送出對話＋extra（extra 不寫進對話）；check(物件) → 用得到的或丟 ValueError；不能用再問一次
-        （接上這一次的原文與 again(為什麼)，最多 tries 次）→ (用得到的或 None, 最後的錯, 每一次 {messages（送出的全文）, raw, error, ms}, 全部花多久（毫秒）)。"""
+        （接上這一次的原文與 again(為什麼)——程式的話，角色是系統：program_message；最多 tries 次）→ (用得到的或 None, 最後的錯,
+        每一次 {messages（送出的全文）, raw, error, ms}, 全部花多久（毫秒）)。"""
         with self.messages_lock:
             if self.messages and self.messages[0]['role'] == 'system':
                 self.messages[0]['content'] = self.get_system_prompt()
@@ -150,7 +152,7 @@ class ConversationMixin:
             calls.append({"messages": snapshot, "raw": raw, "error": err, "ms": round((time.time() - t0) * 1000)})
             if got:
                 break
-            extra = list(extra) + [{"role": "assistant", "content": raw or "（沒有回）"}, {"role": "user", "content": again(err)}]
+            extra = list(extra) + [{"role": "assistant", "content": raw or "（沒有回）"}, program_message(again(err))]
         return got, err, calls, round((time.time() - t_all) * 1000)
 
     def _chat_once(self, snapshot, schema=None):

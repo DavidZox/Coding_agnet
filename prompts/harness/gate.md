@@ -2,9 +2,11 @@
 在等「對嗎？」時回的對／不對）以外，主 session 在同一段對話裡第一次回覆時先從對話手冊的清單挑一種（system prompt 的 handbook：程式照對話手冊
 skills_system/conversation.md 與領域的清單列），程式照那一種的做法接著做。動態區只有先前的東西的目錄（對話知識拓樸 skills_system/conversation_map.md
 的每一節有幾行，不給內容；一行都沒有時只寫一句 index_none；state_tail.md 的 drawers）。挑了「問先前的」，程式先翻那幾節：都沒有、或人說的名字
-那幾節都沒有，在同一段對話裡交回一次重挑（recheck_*）；有的話載入那幾節，在同一段對話裡再問一次，照那幾行回答（recall_ask、answer_*）。
-人按了清單上的一個領域，在同一段對話裡寫要交給它做什麼（goal_ask）。格式只允許清單的編號、載入的行的編號（schemas.first_schema、recall_schema）；
-清單、目錄與載入的字是程式寫的。不要寫評測世界的名稱、系統的名字或例子（evals/integrity/selftest.py 會擋）。{名稱} 是程式填的值。
+那幾節都沒有，在同一段對話裡交回一次重挑（recheck_*；{kind} 是問先前的那一種的名稱，重挑時格式不給那一行）；有的話載入那幾節，在同一段對話裡
+再問一次，照那幾行回答（recall_ask、answer_*）。人按了清單上的一個領域，在同一段對話裡寫要交給它做什麼（goal_ask）。格式只允許清單的編號、載入的行的
+編號（schemas.first_schema、recall_schema）；清單、目錄與載入的字是程式寫的。程式在對話中間寫的話（again、recheck_*、recall_ask、answer_again、
+goal_ask、goal_again）角色是系統（protocol.program_message；使用者 2026-12-20：程式做的，角色都寫系統），不是使用者說的。
+不要寫評測世界的名稱、系統的名字或例子（evals/integrity/selftest.py 會擋）。{名稱} 是程式填的值。
 
 <!-- @handbook -->
 ## 對話手冊（每一句先挑是哪一種）
@@ -31,13 +33,13 @@ skills_system/conversation.md 與領域的清單列），程式照那一種的�
 #{rid}（{ts}）：{hint}
 
 <!-- @again -->
-上一次回的不能用（{why}）。pick 只能填清單上的編號，一個或兩個。
+上一次回的不能用（{why}）。pick 只能填清單上的編號，一個或兩個；action 寫了交辦，pick 要有交給那個領域的那一行。
 
 <!-- @recheck_none -->
-先前的東西都還沒有，答案不在先前的東西裡：照使用者剛剛那一句重新挑一次（reason、pick 重寫）。
+系統翻過先前的東西：都還沒有，答案不在先前的東西裡。照使用者剛剛那一句重新挑一次（reason、pick 重寫；這一次不能再挑「{kind}」）。
 
 <!-- @recheck_names -->
-先前的東西裡沒有 {names}，答案不在先前的東西裡：照使用者剛剛那一句重新挑一次（reason、pick 重寫）。
+系統翻過先前的東西：沒有 {names}，答案不在先前的東西裡。照使用者剛剛那一句重新挑一次（reason、pick 重寫；這一次不能再挑「{kind}」）。
 
 <!-- @recall_ask -->
 你挑了「問先前的」。系統載入了先前的東西（每一行前面是編號，同一種的寫在〈〉那一行的下面）：

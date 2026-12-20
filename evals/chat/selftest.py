@@ -39,6 +39,7 @@ class FakeMain:
     def __init__(self, script):
         self.script = list(script)
         self.calls = 0
+        self.sent = []          # 每一次 ask_ai 送出的全文（看程式的提醒是誰說的）
 
     def __call__(self, model=None, messages=None, format=None, **kw):
         props = sorted((format or {}).get("properties", {})) if isinstance(format, dict) else []
@@ -52,6 +53,7 @@ class FakeMain:
             return {"message": {"content": json.dumps(first, ensure_ascii=False)}, "prompt_eval_count": 100, "eval_count": 5}
         if "action" in props:
             self.calls += 1
+            self.sent.append(messages)
             data = self.script.pop(0) if self.script else {"thought": "", "reply": "好的。", "action": None}
             return {"message": {"content": json.dumps(data, ensure_ascii=False)}, "prompt_eval_count": 100, "eval_count": 20}
         return {"message": {"content": "（摘要）"}, "prompt_eval_count": 100, "eval_count": 20}
@@ -366,6 +368,7 @@ def main():
         def t_reply_cut():
             # 回覆的字串上限（第 5 步 5-1 的評測：模型在參數裡一直重複同一段，沒有上限時一次寫兩萬多個 token、JSON 解析不了）
             from agent_core.config import REPLY_ARGS_CHARS, REPLY_COMMAND_CHARS, REPLY_THOUGHT_CHARS, SCHEMA_MAX_CHARS
+            from agent_core import prompt_files
             from agent_core.protocol import parse_agent_reply
             from agent_core.schemas import _text, agent_reply_schema
             props = agent_reply_schema()["properties"]
@@ -395,6 +398,9 @@ def main():
                                                         step("scripts/ls_cmd.py", ".", reply="列出目錄"), say("列好了。")])
             assert fake.calls == 3 and len(tools) == 1 and long_args not in tools[0], (fake.calls, [t[:200] for t in tools])
             assert any("寫到長度上限被截斷（args），已自動重試一次。" in s for s in system), system
+            nudge = prompt_files.load("harness/reminders.md", "reply_cut", fields="args")
+            assert fake.sent[1][-1] == {"role": "system", "content": nudge} and fake.sent[1][-2]["role"] == "user" \
+                and fake.sent[1][-2]["content"].startswith("列出目前的目錄\n\n"), ("重問的提醒是程式的話（角色是系統，使用者 12-20）", fake.sent[1][-2:])
             assert not any("xxxxxxxxxx" in (m.get("content") or "") or "寫到長度上限被截斷了" in (m.get("content") or "") for m in agent.messages), \
                 "截斷的那一則與重問的提醒都不進對話"
             fake, tools, system = turn("再列一次", [step("scripts/ls_cmd.py", long_args, reply="好"), step("scripts/ls_cmd.py", long_args, reply="好")])

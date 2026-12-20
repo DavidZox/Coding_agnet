@@ -13,7 +13,8 @@ prompts/harness/gate.md；框架討論紀錄第 5 節〈role〉第一步、第�
   與程式不寫任何領域的名稱或說法。
 - 在等「對嗎？」時打的對／不對：程式照做、不叫 AI、不進對話、不算新的一句；打了別的照第一關判（非預期〈在等「對嗎？」時說了別的〉）：
   第一關的目錄只寫那一節有一行（不給問的那一句），主模型的現況照舊有那一句；問「你剛剛問什麼」照那一行答，「對嗎？」不被回掉。
-- 對不到（不是 JSON、編號不在清單上）：再問一次；還是不行列按鈕（清單上「列按鈕」那一種以外的都列）。
+- 對不到（不是 JSON、編號不在清單上、編號跟 action 對不上——挑了不清楚、自己做或一般對話卻寫交辦）：再問一次；還是不行列按鈕（清單上「列按鈕」
+  那一種以外的都列）。程式在對話中間寫給主 session 的話（再問一次、交回重挑、載入的先前的東西、要它寫 goal）角色是系統，動態區接在最後一則。
 - 好幾個都像：兩種的做法不一樣只列那兩種；做法一樣（兩個領域）照那個做法；其中一種是問先前的不算（先照先前的答）。
 - 不清楚：列按鈕、這一句先不進對話；按了照那一種做（網頁 /api/gate、CLI 打編號，直接 Enter 不挑）；按的不是等著的那一題照實說；
   每個按鈕附理由（網頁每個按鈕下面一行小字、CLI 寫在編號後面；無頭的 Chrome 真的看，答案下面的「去<領域>查最新的」也是）。
@@ -24,8 +25,8 @@ prompts/harness/gate.md；框架討論紀錄第 5 節〈role〉第一步、第�
   不在主模型的提示裡；同一回合後面的回覆沒有 pick。
 - 對話知識拓樸的來源：背景的那幾行（web_app/track.py 的 status_lines）分成〈在追的〉（在等的提醒標 └ 跟著那一件）與〈通知〉（背景讀不到也算）；
   這段對話一句一行（人說的、AI 回的；框架插入的與附圖的分析不算），太長的截掉，只留最近的幾句。
-- 問先前的：程式先翻「要看」的那幾節——一行都沒有、或人說的名字那幾節都沒有，在同一段對話裡交回一次重挑（程式的話寫明沒有哪個名字），
-  照重挑的做（還是問先前的列按鈕）；有的話載入那幾節（剛好那幾節、拓樸的順序、一行一個編號），在同一段對話裡再問一次照那幾行答；出處程式核對
+- 問先前的：程式先翻「要看」的那幾節——一行都沒有、或人說的名字那幾節都沒有，在同一段對話裡交回一次重挑（程式的話寫明沒有哪個名字；
+  重挑不收問先前的），照重挑的做（挑不出來、挑了不清楚列按鈕）；有的話載入那幾節（剛好那幾節、拓樸的順序、一行一個編號），在同一段對話裡再問一次照那幾行答；出處程式核對
   （沒有的編號、沒有出處的答案不收，再問一次，還是不行算沒寫到）；答到了程式直接回（不再叫主模型、不核對）；照的行沒有人問的名字不算答到（#99）；
   指著存過的結果交給主模型打開（有技能、不能交辦、動態區寫明哪一筆）；沒寫到列按鈕問交給哪裡查（主 session 自己做、每個領域，附理由），
   按了照那一種做；同時挑了領域：答到了答案下面多「去<領域>查最新的」（按了是新的一回合、主 session 寫 goal 交辦；說了別的就過期），答不到就交辦；
@@ -486,7 +487,21 @@ def main():
             assert fake.roles() == ["gate", "gate"] and len(agent.messages) == n, fake.roles()
             assert len(box) == 1 and [b["id"] for b in box[0]["buttons"]] == rest and box[0]["text"].startswith("AI 沒有挑出"), box
             again = fake.calls[1]["messages"]
-            assert again[-2] == {"role": "assistant", "content": "不是 JSON"} and again[-1]["content"].startswith("上一次回的不能用"), again[-2:]
+            head = prompt_files.load("harness/state_tail.md", "header")
+            assert again[-3] == {"role": "user", "content": "嗯"} and again[-2] == {"role": "assistant", "content": "不是 JSON"} \
+                and again[-1]["role"] == "system" and again[-1]["content"].startswith("上一次回的不能用") and head in again[-1]["content"], \
+                ("再問一次是程式的話（角色是系統，使用者 12-20），動態區接在它後面、人說的那一句照原話", again[-3:])
+            s0 = {"role": "system", "content": "（system prompt）"}
+            for snap, role, start in (([s0, {"role": "user", "content": "人"}], "user", "人\n\n" + head),
+                                      ([s0, {"role": "user", "content": "人"}, {"role": "assistant", "content": "AI"}, {"role": "system", "content": "程式"}],
+                                       "system", "程式\n\n" + head),
+                                      ([s0, {"role": "user", "content": "人"}, {"role": "assistant", "content": "AI"}], "system", head),
+                                      ([s0], "system", head)):
+                sent = agent._with_state_tail([dict(m) for m in snap])
+                grew = len(sent) - len(snap)
+                assert sent[0] == s0 and sent[:len(snap) - 1 + grew] == snap[:len(snap) - 1 + grew] and sent[-1]["role"] == role \
+                    and sent[-1]["content"].startswith(start) and grew == (1 if start == head else 0), ("動態區接在最後一則（人的、程式的）；"
+                                                                                                       "AI 的或只有 system prompt 另開一則系統的", snap, sent)
             job = job_of(box[0])
             assert job["decision"]["case"] == gate.UNMATCHED and job["ai"]["pick"] == [] and job["ai"]["error"], job["ai"]
             fake = FakeChat(gate=["RAW:{}", lambda m: pick(opt(gate.DIRECT))], main=[say("嗯？")])     # 第二次對得到：照那一種做
@@ -494,6 +509,38 @@ def main():
             decision = agent.start_turn("嗯")
             assert decision["action"] == gate.DIRECT and decision["case"] is None and fake.roles() == ["gate", "gate"], (decision, fake.roles())
             flows.run_turn([])
+
+        def t_kind():
+            # 編號跟 action 對不上（設計筆記 2.244）：挑了不清楚、自己做或一般對話，action 卻寫交辦——程式不收，在同一段對話裡再問一次（程式的話，
+            # 角色是系統）；第二次挑了領域照交辦做，還是對不上列按鈕（對不到）
+            dom = opt(gate.TASK, n=0)
+            said = "K9 現在到哪一站"
+            why = prompt_files.load("harness/gate.md", "again", why="ValueError: action 寫了交辦，pick 卻沒有交給領域的那一行")
+            for wrong in (opt(gate.BUTTONS), opt(gate.OWN), opt(gate.DIRECT)):
+                fake = FakeChat(gate=[lambda m, w=wrong: pick(w, goal=f"查 {said}"), lambda m: pick(dom, goal=f"查 {said}")])
+                ollama.chat = fake
+                d = agent.start_turn(said)
+                again = fake.calls[1]["messages"]
+                assert fake.roles() == ["gate", "gate"] and d["action"] == gate.TASK and d["domain"] == dom["domain"], (wrong["label"], fake.roles(), d)
+                assert again[-1]["role"] == "system" and again[-1]["content"].startswith(why), (wrong["label"], again[-1])
+                agent.set_current_task("（清掉）")
+            fake = FakeChat(gate=[lambda m: pick(opt(gate.OWN), goal=f"查 {said}")] * 2)
+            ollama.chat = fake
+            d = agent.start_turn(said)
+            assert fake.roles() == ["gate", "gate"] and d["action"] == gate.BUTTONS and d["case"] == gate.UNMATCHED, (fake.roles(), d)
+            # 不算對不上：挑了領域、action 沒寫交辦（程式照原話寫交辦單）；挑了問先前的、action 寫了交辦（程式先翻先前的東西，goal 是答不到時用的）
+            fake = FakeChat(gate=[lambda m: pick(dom)])
+            ollama.chat = fake
+            d = agent.start_turn(said)
+            assert fake.roles() == ["gate"] and d["action"] == gate.TASK \
+                and json.loads(agent._program_reply)["action"]["task"]["goal"] == composite._norm(said), (fake.roles(), d)
+            agent.set_current_task("（清掉）")
+            with staged(BG):
+                fake = FakeChat(gate=[lambda m: pick(opt(gate.MAP), goal="查 K5 到哪了")], recall=[cite("在追：「K5 試跑」", "K5 在第 2 站。")])
+                ollama.chat = fake
+                d = agent.start_turn("K5 到哪了？")
+                assert fake.roles() == ["gate", "recall"] and d["case"] == gate.FOUND, (fake.roles(), d)
+                agent.set_current_task("（清掉）")
 
         def t_several():
             fake = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT), opt(gate.OWN))])
@@ -738,7 +785,7 @@ def main():
             for action, first, roles in ((gate.DIRECT, pick(opt(gate.DIRECT), reply="你好！我在。"), ["gate"]),
                                          (gate.OWN, pick(opt(gate.OWN), command=("scripts/ls_cmd.py", "agent_core")), ["gate", "main"]),
                                          (gate.DIRECT, pick(opt(gate.DIRECT), reply="我來看看。", command=("scripts/ls_cmd.py", "agent_core")), ["gate", "main"]),
-                                         (gate.OWN, pick(opt(gate.OWN), goal="列出資料夾"), ["gate", "main"])):
+                                         (gate.OWN, pick(opt(gate.OWN)), ["gate", "main"])):     # 自己做卻寫交辦：對不上，t_kind
                 fake = FakeChat(gate=[first], main=[say("好。")])
                 ollama.chat = fake
                 n0 = len(agent.messages)
@@ -831,7 +878,7 @@ def main():
                 assert not any(w in m["content"] for m in first for w in ("第 1 站 3 號點", "E_TEST_HOLD", "事件資料庫連不上")), "第一次回覆只看目錄"
                 rc = fake.first("recall")["messages"]
                 assert rc[:-3] == first[:-1] and rc[-3] == {"role": "user", "content": said} and rc[-2]["role"] == "assistant" \
-                    and json.loads(rc[-2]["content"])["pick"] == [row["id"]], "同一段對話：人說的那一句、第一次回覆、程式的話"
+                    and json.loads(rc[-2]["content"])["pick"] == [row["id"]] and rc[-1]["role"] == "system", "同一段對話：人說的那一句、第一次回覆、程式的話（系統）"
                 shown = rc[-1]["content"]
                 assert shown.startswith(recall_head) and f"〈{track_sec}〉" in shown and "└ 在等的提醒：第 2 站 6 號點 這站做完" in shown \
                     and "背景讀不到：事件資料庫連不上" in shown, shown
@@ -861,21 +908,33 @@ def main():
                     assert [x["section"] for x in job_of(d)["loaded"]] == [note_sec, note_sec] and "第 1 站 3 號點" not in shown, shown
                     assert d["case"] == gate.FOUND, d
                     flows.run_turn([])
-                none_note = prompt_files.load("harness/gate.md", "recheck_none")
+                none_note = prompt_files.load("harness/gate.md", "recheck_none", kind=row["label"])
                 with staged([]):
+                    # 重挑時格式不給問先前的那一行（程式翻過了）；還挑（假的 AI 不照格式）程式不收、再問一次，還是不行列按鈕問人交給哪裡查
                     fake = FakeChat(gate=[lambda m: pick(opt(gate.MAP)), lambda m: pick(opt(gate.MAP))])
                     ollama.chat = fake
                     n0 = len(agent.messages)
                     d = agent.start_turn("剛剛那個錯誤是什麼")
                     mine = [o for o in opts() if o["action"] in (gate.OWN, gate.TASK)]
-                    assert fake.roles() == ["gate", "gate"] and d["action"] == gate.BUTTONS and d["case"] == gate.MISSING and len(agent.messages) == n0, (fake.roles(), d)
+                    assert fake.roles() == ["gate", "gate", "gate"] and d["action"] == gate.BUTTONS and d["case"] == gate.MISSING and len(agent.messages) == n0, (fake.roles(), d)
                     again = fake.calls[1]["messages"]
-                    assert again[-3]["content"] == "剛剛那個錯誤是什麼" and again[-2]["role"] == "assistant" and again[-1]["content"].startswith(none_note), again[-3:]
+                    assert again[-3]["content"] == "剛剛那個錯誤是什麼" and again[-2]["role"] == "assistant" and again[-1]["role"] == "system" \
+                        and again[-1]["content"].startswith(none_note) and row["label"] in none_note, ("交回重挑是程式的話（系統），寫明這次不能再挑哪一種", again[-3:])
+                    assert fake.calls[1]["format"]["properties"]["pick"]["items"]["enum"] == [o["id"] for o in opts() if o["action"] != gate.MAP] \
+                        and fake.calls[0]["format"]["properties"]["pick"]["items"]["enum"] == [o["id"] for o in opts()], "重挑的格式不給問先前的那一行"
+                    assert fake.calls[2]["messages"][-1]["role"] == "system" and fake.calls[2]["messages"][-1]["content"].startswith("上一次回的不能用")
                     assert [b["id"] for b in d["buttons"]] == [o["id"] for o in mine] and [b["reason"] for b in d["buttons"]] == [o["why"] for o in mine] \
                         and d["ask"] == gate.ASKS[gate.MISSING], d
                     job = job_of(d)
-                    assert job["loaded"] == [] and "answer" not in job and job["recheck"]["note"] == none_note and job["recheck"]["pick"] == [row["id"]], job
-                    assert [c["role"] for c in calls_of(d["job"])] == ["first", "recheck"]
+                    assert job["loaded"] == [] and "answer" not in job and job["recheck"]["note"] == none_note and job["recheck"]["pick"] == [] \
+                        and job["recheck"]["error"], job
+                    assert [c["role"] for c in calls_of(d["job"])] == ["first", "recheck", "recheck"]
+                    # 重挑了不清楚：一樣列按鈕問人交給哪裡查（程式翻過了，不再列問先前的與一般對話）
+                    fake = FakeChat(gate=[lambda m: pick(opt(gate.MAP)), lambda m: pick(opt(gate.BUTTONS))])
+                    ollama.chat = fake
+                    d = agent.start_turn("剛剛那個錯誤是什麼")
+                    assert fake.roles() == ["gate", "gate"] and d["action"] == gate.BUTTONS and d["case"] == gate.MISSING \
+                        and [b["id"] for b in d["buttons"]] == [o["id"] for o in mine] and d["ask"] == gate.ASKS[gate.MISSING], (fake.roles(), d)
                     # 重挑了別的：照重挑的做（一般對話：重挑的回覆就是這一回合的回覆）
                     fake = FakeChat(gate=[lambda m: pick(opt(gate.MAP)), lambda m: pick(opt(gate.DIRECT), reply="還沒有出過錯。")])
                     ollama.chat = fake
@@ -891,8 +950,9 @@ def main():
                 fake = FakeChat(gate=[lambda m: pick(row), lambda m: pick(dom, goal="查 K9 現在到哪一站")])
                 ollama.chat = fake
                 d = agent.start_turn(said9)
-                note = prompt_files.load("harness/gate.md", "recheck_names", names="K9")
-                assert fake.roles() == ["gate", "gate"] and tail_of(fake.calls[1]).startswith(note), (fake.roles(), tail_of(fake.calls[1])[:200])
+                note = prompt_files.load("harness/gate.md", "recheck_names", names="K9", kind=row["label"])
+                assert fake.roles() == ["gate", "gate"] and tail_of(fake.calls[1]).startswith(note) and fake.calls[1]["messages"][-1]["role"] == "system", \
+                    (fake.roles(), fake.calls[1]["messages"][-1]["role"], tail_of(fake.calls[1])[:200])
                 assert d["action"] == gate.TASK and d["domain"] == dom["domain"] and d["missing"] == ["K9"] and d["goal"] == "查 K9 現在到哪一站", d
                 task = json.loads(agent._program_reply)["action"]["task"]
                 assert task["goal"] == "查 K9 現在到哪一站" and task["items"] == [{"quote": said9}], task
@@ -971,7 +1031,8 @@ def main():
                 ollama.chat = fake
                 d = agent.start_turn("剛剛列的那些裡有 domain_session.py 跟 zz_none.py 嗎？")
                 assert fake.roles() == ["gate", "gate"] and d["missing"] == ["zz_none.py"], (fake.roles(), d)
-                assert tail_of(fake.calls[1]).startswith(prompt_files.load("harness/gate.md", "recheck_names", names="zz_none.py")), tail_of(fake.calls[1])[:200]
+                assert tail_of(fake.calls[1]).startswith(prompt_files.load("harness/gate.md", "recheck_names", names="zz_none.py", kind=row["label"])), \
+                    tail_of(fake.calls[1])[:200]
                 agent.set_current_task("（清掉）")
             # 同時挑了領域：答到了答案下面多「去<領域>查最新的」（附理由），按了是新的一回合、主 session 在同一段對話裡寫 goal 交辦；說了別的就過期
             with staged(BG):
@@ -992,8 +1053,9 @@ def main():
                 d = agent.gate_choose(box[0]["job"], b[0]["id"])
                 assert d["action"] == gate.TASK and d["domain"] == dom["domain"] and agent.turn_tool_runs == 0 and fake.roles() == ["goal"], (d, fake.roles())
                 asked = fake.first("goal")["messages"]
-                assert asked[-1]["content"].startswith(said + "\n\n" + prompt_files.load("harness/gate.md", "goal_ask", label=f"去{dom['title']}查最新的")) \
-                    and asked[-1]["role"] == "user", asked[-1]["content"][:300]
+                assert asked[-2] == {"role": "user", "content": said} and asked[-1]["role"] == "system" \
+                    and asked[-1]["content"].startswith(prompt_files.load("harness/gate.md", "goal_ask", label=f"去{dom['title']}查最新的")), \
+                    ("要它寫 goal 的是人說的那一句後面另一則程式的話（系統）", asked[-2:])
                 task = json.loads(agent._program_reply)["action"]["task"]
                 assert task["goal"] == "查 K5 試跑現在到哪一站" and task["items"] == [{"quote": said}] and agent.messages[-1] == {"role": "user", "content": said}, task
                 pressed = job_of(box[0])["pressed"][-1]
@@ -1088,7 +1150,7 @@ def main():
             sent = [c["messages"] for c in calls]
             assert all(m[0]["role"] == "system" and prompt_files.load("harness/gate.md", "handbook", options="").split("\n")[0] in m[0]["content"] for m in sent)
             assert sent[0][-1]["content"].startswith("你好\n\n") and sent[1][-3]["content"] == "你好" and sent[1][-2] == {"role": "assistant", "content": "不對"} \
-                and sent[1][-1]["content"].startswith("上一次回的不能用"), "送出的全文：同一段對話、再問一次接上前一次的原文與程式的話"
+                and sent[1][-1]["content"].startswith("上一次回的不能用") and sent[1][-1]["role"] == "system", "送出的全文：同一段對話、再問一次接上前一次的原文與程式的話（系統）"
 
         # ------------------------------------------------------------ 真模型量測（evals/gate/run.py）本身
         def t_run():
@@ -1148,7 +1210,9 @@ def main():
                          ("清單照手冊與領域的清單列（在主 session 的 system prompt）：加一個假的領域只有清單多一行；手冊、拓樸、提示、程式不寫領域的名稱或說法", t_list),
                          ("這裡有哪些領域：角色那一句與交辦一節開頭照領域清單的順序列每個領域的標題（角色那一句的標題後面接每個領域的「管的東西」，領域 session 看的說明裡沒有）；加一個、拿掉一個跟著變；沒有領域不留空的位置、沒有交辦一節", t_domain_titles),
                          ("在等「對嗎？」時打的對／不對：程式照做、不叫 AI、不進對話；打了別的照第一次回覆挑、目錄只寫有一行；問剛剛問什麼照那一行答", t_confirm),
-                         ("對不到：在同一段對話裡再問一次，還是不行列按鈕；第二次對得到照那一種做", t_unmatched),
+                         ("對不到：在同一段對話裡再問一次（程式的話是系統的、動態區接在它後面），還是不行列按鈕；第二次對得到照那一種做", t_unmatched),
+                         ("編號跟 action 對不上：挑了不清楚、自己做或一般對話卻寫交辦，在同一段對話裡再問一次（系統的），還是不行列按鈕；"
+                          "挑了領域沒寫交辦、挑了問先前的寫了交辦不算", t_kind),
                          ("好幾個都像：做法不一樣只列那兩種（附理由）；兩個領域照交辦做；其中一種是問先前的先照先前的答", t_several),
                          ("不清楚：列按鈕附理由、這一句先不進對話；網頁按了照那一種做、同一題再按照實說；無頭的 Chrome 真的點、看理由與答案下面的按鈕；"
                           "打字回「對嗎？」那一排；CLI 打編號、直接 Enter 不挑、答了再列「去<領域>查最新的」", t_buttons),
@@ -1158,7 +1222,7 @@ def main():
                           "不能用的照舊叫一次（直接回只有 null、自己做沒交辦）；同一回合後面的回覆沒有 pick", t_modes),
                          ("拓樸的來源：背景的那幾行分成在追的（提醒跟著那一件）與通知；這段對話一句一行、截長、只留最近的", t_sources),
                          ("問先前的：程式先翻抽屜——人說的名字那幾行沒有、在存過的結果的內容裡，直接交給主模型打開那一筆；都沒有、或有名字哪裡都沒有，"
-                          "在同一段對話裡交回一次重挑、照重挑的做（還是問先前的列按鈕）；有的話載入、"
+                          "在同一段對話裡交回一次重挑（程式的話是系統的、重挑不收問先前的）、照重挑的做（挑不出來、挑了不清楚列按鈕）；有的話載入、"
                           "在同一段對話裡再問一次照那幾行答、出處程式核對；答到了程式直接回、指著存過的結果交給主模型打開、沒寫到列按鈕附理由；"
                           "同時挑了領域：答到了多「去<領域>查最新的」（按了主 session 寫 goal）、答不到交辦", t_recall),
                          ("每一句存一筆：原話、目錄、清單、第一次回覆（挑的、為什麼、原文）、決定、手冊拓樸與提示（三份）的版本、模型；calls.jsonl 每一次送出的全文", t_log),

@@ -6,8 +6,9 @@
   （拓樸的哪幾節，程式核對連得到）。
 - 清單（options）：手冊第一關的每一種一行（名稱：是什麼（例：…））；做法是「交辦」的那一種換成每個領域一行（領域開頭的那一句，DOMAIN.md 列的順序）。
   放在主 session 的 system prompt（handbook_block）；動態區只有先前的東西的目錄（drawer_index：拓樸每一節現在幾行，不給內容）。
-- 挑（_gate_first）：主 session 的第一次回覆（schemas.first_schema：reason、pick，後面照舊 thought、reply、action）；pick 不在清單、格式不對，在同一段
-  對話裡再問一次，還是不行當「不清楚」。
+- 挑（_gate_first）：主 session 的第一次回覆（schemas.first_schema：reason、pick，後面照舊 thought、reply、action）；pick 不在清單、格式不對、
+  action 寫了交辦 pick 卻沒有領域（check_pick），在同一段對話裡再問一次，還是不行當「不清楚」。程式在對話中間寫給主 session 的話（再問一次、交回重挑、
+  載入的先前的東西、按了領域要它寫 goal）角色都是系統（protocol.program_message；使用者 12-20：AI 才不會說成使用者說的）。
 - 決定（decide）：挑一個照那一種做；挑了「問先前的」先照先前的答，挑的另一個是答不到時的下一步；挑兩個、做法一樣照那個做法（例如兩個都是領域：
   領域 session 自己會選），做法不一樣只把那兩種列成按鈕（好幾個都像）；挑「不清楚」把其他的列成按鈕。
 - 照挑的做：
@@ -17,7 +18,7 @@
     程式照欄位寫交辦單（task_of：要回答的項目照原話分），ask_ai 先回這一則。
   - 問先前的（_gate_recall）：程式先翻手冊「要看」的那幾節（convmap.numbered）；人說的名字那幾行沒有，再翻那幾行裡存過的結果的內容（inside）——
     都在某一筆的內容裡：交給主模型打開那幾筆（不再問一次）；一行都沒有、或有名字哪裡都沒有：答案不可能在先前的東西裡，
-    在同一段對話裡交回一次重挑（附上程式查到的），照重挑的做（還是挑問先前的列按鈕問人交給哪裡查）；其他的在同一段對話裡再問一次，照那幾行答
+    在同一段對話裡交回一次重挑（附上程式查到的；重挑不收問先前的），照重挑的做（挑不出來、挑了不清楚列按鈕問人交給哪裡查）；其他的在同一段對話裡再問一次，照那幾行答
     （schemas.recall_schema），程式核對出處與名字（settle）——答到了程式寫好那一則；指著存過的結果交給主模型打開（不能交辦）；沒寫到照挑的另一個做
     （領域：goal 用第一次回覆寫的），沒有就列按鈕。答到了而挑的另一個是領域，下面多一個「去<領域>查最新的」。
   - 列按鈕：這一句先不進對話，人按了（gate_choose）再照那一種做（按了領域：主 session 在同一段對話裡寫 goal；按了問先前的：照上面答）。
@@ -39,7 +40,7 @@ from .config import (BACKGROUND_NOTICE_HEADS, CONVERSATION_MAP_NAME, CONVERSATIO
                      GATE_JOBS_KEEP, GATE_LINE_CHARS, GATE_RECENT_RESULTS)
 from .jobstore import JobStore
 from .orchestrator import ask_sentences
-from .protocol import parse_agent_reply
+from .protocol import parse_agent_reply, program_message
 from .schemas import first_schema, goal_schema, recall_schema
 
 TYPE = "Conversation"
@@ -214,12 +215,18 @@ def index_lines(cmap, current):
     return [_g("index_line", name=name, what=what, n=n) if n else _g("index_empty", name=name, what=what) for name, what, n in rows]
 
 
-def check_pick(obj, ids):
-    """第一次回覆 → {pick: [清單的編號], reason}；pick 不在清單、不是一個或兩個丟 ValueError（再問一次）。"""
+def check_pick(obj, opts):
+    """第一次回覆 → {pick: [清單的編號], reason}；不能用丟 ValueError（再問一次）：pick 不在清單（opts：這一次能挑的那幾行）、不是一個或兩個；
+    action 寫了交辦，pick 卻沒有交給領域的那一行——挑了不清楚、自己做或一般對話卻寫交辦，程式照挑的做會問人或自己做，不是它要的（設計筆記 2.244）。
+    挑了問先前的不算（程式先翻先前的東西，action 寫的 goal 是答不到時用的）；反過來挑了領域、action 沒寫交辦也不算（程式照原話寫交辦單）。"""
+    by_id = {o["id"]: o for o in opts}
     picks = obj.get("pick") if isinstance(obj, dict) else None
     picks = list(dict.fromkeys(str(p) for p in picks)) if isinstance(picks, list) else []
-    if not picks or len(picks) > 2 or any(p not in ids for p in picks):
+    if not picks or len(picks) > 2 or any(p not in by_id for p in picks):
         raise ValueError("pick 要是清單上的編號，一個或兩個")
+    act = obj.get("action")
+    if isinstance(act, dict) and "task" in act and not {by_id[p]["action"] for p in picks} & {TASK, MAP}:
+        raise ValueError("action 寫了交辦，pick 卻沒有交給領域的那一行")
     return {"pick": picks, "reason": " ".join(str(obj.get("reason") or "").split())}
 
 
@@ -464,9 +471,10 @@ class GateMixin:
 
     def _gate_first(self, job, role, opts, extra):
         """主 session 這一句的第一次回覆（或交回重挑的那一次）：同一段對話＋extra（人說的這一句；重挑時多前一次的回覆與程式的話），格式 first_schema；
-        pick 不能用再問一次 → {pick（挑不出來是 []）, reason, raw（用的那一次的原文）, parsed（parse_agent_reply）, error, ms}；記進 job（role：first／recheck）。"""
-        ids = [o["id"] for o in opts]
-        got, err, calls, ms = self._main_json(extra, first_schema(ids), lambda obj: check_pick(obj, ids), lambda why: _g("again", why=why))
+        pick 不能用（check_pick：不在 opts、跟 action 對不上）再問一次 → {pick（挑不出來是 []）, reason, raw（用的那一次的原文）, parsed（parse_agent_reply）,
+        error, ms}；記進 job（role：first／recheck）。opts：這一次能挑的那幾行（重挑時沒有問先前的）。"""
+        got, err, calls, ms = self._main_json(extra, first_schema([o["id"] for o in opts]), lambda obj: check_pick(obj, opts),
+                                              lambda why: _g("again", why=why))
         raw = calls[-1]["raw"] if got else ""
         out = {**(got or {"pick": [], "reason": ""}), "raw": raw, "parsed": parse_agent_reply(raw) if got else None, "error": None if got else err, "ms": ms}
         job[{"first": "ai", "recheck": "recheck"}[role]] = {k: out[k] for k in ("pick", "reason", "error", "ms", "raw")}
@@ -476,7 +484,8 @@ class GateMixin:
     def _gate_recall(self, job, book, current, opts, decision, got, extra, said):
         """挑了問先前的：程式先翻手冊「要看」的那幾節（一行一個編號）。人說的名字那幾行沒有的，再翻那幾行裡存過的結果每一筆的內容（inside）：
         都在某一筆的內容裡 → 照先前的答、答案在那幾筆（settle 的打開存過的結果：主 session 打開看了再回答），不再問一次；一行都沒有、或有名字
-        哪裡都沒有：答案不可能在先前的東西裡，在同一段對話裡交回一次重挑（有第一次回覆才交回：got["raw"]；照重挑的做，還是挑問先前的列按鈕）；
+        哪裡都沒有：答案不可能在先前的東西裡，在同一段對話裡交回一次重挑（有第一次回覆才交回：got["raw"]；重挑不收問先前的；照重挑的做，挑不出來、
+        挑了不清楚列按鈕問人交給哪裡查）；
         其他的在同一段對話裡再問一次照那幾行答，程式核對出處與名字（settle）→ (決定, 用的那一次回覆)。"""
         loaded = convmap.numbered(book["map"], current, decision["picked"][0]["look"])
         missing = lost(said, "\n".join(x["text"] for x in loaded)) if loaded else []
@@ -489,11 +498,13 @@ class GateMixin:
         if not loaded or missing:
             if not got.get("raw"):                                      # 按鈕按的：沒有可以交回的，照沒寫到做
                 return settle(decision, None, loaded, opts, said), got
-            note = _g("recheck_names", names="、".join(missing)) if loaded else _g("recheck_none")
-            again = self._gate_first(job, "recheck", opts, extra + [{"role": "assistant", "content": got["raw"]}, {"role": "user", "content": note}])
+            kind = decision["picked"][0]["label"]
+            note = _g("recheck_names", names="、".join(missing), kind=kind) if loaded else _g("recheck_none", kind=kind)
+            rest = [o for o in opts if o["action"] != MAP]              # 程式翻過了：重挑不收問先前的（清單照舊，格式與核對不給那一行）
+            again = self._gate_first(job, "recheck", rest, extra + [{"role": "assistant", "content": got["raw"]}, program_message(note)])
             job["recheck"].update(missing=missing, note=note)
-            redo = decide(opts, again)
-            if redo["action"] == MAP:                                   # 重挑還是問先前的：列按鈕問人交給哪裡查
+            redo = decide(rest, again)
+            if redo["action"] == BUTTONS and redo["case"] != SEVERAL:   # 重挑挑不出來、挑了不清楚：列按鈕問人交給哪裡查
                 redo = {"action": BUTTONS, "case": MISSING, "picked": redo["picked"], "then": None,
                         "buttons": [o for o in opts if o["action"] in (OWN, TASK)]}
             return {**redo, "missing": missing}, again
@@ -505,7 +516,7 @@ class GateMixin:
             blocks.append(_g("answer_line", n=x["n"], text=x["text"]))
         prior = extra + ([{"role": "assistant", "content": got["raw"]}] if got.get("raw") else [])
         have = {x["n"] for x in loaded}
-        ans, err, calls, ms = self._main_json(prior + [{"role": "user", "content": _g("recall_ask", lines="\n".join(blocks))}],
+        ans, err, calls, ms = self._main_json(prior + [program_message(_g("recall_ask", lines="\n".join(blocks)))],
                                               recall_schema(len(loaded)), lambda obj: check_recall(obj, have),
                                               lambda why: _g("answer_again", why=why))
         answer = {**(ans or {"lines": [], "answer": "", "reason": ""}), "error": None if ans else err, "ms": ms}
@@ -522,9 +533,10 @@ class GateMixin:
         return used
 
     def _gate_goal_ask(self, job, opt, extra, said, current):
-        """人按了領域：主 session 在同一段對話裡寫要交給它做什麼（goal_ask 接在人說的那一句後面；格式 goal_schema）→ 核對過的 goal（_gate_goal）。"""
-        ask = [{**extra[-1], "content": extra[-1]["content"] + "\n\n" + _g("goal_ask", label=opt["label"])}]
-        got, err, calls, ms = self._main_json(extra[:-1] + ask, goal_schema(), check_goal, lambda why: _g("goal_again", why=why))
+        """人按了領域：主 session 在同一段對話裡寫要交給它做什麼（goal_ask 是人說的那一句後面另一則程式的話；格式 goal_schema）→ 核對過的 goal
+        （_gate_goal）。"""
+        got, err, calls, ms = self._main_json(extra + [program_message(_g("goal_ask", label=opt["label"]))], goal_schema(), check_goal,
+                                              lambda why: _g("goal_again", why=why))
         job["calls"] += [{"role": "goal", **c} for c in calls]
         used = self._gate_goal(job, {"task": {"goal": (got or {}).get("goal", "")}}, said, current)
         job["goal"].update(reason=(got or {}).get("reason", ""), error=None if got else err, ms=ms)

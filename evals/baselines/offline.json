@@ -25,9 +25,9 @@
   "total": 22
  },
  "gate_selftest": {
-  "label": "〈role〉第二十三次：角色那一句與交辦一節開頭照領域清單填標題（gate 13）（2026-12-20）",
-  "passed": 13,
-  "total": 13
+  "label": "〈role〉第二十七次：交回重挑的三處、程式的話是系統的（gate 14）（2026-12-20）",
+  "passed": 14,
+  "total": 14
  },
  "integrity": {
   "label": "〈role〉拆乾淨：主 session 的字沒有領域的名稱（t_main_session_words）（2026-12-20）",
