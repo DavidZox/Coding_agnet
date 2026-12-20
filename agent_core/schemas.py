@@ -53,9 +53,9 @@ def _task_item():
 
 
 def agent_reply_schema(tasks=False, items=0, tools=True):
-    """主模型的回覆 {thought, reply, action}（第一關之後；agent_core/gate.py）：tools＝可以用技能（第一關挑了「直接回」的那一種時沒有：action 只能是 null）；
-    tasks＝可以再交辦（這一回合程式已經照原話交辦過、報告回來了才有——第一次交辦一定是程式從原話組的，主模型不寫）；items＝這一回合交辦的報告
-    要回答的項目數（有才多 answers）。"""
+    """主模型同一回合後面的回覆 {thought, reply, action}（第一次回覆是 first_schema；agent_core/gate.py）：tools＝可以用技能（挑了「一般對話」
+    的那一種時沒有：action 只能是 null）；tasks＝可以再交辦（這一回合交辦過、報告回來了才有——第一次交辦是第一次回覆寫 goal、程式照欄位寫交辦單）；
+    items＝這一回合交辦的報告要回答的項目數（有才多 answers）。"""
     actions = [{"type": "null"}]
     if tools:
         actions.append({"type": "object", "properties": {"command": _text(REPLY_COMMAND_CHARS), "args": _text(REPLY_ARGS_CHARS)},
@@ -96,17 +96,30 @@ def pick_schema(ids):
     return {"type": "object", "properties": props, "required": list(props)}
 
 
-def gate_schema(ids):
-    """第一關（agent_core/gate.py；框架討論紀錄第 5 節〈role〉）：reason——一句為什麼（先寫，再挑）；pick——清單的編號，一個或兩個（兩種都像時兩個，
-    最像的在前面）。"""
+def first_schema(ids):
+    """主 session 每一句的第一次回覆（agent_core/gate.py；框架討論紀錄第 5 節〈role〉第三版：主 session 是第一層）：reason——一句為什麼（先寫，
+    再挑）；pick——對話手冊的清單的編號，一個或兩個（兩種都像時兩個，最像的在前面）；後面照舊 thought、reply、action——action 是 null、
+    主 session 的技能，或第一次的交辦（只寫 goal：要做什麼，一句做事的話；要回答的項目由程式照原話分，gate.task_of）。挑的跟 action 對不對得上
+    由程式核對（gate.start_turn），schema 不分。"""
+    task = {"type": "object", "properties": {"goal": _text(DOMAIN_GOAL_CHARS)}, "required": ["goal"]}
+    actions = [{"type": "null"},
+               {"type": "object", "properties": {"command": _text(REPLY_COMMAND_CHARS), "args": _text(REPLY_ARGS_CHARS)}, "required": ["command", "args"]},
+               {"type": "object", "properties": {"task": task}, "required": ["task"]}]
     props = {"reason": _text(PICK_REASON_CHARS),
-             "pick": {"type": "array", "items": {"type": "string", "enum": list(ids)}, "minItems": 1, "maxItems": 2}}
+             "pick": {"type": "array", "items": {"type": "string", "enum": list(ids)}, "minItems": 1, "maxItems": 2},
+             "thought": _text(REPLY_THOUGHT_CHARS), "reply": {"type": "string"}, "action": {"anyOf": actions}}
+    return {"type": "object", "properties": props, "required": list(props)}
+
+
+def goal_schema():
+    """人按了清單上的一個領域（gate.gate_choose）：主 session 在同一段對話裡寫要交給它做什麼——reason（一句為什麼）、goal（一句做事的話）。"""
+    props = {"reason": _text(PICK_REASON_CHARS), "goal": _text(DOMAIN_GOAL_CHARS)}
     return {"type": "object", "properties": props, "required": list(props)}
 
 
 def recall_schema(n):
-    """第一關挑了「問先前的」之後照先前的答（agent_core/gate.py 的 recall；〈role〉第一段）：reason——一句為什麼（先寫）；lines——答案寫在
-    程式載入的哪幾行（1～n 的編號，可以是空的）；answer——照那幾行回答（沒寫到是空字串）。"""
+    """主 session 挑了「問先前的」之後，在同一段對話裡照程式載入的那幾行答（agent_core/gate.py；〈role〉第一段、第三版）：reason——一句為什麼
+    （先寫）；lines——答案寫在程式載入的哪幾行（1～n 的編號，可以是空的）；answer——照那幾行回答（沒寫到是空字串）。"""
     props = {"reason": _text(PICK_REASON_CHARS),
              "lines": {"type": "array", "items": {"type": "integer", "enum": list(range(1, n + 1))}, "maxItems": n},
              "answer": _text(DOMAIN_ANSWER_CHARS)}

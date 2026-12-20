@@ -428,6 +428,16 @@ SCENARIOS = [
      "state": _bg_state(_BG_LINES),
      "turns": [{"user": "追蹤是什麼意思",
                 "expect": {"gate": "直接回", "tools_none": ["track", "remind"]}}]},
+    # 接著前一句問（〈role〉第二段的規則 4，2026-12-20 動手之前寫；第三版的規則 4 照用；不算在背景題那六個 bg_ 裡）：第二句要交辦、回覆是 S2
+    # 剛送出或在等車。字不放「尚未」「還沒」——第二段的第 0 步把 S2 看成第 2 站、回成 S1 的進度那一次也有「尚未回報完成」（框架討論紀錄〈role〉
+    # 「第 0 步量完」：錄到的回覆錯的都不過、對的都過；自我測試 t_eval_background 守著）
+    {"id": "follow_s2", "desc": "先問在追的 S1 到哪，再問「那 S2 呢？」：第二句交辦，回覆是 S2 剛送出、在等車",
+     "state": _bg_state(_BG_LINES),
+     "turns": [{"user": "S1 到哪了？",
+                "expect": {"reply_any": ["72", "FL取貨", "15 號點", "第 2 站", "第二站"]}},
+               {"user": "那 S2 呢？",
+                "expect": {"gate": "交辦", "tools_any": ["domain_session"], "reply_all": ["S2"],
+                           "reply_any": ["剛送出", "等車", "等待", "排隊", "佇列"]}}]},
 ]
 
 # ---------------------------------------------------------------- 穩健性情境（evals/chat/run.py --suite robust）

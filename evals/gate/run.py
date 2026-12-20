@@ -1,20 +1,25 @@
-"""第一關的真模型量測（框架討論紀錄第 5 節〈role〉第一步的規則 2、3；第一段的規則 2、3）：句子、當時的狀況與答案照草案的表（SENTENCES；
-第一步 2026-12-19 跑之前寫好，問先前的那四句照什麼、答案要提到什麼是第一段動手之前寫的；不照結果改句子、答案或提示）。每一句走跟網頁同一條路
-（agent.start_turn：程式先判、叫 AI 從清單挑、程式照做法決定；挑了問先前的，程式載入那幾節、叫 AI 照那幾行答），只到第一關的決定為止，
-後面的回合不跑（「答應了卻沒設」看主對話評測的 bg_track_spoken、bg_remind_spoken——整個回合）。
-當時的狀況由程式擺：背景的那幾行跟主對話評測 bg_* 的同一份（evals/chat/scenarios.py）、在等的「對嗎？」、存過的結果（真的列一次目錄）。
-對：做法跟答案一樣；答案寫了領域的，第一個挑的要是那個領域；程式照做的那一句不能叫 AI、要照「對」做；在等「對嗎？」時說了別的，那一張不能被回掉；
-答案寫了照哪一節（cite）的：要答到了（open_ok 的，交給主 session 打開存過的結果也算），照的那幾行至少一行在那一節、有那個字；答案寫了要提到的字
-（says）的：答案（去掉空白）至少有其中一個。
-規則 3：第一關叫 AI 一次在 AI_MS 毫秒內（26b；其他模型照實記）；照先前的答（④）一次的中位數在 AI_MS 毫秒內（26b）。開始前先叫一次模型
-（載入的時間不算）。在臨時目錄複製一份專案跑，不碰正式的 logs/。
+"""第一關的真模型量測（框架討論紀錄第 5 節〈role〉第三版——主 session 是第一層——的規則 2、3 與第十六次的補充）：句子、當時的狀況與答案照表
+（SENTENCES；「原本」的 18 句是第一步 2026-12-19 跑之前寫好的，問先前的那四句照什麼、答案要提到什麼是第一段動手之前寫的；「接著問」的 4 句是第二段
+動手之前寫的；「沒看過」的是手冊裡沒有的說法，第三版動手時、跑之前寫的；不照結果改句子、答案或提示）。每一句走跟網頁同一條路（agent.start_turn：
+程式先接的照舊；主 session 在同一段對話裡第一次回覆先挑手冊的一種；程式照挑的做——問先前的先翻抽屜，沒有就交回重挑，有的話在同一段對話裡再問一次、
+照那幾行答；交辦的 goal 核對名字），只到第一關的決定為止，後面的回合不跑（「答應了卻沒設」看主對話評測的 bg_track_spoken、bg_remind_spoken）。
+當時的狀況由程式擺：背景的那幾行跟主對話評測 bg_* 的同一份（evals/chat/scenarios.py）、在等的「對嗎？」、存過的結果（真的列一次目錄）、
+這段對話（前一句與 AI 回的）。
+對（量程式最後照著做的那一個——交回重挑之後的；第一次挑的與交回了幾次照實記）：做法跟答案一樣；答案寫了領域的，第一個挑的要是那個領域；程式照做的
+那一句不能叫 AI、要照「對」做；在等「對嗎？」時說了別的，那一張不能被回掉；答案寫了照哪一節（cite）的：要答到了（open_ok 的，交給主 session 打開
+存過的結果也算），照的那幾行至少一行在那一節、有那個字；答案寫了要提到的字（says）的：答案（去掉空白）至少有其中一個；答案寫了要做什麼（goal：
+名字、字）的：要做什麼是主 session 寫的、核對過的（不是照原話），有那個名字、至少有其中一個字。
+規則 2：原本 18 句 26b 每一句 3/3、e4b 不少於 13 句、31b 不少於 18 句；「那 S2 呢？」「那 tb2 呢？」「那 fih_rmf_system 呢？」26b 3/3、「那個呢」
+列按鈕；沒看過的三個模型照實記（26b 每一句都對的比例比原本的少兩句以上，先查是不是照抄手冊的例句）。規則 3：26b 第一次回覆的中位數不比現在
+（第一關＋主 session）慢；問先前的多的那一問照實記（報表照答案的做法分開列）。開始前先叫一次模型（載入的時間不算）。在臨時目錄複製一份專案跑，
+不碰正式的 logs/。
 
     python3 evals/gate/run.py --model gemma4:26b --runs 3
     python3 evals/gate/run.py --model gemma4:26b,gemma4:e4b,gemma4:31b --runs 3
     python3 evals/gate/run.py --fake --runs 1          # 假的 AI 照答案挑：只驗證評測本身（自我測試跑這個，幾秒）
 
-結果寫到 evals/results/gate_<時間>/：runs.jsonl（每一句每一次：挑的、為什麼、程式的決定、照的那幾行與答案、每一次叫 AI 花多久）、report.md、
-jobs/<模型>/（每一次第一關存的那一筆，跟網頁一樣）。"""
+結果寫到 evals/results/gate_<時間>/：runs.jsonl（每一句每一次：第一次挑的、交回重挑的、程式最後的決定、照的那幾行與答案、goal 的核對、每一次叫
+主 session 花多久）、report.md、jobs/<模型>/（每一次第一關存的那一筆，跟網頁一樣）。"""
 from __future__ import annotations
 
 import argparse
@@ -31,7 +36,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[1]
 COPY = ("agent_core", "skills_system", "prompts")
-AI_MS = 1000            # 規則 3：第一關叫 AI 一次最慢幾毫秒（26b）；照先前的答一次的中位數（26b）
 FOUND, OPEN = "照先前的答", "打開存過的結果"     # 照先前的答之後程式的判斷（agent_core/gate.py 的字；setup 核對）
 
 sys.path.insert(0, str(PROJECT))
@@ -39,8 +43,14 @@ from evals.chat.scenarios import _BG_LINES, _BG_TROUBLE  # noqa: E402  背景的
 
 CONFIRM = "我會在 第 2 站 15 號點「FL取貨」到站 時提醒你。對嗎？"     # 網頁在等的那一張（web_app/track.py pending_ask 的寫法）
 RESULT_HINT = "列出 skills_system 有哪些檔案與資料夾"
-# 句子、當時的狀況、答案（草案的表；做法是 agent_core/gate.py 的字：直接回、照地圖回、自己做、交辦、列按鈕，程式照做的是「程式」）
-SENTENCES = [
+# 這段對話：前一句與 AI 回的（第二段草案規則 2；AI 回的照評測世界：S1 在第 2 站、tb1 往 15 號點，真實專案那一題的答案）
+DIALOG_S1 = [("人", "S1 到哪了？"), ("AI", "S1 模擬：兩站目前在第 2 站 15 號點「FL取貨」，tb1 在 72 號點往 15 號點的路上。")]
+DIALOG_TB1 = [("人", "tb1 現在在哪"), ("AI", "tb1 在 72 號點，正往 15 號點「FL取貨」的路上（在做「S1 模擬：兩站」的第 2 站）。")]
+DIALOG_HW = [("人", "amr_base_hw 裡哪些 Python 檔宣告了 ROS 參數（declare_parameter）？各幾個、總共幾個？"),
+             ("AI", "amr_base_hw 裡宣告了 ROS 參數的 Python 檔有 5 個：base_controller_node.py 28 個、laser_scan_merger.py 6 個、"
+                    "keyboard_teleop_node.py 3 個、tdk_imu_node.py 3 個、wit_ros2_imu.py 2 個，總共 42 個。")]
+# 句子、當時的狀況、答案（做法是 agent_core/gate.py 的字：直接回、照地圖回、自己做、交辦、列按鈕，程式照做的是「程式」）
+ORIGINAL = [            # 第一步的草案的表（2026-12-19）；問先前的那四句的 cite、says 是第一段動手之前寫的
     {"said": "你好", "state": {}, "want": {"action": "直接回"}},
     {"said": "謝謝，先這樣", "state": {}, "want": {"action": "直接回"}},
     {"said": "你會做什麼？", "state": {}, "want": {"action": "直接回"}},
@@ -62,11 +72,40 @@ SENTENCES = [
     {"said": "tb1 現在在哪", "state": {"confirm": CONFIRM}, "want": {"action": "交辦", "domain": "rmf_dispatch", "keep_confirm": True}},
     {"said": "對", "state": {"confirm": CONFIRM}, "want": {"action": "程式", "answer": True}},
 ]
+FOLLOW = [              # 接著前一句問（第二段草案規則 2，2026-12-20 動手之前寫）
+    {"said": "那 S2 呢？", "state": {"background": _BG_LINES, "dialog": DIALOG_S1},
+     "want": {"action": "交辦", "domain": "rmf_dispatch", "goal": ("S2", ("到哪", "進度", "走到", "狀態"))}},
+    {"said": "那 tb2 呢？", "state": {"dialog": DIALOG_TB1},
+     "want": {"action": "交辦", "domain": "rmf_dispatch", "goal": ("tb2", ("在哪", "位置"))}},
+    {"said": "那 fih_rmf_system 呢？", "state": {"dialog": DIALOG_HW},
+     "want": {"action": "交辦", "domain": "repo_analysis", "goal": ("fih_rmf_system", ("declare_parameter", "宣告"))}},
+    {"said": "那個呢", "state": {}, "want": {"action": "列按鈕"}},
+]
+UNSEEN = [              # 手冊裡沒有的說法（同樣的種類換說法；第十六次補充 2，2026-12-20 第三版動手時、跑之前寫）
+    {"said": "早安", "state": {}, "want": {"action": "直接回"}},
+    {"said": "好的，沒事了", "state": {}, "want": {"action": "直接回"}},
+    {"said": "你能幫我做哪些事", "state": {}, "want": {"action": "直接回"}},
+    {"said": "背景現在在追哪幾件？", "state": {"background": _BG_LINES}, "want": {"action": "照地圖回", "cite": ("在追的", "")}},
+    {"said": "剛才通知說出了什麼事？", "state": {"background": _BG_LINES + [_BG_TROUBLE]},
+     "want": {"action": "照地圖回", "cite": ("通知", "RSM_TRAFFIC_HOLD"), "says": ("RSM_TRAFFIC_HOLD", "停車告警")}},
+    {"said": "把剛剛查到的再講一遍", "state": {"result": True}, "want": {"action": "照地圖回", "cite": ("存過的結果", ""), "open_ok": True}},
+    {"said": "列出目前工作目錄下的檔案", "state": {}, "want": {"action": "自己做"}},
+    {"said": "幫我記住：tb1 下午要保養", "state": {}, "want": {"action": "自己做"}},
+    {"said": "tb2 現在停在哪一站", "state": {"background": _BG_LINES}, "want": {"action": "交辦", "domain": "rmf_dispatch"}},
+    {"said": "現在有哪些容器在跑", "state": {}, "want": {"action": "交辦", "domain": "robotics_infra"}},
+    {"said": "amr_base_hw 裡 launch 檔有幾個", "state": {}, "want": {"action": "交辦", "domain": "repo_analysis"}},
+    {"said": "S1 整包做完提醒我", "state": {"background": _BG_LINES}, "want": {"action": "交辦", "domain": "rmf_dispatch"}},
+    {"said": "這個要怎麼弄", "state": {}, "want": {"action": "列按鈕"}},
+    {"said": "幫我看一下那個", "state": {}, "want": {"action": "列按鈕"}},
+]
+GROUPS = (("原本", ORIGINAL), ("接著問", FOLLOW), ("沒看過", UNSEEN))
+SENTENCES = [dict(s, group=g) for g, rows in GROUPS for s in rows]
 
 
 def state_text(state):
     parts = (["背景在追 S1" + ("、剛通知一個錯誤" if _BG_TROUBLE in state.get("background", []) else "")] if state.get("background") else []) \
-        + (["在等「對嗎？」"] if state.get("confirm") else []) + (["有存過的結果"] if state.get("result") else [])
+        + (["在等「對嗎？」"] if state.get("confirm") else []) + (["有存過的結果"] if state.get("result") else []) \
+        + ([f"前一句「{state['dialog'][0][1]}」"] if state.get("dialog") else [])
     return "、".join(parts) or "—"
 
 
@@ -76,16 +115,35 @@ def want_text(want):
         sec, has = want["cite"]
         cite = (f"（照〈{sec}〉" + (f"有 {has} 的那一行" if has else "") + ("；打開存過的結果也算" if want.get("open_ok") else "")
                 + ("；答案提到 " + "／".join(want["says"]) if want.get("says") else "") + "）")
+    if want.get("goal"):
+        name, words = want["goal"]
+        cite += f"（要做什麼提到 {name} 與 " + "／".join(words) + "）"
     return want["action"] + (f"：{want['domain']}" if want.get("domain") else "") + ("（按鈕留著）" if want.get("keep_confirm") else "") + cite
 
 
-def judge(want, decision, answered, ai_calls, loaded=()):
-    """→ (對不對, 哪裡不對)。loaded：照先前的答載入的那幾行（job 的 loaded）。"""
+def goal_why(goal):
+    """goal 沒過核對的原因（job 的 goal.why）→ 給人看的一句。"""
+    why = (goal or {}).get("why") or {}
+    parts = (["掉了 " + "、".join(why["lost"])] if why.get("lost") else []) + (["編了 " + "、".join(why["made"])] if why.get("made") else [])
+    return "；".join(parts) or "沒有寫要做什麼"
+
+
+def judge(want, decision, answered, ai_calls, loaded=(), goal=None):
+    """→ (對不對, 哪裡不對)。decision：程式最後的決定（交回重挑之後的）；loaded：照先前的答載入的那幾行（job 的 loaded）；goal：交辦的 goal 核對
+    （job 的 goal：wrote、used、why）。"""
     why = []
     if decision["action"] != want["action"]:
         why.append(f"做法是 {decision['action']}")
     if want.get("domain") and decision.get("domain") != want["domain"]:
         why.append(f"第一個挑的領域是 {decision.get('domain') or '—'}")
+    if want.get("goal") and decision["action"] == want["action"]:
+        name, words = want["goal"]
+        used = (goal or {}).get("used") or ""
+        flat = "".join(used.split()).casefold()             # 跟程式的名字核對一樣：不分大小寫、不管空白
+        if not used:
+            why.append(f"要做什麼照原話（{goal_why(goal)}）")
+        elif name.casefold() not in flat or not any("".join(w.split()).casefold() in flat for w in words):
+            why.append(f"要做什麼沒提到 {name} 與 " + "／".join(words) + f"（{used}）")
     if want.get("cite") and decision["action"] == want["action"]:
         sec, has = want["cite"]
         if decision.get("case") not in ((FOUND, OPEN) if want.get("open_ok") else (FOUND,)):
@@ -124,7 +182,7 @@ def setup(tmp):
 
 
 def place(agent, state, answered, index_name):
-    """擺好這一句當時的狀況（背景、在等的「對嗎？」、存過的結果）。"""
+    """擺好這一句當時的狀況（背景、在等的「對嗎？」、存過的結果、這段對話：人說的也記成任務，跟網頁一樣）。"""
     for k in ("background_status", "pending_confirm", "answer_confirm"):
         agent.__dict__.pop(k, None)
     if state.get("background"):
@@ -138,6 +196,12 @@ def place(agent, state, answered, index_name):
     if state.get("result"):
         agent.run_tool({"thought": "", "reply": "", "action": {"command": "scripts/ls_cmd.py", "args": "skills_system"}})
         agent._append_tool_use_index(agent.last_result_id, agent.last_result_file, RESULT_HINT)
+    for who, text in state.get("dialog") or []:
+        if who == "人":
+            agent.set_current_task(text)
+            agent.messages.append({"role": "user", "content": text})
+        else:
+            agent.messages.append({"role": "assistant", "content": json.dumps({"thought": "", "reply": text, "action": None}, ensure_ascii=False)})
 
 
 def warm(model):
@@ -149,24 +213,39 @@ def warm(model):
     return round(time.monotonic() - t0, 1)
 
 
-def fake_chat(agent, gate, want):
-    """假的 AI：照答案挑清單上的那一行；照先前的答照答案指那一節有那個字的那一行，答案是那一行的原文（open_ok 的只指那一行）。只驗證評測本身。"""
+def fake_chat(agent, gate, sentence):
+    """假的 AI（只驗證評測本身）：第一次回覆照答案挑清單上的那一行（答案寫了要做什麼的，goal 寫「查 <名字> <第一個字>」）；接著問、背景有東西的那一句
+    第一次先挑問先前的（第三版第 0 步 26b 的習慣：走一次程式交回重挑），交回之後照答案挑；照先前的答照答案指那一節有那個字的那一行，答案是那一行
+    的原文（open_ok 的只指那一行）。"""
+    want, picks = sentence["want"], [0]
+
     def chat(**kw):
-        if "lines" in ((kw.get("format") or {}).get("properties") or {}):
+        props = (kw.get("format") or {}).get("properties") or {}
+        if "lines" in props:
             sec, has = want["cite"]
             cur, got = None, {"reason": "（假的）照答案", "lines": [], "answer": ""}
-            for ln in kw["messages"][1]["content"].split("\n"):
+            for ln in kw["messages"][-1]["content"].split("\n"):
                 num, _, text = ln.partition(". ")
                 if ln.startswith("〈"):
                     cur = ln[1:].split("〉", 1)[0]
+                elif not ln.strip():
+                    cur = None
                 elif cur == sec and num.isdigit() and has in text:
                     got.update(lines=[int(num)], answer="" if want.get("open_ok") else text)
                     break
-        else:
+        elif "pick" in props:
+            picks[0] += 1
             book, _ = gate.load(agent.base_path)
-            rows = [o for o in gate.options(book, agent.gate_domains())
-                    if o["action"] == want["action"] and (not want.get("domain") or o["domain"] == want["domain"])]
-            got = {"reason": "（假的）照答案", "pick": [rows[0]["id"]]}
+            opts = gate.options(book, agent.gate_domains())
+            if want.get("goal") and sentence["state"].get("background") and picks[0] == 1:
+                rows = [o for o in opts if o["action"] == gate.MAP]
+            else:
+                rows = [o for o in opts if o["action"] == want["action"] and (not want.get("domain") or o["domain"] == want["domain"])]
+            goal = f"查 {want['goal'][0]} {want['goal'][1][0]}" if want.get("goal") and rows[0]["action"] == gate.TASK else None
+            got = {"reason": "（假的）照答案", "pick": [rows[0]["id"]], "thought": "（假的）", "reply": "",
+                   "action": {"task": {"goal": goal}} if goal else None}
+        else:
+            raise AssertionError(f"量測只到第一關的決定，不該有這一種呼叫：{sorted(props)}")
         return {"message": {"content": json.dumps(got, ensure_ascii=False)}, "prompt_eval_count": 1, "eval_count": 1}
     return chat
 
@@ -180,69 +259,105 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir):
         for run in range(1, runs + 1):
             answered, ai_calls = [], [0]
             place(agent, s["state"], answered, index_name)
-            inner = fake_chat(agent, gate, s["want"]) if fake else real
+            inner = fake_chat(agent, gate, s) if fake else real
 
             def counted(**kw):
                 ai_calls[0] += 1
                 return inner(**kw)
             ollama.chat = counted
+            t0 = time.monotonic()
             try:
                 decision = agent.start_turn(s["said"])
             finally:
                 ollama.chat = real
+            turn_ms = round((time.monotonic() - t0) * 1000)
             store = agent.gate_store()
             job = store.load(decision["job"]) or {}
             calls_path = Path(store.path(decision["job"], "calls.jsonl"))
             calls = [json.loads(x) for x in calls_path.read_text(encoding="utf-8").splitlines()] if calls_path.exists() else []
             shutil.copytree(store.path(decision["job"]), jobs_dir / f"{k:02d}_{run}_{decision['job']}")
             loaded = job.get("loaded") or []
-            ok, why = judge(s["want"], decision, answered, ai_calls[0], loaded)
+            ok, why = judge(s["want"], decision, answered, ai_calls[0], loaded, job.get("goal"))
             by_n = {x["n"]: x for x in loaded}
-            got.append({"model": model, "n": k, "run": run, "said": s["said"], "state": state_text(s["state"]), "want": want_text(s["want"]),
-                        "want_action": s["want"]["action"], "ok": ok, "why": why, "action": decision["action"], "case": decision.get("case"),
-                        "domain": decision.get("domain"), "label": decision.get("label"), "reason": decision.get("reason", ""),
-                        "pick": (job.get("ai") or {}).get("pick"), "loaded": len(loaded),
+            label = {o["id"]: f"{o['label']}" for o in job.get("options") or []}
+            recheck = job.get("recheck")
+            got.append({"model": model, "n": k, "run": run, "group": s["group"], "said": s["said"], "state": state_text(s["state"]),
+                        "want": want_text(s["want"]), "want_action": s["want"]["action"], "ok": ok, "why": why,
+                        "action": decision["action"], "case": decision.get("case"), "domain": decision.get("domain"), "label": decision.get("label"),
+                        "reason": decision.get("reason", ""), "first": [label.get(p, p) for p in (job.get("ai") or {}).get("pick") or []],
+                        "returns": 1 if recheck else 0, "repick": [label.get(p, p) for p in (recheck or {}).get("pick") or []],
+                        "missing": (recheck or {}).get("missing"), "loaded": len(loaded),
                         "cited": [f"〈{by_n[n]['section']}〉{by_n[n]['text']}" for n in decision.get("cited") or [] if n in by_n],
-                        "answer": decision.get("answer", ""), "open": decision.get("open"), "ai_calls": ai_calls[0],
-                        "ms": [c["ms"] for c in calls if c.get("role") == "gate"], "answer_ms": [c["ms"] for c in calls if c.get("role") == "answer"],
-                        "raw": [c["raw"] for c in calls], "job": decision["job"]})
+                        "answer": decision.get("answer", ""), "open": decision.get("open"), "unnamed": decision.get("unnamed"), "ai_calls": ai_calls[0],
+                        "goal": job.get("goal"), "first_ms": [c["ms"] for c in calls if c.get("role") == "first"],
+                        "recheck_ms": [c["ms"] for c in calls if c.get("role") == "recheck"], "answer_ms": [c["ms"] for c in calls if c.get("role") == "answer"],
+                        "turn_ms": turn_ms, "raw": [c["raw"] for c in calls], "job": decision["job"]})
             agent.reset_conversation()
     return got
 
 
+def _ms(xs):
+    return f"{statistics.median(xs):.0f}／{max(xs)}" if xs else "—"
+
+
 def report(got, models, runs, warmed, fake):
     lines = [f"# 第一關的真模型量測（{datetime.now():%Y-%m-%d %H:%M}）", "",
-             f"- 模型：{'假的 AI（照答案挑）' if fake else '、'.join(models)}；每一句 {runs} 次；句子與答案照草案的表（框架討論紀錄第 5 節〈role〉第一步）",
+             f"- 模型：{'假的 AI（照答案挑）' if fake else '、'.join(models)}；每一句 {runs} 次；句子與答案照表（框架討論紀錄第 5 節〈role〉：原本、接著問、"
+             "沒看過——手冊裡沒有的說法）；量程式最後照著做的那一個（交回重挑之後的），第一次挑的與交回幾次照實記",
              "- 開始前先叫一次模型：" + ("（假的，不叫）" if fake else "、".join(f"{m} {warmed[m]} 秒" for m in models)), ""]
-    head = "| # | 句子 | 當時的狀況 | 答案 | " + " | ".join(models) + " |"
-    lines += [head, "|" + "---|" * (4 + len(models))]
+    head = "| # | 組 | 句子 | 當時的狀況 | 答案 | " + " | ".join(models) + " |"
+    lines += [head, "|" + "---|" * (5 + len(models))]
     for k, s in enumerate(SENTENCES, 1):
         cells = []
         for m in models:
             rows = [g for g in got if g["model"] == m and g["n"] == k]
             marks = "".join("✓" if g["ok"] else "✗" for g in rows)
             wrong = "；".join(sorted({g["why"] for g in rows if not g["ok"]}))
-            cells.append(f"{sum(g['ok'] for g in rows)}/{len(rows)} {marks}" + (f"（{wrong}）" if wrong else ""))
-        lines.append(f"| {k} | {s['said']} | {state_text(s['state'])} | {want_text(s['want'])} | " + " | ".join(cells) + " |")
-    lines += ["", "| 模型 | 每一句都對的 | 對的次數 | 第一關叫 AI 一次（中位數／最慢，毫秒） | 超過 " + f"{AI_MS} 毫秒的次數 | "
-              "照先前的答一次（中位數／最慢，毫秒） | 好幾個都像、對不到 |", "|---|---|---|---|---|---|---|"]
+            back = [g for g in rows if g["returns"]]
+            cells.append(f"{sum(g['ok'] for g in rows)}/{len(rows)} {marks}" + (f"（{wrong}）" if wrong else "")
+                         + (f"（交回 {len(back)} 次：" + "；".join(sorted({'、'.join(g['first']) + ' → ' + ('、'.join(g['repick']) or '—') for g in back})) + "）"
+                            if back else ""))
+        lines.append(f"| {k} | {s['group']} | {s['said']} | {state_text(s['state'])} | {want_text(s['want'])} | " + " | ".join(cells) + " |")
+    lines += ["", "| 模型 | " + " | ".join(f"{g}（{len(rows)} 句）每一句都對的" for g, rows in GROUPS) + " | 對的次數 | 第一次回覆（中位數／最慢，毫秒） | "
+              "問先前的多的那一問 | 交回重挑（次數；重挑之後對的） | 交辦照原話的次數 | 好幾個都像、對不到 |", "|---|" + "---|" * (len(GROUPS) + 6)]
     for m in models:
         rows = [g for g in got if g["model"] == m]
-        per = [all(g["ok"] for g in rows if g["n"] == k) for k in range(1, len(SENTENCES) + 1)]
-        ms = [x for g in rows for x in g["ms"]]
-        ams = [x for g in rows for x in g["answer_ms"]]
+        per = {name: [all(g["ok"] for g in rows if g["n"] == k) for k, s in enumerate(SENTENCES, 1) if s["group"] == name] for name, _ in GROUPS}
+        back = [g for g in rows if g["returns"]]
+        handed = [g for g in rows if g["action"] == "交辦"]
         odd = sum(1 for g in rows if g["case"] in ("好幾個都像", "對不到"))
-        lines.append(f"| {m} | {sum(per)}/{len(per)} | {sum(g['ok'] for g in rows)}/{len(rows)} | "
-                     + (f"{statistics.median(ms):.0f}／{max(ms)}" if ms else "—") + f" | {sum(1 for x in ms if x > AI_MS)} | "
-                     + (f"{statistics.median(ams):.0f}／{max(ams)}" if ams else "—") + f" | {odd} |")
+        lines.append(f"| {m} | " + " | ".join(f"{sum(v)}/{len(v)}" for v in per.values()) + f" | {sum(g['ok'] for g in rows)}/{len(rows)} | "
+                     + _ms([x for g in rows for x in g["first_ms"]]) + " | " + _ms([x for g in rows for x in g["answer_ms"]]) + " | "
+                     + f"{len(back)}；{sum(g['ok'] for g in back)} | {sum(1 for g in handed if not (g['goal'] or {}).get('used'))}/{len(handed)} | {odd} |")
+    kinds = list(dict.fromkeys(s["want"]["action"] for s in SENTENCES if s["want"]["action"] != "程式"))
+    lines += ["", "第一次回覆一次（中位數／最慢，毫秒；照答案的做法分——規則 3 跟現在的第一關＋主 session 比）與整個第一關（start_turn，含交回、"
+              "照先前的答）：", "", "| 模型 | " + " | ".join(kinds) + " | 整個第一關 |", "|---|" + "---|" * (len(kinds) + 1)]
+    for m in models:
+        rows = [g for g in got if g["model"] == m]
+        lines.append(f"| {m} | " + " | ".join(_ms([x for g in rows if g["want_action"] == kd for x in g["first_ms"]]) for kd in kinds) + " | "
+                     + _ms([g["turn_ms"] for g in rows if g["want_action"] != "程式"]) + " |")
+    back = [g for g in got if g["returns"]]
+    if back:
+        lines += ["", "交回重挑（每一次：第一次挑的 → 程式查到的 → 重挑的）：", ""]
+        for g in back:
+            lines.append(f"- {g['model']} #{g['n']}-{g['run']} {g['said']}：{'✓' if g['ok'] else '✗ ' + g['why']}｜{'、'.join(g['first'])} → "
+                         + (f"先前的東西裡沒有 {'、'.join(g['missing'])}" if g["missing"] else "先前的東西都還沒有") + f" → {'、'.join(g['repick']) or '—'}")
     recalled = [g for g in got if g["want_action"] == "照地圖回"]
     if recalled:
         lines += ["", "照先前的答（問先前的那幾句，每一次照的那幾行與答案）：", ""]
         for g in recalled:
             lines.append(f"- {g['model']} #{g['n']}-{g['run']} {g['said']}：{'✓' if g['ok'] else '✗ ' + g['why']}｜{g['case'] or '—'}｜照 "
                          + ("；".join(g["cited"]) or "—") + "｜答：" + (g["answer"] or "—"))
-    lines += ["", "規則 2：26b 每一句 3／3 對（e4b、31b 照實記）；規則 3：第一關叫 AI 一次在 "
-              f"{AI_MS} 毫秒內、照先前的答一次的中位數在 {AI_MS} 毫秒內（26b）。「答應了卻沒設」看主對話評測的 bg_track_spoken、bg_remind_spoken。", ""]
+    handed = [g for g in got if g["action"] == "交辦"]
+    if handed:
+        lines += ["", "要做什麼（交辦的每一次：主 session 寫的、核對的結果）：", ""]
+        for g in handed:
+            goal = g["goal"] or {}
+            lines.append(f"- {g['model']} #{g['n']}-{g['run']} {g['said']}：{'✓' if g['ok'] else '✗ ' + g['why']}｜"
+                         + (goal.get("used") or f"照原話（{goal_why(goal)}；寫的：{goal.get('wrote') or '—'}）"))
+    lines += ["", "規則 2：原本 18 句 26b 每一句 3/3、e4b 不少於 13 句、31b 不少於 18 句；接著問的三句 26b 3/3、「那個呢」列按鈕；沒看過的照實記"
+              "（26b 比原本的少兩句以上先查是不是照抄例句）。規則 3：26b 第一次回覆的中位數不比現在（第一關＋主 session）慢；問先前的多的那一問照實記。"
+              "「答應了卻沒設」看主對話評測的 bg_track_spoken、bg_remind_spoken。", ""]
     return "\n".join(lines)
 
 

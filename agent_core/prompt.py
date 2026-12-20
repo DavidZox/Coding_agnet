@@ -2,14 +2,15 @@
 
 排列依「多久變一次」決定（Ollama 只重用跟上一次請求相同的開頭，從第一個不同的 token 開始全部重算）：
 - system prompt（get_system_prompt）只放不常變的：AGENT.md、工具回傳怎麼進上下文的規則、長期記憶、滾動摘要、
-  使用者原話、交辦（orchestrator.py）、技能索引（領域的工具不列）、工具使用檢索清單。清單一千多 tokens、只在跑完獨立 session 時多一筆，留在這裡最划算。
-- 動態區（build_state_tail）放小而常變的：Current Agent State、Objective、檢索清單最新一筆。
+  使用者原話、交辦（orchestrator.py）、技能索引（領域的工具不列）、工具使用檢索清單、對話手冊的清單（gate.handbook_block）。清單一千多 tokens、
+  只在跑完獨立 session 時多一筆，留在這裡最划算。
+- 動態區（build_state_tail）放小而常變的：Current Agent State、Objective、檢索清單最新一筆、先前的東西的目錄（gate.drawer_index）。
   每次呼叫只接在送出快照的最後一則訊息後面（ask_ai），不寫進 self.messages——切目錄不再讓整段歷史重算，
   而且它們離生成點最近，小模型最看得到。"""
 import os
 import re
 from . import prompt_files
-from .config import BACKGROUND_TAIL_CHARS, MEMORY_MAX_CHARS
+from .config import MEMORY_MAX_CHARS
 
 # 摘要裡「看起來是技能」的名稱：反引號包住的 snake_case（可帶 scripts/ 前綴與 _cmd.py／.py 後綴），或 scripts/<x>_cmd.py
 _SKILL_REF_RE = re.compile(r"`(?:scripts/)?([a-z][a-z0-9]*(?:_[a-z0-9]+)+?)(?:_cmd)?(?:\.py)?`|scripts/([a-z][a-z0-9_]*?)_cmd\.py")
@@ -162,6 +163,7 @@ class PromptMixin:
             self.domain_block(),
             _sp("skills", skills=skills),
             self._tool_use_index_block().strip(),
+            self.handbook_block(),       # 對話手冊的清單：每一句的第一次回覆先挑一種（gate.py；〈role〉第三版）
             self._actions_block(),       # 最近執行過的動作（框架討論紀錄第 42 輪）
         ]
         return "\n\n".join(b for b in blocks if b)
@@ -208,7 +210,7 @@ class PromptMixin:
             workspace_line,
             self._build_objective_prompt(),
             self.tool_use_index_pointer(),
-            self._background_block(),
+            self._drawers_block(),
             _st("recall_open", rids="、".join(f"#{r}" for r in self._gate_open)) if self._gate_open else "",
         ]
 
@@ -216,20 +218,9 @@ class PromptMixin:
 
         return _st("header") + "\n" + body
 
-    def _background_block(self):
-        """網頁背景的現況（框架討論紀錄第 5 節〈mc1〉做法 3）：對話的地圖的現況（gate.waiting_lines：在等人回的「對嗎？」、在追的、在等的提醒、
-        最近的通知；web_app/track.py 的 status_lines），最多 BACKGROUND_TAIL_CHARS 個字（照行截、寫明還有幾行）；沒有登記（CLI）、沒有在追也沒有通知
-        是空的（不寫）。問先前的由第一關照載入的那幾行回答（gate.recall；〈role〉第一段），這裡不加字；主模型只在答案要打開存過的結果時接手
-        （build_state_tail 的 recall_open）。"""
-        lines = self.waiting_lines()
-        if not lines:
-            return ""
-        kept, used = [], 0
-        for ln in lines:
-            if used + len(ln) + 1 > BACKGROUND_TAIL_CHARS:
-                kept.append(_st("background_more", n=len(lines) - len(kept)))
-                break
-            kept.append(ln)
-            used += len(ln) + 1
-        return _st("background", lines="\n".join(kept))
+    def _drawers_block(self):
+        """先前的東西的目錄（〈role〉第三版：使用者的按需載入）：對話知識拓樸每一節現在幾行（gate.drawer_index：這段對話、存過的結果、網頁背景
+        在追的與通知、在等人回的「對嗎？」），不給內容——內容挑了「問先前的」程式才載入（gate._gate_recall）；對話手冊或拓樸有問題時不寫。"""
+        lines = self.drawer_index()
+        return _st("drawers", lines="\n".join(lines)) if lines else ""
 

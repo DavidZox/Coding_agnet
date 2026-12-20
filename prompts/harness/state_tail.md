@@ -1,7 +1,7 @@
 動態區（agent_core/prompt.py 的 build_state_tail）：每次呼叫主模型時接在最後一則訊息後面、不寫進對話歷史——目前狀態（工作目錄、
-容器、ROS 2 Workspace）、Objective、檢索清單的最新一筆（tool_use_index.md 的 index_pointer）、網頁背景的現況（background：在追的、
-在等的提醒、最近的通知、在等人回的「對嗎？」；只有網頁有，沒有就不寫）、第一關照先前的找到答案在哪一筆存過的結果（recall_open：
-第一關挑了「問先前的」，答案在那一筆的內容裡，agent_core/gate.py）。{名稱} 是程式填的值。
+容器、ROS 2 Workspace）、Objective、檢索清單的最新一筆（tool_use_index.md 的 index_pointer）、先前的東西的目錄（drawers：對話知識拓樸
+每一節現在幾行，不給內容——這段對話、存過的結果、網頁背景在追的與通知、在等人回的「對嗎？」；內容挑了「問先前的」才載入，agent_core/gate.py；
+〈role〉第三版）、照先前的找到答案在哪一筆存過的結果（recall_open：挑了「問先前的」，答案在那一筆的內容裡）。{名稱} 是程式填的值。
 
 <!-- @objective -->
 ## CURRENT PRIMARY OBJECTIVE
@@ -35,13 +35,10 @@
 <!-- @workspace_no_target -->
 未設定
 
-<!-- @background -->
-## 背景（網頁的追蹤與提醒，程式寫的現況）
+<!-- @drawers -->
+## 先前的東西（目錄：系統寫的，每一種現在幾行；內容挑了「問先前的」才看得到）
 {lines}
 
 <!-- @recall_open -->
 ## 照先前的找到的
 使用者問的是先前的事，答案在存過的結果 {rids} 裡面：打開那一筆看了再回答，不用交辦去查。
-
-<!-- @background_more -->
-…（還有 {n} 行沒寫）

@@ -275,10 +275,9 @@ TRACK_TICK_SEC = 1.0
 TRACK_SHOW_DONE_SEC = 3600
 TRACK_CHOICES_MAX = 8
 # 對話框直接叫技能（「/<技能名> <參數>」，框架討論紀錄第 5 節〈mc1〉；agent_core/direct.py）：每一次存一筆在 logs/direct_jobs/；對話裡與有骨架的技能的每一節
-# 只顯示開頭幾行（全文在 #編號）。主對話每一輪接在最後的背景現況（在追的、在等的提醒、最近的通知；prompt.build_state_tail）最多幾個字、最近幾則通知
+# 只顯示開頭幾行（全文在 #編號）。背景的每一行（web_app/track.py 的 status_lines；對話知識拓樸的〈在追的〉〈通知〉）留最近幾則通知
 DIRECT_JOBS_DIRNAME = "direct_jobs"
 DIRECT_HEAD_LINES = 30
-BACKGROUND_TAIL_CHARS = 1200
 BACKGROUND_NOTICES = 3
 # 領域的工具回 [ERROR]、第一行有這幾個字＝連不到正在跑的系統（工具自己寫的字：skills_system/scripts/_docker_common.py）：那個領域這一次交辦
 # 拿掉，沒有別的領域就交回重選（程式要的重選不算在 DOMAIN_RESELECT_MAX 裡；框架討論紀錄第 15 步第 1 條）

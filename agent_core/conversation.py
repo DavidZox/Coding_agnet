@@ -1,5 +1,6 @@
-"""ConversationMixin：對話與主模型呼叫——set_current_task（任務線）、/clear、ask_ai（動態區、空白回覆重試）。"""
+"""ConversationMixin：對話與主模型呼叫——set_current_task（任務線）、/clear、ask_ai（動態區、空白回覆重試）、_main_json（第一關在同一段對話裡叫主 session）。"""
 import hashlib
+import json
 import time
 import ollama
 from . import prompt_files
@@ -17,7 +18,7 @@ class ConversationMixin:
         另外記下說話的時間（_user_said），壓縮時逐字保留使用者原話（_keep_user_words）要用。"""
         self.current_task = text
         self.begin_turn()         # 新的回合：卡住偵測與「沒執行卻說做完」的計數歸零（turn_guard.py）
-        self._gate_mode = self._program_reply = self._gate_open = None    # 這一回合的做法由第一關重新設（gate.start_turn）
+        self._gate_mode = self._program_reply = self._gate_open = self._first_reply_raw = None    # 這一回合的做法由第一關重新設（gate.start_turn）
         if text:
             self.task_history = (self.task_history + [text])[-TASK_HISTORY_KEEP:]
             self._user_said.append({"ts": time.strftime("%m-%d %H:%M"), "text": text})
@@ -56,11 +57,15 @@ class ConversationMixin:
         return snapshot
 
     def ask_ai(self):
-        if self._program_reply:       # 第一關程式寫好的這一則（gate.start_turn：挑到領域照原話組的交辦、照先前的答到了），不叫模型
+        if self._program_reply:       # 第一關程式寫好的這一則（gate.start_turn：挑到領域照欄位寫的交辦單、照先前的答到了），不叫模型
             raw, self._program_reply = self._program_reply, None
             self.last_eval_tokens, self.last_reply_retry, self.auto_compressed, self.last_reply_program = 0, None, False, True
             return raw
         self.last_reply_program = False
+        if self._first_reply_raw:     # 主 session 這一句的第一次回覆（gate.start_turn 叫的、照它挑的做；一般對話、自己做能用的），不再叫一次
+            raw, self._first_reply_raw = self._first_reply_raw, None
+            self.last_reply_retry = None
+            return raw
         try:
             with self.messages_lock:
                 if self.messages and self.messages[0]['role'] == 'system':
@@ -123,8 +128,34 @@ class ConversationMixin:
         except Exception as e:
             return f"Ollama 連線錯誤: {e}"
 
-    def _chat_once(self, snapshot):
-        """呼叫一次主模型，回傳 (回覆原文, 這次產出的 token 數)。
+    def _main_json(self, extra, schema, check, again, tries=2):
+        """主 session 在同一段對話裡回一次 JSON（第一次回覆、交回重挑、照先前的答、按了領域寫 goal；agent_core/gate.py）：照 ask_ai 的做法（system
+        prompt 換新、上下文的水位、動態區接在最後一則）送出對話＋extra（extra 不寫進對話）；check(物件) → 用得到的或丟 ValueError；不能用再問一次
+        （接上這一次的原文與 again(為什麼)，最多 tries 次）→ (用得到的或 None, 最後的錯, 每一次 {messages（送出的全文）, raw, error, ms}, 全部花多久（毫秒）)。"""
+        with self.messages_lock:
+            if self.messages and self.messages[0]['role'] == 'system':
+                self.messages[0]['content'] = self.get_system_prompt()
+        self._truncate_memory()
+        self.auto_compressed = self.ensure_context_budget()
+        calls, got, err, t_all = [], None, None, time.time()
+        for _ in range(tries):
+            t0, raw, err = time.time(), "", None
+            with self.messages_lock:
+                snapshot = self._with_state_tail(list(self.messages) + list(extra))
+            try:
+                raw, _ = self._chat_once(snapshot, schema)
+                got = check(json.loads(raw))
+            except Exception as e:   # noqa: BLE001  對不到（手冊〈對不到〉）、叫不到：再問一次
+                err = f"{type(e).__name__}: {e}"
+            calls.append({"messages": snapshot, "raw": raw, "error": err, "ms": round((time.time() - t0) * 1000)})
+            if got:
+                break
+            extra = list(extra) + [{"role": "assistant", "content": raw or "（沒有回）"}, {"role": "user", "content": again(err)}]
+        return got, err, calls, round((time.time() - t_all) * 1000)
+
+    def _chat_once(self, snapshot, schema=None):
+        """呼叫一次主模型，回傳 (回覆原文, 這次產出的 token 數)。schema：回覆的格式（沒給是這一回合後面的回覆 agent_reply_schema；第一關的
+        第一次回覆、照先前的答、寫 goal 由 _main_json 給）。
         Ollama 的獨立 thinking 模式預設關閉：Ollama 會把推理過程放進 message.thinking 欄位，打開時模型有時會把整個決策都留在
         thinking 裡，導致 content 回傳空字串（空白回覆會自動重試一次，見 ask_ai）。使用者可以在 Web Console 的「🧠 模型」打開
         （self.main_think；模型不支援 thinking 時不送，見 model_caps.think_arg）。
@@ -136,9 +167,9 @@ class ConversationMixin:
         response = ollama.chat(
             model=self.model,
             messages=snapshot,
-            # 回覆協議：{thought, reply, action}（第一關之後，agent_core/gate.py）：第一關挑了「直接回」的不能用技能；這一回合程式交辦過才可以再交辦；
+            # 回覆協議：{thought, reply, action}（同一回合後面的回覆；agent_core/gate.py）：挑了「一般對話」的不能用技能；這一回合交辦過才可以再交辦；
             # 有領域的報告時多 answers（依報告回答，4-2）
-            format=agent_reply_schema(bool(self._domain_turn["tasks"]), len(self.domain_items()), tools=self._gate_mode != DIRECT),
+            format=schema or agent_reply_schema(bool(self._domain_turn["tasks"]), len(self.domain_items()), tools=self._gate_mode != DIRECT),
             options={'temperature': 0.2, 'num_ctx': NUM_CTX},
             think=think_arg(self.model, getattr(self, "main_think", False))   # 預設關（見上）；使用者可以在畫面上打開
         )

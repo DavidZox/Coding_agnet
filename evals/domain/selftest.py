@@ -109,14 +109,16 @@ def say(reply):
 
 
 def gate_pick(action, nth=0):
-    """第一關的假回覆（FakeChat 的 gate 劇本）：挑清單上做法是 action 的第 nth 行。哪幾種是那個做法照對話手冊讀，清單是程式寫在第一則 user 的
-    「編號. 名稱：…」（領域那幾行的名稱是手冊那一種的名稱）。"""
+    """主 session 每一句的第一次回覆（FakeChat 的 gate 劇本；〈role〉第三版）：挑清單上做法是 action 的第 nth 行，reply 空、action null——不能直接
+    當回覆，程式照舊叫一次主模型（劇本從那一次開始取）。哪幾種是那個做法照對話手冊讀，清單是程式寫在主 session 的 system prompt 的
+    「清單：」後面「編號. 名稱：…」（領域那幾行的名稱是手冊那一種的名稱）。"""
     def fn(messages):
         from agent_core import gate
         book, _ = gate.load(os.path.join(PROJECT, "skills_system"))
         names = {k["name"] for k in book["kinds"] if k["action"] == action}
-        ids = [m.group(1) for m in re.finditer(r"^(\d+)\. ([^：\n]+)：", messages[1]["content"], re.M) if m.group(2) in names]
-        return {"reason": f"（測試）{action}", "pick": [ids[nth]]}
+        listed = messages[0]["content"].split("清單：")[-1]
+        ids = [m.group(1) for m in re.finditer(r"^(\d+)\. ([^：\n]+)：", listed, re.M) if m.group(2) in names]
+        return {"reason": f"（測試）{action}", "pick": [ids[nth]], "thought": "", "reply": "", "action": None}
     return fn
 
 
@@ -176,9 +178,10 @@ class FakeEvents:
 
 
 class FakeChat:
-    """假的 ollama.chat：照 format 的欄位分角色（第一關（gate：pick 是編號的清單）、主 session、領域 session（每一輪的決定與參數表單）、
+    """假的 ollama.chat：照 format 的欄位分角色（主 session 每一句的第一次回覆（gate：pick 是編號的清單）、主 session、領域 session（每一輪的決定與參數表單）、
     第 1 級修正、推來的事件的選（pick）、其他＝提煉與摘要），各自依序取劇本；一則可以是函式（看對話決定回什麼），或 "RAW:" 開頭的字串
-    （原樣回，測回覆不是 JSON）。第一關的劇本用完了挑「自己做」（主 session 照舊用自己的技能、照劇本回；第一關本身在 evals/gate/selftest.py 測）。"""
+    （原樣回，測回覆不是 JSON）。第一次回覆的劇本用完了挑「自己做」、不能直接當回覆（主 session 照舊用自己的技能、照劇本回；第一次回覆本身在
+    evals/gate/selftest.py 測）。"""
 
     def __init__(self, main=(), session=(), pick=(), gate=()):
         self.q = {"main": list(main), "session": list(session), "pick": list(pick), "gate": list(gate)}
@@ -377,7 +380,7 @@ def main():
                 assert f"[{t}]" in avail, f"{t} 是共用的工具"
             actions = call["format"]["properties"]["action"]["anyOf"]
             assert not any("task" in (a.get("properties") or {}) for a in actions), \
-                "這一回合還沒交辦：主 session 不寫第一次的交辦（第一關挑到領域時程式照原話交辦，〈role〉第一步）"
+                "這一回合還沒交辦：同一回合後面的回覆不寫第一次的交辦（第一次回覆挑到領域、寫 goal，程式核對後寫交辦單，〈role〉第三版）"
             assert "task" not in str(agent_reply_schema(False, 0)), "沒有領域時沒有交辦"
             actions = agent_reply_schema(True)["properties"]["action"]["anyOf"]      # 這一回合程式交辦過：報告沒答到可以再交辦
             assert any("task" in (a.get("properties") or {}) for a in actions), "交辦過的回合，回覆的 schema 要有交辦"
@@ -3245,7 +3248,8 @@ def main():
             # （程式寫的字、最多 TRACK_CHOICES_MAX 顆、其餘說還有幾張），點了開始那一張；/api/tracking/state 的那一則跟存檔最新那一則只差
             # 「等了幾秒」（讀的時候照現在算）、通知照存檔一個 id 一則；AI 回答到一半停住時狀態照樣讀得到、進度照樣變（背景跟對話分開）；
             # 「/track」「/remind」是直接叫技能（〈mc1〉，agent_core/direct.py）：不叫 AI，你打的那一句與結果寫進主對話的紀錄（之後問得到），
-            # 進度與通知不寫（主對話每一輪接在最後的背景現況才有）；「追蹤 …」不再是程式認的開頭，整句交給 AI、不寫右欄的那一行；
+            # 進度與通知不寫（主對話每一輪接在最後的只有先前的東西的目錄——在追的、通知各幾行，內容挑了問先前的才載入，〈role〉第三版）；
+            # 「追蹤 …」不再是程式認的開頭，整句交給 AI、不寫右欄的那一行；
             # /track 對不到照實說（往前幾小時、對象叫什麼照資料）；「/tracking」沒有這個技能照實說、列名字接近的、不叫 AI；
             # 伺服器重新開接著追、送過的不再送；「停止追蹤」之後不讀、不寫、重新開不接；網頁每 1 秒讀、照通知的 id 只顯示一次
             import threading
@@ -3441,8 +3445,12 @@ def main():
                 said_to_ai = [m["content"] for m in agent.messages if m["role"] == "user" and not m["content"].startswith("[harness]")]
                 assert said_to_ai == ["追蹤是什麼意思"], ("那一句照舊給 AI；進度與通知不寫進對話紀錄", said_to_ai)
                 tail = next(c for c in fake.calls if c["role"] == "main")["messages"][-1]["content"]
-                assert "## 背景" in tail and "- 在追：「同名單」" in tail and f"- 通知：{jam}" in tail, \
-                    ("主對話每一輪接在最後的背景現況：在追的那一包（程式寫的進度）與最近的通知", tail[-600:])
+                import agent_core.gate as gate_mod
+                book, _ = gate_mod.load(agent.base_path)
+                sec = {x["source"]: x["name"] for x in book["map"]["sections"]}
+                assert f"- {sec['背景的追蹤']}：1 行——" in tail and re.search(rf"- {sec['背景的通知']}：[1-9] 行——", tail) \
+                    and "「同名單」" not in tail and jam not in tail, \
+                    ("主對話每一輪接在最後的只有先前的東西的目錄（在追的、通知各幾行），內容挑了問先前的才載入", tail[-600:])
                 ollama.chat = FakeChat(main=[say("沒有這個指令。")])
                 lines = call("/api/send", {"message": "/tracking 同名單"})
                 wrong = [e["text"] for e in said(lines, "chat") if e.get("role") == "skill"]
@@ -4368,7 +4376,7 @@ def main():
                           "重新開接著等；打字回「對嗎？」（第一關）：對＝跟按對一樣、不對＝不設記下來、回過的照實說、沒挑到或已經到了不問", t_remind_ask),
                          ("追蹤放進網頁（假的第二個系統，照讀法檔的 track 一節建）：/track 對到好幾張列按鈕（程式寫的字、最多幾顆）、點了開始；"
                           "網頁讀的那一則跟存檔只差等了幾秒、通知照存檔；AI 回答到一半時照樣讀得到、進度照樣變；對不到照實說；「追蹤 …」整句交給 AI；"
-                          "「/track」「/remind」不叫 AI、你打的那一句與結果寫進主對話的紀錄，進度與通知只在每一輪的背景現況；「/tracking」照實說、列名字接近的；"
+                          "「/track」「/remind」不叫 AI、你打的那一句與結果寫進主對話的紀錄，進度與通知在主對話只有目錄（幾行）；「/tracking」照實說、列名字接近的；"
                           "重新開接著追、送過的不再送；停了不讀不寫、重新開不接；網頁每 1 秒讀、通知只顯示一次；"
                           "提醒的路由（列的時機、設、取消、不是時機的照實說；到了的通知寫進存檔）；"
                           "無頭的 Chrome 真的開網頁（沒有 Chrome 略過）：一包一則照讀到的更新、📊 拿掉 📷 留著、右欄放大縮小、一般的對話照樣通、按鈕、點了開始、停止、重新整理不重複、對不到照實說；"

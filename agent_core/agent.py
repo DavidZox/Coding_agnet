@@ -166,15 +166,17 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         # 執行中回報進度的 callback（Web 執行工具時設定，把提煉、領域 session、低階執行器的進度推到右欄；CLI 直接 print）
         self.progress_callback = None
         # 在網頁的背景跑的技能（規格寫了 background：追蹤、提醒；direct.run_background）：網頁登記 名字 → 那一段（web_app/track.py 的 register）；
-        # 它們給網頁畫的事件先放在 _ui_events（網頁在這一輪結束時拿出來，pop_ui_events）；background_status 是主對話每一輪接在最後的
-        # 背景現況（在追的、在等的提醒、最近的通知；prompt.build_state_tail）。CLI 都沒有。
+        # 它們給網頁畫的事件先放在 _ui_events（網頁在這一輪結束時拿出來，pop_ui_events）；background_status 是背景的每一行（在追的、在等的提醒、
+        # 最近的通知；對話知識拓樸的〈在追的〉〈通知〉，gate.map_sources——主對話的動態區只有目錄，內容挑了問先前的才載入）。CLI 都沒有。
         self.background_skills = {}
         self._ui_events = []
         self.background_status = None
-        # 第一關（gate.py；〈role〉）：這一回合的做法（直接回、照地圖回、自己做、交辦；沒經過第一關是 None）、程式寫好的那一則（照原話組好的交辦、
-        # 照先前的答到了；ask_ai 先回它）、答案要打開的存過的結果（#編號，主模型接手）、列了按鈕在等人按的那一題
+        # 第一關（gate.py；〈role〉第三版）：這一回合的做法（直接回、照地圖回、自己做、交辦；沒經過第一關是 None）、程式寫好的那一則（照欄位寫的
+        # 交辦單、照先前的答到了；ask_ai 先回它）、主 session 的第一次回覆能用的（一般對話、自己做；ask_ai 先回它，不再叫一次）、答案要打開的
+        # 存過的結果（#編號，主模型接手）、列了按鈕在等人按的那一題
         self._gate_mode = None
         self._program_reply = None
+        self._first_reply_raw = None
         self._gate_open = None
         self._gate_pending = None
 

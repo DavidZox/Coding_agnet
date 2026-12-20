@@ -14,7 +14,7 @@
 - 說要去做卻沒有動作（「我會先查…」、action 是 null）：提醒一次；問使用者的、做過的事不提醒。
 - 收據：寫收據的腳本執行完讀得到收據、軌跡記摘要、存檔旁邊存一份、刪存檔時一起刪；規格裡給程式看的欄位不給模型。
 - 對話框直接叫技能（「/<技能名> <參數>」，框架討論紀錄第 5 節〈mc1〉）：不叫 AI、照規格讀參數、確認關卡、#編號與主對話的紀錄、
-  在網頁背景跑的（追蹤、提醒）與背景現況、CLI、有骨架的技能、每一次存一筆。
+  在網頁背景跑的（追蹤、提醒）與動態區的目錄（背景的內容不寫，〈role〉第三版）、CLI、有骨架的技能、每一次存一筆。
 - 回覆的字串上限（第 5 步 5-1b）：schema 的 thought、command、args 有上限（都在 SCHEMA_MAX_CHARS 以內）、reply 沒有；command 寫成 null 當成沒有動作；寫到上限被截斷的不執行、
   重問一次（提醒只放進那一次送出的快照），還是被截斷就不執行那個動作，對話裡不留那段截斷的參數。
 每一個情境都在臨時目錄複製一份專案，不碰正式的 logs/。"""
@@ -32,8 +32,9 @@ COPY = ["agent_core", "skills_system", "prompts", "web_app", "vision"]
 
 
 class FakeMain:
-    """主模型的假回覆：每次 ask_ai 依序取一個 {thought, reply, action}；用完了就回「沒有動作」。第一關（gate：pick 是編號的清單）挑「自己做」
-    ——這裡測主迴圈本身（主 session 用自己的技能）；第一關在 evals/gate/selftest.py 測。"""
+    """主模型的假回覆：每次 ask_ai 依序取一個 {thought, reply, action}；用完了就回「沒有動作」。每一句的第一次回覆（format 有 pick：主 session
+    先挑對話手冊的一種，〈role〉第三版）挑「自己做」、reply 空、action null——不能直接當回覆，程式照舊叫一次主模型，劇本從那一次開始取：這裡測
+    主迴圈本身（主 session 用自己的技能）；第一次回覆能用就是回覆、挑了別的怎麼做在 evals/gate/selftest.py 測。"""
 
     def __init__(self, script):
         self.script = list(script)
@@ -45,9 +46,10 @@ class FakeMain:
             from agent_core import gate
             book, _ = gate.load(os.path.join(PROJECT, "skills_system"))
             own = {k["name"] for k in book["kinds"] if k["action"] == gate.OWN}
-            ids = [m.group(1) for m in re.finditer(r"^(\d+)\. ([^：\n]+)：", messages[1]["content"], re.M) if m.group(2) in own]
-            return {"message": {"content": json.dumps({"reason": "（測試）自己做", "pick": ids[:1]}, ensure_ascii=False)},
-                    "prompt_eval_count": 100, "eval_count": 5}
+            listed = messages[0]["content"].split("清單：")[-1]           # 主 session 的 system prompt 的對話手冊（gate.handbook_block）
+            ids = [m.group(1) for m in re.finditer(r"^(\d+)\. ([^：\n]+)：", listed, re.M) if m.group(2) in own]
+            first = {"reason": "（測試）自己做", "pick": ids[:1], "thought": "", "reply": "", "action": None}
+            return {"message": {"content": json.dumps(first, ensure_ascii=False)}, "prompt_eval_count": 100, "eval_count": 5}
         if "action" in props:
             self.calls += 1
             data = self.script.pop(0) if self.script else {"thought": "", "reply": "好的。", "action": None}
@@ -213,7 +215,7 @@ def main():
                 if "action" in sorted((format or {}).get("properties", {})):
                     self.thinks.append(kw.get("think"))
                     if kw.get("think"):
-                        res["message"]["thinking"] = "先想一下：使用者只是打招呼。"
+                        res["message"]["thinking"] = "先想一下（思考內容）：使用者只是問好。"     # 字不跟 system prompt 撞（對話手冊有「打招呼」）
                 return res
 
         def t_think_main():
@@ -231,8 +233,8 @@ def main():
                 events = []
                 flows.run_turn(events)
                 assert fake.thinks == [True], f"支援 thinking 的模型打開後要送 think=True：{fake.thinks}"
-                assert any(e.get("channel") == "thinking" and "打招呼" in e["text"] for e in events), "右欄要有模型的思考"
-                assert not any("打招呼" in (m.get("content") or "") for m in agent.messages), "思考內容不進對話"
+                assert any(e.get("channel") == "thinking" and "（思考內容）" in e["text"] for e in events), "右欄要有模型的思考"
+                assert not any("（思考內容）" in (m.get("content") or "") for m in agent.messages), "思考內容不進對話"
                 agent.set_main_model("qwen2.5-coder:32b")       # 不支援 thinking：開關開著也不送（Ollama 會回 400）
                 fake = ThinkingMain([say("你好")])
                 ollama.chat = fake
@@ -524,6 +526,16 @@ def main():
                 track._service.pop("it", None)
             bg = [s for s in scen.SCENARIOS if s["id"].startswith("bg_")]
             assert len(bg) == 6 and all(s["state"]["background_status"]()[:3] == scen._BG_LINES for s in bg), "六句都帶著背景現況"
+            # 接著前一句問的那一個（〈role〉第二段）：第 0 步錄到的回覆——把 S2 看成第 2 站、回成 S1 的進度的不過（也有「尚未」），對的過
+            follow = next(s for s in scen.SCENARIOS if s["id"] == "follow_s2")["turns"][1]["expect"]
+
+            def handed(reply):
+                return {"steps": [{"reply": reply}], "guards": [], "hit_step_limit": False, "gate": {"action": "交辦"},
+                        "tool_calls": [{"skill": "domain_session", "script": None, "args": []}]}
+            wrong = "S2（第二站）目前正在進行「FL取貨」，由機器人 tb1 負責。該工作項目前處於「已派出」狀態，尚未回報完成。"
+            right = "S2 模擬：三站目前正在進行第 1 站「FR取貨」，在佇列中等待機器人。"
+            assert not all(evaluate(follow, handed(wrong)).values()) and all(evaluate(follow, handed(right)).values()), \
+                (evaluate(follow, handed(wrong)), evaluate(follow, handed(right)))
 
         def t_eval_dispatch_world():
             # 評測世界前後一致（框架討論紀錄第 5 節〈role〉第一段）：假的 api_query 跑真的腳本與真的說明檔，讀一份假的即時畫面——背景在追的那一包、
@@ -582,11 +594,11 @@ def main():
             # 對話框直接叫技能（框架討論紀錄第 5 節〈mc1〉，agent_core/direct.py；使用者 2026-12-18 定的）：「/<技能名> <參數>」程式照規格執行、
             # 不叫 AI（規則 1）——讀不懂照實說用法、會改東西的經過同一個確認關卡（拒絕的不執行、記下來）、結果存成 #編號、你打的那一句與結果
             # 寫進主對話的紀錄（長的只寫成功／失敗與 #編號）；名字不能跟內建的指令撞；在網頁背景跑的（track、remind）交給網頁登記的那一段，
-            # 網頁的事件推給畫面（AI 選的也一樣），主對話每一輪接在最後的背景現況照程式寫的那幾行（規則 3，有上限）；CLI 沒有背景照實說；
+            # 網頁的事件推給畫面（AI 選的也一樣），主對話每一輪接在最後的只有先前的東西的目錄（〈role〉第三版：背景的內容挑了問先前的才載入）；CLI 沒有背景照實說；
             # 有骨架的技能照 parameters 讀（照順序或 --<參數名>），照圖執行、不交給修正的模型，要人決定的列候選、候選附上改好的那一句（規則 1、7）
             import re
-            from agent_core.config import BACKGROUND_TAIL_CHARS, DIRECT_HEAD_LINES, DIRECT_JOBS_DIRNAME, TOOL_REDUCED_TAG
-            from agent_core import prompt_files
+            from agent_core.config import DIRECT_HEAD_LINES, DIRECT_JOBS_DIRNAME, TOOL_REDUCED_TAG
+            from agent_core import gate, prompt_files
             from agent_core.direct import composite_args, parse_direct
             from agent_core.gate import MAP
             from web_app import commands, track
@@ -725,28 +737,38 @@ def main():
                 flows.run_turn(ev)
                 assert svc.started[-1] == "S3" and chan(ev, "track") == [{"channel": "track", "started": "t1", "name": "S3"}] \
                     and agent.pop_ui_events() == [] and fake.calls == 2, ev
-                # 背景現況（規則 3）：程式寫的那幾行接在每一輪的最後；沒有在追、沒有通知不寫；最多 BACKGROUND_TAIL_CHARS 個字
-                assert "## 背景" not in agent.build_state_tail(), "沒有在追、沒有通知：不寫"
+                # 背景現況（〈role〉第三版）：主對話每一輪接在最後的只有先前的東西的目錄（對話知識拓樸每一節現在幾行），背景的內容不寫——
+                # 內容挑了「問先前的」程式才載入（evals/gate/selftest.py）
+                book, _ = gate.load(agent.base_path)
+                sec = {s["source"]: s["name"] for s in book["map"]["sections"]}
+
+                def drawers():
+                    lines = gate.index_lines(book["map"], agent.map_sources())
+                    return prompt_files.load("harness/state_tail.md", "drawers", lines="\n".join(lines))
+                tail = agent.build_state_tail()
+                assert tail.endswith(drawers()) and f"- {sec['背景的追蹤']}：沒有——" in tail and f"- {sec['背景的通知']}：沒有——" in tail, tail[-600:]
                 svc.st = {"problem": "", "trackings": [{"status": "tracking", "line": "「S2」：派車 ✓ → 第 1 站…（等了 3 秒）", "notices": [
-                    {"at": 3, "text": "n3"}, {"at": 1, "text": "n1"}, {"at": 4, "text": "n4"}, {"at": 2, "text": "n2"}],
+                    {"at": 3, "text": "事件丙"}, {"at": 1, "text": "事件甲"}, {"at": 4, "text": "事件丁"}, {"at": 2, "text": "事件乙"}],
                     "reminders": [{"status": "waiting", "text": "第 2 站 到站", "said": "第二站到了跟我說"}, {"status": "said", "text": "第 1 站 到站", "said": ""}]}]}
-                want = ("## 背景（網頁的追蹤與提醒，程式寫的現況）\n- 在追：「S2」：派車 ✓ → 第 1 站…（等了 3 秒）\n"
-                        "  - 在等的提醒：第 2 站 到站（原話：第二站到了跟我說）\n- 通知：n2\n- 通知：n3\n- 通知：n4")
-                assert agent.build_state_tail().endswith(want), agent.build_state_tail()[-400:]
-                # 照地圖回本身不加字（〈role〉第一段：問先前的由第一關照載入的那幾行回答）；答案要打開存過的結果時才多一段 recall_open（寫明哪幾筆）
+                src = agent.map_sources()
+                assert [len(src["背景的追蹤"]), len(src["背景的通知"])] == [2, 3], src
+                tail = agent.build_state_tail()
+                assert tail.endswith(drawers()) and f"- {sec['背景的追蹤']}：2 行——" in tail and f"- {sec['背景的通知']}：3 行——" in tail, tail[-600:]
+                assert not any(w in tail for w in ("「S2」：派車", "第二站到了跟我說", "事件丙")), "背景的內容不寫進動態區"
+                # 照地圖回本身不加字；答案要打開存過的結果時才多一段 recall_open（寫明哪幾筆）
                 agent._gate_mode = MAP
                 try:
-                    assert agent.build_state_tail().endswith(want), agent.build_state_tail()[-300:]
+                    assert agent.build_state_tail().endswith(drawers()), agent.build_state_tail()[-300:]
                     agent._gate_open = ["7", "9"]
-                    assert agent.build_state_tail().endswith(want + "\n\n" + prompt_files.load("harness/state_tail.md", "recall_open", rids="#7、#9"))
+                    assert agent.build_state_tail().endswith(drawers() + "\n\n" + prompt_files.load("harness/state_tail.md", "recall_open", rids="#7、#9"))
                 finally:
                     agent._gate_mode = agent._gate_open = None
+                # 背景再多也只是幾個數字（不用上限）
                 svc.st = {"problem": "讀不到事件資料庫", "trackings": [
                     {"status": "done", "line": f"「W{k:02d}」：派車 ✓ → 第 1 站 ✓ → 第 2 站 ✓ → 完成", "notices": [], "reminders": []} for k in range(60)]}
                 tail = agent.build_state_tail()
-                block = tail.split("## 背景（網頁的追蹤與提醒，程式寫的現況）\n")[1]
-                more = re.search(r"…（還有 (\d+) 行沒寫）$", block)
-                assert more and len(block) <= BACKGROUND_TAIL_CHARS + 30 and block.count("- 走完了：") + int(more.group(1)) == 61, block[-200:]
+                assert f"- {sec['背景的追蹤']}：60 行——" in tail and f"- {sec['背景的通知']}：1 行——" in tail and "W00" not in tail and "W59" not in tail \
+                    and "讀不到事件資料庫" not in tail, tail[-600:]
             finally:
                 track._service.pop("it", None)
             # CLI：直接叫、印結果與 #編號；會改東西的問 y/n；沒有網頁的背景照實說；都不叫模型
