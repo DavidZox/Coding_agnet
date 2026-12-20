@@ -372,6 +372,50 @@ def main():
                 shutil.rmtree(fake_dir)
             assert "zz_fake" not in agent.domain_registry()["domains"]
 
+        # ------------------------------------------------------------ 這裡有哪些領域（〈role〉第二十三次）
+        def t_domain_titles():
+            def role_and_tasks():
+                """主 session 的 system prompt：AGENT.md 的第一節（角色那一句）、交辦一節開頭那一句（沒有交辦一節是 None）。"""
+                system = agent.get_system_prompt()
+                assert "{domains}" not in system and "{titles}" not in system, "程式填的位置都要填掉"
+                role = system.split("\n## ")[1]
+                tasks = system.split("## Tasks（交辦")[1].split("\n")[1] if "## Tasks（交辦" in system else None
+                return role, tasks
+
+            def in_order(text, labels):
+                at = [text.find(x) for x in labels]
+                return -1 not in at and at == sorted(at)
+
+            labels = [composite.domain_label(d) for d in agent.domain_registry()["domains"].values()]
+            role, tasks = role_and_tasks()
+            assert len(labels) > 1 and in_order(role, labels), ("角色那一句照領域清單的順序列每個領域的標題", role[:300])
+            assert in_order(tasks, labels), ("交辦一節開頭也是同樣的標題", tasks)
+            domain_md = os.path.join(tmp, "skills_system", "DOMAIN.md")
+            with open(domain_md, encoding="utf-8") as f:
+                orig = f.read()
+            rows = [ln for ln in orig.split("## 共用的工具")[0].split("\n") if ln.startswith("- [")]
+            fake_dir = os.path.join(tmp, "skills_system", "zz_fake")
+            os.makedirs(fake_dir)
+            put(os.path.join(fake_dir, "SKILLS.md"), "# zz_fake：假的倉儲\n\n假的倉儲的庫存與出貨（唯讀）。\n不包含：別的。\n\n## 工具\n- [image_inspect](../tools/image_inspect.md)\n")
+            try:
+                put(domain_md, orig.replace(rows[-1] + "\n", rows[-1] + "\n- [zz_fake](zz_fake/SKILLS.md)\n"))
+                role, tasks = role_and_tasks()
+                assert in_order(role, labels + ["假的倉儲"]) and in_order(tasks, labels + ["假的倉儲"]), ("加一個領域，兩處都多一個", role[:300], tasks)
+                put(domain_md, orig.replace(rows[0] + "\n", ""))
+                role, tasks = role_and_tasks()
+                assert labels[0] not in role and labels[0] not in tasks and in_order(role, labels[1:]) and in_order(tasks, labels[1:]), \
+                    ("拿掉一個領域，兩處都少一個", role[:300], tasks)
+                put(domain_md, orig.replace("\n".join(rows) + "\n", ""))
+                assert not agent.domain_registry()["domains"]
+                role, tasks = role_and_tasks()
+                empty = prompt_files.load("harness/system_prompt.md", "domains_here", titles="")
+                assert empty.strip() and empty not in role and tasks is None, ("沒有領域：角色那一句不留空的位置、沒有交辦一節", role[:300])
+            finally:
+                put(domain_md, orig)
+                shutil.rmtree(fake_dir)
+            role, tasks = role_and_tasks()
+            assert in_order(role, labels) and "假的倉儲" not in role
+
         # ------------------------------------------------------------ 在等「對嗎？」
         def t_confirm():
             answered = []
@@ -1088,6 +1132,7 @@ def main():
 
         for name, fn in [("對話手冊與對話知識拓樸寫錯的指出哪一節（要看連不到也是）；有問題時照「直接回」做、不挑、主 session 沒有清單與目錄、通知寫明哪一節", t_handbook),
                          ("清單照手冊與領域的清單列（在主 session 的 system prompt）：加一個假的領域只有清單多一行；手冊、拓樸、提示、程式不寫領域的名稱或說法", t_list),
+                         ("這裡有哪些領域：角色那一句與交辦一節開頭照領域清單的順序列每個領域的標題；加一個、拿掉一個跟著變；沒有領域不留空的位置、沒有交辦一節", t_domain_titles),
                          ("在等「對嗎？」時打的對／不對：程式照做、不叫 AI、不進對話；打了別的照第一次回覆挑、目錄只寫有一行；問剛剛問什麼照那一行答", t_confirm),
                          ("對不到：在同一段對話裡再問一次，還是不行列按鈕；第二次對得到照那一種做", t_unmatched),
                          ("好幾個都像：做法不一樣只列那兩種（附理由）；兩個領域照交辦做；其中一種是問先前的先照先前的答", t_several),

@@ -25,9 +25,9 @@
   "total": 22
  },
  "gate_selftest": {
-  "label": "〈role〉第一段：問先前的照對話知識拓樸答（gate 12）、評測世界前後一致（chat 26）、工作包的名字（skills 128）（2026-12-19）",
-  "passed": 12,
-  "total": 12
+  "label": "〈role〉第二十三次：角色那一句與交辦一節開頭照領域清單填標題（gate 13）（2026-12-20）",
+  "passed": 13,
+  "total": 13
  },
  "integrity": {
   "label": "〈role〉拆乾淨：主 session 的字沒有領域的名稱（t_main_session_words）（2026-12-20）",

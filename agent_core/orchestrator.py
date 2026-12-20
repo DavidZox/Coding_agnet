@@ -185,6 +185,11 @@ class DomainMixin:
                 out.append((path, None))
         return tuple(out)
 
+    def domain_titles(self):
+        """這裡有哪些領域：每個領域的標題（DOMAIN.md 的順序），用「；」接（標題裡有頓號）；沒有領域是空的。主 session 自己的檔案不寫領域，
+        程式照領域清單填進角色那一句與交辦一節開頭（〈role〉第二十三次），加一個領域就多一個。"""
+        return "；".join(composite.domain_label(d) for d in self.domain_registry()["domains"].values())
+
     def domain_block(self):
         """system prompt 的「交辦」一節；沒有領域時是空的。"""
         reg = self.domain_registry()
@@ -192,7 +197,8 @@ class DomainMixin:
             return ""
         rows = [prompt_files.load("harness/system_prompt.md", "task_domain", title=composite.domain_label(d), intro=(d["intro"].split("\n") or [""])[0])
                 for d in reg["domains"].values()]
-        return prompt_files.load("harness/system_prompt.md", "tasks", domains="\n".join(rows), max=DOMAIN_ITEMS_MAX, tries=DOMAIN_ITEM_TRIES)
+        return prompt_files.load("harness/system_prompt.md", "tasks", titles=self.domain_titles(), domains="\n".join(rows),
+                                 max=DOMAIN_ITEMS_MAX, tries=DOMAIN_ITEM_TRIES)
 
     def _index_blocks(self):
         """技能索引（SKILLS.md）→ [[一節的每一行]]：第一塊是第一個 ## 之前的開頭，之後每一塊從 ## 標題開始（標題、> 開頭的說明、工具）。"""

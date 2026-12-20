@@ -1,6 +1,8 @@
 主對話的 system prompt 裡程式組進去的部分（agent_core/prompt.py 的 get_system_prompt，依序：AGENT.md → 工具回傳怎麼進上下文的規則
 （context_rules）→ 長期記憶 → 滾動摘要 → 使用者說過的話 → 過去的對話片段 → 技能索引 → 工具使用檢索清單）：各節的標題、長期記憶開頭的說明、
 接回舊摘要時的提醒。AGENT.md、Memory.md 本身各是一個檔案；清單在 tool_use_index.md。{名稱} 是程式填的值。
+這裡有哪些領域：程式照領域清單把每個領域的標題（用「；」接）填進 domains_here 的 {titles}、放進 AGENT.md 角色那一句的 {domains}，
+交辦一節開頭的 {titles} 也是同樣的標題；主 session 自己的字不寫領域（〈role〉第二十三次）。
 
 <!-- @memory_none -->
 No long-term memory.
@@ -42,9 +44,12 @@ No history summary yet.
 ## Available Skills (SKILLS.md)
 {skills}
 
+<!-- @domains_here -->
+，這裡有這幾個領域：{titles}
+
 <!-- @tasks -->
 ## Tasks（交辦：交給領域 session 做的事）
-下面「領域 session 能用的領域」列的事由領域 session 做：使用者這一句要某個領域查或做時，pick 挑那個領域的那一行，action 填「交辦」，只寫要做什麼：
+{titles}這些事由領域 session 做：使用者這一句要某個領域查或做時，pick 挑那個領域的那一行，action 填「交辦」，只寫要做什麼：
 `{"task": {"goal": "<要做什麼：一句做事的話>"}}`
 - goal：照使用者的話寫要找什麼、要做什麼（整件事，不要只寫第一步；接著前面的話問的——「那…呢」「它」——照前面的對話補完整；使用者說的名稱一字不改，對話裡提過的名稱、路徑、#編號可以帶進來；不要寫成步驟、工具或參數）。要回答的項目系統照使用者的原話分，不用寫。領域 session 選領域、一次用一個技能查（或照使用者的要求做），把每一步與回答整理成報告交給你。
 - 收到報告之後回答（action 是 null）要填 answers：報告最後列的每一項一筆（item 編號；status：answered 或 not_found；text：回答，查不到寫原因，報告寫的編號與數字照寫；refs：報告裡的出處），系統照項目排好給使用者、附出處那一行的原文；還要做別的動作時 answers 填 []。

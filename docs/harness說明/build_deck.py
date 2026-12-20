@@ -117,6 +117,8 @@ def paras(tf, items, size=14, color=T.TEXT_1, align=PP_ALIGN.LEFT, spacing=1.05,
             if opt.get("link"):
                 r.font.underline = True
                 LINKS.append((r, opt["link"]))
+            if opt.get("url"):          # 網址（參考資料）；跳到別張投影片的是 link
+                r.hyperlink.address = opt["url"]
 
 
 def rect(s, x, y, w, h, fill=None, tint=0.85, line=None, radius=0.06, shape=MSO_SHAPE.ROUNDED_RECTANGLE, lw=0.75, dash=False):
@@ -342,6 +344,10 @@ text(s, 7.0, y + 0.1, 6.0, 0.95, [[("紫色", {"size": 10.5, "bold": True, "colo
      fill=T.ACCENT_4, tint=0.93, check=False)
 text(s, 7.0, y + 1.15, 6.0, 0.5, [[("可以點：", {"size": 10, "bold": True, "color": T.ACCENT_1}),
                                   ("章節的按鈕、藍色字（放映時點；編輯畫面 Ctrl＋點）", {"size": 10})]], margin=0.02, check=False)
+text(s, 7.0, y + 1.6, 6.0, 0.75, [[("業界對照：", {"size": 10, "bold": True, "color": T.ACCENT_1}),
+                                  ("講到業界或論文也有在做的地方，後面接一張「業界對照」（左邊我們、中間業界或論文、右邊一樣嗎）；"
+                                   "最後是一覽與參考資料（", {"size": 10}), ("點這裡", {"size": 10, "color": T.ACCENT_1, "link": "peer_all"}),
+                                  ("；資料夾 docs/參考資料/）", {"size": 10})]], margin=0.02, check=False)
 
 # ---------------------------------------------------------------- 第 0 章
 section_mark("第 0 章　一張圖看全部")
@@ -679,10 +685,17 @@ for k, (head, say, ex) in enumerate(cards):
     text(s, x, y, 4.0, 2.65, [[(head, {"size": 13, "bold": True, "color": T.ACCENT_1})], [(say, {"size": 10.5})], [(ex, {"size": 9.5, "color": T.TEXT_2})]],
          fill=T.ACCENT_1, tint=0.93, after=6, name=head)
 
+# 業界對照（docs/參考資料/refs.py；peer_slides.py）：放在講同一件事的那一張後面，最後一節是一覽與參考資料
+import peer_slides   # noqa: E402  同一個資料夾
+peer_slides.load(sys.modules[__name__])
+for key in ("principles", "harness", "models"):
+    peer_slides.slide(key)
+
 # ---------------------------------------------------------------- 第 1 章（capture.py 錄的那一次；ask_slides.py）
 if D.get("ask"):
     import ask_slides   # noqa: E402  同一個資料夾：第 1 章一站一站
     ask_slides.build(sys.modules[__name__], D["ask"])
+    peer_slides.slide("walk")
 
 # ---------------------------------------------------------------- 第 4 章
 section_mark("第 4 章　資料：程式以外的文件")
@@ -701,6 +714,7 @@ for k in range(len(D["data"])):
             r.font.underline = True
             LINKS.append((r, ("data", k)))
 
+PEER_AFTER = {"conv": "first_gate", "domain": "lists", "map": "knowledge_map", "handbook": "runbook", "topology": "background"}
 for k, it in enumerate(D["data"]):
     s = content(it["title"], key=("data", k), sub=it["path"])
     x, w, y = 0.4, 4.3, 1.45
@@ -730,6 +744,8 @@ for k, it in enumerate(D["data"]):
                     sub=f"資料地圖 {tp['version']}；實線＝關係（欄位指到哪一節；同兩節之間的幾個欄位併成一條），虛線＝改了會影響事件；"
                         "圖由 deck_data.py 照地圖重畫（本機的 PlantUML）")
         picture(s, tp["png"], 0.4, 1.45, 12.5, 5.65)
+    if it["key"] in PEER_AFTER:
+        peer_slides.slide(PEER_AFTER[it["key"]])
 
 s = content("換一套系統，換的是這些文件：假的第二個系統走同一套程式")
 text(s, 0.4, 1.45, 6.1, 3.2, [[("怎麼知道程式真的是通用的", {"size": 13, "bold": True, "color": T.ACCENT_1})],
@@ -861,6 +877,8 @@ text(s, 0.35, 6.72, 12.6, 0.3, [[("每一句都記一筆：", {"size": 9, "bold"
                                ("logs/gate_jobs/<編號>/（原話、目錄、清單、第一次回覆（挑的與為什麼）、載入的每一行、名字在哪一筆的內容裡、照先前的答、程式決定的、人按了什麼、版本、花多久）", {"size": 9})]],
      margin=0.02, check=False)
 
+peer_slides.slide("routing")
+
 # 第一段（問先前的，使用者 12-19 第七次提、第八次定的流程：挑 → 按需載入 → 補齊 → 按鈕附理由；12-20 第三版起都在主 session 的同一段對話裡）：
 # 一句「S1 到哪了？」走一次。目錄、載入的那幾行、按鈕與理由是 deck_data.recall_walk 照現在的程式算的；挑的與 ④ 回的是第一關的真模型量測裡
 # 26b 這一句第一次真的回的（deck_data --recall；沒給是格式的例子）。
@@ -968,7 +986,9 @@ if D.get("main_calls"):
 if D.get("vision"):
     import vision_slides   # noqa: E402  同一個資料夾：第 8 章看圖
     vision_slides.build(sys.modules[__name__], D["vision"])
+    peer_slides.slide("vision")
 
+peer_slides.refs_section()
 resolve_links()
 prs.save(OUT)
 

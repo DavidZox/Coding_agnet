@@ -138,7 +138,8 @@ Coding_agnet/            （資料夾名稱沿用；原本的 coding agent 已�
 ├── evals/               評測：chat/、skills/、ops/、extract/、repo/、edg/、domain/、integrity/、phase_check.py、baselines/；
 │                        results/（.gitignore）
 ├── doc/                 文件（現在的程式）；diagrams/（圖的 .puml）、images/（產生的 PNG）、archive/（第一～九輪的根因版本，只供閱讀）
-├── docs/                〈框架討論紀錄.md〉：單一迴圈的框架的討論與決定；〈調度系統資訊統整規劃書.md〉；〈視覺模態說明.md〉：看圖的能力（圖在 images/、來源在 diagrams/）
+├── docs/                〈框架討論紀錄.md〉：單一迴圈的框架的討論與決定；〈調度系統資訊統整規劃書.md〉；〈視覺模態說明.md〉：看圖的能力（圖在 images/、來源在 diagrams/）；
+│                        harness說明/（系統說明簡報與產生它的腳本）；參考資料/（業界做法與論文）
 └── logs/                執行時產生：工具回傳存檔、檢索清單、軌跡、摘要、extract_jobs/、
                          domain_jobs/、edg_jobs/（.gitignore）
 ```
@@ -152,5 +153,7 @@ Coding_agnet/            （資料夾名稱沿用；原本的 coding agent 已�
 - 〈[長期願景](doc/長期願景.md)〉：AGV/AMR 車隊調度場景的構想、心跳機制與定時任務要注意的事
 - 〈[調度系統資訊統整規劃書](docs/調度系統資訊統整規劃書.md)〉：打算怎麼走到調度系統——第 0 階段收斂（開關拿掉、一條路），接著對齊最新的調度系統、有人問才統整、總覽有狀況時主動統整、旁觀試跑、一步一步加上操作（之後會改）
 - 〈[視覺模態說明](docs/視覺模態說明.md)〉：看圖的能力做到哪裡——切塊放大走一遍、真實工廠照片的測試、佔據地圖與拓撲圖的整合、26b 與 e4b 的比較（有圖；程式改了就更新）
+- 〈[harness 系統說明簡報](docs/harness說明/README.md)〉：整個 harness 怎麼運作——走一遍真的例子、每一站照的是哪幾行，相關的那一張後面附業界對照
+- 〈[參考資料](docs/參考資料/README.md)〉：討論時查過的業界做法與論文——每一份說了什麼、跟我們的哪一塊對照（簡報的業界對照讀同一份）
 - 〈[評測](evals/README.md)〉
 - 圖的來源在 `doc/diagrams/`，怎麼重新產生見〈[文件導覽](doc/README.md)〉

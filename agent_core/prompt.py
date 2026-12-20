@@ -149,10 +149,8 @@ class PromptMixin:
 
     # ---------------------------------------------------------------- system prompt（不常變的部分）
     def get_system_prompt(self):
-        profile = ""
-        if os.path.exists(self.profile_file):
-            with open(self.profile_file, "r", encoding="utf-8") as f:
-                profile = f.read().strip()
+        titles = self.domain_titles()          # 這裡有哪些領域：程式照領域清單填進角色那一句（AGENT.md 的 {domains}；〈role〉第二十三次）
+        profile = prompt_files.load("AGENT.md", domains=_sp("domains_here", titles=titles) if titles else "").strip()
         skills = self.skills_index_text()      # 領域的工具交給領域做，不列（orchestrator.py）
         blocks = [
             profile,
