@@ -1,6 +1,7 @@
 # robotics_infra：容器與 ROS 2
 
 正在跑的系統：容器的狀態、log、設定與啟停，容器裡的 ROS 2 topic、node、參數（現在的值、發布訊息）。
+管的東西：容器、ROS 2 的 topic、node、參數
 不包含：工作目錄裡的檔案（程式碼、設定檔、文字的 log 檔：repo_analysis）、調度系統的工作包、站點與場域地圖、機器人停在哪一站、要去哪一站、卡住了沒、授權交握（rmf_dispatch）。
 
 ## 做法

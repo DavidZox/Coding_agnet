@@ -47,6 +47,7 @@ _QUOTE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")    # quote 裡的一�
 _OF = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9_][A-Za-z0-9_./-]*)\s*的\s*(?=([A-Za-z0-9_][A-Za-z0-9_./-]*))")   # 原文的「<a> 的 <b>」（<b> 在 lookahead 裡：「x 的 a 的 b」兩組都找得到）
 _WORD_SPLIT = re.compile(r"[、,，;；\n]+")      # 搜尋的字用「、」分開（英文的詞組裡的空白不分）
 _ENTRY = re.compile(r"^- \[([A-Za-z0-9_]+)\]\(([^)]+)\)")
+THINGS_MARK = "管的東西："      # 領域 SKILLS.md 開頭說明裡的一行：這個領域管的東西（名詞、頓號分開）；只給主 session 的角色那一句（〈role〉寫法二）
 _QUOTES = "\"'`「」『』“”‘’"
 _REF_GROUPS = (("import", "import", "處"), ("assign", "指定", "處"), ("ref", "其他用到", "處"))   # AST 分的定義與呼叫以外的用到（code_ast_reader --refs）
 
@@ -91,9 +92,10 @@ def domain_label(d):
 
 
 def load_domain(base_path, tools_dir, name):
-    """skills_system/<領域>/SKILLS.md 與它列的有骨架的技能 → {"name", "title", "intro", "skills": {名稱: 規格}, "catalog": {名稱: 那一行的說明},
-    "tools", "practice", "problems"}。intro 是開頭的說明（含「不包含」）；practice 是〈做法〉一節；tools 是〈工具〉列的單步工具。"""
-    out = {"name": name, "title": name, "intro": "", "skills": {}, "catalog": {}, "tools": [], "practice": "", "problems": []}
+    """skills_system/<領域>/SKILLS.md 與它列的有骨架的技能 → {"name", "title", "intro", "things", "skills": {名稱: 規格}, "catalog": {名稱: 那一行的說明},
+    "tools", "practice", "problems"}。intro 是開頭的說明（含「不包含」）；things 是開頭說明裡「管的東西：」那一行（不在 intro 裡：領域 session 看到的字不變）；
+    practice 是〈做法〉一節；tools 是〈工具〉列的單步工具。"""
+    out = {"name": name, "title": name, "intro": "", "things": "", "skills": {}, "catalog": {}, "tools": [], "practice": "", "problems": []}
     try:
         with open(os.path.join(base_path, name, "SKILLS.md"), encoding="utf-8") as f:
             lines = f.read().split("\n")
@@ -106,6 +108,8 @@ def load_domain(base_path, tools_dir, name):
     for ln in lines[1:]:
         if ln.startswith("## "):
             section = ln[3:].strip()
+        elif section is None and ln.startswith(THINGS_MARK):
+            out["things"] = ln[len(THINGS_MARK):].strip()
         elif section is None:
             intro.append(ln)
         elif section == "做法":

@@ -47,6 +47,9 @@ No history summary yet.
 <!-- @domains_here -->
 ，這裡有這幾個領域：{titles}
 
+<!-- @domain_things -->
+{title}（{things}）
+
 <!-- @tasks -->
 ## Tasks（交辦：交給領域 session 做的事）
 {titles}這些事由領域 session 做：使用者這一句要某個領域查或做時，pick 挑那個領域的那一行，action 填「交辦」，只寫要做什麼：

@@ -98,7 +98,8 @@ def refs_section():
     titles = {t["key"]: t["title"] for t in R["TOPICS"]}
     cols, h = [[]], 0.0
     for r in R["REFS"]:
-        meta = "，".join(x for x in (r["org"], r["year"], r["kind"]) if x) + (f"；查於 {r['found'][5:]}" if r.get("found") else "")
+        meta = "，".join(x for x in (r["org"], r["year"], r["kind"]) if x) + (f"；查於 {r['found'][5:]}" if r.get("found") else "") + \
+            ("；資料夾有原文" if r.get("copies") else "")
         use = "用在：" + "、".join(dict.fromkeys(where[r["id"]])) if r["id"] in where else "主題：" + titles[r["topic"]]
         need = (lines_needed(f"[{r['id']}] {r['title']}（{meta}）", 6.2, 8.5) * 8.5 + lines_needed(r["url"], 6.2, 7) * 7
                 + lines_needed(use, 6.2, 7) * 7) * 1.1 / 72 + 0.03

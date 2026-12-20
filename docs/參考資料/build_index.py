@@ -1,10 +1,11 @@
 """照 refs.py 重寫同一個資料夾的 README.md（一覽、簡報裡的每一張業界對照、照主題的清單、怎麼更新）。不是專案的程式。
 
 用法：~/aiagent_venv_env/.venv/bin/python -B docs/參考資料/build_index.py
-編號、名稱、網址、摘要只寫在 refs.py；簡報（docs/harness說明/peer_slides.py）讀同一份。
+編號、名稱、網址、摘要只寫在 refs.py；簡報（docs/harness說明/peer_slides.py、視覺模態簡報那一張的 vision_slide.py）讀同一份。
 """
 import os
 import runpy
+from urllib.parse import quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -32,6 +33,7 @@ def main():
         for row in c["rows"]:
             for i in row["refs"]:
                 used_in.setdefault(i, []).append(c["title"])
+    n_copies = sum(len(x.get("copies", [])) for x in refs)
     out = [
         "# 參考資料：業界的做法與論文",
         "",
@@ -42,6 +44,8 @@ def main():
         "> 「要注意」是整理時沒把握的地方（只看了摘要、廠商自己說的、出處對不上…）。",
         "> 以前放過的：`docs/手冊優先/`（12-07～12-17：〈04_業界與論文〉與 RCACopilot 的 PDF，全文在 git bbcfd1d）、`報告_框架還是模型/`",
         "> （12-11 的報告，git 557077b），12-17 整理 repo 時濃縮進規劃書附錄 A、B 後刪掉；它們引用的資料都在這份清單裡。",
+        f"> 原文：論文照授權——允許轉載的（CC BY）放一份在 `原文/`（{n_copies} 份；作者、出處、版本、授權在 `原文/README.md`），"
+        "arXiv 預設授權與限非商用的只留網址；網頁（官方文件、部落格、GitHub、模型卡）只留網址（多半沒有開放授權，內容也會更新）。",
         "",
         "## 一覽：我們的每一塊、業界或論文怎麼做、一樣嗎",
         "",
@@ -68,21 +72,49 @@ def main():
             ours = x["ours"] + (f"（簡報：{'、'.join(dict.fromkeys(used_in[x['id']]))}）" if x["id"] in used_in else "")
             more = "".join(f"<br>另見：<{u}>" for u in x.get("more", []))
             says = x["says"] + (f"<br>要注意：{x['note']}" if x.get("note") else "")
-            out.append(f"| <a id=\"{x['id']}\"></a>{x['id']} | [{cell(x['title'])}]({x['url']})<br>{cell(meta)}{more} | {cell(says)} | {cell(ours)} |")
+            lic = (f"<br>授權：{x['license']}" if x.get("license") else "") + "".join(
+                f"<br>原文：[{c['file']}]({quote(c['file'])})" for c in x.get("copies", []))
+            out.append(f"| <a id=\"{x['id']}\"></a>{x['id']} | [{cell(x['title'])}]({x['url']})<br>{cell(meta)}{more}{lic} | {cell(says)} | {cell(ours)} |")
         out.append("")
     out += [
         "## 怎麼更新",
         "",
         "1. 查了新的：在 `refs.py` 的 `REFS` 加一筆（編號接著排，舊的編號不要改——簡報與文件照編號引用）；「說了什麼」只寫原文有的，沒把握的寫在 note。",
         "   要放進簡報的對照寫在 `COMPARE`（一項一張；放在哪一張後面由 `docs/harness說明/build_deck.py` 照 key 叫）。",
-        "2. 重寫這一頁：`~/aiagent_venv_env/.venv/bin/python -B docs/參考資料/build_index.py`",
-        "3. 重產簡報：`docs/harness說明/README.md`〈重產〉的 2、3。",
+        "   新的論文先查授權（arXiv 的論文頁或 OAI-PMH 的 license；會議論文看 OpenReview）：CC BY 的下載固定版本放 `原文/`、在 `copies` 寫作者、出處、",
+        "   版本；arXiv 預設授權、限非商用、沒寫授權的只留網址。",
+        "2. 重寫這一頁與 `原文/README.md`：`~/aiagent_venv_env/.venv/bin/python -B docs/參考資料/build_index.py`",
+        "3. 重產簡報：`docs/harness說明/README.md`〈重產〉的 2、3；改了 `COMPARE` 的「vision」再重做視覺模態簡報那一張："
+        "`~/tools/pptx_venv/bin/python docs/參考資料/vision_slide.py`（換掉舊的那一張，其他張不動；轉出來看一次版面）。",
         "4. 搜尋紀錄：`~/aiagent_venv_env/.venv/bin/python -B docs/參考資料/extract_web.py`（讀這台的 Claude Code 對話紀錄；只抽網路搜尋與讀網頁）。",
         "",
     ]
     with open(os.path.join(HERE, "README.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(out))
     print(os.path.join(HERE, "README.md"), len(refs), "份")
+    copies(refs)
+
+
+def copies(refs):
+    """原文/README.md：每一份副本的作者、出處、版本、授權（CC BY 要寫出處）；檔案要在、副本以外的檔案要列進來。"""
+    rows = [(x, c) for x in refs for c in x.get("copies", [])]
+    d = os.path.join(HERE, "原文")
+    missing = [c["file"] for _, c in rows if not os.path.exists(os.path.join(HERE, c["file"]))]
+    extra = sorted(set(f for f in os.listdir(d) if f.endswith(".pdf")) - {os.path.basename(c["file"]) for _, c in rows}) if os.path.isdir(d) else []
+    if missing or extra:
+        raise SystemExit(f"[ERROR] 原文/ 跟 refs.py 的 copies 對不上：少了 {missing}；沒列的 {extra}")
+    out = ["# 原文：允許轉載的論文", "",
+           "> 授權允許轉載（CC BY 4.0）的論文放一份在這裡，原樣沒改；其他的只留網址（`../README.md`）。這一頁由 `../build_index.py` 照 `../refs.py` 產生。",
+           f"> {len(rows)} 份；授權是 2026-12-20 查的（arXiv 的 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>。", "",
+           "| 檔案 | 清單 | 論文 | 作者 | 出處與版本 | 授權 |", "|---|---|---|---|---|---|"]
+    for x, c in rows:
+        name = os.path.basename(c["file"])
+        out.append(f"| [{name}]({quote(name)}) | [{x['id']}](../README.md#{x['id']}) | {cell(c['title'])} | {cell(c['authors'])} | "
+                   f"[{c['version']}]({c['source']}) | {c['license']} |")
+    out.append("")
+    with open(os.path.join(d, "README.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(out))
+    print(os.path.join(d, "README.md"), len(rows), "份")
 
 
 if __name__ == "__main__":

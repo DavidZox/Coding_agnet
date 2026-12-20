@@ -149,7 +149,7 @@ class PromptMixin:
 
     # ---------------------------------------------------------------- system prompt（不常變的部分）
     def get_system_prompt(self):
-        titles = self.domain_titles()          # 這裡有哪些領域：程式照領域清單填進角色那一句（AGENT.md 的 {domains}；〈role〉第二十三次）
+        titles = self.domain_titles(things=True)   # 這裡有哪些領域與各管什麼：程式照領域清單填進角色那一句（AGENT.md 的 {domains}；〈role〉第二十三次、寫法二）
         profile = prompt_files.load("AGENT.md", domains=_sp("domains_here", titles=titles) if titles else "").strip()
         skills = self.skills_index_text()      # 領域的工具交給領域做，不列（orchestrator.py）
         blocks = [

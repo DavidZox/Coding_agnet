@@ -31,7 +31,7 @@ PY = sys.executable
 
 OFFLINE = [("skills", "技能自我測試", ["evals/skills/selftest.py"]),
            ("chat_selftest", "主對話自我測試", ["evals/chat/selftest.py"]),
-           ("gate_selftest", "第一關的自我測試（對話手冊與對話知識拓樸寫錯指出哪一節、清單照手冊與領域的清單列、角色那一句與交辦一節開頭照領域清單填標題、對／不對由程式接、主 session 在同一段對話裡"
+           ("gate_selftest", "第一關的自我測試（對話手冊與對話知識拓樸寫錯指出哪一節、清單照手冊與領域的清單列、角色那一句與交辦一節開頭照領域清單填標題（角色那一句再接管的東西）、對／不對由程式接、主 session 在同一段對話裡"
                              "第一次回覆先挑、對不到、好幾個都像、按鈕附理由、第一次回覆能用就不再叫、交辦的 goal 核對名字、動態區只有目錄、問先前的先翻抽屜"
                              "（名字在存過的結果的內容裡直接打開那一筆、沒有就交回重挑）、照那幾行答（出處與名字程式核對）、每一句存一筆）", ["evals/gate/selftest.py"]),
            ("extract_selftest", "提煉自我測試", ["evals/chat/extract_selftest.py"]),
