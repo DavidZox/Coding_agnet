@@ -74,7 +74,8 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
       **harness/gate.md**（第一關，〈role〉第一步、第一段）：
       system（從程式列的清單挑一種、問的是目錄裡先前的東西挑問先前的、
       兩行都像填兩個、先寫為什麼）、user（人說的話、目錄、清單）、
-      index_*（目錄每一行的寫法）、state_*（載入時存過的結果與在等的「對嗎？」的寫法）、
+      index_*（目錄每一行的寫法；index_none：先前的東西都沒有時只寫的那一句）、
+      state_*（載入時存過的結果與在等的「對嗎？」的寫法）、
       again（對不到再問一次）、answer_*（照那幾行答：只照程式載入的那幾行、
       寫照哪幾行；答案在存過的結果裡 answer 留空；沒寫到都留空）、
       program_task／program_answer（程式寫好的那一則的 thought 與 reply）
@@ -186,7 +187,8 @@ package "用到它們的 session" {
     **第一關**（agent_core/gate.py；人說的每一句）：gate_schema(編號)
     （reason 先寫、pick 是清單的編號一個或兩個）；不看對話歷史；
     挑了問先前的再叫一次 recall_schema(行數)（reason、lines 只能是載入的編號、
-    answer），程式核對照的行；程式照挑的那一種接著做，每一句存一筆 logs/gate_jobs/
+    answer），程式核對照的行（照的是存過的結果一律交給主模型打開）；
+    程式照挑的那一種接著做，每一句存一筆 logs/gate_jobs/
   ]
   rectangle S_HEAR #FFF2CC [
     **聽懂人說的話**（agent_core/hear.py；網頁的 remind）：
