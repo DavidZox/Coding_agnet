@@ -68,20 +68,21 @@ def parts():
                   (R("web_app/flows.py", "def direct_turn"), "「/」直接叫")],
          "data": []},
         {"name": "第一關", "lane": "前景", "who": "程式＋AI", "what": "人說的每一句先過：程式先接確定的（「/」、按鈕、在等「對嗎？」時打的對／不對）；"
-                                                              "其他的照對話手冊列清單、AI 只看目錄挑一種，程式照那一種做（直接回、問先前的、自己做、交辦、列按鈕）；"
-                                                              "問先前的：程式照「要看」載入對話知識拓樸那幾節、AI 照那幾行答、程式核對出處",
+                                                              "其他的由主 session 在同一段對話裡的第一次回覆從對話手冊的清單挑一種，程式照那一種做（直接回、問先前的、自己做、交辦、列按鈕）；"
+                                                              "問先前的：程式照「要看」載入對話知識拓樸那幾節，名字在存過的結果的內容裡就打開那一筆，其他的在同一段對話裡照那幾行答、程式核對出處",
          "refs": [(R("agent_core/gate.py", "def start_turn"), "一句進來"), (R("agent_core/gate.py", "def options"), "照手冊列清單"),
-                  (R("agent_core/gate.py", "def decide"), "照挑的決定"), (R("agent_core/gate.py", "def recall"), "照先前的答"),
-                  (R("agent_core/gate.py", "def settle"), "照結果決定")],
+                  (R("agent_core/gate.py", "def _gate_first"), "第一次回覆"), (R("agent_core/gate.py", "def decide"), "照挑的決定"),
+                  (R("agent_core/gate.py", "def _gate_recall"), "問先前的"), (R("agent_core/gate.py", "def settle"), "照結果決定")],
          "data": ["skills_system/conversation.md", "skills_system/conversation_map.md", "prompts/harness/gate.md"]},
-        {"name": "主對話（主 session）", "lane": "前景", "who": "AI", "what": "照第一關挑的做：直接回答、用自己的技能、打開存過的結果（問先前的答案在那一筆裡面）；交辦的報告回來依報告回答",
-         "refs": [(R("agent_core/prompt.py", "def get_system_prompt"), "組 system prompt"), (R("agent_core/conversation.py", "def ask_ai"), "叫模型")],
+        {"name": "主對話（主 session）", "lane": "前景", "who": "AI", "what": "管對話與存檔回想：第一次回覆能用就是回覆；打開存過的結果（問先前的答案在那一筆裡面）；交辦的報告回來依報告回答",
+         "refs": [(R("agent_core/prompt.py", "def get_system_prompt"), "組 system prompt"), (R("agent_core/prompt.py", "def build_state_tail"), "動態區"),
+                  (R("agent_core/conversation.py", "def ask_ai"), "叫模型")],
          "data": ["prompts/AGENT.md"]},
-        {"name": "交辦", "lane": "前景", "who": "程式", "what": "交辦單第一次由程式照原話組（要做什麼＝原話，每一句一項）；主對話只帶沒答到的再交辦；核對原話，開領域 session",
-         "refs": [(R("agent_core/gate.py", "def task_of"), "照原話組"), (R("agent_core/orchestrator.py", "def run_task"), "交辦")],
+        {"name": "交辦", "lane": "前景", "who": "程式", "what": "交辦單第一次由程式寫（要做什麼＝第一次回覆寫的 goal，名字核對過、沒過照原話；每一句原話一項）；主對話只帶沒答到的再交辦；核對原話，開領域 session",
+         "refs": [(R("agent_core/gate.py", "def task_of"), "照欄位寫"), (R("agent_core/orchestrator.py", "def run_task"), "交辦")],
          "data": ["skills_system/DOMAIN.md"]},
         {"name": "領域 session", "lane": "前景", "who": "AI", "what": "選領域 → 選一個技能與參數 → 看結果 → 再選或回報；每一步的狀態由程式管、全部存檔",
-         "refs": [(R("agent_core/domain_session.py", "class DomainSession"), "領域 session")],
+         "refs": [(R("agent_core/domain_session.py", "class DomainSession"), "領域 session"), (R("agent_core/prompt.py", "def build_domain_tail"), "自己的動態區：容器、ROS 2")],
          "data": ["skills_system/<領域>/SKILLS.md", "prompts/domain/session.md"]},
         {"name": "技能", "lane": "前景", "who": "程式", "what": "照規格執行腳本（第一行 [PASS]／[ERROR]）；會改狀態的先過確認關卡；人打「/技能名 參數」的照規格讀參數、直接執行（不叫 AI）",
          "refs": [(R("agent_core/dispatch.py", "def run_tool"), "執行"), (R("agent_core/guard.py", "def guard_check"), "確認關卡"),
@@ -116,18 +117,22 @@ def ai_calls():
     """harness 叫 AI 的每一個地方：什麼時候（由程式判）、給它看什麼、它只能回什麼、程式怎麼收。"""
     R = ref
     return [
-        {"where": "第一關", "when": "人說了一句（「/」、按鈕、在等「對嗎？」時打的對／不對以外）",
-         "sees": "prompts/harness/gate.md＋人說的話＋目錄（對話知識拓樸每一節現在有幾行，不給內容）＋程式照對話手冊列的清單",
-         "reply": "reason、pick（清單上的編號，一個或兩個）", "check": "編號不在清單上再問一次，還是不行列按鈕；兩個做法不一樣只列那兩個按鈕（其中一個是問先前的不算）",
-         "refs": [R("agent_core/schemas.py", "def gate_schema"), R("agent_core/gate.py", "def ask(")]},
-        {"where": "照先前的答", "when": "第一關挑了問先前的，程式照手冊的「要看」載入的那幾節有東西",
-         "sees": "prompts/harness/gate.md 的 answer_*＋人說的話＋程式載入的那幾行（一行一個編號）",
-         "reply": "reason、lines（答案在哪幾行）、answer", "check": "編號要是載入的、有答案一定要有行，不對再問一次；照的是存過的結果一律交給主對話打開，別的節答到了程式直接回，沒寫到列按鈕附理由",
-         "refs": [R("agent_core/schemas.py", "def recall_schema"), R("agent_core/gate.py", "def recall(")]},
-        {"where": "主對話", "when": "第一關挑了直接回、自己做，或問先前的照的是存過的結果；工具或交辦的結果回來", "sees": "prompts/AGENT.md＋程式組的幾節（技能索引、交辦、動態區：含背景現況）＋之前的對話（含「/」直接叫的結果）",
+        {"where": "第一關", "when": "人說了一句（「/」、按鈕、在等「對嗎？」時打的對／不對以外）：主 session 這一句的第一次回覆",
+         "sees": "主 session 的整段對話＋這一句；system prompt 多對話手冊的清單（第一關的每一種一行、領域的事每個領域一行）；動態區有目錄（對話知識拓樸每一節現在有幾行，不給內容）",
+         "reply": "reason、pick（清單上的編號，一個或兩個），後面照舊 thought、reply、action（交辦只寫 goal）",
+         "check": "編號不在清單上在同一段對話裡再問一次，還是不行列按鈕；程式照 pick 做、不照 reply 說的；交辦的 goal 核對名字（人說的沒掉、沒有編的），沒過照原話",
+         "refs": [R("agent_core/schemas.py", "def first_schema"), R("agent_core/gate.py", "def _gate_first")]},
+        {"where": "照先前的答", "when": "第一關挑了問先前的，程式照手冊的「要看」載入的那幾節有東西、人說的名字都在那幾行裡",
+         "sees": "同一段對話裡再問一次：prompts/harness/gate.md 的 recall_ask＋程式載入的那幾行（一行一個編號）",
+         "reply": "reason、lines（答案在哪幾行）、answer",
+         "check": "編號要是載入的、有答案一定要有行、人問的名字要在照的那幾行裡，不對再問一次；照的是存過的結果一律交給主對話打開，別的節答到了程式直接回，"
+                  "沒寫到列按鈕附理由。名字不在那幾行：程式先翻存過的結果的內容，都找到了直接打開那一筆（不問這一次），哪裡都沒有交回重挑一次",
+         "refs": [R("agent_core/schemas.py", "def recall_schema"), R("agent_core/gate.py", "def _gate_recall")]},
+        {"where": "主對話", "when": "第一次回覆不能直接用、問先前的要打開存過的結果、工具或交辦的結果回來",
+         "sees": "prompts/AGENT.md＋程式組的幾節（技能索引、交辦、對話手冊的清單）＋之前的對話（含第一次回覆、「/」直接叫的結果）＋動態區（工作目錄、目錄、要打開的那幾筆）",
          "reply": "thought、reply、answers、action（交辦或技能）", "check": "原話、出處、沒做卻說做了；對不上交回一次",
          "refs": [R("agent_core/schemas.py", "def agent_reply_schema"), R("agent_core/turn_guard.py", "def reply_check")]},
-        {"where": "領域 session", "when": "交辦之後，每一步", "sees": "prompts/domain/session.md＋領域與技能清單＋任務＋到目前的經過",
+        {"where": "領域 session", "when": "交辦之後，每一步", "sees": "prompts/domain/session.md＋領域與技能清單＋任務＋到目前的經過＋自己的動態區（工作目錄、容器、ROS 2 Workspace；沒有主 session 的目錄）",
          "reply": "選領域／選技能與參數／回報（三種狀態，程式決定這一步能選哪幾種）", "check": "參數照規格、回報的出處照存檔與收據",
          "refs": [R("agent_core/schemas.py", "def domain_session_schema"), R("agent_core/domain_session.py", "class DomainSession")]},
         {"where": "提煉", "when": "結果太長，放不進對話", "sees": "prompts/extract/worker.md、merger.md＋那一段原文＋要回答的問題",
@@ -187,8 +192,8 @@ def data_items(run, ask=""):
          "snips": [lines("skills_system/conversation.md", c_conf, c_conf + 5), lines("skills_system/conversation.md", c_recall, c_recall + 5),
                    lines("skills_system/conversation.md", c_task, c_task + 3)]},
         {"key": "convmap", "title": "對話知識拓樸（主 session 先前的東西）", "path": "skills_system/conversation_map.md",
-         "what": "這段對話裡先前的東西有哪幾種、程式從哪裡讀、給 AI 看什麼、人會怎麼說、彼此的關係；第一關只看它的目錄（每一節現在有幾行），"
-                 "挑了問先前的，程式才照手冊的「要看」載入那幾節（一行一個編號），AI 只照那幾行答",
+         "what": "這段對話裡先前的東西有哪幾種、程式從哪裡讀、給 AI 看什麼、人會怎麼說、彼此的關係；主 session 只看它的目錄（每一節現在有幾行），"
+                 "挑了問先前的，程式才照手冊的「要看」載入那幾節（一行一個編號），AI 只照那幾行答（名字在存過的結果的內容裡時程式請主 session 打開那一筆）",
          "who": [(R("agent_core/convmap.py", "def parse"), "讀、寫錯的指出哪一節"), (R("agent_core/gate.py", "def index_lines"), "第一關的目錄"),
                  (R("agent_core/convmap.py", "def numbered"), "照「要看」載入、一行一個編號"), (R("agent_core/gate.py", "def map_sources"), "每一個來源現在的每一行")],
          "grow": "多一種先前的東西＝多一節＋程式多讀一個來源（來源只能寫程式認得的幾個）；對話手冊的「要看」寫它的名字，程式核對連得到",
@@ -337,10 +342,10 @@ def topology_png():
 
 
 def recall_walk(gate_dir=""):
-    """第 4 章「問先前的怎麼走」（〈role〉第一段）：背景在追 S1 時人問「S1 到哪了？」（背景那幾行是主對話評測 bg_* 的那一份，照模擬的 S1 寫的）——
-    第一關看的目錄、程式照「要看」載入的那幾行、答到了答案下面的按鈕與理由、沒寫到列的按鈕，都由現在的程式算（gate、convmap）；
-    ④ AI 回的：gate_dir（第一關的真模型量測 evals/gate/run.py 的結果目錄）給了就用 26b 這一句第一次真的回的（那一次載入的跟現在的程式算的
-    不一樣就停），沒給是格式的例子。"""
+    """第 4 章「問先前的怎麼走」（〈role〉第一段；第三版起在主 session 的同一段對話裡）：背景在追 S1 時人問「S1 到哪了？」（背景那幾行是主對話評測
+    bg_* 的那一份，照模擬的 S1 寫的）——主 session 看的目錄、程式照「要看」載入的那幾行、答到了答案下面的按鈕與理由、沒寫到列的按鈕，都由現在的
+    程式算（gate、convmap）；挑的與 ④ 回的：gate_dir（第一關的真模型量測 evals/gate/run.py 的結果目錄）給了就用 26b 這一句第一次真的回的
+    （那一次載入的跟現在的程式算的不一樣就停），沒給是格式的例子。"""
     from evals.chat.scenarios import _BG_LINES
     book, bad = gate.load(SK)
     assert not bad, bad
@@ -367,43 +372,46 @@ def recall_walk(gate_dir=""):
         names = {o["id"]: o["title"] for o in opts}
         real = {"dir": os.path.basename(os.path.normpath(gate_dir)), "model": real["model"], "pick": [names[i] for i in real["ai"]["pick"]],
                 "gate_ms": real["ai"]["ms"], "answer_ms": real["answer"]["ms"], "case": real["decision"]["case"]}
-    found = gate.settle({"action": gate.MAP, "picked": [recall, dom], "then": dom}, example, loaded, opts)
-    missing = gate.settle({"action": gate.MAP, "picked": [recall], "then": None}, {"lines": [], "answer": ""}, loaded, opts)
+    said = "S1 到哪了？"
+    found = gate.settle({"action": gate.MAP, "picked": [recall, dom], "then": dom}, example, loaded, opts, said)
+    missing = gate.settle({"action": gate.MAP, "picked": [recall], "then": None}, {"lines": [], "answer": ""}, loaded, opts, said)
     assert found["case"] == gate.FOUND and found["buttons"] and missing["case"] == gate.MISSING, (found, missing)
     R = ref
-    return {"said": "S1 到哪了？", "index": gate.index_lines(book["map"], current), "kind": recall["kind"], "look": recall["look"],
+    return {"said": said, "index": gate.index_lines(book["map"], current), "kind": recall["kind"], "look": recall["look"],
             "domain": dom["title"], "loaded": [{k: x[k] for k in ("n", "section", "text")} for x in loaded], "example": example, "real": real,
             "follow": [{"text": b["label"], "reason": b["why"]} for b in found["buttons"]], "ask_found": gate.ASKS[gate.FOUND],
             "ask_missing": gate.ASKS[gate.MISSING], "missing": [{"text": b["label"], "reason": b["why"]} for b in missing["buttons"]],
             "versions": {"handbook": book["version"], "map": book["map"]["version"]},
             "refs": [(R("agent_core/gate.py", "def index_lines"), "目錄"), (R("agent_core/convmap.py", "def numbered"), "照「要看」載入"),
-                     (R("agent_core/gate.py", "def recall("), "④ 叫 AI、核對出處"), (R("agent_core/gate.py", "def settle"), "照結果決定")]}
+                     (R("agent_core/gate.py", "def inside"), "名字在存過的結果的內容裡"),
+                     (R("agent_core/gate.py", "def _gate_recall"), "④ 同一段對話再問、核對出處"), (R("agent_core/gate.py", "def settle"), "照結果決定")]}
 
 
-def main_calls(calls, perf_dir):
-    """第 4 章「主 session 的 AI：同一個模型分三次叫」（〈role〉第九次，使用者問進手冊的 AI 是不是跟主 session 分開了）：
-    什麼時候叫、看到什麼、回什麼照 ai_calls（現在的程式）；長度與時間照量的那一次——主對話評測的結果目錄（evals/chat/run.py 的 runs.jsonl，
-    每一次叫模型記一筆 perf：kind、prompt_tokens、prompt_ms＋eval_ms），每一種取中位數。perf_dir 沒給就只有程式的部分。"""
+def main_calls(calls, gate_dir):
+    """第 4 章「主 session 的 AI：同一段對話裡多問一兩次」（〈role〉第三版：第一層就是主 session，使用者 12-20 更正）：什麼時候叫、看到什麼、
+    回什麼照 ai_calls（現在的程式）；① 第一次回覆、② 照那幾行答的時間與送出的字數照量的那一次——第一關的真模型量測（evals/gate/run.py 的
+    結果目錄：每一句的 calls.jsonl 記每一次送出的全文與花多久），26b 每一種取中位數；③ 主 session 接著回不在第一關評測裡，不寫數字。
+    gate_dir 沒給就只有程式的部分。"""
     by_where = {c["where"]: c for c in calls}
-    stats, model = {}, ""
-    if perf_dir:
-        for line in open(os.path.join(perf_dir, "runs.jsonl"), encoding="utf-8"):
-            row = json.loads(line)
-            model = model or row.get("model", "")
-            for p in row.get("perf") or []:
-                stats.setdefault(p.get("kind"), []).append(p)
-    out = []
-    sites = {"gate": ref("agent_core/gate.py", "def ask("), "gate_answer": ref("agent_core/gate.py", "def recall("),
+    stats = {}
+    if gate_dir:
+        for path in glob.glob(os.path.join(gate_dir, "jobs", "gemma4-26b", "*", "calls.jsonl")):
+            for line in open(path, encoding="utf-8"):
+                row = json.loads(line)
+                if not row.get("error"):
+                    stats.setdefault(row["role"], []).append((sum(len(m["content"]) for m in row["messages"]), row["ms"]))
+    sites = {"first": ref("agent_core/gate.py", "got, err, calls, ms = self._main_json(extra, first_schema"),
+             "answer": ref("agent_core/gate.py", "ans, err, calls, ms = self._main_json(prior"),
              "main": ref("agent_core/conversation.py", "def ask_ai")}       # 叫模型的那一行
-    for kind, where, title in (("gate", "第一關", "① 第一關：這句是哪一種"), ("gate_answer", "照先前的答", "② 照那幾行答（只有問先前的）"),
-                               ("main", "主對話", "③ 主 session 的對話")):
+    out = []
+    for kind, where, title in (("first", "第一關", "① 第一次回覆：這句是哪一種"), ("answer", "照先前的答", "② 照那幾行答（只有問先前的）"),
+                               ("main", "主對話", "③ 主 session 接著回")):
         c, ps = by_where[where], stats.get(kind, [])
-        tok = [p["prompt_tokens"] for p in ps if p.get("prompt_tokens")]
-        ms = [(p.get("prompt_ms") or 0) + (p.get("eval_ms") or 0) for p in ps]
-        assert not perf_dir or (tok and ms), f"{perf_dir} 沒有 {kind} 的紀錄"
+        assert not gate_dir or kind == "main" or ps, f"{gate_dir} 沒有 26b 的 {kind}"
         out.append({"kind": kind, "title": title, "when": c["when"], "sees": c["sees"], "reply": c["reply"], "site": sites[kind],
-                    "tokens": round(statistics.median(tok)) if tok else None, "ms": round(statistics.median(ms)) if ms else None, "n": len(ps)})
-    return {"model": model, "dir": os.path.basename(os.path.normpath(perf_dir)) if perf_dir else "", "calls": out}
+                    "chars": round(statistics.median(x for x, _ in ps)) if ps else None,
+                    "ms": round(statistics.median(y for _, y in ps)) if ps else None, "n": len(ps)})
+    return {"model": "gemma4:26b" if gate_dir else "", "dir": os.path.basename(os.path.normpath(gate_dir)) if gate_dir else "", "calls": out}
 
 
 def main():
@@ -411,8 +419,8 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--ask", default="")
     ap.add_argument("--run", default="")
-    ap.add_argument("--perf", default="", help="主對話評測的結果目錄（第 4 章「同一個模型分三次叫」的長度與時間）")
-    ap.add_argument("--recall", default="", help="第一關的真模型量測的結果目錄（第 4 章「問先前的怎麼走」④ 用 26b 真的回的那一次）")
+    ap.add_argument("--recall", default="", help="第一關的真模型量測的結果目錄（第 4 章「問先前的怎麼走」④ 用 26b 真的回的那一次；"
+                                                "「主 session 的 AI」① ② 的時間與字數）")
     args = ap.parse_args()
     run = args.run
     if not run and args.ask:
@@ -426,7 +434,7 @@ def main():
     import framework   # noqa: E402  第 0 章「程式框架與所有文件」的圖與表（同一個資料夾）
     data["framework"] = framework.build()
     data["recall"] = recall_walk(args.recall)
-    data["main_calls"] = main_calls(data["ai_calls"], args.perf)
+    data["main_calls"] = main_calls(data["ai_calls"], args.recall)
     import vision_data   # noqa: E402  第 8 章「看圖」：視覺模態說明的例子與數字、最新的格式（同一個資料夾）
     data["vision"] = vision_data.collect(run, ref, os.path.splitext(args.out)[0] + "_v1")   # 〈v1〉的圖寫在 JSON 旁邊
     if args.ask:
