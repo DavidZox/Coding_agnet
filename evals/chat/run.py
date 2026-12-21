@@ -4,6 +4,8 @@
     python3 evals/chat/run.py --runs 5                 # 每個情境跑 5 次（temperature 0.2 仍有隨機性，建議 ≥5）
     python3 evals/chat/run.py --only fleet_battery,fleet_followup
     python3 evals/chat/run.py --fake                   # 假模型，只驗證評測流程本身（幾秒鐘）
+    python3 evals/chat/run.py --suite now --run ~/cah_eval/rmf_sim/runs/<時間> --runs 3
+                                                       # 錄下來的那一秒（〈問現況〉第 0 步；now_world.py）：先算好答案存成 now.json 再跑
 
 每一次都在臨時目錄複製一份專案（agent_core、skills_system、prompts、evals）來跑，
 不會動到正式的 logs/ 與 prompts/Memory.md。結果寫到 evals/results/<時間>/：runs.jsonl（每一次的完整紀錄，含每一步的
@@ -21,7 +23,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, PROJECT)
-from evals.chat.scenarios import ROBUST_SCENARIOS, SCENARIOS  # noqa: E402
+from evals.chat import now_world  # noqa: E402
+from evals.chat.scenarios import NOW_FILE, ROBUST_SCENARIOS, SCENARIOS, now_scenarios  # noqa: E402
 
 COPY_ITEMS = ["agent_core", "skills_system", "prompts", "evals"]
 
@@ -70,7 +73,7 @@ def _avg(xs):
     return round(sum(xs) / len(xs), 1) if xs else 0
 
 
-def write_report(results, out_dir, args):
+def write_report(results, out_dir, args, pool):
     by = {}
     for r in results:
         by.setdefault(r["scenario"], []).append(r)
@@ -91,7 +94,7 @@ def write_report(results, out_dir, args):
     lines += ["", "（prompt tokens 是每次呼叫 Ollama 回報的完整 prompt 長度加總；KV cache 命中時仍算完整長度，所以另外看 prompt 毫秒。）", ""]
 
     lines += ["## 各情境", "", "| 情境 | 要測的行為 | 結果 |", "|---|---|---|"]
-    for sc in (ROBUST_SCENARIOS if args.suite == "robust" else SCENARIOS):
+    for sc in pool:
         rs = by.get(sc["id"], [])
         if not rs:
             cell = "—"
@@ -127,16 +130,32 @@ def main():
     ap.add_argument("--timeout", type=int, default=900, help="單一情境的逾時秒數")
     ap.add_argument("--keep", action="store_true", help="保留每一次的臨時專案副本（除錯用）")
     ap.add_argument("--out", default=os.path.join(PROJECT, "evals", "results"))
-    ap.add_argument("--suite", choices=["main", "robust"], default="main",
-                    help="main＝主對話的 14 個情境；robust＝穩健性情境（路徑打錯、一直回同一個錯誤、宣稱完成、引號）")
+    ap.add_argument("--suite", choices=["main", "robust", "now"], default="main",
+                    help="main＝主對話的情境；robust＝穩健性情境（路徑打錯、一直回同一個錯誤、宣稱完成、引號）；"
+                         "now＝錄下來的那一秒（四個時刻 ×「車在哪」「工作包到哪」，要 --run）")
+    ap.add_argument("--run", default="", help="--suite now：錄的那一次（evals/rmf_sim/sim.py run s1 的結果目錄）")
     ap.add_argument("--tag", default="", help="結果目錄名稱後面加的標記（例如 recheck）")
     args = ap.parse_args()
     only = {s.strip() for s in args.only.split(",") if s.strip()}
-    pool = ROBUST_SCENARIOS if args.suite == "robust" else SCENARIOS
+    now = None
+    if args.suite == "now":
+        if not args.run:
+            ap.error("--suite now 要 --run <錄的那一次>")
+        try:
+            now = now_world.build(args.run)                  # 答案跑之前就算好（存進結果目錄，worker 讀那一份）
+        except ValueError as e:
+            ap.error(str(e))
+        pool = now_scenarios(now)
+    else:
+        pool = ROBUST_SCENARIOS if args.suite == "robust" else SCENARIOS
     scenarios = [s for s in pool if not only or s["id"] in only]
     tag = ("_fake" if args.fake else "") + (f"_{args.suite}" if args.suite != "main" else "") + (f"_{args.tag}" if args.tag else "")
     out_dir = os.path.join(args.out, time.strftime("%Y%m%d_%H%M%S") + tag)
     os.makedirs(out_dir, exist_ok=True)
+    if now is not None:
+        os.environ[NOW_FILE] = os.path.join(out_dir, "now.json")
+        with open(os.environ[NOW_FILE], "w", encoding="utf-8") as f:
+            json.dump(now, f, ensure_ascii=False)
     total = len(scenarios) * args.runs
     results, n = [], 0
     for run in range(args.runs):
@@ -151,7 +170,7 @@ def main():
             print(f"[{n}/{total}] {sc['id']:<22} {'PASS' if r.get('passed') else 'FAIL'} "
                   f"{r.get('wall_seconds', 0):>6.1f}s" + (f"  未通過：{','.join(bad)}" if bad else "")
                   + (f"  錯誤：{r['error'][-200:]}" if r.get("error") else ""), flush=True)
-            write_report(results, out_dir, args)
+            write_report(results, out_dir, args, pool)
     print(f"\n報表：{os.path.join(out_dir, 'report.md')}")
 
 

@@ -987,6 +987,72 @@ def t_web():
         assert set(Path(tempfile.gettempdir()).glob('cah_rmf_web_*')) == copies, '複製的專案跑完刪掉'
 
 
+def t_watch_frames():
+    """每秒錄的那一行帶著即時畫面最新的一幀（框架討論紀錄〈問現況〉第 0 步：錄下來的那一秒要答得出工作包的問題）：
+    還沒收到照實寫原因；連線斷了等一下重連、接著收；Watch 每一行多一格（鍵是路由名 ws）。"""
+    got = sim.Frames().take()
+    assert got == {'status': None, 'body': '還沒收到即時畫面'}, got
+    batches = [[{'n': 1}, {'n': 2}], [{'n': 3}]]
+
+    class FakeWs:
+        made = 0
+
+        def __init__(self, svc, base, path):
+            assert svc is not None and base == sim.WEB and path == '/api/ws', (base, path)
+            self.batch = batches[FakeWs.made] if FakeWs.made < len(batches) else []
+            FakeWs.made += 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def frames(self, duration=None):
+            assert duration == sim.FRAMES_MAX_SEC, duration
+            for data in self.batch:
+                yield 0.0, data
+
+        def end_text(self):
+            return '那端關閉了連線'
+
+    real = sim.api_common.WsStream
+    sim.api_common.WsStream = FakeWs
+    try:
+        frames = sim.Frames()
+        frames.start()
+        deadline = time.time() + 6
+        while time.time() < deadline and not (frames.count >= 3 and frames.take().get('error')):   # 第二條連線收完、結束的原因也記下了
+            time.sleep(0.05)
+        frames.finish()
+    finally:
+        sim.api_common.WsStream = real
+    got = frames.take()
+    assert frames.count == 3 and FakeWs.made >= 2 and got['status'] == 200 and got['body'] == {'n': 3} and got['age'] >= 0, \
+        (frames.count, FakeWs.made, got)
+    assert got.get('error') == '那端關閉了連線', ('斷了還在重連：照樣給最後那一幀、附原因', got)
+    real_http = sim.http
+    sim.http = lambda method, path, *a, **k: (200, {'path': path}, '')
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            fake = SimpleNamespace(path='/api/ws', take=lambda: {'status': 200, 'body': {'frame': 7}, 'age': 0.2})
+            watch = sim.Watch(Path(d), ('/api/resources', '/api/schedule'), every=0.05, frames=fake)
+            watch.start()
+            time.sleep(0.4)
+            watch.finish()
+            lines = [json.loads(x) for x in (Path(d) / 'api' / 'live.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
+            plain = sim.Watch(Path(d) / 'plain', ('/api/resources',), every=0.05)
+            plain.start()
+            time.sleep(0.2)
+            plain.finish()
+            old = [json.loads(x) for x in (Path(d) / 'plain' / 'api' / 'live.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
+    finally:
+        sim.http = real_http
+    assert lines and all(x['ws'] == {'status': 200, 'body': {'frame': 7}, 'age': 0.2} and x['resources']['body'] == {'path': '/api/resources'}
+                         and x['schedule']['status'] == 200 for x in lines), lines[:2]
+    assert old and all(set(x) == {'at', 'resources'} for x in old), ('沒有 frames 的照舊只錄路由', old[:2])
+
+
 def main():
     tests = [("讀部署腳本的地圖（各取第一個；改了寫法就停）、robots.yaml 的車（註解、數字開頭的不算）", t_deploy_and_roster),
              ("挑出發點與兩站：路網跟模擬車一樣（單行道、另一頭不在圖上的不算），只挑走得到也走得回的，兩站先挑工作站、出發點先挑停車位，"
@@ -994,6 +1060,8 @@ def main():
               "送出的回應照 {\"results\": [...]} 看有沒有收下",
               t_pick_and_doc),
              ("系統參數頁照路徑找得到值；沒有就停", t_tuning_value),
+             ("每秒錄的那一行帶著即時畫面最新的一幀（〈問現況〉第 0 步）：還沒收到照實寫原因、斷了重連接著收（最後那一幀附原因）、"
+              "Watch 每一行多一格 ws；沒有 frames 的照舊只錄路由", t_watch_frames),
              ("等車：只認看得到、在線、閒著的那一台，網頁還沒好算還沒有；等工作包：用唯讀帳號、只找這個工作包在送出之後的結束代碼", t_waits),
              ("資料區照原本的路徑複製，金鑰、憑證、檔案鎖不複製（名字只是開頭一樣的照樣複製）", t_appdata),
              ("錄到的事件照事件字典核對：字典沒有的代碼、已移除的代碼、那一種事件沒有的欄位各記下來（沒有代碼的也算）；"

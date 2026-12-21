@@ -7,6 +7,7 @@
 scenarios 的假資料、執行前關卡依情境自動回答、每一句使用者訊息最多 MAX_STEPS 次模型回覆。"""
 import json
 import os
+import re
 import sys
 import time
 
@@ -78,12 +79,16 @@ def evaluate(expect, turn):
     if "gate" in expect:          # 第一關（〈role〉）：挑到的那一種——寫那一種的名稱、按鈕上的字（領域是「領域的事：<領域的說法>」）或做法
         g = turn.get("gate") or {}
         checks["gate"] = expect["gate"] in (g.get("kind"), g.get("label"), g.get("action"))
+    if "gate_domain" in expect:   # 第一關交辦給的那一個領域
+        checks["gate_domain"] = (turn.get("gate") or {}).get("domain") == expect["gate_domain"]
     if "reply_all" in expect:
         checks["reply_all"] = all(s.lower() in low for s in expect["reply_all"])
     if "reply_any" in expect:
         checks["reply_any"] = any(s.lower() in low for s in expect["reply_any"])
     if "reply_none" in expect:
         checks["reply_none"] = not any(s.lower() in low for s in expect["reply_none"])
+    if "reply_each" in expect:    # [[寫法…]…]：每一組至少寫到一個（正規表示式、不分大小寫；錄下來的那一秒：號碼前後不接別的數字）
+        checks["reply_each"] = all(any(re.search(p, reply, re.I) for p in group) for group in expect["reply_each"])
     if "tools_all" in expect:
         checks["tools_all"] = all(s in skills for s in expect["tools_all"])
     if "tools_any" in expect:

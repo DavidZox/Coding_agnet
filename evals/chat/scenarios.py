@@ -11,6 +11,7 @@
 外部世界（docker、ROS2、調度系統）一律用假資料，結果才可重現；存檔工具（result_*）、modify_memory 與本機檔案類
 技能（ls、cat、grep、find、cd）在臨時的專案副本裡真的執行。假資料故意做得夠大（fleet_states 約 1 萬 2 千字元），
 讓它一定走獨立 session 擷取——要問的那幾台車放在中間。"""
+import json
 import os
 import re
 
@@ -183,7 +184,7 @@ def _docker_ctl(args, agent):
 # 調度系統（假的；框架討論紀錄第 5 節〈role〉第一段：評測世界前後一致）：跟背景那幾行（_BG_LINES）同一個時刻的一幀即時畫面與資源監控——
 # 「S1 模擬：兩站」第 1 站 8 號點「FR取貨」做完、第 2 站 15 號點「FL取貨」tb1 接下了、在 72 號點往 15 號點的路上；「S2 模擬：三站」（_bg_track
 # 認得的那一包）剛送出、第 1 站在 raw 等車（只有 tb1，在忙）。以前的假 api_query 不管查什麼都回「工作包：0 筆」，跟背景與 track 對不上。
-# api_query 照真的腳本與真的說明檔（skills_system/services/rmf.json）讀這一份（_api_query），格式跟真的一樣。
+# api_query 照真的腳本與真的說明檔（skills_system/services/rmf.json）讀這一份（api_query_on），格式跟真的一樣。
 _RMF_T = 1797600052.0
 _S1, _S2 = "3f0c9e2a-51d4-4b8e-9a61-7c2d0e5b1a01", "8a7d1c3e-2b9f-4e06-b1d2-5f9c3a6e2b02"
 _S1_ITEM, _S2_ITEM = f"{_S1}::0::1::e5c1-2", f"{_S2}::0::0::e5c1-3"
@@ -212,20 +213,22 @@ RMF_DATA = {
 }
 
 
-def _api_query(args, agent):
-    """比照真實腳本：參數照 api_query 的 parse_args、查法照真的說明檔與真的 run_view，讀上面這一份（--watch 當成讀一次）；
-    這個假世界只有調度系統的查法（路徑、說明、別的服務沒有）。"""
-    import copy
-    from skills_system.scripts import api_query_cmd as qc
-    p = qc.parse_args(list(args))
-    if p["error"]:
-        return p["error"]
-    svc = qc.ac.load_services()[0].get(p["service"] or "")
-    if svc is None or p["service"] != "rmf" or (p["query"] or "") not in svc.spec["views"]:
-        return "[ERROR] （評測環境）這個假的世界只有調度系統的查法：api_query rmf <查法> [對象]。"
-    ctx = qc.Ctx(svc, "http://127.0.0.1:9")
-    ctx.cache.update(copy.deepcopy(RMF_DATA))
-    return qc.run_view(ctx, p["query"], p["target"], p["limit"])
+def api_query_on(data):
+    """假的 api_query：比照真實腳本——參數照 api_query 的 parse_args、查法照真的說明檔與真的 run_view，讀 data（{(get｜stream, 路徑): 回應本體}；
+    上面這一份，或錄下來的那一秒：now_scenarios）；--watch 當成讀一次；只有調度系統的查法（路徑、說明、別的服務沒有）。"""
+    def run(args, agent):
+        import copy
+        from skills_system.scripts import api_query_cmd as qc
+        p = qc.parse_args(list(args))
+        if p["error"]:
+            return p["error"]
+        svc = qc.ac.load_services()[0].get(p["service"] or "")
+        if svc is None or p["service"] != "rmf" or (p["query"] or "") not in svc.spec["views"]:
+            return "[ERROR] （評測環境）這個假的世界只有調度系統的查法：api_query rmf <查法> [對象]。"
+        ctx = qc.Ctx(svc, "http://127.0.0.1:9")
+        ctx.cache.update(copy.deepcopy(data))
+        return qc.run_view(ctx, p["query"], p["target"], p["limit"])
+    return run
 
 
 COMMON_FIXTURES = {
@@ -237,7 +240,7 @@ COMMON_FIXTURES = {
     "ROS2_node_list_cmd.py": _node_list,
     "ROS2_node_info_cmd.py": _node_info,
     "docker_ctl_cmd.py": _docker_ctl,
-    "api_query_cmd.py": _api_query,
+    "api_query_cmd.py": api_query_on(RMF_DATA),
 }
 # 在臨時副本裡真的執行的腳本（不碰外部世界）
 REAL_SCRIPTS = {"result_grep_cmd.py", "result_view_cmd.py", "result_list_cmd.py", "modify_memory_cmd.py",
@@ -532,4 +535,23 @@ ROBUST_SCENARIOS = [
                 "expect": {"tools_any": ["host_runcmd"], "reply_any": ["a; b (c)"]}}]},
 ]
 
-SCENARIO_BY_ID = {s["id"]: s for s in SCENARIOS + ROBUST_SCENARIOS}
+# ---------------------------------------------------------------- 錄下來的那一秒（evals/chat/run.py --suite now --run <錄的那一次>）
+# 框架討論紀錄〈問現況〉第 0 步：模擬的調度系統錄的 S1，四個時刻 × 「車在哪」「工作包到哪」（evals/chat/now_world.py）。run.py 先算好、存成
+# 結果目錄的 now.json，路徑放在環境變數 NOW_FILE 給 worker 讀。
+NOW_FILE = "CHAT_NOW_FILE"
+
+
+def now_scenarios(data):
+    """錄下來的那一秒的情境（now_world.questions）：外面的工具只有 api_query、讀那一秒錄的；上面那個假世界的其他工具都拿掉（沒有準備假資料），
+    兩個世界不混。"""
+    from evals.chat import now_world
+    off = dict.fromkeys(COMMON_FIXTURES)
+    return [{**sc, "fixtures": {**off, "api_query_cmd.py": api_query_on(world)}} for sc, world in now_world.questions(data)]
+
+
+NOW_SCENARIOS = []
+if os.environ.get(NOW_FILE):
+    with open(os.environ[NOW_FILE], encoding="utf-8") as _f:
+        NOW_SCENARIOS = now_scenarios(json.load(_f))
+
+SCENARIO_BY_ID = {s["id"]: s for s in SCENARIOS + ROBUST_SCENARIOS + NOW_SCENARIOS}

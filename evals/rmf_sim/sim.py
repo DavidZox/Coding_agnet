@@ -47,6 +47,7 @@ from pathlib import Path
 SKILLS = Path(__file__).resolve().parents[2] / 'skills_system'
 sys.path.insert(0, str(SKILLS.parent))
 from agent_core import datamap, eventdb, flowcards, places, tracking  # noqa: E402  讀事件資料庫、照流程卡走、位置、追蹤（通用的程式；讀法、卡與地圖在 skills_system）
+from skills_system.scripts import _api_common as api_common  # noqa: E402  即時畫面（/api/ws）的連線：跟 api_query 同一份
 from web_app import track as web_track  # noqa: E402  網頁讀事件資料庫的讀法（讀不到就斷開，下一次重連）
 
 REPO = Path(os.environ.get('CAH_RMF_REPO', '~/fih_humanoid_amr')).expanduser()
@@ -66,6 +67,7 @@ SECRETS = ('credentials', 'dispatch_api/keys', 'dispatch_api/clients.yaml')  # �
 SNAPSHOTS = ('/api/resources', '/api/interruptions', '/api/schedule', '/api/robots', '/api/stations', '/api/map_info', '/api/topology',
              '/api/tuning', '/api/auto_dispatch', '/api/roster', '/api/dispatch/work_packages')
 END_CODES = ('ORC_PACKAGE_DONE', 'ORC_PACKAGE_ABORTED', 'ORC_PACKAGE_CANCELLED', 'ORC_PACKAGE_PAUSED')   # S1 等到其中一筆就往下
+FRAMES_MAX_SEC = 3600                                           # 即時畫面一條連線最多收這麼久（之後重連；S1 一次約 2 分鐘）
 S1_TASK = 'S1 模擬：兩站'                                       # S1 送的工作包的名字（平台格式的 task）；追蹤照這個名字開始
 TUNING_KEY = 'scheduler.l2_window_ms'                           # S1 最後改的參數（資料區的 overrides.yaml 記誰改的）
 STATE = ROOT / 'state.json'                                     # 起著的這一套：紀錄的位置、資料庫的密碼（權限 600，down 時刪）
@@ -724,13 +726,58 @@ def place_cfg() -> dict:
     return cfg
 
 
+class Frames(threading.Thread):
+    """跑的時候一直開著網頁的即時畫面（/api/ws，約每 0.5 秒一幀；api_query 的工作包、佇列那幾種查法讀它），記住最新的一幀與收到的時間，
+    Watch 每一次錄的時候帶上（框架討論紀錄〈問現況〉第 0 步：錄下來的那一秒要答得出工作包的問題）。斷了等一秒重連；讀不到記下原因。"""
+
+    def __init__(self, path: str = '/api/ws'):
+        super().__init__(daemon=True)
+        self.path, self.latest, self.at, self.error, self.count = path, None, None, '', 0
+        self.done, self.lock = threading.Event(), threading.Lock()
+
+    def run(self) -> None:
+        svc = api_common.load_services()[0].get('rmf')
+        while not self.done.is_set():
+            try:
+                with api_common.WsStream(svc, WEB, self.path) as ws:
+                    for _, data in ws.frames(duration=FRAMES_MAX_SEC):
+                        with self.lock:
+                            self.latest, self.at, self.error = data, time.time(), ''
+                            self.count += 1
+                        if self.done.is_set():
+                            return
+                    end = ws.end_text()
+                if end:
+                    with self.lock:
+                        self.error = end
+            except api_common.WsError as e:
+                with self.lock:
+                    self.error = str(e)
+            self.done.wait(1.0)
+
+    def take(self) -> dict:
+        """錄的那一刻：{status, body, age}——最新的一幀與收到之後過了幾秒；還沒收到時 status 是 None、body 寫原因。"""
+        with self.lock:
+            if self.latest is None:
+                return {'status': None, 'body': self.error or '還沒收到即時畫面'}
+            out = {'status': 200, 'body': self.latest, 'age': round(time.time() - self.at, 3)}
+            if self.error:                  # 斷了、還在重連：照樣給最後那一幀（age 看得出多舊），附原因
+                out['error'] = self.error
+            return out
+
+    def finish(self) -> None:
+        self.done.set()
+        self.join(timeout=10)
+
+
 class Watch(threading.Thread):
     """跑的時候每 every 秒錄一次 paths 的路由（位置要的即時狀態，讀法檔的 places），一個時間點一行寫進 api/live.jsonl
-    （at 是錄的時間，epoch 秒；鍵是 route_name）。"""
+    （at 是錄的時間，epoch 秒；鍵是 route_name）；有 frames 時同一行多一格即時畫面最新的一幀（鍵是它的路由名）。"""
 
-    def __init__(self, run_dir: Path, paths: tuple, every: float = 1.0):
+    def __init__(self, run_dir: Path, paths: tuple, every: float = 1.0, frames: Frames | None = None):
         super().__init__(daemon=True)
         self.path, self.paths, self.every, self.count = Path(run_dir) / 'api' / 'live.jsonl', paths, every, 0
+        self.frames = frames
         self.done = threading.Event()
 
     def run(self) -> None:
@@ -744,6 +791,8 @@ class Watch(threading.Thread):
                     except OSError as e:
                         status, payload = None, str(e)
                     line[route_name(path)] = {'status': status, 'body': payload}
+                if self.frames is not None:
+                    line[route_name(self.frames.path)] = self.frames.take()
                 out.write(json.dumps(line, ensure_ascii=False) + '\n')
                 out.flush()
                 self.count += 1
@@ -1844,10 +1893,11 @@ def cmd_run(args) -> None:
     finally:
         conn.close()
     follow = None if args.rebuild else Follow(cfg, eventdb.connect, start)     # 資料庫重建的那一次不跟著讀（編號重新算）
-    watch = Watch(Path(state['run_dir']), (where['state']['get'], where['moving']['get']))
+    frames = Frames()
+    watch = Watch(Path(state['run_dir']), (where['state']['get'], where['moving']['get']), frames=frames)
     track = Track(cfg, Path(state['run_dir']) / 'tracking', S1_TASK)
     page = Page(Path(state['run_dir']), S1_TASK, args.say)
-    for thread in (follow, watch, track, page):
+    for thread in (follow, frames, watch, track, page):
         if thread:
             thread.start()
 
@@ -1862,6 +1912,7 @@ def cmd_run(args) -> None:
     if follow:
         follow.finish()
     watch.finish()
+    frames.finish()
     track.finish()
     page.finish()
     meta = record(state, result, error, follow, cfg, watch, where, track, page)

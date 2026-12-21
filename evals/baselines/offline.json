@@ -1,8 +1,8 @@
 {
  "chat_selftest": {
-  "label": "〈role〉第三十一次：程式核對後交回的提醒改成系統（2026-12-21）",
-  "passed": 27,
-  "total": 27
+  "label": "〈問現況〉第 0 步的準備（錄法多錄即時畫面、主對話評測錄下來的那一秒）（2026-12-21）",
+  "passed": 28,
+  "total": 28
  },
  "containers_sandbox": {
   "label": "查 log 的減法：拿掉 t_runcmd_host_paths（2026-12-04）",
@@ -45,9 +45,9 @@
   "total": 15
  },
  "rmf_sim_selftest": {
-  "label": "〈v1〉看圖量測程式（look.py）的自我測試加進來之後（2026-12-19）",
-  "passed": 13,
-  "total": 13
+  "label": "〈問現況〉第 0 步的準備（錄法多錄即時畫面、主對話評測錄下來的那一秒）（2026-12-21）",
+  "passed": 14,
+  "total": 14
  },
  "skills": {
   "label": "〈問轉推〉離線做好：handbook_check（domain 90、skills 132）（2026-12-21）",
