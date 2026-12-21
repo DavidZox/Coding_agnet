@@ -1,13 +1,13 @@
 # 參考資料：業界的做法與論文
 
-> 我們討論時查過的業界資料與論文（2026-10-23～12-21，69 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
+> 我們討論時查過的業界資料與論文（2026-10-23～12-21，71 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
 > 照它產生，不要手改。簡報 `docs/harness說明/harness系統說明.pptx` 的「業界對照」與最後的〈參考資料〉讀同一份；每一次查了什麼在
 > `搜尋紀錄.md`（`extract_web.py` 從對話紀錄抽出來的）。
 > 摘要照查的那天讀到的寫（搜尋結果與網頁），細節以原文為準；廠商的部落格多半是行銷、沒有獨立驗證；查的時候只用一般的字，沒有放專案的內容。
 > 「要注意」是整理時沒把握的地方（只看了摘要、廠商自己說的、出處對不上…）。
 > 以前放過的：`docs/手冊優先/`（12-07～12-17：〈04_業界與論文〉與 RCACopilot 的 PDF，全文在 git bbcfd1d）、`報告_框架還是模型/`
 > （12-11 的報告，git 557077b），12-17 整理 repo 時濃縮進規劃書附錄 A、B 後刪掉；它們引用的資料都在這份清單裡。
-> 原文：論文照授權——允許轉載的（CC BY）放一份在 `原文/`（13 份；作者、出處、版本、授權在 `原文/README.md`），arXiv 預設授權與限非商用的只留網址；網頁（官方文件、部落格、GitHub、模型卡）只留網址（多半沒有開放授權，內容也會更新）。
+> 原文：論文照授權——允許轉載的（CC BY）放一份在 `原文/`（15 份；作者、出處、版本、授權在 `原文/README.md`），arXiv 預設授權與限非商用的只留網址；網頁（官方文件、部落格、GitHub、模型卡）只留網址（多半沒有開放授權，內容也會更新）。
 
 ## 一覽：我們的每一塊、業界或論文怎麼做、一樣嗎
 
@@ -233,7 +233,7 @@
 |---|---|---|---|
 | <a id="R44"></a>R44 | [Large Language Models for Supply Chain Optimization（OptiGuide）](https://arxiv.org/abs/2307.03875)<br>Microsoft Research，2023，論文；查於 2026-12-18<br>授權：CC BY 4.0<br>原文：[原文/R44_arXiv-2307.03875v2.pdf](%E5%8E%9F%E6%96%87/R44_arXiv-2307.03875v2.pdf) | LLM 不自己算最佳化：把人問的「如果…會怎樣」改成最佳化程式的輸入、重跑求解器，再解釋結果；已用在 Azure 供應鏈的伺服器部署規劃，回答規劃人員的 what-if 問題。 | 之後的基因演算法最佳化照這個分工：算的是最佳化，AI 只說明、把「如果…」改成輸入請它重算（調度系統資訊統整規劃書.md 第 0 節第 7 條；待辦清單.md #33）。（簡報：程式先做、AI 只在需要的地方） |
 
-### 10. 選模型與可靠度（6 份）
+### 10. 選模型與可靠度（8 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -243,6 +243,8 @@
 | <a id="R48"></a>R48 | [gemma-4-26b and gemma-4-31b opencode interaction issues leading to tool loops/failures（anomalyco/opencode issue #21034）](https://github.com/anomalyco/opencode/issues/21034)<br>OpenCode（GitHub issue），實務文章；查於 2026-12-11 | 有人用 RTX 5090 跑 Gemma 4 26B／31B，只要用到工具就無限迴圈；另一人說聊天很好、用工具很不穩。<br>要注意：現在的文件沒有引用。 | 12-11 報告 2.1 拿它說明別人也遇到 Gemma 4 用工具不穩（git 557077b:報告_框架還是模型/報告.md）。（簡報：模型：本機的 Gemma 4） |
 | <a id="R49"></a>R49 | [Running OpenCode with Gemma 4 26B on macOS via llama.cpp - fixing tool calling（GitHub gist）](https://gist.github.com/daniel-farina/87dc1c394b94e45bb700d27e9ea03193)<br>個人（GitHub gist），實務文章；查於 2026-12-11 | Gemma 4 把要呼叫工具的資料寫進思考的欄位、回覆內容是空的，程式收不到；換成 llama.cpp 才好。<br>要注意：個人經驗；現在的文件沒有引用。 | 我們把思考模式關掉、只讓 AI 填固定格式（git 557077b:報告_框架還是模型/報告.md 2.1）。（簡報：模型：本機的 Gemma 4） |
 | <a id="R50"></a>R50 | [Qwen vs Gemma: local LLM coding agent test（網址上的標題）](https://www.epam.com/insights/ai/blogs/qwen-vs-gemma-local-llm-coding-agent-test)<br>EPAM，業界部落格；查於 2026-12-11 | 在一個 15k 行的應用上實測本機的寫程式 AI：本機的 Gemma 屬於「會整個當掉」那一級，gemma-26b 兩次都是 0.0%。<br>要注意：非正式的測試、硬體與 harness 不同；現在的文件沒有引用。 | 12-11 報告 2.1 引用，說明不是只有我們遇到（git 557077b:報告_框架還是模型/報告.md）。（簡報：模型：本機的 Gemma 4） |
+| <a id="R70"></a>R70 | [RULER: What's the Real Context Size of Your Long-Context Language Models?](https://arxiv.org/abs/2404.06654)<br>NVIDIA（Hsieh 等 8 人），2024，論文；查於 2026-12-21<br>另見：<https://github.com/hsiehjackson/RULER><br>授權：CC BY 4.0<br>原文：[原文/R70_arXiv-2404.06654v3.pdf](%E5%8E%9F%E6%96%87/R70_arXiv-2404.06654v3.pdf) | COLM 2024。只在一長串字裡找一句話（大海撈針）的測法太淺，改用長度與難度都能控制的合成題（找好幾根針、多跳追蹤、彙整）。模型標的上限都在 32K 以上，17 個長上下文的模型只有一半在 32K 還守得住。「有效長度」：表現還高過一條固定門檻（Llama2-7B 在 4K 的分數 85.6）的最長長度；幾乎每個模型都在標的上限之前就掉到門檻以下。<br>要注意：讀了摘要頁與第 3 節的門檻；v3（2024-08）。 | 〈ctx〉（2026-12-21 的草案）照這個想法：題目不變、只改長度，找 e4b 開始掉之前的那一級（我們叫安全長度）；模型能放的上限（我們設的 32768）不能直接當成好用的長度。 |
+| <a id="R71"></a>R71 | [Context Length Alone Hurts LLM Performance Despite Perfect Retrieval](https://arxiv.org/abs/2510.05381)<br>Du、Tian 等 10 人（UIUC、Amazon 等），2025，論文；查於 2026-12-21<br>授權：CC BY 4.0<br>原文：[原文/R71_arXiv-2510.05381v1.pdf](%E5%8E%9F%E6%96%87/R71_arXiv-2510.05381v1.pdf) | Findings of EMNLP 2025。5 個模型（兩個小的 Llama-3.1-8B、Mistral-7B，與 GPT-4o 等）做數學、問答、寫程式：就算該用的資料都找得到，輸入一變長，表現還是掉 13.9%～85%，長度都還在模型標的上限之內。墊的字換成空白、甚至全部遮住只讓模型看有用的字，照樣會掉；把有用的資料都放在問題正前面也一樣。建議先讓模型把要用的資料抄一遍再解題（長的變成短的）。<br>要注意：讀了摘要與第 3、4 節的做法；v1（2025-10）。 | 〈ctx〉（2026-12-21 的草案）：先用跟題目無關的文章墊長系統提示；e4b 在哪一級開始掉，那一級再用空白墊一次（這篇的對照做法），分得出是長度還是墊的內容。 |
 
 ### 11. 看圖（10 份）
 

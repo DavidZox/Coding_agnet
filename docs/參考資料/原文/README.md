@@ -1,7 +1,7 @@
 # 原文：允許轉載的論文
 
 > 授權允許轉載（CC BY 4.0）的論文放一份在這裡，原樣沒改；其他的只留網址（`../README.md`）。這一頁由 `../build_index.py` 照 `../refs.py` 產生。
-> 13 份；授權是 2026-12-20 查的（arXiv 的 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>。
+> 15 份；授權是 2026-12-20 查的（arXiv 的 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>。
 
 | 檔案 | 清單 | 論文 | 作者 | 出處與版本 | 授權 |
 |---|---|---|---|---|---|
@@ -18,3 +18,5 @@
 | [R53_arXiv-2603.28069v1.pdf](R53_arXiv-2603.28069v1.pdf) | [R53](../README.md#R53) | MolmoPoint: Better Pointing for VLMs with Grounding Tokens | Christopher Clark, Yue Yang, Jae Sung Park, Zixian Ma, Jieyu Zhang, Rohun Tripathi, Mohammadreza Salehi, Sangho Lee, Taira Anderson, Winson Han, Ranjay Krishna | [2603.28069v1](https://arxiv.org/abs/2603.28069v1) | CC BY 4.0 |
 | [R63_arXiv-2501.17790v1.pdf](R63_arXiv-2501.17790v1.pdf) | [R63](../README.md#R63) | BreezyVoice: Adapting TTS for Taiwanese Mandarin with Enhanced Polyphone Disambiguation -- Challenges and Insights | Chan-Jan Hsu, Yi-Cheng Lin, Chia-Chun Lin, Wei-Chih Chen, Ho Lam Chung, Chen-An Li, Yi-Chang Chen, Chien-Yu Yu, Ming-Ji Lee, Chien-Cheng Chen, Ru-Heng Huang, Hung-yi Lee, Da-Shan Shiu | [2501.17790v1](https://arxiv.org/abs/2501.17790v1) | CC BY 4.0 |
 | [R69_arXiv-2610.40396v1.pdf](R69_arXiv-2610.40396v1.pdf) | [R69](../README.md#R69) | Understanding and Mitigating Role Spoofing in LLMs | Ezra Edelman, Benjamin Edelman, Surbhi Goel, Eran Malach | [2610.40396v1](https://arxiv.org/abs/2610.40396v1) | CC BY 4.0 |
+| [R70_arXiv-2404.06654v3.pdf](R70_arXiv-2404.06654v3.pdf) | [R70](../README.md#R70) | RULER: What's the Real Context Size of Your Long-Context Language Models? | Cheng-Ping Hsieh, Simeng Sun, Samuel Kriman, Shantanu Acharya, Dima Rekesh, Fei Jia, Yang Zhang, Boris Ginsburg | [2404.06654v3](https://arxiv.org/abs/2404.06654v3) | CC BY 4.0 |
+| [R71_arXiv-2510.05381v1.pdf](R71_arXiv-2510.05381v1.pdf) | [R71](../README.md#R71) | Context Length Alone Hurts LLM Performance Despite Perfect Retrieval | Yufeng Du, Minyang Tian, Srikanth Ronanki, Subendhu Rongali, Sravan Bodapati, Aram Galstyan, Azton Wells, Roy Schwartz, Eliu A Huerta, Hao Peng | [2510.05381v1](https://arxiv.org/abs/2510.05381v1) | CC BY 4.0 |

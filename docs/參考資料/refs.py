@@ -759,6 +759,31 @@ REFS = [
      "says": "摘要：模型常照文字的樣子（內容、寫法）判斷是誰說的，不是照標示的角色（「角色混淆」）；工具結果裡的惡意文字（例：代理讀到的網頁）可以靠這點冒充使用者。模型分辨「誰說的」同時用內容與結構（控制記號、格式）兩種線索；只訓練它不理內容上的夾帶，結構上的冒充還是擋不住；提出用探針（linear probe）偵測。",
      "ours": "跟「AI 說成使用者說的」是同一件事：程式的話放在使用者的位置，AI 照字的樣子當成人說的。我們用結構的線索（角色寫系統，protocol.program_message）加上開頭的標記（【系統回傳】、【系統核對】、[harness]）；工具結果裡外面的字不升到 system（上一筆）。",
      "note": "只讀了摘要頁；2026-10 的 v1。"},
+    # ── 上下文的長度（〈ctx〉）────────────────────
+    {"id": "R70", "topic": "models", "short": "RULER（NVIDIA）：有效長度",
+     "title": "RULER: What's the Real Context Size of Your Long-Context Language Models?",
+     "org": "NVIDIA（Hsieh 等 8 人）", "kind": "論文", "year": "2024", "found": "2026-12-21",
+     "url": "https://arxiv.org/abs/2404.06654",
+     "more": ["https://github.com/hsiehjackson/RULER"],
+     "license": "CC BY 4.0",
+     "copies": [
+         {"file": "原文/R70_arXiv-2404.06654v3.pdf", "title": "RULER: What's the Real Context Size of Your Long-Context Language Models?", "authors": "Cheng-Ping Hsieh, Simeng Sun, Samuel Kriman, Shantanu Acharya, Dima Rekesh, Fei Jia, Yang Zhang, Boris Ginsburg", "source": "https://arxiv.org/abs/2404.06654v3", "version": "2404.06654v3", "license": "CC BY 4.0"},
+     ],
+     "says": "COLM 2024。只在一長串字裡找一句話（大海撈針）的測法太淺，改用長度與難度都能控制的合成題（找好幾根針、多跳追蹤、彙整）。模型標的上限都在 32K 以上，17 個長上下文的模型只有一半在 32K 還守得住。「有效長度」：表現還高過一條固定門檻（Llama2-7B 在 4K 的分數 85.6）的最長長度；幾乎每個模型都在標的上限之前就掉到門檻以下。",
+     "ours": "〈ctx〉（2026-12-21 的草案）照這個想法：題目不變、只改長度，找 e4b 開始掉之前的那一級（我們叫安全長度）；模型能放的上限（我們設的 32768）不能直接當成好用的長度。",
+     "note": "讀了摘要頁與第 3 節的門檻；v3（2024-08）。"},
+    {"id": "R71", "topic": "models", "short": "只是變長就會掉（EMNLP 2025）",
+     "title": "Context Length Alone Hurts LLM Performance Despite Perfect Retrieval",
+     "org": "Du、Tian 等 10 人（UIUC、Amazon 等）", "kind": "論文", "year": "2025", "found": "2026-12-21",
+     "url": "https://arxiv.org/abs/2510.05381",
+     "more": [],
+     "license": "CC BY 4.0",
+     "copies": [
+         {"file": "原文/R71_arXiv-2510.05381v1.pdf", "title": "Context Length Alone Hurts LLM Performance Despite Perfect Retrieval", "authors": "Yufeng Du, Minyang Tian, Srikanth Ronanki, Subendhu Rongali, Sravan Bodapati, Aram Galstyan, Azton Wells, Roy Schwartz, Eliu A Huerta, Hao Peng", "source": "https://arxiv.org/abs/2510.05381v1", "version": "2510.05381v1", "license": "CC BY 4.0"},
+     ],
+     "says": "Findings of EMNLP 2025。5 個模型（兩個小的 Llama-3.1-8B、Mistral-7B，與 GPT-4o 等）做數學、問答、寫程式：就算該用的資料都找得到，輸入一變長，表現還是掉 13.9%～85%，長度都還在模型標的上限之內。墊的字換成空白、甚至全部遮住只讓模型看有用的字，照樣會掉；把有用的資料都放在問題正前面也一樣。建議先讓模型把要用的資料抄一遍再解題（長的變成短的）。",
+     "ours": "〈ctx〉（2026-12-21 的草案）：先用跟題目無關的文章墊長系統提示；e4b 在哪一級開始掉，那一級再用空白墊一次（這篇的對照做法），分得出是長度還是墊的內容。",
+     "note": "讀了摘要與第 3、4 節的做法；v1（2025-10）。"},
 ]
 
 COMPARE = [
