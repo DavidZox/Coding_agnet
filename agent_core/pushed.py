@@ -23,6 +23,7 @@ def _p(key, /, **fields):
     return prompt_files.load("harness/pushed.md", key, **fields)
 
 
+
 class PushedMixin:
     def investigate(self, push, answer=None):
         """push：{"event": 推來的那一行, "ask": 要查的那一題（空的＝系統自己說得完、不用查）, "known": [已知的每一行], "facts": 其他附上的（文字）}。
@@ -54,9 +55,8 @@ class PushedMixin:
             rows += ["【查過的建議】"] + [f"{t['id']} {t['say']}（{t['reason'] or '沒寫理由'}）——" + (f"查到 {t['found']} 行" if t["found"] else "沒有新的行")
                                          for t in chose["tried"]]
         job, asked = None, []
-        if causes:    # 原因一律照手冊寫（AI 不改）；照要查的那一題交辦一次，只問處理建議
-            rows += ["【原因】手冊查到的（程式照手冊寫的，AI 不改）："] + [x for c in causes for x in
-                                                         [f"〈{c['title']}〉{c['explain']}"] + [f"- 這一次對上的：{a}" for a in c["advice"]]]
+        rows += playbook.cause_rows(book)    # 原因照手冊寫（AI 不改）；手冊沒查到原因：照實說、列手冊寫的做法，交給值班的人（系統沒記的原因不補，不叫 AI）
+        if causes:    # 查到原因：照要查的那一題交辦一次，只問處理建議
             question = "\n\n".join([_p("question", event=push["event"], ask=push["ask"], known="\n".join(push["known"]), facts=push["facts"]),
                                     _p("playbook_cause", cause="\n".join(f"〈{c['title']}〉{c['explain']}" for c in causes))]
                                    + ([_p("playbook_advice", advice="\n".join(f"- {a}" for a in advice))] if advice else []))
@@ -71,10 +71,6 @@ class PushedMixin:
                 asked.append(what)
                 job = session.resume(job["id"], approve=bool(answer and answer(what)))
             rows += session.answer_lines(job) if job else []
-        else:         # 手冊沒查到原因：照實說、列手冊寫的做法，交給值班的人（系統沒記的原因不補，不叫 AI）
-            rows += ["【原因】排查手冊沒有查到這一次的原因；系統的紀錄只到上面這些（系統沒記的原因不補）"]
-            rows += ["【手冊寫的做法】"] + [f"- {a}" for a in advice] if advice else []
-            rows += ["【請值班的人確認】請到現場或系統上看"]
         return {"reply": self._pushed_reply(push, rows), "answers": "\n".join(rows), "job": job, "asked": asked,
                 "playbook": book and {"titles": book["titles"], "settled": book["settled"], "steps": book["steps"]},
                 "known": push["known"], "picks": chose["tried"], "pick": chose["choice"], "pick_job": chose["job"]}

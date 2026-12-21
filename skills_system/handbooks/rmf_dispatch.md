@@ -11,6 +11,7 @@ review: {"source": "fih_rmf_system 的設計文件與程式（只讀）：每一
 
 **每一節的寫法**
 - `## 名稱`；下面三行：「- 適用：」推來的事件的代碼與欄位的值（好幾種用「；」隔開）、「- 說明：」、「- 依據：」設計文件或程式的出處（附版本）。
+  可以多一行「- 結束：」：這一類事件結束時記的代碼與欄位（寫法同適用；選填）——人問某個對象出了什麼事時（handbook_check），程式照它算每一次多久結束、還沒結束的照實說；沒有結束的那一種事件（例如一次就完的）不寫。
 - **查法**表：`| # | 查什麼 | 查哪裡 | 只在這時候查 | 記下 |`，程式照列的順序查，取推來的那一刻之前（含）的紀錄。
   - 查哪裡：`事件 代碼、代碼，欄位=值，最後 N 筆`（key=value 的事件行；欄位是用逗號接的清單時，裡面有這個值就算），或 `{對象} 的 log，最後 N 行`（檔名寫著這個對象的 log）。
   - 只在這時候查、查到：`①.欄位=值、值`（那一步記下的值是其中之一）、`② 查到`、`② 沒有`；好幾個條件用「，」隔開，都要對上。
@@ -171,6 +172,7 @@ review: {"source": "fih_rmf_system 的設計文件與程式（只讀）：每一
 ## 沒有計畫、改用保底速度
 
 - 適用：ADP_FALLBACK_START reason=no_plan
+- 結束：ADP_FALLBACK_END
 - 說明：adapter 每收到一則 scheduler 排好的計畫逐台看：這一則有這台、它的那一份計畫是空的（reason=no_plan），就把限速改成 adapter.fallback_speed_pct（pct）、停靠點清掉；第一次進入時記一次，回到有計畫、找得到目前的路段時記 ADP_FALLBACK_END。計畫是空的多半在 predictor 那一段：序列裡的站點地圖上沒有（PRD_UNKNOWN_STATION：predictor 把它剔掉，剔完沒有站可走時這台的計畫是空的）、這台預測失敗（PRD_ROBOT_FAILED）；整則失敗（PRD_ALL_FAILED、SCH_ERROR）或地圖讀不到（PRD_MAP_ERROR、SCH_MAP_ERROR）時整個車隊都拿不到計畫。
 - 依據：fih_rmf_system 89104f649 的程式（adapter 的限速與保底速度、predictor 剔掉地圖上沒有的站點、scheduler 的發布）；docs/specs/overview.md 事件目錄
 

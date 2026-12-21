@@ -150,6 +150,60 @@ def recent(conn, cfg, codes, rows=EVENT_READ_ROWS):
         before = batch[-1]["id"]
 
 
+def about(conn, cfg, pairs, codes=None, after=None, most=EVENT_READ_ROWS):
+    """往前看的範圍裡帶著某一組欄位的值（[(欄位, 值)]，哪一組都算）的紀錄，codes 有給只看那幾種代碼（人問一個對象出了什麼事，agent_core/asked.py）
+    → [紀錄]。after 沒給：新的在前、讀滿了接著往前讀，最多 most 筆；after 給了：編號 after 之後的、照編號，最多 most 筆（那一筆之後的紀錄）。"""
+    if not pairs:
+        return []
+    c = cfg["cols"]
+    match = " OR ".join(f"{c['fields']} ->> %s = %s" for _ in pairs)
+    head = [cfg["window"], *[str(x) for kv in pairs for x in kv]] + ([sorted(set(codes))] if codes else [])
+    kinds = f" AND {c['code']} = ANY(%s)" if codes else ""
+    if after is not None:
+        sql = f"{_select(cfg)} WHERE {c['ts']} >= now() - %s AND ({match}){kinds} AND {c['id']} > %s ORDER BY {c['id']} LIMIT %s"
+        return [_row(v) for v in _query(conn, sql, (*head, int(after), int(most)))]
+    got, older = [], None
+    while len(got) < most:
+        n = min(EVENT_READ_ROWS, most - len(got))
+        before_id = f" AND {c['id']} < %s" if older is not None else ""
+        sql = f"{_select(cfg)} WHERE {c['ts']} >= now() - %s AND ({match}){kinds}{before_id} ORDER BY {c['id']} DESC LIMIT %s"
+        batch = [_row(v) for v in _query(conn, sql, (*head, *([older] if older is not None else []), n))]
+        got += batch
+        if len(batch) < n:
+            break
+        older = batch[-1]["id"]
+    return got
+
+
+def _like(word):
+    """一段字 → LIKE 的寫法（含這段字；% _ \\ 照字面）。"""
+    return "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def before(conn, cfg, codes, ident, rows=EVENT_READ_ROWS, words=()):
+    """往前看的範圍裡、編號不大於 ident 的那幾種代碼的紀錄、原文含某一段字的紀錄：每一種代碼、每一段字各取最後 rows 筆（常記的那幾種
+    不會把少記的擠掉）→ [紀錄]（照編號、不重複）。人問一個對象出了什麼事時，照手冊與資料地圖讀那一筆之前的紀錄（asked.py）。"""
+    c = cfg["cols"]
+    tail = f" AND {c['ts']} >= now() - %s AND {c['id']} <= %s ORDER BY {c['id']} DESC LIMIT %s"
+    asks = [(f"{c['code']} = %s", code) for code in sorted(set(codes or ()))] + [(f"{c['line']} LIKE %s", _like(w)) for w in sorted(set(words or ()))]
+    got = {}
+    for cond, value in asks:
+        for v in _query(conn, f"{_select(cfg)} WHERE {cond}{tail}", (value, cfg["window"], int(ident), int(rows))):
+            r = _row(v)
+            got[r["id"]] = r
+    return sorted(got.values(), key=lambda r: r["id"])
+
+
+def values(conn, cfg, fields, rows=EVENT_READ_ROWS):
+    """往前看的範圍裡這幾個欄位出現過的值（不重複、照字排，最多 rows 個）：人問的對象找不到時列出有哪些（asked.py）。"""
+    if not fields:
+        return []
+    c = cfg["cols"]
+    parts = " UNION ".join(f"SELECT {c['fields']} ->> %s AS v FROM {cfg['view']} WHERE {c['ts']} >= now() - %s" for _ in fields)
+    params = tuple(x for f in fields for x in (f, cfg["window"])) + (int(rows),)
+    return [r[0] for r in _query(conn, f"SELECT DISTINCT v FROM ({parts}) AS x WHERE v IS NOT NULL ORDER BY v LIMIT %s", params)]
+
+
 def ordered(rows):
     """照時間排，時間一樣照編號（編號是寫進去的順序，不同程式幾乎同時記的可能差幾微秒）。"""
     return sorted(rows, key=lambda r: (datetime.fromisoformat(r["ts"]), r.get("id") or 0))

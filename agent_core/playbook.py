@@ -120,28 +120,31 @@ def _option(r, where):
     return opt
 
 
-def _applies(text, where):
+def _applies(text, where, label="適用"):
     out = []
     for part in [p.strip() for p in text.split("；") if p.strip()]:
         code, *pairs = part.split()
         if not re.fullmatch(r"[A-Z][A-Z0-9_]+", code) or any("=" not in p for p in pairs):
-            raise ValueError(f"{where}：適用「{part}」看不懂（寫 代碼 欄位=值）")
+            raise ValueError(f"{where}：{label}「{part}」看不懂（寫 代碼 欄位=值）")
         out.append({"code": code, "where": dict(p.split("=", 1) for p in pairs)})
     return out
 
 
 def parse(text, path=""):
-    """一份手冊 → ([一節一個 {"title", "applies", "explain", "steps", "advice", "path"}], [寫錯的地方])。explain：「- 說明：」那一行。"""
+    """一份手冊 → ([一節一個 {"title", "applies", "explain", "ends", "steps", "advice", "path"}], [寫錯的地方])。explain：「- 說明：」那一行；
+    ends：「- 結束：」那一行（選填，寫法同適用：這一類事件結束時記的代碼與欄位；人問的時候程式照它算每一次多久結束，agent_core/asked.py）。"""
     books, problems = [], []
     for block in re.split(r"(?m)^## ", text)[1:]:
         lines = block.split("\n")
         title = lines[0].strip()
         try:
-            book = {"title": title, "path": path, "applies": [], "explain": "", "steps": [], "advice": []}
+            book = {"title": title, "path": path, "applies": [], "explain": "", "ends": [], "steps": [], "advice": []}
             tables, cur = [], []
             for ln in lines[1:]:
                 if ln.startswith("- 適用："):
                     book["applies"] = _applies(ln[len("- 適用："):], f"〈{title}〉")
+                if ln.startswith("- 結束："):
+                    book["ends"] = _applies(ln[len("- 結束："):], f"〈{title}〉", "結束")
                 if ln.startswith("- 說明："):
                     book["explain"] = ln[len("- 說明："):].strip()
                 if ln.startswith("|"):
@@ -349,14 +352,26 @@ def run_book(book, fields, rows, t0):
             "settled": any(a["kind"] == "做" for a in hit), "steps": steps, "options": options}
 
 
-def look(option, push, folder, skip=()):
-    """照一個「查（固定）」的選項查（值已經填好；推來的那一刻之前的紀錄）→ {"lines": [第一行「【選的查】編號 建議：」，接著查到的行（line_text）],
-    "found": 新查到幾行}。skip：已經在已知裡的 檔名:行號，不重複放（第一行寫明有幾行已經在已知裡）；都沒有寫「查過、沒有」。"""
+def cause_rows(book):
+    """照手冊查完（playbook.run 的結果；沒有對上手冊是 None）→ 【原因】那幾行：查到原因的照手冊寫（AI 不改）；沒查到的照實說系統的紀錄只到這裡、
+    列手冊寫的做法、交給值班的人（系統沒記的原因不補）。推來的事件（agent_core/pushed.py）與人問的（agent_core/asked.py）共用同一份寫法。"""
+    causes, advice = (book or {}).get("causes") or [], (book or {}).get("advice") or []
+    if causes:
+        return ["【原因】手冊查到的（程式照手冊寫的，AI 不改）："] + [x for c in causes for x in
+                                                  [f"〈{c['title']}〉{c['explain']}"] + [f"- 這一次對上的：{a}" for a in c["advice"]]]
+    return (["【原因】排查手冊沒有查到這一次的原因；系統的紀錄只到上面這些（系統沒記的原因不補）"]
+            + (["【手冊寫的做法】"] + [f"- {a}" for a in advice] if advice else []) + ["【請值班的人確認】請到現場或系統上看"])
+
+
+def look(option, push, folder, skip=(), head="【選的查】"):
+    """照一個「查（固定）」的選項查（值已經填好；推來的那一刻之前的紀錄）→ {"lines": [第一行「<head>編號 建議：」，接著查到的行（line_text）],
+    "found": 新查到幾行}。skip：已經在已知裡的 檔名:行號，不重複放（第一行寫明有幾行已經在已知裡）；都沒有寫「查過、沒有」。
+    head：推來的事件是 AI 選的（pushed._pick），人問的是程式全部先查（asked.py）。"""
     rows = read_logs(folder) if folder and os.path.isdir(folder) else []
     picked = sorted(h[0] for h in _select(option["source"], rows, trigger_time(push, rows)))
     new = [r for r in picked if f"{r[1]}:{r[2]}" not in set(skip)]
     note = (f"（另外 {len(picked) - len(new)} 行已經在已知裡）" if len(new) < len(picked) else "") if picked else "查過、沒有"
-    return {"lines": [f"【選的查】{option['id']} {option['say']}：{note}"] + [line_text(r) for r in new], "found": len(new)}
+    return {"lines": [f"{head}{option['id']} {option['say']}：{note}"] + [line_text(r) for r in new], "found": len(new)}
 
 
 def run(push, folder, base):

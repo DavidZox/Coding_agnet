@@ -17,6 +17,7 @@
     `api_query rmf resources <機器人>`（資源監控的判斷：在做什麼、停滯與原因、工作項到哪一步、排隊與擋著的車、最近的事件）→ 有授權逾時、
     或工作項還在授權中時，用 ROS2_topic_echo 聽 `/<機器人>/handshake_states` 幾秒，分出是根本沒有訊息、還是一直回 no（兩種的原因不同）。
     回報原因與根據。
+  - 機器人出了什麼事、為什麼停住、變慢、離線：先 `handbook_check rmf <機器人>`（程式照排查手冊查它最近的事件：幾次、每一次多久結束、查到的紀錄、手冊寫的做法）；回報照它的【原因】那一段原文，手冊沒有查到原因時照實說、不要自己補原因；它說沒有手冊管的事件時，再照這裡其他的做法用 api_query 查。
   - 機器人停在哪一站、要去哪一站、在做什麼：`api_query rmf robots <機器人>`（位置、目標）；站被誰占、誰在排隊：`api_query rmf stations <站>`。
   - 一段時間有沒有在動、怎麼變：同一個查法加 `--watch 秒`。
   - 站名與 id、點的種類、管制區裡有哪些點：`api_query rmf /api/topology --select nodes --where 欄位=值 --fields id,name,object_type`
@@ -36,6 +37,7 @@
 
 ## 工具
 - [api_query](../tools/api_query.md)
+- [handbook_check](../tools/handbook_check.md)
 - [site_map](../tools/site_map.md)
 - [ROS2_topic_echo](../tools/ROS2_topic_echo.md)
 - [docker_containers](../tools/docker_containers.md)

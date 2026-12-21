@@ -231,6 +231,14 @@ PICK_REASON_CHARS = 200
 # 排查手冊（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：推來的事件先照手冊查（agent_core/playbook.py），手冊放在技能書底下的這個資料夾
 # （skills_system/<這個>/<系統>.md，一個系統一份、人看得懂的表格）
 HANDBOOKS_DIRNAME = "handbooks"
+# 人問一個對象出了什麼事（框架討論紀錄〈問轉推〉，2026-12-21 定的；agent_core/asked.py、技能 handbook_check）：轉成推來的格式照排查手冊查，
+# 用到的紀錄與挑了哪一筆、為什麼存在 logs/<ASKED_JOBS_DIRNAME>/<編號>/（留最近 ASKED_JOBS_KEEP 次）；對象手冊管的與結束的那幾種紀錄最多讀 ASKED_ROWS_MAX 筆；
+# 對到的事件、沒有手冊管的事件時對象最近的紀錄、找不到對象時每個欄位出現過的值，各最多列 ASKED_SHOW 筆；那一筆之後對象的紀錄最多列 ASKED_AFTER_ROWS 筆——都是資源的上限
+ASKED_JOBS_DIRNAME = "asked_jobs"
+ASKED_JOBS_KEEP = 100
+ASKED_ROWS_MAX = 2000
+ASKED_SHOW = 10
+ASKED_AFTER_ROWS = 10
 # 交辦時的欄位上限（schema 的長度與項目數；資源的上限）
 DOMAIN_GOAL_CHARS = 300
 DOMAIN_ITEM_CHARS = 120
