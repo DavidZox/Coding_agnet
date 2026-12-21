@@ -18,7 +18,7 @@
 PY=~/aiagent_venv_env/.venv/bin/python
 $PY evals/rmf_sim/sim.py image      # 建映像、下載 postgres:17（第一次約 10 分鐘；有了就略過）
 $PY evals/rmf_sim/sim.py build      # 匯出原始碼、建置 fih_rmf_msgs、fih_rmf_maps、fih_rmf_system（原始碼沒變就略過；--force 重建）
-$PY evals/rmf_sim/sim.py run s1     # 起一套、跑劇本 S1、錄下來，跑完關掉（--keep 留著）；跑的時候 harness 的讀法跟著讀事件資料庫、每秒錄位置要的即時狀態與即時畫面、追蹤跟著跑（列出來的提醒都點）、harness 的網頁跟著跑（點「第 2 站到站」的提醒）
+$PY evals/rmf_sim/sim.py run s1     # 起一套、跑劇本 S1、錄下來，跑完關掉（--keep 留著）；跑的時候 harness 的讀法跟著讀事件資料庫、每秒錄位置要的即時狀態與即時畫面、追蹤跟著跑（列出來的提醒都點）、harness 的網頁跟著跑（點「第 2 站到站」的提醒）；問現況（技能 status_check）跟著跑：每一站在路上問一次、做完 3 秒問一次（`status_asks.jsonl`，〈問現況〉規則 9）
 $PY evals/rmf_sim/sim.py run s1 --rebuild   # 同上，但跟著跑的追蹤與網頁都讀到第一站到站之後，把資料庫的容器連資料刪掉、照同樣的設定重建（調度系統自己重連、建資料表），唯讀帳號照部署的方式重建（同一個密碼）；這一次不跟著讀（編號重新算）。框架討論紀錄第 5 節〈st4d〉規則 4
 $PY evals/rmf_sim/sim.py run s1 --say gemma4:26b   # 同 run s1，但網頁的提醒改成用說的設：網頁選這個模型、對話框打「/remind 第二站車一到就跟我說」（沒有按鈕上的字，程式對不出來、叫 AI 挑），挑到「第 2 站到站」就按「對」，看到了說一次、附人說的那一句。〈st4r2〉規則 6
 $PY evals/rmf_sim/remind_ask.py --model gemma4:26b --runs 3   # 用說的設提醒：remind_ask.json 的 16 句（答案跑之前寫好）一句一句問，看挑到的時機、該程式對到的有沒有叫 AI、多久；--fake 是假的 AI 照答案挑（只驗證評測本身）。〈st4r2〉規則 3、4
@@ -26,7 +26,7 @@ $PY evals/rmf_sim/look.py site      # 看圖用現在的調度系統再看一次
 $PY evals/rmf_sim/look.py capture   # 〈v1〉B 之一：起一套跑 S1，無頭的 Chrome 開調度系統自己的「即時地圖」（1920×1080、全圖），每 2 秒拍一張整頁，拍之前、之後各記一次頁面畫的車（一樣才留）；跑完關掉
 $PY evals/rmf_sim/look.py web       # 〈v1〉B 之二：照規則挑 capture 拍的幾張（停在站旁邊、在走的每一段的中間那一張），每張三題（在哪一站旁邊、車頭朝哪、在哪一個交通管制區；答案由程式從同一刻的車與拓樸算），切塊放大與一次看整張各 4 輪；--shots 給拍的那一次（預設最新）；--fake 不叫模型
 $PY evals/rmf_sim/sim.py up         # 只起一套（開發時讀它用）；down 關掉；status 看現在的狀態
-$PY evals/rmf_sim/sim.py check      # 錄到的事件照事件字典重新核對、送的工作包照流程卡再走一次、每秒的位置重寫重對、追蹤照紀錄的時間重播（含提醒、改成取消的那一次、資料庫重建的那兩次、用說的設的那兩次）、網頁跟著跑的重新核對（預設最新的一次，可以給紀錄的資料夾；字典、卡、位置或追蹤的程式改了之後用）
+$PY evals/rmf_sim/sim.py check      # 錄到的事件照事件字典重新核對、送的工作包照流程卡再走一次、每秒的位置重寫重對、追蹤照紀錄的時間重播（含提醒、改成取消的那一次、資料庫重建的那兩次、用說的設的那兩次）、網頁跟著跑的重新核對、問現況照紀錄的時間重播每一秒問每一台車與那一包（〈問現況〉規則 1；跑的時候問的也重新比）（預設最新的一次，可以給紀錄的資料夾；字典、卡、位置或追蹤的程式改了之後用）
 $PY evals/rmf_sim/selftest.py       # 自我測試（不用 docker，幾秒；phase_check 的 rmf_sim_selftest）
 ```
 
@@ -57,5 +57,6 @@ harness 的讀法（`agent_core/eventdb.py`，讀法檔 `skills_system/services/
 | `api/live.jsonl` | 跑的時候每秒錄一次讀法檔 `places` 說的即時狀態（`/api/resources`、`/api/schedule`），一個時間點一行（`at` 是 epoch 秒）；2026-12-21 起同一行多一格 `ws`：即時畫面（`/api/ws`，跑的時候一直開著，約每 0.5 秒一幀）最新的一幀，`age` 是收到之後過了幾秒，還沒收到、斷了寫原因（`error`；斷了照樣給最後那一幀）——api_query 的工作包、佇列那幾種查法讀它，主對話評測〈錄下來的那一秒〉（`evals/chat/run.py --suite now`）用 |
 | `tracking/`、`tracking_replay/`、`tracking_restart/`、`tracking_cancel/`、`tracking_rebuild/`、`tracking_rebuild_restart/`、`tracking_spoken/`、`tracking_spoken_restart/` | 追蹤的存檔（跑的時候、重播、中途重新開、改成取消的重播、資料庫重建的兩次重播、用說的設的兩次重播——單數的時機打按鈕上的字（程式對到）、雙數的打「<那一步>的時候叫我」（假的 AI 照答案挑），說的每一句存在旁邊的 `tracking_spoken_asks/`、`tracking_spoken_restart_asks/`（格式同網頁的 `logs/remind_jobs/`）；`check` 重寫後七個）：`<編號>/track.json`（追的是哪一包、從第幾號、讀到第幾號與那一筆的時間、別人的重複的值、最新的那一則、送過的通知、設的提醒）、`rows.jsonl`（這一包留下的紀錄：重新開時照它接著讀）、`progress.jsonl`（每一則進度：時間、句子、走到哪、位置那一段、資料是幾點的）、`notices.jsonl`（完成、結束、出事、提醒、沒等到、資料庫重建） |
 | `tracking_web/` | 網頁跟著跑（`run s1`）：`states.jsonl`（每 0.2 秒讀到的 `/api/tracking/state`，`at` 是讀到的時間）、`files/`（網頁自己的存檔，格式同 `tracking/`）、`server.log`（網頁的輸出） |
+| `tracking_status/`、`status_asks.jsonl` | 問現況（技能 status_check，〈問現況〉）：`check` 的重播（規則 1，格式同 `tracking/`）；`run s1` 跑的時候問的（規則 9，一次一行：哪一刻、問車與那一包的回答、技能的腳本另外跑一次的回答與多久）。結果寫在 meta.json 的 `status` |
 | `appdata/` | 資料區（`/root/.fih_rmf`）照原本的路徑，金鑰、憑證除外：`settings/overrides.yaml`（誰改的、什麼時候）、`startup/<次>/`、`fleet_roster.json`… |
 | `logs/deploy.log`、`logs/fleet.log` | 部署腳本與模擬車的輸出（一般的 log 不進事件資料庫，要看就看這裡） |

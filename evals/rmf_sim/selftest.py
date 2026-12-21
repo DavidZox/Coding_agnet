@@ -10,6 +10,8 @@
   存檔被改或句子寫錯各指出（假的一次錄的；本機有錄好的 S1 時也重播）。
 - 網頁跟著跑（harness 網頁的追蹤 web_app/track.py）：照紀錄的時間重播、每 0.2 秒讀的狀態跟網頁自己的存檔一樣、每一步多久看得到；
   狀態被改各指出；真的開一次網頁（離線：讀不到資料庫照實回、停得掉）。
+- 問現況（harness 的 agent_core/status.py、技能 status_check）：照紀錄的時間重播，每一秒問車與那一包，跟同一秒的位置那一句、
+  背景的追蹤那一則一樣；答錯了各指出；實際跑時問的（sim.py 的 Ask）跟錄的、跟著跑的追蹤比（假的一次錄的）。
 - 用說的設提醒的真模型評測（remind_ask.py）本身：再做一包、評分的每一種不對；本機有錄好的 S1 時用假的 AI 照答案整個跑一次。
 - 看圖用現在的調度系統再看一次（look.py）本身：挑位置、朝向與區域、挑哪幾張、判分的每一種；不叫模型整個跑一次（網頁用假的拍的，
   地圖在這台有匯出的原始碼時用現在部署的那一張）；拍網頁那段用假的調度系統網頁（這台有 Chrome 時）：沒登入會登入、拍到的車的位置、
@@ -664,6 +666,80 @@ def t_track():
         assert spoken['problems'] == [] and len(spoken['asked']) == len(got['reminders']), (real, spoken['problems'])
 
 
+def t_status():
+    base = TRACK_BASE
+
+    def at(sec: float) -> float:
+        return (base + timedelta(seconds=sec)).timestamp()
+
+    def hms(sec: float) -> str:
+        return (base + timedelta(seconds=sec)).astimezone().strftime('%H:%M:%S')
+    road = 'amr_07：在 p9 號點「停車」往 m1 號點的路上；手上有工作包「S1 模擬」，要去 p0 號點「取貨甲」。'
+    last = ('「S1 模擬」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 p0 號點「取貨甲」 ✓ 1 分 40 秒 → 第 2 站 p1 號點「送貨乙」 ✓ 1 分 40 秒 → 完成 ✓')
+    done = f'- 通知：「S1 模擬」完成 ✓ {hms(260)}，送出後 4 分（第 1 站 1 分 40 秒、第 2 站 1 分 40 秒）'
+    real = sim.status.ask
+
+    def answered(change, run: Path, meta: dict) -> list[str]:
+        """技能的回答被 change 改過（模擬寫錯的那一份）時，逐秒的核對指出的。"""
+        sim.status.ask = lambda parts, target, source, get, now: change(real(parts, target, source, get, now), target)
+        try:
+            return sim.status_report(run, meta)['problems']
+        finally:
+            sim.status.ask = real
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp)
+        meta = track_run(run)
+        # 規則 1：每一秒問車與那一包，跟同一秒的位置那一句、背景的追蹤那一則一樣（送出看得到之前 21 秒對不到那一包；走完之後 20 秒）
+        got = sim.status_report(run, meta)
+        assert got['problems'] == [], got['problems']
+        assert {k: got[k] for k in ('seconds', 'robots', 'package', 'before', 'done', 'no_web')} == {
+            'seconds': 281, 'robots': 562, 'package': 260, 'before': 21, 'done': 20, 'no_web': 0}, got
+        assert got['examples']['robot_on_road'] == f'[PASS] amr_07 現在在哪（網頁的資料是 {hms(100)} 的）\n{road}', got['examples']
+        assert got['examples']['package_done'] == f'[PASS] 「S1 模擬」已經走完（事件讀到 {hms(260)}）\n{last}\n{done}', got['examples']
+        # 答錯了各指出：車的句子還是編號、開頭沒寫網頁的資料時間、背景還沒開始追就對到那一包、走完的通知少了、走著的那一行跟背景不一樣
+        for change, want in ((lambda g, t: {**g, 'say': g['say'].replace('「S1 模擬」', 'WP_0815')} if g.get('say') else g, '問 amr_07：要'),
+                             (lambda g, t: {**g, 'text': g['text'].replace('（網頁的資料是', '（')} if g['kind'] == 'robot' else g, '問 amr_07：要'),
+                             (lambda g, t: {**g, 'kind': 'thing'} if g['kind'] is None else g, '背景還沒開始追，問「S1 模擬」卻對到了'),
+                             (lambda g, t: {**g, 'notices': []} if g.get('status') == 'done' else g, '問「S1 模擬」：背景是'),
+                             (lambda g, t: {**g, 'line': g['line'].split('｜')[0]} if g.get('status') == sim.tracking.TRACKING else g,
+                              '問「S1 模擬」：背景是')):
+            assert any(want in p for p in answered(change, run, meta)), want
+        # 網頁沒錄到的那一秒：要說讀不到網頁（說了別的指出）
+        lines = (run / 'api' / 'live.jsonl').read_text(encoding='utf-8').splitlines()
+        cut = json.loads(lines[105])
+        cut['resources'] = {'status': 503, 'error': 'HTTP Error 503'}
+        (run / 'api' / 'live.jsonl').write_text('\n'.join(lines[:105] + [json.dumps(cut)] + lines[106:]) + '\n', encoding='utf-8')
+        got = sim.status_report(run, meta)
+        assert (got['problems'], got['no_web'], got['robots']) == ([], 1, 560), got
+        assert any('網頁沒錄到，要說讀不到網頁' in p for p in answered(
+            lambda g, t: {**g, 'text': g['text'].replace('[ERROR] 讀不到網頁', '[PASS] 看起來沒事')}, run, meta)), '網頁沒錄到'
+        (run / 'api' / 'live.jsonl').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        # 規則 9：實際跑時問的（每一站在路上一次、做完 STATUS_SETTLE 秒之後一次），跟那幾秒錄的與跟著跑的追蹤（tracking/）比
+        parts, moments, asked = sim.status_parts(), {at(105): '1:路上', at(215): '2:路上', at(260 + sim.STATUS_SETTLE + 1): '完成'}, []
+
+        def each(board, source, get, now: float) -> None:
+            if now in moments:
+                r, p = (real(parts, who, source, get, now) for who in ('amr_07', 'S1 模擬'))
+                asked.append({'key': moments[now], 'at': now, 'robot': 'amr_07', 'robot_text': r['text'], 'robot_say': r.get('say'),
+                              'package_text': p['text'], 'package_line': p.get('line'), 'package_status': p.get('status'),
+                              'package_notices': p.get('notices'), 'script_at': now, 'script_sec': 0.5, 'script': r['text']})
+        sim.replay(run, meta, run / 'tracking', each=each)
+        good = sim.against_asked(run, meta, asked)
+        assert good['problems'] == [] and [a['key'] for a in good['asked']] == ['1:路上', '2:路上', '完成'], good
+        assert good['asked'][0]['robot'].split('\n')[1] == road, good['asked'][0]
+
+        def bad(n: int, **changed) -> list[str]:
+            return sim.against_asked(run, meta, [{**a, **changed} if i == n else a for i, a in enumerate(asked)])['problems']
+        assert bad(0, robot_say=road.replace('p9 號點「停車」往 m1 號點', 'm1 號點往 p0 號點「取貨甲」')) == [
+            f'1:路上（{at(105):.1f}）問 amr_07 跟錄的不一樣：{asked[0]["robot_text"]}'], bad(0, robot_say='x')
+        assert bad(1, script=asked[0]['script']) == [f'2:路上（{at(215):.1f}）技能的腳本問 amr_07 跟錄的不一樣：{asked[0]["script"]}']
+        assert bad(1, script='[ERROR] 讀不到網頁 http://127.0.0.1:9') and bad(0, robot_text=asked[0]['robot_text'].replace('[PASS] amr_07', '[PASS] amr_08'))
+        assert bad(2, package_notices=[]) == [f'完成（{at(264):.1f}）問那一包跟跟著跑的追蹤不一樣：{asked[2]["package_text"]}']
+        assert bad(0, package_line=asked[1]['package_line']) and bad(1, package_status='done') and bad(2, package_line=last + '｜amr_07 停在 p1 號點「送貨乙」')
+        assert sim.against_asked(run, meta, asked[:2])['problems'] == ["要問的是 ['1:路上', '2:路上', '完成']，問了 ['1:路上', '2:路上']"]
+        assert sim.against_asked(run, meta, asked, 'OperationalError: 連不上')['problems'] == ['OperationalError: 連不上']
+
+
 def t_remind_ask():
     import remind_ask
     with tempfile.TemporaryDirectory() as tmp:
@@ -1085,6 +1161,11 @@ def main():
               "存檔有新的一則狀態還是舊的、通知重複、通知沒出現、最後沒走完、同一包兩個、有一步沒出現過、跟著跑出錯、一直沒開始（寫出最後一次回的）、"
               "網頁自己的存檔不對各指出，只差等了幾秒不算錯；真的開一次網頁（複製的專案）：打得進 /track、讀不到資料庫照實回、"
               "沒開始不讀狀態、停得掉、複製的刪掉", t_web),
+             ("問現況（harness 的 agent_core/status.py、技能 status_check；假的一次錄的照紀錄的時間重播）：每一秒問每一台車，跟同一秒位置的那一句一樣"
+              "（送出看得到之後編號換成名字）、開頭寫網頁的資料時間；問那一包：背景還沒開始追的時候對不到、開始之後跟背景同一秒的那一則一樣、"
+              "走完的去掉車在哪、通知一樣；網頁沒錄到的那一秒說讀不到網頁；答錯了（句子還是編號、開頭沒寫資料時間、還沒開始就對到、通知少了、"
+              "那一行跟背景不一樣、讀不到網頁沒說）各指出；實際跑時問的（每一站在路上一次、做完一次）：車、技能的腳本、那一包跟那幾秒錄的與"
+              "跟著跑的追蹤比，句子不對、腳本不對、那一包不對、少問一次、跑的時候出錯各指出", t_status),
              ("用說的設提醒的真模型評測（remind_ask.py）本身：再做一包（抄一份、換編號與名字、緊接著原來那一筆）；評分：該程式對到的叫了 AI、"
               "挑錯、該挑說沒有、該說沒有卻挑各指出；本機有錄好的 S1 時假的 AI 照答案整個跑一次（世界列的時機跟句子清單一樣、"
               "該程式對到的沒叫 AI、每一句都對）", t_remind_ask),

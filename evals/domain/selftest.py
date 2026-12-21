@@ -2984,6 +2984,132 @@ def main():
             assert far.start("早上那單")["started"].endswith("_ord-0100") and far.start("ord-0100") == {"already": far.trackers[0].id}, \
                 "之後又收、出了 300 張：名字與編號照樣對得到"
 
+        def t_status():
+            # 人問一台車在哪、一張訂單走到哪（agent_core/status.py；框架討論紀錄〈問現況〉規則 1～3）：假的第二個系統（倉庫的訂單與推車：自己的卡、
+            # 地圖、讀法與字典）照同一份程式答——車照 places.describe 那一句（手上、保留給的那一張寫名字；沒有工作不讀事件；讀不到事件時寫編號、附一句；
+            # 大小寫不同只有一台的也算）；訂單照追蹤的那一行（跟背景的追蹤同一秒那一則一樣；做完、結束的不接車在哪）與通知（出事、完成、結束，不接車在哪；
+            # 最近 BACKGROUND_NOTICES 則）；開頭寫資料是幾點的（網頁：讀的時間減掉多舊；事件：讀到的最後一筆），太舊照實說；好幾張列出來、
+            # 對不到列車與最近的；沒寫、網頁讀不到、事件資料庫讀不到照原因說
+            from datetime import datetime, timedelta, timezone
+            from agent_core import datamap, flowcards, places, status, tracking
+            from agent_core.config import BACKGROUND_NOTICES, LIVE_STALE_SEC
+            tmap, bad = datamap.parse(wms_world.CART_MAP, "f.md")
+            assert bad == [], bad
+            maps, card = [("f.md", tmap)], flowcards.parse(fc_card, "f.md")[0][0]
+            base = datetime(2026, 12, 17, 8, 0, 0, tzinfo=timezone(timedelta(hours=8)))
+            meanings = {"Y_JAM": {"meaning": "輸送帶卡住了。要人去清。"}, "Y_DROP": {"meaning": "訂單取消了"}}
+            parts = {"flow": card, "maps": maps, "places": wms_cfg, "words": wms_words, "events": meanings, "db": {"window": timedelta(hours=2)},
+                     "url": "http://127.0.0.1:9", "title": "倉庫"}
+
+            def rec(i, t, code, level="info", **fields):
+                return {"id": i, "ts": (base + timedelta(seconds=t)).isoformat(), "node": "wms", "level": level, "code": code, "fields": fields,
+                        "line": code}
+
+            def hms(t):
+                return datetime.fromtimestamp(base.timestamp() + t).strftime("%H:%M:%S")
+            rows = [rec(1, 0, "Y_IN", order="ord-0001", sku="第一單", bins="A-1、D-1"), rec(2, 1, "Y_IN", order="ord-0002", sku="第二單", bins="D-1"),
+                    rec(3, 2, "Y_PICK", order="ord-0001", sku="s1", bin="A-1", cart="c3"), rec(4, 5, "Y_PACK", sku="s1", bin="A-1"),
+                    rec(5, 6, "Y_PICK", order="ord-0002", sku="s9", bin="D-1"), rec(6, 7, "Y_PACK", sku="s9", bin="D-1"),
+                    rec(7, 8, "Y_PICK", order="ord-0001", sku="s2", bin="D-1", cart="c1"), rec(8, 9, "Y_JAM", "warn", sku="s2", belt="3"),
+                    rec(9, 12, "Y_BOX", sku="s2"), rec(10, 14, "Y_OUT", order="ord-0001"), rec(11, 15, "Y_DROP", order="ord-0002", reason="缺貨")]
+            fleet = {"carts": [{"cart": "c3", "connected": True, "order": "", "goal": "", "hold_for": "ord-0002"},
+                               {"cart": "c1", "connected": True, "order": "ord-0001", "goal": "D-1"}],
+                     "holds": [{"cart": "c3", "on": "spot", "what": "A-1", "sure": True}], "zones": [], "stale_s": 0.3}
+            web = {"/v1/layout": wms_topo, "/v1/fleet": fleet, "/v1/motion": {"carts": [{"cart": "c1", "leg": "X-1~D-1", "done": False}]}}
+
+            def get(path):
+                return web.get(path)
+
+            class Broken:
+                calls = 0
+
+                def recent(self, wanted):
+                    Broken.calls += 1
+                    raise RuntimeError("server closed the connection unexpectedly")
+                first = after = recent
+            src = FakeEvents(rows, n=8)
+            now = base.timestamp() + 10.0
+            said = {f["robot"]: f["text"] for f in places.describe(wms_cfg, wms_words, wms_topo, fleet, web["/v1/motion"])[0]}
+            got = status.ask(parts, " 「c1」 ", src, get, now)
+            want = said["c1"].replace("訂單 ord-0001", "訂單「第一單」")
+            assert "訂單 ord-0001" in said["c1"] and want == "c1：在 X-1 號點往 D-1 號點「月台」的路上；手上有訂單「第一單」，要去 D-1 號點「月台」。", said
+            assert (got["kind"], got["key"], got["say"]) == (status.ROBOT, "c1", want), got
+            assert got["text"] == f"[PASS] c1 現在在哪（網頁的資料是 {hms(9.7)} 的）\n{want}", got["text"]
+            assert status.ask(parts, "C1", src, get, now)["say"] == want, "大小寫不同、只有一台：就是它"
+            assert "保留給訂單 ord-0002，還沒有要去的點" in said["c3"], said["c3"]
+            assert status.ask(parts, "c3", src, get, now)["say"] == said["c3"].replace("保留給訂單 ord-0002", "保留給訂單「第二單」"), "保留給的那一張也寫名字"
+            got = status.ask(parts, "c1", Broken(), get, now)
+            assert got["kind"] == status.ROBOT and got["text"].split("\n")[1:] == [
+                said["c1"], "（訂單的名字讀不到：事件資料庫讀不到，RuntimeError: server closed the connection unexpectedly；上面寫的是編號）"], got["text"]
+            idle = {**fleet, "carts": [{"cart": "c3", "connected": True, "order": "", "goal": ""}]}
+            web["/v1/fleet"], Broken.calls = idle, 0
+            got = status.ask(parts, "c3", Broken(), get, now)
+            assert got["text"].endswith("手上沒有工作。") and Broken.calls == 0, ("沒有工作：不讀事件", got)
+            web["/v1/fleet"] = {**fleet, "stale_s": LIVE_STALE_SEC + 2.4}
+            got = status.ask(parts, "c1", src, get, now)
+            assert got["text"].split("\n")[0] == f"[PASS] c1 現在在哪（網頁的資料是 {hms(10 - LIVE_STALE_SEC - 2.4)} 的，已經 {int(LIVE_STALE_SEC + 2.4)} 秒沒有新的，不一定是現在）", got
+            web["/v1/fleet"] = {**fleet, "carts": fleet["carts"] + [{"cart": k, "connected": True, "order": "", "goal": ""} for k in ("cx", "CX")]}
+            assert status.ask(parts, "C1", src, get, now)["say"] == want and status.ask(parts, "CX", src, get, now)["say"].startswith("CX：")
+            assert status.ask(parts, "Cx", src, get, now)["text"].startswith("[ERROR] 「Cx」對不到：即時狀態裡沒有這一台車"), "大小寫不同的有兩台：不猜"
+            web["/v1/fleet"] = fleet
+
+            # 訂單：跟背景的追蹤同一秒那一則一樣（規則 1）
+            def board_at(n, target):
+                clock = [now]
+                b = tracking.Board(os.path.join(tmp, f"status_board_{n}"), card, maps, FakeEvents(rows, n=n), get, wms_cfg, wms_words, meanings,
+                                   lambda: clock[0])
+                tid = b.start(target)["started"]
+                view = next(v for v in b.view(3600) if v["id"] == tid)
+                return view["line"], [x["text"] for x in view["notices"]]
+            line, said_bg = board_at(8, "第一單")
+            got = status.ask(parts, "第一單", src, get, now)
+            assert (got["kind"], got["key"], got["name"], got["status"]) == (status.THING, "ord-0001", "第一單", tracking.TRACKING), got
+            assert got["line"] == line == ("「第一單」（2 架位）：收單 ✓ → 第 1 架位 A-1 號點「A 排貨架」 ✓ 3 秒 → 第 2 架位 D-1 號點「月台」：揀貨 ✓ → "
+                                           "裝箱…（等了 2 秒）｜c1 在 X-1 號點往 D-1 號點「月台」的路上"), (got["line"], line)
+            jam = f"「第一單」出事 ⚠ {hms(9)}（第 2 架位 D-1 號點「月台」）：WARN Y_JAM 輸送帶卡住了。（belt=3）"
+            assert said_bg == [jam + "｜c1 在 X-1 號點往 D-1 號點「月台」的路上"] and got["notices"] == [jam], "通知一樣、不接車在哪"
+            assert got["text"] == "\n".join([f"[PASS] 「第一單」走到哪（事件讀到 {hms(9)}、網頁的資料是 {hms(9.7)} 的）", line, f"- 通知：{jam}"]), got["text"]
+            assert status.ask(parts, "ord-0001", src, get, now)["key"] == "ord-0001", "編號開頭也對得到"
+            src.n = 10
+            got = status.ask(parts, "第一單", src, get, now)
+            line, said_bg = board_at(10, "第一單")
+            done = f"「第一單」出貨 ✓ {hms(14)}，收單後 14 秒（第 1 架位 3 秒、第 2 架位 4 秒）"
+            assert got["status"] == "done" and got["line"] == line.split("｜")[0] and "｜" not in got["line"], (got["line"], line)
+            assert got["notices"] == [jam, done] and [x.split("｜")[0] for x in said_bg] == [jam, done], (got["notices"], said_bg)
+            assert got["text"].split("\n")[0] == f"[PASS] 「第一單」已經走完（事件讀到 {hms(14)}）", got["text"]
+            src.n = 11
+            got = status.ask(parts, "第二單", src, get, now)
+            assert got["status"] == "ended" and got["text"].split("\n")[0] == f"[PASS] 「第二單」已經結束（事件讀到 {hms(15)}）", got
+            assert got["notices"] == [f"「第二單」取消 ✗ {hms(15)}，收單後 14 秒，停在第 1 架位 D-1 號點「月台」的「裝箱」：訂單取消了（reason=缺貨）"], got
+            src.n = 2
+            got = status.ask(parts, "單", src, get, now)
+            assert got["kind"] == status.CHOICES and got["text"] == (f"[PASS] 「單」對到 2 個訂單，請使用者說是哪一個（再用那一個的名字查一次）：\n"
+                                                                    f"- 「第二單」{hms(1)}，還在走\n- 「第一單」{hms(0)}，還在走"), got["text"]
+            got = status.ask(parts, "沒有這張", src, get, now)
+            assert got["kind"] is None and got["text"] == (
+                "[ERROR] 「沒有這張」對不到：即時狀態裡沒有這一台車，往前 2 小時的紀錄裡也沒有名字或編號對得到的訂單。即時狀態裡的車：c3、c1；"
+                f"最近的訂單（新的在前）：「第二單」{hms(1)}，還在走、「第一單」{hms(0)}，還在走。下一步：照上面的名字再查一次；不知道是哪一個就問使用者。"), got["text"]
+            # 通知最多 BACKGROUND_NOTICES 則（跟背景現況一樣）
+            jams = rows[:2] + [rec(20 + k, 3 + k, "Y_JAM", "warn", order="ord-0001", belt=str(k)) for k in range(BACKGROUND_NOTICES + 2)]
+            got = status.ask(parts, "第一單", FakeEvents(jams, n=len(jams)), get, now)
+            assert len(got["notices"]) == BACKGROUND_NOTICES and got["notices"][-1].endswith(f"（belt={BACKGROUND_NOTICES + 1}）") \
+                and got["text"].endswith("（之前還有 2 則通知沒列）"), got["text"]
+            # 例外
+            assert status.ask(parts, " 『』 ", src, get, now)["text"] == "[ERROR] 沒有寫要查哪一個：參數寫車的名字，或訂單的名字、編號的開頭。"
+            web["/v1/motion"] = None
+            assert status.ask(parts, "c1", src, get, now)["text"] == ("[ERROR] 讀不到網頁 http://127.0.0.1:9（/v1/motion：讀不到）。"
+                                                                    "下一步：把這個原因照實告訴使用者（網頁沒開、位址不對）。")
+            web["/v1/motion"] = []
+            assert "（/v1/motion：回應不是 JSON 物件）" in status.ask(parts, "c1", src, get, now)["text"]
+            web["/v1/motion"] = {"carts": []}
+
+            def boom(path):
+                raise ConnectionRefusedError(111, "Connection refused")
+            assert status.ask(parts, "c1", src, boom, now)["text"].startswith("[ERROR] 讀不到網頁 http://127.0.0.1:9（/v1/layout：ConnectionRefusedError: [Errno 111] Connection refused）")
+            got = status.ask(parts, "第一單", Broken(), get, now)
+            assert got["text"] == ("[ERROR] 「第一單」不是即時狀態裡的車；要對訂單得讀事件資料庫，讀不到：RuntimeError: server closed the connection unexpectedly。"
+                                   "下一步：把這個原因照實告訴使用者（事件資料庫沒開、連線設定或帳號不對）。"), got["text"]
+
         def t_tracking_rebuild():
             # 事件資料庫重建或還原過（agent_core/tracking.py；框架討論紀錄第 5 節〈st4d〉規則 1、2）：假的第二個系統（倉庫的訂單）——跟一份照編號
             # 一直接下去的資料庫（沒有重建）比：中途換成編號從 1 重新算的，在追的每一張各說一次、之後的步驟與完成照樣說、進度一樣；新的資料庫還沒有
@@ -4644,6 +4770,7 @@ def main():
                           "（還沒結束的只有一個就是它）、對不到交回；只留帶著這一張或它的貨品的紀錄；進度照卡寫（做完的一輪收成一格、退回幾次、"
                           "等了多久、走完一輪寫下一步、車在哪），變了才寫新的一則；出事、完成、結束各說一次；狀態記憶太舊照實說；"
                           "重新開從存檔接著讀、送過的不再送；沒有在追不讀網頁、不留狀態記憶；之後又收、出了 300 張照樣對得到", t_tracking),
+                         ("人問一台車在哪、一張訂單走到哪（假的第二個系統）：車照位置那一句（手上、保留給的那一張寫名字；沒有工作不讀事件、讀不到寫編號附一句；大小寫不同只有一台的也算）；訂單照追蹤同一秒那一行、通知不接車在哪（做完、結束的那一行也不接）、最多幾則；開頭寫資料是幾點的、太舊照實說；好幾張列出來、對不到列車與最近的；沒寫、網頁讀不到、事件資料庫讀不到照原因說", t_status),
                          ("追蹤時事件資料庫重建或還原過（假的第二個系統）：在追的每一張各說一次、之後的步驟與完成照樣說、進度跟沒有重建的一樣；"
                           "新的資料庫還沒有紀錄時不說、已經長過讀到的那一號也看得出來；還原成舊的備份同一筆不再留；很久沒有新紀錄、斷線重連、"
                           "前面的清掉了不說；重新開照存檔接著讀、不回資料庫重讀；重建之後才重新開也說一次；存檔多記這一張自己的紀錄；讀不到事件資料庫時車的位置與進度照樣寫", t_tracking_rebuild),

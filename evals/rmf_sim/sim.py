@@ -46,9 +46,10 @@ from pathlib import Path
 
 SKILLS = Path(__file__).resolve().parents[2] / 'skills_system'
 sys.path.insert(0, str(SKILLS.parent))
-from agent_core import datamap, eventdb, flowcards, places, tracking  # noqa: E402  讀事件資料庫、照流程卡走、位置、追蹤（通用的程式；讀法、卡與地圖在 skills_system）
+from agent_core import datamap, eventdb, flowcards, places, status, tracking  # noqa: E402  讀事件資料庫、照流程卡走、位置、追蹤、問現況（通用的程式；讀法、卡與地圖在 skills_system）
+from agent_core.config import BACKGROUND_NOTICES  # noqa: E402  問現況的通知最多幾則（跟背景現況一樣）
 from skills_system.scripts import _api_common as api_common  # noqa: E402  即時畫面（/api/ws）的連線：跟 api_query 同一份
-from web_app import track as web_track  # noqa: E402  網頁讀事件資料庫的讀法（讀不到就斷開，下一次重連）
+from web_app import track as web_track  # noqa: E402  網頁的追蹤（Service、Group：用說的設提醒的重播）
 
 REPO = Path(os.environ.get('CAH_RMF_REPO', '~/fih_humanoid_amr')).expanduser()
 ROOT = Path(os.environ.get('CAH_RMF_SIM', '~/cah_eval/rmf_sim')).expanduser()
@@ -1009,7 +1010,7 @@ class Recorded:
         return {'id': got[-1]['id'], 'ts': got[-1]['ts']} if got else None
 
 
-class Seen(web_track.Source):
+class Seen(tracking.Source):
     """harness 讀事件資料庫的讀法（網頁用的那一份：要用的時候才連、讀不到就斷開，下一次重連），再記下每一筆第一次讀到的時間
     （規則 2：meta 記資料庫看得到到程式拿到）。"""
 
@@ -1136,12 +1137,13 @@ def cancelled(rows: list[dict], meta: dict, cut: float) -> list[dict]:
 
 
 def replay(run_dir: Path, meta: dict, root: Path, cut: float | None = None, cancel: float | None = None, rebuild: float | None = None,
-           spoken: bool = False) -> dict:
+           spoken: bool = False, each=None) -> dict:
     """照紀錄的時間重播（規則 1、3、4、7）：每一秒（api/live.jsonl 的時間點）照那時資料庫看得到的紀錄（Recorded）與那一秒錄的網頁，
     還沒開始時用名字開始、開始之後 tick，列出來的提醒的時機一列出來就點（〈st4r〉規則 1）；cut：過了這個時間把追蹤整個丟掉、
     只從存檔重新開（resume，像 harness 重新啟動）；cancel：紀錄改成這一包在那一刻之後被取消（cancelled；〈st4r〉規則 3、4：CANCEL_DROP
     點下去之後馬上取消，CANCEL_LATE 過了才點）；rebuild：資料庫在這個時間連資料重建（Recorded；〈st4d〉規則 3），跟 cut 一起給的是重建的時候
-    harness 沒在跑、cut 才重新開；spoken：時機不用點的，用說的設（say_new；〈st4r2〉規則 5，每一句存在 root 旁邊的 <root>_asks/）。
+    harness 沒在跑、cut 才重新開；spoken：時機不用點的，用說的設（say_new；〈st4r2〉規則 5，每一句存在 root 旁邊的 <root>_asks/）；
+    each(board, source, get, 時間)：每一秒追蹤做完之後叫一次（問現況的核對：status_report）。
     進度與通知寫在 root（先清掉）→ {started、finished（時間）, reads、read_first、read_last（讀網頁）,
     walked（走完的那一個照卡走的）, restarted（從存檔重新開的編號）, snapshots {時間: 那一秒錄的}, seen（送出那一筆看得到的時間）,
     reminded（點過、說過的時機）, late（過了才點的：{at, answer}）, renumbered（重建之後第一筆看得到的時間）, spoken（說的每一句：{key: {said, by, pick}}）}。"""
@@ -1190,6 +1192,8 @@ def replay(run_dir: Path, meta: dict, root: Path, cut: float | None = None, canc
                 late = {'at': clock(), 'answer': board.remind(board.trackers[0].id, CANCEL_LATE)}
         if started is not None and finished is None and not board.trackers:
             finished = line['at']
+        if each is not None:
+            each(board, source, get, clock())
     done = [t for b in boards for t in b.finished]
     return {'started': started, 'finished': finished, 'reads': sum(b.reads for b in boards),
             'read_first': min((b.read_first for b in boards if b.read_first), default=None),
@@ -1630,6 +1634,199 @@ def track_report(run_dir: Path, meta: dict, live: dict | None = None) -> dict:
     return {**out, 'problems': problems}
 
 
+# ---------- 問現況（harness 的 agent_core/status.py、技能 status_check；框架討論紀錄〈問現況〉） ----------
+STATUS_SETTLE = 3.0                       # 規則 9：做完之後幾秒才問（資源監控的占用回來；同 evals/chat/now_world.py 的 SETTLE_SEC）
+STATUS_NEAR = 1.0                         # 規則 9：實際跑時問的那一刻，跟前後幾秒內錄的比（網頁每秒錄一次；車在走，句子會變）
+STATUS_ASKS = 'status_asks.jsonl'         # 規則 9：實際跑時每一次問的（Ask）
+STATUS_KINDS = (tracking.TROUBLE, tracking.DONE, tracking.ENDED)   # 問現況會說的通知（提醒是點了才有，不算）
+
+
+def status_parts() -> dict:
+    """技能用的那一份（tracking.setup：流程卡、地圖、字典、讀法）。"""
+    parts, problems = tracking.setup(str(SKILLS), str(SERVICE))
+    if parts is None:
+        fail(f'讀法檔 {SERVICE} 的 track 一節沒有或寫錯了：{"；".join(problems) or "看 track 一節"}')
+    return parts
+
+
+def status_said(parts: dict, meta: dict, topo: dict, state: dict, moving: dict | None, named: bool) -> dict:
+    """那一秒每一台車要說的（規則 1）：places.describe 那一台的那一句，送的那一包的編號換成「名字」（送出那一筆看得到之後）→ {車: 那一句}。"""
+    word = parts['places']['say']['package']
+    facts, _ = places.describe(parts['places'], parts['words'], topo, state, moving)
+    swap = (f'{word} {meta["package"]}', f'{word}「{meta["document"]["task"]}」')
+    return {f['robot']: f['text'].replace(*swap) if named else f['text'] for f in facts}
+
+
+def status_view(board: tracking.Board, package: str) -> dict | None:
+    """背景的追蹤那一包現在的那一則（Board.view）：{line, status, notices（出事、完成、結束，去掉「｜車在哪」）}；還沒開始追是 None。"""
+    v = next((x for x in board.view(float('inf')) if x['key'] == package), None)
+    return None if v is None else {'line': v['line'], 'status': v['status'],
+                                   'notices': [n['text'].split('｜')[0] for n in v['notices'] if n['kind'] in STATUS_KINDS]}
+
+
+def status_head(robot: str, data_at: float) -> str:
+    return f'[PASS] {robot} 現在在哪（網頁的資料是 {datetime.fromtimestamp(data_at).strftime("%H:%M:%S")} 的'
+
+
+def data_time(parts: dict, state: dict, at: float) -> float:
+    """網頁的資料是幾點的：讀的時間減掉資料多舊（讀法檔 state.age；沒有、不對當成剛讀的，同 livestate.Memory）。"""
+    age = state.get(parts['places']['state']['age'] or '')
+    return at - (age if isinstance(age, (int, float)) and not isinstance(age, bool) and age >= 0 else 0)
+
+
+def status_report(run_dir: Path, meta: dict) -> dict:
+    """問現況（〈問現況〉規則 1）：重播（replay；tracking_status/）的每一秒，用技能的那一份（agent_core/status.py）問每一台車與送的那一包，
+    跟同一秒比——車：status_said 那一句、開頭寫那一秒網頁的資料時間；那一包：背景的追蹤還沒開始時也對不到（不是 [PASS]），開始之後還在走的
+    那一行等於背景同一秒的那一則（Board.view：同一份紀錄、同一份即時狀態），走完的那一行與通知等於背景最後那一則與通知去掉「｜車在哪」，
+    通知最多 BACKGROUND_NOTICES 則。→ {seconds, robots, package, before, done, examples, problems}。"""
+    parts = status_parts()
+    cfg, name, package = parts['places'], meta['document']['task'], meta['package']
+    fields = flowcards.fields_to(parts['maps'], parts['flow']['object'])
+    count, problems, examples = Counter(), [], {}
+
+    def each(board: tracking.Board, source, get, at: float) -> None:
+        count['seconds'] += 1
+        topo, state, moving = (get(cfg[k]['get']) for k in ('topology', 'state', 'moving'))
+        if not isinstance(state, dict) or not isinstance(moving, dict):
+            count['no_web'] += 1
+            got = status.ask(parts, meta['robot'], source, get, at)
+            problems.extend([] if got['text'].startswith('[ERROR] 讀不到網頁') else [f'{at:.1f} 網頁沒錄到，要說讀不到網頁：{got["text"]}'])
+            return
+        named = any(r['code'] == parts['flow']['label'][0] and any(str((r.get('fields') or {}).get(f)) == package for f in fields)
+                    for r in source.visible())
+        for robot, want in status_said(parts, meta, topo, state, moving, named).items():
+            got, head = status.ask(parts, robot, source, get, at), status_head(robot, data_time(parts, state, at))
+            count['robots'] += 1
+            if got.get('say') != want or not got['text'].startswith(head):
+                problems.append(f'{at:.1f} 問 {robot}：要「{head}…」「{want}」，是「{got["text"]}」')
+            if robot == meta['robot'] and WAY_RE.search(want):
+                examples.setdefault('robot_on_road', got['text'])
+        view, got = status_view(board, package), status.ask(parts, name, source, get, at)
+        if view is None:
+            count['before'] += 1
+            problems.extend([f'{at:.1f} 背景還沒開始追，問「{name}」卻對到了：{got["text"]}'] if got['kind'] is not None else [])
+            return
+        count['package'] += 1
+        live = view['status'] == tracking.TRACKING
+        count['done'] += 0 if live else 1
+        want = view['line'] if live else view['line'].split('｜')[0]
+        if (got.get('line'), got.get('notices'), got.get('status')) != (want, view['notices'][-BACKGROUND_NOTICES:], view['status']):
+            problems.append(f'{at:.1f} 問「{name}」：背景是「{want}」{view["notices"]}（{view["status"]}），是「{got["text"]}」')
+        examples.setdefault('package_running' if live else 'package_done', got['text'])
+    replay(run_dir, meta, run_dir / 'tracking_status', each=each)
+    problems += [] if count['robots'] and count['package'] and count['done'] else [f'有一種沒問到（{dict(count)}）']
+    problems = list(dict.fromkeys(problems))
+    return {**{k: count[k] for k in ('seconds', 'robots', 'package', 'before', 'done', 'no_web')}, 'examples': examples,
+            'problems': problems[:20] + ([f'另外還有 {len(problems) - 20} 個'] if len(problems) > 20 else [])}
+
+
+class Ask(threading.Thread):
+    """問現況跟著跑（〈問現況〉規則 9）：跟著跑的追蹤（track）每一站「車接下」之後、「到站」之前問一次，做完 STATUS_SETTLE 秒之後問一次——
+    這個行程裡用技能的那一份（agent_core/status.py；讀真的網頁與事件資料庫）問那一台車與那一包，再用子行程跑一次技能的腳本問車
+    （harness 叫技能的方式；環境變數指到這一套的網頁與資料庫）。每一次記在 asked（寫進 run_dir 的 STATUS_ASKS）；車是追蹤那一包的那一台。"""
+
+    def __init__(self, cfg: dict, track: Track, run_dir: Path, name: str, every: float = 0.2):
+        super().__init__(daemon=True)
+        self.cfg, self.track, self.run_dir, self.name, self.every = cfg, track, run_dir, name, every
+        self.asked, self.error, self.robot = [], '', None
+        self.done = threading.Event()
+
+    def moment(self, t: tracking.Tracker) -> str | None:
+        """現在該問的：第 k 站在路上（「車接下」之後、「到站」之前）是「k:路上」，做完 STATUS_SETTLE 秒之後是「完成」。"""
+        if t.status == 'done':
+            return '完成' if t.over and time.time() - t.over >= STATUS_SETTLE else None
+        return next((f'{k}:路上' for k, r in enumerate(t.walked['rounds'], 1) if '車接下' in r['steps'] and '到站' not in r['steps']), None)
+
+    def run(self) -> None:
+        parts, source = status_parts(), tracking.Source(self.cfg)
+        try:
+            while not self.done.wait(self.every):
+                board = self.track.board
+                t = next(iter(list(board.trackers) + list(board.finished)), None) if board else None
+                if t is None or t.walked is None:
+                    continue
+                memory = board.memory
+                if self.robot is None and memory is not None:
+                    self.robot = next((v for r in t.walked['rounds'] for v in r['values'].values() if memory.knows(v)), None)
+                key = self.moment(t)
+                if key and self.robot and key not in {a['key'] for a in self.asked}:
+                    self.asked.append(self.ask(parts, source, key))
+                if key == '完成' or t.status not in (tracking.TRACKING, 'done'):
+                    return
+        except Exception as e:                          # 停下來；比的時候寫出來
+            self.error = f'{type(e).__name__}: {e}'
+        finally:
+            source.close()
+            (self.run_dir / STATUS_ASKS).write_text(''.join(json.dumps(a, ensure_ascii=False) + '\n' for a in self.asked), encoding='utf-8')
+
+    def ask(self, parts: dict, source, key: str) -> dict:
+        at = time.time()
+        robot, package = (status.ask(parts, who, source, web_body, at) for who in (self.robot, self.name))
+        env = {**os.environ, 'RMF_WEB_CONSOLE_URL': WEB, 'RMF_PG_SERVICE': self.cfg['service'], 'NO_PROXY': '127.0.0.1,localhost',
+               'no_proxy': '127.0.0.1,localhost'}
+        t0 = time.time()
+        r = subprocess.run([sys.executable, str(SKILLS / 'scripts' / 'status_check_cmd.py'), SERVICE.stem, self.robot],
+                           capture_output=True, text=True, env=env, timeout=120)
+        return {'key': key, 'at': at, 'robot': self.robot, 'robot_text': robot['text'], 'robot_say': robot.get('say'),
+                'package_text': package['text'], 'package_line': package.get('line'), 'package_status': package.get('status'),
+                'package_notices': package.get('notices'), 'script_at': t0, 'script_sec': round(time.time() - t0, 3),
+                'script': (r.stdout or r.stderr).strip()}
+
+    def finish(self) -> None:
+        """等它問完（做完 STATUS_SETTLE 秒之後那一次問完自己停；劇本中途失敗的最多再等 30 秒），再叫它停。"""
+        self.join(timeout=STATUS_SETTLE + 30)
+        self.done.set()
+        self.join(timeout=180)
+
+
+def near_lines(items: list[dict], at: float, lo: float, hi: float) -> list[dict]:
+    """照時間（at）排好的錄的：at 前後 [lo, hi] 秒內的，加上 lo 之前最後一筆（那時還是它）。"""
+    before = [x for x in items if x['at'] <= at + lo]
+    return before[-1:] + [x for x in items if at + lo < x['at'] <= at + hi]
+
+
+def against_asked(run_dir: Path, meta: dict, asked: list[dict], error: str = '') -> dict:
+    """規則 9：實際跑時每一次問的，跟那一刻前後 STATUS_NEAR 秒內錄的比——車：那幾秒 status_said 的其中一句（這個行程裡的；子行程跑的腳本
+    從它開始跑到跑完前後的那幾秒）、開頭寫網頁的資料時間；那一包：跟著跑的追蹤（tracking/）那幾秒的那一則（去掉「等了幾秒」），做完的
+    那一行與通知等於最後那一則與通知去掉「｜車在哪」。→ {asked: [{key, at, robot, package, script}], problems}。"""
+    parts = status_parts()
+    cfg = parts['places']
+    keys = (route_name(cfg['state']['get']), route_name(cfg['moving']['get']))
+    topo = json.loads((run_dir / 'api' / 'before' / f'{route_name(cfg["topology"]["get"])}.json').read_text(encoding='utf-8'))['body']
+    lines = [json.loads(x) for x in (run_dir / 'api' / 'live.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
+    bad, _, _, progress, notes = track_files(run_dir / 'tracking')
+    problems = ([error] if error else []) + ([bad] if bad else [])
+    done = [n['text'].split('｜')[0] for n in notes if n['kind'] in STATUS_KINDS]
+    want_keys = {f'{k}:路上' for k in range(1, len(meta['flow']['rounds']) + 1)} | {'完成'}
+    problems += [] if {a['key'] for a in asked} == want_keys else [f'要問的是 {sorted(want_keys)}，問了 {[a["key"] for a in asked]}']
+
+    def sentences(robot: str, at: float, lo: float, hi: float) -> set:
+        out = set()
+        for line in near_lines(lines, at, lo, hi):
+            state, moving = ((line.get(k) or {}) for k in keys)
+            if state.get('status') == 200:
+                out.add(status_said(parts, meta, topo, state['body'], moving.get('body') if moving.get('status') == 200 else None, True).get(robot))
+        return out
+    out = []
+    for a in asked:
+        robot, at, head = a['robot'], a['at'], f'[PASS] {a["robot"]} 現在在哪（網頁的資料是 '
+        ok_robot = a['robot_text'].startswith(head) and a['robot_say'] in sentences(robot, at, -STATUS_NEAR, STATUS_NEAR)
+        script = a['script'].split('\n')
+        ok_script = (len(script) >= 2 and script[0].startswith(head)
+                     and script[1] in sentences(robot, a['script_at'], -STATUS_NEAR, a['script_sec'] + STATUS_NEAR))
+        if a['key'] == '完成':
+            ok_package = (a['package_status'] == 'done' and progress and a['package_line'] == progress[-1]['line'].split('｜')[0]
+                          and a['package_notices'] == done[-BACKGROUND_NOTICES:])
+        else:
+            near = {WAIT_RE.sub('', p['line']) for p in near_lines(progress, at, -STATUS_NEAR, STATUS_NEAR)}
+            ok_package = a['package_status'] == tracking.TRACKING and WAIT_RE.sub('', a['package_line'] or '') in near
+        problems += [f'{a["key"]}（{at:.1f}）問 {robot} 跟錄的不一樣：{a["robot_text"]}'] if not ok_robot else []
+        problems += [f'{a["key"]}（{a["script_at"]:.1f}）技能的腳本問 {robot} 跟錄的不一樣：{a["script"]}'] if not ok_script else []
+        problems += [f'{a["key"]}（{at:.1f}）問那一包跟跟著跑的追蹤不一樣：{a["package_text"]}'] if not ok_package else []
+        out.append({'key': a['key'], 'at': at, 'robot': a['robot_text'], 'package': a['package_text'], 'script_sec': a['script_sec']})
+    return {'asked': out, 'problems': problems}
+
+
 def web_send(base: str, message: str) -> list[dict]:
     """harness 的網頁的對話框送一句 → 串流回來的事件（NDJSON 的 event）。"""
     request = urllib.request.Request(base + '/api/send', data=json.dumps({'message': message}).encode('utf-8'),
@@ -1843,9 +2040,10 @@ def merged(before: list[dict], after: list[dict]) -> list[dict]:
     return before + [dict(e, id=top + k) for k, e in enumerate((e for e in after if key(e) not in old), 1)]
 
 
-def record(state: dict, result: dict, error: str, follow: Follow | None, cfg: dict, watch: Watch, where: dict, track: Track, page: Page) -> dict:
+def record(state: dict, result: dict, error: str, follow: Follow | None, cfg: dict, watch: Watch, where: dict, track: Track, page: Page,
+           ask: Ask) -> dict:
     """錄下來：全部的事件（唯讀帳號讀 analytics.events）、部署腳本的輸出、資料區（金鑰除外），寫 meta.json
-    （跟著讀的在 read、每秒的位置在 places、追蹤在 tracking、網頁跟著跑的追蹤在 tracking_web）。資料庫重建過的（result 的 rebuilt；
+    （跟著讀的在 read、每秒的位置在 places、追蹤在 tracking、網頁跟著跑的追蹤在 tracking_web、問現況在 status：重播每一秒與跑的時候問的）。資料庫重建過的（result 的 rebuilt；
     〈st4d〉規則 4）：重建之後的另存 events_after.jsonl，events.jsonl 是跟重建之前的合起來的（merged）；沒有跟著讀（follow 是 None）。"""
     run_dir = Path(state['run_dir'])
     rows = psql('SELECT row_to_json(e) FROM (SELECT * FROM analytics.events ORDER BY id) e', reader=True, check=False)
@@ -1880,6 +2078,7 @@ def record(state: dict, result: dict, error: str, follow: Follow | None, cfg: di
         meta['tracking']['live'].pop('walked', None)
         meta['tracking_web'] = against_web(run_dir, meta, {'started': page.started, 'finished': page.finished, 'error': page.error,
                                                            'slowest': round(page.slowest, 3), 'answer': page.answer, 'reminded': page.reminded})
+        meta['status'] = {**status_report(run_dir, meta), 'live': {**against_asked(run_dir, meta, ask.asked, ask.error), 'error': ask.error}}
     (run_dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
     return meta
 
@@ -1897,7 +2096,8 @@ def cmd_run(args) -> None:
     watch = Watch(Path(state['run_dir']), (where['state']['get'], where['moving']['get']), frames=frames)
     track = Track(cfg, Path(state['run_dir']) / 'tracking', S1_TASK)
     page = Page(Path(state['run_dir']), S1_TASK, args.say)
-    for thread in (follow, frames, watch, track, page):
+    ask = Ask(cfg, track, Path(state['run_dir']), S1_TASK)
+    for thread in (follow, frames, watch, track, page, ask):
         if thread:
             thread.start()
 
@@ -1913,9 +2113,10 @@ def cmd_run(args) -> None:
         follow.finish()
     watch.finish()
     frames.finish()
+    ask.finish()
     track.finish()
     page.finish()
-    meta = record(state, result, error, follow, cfg, watch, where, track, page)
+    meta = record(state, result, error, follow, cfg, watch, where, track, page, ask)
     if not args.keep:
         cmd_down(args)
     if error:
@@ -1932,6 +2133,9 @@ def cmd_run(args) -> None:
         fail(f'S1 錄好了，追蹤對不上（{state["run_dir"]} 的 meta.json 的 tracking）：{"；".join(tr["problems"][:10])}')
     if tw['problems']:
         fail(f'S1 錄好了，網頁的追蹤對不上（{state["run_dir"]} 的 meta.json 的 tracking_web）：{"；".join(tw["problems"][:10])}')
+    st = meta['status']
+    if st['problems'] or st['live']['problems']:
+        fail(f'S1 錄好了，問現況對不上（{state["run_dir"]} 的 meta.json 的 status）：{"；".join((st["problems"] + st["live"]["problems"])[:10])}')
     worst = max(v[1] for v in tr['live']['lags'].values())
     web_worst = max(v[1] for v in tw['lags'].values())
     remind_worst = max(tr['live']['remind_lags'].values(), default=None)
@@ -1954,7 +2158,9 @@ def cmd_run(args) -> None:
         f'取消的不說、過了才點的直接說幾點到；網頁跟著跑：每 {TRACK_POLL} 秒問一次、問了 {tw["polls"]} 次，'
         f'每一步從事件到網頁的狀態最慢 {web_worst} 秒、完成 {tw["done_lag"]} 秒、'
         + (f'用說的「{REMIND_SAY}」（{args.say}，{tw["reminded"].get("ask_ms")} ms 給「對嗎？」）設的' if args.say else '點的')
-        + f'「{REMIND_AT}」提醒 {tw["remind_lag"]} 秒，每一次都跟存檔一樣；資料區 {len(meta["appdata"])} 個檔')
+        + f'「{REMIND_AT}」提醒 {tw["remind_lag"]} 秒，每一次都跟存檔一樣；問現況：重播每一秒問車 {st["robots"]} 次、問那一包 {st["package"]} 次，'
+        f'都跟同一秒的位置與追蹤一樣，跑的時候問了 {len(st["live"]["asked"])} 次（技能的腳本最慢 '
+        f'{max((a["script_sec"] for a in st["live"]["asked"]), default=None)} 秒）都跟錄的一樣；資料區 {len(meta["appdata"])} 個檔')
 
 
 def cmd_down(_args) -> None:
@@ -1992,6 +2198,11 @@ def cmd_check(args) -> None:
         live = (meta.get('tracking') or {}).get('live')
         meta['tracking'] = track_report(run_dir, meta, {k: live.get(k) for k in ('started', 'finished', 'error', 'reads', 'read_first', 'read_last',
                                                                                'sent_to_start', 'read_lag', 'reminded', 'missed')} if live else None)
+        old = (meta.get('status') or {}).get('live') or {}
+        meta['status'] = status_report(run_dir, meta)
+        if (run_dir / STATUS_ASKS).exists():           # 規則 9：跑的時候問的（Ask）重新比
+            asked = [json.loads(x) for x in (run_dir / STATUS_ASKS).read_text(encoding='utf-8').splitlines() if x.strip()]
+            meta['status']['live'] = {**against_asked(run_dir, meta, asked, old.get('error') or ''), 'error': old.get('error') or ''}
         if (run_dir / 'tracking_web').is_dir():
             web = meta.get('tracking_web') or {}
             meta['tracking_web'] = against_web(run_dir, meta, {'started': web.get('started'), 'finished': web.get('finished'),
@@ -2005,6 +2216,9 @@ def cmd_check(args) -> None:
     bad += [f'追蹤對不上（meta.json 的 tracking）：{"；".join(meta["tracking"]["problems"][:10])}'] if meta.get('tracking', {}).get('problems') else []
     bad += [f'網頁的追蹤對不上（meta.json 的 tracking_web）：{"；".join(meta["tracking_web"]["problems"][:10])}'] \
         if meta.get('tracking_web', {}).get('problems') else []
+    st = meta.get('status') or {}
+    wrong = st.get('problems', []) + (st.get('live') or {}).get('problems', [])
+    bad += [f'問現況對不上（meta.json 的 status）：{"；".join(wrong[:10])}'] if wrong else []
     if bad:
         fail(f'{run_dir}：' + '；'.join(bad))
     walked = f'；照流程卡走到「{meta["flow"]["at"]}」、{len(meta["flow"]["rounds"])} 站，都對上劇本（meta.json 的 flow）' if meta.get('flow') else ''
@@ -2016,6 +2230,9 @@ def cmd_check(args) -> None:
               if meta.get('tracking') else '')
     where += (f'；網頁跟著跑的 {meta["tracking_web"]["polls"]} 次狀態都跟存檔一樣、每一步最慢 '
               f'{max(v[1] for v in meta["tracking_web"]["lags"].values())} 秒（meta.json 的 tracking_web）' if meta.get('tracking_web') else '')
+    where += (f'；問現況：重播每一秒問車 {st["robots"]} 次、問那一包 {st["package"]} 次（還沒開始追的 {st["before"]} 次也對不到、走完的 {st["done"]} 次），'
+              f'都跟同一秒的位置與追蹤一樣' + (f'，跑的時候問的 {len(st["live"]["asked"])} 次也一樣' if st.get('live') else '') + '（meta.json 的 status）'
+              if st else '')
     say(f'[PASS] {run_dir}：{got["checked"]} 筆都對上事件字典（代碼都在、都使用中、欄位都是那一種事件有的；meta.json 的 dictionary）{walked}{where}')
 
 

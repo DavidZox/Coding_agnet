@@ -19,47 +19,11 @@ import time
 import urllib.request
 from datetime import datetime
 
-from agent_core import eventdb, hear, tracking
+from agent_core import hear, tracking
 from agent_core.config import BACKGROUND_NOTICES, REMIND_JOBS_DIRNAME, TRACK_CHOICES_MAX, TRACK_SHOW_DONE_SEC, TRACK_TICK_SEC
 from agent_core.jobstore import JobStore
 
 ASK_ID = re.compile(r"\d{8}_\d{6}(_\d+)?")          # 用說的設提醒那一筆的編號（網頁按的時候帶回來；別的字不收）
-
-
-class Source(tracking.Events):
-    """讀事件資料庫：要用的時候才連；讀不到就斷開（那一次照實說），下一次重連。沒有在追的時候斷開（不留著連線）。"""
-
-    def __init__(self, cfg):
-        super().__init__(None, cfg)
-
-    def _use(self, read, *args):
-        if self.conn is None:
-            self.conn = eventdb.connect(self.cfg)
-        try:
-            return read(self.conn, self.cfg, *args)
-        except Exception:
-            self.close()
-            raise
-
-    def first(self, pairs):
-        return self._use(eventdb.first, pairs)
-
-    def after(self, last):
-        return self._use(eventdb.catch_up, last)
-
-    def recent(self, wanted):
-        return self._use(eventdb.recent, wanted)
-
-    def upto(self, ident):
-        return self._use(eventdb.upto, ident)
-
-    def close(self):
-        if self.conn is not None:
-            try:
-                self.conn.close()
-            except Exception:    # noqa: BLE001  已經斷了
-                pass
-            self.conn = None
 
 
 def web_get(url):
@@ -300,7 +264,7 @@ def groups_from(base, root):
         parts, bad = tracking.setup(base, path)
         problems += [f"{os.path.basename(path)}：{b}" for b in bad]
         if parts:
-            board = tracking.make(parts, root, Source(parts["db"]), web_get(parts["url"]))
+            board = tracking.make(parts, root, tracking.Source(parts["db"]), web_get(parts["url"]))
             got.append(Group(board, parts["db"]["window"].total_seconds() / 3600, parts["flow"]["object"]))
     return got, problems
 

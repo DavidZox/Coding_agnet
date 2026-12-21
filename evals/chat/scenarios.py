@@ -185,11 +185,12 @@ def _docker_ctl(args, agent):
 # 「S1 模擬：兩站」第 1 站 8 號點「FR取貨」做完、第 2 站 15 號點「FL取貨」tb1 接下了、在 72 號點往 15 號點的路上；「S2 模擬：三站」（_bg_track
 # 認得的那一包）剛送出、第 1 站在 raw 等車（只有 tb1，在忙）。以前的假 api_query 不管查什麼都回「工作包：0 筆」，跟背景與 track 對不上。
 # api_query 照真的腳本與真的說明檔（skills_system/services/rmf.json）讀這一份（api_query_on），格式跟真的一樣。
-_RMF_T = 1797600052.0
+_RMF_T = 1797601252.0          # 21:40:52（背景的出事通知那一刻；第 1 站做完的通知 21:40:34。2026-12-21 以前差了 20 分鐘，api_query 只寫幾秒前，沒有影響）
 _S1, _S2 = "3f0c9e2a-51d4-4b8e-9a61-7c2d0e5b1a01", "8a7d1c3e-2b9f-4e06-b1d2-5f9c3a6e2b02"
 _S1_ITEM, _S2_ITEM = f"{_S1}::0::1::e5c1-2", f"{_S2}::0::0::e5c1-3"
 RMF_DATA = {
-    ("get", "/api/topology"): {"nodes": [{"id": "8", "name": "FR取貨"}, {"id": "15", "name": "FL取貨"}, {"id": "72", "name": ""}]},
+    ("get", "/api/topology"): {"nodes": [{"id": "8", "name": "FR取貨"}, {"id": "15", "name": "FL取貨"}, {"id": "72", "name": ""}],
+                               "edges": [{"start_id": "8", "end_id": "72"}, {"start_id": "72", "end_id": "15"}]},
     ("stream", "/api/ws"): {
         "step_counter": 2400, "raw_tasks": [{"id": _S2_ITEM, "robot": "", "station": "8", "age": 6}], "processing_tasks": [],
         "overpending_tasks": [], "buffer_tasks": [], "events": [],
@@ -205,12 +206,75 @@ RMF_DATA = {
         "available": True, "age_sec": 0.4, "stamp": _RMF_T, "areas": [], "events": [],
         "occupancies": [{"robot_id": "tb1", "resource_id": "72->15", "basis": "on_edge", "since": _RMF_T - 8}],
         "robots": [{"robot_id": "tb1", "seen": True, "online": True, "state": "running", "activity": "moving", "item_id": _S1_ITEM,
-                    "item_stage": "confirmed", "target_station": "15"}],
+                    "item_stage": "confirmed", "target_station": "15", "package_id": _S1}],
         "stations": [{"station_id": "15", "occupants": [], "users": ["tb1"], "granted": [_S1_ITEM], "queue": []},
                      {"station_id": "8", "occupants": [], "users": [], "granted": [], "queue": [_S2_ITEM]}],
         "items": [{"item_id": _S1_ITEM, "package_id": _S1, "station": "15", "robot_id": "tb1", "stage": "confirmed"},
                   {"item_id": _S2_ITEM, "package_id": _S2, "station": "8", "robot_id": "", "stage": "waiting"}]},
+    ("get", "/api/schedule"): {"robots": [{"robot_id": "tb1", "supervisor": {"current_edge": "72->15", "is_arrived": False}}]},
 }
+
+
+def _rmf_events():
+    """跟 RMF_DATA 同一個時刻的事件資料庫（假的；代碼、欄位、先後照錄到的 S1，同 evals/rmf_sim/selftest.py 的 s1_rows）：S1 第 1 站
+    37 秒做完（21:40:34，背景的通知）、第 2 站 tb1 接下 12 秒、離開 8 號點；S2 剛送出、第 1 站派出 6 秒、還沒配到車。status_check 照這一份
+    與 RMF_DATA 說的跟背景那幾行一樣（自我測試 t_eval_dispatch_world 核對）。"""
+    from datetime import datetime, timedelta, timezone
+    rows, first = [], f"{_S1}::0::0::e5c1-1"
+
+    def add(ago, code, **fields):
+        rows.append({"id": len(rows) + 1, "ts": datetime.fromtimestamp(_RMF_T - ago, timezone(timedelta(hours=8))).isoformat(),
+                     "level": "info", "code": code, "fields": fields})
+    add(75, "WEB_PLATFORM_SENT", task="S1 模擬：兩站", package=_S1)
+    add(74.5, "ORC_PACKAGE_RECEIVED", package=_S1, stations="8,15", loop="false", loop_count="1")
+    for item, st, at, mode, left in ((first, "8", 55, "auto", "62"), (_S1_ITEM, "15", 18, "reserved", "8")):
+        add(at, "ORC_ITEM_DISPATCHED", item=item, package=_S1, station=st)
+        add(at - 0.2, "DST_TASK_RECEIVED", task=item, station=st)
+        add(at - 2, "DST_TASK_ASSIGNED", mode=mode, task=item, robot="tb1")
+        add(at - 3, "RSM_STATION_GRANTED", item=item, robot="tb1", reason="free", resource=st)
+        add(at - 4, "DST_AUTH_START", task=item, robot="tb1", station=st)
+        add(at - 5.5, "DST_HANDSHAKE", robot="tb1")
+        add(at - 6, "DST_TASK_CONFIRMED", task=item, robot="tb1", station=st)
+        add(at - 8, "RSM_STATION_LEFT", robot="tb1", resource=left)
+        if st == "8":
+            add(22, "RSM_STATION_ARRIVED", item=item, robot="tb1", resource=st)
+            add(19, "DST_TASK_FIN", task=item, robot="tb1")
+            add(18.01, "ORC_ITEM_DONE", item=item, robot="tb1", package=_S1, station=st)
+    add(8, "WEB_PLATFORM_SENT", task="S2 模擬：三站", package=_S2)
+    add(7.5, "ORC_PACKAGE_RECEIVED", package=_S2, stations="8,15,8", loop="false", loop_count="1")
+    add(6, "ORC_ITEM_DISPATCHED", item=_S2_ITEM, package=_S2, station="8")
+    add(5.8, "DST_TASK_RECEIVED", task=_S2_ITEM, station="8")
+    return rows
+
+
+class _Rows:
+    """事件已經在手上（照編號排）的讀法：status_check 讀事件資料庫的那幾種（first、after、recent；同 agent_core/tracking.py 的 Events）。"""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def first(self, pairs):
+        ids = [r["id"] for r in self.rows if any(str((r.get("fields") or {}).get(f)) == str(v) for f, v in pairs)]
+        return min(ids) if ids else None
+
+    def after(self, last):
+        got = [r for r in self.rows if r["id"] > last]
+        return got, (got[-1]["id"] if got else last)
+
+    def recent(self, wanted):
+        return [r for r in reversed(self.rows) if r["code"] in wanted]
+
+
+def status_check_on(web, rows, now):
+    """假的 status_check：跑真的腳本（skills_system/scripts/status_check_cmd.py 的 main——參數、說明檔、對名字、照流程卡走、寫法都是真的），
+    網頁讀 web（{(get｜stream, 路徑): 回應本體}；沒有的路由當成讀不到）、事件資料庫是 rows、現在是 now（RMF_DATA 那一刻，或錄下來的那一秒：
+    now_scenarios）。"""
+    def run(args, agent):
+        import copy
+        from skills_system.scripts import status_check_cmd as sc
+        bodies = {path: body for (kind, path), body in web.items() if kind == "get"}
+        return sc.main(list(args), source=_Rows(rows), get=lambda path: copy.deepcopy(bodies.get(path)), now=now)
+    return run
 
 
 def api_query_on(data):
@@ -241,6 +305,7 @@ COMMON_FIXTURES = {
     "ROS2_node_info_cmd.py": _node_info,
     "docker_ctl_cmd.py": _docker_ctl,
     "api_query_cmd.py": api_query_on(RMF_DATA),
+    "status_check_cmd.py": status_check_on(RMF_DATA, _rmf_events(), _RMF_T),
 }
 # 在臨時副本裡真的執行的腳本（不碰外部世界）
 REAL_SCRIPTS = {"result_grep_cmd.py", "result_view_cmd.py", "result_list_cmd.py", "modify_memory_cmd.py",
@@ -298,13 +363,20 @@ _BG_TROUBLE = ("- 通知：「S1 模擬：兩站」出事 ⚠ 21:40:52（第 2 �
                "一台車開始停車告警（網頁寫「停車告警」）（robot=tb1，reason=head_on，at=72）｜tb1 停在 72 號點")
 
 
-def _bg_track(raw):
-    """假的 track：名字的開頭對到 S2 就開始追（回的字照 run_track）。"""
-    target = raw.strip().strip("「」『』\"'")
-    if target.upper().startswith("S2"):
-        return "[PASS] 開始追「S2 模擬：三站」：伺服器在背景每秒讀，網頁上一則進度一直更新；做完、結束、出事另外通知。", []
-    return (f"[ERROR] 往前 2 小時的紀錄裡，沒有名字或編號對得到「{target}」的工作包。下一步：照使用者說的名字或編號的開頭再試一次；"
-            "不知道是哪一個就問使用者。"), []
+def _track_on(name):
+    """假的 track：名字的開頭對到 name 的第一個詞（例：S2）就開始追 name（回的字照 run_track）；上面那個假世界是 S2，錄下來的那一秒是錄的那一包。"""
+    word = name.split()[0].upper()
+
+    def run(raw):
+        target = raw.strip().strip("「」『』\"'")
+        if target.upper().startswith(word):
+            return f"[PASS] 開始追「{name}」：伺服器在背景每秒讀，網頁上一則進度一直更新；做完、結束、出事另外通知。", []
+        return (f"[ERROR] 往前 2 小時的紀錄裡，沒有名字或編號對得到「{target}」的工作包。下一步：照使用者說的名字或編號的開頭再試一次；"
+                "不知道是哪一個就問使用者。"), []
+    return run
+
+
+_bg_track = _track_on("S2 模擬：三站")
 
 
 def _bg_remind(raw):
@@ -542,11 +614,15 @@ NOW_FILE = "CHAT_NOW_FILE"
 
 
 def now_scenarios(data):
-    """錄下來的那一秒的情境（now_world.questions）：外面的工具只有 api_query、讀那一秒錄的；上面那個假世界的其他工具都拿掉（沒有準備假資料），
-    兩個世界不混。"""
+    """錄下來的那一秒的情境（now_world.questions）：外面的工具只有 api_query 與 status_check、讀那一秒錄的（status_check 的事件是那一秒
+    看得到的）；上面那個假世界的其他工具都拿掉（沒有準備假資料），兩個世界不混。「幫我追」那一題（〈問現況〉規則 6）多登記網頁背景的 track
+    （假的，認得錄的那一包；沒在追任何一包）。"""
     from evals.chat import now_world
     off = dict.fromkeys(COMMON_FIXTURES)
-    return [{**sc, "fixtures": {**off, "api_query_cmd.py": api_query_on(world)}} for sc, world in now_world.questions(data)]
+    return [{**sc, "fixtures": {**off, "api_query_cmd.py": api_query_on(world["web"]),
+                                "status_check_cmd.py": status_check_on(world["web"], world["events"], world["at"])},
+             **({"state": {"background_skills": {"track": _track_on(data["package_name"])}}} if world.get("track") else {})}
+            for sc, world in now_world.questions(data)]
 
 
 NOW_SCENARIOS = []

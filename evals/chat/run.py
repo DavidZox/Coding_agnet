@@ -6,6 +6,8 @@
     python3 evals/chat/run.py --fake                   # 假模型，只驗證評測流程本身（幾秒鐘）
     python3 evals/chat/run.py --suite now --run ~/cah_eval/rmf_sim/runs/<時間> --runs 3
                                                        # 錄下來的那一秒（〈問現況〉第 0 步；now_world.py）：先算好答案存成 now.json 再跑
+    python3 evals/chat/run.py --rejudge evals/results/<結果目錄>
+                                                       # 不叫模型：存的回覆照現在的判法重判（錄下來的那一秒重算答案），寫成新的結果目錄
 
 每一次都在臨時目錄複製一份專案（agent_core、skills_system、prompts、evals）來跑，
 不會動到正式的 logs/ 與 prompts/Memory.md。結果寫到 evals/results/<時間>/：runs.jsonl（每一次的完整紀錄，含每一步的
@@ -73,13 +75,13 @@ def _avg(xs):
     return round(sum(xs) / len(xs), 1) if xs else 0
 
 
-def write_report(results, out_dir, args, pool):
+def write_report(results, out_dir, args, pool, note=""):
     by = {}
     for r in results:
         by.setdefault(r["scenario"], []).append(r)
     lines = [f"# 評測報告（{time.strftime('%Y-%m-%d %H:%M')}）", "",
              f"模型：{args.model}{'（假模型：只驗證流程）' if args.fake else ''}；每個組合跑 {args.runs} 次；"
-             f"情境 {len({r['scenario'] for r in results})} 個（{args.suite}）。", ""]
+             f"情境 {len({r['scenario'] for r in results})} 個（{args.suite}）。", ""] + ([note, ""] if note else [])
 
     turns = [t for r in results for t in r.get("turns", [])]
     lookups = sum(1 for t in turns for c in t["tool_calls"] if (c["script"] or "").startswith("result_"))
@@ -121,6 +123,52 @@ def write_report(results, out_dir, args, pool):
         f.write("\n".join(lines) + "\n")
 
 
+def rejudge(args):
+    """--rejudge：不叫模型，把結果目錄存的每一次（回覆、工具呼叫、第一關挑的）照現在的判法（worker.evaluate、情境現在的 expect）重判；錄下來的
+    那一秒照它的 now.json 記的那一次重算答案（挑出來的時刻要跟那時一樣）→ 新的結果目錄 <原本的名字>_rejudge（已經有了就停；runs.jsonl、
+    report.md 寫從哪一個重判、原本幾個通過；錄下來的那一秒另存重算的 now.json）。執行錯誤的那一次照舊不通過。"""
+    src = os.path.abspath(os.path.expanduser(args.rejudge))
+    from evals.chat.worker import evaluate        # worker 會切到專案的根目錄：路徑先轉成絕對的
+    with open(os.path.join(src, "runs.jsonl"), encoding="utf-8") as f:
+        results = [json.loads(x) for x in f if x.strip()]
+    now = None
+    if os.path.exists(os.path.join(src, "now.json")):
+        with open(os.path.join(src, "now.json"), encoding="utf-8") as f:
+            then = json.load(f)
+        now = now_world.build(then["run"])
+        if [(m["label"], m["at"]) for m in now["moments"]] != [(m["label"], m["at"]) for m in then["moments"]]:
+            raise SystemExit(f"錄的那一次（{then['run']}）現在挑出來的時刻跟那時不一樣，不能重判：照那時的情境重跑")
+        args.suite, pool = "now", now_scenarios(now)
+    else:
+        robust = {s["id"] for s in ROBUST_SCENARIOS}
+        args.suite = "robust" if all(r["scenario"] in robust for r in results) else "main"
+        pool = ROBUST_SCENARIOS if args.suite == "robust" else SCENARIOS
+    by = {s["id"]: s for s in pool}
+    missing = sorted({r["scenario"] for r in results} - set(by))
+    if missing:
+        raise SystemExit(f"現在沒有這些情境，不能重判：{'、'.join(missing)}")
+    before = sum(1 for r in results if r.get("passed"))
+    for r in results:
+        for t, spec in zip(r.get("turns") or [], by[r["scenario"]]["turns"]):
+            t["checks"] = evaluate(spec.get("expect") or {}, t)
+            t["passed"] = all(t["checks"].values())
+        if r.get("turns") and not r.get("error"):
+            r["passed"] = all(t["passed"] for t in r["turns"])
+    args.model = next((r["model"] for r in results if r.get("model")), args.model)
+    args.runs = max((r.get("run", 1) for r in results), default=1)
+    out_dir = os.path.join(args.out, os.path.basename(src.rstrip(os.sep)) + "_rejudge" + (f"_{args.tag}" if args.tag else ""))
+    if os.path.exists(out_dir):
+        raise SystemExit(f"{out_dir} 已經有了（重判過）：加 --tag 換一個名字")
+    os.makedirs(out_dir)
+    with open(os.path.join(out_dir, "runs.jsonl"), "w", encoding="utf-8") as f:
+        f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in results))
+    if now is not None:
+        with open(os.path.join(out_dir, "now.json"), "w", encoding="utf-8") as f:
+            json.dump(now, f, ensure_ascii=False)
+    write_report(results, out_dir, args, pool, note=f"重新判：{src}（模型的回覆與工具呼叫照那一次存的，判法照現在的；原本 {before}/{len(results)} 通過）")
+    print(f"重判 {len(results)} 次：原本 {before} 次通過，現在 {sum(1 for r in results if r.get('passed'))} 次\n報表：{os.path.join(out_dir, 'report.md')}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--runs", type=int, default=1)
@@ -135,7 +183,11 @@ def main():
                          "now＝錄下來的那一秒（四個時刻 ×「車在哪」「工作包到哪」，要 --run）")
     ap.add_argument("--run", default="", help="--suite now：錄的那一次（evals/rmf_sim/sim.py run s1 的結果目錄）")
     ap.add_argument("--tag", default="", help="結果目錄名稱後面加的標記（例如 recheck）")
+    ap.add_argument("--rejudge", default="", help="不叫模型：這個結果目錄存的每一次照現在的判法重判，寫成新的結果目錄")
     args = ap.parse_args()
+    if args.rejudge:
+        rejudge(args)
+        return
     only = {s.strip() for s in args.only.split(",") if s.strip()}
     now = None
     if args.suite == "now":

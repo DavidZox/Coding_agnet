@@ -1,0 +1,92 @@
+"""status_check：人問一台車現在在哪、一個工作（例：工作包）走到哪——程式對名字：是即時狀態裡的車，寫那一台的一句話；對到流程卡的對象，
+從它的第一筆讀到現在、照卡走一次，寫進度那一行（agent_core/status.py；框架討論紀錄〈問現況〉）。只讀：網頁只用 GET、資料庫的連線唯讀，
+不改系統。讀法照服務的說明檔（<服務>.json 的 url、places、events_db、track；說明檔的目錄可以用環境變數 API_SERVICES_DIR 換）；流程卡、地圖、
+字典在技能書。網頁一個路由最多等 HTTP_TIMEOUT_SECONDS 秒；資料庫要用的時候才連，連線最多等 PGCONNECT_TIMEOUT 秒、每個查詢最多 STATEMENT_MS 毫秒
+（環境變數有設照環境變數）。"""
+import glob
+import json
+import os
+import sys
+import time
+import urllib.request
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_SKILLS = os.path.dirname(_HERE)
+_PROJECT_ROOT = os.path.dirname(_SKILLS)
+for _path in (_HERE, _PROJECT_ROOT):            # 當成模組 import 時（測試、評測的假世界）也找得到
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+import _api_common as ac  # noqa: E402  說明檔的目錄、網頁的逾時（跟 api_query 同一個）
+from agent_core import status, tracking  # noqa: E402
+
+CONNECT_SEC = "10"
+STATEMENT_MS = "10000"
+USAGE = ("用法: scripts/status_check_cmd.py <服務> <對象>\n"
+         "  服務：登記過、說明檔寫了追蹤讀法（track）的服務\n"
+         "  對象：一台車的名字，或一個工作的名字、編號的開頭（照使用者說的）")
+
+
+def parse_args(argv):
+    """→ {"service", "who", "error"}。只解析，不連線。"""
+    out = {"service": None, "who": None, "error": None}
+    flags = [a for a in argv if a.startswith("-")]
+    if flags:
+        out["error"] = f"[ERROR] 不認得的選項 {flags[0]}（這個技能沒有選項）。\n{USAGE}"
+    elif len(argv) != 2 or not all(a.strip() for a in argv):
+        out["error"] = f"[ERROR] 要給兩個參數：服務與對象（收到 {len(argv)} 個）。\n{USAGE}"
+    else:
+        out["service"], out["who"] = argv[0].strip(), argv[1].strip()
+    return out
+
+
+def _with_track():
+    """說明檔寫了追蹤讀法的服務（名稱）。"""
+    names = []
+    for path in sorted(glob.glob(os.path.join(ac.SERVICES_DIR, "*.json"))):
+        try:
+            with open(path, encoding="utf-8") as f:
+                if "track" in (json.load(f) or {}):
+                    names.append(os.path.splitext(os.path.basename(path))[0])
+        except (OSError, ValueError):
+            continue
+    return names
+
+
+def web(url, timeout=ac.HTTP_TIMEOUT_SECONDS):
+    """網頁的一個路由 → 回應本體；讀不到（連不上、逾時、不是 200、不是 JSON）丟 urllib、json 自己的例外（原因在訊息裡）。"""
+    def get(path):
+        with urllib.request.urlopen(url.rstrip("/") + path, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    return get
+
+
+def main(argv, source=None, get=None, now=None):
+    """source、get、now 給測試與評測換成假的讀法、假的網頁與那一秒；沒給就照說明檔連事件資料庫、讀網頁、用現在的時間。"""
+    p = parse_args(argv)
+    if p["error"]:
+        return p["error"]
+    path = os.path.join(ac.SERVICES_DIR, f"{p['service']}.json")
+    parts, problems = tracking.setup(_SKILLS, path) if os.path.isfile(path) else (None, [])
+    if parts is None:
+        why = (f"說明檔的追蹤讀法寫錯了：{'；'.join(problems)}" if problems else
+               "說明檔沒有追蹤的讀法（track）" if os.path.isfile(path) else "沒有登記這個服務")
+        return (f"[ERROR] 「{p['service']}」{why}；寫了讀法的服務：{'、'.join(_with_track()) or '（沒有）'}。"
+                f"下一步：照上面的名稱再查；都沒有時用 api_query 讀這個服務現在的狀態。")
+    own = source is None
+    if own:
+        os.environ.setdefault("PGCONNECT_TIMEOUT", CONNECT_SEC)
+        os.environ.setdefault("PGOPTIONS", f"-c statement_timeout={STATEMENT_MS}")
+        source = tracking.Source(parts["db"])
+    try:
+        return status.ask(parts, p["who"], source, get or web(parts["url"]), time.time() if now is None else now)["text"]
+    finally:
+        if own:
+            source.close()
+
+
+if __name__ == "__main__":
+    try:
+        print(main(sys.argv[1:]))
+    except Exception as e:      # noqa: BLE001
+        print(f"[ERROR] status_check 未預期的例外：{type(e).__name__}: {e}")
+        sys.exit(1)

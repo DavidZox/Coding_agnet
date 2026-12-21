@@ -480,6 +480,43 @@ class Events:
         return eventdb.upto(self.conn, self.cfg, ident)
 
 
+class Source(Events):
+    """讀事件資料庫：要用的時候才連；讀不到就斷開（那一次照實說），下一次重連。網頁背景的追蹤（web_app/track.py）沒有在追的時候斷開
+    （不留著連線）；技能 status_check 用完就關（close）。"""
+
+    def __init__(self, cfg):
+        super().__init__(None, cfg)
+
+    def _use(self, read, *args):
+        if self.conn is None:
+            self.conn = eventdb.connect(self.cfg)
+        try:
+            return read(self.conn, self.cfg, *args)
+        except Exception:
+            self.close()
+            raise
+
+    def first(self, pairs):
+        return self._use(eventdb.first, pairs)
+
+    def after(self, last):
+        return self._use(eventdb.catch_up, last)
+
+    def recent(self, wanted):
+        return self._use(eventdb.recent, wanted)
+
+    def upto(self, ident):
+        return self._use(eventdb.upto, ident)
+
+    def close(self):
+        if self.conn is not None:
+            try:
+                self.conn.close()
+            except Exception:    # noqa: BLE001  已經斷了
+                pass
+            self.conn = None
+
+
 def setup(base, path):
     """讀法檔（services/<服務>.json）的 track 一節 → ({flow, maps, places, db, words, events, url, title}, [寫錯的地方])；沒有這一節是 (None, [])。
     track：flow（流程卡的節名）、dictionary（字典，技能書底下的相對路徑：topology 是位置的說法、events 是每一種事件的說明）；

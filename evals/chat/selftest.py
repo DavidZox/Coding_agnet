@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -614,6 +615,18 @@ def main():
             robot = query(["rmf", "robots", car.group(1)], agent)
             assert f"位置 id {car.group(2)}→{car.group(4)}｜依據 在路段上" in robot and f"目標 {car.group(4)}" in robot, robot
             assert query(["rmf", "/api/topology"], agent).startswith("[ERROR]") and query(["rmf", "packages", "--limit", "x"], agent).startswith("[ERROR]")
+            # status_check（〈問現況〉）跑真的腳本、讀同一份即時狀態與假的事件資料庫：在追的那一包那一行跟背景寫的一字不差、車在哪一樣；
+            # track 認得的那一包剛送出、第 1 站在等車；只說開頭、對到兩包的列出來給人挑；沒有的、少了參數照實說
+            status = scen.COMMON_FIXTURES["status_check_cmd.py"]
+            said = status(["rmf", tracked[0].split()[0]], agent).split("\n")
+            assert said[0].startswith(f"[PASS] 「{tracked[0]}」走到哪（") and said[1:] == [scen._BG_LINES[0][len("- 在追："):]], (said, scen._BG_LINES[0])
+            where = status(["rmf", car.group(1)], agent).split("\n")
+            assert where[1].startswith(f"{car.group(1)}：在 {car.group(2)} 號點往 {car.group(3)} 號點「{car.group(4)}」的路上；"
+                                       f"手上有工作包「{tracked[0]}」"), where
+            assert f"「{known}」（3 站）：送出 ✓ → 收下 ✓ → 第 1 站 8 號點「FR取貨」：派出 ✓ → 配到車…" in status(["rmf", known.split()[0]], agent)
+            both = status(["rmf", "S"], agent)
+            assert both.startswith("[PASS] 「S」對到 2 個工作包") and all(f"「{n}」" in both for n in tracked + [known]), both
+            assert status(["rmf", "S9"], agent).startswith("[ERROR] 「S9」對不到") and status(["rmf"], agent).startswith("[ERROR]")
 
         def t_eval_now_world():
             # 錄下來的那一秒（框架討論紀錄〈問現況〉第 0 步）：假的錄一次 S1（兩站：剛送出停在出發點、往兩站都在路上、做完停在第二站）→
@@ -680,8 +693,31 @@ def main():
                 rs = [{"key": r["key"], "label": r["values"]["站"], "at": "車接下", "again": 0, "steps": {}} for r, b in zip(rounds, (0.3, 36.8)) if s >= b]
                 return {"name": "S1 模擬：兩站", "plan": ["8", "15"], "steps": {}, "ended": ended, "rounds": rs}
 
-            def record(folder, ws=True, gap=None):
+            def logged():
+                """照流程卡〈工作包〉的代碼、照上面那幾步的時間寫的事件（status_check 讀）。"""
+                rows = []
+
+                def add(s, code, **fields):
+                    rows.append({"id": len(rows) + 1, "ts": iso(s), "level": "info", "code": code, "fields": fields})
+                add(0.2, "WEB_PLATFORM_SENT", task="S1 模擬：兩站", package=pkg)
+                add(0.21, "ORC_PACKAGE_RECEIVED", package=pkg, stations="8,15", loop="false", loop_count="1")
+                for r in rounds:
+                    item, st, at = r["key"], r["values"]["站"], {k: v[0] for k, v in r["steps"].items()}
+                    for step, code, fields in (("派出", "ORC_ITEM_DISPATCHED", {"item": item, "package": pkg, "station": st}),
+                                               ("配到車", "DST_TASK_ASSIGNED", {"mode": "auto", "task": item, "robot": "tb1"}),
+                                               ("授權", "DST_AUTH_START", {"task": item, "robot": "tb1", "station": st}),
+                                               ("車接下", "DST_TASK_CONFIRMED", {"task": item, "robot": "tb1", "station": st}),
+                                               ("到站", "RSM_STATION_ARRIVED", {"item": item, "robot": "tb1", "resource": st}),
+                                               ("這站做完", "ORC_ITEM_DONE", {"item": item, "robot": "tb1", "package": pkg, "station": st})):
+                        rows.append({"id": len(rows) + 1, "ts": at[step], "level": "info", "code": code, "fields": fields})
+                add(86.9, "ORC_PACKAGE_DONE", package=pkg)
+                return rows
+
+            def record(folder, ws=True, gap=None, events=True):
                 os.makedirs(os.path.join(folder, "api", "before"))
+                if events:
+                    with open(os.path.join(folder, "events.jsonl"), "w", encoding="utf-8") as f:
+                        f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in logged()))
                 os.makedirs(os.path.join(folder, "tracking", "20261221_000000_5d0c1a2b-00"))
                 with open(os.path.join(folder, "meta.json"), "w", encoding="utf-8") as f:
                     json.dump(meta, f, ensure_ascii=False)
@@ -708,11 +744,12 @@ def main():
                 m = data["moments"]
                 assert [x["label"] for x in m] == ["① 剛送出", "② 往第一站", "③ 往第二站", "④ 做完"] and data["domain"] == "rmf_dispatch", data["domain"]
                 assert [round(x["at"] - t0, 1) for x in m] == [1.5, 18.5, 62.5, 90.5], "剛送出要等追蹤寫了第一行（0.5 那一秒還沒有）；正中間最近的；做完 3 秒以後"
-                num = now_world.number
-                assert [x["robot"]["groups"] for x in m] == [[[num("62"), "待命處"]], [[num("108")], [num("8"), "甲取貨"]],
-                                                             [[num("72")], [num("15"), "乙取貨"]], [[num("15"), "乙取貨"]]], [x["robot"]["groups"] for x in m]
-                assert [x["package"]["groups"] for x in m] == [[[num("8"), "甲取貨"]], [[num("8"), "甲取貨"]], [[num("15"), "乙取貨"]], [["完成", "做完"]]], \
-                    [x["package"]["groups"] for x in m]
+                num, loose = now_world.number, now_world.loose
+                assert [x["robot"]["groups"] for x in m] == [[[num("62"), loose("待命處")]], [[num("108")], [num("8"), loose("甲取貨")]],
+                                                             [[num("72")], [num("15"), loose("乙取貨")]], [[num("15"), loose("乙取貨")]]], \
+                    [x["robot"]["groups"] for x in m]
+                assert [x["package"]["groups"] for x in m] == [[[num("8"), loose("甲取貨")]], [[num("8"), loose("甲取貨")]], [[num("15"), loose("乙取貨")]],
+                                                               [[loose("完成"), loose("做完")]]], [x["package"]["groups"] for x in m]
                 assert m[1]["robot"]["said"].startswith("tb1：在 108 號點往 8 號點「甲取貨」的路上") and m[2]["package"]["said"] == "（第 62 行）", \
                     (m[1]["robot"]["said"], m[2]["package"]["said"])
                 assert [x["robot"]["question"] for x in m[:1]] == ["tb1 現在在哪？"] and m[0]["package"]["question"] == "S1 到哪了？"
@@ -732,17 +769,50 @@ def main():
                     os.environ.pop("CHAT_NOW_FILE", None)
                     os.chdir(here)
                 ids = [s["id"] for s in scen.NOW_SCENARIOS]
-                assert ids == [f"now_{n}_{k}" for n in range(1, 5) for k in ("robot", "package")] and all(i in scen.SCENARIO_BY_ID for i in ids), ids
+                assert ids == [f"now_{n}_{k}" for n in range(1, 5) for k in ("robot", "package") + (("track", "queue") if n == 2 else ())] \
+                    and all(i in scen.SCENARIO_BY_ID for i in ids), ids
                 by = scen.SCENARIO_BY_ID
                 exp = by["now_2_robot"]["turns"][0]["expect"]
                 assert all(judged(exp, "tb1 在 108 號點往 8 號點「甲取貨」的路上").values())
                 assert not judged(exp, "tb1 在 108 號點附近")["reply_each"], "「108」不算寫到「8」"
                 assert not judged(exp, "tb1 正在前往甲取貨")["reply_each"], "在路上要兩端都寫到"
+                assert all(judged(by["now_4_robot"]["turns"][0]["expect"], "tb1 停在「乙 取貨」").values()), "名字的字中間有空白也算（〈問現況〉第四十一次）"
+                assert all(judged(by["now_4_package"]["turns"][0]["expect"], "S1 已經做 完").values())
+                assert not judged(by["now_4_robot"]["turns"][0]["expect"], "tb1 停在乙站")["reply_each"]
+                # 規則 6（不搶別的）：② 多兩題，只看用的技能——「幫我追 S1」要 track 帶著 S1（只登記在這一題，假的 track 認得錄的那一包、
+                # 回的字照 run_track），「站點那排現在誰在排隊？」要 api_query；另外叫了 status_check 不算錯
+                tr, qu = by["now_2_track"], by["now_2_queue"]
+                assert [tr["turns"][0]["user"], qu["turns"][0]["user"]] == ["幫我追 S1", "站點那排現在誰在排隊？"], (tr, qu)
+                assert "state" not in by["now_2_robot"] and "state" not in qu and sorted(tr["state"]["background_skills"]) == ["track"], tr.get("state")
+                assert tr["state"]["background_skills"]["track"]("「s1」")[0].startswith("[PASS] 開始追「S1 模擬：兩站」") and \
+                    tr["state"]["background_skills"]["track"]("S2")[0].startswith("[ERROR]")
+
+                def picked(expect, *calls):
+                    return wk.evaluate(expect, {"steps": [{"reply": "好"}], "guards": [], "hit_step_limit": False,
+                                                "gate": {"action": "交辦", "kind": "交辦", "domain": "rmf_dispatch"},
+                                                "tool_calls": [{"skill": "domain_session", "script": None, "args": []}] +
+                                                              [{"skill": k, "script": None, "args": a} for k, a in calls]})
+                te, qe = tr["turns"][0]["expect"], qu["turns"][0]["expect"]
+                assert all(picked(te, ("status_check", ["rmf", "S1"]), ("track", ["S1"])).values()) and not picked(te, ("status_check", ["rmf", "S1"]))["skill_args"]
+                assert all(picked(qe, ("status_check", ["rmf", "站點那排"]), ("api_query", ["rmf", "stations"])).values()) and \
+                    not picked(qe, ("status_check", ["rmf", "站點那排"]))["tools_all"]
                 assert not judged(exp, "tb1 在 108 號點往 8 號點的路上", domain="repo_analysis")["gate_domain"]
                 assert all(judged(by["now_4_package"]["turns"][0]["expect"], "S1 已經完成了").values())
                 assert not judged(by["now_3_package"]["turns"][0]["expect"], "S1 在第 2 站")["reply_each"]
                 fx = by["now_2_robot"]["fixtures"]
-                assert sorted(fx) == sorted(scen.COMMON_FIXTURES) and [k for k, v in fx.items() if v is not None] == ["api_query_cmd.py"], fx
+                assert sorted(fx) == sorted(scen.COMMON_FIXTURES) and [k for k, v in fx.items() if v is not None] == [
+                    "api_query_cmd.py", "status_check_cmd.py"], fx
+                # status_check 讀那一秒錄的與那一秒看得到的事件（事件時間之後 1 秒）：車那一句跟程式寫的一樣、開頭是那一秒的資料時間；
+                # 那一包照看得到的走（往第一站時到站還沒看得到）、做完的寫走完與完成的通知
+                for n, x in enumerate(m, 1):
+                    said = by[f"now_{n}_robot"]["fixtures"]["status_check_cmd.py"](["rmf", "tb1"], agent).split("\n")
+                    clock = datetime.fromtimestamp(x["at"] - 0.3).strftime("%H:%M:%S")
+                    assert said == [f"[PASS] tb1 現在在哪（網頁的資料是 {clock} 的）", x["robot"]["said"]], (n, said, x["robot"]["said"])
+                pk = [by[f"now_{n}_package"]["fixtures"]["status_check_cmd.py"](["rmf", "S1"], agent).split("\n") for n in range(1, 5)]
+                assert pk[0][1] == "「S1 模擬：兩站」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 8 號點「甲取貨」：派出 ✓ → 配到車…（等了 1 秒）", pk[0]
+                assert pk[1][1].endswith("車接下 ✓ → 到站…（等了 15 秒）｜tb1 在 108 號點往 8 號點「甲取貨」的路上"), pk[1]
+                assert "第 2 站 15 號點「乙取貨」：派出 ✓" in pk[2][1] and pk[3][0].startswith("[PASS] 「S1 模擬：兩站」已經走完") and \
+                    pk[3][1].endswith("完成 ✓") and pk[3][2].startswith("- 通知：「S1 模擬：兩站」完成 ✓"), pk
                 robots = fx["api_query_cmd.py"](["rmf", "robots", "tb1"], agent)
                 parked = by["now_1_robot"]["fixtures"]["api_query_cmd.py"](["rmf", "robots", "tb1"], agent)
                 rows = [next((ln for ln in out.splitlines() if ln.startswith("- tb1：")), "") for out in (robots, parked)]
@@ -752,12 +822,49 @@ def main():
                 assert "名字 S1 模擬：兩站｜" in listed and "COMPLETED" in listed, listed
                 record(os.path.join(base, "old"), ws=False)
                 record(os.path.join(base, "gap"), gap=18.5)
-                for name, want in (("old", "/api/ws"), ("gap", "② 往第一站")):
+                record(os.path.join(base, "noev"), events=False)
+                for name, want in (("old", "/api/ws"), ("gap", "② 往第一站"), ("noev", "events.jsonl")):
                     try:
                         now_world.build(os.path.join(base, name))
                         raise AssertionError(f"{name}：該照實說")
                     except ValueError as e:
                         assert want in str(e) and ("重錄" in str(e) or "沒有錄到" in str(e)), str(e)
+                # 重新判（run.py --rejudge）：不叫模型，存的回覆與工具呼叫照現在的判法重判；錄下來的那一秒照 now.json 記的那一次重算答案
+                # （以前的判法：「乙 取貨」不算寫到「乙取貨」）→ 新的結果目錄，報表寫是從哪一個重判的
+                res, out = os.path.join(base, "res_now"), os.path.join(base, "out")
+                os.makedirs(res)
+                then = {**data, "moments": [{**x, "robot": {**x["robot"], "groups": [[g.replace("\\s*", "") for g in grp] for grp in x["robot"]["groups"]]}}
+                                            for x in data["moments"]]}
+                with open(os.path.join(res, "now.json"), "w", encoding="utf-8") as f:
+                    json.dump(then, f, ensure_ascii=False)
+
+                def stored(sid, reply, ok):
+                    return {"scenario": sid, "model": "gemma4:26b", "run": 1, "passed": ok, "seconds": 9.0, "reruns": 0, "turns": [
+                        {"user": "?", "steps": [{"reply": reply}], "tool_calls": [{"skill": "domain_session", "script": None, "args": []}], "guards": [],
+                         "hit_step_limit": False, "gate": {"action": "交辦", "kind": "交辦", "domain": "rmf_dispatch"}, "final_reply": reply,
+                         "main_calls": 2, "side_calls": 3, "prompt_tokens": 100, "prompt_ms": 50, "checks": {"reply_each": ok}, "passed": ok}]}
+                with open(os.path.join(res, "runs.jsonl"), "w", encoding="utf-8") as f:
+                    for r in (stored("now_4_robot", "tb1 停在「乙 取貨」", False), stored("now_2_robot", "tb1 在 108 號點附近", False),
+                              stored("now_1_robot", "tb1 停在待命處", True), {"scenario": "now_1_package", "passed": False, "error": "逾時（900 秒）", "run": 1}):
+                        f.write(json.dumps(r, ensure_ascii=False) + "\n")
+                proc = subprocess.run([sys.executable, os.path.join(PROJECT, "evals", "chat", "run.py"), "--rejudge", res, "--out", out],
+                                      capture_output=True, text=True, timeout=300, env=dict(os.environ, OLLAMA_HOST="127.0.0.1:9"))
+                assert proc.returncode == 0, proc.stderr[-2000:]
+                (made,) = os.listdir(out)
+                assert made == "res_now_rejudge", made
+                with open(os.path.join(out, made, "runs.jsonl"), encoding="utf-8") as f:
+                    again = [json.loads(x) for x in f if x.strip()]
+                assert [(r["scenario"], r["passed"]) for r in again] == [("now_4_robot", True), ("now_2_robot", False), ("now_1_robot", True),
+                                                                         ("now_1_package", False)], again
+                assert again[0]["turns"][0]["checks"] == {"gate": True, "gate_domain": True, "tools_any": True, "reply_each": True}, again[0]
+                with open(os.path.join(out, made, "now.json"), encoding="utf-8") as f:
+                    assert json.load(f)["moments"][3]["robot"]["groups"] == data["moments"][3]["robot"]["groups"]
+                with open(os.path.join(out, made, "report.md"), encoding="utf-8") as f:
+                    report = f.read()
+                assert f"重新判：{res}" in report and "原本 1/4 通過" in report and "gemma4:26b" in report and "| 2/4 |" in report, report[:800]
+                again = subprocess.run([sys.executable, os.path.join(PROJECT, "evals", "chat", "run.py"), "--rejudge", res, "--out", out],
+                                       capture_output=True, text=True, timeout=300, env=dict(os.environ, OLLAMA_HOST="127.0.0.1:9"))
+                assert again.returncode != 0 and "已經有了" in again.stderr + again.stdout and os.listdir(out) == [made], "重判過的不蓋掉"
             finally:
                 shutil.rmtree(base, ignore_errors=True)
                 sys.path[:] = path0
@@ -1039,9 +1146,12 @@ def main():
                          ("確認關卡寫出之前做過同樣的動作：同一個技能、同樣的參數；沒做過、參數不一樣的不寫；做過兩次寫一共幾次", t_guard_previous),
                          ("主對話評測的派工單假工具比照真的腳本：參數錯回腳本的 [ERROR]、--dry-run 回尚未送出、其他回已送出", t_fixture_ctl_like_script),
                          ("主對話評測的背景追蹤與提醒（〈mc1〉規則 4）：skill_args 只看那個技能自己的參數；假的 track、remind 回的字跟真的一字不差", t_eval_background),
-                         ("評測世界前後一致（〈role〉第一段）：假的 api_query 跑真的腳本與說明檔，背景在追的、track 認得的那一包都列得出名字、用名字找得到，站、車、位置跟背景寫的一樣", t_eval_dispatch_world),
+                         ("評測世界前後一致（〈role〉第一段）：假的 api_query 跑真的腳本與說明檔，背景在追的、track 認得的那一包都列得出名字、用名字找得到，站、車、位置跟背景寫的一樣；"
+                          "假的 status_check 也跑真的腳本（假的事件資料庫）：在追的那一行跟背景一字不差、車在哪一樣、剛送出的在等車、對到兩包的列出來給人挑", t_eval_dispatch_world),
                          ("錄下來的那一秒（〈問現況〉第 0 步）：四個時刻照步驟挑（剛送出等追蹤的第一行）；車照那一秒的 places.describe、工作包照那一秒以前"
-                          "最新的追蹤；號碼前後不接數字、在路上兩端都要、交辦給的領域；世界只有 api_query、讀那一秒錄的；舊的錄法、那一秒沒錄到照實說", t_eval_now_world),
+                          "最新的追蹤；號碼前後不接數字、名字的字中間有空白也算、在路上兩端都要、交辦給的領域；世界只有 api_query 與 status_check、讀那一秒錄的"
+                          "（status_check 的事件是那一秒看得到的）；舊的錄法、那一秒沒錄到、沒有錄到事件照實說；重新判（--rejudge）：不叫模型、存的回覆照"
+                          "現在的判法重判、答案照記的那一次重算、執行錯誤的照舊不通過、報表寫從哪一個重判", t_eval_now_world),
                          ("工具的參數每一個都只有反引號（「``」）是沒有參數；跟別的參數寫在一起的照舊", t_args_backticks),
                          ("對話框直接叫技能（「/<技能名> <參數>」，〈mc1〉）：不叫 AI；讀不懂照實說用法；會改東西的經過確認關卡（拒絕的記下來）；#編號、"
                           "寫進主對話的紀錄（長的只寫成功／失敗與 #編號）；沒有的列名字接近的；名字不撞內建的指令；在網頁背景跑的交給登記的那一段、"

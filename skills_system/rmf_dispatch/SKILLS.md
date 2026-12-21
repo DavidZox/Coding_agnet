@@ -17,7 +17,8 @@
     `api_query rmf resources <機器人>`（資源監控的判斷：在做什麼、停滯與原因、工作項到哪一步、排隊與擋著的車、最近的事件）→ 有授權逾時、
     或工作項還在授權中時，用 ROS2_topic_echo 聽 `/<機器人>/handshake_states` 幾秒，分出是根本沒有訊息、還是一直回 no（兩種的原因不同）。
     回報原因與根據。
-  - 機器人停在哪一站、要去哪一站、在做什麼：`api_query rmf robots <機器人>`（位置、目標）；站被誰占、誰在排隊：`api_query rmf stations <站>`。
+  - 機器人現在在哪、要去哪一站：`status_check rmf <機器人>`（程式寫的一句：停在哪一點或在哪兩點之間的路上、在哪一區、手上的工作包與要去的點；開頭寫資料是幾點的）；回報照那一句，號碼、站名不改。停滯、失效、暫停派遣這些資源監控的判斷：`api_query rmf robots <機器人>`；站被誰占、誰在排隊：`api_query rmf stations <站>`。
+  - 工作包走到哪、做完了沒：同一個技能 `status_check rmf <使用者說的名字或編號>`（照流程卡寫做完的步驟、正在等的那一步、機器人在哪）；對到好幾個時照它列的問使用者是哪一個。
   - 一段時間有沒有在動、怎麼變：同一個查法加 `--watch 秒`。
   - 站名與 id、點的種類、管制區裡有哪些點：`api_query rmf /api/topology --select nodes --where 欄位=值 --fields id,name,object_type`
     （或 `--select zones`）；路網的形狀（分支、窄路、跟標記不一致的地方、某一點附近的障礙）用 site_map。
@@ -29,13 +30,14 @@
   工作包是 RUNNING 或 COMPLETED，取消的從清單消失。授權：「授權逾時（某台 未回應）」是時限內這台沒有接受這一筆的授權（沒回 yes 都算，一直回 no
   也是）；這時資源監控常把那台算「在動或拿著工作項」（手上有工作項、還沒出發，滿停滯的秒數才算停滯），同一筆也會一再核准又收回站點
   （`GRANT_DROPPED` expired）——都不代表在走。機器人的狀態訊息（`/<機器人>/robot_state`）：`sequence.workstations` 是這台的路線（閒著時是空的），
-  `current_state.target_id` 是路線上的下一個點（不一定是站）——停在哪一站、要去哪一站看機器人查法的「位置」「目標」。
+  `current_state.target_id` 是路線上的下一個點（不一定是站）——停在哪、要去哪一站用 status_check。
 
 ## 複合技能
 （還沒有：領域 session 直接用下面的工具）
 
 ## 工具
 - [api_query](../tools/api_query.md)
+- [status_check](../tools/status_check.md)
 - [site_map](../tools/site_map.md)
 - [ROS2_topic_echo](../tools/ROS2_topic_echo.md)
 - [docker_containers](../tools/docker_containers.md)

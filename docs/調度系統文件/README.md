@@ -8,11 +8,12 @@
 |---|---|---|
 | `2026-12-03_調度系統現行功能說明.pptx`（59 張） | 系統內部怎麼運作：任務層與交通層、派工與挑車、資源監控、交通管制區、讓路的方法、停車告警、異常監督、工作包的狀態與事件、失敗處理（卡片 M）、遙控交接（卡片 N）、總覽「要人處理的」清單 | 地圖的關係與影響；狀況卡的「說明」（系統會怎麼處理） |
 | `web_console_guide.pptx`（143 張，〈調度系統網頁 使用說明〉） | 網頁每一個分頁看得到什麼、按得到什麼、誰能按；自動調度 A～N；系統參數；第 6 章常見狀況（看到什麼 → 為什麼 → 怎麼處理）；第 7 章圖資 | 狀況卡（第 6 章：看到什麼、系統會怎麼處理、人要做什麼）；地圖每一節在哪個分頁看得到；建議寫到哪一頁、按什麼、要什麼角色 |
-| `system_reference.xlsx`（16 張表） | 事件 421 種（代碼、哪一個部分、等級、什麼時候記、欄位）、HTTP 路由 84 個（誰能用、request、response、錯誤）、webhook、錯誤代碼、工作包狀態、MQTT、ROS 2、系統參數 169 個、部署設定、憑證（只寫用途，不寫密碼） | 事件字典（`skills_system/maps/rmf_dispatch_dictionary.json`，`make_dictionary.py` 產生：事件、工作包狀態、錯誤代碼、HTTP 路由、系統參數）；狀況卡的「適用」與查法表的代碼、欄位；地圖的事件與欄位；查法（`skills_system/services/rmf.json`） |
+| `system_reference.xlsx`（17 張表） | 事件 456 種（代碼、哪一個部分、等級、什麼時候記、欄位；使用中 450 種）、HTTP 路由 87 個（誰能用、request、response、錯誤）、webhook、錯誤代碼、工作包狀態、MQTT、MQTT 與 ROS 2 對應、ROS 2、系統參數 174 個、部署設定、憑證（只寫用途，不寫密碼） | 事件字典（`skills_system/maps/rmf_dispatch_dictionary.json`，`make_dictionary.py` 產生：事件、工作包狀態、錯誤代碼、HTTP 路由、系統參數）；狀況卡的「適用」與查法表的代碼、欄位；地圖的事件與欄位；查法（`skills_system/services/rmf.json`） |
 | `fields.json`（拓譜欄位表，41 個欄位） | 導航拓樸（拓譜圖的點、路段、區域）每一個欄位的中文名稱、型別、值的說法（例：工位功能 PICKUP＝取貨、進入的順序 FIFO＝先到先進）、指到哪一種物件（例：入口指到點）、什麼物件才有、說明。從 fih_rmf_system 的 `docs/design/resource_monitor/BadeMap1020/rm_requirements/fields.json` 取出（`git show`，f9bd6c614；資源監控器需求的設計文件，地圖編輯器照它產生欄位） | 字典的 `topology`（`make_dictionary.py` 一起產生）：程式把車停的點、所在的區域翻成系統自己的說法（規劃書第 13 節「位置」） |
 
-- **版本**：比本機 fih_humanoid_amr 的 633f7e150（2026-12-15，origin/feature/picoscan150-integration）新一點——事件 421 種、HTTP 路由 84 個
-  （633f7e150 是 414、83）。
+- **版本**：參考表 2026-12-21 換成 fih_rmf_system 最新的（最後改在 55195a090，2026-12-20；使用者把本機的 fih_humanoid_amr pull 到 a1a62c5ff，
+  用 `git show` 取）：事件 456 種、HTTP 路由 87 個、系統參數 174 個（上一版 421、84、169；多的 35 種事件、改了的 22 種見設計筆記 2.248）。
+  兩份簡報還是使用者 12-17 給的那一版；拓譜欄位表跟最新的一樣。
 - **來源**：fih_rmf_system 的 `docs/manual/`：說明書 0～7 章的 markdown（簡報是它的摘要）、簡報與參考表的產生程式（參考表照
   `docs/manual/scripts/reference/` 的 JSON 產生）。fih_rmf_system 只有維護者能改，這邊只讀（`git show`）。
 - **不進版控**：這個 repo 推到 GitHub，這四份是公司內部的文件（有內網的位址、平台 API 與憑證的做法），原本就在公司的 GitLab；
