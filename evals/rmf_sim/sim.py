@@ -1283,14 +1283,14 @@ def track_back(text: str, at: float, meta: dict, ix: dict, robots: list[str], no
             out.append(f'開頭要寫「{task}」：{body[:40]}')
         elif head.group(1) and int(head.group(1)) != len(stops):
             out.append(f'寫了 {head.group(1)} {word}，送的是 {len(stops)} {word}：{body[:40]}')
-        for k, said in re.findall(rf'第 (\d+) {word} \S+ 號點「[^」]*」 ✓ ({SPAN_RE})', body):
+        for k, said in re.findall(rf'第 (\d+) {word} \S+ 號點「[^」]*」 ✓ 花了 ({SPAN_RE})', body):
             if int(k) > len(spans) or said != spans[int(k) - 1]:
                 out.append(f'第 {k} {word}寫花了 {said}，照紀錄是 {spans[int(k) - 1] if int(k) <= len(spans) else "（沒有這一站）"}')
         for step in re.findall(r'(?:^|：| → )([^ →：…]+) ✓', body.split('：', 1)[1] if '：' in body else ''):
             if step not in says:
                 out.append(f'步驟「{step}」不是卡上的')
-        for step in re.findall(rf'{tracking.WAITING}：([^（]*)（', body):
-            if step not in says and step != tracking.NEXT:
+        for step in re.findall(rf'(?: → |：){tracking.NOT_YET}([^（→]*)（', body):
+            if step not in says:
                 out.append(f'等的步驟「{step}」不是卡上的')
         out += [f'結束寫「{x}」，卡上沒有' for x in re.findall(r' → (\S+) ✗', body) if x not in ends]
     return out + place_back(part, robots, ix) if part else out

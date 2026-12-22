@@ -85,6 +85,9 @@ def evaluate(expect, turn):
         checks["gate"] = expect["gate"] in (g.get("kind"), g.get("label"), g.get("action"))
     if "gate_domain" in expect:   # 第一關交辦給的那一個領域
         checks["gate_domain"] = (turn.get("gate") or {}).get("domain") == expect["gate_domain"]
+    if "domains_all" in expect:   # 這幾個領域，領域 session 都選過（一次或分幾次交辦）；第一關列了按鈕問人的也算（〈再確認〉：看不出來就問人）
+        used = {d for c in turn["tool_calls"] for d in c.get("domains") or []}
+        checks["domains_all"] = (turn.get("gate") or {}).get("action") == "列按鈕" or set(expect["domains_all"]) <= used
     if "reply_all" in expect:
         checks["reply_all"] = all(s.lower() in low for s in expect["reply_all"])
     if "reply_any" in expect:
@@ -145,6 +148,12 @@ def main():
     for k, v in (sc.get("state") or {}).items():
         setattr(agent, k, v)
     agent.roster_reader = sc.get("roster") or ROSTER              # 第一關查的名單：這個情境的世界（不碰真的調度系統）
+    if sc.get("work"):            # 這個情境自己的工作目錄：預設是專案的複本，裡面有評測自己的題目與答案，領域 session 會翻到（待辦 #126）
+        agent.current_cwd = os.path.join(ROOT, "work")
+        for path, text in sc["work"].items():
+            os.makedirs(os.path.dirname(os.path.join(agent.current_cwd, path)), exist_ok=True)
+            with open(os.path.join(agent.current_cwd, path), "w", encoding="utf-8") as f:
+                f.write(text)
     fixtures = {**COMMON_FIXTURES, **(sc.get("fixtures") or {})}
     real_exec = agent._exec_script
 

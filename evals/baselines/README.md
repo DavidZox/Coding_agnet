@@ -41,6 +41,8 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 〈再確認〉離線做好（2026-12-22，第五十三次）：自我測試 `--save-baseline <20261222_225254_phase_check> --only gate_selftest,domain_selftest`（第一關 17 → 18：加了 t_sides——一句話說到兩個地方的東西，兩邊各是什麼 AI 看到之前就寫好、一起交給領域 session；
+  領域 93 → 94：加了 t_domain_limits——現在做不到的寫在領域文件最上面、直接說做不到不用出處；追蹤那幾項改成「還沒配到車」「✓ 花了 N 秒」，數量不變）。真模型的基準沒動：commit 後照框架討論紀錄〈再確認〉的規則量。〈先查〉的正式量測（5fb98d8）四處沒達到，基準也沒動（設計筆記 2.260）。
 - 〈先查〉離線做好（2026-12-22，第五十一次）：自我測試 `--save-baseline <20261222_181308_phase_check> --only chat_selftest`（主對話 28 → 29：加了 t_eval_asks——問調度系統的 38 種說法的判法，用真的錄到的回覆試）；第一關項數不變（t_roster 改成先查再挑、t_run 多四組句子）。真模型的基準沒動：commit 後照框架討論紀錄〈先查〉的規則量。
 - 一個領域一個資料夾（2026-12-22，第四十九次）：自我測試 `--save-baseline <20261222_145213_phase_check> --only integrity`（完整性 18 → 19：加了 t_domain_folders——技能書底下的資料夾只能是領域與共用的 tools、scripts，領域的文件檔名固定）。搬之前搬之後模型看到的字逐字一樣，真模型的基準沒動。
 - 〈先查再問〉離線做好（2026-12-22，第四十七次）：自我測試 `--save-baseline <20261222_125502_phase_check> --only gate_selftest`（第一關 15 → 17：加了 t_roster——要列按鈕問人之前先查各領域的名單、t_two_parts——兩件都要做先交辦再自己做、要寫的檔案寫了沒由程式看）。真模型的基準沒動：commit 後照〈先查再問〉的規則 2～6 量。

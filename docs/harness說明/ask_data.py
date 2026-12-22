@@ -375,14 +375,20 @@ def collect(d, ref):
                        reads=reads, out=out, **kw))
 
     listed = "」「".join(items)
-    station("ask", "人問", "人在對話框問一句", "人", f"人在網頁的對話框打「{ask['ask']}」送出",
+    look = [ln for ln in (gate.get("look") or "").split("\n") if ln.strip()]           # 〈先查〉：系統寫在那一句後面的那一則（第一行是說明，後面一個名字一行）
+    found = "；".join(ln.lstrip("- ") for ln in look[1:])
+    station("ask", "人問、先查", "人在對話框問一句，程式先查裡面的名字", "人", f"人在網頁的對話框打「{ask['ask']}」送出",
             [("web_app/server.py", "/api/send", "網頁收到一句"), ("web_app/flows.py", "def gate_turn", "先過第一關，再跑一回合"),
+             ("agent_core/gate.py", "def _gate_look", "先查：句子裡的名字在各領域的名單上是什麼"), ("agent_core/roster.py", "def match", "名字對名單"),
              ("evals/ops/worker.py", "raw = agent.ask_ai()", "這次錄的時候由評測的 worker 代替網頁送出（同一組函式）")],
-            [], "不是「/」開頭、不是按鈕、沒有在等「對嗎？」→ 程式不接走，交給主 session（下一站）",
+            [("skills_system/<領域>/SKILLS.md", "開頭的「名單：」：去哪裡查名字")],
+            "不是「/」開頭、不是按鈕、沒有在等「對嗎？」→ 程式不接走，查完名字交給主 session（下一站）",
             prog={"steps": [f"問的時候（{ask_time(ask)}）tb1 剛接下第 1 站「FR取貨」的工作（模擬的 S1，資源監控：工作項已確認）",
                             "網頁一次處理一句（一把鎖）；追蹤、提醒在背景另外每秒讀，不受影響",
-                            "程式先接它確定的：「/」指令、按鈕、在等「對嗎？」時打的對或不對。這一句都不是"],
-                  "boxes": [{"title": "人打的字", "src": "out.json 的 turns[0].user", "lines": [ask["ask"]]}]})
+                            "程式先接它確定的：「/」指令、按鈕、在等「對嗎？」時打的對或不對。這一句都不是"]
+                           + ([f"程式先查句子裡的名字：{found}（花 {(gate.get('roster') or {}).get('ms', 0)} 毫秒；只說是什麼，不說它現在怎樣——那是答案，要去查）"] if look else []),
+                  "boxes": [{"title": "人打的字（原話一字不改）", "src": "out.json 的 turns[0].user", "lines": [ask["ask"]]}]
+                           + ([{"title": "系統接在後面的那一則", "src": f"logs/gate_jobs/{gate['id']}/job.json 的 look", "lines": look}] if look else [])})
     station("gate", "先挑一種", "主 session：第一次回覆，先挑這句是哪一種", "AI", "程式沒有先接走：主 session 在同一段對話裡的第一次回覆，先從對話手冊的清單挑一種",
             [("agent_core/gate.py", "def start_turn", "一句進來"), ("agent_core/gate.py", "def _gate_first", "第一次回覆（同一段對話，不另外叫看不到對話的 AI）"),
              ("agent_core/gate.py", "def handbook_block", "清單：對話手冊的每一種一行＋每個領域一行"), ("agent_core/gate.py", "def drawer_index", "目錄：先前的東西現在有幾行"),

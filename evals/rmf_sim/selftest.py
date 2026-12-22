@@ -447,7 +447,7 @@ def t_track():
     reminds = [f'「S1 模擬」第 1 站 {p0}到站 ✓ {hms(120)}｜amr_07 到了 {p0}', f'「S1 模擬」第 1 站 {p0}這站做完 ✓ {hms(140)}｜amr_07 停在 {p0}',
                f'「S1 模擬」第 2 站 {p1}到站 ✓ {hms(230)}｜amr_07 到了 {p1}', f'「S1 模擬」第 2 站 {p1}這站做完 ✓ {hms(250)}｜amr_07 到了 {p1}']
     keys = ['1:到站', '1:這站做完', '2:到站', '2:這站做完']
-    last = ('「S1 模擬」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 p0 號點「取貨甲」 ✓ 1 分 40 秒 → 第 2 站 p1 號點「送貨乙」 ✓ 1 分 40 秒 → 完成 ✓'
+    last = ('「S1 模擬」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 p0 號點「取貨甲」 ✓ 花了 1 分 40 秒 → 第 2 站 p1 號點「送貨乙」 ✓ 花了 1 分 40 秒 → 完成 ✓'
             '｜amr_07 停在 p1 號點「送貨乙」')
     with tempfile.TemporaryDirectory() as tmp:
         run = Path(tmp)
@@ -574,16 +574,16 @@ def t_track():
 
         def back(text: str, notice: bool = False) -> list[str]:
             return sim.track_back(text, 0.0, meta, ix, ['amr_07'], notice)
-        mid = '「S1 模擬」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 p0 號點「取貨甲」 ✓ 1 分 40 秒 → 正在等：下一步（已等 1 秒）｜amr_07 停在 p0 號點「取貨甲」'
+        mid = '「S1 模擬」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 p0 號點「取貨甲」 ✓ 花了 1 分 40 秒 → 在等下一步的紀錄（已等 1 秒）｜amr_07 停在 p0 號點「取貨甲」'
         assert back(last) == [] and back(done, True) == [] and back(mid) == [], (back(last), back(done, True), back(mid))
         assert back(last.replace('（2 站）', '')) == [], '還沒讀到計畫：不寫共幾站'
         for wrong, said in ((last.replace('（2 站）', '（3 站）'), '寫了 3 站，送的是 2 站：'),
                             (last.replace('「S1 模擬」', '「S2 模擬」'), '名字不是送出那一筆的「S1 模擬」'),
                             (last.replace('第 2 站 p1 號點「送貨乙」', '第 2 站 p0 號點「取貨甲」'), "第 2 站寫 p0，送的是 ['p0', 'p1']"),
                             (last.replace('p0 號點「取貨甲」', 'p0 號點「取貨乙」'), '第 1 站的 p0 號點「取貨乙」跟拓樸對不上'),
-                            (last.replace('✓ 1 分 40 秒 → 第 2', '✓ 1 分 41 秒 → 第 2'), '第 1 站寫花了 1 分 41 秒，照紀錄是 1 分 40 秒'),
+                            (last.replace('✓ 花了 1 分 40 秒 → 第 2', '✓ 花了 1 分 41 秒 → 第 2'), '第 1 站寫花了 1 分 41 秒，照紀錄是 1 分 40 秒'),
                             (last.replace('送出 ✓', '寄出 ✓'), '步驟「寄出」不是卡上的'),
-                            (mid.replace('正在等：下一步', '正在等：配車'), '等的步驟「配車」不是卡上的'),
+                            (mid.replace('在等下一步的紀錄', '還沒配車'), '等的步驟「配車」不是卡上的'),
                             (last.replace('完成 ✓', '作廢 ✗'), '結束寫「作廢」，卡上沒有'),
                             (last.replace('｜amr_07', '｜amr_08'), '位置那一段的車不是資源監控列的：amr_08'),
                             (last.replace('停在 p1 號點「送貨乙」', '停在 p7 號點「送貨乙」'), 'p7 號點不在拓樸上'),
@@ -630,7 +630,7 @@ def t_track():
         assert any('進度裡沒有出現過' in x for x in problems(progress=[x for x in lines if '完成 ✓' not in x['line']])), '有一步沒出現在進度裡'
         bare = [{**x, 'line': x['line'].replace('（2 站）', '')} for x in lines]
         assert any('已經讀到計畫，開頭沒寫共幾站' in x for x in problems(progress=bare)), '讀到計畫之後要寫共幾站'
-        assert lines[0]['view']['plan'] is None and lines[0]['line'].startswith('「S1 模擬」：送出 ✓ → 正在等：收下（'), ('收下還沒看得到：還不知道幾站', lines[0])
+        assert lines[0]['view']['plan'] is None and lines[0]['line'].startswith('「S1 模擬」：送出 ✓ → 還沒收下（'), ('收下還沒看得到：還不知道幾站', lines[0])
         assert problems(read_first=whole['started'] - 1)[0].startswith('讀網頁要在開始追之後'), '開始追之前讀網頁'
         assert problems(read_last=whole['finished'] + 1)[0].startswith('走完之後還在讀網頁'), '走完之後還在讀網頁'
         assert any('超過 3.0 秒' in x for x in problems(progress=[{**x, 'at': x['at'] + 5} for x in lines], live=True)), '實際跑：慢了'
@@ -675,7 +675,7 @@ def t_status():
     def hms(sec: float) -> str:
         return (base + timedelta(seconds=sec)).astimezone().strftime('%H:%M:%S')
     road = 'amr_07：在 p9 號點「停車」往 m1 號點的路上；手上有工作包「S1 模擬」，要去 p0 號點「取貨甲」。'
-    last = ('「S1 模擬」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 p0 號點「取貨甲」 ✓ 1 分 40 秒 → 第 2 站 p1 號點「送貨乙」 ✓ 1 分 40 秒 → 完成 ✓')
+    last = ('「S1 模擬」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 p0 號點「取貨甲」 ✓ 花了 1 分 40 秒 → 第 2 站 p1 號點「送貨乙」 ✓ 花了 1 分 40 秒 → 完成 ✓')
     done = f'- 通知：「S1 模擬」完成 ✓ {hms(260)}，送出後 4 分（第 1 站 1 分 40 秒、第 2 站 1 分 40 秒）'
     real = sim.status.ask
 

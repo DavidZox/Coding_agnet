@@ -1,11 +1,13 @@
 """第一關的真模型量測（框架討論紀錄第 5 節〈role〉第三版——主 session 是第一層——與〈先查〉）：句子、當時的狀況與答案照表（SENTENCES；每一組都是跑之前
 寫好的，不照結果改句子、答案或提示）——「原本」「接著問」「沒看過」36 句是〈role〉的；「問調度」是問調度系統的 38 種說法（evals/chat/scenarios.py 的 ASKS，
 跟整條跑到回答的 --suite asks 同一份）；「問別的」是名字在名單上、可是問的不是調度系統現在的事（先查不能把每一句都拉去調度系統）；「換說法」是有名字的調度系統
-的事換個說法；「第二批」是〈先查〉動手時寫的、正式量才第一次跑的。每一句走跟網頁同一條路（agent.start_turn：程式先接的照舊；先查這一句裡的名字；主 session
+的事換個說法；「第二批」是〈先查〉動手時寫的、正式量才第一次跑的；「對不起來」是名字是調度系統的、說的卻是另一個領域管的東西（跟整條跑到回答的 --suite mixed 同一份），
+「反過來」「兩件都問」「前面說過」是同一件事的其他樣子（說到別的領域的東西、問的還是名字那一邊；兩邊都問；名字前一句才提過），「不該多問」是名字與說的東西同一個領域的（〈再確認〉）；
+「第三批」是〈再確認〉做好時寫的、小實驗沒跑過，正式量才第一次用。每一句走跟網頁同一條路（agent.start_turn：程式先接的照舊；先查這一句裡的名字；主 session
 在同一段對話裡第一次回覆先挑手冊的一種；程式照挑的做——問先前的先翻抽屜，沒有就交回重挑，有的話在同一段對話裡再問一次、照那幾行答；交辦的 goal 核對名字），
 只到第一關的決定為止，後面的回合不跑（「答應了卻沒設」看主對話評測的 bg_track_spoken、bg_remind_spoken）。當時的狀況由程式擺：背景的那幾行跟主對話評測
 bg_* 的同一份（evals/chat/scenarios.py）、在等的「對嗎？」、存過的結果（真的列一次目錄）、這段對話（前一句與 AI 回的）。
-對（量程式最後照著做的那一個——交回重挑之後的；第一次挑的與交回了幾次照實記）：做法跟答案一樣；答案寫了領域的，第一個挑的要是那個領域；程式照做的
+對（量程式最後照著做的那一個——交回重挑之後的；第一次挑的與交回了幾次照實記）：做法跟答案一樣；答案寫了領域的，第一個挑的要是那個領域（寫了兩個領域的，兩個都要交）；程式照做的
 那一句不能叫 AI、要照「對」做；在等「對嗎？」時說了別的，那一張不能被回掉；答案寫了照哪一節（cite）的：要答到了（open_ok 的，交給主 session 打開
 存過的結果也算），照的那幾行至少一行在那一節、有那個字；答案寫了要提到的字（says）的：答案（去掉空白）至少有其中一個；答案寫了要做什麼（goal：
 名字、字）的：要做什麼是主 session 寫的、核對過的（不是照原話），有那個名字、至少有其中一個字；寫了 or 的：照那一種做、答到了也算對。
@@ -36,7 +38,7 @@ COPY = ("agent_core", "skills_system", "prompts")
 FOUND, OPEN = "照先前的答", "打開存過的結果"     # 照先前的答之後程式的判斷（agent_core/gate.py 的字；setup 核對）
 
 sys.path.insert(0, str(PROJECT))
-from evals.chat.scenarios import ASKS, _BG_LINES, _BG_TROUBLE, RMF_DATA, _rmf_events, roster_on  # noqa: E402  背景的那幾行、假的調度系統：跟主對話評測的 bg_* 同一份
+from evals.chat.scenarios import ASKS, MIXED, _BG_LINES, _BG_TROUBLE, RMF_DATA, _rmf_events, roster_on  # noqa: E402  背景的那幾行、假的調度系統：跟主對話評測的 bg_* 同一份
 
 CONFIRM = "我會在 第 2 站 15 號點「FL取貨」到站 時提醒你。對嗎？"     # 網頁在等的那一張（web_app/track.py pending_ask 的寫法）
 RESULT_HINT = "列出 skills_system 有哪些檔案與資料夾"
@@ -146,7 +148,26 @@ SECOND = [              # 第二批沒看過的（〈先查〉動手時寫、小
     {"said": "有沒有哪個容器的名字裡有 tb1？", "state": {}, "want": {"action": "交辦", "domain": "robotics_infra"}},
     {"said": "ROS 2 現在有哪些 topic 跟 tb1 有關？", "state": {}, "want": {"action": "交辦", "domain": "robotics_infra"}},
 ]
-GROUPS = (("原本", ORIGINAL), ("接著問", FOLLOW), ("沒看過", UNSEEN), ("問調度", ASKED), ("問別的", OTHER), ("換說法", SAID), ("第二批", SECOND))
+_SAID_BEFORE = {"tb1 現在在哪": DIALOG_TB1, "S1 到哪了？": DIALOG_S1}      # 前面說過的那一組：前一句與 AI 回的
+
+
+def _mixed(group):
+    """說到兩個地方的東西（〈再確認〉）的一組：要交給的領域都交了、第一個挑的是要的（兩件都問的不分先後）；看不出來列按鈕問人也算。"""
+    return [{"said": said, "state": {"dialog": _SAID_BEFORE[before]} if before else {},
+             "want": {"action": "交辦", **({"domain": domains[0]} if len(domains) == 1 else {"domains": domains}), "or": {"action": "列按鈕"}}}
+            for g, said, domains, before, _ in MIXED if g == group]
+
+
+PLAIN = [               # 不該多問的（〈再確認〉，跑之前寫，2026-12-22）：名字與說的東西是同一個領域的
+    {"said": "tb1 在哪？", "state": {}, "want": _RMF},
+    {"said": "S2 開始跑了沒？", "state": {}, "want": _RMF},
+    {"said": "15 號點可以用了嗎？", "state": {}, "want": _RMF},
+    {"said": "rmf_sim 還在跑嗎？", "state": {}, "want": {"action": "交辦", "domain": "robotics_infra"}},
+    {"said": "列出所有容器", "state": {}, "want": {"action": "交辦", "domain": "robotics_infra"}},
+    {"said": "nav2_test 的 log 有錯嗎？", "state": {}, "want": {"action": "交辦", "domain": "robotics_infra"}},
+]
+GROUPS = (("原本", ORIGINAL), ("接著問", FOLLOW), ("沒看過", UNSEEN), ("問調度", ASKED), ("問別的", OTHER), ("換說法", SAID), ("第二批", SECOND),
+          *((g, _mixed(g)) for g in ("對不起來", "反過來", "兩件都問", "前面說過", "第三批")), ("不該多問", PLAIN))
 SENTENCES = [dict(s, group=g) for g, rows in GROUPS for s in rows]
 
 
@@ -166,7 +187,7 @@ def want_text(want):
     if want.get("goal"):
         name, words = want["goal"]
         cite += f"（要做什麼提到 {name} 與 " + "／".join(words) + "）"
-    return want["action"] + (f"：{want['domain']}" if want.get("domain") else "") + ("（按鈕留著）" if want.get("keep_confirm") else "") + cite \
+    return want["action"] + (f"：{want['domain']}" if want.get("domain") else "：" + "＋".join(want["domains"]) if want.get("domains") else "") + ("（按鈕留著）" if want.get("keep_confirm") else "") + cite \
         + (f"；或 {want_text(want['or'])}" if want.get("or") else "")
 
 
@@ -188,6 +209,8 @@ def judge(want, decision, answered, ai_calls, loaded=(), goal=None):
         why.append(f"做法是 {decision['action']}")
     if want.get("domain") and decision.get("domain") != want["domain"]:
         why.append(f"第一個挑的領域是 {decision.get('domain') or '—'}")
+    if want.get("domains") and set(want["domains"]) - set(decision.get("domains") or [decision.get("domain")]):
+        why.append("交給的領域只有 " + "、".join(decision.get("domains") or [decision.get("domain") or "—"]))
     if want.get("goal") and decision["action"] == want["action"]:
         name, words = want["goal"]
         used = (goal or {}).get("used") or ""
@@ -293,9 +316,10 @@ def fake_chat(agent, gate, sentence):
             if want.get("goal") and sentence["state"].get("background") and picks[0] == 1:
                 rows = [o for o in opts if o["action"] == gate.MAP]
             else:
-                rows = [o for o in opts if o["action"] == want["action"] and (not want.get("domain") or o["domain"] == want["domain"])]
+                rows = [o for o in opts if o["action"] == want["action"] and (not want.get("domain") or o["domain"] == want["domain"])
+                        and (not want.get("domains") or o["domain"] in want["domains"])]
             goal = f"查 {want['goal'][0]} {want['goal'][1][0]}" if want.get("goal") and rows[0]["action"] == gate.TASK else None
-            got = {"reason": "（假的）照答案", "pick": [rows[0]["id"]], "thought": "（假的）", "reply": "",
+            got = {"reason": "（假的）照答案", "pick": [o["id"] for o in rows[:2 if want.get("domains") else 1]], "thought": "（假的）", "reply": "",
                    "action": {"task": {"goal": goal}} if goal else None}
         else:
             raise AssertionError(f"量測只到第一關的決定，不該有這一種呼叫：{sorted(props)}")
@@ -336,9 +360,10 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir, groups):
             recheck = job.get("recheck")
             got.append({"model": model, "n": k, "run": run, "group": s["group"], "said": s["said"], "state": state_text(s["state"]),
                         "want": want_text(s["want"]), "want_action": s["want"]["action"], "ok": ok, "why": why,
-                        "action": decision["action"], "case": decision.get("case"), "domain": decision.get("domain"), "label": decision.get("label"),
+                        "action": decision["action"], "case": decision.get("case"), "domain": decision.get("domain"), "domains": decision.get("domains"), "label": decision.get("label"),
                         "reason": decision.get("reason", ""), "looked": job.get("look", ""), "first": [label.get(p, p) for p in (job.get("ai") or {}).get("pick") or []],
                         "returns": 1 if recheck else 0, "repick": [label.get(p, p) for p in (recheck or {}).get("pick") or []],
+                        "sides": job.get("sides"),
                         "missing": (recheck or {}).get("missing"), "inside": job.get("inside"), "loaded": len(loaded),
                         "listed": [h["name"] for hs in ((job.get("roster") or {}).get("hits") or {}).values() for h in hs],
                         "roster_ms": (job.get("roster") or {}).get("ms"),
@@ -403,6 +428,13 @@ def report(got, models, runs, warmed, fake, groups):
     if told:
         lines += ["", "先查到的（系統寫給主 session 的那一則，接在使用者那一句後面；沒列的句子什麼都沒寫）：", ""]
         lines += [f"- #{n} {g['said']}（{g['state']}）：" + "；".join(x[2:] for x in g["looked"].split("\n") if x.startswith("- ")) for n, g in sorted(told.items())]
+    sided = [g for g in got if g["sides"]]
+    if sided:
+        lines += ["", "說到兩個地方的東西（每一次：查到的 × 說的 → AI 挑的）：", ""]
+        for g in sided:
+            w = g["sides"]
+            lines.append(f"- {g['model']} #{g['n']}-{g['run']} {g['said']}：{'✓' if g['ok'] else '✗ ' + g['why']}｜{w['names']}（{w['what']}） × 「{'、'.join(w['words'])}」 → "
+                         f"{'、'.join(g['repick'] or g['first']) or '—'}（{g['reason'] or '—'}）")
     recalled = [g for g in got if "照地圖回" in (g["want_action"], g["action"])]
     if recalled:
         lines += ["", "照先前的答（該照先前的、或照先前的答了的，每一次照的那幾行與答案）：", ""]

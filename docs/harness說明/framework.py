@@ -91,7 +91,7 @@ READS = [
     ("skills_system/*/*.service.json", "skills_system/scripts/_api_common.py", "def service_files", "每個領域的讀法檔；api_query 照它查"),
     ("skills_system/*/*.service.json", "agent_core/eventdb.py", "def load(", "事件資料庫的讀法"),
     ("skills_system/*/*.service.json", "agent_core/places.py", "def load(", "車與點的欄位、怎麼說"),
-    ("skills_system/*/*.service.json", "agent_core/gate.py", 'tracking.setup(self.base_path, d["roster"])', "第一關要問人之前查名單"),
+    ("skills_system/*/*.service.json", "agent_core/gate.py", 'tracking.setup(self.base_path, d["roster"])', "第一關先查句子裡的名字"),
     ("skills_system/*/*.service.json", "web_app/track.py", "api_common.service_files(base)", "有 track 一節的，一份一組追蹤"),
     ("skills_system/*/MAP.md", "agent_core/datamap.py", "knowledge.files(base, MAP_NAME)", "地圖的每一節與「關係」"),
     ("skills_system/*/dictionary.json", "agent_core/tracking.py", 'track.get("dictionary")', "事件代碼的意思"),

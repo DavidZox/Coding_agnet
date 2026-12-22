@@ -47,7 +47,8 @@ _QUOTE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")    # quote 裡的一�
 _OF = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9_][A-Za-z0-9_./-]*)\s*的\s*(?=([A-Za-z0-9_][A-Za-z0-9_./-]*))")   # 原文的「<a> 的 <b>」（<b> 在 lookahead 裡：「x 的 a 的 b」兩組都找得到）
 _WORD_SPLIT = re.compile(r"[、,，;；\n]+")      # 搜尋的字用「、」分開（英文的詞組裡的空白不分）
 _ENTRY = re.compile(r"^- \[([A-Za-z0-9_]+)\]\(([^)]+)\)")
-THINGS_MARK = "管的東西："      # 領域 SKILLS.md 開頭說明裡的一行：這個領域管的東西（名詞、頓號分開）；只給主 session 的角色那一句（〈role〉寫法二）
+THINGS_MARK = "管的東西："      # 領域 SKILLS.md 開頭說明裡的一行：這個領域管的東西（名詞、頓號分開）；給主 session 的角色那一句（〈role〉寫法二），也用來看人說的話有沒有說到這個領域的東西（thing_words）
+LIMITS_MARK = "現在做不到的："   # 同一段裡的一行：人會要、這個領域還沒有技能做的事；選了領域時放在那個領域的技能清單最上面（有技能做的那天刪掉那一行）
 ROSTER_MARK = "名單："          # 同一段裡的一行：人說的名字從哪裡查（連到一份讀法檔，roster.py）；只給程式用，不在 intro 裡、不給模型看
 _QUOTES = "\"'`「」『』“”‘’"
 _REF_GROUPS = (("import", "import", "處"), ("assign", "指定", "處"), ("ref", "其他用到", "處"))   # AST 分的定義與呼叫以外的用到（code_ast_reader --refs）
@@ -92,11 +93,16 @@ def domain_label(d):
     return rest.strip() if sep and head.strip() == d["name"] and rest.strip() else d["title"]
 
 
+def thing_words(d):
+    """「管的東西：」那一行拆成一件一件（頓號分開；「…的 X」只取 X）：人說的話裡有沒有說到這個領域管的東西（gate._gate_sides）。"""
+    return [w for w in (x.rsplit("的", 1)[-1].strip() for x in (d.get("things") or "").split("、")) if w]
+
+
 def load_domain(base_path, tools_dir, name):
-    """skills_system/<領域>/SKILLS.md 與它列的有骨架的技能 → {"name", "title", "intro", "things", "roster", "skills": {名稱: 規格}, "catalog": {名稱: 那一行的說明},
-    "tools", "practice", "problems"}。intro 是開頭的說明（含「不包含」）；things 是開頭說明裡「管的東西：」那一行（不在 intro 裡：領域 session 看到的字不變）；roster 是「名單：」連到的讀法檔（也不在 intro 裡）；
+    """skills_system/<領域>/SKILLS.md 與它列的有骨架的技能 → {"name", "title", "intro", "things", "limits", "roster", "skills": {名稱: 規格}, "catalog": {名稱: 那一行的說明},
+    "tools", "practice", "problems"}。intro 是開頭的說明（含「不包含」）；things 是開頭說明裡「管的東西：」那一行（不在 intro 裡：領域 session 看到的字不變）；limits 是「現在做不到的：」那一行（也不在 intro 裡：領域 session 選了這個領域才放在技能清單最上面）；roster 是「名單：」連到的讀法檔（也不在 intro 裡）；
     practice 是〈做法〉一節；tools 是〈工具〉列的單步工具。"""
-    out = {"name": name, "title": name, "intro": "", "things": "", "roster": None, "skills": {}, "catalog": {}, "tools": [], "practice": "", "problems": []}
+    out = {"name": name, "title": name, "intro": "", "things": "", "limits": "", "roster": None, "skills": {}, "catalog": {}, "tools": [], "practice": "", "problems": []}
     try:
         with open(os.path.join(base_path, name, "SKILLS.md"), encoding="utf-8") as f:
             lines = f.read().split("\n")
@@ -111,6 +117,8 @@ def load_domain(base_path, tools_dir, name):
             section = ln[3:].strip()
         elif section is None and ln.startswith(THINGS_MARK):
             out["things"] = ln[len(THINGS_MARK):].strip()
+        elif section is None and ln.startswith(LIMITS_MARK):
+            out["limits"] = ln[len(LIMITS_MARK):].strip()
         elif section is None and ln.startswith(ROSTER_MARK):
             m = re.search(r"\]\(([^)]+)\)", ln)
             out["roster"] = os.path.normpath(os.path.join(base_path, name, m.group(1))) if m else None

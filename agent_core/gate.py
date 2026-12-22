@@ -9,6 +9,8 @@
 - 先查再挑（_gate_look；框架討論紀錄〈先查〉）：AI 看到這一句之前，程式先查這一句裡的名字在各領域現在的名單上是什麼（_gate_roster、roster.py）。先前的東西裡
   沒有的，另外一則接在人說的那一句後面，一個名字一行，只說那是什麼、不寫它的狀態（那是答案，要去查）——原話一字不改、排在前面。沒有名字、名單上沒有、先前的
   東西裡已經有的，什麼都不寫（AI 看到的字跟沒查一樣）。等滿了還讀不到的，接下來幾秒的話不再等。
+  名字是一個領域的、這一句又說到另一個領域管的東西（各領域 SKILLS.md「管的東西：」那一行；_gate_sides、框架討論紀錄〈再確認〉），多一行寫那是哪裡管的——兩邊各是什麼
+  AI 都看得到，照舊從同一張清單挑（格式不變、不多叫）；只挑了另一個領域的，答案下面由程式多一個「看 <名字> 現在怎樣」（_gate_side）。
 - 挑（_gate_first）：主 session 的第一次回覆（schemas.first_schema：reason、pick，後面照舊 thought、reply、action）；pick 不在清單、格式不對、
   action 寫了交辦 pick 卻沒有領域（check_pick），在同一段對話裡再問一次，還是不行當「不清楚」。程式在對話中間寫給主 session 的話（先查到的、再問一次、交回重挑、
   載入的先前的東西、按了領域要它寫 goal）角色都是系統（protocol.program_message；使用者 12-20：AI 才不會說成使用者說的）。
@@ -57,7 +59,8 @@ DIRECT, MAP, OWN, TASK, BUTTONS = "直接回", "照地圖回", "自己做", "交
 ACTIONS = (DIRECT, MAP, OWN, TASK, BUTTONS)
 CONFIRM, UNMATCHED, SEVERAL, OTHER = "回「對嗎？」", "對不到", "好幾個都像", "在等「對嗎？」時說了別的"
 BOTH, KNOWN = "兩件都要做", "名單上有"           # 〈先查再問〉：挑了領域的事也挑了自己做／還是挑不出來、可是名單上有人說的名字
-FIXED = {CONFIRM: PROGRAM, UNMATCHED: ODD, SEVERAL: ODD, OTHER: ODD, BOTH: ODD, KNOWN: ODD}     # 程式認得的節：名稱 → 關
+SIDES = "說到兩個地方的東西"                      # 〈再確認〉：名字是一個領域的，說的卻是另一個領域管的東西 → AI 看到這一句時，兩邊各是什麼都寫了
+FIXED = {CONFIRM: PROGRAM, UNMATCHED: ODD, SEVERAL: ODD, OTHER: ODD, BOTH: ODD, KNOWN: ODD, SIDES: ODD}     # 程式認得的節：名稱 → 關
 FOUND, OPEN, MISSING = "照先前的答", "打開存過的結果", "先前的沒有寫到"   # 照先前的答之後程式怎麼判（settle）
 ASKS = {None: "看不出要做什麼，點一個：", SEVERAL: "這兩種都像，點一個：", UNMATCHED: "AI 沒有挑出是哪一種，點一個：",
         MISSING: "先前的紀錄裡沒有寫到，要交給哪裡查？點一個：", KNOWN: "好幾個領域都有這個名字，點一個：", FOUND: "上面是照先前的紀錄回答的；要現在的，點：",
@@ -464,6 +467,7 @@ class GateMixin:
             decision, got = self._gate_known(job, opts, extra, said, current, decision, got)
         if decision["action"] == MAP:                                   # 問先前的：先翻、交回重挑或照那幾行答
             decision, got = self._gate_recall(job, book, current, opts, decision, got, extra, said)
+        decision = self._gate_side(job, opts, decision)
         if confirm and decision["case"] is None:
             decision["case"] = OTHER
         decision["reason"] = got["reason"]
@@ -572,7 +576,11 @@ class GateMixin:
         狀態（那是答案，要去查）；先前的東西裡有的不寫——AI 自己看目錄挑，多寫一句會被帶去重查。"""
         hits = self._gate_roster(job, said)["hits"]
         prior = "\n".join(x["text"] for rows in current.values() for x in rows)
-        lines = [_g("look_line", name=h["name"], what=f"{self._roster_labels([n])}的{h['what']}") for n, hs in hits.items() for h in hs if absent([h["name"]], prior)]
+        sides = self._gate_sides(said, hits)                            # 說到兩個地方的東西：兩邊各是什麼都寫（名字先前提過也寫）
+        lines = [_g("look_line", name=h["name"], what=f"{self._roster_labels([n])}的{h['what']}") for n, hs in hits.items() for h in hs if sides or absent([h["name"]], prior)]
+        if sides:
+            job["sides"] = sides
+            lines.append("- " + self._sides_text(sides))
         job["look"] = _g("look", lines="\n".join(lines)) if lines else ""
         return job["look"]
 
@@ -648,6 +656,40 @@ class GateMixin:
         known = {"action": TASK, "case": KNOWN, "picked": found, "buttons": [], "then": None}
         return (known if several else {**known, "goal": self._gate_goal_ask(job, found[0], extra, said, current, known=text)}), {**got, "reason": text}
 
+    def _gate_sides(self, said, hits):
+        """這一句說到兩個地方的東西嗎（〈再確認〉）：名字在一個領域的名單上（hits），句子裡又寫到另一個領域管的東西（各領域 SKILLS.md「管的東西：」那一行，
+        composite.thing_words；不分大小寫、不管空白；名字所在的領域自己也管的字不算）→ {home, other: 領域, names, what: 名字與它是什麼, words: 另一個領域管的那幾個字}；
+        只有一邊的是 None。程式在 AI 看到這一句之前就看得出來（使用者 2026-12-22：先檢查，在主 session 一次處理完）。"""
+        flat = "".join(said.split()).casefold()
+        here = {n: [w for w in composite.thing_words(d) if "".join(w.split()).casefold() in flat] for n, d in self.domain_registry()["domains"].items()}
+        for home, found in hits.items():
+            for other, words in here.items():
+                words = [w for w in words if w not in (here.get(home) or [])] if other not in hits else []
+                if words:
+                    return {"home": home, "other": other, "names": "、".join(h["name"] for h in found), "what": "、".join(h["what"] for h in found), "words": words}
+        return None
+
+    def _sides_text(self, sides):
+        """另一個領域管的那幾個字是哪裡管的：寫給 AI 的那一行與給人看的都用它。"""
+        other = self._roster_labels([sides["other"]])
+        return _g("look_thing", words="」、「".join(sides["words"]), other=other + (" " if other[-1:].isascii() else ""))     # 英文數字後面空一格
+
+    def _sides_found(self, job):
+        """說到兩個地方的東西時查到的寫成一段：名字是什麼、那個東西是哪個領域管的。給人看的，也交給領域 session——交給哪個領域都寫：只給原話的話，管容器的那一邊
+        不知道那個名字是什麼，會自己去翻檔案找（設計筆記 2.261）。"""
+        sides = job["sides"]
+        return self._roster_text({sides["home"]: job["roster"]["hits"][sides["home"]]}) + self._sides_text(sides) + "。"
+
+    def _gate_side(self, job, opts, decision):
+        """說到兩個地方的東西、AI 只挑了另一個領域的：答案下面多一個「看 <名字> 現在怎樣」的按鈕（程式知道名字是哪個領域的；手冊〈說到兩個地方的東西〉）。
+        其他的照原來的。"""
+        sides = job.get("sides")
+        if not sides or decision["action"] != TASK or decision["buttons"] or [o["domain"] for o in decision["picked"]] != [sides["other"]]:
+            return decision
+        home, found = next(o for o in opts if o["domain"] == sides["home"]), f"{sides['names']}（{sides['what']}）"
+        return {**decision, "case": SIDES, "ask": f"上面答的是「{'、'.join(sides['words'])}」；要看 {found}，點：",
+                "buttons": [dict(home, label=f"看 {sides['names']} 現在怎樣", why=f"{found}是{home['title']}的：{home['why']}")]}
+
     def _gate_goal(self, job, wrote, said, current):
         """主 session 寫的交辦的 goal（wrote）核對名字（checked_goal）→ 用的 goal（沒過或沒寫是 ""：照原話）；記進 job。"""
         known = "\n".join(x["text"] for rows in current.values() for x in rows)
@@ -679,9 +721,12 @@ class GateMixin:
         for k in ("cited", "answer", "open", "unnamed", "missing", "goal"):
             if decision.get(k):
                 out[k] = decision[k]
+        domains = [o["domain"] for o in picked if o.get("domain")]
+        if len(domains) > 1:                    # 兩個領域都挑了（兩件都問的）：領域 session 照原話自己挑，這裡只記下來
+            out["domains"] = domains
         looked = (job.get("roster") or {}).get("hits")
         if looked:                              # 給人看的：系統先查到這一句裡的名字是什麼
-            out["looked"] = self._roster_text(looked)
+            out["looked"] = self._sides_found(job) if job.get("sides") else self._roster_text(looked)
         if problems:
             out["problems"] = problems
         if save:
@@ -703,7 +748,8 @@ class GateMixin:
             attached = content[len(said):] if content and content != said and content.startswith(said) else ""     # 附圖的分析（web_app/flows.py）
             goal = decision.get("goal") or ""
             hits = self._gate_names(job, top.get("domain"), goal)       # 名字是什麼另外交給領域 session，不放進交辦的話：那是主 session 說的，留在對話裡它會照著編
-            self._task_looked = self._roster_text({top.get("domain"): hits}) if hits else ""
+                                                                        # （說到兩個地方的東西：不管交給哪個領域，兩邊各是什麼都寫）
+            self._task_looked = self._sides_found(job) if job.get("sides") else self._roster_text({top.get("domain"): hits}) if hits else ""
             self._program_reply = json.dumps({"thought": _g("program_task" if goal else "program_task_raw", kind=top.get("label", "")),
                                               "reply": _g("program_task_reply"), "action": {"task": task_of(said, attached, goal)}}, ensure_ascii=False)
         elif decision.get("case") == FOUND:

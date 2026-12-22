@@ -44,7 +44,7 @@ def main():
         "> 「要注意」是整理時沒把握的地方（只看了摘要、廠商自己說的、出處對不上…）。",
         "> 以前放過的：`docs/手冊優先/`（12-07～12-17：〈04_業界與論文〉與 RCACopilot 的 PDF，全文在 git bbcfd1d）、`報告_框架還是模型/`",
         "> （12-11 的報告，git 557077b），12-17 整理 repo 時濃縮進規劃書附錄 A、B 後刪掉；它們引用的資料都在這份清單裡。",
-        f"> 原文：論文照授權——允許轉載的（CC BY）放一份在 `原文/`（{n_copies} 份；作者、出處、版本、授權在 `原文/README.md`），"
+        f"> 原文：論文照授權——允許轉載的（CC BY、CC BY-SA）放一份在 `原文/`（{n_copies} 份；作者、出處、版本、授權在 `原文/README.md`），"
         "arXiv 預設授權與限非商用的只留網址；網頁（官方文件、部落格、GitHub、模型卡）只留網址（多半沒有開放授權，內容也會更新）。",
         "",
         "## 一覽：我們的每一塊、業界或論文怎麼做、一樣嗎",
@@ -104,8 +104,8 @@ def copies(refs):
     if missing or extra:
         raise SystemExit(f"[ERROR] 原文/ 跟 refs.py 的 copies 對不上：少了 {missing}；沒列的 {extra}")
     out = ["# 原文：允許轉載的論文", "",
-           "> 授權允許轉載（CC BY 4.0）的論文放一份在這裡，原樣沒改；其他的只留網址（`../README.md`）。這一頁由 `../build_index.py` 照 `../refs.py` 產生。",
-           f"> {len(rows)} 份；授權是 2026-12-20 查的（arXiv 的 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>。", "",
+           "> 授權允許轉載（CC BY 4.0、CC BY-SA 4.0）的論文放一份在這裡，原樣沒改；其他的只留網址（`../README.md`）。這一頁由 `../build_index.py` 照 `../refs.py` 產生。",
+           f"> {len(rows)} 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。", "",
            "| 檔案 | 清單 | 論文 | 作者 | 出處與版本 | 授權 |", "|---|---|---|---|---|---|"]
     for x, c in rows:
         name = os.path.basename(c["file"])

@@ -1,13 +1,13 @@
 # 參考資料：業界的做法與論文
 
-> 我們討論時查過的業界資料與論文（2026-10-23～12-22，80 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
+> 我們討論時查過的業界資料與論文（2026-10-23～12-22，91 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
 > 照它產生，不要手改。簡報 `docs/harness說明/harness系統說明.pptx` 的「業界對照」與最後的〈參考資料〉讀同一份；每一次查了什麼在
 > `搜尋紀錄.md`（`extract_web.py` 從對話紀錄抽出來的）。
 > 摘要照查的那天讀到的寫（搜尋結果與網頁），細節以原文為準；廠商的部落格多半是行銷、沒有獨立驗證；查的時候只用一般的字，沒有放專案的內容。
 > 「要注意」是整理時沒把握的地方（只看了摘要、廠商自己說的、出處對不上…）。
 > 以前放過的：`docs/手冊優先/`（12-07～12-17：〈04_業界與論文〉與 RCACopilot 的 PDF，全文在 git bbcfd1d）、`報告_框架還是模型/`
 > （12-11 的報告，git 557077b），12-17 整理 repo 時濃縮進規劃書附錄 A、B 後刪掉；它們引用的資料都在這份清單裡。
-> 原文：論文照授權——允許轉載的（CC BY）放一份在 `原文/`（19 份；作者、出處、版本、授權在 `原文/README.md`），arXiv 預設授權與限非商用的只留網址；網頁（官方文件、部落格、GitHub、模型卡）只留網址（多半沒有開放授權，內容也會更新）。
+> 原文：論文照授權——允許轉載的（CC BY、CC BY-SA）放一份在 `原文/`（25 份；作者、出處、版本、授權在 `原文/README.md`），arXiv 預設授權與限非商用的只留網址；網頁（官方文件、部落格、GitHub、模型卡）只留網址（多半沒有開放授權，內容也會更新）。
 
 ## 一覽：我們的每一塊、業界或論文怎麼做、一樣嗎
 
@@ -17,6 +17,7 @@
 | [整個骨架：跟 Claude Code 比](#harness) | 骨架一樣（主對話、各自上下文的子任務、技能先看清單、改東西先問、步驟由程式管）；我們多了程式核對與固定格式，因為用的是小模型。 | 第 0 章最後 | [R11](#R11)、[R22](#R22)、[R20](#R20)、[R07](#R07)、[R08](#R08)、[R06](#R06)、[R05](#R05)、[R68](#R68)、[R69](#R69) |
 | [模型：本機的 Gemma 4](#models) | 業界多用雲端的大模型；我們用本機的 Gemma 4（26b 主力、e4b 快、31b 難的調查），靠程式核對、手冊與地圖補；別人遇到的毛病我們也遇到，由程式接住。 | 第 0 章最後 | [R45](#R45)、[R46](#R46)、[R47](#R47)、[R48](#R48)、[R49](#R49)、[R50](#R50)、[R66](#R66)、[R67](#R67)、[R33](#R33)、[R38](#R38) |
 | [這一次的每一站，業界怎麼做](#walk) | 每一站都有對應的做法；我們多的是每一站都由程式核對、存檔。 | 第 1 章最後 | [R09](#R09)、[R10](#R10)、[R12](#R12)、[R20](#R20)、[R03](#R03)、[R16](#R16) |
+| [先查再挑、知道資料是幾點的、查到了再確認](#lookup) | 一樣：先拿問題的字去對系統裡真的有的，再給模型；會變的資料照種類設時效；查到之後先看相不相關。不一樣：什麼時候要多問一題，我們由程式看，不叫小模型自己判斷。 | 第 0 章最前面四張之後 | [R72](#R72)、[R73](#R73)、[R74](#R74)、[R75](#R75)、[R86](#R86)、[R80](#R80)、[R78](#R78)、[R79](#R79)、[R77](#R77)、[R85](#R85)、[R81](#R81)、[R82](#R82)、[R83](#R83)、[R84](#R84) |
 | [第一關：先分是哪一種話](#first_gate) | 一樣：先分類、AI 只挑、做法由程式；分不清就問；對話的事跟領域的事分開寫。不一樣：我們的選項少、全列，業界清單長的時候先篩。 | 第 4 章「對話手冊」之後 | [R01](#R01)、[R16](#R16)、[R17](#R17)、[R18](#R18)、[R12](#R12)、[R13](#R13) |
 | [清單只放名字與一句說明，要用才載入](#lists) | 一樣：清單只放名字與說明、細節要用才載入；手冊、地圖、技能規格的開頭照 OKF 寫；第二張清單（人會怎麼說）就是 A2A 的例句。 | 第 4 章「領域清單與技能說明」之後 | [R20](#R20)、[R22](#R22)、[R21](#R21)、[R19](#R19) |
 | [把系統的關係圖給 AI](#knowledge_map) | 一樣：業界也把服務的關係圖給 AI 當背景。不一樣：我們的地圖是人寫的，業界多半從系統自動產生。 | 第 4 章「知識拓樸」那張圖之後 | [R23](#R23)、[R24](#R24)、[R25](#R25) |
@@ -68,6 +69,18 @@
 | 第 4 站 選領域 → 第 6 站 選一個技能（兩段）。 | Salesforce Agentforce：先把話分到一個主題（現在叫 subagent），進了主題才用它的範圍、指示與動作。（[R12](#R12)） | 一樣：先分大類，再在那一類裡選。 |
 | 第 5 站 只給選了的領域的技能清單（名字＋一句）。 | Agent Skills：一開始只載入名字與說明；Less is More：工具少給，小模型叫得更準。（[R20](#R20)、[R03](#R03)） | 一樣。 |
 | 第 7 站 照固定格式填參數；第 9 站之後 程式核對回報（少一項就交回）與回答。 | Rasa CALM：AI 只輸出固定的幾種指令（開始流程、填欄位、問清楚），業務的規則由寫好的流程管。（[R16](#R16)） | 一樣：AI 只填格式，規則與核對在程式。 |
+
+<a id="lookup"></a>
+### 先查再挑、知道資料是幾點的、查到了再確認（簡報：第 0 章最前面四張之後）
+
+| 我們 | 業界／論文怎麼做 | 一樣嗎 |
+|---|---|---|
+| （做了）AI 挑之前，程式先拿句子裡的名字去對系統的名單，只多寫一行「S2 是工作包」。 | CodeS：叫模型之前，先拿問題的字去對資料庫裡真的有的值，對到的寫進提示。Anthropic：放「最少、但最有用」的那幾行。（[R72](#R72)、[R73](#R73)） | 一樣。 |
+| （做了）先前已經有的不寫、狀態不寫；範圍一圈一圈放大，量過才放下一圈。 | 兩篇論文：題目裡多一段無關的字，答對就明顯變少；查到但沒有用的段落會誤導模型。（[R74](#R74)、[R75](#R75)、[R86](#R86)） | 一樣：要過濾；一次也不要塞太多件事（R86：兩件還好，再往上加 Gemma 3 4B 會垮）。 |
+| （要做）系統記每個回答是幾點查的；手冊寫哪些會變，會變的一律重查。 | AWS：照資料多容易變，給每個工具不同的有效時間。Zep：每一筆記憶記「發生的時間」與「記下來的時間」。FreshLLMs：問題分成不會變、慢慢變、很快變。（[R80](#R80)、[R78](#R78)、[R79](#R79)） | 一樣。 |
+| （要做）要剛剛說過的還是現在的：AI 從四個選項挑。 | TicToc：只在系統提示提醒「注意時間過了多久」幾乎沒用；每一則都標時間，最好的也不到 65%。（[R77](#R77)） | 所以不靠提醒，改成給選項（小實驗兩個模型都 9/9）。 |
+| （做了）tb1 是車，可是人說「tb1 的容器」：AI 看到之前，程式就把兩邊各是什麼都寫上，AI 從清單挑一次。 | Rasa：先篩出最像的幾件放進提示，一次回覆就挑好。CRAG：查到之後先評相不相關。IBM：只靠提示叫小模型自己判斷要不要問，3B 只抓到 17%。（[R85](#R85)、[R81](#R81)、[R82](#R82)、[R83](#R83)） | 一樣：一次挑好。不一樣：有沒有兩種可能由程式看，不叫小模型自己發現。 |
+| （做了）現在做不到的（派工、取消）寫在領域文件最上面，能做了就拿掉。 | 把「可以做、要問清楚、缺權限、做不到」寫進提示、請它先挑一種：硬做的從 41.7% 降到 8.3%（一個大模型、32 題）。（[R84](#R84)） | 一樣。 |
 
 <a id="first_gate"></a>
 ### 第一關：先分是哪一種話（簡報：第 4 章「對話手冊」之後）
@@ -151,7 +164,7 @@
 | <a id="R03"></a>R03 | [Less is More: Optimizing Function Calling for LLM Execution on Edge Devices](https://arxiv.org/abs/2411.15399)<br>Southern Illinois University、UT Austin，2025，論文；查於 2026-12-08<br>授權：arXiv 預設授權（只有 arXiv 能散布，只留網址） | 在邊緣裝置上，每次只給模型少數幾個用得到的工具（不用重新訓練），呼叫工具的成功率變好，執行時間最多少 70%、耗電最多少 40%。<br>要注意：數字是論文自己報的，摘要只看了搜尋片段，沒有工具數量與準確度的細節；2024-11 上 arXiv、DATE 2025 收錄，year 填收錄那年。 | 選了領域才載入那個領域的技能（調度系統資訊統整規劃書.md 附錄 B）。（簡報：程式先做、AI 只在需要的地方、這一次的每一站，業界怎麼做） |
 | <a id="R04"></a>R04 | [FrugalGPT: How to Use Large Language Models While Reducing Cost and Improving Performance](https://arxiv.org/abs/2305.05176)<br>Chen、Zaharia、Zou，2023，論文；查於 2026-12-08<br>授權：arXiv 預設授權（只有 arXiv 能散布，只留網址） | 逐級往上：便宜的模型先答，不夠可靠才問貴的；學會每一題該叫哪幾個模型、照什麼順序，在跟最好的單一模型一樣好時，成本最多省 98%。 | 先程式、再小模型，做不到交給人（調度系統資訊統整規劃書.md 附錄 B）。（簡報：程式先做、AI 只在需要的地方） |
 
-### 2. harness 的骨架（跟 Claude Code 等工具比）（6 份）
+### 2. harness 的骨架（跟 Claude Code 等工具比）（7 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -161,6 +174,7 @@
 | <a id="R08"></a>R08 | [Permission modes（Claude Code 文件，含 plan mode）](https://code.claude.com/docs/en/permission-modes.md)<br>Anthropic，官方文件；查於 2026-10-23 | plan mode 先只讀、只做計畫，改檔案要等人核准計畫才開始；核准後切到選的權限模式開始改。<br>要注意：文件沒有直接引用這一頁，跟 Plan 模式的關係只看時間。 | 我們 10 月底也做過 Plan 模式（使用者先看、改計畫，核准後照做），11-18 拿掉（設計筆記與已知限制.md 2.26）；現在會改狀態的單一動作照舊停在確認關卡。（簡報：整個骨架：跟 Claude Code 比） |
 | <a id="R68"></a>R68 | [The Instruction Hierarchy: Training LLMs to Prioritize Privileged Instructions](https://arxiv.org/abs/2404.13208)<br>OpenAI（Wallace 等），2024，論文；查於 2026-12-21<br>授權：arXiv 預設授權（只有 arXiv 能散布，只留網址） | 摘要：模型容易被夾帶的指示與越獄帶走，主要原因之一是把系統提示（應用的開發者寫的）跟不可信的使用者、第三方的字看成一樣重；論文定一個「指示的層級」，衝突時照層級做，用產生的資料教模型不理低層的指示（GPT-3.5 上明顯變穩，一般能力幾乎沒掉）。<br>要注意：只讀了摘要頁；組織與「工具輸出在最低層」是搜尋結果的說法（摘要寫的是「第三方」），沒讀全文確認。 | 主 session 的工具結果帶著外面來的字（檔案、log、調度系統的紀錄）：照舊放在使用者的位置、開頭標【系統回傳】，不升到 system；程式自己寫的話（再問一次、交回重挑、核對的提醒）才用 system（〈role〉第三十一次定了，設計筆記 2.245）。（簡報：整個骨架：跟 Claude Code 比） |
 | <a id="R69"></a>R69 | [Understanding and Mitigating Role Spoofing in LLMs](https://arxiv.org/abs/2610.40396)<br>Edelman、Edelman、Goel、Malach，2026，論文；查於 2026-12-21<br>授權：CC BY 4.0<br>原文：[原文/R69_arXiv-2610.40396v1.pdf](%E5%8E%9F%E6%96%87/R69_arXiv-2610.40396v1.pdf) | 摘要：模型常照文字的樣子（內容、寫法）判斷是誰說的，不是照標示的角色（「角色混淆」）；工具結果裡的惡意文字（例：代理讀到的網頁）可以靠這點冒充使用者。模型分辨「誰說的」同時用內容與結構（控制記號、格式）兩種線索；只訓練它不理內容上的夾帶，結構上的冒充還是擋不住；提出用探針（linear probe）偵測。<br>要注意：只讀了摘要頁；2026-10 的 v1。 | 跟「AI 說成使用者說的」是同一件事：程式的話放在使用者的位置，AI 照字的樣子當成人說的。我們用結構的線索（角色寫系統，protocol.program_message）加上開頭的標記（【系統回傳】、【系統核對】、[harness]）；工具結果裡外面的字不升到 system（上一筆）。（簡報：整個骨架：跟 Claude Code 比） |
+| <a id="R91"></a>R91 | [Multi-Agents: What's Actually Working](https://cognition.com/blog/multi-agents-working)<br>Cognition（Devin；Walden Yan），2026，業界部落格；查於 2026-12-22<br>另見：<https://cognition.ai/blog/multi-agents-working><br>另見：<https://cognition.ai/blog/dont-build-multi-agents> | 前一篇（10 個月前）主張多數人不要做多 agent 的系統；這一篇（2026-04-22）說真的有用的是：好幾個 agent 一起出主意，但動手寫的只有一個，不要好幾個同時寫。<br>要注意：讀了這一篇；前一篇沒有讀原文。 | 跟我們「誰的東西誰寫」一樣：領域 session 去查，本機的檔案只有主 session 寫（框架討論紀錄〈先查再問〉）。 |
 
 ### 3. 分派：主 session 把事交給哪一個（7 份）
 
@@ -222,22 +236,33 @@
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
-| <a id="R72"></a>R72 | [CodeS: Towards Building Open-source Language Models for Text-to-SQL](https://arxiv.org/abs/2402.16347)<br>Li 等 10 人，2024，論文；查於 2026-12-22<br>授權：arXiv 預設授權（只有 arXiv 能散布，只留網址） | SIGMOD 2024。把人的問題轉成資料庫查詢（text-to-SQL）。叫模型之前程式先做兩件：① 拿問題裡的字去對資料庫裡真的有的值（先用索引縮到幾百個，再比字），對到的寫進提示——例：問「Jesenik 分行有多少女性開戶」，先對到 district 表的一欄有「Jesenik」；② 只留跟問題有關的表與欄位，提示才不會太長。模型是 1B～15B 的小模型。<br>要注意：讀了引言與第 6 節的整理（細節是工具摘出來的，不是逐字讀）；它的對象是資料庫的欄位與值，我們是車、工作包、站。 | 跟〈先查再挑〉同一種做法：程式先拿句子裡的名字去對系統現在的名單（S2 是工作包），再讓 AI 挑手冊的一節；查到是哪一種，就只列跟它有關的那幾節。 |
-| <a id="R73"></a>R73 | [Effective context engineering for AI agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)<br>Anthropic，2025，業界部落格；查於 2026-12-22 | 上下文是有限的，放得越多、能用上的比例越低；好的做法是找「最少、但最有用」的那幾行。資料可以先放好，也可以讓 AI 用到時再查；有些情況混著用最好——先拿一些求快，其他的讓它自己去找（例：Claude Code 先放好 CLAUDE.md，檔案用 glob、grep 找）。 | 先查好的只有「問題裡的名字是什麼」，一個名字一行；知識拓樸與紀錄照舊用到才載入。 |
-| <a id="R74"></a>R74 | [Large Language Models Can Be Easily Distracted by Irrelevant Context](https://arxiv.org/abs/2302.00093)<br>Shi 等 8 人，2023，論文；查於 2026-12-22<br>另見：<https://proceedings.mlr.press/v202/shi23a.html><br>授權：CC BY 4.0<br>原文：[原文/R74_arXiv-2302.00093v3.pdf](%E5%8E%9F%E6%96%87/R74_arXiv-2302.00093v3.pdf) | 摘要：在數學應用題裡加上無關的句子，模型的表現明顯變差；同一題多答幾次取多數、提示裡叫它不要理無關的話，可以補回一些。<br>要注意：只讀了摘要頁；量的是當時的大模型與數學題。 | 先查到的東西一定要過濾、一圈一圈放大；我們自己也踩過：主 session 看得到背景那幾行時，「第二站到了跟我說」被旁邊一則很像的提醒帶走（〈mc1〉、〈說提醒〉）。 |
-| <a id="R75"></a>R75 | [The Distracting Effect: Understanding Irrelevant Passages in RAG](https://arxiv.org/abs/2505.06914)<br>Amiraz 等 4 人，2025，論文；查於 2026-12-22<br>授權：CC BY 4.0<br>原文：[原文/R75_arXiv-2505.06914v1.pdf](%E5%8E%9F%E6%96%87/R75_arXiv-2505.06914v1.pdf) | 摘要：先查再答（RAG）時，查到但沒有用的段落會誤導模型；提出一個量「一段有多會誤導」的方法，換不同的模型都成立；拿挑過的、會誤導的段落去訓練，答對率最多多 7.5%。<br>要注意：只讀了摘要頁。 | 同上一筆：查到的不是越多越好，之後放大範圍（專有名詞、過去的紀錄）時要量「多放了會不會被帶走」。 |
+| <a id="R72"></a>R72 | [CodeS: Towards Building Open-source Language Models for Text-to-SQL](https://arxiv.org/abs/2402.16347)<br>Li 等 10 人，2024，論文；查於 2026-12-22<br>授權：arXiv 預設授權（只有 arXiv 能散布，只留網址） | SIGMOD 2024。把人的問題轉成資料庫查詢（text-to-SQL）。叫模型之前程式先做兩件：① 拿問題裡的字去對資料庫裡真的有的值（先用索引縮到幾百個，再比字），對到的寫進提示——例：問「Jesenik 分行有多少女性開戶」，先對到 district 表的一欄有「Jesenik」；② 只留跟問題有關的表與欄位，提示才不會太長。模型是 1B～15B 的小模型。<br>要注意：讀了引言與第 6 節的整理（細節是工具摘出來的，不是逐字讀）；它的對象是資料庫的欄位與值，我們是車、工作包、站。 | 跟〈先查再挑〉同一種做法：程式先拿句子裡的名字去對系統現在的名單（S2 是工作包），再讓 AI 挑手冊的一節；查到是哪一種，就只列跟它有關的那幾節。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
+| <a id="R73"></a>R73 | [Effective context engineering for AI agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)<br>Anthropic，2025，業界部落格；查於 2026-12-22 | 上下文是有限的，放得越多、能用上的比例越低；好的做法是找「最少、但最有用」的那幾行。資料可以先放好，也可以讓 AI 用到時再查；有些情況混著用最好——先拿一些求快，其他的讓它自己去找（例：Claude Code 先放好 CLAUDE.md，檔案用 glob、grep 找）。 | 先查好的只有「問題裡的名字是什麼」，一個名字一行；知識拓樸與紀錄照舊用到才載入。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
+| <a id="R74"></a>R74 | [Large Language Models Can Be Easily Distracted by Irrelevant Context](https://arxiv.org/abs/2302.00093)<br>Shi 等 8 人，2023，論文；查於 2026-12-22<br>另見：<https://proceedings.mlr.press/v202/shi23a.html><br>授權：CC BY 4.0<br>原文：[原文/R74_arXiv-2302.00093v3.pdf](%E5%8E%9F%E6%96%87/R74_arXiv-2302.00093v3.pdf) | 摘要：在數學應用題裡加上無關的句子，模型的表現明顯變差；同一題多答幾次取多數、提示裡叫它不要理無關的話，可以補回一些。<br>要注意：只讀了摘要頁；量的是當時的大模型與數學題。 | 先查到的東西一定要過濾、一圈一圈放大；我們自己也踩過：主 session 看得到背景那幾行時，「第二站到了跟我說」被旁邊一則很像的提醒帶走（〈mc1〉、〈說提醒〉）。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
+| <a id="R75"></a>R75 | [The Distracting Effect: Understanding Irrelevant Passages in RAG](https://arxiv.org/abs/2505.06914)<br>Amiraz 等 4 人，2025，論文；查於 2026-12-22<br>授權：CC BY 4.0<br>原文：[原文/R75_arXiv-2505.06914v1.pdf](%E5%8E%9F%E6%96%87/R75_arXiv-2505.06914v1.pdf) | 摘要：先查再答（RAG）時，查到但沒有用的段落會誤導模型；提出一個量「一段有多會誤導」的方法，換不同的模型都成立；拿挑過的、會誤導的段落去訓練，答對率最多多 7.5%。<br>要注意：只讀了摘要頁。 | 同上一筆：查到的不是越多越好，之後放大範圍（專有名詞、過去的紀錄）時要量「多放了會不會被帶走」。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
 | <a id="R76"></a>R76 | [Can Small Language Models Use What They Retrieve? An Empirical Study of Retrieval Utilization Across Model Scale](https://arxiv.org/abs/2603.11513)<br>Sanchit Pandey，2026，論文；查於 2026-12-22<br>授權：CC BY 4.0<br>原文：[原文/R76_arXiv-2603.11513v1.pdf](%E5%8E%9F%E6%96%87/R76_arXiv-2603.11513v1.pdf) | 摘要：7B 以下的模型，自己不會的題目就算把有答案的那一段給它，還是有 85～100% 答不出來；問題在用不用得上，不在有沒有查到。<br>要注意：只讀了摘要頁；一個作者的預印本，還沒審查；量的是問答，跟我們的挑選不一樣。 | e4b 更要少給、給準：先查的結果由程式用掉（過濾要列的節、填是哪一個），不是全部丟給 AI 自己看。 |
 
 ### 9. 時間感：會變的資料用最新的，不會變的直接答（4 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
-| <a id="R77"></a>R77 | [Your LLM Agents are Temporally Blind: The Misalignment Between Tool Use Decisions and Human Time Perception](https://arxiv.org/abs/2510.23853)<br>馬里蘭大學、RELAI.ai（Yize Cheng 等），2026，論文；查於 2026-12-22<br>另見：<https://aclanthology.org/2026.findings-acl.1848/><br>授權：CC BY 4.0<br>原文：[原文/R77_arXiv-2510.23853v2.pdf](%E5%8E%9F%E6%96%87/R77_arXiv-2510.23853v2.pdf) | 多輪對話裡，AI 不知道離上一句過了多久：該重查的拿舊的答，不會變的又一直重查。76 種情境分成變得慢、中、快三級，請人標「該查還是該直接答」：18 個模型沒有時間時跟亂猜差不多（最高 55% 出頭），每一則都標了時間，最好的也不到 65%；在系統提示加一句「注意時間過了多久」幾乎沒用，寫詳細的規則與例子只對很強的推理模型有用。<br>要注意：讀了全文的第 1～4 節（第 2 版）。量的是「該不該再叫工具」，情境是合成的；沒有量 Gemma。 | 「剛問過 S2，再問它現在怎樣」拿舊的話回答，就是它說的第一種毛病。使用者的想法（每個資訊有取得的時間、照種類分有沒有時效、從手冊觸發）裡，種類寫在手冊、由程式判最可靠；只在系統提示提醒，小模型靠不住（框架討論紀錄〈時效〉）。 |
-| <a id="R78"></a>R78 | [Zep: A Temporal Knowledge Graph Architecture for Agent Memory](https://arxiv.org/abs/2501.13956)<br>Zep AI（Preston Rasmussen 等），2025，論文；查於 2026-12-22<br>另見：<https://github.com/getzep/graphiti><br>授權：CC BY-NC-SA 4.0 | 給 AI agent 用的記憶：每一件事記兩條時間——事情什麼時候發生、什麼時候記進系統——與它在哪一段時間成立；新的跟舊的衝突時，舊的標成失效，不刪掉，所以「現在是什麼」「那時候是什麼」都答得出來。<br>要注意：讀了第 2 節（第 1 版）；公司自己寫的，量的也是自己的產品。授權不能商用，只放網址。 | 我們存過的結果有存的時間；缺的是 AI 自己說過的話是幾點查的、會不會變。先做「幾點查的＋會不會變」，不建知識圖譜。 |
-| <a id="R79"></a>R79 | [FreshLLMs: Refreshing Large Language Models with Search Engine Augmentation](https://arxiv.org/abs/2310.03214)<br>Google、麻州大學、OpenAI（Tu Vu 等），2023，論文；查於 2026-12-22<br>授權：arXiv.org perpetual non-exclusive license | 把問題照答案多久會變分成不會變、慢慢變（幾年）、很快變（一年以內）與前提就錯的；所有模型不管大小，遇到很快會變的都答不好；把搜尋到的最新資料放進提示，答對率大幅變好。<br>要注意：讀了摘要與第 1、2 節的分類；量的是世界知識，不是系統的即時狀態。 | 「照種類分」跟使用者想的一樣；我們的「很快變」是幾秒到幾分鐘（車在哪、工作包走到哪），不會變的是站名、地圖、文件。 |
-| <a id="R80"></a>R80 | [AGENTCOST04-BP03 Implement intelligent caching and failure handling for tool results（Agentic AI Lens）](https://docs.aws.amazon.com/wellarchitected/latest/agentic-ai-lens/agentcost04-bp03.html)<br>AWS Well-Architected，2026，業界文件；查於 2026-12-22<br>另見：<https://tianpan.co/blog/2026-04-28-tool-result-cache-stale-data-contract> | 工具的結果要不要重用，照資料多容易變設有效時間：天氣是幾分鐘，不會變的參考資料可以幾小時、幾天。另一篇部落格（tianpan.co）：每個工具都要寫「多容易變」，結果附上是多久以前的，AI 才有機會重查或照實說。<br>要注意：讀了這一頁；它說的是省呼叫，不是答對。部落格是個人寫的，當參考。 | 我們的技能規格本來就有 live（這個技能查的是即時狀態），15 個技能標了；之後手冊每一節寫「時效」，同一件事由文件寫、程式照做。 |
+| <a id="R77"></a>R77 | [Your LLM Agents are Temporally Blind: The Misalignment Between Tool Use Decisions and Human Time Perception](https://arxiv.org/abs/2510.23853)<br>馬里蘭大學、RELAI.ai（Yize Cheng 等），2026，論文；查於 2026-12-22<br>另見：<https://aclanthology.org/2026.findings-acl.1848/><br>授權：CC BY 4.0<br>原文：[原文/R77_arXiv-2510.23853v2.pdf](%E5%8E%9F%E6%96%87/R77_arXiv-2510.23853v2.pdf) | 多輪對話裡，AI 不知道離上一句過了多久：該重查的拿舊的答，不會變的又一直重查。76 種情境分成變得慢、中、快三級，請人標「該查還是該直接答」：18 個模型沒有時間時跟亂猜差不多（最高 55% 出頭），每一則都標了時間，最好的也不到 65%；在系統提示加一句「注意時間過了多久」幾乎沒用，寫詳細的規則與例子只對很強的推理模型有用。<br>要注意：讀了全文的第 1～4 節（第 2 版）。量的是「該不該再叫工具」，情境是合成的；沒有量 Gemma。 | 「剛問過 S2，再問它現在怎樣」拿舊的話回答，就是它說的第一種毛病。使用者的想法（每個資訊有取得的時間、照種類分有沒有時效、從手冊觸發）裡，種類寫在手冊、由程式判最可靠；只在系統提示提醒，小模型靠不住（框架討論紀錄〈時效〉）。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
+| <a id="R78"></a>R78 | [Zep: A Temporal Knowledge Graph Architecture for Agent Memory](https://arxiv.org/abs/2501.13956)<br>Zep AI（Preston Rasmussen 等），2025，論文；查於 2026-12-22<br>另見：<https://github.com/getzep/graphiti><br>授權：CC BY-NC-SA 4.0 | 給 AI agent 用的記憶：每一件事記兩條時間——事情什麼時候發生、什麼時候記進系統——與它在哪一段時間成立；新的跟舊的衝突時，舊的標成失效，不刪掉，所以「現在是什麼」「那時候是什麼」都答得出來。<br>要注意：讀了第 2 節（第 1 版）；公司自己寫的，量的也是自己的產品。授權不能商用，只放網址。 | 我們存過的結果有存的時間；缺的是 AI 自己說過的話是幾點查的、會不會變。先做「幾點查的＋會不會變」，不建知識圖譜。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
+| <a id="R79"></a>R79 | [FreshLLMs: Refreshing Large Language Models with Search Engine Augmentation](https://arxiv.org/abs/2310.03214)<br>Google、麻州大學、OpenAI（Tu Vu 等），2023，論文；查於 2026-12-22<br>授權：arXiv.org perpetual non-exclusive license | 把問題照答案多久會變分成不會變、慢慢變（幾年）、很快變（一年以內）與前提就錯的；所有模型不管大小，遇到很快會變的都答不好；把搜尋到的最新資料放進提示，答對率大幅變好。<br>要注意：讀了摘要與第 1、2 節的分類；量的是世界知識，不是系統的即時狀態。 | 「照種類分」跟使用者想的一樣；我們的「很快變」是幾秒到幾分鐘（車在哪、工作包走到哪），不會變的是站名、地圖、文件。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
+| <a id="R80"></a>R80 | [AGENTCOST04-BP03 Implement intelligent caching and failure handling for tool results（Agentic AI Lens）](https://docs.aws.amazon.com/wellarchitected/latest/agentic-ai-lens/agentcost04-bp03.html)<br>AWS Well-Architected，2026，業界文件；查於 2026-12-22<br>另見：<https://tianpan.co/blog/2026-04-28-tool-result-cache-stale-data-contract> | 工具的結果要不要重用，照資料多容易變設有效時間：天氣是幾分鐘，不會變的參考資料可以幾小時、幾天。另一篇部落格（tianpan.co）：每個工具都要寫「多容易變」，結果附上是多久以前的，AI 才有機會重查或照實說。<br>要注意：讀了這一頁；它說的是省呼叫，不是答對。部落格是個人寫的，當參考。 | 我們的技能規格本來就有 live（這個技能查的是即時狀態），15 個技能標了；之後手冊每一節寫「時效」，同一件事由文件寫、程式照做。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
 
-### 10. 背景替人等、提醒、主動回報（4 份）
+### 10. 查到之後：問的是不是它；做不到的先講（6 份）
+
+| 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
+|---|---|---|---|
+| <a id="R81"></a>R81 | [Corrective Retrieval Augmented Generation](https://arxiv.org/abs/2401.15884)<br>Shi-Qi Yan、Jia-Chen Gu、Yun Zhu、Zhen-Hua Ling，2024，論文；查於 2026-12-22<br>另見：<https://github.com/HuskyInSalt/CRAG><br>授權：arXiv 預設授權（只有 arXiv 能散布，只留網址） | 先查再答的時候，查到的不一定跟問題有關。在回答之前多一步：一個小的評分模型（0.77B，另外訓練的）看查到的每一段跟問題相不相關，分成三種——對：整理過再用；不對：丟掉，改去網路上找；看不準：兩邊都用。四份考題都比直接用查到的好（例：PopQA 多 7.0 個百分點）。<br>要注意：讀了摘要、第 4 節與第 5 節的主要結果（第 3 版）；量的是問答，不是分派。 | 跟使用者說的「找到之後，多確認問題跟檢索到的東西相不相關」同一步。不一樣：它另外訓練一個評分的模型、每一次都評；我們由程式看出兩邊對不起來才問，讓主 session 從選項挑，看不準的問人。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
+| <a id="R82"></a>R82 | [A Small Model Asks Better: Fine-Tuning Query Clarification for Retrieval-Augmented Generation](https://arxiv.org/abs/2610.28686)<br>IBM Research（Lihong He、Lucian Popa、Marina Danilevsky），2026，論文；查於 2026-12-22<br>另見：<https://huggingface.co/datasets/ibm-research/ClariEdge><br>授權：CC BY-SA 4.0<br>原文：[原文/R82_arXiv-2610.28686v1.pdf](%E5%8E%9F%E6%96%87/R82_arXiv-2610.28686v1.pdf) | 一句話單獨看很清楚，查到資料之後才發現有好幾種可能，是常見的情況；好的問法是找出不清楚的那個名字，把查到的可能列出來（2～3 個時連各自的答案一起列）。只靠提示叫模型自己判斷「要不要問」很不準：3B 的小模型在查到資料之後只抓到 17%，GPT-4o 也只有 33%；GPT-5.6 Sol 反過來，不用問的也一直問。另外訓練過的 3B 到 96.6%。<br>要注意：讀了第 1、3～5 節（第 1 版）；多輪對話加查到的文件，沒有量 Gemma；訓練小模型是另一條路，我們現在不做。 | 兩件用得上：① 確認的時候列出可能的那幾個給選，不要空問「你是指什麼」；② 不叫 AI 自己判斷「清不清楚」，由程式看出兩邊對不起來（名字是這個領域的、可是句子說的是另一個領域管的東西）才問。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
+| <a id="R83"></a>R83 | [Knowing but Not Showing: LLMs Recognize Ambiguity but Rarely Ask Clarifying Questions](https://arxiv.org/abs/2605.25284)<br>康乃爾大學（Jinyan Su、Claire Cardie），2026，論文；查於 2026-12-22<br>授權：CC BY 4.0<br>原文：[原文/R83_arXiv-2605.25284v1.pdf](%E5%8E%9F%E6%96%87/R83_arXiv-2605.25284v1.pdf) | 10 個模型：直接問「這句清不清楚」，多半看得出來（不清楚的認出六到八成）；可是叫它回答時幾乎都直接答，不會主動問（最高也只有約 5% 會問）。把查到的資料放進去，答對變多，但更不會問清楚。<br>要注意：讀了摘要與第 1、4 節（第 1 版）；量的是一般知識的問答。 | 就是「tb1 的容器有在跑嗎？」那一句：多寫一行「tb1 是調度系統的車」，e4b 就直接去查車。所以查到之後要由程式另外問一題，不能等 AI 自己提出來。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
+| <a id="R84"></a>R84 | [Don't Start What You Can't Finish: A Counterfactual Audit of Support-State Triage in LLM Agents](https://arxiv.org/abs/2604.16752)<br>Eren Unlu，2026，論文；查於 2026-12-22<br>授權：CC BY 4.0<br>原文：[原文/R84_arXiv-2604.16752v1.pdf](%E5%8E%9F%E6%96%87/R84_arXiv-2604.16752v1.pdf) | 同一件事改成四種情況：可以做、要先問清楚、缺權限或工具、現在做不到。沒有特別說明時，不該直接做的有 41.7% AI 還是硬做；把這四種寫進提示、請它先挑一種，降到 8.3%。只請它說「多有把握」不夠：不硬做了，但分不出是哪一種。<br>要注意：讀了摘要、第 5 節與限制（第 1 版）；一個作者、一個大模型、32 題，都在同一段對話裡量（作者自己說是上限）。小模型要自己量。 | 支持使用者說的「先提醒它現在無法派送，未來有的時候再拿掉」：做不到的寫在領域文件最上面，之後變成手冊的一節（挑到就直接說做不到）。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
+| <a id="R85"></a>R85 | [LLM Command Generators；Deprecated components（Rasa 文件）](https://rasa.com/docs/reference/config/components/llm-command-generators)<br>Rasa，官方文件；查於 2026-12-22<br>另見：<https://rasa.com/docs/reference/config/components/deprecated-components><br>另見：<https://rasa.com/docs/pro/customize/command-generator> | 叫 AI 之前，程式先拿人說的話去對每一件能做的事，只把最像的幾件放進提示；建議用的版本只叫一次 AI，回一串指令，其中一個是「一句話可能對到好幾件時，把可能的列成選項問清楚」。另一種分好幾步問的版本，當初是為了便宜、比較小的模型設計的，現在標成淘汰，4.0 會拿掉（沒寫原因）。<br>要注意：讀了這三頁；怎麼挑出「最像的幾件」那一節沒讀到，列出選項之後怎麼問人也沒寫。 | 就是使用者第五十三次說的順序：程式在 AI 看到之前先檢查、把選項給它，在主 session 一次處理完。我們多一層：選完由程式核對，選的跟挑的領域不一樣時照選的。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
+| <a id="R86"></a>R86 | [Degradation of Multi-Task Prompting Across Six NLP Tasks and LLM Families](https://www.mdpi.com/2079-9292/14/21/4349)<br>Federico Di Maio、Manuel Gozzi，2025，論文；查於 2026-12-22<br>另見：<https://doi.org/10.3390/electronics14214349><br>授權：CC BY 4.0<br>原文：[原文/R86_electronics-14-04349.pdf](%E5%8E%9F%E6%96%87/R86_electronics-14-04349.pdf) | 一個提示裡從一件事一件一件加到六件（整理成 JSON、翻譯、情感、情緒、主題、找名稱），看會掉多少。六個小模型不一樣，沒有通用的規則。Gemma 3 4B：兩件時，兩種順序都沒事；再往上加，要看懂意思的兩件（情緒、主題）會垮——照一種順序是加到第六件（情緒 31.1% → 1.5%、主題 38.4% → 3.2%），順序倒過來時情緒一加進去（第三件）就垮。作者說撐不撐得住跟模型的設計比較有關，不只是大小。<br>要注意：讀了摘要與 Gemma 3 4B 的兩節（數字對過原文與圖 9）；倒過來那一組，內文的數字跟圖 19 對不上（內文寫情緒 24.2% → 2.7%，圖上第三件時就是 0.2%），所以只寫趨勢。量的是 Gemma 3，不是我們用的 Gemma 4，也不是分派。 | 我們一次回覆只從一件判斷加到兩件，這篇的結果是還好的那一段；但 e4b 是別的模型，還是自己量（〈再確認〉的小實驗）。提醒的是不要一直往同一次回覆裡加。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
+
+### 11. 背景替人等、提醒、主動回報（4 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -246,13 +271,22 @@
 | <a id="R42"></a>R42 | [Bits AI SRE（Datadog）](https://datadoghq.com/blog/bits-ai-sre/)<br>Datadog，業界部落格；查於 2026-12-18<br>另見：<https://docs.datadoghq.com/bits_ai/managing_incidents> | 找到可能的原因後，把發現與證據貼回 Slack；工程師也可以在事件的頻道叫它開始查，進度回在討論串。<br>要注意：摘要沒指出這段出自部落格還是文件頁。 | 警報一來在背景查、貼回那一件事自己的討論串、修不修由人定（框架討論紀錄第 4 節的背景回報）。（簡報：背景替人等、到了說一聲） |
 | <a id="R43"></a>R43 | [Paige (SRE Agent)（PagerDuty 文件）](https://support.pagerduty.com/docs/sre-agent)<br>PagerDuty，官方文件；查於 2026-12-18 | 可以設成虛擬的值班者，事件一觸發就開始調查。<br>要注意：摘要只有一句。 | 警報一來就在背景開始查，對照我們推來的事件先在背景整理（框架討論紀錄第 4 節的背景回報）。（簡報：背景替人等、到了說一聲） |
 
-### 11. 最佳化（之後的基因演算法）（1 份）
+### 12. 系統怎麼成長：留過程、整理經驗、改手冊（4 份）
+
+| 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
+|---|---|---|---|
+| <a id="R87"></a>R87 | [Agentic Context Engineering: Evolving Contexts for Self-Improving Language Models](https://arxiv.org/abs/2510.04618)<br>史丹佛、SambaNova、柏克萊（Qizheng Zhang 等 13 人），2026，論文；查於 2026-12-22<br>授權：CC BY 4.0<br>原文：[原文/R87_arXiv-2510.04618v3.pdf](%E5%8E%9F%E6%96%87/R87_arXiv-2510.04618v3.pdf) | 把給模型看的字當成會長大的手冊，分三個角色：做事的、檢討的、整理的。一次只加或改幾條，不整份重寫——每次整份重寫會越寫越短、把細節丟掉；另外有一步比對意思、把重複的合起來刪掉。<br>要注意：讀了摘要與第 3 節（第 3 版）。我們當時記的「缺點是只加不刪」是錯的：它有去掉重複的那一步。 | 〈成長〉：強模型整理出來的一次只改幾條、每一條附案件，定期合併與刪。 |
+| <a id="R88"></a>R88 | [ReasoningBank: Scaling Agent Self-Evolving with Reasoning Memory](https://arxiv.org/abs/2509.25140)<br>Google 等（Siru Ouyang 等 17 人），2026，論文；查於 2026-12-22<br>另見：<https://research.google/blog/reasoningbank-enabling-agents-to-learn-from-experience/><br>授權：arXiv 預設授權（只有 arXiv 能散布，只留網址） | 從成功與失敗的經過都整理出通則，之後遇到類似的事拿來用；比存一長串原始過程、或只存成功的做法好。<br>要注意：讀了摘要（第 2 版）。 | 〈成長〉：失敗的一樣留；給模型看的是整理過的，不是原始過程。 |
+| <a id="R89"></a>R89 | [MemCollab: Cross-Model Memory Collaboration via Contrastive Trajectory Distillation](https://arxiv.org/abs/2603.23234)<br>賓州州立大學等（Yurui Chang 等 4 人），2026，論文；查於 2026-12-22<br>授權：CC BY 4.0<br>原文：[原文/R89_arXiv-2603.23234v2.pdf](%E5%8E%9F%E6%96%87/R89_arXiv-2603.23234v2.pdf) | 從一個模型整理出來的經驗，直接給另一個模型用，表現可能變差：裡面混著那個模型自己的習慣。它的做法是拿不同模型的經過對照，只留跟模型無關的。<br>要注意：讀了摘要（第 2 版）；論文頁沒有寫發表在哪裡，當預印本看。 | 強模型寫的手冊一定要用 Gemma 4 考過才算數。 |
+| <a id="R90"></a>R90 | [Automations and annotation queues（Datadog LLM Observability）](https://www.datadoghq.com/blog/automations-annotation-queues/)<br>Datadog，2026，業界部落格；查於 2026-12-22<br>另見：<https://docs.datadoghq.com/llm_observability/investigate/annotation_queues/> | 用規則把要人看的紀錄自動挑出來——評分沒過、使用者按倒讚、出錯、太慢、固定抽幾成——放進要標註的清單；人標過的匯出成資料集，拿來測試。<br>要注意：讀了部落格（2026-03-23）與說明文件；廠商自己的產品。 | 〈成長〉的 👍／👎 與「有問題的不刪」：挑出來的之後變成評測的題目。 |
+
+### 13. 最佳化（之後的基因演算法）（1 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
 | <a id="R44"></a>R44 | [Large Language Models for Supply Chain Optimization（OptiGuide）](https://arxiv.org/abs/2307.03875)<br>Microsoft Research，2023，論文；查於 2026-12-18<br>授權：CC BY 4.0<br>原文：[原文/R44_arXiv-2307.03875v2.pdf](%E5%8E%9F%E6%96%87/R44_arXiv-2307.03875v2.pdf) | LLM 不自己算最佳化：把人問的「如果…會怎樣」改成最佳化程式的輸入、重跑求解器，再解釋結果；已用在 Azure 供應鏈的伺服器部署規劃，回答規劃人員的 what-if 問題。 | 之後的基因演算法最佳化照這個分工：算的是最佳化，AI 只說明、把「如果…」改成輸入請它重算（調度系統資訊統整規劃書.md 第 0 節第 7 條；待辦清單.md #33）。（簡報：程式先做、AI 只在需要的地方） |
 
-### 12. 選模型與可靠度（8 份）
+### 14. 選模型與可靠度（8 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -265,7 +299,7 @@
 | <a id="R70"></a>R70 | [RULER: What's the Real Context Size of Your Long-Context Language Models?](https://arxiv.org/abs/2404.06654)<br>NVIDIA（Hsieh 等 8 人），2024，論文；查於 2026-12-21<br>另見：<https://github.com/hsiehjackson/RULER><br>授權：CC BY 4.0<br>原文：[原文/R70_arXiv-2404.06654v3.pdf](%E5%8E%9F%E6%96%87/R70_arXiv-2404.06654v3.pdf) | COLM 2024。只在一長串字裡找一句話（大海撈針）的測法太淺，改用長度與難度都能控制的合成題（找好幾根針、多跳追蹤、彙整）。模型標的上限都在 32K 以上，17 個長上下文的模型只有一半在 32K 還守得住。「有效長度」：表現還高過一條固定門檻（Llama2-7B 在 4K 的分數 85.6）的最長長度；幾乎每個模型都在標的上限之前就掉到門檻以下。<br>要注意：讀了摘要頁與第 3 節的門檻；v3（2024-08）。 | 〈ctx〉（2026-12-21 的草案）照這個想法：題目不變、只改長度，找 e4b 開始掉之前的那一級（我們叫安全長度）；模型能放的上限（我們設的 32768）不能直接當成好用的長度。 |
 | <a id="R71"></a>R71 | [Context Length Alone Hurts LLM Performance Despite Perfect Retrieval](https://arxiv.org/abs/2510.05381)<br>Du、Tian 等 10 人（UIUC、Amazon 等），2025，論文；查於 2026-12-21<br>授權：CC BY 4.0<br>原文：[原文/R71_arXiv-2510.05381v1.pdf](%E5%8E%9F%E6%96%87/R71_arXiv-2510.05381v1.pdf) | Findings of EMNLP 2025。5 個模型（兩個小的 Llama-3.1-8B、Mistral-7B，與 GPT-4o 等）做數學、問答、寫程式：就算該用的資料都找得到，輸入一變長，表現還是掉 13.9%～85%，長度都還在模型標的上限之內。墊的字換成空白、甚至全部遮住只讓模型看有用的字，照樣會掉；把有用的資料都放在問題正前面也一樣。建議先讓模型把要用的資料抄一遍再解題（長的變成短的）。<br>要注意：讀了摘要與第 3、4 節的做法；v1（2025-10）。 | 〈ctx〉（2026-12-21 的草案）：先用跟題目無關的文章墊長系統提示；e4b 在哪一級開始掉，那一級再用空白墊一次（這篇的對照做法），分得出是長度還是墊的內容。 |
 
-### 13. 看圖（10 份）
+### 15. 看圖（10 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -280,7 +314,7 @@
 | <a id="R59"></a>R59 | [Object detection with the PaliGemma 2 model（PyImageSearch，網址上的標題）](https://pyimagesearch.com/2025/04/14/object-detection-with-the-paligemma-2-model/)<br>PyImageSearch，2025，教學；查於 2026-12-02 | PaliGemma 把偵測結果寫成文字：四個位置記號（正規化的框座標）再接物體的名稱；範例用 transformers 載入。<br>要注意：教學文章；搜尋沒找到在 Ollama 跑的來源。 | 候選之一，要用 transformers 跑、不是 Ollama（框架討論紀錄 12-02：查了能指位置、不是中國的模型）。（簡報：看圖與聽） |
 | <a id="R60"></a>R60 | [Find objects in images（OpenRouter cookbook）](https://openrouter.ai/docs/cookbook/image-understanding/find-objects-in-images)<br>OpenRouter，教學；查於 2026-12-02 | Moondream 模型在一般的對話請求裡支援 /detect 與 /point 兩個指令，例如 /detect 一個物體名稱，回每個找到的框。<br>要注意：只看到透過 OpenRouter 或 Hugging Face 的用法，Ollama 能不能跑沒確認。 | 候選之一（框架討論紀錄 12-02：查了能指位置、不是中國的模型）。（簡報：看圖與聽） |
 
-### 14. 語音（5 份）
+### 16. 語音（5 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -290,7 +324,7 @@
 | <a id="R64"></a>R64 | [Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)<br>hexgrad（Hugging Face），官方文件；查於 2026-12-02 | 82M 參數的開放語音輸出模型；基本版只有英文，v1.1-zh 加了 100 位中文說話者，Apache 2.0；中文資料由 LongMaoData 另外授權，而且不是 v1.0 的直接升級、少了很多聲音。<br>要注意：待辦寫的「偏大陸口音」摘要沒提；訓練資料的授權只有 LongMaoData 的聲明。 | 語音輸出的候選（待辦清單.md #37）。（簡報：看圖與聽） |
 | <a id="R65"></a>R65 | [Gemma 3n 上線時的筆記（Simon Willison's Weblog）](https://simonwillison.net/b/8801)<br>Simon Willison（個人部落格），2025，實務文章；查於 2026-12-02 | Gemma 3n 剛推出時，Ollama 的版本看起來還不支援圖片與聲音輸入；mlx-vlm 的版本可以處理聲音。<br>要注意：2025 年的舊資料，現在的 Ollama 可能不同；沒找到 2026 年的確認。 | 跟使用者說的「Ollama 不支援 Gemma 的語音」一致（框架討論紀錄 12-02〈用語音做調度的調整〉；待辦清單 #37）。（簡報：看圖與聽） |
 
-### 15. 工程問題（2 份）
+### 17. 工程問題（2 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|

@@ -20,7 +20,7 @@ def quote_cli_arg(arg):
 
 def parse_answers(value):
     """依報告回答的 answers（主對話與領域 session 的回報）→ [{"item": int, "status": "answered"／"not_found", "text": str, "refs": [str]}]；
-    格式不對的那一筆不要。"""
+    格式不對的那一筆不要。開頭寫「現在做不到」（CANNOT）的一律是沒有答到、不帶出處：沒有查任何東西（AI 常寫成答到了，再編一個出處）。"""
     out = []
     for a in value if isinstance(value, list) else []:
         if not isinstance(a, dict):
@@ -33,7 +33,10 @@ def parse_answers(value):
         refs = [" ".join(str(x).split()) for x in (refs if isinstance(refs, list) else [refs]) if x is not None and str(x).strip()]
         status = str(a.get("status") or "").strip()
         status = status if status in ("answered", "not_found") else "answered"
-        out.append({"item": item, "status": status, "text": str(a.get("text") or "").strip(), "refs": refs})
+        text = str(a.get("text") or "").strip()
+        if text.startswith(CANNOT):
+            status, refs = "not_found", []
+        out.append({"item": item, "status": status, "text": text, "refs": refs})
     return out
 
 
@@ -129,9 +132,17 @@ def drop_cut(parsed):
     return out, raw
 
 
+CANNOT = "現在做不到"      # 領域的文件寫了現在做不到的（SKILLS.md「現在做不到的：」）：回報那一項的字照提示用這幾個字開頭
+
+
+def no_answer(text):
+    """沒有答到的那一項（not_found）給人看的字：寫了現在做不到的照它寫，其他的前面加「查不到。」。"""
+    return text if text.startswith(CANNOT) else f"查不到。{text}"
+
+
 def answers_text(answers):
     """answers 的純文字（壓縮、對話片段存檔用：回答的內容不能因為寫在 answers 就在摘要裡不見）。"""
-    return "\n".join(f"{a['item']}. " + ("查不到：" if a["status"] == "not_found" else "") + a["text"]
+    return "\n".join(f"{a['item']}. " + (no_answer(a["text"]) if a["status"] == "not_found" else a["text"])
                      + (f"（出處：{'、'.join(a['refs'])}）" if a["refs"] else "") for a in answers or [])
 
 

@@ -16,7 +16,7 @@ from agent_core.config import (
 )
 from agent_core.config import DIRECT_HEAD_LINES
 from agent_core.direct import parse_direct
-from agent_core.gate import BUTTONS, PROGRAM
+from agent_core.gate import BUTTONS, PROGRAM, SIDES
 from agent_core.protocol import action_text, is_exempt_result, program_message, tool_result_message
 from agent_core.turn import _append_discarded_tool_result, _content_for_context, context_kind, listing_raw, oversized_notice
 from agent_core import prompt_files
@@ -273,7 +273,7 @@ def _gate_go(decision, events):
     cited = f"，照第 {'、'.join(map(str, decision['cited']))} 行" if decision.get("cited") else ""
     events.append({"channel": "progress", "text": f"🧭 第一關：{head}「{decision.get('label') or '—'}」→ {decision['action']}{cited}{why}"})
     box = {"channel": "gate", "job": decision.get("job"), "text": decision.get("ask"), "buttons": decision["buttons"],
-           "title": "🧭 是哪一種？" if decision["action"] == BUTTONS else "🧭 要現在的嗎？"}
+           "title": "🧭 是哪一種？" if decision["action"] == BUTTONS else "🧭 還是要看這個？" if decision["case"] == SIDES else "🧭 要現在的嗎？"}
     if decision["action"] == BUTTONS:
         events.append(box)
         return False

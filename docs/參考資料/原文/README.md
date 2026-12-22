@@ -1,7 +1,7 @@
 # 原文：允許轉載的論文
 
-> 授權允許轉載（CC BY 4.0）的論文放一份在這裡，原樣沒改；其他的只留網址（`../README.md`）。這一頁由 `../build_index.py` 照 `../refs.py` 產生。
-> 19 份；授權是 2026-12-20 查的（arXiv 的 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>。
+> 授權允許轉載（CC BY 4.0、CC BY-SA 4.0）的論文放一份在這裡，原樣沒改；其他的只留網址（`../README.md`）。這一頁由 `../build_index.py` 照 `../refs.py` 產生。
+> 25 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。
 
 | 檔案 | 清單 | 論文 | 作者 | 出處與版本 | 授權 |
 |---|---|---|---|---|---|
@@ -24,3 +24,9 @@
 | [R75_arXiv-2505.06914v1.pdf](R75_arXiv-2505.06914v1.pdf) | [R75](../README.md#R75) | The Distracting Effect: Understanding Irrelevant Passages in RAG | Chen Amiraz, Florin Cuconasu, Simone Filice, Zohar Karnin | [2505.06914v1](https://arxiv.org/abs/2505.06914v1) | CC BY 4.0 |
 | [R76_arXiv-2603.11513v1.pdf](R76_arXiv-2603.11513v1.pdf) | [R76](../README.md#R76) | Can Small Language Models Use What They Retrieve? An Empirical Study of Retrieval Utilization Across Model Scale | Sanchit Pandey | [2603.11513v1](https://arxiv.org/abs/2603.11513v1) | CC BY 4.0 |
 | [R77_arXiv-2510.23853v2.pdf](R77_arXiv-2510.23853v2.pdf) | [R77](../README.md#R77) | Your LLM Agents are Temporally Blind: The Misalignment Between Tool Use Decisions and Human Time Perception | Yize Cheng 等 | [2510.23853v2](https://arxiv.org/abs/2510.23853v2) | CC BY 4.0 |
+| [R82_arXiv-2610.28686v1.pdf](R82_arXiv-2610.28686v1.pdf) | [R82](../README.md#R82) | A Small Model Asks Better: Fine-Tuning Query Clarification for Retrieval-Augmented Generation | Lihong He, Lucian Popa, Marina Danilevsky | [2610.28686v1](https://arxiv.org/abs/2610.28686v1) | CC BY-SA 4.0 |
+| [R83_arXiv-2605.25284v1.pdf](R83_arXiv-2605.25284v1.pdf) | [R83](../README.md#R83) | Knowing but Not Showing: LLMs Recognize Ambiguity but Rarely Ask Clarifying Questions | Jinyan Su, Claire Cardie | [2605.25284v1](https://arxiv.org/abs/2605.25284v1) | CC BY 4.0 |
+| [R84_arXiv-2604.16752v1.pdf](R84_arXiv-2604.16752v1.pdf) | [R84](../README.md#R84) | Don't Start What You Can't Finish: A Counterfactual Audit of Support-State Triage in LLM Agents | Eren Unlu | [2604.16752v1](https://arxiv.org/abs/2604.16752v1) | CC BY 4.0 |
+| [R86_electronics-14-04349.pdf](R86_electronics-14-04349.pdf) | [R86](../README.md#R86) | Degradation of Multi-Task Prompting Across Six NLP Tasks and LLM Families | Federico Di Maio, Manuel Gozzi | [Electronics 2025, 14(21), 4349](https://www.mdpi.com/2079-9292/14/21/4349) | CC BY 4.0 |
+| [R87_arXiv-2510.04618v3.pdf](R87_arXiv-2510.04618v3.pdf) | [R87](../README.md#R87) | Agentic Context Engineering: Evolving Contexts for Self-Improving Language Models | Qizheng Zhang 等 | [2510.04618v3](https://arxiv.org/abs/2510.04618v3) | CC BY 4.0 |
+| [R89_arXiv-2603.23234v2.pdf](R89_arXiv-2603.23234v2.pdf) | [R89](../README.md#R89) | MemCollab: Cross-Model Memory Collaboration via Contrastive Trajectory Distillation | Yurui Chang 等 | [2603.23234v2](https://arxiv.org/abs/2603.23234v2) | CC BY 4.0 |

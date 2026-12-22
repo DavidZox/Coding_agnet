@@ -1,5 +1,5 @@
 領域 session（agent_core/domain_session.py，docs/框架討論紀錄.md）看到的字：system prompt（system 與領域清單的一行 domain_entry）、
-第一則訊息（first；每一項是使用者的原話；系統先查到的名字是什麼 looked；這一則之前的對話 context、context_archived、context_turn；上一次的經過 previous）、選了領域之後的技能清單（skills 與它的各段：skills_domain、skills_practice、skills_composites、
+第一則訊息（first；每一項是使用者的原話；系統先查到的名字是什麼 looked；這一則之前的對話 context、context_archived、context_turn；上一次的經過 previous）、選了領域之後的技能清單（skills 與它的各段：skills_domain、skills_limits（領域的 SKILLS.md「現在做不到的：」那一行）、skills_practice、skills_composites、
 composite_entry、param_*、type_*、skills_tools、skills_shared、tool_entry）、選了技能之後的參數表單（form_composite、form_tool；沒過的交回重填
 form_fix、工具的 args 寫法不對 form_fix_tool 與 reject_args_*、重填還是沒過 form_failed）、每一步的結果（step_head、composite_*（程式算的彙整
 composite_totals）、output_head、result_id）、程式擋下的說明（err_*、not_my_tool）、選技能時寫了別的領域照改選處理（switched、switched_missing）、會改狀態的一步先對照交辦的限制（constraint_check，框架討論紀錄第 49 輪）、回報之前對照交辦的限制（report_constraints，第 50 輪）、第一次回報時程式從回報找出還沒查清楚的地方寫成的問句（gaps：照項目分組、每一項 gap_item；每一種問句 gap_*：常數、屬性鏈、查不到的那一段、引用的那一行是註解掉的寫法、宣告、帶預設值的參數、存起傳進來的參數 gap_injected_*、只寫整份時問是哪一行 gap_line；agent_core/gaps.py，第 55、56、60 輪）、使用者這一句話裡拒絕過的技能再選時直接記成拒絕的說明（denied_again、denied_again_turn，第 54 輪）、
@@ -91,7 +91,11 @@ agent_core/composite.py 也用這份：合約沒過的說明（reject_*）、要
 
 <!-- @skills_domain -->
 ### {title}（{name}）
-{practice}{composites}{tools}
+{limits}{practice}{composites}{tools}
+
+<!-- @skills_limits -->
+現在做不到的（這裡沒有做這些的技能）：{limits}
+使用者要的是這些：不用先查，直接回報——status 寫 not_found，text 開頭寫「現在做不到」，再照上面那一行寫為什麼、要去哪裡做（給使用者看的白話，不寫領域或技能的名稱）。
 
 <!-- @skills_practice -->
 做法：

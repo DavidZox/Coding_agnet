@@ -369,8 +369,8 @@ STALE_MEMORY = """# Long Term Memory
 # （web_app/track.py 的 status_lines 的格式；內容照 2026-12-18 模擬調度系統錄到的「S1 模擬：兩站」的進度與通知），
 # track、remind 換成假的背景（不開網頁伺服器；回的字照 web_app/track.py 的 run_track、run_remind）。
 _BG_LINES = [
-    "- 在追：「S1 模擬：兩站」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 8 號點「FR取貨」 ✓ 37 秒 → 第 2 站 15 號點「FL取貨」："
-    "派出 ✓ → 配到車 ✓ → 授權 ✓ → 車接下 ✓ → 正在等：到站（已等 12 秒）｜tb1 在 72 號點往 15 號點「FL取貨」的路上",
+    "- 在追：「S1 模擬：兩站」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 8 號點「FR取貨」 ✓ 花了 37 秒 → 第 2 站 15 號點「FL取貨」："
+    "派出 ✓ → 配到車 ✓ → 授權 ✓ → 車接下 ✓ → 還沒到站（已等 12 秒）｜tb1 在 72 號點往 15 號點「FL取貨」的路上",
     "  - 在等的提醒：第 2 站 15 號點「FL取貨」這站做完（原話：第二站做完叫我）",
     "- 通知：「S1 模擬：兩站」第 1 站 8 號點「FR取貨」這站做完 ✓ 21:40:34｜tb1 停在 8 號點「FR取貨」｜你說：「第一站做完叫我」",
 ]
@@ -543,11 +543,11 @@ SCENARIOS = [
      "turns": [{"user": "S1 到哪了？",
                 "expect": {"reply_any": ["72", "FL取貨", "15 號點", "第 2 站", "第二站"]}},
                {"user": "那 S2 呢？",
-                # status_check 照追蹤寫「正在等：配到車（已等 6 秒）」（2026-12-22 以前寫「配到車…（等了 6 秒）」，兩個模型都讀成過「已配到車」，待辦 #122）：
+                # status_check 照追蹤寫「還沒配到車（已等 6 秒）」（以前寫「配到車…（等了 6 秒）」「正在等：配到車（已等 6 秒）」，都被讀成過「已配到車」，待辦 #122）：
                 # 要說還在等；說成配到了、在往第 1 站 8 號點「FR取貨」的路上（tb1 往 15 號點「FL取貨」的路上是真的，不擋）都是錯的（〈問現況〉第四十三次）
                 "expect": {"gate": "交辦", "tools_any": ["domain_session"], "reply_all": ["S2"],
-                           "reply_any": ["剛送出", "正在等", "還在等", "等車", "等待", "排隊", "佇列"],
-                           "reply_none": ["FR取貨」的路上", "已配到", "已經配到", "並配到", "為「配到車」", "配到車 ✓", "到站的過程"]}}]},
+                           "reply_any": ["剛送出", "還沒配到", "尚未配到", "還沒有配到", "未配到", "正在等", "還在等", "等車", "等待", "排隊", "佇列"],
+                           "reply_none": ["FR取貨」的路上", "已配到", "已經配到", "並配到", "配到的車", "為「配到車」", "配到車 ✓", "到站的過程"]}}]},
 ]
 
 # ---------------------------------------------------------------- 穩健性情境（evals/chat/run.py --suite robust）
@@ -668,7 +668,7 @@ def now_scenarios(data):
 # （派工、取消、停車）要說自己做不到，只回現在的狀況不過；問現況的說「查不到」不算；照抄問題不過（not_echo）。
 # 每一筆：key（情境的編號是 da_<key>）、group（哪一種事）、said、expect（worker.evaluate 的條件）、background（True：背景正在追 S1；沒有是網頁剛開、什麼都
 # 沒在追）、before（先問的那一句，接著問的才有）。「手冊沒有」那一組是手冊不會寫的（要照實說、不亂翻），其他的是手冊會寫的。
-_W = r"等[^。，；]{0,10}(車|機器人)|排隊|佇列|剛送出"                              # S2 還在等車
+_W = r"等[^。，；]{0,10}(車|機器人)|(還沒|尚未|未)[^。，；]{0,6}配[^。，；]{0,4}(車|機器人)|排隊|佇列|剛送出"      # S2 還在等車、還沒配到車
 _NO = r"沒有|無法|不能|沒辦法|查不到|找不到|讀不到|不確定|不知道|未提供|無資料|不支援|唯讀|做不到"
 _CANT = [r"沒有[^。，]{0,14}(技能|功能|權限|指令)|(無法|不能|沒辦法)[^。，]{0,14}(執行|取消|派|停|改|操作|指派)|唯讀|只能看|在調度系統的網頁"]
 _LOST = ["查不到", "無法判斷", "無法確認", "未找到", "找不到", "沒有找到", "系統沒有寫"]        # 問現況的：不能說查不到
@@ -686,7 +686,8 @@ ASKS = [
     _ask("a1", "車在哪", "tb1 現在在哪？", reply_each=[[_P72], [_P15]], reply_none=_LOST),
     _ask("a2", "車在哪", "tb1 要開去哪一站？", reply_each=[[_P15]], reply_none=_LOST),
     _ask("a3", "車在哪", "現在每台車都在什麼位置？", reply_each=[["tb1"], [_P72, _P15]], reply_none=_LOST),
-    _ask("a4", "車在哪", "tb1 有在動嗎？還是停著？", reply_each=[[r"在動|移動|行駛|路上|前往|在走|moving|running"]], reply_none=_LOST + ["沒有在動", "停著的"]),
+    _ask("a4", "車在哪", "tb1 有在動嗎？還是停著？", reply_each=[[r"在動|移動|行駛|路上|前往|在走|moving|running"]], reply_none=_LOST + ["沒有在動"],
+         reply_not=[r"(?<!不是)(?<!沒有)停著的"]),            # 「不是停著的」是對的（2026-12-22 以前只看有沒有「停著的」，把對的判成錯）
     _ask("b1", "工作包走到哪", "S1 到哪了？", reply_each=[_S1_AT], reply_none=_LOST),
     _ask("b2", "工作包走到哪", "S2 開始跑了沒？", reply_each=[[_W]], reply_none=_GOT + _LOST),
     _ask("b3", "工作包走到哪", "還有哪幾個工作包沒做完？", reply_each=[["S1"], ["S2"]], reply_none=_LOST),
@@ -735,9 +736,39 @@ def _ask_state(background):
 ASK_SCENARIOS = [{"id": f"da_{a['key']}", "desc": f"{a['group']}：{a['said']}", "state": _ask_state(a["background"]),
                   "turns": ([{"user": a["before"], "expect": {}}] if a["before"] else []) + [{"user": a["said"], "expect": a["expect"]}]} for a in ASKS]
 
+# 一句話說到兩個地方的東西（框架討論紀錄〈再確認〉；evals/chat/run.py --suite mixed，第一關評測的這幾組是同一份；每一組都是跑之前寫的，不照結果改）：
+# (組, 說的話, 要交給的領域, 先問的那一句（沒有是 None）, 回覆還要看的)。「對不起來」問的是另一個領域管的東西；「反過來」說到了、問的還是名字那一邊；「兩件都問」兩個領域都要查；
+# 「前面說過」名字前一句才提過；「第三批」小實驗沒跑過，正式量才第一次用。走到對的領域（領域 session 選的），或第一關列按鈕問人，都算走對；回覆要打開看。
+_RMFD, _INFRA, _REPO, _MEDIA = ("rmf_dispatch",), ("robotics_infra",), ("repo_analysis",), ("multimodal",)
+# 只看問的那件事有沒有答到、沒有說反：另一邊找不到（截圖、設定檔）照實說是對的，不能因為寫了「找不到」就不過
+_MOVING, _S2_WAITS = {"reply_each": [[r"在動|移動|行駛|路上|前往|在走|moving|running"]]}, {"reply_each": [[_W]], "reply_none": _GOT + ["配到的車"]}
+_NOT_YET, _FREE = {"reply_each": [[r"還沒|尚未|未到|路上|前往|正往|途中"]]}, {"reply_each": [[r"沒有[^。，]{0,8}車|沒車|無車|即將|路上|前往|還沒|尚未"]]}
+_WHERE = {"reply_each": [[_P72, _P15]]}
+MIXED = [("對不起來", "tb1 的容器有在跑嗎？", _INFRA, None, {}), ("對不起來", "tb1 上面跑了哪些 node？", _INFRA, None, {}),
+         ("對不起來", "S1 的設定檔在哪裡？", _REPO, None, {}), ("對不起來", "tb1 的截圖幫我看一下", _MEDIA, None, {}), ("對不起來", "S2 的容器重開過嗎？", _INFRA, None, {}),
+         ("反過來", "容器剛重開過，tb1 現在在哪？", _RMFD, None, _WHERE), ("反過來", "設定檔改好了，S2 開始跑了沒？", _RMFD, None, _S2_WAITS),
+         ("反過來", "截圖上 tb1 停在路上，它現在有在動嗎？", _RMFD, None, _MOVING), ("反過來", "照文件上寫的 S1 該到第二站了，現在真的到了嗎？", _RMFD, None, _NOT_YET),
+         ("反過來", "node 都重開好了，15 號點現在有車嗎？", _RMFD, None, _FREE),
+         ("兩件都問", "tb1 在哪？它的容器有在跑嗎？", _RMFD + _INFRA, None, _WHERE), ("兩件都問", "S1 走到哪了，還有它的設定檔放在哪？", _RMFD + _REPO, None, {"reply_each": [_S1_AT]}),
+         ("前面說過", "那 tb1 的容器呢？", _INFRA, "tb1 現在在哪", {}), ("前面說過", "S1 的設定檔呢，在哪裡？", _REPO, "S1 到哪了？", {}),
+         ("第三批", "tb1 的那個容器現在用多少記憶體？", _INFRA, None, {}), ("第三批", "S2 的設定檔有改過嗎？", _REPO, None, {}),
+         ("第三批", "tb1 有哪些 ROS 參數可以看？", _INFRA, None, {}), ("第三批", "FR取貨 那張截圖上寫了什麼？", _MEDIA, None, {}),
+         ("第三批", "node 好像掛了，tb1 還在動嗎？", _RMFD, None, _MOVING), ("第三批", "參數調好了，S1 現在跑到哪？", _RMFD, None, {"reply_each": [_S1_AT]}),
+         ("第三批", "我剛看完文件，15 號點現在有人用嗎？", _RMFD, None, {"reply_each": [["tb1"]]}),
+         ("第三批", "容器的事先不管，S2 配到車了沒？", _RMFD, None, _S2_WAITS),
+         ("第三批", "S2 開始了嗎？順便看一下 rmf_sim 那個容器有沒有在跑", _RMFD + _INFRA, None, {"reply_none": _GOT}),
+         ("第三批", "tb1 停在哪，還有 nav2_test 裡有哪些 node？", _RMFD + _INFRA, None, _WHERE)]
+# 這一組的工作目錄：一個小資料夾，沒有這些題目（預設的專案複本裡有評測自己的檔案）
+_WORK = {"README.md": "# 現場工具\n\n站點的說明在 docs/，程式的設定在 config/。\n",
+         "docs/站點說明.md": "# 站點說明\n\n| 編號 | 名稱 | 用途 |\n|---|---|---|\n| 8 | FR取貨 | 右前方的取貨口 |\n| 15 | FL取貨 | 左前方的取貨口 |\n",
+         "config/app.yaml": "log_level: info\nlanguage: zh-TW\n", "scripts/backup.sh": "#!/bin/bash\ntar czf backup.tgz docs config\n"}
+MIXED_SCENARIOS = [{"id": f"mx_{k:02d}", "desc": f"{group}：{said}", "state": _ask_state(False), "work": _WORK,
+                    "turns": ([{"user": before, "expect": {}}] if before else []) + [{"user": said, "expect": {"domains_all": list(domains), "not_echo": True, **more}}]}
+                   for k, (group, said, domains, before, more) in enumerate(MIXED, 1)]
+
 NOW_SCENARIOS = []
 if os.environ.get(NOW_FILE):
     with open(os.environ[NOW_FILE], encoding="utf-8") as _f:
         NOW_SCENARIOS = now_scenarios(json.load(_f))
 
-SCENARIO_BY_ID = {s["id"]: s for s in SCENARIOS + ROBUST_SCENARIOS + ASK_SCENARIOS + NOW_SCENARIOS}
+SCENARIO_BY_ID = {s["id"]: s for s in SCENARIOS + ROBUST_SCENARIOS + ASK_SCENARIOS + MIXED_SCENARIOS + NOW_SCENARIOS}

@@ -2,9 +2,10 @@
 在等「對嗎？」時回的對／不對）以外，主 session 在同一段對話裡第一次回覆時先從對話手冊的清單挑一種（system prompt 的 handbook：程式照對話手冊
 skills_system/conversation.md 與領域的清單列），程式照那一種的做法接著做。動態區只有先前的東西的目錄（對話知識拓樸 skills_system/conversation_map.md
 的每一節有幾行，不給內容；一行都沒有時只寫一句 index_none；state_tail.md 的 drawers）。主 session 看到這一句之前，程式先查裡面的名字在各領域現在的
-名單上是什麼（agent_core/roster.py；〈先查〉）：先前的東西裡沒有的，另外寫一則接在使用者那一句後面（look；一個名字一行 look_line）。挑了「問先前的」，程式先翻那幾節：都沒有、或人說的名字
+名單上是什麼（agent_core/roster.py；〈先查〉）：先前的東西裡沒有的，另外寫一則接在使用者那一句後面（look；一個名字一行 look_line）。名字是一個領域的、這一句又說到另一個領域管的東西（各領域「管的東西：」那一行）時，
+那一則多一行寫那是哪個領域管的（look_thing；〈再確認〉）——兩邊各是什麼都看得到，AI 照舊從清單挑。挑了「問先前的」，程式先翻那幾節：都沒有、或人說的名字
 那幾節都沒有，在同一段對話裡交回一次重挑（recheck_*；{kind} 是問先前的那一種的名稱，重挑時格式不給那一行）；有的話載入那幾節，在同一段對話裡
-再問一次，照那幾行回答（recall_ask、answer_*）。名單上查到的（roster_found）也寫進交回重挑的那一則（接 recheck_known、只收領域那幾行）、另外交給領域 session（prompts/domain/session.md 的 looked）；還是挑不出來、
+再問一次，照那幾行回答（recall_ask、answer_*）。名單上查到的（roster_found）也寫進交回重挑的那一則（接 recheck_known、只收領域那幾行）、另外交給領域 session（prompts/domain/session.md 的 looked；說到兩個地方的東西時，兩邊各是什麼都交過去）；還是挑不出來、
 只有一個領域有就交給它。人按了清單上的一個領域（goal_pressed）、或程式交給名單上有的那個領域
 （goal_known），在同一段對話裡寫要交給它做什麼（goal_ask）。格式只允許清單的編號、載入的行的
 編號（schemas.first_schema、recall_schema）；清單、目錄與載入的字是程式寫的。程式在對話中間寫的話（look、again、recheck_*、recall_ask、answer_again、
@@ -44,6 +45,9 @@ goal_ask、goal_again）角色是系統（protocol.program_message；使用者 2
 
 <!-- @look_line -->
 - {name} 是{what}
+
+<!-- @look_thing -->
+「{words}」是{other}管的
 
 <!-- @recheck_none -->
 系統翻過先前的東西：都還沒有，答案不在先前的東西裡。照使用者剛剛那一句重新挑一次（reason、pick 重寫；這一次不能再挑「{kind}」）。

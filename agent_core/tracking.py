@@ -36,8 +36,8 @@ REMIND, MISSED = "提醒", "沒等到"              # 提醒的通知：那一�
 TRACKING, STOPPED = "tracking", "stopped"     # 存檔的 status：在追、人停掉的（另外兩種是 done、ended：Tracker.look）
 WAIT, SAID, LOST, CANCELLED, DROPPED = "waiting", "said", "missed", "cancelled", "dropped"   # 一個提醒：在等、說了、沒等到、人取消、停止追蹤收掉
 OK, BAD, WARN = "✓", "✗", "⚠"
-NEXT = "下一步"                                # 走完一輪、下一筆還沒到：再一輪還是最後一步，紀錄來了才知道（不猜）
-WAITING = "正在等"                             # 還沒到的那一步前面寫字、不靠符號（以前寫「<那一步>…（等了幾秒）」，AI 會讀成已經到了；待辦 #122）
+NEXT = "在等下一步的紀錄"                      # 走完一輪、下一筆還沒到：再一輪還是最後一步，紀錄來了才知道（不猜）
+NOT_YET = "還沒"                               # 還沒到的那一步寫成一句否定的話：「還沒配到車（已等 6 秒）」（以前寫「配到車…」「正在等：配到車」，AI 都讀成過已經配到了；待辦 #122）
 
 
 def _sec(ts):
@@ -400,7 +400,7 @@ def _waiting(flow, w):
 
 def line(flow, w, now, memory=None):
     """那一則進度（規劃書 14.2）：「名字」（共幾輪）：做完的步驟 ✓ → 走完的一輪收成一格（花了多久）→ 正在走的那一輪每一步 →
-    正在等：還沒到的那一步（已等幾秒）｜車在哪。結束的那幾種寫 ✗。"""
+    還沒<下一步>（已等幾秒）｜車在哪。結束的那幾種寫 ✗。"""
     say = [st["say"] for st in flow["steps"]]
     reps = [st["say"] for st in flow["steps"] if st["repeat"]]
     lo = next((k for k, st in enumerate(flow["steps"]) if st["repeat"]), len(say))
@@ -408,7 +408,7 @@ def line(flow, w, now, memory=None):
     for k, r in enumerate(w["rounds"], 1):
         name = _round_name(flow, k, r, memory)
         if r["at"] == reps[-1]:
-            parts.append(f"{name} {OK} {_span(_round_span(r))}")
+            parts.append(f"{name} {OK} 花了 {_span(_round_span(r))}")          # 只寫「✓ 37 秒」，AI 會說成在那一站停留了 37 秒（待辦 #125）
         else:
             again = f"（退回 {r['again']} 次）" if r["again"] else ""
             parts.append(f"{name}{again}：" + " → ".join(f"{s} {OK}" for s in reps[:reps.index(r["at"]) + 1] if s in r["steps"]))
@@ -418,7 +418,8 @@ def line(flow, w, now, memory=None):
         parts.append(f"{ended['say']} {BAD}")
     elif not ended:
         waited = _waited(now - _sec(w["since"])) if w["since"] else "還沒有紀錄"
-        parts.append(f"{WAITING}：{_waiting(flow, w)}（{waited}）")
+        step = _waiting(flow, w)
+        parts.append(f"{step if step == NEXT else NOT_YET + step}（{waited}）")
     head = f"「{w['name']}」" + (f"（{len(w['plan'])} {flow['round'] or '輪'}）" if w["plan"] else "") + "："
     where = _place(flow, w, memory, now)
     return head + " → ".join(parts) + (f"｜{'；'.join(where.values())}" if where else "")

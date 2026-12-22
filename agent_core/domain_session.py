@@ -45,7 +45,7 @@ from .config import (DOMAIN_GAP_CHECKS_MAX, DOMAIN_JOBS_DIRNAME, DOMAIN_JOBS_KEE
                      DOMAIN_STEPS_MAX, DOMAIN_SYNTAX_LINES, DOMAIN_TURNS_MAX, DOMAIN_UNREACHABLE_MARKS, GUARD_DENIED_TAG, NUM_CTX, REPLY_ARGS_CHARS,
                      REPLY_THOUGHT_CHARS, TOKEN_THRESHOLD, TOOL_RESULT_TOKEN_THRESHOLD, TOOL_SUMMARY_DEFAULT)
 from .jobstore import JobStore
-from .protocol import parse_answers, tool_result_message
+from .protocol import CANNOT, no_answer, parse_answers, tool_result_message
 from .schemas import DOMAIN_REPLY_CHARS, domain_form_schema, domain_session_schema
 from .turn import _content_for_context
 
@@ -142,6 +142,14 @@ def answered_items(job):
     bad, items = set(job.get("problems") or {}), job.get("items") or []
     return [(items[a["item"] - 1], a["text"]) for a in job.get("answers") or []
             if a.get("status") == "answered" and 1 <= a.get("item", 0) <= len(items) and str(a["item"]) not in bad]
+
+
+def cannot_items(job):
+    """回報「現在做不到」的每一項：[(項目, 那一句)]（領域的文件寫了現在做不到的；沒有查任何東西、沒有出處）——主 session 依報告回答時這一項
+    不用出處，給人看的照這一句（orchestrator._cannot）。"""
+    items = job.get("items") or []
+    return [(items[a["item"] - 1], a["text"]) for a in job.get("answers") or []
+            if a.get("status") == "not_found" and 1 <= a.get("item", 0) <= len(items) and a["text"].startswith(CANNOT)]
 
 
 def denied_skills(job):
@@ -960,7 +968,7 @@ class DomainSession:
             if a is None:
                 lines.append(f"{k}. {item}：（沒有回答）")
             elif a["status"] == "not_found":
-                lines.append(f"{k}. {item}：查不到。{a['text']}")
+                lines.append(f"{k}. {item}：{no_answer(a['text'])}")
             else:
                 cites = answers.expand_refs(a["refs"], archives, job["cwd"], a["text"])
                 added = {answers.ref_label(r) for r in a.get("program_refs") or []}     # 程式補上的出處標出來（answers.answer_problems，設計筆記 2.180）
@@ -1087,7 +1095,7 @@ class DomainSession:
         return "\n".join(rows) or "  —"
 
     def _skills_text(self, job):
-        """選了領域之後交給模型的技能清單：每個領域的〈做法〉、有骨架的技能（說明、什麼時候用、參數）、工具（索引的那一行與〈語法〉）；
+        """選了領域之後交給模型的技能清單：每個領域現在做不到的（SKILLS.md 有寫才有）、〈做法〉、有骨架的技能（說明、什麼時候用、參數）、工具（索引的那一行與〈語法〉）；
         最後是共用的工具（選的領域沒有列的）。"""
         blocks, listed = [], set()
         for name in job["domains"]:
@@ -1099,6 +1107,7 @@ class DomainSession:
             tools = [t for t in d["tools"] if t not in listed]
             listed |= set(tools)
             blocks.append(_s("skills_domain", name=name, title=d["title"],
+                             limits=_s("skills_limits", limits=d["limits"]) + "\n" if d.get("limits") else "",
                              practice=_s("skills_practice", practice=d["practice"]) + "\n" if d.get("practice") else "",
                              composites=_s("skills_composites", entries="\n".join(entries)) + "\n" if entries else "",
                              tools=_s("skills_tools", entries=self._tool_entries(tools)) if tools else ""))

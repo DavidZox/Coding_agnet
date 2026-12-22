@@ -26,7 +26,7 @@ import os
 import re
 
 from . import answers, composite, domain_session, limits, prompt_files
-from .protocol import answers_text, parse_agent_reply
+from .protocol import answers_text, no_answer, parse_agent_reply
 from .config import DOMAIN_INDEX_NAME, DOMAIN_ITEM_TRIES, DOMAIN_ITEMS_MAX, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESULT_HEAD
 
 _ENTRY = re.compile(r"^- \[([A-Za-z0-9_]+)\]\(([^)]+)\)")
@@ -311,7 +311,7 @@ class DomainMixin:
             return "[ERROR] " + _d("limit_too_big_again")
         entry = {"key": [goal, items], "written": written, "goal": goal, "items": items, "background": background, "constraints": constraints,
                  "n": len(turn["tasks"]) + 1, "job": None, "status": None, "steps": "", "note": "", "report": "", "result_id": None,
-                 "answered": [], "previous": self._previous()}
+                 "answered": [], "cannot": [], "previous": self._previous()}
         turn["tasks"].append(entry)
         before = (self.current_cwd, self.container_cwd, self.target_container)
         job = domain_session.DomainSession(self, self.domain_registry()).start(self.current_task or goal, goal, items,
@@ -446,7 +446,7 @@ class DomainMixin:
     def _task_finish(self, entry, job, before, prefix=""):
         """領域 session 的 job → 交回主模型的文字（存成 #編號）；停在確認關卡時設 domain_pending、回等回答的說明。"""
         entry.update(job=job["id"], status=job["status"], steps=domain_session.steps_text(job), note=(job.get("result") or {}).get("note") or "",
-                     answered=domain_session.answered_items(job), denied=domain_session.denied_skills(job))
+                     answered=domain_session.answered_items(job), cannot=domain_session.cannot_items(job), denied=domain_session.denied_skills(job))
         if job["status"] == "need_user":
             need = job["need_user"]
             self.domain_pending = {"job": job["id"], "kind": need["kind"], "question": need.get("question") or "", "entry": entry, "before": before}
@@ -597,9 +597,19 @@ class DomainMixin:
                     texts.append(sec)
         return rows, texts
 
+    def _cannot(self):
+        """領域回報「現在做不到」的項目 → {正規化的項目: 那一句}（同一個項目交辦好幾次的看最後一次）：沒有查任何東西，不用出處。"""
+        out = {}
+        for x in self._domain_turn["tasks"]:
+            for it in x["items"]:
+                out.pop(answers.norm(it), None)
+            out.update({answers.norm(it): text for it, text in x.get("cannot") or []})
+        return out
+
     def _answer_problems(self, parsed):
         """answers 的核對 → {項目編號: [沒過的原因]}（0＝回覆的開頭）；全部過了是空的。答到的照 answers.answer_problems；另外報告裡這一項的
-        回答（領域 session 寫的、過了它的核對）寫的編號與數字，回答裡要有（answers.dropped；同一個項目交辦好幾次的看最後一次）。"""
+        回答（領域 session 寫的、過了它的核對）寫的編號與數字，回答裡要有（answers.dropped；同一個項目交辦好幾次的看最後一次）。領域回報
+        「現在做不到」的那幾項不核對（_cannot）：給人看的照領域寫的那一句。"""
         items, turn = self.domain_items(), self._domain_turn
         allowed = "\n".join([self.current_task or ""] + items + [x["goal"] for x in turn["tasks"]])
         out = answers.answer_problems(items, parsed.get("answers"), self._cited, allowed, "\n".join(turn["reports"]))
@@ -610,6 +620,8 @@ class DomainMixin:
             lost = answers.dropped(text, " ".join([a["text"]] + list(a["refs"])), allowed) if a and text else []
             if lost:
                 out.setdefault(k, []).append(_d("why_dropped", tokens="、".join(lost)))
+        cannot = self._cannot()
+        out = {k: why for k, why in out.items() if answers.norm(items[k - 1]) not in cannot}
         lead = [r for r in dict.fromkeys(answers.REF.findall(parsed.get("reply") or "")) if self._cited(r)[0] != "line"]
         if lead:
             out[0] = [_d("why_lead_refs", refs="、".join(lead))]
@@ -645,7 +657,8 @@ class DomainMixin:
 
     def domain_render(self, parsed):
         """使用者看到的回答：回覆的開頭，接著照項目排——每一項的回答與出處，答到的附出處那一行的原文（從報告取，最多 DOMAIN_QUOTE_LINES 行），
-        查不到的寫原因，沒有通過核對的標出來附報告的 #編號。這一回合沒有交辦的報告、或還有動作時回 None（照模型的回覆）。"""
+        查不到的寫原因，沒有通過核對的標出來附報告的 #編號；領域回報「現在做不到」的照領域寫的那一句（_cannot）。這一回合沒有交辦的報告、或還有動作時
+        回 None（照模型的回覆）。"""
         items = self.domain_items()
         if not items or not parsed or parsed.get("action") or not parsed.get("valid", True):
             return None
@@ -656,13 +669,17 @@ class DomainMixin:
         out = [parsed["reply"]] if parsed.get("reply") else []
         if 0 in problems:
             out.append(f"⚠️ 回覆的開頭沒有通過核對：{'；'.join(problems[0])}")
+        cannot = self._cannot()
         for k, item in enumerate(items, 1):
             a = given.get(k)
+            if answers.norm(item) in cannot:
+                out.append(f"{k}. {item}：{cannot[answers.norm(item)]}")
+                continue
             if a is None:
                 out.append(f"{k}. {item}：（沒有回答）⚠️ 沒有通過核對，見報告 {ids}")
                 continue
             if a["status"] == "not_found":
-                out.append(f"{k}. {item}：查不到。{a['text']}")
+                out.append(f"{k}. {item}：{no_answer(a['text'])}")
             else:
                 cites = answers.expand_refs(a["refs"], self._ref_archives(), self.current_cwd, a["text"])     # #2: 595 列成 檔案:行號、附原文
                 refs = list(dict.fromkeys(answers.ref_label(r) for r in cites))

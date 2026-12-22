@@ -430,6 +430,49 @@ def main():
             assert "- [image_zoom](tools/image_zoom.md) — " in listing and "- [image_inspect](tools/image_inspect.md) — " in listing, listing
             assert "看影像檔選哪一個" in listing and "--find 人,車輛" in listing, ("多模態的〈做法〉跟著清單給領域 session", listing)
 
+        def t_domain_limits():
+            # 現在做不到的（框架討論紀錄〈再確認〉；使用者 2026-12-22「提醒目前他無法派送，未來有的時候再拿掉」）：領域的 SKILLS.md 開頭「現在做不到的：」那一行，
+            # 選了那個領域才放在它的技能清單最上面；領域清單與主 session 都看不到；沒寫的領域清單跟以前一樣
+            from agent_core import prompt_files
+            from agent_core.protocol import answers_text, no_answer, parse_answers
+            reg = agent.domain_registry()
+            home = next(n for n, d in reg["domains"].items() if d["limits"])          # 有寫那一行的領域（照文件讀，不寫死）
+            plain = next(n for n, d in reg["domains"].items() if not d["limits"])
+            limits = reg["domains"][home]["limits"]
+            session = domain_session.DomainSession(agent, reg)
+            row = prompt_files.load("domain/session.md", "skills_limits", limits=limits)
+            text = session._skills_text({"domains": [home]})
+            assert f"### {reg['domains'][home]['title']}（{home}）\n{row}\n" in text and text.index(row) < text.index("做法："), text[:900]
+            mark = prompt_files.load("domain/session.md", "skills_limits", limits="").split("\n")[0].rstrip()
+            assert mark not in session._skills_text({"domains": [plain]}), "沒寫的領域不多一行"
+            assert limits not in session._system() and composite.LIMITS_MARK not in session._system() and limits not in agent.get_system_prompt(), "選了領域才看到"
+            base = tempfile.mkdtemp(prefix="limits_")
+            try:
+                os.makedirs(os.path.join(base, "zz"))
+                with open(os.path.join(base, "zz", "SKILLS.md"), "w", encoding="utf-8") as f:
+                    f.write(f"# zz：假的倉儲\n\n假的倉儲的庫存（唯讀）。\n{composite.LIMITS_MARK}出貨、改庫存\n不包含：別的。\n\n## 做法\n- 看庫存\n")
+                got = composite.load_domain(base, agent.tools_dir, "zz")
+                assert got["limits"] == "出貨、改庫存" and got["intro"] == "假的倉儲的庫存（唯讀）。\n不包含：別的。" and not got["problems"], got
+            finally:
+                shutil.rmtree(base, ignore_errors=True)
+            # 回報寫「現在做不到」的：報告、給人看的、壓縮用的都照它寫，不再加「查不到」；其他沒有答到的照舊
+            said = "現在做不到：這裡只能看，請在網頁操作。"
+            fake = FakeChat(main=[task("改庫存", ["把庫存改成 3"]), answer("這件事現在做不到。", [(1, "not_found", said, [])])],
+                            session=[ds("domains", domains=[plain]), ds("report", answers=[(1, "not_found", said, [])], reply="做不到")])
+            events, _ = turn("把庫存改成 3", fake)
+            assert f"1. 把庫存改成 3：{said}" in final_reply(events) and f"1. 把庫存改成 3：{said}" in tools_of(events)[0], (final_reply(events), tools_of(events)[0])
+            assert "查不到" not in final_reply(events), final_reply(events)
+            # 沒有查任何東西：領域寫成答到了、沒有出處也收（不交回）；主 session 自己換句話說、編了出處，照領域寫的那一句給人看，不交回、不標沒過核對
+            fake = FakeChat(main=[task("改庫存", ["把庫存改成 3"]), answer("沒辦法改。", [(1, "answered", "目前沒有辦法直接改。", ["#領域的結果"])])],
+                            session=[ds("domains", domains=[plain]), ds("report", answers=[(1, "answered", said, [])], reply="做不到")])
+            events, _ = turn("把庫存改成 3", fake)
+            roles = [c["role"] for c in fake.calls if c["role"] in ("main", "session")]
+            assert roles == ["main", "session", "session", "main"], ("兩邊都不交回", roles)
+            assert f"1. 把庫存改成 3：{said}" in final_reply(events) and "沒有通過核對" not in final_reply(events) and "#領域的結果" not in final_reply(events), final_reply(events)
+            assert parse_answers([{"item": 1, "status": "answered", "text": said, "refs": ["#9"]}]) == [{"item": 1, "status": "not_found", "text": said, "refs": []}]
+            assert no_answer("沒有這個檔案") == "查不到。沒有這個檔案" and answers_text([{"item": 1, "status": "not_found", "text": said, "refs": []},
+                {"item": 2, "status": "not_found", "text": "沒有", "refs": []}]) == f"1. {said}\n2. 查不到。沒有"
+
         def t_reply_order():
             # 回覆的欄位順序就是生成順序（Ollama 照 schema 的順序輸出）。主 session：action 一律放最後——answers 排在 action 後面時，
             # 模型照範例寫完 action 要收尾的 `"}}` 不合法，結尾的符號寫進了 args（三階層第 5 步 5-3 的評測）；AGENT.md 的每個範例照這個順序、
@@ -2908,27 +2951,27 @@ def main():
             assert tid.endswith("_ord-0001") and reads == ["/v1/layout", "/v1/fleet", "/v1/motion"] and b.start("第一單") == {"already": tid}, (tid, reads)
             folder = os.path.join(root, tid)
             head = "「第一單」（2 架位）：收單 ✓ → "
-            assert lines() == [head + "正在等：揀貨（已等 2 秒）"] and notices() == [], lines()
+            assert lines() == [head + "還沒揀貨（已等 2 秒）"] and notices() == [], lines()
             src.n, now[0] = 3, 3.2
             b.tick()
             first = "第 1 架位 A-1 號點「A 排貨架」"
-            assert lines()[-1] == head + f"{first}：揀貨 ✓ → 正在等：裝箱（已等 1 秒）｜c3 停在 W-1 號點「等候位」", lines()
+            assert lines()[-1] == head + f"{first}：揀貨 ✓ → 還沒裝箱（已等 1 秒）｜c3 停在 W-1 號點「等候位」", lines()
             now[0] = 4.5
             b.tick()
             assert len(lines()) == 2, "沒有新的紀錄、位置沒變：不寫新的一則（等了幾秒不算變）"
             fleet(c3="A-1")
             src.n, now[0] = 4, 4.8
             b.tick()
-            assert lines()[-1] == head + f"{first}：揀貨 ✓ → 正在等：裝箱（已等 3 秒）｜c3 停在 A-1 號點「A 排貨架」", lines()
+            assert lines()[-1] == head + f"{first}：揀貨 ✓ → 還沒裝箱（已等 3 秒）｜c3 停在 A-1 號點「A 排貨架」", lines()
             src.n, now[0] = 7, 7.4
             b.tick()
             assert [r["id"] for r in b.trackers[0].rows] == [1, 3, 5], "只留帶著這一張、或它的貨品的紀錄"
-            assert lines()[-1] == head + f"{first} ✓ 3 秒 → 正在等：下一步（已等 2 秒）｜c3 停在 A-1 號點「A 排貨架」", lines()
+            assert lines()[-1] == head + f"{first} ✓ 花了 3 秒 → 在等下一步的紀錄（已等 2 秒）｜c3 停在 A-1 號點「A 排貨架」", lines()
             fleet(c3="A-1", c1_leg="X-1~D-1")
             src.n, now[0] = 9, 9.3
             b.tick()
             second, c1 = "第 2 架位 D-1 號點「月台」", "c1 在 X-1 號點往 D-1 號點「月台」的路上"
-            assert lines()[-1] == head + f"{first} ✓ 3 秒 → {second}：揀貨 ✓ → 正在等：裝箱（已等 1 秒）｜{c1}", lines()
+            assert lines()[-1] == head + f"{first} ✓ 花了 3 秒 → {second}：揀貨 ✓ → 還沒裝箱（已等 1 秒）｜{c1}", lines()
             jam, jam_id = ("出事", f"「第一單」出事 ⚠ {hms(9)}（{second}）：WARN Y_JAM 輸送帶卡住了。（belt=3）｜{c1}"), f"出事 {rows[8]['ts']} Y_JAM"
             assert notices() == [jam], notices()
             now[0] = 9.6
@@ -2940,15 +2983,15 @@ def main():
             assert notices() == [jam] and len(lines()) == 5, "重新開：送過的不再送、沒變不重寫"
             src.n, now[0] = 10, 10.7
             b2.tick()
-            assert lines()[-1] == head + f"{first} ✓ 3 秒 → {second}（退回 1 次）：揀貨 ✓ → 正在等：裝箱（剛開始等）｜{c1}", lines()
+            assert lines()[-1] == head + f"{first} ✓ 花了 3 秒 → {second}（退回 1 次）：揀貨 ✓ → 還沒裝箱（剛開始等）｜{c1}", lines()
             src.n, now[0] = 11, 13.1
             b2.tick()
-            both = f"{first} ✓ 3 秒 → {second} ✓ 4 秒"
-            assert lines()[-1] == head + f"{both} → 正在等：下一步（已等 1 秒）｜{c1}", lines()
+            both = f"{first} ✓ 花了 3 秒 → {second} ✓ 花了 4 秒"
+            assert lines()[-1] == head + f"{both} → 在等下一步的紀錄（已等 1 秒）｜{c1}", lines()
             web["/v1/fleet"] = None
             now[0] = 19.3
             b2.tick()
-            assert lines()[-1] == head + f"{both} → 正在等：下一步（已等 7 秒）｜c1 的位置：6 秒沒有新的資料（即時狀態讀不到）", lines()
+            assert lines()[-1] == head + f"{both} → 在等下一步的紀錄（已等 7 秒）｜c1 的位置：6 秒沒有新的資料（即時狀態讀不到）", lines()
             fleet(c3="A-1", c1_leg="X-1~D-1")
             src.n, now[0] = 12, 20.2
             b2.tick()
@@ -2968,7 +3011,7 @@ def main():
             assert len(reads) == n and b2.memory is None and board().resume() == [], "沒有在追：不讀網頁；走完的不再接著追"
             src.n, now[0] = 13, 21.5
             folder = os.path.join(root, b2.start("第二單")["started"])
-            assert lines() == ["「第二單」（1 架位）：收單 ✓ → 第 1 架位 D-1 號點「月台」 ✓ 1 秒 → 取消 ✗"], lines()
+            assert lines() == ["「第二單」（1 架位）：收單 ✓ → 第 1 架位 D-1 號點「月台」 ✓ 花了 1 秒 → 取消 ✗"], lines()
             assert notices() == [("結束", f"「第二單」取消 ✗ {hms(15)}，收單後 14 秒，停在第 1 架位 D-1 號點「月台」的「裝箱」：訂單取消了（reason=缺貨）")], notices()
             assert saved()["status"] == "ended" and b2.trackers == [], saved()
             for name, text in (("x_other", json.dumps({"status": "tracking", "flow": "別的", "key": "k", "first": 1})), ("x_broken", "{")):
@@ -3022,7 +3065,7 @@ def main():
             from agent_core import domain_session, prompt_files
             head = prompt_files.load("harness/state_tail.md", "background", lines="").rstrip()
             none = prompt_files.load("harness/state_tail.md", "background_none")
-            lines = ["- 在追：「第一單」（2 架位）：收單 ✓ → 第 2 架位：正在等：揀貨（已等 3 秒）", "  - 在等的提醒：第 2 架位裝箱（原話：裝箱好叫我）",
+            lines = ["- 在追：「第一單」（2 架位）：收單 ✓ → 第 2 架位：還沒揀貨（已等 3 秒）", "  - 在等的提醒：第 2 架位裝箱（原話：裝箱好叫我）",
                      "- 通知：「第一單」第 1 架位裝箱 ✓ 08:00:05"]
             want = f"{head}\n{lines[0]}\n  └ 在等的提醒：第 2 架位裝箱（原話：裝箱好叫我）"
             keep = (agent.background_status, agent.background_skills)
@@ -3162,8 +3205,8 @@ def main():
             line, said_bg = board_at(8, "第一單")
             got = status.ask(parts, "第一單", src, get, now)
             assert (got["kind"], got["key"], got["name"], got["status"]) == (status.THING, "ord-0001", "第一單", tracking.TRACKING), got
-            assert got["line"] == line == ("「第一單」（2 架位）：收單 ✓ → 第 1 架位 A-1 號點「A 排貨架」 ✓ 3 秒 → 第 2 架位 D-1 號點「月台」：揀貨 ✓ → "
-                                           "正在等：裝箱（已等 2 秒）｜c1 在 X-1 號點往 D-1 號點「月台」的路上"), (got["line"], line)
+            assert got["line"] == line == ("「第一單」（2 架位）：收單 ✓ → 第 1 架位 A-1 號點「A 排貨架」 ✓ 花了 3 秒 → 第 2 架位 D-1 號點「月台」：揀貨 ✓ → "
+                                           "還沒裝箱（已等 2 秒）｜c1 在 X-1 號點往 D-1 號點「月台」的路上"), (got["line"], line)
             jam = f"「第一單」出事 ⚠ {hms(9)}（第 2 架位 D-1 號點「月台」）：WARN Y_JAM 輸送帶卡住了。（belt=3）"
             assert said_bg == [jam + "｜c1 在 X-1 號點往 D-1 號點「月台」的路上"] and got["notices"] == [jam], "通知一樣、不接車在哪"
             assert got["text"] == "\n".join([f"[PASS] 「第一單」走到哪（事件讀到 {hms(9)}、網頁的資料是 {hms(9.7)} 的）", line, f"- 通知：{jam}"]), got["text"]
@@ -3922,7 +3965,7 @@ def main():
                 assert ([o["key"] for o in one["options"]], [(r["key"], r["status"]) for r in one["reminders"]]) == (["1:揀貨"], [("1:裝箱", "waiting")]), one
                 now[0] = 27.0
                 one = call("/api/tracking/state")["trackings"][0]
-                head = "「同名單」（1 架位）：收單 ✓ → 正在等：揀貨"
+                head = "「同名單」（1 架位）：收單 ✓ → 還沒揀貨"
                 assert saved_lines() == [head + "（已等 20 秒）"] and one["line"] == head + "（已等 27 秒）", (saved_lines(), one)
                 assert (one["status"], one["name"], one["key"], one["notices"]) == ("tracking", "同名單", "ord-0001", []), one
                 src.n, now[0] = heads + 2, 30.0
@@ -4825,6 +4868,8 @@ def main():
         for name, fn in [("主 session：交辦一節、索引、回覆的 schema 與解析", t_prompt_schema),
                          ("技能清單：每個領域的工具與共用的工具在技能索引都有一行說明（沒有的只列名稱，領域 session 不知道它做什麼）；"
                           "多模態的清單有 image_zoom 的說明與〈做法〉", t_index_lines),
+                         ("現在做不到的（〈再確認〉）：領域文件開頭那一行，選了那個領域才放在技能清單最上面，領域清單與主 session 看不到、沒寫的不變；"
+                          "回報寫「現在做不到」的照它寫，不加「查不到」", t_domain_limits),
                          ("回覆的欄位順序（主 session 的 action 最後；領域 session 照說明的順序）", t_reply_order), ("擋領域的工具與有骨架的技能", t_gate),
                          ("主 session 把領域的名稱當技能：說明要交辦；看到的字不寫識別名稱", t_domain_named),
                          ("交辦的核對", t_task_checks), ("交辦的每一項是使用者的原話（核對、帶到領域 session、追問時用之前的訊息）", t_quote),
