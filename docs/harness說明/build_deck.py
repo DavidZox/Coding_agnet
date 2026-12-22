@@ -292,10 +292,10 @@ def snippet(s, x, y, w, h, snip, size=8.5, title=None):
 CHAPTERS = [
     ("ch0", "第 0 章", "一張圖看全部", "有哪些部分、各做什麼、在哪個檔案；程式框架與所有文件的連結圖；AI 在哪裡出手", True),
     ("ch1", "第 1 章", "走一次「有人問」", "一句問題從對話框進來，經過主對話、交辦、領域 session、技能、核對，回到人", bool(D.get("ask"))),
-    ("ch2", "第 2 章", "走一次「背景等」", "追蹤與提醒（先看 docs/調度系統剪報/）", False),
+    ("ch2", "第 2 章", "走一次「背景等」", "設提醒走一次（說「第二站到了跟我說」）；追蹤的每一步先看 docs/調度系統剪報/", bool(D.get("talk"))),
     ("ch3", "第 3 章", "走一次「系統推來」", "排查手冊 → 資料地圖 → 建議（寫好、還沒接上網頁）", False),
     ("ch4", "第 4 章", "資料：程式以外的文件", "手冊、知識拓樸、流程卡、事件字典、讀法檔、技能說明：各是什麼、誰讀、怎麼長", True),
-    ("ch5", "第 5 章", "存檔與回憶", "#編號、收據、工作的資料夾、壓縮與回顧、選了什麼與為什麼", False),
+    ("ch5", "第 5 章", "存檔與回憶", "一句話一份、👍／👎；#編號、收據、壓縮與回顧之後補", bool(D.get("talk"))),
     ("ch6", "第 6 章", "守門", "確認關卡、程式核對、測試與完整性檢查", False),
     ("ch7", "第 7 章", "怎麼長大", "加一個技能、一節手冊、一張卡、一個領域，各動哪些資料；之後的背景排隊", False),
     ("ch8", "第 8 章", "看圖（保留的技能）", "切塊放大走一次、量到的數字、地圖；用最新的調度系統再看一次（提案）；之後的用法", bool(D.get("vision"))),
@@ -369,7 +369,7 @@ chip(s, 0.35, 1.55, 1.25, 0.4, "人", ACTC["人"], 11)
 box(s, 0.35, 2.05, 1.25, 1.0, "網頁", "對話框、按鈕；一次一句", "程式")
 text(s, 1.75, 1.45, 9.4, 0.3, [[("前景：有人問（一次一句；AI 回答時下一句要等）", {"size": 10.5, "bold": True, "color": T.TEXT_2})]], margin=0.02, check=False)
 fx = [("主對話＋第一關", "第一次回覆挑一種；回答、依報告回答", "AI"), ("交辦", "交辦單照 goal 寫，程式核對", "程式"), ("領域 session", "選技能與參數、回報", "AI"),
-      ("技能", "照規格執行、確認關卡", "程式"), ("回報與核對", "出處照存檔核對", "程式")]
+      ("技能", "照規格執行；問車在哪", "程式"), ("回報與核對", "出處照存檔核對", "程式")]
 for k, (n, say, who) in enumerate(fx):
     x = 1.75 + k * 1.9
     box(s, x, 1.8, 1.7, 0.95, n, say, who)
@@ -396,25 +396,32 @@ for k, n in enumerate(dx):
     c = chip(s, 0.35 + k * 1.81, 5.3, 1.72, 0.42, n, ACTC["資料"], 9)
     LINKS.append((c, ("data", k)))
 text(s, 0.35, 5.85, 12.65, 0.28, [[("存檔與回憶（綠色）：每一步都留下來", {"size": 10, "bold": True, "color": T.ACCENT_3})]], margin=0.02, check=False)
-for k, (n, say) in enumerate((("#編號存檔", "每一次的結果全文；有收據另存"), ("工作的資料夾", "logs/<種類>_jobs：每一次 AI 的呼叫、選了什麼"),
-                              ("壓縮與摘要", "對話太長時摘要，原話另存"), ("回顧", "之後照 #編號讀回、搜"))):
-    text(s, 0.35 + k * 3.17, 6.15, 3.05, 0.62, [[(n, {"size": 10, "bold": True, "color": T.ACCENT_3})], [(say, {"size": 8.5})]],
+for k, (n, say) in enumerate((("#編號存檔", "每一次的結果全文；有收據另存"), ("工作的資料夾", "logs/<種類>_jobs：每一次 AI 的呼叫"),
+                              ("一句話一份", "每一句串成一行；👍／👎"), ("壓縮與摘要", "對話太長時摘要，原話另存"), ("回顧", "之後照 #編號讀回、搜"))):
+    text(s, 0.35 + k * 2.55, 6.15, 2.45, 0.62, [[(n, {"size": 10, "bold": True, "color": T.ACCENT_3})], [(say, {"size": 8.5})]],
          fill=T.ACCENT_3, tint=0.88, anchor=MSO_ANCHOR.MIDDLE, check=False)
 
-for title, lanes in (("每一塊做什麼、在哪裡（一）：網頁、前景、存檔", ("人", "前景", "存檔")), ("每一塊做什麼、在哪裡（二）：背景", ("背景",))):
+BACK = [p["name"] for p in D["parts"] if p["lane"] == "背景"]
+PAGES = (("每一塊做什麼、在哪裡（一）：網頁、主 session、交辦", ["網頁", "第一關", "主對話（主 session）", "交辦", "領域 session"]),
+         ("每一塊做什麼、在哪裡（二）：技能、核對、存檔", ["技能", "問車在哪、工作走到哪", "提煉", "回報與核對", "存檔與回憶", "一句話一份"]),
+         ("每一塊做什麼、在哪裡（三）：背景", BACK))
+if sorted(n for _, ns in PAGES for n in ns) != sorted(PART):
+    sys.exit("[ERROR] deck_data.py 的 parts() 變了：build_deck.py 的 PAGES 要給每一塊一頁")
+for title, names in PAGES:
     s = content(title, sub="誰判斷：程式／AI；程式的位置是現在的檔案:行號（重產時現找）")
     rows = [["部分", "做什麼", "誰判斷", "程式在哪", "讀的資料"]]
     fills = {}
-    for p in [p for p in D["parts"] if p["lane"] in lanes]:
+    for p in [PART[n] for n in names]:
         fills[(len(rows), 2)] = (ACTC[p["who"]], 0.8)
         rows.append([[(p["name"], {"bold": True})], p["what"], [(p["who"], {"bold": True, "color": ACTC[p["who"]]})],
                      [(f"{r}　{say}\n" if k < len(p["refs"]) - 1 else f"{r}　{say}", {"size": 8, "color": T.ACCENT_1}) for k, (r, say) in enumerate(p["refs"])],
                      [("\n".join(p["data"]) or "—", {"size": 8, "color": T.ACCENT_4})]])
-    table(s, 0.4, 1.45, 12.5, rows, [1.7, 4.2, 1.0, 3.6, 2.0], size=9.5, h_row=min(0.62, 5.55 / len(rows)), fills=fills)
-    if lanes == ("背景",):
-        text(s, 0.4, 5.0, 12.5, 1.5, [[("背景跟前景分開：", {"size": 11, "bold": True}),
+    tb = table(s, 0.4, 1.45, 12.5, rows, [1.7, 4.2, 1.0, 3.6, 2.0], size=9.5, h_row=min(0.62, 5.55 / len(rows)), fills=fills)
+    tb.table.rows[0].height = Inches(0.32)
+    if names == BACK:
+        text(s, 0.4, 5.0, 12.5, 1.1, [[("背景跟前景分開：", {"size": 11, "bold": True}),
                                       ("追蹤、提醒是調度系統領域的兩個技能，在網頁伺服器的背景每秒讀（自己一把鎖，不是對話那一把），AI 在回答時照樣更新；通知另外一則，"
-                                       "不進 AI 的對話紀錄——主對話每一輪最後只帶程式寫的幾行背景現況（在追的、在等的提醒、最近 3 則通知），問背景的事照著答。"
+                                       "不進 AI 的對話紀錄——主 session 只看目錄（在追的、通知各幾行），問先前的才載入那幾行；選了調度系統的領域 session 看得到現在在背景追的。"
                                        "推來的事件的程式寫好、量過，還沒接上網頁；之後跟「從主對話出發」第二步一起接。", {"size": 11})]],
              fill=T.ACCENT_1, tint=0.93, check=False)
 
@@ -598,8 +605,8 @@ rect(s, x, Y3, w, 7.1 - Y3, T.ACCENT_3, 0.88)
 text(s, x + 0.08, Y3 + 0.02, w - 0.1, 0.2, [[("存檔", {"size": 8.5, "bold": True, "color": T.ACCENT_3}), ("（logs/；每一步都留下來）", {"size": 7, "color": T.TEXT_2})]],
      margin=0, check=False)
 text(s, x + 0.1, Y3 + 0.25, w - 0.2, 7.1 - Y3 - 0.32,
-     [[(wr["what"], {"size": 7}), (" ← " + next(g["short"] for g in F["code"] if g["key"] == wr["from"]), {"size": 7, "color": T.ACCENT_1})]
-      for wr in F["writes"]], size=7, fill=T.BACKGROUND_1, tint=0, margin=0.05, spacing=1.0, name="存檔")
+     [[(wr["what"], {"size": 6.5}), (" ← " + next(g["short"] for g in F["code"] if g["key"] == wr["from"]), {"size": 6.5, "color": T.ACCENT_1})]
+      for wr in F["writes"]], size=6.5, fill=T.BACKGROUND_1, tint=0, margin=0.04, spacing=0.95, name="存檔")
 route(s, [(x + w / 2, Y2 + H2), (x + w / 2, Y3)], T.ACCENT_3, width=1.75)
 label(s, x + w / 2 + 0.06, Y2 + H2 + 0.05, 1.5, "寫", color=T.ACCENT_3)
 if skipped:
@@ -695,7 +702,17 @@ for key in ("principles", "harness", "models"):
 if D.get("ask"):
     import ask_slides   # noqa: E402  同一個資料夾：第 1 章一站一站
     ask_slides.build(sys.modules[__name__], D["ask"])
+    if D.get("talk"):
+        import talk_slides   # noqa: E402  同一個資料夾：問車在哪、設提醒、一句話一份
+        talk_slides.status(sys.modules[__name__], D["talk"])
     peer_slides.slide("walk")
+
+# ---------------------------------------------------------------- 第 2 章（talk_data.py：真的網頁那一次）
+if D.get("talk"):
+    import talk_slides   # noqa: E402
+    section_mark("第 2 章　走一次「背景等」")
+    divider("第 2 章　走一次「背景等」", ["設提醒：用平常的話說一句，程式在背景等，到了說一聲", "追蹤的每一步（進度怎麼寫、多久讀一次、資料庫重建）先看 docs/調度系統剪報/"], key="ch2")
+    talk_slides.remind(sys.modules[__name__], D["talk"])
 
 # ---------------------------------------------------------------- 第 4 章
 section_mark("第 4 章　資料：程式以外的文件")
@@ -848,7 +865,7 @@ text(s, 0.35, ty, 3.75, 0.95, [[("交辦單（這一句，程式組的）", {"si
                               [("附了圖：看圖的結果接在 goal 後面", {"size": 8, "color": T.TEXT_2})]],
      fill=ACTC["程式"], tint=0.92, margin=0.06, check=False)
 arrow(s, 4.1, ty + ys[3][1] / 2, CX, ty + ys[3][1] / 2)
-text(s, 0.35, ty + 1.03, 3.75, 0.7, [[("領域 session 看：交辦單、原始的問題、前文、選的領域的技能清單、自己的動態區（容器、ROS 2；12-20 拆乾淨）；"
+text(s, 0.35, ty + 1.03, 3.75, 0.7, [[("領域 session 看：交辦單、原始的問題、前文、選的領域的技能清單、自己的動態區（容器、ROS 2；選了調度系統時多現在在背景追的）；"
                                              "第一關挑的領域先只記下來，第二步再決定要不要直接用", {"size": 8.5, "color": T.TEXT_2})]], margin=0.02, check=False)
 # 右上：使用者排的順序，調整一處
 text(s, 8.6, 1.5, 4.4, 1.6, [[("你排的：", {"size": 9.5, "bold": True}), ("人的問題 → 主 session 的上下文 → 對話手冊、對話知識拓樸 → 交辦單 → 領域 session → 先前的流程", {"size": 9.5})],
@@ -981,6 +998,12 @@ if D.get("main_calls"):
                                              "角色拿掉領域的字，「那 S2 呢？」反而答不到：改由程式照領域清單把領域的名稱填進角色那一句（量了還不夠，再接每個領域管的東西；設計筆記 2.243）", "人")):
         text(s, x, 5.62, cw, 1.38, [[(head, {"size": 10.5, "bold": True, "color": ACTC[who]})], [(say, {"size": 9})]],
              size=9, fill=ACTC[who], tint=0.9, after=2, margin=0.08, name=head)
+
+# ---------------------------------------------------------------- 第 5 章（talk_data.py：真的網頁那一次留下的一份）
+if D.get("talk"):
+    section_mark("第 5 章　存檔與回憶")
+    divider("第 5 章　存檔與回憶", ["一句話一份：之後整理經驗、改手冊從這裡讀", "#編號、收據、工作的資料夾、壓縮與回顧之後補"], key="ch5")
+    talk_slides.case(sys.modules[__name__], D["talk"])
 
 # ---------------------------------------------------------------- 第 8 章（vision_data.py 的資料；vision_slides.py）
 if D.get("vision"):

@@ -439,6 +439,42 @@ def t_no_args_errors():
     assert rc == 0 and out.startswith("[ERROR]") and "Docker" in out and "下一步" in out, out
 
 
+def _fake_docker(d, rows):
+    """PATH 前面的假 docker：ps 照真的（不加 -a 只列 running、paused、restarting）。rows：[(名稱, STATUS, 映像檔, 編號, State)] → env。"""
+    text = ["\n".join("\t".join(r) for r in rows if every or r[4] in ("running", "paused", "restarting")) for every in (True, False)]
+    path = os.path.join(d, "docker")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("#!/bin/sh\ncase \" $* \" in\n*' -a '*) cat <<'ROWS'\n%s\nROWS\n;;\n*) cat <<'ROWS'\n%s\nROWS\n;;\nesac\n" % tuple(text))
+    os.chmod(path, 0o755)
+    return {"PATH": d + os.pathsep + os.environ.get("PATH", "")}
+
+
+def t_list_not_running():
+    """docker_containers --running：第一行說另外有幾個沒在執行、叫什麼（以前只說「共 N 個」，交班報告照抄就漏寫停著的；待辦 #119）"""
+    rows = [("app_web", "Up 3 hours", "app:1", "a1", "running"), ("app_cam", "Up 2 hours (Paused)", "app:1", "a2", "paused"),
+            ("old_job", "Exited (0) 2 days ago", "job:1", "a3", "exited"), ("new_job", "Created", "job:1", "a4", "created")]
+    with tempfile.TemporaryDirectory(prefix="cahsk_ps_") as d:
+        env = _fake_docker(d, rows)
+
+        def ps(*args):
+            rc, out = run_script("docker_containers_cmd.py", *args, env=env, timeout=30)
+            assert rc == 0, out
+            return out
+        out = ps("--running")
+        assert first_line(out) == ("[PASS] 執行中的容器：共 2 個，運行中 1 個、暫停 1 個；"
+                                   "另外 2 個沒在執行的沒列：old_job（已停止）、new_job（建立後沒啟動過）"), out
+        assert "app_web" in out and "app_cam" in out and "a3" not in out and "a4" not in out, "表格只列執行中的：" + out
+        assert ps("--running", "OLD") == ("[PASS] 目前沒有任何執行中的容器，名稱含 'OLD'（不加關鍵字可列出全部）；"
+                                          "另外 1 個沒在執行的沒列：old_job（已停止）。"), "名稱只對到停著的：說它在、只是沒在跑"
+        assert "沒列" not in ps("--running", "app") and "沒列" not in ps("--running", "zzz"), "沒有停著的不多說"
+        out = ps()
+        assert first_line(out) == "[PASS] 容器（含已停止）：共 4 個，運行中 1 個、暫停 1 個、已停止 1 個、建立後沒啟動過 1 個" and "a4" in out, out
+    with tempfile.TemporaryDirectory(prefix="cahsk_ps_") as d:
+        env = _fake_docker(d, [(f"job_{i:02d}", "Exited (0) 1 day ago", "job:1", f"b{i}", "exited") for i in range(20)])
+        out = ps("--running")
+        assert "另外 20 個沒在執行的沒列：job_00（已停止）、" in out and "job_14（已停止）…" in out and "job_15" not in out, "太多只列前幾個，個數照實寫：" + out
+
+
 # ================================================================ 沙盒（cah_dev_dind）
 def _sd(*args, timeout=120):
     env = dict(os.environ, DOCKER_HOST=DEV)

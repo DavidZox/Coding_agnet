@@ -27,6 +27,7 @@ COPY_ITEMS = ["agent_core", "skills_system", "prompts", "evals"]      # 跟 eval
 sys.path.insert(0, os.path.join(P, "evals", "rmf_sim"))
 import sim  # noqa: E402  模擬調度系統：網頁開在哪（sim.WEB，只開在 127.0.0.1）
 WEB = sim.WEB
+PG_ENV = {"PGSERVICEFILE": str(sim.PG_SERVICE_FILE), "PGPASSFILE": str(sim.PG_PASS_FILE)}   # 事件資料庫的連線（up 寫的；問車在哪時手上的工作包寫名字要讀它）
 
 # 副本裡的 evals/ops/worker.py 換成這一支：先把 ollama.chat 包一層（每一次呼叫記一行），再照原樣跑原本的 worker（改名 worker_real.py）
 WRAPPER = '''import json, os, runpy, time
@@ -113,7 +114,7 @@ def main():
         with open(sc_path, "w", encoding="utf-8") as f:
             json.dump(sc, f, ensure_ascii=False)
         env = dict(os.environ, EVAL_MODEL=args.model, PYTHONPATH=tmp, PYTHONDONTWRITEBYTECODE="1", OPS_FS_ROOT=fs_root,
-                   HARNESS_FS_ROOT=box, HOME=home, DOCKER_HOST="tcp://127.0.0.1:9", RMF_WEB_CONSOLE_URL=WEB, ROS_DOMAIN_ID="66")
+                   HARNESS_FS_ROOT=box, HOME=home, DOCKER_HOST="tcp://127.0.0.1:9", RMF_WEB_CONSOLE_URL=WEB, ROS_DOMAIN_ID="66", **PG_ENV)
         proc = subprocess.run([PY, os.path.join(tmp, "evals", "ops", "worker.py"), sc_path, out_path], cwd=tmp, env=env,
                               capture_output=True, text=True, timeout=args.timeout)
         if not os.path.exists(out_path):

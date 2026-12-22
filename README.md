@@ -37,7 +37,8 @@ python3 -m vision.sniper    # 獨立的「截圖 → 框選 → 視覺推論」�
 ```
 
 Web 左欄是對話，右欄是系統與工具回傳：每次工具回傳有兩張卡，一張是完整原文（附 `#編號`），一張是
-「AI 實際收到的內容」。輸入框打 `/` 會跳出指令與技能選單，旁邊有附圖（📷）；標題列顯示目前的
+「AI 實際收到的內容」。AI 最後那一則回覆下面有 👍／👎（👎 可以寫哪裡不對）：每一句的過程串成一份記在 `logs/cases/`，
+有問題的另外整包留著，之後整理經驗用。輸入框打 `/` 會跳出指令與技能選單，旁邊有附圖（📷）；標題列顯示目前的
 目標容器與 ROS 2 Workspace，🧠 設定主對話的模型。交辦之後領域 session 碰到會改狀態的工具時，左欄出現要確認的卡片，
 下方按是／否或取消。
 
@@ -47,6 +48,7 @@ Web 左欄是對話，右欄是系統與工具回傳：每次工具回傳有兩�
 | `/guard on`、`/guard off` | 執行前確認的開關（預設開；關閉只限這次執行） |
 | `/<技能名> <參數>`、`/skills` | 直接叫一個技能（程式照技能的規格讀參數、會改東西的先問、結果存成 `#編號` 也寫進對話；不叫 AI；打 `/` 點一個技能會填好名字、輸入框上面寫用法）／列出可以直接叫的技能與用法 |
 | `/compress`、`/clear`、`/menu` | 手動壓縮上下文／清空對話／列出全部指令 |
+| `/status_check rmf <車或工作包的名字>`（平常直接問「某一台在哪」「某一包到哪了」就好，AI 會選這個技能） | 問車在哪、工作包走到哪：程式看名字決定是車還是工作包，寫一句，開頭寫資料是幾點的；每一台寫「全部」；不用先追蹤 |
 | `/track <名字或編號的開頭>`（用自己的話說的交給 AI，它會選這個技能） | 📍 追蹤一包工作包：伺服器在背景每秒讀，左欄一則進度一直更新，做完、結束、出事另外說；對到好幾包時列按鈕；進度那一則的「⏰ 提醒我」列還沒到的時機（流程卡寫的，例：每一站的到站、這站做完），點一個，到了另外說一則、等不到了說一次「沒等到」；也可以用說的：`/remind <什麼時候提醒你>`（程式先對按鈕上的字，對不出來才請 AI 從列的挑，你按「對」才等）；除了這一步全部是程式，追的時候照樣可以跟 AI 對話，AI 每一輪看得到背景在追什麼、在等什麼 |
 
 常用的環境變數：`WEB_CONSOLE_MODEL`（Web 的主模型，預設 `gemma4:e4b`；在 🧠 設定過之後以畫面上的為準）、`AGENT_NUM_CTX`（context
@@ -91,7 +93,7 @@ Web 左欄是對話，右欄是系統與工具回傳：每次工具回傳有兩�
 | 檔案系統 | `list_dir`、`search_text`、`find_file`、`change_dir`、`view_file`、`code_ast_reader`、`code_defs`、`host_runcmd`、`file_ops`、`csv_query`（`search_text`、`view_file`、`code_ast_reader`、`code_defs` 是領域 `repo_analysis` 的工具，領域 session 用） |
 | 容器（凍結；領域 `robotics_infra`） | `docker_containers`、`docker_images`、`docker_est`、`docker_open`、`docker_runcmd`、`docker_ctl`、`ROS2_workspace_env` |
 | ROS 2（容器內，凍結；領域 `robotics_infra`） | `ROS2_domain_id`、`ROS2_topic_list`、`ROS2_topic_echo`、`ROS2_node_list`、`ROS2_node_info`、`ROS2_param`、`ROS2_topic_pub` |
-| 系統的 API（唯讀；調度系統的領域 `rmf_dispatch` 用） | `api_query`（讀登記過的服務已經算好的結果：每個服務一份說明檔 `skills_system/services/<服務>.json` 寫查法，系統自己公開的 API 說明列出端點；程式本身不綁任何一套系統。調度系統是 `rmf`：工作包的進度、資源監控的判斷——每台在做什麼、停滯與原因、停在哪，每站的占用與排隊）；會改狀態的（派工、取消、手動交握）先拿掉 |
+| 系統的 API（唯讀；調度系統的領域 `rmf_dispatch` 用） | `api_query`（讀登記過的服務已經算好的結果：每個服務一份說明檔 `skills_system/services/<服務>.json` 寫查法，系統自己公開的 API 說明列出端點；程式本身不綁任何一套系統。調度系統是 `rmf`：工作包的進度、資源監控的判斷——每台在做什麼、停滯與原因、停在哪，每站的占用與排隊）、`status_check`（問車在哪、工作包走到哪：`agent_core/status.py`）；會改狀態的（派工、取消、手動交握）先拿掉 |
 | 調度系統（領域 `rmf_dispatch`） | `site_map`（場域地圖，讀地圖檔） |
 | 多模態（凍結；領域 `multimodal`） | `stt_engine`、`image_inspect`、`image_zoom`（切塊放大：找小東西、看清楚某一部分） |
 | 工具結果存檔 | `result_recall`、`result_grep`、`result_view`、`result_list` |
@@ -137,11 +139,11 @@ Coding_agnet/            （資料夾名稱沿用；原本的 coding agent 已�
 ├── vision/              視覺模態：擷取、推論、提取、切塊放大（zoom.py）、Web 的框選（web/）、sniper.py（獨立的框選小工具）
 ├── evals/               評測：chat/、skills/、ops/、extract/、repo/、edg/、domain/、integrity/、phase_check.py、baselines/；
 │                        results/（.gitignore）
-├── doc/                 文件（現在的程式）；diagrams/（圖的 .puml）、images/（產生的 PNG）、archive/（第一～九輪的根因版本，只供閱讀）
+├── doc/                 文件（現在的程式）；diagrams/（圖的 .puml）、images/（產生的 PNG）
 ├── docs/                〈框架討論紀錄.md〉：單一迴圈的框架的討論與決定；〈調度系統資訊統整規劃書.md〉；〈視覺模態說明.md〉：看圖的能力（圖在 images/、來源在 diagrams/）；
 │                        harness說明/（系統說明簡報與產生它的腳本）；參考資料/（業界做法與論文）
 └── logs/                執行時產生：工具回傳存檔、檢索清單、軌跡、摘要、extract_jobs/、
-                         domain_jobs/、edg_jobs/（.gitignore）
+                         domain_jobs/、edg_jobs/、cases/（一句話一份）（.gitignore）
 ```
 
 ## 文件

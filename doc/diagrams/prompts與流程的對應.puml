@@ -35,7 +35,8 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
         Objective、先前的東西的目錄 drawers：對話知識拓樸每一節
         現在幾行、要打開的那幾筆 recall_open）；領域 session 的
         （agent_state 工作目錄、容器、目標容器；workspace_*：
-        ROS 2 Workspace；Objective）
+        ROS 2 Workspace；Objective；background：現在在背景追的，
+        選的領域有背景技能時才接）
       tool_results：工具結果的框架句、捨棄通知、只給成功／失敗
         （領域 session 的 reduced_sub 只寫 result_grep、result_view）
       skill_docs：載入規格之後「下一輪要做什麼」

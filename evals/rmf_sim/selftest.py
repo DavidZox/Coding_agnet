@@ -1064,7 +1064,18 @@ def t_web():
                   {'channel': 'track', 'note': '提醒還沒開始等。'}]
         assert sim.talk_shown(stream) == {'shown': ['reply', 'ask', 'reply', 'note'], 'reply': '已經設好提醒了。', 'note': '提醒還沒開始等。'}, sim.talk_shown(stream)
         talk = {**mine, 'talk': True, 'tracked': [meta['package']], **sim.talk_shown(stream)}
+        cases = run / 'tracking_web' / 'logs' / 'cases'              # 網頁留下的一句話一份（agent_core/cases.py；Page 跑完複製過來）
+        cases.mkdir(parents=True)
+        line = {'id': '20261222_101500', 'kind': 'turn', 'said': sim.REMIND_SAY, 'reply': talk['reply'],
+                'jobs': {'gate_jobs': ['a'], 'domain_jobs': ['b'], 'remind_jobs': ['c']}}
+        kept = lambda *rows: (cases / '202612.jsonl').write_text(''.join(json.dumps(x, ensure_ascii=False) + '\n' for x in rows), encoding='utf-8')
+        kept({**line, 'said': f'/track {sim.S1_TASK}'}, line, {'id': line['id'], 'kind': 'feedback', 'good': True})
         assert sim.against_web(run, meta, {**page, 'reminded': talk})['problems'] == []
+        for rows in ((), (line, line), ({**line, 'reply': '別的'},), ({**line, 'jobs': {'gate_jobs': ['a']}},)):
+            kept(*rows)
+            bad = sim.against_web(run, meta, {**page, 'reminded': talk})['problems']
+            assert len(bad) == 1 and bad[0].startswith('用一般的話設提醒：一句話一份要剛好一行'), (rows, bad)
+        kept(line)
         for change, want in (({'tracked': [meta['package'], 'pk-別的']}, '用一般的話設提醒：在追的要只有送的那一包'),
                              ({'shown': ['reply', 'ask', 'reply']}, '用一般的話設提醒：先有「對嗎？」、AI 回覆完接著還沒按的那一句'),
                              ({'shown': ['reply', 'note']}, '用一般的話設提醒：先有「對嗎？」、AI 回覆完接著還沒按的那一句')):

@@ -2,8 +2,9 @@
 知識拓樸的圖由同一份資料地圖畫（本機的 PlantUML，照 doc/README.md〈圖〉）；「程式框架與所有文件」的圖與表由 framework.py 照現在的檔案算。要引用的那一行在程式裡找不到就停——簡報不會寫到不存在的程式。
 
 用法（專案的 Python；做法見同一個資料夾的 README.md）：
-    ~/aiagent_venv_env/.venv/bin/python -B docs/harness說明/deck_data.py <輸出的 JSON> [--ask <capture.py 錄的資料夾>] [--run <模擬錄的一次>]
---ask 沒給就不產第 1 章；--run 是第 4 章「導航拓樸＋狀態記憶」那一張的例子（沒給用 --ask 那一次錄的 S1，再沒有用最新的一次），第 8 章「用最新的調度系統再看一次」也讀這一次的網頁 API 與地圖套件。
+    ~/aiagent_venv_env/.venv/bin/python -B docs/harness說明/deck_data.py <輸出的 JSON> [--ask <capture.py 錄的資料夾>] [--talk <模擬 run s1 --talk 的那一次>]
+        [--recall <第一關的真模型量測>] [--run <模擬錄的一次>]
+--ask 沒給就不產第 1 章；--talk 沒給就不產「問車在哪」那一張、第 2 章與第 5 章；--run 是第 4 章「導航拓樸＋狀態記憶」那一張的例子（沒給用 --ask 那一次錄的 S1，再沒有用最新的一次），第 8 章「用最新的調度系統再看一次」也讀這一次的網頁 API 與地圖套件。
 """
 import argparse
 import collections
@@ -88,6 +89,10 @@ def parts():
          "refs": [(R("agent_core/dispatch.py", "def run_tool"), "執行"), (R("agent_core/guard.py", "def guard_check"), "確認關卡"),
                   (R("agent_core/direct.py", "def run_direct"), "「/」直接叫")],
          "data": ["skills_system/tools/*.md", "skills_system/scripts/"]},
+        {"name": "問車在哪、工作走到哪", "lane": "前景", "who": "程式", "what": "技能 status_check：參數只有服務與人說的名字，是車、每一台、還是工作包由程式對；車寫一句在哪，工作包照流程卡走到現在；"
+                                                                      "開頭寫資料是幾點的，不用先追蹤",
+         "refs": [(R("agent_core/status.py", "def ask"), "看名字決定"), (R("agent_core/places.py", "def describe"), "車在哪的一句"), (R("agent_core/tracking.py", "def find"), "對名字")],
+         "data": ["skills_system/services/rmf.json", "skills_system/flows/"]},
         {"name": "提煉", "lane": "前景", "who": "AI", "what": "結果太長時分段摘重點；事實由程式核對過才收",
          "refs": [(R("agent_core/extract.py", "class Extraction"), "分段、核對")], "data": ["prompts/extract/"]},
         {"name": "回報與核對", "lane": "前景", "who": "程式", "what": "每一項的回答要有出處，程式照存檔核對；對不上交回修一次",
@@ -97,14 +102,17 @@ def parts():
          "refs": [(R("agent_core/archive.py", "def _archive_tool_result"), "#編號"), (R("agent_core/jobstore.py", "class JobStore"), "工作的資料夾"),
                   (R("agent_core/compression.py", "def summarize_messages"), "壓縮")],
          "data": ["logs/"]},
-        {"name": "追蹤", "lane": "背景", "who": "程式", "what": "技能 track：照流程卡一步一步等一個工作包，每秒讀事件資料庫，進度一直更新，做完、出事另外說；主對話每一輪帶幾行現況",
+        {"name": "一句話一份", "lane": "存檔", "who": "程式", "what": "人說的每一句，從第一關到最後的回覆串成一行；網頁的 👍／👎 記在同一個編號；有問題的整包過程另外留一份、不刪；之後整理經驗從這裡讀",
+         "refs": [(R("agent_core/cases.py", "def case_end"), "記一行"), (R("agent_core/cases.py", "def case_feedback"), "👍／👎")],
+         "data": ["logs/cases/"]},
+        {"name": "追蹤", "lane": "背景", "who": "程式", "what": "技能 track：照流程卡一步一步等一個工作包，每秒讀事件資料庫，進度一直更新，做完、出事另外說；主 session 只看目錄（在追的幾行），領域 session 看得到現在在追的",
          "refs": [(R("agent_core/tracking.py", "class Board"), "一組追蹤"), (R("agent_core/flowcards.py", "def walk"), "照卡走"),
                   (R("agent_core/eventdb.py", "def after"), "照編號讀"), (R("web_app/track.py", "def status_lines"), "背景現況")],
          "data": ["skills_system/flows/", "skills_system/services/rmf.json"]},
         {"name": "狀態記憶", "lane": "背景", "who": "程式", "what": "追的時候每秒記住每一台車最新的一句（在哪、往哪）與那份資料是幾點的",
          "refs": [(R("agent_core/livestate.py", "class Memory"), "記住"), (R("agent_core/places.py", "def describe"), "寫成一句")],
          "data": ["skills_system/services/rmf.json"]},
-        {"name": "提醒", "lane": "背景", "who": "程式＋AI", "what": "技能 remind：照卡列可以等的時機；用說的：程式先對按鈕上的字，對不出來才叫 AI 從列的挑",
+        {"name": "提醒", "lane": "背景", "who": "程式＋AI", "what": "技能 remind：照卡列可以等的時機；用說的：程式先對按鈕上的字，對不出來才叫 AI 從列的挑；問「對嗎？」，按了才等，還沒按時程式在回覆後面補一句",
          "refs": [(R("agent_core/tracking.py", "def narrow"), "程式先對"), (R("agent_core/hear.py", "def pick"), "AI 挑")],
          "data": ["skills_system/flows/", "prompts/harness/hear.md"]},
         {"name": "推來的事件", "lane": "背景", "who": "程式＋AI", "what": "系統推來一行：先照手冊查、照資料地圖找推來之前改了什麼，再請領域 session 給建議（寫好、還沒接上網頁）",
@@ -132,7 +140,7 @@ def ai_calls():
          "sees": "prompts/AGENT.md＋程式組的幾節（技能索引、交辦、對話手冊的清單）＋之前的對話（含第一次回覆、「/」直接叫的結果）＋動態區（工作目錄、目錄、要打開的那幾筆）",
          "reply": "thought、reply、answers、action（交辦或技能）", "check": "原話、出處、沒做卻說做了；對不上交回一次",
          "refs": [R("agent_core/schemas.py", "def agent_reply_schema"), R("agent_core/turn_guard.py", "def reply_check")]},
-        {"where": "領域 session", "when": "交辦之後，每一步", "sees": "prompts/domain/session.md＋領域與技能清單＋任務＋到目前的經過＋自己的動態區（工作目錄、容器、ROS 2 Workspace；沒有主 session 的目錄）",
+        {"where": "領域 session", "when": "交辦之後，每一步", "sees": "prompts/domain/session.md＋領域與技能清單＋任務＋到目前的經過＋自己的動態區（工作目錄、容器、ROS 2 Workspace；選的領域有背景技能時多現在在背景追的；沒有主 session 的目錄）",
          "reply": "選領域／選技能與參數／回報（三種狀態，程式決定這一步能選哪幾種）", "check": "參數照規格、回報的出處照存檔與收據",
          "refs": [R("agent_core/schemas.py", "def domain_session_schema"), R("agent_core/domain_session.py", "class DomainSession")]},
         {"where": "提煉", "when": "結果太長，放不進對話", "sees": "prompts/extract/worker.md、merger.md＋那一段原文＋要回答的問題",
@@ -286,11 +294,9 @@ def topo_item(run, ask=""):
         p = ask_data.progress_at(a)
         ans = o["turns"][0]["steps"][-1]["answers"][0]["text"]
         snips.append({"path": "第 1 章那一次的對照（同一刻）", "start": 0,
-                      "lines": [f"人在對話裡問「{a['ask']}」，AI 答「在哪」：「{ans}」——它查的機器人清單那一刻沒有位置。",
-                                f"同一刻（問完 {p['after']:.2f} 秒）狀態記憶寫的：「{p['tail']}」。"]})
-    snips.append({"path": "還沒做的", "start": 0,
-                  "lines": ["・對話問「在哪」時用它回答（位置的第三段）：上面那個對照就是要補的地方。",
-                            "・「停了多久」：只記最新的一句，沒記從什麼時候開始。"]})
+                      "lines": [f"人在對話裡問「{a['ask']}」，技能 status_check 自己讀一次網頁、答「在哪」：「{ans}」",
+                                f"同一刻（問完 {p['after']:.2f} 秒）狀態記憶寫的：「{p['tail']}」——同一份寫位置的程式（places.describe）；對話問不用先追蹤。"]})
+    snips.append({"path": "還沒做的", "start": 0, "lines": ["・「停了多久」：只記最新的一句，沒記從什麼時候開始。"]})
     return {"key": "topology", "title": "導航拓樸＋狀態記憶", "path": "調度系統的 /api/topology、/api/resources、排程（讀法檔的 places 一節）",
             "what": "導航拓樸是調度系統自己的（點、路段、區域，不是我們的檔）；狀態記憶是追蹤的時候每秒記住每一台車最新的一句與資料是幾點的",
             "who": [(R("agent_core/places.py", "def describe"), "點與路段 → 一句話"), (R("agent_core/livestate.py", "class Memory"), "記住每一台最新的一句"),
@@ -419,6 +425,7 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--ask", default="")
     ap.add_argument("--run", default="")
+    ap.add_argument("--talk", default="", help="模擬 run s1 --talk 走完的那一次（第 1 章最後「問車在哪」、第 2 章「設提醒」、第 5 章「一句話一份」）")
     ap.add_argument("--recall", default="", help="第一關的真模型量測的結果目錄（第 4 章「問先前的怎麼走」④ 用 26b 真的回的那一次；"
                                                 "「主 session 的 AI」① ② 的時間與字數）")
     args = ap.parse_args()
@@ -440,6 +447,9 @@ def main():
     if args.ask:
         import ask_data   # noqa: E402  第 1 章：capture.py 錄的那一次（同一個資料夾）
         data["ask"] = ask_data.collect(args.ask, ref)
+    if args.talk:
+        import talk_data   # noqa: E402  第 1 章最後、第 2 章、第 5 章：真的網頁那一次（同一個資料夾）
+        data["talk"] = talk_data.collect(args.talk, ref)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
     print(args.out)

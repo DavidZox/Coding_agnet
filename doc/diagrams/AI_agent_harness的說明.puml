@@ -6,7 +6,7 @@ skinparam nodesep 60
 skinparam shadowing false
 skinparam defaultFontName "Microsoft JhengHei"
 
-title AI_agent_harness 架構：人說的每一句先過第一關（主 session 在同一段對話裡先從對話手冊的清單挑一種；問先前的照對話知識拓樸載入那幾行答、程式核對；挑到領域的事由程式照 goal 交辦），\n主 session 管對話與存檔回想，只屬於一個領域的事（容器、ROS 2…）放領域 session，\n一個主 session 負責「回答、挑技能、依報告回答」，一次性獨立 session 負責「讀原文」與「看影像」，\n交辦的事由領域 session 在一個迴圈裡做完（選領域、一次用一個技能、太長的結果交給提煉、決定回報或再選）；\n系統推來的事件先照排查手冊查、再交給領域 session（不經過主 session）；\n網頁的 <:1f4cd:> 追蹤與提醒是兩個技能、在背景跑（每秒讀事件資料庫與系統網頁，不叫 AI；用說的設提醒程式對不出來才請 AI 從列的挑）；\n「/<技能名> <參數>」程式直接叫技能（不叫 AI，結果寫進對話紀錄）
+title AI_agent_harness 架構：人說的每一句先過第一關（主 session 在同一段對話裡先從對話手冊的清單挑一種；問先前的照對話知識拓樸載入那幾行答、程式核對；挑到領域的事由程式照 goal 交辦），\n主 session 管對話與存檔回想，只屬於一個領域的事（容器、ROS 2…）放領域 session，\n一個主 session 負責「回答、挑技能、依報告回答」，一次性獨立 session 負責「讀原文」與「看影像」，\n交辦的事由領域 session 在一個迴圈裡做完（選領域、一次用一個技能、太長的結果交給提煉、決定回報或再選）；\n系統推來的事件先照排查手冊查、再交給領域 session（不經過主 session）；\n網頁的 <:1f4cd:> 追蹤與提醒是兩個技能、在背景跑（每秒讀事件資料庫與系統網頁，不叫 AI；用說的設提醒程式對不出來才請 AI 從列的挑）；問車在哪、工作走到哪是一個技能（程式看名字決定）；\n每一句做完串成一份紀錄，人可以按 <:1f44d:>／<:1f44e:>；「/<技能名> <參數>」程式直接叫技能（不叫 AI，結果寫進對話紀錄）
 
 rectangle NodeUser #F5F5F5 [
   **使用者介面**
@@ -20,7 +20,8 @@ rectangle NodeUser #F5F5F5 [
     決策按鈕；領域 session 停在確認關卡時要確認的事
     （是／否、取消；CLI 輸入是／否，0＝取消）；
     交辦時領域 session 每一步的進度（Web 右欄）；
-    第一關挑了哪一種與為什麼（Web 右欄）、第一關的按鈕
+    第一關挑了哪一種與為什麼（Web 右欄）、第一關的按鈕；
+    最後那一則 AI 回覆下面的 <:1f44d:>／<:1f44e:>（Web；<:1f44e:> 可以寫哪裡不對）
 ]
 
 rectangle NodeGate #FCE4D6 [
@@ -98,6 +99,10 @@ rectangle NodeAgent #D1E5F0 [
     （不經過主 session）；領域的工具與有骨架的技能不給主 session
     直接用（試錯留在領域 session 裡）
   * 回覆的字串有上限：寫到上限被截斷的不執行、重問一次
+  * 一句話一份（cases.py）：這一句做完，從第一關到最後回給人的那一則
+    串成一行；列按鈕問了人、查不到、沒過核對、沒做完、人按了 <:1f44e:> 的，
+    整包過程另外留一份（不會被「留最近幾筆」刪掉）；
+    不叫 AI、AI 看到的字不變
 ]
 
 rectangle NodeLLM #FFE6CC [
@@ -134,6 +139,11 @@ rectangle NodeSkills #D5E8D4 [
   * tools/<name>.md：規格（按需載入；開頭寫讀哪個系統、通用還是專用與理由，
     給程式看）
   * services/<服務>.json：api_query 讀的服務說明檔（查法、代號、名稱對照）
+  * **status_check（agent_core/status.py）**：問車在哪、工作走到哪；參數是
+    服務與人說的名字（每一台寫「全部」），是車還是工作由程式對：
+    車 → 一句話（停在哪一點、在哪兩點之間、手上的工作），工作 → 照流程卡
+    從第一筆走到現在；好幾個列出來、對不到照實說；開頭寫資料是幾點的；
+    不用先追蹤
   * 偽技能（規格在 tools/，在本程式內執行）：result_recall
   * scripts/<name>_cmd.py：真正執行的腳本
   * 檔案系統／存檔回查／記憶（harness 的重點）；
@@ -164,7 +174,8 @@ rectangle NodeDomain #E2F0D9 [
     skill 用一個技能（只寫名稱；下一輪填程式給的參數表單）→
     report 回報
   * 每一輪最後一則接領域 session 的動態區（工作目錄、目標容器、
-    ROS 2 Workspace、Objective；沒有主 session 的先前的東西的目錄）
+    ROS 2 Workspace、Objective；選的領域有背景技能時多一段現在在背景追的；
+    沒有主 session 的先前的東西的目錄）
   * 有骨架的技能（composite.py）：表單每個參數一欄（一字不改的
     原文、值），程式核對（合約；沒過的只重填那幾個，一次）→
     〈骨架〉代入參數排圖 → 低階 edg.py 照圖執行工具節點
@@ -191,11 +202,12 @@ rectangle NodePushed #EDE7F6 [
     已知（系統自己的事件，附 檔名:行號）、其他附上的紀錄
   * 先照排查手冊查（playbook.py 照 skills_system/handbooks/<系統>.md：
     一類事件一節，查法表＋建議表）：查到的行照原文加進已知、
-    挑出對得上的建議；手冊查到原因時先核對一次、不列猜測
-  * 沒查到：獨立的 session 列猜測，程式先查、一個一個交辦
-    給領域 session 查證（每一次都帶已知，已知可以直接當出處）；
-    都沒成立就交給值班的人
-  * 回覆由程式組（推來的那一行、已知、查過的猜測、每一項的回答）；
+    挑出對得上的建議；照資料地圖列推來之前改了什麼；
+    「查（固定）」的選項 AI 一次選一個、程式去查
+  * 手冊查到原因：原因由程式照手冊說，交辦領域 session 一次、
+    只寫處理建議；沒查到：不叫 AI，照實說系統的紀錄只到這裡，
+    交給值班的人（還沒接上網頁）
+  * 回覆由程式組（推來的那一行、已知、查過的建議、【原因】、處理建議）；
     建議只給人看，AI 不自己動手
 ]
 
@@ -216,7 +228,8 @@ rectangle NodeTrack #FBE4D5 [
     這一個結束了還沒到說一次「沒等到」；取消的、停止追蹤的不說
   * 用說的設（「/remind <原話>」或 AI 選了技能 remind）：程式先對按鈕上
     的字，剩一個就是它；對不出來才請 AI 從程式列的挑（hear.py）；
-    給人看一次「我會在 … 時提醒你。對嗎？」，按了才等；每一句存一筆
+    給人看一次「我會在 … 時提醒你。對嗎？」，按了才等；每一句存一筆；
+    還沒按時程式在 AI 的回覆後面補一句「還沒開始等」
   * 自己一把鎖（不是對話的那一把）：AI 回答時進度照樣更新；
     進度與通知不寫進 AI 的對話紀錄，主對話每一輪的動態區有目錄
     （在追的、通知各幾行），挑了問先前的才載入那幾行；伺服器重新啟動照存檔接著追（不回資料庫重讀）；「停止追蹤」
@@ -255,6 +268,9 @@ rectangle NodeStore #E1D5E7 [
     每一句一筆；direct_jobs/<編號>/：「/」直接叫技能每一次一筆；
     gate_jobs/<編號>/：第一關每一句一筆（目錄、清單、挑的與為什麼、
     載入的每一行、照那幾行答的、版本）
+  * **cases/<年月>.jsonl**：一句話一份（原話、第一關挑的、每一筆過程與技能的
+    編號、最後那一則、有問題的地方、模型、花幾秒）與人按的 <:1f44d:>／<:1f44e:>；
+    cases/<編號>/：有問題的整包過程（不刪）
   * trajectory.jsonl（操作軌跡）、summary_*.md／.json（滾動摘要＋
     使用者原話）、perf.jsonl（每次模型呼叫的耗時）
   * prompts/Memory.md（長期記憶，整份常駐；記憶只寫這裡）
@@ -263,7 +279,7 @@ rectangle NodeStore #E1D5E7 [
 NodeUser -down-> NodeGate : 一句話（「/」與按鈕以外）
 NodeGate -up-> NodeUser : 第一關的按鈕／回「對嗎？」照做了
 NodeGate -down-> NodeAgent : 照挑的做法（直接回、自己做、打開存過的結果）\n／程式寫好的那一則（交辦單、照先前的答）
-NodeUser -down-> NodeAgent : slash 指令、「/<技能名>」
+NodeUser -down-> NodeAgent : slash 指令、「/<技能名>」、\n<:1f44d:>／<:1f44e:>（Web）
 NodeAgent -up-> NodeUser : reply、原文卡片、\nAI 實際收到的內容
 NodeAgent -right-> NodeLLM : system prompt + 對話歷史
 NodeLLM -left-> NodeAgent : {thought, reply, action}
@@ -276,13 +292,13 @@ NodeAgent -[#CC6600,bold]down-> NodeSkills : 腳本路徑 → subprocess
 NodeSkills -down-> NodeWorld : docker exec／HTTP／檔案操作
 NodeWorld -up-> NodeSkills : 原始輸出
 NodeSkills -[#009933,bold]up-> NodeAgent : [PASS]／[ERROR] 完整輸出\n+ [CWD_CHANGED]／[TARGET_CONTAINER]\n＋收據（另一個檔，給程式讀）
-NodeAgent -left-> NodeStore : 存檔原文、附圖分析、檢索描述、\n軌跡、摘要歸檔、耗時
+NodeAgent -left-> NodeStore : 存檔原文、附圖分析、檢索描述、\n軌跡、摘要歸檔、耗時、一句話一份
 NodeAgent -[#548235,bold]right-> NodeDomain : **交辦 {goal, items（使用者的原話）}＋前文（程式核對過）**\n／使用者的回答（確認關卡）
 NodeDomain -[#548235]left-> NodeAgent : 報告 #編號（每一項的回答與出處、\n做了哪些步驟）／要確認的事
 NodeDomain -[#548235]down-> NodeSkills : 有骨架的技能：照骨架執行腳本（讀收據）\n／工具：一次一個
 NodeSub -[hidden]down-> NodeDomain
 NodeWorld -[#7E57C2,bold]up-> NodePushed : **推來的事件**（調度系統：\n推來的那一行、要查的、已知）
-NodePushed -[#7E57C2,bold]up-> NodeDomain : **交辦**（已知＋手冊查到的、\n手冊的建議、這一個猜測）
+NodePushed -[#7E57C2,bold]up-> NodeDomain : **交辦**（已知＋手冊查到的、\n手冊的原因與建議；只問處理建議）
 NodeDomain -[#7E57C2]down-> NodePushed : 每一項的回答與出處
 NodePushed -[#7E57C2]-> NodeUser : 回覆（程式組）
 NodeStore -right-> NodeAgent : 檢索清單、最新摘要與使用者原話、\n常駐記憶；recall 讀回原文
@@ -291,7 +307,7 @@ NodeTrack -[#C0392B]right-> NodeUser : 網頁每 1 秒讀 /api/tracking/state：
 NodeWorld -[#C0392B,bold]up-> NodeTrack : **每 1 秒：新的事件（事件資料庫）**\n**＋即時狀態（系統網頁）**
 NodeTrack -[#C0392B]down-> NodeStore : 進度、通知、track.json
 NodeAgent -[#C0392B]left-> NodeTrack : AI 選的 track、remind\n（交辦的領域 session 選的也是）
-NodeTrack -[#C0392B]right-> NodeAgent : 背景現況（拓樸的在追的、通知；\n挑了問先前的才載入）
+NodeTrack -[#C0392B]right-> NodeAgent : 背景現況（拓樸的在追的、通知；\n挑了問先前的才載入；選了有背景\n技能的領域時也給領域 session）
 NodeLLM -[hidden]down-> NodeSub
 NodeVision -[hidden]down-> NodeLLM
 

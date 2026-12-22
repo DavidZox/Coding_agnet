@@ -1865,6 +1865,13 @@ def talk_shown(events: list[dict]) -> dict:
     return out
 
 
+def talk_record(folder: Path, said: str) -> dict:
+    """網頁留下的一句話一份（folder 的 logs/cases，agent_core/cases.py）裡說 said 的那一行；不是剛好一行回空的。"""
+    rows = [json.loads(x) for f in sorted((folder / 'logs' / 'cases').glob('*.jsonl')) for x in f.read_text(encoding='utf-8').splitlines() if x.strip()]
+    mine = [x for x in rows if x['kind'] == 'turn' and x['said'] == said]
+    return mine[0] if len(mine) == 1 else {}
+
+
 def web_json(url: str, body: dict | None = None):
     """harness 的網頁的一個路由 → 回的 JSON（body 有給是 POST）。"""
     data = None if body is None else json.dumps(body, ensure_ascii=False).encode('utf-8')
@@ -1881,7 +1888,7 @@ class Page(threading.Thread):
     對話框打「/remind REMIND_SAY」，回的那一張挑到 REMIND_AT 就按「對」（帶那一筆的編號；在背景做，等 AI 的時候照樣讀狀態；reminded 多記
     說的、那一張、從送出到那一張幾毫秒）；talk（〈說提醒〉規則 5）：改成打一般的一句 TALK_SAY（不打「/remind」：第一關、交辦、領域 session 選 remind），
     reminded 再多記對話欄出現的順序（talk_shown）與那時在追的。走完就停。網頁自己的存檔（logs/tracking）跑完複製到
-    tracking_web/files，網頁的輸出在 tracking_web/server.log；last 是最後一次讀到的狀態（〈st4d〉規則 4：網頁也讀到第一站到站才重建資料庫）。"""
+    tracking_web/files（talk 時那一句的過程與一句話一份也複製到 tracking_web/logs：核對與簡報用），網頁的輸出在 tracking_web/server.log；last 是最後一次讀到的狀態（〈st4d〉規則 4：網頁也讀到第一站到站才重建資料庫）。"""
 
     def __init__(self, run_dir: Path, name: str, model: str = '', talk: bool = False):
         super().__init__(daemon=True)
@@ -1912,6 +1919,9 @@ class Page(threading.Thread):
                 proc.wait(timeout=30)
             if (copy / 'logs' / 'tracking').is_dir():
                 shutil.copytree(copy / 'logs' / 'tracking', self.dir / 'files', dirs_exist_ok=True)
+            for path in (copy / 'logs').iterdir() if self.talk and (copy / 'logs').is_dir() else ():
+                if path.name in ('cases', 'tool_results') or path.name.endswith('_jobs'):
+                    shutil.copytree(path, self.dir / 'logs' / path.name, dirs_exist_ok=True)
             shutil.rmtree(copy, ignore_errors=True)
 
     def _follow(self, base: str, proc: subprocess.Popen) -> None:
@@ -2050,6 +2060,9 @@ def against_web(run_dir: Path, meta: dict, page: dict) -> dict:
             problems += [] if reminded.get('tracked') == [meta['package']] else [f'用一般的話設提醒：在追的要只有送的那一包，是 {reminded.get("tracked")}']
             problems += [] if 'ask' in (reminded.get('shown') or []) and reminded['shown'][-2:] == ['reply', 'note'] else [
                 f'用一般的話設提醒：先有「對嗎？」、AI 回覆完接著還沒按的那一句，是 {reminded.get("shown")}']
+            kept = talk_record(folder, reminded['said'])      # 一句話一份（待辦 #114）：最後那一則回覆與這一句的每一筆過程串在同一行
+            problems += [] if kept.get('reply') == reminded.get('reply') and {'gate_jobs', 'domain_jobs', 'remind_jobs'} <= set(kept.get('jobs') or {}) else [
+                f'用一般的話設提醒：一句話一份要剛好一行、寫著最後那一則回覆與第一關、領域 session、提醒的編號，是 {json.dumps(kept, ensure_ascii=False)[:160]}']
         problems += [] if said and said[1]['text'].endswith(f'｜你說：「{reminded["said"]}」') else [
             f'提醒 {REMIND_AT} 要附上你說的那一句：{said[1]["text"] if said else "沒有這一則"}']
     if last is None or last['status'] != 'done' or (saved and last['line'] != saved[-1]['line']):
