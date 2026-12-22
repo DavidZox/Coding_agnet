@@ -340,6 +340,8 @@ function renderEvents(events) {
         else if (ev.choices) showTrackChoices(ev);
         else renderEntry(chatLog, 'system', '📍 追蹤', ev.none || ev.problem || '');
       }
+    } else if (ev.channel === 'check') {
+      renderEntry(chatLog, 'system', '🔎 系統核對', ev.text);
     } else if (ev.channel === 'case') {
       showFeedback(ev.id);
     } else if (ev.channel === 'gate') {

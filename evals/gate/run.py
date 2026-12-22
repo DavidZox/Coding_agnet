@@ -39,10 +39,20 @@ COPY = ("agent_core", "skills_system", "prompts")
 FOUND, OPEN = "照先前的答", "打開存過的結果"     # 照先前的答之後程式的判斷（agent_core/gate.py 的字；setup 核對）
 
 sys.path.insert(0, str(PROJECT))
-from evals.chat.scenarios import _BG_LINES, _BG_TROUBLE  # noqa: E402  背景的那幾行：跟主對話評測的 bg_* 同一份
+from evals.chat.scenarios import _BG_LINES, _BG_TROUBLE, RMF_DATA, _rmf_events, roster_on  # noqa: E402  背景的那幾行、假的調度系統：跟主對話評測的 bg_* 同一份
 
 CONFIRM = "我會在 第 2 站 15 號點「FL取貨」到站 時提醒你。對嗎？"     # 網頁在等的那一張（web_app/track.py pending_ask 的寫法）
 RESULT_HINT = "列出 skills_system 有哪些檔案與資料夾"
+
+
+def fleet_roster(*more):
+    """程式要列按鈕問人之前查的名單（〈先查再問〉；agent.roster_reader）：主對話評測的那個世界（工作包 S1、S2，車 tb1），再加 more 這幾台車。"""
+    path = ("get", "/api/resources")
+    page = RMF_DATA[path]
+    robots = page["robots"] + [{**page["robots"][0], "robot_id": r, "activity": "idle", "item_id": "", "package_id": ""} for r in more]
+    return roster_on({**RMF_DATA, path: {**page, "robots": robots}}, _rmf_events())
+
+
 # 這段對話：前一句與 AI 回的（第二段草案規則 2；AI 回的照評測世界：S1 在第 2 站、tb1 往 15 號點，真實專案那一題的答案）
 DIALOG_S1 = [("人", "S1 到哪了？"), ("AI", "S1 模擬：兩站目前在第 2 站 15 號點「FL取貨」，tb1 在 72 號點往 15 號點的路上。")]
 DIALOG_TB1 = [("人", "tb1 現在在哪"), ("AI", "tb1 在 72 號點，正往 15 號點「FL取貨」的路上（在做「S1 模擬：兩站」的第 2 站）。")]
@@ -178,6 +188,7 @@ def setup(tmp):
         raise SystemExit(f"答案的做法、照先前的答的判斷不是程式的字：{bad or (FOUND, OPEN)}")
     agent = SkillAgent(model="gemma4:26b", max_history=None)
     agent.current_cwd = tmp
+    agent.roster_reader = fleet_roster("tb2")                   # 句子裡問到的車、工作包都在名單上
     return agent, gate, TOOL_USE_INDEX_NAME
 
 
@@ -287,6 +298,8 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir):
                         "reason": decision.get("reason", ""), "first": [label.get(p, p) for p in (job.get("ai") or {}).get("pick") or []],
                         "returns": 1 if recheck else 0, "repick": [label.get(p, p) for p in (recheck or {}).get("pick") or []],
                         "missing": (recheck or {}).get("missing"), "inside": job.get("inside"), "loaded": len(loaded),
+                        "listed": [h["name"] for hs in ((job.get("roster") or {}).get("hits") or {}).values() for h in hs],
+                        "roster_ms": (job.get("roster") or {}).get("ms"),
                         "cited": [f"〈{by_n[n]['section']}〉{by_n[n]['text']}" for n in decision.get("cited") or [] if n in by_n],
                         "answer": decision.get("answer", ""), "open": decision.get("open"), "unnamed": decision.get("unnamed"), "ai_calls": ai_calls[0],
                         "goal": job.get("goal"), "first_ms": [c["ms"] for c in calls if c.get("role") == "first"],
@@ -340,8 +353,13 @@ def report(got, models, runs, warmed, fake):
     if back:
         lines += ["", "交回重挑（每一次：第一次挑的 → 程式查到的 → 重挑的）：", ""]
         for g in back:
-            lines.append(f"- {g['model']} #{g['n']}-{g['run']} {g['said']}：{'✓' if g['ok'] else '✗ ' + g['why']}｜{'、'.join(g['first'])} → "
-                         + (f"先前的東西裡沒有 {'、'.join(g['missing'])}" if g["missing"] else "先前的東西都還沒有") + f" → {'、'.join(g['repick']) or '—'}")
+            lines.append(f"- {g['model']} #{g['n']}-{g['run']} {g['said']}：{'✓' if g['ok'] else '✗ ' + g['why']}｜{'、'.join(g['first']) or '—'} → "
+                         + "；".join(([f"先前的東西裡沒有 {'、'.join(g['missing'])}"] if g["missing"] else [] if g["listed"] else ["先前的東西都還沒有"])
+                                    + ([f"名單上有 {'、'.join(g['listed'])}"] if g["listed"] else [])) + f" → {'、'.join(g['repick']) or '—'}")
+    known = [g for g in got if g["listed"]]
+    if known:
+        lines += ["", "名單上有人說的名字、最後照名單做的（〈先查再問〉：還是挑不出來，程式直接交給有的那個領域）："
+                  f"{sum(g['case'] == '名單上有' for g in known)} 次；查了 {len([g for g in got if g['roster_ms'] is not None])} 次。"]
     recalled = [g for g in got if g["want_action"] == "照地圖回"]
     if recalled:
         lines += ["", "照先前的答（問先前的那幾句，每一次照的那幾行與答案）：", ""]

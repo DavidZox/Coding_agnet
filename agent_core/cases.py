@@ -65,7 +65,7 @@ class CaseMixin:
                 jobs[kind].append(j)
         skills = [{"name": r["skill"] or r["script"], "ok": r["status"] == "PASS", "id": r["id"], "file": r["result_file"]}
                   for r in self.trajectory if r.get("kind") == "exec" and r["id"] > case["seq"]]
-        if self.stuck or any(self._case_status(j) != "done" for j in jobs.get(DOMAIN_JOBS_DIRNAME, [])):
+        if self.stuck or self.unwritten() or any(self._case_status(j) != "done" for j in jobs.get(DOMAIN_JOBS_DIRNAME, [])):
             case["flags"].append(UNDONE)
         if self._case_version is None:
             type(self)._case_version = _version(self.script_dir)

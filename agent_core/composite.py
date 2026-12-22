@@ -48,6 +48,7 @@ _OF = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9_][A-Za-z0-9_./-]*)\s*的\s*(?
 _WORD_SPLIT = re.compile(r"[、,，;；\n]+")      # 搜尋的字用「、」分開（英文的詞組裡的空白不分）
 _ENTRY = re.compile(r"^- \[([A-Za-z0-9_]+)\]\(([^)]+)\)")
 THINGS_MARK = "管的東西："      # 領域 SKILLS.md 開頭說明裡的一行：這個領域管的東西（名詞、頓號分開）；只給主 session 的角色那一句（〈role〉寫法二）
+ROSTER_MARK = "名單："          # 同一段裡的一行：人說的名字從哪裡查（連到一份讀法檔，roster.py）；只給程式用，不在 intro 裡、不給模型看
 _QUOTES = "\"'`「」『』“”‘’"
 _REF_GROUPS = (("import", "import", "處"), ("assign", "指定", "處"), ("ref", "其他用到", "處"))   # AST 分的定義與呼叫以外的用到（code_ast_reader --refs）
 
@@ -92,10 +93,10 @@ def domain_label(d):
 
 
 def load_domain(base_path, tools_dir, name):
-    """skills_system/<領域>/SKILLS.md 與它列的有骨架的技能 → {"name", "title", "intro", "things", "skills": {名稱: 規格}, "catalog": {名稱: 那一行的說明},
-    "tools", "practice", "problems"}。intro 是開頭的說明（含「不包含」）；things 是開頭說明裡「管的東西：」那一行（不在 intro 裡：領域 session 看到的字不變）；
+    """skills_system/<領域>/SKILLS.md 與它列的有骨架的技能 → {"name", "title", "intro", "things", "roster", "skills": {名稱: 規格}, "catalog": {名稱: 那一行的說明},
+    "tools", "practice", "problems"}。intro 是開頭的說明（含「不包含」）；things 是開頭說明裡「管的東西：」那一行（不在 intro 裡：領域 session 看到的字不變）；roster 是「名單：」連到的讀法檔（也不在 intro 裡）；
     practice 是〈做法〉一節；tools 是〈工具〉列的單步工具。"""
-    out = {"name": name, "title": name, "intro": "", "things": "", "skills": {}, "catalog": {}, "tools": [], "practice": "", "problems": []}
+    out = {"name": name, "title": name, "intro": "", "things": "", "roster": None, "skills": {}, "catalog": {}, "tools": [], "practice": "", "problems": []}
     try:
         with open(os.path.join(base_path, name, "SKILLS.md"), encoding="utf-8") as f:
             lines = f.read().split("\n")
@@ -110,6 +111,11 @@ def load_domain(base_path, tools_dir, name):
             section = ln[3:].strip()
         elif section is None and ln.startswith(THINGS_MARK):
             out["things"] = ln[len(THINGS_MARK):].strip()
+        elif section is None and ln.startswith(ROSTER_MARK):
+            m = re.search(r"\]\(([^)]+)\)", ln)
+            out["roster"] = os.path.normpath(os.path.join(base_path, name, m.group(1))) if m else None
+            if not m or not os.path.isfile(out["roster"]):
+                out["problems"].append(f"「{ROSTER_MARK}」要連到一份讀法檔（[名稱](../services/<服務>.json)）：{ln[len(ROSTER_MARK):].strip()}")
         elif section is None:
             intro.append(ln)
         elif section == "做法":

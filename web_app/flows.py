@@ -337,6 +337,8 @@ def run_turn(events):
                 text = agent.domain_render(parsed) or parsed["reply"] or "（空白回覆）"
                 events.append({"channel": "chat", "role": "assistant", "tokens": ai_tokens, "text": text, "action": None})
                 agent.case_reply(text, parsed)
+            if agent.unwritten():            # 要寫的檔案還是不在（交回過一次了）：在回覆下面照實說，不管 AI 怎麼寫（turn_guard.py；待辦 #113）
+                events.append({"channel": "check", "text": agent.unwritten_text()})
             note = agent.unpressed() if agent.unpressed else ""
             if note:                         # 設的提醒還沒有人按：AI 常說成「已經設好」，程式在回覆後面補一句（待辦 #111）
                 events.append({"channel": "track", "note": note})

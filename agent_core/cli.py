@@ -148,6 +148,8 @@ def main():
                     shown = dict(parsed, reply=agent.domain_render(parsed) or parsed["reply"])
                     print(f"\n🧠 AI:\n{'-'*30}\n{agent.format_reply_for_console(shown)}\n{'-'*30}")
                 agent.case_reply(shown["reply"] if answering else parsed["reply"], parsed if answering else None)
+                if agent.unwritten():    # 要寫的檔案還是不在（交回過一次了）：照實說（turn_guard.py）
+                    print(f"\n🔎 {agent.unwritten_text()}")
                 break
 
             # 1. Auto Mode

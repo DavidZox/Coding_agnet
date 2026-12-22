@@ -44,7 +44,7 @@ def _db_fail(lead, e):
     return _fail(f"{lead}，讀不到：{_why(e)}。下一步：把這個原因照實告訴使用者（事件資料庫沒開、連線設定或帳號不對）。")
 
 
-def _page(get, path):
+def page(get, path):
     """讀網頁的一頁 → (回應本體, "")；讀不到、不是 JSON 物件 → (None, 「路由：原因」)。"""
     try:
         body = get(path)
@@ -60,10 +60,10 @@ def _web(cfg, get):
     在走的讀不到照樣回（moving 是 None）。"""
     got = {}
     for part in NEED:
-        got[part], why = _page(get, cfg[part]["get"])
+        got[part], why = page(get, cfg[part]["get"])
         if why:
             return None, why, ""
-    got["moving"], missing = _page(get, cfg["moving"]["get"])
+    got["moving"], missing = page(get, cfg["moving"]["get"])
     return got, "", missing
 
 

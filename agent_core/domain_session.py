@@ -166,7 +166,7 @@ class DomainSession:
 
     # ---------------------------------------------------------------- 進入點
     def start(self, question, goal, items, previous=None, attempt=1, earlier=None, background=None, constraints=None, dropped=None, added=None,
-              denied=None, known=None, allowed=None, given=None):
+              denied=None, known=None, allowed=None, given=None, own=None):
         """items：要回答的項目——每一項是使用者的原話（orchestrator 核對過；框架討論紀錄第 27 輪）。previous：同一個問題之前交辦的經過
         （[{"n", "job", "status_text", "note", "steps"}]，orchestrator 從這一回合的紀錄取）。earlier：這一則之前的對話（[{"user", "reply"}]，
         orchestrator._earlier_turns）→【前文】（_context；框架討論紀錄第 28 輪）。background、constraints：使用者說明的背景與要求的限制
@@ -177,14 +177,16 @@ class DomainSession:
         allowed：回答的核對裡本來就有的字（_allowed）；None＝問題整則算。系統推來的事件只給推來的那一行、要查的、已知與手冊的建議——問題裡附上的紀錄
         不算，寫到要在引用的行裡（框架討論紀錄第 2 節〈第 28 步：第 3 步量完之後（定案）〉的 1）。
         given：程式給的、附 檔名:行號 的行（系統推來的事件的已知與附上的紀錄；只收「檔名:行號　內容」的）→ 沒有用工具讀過也可以當出處，
-        核對照樣看那一行（_cited；〈第 28 步：第 4 步量完之後（定案）〉）。"""
+        核對照樣看那一行（_cited；〈第 28 步：第 4 步量完之後（定案）〉）。
+        own：這一句裡主 session 自己做的那一半（{files: 要寫、現在還沒有的檔案, both: 領域的事與自己做都挑了}；〈先查再問〉）→ 第一則多一段
+        寫明不用做（_first）。"""
         jid = self.store.new_id()
         self.store.prune(DOMAIN_JOBS_KEEP)
         job = {"id": jid, "kind": "domain", "status": "running", "created": _now(), "updated": _now(), "cwd": self.agent.current_cwd,
                "question": question, "allowed": allowed, "goal": (goal or question).strip(), "items": list(items or []),
                "background": list(background or []), "constraints": list(constraints or []), "dropped": list(dropped or []),
                "added": list(added or []), "attempt": attempt, "denied_before": list(denied or []), "known": list(known or []),
-               "given": [f"{h}　{b}" for h, b in answers.given_lines(given)],
+               "given": [f"{h}　{b}" for h, b in answers.given_lines(given)], "own": own or {},
                "previous": list(previous or []), "earlier": list(earlier or []), "context": None, "domains": [], "picks": [], "unreachable": {}, "messages": [], "steps": [], "turns": 0, "form": None, "forms": 0,
                "blocked": [], "sources": "", "need_user": None, "asked": [], "nudged": False, "answers": [], "problems": {}, "result": None}
         job["system"] = self._system()
@@ -1044,7 +1046,9 @@ class DomainSession:
         if ctx:
             context = (_s("context", turns=ctx["shown"]) if ctx["result_id"] is None
                        else _s("context_archived", rid=ctx["result_id"], shown=ctx["shown"]))
-        return _s("first", goal=job["goal"], items=items, question=job["question"], context=context, previous=prev)
+        own = job.get("own") or {}
+        mine = _s("own_files", files="、".join(own["files"])) if own.get("files") else _s("own_other") if own.get("both") else ""
+        return _s("first", goal=job["goal"], items=items, question=job["question"], context=context, previous=prev, own=mine)
 
     def _context(self, job):
         """【前文】：這一則之前的對話（job["earlier"]）。跟工具結果進上下文一樣：門檻（TOOL_RESULT_TOKEN_THRESHOLD）內照原文；超過的存成一份

@@ -56,10 +56,11 @@ def load(path):
     return {"service": service, "view": view, "cols": cols, "window": timedelta(hours=window)}, []
 
 
-def connect(cfg):
-    """照連線設定檔裡的名稱連（libpq：PGSERVICEFILE、PGPASSFILE 可以指到別的檔），唯讀、自動 commit（每個查詢一個交易，看得到最新寫進去的）。"""
+def connect(cfg, **limits):
+    """照連線設定檔裡的名稱連（libpq：PGSERVICEFILE、PGPASSFILE 可以指到別的檔），唯讀、自動 commit（每個查詢一個交易，看得到最新寫進去的）。
+    limits：libpq 的連線參數（例：connect_timeout、options），不能等太久的時候給。"""
     import psycopg2
-    conn = psycopg2.connect(f"service={cfg['service']}")
+    conn = psycopg2.connect(f"service={cfg['service']}", **limits)
     conn.set_session(readonly=True, autocommit=True)
     return conn
 

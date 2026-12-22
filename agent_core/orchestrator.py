@@ -318,7 +318,8 @@ class DomainMixin:
                                                                                previous=entry["previous"], attempt=entry["n"],
                                                                                earlier=self._earlier_turns(),
                                                                                background=background, constraints=constraints,
-                                                                               dropped=dropped, added=added, denied=self._turn_denied())
+                                                                               dropped=dropped, added=added, denied=self._turn_denied(),
+                                                                               own={"files": self.unwritten(), "both": self._own_both})
         return self._task_finish(entry, job, before)
 
     def limit_check(self, parsed, approved=False):
@@ -463,6 +464,9 @@ class DomainMixin:
         entry["result_id"] = self.last_result_id
         items = self.domain_items()
         hint = _d("answer_hint", items="\n".join(f"{k}. {x}" for k, x in enumerate(items, 1))) if items else ""
+        gone = self.unwritten()                       # 主 session 自己的那一半（〈先查再問〉）：要寫的檔案還沒有，或領域的事與自己做都挑了
+        if gone or self._own_both:
+            hint += "\n\n" + (_d("own_files", files="、".join(gone)) if gone else _d("own_other"))
         if too_big:
             hint = _d("limit_too_big") + ("\n\n" + hint if hint else "")
         return DOMAIN_RESULT_HEAD + text + ("\n\n" + hint if hint else "")

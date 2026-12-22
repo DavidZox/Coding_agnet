@@ -265,6 +265,19 @@ class _Rows:
     def recent(self, wanted):
         return [r for r in reversed(self.rows) if r["code"] in wanted]
 
+    def close(self):
+        """第一關查完名單會關掉（agent_core/gate.py 的 _gate_roster）：在手上的不用關。"""
+
+
+def roster_on(web, rows):
+    """假的名單（agent.roster_reader；框架討論紀錄〈先查再問〉）：第一關要列按鈕問人之前查的車、有名字的點、最近的工作包，跟 status_check_on 讀同一份
+    （web、rows）——主 session 查到有的，交辦之後領域 session 也查得到。"""
+    def reader(parts):
+        import copy
+        bodies = {path: body for (kind, path), body in web.items() if kind == "get"}
+        return _Rows(rows), lambda path: copy.deepcopy(bodies.get(path))
+    return reader
+
 
 def status_check_on(web, rows, now):
     """假的 status_check：跑真的腳本（skills_system/scripts/status_check_cmd.py 的 main——參數、說明檔、對名字、照流程卡走、寫法都是真的），
@@ -308,6 +321,7 @@ COMMON_FIXTURES = {
     "api_query_cmd.py": api_query_on(RMF_DATA),
     "status_check_cmd.py": status_check_on(RMF_DATA, _rmf_events(), _RMF_T),
 }
+ROSTER = roster_on(RMF_DATA, _rmf_events())          # 這個假的世界的名單（worker 設給 agent；錄下來的那一秒用那一秒的：now_scenarios 的 roster）
 # 在臨時副本裡真的執行的腳本（不碰外部世界）
 REAL_SCRIPTS = {"result_grep_cmd.py", "result_view_cmd.py", "result_list_cmd.py", "modify_memory_cmd.py",
                 "ls_cmd.py", "cat_cmd.py", "grep_cmd.py", "find_file_cmd.py", "cd_cmd.py", "code_ast_reader_cmd.py"}
@@ -641,6 +655,7 @@ def now_scenarios(data):
     off = dict.fromkeys(COMMON_FIXTURES)
     return [{**sc, "fixtures": {**off, "api_query_cmd.py": api_query_on(world["web"]),
                                 "status_check_cmd.py": status_check_on(world["web"], world["events"], world["at"])},
+             "roster": roster_on(world["web"], world["events"]),
              **({"state": {"background_skills": {"track": _track_on(world["events"])}}} if world.get("track") else {})}
             for sc, world in now_world.questions(data)]
 

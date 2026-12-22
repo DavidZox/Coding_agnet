@@ -284,6 +284,15 @@ def describe(cfg, words, topo, state, moving=None):
     return out, list(dict.fromkeys(m.problems))
 
 
+def named(cfg, topo):
+    """拓樸上有名字的點 → {名字: 編號}（同名的留第一個；名單用，roster.py）。"""
+    m, out = _Map(cfg, {}, topo), {}
+    for pid in m.points:
+        if m.name(pid):
+            out.setdefault(m.name(pid), pid)
+    return out
+
+
 def namer(cfg, topo):
     """拓樸 → 函式（點的編號 →「N 號點「名字」」，不在拓樸上回 None）：追蹤寫一站在哪一點用。"""
     m = _Map(cfg, {}, topo)

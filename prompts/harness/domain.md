@@ -4,7 +4,8 @@
 依報告回答時 answers 沒有通過核對的說明（answers_fix、answers_problem、answers_lead、why_*，漏了報告的編號與數字 why_dropped，
 回答的文字寫了存檔的 #編號 why_archive_id，要建議的項目別的項目查到了卻回查不到 why_advice（系統推來的事件附上了已知時 why_advice_known）；
 why_* 也用在使用者看到的「沒有通過核對」與領域 session 回報的核對，agent_core/answers.py）、沒有交辦直接回答時漏了使用者列的編號項目
-（items_missing，orchestrator.direct_reply_check；answers_fix 與 items_missing 由呼叫端接進對話、角色是系統：protocol.program_message）。開頭的 [PASS] 🗺️／[ERROR] 由程式加。{名稱} 是程式填的值。
+（items_missing，orchestrator.direct_reply_check）、主 session 自己還有一半要做時接在報告後面的一句（要寫的檔案還沒有 own_files、領域的事與自己做都挑了
+own_other；answers_fix 與 items_missing 由呼叫端接進對話、角色是系統：protocol.program_message）。開頭的 [PASS] 🗺️／[ERROR] 由程式加。{名稱} 是程式填的值。
 
 <!-- @report -->
 交辦的報告（{status}）：
@@ -18,6 +19,12 @@ text 寫回答，not_found 寫原因（照報告寫的說明）；refs 寫報告
 系統會照項目排好給使用者，並附出處那一行的原文；reply 寫一句總結就好。不要自己補、也不要用常識猜；報告已經查過的不用再查一次。
 報告沒答到的項目，可以再交辦一次，只帶那幾項（系統會把這一次的經過一起交過去）；
 還要做別的動作（例如用 file_ops 把結果寫進檔案）時先做，answers 填 []。）
+
+<!-- @own_files -->
+你自己的那一半還沒做：使用者要寫的 {files}，這台電腦上現在沒有。先寫（action 用寫檔的技能，內容照上面的報告與使用者要的寫，answers 填 []），寫好了再回答。
+
+<!-- @own_other -->
+使用者這一句裡要你自己做的（寫檔、本機的指令、記住一件事…）如果還沒做，現在先做（answers 填 []），做完再回答；沒有就直接回答。
 
 <!-- @ask_waiting -->
 領域 session 停在確認關卡：{question}

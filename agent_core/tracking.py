@@ -96,12 +96,16 @@ def choice(c):
 
 
 def find(flow, maps, rows, target):
-    """說的那一段（asked）照最近的紀錄對 → [對到的 {key, name, ended, ts}]：名字一樣的先，沒有就編號開頭一樣的（至少 TRACK_ID_MIN 個字），
-    再沒有就名字裡有這一段的；好幾個都對到時，還沒結束的只有一個就是它。"""
+    """說的那一段（asked）照最近的紀錄對 → [對到的 {key, name, ended, since}]（match）。"""
+    return match(candidates(flow, maps, rows), target)
+
+
+def match(found, target):
+    """說的那一段 → found（candidates 的）裡對到的那幾個：名字一樣的先，沒有就編號開頭一樣的（至少 TRACK_ID_MIN 個字），再沒有就名字裡有這一段的；
+    好幾個都對到時，還沒結束的只有一個就是它。"""
     target = (target or "").strip(QUOTES)
     if not target:
         return []
-    found = candidates(flow, maps, rows)
     got = ([c for c in found if c["name"] == target]
            or [c for c in found if len(target) >= TRACK_ID_MIN and c["key"].startswith(target)]
            or [c for c in found if target in c["name"]])
@@ -482,14 +486,15 @@ class Events:
 
 class Source(Events):
     """讀事件資料庫：要用的時候才連；讀不到就斷開（那一次照實說），下一次重連。網頁背景的追蹤（web_app/track.py）沒有在追的時候斷開
-    （不留著連線）；技能 status_check 用完就關（close）。"""
+    （不留著連線）；技能 status_check 與第一關的名單（roster.py）用完就關（close）。limits：連線與查詢最多等多久（eventdb.connect）。"""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, **limits):
         super().__init__(None, cfg)
+        self.limits = limits
 
     def _use(self, read, *args):
         if self.conn is None:
-            self.conn = eventdb.connect(self.cfg)
+            self.conn = eventdb.connect(self.cfg, **self.limits)
         try:
             return read(self.conn, self.cfg, *args)
         except Exception:

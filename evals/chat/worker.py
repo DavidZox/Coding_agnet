@@ -120,7 +120,7 @@ def main():
     scenario_id, out_path = sys.argv[1], sys.argv[2]
     if os.environ.get("EVAL_FAKE") == "1":
         install_fake_model()
-    from evals.chat.scenarios import COMMON_FIXTURES, REAL_SCRIPTS, SCENARIO_BY_ID
+    from evals.chat.scenarios import COMMON_FIXTURES, REAL_SCRIPTS, ROSTER, SCENARIO_BY_ID
     sc = SCENARIO_BY_ID[scenario_id]
     if sc.get("memory") is not None:
         with open(os.path.join(ROOT, "prompts", "Memory.md"), "w", encoding="utf-8") as f:
@@ -135,6 +135,7 @@ def main():
     agent.reset_conversation()
     for k, v in (sc.get("state") or {}).items():
         setattr(agent, k, v)
+    agent.roster_reader = sc.get("roster") or ROSTER              # 第一關查的名單：這個情境的世界（不碰真的調度系統）
     fixtures = {**COMMON_FIXTURES, **(sc.get("fixtures") or {})}
     real_exec = agent._exec_script
 
@@ -211,6 +212,7 @@ def main():
         else:
             turn["hit_step_limit"] = True
         after_turn_compression(agent, False, lambda text: turn.setdefault("notices", []).append(text))
+        turn["unwritten"] = agent.unwritten()                   # 使用者要寫的檔案、回合結束時本機還沒有的（agent_core/turn_guard.py）
         perf = agent.perf_calls[perf_before:]
         turn["main_calls"] = sum(1 for p in perf if p["kind"] == "main")
         turn["side_calls"] = sum(1 for p in perf if p["kind"] != "main")

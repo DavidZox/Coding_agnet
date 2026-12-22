@@ -105,6 +105,7 @@ def main():
         else:
             turn["hit_step_limit"] = True
         after_turn_compression(agent, False, lambda text: turn.setdefault("notices", []).append(text))
+        turn["unwritten"] = agent.unwritten()                   # 使用者要寫的檔案、回合結束時本機還沒有的（agent_core/turn_guard.py）
         perf = all_perf[perf_before:]
         turn["main_calls"] = sum(1 for p in perf if p["kind"] == "main")
         turn["side_calls"] = sum(1 for p in perf if p["kind"] != "main")

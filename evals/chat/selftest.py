@@ -657,6 +657,14 @@ def main():
             both = status(["rmf", "S"], agent)
             assert both.startswith("[PASS] 「S」對到 2 個工作包") and all(f"「{n}」" in both for n in tracked + [known]), both
             assert status(["rmf", "S9"], agent).startswith("[ERROR] 「S9」對不到") and status(["rmf"], agent).startswith("[ERROR]")
+            # 第一關查的名單（〈先查再問〉）是同一個世界：在追的、track 認得的那一包、那台車、有名字的站都對得到，沒有的對不到
+            from agent_core import gate, roster, tracking
+            parts, _ = tracking.setup(agent.base_path, os.path.join(agent.base_path, "services", "rmf.json"))
+            listed, bad = roster.read(parts, *scen.ROSTER(parts))
+            what = lambda said: [h["what"] for h in roster.match(said, gate.names(said), listed, parts["flow"]["object"])]
+            assert not bad and what(f"{tracked[0].split()[0]} 到哪了？") == [f"工作包「{tracked[0]}」（還在走）"] and what(f"那 {known.split()[0]} 呢？") == [
+                f"工作包「{known}」（還在走）"] and what(f"{car.group(1)} 在哪") == ["車"] and what(f"{car.group(4)}有車嗎") == [f"{car.group(3)} 號點"] \
+                and what("S9 呢") == [], (bad, listed)
 
         def t_eval_now_world():
             # 錄下來的那一秒（框架討論紀錄〈問現況〉第 0 步）：假的錄一次 S1（兩站：剛送出停在出發點、往兩站都在路上、做完停在第二站）→
@@ -829,6 +837,14 @@ def main():
                 assert not judged(exp, "tb1 在 108 號點往 8 號點的路上", domain="repo_analysis")["gate_domain"]
                 assert all(judged(by["now_4_package"]["turns"][0]["expect"], "S1 已經完成了").values())
                 assert not judged(by["now_3_package"]["turns"][0]["expect"], "S1 在第 2 站")["reply_each"]
+                # 第一關查的名單照那一秒（〈先查再問〉）：剛送出就有那一包、那台車，做完了寫已經結束
+                from agent_core import gate, roster, tracking
+                parts, _ = tracking.setup(agent.base_path, os.path.join(agent.base_path, "services", "rmf.json"))
+                for sid, state in (("now_1_package", "還在走"), ("now_2_track", "還在走"), ("now_4_package", "已經結束")):
+                    listed, bad = roster.read(parts, *by[sid]["roster"](parts))
+                    said = "S1 到哪了？tb1 呢"
+                    assert not bad and [h["what"] for h in roster.match(said, gate.names(said), listed, parts["flow"]["object"])] == [
+                        f"工作包「S1 模擬：兩站」（{state}）", "車"], (sid, bad, listed)
                 fx = by["now_2_robot"]["fixtures"]
                 assert sorted(fx) == sorted(scen.COMMON_FIXTURES) and [k for k, v in fx.items() if v is not None] == [
                     "api_query_cmd.py", "status_check_cmd.py"], fx
