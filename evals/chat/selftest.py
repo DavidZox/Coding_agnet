@@ -1065,6 +1065,11 @@ def main():
                 waiting, ev, told = direct("/remind 第二站到了跟我說")
                 assert svc.asked == ["第二站到了跟我說"] and [e["channel"] for e in ev] == ["chat", "progress", "track", "tool"], ev
                 assert chan(ev, "tool")[0]["text"].startswith("[PASS] 給使用者看了一張：「我會在 第 2 站 到站 時提醒你。對嗎？」") and len(told) == 1, ev
+                # 整句外面包著引號（AI 照下指令的習慣寫的：真的跑一次才看到，到站那一則會寫成「你說：「"…"」」）：拿掉；裡面的引號、沒包住整句的不動
+                for raw, said in (('"第二站到了跟我說"', "第二站到了跟我說"), ("「第二站到了跟我說」", "第二站到了跟我說"), ("“第二站到了”", "第二站到了"),
+                                  ("「S1」第二站到了跟我說", "「S1」第二站到了跟我說"), ("「S1」到了叫我「好」", "「S1」到了叫我「好」")):
+                    assert track.run_remind(raw)[0].startswith("[PASS]") and svc.asked[-1] == said, (raw, svc.asked[-1])
+                assert track.run_remind('""')[0].startswith("[ERROR] 沒有寫什麼時候提醒")
                 # AI 選的也一樣（主對話這裡沒有領域：直接選；網頁的事件在這一步結束時推給畫面）
                 fake = FakeMain([step("track", "S3"), say("開始追 S3 了。")])
                 ollama.chat = fake

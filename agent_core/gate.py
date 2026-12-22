@@ -414,6 +414,7 @@ class GateMixin:
         book, problems = load(self.base_path)
         current = self.map_sources()
         job = {"said": said, "at": time.time(), "model": self.model, "versions": version(book), "pressed": [], "calls": []}
+        self.case_begin(said)
         confirm = self.pending_confirm() if self.pending_confirm else None
         if confirm and not problems:
             yes = yes_no(book, said)
@@ -458,6 +459,7 @@ class GateMixin:
         store = self.gate_store()
         job = store.load(jid) or {"id": jid}
         said = job.get("said", "")
+        self.case_begin(said, jid)
         job.setdefault("pressed", []).append({"at": time.time(), "id": opt["id"], "text": opt["label"]})
         decision = {"action": opt["action"], "case": "按鈕", "picked": [opt], "buttons": [], "reason": ""}
         extra, press = [{"role": "user", "content": pend["content"]}], {"calls": []}
@@ -567,6 +569,7 @@ class GateMixin:
             out = self._gate_save(job, out)
         else:
             out["job"] = job["id"]
+        self.case_gate(out, decision["action"] == BUTTONS)
         if buttons:                             # 列按鈕的、答案下面的（after：答完了才按）都等人按
             self._gate_pending = {"job": out["job"], "buttons": buttons, "content": content or job["said"], "after": decision["action"] != BUTTONS}
         if decision["action"] == BUTTONS:

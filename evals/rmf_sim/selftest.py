@@ -1058,6 +1058,18 @@ def t_web():
         mine = {**page['reminded'], 'card': {**page['reminded']['card'], 'by': '程式'}}
         assert sim.against_web(run, meta, {**page, 'reminded': mine})['problems'][0].startswith(f'網頁跟著跑：說「{sim.REMIND_SAY}」要叫 AI、挑到 2:到站'), \
             '用說的那一句沒叫 AI'
+        # 〈說提醒〉規則 5：用一般的話設（程式對到的也行）——對話欄的順序照網頁串流的事件：交辦那一則、「對嗎？」那一張、AI 的回覆、還沒按的那一句
+        stream = [{'channel': 'chat', 'role': 'user', 'text': sim.TALK_SAY}, {'channel': 'chat', 'role': 'assistant', 'text': '交辦給領域 session。'},
+                  {'channel': 'track', 'ask': {'ask': 'x'}}, {'channel': 'tool', 'text': '[PASS] …'}, {'channel': 'chat', 'role': 'assistant', 'text': '已經設好提醒了。'},
+                  {'channel': 'track', 'note': '提醒還沒開始等。'}]
+        assert sim.talk_shown(stream) == {'shown': ['reply', 'ask', 'reply', 'note'], 'reply': '已經設好提醒了。', 'note': '提醒還沒開始等。'}, sim.talk_shown(stream)
+        talk = {**mine, 'talk': True, 'tracked': [meta['package']], **sim.talk_shown(stream)}
+        assert sim.against_web(run, meta, {**page, 'reminded': talk})['problems'] == []
+        for change, want in (({'tracked': [meta['package'], 'pk-別的']}, '用一般的話設提醒：在追的要只有送的那一包'),
+                             ({'shown': ['reply', 'ask', 'reply']}, '用一般的話設提醒：先有「對嗎？」、AI 回覆完接著還沒按的那一句'),
+                             ({'shown': ['reply', 'note']}, '用一般的話設提醒：先有「對嗎？」、AI 回覆完接著還沒按的那一句')):
+            bad = sim.against_web(run, meta, {**page, 'reminded': {**talk, **change}})['problems']
+            assert len(bad) == 1 and bad[0].startswith(want), (change, bad)
     with tempfile.TemporaryDirectory() as tmp:          # sim.Page 那一條線：複製的專案開得起網頁、打得進「/track」，讀不到資料庫照實回、停得掉
         keep = {k: os.environ.get(k) for k in ('PGSERVICEFILE', 'PGPASSFILE')}
         os.environ['PGSERVICEFILE'], os.environ['PGPASSFILE'] = str(Path(tmp) / 'none.conf'), str(Path(tmp) / 'none')   # 離線：連線設定檔不存在

@@ -2984,6 +2984,33 @@ def main():
             assert far.start("早上那單")["started"].endswith("_ord-0100") and far.start("ord-0100") == {"already": far.trackers[0].id}, \
                 "之後又收、出了 300 張：名字與編號照樣對得到"
 
+        def t_case_flags():
+            # 一句話一份（〈成長〉；待辦 #114；agent_core/cases.py）：交辦的句子——領域 session 的那一筆與它用的技能串在同一行；查不到的、沒過核對的、領域 session
+            # 沒做完的標出來、整包過程留下來；都好的不標、不留（網頁那一半與 👍／👎 在 evals/gate/selftest.py 的 t_cases）
+            from agent_core import cases
+            q = "pkg 裡的 alpha 定義在哪個檔案的第幾行？"
+
+            def go(main_answer, session):
+                jid = agent.gate_store().new_id()
+                agent.gate_store().save({"id": jid, "said": q})
+                agent.case_begin(q)
+                agent.case_gate({"job": jid, "label": "領域的事", "action": "交辦"}, False)
+                events, _ = turn(q, FakeChat(main=[task("找 alpha 定義在哪", ["alpha 定義在哪個檔案的第幾行"])] + main_answer, session=session))
+                assert agent.case_end() == jid, "有回覆：給網頁放 👍／👎 的編號"
+                return agent._case_lines(jid)[-1], [e["text"] for e in events if e["channel"] == "chat"][-1], os.path.isdir(os.path.join(tmp, "logs", "cases", jid))
+            found = [ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='search_text "def alpha" pkg'),
+                     ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"])], reply="找到了")]
+            line, shown, kept = go([answer("找到了。", [(1, "answered", "定義在 pkg/mod.py:1（def alpha）", ["pkg/mod.py:1"])])], found)
+            assert line["flags"] == [] and not kept and line["reply"] == shown and [x["name"] for x in line["skills"]] == ["search_text", "domain_task"] \
+                and len(line["jobs"]["domain_jobs"]) == 1, line
+            line, _, kept = go([answer("沒找到。", [(1, "not_found", "找不到 alpha 的定義", [])])], found)
+            assert line["flags"] == [cases.MISSING] and kept, line
+            wrong = answer("找到了。", [(1, "answered", "定義在 pkg/mod.py:999", ["pkg/mod.py:999"])])
+            line, shown, kept = go([wrong, wrong], found)
+            assert line["flags"] == [cases.UNCHECKED] and "沒有通過核對" in shown and kept, line
+            line, _, kept = go([answer("沒做完。", [(1, "not_found", "領域 session 沒有回覆", [])])], ["RAW:不是 JSON"] * 8)
+            assert line["flags"] == [cases.MISSING, cases.UNDONE] and kept, line
+
         def t_background_tail():
             # 領域 session 看得到現在在背景追的（待辦 #112；框架討論紀錄〈說提醒〉）：交辦單只有使用者的原話，不附的話它不知道在追哪一個，只能查了再猜。
             # 選的領域有在背景跑的技能（規格寫了 background：追蹤、提醒）、網頁登記了背景時，每一輪接在最後的動態區多在追的與在等的提醒（系統寫的那幾行，
@@ -4863,6 +4890,7 @@ def main():
                           "（還沒結束的只有一個就是它）、對不到交回；只留帶著這一張或它的貨品的紀錄；進度照卡寫（做完的一輪收成一格、退回幾次、"
                           "等了多久、走完一輪寫下一步、車在哪），變了才寫新的一則；出事、完成、結束各說一次；狀態記憶太舊照實說；"
                           "重新開從存檔接著讀、送過的不再送；沒有在追不讀網頁、不留狀態記憶；之後又收、出了 300 張照樣對得到", t_tracking),
+                         ("一句話一份（〈成長〉）：交辦的句子把領域 session 的那一筆與技能串在同一行；查不到、沒過核對、沒做完的標出來、整包過程留下來", t_case_flags),
                          ("領域 session 看得到現在在背景追的（待辦 #112）：選的領域有在背景跑的技能、網頁登記了背景時，動態區多在追的與在等的提醒（通知不附）；沒在追的照實寫；選領域之前、別的領域、CLI、系統推來的事件不附；整個走一次：設提醒之後回覆下面程式補還沒按的那一句（#111）", t_background_tail),
                          ("人問一台車在哪、一張訂單走到哪（假的第二個系統）：車照位置那一句（手上、保留給的那一張寫名字；沒有工作不讀事件、讀不到寫編號附一句；大小寫不同只有一台的也算）；訂單照追蹤同一秒那一行、通知不接車在哪（做完、結束的那一行也不接）、最多幾則；開頭寫資料是幾點的、太舊照實說；好幾張列出來、對不到列車與最近的；沒寫、網頁讀不到、事件資料庫讀不到照原因說", t_status),
                          ("追蹤時事件資料庫重建或還原過（假的第二個系統）：在追的每一張各說一次、之後的步驟與完成照樣說、進度跟沒有重建的一樣；"

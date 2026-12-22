@@ -214,6 +214,7 @@ DOMAIN_INDEX_NAME = "DOMAIN.md"
 CONVERSATION_NAME = "conversation.md"
 CONVERSATION_MAP_NAME = "conversation_map.md"
 GATE_JOBS_DIRNAME = "gate_jobs"
+CASES_DIRNAME = "cases"               # 一句話一份（cases.py；待辦 #114）：logs/<CASES_DIRNAME>/<年月>.jsonl 與有問題的整包過程，不刪
 GATE_JOBS_KEEP = int(os.environ.get("AGENT_GATE_JOBS_KEEP", "500"))
 GATE_RECENT_RESULTS = 3
 GATE_DIALOG_LINES = 6

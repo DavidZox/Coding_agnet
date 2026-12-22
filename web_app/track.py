@@ -24,6 +24,8 @@ from agent_core.config import BACKGROUND_NOTICES, REMIND_JOBS_DIRNAME, TRACK_CHO
 from agent_core.jobstore import JobStore
 
 ASK_ID = re.compile(r"\d{8}_\d{6}(_\d+)?")          # 用說的設提醒那一筆的編號（網頁按的時候帶回來；別的字不收）
+# 整句外面包著一對引號（AI 照下指令的習慣寫的，remind "…"）：拿掉再用——到了那一則會附上原話；裡面的引號、沒包住整句的不動
+QUOTED = re.compile(r'"([^"]*)"|\'([^\']*)\'|“([^“”]*)”|「([^「」]*)」')
 
 
 def web_get(url):
@@ -347,6 +349,8 @@ def run_remind(raw):
     """技能 remind（skills_system/tools/remind.md）：參數是人的原話（照抄）→ (給 AI／人看的字, 網頁的事件：給人看的那一張，Service.ask)。
     叫 AI 挑之前寫在右欄的那一行也是事件（progress）。有挑到的、沒對到但列了還沒到的時機的都是 [PASS]（等不等由人按）；沒有可以設的時機是 [ERROR]。"""
     said = (raw or "").strip()
+    whole = QUOTED.fullmatch(said)
+    said = next(x for x in whole.groups() if x is not None).strip() if whole else said
     if not said:
         return "[ERROR] 沒有寫什麼時候提醒：參數寫使用者的原話。", []
     events = []

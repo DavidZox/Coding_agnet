@@ -41,6 +41,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 〈成長〉第一小步離線做好（2026-12-22）：自我測試 `--save-baseline <20261222_112303_phase_check> --only gate_selftest,domain_selftest`（gate 15：加了 t_cases——每一句串成一行、👍／👎、列按鈕問人與 👎 的過程留下來、寫不進去照樣回答，Chrome 真的按；domain 93：加了 t_case_flags——領域 session 的那一筆與技能串在同一行、查不到／沒過核對／沒做完標出來；設計筆記 2.254）。
 - 〈說提醒〉離線做好（2026-12-22）：自我測試 `--save-baseline <20261222_100728_phase_check> --only domain_selftest`（domain 92：加了 t_background_tail——領域 session 每一輪看得到現在在背景追的、哪些情況不接、整個走一次時回覆下面補還沒按的那一句；設提醒、問現況的「全部」、「/」、背景評測、技能與模擬的 t_status 各補幾條，數量不變；設計筆記 2.253）。
 - 〈問現況〉第四十三次（2026-12-22）：自我測試 `--save-baseline <20261222_085517_phase_check> --only skills`（skills 138：加了 t_no_schedule——網頁只有在走的那一頁讀不到（HTTP 404）照樣答車在哪、開頭寫哪一頁讀不到，即時狀態讀不到照舊 [ERROR]；domain 的 t_status、模擬的 t_status、主對話的 t_eval_background 與 t_eval_now_world 補上這一輪的三處，數量不變；設計筆記 2.252）。
 - 〈問現況〉第四十一次（2026-12-21，commit ddd3442）：skills 137（status 組 5 項）、domain 91（t_status）、模擬的調度系統 15（t_status）；設計筆記 2.249。

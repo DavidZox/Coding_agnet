@@ -966,6 +966,7 @@ TRACK_LAG = 3.0       # 規則 2：實際跑時，事件的時間到進度裡第
 TRACK_RESTART = 2.0   # 規則 3：重播時第一站「到站」之後幾秒把追蹤丟掉、從存檔重新開
 TRACK_POLL = 0.2      # 追蹤放進網頁（〈st4w〉規則 3）：網頁跟著跑時每幾秒問一次 /api/tracking/state
 REMIND_AT = '2:到站'                      # 提醒（〈st4r〉規則 2）：網頁跟著跑時點的那一個時機（第 2 站「到站」；key 是追蹤列的「第幾輪:步驟」）
+TALK_SAY = '第二站到了跟我說'               # 用一般的話設（〈說提醒〉規則 5，run --talk）：不打「/remind」，照平常說的話——主 session 交辦、領域 session 選 remind
 REMIND_SAY = '第二站車一到就跟我說'        # 用說的設（〈st4r2〉規則 6，run --say）：打「/remind <這一句>」——程式對不出來（沒有按鈕上的字），AI 要挑 REMIND_AT
 CANCEL_AFTER = 3.0                        # 規則 4：取消的那一次重播，切掉之後幾秒才取消（中間讀得到幾次：過了才點的那一個點得到）
 CANCEL_DROP = ('1:到站', '2:這站做完')    # 規則 3、4：取消的那一次重播，點下去之後馬上取消這兩個（取消的不說）
@@ -1841,13 +1842,27 @@ def against_asked(run_dir: Path, meta: dict, asked: list[dict], error: str = '')
     return {'asked': out, 'problems': problems}
 
 
-def web_send(base: str, message: str) -> list[dict]:
+def web_send(base: str, message: str, timeout: float = 60) -> list[dict]:
     """harness 的網頁的對話框送一句 → 串流回來的事件（NDJSON 的 event）。"""
     request = urllib.request.Request(base + '/api/send', data=json.dumps({'message': message}).encode('utf-8'),
                                      headers={'Content-Type': 'application/json'})
-    with urllib.request.urlopen(request, timeout=60) as res:
+    with urllib.request.urlopen(request, timeout=timeout) as res:
         lines = [json.loads(x) for x in res.read().decode('utf-8').splitlines() if x.strip()]
     return [m['event'] for m in lines if m.get('type') == 'event']
+
+
+def talk_shown(events: list[dict]) -> dict:
+    """用一般的話設提醒，對話欄照順序出現的（〈說提醒〉規則 5）→ {shown: ask（「對嗎？」那一張）／reply（AI 的回覆）／note（還沒按的那一句）的順序,
+    reply: 最後那一則回覆, note: 那一句}。"""
+    out = {'shown': [], 'reply': '', 'note': ''}
+    for e in events:
+        what = ('ask' if e.get('ask') else 'note' if e.get('note') else '') if e.get('channel') == 'track' else \
+            'reply' if e.get('channel') == 'chat' and e.get('role') == 'assistant' else ''
+        if what:
+            out['shown'].append(what)
+        if what in ('reply', 'note'):
+            out[what] = e['text'] if what == 'reply' else e['note']
+    return out
 
 
 def web_json(url: str, body: dict | None = None):
@@ -1864,12 +1879,13 @@ class Page(threading.Thread):
     /api/tracking/state，讀到的每一次寫進 tracking_web/states.jsonl（at 是讀到的時間）；狀態裡列出 REMIND_AT 這個時機就點一次
     （/api/tracking/remind，〈st4r〉規則 2；reminded 是點的時間與回的）；model（〈st4r2〉規則 6）：網頁的模型設定選它，改成用說的設——
     對話框打「/remind REMIND_SAY」，回的那一張挑到 REMIND_AT 就按「對」（帶那一筆的編號；在背景做，等 AI 的時候照樣讀狀態；reminded 多記
-    說的、那一張、從送出到那一張幾毫秒）。走完就停。網頁自己的存檔（logs/tracking）跑完複製到
+    說的、那一張、從送出到那一張幾毫秒）；talk（〈說提醒〉規則 5）：改成打一般的一句 TALK_SAY（不打「/remind」：第一關、交辦、領域 session 選 remind），
+    reminded 再多記對話欄出現的順序（talk_shown）與那時在追的。走完就停。網頁自己的存檔（logs/tracking）跑完複製到
     tracking_web/files，網頁的輸出在 tracking_web/server.log；last 是最後一次讀到的狀態（〈st4d〉規則 4：網頁也讀到第一站到站才重建資料庫）。"""
 
-    def __init__(self, run_dir: Path, name: str, model: str = ''):
+    def __init__(self, run_dir: Path, name: str, model: str = '', talk: bool = False):
         super().__init__(daemon=True)
-        self.dir, self.name, self.model = Path(run_dir) / 'tracking_web', name, model
+        self.dir, self.name, self.model, self.talk = Path(run_dir) / 'tracking_web', name, model, talk
         self.started, self.finished, self.error, self.polls, self.slowest, self.answer, self.reminded = None, None, '', 0, 0.0, {}, {}
         self.last, self.saying = {}, None
         self.done = threading.Event()
@@ -1928,7 +1944,7 @@ class Page(threading.Thread):
                 self.polls += 1
                 listed = next((t for t in state['trackings'] if REMIND_AT in {o['key'] for o in t.get('options') or []}), None)
                 if not self.reminded and listed and self.model:    # 〈st4r2〉規則 6：列出來了就用說的設（背景）
-                    self.reminded = {'at': time.time(), 'said': REMIND_SAY}
+                    self.reminded = {'at': time.time(), 'said': TALK_SAY if self.talk else REMIND_SAY, **({'talk': True} if self.talk else {})}
                     self.saying = threading.Thread(target=self._say, args=(base,), daemon=True)
                     self.saying.start()
                 elif not self.reminded and listed:                 # 〈st4r〉規則 2：列出來了就點（網頁的按鈕走的路由）
@@ -1939,11 +1955,16 @@ class Page(threading.Thread):
                 self.done.wait(TRACK_POLL)
 
     def _say(self, base: str) -> None:
-        """打「/remind REMIND_SAY」→ 回的那一張（ask）；挑到 REMIND_AT 就按「對」（/api/tracking/remind 帶那一筆的編號）。"""
+        """打「/remind REMIND_SAY」（talk：一般的一句 TALK_SAY）→ 回的那一張（ask）；挑到 REMIND_AT 就按「對」（/api/tracking/remind 帶那一筆的編號）。"""
         try:
-            t0 = time.time()
-            card = next((e['ask'] for e in web_send(base, f'/remind {REMIND_SAY}') if e.get('channel') == 'track' and e.get('ask')), {})
+            if self.talk:
+                web_send(base, '/auto on')              # 網頁預設技能的結果要人按了才接著回覆：這裡沒有人按
+            t0, said = time.time(), self.reminded['said']
+            events = web_send(base, said if self.talk else f'/remind {said}', 300 if self.talk else 60)
+            card = next((e['ask'] for e in events if e.get('channel') == 'track' and e.get('ask')), {})
             self.reminded.update(card=card, ask_ms=round((time.time() - t0) * 1000))
+            if self.talk:
+                self.reminded.update(talk_shown(events), tracked=[t['key'] for t in web_json(base + '/api/tracking/state')['trackings']])
             pick = card.get('pick') or {}
             if pick.get('key') == REMIND_AT:
                 self.reminded['answer'] = web_json(base + '/api/tracking/remind', {'id': pick['id'], 'key': REMIND_AT, 'ask': card.get('ask', '')})
@@ -2022,9 +2043,13 @@ def against_web(run_dir: Path, meta: dict, page: dict) -> dict:
         problems += [] if remind_lag is not None and remind_lag <= TRACK_LAG else [
             f'提醒 {REMIND_AT} 到網頁的狀態 {remind_lag} 秒（要有、最慢 {TRACK_LAG} 秒）']
     if reminded and reminded.get('said'):
-        card = reminded.get('card') or {}
-        problems += [] if card.get('by') == 'AI' and (card.get('pick') or {}).get('key') == REMIND_AT else [
-            f'網頁跟著跑：說「{reminded["said"]}」要叫 AI、挑到 {REMIND_AT}（{json.dumps(card or reminded, ensure_ascii=False)[:160]}）']
+        card, talk = reminded.get('card') or {}, reminded.get('talk')
+        problems += [] if (talk or card.get('by') == 'AI') and (card.get('pick') or {}).get('key') == REMIND_AT else [
+            f'網頁跟著跑：說「{reminded["said"]}」要{"" if talk else "叫 AI、"}挑到 {REMIND_AT}（{json.dumps(card or reminded, ensure_ascii=False)[:160]}）']
+        if talk:                                          # 〈說提醒〉規則 5：設在在追的那一包、AI 回覆後面有還沒按的那一句
+            problems += [] if reminded.get('tracked') == [meta['package']] else [f'用一般的話設提醒：在追的要只有送的那一包，是 {reminded.get("tracked")}']
+            problems += [] if 'ask' in (reminded.get('shown') or []) and reminded['shown'][-2:] == ['reply', 'note'] else [
+                f'用一般的話設提醒：先有「對嗎？」、AI 回覆完接著還沒按的那一句，是 {reminded.get("shown")}']
         problems += [] if said and said[1]['text'].endswith(f'｜你說：「{reminded["said"]}」') else [
             f'提醒 {REMIND_AT} 要附上你說的那一句：{said[1]["text"] if said else "沒有這一則"}']
     if last is None or last['status'] != 'done' or (saved and last['line'] != saved[-1]['line']):
@@ -2109,7 +2134,7 @@ def cmd_run(args) -> None:
     frames = Frames()
     watch = Watch(Path(state['run_dir']), (where['state']['get'], where['moving']['get']), frames=frames)
     track = Track(cfg, Path(state['run_dir']) / 'tracking', S1_TASK)
-    page = Page(Path(state['run_dir']), S1_TASK, args.say)
+    page = Page(Path(state['run_dir']), S1_TASK, args.talk or args.say, bool(args.talk))
     ask = Ask(cfg, track, Path(state['run_dir']), S1_TASK)
     for thread in (follow, frames, watch, track, page, ask):
         if thread:
@@ -2171,7 +2196,9 @@ def cmd_run(args) -> None:
         f'各說一次（跟進度同一次讀，最慢 {remind_worst} 秒），重播、中途重新開也一樣，紀錄改成第一站到站之後取消的那一次：沒等到的各說一次、'
         f'取消的不說、過了才點的直接說幾點到；網頁跟著跑：每 {TRACK_POLL} 秒問一次、問了 {tw["polls"]} 次，'
         f'每一步從事件到網頁的狀態最慢 {web_worst} 秒、完成 {tw["done_lag"]} 秒、'
-        + (f'用說的「{REMIND_SAY}」（{args.say}，{tw["reminded"].get("ask_ms")} ms 給「對嗎？」）設的' if args.say else '點的')
+        + (f'用一般的話「{TALK_SAY}」（{args.talk}，從說到回覆完 {tw["reminded"].get("ask_ms")} ms；回覆：{tw["reminded"].get("reply")!r}，'
+           f'接著：{tw["reminded"].get("note")!r}）設的' if args.talk else
+           f'用說的「{REMIND_SAY}」（{args.say}，{tw["reminded"].get("ask_ms")} ms 給「對嗎？」）設的' if args.say else '點的')
         + f'「{REMIND_AT}」提醒 {tw["remind_lag"]} 秒，每一次都跟存檔一樣；問現況：重播每一秒問車 {st["robots"]} 次、問那一包 {st["package"]} 次，'
         f'都跟同一秒的位置與追蹤一樣，跑的時候問了 {len(st["live"]["asked"])} 次（技能的腳本最慢 '
         f'{max((a["script_sec"] for a in st["live"]["asked"]), default=None)} 秒）都跟錄的一樣；資料區 {len(meta["appdata"])} 個檔')
@@ -2263,6 +2290,7 @@ def main() -> None:
     run.add_argument('--keep', action='store_true', help='跑完不關（開發時接著讀它）')
     run.add_argument('--rebuild', action='store_true', help='第一站到站之後把資料庫的容器連資料刪掉、重建（〈st4d〉規則 4；這一次不跟著讀）')
     run.add_argument('--say', default='', metavar='模型', help='網頁跟著跑時用說的設提醒（〈st4r2〉規則 6）：網頁選這個模型、打一句要叫 AI 的、按「對」')
+    run.add_argument('--talk', default='', metavar='模型', help='網頁跟著跑時用一般的話設提醒（〈說提醒〉規則 5）：打「第二站到了跟我說」（不打 /remind），AI 交辦、選技能；再按「對」')
     run.set_defaults(func=cmd_run)
     sub.add_parser('down', help='關掉、刪掉容器與網路').set_defaults(func=cmd_down)
     sub.add_parser('status', help='現在的狀態').set_defaults(func=cmd_status)

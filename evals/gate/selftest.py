@@ -1152,6 +1152,116 @@ def main():
             assert sent[0][-1]["content"].startswith("你好\n\n") and sent[1][-3]["content"] == "你好" and sent[1][-2] == {"role": "assistant", "content": "不對"} \
                 and sent[1][-1]["content"].startswith("上一次回的不能用") and sent[1][-1]["role"] == "system", "送出的全文：同一段對話、再問一次接上前一次的原文與程式的話（系統）"
 
+        # ------------------------------------------------------------ 一句話一份（框架討論紀錄〈成長〉；待辦 #114）
+        def t_cases():
+            # 每一句話從第一關到最後回給人的那一則串成一行（logs/cases/<年月>.jsonl）、👍／👎 記在同一個編號、有問題的整包過程留下來不刪（agent_core/cases.py）；
+            # 不叫 AI、不進對話；寫不進去只放一則通知、照樣回答
+            from http.server import ThreadingHTTPServer
+            from web_app import server
+            from agent_core import cases
+            httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.ConsoleHandler)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            url, root = f"http://127.0.0.1:{httpd.server_address[1]}", os.path.join(tmp, "logs", "cases")
+
+            def call(p, body, raw=False):
+                req = urllib.request.Request(url + p, data=json.dumps(body, ensure_ascii=False).encode("utf-8"), headers={"Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req, timeout=30) as r:
+                        text = r.read().decode("utf-8")
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read().decode("utf-8"))
+                return (200, json.loads(text)) if raw else [m["event"] for m in map(json.loads, filter(str.strip, text.splitlines())) if m.get("type") == "event"]
+
+            def lines():
+                out = []
+                for name in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+                    if name.endswith(".jsonl"):
+                        with open(os.path.join(root, name), encoding="utf-8") as f:
+                            out += [json.loads(x) for x in f if x.strip()]
+                return out
+
+            def kept(jid):
+                return sorted(os.path.relpath(os.path.join(d, f), os.path.join(root, jid)) for d, _, fs in os.walk(os.path.join(root, jid)) for f in fs)
+            shutil.rmtree(root, ignore_errors=True)
+            try:
+                # 一般的一句：最後一個事件之前給編號（網頁在回覆下面放 👍／👎）、記一行；沒有問題的不留過程；不叫 AI、對話跟沒有它一樣
+                ollama.chat = fake = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT), reply="你好！")])
+                n = len(agent.messages)
+                got = call("/api/send", {"message": "你好"})
+                case = [e for e in got if e["channel"] == "case"]
+                assert replies(got) == ["你好！"] and len(case) == 1 and fake.roles() == ["gate"] and len(agent.messages) == n + 2, got
+                jid = case[0]["id"]
+                one, = lines()
+                assert {k: one[k] for k in ("id", "kind", "said", "model", "label", "action", "jobs", "skills", "reply", "flags")} == {
+                    "id": jid, "kind": "turn", "said": "你好", "model": agent.model, "label": opt(gate.DIRECT)["label"], "action": gate.DIRECT,
+                    "jobs": {"gate_jobs": [jid]}, "skills": [], "reply": "你好！", "flags": []} and one["sec"] >= 0 and one["version"] == "", one
+                assert cases.CASE_ID.fullmatch(jid) and agent.gate_store().load(jid)["said"] == "你好" and kept(jid) == [], (jid, kept(jid))
+                # 自己做、用了技能：技能、過了沒、#編號與存檔記著；👎（可以寫哪裡不對）之後那一句的過程與工具結果留下來；👍 只記一行；按了可以改
+                ollama.chat = FakeChat(gate=[lambda m: pick(opt(gate.OWN), command=("scripts/ls_cmd.py", "."))], main=[say("有這些檔案。")])
+                jid2 = [e for e in call("/api/send", {"message": "列出這個資料夾"}) if e["channel"] == "case"][0]["id"]
+                turn2 = lines()[-1]
+                assert turn2["id"] == jid2 and [(s["name"], s["ok"]) for s in turn2["skills"]] == [("list_dir", True)] and turn2["reply"] == "有這些檔案。" \
+                    and turn2["flags"] == [] and kept(jid2) == [], turn2
+                assert call("/api/feedback", {"id": jid2, "good": True}, raw=True) == (200, {"ok": True}) and kept(jid2) == []
+                assert call("/api/feedback", {"id": jid2, "good": False, "text": "  少了 a.txt\n這個  "}, raw=True) == (200, {"ok": True})
+                marks = [(x["good"], x["text"]) for x in lines() if x["kind"] == "feedback" and x["id"] == jid2]
+                assert marks == [(True, ""), (False, "少了 a.txt 這個")], marks
+                files = kept(jid2)
+                assert os.path.join("gate_jobs", jid2, "job.json") in files and os.path.join("tool_results", turn2["skills"][0]["file"]) in files, files
+                for bad in ("20200101_000000", "../gate_jobs", ""):
+                    assert call("/api/feedback", {"id": bad, "good": False}, raw=True) == (404, {"error": "找不到這一句的紀錄"}), bad
+                # 列按鈕問人的：先記一行（有問題、過程留下來、不放 👍／👎）；按了照那一種做完再記一行，同一個編號
+                ollama.chat = FakeChat(gate=[lambda m: pick(opt(gate.BUTTONS))], main=[say("做好了。")])
+                got = call("/api/send", {"message": "處理一下那個"})
+                box = next(e for e in got if e["channel"] == "gate")
+                assert not [e for e in got if e["channel"] == "case"] and lines()[-1]["flags"] == [cases.ASKED] and lines()[-1]["id"] == box["job"] \
+                    and os.path.join("gate_jobs", box["job"], "job.json") in kept(box["job"]), lines()[-1]
+                got = call("/api/gate", {"job": box["job"], "id": opt(gate.OWN)["id"]})
+                last = lines()[-1]
+                assert [e["id"] for e in got if e["channel"] == "case"] == [box["job"]] and (last["id"], last["action"], last["reply"], last["flags"]) == (
+                    box["job"], gate.OWN, "做好了。", []), last
+                # 寫不進去：照樣回答、放一則通知、沒有 👍／👎 以外的影響
+                shutil.move(root, root + "_away")
+                put(root, "不是資料夾")
+                ollama.chat = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT), reply="你好！")])
+                req = urllib.request.Request(url + "/api/send", data=json.dumps({"message": "你好"}).encode("utf-8"), headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    sent = [json.loads(x) for x in r.read().decode("utf-8").splitlines() if x.strip()]
+                assert replies([m["event"] for m in sent if m.get("type") == "event"]) == ["你好！"] \
+                    and "紀錄寫不進去" in json.dumps(sent, ensure_ascii=False), ("寫不進去：照樣回答，右欄有一則通知", sent)
+                os.remove(root)
+                shutil.move(root + "_away", root)
+                # 網頁本身（這台有 Chrome 時）：👍／👎 只在最後那一則 AI 回覆下面；👎 寫一句按 Enter、👍 直接記；都送到同一個編號
+                from evals import browser
+                chrome = browser.chrome_path()
+                if chrome is None:
+                    print("   （這台沒有 Chrome：t_cases 的網頁本身那一段略過）")
+                else:
+                    page = browser.Page(chrome, os.path.join(tmp, "browser_cases"))
+                    try:
+                        page.go(url, ready="typeof sendMessage === 'function'")
+                        ollama.chat = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT), reply="第一則。"), lambda m: pick(opt(gate.DIRECT), reply="第二則。")])
+                        rows = "[...chatLog.querySelectorAll('.entry.assistant')].map(e => [e.children[1].textContent, e.querySelectorAll('.feedback button').length])"
+                        for k, text in enumerate(("你好", "再說一次"), 1):
+                            page.js(f"msgBox.value = '{text}'; sendMessage(); 1")
+                            got = page.until(f"{rows}.length === {k} && {rows}[{k - 1}][1] === 2 && {rows}", what="回覆下面的 👍／👎")
+                        assert got == [["第一則。", 2], ["第二則。", 2]], got
+                        n_line = len(lines())
+                        page.js("[...chatLog.querySelectorAll('.feedback')][1].querySelectorAll('button')[1].click(); 1")
+                        page.js("(() => { const b = chatLog.querySelector('.feedback input'); b.value = '答非所問'; "
+                                "b.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'})); return 1; })()")
+                        page.until("[...chatLog.querySelectorAll('.feedback')][1].textContent.includes('記下了')", what="👎 記下了")
+                        page.js("[...chatLog.querySelectorAll('.feedback')][0].querySelectorAll('button')[0].click(); 1")
+                        page.until("[...chatLog.querySelectorAll('.feedback')][0].textContent.includes('記下了')", what="👍 記下了")
+                        turns = [x["id"] for x in lines() if x["kind"] == "turn"][-2:]
+                        assert [(x["id"], x["good"], x["text"]) for x in lines()[n_line:]] == [(turns[1], False, "答非所問"), (turns[0], True, "")], lines()[n_line:]
+                        on = "[...chatLog.querySelectorAll('.feedback')].map(r => [...r.querySelectorAll('button')].map(b => b.classList.contains('on')))"
+                        assert page.js(on) == [[True, False], [False, True]] and page.js("chatLog.querySelectorAll('.feedback input').length") == 0, page.js(on)
+                    finally:
+                        page.close()
+            finally:
+                httpd.shutdown()
+
         # ------------------------------------------------------------ 真模型量測（evals/gate/run.py）本身
         def t_run():
             out = os.path.join(tmp, "run_fake")
@@ -1226,6 +1336,8 @@ def main():
                           "在同一段對話裡再問一次照那幾行答、出處程式核對；答到了程式直接回、指著存過的結果交給主模型打開、沒寫到列按鈕附理由；"
                           "同時挑了領域：答到了多「去<領域>查最新的」（按了主 session 寫 goal）、答不到交辦", t_recall),
                          ("每一句存一筆：原話、目錄、清單、第一次回覆（挑的、為什麼、原文）、決定、手冊拓樸與提示（三份）的版本、模型；calls.jsonl 每一次送出的全文", t_log),
+                         ("一句話一份（〈成長〉）：從第一關到最後的回覆串成一行、👍／👎 記在同一個編號、列按鈕問人與 👎 的整包過程留下來；不叫 AI、不進對話；寫不進去照樣回答；"
+                          "網頁的 👍／👎 在最後那一則回覆下面", t_cases),
                          ("真模型量測（run.py）本身：假的 AI 照答案挑、照答案指那一行，每一句都對；交回重挑走過一次、記第一次挑的；程式照做的不叫 AI、每一次存一筆；"
                           "判分指出哪裡不對；沒看過的說法不在手冊裡", t_run)]:
             check(name, fn)

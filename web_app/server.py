@@ -119,6 +119,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         AI 的最終回覆事件早已串流到前端，這裡的壓縮不影響使用者看到答案的時間；
         /parallel_cal on 時壓縮在背景執行緒進行，done 會立刻送出。"""
         if not awaiting_decision:
+            case = agent.case_end()         # 一句話一份（agent_core/cases.py）：記一行；有回覆的在下面放 👍／👎
+            if case:
+                stream.append({"channel": "case", "id": case})
             after_turn_compression(
                 agent, state["parallel_cal"],
                 lambda text: stream.append({"channel": "system", "text": text}),
@@ -196,6 +199,12 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             except Exception as e:
                 traceback.print_exc()
                 self._send_json({"ok": False, "error": f"伺服器處理模型設定時發生錯誤：{e}"}, status=500)
+            return
+        if self.path == "/api/feedback":
+            # 👍／👎（待辦 #114）：記在那一句的編號下（不串流、不進對話的 lock、AI 看不到）
+            data = self._read_json()
+            ok = agent.case_feedback(str(data.get("id") or ""), bool(data.get("good")), str(data.get("text") or ""))
+            self._send_json({"ok": True} if ok else {"error": "找不到這一句的紀錄"}, status=200 if ok else 404)
             return
         if self.path.startswith("/api/vision/"):
             self._handle_vision(self.path[len("/api/vision/"):])

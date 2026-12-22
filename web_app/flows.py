@@ -299,11 +299,10 @@ def run_turn(events):
         # 依領域的報告回答（4-2）：程式核對 answers、照項目排好才顯示（orchestrator.domain_reply_check／domain_render）
         answering = not parsed["action"] and parsed["valid"] and bool(agent.domain_items())
         if not answering:
-            events.append({
-                "channel": "chat", "role": "assistant", "tokens": ai_tokens,
-                "text": parsed["reply"] or ("（本輪沒有文字回覆）" if parsed["action"] else "（空白回覆）"),
-                "action": action_text(parsed["action"]) if parsed["action"] else None,
-            })
+            text = parsed["reply"] or ("（本輪沒有文字回覆）" if parsed["action"] else "（空白回覆）")
+            events.append({"channel": "chat", "role": "assistant", "tokens": ai_tokens, "text": text,
+                           "action": action_text(parsed["action"]) if parsed["action"] else None})
+            agent.case_reply(text)
 
         # 🛡️ 執行前關卡：先暫停，等使用者按「同意執行／拒絕」（apply_decision 的 guard 分支）才繼續
         guard = agent.guard_check(parsed)
@@ -335,8 +334,9 @@ def run_turn(events):
                 agent.messages.append(program_message(claim))   # 程式核對後交回的提醒：角色是系統（protocol.program_message）
                 continue
             if answering:                    # 照項目排好的回答（每一項附出處那一行的原文；沒過核對的標出來）
-                events.append({"channel": "chat", "role": "assistant", "tokens": ai_tokens,
-                               "text": agent.domain_render(parsed) or parsed["reply"] or "（空白回覆）", "action": None})
+                text = agent.domain_render(parsed) or parsed["reply"] or "（空白回覆）"
+                events.append({"channel": "chat", "role": "assistant", "tokens": ai_tokens, "text": text, "action": None})
+                agent.case_reply(text, parsed)
             note = agent.unpressed() if agent.unpressed else ""
             if note:                         # 設的提醒還沒有人按：AI 常說成「已經設好」，程式在回覆後面補一句（待辦 #111）
                 events.append({"channel": "track", "note": note})

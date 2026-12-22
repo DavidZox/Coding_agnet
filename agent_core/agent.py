@@ -5,6 +5,7 @@ import os
 import threading
 import time
 from .archive import ArchiveMixin
+from .cases import CaseMixin
 from .compression import CompressionMixin
 from .config import (
     DEFAULT_CHARS_PER_TOKEN,
@@ -34,7 +35,7 @@ from .turn_guard import TurnGuardMixin
 
 class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
                  ToolSummaryMixin, ToolUseIndexMixin, ArchiveMixin, TrajectoryMixin, CompressionMixin,
-                 PerfMixin, TurnGuardMixin, DomainMixin, PushedMixin, DirectMixin, GateMixin):
+                 PerfMixin, TurnGuardMixin, DomainMixin, PushedMixin, DirectMixin, GateMixin, CaseMixin):
     def __init__(self, model="gemma4:e4b", max_history=None, summary_model=None):
         # max_history：訊息「則數」滑動視窗，預設停用（None）。上下文大小統一以 token 門檻
         # （TOKEN_THRESHOLD）觸發壓縮歸檔；這個參數只保留作為極端情境的保險絲，需要時再開。

@@ -34,6 +34,9 @@
   .log { flex: 1; overflow-y: auto; padding: 10px 12px; font-size: 13px; }
   .entry { margin-bottom: 10px; padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
   .entry.user { background: #2c3e50; }
+  .feedback { margin-top: 6px; display: flex; gap: 6px; align-items: center; font-size: 12px; opacity: 0.75; }
+  .feedback .mini-btn.on { background: #3d5a80; }
+  .feedback input { flex: 1; background: #1e1f22; color: inherit; border: 1px solid #3a3c40; border-radius: 4px; padding: 3px 6px; }
   .entry.assistant { background: #2b2d31; border: 1px solid #3a3c40; }
   .entry.tool { background: #1f2a24; border: 1px solid #2f4a3a; font-family: "Cascadia Code", Consolas, monospace; }
   .entry.system { background: #2a2620; border: 1px solid #4a4030; color: #d8c9a3; font-style: italic; }
@@ -337,6 +340,8 @@ function renderEvents(events) {
         else if (ev.choices) showTrackChoices(ev);
         else renderEntry(chatLog, 'system', '📍 追蹤', ev.none || ev.problem || '');
       }
+    } else if (ev.channel === 'case') {
+      showFeedback(ev.id);
     } else if (ev.channel === 'gate') {
       showGate(ev);
     } else if (ev.channel === 'system') {
@@ -688,6 +693,42 @@ function answerAsk(a) {
   if (a.yes || !(a.others || []).length) closeRemind();
   else fillAsk({ ask: a.ask, others: a.others, more: a.more });
   pollTracking();
+}
+
+function showFeedback(id) {
+  // 👍／👎（待辦 #114）：放在這一句最後那一則 AI 回覆下面；👎 可以寫一句哪裡不對（不寫也行）。記在這一句的編號下（/api/feedback），AI 看不到；可以改
+  const entry = [...chatLog.querySelectorAll('.entry.assistant')].pop();
+  if (!entry) return;
+  const row = document.createElement('div');
+  row.className = 'feedback';
+  const up = document.createElement('button'), down = document.createElement('button'), note = document.createElement('span');
+  up.textContent = '👍';
+  up.title = '這一則對';
+  down.textContent = '👎';
+  down.title = '這一則不對（可以寫哪裡不對）';
+  [up, down].forEach(b => { b.className = 'mini-btn'; });
+  const send = async (good, text) => {
+    let got;
+    try {
+      const res = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, good, text }) });
+      got = await res.json();
+    } catch (e) { got = { error: '連不到伺服器' }; }
+    up.classList.toggle('on', !!got.ok && good);
+    down.classList.toggle('on', !!got.ok && !good);
+    note.textContent = got.ok ? '記下了' : got.error;
+  };
+  up.onclick = () => { const box = row.querySelector('input'); if (box) box.remove(); send(true, ''); };
+  down.onclick = () => {
+    if (row.querySelector('input')) return;
+    const box = document.createElement('input');
+    box.placeholder = '哪裡不對？（可以不寫，按 Enter 送出）';
+    box.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { const text = box.value; box.remove(); send(false, text); } };
+    row.insertBefore(box, note);
+    box.focus();
+  };
+  [up, down, note].forEach(x => row.appendChild(x));
+  entry.appendChild(row);
+  chatLog.scrollTop = chatLog.scrollHeight;
 }
 
 function showGate(ev) {

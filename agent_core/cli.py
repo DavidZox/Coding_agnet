@@ -147,6 +147,7 @@ def main():
                 if answering:            # 照項目排好的回答（每一項附出處那一行的原文；沒過核對的標出來）
                     shown = dict(parsed, reply=agent.domain_render(parsed) or parsed["reply"])
                     print(f"\n🧠 AI:\n{'-'*30}\n{agent.format_reply_for_console(shown)}\n{'-'*30}")
+                agent.case_reply(shown["reply"] if answering else parsed["reply"], parsed if answering else None)
                 break
 
             # 1. Auto Mode
@@ -296,6 +297,7 @@ def main():
                           + (f"（{decision['reason']}）" if decision.get("reason") else ""))
                 if not ran and decision["action"] not in (GATE_BUTTONS, GATE_PROGRAM):     # 程式照做的（回「對嗎？」）只有網頁有
                     execute_turn()
+                agent.case_end()                 # 一句話一份（cases.py）：這一句（或按了按鈕接著做的那一段）做完了，記一行
                 ran = True
                 if not decision.get("buttons"):
                     break
