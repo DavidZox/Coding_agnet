@@ -7,6 +7,8 @@
   通知（不接車在哪：做完的車可能已經去做別的；最近 BACKGROUND_NOTICES 則，跟背景現況一樣）；好幾個列出來給人挑；對不到照實說、列車與最近的。
 - 開頭寫資料是幾點的（待辦 #85：網頁的資料是讀的時間減掉資料多舊，事件寫讀到的最後一筆的時間；網頁比事件晚 0.3～2 秒）；網頁的資料超過
   LIVE_STALE_SEC 秒沒有新的照實說（不一定是現在）。
+- 網頁的拓樸、即時狀態讀不到 → [ERROR]；只有在走的那一頁讀不到 → 照樣答（位置只照即時狀態，跟網頁背景的追蹤一樣：livestate.Memory.update），
+  開頭照實寫哪一頁、為什麼讀不到（第四十三次）。
 不存檔、不連線：讀網頁（get：路由 → 回應本體，讀不到回 None 或丟例外）與事件資料庫（source：tracking.Events 那幾種讀法，讀不到丟例外）由呼叫的人給
 （技能 status_check、模擬的核對、評測的假世界）。系統的東西只在資料：讀法檔（places、events_db、track）、流程卡、地圖、字典；這裡沒有任何系統的名稱。"""
 from datetime import datetime
@@ -16,7 +18,7 @@ from agent_core.config import BACKGROUND_NOTICES, LIVE_STALE_SEC, TRACK_CHOICES_
 from agent_core.livestate import Memory
 
 ROBOT, THING, CHOICES = "robot", "thing", "choices"     # 對到的是：一台車、流程卡的一個對象、好幾個（給人挑）
-PARTS = ("topology", "state", "moving")                  # 讀一次網頁讀的三個（讀法檔 places 的這三節的 get）
+NEED = ("topology", "state")                             # 讀一次網頁一定要讀到的（讀法檔 places 的這兩節的 get）；在走的（moving）讀不到照樣答
 
 
 def _hms(sec):
@@ -40,19 +42,27 @@ def _db_fail(lead, e):
     return _fail(f"{lead}，讀不到：{_why(e)}。下一步：把這個原因照實告訴使用者（事件資料庫沒開、連線設定或帳號不對）。")
 
 
+def _page(get, path):
+    """讀網頁的一頁 → (回應本體, "")；讀不到、不是 JSON 物件 → (None, 「路由：原因」)。"""
+    try:
+        body = get(path)
+    except Exception as e:          # noqa: BLE001  讀不到：照原因說
+        return None, f"{path}：{_why(e)}"
+    if not isinstance(body, dict):
+        return None, f"{path}：{'讀不到' if body is None else '回應不是 JSON 物件'}"
+    return body, ""
+
+
 def _web(cfg, get):
-    """讀一次網頁（拓樸、即時狀態、在走的）→ ({節: 回應本體}, 讀不到的原因)。"""
+    """讀一次網頁 → ({topology, state, moving}, 拓樸或即時狀態讀不到的原因, 在走的讀不到的原因)。拓樸、即時狀態讀不到 → (None, 原因, "")；
+    在走的讀不到照樣回（moving 是 None）。"""
     got = {}
-    for part in PARTS:
-        path = cfg[part]["get"]
-        try:
-            body = get(path)
-        except Exception as e:      # noqa: BLE001  讀不到：照原因說
-            return None, f"{path}：{_why(e)}"
-        if not isinstance(body, dict):
-            return None, f"{path}：{'讀不到' if body is None else '回應不是 JSON 物件'}"
-        got[part] = body
-    return got, ""
+    for part in NEED:
+        got[part], why = _page(get, cfg[part]["get"])
+        if why:
+            return None, why, ""
+    got["moving"], missing = _page(get, cfg["moving"]["get"])
+    return got, "", missing
 
 
 def _robot(live, target):
@@ -63,10 +73,11 @@ def _robot(live, target):
     return same[0] if len(same) == 1 else None
 
 
-def _when(live, now):
-    """網頁的資料是幾點的；超過 LIVE_STALE_SEC 秒沒有新的照實說。"""
+def _when(live, now, missing):
+    """網頁的資料是幾點的；超過 LIVE_STALE_SEC 秒沒有新的照實說；在走的讀不到照實說（missing：「路由：原因」）。"""
     old = now - live.at
-    return f"網頁的資料是 {_hms(live.at)} 的" + (f"，已經 {int(old)} 秒沒有新的，不一定是現在" if old > LIVE_STALE_SEC else "")
+    return (f"網頁的資料是 {_hms(live.at)} 的" + (f"，已經 {int(old)} 秒沒有新的，不一定是現在" if old > LIVE_STALE_SEC else "")
+            + (f"；在走的路段讀不到（{missing}），位置只照即時狀態" if missing else ""))
 
 
 def _named(text, word, keys, names):
@@ -78,7 +89,7 @@ def _named(text, word, keys, names):
     return text
 
 
-def _robot_answer(parts, live, rid, source, now):
+def _robot_answer(parts, live, rid, source, when):
     fact = live.robots[rid]
     work = fact["work"] or {}
     keys = [k for k in (work.get("package"), work.get("reserved")) if k]
@@ -89,11 +100,11 @@ def _robot_answer(parts, live, rid, source, now):
             say = _named(say, word, keys, names)
         except Exception as e:      # noqa: BLE001  車照樣寫，名字照實說讀不到
             note = f"（{word}的名字讀不到：事件資料庫讀不到，{_why(e)}；上面寫的是編號）"
-    head = f"[PASS] {rid} 現在在哪（{_when(live, now)}）"
+    head = f"[PASS] {rid} 現在在哪（{when}）"
     return {"kind": ROBOT, "key": rid, "say": say, "data_at": live.at, "text": "\n".join([head, say] + ([note] if note else []))}
 
 
-def _thing_answer(parts, live, found, source, now):
+def _thing_answer(parts, live, found, source, now, when):
     flow, maps = parts["flow"], parts["maps"]
     key = found["key"]
     try:
@@ -112,7 +123,7 @@ def _thing_answer(parts, live, found, source, now):
     shown = [n["text"] for n in notices][-BACKGROUND_NOTICES:]
     more = len(notices) - len(shown)
     state = "走到哪" if running else "已經走完" if t.status == "done" else "已經結束"
-    head = f"[PASS] 「{w['name']}」{state}（事件讀到 {_stamp(t.last_ts)}" + (f"、{_when(live, now)}" if running else "") + "）"
+    head = f"[PASS] 「{w['name']}」{state}（事件讀到 {_stamp(t.last_ts)}" + (f"、{when}" if running else "") + "）"
     body = [line] + [f"- 通知：{x}" for x in shown] + ([f"（之前還有 {more} 則通知沒列）"] if more else [])
     return {"kind": THING, "key": key, "name": w["name"], "status": t.status, "line": line, "notices": shown, "data_at": live.at,
             "events_at": t.last_ts, "text": "\n".join([head] + body)}
@@ -126,21 +137,22 @@ def ask(parts, target, source, get, now):
     flow, thing = parts["flow"], parts["flow"]["object"]
     if not target:
         return _fail(f"沒有寫要查哪一個：參數寫車的名字，或{thing}的名字、編號的開頭。")
-    web, why = _web(parts["places"], get)
+    web, why, missing = _web(parts["places"], get)
     if web is None:
         return _fail(f"讀不到網頁 {parts['url']}（{why}）。下一步：把這個原因照實告訴使用者（網頁沒開、位址不對）。")
     live = Memory(parts["places"], parts["words"], web["topology"])
     live.update(now, web["state"], web["moving"])
+    when = _when(live, now, missing)
     rid = _robot(live, target)
     if rid:
-        return _robot_answer(parts, live, rid, source, now)
+        return _robot_answer(parts, live, rid, source, when)
     try:
         rows = source.recent(tracking.codes(flow))
     except Exception as e:          # noqa: BLE001  讀不到事件資料庫：照原因說
         return _db_fail(f"「{target}」不是即時狀態裡的車；要對{thing}得讀事件資料庫", e)
     found = tracking.find(flow, parts["maps"], rows, target)
     if len(found) == 1:
-        return _thing_answer(parts, live, found[0], source, now)
+        return _thing_answer(parts, live, found[0], source, now, when)
     if found:
         listed = "\n".join(f"- {tracking.choice(c)}" for c in found[:TRACK_CHOICES_MAX])
         extra = f"\n（還有 {len(found) - TRACK_CHOICES_MAX} 個沒列）" if len(found) > TRACK_CHOICES_MAX else ""

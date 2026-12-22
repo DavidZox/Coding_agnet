@@ -41,6 +41,8 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 〈問現況〉第四十三次（2026-12-22）：自我測試 `--save-baseline <20261222_085517_phase_check> --only skills`（skills 138：加了 t_no_schedule——網頁只有在走的那一頁讀不到（HTTP 404）照樣答車在哪、開頭寫哪一頁讀不到，即時狀態讀不到照舊 [ERROR]；domain 的 t_status、模擬的 t_status、主對話的 t_eval_background 與 t_eval_now_world 補上這一輪的三處，數量不變；設計筆記 2.252）。
+- 〈問現況〉第四十一次（2026-12-21，commit 23b2562）：skills 137（status 組 5 項）、domain 91（t_status）、模擬的調度系統 15（t_status）；設計筆記 2.249。
 - 〈問轉推〉離線做好（2026-12-21）：自我測試 `--save-baseline <20261221_102703_phase_check> --only skills,domain_selftest`（domain 90：加了 t_playbook_ends——手冊的結束（選填、寫錯指出結束那一行、結束的代碼要帶著對象的欄位）；t_asked——照 S1 的樣子轉成推來的格式照手冊查；t_asked_same_as_pushed——交給推來那一套，已知與【原因】一字不差；t_asked_errors；t_asked_generic——假的第二個系統；t_eventdb_asked——對象的紀錄、那一筆之前的、欄位出現過的值三種讀法。skills 132：加了 handbook 組 4 項——參數、服務、讀不到資料庫、假的讀法的 [PASS]；設計筆記 2.246）。
 - 〈role〉第三十一次：程式核對後交回的提醒改成系統（2026-12-21）：自我測試 `--save-baseline <20261221_024638_phase_check> --only chat_selftest,integrity`（chat 27：加了 t_check_reminder_system——列了編號漏答的【系統核對】網頁與 CLI 都用系統的角色接、動態區接在它後面、〈這段對話〉與壓縮時留下的使用者原話不收它、摘要與存檔標 [harness]；t_claim、t_promise 改成看提醒的角色是系統；integrity 18：加了 t_reply_check_role——接 reply_check 的每一個地方（CLI、網頁、評測的兩個 worker）都用 program_message）。
 - 〈role〉第二十七次：交回重挑的三處（2026-12-20）：自我測試 `--save-baseline <20261220_231131_phase_check> --only gate_selftest`（gate 14：加了 t_kind——編號跟 action 對不上（挑了不清楚、自己做或一般對話卻寫交辦）再問一次；t_unmatched、t_recall、t_log 加程式的話是系統的、動態區接在哪一則、重挑不收問先前的；設計筆記 2.244）。

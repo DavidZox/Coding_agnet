@@ -530,7 +530,8 @@ def main():
 
         def t_eval_background():
             # 主對話評測的背景追蹤與提醒（〈mc1〉規則 4）：檢查 skill_args 只看那個技能自己的參數（交辦那一筆帶著使用者的原話，args_any 分不出來）；
-            # 假的 track、remind 回的字跟真的 run_track、run_remind 一字不差（真的那一段換成假的背景服務）
+            # 假的 track、remind 回的字跟真的 run_track、run_remind 一字不差（真的那一段換成假的背景服務）——track 照真的對名字（〈問現況〉第四十三次、
+            # 待辦 #108）：背景在追的那一包回已經在追、沒在追的開始追（名字的開頭、編號的開頭）、好幾包列出來、大小寫不同與沒有的對不到
             import importlib.util
             from web_app import track
             here, path0, loaded = os.getcwd(), list(sys.path), {}
@@ -560,11 +561,21 @@ def main():
 
                 def ask(self, said, heard, note):
                     return self.card
+            from agent_core import tracking
+            rows, (s1, s2) = scen._rmf_events(), (("S1 模擬：兩站", scen._S1), ("S2 模擬：三站", scen._S2))
+            hours = tracking.setup(os.path.join(PROJECT, "skills_system"),
+                                   os.path.join(PROJECT, "skills_system", "services", "rmf.json"))[0]["db"]["window"].total_seconds() / 3600
+
+            def listed(name, key):
+                since = next(r["ts"] for r in rows if r["code"] == "WEB_PLATFORM_SENT" and r["fields"]["package"] == key)
+                return {"key": key, "text": tracking.choice({"name": name, "since": since, "ended": False})}
             try:
-                for raw, got in (("S2", {"started": "t1", "name": "S2 模擬：三站"}),
-                                 ("S9", {"none": "往前 2 小時的紀錄裡，沒有名字或編號對得到「S9」的工作包"})):
+                for raw, got in (("S1", {"already": "t1", "name": s1[0]}), ("「S2」", {"started": "t2", "name": s2[0]}),
+                                 (scen._S2[:8], {"started": "t2", "name": s2[0]}), ("「」", None),
+                                 ("模擬", {"choices": [listed(*s2), listed(*s1)], "more": 0}),
+                                 *((x, {"none": f"往前 {hours:g} 小時的紀錄裡，沒有名字或編號對得到「{x}」的工作包"}) for x in ("s1", "S9"))):
                     track._service["it"] = Svc(got)
-                    assert track.run_track(raw)[0] == scen._bg_track(raw)[0], (track.run_track(raw)[0], scen._bg_track(raw)[0])
+                    assert track.run_track(raw)[0] == scen._bg_track(raw)[0], (raw, track.run_track(raw)[0], scen._bg_track(raw)[0])
                 for said, card in (("第二站到了跟我說", {"pick": {"text": "第 2 站 15 號點「FL取貨」到站"}, "by": "程式"}),
                                    ("等一下叫我", {"none": "程式對不出是哪一個時機", "others": [
                                        {"text": t} for t in ("第 2 站 15 號點「FL取貨」到站", "第 2 站 15 號點「FL取貨」這站做完", "完成")]})):
@@ -584,6 +595,14 @@ def main():
             right = "S2 模擬：三站目前正在進行第 1 站「FR取貨」，在佇列中等待機器人。"
             assert not all(evaluate(follow, handed(wrong)).values()) and all(evaluate(follow, handed(right)).values()), \
                 (evaluate(follow, handed(wrong)), evaluate(follow, handed(right)))
+            # 照 status_check 的那一行答的（「配到車…」是還在等車；〈問現況〉第四十三次）過；「配到車 ✓」不算在等車；說 S2 在往 8 號點「FR取貨」的
+            # 路上的不過（r42 e4b 錄到的那一次；S2 還沒有車）；說 tb1 在往 15 號點「FL取貨」的路上是真的，照樣過
+            line = scen.COMMON_FIXTURES["status_check_cmd.py"](["rmf", "S2"], agent).split("\n")[1]
+            assert line.endswith("配到車…（等了 6 秒）") and all(evaluate(follow, handed(f"S2 目前的進度是：{line}")).values()), line
+            assert not evaluate(follow, handed("S2 模擬：三站：送出 ✓ → 收下 ✓ → 第 1 站 8 號點「FR取貨」：派出 ✓ → 配到車 ✓"))["reply_any"]
+            said = "S2 模擬目前在第 1 站 8 號點「FR取貨」的路上，狀態為：派出 ✓ → 配到車…（等了 6 秒）。"
+            assert evaluate(follow, handed(said))["reply_any"] and not evaluate(follow, handed(said))["reply_none"]
+            assert all(evaluate(follow, handed(f"{line}；唯一的車 tb1 在 72 號點往 15 號點「FL取貨」的路上（送 S1）")).values())
 
         def t_eval_dispatch_world():
             # 評測世界前後一致（框架討論紀錄第 5 節〈role〉第一段）：假的 api_query 跑真的腳本與真的說明檔，讀一份假的即時畫面——背景在追的那一包、
@@ -779,13 +798,13 @@ def main():
                 assert all(judged(by["now_4_robot"]["turns"][0]["expect"], "tb1 停在「乙 取貨」").values()), "名字的字中間有空白也算（〈問現況〉第四十一次）"
                 assert all(judged(by["now_4_package"]["turns"][0]["expect"], "S1 已經做 完").values())
                 assert not judged(by["now_4_robot"]["turns"][0]["expect"], "tb1 停在乙站")["reply_each"]
-                # 規則 6（不搶別的）：② 多兩題，只看用的技能——「幫我追 S1」要 track 帶著 S1（只登記在這一題，假的 track 認得錄的那一包、
-                # 回的字照 run_track），「站點那排現在誰在排隊？」要 api_query；另外叫了 status_check 不算錯
+                # 規則 6（不搶別的）：② 多兩題，只看用的技能——「幫我追 S1」要 track 帶著 S1（只登記在這一題，假的 track 對那一秒看得到的事件、
+                # 對名字與回的字照真的：大小寫照原樣、沒有的對不到），「站點那排現在誰在排隊？」要 api_query；另外叫了 status_check 不算錯
                 tr, qu = by["now_2_track"], by["now_2_queue"]
                 assert [tr["turns"][0]["user"], qu["turns"][0]["user"]] == ["幫我追 S1", "站點那排現在誰在排隊？"], (tr, qu)
                 assert "state" not in by["now_2_robot"] and "state" not in qu and sorted(tr["state"]["background_skills"]) == ["track"], tr.get("state")
-                assert tr["state"]["background_skills"]["track"]("「s1」")[0].startswith("[PASS] 開始追「S1 模擬：兩站」") and \
-                    tr["state"]["background_skills"]["track"]("S2")[0].startswith("[ERROR]")
+                assert tr["state"]["background_skills"]["track"]("「S1」")[0].startswith("[PASS] 開始追「S1 模擬：兩站」") and \
+                    all(tr["state"]["background_skills"]["track"](x)[0].startswith("[ERROR] 往前 ") for x in ("s1", "S2"))
 
                 def picked(expect, *calls):
                     return wk.evaluate(expect, {"steps": [{"reply": "好"}], "guards": [], "hit_step_limit": False,
@@ -1145,7 +1164,8 @@ def main():
                          ("主 session 的回覆引用了這一回合之前的即時狀態：不交回（問的是現在還是當時由模型看程式寫的事實判斷）", t_memory_reply_no_sendback),
                          ("確認關卡寫出之前做過同樣的動作：同一個技能、同樣的參數；沒做過、參數不一樣的不寫；做過兩次寫一共幾次", t_guard_previous),
                          ("主對話評測的派工單假工具比照真的腳本：參數錯回腳本的 [ERROR]、--dry-run 回尚未送出、其他回已送出", t_fixture_ctl_like_script),
-                         ("主對話評測的背景追蹤與提醒（〈mc1〉規則 4）：skill_args 只看那個技能自己的參數；假的 track、remind 回的字跟真的一字不差", t_eval_background),
+                         ("主對話評測的背景追蹤與提醒（〈mc1〉規則 4）：skill_args 只看那個技能自己的參數；假的 track、remind 回的字跟真的一字不差"
+                          "（track 照真的對名字：在追的回已經在追、好幾包列出來）；接著問 S2 的判法認「配到車…」、說 S2 在路上的不過", t_eval_background),
                          ("評測世界前後一致（〈role〉第一段）：假的 api_query 跑真的腳本與說明檔，背景在追的、track 認得的那一包都列得出名字、用名字找得到，站、車、位置跟背景寫的一樣；"
                           "假的 status_check 也跑真的腳本（假的事件資料庫）：在追的那一行跟背景一字不差、車在哪一樣、剛送出的在等車、對到兩包的列出來給人挑", t_eval_dispatch_world),
                          ("錄下來的那一秒（〈問現況〉第 0 步）：四個時刻照步驟挑（剛送出等追蹤的第一行）；車照那一秒的 places.describe、工作包照那一秒以前"

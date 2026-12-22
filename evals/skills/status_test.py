@@ -1,5 +1,5 @@
 """status_check（一台車現在在哪、一個工作走到哪；框架討論紀錄〈問現況〉）：參數、每一種 [ERROR] 的寫法（第一行、原因與下一步）、讀不到網頁與事件資料庫
-照實說（不連真的：網頁指到沒有服務的 port、連線設定檔裡沒有那個名稱）、問車不用事件資料庫、[PASS] 的寫法（換成假的技能書、網頁與事件，
+照實說（不連真的：網頁指到沒有服務的 port、連線設定檔裡沒有那個名稱）、問車不用事件資料庫、只有在走的那一頁讀不到照樣答、[PASS] 的寫法（換成假的技能書、網頁與事件，
 在同一個行程裡跑）。對名字、車那一句、進度那一行與通知的細節在 evals/domain/selftest.py 的 t_status。"""
 import importlib
 import json
@@ -95,6 +95,26 @@ def t_db_unreachable():
         os.environ.clear()
         os.environ.update(keep)
         shutil.rmtree(d, ignore_errors=True)
+
+
+def t_no_schedule():
+    """網頁只有在走的那一頁讀不到（例：那個版本的網頁沒有 /api/schedule，HTTP 404）：照樣答車在哪（位置只照即時狀態），開頭寫哪一頁、
+    為什麼讀不到；拓樸或即時狀態讀不到照舊 [ERROR]（第四十三次）"""
+    import urllib.error
+    m = _module()
+    pages = _web("amr_07")
+
+    def get(path, gone="/api/schedule"):
+        if path == gone:
+            raise urllib.error.HTTPError(f"http://127.0.0.1:9{path}", 404, "Not Found", None, None)
+        return pages(path)
+    out = m.main(["rmf", "amr_07"], source=_Events([]), get=get)
+    lines = out.split("\n")
+    assert lines[0].startswith("[PASS] amr_07 現在在哪（網頁的資料是 ") and lines[0].endswith(
+        " 的；在走的路段讀不到（/api/schedule：HTTPError: HTTP Error 404: Not Found），位置只照即時狀態）") \
+        and lines[1].startswith("amr_07：停在 5 號點「停靠位」") and len(lines) == 2, out
+    out = m.main(["rmf", "amr_07"], source=_Events([]), get=lambda path: get(path, "/api/resources"))
+    assert_error(out, "讀不到網頁 ", "（/api/resources：HTTPError: HTTP Error 404: Not Found）", "下一步：把這個原因照實告訴使用者")
 
 
 class _Events:

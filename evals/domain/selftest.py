@@ -2989,7 +2989,7 @@ def main():
             # 地圖、讀法與字典）照同一份程式答——車照 places.describe 那一句（手上、保留給的那一張寫名字；沒有工作不讀事件；讀不到事件時寫編號、附一句；
             # 大小寫不同只有一台的也算）；訂單照追蹤的那一行（跟背景的追蹤同一秒那一則一樣；做完、結束的不接車在哪）與通知（出事、完成、結束，不接車在哪；
             # 最近 BACKGROUND_NOTICES 則）；開頭寫資料是幾點的（網頁：讀的時間減掉多舊；事件：讀到的最後一筆），太舊照實說；好幾張列出來、
-            # 對不到列車與最近的；沒寫、網頁讀不到、事件資料庫讀不到照原因說
+            # 對不到列車與最近的；只有在走的那一頁讀不到照樣答、開頭照實寫；沒寫、網頁讀不到、事件資料庫讀不到照原因說
             from datetime import datetime, timedelta, timezone
             from agent_core import datamap, flowcards, places, status, tracking
             from agent_core.config import BACKGROUND_NOTICES, LIVE_STALE_SEC
@@ -3094,14 +3094,26 @@ def main():
             got = status.ask(parts, "第一單", FakeEvents(jams, n=len(jams)), get, now)
             assert len(got["notices"]) == BACKGROUND_NOTICES and got["notices"][-1].endswith(f"（belt={BACKGROUND_NOTICES + 1}）") \
                 and got["text"].endswith("（之前還有 2 則通知沒列）"), got["text"]
+            # 只有在走的那一頁讀不到（第四十三次）：照樣答，位置只照即時狀態（跟背景的追蹤一樣），開頭寫哪一頁、為什麼讀不到；還在走的訂單也一樣
+            web["/v1/motion"], src.n = None, 8
+            alone = {f["robot"]: f["text"] for f in places.describe(wms_cfg, wms_words, wms_topo, fleet, None)[0]}
+            got = status.ask(parts, "c1", src, get, now)
+            assert got["text"] == (f"[PASS] c1 現在在哪（網頁的資料是 {hms(9.7)} 的；在走的路段讀不到（/v1/motion：讀不到），位置只照即時狀態）\n"
+                                   + alone["c1"].replace("訂單 ord-0001", "訂單「第一單」")) and alone["c1"] != said["c1"], got["text"]
+            got = status.ask(parts, "第一單", src, get, now)
+            assert got["text"].split("\n")[0] == (f"[PASS] 「第一單」走到哪（事件讀到 {hms(9)}、網頁的資料是 {hms(9.7)} 的；"
+                                                  "在走的路段讀不到（/v1/motion：讀不到），位置只照即時狀態）") and "｜c1 沒有位置的資料" in got["line"], got
+            web["/v1/motion"] = []
+            assert "；在走的路段讀不到（/v1/motion：回應不是 JSON 物件）" in status.ask(parts, "c1", src, get, now)["text"]
+            web["/v1/motion"] = {"carts": []}
             # 例外
             assert status.ask(parts, " 『』 ", src, get, now)["text"] == "[ERROR] 沒有寫要查哪一個：參數寫車的名字，或訂單的名字、編號的開頭。"
-            web["/v1/motion"] = None
-            assert status.ask(parts, "c1", src, get, now)["text"] == ("[ERROR] 讀不到網頁 http://127.0.0.1:9（/v1/motion：讀不到）。"
+            web["/v1/fleet"] = None
+            assert status.ask(parts, "c1", src, get, now)["text"] == ("[ERROR] 讀不到網頁 http://127.0.0.1:9（/v1/fleet：讀不到）。"
                                                                     "下一步：把這個原因照實告訴使用者（網頁沒開、位址不對）。")
-            web["/v1/motion"] = []
-            assert "（/v1/motion：回應不是 JSON 物件）" in status.ask(parts, "c1", src, get, now)["text"]
-            web["/v1/motion"] = {"carts": []}
+            web["/v1/fleet"] = []
+            assert "（/v1/fleet：回應不是 JSON 物件）" in status.ask(parts, "c1", src, get, now)["text"]
+            web["/v1/fleet"] = fleet
 
             def boom(path):
                 raise ConnectionRefusedError(111, "Connection refused")

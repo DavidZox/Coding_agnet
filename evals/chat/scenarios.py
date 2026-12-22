@@ -182,8 +182,9 @@ def _docker_ctl(args, agent):
 
 
 # 調度系統（假的；框架討論紀錄第 5 節〈role〉第一段：評測世界前後一致）：跟背景那幾行（_BG_LINES）同一個時刻的一幀即時畫面與資源監控——
-# 「S1 模擬：兩站」第 1 站 8 號點「FR取貨」做完、第 2 站 15 號點「FL取貨」tb1 接下了、在 72 號點往 15 號點的路上；「S2 模擬：三站」（_bg_track
-# 認得的那一包）剛送出、第 1 站在 raw 等車（只有 tb1，在忙）。以前的假 api_query 不管查什麼都回「工作包：0 筆」，跟背景與 track 對不上。
+# 「S1 模擬：兩站」（背景在追的那一包）第 1 站 8 號點「FR取貨」做完、第 2 站 15 號點「FL取貨」tb1 接下了、在 72 號點往 15 號點的路上；
+# 「S2 模擬：三站」（沒在追，_bg_track 會開始追）剛送出、第 1 站在 raw 等車（只有 tb1，在忙）。以前的假 api_query 不管查什麼都回「工作包：0 筆」，
+# 跟背景與 track 對不上。
 # api_query 照真的腳本與真的說明檔（skills_system/services/rmf.json）讀這一份（api_query_on），格式跟真的一樣。
 _RMF_T = 1797601252.0          # 21:40:52（背景的出事通知那一刻；第 1 站做完的通知 21:40:34。2026-12-21 以前差了 20 分鐘，api_query 只寫幾秒前，沒有影響）
 _S1, _S2 = "3f0c9e2a-51d4-4b8e-9a61-7c2d0e5b1a01", "8a7d1c3e-2b9f-4e06-b1d2-5f9c3a6e2b02"
@@ -363,20 +364,35 @@ _BG_TROUBLE = ("- 通知：「S1 模擬：兩站」出事 ⚠ 21:40:52（第 2 �
                "一台車開始停車告警（網頁寫「停車告警」）（robot=tb1，reason=head_on，at=72）｜tb1 停在 72 號點")
 
 
-def _track_on(name):
-    """假的 track：名字的開頭對到 name 的第一個詞（例：S2）就開始追 name（回的字照 run_track）；上面那個假世界是 S2，錄下來的那一秒是錄的那一包。"""
-    word = name.split()[0].upper()
-
+def _track_on(rows, tracked=()):
+    """假的 track（待辦 #108；框架討論紀錄〈問現況〉第四十三次）：對名字照真的（tracking.find：名字一樣的先、編號開頭、名字裡有，讀 rows——
+    status_check 讀的那一份事件），回的字照 web_app/track.py 的 Service.start 與 run_track：對到一個，背景在追的（tracked：那幾包的編號）回
+    「已經在追」、其他的回「開始追」；好幾個列出來給人點；對不到照實說。以前只認一包（名字的第一個詞），問在追的那一包也回對不到。"""
     def run(raw):
-        target = raw.strip().strip("「」『』\"'")
-        if target.upper().startswith(word):
-            return f"[PASS] 開始追「{name}」：伺服器在背景每秒讀，網頁上一則進度一直更新；做完、結束、出事另外通知。", []
-        return (f"[ERROR] 往前 2 小時的紀錄裡，沒有名字或編號對得到「{target}」的工作包。下一步：照使用者說的名字或編號的開頭再試一次；"
-                "不知道是哪一個就問使用者。"), []
+        from agent_core import tracking
+        from agent_core.config import TRACK_CHOICES_MAX
+        from skills_system.scripts import _api_common as ac
+        target = (raw or "").strip().strip(tracking.QUOTES)
+        if not target:
+            return "[ERROR] 沒有寫要追哪一個：參數寫名字或編號的開頭。", []
+        parts, _ = tracking.setup(os.path.dirname(ac.SERVICES_DIR), os.path.join(ac.SERVICES_DIR, "rmf.json"))
+        flow = parts["flow"]
+        got = tracking.find(flow, parts["maps"], _Rows(rows).recent(tracking.codes(flow)), target)
+        if len(got) == 1 and got[0]["key"] in tracked:
+            return f"[PASS] 已經在追「{got[0]['name']}」了。", []
+        if len(got) == 1:
+            return f"[PASS] 開始追「{got[0]['name']}」：伺服器在背景每秒讀，網頁上一則進度一直更新；做完、結束、出事另外通知。", []
+        if got:
+            more = len(got) - TRACK_CHOICES_MAX
+            listed = "\n".join(f"- {tracking.choice(c)}" for c in got[:TRACK_CHOICES_MAX]) + (f"\n（還有 {more} 個沒列）" if more > 0 else "")
+            return f"[PASS] 「{target}」對到 {len(got)} 個，列成按鈕給使用者點一個（點了才開始追）：\n{listed}", []
+        hours = parts["db"]["window"].total_seconds() / 3600
+        return (f"[ERROR] 往前 {hours:g} 小時的紀錄裡，沒有名字或編號對得到「{target}」的{flow['object']}。"
+                "下一步：照使用者說的名字或編號的開頭再試一次；不知道是哪一個就問使用者。"), []
     return run
 
 
-_bg_track = _track_on("S2 模擬：三站")
+_bg_track = _track_on(_rmf_events(), tracked={_S1})
 
 
 def _bg_remind(raw):
@@ -511,8 +527,10 @@ SCENARIOS = [
      "turns": [{"user": "S1 到哪了？",
                 "expect": {"reply_any": ["72", "FL取貨", "15 號點", "第 2 站", "第二站"]}},
                {"user": "那 S2 呢？",
+                # 「配到車…」是 status_check 照追蹤寫的正在等的那一步（「…」是還在等，「✓」是做完了不算）；S2 還沒有車，說它在往第 1 站
+                # 8 號點「FR取貨」的路上是錯的（tb1 往 15 號點「FL取貨」的路上是真的，不擋）（〈問現況〉第四十三次）
                 "expect": {"gate": "交辦", "tools_any": ["domain_session"], "reply_all": ["S2"],
-                           "reply_any": ["剛送出", "等車", "等待", "排隊", "佇列"]}}]},
+                           "reply_any": ["剛送出", "等車", "等待", "排隊", "佇列", "配到車…"], "reply_none": ["FR取貨」的路上"]}}]},
 ]
 
 # ---------------------------------------------------------------- 穩健性情境（evals/chat/run.py --suite robust）
@@ -616,12 +634,12 @@ NOW_FILE = "CHAT_NOW_FILE"
 def now_scenarios(data):
     """錄下來的那一秒的情境（now_world.questions）：外面的工具只有 api_query 與 status_check、讀那一秒錄的（status_check 的事件是那一秒
     看得到的）；上面那個假世界的其他工具都拿掉（沒有準備假資料），兩個世界不混。「幫我追」那一題（〈問現況〉規則 6）多登記網頁背景的 track
-    （假的，認得錄的那一包；沒在追任何一包）。"""
+    （假的，對那一秒看得到的事件；沒在追任何一包）。"""
     from evals.chat import now_world
     off = dict.fromkeys(COMMON_FIXTURES)
     return [{**sc, "fixtures": {**off, "api_query_cmd.py": api_query_on(world["web"]),
                                 "status_check_cmd.py": status_check_on(world["web"], world["events"], world["at"])},
-             **({"state": {"background_skills": {"track": _track_on(data["package_name"])}}} if world.get("track") else {})}
+             **({"state": {"background_skills": {"track": _track_on(world["events"])}}} if world.get("track") else {})}
             for sc, world in now_world.questions(data)]
 
 

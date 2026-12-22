@@ -49,7 +49,7 @@ def sources(spec):
 
 
 def build(run_dir):
-    """錄的那一次 → 跑之前就定的資料（存得成 JSON）：{run, robot, package（問的時候叫它的，例 S1）, package_name（追蹤寫的名字）, domain, events,
+    """錄的那一次 → 跑之前就定的資料（存得成 JSON）：{run, robot, package（問的時候叫它的，例 S1）, domain, events,
     moments: [{label, at, clock, sources, robot, package}]}；
     robot、package 是 {question, said（程式寫的那一句、追蹤那一行）, groups（每一組至少寫到一個）}；events 是錄的事件，每一筆加上看得到的時間
     （seen）。錄的缺東西 raise ValueError（缺哪個、怎麼補）。"""
@@ -130,7 +130,7 @@ def build(run_dir):
     for label, row in picks:
         clock = datetime.fromtimestamp(row["at"]).strftime("%H:%M:%S")
         got = [[kind, path, body(row, path, f"{label} {clock}")] for kind, path in srcs]
-        got += [["get", path, row[sim.route_name(path)]["body"]] for path in (cfg[k]["get"] for k in status.PARTS)
+        got += [["get", path, row[sim.route_name(path)]["body"]] for path in (cfg[k]["get"] for k in (*status.NEED, "moving"))
                 if ("get", path) not in srcs and (row.get(sim.route_name(path)) or {}).get("status") == 200]
         mv = row.get(moving) or {}
         facts, _ = places.describe(cfg, words, topo, body(row, cfg["state"]["get"], f"{label} {clock}"),
@@ -155,7 +155,7 @@ def build(run_dir):
         out.append({"label": label, "at": row["at"], "clock": clock, "sources": got,
                     "robot": {"question": f"{robot} 現在在哪？", "said": fact["text"], "groups": spots},
                     "package": {"question": f"{package} 到哪了？", "said": line["line"], "groups": steps}})
-    return {"run": str(run), "robot": robot, "package": package, "package_name": progress[-1]["view"]["name"], "domain": DOMAIN,
+    return {"run": str(run), "robot": robot, "package": package, "domain": DOMAIN,
             "events": events, "moments": out}
 
 

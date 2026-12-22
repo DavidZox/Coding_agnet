@@ -50,9 +50,9 @@
   "total": 15
  },
  "skills": {
-  "label": "〈問現況〉第四十一次：技能 status_check（技能 +5、domain t_status、rmf_sim t_status）（2026-12-21）",
-  "passed": 137,
-  "total": 137
+  "label": "〈問現況〉第四十三次：網頁只有在走的那一頁讀不到照樣答（技能 +1：t_no_schedule）（2026-12-22）",
+  "passed": 138,
+  "total": 138
  },
  "skills_sandbox": {
   "label": "凍結工具的自我測試：api 組加 t_rmf_hidden_fields（12-12 加的，整理之後第一次跑 --tools）（2026-12-18）",

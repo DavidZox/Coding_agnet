@@ -692,8 +692,8 @@ def t_status():
         # 規則 1：每一秒問車與那一包，跟同一秒的位置那一句、背景的追蹤那一則一樣（送出看得到之前 21 秒對不到那一包；走完之後 20 秒）
         got = sim.status_report(run, meta)
         assert got['problems'] == [], got['problems']
-        assert {k: got[k] for k in ('seconds', 'robots', 'package', 'before', 'done', 'no_web')} == {
-            'seconds': 281, 'robots': 562, 'package': 260, 'before': 21, 'done': 20, 'no_web': 0}, got
+        assert {k: got[k] for k in ('seconds', 'robots', 'package', 'before', 'done', 'no_web', 'no_moving')} == {
+            'seconds': 281, 'robots': 562, 'package': 260, 'before': 21, 'done': 20, 'no_web': 0, 'no_moving': 0}, got
         assert got['examples']['robot_on_road'] == f'[PASS] amr_07 現在在哪（網頁的資料是 {hms(100)} 的）\n{road}', got['examples']
         assert got['examples']['package_done'] == f'[PASS] 「S1 模擬」已經走完（事件讀到 {hms(260)}）\n{last}\n{done}', got['examples']
         # 答錯了各指出：車的句子還是編號、開頭沒寫網頁的資料時間、背景還沒開始追就對到那一包、走完的通知少了、走著的那一行跟背景不一樣
@@ -713,6 +713,25 @@ def t_status():
         assert (got['problems'], got['no_web'], got['robots']) == ([], 1, 560), got
         assert any('網頁沒錄到，要說讀不到網頁' in p for p in answered(
             lambda g, t: {**g, 'text': g['text'].replace('[ERROR] 讀不到網頁', '[PASS] 看起來沒事')}, run, meta)), '網頁沒錄到'
+        # 只有在走的（排程）沒錄到的那一秒：照樣答（位置只照即時狀態）、開頭寫那一頁讀不到（第四十三次）；沒寫、或沒缺卻寫了都指出
+        cut = json.loads(lines[105])
+        cut['schedule'] = {'status': 404, 'error': 'HTTP Error 404: Not Found'}
+        (run / 'api' / 'live.jsonl').write_text('\n'.join(lines[:105] + [json.dumps(cut)] + lines[106:]) + '\n', encoding='utf-8')
+        got = sim.status_report(run, meta)
+        assert (got['problems'], got['no_web'], got['no_moving'], got['robots']) == ([], 0, 1, 562), got
+        note, seen = '；在走的路段讀不到（/api/schedule：讀不到），位置只照即時狀態）', {}
+
+        def keep(g, t):
+            if note in g['text']:
+                seen.setdefault(t, g['text'])
+            return g
+        assert answered(keep, run, meta) == [] and sorted(seen) == ['S1 模擬', 'amr_07', 'amr_08'], seen
+        assert seen['amr_07'].split('\n')[0] == f'[PASS] amr_07 現在在哪（網頁的資料是 {hms(105)} 的{note}', seen
+        assert seen['S1 模擬'].split('\n')[0].endswith(f'網頁的資料是 {hms(105)} 的{note}'), seen
+        assert any('（在走的沒錄到，開頭要寫）' in p for p in answered(
+            lambda g, t: {**g, 'text': g['text'].replace(note, '）')}, run, meta)), '沒寫在走的那一頁讀不到'
+        assert any('問 amr_07：要' in p for p in answered(
+            lambda g, t: {**g, 'text': g['text'].replace(' 的）', ' 的' + note, 1)} if g['kind'] == 'robot' else g, run, meta)), '沒缺卻寫了'
         (run / 'api' / 'live.jsonl').write_text('\n'.join(lines) + '\n', encoding='utf-8')
         # 規則 9：實際跑時問的（每一站在路上一次、做完 STATUS_SETTLE 秒之後一次），跟那幾秒錄的與跟著跑的追蹤（tracking/）比
         parts, moments, asked = sim.status_parts(), {at(105): '1:路上', at(215): '2:路上', at(260 + sim.STATUS_SETTLE + 1): '完成'}, []

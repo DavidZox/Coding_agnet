@@ -1668,6 +1668,11 @@ def status_head(robot: str, data_at: float) -> str:
     return f'[PASS] {robot} 現在在哪（網頁的資料是 {datetime.fromtimestamp(data_at).strftime("%H:%M:%S")} 的'
 
 
+def status_missing(cfg: dict) -> str:
+    """在走的那一頁讀不到時開頭要有的那一段（agent_core/status.py 的 _when）。"""
+    return f'；在走的路段讀不到（{cfg["moving"]["get"]}：'
+
+
 def data_time(parts: dict, state: dict, at: float) -> float:
     """網頁的資料是幾點的：讀的時間減掉資料多舊（讀法檔 state.age；沒有、不對當成剛讀的，同 livestate.Memory）。"""
     age = state.get(parts['places']['state']['age'] or '')
@@ -1678,7 +1683,8 @@ def status_report(run_dir: Path, meta: dict) -> dict:
     """問現況（〈問現況〉規則 1）：重播（replay；tracking_status/）的每一秒，用技能的那一份（agent_core/status.py）問每一台車與送的那一包，
     跟同一秒比——車：status_said 那一句、開頭寫那一秒網頁的資料時間；那一包：背景的追蹤還沒開始時也對不到（不是 [PASS]），開始之後還在走的
     那一行等於背景同一秒的那一則（Board.view：同一份紀錄、同一份即時狀態），走完的那一行與通知等於背景最後那一則與通知去掉「｜車在哪」，
-    通知最多 BACKGROUND_NOTICES 則。→ {seconds, robots, package, before, done, examples, problems}。"""
+    通知最多 BACKGROUND_NOTICES 則。即時狀態沒錄到的那一秒要說讀不到網頁（no_web）；只有在走的沒錄到照樣答、開頭寫那一頁讀不到（no_moving；
+    第四十三次）。→ {seconds, robots, package, before, done, no_web, no_moving, examples, problems}。"""
     parts = status_parts()
     cfg, name, package = parts['places'], meta['document']['task'], meta['package']
     fields = flowcards.fields_to(parts['maps'], parts['flow']['object'])
@@ -1687,18 +1693,23 @@ def status_report(run_dir: Path, meta: dict) -> dict:
     def each(board: tracking.Board, source, get, at: float) -> None:
         count['seconds'] += 1
         topo, state, moving = (get(cfg[k]['get']) for k in ('topology', 'state', 'moving'))
-        if not isinstance(state, dict) or not isinstance(moving, dict):
+        if not isinstance(state, dict):
             count['no_web'] += 1
             got = status.ask(parts, meta['robot'], source, get, at)
             problems.extend([] if got['text'].startswith('[ERROR] 讀不到網頁') else [f'{at:.1f} 網頁沒錄到，要說讀不到網頁：{got["text"]}'])
             return
+        if not isinstance(moving, dict):
+            count['no_moving'] += 1
+            moving = None
         named = any(r['code'] == parts['flow']['label'][0] and any(str((r.get('fields') or {}).get(f)) == package for f in fields)
                     for r in source.visible())
         for robot, want in status_said(parts, meta, topo, state, moving, named).items():
             got, head = status.ask(parts, robot, source, get, at), status_head(robot, data_time(parts, state, at))
             count['robots'] += 1
-            if got.get('say') != want or not got['text'].startswith(head):
-                problems.append(f'{at:.1f} 問 {robot}：要「{head}…」「{want}」，是「{got["text"]}」')
+            missing = status_missing(cfg) in got['text'].split('\n')[0]
+            if got.get('say') != want or not got['text'].startswith(head) or missing != (moving is None):
+                problems.append(f'{at:.1f} 問 {robot}：要「{head}…」{"（在走的沒錄到，開頭要寫）" if moving is None else ""}「{want}」，'
+                                f'是「{got["text"]}」')
             if robot == meta['robot'] and WAY_RE.search(want):
                 examples.setdefault('robot_on_road', got['text'])
         view, got = status_view(board, package), status.ask(parts, name, source, get, at)
@@ -1716,7 +1727,7 @@ def status_report(run_dir: Path, meta: dict) -> dict:
     replay(run_dir, meta, run_dir / 'tracking_status', each=each)
     problems += [] if count['robots'] and count['package'] and count['done'] else [f'有一種沒問到（{dict(count)}）']
     problems = list(dict.fromkeys(problems))
-    return {**{k: count[k] for k in ('seconds', 'robots', 'package', 'before', 'done', 'no_web')}, 'examples': examples,
+    return {**{k: count[k] for k in ('seconds', 'robots', 'package', 'before', 'done', 'no_web', 'no_moving')}, 'examples': examples,
             'problems': problems[:20] + ([f'另外還有 {len(problems) - 20} 個'] if len(problems) > 20 else [])}
 
 
