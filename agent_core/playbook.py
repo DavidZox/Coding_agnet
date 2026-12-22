@@ -1,5 +1,5 @@
-"""排查手冊（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：系統推來的事件照手冊查（agent_core/pushed.py）。
-內容只在手冊——一個系統一份、人看得懂的 .md（skills_system/<HANDBOOKS_DIRNAME>/<系統>.md），一類事件一節，每一節一張查法表、一張建議表，
+"""排查手冊——領域手冊的「推來的事件」那一部分（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉、〈領域手冊〉）：系統推來的事件照手冊查
+（agent_core/pushed.py）。內容只在手冊——一個領域一份、人看得懂的 .md（skills_system/<領域>/<HANDBOOK_NAME>），一類事件一節，每一節一張查法表、一張建議表，
 寫法寫在手冊的開頭。這裡是通用的骨架：讀手冊、找到跟推來的事件對得上的那一節、照查法表一列一列在資料夾的 log 裡挑行（key=value 的事件照代碼與
 欄位、對象自己的 log 照檔名）、記下每一步查到的行或「查過、沒有」、照建議表挑出對得上的做法。哪一類事件該查哪裡（系統專用的知識）只寫在手冊裡。
 查到的行照「檔名:行號　時間 [等級] logger：訊息」寫（跟推來的已知同一種寫法），由 agent_core/pushed.py 加進已知；建議表有條件的那幾列對上了
@@ -13,7 +13,8 @@ import os
 import re
 from datetime import datetime
 
-from .config import HANDBOOKS_DIRNAME
+from . import knowledge
+from .config import HANDBOOK_NAME
 
 _LINE = re.compile(r"\[([^\]]*)\] \[(\d+(?:\.\d+)?)\] \[([^\]]*)\]:(?: (.*))?")      # toolkit 錄的 log 一行
 _EVENT = re.compile(r"([A-Z][A-Z0-9_]+)((?: \w+=(?:\"(?:[^\"\\]|\\.)*\"|\S*))*)\s*$")
@@ -187,14 +188,12 @@ def parse(text, path=""):
 
 
 def load(base):
-    """skills_system/<HANDBOOKS_DIRNAME>/ 每一份手冊的每一節 → ([節], [寫錯的地方（附檔名）])。"""
-    root = os.path.join(base, HANDBOOKS_DIRNAME)
+    """每個領域的手冊（skills_system/<領域>/<HANDBOOK_NAME>）的每一節 → ([節], [寫錯的地方（附是哪一份）])。"""
     books, problems = [], []
-    for fn in sorted(os.listdir(root)) if os.path.isdir(root) else []:
-        if fn.endswith(".md"):
-            got, bad = parse(open(os.path.join(root, fn), encoding="utf-8").read(), fn)
-            books += got
-            problems += [f"{fn}：{p}" for p in bad]
+    for fn, text in knowledge.files(base, HANDBOOK_NAME):
+        got, bad = parse(text, fn)
+        books += got
+        problems += [f"{fn}：{p}" for p in bad]
     return books, problems
 
 

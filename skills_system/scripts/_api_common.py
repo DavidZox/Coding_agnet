@@ -1,11 +1,11 @@
-"""通用的唯讀 API 查詢的共用層：登記的服務（skills_system/services/<名稱>.json）、參數、位址、HTTP GET、WebSocket 的推送（會回 pong）。
+"""通用的唯讀 API 查詢的共用層：登記的服務（skills_system/<領域>/<名稱>.service.json）、參數、位址、HTTP GET、WebSocket 的推送（會回 pong）。
 
 不寫任何一套系統的知識：服務的位址從哪裡來、連不上時怎麼說、有哪些查法，都寫在服務的說明檔（格式見 api_query_cmd.py 的檔頭）。
 api_query 經過這裡讀服務：
   REST       只用 GET（http_get_json）
   推送       WebSocket（WsStream：一幀或一段時間；uvicorn 每 20 秒 ping、20 秒內沒有 pong 就斷線，這裡會回 pong）
 位址：--url，沒給就用說明檔寫的環境變數、再沒有用說明檔的預設值；沒寫 http:// 自動補上。純標準庫（urllib＋迷你 WebSocket 客戶端）。
-說明檔的目錄可以用環境變數 API_SERVICES_DIR 換（自我測試用另一套假的服務，證明程式不綁某一套系統）。
+說明檔從每個領域的資料夾找；那個目錄（底下一個領域一個資料夾）可以用環境變數 API_SKILLS_DIR 換（自我測試用另一套假的服務，證明程式不綁某一套系統）。
 """
 import base64
 import difflib
@@ -26,12 +26,13 @@ WS_TIMEOUT_SECONDS = 6           # 連線＋握手＋第一幀的上限
 WS_IDLE_SECONDS = 10             # 收幀途中超過這麼久沒有新的一幀＝服務停止推送
 MAX_WATCH_SECONDS = 300          # --watch 的上限（低於 harness 的 600 秒總逾時）
 MAX_WS_FRAME_BYTES = 32 * 1024 * 1024
-SERVICES_DIR = os.environ.get("API_SERVICES_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "services")
+SKILLS_DIR = os.environ.get("API_SKILLS_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SERVICE_SUFFIX = ".service.json"
 
 
 # ---------------------------------------------------------------- 登記的服務
 class Service:
-    """一個登記的服務：name（檔名）、spec（說明檔的內容）、title、位址的環境變數與預設值、連不上時怎麼說（how）。"""
+    """一個登記的服務：name（說明檔的檔名去掉 .service.json）、spec（說明檔的內容）、title、位址的環境變數與預設值、連不上時怎麼說（how）。"""
 
     def __init__(self, name, spec):
         self.name, self.spec = name, spec
@@ -82,11 +83,16 @@ def spec_problems(spec):
     return out
 
 
-def load_services(directory=None):
+def service_files(base=None):
+    """每個領域的資料夾裡的說明檔（<領域>/<服務>.service.json）→ {服務的名稱: 路徑}，照名稱排。"""
+    found = glob.glob(os.path.join(base or SKILLS_DIR, "*", "*" + SERVICE_SUFFIX))
+    return dict(sorted((os.path.basename(p)[:-len(SERVICE_SUFFIX)], p) for p in found))
+
+
+def load_services(base=None):
     """回傳 ({名稱: Service}, [說明檔的問題])。"""
     services, problems = {}, []
-    for path in sorted(glob.glob(os.path.join(directory or SERVICES_DIR, "*.json"))):
-        name = os.path.splitext(os.path.basename(path))[0]
+    for name, path in service_files(base).items():
         try:
             with open(path, encoding="utf-8") as f:
                 spec = json.load(f)

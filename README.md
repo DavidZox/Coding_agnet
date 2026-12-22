@@ -83,7 +83,7 @@ Web 左欄是對話，右欄是系統與工具回傳：每次工具回傳有兩�
 | 想知道的 | 看哪裡 |
 |---|---|
 | 程式 | `agent_core/pushed.py`（推來的事件）、`agent_core/playbook.py`（排查手冊）、`agent_core/datamap.py`（資料地圖）；給模型的字在 `prompts/harness/pushed.md` |
-| 手冊與地圖 | `skills_system/handbooks/rmf_dispatch.md`、`skills_system/maps/rmf_dispatch.md` |
+| 手冊與地圖 | `skills_system/rmf_dispatch/HANDBOOK.md`、`skills_system/rmf_dispatch/MAP.md` |
 | 為什麼這樣、量到的數字 | 設計筆記：已知與要查 2.169、建議 2.170、手冊 2.175、2.182、2.183、2.186，資料地圖 2.198～2.200、2.206，推來之前改了什麼 2.214，收斂 2.223；收起來的列猜測與演練在 git 7eca157 的設計筆記 2.155～2.222 |
 
 ## 技能一覽
@@ -93,7 +93,7 @@ Web 左欄是對話，右欄是系統與工具回傳：每次工具回傳有兩�
 | 檔案系統 | `list_dir`、`search_text`、`find_file`、`change_dir`、`view_file`、`code_ast_reader`、`code_defs`、`host_runcmd`、`file_ops`、`csv_query`（`search_text`、`view_file`、`code_ast_reader`、`code_defs` 是領域 `repo_analysis` 的工具，領域 session 用） |
 | 容器（凍結；領域 `robotics_infra`） | `docker_containers`、`docker_images`、`docker_est`、`docker_open`、`docker_runcmd`、`docker_ctl`、`ROS2_workspace_env` |
 | ROS 2（容器內，凍結；領域 `robotics_infra`） | `ROS2_domain_id`、`ROS2_topic_list`、`ROS2_topic_echo`、`ROS2_node_list`、`ROS2_node_info`、`ROS2_param`、`ROS2_topic_pub` |
-| 系統的 API（唯讀；調度系統的領域 `rmf_dispatch` 用） | `api_query`（讀登記過的服務已經算好的結果：每個服務一份說明檔 `skills_system/services/<服務>.json` 寫查法，系統自己公開的 API 說明列出端點；程式本身不綁任何一套系統。調度系統是 `rmf`：工作包的進度、資源監控的判斷——每台在做什麼、停滯與原因、停在哪，每站的占用與排隊）、`status_check`（問車在哪、工作包走到哪：`agent_core/status.py`）；會改狀態的（派工、取消、手動交握）先拿掉 |
+| 系統的 API（唯讀；調度系統的領域 `rmf_dispatch` 用） | `api_query`（讀登記過的服務已經算好的結果：每個服務一份說明檔 `skills_system/<領域>/<服務>.service.json` 寫查法，系統自己公開的 API 說明列出端點；程式本身不綁任何一套系統。調度系統是 `rmf`：工作包的進度、資源監控的判斷——每台在做什麼、停滯與原因、停在哪，每站的占用與排隊）、`status_check`（問車在哪、工作包走到哪：`agent_core/status.py`）；會改狀態的（派工、取消、手動交握）先拿掉 |
 | 調度系統（領域 `rmf_dispatch`） | `site_map`（場域地圖，讀地圖檔） |
 | 多模態（凍結；領域 `multimodal`） | `stt_engine`、`image_inspect`、`image_zoom`（切塊放大：找小東西、看清楚某一部分） |
 | 工具結果存檔 | `result_recall`、`result_grep`、`result_view`、`result_list` |
@@ -135,7 +135,8 @@ Coding_agnet/            （資料夾名稱沿用；原本的 coding agent 已�
 │   ├── domain/          領域 session：system prompt、技能清單、每一步的結果、擋下與交回改的說明、合約的核對
 │   ├── edg/             低階執行器的第 1 級修正
 │   └── vision/          附圖的影像提取
-├── skills_system/       技能：SKILLS.md（索引）、tools/（規格）、scripts/（腳本與共用模組）、DOMAIN.md（領域清單）、repo_analysis/（領域：索引與有骨架的技能）、robotics_infra/、rmf_dispatch/、multimodal/（凍結的工具登記成的領域：索引與〈做法〉）
+├── skills_system/       技能：SKILLS.md（索引）、tools/（規格）、scripts/（腳本與共用模組）、DOMAIN.md（領域清單）、repo_analysis/（領域：索引與有骨架的技能）、robotics_infra/、rmf_dispatch/、multimodal/（凍結的工具登記成的領域：索引與〈做法〉）；
+│                        一個領域一個資料夾、檔名固定：SKILLS.md、HANDBOOK.md（領域手冊）、MAP.md 與 FLOWS.md（知識拓樸）、<服務>.service.json（從哪裡讀）
 ├── vision/              視覺模態：擷取、推論、提取、切塊放大（zoom.py）、Web 的框選（web/）、sniper.py（獨立的框選小工具）
 ├── evals/               評測：chat/、skills/、ops/、extract/、repo/、edg/、domain/、integrity/、phase_check.py、baselines/；
 │                        results/（.gitignore）

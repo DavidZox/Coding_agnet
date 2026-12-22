@@ -566,7 +566,7 @@ table(s, 4.85, 1.65, 8.1, rows, [2.0, 1.25, 3.55, 1.3], size=7.5, h_row=0.5)
 s = station(5, "讀進來的事件（S1 錄完時、check 時）",
             [(R["sim.against_flow"], "against_flow：照卡走劇本送的那一包，對劇本"), (R["flowcards.walk"], "walk：一步一步走、一站一輪"),
              (R["flowcards.load"], "load：讀流程卡、寫錯的指出")],
-            [(DOC["card"], "流程卡〈工作包〉：九步，每一步等哪一種事件"), ("skills_system/maps/rmf_dispatch.md", "資料地圖〈事件〉：哪個欄位連到工作包、工作項")],
+            [(DOC["card"], "流程卡〈工作包〉：九步，每一步等哪一種事件"), ("skills_system/rmf_dispatch/MAP.md", "資料地圖〈事件〉：哪個欄位連到工作包、工作項")],
             f"走到哪一步、每一步幾點到（第 8 站追蹤每秒照它再走一次；等太久提醒還沒做）；這一包走到「{D['walk_at']}」",
             ["沒有出事：等級是 WARN、ERROR 又串得上這一包的紀錄，一筆都沒有"])
 text(s, 4.85, 1.3, 8.1, 0.3, [[("九步就是九種事件代碼：中文是給人看的名字，對資料庫用的是代碼與欄位的值", {"size": 11, "bold": True, "color": T.ACCENT_1})]],

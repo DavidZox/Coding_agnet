@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""調度系統的事件字典：從參考表（同一個資料夾的 system_reference.xlsx）與拓譜欄位表（fields.json）產生 skills_system/maps/rmf_dispatch_dictionary.json。
+"""調度系統的事件字典：從參考表（同一個資料夾的 system_reference.xlsx）與拓譜欄位表（fields.json）產生 skills_system/rmf_dispatch/dictionary.json。
 
 參考表是調度系統（fih_rmf_system）docs/manual 照自己的資料檔產生的，公司內部的文件、只留在本機；字典是程式與 AI 要用的那一部分，進版控：
 - 收：事件（代碼 → 哪一個部分、等級、說明、什麼時候記、欄位、使用中）、工作包狀態、錯誤代碼、HTTP 路由、系統參數，

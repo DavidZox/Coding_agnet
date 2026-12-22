@@ -3,7 +3,7 @@ type: Tool
 title: 讀系統的 API（唯讀）
 description: 讀登記過的服務已經算好的結果（只讀）：先看服務有哪些查法與端點；查法一筆一行（帶 id 或名稱只看相關的，--watch 看一段時間的變化）；路徑（GET）可以選欄位、篩。不改任何東西。
 version: 1.0.1
-dependencies: ["服務的說明檔（skills_system/services/<服務>.json）"]
+dependencies: ["服務的說明檔（skills_system/<領域>/<服務>.service.json）"]
 live: true
 review: {"source": "登記過的服務的 API（REST 的 GET、WebSocket 的推送）", "kind": "通用"}
 ---

@@ -115,7 +115,7 @@ def load_domain(base_path, tools_dir, name):
             m = re.search(r"\]\(([^)]+)\)", ln)
             out["roster"] = os.path.normpath(os.path.join(base_path, name, m.group(1))) if m else None
             if not m or not os.path.isfile(out["roster"]):
-                out["problems"].append(f"「{ROSTER_MARK}」要連到一份讀法檔（[名稱](../services/<服務>.json)）：{ln[len(ROSTER_MARK):].strip()}")
+                out["problems"].append(f"「{ROSTER_MARK}」要連到一份讀法檔（[名稱](<服務>.service.json)）：{ln[len(ROSTER_MARK):].strip()}")
         elif section is None:
             intro.append(ln)
         elif section == "做法":

@@ -14,7 +14,7 @@ P = os.path.abspath(os.path.join(HERE, "..", ".."))
 CODE = [
     ("web", "網頁", "程式", "對話框、按鈕；背景的追蹤與提醒", ["web_app/*.py", "web_app/static/*", "web_console.py"]),
     ("main", "主對話", "AI", "第一關挑一種、問先前的照拓樸答；組 prompt、叫模型、讀回覆", ["agent_core/agent.py", "agent_core/gate.py",
-                                                         "agent_core/convmap.py",
+                                                         "agent_core/convmap.py", "agent_core/roster.py",
                                                          "agent_core/conversation.py", "agent_core/prompt.py",
                                                          "agent_core/protocol.py", "agent_core/turn.py", "agent_core/tool_use_index.py",
                                                          "agent_core/schemas.py", "agent_core/model_caps.py", "agent_core/limits.py", "agent_core/cli.py",
@@ -55,10 +55,10 @@ RUNTIME = [
     ("s_domain", "每個領域的說明", "技能說明", ["skills_system/*/SKILLS.md"]),
     ("s_tools", "技能的規格", "技能說明", ["skills_system/tools/*.md"]),
     ("s_composite", "有骨架的技能", "技能說明", ["skills_system/repo_analysis/*.md"]),
-    ("k_service", "讀法檔", "系統的知識", ["skills_system/services/*.json"]),
-    ("k_map", "資料地圖（知識拓樸）與事件字典", "系統的知識", ["skills_system/maps/*"]),
-    ("k_flow", "流程卡", "系統的知識", ["skills_system/flows/*.md"]),
-    ("k_book", "排查手冊", "系統的知識", ["skills_system/handbooks/*.md"]),
+    ("k_service", "讀法檔", "系統的知識", ["skills_system/*/*.service.json"]),
+    ("k_map", "資料地圖（知識拓樸）與事件字典", "系統的知識", ["skills_system/*/MAP.md", "skills_system/*/dictionary.json"]),
+    ("k_flow", "流程卡", "系統的知識", ["skills_system/*/FLOWS.md"]),
+    ("k_book", "領域手冊（寫好的是排查手冊）", "系統的知識", ["skills_system/*/HANDBOOK.md"]),
 ]
 RUNTIME_SCOPE = ["prompts/**", "skills_system/**"]
 
@@ -88,14 +88,15 @@ READS = [
     ("skills_system/tools/*.md", "agent_core/agent.py", 'os.path.join(self.base_path, "tools")', "技能的規格（「/」直接叫的清單、用法與參數）"),
     ("skills_system/tools/*.md", "agent_core/domain_session.py", 'os.path.join(self.agent.tools_dir, f"{tool}.md")', "領域 session 選了技能，給它看規格"),
     ("skills_system/tools/*.md", "agent_core/composite.py", 'os.path.join(tools_dir, f"{t}.md")', "領域的技能清單裡每一個都要有規格"),
-    ("skills_system/services/*.json", "skills_system/scripts/_api_common.py", "def load_services", "api_query 照它查"),
-    ("skills_system/services/*.json", "agent_core/eventdb.py", "def load(", "事件資料庫的讀法"),
-    ("skills_system/services/*.json", "agent_core/places.py", "def load(", "車與點的欄位、怎麼說"),
-    ("skills_system/services/*.json", "web_app/track.py", 'glob.glob(os.path.join(base, "services", "*.json"))', "有 track 一節的，一份一組追蹤"),
-    ("skills_system/maps/*.md", "agent_core/datamap.py", "root = os.path.join(base, MAPS_DIRNAME)", "地圖的每一節與「關係」"),
-    ("skills_system/maps/*.json", "agent_core/tracking.py", 'track.get("dictionary")', "事件代碼的意思"),
-    ("skills_system/flows/*.md", "agent_core/flowcards.py", "root = os.path.join(base, FLOWS_DIRNAME)", "流程卡"),
-    ("skills_system/handbooks/*.md", "agent_core/playbook.py", "root = os.path.join(base, HANDBOOKS_DIRNAME)", "手冊的每一節"),
+    ("skills_system/*/*.service.json", "skills_system/scripts/_api_common.py", "def service_files", "每個領域的讀法檔；api_query 照它查"),
+    ("skills_system/*/*.service.json", "agent_core/eventdb.py", "def load(", "事件資料庫的讀法"),
+    ("skills_system/*/*.service.json", "agent_core/places.py", "def load(", "車與點的欄位、怎麼說"),
+    ("skills_system/*/*.service.json", "agent_core/gate.py", 'tracking.setup(self.base_path, d["roster"])', "第一關要問人之前查名單"),
+    ("skills_system/*/*.service.json", "web_app/track.py", "api_common.service_files(base)", "有 track 一節的，一份一組追蹤"),
+    ("skills_system/*/MAP.md", "agent_core/datamap.py", "knowledge.files(base, MAP_NAME)", "地圖的每一節與「關係」"),
+    ("skills_system/*/dictionary.json", "agent_core/tracking.py", 'track.get("dictionary")', "事件代碼的意思"),
+    ("skills_system/*/FLOWS.md", "agent_core/flowcards.py", "knowledge.files(base, FLOWS_NAME)", "流程卡"),
+    ("skills_system/*/HANDBOOK.md", "agent_core/playbook.py", "knowledge.files(base, HANDBOOK_NAME)", "手冊的每一節"),
 ]
 
 # 程式寫的存檔（logs/ 底下）：(存檔, 寫它的程式, 那一行的字)

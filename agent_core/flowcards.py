@@ -1,5 +1,5 @@
-"""流程卡（docs/調度系統資訊統整規劃書.md 第 4 步的流程卡，第 2 步之二先寫）：一個流程每一步等哪一筆紀錄——一個系統一份 .md
-（skills_system/<FLOWS_DIRNAME>/<系統>.md，開頭是 OKF 的 frontmatter），一個流程一節（`## 名稱`）：幾行「- 標籤：內容」（LABELS）與一張步驟表（HEAD）；
+"""流程卡（docs/調度系統資訊統整規劃書.md 第 4 步的流程卡，第 2 步之二先寫）：一個流程每一步等哪一筆紀錄——一個領域一份 .md
+（skills_system/<領域>/<FLOWS_NAME>，開頭是 OKF 的 frontmatter），一個流程一節（`## 名稱`）：幾行「- 標籤：內容」（LABELS）與一張步驟表（HEAD）；
 讀法是知識文件通用的那一份（knowledge.py），這裡只寫流程卡自己的標籤與核對。
 系統專用的（代碼、欄位、跟著哪一種東西走）只寫在卡與資料地圖；這裡是通用的骨架：讀卡（寫錯的地方指出哪一節）、照卡把一串紀錄走一遍（walk）；
 追蹤（tracking.py）照走出來的寫進度，「一輪」「計畫」是給進度用的（一輪叫什麼、一開始寫了要走哪幾輪）；「提醒」寫哪幾步可以設提醒
@@ -13,11 +13,10 @@
 - 結束：走到表的最後一步，或出現「結束」寫的那幾種。
 什麼情況怎麼處理寫在手冊（playbook.py），不在這裡。
 """
-import os
 import re
 
 from . import datamap, knowledge
-from .config import FLOWS_DIRNAME
+from .config import FLOWS_NAME
 
 LABELS = ("是什麼", "對象", "重複", "一輪", "名字", "計畫", "結束", "提醒", "依據")
 NEEDED = ("是什麼", "對象")
@@ -99,21 +98,18 @@ def parse(text, path=""):
 
 
 def load(base):
-    """skills_system/<FLOWS_DIRNAME>/ 每一份流程卡的每一節 → ([流程], [寫錯的地方（附檔名）])；卡的「對象」「重複」「一輪」要有事件的欄位照資料地圖的
+    """每個領域的流程卡（skills_system/<領域>/<FLOWS_NAME>）的每一節 → ([流程], [寫錯的地方（附是哪一份）])；卡的「對象」「重複」「一輪」要有事件的欄位照資料地圖的
     關係連到它，不然程式串不起來。"""
-    root = os.path.join(base, FLOWS_DIRNAME)
     maps, _ = datamap.load(base)
     targets = {to for _, ns in maps for n in ns if (n["source"] or {}).get("events") for _, to in n["relations"]}
     flows, problems = [], []
-    for fn in sorted(os.listdir(root)) if os.path.isdir(root) else []:
-        if fn.endswith(".md"):
-            with open(os.path.join(root, fn), encoding="utf-8") as f:
-                got, bad = parse(f.read(), fn)
-            problems += bad
-            for fl in got:
-                problems += [f"{fn}〈{fl['name']}〉：{say}「{fl[k]}」沒有事件的欄位連到它（資料地圖事件的關係寫 欄位 → {fl[k]}）"
-                             for say, k in (("對象", "object"), ("重複", "repeat"), ("一輪", "round")) if fl[k] and fl[k] not in targets]
-            flows += got
+    for fn, text in knowledge.files(base, FLOWS_NAME):
+        got, bad = parse(text, fn)
+        problems += bad
+        for fl in got:
+            problems += [f"{fn}〈{fl['name']}〉：{say}「{fl[k]}」沒有事件的欄位連到它（資料地圖事件的關係寫 欄位 → {fl[k]}）"
+                         for say, k in (("對象", "object"), ("重複", "repeat"), ("一輪", "round")) if fl[k] and fl[k] not in targets]
+        flows += got
     return flows, problems
 
 

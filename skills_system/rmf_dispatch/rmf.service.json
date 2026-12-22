@@ -31,9 +31,9 @@
             "inside": ["traffic_zone"], "near": {"keepout": 3}, "package": "工作包"}
   },
   "track": {
-    "_說明": "給程式看的（agent_core/tracking.py 的 setup；規劃書第 14 節）：網頁的追蹤（/track、追蹤 …）照流程卡的哪一節走、事件與位置的說法用哪一份字典（技能書底下的相對路徑）；讀事件照 events_db、車在哪照 places、網頁的位址照 url",
+    "_說明": "給程式看的（agent_core/tracking.py 的 setup；規劃書第 14 節）：網頁的追蹤（/track、追蹤 …）照流程卡的哪一節走、事件與位置的說法用哪一份字典（跟這一份放在一起的檔名）；讀事件照 events_db、車在哪照 places、網頁的位址照 url",
     "flow": "工作包",
-    "dictionary": "maps/rmf_dispatch_dictionary.json"
+    "dictionary": "dictionary.json"
   },
   "names": {
     "node": {"get": "/api/topology", "rows": "nodes", "key": "id", "name": "name"},

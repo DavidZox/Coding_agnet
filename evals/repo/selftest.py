@@ -162,7 +162,7 @@ def t_runner_safety():
     for path in glob.glob(os.path.join(PROJECT, "skills_system", "scripts", "*.py")):
         with open(path, encoding="utf-8") as f:
             names |= set(re.findall(r"[\"']([A-Z][A-Z0-9_]*_URL)[\"']", f.read()))
-    for path in glob.glob(os.path.join(PROJECT, "skills_system", "services", "*.json")):   # api_query 的服務：位址的環境變數寫在說明檔
+    for path in glob.glob(os.path.join(PROJECT, "skills_system", "*", "*.service.json")):   # api_query 的服務：位址的環境變數寫在說明檔
         with open(path, encoding="utf-8") as f:
             names.add(json.load(f)["url"]["env"])
     assert names and names <= set(run.UNREACHABLE), f"技能讀的外部系統位址沒有全部指到不存在的地方：{sorted(names - set(run.UNREACHABLE))}"

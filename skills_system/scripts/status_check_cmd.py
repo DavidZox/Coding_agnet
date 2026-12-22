@@ -1,9 +1,8 @@
 """status_check：人問一台車現在在哪、一個工作（例：工作包）走到哪——程式對名字：是即時狀態裡的車，寫那一台的一句話（對象寫「全部」是每一台各一句）；
 對到流程卡的對象，從它的第一筆讀到現在、照卡走一次，寫進度那一行（agent_core/status.py；框架討論紀錄〈問現況〉）。只讀：網頁只用 GET、資料庫的連線唯讀，
-不改系統。讀法照服務的說明檔（<服務>.json 的 url、places、events_db、track；說明檔的目錄可以用環境變數 API_SERVICES_DIR 換）；流程卡、地圖、
-字典在技能書。網頁一個路由最多等 HTTP_TIMEOUT_SECONDS 秒；資料庫要用的時候才連，連線最多等 PGCONNECT_TIMEOUT 秒、每個查詢最多 STATEMENT_MS 毫秒
+不改系統。讀法照服務的說明檔（<服務>.service.json 的 url、places、events_db、track）；流程卡、地圖、
+字典跟它放在同一個領域的資料夾（那個目錄可以用環境變數 API_SKILLS_DIR 換）。網頁一個路由最多等 HTTP_TIMEOUT_SECONDS 秒；資料庫要用的時候才連，連線最多等 PGCONNECT_TIMEOUT 秒、每個查詢最多 STATEMENT_MS 毫秒
 （環境變數有設照環境變數）。"""
-import glob
 import json
 import os
 import sys
@@ -11,12 +10,11 @@ import time
 import urllib.request
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_SKILLS = os.path.dirname(_HERE)
-_PROJECT_ROOT = os.path.dirname(_SKILLS)
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(_HERE))
 for _path in (_HERE, _PROJECT_ROOT):            # 當成模組 import 時（測試、評測的假世界）也找得到
     if _path not in sys.path:
         sys.path.insert(0, _path)
-import _api_common as ac  # noqa: E402  說明檔的目錄、網頁的逾時（跟 api_query 同一個）
+import _api_common as ac  # noqa: E402  說明檔在哪裡、網頁的逾時（跟 api_query 同一個）
 from agent_core import status, tracking  # noqa: E402
 
 CONNECT_SEC = "10"
@@ -42,11 +40,11 @@ def parse_args(argv):
 def _with_track():
     """說明檔寫了追蹤讀法的服務（名稱）。"""
     names = []
-    for path in sorted(glob.glob(os.path.join(ac.SERVICES_DIR, "*.json"))):
+    for name, path in ac.service_files().items():
         try:
             with open(path, encoding="utf-8") as f:
                 if "track" in (json.load(f) or {}):
-                    names.append(os.path.splitext(os.path.basename(path))[0])
+                    names.append(name)
         except (OSError, ValueError):
             continue
     return names
@@ -65,11 +63,11 @@ def main(argv, source=None, get=None, now=None):
     p = parse_args(argv)
     if p["error"]:
         return p["error"]
-    path = os.path.join(ac.SERVICES_DIR, f"{p['service']}.json")
-    parts, problems = tracking.setup(_SKILLS, path) if os.path.isfile(path) else (None, [])
+    path = ac.service_files().get(p["service"])
+    parts, problems = tracking.setup(ac.SKILLS_DIR, path) if path else (None, [])
     if parts is None:
         why = (f"說明檔的追蹤讀法寫錯了：{'；'.join(problems)}" if problems else
-               "說明檔沒有追蹤的讀法（track）" if os.path.isfile(path) else "沒有登記這個服務")
+               "說明檔沒有追蹤的讀法（track）" if path else "沒有登記這個服務")
         return (f"[ERROR] 「{p['service']}」{why}；寫了讀法的服務：{'、'.join(_with_track()) or '（沒有）'}。"
                 f"下一步：照上面的名稱再查；都沒有時用 api_query 讀這個服務現在的狀態。")
     own = source is None

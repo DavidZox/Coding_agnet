@@ -1,5 +1,5 @@
-"""資料地圖（框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 1 步）：系統有哪些東西、記在哪、欄位的意思、跟誰有關——一個系統一份 OKF 文件
-（skills_system/<MAPS_DIRNAME>/<系統>.md，開頭是 OKF 的 frontmatter），一種東西一節（`## 名稱`），每一節幾行「- 標籤：內容」（LABELS）；
+"""資料地圖（框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 1 步）：系統有哪些東西、記在哪、欄位的意思、跟誰有關——一個領域一份 OKF 文件
+（skills_system/<領域>/<MAP_NAME>，開頭是 OKF 的 frontmatter），一種東西一節（`## 名稱`），每一節幾行「- 標籤：內容」（LABELS）；
 讀法是知識文件通用的那一份（knowledge.py），這裡只寫地圖自己的標籤與核對。
 系統專用的知識只寫在地圖；這裡是通用的骨架：讀地圖（寫錯的地方指出哪一節）。程式用到的：追蹤與流程卡照「關係」把紀錄串到對象
 （flowcards.py）；系統推來的事件照「影響」列推來之前改了什麼（changes）。「種類」「同一次」（事件的哪幾個欄位是同一次處理的編號；
@@ -14,7 +14,7 @@ import os
 import re
 
 from . import knowledge, playbook
-from .config import MAPS_DIRNAME, RESOURCES_SNAPSHOT
+from .config import MAP_NAME, RESOURCES_SNAPSHOT
 
 LABELS = ("是什麼", "查法", "資料", "欄位", "種類", "關係", "影響", "同一次", "依據")
 NEEDED = ("是什麼", "查法", "資料")
@@ -99,15 +99,12 @@ def _before(rows, push):
 
 
 def load(base):
-    """skills_system/<MAPS_DIRNAME>/ 每一份地圖 → ([(檔名, 節)], [寫錯的地方（附檔名）])。"""
-    root = os.path.join(base, MAPS_DIRNAME)
+    """每個領域的地圖（skills_system/<領域>/<MAP_NAME>）→ ([(是哪一份, 節)], [寫錯的地方（附是哪一份）])。"""
     maps, problems = [], []
-    for fn in sorted(os.listdir(root)) if os.path.isdir(root) else []:
-        if fn.endswith(".md"):
-            with open(os.path.join(root, fn), encoding="utf-8") as f:
-                nodes, bad = parse(f.read(), fn)
-            maps.append((fn, nodes))
-            problems += bad
+    for fn, text in knowledge.files(base, MAP_NAME):
+        nodes, bad = parse(text, fn)
+        maps.append((fn, nodes))
+        problems += bad
     return maps, problems
 
 

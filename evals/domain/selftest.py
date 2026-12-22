@@ -50,7 +50,7 @@ import traceback
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 COPY = ["agent_core", "skills_system", "prompts", "web_app", "vision"]
-DICTIONARY = os.path.join(PROJECT, "skills_system", "maps", "rmf_dispatch_dictionary.json")   # 調度系統的事件字典（make_dictionary.py 產生）
+DICTIONARY = os.path.join(PROJECT, "skills_system", "rmf_dispatch", "dictionary.json")   # 調度系統的事件字典（make_dictionary.py 產生）
 HIDDEN = ("search_text", "view_file", "code_ast_reader")     # 領域讀內容的工具：主 session 不直接用
 SHARED = ("list_dir", "find_file", "result_list", "result_grep", "result_view")   # 共用的工具（DOMAIN.md）
 FILES = {
@@ -1835,9 +1835,7 @@ def main():
             res = agent.investigate(dict(push, ask=""))
             assert fake.calls == [] and res["job"] is None and push["known"][0] in res["reply"] and res["answers"] == "", "沒有要查的那一題：不叫模型"
             # 手冊查到原因：照要查的那一題交辦、只問處理建議
-            hb = os.path.join(tmp, "skills_system", "handbooks", "zz_pushed.md")
-            with open(hb, "w", encoding="utf-8") as f:
-                f.write(pb_book)
+            hb = handbook("zz_pushed", pb_book)
             agent.current_cwd = pb_logs()
             settled = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
                        "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": "【其他附上的】留著"}
@@ -1894,6 +1892,14 @@ def main():
         # 收單那一筆的 sku 寫的是訂單的名字（跟調度系統送出那一筆的 task 一樣：欄位照地圖連到貨品，寫的卻是名字）、bins 寫要去哪幾個架位（計畫）
         fc_map, fc_card = wms_world.FC_MAP, wms_world.FC_CARD
 
+        def handbook(name, text, root="skills_system"):
+            """在技能書（root）多放一個領域 name 的手冊 → 那一份的路徑（用完 os.remove）。"""
+            path = os.path.join(tmp, root, name, "HANDBOOK.md")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            return path
+
         def pb_logs():
             d = os.path.join(tmp, "pb_logs")
             os.makedirs(d, exist_ok=True)
@@ -1932,10 +1938,7 @@ def main():
             push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
                     "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"],
                     "facts": "rosout.log:2　08:01:41.000 [INFO] x.event：X_YIELD robot=amr_07 other=amr_08 kind=parked\n【其他】留著"}
-            hb = os.path.join(tmp, "pb_skills", "handbooks")
-            os.makedirs(hb, exist_ok=True)
-            with open(os.path.join(hb, "test.md"), "w", encoding="utf-8") as f:
-                f.write(pb_book)
+            handbook("test", pb_book, "pb_skills")
             res = playbook.run(push, os.path.join(tmp, "pb_logs"), os.path.join(tmp, "pb_skills"))
             assert res["settled"] and res["titles"] == ["停住：讓路"] and "rosout.log:2　" not in res["facts"] and "【其他】留著" in res["facts"], res["facts"]
             assert res["causes"] == [{"title": "停住：讓路", "explain": "（測試）", "advice": ["把 amr_08 開走（它 STANDBY）"]}], ("查到原因：說明與對上的做", res["causes"])
@@ -1980,10 +1983,7 @@ def main():
             assert not got["settled"] and got["advice"] == [] and len(got["options"]) == 3, ("只有查的對上：還不算查到原因", got)
             old = playbook.run_book(playbook.parse(pb_book, "t.md")[0][0], {"robot": "amr_07", "reason": "wait"}, rows, 105.0)
             assert old["options"] == [{"kind": "做", "say": "把 amr_08 開走（它 STANDBY）", "do": {}}] and old["advice"] == ["把 amr_08 開走（它 STANDBY）"], old
-            hb = os.path.join(tmp, "pb4_skills", "handbooks")
-            os.makedirs(hb, exist_ok=True)
-            with open(os.path.join(hb, "test.md"), "w", encoding="utf-8") as f:
-                f.write(book4)
+            handbook("test", book4, "pb4_skills")
             push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
                     "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
             res = playbook.run(push, os.path.join(tmp, "pb_logs"), os.path.join(tmp, "pb4_skills"))
@@ -2183,9 +2183,8 @@ def main():
             # 結束照它的代碼算（2 分 5 秒）、手冊查到原因時原因照手冊寫、固定查法照樣先查、推來之前改了什麼照它的地圖；往前看幾小時照它的讀法
             from agent_core import asked
             base = os.path.join(tmp, "asked_wms")
-            os.makedirs(os.path.join(base, "handbooks"), exist_ok=True)
-            os.makedirs(os.path.join(base, "maps"), exist_ok=True)
-            with open(os.path.join(base, "handbooks", "wms.md"), "w", encoding="utf-8") as f:
+            os.makedirs(os.path.join(base, "wms"), exist_ok=True)
+            with open(os.path.join(base, "wms", "HANDBOOK.md"), "w", encoding="utf-8") as f:
                 f.write("# 倉庫的手冊\n\n## 訂單卡住\n\n- 適用：Y_HOLD reason=short\n- 結束：Y_RELEASE\n- 說明：（測試）揀貨時缺貨，訂單先扣住\n- 依據：（測試）\n\n"
                         "| # | 查什麼 | 查哪裡 | 只在這時候查 | 記下 |\n|---|---|---|---|---|\n"
                         "| ① | 這張訂單最近揀了什麼 | 事件 Y_PICK，order={order}，最後 1 筆 | | sku |\n"
@@ -2194,7 +2193,7 @@ def main():
                         "| ②.qty=0 | 做 | {①.sku} 沒有庫存了：補貨後放行 {order} | |\n"
                         "| ②.qty=0 | 查（固定） | 看收單 | 事件 Y_IN，order={order}，最後 1 筆 |\n"
                         "| 其他 | 做 | 看 {order} 的揀貨紀錄 | |\n")
-            with open(os.path.join(base, "maps", "wms.md"), "w", encoding="utf-8") as f:
+            with open(os.path.join(base, "wms", "MAP.md"), "w", encoding="utf-8") as f:
                 f.write(fc_map + "\n## 庫存設定\n- 是什麼：每樣貨品的最低庫存\n- 查法：看設定\n- 資料：事件 Y_STOCK_CFG\n- 影響：Y_HOLD\n")
             rows = ev_rows([(0.0, "intake", "Y_IN", {"order": "o-1", "sku": "s-9"}),
                             (5.0, "picker", "Y_PICK", {"order": "o-1", "sku": "s-9", "bin": "A-1"}),
@@ -2283,9 +2282,7 @@ def main():
             # 程式先試查，只給有新行的（寫明幾行；第 2 步的小修正），都沒有就不叫選——
             # 選了查：程式照選項查、新的行加進已知（交辦時看得到、可以直接引用）、再選；查（開放）這一步不給選；可以回答了、建議都不對（own）都照手冊走
             # （這一份手冊查到原因：只問處理建議）；查的都試過也一樣；選不出來當成可以回答了；回覆列查過的建議；沒有查的選項、沒有對上手冊的不叫選
-            hb = os.path.join(tmp, "skills_system", "handbooks", "zz_pick.md")
-            with open(hb, "w", encoding="utf-8") as f:
-                f.write(pick_book())
+            hb = handbook("zz_pick", pick_book())
             agent.current_cwd = pick_logs()
             push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
                     "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
@@ -2337,9 +2334,7 @@ def main():
             # 推來的事件先照手冊查（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：對上的那一節查到的行照原文加進已知（回覆看得到、AI 可以直接引用），
             # 其他附上的拿掉重複的行；手冊查到原因時照要查的那一題交辦、問題裡附手冊的建議；沒查到原因時不叫模型——回覆照實說、列手冊寫的做法、交給值班的人；
             # 沒有對上的手冊也不叫
-            hb = os.path.join(tmp, "skills_system", "handbooks", "zz_test.md")
-            with open(hb, "w", encoding="utf-8") as f:
-                f.write(pb_book)
+            hb = handbook("zz_test", pb_book)
             agent.current_cwd = pb_logs()
             try:
                 push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
@@ -2372,9 +2367,7 @@ def main():
         def t_pushed_known():
             # 已知的照手冊說（框架討論紀錄第 4 節〈已知的照手冊說：做法〉）：手冊查到原因時原因由程式照手冊說——問題附上那一節的說明、
             # 回覆先放【原因】（說明與這一次對上的做法），照要查的那一題交辦時只問處理建議（AI 推翻不了）；沒查到原因時不交辦，【原因】照實說
-            hb = os.path.join(tmp, "skills_system", "handbooks", "zz_known.md")
-            with open(hb, "w", encoding="utf-8") as f:
-                f.write(pb_book)
+            hb = handbook("zz_known", pb_book)
             agent.current_cwd = pb_logs()
             push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
                     "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
@@ -2447,7 +2440,7 @@ def main():
                     assert "list" not in src or src["list"] in lists, (fn, n["name"], src)
 
         def t_dictionary_real():
-            # 知識拓樸與手冊照調度系統的事件字典（skills_system/maps/rmf_dispatch_dictionary.json，docs/調度系統文件/make_dictionary.py 從參考表產生；
+            # 知識拓樸與手冊照調度系統的事件字典（skills_system/rmf_dispatch/dictionary.json，docs/調度系統文件/make_dictionary.py 從參考表產生；
             # 框架討論紀錄第 5 節〈st2a〉規則 3、5）：地圖（資料與影響）與手冊（適用、查法、建議）寫的代碼都在字典、都使用中，手冊篩的欄位每一種代碼都有、
             # 記下的至少一種有，地圖同一次的欄位有好幾種事件帶著；放到錯的上面會擋：字典沒有的代碼、已移除的代碼、事件沒有的欄位、只有一種帶著的同一次。
             # 流程卡（〈st2b〉規則 1）：每一步、結束、名字的代碼都在字典、都使用中，每一步帶著連到對象（打 ✓ 的連到重複那一節）的欄位，有一步同時帶著兩個；
@@ -2507,7 +2500,7 @@ def main():
             # 別的訂單與沒帶對象的不算、走到最後一步或結束的紀錄就停（結束那一筆的欄位帶著）；出事記下等級；計畫照收單那一筆的 bins
             # （字用「、」「,」隔開、清單照原樣）；寫錯的卡指出哪一節哪一步；對象、重複、一輪沒有欄位連到它時指出
             from agent_core import datamap, flowcards
-            cards, bad = flowcards.parse(fc_card, "f.md")
+            cards, bad = flowcards.parse(fc_card, "f/FLOWS.md")
             assert bad == [] and [c["name"] for c in cards] == ["訂單"], ("給人看的那一節不讀", cards, bad)
             card = cards[0]
             assert (card["object"], card["repeat"], card["round"], card["label"], card["plan"], card["ends"]) == (
@@ -2534,13 +2527,13 @@ def main():
                 "w.md〈甲〉：結束「Y_IN 收單」看不懂或是一步", "w.md〈甲〉：結束「Y_DROP」看不懂或是一步",
                 "w.md〈乙〉：要有一張步驟表，欄位是 步驟｜等哪一筆｜重複", "w.md〈丙〉：打 ✓ 的步驟要連在一起"], bad
             base = os.path.join(tmp, "flowcard_base")
-            for rel, text in (("maps/f.md", fc_map.replace("；sku → 貨品", "").replace("；bin → 架位", "")), ("flows/f.md", fc_card)):
+            for rel, text in (("f/MAP.md", fc_map.replace("；sku → 貨品", "").replace("；bin → 架位", "")), ("f/FLOWS.md", fc_card)):
                 os.makedirs(os.path.dirname(os.path.join(base, rel)), exist_ok=True)
                 with open(os.path.join(base, rel), "w", encoding="utf-8") as f:
                     f.write(text)
-            assert flowcards.load(base)[1] == ["f.md〈訂單〉：重複「貨品」沒有事件的欄位連到它（資料地圖事件的關係寫 欄位 → 貨品）",
-                                               "f.md〈訂單〉：一輪「架位」沒有事件的欄位連到它（資料地圖事件的關係寫 欄位 → 架位）"], flowcards.load(base)[1]
-            with open(os.path.join(base, "maps", "f.md"), "w", encoding="utf-8") as f:
+            assert flowcards.load(base)[1] == ["f/FLOWS.md〈訂單〉：重複「貨品」沒有事件的欄位連到它（資料地圖事件的關係寫 欄位 → 貨品）",
+                                               "f/FLOWS.md〈訂單〉：一輪「架位」沒有事件的欄位連到它（資料地圖事件的關係寫 欄位 → 架位）"], flowcards.load(base)[1]
+            with open(os.path.join(base, "f", "MAP.md"), "w", encoding="utf-8") as f:
                 f.write(fc_map)
             assert flowcards.load(base) == (cards, []), flowcards.load(base)
             maps = datamap.load(base)[0]
@@ -2586,7 +2579,7 @@ def main():
             # 連線設定檔的名稱可以用環境變數換；寫錯的讀法指出哪裡（名稱不合格的擋下）
             from datetime import datetime, timedelta, timezone
             from agent_core import eventdb
-            real, bad = eventdb.load(os.path.join(PROJECT, "skills_system", "services", "rmf.json"))
+            real, bad = eventdb.load(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "rmf.service.json"))
             assert bad == [] and real["view"] == '"analytics"."events"' and real["window"] == timedelta(hours=24), (real, bad)
             path = os.path.join(tmp, "wms.json")
 
@@ -2698,7 +2691,7 @@ def main():
             # 字典沒有的值照實寫、列出來；寫錯的讀法指出哪裡；追蹤用的簡短位置（點只寫名字、不帶屬性）與點的名字（namer）；
             # 讀法檔要寫 state.age（資料多舊，狀態記憶用；系統沒有這一欄寫空字串）
             from agent_core import places
-            real, bad = places.load(os.path.join(PROJECT, "skills_system", "services", "rmf.json"))
+            real, bad = places.load(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "rmf.service.json"))
             assert bad == [] and real["say"]["near"] and real["moving"]["under"] and real["state"]["reserved"], (real, bad)
             cfg, words, topo = wms_cfg, wms_words, wms_topo
             path = os.path.join(tmp, "wms_places.json")
@@ -3785,29 +3778,28 @@ def main():
             from evals import browser
             from web_app import server, track
             base = os.path.join(tmp, "track_web_base")
-            for sub in ("services", "flows", "maps"):
-                os.makedirs(os.path.join(base, sub), exist_ok=True)
+            os.makedirs(os.path.join(base, "wms"), exist_ok=True)
             meanings = {"Y_JAM": {"meaning": "輸送帶卡住了。要人去清。"}, "Y_DROP": {"meaning": "訂單取消了"}}
-            files = {"flows/wms.md": wms_world.REMIND_CARD,
-                     "maps/wms_words.json": json.dumps({"topology": wms_words, "events": meanings}, ensure_ascii=False),
-                     "maps/wms.md": wms_world.CART_MAP}
+            files = {"wms/FLOWS.md": wms_world.REMIND_CARD,
+                     "wms/words.json": json.dumps({"topology": wms_words, "events": meanings}, ensure_ascii=False),
+                     "wms/MAP.md": wms_world.CART_MAP}
             for rel, text in files.items():
                 with open(os.path.join(base, rel), "w", encoding="utf-8") as f:
                     f.write(text)
-            path = os.path.join(base, "services", "wms.json")
+            path = os.path.join(base, "wms", "wms.service.json")
             cols = {"id": "seq", "ts": "at", "node": "source", "level": "sev", "code": "kind", "fields": "data", "line": "raw"}
             spec = {"title": "倉庫", "url": {"env": "WMS_WEB_URL", "default": "http://127.0.0.1:9"},
                     "events_db": {"service": {"env": "WMS_PG_SERVICE", "default": "wms_read"}, "view": "wms.journal", "columns": cols, "window_h": 2},
-                    "places": wms_cfg, "track": {"flow": "訂單", "dictionary": "maps/wms_words.json"}}
+                    "places": wms_cfg, "track": {"flow": "訂單", "dictionary": "words.json"}}
 
             def write(s):
                 with open(path, "w", encoding="utf-8") as f:
                     json.dump(s, f, ensure_ascii=False)
             write({k: v for k, v in spec.items() if k != "track"})
             assert tracking.setup(base, path) == (None, []), "沒有 track 一節：不追、不算寫錯"
-            write({**spec, "track": {"flow": "沒有這張", "dictionary": "maps/沒有.json"}})
+            write({**spec, "track": {"flow": "沒有這張", "dictionary": "沒有.json"}})
             got = tracking.setup(base, path)
-            assert got == (None, ["流程卡沒有〈沒有這張〉這一節", "讀不到字典 maps/沒有.json：FileNotFoundError"]), got
+            assert got == (None, ["流程卡沒有〈沒有這張〉這一節", "讀不到字典 沒有.json：FileNotFoundError"]), got
             write(spec)
             parts, bad = tracking.setup(base, path)
             assert bad == [] and (parts["flow"]["name"], parts["url"], parts["title"], parts["events"]) == ("訂單", "http://127.0.0.1:9", "倉庫", meanings), bad
@@ -3818,7 +3810,7 @@ def main():
                 del os.environ["WMS_WEB_URL"]
             groups, bad = track.groups_from(base, os.path.join(tmp, "track_web_files"))
             assert bad == [] and [(g.hours, g.thing) for g in groups] == [(2.0, "訂單")], "技能書底下有 track 一節的讀法檔一份一組"
-            real, bad = tracking.setup(os.path.join(tmp, "skills_system"), os.path.join(tmp, "skills_system", "services", "rmf.json"))
+            real, bad = tracking.setup(os.path.join(tmp, "skills_system"), os.path.join(tmp, "skills_system", "rmf_dispatch", "rmf.service.json"))
             assert real is not None and bad == [], ("技能書的讀法檔讀得懂", bad)
 
             when = datetime(2026, 12, 18, 8, 0, 0, tzinfo=timezone(timedelta(hours=8)))
@@ -4174,7 +4166,7 @@ def main():
             # 沒有地圖、推來的不歸任何一節管、沒有資料夾是空的。推來那一刻＝已知裡跟推來的那一行一樣、時間也對得上的那一行（以前取已知的第一行）
             from agent_core import datamap, playbook
             base = os.path.join(tmp, "chg_base")
-            os.makedirs(os.path.join(base, "maps"), exist_ok=True)
+            os.makedirs(os.path.join(base, "t"), exist_ok=True)
             d = os.path.join(tmp, "chg_logs")
             shutil.copytree(pb_logs(), d, dirs_exist_ok=True)
             push = {"event": "08:01:47 x.event：X_STOP robot=amr_07 reason=wait",
@@ -4182,7 +4174,7 @@ def main():
                               "rosout.log:5　08:01:47.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"]}
             assert playbook.trigger_time(push, playbook.read_logs(d)) == 107.0, "已知裡同一個訊息有兩行：取時間對得上的那一行（以前取已知的第一行，105）"
             assert datamap.changes(base, d, push, 3) == [], "沒有地圖：空的"
-            with open(os.path.join(base, "maps", "t.md"), "w", encoding="utf-8") as f:
+            with open(os.path.join(base, "t", "MAP.md"), "w", encoding="utf-8") as f:
                 f.write("## 車\n- 是什麼：一台\n- 查法：問系統\n- 資料：robots\n\n"
                         "## 參數\n- 是什麼：系統的參數\n- 查法：api_query rmf /api/x_page（現在的值）\n- 資料：事件 X_SET\n- 影響：X_STOP\n\n"
                         "## 自動\n- 是什麼：自動調度\n- 查法：api_query rmf /api/x_auto\n- 資料：事件 X_AUTO\n- 影響：X_STOP\n\n"
@@ -4223,15 +4215,12 @@ def main():
         def t_pushed_changes():
             # 推來之前改了什麼放進已知（框架討論紀錄第 4 節〈f4 量完之後〉）：問處理建議的交辦看得到、可以直接引用；附上的紀錄拿掉重複的行；
             # 手冊沒查到原因、不叫模型時回覆照樣列；沒有地圖照舊
-            real = os.path.join(tmp, "skills_system", "maps")
-            aside = os.path.join(tmp, "maps_aside_chg")
+            real = os.path.join(tmp, "skills_system", "rmf_dispatch", "MAP.md")
+            aside = os.path.join(tmp, "map_aside_chg.md")
             shutil.move(real, aside)
-            os.makedirs(real)
-            with open(os.path.join(real, "zz_chg.md"), "w", encoding="utf-8") as f:
+            with open(real, "w", encoding="utf-8") as f:
                 f.write(stop_map + "\n## 參數\n- 是什麼：系統的參數\n- 查法：看紀錄\n- 資料：事件 X_SET\n- 影響：X_STOP\n")
-            hb = os.path.join(tmp, "skills_system", "handbooks", "zz_chg.md")
-            with open(hb, "w", encoding="utf-8") as f:
-                f.write(pb_book)
+            hb = handbook("zz_chg", pb_book)
             d = os.path.join(tmp, "chg_push_logs")
             shutil.copytree(pb_logs(), d, dirs_exist_ok=True)
             with open(os.path.join(d, "rosout.log"), "a", encoding="utf-8") as f:
@@ -4254,14 +4243,13 @@ def main():
                 res = agent.investigate(later)
                 assert fake.calls == [] and head in res["reply"] and "web.event：X_SET changes=x.wait:0.5" in res["reply"], ("沒查到原因：回覆照樣列", res["reply"][:900])
                 # 沒有地圖：照舊
-                os.remove(os.path.join(real, "zz_chg.md"))
+                os.remove(real)
                 fake = FakeChat()
                 ollama.chat = fake
                 res = agent.investigate(later)
                 assert "【推來之前改了什麼】" not in res["reply"] and not any("推來之前改了什麼" in k for k in res["known"]), "沒有地圖：沒有這一段"
             finally:
                 os.remove(hb)
-                shutil.rmtree(real)
                 shutil.move(aside, real)
                 agent.current_cwd = tmp
 

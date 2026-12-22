@@ -1,6 +1,6 @@
 """讀服務的事件資料庫（docs/調度系統資訊統整規劃書.md 第 3 步的「讀」、12.1 第 2 點、12.5〈讀事件〉）：照編號往後讀，不漏、不重複。
 
-系統的部分只寫在讀法檔（skills_system/services/<服務>.json 的 events_db）：連線設定檔裡的名稱（libpq 的 service；位址、帳號在
+系統的部分只寫在讀法檔（skills_system/<領域>/<服務>.service.json 的 events_db）：連線設定檔裡的名稱（libpq 的 service；位址、帳號在
 ~/.pg_service.conf，密碼在 ~/.pgpass，程式與對話裡都沒有密碼）、讀哪一個 view、標準的七欄（COLUMNS）各叫什麼、往前看多久（window_h）。
 這裡是通用的骨架：
 - 查詢只照讀法檔組：名稱照讀法檔、檢查過再加上引號，值一律用參數帶；沒有收別人給的查詢的入口。每次都帶時間範圍與筆數上限
@@ -29,7 +29,7 @@ def _quote(name):
 
 
 def load(path):
-    """讀法檔（services/<服務>.json）的 events_db → (讀法, [寫錯的地方])；沒有這一節回 (None, [])。
+    """讀法檔（<服務>.service.json）的 events_db → (讀法, [寫錯的地方])；沒有這一節回 (None, [])。
     讀法：{service, view, cols（標準欄名 → 加上引號的欄名）, window（timedelta）}。"""
     with open(path, encoding="utf-8") as f:
         spec = (json.load(f) or {}).get("events_db")

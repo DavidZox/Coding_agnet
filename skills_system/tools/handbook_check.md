@@ -3,7 +3,7 @@ type: Tool
 title: 照排查手冊看一個對象出了什麼事
 description: 人問某個對象（例如一台車）出了什麼事、為什麼停住或變慢時，程式讀它在系統事件紀錄裡最近的事，照排查手冊查最新的那一件（跟系統推來的事件同一套查法）：手冊管的事件有幾次、每一次多久結束、手冊查到的紀錄、原因照手冊寫。只讀，不改系統。
 version: 1.0.0
-dependencies: ["服務的說明檔有事件資料庫的讀法（skills_system/services/<服務>.json 的 events_db）", "排查手冊（skills_system/handbooks/）與資料地圖（skills_system/maps/）"]
+dependencies: ["服務的說明檔有事件資料庫的讀法（skills_system/<領域>/<服務>.service.json 的 events_db）", "那個領域的排查手冊（HANDBOOK.md）與資料地圖（MAP.md）"]
 live: true
 review: {"source": "登記過的服務的事件紀錄（事件資料庫）與排查手冊", "kind": "通用"}
 ---

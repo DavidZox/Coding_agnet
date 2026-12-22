@@ -1,6 +1,6 @@
 """api_query：讀任一個登記過的服務（唯讀：REST 只用 GET，加上 WebSocket 的推送）。
 
-程式不寫任何一套系統的知識——那些寫在服務的說明檔（skills_system/services/<服務>.json），程式照說明檔做；系統自己公開的 API 說明
+程式不寫任何一套系統的知識——那些寫在服務的說明檔（skills_system/<領域>/<服務>.service.json），程式照說明檔做；系統自己公開的 API 說明
 （OpenAPI，FastAPI 預設的 /openapi.json）直接讀，知道有哪些端點。
 
   api_query                                     列出登記的服務
@@ -739,7 +739,7 @@ def run_path(ctx, path, select, where, fields, limit):
 
 # ---------------------------------------------------------------- 服務的清單與說明
 def list_services(services, problems):
-    lines = [f"[PASS] 登記的服務 {len(services)} 個（skills_system/services/ 的說明檔）" + ("" if services else "：沒有")]
+    lines = [f"[PASS] 登記的服務 {len(services)} 個（每個領域資料夾裡的 .service.json）" + ("" if services else "：沒有")]
     for name, svc in services.items():
         url, _ = ac.resolve_url(svc)
         lines.append(f"- {name}：{svc.title}（位址 {url or svc.default}，環境變數 {svc.env}；查法 {len(svc.spec['views'])} 個）")

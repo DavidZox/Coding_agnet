@@ -62,7 +62,7 @@ def main(run_dir, out, moments, remind=None, say=False):
         got = now["line"].get(sim.route_name(path)) or {}
         return got.get("body") if got.get("status") == 200 else None
     base = COPY / "skills_system"
-    parts, bad = tracking.setup(str(base), str(base / "services" / sim.SERVICE.name))
+    parts, bad = tracking.setup(str(base), str(base / sim.SERVICE.relative_to(sim.SKILLS)))
     if parts is None:
         sys.exit(f"[停下來] 讀法檔的 track 一節：{'；'.join(bad) or '沒有'}")
     board = tracking.make(parts, str(COPY / "logs" / "tracking"), sim.Recorded(rows, clock), get, clock)

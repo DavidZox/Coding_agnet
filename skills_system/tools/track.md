@@ -3,7 +3,7 @@ type: Tool
 title: 背景追蹤一個工作
 description: 在網頁的背景追一個工作（例如一個工作包、一張訂單）一步一步走到哪：照名字或編號的開頭找到它、開始追；網頁上一則進度一直更新，做完、結束、出事另外通知。只讀，不改系統。
 version: 1.0.0
-dependencies: ["網頁（web_app/track.py：在網頁的背景跑，CLI 沒有）", "讀法檔有 track 一節的服務（skills_system/services/<服務>.json）與它的流程卡"]
+dependencies: ["網頁（web_app/track.py：在網頁的背景跑，CLI 沒有）", "讀法檔有 track 一節的服務（skills_system/<領域>/<服務>.service.json）與它的流程卡"]
 background: true
 review: {"source": "登記過的系統的事件紀錄與即時狀態（讀法檔有 track 一節的服務，照流程卡的步驟走）", "kind": "通用"}
 ---

@@ -1,7 +1,7 @@
 ---
 type: Map
 title: 調度系統（fih_rmf_system）的資料地圖
-description: 調度系統有哪些東西、記在哪、欄位的意思、跟誰有關——追蹤與流程卡照它把紀錄串到對象、推來的事件照它查推來之前改了什麼；什麼情況是什麼原因寫在手冊（handbooks/rmf_dispatch.md）
+description: 調度系統有哪些東西、記在哪、欄位的意思、跟誰有關——追蹤與流程卡照它把紀錄串到對象、推來的事件照它查推來之前改了什麼；什麼情況是什麼原因寫在手冊（rmf_dispatch/HANDBOOK.md）
 version: 0.4.5
 review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b）：docs/specs/nodes/resource_monitor.md 的 RSM-D08（資源監控的快照）、RSM-F34（站點）；docs/specs/overview.md 的事件目錄、SYS-D14（參數）、SYS-D15（地圖與名冊）、SYS-D18～D19（重新啟動）；各 node 的參數表；web_console 的系統參數與自動調度；機器人端導航程式的 GlobalPlanner、TaskAgent；導航拓樸的對法照 f9bd6c614 的 web_console/map_routes.py（/api/topology）、site_map.py（resources）與 resource_monitor/resource_ledger.py（占用）", "kind": "專用", "why": "調度系統的資料長什麼樣是這套系統專用的知識，只寫在這份地圖；讀地圖、照一節查的骨架是通用的", "bound": "fih_rmf_system 的資源監控快照與事件目錄"}
 ---
@@ -65,7 +65,7 @@ review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b
 - 查法：api_query rmf packages（即時畫面的工作包：名字、狀態、走到第幾站、目前的工作項、負責的車；名字的開頭也找得到）
 - 資料：事件 WEB_PLATFORM_SENT、ORC_PACKAGE_RECEIVED、ORC_ITEM_DISPATCHED、ORC_ITEM_DONE、ORC_PACKAGE_PAUSED、ORC_PACKAGE_RESOLVED、ORC_PACKAGE_DONE、ORC_PACKAGE_ABORTED、ORC_PACKAGE_CANCELLED
 - 欄位：package 工作包的編號；task 送出那一筆是工作包的名字；stations 要去的站；item 這一站的工作項；station 這一站要去的站；decision 處置（retry 重試此站、skip 略過此站、abort 中止）
-- 依據：參考表的〈工作包狀態〉與〈事件〉（fih_rmf_system 的 docs/manual，f9bd6c614）；12.7 模擬調度系統 S1 錄到的工作包（送出那一筆的 task 是送的工作包的 task）；一步一步等哪一筆寫在流程卡（flows/rmf_dispatch.md）
+- 依據：參考表的〈工作包狀態〉與〈事件〉（fih_rmf_system 的 docs/manual，f9bd6c614）；12.7 模擬調度系統 S1 錄到的工作包（送出那一筆的 task 是送的工作包的 task）；一步一步等哪一筆寫在流程卡（rmf_dispatch/FLOWS.md）
 
 ## 工作項
 - 是什麼：工作包裡的一站一站的工作：要去哪一站、配給哪台車、走到哪一步

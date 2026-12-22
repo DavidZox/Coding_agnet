@@ -8,8 +8,7 @@
 用說的設提醒（〈st4r2〉）：remind 的參數（原話）→ Service.ask——程式先對（tracking.narrow），剩一個就是它；剩好幾個或一個都不剩才叫 AI
 從程式列的挑（agent_core/hear.py，用網頁選的模型）；給人看一次，人按了（remind 帶著那一筆的編號）才等，原話照抄、到了附上。每一句存一筆
 （logs/remind_jobs/<編號>/：選了什麼、為什麼）。
-哪個系統、照哪一張卡追只在資料：技能書底下讀法檔（services/*.json）有 track 一節的那幾份，一份一組（tracking.setup）。"""
-import glob
+哪個系統、照哪一張卡追只在資料：每個領域的資料夾裡的讀法檔（*.service.json）有 track 一節的那幾份，一份一組（tracking.setup）。"""
 import hashlib
 import json
 import os
@@ -22,6 +21,7 @@ from datetime import datetime
 from agent_core import hear, tracking
 from agent_core.config import BACKGROUND_NOTICES, REMIND_JOBS_DIRNAME, TRACK_CHOICES_MAX, TRACK_SHOW_DONE_SEC, TRACK_TICK_SEC
 from agent_core.jobstore import JobStore
+from skills_system.scripts import _api_common as api_common
 
 ASK_ID = re.compile(r"\d{8}_\d{6}(_\d+)?")          # 用說的設提醒那一筆的編號（網頁按的時候帶回來；別的字不收）
 # 整句外面包著一對引號（AI 照下指令的習慣寫的，remind "…"）：拿掉再用——到了那一則會附上原話；裡面的引號、沒包住整句的不動
@@ -276,7 +276,7 @@ def _version(flow):
 def groups_from(base, root):
     """技能書底下每一份有 track 一節的讀法檔 → [Group]、[寫錯的地方]（讀事件照 events_db、讀網頁照 url）。"""
     got, problems = [], []
-    for path in sorted(glob.glob(os.path.join(base, "services", "*.json"))):
+    for path in api_common.service_files(base).values():
         parts, bad = tracking.setup(base, path)
         problems += [f"{os.path.basename(path)}：{b}" for b in bad]
         if parts:

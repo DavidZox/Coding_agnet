@@ -6,7 +6,7 @@ file_ops 的範例正好是那一題的答案；設計筆記 2.17）。這裡把
 
 - prompts/ 底下的 .md（prompts/Memory.md 除外：那是使用者的長期記憶，會隨使用改變）、skills_system/SKILLS.md、
   skills_system/tools/*.md、各領域的 skills_system/<領域>/*.md（領域的 SKILLS.md 與複合技能）、api_query 的服務說明檔
-  skills_system/services/*.json（查法的說明與代號換的字會出現在工具的輸出）；
+  skills_system/*/*.service.json（查法的說明與代號換的字會出現在工具的輸出）；
 - agent_core/、vision/、web_app/、skills_system/scripts/ 裡回給模型的字串（用法、[ERROR] 的例子）：程式裡的字串常數，docstring 與
   註解不算；scripts/mock_server.py（開發用的替身，本來就是評測沙盒）不算。
 
@@ -25,7 +25,10 @@ file_ops 的範例正好是那一題的答案；設計筆記 2.17）。這裡把
 主對話的檢查（chat/worker.evaluate）：問現在的狀態時，docker_ctl status 也算重新查（記憶裡有舊觀察的那一題也是）。
 評測程式設定 agent 的工作目錄（OPS_FS_ROOT=）時都一起設定本機檔案技能的可用範圍（HARNESS_FS_ROOT=，設計筆記 2.143）。
 
-還有調度系統的事件字典（2026-12-17，skills_system/maps/rmf_dispatch_dictionary.json，docs/調度系統文件/make_dictionary.py 從參考表產生）：
+還有技能書的資料夾（2026-12-22，使用者同意集中）：一個領域一個資料夾、檔名固定（手冊、資料地圖、流程卡、讀法檔、字典）——散到別的資料夾、
+或叫別的名字的程式讀不到，擋下來。
+
+還有調度系統的事件字典（2026-12-17，skills_system/rmf_dispatch/dictionary.json，docs/調度系統文件/make_dictionary.py 從參考表產生）：
 筆數、不該進版控的字（IP、網址、email、密碼與 token 的值）、跟本機的參考表一致，與產生的程式本身。字典是調度系統自己的字（例子用到 tb1
 這種名字），不是我們寫給模型的範例，不掃評測世界的名稱。
 
@@ -44,6 +47,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -52,7 +56,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
-DICTIONARY = os.path.join(PROJECT, "skills_system", "maps", "rmf_dispatch_dictionary.json")   # 調度系統的事件字典
+DICTIONARY = os.path.join(PROJECT, "skills_system", "rmf_dispatch", "dictionary.json")   # 調度系統的事件字典
 GENERATOR = os.path.join(PROJECT, "docs", "調度系統文件", "make_dictionary.py")                 # 從參考表產生字典的程式
 DATASET = os.path.join(PROJECT, "evals", "ops", "dataset")
 SOURCES = ["evals/ops/dataset/scenarios.py", "evals/ops/dataset/scenarios_holdout.py", "evals/ops/dataset/scenarios_inv.py",
@@ -186,7 +190,7 @@ def facing_docs():
     docs = [p for p in docs if os.path.basename(p) != "Memory.md"]
     docs += [os.path.join(PROJECT, "skills_system", "SKILLS.md")]
     docs += glob.glob(os.path.join(PROJECT, "skills_system", "*", "*.md"))       # tools/ 與各領域（SKILLS.md、複合技能）
-    docs += glob.glob(os.path.join(PROJECT, "skills_system", "services", "*.json"))   # api_query 的說明檔：查法的說明、代號換的字會出現在輸出
+    docs += glob.glob(os.path.join(PROJECT, "skills_system", "*", "*.service.json"))   # api_query 的說明檔：查法的說明、代號換的字會出現在輸出
     return sorted(docs)
 
 
@@ -717,6 +721,44 @@ def main_session_leaks(root=PROJECT, words=None, texts=MAIN_SESSION_TEXTS):
     return out
 
 
+def folder_problems(root):
+    """技能書（root）的資料夾照不照「一個領域一個資料夾、檔名固定」→ [不照的地方]。資料夾只有 DOMAIN.md 列的領域與共用的 tools、scripts；領域的資料夾裡，
+    .md 是固定的那幾個（SKILLS.md、手冊、資料地圖、流程卡）或 SKILLS.md 連到的（有骨架的技能），.json 是讀法檔（*.service.json）或讀法檔寫的字典——
+    叫別的名字的程式讀不到，放了等於沒寫。"""
+    from agent_core.config import DOMAIN_INDEX_NAME, FLOWS_NAME, HANDBOOK_NAME, MAP_NAME
+    with open(os.path.join(root, DOMAIN_INDEX_NAME), encoding="utf-8") as f:
+        domains = set(re.findall(r"^- \[([a-z_0-9]+)\]\(\1/SKILLS\.md\)", f.read(), re.M))
+    dirs = {d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)) and d != "__pycache__"}
+    out = [f"{d}/：不是領域（{DOMAIN_INDEX_NAME} 沒有），也不是共用的 tools、scripts" for d in sorted(dirs - domains - {"tools", "scripts"})]
+    out += [f"{d}/：{DOMAIN_INDEX_NAME} 列了，資料夾不在" for d in sorted(domains - dirs)]
+    for d in sorted(domains & dirs):
+        names = set(os.listdir(os.path.join(root, d))) - {"__pycache__"}
+        with open(os.path.join(root, d, "SKILLS.md"), encoding="utf-8") as f:
+            ok = {"SKILLS.md", HANDBOOK_NAME, MAP_NAME, FLOWS_NAME} | set(re.findall(r"\]\(([\w.-]+)\)", f.read()))
+        for n in names:
+            if n.endswith(".service.json"):
+                with open(os.path.join(root, d, n), encoding="utf-8") as f:
+                    ok |= {n, (json.load(f).get("track") or {}).get("dictionary")}
+        out += [f"{d}/{n}：程式不讀這個名字（領域的文件檔名固定）" for n in sorted(names - ok)]
+    return out
+
+
+def t_domain_folders():
+    assert folder_problems(os.path.join(PROJECT, "skills_system")) == [], folder_problems(os.path.join(PROJECT, "skills_system"))
+    with tempfile.TemporaryDirectory(prefix="integrity_folders_") as tmp:           # 放錯的擋得下：散在別的資料夾、檔名不對、列了卻沒有
+        root = os.path.join(tmp, "skills_system")
+        shutil.copytree(os.path.join(PROJECT, "skills_system"), root, ignore=shutil.ignore_patterns("__pycache__"))
+        os.makedirs(os.path.join(root, "handbooks"))
+        dom = next(d for d in sorted(os.listdir(root)) if os.path.isfile(os.path.join(root, d, "SKILLS.md")))
+        for rel in ("handbooks/x.md", f"{dom}/handbook.md", f"{dom}/words.json"):
+            with open(os.path.join(root, rel), "w", encoding="utf-8") as f:
+                f.write("{}")
+        with open(os.path.join(root, "DOMAIN.md"), "a", encoding="utf-8") as f:
+            f.write("\n- [no_such](no_such/SKILLS.md)\n")
+        got = folder_problems(root)
+        assert [x.split("：")[0] for x in got] == ["handbooks/", "no_such/", f"{dom}/handbook.md", f"{dom}/words.json"], got
+
+
 def t_main_session_words():
     words = domain_words()
     assert {"repo_analysis", "調度系統", "容器", "ROS 2", "音檔"} <= words and not {"找檔案", "log"} & words, sorted(words)
@@ -1081,6 +1123,7 @@ def main():
                      ("程式核對後交回的提醒：接進主對話的每一個地方（CLI、Web、評測的迴圈）都用系統的角色（program_message）", t_reply_check_role),
                      ("phase_check 叫每一支評測時給的參數，那一支都認得（看 --help）：評測改了參數、phase_check 沒跟著改時擋下", t_phase_check_args),
                      ("通用性（規劃書 0.2）：agent_core 的程式連註解都沒有系統的事件代碼與評測世界的車、站的名字；掃描抓得到埋的", t_generality),
+                     ("技能書的資料夾：一個領域一個資料夾、檔名固定（手冊、資料地圖、流程卡、讀法檔、字典）；散到別的資料夾、叫別的名字的擋下", t_domain_folders),
                      ("主 session 自己的字（角色、對話的規則、第一關、動態區、對話手冊與拓樸）不寫領域的名稱（從每個領域的標題取；共用的工具不算；〈Operations〉待辦 #101）；掃描抓得到埋的", t_main_session_words),
                      ("調度系統的事件字典：筆數跟〈怎麼讀〉一樣、沒有 IP、網址、email、密碼與 token 的值、跟本機的參考表與拓譜欄位表一致；"
                       "產生的程式讀得了 xlsx、只收五張表、擋得住故意放的位址與密碼、多一欄與筆數不對；拓譜欄位收對、擋得住沒有 key、重複、讀不到",

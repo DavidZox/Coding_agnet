@@ -330,7 +330,7 @@ python3 evals/integrity/selftest.py   # 離線（幾秒）
 評測的結果目錄與 `logs/` 不算程式。執行時才組出來的名稱與說明用的例子列在 `DOC_ALLOWED`（附原因）。拿掉的東西要在近期的修改紀錄裡提，
 用文字寫（不要寫成程式名稱）。
 
-還有一項（2026-12-17）：**調度系統的事件字典**（`t_dictionary`）——`skills_system/maps/rmf_dispatch_dictionary.json` 由
+還有一項（2026-12-17）：**調度系統的事件字典**（`t_dictionary`）——`skills_system/rmf_dispatch/dictionary.json` 由
 `docs/調度系統文件/make_dictionary.py` 從調度系統的參考表產生（參考表只留在本機）。git 裡的那一份：筆數跟它記的〈怎麼讀〉一樣、
 沒有 IP、網址、email、密碼與 token 的值；本機有參考表時照它重新產生要一模一樣（手改、換了參考表沒重新產生都會擋）。產生的程式用記憶體裡的
 小參考表測：行內字串、共用字串（格式化的字、注音不算）、跳過的格與數字；只收五張表、不收「給維護的人」那一欄；欄位寧可多收；故意放的 IP、

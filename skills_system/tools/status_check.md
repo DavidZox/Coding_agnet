@@ -3,7 +3,7 @@ type: Tool
 title: 一台車現在在哪、一個工作走到哪
 description: 人問某一台車現在在哪、或某個工作（例如工作包、訂單）走到哪時，程式對使用者說的名字——是車就寫那一台在哪（停在哪一點、在哪兩點之間的路上、在哪一區、手上的工作），是工作就照流程卡寫走到哪一步、車在哪；開頭寫資料是幾點的。只讀，不改系統。
 version: 1.0.0
-dependencies: ["服務的說明檔有追蹤的讀法（skills_system/services/<服務>.json 的 track、places、events_db、url）", "流程卡（skills_system/flows/）、資料地圖（skills_system/maps/）與字典"]
+dependencies: ["服務的說明檔有追蹤的讀法（skills_system/<領域>/<服務>.service.json 的 track、places、events_db、url）", "跟它放在同一個領域資料夾的流程卡（FLOWS.md）、資料地圖（MAP.md）與字典"]
 live: true
 review: {"source": "登記過的服務的網頁（拓樸、即時狀態、在走的）與事件資料庫", "kind": "通用"}
 ---

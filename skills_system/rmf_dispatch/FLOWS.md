@@ -1,7 +1,7 @@
 ---
 type: Flow
 title: 調度系統的流程卡
-description: 一個流程每一步等哪一筆紀錄（追蹤、提醒照它等）；紀錄怎麼串照資料地圖（maps/rmf_dispatch.md）事件的關係，出事了怎麼處理寫在手冊（handbooks/rmf_dispatch.md）
+description: 一個流程每一步等哪一筆紀錄（追蹤、提醒照它等）；紀錄怎麼串照資料地圖（rmf_dispatch/MAP.md）事件的關係，出事了怎麼處理寫在手冊（rmf_dispatch/HANDBOOK.md）
 review: {"source": "fih_rmf_system 的參考表（docs/manual 產生的 system_reference.xlsx：〈工作包狀態〉與〈事件〉，f9bd6c614）與 12.7 模擬調度系統錄到的事件（S1）", "kind": "專用", "why": "一個流程有哪幾步、每一步記哪一種紀錄是這套系統專用的知識，只寫在這份卡；照卡走的骨架是通用的（agent_core/flowcards.py）", "bound": "fih_rmf_system 的事件目錄與工作包的狀態"}
 ---
 

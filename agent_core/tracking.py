@@ -523,8 +523,8 @@ class Source(Events):
 
 
 def setup(base, path):
-    """讀法檔（services/<服務>.json）的 track 一節 → ({flow, maps, places, db, words, events, url, title}, [寫錯的地方])；沒有這一節是 (None, [])。
-    track：flow（流程卡的節名）、dictionary（字典，技能書底下的相對路徑：topology 是位置的說法、events 是每一種事件的說明）；
+    """讀法檔（<服務>.service.json）的 track 一節 → ({flow, maps, places, db, words, events, url, title}, [寫錯的地方])；沒有這一節是 (None, [])。
+    track：flow（流程卡的節名）、dictionary（字典，跟讀法檔放在一起的那個檔名：topology 是位置的說法、events 是每一種事件的說明）；
     讀事件照同一份的 events_db、車在哪照 places、網頁的位址照 url（env 有設用 env）。"""
     with open(path, encoding="utf-8") as f:
         spec = json.load(f)
@@ -538,7 +538,7 @@ def setup(base, path):
     if flow is None:
         problems.append(f"流程卡沒有〈{track.get('flow')}〉這一節")
     try:
-        with open(os.path.join(base, str(track.get("dictionary"))), encoding="utf-8") as f:
+        with open(os.path.join(os.path.dirname(path), str(track.get("dictionary"))), encoding="utf-8") as f:
             words = json.load(f)
     except (OSError, ValueError) as e:
         words = {}

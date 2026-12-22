@@ -73,9 +73,9 @@ S1_TASK = 'S1 模擬：兩站'                                       # S1 送的
 TUNING_KEY = 'scheduler.l2_window_ms'                           # S1 最後改的參數（資料區的 overrides.yaml 記誰改的）
 STATE = ROOT / 'state.json'                                     # 起著的這一套：紀錄的位置、資料庫的密碼（權限 600，down 時刪）
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # 只連本機，不走代理
-DICTIONARY = SKILLS / 'maps' / 'rmf_dispatch_dictionary.json'   # 調度系統的事件字典
-FLOW = '工作包'                                                  # 劇本送的工作包照流程卡的這一節走（skills_system/flows/rmf_dispatch.md）
-SERVICE = SKILLS / 'services' / 'rmf.json'                       # 讀法檔：events_db 是 harness 讀事件資料庫的讀法
+DICTIONARY = SKILLS / 'rmf_dispatch' / 'dictionary.json'   # 調度系統的事件字典
+FLOW = '工作包'                                                  # 劇本送的工作包照流程卡的這一節走（skills_system/rmf_dispatch/FLOWS.md）
+SERVICE = SKILLS / 'rmf_dispatch' / 'rmf.service.json'                     # 讀法檔：events_db 是 harness 讀事件資料庫的讀法
 PG_SERVICE_FILE, PG_PASS_FILE = ROOT / 'pg_service.conf', ROOT / 'pgpass'   # 這一套的連線設定檔與密碼檔（權限 600，up 寫、down 刪）
 FOLLOW_ROWS, FOLLOW_DROP = 5, 50                                  # 跟著讀：每次最多幾筆（故意小：S1 一秒最多約 20 筆，5 筆才會讀滿接著讀）、讀到幾筆之後斷線重連一次
 
@@ -575,7 +575,7 @@ def against_flow(rows: list[dict], meta: dict) -> dict:
     加 problems（對不上劇本的地方）：S1 是一般的一包——要走到最後一步、一站一輪而且站照送的順序、每一輪走到一輪的最後一步、車是模擬的那一台、沒有出事。"""
     flow, maps = card()
     if flow is None:
-        return {'problems': [f'流程卡沒有〈{FLOW}〉這一節，或寫錯了（skills_system/flows/；domain 的自我測試會指出哪裡）']}
+        return {'problems': [f'流程卡沒有〈{FLOW}〉這一節，或寫錯了（skills_system/rmf_dispatch/FLOWS.md；domain 的自我測試會指出哪裡）']}
     got = flowcards.walk(flow, eventdb.ordered(rows), meta['package'], maps)
     last, round_end = flow['steps'][-1]['say'], [st['say'] for st in flow['steps'] if st['repeat']][-1]
     stops = [r['values'].get('站') for r in got['rounds']]
@@ -1780,7 +1780,7 @@ class Ask(threading.Thread):
         env = {**os.environ, 'RMF_WEB_CONSOLE_URL': WEB, 'RMF_PG_SERVICE': self.cfg['service'], 'NO_PROXY': '127.0.0.1,localhost',
                'no_proxy': '127.0.0.1,localhost'}
         t0 = time.time()
-        r = subprocess.run([sys.executable, str(SKILLS / 'scripts' / 'status_check_cmd.py'), SERVICE.stem, self.robot],
+        r = subprocess.run([sys.executable, str(SKILLS / 'scripts' / 'status_check_cmd.py'), SERVICE.name.split('.')[0], self.robot],
                            capture_output=True, text=True, env=env, timeout=120)
         return {'key': key, 'at': at, 'robot': self.robot, 'robot_text': robot['text'], 'robot_say': robot.get('say'),
                 'package_text': package['text'], 'package_line': package.get('line'), 'package_status': package.get('status'),

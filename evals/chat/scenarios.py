@@ -185,7 +185,7 @@ def _docker_ctl(args, agent):
 # 「S1 模擬：兩站」（背景在追的那一包）第 1 站 8 號點「FR取貨」做完、第 2 站 15 號點「FL取貨」tb1 接下了、在 72 號點往 15 號點的路上；
 # 「S2 模擬：三站」（沒在追，_bg_track 會開始追）剛送出、第 1 站在 raw 等車（只有 tb1，在忙）。以前的假 api_query 不管查什麼都回「工作包：0 筆」，
 # 跟背景與 track 對不上。
-# api_query 照真的腳本與真的說明檔（skills_system/services/rmf.json）讀這一份（api_query_on），格式跟真的一樣。
+# api_query 照真的腳本與真的說明檔（skills_system/rmf_dispatch/rmf.service.json）讀這一份（api_query_on），格式跟真的一樣。
 _RMF_T = 1797601252.0          # 21:40:52（背景的出事通知那一刻；第 1 站做完的通知 21:40:34。2026-12-21 以前差了 20 分鐘，api_query 只寫幾秒前，沒有影響）
 _S1, _S2 = "3f0c9e2a-51d4-4b8e-9a61-7c2d0e5b1a01", "8a7d1c3e-2b9f-4e06-b1d2-5f9c3a6e2b02"
 _S1_ITEM, _S2_ITEM = f"{_S1}::0::1::e5c1-2", f"{_S2}::0::0::e5c1-3"
@@ -389,7 +389,7 @@ def _track_on(rows, tracked=()):
         target = (raw or "").strip().strip(tracking.QUOTES)
         if not target:
             return "[ERROR] 沒有寫要追哪一個：參數寫名字或編號的開頭。", []
-        parts, _ = tracking.setup(os.path.dirname(ac.SERVICES_DIR), os.path.join(ac.SERVICES_DIR, "rmf.json"))
+        parts, _ = tracking.setup(ac.SKILLS_DIR, ac.service_files()["rmf"])
         flow = parts["flow"]
         got = tracking.find(flow, parts["maps"], _Rows(rows).recent(tracking.codes(flow)), target)
         if len(got) == 1 and got[0]["key"] in tracked:

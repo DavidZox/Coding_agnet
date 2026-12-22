@@ -33,7 +33,7 @@ $PY evals/rmf_sim/selftest.py       # 自我測試（不用 docker，幾秒；ph
 帶起的方式照部署：`deploy_manager/scripts/rmf_deploy.sh`（資料庫的 migration、event_recorder、RMF 的各部分），開事件紀錄
 （`RMF_ENABLE_EVENT_RECORDER=true`）；資料庫是一次性的 PostgreSQL 17。唯讀帳號 `ai_agent` 照 fih_rmf_system 的
 `docs/design/postgresql/guide.md` 第 4 節建（rmf_reader 群組、預設唯讀、30 秒逾時、最多 5 個連線），harness 也用這種帳號讀。
-harness 的讀法（`agent_core/eventdb.py`，讀法檔 `skills_system/services/rmf.json` 的 `events_db`）照連線設定檔裡的名稱連（guide.md 5.2）：
+harness 的讀法（`agent_core/eventdb.py`，讀法檔 `skills_system/rmf_dispatch/rmf.service.json` 的 `events_db`）照連線設定檔裡的名稱連（guide.md 5.2）：
 `up` 在 `~/cah_eval/rmf_sim/` 寫這一套的 `pg_service.conf` 與 `pgpass`（權限 600，`down` 刪），用的時候設
 `PGSERVICEFILE=~/cah_eval/rmf_sim/pg_service.conf PGPASSFILE=~/cah_eval/rmf_sim/pgpass`。
 車用 fih_rmf_system 自己的 `docs/hw_spec_analysis/scripts/load/fleet_sim.py`。

@@ -575,7 +575,7 @@ def main():
             from agent_core import tracking
             rows, (s1, s2) = scen._rmf_events(), (("S1 模擬：兩站", scen._S1), ("S2 模擬：三站", scen._S2))
             hours = tracking.setup(os.path.join(PROJECT, "skills_system"),
-                                   os.path.join(PROJECT, "skills_system", "services", "rmf.json"))[0]["db"]["window"].total_seconds() / 3600
+                                   os.path.join(PROJECT, "skills_system", "rmf_dispatch", "rmf.service.json"))[0]["db"]["window"].total_seconds() / 3600
 
             def listed(name, key):
                 since = next(r["ts"] for r in rows if r["code"] == "WEB_PLATFORM_SENT" and r["fields"]["package"] == key)
@@ -659,7 +659,7 @@ def main():
             assert status(["rmf", "S9"], agent).startswith("[ERROR] 「S9」對不到") and status(["rmf"], agent).startswith("[ERROR]")
             # 第一關查的名單（〈先查再問〉）是同一個世界：在追的、track 認得的那一包、那台車、有名字的站都對得到，沒有的對不到
             from agent_core import gate, roster, tracking
-            parts, _ = tracking.setup(agent.base_path, os.path.join(agent.base_path, "services", "rmf.json"))
+            parts, _ = tracking.setup(agent.base_path, os.path.join(agent.base_path, "rmf_dispatch", "rmf.service.json"))
             listed, bad = roster.read(parts, *scen.ROSTER(parts))
             what = lambda said: [h["what"] for h in roster.match(said, gate.names(said), listed, parts["flow"]["object"])]
             assert not bad and what(f"{tracked[0].split()[0]} 到哪了？") == [f"工作包「{tracked[0]}」（還在走）"] and what(f"那 {known.split()[0]} 呢？") == [
@@ -839,7 +839,7 @@ def main():
                 assert not judged(by["now_3_package"]["turns"][0]["expect"], "S1 在第 2 站")["reply_each"]
                 # 第一關查的名單照那一秒（〈先查再問〉）：剛送出就有那一包、那台車，做完了寫已經結束
                 from agent_core import gate, roster, tracking
-                parts, _ = tracking.setup(agent.base_path, os.path.join(agent.base_path, "services", "rmf.json"))
+                parts, _ = tracking.setup(agent.base_path, os.path.join(agent.base_path, "rmf_dispatch", "rmf.service.json"))
                 for sid, state in (("now_1_package", "還在走"), ("now_2_track", "還在走"), ("now_4_package", "已經結束")):
                     listed, bad = roster.read(parts, *by[sid]["roster"](parts))
                     said = "S1 到哪了？tb1 呢"

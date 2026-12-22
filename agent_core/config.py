@@ -208,7 +208,7 @@ REPLY_ARGS_CHARS = 2000
 # 由領域 session 選領域、一次用一個技能做完；同一回合報告沒答到的，主模型可以在 action 再交辦一次。
 DOMAIN_INDEX_NAME = "DOMAIN.md"
 # 第一關（agent_core/gate.py；框架討論紀錄第 5 節〈role〉，2026-12-19 定的）：主 session 的對話手冊與對話知識拓樸（skills_system/ 底下的這兩份；
-# 拓樸不放 maps/：那裡每一份都當成系統的資料地圖讀）；每一句一筆存在 logs/<GATE_JOBS_DIRNAME>/（挑了什麼、為什麼、載入了什麼、用的版本；
+# 拓樸不叫 MAP_NAME 那個檔名：叫那個的每一份都當成系統的資料地圖讀）；每一句一筆存在 logs/<GATE_JOBS_DIRNAME>/（挑了什麼、為什麼、載入了什麼、用的版本；
 # 規劃書第 0 節第 7 條）。拓樸的〈存過的結果〉列最近幾筆（#編號）、〈這段對話〉列最近幾句（每一句最多幾個字）；
 # 背景的那幾行開頭是這幾個的算〈通知〉，其他的算〈在追的〉（web_app/track.py 的 status_lines 寫的）
 CONVERSATION_NAME = "conversation.md"
@@ -233,9 +233,15 @@ REMIND_JOBS_DIRNAME = "remind_jobs"   # 用說的設提醒（〈st4r2〉）：�
 # （或已知夠了、建議都不對），程式照選項查、查到的行加進已知，最多選 PICKS_MAX 次（agent_core/pushed.py；存檔在 logs/plan_jobs/，kind=pick）
 PICKS_MAX = 4
 PICK_REASON_CHARS = 200
-# 排查手冊（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：推來的事件先照手冊查（agent_core/playbook.py），手冊放在技能書底下的這個資料夾
-# （skills_system/<這個>/<系統>.md，一個系統一份、人看得懂的表格）
-HANDBOOKS_DIRNAME = "handbooks"
+# 一個領域一個資料夾（skills_system/<領域>/；框架討論紀錄〈領域手冊〉，使用者 2026-12-22 同意集中）：檔名固定，程式在每個領域的資料夾找同一個檔名
+# （knowledge.files），新的領域放一樣的檔名就讀得到。
+# - 領域手冊：這個領域的事該怎麼做，一件事一節。現在是「推來的事件」那一部分（排查手冊：推來的事件先照它查，playbook.py）
+# - 知識拓樸：資料地圖（有哪些東西、記在哪、欄位的意思、跟誰有關，datamap.py）、流程卡（一個流程每一步等哪一筆紀錄，flowcards.py）、
+#   字典（讀法檔的 track 寫檔名）
+# - 從哪裡讀：讀法檔 <服務>.service.json（skills_system/scripts/_api_common.py 的 service_files）
+HANDBOOK_NAME = "HANDBOOK.md"
+MAP_NAME = "MAP.md"
+FLOWS_NAME = "FLOWS.md"
 # 人問一個對象出了什麼事（框架討論紀錄〈問轉推〉，2026-12-21 定的；agent_core/asked.py、技能 handbook_check）：轉成推來的格式照排查手冊查，
 # 用到的紀錄與挑了哪一筆、為什麼存在 logs/<ASKED_JOBS_DIRNAME>/<編號>/（留最近 ASKED_JOBS_KEEP 次）；對象手冊管的與結束的那幾種紀錄最多讀 ASKED_ROWS_MAX 筆；
 # 對到的事件、沒有手冊管的事件時對象最近的紀錄、找不到對象時每個欄位出現過的值，各最多列 ASKED_SHOW 筆；那一筆之後對象的紀錄最多列 ASKED_AFTER_ROWS 筆——都是資源的上限
@@ -268,14 +274,8 @@ DOMAIN_TURNS_MAX = 24
 CHANGES_LINES = 3
 # 推來那一刻的資源快照在紀錄資料夾裡的檔名（系統的 GET /api/resources）：不是設定頁，推來之前改了什麼不讀它（datamap._pages）
 RESOURCES_SNAPSHOT = "resources.json"
-# 資料地圖（框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 1 步）：系統有哪些東西、記在哪、欄位的意思、跟誰有關——一個系統一份，放在技能書底下的這個資料夾
-# （skills_system/<這個>/<系統>.md，一種東西一節；agent_core/datamap.py）
-MAPS_DIRNAME = "maps"
-# 流程卡（docs/調度系統資訊統整規劃書.md 第 4 步，第 2 步之二先寫）：一個流程每一步等哪一筆紀錄——一個系統一份，放在技能書底下的這個資料夾
-# （skills_system/<這個>/<系統>.md，一個流程一節；agent_core/flowcards.py）；不放手冊的資料夾：那裡每一份的每一節都當狀況卡讀
-FLOWS_DIRNAME = "flows"
 # 讀服務的事件資料庫（規劃書第 3 步的「讀」；agent_core/eventdb.py）：一次查詢最多幾筆（讀滿了接著再讀，catch_up）；
-# 讀哪一個 view、欄位叫什麼、往前看多久是系統的事，寫在讀法檔（skills_system/services/<服務>.json 的 events_db）
+# 讀哪一個 view、欄位叫什麼、往前看多久是系統的事，寫在讀法檔（skills_system/<領域>/<服務>.service.json 的 events_db）
 EVENT_READ_ROWS = 200
 # 追蹤（規劃書第 14 節；agent_core/tracking.py、livestate.py）：編號開頭至少幾個字才對（太短會對到一堆；對名字時看往前看的範圍裡
 # 流程卡的名字、不重複的步驟、結束那幾種代碼的全部）；狀態記憶的資料超過幾秒沒有新的就照實說（每秒讀一次，網頁的資料讀到時最多 1.5 秒舊：

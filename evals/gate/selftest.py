@@ -1327,14 +1327,14 @@ def main():
                 with open(path, encoding="utf-8") as f:
                     text = f.read()
                 line = next(ln for ln in open(os.path.join(tmp, "skills_system", home, "SKILLS.md"), encoding="utf-8").read().split("\n") if ln.startswith(composite.ROSTER_MARK))
-                put(path, text.replace("\n## ", f"\n{line}\n\n## ", 1))
+                put(path, text.replace("\n## ", "\n" + line.replace("](", f"](../{home}/") + "\n\n## ", 1))
                 try:
                     ollama.chat = fake = FakeChat(gate=[lambda m: pick(row), lambda m: pick(opt(gate.BUTTONS))])
                     d = agent.start_turn("那 amr_12 呢？")
                     assert d["case"] == gate.KNOWN and {b["id"] for b in d["buttons"]} == {opt(gate.TASK, domain=n)["id"] for n in (home, other)} \
                         and d["ask"] == gate.ASKS[gate.KNOWN], d
                     assert composite.ROSTER_MARK not in system_of(fake.first("gate")) and all(composite.ROSTER_MARK not in x["intro"] for x in agent.domain_registry()["domains"].values())
-                    put(path, text.replace("\n## ", f"\n{composite.ROSTER_MARK}[沒有的](../services/none.json)\n\n## ", 1))
+                    put(path, text.replace("\n## ", f"\n{composite.ROSTER_MARK}[沒有的](none.service.json)\n\n## ", 1))
                     assert any(p.startswith(f"{other}：「{composite.ROSTER_MARK}」要連到一份讀法檔") for p in agent.domain_registry()["problems"]), agent.domain_registry()["problems"]
                 finally:
                     put(path, text)

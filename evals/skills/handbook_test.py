@@ -72,9 +72,10 @@ def t_services():
               "columns": {k: k for k in ("id", "ts", "node", "level", "code", "fields", "line")}}
         for name, spec in (("fleet_mgr", {"title": "車隊", "events_db": db}), ("wms", {"title": "倉庫"}),
                            ("broken", {"title": "壞的", "events_db": dict(db, view="a.b.c")})):
-            with open(os.path.join(d, f"{name}.json"), "w", encoding="utf-8") as f:
+            os.makedirs(os.path.join(d, name))
+            with open(os.path.join(d, name, f"{name}.service.json"), "w", encoding="utf-8") as f:
                 json.dump(spec, f, ensure_ascii=False)
-        env = {"API_SERVICES_DIR": d}
+        env = {"API_SKILLS_DIR": d}
         code, out = run_script("handbook_check_cmd.py", "nosuch", "amr_07", env=env)
         assert code == 0, (code, out)
         assert_error(out, "「nosuch」沒有登記這個服務", "寫了讀法的服務：broken、fleet_mgr", "下一步：")
@@ -90,12 +91,13 @@ def t_unreachable():
     """讀不到事件資料庫（連線設定檔裡沒有那個名稱；不連真的資料庫）：[ERROR] 照原因說、下一步照實告訴使用者、先用 api_query"""
     d = tempfile.mkdtemp(prefix="handbook_db_")
     try:
-        with open(os.path.join(d, "fleet_mgr.json"), "w", encoding="utf-8") as f:
+        os.makedirs(os.path.join(d, "fleet"))
+        with open(os.path.join(d, "fleet", "fleet_mgr.service.json"), "w", encoding="utf-8") as f:
             json.dump({"title": "車隊", "events_db": {"service": {"default": "cah_no_such_service"}, "view": "fleet.events", "window_h": 6,
                                                       "columns": {k: k for k in ("id", "ts", "node", "level", "code", "fields", "line")}}}, f)
         conf = os.path.join(d, "pg_service.conf")
         open(conf, "w").close()
-        code, out = run_script("handbook_check_cmd.py", "fleet_mgr", "amr_07", env={"API_SERVICES_DIR": d, "PGSERVICEFILE": conf})
+        code, out = run_script("handbook_check_cmd.py", "fleet_mgr", "amr_07", env={"API_SKILLS_DIR": d, "PGSERVICEFILE": conf})
         assert code == 0, (code, out)
         assert_error(out, "讀不到「fleet_mgr」的事件資料庫：", "下一步：把這個原因照實告訴使用者", "api_query fleet_mgr")
         assert "\n" not in out, ("一行說完", out)
@@ -107,8 +109,8 @@ def t_pass_and_broken():
     """換成假的讀法（同一個行程）：[PASS] 第一行寫筆數、查的那一筆與手冊有沒有查到原因，最後一行是存檔；讀到一半斷了回 [ERROR] 讀不到"""
     m = _module()
     d = tempfile.mkdtemp(prefix="handbook_jobs_")
-    keep = m.ac.SERVICES_DIR
-    m.ac.SERVICES_DIR = os.path.join(os.path.dirname(SCRIPTS), "services")
+    keep = m.ac.SKILLS_DIR
+    m.ac.SKILLS_DIR = os.path.dirname(SCRIPTS)
     try:
         out = m.main(["rmf", "amr_07"], reader=_Reader(_rows()), root=d)
         first = out.split("\n")[0]
@@ -118,5 +120,5 @@ def t_pass_and_broken():
         out = m.main(["rmf", "amr_07"], reader=_Reader(_rows(), broken=True), root=d)
         assert_error(out, "讀不到「rmf」的事件資料庫：RuntimeError: server closed the connection unexpectedly", "api_query rmf")
     finally:
-        m.ac.SERVICES_DIR = keep
+        m.ac.SKILLS_DIR = keep
         shutil.rmtree(d, ignore_errors=True)

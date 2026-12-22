@@ -1,5 +1,5 @@
 @startuml
-' 知識拓樸（資料地圖 skills_system/maps/rmf_dispatch.md 0.4.5）：datamap.load 讀出的 18 節與「關係」；harness 系統說明用
+' 知識拓樸（資料地圖 skills_system/rmf_dispatch/MAP.md 0.4.5）：datamap.load 讀出的 18 節與「關係」；harness 系統說明用
 skinparam shadowing false
 skinparam defaultFontName "Microsoft JhengHei"
 skinparam defaultFontSize 15

@@ -1,12 +1,12 @@
 """通用的唯讀 API 查詢（api_query）的自我測試。
 
-api_query 本身不寫任何一套系統的知識：服務的說明檔（skills_system/services/<服務>.json）寫查法，系統自己公開的 API 說明（OpenAPI）寫有哪些
+api_query 本身不寫任何一套系統的知識：服務的說明檔（skills_system/<領域>/<服務>.service.json）寫查法，系統自己公開的 API 說明（OpenAPI）寫有哪些
 端點。這裡測兩種服務：
 - 調度系統（rmf.json）：測試伺服器是評測沙盒的 rmf_sim（evals/ops/dataset/sandbox/rmf_sim/rmf_sim.py --no-ros，照真的 fih_rmf_system
   914d6ad3 維護）：每個情境在 127.0.0.1 的空 port 上起一個新的，世界是評測的世界（evals/ops/dataset/sim_world.py 的地圖套件；另有節點都
   沒有名稱的小場域），機器人的行為各自不同（忙碌、離線）；工作包由模擬系統預先放（技能不改任何東西）。技能以環境變數 RMF_WEB_CONSOLE_URL
   指過去。另有幾個假的伺服器（接受連線但不回、一連上就斷、沒有 /api/resources 的舊版）測錯誤訊息。
-- 跟調度系統無關的假服務（示範倉庫）：暫存目錄裡另寫一份說明檔（API_SERVICES_DIR 指過去）、一個假的 HTTP 伺服器，同一支程式照樣查——
+- 跟調度系統無關的假服務（示範倉庫）：暫存目錄裡另寫一份說明檔（API_SKILLS_DIR 指過去）、一個假的 HTTP 伺服器，同一支程式照樣查——
   證明換一套系統只要換說明檔。
 沙盒的情境（容器裡的 rmf_sim 走 ROS 2）要 evals/ops 的沙盒 daemon（cah_ops_dind）：設 RMF_TEST_SANDBOX=1、先
 `python evals/ops/dataset/sandbox/sandbox.py up` 才跑（會 reset 沙盒裡的容器），否則略過。
@@ -258,12 +258,13 @@ DEMO_DATA = {
 
 @contextlib.contextmanager
 def demo_services(**extra_specs):
-    """暫存的服務目錄：示範倉庫的說明檔（加上 extra_specs）＋一個假的伺服器；回傳 (環境變數, 伺服器位址)。"""
+    """暫存的技能書目錄（一個服務一個領域的資料夾）：示範倉庫的說明檔（加上 extra_specs）＋一個假的伺服器；回傳 (環境變數, 伺服器位址)。"""
     with json_server(DEMO_DATA) as url, tempfile.TemporaryDirectory() as d:
         for name, spec in dict({"demo": DEMO_SPEC}, **extra_specs).items():
-            with open(os.path.join(d, f"{name}.json"), "w", encoding="utf-8") as f:
+            os.makedirs(os.path.join(d, name))
+            with open(os.path.join(d, name, f"{name}.service.json"), "w", encoding="utf-8") as f:
                 f.write(spec if isinstance(spec, str) else json.dumps(spec, ensure_ascii=False))
-        yield {"API_SERVICES_DIR": d, "DEMO_URL": url, "PLAIN_URL": url, "DOCKER_HOST": NO_DOCKER}, url
+        yield {"API_SKILLS_DIR": d, "DEMO_URL": url, "PLAIN_URL": url, "DOCKER_HOST": NO_DOCKER}, url
 
 
 def demo(env, *args):
@@ -334,7 +335,7 @@ def t_views_from_snapshot_data():
     """查法照說明檔讀一幀推送（假的快照，不連網路）：RUNNING 排在前、已完成的很多時寫另有幾筆沒列（--limit 調整）、工作項在 distribute 的
     哪一個佇列、手上是這一筆的車、路線的站名；帶工作項 id 只看它所屬的；說明檔寫的 ready 不成立時寫在那一段"""
     qc, ac = load("api_query_cmd"), load("_api_common")
-    with open(os.path.join(PROJECT, "skills_system", "services", "rmf.json"), encoding="utf-8") as fh:
+    with open(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "rmf.service.json"), encoding="utf-8") as fh:
         spec = json.load(fh)
     ctx = qc.Ctx(ac.Service("rmf", spec), "http://127.0.0.1:9")
     ctx.tables.update({"node": {"7": "p7", "3": ""}, "area": {}})
@@ -364,7 +365,7 @@ def t_package_names():
     """工作包的查法列人取的名字、用名字的開頭找得到（〈role〉第一段的評測世界一致：調度系統的快照每一包帶著 task——網頁的標題看它、
     fih_rmf_system 的 ORC-D09——說明檔以前沒列，查法看不到名字、也不能用名字找）；沒有名字的包（舊的網頁格式）那一行不寫名字（假的快照，不連網路）"""
     qc, ac = load("api_query_cmd"), load("_api_common")
-    with open(os.path.join(PROJECT, "skills_system", "services", "rmf.json"), encoding="utf-8") as fh:
+    with open(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "rmf.service.json"), encoding="utf-8") as fh:
         spec = json.load(fh)
     ctx = qc.Ctx(ac.Service("rmf", spec), "http://127.0.0.1:9")
     ctx.tables.update({"node": {"7": "p7", "9": "p9"}, "area": {}})
@@ -389,7 +390,7 @@ def t_rmf_hidden_fields():
     """資源監控的機器人與站點也列查證要用的欄位（第 28 步，框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉：資料地圖寫的欄位，查法要看得到）：
     暫停派遣與原因、失效判斷與原因、定位不到與最近的點（只在是的時候寫）、站的種類；平常的車那一行不變（假的快照，不連網路）"""
     qc, ac = load("api_query_cmd"), load("_api_common")
-    with open(os.path.join(PROJECT, "skills_system", "services", "rmf.json"), encoding="utf-8") as fh:
+    with open(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "rmf.service.json"), encoding="utf-8") as fh:
         spec = json.load(fh)
     ctx = qc.Ctx(ac.Service("rmf", spec), "http://127.0.0.1:9")
     ctx.tables.update({"node": {"7": "p7", "8": "p8"}, "area": {}})
@@ -413,7 +414,7 @@ def t_services_and_spec():
     """登記的服務：不帶參數列出（位址、環境變數、查法數）、說明檔有問題的列出來不載入；服務打錯附相近的；說明檔的檢查抓得到
     缺欄位、不存在的查法與名稱表、REST 與推送混在一組；調度系統的說明檔沒有問題"""
     ac = load("_api_common")
-    with open(os.path.join(PROJECT, "skills_system", "services", "rmf.json"), encoding="utf-8") as fh:
+    with open(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "rmf.service.json"), encoding="utf-8") as fh:
         assert ac.spec_problems(json.load(fh)) == []
     bad = {"title": "x", "url": {"env": "X", "default": "http://h:1"}, "names": {"n": {"get": "/a"}},
            "views": {"a": {"get": "/a", "stream": "/s", "rows": "r", "key": {"path": "k"}},
@@ -433,7 +434,7 @@ def t_services_and_spec():
 def t_domain_lists_views():
     """調度領域的〈做法〉列出說明檔的每一個查法，也不再叫模型先查一次：只想看查法的那張表單寫不出很短的 args（s6～s8 每 3 次約 40 張、失敗兩到三成；
     框架討論紀錄第 2 節〈工具表單寫不出很短的 args（定案）〉）；技能索引的 api_query 那一行也一樣"""
-    with open(os.path.join(PROJECT, "skills_system", "services", "rmf.json"), encoding="utf-8") as fh:
+    with open(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "rmf.service.json"), encoding="utf-8") as fh:
         views = list(json.load(fh)["views"])
     with open(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "SKILLS.md"), encoding="utf-8") as fh:
         domain = fh.read()

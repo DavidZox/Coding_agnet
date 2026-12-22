@@ -3,8 +3,8 @@
 ' 手冊查到原因時，原因由程式照手冊說、AI 只寫處理建議；手冊沒查到時不叫 AI，程式照實說系統的紀錄只到這裡、列手冊寫的做法，交給值班的人
 ' （系統沒記的原因不補；docs/調度系統資訊統整規劃書.md 原則 1）。
 ' 2026-12-18 整理 repo：找原因的列猜測、程式查證、判根據、往下一層與核對手冊收起來（doc/收起來的部分.md；以前的圖在 git 7eca157）。
-' 來源：agent_core/pushed.py、playbook.py、datamap.py、domain_session.py、answers.py 的模組說明；手冊在 skills_system/handbooks/<系統>.md、
-' 資料地圖在 skills_system/maps/<系統>.md；決定在 docs/框架討論紀錄.md 第 2、4 節〈第 28 步〉〈建議帶著 AI 去查與做〉〈已知的照手冊說：做法〉
+' 來源：agent_core/pushed.py、playbook.py、datamap.py、domain_session.py、answers.py 的模組說明；手冊在 skills_system/<領域>/HANDBOOK.md、
+' 資料地圖在 skills_system/<領域>/MAP.md；決定在 docs/框架討論紀錄.md 第 2、4 節〈第 28 步〉〈建議帶著 AI 去查與做〉〈已知的照手冊說：做法〉
 ' 〈補知識拓樸：變更與設定〉。
 skinparam shadowing false
 skinparam defaultFontName "Microsoft JhengHei"
@@ -35,7 +35,7 @@ if (有要查的那一題？) then (沒有：系統自己說得完)
   stop
 else (有)
 endif
-:讀排查手冊（skills_system/handbooks/*.md：一個系統一份、
+:讀排查手冊（skills_system/<領域>/HANDBOOK.md：一個領域一份、
 一類事件一節，查法表＋建議表——查到｜種類｜建議｜怎麼做；playbook.parse）; <<#E1D5E7>>
 if (推來的事件代碼與欄位對上手冊的某一節？\n（playbook.matches）) then (對上)
   :照查法表一列一列查（playbook.run_book）：

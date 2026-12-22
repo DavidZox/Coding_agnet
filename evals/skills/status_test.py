@@ -21,7 +21,7 @@ def _module():
 
 
 def _rmf():
-    with open(os.path.join(PROJECT, "skills_system", "services", "rmf.json"), encoding="utf-8") as f:
+    with open(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "rmf.service.json"), encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -42,9 +42,10 @@ def t_services():
     try:
         real = _rmf()
         for name, spec in (("fleet_mgr", real), ("wms", {"title": "倉庫"}), ("broken", {**real, "track": {**real["track"], "flow": "沒有這張"}})):
-            with open(os.path.join(d, f"{name}.json"), "w", encoding="utf-8") as f:
+            os.makedirs(os.path.join(d, name))
+            with open(os.path.join(d, name, f"{name}.service.json"), "w", encoding="utf-8") as f:
                 json.dump(spec, f, ensure_ascii=False)
-        env = {"API_SERVICES_DIR": d}
+        env = {"API_SKILLS_DIR": d}
         code, out = run_script("status_check_cmd.py", "nosuch", "amr_07", env=env)
         assert code == 0, (code, out)
         assert_error(out, "「nosuch」沒有登記這個服務", "寫了讀法的服務：broken、fleet_mgr", "下一步：")
@@ -143,20 +144,20 @@ def t_pass():
     from evals.domain import wms_world
     m = _module()
     d = tempfile.mkdtemp(prefix="status_base_")
-    keep = (m._SKILLS, m.ac.SERVICES_DIR)
+    keep = m.ac.SKILLS_DIR
     try:
-        files = {"flows/wms.md": wms_world.FC_CARD, "maps/wms.md": wms_world.CART_MAP,
-                 "maps/wms_words.json": json.dumps({"topology": wms_world.WMS_WORDS, "events": {}}, ensure_ascii=False),
-                 "services/wms.json": json.dumps({"title": "倉庫", "url": {"env": "WMS_WEB_URL", "default": "http://127.0.0.1:9"},
+        files = {"wms/FLOWS.md": wms_world.FC_CARD, "wms/MAP.md": wms_world.CART_MAP,
+                 "wms/words.json": json.dumps({"topology": wms_world.WMS_WORDS, "events": {}}, ensure_ascii=False),
+                 "wms/wms.service.json": json.dumps({"title": "倉庫", "url": {"env": "WMS_WEB_URL", "default": "http://127.0.0.1:9"},
                                                   "events_db": {"service": {"default": "wms_read"}, "view": "wms.journal", "window_h": 2,
                                                                 "columns": {k: k for k in ("id", "ts", "node", "level", "code", "fields", "line")}},
-                                                  "places": wms_world.WMS_CFG, "track": {"flow": "訂單", "dictionary": "maps/wms_words.json"}},
+                                                  "places": wms_world.WMS_CFG, "track": {"flow": "訂單", "dictionary": "words.json"}},
                                                  ensure_ascii=False)}
         for rel, text in files.items():
             os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
             with open(os.path.join(d, rel), "w", encoding="utf-8") as f:
                 f.write(text)
-        m._SKILLS, m.ac.SERVICES_DIR = d, os.path.join(d, "services")
+        m.ac.SKILLS_DIR = d
         base = datetime(2026, 12, 17, 8, 0, 0, tzinfo=timezone(timedelta(hours=8)))
 
         def rec(i, t, code, **fields):
@@ -180,5 +181,5 @@ def t_pass():
         out = m.main(["wms", "沒有這張"], source=_Events(rows), get=web.get, now=now)
         assert_error(out, "「沒有這張」對不到：", "即時狀態裡的車：c3", "下一步：")
     finally:
-        m._SKILLS, m.ac.SERVICES_DIR = keep
+        m.ac.SKILLS_DIR = keep
         shutil.rmtree(d, ignore_errors=True)

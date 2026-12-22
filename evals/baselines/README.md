@@ -41,6 +41,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 一個領域一個資料夾（2026-12-22，第四十九次）：自我測試 `--save-baseline <20261222_145213_phase_check> --only integrity`（完整性 18 → 19：加了 t_domain_folders——技能書底下的資料夾只能是領域與共用的 tools、scripts，領域的文件檔名固定）。搬之前搬之後模型看到的字逐字一樣，真模型的基準沒動。
 - 〈先查再問〉離線做好（2026-12-22，第四十七次）：自我測試 `--save-baseline <20261222_125502_phase_check> --only gate_selftest`（第一關 15 → 17：加了 t_roster——要列按鈕問人之前先查各領域的名單、t_two_parts——兩件都要做先交辦再自己做、要寫的檔案寫了沒由程式看）。真模型的基準沒動：commit 後照〈先查再問〉的規則 2～6 量。
 - 列執行中的容器時說另外有哪幾個停著（2026-12-22，待辦 #119）：自我測試 `--save-baseline <20261222_115744_phase_check> --only skills`（139：加了 t_list_not_running，假的 docker）、容器技能接開發用沙盒 `--save-baseline <20261222_120415_phase_check> --only containers_sandbox`（31，同一項）；設計筆記 2.255。
 - 〈成長〉第一小步離線做好（2026-12-22）：自我測試 `--save-baseline <20261222_112303_phase_check> --only gate_selftest,domain_selftest`（gate 15：加了 t_cases——每一句串成一行、👍／👎、列按鈕問人與 👎 的過程留下來、寫不進去照樣回答，Chrome 真的按；domain 93：加了 t_case_flags——領域 session 的那一筆與技能串在同一行、查不到／沒過核對／沒做完標出來；設計筆記 2.254）。

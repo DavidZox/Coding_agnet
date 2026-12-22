@@ -138,7 +138,7 @@ rectangle NodeSkills #D5E8D4 [
   * SKILLS.md：一行一個技能（常駐 system prompt）
   * tools/<name>.md：規格（按需載入；開頭寫讀哪個系統、通用還是專用與理由，
     給程式看）
-  * services/<服務>.json：api_query 讀的服務說明檔（查法、代號、名稱對照）
+  * <領域>/<服務>.service.json：api_query 讀的服務說明檔（查法、代號、名稱對照）
   * **status_check（agent_core/status.py）**：問車在哪、工作走到哪；參數是
     服務與人說的名字（每一台寫「全部」），是車還是工作由程式對：
     車 → 一句話（停在哪一點、在哪兩點之間、手上的工作），工作 → 照流程卡
@@ -200,7 +200,7 @@ rectangle NodePushed #EDE7F6 [
   ----
   * 推的一邊先分好：推來的那一行、要查的一句「為什麼」、
     已知（系統自己的事件，附 檔名:行號）、其他附上的紀錄
-  * 先照排查手冊查（playbook.py 照 skills_system/handbooks/<系統>.md：
+  * 先照排查手冊查（playbook.py 照 skills_system/<領域>/HANDBOOK.md：
     一類事件一節，查法表＋建議表）：查到的行照原文加進已知、
     挑出對得上的建議；照資料地圖列推來之前改了什麼；
     「查（固定）」的選項 AI 一次選一個、程式去查

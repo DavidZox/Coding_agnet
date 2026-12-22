@@ -17,7 +17,7 @@ import json
 import re
 
 DOMAIN = "rmf_dispatch"                                         # 第一關要交辦給的領域
-SENT, TAKEN, ARRIVED, DONE = "送出", "車接下", "到站", "完成"      # 流程卡（skills_system/flows/rmf_dispatch.md）〈工作包〉的步驟
+SENT, TAKEN, ARRIVED, DONE = "送出", "車接下", "到站", "完成"      # 流程卡（skills_system/rmf_dispatch/FLOWS.md）〈工作包〉的步驟
 DONE_WORDS = ("完成", "做完")
 SETTLE_SEC = 3.0                                                # 做完之後等資源監控的占用回來
 
@@ -80,7 +80,7 @@ def build(run_dir):
     words = json.loads(sim.DICTIONARY.read_text(encoding="utf-8"))["topology"]
     svc = ac.load_services()[0].get("rmf")
     if svc is None:
-        raise ValueError("讀法檔沒有調度系統（skills_system/services/rmf.json）")
+        raise ValueError("讀法檔沒有調度系統（skills_system/rmf_dispatch/rmf.service.json）")
     srcs, before = sources(svc.spec), {}
     for _, path in srcs + [("get", cfg["topology"]["get"])]:
         f = run / "api" / "before" / f"{sim.route_name(path)}.json"
