@@ -18,7 +18,7 @@
 
 ## 容器化環境
 > **目標容器**：容器技能的 `<container_name>` 可省略＝Current Agent State 的 CURRENT_TARGET_CONTAINER（`docker_open` 選定／切換；成功操作過的容器會自動成為目標）。已有目標時直接用，不要再問使用者要看哪個容器。
-- [docker_containers](tools/docker_containers.md) — 列出目前所有容器（名稱、狀態、映像檔），可只看運行中或以關鍵字過濾；要進入容器前先用這個確認完整名稱
+- [docker_containers](tools/docker_containers.md) — 列出所有容器（名稱、狀態、映像檔；執行中的排前面，停著的也列），可用名稱的關鍵字過濾；要進入容器前先用這個確認完整名稱
 - [docker_images](tools/docker_images.md) — 列出本機所有映像檔（名稱、tag、大小），建立容器前先用這個確認映像檔存在
 - [docker_est](tools/docker_est.md) — 用映像檔（可帶 tag）建立並啟動容器，可指定名稱（--name）、指令（--cmd）、--network、-e；會先請使用者確認
 - [docker_open](tools/docker_open.md) — 進入指定名稱的 container 並設為目標容器（之後容器技能可省略名稱；要換容器再用一次）

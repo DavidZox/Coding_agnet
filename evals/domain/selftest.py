@@ -1193,14 +1193,14 @@ def main():
             os.environ["DOCKER_HOST"] = "tcp://127.0.0.1:9"      # 沒有 daemon：工具自己回連不到（碰不到真的容器）
             try:
                 fake = FakeChat(main=[task("找 alpha", ["找 alpha"]), say("好")],
-                                session=[ds("domains", domains=["robotics_infra"]), ds("skill", skill="docker_containers"), fill(args="--running"),
+                                session=[ds("domains", domains=["robotics_infra"]), ds("skill", skill="docker_containers"), fill(args=""),
                                          ds("domains", domains=["robotics_infra"]), ds("domains", domains=["repo_analysis"]),
                                          ds("domains", domains=["repo_analysis"]), ds("domains", domains=["repo_analysis"]),
                                          ds("domains", domains=["repo_analysis"])])
                 turn("找 alpha", fake)
                 job = last_job()
                 fake2 = FakeChat(main=[task("列出容器", ["列出容器"]), say("好")],
-                                 session=[ds("domains", domains=["robotics_infra"]), ds("skill", skill="docker_containers"), fill(args="--all")])
+                                 session=[ds("domains", domains=["robotics_infra"]), ds("skill", skill="docker_containers"), fill(args="web cam")])
                 turn("列出容器", fake2)
                 job2 = last_job()
             finally:

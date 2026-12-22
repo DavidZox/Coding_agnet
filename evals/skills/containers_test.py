@@ -431,7 +431,7 @@ def t_no_args_errors():
                                ("docker_open_cmd.py", ["a", "b"], "一個容器名稱"), ("ROS2_workspace_env_cmd.py", ["--bogus"], "用法"),
                                ("ROS2_domain_id_cmd.py", ["set", "999"], "232"), ("ROS2_topic_pub_cmd.py", ["/x", "bad"], "--types"),
                                ("ROS2_param_cmd.py", ["frob"], "list／get／set"), ("ROS2_node_info_cmd.py", [], "ROS2_node_list"),
-                               ("docker_runcmd_cmd.py", ["ls"], "docker_open"), ("docker_containers_cmd.py", ["--all"], "--running")]:
+                               ("docker_runcmd_cmd.py", ["ls"], "docker_open"), ("docker_containers_cmd.py", ["web", "cam"], "只能有一個")]:
         rc, out = run_script(script, *args, env=env, timeout=30)
         assert rc == 0, f"{script} {args}：預期的錯誤 exit code 要是 0，收到 {rc}：{out[:300]}"
         assert_error(out, word)
@@ -450,9 +450,9 @@ def _fake_docker(d, rows):
 
 
 def t_list_not_running():
-    """docker_containers --running：第一行說另外有幾個沒在執行、叫什麼（以前只說「共 N 個」，交班報告照抄就漏寫停著的；待辦 #119）"""
-    rows = [("app_web", "Up 3 hours", "app:1", "a1", "running"), ("app_cam", "Up 2 hours (Paused)", "app:1", "a2", "paused"),
-            ("old_job", "Exited (0) 2 days ago", "job:1", "a3", "exited"), ("new_job", "Created", "job:1", "a4", "created")]
+    """docker_containers 一律全部列、執行中的排前面（以前有 --running，停著的只寫在第一行，AI 只照表格抄、交班報告就漏了；待辦 #119）；照 docker 的習慣加的選項略過、不報錯"""
+    rows = [("old_job", "Exited (0) 2 days ago", "job:1", "a3", "exited"), ("app_web", "Up 3 hours", "app:1", "a1", "running"),
+            ("new_job", "Created", "job:1", "a4", "created"), ("app_cam", "Up 2 hours (Paused)", "app:1", "a2", "paused")]
     with tempfile.TemporaryDirectory(prefix="cahsk_ps_") as d:
         env = _fake_docker(d, rows)
 
@@ -460,19 +460,14 @@ def t_list_not_running():
             rc, out = run_script("docker_containers_cmd.py", *args, env=env, timeout=30)
             assert rc == 0, out
             return out
-        out = ps("--running")
-        assert first_line(out) == ("[PASS] 執行中的容器：共 2 個，運行中 1 個、暫停 1 個；"
-                                   "另外 2 個沒在執行的沒列：old_job（已停止）、new_job（建立後沒啟動過）"), out
-        assert "app_web" in out and "app_cam" in out and "a3" not in out and "a4" not in out, "表格只列執行中的：" + out
-        assert ps("--running", "OLD") == ("[PASS] 目前沒有任何執行中的容器，名稱含 'OLD'（不加關鍵字可列出全部）；"
-                                          "另外 1 個沒在執行的沒列：old_job（已停止）。"), "名稱只對到停著的：說它在、只是沒在跑"
-        assert "沒列" not in ps("--running", "app") and "沒列" not in ps("--running", "zzz"), "沒有停著的不多說"
         out = ps()
-        assert first_line(out) == "[PASS] 容器（含已停止）：共 4 個，運行中 1 個、暫停 1 個、已停止 1 個、建立後沒啟動過 1 個" and "a4" in out, out
-    with tempfile.TemporaryDirectory(prefix="cahsk_ps_") as d:
-        env = _fake_docker(d, [(f"job_{i:02d}", "Exited (0) 1 day ago", "job:1", f"b{i}", "exited") for i in range(20)])
-        out = ps("--running")
-        assert "另外 20 個沒在執行的沒列：job_00（已停止）、" in out and "job_14（已停止）…" in out and "job_15" not in out, "太多只列前幾個，個數照實寫：" + out
+        assert first_line(out) == "[PASS] 容器（含已停止）：共 4 個，運行中 1 個、暫停 1 個、已停止 1 個、建立後沒啟動過 1 個", out
+        names = [ln.split()[0] for ln in out.splitlines()[2:6]]
+        assert names == ["app_web", "app_cam", "old_job", "new_job"], "執行中的排前面，停著的也在表格裡：" + out
+        assert all(ps(*args) == out for args in (["--running"], ["-a"], ["--running=false"])), "照習慣加的選項：略過，一樣全部列"
+        only = ps("old")
+        assert first_line(only) == "[PASS] 容器（含已停止），名稱含 'old'：共 1 個，運行中 0 個、已停止 1 個" and ps("--filter", "old") == ps("--running", "OLD").replace("'OLD'", "'old'") == only, only
+        assert ps("zzz") == "[PASS] 目前沒有任何容器（含已停止），名稱含 'zzz'（不加關鍵字可列出全部）。"
 
 
 # ================================================================ 沙盒（cah_dev_dind）

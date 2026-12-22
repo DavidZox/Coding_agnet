@@ -387,7 +387,7 @@ def main(argv=None):
     ap.add_argument("--out", type=Path, help="結果放哪裡（預設 evals/results/gate_<時間>/）")
     args = ap.parse_args(argv)
     models = ["fake"] if args.fake else [m.strip() for m in args.model.split(",") if m.strip()]
-    out = args.out or PROJECT / "evals" / "results" / f"gate_{datetime.now():%Y%m%d_%H%M%S}"
+    out = (args.out or PROJECT / "evals" / "results" / f"gate_{datetime.now():%Y%m%d_%H%M%S}").resolve()      # 跑的時候會換工作目錄：先換成完整路徑
     out.mkdir(parents=True, exist_ok=True)
     cwd, tmp = os.getcwd(), tempfile.mkdtemp(prefix="gate_run_")
     os.environ.setdefault("AGENT_PERF_LOG", "0")

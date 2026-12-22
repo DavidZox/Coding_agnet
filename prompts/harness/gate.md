@@ -4,7 +4,7 @@ skills_system/conversation.md 與領域的清單列），程式照那一種的�
 的每一節有幾行，不給內容；一行都沒有時只寫一句 index_none；state_tail.md 的 drawers）。挑了「問先前的」，程式先翻那幾節：都沒有、或人說的名字
 那幾節都沒有，在同一段對話裡交回一次重挑（recheck_*；{kind} 是問先前的那一種的名稱，重挑時格式不給那一行）；有的話載入那幾節，在同一段對話裡
 再問一次，照那幾行回答（recall_ask、answer_*）。要列按鈕問人之前，程式先查各領域的名單（agent_core/roster.py）：有人說的名字就寫進交回重挑的那一則
-（roster_found；挑了不清楚的用 recheck_unsure），還是挑不出來、只有一個領域有就交給它。人按了清單上的一個領域（goal_pressed）、或程式交給名單上有的那個領域
+（roster_found；問先前的接 recheck_known、只收領域那幾行，挑了不清楚的用 recheck_unsure），還是挑不出來、只有一個領域有就交給它。人按了清單上的一個領域（goal_pressed）、或程式交給名單上有的那個領域
 （goal_known），在同一段對話裡寫要交給它做什麼（goal_ask）。格式只允許清單的編號、載入的行的
 編號（schemas.first_schema、recall_schema）；清單、目錄與載入的字是程式寫的。程式在對話中間寫的話（again、recheck_*、recall_ask、answer_again、
 goal_ask、goal_again）角色是系統（protocol.program_message；使用者 2026-12-20：程式做的，角色都寫系統），不是使用者說的。
@@ -45,6 +45,9 @@ goal_ask、goal_again）角色是系統（protocol.program_message；使用者 2
 
 <!-- @roster_found -->
 系統查過各領域現在的名單：{found}。
+
+<!-- @recheck_known -->
+{roster}這個答案要去領域查：照使用者剛剛那一句與前面的對話，挑交給哪個領域（這一次只能挑交給領域的那幾行，action 填交辦；真的看不出要做什麼，才挑清單上給這種情況的那一行）。
 
 <!-- @recheck_unsure -->
 {roster}

@@ -568,10 +568,12 @@ def main():
                 and box[0]["text"].startswith("這兩種都像"), box
             assert [b["reason"] for b in box[0]["buttons"]] == [opt(gate.DIRECT)["why"], opt(gate.OWN)["why"]] and all(b["reason"] for b in box[0]["buttons"])
             assert job_of(box[0])["decision"]["case"] == gate.SEVERAL
-            fake = FakeChat(gate=[lambda m: pick(opt(gate.OWN), opt(gate.BUTTONS))])      # 一種是「列按鈕」：只列能做的那一種
-            ollama.chat = fake
-            d = agent.start_turn("看一下")
-            assert d["action"] == gate.BUTTONS and [b["id"] for b in d["buttons"]] == [opt(gate.OWN)["id"]], d
+            # 一種又加「不清楚」（不管順序）：照那一種做，不列只有一顆按鈕的題目（2026-12-22 量到：挑對了領域又填不清楚，程式停下來問）
+            for picks, want in (((opt(gate.OWN), opt(gate.BUTTONS)), gate.OWN), ((opt(gate.BUTTONS), opt(gate.TASK, n=0)), gate.TASK)):
+                ollama.chat = FakeChat(gate=[lambda m, p=picks: pick(*p)])
+                d = agent.start_turn("看一下")
+                assert d["action"] == want and not d["buttons"] and d["case"] is None, d
+                agent.set_current_task("（清掉）")
             fake = FakeChat(gate=[lambda m: pick(opt(gate.TASK, n=0), opt(gate.TASK, n=1))])  # 兩個領域：做法一樣，照交辦做
             ollama.chat = fake
             d = agent.start_turn("看一下")
@@ -1226,8 +1228,14 @@ def main():
                 ollama.chat = fake
                 d = agent.start_turn("那 K7 呢？")
                 hit = f"系統查過各領域現在的名單：K7 是{label}的{thing}「K7 測試：兩站」（還在走）。"
-                note = [c for c in fake.calls if c["role"] == "gate"][1]["messages"][-1]
-                assert note["role"] == "system" and note["content"].startswith(prompt_files.load("harness/gate.md", "recheck_names", names="K7", kind=row["label"]) + "\n" + hit), note
+                again = [c for c in fake.calls if c["role"] == "gate"][1]
+                note = again["messages"][-1]
+                assert note["role"] == "system" and note["content"].startswith(prompt_files.load("harness/gate.md", "recheck_names", names="K7", kind=row["label"]) + "\n"
+                                                                               + prompt_files.load("harness/gate.md", "recheck_known", roster=hit)), note
+                # 系統有這個名字：這一次只能挑領域那幾行，或不清楚
+                assert again["format"]["properties"]["pick"]["items"]["enum"] == [o["id"] for o in opts() if o["action"] in (gate.TASK, gate.BUTTONS)], again["format"]
+                # 查到的全名寫進交辦單（AI 轉述寫錯，領域 session 還看得到對的）
+                assert json.loads(agent._program_reply)["action"]["task"]["goal"] == f"查 K7 到哪了\n\n{hit}", agent._program_reply
                 job = job_of(d)
                 assert d["action"] == gate.TASK and d["domain"] == home and d["case"] is None and d["goal"] == "查 K7 到哪了" and fake.roles() == ["gate", "gate"], d
                 assert job["roster"]["hits"] == {home: [{"name": "K7", "what": f"{thing}「K7 測試：兩站」（還在走）"}]} and job["roster"]["ms"] >= 0 \
@@ -1240,7 +1248,7 @@ def main():
                 hit6 = f"系統查過各領域現在的名單：K6 是{label}的{thing}「K6 測試」（已經結束）。"
                 task = json.loads(agent._program_reply)["action"]["task"]
                 assert (d["action"], d["case"], d["domain"], d["buttons"], d["reason"]) == (gate.TASK, gate.KNOWN, home, [], hit6) \
-                    and fake.roles() == ["gate", "gate", "goal"] and task == {"goal": "查 K6 到哪了", "background": [], "constraints": [], "items": [{"quote": "那 K6 呢？"}]}, (d, task)
+                    and fake.roles() == ["gate", "gate", "goal"] and task == {"goal": f"查 K6 到哪了\n\n{hit6}", "background": [], "constraints": [], "items": [{"quote": "那 K6 呢？"}]}, (d, task)
                 want = prompt_files.load("harness/gate.md", "goal_known", roster=hit6, label=dom["label"])
                 assert fake.first("goal")["messages"][-1]["content"].startswith(want), fake.first("goal")["messages"][-1]["content"]
                 assert agent.messages[-1] == {"role": "user", "content": "那 K6 呢？"} and job_of(d)["goal"]["used"] == "查 K6 到哪了"
@@ -1252,6 +1260,32 @@ def main():
                 assert (d["action"], d["case"], d["domain"], d["goal"], d["reason"]) == (gate.TASK, gate.KNOWN, home, "查 K7 現在走到哪", hit) \
                     and fake.roles() == ["gate", "recall", "goal"], (d, fake.roles())
                 agent.set_current_task("（清掉）")
+                # 重挑挑對了領域、又多填一個不清楚：照領域做、不再叫 AI；挑了這一次不能挑的（一般對話）：再問一次
+                other = next(o for o in opts() if o["domain"] and o["domain"] != home)
+                agent.roster_reader = reader(things=[(f"K{k} 測試", False) for k in (1, 2, 3, 4)])
+                for said, gates, roles in (("那 K1 呢？", [lambda m: pick(row), lambda m: pick(dom, opt(gate.BUTTONS), goal="查 K1 到哪了")], 2),
+                                           ("那 K2 呢？", [lambda m: pick(row), lambda m: pick(opt(gate.DIRECT), dom), lambda m: pick(dom, goal="查 K2 到哪了")], 3)):
+                    ollama.chat = fake = FakeChat(gate=gates)
+                    d = agent.start_turn(said)
+                    assert d["action"] == gate.TASK and d["domain"] == home and not d["buttons"] and fake.roles() == ["gate"] * roles, (d, fake.roles())
+                    agent.set_current_task("（清掉）")
+                # 同名的別的領域也可能有（前面在問程式碼裡的 K…）：AI 照前面的對話挑了別的領域，就照它的，名單上的那一句不寫進交辦單
+                ollama.chat = fake = FakeChat(gate=[lambda m: pick(row), lambda m: pick(other, goal="找 K3 在哪裡用到")])
+                d = agent.start_turn("那 K3 呢？")
+                assert d["domain"] == other["domain"] and d["case"] is None and json.loads(agent._program_reply)["action"]["task"]["goal"] == "找 K3 在哪裡用到", d
+                agent.set_current_task("（清掉）")
+                # 挑了名單上沒有的領域、又沒寫要交辦什麼（2026-12-22 量到：沒看系統查到的，隨便挑一行）：不算挑出來，照名單交給有的那個領域
+                agent.roster_reader = reader(things=[("K13 測試", False), ("K4 測試", False)])
+                ollama.chat = fake = FakeChat(gate=[lambda m: pick(row), lambda m: pick(other)], goal=[{"reason": "（測試）", "goal": "查 K13 到哪了"}])
+                d = agent.start_turn("那 K13 呢？")
+                assert (d["action"], d["case"], d["domain"], d["goal"]) == (gate.TASK, gate.KNOWN, home, "查 K13 到哪了") and fake.roles() == ["gate", "gate", "goal"], (d, fake.roles())
+                agent.set_current_task("（清掉）")
+                # 第一次就挑了兩種、做法不一樣（一般對話、那個領域）：名單上那個領域有，就是它——不問人、不多叫 AI，要做什麼用這一次寫的
+                ollama.chat = fake = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT), dom, goal="查 K4 是什麼")])
+                d = agent.start_turn("K4 是什麼")
+                assert (d["action"], d["case"], d["domain"], d["goal"], d["buttons"]) == (gate.TASK, gate.KNOWN, home, "查 K4 是什麼", []) and fake.roles() == ["gate"], (d, fake.roles())
+                agent.set_current_task("（清掉）")
+                agent.roster_reader = reader()
                 # 第一次就說不清楚、名單上有：交回重挑一次（問先前的照舊可以挑），照重挑的做
                 fake = FakeChat(gate=[lambda m: pick(opt(gate.BUTTONS)), lambda m: pick(dom, goal="看 K7 現在怎樣")])
                 ollama.chat = fake
