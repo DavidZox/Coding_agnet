@@ -6,30 +6,32 @@
   （拓樸的哪幾節，程式核對連得到）。
 - 清單（options）：手冊第一關的每一種一行（名稱：是什麼（例：…））；做法是「交辦」的那一種換成每個領域一行（領域開頭的那一句，DOMAIN.md 列的順序）。
   放在主 session 的 system prompt（handbook_block）；動態區只有先前的東西的目錄（drawer_index：拓樸每一節現在幾行，不給內容）。
+- 先查再挑（_gate_look；框架討論紀錄〈先查〉）：AI 看到這一句之前，程式先查這一句裡的名字在各領域現在的名單上是什麼（_gate_roster、roster.py）。先前的東西裡
+  沒有的，另外一則接在人說的那一句後面，一個名字一行，只說那是什麼、不寫它的狀態（那是答案，要去查）——原話一字不改、排在前面。沒有名字、名單上沒有、先前的
+  東西裡已經有的，什麼都不寫（AI 看到的字跟沒查一樣）。等滿了還讀不到的，接下來幾秒的話不再等。
 - 挑（_gate_first）：主 session 的第一次回覆（schemas.first_schema：reason、pick，後面照舊 thought、reply、action）；pick 不在清單、格式不對、
-  action 寫了交辦 pick 卻沒有領域（check_pick），在同一段對話裡再問一次，還是不行當「不清楚」。程式在對話中間寫給主 session 的話（再問一次、交回重挑、
+  action 寫了交辦 pick 卻沒有領域（check_pick），在同一段對話裡再問一次，還是不行當「不清楚」。程式在對話中間寫給主 session 的話（先查到的、再問一次、交回重挑、
   載入的先前的東西、按了領域要它寫 goal）角色都是系統（protocol.program_message；使用者 12-20：AI 才不會說成使用者說的）。
 - 決定（decide）：挑一個照那一種做；挑了「問先前的」先照先前的答，挑的另一個是答不到時的下一步；挑兩個、做法一樣照那個做法（例如兩個都是領域：
   領域 session 自己會選），一個是領域的事、一個是自己做的是兩件都要做（BOTH：先交辦，報告回來主 session 做自己的那一半；話裡要寫的檔案由程式看，
   turn_guard.py），其他做法不一樣的只把那兩種列成按鈕（好幾個都像）；挑「不清楚」把其他的列成按鈕，跟另一種一起挑的照另一種做。
-- 要列按鈕問人之前（不清楚、對不到、先前的沒寫到），程式先查各領域的名單上有沒有人說的名字（_gate_roster、roster.py；框架討論紀錄〈先查再問〉）：
-  查到了交回重挑一次（_gate_unsure；問先前的交回重挑時寫在同一則，那時只收領域那幾行與不清楚）；還是挑不出來，只有一個領域有就直接交給它、
-  好幾個領域都有只列那幾個（_gate_known）；兩種都像、其中一個領域有，就是它。交給它時查到的那一句寫進交辦單。沒有的照實寫在問人的那一句
-  （_roster_ask：現在有哪些、讀不到）。挑得出來的不查。
+- 還是挑不出來（不清楚、對不到、先前的沒寫到、兩種都像），要列按鈕問人之前（_gate_known；框架討論紀錄〈先查再問〉）：名單上有這個名字的領域只有一個就直接
+  交給它、好幾個只列那幾個；兩種都像、其中一個領域有，就是它。都沒有的照實寫在問人的那一句（_roster_ask：現在有哪些、讀不到）。
 - 照挑的做：
   - 一般對話、自己做：第一次回覆能用就是這一回合的回覆（usable：一般對話有 reply、沒有動作；自己做用了主 session 的技能，或沒有動作、問人一句），
     不再叫主模型；不能用（寫了不該寫的動作、空的、被截斷）照舊叫一次主模型（這一輪的格式只給那一種能用的：一般對話只有 null、自己做不能交辦）。
   - 交辦：第一次回覆寫的 goal 核對名字（checked_goal：人說的名字沒掉、goal 裡的名字人說過或在先前的東西裡）——過了用 goal，沒過或空的用原話；
-    程式照欄位寫交辦單（task_of：要回答的項目照原話分），ask_ai 先回這一則。
+    程式照欄位寫交辦單（task_of：要回答的項目照原話分），ask_ai 先回這一則。名單上查到的那幾個名字是什麼（_gate_names：這一句裡的，加上 goal 補出來的——
+    「它」）另外交給領域 session（_task_looked → 它的第一則訊息），不放進交辦的話：那是主 session 說的，留在對話裡它會照著編一句「系統查過…」。
   - 問先前的（_gate_recall）：程式先翻手冊「要看」的那幾節（convmap.numbered）；人說的名字那幾行沒有，再翻那幾行裡存過的結果的內容（inside）——
     都在某一筆的內容裡：交給主模型打開那幾筆（不再問一次）；一行都沒有、或有名字哪裡都沒有：答案不可能在先前的東西裡，
-    在同一段對話裡交回一次重挑（附上程式查到的；重挑不收問先前的），照重挑的做（挑不出來、挑了不清楚列按鈕問人交給哪裡查）；其他的在同一段對話裡再問一次，照那幾行答
+    在同一段對話裡交回一次重挑（附上名單上查到的，那時只收領域那幾行與不清楚；重挑不收問先前的），照重挑的做（挑不出來、挑了不清楚列按鈕問人交給哪裡查）；其他的在同一段對話裡再問一次，照那幾行答
     （schemas.recall_schema），程式核對出處與名字（settle）——答到了程式寫好那一則；指著存過的結果交給主模型打開（不能交辦）；沒寫到照挑的另一個做
     （領域：goal 用第一次回覆寫的），沒有就列按鈕。答到了而挑的另一個是領域，下面多一個「去<領域>查最新的」。
   - 列按鈕：這一句先不進對話，人按了（gate_choose）再照那一種做（按了領域：主 session 在同一段對話裡寫 goal；按了問先前的：照上面答）。
   每個按鈕附理由（那一種是什麼、那個領域開頭那一句）；按鈕上面問的那一句照這一句的情況（ASKS），網頁與 CLI 共用。
-- 每一句存一筆（logs/<GATE_JOBS_DIRNAME>/<編號>/job.json：原話、目錄、清單、第一次回覆（挑的、為什麼、原文）、交回重挑、載入的每一行、名字在哪一筆的
-  內容裡（inside）、查了名單的（roster：哪個領域對到什麼、讀不到的原因、花多久）、照先前的答、
+- 每一句存一筆（logs/<GATE_JOBS_DIRNAME>/<編號>/job.json：原話、目錄、清單、先查名單的（roster：哪個領域對到什麼、讀不到的原因、花多久；look：寫給 AI 的
+  那一則）、第一次回覆（挑的、為什麼、原文）、交回重挑、載入的每一行、名字在哪一筆的內容裡（inside）、照先前的答、
   goal 的核對、程式決定的、人按了什麼、手冊、拓樸與提示的版本、模型；calls.jsonl 是叫主模型的每一次——first、recheck、answer、goal；規劃書第 0 節
   第 7 條「程式記決定的理由」）。
 給模型的字在 prompts/harness/gate.md。
@@ -42,7 +44,7 @@ import time
 
 from . import composite, convmap, knowledge, prompt_files, roster, tracking
 from .config import (BACKGROUND_NOTICE_HEADS, CONVERSATION_MAP_NAME, CONVERSATION_NAME, DOMAIN_ITEMS_MAX, GATE_DIALOG_LINES, GATE_JOBS_DIRNAME,
-                     GATE_JOBS_KEEP, GATE_LINE_CHARS, GATE_RECENT_RESULTS)
+                     GATE_JOBS_KEEP, GATE_LINE_CHARS, GATE_RECENT_RESULTS, ROSTER_RETRY_SEC, ROSTER_WAIT_SEC)
 from .jobstore import JobStore
 from .orchestrator import ask_sentences
 from .protocol import parse_agent_reply, program_message
@@ -54,7 +56,7 @@ PROGRAM, FIRST, ODD = "程式", "第一關", "非預期"
 DIRECT, MAP, OWN, TASK, BUTTONS = "直接回", "照地圖回", "自己做", "交辦", "列按鈕"
 ACTIONS = (DIRECT, MAP, OWN, TASK, BUTTONS)
 CONFIRM, UNMATCHED, SEVERAL, OTHER = "回「對嗎？」", "對不到", "好幾個都像", "在等「對嗎？」時說了別的"
-BOTH, KNOWN = "兩件都要做", "名單上有"           # 〈先查再問〉：挑了領域的事也挑了自己做／挑不出來、可是系統查得到人說的名字
+BOTH, KNOWN = "兩件都要做", "名單上有"           # 〈先查再問〉：挑了領域的事也挑了自己做／還是挑不出來、可是名單上有人說的名字
 FIXED = {CONFIRM: PROGRAM, UNMATCHED: ODD, SEVERAL: ODD, OTHER: ODD, BOTH: ODD, KNOWN: ODD}     # 程式認得的節：名稱 → 關
 FOUND, OPEN, MISSING = "照先前的答", "打開存過的結果", "先前的沒有寫到"   # 照先前的答之後程式怎麼判（settle）
 ASKS = {None: "看不出要做什麼，點一個：", SEVERAL: "這兩種都像，點一個：", UNMATCHED: "AI 沒有挑出是哪一種，點一個：",
@@ -88,10 +90,15 @@ def names(text):
     return out
 
 
-def lost(src, text):
-    """src 裡的名字、text 裡沒有的（不分大小寫、不管空白）：goal 掉了人說的名字或編了名字、先前的東西沒有人問的名字、照的那幾行沒有人問的名字。"""
+def absent(words, text):
+    """words 裡、text 沒有的（不分大小寫、不管空白）。"""
     flat = "".join((text or "").split()).casefold()
-    return [n for n in names(src) if "".join(n.split()).casefold() not in flat]
+    return [n for n in words if "".join(n.split()).casefold() not in flat]
+
+
+def lost(src, text):
+    """src 裡的名字、text 裡沒有的（absent）：goal 掉了人說的名字或編了名字、先前的東西沒有人問的名字、照的那幾行沒有人問的名字。"""
+    return absent(names(src), text)
 
 
 def inside(missing, bodies):
@@ -418,8 +425,8 @@ class GateMixin:
         return background_parts(list(fn())) if fn else None
 
     def start_turn(self, said, content=None):
-        """一回合開始：記下這一句（set_current_task）→ 主 session 的第一次回覆挑一種 → 照做法：
-        - 在等「對嗎？」時回的對／不對（手冊〈回「對嗎？」〉）：程式照做、不叫 AI、不進對話；
+        """一回合開始：記下這一句（set_current_task）→ 先查這一句裡的名字（_gate_look）→ 主 session 的第一次回覆挑一種 → 照做法：
+        - 在等「對嗎？」時回的對／不對（手冊〈回「對嗎？」〉）：程式照做、不叫 AI、不進對話、不查；
         - 挑了「問先前的」：_gate_recall（先翻、交回重挑或照那幾行答），再照結果做；
         - 列按鈕：這一句先不進對話，等人按（gate_choose）；
         - 其他：這一句（content：附圖的分析接在後面的那一則；沒有就是 said）進對話，設好這一回合的做法（第一次回覆能用的 ask_ai 先回它；交辦由程式
@@ -447,11 +454,14 @@ class GateMixin:
             return self._gate_apply(job, {"action": DIRECT, "case": "手冊有問題", "picked": [], "buttons": []}, content, problems=problems)
         opts = options(book, self.gate_domains())
         extra = [{"role": "user", "content": content or said}]
+        note = self._gate_look(job, current, said)                      # 先查：這一句裡的名字是什麼，接在人說的那一句後面
+        if note:
+            extra.append(program_message(note))
         got = self._gate_first(job, "first", opts, extra)
         job.update(index=index_lines(book["map"], current), options=[{k: o[k] for k in ("id", "kind", "action", "domain", "label", "text")} for o in opts])
         decision = decide(opts, got)
-        if decision["action"] == BUTTONS:                               # 要列按鈕問人之前：先查各領域的名單
-            decision, got = self._gate_unsure(job, opts, extra, said, current, decision, got)
+        if decision["action"] == BUTTONS:                               # 要列按鈕問人之前：名單上有的領域直接接
+            decision, got = self._gate_known(job, opts, extra, said, current, decision, got)
         if decision["action"] == MAP:                                   # 問先前的：先翻、交回重挑或照那幾行答
             decision, got = self._gate_recall(job, book, current, opts, decision, got, extra, said)
         if confirm and decision["case"] is None:
@@ -556,35 +566,59 @@ class GateMixin:
         job["calls"] += [{"role": "answer", **c} for c in calls]
         return self._gate_known(job, opts, extra, said, current, settle(decision, answer, loaded, opts, said), got)
 
+    def _gate_look(self, job, current, said):
+        """先查再挑（框架討論紀錄〈先查〉）：AI 看到這一句之前，程式先查這一句裡的名字在各領域現在的名單上是什麼（_gate_roster）→ 給 AI 看的那一則
+        （沒有可寫的是空的：AI 看到的字跟沒查一樣）。只寫先前的東西（current：對話知識拓樸的每一行）裡沒有的名字，一個一行，只說那是什麼、不寫它的
+        狀態（那是答案，要去查）；先前的東西裡有的不寫——AI 自己看目錄挑，多寫一句會被帶去重查。"""
+        hits = self._gate_roster(job, said)["hits"]
+        prior = "\n".join(x["text"] for rows in current.values() for x in rows)
+        lines = [_g("look_line", name=h["name"], what=f"{self._roster_labels([n])}的{h['what']}") for n, hs in hits.items() for h in hs if absent([h["name"]], prior)]
+        job["look"] = _g("look", lines="\n".join(lines)) if lines else ""
+        return job["look"]
+
     def _gate_roster(self, job, said):
-        """各領域的名單上有沒有這一句說的名字（roster.py；一句只查一次，記在 job 的 roster）→ {hits: {領域: [{name, what}]}, have: {領域: 現在有哪些},
-        problems: {領域: 讀不到的原因}, ms}。沒有領域寫名單、都讀不到時 hits 是空的，照舊列按鈕。"""
+        """各領域的名單上有沒有這一句說的名字（roster.py；一句只查一次，記在 job 的 roster）→ {hits: {領域: [{name, what, state}]}, have: {領域: 現在有哪些},
+        problems: {領域: 讀不到的原因}, ms}。沒有領域寫名單、都讀不到時 hits 是空的。等滿了（ROSTER_WAIT_SEC）還讀不到的，接下來 ROSTER_RETRY_SEC 秒的話
+        不再等它。讀到的名單留到下一句（_gate_listed）：交辦的 goal 補出來的名字再對一次（_gate_names）。"""
         if "roster" not in job:
-            t0, out = time.time(), {"hits": {}, "have": {}, "problems": {}}
+            t0, out, self._gate_listed = time.time(), {"hits": {}, "have": {}, "problems": {}}, {}
             for name, d in self.domain_registry()["domains"].items():
                 parts, bad = tracking.setup(self.base_path, d["roster"]) if d["roster"] else (None, [])
-                if parts is None:
-                    out["problems"].update({name: "；".join(bad) or "讀法檔沒有 track 一節"} if d["roster"] else {})
+                until, why = self._roster_quiet.get(name, (0, ""))
+                if parts is None or time.time() < until:
+                    out["problems"].update({name: why or "；".join(bad) or "讀法檔沒有 track 一節"} if d["roster"] else {})
                     continue
                 source, get = (self.roster_reader or roster.reader)(parts)
+                t1 = time.time()
                 try:
                     listed, bad = roster.read(parts, source, get)
                 finally:
                     source.close()
-                hits = roster.match(said, names(said), listed, parts["flow"]["object"])
+                if bad and time.time() - t1 >= ROSTER_WAIT_SEC:
+                    self._roster_quiet[name] = (time.time() + ROSTER_RETRY_SEC, "；".join(bad))
+                thing = parts["flow"]["object"]
+                hits, self._gate_listed[name] = roster.match(said, names(said), listed, thing), (listed, thing)
                 out["hits"].update({name: hits} if hits else {})
-                out["have"][name] = roster.have(listed, parts["flow"]["object"])
+                out["have"][name] = roster.have(listed, thing)
                 out["problems"].update({name: "；".join(bad)} if bad else {})
             job["roster"] = {**out, "ms": round((time.time() - t0) * 1000)}
         return job["roster"]
+
+    def _gate_names(self, job, domain, goal):
+        """交給這個領域時，另外寫明那幾個名字是什麼：這一句裡的，加上主 session 寫的 goal 補出來的（「它」→ 名字，核對過的）→ [{name, what, state}]。"""
+        hits = ((job.get("roster") or {}).get("hits") or {}).get(domain) or []
+        listed, thing = self._gate_listed.get(domain) or (None, "")
+        more = roster.match(goal, names(goal), listed, thing) if listed and goal else []
+        return hits + [h for h in more if h["name"] not in {x["name"] for x in hits}]
 
     def _roster_labels(self, found):
         reg = self.domain_registry()["domains"]
         return "、".join(composite.domain_label(reg[n]) for n in found)
 
     def _roster_text(self, hits):
-        """名單上對到的（{領域: [{name, what}]}）→ 那一句（系統查過…）：寫給主 session，交給那個領域時也寫在交辦單。"""
-        return _g("roster_found", found="；".join(f"{h['name']} 是{self._roster_labels([n])}的{h['what']}" for n, hs in hits.items() for h in hs))
+        """名單上對到的（{領域: [{name, what, state}]}）→ 那一句（系統查過…）：交回重挑、直接交給那個領域時寫給主 session，交給領域 session 與給人看的也用它。"""
+        return _g("roster_found", found="；".join(f"{h['name']} 是{self._roster_labels([n])}的{h['what']}" + (f"（{h['state']}）" if h["state"] else "")
+                                                  for n, hs in hits.items() for h in hs))
 
     def _roster_ask(self, said, current, seen):
         """列按鈕時問的那一句照實寫：人說的名字先前的東西沒有、名單上也沒有（現在有哪些），或名單讀不到；沒有這種名字的是 None（照 ASKS）。"""
@@ -597,18 +631,6 @@ class GateMixin:
             return f"先前的東西裡沒有{words}；{self._roster_labels(seen['problems'])}的名單現在讀不到或不完整，不知道有沒有。要交給哪裡查？點一個："
         have = "；".join(x for x in seen["have"].values() if x)
         return f"先前的東西和{self._roster_labels(seen['have'])}的名單都沒有{words}" + (f"（現在有：{have}）" if have else "") + "。要交給哪裡查？點一個："
-
-    def _gate_unsure(self, job, opts, extra, said, current, decision, got):
-        """AI 說不清楚、挑的對不到：各領域的名單上有人說的名字，就在同一段對話裡交回重挑一次（寫明是哪個領域的什麼）；還是挑不出來、名單上沒有的、
-        兩種都像的照 _gate_known → (決定, 用的那一次回覆)。"""
-        seen = self._gate_roster(job, said)
-        if seen["hits"] and decision["case"] != SEVERAL:
-            note = _g("recheck_unsure", roster=self._roster_text(seen["hits"]))
-            prior = [{"role": "assistant", "content": got["raw"]}] if got["raw"] else []
-            got = self._gate_first(job, "recheck", opts, extra + prior + [program_message(note)])
-            job["recheck"].update(missing=[], note=note)
-            decision = decide(opts, got)
-        return self._gate_known(job, opts, extra, said, current, decision, got)
 
     def _gate_known(self, job, opts, extra, said, current, decision, got):
         """要列按鈕問人之前（不清楚、對不到、先前的沒寫到、兩種都像）都先經過這裡（〈先查再問〉）：各領域的名單上有人說的名字——只有一個領域有，直接交給它
@@ -657,6 +679,9 @@ class GateMixin:
         for k in ("cited", "answer", "open", "unnamed", "missing", "goal"):
             if decision.get(k):
                 out[k] = decision[k]
+        looked = (job.get("roster") or {}).get("hits")
+        if looked:                              # 給人看的：系統先查到這一句裡的名字是什麼
+            out["looked"] = self._roster_text(looked)
         if problems:
             out["problems"] = problems
         if save:
@@ -669,16 +694,16 @@ class GateMixin:
         if decision["action"] == BUTTONS:
             return out
         self._gate_mode = decision["action"]
-        self._gate_open = None
+        self._gate_open, self._task_looked = None, ""
         self.own_half(job["said"], decision.get("case") == BOTH)       # 要寫的檔案、自己還有一半要做（turn_guard.py）
         with self.messages_lock:
             self.messages.append({"role": "user", "content": content or job["said"]})
         if decision["action"] == TASK:
             said = job["said"]
             attached = content[len(said):] if content and content != said and content.startswith(said) else ""     # 附圖的分析（web_app/flows.py）
-            hits = {n: hs for n, hs in ((job.get("roster") or {}).get("hits") or {}).items() if n == top.get("domain")}
-            attached += f"\n\n{self._roster_text(hits)}" if hits else ""         # 名單上查到的全名：AI 轉述寫錯時，領域 session 還看得到對的
             goal = decision.get("goal") or ""
+            hits = self._gate_names(job, top.get("domain"), goal)       # 名字是什麼另外交給領域 session，不放進交辦的話：那是主 session 說的，留在對話裡它會照著編
+            self._task_looked = self._roster_text({top.get("domain"): hits}) if hits else ""
             self._program_reply = json.dumps({"thought": _g("program_task" if goal else "program_task_raw", kind=top.get("label", "")),
                                               "reply": _g("program_task_reply"), "action": {"task": task_of(said, attached, goal)}}, ensure_ascii=False)
         elif decision.get("case") == FOUND:

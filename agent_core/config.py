@@ -216,9 +216,10 @@ CONVERSATION_MAP_NAME = "conversation_map.md"
 GATE_JOBS_DIRNAME = "gate_jobs"
 CASES_DIRNAME = "cases"               # 一句話一份（cases.py；待辦 #114）：logs/<CASES_DIRNAME>/<年月>.jsonl 與有問題的整包過程，不刪
 GATE_JOBS_KEEP = int(os.environ.get("AGENT_GATE_JOBS_KEEP", "500"))
-# 名單（roster.py；框架討論紀錄〈先查再問〉）：第一關要列按鈕問人之前，先查各領域的系統現在有沒有人說的名字——網頁的一個路由最多等幾秒、
-# 對不到時照實說現在有哪些，每一種最多列幾個（資源與版面的上限）
+# 名單（roster.py；框架討論紀錄〈先查〉）：每一句在 AI 看到之前，先查各領域的系統現在有沒有人說的名字——網頁的一個路由最多等幾秒；等滿了還讀不到的
+# （系統沒開、連不到），接下來這幾秒的話不再等它；對不到時照實說現在有哪些，每一種最多列幾個（資源與版面的上限）
 ROSTER_WAIT_SEC = 1.0
+ROSTER_RETRY_SEC = 30.0
 ROSTER_SHOW = 5
 GATE_RECENT_RESULTS = 3
 GATE_DIALOG_LINES = 6

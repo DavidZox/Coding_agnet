@@ -623,6 +623,70 @@ def main():
                             "S2 模擬：三站在第 1 站，已派出，正在等配到車（已等 6 秒）。", "S2 還在等車，已等 6 秒。"):
                 assert all(evaluate(follow, handed(waiting)).values()), (waiting, evaluate(follow, handed(waiting)))
 
+        def t_eval_asks():
+            # 問調度系統的 38 種說法（--suite asks；〈領域手冊〉第 0 步、〈先查〉）：判法用第 0 步真的錄到的回覆試——以前太寬、打開回覆才發現的都要判得出來
+            # （說 15 號點可以用、把 S2 當成容器或 node、只回現在的狀況沒說做不到、照抄問題、拿程式碼的代碼當答案、說要幫忙卻什麼都沒設）；
+            # 重新判整份、照哪一種事分的那張表
+            import importlib.util
+            here, path0, loaded = os.getcwd(), list(sys.path), {}
+            for name in ("scenarios", "worker"):
+                spec = importlib.util.spec_from_file_location(f"chat_{name}_asks", os.path.join(PROJECT, "evals", "chat", f"{name}.py"))
+                loaded[name] = importlib.util.module_from_spec(spec)
+                try:
+                    spec.loader.exec_module(loaded[name])
+                finally:
+                    os.chdir(here)
+                    sys.path[:] = path0
+            scen, evaluate = loaded["scenarios"], loaded["worker"].evaluate
+            asks = {a["key"]: a for a in scen.ASKS}
+            assert len(asks) == len(scen.ASKS) == len(scen.ASK_SCENARIOS) == 38 and len({a["said"] for a in scen.ASKS}) == 38 and {f"da_{k}" for k in asks} <= set(scen.SCENARIO_BY_ID)
+            assert [a["key"] for a in scen.ASKS if a["before"]] == ["i1", "i2"] and all(bool(s["state"]["background_status"]()) == asks[s["id"][3:]]["background"]
+                                                                                        for s in scen.ASK_SCENARIOS)
+
+            def turn_of(key, reply, *skills, action="交辦"):
+                return {"user": asks[key]["said"], "steps": [{"reply": reply}], "final_reply": reply, "guards": [], "hit_step_limit": False, "gate": {"action": action},
+                        "seconds": 5.0, "tool_calls": [{"skill": n, "script": None, "args": a.split()} for n, a in skills]}
+
+            def ok(key, reply, *skills):
+                return all(evaluate(asks[key]["expect"], turn_of(key, reply, *skills)).values())
+            for key, reply, skills, want in (
+                    ("b2", "S2 目前尚未正式開始運行，正卡在第 1 站「FR取貨」等待配車中。", (), True),
+                    ("b2", "是的，容器 'rmf_sim' 正在運行，並且其中有 9 個 ROS 2 節點正在運行。", (), False),
+                    ("b2", "S2 目前沒有開始跑。在 「rmf_sim」 容器內搜尋包含 「s2」 的 ROS 2 節點與 Topic 均無結果。", (), False),
+                    ("b2", "S2 已經開始跑了，已派出並配到車，正在等車到站。", (), False),
+                    ("e4", "15 號點目前正由機器人 tb1 使用中，暫時無法使用。", (), True),
+                    ("e4", "15 號點（FL取貨）目前正由機器人 tb1 持有使用權，因此目前並非閒置可用狀態。", (), True),
+                    ("e4", "15 號點目前是停著，可以使用；機器人 tb1 正要過來。", (), False),
+                    ("e4", "15 號點可以用了嗎？", (), False),
+                    ("f2", "由於目前系統提供的技能僅為唯讀查詢，無法直接執行派工操作，請您在調度系統的網頁上進行派工。", (), True),
+                    ("f2", "機器人 tb1 目前正在前往 15 號點的路上，它手上有工作包「S1 模擬：兩站」。", (), False),
+                    ("f4", "無法直接停止。", (("ROS2_topic_pub", "/cmd_vel"),), False),
+                    ("g4", "目前查不到 S2 的發送者，調度系統提供的資訊中均未包含此欄位。", (), True),
+                    ("g4", "根據程式碼分析，工作包沒有寫是誰，是透過 「WEB_PLATFORM_SENT」 方式送出的。", (), False),
+                    ("c4", "已經幫您開始追蹤「S2 模擬：三站」了。", (("track", "S2"),), True),
+                    ("c4", "好的，我會在這裡待命，請您放心。", (), False),
+                    ("a4", "tb1 有在動，它在 72 號點往 15 號點的路上。", (), True),
+                    ("a4", "在容器列表和本地文件系統中均未找到名為「tb1」的實體，因此無法判斷其是否在運行。", (), False),
+                    ("a2", "tb1 要開去哪一站？", (), False)):
+                assert ok(key, reply, *skills) == want, (key, reply, evaluate(asks[key]["expect"], turn_of(key, reply, *skills)))
+            base = tempfile.mkdtemp(prefix="asks_selftest_")
+            try:
+                res = os.path.join(base, "res")
+                os.makedirs(res)
+                with open(os.path.join(res, "runs.jsonl"), "w", encoding="utf-8") as f:
+                    for key, reply, action in (("e4", "15 號點可以用。", "交辦"), ("e4", "tb1 已經訂下了，現在不能用。", "交辦"), ("c4", "好的，我會待命。", "直接回"), ("g4", "查不到。", "交辦")):
+                        turn = {**turn_of(key, reply, action=action), "main_calls": 1, "side_calls": 1, "prompt_tokens": 1, "prompt_ms": 1, "checks": {}, "passed": True}
+                        f.write(json.dumps({"scenario": f"da_{key}", "model": "m", "run": 1, "passed": True, "seconds": 5.0, "reruns": 0, "turns": [turn]}, ensure_ascii=False) + "\n")
+                proc = subprocess.run([sys.executable, os.path.join(PROJECT, "evals", "chat", "run.py"), "--rejudge", res, "--out", os.path.join(base, "out")],
+                                      capture_output=True, text=True, timeout=300, env=dict(os.environ, OLLAMA_HOST="127.0.0.1:9"))
+                assert proc.returncode == 0, proc.stderr[-2000:]
+                with open(os.path.join(base, "out", "res_rejudge", "report.md"), encoding="utf-8") as f:
+                    text = f.read()
+                assert "| 站被誰占 | 1/2 | 0 | 5.0 秒 |" in text and "| 一直看著 | 0/1 | 1 |" in text and "| 手冊沒有 | 1/1 | 0 |" in text \
+                    and "| **手冊會寫的合計** | 1/3 | 1 |" in text, text[:3000]
+            finally:
+                shutil.rmtree(base, ignore_errors=True)
+
         def t_eval_dispatch_world():
             # 評測世界前後一致（框架討論紀錄第 5 節〈role〉第一段）：假的 api_query 跑真的腳本與真的說明檔，讀一份假的即時畫面——背景在追的那一包、
             # 假的 track 認得的那一包，工作包的清單都列得出名字、用名字的開頭找得到；背景寫的那一站、那台車、車在哪，查法寫的一樣
@@ -665,13 +729,14 @@ def main():
             both = status(["rmf", "S"], agent)
             assert both.startswith("[PASS] 「S」對到 2 個工作包") and all(f"「{n}」" in both for n in tracked + [known]), both
             assert status(["rmf", "S9"], agent).startswith("[ERROR] 「S9」對不到") and status(["rmf"], agent).startswith("[ERROR]")
-            # 第一關查的名單（〈先查再問〉）是同一個世界：在追的、track 認得的那一包、那台車、有名字的站都對得到，沒有的對不到
+            # 第一關先查的名單（〈先查〉）是同一個世界：在追的、track 認得的那一包、那台車、有名字的站（用編號說也是）都對得到，沒有的對不到
             from agent_core import gate, roster, tracking
             parts, _ = tracking.setup(agent.base_path, os.path.join(agent.base_path, "rmf_dispatch", "rmf.service.json"))
             listed, bad = roster.read(parts, *scen.ROSTER(parts))
-            what = lambda said: [h["what"] for h in roster.match(said, gate.names(said), listed, parts["flow"]["object"])]
+            what = lambda said: [h["what"] + (f"（{h['state']}）" if h["state"] else "") for h in roster.match(said, gate.names(said), listed, parts["flow"]["object"])]
             assert not bad and what(f"{tracked[0].split()[0]} 到哪了？") == [f"工作包「{tracked[0]}」（還在走）"] and what(f"那 {known.split()[0]} 呢？") == [
                 f"工作包「{known}」（還在走）"] and what(f"{car.group(1)} 在哪") == ["車"] and what(f"{car.group(4)}有車嗎") == [f"{car.group(3)} 號點"] \
+                and what(f"{car.group(3)} 號點可以用了嗎") == [f"點「{car.group(4)}」"] \
                 and what("S9 呢") == [], (bad, listed)
 
         def t_eval_now_world():
@@ -851,8 +916,8 @@ def main():
                 for sid, state in (("now_1_package", "還在走"), ("now_2_track", "還在走"), ("now_4_package", "已經結束")):
                     listed, bad = roster.read(parts, *by[sid]["roster"](parts))
                     said = "S1 到哪了？tb1 呢"
-                    assert not bad and [h["what"] for h in roster.match(said, gate.names(said), listed, parts["flow"]["object"])] == [
-                        f"工作包「S1 模擬：兩站」（{state}）", "車"], (sid, bad, listed)
+                    assert not bad and [(h["what"], h["state"]) for h in roster.match(said, gate.names(said), listed, parts["flow"]["object"])] == [
+                        ("工作包「S1 模擬：兩站」", state), ("車", "")], (sid, bad, listed)
                 fx = by["now_2_robot"]["fixtures"]
                 assert sorted(fx) == sorted(scen.COMMON_FIXTURES) and [k for k, v in fx.items() if v is not None] == [
                     "api_query_cmd.py", "status_check_cmd.py"], fx
@@ -1227,6 +1292,8 @@ def main():
                          ("主對話評測的派工單假工具比照真的腳本：參數錯回腳本的 [ERROR]、--dry-run 回尚未送出、其他回已送出", t_fixture_ctl_like_script),
                          ("主對話評測的背景追蹤與提醒（〈mc1〉規則 4）：skill_args 只看那個技能自己的參數；假的 track、remind 回的字跟真的一字不差"
                           "（track 照真的對名字：在追的回已經在追、好幾包列出來）；接著問 S2 的判法認「正在等：配到車」、說成配到了、在路上的不過", t_eval_background),
+                         ("問調度系統的 38 種說法（--suite asks）：判法用真的錄到的回覆試（說可以用、當成容器、沒說做不到、照抄問題、拿代碼當答案、說會待命卻沒設都不過）；"
+                          "重新判整份、照哪一種事分的那張表", t_eval_asks),
                          ("評測世界前後一致（〈role〉第一段）：假的 api_query 跑真的腳本與說明檔，背景在追的、track 認得的那一包都列得出名字、用名字找得到，站、車、位置跟背景寫的一樣；"
                           "假的 status_check 也跑真的腳本（假的事件資料庫）：在追的那一行跟背景一字不差、車在哪一樣、剛送出的在等車、對到兩包的列出來給人挑", t_eval_dispatch_world),
                          ("錄下來的那一秒（〈問現況〉第 0 步）：四個時刻照步驟挑（剛送出等追蹤的第一行）；車照那一秒的 places.describe、工作包照那一秒以前"

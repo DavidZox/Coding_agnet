@@ -166,7 +166,7 @@ class DomainSession:
 
     # ---------------------------------------------------------------- 進入點
     def start(self, question, goal, items, previous=None, attempt=1, earlier=None, background=None, constraints=None, dropped=None, added=None,
-              denied=None, known=None, allowed=None, given=None, own=None):
+              denied=None, known=None, allowed=None, given=None, own=None, looked=""):
         """items：要回答的項目——每一項是使用者的原話（orchestrator 核對過；框架討論紀錄第 27 輪）。previous：同一個問題之前交辦的經過
         （[{"n", "job", "status_text", "note", "steps"}]，orchestrator 從這一回合的紀錄取）。earlier：這一則之前的對話（[{"user", "reply"}]，
         orchestrator._earlier_turns）→【前文】（_context；框架討論紀錄第 28 輪）。background、constraints：使用者說明的背景與要求的限制
@@ -179,20 +179,22 @@ class DomainSession:
         given：程式給的、附 檔名:行號 的行（系統推來的事件的已知與附上的紀錄；只收「檔名:行號　內容」的）→ 沒有用工具讀過也可以當出處，
         核對照樣看那一行（_cited；〈第 28 步：第 4 步量完之後（定案）〉）。
         own：這一句裡主 session 自己做的那一半（{files: 要寫、現在還沒有的檔案, both: 領域的事與自己做都挑了}；〈先查再問〉）→ 第一則多一段
-        寫明不用做（_first）。"""
+        寫明不用做（_first）。
+        looked：系統先查到這件事裡的名字是什麼（gate._gate_names；〈先查〉）→ 第一則多一段；那幾個名字的全名填參數、寫回答都算有根據（sources、_allowed），
+        提煉長輸出時也看得到（_anchor）。"""
         jid = self.store.new_id()
         self.store.prune(DOMAIN_JOBS_KEEP)
         job = {"id": jid, "kind": "domain", "status": "running", "created": _now(), "updated": _now(), "cwd": self.agent.current_cwd,
                "question": question, "allowed": allowed, "goal": (goal or question).strip(), "items": list(items or []),
                "background": list(background or []), "constraints": list(constraints or []), "dropped": list(dropped or []),
                "added": list(added or []), "attempt": attempt, "denied_before": list(denied or []), "known": list(known or []),
-               "given": [f"{h}　{b}" for h, b in answers.given_lines(given)], "own": own or {},
+               "given": [f"{h}　{b}" for h, b in answers.given_lines(given)], "own": own or {}, "looked": looked or "",
                "previous": list(previous or []), "earlier": list(earlier or []), "context": None, "domains": [], "picks": [], "unreachable": {}, "messages": [], "steps": [], "turns": 0, "form": None, "forms": 0,
                "blocked": [], "sources": "", "need_user": None, "asked": [], "nudged": False, "answers": [], "problems": {}, "result": None}
         job["system"] = self._system()
         job["context"] = self._context(job)
         job["messages"].append({"role": "user", "content": self._first(job)})
-        job["sources"] = "\n".join([job["question"], job["goal"]] + job["items"] + job["background"] + job["constraints"]
+        job["sources"] = "\n".join([job["question"], job["goal"], job["looked"]] + job["items"] + job["background"] + job["constraints"]
                                    + ([job["context"]["text"]] if job["context"] else []))
         self.store.save(job)
         self._note(jid, f"🧭 領域 session 開始：{job['goal'][:80]}")
@@ -908,7 +910,7 @@ class DomainSession:
         """回答的核對裡本來就有、不用在出處裡找的字：使用者的話（這一則與前文裡的）、子目標、項目。前文裡當時的回覆不算——答案要是這次查到的。
         交辦時給了 allowed 的（系統推來的事件）用它代替問題整則：問題裡附上的紀錄寫到要在引用的行裡。"""
         head = job["question"] if job.get("allowed") is None else job["allowed"]
-        return "\n".join([head, job["goal"]] + job["items"] + [x["user"] for x in job["earlier"]])
+        return "\n".join([head, job["goal"], job.get("looked") or ""] + job["items"] + [x["user"] for x in job["earlier"]])
 
     def _finish(self, job, status, note="", reply="", answered=None, problems=None):
         problems = problems or {}
@@ -1048,7 +1050,8 @@ class DomainSession:
                        else _s("context_archived", rid=ctx["result_id"], shown=ctx["shown"]))
         own = job.get("own") or {}
         mine = _s("own_files", files="、".join(own["files"])) if own.get("files") else _s("own_other") if own.get("both") else ""
-        return _s("first", goal=job["goal"], items=items, question=job["question"], context=context, previous=prev, own=mine)
+        looked = _s("looked", text=job["looked"]) if job.get("looked") else ""
+        return _s("first", goal=job["goal"], items=items, question=job["question"], looked=looked, context=context, previous=prev, own=mine)
 
     def _context(self, job):
         """【前文】：這一則之前的對話（job["earlier"]）。跟工具結果進上下文一樣：門檻（TOOL_RESULT_TOKEN_THRESHOLD）內照原文；超過的存成一份
@@ -1134,7 +1137,8 @@ class DomainSession:
         """提煉長輸出時的「想知道什麼」：這一件事的子目標與項目（使用者的原話）；有前文時加上使用者前面的話（跟主 session 的任務線一樣）。
         背景與限制不放（框架討論紀錄第 36 輪的 L1：只在主 session 那一邊用）。"""
         earlier = [x["user"] for x in job["earlier"]]
-        return (_s("anchor", goal=job["goal"], items="；".join(job["items"]))
+        goal = "\n".join(x for x in (job["goal"], job.get("looked")) if x)
+        return (_s("anchor", goal=goal, items="；".join(job["items"]))
                 + (_s("anchor_earlier", words="；".join(earlier)) if earlier else ""))
 
     def _note(self, jid, text):

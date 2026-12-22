@@ -1,7 +1,7 @@
 # 原文：允許轉載的論文
 
 > 授權允許轉載（CC BY 4.0）的論文放一份在這裡，原樣沒改；其他的只留網址（`../README.md`）。這一頁由 `../build_index.py` 照 `../refs.py` 產生。
-> 18 份；授權是 2026-12-20 查的（arXiv 的 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>。
+> 19 份；授權是 2026-12-20 查的（arXiv 的 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>。
 
 | 檔案 | 清單 | 論文 | 作者 | 出處與版本 | 授權 |
 |---|---|---|---|---|---|
@@ -23,3 +23,4 @@
 | [R74_arXiv-2302.00093v3.pdf](R74_arXiv-2302.00093v3.pdf) | [R74](../README.md#R74) | Large Language Models Can Be Easily Distracted by Irrelevant Context | Freda Shi, Xinyun Chen, Kanishka Misra, Nathan Scales, David Dohan, Ed Chi, Nathanael Schärli, Denny Zhou | [2302.00093v3](https://arxiv.org/abs/2302.00093v3) | CC BY 4.0 |
 | [R75_arXiv-2505.06914v1.pdf](R75_arXiv-2505.06914v1.pdf) | [R75](../README.md#R75) | The Distracting Effect: Understanding Irrelevant Passages in RAG | Chen Amiraz, Florin Cuconasu, Simone Filice, Zohar Karnin | [2505.06914v1](https://arxiv.org/abs/2505.06914v1) | CC BY 4.0 |
 | [R76_arXiv-2603.11513v1.pdf](R76_arXiv-2603.11513v1.pdf) | [R76](../README.md#R76) | Can Small Language Models Use What They Retrieve? An Empirical Study of Retrieval Utilization Across Model Scale | Sanchit Pandey | [2603.11513v1](https://arxiv.org/abs/2603.11513v1) | CC BY 4.0 |
+| [R77_arXiv-2510.23853v2.pdf](R77_arXiv-2510.23853v2.pdf) | [R77](../README.md#R77) | Your LLM Agents are Temporally Blind: The Misalignment Between Tool Use Decisions and Human Time Perception | Yize Cheng 等 | [2510.23853v2](https://arxiv.org/abs/2510.23853v2) | CC BY 4.0 |

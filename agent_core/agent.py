@@ -173,12 +173,15 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         self.background_status = None
         # 第一關（gate.py；〈role〉第三版）：這一回合的做法（直接回、照地圖回、自己做、交辦；沒經過第一關是 None）、程式寫好的那一則（照欄位寫的
         # 交辦單、照先前的答到了；ask_ai 先回它）、主 session 的第一次回覆能用的（一般對話、自己做；ask_ai 先回它，不再叫一次）、答案要打開的
-        # 存過的結果（#編號，主模型接手）、列了按鈕在等人按的那一題
+        # 存過的結果（#編號，主模型接手）、列了按鈕在等人按的那一題、先查讀到的各領域的名單（這一句的）、等滿了還讀不到的先不再等到什麼時候
         self._gate_mode = None
         self._program_reply = None
         self._first_reply_raw = None
         self._gate_open = None
         self._gate_pending = None
+        self._gate_listed = {}
+        self._roster_quiet = {}
+        self._task_looked = ""      # 交給領域 session 時另外寫的「名字是什麼」（先查到的；沒經過第一關、沒有名字是空的）
 
     # ---------------------------------------------------------------- 🧠 主對話的模型與 thinking（Web Console 的「🧠 模型」）
     def set_main_model(self, model):

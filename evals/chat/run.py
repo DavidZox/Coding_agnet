@@ -6,6 +6,7 @@
     python3 evals/chat/run.py --fake                   # 假模型，只驗證評測流程本身（幾秒鐘）
     python3 evals/chat/run.py --suite now --run ~/cah_eval/rmf_sim/runs/<時間> --runs 3
                                                        # 錄下來的那一秒（〈問現況〉第 0 步；now_world.py）：先算好答案存成 now.json 再跑
+    python3 evals/chat/run.py --suite asks --runs 3    # 問調度系統的 38 種說法（報表多一張照哪一種事分的表）
     python3 evals/chat/run.py --rejudge evals/results/<結果目錄>
                                                        # 不叫模型：存的回覆照現在的判法重判（錄下來的那一秒重算答案），寫成新的結果目錄
 
@@ -17,6 +18,7 @@ import argparse
 import json
 import os
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -26,9 +28,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, PROJECT)
 from evals.chat import now_world  # noqa: E402
-from evals.chat.scenarios import NOW_FILE, ROBUST_SCENARIOS, SCENARIOS, now_scenarios  # noqa: E402
+from evals.chat.scenarios import ASK_SCENARIOS, ASKS, NOW_FILE, ROBUST_SCENARIOS, SCENARIOS, now_scenarios  # noqa: E402
 
 COPY_ITEMS = ["agent_core", "skills_system", "prompts", "evals"]
+POOLS = {"main": SCENARIOS, "robust": ROBUST_SCENARIOS, "asks": ASK_SCENARIOS}       # now 照錄的那一次算（now_scenarios）
 
 
 def make_copy():
@@ -75,6 +78,23 @@ def _avg(xs):
     return round(sum(xs) / len(xs), 1) if xs else 0
 
 
+def ask_table(results):
+    """--suite asks 的報表多一張表：每一種事答對幾次、沒對的裡有幾次停在第一關（沒有交辦出去）、最後那一句的時間；合計不算手冊不會寫的那一組。"""
+    group = {f"da_{a['key']}": a["group"] for a in ASKS}
+    lines = ["| 問法 | 答對 | 沒對的裡停在第一關 | 中位數 | 最慢 |", "|---|---|---|---|---|"]
+
+    def row(name, rs):
+        turns = [(r.get("passed"), r["turns"][-1]) for r in rs if r.get("turns")]
+        secs = [t["seconds"] for _, t in turns] or [0]
+        at_gate = sum(1 for ok, t in turns if not ok and (t.get("gate") or {}).get("action") != "交辦")
+        lines.append(f"| {name} | {sum(bool(r.get('passed')) for r in rs)}/{len(rs)} | {at_gate} | {statistics.median(secs):.1f} 秒 | {max(secs):.1f} 秒 |")
+    for g in dict.fromkeys(a["group"] for a in ASKS):
+        if [r for r in results if group[r["scenario"]] == g]:
+            row(g, [r for r in results if group[r["scenario"]] == g])
+    row("**手冊會寫的合計**", [r for r in results if group[r["scenario"]] != "手冊沒有"])
+    return lines
+
+
 def write_report(results, out_dir, args, pool, note=""):
     by = {}
     for r in results:
@@ -108,6 +128,8 @@ def write_report(results, out_dir, args, pool, note=""):
             cell = f"{ok}/{len(rs)}（{_avg([r.get('seconds') for r in rs])} 秒）" + (f" ✗ {'、'.join(fails)}" if fails else "") + err
         lines.append(f"| {sc['id']} | {sc['desc']} | {cell} |")
 
+    if args.suite == "asks":
+        lines += ["", "## 照哪一種事分", ""] + ask_table(results)
     lines += ["", "## 每一次的最後回答與工具呼叫", ""]
     for r in results:
         lines.append(f"### {r['scenario']} · 第 {r.get('run', 1)} 次 · {'✅' if r.get('passed') else '❌'}")
@@ -140,9 +162,9 @@ def rejudge(args):
             raise SystemExit(f"錄的那一次（{then['run']}）現在挑出來的時刻跟那時不一樣，不能重判：照那時的情境重跑")
         args.suite, pool = "now", now_scenarios(now)
     else:
-        robust = {s["id"] for s in ROBUST_SCENARIOS}
-        args.suite = "robust" if all(r["scenario"] in robust for r in results) else "main"
-        pool = ROBUST_SCENARIOS if args.suite == "robust" else SCENARIOS
+        ran = {r["scenario"] for r in results}
+        args.suite = next((k for k, rows in POOLS.items() if ran <= {s["id"] for s in rows}), "main")
+        pool = POOLS[args.suite]
     by = {s["id"]: s for s in pool}
     missing = sorted({r["scenario"] for r in results} - set(by))
     if missing:
@@ -178,8 +200,8 @@ def main():
     ap.add_argument("--timeout", type=int, default=900, help="單一情境的逾時秒數")
     ap.add_argument("--keep", action="store_true", help="保留每一次的臨時專案副本（除錯用）")
     ap.add_argument("--out", default=os.path.join(PROJECT, "evals", "results"))
-    ap.add_argument("--suite", choices=["main", "robust", "now"], default="main",
-                    help="main＝主對話的情境；robust＝穩健性情境（路徑打錯、一直回同一個錯誤、宣稱完成、引號）；"
+    ap.add_argument("--suite", choices=["main", "robust", "asks", "now"], default="main",
+                    help="main＝主對話的情境；robust＝穩健性情境（路徑打錯、一直回同一個錯誤、宣稱完成、引號）；asks＝問調度系統的 38 種說法；"
                          "now＝錄下來的那一秒（四個時刻 ×「車在哪」「工作包到哪」，要 --run）")
     ap.add_argument("--run", default="", help="--suite now：錄的那一次（evals/rmf_sim/sim.py run s1 的結果目錄）")
     ap.add_argument("--tag", default="", help="結果目錄名稱後面加的標記（例如 recheck）")
@@ -199,7 +221,7 @@ def main():
             ap.error(str(e))
         pool = now_scenarios(now)
     else:
-        pool = ROBUST_SCENARIOS if args.suite == "robust" else SCENARIOS
+        pool = POOLS[args.suite]
     scenarios = [s for s in pool if not only or s["id"] in only]
     tag = ("_fake" if args.fake else "") + (f"_{args.suite}" if args.suite != "main" else "") + (f"_{args.tag}" if args.tag else "")
     out_dir = os.path.join(args.out, time.strftime("%Y%m%d_%H%M%S") + tag)

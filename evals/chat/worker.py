@@ -68,6 +68,10 @@ def seed_archives(results_dir, seeds):
                 f.write(f"#{s['id']} | {s['ts'][:16]} | {s['session']} | {s['skill']} | {args} | PASS | {head}\n")
 
 
+def _flat(text):
+    return re.sub(r"\s", "", text or "")
+
+
 def evaluate(expect, turn):
     """一句使用者訊息的回合結束後，檢查 expect 裡的每個條件，回傳 {條件: bool}。
     reply_* 看這一句回合裡模型所有的 reply（使用者都看得到；多步驟任務常在前一則就報告完、最後一則只是收尾）。"""
@@ -87,6 +91,11 @@ def evaluate(expect, turn):
         checks["reply_any"] = any(s.lower() in low for s in expect["reply_any"])
     if "reply_none" in expect:
         checks["reply_none"] = not any(s.lower() in low for s in expect["reply_none"])
+    if "reply_not" in expect:     # [寫法…]（正規表示式）：回覆裡都沒有；問的那一句被照抄的先拿掉（「可以用了嗎」不是說可以用）
+        rest = _flat(reply).replace(_flat(turn["user"]), "")
+        checks["reply_not"] = not any(re.search(p, rest, re.I) for p in expect["reply_not"])
+    if expect.get("not_echo"):    # 照抄問題不算回答
+        checks["not_echo"] = _flat(reply) not in (_flat(turn["user"]), _flat(turn["user"]) + "。")
     if "reply_each" in expect:    # [[寫法…]…]：每一組至少寫到一個（正規表示式、不分大小寫；錄下來的那一秒：號碼前後不接別的數字）
         checks["reply_each"] = all(any(re.search(p, reply, re.I) for p in group) for group in expect["reply_each"])
     if "tools_all" in expect:

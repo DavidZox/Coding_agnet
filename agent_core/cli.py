@@ -295,6 +295,8 @@ def main():
             while True:
                 cited = f"，照第 {'、'.join(map(str, decision['cited']))} 行" if decision.get("cited") else ""
                 if not ran:
+                    if decision.get("looked") and decision["case"] != "按鈕":       # 系統先查到這一句裡的名字是什麼（按了按鈕的：剛剛寫過）
+                        print(f"🔎 {decision['looked']}")
                     print(f"🧭 第一關：「{decision.get('label') or '—'}」→ {decision['action']}{cited}"
                           + (f"（{decision['reason']}）" if decision.get("reason") else ""))
                 if not ran and decision["action"] not in (GATE_BUTTONS, GATE_PROGRAM):     # 程式照做的（回「對嗎？」）只有網頁有

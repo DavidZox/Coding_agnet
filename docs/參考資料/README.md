@@ -1,13 +1,13 @@
 # 參考資料：業界的做法與論文
 
-> 我們討論時查過的業界資料與論文（2026-10-23～12-22，76 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
+> 我們討論時查過的業界資料與論文（2026-10-23～12-22，80 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
 > 照它產生，不要手改。簡報 `docs/harness說明/harness系統說明.pptx` 的「業界對照」與最後的〈參考資料〉讀同一份；每一次查了什麼在
 > `搜尋紀錄.md`（`extract_web.py` 從對話紀錄抽出來的）。
 > 摘要照查的那天讀到的寫（搜尋結果與網頁），細節以原文為準；廠商的部落格多半是行銷、沒有獨立驗證；查的時候只用一般的字，沒有放專案的內容。
 > 「要注意」是整理時沒把握的地方（只看了摘要、廠商自己說的、出處對不上…）。
 > 以前放過的：`docs/手冊優先/`（12-07～12-17：〈04_業界與論文〉與 RCACopilot 的 PDF，全文在 git bbcfd1d）、`報告_框架還是模型/`
 > （12-11 的報告，git 557077b），12-17 整理 repo 時濃縮進規劃書附錄 A、B 後刪掉；它們引用的資料都在這份清單裡。
-> 原文：論文照授權——允許轉載的（CC BY）放一份在 `原文/`（18 份；作者、出處、版本、授權在 `原文/README.md`），arXiv 預設授權與限非商用的只留網址；網頁（官方文件、部落格、GitHub、模型卡）只留網址（多半沒有開放授權，內容也會更新）。
+> 原文：論文照授權——允許轉載的（CC BY）放一份在 `原文/`（19 份；作者、出處、版本、授權在 `原文/README.md`），arXiv 預設授權與限非商用的只留網址；網頁（官方文件、部落格、GitHub、模型卡）只留網址（多半沒有開放授權，內容也會更新）。
 
 ## 一覽：我們的每一塊、業界或論文怎麼做、一樣嗎
 
@@ -228,7 +228,16 @@
 | <a id="R75"></a>R75 | [The Distracting Effect: Understanding Irrelevant Passages in RAG](https://arxiv.org/abs/2505.06914)<br>Amiraz 等 4 人，2025，論文；查於 2026-12-22<br>授權：CC BY 4.0<br>原文：[原文/R75_arXiv-2505.06914v1.pdf](%E5%8E%9F%E6%96%87/R75_arXiv-2505.06914v1.pdf) | 摘要：先查再答（RAG）時，查到但沒有用的段落會誤導模型；提出一個量「一段有多會誤導」的方法，換不同的模型都成立；拿挑過的、會誤導的段落去訓練，答對率最多多 7.5%。<br>要注意：只讀了摘要頁。 | 同上一筆：查到的不是越多越好，之後放大範圍（專有名詞、過去的紀錄）時要量「多放了會不會被帶走」。 |
 | <a id="R76"></a>R76 | [Can Small Language Models Use What They Retrieve? An Empirical Study of Retrieval Utilization Across Model Scale](https://arxiv.org/abs/2603.11513)<br>Sanchit Pandey，2026，論文；查於 2026-12-22<br>授權：CC BY 4.0<br>原文：[原文/R76_arXiv-2603.11513v1.pdf](%E5%8E%9F%E6%96%87/R76_arXiv-2603.11513v1.pdf) | 摘要：7B 以下的模型，自己不會的題目就算把有答案的那一段給它，還是有 85～100% 答不出來；問題在用不用得上，不在有沒有查到。<br>要注意：只讀了摘要頁；一個作者的預印本，還沒審查；量的是問答，跟我們的挑選不一樣。 | e4b 更要少給、給準：先查的結果由程式用掉（過濾要列的節、填是哪一個），不是全部丟給 AI 自己看。 |
 
-### 9. 背景替人等、提醒、主動回報（4 份）
+### 9. 時間感：會變的資料用最新的，不會變的直接答（4 份）
+
+| 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
+|---|---|---|---|
+| <a id="R77"></a>R77 | [Your LLM Agents are Temporally Blind: The Misalignment Between Tool Use Decisions and Human Time Perception](https://arxiv.org/abs/2510.23853)<br>馬里蘭大學、RELAI.ai（Yize Cheng 等），2026，論文；查於 2026-12-22<br>另見：<https://aclanthology.org/2026.findings-acl.1848/><br>授權：CC BY 4.0<br>原文：[原文/R77_arXiv-2510.23853v2.pdf](%E5%8E%9F%E6%96%87/R77_arXiv-2510.23853v2.pdf) | 多輪對話裡，AI 不知道離上一句過了多久：該重查的拿舊的答，不會變的又一直重查。76 種情境分成變得慢、中、快三級，請人標「該查還是該直接答」：18 個模型沒有時間時跟亂猜差不多（最高 55% 出頭），每一則都標了時間，最好的也不到 65%；在系統提示加一句「注意時間過了多久」幾乎沒用，寫詳細的規則與例子只對很強的推理模型有用。<br>要注意：讀了全文的第 1～4 節（第 2 版）。量的是「該不該再叫工具」，情境是合成的；沒有量 Gemma。 | 「剛問過 S2，再問它現在怎樣」拿舊的話回答，就是它說的第一種毛病。使用者的想法（每個資訊有取得的時間、照種類分有沒有時效、從手冊觸發）裡，種類寫在手冊、由程式判最可靠；只在系統提示提醒，小模型靠不住（框架討論紀錄〈時效〉）。 |
+| <a id="R78"></a>R78 | [Zep: A Temporal Knowledge Graph Architecture for Agent Memory](https://arxiv.org/abs/2501.13956)<br>Zep AI（Preston Rasmussen 等），2025，論文；查於 2026-12-22<br>另見：<https://github.com/getzep/graphiti><br>授權：CC BY-NC-SA 4.0 | 給 AI agent 用的記憶：每一件事記兩條時間——事情什麼時候發生、什麼時候記進系統——與它在哪一段時間成立；新的跟舊的衝突時，舊的標成失效，不刪掉，所以「現在是什麼」「那時候是什麼」都答得出來。<br>要注意：讀了第 2 節（第 1 版）；公司自己寫的，量的也是自己的產品。授權不能商用，只放網址。 | 我們存過的結果有存的時間；缺的是 AI 自己說過的話是幾點查的、會不會變。先做「幾點查的＋會不會變」，不建知識圖譜。 |
+| <a id="R79"></a>R79 | [FreshLLMs: Refreshing Large Language Models with Search Engine Augmentation](https://arxiv.org/abs/2310.03214)<br>Google、麻州大學、OpenAI（Tu Vu 等），2023，論文；查於 2026-12-22<br>授權：arXiv.org perpetual non-exclusive license | 把問題照答案多久會變分成不會變、慢慢變（幾年）、很快變（一年以內）與前提就錯的；所有模型不管大小，遇到很快會變的都答不好；把搜尋到的最新資料放進提示，答對率大幅變好。<br>要注意：讀了摘要與第 1、2 節的分類；量的是世界知識，不是系統的即時狀態。 | 「照種類分」跟使用者想的一樣；我們的「很快變」是幾秒到幾分鐘（車在哪、工作包走到哪），不會變的是站名、地圖、文件。 |
+| <a id="R80"></a>R80 | [AGENTCOST04-BP03 Implement intelligent caching and failure handling for tool results（Agentic AI Lens）](https://docs.aws.amazon.com/wellarchitected/latest/agentic-ai-lens/agentcost04-bp03.html)<br>AWS Well-Architected，2026，業界文件；查於 2026-12-22<br>另見：<https://tianpan.co/blog/2026-04-28-tool-result-cache-stale-data-contract> | 工具的結果要不要重用，照資料多容易變設有效時間：天氣是幾分鐘，不會變的參考資料可以幾小時、幾天。另一篇部落格（tianpan.co）：每個工具都要寫「多容易變」，結果附上是多久以前的，AI 才有機會重查或照實說。<br>要注意：讀了這一頁；它說的是省呼叫，不是答對。部落格是個人寫的，當參考。 | 我們的技能規格本來就有 live（這個技能查的是即時狀態），15 個技能標了；之後手冊每一節寫「時效」，同一件事由文件寫、程式照做。 |
+
+### 10. 背景替人等、提醒、主動回報（4 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -237,13 +246,13 @@
 | <a id="R42"></a>R42 | [Bits AI SRE（Datadog）](https://datadoghq.com/blog/bits-ai-sre/)<br>Datadog，業界部落格；查於 2026-12-18<br>另見：<https://docs.datadoghq.com/bits_ai/managing_incidents> | 找到可能的原因後，把發現與證據貼回 Slack；工程師也可以在事件的頻道叫它開始查，進度回在討論串。<br>要注意：摘要沒指出這段出自部落格還是文件頁。 | 警報一來在背景查、貼回那一件事自己的討論串、修不修由人定（框架討論紀錄第 4 節的背景回報）。（簡報：背景替人等、到了說一聲） |
 | <a id="R43"></a>R43 | [Paige (SRE Agent)（PagerDuty 文件）](https://support.pagerduty.com/docs/sre-agent)<br>PagerDuty，官方文件；查於 2026-12-18 | 可以設成虛擬的值班者，事件一觸發就開始調查。<br>要注意：摘要只有一句。 | 警報一來就在背景開始查，對照我們推來的事件先在背景整理（框架討論紀錄第 4 節的背景回報）。（簡報：背景替人等、到了說一聲） |
 
-### 10. 最佳化（之後的基因演算法）（1 份）
+### 11. 最佳化（之後的基因演算法）（1 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
 | <a id="R44"></a>R44 | [Large Language Models for Supply Chain Optimization（OptiGuide）](https://arxiv.org/abs/2307.03875)<br>Microsoft Research，2023，論文；查於 2026-12-18<br>授權：CC BY 4.0<br>原文：[原文/R44_arXiv-2307.03875v2.pdf](%E5%8E%9F%E6%96%87/R44_arXiv-2307.03875v2.pdf) | LLM 不自己算最佳化：把人問的「如果…會怎樣」改成最佳化程式的輸入、重跑求解器，再解釋結果；已用在 Azure 供應鏈的伺服器部署規劃，回答規劃人員的 what-if 問題。 | 之後的基因演算法最佳化照這個分工：算的是最佳化，AI 只說明、把「如果…」改成輸入請它重算（調度系統資訊統整規劃書.md 第 0 節第 7 條；待辦清單.md #33）。（簡報：程式先做、AI 只在需要的地方） |
 
-### 11. 選模型與可靠度（8 份）
+### 12. 選模型與可靠度（8 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -256,7 +265,7 @@
 | <a id="R70"></a>R70 | [RULER: What's the Real Context Size of Your Long-Context Language Models?](https://arxiv.org/abs/2404.06654)<br>NVIDIA（Hsieh 等 8 人），2024，論文；查於 2026-12-21<br>另見：<https://github.com/hsiehjackson/RULER><br>授權：CC BY 4.0<br>原文：[原文/R70_arXiv-2404.06654v3.pdf](%E5%8E%9F%E6%96%87/R70_arXiv-2404.06654v3.pdf) | COLM 2024。只在一長串字裡找一句話（大海撈針）的測法太淺，改用長度與難度都能控制的合成題（找好幾根針、多跳追蹤、彙整）。模型標的上限都在 32K 以上，17 個長上下文的模型只有一半在 32K 還守得住。「有效長度」：表現還高過一條固定門檻（Llama2-7B 在 4K 的分數 85.6）的最長長度；幾乎每個模型都在標的上限之前就掉到門檻以下。<br>要注意：讀了摘要頁與第 3 節的門檻；v3（2024-08）。 | 〈ctx〉（2026-12-21 的草案）照這個想法：題目不變、只改長度，找 e4b 開始掉之前的那一級（我們叫安全長度）；模型能放的上限（我們設的 32768）不能直接當成好用的長度。 |
 | <a id="R71"></a>R71 | [Context Length Alone Hurts LLM Performance Despite Perfect Retrieval](https://arxiv.org/abs/2510.05381)<br>Du、Tian 等 10 人（UIUC、Amazon 等），2025，論文；查於 2026-12-21<br>授權：CC BY 4.0<br>原文：[原文/R71_arXiv-2510.05381v1.pdf](%E5%8E%9F%E6%96%87/R71_arXiv-2510.05381v1.pdf) | Findings of EMNLP 2025。5 個模型（兩個小的 Llama-3.1-8B、Mistral-7B，與 GPT-4o 等）做數學、問答、寫程式：就算該用的資料都找得到，輸入一變長，表現還是掉 13.9%～85%，長度都還在模型標的上限之內。墊的字換成空白、甚至全部遮住只讓模型看有用的字，照樣會掉；把有用的資料都放在問題正前面也一樣。建議先讓模型把要用的資料抄一遍再解題（長的變成短的）。<br>要注意：讀了摘要與第 3、4 節的做法；v1（2025-10）。 | 〈ctx〉（2026-12-21 的草案）：先用跟題目無關的文章墊長系統提示；e4b 在哪一級開始掉，那一級再用空白墊一次（這篇的對照做法），分得出是長度還是墊的內容。 |
 
-### 12. 看圖（10 份）
+### 13. 看圖（10 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -271,7 +280,7 @@
 | <a id="R59"></a>R59 | [Object detection with the PaliGemma 2 model（PyImageSearch，網址上的標題）](https://pyimagesearch.com/2025/04/14/object-detection-with-the-paligemma-2-model/)<br>PyImageSearch，2025，教學；查於 2026-12-02 | PaliGemma 把偵測結果寫成文字：四個位置記號（正規化的框座標）再接物體的名稱；範例用 transformers 載入。<br>要注意：教學文章；搜尋沒找到在 Ollama 跑的來源。 | 候選之一，要用 transformers 跑、不是 Ollama（框架討論紀錄 12-02：查了能指位置、不是中國的模型）。（簡報：看圖與聽） |
 | <a id="R60"></a>R60 | [Find objects in images（OpenRouter cookbook）](https://openrouter.ai/docs/cookbook/image-understanding/find-objects-in-images)<br>OpenRouter，教學；查於 2026-12-02 | Moondream 模型在一般的對話請求裡支援 /detect 與 /point 兩個指令，例如 /detect 一個物體名稱，回每個找到的框。<br>要注意：只看到透過 OpenRouter 或 Hugging Face 的用法，Ollama 能不能跑沒確認。 | 候選之一（框架討論紀錄 12-02：查了能指位置、不是中國的模型）。（簡報：看圖與聽） |
 
-### 13. 語音（5 份）
+### 14. 語音（5 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -281,7 +290,7 @@
 | <a id="R64"></a>R64 | [Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)<br>hexgrad（Hugging Face），官方文件；查於 2026-12-02 | 82M 參數的開放語音輸出模型；基本版只有英文，v1.1-zh 加了 100 位中文說話者，Apache 2.0；中文資料由 LongMaoData 另外授權，而且不是 v1.0 的直接升級、少了很多聲音。<br>要注意：待辦寫的「偏大陸口音」摘要沒提；訓練資料的授權只有 LongMaoData 的聲明。 | 語音輸出的候選（待辦清單.md #37）。（簡報：看圖與聽） |
 | <a id="R65"></a>R65 | [Gemma 3n 上線時的筆記（Simon Willison's Weblog）](https://simonwillison.net/b/8801)<br>Simon Willison（個人部落格），2025，實務文章；查於 2026-12-02 | Gemma 3n 剛推出時，Ollama 的版本看起來還不支援圖片與聲音輸入；mlx-vlm 的版本可以處理聲音。<br>要注意：2025 年的舊資料，現在的 Ollama 可能不同；沒找到 2026 年的確認。 | 跟使用者說的「Ollama 不支援 Gemma 的語音」一致（框架討論紀錄 12-02〈用語音做調度的調整〉；待辦清單 #37）。（簡報：看圖與聽） |
 
-### 14. 工程問題（2 份）
+### 15. 工程問題（2 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|

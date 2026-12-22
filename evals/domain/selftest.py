@@ -1471,7 +1471,7 @@ def main():
             turn("pkg 裡的 alpha 定義在哪？", FakeChat(main=[say("alpha 定義在 pkg/mod.py 的第 1 行。")]))
             fake = FakeChat(main=[task("找呼叫 pkg 裡的 alpha 的地方", ["誰呼叫它"]), say("好")], session=[ds("domains", domains=["repo_analysis"])])
             turn("誰呼叫它？", fake)
-            first = fake.session_msgs(0)[-1]["content"]
+            first = task_text = fake.session_msgs(0)[-1]["content"]
             assert "要回答的項目是從這一則切出來的" in first, first[:600]
             assert "【前文】" in first and "- 使用者：pkg 裡的 alpha 定義在哪？\n  當時的回覆：alpha 定義在 pkg/mod.py 的第 1 行。" in first, first[:900]
             job = last_job()
@@ -1481,6 +1481,17 @@ def main():
             assert "pkg 裡的 alpha 定義在哪？" in allowed and "pkg/mod.py 的第 1 行" not in allowed, "前文裡使用者的話不核對、當時的回覆要"
             assert "使用者前面說的" in domain_session.DomainSession._anchor(job) and "pkg 裡的 alpha 定義在哪？" in domain_session.DomainSession._anchor(job)
             assert not [c for c in fake.calls if c["role"] == "other"], "前文短的照原文：不提煉"
+            # 系統先查到的名字是什麼（〈先查〉；第一關放在 _task_looked）：第一則多一段、全名算可以抄的原文、寫在回答裡不用在出處裡找、提煉的錨點也有；
+            # 沒有的那一則字一樣（上面那幾句），下一句就清掉
+            looked = "系統查過各領域現在的名單：K7 是某系統的訂單「K7 早上那單」（還在走）。"
+            fake = FakeChat(main=[lambda m: setattr(agent, "_task_looked", looked) or task("看 K7 現在怎樣", ["K7 現在怎樣"]), say("好")], session=[ds("domains", domains=["repo_analysis"])])
+            turn("K7 現在怎樣？", fake)
+            job, first = last_job(), fake.session_msgs(0)[-1]["content"]
+            assert "【名字是什麼】" in first and looked in first and first.index("【使用者的原始問題】") < first.index(looked) < first.index("先選領域") and "【子目標】\n看 K7 現在怎樣\n" in first, first[:900]
+            assert job["looked"] == looked and all("K7 早上那單" in f(job) for f in (lambda j: j["sources"], domain_session.DomainSession._allowed, domain_session.DomainSession._anchor)), job["looked"]
+            assert "名字是什麼" not in task_text and agent._task_looked == looked, "上一句沒有先查到的：沒有這一段"
+            turn("誰呼叫它？", FakeChat(main=[say("好")]))
+            assert agent._task_looked == ""
 
         def t_context_long():
             # 前文超過門檻：存成一份存檔（dispatch_context）、照錨點提煉，附提煉的結果（跟工具結果一樣）

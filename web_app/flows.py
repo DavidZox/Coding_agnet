@@ -257,8 +257,8 @@ def gate_choose_turn(job, option_id, events):
 
 
 def _gate_go(decision, events):
-    """第一關的決定給人看、接著做：右欄一行（挑了哪一種、為什麼、照先前的答照哪幾行）；回「對嗎？」照做了；列按鈕的在對話欄放按鈕（gate：問的那一句、
-    每個按鈕附理由）、回合先結束；其他照常跑回合，答案下面的按鈕（去<領域>查最新的）在回合跑完之後放。"""
+    """第一關的決定給人看、接著做：右欄先寫系統查到的（這一句裡的名字是什麼），再一行（挑了哪一種、為什麼、照先前的答照哪幾行）；回「對嗎？」照做了；
+    列按鈕的在對話欄放按鈕（gate：問的那一句、每個按鈕附理由）、回合先結束；其他照常跑回合，答案下面的按鈕（去<領域>查最新的）在回合跑完之後放。"""
     for notice in agent.pop_notices():           # 對話手冊有問題（照「直接回」做）
         events.append({"channel": "system", "text": notice})
     if decision["action"] == PROGRAM:            # 在等「對嗎？」時打了對／不對：程式照做，不叫 AI
@@ -266,6 +266,8 @@ def _gate_go(decision, events):
         for ev in decision.get("events") or []:
             events.append(ev)
         return False
+    if decision.get("looked") and decision["case"] != "按鈕":       # 按了按鈕的：同一句剛剛寫過
+        events.append({"channel": "progress", "text": f"🔎 {decision['looked']}"})
     why = f"（{decision['reason']}）" if decision.get("reason") else ""
     head = {"按鈕": "你按了", None: "AI 挑了"}.get(decision["case"], f"{decision['case']}：")
     cited = f"，照第 {'、'.join(map(str, decision['cited']))} 行" if decision.get("cited") else ""

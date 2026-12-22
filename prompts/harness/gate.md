@@ -1,12 +1,13 @@
 第一關（agent_core/gate.py；框架討論紀錄第 5 節〈role〉第三版：主 session 是第一層）：人說的每一句，程式自己判得出來的（「/」開頭、按鈕、
 在等「對嗎？」時回的對／不對）以外，主 session 在同一段對話裡第一次回覆時先從對話手冊的清單挑一種（system prompt 的 handbook：程式照對話手冊
 skills_system/conversation.md 與領域的清單列），程式照那一種的做法接著做。動態區只有先前的東西的目錄（對話知識拓樸 skills_system/conversation_map.md
-的每一節有幾行，不給內容；一行都沒有時只寫一句 index_none；state_tail.md 的 drawers）。挑了「問先前的」，程式先翻那幾節：都沒有、或人說的名字
+的每一節有幾行，不給內容；一行都沒有時只寫一句 index_none；state_tail.md 的 drawers）。主 session 看到這一句之前，程式先查裡面的名字在各領域現在的
+名單上是什麼（agent_core/roster.py；〈先查〉）：先前的東西裡沒有的，另外寫一則接在使用者那一句後面（look；一個名字一行 look_line）。挑了「問先前的」，程式先翻那幾節：都沒有、或人說的名字
 那幾節都沒有，在同一段對話裡交回一次重挑（recheck_*；{kind} 是問先前的那一種的名稱，重挑時格式不給那一行）；有的話載入那幾節，在同一段對話裡
-再問一次，照那幾行回答（recall_ask、answer_*）。要列按鈕問人之前，程式先查各領域的名單（agent_core/roster.py）：有人說的名字就寫進交回重挑的那一則
-（roster_found；問先前的接 recheck_known、只收領域那幾行，挑了不清楚的用 recheck_unsure），還是挑不出來、只有一個領域有就交給它。人按了清單上的一個領域（goal_pressed）、或程式交給名單上有的那個領域
+再問一次，照那幾行回答（recall_ask、answer_*）。名單上查到的（roster_found）也寫進交回重挑的那一則（接 recheck_known、只收領域那幾行）、另外交給領域 session（prompts/domain/session.md 的 looked）；還是挑不出來、
+只有一個領域有就交給它。人按了清單上的一個領域（goal_pressed）、或程式交給名單上有的那個領域
 （goal_known），在同一段對話裡寫要交給它做什麼（goal_ask）。格式只允許清單的編號、載入的行的
-編號（schemas.first_schema、recall_schema）；清單、目錄與載入的字是程式寫的。程式在對話中間寫的話（again、recheck_*、recall_ask、answer_again、
+編號（schemas.first_schema、recall_schema）；清單、目錄與載入的字是程式寫的。程式在對話中間寫的話（look、again、recheck_*、recall_ask、answer_again、
 goal_ask、goal_again）角色是系統（protocol.program_message；使用者 2026-12-20：程式做的，角色都寫系統），不是使用者說的。
 不要寫評測世界的名稱、系統的名字或例子（evals/integrity/selftest.py 會擋）。{名稱} 是程式填的值。
 
@@ -37,6 +38,13 @@ goal_ask、goal_again）角色是系統（protocol.program_message；使用者 2
 <!-- @again -->
 上一次回的不能用（{why}）。pick 只能填清單上的編號，一個或兩個；action 寫了交辦，pick 要有交給那個領域的那一行。
 
+<!-- @look -->
+系統先查過使用者剛剛那一句裡的名字（只說明名字是什麼，不是答案；要做什麼照使用者那一句判斷）：
+{lines}
+
+<!-- @look_line -->
+- {name} 是{what}
+
 <!-- @recheck_none -->
 系統翻過先前的東西：都還沒有，答案不在先前的東西裡。照使用者剛剛那一句重新挑一次（reason、pick 重寫；這一次不能再挑「{kind}」）。
 
@@ -48,10 +56,6 @@ goal_ask、goal_again）角色是系統（protocol.program_message；使用者 2
 
 <!-- @recheck_known -->
 {roster}這個答案要去領域查：照使用者剛剛那一句與前面的對話，挑交給哪個領域（這一次只能挑交給領域的那幾行，action 填交辦；真的看不出要做什麼，才挑清單上給這種情況的那一行）。
-
-<!-- @recheck_unsure -->
-{roster}
-照這個把使用者剛剛那一句重新挑一次（reason、pick 重寫；還是看不出要做什麼，再挑清單上給這種情況的那一行）。
 
 <!-- @recall_ask -->
 你挑了「問先前的」。系統載入了先前的東西（每一行前面是編號，同一種的寫在〈〉那一行的下面）：
