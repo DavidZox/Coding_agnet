@@ -37,6 +37,7 @@ TRACKING, STOPPED = "tracking", "stopped"     # 存檔的 status：在追、人�
 WAIT, SAID, LOST, CANCELLED, DROPPED = "waiting", "said", "missed", "cancelled", "dropped"   # 一個提醒：在等、說了、沒等到、人取消、停止追蹤收掉
 OK, BAD, WARN = "✓", "✗", "⚠"
 NEXT = "下一步"                                # 走完一輪、下一筆還沒到：再一輪還是最後一步，紀錄來了才知道（不猜）
+WAITING = "正在等"                             # 還沒到的那一步前面寫字、不靠符號（以前寫「<那一步>…（等了幾秒）」，AI 會讀成已經到了；待辦 #122）
 
 
 def _sec(ts):
@@ -64,7 +65,7 @@ def _span(sec):
 
 
 def _waited(sec):
-    return "等了不到 1 秒" if sec < 1 else f"等了 {_span(sec)}"
+    return "剛開始等" if sec < 1 else f"已等 {_span(sec)}"
 
 
 def codes(flow):
@@ -399,7 +400,7 @@ def _waiting(flow, w):
 
 def line(flow, w, now, memory=None):
     """那一則進度（規劃書 14.2）：「名字」（共幾輪）：做完的步驟 ✓ → 走完的一輪收成一格（花了多久）→ 正在走的那一輪每一步 →
-    等的那一步…（等了幾秒）｜車在哪。結束的那幾種寫 ✗。"""
+    正在等：還沒到的那一步（已等幾秒）｜車在哪。結束的那幾種寫 ✗。"""
     say = [st["say"] for st in flow["steps"]]
     reps = [st["say"] for st in flow["steps"] if st["repeat"]]
     lo = next((k for k, st in enumerate(flow["steps"]) if st["repeat"]), len(say))
@@ -417,7 +418,7 @@ def line(flow, w, now, memory=None):
         parts.append(f"{ended['say']} {BAD}")
     elif not ended:
         waited = _waited(now - _sec(w["since"])) if w["since"] else "還沒有紀錄"
-        parts.append(f"{_waiting(flow, w)}…（{waited}）")
+        parts.append(f"{WAITING}：{_waiting(flow, w)}（{waited}）")
     head = f"「{w['name']}」" + (f"（{len(w['plan'])} {flow['round'] or '輪'}）" if w["plan"] else "") + "："
     where = _place(flow, w, memory, now)
     return head + " → ".join(parts) + (f"｜{'；'.join(where.values())}" if where else "")
@@ -741,7 +742,7 @@ class Board:
 
     def view(self, keep):
         """給網頁看的（〈st4w〉）：在追的與 keep 秒內走完、停掉的 → [{id, key, name, status, started, at, line, view, notices, reminders, options}]。
-        在追的那一則用現在的時間（at）再寫一次（「等了幾秒」照現在算；存檔照舊是步驟或位置變了才寫一則），走完的是最後那一則；通知照存檔（網頁照 id
+        在追的那一則用現在的時間（at）再寫一次（「已等幾秒」照現在算；存檔照舊是步驟或位置變了才寫一則），走完的是最後那一則；通知照存檔（網頁照 id
         只顯示一次）。reminders 是設的提醒（取消的、收掉的不列）；options 是還沒到、還沒設的時機（〈st4r〉；卡上沒寫「提醒」、不是在追的是 None）。
         超過 keep 秒的從 finished 拿掉。"""
         now = self.clock()

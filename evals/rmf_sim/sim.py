@@ -972,7 +972,7 @@ CANCEL_AFTER = 3.0                        # 規則 4：取消的那一次重播�
 CANCEL_DROP = ('1:到站', '2:這站做完')    # 規則 3、4：取消的那一次重播，點下去之後馬上取消這兩個（取消的不說）
 CANCEL_LATE = '1:到站'                    # 規則 4：過了才點（點的時候已經到了：直接說幾點到）
 WEB_COPY = ('agent_core', 'skills_system', 'prompts', 'web_app', 'vision', 'web_console.py')   # 網頁跟著跑時複製的（存檔寫在複製的那一份）
-WAIT_RE = re.compile(r'（等了[^）]*）')
+WAIT_RE = re.compile(r'（(?:已等 |剛開始等|等了)[^）]*）')        # 已等幾秒那一段（2026-12-22 以前錄的寫「等了」）
 SPAN_RE = r'(?:\d+ 小時(?: \d+ 分)?|\d+ 分(?: \d+ 秒)?|\d+ 秒)'
 
 
@@ -1252,7 +1252,7 @@ def place_back(part: str, robots: list[str], ix: dict) -> list[str]:
 
 def track_back(text: str, at: float, meta: dict, ix: dict, robots: list[str], notice: bool = False) -> list[str]:
     """一則進度或通知讀回來核對（規則 4，評測這邊自己讀，不經過 tracking）：名字是送出那一筆的、共幾站（有寫的話）是送的站數、第 k 站是送的第 k 站
-    且是拓樸上的點、名字一樣；步驟名是卡上的；每一站花多久、送出後多久、幾點照紀錄的時間算得出來；「等了幾秒」對得上那一則的時間；位置那一段。"""
+    且是拓樸上的點、名字一樣；步驟名是卡上的；每一站花多久、送出後多久、幾點照紀錄的時間算得出來；「已等幾秒」對得上那一則的時間；位置那一段。"""
     flow = meta['flow']
     card_flow, _ = card()
     says, ends = [st['say'] for st in card_flow['steps']], set(card_flow['ends'].values())
@@ -1289,8 +1289,8 @@ def track_back(text: str, at: float, meta: dict, ix: dict, robots: list[str], no
         for step in re.findall(r'(?:^|：| → )([^ →：…]+) ✓', body.split('：', 1)[1] if '：' in body else ''):
             if step not in says:
                 out.append(f'步驟「{step}」不是卡上的')
-        for step in re.findall(r'(?:^|：| → )([^ →：…]*)…（', body):
-            if step and step not in says and step != tracking.NEXT:
+        for step in re.findall(rf'{tracking.WAITING}：([^（]*)（', body):
+            if step not in says and step != tracking.NEXT:
                 out.append(f'等的步驟「{step}」不是卡上的')
         out += [f'結束寫「{x}」，卡上沒有' for x in re.findall(r' → (\S+) ✗', body) if x not in ends]
     return out + place_back(part, robots, ix) if part else out
@@ -1451,10 +1451,10 @@ def against_tracking(run_dir: Path, root: Path, meta: dict, run: dict, live: boo
         body, _, part = p['line'].partition('｜')
         if part != '；'.join(p['place'].values()):
             problems.append(f'{p["at"]:.1f} 位置那一段跟存的記憶不一樣：{part}')
-        waited = re.search(r'…（等了 (\d+) 秒）', body)
+        waited = re.search(r'（已等 (\d+) 秒）', body)
         last = max((t.timestamp() for _, _, t in occurrences(p['view'])), default=None)
         if waited and last is not None and abs(int(waited.group(1)) - (p['at'] - last)) > 1:
-            problems.append(f'{p["at"]:.1f} 等了 {waited.group(1)} 秒，照紀錄是 {p["at"] - last:.1f} 秒')
+            problems.append(f'{p["at"]:.1f} 寫已等 {waited.group(1)} 秒，照紀錄是 {p["at"] - last:.1f} 秒')
         snap = (run.get('snapshots') or {}).get(p['at'])
         if snap is not None:                             # 重播：跟那一秒餵進去的網頁寫出來的一樣
             facts = {f['robot']: f for f in places.describe(cfg, words, json.loads(topo_file.read_text(encoding='utf-8'))['body'],
@@ -1802,7 +1802,7 @@ def near_lines(items: list[dict], at: float, lo: float, hi: float) -> list[dict]
 
 def against_asked(run_dir: Path, meta: dict, asked: list[dict], error: str = '') -> dict:
     """規則 9：實際跑時每一次問的，跟那一刻前後 STATUS_NEAR 秒內錄的比——車：那幾秒 status_said 的其中一句（這個行程裡的；子行程跑的腳本
-    從它開始跑到跑完前後的那幾秒）、開頭寫網頁的資料時間；那一包：跟著跑的追蹤（tracking/）那幾秒的那一則（去掉「等了幾秒」），做完的
+    從它開始跑到跑完前後的那幾秒）、開頭寫網頁的資料時間；那一包：跟著跑的追蹤（tracking/）那幾秒的那一則（去掉「已等幾秒」），做完的
     那一行與通知等於最後那一則與通知去掉「｜車在哪」。→ {asked: [{key, at, robot, package, script}], problems}。"""
     parts = status_parts()
     cfg = parts['places']
@@ -1991,7 +1991,7 @@ class Page(threading.Thread):
 def against_web(run_dir: Path, meta: dict, page: dict) -> dict:
     """網頁跟著跑的結果（〈st4w〉規則 2、3）：tracking_web/states.jsonl（每 TRACK_POLL 秒讀一次的 /api/tracking/state）跟網頁自己的存檔
     （tracking_web/files）與整份紀錄照卡走的（meta 的 flow）比 → {polls, lags（每一步：事件的時間到狀態裡第一次有它的秒數）, done, notices, problems}。
-    規則 2：每一次讀到的那一則，跟那一份算的時候（at）存檔最新的一則一樣（拿掉「等了幾秒」那一段）；通知一個 id 一則、照存檔、最後跟存檔一樣。
+    規則 2：每一次讀到的那一則，跟那一份算的時候（at）存檔最新的一則一樣（拿掉「已等幾秒」那一段）；通知一個 id 一則、照存檔、最後跟存檔一樣。
     規則 3：每一步從事件到狀態裡有它最慢 TRACK_LAG 秒，完成的通知也是。網頁自己的存檔照第一段的規則再核對一次（against_tracking）。
     提醒（〈st4r〉規則 2）：跟著跑的點了 REMIND_AT（page 的 reminded；加提醒之前錄的沒有這一項，不比），那一步從事件到狀態裡有提醒最慢 TRACK_LAG 秒。
     用說的設的（reminded 有 said；〈st4r2〉規則 6）：那一句叫了 AI、挑到 REMIND_AT、按了；到了的那一則附上「｜你說：「那一句」」。

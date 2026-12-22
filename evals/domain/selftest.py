@@ -2897,27 +2897,27 @@ def main():
             assert tid.endswith("_ord-0001") and reads == ["/v1/layout", "/v1/fleet", "/v1/motion"] and b.start("第一單") == {"already": tid}, (tid, reads)
             folder = os.path.join(root, tid)
             head = "「第一單」（2 架位）：收單 ✓ → "
-            assert lines() == [head + "揀貨…（等了 2 秒）"] and notices() == [], lines()
+            assert lines() == [head + "正在等：揀貨（已等 2 秒）"] and notices() == [], lines()
             src.n, now[0] = 3, 3.2
             b.tick()
             first = "第 1 架位 A-1 號點「A 排貨架」"
-            assert lines()[-1] == head + f"{first}：揀貨 ✓ → 裝箱…（等了 1 秒）｜c3 停在 W-1 號點「等候位」", lines()
+            assert lines()[-1] == head + f"{first}：揀貨 ✓ → 正在等：裝箱（已等 1 秒）｜c3 停在 W-1 號點「等候位」", lines()
             now[0] = 4.5
             b.tick()
             assert len(lines()) == 2, "沒有新的紀錄、位置沒變：不寫新的一則（等了幾秒不算變）"
             fleet(c3="A-1")
             src.n, now[0] = 4, 4.8
             b.tick()
-            assert lines()[-1] == head + f"{first}：揀貨 ✓ → 裝箱…（等了 3 秒）｜c3 停在 A-1 號點「A 排貨架」", lines()
+            assert lines()[-1] == head + f"{first}：揀貨 ✓ → 正在等：裝箱（已等 3 秒）｜c3 停在 A-1 號點「A 排貨架」", lines()
             src.n, now[0] = 7, 7.4
             b.tick()
             assert [r["id"] for r in b.trackers[0].rows] == [1, 3, 5], "只留帶著這一張、或它的貨品的紀錄"
-            assert lines()[-1] == head + f"{first} ✓ 3 秒 → 下一步…（等了 2 秒）｜c3 停在 A-1 號點「A 排貨架」", lines()
+            assert lines()[-1] == head + f"{first} ✓ 3 秒 → 正在等：下一步（已等 2 秒）｜c3 停在 A-1 號點「A 排貨架」", lines()
             fleet(c3="A-1", c1_leg="X-1~D-1")
             src.n, now[0] = 9, 9.3
             b.tick()
             second, c1 = "第 2 架位 D-1 號點「月台」", "c1 在 X-1 號點往 D-1 號點「月台」的路上"
-            assert lines()[-1] == head + f"{first} ✓ 3 秒 → {second}：揀貨 ✓ → 裝箱…（等了 1 秒）｜{c1}", lines()
+            assert lines()[-1] == head + f"{first} ✓ 3 秒 → {second}：揀貨 ✓ → 正在等：裝箱（已等 1 秒）｜{c1}", lines()
             jam, jam_id = ("出事", f"「第一單」出事 ⚠ {hms(9)}（{second}）：WARN Y_JAM 輸送帶卡住了。（belt=3）｜{c1}"), f"出事 {rows[8]['ts']} Y_JAM"
             assert notices() == [jam], notices()
             now[0] = 9.6
@@ -2929,15 +2929,15 @@ def main():
             assert notices() == [jam] and len(lines()) == 5, "重新開：送過的不再送、沒變不重寫"
             src.n, now[0] = 10, 10.7
             b2.tick()
-            assert lines()[-1] == head + f"{first} ✓ 3 秒 → {second}（退回 1 次）：揀貨 ✓ → 裝箱…（等了不到 1 秒）｜{c1}", lines()
+            assert lines()[-1] == head + f"{first} ✓ 3 秒 → {second}（退回 1 次）：揀貨 ✓ → 正在等：裝箱（剛開始等）｜{c1}", lines()
             src.n, now[0] = 11, 13.1
             b2.tick()
             both = f"{first} ✓ 3 秒 → {second} ✓ 4 秒"
-            assert lines()[-1] == head + f"{both} → 下一步…（等了 1 秒）｜{c1}", lines()
+            assert lines()[-1] == head + f"{both} → 正在等：下一步（已等 1 秒）｜{c1}", lines()
             web["/v1/fleet"] = None
             now[0] = 19.3
             b2.tick()
-            assert lines()[-1] == head + f"{both} → 下一步…（等了 7 秒）｜c1 的位置：6 秒沒有新的資料（即時狀態讀不到）", lines()
+            assert lines()[-1] == head + f"{both} → 正在等：下一步（已等 7 秒）｜c1 的位置：6 秒沒有新的資料（即時狀態讀不到）", lines()
             fleet(c3="A-1", c1_leg="X-1~D-1")
             src.n, now[0] = 12, 20.2
             b2.tick()
@@ -3011,7 +3011,7 @@ def main():
             from agent_core import domain_session, prompt_files
             head = prompt_files.load("harness/state_tail.md", "background", lines="").rstrip()
             none = prompt_files.load("harness/state_tail.md", "background_none")
-            lines = ["- 在追：「第一單」（2 架位）：收單 ✓ → 第 2 架位：揀貨…（等了 3 秒）", "  - 在等的提醒：第 2 架位裝箱（原話：裝箱好叫我）",
+            lines = ["- 在追：「第一單」（2 架位）：收單 ✓ → 第 2 架位：正在等：揀貨（已等 3 秒）", "  - 在等的提醒：第 2 架位裝箱（原話：裝箱好叫我）",
                      "- 通知：「第一單」第 1 架位裝箱 ✓ 08:00:05"]
             want = f"{head}\n{lines[0]}\n  └ 在等的提醒：第 2 架位裝箱（原話：裝箱好叫我）"
             keep = (agent.background_status, agent.background_skills)
@@ -3152,7 +3152,7 @@ def main():
             got = status.ask(parts, "第一單", src, get, now)
             assert (got["kind"], got["key"], got["name"], got["status"]) == (status.THING, "ord-0001", "第一單", tracking.TRACKING), got
             assert got["line"] == line == ("「第一單」（2 架位）：收單 ✓ → 第 1 架位 A-1 號點「A 排貨架」 ✓ 3 秒 → 第 2 架位 D-1 號點「月台」：揀貨 ✓ → "
-                                           "裝箱…（等了 2 秒）｜c1 在 X-1 號點往 D-1 號點「月台」的路上"), (got["line"], line)
+                                           "正在等：裝箱（已等 2 秒）｜c1 在 X-1 號點往 D-1 號點「月台」的路上"), (got["line"], line)
             jam = f"「第一單」出事 ⚠ {hms(9)}（第 2 架位 D-1 號點「月台」）：WARN Y_JAM 輸送帶卡住了。（belt=3）"
             assert said_bg == [jam + "｜c1 在 X-1 號點往 D-1 號點「月台」的路上"] and got["notices"] == [jam], "通知一樣、不接車在哪"
             assert got["text"] == "\n".join([f"[PASS] 「第一單」走到哪（事件讀到 {hms(9)}、網頁的資料是 {hms(9.7)} 的）", line, f"- 通知：{jam}"]), got["text"]
@@ -3392,7 +3392,7 @@ def main():
             shown = next(v["line"] for v in b.view(0) if v["id"] == to)
 
             def unwaited(text):
-                return re.sub(r"（等了[^）]*）", "", text)
+                return re.sub(r"（(?:已等 [^）]*|剛開始等)）", "", text)
             assert "D-1" in lines(b, to)[-1] and "沒有新的資料" not in shown and unwaited(shown) == unwaited(lines(b, to)[-1]), \
                 ("讀不到事件資料庫：位置照樣讀、進度照樣寫，網頁的那一則跟存檔一樣", lines(b, to)[-1], shown)
 
@@ -3867,7 +3867,7 @@ def main():
                 return [m["event"] for m in lines if m.get("type") == "event" and m["event"].get("channel") == channel]
 
             def strip(text):
-                return re.sub(r"（等了[^）]*）", "", text)
+                return re.sub(r"（(?:已等 [^）]*|剛開始等)）", "", text)
             folder = ""
 
             def saved_lines():
@@ -3911,8 +3911,8 @@ def main():
                 assert ([o["key"] for o in one["options"]], [(r["key"], r["status"]) for r in one["reminders"]]) == (["1:揀貨"], [("1:裝箱", "waiting")]), one
                 now[0] = 27.0
                 one = call("/api/tracking/state")["trackings"][0]
-                head = "「同名單」（1 架位）：收單 ✓ → 揀貨…"
-                assert saved_lines() == [head + "（等了 20 秒）"] and one["line"] == head + "（等了 27 秒）", (saved_lines(), one)
+                head = "「同名單」（1 架位）：收單 ✓ → 正在等：揀貨"
+                assert saved_lines() == [head + "（已等 20 秒）"] and one["line"] == head + "（已等 27 秒）", (saved_lines(), one)
                 assert (one["status"], one["name"], one["key"], one["notices"]) == ("tracking", "同名單", "ord-0001", []), one
                 src.n, now[0] = heads + 2, 30.0
                 svc.tick()

@@ -1,7 +1,7 @@
 # 原文：允許轉載的論文
 
 > 授權允許轉載（CC BY 4.0）的論文放一份在這裡，原樣沒改；其他的只留網址（`../README.md`）。這一頁由 `../build_index.py` 照 `../refs.py` 產生。
-> 15 份；授權是 2026-12-20 查的（arXiv 的 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>。
+> 18 份；授權是 2026-12-20 查的（arXiv 的 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>。
 
 | 檔案 | 清單 | 論文 | 作者 | 出處與版本 | 授權 |
 |---|---|---|---|---|---|
@@ -20,3 +20,6 @@
 | [R69_arXiv-2610.40396v1.pdf](R69_arXiv-2610.40396v1.pdf) | [R69](../README.md#R69) | Understanding and Mitigating Role Spoofing in LLMs | Ezra Edelman, Benjamin Edelman, Surbhi Goel, Eran Malach | [2610.40396v1](https://arxiv.org/abs/2610.40396v1) | CC BY 4.0 |
 | [R70_arXiv-2404.06654v3.pdf](R70_arXiv-2404.06654v3.pdf) | [R70](../README.md#R70) | RULER: What's the Real Context Size of Your Long-Context Language Models? | Cheng-Ping Hsieh, Simeng Sun, Samuel Kriman, Shantanu Acharya, Dima Rekesh, Fei Jia, Yang Zhang, Boris Ginsburg | [2404.06654v3](https://arxiv.org/abs/2404.06654v3) | CC BY 4.0 |
 | [R71_arXiv-2510.05381v1.pdf](R71_arXiv-2510.05381v1.pdf) | [R71](../README.md#R71) | Context Length Alone Hurts LLM Performance Despite Perfect Retrieval | Yufeng Du, Minyang Tian, Srikanth Ronanki, Subendhu Rongali, Sravan Bodapati, Aram Galstyan, Azton Wells, Roy Schwartz, Eliu A Huerta, Hao Peng | [2510.05381v1](https://arxiv.org/abs/2510.05381v1) | CC BY 4.0 |
+| [R74_arXiv-2302.00093v3.pdf](R74_arXiv-2302.00093v3.pdf) | [R74](../README.md#R74) | Large Language Models Can Be Easily Distracted by Irrelevant Context | Freda Shi, Xinyun Chen, Kanishka Misra, Nathan Scales, David Dohan, Ed Chi, Nathanael Schärli, Denny Zhou | [2302.00093v3](https://arxiv.org/abs/2302.00093v3) | CC BY 4.0 |
+| [R75_arXiv-2505.06914v1.pdf](R75_arXiv-2505.06914v1.pdf) | [R75](../README.md#R75) | The Distracting Effect: Understanding Irrelevant Passages in RAG | Chen Amiraz, Florin Cuconasu, Simone Filice, Zohar Karnin | [2505.06914v1](https://arxiv.org/abs/2505.06914v1) | CC BY 4.0 |
+| [R76_arXiv-2603.11513v1.pdf](R76_arXiv-2603.11513v1.pdf) | [R76](../README.md#R76) | Can Small Language Models Use What They Retrieve? An Empirical Study of Retrieval Utilization Across Model Scale | Sanchit Pandey | [2603.11513v1](https://arxiv.org/abs/2603.11513v1) | CC BY 4.0 |

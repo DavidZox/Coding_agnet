@@ -11,7 +11,7 @@
 改了以後：build_index.py 重寫 README.md；簡報照 docs/harness說明/README.md〈重產〉的 3。
 """
 
-SPAN = "2026-10-23～12-21"
+SPAN = "2026-10-23～12-22"
 
 TOPICS = [
     {"key": "principles", "title": "程式先做、AI 只在需要的地方；小模型"},
@@ -21,6 +21,7 @@ TOPICS = [
     {"key": "two_lists", "title": "兩層、兩張清單、文件的格式"},
     {"key": "knowledge_map", "title": "資料地圖（知識拓樸）"},
     {"key": "runbook", "title": "手冊（SOP）與根因分析"},
+    {"key": "lookup", "title": "先查再挑：問題先接上資料，再給 AI"},
     {"key": "background", "title": "背景替人等、提醒、主動回報"},
     {"key": "optimize", "title": "最佳化（之後的基因演算法）"},
     {"key": "models", "title": "選模型與可靠度"},
@@ -784,6 +785,63 @@ REFS = [
      "says": "Findings of EMNLP 2025。5 個模型（兩個小的 Llama-3.1-8B、Mistral-7B，與 GPT-4o 等）做數學、問答、寫程式：就算該用的資料都找得到，輸入一變長，表現還是掉 13.9%～85%，長度都還在模型標的上限之內。墊的字換成空白、甚至全部遮住只讓模型看有用的字，照樣會掉；把有用的資料都放在問題正前面也一樣。建議先讓模型把要用的資料抄一遍再解題（長的變成短的）。",
      "ours": "〈ctx〉（2026-12-21 的草案）：先用跟題目無關的文章墊長系統提示；e4b 在哪一級開始掉，那一級再用空白墊一次（這篇的對照做法），分得出是長度還是墊的內容。",
      "note": "讀了摘要與第 3、4 節的做法；v1（2025-10）。"},
+    # ── 先查再挑：問題先接上資料，再給 AI（2026-12-22，〈領域手冊〉第二部分）────────────────────
+    {"id": "R72", "topic": "lookup", "short": "CodeS：先拿問題的字去對資料庫的值",
+     "title": "CodeS: Towards Building Open-source Language Models for Text-to-SQL",
+     "org": "Li 等 10 人", "kind": "論文", "year": "2024", "found": "2026-12-22",
+     "url": "https://arxiv.org/abs/2402.16347",
+     "more": [],
+     "license": "arXiv 預設授權（只有 arXiv 能散布，只留網址）",
+     "copies": [],
+     "says": "SIGMOD 2024。把人的問題轉成資料庫查詢（text-to-SQL）。叫模型之前程式先做兩件：① 拿問題裡的字去對資料庫裡真的有的值（先用索引縮到幾百個，再比字），對到的寫進提示——例：問「Jesenik 分行有多少女性開戶」，先對到 district 表的一欄有「Jesenik」；② 只留跟問題有關的表與欄位，提示才不會太長。模型是 1B～15B 的小模型。",
+     "ours": "跟〈先查再挑〉同一種做法：程式先拿句子裡的名字去對系統現在的名單（S2 是工作包），再讓 AI 挑手冊的一節；查到是哪一種，就只列跟它有關的那幾節。",
+     "note": "讀了引言與第 6 節的整理（細節是工具摘出來的，不是逐字讀）；它的對象是資料庫的欄位與值，我們是車、工作包、站。"},
+    {"id": "R73", "topic": "lookup", "short": "Anthropic：Effective context engineering",
+     "title": "Effective context engineering for AI agents",
+     "org": "Anthropic", "kind": "業界部落格", "year": "2025", "found": "2026-12-22",
+     "url": "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents",
+     "more": [],
+     "license": "",
+     "copies": [],
+     "says": "上下文是有限的，放得越多、能用上的比例越低；好的做法是找「最少、但最有用」的那幾行。資料可以先放好，也可以讓 AI 用到時再查；有些情況混著用最好——先拿一些求快，其他的讓它自己去找（例：Claude Code 先放好 CLAUDE.md，檔案用 glob、grep 找）。",
+     "ours": "先查好的只有「問題裡的名字是什麼」，一個名字一行；知識拓樸與紀錄照舊用到才載入。",
+     "note": ""},
+    {"id": "R74", "topic": "lookup", "short": "無關的字會讓模型分心（ICML 2023）",
+     "title": "Large Language Models Can Be Easily Distracted by Irrelevant Context",
+     "org": "Shi 等 8 人", "kind": "論文", "year": "2023", "found": "2026-12-22",
+     "url": "https://arxiv.org/abs/2302.00093",
+     "more": ["https://proceedings.mlr.press/v202/shi23a.html"],
+     "license": "CC BY 4.0",
+     "copies": [
+         {"file": "原文/R74_arXiv-2302.00093v3.pdf", "title": "Large Language Models Can Be Easily Distracted by Irrelevant Context", "authors": "Freda Shi, Xinyun Chen, Kanishka Misra, Nathan Scales, David Dohan, Ed Chi, Nathanael Schärli, Denny Zhou", "source": "https://arxiv.org/abs/2302.00093v3", "version": "2302.00093v3", "license": "CC BY 4.0"},
+     ],
+     "says": "摘要：在數學應用題裡加上無關的句子，模型的表現明顯變差；同一題多答幾次取多數、提示裡叫它不要理無關的話，可以補回一些。",
+     "ours": "先查到的東西一定要過濾、一圈一圈放大；我們自己也踩過：主 session 看得到背景那幾行時，「第二站到了跟我說」被旁邊一則很像的提醒帶走（〈mc1〉、〈說提醒〉）。",
+     "note": "只讀了摘要頁；量的是當時的大模型與數學題。"},
+    {"id": "R75", "topic": "lookup", "short": "無關段落的誤導量得出來（RAG）",
+     "title": "The Distracting Effect: Understanding Irrelevant Passages in RAG",
+     "org": "Amiraz 等 4 人", "kind": "論文", "year": "2025", "found": "2026-12-22",
+     "url": "https://arxiv.org/abs/2505.06914",
+     "more": [],
+     "license": "CC BY 4.0",
+     "copies": [
+         {"file": "原文/R75_arXiv-2505.06914v1.pdf", "title": "The Distracting Effect: Understanding Irrelevant Passages in RAG", "authors": "Chen Amiraz, Florin Cuconasu, Simone Filice, Zohar Karnin", "source": "https://arxiv.org/abs/2505.06914v1", "version": "2505.06914v1", "license": "CC BY 4.0"},
+     ],
+     "says": "摘要：先查再答（RAG）時，查到但沒有用的段落會誤導模型；提出一個量「一段有多會誤導」的方法，換不同的模型都成立；拿挑過的、會誤導的段落去訓練，答對率最多多 7.5%。",
+     "ours": "同上一筆：查到的不是越多越好，之後放大範圍（專有名詞、過去的紀錄）時要量「多放了會不會被帶走」。",
+     "note": "只讀了摘要頁。"},
+    {"id": "R76", "topic": "lookup", "short": "小模型用不用得上查到的（預印本）",
+     "title": "Can Small Language Models Use What They Retrieve? An Empirical Study of Retrieval Utilization Across Model Scale",
+     "org": "Sanchit Pandey", "kind": "論文", "year": "2026", "found": "2026-12-22",
+     "url": "https://arxiv.org/abs/2603.11513",
+     "more": [],
+     "license": "CC BY 4.0",
+     "copies": [
+         {"file": "原文/R76_arXiv-2603.11513v1.pdf", "title": "Can Small Language Models Use What They Retrieve? An Empirical Study of Retrieval Utilization Across Model Scale", "authors": "Sanchit Pandey", "source": "https://arxiv.org/abs/2603.11513v1", "version": "2603.11513v1", "license": "CC BY 4.0"},
+     ],
+     "says": "摘要：7B 以下的模型，自己不會的題目就算把有答案的那一段給它，還是有 85～100% 答不出來；問題在用不用得上，不在有沒有查到。",
+     "ours": "e4b 更要少給、給準：先查的結果由程式用掉（過濾要列的節、填是哪一個），不是全部丟給 AI 自己看。",
+     "note": "只讀了摘要頁；一個作者的預印本，還沒審查；量的是問答，跟我們的挑選不一樣。"},
 ]
 
 COMPARE = [

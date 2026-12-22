@@ -60,7 +60,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 COPY = ["agent_core", "skills_system", "prompts", "web_app", "vision"]
 # 背景的那幾行（web_app/track.py status_lines 的寫法）：在追的一件＋它在等的提醒、走完的一件、一則通知、背景讀不到
-BG = ["- 在追：「K5 試跑」（2 站）：送出 ✓ → 第 1 站 3 號點 ✓ → 第 2 站 6 號點：到站…（等了 5 秒）",
+BG = ["- 在追：「K5 試跑」（2 站）：送出 ✓ → 第 1 站 3 號點 ✓ → 第 2 站 6 號點：正在等：到站（已等 5 秒）",
       "  - 在等的提醒：第 2 站 6 號點 這站做完（原話：第二站做完叫我）",
       "- 走完了：「K4 試跑」（1 站）：送出 ✓ → 第 1 站 3 號點 ✓ → 完成",
       "- 通知：「K5 試跑」出事 ⚠ 10:02：error E_TEST_HOLD 一台車停住",
