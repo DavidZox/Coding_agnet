@@ -1,7 +1,8 @@
 """人問一台車在哪、一個東西（例：工作包）走到哪（docs/框架討論紀錄.md〈問現況〉：第三十九次定案；第四十一次定了一個技能，程式看名字決定——
 使用者「能夠讓程式處理的，就讓程式去處理，系統裡面沒有的才會需要ai」）。全部是程式，不叫 AI：
 - 人說的名字是即時狀態列的車（名字一樣，或大小寫不同、只有一台）→ 那一台的一句話（places.describe）；手上、保留給的那一包寫名字
-  （名字照追蹤認的方法從事件讀：tracking.candidates；讀不到照舊寫編號、附一句讀不到）。
+  （名字照追蹤認的方法從事件讀：tracking.candidates；讀不到照舊寫編號、附一句讀不到）。對象寫 ALL（全部）→ 即時狀態列的每一台各一句
+  （places.describe 本來就一次算每一台；待辦 #110：問每一台時一台一台叫，步數就用完了）。
 - 不是車 → 照追蹤對名字（tracking.find：名字一樣的先、編號開頭、名字裡有；好幾個都對到時還沒結束的只有一個就是它）：對到一個，從它的第一筆
   讀到現在、照流程卡走一次（tracking.Tracker，跟網頁背景的追蹤同一份）→ 進度那一行（tracking.line；還在走的接車在哪）與出事、完成、結束的
   通知（不接車在哪：做完的車可能已經去做別的；最近 BACKGROUND_NOTICES 則，跟背景現況一樣）；好幾個列出來給人挑；對不到照實說、列車與最近的。
@@ -17,7 +18,8 @@ from agent_core import flowcards, tracking
 from agent_core.config import BACKGROUND_NOTICES, LIVE_STALE_SEC, TRACK_CHOICES_MAX
 from agent_core.livestate import Memory
 
-ROBOT, THING, CHOICES = "robot", "thing", "choices"     # 對到的是：一台車、流程卡的一個對象、好幾個（給人挑）
+ROBOT, ROBOTS, THING, CHOICES = "robot", "robots", "thing", "choices"   # 對到的是：一台車、每一台車、流程卡的一個對象、好幾個（給人挑）
+ALL = "全部"                                             # 對象寫這個：每一台車
 NEED = ("topology", "state")                             # 讀一次網頁一定要讀到的（讀法檔 places 的這兩節的 get）；在走的（moving）讀不到照樣答
 
 
@@ -80,28 +82,40 @@ def _when(live, now, missing):
             + (f"；在走的路段讀不到（{missing}），位置只照即時狀態" if missing else ""))
 
 
-def _named(text, word, keys, names):
-    """那一句裡「<word> <編號>」換成「<word>「名字」」（名字就是編號的不換）。"""
-    for key in keys:
-        name = names.get(key)
-        if name and name != key:
-            text = text.replace(f"{word} {key}", f"{word}「{name}」")
-    return text
+def _sentences(parts, live, rids, source):
+    """這幾台各一句（places.describe），手上、保留給的那一包的「<word> <編號>」換成「<word>「名字」」（名字就是編號的不換；都沒有工作不讀事件）
+    → ([一句], 名字讀不到時附的那一句)。"""
+    word, flow = parts["places"]["say"]["package"], parts["flow"]
+    facts = [live.robots[r] for r in rids]
+    keys = [[k for k in ((f["work"] or {}).get("package"), (f["work"] or {}).get("reserved")) if k] for f in facts]
+    names, note = {}, ""
+    if any(keys):
+        try:
+            names = {c["key"]: c["name"] for c in tracking.candidates(flow, parts["maps"], source.recent(tracking.codes(flow)))}
+        except Exception as e:      # noqa: BLE001  車照樣寫，名字照實說讀不到
+            note = f"（{word}的名字讀不到：事件資料庫讀不到，{_why(e)}；上面寫的是編號）"
+    out = []
+    for fact, mine in zip(facts, keys):
+        text = fact["text"]
+        for key in mine:
+            if names.get(key, key) != key:
+                text = text.replace(f"{word} {key}", f"{word}「{names[key]}」")
+        out.append(text)
+    return out, note
 
 
 def _robot_answer(parts, live, rid, source, when):
-    fact = live.robots[rid]
-    work = fact["work"] or {}
-    keys = [k for k in (work.get("package"), work.get("reserved")) if k]
-    word, flow, say, note = parts["places"]["say"]["package"], parts["flow"], fact["text"], ""
-    if keys:
-        try:
-            names = {c["key"]: c["name"] for c in tracking.candidates(flow, parts["maps"], source.recent(tracking.codes(flow)))}
-            say = _named(say, word, keys, names)
-        except Exception as e:      # noqa: BLE001  車照樣寫，名字照實說讀不到
-            note = f"（{word}的名字讀不到：事件資料庫讀不到，{_why(e)}；上面寫的是編號）"
-    head = f"[PASS] {rid} 現在在哪（{when}）"
-    return {"kind": ROBOT, "key": rid, "say": say, "data_at": live.at, "text": "\n".join([head, say] + ([note] if note else []))}
+    (say,), note = _sentences(parts, live, [rid], source)
+    return {"kind": ROBOT, "key": rid, "say": say, "data_at": live.at,
+            "text": "\n".join([f"[PASS] {rid} 現在在哪（{when}）", say] + ([note] if note else []))}
+
+
+def _robots_answer(parts, live, source, when):
+    """對象寫 ALL：即時狀態列的每一台各一句（沒有車照實寫）。"""
+    rids = list(live.robots)
+    say, note = _sentences(parts, live, rids, source)
+    return {"kind": ROBOTS, "robots": dict(zip(rids, say)), "data_at": live.at,
+            "text": "\n".join([f"[PASS] 即時狀態裡的 {len(rids)} 台車現在在哪（{when}）"] + [f"- {x}" for x in say] + ([note] if note else []))}
 
 
 def _thing_answer(parts, live, found, source, now, when):
@@ -130,19 +144,21 @@ def _thing_answer(parts, live, found, source, now, when):
 
 
 def ask(parts, target, source, get, now):
-    """parts：tracking.setup 的結果；target：人說的名字（引號、前後的空白去掉）；source：讀事件；get(路由) → 網頁的回應本體；now：現在（epoch 秒）
-    → {kind: ROBOT／THING／CHOICES／None（[ERROR]）, text（第一行 [PASS]／[ERROR]）, …}：車多 key、say、data_at；對象多 key、name、status、line、
-    notices、data_at、events_at；好幾個多 choices（[{key, name, ended, since}]）。"""
+    """parts：tracking.setup 的結果；target：人說的名字（引號、前後的空白去掉）或 ALL；source：讀事件；get(路由) → 網頁的回應本體；now：現在（epoch 秒）
+    → {kind: ROBOT／ROBOTS／THING／CHOICES／None（[ERROR]）, text（第一行 [PASS]／[ERROR]）, …}：車多 key、say、data_at；每一台多 robots（{車: 那一句}）、
+    data_at；對象多 key、name、status、line、notices、data_at、events_at；好幾個多 choices（[{key, name, ended, since}]）。"""
     target = (target or "").strip().strip(tracking.QUOTES)
     flow, thing = parts["flow"], parts["flow"]["object"]
     if not target:
-        return _fail(f"沒有寫要查哪一個：參數寫車的名字，或{thing}的名字、編號的開頭。")
+        return _fail(f"沒有寫要查哪一個：參數寫車的名字（每一台寫「{ALL}」），或{thing}的名字、編號的開頭。")
     web, why, missing = _web(parts["places"], get)
     if web is None:
         return _fail(f"讀不到網頁 {parts['url']}（{why}）。下一步：把這個原因照實告訴使用者（網頁沒開、位址不對）。")
     live = Memory(parts["places"], parts["words"], web["topology"])
     live.update(now, web["state"], web["moving"])
     when = _when(live, now, missing)
+    if target == ALL:
+        return _robots_answer(parts, live, source, when)
     rid = _robot(live, target)
     if rid:
         return _robot_answer(parts, live, rid, source, when)
@@ -165,4 +181,4 @@ def ask(parts, target, source, get, now):
         return "、".join(items[:TRACK_CHOICES_MAX]) + (f"（還有 {len(items) - TRACK_CHOICES_MAX} 個沒列）" if len(items) > TRACK_CHOICES_MAX else "")
     return _fail(f"「{target}」對不到：即時狀態裡沒有這一台車，往前 {hours:g} 小時的紀錄裡也沒有名字或編號對得到的{thing}。"
                  f"即時狀態裡的車：{few(robots) or '（沒有）'}；最近的{thing}（新的在前）：{few([tracking.choice(c) for c in recent]) or '（沒有）'}。"
-                 f"下一步：照上面的名字再查一次；不知道是哪一個就問使用者。")
+                 f"下一步：照上面的名字再查一次（要每一台車時對象寫「{ALL}」）；不知道是哪一個就問使用者。")

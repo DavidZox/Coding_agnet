@@ -699,6 +699,8 @@ def t_status():
         # 答錯了各指出：車的句子還是編號、開頭沒寫網頁的資料時間、背景還沒開始追就對到那一包、走完的通知少了、走著的那一行跟背景不一樣
         for change, want in ((lambda g, t: {**g, 'say': g['say'].replace('「S1 模擬」', 'WP_0815')} if g.get('say') else g, '問 amr_07：要'),
                              (lambda g, t: {**g, 'text': g['text'].replace('（網頁的資料是', '（')} if g['kind'] == 'robot' else g, '問 amr_07：要'),
+                             (lambda g, t: {**g, 'robots': {'amr_07': g['robots']['amr_07']}} if g['kind'] == 'robots' else g, '問每一台：要'),
+                             (lambda g, t: {**g, 'text': g['text'].rsplit('\n', 1)[0]} if g['kind'] == 'robots' else g, '問每一台：要'),
                              (lambda g, t: {**g, 'kind': 'thing'} if g['kind'] is None else g, '背景還沒開始追，問「S1 模擬」卻對到了'),
                              (lambda g, t: {**g, 'notices': []} if g.get('status') == 'done' else g, '問「S1 模擬」：背景是'),
                              (lambda g, t: {**g, 'line': g['line'].split('｜')[0]} if g.get('status') == sim.tracking.TRACKING else g,
@@ -725,7 +727,7 @@ def t_status():
             if note in g['text']:
                 seen.setdefault(t, g['text'])
             return g
-        assert answered(keep, run, meta) == [] and sorted(seen) == ['S1 模擬', 'amr_07', 'amr_08'], seen
+        assert answered(keep, run, meta) == [] and sorted(seen) == ['S1 模擬', 'amr_07', 'amr_08', '全部'], seen
         assert seen['amr_07'].split('\n')[0] == f'[PASS] amr_07 現在在哪（網頁的資料是 {hms(105)} 的{note}', seen
         assert seen['S1 模擬'].split('\n')[0].endswith(f'網頁的資料是 {hms(105)} 的{note}'), seen
         assert any('（在走的沒錄到，開頭要寫）' in p for p in answered(

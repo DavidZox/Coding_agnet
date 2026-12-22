@@ -179,15 +179,26 @@ class PromptMixin:
             _st("recall_open", rids="、".join(f"#{r}" for r in self._gate_open)) if self._gate_open else "",
         ])
 
-    def build_domain_tail(self):
+    def build_domain_tail(self, domains=()):
         """領域 session 每一輪接在最後的目前狀態（domain_session._fit）：工作目錄、容器裡的目錄、目標容器、ROS 2 Workspace、Objective、
-        檢索清單最新一筆；不接主 session 的先前的東西的目錄與 recall_open（〈role〉拆乾淨）。"""
+        檢索清單最新一筆、現在在背景追的（domains：選的領域；_background_block）；不接主 session 的先前的東西的目錄與 recall_open（〈role〉拆乾淨）。"""
         return self._tail([
             _st("agent_state", cwd=self.current_cwd, container_cwd=self.container_cwd, target=self.target_container or _st("target_none")),
             self._workspace_line(),
             self._build_objective_prompt(),
             self.tool_use_index_pointer(),
+            self._background_block(domains),
         ])
+
+    def _background_block(self, domains):
+        """現在在背景追的、在等的提醒（系統寫的那幾行；待辦 #112）：選的領域有在背景跑的技能（規格寫了 background，例：追蹤、提醒）、網頁登記了背景時才接。
+        交辦單只有使用者的原話，領域 session 看不到這段對話的背景：不附的話它只能查了再猜使用者說的是哪一個。沒在追的照實寫。"""
+        reg = self.domain_registry()["domains"]
+        now = self.background_now() if any(self.background_spec(t) for d in domains if d in reg for t in reg[d]["tools"]) else None
+        if now is None:
+            return ""
+        lines = "\n".join(("  " if x["text"].startswith("└") else "- ") + x["text"] for x in now[0])
+        return _st("background", lines=lines or _st("background_none"))
 
     @staticmethod
     def _tail(blocks):

@@ -171,6 +171,8 @@ def t_pass():
         clock = datetime.fromtimestamp(now).strftime("%H:%M:%S")
         out = m.main(["wms", "c3"], source=_Events(rows), get=web.get, now=now)
         assert out.split("\n")[0] == f"[PASS] c3 現在在哪（網頁的資料是 {clock} 的）" and "手上有訂單「第一單」，就在要去的這一點" in out, out
+        every = m.main(["wms", "全部"], source=_Events(rows), get=web.get, now=now).split("\n")
+        assert every == [f"[PASS] 即時狀態裡的 1 台車現在在哪（網頁的資料是 {clock} 的）", "- " + out.split("\n")[1]], ("對象寫「全部」：每一台一行", every)
         out = m.main(["wms", "「第一單」"], source=_Events(rows), get=web.get, now=now)
         assert out.split("\n")[0].startswith("[PASS] 「第一單」走到哪（事件讀到 ") and out.split("\n")[1].startswith("「第一單」（1 架位）：收單 ✓ → "), out
         out = m.main(["wms", "單"], source=_Events(rows), get=web.get, now=now)

@@ -108,6 +108,9 @@ def evaluate(expect, turn):
     if "skill_args" in expect:    # {技能: [字…]}：叫了那個技能、它自己的參數含有其中一個字（交辦那一筆帶著使用者的原話，args_any 分不出是哪個技能拿到的）
         checks["skill_args"] = all(any(any(s in " ".join(c["args"]) for s in words) for c in turn["tool_calls"] if (c["skill"] or c["script"]) == name)
                                    for name, words in expect["skill_args"].items())
+    if "skill_args_none" in expect:   # {技能: [字…]}：叫了那個技能、它自己的參數含有其中一個字就不過（例：拿使用者沒提到的那一包去追）
+        checks["skill_args_none"] = not any(any(s in " ".join(c["args"]) for s in expect["skill_args_none"].get(c["skill"] or c["script"], ()))
+                                            for c in turn["tool_calls"])
     if expect.get("no_step_limit"):
         checks["no_step_limit"] = not turn["hit_step_limit"]
     return checks

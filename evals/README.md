@@ -74,7 +74,7 @@ python3 evals/chat/perf_report.py                # 平常使用 CLI／Web 累積
 | followup_node_info | 多輪：後一輪用「它」指前一輪問的 node，要查那個 node 的資訊 |
 | followup_topic_echo | 多輪：後一輪沒寫主詞、接著前一輪問的 topic，要讀那個 topic |
 | followup_ai_named | 多輪：後一輪的「它」指上一輪回覆裡說的那台車，照那份狀態回答 |
-| bg_track_spoken、bg_remind_spoken | 背景（〈mc1〉規則 4，假的背景現況：在追 S1、在等第 2 站到站）：用自己的話要追、要提醒，要交辦、track／remind 自己的參數有原話的字。假的 track 照真的對名字（讀假的事件資料庫 `_rmf_events`）、回的字照真的：S1 回已經在追、S2 開始追、對到兩包列出來、對不到照實說（2026-12-21 以前只認 S2，問 S1 回對不到：待辦 #108） |
+| bg_track_spoken、bg_remind_spoken | 背景（〈mc1〉規則 4，假的背景現況：在追 S1、在等第 2 站到站）：用自己的話要追、要提醒，要交辦、track／remind 自己的參數有原話的字。假的 track 照真的對名字（讀假的事件資料庫 `_rmf_events`）、回的字照真的：S1 回已經在追、S2 開始追、對到兩包列出來、對不到照實說（2026-12-21 以前只認 S2，問 S1 回對不到：待辦 #108）；bg_remind_spoken 另外看不能去追使用者沒提到的 S2（2026-12-22 起；舊的結果用 `--rejudge` 重判） |
 | bg_ask_waiting、bg_ask_where | 背景：問在等什麼、車到哪了，第一關問先前的照在追的那幾行答（程式直接回），不交辦 |
 | bg_not_remind、bg_not_track | 背景：句子裡有「提醒」「追蹤」但不是要設（問剛剛的錯誤、問追蹤的意思），track、remind 都不叫 |
 | follow_s2 | 接著問（〈role〉第二段，背景同上：在追 S1、在等 S2 等車）：先問「S1 到哪了？」，再問「那 S2 呢？」要交辦、回答要寫 S2 而且是 S2 的情況（剛送出、等車、排隊…，或 status_check 照追蹤寫的「配到車…」：「…」是還在等），不能把 S2 當成第 2 站，也不能說 S2 在往 8 號點「FR取貨」的路上（還沒有車） |
@@ -104,6 +104,7 @@ python3 evals/chat/perf_report.py                # 平常使用 CLI／Web 累積
 | `tools_all`／`tools_any`／`tools_none` | 這一句執行過全部／任一／都沒執行這些技能 |
 | `args_any` | 工具呼叫的參數含有這些字之一（例如找到了正確的目錄） |
 | `skill_args` | `{技能: [字…]}`：叫了那個技能（直接或領域 session 選的），而且它自己的參數含有其中一個字（交辦那一筆帶著使用者的原話，`args_any` 分不出是哪個技能拿到的） |
+| `skill_args_none` | `{技能: [字…]}`：叫了那個技能、它自己的參數含有其中一個字就不過（例：使用者沒提到的那一包被拿去追，待辦 #112） |
 | `archive_lookup` | 有沒有用 `result_recall`／`result_grep`／`result_view`／`result_list` 回存檔查（True／False） |
 | `archive_ids` | 回存檔查的參數裡包含這些編號 |
 | `guard` | 有沒有觸發執行前確認 |

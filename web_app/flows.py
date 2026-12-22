@@ -337,6 +337,9 @@ def run_turn(events):
             if answering:                    # 照項目排好的回答（每一項附出處那一行的原文；沒過核對的標出來）
                 events.append({"channel": "chat", "role": "assistant", "tokens": ai_tokens,
                                "text": agent.domain_render(parsed) or parsed["reply"] or "（空白回覆）", "action": None})
+            note = agent.unpressed() if agent.unpressed else ""
+            if note:                         # 設的提醒還沒有人按：AI 常說成「已經設好」，程式在回覆後面補一句（待辦 #111）
+                events.append({"channel": "track", "note": note})
             return False
         if outcome == "await":
             return True
@@ -403,6 +406,8 @@ def direct_turn(message, events, after=None):
     ui = out.get("events") or []
     for ev in ui:                           # 串流（server.EventStream）只有 append
         events.append(ev)
+    if agent.unpressed:                     # 直接叫的 remind：那一張「對嗎？」就是最後一則，不用再補一句
+        agent.unpressed()
     if out["status"] in ("ran", "need"):
         tokens = agent.count_tokens(out["text"])
         agent.total_tool_tokens += tokens

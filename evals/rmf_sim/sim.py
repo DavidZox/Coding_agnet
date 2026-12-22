@@ -1712,6 +1712,9 @@ def status_report(run_dir: Path, meta: dict) -> dict:
                                 f'是「{got["text"]}」')
             if robot == meta['robot'] and WAY_RE.search(want):
                 examples.setdefault('robot_on_road', got['text'])
+        every, want = status.ask(parts, status.ALL, source, get, at), status_said(parts, meta, topo, state, moving, named)
+        if every.get('robots') != want or every['text'].split('\n')[1:] != [f'- {x}' for x in want.values()]:      # 對象寫「全部」：每一台各一句
+            problems.append(f'{at:.1f} 問每一台：要「{want}」，是「{every["text"]}」')
         view, got = status_view(board, package), status.ask(parts, name, source, get, at)
         if view is None:
             count['before'] += 1

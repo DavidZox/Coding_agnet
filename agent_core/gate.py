@@ -351,6 +351,7 @@ class GateMixin:
 
     pending_confirm = None      # () → {ask: 那一張的編號, text: 問的那一句} 或 None（網頁登記：web_app/track.py）
     answer_confirm = None       # (ask, 對不對) → {text: 給人看的, events: [網頁要畫的]}
+    unpressed = None            # () → 這一輪給人看的那一張還沒有人按時，程式接在回覆後面的那一句；沒有是空的（待辦 #111）
 
     def gate_store(self):
         return JobStore(os.path.join(self.script_dir, "logs", GATE_JOBS_DIRNAME))
@@ -388,12 +389,17 @@ class GateMixin:
                     dialog.append(_clip(f"AI：{reply}"))
         rows = self._tool_use_index_rows(kind="tool", limit=GATE_RECENT_RESULTS)
         confirm = self.pending_confirm() if self.pending_confirm else None
-        fn = getattr(self, "background_status", None)
-        track, notes = background_parts(list(fn()) if fn else [])
+        track, notes = self.background_now() or ([], [])
         return {"這段對話": [{"text": t} for t in dialog[-GATE_DIALOG_LINES:]],
                 "檢索清單": [{"text": _clip(_g("state_result", rid=rid, ts=ts, hint=hint)), "rid": rid} for rid, ts, hint in rows],
                 "背景的追蹤": track, "背景的通知": notes,
                 "在等的對嗎": [{"text": confirm["text"]}] if confirm else []}
+
+    def background_now(self):
+        """網頁背景現在的 (在追的, 通知)，每一行 {text}（background_parts）；沒有登記背景（CLI）是 None。主 session 的〈在追的〉〈通知〉（map_sources）
+        與領域 session 的動態區（prompt._background_block）用同一份。"""
+        fn = getattr(self, "background_status", None)
+        return background_parts(list(fn())) if fn else None
 
     def start_turn(self, said, content=None):
         """一回合開始：記下這一句（set_current_task）→ 主 session 的第一次回覆挑一種 → 照做法：

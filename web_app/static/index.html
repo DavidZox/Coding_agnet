@@ -327,9 +327,10 @@ function renderEvents(events) {
       domainCandidates = ev.candidates || [];
     } else if (ev.channel === 'track') {
       // 📍 追蹤的開始（技能 track：/track 或交辦的領域 session 叫的、點按鈕）：開始了就讀狀態（進度那一則由 pollTracking 畫）；好幾個列按鈕；
-      // 對不到、讀不到照實說。⏰ 用說的設提醒（技能 remind）：ev.ask 是給人看的那一張（showAsk）
+      // 對不到、讀不到照實說。⏰ 用說的設提醒（技能 remind）：ev.ask 是給人看的那一張（showAsk）；ev.note 是 AI 回覆完、那一張還沒有人按時程式補的一句
       if (ev.answered) answerAsk(ev.answered);
       else if (ev.ask) showAsk(ev.ask);
+      else if (ev.note) renderEntry(chatLog, 'system', '⏰ 提醒', ev.note);
       else {
         if (ev.already) renderEntry(chatLog, 'system', '📍 追蹤', `已經在追「${ev.name}」了`);
         if (ev.started || ev.already) pollTracking();

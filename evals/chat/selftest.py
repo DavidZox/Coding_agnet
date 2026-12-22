@@ -551,6 +551,17 @@ def main():
             turn["tool_calls"][1]["args"] = ["S2"]
             assert evaluate({"skill_args": {"track": ["S2"]}}, turn) == {"skill_args": True}
             assert evaluate({"skill_args": {"track": ["S2"], "remind": ["S2"]}}, turn) == {"skill_args": False}, "每一個技能都要叫到"
+            # skill_args_none（待辦 #112）：那個技能自己的參數有那個字就不過；別的技能、交辦那一筆（帶著原話）有沒有關係
+            assert [evaluate({"skill_args_none": x}, turn) for x in ({"track": ["S2"]}, {"track": ["S9"]}, {"remind": ["S2"]})] == [
+                {"skill_args_none": False}, {"skill_args_none": True}, {"skill_args_none": True}]
+            spoken = next(s for s in scen.SCENARIOS if s["id"] == "bg_remind_spoken")["turns"][0]["expect"]
+
+            def set_by(*calls):
+                return evaluate(spoken, {"steps": [{"reply": "設好了"}], "guards": [], "hit_step_limit": False, "gate": {"action": "交辦"}, "tool_calls": [
+                    {"skill": "domain_session", "script": None, "args": ["設提醒", "第二站到了跟我說"]}] + [
+                    {"skill": k, "script": None, "args": [a]} for k, a in calls]})
+            assert all(set_by(("remind", "第二站到了跟我說")).values()) and all(set_by(("track", "S1"), ("remind", "第二站到了跟我說")).values()) \
+                and not set_by(("track", "S2 模擬：三站"), ("remind", "第二站到了跟我說"))["skill_args_none"], "使用者沒提到的 S2 拿去追：不過"
 
             class Svc:
                 def __init__(self, got, card=None):
@@ -1039,6 +1050,12 @@ def main():
 
                 def pending_ask(self):
                     return None
+
+                def unpressed(self):
+                    self.told, note = self.told + 1, self.note
+                    self.note = ""
+                    return note
+                told, note = 0, ""
             svc = track._service["it"] = FakeService()
             try:
                 waiting, ev, told = direct("/track 「S2」")
@@ -1057,6 +1074,21 @@ def main():
                 flows.run_turn(ev)
                 assert svc.started[-1] == "S3" and chan(ev, "track") == [{"channel": "track", "started": "t1", "name": "S3"}] \
                     and agent.pop_ui_events() == [] and fake.calls == 2, ev
+                # 設的提醒還沒有人按（待辦 #111）：AI 回覆（常說成「已經設好」）後面程式補一句，網頁畫在回覆下面；人已經按了就沒有；
+                # 直接打「/remind」的那一張就是最後一則，不補（用掉那一句，不留到下一輪）
+                for note in ("提醒還沒開始等：要你在輸入框上面按「對」才會開始。", ""):
+                    ollama.chat = FakeMain([step("remind", "第二站到了跟我說"), say("已經幫您設定好提醒了。")])
+                    svc.note = note
+                    agent.set_current_task("第二站到了跟我說")
+                    agent.messages.append({"role": "user", "content": "第二站到了跟我說"})
+                    ev = []
+                    flows.run_turn(ev)
+                    shown = [e for e in ev if e["channel"] in ("chat", "track")]
+                    assert "ask" in shown[-3 if note else -2] and shown[-2 if note else -1]["text"] == "已經幫您設定好提醒了。" \
+                        and (shown[-1] == {"channel": "track", "note": note} if note else not any("note" in e for e in ev)), shown
+                svc.note, svc.told = "留著的那一句", 0
+                waiting, ev, told = direct("/remind 第二站到了跟我說")
+                assert (svc.told, svc.note) == (1, "") and not any("note" in e for e in ev), ev
                 # 背景現況（〈role〉第三版）：主對話每一輪接在最後的只有先前的東西的目錄（對話知識拓樸每一節現在幾行），背景的內容不寫——
                 # 內容挑了「問先前的」程式才載入（evals/gate/selftest.py）
                 book, _ = gate.load(agent.base_path)

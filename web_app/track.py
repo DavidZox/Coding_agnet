@@ -48,11 +48,11 @@ class Group:
 class Service:
     """網頁的追蹤：groups 一份讀法檔一組（測試換成假的）；lock 管背景的 tick、開始、停止與讀狀態（不是對話的鎖）；problem 是上一次讀不到的原因，
     broken 是讀法檔寫錯的地方（一直留著）；jobs 是用說的設提醒每一句存一筆的資料夾（〈st4r2〉；原話照那一筆取）；asking 是在等人回「對嗎？」的那一張
-    （最新的一張、挑到了、還沒到、還沒按；第一關把打字回的對／不對接到這裡，〈role〉）。"""
+    （最新的一張、挑到了、還沒到、還沒按；第一關把打字回的對／不對接到這裡，〈role〉）；shown 是給人看了、要人按、還沒按也還沒說過的那一張（unpressed）。"""
 
     def __init__(self, groups, jobs, every=TRACK_TICK_SEC, broken=""):
         self.groups, self.every, self.lock, self.problem, self.broken = groups, every, threading.Lock(), "", broken
-        self.done, self.thread, self.jobs, self.asking = threading.Event(), None, JobStore(jobs), None
+        self.done, self.thread, self.jobs, self.asking, self.shown = threading.Event(), None, JobStore(jobs), None, None
 
     def begin(self):
         """背景開始：先從存檔接著追（伺服器重新啟動），之後每 every 秒讀一次；讀不到下一次再試。"""
@@ -132,6 +132,8 @@ class Service:
             answer = got[0] if got else {"problem": "沒有在追這一個"}
             if job and self.asking and self.asking["ask"] == ask:
                 self.asking = None                                  # 那一張回過了（按了對、或點了別的時機）
+            if job and self.shown and self.shown["ask"] == ask:
+                self.shown = None
         if job:
             job["pressed"].append({"at": time.time(), "id": tid, "key": key, "answer": answer})
             self.jobs.save(job)
@@ -189,13 +191,24 @@ class Service:
             card = self.asking
         return {"ask": card["ask"], "text": f"我會在 {card['pick']['text']} 時提醒你。對嗎？"} if card else None
 
+    def unpressed(self):
+        """給人看的那一張（ask）還沒有人按 → 程式接在 AI 回覆後面的那一句（AI 常說成「已經設好」，其實按了才開始等；待辦 #111）；一張只說一次，
+        按過了、挑到的已經到了、沒有要按的是空的。"""
+        with self.lock:
+            card, self.shown = self.shown, None
+        if card is None:
+            return ""
+        if card.get("pick"):
+            return "提醒還沒開始等：要你在輸入框上面按「對」才會開始" + ("（不是這個時機就點別的）。" if card.get("others") else "。")
+        return "提醒還沒開始等：要你在輸入框上面點一個時機才會開始。"
+
     def answer_ask(self, ask, yes):
         """人打字回了那一張「對嗎？」（第一關認出整句是對或不對，〈role〉）：對＝跟按「對」一樣（remind）；不對＝不設、那一筆記下來，其他還沒到的時機照舊
         給人點。→ {text: 給人看的, events: [網頁要畫的：track 的 answered（關掉或換掉那一張）]}。"""
         with self.lock:
             card = self.asking if self.asking and self.asking["ask"] == ask else None
             if card:
-                self.asking = None
+                self.asking = self.shown = None
         if card is None:
             return {"text": "那一張「對嗎？」已經回過了。", "events": []}
         if yes:
@@ -217,6 +230,7 @@ class Service:
         card["ask"] = jid
         with self.lock:
             self.asking = card if card.get("pick") and not card.get("already") else None
+            self.shown = card if self.asking or (not card.get("pick") and card.get("others")) else None
         if got:
             self.jobs.append(jid, "calls.jsonl", {"role": "hear", "model": got["model"], "system": got["system"], "user": got["user"],
                                                   "response": got["raw"], "error": got["error"], "ms": got["ms"]})
@@ -288,12 +302,13 @@ def _heard(said, lines):
 
 
 def register(agent):
-    """在網頁的背景跑的兩個技能（規格寫了 background）登記到 agent（direct.run_background 交給它們），主對話的背景現況、在等人回的「對嗎？」
-    （第一關：打字回的對／不對由程式接，〈role〉）也從這裡讀。"""
+    """在網頁的背景跑的兩個技能（規格寫了 background）登記到 agent（direct.run_background 交給它們），主對話與領域 session 的背景現況、在等人回的
+    「對嗎？」（第一關：打字回的對／不對由程式接，〈role〉）、設的提醒還沒有人按時補的那一句（unpressed；flows.run_turn）也從這裡讀。"""
     agent.background_skills.update(track=run_track, remind=run_remind)
     agent.background_status = status_lines
     agent.pending_confirm = pending_confirm
     agent.answer_confirm = answer_confirm
+    agent.unpressed = unpressed
 
 
 def pending_confirm():
@@ -302,6 +317,10 @@ def pending_confirm():
 
 def answer_confirm(ask, yes):
     return service().answer_ask(ask, yes)
+
+
+def unpressed():
+    return service().unpressed()
 
 
 def run_track(raw):

@@ -2984,6 +2984,56 @@ def main():
             assert far.start("早上那單")["started"].endswith("_ord-0100") and far.start("ord-0100") == {"already": far.trackers[0].id}, \
                 "之後又收、出了 300 張：名字與編號照樣對得到"
 
+        def t_background_tail():
+            # 領域 session 看得到現在在背景追的（待辦 #112；框架討論紀錄〈說提醒〉）：交辦單只有使用者的原話，不附的話它不知道在追哪一個，只能查了再猜。
+            # 選的領域有在背景跑的技能（規格寫了 background：追蹤、提醒）、網頁登記了背景時，每一輪接在最後的動態區多在追的與在等的提醒（系統寫的那幾行，
+            # 最近的通知不附）；沒在追的照實寫；選領域之前、別的領域、沒登記背景（CLI）、系統推來的事件（附了已知）都不附；主 session 的動態區照舊只有目錄
+            from agent_core import domain_session, prompt_files
+            head = prompt_files.load("harness/state_tail.md", "background", lines="").rstrip()
+            none = prompt_files.load("harness/state_tail.md", "background_none")
+            lines = ["- 在追：「第一單」（2 架位）：收單 ✓ → 第 2 架位：揀貨…（等了 3 秒）", "  - 在等的提醒：第 2 架位裝箱（原話：裝箱好叫我）",
+                     "- 通知：「第一單」第 1 架位裝箱 ✓ 08:00:05"]
+            want = f"{head}\n{lines[0]}\n  └ 在等的提醒：第 2 架位裝箱（原話：裝箱好叫我）"
+            keep = (agent.background_status, agent.background_skills)
+            try:
+                agent.background_status = lambda: list(lines)
+                assert agent.build_domain_tail(["rmf_dispatch"]).endswith("\n\n" + want), agent.build_domain_tail(["rmf_dispatch"])[-500:]
+                assert agent.build_domain_tail(["repo_analysis", "rmf_dispatch"]).endswith(want)
+                assert not any(head in t for t in (agent.build_domain_tail(), agent.build_domain_tail(["repo_analysis", "robotics_infra"]),
+                                                   agent.build_state_tail())), "沒選領域、別的領域、主 session 不附"
+                job = {"system": "", "messages": [{"role": "user", "content": "x"}], "steps": [], "domains": ["rmf_dispatch"]}
+                session = domain_session.DomainSession(agent, agent.domain_registry())
+                assert want in session._fit(dict(job, known=[]))[-1]["content"] and head not in session._fit(dict(job, known=["a.log:1　x"]))[-1]["content"], \
+                    "系統推來的事件不附（那條路看的是推來的那一行）"
+                agent.background_status = lambda: []
+                assert agent.build_domain_tail(["rmf_dispatch"]).endswith(f"{head}\n{none}"), "沒在追的照實寫"
+                # 整個走一次：選領域之前沒有、選了調度系統的下一輪開始有；設的提醒沒有另外追別的，回覆後面程式補還沒按的那一句
+                agent.background_status = lambda: list(lines)
+                asked, rids = [], []
+
+                def remind(raw):
+                    asked.append(raw)
+                    return "[PASS] 給使用者看了一張：「我會在 第 2 架位裝箱 時提醒你。對嗎？」——使用者按了「對」才開始等。", [
+                        {"channel": "track", "ask": {"ask": "x", "pick": {"id": "t", "key": "2:裝箱", "text": "第 2 架位裝箱"}}}]
+                agent.background_skills = {"remind": remind}
+                agent.unpressed = lambda: "提醒還沒開始等：要你在輸入框上面按「對」才會開始。"
+
+                def report(messages):
+                    rids.append(re.search(r"（存檔 #(\d+)", messages[-1]["content"]).group(1))
+                    return ds("report", answers=[(1, "answered", "設好了：第 2 架位裝箱時提醒", [f"#{rids[0]}"])], reply="設好了")
+                fake = FakeChat(main=[task("設提醒", ["裝箱好了跟我說"]),
+                                      lambda m: answer("已經設好提醒了。", [(1, "answered", "第 2 架位裝箱時會提醒您", [f"#{rids[0]}"])])],
+                                session=[ds("domains", domains=["rmf_dispatch"]), ds("skill", skill="remind"), fill(args="裝箱好了跟我說"), report])
+                events, _ = turn("裝箱好了跟我說", fake)
+                asks = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "session"]
+                assert len(asks) == 4 and head not in asks[0] and all(a.endswith(want) for a in asks[1:]) and asked == ["裝箱好了跟我說"], [a[-300:] for a in asks]
+                shown = [e for e in events if e["channel"] in ("track", "chat")]
+                assert shown[-1] == {"channel": "track", "note": agent.unpressed()} and shown[-2]["role"] == "assistant" \
+                    and "已經設好提醒了" in shown[-2]["text"] and any("ask" in e for e in shown[:-2]), shown
+            finally:
+                agent.background_status, agent.background_skills = keep
+                agent.unpressed = type(agent).unpressed
+
         def t_status():
             # 人問一台車在哪、一張訂單走到哪（agent_core/status.py；框架討論紀錄〈問現況〉規則 1～3）：假的第二個系統（倉庫的訂單與推車：自己的卡、
             # 地圖、讀法與字典）照同一份程式答——車照 places.describe 那一句（手上、保留給的那一張寫名字；沒有工作不讀事件；讀不到事件時寫編號、附一句；
@@ -3053,6 +3103,23 @@ def main():
             assert status.ask(parts, "Cx", src, get, now)["text"].startswith("[ERROR] 「Cx」對不到：即時狀態裡沒有這一台車"), "大小寫不同的有兩台：不猜"
             web["/v1/fleet"] = fleet
 
+            # 對象寫「全部」（待辦 #110）：即時狀態列的每一台各一句，跟一台一台問的一樣（手上、保留給的那一張寫名字）；事件只讀一次、都沒有工作不讀；
+            # 讀不到名字附一句；在走的那一頁讀不到照舊在開頭寫；一台都沒有照實寫
+            both = {r: status.ask(parts, r, src, get, now)["say"] for r in ("c3", "c1")}
+            got = status.ask(parts, "「全部」", src, get, now)
+            assert (got["kind"], got["robots"], got["data_at"]) == (status.ROBOTS, both, now - 0.3) and "「第二單」" in both["c3"] and "「第一單」" in both["c1"], got
+            assert got["text"] == f"[PASS] 即時狀態裡的 2 台車現在在哪（網頁的資料是 {hms(9.7)} 的）\n- {both['c3']}\n- {both['c1']}", got["text"]
+            Broken.calls = 0
+            got = status.ask(parts, "全部", Broken(), get, now)
+            assert Broken.calls == 1 and got["robots"] == said and got["text"].split("\n")[-1].startswith("（訂單的名字讀不到："), got["text"]
+            web["/v1/fleet"], web["/v1/motion"], Broken.calls = idle, None, 0
+            got = status.ask(parts, "全部", Broken(), get, now)
+            assert got["text"].split("\n")[0].endswith("；在走的路段讀不到（/v1/motion：讀不到），位置只照即時狀態）") and Broken.calls == 0 \
+                and len(got["robots"]) == 1, got["text"]
+            web["/v1/fleet"] = {**fleet, "carts": []}
+            assert status.ask(parts, "全部", src, get, now)["text"].startswith("[PASS] 即時狀態裡的 0 台車現在在哪（")
+            web["/v1/fleet"], web["/v1/motion"] = fleet, {"carts": [{"cart": "c1", "leg": "X-1~D-1", "done": False}]}
+
             # 訂單：跟背景的追蹤同一秒那一則一樣（規則 1）
             def board_at(n, target):
                 clock = [now]
@@ -3088,7 +3155,8 @@ def main():
             got = status.ask(parts, "沒有這張", src, get, now)
             assert got["kind"] is None and got["text"] == (
                 "[ERROR] 「沒有這張」對不到：即時狀態裡沒有這一台車，往前 2 小時的紀錄裡也沒有名字或編號對得到的訂單。即時狀態裡的車：c3、c1；"
-                f"最近的訂單（新的在前）：「第二單」{hms(1)}，還在走、「第一單」{hms(0)}，還在走。下一步：照上面的名字再查一次；不知道是哪一個就問使用者。"), got["text"]
+                f"最近的訂單（新的在前）：「第二單」{hms(1)}，還在走、「第一單」{hms(0)}，還在走。下一步：照上面的名字再查一次（要每一台車時對象寫「全部」）；"
+                "不知道是哪一個就問使用者。"), got["text"]
             # 通知最多 BACKGROUND_NOTICES 則（跟背景現況一樣）
             jams = rows[:2] + [rec(20 + k, 3 + k, "Y_JAM", "warn", order="ord-0001", belt=str(k)) for k in range(BACKGROUND_NOTICES + 2)]
             got = status.ask(parts, "第一單", FakeEvents(jams, n=len(jams)), get, now)
@@ -3107,7 +3175,7 @@ def main():
             assert "；在走的路段讀不到（/v1/motion：回應不是 JSON 物件）" in status.ask(parts, "c1", src, get, now)["text"]
             web["/v1/motion"] = {"carts": []}
             # 例外
-            assert status.ask(parts, " 『』 ", src, get, now)["text"] == "[ERROR] 沒有寫要查哪一個：參數寫車的名字，或訂單的名字、編號的開頭。"
+            assert status.ask(parts, " 『』 ", src, get, now)["text"] == "[ERROR] 沒有寫要查哪一個：參數寫車的名字（每一台寫「全部」），或訂單的名字、編號的開頭。"
             web["/v1/fleet"] = None
             assert status.ask(parts, "c1", src, get, now)["text"] == ("[ERROR] 讀不到網頁 http://127.0.0.1:9（/v1/fleet：讀不到）。"
                                                                     "下一步：把這個原因照實告訴使用者（網頁沒開、位址不對）。")
@@ -3568,6 +3636,9 @@ def main():
                              "others": [{"id": tid, "key": "1:裝箱", "text": a1 + "裝箱"}, {"id": tid, "key": "2:裝箱", "text": d1 + "裝箱"}],
                              "more": 0, "ask": jid1} and track.ASK_ID.fullmatch(jid1), card1
             assert heard == [] and notes == [] and board.trackers[0].reminders == {}, "程式對到的：不叫 AI、不寫右欄；沒按之前不等"
+            # 還沒有人按：程式接在 AI 回覆後面的那一句（待辦 #111；AI 常說成「已經設好」），一張只說一次；按過了、挑到的已經到了是空的
+            press = "提醒還沒開始等：要你在輸入框上面按「對」才會開始（不是這個時機就點別的）。"
+            assert [svc.unpressed(), svc.unpressed()] == [press, ""], "還沒按：說一次"
             j = job(jid1)
             assert set(j) == {"id", "at", "said", "options", "found", "left", "hear", "card", "pressed", "versions"} and j["said"] == "月台 揀貨" \
                 and [o["n"] for o in j["options"]] == [1, 2, 3, 4] and j["options"][2] == {
@@ -3604,13 +3675,14 @@ def main():
                                                                       "more": 0}}] and no["text"].startswith("⏰ 好，不設這個時機。") \
                 and "2:裝箱" not in board.trackers[0].reminders and job(card2["ask"])["pressed"][-1]["answer"] == "不對" and svc.pending_ask() is None, no
             assert svc.answer_ask(card2["ask"], True) == {"text": "那一張「對嗎？」已經回過了。", "events": []}
+            assert svc.unpressed() == "", "回過了（不對）：不再說還沒按"
             # 同一個時機換個說法再問一次（下面「又說了一次」用）；AI 說沒有、回的不能用：列全部還沒到的、說法照實、給通用的說法（不寫哪一站）
             card3 = svc.ask("月台把貨放好的時候", fake(1), notes.append)
             assert (card3["pick"]["key"], card3["hint"]) == ("2:裝箱", hint), card3
             yes = svc.answer_ask(card3["ask"], True)                             # 打字回「對」：跟按「對」一樣（原話照那一筆）
             assert yes == {"text": f"⏰ 好，{d1}裝箱 時提醒你。", "events": [{"channel": "track", "answered": {"ask": card3["ask"], "yes": True,
                                                                                                      "text": yes["text"]}}]} \
-                and board.trackers[0].reminders["2:裝箱"]["said"] == "月台把貨放好的時候" and svc.pending_ask() is None, yes
+                and board.trackers[0].reminders["2:裝箱"]["said"] == "月台把貨放好的時候" and svc.pending_ask() is None and svc.unpressed() == "", yes
             assert svc.unremind(tid, "2:裝箱")                                   # 還原成沒在等（取消；下面照沒在等的往下測）
             heard.clear()
             card4 = svc.ask("車去充電的時候", fake(None, none=True), notes.append)
@@ -3624,10 +3696,14 @@ def main():
                 ["A 排貨架", "月台"], "卡上可以提醒的時機裡沒有對到你說的（AI 連不到或回的不能用）", hint, 2), card5
             assert job(card5["ask"])["hear"]["error"] == "ValueError: 不是 JSON" and job(card5["ask"])["left"] == []
             assert svc.pending_ask() is None, "沒挑到：沒有在等的「對嗎？」"
+            assert svc.unpressed() == "提醒還沒開始等：要你在輸入框上面點一個時機才會開始。", "沒挑到、列了時機：要點一個"
+            card5b = svc.ask("A 排貨架的月台", fake(None, none=True), notes.append)
+            assert svc.remind(tid, "2:裝箱", card5b["ask"]) == {"wait": d1 + "裝箱"} and svc.unpressed() == "" and svc.unremind(tid, "2:裝箱"), \
+                "AI 還沒回覆完人就點了：不說"
             # 挑到的已經到了：直接說到了幾點（不用按、附上原話）；說過的不再說
             card6 = svc.ask("第 1 架位揀貨", fake(0), notes.append)
             assert (card6["by"], card6["pick"]["key"], card6["already"]) == ("程式", "1:揀貨", hms(2)), card6
-            assert svc.pending_ask() is None, "挑到的已經到了：不問「對嗎？」"
+            assert svc.pending_ask() is None and svc.unpressed() == "", "挑到的已經到了：不問「對嗎？」、不用按"
             early = f"「第一單」{a1}揀貨 ✓ {hms(2)}（點的時候已經到了）{spot}｜你說：「第 1 架位揀貨」"
             assert [n["text"] for n in notices(tid)] == [early], notices(tid)
             # 兩包同時在追：字前面加名字；名字對得到的就是那一包
@@ -3973,6 +4049,11 @@ def main():
                         assert page.js(ask_cards)[-1] == (f"我會在 「{name}」{m1}裝箱 時提醒你。對嗎？\n"
                                                           f"（AI：（測試）放好是裝箱）\n{hint}"), page.js(ask_cards)[-1]
                         press(1, m1 + "揀貨", "月台把貨放好")
+                        # AI 幫人設的（交辦的領域 session 叫 remind）：AI 回覆說完、還沒有人按時程式補的那一句畫在回覆下面（待辦 #111；畫完拿掉，後面照舊數）
+                        page.js("renderEvents([{channel: 'chat', role: 'assistant', text: '已經設好提醒了。'}, {channel: 'track', note: '提醒還沒開始等。'}]); 1")
+                        assert page.js("[...chatLog.children].slice(-2).map(e => [e.children[0].textContent, e.children[1].textContent])") == [
+                            ["AI", "已經設好提醒了。"], ["⏰ 提醒", "提醒還沒開始等。"]], page.js("[...chatLog.children].slice(-2).map(e => e.textContent)")
+                        page.js("chatLog.lastElementChild.remove(); chatLog.lastElementChild.remove(); 1")
                         added = [m["content"] for m in agent.messages[len(talk_before):]]
                         assert agent.messages[:len(talk_before)] == talk_before and [a.split("\n")[1] for a in added] == [
                             "/remind 月台 裝箱", "/remind 車去充電的時候", "/remind 月台把貨放好"] \
@@ -4782,6 +4863,7 @@ def main():
                           "（還沒結束的只有一個就是它）、對不到交回；只留帶著這一張或它的貨品的紀錄；進度照卡寫（做完的一輪收成一格、退回幾次、"
                           "等了多久、走完一輪寫下一步、車在哪），變了才寫新的一則；出事、完成、結束各說一次；狀態記憶太舊照實說；"
                           "重新開從存檔接著讀、送過的不再送；沒有在追不讀網頁、不留狀態記憶；之後又收、出了 300 張照樣對得到", t_tracking),
+                         ("領域 session 看得到現在在背景追的（待辦 #112）：選的領域有在背景跑的技能、網頁登記了背景時，動態區多在追的與在等的提醒（通知不附）；沒在追的照實寫；選領域之前、別的領域、CLI、系統推來的事件不附；整個走一次：設提醒之後回覆下面程式補還沒按的那一句（#111）", t_background_tail),
                          ("人問一台車在哪、一張訂單走到哪（假的第二個系統）：車照位置那一句（手上、保留給的那一張寫名字；沒有工作不讀事件、讀不到寫編號附一句；大小寫不同只有一台的也算）；訂單照追蹤同一秒那一行、通知不接車在哪（做完、結束的那一行也不接）、最多幾則；開頭寫資料是幾點的、太舊照實說；好幾張列出來、對不到列車與最近的；沒寫、網頁讀不到、事件資料庫讀不到照原因說", t_status),
                          ("追蹤時事件資料庫重建或還原過（假的第二個系統）：在追的每一張各說一次、之後的步驟與完成照樣說、進度跟沒有重建的一樣；"
                           "新的資料庫還沒有紀錄時不說、已經長過讀到的那一號也看得出來；還原成舊的備份同一筆不再留；很久沒有新紀錄、斷線重連、"
