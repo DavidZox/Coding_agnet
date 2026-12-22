@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>小模型 AI Agent 架構設計與技術結論</title>
+<style>
+:root{
+  --bg:#f4f6f9;--paper:#fff;--ink:#202938;--muted:#5d6878;
+  --line:#dce2ea;--blue:#2457a6;--blue-bg:#edf4ff;
+  --green:#18794e;--green-bg:#edf8f1;--amber:#946200;--amber-bg:#fff7e5;
+  --code:#f1f3f6;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC","Microsoft JhengHei",sans-serif;line-height:1.75}
+.page{max-width:1100px;margin:32px auto;padding:0 22px 60px}
+header{background:linear-gradient(135deg,#183b70,#2865a9);color:#fff;padding:42px 46px;border-radius:18px;box-shadow:0 12px 32px #183b7020}
+header h1{font-size:clamp(2rem,4vw,2.8rem);line-height:1.25;margin:0 0 14px}
+header p{margin:0;color:#e6efff;font-size:1.08rem;max-width:850px}
+.meta{margin-top:22px;display:flex;flex-wrap:wrap;gap:9px}
+.pill{border:1px solid #ffffff55;border-radius:999px;padding:4px 12px;font-size:.86rem;color:#f3f7ff}
+nav{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:20px 24px;margin:24px 0}
+nav strong{display:block;margin-bottom:8px}
+nav ol{columns:2;column-gap:35px;margin:0;padding-left:22px}
+nav li{break-inside:avoid;margin:4px 0}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline}
+main{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:42px 48px;box-shadow:0 8px 26px #1b2b4308}
+section{margin:0 0 46px;scroll-margin-top:20px}
+h2{font-size:1.65rem;line-height:1.35;margin:0 0 18px;padding-bottom:10px;border-bottom:2px solid var(--line);color:#183b70}
+h3{font-size:1.2rem;margin:26px 0 10px;color:#253d5d}
+h4{font-size:1.03rem;margin:20px 0 8px}
+p{margin:10px 0}
+ul,ol{padding-left:1.5rem}
+li{margin:5px 0}
+.lead{font-size:1.08rem;color:#344256}
+.callout{padding:17px 20px;border-left:4px solid var(--blue);background:var(--blue-bg);border-radius:8px;margin:18px 0}
+.callout.green{border-color:var(--green);background:var(--green-bg)}
+.callout.amber{border-color:var(--amber);background:var(--amber-bg)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0}
+.card{border:1px solid var(--line);border-radius:12px;padding:16px 18px;background:#fff}
+.card h3,.card h4{margin:0 0 7px}
+.card p{margin:0;color:var(--muted);font-size:.95rem}
+.badge{display:inline-block;font-size:.78rem;font-weight:700;padding:2px 9px;border-radius:999px;margin-left:6px;vertical-align:middle}
+.good{background:var(--green-bg);color:var(--green)}
+.info{background:var(--blue-bg);color:var(--blue)}
+.warn{background:var(--amber-bg);color:var(--amber)}
+table{width:100%;border-collapse:collapse;margin:16px 0;font-size:.95rem}
+th,td{border:1px solid var(--line);padding:10px 12px;text-align:left;vertical-align:top}
+th{background:#f0f4f9;color:#243b5a}
+tr:nth-child(even) td{background:#fbfcfe}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--code);border:1px solid var(--line);border-radius:10px;padding:16px 18px;font-size:.9rem;line-height:1.6}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.flow{display:flex;flex-direction:column;align-items:stretch;gap:7px;margin:18px auto;max-width:720px}
+.node{border:1px solid #cbd5e1;border-radius:10px;padding:12px 16px;text-align:center;background:#fff;font-weight:650}
+.node small{display:block;color:var(--muted);font-weight:400;margin-top:2px}
+.node.blue{background:var(--blue-bg);border-color:#b9cff3}
+.node.green{background:var(--green-bg);border-color:#b8dfc7}
+.node.amber{background:var(--amber-bg);border-color:#ead39b}
+.arrow{text-align:center;color:#718096;font-size:1.25rem;line-height:1}
+.split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.note{font-size:.9rem;color:var(--muted)}
+hr{border:0;border-top:1px solid var(--line);margin:30px 0}
+footer{text-align:center;color:var(--muted);font-size:.88rem;padding:24px}
+@media(max-width:720px){
+ .page{margin:12px auto;padding:0 10px 30px}
+ header{padding:28px 24px}
+ main{padding:26px 20px}
+ nav ol{columns:1}
+ .grid,.split{grid-template-columns:1fr}
+ table{display:block;overflow-x:auto}
+}
+@media print{
+ body{background:#fff}
+ .page{max-width:none;margin:0;padding:0}
+ header{border-radius:0;box-shadow:none;print-color-adjust:exact}
+ nav,main{box-shadow:none}
+ main{border:0;padding:24px 0}
+ a{color:inherit}
+ section{break-inside:avoid-page}
+}
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+  <h1>小模型 AI Agent 架構設計與技術結論</h1>
+  <p>以 Playbook、Knowledge Graph、Main / Worker Session 與任務導向式上下文提煉，建立適合小模型的結構化 Agent 架構。</p>
+  <div class="meta">
+    <span class="pill">Small Model Agent Architecture</span>
+    <span class="pill">AMR / Open-RMF 應用方向</span>
+    <span class="pill">設計結論與待驗證事項</span>
+  </div>
+</header>
+
+<nav aria-label="目錄">
+  <strong>文件目錄</strong>
+  <ol>
+    <li><a href="#overview">架構總覽</a></li>
+    <li><a href="#motivation">為什麼採用這種架構</a></li>
+    <li><a href="#architecture">整體 Agent 架構</a></li>
+    <li><a href="#kg-playbook">Playbook + Knowledge Graph</a></li>
+    <li><a href="#context">任務導向式上下文提煉</a></li>
+    <li><a href="#unknown">未知情境處理</a></li>
+    <li><a href="#experience">Experience Repository</a></li>
+    <li><a href="#small-model">為什麼適合小模型</a></li>
+    <li><a href="#principles">通用性與架構簡單</a></li>
+    <li><a href="#evaluation">驗證實驗</a></li>
+    <li><a href="#conclusion">目前結論與定位</a></li>
+  </ol>
+</nav>
+
+<main>
+<section id="overview">
+<h2>架構總覽</h2>
+<div class="callout">
+<strong>核心設計方向：</strong><br>
+Playbook-Driven + Knowledge-Guided + Deterministic Orchestration。以明確的程式流程控制 Agent 執行，以結構化知識輔助理解，透過任務導向式上下文提煉，降低小模型的推理與上下文負擔。
+</div>
+<div class="grid">
+  <div class="card"><h3>01. Domain Routing</h3><p>辨識使用者問題所屬的領域與任務方向。</p></div>
+  <div class="card"><h3>02. Skill Selection</h3><p>根據領域與任務選擇適合的 Skill。</p></div>
+  <div class="card"><h3>03. Context Extraction</h3><p>根據使用者問題，從長上下文提取真正相關的資訊。</p></div>
+  <div class="card"><h3>04. Knowledge Reuse</h3><p>透過 Knowledge Graph、Playbook 與未來的經驗庫重用知識。</p></div>
+</div>
+<p class="lead">整體目標不是讓小模型獨立承擔大型模型的所有工作，而是透過系統設計，讓小模型在明確、可控的任務範圍內完成真正需要 AI 的部分。</p>
+</section>
+
+<section id="motivation">
+<h2>一、為什麼要採用這種架構？</h2>
+<h3>1.1 小模型面臨的主要限制</h3>
+<p>在測試 Gemma 4 E4B 與 26B 的過程中，發現開放式 Harness 架構在實際使用上不夠穩定。當同一個小模型必須同時負責大量工作時，容易產生過高的認知負擔。</p>
+<p>例如模型可能同時需要：</p>
+<ul>
+<li>理解複雜的使用者問題。</li>
+<li>判斷問題屬於哪個 Domain。</li>
+<li>從大量知識中尋找相關資訊。</li>
+<li>自行選擇工具與操作流程。</li>
+<li>決定執行順序。</li>
+<li>處理錯誤與未知情境。</li>
+<li>維持長時間的上下文一致性。</li>
+</ul>
+<table>
+<thead><tr><th>問題</th><th>可能產生的結果</th></tr></thead>
+<tbody>
+<tr><td>Context Overload</td><td>無關資訊過多，重要資訊被稀釋。</td></tr>
+<tr><td>Decision Complexity</td><td>同時需要判斷太多事情。</td></tr>
+<tr><td>Routing Instability</td><td>相似問題可能被分配到不同領域。</td></tr>
+<tr><td>Tool Selection Error</td><td>選擇不適合的工具或 Skill。</td></tr>
+<tr><td>Context Confusion</td><td>不同任務的資訊互相干擾。</td></tr>
+<tr><td>Execution Inconsistency</td><td>相同任務出現不同執行結果。</td></tr>
+</tbody>
+</table>
+<h3>1.2 核心設計理念</h3>
+<div class="callout green"><strong>不要要求小模型同時理解所有事情，而是透過架構將複雜問題拆成明確、可處理的小任務。</strong></div>
+<p>這不是單純降低模型能力需求，而是重新分配工作責任。</p>
+<table>
+<thead><tr><th>工作</th><th>主要負責者</th></tr></thead>
+<tbody>
+<tr><td>流程控制、任務狀態管理</td><td>程式</td></tr>
+<tr><td>Domain 理解、Skill 選擇</td><td>AI</td></tr>
+<tr><td>知識關係檢索</td><td>Knowledge Graph</td></tr>
+<tr><td>已知操作流程</td><td>Playbook</td></tr>
+<tr><td>非預期情境推理</td><td>AI</td></tr>
+<tr><td>執行結果驗證</td><td>程式與驗證機制</td></tr>
+</tbody>
+</table>
+<p><strong>Deterministic Orchestration + Probabilistic Intelligence：</strong>由程式負責確定性的流程、狀態與控制；AI 負責語意理解、意圖判斷與需要推理的部分。</p>
+</section>
+
+<section id="architecture">
+<h2>二、整體 Agent 架構</h2>
+<div class="flow">
+  <div class="node blue">User Input<small>使用者提出問題或任務</small></div>
+  <div class="arrow">↓</div>
+  <div class="node">Main Session — Domain Routing<small>理解問題、判斷領域、決定後續處理方向</small></div>
+  <div class="arrow">↓</div>
+  <div class="node">New Worker Session — Skill Selection<small>接收 Main 的任務資訊，選擇適合的 Skill</small></div>
+  <div class="arrow">↓</div>
+  <div class="split">
+    <div class="node green">Knowledge Graph<small>Domain、Entity、Relationship、Skill 等知識關係</small></div>
+    <div class="node green">Playbook<small>操作步驟、前置條件、分支與成功條件</small></div>
+  </div>
+  <div class="arrow">↓</div>
+  <div class="node">Task-Oriented Context Processing<small>根據使用者問題提煉相關上下文與資料</small></div>
+  <div class="arrow">↓</div>
+  <div class="node">Execution / Reasoning<small>執行既有流程或針對未知情境進行推理</small></div>
+  <div class="arrow">↓</div>
+  <div class="node amber">Verification Layer<small>檢查輸出、執行結果與實際系統狀態</small></div>
+  <div class="arrow">↓</div>
+  <div class="node blue">Final Response<small>產生符合使用者任務目的的結果</small></div>
+</div>
+<p class="note">此圖表示目前討論所得的邏輯架構，不代表每個方塊都必須實作成獨立服務或獨立 Agent。架構上的責任分離，不等於程式上的元件必須全部分離。</p>
+
+<h3>2.1 Main Session：Domain Routing</h3>
+<p>Main Session 的主要責任不是直接解決所有問題，而是先理解問題的領域。AMR 調度系統可能包含以下 Domain：</p>
+<ul>
+<li>Robot Management</li><li>Task Management</li><li>Fleet Management</li>
+<li>Map / Topology Management</li><li>Robot Diagnostics</li><li>System Configuration</li>
+</ul>
+<p>Main Session 應判斷：</p>
+<ol>
+<li>使用者真正想處理什麼？</li>
+<li>問題屬於哪個 Domain？</li>
+<li>有沒有涉及多個 Domain？</li>
+<li>應該交給哪一種 Worker 處理？</li>
+</ol>
+<p>這樣可以避免小模型一開始就載入大量不相關的領域知識。</p>
+
+<h3>2.2 Worker Session：Skill Selection</h3>
+<p>Main Session 完成 Domain Routing 後，再建立新的 Worker Session。Worker 的責任包括：</p>
+<ul>
+<li>接收 Main 傳遞的問題與領域資訊。</li>
+<li>理解目前需要完成的任務。</li>
+<li>從對應領域的 Skill 中選擇適合的技能。</li>
+<li>取得需要的 Playbook 與 Knowledge Graph 資訊。</li>
+<li>執行對應的任務處理。</li>
+</ul>
+<p>建立新 Session 的價值，在於隔離不同階段的上下文，避免 Main Session 的大量判斷內容直接干擾 Worker。不過，新 Session 不會自動解決所有上下文問題，因此需要明確的 Handoff Schema。</p>
+<h4>交接資料格式示意</h4>
+<pre><code>{
+  "domain": "robot_diagnostics",
+  "user_intent": "分析機器人未接到任務的原因",
+  "entities": ["AMR_001"],
+  "task_type": "diagnosis",
+  "constraints": [],
+  "original_query": "為什麼 AMR_001 一直沒有接到任務？"
+}</code></pre>
+<p class="note">實際 Schema 可依系統調整。建議交接內容除了自然語言摘要，也包含可驗證、可解析的結構化欄位。</p>
+</section>
+
+<section id="kg-playbook">
+<h2>三、Playbook + Knowledge Graph</h2>
+<p>這是從開放式 Harness 轉換後，最重要的兩個架構組成。</p>
+<h3>3.1 Knowledge Graph：提供結構化知識</h3>
+<p>Knowledge Graph 的主要目的不是保存所有文字，而是讓 Agent 能夠理解不同知識之間的關係。</p>
+<div class="flow">
+  <div class="node blue">Robot Management</div>
+  <div class="arrow">↓ 包含</div>
+  <div class="node">Robot Entity</div>
+  <div class="split">
+    <div class="node">Battery</div><div class="node">Task</div><div class="node">Location</div>
+  </div>
+  <div class="arrow">↓ 關聯到</div>
+  <div class="node green">Related Skills<small>Robot Status / Task Assignment / Diagnostics</small></div>
+</div>
+<p>Knowledge Graph 適合保存：</p>
+<ul>
+<li>Domain 關係。</li><li>Entity 關係。</li><li>Skill 與 Domain 的關聯。</li>
+<li>相關操作知識。</li><li>系統元件與依賴關係。</li>
+</ul>
+<div class="callout amber"><strong>重要區分：</strong>Knowledge Graph 是知識來源，不是即時系統狀態的唯一來源。Robot 電量、當前任務與連線狀態，仍應由 RMF、Robot Adapter 或即時狀態服務提供。</div>
+
+<h3>3.2 Playbook：提供可重複執行的流程</h3>
+<p>Knowledge Graph 回答「有哪些知識？彼此有什麼關係？」；Playbook 回答「遇到這個情境，應該如何處理？」</p>
+<h4>範例：Robot Task Readiness Check</h4>
+<pre><code>1. 取得 Robot Status
+2. 檢查 Robot 是否在線
+3. 檢查目前任務狀態
+4. 檢查電量
+5. 檢查是否有派工限制
+6. 整合檢查結果
+7. 回報是否符合派工條件</code></pre>
+<table>
+<thead><tr><th>Playbook 項目</th><th>說明</th></tr></thead>
+<tbody>
+<tr><td>Preconditions</td><td>執行前置條件</td></tr>
+<tr><td>Input</td><td>需要的資料</td></tr>
+<tr><td>Steps</td><td>操作步驟</td></tr>
+<tr><td>Branches</td><td>條件分支</td></tr>
+<tr><td>Constraints</td><td>執行限制</td></tr>
+<tr><td>Success Criteria</td><td>成功條件</td></tr>
+<tr><td>Failure Handling</td><td>異常處理</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="context">
+<h2>四、最重要的功能：任務導向式上下文提煉</h2>
+<p>這是目前架構中非常值得深入發展的核心能力。設計重點是使用者提出問題後，Agent 依照問題的任務目的，從超長上下文中提煉出需要的資訊，而不是先產生一份與問題無關的通用摘要。</p>
+
+<h3>4.1 傳統摘要與任務導向摘要的差異</h3>
+<div class="split">
+  <div class="card">
+    <h4>傳統摘要</h4>
+    <pre><code>Long Context
+    ↓
+General Summarization
+    ↓
+Short Summary</code></pre>
+    <p>目標是盡可能濃縮原始內容。</p>
+  </div>
+  <div class="card">
+    <h4>任務導向提煉</h4>
+    <pre><code>Long Context + User Query
+          ↓
+     Intent Analysis
+          ↓
+  Task-oriented Extraction
+          ↓
+    Relevant Context
+          ↓
+  Task-specific Reasoning
+          ↓
+      Final Answer</code></pre>
+    <p>先理解任務，再決定保留與組織哪些資訊。</p>
+  </div>
+</div>
+<p>可將這項能力定義為 <strong>Query-driven Task-oriented Context Extraction and Synthesis</strong>，也就是由問題驅動的任務導向上下文提取與整合。</p>
+
+<h3>4.2 相同資料，不同問題</h3>
+<p>假設系統取得相同的 AMR 資料：</p>
+<pre><code>Robot ID: AMR_001
+Battery: 25%
+Status: Idle
+Current Task: None
+Location: Charging Area A</code></pre>
+<p>不同問題需要不同的提煉結果：</p>
+<table>
+<thead><tr><th>使用者問題</th><th>需要提煉的資訊</th><th>最終目的</th></tr></thead>
+<tbody>
+<tr><td>AMR 目前狀態如何？</td><td>電量、位置、狀態</td><td>狀態回報</td></tr>
+<tr><td>AMR 可以接受任務嗎？</td><td>電量、任務狀態、派工條件</td><td>派工可行性分析</td></tr>
+<tr><td>AMR 為什麼沒接到任務？</td><td>派工紀錄、限制條件、歷史事件</td><td>原因診斷</td></tr>
+<tr><td>AMR 是否存在運行風險？</td><td>電量、異常趨勢、任務阻塞</td><td>風險分析</td></tr>
+</tbody>
+</table>
+<p>這代表：</p>
+<ul>
+<li>Data Retrieval 可以重用。</li>
+<li>Context Extraction 必須依問題調整。</li>
+<li>Reasoning Strategy 必須依任務調整。</li>
+<li>Final Response 也必須依問題調整。</li>
+</ul>
+
+<h3>4.3 Data Retrieval 與 Reasoning 分離</h3>
+<div class="flow">
+  <div class="node blue">Data Retrieval Layer<small>取得 API、Database、Logs、Robot Status</small></div>
+  <div class="arrow">↓</div>
+  <div class="node green">Shared Data Context<small>可重用的原始資料、來源、時間戳與版本資訊</small></div>
+  <div class="arrow">↓</div>
+  <div class="node">Task-oriented Extraction<small>依照不同問題選擇需要的資料</small></div>
+  <div class="arrow">↓</div>
+  <div class="split">
+    <div class="node">Status<small>狀態分析</small></div>
+    <div class="node">Diagnosis<small>異常診斷</small></div>
+    <div class="node">Decision<small>決策分析</small></div>
+  </div>
+</div>
+<p>這個分離有兩個好處：</p>
+<ol>
+<li>不同 Skill 可以重用同一份資料，避免無意義的重複查詢。</li>
+<li>不同問題可以根據目的產生不同的分析結果。</li>
+</ol>
+<div class="callout amber"><strong>即時資料注意事項：</strong>Robot Status 可能隨時改變。資料重用必須考慮快取有效期限、資料時間戳、來源與重新查詢條件，不能為了避免重複查詢而使用過期狀態做決策。</div>
+
+<h3>4.4 上下文提煉需要保留的資訊</h3>
+<p>提煉不能只根據語意相似度決定保留什麼。對 AMR 調度系統而言，還需要保留：</p>
+<ul>
+<li>時間順序。</li><li>事件之間的關聯。</li><li>狀態變化。</li><li>可能的因果關係。</li><li>異常事件。</li><li>資料來源。</li><li>資料可信度。</li><li>尚未確認的資訊。</li>
+</ul>
+<p>例如「為什麼 AMR 沒有接到任務」，如果只保留當前狀態，就可能遺失前面曾經發生的派工拒絕事件。因此，任務導向提煉應保留對任務有意義的事件鏈，而不是只留下幾句最相關的文字。</p>
+</section>
+
+<section id="unknown">
+<h2>五、未知情境處理：保留 AI 的推理能力</h2>
+<p>架構並未完全放棄開放式推理。若整個 Agent 只依賴預先寫好的 Playbook，對已知問題可能穩定，但面對新問題時可能完全沒有處理能力。因此，仍保留 AI 在預設選項不存在或不符合預期時，根據先前經驗推測其他可能性的能力。</p>
+<div class="grid">
+  <div class="card"><h3>Known Scenario <span class="badge good">已知</span></h3><p>有對應的 Knowledge Graph 與 Playbook。</p><ol><li>Domain Routing</li><li>Skill Selection</li><li>找到對應 Playbook</li><li>依流程執行</li><li>驗證結果</li></ol></div>
+  <div class="card"><h3>Similar Scenario <span class="badge info">相似</span></h3><p>沒有完全匹配的 Playbook，但存在相似知識或案例。</p><ol><li>找出相似案例</li><li>比較目前與過去情境</li><li>提出候選 Skill 或操作方式</li><li>實際驗證</li><li>必要時人工確認</li></ol></div>
+  <div class="card"><h3>Unknown Scenario <span class="badge warn">未知</span></h3><p>既有知識不足以支持處理。</p><ol><li>整理已知資訊</li><li>使用較強模型探索</li><li>提出可能原因與候選方案</li><li>受控測試</li><li>驗證結果</li><li>整理有效經驗</li></ol></div>
+</div>
+<div class="callout green"><strong>核心原則：</strong>保留 AI 的探索能力，但不允許未經驗證的推測直接變成正式操作知識。</div>
+</section>
+
+<section id="experience">
+<h2>六、Experience Repository：未來的經驗累積機制</h2>
+<p>目前尚未正式設計 Experience Repository，但已經形成初步構想。它的目的，是讓 Agent 不只處理當前問題，也能逐漸累積過去處理問題的經驗。這部分不必急著一次做完。</p>
+<h3>6.1 預期運作流程</h3>
+<div class="flow">
+  <div class="node">Unknown Scenario</div><div class="arrow">↓</div>
+  <div class="node">AI Exploration<small>提出假設與候選解決方案</small></div><div class="arrow">↓</div>
+  <div class="node">Execution + Verification<small>實際操作與結果驗證</small></div><div class="arrow">↓</div>
+  <div class="node blue">Experience Repository<small>保存問題、假設、操作、結果與證據</small></div><div class="arrow">↓</div>
+  <div class="node">Knowledge Refinement<small>較強模型整理、去重、抽取知識</small></div><div class="arrow">↓</div>
+  <div class="node green">Reviewed Knowledge Graph + Playbook<small>經過審核後成為正式知識</small></div>
+</div>
+<h3>6.2 不應該只保存成功案例</h3>
+<table>
+<thead><tr><th>紀錄類型</th><th>保存目的</th></tr></thead>
+<tbody>
+<tr><td>Original Problem</td><td>原始問題</td></tr>
+<tr><td>Observed State</td><td>當時系統狀態</td></tr>
+<tr><td>Hypothesis</td><td>AI 提出的假設</td></tr>
+<tr><td>Failed Action</td><td>失敗操作</td></tr>
+<tr><td>Successful Action</td><td>成功操作</td></tr>
+<tr><td>Root Cause</td><td>已確認的根本原因</td></tr>
+<tr><td>Verification Evidence</td><td>驗證證據</td></tr>
+<tr><td>Final Resolution</td><td>最終解決方式</td></tr>
+</tbody>
+</table>
+<p>失敗案例同樣有價值。否則 AI 可能只記住某個成功路徑，未來遇到條件不同的情境時，仍反覆套用不適合的方法。</p>
+<h3>6.3 知識成熟度管理</h3>
+<table>
+<thead><tr><th>狀態</th><th>意義</th></tr></thead>
+<tbody>
+<tr><td>Observed</td><td>觀察到的現象。</td></tr>
+<tr><td>Hypothesis</td><td>尚未驗證的假設。</td></tr>
+<tr><td>Tested</td><td>已經測試。</td></tr>
+<tr><td>Verified</td><td>已經驗證。</td></tr>
+<tr><td>Published</td><td>正式納入知識庫。</td></tr>
+<tr><td>Deprecated</td><td>已經過時或不再適用。</td></tr>
+</tbody>
+</table>
+<p>這樣 Knowledge Graph 與 Playbook 就不會被大量未確認的推測污染。</p>
+</section>
+
+<section id="small-model">
+<h2>七、為什麼這種架構可能適合小模型？</h2>
+<p>小模型的優勢不一定是能夠獨立完成所有複雜推理，而是可以在明確的任務範圍內，完成特定工作。這套架構透過工作分配，降低模型一次需要處理的複雜度。</p>
+<table>
+<thead><tr><th>架構設計</th><th>對小模型的幫助</th></tr></thead>
+<tbody>
+<tr><td>Main / Worker 分離</td><td>減少單一 Session 同時處理的任務。</td></tr>
+<tr><td>Domain Routing</td><td>縮小知識搜尋範圍。</td></tr>
+<tr><td>Skill Selection</td><td>限制可選擇的工具與能力。</td></tr>
+<tr><td>Knowledge Graph</td><td>提供明確的知識關係。</td></tr>
+<tr><td>Playbook</td><td>減少重新規劃操作流程的需求。</td></tr>
+<tr><td>Task-oriented Extraction</td><td>減少無關上下文。</td></tr>
+<tr><td>Deterministic Orchestration</td><td>避免模型控制所有執行細節。</td></tr>
+<tr><td>Verification Layer</td><td>降低錯誤結果直接被接受的風險。</td></tr>
+</tbody>
+</table>
+<div class="callout"><strong>重要觀念：</strong>不是單純想讓小模型變聰明，而是讓它在更容易理解的工作環境下完成任務。</div>
+<p>但架構不能完全取代模型能力。跨領域複雜推理、因果判斷、語意歧義與陌生問題的解決能力，仍會受到模型本身能力限制。架構的作用是降低模型負擔，而不是假設任何小模型都能因此完成大型模型的所有工作。</p>
+</section>
+
+<section id="principles">
+<h2>八、通用性與架構簡單</h2>
+<p>目前對 Claude Code 的要求之一，是架構必須具備高通用性，並且盡可能保持簡單。這兩個要求必須一起看待。</p>
+<h3>8.1 通用性高</h3>
+<p>Agent 不應只服務某一個 AMR 或某一個固定場域。未來應能支援：</p>
+<ul>
+<li>不同 AMR 廠牌。</li><li>不同 Robot Adapter。</li><li>不同場域。</li><li>不同 Map / Topology。</li><li>不同任務類型。</li><li>不同 Domain。</li><li>不同 Skill。</li>
+</ul>
+<p>因此，應優先透過明確的 Interface、Configuration、Adapter 與可重用 Skill 處理差異。</p>
+<h3>8.2 架構簡單</h3>
+<p>不應為了通用性而預先建立過多抽象。例如：</p>
+<ul>
+<li>不需要為尚未出現的需求建立一整套 Plugin Framework。</li>
+<li>不需要每個 Skill 都建立獨立 Agent。</li>
+<li>不需要把所有資料都放進 Knowledge Graph。</li>
+<li>不需要讓每個流程都由 LLM 自主決定。</li>
+<li>不需要為了理論上的擴充性增加不必要的中間層。</li>
+</ul>
+<h3>8.3 設計原則</h3>
+<table>
+<thead><tr><th>原則</th><th>說明</th></tr></thead>
+<tbody>
+<tr><td>Reuse Before Rebuild</td><td>優先重用現有能力。</td></tr>
+<tr><td>Simple Before Complex</td><td>優先採用最簡單的可行架構。</td></tr>
+<tr><td>Generalize Existing Needs</td><td>從已確認的共通需求抽象。</td></tr>
+<tr><td>Avoid Premature Abstraction</td><td>避免預先設計未知需求。</td></tr>
+<tr><td>Maintain Clear Boundaries</td><td>保持模組責任清楚。</td></tr>
+<tr><td>Verify Before Expanding</td><td>先驗證再擴充。</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="evaluation">
+<h2>九、目前架構最需要的驗證實驗</h2>
+<p>接下來不一定需要急著增加新的 Agent 功能。更重要的是透過固定測試案例，確認目前架構是否真的比原本開放式 Harness 更好。</p>
+<h3>9.1 相同上下文、不同問題</h3>
+<p>準備一份相同的長上下文，設計不同問題：</p>
+<ul><li>查詢目前狀態。</li><li>分析任務可行性。</li><li>診斷異常原因。</li><li>分析歷史趨勢。</li></ul>
+<p>觀察是否能依照不同問題，提煉出正確且不同的資訊。</p>
+<h3>9.2 相同問題、不同表達</h3>
+<p>例如：</p>
+<ul>
+<li>AMR 為什麼沒接到任務？</li>
+<li>為什麼這台車一直閒置？</li>
+<li>這台 Robot 是不是無法派工？</li>
+<li>幫我查一下 AMR_001 沒有任務的原因。</li>
+</ul>
+<p>觀察 Domain Routing 與 Skill Selection 是否一致。</p>
+<h3>9.3 未知情境</h3>
+<p>故意提供沒有對應 Playbook 的問題，觀察：</p>
+<ul>
+<li>是否能辨識沒有匹配的流程？</li>
+<li>是否能提出合理候選方案？</li>
+<li>是否能區分假設與事實？</li>
+<li>是否能避免未驗證操作？</li>
+<li>是否能透過經驗找到可行方向？</li>
+</ul>
+<h3>9.4 架構比較</h3>
+<table>
+<thead><tr><th>版本</th><th>架構</th></tr></thead>
+<tbody>
+<tr><td>A</td><td>原始開放式 Harness</td></tr>
+<tr><td>B</td><td>Playbook + Knowledge Graph</td></tr>
+<tr><td>C</td><td>Playbook + Knowledge Graph + Main / Worker</td></tr>
+</tbody>
+</table>
+<p>固定模型版本、Prompt、參數、知識庫與測試資料，重複執行案例，觀察：</p>
+<ul>
+<li>Domain Accuracy</li><li>Skill Selection Accuracy</li><li>Execution Success</li>
+<li>Routing Consistency</li><li>Context Leakage</li><li>Recovery Rate</li>
+<li>Latency</li><li>Token Consumption</li>
+</ul>
+<p>這樣才有辦法判斷架構改善究竟來自哪個設計。</p>
+</section>
+
+<section id="conclusion">
+<h2>十、目前已形成的結論與未來方向</h2>
+<div class="grid">
+  <div class="card">
+    <h3>A. 已經形成的核心架構 <span class="badge good">目前方向</span></h3>
+    <ul>
+      <li>Main Session 負責 Domain Routing。</li>
+      <li>Worker Session 負責 Skill Selection。</li>
+      <li>使用新的 Worker Session 隔離上下文。</li>
+      <li>Playbook 負責已知操作流程。</li>
+      <li>Knowledge Graph 負責結構化領域知識。</li>
+      <li>程式負責確定性流程控制。</li>
+      <li>AI 保留未知情境推理能力。</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>B. 已經提出的重要能力 <span class="badge info">持續實驗</span></h3>
+    <ul>
+      <li>任務導向式上下文提煉。</li>
+      <li>相同資料支援不同問題的分析。</li>
+      <li>Data Retrieval 與 Reasoning 分離。</li>
+      <li>多種問題意圖對應不同 Skill。</li>
+      <li>未知情境的受控推理與恢復。</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>C. 尚未正式設計的部分 <span class="badge warn">未來規劃</span></h3>
+    <ul>
+      <li>Experience Repository。</li>
+      <li>經驗轉換成正式知識的 Pipeline。</li>
+      <li>Knowledge Graph / Playbook 版本與審核機制。</li>
+      <li>自動化知識品質評估。</li>
+      <li>更完整的跨領域推理與多 Skill 協作。</li>
+    </ul>
+  </div>
+</div>
+
+<h3>10.1 最終架構定位</h3>
+<div class="callout green">
+<strong>Small Model, Structured Intelligence</strong><br>
+不是要求小模型承擔大型模型的所有工作，而是透過系統架構，讓小模型專注在真正需要 AI 的部分。
+</div>
+<table>
+<thead><tr><th>組成</th><th>主要責任</th></tr></thead>
+<tbody>
+<tr><td>程式</td><td>確定性：流程、狀態、權限、驗證與執行控制。</td></tr>
+<tr><td>Knowledge Graph</td><td>關聯性：領域、實體、知識與技能之間的關係。</td></tr>
+<tr><td>Playbook</td><td>可重用性：已知情境的操作流程與處理經驗。</td></tr>
+<tr><td>AI</td><td>理解與推理：問題意圖、上下文提煉、技能選擇與未知情境探索。</td></tr>
+</tbody>
+</table>
+
+<h3>10.2 最終評估與下一步</h3>
+<p>這個方向值得繼續發展，但目前仍有三個關鍵問題需要透過實驗證明：</p>
+<ol>
+<li>小模型是否真的能在 Domain Routing / Skill Selection 任務中保持足夠準確。</li>
+<li>任務導向提煉是否真的比一般摘要或直接長上下文輸入更有效。</li>
+<li>Playbook + Knowledge Graph 是否能改善整體成功率，而不是只是增加系統複雜度。</li>
+</ol>
+<p>目前不需要急著把 Experience Repository 或更多 Agent 能力全部做出來。先把現有的 Main / Worker、Playbook、Knowledge Graph，以及任務導向式上下文提煉驗證好，已足以構成一個值得深入研究與實作的架構。</p>
+<div class="callout">
+<strong>總結：</strong><br>
+你目前的設計不是在追求一個能夠完全自主思考、自己決定所有事情的 Agent，而是在追求一套能讓小模型透過明確任務分工、結構化知識、預先定義的操作流程，以及動態上下文提煉，穩定處理複雜領域任務的系統。未來再逐步讓經驗轉換成知識，形成一個能隨著 AMR 調度系統使用時間而持續累積能力的 Agent。
+</div>
+</section>
+</main>
+<footer>小模型 AI Agent 架構設計與技術結論｜繁體中文技術說明文件</footer>
+</div>
+</body>
+</html>
