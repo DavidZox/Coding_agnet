@@ -84,6 +84,7 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
       state_result（載入時存過的結果的寫法）、look／look_line／look_thing（先查
       到的：名字是什麼、說到的東西是哪裡管的，接在使用者那一句後面）、
       again（對不到再問一次：填名稱）、
+      back／back_again（那一則是查來的、會變的：這一句是回顧還是往下）、
       recheck_*（先前的東西裡沒有：交回重挑）、recall_ask／answer_*（照那幾行答：
       只照程式載入的那幾行、寫照哪幾行；答案在存過的結果裡 answer 留空）、
       goal_*（按了領域寫 goal）、program_*（程式寫好的那一則的 thought 與 reply）
@@ -194,7 +195,8 @@ package "用到它們的 session" {
   ]
   rectangle S_GATE #FCE4D6 [
     **第一關**（agent_core/gate.py；人說的每一句）：不另外叫 AI，照主 session
-    第一次回覆挑的做；挑了問先前的程式先翻抽屜（名字不在那幾行的，再到存過的
+    第一次回覆挑的做；挑了問先前的，那一則會變時先在同一段對話裡問
+    back_schema(回顧, 往下)；程式再翻抽屜（名字不在那幾行的，再到存過的
     結果的內容找：都找到了交給主模型打開那一筆；哪裡都沒有就在同一段對話裡交回重挑），
     有就在同一段對話裡再問一次 recall_schema(行數)（reason、lines 只能是載入的編號、
     answer），程式核對照的行與名字（照的是存過的結果一律交給主模型打開）；
