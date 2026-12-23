@@ -221,6 +221,7 @@ GATE_JOBS_KEEP = int(os.environ.get("AGENT_GATE_JOBS_KEEP", "500"))
 ROSTER_WAIT_SEC = 1.0
 ROSTER_RETRY_SEC = 30.0
 ROSTER_SHOW = 5
+TOLD_KEEP = 50                  # 說過的話是幾點查的（〈時效〉；gate.told_add）：最多記幾則
 GATE_RECENT_RESULTS = 3
 GATE_DIALOG_LINES = 6
 GATE_LINE_CHARS = 300

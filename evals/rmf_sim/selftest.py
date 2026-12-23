@@ -182,18 +182,18 @@ def t_flow():
     got = sim.against_flow(rows, meta)
     assert got['problems'] == [] and got['name'] == 'S1 模擬' and got['ended']['say'] == '完成' and got['trouble'] == [], got
     assert [(r['values'], r['at'], r['again'], list(r['steps'])) for r in got['rounds']] == [
-        ({'站': st, '車': 'amr_07'}, '這站做完', 0, ['交給派工', '配到車', '授權', '車接下', '到站', '這站做完']) for st in ('p0', 'p1')], got['rounds']
+        ({'站': st, '車': 'amr_07'}, '做完', 0, ['交給派工', '配到車', '授權', '有車接下', '到站', '做完']) for st in ('p0', 'p1')], got['rounds']
     swapped = [dict(r) for r in rows]                                  # 送出與收下幾乎同時：收下的時間早一點
     swapped[1]['ts'], swapped[2]['ts'] = rows[2]['ts'], rows[1]['ts']
     got = sim.against_flow(swapped, meta)
     assert got['problems'] == [] and list(got['steps']) == ['送出', '收下', '完成'], ('晚到的前面的步驟只補時間', got)
     no_done = [r for r in rows if not (r['code'] == 'ORC_ITEM_DONE' and r['fields']['station'] == 'p1')]
     assert sim.against_flow(no_done, meta)['problems'] == ['第 2 站（p1）停在「到站」'], sim.against_flow(no_done, meta)['problems']
-    assert sim.against_flow([r for r in rows if r['code'] != 'ORC_PACKAGE_DONE'], meta)['problems'] == ['沒有走完：停在「這站做完」']
+    assert sim.against_flow([r for r in rows if r['code'] != 'ORC_PACKAGE_DONE'], meta)['problems'] == ['沒有走完：停在「做完」']
     k = next(i for i, r in enumerate(rows) if r['code'] == 'ORC_ITEM_DONE')
     aborted = rows[:k + 1] + [{**rows[k], 'id': 99, 'code': 'ORC_PACKAGE_ABORTED', 'level': 'warn',
                                'fields': {'package': 'WP_0815', 'reason': 'x', 'by': 'resolve'}}]
-    assert sim.against_flow(aborted, meta)['problems'] == ['沒有走完：停在「這站做完」，中止了', "站對不上：走到的是 ['p0']，送的是 ['p0', 'p1']"]
+    assert sim.against_flow(aborted, meta)['problems'] == ['沒有走完：停在「做完」，中止了', "站對不上：走到的是 ['p0']，送的是 ['p0', 'p1']"]
     j = next(i for i, r in enumerate(rows) if r['code'] == 'DST_AUTH_START' and r['fields']['station'] == 'p1')
     item = rows[j]['fields']['task']
     retry = rows[:j + 1] + [{**rows[j], 'code': 'DST_AUTH_TIMEOUT', 'level': 'warn', 'fields': {'task': item, 'robot': 'amr_07', 'timeout_sec': '10'}},
@@ -452,9 +452,9 @@ def t_track():
         return (base + timedelta(seconds=sec)).astimezone().strftime('%H:%M:%S')
     done = f'「S1 模擬」完成 ✓ {hms(260)}，送出後 4 分（第 1 站 1 分 40 秒、第 2 站 1 分 40 秒）｜amr_07 停在 p1 號點「送貨乙」'
     p0, p1 = 'p0 號點「取貨甲」', 'p1 號點「送貨乙」'
-    reminds = [f'「S1 模擬」第 1 站 {p0}到站 ✓ {hms(120)}｜amr_07 到了 {p0}', f'「S1 模擬」第 1 站 {p0}這站做完 ✓ {hms(140)}｜amr_07 停在 {p0}',
-               f'「S1 模擬」第 2 站 {p1}到站 ✓ {hms(230)}｜amr_07 到了 {p1}', f'「S1 模擬」第 2 站 {p1}這站做完 ✓ {hms(250)}｜amr_07 到了 {p1}']
-    keys = ['1:到站', '1:這站做完', '2:到站', '2:這站做完']
+    reminds = [f'「S1 模擬」第 1 站 {p0}到站 ✓ {hms(120)}｜amr_07 到了 {p0}', f'「S1 模擬」第 1 站 {p0}做完 ✓ {hms(140)}｜amr_07 停在 {p0}',
+               f'「S1 模擬」第 2 站 {p1}到站 ✓ {hms(230)}｜amr_07 到了 {p1}', f'「S1 模擬」第 2 站 {p1}做完 ✓ {hms(250)}｜amr_07 到了 {p1}']
+    keys = ['1:到站', '1:做完', '2:到站', '2:做完']
     last = ('「S1 模擬」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 p0 號點「取貨甲」 ✓ 花了 1 分 40 秒 → 第 2 站 p1 號點「送貨乙」 ✓ 花了 1 分 40 秒 → 完成 ✓'
             '｜amr_07 停在 p1 號點「送貨乙」')
     with tempfile.TemporaryDirectory() as tmp:
@@ -471,7 +471,7 @@ def t_track():
         assert (restart['resumed'], restart['notices'], restart['last']) == ([replay['folder']], reminds + [done], last), restart
         # 用說的設（〈st4r2〉規則 5）：每一個時機說一句、按「對」——照按鈕的字說的程式對到，只說那一步的假的 AI 照答案挑；通知跟點按鈕的同一次讀說、
         # 提醒多附那一句；中途重新開也一樣；每一句存一筆（人按了什麼也記著）；核對抓得到：沒附、挑錯、照按鈕的字說卻叫了 AI
-        spoken, said_as = got['spoken'], [(f'第 1 站 {p0}到站', '程式'), ('這站做完的時候叫我', 'AI'), (f'第 2 站 {p1}到站', '程式'), ('這站做完的時候叫我', 'AI')]
+        spoken, said_as = got['spoken'], [(f'第 1 站 {p0}到站', '程式'), ('取貨甲的時候叫我', 'AI'), (f'第 2 站 {p1}到站', '程式'), ('送貨乙的時候叫我', 'AI')]
         assert [(k, a['said'], a['by'], a['pick']) for k, a in spoken['asked'].items()] == [(k, s, b, k) for k, (s, b) in zip(keys, said_as)], spoken['asked']
         assert spoken['notices'] == [r + f'｜你說：「{s}」' for r, (s, _) in zip(reminds, said_as)] + [done], spoken['notices']
         assert (got['spoken_restart']['notices'], got['spoken_restart']['problems']) == (spoken['notices'], []), got['spoken_restart']
@@ -484,18 +484,18 @@ def t_track():
             told_file.write_text(text, encoding='utf-8')
             return sim.against_spoken(run / 'tracking_replay', run / 'tracking_spoken', {'spoken': asked})['problems']
         assert spoken_problems(spoken['asked']) == []
-        bare = spoken_problems(spoken['asked'], kept_told.replace('｜你說：「這站做完的時候叫我」', '', 1))
+        bare = spoken_problems(spoken['asked'], kept_told.replace('｜你說：「取貨甲的時候叫我」', '', 1))
         assert len(bare) == 1 and bare[0].startswith('通知要跟點按鈕的一樣、提醒多附你說的那一句：'), ('沒附那一句', bare)
-        wrong = {**spoken['asked'], '2:到站': {**spoken['asked']['2:到站'], 'pick': '2:這站做完', 'by': 'AI'}}
-        assert spoken_problems(wrong) == [f'2:到站：說「第 2 站 {p1}到站」，挑到的是 2:這站做完', f'2:到站：照按鈕的字說「第 2 站 {p1}到站」要程式對到，是 AI'], \
+        wrong = {**spoken['asked'], '2:到站': {**spoken['asked']['2:到站'], 'pick': '2:做完', 'by': 'AI'}}
+        assert spoken_problems(wrong) == [f'2:到站：說「第 2 站 {p1}到站」，挑到的是 2:做完', f'2:到站：照按鈕的字說「第 2 站 {p1}到站」要程式對到，是 AI'], \
             spoken_problems(wrong)
         assert spoken_problems(spoken['asked']) == []
         gone, stop = f'取消 ✗ {hms(133)}，', f'停在第 1 站 {p0}的「到站」'
         heads = [n.split('｜')[0] for n in cancel['notices']]
         assert (heads[0], heads[2:], cancel['cut']) == (f'「S1 模擬」第 1 站 {p0}到站 ✓ {hms(120)}（點的時候已經到了）', [
-            f'「S1 模擬」第 1 站 {p0}這站做完沒等到：{gone}{stop}', f'「S1 模擬」第 2 站 {p1}到站沒等到：{gone}{stop}'], at(130)), cancel
+            f'「S1 模擬」第 1 站 {p0}做完沒等到：{gone}{stop}', f'「S1 模擬」第 2 站 {p1}到站沒等到：{gone}{stop}'], at(130)), cancel
         assert heads[1].startswith(f'「S1 模擬」{gone}送出後 1 分 53 秒，{stop}：') and cancel['reminders'] == {
-            '1:到站': 'said', '1:這站做完': 'missed', '2:到站': 'missed', '2:這站做完': 'cancelled'}, cancel
+            '1:到站': 'said', '1:做完': 'missed', '2:到站': 'missed', '2:做完': 'cancelled'}, cancel
         assert cancel['late'] == {'at': at(121), 'answer': {'said': f'第 1 站 {p0}到站', 'ts': meta['flow']['rounds'][0]['steps']['到站'][0]}}, \
             ('過了才點：點的那一刻直接說幾點到（規則 4）', cancel['late'])
         again = sim.replay(run, meta, run / 'cancel_again', cancel=sim.cancel_cut(meta))
@@ -508,7 +508,7 @@ def t_track():
         assert cancel_problems() == [], cancel_problems()
         fewer = cancel_problems(''.join(x + '\n' for x in kept.splitlines() if '到站沒等到' not in x))
         assert any(x.startswith('通知要剛好是') for x in fewer) and '提醒 2:到站 要剛好說一次：到了 0 則、沒等到 0 則' in fewer, fewer
-        assert any(x.startswith('提醒 1:這站做完 要寫') for x in cancel_problems(kept.replace(stop, f'停在第 1 站 {p0}的「這站做完」'))), '停在哪寫錯'
+        assert any(x.startswith('提醒 1:做完 要寫') for x in cancel_problems(kept.replace(stop, f'停在第 1 站 {p0}的「做完」'))), '停在哪寫錯'
         assert any(x.startswith('過了才點的 1:到站 要直接說到了') for x in cancel_problems(late={})), '過了才點沒有直接說'
         assert any(x.startswith('點過的時機要是') for x in cancel_problems(reminded=keys[:2])), '列出來的沒有都點'
         rebuilt, down = got['rebuild'], got['rebuild_restart']        # 〈st4d〉規則 3：讀到第一站「到站」的那一次讀完資料庫就重建（121 秒）
@@ -585,7 +585,7 @@ def t_track():
         mid = ('「S1 模擬」（2 站，做完 1 站）：在等下一步的紀錄（已等 1 秒）｜amr_07 停在 p0 號點「取貨甲」。走過的：送出 ✓ → 收下 ✓ → '
                '第 1 站 p0 號點「取貨甲」 ✓ 花了 1 分 40 秒')
         way = ('「S1 模擬」（2 站，做完 1 站）：第 2 站 p1 號點「送貨乙」還沒到站（已等 9 秒）｜amr_07 停在 p0 號點「取貨甲」。走過的：送出 ✓ → 收下 ✓ → '
-               '第 1 站 p0 號點「取貨甲」 ✓ 花了 1 分 40 秒 → 第 2 站：交給派工 ✓ → 配到車 ✓ → 授權 ✓ → 車接下 ✓')
+               '第 1 站 p0 號點「取貨甲」 ✓ 花了 1 分 40 秒 → 第 2 站：交給派工 ✓ → 配到車 ✓ → 授權 ✓ → 有車接下 ✓')
         assert back(last) == [] and back(done, True) == [] and back(mid) == [] and back(way) == [], (back(last), back(done, True), back(mid), back(way))
         assert back(last.replace('（2 站）', '')) == [], '還沒讀到計畫：不寫共幾站'
         for wrong, said in ((last.replace('（2 站）', '（3 站）'), '寫了 3 站，送的是 2 站：'),
@@ -800,6 +800,10 @@ def t_remind_ask():
         assert remind_ask.grade(s, card('2:裝箱'), service) == f'該挑 2:揀貨，挑了「{occ["2:裝箱"]["text"]}」'
         assert remind_ask.grade(s, card(), service) == '該挑 2:揀貨，說「沒有對到」'
         assert remind_ask.grade({'want': {'none': True}}, card('1:揀貨'), service) == f'該說沒有，挑了「{occ["1:揀貨"]["text"]}」'
+        whole = {'want': {'whole': True}}                       # 說的是整個走完：要照實說本來就會通知，說沒有、挑一個都不算
+        assert remind_ask.grade(whole, {'by': '程式', 'none': '本來就會通知', 'whole': True}, service) == ''
+        assert remind_ask.grade(whole, card(), service) == '該說走完本來就會通知，說「沒有對到」'
+        assert remind_ask.grade(whole, card('1:揀貨'), service) == f'該說走完本來就會通知，挑了「{occ["1:揀貨"]["text"]}」'
         try:
             code = remind_ask.main(['--fake', '--runs', '1', '--out', str(tmp / 'out')])
         except SystemExit as e:

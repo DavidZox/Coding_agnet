@@ -2590,6 +2590,9 @@ def main():
             assert card["remind"] == [], ("沒寫提醒：不列", card["remind"])
             asks = flowcards.parse(fc_card.replace("- 結束：Y_DROP 取消\n", "- 結束：Y_DROP 取消\n- 提醒：裝箱、揀貨\n"), "f.md")
             assert asks[1] == [] and asks[0][0]["remind"] == ["揀貨", "裝箱"], ("提醒照步驟表的順序", asks)
+            # 人說「整個對象」的字（待辦 #134）：沒寫是空的；可以跟步驟同名（沒說第幾輪時說的是整個）
+            said = flowcards.parse(fc_card.replace("- 結束：Y_DROP 取消\n", "- 結束：Y_DROP 取消\n- 整個的說法：整張單、 裝箱\n"), "f.md")
+            assert card["whole"] == [] and said[1] == [] and said[0][0]["whole"] == ["整張單", "裝箱"], ("整個的說法", card["whole"], said)
             got, bad = flowcards.parse(fc_card.replace("- 結束：Y_DROP 取消\n", "- 結束：Y_DROP 取消\n- 提醒：揀貨、打包、出貨\n"), "f.md")
             assert got == [] and [b.split("（")[0] for b in bad] == ["f.md〈訂單〉：提醒「打包」不是步驟表的一步", "f.md〈訂單〉：提醒不寫最後一步「出貨」"], bad
             wrong = ("## 甲\n- 是什麼：x\n- 對像：訂單\n- 名字：Y_IN sku\n- 計畫：bins\n- 一輪：架位\n- 結束：Y_IN 收單、Y_DROP\n\n"
@@ -3741,6 +3744,15 @@ def main():
             near = [{"words": ["2 號點"]}, {"words": ["12 號點"]}, {"words": ["車 1"]}]
             assert tracking.narrow("12號點到了", near) == (["12 號點"], [near[1]]) and tracking.narrow("提醒 2 號點", near) == (["2 號點"], [near[0]]) \
                 and tracking.narrow("車12 到了", near) == ([], []), "數字開頭、結尾的字：前後不能接數字"
+            # 說的是整個走完（卡的「整個的說法」；待辦 #134）：認得出來；說到第幾架位（中文的數字也算）、哪一點的不是整個，照步驟對；卡沒寫這一行的不認；
+            # 那一包的名字不算點（「第一單全部出完」還是整個）
+            assert [tracking.whole(x, card, occ) for x in ("整張單出完叫我", "全 部裝箱好了再說", "第一單全部出完跟我說")] == ["整張單", "全部", "全部"]
+            assert [tracking.whole(x, card, occ) for x in ("第 2 架位全部裝箱", "第二個架位全部裝好", "月台全部裝箱叫我", "D-1 號點全部揀完", "裝箱叫我", "")] == [""] * 6
+            assert tracking.whole("整張單出完叫我", {**card, "whole": []}, occ) == ""
+            same = {**card, "whole": ["裝箱"]}                  # 跟步驟同名：沒說哪一架位是整個，說了照步驟對
+            assert [tracking.whole(x, same, occ) for x in ("裝箱好叫我", "第一單 裝箱跟我說", "第 1 架位裝箱叫我", "月台裝箱叫我", "揀貨叫我")] == ["裝箱", "裝箱", "", "", ""]
+            ends = "在追的「第一單」出貨、出事、取消時本來就會通知，不用另外設提醒"
+            assert tracking.always(card, ["第一單"]) == ends and tracking.always(card, ["甲", "乙"]).startswith("在追的「甲」、「乙」出貨、"), tracking.always(card, ["第一單"])
             hint = "卡上可以提醒的是每一架位的「揀貨」「裝箱」；要別的時機可以再說一次，例：「/remind 第幾架位揀貨」"
             assert tracking.hint(card) == hint, tracking.hint(card)
             three = flowcards.parse("## 收發\n- 是什麼：收到、檢查再發出\n- 對象：訂單\n- 提醒：檢\n\n| 步驟 | 等哪一筆 | 重複 | 意思 |\n|---|---|---|---|\n"
@@ -3769,6 +3781,11 @@ def main():
                 got = hear.pick(chat(answer), "m", "x", lines)
                 assert got["pick"] is None and not got["none"] and got["error"], (answer, got)
             assert re.fullmatch("[0-9a-f]{12}", hear.version()) and hear.version() == hear.version()
+            # 說的是整個走完：照實說本來就會通知——不叫 AI、不設、沒有要按的；一樣存一筆
+            card0 = svc.ask("整張單出完叫我", fake(0), notes.append)
+            assert card0 == {"said": "整張單出完叫我", "by": "程式", "found": ["整張單"], "none": ends, "whole": True, "others": [], "more": 0, "ask": card0["ask"]} \
+                and heard == [] and notes == [] and svc.unpressed() == "" and svc.pending_ask() is None and board.trackers[0].reminders == {}, card0
+            assert (job(card0["ask"])["found"], job(card0["ask"])["left"], job(card0["ask"])["hear"]) == (["整張單"], [], None), job(card0["ask"])
             # 程式對到一個：不叫 AI、不寫右欄；給人看一次，沒按之前不等；存一筆（固定的欄位）
             card1 = svc.ask("月台 揀貨", fake(0), notes.append)
             jid1 = card1.get("ask") or ""
@@ -5012,7 +5029,7 @@ def main():
                           "網頁最多列幾個、卡上沒寫不列）；點了等，第一次出現時跟進度同一次讀說一次（字照實際的那一站）；點的時候已經到了直接說幾點到；"
                           "不是時機的照實說；取消的、停止追蹤的不說；結束了還沒到的說一次沒等到、寫停在哪；先說到了的再說完成；重新開接著等、不重說；"
                           "不重複的步驟一個時機", t_reminders),
-                         ("用說的設提醒（假的第二個系統，照它自己的卡）：「/remind …」後面照抄；程式只認按鈕上的字（空白不算、數字前後不接數字），剩一個不叫 AI；"
+                         ("用說的設提醒（假的第二個系統，照它自己的卡）：「/remind …」後面照抄；程式只認按鈕上的字（空白不算、數字前後不接數字），剩一個不叫 AI；說的是整個走完（卡的「整個的說法」）的照實說本來就會通知、不設；"
                           "剩好幾個或一個都不剩才叫 AI 從程式列的挑（只給剩下的、寫名字；格式只允許編號或沒有；回的不能用當成沒有）；給人看一次、按了才等"
                           "（原話照那一筆存的）；已經到了直接說；叫了 AI 的都給照卡的通用說法；兩包時加名字；每一句存一筆；到了、沒等到附原話；"
                           "重新開接著等；打字回「對嗎？」（第一關）：對＝跟按對一樣、不對＝不設記下來、回過的照實說、沒挑到或已經到了不問", t_remind_ask),

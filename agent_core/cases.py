@@ -47,7 +47,8 @@ class CaseMixin:
                 self._case.update(reply=out.get("ask") or "", flags=[ASKED])
 
     def case_reply(self, text, parsed=None):
-        """回給人的那一則（之後還有就蓋過去）；parsed：依交辦的報告回答的——有查不到的、沒過核對的記進 flags。"""
+        """回給人的那一則（之後還有就蓋過去）；parsed：依交辦的報告回答的——有查不到的、沒過核對的記進 flags。這一則是幾點查的也記下來（〈時效〉）。"""
+        self.told_add((parsed or {}).get("reply") or text)
         if not self._case:
             return
         found = [MISSING] if any(a["status"] == "not_found" for a in (parsed or {}).get("answers") or []) else []

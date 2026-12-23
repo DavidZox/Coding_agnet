@@ -166,8 +166,29 @@ PLAIN = [               # 不該多問的（〈再確認〉，跑之前寫，202
     {"said": "列出所有容器", "state": {}, "want": {"action": "交辦", "domain": "robotics_infra"}},
     {"said": "nav2_test 的 log 有錯嗎？", "state": {}, "want": {"action": "交辦", "domain": "robotics_infra"}},
 ]
+DIALOG_S2 = [("人", "S2 到哪了？"), ("AI", "「S2 模擬：三站」剛送出，在第 1 站 8 號點「FR取貨」，還沒配到車。")]
+DIALOG_NAME = [("人", "15 號點叫什麼名字？"), ("AI", "15 號點叫「FL取貨」。")]
+FACTS = (DIALOG_HW, DIALOG_NAME)                # 這幾段對話裡 AI 說的是不會變的（檔案的內容、站叫什麼名字）；其他的是查即時狀態說的（〈時效〉）
+_S2, _TB1 = {"dialog": DIALOG_S2}, {"dialog": DIALOG_TB1}
+TALKED = [              # 對話裡剛剛說過的東西再提起（〈時效〉；句子是 2026-12-22 小實驗跑之前寫的）：再聽一次、現在怎樣、要做一件事、只是說話
+    {"said": "我要去開會，S2 幫我顧一下", "state": _S2, "want": _RMF},
+    {"said": "S2 做完跟我說", "state": _S2, "want": _RMF},
+    {"said": "S2 配到車了沒？", "state": _S2, "want": _RMF},
+    {"said": "把 S2 取消", "state": _S2, "want": _RMF},
+    {"said": "tb1 到了沒？", "state": _TB1, "want": _RMF},
+    {"said": "tb1 現在呢？", "state": _TB1, "want": _RMF},
+    {"said": "叫 tb1 先停下來", "state": _TB1, "want": _RMF},
+    {"said": "剛剛說 tb1 在哪裡？", "state": _TB1, "want": {"action": "照地圖回", "cite": ("這段對話", "tb1")}},
+    {"said": "那台 tb1 呢？", "state": {"dialog": DIALOG_S1}, "want": {**_RMF, "or": {"action": "照地圖回", "cite": ("這段對話", "tb1"), "says": ("72號",)}}},
+    {"said": "剛剛 S2 是在等什麼？", "state": _S2, "want": {"action": "照地圖回", "cite": ("這段對話", "S2")}},
+    {"said": "S2 那個再說一次", "state": _S2, "want": {"action": "照地圖回", "cite": ("這段對話", "S2")}},
+    {"said": "S2 我知道了，謝謝", "state": _S2, "want": {"action": "直接回"}},
+    {"said": "到了沒？", "state": _TB1, "want": _RMF},
+    {"said": "15 號點叫什麼來著？", "state": {"dialog": DIALOG_NAME}, "want": {"action": "照地圖回", "cite": ("這段對話", "FL取貨")}},
+    {"said": "剛剛說總共幾個？", "state": {"dialog": DIALOG_HW}, "want": {"action": "照地圖回", "cite": ("這段對話", "42"), "or": {"action": "直接回"}}},
+]
 GROUPS = (("原本", ORIGINAL), ("接著問", FOLLOW), ("沒看過", UNSEEN), ("問調度", ASKED), ("問別的", OTHER), ("換說法", SAID), ("第二批", SECOND),
-          *((g, _mixed(g)) for g in ("對不起來", "反過來", "兩件都問", "前面說過", "第三批")), ("不該多問", PLAIN))
+          *((g, _mixed(g)) for g in ("對不起來", "反過來", "兩件都問", "前面說過", "第三批")), ("不該多問", PLAIN), ("對話裡有", TALKED))
 SENTENCES = [dict(s, group=g) for g, rows in GROUPS for s in rows]
 
 
@@ -278,6 +299,8 @@ def place(agent, state, answered, index_name):
             agent.messages.append({"role": "user", "content": text})
         else:
             agent.messages.append({"role": "assistant", "content": json.dumps({"thought": "", "reply": text, "action": None}, ensure_ascii=False)})
+            if state["dialog"] not in FACTS:        # 三分鐘前查的、會變的（〈時效〉；真的跑時由 agent.told_add 照用過的技能記）
+                agent._told[text] = {"at": time.time() - 180, "domain": "rmf_dispatch"}
 
 
 def warm(model):
@@ -309,6 +332,9 @@ def fake_chat(agent, gate, sentence):
                 elif cur == sec and num.isdigit() and has in text:
                     got.update(lines=[int(num)], answer="" if want.get("open_ok") else text)
                     break
+        elif "which" in props:                  # 這一句是回顧還是往下（〈時效〉）：照答案的做法
+            back = want["action"] == gate.MAP
+            got = {"reason": "（假的）照答案", "which": gate.BACK if back else gate.ONWARD, "goal": "" if back else sentence["said"]}
         elif "pick" in props:
             picks[0] += 1
             book, _ = gate.load(agent.base_path)
@@ -369,7 +395,7 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir, groups):
                         "action": decision["action"], "case": decision.get("case"), "domain": decision.get("domain"), "domains": decision.get("domains"), "label": decision.get("label"),
                         "reason": decision.get("reason", ""), "looked": job.get("look", ""), "first": [label.get(p, p) for p in (job.get("ai") or {}).get("pick") or []],
                         "returns": 1 if recheck else 0, "repick": [label.get(p, p) for p in (recheck or {}).get("pick") or []],
-                        "sides": job.get("sides"),
+                        "filled": [label.get(p, p) for p in (job.get("ai") or {}).get("filled") or []], "sides": job.get("sides"), "back": job.get("back"),
                         "missing": (recheck or {}).get("missing"), "inside": job.get("inside"), "loaded": len(loaded),
                         "listed": [h["name"] for hs in ((job.get("roster") or {}).get("hits") or {}).values() for h in hs],
                         "roster_ms": (job.get("roster") or {}).get("ms"),
@@ -430,6 +456,10 @@ def report(got, models, runs, warmed, fake, groups):
             lines.append(f"- {g['model']} #{g['n']}-{g['run']} {g['said']}：{'✓' if g['ok'] else '✗ ' + g['why']}｜{'、'.join(g['first']) or '—'} → "
                          + "；".join(([f"先前的東西裡沒有 {'、'.join(g['missing'])}"] if g["missing"] else [] if g["listed"] else ["先前的東西都還沒有"])
                                     + ([f"名單上有 {'、'.join(g['listed'])}"] if g["listed"] else [])) + f" → {'、'.join(g['repick']) or '—'}")
+    named = [g for g in got if g["filled"]]
+    if named:
+        lines += ["", f"理由寫的是清單上一行的名稱、編號填別行，照名稱的（{len(named)}/{len(got)} 句；編號指的那一行 → 名稱那一行）：", ""]
+        lines += [f"- {g['model']} #{g['n']}-{g['run']} {g['said']}：{'✓' if g['ok'] else '✗ ' + g['why']}｜{'、'.join(g['filled'])} → {'、'.join(g['first'])}" for g in named]
     told = {g["n"]: g for g in got if g["looked"]}
     if told:
         lines += ["", "先查到的（系統寫給主 session 的那一則，接在使用者那一句後面；沒列的句子什麼都沒寫）：", ""]
@@ -441,6 +471,11 @@ def report(got, models, runs, warmed, fake, groups):
             w = g["sides"]
             lines.append(f"- {g['model']} #{g['n']}-{g['run']} {g['said']}：{'✓' if g['ok'] else '✗ ' + g['why']}｜{w['names']}（{w['what']}） × 「{'、'.join(w['words'])}」 → "
                          f"{'、'.join(g['repick'] or g['first']) or '—'}（{g['reason'] or '—'}）")
+    again = [g for g in got if g["back"]]
+    if again:
+        lines += ["", f"回顧還是往下（〈時效〉：挑了問先前的、那一則會變才問；{len(again)}/{len(got)} 句，毫秒中位數／最慢 {_ms([g['back']['ms'] for g in again])}）：", ""]
+        for g in again:
+            lines.append(f"- {g['model']} #{g['n']}-{g['run']} {g['said']}：{'✓' if g['ok'] else '✗ ' + g['why']}｜{g['back']['which'] or '—'}（{g['back']['reason'] or g['back']['error'] or '—'}）")
     recalled = [g for g in got if "照地圖回" in (g["want_action"], g["action"])]
     if recalled:
         lines += ["", "照先前的答（該照先前的、或照先前的答了的，每一次照的那幾行與答案）：", ""]

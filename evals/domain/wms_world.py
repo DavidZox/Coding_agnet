@@ -55,4 +55,4 @@ WMS_TOPO = {"spots": [_spot("A-1", "A 排貨架", 0.0, 0.0, role="SHELF", slots=
 
 # 追蹤、提醒用的：地圖多一節〈車〉（紀錄的 cart 連過去），卡寫「- 提醒：揀貨、裝箱」
 CART_MAP = FC_MAP.replace("bin → 架位", "bin → 架位；cart → 車") + "\n## 車\n- 是什麼：一台推車\n- 查法：看推車\n- 資料：carts\n"
-REMIND_CARD = FC_CARD.replace("- 結束：Y_DROP 取消\n", "- 結束：Y_DROP 取消\n- 提醒：揀貨、裝箱\n")
+REMIND_CARD = FC_CARD.replace("- 結束：Y_DROP 取消\n", "- 結束：Y_DROP 取消\n- 整個的說法：整張單、全部\n- 提醒：揀貨、裝箱\n")

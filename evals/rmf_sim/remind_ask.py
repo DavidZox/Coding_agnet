@@ -126,17 +126,20 @@ def worlds(data: dict, run_dir: Path, tmp: Path, jobs: Path) -> dict:
 
 
 def wanted(service: web_track.Service, want: dict) -> dict | None:
-    """答案的那一個時機（照 key 與哪一包）；該說沒有的是 None。"""
-    if want.get('none'):
+    """答案的那一個時機（照 key 與哪一包）；該說沒有的、說的是整個走完的是 None。"""
+    if want.get('none') or want.get('whole'):
         return None
     return next(o for o in service.occasions() if o['key'] == want['key'] and o['name'] == want.get('name', o['name']))
 
 
 def grade(s: dict, card: dict, service: web_track.Service) -> str:
-    """一句的結果 → 不對的原因（對了是空字串）：該程式對到的不能叫 AI；該說沒有的不能挑；挑的要是答案那一包的那一個。"""
+    """一句的結果 → 不對的原因（對了是空字串）：該程式對到的不能叫 AI；說的是整個走完的要照實說本來就會通知；該說沒有的不能挑；挑的要是答案
+    那一包的那一個。"""
     want, pick = s['want'], card.get('pick')
     if s.get('by') == '程式' and card.get('by') != '程式':
         return '該程式對到的叫了 AI'
+    if want.get('whole'):
+        return '' if card.get('whole') else f'該說走完本來就會通知，{"挑了「" + pick["text"] + "」" if pick else "說「" + str(card.get("none")) + "」"}'
     if want.get('none'):
         return '' if pick is None else f'該說沒有，挑了「{pick["text"]}」'
     aim = f'{want["name"]} {want["key"]}' if want.get('name') else want['key']
@@ -190,7 +193,7 @@ def report(data: dict, got: list[dict], model: str, runs: int, run_dir: Path, wa
     rows, ok = [], not any(r['wrong'] for r in got)
     for n, s in enumerate(data['sentences'], 1):
         mine = [r for r in got if r['n'] == n]
-        want = '沒有' if s['want'].get('none') else f'{s["want"].get("name", "")} {s["want"]["key"]}'.strip()
+        want = '沒有' if s['want'].get('none') else '本來就會通知' if s['want'].get('whole') else f'{s["want"].get("name", "")} {s["want"]["key"]}'.strip()
         cells = ' | '.join(('✓' if not r['wrong'] else f'✗ {r["wrong"]}') + f'（{r["by"]} {r["ms"]} ms）' for r in mine)
         rows.append(f'| {n} | {s["kind"]} | {s["world"]} | {s["said"]} | {want} | {cells} |')
     program = [r['ms'] for r in got if r['by'] == '程式']

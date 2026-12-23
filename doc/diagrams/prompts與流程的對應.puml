@@ -81,7 +81,9 @@ package "prompts/（改字不用改程式；evals/integrity 檢查範本跟程�
       handbook（主 session 的 system prompt 的對話手冊：每一句的第一次回覆
       先寫 reason、pick，從清單挑一種；問的是目錄裡先前的東西挑問先前的）、
       index_*（目錄每一行的寫法；index_none：先前的東西都沒有時只寫的那一句）、
-      state_result（載入時存過的結果的寫法）、again（對不到再問一次）、
+      state_result（載入時存過的結果的寫法）、look／look_line／look_thing（先查
+      到的：名字是什麼、說到的東西是哪裡管的，接在使用者那一句後面）、
+      again（對不到再問一次：填名稱）、
       recheck_*（先前的東西裡沒有：交回重挑）、recall_ask／answer_*（照那幾行答：
       只照程式載入的那幾行、寫照哪幾行；答案在存過的結果裡 answer 留空）、
       goal_*（按了領域寫 goal）、program_*（程式寫好的那一則的 thought 與 reply）

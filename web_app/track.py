@@ -147,9 +147,9 @@ class Service:
             return [dict(o, group=k) for k, g in enumerate(self.groups) for o in g.board.asks()]
 
     def ask(self, said, heard, note):
-        """remind 的參數（人的原話，〈st4r2〉）→ 給人看的那一張。程式先對（tracking.narrow：只認按鈕上的字），剩一個就是它；剩好幾個或一個都不剩
-        才叫 heard(said, [每一個時機那一行]) → hear.pick 的結果（連不到、回的不能用是 error，當成沒有），叫之前 note(字) 在右欄寫一行。
-        挑到的已經到了：直接說到了幾點（Board.remind，不用按）。
+        """remind 的參數（人的原話，〈st4r2〉）→ 給人看的那一張。說的是整個走完（tracking.whole，例：「整包做完叫我」）：照實說本來就會通知，不設
+        （card 的 whole）。其他的程式先對（tracking.narrow：只認按鈕上的字），剩一個就是它；剩好幾個或一個都不剩才叫 heard(said, [每一個時機那一行])
+        → hear.pick 的結果（連不到、回的不能用是 error，當成沒有），叫之前 note(字) 在右欄寫一行。挑到的已經到了：直接說到了幾點（Board.remind，不用按）。
         → {ask: 這一筆的編號, said, by: 程式／AI, found: 程式對到的字, pick: {id, key, text}（挑到的）, reason（AI 的）, already: 幾點到（挑到的已經到了）,
            none: 沒對到的說法, others: [{id, key, text}]（其他還沒到、還沒在等的，最多 TRACK_CHOICES_MAX 個）, more,
            hint: 通用的說法（叫了 AI 的都附：程式自己對不出來，教人下次用按鈕上的字）}。
@@ -161,6 +161,11 @@ class Service:
         many = len({o["id"] for o in options}) > 1
         for n, o in enumerate(options, 1):
             o.update(n=n, label=(f"「{o['name']}」" if many else "") + o["text"])
+        ends = next(((k, w) for k, g in enumerate(self.groups) for w in [tracking.whole(said, g.board.flow, options)] if w), None)
+        if ends:                                                    # 說的是整個走完：本來就會說，不設、不叫 AI
+            names = list(dict.fromkeys(o["name"] for o in options if o["group"] == ends[0]))
+            card = {"said": said, "by": "程式", "found": [ends[1]], "none": tracking.always(self.groups[ends[0]].board.flow, names), "whole": True, "others": [], "more": 0}
+            return self._keep(card, options, [ends[1]], [], None)
         found, left = tracking.narrow(said, options)
         pool, got, chosen = left or options, None, left[0] if len(left) == 1 else None
         if chosen is None:
@@ -347,7 +352,7 @@ def run_track(raw):
 
 def run_remind(raw):
     """技能 remind（skills_system/tools/remind.md）：參數是人的原話（照抄）→ (給 AI／人看的字, 網頁的事件：給人看的那一張，Service.ask)。
-    叫 AI 挑之前寫在右欄的那一行也是事件（progress）。有挑到的、沒對到但列了還沒到的時機的都是 [PASS]（等不等由人按）；沒有可以設的時機是 [ERROR]。"""
+    叫 AI 挑之前寫在右欄的那一行也是事件（progress）。有挑到的、沒對到但列了還沒到的時機的都是 [PASS]（等不等由人按）；說的是整個走完的照實說本來就會通知；沒有可以設的時機是 [ERROR]。"""
     said = (raw or "").strip()
     whole = QUOTED.fullmatch(said)
     said = next(x for x in whole.groups() if x is not None).strip() if whole else said
@@ -362,6 +367,8 @@ def run_remind(raw):
     if pick:
         return (f"[PASS] 給使用者看了一張：「我會在 {pick['text']} 時提醒你。對嗎？」——使用者按了「對」才開始等"
                 f"（{card['by']}挑的；不對的話使用者點下面列的別的時機）。", events)
+    if card.get("whole"):
+        return f"[PASS] {card['none']}；給使用者看了，照實告訴使用者。", events
     if card.get("others"):
         rows = "\n".join(f"- {o['text']}" for o in card["others"])
         return f"[PASS] {card['none']}；列了還沒到的時機給使用者點一個（點了才開始等）：\n{rows}", events

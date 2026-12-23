@@ -4,8 +4,8 @@
 錄的那一次是 `evals/rmf_sim/sim.py run s1` 的結果目錄：每一秒的資源監控、排程與即時畫面（api/live.jsonl）、跑之前的拓樸（api/before/）、
 照流程卡走的步驟（meta.json 的 flow）、跟著跑的追蹤的存檔（tracking/）。build 在跑之前把每個時刻要用的都算好（run.py 存成結果目錄的
 now.json，worker 只讀它，答案事後查得到）：
-- 時刻（程式照步驟的時間挑）：① 剛送出——送出之後、第一站「車接下」之前、追蹤寫了第一行之後錄到的第一秒（答案照那一秒以前最新的那一行，
-  要先有一行）；② 往第一站——第一站「車接下」與「到站」正中間最近的那一秒；③ 往第二站——第二站同上；④ 做完——完成之後 SETTLE_SEC 秒
+- 時刻（程式照步驟的時間挑）：① 剛送出——送出之後、第一站「有車接下」之前、追蹤寫了第一行之後錄到的第一秒（答案照那一秒以前最新的那一行，
+  要先有一行）；② 往第一站——第一站「有車接下」與「到站」正中間最近的那一秒；③ 往第二站——第二站同上；④ 做完——完成之後 SETTLE_SEC 秒
   （資源監控的占用回來）以後錄到的第一秒。
 - 那一秒的世界：api_query 的查法與名稱表讀的來源（說明檔的 views、names）與 status_check 讀的網頁（說明檔 places 的拓樸、即時狀態、在走的）
   照那一秒錄的；每一秒都錄的照那一秒，只錄一次的（拓樸）照跑之前的；status_check 讀的事件是那一秒看得到的（錄的事件照模擬重播的看得到的時間：
@@ -17,7 +17,7 @@ import json
 import re
 
 DOMAIN = "rmf_dispatch"                                         # 第一關要交辦給的領域
-SENT, TAKEN, ARRIVED, DONE = "送出", "車接下", "到站", "完成"      # 流程卡（skills_system/rmf_dispatch/FLOWS.md）〈工作包〉的步驟
+SENT, TAKEN, ARRIVED, DONE = "送出", "有車接下", "到站", "完成"      # 流程卡（skills_system/rmf_dispatch/FLOWS.md）〈工作包〉的步驟
 DONE_WORDS = ("完成", "做完")
 SETTLE_SEC = 3.0                                                # 做完之後等資源監控的占用回來
 
@@ -95,7 +95,8 @@ def build(run_dir):
     if not names:
         raise ValueError(f"錄的那一次沒有跑之前的拓樸（api/before/{sim.route_name(t['get'])}.json）")
 
-    flow, rounds = meta["flow"], meta["flow"].get("rounds") or []
+    flow = sim.against_flow(seen.rows, meta)                  # 照現在的流程卡再走一次，不用錄的時候存的：步驟改了名字，以前錄的照樣用
+    rounds = flow.get("rounds") or []
     if len(rounds) < 2 or not (flow.get("steps") or {}).get(DONE):
         raise ValueError(f"照流程卡走的不到兩站、或沒有走到「{DONE}」：S1 沒有跑完")
 

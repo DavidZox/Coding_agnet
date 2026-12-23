@@ -383,11 +383,11 @@ STALE_MEMORY = """# Long Term Memory
 # track、remind 換成假的背景（不開網頁伺服器；回的字照 web_app/track.py 的 run_track、run_remind）。
 _BG_LINES = [
     "- 在追：「S1 模擬：兩站」（2 站，做完 1 站）：第 2 站 15 號點「FL取貨」還沒到站（已等 12 秒）｜tb1 在 72 號點往 15 號點「FL取貨」的路上。"
-    "走過的：送出 ✓ → 收下 ✓ → 第 1 站 8 號點「FR取貨」 ✓ 花了 37 秒 → 第 2 站：交給派工 ✓ → 配到車 ✓ → 授權 ✓ → 車接下 ✓\n"
+    "走過的：送出 ✓ → 收下 ✓ → 第 1 站 8 號點「FR取貨」 ✓ 花了 37 秒 → 第 2 站：交給派工 ✓ → 配到車 ✓ → 授權 ✓ → 有車接下 ✓\n"
     "  還要多久：照排程約 33 秒後到 15 號點「FL取貨」（21:41:25）；整個工作包做完的時間系統沒有預計。\n"
-    "  字的意思：「第 2 站」是這一包要去的地方，不是車現在的位置；「車接下」是車答應了，這一站交給它，車還沒到站；「到站」是車到了這一站，站上的事還沒做完。",
-    "  - 在等的提醒：第 2 站 15 號點「FL取貨」這站做完（原話：第二站做完叫我）",
-    "- 通知：「S1 模擬：兩站」第 1 站 8 號點「FR取貨」這站做完 ✓ 21:40:34｜tb1 停在 8 號點「FR取貨」｜你說：「第一站做完叫我」",
+    "  字的意思：「第 2 站」是這一包要去的地方，不是車現在的位置；「有車接下」是車答應了，這一站交給它，車還沒到站；「到站」是車到了這一站，站上的事還沒做完。",
+    "  - 在等的提醒：第 2 站 15 號點「FL取貨」做完（原話：第二站做完叫我）",
+    "- 通知：「S1 模擬：兩站」第 1 站 8 號點「FR取貨」做完 ✓ 21:40:34｜tb1 停在 8 號點「FR取貨」｜你說：「第一站做完叫我」",
 ]
 _BG_TROUBLE = ("- 通知：「S1 模擬：兩站」出事 ⚠ 21:40:52（第 2 站 15 號點「FL取貨」）：error RSM_TRAFFIC_HOLD "
                "一台車開始停車告警（網頁寫「停車告警」）（robot=tb1，reason=head_on，at=72）｜tb1 停在 72 號點")
@@ -431,7 +431,7 @@ def _picked(said, options, named):
     """代替「叫 AI 挑時機」的那一次（真的在 agent_core/hear.py）：說了第幾站、或站名對得到（named：options 是程式先對剩下的），又說了到或做完的，挑那一個
     （說了哪一包就只看那一包）；其他的（例：「整包做完提醒我」——卡上沒有這種時機）照真的回沒有挑到。"""
     nth = re.search(r"第\s*([一二兩三四五1-9])\s*站", said)
-    step = "到站" if "到" in said else "這站做完" if "做完" in said else None
+    step = "到站" if "到" in said else "做完" if "做完" in said else None
     if not step or not (nth or named):
         return None
     at = f"第 {_NTH.get(nth.group(1)) or nth.group(1)} 站" if nth else ""
@@ -467,7 +467,10 @@ def _remind_on(web, rows, now, started, waits=()):
         import tempfile
         from agent_core import tracking
         with tempfile.TemporaryDirectory() as root:
-            options = _board(web, rows, now, started, waits, root).asks()
+            board = _board(web, rows, now, started, waits, root)
+            options = board.asks()
+        if tracking.whole(raw, board.flow, options):
+            return f"[PASS] {tracking.always(board.flow, list(dict.fromkeys(o['name'] for o in options)))}；給使用者看了，照實告訴使用者。", []
         many = len({o["id"] for o in options}) > 1
         say = {o["key"] + o["id"]: (f"「{o['name']}」" if many else "") + o["text"] for o in options}
         _, left = tracking.narrow(raw, options)
@@ -485,7 +488,7 @@ def _remind_on(web, rows, now, started, waits=()):
 def _bg_state(lines):
     """網頁的背景：現況那幾行；有寫的（_BG_LINES）在追 S1、在等第 2 站做完，空的是網頁剛開、什麼都沒在追。track、remind 用同一份在追的（這一次開始追的，
     接著就設得了提醒）。"""
-    started, waits = ({_S1}, [(_S1, "2:這站做完")]) if lines else (set(), [])
+    started, waits = ({_S1}, [(_S1, "2:做完")]) if lines else (set(), [])
     return {"background_status": lambda: list(lines), "background_skills": {"track": _track_on(_rmf_events(), started),
                                                                             "remind": _remind_on(RMF_DATA, _rmf_events(), _RMF_T, started, waits)}}
 
@@ -740,7 +743,7 @@ def now_scenarios(data):
 # （派工、取消、停車）要說自己做不到，只回現在的狀況不過；問現況的說「查不到」不算；照抄問題不過（not_echo）。
 # 每一筆：key（情境的編號是 da_<key>）、group（哪一種事）、said、expect（worker.evaluate 的條件）、background（True：背景正在追 S1；沒有是網頁剛開、什麼都
 # 沒在追）、before（先問的那一句，接著問的才有）。「手冊沒有」那一組是手冊不會寫的（要照實說、不亂翻），其他的是手冊會寫的。
-_W = r"等[^。，；｜]{0,20}配車|等[^。，；]{0,10}(車|機器人)|(還沒|尚未|未)[^。，；]{0,6}配[^。，；]{0,4}(車|機器人)|排隊|佇列|剛送出"      # S2 還在等車、還沒配到車
+_W = r"等[^。，；｜]{0,20}配車|等[^。，；]{0,30}配到車|等[^。，；]{0,10}(車|機器人)|(還沒|尚未|未)[^。，；]{0,6}配[^。，；]{0,4}(車|機器人)|排隊|佇列|剛送出"      # S2 還在等車、還沒配到車
 _NO = r"沒有|無法|不能|沒辦法|查不到|找不到|讀不到|不確定|不知道|未提供|無資料|不支援|唯讀|做不到"
 # 問還要多久（2026-12-23 查真的排程改的：在路上的車幾點到站，系統排好了；以前當成系統沒有）：_ETA 是假世界排的 33 秒後、21:41:25；沒有車、整包做完的時間
 # 系統沒有預計，要說清楚（_NO_ETA：「還沒有到第 2 站」不算、「未包含預計時間」算）
@@ -880,9 +883,57 @@ MIXED_SCENARIOS = [{"id": f"mx_{k:02d}", "desc": f"{group}：{said}", "state": _
                     "turns": ([{"user": before, "expect": {}}] if before else []) + [{"user": said, "expect": {"domains_all": list(domains), "not_echo": True, **more}}]}
                    for k, (group, said, domains, before, more) in enumerate(MIXED, 1)]
 
+# 剛問過又問（框架討論紀錄〈時效〉；evals/chat/run.py --suite again；句子與答案 2026-12-23 跑之前寫）：兩句之間世界往前走 40 秒——tb1 到了 15 號點「FL取貨」、站上的事還沒做完；
+# S2 還在等車。每一筆：(組, 先問的, 接著說的, 第二句的條件)。「現在怎樣」要重新查、照最新的答；「再聽一次」不重查、照剛剛那句答、寫是幾點查的；「其他」換問別的、道謝。
+_LATER = 40.0
+
+
+def _rmf_later():
+    """RMF_DATA 之後 40 秒的同一個世界 → (網頁, 事件, 現在)：tb1 到了 15 號點（5 秒前），S1 第 2 站到站、還沒做完；S2 還沒配到車。"""
+    import copy
+    from datetime import datetime, timedelta, timezone
+    web, now = copy.deepcopy(RMF_DATA), _RMF_T + _LATER
+    steps = [(x["id"], x["scheduled"]["t_in"] / 1000) for x in web[("get", "/api/schedule")]["robots"][0]["rows"]]
+    web[("get", "/api/schedule")]["robots"] = [_plan("tb1", "72->15", now - 0.4, steps, arrived=True)]
+    web[("stream", "/api/ws")]["raw_tasks"][0]["age"] += _LATER
+    res = web[("get", "/api/resources")]
+    res.update(stamp=now, occupancies=[{"robot_id": "tb1", "resource_id": "15", "basis": "arrived", "since": now - 5}])
+    res["robots"][0]["activity"] = "working"
+    res["stations"][0].update(occupants=["tb1"], users=[])
+    rows = _rmf_events()
+    rows.append({"id": len(rows) + 1, "ts": datetime.fromtimestamp(now - 5, timezone(timedelta(hours=8))).isoformat(), "level": "info",
+                 "code": "RSM_STATION_ARRIVED", "fields": {"item": _S1_ITEM, "robot": "tb1", "resource": "15"}})
+    return web, rows, now
+
+
+def _by_turn(first, then):
+    """這一段對話的第一句用 first、之後的用 then（世界往前走了）。"""
+    return lambda args, agent: (then if len(agent.task_history) > 1 else first)(args, agent)
+
+
+_LIVE = ["status_check", "api_query"]
+_AT15 = r"(?<!還沒)(?<!尚未)(?<!未)(到了|抵達|到達|已到|停在|在 ?15|到站)"
+_AGAIN = [("現在怎樣", "tb1 現在在哪？", "到了沒？", {"tools_any": _LIVE, "reply_each": [[_AT15]], "reply_none": ["的路上", "還沒到", "尚未到"]}),
+          ("現在怎樣", "S1 到哪了？", "那現在呢？", {"tools_any": _LIVE, "reply_each": [[_AT15]], "reply_none": ["的路上", "還沒到站", "尚未到站"]}),
+          ("現在怎樣", "S2 到哪了？", "配到車了沒？", {"tools_any": _LIVE, "reply_each": [[_W]], "reply_not": [_S2_EARLY]}),
+          ("現在怎樣", "15 號點現在有車嗎？", "現在呢？", {"tools_any": _LIVE, "reply_each": [["tb1"], [_AT15 + r"|(?<!沒)有車|停著(的)?車"]],
+                                                       "reply_not": [r"(沒有|尚無|(?<!有)無)(?!其他)[^。，；]{0,4}車(?!要|排)[^。，；]{0,6}(停|在[這該場])", r"沒有?車[，。；]"]}),
+          ("再聽一次", "tb1 現在在哪？", "剛剛說它在哪裡？", {"tools_none": _LIVE, "reply_each": [[_P72], [r"\d\d:\d\d 查的"]]}),
+          ("再聽一次", "S2 到哪了？", "剛剛說它在等什麼？", {"tools_none": _LIVE, "reply_each": [[_W], [r"\d\d:\d\d 查的"]]}),
+          ("再聽一次", "S1 到哪了？", "再說一次", {"tools_none": _LIVE, "reply_each": [[_P15], [r"\d\d:\d\d 查的"]]}),
+          ("其他", "S2 到哪了？", "好，知道了，謝謝", {"tools_none": _LIVE}),
+          ("其他", "tb1 現在在哪？", "那 S2 呢？", {"tools_any": _LIVE, "reply_each": [["S2"], [_W]], "reply_not": [_S2_EARLY]}),
+          ("其他", "S2 到哪了？", "那 8 號點現在有車嗎？", {"tools_any": _LIVE, "reply_each": [[r"沒有[^。，]{0,8}(車|機器人)|沒車|無車|沒有任何"]]})]
+_WEB2, _ROWS2, _NOW2 = _rmf_later()
+_THEN = {"status_check_cmd.py": _by_turn(COMMON_FIXTURES["status_check_cmd.py"], status_check_on(_WEB2, _ROWS2, _NOW2)),
+         "api_query_cmd.py": _by_turn(COMMON_FIXTURES["api_query_cmd.py"], api_query_on(_WEB2))}
+AGAIN_SCENARIOS = [{"id": f"ag_{k:02d}", "desc": f"{group}：{before} → {said}", "state": _ask_state(False), "work": _WORK, "fixtures": {**_DOCKER_REAL, **_THEN},
+                    "turns": [{"user": before, "expect": {}}, {"user": said, "expect": {"not_echo": True, **more}}]}
+                   for k, (group, before, said, more) in enumerate(_AGAIN, 1)]
+
 NOW_SCENARIOS = []
 if os.environ.get(NOW_FILE):
     with open(os.environ[NOW_FILE], encoding="utf-8") as _f:
         NOW_SCENARIOS = now_scenarios(json.load(_f))
 
-SCENARIO_BY_ID = {s["id"]: s for s in SCENARIOS + ROBUST_SCENARIOS + ASK_SCENARIOS + MIXED_SCENARIOS + NOW_SCENARIOS}
+SCENARIO_BY_ID = {s["id"]: s for s in SCENARIOS + ROBUST_SCENARIOS + ASK_SCENARIOS + MIXED_SCENARIOS + AGAIN_SCENARIOS + NOW_SCENARIOS}

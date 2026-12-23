@@ -815,7 +815,7 @@ def place_plan(meta: dict) -> tuple[list, list, list]:
 
     where, cuts, begin, here = [], [], float('-inf'), str(meta['start'])
     for r in rounds:
-        go, there, stop = take(r, '車接下'), take(r, '到站'), str(r['values']['站'])
+        go, there, stop = take(r, '有車接下'), take(r, '到站'), str(r['values']['站'])
         where += [(begin, go, ('at', here)), (go, there, ('way', stop))]
         cuts += [go, there]
         begin, here = there, stop
@@ -985,7 +985,7 @@ REMIND_AT = '2:到站'                      # 提醒（〈st4r〉規則 2）：�
 TALK_SAY = '第二站到了跟我說'               # 用一般的話設（〈說提醒〉規則 5，run --talk）：不打「/remind」，照平常說的話——主 session 交辦、領域 session 選 remind
 REMIND_SAY = '第二站車一到就跟我說'        # 用說的設（〈st4r2〉規則 6，run --say）：打「/remind <這一句>」——程式對不出來（沒有按鈕上的字），AI 要挑 REMIND_AT
 CANCEL_AFTER = 3.0                        # 規則 4：取消的那一次重播，切掉之後幾秒才取消（中間讀得到幾次：過了才點的那一個點得到）
-CANCEL_DROP = ('1:到站', '2:這站做完')    # 規則 3、4：取消的那一次重播，點下去之後馬上取消這兩個（取消的不說）
+CANCEL_DROP = ('1:到站', '2:做完')    # 規則 3、4：取消的那一次重播，點下去之後馬上取消這兩個（取消的不說）
 CANCEL_LATE = '1:到站'                    # 規則 4：過了才點（點的時候已經到了：直接說幾點到）
 WEB_COPY = ('agent_core', 'skills_system', 'prompts', 'web_app', 'vision', 'web_console.py')   # 網頁跟著跑時複製的（存檔寫在複製的那一份）
 WAIT_RE = re.compile(r'（(?:已等 |剛開始等|等了)[^）]*）')        # 已等幾秒那一段（2026-12-22 以前錄的寫「等了」）
@@ -1130,13 +1130,13 @@ def answer_key(want: str | None):
 
 def say_new(service: web_track.Service, clicked: list[str], spoken: dict) -> None:
     """用說的設提醒（〈st4r2〉規則 5）：列出來、還沒說過的時機每一個說一句、按「對」，跟網頁同一條路（Service.ask → Service.remind 帶那一筆的
-    編號）——第 1、3…個照按鈕的字說（程式對到一個，不叫 AI），第 2、4…個只說那一步（「這站做完的時候叫我」：剩好幾個，假的 AI 照答案挑）。
+    編號）——第 1、3…個照按鈕的字說（程式對到一個，不叫 AI），第 2、4…個只說那一站的名字（「<站名>的時候叫我」：到站、做完兩個都對得上，假的 AI 照答案挑）。
     說過的記在 clicked（跟點按鈕的一樣）與 spoken {key: {said, by, pick}}；挑到的不是那一個就不按。"""
     for o in service.occasions():
         if o['key'] in clicked or o['ts'] or o['waiting']:
             continue
         clicked.append(o['key'])
-        said = o['text'] if len(spoken) % 2 == 0 else f'{o["key"].split(":", 1)[1]}的時候叫我'
+        said = o['text'] if len(spoken) % 2 == 0 else f'{o["words"][-1]}的時候叫我'
         card = service.ask(said, answer_key(f'「{o["name"]}」{o["text"]}'), lambda _note: None)
         got = (card.get('pick') or {}).get('key')
         spoken[o['key']] = {'said': said, 'by': card.get('by'), 'pick': got}
@@ -1504,9 +1504,9 @@ def against_tracking(run_dir: Path, root: Path, meta: dict, run: dict, live: boo
 
 
 def cancel_cut(meta: dict) -> float:
-    """規則 4 的紀錄從哪裡切：第一站「到站」與「這站做完」的中間（錄到的 S1 兩者隔 2.4～3.2 秒）。"""
+    """規則 4 的紀錄從哪裡切：第一站「到站」與「做完」的中間（錄到的 S1 兩者隔 2.4～3.2 秒）。"""
     first = meta['flow']['rounds'][0]['steps']
-    return (epoch(first['到站'][0]) + epoch(first['這站做完'][0])) / 2
+    return (epoch(first['到站'][0]) + epoch(first['做完'][0])) / 2
 
 
 def against_cancel(run_dir: Path, root: Path, meta: dict, run: dict, cut: float) -> dict:
@@ -1757,7 +1757,7 @@ def status_report(run_dir: Path, meta: dict) -> dict:
 
 
 class Ask(threading.Thread):
-    """問現況跟著跑（〈問現況〉規則 9）：跟著跑的追蹤（track）每一站「車接下」之後、「到站」之前問一次，做完 STATUS_SETTLE 秒之後問一次——
+    """問現況跟著跑（〈問現況〉規則 9）：跟著跑的追蹤（track）每一站「有車接下」之後、「到站」之前問一次，做完 STATUS_SETTLE 秒之後問一次——
     這個行程裡用技能的那一份（agent_core/status.py；讀真的網頁與事件資料庫）問那一台車與那一包，再用子行程跑一次技能的腳本問車
     （harness 叫技能的方式；環境變數指到這一套的網頁與資料庫）。每一次記在 asked（寫進 run_dir 的 STATUS_ASKS）；車是追蹤那一包的那一台。"""
 
@@ -1768,10 +1768,10 @@ class Ask(threading.Thread):
         self.done = threading.Event()
 
     def moment(self, t: tracking.Tracker) -> str | None:
-        """現在該問的：第 k 站在路上（「車接下」之後、「到站」之前）是「k:路上」，做完 STATUS_SETTLE 秒之後是「完成」。"""
+        """現在該問的：第 k 站在路上（「有車接下」之後、「到站」之前）是「k:路上」，做完 STATUS_SETTLE 秒之後是「完成」。"""
         if t.status == 'done':
             return '完成' if t.over and time.time() - t.over >= STATUS_SETTLE else None
-        return next((f'{k}:路上' for k, r in enumerate(t.walked['rounds'], 1) if '車接下' in r['steps'] and '到站' not in r['steps']), None)
+        return next((f'{k}:路上' for k, r in enumerate(t.walked['rounds'], 1) if '有車接下' in r['steps'] and '到站' not in r['steps']), None)
 
     def run(self) -> None:
         parts, source = status_parts(), tracking.Source(self.cfg)

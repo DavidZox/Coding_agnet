@@ -345,6 +345,23 @@ def narrow(text, options):
     return found, [o for o in options if found and all(wd in o["words"] for wd in found)]
 
 
+def whole(text, flow, options):
+    """人說的是整個走完（卡的「整個的說法」，例：整包、全部；可以跟步驟同名——「做完叫我」沒說哪一站，說的是整包），沒有說到第幾輪、哪一點 → 說到的那個字；不是的是空的。
+    走完、結束本來就會說一次（always），不用設、也不拿某一輪的步驟湊（待辦 #134；步驟叫「做完」之後，「整包做完叫我」每一輪的「做完」都對得上）。options 是 Board.asks 的每一個時機。"""
+    flat, steps = _plain(text), {st["say"] for st in flow["steps"]}
+    said = next((w for w in flow["whole"] if _plain(w) in flat), "")
+    spots = [_plain(wd) for o in options for wd in o["words"] if wd not in steps and wd != o["name"]]
+    if any(_has(flat, x) for x in spots if x) or (flow["round"] and re.search(rf"第[0-9一二兩三四五六七八九十]+個?{re.escape(flow['round'])}", flat)):
+        return ""
+    return said
+
+
+def always(flow, names):
+    """不用設提醒就會說的（照卡寫）：「名字」走到最後一步、出事、結束的那幾種時本來就會通知。"""
+    return (f"在追的{'、'.join(f'「{n}」' for n in names)}" + "、".join([flow["steps"][-1]["say"], "出事"] + list(dict.fromkeys(flow["ends"].values())))
+            + "時本來就會通知，不用另外設提醒")
+
+
 def hint(flow):
     """用說的設提醒叫了 AI 的時候（程式自己對不出來）給人的說法（〈st4r2〉使用者定的：通用的、不寫哪一站）：照卡的「提醒」那幾步與「一輪」寫。"""
     word = flow["round"] or "輪"

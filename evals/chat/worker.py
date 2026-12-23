@@ -186,6 +186,7 @@ def main():
             turn["steps"].append({"thought": parsed["thought"], "reply": parsed["reply"],
                                   "action": action_text(parsed["action"]) if parsed["action"] else None, "valid": parsed["valid"]})
             turn["final_reply"] = parsed["reply"]
+            agent.case_reply(parsed["reply"])                       # 跟 CLI／Web 一樣：回給人的那一則記下來（一句話一份、是幾點查的）
             guard = agent.guard_check(parsed)
             if guard:
                 turn["guards"].append(guard)
@@ -229,6 +230,7 @@ def main():
                 break
         else:
             turn["hit_step_limit"] = True
+        agent.case_end()
         after_turn_compression(agent, False, lambda text: turn.setdefault("notices", []).append(text))
         turn["unwritten"] = agent.unwritten()                   # 使用者要寫的檔案、回合結束時本機還沒有的（agent_core/turn_guard.py）
         perf = agent.perf_calls[perf_before:]

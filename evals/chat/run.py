@@ -8,6 +8,7 @@
                                                        # 錄下來的那一秒（〈問現況〉第 0 步；now_world.py）：先算好答案存成 now.json 再跑
     python3 evals/chat/run.py --suite asks --runs 3    # 問調度系統的 38 種說法（報表多一張照哪一種事分的表）
     python3 evals/chat/run.py --suite mixed --runs 3   # 一句話說到兩個地方的東西（〈再確認〉）
+    python3 evals/chat/run.py --suite again --runs 3   # 剛問過又問（〈時效〉）
     python3 evals/chat/run.py --rejudge evals/results/<結果目錄>
                                                        # 不叫模型：存的回覆照現在的判法重判（錄下來的那一秒重算答案），寫成新的結果目錄
 
@@ -29,10 +30,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, PROJECT)
 from evals.chat import now_world  # noqa: E402
-from evals.chat.scenarios import ASK_SCENARIOS, ASKS, MIXED_SCENARIOS, NOW_FILE, ROBUST_SCENARIOS, SCENARIOS, now_scenarios  # noqa: E402
+from evals.chat.scenarios import AGAIN_SCENARIOS, ASK_SCENARIOS, ASKS, MIXED_SCENARIOS, NOW_FILE, ROBUST_SCENARIOS, SCENARIOS, now_scenarios  # noqa: E402
 
 COPY_ITEMS = ["agent_core", "skills_system", "prompts", "evals"]
-POOLS = {"main": SCENARIOS, "robust": ROBUST_SCENARIOS, "asks": ASK_SCENARIOS, "mixed": MIXED_SCENARIOS}       # now 照錄的那一次算（now_scenarios）
+POOLS = {"main": SCENARIOS, "robust": ROBUST_SCENARIOS, "asks": ASK_SCENARIOS, "mixed": MIXED_SCENARIOS, "again": AGAIN_SCENARIOS}       # now 照錄的那一次算（now_scenarios）
 
 
 def make_copy():
@@ -201,9 +202,9 @@ def main():
     ap.add_argument("--timeout", type=int, default=900, help="單一情境的逾時秒數")
     ap.add_argument("--keep", action="store_true", help="保留每一次的臨時專案副本（除錯用）")
     ap.add_argument("--out", default=os.path.join(PROJECT, "evals", "results"))
-    ap.add_argument("--suite", choices=["main", "robust", "asks", "mixed", "now"], default="main",
+    ap.add_argument("--suite", choices=["main", "robust", "asks", "mixed", "again", "now"], default="main",
                     help="main＝主對話的情境；robust＝穩健性情境（路徑打錯、一直回同一個錯誤、宣稱完成、引號）；asks＝問調度系統的 38 種說法；"
-                         "mixed＝一句話說到兩個地方的東西（24 句）；"
+                         "mixed＝一句話說到兩個地方的東西（24 句）；again＝剛問過又問（10 段，兩句之間世界往前走 40 秒）；"
                          "now＝錄下來的那一秒（四個時刻 ×「車在哪」「工作包到哪」，要 --run）")
     ap.add_argument("--run", default="", help="--suite now：錄的那一次（evals/rmf_sim/sim.py run s1 的結果目錄）")
     ap.add_argument("--tag", default="", help="結果目錄名稱後面加的標記（例如 recheck）")

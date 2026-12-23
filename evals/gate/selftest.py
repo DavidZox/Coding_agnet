@@ -64,7 +64,7 @@ PROJECT = os.path.dirname(os.path.dirname(HERE))
 COPY = ["agent_core", "skills_system", "prompts", "web_app", "vision"]
 # 背景的那幾行（web_app/track.py status_lines 的寫法）：在追的一件＋它在等的提醒、走完的一件、一則通知、背景讀不到
 BG = ["- 在追：「K5 試跑」（2 站，做完 1 站）：第 2 站 6 號點 還沒到站（已等 5 秒）。走過的：送出 ✓ → 第 1 站 3 號點 ✓ 花了 9 秒\n  字的意思：「到站」是車到了這一站。",
-      "  - 在等的提醒：第 2 站 6 號點 這站做完（原話：第二站做完叫我）",
+      "  - 在等的提醒：第 2 站 6 號點 做完（原話：第二站做完叫我）",
       "- 走完了：「K4 試跑」（1 站）：送出 ✓ → 第 1 站 3 號點 ✓ → 完成",
       "- 通知：「K5 試跑」出事 ⚠ 10:02：error E_TEST_HOLD 一台車停住",
       "- 背景讀不到：事件資料庫連不上"]
@@ -72,19 +72,20 @@ BG = ["- 在追：「K5 試跑」（2 站，做完 1 站）：第 2 站 6 號點
 
 class FakeChat:
     """假的 ollama.chat：照 format 分角色——第一次回覆（gate：pick 是編號的清單，主 session 的 first_schema；交回重挑也是）、照先前的答（recall：
-    reason、lines、answer）、按了領域寫 goal（goal：reason、goal）、同一回合後面的主 session（main：action）、領域 session（state，或參數表單）、
+    reason、lines、answer）、回顧還是往下（back：reason、which、goal）、按了領域寫 goal（goal：reason、goal）、同一回合後面的主 session（main：action）、領域 session（state，或參數表單）、
     其他（提煉與摘要）——各自依序取劇本（一則可以是函式：看對話決定回什麼；"RAW:" 開頭的字串原樣回）。第一次回覆的劇本沒寫 thought、reply、action
     的補上（reply 空、action null：一般對話、自己做照舊叫一次主模型）。劇本用完：第一次回覆回不是 JSON 的、照先前的答回沒寫到、寫 goal 回空的、
     主 session 回「好的。」、領域 session 回報每一項都查不到。"""
 
-    def __init__(self, gate=(), recall=(), main=(), session=(), goal=()):
-        self.q = {"gate": list(gate), "recall": list(recall), "main": list(main), "session": list(session), "goal": list(goal)}
+    def __init__(self, gate=(), recall=(), main=(), session=(), goal=(), back=()):
+        self.q = {"gate": list(gate), "recall": list(recall), "main": list(main), "session": list(session), "goal": list(goal), "back": list(back)}
         self.calls = []
 
     def __call__(self, model=None, messages=None, format=None, **kw):
         props = (format or {}).get("properties", {}) if isinstance(format, dict) else {}
         form = set(props) in ({"thought", "params"}, {"thought", "args"})
         role = ("gate" if (props.get("pick") or {}).get("type") == "array" else "recall" if set(props) == {"reason", "lines", "answer"}
+                else "back" if "which" in props
                 else "goal" if set(props) == {"reason", "goal"} else "main" if "action" in props else "session" if "state" in props or form
                 else "other")
         self.calls.append({"role": role, "format": format, "messages": messages})
@@ -100,6 +101,8 @@ class FakeChat:
             data = {"reason": "（劇本沒寫）", "lines": [], "answer": ""}
         elif role == "goal":
             data = {"reason": "（劇本沒寫）", "goal": ""}
+        elif role == "back":
+            data = "RAW:（劇本沒寫）"
         elif role == "main":
             data = say("好的。")
         elif role == "session":
@@ -558,6 +561,34 @@ def main():
             ollama.chat = fake
             d = agent.start_turn(said)
             assert fake.roles() == ["gate", "gate"] and d["action"] == gate.BUTTONS and d["case"] == gate.UNMATCHED, (fake.roles(), d)
+            # 理由剛好是清單上一行的名稱、編號卻是別行（2026-12-23 e4b 接著問的 12 次：理由「問先前的」、編號填一般對話或自己做，沒查就照先前的答）：照名稱，不再問
+            chat_row, prior, tail = opt(gate.DIRECT), opt(gate.MAP), {"reason": "（測試）", "thought": "", "reply": "K9 在第 1 站。", "action": None}
+            for reason, row, want in ((prior["label"], chat_row, prior), (f"「{prior['label']}」", opt(gate.OWN), prior), (dom["label"], chat_row, dom), (dom["title"], chat_row, dom)):
+                got = gate.check_pick({**tail, "reason": reason, "pick": [row["id"]]}, opts())
+                assert (got["pick"], got["filled"]) == ([want["id"]], [row["id"]]), (reason, row["label"], got)
+            asked = {"task": {"goal": f"查 {said}"}}
+            for reason, picks, act in ((prior["label"], [dom["id"]], asked), (f"這不是{prior['label']}", [chat_row["id"]], None), (prior["label"], [prior["id"], dom["id"]], asked),
+                                       (prior["label"], [dom["title"]], None), (chat_row["label"], [chat_row["id"]], None)):
+                got = gate.check_pick({**tail, "reason": reason, "pick": picks, "action": act}, opts())     # 編號是領域、也寫了交辦；只是句子裡提到；已經挑了；再問的那一次（填名稱）
+                assert "filled" not in got and got["pick"] == [dom["id"] if p == dom["title"] else p for p in picks], (reason, picks, got)
+            # 理由寫了目錄裡的一節、編號卻是一般對話或自己做（2026-12-23 26b「那 S2 呢？」30 次裡 5 次：「在問「在追的」…，對應第 3 行」——把目錄的第幾行當成編號）：照問先前的
+            shelf = next(s for s in prior["look"] if "「" not in s)
+            for picks, act, want in (([opt(gate.OWN)["id"]], None, prior), ([chat_row["id"]], None, prior), ([opt(gate.OWN)["id"]], {"command": "result_recall", "args": "3"}, prior),
+                                     ([dom["id"]], None, None), ([dom["id"]], asked, None), ([prior["id"]], None, None)):
+                got = gate.check_pick({**tail, "reply": "", "reason": f"是在問「{shelf}」裡的 K9，對應第 3 行", "pick": picks, "action": act}, opts())
+                assert (got["pick"], got.get("filled")) == (([want["id"]], picks) if want else (picks, None)), (picks, act, got)
+            for said_back, rows in (("「" + shelf + "」是背景在追的事。", opts()), ("", [o for o in opts() if o["action"] != gate.MAP])):
+                got = gate.check_pick({**tail, "reply": said_back, "reason": f"問「{shelf}」是什麼", "pick": [chat_row["id"]]}, rows)
+                assert got["pick"] == [chat_row["id"]] and "filled" not in got, ("有回話的是真的要當一般對話；交回重挑的那一次沒有問先前的：不換", said_back, got)
+            with staged(BG):
+                fake = FakeChat(gate=[{**tail, "reason": prior["label"], "pick": [chat_row["id"]]}], recall=[cite("在追：「K5 試跑」", "K5 在第 2 站。")])
+                ollama.chat = fake
+                d = agent.start_turn("K5 到哪了？")
+                assert fake.roles() == ["gate", "recall"] and d["case"] == gate.FOUND, ("照名稱：不多問一次", fake.roles(), d)
+                kept = job_of(d)["ai"]
+                assert kept["pick"] == [prior["id"]] and kept["filled"] == [chat_row["id"]] and json.loads(kept["raw"])["pick"] == [chat_row["id"]] \
+                    and d["filled"] == [chat_row["label"]], (kept, d)
+                agent.set_current_task("（清掉）")
             # 不算對不上：挑了領域、action 沒寫交辦（程式照原話寫交辦單）；挑了問先前的、action 寫了交辦（程式先翻先前的東西，goal 是答不到時用的）
             fake = FakeChat(gate=[lambda m: pick(dom)])
             ollama.chat = fake
@@ -916,7 +947,7 @@ def main():
                 assert rc[:-3] == first[:-1] and rc[-3] == {"role": "user", "content": said} and rc[-2]["role"] == "assistant" \
                     and json.loads(rc[-2]["content"])["pick"] == [row["id"]] and rc[-1]["role"] == "system", "同一段對話：人說的那一句、第一次回覆、程式的話（系統）"
                 shown = rc[-1]["content"]
-                assert shown.startswith(recall_head) and f"〈{track_sec}〉" in shown and "└ 在等的提醒：第 2 站 6 號點 這站做完" in shown \
+                assert shown.startswith(recall_head) and f"〈{track_sec}〉" in shown and "└ 在等的提醒：第 2 站 6 號點 做完" in shown \
                     and "背景讀不到：事件資料庫連不上" in shown, shown
                 assert replies(events) == ["K5 在第 2 站 6 號點，到站中。"] and not [e for e in events if e["channel"] == "gate"], events
                 job = last_job()
@@ -1440,6 +1471,126 @@ def main():
                 agent._roster_quiet.clear()
                 agent.pop_notices()
 
+        # ------------------------------------------------------------ 剛查過又問：回顧還是往下
+        def t_back():
+            # 挑了問先前的、那一則是查來的會變的、背景沒有在追它：再問一題這一句跟前面的對話是什麼關係（〈時效〉；使用者 2026-12-23：AI 只判這個，會不會過期由程式判）
+            from skills_system.scripts import _results_common
+            from agent_core.config import TOLD_KEEP, TOOL_USE_INDEX_NAME
+            home, _, _, reader = roster_world()
+            saved, reg = agent.roster_reader, agent.domain_registry()["domains"]
+            row, dom = opt(gate.MAP), opt(gate.TASK, domain=home)
+            live = next(t for t in reg[home]["tools"] if t in _results_common.live_skills())
+            before, state = "K7 在第 1 站，還沒配到車。", "查 K7 現在配到車了沒"
+
+            def answered(reply=before, skill=live, ago=180):
+                """前一回合用過 skill（存檔是 ago 秒前的）、回了 reply → 存檔的時分。"""
+                agent.reset_conversation()
+                agent.set_current_task("K7 到哪了？")
+                rid, at = agent._turn_first_id, time.time() - ago
+                name = f"{rid}_{skill}_back.md"
+                os.makedirs(agent.results_dir(), exist_ok=True)
+                put(os.path.join(agent.results_dir(), name), "\n".join(["---", f"id: {rid}", f"ts: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(at))}", f"skill: {skill}",
+                                                                        "status: PASS", "---", "x"]) + "\n")
+                agent.trajectory.append({"kind": "exec", "id": rid, "result_file": name, "cwd": tmp, "skill": skill})
+                agent.case_reply(reply)
+                agent.messages += [{"role": "user", "content": "K7 到哪了？"}, {"role": "assistant", "content": json.dumps(say(reply), ensure_ascii=False)}]
+                return time.strftime("%H:%M", time.localtime(at))
+
+            def turn(text, which=None, lines=(), rows=(row,), answer="K7 還沒配到車。"):
+                agent.set_current_task("（清掉）")
+                back = [] if which is None else ["RAW:不是 JSON", "RAW:還是不是"] if which == "" else [{"reason": "（測試）", "which": which, "goal": state if which == gate.ONWARD else ""}]
+                ollama.chat = fake = FakeChat(gate=[lambda m: pick(*rows)], back=back, recall=[cite("K7", answer)])
+                with staged(list(lines)):
+                    d = agent.start_turn(text)
+                return d, fake
+            try:
+                agent.roster_reader = reader()
+                # 往下：交給名字所在的領域查最新的（要做什麼用這一題寫的、名字核對過），不照先前的答；問的那一則是系統的話，只有兩個選項、附名單上查到的
+                clock = answered()
+                d, fake = turn("K7 配到車了沒？", gate.ONWARD)
+                assert fake.roles() == ["gate", "back"] and (d["action"], d["domain"], d["case"], d["goal"]) == (gate.TASK, home, gate.AGAIN, state), (fake.roles(), d)
+                sent = fake.first("back")
+                note = sent["messages"][-1]
+                assert note["role"] == "system" and f"- {gate.BACK}：" in note["content"] and f"- {gate.ONWARD}：" in note["content"] and "K7 是" in note["content"], note
+                assert sent["format"]["properties"]["which"]["enum"] == [gate.BACK, gate.ONWARD] and "查的" not in note["content"], "時間的事不問 AI"
+                kept = job_of(d)["back"]
+                assert (kept["which"], kept["domain"], kept["told"]["domain"]) == (gate.ONWARD, home, home) and [c["role"] for c in calls_of(d["job"])] == ["first", "back"], kept
+                # 回顧：照先前的那一則答，後面寫是幾點查的；載入的那幾行寫著那是幾點查的、會變；這一則跟它照的那一則一樣舊（再接著問還是看得出來）
+                clock = answered()
+                d, fake = turn("剛剛說 K7 怎樣？", gate.BACK)
+                assert fake.roles() == ["gate", "back", "recall"] and d["case"] == gate.FOUND, (fake.roles(), d)
+                assert f"AI（{clock} 查的，會變）：{before}" in fake.first("recall")["messages"][-1]["content"], fake.first("recall")["messages"][-1]["content"][:600]
+                shown = json.loads(agent._program_reply)["reply"]
+                assert shown == f"K7 還沒配到車。（{clock} 查的）", shown
+                old = agent._told[before]["at"]
+                agent.case_reply(shown)
+                assert agent._told[shown]["at"] == old, agent._told
+                # 依領域的報告回答的：內容常只寫在 answers，那一行照樣看得到（reply 寫過的不重複、沒查到的照實說、不帶出處）
+                full = {"thought": "", "reply": "查到了。", "action": None, "answers": [{"item": 1, "status": "answered", "text": "K7 還沒配到車（已等 6 秒）", "refs": ["#3"]},
+                                                                                     {"item": 2, "status": "not_found", "text": "沒有寫誰送的", "refs": []}, {"item": 3, "status": "answered", "text": "查到了", "refs": []}]}
+                clock = answered("查到了。")
+                agent.messages[-1]["content"] = json.dumps(full, ensure_ascii=False)
+                assert agent.map_sources()["這段對話"][-1]["text"] == f"AI（{clock} 查的，會變）：查到了。 K7 還沒配到車（已等 6 秒） 查不到。沒有寫誰送的", agent.map_sources()["這段對話"][-1]
+                # 沒有說名字的接著問：看最後一則，交給查它的那個領域
+                answered()
+                agent.roster_reader = saved
+                d, fake = turn("到了沒？", gate.ONWARD)
+                assert fake.roles() == ["gate", "back"] and (d["action"], d["domain"]) == (gate.TASK, home), (fake.roles(), d)
+                agent.roster_reader = reader()
+                # 往下、說的是另一個領域管的東西（「那 K7 的<東西>呢？」）：交給管那個東西的領域，不是名字所在的；兩邊各是什麼都寫給 AI，下面多一個「看 K7 現在怎樣」
+                other = next(n for n in reg if n != home and composite.thing_words(reg[n]))
+                word = next(w for w in composite.thing_words(reg[other]) if w not in composite.thing_words(reg[home]))
+                answered()
+                d, fake = turn(f"那 K7 的{word}呢？", gate.ONWARD)
+                assert fake.roles() == ["gate", "back"] and (d["action"], d["domain"], d["case"]) == (gate.TASK, other, gate.SIDES) and d["buttons"][0]["text"] == "看 K7 現在怎樣", (fake.roles(), d)
+                assert "K7 是" in fake.first("back")["messages"][-1]["content"] and f"「{word}」是" in fake.first("back")["messages"][-1]["content"], fake.first("back")["messages"][-1]
+                # 打開存過的結果（查即時狀態的那一筆）再回答的：回的那一則是那一筆存檔的時間，不是現在
+                clock = answered()
+                rid = agent.trajectory[-1]["id"]
+                listed = os.path.join(agent.results_dir(), TOOL_USE_INDEX_NAME)
+                kept_index = open(listed, encoding="utf-8").read() if os.path.exists(listed) else ""
+                agent._append_tool_use_index(rid, agent.trajectory[-1]["result_file"], "（測試）K7 走到哪")
+                agent.set_current_task("（清掉）")
+                ollama.chat = fake = FakeChat(gate=[lambda m: pick(row)], back=[{"reason": "（測試）", "which": gate.BACK, "goal": ""}], recall=[cite(f"#{rid}（", "")])
+                with staged([]):
+                    d = agent.start_turn("K7 剛剛那個結果再說一次")
+                assert d["case"] == gate.OPEN and time.strftime("%H:%M", time.localtime(agent._told_from["at"])) == clock and agent._told_from["domain"] == home, (d, agent._told_from)
+                put(listed, kept_index)                         # 這一行有 K7：拿掉，後面的測試看得到
+                # 問不出來（兩次都不是 JSON）：照原來挑的，照先前的答
+                answered()
+                d, fake = turn("K7 配到車了沒？", "")
+                assert fake.roles() == ["gate", "back", "back", "recall"] and d["case"] == gate.FOUND and job_of(d)["back"]["error"], (fake.roles(), d)
+                # 不用問的：不會變的（讀檔案查的）、背景正在追它、同時挑了領域的——格式與答案跟以前一樣，不寫時間
+                stable = next(t for d_ in reg.values() for t in d_["tools"] if t not in _results_common.live_skills())
+                answered(skill=stable)
+                d, fake = turn("K7 配到車了沒？")
+                assert fake.roles() == ["gate", "recall"] and json.loads(agent._program_reply)["reply"] == "K7 還沒配到車。" and "back" not in job_of(d), (fake.roles(), d)
+                answered()
+                d, fake = turn("K7 配到車了沒？", lines=["- 在追：「K7 測試：兩站」（2 站，做完 0 站）：還沒配到車（已等 5 秒）"])
+                assert fake.roles() == ["gate", "recall"] and "back" not in job_of(d), (fake.roles(), d)
+                answered()
+                agent._told[before]["tracked"] = True           # 那一則是照在追的那幾行答的：沒有說名字的，還在追就不問（那幾行是現在的），沒在追了才問
+                d, fake = turn("到了沒？", lines=["- 在追：「K7 測試：兩站」（2 站，做完 0 站）：還沒配到車（已等 5 秒）"])
+                assert fake.roles() == ["gate", "recall"] and "back" not in job_of(d), (fake.roles(), d)
+                answered()
+                agent._told[before]["tracked"] = True
+                d, fake = turn("到了沒？", gate.ONWARD)
+                assert fake.roles() == ["gate", "back"] and d["domain"] == home, (fake.roles(), d)
+                answered()
+                d, fake = turn("K7 配到車了沒？", rows=(row, dom))
+                assert fake.roles() == ["gate", "recall"] and "back" not in job_of(d), (fake.roles(), d)
+                # 一段對話最多記 TOLD_KEEP 則；清掉對話就清掉
+                for k in range(TOLD_KEEP + 3):
+                    agent._told_from = {"at": k, "domain": home}
+                    agent.told_add(f"第 {k} 則")
+                assert len(agent._told) == TOLD_KEEP and "第 0 則" not in agent._told
+                agent.reset_conversation()
+                assert agent._told == {}
+            finally:
+                agent.roster_reader = saved
+                agent.set_current_task("（清掉）")
+                agent.reset_conversation()
+
         # ------------------------------------------------------------ 說到兩個地方的東西：AI 看到這一句之前程式就看出來，兩邊各是什麼都寫（〈再確認〉）
         def t_sides():
             home, parts, _, reader = roster_world()
@@ -1755,8 +1906,8 @@ def main():
             with open(os.path.join(out, "runs.jsonl"), encoding="utf-8") as f:
                 rows = [json.loads(x) for x in f]
             assert rows and all(r["ok"] for r in rows), [r for r in rows if not r["ok"]]
-            assert {r["group"] for r in rows} == {"原本", "接著問", "沒看過", "問調度", "問別的", "換說法", "第二批", "對不起來", "反過來", "兩件都問", "前面說過", "不該多問", "第三批"}, {r["group"] for r in rows}
-            assert all(r["ai_calls"] == {gate.PROGRAM: 0, gate.MAP: 2}.get(r["want_action"], 1) + r["returns"] for r in rows), \
+            assert {r["group"] for r in rows} == {"原本", "接著問", "沒看過", "問調度", "問別的", "換說法", "第二批", "對不起來", "反過來", "兩件都問", "前面說過", "不該多問", "第三批", "對話裡有"}, {r["group"] for r in rows}
+            assert all(r["ai_calls"] == {gate.PROGRAM: 0, gate.MAP: 2}.get(r["want_action"], 1) + r["returns"] + bool(r["back"]) for r in rows), \
                 [(r["said"], r["ai_calls"], r["returns"]) for r in rows]
             # 說到兩個地方的東西：名字是調度系統的、又說到別的領域管的東西，才多寫一行；別的句子沒有
             crossed = {g: [r["said"] for r in rows if r["group"] == g and r["sides"]] for g in {r["group"] for r in rows}}
@@ -1843,6 +1994,8 @@ def main():
                          ("先查再挑（〈先查〉、〈先查再問〉）：AI 看到這一句之前先查各領域的名單——車、地圖上的點（含「N 號點」）、最近的工作對名字；先前的東西裡沒有的另外一則接在"
                           "人說的那一句後面（原話不改、只說那是什麼），沒有名字、都有的字跟沒查一樣；查到的另外交給領域 session（goal 補出來的也是）、不留在主 session 的對話裡；挑錯了照舊交回重挑；還是挑不出來只有一個"
                           "領域有就直接交給它、好幾個都有只列那幾個；沒有的、讀不到的照實說；等滿了還讀不到的先不再等；「名單：」那一行不給模型看", t_roster),
+                         ("剛查過又問（〈時效〉）：挑了問先前的、那一則是查來的會變的、背景沒有在追它 → 多問一題這一句跟前面的對話是什麼關係：往下交給查它的領域查最新的，回顧照那一則答、寫幾點查的；"
+                          "問不出來照先前的答；不會變的、在追的、同時挑了領域的不問", t_back),
                          ("說到兩個地方的東西（〈再確認〉）：名字是一個領域的、說的卻是另一個領域管的東西（各領域「管的東西」那一行）→ AI 看到這一句時兩邊各是什麼都寫了，格式不變、"
                           "不多叫 AI；挑了另一個領域的，答案下面多一個「看 <名字> 現在怎樣」；只有一邊的跟以前一字不差", t_sides),
                          ("兩件都要做：領域的事與自己做都挑了（或話裡有要寫的檔案）→ 不問人，先交辦（領域 session 看得到那一半不用它做）、報告回來請主 session 做；"

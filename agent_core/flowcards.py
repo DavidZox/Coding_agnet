@@ -19,7 +19,7 @@ import re
 from . import datamap, knowledge
 from .config import FLOWS_NAME
 
-LABELS = ("是什麼", "對象", "重複", "一輪", "一輪的意思", "名字", "計畫", "結束", "提醒", "依據")
+LABELS = ("是什麼", "對象", "重複", "一輪", "一輪的意思", "名字", "計畫", "結束", "整個的說法", "提醒", "依據")
 NEEDED = ("是什麼", "對象")
 HEAD = ["步驟", "等哪一筆", "重複", "意思"]
 MARK = "✓"
@@ -81,15 +81,17 @@ def _check(flow, rows):
             bad.append(f"提醒「{part}」不是步驟表的一步（寫步驟的說法，好幾個用「、」隔開）")
         elif part == says[-1]:
             bad.append(f"提醒不寫最後一步「{part}」（走完了追蹤本來就會說）")
+    whole = [p.strip() for p in flow["lines"].get("整個的說法", "").split("、") if p.strip()]
     flow.update(object=flow["lines"].get("對象"), repeat=flow["lines"].get("重複"), round=flow["lines"].get("一輪"), round_meaning=flow["lines"].get("一輪的意思"),
                 label=found["名字"].groups() if found["名字"] else None, plan=found["計畫"].groups() if found["計畫"] else None,
-                ends=ends, steps=steps, remind=[s for s in says if s in asked])
+                ends=ends, steps=steps, remind=[s for s in says if s in asked], whole=whole)
     return bad
 
 
 def parse(text, path=""):
     """流程卡的原文 → ([{name, path, lines: {標籤: 內容}, object, repeat, round（一輪叫什麼：地圖的節名，沒寫是 None）, round_meaning（一輪的意思）,
-    label、plan: (代碼, 欄位) 或 None, ends: {代碼: 說法}, steps: [{say, codes, repeat, meaning}], remind（可以設提醒的步驟，照表的順序；沒寫是 []）}],
+    label、plan: (代碼, 欄位) 或 None, ends: {代碼: 說法}, steps: [{say, codes, repeat, meaning}], remind（可以設提醒的步驟，照表的順序；沒寫是 []）,
+    whole（人說「整個對象」的字；沒寫是 []）}],
     [寫錯的地方])；寫錯的那一節不收。"""
     _, found = knowledge.sections(text, LABELS)                  # 開頭、一件一節、步驟表、標籤寫錯的指出哪一節：通用的讀法
     flows, problems = [], []

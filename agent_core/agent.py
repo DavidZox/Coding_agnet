@@ -183,6 +183,9 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         self._roster_quiet = {}
         self._task_looked = ""      # 交給領域 session 時另外寫的「名字是什麼」（先查到的；沒經過第一關、沒有名字是空的）
         self._task_sides = None     # 這一句說到兩個地方的東西（gate._gate_sides 的結果）：領域 session 核對出處用
+        # 說過的話是幾點查的（〈時效〉；gate.told_add）：{回覆: {at: 秒, domain: 哪個領域查的}}，只記會變的；_told_from 是這一則照的那幾行的（照先前的答時第一關設）
+        self._told = {}
+        self._told_from = None
 
     # ---------------------------------------------------------------- 🧠 主對話的模型與 thinking（Web Console 的「🧠 模型」）
     def set_main_model(self, model):

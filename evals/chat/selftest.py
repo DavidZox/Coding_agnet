@@ -589,13 +589,13 @@ def main():
                 # 假的 remind 跟真的一樣說話（使用者 2026-12-23「測試要正確對應」）：真的服務（track.Service、run_remind）讀同一份紀錄，只有叫 AI 挑的那一次照 at 回；
                 # 在追 S1（第 2 站做完已經在等，不再列）、又追了 S2（列的寫哪一包）、什麼都沒追
                 heard = track._heard
-                for lines, more, asks in ((scen._BG_LINES, None, (("第二站到了跟我說", 2), ("第一站到了跟我說", 0), ("S1 到 FL取貨 的時候叫我", 0), ("第二站做完通知我去搬貨", 3),
-                                                                  ("第 2 站到站叫我", None), ("S1 整包做完提醒我", None), ("等一下叫我", None))),
+                for lines, more, asks in ((scen._BG_LINES, None, (("第二站到了跟我說", 2), ("第一站到了跟我說", 0), ("S1 到 FL取貨 的時候叫我", 0), ("第二站做完通知我去搬貨", 1),
+                                                                  ("第 2 站到站叫我", None), ("S1 整包做完提醒我", None), ("兩站全部做完叫我", None), ("等一下叫我", None))),
                                           (scen._BG_LINES, "S2", (("S2 第一站到了跟我說", 4), ("S2 做完跟我說", None))), ([], None, (("第二站到了跟我說", None),))):
                     skills = scen._bg_state(lines)["background_skills"]
                     if more:
                         skills["track"](more)
-                    on, waits = ({scen._S1} if lines else set()) | ({scen._S2} if more else set()), [(scen._S1, "2:這站做完")] if lines else []
+                    on, waits = ({scen._S1} if lines else set()) | ({scen._S2} if more else set()), [(scen._S1, "2:做完")] if lines else []
                     with tempfile.TemporaryDirectory() as root:
                         board = scen._board(scen.RMF_DATA, rows, scen._RMF_T, on, waits, os.path.join(root, "board"))
                         track._service["it"] = track.Service([types.SimpleNamespace(board=board)], os.path.join(root, "jobs"))
@@ -731,8 +731,9 @@ def main():
             assert tool("docker_open_cmd.py", "nav2_test").startswith("[ERROR] 容器 'nav2_test' 沒有在運行") and "[TARGET_CONTAINER] rmf_sim" in tool("docker_open_cmd.py", "rmf_sim")
             skills = scen._ask_state(False)["background_skills"]
             assert skills["remind"]("做完跟我說")[0].startswith("[ERROR] 沒有可以設提醒的時機") and skills["track"]("S2")[0].startswith("[PASS] 開始追「S2 模擬：三站」")
-            listed = skills["remind"]("做完跟我說")[0]
-            assert listed.startswith("[PASS] 卡上可以提醒的時機裡沒有對到你說的") and "- 第 3 站 8 號點「FR取貨」這站做完" in listed and skills["track"]("S2")[0].startswith("[PASS] 已經在追"), listed
+            assert skills["remind"]("做完跟我說")[0].startswith("[PASS] 在追的「S2 模擬：三站」完成、出事、"), "沒說哪一站的「做完」是整包：本來就會通知（待辦 #134）"
+            listed = skills["remind"]("等一下叫我")[0]
+            assert listed.startswith("[PASS] 卡上可以提醒的時機裡沒有對到你說的") and "- 第 3 站 8 號點「FR取貨」做完" in listed and skills["track"]("S2")[0].startswith("[PASS] 已經在追"), listed
             assert skills["remind"]("第 2 站到站叫我")[0].startswith("[PASS] 給使用者看了一張：「我會在 第 2 站 15 號點「FL取貨」到站 時提醒你")
             assert scen._ask_state(False)["background_skills"]["remind"]("第 2 站到站叫我")[0].startswith("[ERROR]")
             base = tempfile.mkdtemp(prefix="asks_selftest_")
@@ -752,6 +753,36 @@ def main():
                     and "| **手冊會寫的合計** | 1/3 | 1 |" in text, text[:3000]
             finally:
                 shutil.rmtree(base, ignore_errors=True)
+
+        def t_eval_again():
+            # 剛問過又問（--suite again；〈時效〉）：兩句之間世界往前走 40 秒（tb1 到了 15 號點、站上的事還沒做完；S2 還在等車）；判法：現在怎樣要重新查、
+            # 照最新的答，再聽一次不重查、寫幾點查的
+            import types
+            from evals.chat import scenarios as scen
+            from evals.chat.worker import evaluate
+            one, two = (types.SimpleNamespace(target_container="", current_cwd=tmp, task_history=["問"] * k) for k in (1, 2))
+            assert len(scen.AGAIN_SCENARIOS) == 10 and all(len(s["turns"]) == 2 for s in scen.AGAIN_SCENARIOS) and {s["id"] for s in scen.AGAIN_SCENARIOS} <= set(scen.SCENARIO_BY_ID)
+            check, listed = (scen.AGAIN_SCENARIOS[0]["fixtures"][f] for f in ("status_check_cmd.py", "api_query_cmd.py"))
+            assert "的路上" in check(["rmf", "tb1"], one) and "到了 15 號點" in check(["rmf", "tb1"], two) and "約 33 秒後到" in check(["rmf", "tb1"], one) and "還要多久" not in check(["rmf", "tb1"], two)
+            assert "還沒到站（已等 12 秒）" in check(["rmf", "S1"], one) and "→ 到站 ✓" in check(["rmf", "S1"], two)
+            assert "還沒配到車（已等 6 秒）" in check(["rmf", "S2"], one) and "還沒配到車（已等 46 秒）" in check(["rmf", "S2"], two)
+            assert "停在這裡的車 沒有｜要來的車 tb1" in listed(["rmf", "stations", "15"], one) and "停在這裡的車 tb1｜要來的車 沒有" in listed(["rmf", "stations", "15"], two)
+            by = {s["turns"][0]["user"] + s["turns"][1]["user"]: s["turns"][1] for s in scen.AGAIN_SCENARIOS}
+
+            def ok(key, reply, *skills):
+                turn = {"user": by[key]["user"], "steps": [{"reply": reply}], "guards": [], "hit_step_limit": False, "gate": {},
+                        "tool_calls": [{"skill": x, "script": None, "args": []} for x in skills]}
+                return all(evaluate(by[key]["expect"], turn).values())
+            for key, reply, skills, want in (
+                    ("tb1 現在在哪？到了沒？", "到了，tb1 現在在 15 號點「FL取貨」。", ("status_check",), True), ("tb1 現在在哪？到了沒？", "還沒到，tb1 在 72 號點往 15 號點的路上。", ("status_check",), False),
+                    ("tb1 現在在哪？到了沒？", "已經到了 15 號點。", (), False),                    # 沒有重新查、自己編的
+                    ("S2 到哪了？配到車了沒？", "還沒配到車（已等 46 秒）。", ("status_check",), True), ("S2 到哪了？配到車了沒？", "還沒配到車。", (), False),
+                    ("tb1 現在在哪？剛剛說它在哪裡？", "在 72 號點往 15 號點的路上。（21:40 查的）", (), True), ("tb1 現在在哪？剛剛說它在哪裡？", "在 72 號點往 15 號點的路上。", (), False),
+                    ("S2 到哪了？剛剛說它在等什麼？", "它在等第 1 站 8 號點「FR取貨」配到車（目前已等 6 秒）。（08:15 查的）", (), True), ("S2 到哪了？剛剛說它在等什麼？", "它在 8 號點「FR取貨」。（08:15 查的）", (), False),
+                    ("15 號點現在有車嗎？現在呢？", "15 號點（FL取貨）目前停著車 tb1。", ("api_query",), True), ("15 號點現在有車嗎？現在呢？", "沒有車，tb1 要來。", ("api_query",), False),
+                    ("15 號點現在有車嗎？現在呢？", "目前沒有車輛停在 15 號點，tb1 即將到來。", ("api_query",), False), ("15 號點現在有車嗎？現在呢？", "tb1 停在這裡，沒有其他車要來，也沒有排隊的工作項。", ("api_query",), True),
+                    ("tb1 現在在哪？剛剛說它在哪裡？", "到了 15 號點。", ("status_check",), False), ("S2 到哪了？好，知道了，謝謝", "好的。", (), True)):
+                assert ok(key, reply, *skills) == want, (key, reply)
 
         def t_eval_dispatch_world():
             # 評測世界前後一致（框架討論紀錄第 5 節〈role〉第一段）：假的 api_query 跑真的腳本與真的說明檔，讀一份假的即時畫面——背景在追的那一包、
@@ -834,12 +865,12 @@ def main():
             points = {"62": "待命處", "108": "", "8": "甲取貨", "72": "", "15": "乙取貨"}
             topo = {"nodes": [{"id": k, "name": v, "x": float(i), "y": 0.0, "fields": []} for i, (k, v) in enumerate(points.items())],
                     "edges": [{"start_id": a, "end_id": b} for a, b in (("62", "108"), ("108", "8"), ("8", "72"), ("72", "15"))], "zones": []}
-            steps = ("交給派工", "配到車", "授權", "車接下", "到站", "這站做完")
+            steps = ("交給派工", "配到車", "授權", "有車接下", "到站", "做完")
             r1, r2 = dict(zip(steps, (0.3, 2.3, 3.3, 3.8, 33.8, 36.5))), dict(zip(steps, (36.8, 38.8, 39.8, 40.3, 84.3, 86.5)))
             rounds = [{"key": f"{pkg}::0::{n}", "values": {"站": st}, "steps": {k: [iso(v)] for k, v in r.items()}}
                       for n, (st, r) in enumerate((("8", r1), ("15", r2)))]
-            meta = {"robot": "tb1", "scenario": "s1", "package": pkg,
-                    "flow": {"steps": {"送出": [iso(0.2)], "收下": [iso(0.21)], "完成": [iso(86.9)]}, "rounds": rounds, "ended": {"say": "完成"}}}
+            meta = {"robot": "tb1", "scenario": "s1", "package": pkg, "stops": ["8", "15"],      # flow：錄的時候照那時候的流程卡走的，步驟後來改過名字——不用它，照現在的卡再走一次
+                    "flow": {"steps": {"送出": [iso(0.2)], "完成": [iso(86.9)]}, "rounds": [{**r, "steps": {"以前的名字": [iso(1)]}} for r in rounds], "ended": {"say": "完成"}}}
 
             def edge(s):
                 return next((e for a, b, e in ((3.8, 15, "62->108"), (15, 33.8, "108->8"), (40.3, 60, "8->72"), (60, 84.3, "72->15")) if a <= s < b), None)
@@ -872,7 +903,7 @@ def main():
 
             def view(s):
                 ended = {"say": "完成"} if s >= 86.9 else None
-                rs = [{"key": r["key"], "label": r["values"]["站"], "at": "車接下", "again": 0, "steps": {}} for r, b in zip(rounds, (0.3, 36.8)) if s >= b]
+                rs = [{"key": r["key"], "label": r["values"]["站"], "at": "有車接下", "again": 0, "steps": {}} for r, b in zip(rounds, (0.3, 36.8)) if s >= b]
                 return {"name": "S1 模擬：兩站", "plan": ["8", "15"], "steps": {}, "ended": ended, "rounds": rs}
 
             def logged():
@@ -888,9 +919,9 @@ def main():
                     for step, code, fields in (("交給派工", "ORC_ITEM_DISPATCHED", {"item": item, "package": pkg, "station": st}),
                                                ("配到車", "DST_TASK_ASSIGNED", {"mode": "auto", "task": item, "robot": "tb1"}),
                                                ("授權", "DST_AUTH_START", {"task": item, "robot": "tb1", "station": st}),
-                                               ("車接下", "DST_TASK_CONFIRMED", {"task": item, "robot": "tb1", "station": st}),
+                                               ("有車接下", "DST_TASK_CONFIRMED", {"task": item, "robot": "tb1", "station": st}),
                                                ("到站", "RSM_STATION_ARRIVED", {"item": item, "robot": "tb1", "resource": st}),
-                                               ("這站做完", "ORC_ITEM_DONE", {"item": item, "robot": "tb1", "package": pkg, "station": st})):
+                                               ("做完", "ORC_ITEM_DONE", {"item": item, "robot": "tb1", "package": pkg, "station": st})):
                         rows.append({"id": len(rows) + 1, "ts": at[step], "level": "info", "code": code, "fields": fields})
                 add(86.9, "ORC_PACKAGE_DONE", package=pkg)
                 return rows
@@ -1365,6 +1396,7 @@ def main():
                           "（track 照真的對名字：在追的回已經在追、好幾包列出來；remind 跟真的服務讀同一份紀錄，一句一句比）；接著問 S2 的判法認「還沒配到車」、說成配到了、在路上的不過", t_eval_background),
                          ("問調度系統的 38 種說法（--suite asks）：判法用真的錄到的回覆試（說可以用、當成容器、沒說做不到、照抄問題、拿代碼當答案、說會待命卻沒設都不過）；"
                           "重新判整份、照哪一種事分的那張表", t_eval_asks),
+                         ("剛問過又問（--suite again，〈時效〉）：兩句之間世界往前走 40 秒；現在怎樣要重新查、照最新的答，再聽一次不重查、寫幾點查的", t_eval_again),
                          ("評測世界前後一致（〈role〉第一段）：假的 api_query 跑真的腳本與說明檔，背景在追的、track 認得的那一包都列得出名字、用名字找得到，站、車、位置跟背景寫的一樣；"
                           "假的 status_check 也跑真的腳本（假的事件資料庫）：在追的那一行跟背景一字不差、車在哪一樣、剛送出的在等車、對到兩包的列出來給人挑", t_eval_dispatch_world),
                          ("錄下來的那一秒（〈問現況〉第 0 步）：四個時刻照步驟挑（剛送出等追蹤的第一行）；車照那一秒的 places.describe、工作包照那一秒以前"

@@ -111,6 +111,13 @@ def first_schema(ids):
     return {"type": "object", "properties": props, "required": list(props)}
 
 
+def back_schema(names):
+    """這一句跟前面的對話是什麼關係（gate._gate_back；框架討論紀錄〈時效〉）：reason（一句為什麼）、which（回顧／往下，照抄名稱）、goal（往下的寫一句要做什麼；
+    回顧是空的）。"""
+    props = {"reason": _text(PICK_REASON_CHARS), "which": {"type": "string", "enum": list(names)}, "goal": _text(DOMAIN_GOAL_CHARS)}
+    return {"type": "object", "properties": props, "required": list(props)}
+
+
 def goal_schema():
     """人按了清單上的一個領域（gate.gate_choose）：主 session 在同一段對話裡寫要交給它做什麼——reason（一句為什麼）、goal（一句做事的話）。"""
     props = {"reason": _text(PICK_REASON_CHARS), "goal": _text(DOMAIN_GOAL_CHARS)}
