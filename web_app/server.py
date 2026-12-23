@@ -1,16 +1,19 @@
 """HTTP 伺服器：路由（/、/api/*、/static/vision/*）、NDJSON 串流（EventStream）與主程式 main()（追蹤的背景在這裡開：track.py）。"""
 import json
 import os
+import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from vision import VisionError
 from vision.web import static_file as vision_static_file
+from agent_core.stopping import Stopped
 from agent_core.turn import after_turn_compression
 from . import track
 from .commands import handle_slash_command, SLASH_COMMANDS
 from .flows import (
     answer_domain_turn,
     _run_vision_subsession,
+    _ui,
     apply_decision,
     build_stats,
     DEFAULT_VISION_PROMPT,
@@ -21,6 +24,7 @@ from .flows import (
 )
 from .state import (
     agent,
+    clear_pending,
     lock,
     pending,
     state,
@@ -128,6 +132,15 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             )
         self._finish(stream, awaiting_decision)
 
+    def _stopped(self, stream):
+        """使用者按了中止（agent_core/stopping.py）：收好這一回合，寫做到哪裡；在等的決策一起取消，接著可以問下一句。"""
+        text = agent.stopped()
+        clear_pending()
+        _ui(stream)                         # 停之前在背景開始的（追蹤、提醒）照樣畫出來：已經做了
+        stream.append({"channel": "stopped", "text": text})
+        agent.case_end()
+        self._finish(stream, False)
+
     def do_GET(self):
         if self.path == "/":
             body = HTML_PAGE.encode("utf-8")
@@ -206,6 +219,11 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             ok = agent.case_feedback(str(data.get("id") or ""), bool(data.get("good")), str(data.get("text") or ""))
             self._send_json({"ok": True} if ok else {"error": "找不到這一句的紀錄"}, status=200 if ok else 404)
             return
+        if self.path == "/api/stop":
+            # ⏹ 中止（待辦 #144）：正在做的那一回合拿著對話的 lock，這裡不進 lock、只設旗子，那一回合自己停下來收尾
+            agent.stop_event.set()
+            self._send_json({"ok": True})
+            return
         if self.path.startswith("/api/vision/"):
             self._handle_vision(self.path[len("/api/vision/"):])
             return
@@ -214,6 +232,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             return
         data = self._read_json()
         with lock:
+            agent.stop_event = threading.Event()        # 這一回合的：上一回合按的中止不算到這一回合
             stream = self._begin_stream()
             # ⏳ 執行中的進度（提煉、領域 session、低階執行器）：推到右欄
             agent.progress_callback = lambda text: stream.append({"channel": "progress", "text": text})
@@ -224,6 +243,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                     self._handle_gate(data, stream)
                 else:
                     self._handle_decision(data, stream)
+            except Stopped:
+                self._stopped(stream)
             except Exception as e:
                 # 串流 header 已送出，無法再改 HTTP 狀態碼，改以 error 訊息
                 # 告知前端；同時把 traceback 印在伺服器端方便除錯。

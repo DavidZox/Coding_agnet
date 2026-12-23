@@ -17,7 +17,7 @@ import time
 from . import handbook
 from .config import CASES_DIRNAME, DOMAIN_JOBS_DIRNAME, GATE_JOBS_DIRNAME, TOOL_RESULTS_DIRNAME
 
-ASKED, MISSING, UNCHECKED, UNDONE = "列按鈕問了人", "有查不到的", "有沒過核對的", "沒做完"     # flags
+ASKED, MISSING, UNCHECKED, UNDONE, STOPPED = "列按鈕問了人", "有查不到的", "有沒過核對的", "沒做完", "使用者中止"     # flags
 CASE_ID = re.compile(r"\d{8}_\d{6}(_\d+)?")             # 編號（網頁按 👍／👎 帶回來的只收這種寫法：會拿來組路徑）
 
 

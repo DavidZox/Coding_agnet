@@ -29,6 +29,7 @@ _model_note = agent.load_model_settings(_installed_models())
 if _model_note:
     print(f"🧠 {_model_note}")
 agent.reset_conversation()
+agent.stop_event = threading.Event()        # ⏹ 網頁可以中止正在做的事（agent_core/stopping.py）：每一回合換一個新的（server.do_POST），/api/stop 設它
 
 from . import track  # noqa: E402  （track 要用的時候才讀 agent：不會循環）
 track.register(agent)   # 追蹤、提醒這兩個技能在網頁的背景跑（〈mc1〉）；主對話的背景現況也從那裡讀

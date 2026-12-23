@@ -2161,6 +2161,159 @@ def main():
             finally:
                 httpd.shutdown()
 
+        # ------------------------------------------------------------ 中止這一回合（待辦 #144）
+        def t_stop():
+            # ⏹ 中止（agent_core/stopping.py）：AI 正在寫的馬上停、連線關掉；正在跑的技能跑完才停、下一個不做；對話裡留人說的那一句與做到哪裡，接著問照常。
+            # 沒有登記中止的（CLI、評測）照舊直接叫模型；背景壓縮不受影響
+            from http.server import ThreadingHTTPServer
+            from web_app import server
+            from agent_core import cases, stopping
+            closed, part = [], lambda text, think=None, **k: {"message": {"content": text, **({"thinking": think} if think else {})}, **k}
+
+            def stream(*parts, more=False):
+                """假的串流：給完 parts，more 是一直寫下去；連線關掉（或寫完）記進 closed。"""
+                try:
+                    yield from parts
+                    while more:
+                        time.sleep(0.01)
+                        yield part("字")
+                finally:
+                    closed.append(1)
+
+            def until(ready, what, sec=5):
+                t0 = time.time()
+                while not ready():
+                    assert time.time() - t0 < sec, what
+                    time.sleep(0.01)
+            got = stopping.collect(stream(part("你", "想"), part("好"), part("", done=True, prompt_eval_count=7, eval_count=2)), threading.Event())
+            assert got == {"message": {"role": "assistant", "content": "你好", "thinking": "想"}, "done": True, "prompt_eval_count": 7, "eval_count": 2}, ("跟不串流一樣的一份", got)
+            whole = part("整份")
+            assert stopping.collect(whole, threading.Event()) is whole
+            saved, hold = agent.stop_event, threading.Event()
+
+            def stopped_in(chat, after=0.2):
+                """叫一次模型、after 秒後按中止 → 花了幾秒停下來。"""
+                ollama.chat, agent.stop_event = chat, threading.Event()
+                threading.Timer(after, agent.stop_event.set).start()
+                t0 = time.time()
+                try:
+                    agent._model(model="m")
+                except stopping.Stopped:
+                    return time.time() - t0
+                raise AssertionError("沒有停下來")
+            try:
+                agent.stop_event, ollama.chat = None, lambda **kw: kw
+                assert agent._model(model="m") == {"model": "m"}, "沒有登記中止的：照舊直接叫、不串流"
+                closed.clear()
+                assert stopped_in(lambda **kw: stream(more=kw["stream"])) < 0.8
+                until(lambda: closed, "連線要關掉：Ollama 才不會繼續寫")
+                assert stopped_in(lambda **kw: hold.wait(8) or whole) < 0.8, "一個字都還沒寫（還在讀上下文）：一樣馬上停"
+                try:
+                    agent._model(model="m")
+                    raise AssertionError("按了中止之後不能再叫模型")
+                except stopping.Stopped:
+                    pass
+                agent._compress_thread, ollama.chat = threading.current_thread(), lambda **kw: whole
+                assert agent._model(model="m") is whole, "背景壓縮不是這一回合的事"
+                agent._compress_thread, agent.stop_event = None, threading.Event()
+
+                def broken(**kw):
+                    raise ConnectionError("連不上（測試）")
+                ollama.chat = broken
+                try:
+                    agent._model(model="m")
+                    raise AssertionError("叫不到模型的原因要照舊丟出來")
+                except ConnectionError:
+                    pass
+
+                # 真的網頁伺服器：一條送出、另一條按中止
+                httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.ConsoleHandler)
+                threading.Thread(target=httpd.serve_forever, daemon=True).start()
+                url = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+                def post(path, body):
+                    req = urllib.request.Request(url + path, data=json.dumps(body, ensure_ascii=False).encode("utf-8"), headers={"Content-Type": "application/json"})
+                    with urllib.request.urlopen(req, timeout=30) as r:
+                        return [json.loads(x) for x in r.read().decode("utf-8").splitlines() if x.strip()]
+                began = threading.Event()
+                waits = lambda out: lambda m: began.set() or hold.wait(10) or out          # 叫到這裡就卡住，等人按中止
+
+                def stop_during(said, chat):
+                    """送出 said，叫到卡住的那一次就按中止 → (網頁收到的事件, 最後一行 done, 按了之後幾秒結束)。"""
+                    began.clear()
+                    ollama.chat, box = chat, {}
+                    th = threading.Thread(target=lambda: box.update(got=post("/api/send", {"message": said})))
+                    th.start()
+                    assert began.wait(10), "沒有叫到卡住的那一次"
+                    t0 = time.time()
+                    assert post("/api/stop", {}) == [{"ok": True}]
+                    th.join(5)
+                    assert "got" in box, "按了中止沒有結束"
+                    return [m["event"] for m in box["got"] if m["type"] == "event"], box["got"][-1], time.time() - t0
+                try:
+                    agent.reset_conversation()
+                    # 第一關就停：什麼都還沒做；人說的那一句留在對話裡，後面系統寫使用者中止了
+                    events, done, sec = stop_during("看一下 zq_pkg", FakeChat(gate=[waits(None)]))
+                    assert sec < 1.5 and [e["text"] for e in events if e["channel"] == "stopped"] == ["已中止，還沒有做任何事。"] and done["type"] == "done" and not done["awaiting_decision"], (sec, events)
+                    assert [(m["role"], m["content"][:9]) for m in agent.messages[1:]] == [("user", "看一下 zq_pk"), ("system", "使用者按了中止：上")], agent.messages[1:]
+                    # 接著問下一句照常
+                    ollama.chat = fake = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT), reply="你好！")])
+                    assert replies([m["event"] for m in post("/api/send", {"message": "你好"}) if m["type"] == "event"]) == ["你好！"]
+                    assert "使用者按了中止" in "".join(m["content"] for m in fake.first("gate")["messages"]), "AI 知道上一件沒有做完"
+                    # 做了一步才停：寫做到哪裡；這一句記一行、標使用者中止
+                    events, _, _ = stop_during("列出這個資料夾", FakeChat(gate=[lambda m: pick(opt(gate.OWN), command=("scripts/ls_cmd.py", "."))], main=[waits(say("好。"))]))
+                    assert [e["text"] for e in events if e["channel"] == "stopped"] == ["已中止，做到這裡：list_dir .。"] and "做到這裡：list_dir ." in agent.messages[-1]["content"], (events[-2:], agent.messages[-1])
+                    line = agent._case_lines(last_job()["id"])[-1]
+                    assert cases.STOPPED in line["flags"] and line["reply"].startswith("已中止"), line
+                    # 領域 session 做到一半：那一份紀錄寫明停了，不會一直是進行中
+                    stop_during("找 alpha 在哪", FakeChat(gate=[lambda m: pick(opt(gate.TASK, domain="repo_analysis"), goal="找 alpha 在哪")], session=[waits(None)]))
+                    jobs = os.path.join(tmp, "logs", "domain_jobs")
+                    with open(os.path.join(jobs, max(os.listdir(jobs), key=lambda j: os.path.getmtime(os.path.join(jobs, j))), "job.json"), encoding="utf-8") as f:
+                        assert json.load(f)["status"] == "cancelled"
+                    # 技能正在跑：等它跑完（不從中間切）、下一次不叫 AI
+                    ran, real_exec = [], agent._run_script_process
+                    agent._run_script_process = lambda *a: began.set() or time.sleep(0.6) or ran.append(a[0]) or "[PASS] 做完了"
+                    try:
+                        chat = FakeChat(gate=[lambda m: pick(opt(gate.OWN), command=("scripts/ls_cmd.py", "."))], main=[say("不該叫到")])
+                        events, _, sec = stop_during("再列一次", chat)
+                        assert ran == ["ls_cmd.py"] and chat.roles() == ["gate"] and "做到這裡：list_dir ." in events[-1]["text"], (ran, chat.roles(), events[-1])
+                    finally:
+                        agent._run_script_process = real_exec
+                    # 沒有在做事時按：什麼都不影響，下一句照常
+                    assert post("/api/stop", {}) == [{"ok": True}]
+                    ollama.chat = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT), reply="在。")])
+                    assert replies([m["event"] for m in post("/api/send", {"message": "在嗎"}) if m["type"] == "event"]) == ["在。"]
+                    # 網頁本身（這台有 Chrome 時）：送出之後按鈕變成「⏹ 中止」，再按一次就停；停了變回「送出」、對話裡寫中止了，接著打字照常
+                    from evals import browser
+                    chrome = browser.chrome_path()
+                    if chrome is None:
+                        print("   （這台沒有 Chrome：t_stop 的網頁本身那一段略過）")
+                    else:
+                        page = browser.Page(chrome, os.path.join(tmp, "browser_stop"))
+                        try:
+                            page.go(url, ready="typeof sendMessage === 'function'")
+                            began.clear()
+                            ollama.chat = FakeChat(gate=[waits(None)])
+                            page.js("msgBox.value = '看一下 zq_pkg'; sendBtn.click(); 1")
+                            assert began.wait(10)
+                            page.until("sendBtn.textContent === '⏹ 中止' && !sendBtn.disabled && msgBox.disabled", what="送出之後按鈕變成中止")
+                            page.js("sendBtn.click(); 1")
+                            page.until("sendBtn.textContent === '送出' && !msgBox.disabled && [...chatLog.querySelectorAll('.entry.system')].some(e => e.textContent.includes('已中止，還沒有做任何事'))", what="停了變回送出")
+                            ollama.chat = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT), reply="還在。")])
+                            page.js("msgBox.value = '還在嗎'; sendBtn.click(); 1")
+                            page.until("[...chatLog.querySelectorAll('.entry.assistant')].some(e => e.textContent.includes('還在。')) && sendBtn.textContent === '送出'", what="接著問照常")
+                        finally:
+                            page.close()
+                finally:
+                    hold.set()
+                    httpd.shutdown()
+            finally:
+                hold.set()
+                agent.stop_event, agent._compress_thread = saved, None
+                agent.set_current_task("（清掉）")
+                agent.reset_conversation()
+                agent.pop_notices()
+
         # ------------------------------------------------------------ 真模型量測（evals/gate/run.py）本身
         def t_run():
             out = os.path.join(tmp, "run_fake")
@@ -2282,6 +2435,8 @@ def main():
                          ("每一句存一筆：原話、目錄、清單、第一次回覆（挑的、為什麼、原文）、決定、手冊拓樸與提示（三份）的版本、模型；calls.jsonl 每一次送出的全文", t_log),
                          ("一句話一份（〈成長〉）：從第一關到最後的回覆串成一行、👍／👎 記在同一個編號、列按鈕問人與 👎 的整包過程留下來；不叫 AI、不進對話；寫不進去照樣回答；"
                           "網頁的 👍／👎 在最後那一則回覆下面", t_cases),
+                         ("⏹ 中止（待辦 #144）：AI 正在寫的馬上停、連線關掉，正在跑的技能跑完才停、下一個不做；對話裡留那一句與做到哪裡，接著問照常；領域 session 的紀錄寫明停了；"
+                          "沒有登記中止的（CLI、評測）照舊；無頭的 Chrome 真的按：送出變成中止、停了變回送出", t_stop),
                          ("真模型量測（run.py）本身：假的 AI 照答案挑、照答案指那一行，每一句都對；交回重挑走過一次、記第一次挑的；程式照做的不叫 AI、每一次存一筆；"
                           "判分指出哪裡不對；沒看過的說法不在手冊裡", t_run)]:
             check(name, fn)

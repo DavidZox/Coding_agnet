@@ -41,6 +41,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 網頁的「⏹ 中止」（2026-12-23，第六十二次）：自我測試 `--save-baseline <20261223_194120_phase_check> --only gate_selftest`（第一關 21 → 22：加了 t_stop——AI 正在寫的馬上停、技能跑完才停、停了接著問、Chrome 真的按）。真模型的基準沒動：評測不走這一條路（沒有登記中止）。
 - 每個領域都有名單、調度系統手冊第二部分（2026-12-23，第六十二次）：自我測試 `--save-baseline <20261223_175803_phase_check> --only gate_selftest,domain_selftest`（第一關 19 → 21：加了 t_lister——容器、檔案的名單是現成的唯讀技能，t_handbook_turn——照手冊「人問的事」做的整條路；
   領域 95 → 97：加了 t_handbook_asks——手冊第二部分的讀法、寫錯的指出來，t_handbook_book——挑一節、照做、回答與核對，假的第二個系統照樣能用）。真模型的基準沒動：在複本照框架討論紀錄〈…開始做（第六十二次）〉的規則量過（設計筆記 2.266、2.267）。
 - 〈再確認〉的補法（2026-12-23，第五十七～六十次）：自我測試 `--save-baseline <20261223_075904_phase_check> --only domain_selftest`（領域 94 → 95：加了 t_other_source——一句話說到兩個地方的東西，回答說到另一個領域的東西、出處卻都是查名字那個領域的，交回改一次；流程卡的意思、進度先說現在、還要多久、字的意思、再問一次填名稱、站點清單先寫車補進原來的那幾項，數量不變）。

@@ -235,7 +235,7 @@
     </div>
     <button class="secondary" id="attach-btn" title="附加影像：框選畫面或選擇檔案" onclick="toggleAttachMenu()">📷</button>
     <textarea id="msg" placeholder="問調度系統的事（例如：這個工作包做到哪了？某台車現在在哪？最近有沒有警告？）；打「/」選功能開關或直接叫技能（Enter 送出，Shift+Enter 換行；📷 可附加影像）"></textarea>
-    <button id="send-btn" onclick="sendMessage()">送出</button>
+    <button id="send-btn" onclick="sendOrStop()">送出</button>
     <input type="file" id="file-input" accept="image/*" multiple style="display:none">
   </div>
 </footer>
@@ -343,6 +343,8 @@ function renderEvents(events) {
       }
     } else if (ev.channel === 'check') {
       renderEntry(chatLog, 'system', '🔎 系統核對', ev.text);
+    } else if (ev.channel === 'stopped') {
+      renderEntry(chatLog, 'system', '⏹ 中止', ev.text);
     } else if (ev.channel === 'case') {
       showFeedback(ev.id);
     } else if (ev.channel === 'gate') {
@@ -412,10 +414,22 @@ function updateStatus(stats) {
   if (stats.attachments === 0) clearAttachStrip();
 }
 
+// 處理中「送出」就是「⏹ 中止」（待辦 #144）：按了伺服器停下來（AI 正在寫的馬上斷，技能等正在跑的那一個跑完），停好了這一次串流自己結束
+let working = false;
 function setBusy(busy) {
-  sendBtn.disabled = busy;
+  working = busy;
+  sendBtn.textContent = busy ? '⏹ 中止' : '送出';
+  sendBtn.classList.toggle('danger', busy);
+  sendBtn.disabled = false;
   msgBox.disabled = busy;
   attachBtn.disabled = busy;
+}
+
+function sendOrStop() {
+  if (!working) return sendMessage();
+  sendBtn.disabled = true;
+  sendBtn.textContent = '停止中…';
+  return fetch('/api/stop', { method: 'POST' }).catch(e => { renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e); setBusy(true); });
 }
 
 function showDecisionBar(pendingMode) {

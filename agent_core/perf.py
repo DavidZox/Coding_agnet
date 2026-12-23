@@ -1,4 +1,4 @@
-"""PerfMixin：每次模型呼叫的耗時記錄（logs/perf.jsonl）與包一層 ollama.chat 的 _timed_chat。
+"""PerfMixin：每次模型呼叫的耗時記錄（logs/perf.jsonl）與包一層的 _timed_chat。
 
 為什麼要記：Ollama 回報的 prompt_eval_count 在 KV cache 命中時仍是完整的 prompt 長度（已實測），看不出 cache
 有沒有命中；prompt_eval_duration 才看得出來——命中時只算新增的那一段，毫秒數會小很多。主對話的每一筆另外記
@@ -7,7 +7,6 @@
 import json
 import os
 import time
-import ollama
 from .config import PERF_LOG, PERF_LOG_ENABLED
 
 
@@ -21,11 +20,11 @@ def _ms(ns):
 class PerfMixin:
 
     def _timed_chat(self, kind, perf=None, **kwargs):
-        """獨立 session（tool_summary、recall 與它們的 worker／整合、compress、skill_draft…）呼叫模型都走這裡：照常呼叫 ollama.chat，
+        """獨立 session（tool_summary、recall 與它們的 worker／整合、compress、skill_draft…）呼叫模型都走這裡：照常呼叫模型（stopping._model：按了中止就停），
         再把 Ollama 回報的計量記進 perf.jsonl（perf＝另外要記的欄位，例如提煉的 job、第幾段）。主對話在 _chat_once 另外記
         （要多記 system prompt 有沒有變）。"""
         t0 = time.time()
-        res = ollama.chat(**kwargs)
+        res = self._model(**kwargs)
         self._perf_record(kind, res, kwargs.get("model"), wall_ms=round((time.time() - t0) * 1000, 1), **(perf or {}))
         self._side_calls_since_main += 1
         return res

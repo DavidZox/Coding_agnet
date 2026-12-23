@@ -291,7 +291,8 @@ class DispatchMixin:
 
     def _exec_script(self, script_name, script_path, clean_args, extra_env=None):
         """執行一支腳本、回傳 output_text；不記軌跡、不同步狀態（呼叫端負責）。不讀標準輸入（腳本若等人輸入會直接讀到結尾，不會卡住）；
-        extra_env 是額外的環境變數。工作目錄不能用時不執行、回 [ERROR]（_usable_cwd）。"""
+        extra_env 是額外的環境變數。工作目錄不能用時不執行、回 [ERROR]（_usable_cwd）。使用者按了中止的不執行（stopping.stop_check）。"""
+        self.stop_check()
         bad_cwd = self._usable_cwd()
         if bad_cwd:
             return bad_cwd

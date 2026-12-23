@@ -2,7 +2,6 @@
 import hashlib
 import json
 import time
-import ollama
 from . import prompt_files
 from .config import NUM_CTX, TASK_HISTORY_KEEP
 from .gate import DIRECT
@@ -169,7 +168,7 @@ class ConversationMixin:
         每次呼叫記一筆 perf.jsonl（_perf_record）：system prompt 跟上一次比有沒有變、歷史有沒有被清除或壓縮改寫、
         中間跑了幾次獨立 session——這三件事決定 KV cache 能命中多少，prompt_ms 會反映出來。"""
         t0 = time.time()
-        response = ollama.chat(
+        response = self._model(
             model=self.model,
             messages=snapshot,
             # 回覆協議：{thought, reply, action}（同一回合後面的回覆；agent_core/gate.py）：挑了「一般對話」的不能用技能；這一回合交辦過才可以再交辦；

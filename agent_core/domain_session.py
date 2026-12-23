@@ -49,6 +49,7 @@ from .config import (DOMAIN_GAP_CHECKS_MAX, DOMAIN_JOBS_DIRNAME, DOMAIN_JOBS_KEE
 from .jobstore import JobStore
 from .protocol import CANNOT, no_answer, parse_answers, tool_result_message
 from .schemas import DOMAIN_REPLY_CHARS, domain_form_schema, domain_session_schema, handbook_answer_schema, handbook_pick_schema
+from .stopping import Stopped
 from .turn import _content_for_context
 
 STATES = ("domains", "skill", "report")
@@ -221,8 +222,17 @@ class DomainSession:
                                    + ([job["context"]["text"]] if job["context"] else []))
         self.store.save(job)
         self._note(jid, f"🧭 領域 session 開始：{job['goal'][:80]}")
-        done = self._book(job, home) if home and (self.reg["domains"].get(home["domain"]) or {}).get("asks") else None
-        return done or self._loop(job)
+        return self._go(job, lambda: (self._book(job, home) if home and (self.reg["domains"].get(home["domain"]) or {}).get("asks") else None) or self._loop(job))
+
+    def _go(self, job, run):
+        """做到完（run）；使用者中途按了中止的，紀錄寫明停了（不會一直是進行中），照舊往外丟。"""
+        try:
+            return run()
+        except Stopped:
+            job.update(status="cancelled", need_user=None, updated=_now())
+            self.store.save(job)
+            self._note(job["id"], "🧭 使用者按了中止")
+            raise
 
     # ---------------------------------------------------------------- 領域手冊：人問的事
     def _book(self, job, home):
@@ -417,12 +427,8 @@ class DomainSession:
         if job.get("asked"):
             job["asked"][-1].update(approve=bool(approve), answered=_now())
         job.update(status="running", need_user=None)
-        pending = need["pending"]
-        if approve:
-            self._tool(job, pending, approved=True, guarded=True)
-        else:
-            self._tool(job, pending, output=self.agent.guard_denied_text(need["guard"]), guarded=True)
-        return self._loop(job)
+        how = {"approved": True} if approve else {"output": self.agent.guard_denied_text(need["guard"])}
+        return self._go(job, lambda: self._tool(job, need["pending"], guarded=True, **how) or self._loop(job))
 
     def cancel(self, jid):
         """使用者取消確認關卡：照做到的收尾（報告寫明停在哪一步）。"""

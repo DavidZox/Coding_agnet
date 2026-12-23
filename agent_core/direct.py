@@ -280,6 +280,7 @@ class DirectMixin:
     def run_background(self, name, raw):
         """交給網頁登記的那一段（background_skills[名字](參數的原文) → (給 AI／人看的文字, 網頁的事件)）；結果照樣存成 #編號，網頁的事件放進
         pop_ui_events（交辦的領域 session 叫的也一樣：網頁在這一輪結束時拿出來畫）。CLI 沒有登記：照實說。"""
+        self.stop_check()
         handler = self.background_skills.get(name)
         if handler is None:
             text = (f"[ERROR] {name} 在網頁的背景跑（規格寫了 background），這裡沒有那個背景（CLI 沒有）。"

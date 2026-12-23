@@ -20,7 +20,7 @@ harness 送給模型的字都在這裡：改字不用改程式，存檔之後下
 | `harness/direct.md` | 對話框直接叫技能（「/<技能名> <參數>」，〈mc1〉）跑了之後寫進主對話紀錄的那一則 | `direct.py` |
 | `harness/tool_results.md` | 每一則工具結果的框架句、使用者捨棄結果的通知、沒有提煉時只給成功／失敗的那一則 | `protocol.tool_result_message`、`turn.py` |
 | `harness/skill_docs.md` | 用技能名稱當 action 時，規格前面那句「這一輪只是載入規格、下一輪要做什麼」 | `dispatch.py` |
-| `harness/reminders.md` | 程式核對後的提醒：同樣的動作一直失敗、沒動作卻說做了或說要做、空白回覆、寫到長度上限被截斷（`reply_cut`）；截斷的欄位後面接的說明（`cut_mark`） | `turn_guard.py`、`conversation.ask_ai`、`protocol.drop_cut` |
+| `harness/reminders.md` | 程式核對後的提醒：同樣的動作一直失敗、沒動作卻說做了或說要做、空白回覆、寫到長度上限被截斷（`reply_cut`）；截斷的欄位後面接的說明（`cut_mark`）；使用者按了中止時留在對話裡的那一句（`stopped`） | `turn_guard.py`、`conversation.ask_ai`、`protocol.drop_cut`、`stopping.stopped` |
 | `harness/followup.md` | 提煉結果最後的下一步建議（還要哪幾份存檔、沒讀到的段落、缺口、已經回答） | `tool_summary._followup_guidance` |
 | `harness/extract_anchor.md` | 交給提煉的「使用者想知道什麼」：這一步的目的、recall 的問題與每份存檔的背景 | `tool_summary.py` |
 | `harness/anchor.md` | 交給獨立 session 的「使用者的目標」（Objective、最新一句、任務線） | `prompt._build_task_anchor_text` |
