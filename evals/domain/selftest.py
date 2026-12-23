@@ -4476,25 +4476,24 @@ def main():
                         return json.dumps(text, ensure_ascii=False)
                     try:
                         page.go(url, ready=f"{entries}.length === 1")
-                        assert page.js(entries) == [["📍 追蹤中", lines_now()[tid]["line"], "inline-block"]] and page.js(shown) == [jam, remind_text], \
+                        assert page.js(entries) == [["追蹤中", lines_now()[tid]["line"], "inline-block"]] and page.js(shown) == [jam, remind_text], \
                             ("打開網頁：在追的一則、通知與提醒各一則", page.js(entries), page.js(shown))
                         words = page.js("chatLog.querySelector('.entry.track .track-words').textContent")
                         assert words == "\n".join(lines_now()[tid]["notes"]) and "字的意思：" in words and words.startswith("還要多久："), ("進度下面寫還要多久與這一步的字是什麼意思（跟 AI 看到的同一份）", words)
-                        # 2026-12-18 整理：數據分析的 📊（分頁與按鈕）拿掉了，看圖的 📷 留著；右欄可以放大、縮小（看工具回傳）
-                        assert page.js("!document.body.innerText.includes('📊') && document.getElementById('attach-btn').textContent") == "📷", \
-                            ("📊 拿掉、📷 留著", page.js("document.body.innerText.includes('📊')"))
+                        # 看圖的按鈕留著；右側可以放大、縮小（看查到的原文）
+                        assert page.js("document.getElementById('attach-btn').textContent") == "附圖", "看圖的按鈕留著"
                         widen = "[document.getElementById('right-panel').classList.contains('wide'), document.getElementById('widen-btn').textContent]"
                         page.js("document.getElementById('widen-btn').click(); 1")
-                        assert page.js(widen) == [True, "⇔ 縮小"], ("右欄放大", page.js(widen))
+                        assert page.js(widen) == [True, "縮小"], ("右欄放大", page.js(widen))
                         page.js("document.getElementById('widen-btn').click(); 1")
-                        assert page.js(widen) == [False, "⇔ 放大"], ("右欄縮小", page.js(widen))
-                        # 對話：網頁上打一般的一句，送到伺服器、AI（假的模型）回答，對話欄多「你」與「AI」兩則；追蹤那一則照舊在
+                        assert page.js(widen) == [False, "放大"], ("右欄縮小", page.js(widen))
+                        # 對話：網頁上打一般的一句，送到伺服器、AI（假的模型）回答，對話欄多「你」與「AI Agent」兩則；追蹤那一則照舊在
                         ollama.chat = FakeChat(main=[say("網頁上的對話照樣通。")])
                         talks = "[...chatLog.querySelectorAll('.entry.user, .entry.assistant')].map(e => [e.children[0].textContent, e.children[1].textContent])"
                         n_talk = len(page.js(talks))
                         page.js("msgBox.value = '網頁上問一句'; sendMessage(); 1")
                         got = page.until(f"{talks}.length === {n_talk + 2} && {talks}", what="網頁上的對話")
-                        assert got[-2:] == [["你", "網頁上問一句"], ["AI", "網頁上的對話照樣通。"]] and len(page.js(entries)) == 1, \
+                        assert got[-2:] == [["你", "網頁上問一句"], ["AI Agent", "網頁上的對話照樣通。"]] and len(page.js(entries)) == 1, \
                             ("網頁上的對話：你說的、AI 回的都在對話欄", got[-2:])
                         now[0] = 36.0                                                  # 伺服器照現在算的「等了幾秒」變了：同一則跟著變
                         page.until(f"{entries}.length === 1 && {entries}[0][1] === {js_text(lines_now()[tid]['line'])}", what="同一則照讀到的更新")
@@ -4506,17 +4505,17 @@ def main():
                         page.js("document.querySelectorAll('#track-cands button')[0].click(); 1")
                         two = page.until(f"{entries}.length === 2 && !trackBar.classList.contains('show') && {entries}", what="點了：開始那一張")
                         picked = next(t for t in lines_now().values() if t["key"] == many["choices"][0]["key"])
-                        assert two[1] == ["📍 追蹤中", picked["line"], "inline-block"] and picked["line"].startswith(f"「{picked['name']}」"), two
-                        # 用說的設提醒（〈st4r2〉規則 2）：打「/remind …」→ 對話裡「對嗎？」與按鈕，沒按之前一個都沒在等；按「對」→「⏰ 等」那一行（原話跟著存）；
+                        assert two[1] == ["追蹤中", picked["line"], "inline-block"] and picked["line"].startswith(f"「{picked['name']}」"), two
+                        # 用說的設提醒（〈st4r2〉規則 2）：打「/remind …」→ 對話裡「對嗎？」與按鈕，沒按之前一個都沒在等；按「對」→「等：…」那一行（原話跟著存）；
                         # AI 回的不能用 → 照實說、列全部還沒到的按鈕（不擋）、給照卡的通用說法，點一個就等那一個；AI 挑的 → 也給通用的說法，點下面別的 →
-                        # 等的是點的那一個；程式對不出時右欄寫一行；主對話的紀錄只多你打的那一句與結果（〈mc1〉）。每一次試完 ✖ 取消（下面點按鈕的那一段照舊）
+                        # 等的是點的那一個；程式對不出時右欄寫一行；主對話的紀錄只多你打的那一句與結果（〈mc1〉）。每一次試完按「不用了」取消（下面點按鈕的那一段照舊）
                         cards = "[...chatLog.querySelectorAll('.entry.track')]"
                         waits = f"[...{cards}[1].querySelectorAll('.track-remind')].map(r => r.firstChild.textContent)"
-                        ask_cards = ("[...chatLog.querySelectorAll('.entry.system')].filter(e => e.children[0].textContent === '⏰ 提醒')"
+                        ask_cards = ("[...chatLog.querySelectorAll('.entry.system')].filter(e => e.children[0].textContent === '提醒')"
                                      ".map(e => e.children[1].textContent)")
                         bar_now = ("remindBar.classList.contains('show') && [document.getElementById('remind-head').textContent, "
                                    "...[...document.querySelectorAll('#remind-opts button')].map(b => b.textContent)]")
-                        noted = "[...toolLog.querySelectorAll('.entry.progress')].map(e => e.children[1].textContent).filter(t => t.startsWith('⏰'))"
+                        noted = "[...toolLog.querySelectorAll('.entry.progress')].map(e => e.children[1].textContent).filter(t => t.startsWith('程式對不出'))"
                         name, m1 = picked["name"], "第 1 架位 D-1 號點「月台」"
                         hint = "卡上可以提醒的是每一架位的「揀貨」「裝箱」；要別的時機可以再說一次，例：「/remind 第幾架位揀貨」"
                         talk_before = list(agent.messages)
@@ -4528,42 +4527,42 @@ def main():
 
                         def press(k, want, said_text):
                             page.js(f"document.querySelectorAll('#remind-opts button')[{k}].click(); 1")
-                            assert page.until(f"!remindBar.classList.contains('show') && {waits}.length === 1 && {waits}", what="按了：等") == [f"⏰ 等：{want}"]
+                            assert page.until(f"!remindBar.classList.contains('show') && {waits}.length === 1 && {waits}", what="按了：等") == [f"等：{want}"]
                             r = lines_now()[picked["id"]]["reminders"]
                             assert [(x["text"], x["status"], x["said"]) for x in r] == [(want, "waiting", said_text)], r
                             page.js(f"{cards}[1].querySelector('.track-remind button').click(); 1")
-                            page.until(f"{waits}.length === 0", what="✖ 取消")
+                            page.until(f"{waits}.length === 0", what="按「不用了」取消")
                         got = say_remind("/remind 月台 裝箱", 1)
-                        assert got == ["⏰ 對嗎？不是的話點一個：", "對", f"「{name}」{m1}揀貨"], ("程式對到一個：問對嗎；其他還沒到的列成按鈕（兩包加名字）", got)
+                        assert got == ["對嗎？不是的話點一個：", "對", f"「{name}」{m1}揀貨"], ("程式對到一個：問對嗎；其他還沒到的列成按鈕（兩包加名字）", got)
                         assert page.js(ask_cards) == [f"我會在 「{name}」{m1}裝箱 時提醒你。對嗎？\n（程式對到的字：裝箱、月台）"], page.js(ask_cards)
                         assert lines_now()[picked["id"]]["reminders"] == [] and ollama.chat.calls == [] and page.js(noted) == [], \
                             "沒按之前不等；程式對到的不叫模型、右欄不寫"
                         press(0, m1 + "裝箱", "月台 裝箱")
                         got = say_remind("/remind 車去充電的時候", 2)                                  # 劇本沒寫：AI 回的不是程式給的編號
-                        assert got == ["⏰ 點一個時機，到了跟你說：", f"「{name}」{m1}揀貨", f"「{name}」{m1}裝箱"], ("AI 回的不能用：列按鈕、不擋", got)
+                        assert got == ["點一個時機，到了跟你說：", f"「{name}」{m1}揀貨", f"「{name}」{m1}裝箱"], ("AI 回的不能用：列按鈕、不擋", got)
                         assert page.js(ask_cards)[-1] == f"卡上可以提醒的時機裡沒有對到你說的（AI 連不到或回的不能用）\n{hint}", page.js(ask_cards)[-1]
                         heard_lines = ollama.chat.calls[0]["messages"][1]["content"].split("程式列出來的時機：\n")[1].splitlines()
                         assert [c["role"] for c in ollama.chat.calls] == ["pick"] and len(heard_lines) == 4 \
                             and heard_lines[2:] == [f"3. 「{name}」{m1}揀貨", f"4. 「{name}」{m1}裝箱"] and "（已經到了 " in heard_lines[0], \
                             ("一個字都沒對到：給 AI 全部（一定寫名字、到了的寫幾點到）", heard_lines)
-                        assert page.js(noted) == ["⏰ 程式對不出是哪一個（對到的字：沒有），請 AI 從 4 個時機裡挑一個…"], page.js(noted)
+                        assert page.js(noted) == ["程式對不出是哪一個（對到的字：沒有），請 AI 從 4 個時機裡挑一個…"], page.js(noted)
                         press(1, m1 + "裝箱", "車去充電的時候")
                         got = say_remind("/remind 月台把貨放好", 3, {"reason": "（測試）放好是裝箱", "pick": "2"})
-                        assert got == ["⏰ 對嗎？不是的話點一個：", "對", f"「{name}」{m1}揀貨"], got
+                        assert got == ["對嗎？不是的話點一個：", "對", f"「{name}」{m1}揀貨"], got
                         assert page.js(ask_cards)[-1] == (f"我會在 「{name}」{m1}裝箱 時提醒你。對嗎？\n"
                                                           f"（AI：（測試）放好是裝箱）\n{hint}"), page.js(ask_cards)[-1]
                         press(1, m1 + "揀貨", "月台把貨放好")
                         # AI 幫人設的（交辦的領域 session 叫 remind）：AI 回覆說完、還沒有人按時程式補的那一句畫在回覆下面（待辦 #111；畫完拿掉，後面照舊數）
                         page.js("renderEvents([{channel: 'chat', role: 'assistant', text: '已經設好提醒了。'}, {channel: 'track', note: '提醒還沒開始等。'}]); 1")
                         assert page.js("[...chatLog.children].slice(-2).map(e => [e.children[0].textContent, e.children[1].textContent])") == [
-                            ["AI", "已經設好提醒了。"], ["⏰ 提醒", "提醒還沒開始等。"]], page.js("[...chatLog.children].slice(-2).map(e => e.textContent)")
+                            ["AI Agent", "已經設好提醒了。"], ["提醒", "提醒還沒開始等。"]], page.js("[...chatLog.children].slice(-2).map(e => e.textContent)")
                         page.js("chatLog.lastElementChild.remove(); chatLog.lastElementChild.remove(); 1")
                         added = [m["content"] for m in agent.messages[len(talk_before):]]
                         assert agent.messages[:len(talk_before)] == talk_before and [a.split("\n")[1] for a in added] == [
                             "/remind 月台 裝箱", "/remind 車去充電的時候", "/remind 月台把貨放好"] \
                             and all(a.startswith("[harness] 使用者在對話框直接叫了技能") for a in added), ("主對話的紀錄只多你打的那一句與結果", added)
-                        # 提醒（〈st4r〉規則 7）：還有沒到的時機的那一則才有「⏰ 提醒我」；點了輸入框上面列時機（字照伺服器的），點一個就等、
-                        # 進度下面寫「⏰ 等：…」、在等的不再列；✖ 取消；那一步到了另外一則（⏰ 提醒），取消的不說
+                        # 提醒（〈st4r〉規則 7）：還有沒到的時機的那一則才有「提醒我」；點了輸入框上面列時機（字照伺服器的），點一個就等、
+                        # 進度下面寫「等：…」、在等的不再列；「不用了」取消；那一步到了另外一則（提醒），取消的不說
                         asks = f"{cards}.map(e => e.querySelector('.track-ask').style.display)"
                         assert page.js(asks) == ["none", "inline-block"], ("第一張的時機都到了；點的那一張有", page.js(asks))
                         texts = [o["text"] for o in picked["options"]]
@@ -4575,23 +4574,23 @@ def main():
                         page.js(f"{cards}[1].querySelector('.track-ask').click(); 1")
                         assert page.until(opened, what="在等的不再列") == texts[1:], page.js(opened)
                         page.js("document.querySelectorAll('#remind-opts button')[0].click(); 1")
-                        assert page.until(f"{waits}.length === 2 && {waits}", what="兩個都在等") == [f"⏰ 等：{t}" for t in texts]
+                        assert page.until(f"{waits}.length === 2 && {waits}", what="兩個都在等") == [f"等：{t}" for t in texts]
                         page.js(f"{cards}[1].querySelectorAll('.track-remind button')[1].click(); 1")
-                        page.until(f"{waits}.length === 1", what="✖ 取消")
+                        page.until(f"{waits}.length === 1", what="按「不用了」取消")
                         assert [r["key"] for r in lines_now()[picked["id"]]["reminders"]] == ["1:揀貨"], "網頁按的取消：伺服器取消了"
                         src.n = heads + 5                                              # 點的那一張揀貨、裝箱都到了：揀貨說一次，取消的裝箱不說
                         svc.tick()
                         picked_said = f"「{picked['name']}」{texts[0]} ✓ {hms(8)}{spot}"
                         reminds = "[...chatLog.querySelectorAll('.entry.notice.remind')].map(e => [e.children[0].textContent, e.children[1].textContent])"
                         got = page.until(f"{reminds}.length === 2 && {reminds}", what="到了：另外一則")
-                        assert got == [["⏰ 提醒", remind_text], ["⏰ 提醒", picked_said]], got
-                        assert page.until(f"{waits}[0].includes('✓') && {waits}", what="打勾") == [f"⏰ {texts[0]} ✓ {hms(8)}"], page.js(waits)
+                        assert got == [["提醒", remind_text], ["提醒", picked_said]], got
+                        assert page.until(f"{waits}[0].includes('✓') && {waits}", what="打勾") == [f"{texts[0]} ✓ {hms(8)}"], page.js(waits)
                         page.js("[...chatLog.querySelectorAll('.entry.track')][1].querySelector('.track-stop').click(); 1")
-                        page.until(f"{entries}[1][0] === '📍 追蹤：已停止' && {entries}[1][2] === 'none'", what="停止追蹤")
+                        page.until(f"{entries}[1][0] === '追蹤：已停止' && {entries}[1][2] === 'none'", what="停止追蹤")
                         assert lines_now()[picked["id"]]["status"] == "stopped", "網頁按的停止：伺服器停了"
                         page.reload(ready=f"{entries}.length === 2 && {shown}.length === 3")
                         time.sleep(1.5)                                                 # 再讀一兩次：不多出來
-                        assert [x[0] for x in page.js(entries)] == ["📍 追蹤中", "📍 追蹤：已停止"] and page.js(shown) == [jam, remind_text, picked_said], \
+                        assert [x[0] for x in page.js(entries)] == ["追蹤中", "追蹤：已停止"] and page.js(shown) == [jam, remind_text, picked_said], \
                             ("重新整理：每一則一次", page.js(entries), page.js(shown))
                         said_none = f"[...chatLog.querySelectorAll('.entry.system')].filter(e => e.textContent.includes({js_text(none[0]['none'])})).length"
                         before = page.js(said_none)
@@ -4636,7 +4635,7 @@ def main():
             # 網頁：每 1 秒讀一次、照通知的 id 只顯示一次；網頁與伺服器這一層的字沒有系統的名稱（系統的東西只在資料）
             with open(os.path.join(tmp, "web_app", "static", "index.html"), encoding="utf-8") as f:
                 page = f.read()
-            part = page.split("// ===== 📍 追蹤")[1].split("// ===== 📷")[0]
+            part = page.split("// ===== 追蹤")[1].split("// ===== 影像附件")[0]
             assert "const TRACK_POLL_MS = 1000;" in part and "fetch('/api/tracking/state')" in part and "setTimeout(pollTracking, TRACK_POLL_MS)" in part
             assert "track.shown.has(k)" in part and "const k = t.id + '|' + n.id;" in part, "通知照 id 只顯示一次"
             with open(os.path.join(tmp, "web_app", "track.py"), encoding="utf-8") as f:
@@ -5384,8 +5383,8 @@ def main():
                           "「/track」「/remind」不叫 AI、你打的那一句與結果寫進主對話的紀錄，進度與通知在主對話只有目錄（幾行）；「/tracking」照實說、列名字接近的；"
                           "重新開接著追、送過的不再送；停了不讀不寫、重新開不接；網頁每 1 秒讀、通知只顯示一次；"
                           "提醒的路由（列的時機、設、取消、不是時機的照實說；到了的通知寫進存檔）；"
-                          "無頭的 Chrome 真的開網頁（沒有 Chrome 略過）：一包一則照讀到的更新、📊 拿掉 📷 留著、右欄放大縮小、一般的對話照樣通、按鈕、點了開始、停止、重新整理不重複、對不到照實說；"
-                          "「⏰ 提醒我」列時機、點了一行在等、✖ 取消的不說、到了另外一則與打勾、重新整理與重新啟動不重複", t_tracking_web),
+                          "無頭的 Chrome 真的開網頁（沒有 Chrome 略過）：一包一則照讀到的更新、看圖的按鈕留著、右側放大縮小、一般的對話照樣通、按鈕、點了開始、停止、重新整理不重複、對不到照實說；"
+                          "「提醒我」列時機、點了一行在等、按「不用了」取消的不說、到了另外一則與打勾、重新整理與重新啟動不重複", t_tracking_web),
                          ("領域手冊「人問的事」（假的第二個系統：倉庫）：跟排查手冊寫在同一本、各讀各的；寫錯指出哪一節；認得的字要說到這個領域的東西才算；目錄只列跟這一句的名字有關的節；"
                           "照挑的排要做什麼——好幾個名字各做一次、名單上沒有的照人說的填、沒說是哪一個、兩項一樣的只做一次；真的那一本沒有寫錯的", t_handbook_asks),
                          ("照手冊「人問的事」做（假的第二個系統）：AI 挑一節 → 程式照做 → AI 一兩句 → 程式核對、附原文；叫 AI 兩次；數字不在結果裡的交回一次、還是不對只給原文；做不到的不查；"

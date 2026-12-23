@@ -2,243 +2,335 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
-<title>SkillAgent Web Console</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FIH RMF 調度系統 AI Agent</title>
 <link rel="stylesheet" href="/static/vision/snip.css">
 <style>
-  :root { color-scheme: dark; }
+  /* ── 設計變數：跟調度系統的網頁（FIH RMF 艦隊調度控制台）同一套，兩個網頁放在一起看起來是同一個系統；淺色為預設，<html data-theme="dark"> 是深色。
+        顏色只表示狀態：good、warning、critical ── */
+  :root {
+    color-scheme: light;
+    --page: #f3f5f8; --surface: #ffffff; --surface-2: #f7f8fa; --surface-3: #eef1f5;
+    --border: #e4e8ee; --border-strong: #cdd4dd; --divider: #edf0f4;
+    --text-primary: #1d2129; --text-secondary: #4e5969; --text-muted: #7d8794;
+    --accent: #1d63ed; --accent-hover: #164fc2; --accent-soft: #e9f0fe; --on-accent: #ffffff;
+    --good: #13834f; --good-soft: #e7f5ee; --warning: #b45309; --warning-soft: #fdf3e5;
+    --critical: #c62828; --critical-soft: #fdecec;
+    --nav-bg: #0f1b2d; --nav-text: #c7cfda; --nav-muted: #7b879a; --nav-hover: rgba(255,255,255,.07);
+    --switch-off: #c3cad4; --scrollbar: #c3cad4;
+    --shadow: 0 1px 2px rgba(16,24,40,.05), 0 1px 3px rgba(16,24,40,.07); --shadow-pop: 0 10px 28px rgba(16,24,40,.16);
+    --radius: 8px; --radius-sm: 6px;
+    --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0f1115; --surface: #171a21; --surface-2: #1d212a; --surface-3: #262b36;
+    --border: #2b313d; --border-strong: #3b4351; --divider: #232833;
+    --text-primary: #e8ebf0; --text-secondary: #b3bac6; --text-muted: #8a93a3;
+    --accent: #4c8dff; --accent-hover: #6aa1ff; --accent-soft: rgba(76,141,255,.16);
+    --good: #3fb67a; --good-soft: rgba(63,182,122,.15); --warning: #f0a030; --warning-soft: rgba(240,160,48,.15);
+    --critical: #ef5350; --critical-soft: rgba(239,83,80,.15);
+    --nav-bg: #0b0d11; --nav-text: #c3cad6; --nav-muted: #6f7a8c; --nav-hover: rgba(255,255,255,.06);
+    --switch-off: #4a5262; --scrollbar: #3b4351;
+    --shadow: 0 1px 2px rgba(0,0,0,.4); --shadow-pop: 0 10px 28px rgba(0,0,0,.5);
+  }
   * { box-sizing: border-box; }
-  body {
-    margin: 0; font-family: -apple-system, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif;
-    background: #1e1f22; color: #e3e3e3; height: 100vh; display: flex; flex-direction: column;
-  }
-  header {
-    padding: 10px 16px; background: #2b2d31; border-bottom: 1px solid #3a3c40;
-    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
-  }
-  header h1 { font-size: 16px; margin: 0; }
-  #status { font-size: 12px; color: #9aa0a6; display: flex; gap: 14px; flex-wrap: wrap; }
-  #stat-ros2-workspace {
-    display: inline-block;
-    max-width: min(60vw, 520px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  main { flex: 1; display: flex; min-height: 0; }
-  .panel { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  .panel + .panel { border-left: 1px solid #3a3c40; }
-  .panel h2 {
-    font-size: 13px; margin: 0; padding: 8px 12px; background: #26282c;
-    border-bottom: 1px solid #3a3c40; color: #c7c9cc;
-  }
-  .log { flex: 1; overflow-y: auto; padding: 10px 12px; font-size: 13px; }
-  .entry { margin-bottom: 10px; padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
-  .entry.user { background: #2c3e50; }
-  .feedback { margin-top: 6px; display: flex; gap: 6px; align-items: center; font-size: 12px; opacity: 0.75; }
-  .feedback .mini-btn.on { background: #3d5a80; }
-  .feedback input { flex: 1; background: #1e1f22; color: inherit; border: 1px solid #3a3c40; border-radius: 4px; padding: 3px 6px; }
-  .entry.assistant { background: #2b2d31; border: 1px solid #3a3c40; }
-  .entry.tool { background: #1f2a24; border: 1px solid #2f4a3a; font-family: "Cascadia Code", Consolas, monospace; }
-  .entry.system { background: #2a2620; border: 1px solid #4a4030; color: #d8c9a3; font-style: italic; }
-  .entry.thought { background: #23262b; border: 1px dashed #4a4c50; color: #a7acb3; font-size: 12px; }
-  .entry.thought .tag { color: #8f96a0; opacity: 1; }
-  .entry.summary { background: #241f33; border: 1px solid #5a4a8f; color: #cfc3f0; }
-  .entry.summary .tag { color: #b39ddb; opacity: 1; }
-  .entry.summary.reduced { background: #332a1f; border-color: #8f6a4a; color: #f0dcc3; }
-  .entry.summary.reduced .tag { color: #dbb59d; }
-  .entry.summary.raw, .entry.summary.doc { background: transparent; border: 1px dashed #5a4a8f; color: #9d94b5; padding: 4px 8px; font-size: 12px; }
-  .entry.summary.raw .tag, .entry.summary.doc .tag { color: #9d94b5; }
-  .entry .result-link { display: block; margin-top: 4px; font-size: 12px; color: #8ab4f8; text-decoration: none; }
-  .entry .result-link:hover { text-decoration: underline; }
-  .entry.tool.oversized { border: 1px solid #b0873f; box-shadow: 0 0 0 1px #b0873f inset; }
-  .entry.tool.oversized .tag { color: #e6b95c; opacity: 1; }
-  .entry.tool.oversized.reviewed { border-color: #2f4a3a; box-shadow: none; opacity: 0.75; }
-  .entry .tag { font-size: 10px; text-transform: uppercase; opacity: 0.6; margin-bottom: 4px; }
-  .entry .ack-btn {
-    display: inline-block; margin-top: 6px; padding: 4px 10px; font-size: 11px;
-    background: #4a4c50; border-radius: 4px; cursor: pointer;
-  }
-  .entry.guard { background: #3a2323; border: 1px solid #b0473f; color: #f3d3cf; }
-  .entry.guard .tag { color: #ff9a8f; opacity: 1; }
-  .entry.track { background: #1d2b36; border: 1px solid #3f6f8f; }
-  .entry.track .tag { color: #8fc3e6; opacity: 1; }
-  .entry.track.over { border-style: dashed; opacity: 0.85; }
-  .entry.track .track-problem { color: #e6b95c; font-size: 12px; }
-  .entry.track .track-words { color: #9fb3c2; font-size: 12px; margin-top: 4px; white-space: pre-line; }
-  .entry.track .track-stop, .entry.track .track-ask { margin-top: 6px; margin-right: 6px; cursor: pointer; }
-  .entry.track .track-remind { font-size: 12px; color: #c9b8f0; margin-top: 4px; }
-  .entry.track .track-remind.said { color: #9fd6a8; }
-  .entry.track .track-remind.missed { color: #b0b0b0; }
-  .entry.track .track-remind .mini-btn { margin-left: 6px; padding: 0 6px; }
-  .entry.notice { background: #1f2a24; border: 1px solid #3f8f5a; }
-  .entry.notice.trouble { background: #33261f; border-color: #b0873f; }
-  .entry.notice.ended { background: #3a2323; border-color: #b0473f; }
-  .entry.notice.remind { background: #262a3a; border-color: #6f7fd0; }
-  .entry.notice.missed { background: #2c2c2e; border-color: #8a8a8a; border-style: dashed; }
-  .entry.notice .tag { opacity: 1; }
-  footer { border-top: 1px solid #3a3c40; padding: 10px 12px; background: #2b2d31; }
-  #decision-bar, #guard-bar, #domain-bar, #track-bar, #remind-bar { display: none; margin-bottom: 8px; gap: 8px; align-items: center; font-size: 13px; flex-wrap: wrap; }
-  #decision-bar.show, #guard-bar.show, #domain-bar.show, #track-bar.show, #remind-bar.show { display: flex; }
-  #decision-bar button, #guard-bar button, #domain-bar button, #track-bar button, #remind-bar button { cursor: pointer; }
-  #track-cands, #remind-opts { display: inline-flex; gap: 8px; flex-wrap: wrap; }
-  .entry.domain_ask { background: #1d2f3a; border: 1px solid #3f8fb0; color: #d3eaf3; }
-  .entry.domain_ask .tag { color: #8fd3f3; opacity: 1; }
-  .input-row { display: flex; gap: 8px; }
-  textarea#msg {
-    flex: 1; resize: none; height: 54px; background: #1e1f22; color: #e3e3e3;
-    border: 1px solid #3a3c40; border-radius: 6px; padding: 8px; font-size: 13px; font-family: inherit;
-  }
-  button { background: #3a6df0; color: white; border: none; border-radius: 6px; padding: 8px 16px; font-size: 13px; }
-  button:disabled { opacity: 0.5; cursor: not-allowed; }
-  button.secondary { background: #4a4c50; }
-  button.danger { background: #b0473f; }
+  html, body { height: 100%; margin: 0; }
+  body { font-family: var(--font); background: var(--page); color: var(--text-primary); font-size: 14px; line-height: 1.6; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 4px; }
 
-  /* ===== 📷 影像附件 ===== */
-  .entry.vision { background: #1f2b33; border: 1px solid #3d6b80; color: #cfe6f0; }
-  .entry.vision .tag { color: #7fc8e8; opacity: 1; }
-  .entry.vision.oversized { border-color: #b0873f; box-shadow: 0 0 0 1px #b0873f inset; }
-  .entry.vision.oversized .tag { color: #e6b95c; }
-  .entry.vision.oversized.reviewed { border-color: #3d6b80; box-shadow: none; opacity: 0.75; }
-  .entry.user .attach-note { font-size: 11px; color: #9fc3e6; margin-top: 4px; }
+  /* ── 外框：左側選單、頂端列、左右兩側（對話、執行過程） ── */
+  .app { display: flex; height: 100vh; }
+  .sidenav { width: 216px; flex-shrink: 0; background: var(--nav-bg); color: var(--nav-text); display: flex; flex-direction: column; overflow-y: auto; }
+  .brand { display: flex; align-items: center; gap: 10px; height: 60px; flex-shrink: 0; padding: 0 16px; color: #ffffff; font-size: 14.5px; font-weight: 700; line-height: 1.5; border-bottom: 1px solid rgba(255,255,255,.08); }
+  .brand .logo { width: 30px; height: 30px; border-radius: 7px; background: var(--accent); display: grid; place-items: center; font-size: 12px; font-weight: 800; letter-spacing: .3px; flex-shrink: 0; }
+  .brand small { display: block; font-size: 11.5px; font-weight: 400; color: var(--nav-muted); }
+  .nav-group { padding: 18px 20px 6px; font-size: 12px; font-weight: 600; letter-spacing: .1em; color: var(--nav-muted); }
+  .nav-btn { appearance: none; border: none; background: transparent; color: var(--nav-text); text-align: left; margin: 1px 10px; padding: 8px 12px; border-radius: var(--radius-sm); font: inherit; font-weight: 500;
+    cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; transition: background .15s, color .15s; }
+  .nav-btn:hover { background: var(--nav-hover); color: #ffffff; }
+  .nav-btn.active { background: var(--accent); color: #ffffff; font-weight: 600; }
+  .nav-btn small { font-size: 11.5px; font-weight: 400; color: var(--nav-muted); }
+  .nav-btn.track-link { display: block; width: 196px; }
+  .nav-btn.track-link span:first-child { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nav-btn.track-link .where { display: block; font-size: 11.5px; font-weight: 400; color: var(--nav-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nav-none { padding: 4px 22px; font-size: 12.5px; color: var(--nav-muted); }
+  .nav-foot { margin-top: auto; padding: 14px 20px 18px; font-size: 12px; color: var(--nav-muted); }
+  .nav-foot summary { cursor: pointer; }
+  .nav-foot .row { margin-top: 8px; line-height: 1.45; }
+  .nav-foot .row b { display: block; font-weight: 500; color: var(--nav-text); font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; }
+  input.switch { appearance: none; -moz-appearance: none; margin: 0; width: 34px; height: 20px; flex-shrink: 0; border-radius: 999px; cursor: pointer; background: radial-gradient(circle 7px at 10px 50%, #ffffff 96%, transparent 100%), var(--switch-off); transition: background .15s; }
+  input.switch:checked { background: radial-gradient(circle 7px at 24px 50%, #ffffff 96%, transparent 100%), var(--accent); }
+  .app-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  header.topbar { display: flex; align-items: center; gap: 16px; height: 60px; flex-shrink: 0; padding: 0 24px; background: var(--surface); border-bottom: 1px solid var(--border); position: relative; }
+  .crumb { flex: 1; min-width: 0; color: var(--text-muted); white-space: nowrap; }
+  .crumb b { color: var(--text-primary); font-weight: 600; }
+  .topbar-right { display: flex; align-items: center; gap: 10px; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; min-height: 0; padding: 3px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--surface-3); color: var(--text-secondary); border: none; }
+  .pill.good { background: var(--good-soft); color: var(--good); }
+  .pill.critical { background: var(--critical-soft); color: var(--critical); }
+  .pill.warning { background: var(--warning-soft); color: var(--warning); }
+  .pill:empty { display: none; }
+  #stat-model { cursor: pointer; }
+  #stat-model:hover { color: var(--accent); }
+  main { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 16px 20px; }
+  .panel { flex: 1.15; min-width: 0; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+  #right-panel { flex: 1; }
+  #right-panel.wide { flex: 2.2; }
+  .panel-head { display: flex; align-items: baseline; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--divider); }
+  .panel-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+  .panel-head p { flex: 1; margin: 0; font-size: 12.5px; color: var(--text-muted); }
+  .log { flex: 1; overflow-y: auto; padding: 16px 18px; }
+  @media (max-width: 900px) {
+    .app { flex-direction: column; height: auto; min-height: 100vh; }
+    .sidenav { width: 100%; }
+    main { flex-direction: column; }
+    .panel { min-height: 60vh; }
+  }
+
+  /* ── 對話與執行過程的每一則 ── */
+  .entry { margin-bottom: 12px; padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .entry .tag { font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 2px; }
+  .entry.user { margin-left: 15%; background: var(--accent-soft); border-color: transparent; }
+  .entry.user .attach-note { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+  .entry.assistant { margin-right: 6%; }
+  .entry.assistant .tag { color: var(--accent); }
+  .entry.assistant.step { margin-right: 0; padding: 2px 14px; border: none; background: transparent; color: var(--text-muted); font-size: 12.5px; }      /* 還在做的那幾步：交給誰查、用什麼技能 */
+  .quote { margin: 8px 0 2px; padding: 8px 12px; border-left: 3px solid var(--border-strong); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: var(--surface-2); color: var(--text-secondary); font-size: 13px; }
+  .quote::before { content: "系統查到的"; display: block; font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
+  .entry.system { background: var(--surface-2); color: var(--text-secondary); }
+  .entry.warn { border-color: var(--warning); background: var(--warning-soft); }
+  .entry.guard { background: var(--critical-soft); border-color: var(--critical); }
+  .entry.guard .tag { color: var(--critical); }
+  .entry.domain_ask { background: var(--warning-soft); border-color: var(--warning); }
+  .entry.domain_ask .tag { color: var(--warning); }
+  .entry.track { border-left: 4px solid var(--accent); }
+  .entry.track .tag { color: var(--accent); }
+  .entry.track.over { border-left-color: var(--border-strong); border-style: dashed; border-left-style: solid; opacity: .85; }
+  .entry.track.over .tag { color: var(--text-muted); }
+  .entry.track .track-problem { color: var(--warning); font-size: 12.5px; }
+  .entry.track .track-words { color: var(--text-muted); font-size: 12.5px; margin-top: 4px; white-space: pre-line; }
+  .entry.track .track-stop, .entry.track .track-ask { margin-top: 8px; margin-right: 6px; }
+  .entry.track .track-remind { font-size: 12.5px; color: var(--accent); margin-top: 4px; }
+  .entry.track .track-remind.said { color: var(--good); }
+  .entry.track .track-remind.missed { color: var(--text-muted); }
+  .entry.track .track-remind .mini-btn { margin-left: 6px; padding: 0 6px; }
+  .entry.notice { border-left: 4px solid var(--good); background: var(--good-soft); }
+  .entry.notice .tag { color: var(--good); }
+  .entry.notice.trouble, .entry.notice.ended { border-left-color: var(--critical); background: var(--critical-soft); }
+  .entry.notice.trouble .tag, .entry.notice.ended .tag { color: var(--critical); }
+  .entry.notice.remind { border-left-color: var(--accent); background: var(--accent-soft); }
+  .entry.notice.remind .tag { color: var(--accent); }
+  .entry.notice.missed { border-left-color: var(--border-strong); background: var(--surface-2); }
+  .entry.notice.missed .tag { color: var(--text-muted); }
+  .feedback { margin-top: 8px; display: flex; gap: 6px; align-items: center; font-size: 12.5px; color: var(--text-muted); }
+  .feedback .mini-btn.on { background: var(--accent-soft); border-color: var(--accent); }
+  .feedback input { flex: 1; height: 28px; padding: 3px 8px; background: var(--surface); color: inherit; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font: inherit; }
+  /* 右側：每一步 */
+  .entry.progress, .entry.thought { padding: 6px 12px; font-size: 13px; color: var(--text-secondary); background: var(--surface-2); }
+  .entry.thought { border-style: dashed; color: var(--text-muted); }
+  .entry.tool, .entry.vision, .entry.skill { font-size: 13px; }
+  .entry.tool > div:nth-child(2), .entry.vision > div:nth-child(2), .entry.skill > div:nth-child(2) { font-family: var(--mono); font-size: 12px; max-height: 360px; overflow: auto; }
+  .entry.summary { font-size: 13px; background: var(--accent-soft); border-color: transparent; }
+  .entry.summary.reduced { background: var(--warning-soft); }
+  .entry.summary.raw, .entry.summary.doc { background: transparent; border: 1px dashed var(--border-strong); color: var(--text-muted); padding: 4px 12px; font-size: 12.5px; }
+  .entry.oversized { border-color: var(--warning); }
+  .entry.oversized .tag { color: var(--warning); }
+  .entry.oversized.reviewed { border-color: var(--border); }
+  .entry .result-link { display: block; margin-top: 6px; font-size: 12.5px; color: var(--accent); text-decoration: none; }
+  .entry .result-link:hover { text-decoration: underline; }
+  .entry .ack-btn { display: inline-block; margin-top: 6px; padding: 3px 12px; font-size: 12px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); cursor: pointer; }
+
+  /* ── 輸入區與按鈕：一個區塊只有一個主要按鈕（實心），其他是外框，會改變系統的是紅框 ── */
+  footer { padding: 12px 18px 14px; border-top: 1px solid var(--divider); }
+  button { appearance: none; border: 1px solid transparent; border-radius: var(--radius-sm); min-height: 34px; padding: 0 16px; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; color: var(--on-accent); background: var(--accent); transition: background .15s, border-color .15s; }
+  button:hover { background: var(--accent-hover); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.secondary, .mini-btn { background: var(--surface); color: var(--text-primary); border-color: var(--border-strong); }
+  button.secondary:hover, .mini-btn:hover { background: var(--surface-2); border-color: var(--accent); }
+  button.danger { background: var(--surface); color: var(--critical); border-color: var(--critical); }
+  button.danger:hover { background: var(--critical-soft); }
+  .mini-btn { min-height: 26px; padding: 2px 10px; font-size: 12.5px; }
+  .mini-btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+  #decision-bar, #guard-bar, #domain-bar, #track-bar, #remind-bar { display: none; margin-bottom: 10px; padding: 10px 12px; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13.5px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+  #guard-bar { background: var(--critical-soft); border-color: var(--critical); }
+  #decision-bar.show, #guard-bar.show, #domain-bar.show, #track-bar.show, #remind-bar.show { display: flex; }
+  #track-cands, #remind-opts, #domain-cands { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+  .input-row { position: relative; display: flex; gap: 10px; align-items: stretch; }
+  textarea#msg { flex: 1; resize: none; height: 66px; padding: 9px 12px; background: var(--surface); color: var(--text-primary); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font: inherit; }
+  textarea#msg:focus, .feedback input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  #send-btn { min-width: 84px; font-weight: 600; }
+  #attach-btn { min-width: 64px; padding: 0 12px; }
+  #usage-hint { display: none; margin-bottom: 6px; font-size: 12px; color: var(--text-muted); font-family: var(--mono); white-space: pre-wrap; }
+  #usage-hint.show { display: block; }
+  .skill-cands { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .gate-opt { display: flex; flex-direction: column; gap: 3px; max-width: 320px; }
+  .gate-why { font-size: 12px; color: var(--text-muted); line-height: 1.4; }
+
+  /* ── 浮在上面的：「/」選單、附圖 ── */
+  #slash-menu, #attach-menu { display: none; position: absolute; z-index: 110; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-pop); }
+  #slash-menu { bottom: 66px; left: 0; right: 0; max-height: 46vh; overflow-y: auto; padding: 6px; font-size: 13.5px; }
+  #slash-menu.show { display: block; }
+  .slash-section { padding: 8px 10px 2px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+  .slash-section + .slash-section, .slash-group + .slash-section, .slash-item + .slash-section { border-top: 1px solid var(--divider); margin-top: 6px; }
+  .slash-group { padding: 4px 12px 0; font-size: 11.5px; color: var(--text-muted); }
+  .slash-item { display: flex; gap: 10px; align-items: baseline; padding: 5px 12px; border-radius: var(--radius-sm); cursor: pointer; }
+  .slash-item:hover, .slash-item.active { background: var(--accent-soft); }
+  .slash-item .name { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+  .slash-item .desc { color: var(--text-muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .slash-empty { padding: 8px 12px; color: var(--text-muted); }
+  #attach-menu { bottom: 66px; left: 0; padding: 6px; flex-direction: column; gap: 4px; }
+  #attach-menu.show { display: flex; }
   #attach-strip { display: none; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; align-items: center; }
   #attach-strip.show { display: flex; }
-  #attach-hint { font-size: 12px; color: #9aa0a6; }
+  #attach-hint { font-size: 12.5px; color: var(--text-muted); }
   .attach-item { position: relative; }
-  .attach-item img { width: 72px; height: 54px; object-fit: cover; border-radius: 4px; border: 1px solid #3a3c40; display: block; }
-  .attach-item .rm {
-    position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%;
-    background: #b0473f; color: white; font-size: 11px; line-height: 18px; text-align: center; cursor: pointer;
-  }
-  .input-row { position: relative; }
-  #attach-btn { white-space: nowrap; }
-  #attach-menu {
-    display: none; position: absolute; bottom: 62px; left: 0; z-index: 100;
-    background: #26282c; border: 1px solid #3a3c40; border-radius: 8px; padding: 6px;
-    flex-direction: column; gap: 4px;
-  }
-  #attach-menu.show { display: flex; }
-  #attach-menu button { background: #34363b; text-align: left; cursor: pointer; }
-  #attach-menu button:hover { background: #3a6df0; }
+  .attach-item img { width: 72px; height: 54px; object-fit: cover; border-radius: var(--radius-sm); border: 1px solid var(--border); display: block; }
+  .attach-item .rm { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; background: var(--critical); color: #ffffff; font-size: 11px; line-height: 18px; text-align: center; cursor: pointer; }
 
-  /* ===== 「/」選單：功能開關／指令 + 技能（手動按需載入規格）===== */
-  #slash-menu {
-    display: none; position: absolute; bottom: 62px; left: 0; right: 0; z-index: 110;
-    max-height: 46vh; overflow-y: auto; background: #26282c; border: 1px solid #3a3c40;
-    border-radius: 8px; padding: 6px; font-size: 13px;
-  }
-  #slash-menu.show { display: block; }
-  .slash-section { padding: 6px 8px 2px; font-size: 11px; color: #c7c9cc; letter-spacing: .04em; }
-  .slash-section + .slash-section, .slash-group + .slash-section, .slash-item + .slash-section {
-    border-top: 1px solid #3a3c40; margin-top: 6px; padding-top: 8px;
-  }
-  .slash-group { padding: 4px 10px 0; font-size: 11px; color: #7f8a96; }
-  .slash-item { display: flex; gap: 10px; align-items: baseline; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
-  .slash-item:hover, .slash-item.active { background: #3a6df0; color: white; }
-  .slash-item .name { font-family: "Cascadia Code", Consolas, monospace; white-space: nowrap; }
-  .slash-item .desc { color: #b8bcc2; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .slash-item:hover .desc, .slash-item.active .desc { color: #e8eefc; }
-  .slash-empty { padding: 8px 10px; color: #9aa0a6; }
-  /* 🛠️ 對話框直接叫的技能（「/<技能名> <參數>」，〈mc1〉）：用法的提示、對話欄的結果與候選的按鈕 */
-  #usage-hint { display: none; margin-bottom: 6px; font-size: 12px; color: #9aa0a6; font-family: "Cascadia Code", Consolas, monospace; white-space: pre-wrap; }
-  #usage-hint.show { display: block; }
-  .entry.skill { background: #1f2a24; border: 1px solid #2f4a3a; font-family: "Cascadia Code", Consolas, monospace; white-space: pre-wrap; }
-  .entry.skill .tag { color: #7fd8a8; opacity: 1; }
-  .skill-cands { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-  /* 🧭 第一關的按鈕（〈role〉第一段）：每個按鈕下面一行小字寫理由（程式知道的：那一種是什麼、那個領域開頭那一句） */
-  .gate-opt { display: flex; flex-direction: column; gap: 2px; max-width: 320px; }
-  .gate-why { font-size: 11px; color: #9aa0a6; line-height: 1.35; }
-
-  /* ===== 右欄的標題列（放大／縮小）與小按鈕 ===== */
-  #right-panel.wide { flex: 1.9; }
-  .panel-head { display: flex; justify-content: space-between; align-items: center; }
-  .panel-head .mini-btn { padding: 0 8px; font-size: 11px; font-weight: normal; }
-  .mini-btn { background: #34363b; color: #e3e3e3; padding: 3px 9px; font-size: 12px; border-radius: 5px; cursor: pointer; border: 1px solid #45474c; }
-  .mini-btn:hover { background: #3a6df0; border-color: #3a6df0; }
-  .mini-btn.primary { background: #2f9e58; border-color: #2f9e58; }
-  .mini-btn.warn { background: #8a5a1a; border-color: #8a5a1a; }
-  .mini-btn.danger { background: #b0473f; border-color: #b0473f; }
-  .think-wrap { margin-left: 8px; white-space: nowrap; }
-  .think-na { margin-left: 8px; color: #7d828a; font-size: 11px; }
-  #stat-model { cursor: pointer; color: #c9d4ff; }
-  #model-panel { display: none; position: fixed; top: 52px; right: 16px; z-index: 50; width: 560px; max-width: 95vw;
-    background: #23262b; border: 1px solid #4a4c50; border-radius: 10px; padding: 12px 14px; font-size: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.45); }
-  #model-panel.show { display: block; }
-  #model-panel .mp-title { font-weight: bold; font-size: 13px; margin-bottom: 8px; display: flex; justify-content: space-between; }
-  #model-panel .mp-grid { display: grid; grid-template-columns: max-content 1fr; gap: 8px 10px; align-items: center; margin-bottom: 8px; }
-  #model-panel select { background: #1d1f23; color: #e3e3e3; border: 1px solid #45474c; border-radius: 5px; padding: 3px 6px; font-size: 12px; }
-  #model-panel .mp-note { color: #9aa0a6; line-height: 1.5; margin-bottom: 8px; }
-  .entry.progress { background: #1f2533; border: 1px solid #34507a; color: #cfe0ff; }
-  .entry.progress .tag { color: #8ab4f8; opacity: 1; }
+  /* ── 設定的兩頁（模型、系統參數）：畫法跟調度系統的「系統參數」一樣 ── */
+  .page { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 24px 40px; }
+  main[hidden], .page[hidden] { display: none; }
+  .page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin: 4px 0 14px; max-width: 1240px; }
+  .page-head h2 { margin: 0 0 4px; font-size: 22px; font-weight: 700; }
+  .page-desc { margin: 0; max-width: 820px; color: var(--text-secondary); }
+  .card { max-width: 1240px; margin-bottom: 16px; padding: 16px 20px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .card h3 { margin: 0 0 4px; font-size: 16px; font-weight: 600; }
+  .card .hint { margin: 0 0 6px; font-size: 13px; color: var(--text-muted); }
+  .param-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 4px 28px; }
+  .param-row { padding: 10px 0; border-bottom: 1px solid var(--divider); }
+  .param-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .param-head > div { min-width: 0; }
+  .param-name { display: block; font-size: 13.5px; font-weight: 600; line-height: 1.4; }
+  .param-key { display: block; margin-top: 2px; font-family: var(--mono); font-size: 11.5px; color: var(--text-muted); overflow-wrap: anywhere; }
+  .param-range { display: block; margin-top: 2px; font-size: 11.5px; color: var(--text-muted); overflow-wrap: anywhere; }
+  .param-field { display: flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 12.5px; color: var(--text-secondary); }
+  .param-field input:not(.switch), .param-field select { height: 34px; padding: 4px 10px; background: var(--surface); color: var(--text-primary); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font: inherit; font-size: 13.5px; }
+  .param-field input[type="number"] { width: 104px; }
+  .param-field input[type="text"], .param-field select { width: 210px; }
+  .param-row.edited .param-field input:not(.switch), .param-row.edited .param-field select { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .mod-badge { min-height: 0; margin-left: 6px; padding: 1px 8px; font-size: 11.5px; font-weight: 400; border-radius: 10px; border: 1px solid var(--warning); background: transparent; color: var(--warning); white-space: nowrap; }
+  .mod-badge:hover { background: var(--warning-soft); }
+  .param-wait { font-size: 11.5px; color: var(--accent); }
+  details.param-help { margin-top: 4px; font-size: 13px; color: var(--text-secondary); }
+  details.param-help > summary { width: fit-content; cursor: pointer; color: var(--accent); }
+  .page-note { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; max-width: 1240px; margin-bottom: 14px; padding: 10px 16px; border-radius: var(--radius-sm); background: var(--accent-soft); }
+  .page-note:empty { display: none; }
+  .page-note.bad { background: var(--critical-soft); color: var(--critical); }
+  .page-note span { flex: 1; min-width: 260px; }
 </style>
+<script>
+// 主題：畫面出來之前先設好，深色的不會先閃一下淺色（記在這個瀏覽器）
+try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
+</script>
 </head>
 <body>
 
-<header>
-  <h1>🤖 SkillAgent Web Console</h1>
-  <div id="status">
-    <span id="stat-model" title="主對話用的模型；點一下可以換模型與 thinking 開關" onclick="toggleModelPanel()">🧠 -</span>
-    <span id="stat-mode">mode: manual</span>
-    <span id="stat-cwd">cwd: -</span>
-    <span id="stat-container" title="目前的目標容器：預設空白；AI 成功操作某個容器後自動帶入，之後容器技能可省略名稱。要換容器直接跟 AI 說。">container: -</span>
-    <span id="stat-ros2-workspace" title="目前 ROS 2 Workspace；只有所屬容器與目前目標容器一致時才能沿用。">ROS 2 WS: -</span>
-    <span id="stat-tokens">tokens: -</span>
-    <span id="stat-attach"></span>
+<div class="app">
+<aside class="sidenav">
+  <div class="brand"><span class="logo">AI</span><div>FIH RMF<small>調度系統 AI Agent</small></div></div>
+  <div class="nav-group">AI Agent</div>
+  <button class="nav-btn active" data-page="chat" onclick="showPage('chat')">對話</button>
+  <div class="nav-group">追蹤中</div>
+  <div id="nav-tracks"><div class="nav-none">沒有在追的</div></div>
+  <div class="nav-group">設定</div>
+  <button class="nav-btn" data-page="models" onclick="showPage('models')">模型</button>
+  <button class="nav-btn" data-page="params" onclick="showPage('params')">系統參數</button>
+  <label class="nav-btn" title="開著：查到的結果自動接著做。關著：每一步的結果先問你要不要用（照手冊做的不用問）">自動接續<input type="checkbox" class="switch" id="auto-switch" onchange="setAuto(this.checked)"></label>
+  <details class="nav-foot">
+    <summary>系統資訊</summary>
+    <div class="row">工作目錄<b id="stat-cwd">-</b></div>
+    <div class="row" title="AI 操作過某個容器之後自動帶入，之後不用再說名稱；要換就直接跟 AI 說">目標容器<b id="stat-container">-</b></div>
+    <div class="row">ROS 2 工作區<b id="stat-ros2-workspace">-</b></div>
+    <div class="row">用量<b id="stat-tokens">-</b></div>
+  </details>
+</aside>
+<div class="app-main">
+<header class="topbar">
+  <div class="crumb">AI Agent / <b id="crumb">對話</b></div>
+  <div class="topbar-right">
+    <span class="pill" id="stat-attach"></span>
+    <span class="pill warning" id="stat-guard"></span>
+    <span class="pill" id="stat-mode"></span>
+    <button class="pill" id="stat-model" title="對話用的模型；點一下可以換" onclick="showPage('models')">-</button>
+    <button class="secondary mini-btn" id="theme-btn" onclick="toggleTheme()">深色</button>
+    <span class="pill good" id="conn">● 連線中</span>
   </div>
 </header>
-<div id="model-panel"></div>
 
-<main>
+<main id="page-chat">
   <section class="panel">
-    <h2>💬 使用者 ↔ Agent 對話</h2>
+    <div class="panel-head"><h2>對話</h2><p>問工作包、機器人、站點的事，或請它盯著、到了叫你</p></div>
     <div class="log" id="chat-log"></div>
-  </section>
-  <section class="panel" id="right-panel">
-    <h2 class="panel-head">🛠️ 系統 / 工具回傳<button class="mini-btn" id="widen-btn" title="放大／縮小右欄（看工具回傳比較清楚）" onclick="toggleWide()">⇔ 放大</button></h2>
-    <div class="log" id="tool-log"></div>
-  </section>
-</main>
-
 <footer>
   <div id="track-bar">
-    <span>📍 對到好幾個，點一個開始追：</span>
+    <span>對到好幾個，點一個開始追：</span>
     <span id="track-cands"></span><span id="track-more"></span>
-    <button class="secondary" onclick="trackBar.classList.remove('show')">✖ 都不是</button>
+    <button class="secondary" onclick="trackBar.classList.remove('show')">都不是</button>
   </div>
   <div id="remind-bar">
     <span id="remind-head"></span>
     <span id="remind-opts"></span><span id="remind-more"></span>
-    <button class="secondary" onclick="closeRemind()">✖ 不用了</button>
+    <button class="secondary" onclick="closeRemind()">不用了</button>
   </div>
   <div id="guard-bar">
-    <span>🛡️ AI 要執行會改變系統狀態的動作（內容見左欄紅色卡片）：</span>
-    <button class="danger" onclick="sendDecision('y')">✅ 同意執行</button>
-    <button class="secondary" onclick="sendDecision('n')">🚫 拒絕</button>
+    <span>AI 要做會改變系統的事（內容見上面紅色那一則）：</span>
+    <button class="danger" onclick="sendDecision('y')">同意執行</button>
+    <button class="secondary" onclick="sendDecision('n')">拒絕</button>
   </div>
   <div id="domain-bar">
-    <span>🗺️ 領域 session 要確認（內容見左欄藍色卡片；也可以直接在下面輸入是或否）：</span>
+    <span>AI 要先跟你確認（內容見上面橘色那一則；也可以直接在下面打是或否）：</span>
     <span id="domain-cands"></span>
-    <button class="secondary" onclick="sendDomain('', true)">✖ 取消這個問題</button>
+    <button class="secondary" onclick="sendDomain('', true)">取消這個問題</button>
   </div>
   <div id="decision-bar">
-    <span>⏸️ 有工具結果待決策：</span>
-    <button onclick="sendDecision('y')">✅ 加入上下文</button>
-    <button class="secondary" id="decision-n">🚫 捨棄</button>
-    <button class="danger" id="decision-stop" onclick="sendDecision('stop')">⏹️ 停止本回合</button>
+    <span>查到了一筆結果（在右邊），要給 AI 用嗎？</span>
+    <button onclick="sendDecision('y')">給 AI 用</button>
+    <button class="secondary" id="decision-n">不要用</button>
+    <button class="danger" id="decision-stop" onclick="sendDecision('stop')">停在這裡</button>
   </div>
-  <div id="attach-strip"><span id="attach-hint">📎 已附加影像（送出時一起分析）：</span></div>
+  <div id="attach-strip"><span id="attach-hint">附的圖（送出時一起分析）：</span></div>
   <div id="usage-hint"></div>
   <div class="input-row">
     <div id="slash-menu"></div>
     <div id="attach-menu">
-      <button onclick="attachFromScreen()">🖥️ 框選畫面</button>
-      <button onclick="attachFromFile()">📁 選擇檔案</button>
+      <button onclick="attachFromScreen()">框選畫面</button>
+      <button onclick="attachFromFile()">選擇檔案</button>
     </div>
-    <button class="secondary" id="attach-btn" title="附加影像：框選畫面或選擇檔案" onclick="toggleAttachMenu()">📷</button>
-    <textarea id="msg" placeholder="問調度系統的事（例如：這個工作包做到哪了？某台車現在在哪？最近有沒有警告？）；打「/」選功能開關或直接叫技能（Enter 送出，Shift+Enter 換行；📷 可附加影像）"></textarea>
+    <button class="secondary" id="attach-btn" title="附加影像：框選畫面或選擇檔案" onclick="toggleAttachMenu()">附圖</button>
+    <textarea id="msg" placeholder="例如：這個工作包到哪了？某台車現在在哪？
+Enter 送出，Shift+Enter 換行；打「/」選指令"></textarea>
     <button id="send-btn" onclick="sendOrStop()">送出</button>
     <input type="file" id="file-input" accept="image/*" multiple style="display:none">
   </div>
 </footer>
+  </section>
+  <section class="panel" id="right-panel">
+    <div class="panel-head"><h2>執行過程</h2><p>系統查了什麼、AI 收到什麼</p><button class="mini-btn" id="widen-btn" title="放大、縮小右側（看查到的原文比較清楚）" onclick="toggleWide()">放大</button></div>
+    <div class="log" id="tool-log"></div>
+  </section>
+</main>
+<section class="page" id="page-models" hidden>
+  <div class="page-head">
+    <div><h2>模型</h2><p class="page-desc">AI 用哪個模型、一次讀多少。列的是這台的 Ollama 有的模型；要別的先用 ollama pull 下載。</p></div>
+    <button onclick="saveSettings()">儲存變更</button>
+  </div>
+  <div class="page-note"></div>
+  <div class="cards"></div>
+</section>
+<section class="page" id="page-params" hidden>
+  <div class="page-head">
+    <div><h2>系統參數</h2><p class="page-desc">改了按「儲存變更」，只存你改過的（logs/settings.json，換版本、換主機都可以帶著走），重新啟動之後生效。改過的標「已改」，按一下填回預設值。</p></div>
+    <button onclick="saveSettings()">儲存變更</button>
+  </div>
+  <div class="page-note"></div>
+  <div class="cards"></div>
+</section>
+</div>
+</div>
 
 <script src="/static/vision/snip.js"></script>
 <script>
@@ -251,28 +343,53 @@ const guardBar = document.getElementById('guard-bar');
 const domainBar = document.getElementById('domain-bar');
 const trackBar = document.getElementById('track-bar');
 const remindBar = document.getElementById('remind-bar');
-let domainCandidates = [];   // 🗺️ 領域 session 停在確認關卡時的按鈕（domain_ask 事件）
+let domainCandidates = [];   // 領域 session 停在確認關卡時的按鈕（domain_ask 事件）
 const attachStrip = document.getElementById('attach-strip');
 const attachMenu = document.getElementById('attach-menu');
 const attachBtn = document.getElementById('attach-btn');
 const fileInput = document.getElementById('file-input');
 
+// 開頭的圖示不顯示（跟調度系統的網頁一樣，用文字與顏色分）
+const noIcon = t => t.replace(/^[\p{Extended_Pictographic}\uFE0F]+\s*/u, '');
+function textBlock(text) {
+  // 「> 」開頭的那幾行是系統查到的原文（照領域手冊答的）：放進一個灰底的框，其他照原樣
+  const el = document.createElement('div');
+  let box = null;
+  text.split('\n').forEach((line, k) => {
+    const quoted = line.startsWith('> ');
+    if (quoted && !box) { box = document.createElement('div'); box.className = 'quote'; el.appendChild(box); }
+    else if (k && quoted === !!box) (box || el).append('\n');
+    if (!quoted) box = null;
+    (box || el).append(quoted ? line.slice(2) : line);
+  });
+  return el;
+}
+function lost(e) {
+  // 跟伺服器的連線斷了：右側寫一則、上面的狀態變紅（下一次讀到就變回來）
+  renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e);
+  online(false);
+}
+function online(ok) {
+  const el = document.getElementById('conn');
+  el.textContent = ok ? '● 連線中' : '● 斷線';
+  el.className = 'pill ' + (ok ? 'good' : 'critical');
+}
+
 function renderEntry(container, cls, tag, text, oversized) {
   const div = document.createElement('div');
-  div.className = 'entry ' + cls + (oversized ? ' oversized' : '');
+  text = String(text == null ? '' : text);
+  div.className = 'entry ' + cls + (oversized ? ' oversized' : '') + (text.startsWith('⚠') ? ' warn' : '');
   if (tag) {
     const tagEl = document.createElement('div');
     tagEl.className = 'tag';
-    tagEl.textContent = oversized ? tag + ' ⚠️ 待確認' : tag;
+    tagEl.textContent = noIcon(tag) + (oversized ? '（很長，請看過）' : '');
     div.appendChild(tagEl);
   }
-  const textEl = document.createElement('div');
-  textEl.appendChild(document.createTextNode(String(text == null ? '' : text)));
-  div.appendChild(textEl);
+  div.appendChild(textBlock(noIcon(text)));
   if (oversized) {
     const ackBtn = document.createElement('div');
     ackBtn.className = 'ack-btn';
-    ackBtn.textContent = '✅ 我已確認';
+    ackBtn.textContent = '看過了';
     ackBtn.onclick = () => {
       div.classList.add('reviewed');
       ackBtn.remove();
@@ -284,67 +401,66 @@ function renderEntry(container, cls, tag, text, oversized) {
 }
 
 function attachResultLink(container, id) {
-  // 📄 工具結果存檔：卡片下方加一個連結開啟原文，使用者才知道對話裡的「存檔 #16」是什麼
+  // 查到的都存成「#編號」：下面加一個連結打開全文，對話裡寫的「#16」就是它
   const entry = container.lastElementChild;
   if (!entry) return;
   const a = document.createElement('a');
   a.className = 'result-link';
   a.href = '/api/results/' + id;
   a.target = '_blank';
-  a.textContent = `開啟結果檔 #${id}（AI 可用 result_grep ${id} <關鍵字> 回查）`;
+  a.textContent = `打開全文 #${id}`;
   entry.appendChild(a);
 }
 
 function renderEvents(events) {
   events.forEach(ev => {
     if (ev.channel === 'chat') {
-      let note = (ev.role === 'user' && ev.attachments) ? `\n📎 附加了 ${ev.attachments} 張影像` : '';
-      if (ev.role === 'assistant' && ev.action) note += `\n▶ action: ${ev.action}`;
       if (ev.role === 'skill') { renderSkill(ev); return; }
-      renderEntry(chatLog, ev.role, ev.role === 'user' ? '你' : 'AI', ev.text + note);
+      if (ev.doing) { renderEntry(chatLog, 'assistant step', '', ev.doing); return; }      // 還沒答、先去查：一行小字帶過，細節在右側
+      renderEntry(chatLog, ev.role, ev.role === 'user' ? '你' : 'AI Agent', ev.text + (ev.role === 'user' && ev.attachments ? `\n附了 ${ev.attachments} 張圖` : ''));
     } else if (ev.channel === 'thought') {
-      renderEntry(toolLog, 'thought', '💭 思考', ev.text);
+      renderEntry(toolLog, 'thought', 'AI 的想法', ev.text);
     } else if (ev.channel === 'thinking') {
       const t = ev.text.length > 4000 ? ev.text.slice(0, 4000) + `\n…（後面還有 ${ev.text.length - 4000} 字，省略）` : ev.text;
-      renderEntry(toolLog, 'thought', '🧠 模型的思考（thinking 模式；只給你看，不進對話）', t);
+      renderEntry(toolLog, 'thought', 'AI 先想的（只給你看，不進對話）', t);
     } else if (ev.channel === 'vision') {
-      renderEntry(toolLog, 'vision', `🖼️ 視覺分析（獨立 session，${ev.count} 張影像）` + (ev.result_id ? ` · 📄 已存檔 #${ev.result_id}` : ''), ev.text, ev.oversized);
+      renderEntry(toolLog, 'vision', `圖裡看到的（${ev.count} 張）` + (ev.result_id ? ` #${ev.result_id}` : ''), ev.text, ev.oversized);
       if (ev.result_id) attachResultLink(toolLog, ev.result_id);
     } else if (ev.channel === 'tool') {
-      renderEntry(toolLog, 'tool', '系統回傳' + (ev.result_id ? ` · 📄 已存檔 #${ev.result_id}` : ''), ev.text, ev.oversized);
+      renderEntry(toolLog, 'tool', '查到的' + (ev.result_id ? ` #${ev.result_id}` : ''), ev.text, ev.oversized);
       if (ev.result_id) attachResultLink(toolLog, ev.result_id);
     } else if (ev.channel === 'summary') {
-      // 每次工具回傳都會有這張：AI 實際收到的內容（緊接在完整原文卡片之後）
+      // 每一筆查到的下面都有這一則：AI 收到的是全部、還是挑過重點的
       const kind = ev.kind || 'summary';
       const labels = {
-        summary: '🧠 AI 實際收到的內容：任務導向摘要（獨立 session）',
-        reduced: '🧠 AI 實際收到的內容：只有成功／失敗判定（/summarize off 或摘要失敗）',
-        raw: '🧠 AI 實際收到的內容：完整原文',
-        doc: '🧠 AI 實際收到的內容：完整規格文件',
+        summary: 'AI 收到的：挑過重點',
+        reduced: 'AI 收到的：只有成功或失敗',
+        raw: 'AI 收到的：全部',
+        doc: 'AI 收到的：這個技能的說明',
       };
       renderEntry(toolLog, 'summary ' + kind, labels[kind] || labels.summary, ev.text);
     } else if (ev.channel === 'guard') {
-      renderEntry(chatLog, 'guard', '🛡️ 執行前確認（下方按鈕：同意執行／拒絕）', ev.text);
+      renderEntry(chatLog, 'guard', '要改變系統，先問你', ev.text);
     } else if (ev.channel === 'domain_ask') {
-      const askTitle = ev.kind === 'limit' ? '🗺️ 交辦之前要確認（下方按是／否或取消）' : '🗺️ 領域 session 要確認（下方按是／否或取消）';
+      const askTitle = ev.kind === 'limit' ? '開始查之前先問你' : '做到一半，先問你';
       renderEntry(chatLog, 'domain_ask', askTitle, ev.text);
       domainCandidates = ev.candidates || [];
     } else if (ev.channel === 'track') {
-      // 📍 追蹤的開始（技能 track：/track 或交辦的領域 session 叫的、點按鈕）：開始了就讀狀態（進度那一則由 pollTracking 畫）；好幾個列按鈕；
-      // 對不到、讀不到照實說。⏰ 用說的設提醒（技能 remind）：ev.ask 是給人看的那一張（showAsk）；ev.note 是 AI 回覆完、那一張還沒有人按時程式補的一句
+      // 追蹤的開始（技能 track：/track 或交辦的領域 session 叫的、點按鈕）：開始了就讀狀態（進度那一則由 pollTracking 畫）；好幾個列按鈕；
+      // 對不到、讀不到照實說。用說的設提醒（技能 remind）：ev.ask 是給人看的那一張（showAsk）；ev.note 是 AI 回覆完、那一張還沒有人按時程式補的一句
       if (ev.answered) answerAsk(ev.answered);
       else if (ev.ask) showAsk(ev.ask);
-      else if (ev.note) renderEntry(chatLog, 'system', '⏰ 提醒', ev.note);
+      else if (ev.note) renderEntry(chatLog, 'system', '提醒', ev.note);
       else {
-        if (ev.already) renderEntry(chatLog, 'system', '📍 追蹤', `已經在追「${ev.name}」了`);
+        if (ev.already) renderEntry(chatLog, 'system', '追蹤', `已經在追「${ev.name}」了`);
         if (ev.started || ev.already) pollTracking();
         else if (ev.choices) showTrackChoices(ev);
-        else renderEntry(chatLog, 'system', '📍 追蹤', ev.none || ev.problem || '');
+        else renderEntry(chatLog, 'system', '追蹤', ev.none || ev.problem || '');
       }
     } else if (ev.channel === 'check') {
-      renderEntry(chatLog, 'system', '🔎 系統核對', ev.text);
+      renderEntry(chatLog, 'system', '系統核對', ev.text);
     } else if (ev.channel === 'stopped') {
-      renderEntry(chatLog, 'system', '⏹ 中止', ev.text);
+      renderEntry(chatLog, 'system', '中止', ev.text);
     } else if (ev.channel === 'case') {
       showFeedback(ev.id);
     } else if (ev.channel === 'gate') {
@@ -352,53 +468,30 @@ function renderEvents(events) {
     } else if (ev.channel === 'system') {
       renderEntry(toolLog, 'system', '系統', ev.text);
     } else if (ev.channel === 'progress') {
-      // ⏳ 執行中的進度（提煉、領域 session、低階執行器）：右欄的卡片
-      renderEntry(toolLog, 'progress', '⏳ 執行進度', ev.text);
+      // 執行中的進度（提煉、領域 session、低階執行器）：右欄的卡片
+      renderEntry(toolLog, 'progress', '進度', ev.text);
     }
   });
 }
 
 let compressPoll = null;  // /parallel_cal on 背景壓縮進行中時，定期輪詢狀態以接收完成通知
 
+const MODES = { auto: '自動接續', hybrid: '結果先問我', manual: '每一步先問我' };
 function updateStatus(stats) {
-  if (stats.main_model) {
-    const sm = document.getElementById('stat-model');
-    sm.textContent = '🧠 ' + stats.main_model + (stats.main_think ? ' · thinking' : '');
-  }
-  document.getElementById('stat-mode').textContent =
-    'mode: ' + stats.mode + (stats.parallel_cal ? ' · parallel_cal' : '') + (stats.guard === false ? ' · ⚠️ guard off' : '');
-  document.getElementById('stat-cwd').textContent = 'cwd: ' + stats.current_cwd;
-  document.getElementById('stat-container').textContent = 'container: ' + (stats.target_container || '-');
-  const workspaceEl = document.getElementById('stat-ros2-workspace');
-  const workspacePath = stats.ros2_workspace_path || '';
-  const workspaceContainer = stats.ros2_workspace_container || '';
-
-  if (workspacePath && stats.ros2_workspace_matches_target) {
-    workspaceEl.textContent = 'ROS 2 WS: ' + workspacePath;
-    workspaceEl.title =
-      '目前可沿用的 ROS 2 Workspace\n' +
-      '容器：' + workspaceContainer + '\n' +
-      '路徑：' + workspacePath;
-  } else if (workspacePath) {
-    workspaceEl.textContent = 'ROS 2 WS: ⚠️ 容器不符';
-    workspaceEl.title =
-      '已記錄的 Workspace 不屬於目前目標容器，不能直接沿用。\n' +
-      '已記錄容器：' + workspaceContainer + '\n' +
-      '目前目標容器：' + (stats.target_container || '未設定') + '\n' +
-      '已記錄路徑：' + workspacePath;
-  } else {
-    workspaceEl.textContent = 'ROS 2 WS: 未設定';
-    workspaceEl.title =
-      '尚未記錄 ROS 2 Workspace。請先使用 ros2_workspace_env 確認路徑。';
-  }
-  const tokensEl = document.getElementById('stat-tokens');
-  tokensEl.textContent =
-    `tokens: user ${stats.total_user_tokens} / ai ${stats.total_ai_tokens} / tool ${stats.total_tool_tokens}` +
-    ` · ctx ${stats.context_exact ? '' : '≈'}${stats.context_tokens} (軟 ${stats.soft_threshold} / 硬 ${stats.token_threshold})` +
-    (stats.compressing ? ' · 🗜️ 背景壓縮中' : '');
-  tokensEl.title = `num_ctx ${stats.num_ctx}；軟水位（回合結束後壓縮）${stats.soft_threshold}；` +
-    `硬水位（呼叫前必壓）${stats.token_threshold}；壓縮時保留最新約 ${stats.keep_recent_tokens} tokens 原文；` +
-    `摘要模型 ${stats.summary_model}`;
+  online(true);
+  const put = (id, text, title) => { const el = document.getElementById(id); el.textContent = text; if (title !== undefined) el.title = title; };
+  if (stats.main_model) put('stat-model', stats.main_model + (stats.main_think ? '（先想再答）' : ''));
+  put('stat-mode', MODES[stats.mode] || stats.mode);
+  put('stat-guard', stats.guard === false ? '改變系統前不會問你' : '');
+  document.getElementById('auto-switch').checked = stats.mode === 'auto';
+  put('stat-cwd', stats.current_cwd || '-');
+  put('stat-container', stats.target_container || '還沒有');
+  const where = stats.ros2_workspace_path || '', box = stats.ros2_workspace_container || '';
+  if (where && stats.ros2_workspace_matches_target) put('stat-ros2-workspace', where, `容器：${box}`);
+  else if (where) put('stat-ros2-workspace', '不屬於現在的目標容器', `記的是 ${box}：${where}`);
+  else put('stat-ros2-workspace', '還沒有', '');
+  put('stat-tokens', `對話 ${stats.context_exact ? '' : '約 '}${stats.context_tokens} / ${stats.token_threshold}` + (stats.compressing ? '（整理中）' : ''),
+    `到 ${stats.soft_threshold} 就在回答之後整理成摘要；你 ${stats.total_user_tokens}、AI ${stats.total_ai_tokens}、查到的 ${stats.total_tool_tokens}；整理用 ${stats.summary_model}`);
   // 背景壓縮完成／失敗的通知（後端在組 stats 時取走，不會重複）
   (stats.notices || []).forEach(t => renderEntry(toolLog, 'system', '系統', t));
   // 背景壓縮進行中：每 4 秒輪詢一次狀態，結束時最後一次輪詢會帶回完成通知
@@ -414,11 +507,11 @@ function updateStatus(stats) {
   if (stats.attachments === 0) clearAttachStrip();
 }
 
-// 處理中「送出」就是「⏹ 中止」（待辦 #144）：按了伺服器停下來（AI 正在寫的馬上斷，技能等正在跑的那一個跑完），停好了這一次串流自己結束
+// 處理中「送出」就是「中止」（待辦 #144）：按了伺服器停下來（AI 正在寫的馬上斷，技能等正在跑的那一個跑完），停好了這一次串流自己結束
 let working = false;
 function setBusy(busy) {
   working = busy;
-  sendBtn.textContent = busy ? '⏹ 中止' : '送出';
+  sendBtn.textContent = busy ? '中止' : '送出';
   sendBtn.classList.toggle('danger', busy);
   sendBtn.disabled = false;
   msgBox.disabled = busy;
@@ -429,17 +522,17 @@ function sendOrStop() {
   if (!working) return sendMessage();
   sendBtn.disabled = true;
   sendBtn.textContent = '停止中…';
-  return fetch('/api/stop', { method: 'POST' }).catch(e => { renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e); setBusy(true); });
+  return fetch('/api/stop', { method: 'POST' }).catch(e => { lost(e); setBusy(true); });
 }
 
 function showDecisionBar(pendingMode) {
-  // 🛡️ 執行前關卡：動作還沒執行，按鈕是「同意執行／拒絕」（同一個 /api/decision，後端依 pending mode 分流）
+  // 執行前關卡：動作還沒執行，按鈕是「同意執行／拒絕」（同一個 /api/decision，後端依 pending mode 分流）
   if (pendingMode === 'guard' || pendingMode === 'direct') {   // direct：對話框直接叫的技能要確認（同一個按鈕）
     guardBar.classList.add('show');
     return;
   }
   if (pendingMode === 'domain') {
-    // 🗺️ 領域 session 的確認關卡：是／否做成按鈕（按了就是回答），另外有取消；打字送出也是回答（伺服器依 pending mode 分流）
+    // 領域 session 的確認關卡：是／否做成按鈕（按了就是回答），另外有取消；打字送出也是回答（伺服器依 pending mode 分流）
     const box = document.getElementById('domain-cands');
     box.innerHTML = '';
     domainCandidates.forEach((c) => {
@@ -528,7 +621,7 @@ async function sendMessage() {
   try {
     applyDone(await streamPost('/api/send', { message: text }));
   } catch (e) {
-    renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e);
+    lost(e);
   } finally {
     setBusy(false);
     msgBox.focus();
@@ -541,7 +634,7 @@ async function sendDomain(answer, cancel) {
   try {
     applyDone(await streamPost('/api/decision', { action: cancel ? 'cancel' : 'answer', answer }));
   } catch (e) {
-    renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e);
+    lost(e);
   } finally {
     setBusy(false);
     msgBox.focus();
@@ -554,26 +647,25 @@ async function sendDecision(action) {
   try {
     applyDone(await streamPost('/api/decision', { action }));
   } catch (e) {
-    renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e);
+    lost(e);
   } finally {
     setBusy(false);
     msgBox.focus();
   }
 }
 
-// ===== 📍 追蹤（框架討論紀錄第 5 節〈st4w〉）：伺服器在背景追，網頁每 1 秒讀一次 /api/tracking/state——一個追蹤在對話裡一則進度、
+// ===== 追蹤（框架討論紀錄第 5 節〈st4w〉）：伺服器在背景追，網頁每 1 秒讀一次 /api/tracking/state——一個追蹤在對話裡一則進度、
 // 同一則一直更新（「已等幾秒」伺服器照現在算），完成、結束、出事另外一則（照通知的 id 只顯示一次，重新整理網頁也一樣）；
 // 對到好幾個時輸入框上面列按鈕。追蹤跟對話分開：AI 在回答的時候照樣讀。
-// ⏰ 提醒（〈st4r〉）：在追的那一則有「⏰ 提醒我」，點了輸入框上面列還沒到的時機（伺服器列的，最多 8 個），點一個就等；設的提醒寫在進度
-// 下面（在等的有 ✖），到了、沒等到各另外一則（跟通知一樣照 id 只顯示一次）。 =====
+// 提醒（〈st4r〉）：在追的那一則有「提醒我」，點了輸入框上面列還沒到的時機（伺服器列的，最多 8 個），點一個就等；設的提醒寫在進度
+// 下面（在等的有「不用了」），到了、沒等到各另外一則（跟通知一樣照 id 只顯示一次）。 =====
 const TRACK_POLL_MS = 1000;
-const TRACK_STATUS = { tracking: '📍 追蹤中', done: '📍 追蹤：走完了', ended: '📍 追蹤：結束了', stopped: '📍 追蹤：已停止' };
+const TRACK_STATUS = { tracking: '追蹤中', done: '追蹤：走完了', ended: '追蹤：結束了', stopped: '追蹤：已停止' };
 const TRACK_KIND = { '完成': 'done', '結束': 'ended', '出事': 'trouble', '資料庫重建': 'trouble', '提醒': 'remind', '沒等到': 'missed' };
-const REMIND_KINDS = new Set(['提醒', '沒等到']);
 const REMIND_LINE = {
-  waiting: r => `⏰ 等：${r.text}`,
-  said: r => `⏰ ${r.text} ✓ ${new Date(r.ts).toLocaleTimeString('en-GB')}`,
-  missed: r => `⏰ ${r.text}：沒等到`,
+  waiting: r => `等：${r.text}`,
+  said: r => `${r.text} ✓ ${new Date(r.ts).toLocaleTimeString('en-GB')}`,
+  missed: r => `${r.text}：沒等到`,
 };
 const track = { entries: new Map(), shown: new Set(), timer: null, live: false, asking: null, options: new Map() };
 
@@ -592,11 +684,11 @@ function trackEntry(t) {
   const rem = document.createElement('div');
   const ask = document.createElement('button');
   ask.className = 'mini-btn track-ask';
-  ask.textContent = '⏰ 提醒我';
+  ask.textContent = '提醒我';
   ask.onclick = () => { track.asking = t.id; remindBar.dataset.sig = ''; showRemindOptions(); };
   const stop = document.createElement('button');
   stop.className = 'mini-btn track-stop';
-  stop.textContent = '⏹ 停止追蹤';
+  stop.textContent = '停止追蹤';
   stop.onclick = () => stopTrack(t.id, stop);
   [tag, text, words, rem, warn, ask, stop].forEach(x => div.appendChild(x));
   chatLog.appendChild(div);
@@ -614,7 +706,7 @@ function renderTracking(d) {
     e.tag.textContent = TRACK_STATUS[t.status] || t.status;
     e.text.textContent = t.line || '';
     e.words.textContent = on ? (t.notes || []).join('\n') : '';
-    e.warn.textContent = on && d.problem ? '⚠ ' + d.problem : '';
+    e.warn.textContent = on && d.problem ? d.problem : '';
     e.stop.style.display = on ? 'inline-block' : 'none';
     e.ask.style.display = on && t.options && t.options.length ? 'inline-block' : 'none';
     e.div.classList.toggle('over', !on);
@@ -625,15 +717,32 @@ function renderTracking(d) {
       const k = t.id + '|' + n.id;
       if (track.shown.has(k)) return;
       track.shown.add(k);
-      renderEntry(chatLog, 'notice ' + (TRACK_KIND[n.kind] || ''), (REMIND_KINDS.has(n.kind) ? '⏰ ' : '📍 ') + n.kind, n.text);
+      renderEntry(chatLog, 'notice ' + (TRACK_KIND[n.kind] || ''), n.kind, n.text);
     });
   });
   if (track.asking) showRemindOptions();
+  listTracks((d.trackings || []).filter(t => t.status === 'tracking'));
   return live;
 }
 
+function listTracks(on) {
+  // 左側選單：現在在追的，點了捲到那一則
+  const box = document.getElementById('nav-tracks');
+  if (!on.length) { box.innerHTML = '<div class="nav-none">沒有在追的</div>'; return; }
+  box.replaceChildren(...on.map(t => {
+    const b = document.createElement('button'), name = document.createElement('span'), at = document.createElement('span');
+    b.className = 'nav-btn track-link';
+    name.textContent = t.name;
+    at.className = 'where';
+    at.textContent = (t.line || '').replace(`「${t.name}」`, '');
+    b.append(name, at);
+    b.onclick = () => track.entries.get(t.id).div.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return b;
+  }));
+}
+
 function renderReminders(e, t, on) {
-  // 設的提醒寫在進度下面：在等的、說了的、沒等到的；內容變了才重畫（不然每秒重畫，✖ 會點不到）
+  // 設的提醒寫在進度下面：在等的、說了的、沒等到的；內容變了才重畫（不然每秒重畫，按鈕會點不到）
   const list = t.reminders || [];
   const sig = JSON.stringify([on, list.map(r => [r.key, r.status, r.text])]);
   if (e.remSig === sig) return;
@@ -642,12 +751,11 @@ function renderReminders(e, t, on) {
   list.forEach(r => {
     const row = document.createElement('div');
     row.className = 'track-remind ' + r.status;
-    row.textContent = (REMIND_LINE[r.status] || (x => '⏰ ' + x.text))(r);
+    row.textContent = (REMIND_LINE[r.status] || (x => x.text))(r);
     if (on && r.status === 'waiting') {
       const x = document.createElement('button');
       x.className = 'mini-btn';
-      x.textContent = '✖';
-      x.title = '不用提醒了';
+      x.textContent = '不用了';
       x.onclick = () => unremind(t.id, r.key, x);
       row.appendChild(x);
     }
@@ -663,11 +771,12 @@ function showRemindOptions() {
   if (remindBar.dataset.sig === sig) return;
   remindBar.dataset.sig = sig;
   const id = track.asking;
-  document.getElementById('remind-head').textContent = `⏰ 「${o.name}」到了跟你說：`;
+  document.getElementById('remind-head').textContent = `「${o.name}」到了跟你說：`;
   const box = document.getElementById('remind-opts');
   box.innerHTML = '';
   o.options.forEach(c => {
     const b = document.createElement('button');
+    b.className = 'secondary';
     b.textContent = c.text;
     b.onclick = () => setRemind(id, c.key);
     box.appendChild(b);
@@ -677,13 +786,13 @@ function showRemindOptions() {
 }
 
 function showAsk(a) {
-  // ⏰ 用說的設提醒（〈st4r2〉）：對到的那一個問「對嗎？」（按「對」才等），其他還沒到的列成按鈕（挑錯了直接點對的）；
+  // 用說的設提醒（〈st4r2〉）：對到的那一個問「對嗎？」（按「對」才等），其他還沒到的列成按鈕（挑錯了直接點對的）；
   // 挑到的已經到了直接說；沒對到照實說、列按鈕；叫了 AI 的（程式自己對不出來）再寫一行照卡的通用說法（不寫哪一站）
   let text = a.none || '';
   if (a.pick && a.already) text = `${a.pick.text} 已經到了（${a.already}），不用等`;
   else if (a.pick) text = `我會在 ${a.pick.text} 時提醒你。對嗎？`;
   const why = a.by === '程式' ? (a.found && a.found.length ? `程式對到的字：${a.found.join('、')}` : '') : (a.reason ? `AI：${a.reason}` : '');
-  renderEntry(chatLog, 'system', '⏰ 提醒', [text, why ? `（${why}）` : '', a.hint || ''].filter(Boolean).join('\n'));
+  renderEntry(chatLog, 'system', '提醒', [text, why ? `（${why}）` : '', a.hint || ''].filter(Boolean).join('\n'));
   fillAsk(a);
 }
 
@@ -695,6 +804,7 @@ function fillAsk(a) {
   box.innerHTML = '';
   const add = (label, o) => {
     const b = document.createElement('button');
+    b.className = o === a.pick ? '' : 'secondary';
     b.textContent = label;
     b.onclick = () => pressAsk(a, o);
     box.appendChild(b);
@@ -702,21 +812,21 @@ function fillAsk(a) {
   if (a.pick && !a.already) add('對', a.pick);
   (a.others || []).forEach(o => add(o.text, o));
   if (!box.children.length) { closeRemind(); return; }
-  document.getElementById('remind-head').textContent = a.pick && !a.already ? '⏰ 對嗎？不是的話點一個：' : '⏰ 點一個時機，到了跟你說：';
+  document.getElementById('remind-head').textContent = a.pick && !a.already ? '對嗎？不是的話點一個：' : '點一個時機，到了跟你說：';
   document.getElementById('remind-more').textContent = a.more ? `（還有 ${a.more} 個，前面的到了再列）` : '';
   remindBar.classList.add('show');
 }
 
 function answerAsk(a) {
-  // ⏰ 打字回了「對嗎？」（第一關認出整句是對或不對，〈role〉；agent_core/gate.py）：對＝跟按「對」一樣；不對＝不設，其他還沒到的時機照舊列
-  renderEntry(chatLog, 'system', '⏰ 提醒', a.text);
+  // 打字回了「對嗎？」（第一關認出整句是對或不對，〈role〉；agent_core/gate.py）：對＝跟按「對」一樣；不對＝不設，其他還沒到的時機照舊列
+  renderEntry(chatLog, 'system', '提醒', a.text);
   if (a.yes || !(a.others || []).length) closeRemind();
   else fillAsk({ ask: a.ask, others: a.others, more: a.more });
   pollTracking();
 }
 
 function showFeedback(id) {
-  // 👍／👎（待辦 #114）：放在這一句最後那一則 AI 回覆下面；👎 可以寫一句哪裡不對（不寫也行）。記在這一句的編號下（/api/feedback），AI 看不到；可以改
+  // 👍／👎（待辦 #114）：放在這一句最後那一則 AI 回覆下面；可以寫一句哪裡不對（不寫也行）。記在這一句的編號下（/api/feedback），AI 看不到；可以改
   const entry = [...chatLog.querySelectorAll('.entry.assistant')].pop();
   if (!entry) return;
   const row = document.createElement('div');
@@ -752,9 +862,9 @@ function showFeedback(id) {
 }
 
 function showGate(ev) {
-  // 🧭 第一關（〈role〉）：看不出是哪一種、兩種都像、先前的沒寫到——程式把清單列成按鈕；照先前的答到了，答案下面放「去<領域>查最新的」。
+  // 第一關（〈role〉）：看不出是哪一種、兩種都像、先前的沒寫到——程式把清單列成按鈕；照先前的答到了，答案下面放「去<領域>查最新的」。
   // 問的那一句由程式寫（ev.text）；每個按鈕下面一行小字寫理由；點了照那一種接著做（/api/gate）
-  renderEntry(chatLog, 'system', ev.title || '🧭 是哪一種？', ev.text);
+  renderEntry(chatLog, 'system', ev.title || '是哪一種？', ev.text);
   const box = document.createElement('div');
   box.className = 'skill-cands';
   (ev.buttons || []).forEach(o => {
@@ -782,7 +892,7 @@ async function sendGate(job, id) {
   try {
     applyDone(await streamPost('/api/gate', { job, id }));
   } catch (e) {
-    renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e);
+    lost(e);
   } finally {
     setBusy(false);
     msgBox.focus();
@@ -793,8 +903,8 @@ async function pressAsk(a, o) {
   closeRemind();
   try {
     const got = await trackPost('remind', { id: o.id, key: o.key, ask: a.ask || '' });
-    if (got.problem) renderEntry(chatLog, 'system', '⏰ 提醒', got.problem);
-  } catch (e) { renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e); }
+    if (got.problem) renderEntry(chatLog, 'system', '提醒', got.problem);
+  } catch (e) { lost(e); }
   pollTracking();
 }
 
@@ -808,14 +918,14 @@ async function setRemind(id, key) {
   closeRemind();
   try {
     const got = await trackPost('remind', { id, key });
-    if (got.problem) renderEntry(chatLog, 'system', '⏰ 提醒', got.problem);
-  } catch (e) { renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e); }
+    if (got.problem) renderEntry(chatLog, 'system', '提醒', got.problem);
+  } catch (e) { lost(e); }
   pollTracking();
 }
 
 async function unremind(id, key, btn) {
   btn.disabled = true;
-  try { await trackPost('unremind', { id, key }); } catch (e) { renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e); }
+  try { await trackPost('unremind', { id, key }); } catch (e) { lost(e); }
   pollTracking();
 }
 
@@ -833,6 +943,7 @@ function showTrackChoices(ev) {
   box.innerHTML = '';
   ev.choices.forEach(c => {
     const b = document.createElement('button');
+    b.className = 'secondary';
     b.textContent = c.text;
     b.onclick = () => startTrack(c.key);
     box.appendChild(b);
@@ -851,17 +962,17 @@ async function startTrack(key) {
   try {
     renderEvents([{ channel: 'track', ...(await trackPost('start', { key })) }]);
   } catch (e) {
-    renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e);
+    lost(e);
   }
 }
 
 async function stopTrack(id, btn) {
   btn.disabled = true;
-  try { await trackPost('stop', { id }); } catch (e) { renderEntry(toolLog, 'system', '錯誤', '與伺服器的連線中斷：' + e); }
+  try { await trackPost('stop', { id }); } catch (e) { lost(e); }
   pollTracking();
 }
 
-// ===== 📷 影像附件：框選畫面／選擇檔案。附件本體存在伺服器端的 VisionSession，
+// ===== 影像附件：框選畫面／選擇檔案。附件本體存在伺服器端的 VisionSession，
 // 這裡只顯示縮圖並記住 id 以便移除；送出新任務時伺服器一次消費全部附件。 =====
 function toggleAttachMenu() { attachMenu.classList.toggle('show'); }
 document.addEventListener('click', (e) => {
@@ -871,7 +982,7 @@ document.addEventListener('click', (e) => {
 function syncAttachStrip() {
   const n = attachStrip.querySelectorAll('.attach-item').length;
   attachStrip.classList.toggle('show', n > 0);
-  attachBtn.textContent = n > 0 ? `📷 ${n}` : '📷';
+  attachBtn.textContent = n > 0 ? `附圖 ${n}` : '附圖';
 }
 function clearAttachStrip() {
   attachStrip.querySelectorAll('.attach-item').forEach(el => el.remove());
@@ -883,7 +994,7 @@ function addAttachment(item) {
   const img = document.createElement('img');
   img.src = item.thumbnail; img.title = `${item.width}x${item.height}`;
   const rm = document.createElement('div');
-  rm.className = 'rm'; rm.textContent = '✕'; rm.title = '移除';
+  rm.className = 'rm'; rm.textContent = '×'; rm.title = '移除';
   rm.onclick = async () => {
     await VisionSnip.postJSON('/api/vision/remove', { id: item.id });
     wrap.remove();
@@ -913,7 +1024,7 @@ document.body.insertAdjacentHTML('beforeend', VisionSnip.markup());
 VisionSnip.init({
   apiBase: '/api/vision',
   onAdded: addAttachment,
-  onStatus: (t) => { document.getElementById('stat-attach').textContent = '📷 ' + t; },
+  onStatus: (t) => { document.getElementById('stat-attach').textContent = t; },
   onError: (t) => renderEntry(toolLog, 'system', '錯誤', t),
 });
 
@@ -949,12 +1060,12 @@ function updateSlashMenu() {
     slashMenu.appendChild(el); slashItems.push({ item, el });
   };
   if (cmds.length) {
-    addSection('⚙️ 功能開關與指令');
+    addSection('指令');
     let last = null;
     cmds.forEach(c => { if (c.group !== last) { addGroup(c.group); last = c.group; } addItem({ type: 'command', ...c }, c.cmd, c.desc); });
   }
   if (skills.length) {
-    addSection('🛠️ 直接叫技能（選了放進輸入框，接著打參數再送出；程式執行、不叫 AI）');
+    addSection('直接叫技能（選了放進輸入框，接著打參數再送出；不經過 AI）');
     let last = null;
     skills.forEach(s => {
       if (s.group !== last) { addGroup(s.group); last = s.group; }
@@ -976,7 +1087,7 @@ async function selectSlashItem(item) {
   hideSlashMenu();
   if (item.type === 'command') {
     // 只填入、不送出：/clear 這類指令誤點會清掉整段對話，按 Enter 才送
-    msgBox.value = item.cmd + (item.args ? '' : '');
+    msgBox.value = item.cmd;
     msgBox.focus();
     msgBox.setSelectionRange(msgBox.value.length, msgBox.value.length);
     return;
@@ -998,8 +1109,8 @@ function updateUsageHint() {
   usageHint.classList.toggle('show', !!sk);
 }
 function renderSkill(ev) {
-  // 🛠️ 直接叫的技能的結果（對話欄；全文在右欄與 #編號）：要人決定的候選做成按鈕，點了把改好的那一句放進輸入框
-  renderEntry(chatLog, 'skill', '🛠️ /' + ev.name + (ev.result_id ? ` · 📄 #${ev.result_id}` : ''), ev.text);
+  // 直接叫的技能的結果（對話欄；全文在右欄與 #編號）：要人決定的候選做成按鈕，點了把改好的那一句放進輸入框
+  renderEntry(chatLog, 'skill', '/' + ev.name + (ev.result_id ? ` #${ev.result_id}` : ''), ev.text);
   if (ev.result_id) attachResultLink(chatLog, ev.result_id);
   if (!(ev.candidates || []).length) return;
   const box = document.createElement('div');
@@ -1020,6 +1131,7 @@ document.addEventListener('click', (e) => {
 });
 
 msgBox.addEventListener('keydown', (e) => {
+  if (e.isComposing) return;      // 注音還在選字：這時候的 Enter 是選字，不是送出
   if (slashMenuOpen()) {
     if (e.key === 'Escape') { e.preventDefault(); hideSlashMenu(); return; }
     if (slashItems.length) {
@@ -1050,69 +1162,120 @@ function toggleWide(force) {
   const panel = document.getElementById('right-panel');
   const wide = typeof force === 'boolean' ? force : !panel.classList.contains('wide');
   panel.classList.toggle('wide', wide);
-  document.getElementById('widen-btn').textContent = wide ? '⇔ 縮小' : '⇔ 放大';
+  document.getElementById('widen-btn').textContent = wide ? '縮小' : '放大';
   try { localStorage.setItem('rightPanelWide', wide ? '1' : '0'); } catch (e) {}
 }
 try { if (localStorage.getItem('rightPanelWide') === '1') toggleWide(true); } catch (e) {}
 
-// ================================================================ 🧠 模型設定（主對話）
-const modelCfg = { open: false, data: null };
-const MODEL_ROLES = [
-  ['main', '主對話', '一般對話、查詢、操作技能用的模型；摘要模型沒有另外指定時跟著它換'],
-];
-function mpThinkOk(name) { return !!(modelCfg.data && modelCfg.data.thinking && modelCfg.data.thinking[name]); }
-async function toggleModelPanel(force) {
-  modelCfg.open = force !== undefined ? force : !modelCfg.open;
-  const el = document.getElementById('model-panel');
-  if (!modelCfg.open) { el.classList.remove('show'); return; }
-  el.innerHTML = '讀取模型清單…';
-  el.classList.add('show');
-  try {
-    modelCfg.data = await (await fetch('/api/models')).json();
-    renderModelPanel();
-  } catch (e) {
-    el.innerHTML = '⚠️ 讀不到模型設定：' + esc(String(e));
-  }
+function toggleTheme() {
+  const dark = document.documentElement.dataset.theme !== 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.getElementById('theme-btn').textContent = dark ? '淺色' : '深色';
+  try { localStorage.setItem('theme', dark ? 'dark' : 'light'); } catch (e) {}
 }
-function renderModelPanel() {
-  const d = modelCfg.data;
-  const names = [...new Set((d.available || []).concat([d.main]))].filter(Boolean);
-  const row = ([role, label, hint]) => `<span title="${esc(hint)}">${label}</span><span>
-      <select id="mp-${role}" onchange="mpSync('${role}')">${names.map(m => `<option ${m === d[role] ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
-      <label class="think-wrap" id="mp-${role}-think-wrap" title="thinking 模式：先想再回答（比較慢）；思考內容顯示在右欄，不進對話"><input type="checkbox" id="mp-${role}-think" ${d[role + '_think'] ? 'checked' : ''}> thinking</label>
-      <span class="think-na" id="mp-${role}-think-na">不支援 thinking</span></span>`;
-  document.getElementById('model-panel').innerHTML = `
-    <div class="mp-title"><span>🧠 模型設定</span><button class="mini-btn" onclick="toggleModelPanel(false)">✕</button></div>
-    <div class="mp-grid">${MODEL_ROLES.map(row).join('')}</div>
-    <div class="mp-note">摘要模型（壓縮對話、整理工具回傳）：${esc(d.summary_model)}${d.summary_follows_main ? '，跟著主對話換' : '，由 AGENT_SUMMARY_MODEL 指定'}。<br>
-      thinking 開關只在模型支援時出現（依 Ollama 回報的模型能力）；有些模型（例如 deepseek-r1）關掉也還是會思考。<br>
-      設定會存檔，下一輪生效。</div>
-    <div><button class="mini-btn primary" onclick="saveModelPanel()">套用</button></div>`;
-  MODEL_ROLES.forEach(([role]) => mpSync(role));
-}
-function mpSync(role) {
-  const ok = mpThinkOk(document.getElementById('mp-' + role).value);
-  document.getElementById('mp-' + role + '-think-wrap').style.display = ok ? '' : 'none';
-  document.getElementById('mp-' + role + '-think-na').style.display = ok ? 'none' : '';
-}
-async function saveModelPanel() {
-  const body = {};
-  MODEL_ROLES.forEach(([role]) => {
-    body[role] = document.getElementById('mp-' + role).value;
-    if (mpThinkOk(body[role])) body[role + '_think'] = document.getElementById('mp-' + role + '-think').checked;
-  });
-  try {
-    const res = await fetch('/api/models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const d = await res.json();
-    renderEntry(toolLog, 'system', '系統', d.ok ? d.message : ('⚠️ ' + (d.error || '設定失敗')));
-    if (d.ok) { modelCfg.data = d.models; renderModelPanel(); }
-  } catch (e) {
-    renderEntry(toolLog, 'system', '系統', '⚠️ 設定失敗：' + e);
-  }
-  fetch('/api/status').then(r => r.json()).then(updateStatus).catch(() => {});
+if (document.documentElement.dataset.theme === 'dark') document.getElementById('theme-btn').textContent = '淺色';
+
+async function setAuto(on) {
+  // 左側的開關：馬上生效、存起來（下次開還是這樣）
+  const res = await postSettings({ AGENT_AUTO: on ? 'on' : 'off' });
+  if (res.error) renderEntry(toolLog, 'system', '錯誤', res.error);
+  fetch('/api/status').then(r => r.json()).then(updateStatus).catch(lost);
 }
 
-// 初始載入時抓一次目前狀態；📍 有在追的（重新整理網頁、伺服器重新啟動後接著追的）畫出來、接著每秒讀
+// ================================================================ 換頁；模型、系統參數（兩頁同一種畫法；後端 web_app/params.py）
+let settings = null, pageOpen = 'chat';
+function showPage(name) {
+  pageOpen = name;
+  document.querySelectorAll('.nav-btn[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === name));
+  document.getElementById('crumb').textContent = document.querySelector(`.nav-btn[data-page="${name}"]`).textContent;
+  ['chat', 'models', 'params'].forEach(p => { document.getElementById('page-' + p).hidden = p !== name; });
+  if (name === 'chat') msgBox.focus(); else loadSettings();
+}
+const pageEl = (name, cls) => document.querySelector(`#page-${name} ${cls}`);
+async function loadSettings() {
+  try { drawSettings(await (await fetch('/api/settings')).json()); }
+  catch (e) { tell('讀不到設定：' + e, true); }
+}
+async function postSettings(changes) {
+  try {
+    const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes) });
+    return await res.json();
+  } catch (e) { return { error: '沒有存成：' + e }; }
+}
+function tell(text, bad, restart) {
+  // 這一頁上面的那一行：存好了、錯在哪裡、要重新啟動
+  const el = pageEl(pageOpen, '.page-note'), line = document.createElement('span');
+  line.textContent = text;
+  el.className = 'page-note' + (bad ? ' bad' : '');
+  el.replaceChildren(...(text ? [line] : []));
+  if (restart) {
+    const b = document.createElement('button');
+    b.className = 'secondary';
+    b.textContent = '重新啟動';
+    b.onclick = restartServer;
+    el.appendChild(b);
+  }
+}
+function drawSettings(d, said) {
+  settings = d;
+  if (pageOpen === 'chat') return;
+  pageEl(pageOpen, '.cards').innerHTML = d.pages[pageOpen].map(g => `<div class="card"><h3>${esc(g.title)}</h3>${g.note ? `<p class="hint">${esc(g.note)}</p>` : ''}
+    <div class="param-grid">${g.params.map(paramRow).join('')}</div></div>`).join('');
+  const wait = d.waiting ? `有 ${d.waiting} 項要重新啟動才生效（約 2 秒；現在這段對話會清掉，紀錄都還在，在追的工作包會接著追）。` : '';
+  tell(d.problem || [said, wait].filter(Boolean).join(''), !!d.problem, d.waiting);
+}
+function paramRow(p) {
+  const range = p.min !== undefined ? `範圍 ${p.min}～${p.max}，預設 ${p.default}` : p.kind === 'text' ? `預設 ${p.default}` : '';
+  return `<div class="param-row" data-row="${p.key}">
+    <div class="param-head">
+      <div><span class="param-name">${esc(p.name)}${p.changed ? `<button class="mod-badge" title="${esc(p.at)} 改的；按一下填回預設值（再按儲存）" onclick="fillDefault('${p.key}')">已改・恢復預設</button>` : ''}</span>
+        <span class="param-key">${esc(p.key)}</span>${range ? `<span class="param-range">${esc(range)}</span>` : ''}${p.waiting ? '<span class="param-wait">重新啟動後生效</span>' : ''}</div>
+      <label class="param-field">${paramInput(p)}${esc(p.unit || '')}</label>
+    </div>
+    <details class="param-help"><summary>說明</summary><div>${esc(p.help)}</div></details>
+  </div>`;
+}
+function paramInput(p) {
+  const at = `data-key="${p.key}" aria-label="${esc(p.name)}" oninput="markEdited('${p.key}')"`;
+  if (p.kind === 'switch') return `<input type="checkbox" class="switch" ${at} ${p.value === 'on' ? 'checked' : ''}>`;
+  if (p.kind !== 'model') return `<input type="${p.kind === 'text' ? 'text' : 'number'}" step="any" ${at} value="${esc(p.value)}">`;
+  const names = [...new Set([...(p.empty ? [''] : []), ...settings.models, p.value, p.default])];
+  const label = m => m === '' ? p.empty : settings.models.includes(m) ? m : `${m}（這台沒有）`;
+  return `<select ${at}>${names.map(m => `<option value="${esc(m)}" ${m === p.value ? 'selected' : ''}>${esc(label(m))}</option>`).join('')}</select>`;
+}
+const inputs = () => [...document.querySelectorAll(`#page-${pageOpen} [data-key]`)];
+const inputValue = el => el.type === 'checkbox' ? (el.checked ? 'on' : 'off') : el.value;
+const param = key => Object.values(settings.pages).flat().flatMap(g => g.params).find(p => p.key === key);
+function markEdited(key) {
+  const el = inputs().find(x => x.dataset.key === key);
+  el.closest('.param-row').classList.toggle('edited', inputValue(el) !== param(key).value);
+}
+function fillDefault(key) {
+  const el = inputs().find(x => x.dataset.key === key), value = param(key).default;
+  if (el.type === 'checkbox') el.checked = value === 'on'; else el.value = value;
+  markEdited(key);
+}
+async function saveSettings() {
+  const changes = {};
+  inputs().forEach(el => { if (inputValue(el) !== param(el.dataset.key).value) changes[el.dataset.key] = inputValue(el); });
+  if (!Object.keys(changes).length) { tell('沒有改過的。', false, settings.waiting); return; }
+  const res = await postSettings(changes);
+  if (res.error) { tell(res.error, true); return; }      // 填的留著，改對了再存
+  drawSettings(res.settings, res.message);
+  fetch('/api/status').then(r => r.json()).then(updateStatus).catch(lost);
+}
+async function restartServer() {
+  const res = await fetch('/api/restart', { method: 'POST' }).then(r => r.json()).catch(e => ({ error: '沒有重新啟動：' + e }));
+  if (res.error) { tell(res.error, true, true); return; }
+  tell('重新啟動中…');
+  for (let k = 0; k < 60; k++) {
+    await new Promise(r => setTimeout(r, 500));
+    if (await fetch('/api/status').then(r => r.ok).catch(() => false)) { location.reload(); return; }
+  }
+  tell('等了 30 秒還沒有回來：請看伺服器的終端機。', true);
+}
+
+// 初始載入時抓一次目前狀態；有在追的（重新整理網頁、伺服器重新啟動後接著追的）畫出來、接著每秒讀
 fetch('/api/status').then(r => r.json()).then(updateStatus);
 pollTracking();
 </script>

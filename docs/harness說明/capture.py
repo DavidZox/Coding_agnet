@@ -91,7 +91,7 @@ def wait_confirmed(robot, sim, limit=900):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="gemma4:26b")
-    ap.add_argument("--ask", default="tb1 現在在哪？在做什麼？")
+    ap.add_argument("--ask", default="S1 到哪了？")
     ap.add_argument("--robot", default="tb1", help="等哪一台接下工作包才問")
     ap.add_argument("--timeout", type=int, default=900)
     args = ap.parse_args()
@@ -105,6 +105,9 @@ def main():
     os.makedirs(fs_root)
     os.makedirs(home)
     try:
+        import ollama                       # 先把模型載進顯示卡：第一次呼叫多出來的載入時間不算在這一句裡
+        from agent_core.config import NUM_CTX
+        ollama.chat(model=args.model, messages=[{"role": "user", "content": "好"}], options={"num_ctx": NUM_CTX, "num_predict": 1}, think=False)
         print(f"▶ 起模擬、跑 S1（{out_dir}/sim.log）；等 {args.robot} 接下工作包…", flush=True)
         seen = wait_confirmed(args.robot, sim)
         asked = time.time()

@@ -1,14 +1,13 @@
-"""調度系統剪報的資料（不是專案的程式）：照 12.7 模擬錄的一次 S1（RUN），用現在的程式重算每一站——事件字典核對、流程卡走這一包、
-每一秒的位置、追蹤（實際跑的照現在的量法再核對、重播用現在的程式再跑一次）、網頁跟著跑的（照現在的量法再核對）——跟那一次錄下來的
-meta.json 對，對不上就停下來（程式改了做法，要換成新的紀錄再重產）。提醒（〈st4r〉）：實際跑的照現在的量法再核對、重播與改成取消的那一次
-用現在的程式再跑一次，跟錄下來的對。網頁的截圖：同一個資料夾的 web_shot.py 在一份複製的專案裡照紀錄的時間重播進真的網頁、用無頭的 Chrome 拍
-（要有 Chrome）——追蹤的兩張寫在輸出的 JSON 旁邊的 <名字>_web/，提醒的三張（按「⏰ 提醒我」、點了在等、到了）寫在 <名字>_remind/。
-用說的設（〈st4r2〉）：再量的三次（SAY_RUNS，sim.py run s1 --say）取自各自的 meta.json；網頁照第一次的紀錄重播（AI 那一步換成那一次存的回答，
-程式列的時機跟錄的對不上就停），拍「對嗎？」那一則、那一排、到了那一則，寫在 <名字>_say/；16 句的真模型評測（ASK_EVALS，evals/rmf_sim/remind_ask.py
-寫在 evals/results/ 的，不進版控）照 runs.jsonl 數，句子要跟現在的 remind_ask.json 一樣。
-追蹤量的三次（TRACK_RUNS）、網頁量的三次（WEB_RUNS）、提醒量的三次（REMIND_RUNS）、資料庫重建正式跑的那一次（REBUILD_RUN）與錄過的每一次的提醒、重建重播取自各自的 meta.json。跟著讀的數字取自那一次的紀錄
-（要連資料庫，重產時不重跑）。多快（讀網頁、寫一句、網頁的資料多舊、車變了到句子對上）從三次錄下來的離線算，寫一句的時間是跑這支的電腦算的；資源監控多久重算、網頁多久重讀從那一次建置用的調度系統程式讀（只用 git 讀）。程式與文件的行號照函式名稱、標題找：程式改了，重產就跟著變。寫成一個 JSON，給同一個資料夾的
-build_deck.py 排成簡報。
+"""調度系統剪報的資料（不是專案的程式）：照模擬調度系統錄的一次 S1（RUN），用現在的程式重算每一站——事件字典核對、流程卡走這一包、
+每一秒的位置、追蹤與提醒（實際跑的照現在的量法再核對、用現在的程式再重播一次）、網頁跟著跑的——跟那一次錄下來的 meta.json 對，
+對不上就停下來（程式改了做法，換成新的紀錄再重產）。
+網頁的截圖：同一個資料夾的 web_shot.py 在一份複製的專案裡照紀錄的時間重播進真的網頁、用無頭的 Chrome 拍（要有 Chrome），寫在輸出的 JSON 旁邊：
+追蹤的兩張 <名字>_web/、提醒的三張 <名字>_remind/、用說的設的三張 <名字>_say/（照 SAY_RUNS 的第一次重播，AI 那一步換成那一次存的回答，程式列的時機跟錄的對不上就停）。
+量的三次（RUNS）：每一次都同時量位置、追蹤、網頁與提醒，數字取自各自的 meta.json。用說的設實際跑的三次（SAY_RUNS，sim.py run s1 --say）、資料庫重建的那一次
+（REBUILD_RUN，--rebuild）也是。「錄過的每一次」只算跟 RUN 同一版調度系統的。句子的真模型評測（ASK_EVALS，evals/rmf_sim/remind_ask.py 寫在 evals/results/ 的，不進版控）
+照 runs.jsonl 數，句子要跟現在的 remind_ask.json 一樣。跟著讀的數字取自那一次的紀錄（要連資料庫，重產時不重跑）。
+多快（讀網頁、寫一句、網頁的資料多舊、車變了到句子對上）從三次錄下來的離線算，寫一句的時間是跑這支的電腦算的；資源監控多久重算、網頁多久重讀從那一次建置用的
+調度系統程式讀（只用 git 讀）。程式與文件的行號照函式名稱、標題找：程式改了，重產就跟著變。寫成一個 JSON，給同一個資料夾的 build_deck.py 排成簡報。
 
 用法（在專案的根目錄）：
     ~/aiagent_venv_env/.venv/bin/python -B docs/調度系統剪報/deck_data.py <輸出的 JSON>
@@ -32,14 +31,11 @@ import sim                                    # noqa: E402  12.7 的劇本與量
 from agent_core import hear, places, schemas  # noqa: E402
 from agent_core.config import LIVE_STALE_SEC, TRACK_CHOICES_MAX, TRACK_ID_MIN, TRACK_TICK_SEC   # noqa: E402
 
-RUN = "20261222_150651"                       # 一站一站走的那一次（S1，追蹤、提醒與網頁跟著跑）；程式改了做法之後換成新的紀錄
-RUNS = ("20261217_233020", "20261217_233213", "20261217_233406")   # 位置第一段正式量的三次（框架討論紀錄第 5 節〈st3p〉）
-TRACK_RUNS = ("20261218_070707", "20261218_070900", "20261218_071052")   # 追蹤第一段正式量的三次（〈st4t〉）
-WEB_RUNS = ("20261218_084433", "20261218_084639", "20261218_084834")     # 追蹤第二段（網頁）正式量的三次（〈st4w〉）
-REMIND_RUNS = ("20261218_161051", "20261218_161251", "20261218_161443")  # 提醒第一段正式量的三次（〈st4r〉）
-REBUILD_RUN = "20261218_184108"              # 事件資料庫重建正式跑的那一次（〈st4d〉規則 4，commit 07da024 之後）
-SAY_RUNS = ("20261218_213116", "20261218_213309", "20261218_213501")       # 用說的設再量的三次（〈st4r2〉規則 6，commit 577bbda 之後）；第一次拍網頁
-ASK_EVALS = ("remind_ask_20261218_213059_gemma4_26b", "remind_ask_20261218_213652_gemma4_e4b", "remind_ask_20261218_213706_gemma4_31b")   # 規則 3、4 再量
+RUN = "20261223_210036"                       # 一站一站走的那一次（S1，追蹤、提醒與網頁跟著跑）；程式改了做法之後換成新的紀錄
+RUNS = ("20261223_205435", "20261223_205839", RUN)     # 量的三次：每一次都同時有位置、追蹤、網頁與提醒
+REBUILD_RUN = "20261223_211730"              # 資料庫重建的那一次（sim.py run s1 --rebuild）
+SAY_RUNS = ("20261223_211147", "20261223_211339", "20261223_211534")       # 用說的設實際跑的三次（sim.py run s1 --say gemma4:26b）；第一次拍網頁
+ASK_EVALS = ("remind_ask_20261223_211925_gemma4_26b", "remind_ask_20261223_211939_gemma4_e4b")   # 句子的真模型評測（evals/rmf_sim/remind_ask.py，每個模型 3 次）
 
 
 def fail(text):
@@ -109,7 +105,7 @@ walked = sim.against_flow(rows, meta)
 if not same(walked, meta["flow"]) or walked["problems"]:
     fail("照流程卡走的結果跟錄下來的不一樣（流程卡或 flowcards.py 改了：換新的紀錄）")
 placed = sim.against_places(run_dir, meta, cfg)
-mine = {k: meta["places"][k] for k in ("snapshots", "judged", "skipped", "unseen", "segments", "problems")}
+mine = {k: meta["places"].get(k) for k in placed}
 if not same(placed, mine) or placed["problems"]:
     fail("位置重算跟錄下來的不一樣（places.py 或量法改了：先 sim.py check 這一次，或換新的紀錄）")
 
@@ -118,7 +114,7 @@ tr = meta.get("tracking") or {}
 if not tr.get("live") or tr.get("problems"):
     fail("這一次沒有追蹤跟著跑的紀錄，或有對不上的（換成追蹤跟著跑的那一次）")
 TRACK_KEYS = ("progress", "notices", "lags", "last", "problems")
-REMIND_KEYS = TRACK_KEYS + ("reminders", "remind_lags")      # 這一次有提醒（〈st4r〉）：設了哪些、各說了沒、多快也要一樣
+REMIND_KEYS = TRACK_KEYS + ("reminders", "remind_lags")      # 這一次有提醒：設了哪些、各說了沒、多快也要一樣
 CANCEL_KEYS = ("notices", "late", "reminders", "problems")
 live_run = {k: tr["live"].get(k) for k in ("started", "finished", "reads", "read_first", "read_last")}
 if not tr["live"].get("reminded") or not same({k: v for k, v in sim.against_tracking(run_dir, run_dir / "tracking", meta, live_run, True).items()
@@ -166,17 +162,17 @@ def last_before(at):
 picks = [("開始追的第一則（還沒配到車，位置那一段不寫）", progress[0]),
          ("配到車之後：位置那一段照狀態記憶", next(p_ for p_ in progress if p_["place"])),
          ("往第 1 站的路上（到站之前的最後一則）", last_before(shown_at("到站", 1))),
-         ("第 1 站做完、第 2 站派出", next(p_ for p_ in progress if p_["at"] >= shown_at("這站做完", 1))),
+         ("第 1 站做完、第 2 站交給派工", next(p_ for p_ in progress if p_["at"] >= shown_at("做完", 1))),
          ("往第 2 站的路上（到站之前的最後一則）", last_before(shown_at("到站", 2))),
          ("最後一則（完成）", progress[-1])]
 memory_picks = [("出發前（剛配到車）", picks[1][1]), ("往第 1 站的路上", picks[2][1]), ("第 1 站做完", picks[3][1]), ("做完", progress[-1])]
 track_runs = []
-for r in TRACK_RUNS:
+for r in RUNS:
     rd_, m_, _ = load_run(r)
     t_ = m_.get("tracking") or {}
     lv = t_.get("live") or {}
     if t_.get("problems") or not lv:
-        fail(f"追蹤量的那一次 {r} 沒有紀錄或有對不上的：換 TRACK_RUNS")
+        fail(f"量的那一次 {r} 沒有追蹤的紀錄或有對不上的：換 RUNS")
     ns = [json.loads(x) for x in (rd_ / "tracking" / lv["folder"] / "notices.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
     done = next(n for n in ns if n["kind"] == "完成")
     track_runs.append({"run": r, "events": m_.get("events"), "progress": lv["progress"], "worst": max(v[1] for v in lv["lags"].values()),
@@ -201,7 +197,7 @@ if len(web_done) != 1 or web_done[0] not in tw["notices"]:
 
 def web_shot(folder, moments, remind=None, run=None, say=False):
     """在一份複製的專案裡跑 web_shot.py（網頁伺服器的存檔寫在複製的那一份，不動專案的 logs/）→ shots.json 的內容。
-    run：照哪一次的紀錄（沒給是 RUN）；say：用說的設（〈st4r2〉，那一次要是 run s1 --say 錄的）。"""
+    run：照哪一次的紀錄（沒給是 RUN）；say：用說的設（那一次要是 run s1 --say 錄的）。"""
     copy = Path(tempfile.mkdtemp(prefix="deck_web_"))
     try:
         for name in sim.WEB_COPY:
@@ -219,16 +215,16 @@ def web_shot(folder, moments, remind=None, run=None, say=False):
 
 shot_dir = Path(sys.argv[1]).resolve().with_name(Path(sys.argv[1]).stem + "_web")
 shots = web_shot(shot_dir, [t for _, t in web_picks])
-if not (len(shots) == 2 and shots[0]["page"][-1].startswith("📍 追蹤中\n") and len(shots[0]["lines"]) == 1
+if not (len(shots) == 2 and shots[0]["page"][-1].startswith("追蹤中\n") and len(shots[0]["lines"]) == 1
         and shots[0]["page"][-1].split("\n")[1] == shots[0]["lines"][0]
-        and shots[1]["page"][-2:] == [f"📍 追蹤：走完了\n{tw['last']}", f"📍 完成\n{web_done[0]}"]):
+        and shots[1]["page"][-2:] == [f"追蹤：走完了\n{tw['last']}", f"完成\n{web_done[0]}"]):
     fail(f"網頁上拍到的不是要的那幾則：{[x['page'] for x in shots]}")
 web_runs = []
-for r in WEB_RUNS:
+for r in RUNS:
     _, m_, _ = load_run(r)
     w_ = m_.get("tracking_web") or {}
     if not w_.get("polls") or w_.get("problems") or w_.get("error"):
-        fail(f"網頁量的那一次 {r} 沒有紀錄或有對不上的：換 WEB_RUNS")
+        fail(f"量的那一次 {r} 沒有網頁的紀錄或有對不上的：換 RUNS")
     web_runs.append({"run": r, "polls": w_["polls"], "best": min(v[0] for v in w_["lags"].values()), "worst": max(v[1] for v in w_["lags"].values()),
                      "saved": max(v[1] for v in w_["saved_lags"].values()), "done_lag": w_["done_lag"], "slowest": w_["slowest_poll"]})
 page_poll = re.search(r"^const TRACK_POLL_MS = (\d+);", (PROJECT / "web_app/static/index.html").read_text(encoding="utf-8"), re.M)
@@ -411,31 +407,31 @@ speed = {"points": len(says), "read_ms": [mid(reads) * 1000, max(reads) * 1000],
          "rm_tick_s": system_value("resource_monitor/resource_monitor_node.py", r"^TICK_PERIOD_SEC = ([\d.]+)"),
          "web_poll_s": system_value("web_console/console.html", r"setInterval\(refreshResources, (\d+)\)") / 1000}
 
-# ---------------------------------------------------------------- 提醒（〈st4r〉）：實際跑的每一個、網頁照紀錄重播點一個拍三張、改成取消的那一次、量的三次、錄過的每一次
+# ---------------------------------------------------------------- 提醒：實際跑的每一個、網頁照紀錄重播點一個拍三張、改成取消的那一次、量的三次、錄過的每一次
 rsaved = tsaved.get("reminders") or []
 rsaid = {n["key"]: n for n in notices if n["kind"] == sim.tracking.REMIND}
 if {r["key"] for r in rsaved} != sim.occasion_keys(meta) or any(r["status"] != "said" or r["key"] not in rsaid for r in rsaved):
     fail("實際跑的那一次，列出來的時機要都點了、都說了（換成追蹤跟著跑、有點提醒的那一次）")
 if sim.REMIND_AT not in replay_said:
     fail(f"重播沒有說 {sim.REMIND_AT} 的提醒")
-remind_picks = [("點了：進度下面多一行「⏰ 等」，旁邊 ✖", picks[2][1]["at"]),
-                ("到了：另外一則「⏰ 提醒」，等的那一行打勾", replay_said[sim.REMIND_AT]["at"] + 0.5)]
+remind_picks = [("點了：進度下面多一行「等：…」，旁邊「不用了」", picks[2][1]["at"]),
+                ("到了：另外一則「提醒」，等的那一行打勾", replay_said[sim.REMIND_AT]["at"] + 0.5)]
 remind_dir = Path(sys.argv[1]).resolve().with_name(Path(sys.argv[1]).stem + "_remind")
 rshots = web_shot(remind_dir, [t for _, t in remind_picks], sim.REMIND_AT)
 bar = rshots[0] if rshots and rshots[0].get("kind") == "bar" else {}
 at_text = next((o["text"] for o in bar.get("options") or [] if o["key"] == sim.REMIND_AT), None)
 said_text = replay_said[sim.REMIND_AT]["text"]
 if not (len(rshots) == 3 and bar.get("buttons") == [o["text"] for o in bar["options"]] and {o["key"] for o in bar["options"]} == sim.occasion_keys(meta)
-        and any(x.startswith(f"⏰ 等：{at_text}") for x in rshots[1]["rem"])
-        and f"⏰ 提醒\n{said_text}" in rshots[2]["page"] and any(x.startswith(f"⏰ {at_text} ✓ ") for x in rshots[2]["rem"])):
+        and any(x.startswith(f"等：{at_text}") for x in rshots[1]["rem"])
+        and f"提醒\n{said_text}" in rshots[2]["page"] and any(x.startswith(f"{at_text} ✓ ") for x in rshots[2]["rem"])):
     fail(f"網頁上拍到的提醒不是要的那幾則：{[{k: x.get(k) for k in ('buttons', 'rem', 'page')} for x in rshots]}")
 remind_runs = []
-for r in REMIND_RUNS:
+for r in RUNS:
     _, m_, _ = load_run(r)
     t_, w_ = m_.get("tracking") or {}, m_.get("tracking_web") or {}
     lv = t_.get("live") or {}
     if t_.get("problems") or w_.get("problems") or not lv.get("remind_lags") or w_.get("remind_lag") is None:
-        fail(f"提醒量的那一次 {r} 沒有紀錄或有對不上的：換 REMIND_RUNS")
+        fail(f"量的那一次 {r} 沒有提醒的紀錄或有對不上的：換 RUNS")
     rd_ = sim.ROOT / "runs" / r
     tails = {name: [n["text"].partition("｜")[2] for d_ in folders for n in jsonl(d_ / "notices.jsonl") if n.get("key") == sim.REMIND_AT
                     and n["kind"] == sim.tracking.REMIND]
@@ -448,9 +444,16 @@ for r in REMIND_RUNS:
                         "live": [min(lv["remind_lags"].values()), max(lv["remind_lags"].values())],
                         "replay": [min(t_["replay"]["remind_lags"].values()), max(t_["replay"]["remind_lags"].values())],
                         "restart_same": t_["restart"]["notices"] == t_["replay"]["notices"], "cancel": t_["cancel"]["reminders"]})
-replayed = []                                     # 錄過的每一次（sim.py check 照現在的量法重算、寫回 meta.json 的）
-for d_ in sorted(p for p in (sim.ROOT / "runs").iterdir() if (p / "meta.json").exists()):
-    t_ = json.loads((d_ / "meta.json").read_text(encoding="utf-8")).get("tracking") or {}
+def recorded():
+    """跟 RUN 同一版調度系統錄過的每一次：(資料夾, meta.json 的 tracking)。更早的紀錄用的是舊的步驟名字，不算。"""
+    for d in sorted(p for p in (sim.ROOT / "runs").iterdir() if (p / "meta.json").exists()):
+        m = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        if m.get("src") == meta["src"]:
+            yield d, m.get("tracking") or {}
+
+
+replayed = []
+for d_, t_ in recorded():
     rp = t_.get("replay") or {}
     if "reminders" not in rp:
         continue
@@ -471,7 +474,7 @@ remind = {
                "late_at": clock(tr["cancel"]["late"]["at"]), "late_answer": tr["cancel"]["late"]["answer"], "reminders": tr["cancel"]["reminders"],
                "notices": [{"kind": n["kind"], "key": n.get("key"), "at": clock(n["at"]), "text": n["text"]} for n in cancel_notes]},
     "web": {"key": sim.REMIND_AT, "text": at_text, "lag": tw["remind_lag"], "clicked": clock(tw["reminded"]["at"]),
-            "shots": [{"title": "按「⏰ 提醒我」：輸入框上面列出還沒到的時機（程式列的）", "at": clock(bar["at"]), "file": bar["file"], "size": bar["size"],
+            "shots": [{"title": "按「提醒我」：輸入框上面列出還沒到的時機（程式列的）", "at": clock(bar["at"]), "file": bar["file"], "size": bar["size"],
                        "page": bar["buttons"]}]
             + [{"title": t, "at": clock(x["at"]), "file": x["file"], "size": x["size"], "page": x["page"]} for (t, _), x in zip(remind_picks, rshots[1:])],
             "said": said_text},
@@ -481,7 +484,7 @@ remind = {
                  "live_bad": [x["run"] for x in replayed if x["live_bad"]]},
 }
 
-# ---------------------------------------------------------------- 用說的設（〈st4r2〉）：再量的三次、網頁照第一次重播拍（AI 那一步用錄的回答）、16 句的真模型評測
+# ---------------------------------------------------------------- 用說的設：再量的三次、網頁照第一次重播拍（AI 那一步用錄的回答）、16 句的真模型評測
 say_runs = []
 for r in SAY_RUNS:
     _, m_, _ = load_run(r)
@@ -498,9 +501,9 @@ sshots = web_shot(say_dir, [], run=SAY_RUNS[0], say=True)
 say_first = say_runs[0]
 said_line = f"｜你說：「{sim.REMIND_SAY}」"
 if not (len(sshots) == 2 and sshots[0]["kind"] == "say" and sshots[0]["page"][0] == f"你\n/remind {sim.REMIND_SAY}"
-        and sshots[0]["page"][1].startswith(f"⏰ 提醒\n我會在 {say_first['pick']} 時提醒你。對嗎？\n（AI：{say_first['reason']}）")
+        and sshots[0]["page"][1].startswith(f"提醒\n我會在 {say_first['pick']} 時提醒你。對嗎？\n（AI：{say_first['reason']}）")
         and sshots[0]["buttons"] == say_first["buttons"] and len(sshots[0]["lines"]) == len(say_first["buttons"])
-        and sshots[1]["page"][-1].startswith("⏰ 提醒\n") and sshots[1]["page"][-1].endswith(said_line)):
+        and sshots[1]["page"][-1].startswith("提醒\n") and sshots[1]["page"][-1].endswith(said_line)):
     fail(f"網頁上拍到的用說的設不是要的那幾則：{[x.get('page') for x in sshots]}")
 ids_ = [str(n) for n in range(1, len(sshots[0]["lines"]) + 1)]
 say_pick = next(k for k, x in enumerate(sshots[0]["lines"]) if x.endswith(say_first["pick"])) + 1
@@ -537,7 +540,7 @@ say = {
     "evals": ask_evals, "sentences": len(ask_cases), "kinds": list(dict.fromkeys(c["kind"] for c in ask_cases)),
 }
 
-# ---------------------------------------------------------------- 資料庫重建（〈st4d〉）：正式跑的那一次（刪掉、接上、說一次、追到完成；讀不到的那幾秒網頁上那一則）、錄過的每一次的重建重播
+# ---------------------------------------------------------------- 資料庫重建：正式跑的那一次（刪掉、接上、說一次、追到完成；讀不到的那幾秒網頁上那一則）、錄過的每一次的重建重播
 brun, bmeta, _ = load_run(REBUILD_RUN)
 rb, btr, bweb = bmeta.get("rebuilt") or {}, bmeta.get("tracking") or {}, bmeta.get("tracking_web") or {}
 blv = btr.get("live") or {}
@@ -553,13 +556,12 @@ seen_tail, outage_lines = None, []
 for st in jsonl(brun / "tracking_web" / "states.jsonl"):
     if not blind[0] <= st["at"] <= blind[1] or not st.get("trackings"):
         continue
-    tail = st["trackings"][0]["line"].partition("｜")[2]
+    tail = st["trackings"][0]["line"].partition("｜")[2].partition("。走過的：")[0]
     if tail != seen_tail:
         outage_lines.append({"s": round(st["at"] - rb["at"], 1), "tail": tail})
         seen_tail = tail
-replayed_rebuild = []                              # 錄過的每一次（sim.py check 照現在的量法重算、寫回 meta.json 的）：把紀錄改成從 1 重新編號的重播
-for d_ in sorted(p for p in (sim.ROOT / "runs").iterdir() if (p / "meta.json").exists()):
-    t_ = json.loads((d_ / "meta.json").read_text(encoding="utf-8")).get("tracking") or {}
+replayed_rebuild = []                              # 同一版錄過的每一次：把紀錄改成從 1 重新編號的重播
+for d_, t_ in recorded():
     a_, b_ = t_.get("rebuild") or {}, t_.get("rebuild_restart") or {}
     if "reset_lag" in a_ and "reset_lag" in b_:
         replayed_rebuild.append({"run": d_.name, "lag": a_["reset_lag"], "restart": b_["reset_lag"], "ok": not a_["problems"] and not b_["problems"]})

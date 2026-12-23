@@ -73,11 +73,10 @@ def listing_raw(agent, result):
             and agent.listing_result(getattr(agent, "last_result_id", None)))
 
 
-def oversized_notice(agent, tool_tokens, use_summary):
-    """工具回傳超過門檻時給使用者看的一句話（CLI 印出、Web 推 system 事件）：說明 AI 會收到什麼。"""
-    return (f"⚠️ 此工具回傳約 {tool_tokens} tokens，超過門檻 {TOOL_RESULT_TOKEN_THRESHOLD}，"
-            + ("加入上下文前將交由獨立 session 依目前任務擷取重點。" if use_summary
-               else "加入上下文時只保留成功／失敗判定（/summarize on 可改為獨立 session 摘要）。"))
+def oversized_notice(tool_tokens, use_summary):
+    """查到的太長時給人看的一句話（CLI 印出、Web 推 system 事件）：AI 會收到什麼。"""
+    return (f"⚠️ 這一份很長（約 {tool_tokens} tokens，超過 {TOOL_RESULT_TOKEN_THRESHOLD}）："
+            + ("先請 AI 挑出跟問題有關的再放進對話；全文有存。" if use_summary else "只告訴 AI 成功或失敗（/summarize on 改成先挑重點）；全文有存。"))
 
 
 def context_kind(content, tool_tokens=None):

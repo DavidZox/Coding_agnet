@@ -1,5 +1,19 @@
-"""常數與環境變數：水位、門檻、檔名、標記。其他模組都從這裡取值，調設定只要看這一個檔案。"""
+"""常數與環境變數：水位、門檻、檔名、標記。其他模組都從這裡取值，調設定只要看這一個檔案。
+可以調的那幾個用 _env 讀：環境變數有設就用它，沒有就是寫在這裡的出廠預設。網頁的「模型」「系統參數」改過的，程式開始時先放進環境變數
+（settings.py），所以也從這裡進來。"""
 import os
+
+FACTORY = {}        # 可以調的參數的出廠預設：環境變數的名稱 → 值（_env 讀的時候記下來；網頁照這一份列、恢復成這個；web_app/params.py）
+_ON_OFF = {"1": True, "on": True, "true": True, "yes": True, "0": False, "off": False, "false": False, "no": False}
+
+
+def _env(key, default):
+    """環境變數 key 的值，照出廠預設的型別；沒有設、空的就是出廠預設（開關寫了看不懂的字也是）。"""
+    FACTORY[key] = default
+    text = os.environ.get(key, "").strip()
+    if not text:
+        return default
+    return _ON_OFF.get(text.lower(), default) if isinstance(default, bool) else type(default)(text)
 
 
 # 專案根目錄（prompts/、skills_system/、logs/ 所在）：agent_core/ 的上一層
@@ -26,7 +40,7 @@ PROMPTS_DIR = os.path.join(PROJECT_ROOT, "prompts")
 # 預設從 12288 提高到 32768：system prompt（AGENT.md + SKILLS.md + Memory.md + 滾動摘要）本身約
 # 3000～4000 tokens，在 12288 下佔了三成，各水位之間只剩幾百 tokens 給對話，實測兩分鐘內連壓四次、
 # 每次 10～15 秒，使用上明顯遲滯。記憶體較小的設備請用環境變數設回 12288 或更低。
-NUM_CTX = int(os.environ.get("AGENT_NUM_CTX", "32768"))
+NUM_CTX = _env("AGENT_NUM_CTX", 32768)
 
 # 🌊 雙水位線（dual watermark）比例，皆可用環境變數覆寫。
 # 硬水位（TOKEN_THRESHOLD）：呼叫模型前的最後防線，超過一定同步壓縮（ensure_context_budget），
@@ -34,8 +48,8 @@ NUM_CTX = int(os.environ.get("AGENT_NUM_CTX", "32768"))
 #   （更早的版本寫死 8000 且以「字元÷4」計量，換算真實 token 約 17000，早已超過 num_ctx，永遠來不及觸發。）
 # 軟水位（SOFT_TOKEN_THRESHOLD）：回合結束後（最終答案已送出、模型閒著）若超過就順手壓縮，切點落在
 #   任務邊界、不擋在下一次回覆前面（after_turn_compression）；/parallel_cal on 時改在背景執行緒做。
-HARD_RATIO = float(os.environ.get("AGENT_HARD_RATIO", "0.75"))
-SOFT_RATIO = float(os.environ.get("AGENT_SOFT_RATIO", "0.60"))
+HARD_RATIO = _env("AGENT_HARD_RATIO", 0.75)
+SOFT_RATIO = _env("AGENT_SOFT_RATIO", 0.60)
 TOKEN_THRESHOLD = int(NUM_CTX * HARD_RATIO)
 SOFT_TOKEN_THRESHOLD = int(NUM_CTX * SOFT_RATIO)
 
@@ -51,7 +65,7 @@ MIN_COMPRESS_TOKENS = max(1000, NUM_CTX // 20)
 
 # logs/ 歸檔保留份數（summary_*.md 與同名 .json 一起計算、一起刪除）。融合摘要相鄰兩份高度重複，
 # 舊檔的價值主要是被融合淘汰的歷史細節，留最近 N 份給日後的反思機制當語料即可。可用 AGENT_SUMMARY_KEEP 覆寫。
-SUMMARY_ARCHIVE_KEEP = int(os.environ.get("AGENT_SUMMARY_KEEP", "30"))
+SUMMARY_ARCHIVE_KEEP = _env("AGENT_SUMMARY_KEEP", 30)
 
 # 框架自動插入、但以 user 角色送進對話的系統訊息標記（AGENT.md「Harness Messages」有對應說明）。
 # 摘要模型渲染對話時用它把這些訊息標成 [harness ...] 而不是 [user]，避免把框架的規則記成使用者偏好。
@@ -69,23 +83,23 @@ SUMMARY_MAX_PREDICT = 2500
 
 # 🗣️ 使用者原話：被壓縮掉的對話裡，使用者說過的話由程式逐字保留在 system prompt（不交給摘要模型改寫），
 # 超過總字數時丟最舊的並註明還有幾則、原文在哪個對話片段存檔。每則最多 USER_WORD_MAX_CHARS 字。
-USER_WORDS_MAX_CHARS = int(os.environ.get("AGENT_USER_WORDS_MAX_CHARS", "2000"))
+USER_WORDS_MAX_CHARS = _env("AGENT_USER_WORDS_MAX_CHARS", 2000)
 USER_WORD_MAX_CHARS = 300
 # 被壓縮的對話片段也存成一份工具結果存檔（同一套 #編號，可用 result_recall 取回），存檔的「腳本」欄寫這個名稱
 CONVERSATION_ARCHIVE_SCRIPT = "conversation_segment"
 # 對話片段在檢索清單裡跟工具回傳分開顯示（system prompt「過去的對話片段」一節），名額與保留上限也各自獨立：
 # 對話片段少、價值高，不該被大量工具回傳擠出顯示視窗，也不該被工具存檔的輪替刪掉。
-CONVERSATION_ARCHIVES_SHOW = int(os.environ.get("AGENT_CONVERSATION_ARCHIVES_SHOW", "10"))
-CONVERSATION_SEGMENTS_KEEP = int(os.environ.get("AGENT_CONVERSATION_SEGMENTS_KEEP", "100"))
+CONVERSATION_ARCHIVES_SHOW = _env("AGENT_CONVERSATION_ARCHIVES_SHOW", 10)
+CONVERSATION_SEGMENTS_KEEP = _env("AGENT_CONVERSATION_SEGMENTS_KEEP", 100)
 # 附圖的視覺分析結果也存成一份存檔（同一套 #編號，檢索清單標〔附圖分析〕、可以 result_recall），「腳本」欄寫這個名稱。
 # 原圖不保存，這份文字是那次附圖唯一留下來的東西、沒辦法重跑拿回來，所以保留上限跟工具回傳分開算。
 VISION_ARCHIVE_SCRIPT = "vision_extract"
-VISION_RESULTS_KEEP = int(os.environ.get("AGENT_VISION_RESULTS_KEEP", "100"))
+VISION_RESULTS_KEEP = _env("AGENT_VISION_RESULTS_KEEP", 100)
 
 # 🧠 長期記憶（Memory.md）載入上限（字元）：以前只讀最後 30 行，條目變多時最舊的規則會無聲消失。
 # 現在整份載入；超過上限才丟最舊的條目，並在 system prompt 與 UI 明說還有幾條沒載入。用字元數而不是 token，
 # 載入結果才不會隨 chars_per_token 校準浮動（浮動會讓 system prompt 每輪不同、KV cache 失效）。
-MEMORY_MAX_CHARS = int(os.environ.get("AGENT_MEMORY_MAX_CHARS", "4000"))
+MEMORY_MAX_CHARS = _env("AGENT_MEMORY_MAX_CHARS", 4000)
 
 # 摘要模型（壓縮摘要與工具摘要兩種獨立 session 共用）。預設 None = 與主模型相同。
 # 可用 AGENT_SUMMARY_MODEL 指定同家族的小模型以減少摘要耗時（例如 gemma3:1b）；但注意：
@@ -94,10 +108,10 @@ MEMORY_MAX_CHARS = int(os.environ.get("AGENT_MEMORY_MAX_CHARS", "4000"))
 # (3) 摘要會進入之後每一輪的 system prompt，小模型的錯誤會累積。有足夠記憶體再考慮。
 # (4) 反過來說，與主模型不同的摘要模型跑在另一個 runner 程序，/parallel_cal on 的背景摘要才會真的
 #     與主對話同時推論——同一個多模態模型（gemma4）目前被 Ollama 強制單 slot，做不到。
-SUMMARY_MODEL = os.environ.get("AGENT_SUMMARY_MODEL", "").strip() or None
+SUMMARY_MODEL = _env("AGENT_SUMMARY_MODEL", "") or None
 
 # /parallel_cal 的預設值（CLI 與 Web Console 啟動時的初始狀態），可用 AGENT_PARALLEL_CAL=1 開啟。
-PARALLEL_CAL_DEFAULT = os.environ.get("AGENT_PARALLEL_CAL", "").strip().lower() in ("1", "on", "true", "yes")
+PARALLEL_CAL_DEFAULT = _env("AGENT_PARALLEL_CAL", False)
 
 TRAJECTORY_LOG = "trajectory.jsonl"   # logs/ 下的軌跡稽核記錄（每次腳本執行一行，跨 session 追加；已 .gitignore）
 
@@ -108,8 +122,8 @@ TRAJECTORY_LOG = "trajectory.jsonl"   # logs/ 下的軌跡稽核記錄（每次�
 # 保留最近 N 個檔且總大小不超過上限，超過刪最舊的。
 TOOL_RESULTS_DIRNAME = "tool_results"
 TOOL_RESULTS_INDEX = "index.md"
-TOOL_RESULTS_KEEP = int(os.environ.get("AGENT_TOOL_RESULTS_KEEP", "200"))
-TOOL_RESULTS_MAX_MB = float(os.environ.get("AGENT_TOOL_RESULTS_MAX_MB", "50"))
+TOOL_RESULTS_KEEP = _env("AGENT_TOOL_RESULTS_KEEP", 200)
+TOOL_RESULTS_MAX_MB = _env("AGENT_TOOL_RESULTS_MAX_MB", 50.0)
 
 # 🔎 工具使用檢索清單（logs/tool_results/tools_use_index.md）：跟 index.md 不同檔、不同用途——index.md 是
 # 「每次執行都記一筆」的稽核清單，會隨 _prune_tool_results 一起被裁；這份只有真的觸發過任務導向擷取
@@ -120,10 +134,10 @@ TOOL_RESULTS_MAX_MB = float(os.environ.get("AGENT_TOOL_RESULTS_MAX_MB", "50"))
 # 不隨舊存檔被裁掉而刪除對應行；get_system_prompt 只在 system prompt 尾端顯示最近 N 筆（_tool_use_index_block），
 # 是「顯示視窗」不是資料上限。
 TOOL_USE_INDEX_NAME = "tools_use_index.md"
-TOOL_USE_INDEX_SHOW = int(os.environ.get("AGENT_TOOL_USE_INDEX_SHOW", "30"))
+TOOL_USE_INDEX_SHOW = _env("AGENT_TOOL_USE_INDEX_SHOW", 30)
 # 動作的紀錄（框架討論紀錄第 42 輪）：會改狀態的工具每執行一次記一行（存檔的檔頭 memory: action），system prompt 列最近幾筆「最近執行過的動作」
 ACTIONS_INDEX_NAME = "actions_index.md"
-ACTIONS_SHOW = int(os.environ.get("AGENT_ACTIONS_SHOW", "5"))
+ACTIONS_SHOW = _env("AGENT_ACTIONS_SHOW", 5)
 TOOL_USE_INDEX_HINT_TARGET = 60   # prompt 要求的描述長度（中文字數，一段英數路徑算 1 字）；只是給模型的目標，程式不截斷
 # 看舊存檔的衍生輸出：不記進檢索清單（會跟原本那筆重複佔位，recall 到它只拿得到部分內容）
 DERIVED_RESULT_SCRIPTS = {"result_grep_cmd.py", "result_view_cmd.py", "result_list_cmd.py", "result_recall_cmd.py",
@@ -146,13 +160,13 @@ MIN_CHARS_PER_TOKEN, MAX_CHARS_PER_TOKEN = 1.0, 6.0
 # 拿「完整原始輸出 + 使用者目標 + 這一步的目的」做任務導向擷取，主對話只收到重點；完整內容仍會顯示給
 # 使用者（CLI 印出、或 Web Console 的系統/工具回傳面板）。約 1000 字元。
 # （舊值 250 是「字元÷4」尺度，換成真實尺度即為 500。）
-TOOL_RESULT_TOKEN_THRESHOLD = 500
+TOOL_RESULT_TOKEN_THRESHOLD = _env("AGENT_TOOL_RESULT_TOKENS", 500)
 
 # 🧠 任務導向摘要（Task-Oriented Summarization）：超過門檻的工具回傳一律走這條路，沒有腳本自帶的豁免
 # （舊版 [PASS][digest] 讓分析型輸出放寬到 1500 tokens 直接進主對話，等於由腳本決定什麼重要——已移除，
 # 腳本改回傳完整資訊，重要與否交給知道任務的獨立 session 判斷）。唯一例外是技能規格文件（SKILL_DOC_PREFIX）。
 # 預設開啟；/summarize off 或 AGENT_TOOL_SUMMARY=0 改回只給成功／失敗判定（不多花一次模型呼叫）。
-TOOL_SUMMARY_DEFAULT = os.environ.get("AGENT_TOOL_SUMMARY", "1").strip().lower() not in ("0", "off", "false", "no")
+TOOL_SUMMARY_DEFAULT = _env("AGENT_TOOL_SUMMARY", True)
 # summarize_tool_result() 產生的內容固定以這個標籤開頭：CLI 據此印出、Web 據此推 🧠 卡片，讓使用者看到主對話實際收到的內容。
 TOOL_SUMMARY_TAG = "[tool result - 任務導向摘要]"
 # _content_for_context 退回「只給成功／失敗判定」時的固定開頭（/summarize off 或摘要 session 失敗）；UI 據此標示 AI 實際收到的是哪一種。
@@ -160,11 +174,11 @@ TOOL_REDUCED_TAG = "[tool result - 已精簡]"
 # 🧩 工具回傳的提煉（agent_core/extract.py；summarize_tool_result 與 result_recall 共用）：程式依原文的結構切段 → 每段一個 worker
 # 摘出跟問題有關的事實（附原文的行號，程式核對名稱與數值）→ 程式列出核對過的全部、整合寫回答。放得進一段的也是一段、一個 worker。
 # 全文都會讀（以前超過 16000 字只讀頭尾，中間的內容主對話永遠看不到）；每一次的切段、各段的結果、核對、整合都存在 logs/extract_jobs/<編號>/。
-EXTRACT_CHUNK_CHARS = int(os.environ.get("AGENT_EXTRACT_CHUNK_CHARS", "8000"))   # 每段最多幾個字（≈4200 tokens；worker 的輸入）
+EXTRACT_CHUNK_CHARS = _env("AGENT_EXTRACT_CHUNK_CHARS", 8000)   # 每段最多幾個字（≈4200 tokens；worker 的輸入）
 # 一次提煉最多讀幾段（≈ 8 × 8000 字）：更長的依跟問題的關係（問題裡的名稱、數字出現在哪幾段）挑，沒讀的行號範圍由程式寫進「未涵蓋」，
 # 主對話可以用更具體的問題 result_recall（再挑一次）或 result_view 看那一段。模型呼叫是一個一個排隊的（Ollama 同一個模型一個 slot），段數就是等待時間。
-EXTRACT_MAX_CHUNKS = int(os.environ.get("AGENT_EXTRACT_MAX_CHUNKS", "8"))
-EXTRACT_PARALLEL = int(os.environ.get("AGENT_EXTRACT_PARALLEL", "2"))   # 同時送出幾個 worker（同一個模型時只是重疊網路與排隊）
+EXTRACT_MAX_CHUNKS = _env("AGENT_EXTRACT_MAX_CHUNKS", 8)
+EXTRACT_PARALLEL = _env("AGENT_EXTRACT_PARALLEL", 2)   # 同時送出幾個 worker（同一個模型時只是重疊網路與排隊）
 EXTRACT_WORKER_FACTS = 12           # 每個 worker 最多摘幾條事實（寫進 prompt）
 EXTRACT_EVIDENCE_CHARS = 12000      # 交給整合的「事實引用的原文」最多幾個字（超過的事實只給行號、不附原文）
 # 整合寫的部分（回答、未涵蓋…）的長度目標（字，寫進 merger.md）：原文的四分之一，介於 400～1500 字；事實由程式列，不算在內（以前一次寫完的
@@ -173,18 +187,18 @@ EXTRACT_SUMMARY_MIN_CHARS, EXTRACT_SUMMARY_MAX_CHARS = 400, 1500
 EXTRACT_WORKER_PREDICT = 1500       # worker 輸出的 num_predict 上限（被截斷時 JSON 解析失敗，那一段記成提煉失敗、寫進未涵蓋）
 EXTRACT_SYNTH_PREDICT = 2500        # 整合的 num_predict 上限
 EXTRACT_JOBS_DIRNAME = "extract_jobs"
-EXTRACT_JOBS_KEEP = int(os.environ.get("AGENT_EXTRACT_JOBS_KEEP", "500"))   # 提煉的存檔只留最近幾次（每次幾十 KB：prompt 含那一段的原文）
+EXTRACT_JOBS_KEEP = _env("AGENT_EXTRACT_JOBS_KEEP", 500)   # 提煉的存檔只留最近幾次（每次幾十 KB：prompt 含那一段的原文）
 RECALL_MAX_RECORDS = 3   # result_recall 一次最多讀幾份存檔（加起來放得進一段的合成一段、一個 worker 一起讀；同一個整合看全部）
 
 # 🔗 低階執行器（agent_core/edg.py）：有骨架的技能的圖照順序執行工具節點、執行前用腳本的 parse_args 檢查參數、照收據守門、
 # 第 1 級修正（每個節點修一次）。每一次執行存在 logs/edg_jobs/<編號>/（圖、每個節點的嘗試與收據、修正的模型呼叫）。
 EDG_JOBS_DIRNAME = "edg_jobs"
-EDG_JOBS_KEEP = int(os.environ.get("AGENT_EDG_JOBS_KEEP", "300"))
+EDG_JOBS_KEEP = _env("AGENT_EDG_JOBS_KEEP", 300)
 # 參數從前一個節點的收據帶入、一項一個實例時，一個節點最多跑幾個實例：多的不跑，節點標「沒跑完」並寫明共幾個
 # （資源的上限，不是判斷的門檻：收據的項目最多 1000 筆，全部展開會跑一千次腳本）。
-EDG_EACH_MAX = int(os.environ.get("AGENT_EDG_EACH_MAX", "50"))
+EDG_EACH_MAX = _env("AGENT_EDG_EACH_MAX", 50)
 # 第 1 級修正用的模型；空字串＝主對話的模型。
-EDG_MODEL = os.environ.get("AGENT_EDG_MODEL", "").strip()
+EDG_MODEL = _env("AGENT_EDG_MODEL", "")
 EDG_FIX_PREDICT = 600   # 修正的輸出（理由＋參數）的 num_predict 上限
 # 有骨架的技能（agent_core/composite.py）：〈回退〉的加節點重排與換技能合計最多幾次，再要就熔斷（預算，不是調來讓某一題過的門檻；
 # 收斂與否另外看「加的節點是不是全都跑過」）。
@@ -215,12 +229,12 @@ CONVERSATION_NAME = "conversation.md"
 CONVERSATION_MAP_NAME = "conversation_map.md"
 GATE_JOBS_DIRNAME = "gate_jobs"
 CASES_DIRNAME = "cases"               # 一句話一份（cases.py；待辦 #114）：logs/<CASES_DIRNAME>/<年月>.jsonl 與有問題的整包過程，不刪
-GATE_JOBS_KEEP = int(os.environ.get("AGENT_GATE_JOBS_KEEP", "500"))
+GATE_JOBS_KEEP = _env("AGENT_GATE_JOBS_KEEP", 500)
 # 名單（roster.py；框架討論紀錄〈先查〉）：每一句在 AI 看到之前，先查各領域的系統現在有沒有人說的名字——網頁的一個路由最多等幾秒；等滿了還讀不到的
 # （系統沒開、連不到），接下來這幾秒的話不再等它；對不到時照實說現在有哪些，每一種最多列幾個；一個名字查一次的技能，一句最多查幾個名字（資源與版面的上限）
-ROSTER_WAIT_SEC = 1.0
-ROSTER_RETRY_SEC = 30.0
-ROSTER_SHOW = 5
+ROSTER_WAIT_SEC = _env("AGENT_ROSTER_WAIT_SEC", 1.0)
+ROSTER_RETRY_SEC = _env("AGENT_ROSTER_RETRY_SEC", 30.0)
+ROSTER_SHOW = _env("AGENT_ROSTER_SHOW", 5)
 ROSTER_ASK_MAX = 3
 TOLD_KEEP = 50                  # 說過的話是幾點查的（〈時效〉；gate.told_add）：最多記幾則
 GATE_RECENT_RESULTS = 3
@@ -268,8 +282,8 @@ DOMAIN_ITEM_TRIES = 3
 # 都是資源的上限（F4：狀態與上限由程式管），不是調來讓某一題過的門檻：
 # 一次交辦最多用幾個技能、選了領域之後最多再選幾次、最多回幾輪（含被擋下、交回改的）；技能清單裡每個工具最多列幾種語法。
 DOMAIN_JOBS_DIRNAME = "domain_jobs"
-DOMAIN_JOBS_KEEP = int(os.environ.get("AGENT_DOMAIN_JOBS_KEEP", "300"))
-DOMAIN_STEPS_MAX = 10
+DOMAIN_JOBS_KEEP = _env("AGENT_DOMAIN_JOBS_KEEP", 300)
+DOMAIN_STEPS_MAX = _env("AGENT_DOMAIN_STEPS_MAX", 10)
 DOMAIN_RESELECT_MAX = 2
 DOMAIN_TURNS_MAX = 24
 # 推來之前改了什麼（框架討論紀錄第 4 節〈f4 量完之後〉，2026-12-15 定案）：程式從推來的那一行出發，照資料地圖的「影響」找管這種事件的節，
@@ -284,24 +298,24 @@ EVENT_READ_ROWS = 200
 # 流程卡的名字、不重複的步驟、結束那幾種代碼的全部）；狀態記憶的資料超過幾秒沒有新的就照實說（每秒讀一次，網頁的資料讀到時最多 1.5 秒舊：
 # 設計筆記 2.228）
 TRACK_ID_MIN = 4
-LIVE_STALE_SEC = 5.0
+LIVE_STALE_SEC = _env("AGENT_LIVE_STALE_SEC", 5.0)
 # 追蹤放進網頁（框架討論紀錄第 5 節〈st4w〉；web_app/track.py）：背景多久讀一次（事件資料庫、狀態記憶；讀網頁的一個路由最多等這麼久）；
 # 走完、停掉的在網頁的狀態裡再留多久（重新整理網頁也看得到最後那一則與通知，之後只在存檔）；對到好幾個時最多列幾顆按鈕（新的在前，其餘說還有幾個）
-TRACK_TICK_SEC = 1.0
-TRACK_SHOW_DONE_SEC = 3600
+TRACK_TICK_SEC = _env("AGENT_TRACK_TICK_SEC", 1.0)
+TRACK_SHOW_DONE_SEC = _env("AGENT_TRACK_SHOW_DONE_SEC", 3600)
 TRACK_CHOICES_MAX = 8
 # 對話框直接叫技能（「/<技能名> <參數>」，框架討論紀錄第 5 節〈mc1〉；agent_core/direct.py）：每一次存一筆在 logs/direct_jobs/；對話裡與有骨架的技能的每一節
 # 只顯示開頭幾行（全文在 #編號）。背景的每一行（web_app/track.py 的 status_lines；對話知識拓樸的〈在追的〉〈通知〉）留最近幾則通知
 DIRECT_JOBS_DIRNAME = "direct_jobs"
 DIRECT_HEAD_LINES = 30
-BACKGROUND_NOTICES = 3
+BACKGROUND_NOTICES = _env("AGENT_BACKGROUND_NOTICES", 3)
 # 領域的工具回 [ERROR]、第一行有這幾個字＝連不到正在跑的系統（工具自己寫的字：skills_system/scripts/_docker_common.py）：那個領域這一次交辦
 # 拿掉，沒有別的領域就交回重選（程式要的重選不算在 DOMAIN_RESELECT_MAX 裡；框架討論紀錄第 15 步第 1 條）
 DOMAIN_UNREACHABLE_MARKS = ("無法連線到 Docker daemon",)
 DOMAIN_GAP_CHECKS_MAX = 2     # 回報裡還沒查清楚的地方最多看幾次（第一次回報、交回之後的下一次：往下一層；gaps.py，框架討論紀錄第 56 輪）
 DOMAIN_SYNTAX_LINES = 3
-HANDBOOK_SHOW_LINES = 12      # 照領域手冊做的回答下面，每一步附系統查到的原文最多幾行（給人看的版面；全文在 #編號）
-DOMAIN_MODEL = os.environ.get("AGENT_DOMAIN_MODEL", "").strip()   # 領域 session 用的模型（空＝主對話的模型）
+HANDBOOK_SHOW_LINES = _env("AGENT_HANDBOOK_SHOW_LINES", 12)     # 照領域手冊做的回答下面，每一步附系統查到的原文最多幾行（給人看的版面；全文在 #編號）
+DOMAIN_MODEL = _env("AGENT_DOMAIN_MODEL", "")   # 領域 session 用的模型（空＝主對話的模型）
 # 模型的硬限制（agent_core/limits.py；框架討論紀錄第 2 節〈硬限制第二輪（定案）〉）：哪個模型有哪幾條，照做事的那個模型（領域 session 的模型）。
 # 根據設計筆記 2.122：e4b 在真實專案「好幾個檔案裡的數量」6 次 ×5 題做對 14、做錯 15；e4b 用完 10 步 9 次都沒過。26b 擋哪一種都是擋掉的做對比做錯多，不設。
 MODEL_LIMITS = {"gemma4:e4b": ("multi_file_count", "cap_ask")}
@@ -321,9 +335,9 @@ SKILL_DOC_PREFIX = "📘 已載入技能"
 # =========================================================
 _GUARDED_DEFAULT = ("docker_est,docker_runcmd,host_runcmd,docker_ctl,file_ops,ROS2_param,ROS2_topic_pub,ROS2_domain_id,"
                     "ROS2_workspace_env")
-_guarded_env = os.environ.get("AGENT_GUARDED_SKILLS", _GUARDED_DEFAULT).strip()
-GUARDED_SKILLS = set() if _guarded_env.lower() in ("", "none", "off") else {s.strip() for s in _guarded_env.split(",") if s.strip()}
-GUARD_DEFAULT = os.environ.get("AGENT_GUARD", "1").strip().lower() not in ("0", "off", "false", "no")
+_guarded_env = _env("AGENT_GUARDED_SKILLS", _GUARDED_DEFAULT)
+GUARDED_SKILLS = set() if _guarded_env.lower() in ("none", "off") else {s.strip() for s in _guarded_env.split(",") if s.strip()}
+GUARD_DEFAULT = _env("AGENT_GUARD", True)
 GUARD_DENIED_TAG = "[DENIED]"
 
 # =========================================================
@@ -332,7 +346,7 @@ GUARD_DENIED_TAG = "[DENIED]"
 # 以及主對話呼叫前「system prompt 有沒有變」「中間跑了幾次獨立 session」，evals/chat/perf_report.py 依此分組比較。
 # =========================================================
 PERF_LOG = "perf.jsonl"
-PERF_LOG_ENABLED = os.environ.get("AGENT_PERF_LOG", "1").strip().lower() not in ("0", "off", "false", "no")
+PERF_LOG_ENABLED = _env("AGENT_PERF_LOG", True)
 
 
 # 單一工具腳本的總逾時（秒）：harness 的最後防線。各腳本自身應設定更短的逾時
@@ -342,9 +356,10 @@ PERF_LOG_ENABLED = os.environ.get("AGENT_PERF_LOG", "1").strip().lower() not in 
 TOOL_EXEC_TIMEOUT = 600
 
 # =========================================================
-# 🧠 模型的 thinking 與設定檔
-# 主對話的開關；模型不支援 thinking 時一律不送（Ollama 會回 400）。預設關：主對話要的是照格式的 JSON 決定，思考會多花時間。
-# Web Console 的「🧠 模型」可以切換（存檔：logs/model_settings.json）。注意：有些模型關掉也還是會思考（deepseek-r1）。
+# 🧠 網頁的對話用哪個模型、要不要先想再答、查到的結果要不要自動接著用（網頁的「模型」頁與左側的開關可以換，馬上生效、存起來）
+# 先想再答（Ollama 的 think）：模型不支援時一律不送（Ollama 會回 400）；預設關：主對話要的是照格式的 JSON 決定，思考會多花時間。
+# 有些模型關掉也還是會思考（deepseek-r1）。
 # =========================================================
-MAIN_THINK_DEFAULT = os.environ.get("AGENT_MAIN_THINK", "").strip().lower() in ("1", "on", "true", "yes")
-MODEL_SETTINGS_NAME = "model_settings.json"   # logs/ 下：Web Console 設定的主對話模型與 thinking 開關，重開也記得
+MAIN_MODEL = _env("WEB_CONSOLE_MODEL", "gemma4:e4b")
+MAIN_THINK_DEFAULT = _env("AGENT_MAIN_THINK", False)
+AUTO_DEFAULT = _env("AGENT_AUTO", False)

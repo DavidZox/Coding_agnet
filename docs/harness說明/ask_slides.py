@@ -131,7 +131,9 @@ def prog_right(s, st):
         bh = min(7.05 - y - 0.28, len(lines) * size * 1.25 / 72 + 0.3)        # 框照內容的高度（放不下的已經截掉）
         M.text(s, x, y + 0.28, w, bh, [[(ln or " ", {"size": size})] for ln in lines], size=size, fill=T.BACKGROUND_2, tint=0.0,
                line=T.ACCENT_5, spacing=1.0, check=False)
-        break           # 一站一個原文框（這一章的每一站都只有一個）
+        y += 0.28 + bh + 0.12
+        if y > 6.4:     # 下面放不下另一個原文框了
+            break
 
 
 # ---------------------------------------------------------------- 全文頁：照來源上色，[編號] 是來源
@@ -200,8 +202,6 @@ def fulltext_items(st):
             new = True
             items.append((f"━━ 接在最後一則後面：目前狀態　{t['n']:,} 字（不存進對話，每次送出時才接）\n", head))
             segs_items(t["segs"])
-    items.append((f"━━ AI 回的（{ai['ms'] / 1000:.1f} 秒）\n", head))
-    items.append((ai["resp"] + "\n", sty("body", "ai", "AI 這一次回的")))
     return (items if new else None), legend
 
 
@@ -332,28 +332,23 @@ def overview():
     chips = (("人", "人"), ("程式", "程式"), ("AI", "AI"))
     for k, (a, b) in enumerate(chips):
         M.chip(s, 0.4 + k * 1.6, 6.55, 1.45, 0.36, M.ACTN[a], M.ACTC[a], 9.5)
-    M.text(s, 5.3, 6.5, 7.6, 0.5, [[(f"主 session 2 次（先挑是哪一種；依報告回答）、領域 session {A['calls'] - 2} 次（選領域、選技能、填參數、回報"
-                                     + ("、補上漏的那一項" if A["again"] else "") + "）；每一次 AI 回的都由下一站的程式核對過才往下走",
+    M.text(s, 5.3, 6.5, 7.6, 0.5, [[("AI 出手三次：聽懂是哪一種、挑手冊的哪一節、把結果說清楚；每一次回的都由下一站的程式核對過才往下走",
                                      {"size": 9.5, "color": T.TEXT_2})]], margin=0.02, check=False)
 
 
 def lessons():
     s = M.content("這一次：AI 判斷了什麼、程式確定了什麼")
-    ai = [("gate", "這一句是哪一種、要做什麼怎麼寫"), ("domains", "選哪個領域"), ("skill", "選哪個技能"), ("form", "參數怎麼填"),
-          ("report", "回答怎麼寫、出處寫哪一份"), ("again", "照交回的說明，補上漏的那一項"), ("answer", "對人怎麼說（照報告）")]
-    prog = [("task", "名字沒掉、沒編；人說的每一句一項"), ("skills", "領域在清單裡；技能清單照文件組"), ("run", "看名字決定問的是車；讀調度系統、寫成一句、存成 #1"),
-            ("back", "數一數少了哪一項，交回"), ("check", "出處是這次的存檔、寫的字在原文裡；寫報告、存成 #2"), ("show", "回答的出處與數字；照項目排好給人看；記一份")]
+    ai = [("gate", "這一句是哪一種、要做什麼怎麼寫"), ("pick", f"手冊的哪一節（目錄 {A['menu']} 行挑一行）"), ("say", "用一兩句話說清楚")]
+    prog = [("ask", "S1 是什麼：到系統的名單上查，不靠 AI 猜"), ("task", "名字沒掉、沒編；人說的每一句一項"), ("run", "照那一節的做法填名字、執行、照流程卡走到現在、存成 #1"),
+            ("show", "號碼、名字、時間都要在 #1 裡；附上原文；記一份")]
     for x, title, rows, who in ((0.4, f"AI 判斷的（{A['calls']} 次，每一次格式都限定了能寫什麼）", ai, "AI"), (6.75, "程式確定的（AI 回的每一樣都核對過才往下）", prog, "程式")):
         M.text(s, x, 1.4, 6.15, 0.35, [[(title, {"size": 13, "bold": True, "color": M.ACTC[who]})]], margin=0.02, check=False)
         items = [[(f"第 {num(k)} 站　", {"size": 12, "bold": True, "color": M.ACTC[who], "link": ("ask", num(k))}), (say, {"size": 12})] for k, say in rows if num(k)]
         M.text(s, x, 1.8, 6.15, 2.95, items, fill=M.ACTC[who], tint=0.9, after=5, name=title)
-    seen = [[("這一次看到的", {"size": 13, "bold": True, "color": T.ACCENT_3})],
-            [("問「在哪」答得出來了：", {"size": 11.5, "bold": True}), ("12-19 錄的那一次，AI 查的是機器人清單，車在走的時候那一欄沒有位置，只好說「在動」。現在程式看名字、自己寫好一句"
-              "（下一張），AI 照抄。", {"size": 11.5})]]
-    if A["again"]:
-        seen.append([("AI 會漏答，程式數得到：", {"size": 11.5, "bold": True}), (f"第一次回報漏了「{'」「'.join(A['missed'])}」，程式照項目數，少一項就交回，它才補上。人看不到這一段。", {"size": 11.5})])
-    seen.append([("還可以更省：", {"size": 11.5, "bold": True}), (f"{A['calls']} 次裡有 3 次在「選」（選領域、選技能、填參數）。常見的事寫成領域手冊、照著做，這幾次大多可以省掉"
-                 "（框架討論紀錄〈領域手冊〉，草案）。", {"size": 11.5})])
+    seen = [[("跟以前比（同一種問題）", {"size": 13, "bold": True, "color": T.ACCENT_3})],
+            [("叫 AI 6 次 → 3 次，一句 7.6 秒 → 2.2 秒：", {"size": 11.5, "bold": True}), ("以前 AI 還要自己選領域、選技能、填參數，最後主 session 再重講一次；這幾件手冊寫好、程式照做就好。", {"size": 11.5})],
+            [("答得比較準：", {"size": 11.5, "bold": True}), ("同樣 38 種問法各 3 次，26b 104 → 113、e4b 93 → 113（滿分 114）。小的模型進步最多：它最容易錯在自己選工具、自己填參數。", {"size": 11.5})],
+            [("手冊沒有的才走長的那條：", {"size": 11.5, "bold": True}), ("AI 從技能清單自己選、自己填、看結果再決定下一步，最後附出處回報。慢、也比較容易錯，所以常問的都寫進手冊。", {"size": 11.5})]]
     M.text(s, 0.4, 4.95, 12.5, 2.05, seen, fill=T.ACCENT_3, tint=0.9, after=4, name="看到的")
 
 
@@ -363,7 +358,7 @@ def build(mod, data):
     CATC.update({"tpl": T.ACCENT_3, "doc": T.ACCENT_4, "data": T.TEXT_1, "prog": T.ACCENT_1, "ai": T.ACCENT_2, "user": T.ACCENT_6})
     M.section_mark("第 1 章　走一次「有人問」")
     M.divider("第 1 章　走一次「有人問」", [f"例子：問「{A['ask']}」（{A['model']}；模擬的調度系統正在跑一個兩站的工作包）",
-                                       f"{len(A['stations'])} 站：主 session 先挑一種 → 程式寫交辦單 → 領域 session（選領域、選技能、填參數、回報）→ 核對 → 回答",
+                                       f"{len(A['stations'])} 站：程式先查名字 → 主 session 挑一種 → 領域 session 挑手冊的一節 → 程式照做 → AI 寫一兩句 → 程式核對、直接回給人",
                                        "每一站：誰叫它、讀了哪些文件、AI 收到的全文、每一格程式拿去做什麼"], key="ch1")
     overview()
     for st in A["stations"]:

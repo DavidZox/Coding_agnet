@@ -1,14 +1,16 @@
 """HTTP 伺服器：路由（/、/api/*、/static/vision/*）、NDJSON 串流（EventStream）與主程式 main()（追蹤的背景在這裡開：track.py）。"""
 import json
 import os
+import sys
 import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from vision import VisionError
 from vision.web import static_file as vision_static_file
+from agent_core import settings
 from agent_core.stopping import Stopped
 from agent_core.turn import after_turn_compression
-from . import track
+from . import params, track
 from .commands import handle_slash_command, SLASH_COMMANDS
 from .flows import (
     answer_domain_turn,
@@ -161,10 +163,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             # 📍 追蹤：網頁每 1 秒讀一次（背景在追的、剛走完的；不進對話的 lock，AI 在回答時照樣讀得到）
             self._send_json(track.service().state())
             return
-        if self.path == "/api/models":
-            # 🧠 主對話的模型與 thinking 開關
-            from .models import model_view
-            self._send_json(model_view())
+        if self.path == "/api/settings":
+            # 「模型」「系統參數」兩頁要畫的（params.py）
+            self._send_json(params.view())
             return
         if self.path.startswith("/api/results/"):
             # 📄 工具結果存檔原文：/api/results/<編號|latest|index|檔名>（純文字；讓使用者點卡片上的編號就能看整份原文）
@@ -193,6 +194,10 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
+        origin = self.headers.get("Origin")         # 瀏覽器才會帶（是哪一個網站開的頁面）：不是這個網頁自己的不收，不然開到壞的網站，它就能改這裡的設定、下指令
+        if origin and origin.split("://", 1)[-1] != self.headers.get("Host"):
+            self._send_json({"error": "只有這個網頁自己可以用"}, status=403)
+            return
         if self.path.startswith("/api/tracking/"):
             # 📍 追蹤的按鈕：點對到的那一個開始追、停止追蹤、設提醒與取消（不串流、不進對話的 lock）
             try:
@@ -203,15 +208,25 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 traceback.print_exc()
                 self._send_json({"error": f"伺服器處理追蹤時發生錯誤：{e}"}, status=500)
             return
-        if self.path == "/api/models":
-            from .models import model_update
+        if self.path == "/api/settings":
             try:
-                self._send_json(model_update(self._read_json()))
+                self._send_json({"message": params.update(self._read_json()), "settings": params.view()})
             except ValueError as e:
-                self._send_json({"ok": False, "error": str(e)}, status=400)
+                self._send_json({"error": str(e)}, status=400)
             except Exception as e:
                 traceback.print_exc()
-                self._send_json({"ok": False, "error": f"伺服器處理模型設定時發生錯誤：{e}"}, status=500)
+                self._send_json({"error": f"伺服器存設定時發生錯誤：{e}"}, status=500)
+            return
+        if self.path == "/api/restart":
+            # 存了的設定要重新啟動才用新的值：AI 在回答的時候不做（那一回合拿著對話的 lock）
+            if not lock.acquire(blocking=False):
+                self._send_json({"error": "AI 還在回答，等它答完（或按中止）再重新啟動"}, status=409)
+                return
+            self._send_json({"ok": True})
+            try:
+                restart()
+            finally:                                # 換成功就是另一支程式了；走到這裡是沒換成：放開，才還能對話
+                lock.release()
             return
         if self.path == "/api/feedback":
             # 👍／👎（待辦 #114）：記在那一句的編號下（不串流、不進對話的 lock、AI 看不到）
@@ -361,6 +376,13 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         self._finish_turn(stream, awaiting)
 
 
+def restart():
+    """整支程式換成新的（同一個行程編號、同一個終端機）：照開始時的指令再跑一次，環境變數用啟動時給的那一份（改過的設定由入口再放進去）。
+    現在這段對話沒有了（紀錄都在 logs/）；在追的從存檔接著追。"""
+    track.service().end()
+    os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], settings.START_ENV)
+
+
 def main():
     host = os.environ.get("WEB_CONSOLE_HOST", "127.0.0.1")
     port = int(os.environ.get("WEB_CONSOLE_PORT", "8765"))
@@ -368,8 +390,8 @@ def main():
     track.service().begin()   # 📍 追蹤的背景：先從存檔接著追，之後每秒讀一次（沒有在追的時候不讀）
 
     print("\n" + "=" * 50)
-    print(f"🌐 SkillAgent Web Console 已啟動: http://{host}:{port}")
-    print("按 Ctrl+C 停止伺服器。")
+    print(f"🌐 FIH RMF 調度系統 AI Agent 已啟動: http://{host}:{port}")
+    print("按 Ctrl+C 停止。")
     print("=" * 50)
 
     try:

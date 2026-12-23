@@ -39,6 +39,7 @@
 3. **改到模型會讀的文字**（`prompts/`、`skills_system/SKILLS.md`、`skills_system/tools/`、`skills_system/<領域>/`）或主對話的流程：
    再跑對應的真模型評測（`evals/chat/run.py`、`evals/ops/run.py`、`evals/extract/run.py`、`evals/repo/run.py`；低階執行器的修正 `prompts/edg/`
    跑 `evals/edg/run.py`；交辦與領域 session（`prompts/domain/`、`prompts/harness/domain.md`）與有骨架的技能跑 `evals/repo/run.py`），跟基準比。
+   改了網頁（`web_app/`）：再跑 `evals/rmf_sim/page_live.py`（模擬的調度系統、真的模型、無頭的 Chrome 走一輪，收網頁自己丟的錯、每一步拍一張；約 4 分鐘），拍的圖要自己看過。
 4. **一個階段結束**：`python3 evals/phase_check.py --model`（harness 的真模型評測）全跑；動到凍結的工具共用的程式時再加 `--tools`。
    要注意的項目逐一查清楚（重跑、看紀錄），寫進設計筆記。
 5. **基準**（`evals/baselines/`，跟程式一起進版控）：自我測試的通過數變了就更新（`--save-baseline <結果目錄> --only <項目>`）；

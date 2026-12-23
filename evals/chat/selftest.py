@@ -9,7 +9,7 @@
 - 程式核對後交回的提醒（上一條、列了編號的項目沒有都答…）是程式寫的話：網頁與 CLI 的迴圈用系統的角色接進對話，不當成使用者的話（設計筆記 2.245）；
 - 路徑找不到時列出相近的路徑（view_file／list_dir／change_dir）；
 - 兩階段揭露照舊：技能名稱回規格文件、腳本路徑才執行；不在技能清單裡的名稱（例如 2026-11 拿掉的 workflow_run、task_run）不會被當成技能；
-- 🧠 模型設定：主對話換模型、thinking 開關只對支援的模型送出、設定存檔與載入、/model 與 /think；
+- 改過的設定（網頁的「模型」「系統參數」）：兩層、存檔與恢復、馬上生效的與重新啟動才生效的、真的重新啟動伺服器；thinking 只對支援的模型送出；
 - prompts/ 裡給模型的文字都讀得到（讀不到時程式不會報錯，只會默默變成空的）。
 - CLI 的主迴圈（真的 cli.main()）：會改變狀態的技能先問 y/n，n 不執行、y 才執行；
 - 說要去做卻沒有動作（「我會先查…」、action 是 null）：提醒一次；問使用者的、做過的事不提醒。
@@ -87,6 +87,7 @@ def main():
     tmp = make_env()
     os.environ["AGENT_PERF_LOG"] = "0"
     sys.path.insert(0, tmp)
+    sys.path.append(PROJECT)                  # evals/browser.py（無頭的 Chrome）從專案讀
     cwd = os.getcwd()
     os.chdir(tmp)
     results = []
@@ -292,41 +293,168 @@ def main():
                 agent.set_main_model(old_model)
                 agent.main_think = old_think
 
-        def t_model_settings():
-            from agent_core import model_caps
-            ollama.show = fake_show
-            model_caps._cache.clear()
-            old = agent.model
-            assert agent._summary_follows_main, "沒有 AGENT_SUMMARY_MODEL 時摘要模型跟著主模型"
-            agent.set_main_model("gemma4:26b")
-            agent.main_think = True
-            assert agent.summary_model == "gemma4:26b", agent.summary_model
-            agent.save_model_settings()
-            agent.set_main_model(old)
-            agent.main_think = False
-            note = agent.load_model_settings({"gemma4:26b", old})
-            assert agent.model == "gemma4:26b" and agent.main_think is True and "上次的設定" in (note or ""), (agent.model, note)
-            agent.set_main_model(old)
-            note = agent.load_model_settings({old})     # 存的模型已經不在 Ollama 裡：不套用、說明原因
-            assert agent.model == old and "不在 Ollama 裡" in (note or ""), note
-            # Web 的 🧠：主對話的模型與 thinking（模型支援才送）、/think、/model
+        def t_settings():
+            # 改過的設定（agent_core/settings.py）與網頁的「模型」「系統參數」兩頁（web_app/params.py）
+            from agent_core import config, settings
             from agent_core.model_caps import think_arg
-            from web_app.models import model_update, model_view
-            view = model_view()
-            assert view["thinking"].get(agent.model) is not None, view["thinking"]
-            res = model_update({"main": "gemma4:e4b", "main_think": True})
-            assert res["ok"] and agent.model == "gemma4:e4b" and agent.main_think is True, res
-            assert think_arg(agent.model, agent.main_think) is True, "gemma4 支援 thinking：照設定送"
-            assert "主對話 gemma4:e4b（thinking 開）" in res["message"], res["message"]
-            ev = []
-            from web_app.commands import handle_slash_command
-            handle_slash_command("/think main off", ev)
-            assert agent.main_think is False and "主對話 gemma4:e4b（thinking 關）" in ev[-1]["text"], ev
-            handle_slash_command("/think orchestrator off", ev)
-            assert "用法：/think main on|off" in ev[-1]["text"], ev
-            handle_slash_command("/model gemma4:26b", ev)
-            assert agent.model == "gemma4:26b", agent.model
-            agent.set_main_model(old)
+            from web_app import params
+            path, old, had = os.path.join(tmp, "user", "settings.json"), (agent.model, agent.main_think, state["auto_mode"]), params.available_models
+            ollama.show = fake_show
+            params.available_models = lambda: ["gemma4:26b", "gemma4:e4b"]
+
+            def one(key):
+                return next(p for groups in params.view()["pages"].values() for g in groups for p in g["params"] if p["key"] == key)
+
+            def refused(data, *words):
+                before = open(path, encoding="utf-8").read()
+                try:
+                    params.update(data)
+                except ValueError as e:
+                    assert all(w in str(e) for w in words), (words, str(e))
+                else:
+                    raise AssertionError(("應該擋下來", data))
+                assert open(path, encoding="utf-8").read() == before, ("擋下來的不能存", data)
+            try:
+                # 沒有經過程式的入口（測試、評測）：不讀也不寫；換模型照樣換（整理用的跟著換）
+                assert "gemma4:26b" in params.update({"WEB_CONSOLE_MODEL": "gemma4:26b"}) and agent.model == agent.summary_model == "gemma4:26b"
+                assert settings.read() == {} and not os.path.exists(settings.PATH), "沒有經過入口：不寫"
+                assert settings.load(path) is None and params.view()["waiting"] == 0
+                # 每一個都有名稱、說明、預設值，預設值在範圍裡；鍵是 config.py 真的在讀的（連線的那幾個來自讀法檔）
+                every = [p for groups in params.view()["pages"].values() for g in groups for p in g["params"]]
+                assert len(every) == len({p["key"] for p in every}) > 25 and all(p["name"] and p["help"] for p in every), every
+                assert all(p["min"] <= float(p["default"]) <= p["max"] for p in every if "min" in p), [p for p in every if "min" in p]
+                known = {*config.FACTORY, "VISION_MODEL", "OLLAMA_HOST"}
+                assert {p["key"] for p in every if p["key"] not in known} == {"RMF_WEB_CONSOLE_URL", "RMF_PG_SERVICE", "RMF_MAPS_DIR"}, "連線的位址照讀法檔列"
+                # 存：只放改過的；要重新啟動的標出來（現在用的還是舊的）；改回預設的從改過的那一份拿掉；馬上生效的當場換
+                assert params.update({"AGENT_ROSTER_SHOW": "8", "RMF_WEB_CONSOLE_URL": "http://10.0.0.5:8020"}).startswith("存好了：名字對不到時列幾個 8 個、")
+                assert set(settings.read()) == {"AGENT_ROSTER_SHOW", "RMF_WEB_CONSOLE_URL"} and params.view()["waiting"] == 2
+                assert (one("AGENT_ROSTER_SHOW")["value"], one("AGENT_ROSTER_SHOW")["changed"], one("AGENT_ROSTER_SHOW")["waiting"]) == ("8", True, True)
+                params.update({"AGENT_ROSTER_SHOW": str(config.FACTORY["AGENT_ROSTER_SHOW"])})
+                assert set(settings.read()) == {"RMF_WEB_CONSOLE_URL"} and not one("AGENT_ROSTER_SHOW")["changed"], "跟預設一樣：不留"
+                params.update({"WEB_CONSOLE_MODEL": "gemma4:e4b", "AGENT_MAIN_THINK": "on"})
+                assert agent.model == "gemma4:e4b" and agent.main_think is True and think_arg(agent.model, agent.main_think) is True
+                ev = []
+                from web_app.commands import handle_slash_command
+                handle_slash_command("/auto off", ev)
+                assert state["auto_mode"] is False and "關了" in ev[-1]["text"], ev
+                handle_slash_command("/auto on", ev)
+                assert state["auto_mode"] is True and settings.read()["AGENT_AUTO"]["value"] == "on" and params.view()["waiting"] == 1, "自動接續存起來"
+                # 不合的：說哪一項、可以填什麼，全部不存
+                refused({"AGENT_ROSTER_SHOW": "99"}, "名字對不到時列幾個", "1～20")
+                refused({"AGENT_ROSTER_SHOW": "8", "AGENT_NUM_CTX": "abc"}, "一次最多讀多少", "整數")
+                refused({"AGENT_SOFT_RATIO": "0.8"}, "多長就在答完之後整理", "0.75")          # 要比「多長就先整理再回答」小
+                refused({"WEB_CONSOLE_MODEL": "沒有這個"}, "沒有這個", "Ollama 沒有")
+                refused({"RMF_WEB_CONSOLE_URL": ""}, "不能是空的")
+                refused({"NOPE": "1"}, "沒有這個參數")
+                # 檔案寫壞：照實說、這一次照預設；不蓋掉那一份
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("{壞掉")
+                assert "讀不懂" in settings.load(path) and "讀不懂" in params.view()["problem"]
+                refused({"AGENT_ROSTER_SHOW": "8"}, "讀不懂")
+            finally:
+                settings._file, params.available_models = None, had
+                agent.set_main_model(old[0])
+                agent.main_think, state["auto_mode"] = old[1], old[2]
+
+        def t_settings_page():
+            # 真的伺服器（另一個行程，入口是 web_console.py）：存了、重新啟動之後用新的值；改回預設再重新啟動就是預設；AI 在回答時不重新啟動由 lock 擋。
+            # 這台有 Chrome 時從網頁按：換頁、改、存、按「重新啟動」、「已改・恢復預設」、填錯的留著並說原因
+            import socket
+            import threading
+            import urllib.error
+            import urllib.request
+            shutil.copy2(os.path.join(PROJECT, "web_console.py"), tmp)
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
+            url = f"http://127.0.0.1:{port}"
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+            def call(path, body=None):
+                req = urllib.request.Request(url + path, data=None if body is None else json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+                with opener.open(req, timeout=20) as r:
+                    return json.loads(r.read())
+
+            def up(limit=30):
+                for _ in range(limit * 10):
+                    try:
+                        return call("/api/status")
+                    except OSError:
+                        time.sleep(0.1)
+                raise AssertionError("伺服器沒有起來")
+
+            def shown(key):
+                return next(p for groups in call("/api/settings")["pages"].values() for g in groups for p in g["params"] if p["key"] == key)
+
+            def refused(path, code, **headers):
+                req = urllib.request.Request(url + path, data=b"{}", headers=headers)
+                try:
+                    opener.open(req, timeout=20).close()
+                except urllib.error.HTTPError as e:
+                    assert e.code == code, (path, e.code)
+                    return json.loads(e.read())["error"]
+                raise AssertionError(f"{path} 應該不收")
+            # 同一個行程裡的伺服器：AI 在回答時不重新啟動；換不成的時候放開對話的鎖（不然之後都不能對話）
+            from http.server import ThreadingHTTPServer
+            from web_app import server
+            local, real = ThreadingHTTPServer(("127.0.0.1", port), server.ConsoleHandler), server.restart
+            local.handle_error = lambda *a: None
+            threading.Thread(target=local.serve_forever, daemon=True).start()
+            tried = []
+            server.restart = lambda: tried.append(1) or 1 / 0
+            try:
+                with server.lock:
+                    assert "還在回答" in refused("/api/restart", 409) and not tried
+                assert call("/api/restart", {}) == {"ok": True}
+                assert server.lock.acquire(timeout=5), "換不成：鎖要放開"      # 回了「好」之後才去換：等到鎖放開，那一次才真的做完
+                server.lock.release()
+                assert tried == [1], tried
+            finally:
+                local.shutdown()
+                local.server_close()
+                server.restart = real                                        # 最後才換回真的：早了，還在跑的那一次會把測試自己重新啟動
+            env = dict(os.environ, WEB_CONSOLE_PORT=str(port), OLLAMA_HOST="127.0.0.1:9", PYTHONDONTWRITEBYTECODE="1")
+            proc = subprocess.Popen([sys.executable, "-B", "web_console.py"], cwd=tmp, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                up()
+                assert refused("/api/settings", 403, Origin="http://other.example") == refused("/api/send", 403, Origin="null"), "別的網站開的頁面不收"
+                assert call("/api/settings", {"AGENT_ROSTER_SHOW": "8"})["settings"]["waiting"] == 1 and call("/api/restart", {}) == {"ok": True}
+                time.sleep(0.5)
+                up()
+                assert (shown("AGENT_ROSTER_SHOW")["value"], shown("AGENT_ROSTER_SHOW")["waiting"]) == ("8", False) and proc.poll() is None, "重新啟動之後用新的值，還是同一個行程"
+                from evals import browser
+                chrome = browser.chrome_path()
+                if chrome is None:
+                    print("   （這台沒有 Chrome：t_settings_page 的網頁本身那一段略過）")
+                    return
+                page = browser.Page(chrome, os.path.join(tmp, "browser_settings"))
+                note = "document.querySelector('.page:not([hidden]) .page-note').innerText"
+                try:
+                    page.go(url, ready="typeof showPage === 'function'")
+                    page.js("document.querySelector('.nav-btn[data-page=params]').click(); 1")
+                    page.until("inputs().length > 20", what="系統參數那一頁畫出來")
+                    assert page.js("[document.getElementById('crumb').textContent, document.getElementById('page-chat').hidden]") == ["系統參數", True]
+                    page.js("document.querySelector('[data-row=AGENT_ROSTER_SHOW] .mod-badge').click(); 1")
+                    assert page.js("[inputs().find(x => x.dataset.key === 'AGENT_ROSTER_SHOW').value, document.querySelectorAll('.param-row.edited').length]") == ["5", 1]
+                    page.js("document.querySelector('#page-params .page-head button').click(); 1")
+                    page.until(f"{note}.includes('有 1 項要重新啟動才生效')", what="存好了、要重新啟動")
+                    page.js("window.__before = true; document.querySelector('#page-params .page-note button').click(); 1")
+                    page.until("!window.__before && typeof showPage === 'function'", timeout=30, what="重新啟動之後自己重新整理")
+                    assert (shown("AGENT_ROSTER_SHOW")["value"], shown("AGENT_ROSTER_SHOW")["changed"]) == ("5", False), "改回預設：重新啟動之後就是預設"
+                    page.js("showPage('params'); 1")
+                    page.until("inputs().length > 20", what="重新整理之後再打開")
+                    page.js("inputs().find(x => x.dataset.key === 'AGENT_ROSTER_SHOW').value = '99'; saveSettings(); 1")
+                    page.until(f"{note}.includes('1～20')", what="填錯的說原因")
+                    assert page.js("inputs().find(x => x.dataset.key === 'AGENT_ROSTER_SHOW').value") == "99", "填的留著"
+                    page.js("document.getElementById('auto-switch').click(); 1")
+                    page.until("document.getElementById('stat-mode').textContent === '自動接續'", what="左側的開關馬上生效")
+                    page.js("showPage('chat'); msgBox.value = '選字中'; msgBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true })); 1")
+                    assert page.js("[working, msgBox.value]") == [False, "選字中"], "注音選字時按 Enter 不送出"
+                finally:
+                    page.close()
+            finally:
+                proc.terminate()
+                proc.wait(15)
 
         def t_promise():
             # 說要去做卻沒有動作（「我會先查…」、action 是 null）：提醒一次，它接著真的去做；問使用者的、做過的事不提醒
@@ -1398,7 +1526,7 @@ def main():
                 web_builtin = {c["cmd"].split()[0][1:] for c in commands.SLASH_COMMANDS}
                 with open(os.path.join(tmp, "agent_core", "cli.py"), encoding="utf-8") as f:
                     cli_builtin = set(re.findall(r"""['"]/([a-z_]+)""", f.read()))
-                assert {"skills", "model", "clear"} <= web_builtin and {"skills", "clear", "guard"} <= cli_builtin, (web_builtin, cli_builtin)
+                assert {"skills", "menu", "clear"} <= web_builtin and {"skills", "clear", "guard"} <= cli_builtin, (web_builtin, cli_builtin)
                 assert not set(catalog) & (web_builtin | cli_builtin), set(catalog) & (web_builtin | cli_builtin)
                 params = agent.domain_registry()["domains"]["repo_analysis"]["skills"]["cpp_symbol"]["parameters"]
                 got, err = composite_args(params, "a、b --path x y")
@@ -1442,7 +1570,9 @@ def main():
                          ("兩階段揭露照舊：技能名稱回規格、腳本路徑才執行；不在技能清單裡的名稱（拿掉的 workflow_run、task_run）不是技能", t_two_stage_disclosure),
                          ("prompts/ 裡的文字都讀得到：AGENT.md、上下文模式的規則、長期記憶、提煉（worker、整合）", t_prompts_loaded),
                          ("🧠 主對話 thinking：支援的模型才送 think=True，思考內容推到右欄、不進對話", t_think_main),
-                         ("🧠 模型設定：換主模型（摘要跟著換）、存檔與載入、thinking 只對支援的模型送、/model 與 /think", t_model_settings),
+                         ("改過的設定：出廠預設在程式、改過的只存一個檔，沒有經過程式的入口不讀也不寫；換模型（整理用的跟著換）、先想再答、自動接續馬上生效，"
+                          "其他的標「重新啟動才生效」；改回預設的拿掉；不合的說哪一項、可以填什麼、全部不存；檔案寫壞照實說、不蓋掉", t_settings),
+                         ("「模型」「系統參數」兩頁：真的伺服器存了、重新啟動之後用新的值，改回預設再重新啟動就是預設；無頭的 Chrome 真的按", t_settings_page),
                          ("說要去做卻沒有動作（「我會先查…」）：提醒一次（角色是系統）；問使用者的、做過的事不提醒", t_promise),
                          ("腳本 → 技能的對照：規格裡 EXECUTE 指令位置的腳本都對回那個技能（只提到的不算）", t_script_skill_map),
                          ("收據：寫收據的腳本執行完讀得到、軌跡記摘要、存檔旁邊存一份、刪存檔時一起刪；規格裡給程式看的欄位不給模型", t_receipts),

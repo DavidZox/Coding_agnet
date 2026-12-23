@@ -1,0 +1,164 @@
+"""真的網頁走一輪：起一套模擬的調度系統跑 S1，開這份專案的網頁（複製一份，存檔不寫進專案），用無頭的 Chrome 打字、按按鈕，真的模型回答——
+設追蹤與提醒（按「對」）、照領域手冊的每一節問一句（sim.TALK_ASKS）、回答到一半按「中止」再接著問、等到站與做完的通知、開「模型」「系統參數」兩頁；
+每一步拍一張，收網頁自己丟的錯。看的是人看得到的樣子；調度系統的資料對不對由 sim.py run 量。網頁有丟錯、停不下來、通知沒來都算失敗（結束碼 1）。
+
+    python3 evals/rmf_sim/page_live.py --model gemma4:26b      # 約 4 分鐘；要 docker、Chrome、Ollama；模擬用完就關
+寫 ~/cah_eval/rmf_sim/page/<時間>/：<序號>_<名稱>.png、report.md（每一句多久、回了什麼、網頁的錯）、logs/（那一份網頁的存檔）、server.log。
+系統說明簡報的兩張網頁截圖從這裡挑（docs/harness說明/README.md）。"""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE.parents[1]), str(HERE)]
+import sim  # noqa: E402
+from evals import browser  # noqa: E402
+
+SIZE = (1500, 950)                                      # 網頁的大小（像素）：跟人在筆電上看的差不多
+FOLLOW = '幫我盯著 S1，第二站到了跟我說'
+SLOW, STOP_AFTER = 'S1 為什麼這麼久？', 1.5              # 要想比較久的一句；送出後幾秒按「中止」
+IDLE = "sendBtn.textContent === '送出' && !sendBtn.disabled"
+NOTICES = "[...chatLog.querySelectorAll('.entry.notice')].map(e => e.innerText)"
+ERRORS = ("window.__errs = []; window.addEventListener('error', e => window.__errs.push(`${e.message} @${e.lineno}:${e.colno}`));"
+          "window.addEventListener('unhandledrejection', e => window.__errs.push('promise ' + e.reason));")
+
+
+class Console:
+    """那一份網頁：伺服器（複製的專案、另一個 port）與無頭的 Chrome。ask 打一句、等它答完；shot 拍一張；lines 是報告的每一行。"""
+
+    def __init__(self, out: Path, model: str):
+        self.out, self.count, self.lines, self.page = out, 0, [], None
+        self.copy = Path(tempfile.mkdtemp(prefix='cah_page_'))
+        for name in sim.WEB_COPY:
+            (shutil.copytree if (sim.SKILLS.parent / name).is_dir() else shutil.copy2)(sim.SKILLS.parent / name, self.copy / name)
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            port = sock.getsockname()[1]
+        env = {**os.environ, 'WEB_CONSOLE_HOST': '127.0.0.1', 'WEB_CONSOLE_PORT': str(port), 'WEB_CONSOLE_MODEL': model, 'AGENT_AUTO': 'on',
+               'RMF_WEB_CONSOLE_URL': sim.WEB, 'PGSERVICEFILE': str(sim.PG_SERVICE_FILE), 'PGPASSFILE': str(sim.PG_PASS_FILE), 'PYTHONDONTWRITEBYTECODE': '1'}
+        self.server = subprocess.Popen([sys.executable, '-B', 'web_console.py'], cwd=self.copy, env=env,
+                                       stdout=(out / 'server.log').open('w', encoding='utf-8'), stderr=subprocess.STDOUT)
+        self.url = f'http://127.0.0.1:{port}'
+
+    def open(self) -> None:
+        sim.wait('網頁開起來', lambda: sim.web_json(self.url + '/api/status'), 60)
+        self.page = browser.Page(browser.chrome_path(), str(self.copy / 'browser'), *SIZE)
+        self.page.call('Page.enable')                   # 沒有這一句，下面那一段不會裝進去、收不到錯
+        self.page.call('Page.addScriptToEvaluateOnNewDocument', source=ERRORS)
+        self.page.go(self.url, ready="typeof sendMessage === 'function' && Array.isArray(window.__errs)")
+
+    def note(self, text: str) -> None:
+        self.lines.append(f'- {datetime.now():%H:%M:%S} {text}')
+        sim.say(self.lines[-1])
+
+    def shot(self, name: str) -> None:
+        self.count += 1
+        time.sleep(0.5)                                 # 換顏色、捲動的動畫走完再拍
+        png = self.page.call('Page.captureScreenshot', format='png')
+        (self.out / f'{self.count:02d}_{name}.png').write_bytes(base64.b64decode(png['data']))
+
+    def send(self, text: str) -> None:
+        self.page.js(f'msgBox.value = {json.dumps(text, ensure_ascii=False)}; sendBtn.click(); 1')
+
+    def last(self, kind: str) -> str:
+        return ' '.join(self.page.js(f"[...chatLog.querySelectorAll('.entry.{kind}')].pop().innerText").split())[:200]
+
+    def ask(self, text: str, name: str) -> None:
+        t0 = time.monotonic()
+        self.send(text)
+        time.sleep(0.3)
+        self.page.until(IDLE, timeout=sim.TALK_WAIT, what=text)
+        self.note(f'「{text}」{time.monotonic() - t0:.1f} 秒：{self.last("assistant:not(.step)")}')
+        self.shot(name)
+
+    def notice(self, word: str, timeout: float) -> None:
+        got = self.page.until(f'{NOTICES}.find(x => x.includes({json.dumps(word, ensure_ascii=False)}))', timeout=timeout, what=f'「{word}」的通知')
+        self.note(f'通知：{" ".join(got.split())[:200]}')
+        self.shot(f'通知_{word}')
+
+    def close(self) -> None:
+        if self.page is not None:
+            self.page.close()
+        self.server.terminate()
+        self.server.wait(timeout=30)
+        if (self.copy / 'logs').is_dir():
+            shutil.copytree(self.copy / 'logs', self.out / 'logs', dirs_exist_ok=True)
+        shutil.rmtree(self.copy, ignore_errors=True)
+
+
+def walk(web: Console, sent: threading.Event) -> list:
+    """照順序走一輪 → 網頁丟的錯。"""
+    web.ask('你好', '開頭')
+    if not sent.wait(300):
+        sim.fail('等了 300 秒，S1 的工作包還沒送出')
+    time.sleep(2)                                       # 事件寫進資料庫最多約 1 秒
+    web.ask(FOLLOW, '追蹤')
+    web.page.js("[...document.querySelectorAll('#remind-opts button')].find(b => b.textContent === '對').click(); 1")
+    web.page.until("[...chatLog.querySelectorAll('.track-remind.waiting')].length", what='進度下面「等：…」那一行')
+    web.shot('按了對')
+    spot = web.page.js("[...chatLog.querySelectorAll('.track-remind')].pop().innerText.match(/\\S+ 號點/)[0]")
+    for k, (section, text) in enumerate(sim.TALK_ASKS):
+        web.ask(text.replace('{站}', spot), f'{k + 1}_{section}')
+        if k == 1:
+            web.send(SLOW)
+            time.sleep(STOP_AFTER)
+            word, t0 = web.page.js('sendBtn.textContent'), time.monotonic()
+            web.page.js('sendBtn.click(); 1')
+            web.page.until(IDLE, timeout=30, what='中止')
+            web.note(f'「{SLOW}」送出後 {STOP_AFTER:g} 秒按「{word}」，{time.monotonic() - t0:.1f} 秒停下來：{web.last("system")}')
+            web.shot('中止')
+            if word != '中止':
+                sim.fail(f'處理中的按鈕要是「中止」，是「{word}」')
+    web.notice('到站', 180)
+    web.notice('完成', 180)
+    web.page.js('toggleTheme(); 1')
+    web.shot('深色')
+    web.page.js('toggleTheme(); 1')
+    for name, title in (('models', '模型'), ('params', '系統參數')):
+        web.page.js(f"showPage('{name}'); 1")
+        web.page.until('inputs().length > 3', what=title)
+        web.shot(title)
+    return web.page.js('window.__errs')
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description='真的網頁走一輪（模擬的調度系統、真的模型、無頭的 Chrome）')
+    parser.add_argument('--model', default='gemma4:26b')
+    args = parser.parse_args()
+    if browser.chrome_path() is None:
+        sim.fail('這台沒有 Chrome（google-chrome、chromium）')
+    out = sim.ROOT / 'page' / datetime.now().strftime('%Y%m%d_%H%M%S')
+    out.mkdir(parents=True)
+    state, sent, errors, stopped = sim.cmd_up(args), threading.Event(), None, ''
+    story = threading.Thread(target=sim.s1, args=(state, sent.set), daemon=True)     # 送出之後叫 sent.set（它的回傳是 None：不重建資料庫）
+    web = Console(out, args.model)
+    try:
+        web.open()
+        story.start()
+        errors = walk(web, sent)
+        story.join(timeout=60)
+    except (AssertionError, RuntimeError, SystemExit) as e:
+        stopped = str(e)
+    finally:
+        web.close()
+        sim.cmd_down(args)
+        bad = stopped or (f'網頁丟的錯：{errors}' if errors else '')
+        (out / 'report.md').write_text(f'# 真的網頁走一輪：{args.model}\n\n{bad or "都走完，網頁沒有丟錯。"}\n\n' + '\n'.join(web.lines) + '\n', encoding='utf-8')
+    sim.say(f'[{"ERROR" if bad else "PASS"}] {bad or f"都走完，網頁沒有丟錯；拍了 {web.count} 張"}（{out}）')
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

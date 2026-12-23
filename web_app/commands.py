@@ -1,133 +1,43 @@
 """內建的指令：「/」選單的指令（SLASH_COMMANDS）、/menu 的說明文字、handle_slash_command。「/<技能名> <參數>」直接叫技能不在這裡
 （agent_core/direct.py、flows.direct_turn；技能的名字不能跟這裡的指令撞到，evals/chat/selftest.py 的 t_direct 擋）。"""
-from vision import DEFAULT_MODEL as VISION_MODEL
-from agent_core.config import (
-    KEEP_RECENT_TOKENS,
-    MIN_COMPRESS_TOKENS,
-    NUM_CTX,
-    SOFT_TOKEN_THRESHOLD,
-    TOKEN_THRESHOLD,
-    TOOL_RESULT_TOKEN_THRESHOLD,
-)
+from . import params
 from .state import agent, clear_pending, state
 
 
-# 「/」選單裡的功能開關與指令（可以直接叫的技能另由 agent.direct_catalog() 提供）。args=True 代表選取後只填入、等使用者接參數。
+# 「/」選單裡的指令（可以直接叫的技能另由 agent.direct_catalog() 提供）。args=True：選了只填進輸入框，等人接著打。
 SLASH_COMMANDS = [
-    {"cmd": "/auto on", "desc": "Auto Continue：工具結果自動帶入下一輪，不需確認", "group": "模式開關"},
-    {"cmd": "/auto off", "desc": "關閉 Auto Continue（回到手動確認）", "group": "模式開關"},
-    {"cmd": "/hybrid on", "desc": "Hybrid：每次工具結果都詢問，捨棄後仍讓 AI 接續", "group": "模式開關"},
-    {"cmd": "/hybrid off", "desc": "關閉 Hybrid", "group": "模式開關"},
-    {"cmd": "/summarize on", "desc": "超過門檻的工具回傳由獨立 session 依任務擷取重點（預設）", "group": "模式開關"},
-    {"cmd": "/summarize off", "desc": "改為只給成功／失敗判定（不多花一次模型呼叫）", "group": "模式開關"},
-    {"cmd": "/parallel_cal on", "desc": "軟水位壓縮改在背景執行緒進行", "group": "模式開關"},
-    {"cmd": "/parallel_cal off", "desc": "壓縮改回序列處理", "group": "模式開關"},
-    {"cmd": "/guard on", "desc": "執行前關卡：會改變系統狀態的技能（改檔案、重啟容器、改 ROS 2 參數、發 ROS 2 訊息…）執行前先問你（預設）", "group": "模式開關"},
-    {"cmd": "/guard off", "desc": "關閉執行前關卡（只限這次執行，不建議）", "group": "模式開關"},
-    {"cmd": "/skills", "desc": "列出可以直接叫的技能與用法（「/<技能名> <參數>」：程式直接執行、不叫 AI）", "group": "動作與查詢"},
-    {"cmd": "/menu", "desc": "顯示完整指令說明", "group": "動作與查詢"},
-    {"cmd": "/compress", "desc": "手動壓縮並歸檔目前的歷史對話", "group": "動作與查詢"},
-    {"cmd": "/trajectory", "desc": "列出本次 session 記錄到的腳本執行軌跡（步驟編號、成功／失敗）", "group": "動作與查詢"},
-    {"cmd": "/objective set ", "desc": "設定 Sticky Objective（後面接內容）", "group": "動作與查詢", "args": True},
-    {"cmd": "/objective show", "desc": "查看目前的 Objective", "group": "動作與查詢"},
-    {"cmd": "/objective clear", "desc": "清除 Objective", "group": "動作與查詢"},
-    {"cmd": "/clear", "desc": "清空對話記憶，重新開始（選取後需再按 Enter 才會送出）", "group": "動作與查詢"},
-    {"cmd": "/model", "desc": "查看主對話的模型與 thinking 開關", "group": "模型"},
-    {"cmd": "/model ", "desc": "設定主對話的模型，例如 /model gemma4:26b", "group": "模型", "args": True},
-    {"cmd": "/think ", "desc": "thinking 開關：/think main on|off（模型支援 thinking 才有作用）", "group": "模型", "args": True},
+    {"cmd": "/clear", "desc": "清空這段對話，重新開始（在追的工作包不受影響）", "group": "對話"},
+    {"cmd": "/compress", "desc": "現在就把前面的對話整理成摘要", "group": "對話"},
+    {"cmd": "/objective set ", "desc": "設一個目標，一直提醒 AI（後面接內容）", "group": "對話", "args": True},
+    {"cmd": "/objective show", "desc": "看現在的目標", "group": "對話"},
+    {"cmd": "/objective clear", "desc": "拿掉目標", "group": "對話"},
+    {"cmd": "/menu", "desc": "怎麼用、每個指令做什麼", "group": "說明與查看"},
+    {"cmd": "/skills", "desc": "可以直接叫的技能與用法", "group": "說明與查看"},
+    {"cmd": "/trajectory", "desc": "這次用過哪些技能、成功或失敗", "group": "說明與查看"},
+    {"cmd": "/auto on", "desc": "查到的結果自動接著用（跟左側的「自動接續」是同一個）", "group": "開關"},
+    {"cmd": "/auto off", "desc": "每一步的結果先問你要不要用", "group": "開關"},
+    {"cmd": "/hybrid on", "desc": "每一步先問你；說不用的，也讓 AI 知道、接著做", "group": "開關"},
+    {"cmd": "/hybrid off", "desc": "關掉上面那個", "group": "開關"},
+    {"cmd": "/summarize on", "desc": "查到的太長時，先請 AI 挑出重點（預設）", "group": "開關"},
+    {"cmd": "/summarize off", "desc": "查到的太長時，只告訴 AI 成功或失敗", "group": "開關"},
+    {"cmd": "/parallel_cal on", "desc": "整理對話放在背景做", "group": "開關"},
+    {"cmd": "/parallel_cal off", "desc": "答完之後接著整理（預設）", "group": "開關"},
+    {"cmd": "/guard on", "desc": "會改變系統的動作先問你（預設）", "group": "開關"},
+    {"cmd": "/guard off", "desc": "會改變系統的動作不問你（只到下次重新啟動，不建議）", "group": "開關"},
 ]
 
-MENU_TEXT = """可用指令：
-/menu                  顯示本說明
-/clear                  清空對話記憶，重新開始
-/model [模型]           查看主對話的模型與 thinking；給模型名稱＝換主對話的模型（也可以按標題列的 🧠）
-/think main on|off      thinking 開關（模型支援才有作用）
-/compress               手動壓縮並歸檔目前的歷史對話
-/auto on / /auto off    切換 Auto Continue 模式（工具結果自動帶入下一輪，不需確認）
-/hybrid on / /hybrid off 切換 Hybrid 模式（每次工具結果都詢問是否加入上下文）
-/summarize on / /summarize off 切換工具回傳的任務導向摘要（見下方說明，預設開啟）
-/parallel_cal on / /parallel_cal off 切換平行壓縮（回合結束後的軟水位壓縮改在背景執行緒做，預設關閉）
-/guard on / /guard off  執行前關卡（預設開啟）：會改變系統狀態的技能執行前先問你
-/objective set <內容>   設定 Sticky Objective（最高優先任務，會持續提醒 AI）
-/objective show         查看目前的 Objective
-/objective clear        清除 Objective
-/skills                 列出可以直接叫的技能與用法
-/trajectory             列出本次 session 記錄到的腳本執行軌跡（步驟編號、成功／失敗、所屬技能）
-/<技能名> <參數>         直接叫一個技能（程式照技能的規格讀參數、經過執行前關卡、結果存成 #編號，放進對話與 AI 的紀錄；不叫 AI）。
-                        例：/track <名字或編號開頭>（追蹤：伺服器在背景每秒讀，對話裡一則進度一直更新，做完、結束、出事另外說；
-                        對到好幾個時下面列按鈕）、/remind <什麼時候提醒你>（程式先對卡上的時機，對不出來才請 AI 從列的挑，你按「對」才等）、
-                        有骨架的技能照順序填參數或 --<參數名> <值>。用自己的話說（「幫我盯著 …」「… 到了跟我說」）的交給 AI。
+MENU_TEXT = """左邊是對話：問工作包走到哪、車在哪、站能不能用，或請它盯著、到了叫你。照手冊答的，下面附「系統查到的」原文；
+不是你要的就按「不是問這個」。答案下面的 👍／👎 會記下來，之後拿來改手冊。
+右邊是執行過程：系統查了什麼、AI 收到什麼；「#編號」是存起來的那一筆，點「打開全文」看整份。
 
-在輸入框打「/」會彈出選單：上半是功能開關與指令，下半是可以直接叫的技能（依分類；有骨架的照領域）。
-↑↓ 移動、Enter／Tab 選取、Esc 關閉，也可以繼續打字過濾。選指令或技能只會把「/<名字> 」填入輸入框
-（技能的用法寫在選單那一行），接著打參數、按 Enter 才送出（避免誤點 /clear）。
+- 會改變系統的動作（改檔案、重啟容器、發 ROS 2 訊息…）做之前一定先問你；調度系統只看，不改。
+- 查到的太長時，先請 AI 挑出跟問題有關的再放進對話；對話太長時，前面的整理成摘要。原文都有存，之後問得到。
+- 「附圖」可以框選畫面或選圖片檔：先由看圖的模型寫成文字，再跟你的話一起交給 AI。
+- 換模型、改系統的位址、調參數：左側的「模型」「系統參數」。
 
-標題列的 🧠 是主對話用的模型：點一下可以換模型，模型支援 thinking 時旁邊會有
-thinking 開關（Ollama 的 think 模式：先想再回答，比較慢；思考內容顯示在右欄的「🧠 模型的思考」卡片，不進對話）。
-摘要模型沒有另外指定（AGENT_SUMMARY_MODEL）時跟著主對話的模型換。設定會存檔，重開也記得。
-
-標題列的 cwd 是 AI 目前的工作目錄（change_dir 切換）；container 是目前的**目標容器**：預設空白，AI 成功操作某個
-容器後（docker_open 選定、docker_est 建立、或 docker_runcmd／ROS2_* 用了某個容器）自動帶入，之後容器技能可以
-省略容器名稱，AI 也不會再問你要看哪個容器；要換容器直接跟 AI 說（它會用 docker_open 切換，或直接用新名稱操作）。
-/clear 不會清掉它，跟 cwd 一樣。
-
-不切換 auto／hybrid 時，預設為「手動模式」：每次工具執行完都會等待你確認
-是否要把結果加入上下文，畫面下方會出現決策按鈕。
-
-AI 的每一次回覆都是固定的 JSON（thought／reply／action），由 Ollama 的結構化輸出強制：左欄顯示 reply
-（有 action 時附一行「▶ action」），右欄多一張灰色「💭 思考」卡片。系統只看 action 欄位決定要不要
-載入規格或執行腳本，reply 裡不論寫了什麼指令文字都不會被執行；回覆不是合法 JSON 時降級為純文字顯示、
-該輪不執行任何東西。
-
-執行前關卡（/guard，預設開啟）：建容器、啟停容器、改檔案、改 ROS 2 參數、發 ROS 2 訊息、
-容器內非唯讀的指令（ls、cat、ros2 topic echo 這類唯讀指令直接放行），執行前畫面下方會出現「✅ 同意執行／🚫 拒絕」。
-auto 模式也一樣會停下來問；是由系統不執行保證的，不是提醒 AI 而已。拒絕時 AI 會收到「沒有執行」，等你說明怎麼調整。
-
-單一工具回傳若超過 {threshold} tokens，不會直接進主對話（完整原文都存成 #編號）：
-預設交給一個獨立、乾淨的 session 做「任務導向摘要」——它拿到完整原始輸出、
-使用者的目標（Objective／這一輪任務的原始敘述）與這一步的目的
-（AI 剛才的想法與執行的工具），只擷取跟任務有關的事實，名稱與數值照抄、不推測，
-並明說原始輸出沒有涵蓋什麼；主對話收到的就是這份重點（右欄 🧠 卡片顯示同一份
-內容）。所有工具回傳一律如此，包括 topic 擷取（--duration）、場域地圖、調度系統的查詢這類資訊量大的輸出
-（腳本回傳完整資訊，重要與否由知道任務的獨立 session 判斷）；只有技能規格文件
-例外、一律完整放行。/summarize off 改回只給成功／失敗判定（省一次模型呼叫，但 AI
-拿不到內容）；摘要 session 失敗時也自動退回判定，不影響主流程。完整原始內容永遠
-都會顯示在「系統 / 工具回傳」面板並標記 ⚠️ 待確認，需自行點「✅ 我已確認」。
-
-輸入框旁的 📷 可以附加影像：「框選畫面」會擷取螢幕並進入全螢幕框選（可連續
-框選多張，Esc 離開），「選擇檔案」可挑本機的圖片檔；縮圖會排在輸入框上方，
-可個別移除。擷取方式自動判斷：伺服器在 WSL（PowerShell）或 Linux X11 桌面時
-由伺服器端截圖（多螢幕會先讓你選）；否則改用瀏覽器的「分享畫面」功能由你挑
-螢幕（頁面需以 http://localhost 或 https 開啟）。注意伺服器端截的是執行
-web_console 那台機器的螢幕。送出訊息時，附加的影像先由獨立的視覺 sub-session（模型
-{vision_model}）依你的訊息內容做分析，分析結果以文字連同你的訊息一起交給
-主 Agent（右欄會多一張「🖼️ 視覺分析」卡片），主對話本身維持純文字，不影響
-壓縮與 token 統計。視覺分析結果不套用工具回傳的精簡門檻（它是影像唯一的文字
-表示），超過門檻時卡片會標 ⚠️ 待確認提醒你留意長度。影像只在送出一次新任務時使用，送出後即清空；slash 指令
-不會消耗附加的影像。只附圖不打字送出時，會用預設的
-「請描述這些影像的內容」當作提示詞。
-
-Token 計量：AI 回覆與整體上下文大小以 Ollama 回報的精確值為準（eval_count／
-prompt_eval_count），使用者輸入與工具回傳以每次呼叫後校準的字元比估算，所有
-數字都是真實 token 尺度。標題列的 ctx 會顯示目前大小（≈ 代表估算值）與兩道水位。
-
-上下文壓縮採雙水位線：軟水位 {soft_threshold} tokens（num_ctx {num_ctx} 的 {soft_pct}%）只在
-「回合結束後」檢查，此時答案已經送到你眼前、模型閒著，順手壓縮不會拉長任何一次回覆；
-可壓的舊內容不到 {min_compress} tokens 時不會為了一點空間多花一次模型呼叫。
-硬水位 {token_threshold}（{hard_pct}%）是呼叫模型前的最後防線，超過一定同步壓縮。壓縮時保留
-最新約 {keep_recent} tokens 的原文（在訊息邊界切、不拆開指令與其結果），其餘與上一份
-摘要融合成新的一份結構化摘要（總體情境／關鍵進度／執行結果與錯誤／使用者偏好／未完成
-事項），存到 logs/ 並注入系統提示詞；系統提示詞只帶最新一份，不會越滾越長。
-開啟 /parallel_cal on 後，軟水位壓縮改在背景執行緒進行，你可以馬上繼續對話，完成時右欄
-會出現通知。但要注意：只有 Ollama 真的為模型配置多個 slot、或摘要模型（AGENT_SUMMARY_MODEL）
-與主模型不同時，摘要才會與主對話同時推論；目前版本的 Ollama 對多模態模型（gemma4）強制
-單 slot，同模型的背景摘要會讓你的下一次對話在 Ollama 內排隊，等待只是搬到下一次呼叫。
-算力弱的設備建議維持關閉（序列處理）。""".format(
-    threshold=TOOL_RESULT_TOKEN_THRESHOLD, vision_model=VISION_MODEL,
-    token_threshold=TOKEN_THRESHOLD, soft_threshold=SOFT_TOKEN_THRESHOLD,
-    keep_recent=KEEP_RECENT_TOKENS, num_ctx=NUM_CTX, min_compress=MIN_COMPRESS_TOKENS,
-    soft_pct=round(SOFT_TOKEN_THRESHOLD / NUM_CTX * 100), hard_pct=round(TOKEN_THRESHOLD / NUM_CTX * 100),
-)
+可以打的指令：
+""" + "\n".join(f"{c['cmd']:<18}{c['desc']}" for c in SLASH_COMMANDS) + """
+/<技能名> <參數>    直接叫一個技能，不經過 AI，結果一樣存成 #編號。例：/track <工作包的名字>（一直看著）、/remind <什麼時候提醒你>"""
 
 
 def handle_slash_command(message, events):
@@ -138,70 +48,51 @@ def handle_slash_command(message, events):
     if lower == "/menu":
         events.append({"channel": "system", "text": MENU_TEXT})
         return True
-    if lower == "/model" or lower.startswith(("/model ", "/think")):
-        return _handle_model_command(text, events)
     if lower == "/clear":
         agent.reset_conversation()    # 領域 session 還在等使用者確認的話一起取消（agent.cancel_domain）
         clear_pending()
-        events.append({"channel": "system", "text": "🧹 記憶已清空。"})
+        events.append({"channel": "system", "text": "這段對話清掉了，重新開始。"})
         return True
     if lower == "/compress":
         if agent.compress_context_to_file():
-            events.append({"channel": "system", "text": "🗜️ 歷史已手動壓縮並歸檔。"})
+            events.append({"channel": "system", "text": "前面的對話整理成摘要了（原文有存）。"})
         else:
-            events.append({"channel": "system", "text": "ℹ️ 目前沒有需要壓縮的舊對話。"})
+            events.append({"channel": "system", "text": "對話還不長，沒有要整理的。"})
         return True
-    if lower == "/parallel_cal on":
-        state["parallel_cal"] = True
+    if lower in ("/parallel_cal on", "/parallel_cal off"):
+        state["parallel_cal"] = lower.endswith(" on")
         events.append({"channel": "system", "text": (
-            "⚡ 已開啟平行壓縮：回合結束後超過軟水位時在背景執行緒壓縮，不擋下一次對話"
-            "（要真的平行需 Ollama 給此模型多個 slot，或以 AGENT_SUMMARY_MODEL 指定不同的摘要模型；硬水位仍為同步）"
-        )})
+            "整理對話改在背景做：答完就可以接著問。整理用的模型跟對話用的同一個時，下一句還是要排隊等它。" if state["parallel_cal"] else
+            "整理對話改回答完之後接著做。")})
         return True
-    if lower == "/parallel_cal off":
-        state["parallel_cal"] = False
-        events.append({"channel": "system", "text": "🔁 已關閉平行壓縮：改回序列處理，回合結束後超過軟水位時同步壓縮完才結束本回合"})
+    if lower in ("/auto on", "/auto off"):
+        params.update({"AGENT_AUTO": lower.split()[1]})
+        events.append({"channel": "system", "text": "自動接續開了：查到的結果自動接著用。" if state["auto_mode"] else "自動接續關了：每一步的結果先問你要不要用（照手冊做的不用問）。"})
         return True
-    if lower == "/auto on":
-        state["auto_mode"] = True
-        events.append({"channel": "system", "text": "🤖 已開啟 Auto Continue 模式"})
+    if lower in ("/hybrid on", "/hybrid off"):
+        state["hybrid_mode"] = lower.endswith(" on")
+        events.append({"channel": "system", "text": "每一步的結果先問你；說不用的，也讓 AI 知道、接著做。" if state["hybrid_mode"] else "關掉了。"})
         return True
-    if lower == "/auto off":
-        state["auto_mode"] = False
-        events.append({"channel": "system", "text": "🛑 已關閉 Auto Continue 模式"})
-        return True
-    if lower == "/hybrid on":
-        state["hybrid_mode"] = True
-        events.append({"channel": "system", "text": "🧬 已開啟 Hybrid 模式"})
-        return True
-    if lower == "/hybrid off":
-        state["hybrid_mode"] = False
-        events.append({"channel": "system", "text": "🧬 已關閉 Hybrid 模式"})
-        return True
-    if lower == "/summarize on":
-        state["tool_summary_mode"] = True
-        events.append({"channel": "system", "text": "🧠 已開啟工具回傳的任務導向摘要（預設）：超過門檻的結果由獨立 session 依使用者目標與這一步的目的擷取重點"})
-        return True
-    if lower == "/summarize off":
-        state["tool_summary_mode"] = False
-        events.append({"channel": "system", "text": "🧠 已關閉工具回傳的任務導向摘要：超過門檻的結果只給 AI 成功/失敗判定（不多花一次模型呼叫）"})
+    if lower in ("/summarize on", "/summarize off"):
+        state["tool_summary_mode"] = lower.endswith(" on")
+        events.append({"channel": "system", "text": "查到的太長時，先請 AI 挑出跟問題有關的（預設）。" if state["tool_summary_mode"] else
+                       "查到的太長時，只告訴 AI 成功或失敗。"})
         return True
     if lower in ("/guard on", "/guard off"):
-        agent.guard_enabled = lower == "/guard on"
-        events.append({"channel": "system", "text": (
-            "🛡️ 已開啟執行前關卡：會改變系統狀態的技能執行前會先問你" if agent.guard_enabled else
-            "⚠️ 已關閉執行前關卡（只限這次執行）：建容器、啟停容器、改檔案、容器內非唯讀指令將不經確認直接執行")})
+        agent.guard_enabled = lower.endswith(" on")
+        events.append({"channel": "system", "text": "會改變系統的動作，做之前先問你。" if agent.guard_enabled else
+                       "⚠️ 會改變系統的動作（建容器、重啟容器、改檔案…）不問你就做，到下次重新啟動為止。"})
         return True
     if lower.startswith("/objective set "):
         agent.sticky_objective = text[len("/objective set "):].strip()
-        events.append({"channel": "system", "text": "🎯 已設定 Objective"})
+        events.append({"channel": "system", "text": "目標設好了，會一直提醒 AI。"})
         return True
     if lower == "/objective show":
-        events.append({"channel": "system", "text": f"🎯 Current: {agent.sticky_objective or 'None'}"})
+        events.append({"channel": "system", "text": f"現在的目標：{agent.sticky_objective or '沒有'}"})
         return True
     if lower == "/objective clear":
         agent.sticky_objective = ""
-        events.append({"channel": "system", "text": "🧹 已清除 Sticky Objective"})
+        events.append({"channel": "system", "text": "目標拿掉了。"})
         return True
     if lower == "/trajectory":
         events.append({"channel": "system", "text": agent.format_trajectory()})
@@ -210,27 +101,3 @@ def handle_slash_command(message, events):
         events.append({"channel": "system", "text": agent.skills_text()})
         return True
     return False
-
-
-def _handle_model_command(text, events):
-    """/model：查看主對話的模型與 thinking；/model <名稱>：換主對話的模型；/think main on|off：thinking 開關。"""
-    from .models import ALL_ROLES, describe, model_update, model_view
-    parts = text.split()
-    try:
-        if parts[0].lower() == "/model":
-            if len(parts) == 1:
-                events.append({"channel": "system", "text": "🧠 " + describe() + "\n設定：/model <模型>（主對話）、/think main on|off；也可以按標題列的 🧠"})
-            else:
-                events.append({"channel": "system", "text": model_update({"main": parts[1]})["message"]})
-            return True
-        if len(parts) != 3 or parts[1].lower() not in ALL_ROLES or parts[2].lower() not in ("on", "off"):
-            events.append({"channel": "system", "text": "用法：/think main on|off"})
-            return True
-        role, on = parts[1].lower(), parts[2].lower() == "on"
-        view = model_view()
-        res = model_update({f"{role}_think": on})
-        note = "" if not on or view["thinking"].get(view[role]) else f"（目前的模型 {view[role]} 不支援 thinking，換成支援的模型才會生效）"
-        events.append({"channel": "system", "text": res["message"] + note})
-    except ValueError as e:
-        events.append({"channel": "system", "text": f"⚠️ {e}"})
-    return True

@@ -121,7 +121,7 @@ def main():
                 print(f"🧰 Tool Tokens: {tool_tokens}")
                 if (tool_tokens > TOOL_RESULT_TOKEN_THRESHOLD and not is_exempt_result(result, tool_tokens)
                         and not listing_raw(agent, result)):
-                    print(oversized_notice(agent, tool_tokens, tool_summary_mode))
+                    print(oversized_notice(tool_tokens, tool_summary_mode))
             else:
                 print("✅ 無工具需要執行")
 

@@ -19,12 +19,11 @@ def hms(at):
     return time.strftime("%H:%M:%S", time.localtime(at))
 
 
-def one(folder, kind):
-    """那一次的那一種過程（剛好一筆）→ (job.json, 編號)。"""
-    found = glob.glob(os.path.join(folder, "logs", kind, "*", "job.json"))
-    assert len(found) == 1, f"{folder} 的 {kind} 要剛好一筆，有 {len(found)} 筆"
-    with open(found[0], encoding="utf-8") as f:
-        return json.load(f), os.path.basename(os.path.dirname(found[0]))
+def one(folder, line, kind):
+    """那一句（一句話一份的那一行）的那一種過程（剛好一筆）→ job.json。"""
+    assert len(line["jobs"].get(kind) or []) == 1, f"「{line['said']}」的 {kind} 要剛好一筆：{line['jobs']}"
+    with open(os.path.join(folder, "logs", kind, line["jobs"][kind][0], "job.json"), encoding="utf-8") as f:
+        return json.load(f)
 
 
 def rows(path):
@@ -60,41 +59,41 @@ def collect(run, ref):
     import sim  # noqa: E402  模擬調度系統：這一次怎麼錄的、怎麼重播
     from pathlib import Path
 
-    from agent_core import gate, prompt_files
     with open(os.path.join(run, "meta.json"), encoding="utf-8") as f:
         meta = json.load(f)
     web = os.path.join(run, "tracking_web")
     line = sim.talk_record(Path(web), sim.TALK_SAY)
     assert line and meta["tracking_web"]["problems"] == [], f"{run} 不是 run s1 --talk 走完的那一次（沒有一句話一份，或核對沒過）"
-    (g, _), (d, _), (m, _) = one(web, "gate_jobs"), one(web, "domain_jobs"), one(web, "remind_jobs")
-    said, shown = line["said"], meta["tracking_web"]["reminded"]
+    g, d, m = (one(web, line, k) for k in ("gate_jobs", "domain_jobs", "remind_jobs"))
+    said, shown, book = line["said"], meta["tracking_web"]["reminded"], d["book"]
     card, press = m["card"], m["pressed"][0]
     files = glob.glob(os.path.join(web, "files", "*"))
-    assert len(files) == 1 and d["steps"][0]["skill"] == "remind" and len(d["steps"]) == 1, (files, [s["skill"] for s in d["steps"]])
+    assert len(files) == 1 and [x["skill"] for x in d["steps"]] == ["track", "remind"] and len(book["parts"]) == 1, (files, [x["skill"] for x in d["steps"]])
     notice = next(n for n in rows(os.path.join(files[0], "notices.jsonl")) if n["kind"] == "提醒")
-    seen = [x for x in rows(os.path.join(files[0], "progress.jsonl")) if x["at"] <= m["at"]][-1]["line"]            # 領域 session 選技能那時在追的那一行
-    tail = prompt_files.load("harness/state_tail.md", "background", lines="\n".join("- " + x["text"] for x in gate.background_parts([f"- 在追：{seen}"])[0]))
+    picked = [c for c in rows(os.path.join(web, "logs", "domain_jobs", d["id"], "calls.jsonl")) if c["role"] == "pick"][-1]
+    look = [ln.lstrip("- ") for ln in (g.get("look") or "").split("\n") if ln.strip()][1:]
     after = notice["at"] - sim.epoch(notice["ts"])
     steps = [
         {"who": "人", "name": "說一句", "at": hms(line["at"]), "say": [said], "refs": []},
-        {"who": "AI", "name": "主 session：先挑", "at": f"{g['ai']['ms'] / 1000:.1f} 秒", "say": [f"挑：{line['label']}", f"為什麼：{g['ai']['reason']}"],
+        {"who": "程式", "name": "先查", "at": "", "say": look or ["這一句沒有名字；背景正在追「S1」"], "refs": [ref("agent_core/gate.py", "def _gate_look")]},
+        {"who": "AI", "name": "主 session：挑一種", "at": f"{g['ai']['ms'] / 1000:.1f} 秒", "say": [f"挑：{line['label']}", f"為什麼：{g['ai']['reason']}"],
          "refs": [ref("agent_core/gate.py", "def _gate_first")]},
-        {"who": "程式", "name": "寫交辦單", "at": "", "say": [f"要做什麼：{d['goal']}", f"要回答的：{'、'.join(d['items'])}（原話）"], "refs": [ref("agent_core/gate.py", "def task_of")]},
-        {"who": "AI", "name": "領域 session：選技能", "at": "", "say": ["看得到「" + tail.strip().split("\n")[0].lstrip("# ").split("（")[0] + "」：", seen.split("：送出")[0] + "…走到第幾站", f"→ 選 remind，參數照抄原話"],
-         "refs": [ref("agent_core/prompt.py", "def _background_block"), ref("agent_core/domain_session.py", "def _skill")]},
+        {"who": "AI", "name": "領域 session：挑一節", "at": f"{picked['ms'] / 1000:.1f} 秒", "say": [f"〈{line['book'][0]}〉", f"為什麼：{book['thought']}"],
+         "refs": [ref("agent_core/domain_session.py", "def _book_pick")]},
+        {"who": "程式", "name": "照那一節做", "at": "", "say": ["手冊寫「做法：track {工作包}；remind {原話}」", "→ " + "；".join(f"{x['skill']} {x['args']}" for x in d["steps"]), "名字由程式填，不靠 AI"],
+         "refs": [ref("agent_core/handbook.py", "def plan")]},
         {"who": "程式＋AI", "name": "對時機", "at": f"AI {m['hear']['ms'] / 1000:.1f} 秒" if m.get("hear") else "不叫 AI",
          "say": [f"程式先對按鈕上的字：{'、'.join(m['found']) or '沒對到'}（按鈕寫「第 2 站」）",
                  f"→ 請 AI 從列的 {len(m['options'])} 個裡挑：{card['pick']['text']}" if m.get("hear") else f"→ 剩一個：{card['pick']['text']}"],
          "refs": [ref("agent_core/tracking.py", "def narrow"), ref("agent_core/hear.py", "def pick")]},
         {"who": "程式", "name": "給人看一張", "at": hms(m["at"]), "say": [f"我會在 {card['pick']['text']} 時提醒你。對嗎？", f"［對］　別的時機 {len(card['others'])} 個也列成按鈕"],
          "refs": [ref("web_app/track.py", "def ask(")]},
-        {"who": "AI", "name": "主 session：回覆", "at": hms(line["at"] + line["sec"]), "say": [line["reply"].split("\n")[0]], "refs": [ref("agent_core/orchestrator.py", "def domain_render")]},
-        {"who": "程式", "name": "補一句", "at": "同一刻", "say": [shown["note"]], "refs": [ref("web_app/track.py", "    def unpressed(self)")]},
+        {"who": "程式", "name": "直接回", "at": hms(line["at"] + line["sec"]), "say": [line["reply"].split("\n")[0], "用技能自己的話，不再叫 AI 重講"], "refs": [ref("agent_core/domain_session.py", "def _book_lead")]},
         {"who": "人", "name": "按「對」", "at": hms(press["at"]), "say": ["這時候才開始等"], "refs": [ref("agent_core/tracking.py", "    def remind(self, key")]},
         {"who": "程式", "name": "到站就說", "at": f"到站後 {after:.1f} 秒", "say": [notice["text"]], "refs": [ref("agent_core/tracking.py", "def _reminded")]}]
     kinds = {"gate_jobs": "第一關", "domain_jobs": "領域 session", "remind_jobs": "提醒", "extract_jobs": "提煉"}
     fields = [("編號（id）", line["id"], "第一關那一筆的編號；按 👍／👎 也記在它下面"), ("原話（said）", said, "之後照原話找同一類的句子"),
-              ("第一關（label、action）", f"{line['label']}｜{line['action']}", "挑錯的一眼看得到"),
+              ("第一關、手冊哪一節（label、book）", f"{line['label']}｜〈{'〉〈'.join(line['book'])}〉", "挑錯的一眼看得到；手冊沒有的，是下一節的材料"),
               ("過程（jobs）", "、".join(f"{kinds.get(k, k)} {len(v)} 筆" for k, v in line["jobs"].items()), "每一筆都有 AI 收到的字與回的原文，點得進去"),
               ("技能（skills）", "、".join(f"{x['name']}{' ✓' if x['ok'] else ' ✗'}（#{x['id']}）" for x in line["skills"]), "用了什麼、成功了沒、結果的全文在哪"),
               ("回覆（reply）", line["reply"].split("\n")[0], "人最後看到的那一則"), ("有問題的地方（flags）", "、".join(line["flags"]) or "沒有", "有東西的先看；整包過程另外留一份"),

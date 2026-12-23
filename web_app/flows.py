@@ -113,13 +113,13 @@ def _emit_context_event(content, events, tool_tokens=None, result=None):
     n = agent.count_tokens(content)
     if kind == "summary" and result is not None and content == result:
         events.append({"channel": "summary", "kind": kind, "tokens": n,
-                       "text": f"result_recall 的回傳本身就是獨立 session 提煉的重點（≈{n} tokens），與上方卡片相同。"})
+                       "text": f"跟上面那一份一樣：存過的那一筆裡跟問題有關的（約 {n} tokens）"})
     elif kind in ("summary", "reduced"):
         events.append({"channel": "summary", "kind": kind, "text": content, "tokens": n})
     elif kind == "doc":
-        events.append({"channel": "summary", "kind": kind, "text": f"完整規格文件（≈{n} tokens，不受門檻限制），與上方卡片相同。", "tokens": n})
+        events.append({"channel": "summary", "kind": kind, "text": f"跟上面那一份一樣（約 {n} tokens）", "tokens": n})
     else:
-        events.append({"channel": "summary", "kind": kind, "text": f"完整原文（≈{n} tokens，未縮減），與上方系統回傳卡片相同。", "tokens": n})
+        events.append({"channel": "summary", "kind": kind, "text": f"跟上面查到的一樣（約 {n} tokens）", "tokens": n})
 
 
 DEFAULT_VISION_PROMPT = prompt_files.load(_ATTACH, "default_vision_message")   # 只附圖沒打字時的訊息（也拿來比對）
@@ -140,14 +140,14 @@ def _run_vision_subsession(message, items, events):
     items 是 VisionSession.take_all_items() 的影像項目（{"img", "source"}）。
     回傳要放進主對話的完整使用者訊息內容（原文 + [vision result] 區塊）。"""
     n = len(items)
-    events.append({"channel": "system", "text": f"🖼️ 視覺提取中（{n} 張影像，模型 {VISION_MODEL}）..."})
+    events.append({"channel": "system", "text": f"看圖中（{n} 張，用 {VISION_MODEL}）…"})
     user_text = "" if message == DEFAULT_VISION_PROMPT else message
     sources = describe_sources(items)
     data, result_id = None, None
     try:
         result, data = vision_extract([it["img"] for it in items], user_text, sources)
         if data is None:
-            events.append({"channel": "system", "text": "⚠️ 視覺模型沒有給出結構化的提取結果，以下是它的原文。"})
+            events.append({"channel": "system", "text": "⚠️ 看圖的模型沒有照格式寫，下面是它的原文。"})
         result_id = agent.archive_vision_result(result, vision_index_hint(data, user_text, result), sources,
                                                 answer=(data or {}).get("focus") or "")
     except VisionError as e:
@@ -179,12 +179,19 @@ def _run_vision_subsession(message, items, events):
     return f"{message}\n\n[vision result]\n{wrapper}\n{result}"
 
 
+def _doing(action):
+    """還沒答、要先去做的那一步，給人看的一行（細節在右側）；沒有要做的是 None。"""
+    if not action:
+        return None
+    return f"查：{action['task'].get('goal', '')}" if action.get("task") else f"用技能：{action_text(action)}"
+
+
 def _emit_reply_meta(parsed, events):
     """回覆協議的附帶資訊：💭 思考推到右欄；不是合法 JSON 時先推一則降級警告（放在正文之前，最後一筆仍是正文）。"""
     if agent.last_reply_retry:
         events.append({"channel": "system", "text": agent.last_reply_retry})
     if not parsed["valid"]:
-        events.append({"channel": "system", "text": "⚠️ 模型輸出不是合法的 JSON 回覆，已降級為純文字顯示，本輪不執行任何指令。"})
+        events.append({"channel": "system", "text": "⚠️ AI 這一次的回覆格式不對：照文字顯示，沒有執行任何動作。"})
     if agent.last_thinking:   # thinking 模式（或關不掉思考的模型）時模型的思考內容：只給人看，不進對話
         events.append({"channel": "thinking", "text": agent.last_thinking})
     if parsed["thought"]:
@@ -211,12 +218,9 @@ def _handle_tool_result(result, events):
             "result_file": agent.last_result_file,
         })
         if oversized:
-            events.append({"channel": "system", "text": (
-                oversized_notice(agent, tool_tokens, state["tool_summary_mode"])
-                + "（已標記待人工確認；🧠 卡片會顯示 AI 實際收到的內容）"
-            )})
+            events.append({"channel": "system", "text": oversized_notice(tool_tokens, state["tool_summary_mode"])})
     else:
-        events.append({"channel": "system", "text": "✅ 無工具需要執行"})
+        events.append({"channel": "system", "text": "這一句做完了。"})
 
     # 硬水位的壓縮檢查統一在 ask_ai() 呼叫前（ensure_context_budget，UI 會收到 📦 事件），
     # 軟水位在回合結束後（after_turn_compression，見 ConsoleHandler._finish_turn）。
@@ -232,7 +236,7 @@ def _handle_tool_result(result, events):
         _emit_context_event(content, events, tool_tokens, result)
         agent.messages.append({'role': 'user', 'content': tool_result_message(content, _current_tool_action())})
         if state["auto_mode"]:
-            events.append({"channel": "system", "text": "♻️ Auto Continue 中..."})
+            events.append({"channel": "system", "text": "結果給 AI 了，接著做…"})
         return "continue"
 
     # hybrid / manual 都需要暫停，等待使用者對這次工具結果做決策
@@ -298,7 +302,7 @@ def run_turn(events):
         ai_tokens = agent.last_ai_tokens(ai_msg)
         agent.total_ai_tokens += ai_tokens
         if agent.auto_compressed:
-            events.append({"channel": "system", "text": "📦 上下文超過門檻，呼叫前已自動壓縮並歸檔。"})
+            events.append({"channel": "system", "text": "對話太長了：先把前面的整理成摘要（原文有存），再請 AI 回答。"})
         agent.messages.append({'role': 'assistant', 'content': ai_msg})
         parsed = agent.parse_reply(ai_msg)  # 回覆協議：左欄顯示 reply，執行只看 action，reply 裡的指令文字不會被執行
         _emit_reply_meta(parsed, events)
@@ -307,7 +311,7 @@ def run_turn(events):
         if not answering:
             text = parsed["reply"] or ("（本輪沒有文字回覆）" if parsed["action"] else "（空白回覆）")
             events.append({"channel": "chat", "role": "assistant", "tokens": ai_tokens, "text": text,
-                           "action": action_text(parsed["action"]) if parsed["action"] else None})
+                           "action": action_text(parsed["action"]) if parsed["action"] else None, "doing": _doing(parsed["action"])})
             agent.case_reply(text)
 
         # 🛡️ 執行前關卡：先暫停，等使用者按「同意執行／拒絕」（apply_decision 的 guard 分支）才繼續
@@ -336,7 +340,7 @@ def run_turn(events):
                 events.append({"channel": "system", "text": notice})
             if claim:
                 if answering:
-                    events.append({"channel": "system", "text": "🔎 回答沒有通過程式的核對，交回 AI 修一次。"})
+                    events.append({"channel": "system", "text": "回答跟查到的對不上，請 AI 修一次。"})
                 agent.messages.append(program_message(claim))   # 程式核對後交回的提醒：角色是系統（protocol.program_message）
                 continue
             if answering:                    # 照項目排好的回答（每一項附出處那一行的原文；沒過核對的標出來）
@@ -352,7 +356,7 @@ def run_turn(events):
         if outcome == "await":
             return True
 
-    events.append({"channel": "system", "text": "⚠️ 已達安全上限（連續執行過多輪工具），本回合自動中止。"})
+    events.append({"channel": "system", "text": "⚠️ 這一句已經連續用了很多次技能，先停在這裡。"})
     return False
 
 
@@ -442,7 +446,7 @@ def apply_decision(action, events):
 
     if mode == "direct":                    # 對話框直接叫的技能要確認（direct_turn）：同意＝照同一句再叫一次（approved），拒絕＝不執行、記下來
         if action == "y":
-            events.append({"channel": "system", "text": f"✅ 你已同意執行 {guard['skill']}。"})
+            events.append({"channel": "system", "text": f"你同意了：執行 {guard['skill']}。"})
             direct_turn(parsed["said"], events, after=parsed["job"])
         else:
             agent.direct_denied(parsed["job"])
@@ -452,7 +456,7 @@ def apply_decision(action, events):
 
     if mode == "guard":
         if action == "y":
-            events.append({"channel": "system", "text": f"✅ 你已同意執行 {guard['skill']}。"})
+            events.append({"channel": "system", "text": f"你同意了：執行 {guard['skill']}。"})
             result = agent.run_tool(parsed, approved=True)
             _ui(events)
             if agent.domain_pending:        # 這個模型做不穩的問題先問（limit_check）：等回答
@@ -461,7 +465,7 @@ def apply_decision(action, events):
             outcome = _handle_tool_result(result, events)
             return "stop" if outcome == "end" else outcome
         agent.messages.append({'role': 'user', 'content': tool_result_message(agent.guard_denied_text(guard), parsed["action"])})
-        events.append({"channel": "system", "text": f"🚫 已拒絕執行 {guard['skill']}，這個動作沒有執行；請告訴 AI 要怎麼調整。"})
+        events.append({"channel": "system", "text": f"你拒絕了：{guard['skill']} 沒有執行。要怎麼改，直接跟 AI 說。"})
         return "stop"
 
     # 只有真的要把結果加入上下文時才計算 content——若是摘要模式，這會觸發

@@ -266,7 +266,7 @@ def shown(v):
 
 
 # ---------------------------------------------------------------- 收集
-STATES = ([None, "domains", "skill", None, "report", None], [None, "domains", "skill", None, "report", "report", None])   # 認得的兩種：一次回報就過、交回補一次
+ORDER = ["ask", "gate", "task", "pick", "run", "say", "show"]       # 照領域手冊做的那一條（agent_core/domain_session._book）
 
 
 def collect(d, ref):
@@ -279,22 +279,19 @@ def collect(d, ref):
         found = sorted(glob.glob(os.path.join(logs, kind, "*", "job.json")))
         assert len(found) == 1, f"這一次要剛好一筆 {kind}：{found}"
         return json.load(open(found[0], encoding="utf-8")), os.path.dirname(found[0])
-    (job, jdir), (gate, _) = only("domain_jobs"), only("gate_jobs")
+    (job, _), (gate, _) = only("domain_jobs"), only("gate_jobs")
     results = {}
     for path in sorted(glob.glob(os.path.join(logs, "tool_results", "*_*_*.md"))):
         m = re.match(r"\d+_\d+_(\d+)_", os.path.basename(path))
         if m:
             results[int(m.group(1))] = path
-    turn = out_["turns"][0]
+    turn, book = out_["turns"][0], job.get("book") or {}
     resp = [json.loads(c["response"]) for c in calls]
-    states = [r.get("state") for r in resp]
-    assert states in STATES and resp[0].get("pick") and gate["decision"]["action"] == "交辦" and [x["skill"] for x in job["steps"]] == ["status_check"], \
-        f"這一次的 AI 呼叫不是「主 session 的第一次回覆挑領域、領域 session（選領域、選 status_check、填表單、回報（可以交回補一次））、主 session 依報告回答」：" \
-        f"{states}、{[x['skill'] for x in job['steps']]}——ask_data.py 的站要跟著改，或再錄一次"
-    first, last, dom = resp[0], resp[-1], resp[1:-1]
-    again = len(dom) == 5                                      # 回報少了、程式交回補了一次
-    order = ["ask", "gate", "task", "domains", "skills", "skill", "form", "run", "report"] + (["back", "again"] if again else []) + ["check", "answer", "show"]
-    N = {k: n for n, k in enumerate(order, 1)}                 # 站 → 第幾站
+    kinds = ["first" if "reason" in r else "pick" if "picks" in r else "say" if "answers" in r else "?" for r in resp]
+    assert kinds == ["first", "pick", "say"] and len(book.get("parts") or []) == 1 and not book["none"] and [x["skill"] for x in job["steps"]] == ["status_check"], \
+        f"這一次不是「主 session 挑一種 → 領域 session 挑手冊的一節 → 程式照做 → 寫一兩句」這三次：{kinds}、{[x['skill'] for x in job['steps']]}——ask_data.py 的站要跟著改，或再錄一次"
+    part, step = book["parts"][0], job["steps"][0]
+    N = {k: n for n, k in enumerate(ORDER, 1)}                 # 站 → 第幾站
 
     def at(k):
         return f"第 {N[k]} 站"
@@ -303,53 +300,25 @@ def collect(d, ref):
         t = open(path, encoding="utf-8").read()
         return t.split("\n---\n", 1)[1] if t.startswith("---\n") else t
     r1 = body_of(results[1]).strip()
-    goal, items, pick = gate["goal"]["used"], job["items"], next(o for o in gate["options"] if o["id"] == gate["ai"]["pick"][0])
+    goal, items, kind = gate["goal"]["used"], job["items"], next(o for o in gate["options"] if o["id"] == gate["ai"]["pick"][0])
     known = [(ask["ask"], "user", f"人說的話（{at('ask')}）")] + [(q, "user", f"人說的話（{at('ask')}）") for q in items]
-    known += [(goal, "ai", f"主 session 寫的 goal（{at('gate')}）")]
-    for k, r in (("report", dom[3]),) + ((("again", dom[4]),) if again else ()):
-        known += [(a["text"], "ai", f"領域 session 回報的 text（{at(k)}）") for a in r["answers"]] + [(r["reply"], "ai", f"領域 session 回報的 reply（{at(k)}）")]
-    known += [(ln, "data", "#1 的原文：status_check 讀調度系統、程式寫的一句") for ln in r1.split("\n") if len(ln) > 8]
+    known += [(goal, "ai", f"主 session 寫的 goal（{at('gate')}）"), (part["text"], "ai", f"領域 session 寫的那一兩句（{at('say')}）")]
+    known += [(ln, "data", "#1 的原文：status_check 讀調度系統、程式寫的") for ln in r1.split("\n") if len(ln) > 8]
     src = Sources(known)
 
-    # ---- AI 收到的：每一則（跟之前的站一樣的寫「跟第幾站」）、接在最後的目前狀態
-    seen_body, seen_tail = {}, {}
-    ai_station = dict(enumerate([N[k] for k in ["gate", "domains", "skill", "form", "report"] + (["again"] if again else []) + ["answer"]]))
-
-    def same(a, b):
-        try:
-            return json.loads(a) == json.loads(b)
-        except ValueError:
-            return a == b
-
-    def wrote(text):
-        """對話裡 assistant 那一則是誰寫的：AI 回的（第幾站；存進對話的是整理過的 JSON，照內容比），或程式寫好的那一則（交辦單）。"""
-        n = next((ai_station[k] for k, c in enumerate(calls) if same(c["response"], text)), None)
-        return ("ai", f"AI 回的（第 {n} 站）") if n else ("prog", f"程式寫好的那一則：交辦單（{at('task')}）")
+    # ---- AI 收到的：每一則、接在最後的目前狀態
+    ai_station = dict(enumerate([N[k] for k in ("gate", "pick", "say")]))
 
     def ai_view(k):
-        c = calls[k]
-        n = ai_station[k]
-        msgs, tail = [], None
+        c, msgs, tail = calls[k], [], None
         for i, m in enumerate(c["messages"], 1):
             text = m["content"]
             body, t = (text.split(TAIL, 1)[0], "[harness state]\n" + text.split(TAIL, 1)[1]) if TAIL in text else (text, None)
-            row = {"i": i, "role": m["role"], "n": len(body)}
-            if body in seen_body:
-                row["ref"] = seen_body[body]
-            else:
-                seen_body[body] = f"第 {n} 站的第 {i} 則"
-                row["segs"] = src.segs(body, wrote(text) if m["role"] == "assistant" else None)
-                row["keys"] = sizes(row["segs"])
-                if m["role"] == "assistant" and row["segs"][0]["c"] == "prog":
-                    row["prog"] = True
+            row = {"i": i, "role": m["role"], "n": len(body), "segs": src.segs(body)}
+            row["keys"] = sizes(row["segs"])
             msgs.append(row)
             if t is not None:
-                tail = {"n": len(t)}
-                if t in seen_tail:
-                    tail["ref"] = seen_tail[t]
-                else:
-                    seen_tail[t] = f"第 {n} 站"
-                    tail["segs"] = src.segs(t)
+                tail = {"n": len(t), "segs": src.segs(t)}
         return {"input": msgs, "tail": tail, "total": sum(len(m["content"]) for m in c["messages"]),
                 "format": [f"{p}　{r}" for p, r in schema_rows(c["format"])], "rules": dict(schema_rows(c["format"])),
                 "resp": json.dumps(resp[k], ensure_ascii=False, indent=1), "ms": c["ms"], "parsed": resp[k]}
@@ -366,15 +335,13 @@ def collect(d, ref):
                         "code": ref(*code) if code else "", "to": to, "who": who})
         return out
 
-    r_head, r_say = (r1.split("\n") + [""])[:2]
     st = []
 
     def station(key, short, name, actor, when, calls_, reads, out, **kw):
-        assert N[key] == len(st) + 1, f"站的順序跟 order 不一樣：{key}"
+        assert N[key] == len(st) + 1, f"站的順序跟 ORDER 不一樣：{key}"
         st.append(dict(n=N[key], key=key, short=short, name=name, actor=actor, when=when, calls=[(ref(f, s), say) for f, s, say in calls_],
                        reads=reads, out=out, **kw))
 
-    listed = "」「".join(items)
     look = [ln for ln in (gate.get("look") or "").split("\n") if ln.strip()]           # 〈先查〉：系統寫在那一句後面的那一則（第一行是說明，後面一個名字一行）
     found = "；".join(ln.lstrip("- ") for ln in look[1:])
     station("ask", "人問、先查", "人在對話框問一句，程式先查裡面的名字", "人", f"人在網頁的對話框打「{ask['ask']}」送出",
@@ -383,163 +350,82 @@ def collect(d, ref):
              ("evals/ops/worker.py", "raw = agent.ask_ai()", "這次錄的時候由評測的 worker 代替網頁送出（同一組函式）")],
             [("skills_system/<領域>/SKILLS.md", "開頭的「名單：」：去哪裡查名字")],
             "不是「/」開頭、不是按鈕、沒有在等「對嗎？」→ 程式不接走，查完名字交給主 session（下一站）",
-            prog={"steps": [f"問的時候（{ask_time(ask)}）tb1 剛接下第 1 站「FR取貨」的工作（模擬的 S1，資源監控：工作項已確認）",
+            prog={"steps": [f"問的時候（{ask_time(ask)}）模擬的 S1 剛送出、tb1 接下了第 1 站",
                             "網頁一次處理一句（一把鎖）；追蹤、提醒在背景另外每秒讀，不受影響",
-                            "程式先接它確定的：「/」指令、按鈕、在等「對嗎？」時打的對或不對。這一句都不是"]
-                           + ([f"程式先查句子裡的名字：{found}（花 {(gate.get('roster') or {}).get('ms', 0)} 毫秒；只說是什麼，不說它現在怎樣——那是答案，要去查）"] if look else []),
-                  "boxes": [{"title": "人打的字（原話一字不改）", "src": "out.json 的 turns[0].user", "lines": [ask["ask"]]}]
-                           + ([{"title": "系統接在後面的那一則", "src": f"logs/gate_jobs/{gate['id']}/job.json 的 look", "lines": look}] if look else [])})
-    station("gate", "先挑一種", "主 session：第一次回覆，先挑這句是哪一種", "AI", "程式沒有先接走：主 session 在同一段對話裡的第一次回覆，先從對話手冊的清單挑一種",
+                            "程式先接它確定的：「/」指令、按鈕、在等「對嗎？」時打的對或不對。這一句都不是",
+                            f"程式先查句子裡的名字：{found}（花 {(gate.get('roster') or {}).get('ms', 0)} 毫秒；只說是什麼，不說它現在怎樣——那是答案，要去查）"],
+                  "boxes": [{"title": "人打的字（原話一字不改）", "src": "out.json 的 turns[0].user", "lines": [ask["ask"]]},
+                            {"title": "系統接在後面的那一則", "src": f"logs/gate_jobs/{gate['id']}/job.json 的 look", "lines": look}]})
+    station("gate", "挑一種", "主 session：第一次回覆，先挑這句是哪一種", "AI", "程式沒有先接走：主 session 在同一段對話裡的第一次回覆，先從對話手冊的清單挑一種",
             [("agent_core/gate.py", "def start_turn", "一句進來"), ("agent_core/gate.py", "def _gate_first", "第一次回覆（同一段對話，不另外叫看不到對話的 AI）"),
              ("agent_core/gate.py", "def handbook_block", "清單：對話手冊的每一種一行＋每個領域一行"), ("agent_core/gate.py", "def drawer_index", "目錄：先前的東西現在有幾行"),
              ("agent_core/schemas.py", "def first_schema", "回覆格式：reason、pick 排最前面")],
             [("skills_system/conversation.md", "對話手冊：分哪幾種"), ("skills_system/conversation_map.md", "對話知識拓樸：先前的東西的目錄"),
              ("skills_system/<領域>/SKILLS.md", "開頭那一句＝清單上的那一行"), ("prompts/harness/gate.md", "怎麼挑"), ("prompts/AGENT.md", "角色與規則"),
              ("prompts/harness/system_prompt.md", "各節的標題與規則"), ("prompts/harness/state_tail.md", "目前狀態")],
-            f"挑了第 {pick['id']} 行「{pick['label']}」＋goal「{goal}」→ {at('task')}",
+            f"挑了第 {kind['id']} 行「{kind['label']}」＋goal「{goal}」→ {at('task')}",
             ai=views[0], keys=key_rows(0, [
-                ("reason", "為什麼挑這一種：存進這一句的紀錄，網頁右欄顯示", ("agent_core/gate.py", "def _gate_save"), "人（右欄）", "人"),
+                ("reason", "為什麼挑這一種：存進這一句的紀錄，網頁右側顯示", ("agent_core/gate.py", "def _gate_save"), "人（右側）", "人"),
                 ("pick", "要是清單上的編號（不是就在同一段對話裡再問一次）；程式照它做，不照 reply 說的", ("agent_core/gate.py", "def decide"), at("task"), "程式"),
-                ("thought", "挑到交辦時不用：這一則由程式重寫", None, "—", "—"), ("reply", "挑到交辦時不用（挑到一般對話時，這就是回覆）", None, "—", "—"),
-                ("action", "這一次是交辦，只寫 goal；其他欄位程式寫", ("agent_core/schemas.py", "def first_schema"), at("task"), "程式"),
-                ("action.task.goal", "核對名字：人說的沒掉、沒有編出來的 ✓ 才用；沒過就照原話", ("agent_core/gate.py", "def checked_goal"), f"{at('domains')}：【子目標】", "AI")]))
-    station("task", "寫交辦單", "程式照挑的做：寫交辦單、開領域 session", "程式", "挑的是「領域的事」：交辦單由程式照欄位寫，不叫 AI",
+                ("thought", "挑到領域時不用：這一則由程式重寫", None, "—", "—"), ("reply", "挑到領域時不用（挑到一般對話時，這就是回覆）", None, "—", "—"),
+                ("action", "這一次是交給領域，只寫 goal；其他欄位程式寫", ("agent_core/schemas.py", "def first_schema"), at("task"), "程式"),
+                ("action.task.goal", "核對名字：人說的沒掉、沒有編出來的 ✓ 才用；沒過就照原話", ("agent_core/gate.py", "def checked_goal"), at("task"), "程式")]))
+    station("task", "交給領域", "程式照挑的做：把這一句交給調度系統的領域 session", "程式", "挑的是「領域的事」：交辦單由程式照欄位寫，不叫 AI",
             [("agent_core/gate.py", "def task_of", "照欄位寫：goal＋每一句原話一項"), ("agent_core/conversation.py", "if self._program_reply:", "這一則程式寫好了：不叫模型"),
-             ("agent_core/orchestrator.py", "def run_task", "交辦"), ("agent_core/orchestrator.py", "def _check_task", "再核對一次：原話、項目數、沒交辦過一樣的")],
-            [], f"子目標＋要回答的 {len(items)} 項（都是人的原話）→ {at('domains')}",
-            prog={"steps": [f"goal 裡有人說的「tb1」✓、沒有人沒說過的名字 ✓ → 用它當「要做什麼」",
-                            f"「要回答的」由程式照人的話切：「{listed}」——一句一項，不靠 AI 分，不會漏",
-                            f"照交辦的規則再核對：是人的原話、{len(items)} 項（上限 6）、這一回合沒交辦過一樣的 ✓",
-                            f"開一個領域 session（工作的資料夾 logs/domain_jobs/{job['id']}/），把子目標、{len(items)} 項、人原本的整句交過去"],
+             ("agent_core/orchestrator.py", "def run_task", "交辦"), ("agent_core/domain_session.py", "def _book(", "這個領域有手冊：先照手冊做")],
+            [("skills_system/rmf_dispatch/HANDBOOK.md", "有沒有第二部分〈人問的事〉")], f"原話＋先查到的「{found}」一起帶過去 → {at('pick')}",
+            prog={"steps": ["AI 寫的「要做什麼」核對過：人說的 S1 沒掉、沒有多出人沒說過的名字 ✓",
+                            f"「要回答的」由程式照人的話切：「{'」「'.join(items)}」——一句一項，不靠 AI 分，不會漏",
+                            f"開一個領域 session（工作的資料夾 logs/domain_jobs/{job['id']}/），原話、項目、剛剛查到的名字一起交過去，它不用再找一次",
+                            "調度系統有手冊〈人問的事〉→ 先照手冊做；沒有手冊的領域才從技能清單自己選"],
                   "boxes": [{"title": "交辦收下的（job.json）", "src": f"logs/domain_jobs/{job['id']}/job.json",
                              "lines": [f"goal：{job['goal']}"] + [f"items[{k}]：{x}" for k, x in enumerate(items, 1)]}]})
-    station("domains", "選領域", "領域 session：選領域", "AI", "交辦收下了：領域 session 的第一輪（第一輪一定是選領域）",
-            [("agent_core/domain_session.py", "def start", "開始"), ("agent_core/domain_session.py", "def _first", "第一則：子目標、項目、原始問題"),
-             ("agent_core/domain_session.py", "def _system", "system prompt：session.md＋領域清單＋長期記憶"),
-             ("agent_core/schemas.py", "def domain_session_schema", "回覆格式：state 三選一、domains 只能從清單選")],
-            [("prompts/domain/session.md", "領域 session 的規則、每一則的標題"), ("skills_system/DOMAIN.md", "〈領域〉：每個領域管什麼、不包含什麼"),
-             ("prompts/Memory.md", "長期記憶"), ("prompts/harness/state_tail.md", "自己的動態區：容器、ROS 2")],
-            f"state＝domains，domains＝{'、'.join(dom[0]['domains'])} → {at('skills')}",
+    menu = [ln for ln in calls[1]["messages"][1]["content"].split("【手冊】", 1)[1].split("\n") if ln.strip()]
+    station("pick", "挑一節", "領域 session：從手冊的目錄挑一節", "AI", "領域有手冊：程式把跟這一句有關的幾節列成目錄，AI 只挑是哪一件事，這一次不回答",
+            [("agent_core/domain_session.py", "def _book_pick", "挑"), ("agent_core/handbook.py", "def menu", "目錄：只列跟查到的名字有關的節"),
+             ("agent_core/schemas.py", "def handbook_pick_schema", "回覆格式：matter 只能是目錄的編號"), ("agent_core/handbook.py", "def accept", "核對：問的東西要是那一節管的")],
+            [("skills_system/rmf_dispatch/HANDBOOK.md", "第二部分：每一節的名稱、對象、查得到、人會怎麼說"), ("prompts/domain/handbook.md", "〈pick_system〉〈pick〉：怎麼挑")],
+            f"挑了〈{part['ask']}〉→ {at('run')}",
             ai=views[1], keys=key_rows(1, [
-                ("thought", "記在這一次的選擇（job.json 的 picks）與進度「🧭 選領域：…」", ("agent_core/domain_session.py", "def _domains"), "人（畫面的進度）", "人"),
-                ("state", "程式照它分三條路：選領域／用一個技能／回報（第一輪一定要選領域）", ("agent_core/domain_session.py", "def _loop"), at("skills"), "程式"),
-                ("domains", "格式只給清單上的 4 個；程式再核對、記下（重選有上限）", ("agent_core/domain_session.py", "def _domains"), f"{at('skills')}：照它組技能清單", "程式"),
-                ("skill", "這一輪用不到（寫空的）", None, "—", "—"), ("answers", "這一輪用不到", None, "—", "—"),
-                ("reply", "這一輪用不到（回報時才當總結）；整則留在領域 session 的對話裡", None, "—", "—")]))
-    station("skills", "技能清單", "給技能清單", "程式", "選的領域核對過：程式照那個領域的文件組技能清單，接在對話後面",
-            [("agent_core/domain_session.py", "def _domains", "核對選的領域在清單裡、沒超過重選上限"),
-             ("agent_core/domain_session.py", "def _skills_text", "照領域的 SKILLS.md 與技能規格組清單"), ("agent_core/prompt.py", "def _background_block", "這個領域有背景的技能：多接一段現在在背景追的")],
-            [("skills_system/rmf_dispatch/SKILLS.md", "調度系統領域的〈做法〉、查法、讀法"), ("skills_system/tools/<技能>.md", "每個技能一行說明＋args 的寫法"),
-             ("prompts/domain/session.md", "清單的標題與說明")],
-            f"【技能清單】接在對話後面 → {at('skill')}",
-            prog={"steps": [f"{'、'.join(dom[0]['domains'])} 在清單裡 ✓ → 記下這一次的選擇（job.json 的 picks）",
-                            f"組【技能清單】：領域的〈做法〉（照 SKILLS.md）＋每個技能一行說明與 args 的寫法（{views[2]['input'][3]['n']:,} 字）",
-                            "接在領域 session 的對話後面；下一輪 AI 從裡面選一個技能（只寫名稱）"],
-                  "boxes": [{"title": f"【技能清單】的開頭（全文在{at('skill')}的全文頁）", "src": f"logs/domain_jobs/{job['id']}/job.json 的 messages",
-                             "lines": calls[2]["messages"][3]["content"].split("\n")[:12] + ["…"]}]})
-    station("skill", "選技能", "領域 session：選一個技能", "AI", "技能清單給了：這一輪選一個技能（只寫名稱）",
-            [("agent_core/domain_session.py", "def _loop", "每一輪：照 state 走"), ("agent_core/domain_session.py", "def _skill", "選的技能要在清單裡，給參數表單")],
-            [("skills_system/rmf_dispatch/SKILLS.md", "〈做法〉：「機器人現在在哪、要去哪一站：status_check rmf <機器人>」"),
-             ("skills_system/tools/status_check.md", "status_check 的一行說明")],
-            f"skill＝{dom[1]['skill']} → 程式給它的參數表單（{at('form')}）",
+                ("thought", "為什麼這樣挑：存進這一次的紀錄、右側看得到", ("agent_core/domain_session.py", "def _book_pick"), "人（右側）", "人"),
+                ("picks[].item", "第幾項；每一項都要挑到，漏了就再問一次", ("agent_core/domain_session.py", "def _book_pick"), at("run"), "程式"),
+                ("picks[].what", "他問的是哪一個東西：程式核對這一節管不管得到它", ("agent_core/handbook.py", "def fits"), at("run"), "程式"),
+                ("picks[].matter", "目錄的編號；挑「手冊沒有」就改讓它從技能清單自己查", ("agent_core/handbook.py", "def plan"), at("run"), "程式")]))
+    station("run", "照做", "程式照那一節寫的做：填名字、執行、存成 #1", "程式", "挑好了：手冊那一節的〈做法〉程式照著做，不叫 AI 選技能、填參數",
+            [("agent_core/handbook.py", "def plan", "〈做法〉的格子填上這一句的名字"), ("agent_core/guard.py", "def guard_check", "會改狀態的先問人（這一節沒有）"),
+             ("skills_system/scripts/status_check_cmd.py", "def main", "技能的腳本"), ("agent_core/status.py", "def ask", "看名字決定：車、工作包、站"),
+             ("agent_core/tracking.py", "class Tracker", "照流程卡從第一筆走到現在"), ("agent_core/archive.py", "def _archive_tool_result", "結果全文存成 #編號")],
+            [("skills_system/rmf_dispatch/HANDBOOK.md", f"〈{part['ask'].split('、')[0]}〉的做法"), ("skills_system/rmf_dispatch/rmf.service.json", "去哪裡讀：網頁、事件資料庫"),
+             ("skills_system/rmf_dispatch/FLOWS.md", "工作包有哪幾步、每個字的意思"), ("skills_system/rmf_dispatch/dictionary.json", "事件代碼與點的說法")],
+            f"#1 的結果 → {at('say')}",
+            prog={"steps": [f"手冊寫「做法：status_check rmf {{工作包}}」，格子填上查到的名字 → {step['skill']} {step['args']}",
+                            "只讀，不用問人；讀事件資料庫（這一包的每一筆）與網頁（位置、排程）",
+                            "照流程卡走到現在：做完幾站、在等哪一步、等多久、車在哪；人常問的（開始了沒、要去哪幾站、還要多久、誰送的）一件一行",
+                            f"第一行寫資料是幾點的；全文存成 #1"],
+                  "boxes": [{"title": "#1 的全文（存檔）", "src": "logs/tool_results/" + os.path.basename(results[1]), "lines": open(results[1], encoding="utf-8").read().strip().split("\n")}]})
+    station("say", "寫一兩句", "領域 session：照結果用一兩句回答", "AI", "查好了：AI 只做一件事，把結果說清楚",
+            [("agent_core/domain_session.py", "def _book_answer", "答"), ("agent_core/schemas.py", "def handbook_answer_schema", "回覆格式：一份結果一筆"),
+             ("agent_core/domain_session.py", "def _problems", "核對：號碼、名字、時間要在結果裡")],
+            [("prompts/domain/handbook.md", "〈answer_system〉〈answer〉：怎麼答")], f"「{part['text']}」→ {at('show')}",
             ai=views[2], keys=key_rows(2, [
-                ("thought", "跟 reply 一起記進這一步（job.json 的 steps）；進度「🧭 選技能：…」；結果太長要提煉時，提煉照它知道這一步要找什麼",
-                 ("agent_core/domain_session.py", "def _form("), "人（畫面的進度）", "人"),
-                ("state", "程式照它走「用一個技能」", ("agent_core/domain_session.py", "def _loop"), at("form"), "程式"),
-                ("domains", "跟現在的一樣：不換（寫了別的領域時程式照改選的規則換）", ("agent_core/domain_session.py", "def _skill"), "—", "程式"),
-                ("skill", "要在技能清單裡（程式核對 ✓）→ 給它的參數表單", ("agent_core/domain_session.py", "def _skill"), f"{at('form')}：【參數表單】", "程式"),
-                ("answers", "這一輪用不到", None, "—", "—"),
-                ("reply", "記進這一步；提煉時一起看", ("agent_core/domain_session.py", "pending = {\"skill\": name"), at("run"), "程式")]))
-    station("form", "填參數", "領域 session：填參數表單", "AI", "選了技能：程式給那個技能的參數表單，這一輪只填它",
-            [("agent_core/domain_session.py", "def _form_text", "表單：照技能規格的 args 寫法"), ("agent_core/schemas.py", "def domain_form_schema", "回覆格式：只有 thought 與 args")],
-            [("skills_system/tools/status_check.md", "args 的寫法：<服務> <對象>"), ("prompts/domain/session.md", "〈form_tool〉表單的說明")],
-            f"args＝{dom[2]['args']}（服務、人說的名字）→ {at('run')}",
-            ai=views[3], keys=key_rows(3, [
-                ("thought", "不用（存在 calls.jsonl 與對話裡）", None, "—", "—"),
-                ("args", "拿掉照抄的工具名稱 → 照 status_check 的寫法核對（寫錯交回重填一次）→ 跟之前一樣的不執行 → 確認關卡 → 執行",
-                 ("agent_core/domain_session.py", "def _form_turn"), f"{at('run')}：執行", "程式")]))
-    station("run", "執行", "執行技能：程式看名字、寫成一句、存成 #1", "程式", "表單填好了：程式核對、過確認關卡、執行，結果存檔再接進對話",
-            [("agent_core/guard.py", "def guard_check", "會改狀態的先問人"), ("skills_system/scripts/status_check_cmd.py", "def main", "技能的腳本"),
-             ("agent_core/status.py", "def ask", "看名字決定：車、每一台、工作包"), ("agent_core/places.py", "def describe", "位置 → 一句話"),
-             ("agent_core/archive.py", "def _archive_tool_result", "結果全文存成 #編號"), ("agent_core/domain_session.py", "def _record", "結果接進領域 session 的對話")],
-            [("skills_system/rmf_dispatch/rmf.service.json", "網頁的位址、車與點的欄位、事件資料庫的讀法"), ("skills_system/rmf_dispatch/dictionary.json", "點與區域的說法"),
-             ("skills_system/rmf_dispatch/FLOWS.md", "工作包的名字在哪一筆")],
-            f"#1 的結果（全文）接在對話後面 → {at('report')}",
-            prog={"steps": [f"args「{dom[2]['args']}」照 status_check 的寫法 ✓；這個領域 session 沒做過一樣的 ✓；只讀，不用問人",
-                            "程式看名字：即時狀態裡有「tb1」這台車 → 問的是車（不是車才去對工作包；寫「全部」是每一台）",
-                            "讀一次網頁（拓樸、資源監控、排程）→ 在哪兩點之間、在哪一區、手上的工作包（名字照事件資料庫寫）與要去的點，寫成一句",
-                            f"開頭寫資料是幾點的（{(re.search(r'[0-9]{2}:[0-9]{2}:[0-9]{2}', r_head) or [''])[0]}）；全文存成 #1，前面加「存檔 #1：回報時 refs 可以寫 #1」接進對話"],
-                  "boxes": [{"title": "#1 的全文（存檔）", "src": "logs/tool_results/" + os.path.basename(results[1]),
-                             "lines": open(results[1], encoding="utf-8").read().strip().split("\n")}]})
-    report_keys = [
-        ("thought", "不用（存在 calls.jsonl 與對話裡）", None, "—", "—"),
-        ("state", "程式照它走「回報」：核對、收尾", ("agent_core/domain_session.py", "def _report_state"), at("back" if again else "check"), "程式"),
-        ("domains", "回報時用不到", None, "—", "—"), ("skill", "回報時用不到", None, "—", "—"),
-        ("answers[].item", "格式只給 1～項目數；程式照編號對到項目，少一項就交回", ("agent_core/answers.py", "def answer_problems"), at("back" if again else "check"), "程式"),
-        ("answers[].status", "answered 要有出處；not_found 要寫原因", ("agent_core/answers.py", "def answer_problems"), at("back" if again else "check"), "程式"),
-        ("answers[].text", "寫進報告的「每一項的回答」；照原文寫的編號要在引用的那幾行（程式核對）", ("agent_core/domain_session.py", "def _report"), f"{at('answer')}：主 session 看到報告", "AI"),
-        ("answers[].refs", "要是這個 session 的存檔（#1 ✓）", ("agent_core/domain_session.py", "def _problems"), at("back" if again else "check"), "程式"),
-        ("reply", "報告的「總結」", ("agent_core/domain_session.py", "def _report"), at("answer"), "AI")]
-    got = [a["item"] for a in dom[3]["answers"]]
-    station("report", "回報", "領域 session：回報", "AI", "#1 接進對話：這一輪看了結果決定再查或回報",
-            [("agent_core/domain_session.py", "def _ask", "叫模型：最後一則接目前狀態、每一次記 calls.jsonl"), ("agent_core/domain_session.py", "def _loop", "照 state 走")],
-            [], (f"answers 只有第 {'、'.join(map(str, got))} 項，少了一項 → {at('back')}" if again else f"answers：{len(got)} 項都答了、出處 #1 → {at('check')}"),
-            ai=views[4], keys=key_rows(4, report_keys))
-    if again:
-        note = calls[5]["messages"][-1]["content"].split(TAIL, 1)[0]
-        late = "".join(a["text"] for a in dom[4]["answers"] if a["item"] not in got)       # 第一次漏的那幾項，補上時寫的
-        knew = any(w in dom[3]["thought"] for w in re.findall(r"「([^」]+)」", late))          # 第一次的 thought 裡其實寫到了
-        station("back", "少一項", "核對回報：少一項，交回補", "程式", "領域 session 回報了：程式先照項目一項一項對",
-                [("agent_core/domain_session.py", "def _report_state", "回報的核對"), ("agent_core/answers.py", "def answer_problems", "每一項都要有、出處、照原文寫的事實")],
-                [("prompts/domain/session.md", "〈answers_fix〉交回的說明")], f"寫明少了哪一項，交回一次 → {at('again')}",
-                prog={"steps": [f"要回答的有 {len(items)} 項，AI 只回了第 {'、'.join(map(str, got))} 項",
-                                ("它在 thought 裡其實寫到了另一項，answers 卻漏了。" if knew else "") + "少了幾項由程式數，不靠 AI 自己記得",
-                                "交回一次：寫明是哪一項、為什麼；要再查也可以，這一次答案就在 #1 裡"],
-                      "boxes": [{"title": "交回去的那一則", "src": f"logs/domain_jobs/{job['id']}/job.json 的 messages", "lines": note.strip().split("\n")}]})
-        station("again", "補回報", "領域 session：補上再回報", "AI", "程式交回：照說明補上少的那一項",
-                [("agent_core/domain_session.py", "def _ask", "叫模型（同一段對話，看得到交回的那一則）")], [],
-                f"answers：{len(dom[4]['answers'])} 項都答了、出處 #1 → {at('check')}", ai=views[5],
-                keys=key_rows(5, [(p, t, c, to.replace(at("back"), at("check")), w) for p, t, c, to, w in report_keys]))
-    station("check", "核對報告", "核對回報、寫報告、存成 #2", "程式", "每一項都有了：程式核對出處與寫的字，過了寫報告交回主 session",
-            [("agent_core/domain_session.py", "def _report_state", "回報的核對"), ("agent_core/gaps.py", "def questions", "還沒查清楚的寫成問句交回"),
-             ("agent_core/answers.py", "def answer_problems", "出處、照原文寫的事實"), ("agent_core/domain_session.py", "def _report", "寫報告"),
-             ("agent_core/orchestrator.py", "def _task_finish", "報告存成 #編號，交回主 session")],
-            [("prompts/harness/domain.md", "交回主 session 時報告前後的說明")], f"#2（報告）＋「這一回合要回答的項目」→ {at('answer')}",
-            prog={"steps": [f"{len(items)} 項都有 ✓；出處 #1 是這個 session 的存檔 ✓；回答裡的站號、名字在 #1 裡 ✓",
-                            f"還沒查清楚的地方（常數沒寫值、自己寫了查不到…）：{job['gap_checks'][0]} 處 → 不用再交回",
-                            "寫 report.md：問題、子目標、每一項的回答附出處、做了哪些步驟；交辦的結果存成 #2",
-                            "交回主 session：#2 的報告＋「這一回合要回答的項目」與怎麼回答（prompts/harness/domain.md）"],
-                  "boxes": [{"title": "report.md（交回主 session 的報告）", "src": f"logs/domain_jobs/{job['id']}/report.md",
-                             "lines": open(os.path.join(jdir, "report.md"), encoding="utf-8").read().strip().split("\n")}]})
-    k = len(calls) - 1
-    station("answer", "依報告答", "主 session：依報告回答", "AI", "交辦的結果回來了：同一個主 session 再回一次（這一回合有報告，格式多 answers）",
-            [("agent_core/conversation.py", "def ask_ai", "叫主模型"), ("agent_core/schemas.py", "def agent_reply_schema", "有報告時多 answers：item 只能 1～項目數")],
-            [("prompts/harness/domain.md", "報告前後的說明、要回答的項目")], f"answers {len(last['answers'])} 項＋reply 一句 → {at('show')}",
-            ai=views[k], keys=key_rows(k, [
-                ("thought", "存進主 session 的紀錄；網頁右欄的「💭」", ("web_app/flows.py", "def _emit_reply_meta"), "人（右欄）", "人"),
-                ("reply", "人看到的回答的第一行；裡面不能自己寫 #編號（程式核對）", ("agent_core/orchestrator.py", "def domain_render"), "人", "人"),
-                ("answers[].item", "程式照編號排", ("agent_core/orchestrator.py", "def domain_render"), at("show"), "程式"),
-                ("answers[].status", "answered／not_found（查不到寫原因）", ("agent_core/orchestrator.py", "def _answer_problems"), at("show"), "程式"),
-                ("answers[].text", "照項目排給人看；報告寫的編號與數字要照寫（程式核對 ✓）", ("agent_core/orchestrator.py", "def _answer_problems"), "人", "人"),
-                ("answers[].refs", "程式寫成「（出處：#1）」；寫 檔案:行號 時附那一行的原文", ("agent_core/orchestrator.py", "def domain_render"), "人", "人"),
-                ("action", "null：這一回合不再做事 → 程式核對 answers 再顯示", ("web_app/flows.py", "answering = not parsed[\"action\"]"), at("show"), "程式")]))
-    final = out_["replies"][-1]
-    place = progress_at(ask)
-    station("show", "給人看", "核對回答、照項目排給人看、記一份", "程式", "主 session 回答了（沒有動作）：程式核對 answers，過了照項目排好顯示",
-            [("agent_core/orchestrator.py", "def domain_reply_check", "answers 沒過的只把那幾項交回修一次"),
-             ("agent_core/orchestrator.py", "def domain_render", "照項目排好、附出處"), ("web_app/flows.py", "agent.domain_render(parsed)", "網頁顯示"),
+                ("answers[].part", "第幾份結果（問了兩件事就有兩份）", ("agent_core/domain_session.py", "def _book_answer"), at("show"), "程式"),
+                ("answers[].text", "核對：號碼、名字、時間都要在 #1 裡 ✓；沒過交回重寫一次，還是沒過就只給人看原文", ("agent_core/domain_session.py", "def _problems"), at("show"), "程式")]))
+    final, place = out_["replies"][-1], progress_at(ask)
+    station("show", "給人看", "程式核對、附上原文、直接回給人、記一份", "程式", "寫好了：不再經過主 session 重講一次（重講會掉字），程式排好直接回",
+            [("agent_core/domain_session.py", "def _book_shown", "下面附系統查到的原文"), ("agent_core/gate.py", "def book_button", "「不是問這個」的按鈕"),
              ("web_app/server.py", "agent.case_end()", "這一句串成一份、放 👍／👎（第 5 章）")],
-            [], "人看到的回答（右邊）；網頁在下面放 👍／👎",
-            notes=[f"對照：同一刻（問完 {place['after']:.2f} 秒）背景的追蹤自己寫的是「{place['tail']}」——兩邊用同一份位置的程式（places.describe），說的是同一件事"],
-            prog={"steps": ["每一項的出處 #1 在這一回合的存檔裡 ✓；報告寫的編號與名字，回答裡也有 ✓ → 不用交回",
-                            "照項目排：reply 一句 → 1. 項目：回答（出處：#1）→ 2. 項目：回答（出處：#1）",
-                            "這一句的每一筆過程（第一關、領域 session、用了哪個技能、最後這一則）串成一行存起來"],
+            [], "人看到的回答（右邊）；下面有「不是問這個」與 👍／👎",
+            notes=[f"對照：同一刻（問完 {place['after']:.2f} 秒）背景的追蹤自己寫的是「{place['tail']}」——兩邊用同一份位置的程式，說的是同一件事"],
+            prog={"steps": ["AI 寫的號碼、名字、時間在 #1 裡都有 ✓",
+                            "第一段是 AI 寫的那一兩句，下面「> 」開頭的是系統查到的原文：人看得到答案是照什麼說的",
+                            "按「不是問這個」：帶著剛剛查到的，改讓 AI 從技能清單自己找",
+                            "這一句的每一筆過程（第一關、手冊哪一節、用了哪個技能、最後這一則）串成一行存起來"],
                   "boxes": [{"title": "人看到的回答", "src": "out.json 的 replies（網頁上同一段字）", "lines": final.split("\n")}]})
-    assert [x["n"] for x in st] == list(range(1, len(order) + 1))
+    assert [x["n"] for x in st] == list(range(1, len(ORDER) + 1))
     perf = out_.get("perf") or []
     return {"ask": ask["ask"], "model": ask["model"], "dir": os.path.relpath(d, P), "run": os.path.basename(ask.get("run") or ""),
-            "seconds": turn["seconds"], "calls": len(calls), "ai_ms": [c["ms"] for c in calls], "again": again, "missed": [items[i - 1] for i in range(1, len(items) + 1) if i not in got],
-            "load_ms": perf[0]["load_ms"] if perf else 0, "time": ask_time(ask), "stations": st, "cats": CATN, "final": final, "place": place, "say": r_say}
+            "seconds": turn["seconds"], "calls": len(calls), "ai_ms": [c["ms"] for c in calls], "menu": len(menu),
+            "load_ms": perf[0]["load_ms"] if perf else 0, "time": ask_time(ask), "stations": st, "cats": CATN, "final": final, "place": place, "say": part["text"]}
 
 
 def sizes(segs):

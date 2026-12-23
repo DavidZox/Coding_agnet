@@ -96,7 +96,7 @@ def sh(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess:
     """跑一個指令（不經 shell）；check 時失敗就停，附最後的輸出。"""
     done = subprocess.run(cmd, text=True, capture_output=True)
     if check and done.returncode:
-        fail(f'{" ".join(cmd[:4])}… 結束碼 {done.returncode}：{(done.stderr or done.stdout)[-800:]}')
+        fail(f'{" ".join(x for x in cmd[:4] if "=" not in x)}… 結束碼 {done.returncode}：{(done.stderr or done.stdout)[-800:]}')
     return done
 
 
@@ -1976,7 +1976,7 @@ class Page(threading.Thread):
             except OSError:
                 time.sleep(0.5)
         if self.model:
-            web_json(base + '/api/models', {'main': self.model})
+            web_json(base + '/api/settings', {'WEB_CONSOLE_MODEL': self.model})
         with (self.dir / 'states.jsonl').open('w', encoding='utf-8') as out:
             while not self.done.is_set():
                 if self.started is None:
@@ -2148,7 +2148,7 @@ def merged(before: list[dict], after: list[dict]) -> list[dict]:
 
 
 def record(state: dict, result: dict, error: str, follow: Follow | None, cfg: dict, watch: Watch, where: dict, track: Track, page: Page,
-           ask: Ask) -> dict:
+           ask: Ask | None) -> dict:
     """錄下來：全部的事件（唯讀帳號讀 analytics.events）、部署腳本的輸出、資料區（金鑰除外），寫 meta.json
     （跟著讀的在 read、每秒的位置在 places、追蹤在 tracking、網頁跟著跑的追蹤在 tracking_web、問現況在 status：重播每一秒與跑的時候問的）。資料庫重建過的（result 的 rebuilt；
     〈st4d〉規則 4）：重建之後的另存 events_after.jsonl，events.jsonl 是跟重建之前的合起來的（merged）；沒有跟著讀（follow 是 None）。"""
@@ -2185,7 +2185,8 @@ def record(state: dict, result: dict, error: str, follow: Follow | None, cfg: di
         meta['tracking']['live'].pop('walked', None)
         meta['tracking_web'] = against_web(run_dir, meta, {'started': page.started, 'finished': page.finished, 'error': page.error,
                                                            'slowest': round(page.slowest, 3), 'answer': page.answer, 'reminded': page.reminded})
-        meta['status'] = {**status_report(run_dir, meta), 'live': {**against_asked(run_dir, meta, ask.asked, ask.error), 'error': ask.error}}
+        meta['status'] = {**status_report(run_dir, meta), 'live': {**against_asked(run_dir, meta, ask.asked, ask.error), 'error': ask.error} if ask else
+                          {'skipped': '資料庫重建的那一次不問', 'asked': [], 'problems': [], 'error': ''}}
     (run_dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
     return meta
 
@@ -2203,7 +2204,7 @@ def cmd_run(args) -> None:
     watch = Watch(Path(state['run_dir']), (where['state']['get'], where['moving']['get']), frames=frames)
     track = Track(cfg, Path(state['run_dir']) / 'tracking', S1_TASK)
     page = Page(Path(state['run_dir']), S1_TASK, args.talk or args.say, bool(args.talk))
-    ask = Ask(cfg, track, Path(state['run_dir']), S1_TASK)
+    ask = None if args.rebuild else Ask(cfg, track, Path(state['run_dir']), S1_TASK)     # 資料庫重建的那一次不問：工作包的名字寫在被清掉的那一筆（待辦 #149）
     for thread in (follow, frames, watch, track, page, ask):
         if thread:
             thread.start()
@@ -2220,7 +2221,8 @@ def cmd_run(args) -> None:
         follow.finish()
     watch.finish()
     frames.finish()
-    ask.finish()
+    if ask:
+        ask.finish()
     track.finish()
     page.finish()
     meta = record(state, result, error, follow, cfg, watch, where, track, page, ask)

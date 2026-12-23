@@ -2,7 +2,7 @@
 哪裡不一致（多模態第二步 24-2a，框架討論紀錄第 2 節〈多模態第二步（定案）〉；設計筆記 2.125、2.126）。
 
 讀地圖套件的檔案（GeoJSON 拓譜圖、占據地圖與它的 YAML、map_info.yaml），不連 web_console、不改任何檔案；給人看的圖寫在 harness 的
-logs/site_map/（有 Pillow 才畫）。地圖套件的位置：環境變數 RMF_MAPS_DIR，沒有設定時用 DEFAULT_MAPS。地圖：不寫＝地圖庫選用的那一張
+logs/site_map/（有 Pillow 才畫）。地圖套件的位置：環境變數 RMF_MAPS_DIR，沒有設定時用讀法檔（rmf.service.json）的 maps 寫的。地圖：不寫＝地圖庫選用的那一張
 （maps/active.yaml 的 rmf.map_scenario 與 map_filename；map.dir 是容器裡的路徑，不用）；maps/ 底下的名稱（資料夾，或「資料夾/檔名」）；
 或 .geojson 的路徑。
 
@@ -26,8 +26,8 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 from agent_core.geometry import closest as _closest, to_ring  # noqa: E402  點到線段、點到多邊形（跟位置共用）
+from skills_system.scripts._api_common import service_files  # noqa: E402
 
-DEFAULT_MAPS = "~/fih_humanoid_amr/amr_base/src/fih_rmf_maps"
 ROBOT_M = 0.6
 # 站的種類的中文名稱：跟調度系統的畫面一樣（fih_rmf_system/site_map.py 的 TYPE_LABELS）
 TYPE_LABELS = {"WORKSTATION": "業務站點", "CHARGING_STATION": "充電站", "PARKING": "待命區停靠位", "TEMP_PARKING": "暫時停靠位（停靠區）",
@@ -103,7 +103,12 @@ def parse_args(argv):
 
 # ---------------------------------------------------------------- 找地圖
 def maps_root():
-    return os.path.abspath(os.path.expanduser(os.environ.get("RMF_MAPS_DIR") or DEFAULT_MAPS))
+    """地圖套件的位置：環境變數 RMF_MAPS_DIR，沒有設定時用讀法檔的 maps 寫的（哪一份寫了就用它）；都沒有是目前的目錄（locate 會說找不到、怎麼設）。"""
+    root = os.environ.get("RMF_MAPS_DIR") or ""
+    for path in () if root else service_files().values():
+        with open(path, encoding="utf-8") as f:
+            root = root or (json.load(f).get("maps") or {}).get("default") or ""
+    return os.path.abspath(os.path.expanduser(root))
 
 
 def _yaml_scalars(text):

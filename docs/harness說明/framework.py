@@ -12,14 +12,14 @@ P = os.path.abspath(os.path.join(HERE, "..", ".."))
 
 # 程式：一組一個框（key, 名稱, 誰判斷, 一句話, [檔案]）；每一個程式檔都要在某一組（照順序，先對到的算）；SHORT 是圖上「誰讀」寫的簡稱
 CODE = [
-    ("web", "網頁", "程式", "對話框、按鈕；背景的追蹤與提醒", ["web_app/*.py", "web_app/static/*", "web_console.py"]),
+    ("web", "網頁", "程式", "對話、執行過程、模型與參數；背景的追蹤與提醒", ["web_app/*.py", "web_app/static/*", "web_console.py"]),
     ("main", "主對話", "AI", "第一關挑一種、問先前的照拓樸答；組 prompt、叫模型、讀回覆", ["agent_core/agent.py", "agent_core/gate.py",
-                                                         "agent_core/convmap.py", "agent_core/roster.py",
+                                                         "agent_core/convmap.py", "agent_core/roster.py", "agent_core/stopping.py",
                                                          "agent_core/conversation.py", "agent_core/prompt.py",
                                                          "agent_core/protocol.py", "agent_core/turn.py", "agent_core/tool_use_index.py",
                                                          "agent_core/schemas.py", "agent_core/model_caps.py", "agent_core/limits.py", "agent_core/cli.py",
                                                          "Agent_Runner.py"]),
-    ("task", "交辦與領域 session", "AI", "任務、選領域、選技能、回報", ["agent_core/orchestrator.py", "agent_core/domain_session.py", "agent_core/gaps.py"]),
+    ("task", "交辦與領域 session", "AI", "照手冊做；手冊沒有的才選技能自己查", ["agent_core/orchestrator.py", "agent_core/domain_session.py", "agent_core/handbook.py", "agent_core/gaps.py"]),
     ("skill", "技能", "程式", "照規格執行、確認關卡；問車在哪；「/」直接叫", ["agent_core/dispatch.py", "agent_core/guard.py", "agent_core/skill_spec.py",
                                                        "agent_core/direct.py", "agent_core/status.py",
                                                        "agent_core/composite.py", "agent_core/edg.py", "skills_system/scripts/*.py"]),
@@ -32,7 +32,7 @@ CODE = [
                                                                 "agent_core/hear.py"]),
     ("pushed", "推來的事件", "程式＋AI", "照手冊查、照地圖找改了什麼（還沒接上網頁）", ["agent_core/pushed.py", "agent_core/playbook.py", "agent_core/datamap.py",
                                                                                 "agent_core/asked.py"]),
-    ("base", "設定與讀字", "程式", "常數；讀 prompts/、知識文件通用的讀法（大家都用，不畫線）", ["agent_core/config.py", "agent_core/prompt_files.py",
+    ("base", "設定與讀字", "程式", "常數與改過的設定；讀 prompts/、知識文件通用的讀法（大家都用，不畫線）", ["agent_core/config.py", "agent_core/settings.py", "agent_core/prompt_files.py",
                                                                      "agent_core/knowledge.py", "agent_core/__init__.py"]),
     ("vision", "看圖與聽（凍結）", "AI", "切塊放大、語音轉文字", ["vision/*.py"]),
     ("evals", "評測與守門", "程式", "自我測試、真模型評測、模擬調度系統、完整性檢查", ["evals/**/*.py"]),
@@ -58,21 +58,21 @@ RUNTIME = [
     ("k_service", "讀法檔", "系統的知識", ["skills_system/*/*.service.json"]),
     ("k_map", "資料地圖（知識拓樸）與事件字典", "系統的知識", ["skills_system/*/MAP.md", "skills_system/*/dictionary.json"]),
     ("k_flow", "流程卡", "系統的知識", ["skills_system/*/FLOWS.md"]),
-    ("k_book", "領域手冊（寫好的是排查手冊）", "系統的知識", ["skills_system/*/HANDBOOK.md"]),
+    ("k_book", "領域手冊（推來的事件、人問的事）", "系統的知識", ["skills_system/*/HANDBOOK.md"]),
 ]
 RUNTIME_SCOPE = ["prompts/**", "skills_system/**"]
 
 # 人看的文件：(key, 名稱, 寫什麼, 什麼時候改, [檔案])
 HUMAN = [
     ("h_entry", "入口", "專案是什麼、合作的規矩；做到哪、下一步", "每一段做完", ["README.md", "CLAUDE.md", "docs/接續開發說明.md"]),
-    ("h_now", "現在的程式", "模組、常數、流程與架構圖；給 AI 的字、評測、技能怎麼寫", "改了程式就改（完整性檢查擋）",
-     ["doc/架構說明.md", "doc/README.md", "doc/diagrams/*", "doc/images/*", "prompts/README.md", "evals/README.md", "evals/*/README.md", "doc/技能撰寫規範.md"]),
+    ("h_now", "怎麼改、怎麼測", "給 AI 的字放哪裡、技能怎麼寫、測試怎麼跑", "改了程式就改（完整性檢查擋）",
+     ["prompts/README.md", "evals/README.md", "evals/*/README.md", "doc/技能撰寫規範.md"]),
     ("h_why", "為什麼、量到什麼", "每一步的設計、實測數字、已知限制；查過的業界做法與論文（跟我們對照）", "量完一步；查了新的資料",
      ["doc/設計筆記與已知限制.md", "docs/參考資料/**"]),
     ("h_plan", "討論與計畫", "每一輪的討論與決定、跑之前寫的規則、調度系統的規劃", "每一輪討論", ["docs/框架討論紀錄.md", "docs/調度系統資訊統整規劃書.md", "doc/長期願景.md", "docs/roadmap/*"]),
     ("h_todo", "還沒做的、收起來的", "記下來還沒做的；收起來的在 git 的哪裡", "記下來、收起來的時候", ["doc/待辦清單.md", "doc/收起來的部分.md"]),
-    ("h_decks", "簡報與說明", "harness 系統說明、調度系統剪報、看圖的說明，與產生它們的程式", "改了程式重產；改了流程重錄",
-     ["docs/harness說明/*", "docs/調度系統剪報/*", "docs/視覺模態*", "docs/diagrams/*", "docs/images/**"]),
+    ("h_decks", "簡報（系統怎麼運作）", "harness 系統說明、調度系統剪報、看圖的說明，與產生它們的程式", "改了程式重產；改了流程重錄",
+     ["docs/harness說明/*", "docs/調度系統剪報/*", "docs/視覺模態*", "docs/images/**"]),
     ("h_source", "調度系統自己的文件", "使用說明、參考表（原檔不進版控）；產生事件字典的程式", "調度系統改版", ["docs/調度系統文件/*"]),
 ]
 HUMAN_SCOPE = ["*.md", "doc/**", "docs/**", "prompts/README.md", "evals/README.md", "evals/*/README.md"]  # evals 底下更深的是評測的資料
@@ -96,7 +96,8 @@ READS = [
     ("skills_system/*/MAP.md", "agent_core/datamap.py", "knowledge.files(base, MAP_NAME)", "地圖的每一節與「關係」"),
     ("skills_system/*/dictionary.json", "agent_core/tracking.py", 'track.get("dictionary")', "事件代碼的意思"),
     ("skills_system/*/FLOWS.md", "agent_core/flowcards.py", "knowledge.files(base, FLOWS_NAME)", "流程卡"),
-    ("skills_system/*/HANDBOOK.md", "agent_core/playbook.py", "knowledge.files(base, HANDBOOK_NAME)", "手冊的每一節"),
+    ("skills_system/*/HANDBOOK.md", "agent_core/playbook.py", "knowledge.files(base, HANDBOOK_NAME)", "手冊第一部分：推來的事件"),
+    ("skills_system/*/HANDBOOK.md", "agent_core/handbook.py", "def load(", "手冊第二部分：人問的事"),
 ]
 
 # 程式寫的存檔（logs/ 底下）：(存檔, 寫它的程式, 那一行的字)
@@ -136,13 +137,13 @@ FLOWS = [
 
 # 人看的文件寫哪一塊：(文件的組, 寫的那一包或那一組, 那一份文件裡要有的字)
 EXPLAINS = [
-    ("h_now", "程式框架", "agent_core/tracking.py"),
+    ("h_now", "程式框架", "agent_core/"),
     ("h_now", "給 AI 的字", "prompt_files"),
     ("h_why", "程式框架", "agent_core/"),
     ("h_plan", "程式框架", "agent_core/"),
     ("h_decks", "程式框架", "deck_data.py"),
     ("h_source", "系統的知識", "make_dictionary.py"),
-    ("h_entry", "h_now", "doc/架構說明.md"),
+    ("h_entry", "h_decks", "docs/harness說明/"),
     ("h_entry", "h_plan", "docs/框架討論紀錄.md"),
 ]
 

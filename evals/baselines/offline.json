@@ -1,8 +1,8 @@
 {
  "chat_selftest": {
-  "label": "剛問過又問（回顧／往下）、理由跟編號對不上照寫的字、兩個步驟換名字（2026-12-23）",
-  "passed": 30,
-  "total": 30
+  "label": "網頁改成調度系統的樣子：改過的設定、模型與系統參數兩頁（t_settings、t_settings_page）（2026-12-23）",
+  "passed": 31,
+  "total": 31
  },
  "containers_sandbox": {
   "label": "列執行中的容器時第一行說另外有哪幾個停著（待辦 #119；技能 +1：t_list_not_running）（2026-12-22）",

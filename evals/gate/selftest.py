@@ -703,18 +703,18 @@ def main():
                             page.js("msgBox.value = 'K5 到哪了？'; sendMessage(); 1")
                             labels = page.until(f"{cands}.length && {cands}", what="答案下面的按鈕")
                             assert labels == [f"去{dom['title']}查最新的"] and "K5 在第 2 站。" in page.js(shown), (labels, page.js(shown))
-                            assert dom["why"] in page.js(whys)[0] and "🧭 要現在的嗎？" in page.js("chatLog.innerText"), page.js(whys)
+                            assert dom["why"] in page.js(whys)[0] and "要現在的嗎？" in page.js("chatLog.innerText"), page.js(whys)
                             assert fake.roles() == ["gate", "recall"], fake.roles()
                         bar = "[remindBar.classList.contains('show'), [...document.querySelectorAll('#remind-opts button')].map(b => b.textContent)]"
                         page.js("renderEvents([{channel: 'track', answered: {ask: 'a1', yes: false, text: '⏰ 好，不設這個時機。', "
                                 "others: [{id: 't1', key: 'k2', text: '第 2 站 到站'}], more: 0}}]); 1")
                         assert page.js(bar) == [True, ["第 2 站 到站"]], page.js(bar)
                         page.js("renderEvents([{channel: 'track', answered: {ask: 'a1', yes: true, text: '⏰ 好。'}}]); 1")
-                        assert page.js(bar) == [False, ["第 2 站 到站"]] and "⏰ 好。" in page.js("chatLog.innerText"), page.js(bar)
+                        assert page.js(bar) == [False, ["第 2 站 到站"]] and "好。" in page.js("chatLog.innerText"), page.js(bar)
                         # 要寫的檔案不在：程式看過的那一句畫在對話欄、回覆的下面（〈先查再問〉）
                         page.js("renderEvents([{channel: 'chat', role: 'assistant', text: '寫好了。', action: null}, {channel: 'check', text: '系統看過了：底下沒有 a.md。'}]); 1")
                         said = page.js("chatLog.innerText")
-                        assert "🔎 系統核對" in said and said.rindex("系統看過了：底下沒有 a.md。") > said.rindex("寫好了。"), said[-300:]
+                        assert "系統核對" in said and said.rindex("系統看過了：底下沒有 a.md。") > said.rindex("寫好了。"), said[-300:]
                     finally:
                         page.close()
             finally:
@@ -2283,7 +2283,7 @@ def main():
                     assert post("/api/stop", {}) == [{"ok": True}]
                     ollama.chat = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT), reply="在。")])
                     assert replies([m["event"] for m in post("/api/send", {"message": "在嗎"}) if m["type"] == "event"]) == ["在。"]
-                    # 網頁本身（這台有 Chrome 時）：送出之後按鈕變成「⏹ 中止」，再按一次就停；停了變回「送出」、對話裡寫中止了，接著打字照常
+                    # 網頁本身（這台有 Chrome 時）：送出之後按鈕變成「中止」，再按一次就停；停了變回「送出」、對話裡寫中止了，接著打字照常
                     from evals import browser
                     chrome = browser.chrome_path()
                     if chrome is None:
@@ -2296,7 +2296,7 @@ def main():
                             ollama.chat = FakeChat(gate=[waits(None)])
                             page.js("msgBox.value = '看一下 zq_pkg'; sendBtn.click(); 1")
                             assert began.wait(10)
-                            page.until("sendBtn.textContent === '⏹ 中止' && !sendBtn.disabled && msgBox.disabled", what="送出之後按鈕變成中止")
+                            page.until("sendBtn.textContent === '中止' && !sendBtn.disabled && msgBox.disabled", what="送出之後按鈕變成中止")
                             page.js("sendBtn.click(); 1")
                             page.until("sendBtn.textContent === '送出' && !msgBox.disabled && [...chatLog.querySelectorAll('.entry.system')].some(e => e.textContent.includes('已中止，還沒有做任何事'))", what="停了變回送出")
                             ollama.chat = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT), reply="還在。")])

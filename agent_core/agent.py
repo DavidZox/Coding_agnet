@@ -1,5 +1,4 @@
 """SkillAgent：把各 mixin 組合成一個類別，並定義所有狀態的初始值（__init__）與 token 計量。"""
-import json
 import ollama
 import os
 import threading
@@ -11,7 +10,6 @@ from .config import (
     DEFAULT_CHARS_PER_TOKEN,
     GUARD_DEFAULT,
     MAIN_THINK_DEFAULT,
-    MODEL_SETTINGS_NAME,
     MAX_CHARS_PER_TOKEN,
     MIN_CHARS_PER_TOKEN,
     PROJECT_ROOT,
@@ -191,7 +189,7 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         self._told = {}
         self._told_from = None
 
-    # ---------------------------------------------------------------- 🧠 主對話的模型與 thinking（Web Console 的「🧠 模型」）
+    # ---------------------------------------------------------------- 主對話的模型（網頁的「模型」頁換的）
     def set_main_model(self, model):
         """換主對話的模型；下一次呼叫開始生效。摘要模型原本跟著主模型的話一起換。"""
         model = (model or "").strip()
@@ -201,37 +199,6 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         if self._summary_follows_main:
             self.summary_model = model
         return model
-
-    def model_settings_file(self):
-        return os.path.join(self.script_dir, "logs", MODEL_SETTINGS_NAME)
-
-    def save_model_settings(self):
-        path = self.model_settings_file()
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"main": self.model, "main_think": bool(self.main_think)}, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, path)
-
-    def load_model_settings(self, available=None):
-        """logs/model_settings.json：使用者在畫面上設定過的主對話模型與 thinking。畫面上的設定比環境變數優先（那是使用者最後一次
-        明確的選擇）；存的模型已經不在 Ollama 裡（available 有給時才檢查）就不套用。回傳說明文字（沒有套用任何東西時回 None）。"""
-        try:
-            with open(self.model_settings_file(), encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError):
-            return None
-        notes = []
-        model = data.get("main")
-        if model and model != self.model:
-            if available is not None and model not in available:
-                notes.append(f"上次設定的主對話模型 {model} 不在 Ollama 裡，改用 {self.model}")
-            else:
-                self.set_main_model(model)
-                notes.append(f"主對話模型：{model}（上次的設定）")
-        if isinstance(data.get("main_think"), bool):
-            self.main_think = data["main_think"]
-        return "；".join(notes) or None
 
     def count_tokens(self, text: str) -> int:
         """估算一段文字的 token 數（真實 token 尺度）。

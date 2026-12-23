@@ -1,8 +1,8 @@
-"""調度系統剪報的網頁截圖（不是專案的程式；deck_data.py 叫它）：照 12.7 錄的一次 S1，用真的網頁——web_app 的伺服器與 index.html、
+"""調度系統剪報的網頁截圖（不是專案的程式；deck_data.py 叫它）：照模擬調度系統錄的一次 S1，用真的網頁——web_app 的伺服器與 index.html、
 web_app/track.py 的追蹤——照紀錄的時間重播（跟 sim.replay 一樣：資料庫換成錄下來的 sim.Recorded、系統的網頁換成那一秒錄的、時鐘是重播的），
 在對話框打「/track <名字>」，停在給的幾個時間點，用無頭的 Chrome（evals/browser.py）拍網頁的對話那一欄。
---remind <時機>（提醒，〈st4r〉）：那一則列出這個時機時按「⏰ 提醒我」、拍輸入框上面那一排按鈕、點這個時機；之後的幾張從追蹤那一則拍起。
---say（用說的設，〈st4r2〉；那一次要是 sim.py run s1 --say 錄的）：照錄的時間在對話框打「/remind <那一句>」——AI 那一步換成錄的那一次存的回答
+--remind <時機>（提醒）：那一則列出這個時機時按「提醒我」、拍輸入框上面那一排按鈕、點這個時機；之後的幾張從追蹤那一則拍起。
+--say（用說的設；那一次要是 sim.py run s1 --say 錄的）：照錄的時間在對話框打「/remind <那一句>」——AI 那一步換成錄的那一次存的回答
 （挑哪一個、理由；程式列的時機要跟錄的對得上，不然停），拍對話裡那一則「對嗎？」與輸入框上面那一排、按「對」；到了另外那一則再拍一張（從追蹤那一則拍起）。
 
 工作目錄要是一份複製的專案（deck_data.py 照 sim.WEB_COPY 複製）：網頁伺服器的存檔（logs/）寫在那一份，不動專案自己的 logs/。
@@ -30,10 +30,10 @@ from agent_core import tracking            # noqa: E402
 if not Path(agent.script_dir).resolve().is_relative_to(COPY):
     sys.exit(f"[停下來] 網頁的存檔會寫在 {agent.script_dir}，不是複製的那一份（{COPY}）")
 sys.path[1:1] = [str(PROJECT), str(PROJECT / "evals" / "rmf_sim")]
-import sim                                 # noqa: E402  重播用 12.7 的（錄下來的資料庫、網頁）
+import sim                                 # noqa: E402  重播用它的（錄下來的資料庫、網頁）
 from evals import browser                  # noqa: E402
 
-WIDTH, HEIGHT, SCALE = 1400, 900, 2
+WIDTH, HEIGHT, SCALE = 1900, 1000, 2       # 寬一點：對話那一欄少折幾行，放進簡報才放得下
 ENTRIES = "[...chatLog.querySelectorAll('.entry')].filter(e => e.offsetParent).map(e => e.innerText)"
 REMS = "[...chatLog.querySelectorAll('.entry.track .track-remind')].map(r => r.innerText)"
 BUTTONS = "[...document.querySelectorAll('#remind-opts button')].map(b => b.textContent)"
@@ -138,10 +138,10 @@ def shoot(page, service, now, out, k, at, from_track=False, last=False):
 
 
 def ask(page, service, now, out, key):
-    """提醒（〈st4r〉）：按追蹤那一則的「⏰ 提醒我」→ 等輸入框上面那一排按鈕跟伺服器列的一樣 → 拍那一排 → 點 key 那一個 → 等進度下面「⏰ 等」那一行。"""
+    """提醒：按追蹤那一則的「提醒我」→ 等輸入框上面那一排按鈕跟伺服器列的一樣 → 拍那一排 → 點 key 那一個 → 等進度下面「等：…」那一行。"""
     options = next(t["options"] for t in service.state()["trackings"] if t.get("options"))
     text = next(o["text"] for o in options if o["key"] == key)
-    page.until("(e => e && e.ask.style.display !== 'none')([...track.entries.values()][0])", timeout=15, what="「⏰ 提醒我」出現")
+    page.until("(e => e && e.ask.style.display !== 'none')([...track.entries.values()][0])", timeout=15, what="「提醒我」出現")
     page.js("[...track.entries.values()][0].ask.click(); 1")
     page.until(f"remindBar.classList.contains('show') && JSON.stringify({BUTTONS}) === {json.dumps(json.dumps([o['text'] for o in options], ensure_ascii=False, separators=(',', ':')), ensure_ascii=False)}",
                timeout=15, what="那一排按鈕跟伺服器列的一樣")
@@ -151,12 +151,12 @@ def ask(page, service, now, out, key):
     path = out / "remind_bar.png"
     capture(page, box, path)
     page.js(f"[...document.querySelectorAll('#remind-opts button')].find(b => b.textContent === {json.dumps(text, ensure_ascii=False)}).click(); 1")
-    page.until(f"({REMS}).some(x => x.startsWith({json.dumps('⏰ 等：' + text, ensure_ascii=False)}))", timeout=15, what="進度下面「⏰ 等」那一行")
+    page.until(f"({REMS}).some(x => x.startsWith({json.dumps('等：' + text, ensure_ascii=False)}))", timeout=15, what="進度下面「等：…」那一行")
     return {"kind": "bar", "at": now["at"], "file": str(path), "buttons": buttons, "options": options, "size": [round(box[2]), round(box[3])]}
 
 
 def recorded(said, heard):
-    """用說的設（〈st4r2〉）時 AI 那一步：錄的那一次存的回答——程式列的時機裡剛好一行是錄的那一次挑到的（字一樣）才回它與錄的理由，
+    """用說的設時 AI 那一步：錄的那一次存的回答——程式列的時機裡剛好一行是錄的那一次挑到的（字一樣）才回它與錄的理由，
     人說的那一句、列的時機不一樣就停（程式改了做法：換新的紀錄）。程式列的每一行記在 heard["lines"]。"""
     card = said["card"]
 
@@ -171,8 +171,8 @@ def recorded(said, heard):
 
 
 def spoken(page, service, now, out, said, heard):
-    """用說的設（〈st4r2〉）：對話框打「/remind <那一句>」→ 等對話裡那一則「對嗎？」與輸入框上面那一排（對＋其他還沒到的，跟伺服器給的一樣）
-    → 拍兩張（從人打的那一句到「對嗎？」那一則；那一排）→ 按「對」→ 等進度下面「⏰ 等」那一行。"""
+    """用說的設：對話框打「/remind <那一句>」→ 等對話裡那一則「對嗎？」與輸入框上面那一排（對＋其他還沒到的，跟伺服器給的一樣）
+    → 拍兩張（從人打的那一句到「對嗎？」那一則；那一排）→ 按「對」→ 等進度下面「等：…」那一行。"""
     card = said["card"]
     page.js(f"msgBox.value = {json.dumps('/remind ' + said['said'], ensure_ascii=False)}; sendMessage(); 1")
     want = ["對"] + [o["text"] for o in card["others"]]
@@ -180,7 +180,7 @@ def spoken(page, service, now, out, said, heard):
                timeout=15, what="「對嗎？」那一排跟錄的一樣")
     typed = json.dumps("/remind " + said["said"], ensure_ascii=False)
     texts = page.js(f"(es => es.slice(es.findLastIndex(e => e.innerText.includes({typed}))).map(e => e.innerText))"
-                    "([...chatLog.querySelectorAll('.entry')].filter(e => e.offsetParent))")     # 人打的那一句起（右欄的進度不算）
+                    "([...chatLog.querySelectorAll('.entry')].filter(e => e.offsetParent))")     # 人打的那一句起（右側的進度不算）
     box = page.js(f"(es => {{ const a = es[es.findLastIndex(e => e.innerText.includes({typed}))].getBoundingClientRect();"
                   " const b = es[es.length - 1].getBoundingClientRect(), r = chatLog.getBoundingClientRect();"
                   " return [r.x, a.y - 6, r.width, b.bottom + 10 - (a.y - 6)]; })([...chatLog.querySelectorAll('.entry')].filter(e => e.offsetParent))")
@@ -190,7 +190,7 @@ def spoken(page, service, now, out, said, heard):
     capture(page, bar, out / "say_bar.png")
     head, buttons = page.js("document.getElementById('remind-head').textContent"), page.js(BUTTONS)
     page.js("[...document.querySelectorAll('#remind-opts button')].find(b => b.textContent === '對').click(); 1")
-    page.until(f"({REMS}).some(x => x.startsWith({json.dumps('⏰ 等：' + card['pick']['text'], ensure_ascii=False)}))", timeout=15, what="進度下面「⏰ 等」那一行")
+    page.until(f"({REMS}).some(x => x.startsWith({json.dumps('等：' + card['pick']['text'], ensure_ascii=False)}))", timeout=15, what="進度下面「等：…」那一行")
     return {"kind": "say", "at": now["at"], "said": said["said"], "lines": heard.get("lines"), "page": texts, "head": head, "buttons": buttons,
             "files": [str(out / "say_card.png"), str(out / "say_bar.png")], "sizes": [[round(box[2]), round(box[3])], [round(bar[2]), round(bar[3])]]}
 

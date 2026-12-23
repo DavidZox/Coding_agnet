@@ -120,7 +120,7 @@ def t_site_map_facts():
     sm = _module()
     with tempfile.TemporaryDirectory(prefix="site_map_") as root:
         _scene(root)
-        # 這裡還沒設環境變數：用預設的位置（DEFAULT_MAPS，照 HOME 展開）。HOME 暫時指到暫存目錄，不看這台機器上地圖套件現在的樣子
+        # 這裡還沒設環境變數：用預設的位置（讀法檔的 maps，照 HOME 展開）。HOME 暫時指到暫存目錄，不看這台機器上地圖套件現在的樣子
         # （2026-12-04 使用者的工作區更新後，選用的地圖還沒產生 .geojson，「找到或說要設 RMF_MAPS_DIR」兩種都不是，這一句跟著不過）
         home = os.environ.get("HOME")
         os.environ["HOME"] = os.path.join(root, "no_home")
