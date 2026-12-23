@@ -1,8 +1,7 @@
 # prompts/：給模型的文字
 
 harness 送給模型的字都在這裡：改字不用改程式，存檔之後下一次呼叫就生效（看修改時間重讀，不用重新啟動）。讀法在
-`agent_core/prompt_files.py`；每個檔案給哪一種 session、誰組進 prompt，見〈[prompts 與流程的對應](../doc/images/prompts與流程的對應.png)〉圖
-與〈[架構說明](../doc/架構說明.md)〉第 7 節。
+`agent_core/prompt_files.py`；每個檔案給哪一種 session、誰組進 prompt 在下面的表；一句話從頭到尾讀了哪幾份，看〈[harness 系統說明簡報](../docs/harness說明/README.md)〉第 0、1 章。
 
 ## 每個檔案給誰
 

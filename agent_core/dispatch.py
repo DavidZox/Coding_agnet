@@ -224,7 +224,7 @@ class DispatchMixin:
             script_name = self._normalize_script_name(raw_token)
             if script_name == "result_recall_cmd.py":
                 # 偽技能：result_recall 沒有實體 scripts/result_recall_cmd.py（要呼叫 ollama.chat，只能在本
-                # process 內做；核心邏輯都在 agent_core，見 doc/架構說明.md），必須在存在性檢查前攔截，
+                # process 內做；核心邏輯都在 agent_core），必須在存在性檢查前攔截，
                 # 否則會落入下面「找不到腳本」的分支。規格文件走一般的兩階段揭露，不受影響。
                 return self._result_recall(remainder)
             script_path = os.path.join(self.base_path, "scripts", script_name)
