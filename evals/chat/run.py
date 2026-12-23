@@ -6,7 +6,8 @@
     python3 evals/chat/run.py --fake                   # 假模型，只驗證評測流程本身（幾秒鐘）
     python3 evals/chat/run.py --suite now --run ~/cah_eval/rmf_sim/runs/<時間> --runs 3
                                                        # 錄下來的那一秒（〈問現況〉第 0 步；now_world.py）：先算好答案存成 now.json 再跑
-    python3 evals/chat/run.py --suite asks --runs 3    # 問調度系統的 38 種說法（報表多一張照哪一種事分的表）
+    python3 evals/chat/run.py --suite asks --runs 3    # 問調度系統的 65 種說法（報表多一張照哪一種事分的表：挑對手冊的哪一節、照手冊做了幾次）
+    python3 evals/chat/run.py --suite asks_new --runs 3    # 手冊與提示都沒用過的 33 種說法
     python3 evals/chat/run.py --suite mixed --runs 3   # 一句話說到兩個地方的東西（〈再確認〉）
     python3 evals/chat/run.py --suite again --runs 3   # 剛問過又問（〈時效〉）
     python3 evals/chat/run.py --rejudge evals/results/<結果目錄>
@@ -30,10 +31,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, PROJECT)
 from evals.chat import now_world  # noqa: E402
-from evals.chat.scenarios import AGAIN_SCENARIOS, ASK_SCENARIOS, ASKS, MIXED_SCENARIOS, NOW_FILE, ROBUST_SCENARIOS, SCENARIOS, now_scenarios  # noqa: E402
+from evals.chat.scenarios import (AGAIN_SCENARIOS, ASK_NEW_SCENARIOS, ASK_SCENARIOS, ASKS, ASKS_NEW, MIXED_SCENARIOS, NOW_FILE, ROBUST_SCENARIOS, SCENARIOS,  # noqa: E402
+                                  ask_section, now_scenarios)
 
 COPY_ITEMS = ["agent_core", "skills_system", "prompts", "evals"]
-POOLS = {"main": SCENARIOS, "robust": ROBUST_SCENARIOS, "asks": ASK_SCENARIOS, "mixed": MIXED_SCENARIOS, "again": AGAIN_SCENARIOS}       # now 照錄的那一次算（now_scenarios）
+POOLS = {"main": SCENARIOS, "robust": ROBUST_SCENARIOS, "asks": ASK_SCENARIOS, "asks_new": ASK_NEW_SCENARIOS, "mixed": MIXED_SCENARIOS, "again": AGAIN_SCENARIOS}       # now 照錄的那一次算（now_scenarios）
 
 
 def make_copy():
@@ -81,16 +83,21 @@ def _avg(xs):
 
 
 def ask_table(results):
-    """--suite asks 的報表多一張表：每一種事答對幾次、沒對的裡有幾次停在第一關（沒有交辦出去）、最後那一句的時間；合計不算手冊不會寫的那一組。"""
-    group = {f"da_{a['key']}": a["group"] for a in ASKS}
-    lines = ["| 問法 | 答對 | 沒對的裡停在第一關 | 中位數 | 最慢 |", "|---|---|---|---|---|"]
+    """--suite asks、asks_new 的報表多一張表：每一種事答對幾次、沒對的裡有幾次停在第一關（沒有交辦出去）、翻了手冊的裡挑對節的幾次、照手冊做完的幾次、AI 寫的沒過核對只給原文的幾次、
+    最後那一句的時間；合計不算手冊不會寫的那一組。"""
+    by_id = {f"da_{a['key']}": a for a in ASKS + ASKS_NEW}
+    group = {k: a["group"] for k, a in by_id.items()}
+    lines = ["| 問法 | 答對 | 沒對的裡停在第一關 | 挑對手冊的節 | 照手冊做 | 只給原文 | 中位數 | 最慢 |", "|---|---|---|---|---|---|---|---|"]
 
     def row(name, rs):
         turns = [(r.get("passed"), r["turns"][-1]) for r in rs if r.get("turns")]
         secs = [t["seconds"] for _, t in turns] or [0]
         at_gate = sum(1 for ok, t in turns if not ok and (t.get("gate") or {}).get("action") != "交辦")
-        lines.append(f"| {name} | {sum(bool(r.get('passed')) for r in rs)}/{len(rs)} | {at_gate} | {statistics.median(secs):.1f} 秒 | {max(secs):.1f} 秒 |")
-    for g in dict.fromkeys(a["group"] for a in ASKS):
+        books = [(by_id[r["scenario"]], next((c["book"] for c in r["turns"][-1]["tool_calls"] if c.get("book")), None)) for r in rs if r.get("turns")]
+        picked = [ask_section(a, b) for a, b in books if b]
+        lines.append(f"| {name} | {sum(bool(r.get('passed')) for r in rs)}/{len(rs)} | {at_gate} | {sum(picked)}/{len(picked)} | {sum(bool(b and b['asks']) for _, b in books)} | "
+                     f"{sum(bool(b and b['dropped']) for _, b in books)} | {statistics.median(secs):.1f} 秒 | {max(secs):.1f} 秒 |")
+    for g in dict.fromkeys(group.values()):
         if [r for r in results if group[r["scenario"]] == g]:
             row(g, [r for r in results if group[r["scenario"]] == g])
     row("**手冊會寫的合計**", [r for r in results if group[r["scenario"]] != "手冊沒有"])
@@ -130,7 +137,7 @@ def write_report(results, out_dir, args, pool, note=""):
             cell = f"{ok}/{len(rs)}（{_avg([r.get('seconds') for r in rs])} 秒）" + (f" ✗ {'、'.join(fails)}" if fails else "") + err
         lines.append(f"| {sc['id']} | {sc['desc']} | {cell} |")
 
-    if args.suite == "asks":
+    if args.suite in ("asks", "asks_new"):
         lines += ["", "## 照哪一種事分", ""] + ask_table(results)
     lines += ["", "## 每一次的最後回答與工具呼叫", ""]
     for r in results:
@@ -202,8 +209,8 @@ def main():
     ap.add_argument("--timeout", type=int, default=900, help="單一情境的逾時秒數")
     ap.add_argument("--keep", action="store_true", help="保留每一次的臨時專案副本（除錯用）")
     ap.add_argument("--out", default=os.path.join(PROJECT, "evals", "results"))
-    ap.add_argument("--suite", choices=["main", "robust", "asks", "mixed", "again", "now"], default="main",
-                    help="main＝主對話的情境；robust＝穩健性情境（路徑打錯、一直回同一個錯誤、宣稱完成、引號）；asks＝問調度系統的 38 種說法；"
+    ap.add_argument("--suite", choices=["main", "robust", "asks", "asks_new", "mixed", "again", "now"], default="main",
+                    help="main＝主對話的情境；robust＝穩健性情境（路徑打錯、一直回同一個錯誤、宣稱完成、引號）；asks＝問調度系統的 65 種說法；asks_new＝沒看過的 33 種；"
                          "mixed＝一句話說到兩個地方的東西（24 句）；again＝剛問過又問（10 段，兩句之間世界往前走 40 秒）；"
                          "now＝錄下來的那一秒（四個時刻 ×「車在哪」「工作包到哪」，要 --run）")
     ap.add_argument("--run", default="", help="--suite now：錄的那一次（evals/rmf_sim/sim.py run s1 的結果目錄）")

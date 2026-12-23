@@ -140,6 +140,22 @@ def hear_schema(ids, none):
     return {"type": "object", "properties": props, "required": list(props)}
 
 
+def handbook_pick_schema(items, ids):
+    """領域手冊「人問的事」的挑（domain_session._book_pick）：thought（一句為什麼，先寫）、picks——每一項是手冊的哪一件事：item（第幾項）、what（問的是哪一個東西，照人說的抄；
+    程式核對是不是那一節的對象）、matter（目錄的編號）；一項裡有兩件事就兩筆。what 排在 matter 前面：先想清楚問的是什麼才挑（設計筆記 2.267）。"""
+    one = {"item": {"type": "integer", "enum": list(range(1, items + 1))}, "what": _text(DOMAIN_SKILL_CHARS), "matter": {"type": "string", "enum": list(ids)}}
+    props = {"thought": _text(PICK_REASON_CHARS),
+             "picks": {"type": "array", "items": {"type": "object", "properties": one, "required": list(one)}, "minItems": items, "maxItems": items + 2}}
+    return {"type": "object", "properties": props, "required": list(props)}
+
+
+def handbook_answer_schema(parts):
+    """照手冊做好之後的回答（domain_session._book_answer）：answers 一份結果一筆——part（第幾份）、text（一兩句）。"""
+    one = {"part": {"type": "integer", "enum": list(range(1, parts + 1))}, "text": _text(DOMAIN_REPLY_CHARS)}
+    props = {"answers": {"type": "array", "items": {"type": "object", "properties": one, "required": list(one)}, "minItems": parts, "maxItems": parts}}
+    return {"type": "object", "properties": props, "required": list(props)}
+
+
 def domain_form_schema(params=None):
     """選了技能的下一輪：那個技能的參數表單（F3）。params＝有骨架的技能這一輪要填的參數名稱——每個參數一欄 {quote, value}，參數名稱就是
     欄位（先抄原文再寫值；交回重填時只有沒過的那幾個）；None＝工具：只有 args。只有該填的欄位：有骨架的技能的參數寫成 args、工具的參數

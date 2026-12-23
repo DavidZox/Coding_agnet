@@ -2,7 +2,7 @@
 不受「留最近幾筆」（各種 *_KEEP）的限制。之後整理經驗、改手冊與知識拓樸從這裡讀。全部是程式：不叫 AI、AI 看到的字一個都不變；寫不進去只放一則通知，不影響這一句。
 - logs/<CASES_DIRNAME>/<年月>.jsonl：只加不改，一行一件事；編號是第一關那一筆的編號（logs/gate_jobs/<編號>）。
   - kind＝turn：這一句做完了（按了第一關列的按鈕、答案下面的按鈕接著做完的再記一行，同一個編號）——said、at、sec（從說到回完）、model、version（程式的版本）、
-    label 與 action（第一關挑的、做法）、jobs（{種類: [編號]}）、skills（[{name, ok, id, file}]）、reply（回給人的那一則）、flags（有問題的地方，沒有是空的）。
+    label 與 action（第一關挑的、做法）、book（交給領域之後用了手冊的哪幾節；手冊沒有是「手冊沒有」、沒有翻手冊是空的——手冊沒有而做對的是下一節的材料）、jobs（{種類: [編號]}）、skills（[{name, ok, id, file}]）、reply（回給人的那一則）、flags（有問題的地方，沒有是空的）。
   - kind＝feedback：人按的——good、text（哪裡不對，可以不寫）、at。
 - 這一句用到的過程＝這一句開始之後各種 logs/*_jobs 裡多出來的（不用改它們）；技能與工具結果照軌跡的 #編號。
 - flags 有東西、或人按了 👎：每一筆過程的資料夾與工具結果的存檔複製到 logs/<CASES_DIRNAME>/<編號>/。"""
@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import time
 
+from . import handbook
 from .config import CASES_DIRNAME, DOMAIN_JOBS_DIRNAME, GATE_JOBS_DIRNAME, TOOL_RESULTS_DIRNAME
 
 ASKED, MISSING, UNCHECKED, UNDONE = "列按鈕問了人", "有查不到的", "有沒過核對的", "沒做完"     # flags
@@ -37,7 +38,7 @@ class CaseMixin:
 
     def case_begin(self, said, jid=None):
         self._case = {"id": jid, "said": said, "at": time.time(), "before": self._case_jobs(), "seq": self.trajectory_seq,
-                      "label": None, "action": None, "reply": "", "flags": []}
+                      "label": None, "action": None, "book": [], "reply": "", "flags": []}
 
     def case_gate(self, out, asked):
         """第一關的決定（out：gate._gate_apply 回的）；asked：列了按鈕等人挑，這一句先停在這裡。"""
@@ -46,13 +47,19 @@ class CaseMixin:
             if asked:
                 self._case.update(reply=out.get("ask") or "", flags=[ASKED])
 
+    def case_book(self, book):
+        """交給領域之後照手冊做的（domain_session._book 的紀錄；沒有翻手冊是 None）：記用了哪幾節、有沒有查不到的、AI 寫的沒過核對（只給人看原文）。"""
+        if self._case and book:
+            self._case["book"] = list(dict.fromkeys(p["ask"] for p in book["parts"])) or [handbook.NONE]
+            self._case["checked"] = [UNCHECKED] if any(p["problems"] for p in book["parts"]) else []
+
     def case_reply(self, text, parsed=None):
         """回給人的那一則（之後還有就蓋過去）；parsed：依交辦的報告回答的——有查不到的、沒過核對的記進 flags。這一則是幾點查的也記下來（〈時效〉）。"""
         self.told_add((parsed or {}).get("reply") or text)
         if not self._case:
             return
         found = [MISSING] if any(a["status"] == "not_found" for a in (parsed or {}).get("answers") or []) else []
-        found += [UNCHECKED] if parsed and self._answer_problems(parsed) else []
+        found += self._case.get("checked") or [] if self.last_reply_program else [UNCHECKED] if parsed and self._answer_problems(parsed) else []
         self._case.update(reply=text, flags=found)
 
     def case_end(self):
@@ -71,7 +78,7 @@ class CaseMixin:
         if self._case_version is None:
             type(self)._case_version = _version(self.script_dir)
         line = {"id": case["id"], "kind": "turn", "at": case["at"], "sec": round(time.time() - case["at"], 1), "said": case["said"], "model": self.model,
-                "version": self._case_version, "label": case["label"], "action": case["action"], "jobs": jobs, "skills": skills, "reply": case["reply"],
+                "version": self._case_version, "label": case["label"], "action": case["action"], "book": case["book"], "jobs": jobs, "skills": skills, "reply": case["reply"],
                 "flags": case["flags"]}
         try:
             self._case_write(line)

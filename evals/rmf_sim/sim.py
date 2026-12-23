@@ -983,11 +983,15 @@ TRACK_RESTART = 2.0   # 規則 3：重播時第一站「到站」之後幾秒把
 TRACK_POLL = 0.2      # 追蹤放進網頁（〈st4w〉規則 3）：網頁跟著跑時每幾秒問一次 /api/tracking/state
 REMIND_AT = '2:到站'                      # 提醒（〈st4r〉規則 2）：網頁跟著跑時點的那一個時機（第 2 站「到站」；key 是追蹤列的「第幾輪:步驟」）
 TALK_SAY = '第二站到了跟我說'               # 用一般的話設（〈說提醒〉規則 5，run --talk）：不打「/remind」，照平常說的話——主 session 交辦、領域 session 選 remind
+TALK_ASKS = (('車在哪', '現在每台車都在什麼位置？'), ('工作包走到哪', 'S1 到哪了？'), ('工作包走到哪', 'S1 是哪一台車在做？'), ('工作包走到哪', 'S1 是誰送的？'), ('站能不能用', '{站}可以用了嗎？'),
+             ('一直看著', '幫我盯著 S1，做完跟我說'), ('要改調度系統的', '把 S1 取消'))        # run --talk 設好提醒之後，真的網頁上再問這幾句：領域手冊的每一節一句（節的名稱開頭、那一句；{站} 是第 2 站）
+TALK_LOOK = ('調度系統最近有什麼事件？', '現在每台車的電量剩多少？')       # 接著問幾句手冊沒有的（待辦 #136：考題當成系統沒有的，真的系統上會怎麼答）：只記下來給人讀，不判
 REMIND_SAY = '第二站車一到就跟我說'        # 用說的設（〈st4r2〉規則 6，run --say）：打「/remind <這一句>」——程式對不出來（沒有按鈕上的字），AI 要挑 REMIND_AT
 CANCEL_AFTER = 3.0                        # 規則 4：取消的那一次重播，切掉之後幾秒才取消（中間讀得到幾次：過了才點的那一個點得到）
 CANCEL_DROP = ('1:到站', '2:做完')    # 規則 3、4：取消的那一次重播，點下去之後馬上取消這兩個（取消的不說）
 CANCEL_LATE = '1:到站'                    # 規則 4：過了才點（點的時候已經到了：直接說幾點到）
 WEB_COPY = ('agent_core', 'skills_system', 'prompts', 'web_app', 'vision', 'web_console.py')   # 網頁跟著跑時複製的（存檔寫在複製的那一份）
+TALK_WAIT = 400.0                         # 真的網頁上問的那幾句最多等多久（手冊沒有的一句可能要半分鐘以上）
 WAIT_RE = re.compile(r'（(?:已等 |剛開始等|等了)[^）]*）')        # 已等幾秒那一段（2026-12-22 以前錄的寫「等了」）
 SPAN_RE = r'(?:\d+ 小時(?: \d+ 分)?|\d+ 分(?: \d+ 秒)?|\d+ 秒)'
 
@@ -1273,7 +1277,7 @@ def track_back(text: str, at: float, meta: dict, ix: dict, robots: list[str], no
     card_flow, _ = card()
     says, ends = [st['say'] for st in card_flow['steps']], set(card_flow['ends'].values())
     task, stops, word = meta['document']['task'], [str(s) for s in meta['stops']], card_flow['round']
-    front, _, walked = text.partition(tracking.PAST)                     # 還在走的：先說現在（位置接在後面），走過的在最後；走完的只有一段
+    front, _, walked = text.partition(tracking.PAST)                     # 還沒做完的：先說現在（位置接在後面），走過的在最後；走完的只有一段
     body, _, part = front.partition('｜')
     out = [] if body.startswith(f'「{task}」') else [f'名字不是送出那一筆的「{task}」：{text[:40]}']
     rounds = flow['rounds']
@@ -1703,7 +1707,7 @@ def data_time(parts: dict, state: dict, at: float) -> float:
 
 def status_report(run_dir: Path, meta: dict) -> dict:
     """問現況（〈問現況〉規則 1）：重播（replay；tracking_status/）的每一秒，用技能的那一份（agent_core/status.py）問每一台車與送的那一包，
-    跟同一秒比——車：status_said 那一句、開頭寫那一秒網頁的資料時間；那一包：背景的追蹤還沒開始時也對不到（不是 [PASS]），開始之後還在走的
+    跟同一秒比——車：status_said 那一句、開頭寫那一秒網頁的資料時間；那一包：背景的追蹤還沒開始時也對不到（不是 [PASS]），開始之後還沒做完的
     那一行等於背景同一秒的那一則（Board.view：同一份紀錄、同一份即時狀態），走完的那一行與通知等於背景最後那一則與通知去掉「｜車在哪」，
     通知最多 BACKGROUND_NOTICES 則。即時狀態沒錄到的那一秒要說讀不到網頁（no_web）；只有在走的沒錄到照樣答、開頭寫那一頁讀不到（no_moving；
     第四十三次）。→ {seconds, robots, package, before, done, no_web, no_moving, examples, problems}。"""
@@ -1893,6 +1897,23 @@ def talk_record(folder: Path, said: str) -> dict:
     return mine[0] if len(mine) == 1 else {}
 
 
+def talk_asked(folder: Path, asks: list[dict]) -> list[str]:
+    """真的網頁上問的那幾句（TALK_ASKS；asks 是 [{section, said, reply, ms}]）→ [哪裡不對]：照手冊的那一節做、回覆跟一句話一份記的一樣、沒有有問題的標記；要改的那一節直接說做不到。那一包正在追，
+    問它到哪的照「在追的」那一則答（每秒更新）、剛剛才答過的直接回，都可以（2026-12-23 真的跑到的）；可是每一節至少有一句照手冊做。答得對不對（數字、名字）程式核對過才給人看，回覆存著給人讀。"""
+    bad, done = [], set()
+    for a in asks:
+        kept = talk_record(folder, a['said'])
+        book = kept.get('book') or []
+        by_book = any(b.startswith(a['section']) for b in book)
+        done |= {a['section']} if by_book else set()
+        why = [] if by_book or (not book and kept.get('action') in ('照地圖回', '直接回')) else [f'手冊的節是 {book}']
+        why += [f'標了 {kept["flags"]}'] if kept.get('flags') else []
+        why += ['回覆跟記的不一樣'] if not a['reply'] or a['reply'] != kept.get('reply') else []
+        why += ['沒有說做不到'] if a['section'] == '要改調度系統的' and not a['reply'].startswith('現在做不到') else []
+        bad += [f'問「{a["said"]}」：{"；".join(why)}'] if why else []
+    return bad + [f'〈{s}〉沒有一句照手冊做' for s in dict.fromkeys(a['section'] for a in asks) if s not in done]
+
+
 def web_json(url: str, body: dict | None = None):
     """harness 的網頁的一個路由 → 回的 JSON（body 有給是 POST）。"""
     data = None if body is None else json.dumps(body, ensure_ascii=False).encode('utf-8')
@@ -1908,7 +1929,7 @@ class Page(threading.Thread):
     （/api/tracking/remind，〈st4r〉規則 2；reminded 是點的時間與回的）；model（〈st4r2〉規則 6）：網頁的模型設定選它，改成用說的設——
     對話框打「/remind REMIND_SAY」，回的那一張挑到 REMIND_AT 就按「對」（帶那一筆的編號；在背景做，等 AI 的時候照樣讀狀態；reminded 多記
     說的、那一張、從送出到那一張幾毫秒）；talk（〈說提醒〉規則 5）：改成打一般的一句 TALK_SAY（不打「/remind」：第一關、交辦、領域 session 選 remind），
-    reminded 再多記對話欄出現的順序（talk_shown）與那時在追的。走完就停。網頁自己的存檔（logs/tracking）跑完複製到
+    reminded 再多記對話欄出現的順序（talk_shown）與那時在追的；接著照領域手冊的每一節各問一句（TALK_ASKS；asks 記回覆與幾毫秒）、手冊沒有的幾句（TALK_LOOK；只記在 look）。走完、問完就停。網頁自己的存檔（logs/tracking）跑完複製到
     tracking_web/files（talk 時那一句的過程與一句話一份也複製到 tracking_web/logs：核對與簡報用），網頁的輸出在 tracking_web/server.log；last 是最後一次讀到的狀態（〈st4d〉規則 4：網頁也讀到第一站到站才重建資料庫）。"""
 
     def __init__(self, run_dir: Path, name: str, model: str = '', talk: bool = False):
@@ -1982,6 +2003,8 @@ class Page(threading.Thread):
                     self.reminded = {'at': time.time(), 'answer': web_json(base + '/api/tracking/remind', {'id': listed['id'], 'key': REMIND_AT})}
                 if any(t['status'] != 'tracking' for t in state['trackings']):
                     self.finished = at
+                    if self.saying:                                # 還在問的那幾句問完才關網頁
+                        self.saying.join(timeout=TALK_WAIT)
                     return
                 self.done.wait(TRACK_POLL)
 
@@ -1999,12 +2022,21 @@ class Page(threading.Thread):
             pick = card.get('pick') or {}
             if pick.get('key') == REMIND_AT:
                 self.reminded['answer'] = web_json(base + '/api/tracking/remind', {'id': pick['id'], 'key': REMIND_AT, 'ask': card.get('ask', '')})
+            for section, ask in TALK_ASKS if self.talk else ():           # 手冊的每一節各問一句（框架討論紀錄〈領域手冊〉第二部分規則 7）
+                spot = re.search(r'\S+ 號點', pick.get('text', ''))
+                ask, t0 = ask.replace('{站}', spot.group(0) if spot else '這一站'), time.time()
+                got = talk_shown(web_send(base, ask, 300))
+                self.reminded.setdefault('asks', []).append({'section': section, 'said': ask, 'reply': got['reply'], 'ms': round((time.time() - t0) * 1000)})
+            for ask in TALK_LOOK if self.talk else ():
+                t0 = time.time()
+                got = talk_shown(web_send(base, ask, 300))
+                self.reminded.setdefault('look', []).append({'said': ask, 'reply': got['reply'], 'ms': round((time.time() - t0) * 1000)})
         except Exception as e:                          # noqa: BLE001  比的時候寫出來
             self.reminded['error'] = f'{type(e).__name__}: {e}'
 
     def finish(self) -> None:
         self.done.set()
-        self.join(timeout=90)
+        self.join(timeout=TALK_WAIT if self.talk else 90)
         if self.saying:
             self.saying.join(timeout=90)
 
@@ -2079,11 +2111,13 @@ def against_web(run_dir: Path, meta: dict, page: dict) -> dict:
             f'網頁跟著跑：說「{reminded["said"]}」要{"" if talk else "叫 AI、"}挑到 {REMIND_AT}（{json.dumps(card or reminded, ensure_ascii=False)[:160]}）']
         if talk:                                          # 〈說提醒〉規則 5：設在在追的那一包、AI 回覆後面有還沒按的那一句
             problems += [] if reminded.get('tracked') == [meta['package']] else [f'用一般的話設提醒：在追的要只有送的那一包，是 {reminded.get("tracked")}']
-            problems += [] if 'ask' in (reminded.get('shown') or []) and reminded['shown'][-2:] == ['reply', 'note'] else [
-                f'用一般的話設提醒：先有「對嗎？」、AI 回覆完接著還沒按的那一句，是 {reminded.get("shown")}']
+            shown_to, told_so = reminded.get('shown') or [], '才開始等' in (reminded.get('reply') or '')          # 照手冊做的：還要按「對」寫在回覆裡；AI 自己回的，程式在下面補那一句
+            problems += [] if 'ask' in shown_to and (shown_to[-2:] == ['reply', 'note'] or shown_to[-1] == 'reply' and told_so) else [
+                f'用一般的話設提醒：先有「對嗎？」、回覆裡或下面要說還沒按，是 {shown_to}']
             kept = talk_record(folder, reminded['said'])      # 一句話一份（待辦 #114）：最後那一則回覆與這一句的每一筆過程串在同一行
             problems += [] if kept.get('reply') == reminded.get('reply') and {'gate_jobs', 'domain_jobs', 'remind_jobs'} <= set(kept.get('jobs') or {}) else [
                 f'用一般的話設提醒：一句話一份要剛好一行、寫著最後那一則回覆與第一關、領域 session、提醒的編號，是 {json.dumps(kept, ensure_ascii=False)[:160]}']
+            problems += [f'真的網頁上問：{x}' for x in talk_asked(folder, reminded.get('asks') or [])]
         problems += [] if said and said[1]['text'].endswith(f'｜你說：「{reminded["said"]}」') else [
             f'提醒 {REMIND_AT} 要附上你說的那一句：{said[1]["text"] if said else "沒有這一則"}']
     if last is None or last['status'] != 'done' or (saved and last['line'] != saved[-1]['line']):
@@ -2231,7 +2265,8 @@ def cmd_run(args) -> None:
         f'取消的不說、過了才點的直接說幾點到；網頁跟著跑：每 {TRACK_POLL} 秒問一次、問了 {tw["polls"]} 次，'
         f'每一步從事件到網頁的狀態最慢 {web_worst} 秒、完成 {tw["done_lag"]} 秒、'
         + (f'用一般的話「{TALK_SAY}」（{args.talk}，從說到回覆完 {tw["reminded"].get("ask_ms")} ms；回覆：{tw["reminded"].get("reply")!r}，'
-           f'接著：{tw["reminded"].get("note")!r}）設的' if args.talk else
+           f'接著：{tw["reminded"].get("note")!r}；再照手冊的每一節問：'
+           + '｜'.join(f'「{a["said"]}」{a["ms"]} ms {a["reply"]!r}' for a in (tw['reminded'].get('asks') or []) + (tw['reminded'].get('look') or [])) + '）設的' if args.talk else
            f'用說的「{REMIND_SAY}」（{args.say}，{tw["reminded"].get("ask_ms")} ms 給「對嗎？」）設的' if args.say else '點的')
         + f'「{REMIND_AT}」提醒 {tw["remind_lag"]} 秒，每一次都跟存檔一樣；問現況：重播每一秒問車 {st["robots"]} 次、問那一包 {st["package"]} 次，'
         f'都跟同一秒的位置與追蹤一樣，跑的時候問了 {len(st["live"]["asked"])} 次（技能的腳本最慢 '

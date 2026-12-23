@@ -13,7 +13,7 @@ import os
 import re
 from datetime import datetime
 
-from . import knowledge
+from . import handbook, knowledge
 from .config import HANDBOOK_NAME
 
 _LINE = re.compile(r"\[([^\]]*)\] \[(\d+(?:\.\d+)?)\] \[([^\]]*)\]:(?: (.*))?")      # toolkit 錄的 log 一行
@@ -133,11 +133,14 @@ def _applies(text, where, label="適用"):
 
 def parse(text, path=""):
     """一份手冊 → ([一節一個 {"title", "applies", "explain", "ends", "steps", "advice", "path"}], [寫錯的地方])。explain：「- 說明：」那一行；
-    ends：「- 結束：」那一行（選填，寫法同適用：這一類事件結束時記的代碼與欄位；人問的時候程式照它算每一次多久結束，agent_core/asked.py）。"""
+    ends：「- 結束：」那一行（選填，寫法同適用：這一類事件結束時記的代碼與欄位；人問的時候程式照它算每一次多久結束，agent_core/asked.py）。
+    同一本手冊的「人問的事」那幾節（handbook.py）跳過。"""
     books, problems = [], []
     for block in re.split(r"(?m)^## ", text)[1:]:
-        lines = block.split("\n")
+        lines = re.split(r"(?m)^# ", block)[0].split("\n")          # `# ` 開頭的是給人看的（寫法）：一節到那裡為止
         title = lines[0].strip()
+        if any(ln.startswith(handbook.MARK) for ln in lines):
+            continue
         try:
             book = {"title": title, "path": path, "applies": [], "explain": "", "ends": [], "steps": [], "advice": []}
             tables, cur = [], []

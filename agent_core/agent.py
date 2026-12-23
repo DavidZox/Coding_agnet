@@ -183,6 +183,9 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         self._roster_quiet = {}
         self._task_looked = ""      # 交給領域 session 時另外寫的「名字是什麼」（先查到的；沒經過第一關、沒有名字是空的）
         self._task_sides = None     # 這一句說到兩個地方的東西（gate._gate_sides 的結果）：領域 session 核對出處用
+        self._task_home = None      # 第一關只挑了一個領域：{domain, found, lost, whole}——領域 session 先照那個領域的手冊做（domain_session._book）
+        self._book_done = None      # 這一回合照手冊做、直接回給人了：{domain, goal, asks, tried}——答案下面的「不是問這個」用（gate.book_button）
+        self._task_tried = None     # 人按了「不是問這個」：剛剛照手冊那一次的經過，交給領域 session（它的【上一次的經過】）
         # 說過的話是幾點查的（〈時效〉；gate.told_add）：{回覆: {at: 秒, domain: 哪個領域查的}}，只記會變的；_told_from 是這一則照的那幾行的（照先前的答時第一關設）
         self._told = {}
         self._told_from = None

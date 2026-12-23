@@ -217,10 +217,11 @@ GATE_JOBS_DIRNAME = "gate_jobs"
 CASES_DIRNAME = "cases"               # 一句話一份（cases.py；待辦 #114）：logs/<CASES_DIRNAME>/<年月>.jsonl 與有問題的整包過程，不刪
 GATE_JOBS_KEEP = int(os.environ.get("AGENT_GATE_JOBS_KEEP", "500"))
 # 名單（roster.py；框架討論紀錄〈先查〉）：每一句在 AI 看到之前，先查各領域的系統現在有沒有人說的名字——網頁的一個路由最多等幾秒；等滿了還讀不到的
-# （系統沒開、連不到），接下來這幾秒的話不再等它；對不到時照實說現在有哪些，每一種最多列幾個（資源與版面的上限）
+# （系統沒開、連不到），接下來這幾秒的話不再等它；對不到時照實說現在有哪些，每一種最多列幾個；一個名字查一次的技能，一句最多查幾個名字（資源與版面的上限）
 ROSTER_WAIT_SEC = 1.0
 ROSTER_RETRY_SEC = 30.0
 ROSTER_SHOW = 5
+ROSTER_ASK_MAX = 3
 TOLD_KEEP = 50                  # 說過的話是幾點查的（〈時效〉；gate.told_add）：最多記幾則
 GATE_RECENT_RESULTS = 3
 GATE_DIALOG_LINES = 6
@@ -237,7 +238,7 @@ PICKS_MAX = 4
 PICK_REASON_CHARS = 200
 # 一個領域一個資料夾（skills_system/<領域>/；框架討論紀錄〈領域手冊〉，使用者 2026-12-22 同意集中）：檔名固定，程式在每個領域的資料夾找同一個檔名
 # （knowledge.files），新的領域放一樣的檔名就讀得到。
-# - 領域手冊：這個領域的事該怎麼做，一件事一節。現在是「推來的事件」那一部分（排查手冊：推來的事件先照它查，playbook.py）
+# - 領域手冊：這個領域的事該怎麼做，一件事一節。兩部分：「推來的事件」（排查手冊：推來的事件先照它查，playbook.py）、「人問的事」（人用說的問、請它做的，handbook.py）
 # - 知識拓樸：資料地圖（有哪些東西、記在哪、欄位的意思、跟誰有關，datamap.py）、流程卡（一個流程每一步等哪一筆紀錄，flowcards.py）、
 #   字典（讀法檔的 track 寫檔名）
 # - 從哪裡讀：讀法檔 <服務>.service.json（skills_system/scripts/_api_common.py 的 service_files）
@@ -299,6 +300,7 @@ BACKGROUND_NOTICES = 3
 DOMAIN_UNREACHABLE_MARKS = ("無法連線到 Docker daemon",)
 DOMAIN_GAP_CHECKS_MAX = 2     # 回報裡還沒查清楚的地方最多看幾次（第一次回報、交回之後的下一次：往下一層；gaps.py，框架討論紀錄第 56 輪）
 DOMAIN_SYNTAX_LINES = 3
+HANDBOOK_SHOW_LINES = 12      # 照領域手冊做的回答下面，每一步附系統查到的原文最多幾行（給人看的版面；全文在 #編號）
 DOMAIN_MODEL = os.environ.get("AGENT_DOMAIN_MODEL", "").strip()   # 領域 session 用的模型（空＝主對話的模型）
 # 模型的硬限制（agent_core/limits.py；框架討論紀錄第 2 節〈硬限制第二輪（定案）〉）：哪個模型有哪幾條，照做事的那個模型（領域 session 的模型）。
 # 根據設計筆記 2.122：e4b 在真實專案「好幾個檔案裡的數量」6 次 ×5 題做對 14、做錯 15；e4b 用完 10 步 9 次都沒過。26b 擋哪一種都是擋掉的做對比做錯多，不設。

@@ -709,8 +709,8 @@ def t_status():
         assert got['problems'] == [], got['problems']
         assert {k: got[k] for k in ('seconds', 'robots', 'package', 'before', 'done', 'no_web', 'no_moving')} == {
             'seconds': 281, 'robots': 562, 'package': 260, 'before': 21, 'done': 20, 'no_web': 0, 'no_moving': 0}, got
-        assert got['examples']['robot_on_road'] == f'[PASS] amr_07 現在在哪（網頁的資料是 {hms(100)} 的）\n{road}\n還要多久：照排程約 22 秒後到 p0 號點「取貨甲」（{hms(122)}）。', got['examples']
-        assert got['examples']['package_done'] == f'[PASS] 「S1 模擬」已經走完（事件讀到 {hms(260)}）\n{last}\n{done}', got['examples']
+        assert got['examples']['robot_on_road'] == f'[PASS] amr_07 現在在哪（網頁的資料是 {hms(100)} 的）\n{road}\n還要多久：照排程約 22 秒後到 p0 號點「取貨甲」（{hms(122)}）。\n連線：在線（系統收得到它的狀態）。', got['examples']
+        assert got['examples']['package_done'] == f'[PASS] 「S1 模擬」已經走完（事件讀到 {hms(260)}）\n{last}\n做完了沒：做完了（{hms(260)}），做的車是 amr_07。\n誰送的、幾點送的：紀錄裡沒有寫是誰，{hms(20)}。\n{done}', got['examples']
         # 答錯了各指出：車的句子還是編號、開頭沒寫網頁的資料時間、背景還沒開始追就對到那一包、走完的通知少了、走著的那一行跟背景不一樣
         for change, want in ((lambda g, t: {**g, 'say': g['say'].replace('「S1 模擬」', 'WP_0815')} if g.get('say') else g, '問 amr_07：要'),
                              (lambda g, t: {**g, 'text': g['text'].replace('（網頁的資料是', '（')} if g['kind'] == 'robot' else g, '問 amr_07：要'),
@@ -1096,10 +1096,27 @@ def t_web():
             assert len(bad) == 1 and bad[0].startswith('用一般的話設提醒：一句話一份要剛好一行'), (rows, bad)
         kept(line)
         for change, want in (({'tracked': [meta['package'], 'pk-別的']}, '用一般的話設提醒：在追的要只有送的那一包'),
-                             ({'shown': ['reply', 'ask', 'reply']}, '用一般的話設提醒：先有「對嗎？」、AI 回覆完接著還沒按的那一句'),
-                             ({'shown': ['reply', 'note']}, '用一般的話設提醒：先有「對嗎？」、AI 回覆完接著還沒按的那一句')):
+                             ({'shown': ['reply', 'ask', 'reply']}, '用一般的話設提醒：先有「對嗎？」、回覆裡或下面要說還沒按'),
+                             ({'shown': ['reply', 'note']}, '用一般的話設提醒：先有「對嗎？」、回覆裡或下面要說還沒按')):
             bad = sim.against_web(run, meta, {**page, 'reminded': {**talk, **change}})['problems']
             assert len(bad) == 1 and bad[0].startswith(want), (change, bad)
+        # 照領域手冊做的：還要按「對」寫在回覆裡，下面沒有另一句；接著每一節各問一句——照那一節做、記的跟回的一樣、做不到的直接說
+        said = '問你：「我會在 第 2 站到站 時提醒你。對嗎？」——你在輸入框上面按了「對」才開始等。'
+        asked = [{'section': s, 'said': q, 'reply': '現在做不到：只能看。' if s == '要改調度系統的' else f'（{q}的回答）', 'ms': 2000} for s, q in sim.TALK_ASKS]
+        rows = [{'id': str(k), 'kind': 'turn', 'said': a['said'], 'reply': a['reply'], 'book': [a['section'] + '（那一節）'], 'flags': [], 'jobs': {}} for k, a in enumerate(asked)]
+        whole = {**talk, 'shown': ['reply', 'ask', 'reply'], 'reply': said, 'note': '', 'asks': asked}
+        kept({**line, 'reply': said}, *rows)
+        assert sim.against_web(run, meta, {**page, 'reminded': whole})['problems'] == [] and len({s for s, _ in sim.TALK_ASKS}) == 5
+        # 那一包正在追：問它到哪的照「在追的」那一則答也對；可是每一節至少有一句照手冊做
+        for k, want in ((1, []), (0, ['真的網頁上問：〈車在哪〉沒有一句照手冊做'])):
+            kept({**line, 'reply': said}, *[{**r, 'book': [], 'action': '照地圖回'} if n == k else r for n, r in enumerate(rows)])
+            assert sim.against_web(run, meta, {**page, 'reminded': whole})['problems'] == want
+        for k, change, want in ((1, {'book': ['手冊沒有']}, "手冊的節是 ['手冊沒有']"), (1, {'flags': ['查不到']}, "標了 ['查不到']"), (2, {'reply': '別的'}, '回覆跟記的不一樣')):
+            kept({**line, 'reply': said}, *[{**r, **change} if n == k else r for n, r in enumerate(rows)])
+            bad = sim.against_web(run, meta, {**page, 'reminded': whole})['problems']
+            assert len(bad) == 1 and bad[0] == f'真的網頁上問：問「{asked[k]["said"]}」：{want}', bad
+        kept({**line, 'reply': said}, *[{**r, 'reply': '取消好了。'} if r['said'] == '把 S1 取消' else r for n, r in enumerate(rows)])
+        assert sim.talk_asked(run / 'tracking_web', [{**asked[-1], 'reply': '取消好了。'}]) == ['問「把 S1 取消」：沒有說做不到']
     with tempfile.TemporaryDirectory() as tmp:          # sim.Page 那一條線：複製的專案開得起網頁、打得進「/track」，讀不到資料庫照實回、停得掉
         keep = {k: os.environ.get(k) for k in ('PGSERVICEFILE', 'PGPASSFILE')}
         os.environ['PGSERVICEFILE'], os.environ['PGPASSFILE'] = str(Path(tmp) / 'none.conf'), str(Path(tmp) / 'none')   # 離線：連線設定檔不存在

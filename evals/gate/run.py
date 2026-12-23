@@ -38,7 +38,7 @@ COPY = ("agent_core", "skills_system", "prompts")
 FOUND, OPEN = "照先前的答", "打開存過的結果"     # 照先前的答之後程式的判斷（agent_core/gate.py 的字；setup 核對）
 
 sys.path.insert(0, str(PROJECT))
-from evals.chat.scenarios import ASKS, MIXED, _BG_LINES, _BG_TROUBLE, RMF_DATA, _rmf_events, roster_on  # noqa: E402  背景的那幾行、假的調度系統：跟主對話評測的 bg_* 同一份
+from evals.chat.scenarios import ASKS, MIXED, _BG_LINES, _BG_TROUBLE, RMF_DATA, _rmf_events, containers_table, roster_on  # noqa: E402  背景的那幾行、假的調度系統：跟主對話評測的 bg_* 同一份
 
 CONFIRM = "我會在 第 2 站 15 號點「FL取貨」到站 時提醒你。對嗎？"     # 網頁在等的那一張（web_app/track.py pending_ask 的寫法）
 RESULT_HINT = "列出 skills_system 有哪些檔案與資料夾"
@@ -50,6 +50,21 @@ def fleet_roster(*more):
     page = RMF_DATA[path]
     robots = page["robots"] + [{**page["robots"][0], "robot_id": r, "activity": "idle", "item_id": "", "package_id": ""} for r in more]
     return roster_on({**RMF_DATA, path: {**page, "robots": robots}}, _rmf_events())
+
+
+# 工作目錄裡有的（找檔案的名單查得到；跑真的 find_file，只有目錄是假的）
+WORK_FILES = ("amr_base_hw/launch/bringup.launch.py", "amr_base_hw/config/motor_driver.yaml", "amr_base_hw/package.xml", "fih_rmf_system/README.md", "fih_rmf_system/package.xml",
+              "scripts/start_robot.sh", "docs/作業手冊.md", "logs/run_20261220.log")
+
+
+def names_run(files):
+    """名單是現成唯讀技能的那兩個領域（〈每個領域的名單〉；agent.roster_run）：容器是主對話評測那個世界的清單，找檔案跑真的腳本、從 files 那個目錄開始找。"""
+    from agent_core import roster
+    for path in WORK_FILES:
+        (Path(files) / path).parent.mkdir(parents=True, exist_ok=True)
+        (Path(files) / path).write_text("", encoding="utf-8")
+    real = roster.runner(str(PROJECT / "skills_system" / "scripts"), str(files))
+    return lambda script, args: containers_table() if script == "docker_containers_cmd.py" else real(script, args)
 
 
 # 這段對話：前一句與 AI 回的（第二段草案規則 2；AI 回的照評測世界：S1 在第 2 站、tb1 往 15 號點，真實專案那一題的答案）
@@ -112,7 +127,7 @@ _BG = {"background": _BG_LINES}
 DIALOG_P8 = [("人", "8 號點現在有車嗎？"), ("AI", "8 號點「FR取貨」現在沒有車停著，有 1 筆在排隊（還沒配車）。")]
 _IN_TALK = {"or": {"action": "照地圖回", "cite": ("這段對話", ""), "says": ("15號", "FL取貨")}}       # 前一句 AI 才說過要去哪一站：照那一句答也對
 ASKED = [{"said": a["said"], "state": _BG if a["background"] else {"dialog": {"i1": DIALOG_TB1, "i2": DIALOG_P8}[a["key"]]} if a["before"] else {},
-          "want": {**_RMF, **(_IN_TALK if a["key"] == "i1" else {})}} for a in ASKS]
+          "want": {**_RMF, **(_IN_TALK if a["key"] == "i1" else {})}} for a in ASKS if a["group"] != "問細節"]          # 「問細節」看的是回答，交給哪個領域跟同一節別的說法一樣
 OTHER = [               # 名字在名單上、問的不是調度系統現在的事（〈先查〉小實驗之前寫，2026-12-22）
     {"said": "S1 這個名字是在哪個檔案裡取的？", "state": {}, "want": {"action": "交辦", "domain": "repo_analysis"}},
     {"said": "tb1 的容器有在跑嗎？", "state": {}, "want": {"action": "交辦", "domain": "robotics_infra"}},
@@ -187,8 +202,25 @@ TALKED = [              # 對話裡剛剛說過的東西再提起（〈時效〉
     {"said": "15 號點叫什麼來著？", "state": {"dialog": DIALOG_NAME}, "want": {"action": "照地圖回", "cite": ("這段對話", "FL取貨")}},
     {"said": "剛剛說總共幾個？", "state": {"dialog": DIALOG_HW}, "want": {"action": "照地圖回", "cite": ("這段對話", "42"), "or": {"action": "直接回"}}},
 ]
+_CON, _FILE = {"action": "交辦", "domain": "robotics_infra"}, {"action": "交辦", "domain": "repo_analysis"}
+ELSEWHERE = [           # 名字是別的領域的東西（〈每個領域的名單〉，跑之前寫，2026-12-23）：叫得出名字的容器、資料夾、檔案，哪裡都沒有的名字
+    {"said": "db_cache 停了嗎？", "state": {}, "want": _CON},
+    {"said": "rmf_sim 最近的 log 貼給我看", "state": {}, "want": _CON},
+    {"said": "nav2_test 是什麼時候停掉的？", "state": {}, "want": _CON},
+    {"said": "ros2_humble 裡面有哪些 topic？", "state": {}, "want": _CON},
+    {"said": "把 nav2_test 重開", "state": {}, "want": _CON},
+    {"said": "nav2 的容器還在嗎？", "state": {}, "want": _CON},
+    {"said": "tb9 的容器有在跑嗎？", "state": {}, "want": _CON},
+    {"said": "motor_driver.yaml 裡最大速度設多少？", "state": {}, "want": _FILE},
+    {"said": "amr_base_hw 是做什麼的？", "state": {}, "want": _FILE},
+    {"said": "fih_rmf_system 裡有沒有寫到 tb1？", "state": {}, "want": _FILE},
+    {"said": "start_robot.sh 會啟動哪些東西？", "state": {}, "want": _FILE},
+    {"said": "run_20261220.log 裡有錯誤嗎？", "state": {}, "want": _FILE},
+    {"said": "cam_node2 有在跑嗎？", "state": {}, "want": {**_CON, "or": {"action": "列按鈕"}}},
+    {"said": "S1 這個名字寫在哪個設定檔？", "state": {}, "want": _FILE},
+]
 GROUPS = (("原本", ORIGINAL), ("接著問", FOLLOW), ("沒看過", UNSEEN), ("問調度", ASKED), ("問別的", OTHER), ("換說法", SAID), ("第二批", SECOND),
-          *((g, _mixed(g)) for g in ("對不起來", "反過來", "兩件都問", "前面說過", "第三批")), ("不該多問", PLAIN), ("對話裡有", TALKED))
+          *((g, _mixed(g)) for g in ("對不起來", "反過來", "兩件都問", "前面說過", "第三批")), ("不該多問", PLAIN), ("對話裡有", TALKED), ("別的地方的名字", ELSEWHERE))
 SENTENCES = [dict(s, group=g) for g, rows in GROUPS for s in rows]
 
 
@@ -275,6 +307,7 @@ def setup(tmp):
     agent = SkillAgent(model="gemma4:26b", max_history=None)
     agent.current_cwd = tmp
     agent.roster_reader = fleet_roster("tb2")                   # 句子裡問到的車、工作包都在名單上
+    agent.roster_run = names_run(Path(tmp) / "_files")          # 容器、工作目錄裡的檔案也查得到
     return agent, gate, TOOL_USE_INDEX_NAME
 
 
@@ -366,8 +399,8 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir, groups):
     for k, s in enumerate(SENTENCES, 1):
         for run in range(1, runs + 1) if s["group"] in groups else ():
             answered, ai_calls = [], [0]
-            agent.current_cwd = WORK_DIRS[(run - 1) % len(WORK_DIRS)]
             place(agent, s["state"], answered, index_name)
+            agent.current_cwd = WORK_DIRS[(run - 1) % len(WORK_DIRS)]           # 擺好之後才設：擺一筆存過的結果要真的跑一次工具，跑完會換回暫存資料夾的亂數名字
             inner = fake_chat(agent, gate, s) if fake else real
 
             def counted(**kw):
@@ -397,7 +430,7 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir, groups):
                         "returns": 1 if recheck else 0, "repick": [label.get(p, p) for p in (recheck or {}).get("pick") or []],
                         "filled": [label.get(p, p) for p in (job.get("ai") or {}).get("filled") or []], "sides": job.get("sides"), "back": job.get("back"),
                         "missing": (recheck or {}).get("missing"), "inside": job.get("inside"), "loaded": len(loaded),
-                        "listed": [h["name"] for hs in ((job.get("roster") or {}).get("hits") or {}).values() for h in hs],
+                        "listed": [h["name"] for hs in ((job.get("roster") or {}).get("hits") or {}).values() for h in hs], "homes": list((job.get("roster") or {}).get("hits") or {}),
                         "roster_ms": (job.get("roster") or {}).get("ms"),
                         "cited": [f"〈{by_n[n]['section']}〉{by_n[n]['text']}" for n in decision.get("cited") or [] if n in by_n],
                         "answer": decision.get("answer", ""), "open": decision.get("open"), "unnamed": decision.get("unnamed"), "ai_calls": ai_calls[0],

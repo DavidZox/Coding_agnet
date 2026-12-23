@@ -118,7 +118,8 @@ class Service:
                         "more": max(0, len(choices) - TRACK_CHOICES_MAX)}
             if problem:
                 return {"problem": problem}
-            say = "、".join(f"往前 {g.hours:g} 小時的紀錄裡，沒有名字或編號對得到「{target}」的{g.thing}" for g in self.groups)
+            say = "、".join(f"現在沒有{target}" if target == tracking.RUNNING + g.thing else
+                           f"往前 {g.hours:g} 小時的紀錄裡，沒有名字或編號對得到「{target}」的{g.thing}" for g in self.groups)
             return {"none": say or "沒有設定要追什麼（讀法檔沒有 track 一節）" + (f"：{self.broken}" if self.broken else "")}
 
     def stop(self, tid):
@@ -339,9 +340,9 @@ def run_track(raw):
     got = service().start(target)
     events = [{"channel": "track", **got}]
     if "started" in got:
-        return f"[PASS] 開始追「{got['name']}」：伺服器在背景每秒讀，網頁上一則進度一直更新；做完、結束、出事另外通知。", events
+        return f"[PASS] 開始追「{got['name']}」：網頁上那一則進度一直更新；做完、結束、出事會另外通知。", events
     if "already" in got:
-        return f"[PASS] 已經在追「{got['name']}」了。", events
+        return f"[PASS] 已經在追「{got['name']}」了，做完、結束、出事會另外通知。", events
     if "choices" in got:
         rows = "\n".join(f"- {c['text']}" for c in got["choices"]) + (f"\n（還有 {got['more']} 個沒列）" if got["more"] else "")
         return f"[PASS] 「{target}」對到 {len(got['choices']) + got['more']} 個，列成按鈕給使用者點一個（點了才開始追）：\n{rows}", events
@@ -363,12 +364,12 @@ def run_remind(raw):
     events.append({"channel": "track", "ask": card})
     pick = card.get("pick")
     if pick and card.get("already"):
-        return f"[PASS] 「{pick['text']}」已經到了（{card['already']}），不用等；給使用者看了。", events
+        return f"[PASS] 「{pick['text']}」已經到了（{card['already']}），不用等。", events
     if pick:
-        return (f"[PASS] 給使用者看了一張：「我會在 {pick['text']} 時提醒你。對嗎？」——使用者按了「對」才開始等"
-                f"（{card['by']}挑的；不對的話使用者點下面列的別的時機）。", events)
+        return (f"[PASS] 問使用者：「我會在 {pick['text']} 時提醒你。對嗎？」——使用者在輸入框上面按了「對」才開始等"
+                f"（{card['by']}挑的；不是這個時機就點下面列的別的）。", events)
     if card.get("whole"):
-        return f"[PASS] {card['none']}；給使用者看了，照實告訴使用者。", events
+        return f"[PASS] {card['none']}。", events
     if card.get("others"):
         rows = "\n".join(f"- {o['text']}" for o in card["others"])
         return f"[PASS] {card['none']}；列了還沒到的時機給使用者點一個（點了才開始等）：\n{rows}", events

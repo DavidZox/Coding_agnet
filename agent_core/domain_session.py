@@ -28,6 +28,8 @@
    回報過、被交回之後用到上限或模型沒有回覆的，照最後一次回報收尾（_end）；還沒回報過就用到上限的，先交回一則請它照做到的回報（_cap_report：
    這一輪只能回報，照舊核對、不再交回；回覆不能用的照做到的收尾；框架討論紀錄第 19 步的 (A)）——模型有 cap_ask 這條限制的（config.MODEL_LIMITS）
    不請它回報，照做到的收尾、job 記 limit（硬限制第二輪）。
+領域手冊「人問的事」（handbook.py；框架討論紀錄〈領域手冊〉第二部分）：第一關只挑了一個領域、那個領域的手冊有這一部分時，迴圈之前先照手冊做（_book）——
+AI 從目錄挑每一項是哪一件事 → 程式照那一節做 → AI 用一兩句回答 → 程式核對、附系統查到的原文；手冊沒有、挑不出來的才進迴圈（AI 看到的字跟沒有手冊時一樣）。
 確認關卡：會改狀態的工具停下來（need_user），主 session 轉問使用者，resume 接回同一步；拒絕就把 [DENIED] 交給它接著做；cancel 照做到的收尾。
 使用者這一句話裡拒絕過的技能（這個 job 的步驟、同一回合之前的交辦：start 的 denied）再選、又是要問的寫法：不問、不執行，直接記成拒絕（_denied_again）。
 回覆不是 JSON 或空的重問一次；寫到字串上限被截斷的不執行、重問一次。對話太長時，送給模型的那一份把舊的結果換成存檔編號（存著的對話不動）。
@@ -40,13 +42,13 @@ import re
 import time
 
 from skills_system.scripts import _results_common
-from . import answers, composite, gaps, limits, prompt_files, skill_spec
+from . import answers, composite, gaps, handbook, limits, prompt_files, skill_spec
 from .config import (DOMAIN_GAP_CHECKS_MAX, DOMAIN_JOBS_DIRNAME, DOMAIN_JOBS_KEEP, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESELECT_MAX,
-                     DOMAIN_STEPS_MAX, DOMAIN_SYNTAX_LINES, DOMAIN_TURNS_MAX, DOMAIN_UNREACHABLE_MARKS, GUARD_DENIED_TAG, NUM_CTX, REPLY_ARGS_CHARS,
+                     DOMAIN_STEPS_MAX, DOMAIN_SYNTAX_LINES, DOMAIN_TURNS_MAX, DOMAIN_UNREACHABLE_MARKS, GUARD_DENIED_TAG, HANDBOOK_SHOW_LINES, NUM_CTX, REPLY_ARGS_CHARS,
                      REPLY_THOUGHT_CHARS, TOKEN_THRESHOLD, TOOL_RESULT_TOKEN_THRESHOLD, TOOL_SUMMARY_DEFAULT)
 from .jobstore import JobStore
 from .protocol import CANNOT, no_answer, parse_answers, tool_result_message
-from .schemas import DOMAIN_REPLY_CHARS, domain_form_schema, domain_session_schema
+from .schemas import DOMAIN_REPLY_CHARS, domain_form_schema, domain_session_schema, handbook_answer_schema, handbook_pick_schema
 from .turn import _content_for_context
 
 STATES = ("domains", "skill", "report")
@@ -70,6 +72,11 @@ _LABEL = re.compile(r"^【[^】]{1,20}】\s*(?:（[^）]{0,60}）)?\s*")
 def _s(key, /, **fields):
     """prompts/domain/session.md 的一則。"""
     return prompt_files.load("domain/session.md", key, **fields)
+
+
+def _h(key, /, **fields):
+    """prompts/domain/handbook.md 的一則。"""
+    return prompt_files.load("domain/handbook.md", key, **fields)
 
 
 def _tail_marks(args):
@@ -132,6 +139,11 @@ def parse_form(raw, params=None):
     return out
 
 
+def book_asks(job):
+    """照領域手冊做的（_book）：用了哪幾節（好幾份同一節只列一次）；沒有翻手冊、手冊沒有是 []。"""
+    return list(dict.fromkeys(p["ask"] for p in (job.get("book") or {}).get("parts") or []))
+
+
 def steps_text(job):
     """每一步的一行（主 session 再交辦時的「上一次的經過」、評測的紀錄）。"""
     return "；".join(f"{st['skill']}（{st['how']}）→ {st['status']}" for st in job.get("steps") or []) or "沒有用技能"
@@ -174,7 +186,7 @@ class DomainSession:
 
     # ---------------------------------------------------------------- 進入點
     def start(self, question, goal, items, previous=None, attempt=1, earlier=None, background=None, constraints=None, dropped=None, added=None,
-              denied=None, known=None, allowed=None, given=None, own=None, looked="", sides=None):
+              denied=None, known=None, allowed=None, given=None, own=None, looked="", sides=None, home=None):
         """items：要回答的項目——每一項是使用者的原話（orchestrator 核對過；框架討論紀錄第 27 輪）。previous：同一個問題之前交辦的經過
         （[{"n", "job", "status_text", "note", "steps"}]，orchestrator 從這一回合的紀錄取）。earlier：這一則之前的對話（[{"user", "reply"}]，
         orchestrator._earlier_turns）→【前文】（_context；框架討論紀錄第 28 輪）。background、constraints：使用者說明的背景與要求的限制
@@ -190,7 +202,9 @@ class DomainSession:
         寫明不用做（_first）。
         looked：系統先查到這件事裡的名字是什麼（gate._gate_names；〈先查〉）→ 第一則多一段；那幾個名字的全名填參數、寫回答都算有根據（sources、_allowed），
         提煉長輸出時也看得到（_anchor）。
-        sides：這一句說到兩個地方的東西（gate._gate_sides 的 {home, other, names, words…}；〈再確認〉）→ 回報時核對出處是不是那個東西的（_other_source）。"""
+        sides：這一句說到兩個地方的東西（gate._gate_sides 的 {home, other, names, words…}；〈再確認〉）→ 回報時核對出處是不是那個東西的（_other_source）。
+        home：第一關只挑了一個領域時的 {domain, found: 這一句的名字在它名單上是什麼 [{name, what, kind}], lost: 說了、名單上沒有的名字, other: 又說到別的領域管的東西時 {words: 那幾個字, text: 那是哪裡管的}}（gate._gate_apply）→ 那個領域的手冊
+        有「人問的事」就先照手冊做（_book）；沒給就直接進迴圈。"""
         jid = self.store.new_id()
         self.store.prune(DOMAIN_JOBS_KEEP)
         job = {"id": jid, "kind": "domain", "status": "running", "created": _now(), "updated": _now(), "cwd": self.agent.current_cwd,
@@ -199,7 +213,7 @@ class DomainSession:
                "added": list(added or []), "attempt": attempt, "denied_before": list(denied or []), "known": list(known or []),
                "given": [f"{h}　{b}" for h, b in answers.given_lines(given)], "own": own or {}, "looked": looked or "", "sides": sides,
                "previous": list(previous or []), "earlier": list(earlier or []), "context": None, "domains": [], "picks": [], "unreachable": {}, "messages": [], "steps": [], "turns": 0, "form": None, "forms": 0,
-               "blocked": [], "sources": "", "need_user": None, "asked": [], "nudged": False, "answers": [], "problems": {}, "result": None}
+               "blocked": [], "sources": "", "need_user": None, "asked": [], "nudged": False, "answers": [], "problems": {}, "result": None, "book": None}
         job["system"] = self._system()
         job["context"] = self._context(job)
         job["messages"].append({"role": "user", "content": self._first(job)})
@@ -207,7 +221,192 @@ class DomainSession:
                                    + ([job["context"]["text"]] if job["context"] else []))
         self.store.save(job)
         self._note(jid, f"🧭 領域 session 開始：{job['goal'][:80]}")
-        return self._loop(job)
+        done = self._book(job, home) if home and (self.reg["domains"].get(home["domain"]) or {}).get("asks") else None
+        return done or self._loop(job)
+
+    # ---------------------------------------------------------------- 領域手冊：人問的事
+    def _book(self, job, home):
+        """照領域手冊「人問的事」做（handbook.py）→ 做完的 job；手冊沒有（或寫了要自己查）、挑不出來、要做的太多的回 None（照原來的迴圈做，AI 看到的字跟沒有手冊時一樣）；
+        照做了卻沒拿到（讀不到、連不到）的也回 None：真的不行就開放，做過的那幾步與原因留在對話裡，接著用別的技能找。名單讀得到、上面沒有他說的名字（home 的 lost、whole）不算：沒有就是答案。
+        ① _book_pick：AI 挑每一項是哪一件事；② 程式照那一節一步一步做（_tool：跟迴圈裡用工具同一條路，前一步沒做成就不做後面的）；③ _book_answer：AI 用一兩句回答、程式核對，
+        沒過的只給人看系統查到的原文。經過記在 job 的 book：home、listed（列了哪幾節）、picks、whats（AI 寫的問的是哪一個東西）、thought、parts（每一份：節、第幾項、第幾步、AI 寫的、核對沒過的原因）、none（為什麼照原來的做）、
+        reply（給人看的那一則）、said（其中 AI 寫的與「做不到」那一句；評測只判這一段）。"""
+        d = self.reg["domains"][home["domain"]]
+        book = job["book"] = {"home": home, "listed": [], "picks": [], "whats": [], "thought": "", "parts": [], "none": "", "reply": "", "said": ""}
+        picks = self._book_pick(job, d)
+        plan = handbook.plan(d["asks"], picks, job["items"], home["found"], home["lost"], whole=self.agent.background_spec) if picks else []
+        todo = [s for g in plan for s in g["steps"]]
+        if plan and len(todo) > DOMAIN_STEPS_MAX:
+            book["none"] = f"要做 {len(todo)} 步，超過上限"
+        elif plan and any(self.agent.guard_check({"action": self._action(skill, args)}) for skill, args, _ in todo):
+            book["none"] = "有要使用者確認的動作"
+        if not plan or book["none"]:
+            self._note(job["id"], f"🧭 手冊沒有這一件事（{book['none'] or '挑不出來'}）：照技能清單自己查")
+            self.store.save(job)
+            return None
+        job["domains"] = [home["domain"]]
+        for g in plan:
+            part = {"ask": g["ask"]["name"], "cannot": g["ask"]["cannot"], "items": g["items"], "steps": [], "failed": None, "text": "", "problems": [],
+                    "act": bool(g["steps"]) and all(self.agent.background_spec(skill) for skill, _, _ in g["steps"])}        # 請它做的事：做了什麼、還要按什麼，技能自己說得最準
+            book["parts"].append(part)
+            self._note(job["id"], f"🧭 照手冊〈{part['ask']}〉")
+            for skill, args, n in g["steps"]:
+                if part["failed"] is not None and n > part["failed"]:        # 前一步沒做成：後面的不做（同一步的別的名字照做）
+                    break
+                st = next((x for x in job["steps"] if (x["skill"], x["args"]) == (skill, args)), None)       # 前面那一份做過一樣的：用它的結果
+                if st is None:
+                    self._tool(job, {"skill": skill, "args": args, "thought": book["thought"], "reply": ""})
+                    st = job["steps"][-1]
+                part["steps"].append(st["n"])
+                if st["status"] == "ERROR" and part["failed"] is None:
+                    part["failed"] = n
+        if any(p["failed"] is not None and not p["act"] for p in book["parts"]) and not (home["lost"] and home["whole"]):
+            book.update(none=f"照手冊〈{'〉〈'.join(book_asks(job))}〉做了，沒有拿到", parts=[])
+            job["domains"] = []
+            self._tell(job, _h("opened"), book["none"] + "：改照技能清單自己查")
+            return None
+        given, told = self._book_answer(job, d), set()
+        for p in book["parts"]:
+            p["show"] = [n for n in p["steps"] if n not in told]          # 兩份都有的那一步（例：都要先追）只寫一次
+            told.update(p["steps"])
+            p["lead"] = self._book_lead(job, p)
+        book["said"] = "\n".join(p["lead"] for p in book["parts"] if p["lead"] and (p["text"] or p["cannot"] or p["act"] or p["failed"] is not None))
+        book["reply"] = "\n\n".join("\n".join([p["lead"]] + self._book_shown(job, p)) for p in book["parts"] if p["lead"])
+        return self._finish(job, "done", note=f"照手冊〈{'〉〈'.join(book_asks(job))}〉做", answered=given)
+
+    def _book_ask(self, job, role, system, user, schema, check):
+        """照手冊做時叫 AI 一次（_book_pick、_book_answer；各自一份短的對話）→ check(物件) 收下的；不能用（丟 ValueError、不是 JSON）附上原因再問一次，還是不行是 None。
+        每次呼叫記進 calls.jsonl（role：pick／answer）。"""
+        msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        model = DOMAIN_MODEL or self.agent.model
+        for _ in range(2):
+            t0, raw, err, got = time.time(), "", None, None
+            try:
+                res = self.agent._timed_chat("domain_book", model=model, messages=msgs, format=schema, options={"temperature": 0.2, "num_ctx": NUM_CTX}, think=False)
+                raw = (res["message"]["content"] or "").strip()
+                got = check(json.loads(raw))
+            except Exception as e:   # noqa: BLE001  叫不到、不是 JSON、核對沒過：再問一次
+                err = str(e) if isinstance(e, ValueError) and not isinstance(e, json.JSONDecodeError) else f"{type(e).__name__}: {e}"
+            self.store.append(job["id"], "calls.jsonl", {"role": role, "model": model, "user": msgs[-1]["content"], "response": raw, "error": err,
+                                                         "ms": round((time.time() - t0) * 1000)})
+            if got is not None:
+                return got
+            again = _h("pick_again", why=err) if role == "pick" else _h("answer_again", problems=err)
+            msgs = msgs + [{"role": "assistant", "content": raw or "（沒有回）"}, {"role": "user", "content": again}]
+        return None
+
+    def _book_pick(self, job, d):
+        """AI 從手冊的目錄挑每一項是哪一件事 → [(第幾項, 節的編號)]；有一項手冊沒有、或兩次都不能用是 None。目錄只列跟這一句的名字有關的節（handbook.menu；有名單上沒有的名字時全部列）。"""
+        book, home, items = job["book"], job["book"]["home"], job["items"]
+        listed = handbook.menu(d["asks"], () if home["lost"] else {h["kind"] for h in home["found"]})
+        none = str(len(d["asks"]) + 1)
+        rows = [_h("menu_line", n=a["id"], name=a["name"], of=_h("menu_of", of="、".join(a["of"])) if a["of"] else "", got=_h("menu_got", got=a["got"]) if a["got"] else "", says=a["says"]) for a in listed]
+        acts = {a["id"]: a for a in listed if a["do"] and all(self.agent.background_spec(skill) for skill, _ in a["do"])}       # 請它做的那幾節
+        known = [_h("name_line", name=h["name"], what=h["what"]) for h in home["found"]] + [_h("say_line", word=w, name=n) for w, n in handbook.spoken(listed, job["question"], {h["kind"] for h in home["found"]})]
+        other = home.get("other")
+        known += [f"- {other['text']}"] if other else []
+        names = _h("names", lines="\n".join(known)) if known else ""
+        user = _h("pick", items="\n".join(f"{k}. {x}" for k, x in enumerate(items, 1)), question=job["question"], context=self._book_context(job), names=names,
+                  menu="\n".join(rows + [_h("menu_none", n=none, none=handbook.NONE)]))
+
+        def check(obj):
+            picks, whats = handbook.accept(obj["picks"], d["asks"], acts, items, home["found"], home["lost"], none, other["words"] if other else ())
+            missing = [k for k in range(1, len(items) + 1) if k not in {p["item"] for p in obj["picks"]}]
+            for k in missing:                   # 沒挑到的一項沒說到名字（「還是停著？」）：接著前一項問的，跟它同一節
+                if any(handbook.said(h["name"], items[k - 1]) for h in home["found"]) or len(missing) == len(items):
+                    raise ValueError(f"第 {'、'.join(map(str, missing))} 項沒有挑")
+                near = min((i for i, _ in picks), key=lambda i: (abs(i - k), i > k))
+                picks += [(k, m) for i, m in picks if i == near]
+            book.update(picks=picks, whats=whats, thought=" ".join(str(obj.get("thought") or "").split()))
+            return picks
+        book["listed"] = [a["name"] for a in listed]
+        of = "、".join(dict.fromkeys(w for a in d["asks"] for w in a["of"]))
+        picks = self._book_ask(job, "pick", _h("pick_system", title=composite.domain_label(d), things=d["things"], of=of, none=handbook.NONE), user,
+                               handbook_pick_schema(len(items), [a["id"] for a in listed] + [none]), check)
+        own = [a["name"] for a in listed if a["open"] and any(m == a["id"] for _, m in picks or [])]          # 手冊寫了要自己查的那幾節
+        if picks is None or own or any(m == none for _, m in picks):
+            book["none"] = "AI 挑的不能用" if picks is None else f"手冊〈{own[0]}〉寫{handbook.OPEN}" if own else f"{handbook.NONE}：{'、'.join(book['whats'])}｜{book['thought']}"
+            return None
+        return picks
+
+    @staticmethod
+    def _book_context(job):
+        """挑與答時附的前文（這一則之前的對話）：同迴圈裡的【前文】那一份。"""
+        return _h("context", turns=job["context"]["shown"]) if job["context"] else ""
+
+    def _book_answer(self, job, d):
+        """照手冊做好了：AI 一份結果用一兩句回答，程式核對（_problems：號碼、名字、時間要在結果裡），沒過的交回一次；還是沒過、或沒有回的那一份不用它寫的
+        （part 的 text 留空，只給人看系統查到的原文）→ 每一項的回答 [{item, status, text, refs}]（報告與主 session 照舊用）。做不到的節、請它做的事（在背景跑的）、
+        有一步沒做成的不問 AI：程式照技能說的寫——給它看錯誤訊息，它會照人問的話編一段（2026-12-23 26b：「15 號點目前處於停止狀態」）。"""
+        steps = {st["n"]: st for st in job["steps"]}
+        for p in job["book"]["parts"]:
+            p["results"] = [(steps[n], self._book_text(steps[n])) for n in p["steps"]]
+        parts = [p for p in job["book"]["parts"] if p["steps"] and not p["act"] and p["failed"] is None]
+
+        asked = ["；".join(job["items"][k - 1] for k in p["items"]) for p in parts]
+
+        def refs(p):
+            return [f"#{r}" for st, _ in p["results"] if st["status"] != "ERROR" for r in st["result_ids"]]
+
+        def check(obj):
+            for a in obj["answers"]:
+                parts[a["part"] - 1]["text"] = handbook.quoted(" ".join(str(a["text"] or "").split()), job["book"]["home"]["found"])
+            wrote = [{"item": n, "status": "answered", "text": p["text"], "refs": refs(p)} for n, p in enumerate(parts, 1)]          # 一份一份核對：照那一份自己的結果
+            why = self._problems(job, wrote, items=asked)
+            for n, p in enumerate(parts, 1):
+                p["problems"] = (why.get(n, []) + (["只寫了名字，沒有回答他問的事"] if handbook.only_name(p["text"], job["book"]["home"]["found"]) else [])) if p["text"] else ["沒有寫"]
+            bad = [f"第 {n} 份：{'；'.join(p['problems'])}" for n, p in enumerate(parts, 1) if p["problems"]]
+            if bad:
+                raise ValueError("\n".join(bad))
+            return True
+        if parts:
+            rows = [_h("part", n=n, items=asked[n - 1], steps="\n".join(_h("step", skill=st["skill"], args=st["args"], result=text) for st, text in p["results"])) for n, p in enumerate(parts, 1)]
+            self._book_ask(job, "answer", _h("answer_system", title=composite.domain_label(d)),
+                           _h("answer", context=self._book_context(job), parts="\n\n".join(rows)).strip(), handbook_answer_schema(len(parts)), check)
+            for p in parts:
+                p["text"] = "" if p["problems"] else p["text"]
+        out = []
+        for k in range(1, len(job["items"]) + 1):
+            mine = [p for p in job["book"]["parts"] if k in p["items"]]
+            texts = [p["text"] or (f"{CANNOT}：{p['cannot']}" if p["cannot"] else " ".join(" ".join(t for _, t in p["results"]).split())) for p in mine]
+            found = [r for p in mine for r in refs(p)]
+            out.append({"item": k, "status": "answered" if found else "not_found", "text": " ".join(texts), "refs": found})
+        for p in job["book"]["parts"]:
+            p.pop("results")
+        return out
+
+    def _book_text(self, st):
+        """一步的結果的原文（存檔的那一份；沒有存成的用第一行）。"""
+        path = self.agent.result_file_path(st["result_ids"][0]) if st["result_ids"] else None
+        return "\n".join(_results_common.read_body(path)[1]).strip() if path else st["head"]
+
+    def _book_lead(self, job, part):
+        """一份給人看的第一段：AI 寫的那一兩句，或「現在做不到：…」。有一步沒做成的由程式寫（查的是「查不到。」、請它做的是「沒有做成。」，後面是技能說的原因）——做完了沒由程式判。
+        請它做的事（在背景跑的）是技能說的每一行。AI 寫的沒過核對（空的）寫「系統查到的：」。要寫的前面那一份都寫過了是空的（那一份不寫）。"""
+        if part["cannot"]:
+            return f"{CANNOT}：{part['cannot']}"
+        steps = [x for x in job["steps"] if x["n"] in part["show"]]
+        bad = [x for x in steps if x["status"] == "ERROR"]
+        if bad:
+            return " ".join(("沒有做成。" if self.agent.background_spec(x["skill"]) else "查不到。") + self._book_rows(x)[0] for x in bad)
+        if part["act"]:
+            return "\n".join(row for x in steps for row in self._book_rows(x))
+        return part["text"] or ("系統查到的：" if steps else "")
+
+    def _book_rows(self, st):
+        """一步的結果給人看的每一行：開頭的標記與寫給 AI 的下一步拿掉，「使用者」換成「你」（技能的話是寫給 AI 的）。"""
+        return re.sub(r"^\[(PASS|ERROR)\]\s*", "", self._book_text(st)).split("下一步：", 1)[0].rstrip().replace("使用者", "你").split("\n")
+
+    def _book_shown(self, job, part):
+        """一份下面附的系統原文（每一步最多 HANDBOOK_SHOW_LINES 行；沒做成的原因、請它做的事第一段寫了，不附）→ [一行]。"""
+        lines = []
+        for n in part["show"]:
+            st = next(x for x in job["steps"] if x["n"] == n)
+            if st["status"] == "ERROR" or part["act"] and part["failed"] is None:
+                continue
+            rows = self._book_rows(st)
+            lines += [f"> {x}" for x in rows[:HANDBOOK_SHOW_LINES]] + ([f"> …（後面還有 {len(rows) - HANDBOOK_SHOW_LINES} 行）"] if len(rows) > HANDBOOK_SHOW_LINES else [])
+        return lines
 
     def resume(self, jid, approve=None):
         """接回停在確認關卡的那一步：同意就照原本的動作執行，不同意就把 [DENIED] 交給模型接著做。"""
@@ -868,11 +1067,12 @@ class DomainSession:
                 return [p for r, p in archives if str(r) in ids]
         return []
 
-    def _problems(self, job, given):
+    def _problems(self, job, given, items=None):
+        """回答的每一項跟引用的結果對不對得起來 → {項目: [說明]}；items：given 照哪幾項寫（沒給是交辦單的項目；照手冊做的一份一份對）。"""
         archives = self._archives(job)
         # 讀過的結果：這個 session 的存檔，加上交辦時程式給的行（已知與附上的紀錄）——照原文寫的事實照樣要在引用的那一行（exact_facts）
         source = "\n".join([answers.read(p) for _, p in archives] + list(job.get("given") or []))
-        problems = answers.answer_problems(job["items"], given, lambda ref, text="", refs=(): self._cited(job, ref, archives, text, refs),
+        problems = answers.answer_problems(items or job["items"], given, lambda ref, text="", refs=(): self._cited(job, ref, archives, text, refs),
                                            self._allowed(job), source,
                                            unknown=lambda ref: self._ref_unknown(job, ref, archives), known=bool(job.get("known")),
                                            locate=lambda token: answers.rows_with(archives, token, job["cwd"], job.get("given")))

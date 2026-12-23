@@ -1527,7 +1527,7 @@ def main():
             assert not [c for c in fake.calls if c["role"] == "other"], "前文短的照原文：不提煉"
             # 系統先查到的名字是什麼（〈先查〉；第一關放在 _task_looked）：第一則多一段、全名算可以抄的原文、寫在回答裡不用在出處裡找、提煉的錨點也有；
             # 沒有的那一則字一樣（上面那幾句），下一句就清掉
-            looked = "系統查過各領域現在的名單：K7 是某系統的訂單「K7 早上那單」（還在走）。"
+            looked = "系統查過各領域現在的名單：K7 是某系統的訂單「K7 早上那單」（還沒做完）。"
             fake = FakeChat(main=[lambda m: setattr(agent, "_task_looked", looked) or task("看 K7 現在怎樣", ["K7 現在怎樣"]), say("好")], session=[ds("domains", domains=["repo_analysis"])])
             turn("K7 現在怎樣？", fake)
             job, first = last_job(), fake.session_msgs(0)[-1]["content"]
@@ -1975,6 +1975,268 @@ def main():
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
             return path
+
+        # 領域手冊「人問的事」的測試（t_handbook_asks、t_handbook_book）：假的第二個系統（倉庫）自己的手冊，跟「推來的事件」寫在同一本
+        ask_book = (pb_book + "\n# 第二部分：人問的事\n\n這是寫法，給人看的：\n- 人會怎麼說：（這一行不讀）\n- 做法：（這一行不讀）\n\n"
+                    "## 推車在哪\n- 人會怎麼說：c9 在哪；推車都在哪\n- 對象：車\n- 查得到：在哪、載著哪一張單\n- 做法：status_check wms {車}\n- 沒說是哪一個：status_check wms 全部\n\n"
+                    "## 訂單揀到哪\n- 人會怎麼說：ORD_9 揀好了沒\n- 對象：訂單\n- 做法：status_check wms {訂單}\n- 沒說是哪一個：status_check wms 還沒做完的訂單\n\n"
+                    "## 揀好叫我\n- 人會怎麼說：ORD_9 揀好叫我\n- 認得的字：叫我、通知我\n- 對象：訂單、架位\n- 做法：track {訂單}；remind {原話}\n\n"
+                    "## 改訂單\n- 人會怎麼說：取消 ORD_9\n- 做不到：這裡只能看；請在倉庫的網頁改。\n")
+
+        def t_handbook_asks():
+            # 領域手冊「人問的事」（agent_core/handbook.py；框架討論紀錄〈領域手冊〉第二部分）：跟排查手冊寫在同一本、各讀各的；一節幾行「- 標籤：內容」，
+            # 寫錯的指出哪一節；認得的字要說到這個領域的東西才算；目錄只列跟這一句的名字有關的節；照挑的排要做什麼（好幾個名字、名單上沒有的、沒說是哪一個、兩項一樣的只做一次）
+            from agent_core import flowcards, handbook, playbook
+            from agent_core.config import GUARDED_SKILLS
+            card = flowcards.parse(fc_card, "f.md")[0][0]
+            kinds, tools = handbook.words_of(card), ["status_check", "track", "remind", "docker_ctl"]
+            assert kinds == {"車": "car", "訂單": "thing", "架位": "point"}, kinds
+            asks, bad = handbook.parse(ask_book, "wms/HANDBOOK.md", kinds, tools)
+            assert bad == [] and [(a["id"], a["name"], a["kinds"]) for a in asks] == [("1", "推車在哪", ["car"]), ("2", "訂單揀到哪", ["thing"]), ("3", "揀好叫我", ["thing", "point"]), ("4", "改訂單", [])], (bad, asks)
+            assert asks[2]["do"] == [("track", "{訂單}"), ("remind", "{原話}")] and asks[2]["words"] == ["叫我", "通知我"] and asks[3]["cannot"] == "這裡只能看；請在倉庫的網頁改。" and asks[3]["do"] == []
+            books, wrong = playbook.parse(ask_book, "t.md")
+            assert wrong == [] and [b["title"] for b in books] == ["停住：讓路"], ("推來的事件那一部分照舊、不讀人問的事", wrong)
+            assert "docker_ctl" in GUARDED_SKILLS
+            for old, now, want in (("做法：status_check wms {車}", "做法：no_such wms {車}", "〈推車在哪〉：做法：「no_such」不在這個領域的技能清單"),
+                                   ("做法：status_check wms {車}", "做法：docker_ctl stop {車}", "〈推車在哪〉：做法：「docker_ctl」會改變系統"),
+                                   ("- 對象：車\n", "- 對象：桌子\n", "〈推車在哪〉：對象「桌子」不是這個領域名單上的（可以寫 車、訂單、架位）"),
+                                   ("status_check wms {車}", "status_check wms {訂單}", "〈推車在哪〉：做法：格子「訂單」不是「對象」寫的那幾種"),
+                                   ("status_check wms 全部", "status_check wms {車}", "〈推車在哪〉：沒說是哪一個：格子「車」填不出來"),
+                                   ("- 沒說是哪一個：status_check wms 全部\n", "", "〈推車在哪〉：「做法」每一個都要有名字才能做：要寫「沒說是哪一個」"),
+                                   ("- 做不到：這裡只能看；請在倉庫的網頁改。\n", "", "〈改訂單〉：「做法」與「做不到」要剛好寫一種"),
+                                   ("## 改訂單", "## 推車在哪", "〈推車在哪〉：名稱重複"), ("## 改訂單", f"## {handbook.NONE}", f"〈{handbook.NONE}〉：名稱重複，或跟目錄最後那一行一樣"),
+                                   ("- 沒說是哪一個：status_check wms 全部\n", "- 沒說是哪一個：status_check wms 全部\n- 回答要有：停在哪裡\n", "〈推車在哪〉：「- 回答要有：停在哪裡」看不懂")):
+                text = ask_book.replace(old, now, 1)
+                assert text != ask_book, old
+                got = handbook.parse(text, "wms/HANDBOOK.md", kinds, tools)[1]
+                assert any(x.startswith("wms/HANDBOOK.md" + want) for x in got), (want, got)
+            # 做法寫「自己查」的一節：沒有要執行的，記 open；跟它一起寫別的做法不行
+            why = "\n## 為什麼沒動\n- 人會怎麼說：c9 為什麼不走\n- 對象：車\n- 查得到：原因\n- 做法：自己查\n"
+            more, bad = handbook.parse(ask_book + why, "wms/HANDBOOK.md", kinds, tools)
+            assert bad == [] and [(a["open"], a["do"]) for a in more[-2:]] == [(False, []), (True, [])] and not any(a["open"] for a in asks), (bad, more[-1])
+            assert any("〈為什麼沒動〉：做法寫「自己查」的，不寫「沒說是哪一個」「認得的字」" in x for x in handbook.parse(ask_book + why + "- 沒說是哪一個：status_check wms 全部\n", "wms/HANDBOOK.md", kinds, tools)[1])
+            assert any("〈為什麼沒動〉：「做法」與「做不到」要剛好寫一種" in x for x in handbook.parse(ask_book + why + "- 做不到：不行。\n", "wms/HANDBOOK.md", kinds, tools)[1])
+            # 認得的字：這一句說到名單上的名字，或那一節對象的字才算
+            said = lambda text, *kinds: handbook.spoken(asks, text, kinds)
+            assert said("訂單好了 叫 我") == [("叫我", "揀好叫我")] and said("w-1 好了通知我", "thing") == [("通知我", "揀好叫我")] and said("檔案找到了叫我") == [] and said("訂單在哪") == []
+            assert said("c1 停下來叫我", "car") == [], "說的名字不是那一節的對象：不算"
+            assert [handbook.wanted(asks[1:3], x) for x in ("揀好 叫我", "揀好了嗎？")] == [True, False] and handbook.wanted(asks[:1], "c1 在哪") and [bool(a["got"]) for a in asks] == [True, False, False, False]
+            # 目錄：說到車只列車的那一節與沒寫對象的；沒說到名字全部列
+            assert [a["name"] for a in handbook.menu(asks, {"car"})] == ["推車在哪", "改訂單"] and [a["name"] for a in handbook.menu(asks, {"point"})] == ["揀好叫我", "改訂單"]
+            assert handbook.menu(asks, set()) == asks
+            # 照挑的排要做什麼
+            c1, w1, w2 = {"name": "c1", "kind": "car"}, {"name": "第一單", "kind": "thing"}, {"name": "第二單", "kind": "thing"}
+            todo = lambda picks, items, found, lost=(): [(g["ask"]["name"], g["items"], [x[:2] for x in g["steps"]]) for g in handbook.plan(asks, picks, items, found, lost)]
+            assert todo([(1, "1")], ["c1 在哪"], [c1]) == [("推車在哪", [1], [("status_check", "wms c1")])]
+            assert todo([(1, "1")], ["推車都在哪"], []) == [("推車在哪", [1], [("status_check", "wms 全部")])], "沒說是哪一個"
+            assert todo([(1, "1")], ["c7 在哪"], [], ["c7"]) == [("推車在哪", [1], [("status_check", "wms c7")])], "名單上沒有的照人說的填：讓技能照實說沒有，不拿別的來答"
+            assert todo([(1, "2")], ["第一單 跟第 二單揀到哪"], [w1, w2]) == [("訂單揀到哪", [1], [("status_check", "wms 第一單")]), ("訂單揀到哪", [1], [("status_check", "wms 第二單")])], "說了兩個就各做一次、各一份（字和字之間有空白也算）"
+            assert todo([(1, "3")], ["第一單跟第二單揀好叫我"], [w1, w2]) == [("揀好叫我", [1], [("track", "第一單"), ("track", "第二單"), ("remind", "第一單跟第二單揀好叫我")])], "做法有好幾步的不拆：後面的步驟要等前面的都做完"
+            assert todo([(1, "2"), (2, "1")], ["第一單揀到哪？", "c1 在哪？"], [w1, w2, c1]) == [("訂單揀到哪", [1], [("status_check", "wms 第一單")]), ("推車在哪", [2], [("status_check", "wms c1")])]
+            assert todo([(1, "2"), (2, "3")], ["第一單揀到哪？", "好了叫我"], [w1]) == [("訂單揀到哪", [1], [("status_check", "wms 第一單")]),
+                                                                           ("揀好叫我", [2], [("track", "第一單"), ("remind", "好了叫我")])], "這一項沒說名字就用這一句說到的"
+            assert todo([(1, "3")], ["揀好叫我"], []) == [("揀好叫我", [1], [("remind", "揀好叫我")])], "填不出來的那一步不做"
+            assert todo([(1, "1"), (2, "1")], ["c1 在動嗎？", "還是停著？"], [c1]) == [("推車在哪", [1, 2], [("status_check", "wms c1")])], "兩項一樣的只做一次"
+            assert todo([(1, "4")], ["取消第一單"], [w1]) == [("改訂單", [1], [])]
+            # 名字中間有空白的（「W-1 號架」）：指令列的加引號（不加會變成兩個參數），整段交給它的（在背景跑的、原話）不加；一步一步記是第幾步
+            w3, given = {"name": "第 三單", "kind": "thing"}, ["第 三單揀好叫 我"]
+            assert [g["steps"] for g in handbook.plan(asks, [(1, "2"), (1, "3")], given, [w3], whole=lambda skill: skill != "status_check")] == [
+                [("status_check", 'wms "第 三單"', 0)], [("track", "第 三單", 0), ("remind", "第 三單揀好叫 我", 1)]]
+            # AI 寫的「問的是哪一個東西」：名單上的名字、系統說它是什麼、對象的字、像名字的、代名詞、沒寫的都算手冊管的；別的東西不算
+            found = [{"name": "月台", "what": "D-1 號點", "kind": "point"}]
+            found += [{"name": "北側月台", "what": "D-9 號點", "kind": "point"}]
+            assert all(handbook.fits(asks, x, found + [{"name": "15 號點", "what": "點", "kind": "point"}]) for x in ("月台", "北側", "點 15", "D-1 號點", "每一張單", "第二個架位", "ord-0001", "它", "")) and not any(handbook.fits(asks, x, found) for x in ("輸送帶", "倉庫的系統"))
+            # 回答只有他說的那個名字、沒有說它怎樣：不算回答；答的是別的東西（哪一台車）、幾站，一個字也是回答
+            w1 = [{"name": "第一單", "what": "訂單「第一單 兩件」", "kind": "thing"}]
+            assert [handbook.only_name(x, w1) for x in ("第一單", "「第一單　兩件」。", "訂單「第一單 兩件」", "c1", "兩件", "第一單揀好了", "有。")] == [True, True, True, False, False, False, False] and not handbook.only_name("c1", [])
+            assert [handbook.quoted(x, w1) for x in ("第一單 兩件」還沒揀好。", "「第一單 兩件」還沒揀好。", "第一單還沒揀好。", "月台」有車")] == ["「第一單 兩件」還沒揀好。", "「第一單 兩件」還沒揀好。", "第一單還沒揀好。", "月台」有車"], "開頭的全名少了前面那個「：補回來"
+            # 真的那一本：沒有寫錯的、每一步的技能都在那個領域、都是查的或在背景跑的；排查手冊那一部分照舊讀得懂
+            reg = agent.domain_registry()
+            assert reg["ask_problems"] == [] and [n for n, d in reg["domains"].items() if d["asks"]] == ["rmf_dispatch"], reg["ask_problems"]
+            real = reg["domains"]["rmf_dispatch"]
+            assert all(sk in real["tools"] and sk not in GUARDED_SKILLS for a in real["asks"] for sk, _ in a["do"] + a["bare"]) and len(real["asks"]) >= 6
+            assert playbook.load(os.path.join(tmp, "skills_system"))[1] == []
+            # 請它看著的那一節認得「追」：網頁上就叫「在追的」（2026-12-23 漏了，「幫我追 <工作包>」兩個模型 6 次都只查一次就結束）
+            assert [[n for _, n in handbook.spoken(real["asks"], x, {"thing"})] for x in ("幫我追 WP_0815", "追蹤 WP_0815", "幫我監控 WP_0815")] == [["一直看著一個工作包，做完或出事通知我"]] * 3 and handbook.spoken(real["asks"], "WP_0815 到哪了", {"thing"}) == []
+
+        def t_handbook_book():
+            # 照手冊「人問的事」做（domain_session._book）：第一關只挑了一個領域、它的手冊有這一部分 → 領域 session 先叫 AI 挑一節（只列有關的）→ 程式照做 → AI 用一兩句回答 →
+            # 程式核對、附系統查到的原文；叫 AI 兩次、不選領域、不選技能、不填參數。手冊沒有的照原來的迴圈做、AI 看到的字跟沒有手冊時一樣。假的第二個系統（倉庫）同一份程式照樣能用
+            from agent_core import handbook, orchestrator
+            base = os.path.join(tmp, "ask_base")
+            os.makedirs(os.path.join(base, "wms"), exist_ok=True)
+            cols = {"id": "seq", "ts": "at", "node": "source", "level": "sev", "code": "kind", "fields": "data", "line": "raw"}
+            spec = {"title": "倉庫", "url": {"env": "WMS_WEB_URL", "default": "http://127.0.0.1:9"}, "places": wms_cfg, "track": {"flow": "訂單", "dictionary": "words.json"},
+                    "events_db": {"service": {"env": "WMS_PG_SERVICE", "default": "wms_read"}, "view": "wms.journal", "columns": cols, "window_h": 2}}
+            for rel, text in {"DOMAIN.md": "# 領域\n\n## 領域\n- [wms](wms/SKILLS.md)\n\n## 共用的工具\n", "wms/HANDBOOK.md": ask_book, "wms/FLOWS.md": wms_world.REMIND_CARD, "wms/MAP.md": wms_world.CART_MAP,
+                              "wms/words.json": json.dumps({"topology": wms_words, "events": {}}, ensure_ascii=False), "wms/wms.service.json": json.dumps(spec, ensure_ascii=False),
+                              "wms/SKILLS.md": "# wms：倉庫\n\n倉庫的訂單與推車（唯讀）。\n管的東西：訂單、架位、推車\n名單：[讀法檔](wms.service.json)\n\n## 工具\n- [status_check](../tools/status_check.md)\n- [track](../tools/track.md)\n- [remind](../tools/remind.md)\n"}.items():
+                with open(os.path.join(base, rel), "w", encoding="utf-8") as f:
+                    f.write(text)
+            reg = orchestrator.load_registry(base, agent.tools_dir)
+            assert reg["problems"] == [] and reg["ask_problems"] == [] and [a["name"] for a in reg["domains"]["wms"]["asks"]] == ["推車在哪", "訂單揀到哪", "揀好叫我", "改訂單"], reg
+            calls = []
+
+            class Book:
+                """照 schema 分：手冊的挑（picks）、手冊的回答（answers 只有 part、text）依序取劇本；其他交給 FakeChat。"""
+                def __init__(self, picks=(), answers=(), session=()):
+                    self.picks, self.answers, self.rest, self.sent = list(picks), list(answers), FakeChat(session=session), []
+
+                def __call__(self, model=None, messages=None, format=None, **kw):
+                    props = (format or {}).get("properties") or {}
+                    role = "pick" if "picks" in props else "answer" if set(props) == {"answers"} else ""
+                    self.sent.append((role or "其他", [dict(m) for m in messages], format))
+                    if not role:
+                        return self.rest(model=model, messages=messages, format=format, **kw)
+                    got = (self.picks if role == "pick" else self.answers).pop(0)
+                    data = ({"thought": "（測試）", "picks": [{"item": p[0], "what": (p + ("",))[2], "matter": p[1]} for p in got]} if role == "pick" else
+                            {"answers": [{"part": n, "text": t} for n, t in enumerate(got, 1)]}) if not isinstance(got, str) else got
+                    return {"message": {"content": data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)}, "prompt_eval_count": 1, "eval_count": 1}
+            told = {"wms c1": "[PASS] c1 現在在哪（網頁的資料是 08:00:09 的）\nc1：在 D-1 號點「月台」。", "wms 第一單": "[PASS] 「第一單」走到哪（08:00:09 的）\n「第一單」：揀貨 ✓ → 還沒裝箱（已等 7 秒）",
+                    "wms c7": "[ERROR] 「c7」對不到：即時狀態裡的車：c1、c3。下一步：照上面的名字再查一次。"}
+            real_exec, real_bg = agent._exec_script, dict(agent.background_skills)
+            agent._exec_script = lambda name, path, args, extra_env=None: calls.append((name, " ".join(args))) or told[" ".join(args)]
+            agent.background_skills = {"track": lambda raw: (calls.append(("track", raw)) or f"[PASS] 開始追「{raw}」：做完、出事另外通知。", []),
+                                       "remind": lambda raw: (calls.append(("remind", raw)) or "[ERROR] 沒有可以設提醒的時機。下一步：先追那一張。", [])}
+
+            def ask(said, found=(), lost=(), items=None, home=True, other=None, whole=True, **script):
+                ollama.chat, calls[:] = Book(**script), []
+                job = domain_session.DomainSession(agent, reg).start(said, said, items or [said], home={"domain": "wms", "found": list(found), "lost": list(lost), "whole": whole, "other": other} if home else None)
+                return job, ollama.chat
+            c1, w1 = {"name": "c1", "what": "車", "kind": "car"}, {"name": "第一單", "what": "訂單「第一單」", "kind": "thing"}
+            try:
+                # 挑一節 → 程式做 → 回答：叫 AI 兩次；目錄只列有關的（最後一行「手冊沒有」）、名字是什麼寫在前面；回答附原文（[PASS] 拿掉）；報告、出處照舊
+                job, chat = ask("c1 在哪？", [c1], picks=[[(1, "1")]], answers=[["c1 停在 D-1 號點「月台」。"]])
+                assert [r for r, _, _ in chat.sent] == ["pick", "answer"] and calls == [("status_check_cmd.py", "wms c1")], (chat.sent, calls)
+                first, second = chat.sent[0][1], chat.sent[1][1]
+                assert "倉庫（訂單、架位、推車）" in first[0]["content"] and "- c1 是車" in first[1]["content"] and "1. 推車在哪（對象：車；查得到：在哪、載著哪一張單；例：c9 在哪；推車都在哪）\n4. 改訂單（例：取消 ORD_9）\n5. 手冊沒有：" in first[1]["content"], first
+                assert chat.sent[0][2]["properties"]["picks"]["items"]["properties"]["matter"]["enum"] == ["1", "4", "5"]
+                assert "【系統照手冊查的】status_check wms c1\n[PASS] c1 現在在哪" in second[1]["content"] and second[1]["content"].endswith("月台」。\n【使用者問的】c1 在哪？"), ("他問的放最後", second)
+                assert job["status"] == "done" and job["domains"] == ["wms"] and len(job["steps"]) == 1 and job["problems"] == {}
+                assert job["book"]["reply"] == "c1 停在 D-1 號點「月台」。\n> c1 現在在哪（網頁的資料是 08:00:09 的）\n> c1：在 D-1 號點「月台」。" and job["book"]["said"] == "c1 停在 D-1 號點「月台」。", job["book"]
+                assert [(a["item"], a["status"], a["refs"]) for a in job["answers"]] == [(1, "answered", [f"#{job['steps'][0]['result_ids'][0]}"])] and "照手冊〈推車在哪〉做" in job["result"]["report"]
+                assert domain_calls.book(job) == {"asks": ["推車在哪"], "none": "", "listed": ["推車在哪", "改訂單"], "thought": "（測試）", "dropped": [], "said": "c1 停在 D-1 號點「月台」。"}
+                store = JobStore(os.path.join(tmp, "logs", "domain_jobs"))
+                with open(store.path(job["id"], "calls.jsonl"), encoding="utf-8") as f:
+                    assert [json.loads(x)["role"] for x in f] == ["pick", "answer"]
+                # 寫了結果裡沒有的數字：附原因交回一次；還是沒有就不給人看 AI 寫的、只給系統查到的
+                job, chat = ask("第一單揀好了沒", [w1], picks=[[(1, "2")]], answers=[["還沒，等了 99 秒。"], ["還沒裝箱，已等 7 秒。"]])
+                assert [r for r, _, _ in chat.sent] == ["pick", "answer", "answer"] and "99" in chat.sent[2][1][-1]["content"] and job["book"]["reply"].startswith("還沒裝箱，已等 7 秒。\n> 「第一單」走到哪"), (chat.sent[-1][1][-1], job["book"])
+                job, _ = ask("第一單揀好了沒", [w1], picks=[[(1, "2")]], answers=[["等了 99 秒。"], ["等了 98 秒。"]])
+                assert job["book"]["reply"].startswith("系統查到的：\n> 「第一單」走到哪") and job["book"]["said"] == "" and domain_calls.book(job)["dropped"] and "98" not in job["result"]["report"], job["book"]
+                # 只回了他說的那個名字、沒有說它怎樣：也附原因交回一次
+                job, chat = ask("第一單揀好了沒", [w1], picks=[[(1, "2")]], answers=[["訂單「第一單」。"], ["還沒裝箱。"]])
+                assert [r for r, _, _ in chat.sent] == ["pick", "answer", "answer"] and "只寫了名字" in chat.sent[2][1][-1]["content"] and job["book"]["said"] == "還沒裝箱。", (chat.sent[-1][1][-1], job["book"])
+                # 問了兩個：一個一份、各答各的（一份裡放兩個，小的模型只答第一個）；沒過核對的那一份只給系統查到的，另一份照給
+                w2 = {"name": "第二單", "what": "訂單「第二單」", "kind": "thing"}
+                told["wms 第二單"] = "[PASS] 「第二單」走到哪（08:00:09 的）\n「第二單」：還沒揀貨"
+                job, chat = ask("第一單跟第二單呢", [w1, w2], picks=[[(1, "2")]], answers=[["第一單還沒裝箱。", "第二單還沒揀貨。"]])
+                assert [r for r, _, _ in chat.sent] == ["pick", "answer"] and [p.split("\n")[0] for p in job["book"]["reply"].split("\n\n")] == ["第一單還沒裝箱。", "第二單還沒揀貨。"] and len(job["answers"]) == 1, (chat.sent[-1][1][-1], job["book"])
+                assert domain_session.book_asks(job) == domain_calls.book(job)["asks"] == ["訂單揀到哪"] and "照手冊〈訂單揀到哪〉做" in job["result"]["report"], "兩份同一節：名稱只寫一次"
+                job, _ = ask("第一單跟第二單呢", [w1, w2], picks=[[(1, "2")]], answers=[["第一單還沒裝箱。", "還要 99 秒。"], ["第一單還沒裝箱。", "還要 98 秒。"]])
+                assert [p.split("\n")[0] for p in job["book"]["reply"].split("\n\n")][1] == "系統查到的：" and "「第二單」：還沒揀貨" in job["book"]["reply"], job["book"]
+                # 兩份都要做同一步：只做一次
+                job, _ = ask("第一單呢，揀好叫我", [w1], picks=[[(1, "2"), (1, "3")]], answers=[["第一單還沒裝箱。"]])
+                assert calls == [("status_check_cmd.py", "wms 第一單"), ("track", "第一單"), ("remind", "第一單呢，揀好叫我")], calls
+                job, _ = ask("第一單呢", [w1], items=["第一單呢", "它呢"], picks=[[(1, "2"), (2, "2")]], answers=[["第一單還沒裝箱。"]])
+                assert calls == [("status_check_cmd.py", "wms 第一單")] and len(job["book"]["parts"]) == 1, (calls, job["book"])
+                # 做不到的：不查、不叫 AI 回答
+                job, chat = ask("取消第一單", [w1], picks=[[(1, "4")]])
+                assert [r for r, _, _ in chat.sent] == ["pick"] and calls == [] and job["book"]["reply"] == "現在做不到：這裡只能看；請在倉庫的網頁改。" and domain_session.cannot_items(job) == [("取消第一單", job["book"]["reply"])], job["book"]
+                # 名單上沒有的：照人說的查，技能說對不到 → 程式照它說的原因寫、不問 AI（給它看錯誤訊息會照人問的話編），不拿別的來答；寫給 AI 的「下一步」不給人看
+                job, chat = ask("c7 在哪？", lost=["c7"], picks=[[(1, "1")]])
+                assert calls == [("status_check_cmd.py", "wms c7")] and [r for r, _, _ in chat.sent] == ["pick"] and job["book"]["reply"] == job["book"]["said"] == "查不到。「c7」對不到：即時狀態裡的車：c1、c3。" \
+                    and job["answers"][0]["status"] == "not_found", job["book"]
+                # 說了兩個、一個對不到：查得到的照答，對不到的照技能說的原因寫
+                job, _ = ask("c1 跟 c7 在哪？", [c1], lost=["c7"], items=["c1 跟 c7 在哪？"], picks=[[(1, "1")]], answers=[["c1 在月台。"]])
+                assert calls == [("status_check_cmd.py", "wms c1"), ("status_check_cmd.py", "wms c7")] and [p.split("\n")[0] for p in job["book"]["reply"].split("\n\n")] == ["c1 在月台。", "查不到。「c7」對不到：即時狀態裡的車：c1、c3。"], (calls, job["book"]["reply"])
+                # 請它做的有一步沒做成：程式說沒有做成與原因，不問 AI（它常說成設好了）；做成的那一步附著
+                job, chat = ask("第一單揀好叫我", [w1], picks=[[(1, "3")]])
+                assert calls == [("track", "第一單"), ("remind", "第一單揀好叫我")] and [r for r, _, _ in chat.sent] == ["pick"] \
+                    and job["book"]["reply"] == "沒有做成。沒有可以設提醒的時機。\n> 開始追「第一單」：做完、出事另外通知。", job["book"]["reply"]
+                # 前一步沒做成，後面的不做
+                agent.background_skills["track"] = lambda raw: (calls.append(("track", raw)) or "[ERROR] 沒有這一張。下一步：換名字。", [])
+                job, _ = ask("第一單揀好叫我", [w1], picks=[[(1, "3")]])
+                assert calls == [("track", "第一單")] and job["book"]["reply"] == "沒有做成。沒有這一張。", (calls, job["book"])
+                # 都做成的（請它做的事：每一步都在背景跑）：系統直接說做了什麼、還要按什麼，不叫 AI（它會說成已經設好了、或正在等）；技能寫給 AI 的「使用者」換成「你」
+                agent.background_skills = {"track": lambda raw: ("[PASS] 開始追。", []), "remind": lambda raw: ("[PASS] 問使用者：對嗎？——使用者按了才開始等。", [])}
+                job, chat = ask("第一單揀好叫我", [w1], picks=[[(1, "3")]])
+                assert [r for r, _, _ in chat.sent] == ["pick"] and len(job["steps"]) == 2 and job["answers"][0]["status"] == "answered" \
+                    and job["book"]["reply"] == job["book"]["said"] == "開始追。\n問你：對嗎？——你按了才開始等。", job["book"]
+                # 兩件都要先做同一步（追）：做一次、也只寫一次；那一步沒做成的，兩件都做不了，也只寫一次
+                pair = dict(items=["第一單揀好叫我", "裝好也叫我"], picks=[[(1, "3"), (2, "3")]])
+                agent.background_skills["remind"] = lambda raw: (f"[PASS] 問使用者：{raw}？", [])
+                job, _ = ask("第一單揀好叫我，裝好也叫我", [w1], **pair)
+                assert job["book"]["reply"] == "開始追。\n問你：第一單揀好叫我？\n\n問你：裝好也叫我？" and len(job["steps"]) == 3, job["book"]["reply"]
+                agent.background_skills["track"] = lambda raw: ("[ERROR] 沒有這一張。下一步：換名字。", [])
+                job, _ = ask("第一單揀好叫我，裝好也叫我", [w1], **pair)
+                assert job["book"]["reply"] == job["book"]["said"] == "沒有做成。沒有這一張。" and len(job["steps"]) == 1, job["book"]
+                agent.background_skills["track"] = lambda raw: ("[PASS] 開始追。", [])
+                # 一句裡一件問的、一件請它做的：問的那一件才叫 AI 回答
+                job, chat = ask("第一單呢，揀好叫我", [w1], picks=[[(1, "2"), (1, "3")]], answers=[["第一單還沒裝箱。"]])
+                assert [r for r, _, _ in chat.sent] == ["pick", "answer"] and chat.sent[1][2]["properties"]["answers"]["maxItems"] == 1 \
+                    and [p.split("\n")[0] for p in job["book"]["reply"].split("\n\n")] == ["第一單還沒裝箱。", "開始追。"], job["book"]
+                # 又說到別的領域管的東西：寫明那是哪裡管的；問的還是這一邊的照答，問的是那個東西就當手冊沒有（不拿車的位置答它的馬達）
+                belt = {"words": ["馬達"], "text": "「馬達」是別的地方管的"}
+                job, chat = ask("馬達修好了，c1 在哪？", [c1], other=belt, picks=[[(1, "1", "c1")]], answers=[["c1 在月台。"]])
+                assert "- c1 是車\n- 「馬達」是別的地方管的" in chat.sent[0][1][1]["content"] and job["book"]["said"] == "c1 在月台。", (chat.sent[0][1][1]["content"], job["book"])
+                job, _ = ask("c1 的馬達還好嗎？", [c1], other=belt, picks=[[(1, "1", "c1 的馬達")]])
+                assert job["book"]["none"].startswith("手冊沒有：c1 的馬達（手冊沒有管這個東西）") and calls == [], job["book"]
+                job, _ = ask("c1 在哪？它的馬達呢？", [c1], items=["c1 在哪？", "它的馬達呢？"], other=belt, picks=[[(1, "1", "c1"), (2, "1", "c1")]])          # 那一項只說到馬達：不拿車的位置答
+                assert job["book"]["none"].startswith("手冊沒有：c1、c1（手冊沒有管這個東西）") and calls == [], job["book"]
+                # 只是問，AI 多挑了請它做的那一節：話裡沒有「認得的字」就不做，問的照答；只挑了請它做的：當成手冊沒有
+                agent.background_skills["track"] = lambda raw: (calls.append(("track", raw)) or "[PASS] 開始追。", [])
+                job, _ = ask("第一單裝箱了嗎？", [w1], picks=[[(1, "2"), (1, "3")]], answers=[["第一單還沒裝箱。"]])
+                assert [p["ask"] for p in job["book"]["parts"]] == ["訂單揀到哪"] and calls == [("status_check_cmd.py", "wms 第一單")] and any("話裡沒有要求" in x for x in job["book"]["whats"]), (calls, job["book"])
+                job, _ = ask("第一單揀好叫我", [w1], picks=[[(1, "3", "第一單"), (1, "3", "揀好")]])            # 同一節寫了兩筆、有一筆不是東西：照有一筆對的做
+                assert [p["ask"] for p in job["book"]["parts"]] == ["揀好叫我"] and job["book"]["none"] == "", job["book"]
+                calls.clear()
+                job, _ = ask("第一單裝箱了嗎？", [w1], picks=[[(1, "3")]])
+                assert job["book"]["none"].startswith("手冊沒有：（話裡沒有要求）") and job["book"]["parts"] == [] and calls == [], job["book"]
+                # 問的東西手冊沒有管（AI 自己寫的那一欄）：不管它挑了哪一節，照原來的做；漏挑的那一項沒說名字，跟前一項同一節
+                job, _ = ask("輸送帶上有幾件？", picks=[[(1, "2", "輸送帶")]])
+                assert job["book"]["none"].startswith("手冊沒有：輸送帶（手冊沒有管這個東西）") and job["book"]["reply"] == "" and calls == [], job["book"]
+                job, chat = ask("c1 在動嗎？還是停著？", [c1], items=["c1 在動嗎？", "還是停著？"], picks=[[(1, "1", "c1")]], answers=[["c1 停在月台。"]])
+                assert [r for r, _, _ in chat.sent] == ["pick", "answer"] and len(job["book"]["parts"]) == 1 and job["book"]["parts"][0]["items"] == [1, 2] and [a["status"] for a in job["answers"]] == ["answered"] * 2, job["book"]
+                # 一句兩件事：兩份各一段；漏挑一項、那一項自己說了名字的再問一次
+                job, chat = ask("c1 在哪？第一單呢？", [c1, w1], items=["c1 在哪？", "第一單呢？"], picks=[[(1, "1")], [(1, "1"), (2, "2")]], answers=[["c1 在月台。", "第一單還沒裝箱。"]])
+                assert [r for r, _, _ in chat.sent] == ["pick", "pick", "answer"] and "第 2 項沒有挑" in chat.sent[1][1][-1]["content"] and [p.split("\n")[0] for p in job["book"]["reply"].split("\n\n")] == ["c1 在月台。", "第一單還沒裝箱。"], job["book"]
+                # 手冊沒有、挑不出來：照原來的迴圈做，AI 看到的字跟沒有手冊時一模一樣；什麼都沒做
+                plain = ask("c1 的輪子是什麼牌子？", home=False)[1].sent[0][1]
+                for script in ({"picks": [[(1, "5")]]}, {"picks": ["不是 JSON", "也不是"]}):
+                    job, chat = ask("c1 的輪子是什麼牌子？", [c1], **script)
+                    rest = [m for r, m, _ in chat.sent if r == "其他"]
+                    assert rest and rest[0] == plain and job["book"]["none"] and job["book"]["reply"] == "" and calls == [] and domain_calls.book(job)["asks"] == [], (job["book"], rest[0][-1]["content"][:300], plain[-1]["content"][:300])
+                # 照手冊查了卻沒拿到（讀不到、連不到）：真的不行就開放——做過的那一步與原因留在對話裡，照原來的迴圈接著找（2026-12-23 維運題：事件資料庫沒開就回「查不到」，
+                # 「一直沒有開始，查一下原因」以前改看網頁答得出來）。名單整份讀不到時，上面沒有的名字也一樣：不能說沒有
+                told["wms 第三單"] = told["wms c3"] = "[ERROR] 要讀事件資料庫，讀不到：OperationalError。下一步：把這個原因照實告訴使用者。"
+                c3 = {"name": "c3", "what": "車", "kind": "car"}
+                for said, given, n in (("第三單呢", {"lost": ["第三單"], "whole": False}, "2"), ("c3 在哪？", {"found": [c3]}, "1"), ("c3 在哪？跟 c1 呢", {"found": [c3, c1]}, "1")):
+                    plain = ask(said, home=False)[1].sent[0][1]
+                    job, chat = ask(said, picks=[[(1, n)]], answers=[["不該叫到"]], session=[{"thought": "（測試）", "state": "domains", "domains": ["wms"], "skill": "", "answers": [], "reply": ""}], **given)
+                    sent = [m for r, m, _ in chat.sent if r == "其他"]
+                    first = [m["content"].split("\n\n[harness state]")[0] for m in plain]
+                    assert [r for r, _, _ in chat.sent][:2] == ["pick", "其他"] and [m["content"] for m in sent[0]][:len(plain)] == first and "讀不到：OperationalError" in sent[0][len(plain)]["content"] \
+                        and "改照技能清單自己查" in sent[0][-1]["content"] and "技能清單" in sent[1][-1]["content"], (said, sent[0][len(plain):])
+                    assert job["book"]["none"].startswith("照手冊〈") and "沒有拿到" in job["book"]["none"] and job["book"]["reply"] == "" and job["book"]["parts"] == [] and job["steps"][0]["status"] == "ERROR" \
+                        and domain_calls.book(job)["asks"] == [], job["book"]
+                # 手冊寫了「自己查」的那一節：什麼都不做，AI 看到的字跟沒有手冊時一樣；排在別的節一起挑的也是
+                with open(os.path.join(base, "wms", "HANDBOOK.md"), "w", encoding="utf-8") as f:
+                    f.write(ask_book + "\n## 為什麼沒動\n- 人會怎麼說：c9 為什麼不走\n- 對象：車\n- 查得到：原因\n- 做法：自己查\n")
+                reg = orchestrator.load_registry(base, agent.tools_dir)
+                assert reg["ask_problems"] == [] and reg["domains"]["wms"]["asks"][-1]["open"], reg["ask_problems"]
+                plain = ask("c1 為什麼不走？", home=False)[1].sent[0][1]
+                for rows in ([(1, "5")], [(1, "1"), (1, "5")]):
+                    job, chat = ask("c1 為什麼不走？", [c1], picks=[rows])
+                    assert "5. 為什麼沒動（對象：車；查得到：原因；例：c9 為什麼不走）\n6. 手冊沒有：" in chat.sent[0][1][1]["content"] and chat.sent[1][1] == plain and calls == [] \
+                        and job["book"]["none"] == "手冊〈為什麼沒動〉寫自己查" and domain_calls.book(job)["asks"] == [], (job["book"], chat.sent[0][1][1]["content"])
+                # 手冊有寫錯的地方：領域照列、這一部分不用
+                with open(os.path.join(base, "wms", "HANDBOOK.md"), "w", encoding="utf-8") as f:
+                    f.write(ask_book.replace("status_check wms {車}", "no_such {車}"))
+                broken = orchestrator.load_registry(base, agent.tools_dir)
+                assert broken["problems"] == [] and broken["domains"]["wms"]["asks"] == [] and broken["ask_problems"] == ["wms/HANDBOOK.md〈推車在哪〉：做法：「no_such」不在這個領域的技能清單"], broken["ask_problems"]
+            finally:
+                agent._exec_script, agent.background_skills = real_exec, real_bg
 
         def pb_logs():
             d = os.path.join(tmp, "pb_logs")
@@ -2593,6 +2855,13 @@ def main():
             # 人說「整個對象」的字（待辦 #134）：沒寫是空的；可以跟步驟同名（沒說第幾輪時說的是整個）
             said = flowcards.parse(fc_card.replace("- 結束：Y_DROP 取消\n", "- 結束：Y_DROP 取消\n- 整個的說法：整張單、 裝箱\n"), "f.md")
             assert card["whole"] == [] and said[1] == [] and said[0][0]["whole"] == ["整張單", "裝箱"], ("整個的說法", card["whole"], said)
+            # 誰送的在哪一種紀錄的哪個欄位（待辦 #135）：沒寫是 None、寫法不對指出來
+            by = {x: flowcards.parse(fc_card.replace("- 結束：Y_DROP 取消\n", f"- 送的人：{x}\n- 結束：Y_DROP 取消\n"), "f.md") for x in ("Y_IN 的 by", "Y_IN")}
+            assert card["sender"] is None and by["Y_IN 的 by"][1] == [] and by["Y_IN 的 by"][0][0]["sender"] == ("Y_IN", "by") and by["Y_IN"][1][0].startswith("f.md〈訂單〉：送的人「Y_IN」看不懂"), by
+            # 哪一步算開始（人問「開始了沒」程式照它說）：沒寫是 None；要是打 ✓ 的一步
+            begin = {x: flowcards.parse(fc_card.replace("- 結束：Y_DROP 取消\n", f"- 開始：{x}\n- 結束：Y_DROP 取消\n"), "f.md") for x in ("揀貨", "收單", "上車")}
+            assert card["start"] is None and begin["揀貨"][1] == [] and begin["揀貨"][0][0]["start"] == "揀貨" \
+                and [b[1][0].split("（")[0] for b in (begin["收單"], begin["上車"])] == ["f.md〈訂單〉：開始「收單」不是步驟表打 ✓ 的一步", "f.md〈訂單〉：開始「上車」不是步驟表打 ✓ 的一步"], begin
             got, bad = flowcards.parse(fc_card.replace("- 結束：Y_DROP 取消\n", "- 結束：Y_DROP 取消\n- 提醒：揀貨、打包、出貨\n"), "f.md")
             assert got == [] and [b.split("（")[0] for b in bad] == ["f.md〈訂單〉：提醒「打包」不是步驟表的一步", "f.md〈訂單〉：提醒不寫最後一步「出貨」"], bad
             wrong = ("## 甲\n- 是什麼：x\n- 對像：訂單\n- 名字：Y_IN sku\n- 計畫：bins\n- 一輪：架位\n- 結束：Y_IN 收單、Y_DROP\n\n"
@@ -2945,7 +3214,7 @@ def main():
             assert [(c["key"], c["name"], c["ended"], c["since"]) for c in listed] == [
                 ("ord-0003", "第一單-補", True, seen[0]["ts"]), ("ord-0002", "第二單", True, seen[1]["ts"]), ("ord-0001", "第一單", False, seen[2]["ts"])], \
                 "看得到的最早那一筆的時間（新的在前讀，留最後一筆的）"
-            assert [tracking.choice(c) for c in listed[1:]] == [f"「第二單」{hms(1)}，已經結束", f"「第一單」{hms(0)}，還在走"], "按鈕的字：名字、時間、走完了沒"
+            assert [tracking.choice(c) for c in listed[1:]] == [f"「第二單」{hms(1)}，已經結束", f"「第一單」{hms(0)}，還沒做完"], "按鈕的字：名字、時間、走完了沒"
 
             src, web, reads, now = FakeEvents(rows), {}, [], [0.0]           # 假的事件資料庫：前 n 筆看得到
 
@@ -2993,7 +3262,7 @@ def main():
             assert tid.endswith("_ord-0001") and reads == ["/v1/layout", "/v1/fleet", "/v1/motion"] and b.start("第一單") == {"already": tid}, (tid, reads)
             folder = os.path.join(root, tid)
             def says(done, now_at, past):
-                """還在走的那一則：做完幾架位、現在那一段、走過的（收單 ✓ 之後）。"""
+                """還沒做完的那一則：做完幾架位、現在那一段、走過的（收單 ✓ 之後）。"""
                 return f"「第一單」（2 架位，做完 {done} 架位）：{now_at}。走過的：收單 ✓{past}"
             assert lines() == [says(0, "還沒揀貨（已等 2 秒）", "")] and notices() == [], lines()
             src.n, now[0] = 3, 3.2
@@ -3134,7 +3403,7 @@ def main():
 
                 def remind(raw):
                     asked.append(raw)
-                    return "[PASS] 給使用者看了一張：「我會在 第 2 架位裝箱 時提醒你。對嗎？」——使用者按了「對」才開始等。", [
+                    return "[PASS] 問使用者：「我會在 第 2 架位裝箱 時提醒你。對嗎？」——使用者在輸入框上面按了「對」才開始等。", [
                         {"channel": "track", "ask": {"ask": "x", "pick": {"id": "t", "key": "2:裝箱", "text": "第 2 架位裝箱"}}}]
                 agent.background_skills = {"remind": remind}
                 agent.unpressed = lambda: "提醒還沒開始等：要你在輸入框上面按「對」才會開始。"
@@ -3205,17 +3474,21 @@ def main():
             want = said["c1"].replace("訂單 ord-0001", "訂單「第一單」")
             assert "訂單 ord-0001" in said["c1"] and want == "c1：在 X-1 號點往 D-1 號點「月台」的路上；手上有訂單「第一單」，要去 D-1 號點「月台」。", said
             assert (got["kind"], got["key"], got["say"]) == (status.ROBOT, "c1", want), got
-            assert got["text"] == f"[PASS] c1 現在在哪（網頁的資料是 {hms(9.7)} 的）\n{want}\n{NO_ETA}", ("在路上的多一句還要多久", got["text"])
+            assert got["text"] == f"[PASS] c1 現在在哪（網頁的資料是 {hms(9.7)} 的）\n{want}\n{NO_ETA}\n{status.LINKED[True]}", ("在路上的多一句還要多久、在不在線", got["text"])
             assert status.ask(parts, "C1", src, get, now)["say"] == want, "大小寫不同、只有一台：就是它"
             assert "保留給訂單 ord-0002，還沒有要去的點" in said["c3"], said["c3"]
             assert status.ask(parts, "c3", src, get, now)["say"] == said["c3"].replace("保留給訂單 ord-0002", "保留給訂單「第二單」"), "保留給的那一張也寫名字"
             got = status.ask(parts, "c1", Broken(), get, now)
             assert got["kind"] == status.ROBOT and got["text"].split("\n")[1:] == [
-                said["c1"], NO_ETA, "（訂單的名字讀不到：事件資料庫讀不到，RuntimeError: server closed the connection unexpectedly；上面寫的是編號）"], got["text"]
+                said["c1"], NO_ETA, status.LINKED[True], "（訂單的名字讀不到：事件資料庫讀不到，RuntimeError: server closed the connection unexpectedly；上面寫的是編號）"], got["text"]
             idle = {**fleet, "carts": [{"cart": "c3", "connected": True, "order": "", "goal": ""}]}
             web["/v1/fleet"], Broken.calls = idle, 0
             got = status.ask(parts, "c3", Broken(), get, now)
-            assert got["text"].endswith("手上沒有工作。") and Broken.calls == 0, ("沒有工作：不讀事件", got)
+            assert got["say"].endswith("手上沒有工作。") and Broken.calls == 0, ("沒有工作：不讀事件", got)
+            keep = web["/v1/fleet"]                                 # 在不在線另外一行（離線的寫上面是最後收到的；問每一台時不寫）
+            web["/v1/fleet"] = {**fleet, "carts": [{"cart": "c3", "connected": False, "order": "", "goal": ""}]}
+            assert status.ask(parts, "c3", src, get, now)["text"].split("\n")[-1] == status.LINKED[False] and "連線：" not in status.ask(parts, "全部", src, get, now)["text"]
+            web["/v1/fleet"] = keep
             web["/v1/fleet"] = {**fleet, "stale_s": LIVE_STALE_SEC + 2.4}
             got = status.ask(parts, "c1", src, get, now)
             assert got["text"].split("\n")[0] == f"[PASS] c1 現在在哪（網頁的資料是 {hms(10 - LIVE_STALE_SEC - 2.4)} 的，已經 {int(LIVE_STALE_SEC + 2.4)} 秒沒有新的，不一定是現在）", got
@@ -3241,6 +3514,76 @@ def main():
             assert status.ask(parts, "全部", src, get, now)["text"].startswith("[PASS] 即時狀態裡的 0 台車現在在哪（")
             web["/v1/fleet"], web["/v1/motion"] = fleet, {"carts": [{"cart": "c1", "leg": "X-1~D-1", "done": False}]}
 
+            # 問一個點現在能不能用（待辦 #138；讀法檔 places 的 spots，欄位名跟調度系統不一樣）：先說能不能用、再說為什麼——在充電、停著、給了誰（在不在路上）、有人先排了、空著；
+            # 不能用的下面多一行什麼時候空出來（系統沒有預計；不寫車幾點到，小的模型會拿它當空出來的時間）；
+            # 人說編號、「N 號點」「N 號站」、名字、後面多接幾個字都對得到；有事的全部列、其他的說幾個；系統沒有記的點只說有沒有車停著；工作寫名字，讀不到事件寫編號附一句
+            spots = {"slots": [{"slot": "D-1", "parked": [], "given": ["j1"], "waiting": ["j2", "j9"], "room": 1}, {"slot": "A-1", "parked": ["c3"], "given": [], "waiting": [], "room": 2},
+                               {"slot": "W-1", "parked": [], "given": [], "waiting": [], "room": 1}],
+                     "jobs": [{"no": "j1", "by": "c1", "order": "ord-0001"}, {"no": "j2", "by": "", "order": "ord-0002"}]}
+            motion = web["/v1/motion"]
+            web["/v1/fleet"] = {**fleet, **spots}
+            web["/v1/motion"] = {"carts": [{**motion["carts"][0], "reported": 50.0, "path": [{"spot": "D-1", "due": 78.3}]}]}
+            dock = "D-1 號點「月台」現在不能用：已經留給 c1（還在路上）；有 2 個在排隊：訂單「第二單」（還沒配到車）、一個工作（還沒配到車）；沒有車停著。"
+            freed = lambda asked, **more: (say(asked, **more), status.ask(parts, asked, src, get, now)["text"].split("\n"))[1][2:]
+            for asked in ("D-1", "D-1 號點", "d-1號站", "月台", "「月台」", "D-1 號點「月台」", "月台 那邊"):
+                got = status.ask(parts, asked, src, get, now)
+                assert (got["kind"], got["key"], got["say"]) == (status.POINT, "D-1", dock), (asked, got)
+            wait = "什麼時候空出來：系統沒有預計（要等 c1 用完離開）。"
+            assert got["text"] == f"[PASS] D-1 號點「月台」現在怎樣（網頁的資料是 {hms(9.7)} 的）\n{dock}\n{wait}", got["text"]
+            assert status.ask(parts, "D-1", Broken(), get, now)["text"].split("\n")[1:] == [
+                dock.replace("訂單「第二單」", "訂單 ord-0002"), wait, "（訂單的名字讀不到：事件資料庫讀不到，RuntimeError: server closed the connection unexpectedly；上面寫的是編號）"]
+            say = lambda asked, **more: (web.update({"/v1/fleet": {**fleet, **spots, **more}}), status.ask(parts, asked, src, get, now)["say"])[1]
+            slot = lambda pid, **more: {"slots": [{"slot": pid, "parked": [], "given": [], "waiting": [], "room": 1, **more}]}
+            assert say("A-1") == "A-1 號點「A 排貨架」還有 1 個位置：c3 停在這裡；沒有人在排隊。" and say("W-1") == "W-1 號點「等候位」現在空著，可以用：沒有車停著、沒有留給哪一台、沒有人在排隊。"
+            assert say("A-1", **slot("A-1", parked=["c3"])) == "A-1 號點「A 排貨架」現在不能用：c3 停在這裡；沒有人在排隊。"
+            plugged = [{**c, "plugged": True, "connected": False} for c in fleet["carts"]]
+            assert say("A-1", carts=plugged, **slot("A-1", parked=["c3"])).startswith("A-1 號點「A 排貨架」現在不能用：c3 停在這裡充電（離線）；")
+            assert say("W-1", **slot("W-1", waiting=["j2"])) == "W-1 號點「等候位」現在空著，可是有人先排了：有 1 個在排隊：訂單「第二單」（還沒配到車）；沒有車停著、沒有留給哪一台。"
+            assert say("W-1", **slot("W-1", given=["j2"])).startswith("W-1 號點「等候位」現在不能用：已經留給訂單「第二單」（還沒配到車）；")
+            assert [freed("A-1"), freed("W-1"), freed("W-1", **slot("W-1", waiting=["j2"])), freed("X-1")] == [[]] * 4, "能用的、有人先排的、系統沒有管的：不寫什麼時候空出來"
+            assert freed("A-1", **slot("A-1", parked=["c3"])) == ["什麼時候空出來：系統沒有預計（要等 c3 用完離開）。"] and freed("W-1", **slot("W-1", given=["j2"])) == ["什麼時候空出來：系統沒有預計（要等排到的那一個用完離開）。"]
+            assert say("X-1") == "X-1 號點：系統沒有在管誰可以用這一點（不是可以排隊的站）；現在沒有車停在這裡。" and "現在 c3 停在這裡。" in say("A-1", slots=[])
+            web["/v1/fleet"] = {**fleet, **spots}
+            got = status.ask(parts, "全部的架位", src, get, now)
+            assert (got["kind"], list(got["points"])) == (status.POINTS, ["D-1", "A-1"]) and got["points"]["D-1"] == dock and got["text"].split("\n")[0] == f"[PASS] 全部的架位現在怎樣（網頁的資料是 {hms(9.7)} 的）" \
+                and got["text"].split("\n")[-1] == "- 空著、可以用的：等候位。", got["text"]
+            web["/v1/fleet"] = {**fleet, "slots": slot("W-1")["slots"] + slot("X-1")["slots"]}
+            assert status.ask(parts, "全部的架位", src, get, now)["text"].split("\n")[1:] == ["- 空著、可以用的：等候位；沒有名字的點 1 個。"]
+            web["/v1/fleet"] = {**fleet, **spots}                  # 只說了名字的一段：名字裡有它的每一個各一句
+            got = status.ask(parts, "候位", src, get, now)
+            assert got["kind"] == status.POINTS and got["text"].split("\n") == [f"[PASS] 名字裡有「候位」的 1 個架位現在怎樣（網頁的資料是 {hms(9.7)} 的）", "- " + say("W-1")], got["text"]
+            web["/v1/fleet"] = {**fleet, **slot("X-1")}
+            assert status.ask(parts, "全部的架位", src, get, now)["text"].split("\n")[1:] == ["- 空著、可以用的：沒有名字的點 1 個。"]
+            bare = {**parts, "places": {k: v for k, v in wms_cfg.items() if k != "spots"}}
+            assert status.ask(bare, "全部的架位", src, get, now)["kind"] is None and status.ask(bare, "A-1", src, get, now)["say"].endswith("現在 c3 停在這裡。"), "讀法檔沒有 spots：只說有沒有車停著"
+            web["/v1/fleet"], web["/v1/motion"] = fleet, motion
+            # 對象寫「還沒做完的<對象>」（領域手冊「沒說是哪一個」用）：還沒結束的每一個各一行進度（跟問一個時同一行）、新的在前，最後一行是這些字的意思（一樣的字只寫一次）；都結束了寫 0 個
+            both = status.ask(parts, "還沒做完的訂單", src, get, now)
+            each = [status.ask(parts, n, src, get, now) for n in ("第二單", "第一單")]
+            assert (both["kind"], list(both["things"])) == (status.THINGS, ["ord-0002", "ord-0001"]) and both["text"].split("\n")[:3] == [f"[PASS] 還沒做完的訂單有 2 個（網頁的資料是 {hms(9.7)} 的）"] + [f"- {x['line']}" for x in each], both["text"]
+            words = both["text"].split("\n")[3]
+            assert len(both["text"].split("\n")) == 4 and words.startswith("字的意思：") and words.count("「揀貨」是") <= 1 and words.count("「裝箱」是") <= 1, words
+            assert status.ask(parts, "「還沒做完的訂單」", FakeEvents(rows, n=11), get, now)["text"] == f"[PASS] 還沒做完的訂單有 0 個（網頁的資料是 {hms(9.7)} 的）。"
+            assert status.ask(parts, "還沒做完的訂單", Broken(), get, now)["kind"] is None
+            assert [c["key"] for c in tracking.find(card, maps, src.recent(tracking.codes(card)), "還沒做完的訂單")] == ["ord-0002", "ord-0001"], "背景的追蹤也認這個說法"
+
+            # 卡寫了「開始」：多一行開始了沒、是哪一台在做（人常問；只給進度那一行時 AI 把收下、交給派工說成開始跑了）；做完一輪、下一筆還沒到的不猜；即時狀態不認得、沒記車的只說開始了；
+            # 走完、結束的不寫；重新找車（退回到開始之前）的那一輪照現在的說
+            begun = {**parts, "flow": flowcards.parse(fc_card.replace("- 結束：Y_DROP 取消\n", "- 開始：揀貨\n- 結束：Y_DROP 取消\n"), "f.md")[0][0]}
+            # 沒說是哪一個：每一個下面多一行開始了沒（跟問一個時同一行）
+            lines = status.ask(begun, "還沒做完的訂單", src, get, now)["text"].split("\n")
+            assert [x.strip() for x in lines if x.startswith("  ")] == [x for one in ("第二單", "第一單") for x in status.ask(begun, one, src, get, now)["text"].split("\n") if x.startswith("開始了沒")] and len(lines) == 6, lines
+            # 卡寫了「送的人」：多一行誰送的、幾點送的，走完的也寫；紀錄裡沒有照實說
+            whose, sent = {**parts, "flow": flowcards.parse(fc_card.replace("- 結束：Y_DROP 取消\n", "- 送的人：Y_IN 的 by\n- 結束：Y_DROP 取消\n"), "f.md")[0][0]}, [dict(r, fields={**r["fields"], "by": "user07"}) if r["id"] == 1 else r for r in rows]
+            assert [[x for x in status.ask(whose, one, FakeEvents(sent, n=n), get, now)["text"].split("\n") if x.startswith("誰送的")] for one, n in (("第一單", 3), ("第一單", 10), ("第二單", 3))] == [
+                [f"誰送的、幾點送的：user07，{hms(0)}。"], [f"誰送的、幾點送的：user07，{hms(0)}。"], [f"誰送的、幾點送的：紀錄裡沒有寫是誰，{hms(1)}。"]]
+            assert tracking.sender(whose["flow"], {"sender": "", "sent": None}) == "誰送的：紀錄裡沒有寫。" and tracking.sender(parts["flow"], {"sender": "", "sent": None}) == "", "沒有那一筆紀錄（別的地方送的）：時間也沒有；卡沒寫的不說"
+            told = lambda n, one: [x for x in status.ask(begun, one, FakeEvents(rows, n=n), get, now)["text"].split("\n") if x.startswith("開始了沒")]
+            no = lambda sec: [f"開始了沒：還沒開始，還沒有車在做（還沒揀貨，已等 {sec} 秒）。"]
+            assert [told(n, "第一單") for n in (1, 3, 4, 7, 9, 10)] == [no(10), ["開始了沒：開始了，做的車是 c3。"], ["開始了沒：開始了，做完 1 架位。"], ["開始了沒：開始了，做的車是 c1。"],
+                                                                 ["開始了沒：開始了，做完 2 架位。"], []] and [told(n, "第二單") for n in (2, 5, 11)] == [no(9), ["開始了沒：開始了。"], []], [told(n, "第一單") for n in range(1, 12)]
+            assert status.ask(begun, "第一單", src, get, now)["text"].split("\n")[1:5] == [status.ask(parts, "第一單", src, get, now)["line"], NO_ETA, "開始了沒：開始了，做的車是 c1。",
+                                                                                      "要去的架位：第 1 架位 A-1 號點「A 排貨架」、第 2 架位 D-1 號點「月台」。"], "人常問的，一件一行直接說"
             # 訂單：跟背景的追蹤同一秒那一則一樣（規則 1）
             def board_at(n, target):
                 clock = [now]
@@ -3258,7 +3601,8 @@ def main():
             assert got["notes"] == [NO_ETA, words], ("進度下面：還要多久、現在這一步的字是什麼意思（流程卡寫的）", got["notes"])
             jam = f"「第一單」出事 ⚠ {hms(9)}（第 2 架位 D-1 號點「月台」）：WARN Y_JAM 輸送帶卡住了。（belt=3）"
             assert said_bg == [jam + "｜c1 在 X-1 號點往 D-1 號點「月台」的路上"] and got["notices"] == [jam], "通知一樣、不接車在哪"
-            assert got["text"] == "\n".join([f"[PASS] 「第一單」走到哪（事件讀到 {hms(9)}、網頁的資料是 {hms(9.7)} 的）", line, NO_ETA, words, f"- 通知：{jam}"]), got["text"]
+            way = "要去的架位：第 1 架位 A-1 號點「A 排貨架」、第 2 架位 D-1 號點「月台」。"        # 這一張要走哪幾輪（卡的「計畫」）：還沒開始的那幾輪也寫
+            assert got["text"] == "\n".join([f"[PASS] 「第一單」走到哪（事件讀到 {hms(9)}、網頁的資料是 {hms(9.7)} 的）", line, NO_ETA, way, words, f"- 通知：{jam}"]), got["text"]
             # 系統排好了幾點到（讀法檔 moving 的 steps；〈再確認〉第五十九次）：最後一步是要去的那一點，用車回報的時刻減、再扣掉資料多舊（0.3 秒）——工作與車都寫；
             # 排的不是去那一點（上一趟的）、已經到了：照沒有排的寫；過了 LATE_SEC 秒還沒到照實說慢了
             motion = web["/v1/motion"]
@@ -3272,13 +3616,13 @@ def main():
                     web["/v1/motion"], web["/v1/fleet"] = motion, fleet
             order, cart = planned(78.3)
             soon = f"照排程約 28 秒後到 D-1 號點「月台」（{hms(38)}）"
-            assert order[2:4] == [f"還要多久：{soon}；整個訂單做完的時間系統沒有預計。", words] and cart[2] == f"還要多久：{soon}。", (order, cart)
+            assert order[2:5] == [f"還要多久：{soon}；整個訂單做完的時間系統沒有預計。", way, words] and cart[2] == f"還要多久：{soon}。", (order, cart)
             assert planned(50.9)[1][2] == "還要多久：照排程現在就要到 D-1 號點「月台」了。" and planned(45.0)[1][2].endswith("現在就要到 D-1 號點「月台」了。"), planned(45.0)
             order, cart = planned(30.3)
             assert cart[2] == f"還要多久：照排程 {hms(-10)} 就該到 D-1 號點「月台」了，慢了 20 秒、還沒到。" and "慢了 20 秒" in order[2], (order, cart)
             for due, last, spot in ((78.3, "A-1", None), (None, "D-1", None), (78.3, "D-1", "D-1")):
                 order, cart = planned(due, last, spot)
-                assert order[2] == NO_ETA and (cart[2:] == [NO_ETA] if spot is None else len(cart) == 2), (due, last, spot, order, cart)
+                assert order[2] == NO_ETA and (cart[2:] == [NO_ETA, status.LINKED[True]] if spot is None else len(cart) == 3), (due, last, spot, order, cart)
             assert status.ask(parts, "ord-0001", src, get, now)["key"] == "ord-0001", "編號開頭也對得到"
             src.n = 10
             got = status.ask(parts, "第一單", src, get, now)
@@ -3294,23 +3638,23 @@ def main():
             src.n = 2
             got = status.ask(parts, "單", src, get, now)
             assert got["kind"] == status.CHOICES and got["text"] == (f"[PASS] 「單」對到 2 個訂單，請使用者說是哪一個（再用那一個的名字查一次）：\n"
-                                                                    f"- 「第二單」{hms(1)}，還在走\n- 「第一單」{hms(0)}，還在走"), got["text"]
+                                                                    f"- 「第二單」{hms(1)}，還沒做完\n- 「第一單」{hms(0)}，還沒做完"), got["text"]
             got = status.ask(parts, "沒有這張", src, get, now)
             assert got["kind"] is None and got["text"] == (
-                "[ERROR] 「沒有這張」對不到：即時狀態裡沒有這一台車，往前 2 小時的紀錄裡也沒有名字或編號對得到的訂單。即時狀態裡的車：c3、c1；"
-                f"最近的訂單（新的在前）：「第二單」{hms(1)}，還在走、「第一單」{hms(0)}，還在走。下一步：照上面的名字再查一次（要每一台車時對象寫「全部」）；"
+                "[ERROR] 「沒有這張」對不到：即時狀態裡沒有這一台車，地圖上沒有這個編號或名字的點，往前 2 小時的紀錄裡也沒有名字或編號對得到的訂單。即時狀態裡的車：c3、c1；"
+                f"最近的訂單（新的在前）：「第二單」{hms(1)}，還沒做完、「第一單」{hms(0)}，還沒做完。下一步：照上面的名字再查一次（要每一台車時對象寫「全部」）；"
                 "不知道是哪一個就問使用者。"), got["text"]
             # 通知最多 BACKGROUND_NOTICES 則（跟背景現況一樣）
             jams = rows[:2] + [rec(20 + k, 3 + k, "Y_JAM", "warn", order="ord-0001", belt=str(k)) for k in range(BACKGROUND_NOTICES + 2)]
             got = status.ask(parts, "第一單", FakeEvents(jams, n=len(jams)), get, now)
             assert len(got["notices"]) == BACKGROUND_NOTICES and got["notices"][-1].endswith(f"（belt={BACKGROUND_NOTICES + 1}）") \
                 and got["text"].endswith("（之前還有 2 則通知沒列）"), got["text"]
-            # 只有在走的那一頁讀不到（第四十三次）：照樣答，位置只照即時狀態（跟背景的追蹤一樣），開頭寫哪一頁、為什麼讀不到；還在走的訂單也一樣
+            # 只有在走的那一頁讀不到（第四十三次）：照樣答，位置只照即時狀態（跟背景的追蹤一樣），開頭寫哪一頁、為什麼讀不到；還沒做完的訂單也一樣
             web["/v1/motion"], src.n = None, 8
             alone = {f["robot"]: f["text"] for f in places.describe(wms_cfg, wms_words, wms_topo, fleet, None)[0]}
             got = status.ask(parts, "c1", src, get, now)
             assert got["text"] == (f"[PASS] c1 現在在哪（網頁的資料是 {hms(9.7)} 的；在走的路段讀不到（/v1/motion：讀不到），位置只照即時狀態）\n"
-                                   + alone["c1"].replace("訂單 ord-0001", "訂單「第一單」")) and alone["c1"] != said["c1"], got["text"]
+                                   + alone["c1"].replace("訂單 ord-0001", "訂單「第一單」") + f"\n{status.LINKED[True]}") and alone["c1"] != said["c1"], got["text"]
             got = status.ask(parts, "第一單", src, get, now)
             assert got["text"].split("\n")[0] == (f"[PASS] 「第一單」走到哪（事件讀到 {hms(9)}、網頁的資料是 {hms(9.7)} 的；"
                                                   "在走的路段讀不到（/v1/motion：讀不到），位置只照即時狀態）") and "｜c1 沒有位置的資料" in got["line"], got
@@ -3318,7 +3662,7 @@ def main():
             assert "；在走的路段讀不到（/v1/motion：回應不是 JSON 物件）" in status.ask(parts, "c1", src, get, now)["text"]
             web["/v1/motion"] = {"carts": []}
             # 例外
-            assert status.ask(parts, " 『』 ", src, get, now)["text"] == "[ERROR] 沒有寫要查哪一個：參數寫車的名字（每一台寫「全部」），或訂單的名字、編號的開頭。"
+            assert status.ask(parts, " 『』 ", src, get, now)["text"] == "[ERROR] 沒有寫要查哪一個：參數寫車的名字（每一台寫「全部」）、點的編號或名字，或訂單的名字、編號的開頭。"
             web["/v1/fleet"] = None
             assert status.ask(parts, "c1", src, get, now)["text"] == ("[ERROR] 讀不到網頁 http://127.0.0.1:9（/v1/fleet：讀不到）。"
                                                                     "下一步：把這個原因照實告訴使用者（網頁沒開、位址不對）。")
@@ -4019,8 +4363,8 @@ def main():
                 lines = call("/api/send", {"message": "/track 同名單"})
                 got = said(lines, "track")
                 assert got == [{"channel": "track", "more": 0, "choices": [
-                    {"key": "ord-0003", "text": f"「同名單」{hms(2)}，已經結束"}, {"key": "ord-0002", "text": f"「同名單」{hms(1)}，還在走"},
-                    {"key": "ord-0001", "text": f"「同名單」{hms(0)}，還在走"}]}], got
+                    {"key": "ord-0003", "text": f"「同名單」{hms(2)}，已經結束"}, {"key": "ord-0002", "text": f"「同名單」{hms(1)}，還沒做完"},
+                    {"key": "ord-0001", "text": f"「同名單」{hms(0)}，還沒做完"}]}], got
                 chat = said(lines, "chat")
                 assert [(e["role"], e["text"]) for e in chat] == [("user", "/track 同名單")] and chat[0]["tokens"] > 0, chat
                 card = [e["text"] for e in said(lines, "tool")]
@@ -4029,6 +4373,8 @@ def main():
                 assert len(told) == 1 and told[0].startswith("[harness] 使用者在對話框直接叫了技能") and "/track 同名單" in told[0] \
                     and card[0] in told[0], ("你打的那一句與結果寫進主對話的紀錄（之後問得到）", told)
                 assert ollama.chat.calls == [] and reads == [] and not os.path.exists(root), "列出來：不開始、不讀網頁、不叫模型"
+                some = said(call("/api/send", {"message": "/track 還沒做完的訂單"}), "track")[0]       # 沒說是哪一張：還沒結束的列成按鈕（只有一張就是它）
+                assert "ord-0003" not in [c["key"] for c in some["choices"]] and len(some["choices"]) + some["more"] == TRACK_CHOICES_MAX + 4, some
                 many = said(call("/api/send", {"message": "/track 批"}), "track")[0]
                 assert [c["key"] for c in many["choices"]] == [f"ord-{100 + k}" for k in range(TRACK_CHOICES_MAX + 1, 1, -1)] and many["more"] == 2, many
                 started = call("/api/tracking/start", {"key": "ord-0001"})
@@ -5040,6 +5386,10 @@ def main():
                           "提醒的路由（列的時機、設、取消、不是時機的照實說；到了的通知寫進存檔）；"
                           "無頭的 Chrome 真的開網頁（沒有 Chrome 略過）：一包一則照讀到的更新、📊 拿掉 📷 留著、右欄放大縮小、一般的對話照樣通、按鈕、點了開始、停止、重新整理不重複、對不到照實說；"
                           "「⏰ 提醒我」列時機、點了一行在等、✖ 取消的不說、到了另外一則與打勾、重新整理與重新啟動不重複", t_tracking_web),
+                         ("領域手冊「人問的事」（假的第二個系統：倉庫）：跟排查手冊寫在同一本、各讀各的；寫錯指出哪一節；認得的字要說到這個領域的東西才算；目錄只列跟這一句的名字有關的節；"
+                          "照挑的排要做什麼——好幾個名字各做一次、名單上沒有的照人說的填、沒說是哪一個、兩項一樣的只做一次；真的那一本沒有寫錯的", t_handbook_asks),
+                         ("照手冊「人問的事」做（假的第二個系統）：AI 挑一節 → 程式照做 → AI 一兩句 → 程式核對、附原文；叫 AI 兩次；數字不在結果裡的交回一次、還是不對只給原文；做不到的不查；"
+                          "沒做成的程式先說；手冊沒有的照原來的迴圈做、AI 看到的字一模一樣；手冊寫錯時不用", t_handbook_book),
                          ("推來之前改了什麼：從推來的那一行出發，地圖「影響」寫著它的節推來之前的最後幾筆（整頁存檔只列改了的、沒有前一次列那個程式的參數）、"
                           "設定頁現在的值、沒有紀錄的節寫一行；已知裡有的不再列；推來那一刻取已知裡時間對得上的那一行；沒有地圖、不歸任何一節管是空的", t_datamap_changes),
                          ("推來之前改了什麼放進已知：問處理建議的交辦看得到、可以直接引用；附上的紀錄拿掉重複的行；沒查到原因不叫模型時回覆照樣列；沒有地圖照舊", t_pushed_changes),

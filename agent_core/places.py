@@ -2,6 +2,7 @@
 附近的禁行區、手上的工作（兩站之間保留給哪一包）——結構化的事實與一句固定的話。
 
 系統排好了每一台幾點到哪一點時（讀法檔 moving 的 steps），另外算這一台還要幾秒到要去的那一點（eta；框架討論紀錄〈再確認〉）。
+系統另外記每一個可以占的點（站）給了誰、誰在排隊時（讀法檔 spots；可以沒有），spot 讀出這一點現在的事實（待辦 #138）。
 
 讀法檔（skills_system/<領域>/<服務>.service.json）的 places 一節寫各欄位叫什麼、要說哪些屬性；欄位的名稱與值的說法照系統的字典
 （topology 那一節：「幾何:欄位」→ 中文名稱、型別、值的說法、指到哪一種；從系統自己的欄位表產生）。這裡沒有任何系統的名稱，
@@ -22,6 +23,8 @@ NEED = {
     "moving": ("get", "robots", "robot", "under", "edge", "arrived", "steps", "step", "step_point", "step_in", "clock", "clock_unit"),
     "say": ("sep", "point", "zone", "inside", "near", "package"),
 }
+SPOTS = ("rows", "id", "here", "granted", "queue", "capacity", "jobs", "job", "job_robot", "job_package", "charging")     # spots 一節（可以整節沒有）：哪一個清單、
+# 點的編號、停著的車、給了哪幾個工作、排隊的工作、容量；工作的清單、編號、配到的車、哪一包；那一台在不在充電（capacity、charging 系統沒有就寫空的）
 LISTS = {("topology", "ends"), ("say", "point"), ("say", "zone"), ("say", "inside")}
 OPTIONAL = {("moving", "under"),       # 空字串：在走的路段直接寫在那一台的那一筆上
             ("moving", "steps"),       # 空字串：系統沒有排每一步幾點到（不說還要多久）；有的話下面幾個也要寫
@@ -59,6 +62,9 @@ def load(path):
                 ok = isinstance(value, str) and (value or (part, key) in OPTIONAL)
             if not ok:
                 problems.append(f"places.{part}.{key} 沒寫或寫錯")
+    spots = cfg.get("spots") if isinstance(cfg, dict) else None
+    if spots is not None:
+        problems += [f"places.spots.{k} 沒寫或寫錯" for k in SPOTS if not isinstance(spots, dict) or not isinstance(spots.get(k), str) or not (spots[k] or k in ("capacity", "charging"))]
     mv = (cfg.get("moving") if isinstance(cfg, dict) else None) or {}
     if not problems and mv["steps"] and not (mv["step"] and mv["step_in"] and mv["clock"] and mv["clock_unit"] in ("s", "ms")):
         problems.append("places.moving 寫了 steps（每一步幾點到），step、step_in、clock 也要寫、clock_unit 要是 s 或 ms")
@@ -311,6 +317,29 @@ def describe(cfg, words, topo, state, moving=None):
                     "eta": _eta(m, runs.get(rid), (work or {}).get("target"), where),
                     "text": f"{rid}{'（離線）' if offline else ''}：{'；'.join(parts)}。", "place": _where_text(m, where, brief=True)})
     return out, list(dict.fromkeys(m.problems))
+
+
+def spot(cfg, state, pid):
+    """一個點現在的事實（照系統自己記的，不推論）→ {listed: 系統有沒有記這一點給了誰（沒有的只看得到誰停著）, here: [停著的車], charging: [停著、在充電的],
+    held: [給了的 {robot（還沒配到是空的）, package}]（停著的不再列）, queue: [排隊的 {robot, package}], capacity}。"""
+    s, sp = cfg["state"], cfg.get("spots") or {}
+    row = next((r for r in state.get(sp["rows"]) or [] if str(r.get(sp["id"])) == pid), None) if sp else None
+    if row is None:
+        here = [str(o.get(s["occupant"])) for o in state.get(s["occupancies"]) or [] if o.get(s["occupied"]) == s["at_point"] and str(o.get(s["resource"])) == pid]
+        return {"listed": False, "here": here, "charging": [], "held": [], "queue": [], "capacity": None}
+    jobs = {str(j.get(sp["job"])): {"robot": str(j.get(sp["job_robot"]) or ""), "package": str(j.get(sp["job_package"]) or "")} for j in state.get(sp["jobs"]) or []}
+    here = [str(r) for r in row.get(sp["here"]) or []]
+    held, queue = ([jobs.get(str(k)) or {"robot": "", "package": ""} for k in row.get(sp[part]) or []] for part in ("granted", "queue"))
+    power = {str(r.get(s["robot"])) for r in state.get(s["robots"]) or [] if sp["charging"] and r.get(sp["charging"]) is True}
+    cap = row.get(sp["capacity"]) if sp["capacity"] else None
+    return {"listed": True, "here": here, "charging": [r for r in here if r in power], "held": [h for h in held if h["robot"] not in here or not h["robot"]], "queue": queue,
+            "capacity": cap if isinstance(cap, int) and not isinstance(cap, bool) else None}
+
+
+def spots(cfg, state):
+    """系統有記給了誰的那些點的編號（照系統列的順序）；沒有 spots 一節是 []。"""
+    sp = cfg.get("spots") or {}
+    return [str(r.get(sp["id"])) for r in state.get(sp["rows"]) or []] if sp else []
 
 
 def points(cfg, topo):

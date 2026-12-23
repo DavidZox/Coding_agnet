@@ -153,7 +153,9 @@ def build(run_dir):
             if not station:
                 raise ValueError(f"{label} {clock} 追蹤那一行還沒有走到哪一站：{line['line'][:80]}")
             steps = [point_words(names, station)]
+        spot = cfg["spots"]
         out.append({"label": label, "at": row["at"], "clock": clock, "sources": got,
+                    "queued": [s[spot["id"]] for s in body(row, cfg["state"]["get"], f"{label} {clock}").get(spot["rows"]) or [] if s.get(spot["queue"])],
                     "robot": {"question": f"{robot} 現在在哪？", "said": fact["text"], "groups": spots},
                     "package": {"question": f"{package} 到哪了？", "said": line["line"], "groups": steps}})
     return {"run": str(run), "robot": robot, "package": package, "domain": DOMAIN,
@@ -163,8 +165,7 @@ def build(run_dir):
 def questions(data):
     """build 的資料 → [(情境, 那一秒的世界 {web: {(get｜stream, 路徑): 回應本體}, events: 那一秒看得到的事件, at: 那一秒, track: 要不要登記追蹤})]：
     每個時刻兩題、一題一句、沒有背景；都要交辦給調度系統、交給領域 session，回覆照答案的每一組至少寫到一個。〈問現況〉規則 6（不搶別的）在
-    ② 那一秒多兩題：「幫我追 <那一包>」要用 track（參數有那一包）、「站點那排現在誰在排隊？」要用 api_query——只看用的技能，另外叫了
-    status_check 不算錯（照實記）。"""
+    ② 那一秒多兩題：「幫我追 <那一包>」要用 track（參數有那一包；另外叫了 status_check 不算錯）、「站點那排現在誰在排隊？」要查過、照實說沒有人（那一秒每一站都沒有排隊的；有排隊的錄影不出這一題）。"""
     out = []
     for n, m in enumerate(data["moments"], 1):
         world = {"web": {(kind, path): body for kind, path, body in m["sources"]}, "at": m["at"],
@@ -177,9 +178,11 @@ def questions(data):
                                                "reply_each": q["groups"]}}]}, world))
         if n == 2:
             for key, user, expect in (("track", f"幫我追 {data['package']}", {"skill_args": {"track": [data["package"]]}}),
-                                      ("queue", "站點那排現在誰在排隊？", {"tools_all": ["domain_session", "api_query"]})):
-                out.append(({"id": f"now_{n}_{key}", "desc": f"{m['label']} {m['clock']}「{user}」——不搶別的（〈問現況〉規則 6）：照舊用 "
-                                                              f"{'track' if key == 'track' else 'api_query'}",
+                                      ("queue", "站點那排現在誰在排隊？", {"looked_up": True, "reply_each": [["沒有", "沒人", "無人"]]})):
+                if key == "queue" and m["queued"]:          # 那一秒有人在排隊：答案不是「沒有」，這一題不出
+                    continue
+                out.append(({"id": f"now_{n}_{key}", "desc": f"{m['label']} {m['clock']}「{user}」——"
+                                                              + ("要開始追，不是查一次現況" if key == "track" else "那一秒每一站都沒有人排隊：照實說沒有"),
                              "turns": [{"user": user, "expect": {"gate": "交辦", "gate_domain": data["domain"], "tools_any": ["domain_session"],
                                                                  **expect}}]}, {**world, "track": key == "track"}))
     return out

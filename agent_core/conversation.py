@@ -19,7 +19,8 @@ class ConversationMixin:
         self.current_task = text
         self.begin_turn()         # 新的回合：卡住偵測與「沒執行卻說做完」的計數歸零（turn_guard.py）
         self._gate_mode = self._program_reply = self._gate_open = self._first_reply_raw = None    # 這一回合的做法由第一關重新設（gate.start_turn）
-        self._task_looked, self._task_sides, self._told_from = "", None, None
+        self._task_looked, self._task_sides, self._task_home, self._told_from = "", None, None, None
+        self._task_tried = self._book_done = None
         if text:
             self.task_history = (self.task_history + [text])[-TASK_HISTORY_KEEP:]
             self._user_said.append({"ts": time.strftime("%m-%d %H:%M"), "text": text})

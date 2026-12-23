@@ -105,6 +105,8 @@ def evaluate(expect, turn):
         checks["tools_all"] = all(s in skills for s in expect["tools_all"])
     if "tools_any" in expect:
         checks["tools_any"] = any(s in skills for s in expect["tools_any"])
+    if expect.get("looked_up"):   # 有用技能查過才算（交辦本身不算）：沒查就答的，字剛好對到也不算對
+        checks["looked_up"] = any(s and s != "domain_session" for s in skills)
     if "tools_none" in expect:
         checks["tools_none"] = not any(s in skills for s in expect["tools_none"])
     if "archive_lookup" in expect:
@@ -166,6 +168,7 @@ def main():
         return (f"[ERROR] （評測環境）沒有為 {script_name} {' '.join(clean_args)} 準備假資料：這個情境用不到它，請換別的做法。")
 
     agent._exec_script = fixture_exec
+    agent.roster_run = lambda script, args: fixture_exec(script, os.path.join(agent.base_path, "scripts", script), list(args))     # 名單是現成技能的領域（容器、檔案）：跟技能看到的同一個世界
     skill_map = agent._script_skill_map()
     started = time.time()
     turns, all_calls = [], []
@@ -207,6 +210,9 @@ def main():
                 rendered = domain_calls.finalize(agent, parsed, turn)    # 依報告回答：使用者看到的是程式照項目排好的回答
                 if rendered is not None:
                     turn["final_reply"] = rendered
+                done = next((c["book"] for c in reversed(turn["tool_calls"]) if c.get("book")), None)
+                if done and done["asks"] and agent.last_reply_program:   # 照手冊做的：判 AI 寫的那一段（下面附的系統原文不算它答的）；AI 寫的沒過核對的只有原文
+                    turn["steps"][-1]["reply"] = done["said"] or parsed["reply"]
                 break
             payload = action_text(parsed["action"])
             token = os.path.basename(payload.split()[0]) if payload else ""

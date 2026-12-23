@@ -7,6 +7,7 @@ dependencies: ["find"]
 parameters: [{"name": "keyword", "required": true, "ask": "要找的名稱（使用者的問題裡沒有時才問）"}, {"name": "path", "required": false, "default": ".", "fetch": "find_file <目錄名稱>"}]
 receipt: {"counts": ["total", "files", "dirs"], "items": ["path", "kind"], "fields": ["keyword", "root", "match", "type", "all_dirs", "excluded_dirs", "skipped", "timed_out"]}
 listing: true
+names: {"args": "{name}", "row": "^- (?P<name>.+?)(?P<dir>/)?$", "what": "工作目錄底下的檔案", "dir": "工作目錄底下的資料夾"}
 narrow: {"path": {"rule": "inside", "arg": "路徑"}}
 review: {"source": "本機的檔案系統（find）", "kind": "通用"}
 ---

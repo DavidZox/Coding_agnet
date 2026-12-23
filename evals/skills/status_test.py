@@ -87,7 +87,7 @@ def t_db_unreachable():
         out = m.main(["rmf", "amr_07"], get=_web("amr_07"))
         lines = out.split("\n")
         assert lines[0].startswith("[PASS] amr_07 現在在哪（網頁的資料是 ") and lines[1].startswith("amr_07：停在 5 號點「停靠位」") \
-            and lines[1].endswith("手上沒有工作。") and len(lines) == 2, out
+            and lines[1].endswith("手上沒有工作。") and lines[2:] == ["連線：在線（系統收得到它的狀態）。"], out
         out = m.main(["rmf", "amr_07"], get=_web("amr_07", "WP_0815"))
         assert "手上有工作包 WP_0815" in out and out.split("\n")[-1].startswith("（工作包的名字讀不到：事件資料庫讀不到，"), out
         out = m.main(["rmf", "WP_0815"], get=_web("amr_07"))
@@ -113,7 +113,7 @@ def t_no_schedule():
     lines = out.split("\n")
     assert lines[0].startswith("[PASS] amr_07 現在在哪（網頁的資料是 ") and lines[0].endswith(
         " 的；在走的路段讀不到（/api/schedule：HTTPError: HTTP Error 404: Not Found），位置只照即時狀態）") \
-        and lines[1].startswith("amr_07：停在 5 號點「停靠位」") and len(lines) == 2, out
+        and lines[1].startswith("amr_07：停在 5 號點「停靠位」") and lines[2:] == ["連線：在線（系統收得到它的狀態）。"], out
     out = m.main(["rmf", "amr_07"], source=_Events([]), get=lambda path: get(path, "/api/resources"))
     assert_error(out, "讀不到網頁 ", "（/api/resources：HTTPError: HTTP Error 404: Not Found）", "下一步：把這個原因照實告訴使用者")
 
@@ -177,8 +177,8 @@ def t_pass():
         out = m.main(["wms", "「第一單」"], source=_Events(rows), get=web.get, now=now)
         lines = out.split("\n")
         assert lines[0].startswith("[PASS] 「第一單」走到哪（事件讀到 ") and lines[1].startswith("「第一單」（1 架位，做完 0 架位）：第 1 架位 ") and "還沒裝箱（已等 " in lines[1] \
-            and lines[1].endswith("。走過的：收單 ✓ → 第 1 架位：揀貨 ✓") and lines[2] == "還要多久：系統沒有預計（排程只算在路上的車幾點到站）。" \
-            and lines[3].startswith("字的意思：「第 1 架位」是這張訂單要去的架位，不是車現在的位置；"), out
+            and lines[1].endswith("。走過的：收單 ✓ → 第 1 架位：揀貨 ✓") and lines[3].startswith("要去的架位：第 1 架位 ") and lines[2] == "還要多久：系統沒有預計（排程只算在路上的車幾點到站）。" \
+            and lines[4].startswith("字的意思：「第 1 架位」是這張訂單要去的架位，不是車現在的位置；"), out
         out = m.main(["wms", "單"], source=_Events(rows), get=web.get, now=now)
         assert out.startswith("[PASS] 「單」對到 2 個訂單，請使用者說是哪一個") and out.count("\n- 「") == 2, out
         out = m.main(["wms", "沒有這張"], source=_Events(rows), get=web.get, now=now)

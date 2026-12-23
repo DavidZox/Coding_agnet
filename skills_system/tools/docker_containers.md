@@ -5,6 +5,7 @@ description: 列出主機上所有容器（名稱、狀態、映像檔；執行�
 version: 1.5.0
 dependencies: ["docker"]
 live: true
+names: {"row": "^(?P<name>[A-Za-z0-9][\\w.\\-]*) {2,}\\S", "skip": ["NAME"], "what": "主機上的容器", "word": "容器", "all": true}
 review: {"source": "Docker（容器清單）", "kind": "通用"}
 ---
 

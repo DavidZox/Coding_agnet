@@ -50,6 +50,12 @@ goal_ask、goal_again）角色是系統（protocol.program_message；使用者 2
 <!-- @look_thing -->
 「{words}」是{other}管的
 
+<!-- @look_none -->
+{what}裡沒有叫 {names} 的（現在有：{have}）
+
+<!-- @look_ask -->
+- 「{words}」：{domain}的手冊有這一件事——〈{names}〉
+
 <!-- @back -->
 {roster}使用者剛剛那一句，跟前面的對話是什麼關係？從下面挑一個：
 - 回顧：要再聽一次說過、發生過的（剛剛說什麼、剛剛在等什麼、再說一次）

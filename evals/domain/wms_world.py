@@ -23,6 +23,8 @@ WMS_CFG = {"topology": {"get": "/v1/layout", "points": "spots", "edges": "aisles
                      "at_edge": "aisle", "areas": "zones", "area": "zone", "inside": "carts", "reserved": "hold_for", "age": "stale_s"},
            "moving": {"get": "/v1/motion", "robots": "carts", "robot": "cart", "under": "", "edge": "leg", "arrived": "done",
                       "steps": "path", "step": "spot", "step_point": "", "step_in": "due", "clock": "reported", "clock_unit": "s"},
+           "spots": {"rows": "slots", "id": "slot", "here": "parked", "granted": "given", "queue": "waiting", "capacity": "room", "jobs": "jobs", "job": "no", "job_robot": "by",
+                     "job_package": "order", "charging": "plugged"},
            "say": {"sep": "~", "point": ["role", "slots", "buffer"], "zone": ["limit", "gate", "rule"], "inside": ["ONEWAY"],
                    "near": {"NOGO": 2.0}, "package": "訂單"}}
 WMS_WORDS = {"Spot:role": {"label": "用途", "type": "enum", "values": {"SHELF": "貨架", "DOCK": "月台（卸貨口）"}},

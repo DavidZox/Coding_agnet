@@ -31,6 +31,7 @@ from agent_core.config import TRACK_ID_MIN
 from agent_core.livestate import Memory
 
 QUOTES = "「」『』\"'“”‘’ 　"
+RUNNING = "還沒做完的"                              # 名字寫「還沒做完的<卡的對象>」（例：還沒做完的工作包）：還沒結束的每一個（find；領域手冊「沒說是哪一個」用）
 DONE, ENDED, TROUBLE = "完成", "結束", "出事"   # 通知的三種
 RESET = "資料庫重建"                           # 事件資料庫重建或還原過（〈st4d〉）：一個追蹤說一次
 REMIND, MISSED = "提醒", "沒等到"              # 提醒的通知：那一步到了（或點的時候已經到了）、這一個結束了還沒到
@@ -42,7 +43,7 @@ LEFT = "還要多久"                              # 問「還要多久」AI 會
 NO_ETA = "系統沒有預計（排程只算在路上的車幾點到站）"
 LATE_SEC = 10                                  # 排的時間過了這麼久還沒到才說慢了（錄過的 52 次：跟真的到站差 +0.9～-4.3 秒）
 NOT_YET = "還沒"                               # 還沒到的那一步寫成一句否定的話：「還沒配到車（已等 6 秒）」（以前寫「配到車…」「正在等：配到車」，AI 都讀成過已經配到了；待辦 #122）
-PAST = "。走過的："                            # 還在走的：先說現在，走過的接在後面
+PAST = "。走過的："                            # 還沒做完的：先說現在，走過的接在後面
 
 
 def _sec(ts):
@@ -97,13 +98,14 @@ def candidates(flow, maps, rows):
 
 
 def choice(c):
-    """對到好幾個時給人點的那一顆的字（網頁的按鈕；〈st4w〉）：「名字」看得到的最早那一筆的時間、還在走或已經結束。"""
-    return f"「{c['name']}」{_clock(c['since'])}，{'已經結束' if c['ended'] else '還在走'}"
+    """對到好幾個時給人點的那一顆的字（網頁的按鈕；〈st4w〉）：「名字」看得到的最早那一筆的時間、還沒做完或已經結束。"""
+    return f"「{c['name']}」{_clock(c['since'])}，{'已經結束' if c['ended'] else '還沒做完'}"
 
 
 def find(flow, maps, rows, target):
-    """說的那一段（asked）照最近的紀錄對 → [對到的 {key, name, ended, since}]（match）。"""
-    return match(candidates(flow, maps, rows), target)
+    """說的那一段（asked）照最近的紀錄對 → [對到的 {key, name, ended, since}]（match）；寫「還沒做完的<對象>」（RUNNING）是還沒結束的每一個。"""
+    got = candidates(flow, maps, rows)
+    return [c for c in got if not c["ended"]] if (target or "").strip(QUOTES) == RUNNING + flow["object"] else match(got, target)
 
 
 def match(found, target):
@@ -423,7 +425,7 @@ def _waiting(flow, w):
 
 
 def line(flow, w, now, memory=None):
-    """那一則進度（規劃書 14.2）。還在走的先說現在：「名字」（共幾輪，做完幾輪）：正在走的那一輪還沒<下一步>（已等幾秒）｜車在哪。走過的：每一步 ✓、走完的一輪收成
+    """那一則進度（規劃書 14.2）。還沒做完的先說現在：「名字」（共幾輪，做完幾輪）：正在走的那一輪還沒<下一步>（已等幾秒）｜車在哪。走過的：每一步 ✓、走完的一輪收成
     一格（花了多久）、這一輪走過的每一步。走完、結束的照順序寫到最後一步（結束的那幾種寫 ✗）。
     先說現在：以前整行照順序寫，「第 1 站 …：交給派工 ✓ → 還沒配到車」AI 會接成第 1 站做完了、到了（待辦 #122；五種寫法的比較在框架討論紀錄〈再確認〉）。"""
     say = [st["say"] for st in flow["steps"]]
@@ -473,22 +475,76 @@ def left(flow, w, now, memory=None):
     return f"{LEFT}：" + (f"{said}；整個{flow['object']}做完的時間系統沒有預計。" if said else f"{NO_ETA}。")
 
 
+def route(flow, w, memory=None):
+    """這一個要走哪幾輪（卡的「計畫」；例：要去的站：第 1 站 …、第 2 站 …）；沒有計畫、卡沒寫一輪叫什麼的是空的。問「後面還要去哪」用（技能 status_check）。"""
+    if not w["plan"] or not flow["round"]:
+        return ""
+    return f"要去的{flow['round']}：" + "、".join(_round_title(flow, k, _label(flow, w, k), memory) for k in range(1, len(w["plan"]) + 1)) + "。"
+
+
+def started(flow, w, memory, now):
+    """還沒做完的這一個開始了沒、是哪一台在做（技能 status_check 的一行）：哪一步算開始照卡寫的（「開始」）；走完、結束、卡沒寫的是空的。人常問「開始跑了沒」「哪一台在做」，
+    只給進度那一行時 AI 要自己推，兩個模型都把「交給派工」說成已經開始跑了（設計筆記 2.267）。"""
+    if w["ended"] or not flow["start"]:
+        return ""
+    word, reps = flow["round"] or "輪", [st["say"] for st in flow["steps"] if st["repeat"]]
+    begun = [reps.index(r["at"]) >= reps.index(flow["start"]) for r in w["rounds"]]         # 看現在在哪一步：退回去重新找車的那一輪不算
+    ago = f"開始了沒：開始了，做完 {sum(r['at'] == reps[-1] for r in w['rounds'])} {word}"
+    none = f"還沒有車在做（{NOT_YET}{_waiting(flow, w)}" + (f"，{_waited(now - _sec(w['since']))}" if w["since"] else "") + "）。"
+    if not any(begun):
+        return f"開始了沒：還沒開始，{none}"
+    last = w["rounds"][-1]
+    if last["at"] == reps[-1]:                  # 走完一輪、下一筆還沒到：還有沒有下一輪不猜
+        return ago + "。"
+    if not begun[-1]:
+        return f"{ago}；第 {len(begun)} {word}{none}"
+    return f"開始了沒：開始了{_did(flow, [last], memory)}。"
+
+
+def finished(flow, w, memory):
+    """走完、結束的這一個做完了沒、幾點、是哪一台做的（技能 status_check 的一行）；還沒做完的是空的。只有「誰送的」那一行時，e4b 把送的人說成做的人（「由 <送的人> 執行」；設計筆記 2.267）。"""
+    end = w["ended"]
+    if not end:
+        return ""
+    said = "做完了" if end["code"] in flow["steps"][-1]["codes"] else f"沒有做完，{end['say']}了"
+    return f"做完了沒：{said}（{_clock(end['ts'])}）{_did(flow, w['rounds'], memory)}。"
+
+
+def _did(flow, rounds, memory):
+    """「，做的車是 <車>」：這幾輪的紀錄連到的值裡，即時狀態認得的車；沒有是空的。"""
+    cars = "、".join(dict.fromkeys(v for r in rounds for node, v in r["values"].items() if node != flow["round"] and memory.knows(v)))
+    return f"，做的車是{' ' if cars[0].isascii() else ''}{cars}" if cars else ""
+
+
+def sender(flow, w):
+    """誰送的（卡的「送的人」；技能 status_check 的一行）：紀錄裡沒有寫照實說；卡沒寫這一行的是空的。沒有這一行時 AI 會去翻程式碼找，拿事件的代碼當答案（待辦 #135）。"""
+    if not flow["sender"] or not w["sent"]:
+        return "誰送的：紀錄裡沒有寫。" if flow["sender"] else ""
+    return f"誰送的、幾點送的：{w['sender'] or '紀錄裡沒有寫是誰'}，{_clock(w['sent'])}。"
+
+
 def notes(flow, w, now, memory=None):
     """進度下面給人與給 AI 的那幾行：還要多久（left）、現在這一步的字是什麼意思（meaning）；走完、結束的是 []。網頁、主對話的背景現況、技能 status_check 都用這一份。"""
     return [x for x in (left(flow, w, now, memory), meaning(flow, w)) if x]
 
 
-def meaning(flow, w):
-    """進度下面那一行：現在這一步用的字是什麼意思，照卡寫（flowcards 的 round_meaning、步驟的 meaning）——正在走的「第 k 輪」、最後走過的那一步、在等的那一步；
-    走完、結束的是空的。使用者 2026-12-23：進度裡的字要對應知識拓樸裡解釋過的字，不然人看了也會誤會（框架討論紀錄〈再確認〉第五十七次）。"""
+def meaning(flow, *walks):
+    """進度下面那一行：現在這一步用的字是什麼意思（words_now；好幾個的合成一行，一樣的字只寫一次）；走完、結束的是空的。
+    使用者 2026-12-23：進度裡的字要對應知識拓樸裡解釋過的字，不然人看了也會誤會（框架討論紀錄〈再確認〉第五十七次）。"""
+    words = {k: v for w in walks for k, v in words_now(flow, w).items()}
+    return "字的意思：" + "；".join(f"「{word}」是{what}" for word, what in words.items()) + "。" if words else ""
+
+
+def words_now(flow, w):
+    """現在這一步用的字 → {字: 意思}，照卡寫（flowcards 的 round_meaning、步驟的 meaning）：正在走的「第 k 輪」、最後走過的那一步、在等的那一步。"""
     if w["ended"]:
-        return ""
+        return {}
     said = {st["say"]: st["meaning"] for st in flow["steps"]}
     now = w["rounds"][-1] if w["rounds"] else None
     wait = _waiting(flow, w)
     words = {f"第 {len(w['rounds'])} {flow['round']}": flow["round_meaning"]} if now and flow["round"] and wait != NEXT else {}
     words.update({s: said[s] for s in (now["at"] if now else w["at"], wait) if s in said})
-    return "字的意思：" + "；".join(f"「{word}」是{what}" for word, what in words.items()) + "。" if words else ""
+    return words
 
 
 def _stopped(flow, w, memory):

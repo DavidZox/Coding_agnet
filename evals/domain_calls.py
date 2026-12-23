@@ -60,8 +60,17 @@ def calls(agent, parsed, result):
         return [entry]
     entry.update(result_id=d.get("result_id"), job=job["id"], session_status=job["status"], domains=list(job["domains"]),
                  picks=[p["domains"] for p in job["picks"]], steps=len(job["steps"]), turns=job["turns"], forms=job["forms"],
-                 dropped=list(job["dropped"]), added=list(job["added"]))   # 不是原話被拿掉的、程式整句放進項目的問句（第 33、34 輪）
+                 dropped=list(job["dropped"]), added=list(job["added"]),   # 不是原話被拿掉的、程式整句放進項目的問句（第 33、34 輪）
+                 book=book(job))
     return [entry] + job_steps(job)
+
+
+def book(job):
+    """照領域手冊做的（domain_session._book）→ {asks: 用了哪幾節, none: 沒有照手冊做的原因, listed: 給 AI 挑的那幾節, thought, dropped: AI 寫的沒過核對、只給人看原文的那幾份的原因,
+    said: 給人看的那一則裡 AI 寫的（評測只判這一段：下面附的原文是系統的）}；沒有翻手冊是 None。"""
+    b = job.get("book")
+    return b and {"asks": list(dict.fromkeys(p["ask"] for p in b["parts"])), "none": b["none"], "listed": b["listed"], "thought": b["thought"],
+                  "dropped": [p["problems"] for p in b["parts"] if p["problems"]], "said": b["said"]}
 
 
 def job_steps(job):
@@ -86,7 +95,7 @@ def _split(args):
 
 def record_answers(agent, parsed, turn):
     """依報告回答的那一步：answers 與沒過核對的項目記進 turn 的最後一步（不是這種回答就不記）。"""
-    if parsed.get("action") or not agent.domain_items():
+    if parsed.get("action") or not agent.domain_items() or agent.last_reply_program:       # 照手冊做好的那一則是程式回的，沒有 answers
         return
     turn["steps"][-1].update(answers=parsed.get("answers") or [],
                              answer_problems={str(k): v for k, v in agent._answer_problems(parsed).items()})

@@ -153,11 +153,12 @@ def main():
                 break
 
             # 1. Auto Mode
-            if auto_mode:
+            if auto_mode or agent.reply_ready():        # 照手冊做好、回答程式寫好了的：不用等人按
                 agent.messages.append({'role': 'user', 'content': tool_result_message(_context_content_for_cli(agent, result, tool_tokens, tool_summary_mode), parsed["action"])})
                 if agent.stuck:          # 同樣的動作 3 次得到同樣的結果：停下來交回使用者（turn_guard.py）
                     break
-                print("♻️ Auto Continue 中...")
+                if auto_mode:
+                    print("♻️ Auto Continue 中...")
                 continue
 
             # 2. Hybrid Mode
@@ -303,6 +304,8 @@ def main():
                     execute_turn()
                 agent.case_end()                 # 一句話一份（cases.py）：這一句（或按了按鈕接著做的那一段）做完了，記一行
                 ran = True
+                if not decision.get("buttons"):
+                    decision = {**decision, **(agent.book_button(decision.get("job")) or {})}      # 照領域手冊答的：多一個「不是問這個」
                 if not decision.get("buttons"):
                     break
                 print(decision["ask"])

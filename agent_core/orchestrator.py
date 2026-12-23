@@ -22,6 +22,7 @@
    domain_render 照項目排使用者看到的回答，每一項附出處那一行的原文（從報告取），還是沒過的標「沒有通過核對」。
    這一回合沒有交辦的報告、主模型直接回答時，使用者這一則列了編號的項目（1. … 2. …）就核對每一項都答了（direct_reply_check），漏了交回一次。
 """
+import json
 import os
 import re
 
@@ -124,8 +125,9 @@ def _spans(text, quotes):
 
 def load_registry(base_path, tools_dir):
     """DOMAIN.md → {"domains": {名稱: composite.load_domain 的結果}, "shared": [工具], "hidden": {工具: 領域}, "skills": {有骨架的技能: 領域},
-    "problems": [...]}。沒有 DOMAIN.md＝沒有領域（主對話照舊）；規格有問題的領域不列，它的工具也不擋。"""
-    out = {"domains": {}, "shared": [], "hidden": {}, "skills": {}, "problems": []}
+    "problems": [...], "ask_problems": [...]}。沒有 DOMAIN.md＝沒有領域（主對話照舊）；規格有問題的領域不列，它的工具也不擋；手冊「人問的事」寫錯的（ask_problems）領域照列、
+    那幾句照沒有手冊的方式做。"""
+    out = {"domains": {}, "shared": [], "hidden": {}, "skills": {}, "problems": [], "ask_problems": []}
     try:
         with open(os.path.join(base_path, DOMAIN_INDEX_NAME), encoding="utf-8") as f:
             lines = f.read().split("\n")
@@ -143,6 +145,7 @@ def load_registry(base_path, tools_dir):
             out["problems"] += [f"{name}：{p}" for p in d["problems"]]
             continue
         out["domains"][name] = d
+        out["ask_problems"] += d["ask_problems"]
         for t in d["tools"]:
             if t not in out["shared"]:
                 out["hidden"].setdefault(t, name)
@@ -171,6 +174,9 @@ class DomainMixin:
             if reg["problems"]:
                 with self._compress_state_lock:
                     self._notices.append("⚠️ 領域的規格有問題，這些領域先不交辦（主對話照舊用它們的工具）：" + "；".join(reg["problems"][:5]))
+            if reg["ask_problems"]:
+                with self._compress_state_lock:
+                    self._notices.append("⚠️ 手冊「人問的事」有寫錯的地方，先照沒有手冊的方式做：" + "；".join(reg["ask_problems"][:5]))
         return self._domain_cache[1]
 
     def _domain_signature(self):
@@ -311,7 +317,8 @@ class DomainMixin:
             return "[ERROR] " + _d("limit_too_big_again")
         entry = {"key": [goal, items], "written": written, "goal": goal, "items": items, "background": background, "constraints": constraints,
                  "n": len(turn["tasks"]) + 1, "job": None, "status": None, "steps": "", "note": "", "report": "", "result_id": None,
-                 "answered": [], "cannot": [], "previous": self._previous()}
+                 "answered": [], "cannot": [], "previous": (self._task_tried or []) + self._previous()}
+        self._task_tried = None
         turn["tasks"].append(entry)
         before = (self.current_cwd, self.container_cwd, self.target_container)
         job = domain_session.DomainSession(self, self.domain_registry()).start(self.current_task or goal, goal, items,
@@ -319,7 +326,10 @@ class DomainMixin:
                                                                                earlier=self._earlier_turns(),
                                                                                background=background, constraints=constraints,
                                                                                dropped=dropped, added=added, denied=self._turn_denied(),
-                                                                               looked=self._task_looked, sides=self._task_sides, own={"files": self.unwritten(), "both": self._own_both})
+                                                                               looked=self._task_looked, sides=self._task_sides, own={"files": self.unwritten(), "both": self._own_both},
+                                                                               home=self._task_home)
+        self._task_home = None                  # 只有第一關程式寫的那一次先照手冊做；主 session 再交辦的照原來的
+        self.case_book(job.get("book"))
         return self._task_finish(entry, job, before)
 
     def limit_check(self, parsed, approved=False):
@@ -465,11 +475,24 @@ class DomainMixin:
         items = self.domain_items()
         hint = _d("answer_hint", items="\n".join(f"{k}. {x}" for k, x in enumerate(items, 1))) if items else ""
         gone = self.unwritten()                       # 主 session 自己的那一半（〈先查再問〉）：要寫的檔案還沒有，或領域的事與自己做都挑了
+        book = job.get("book") or {}
+        if book.get("reply") and not gone and not self._own_both:       # 照手冊做好、核對過了：程式直接回給人（下一次 ask_ai），主 session 不再重講一次
+            if self.unpressed:                        # 還要按什麼，技能說的那一行寫了：回覆下面不用再補一句
+                self.unpressed()
+            asks = "〉〈".join(domain_session.book_asks(job))
+            self._book_done = {"domain": book["home"]["domain"], "goal": entry["goal"], "asks": asks,
+                               "tried": [{"n": 1, "job": job["id"], "steps": entry["steps"], "status_text": f"照手冊〈{asks}〉做了，使用者說不是問這個", "note": f"查到的是：{' '.join(book['reply'].split())}"}]}
+            self._program_reply = json.dumps({"thought": prompt_files.load("domain/handbook.md", "thought", names=asks), "reply": book["reply"], "action": None}, ensure_ascii=False)
+            return DOMAIN_RESULT_HEAD + text
         if gone or self._own_both:
             hint += "\n\n" + (_d("own_files", files="、".join(gone)) if gone else _d("own_other"))
         if too_big:
             hint = _d("limit_too_big") + ("\n\n" + hint if hint else "")
         return DOMAIN_RESULT_HEAD + text + ("\n\n" + hint if hint else "")
+
+    def reply_ready(self):
+        """照手冊做好、要回給人的那一則程式已經寫好了（_task_finish）：網頁與 CLI 的手動模式也直接接著回，不用人先決定這次的結果要不要加入。"""
+        return bool(self._program_reply)
 
     # ---------------------------------------------------------------- 問使用者（程式轉、程式接回）
     def domain_ask_text(self):
@@ -656,11 +679,11 @@ class DomainMixin:
         return _d("items_missing", items="、".join(f"第 {k} 項（{it}）" for k, it in lost))
 
     def domain_render(self, parsed):
-        """使用者看到的回答：回覆的開頭，接著照項目排——每一項的回答與出處，答到的附出處那一行的原文（從報告取，最多 DOMAIN_QUOTE_LINES 行），
+        """照手冊做好、程式直接回的那一則（last_reply_program）照原樣（None）。使用者看到的回答：回覆的開頭，接著照項目排——每一項的回答與出處，答到的附出處那一行的原文（從報告取，最多 DOMAIN_QUOTE_LINES 行），
         查不到的寫原因，沒有通過核對的標出來附報告的 #編號；領域回報「現在做不到」的照領域寫的那一句（_cannot）。這一回合沒有交辦的報告、或還有動作時
         回 None（照模型的回覆）。"""
         items = self.domain_items()
-        if not items or not parsed or parsed.get("action") or not parsed.get("valid", True):
+        if self.last_reply_program or not items or not parsed or parsed.get("action") or not parsed.get("valid", True):
             return None
         turn = self._domain_turn
         problems = self._answer_problems(parsed)

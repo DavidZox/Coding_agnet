@@ -225,13 +225,14 @@ def _handle_tool_result(result, events):
     if not result:
         return "end"
 
-    if state["auto_mode"]:
+    if state["auto_mode"] or agent.reply_ready():        # 照手冊做好、回答程式寫好了的：不用等人按
         content = _content_for_context(
             result, tool_tokens, agent=agent, use_summary=state["tool_summary_mode"]
         )
         _emit_context_event(content, events, tool_tokens, result)
         agent.messages.append({'role': 'user', 'content': tool_result_message(content, _current_tool_action())})
-        events.append({"channel": "system", "text": "♻️ Auto Continue 中..."})
+        if state["auto_mode"]:
+            events.append({"channel": "system", "text": "♻️ Auto Continue 中..."})
         return "continue"
 
     # hybrid / manual 都需要暫停，等待使用者對這次工具結果做決策
@@ -244,7 +245,7 @@ def _handle_tool_result(result, events):
 def gate_turn(message, content, events):
     """一句話進來（「/」與在等的確認關卡已經接走）：第一關（agent_core/gate.py；〈role〉）——程式先判、AI 從清單挑一種、程式照做法接著做。
     回傳是否在等使用者決策。content：附圖的分析接在後面的那一則（沒有就是 message）。"""
-    return _gate_go(agent.start_turn(message, content), events)
+    return _gate_go(agent.start_turn(message, content), events, content)
 
 
 def gate_choose_turn(job, option_id, events):
@@ -256,7 +257,7 @@ def gate_choose_turn(job, option_id, events):
     return _gate_go(decision, events)
 
 
-def _gate_go(decision, events):
+def _gate_go(decision, events, content=None):
     """第一關的決定給人看、接著做：右欄先寫系統查到的（這一句裡的名字是什麼），再一行（挑了哪一種、為什麼、照先前的答照哪幾行）；回「對嗎？」照做了；
     列按鈕的在對話欄放按鈕（gate：問的那一句、每個按鈕附理由）、回合先結束；其他照常跑回合，答案下面的按鈕（去<領域>查最新的）在回合跑完之後放。"""
     for notice in agent.pop_notices():           # 對話手冊有問題（照「直接回」做）
@@ -278,8 +279,11 @@ def _gate_go(decision, events):
         events.append(box)
         return False
     waiting = run_turn(events)
+    more = None if waiting or decision["buttons"] else agent.book_button(decision.get("job"), content)      # 照領域手冊答的：多一顆「不是問這個」
     if decision["buttons"]:
         events.append(box)
+    elif more:
+        events.append({**box, "text": more["ask"], "buttons": more["buttons"], "title": "📖 照手冊答的"})
     return waiting
 
 

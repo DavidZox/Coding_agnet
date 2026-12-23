@@ -28,7 +28,7 @@ import os
 import re
 import time
 
-from . import edg, prompt_files, skill_spec
+from . import edg, handbook, prompt_files, skill_spec, tracking
 from .config import COMPOSITE_TOTALS_LINES, EDG_JOBS_DIRNAME, MID_REPLAN_MAX
 
 TYPES = ("name", "text", "path", "glob", "names", "words")
@@ -49,7 +49,7 @@ _WORD_SPLIT = re.compile(r"[、,，;；\n]+")      # 搜尋的字用「、」分
 _ENTRY = re.compile(r"^- \[([A-Za-z0-9_]+)\]\(([^)]+)\)")
 THINGS_MARK = "管的東西："      # 領域 SKILLS.md 開頭說明裡的一行：這個領域管的東西（名詞、頓號分開）；給主 session 的角色那一句（〈role〉寫法二），也用來看人說的話有沒有說到這個領域的東西（thing_words）
 LIMITS_MARK = "現在做不到的："   # 同一段裡的一行：人會要、這個領域還沒有技能做的事；選了領域時放在那個領域的技能清單最上面（有技能做的那天刪掉那一行）
-ROSTER_MARK = "名單："          # 同一段裡的一行：人說的名字從哪裡查（連到一份讀法檔，roster.py）；只給程式用，不在 intro 裡、不給模型看
+ROSTER_MARK = "名單："          # 同一段裡的一行：人說的名字從哪裡查（連到一份讀法檔，或一個現成的唯讀技能——規格要寫 names；roster.py）；只給程式用，不在 intro 裡、不給模型看
 _QUOTES = "\"'`「」『』“”‘’"
 _REF_GROUPS = (("import", "import", "處"), ("assign", "指定", "處"), ("ref", "其他用到", "處"))   # AST 分的定義與呼叫以外的用到（code_ast_reader --refs）
 
@@ -98,11 +98,24 @@ def thing_words(d):
     return [w for w in (x.rsplit("的", 1)[-1].strip() for x in (d.get("things") or "").split("、")) if w]
 
 
+def _lister(path):
+    """「名單：」連到的技能 → {name, script, 規格的 names 那幾欄（skill_spec）}；沒有這個技能、沒寫 names、寫法不對的是 None。"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        got, tool = skill_spec.contract(text).get("names"), os.path.basename(path)[:-3]
+        ok = isinstance(got, dict) and got.get("what") and "name" in re.compile(got.get("row") or "").groupindex and not (got.get("all") and not got.get("word"))
+    except (OSError, ValueError, re.error):
+        return None
+    return {**got, "name": tool, "script": skill_spec.script(text, tool)} if ok else None
+
+
 def load_domain(base_path, tools_dir, name):
-    """skills_system/<領域>/SKILLS.md 與它列的有骨架的技能 → {"name", "title", "intro", "things", "limits", "roster", "skills": {名稱: 規格}, "catalog": {名稱: 那一行的說明},
-    "tools", "practice", "problems"}。intro 是開頭的說明（含「不包含」）；things 是開頭說明裡「管的東西：」那一行（不在 intro 裡：領域 session 看到的字不變）；limits 是「現在做不到的：」那一行（也不在 intro 裡：領域 session 選了這個領域才放在技能清單最上面）；roster 是「名單：」連到的讀法檔（也不在 intro 裡）；
-    practice 是〈做法〉一節；tools 是〈工具〉列的單步工具。"""
-    out = {"name": name, "title": name, "intro": "", "things": "", "limits": "", "roster": None, "skills": {}, "catalog": {}, "tools": [], "practice": "", "problems": []}
+    """skills_system/<領域>/SKILLS.md 與它列的有骨架的技能 → {"name", "title", "intro", "things", "limits", "roster", "lister", "skills": {名稱: 規格}, "catalog": {名稱: 那一行的說明},
+    "tools", "practice", "problems"}。intro 是開頭的說明（含「不包含」）；things 是開頭說明裡「管的東西：」那一行（不在 intro 裡：領域 session 看到的字不變）；limits 是「現在做不到的：」那一行（也不在 intro 裡：領域 session 選了這個領域才放在技能清單最上面）；roster 是「名單：」連到的讀法檔、lister 是它連到的技能
+    （{name, script, 規格的 names 那幾欄}；兩種只有一種，也不在 intro 裡）；
+    practice 是〈做法〉一節；tools 是〈工具〉列的單步工具；asks 是領域手冊「人問的事」那幾節（handbook.load；寫錯的放 ask_problems，這時 asks 是空的：照沒有手冊的方式做）。"""
+    out = {"name": name, "title": name, "intro": "", "things": "", "limits": "", "roster": None, "lister": None, "skills": {}, "catalog": {}, "tools": [], "practice": "", "asks": [], "ask_problems": [], "problems": []}
     try:
         with open(os.path.join(base_path, name, "SKILLS.md"), encoding="utf-8") as f:
             lines = f.read().split("\n")
@@ -121,9 +134,11 @@ def load_domain(base_path, tools_dir, name):
             out["limits"] = ln[len(LIMITS_MARK):].strip()
         elif section is None and ln.startswith(ROSTER_MARK):
             m = re.search(r"\]\(([^)]+)\)", ln)
-            out["roster"] = os.path.normpath(os.path.join(base_path, name, m.group(1))) if m else None
-            if not m or not os.path.isfile(out["roster"]):
-                out["problems"].append(f"「{ROSTER_MARK}」要連到一份讀法檔（[名稱](<服務>.service.json)）：{ln[len(ROSTER_MARK):].strip()}")
+            path = os.path.normpath(os.path.join(base_path, name, m.group(1))) if m else ""
+            out["lister"] = _lister(path) if path.endswith(".md") else None
+            out["roster"] = path if os.path.isfile(path) and not path.endswith(".md") else None
+            if not out["lister"] and not out["roster"]:
+                out["problems"].append(f"「{ROSTER_MARK}」要連到一份讀法檔（[名稱](<服務>.service.json)）或規格寫了 names 的技能（[名稱](../tools/<技能>.md)）：{ln[len(ROSTER_MARK):].strip()}")
         elif section is None:
             intro.append(ln)
         elif section == "做法":
@@ -150,6 +165,9 @@ def load_domain(base_path, tools_dir, name):
         out["problems"] += [f"{sname}：{p}" for p in validate_skill(spec, tools_dir, out["tools"])]
         out["skills"][sname] = spec
     out["problems"] += _switch_problems(out["skills"])
+    parts = tracking.setup(base_path, out["roster"])[0] if out["roster"] else None
+    asks, out["ask_problems"] = handbook.load(base_path, name, (parts or {}).get("flow"), out["tools"])
+    out["asks"] = [] if out["ask_problems"] else asks
     return out
 
 

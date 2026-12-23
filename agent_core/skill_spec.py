@@ -11,6 +11,9 @@ frontmatter 的這幾個欄位是給程式看的，值寫成一行 JSON（JSON �
   領域 session 的回報引用了這一回合之前的就交回一次（框架討論紀錄第 42、43 輪；skills_system/scripts/_results_common.py 的 memory_kind、archive_facts）。
 - review：這個技能的必要性與通用性（doc/技能撰寫規範.md 第 0 節）——source（讀哪個系統）、kind（通用／專用）、why（專用的理由）、
   bound（綁在哪一套系統或格式時寫）；evals/integrity/selftest.py 核對每個技能都寫了。
+- names：領域的名單連到這個技能時（SKILLS.md 的「名單：」；agent_core/roster.py 的 scan），怎麼從它的輸出取名字——row：一行的寫法（正規表示式，name 是名字、有對到 dir 的
+  用 dir 那個說法）、what：那是什麼（整句念得通：「<名字> 是<what>」）、skip：不是名字的那幾行（表頭）；args 寫 "{name}" 的是一個名字查一次（只收名字一樣的，副檔名可以不寫），
+  沒寫的是一次全部列出來；all 是 true 的，清單就是全部——這一句說到 word 又沒有這個名字時，程式照實說沒有。
 - background：`true`＝沒有腳本，在網頁的背景跑（追蹤、提醒：web_app/track.py 登記的那一段；agent_core/direct.py 的 run_background）——
   對話框的「/」與領域 session 叫它都交給登記的那一段，CLI 沒有登記照實說（框架討論紀錄第 5 節〈mc1〉）。
 載入規格給模型看時拿掉這幾行（for_model），模型讀到的跟以前一樣。
@@ -23,7 +26,7 @@ frontmatter 的這幾個欄位是給程式看的，值寫成一行 JSON（JSON �
 import json
 import re
 
-_MACHINE = re.compile(r"^(parameters|receipt|narrow|listing|live|review|background|topology|answers):\s*(.*)$")
+_MACHINE = re.compile(r"^(parameters|receipt|narrow|listing|live|names|review|background|topology|answers):\s*(.*)$")
 _EXECUTE = re.compile(r"EXECUTE:\s*scripts/([A-Za-z0-9_]+\.py)")
 MACHINE_SECTIONS = ("骨架", "回退")      # 複合技能正文裡給程式看的章節
 _FENCE = re.compile(r"^\s*```")

@@ -19,7 +19,7 @@ import re
 from . import datamap, knowledge
 from .config import FLOWS_NAME
 
-LABELS = ("是什麼", "對象", "重複", "一輪", "一輪的意思", "名字", "計畫", "結束", "整個的說法", "提醒", "依據")
+LABELS = ("是什麼", "對象", "重複", "一輪", "一輪的意思", "名字", "計畫", "送的人", "開始", "結束", "整個的說法", "提醒", "依據")
 NEEDED = ("是什麼", "對象")
 HEAD = ["步驟", "等哪一筆", "重複", "意思"]
 MARK = "✓"
@@ -58,7 +58,7 @@ def _check(flow, rows):
     if bool(marks) != ("重複" in flow["lines"]):
         bad.append(f"有打 {MARK} 的步驟要寫「- 重複：」，寫了就要有打 {MARK} 的步驟")
     found = {}
-    for say in ("名字", "計畫"):
+    for say in ("名字", "計畫", "送的人"):
         text = flow["lines"].get(say)
         found[say] = _NAME.match(text) if text else None
         if text and not found[say]:
@@ -81,16 +81,20 @@ def _check(flow, rows):
             bad.append(f"提醒「{part}」不是步驟表的一步（寫步驟的說法，好幾個用「、」隔開）")
         elif part == says[-1]:
             bad.append(f"提醒不寫最後一步「{part}」（走完了追蹤本來就會說）")
+    start = flow["lines"].get("開始")
+    if start and start not in [st["say"] for st in steps if st["repeat"]]:
+        bad.append(f"開始「{start}」不是步驟表打 {MARK} 的一步（寫步驟的說法：那一步到了就算有車在做）")
     whole = [p.strip() for p in flow["lines"].get("整個的說法", "").split("、") if p.strip()]
     flow.update(object=flow["lines"].get("對象"), repeat=flow["lines"].get("重複"), round=flow["lines"].get("一輪"), round_meaning=flow["lines"].get("一輪的意思"),
                 label=found["名字"].groups() if found["名字"] else None, plan=found["計畫"].groups() if found["計畫"] else None,
-                ends=ends, steps=steps, remind=[s for s in says if s in asked], whole=whole)
+                sender=found["送的人"].groups() if found["送的人"] else None,
+                start=start, ends=ends, steps=steps, remind=[s for s in says if s in asked], whole=whole)
     return bad
 
 
 def parse(text, path=""):
     """流程卡的原文 → ([{name, path, lines: {標籤: 內容}, object, repeat, round（一輪叫什麼：地圖的節名，沒寫是 None）, round_meaning（一輪的意思）,
-    label、plan: (代碼, 欄位) 或 None, ends: {代碼: 說法}, steps: [{say, codes, repeat, meaning}], remind（可以設提醒的步驟，照表的順序；沒寫是 []）,
+    label、plan、sender（送的人）: (代碼, 欄位) 或 None, start（哪一步到了算開始做；沒寫是 None）, ends: {代碼: 說法}, steps: [{say, codes, repeat, meaning}], remind（可以設提醒的步驟，照表的順序；沒寫是 []）,
     whole（人說「整個對象」的字；沒寫是 []）}],
     [寫錯的地方])；寫錯的那一節不收。"""
     _, found = knowledge.sections(text, LABELS)                  # 開頭、一件一節、步驟表、標籤寫錯的指出哪一節：通用的讀法
@@ -172,7 +176,7 @@ def _plan(value):
 
 def walk(flow, rows, key, maps):
     """照流程卡（parse 的一節）把一串紀錄（[{ts, code, fields, level}]，照時間排好）走一遍，跟著 key（對象的值；maps：datamap.load 的地圖）→
-    {flow, key, name（卡寫的名字，沒有是 key）, plan（卡寫的計畫：要走的值，沒有是 None）, at（現在在哪一步，還沒有是 None）, since（那一步幾點到）,
+    {flow, key, name（卡寫的名字，沒有是 key）, plan（卡寫的計畫：要走的值，沒有是 None）, sender（卡寫的送的人，紀錄裡沒有是空的）, at（現在在哪一步，還沒有是 None）, since（那一步幾點到）,
      steps: {不重複的步驟: [幾點到]},
      rounds: [{key, at, since, steps: {步驟: [幾點到]}, again（退回幾次）, values: {地圖的節: 值}（這一輪的步驟紀錄連到的別的東西，例：車、站）}],
      trouble: [{ts, code, level, round, fields}], ended: None 或 {code, say, ts, fields}, records（算這個對象的有幾筆）}。"""
@@ -180,7 +184,7 @@ def walk(flow, rows, key, maps):
     owned = {v for r in rows if key in values(r, flow["object"]) for v in values(r, flow["repeat"])} if flow["repeat"] else set()
     index = {c: k for k, st in enumerate(flow["steps"]) for c in st["codes"]}
     top, rounds = _state(None), {}
-    out = {"flow": flow["name"], "key": key, "name": key, "plan": None, "at": None, "since": None, "trouble": [], "ended": None, "records": 0}
+    out = {"flow": flow["name"], "key": key, "name": key, "plan": None, "sender": "", "sent": None, "at": None, "since": None, "trouble": [], "ended": None, "records": 0}
     for r in rows:
         code, fields, ts = r.get("code"), r.get("fields") or {}, r.get("ts")
         rep = next((v for v in values(r, flow["repeat"]) if v in owned), None) if flow["repeat"] else None
@@ -191,6 +195,8 @@ def walk(flow, rows, key, maps):
             out["name"] = str(fields[flow["label"][1]])
         if flow["plan"] and code == flow["plan"][0] and out["plan"] is None:
             out["plan"] = _plan(fields.get(flow["plan"][1]))
+        if flow["sender"] and code == flow["sender"][0]:
+            out["sender"], out["sent"] = str(fields.get(flow["sender"][1]) or ""), ts
         if code in flow["ends"]:
             out["ended"] = {"code": code, "say": flow["ends"][code], "ts": ts, "fields": fields}
             break
