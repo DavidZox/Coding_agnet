@@ -174,7 +174,7 @@ class DomainSession:
 
     # ---------------------------------------------------------------- 進入點
     def start(self, question, goal, items, previous=None, attempt=1, earlier=None, background=None, constraints=None, dropped=None, added=None,
-              denied=None, known=None, allowed=None, given=None, own=None, looked=""):
+              denied=None, known=None, allowed=None, given=None, own=None, looked="", sides=None):
         """items：要回答的項目——每一項是使用者的原話（orchestrator 核對過；框架討論紀錄第 27 輪）。previous：同一個問題之前交辦的經過
         （[{"n", "job", "status_text", "note", "steps"}]，orchestrator 從這一回合的紀錄取）。earlier：這一則之前的對話（[{"user", "reply"}]，
         orchestrator._earlier_turns）→【前文】（_context；框架討論紀錄第 28 輪）。background、constraints：使用者說明的背景與要求的限制
@@ -189,14 +189,15 @@ class DomainSession:
         own：這一句裡主 session 自己做的那一半（{files: 要寫、現在還沒有的檔案, both: 領域的事與自己做都挑了}；〈先查再問〉）→ 第一則多一段
         寫明不用做（_first）。
         looked：系統先查到這件事裡的名字是什麼（gate._gate_names；〈先查〉）→ 第一則多一段；那幾個名字的全名填參數、寫回答都算有根據（sources、_allowed），
-        提煉長輸出時也看得到（_anchor）。"""
+        提煉長輸出時也看得到（_anchor）。
+        sides：這一句說到兩個地方的東西（gate._gate_sides 的 {home, other, names, words…}；〈再確認〉）→ 回報時核對出處是不是那個東西的（_other_source）。"""
         jid = self.store.new_id()
         self.store.prune(DOMAIN_JOBS_KEEP)
         job = {"id": jid, "kind": "domain", "status": "running", "created": _now(), "updated": _now(), "cwd": self.agent.current_cwd,
                "question": question, "allowed": allowed, "goal": (goal or question).strip(), "items": list(items or []),
                "background": list(background or []), "constraints": list(constraints or []), "dropped": list(dropped or []),
                "added": list(added or []), "attempt": attempt, "denied_before": list(denied or []), "known": list(known or []),
-               "given": [f"{h}　{b}" for h, b in answers.given_lines(given)], "own": own or {}, "looked": looked or "",
+               "given": [f"{h}　{b}" for h, b in answers.given_lines(given)], "own": own or {}, "looked": looked or "", "sides": sides,
                "previous": list(previous or []), "earlier": list(earlier or []), "context": None, "domains": [], "picks": [], "unreachable": {}, "messages": [], "steps": [], "turns": 0, "form": None, "forms": 0,
                "blocked": [], "sources": "", "need_user": None, "asked": [], "nudged": False, "answers": [], "problems": {}, "result": None}
         job["system"] = self._system()
@@ -875,9 +876,27 @@ class DomainSession:
                                            self._allowed(job), source,
                                            unknown=lambda ref: self._ref_unknown(job, ref, archives), known=bool(job.get("known")),
                                            locate=lambda token: answers.rows_with(archives, token, job["cwd"], job.get("given")))
-        for k, why in self._stale_refs(given).items():
+        for k, why in list(self._stale_refs(given).items()) + list(self._other_source(job, given).items()):
             problems.setdefault(k, []).append(why)
         return problems
+
+    def _other_source(self, job, given):
+        """一句話說到兩個地方的東西（job 的 sides）：回答說到另一個領域管的東西（例：「容器」），出處卻都是查名字那個領域的（那台車在不在線）→ {項目: 說明}，
+        交回改（框架討論紀錄〈再確認〉：「<車> 的容器有在跑嗎？」查不到那個容器，拿「<車> 在線」答成容器在跑）。出處裡有一筆不是名字那個領域查的、沒說到那個東西的不管。"""
+        sides = job.get("sides")
+        if not sides:
+            return {}
+        d = self.reg["domains"][sides["home"]]
+        made = {str(r): st["skill"] for st in job["steps"] for r in st.get("result_ids") or []}
+        out = {}
+        for a in given or []:
+            ids = [m.group(1) for m in (answers.ID.match(str(r).strip()) for r in a.get("refs") or []) if m]
+            text = "".join((a.get("text") or "").split()).casefold()
+            if a.get("status") == "answered" and ids and all(made.get(i) in d["tools"] or made.get(i) in d["skills"] for i in ids) \
+                    and any("".join(w.split()).casefold() in text for w in sides["words"]):
+                out[a["item"]] = _s("why_other_source", words="」、「".join(sides["words"]), refs="、".join(f"#{i}" for i in dict.fromkeys(ids)),
+                                    home=composite.domain_label(d), names=sides["names"])
+        return out
 
     def _stale_refs(self, given):
         """回報的出處引用了這一回合之前存的即時狀態、動作的紀錄、存檔之後改過的檔案（看舊存檔的衍生輸出照它讀的那幾份算；

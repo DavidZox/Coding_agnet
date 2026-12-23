@@ -4,7 +4,7 @@ composite_entry、param_*、type_*、skills_tools、skills_shared、tool_entry�
 form_fix、工具的 args 寫法不對 form_fix_tool 與 reject_args_*、重填還是沒過 form_failed）、每一步的結果（step_head、composite_*（程式算的彙整
 composite_totals）、output_head、result_id）、程式擋下的說明（err_*、not_my_tool）、選技能時寫了別的領域照改選處理（switched、switched_missing）、會改狀態的一步先對照交辦的限制（constraint_check，框架討論紀錄第 49 輪）、回報之前對照交辦的限制（report_constraints，第 50 輪）、第一次回報時程式從回報找出還沒查清楚的地方寫成的問句（gaps：照項目分組、每一項 gap_item；每一種問句 gap_*：常數、屬性鏈、查不到的那一段、引用的那一行是註解掉的寫法、宣告、帶預設值的參數、存起傳進來的參數 gap_injected_*、只寫整份時問是哪一行 gap_line；agent_core/gaps.py，第 55、56、60 輪）、使用者這一句話裡拒絕過的技能再選時直接記成拒絕的說明（denied_again、denied_again_turn，第 54 輪）、
 技能或輪數用到上限、還沒回報過時請它照做到的回報一次（cap_report，第 19 步）、
-回報的核對沒過（answers_fix、why_ref_unknown、出處 #N 是收據裡的行號時 why_ref_line、出處是這一回合之前的即時狀態、動作或改過的檔案時 why_stale（框架討論紀錄第 42 輪）；其他原因用 harness/domain.md 的 why_*）、回覆不是 JSON（retry、表單的 retry_form）、
+回報的核對沒過（answers_fix、why_ref_unknown、出處 #N 是收據裡的行號時 why_ref_line、出處是這一回合之前的即時狀態、動作或改過的檔案時 why_stale（框架討論紀錄第 42 輪）、說到兩個地方的東西而出處是另一邊的時 why_other_source；其他原因用 harness/domain.md 的 why_*）、回覆不是 JSON（retry、表單的 retry_form）、
 寫到長度上限被截斷（cut）、對話太長時清掉的舊結果（cleared）、提煉時的「想知道什麼」（anchor；使用者前面的話 anchor_earlier）。
 agent_core/composite.py 也用這份：合約沒過的說明（reject_*）、要領域 session 決定的事（need_*）、骨架裡有要確認的動作（guard_in_skill）。
 {名稱} 是程式填的值。
@@ -313,6 +313,9 @@ args 照抄了寫法裡的 {marks}（沒有換成值）
 
 <!-- @why_stale -->
 出處是這一回合之前存的資料：{facts}——問的是現在的狀態就重新執行工具查、出處寫新的那一份；問的是當時的就在回答寫明是那時候的資料
+
+<!-- @why_other_source -->
+說到「{words}」，出處 {refs} 卻都是查{home}的——那是 {names} 的狀況，不是「{words}」的。照查「{words}」的那幾個結果回答、出處寫那一份；沒有找到就照實寫沒有（status 寫 not_found）
 
 <!-- @constraint_check -->
 使用者交辦時說過的限制（原話）：

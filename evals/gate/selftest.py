@@ -63,7 +63,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 COPY = ["agent_core", "skills_system", "prompts", "web_app", "vision"]
 # 背景的那幾行（web_app/track.py status_lines 的寫法）：在追的一件＋它在等的提醒、走完的一件、一則通知、背景讀不到
-BG = ["- 在追：「K5 試跑」（2 站）：送出 ✓ → 第 1 站 3 號點 ✓ → 第 2 站 6 號點：還沒到站（已等 5 秒）",
+BG = ["- 在追：「K5 試跑」（2 站，做完 1 站）：第 2 站 6 號點 還沒到站（已等 5 秒）。走過的：送出 ✓ → 第 1 站 3 號點 ✓ 花了 9 秒\n  字的意思：「到站」是車到了這一站。",
       "  - 在等的提醒：第 2 站 6 號點 這站做完（原話：第二站做完叫我）",
       "- 走完了：「K4 試跑」（1 站）：送出 ✓ → 第 1 站 3 號點 ✓ → 完成",
       "- 通知：「K5 試跑」出事 ⚠ 10:02：error E_TEST_HOLD 一台車停住",
@@ -508,6 +508,7 @@ def main():
             rest = [o["id"] for o in opts() if o["action"] != gate.BUTTONS]
             box = [e for e in events if e["channel"] == "gate"]
             assert fake.roles() == ["gate", "gate"] and len(agent.messages) == n, fake.roles()
+            assert [c["format"]["properties"]["pick"]["items"]["enum"] for c in fake.calls] == [[o["id"] for o in opts()], [o["title"] for o in opts()]]
             assert len(box) == 1 and [b["id"] for b in box[0]["buttons"]] == rest and box[0]["text"].startswith("AI 沒有挑出"), box
             again = fake.calls[1]["messages"]
             head = prompt_files.load("harness/state_tail.md", "header")
@@ -538,14 +539,20 @@ def main():
             # 角色是系統）；第二次挑了領域照交辦做，還是對不上列按鈕（對不到）
             dom = opt(gate.TASK, n=0)
             said = "K9 現在到哪一站"
-            why = prompt_files.load("harness/gate.md", "again", why="ValueError: action 寫了交辦，pick 卻沒有交給領域的那一行")
+            why = prompt_files.load("harness/gate.md", "again", why="ValueError: action 寫了交辦，pick 卻沒有交給領域的那一行",
+                                    names="；".join(f"「{o['title']}」" for o in opts()))
+            assert len({o["title"] for o in opts()} | {o["id"] for o in opts()}) == 2 * len(opts()), "名稱不重複、也不會跟編號混在一起"
             for wrong in (opt(gate.BUTTONS), opt(gate.OWN), opt(gate.DIRECT)):
-                fake = FakeChat(gate=[lambda m, w=wrong: pick(w, goal=f"查 {said}"), lambda m: pick(dom, goal=f"查 {said}")])
+                fake = FakeChat(gate=[lambda m, w=wrong: pick(w, goal=f"查 {said}"), lambda m: {**pick(dom, goal=f"查 {said}"), "pick": [dom["title"]]}])
                 ollama.chat = fake
                 d = agent.start_turn(said)
                 again = fake.calls[1]["messages"]
                 assert fake.roles() == ["gate", "gate"] and d["action"] == gate.TASK and d["domain"] == dom["domain"], (wrong["label"], fake.roles(), d)
                 assert again[-1]["role"] == "system" and again[-1]["content"].startswith(why), (wrong["label"], again[-1])
+                # 再問的那一次填名稱：編號再給一次，小的模型文字寫「交給調度系統」、號碼照抄上一次的（2026-12-23 重放 145 次：填編號錯 24 次、填名稱錯 1 次）
+                asked = [c["format"]["properties"]["pick"]["items"]["enum"] for c in fake.calls]
+                assert asked == [[o["id"] for o in opts()], [o["title"] for o in opts()]] and all(f"「{o['title']}」" in again[-1]["content"] for o in opts()), asked
+                assert job_of(d)["ai"]["pick"] == [dom["id"]], "記的照舊是編號（量測、按鈕照它對）"
                 agent.set_current_task("（清掉）")
             fake = FakeChat(gate=[lambda m: pick(opt(gate.OWN), goal=f"查 {said}")] * 2)
             ollama.chat = fake
@@ -844,7 +851,7 @@ def main():
         def t_sources():
             from web_app import track
             st = {"problem": "讀不到事件資料庫", "trackings": [
-                {"status": "tracking", "line": "「K5 試跑」：派車 ✓ → 第 1 站…", "notices": [{"at": 2, "text": "「K5 試跑」第 1 站 到站"}],
+                {"status": "tracking", "line": "「K5 試跑」：派車 ✓ → 第 1 站…", "notes": ["還要多久：系統沒有預計。", "字的意思：「第 1 站」是要去的地方。"], "notices": [{"at": 2, "text": "「K5 試跑」第 1 站 到站"}],
                  "reminders": [{"status": "waiting", "text": "第 2 站 到站", "said": "第二站到了跟我說"}, {"status": "said", "text": "第 1 站 到站", "said": ""}]},
                 {"status": "done", "line": "「K4 試跑」：派車 ✓ → 第 1 站 ✓ → 完成", "notices": [{"at": 1, "text": "「K4 試跑」走完了"}], "reminders": []}]}
 
@@ -864,7 +871,7 @@ def main():
                     track._service.pop("it", None)
                 else:
                     track._service["it"] = saved
-            assert [r["text"] for r in src["背景的追蹤"]] == ["在追：「K5 試跑」：派車 ✓ → 第 1 站…", "└ 在等的提醒：第 2 站 到站（原話：第二站到了跟我說）",
+            assert [r["text"] for r in src["背景的追蹤"]] == ["在追：「K5 試跑」：派車 ✓ → 第 1 站…\n  還要多久：系統沒有預計。\n  字的意思：「第 1 站」是要去的地方。", "└ 在等的提醒：第 2 站 到站（原話：第二站到了跟我說）",
                                                            "走完了：「K4 試跑」：派車 ✓ → 第 1 站 ✓ → 完成"], src["背景的追蹤"]
             assert [r["text"] for r in src["背景的通知"]] == ["通知：「K4 試跑」走完了", "通知：「K5 試跑」第 1 站 到站", "背景讀不到：讀不到事件資料庫"], src["背景的通知"]
             assert src["在等的對嗎"] == [], src["在等的對嗎"]
@@ -1469,6 +1476,7 @@ def main():
                 assert [b["id"] for b in d["buttons"]] == [dom["id"]] and d["buttons"][0]["text"] == "看 K7 現在怎樣" and "K7" in d["buttons"][0]["reason"] \
                     and word in d["ask"] and "K7" in d["ask"] and mark[2:] in d["looked"], d
                 assert (job_of(d)["sides"]["home"], job_of(d)["sides"]["other"], job_of(d)["sides"]["words"]) == (home, other, [word]), job_of(d)
+                assert agent._task_sides == job_of(d)["sides"], "領域 session 核對出處用（_other_source）"
                 ollama.chat = FakeChat(goal=[{"reason": "（測試）", "goal": state}])
                 pressed = agent.gate_choose(d["job"], dom["id"])
                 assert (pressed["action"], pressed["domain"], pressed["goal"]) == (gate.TASK, home, state), pressed
@@ -1497,6 +1505,7 @@ def main():
                     agent.reset_conversation()
                     d, note, _ = turn(text, lambda m: pick(dom, goal="（測試）看一下"))
                     assert "管的" not in note and ("- K7 是" in note) is named and "sides" not in job_of(d) and d["case"] is None and not d["buttons"], (text, note, d)
+                    assert agent._task_sides is None, (text, agent._task_sides)
                 agent.set_current_task("（清掉）")
                 agent.reset_conversation()
                 # 給人看：右欄寫兩邊各是什麼；答案下面那一框的標題

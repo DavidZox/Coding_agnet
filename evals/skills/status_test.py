@@ -175,7 +175,10 @@ def t_pass():
         every = m.main(["wms", "全部"], source=_Events(rows), get=web.get, now=now).split("\n")
         assert every == [f"[PASS] 即時狀態裡的 1 台車現在在哪（網頁的資料是 {clock} 的）", "- " + out.split("\n")[1]], ("對象寫「全部」：每一台一行", every)
         out = m.main(["wms", "「第一單」"], source=_Events(rows), get=web.get, now=now)
-        assert out.split("\n")[0].startswith("[PASS] 「第一單」走到哪（事件讀到 ") and out.split("\n")[1].startswith("「第一單」（1 架位）：收單 ✓ → "), out
+        lines = out.split("\n")
+        assert lines[0].startswith("[PASS] 「第一單」走到哪（事件讀到 ") and lines[1].startswith("「第一單」（1 架位，做完 0 架位）：第 1 架位 ") and "還沒裝箱（已等 " in lines[1] \
+            and lines[1].endswith("。走過的：收單 ✓ → 第 1 架位：揀貨 ✓") and lines[2] == "還要多久：系統沒有預計（排程只算在路上的車幾點到站）。" \
+            and lines[3].startswith("字的意思：「第 1 架位」是這張訂單要去的架位，不是車現在的位置；"), out
         out = m.main(["wms", "單"], source=_Events(rows), get=web.get, now=now)
         assert out.startswith("[PASS] 「單」對到 2 個訂單，請使用者說是哪一個") and out.count("\n- 「") == 2, out
         out = m.main(["wms", "沒有這張"], source=_Events(rows), get=web.get, now=now)

@@ -12,7 +12,7 @@
   名字是一個領域的、這一句又說到另一個領域管的東西（各領域 SKILLS.md「管的東西：」那一行；_gate_sides、框架討論紀錄〈再確認〉），多一行寫那是哪裡管的——兩邊各是什麼
   AI 都看得到，照舊從同一張清單挑（格式不變、不多叫）；只挑了另一個領域的，答案下面由程式多一個「看 <名字> 現在怎樣」（_gate_side）。
 - 挑（_gate_first）：主 session 的第一次回覆（schemas.first_schema：reason、pick，後面照舊 thought、reply、action）；pick 不在清單、格式不對、
-  action 寫了交辦 pick 卻沒有領域（check_pick），在同一段對話裡再問一次，還是不行當「不清楚」。程式在對話中間寫給主 session 的話（先查到的、再問一次、交回重挑、
+  action 寫了交辦 pick 卻沒有領域（check_pick），在同一段對話裡再問一次（那一次 pick 填名稱），還是不行當「不清楚」。程式在對話中間寫給主 session 的話（先查到的、再問一次、交回重挑、
   載入的先前的東西、按了領域要它寫 goal）角色都是系統（protocol.program_message；使用者 12-20：AI 才不會說成使用者說的）。
 - 決定（decide）：挑一個照那一種做；挑了「問先前的」先照先前的答，挑的另一個是答不到時的下一步；挑兩個、做法一樣照那個做法（例如兩個都是領域：
   領域 session 自己會選），一個是領域的事、一個是自己做的是兩件都要做（BOTH：先交辦，報告回來主 session 做自己的那一半；話裡要寫的檔案由程式看，
@@ -232,14 +232,16 @@ def index_lines(cmap, current):
 
 
 def check_pick(obj, opts):
-    """第一次回覆 → {pick: [清單的編號], reason}；不能用丟 ValueError（再問一次）：pick 不在清單（opts：這一次能挑的那幾行）、不是一個或兩個；
+    """第一次回覆 → {pick: [清單的編號], reason}；不能用丟 ValueError（再問一次）：pick 不在清單（opts：這一次能挑的那幾行；填編號或名稱都收——再問的那一次填名稱）、
+    不是一個或兩個；
     action 寫了交辦，pick 卻沒有交給領域的那一行——挑了不清楚、自己做或一般對話卻寫交辦，程式照挑的做會問人或自己做，不是它要的（設計筆記 2.244）。
     挑了問先前的不算（程式先翻先前的東西，action 寫的 goal 是答不到時用的）；反過來挑了領域、action 沒寫交辦也不算（程式照原話寫交辦單）。"""
     by_id = {o["id"]: o for o in opts}
     picks = obj.get("pick") if isinstance(obj, dict) else None
-    picks = list(dict.fromkeys(str(p) for p in picks)) if isinstance(picks, list) else []
+    named = {o["title"]: o["id"] for o in opts}
+    picks = list(dict.fromkeys(named.get(str(p), str(p)) for p in picks)) if isinstance(picks, list) else []
     if not picks or len(picks) > 2 or any(p not in by_id for p in picks):
-        raise ValueError("pick 要是清單上的編號，一個或兩個")
+        raise ValueError("pick 要是清單上的，一個或兩個")
     act = obj.get("action")
     if isinstance(act, dict) and "task" in act and not {by_id[p]["action"] for p in picks} & {TASK, MAP}:
         raise ValueError("action 寫了交辦，pick 卻沒有交給領域的那一行")
@@ -511,10 +513,12 @@ class GateMixin:
 
     def _gate_first(self, job, role, opts, extra):
         """主 session 這一句的第一次回覆（或交回重挑的那一次）：同一段對話＋extra（人說的這一句；重挑時多前一次的回覆與程式的話），格式 first_schema；
-        pick 不能用（check_pick：不在 opts、跟 action 對不上）再問一次 → {pick（挑不出來是 []）, reason, raw（用的那一次的原文）, parsed（parse_agent_reply）,
-        error, ms}；記進 job（role：first／recheck）。opts：這一次能挑的那幾行（重挑時沒有問先前的）。"""
+        pick 不能用（check_pick：不在 opts、跟 action 對不上）再問一次，那一次 pick 改填名稱：小的模型文字寫對了（要交給哪個領域）、編號卻照抄上一次的
+        （145 次重放錯 24 次，填名稱錯 1 次；第一次就填名稱反而比較差：設計筆記 2.263）→ {pick（清單的編號；挑不出來是 []）, reason, raw（用的那一次的原文）,
+        parsed（parse_agent_reply）, error, ms}；記進 job（role：first／recheck）。opts：這一次能挑的那幾行（重挑時沒有問先前的）。"""
+        names = [o["title"] for o in opts]
         got, err, calls, ms = self._main_json(extra, first_schema([o["id"] for o in opts]), lambda obj: check_pick(obj, opts),
-                                              lambda why: _g("again", why=why))
+                                              lambda why: _g("again", why=why, names="；".join(f"「{x}」" for x in names)), then=first_schema(names))
         raw = calls[-1]["raw"] if got else ""
         out = {**(got or {"pick": [], "reason": ""}), "raw": raw, "parsed": parse_agent_reply(raw) if got else None, "error": None if got else err, "ms": ms}
         job[{"first": "ai", "recheck": "recheck"}[role]] = {k: out[k] for k in ("pick", "reason", "error", "ms", "raw")}
@@ -739,7 +743,7 @@ class GateMixin:
         if decision["action"] == BUTTONS:
             return out
         self._gate_mode = decision["action"]
-        self._gate_open, self._task_looked = None, ""
+        self._gate_open, self._task_looked, self._task_sides = None, "", None
         self.own_half(job["said"], decision.get("case") == BOTH)       # 要寫的檔案、自己還有一半要做（turn_guard.py）
         with self.messages_lock:
             self.messages.append({"role": "user", "content": content or job["said"]})
@@ -749,7 +753,8 @@ class GateMixin:
             goal = decision.get("goal") or ""
             hits = self._gate_names(job, top.get("domain"), goal)       # 名字是什麼另外交給領域 session，不放進交辦的話：那是主 session 說的，留在對話裡它會照著編
                                                                         # （說到兩個地方的東西：不管交給哪個領域，兩邊各是什麼都寫）
-            self._task_looked = self._sides_found(job) if job.get("sides") else self._roster_text({top.get("domain"): hits}) if hits else ""
+            self._task_sides = job.get("sides")
+            self._task_looked = self._sides_found(job) if self._task_sides else self._roster_text({top.get("domain"): hits}) if hits else ""
             self._program_reply = json.dumps({"thought": _g("program_task" if goal else "program_task_raw", kind=top.get("label", "")),
                                               "reply": _g("program_task_reply"), "action": {"task": task_of(said, attached, goal)}}, ensure_ascii=False)
         elif decision.get("case") == FOUND:

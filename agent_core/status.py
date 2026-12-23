@@ -1,10 +1,10 @@
 """人問一台車在哪、一個東西（例：工作包）走到哪（docs/框架討論紀錄.md〈問現況〉：第三十九次定案；第四十一次定了一個技能，程式看名字決定——
 使用者「能夠讓程式處理的，就讓程式去處理，系統裡面沒有的才會需要ai」）。全部是程式，不叫 AI：
-- 人說的名字是即時狀態列的車（名字一樣，或大小寫不同、只有一台）→ 那一台的一句話（places.describe）；手上、保留給的那一包寫名字
+- 人說的名字是即時狀態列的車（名字一樣，或大小寫不同、只有一台）→ 那一台的一句話（places.describe；還沒到要去的那一點的下面多一行還要多久：tracking.arrival，系統的排程算的）；手上、保留給的那一包寫名字
   （名字照追蹤認的方法從事件讀：tracking.candidates；讀不到照舊寫編號、附一句讀不到）。對象寫 ALL（全部）→ 即時狀態列的每一台各一句
   （places.describe 本來就一次算每一台；待辦 #110：問每一台時一台一台叫，步數就用完了）。
 - 不是車 → 照追蹤對名字（tracking.find：名字一樣的先、編號開頭、名字裡有；好幾個都對到時還沒結束的只有一個就是它）：對到一個，從它的第一筆
-  讀到現在、照流程卡走一次（tracking.Tracker，跟網頁背景的追蹤同一份）→ 進度那一行（tracking.line；還在走的接車在哪）與出事、完成、結束的
+  讀到現在、照流程卡走一次（tracking.Tracker，跟網頁背景的追蹤同一份）→ 進度那一行（tracking.line；還在走的接車在哪，下面附還要多久與這一步的字是什麼意思：tracking.notes）與出事、完成、結束的
   通知（不接車在哪：做完的車可能已經去做別的；最近 BACKGROUND_NOTICES 則，跟背景現況一樣）；好幾個列出來給人挑；對不到照實說、列車與最近的。
 - 開頭寫資料是幾點的（待辦 #85：網頁的資料是讀的時間減掉資料多舊，事件寫讀到的最後一筆的時間；網頁比事件晚 0.3～2 秒）；網頁的資料超過
   LIVE_STALE_SEC 秒沒有新的照實說（不一定是現在）。
@@ -104,10 +104,13 @@ def _sentences(parts, live, rids, source):
     return out, note
 
 
-def _robot_answer(parts, live, rid, source, when):
+def _robot_answer(parts, live, rid, source, now, when):
     (say,), note = _sentences(parts, live, [rid], source)
+    fact = live.robots[rid]
+    said = tracking.arrival(live, rid, (fact["work"] or {}).get("target"), now)
+    left = [f"{tracking.LEFT}：{said or tracking.NO_ETA}。"] if said or fact["where"]["kind"] == "on_edge" else []       # 要去哪裡、還沒到的才寫
     return {"kind": ROBOT, "key": rid, "say": say, "data_at": live.at,
-            "text": "\n".join([f"[PASS] {rid} 現在在哪（{when}）", say] + ([note] if note else []))}
+            "text": "\n".join([f"[PASS] {rid} 現在在哪（{when}）", say] + left + ([note] if note else []))}
 
 
 def _robots_answer(parts, live, source, when):
@@ -133,20 +136,20 @@ def _thing_answer(parts, live, found, source, now, when):
     naming = Memory(parts["places"], parts["words"], live.topo)      # 只有拓樸：點叫什麼名字照寫，通知不接車在哪
     _, notices = t.look(now, naming)
     w, running = t.walked, t.status == tracking.TRACKING
-    line = tracking.line(flow, w, now, live if running else naming)
+    line, under = tracking.line(flow, w, now, live if running else naming), tracking.notes(flow, w, now, live)
     shown = [n["text"] for n in notices][-BACKGROUND_NOTICES:]
     more = len(notices) - len(shown)
     state = "走到哪" if running else "已經走完" if t.status == "done" else "已經結束"
     head = f"[PASS] 「{w['name']}」{state}（事件讀到 {_stamp(t.last_ts)}" + (f"、{when}" if running else "") + "）"
-    body = [line] + [f"- 通知：{x}" for x in shown] + ([f"（之前還有 {more} 則通知沒列）"] if more else [])
-    return {"kind": THING, "key": key, "name": w["name"], "status": t.status, "line": line, "notices": shown, "data_at": live.at,
+    body = [line] + under + [f"- 通知：{x}" for x in shown] + ([f"（之前還有 {more} 則通知沒列）"] if more else [])
+    return {"kind": THING, "key": key, "name": w["name"], "status": t.status, "line": line, "notes": under, "notices": shown, "data_at": live.at,
             "events_at": t.last_ts, "text": "\n".join([head] + body)}
 
 
 def ask(parts, target, source, get, now):
     """parts：tracking.setup 的結果；target：人說的名字（引號、前後的空白去掉）或 ALL；source：讀事件；get(路由) → 網頁的回應本體；now：現在（epoch 秒）
     → {kind: ROBOT／ROBOTS／THING／CHOICES／None（[ERROR]）, text（第一行 [PASS]／[ERROR]）, …}：車多 key、say、data_at；每一台多 robots（{車: 那一句}）、
-    data_at；對象多 key、name、status、line、notices、data_at、events_at；好幾個多 choices（[{key, name, ended, since}]）。"""
+    data_at；對象多 key、name、status、line、notes（進度下面那幾行）、notices、data_at、events_at；好幾個多 choices（[{key, name, ended, since}]）。"""
     target = (target or "").strip().strip(tracking.QUOTES)
     flow, thing = parts["flow"], parts["flow"]["object"]
     if not target:
@@ -161,7 +164,7 @@ def ask(parts, target, source, get, now):
         return _robots_answer(parts, live, source, when)
     rid = _robot(live, target)
     if rid:
-        return _robot_answer(parts, live, rid, source, when)
+        return _robot_answer(parts, live, rid, source, now, when)
     try:
         rows = source.recent(tracking.codes(flow))
     except Exception as e:          # noqa: BLE001  讀不到事件資料庫：照原因說

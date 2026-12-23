@@ -369,12 +369,12 @@ def run_remind(raw):
 
 
 def status_lines():
-    """主對話每一輪接在最後的背景現況（〈mc1〉做法 3；prompt.build_state_tail）：在追的、剛走完的每一包（進度那一行，程式寫的）、在等的提醒、
+    """主對話每一輪接在最後的背景現況（〈mc1〉做法 3；prompt.build_state_tail）：在追的、剛走完的每一包（進度那一行，下面還要多久與字的意思，程式寫的）、在等的提醒、
     最近 BACKGROUND_NOTICES 則通知（照說的時間）。沒有在追、沒有通知是 []。"""
     st = service().state()
     lines, notices = [], []
     for t in st["trackings"]:
-        lines.append(f"- {_STATUS.get(t['status'], t['status'])}：{t['line']}")
+        lines.append("\n  ".join([f"- {_STATUS.get(t['status'], t['status'])}：{t['line']}"] + (t.get("notes") or [])))    # 同一件，不多算一行
         lines += [f"  - 在等的提醒：{r['text']}" + (f"（原話：{r['said']}）" if r.get("said") else "") for r in t["reminders"] if r["status"] == tracking.WAIT]
         notices += t["notices"]
     notices.sort(key=lambda n: n.get("at") or 0)

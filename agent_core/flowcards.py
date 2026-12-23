@@ -3,7 +3,8 @@
 讀法是知識文件通用的那一份（knowledge.py），這裡只寫流程卡自己的標籤與核對。
 系統專用的（代碼、欄位、跟著哪一種東西走）只寫在卡與資料地圖；這裡是通用的骨架：讀卡（寫錯的地方指出哪一節）、照卡把一串紀錄走一遍（walk）；
 追蹤（tracking.py）照走出來的寫進度，「一輪」「計畫」是給進度用的（一輪叫什麼、一開始寫了要走哪幾輪）；「提醒」寫哪幾步可以設提醒
-（追蹤照它列時機給人點，框架討論紀錄第 5 節〈st4r〉）。
+（追蹤照它列時機給人點，框架討論紀錄第 5 節〈st4r〉）；步驟表的「意思」與「一輪的意思」是進度那一行用的字的解釋，每一個都要寫（進度下面附現在這一步的；
+框架討論紀錄〈再確認〉第五十七次：AI 與人都把沒解釋過的「派出」「第 1 站」看成別的意思）。
 紀錄怎麼串照資料地圖事件的「關係」（欄位 → 節，datamap.py）：卡的「對象」「重複」寫地圖的節名，帶著連到那一節的欄位的紀錄才認得出來。
 走法：
 - 帶著對象的值的紀錄算它的；帶著「重複」那一節的值、這個值又是這個對象的（有一筆紀錄同時帶著兩個）也算；只帶別的（例：只寫車）不算。
@@ -18,9 +19,9 @@ import re
 from . import datamap, knowledge
 from .config import FLOWS_NAME
 
-LABELS = ("是什麼", "對象", "重複", "一輪", "名字", "計畫", "結束", "提醒", "依據")
+LABELS = ("是什麼", "對象", "重複", "一輪", "一輪的意思", "名字", "計畫", "結束", "提醒", "依據")
 NEEDED = ("是什麼", "對象")
-HEAD = ["步驟", "等哪一筆", "重複"]
+HEAD = ["步驟", "等哪一筆", "重複", "意思"]
 MARK = "✓"
 TROUBLE = ("WARN", "ERROR")                                    # 紀錄自己的等級是這幾種＝出事
 _CODE = re.compile(r"[A-Z][A-Z0-9_]+$")
@@ -38,9 +39,11 @@ def _check(flow, rows):
     for k, r in enumerate([r for r in rows[1:] if not all(set(c) <= set("-: ") for c in r)], 1):
         codes = [c.strip() for c in r[1].split("、")] if len(r) == len(HEAD) else []
         if len(r) != len(HEAD) or not r[0] or not codes or not all(_CODE.match(c) for c in codes) or r[2] not in ("", MARK):
-            bad.append(f"第 {k} 步「{r[0]}」看不懂（步驟寫說法；等哪一筆寫事件的代碼，好幾種用「、」隔開；重複空著或打 {MARK}）")
+            bad.append(f"第 {k} 步「{r[0]}」看不懂（步驟寫說法；等哪一筆寫事件的代碼，好幾種用「、」隔開；重複空著或打 {MARK}；意思寫一句白話）")
             continue
-        steps.append({"say": r[0], "codes": codes, "repeat": r[2] == MARK})
+        if not r[3]:
+            bad.append(f"第 {k} 步「{r[0]}」沒有寫意思（到了這一步是什麼情況、還沒有什麼，一句白話）")
+        steps.append({"say": r[0], "codes": codes, "repeat": r[2] == MARK, "meaning": r[3]})
     seen = {}
     for st in steps:
         bad += [f"{c} 寫在「{seen[c]}」和「{st['say']}」兩步（一種紀錄只能是一步）" for c in st["codes"] if c in seen]
@@ -62,6 +65,8 @@ def _check(flow, rows):
             bad.append(f"{say}「{text}」看不懂（寫 代碼 的 欄位）")
     if "一輪" in flow["lines"] and "重複" not in flow["lines"]:
         bad.append("寫了「- 一輪：」就要有「- 重複：」（一輪是重複的那幾步）")
+    if ("一輪" in flow["lines"]) != ("一輪的意思" in flow["lines"]):
+        bad.append("「- 一輪：」與「- 一輪的意思：」要一起寫（進度裡的「第 k …」是什麼）")
     ends = {}
     for part in [p.strip() for p in flow["lines"].get("結束", "").split("、") if p.strip()]:
         e = _END.match(part)
@@ -76,15 +81,15 @@ def _check(flow, rows):
             bad.append(f"提醒「{part}」不是步驟表的一步（寫步驟的說法，好幾個用「、」隔開）")
         elif part == says[-1]:
             bad.append(f"提醒不寫最後一步「{part}」（走完了追蹤本來就會說）")
-    flow.update(object=flow["lines"].get("對象"), repeat=flow["lines"].get("重複"), round=flow["lines"].get("一輪"),
+    flow.update(object=flow["lines"].get("對象"), repeat=flow["lines"].get("重複"), round=flow["lines"].get("一輪"), round_meaning=flow["lines"].get("一輪的意思"),
                 label=found["名字"].groups() if found["名字"] else None, plan=found["計畫"].groups() if found["計畫"] else None,
                 ends=ends, steps=steps, remind=[s for s in says if s in asked])
     return bad
 
 
 def parse(text, path=""):
-    """流程卡的原文 → ([{name, path, lines: {標籤: 內容}, object, repeat, round（一輪叫什麼：地圖的節名，沒寫是 None）,
-    label、plan: (代碼, 欄位) 或 None, ends: {代碼: 說法}, steps: [{say, codes, repeat}], remind（可以設提醒的步驟，照表的順序；沒寫是 []）}],
+    """流程卡的原文 → ([{name, path, lines: {標籤: 內容}, object, repeat, round（一輪叫什麼：地圖的節名，沒寫是 None）, round_meaning（一輪的意思）,
+    label、plan: (代碼, 欄位) 或 None, ends: {代碼: 說法}, steps: [{say, codes, repeat, meaning}], remind（可以設提醒的步驟，照表的順序；沒寫是 []）}],
     [寫錯的地方])；寫錯的那一節不收。"""
     _, found = knowledge.sections(text, LABELS)                  # 開頭、一件一節、步驟表、標籤寫錯的指出哪一節：通用的讀法
     flows, problems = [], []

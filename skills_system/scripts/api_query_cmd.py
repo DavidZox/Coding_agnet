@@ -22,7 +22,7 @@ count, match, state, note}}。
   events：這是事件（--watch 列期間新增的）；ready {field, text, stop}：field 是空的時寫 text（stop＝不列）；age、stamp：回應裡資料的
   新舊（秒）與現在的時間（相對時間用它）。
 - 欄位（fields）：path、label、title（--watch 寫變化時的名稱，沒寫用 label 或路徑）、codes（值換字，true／false 也可以）、show_code、name（名稱表，a->b 兩邊都換）、with_id、ago（時間戳 →
-  幾秒前）、each＋each_or（清單的每一個查對照）、numbered、sep、max、minus（清單拿掉另一個欄位的值）、or（空的時候寫什麼）、
+  幾秒前）、each＋each_or（清單的每一個查對照：先寫對到的、原來的值放括號——一長串編號放前面，要找的那個字會被看漏）、numbered、sep、max、minus（清單拿掉另一個欄位的值）、or（空的時候寫什麼）、
   empty（也當成空的值）、if（另一個欄位有值、或 欄位=值 時才寫）。空的（None、""、[]、{}）不寫；true 只寫 label，false 不寫（codes 有寫除外）。
 - match：帶對象時比對的欄位（清單裡有它也算）；a>對照＝先查對照、a^＝以它開頭（後面不是英數字）、a~＝含它。對象是名稱表裡的名稱時
   也比對它的 id。這個查法裡一筆都沒有時，到同一個服務的其他查法找（只認整個值或開頭，a~ 不算），有的寫出來、下一步照那個查法查
@@ -323,7 +323,7 @@ def field_text(field, row, ctx, lk, now):
     texts = [_scalar(field, x, ctx, now) for x in value]
     if field.get("each"):
         table = lk.get(field["each"], {})
-        texts = [f"{t}（{table.get(str(x)) or field.get('each_or', '—')}）" for t, x in zip(texts, value)]
+        texts = [f"{table.get(str(x)) or field.get('each_or', '—')}（{t}）" for t, x in zip(texts, value)]
     if field.get("numbered"):
         texts = [f"{i}. {t}" for i, t in enumerate(texts, 1)]
     most = field.get("max")

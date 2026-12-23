@@ -319,7 +319,7 @@ class DomainMixin:
                                                                                earlier=self._earlier_turns(),
                                                                                background=background, constraints=constraints,
                                                                                dropped=dropped, added=added, denied=self._turn_denied(),
-                                                                               looked=self._task_looked, own={"files": self.unwritten(), "both": self._own_both})
+                                                                               looked=self._task_looked, sides=self._task_sides, own={"files": self.unwritten(), "both": self._own_both})
         return self._task_finish(entry, job, before)
 
     def limit_check(self, parsed, approved=False):

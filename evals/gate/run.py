@@ -327,6 +327,11 @@ def fake_chat(agent, gate, sentence):
     return chat
 
 
+# 第幾次用哪一個工作目錄（只是 AI 看到的字，第一關不會去開）：寫死，兩版比的時候送出去的字才會一樣；以前用暫存資料夾的亂數名字、同一輪三次都一樣——
+# 只差那幾個字，26b「提醒我剛剛那個錯誤是什麼」就從 3/3 變 0/3（2026-12-23）
+WORK_DIRS = ("/home/user/ws", "/srv/projects/site_a", "/data/work", "/home/user", "/opt/robot_ws", "/mnt/share/docs")
+
+
 def measure(agent, gate, index_name, model, runs, fake, jobs_dir, groups):
     import ollama
     real = ollama.chat
@@ -335,6 +340,7 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir, groups):
     for k, s in enumerate(SENTENCES, 1):
         for run in range(1, runs + 1) if s["group"] in groups else ():
             answered, ai_calls = [], [0]
+            agent.current_cwd = WORK_DIRS[(run - 1) % len(WORK_DIRS)]
             place(agent, s["state"], answered, index_name)
             inner = fake_chat(agent, gate, s) if fake else real
 

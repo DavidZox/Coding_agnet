@@ -37,7 +37,7 @@ review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b
 - 是什麼：業務站點與充電站、待命位這類點：誰停著、誰要來、誰拿到使用權、誰在排隊；是導航拓樸（〈調度端的地圖〉）上的點，station_id 就是拓樸上那一點的 id
 - 查法：api_query rmf stations [站]（種類、停著、要來、使用權、排隊；只列有車停著、要來或排隊的站）；全部的點與種類看拓樸 api_query rmf /api/topology --select nodes --fields id,name,object_type
 - 資料：stations
-- 欄位：object_type 站的種類；capacity 同時能停幾台；occupants 停在站上的車；users 手上工作的目標站是這一站的車；granted 拿到這一站使用權的工作項；queue 排隊等這一站的工作項（依序）
+- 欄位：object_type 站的種類；capacity 同時能停幾台；occupants 停在站上的車；users 手上工作的目標站是這一站的車；granted 拿到這一站使用權的工作項（這一站已經留給它的車，車可能還在路上，離開才放）；queue 排隊等這一站的工作項（依序）
 - 種類：object_type
 - 關係：occupants → 車；users → 車；granted → 工作項；queue → 工作項
 - 依據：resource_monitor.md RSM-D08 的 stations、RSM-F34

@@ -1,7 +1,7 @@
 # 原文：允許轉載的論文
 
 > 授權允許轉載（CC BY 4.0、CC BY-SA 4.0）的論文放一份在這裡，原樣沒改；其他的只留網址（`../README.md`）。這一頁由 `../build_index.py` 照 `../refs.py` 產生。
-> 25 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。
+> 31 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。
 
 | 檔案 | 清單 | 論文 | 作者 | 出處與版本 | 授權 |
 |---|---|---|---|---|---|
@@ -30,3 +30,9 @@
 | [R86_electronics-14-04349.pdf](R86_electronics-14-04349.pdf) | [R86](../README.md#R86) | Degradation of Multi-Task Prompting Across Six NLP Tasks and LLM Families | Federico Di Maio, Manuel Gozzi | [Electronics 2025, 14(21), 4349](https://www.mdpi.com/2079-9292/14/21/4349) | CC BY 4.0 |
 | [R87_arXiv-2510.04618v3.pdf](R87_arXiv-2510.04618v3.pdf) | [R87](../README.md#R87) | Agentic Context Engineering: Evolving Contexts for Self-Improving Language Models | Qizheng Zhang 等 | [2510.04618v3](https://arxiv.org/abs/2510.04618v3) | CC BY 4.0 |
 | [R89_arXiv-2603.23234v2.pdf](R89_arXiv-2603.23234v2.pdf) | [R89](../README.md#R89) | MemCollab: Cross-Model Memory Collaboration via Contrastive Trajectory Distillation | Yurui Chang 等 | [2603.23234v2](https://arxiv.org/abs/2603.23234v2) | CC BY 4.0 |
+| [R96_2026.acl-industry.123.pdf](R96_2026.acl-industry.123.pdf) | [R96](../README.md#R96) | Rethinking Scale: Deployment Trade-offs of Small Language Models under Agent Paradigms | Xinlin Wang | [ACL 2026 Industry Track](https://aclanthology.org/2026.acl-industry.123/) | CC BY 4.0 |
+| [R97_CEUR-Vol-4307_paper12.pdf](R97_CEUR-Vol-4307_paper12.pdf) | [R97](../README.md#R97) | Beyond Accuracy: A Qualitative Error Analysis of SLM Agents in Multi-Hop QA | Marcello Pelosi, Rajib Chandra Ghosh, Egidia Cirillo, Flora Amato | [WOA 2026](https://ceur-ws.org/Vol-4307/paper12.pdf) | CC BY 4.0 |
+| [R98_arXiv-2604.04131v1.pdf](R98_arXiv-2604.04131v1.pdf) | [R98](../README.md#R98) | Profile-Then-Reason: Bounded Semantic Complexity for Tool-Augmented Language Agents | Paulo Akira F. Enabe | [2604.04131v1](https://arxiv.org/abs/2604.04131v1) | CC BY 4.0 |
+| [R99_2026.aacl-long.44.pdf](R99_2026.aacl-long.44.pdf) | [R99](../README.md#R99) | AgentArch: A Benchmark for Evaluating Agent Architectures in Enterprise Workflows | Tara Bogavelli, Hari Subramani, Roshnee Sharma | [AACL 2026](https://aclanthology.org/2026.aacl-long.44/) | CC BY 4.0 |
+| [R101_arXiv-2502.14969v2.pdf](R101_arXiv-2502.14969v2.pdf) | [R101](../README.md#R101) | Lost in Space: Finding the Right Tokens for Structured Output | Sil Hamilton, David Mimno | [2502.14969v2](https://arxiv.org/abs/2502.14969) | CC BY 4.0 |
+| [R102_arXiv-2605.26128v1.pdf](R102_arXiv-2605.26128v1.pdf) | [R102](../README.md#R102) | The Constraint Tax: Measuring Validity-Correctness Tradeoffs in Structured Outputs for Small Language Models | Jaideep Ray | [2605.26128v1](https://arxiv.org/abs/2605.26128) | CC BY 4.0 |

@@ -44,3 +44,9 @@ class Memory:
         if fact is None:
             return f"{robot}：即時狀態裡沒有這一台"
         return f"{robot}{'（離線）' if fact['offline'] else ''} {fact['place']}"
+
+    def eta(self, robot, point, now):
+        """這一台還要幾秒到 point（places._eta，照資料是幾點的扣到現在；過了還沒到是負的）；系統沒有排、不是去那一點、資料太舊、離線是 None。"""
+        fact = self.robots.get(str(robot)) if self.at is not None and now - self.at <= LIVE_STALE_SEC else None
+        got = fact["eta"] if fact and not fact["offline"] else None
+        return got["sec"] - (now - self.at) if got and got["to"] == str(point) else None

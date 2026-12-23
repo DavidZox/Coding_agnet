@@ -7,7 +7,7 @@ skills_system/conversation.md 與領域的清單列），程式照那一種的�
 那幾節都沒有，在同一段對話裡交回一次重挑（recheck_*；{kind} 是問先前的那一種的名稱，重挑時格式不給那一行）；有的話載入那幾節，在同一段對話裡
 再問一次，照那幾行回答（recall_ask、answer_*）。名單上查到的（roster_found）也寫進交回重挑的那一則（接 recheck_known、只收領域那幾行）、另外交給領域 session（prompts/domain/session.md 的 looked；說到兩個地方的東西時，兩邊各是什麼都交過去）；還是挑不出來、
 只有一個領域有就交給它。人按了清單上的一個領域（goal_pressed）、或程式交給名單上有的那個領域
-（goal_known），在同一段對話裡寫要交給它做什麼（goal_ask）。格式只允許清單的編號、載入的行的
+（goal_known），在同一段對話裡寫要交給它做什麼（goal_ask）。格式只允許清單的編號（再問的那一次 pick 填名稱）、載入的行的
 編號（schemas.first_schema、recall_schema）；清單、目錄與載入的字是程式寫的。程式在對話中間寫的話（look、again、recheck_*、recall_ask、answer_again、
 goal_ask、goal_again）角色是系統（protocol.program_message；使用者 2026-12-20：程式做的，角色都寫系統），不是使用者說的。
 不要寫評測世界的名稱、系統的名字或例子（evals/integrity/selftest.py 會擋）。{名稱} 是程式填的值。
@@ -37,7 +37,7 @@ goal_ask、goal_again）角色是系統（protocol.program_message；使用者 2
 #{rid}（{ts}）：{hint}
 
 <!-- @again -->
-上一次回的不能用（{why}）。pick 只能填清單上的編號，一個或兩個；action 寫了交辦，pick 要有交給那個領域的那一行。
+上一次回的不能用（{why}）。pick 這一次填清單上的名稱，不填編號（只能是：{names}）；action 寫了交辦，pick 要填交給那個領域的名稱。
 
 <!-- @look -->
 系統先查過使用者剛剛那一句裡的名字（只說明名字是什麼，不是答案；要做什麼照使用者那一句判斷）：

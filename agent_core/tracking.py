@@ -17,7 +17,8 @@
 - 用說的設提醒（〈st4r2〉第二段）：技能 remind 的參數（人的原話；「/remind …」或領域 session 交給它的）；在追的每一個卡上的時機連同按鈕上的字（Board.asks）給程式先對
   （narrow：只認按鈕上的字）；剩一個就是它，剩好幾個或一個都不剩才叫 AI 從程式列的挑（web_app/track.py、agent_core/hear.py）；人按了才等（remind 的 said
   是那一句原話，到了附在提醒後面）。對不到時給人的說法照卡寫、不寫哪一站（hint）。
-系統的東西只在資料：讀哪裡（讀法檔）、流程卡（步驟、名字、計畫、一輪、提醒）、地圖（欄位連到哪一節）、字典（那一種事件是什麼意思）。
+- 進度的字（框架討論紀錄〈再確認〉第五十七次）：只用卡上的說法；下面附還要多久（left：系統的排程算的）與現在這一步的意思（meaning）。網頁、主對話的背景現況、技能 status_check 都用同一份（notes）。
+系統的東西只在資料：讀哪裡（讀法檔）、流程卡（步驟與每一步的意思、名字、計畫、一輪與它的意思、提醒）、地圖（欄位連到哪一節）、字典（那一種事件是什麼意思）。
 """
 import json
 import os
@@ -37,7 +38,11 @@ TRACKING, STOPPED = "tracking", "stopped"     # 存檔的 status：在追、人�
 WAIT, SAID, LOST, CANCELLED, DROPPED = "waiting", "said", "missed", "cancelled", "dropped"   # 一個提醒：在等、說了、沒等到、人取消、停止追蹤收掉
 OK, BAD, WARN = "✓", "✗", "⚠"
 NEXT = "在等下一步的紀錄"                      # 走完一輪、下一筆還沒到：再一輪還是最後一步，紀錄來了才知道（不猜）
+LEFT = "還要多久"                              # 問「還要多久」AI 會拿「已等 6 秒」來答：寫成資料的一格，放在進度下面（框架討論紀錄〈再確認〉）
+NO_ETA = "系統沒有預計（排程只算在路上的車幾點到站）"
+LATE_SEC = 10                                  # 排的時間過了這麼久還沒到才說慢了（錄過的 52 次：跟真的到站差 +0.9～-4.3 秒）
 NOT_YET = "還沒"                               # 還沒到的那一步寫成一句否定的話：「還沒配到車（已等 6 秒）」（以前寫「配到車…」「正在等：配到車」，AI 都讀成過已經配到了；待辦 #122）
+PAST = "。走過的："                            # 還在走的：先說現在，走過的接在後面
 
 
 def _sec(ts):
@@ -295,12 +300,14 @@ def _label(flow, w, k):
     return w["rounds"][k - 1]["values"].get(flow["round"]) if k <= len(w["rounds"]) else w["plan"][k - 1]
 
 
+def _joined(title, rest):
+    """「第 2 站 15 號點「名字」」接後面那一段：名字後面不空格，點沒有名字的空一格；沒有 title 就是後面那一段。"""
+    return title + ("" if not title or title.endswith(("」", "）")) else " ") + rest
+
+
 def _occasion(flow, w, k, step, memory):
     """一個時機給人看的字：「第 2 站 15 號點「名字」到站」（開始了的那幾輪照實際的那一站，還沒開始的照計畫）；不重複的步驟就是步驟。"""
-    if k == 0:
-        return step
-    title = _round_title(flow, k, _label(flow, w, k), memory)
-    return title + ("" if title.endswith("」") else " ") + step
+    return _joined(_round_title(flow, k, _label(flow, w, k), memory), step) if k else step
 
 
 def _words(flow, w, k, step, memory):
@@ -399,30 +406,72 @@ def _waiting(flow, w):
 
 
 def line(flow, w, now, memory=None):
-    """那一則進度（規劃書 14.2）：「名字」（共幾輪）：做完的步驟 ✓ → 走完的一輪收成一格（花了多久）→ 正在走的那一輪每一步 →
-    還沒<下一步>（已等幾秒）｜車在哪。結束的那幾種寫 ✗。"""
+    """那一則進度（規劃書 14.2）。還在走的先說現在：「名字」（共幾輪，做完幾輪）：正在走的那一輪還沒<下一步>（已等幾秒）｜車在哪。走過的：每一步 ✓、走完的一輪收成
+    一格（花了多久）、這一輪走過的每一步。走完、結束的照順序寫到最後一步（結束的那幾種寫 ✗）。
+    先說現在：以前整行照順序寫，「第 1 站 …：交給派工 ✓ → 還沒配到車」AI 會接成第 1 站做完了、到了（待辦 #122；五種寫法的比較在框架討論紀錄〈再確認〉）。"""
     say = [st["say"] for st in flow["steps"]]
     reps = [st["say"] for st in flow["steps"] if st["repeat"]]
     lo = next((k for k, st in enumerate(flow["steps"]) if st["repeat"]), len(say))
-    parts = [f"{s} {OK}" for s in say[:lo] if s in w["steps"]]
+    word, ended = flow["round"] or "輪", w["ended"]
+    parts, done, going = [f"{s} {OK}" for s in say[:lo] if s in w["steps"]], 0, ""
     for k, r in enumerate(w["rounds"], 1):
         name = _round_name(flow, k, r, memory)
         if r["at"] == reps[-1]:
+            done += 1
             parts.append(f"{name} {OK} 花了 {_span(_round_span(r))}")          # 只寫「✓ 37 秒」，AI 會說成在那一站停留了 37 秒（待辦 #125）
         else:
-            again = f"（退回 {r['again']} 次）" if r["again"] else ""
-            parts.append(f"{name}{again}：" + " → ".join(f"{s} {OK}" for s in reps[:reps.index(r["at"]) + 1] if s in r["steps"]))
+            going = name + (f"（退回 {r['again']} 次）" if r["again"] else "")
+            parts.append((going if ended else f"第 {k} {word}") + "：" + " → ".join(f"{s} {OK}" for s in reps[:reps.index(r["at"]) + 1] if s in r["steps"]))
     parts += [f"{s} {OK}" for s in say[lo + len(reps):] if s in w["steps"]]
-    ended = w["ended"]
-    if ended and ended["code"] in flow["ends"]:
-        parts.append(f"{ended['say']} {BAD}")
-    elif not ended:
-        waited = _waited(now - _sec(w["since"])) if w["since"] else "還沒有紀錄"
-        step = _waiting(flow, w)
-        parts.append(f"{step if step == NEXT else NOT_YET + step}（{waited}）")
-    head = f"「{w['name']}」" + (f"（{len(w['plan'])} {flow['round'] or '輪'}）" if w["plan"] else "") + "："
-    where = _place(flow, w, memory, now)
-    return head + " → ".join(parts) + (f"｜{'；'.join(where.values())}" if where else "")
+    where, plan = _place(flow, w, memory, now), len(w["plan"] or [])
+    at = f"｜{'；'.join(where.values())}" if where else ""
+    if ended:
+        parts += [f"{ended['say']} {BAD}"] if ended["code"] in flow["ends"] else []
+        return f"「{w['name']}」" + (f"（{plan} {word}）" if plan else "") + "：" + " → ".join(parts) + at
+    waited = _waited(now - _sec(w["since"])) if w["since"] else "還沒有紀錄"
+    step = _waiting(flow, w)
+    return (f"「{w['name']}」" + (f"（{plan} {word}，做完 {done} {word}）" if plan else "") + "：" + _joined(going, step if step == NEXT else NOT_YET + step)
+            + f"（{waited}）{at}" + (f"{PAST}{' → '.join(parts)}" if parts else ""))
+
+
+def arrival(memory, robot, point, now):
+    """這一台照系統的排程還要多久到 point 的一句（「照排程約 28 秒後到 15 號點「名字」（21:41:20）」；過了還沒到照實說）；沒有排是空的。"""
+    sec = memory.eta(robot, point, now) if memory is not None and point is not None else None
+    if sec is None:
+        return ""
+    where, clock = memory.point(point) or point, datetime.fromtimestamp(now + sec).strftime("%H:%M:%S")
+    if sec <= -LATE_SEC:
+        return f"照排程 {clock} 就該到 {where}了，慢了 {_span(-sec)}、還沒到"
+    return f"照排程約 {_span(sec)}後到 {where}（{clock}）" if sec >= 1 else f"照排程現在就要到 {where}了"
+
+
+def left(flow, w, now, memory=None):
+    """進度下面的「還要多久」：正在走的那一輪要去的點，系統有排幾點到就寫（arrival）；沒有的（還沒有車、到站在做事）照實說系統沒有預計。走完、結束的是空的。
+    整個做完的時間系統沒有算（站上做多久不知道），也寫明。"""
+    if w["ended"]:
+        return ""
+    k = len(w["rounds"])
+    point = _label(flow, w, k) if k and flow["round"] else None
+    said = next((x for x in (arrival(memory, r, point, now) for r in _robots(flow, w, memory)) if x), "") if memory is not None else ""
+    return f"{LEFT}：" + (f"{said}；整個{flow['object']}做完的時間系統沒有預計。" if said else f"{NO_ETA}。")
+
+
+def notes(flow, w, now, memory=None):
+    """進度下面給人與給 AI 的那幾行：還要多久（left）、現在這一步的字是什麼意思（meaning）；走完、結束的是 []。網頁、主對話的背景現況、技能 status_check 都用這一份。"""
+    return [x for x in (left(flow, w, now, memory), meaning(flow, w)) if x]
+
+
+def meaning(flow, w):
+    """進度下面那一行：現在這一步用的字是什麼意思，照卡寫（flowcards 的 round_meaning、步驟的 meaning）——正在走的「第 k 輪」、最後走過的那一步、在等的那一步；
+    走完、結束的是空的。使用者 2026-12-23：進度裡的字要對應知識拓樸裡解釋過的字，不然人看了也會誤會（框架討論紀錄〈再確認〉第五十七次）。"""
+    if w["ended"]:
+        return ""
+    said = {st["say"]: st["meaning"] for st in flow["steps"]}
+    now = w["rounds"][-1] if w["rounds"] else None
+    wait = _waiting(flow, w)
+    words = {f"第 {len(w['rounds'])} {flow['round']}": flow["round_meaning"]} if now and flow["round"] and wait != NEXT else {}
+    words.update({s: said[s] for s in (now["at"] if now else w["at"], wait) if s in said})
+    return "字的意思：" + "；".join(f"「{word}」是{what}" for word, what in words.items()) + "。" if words else ""
 
 
 def _stopped(flow, w, memory):
@@ -742,7 +791,8 @@ class Board:
         return True
 
     def view(self, keep):
-        """給網頁看的（〈st4w〉）：在追的與 keep 秒內走完、停掉的 → [{id, key, name, status, started, at, line, view, notices, reminders, options}]。
+        """給網頁看的（〈st4w〉）：在追的與 keep 秒內走完、停掉的 → [{id, key, name, status, started, at, line, notes（進度下面那幾行：還要多久、字的意思）, view, notices,
+        reminders, options}]。
         在追的那一則用現在的時間（at）再寫一次（「已等幾秒」照現在算；存檔照舊是步驟或位置變了才寫一則），走完的是最後那一則；通知照存檔（網頁照 id
         只顯示一次）。reminders 是設的提醒（取消的、收掉的不列）；options 是還沒到、還沒設的時機（〈st4r〉；卡上沒寫「提醒」、不是在追的是 None）。
         超過 keep 秒的從 finished 拿掉。"""
@@ -754,6 +804,7 @@ class Board:
             waiting = {k for k, r in t.reminders.items() if r["status"] == WAIT}
             out.append({"id": t.id, "key": t.key, "name": (t.walked or {}).get("name") or t.key, "status": t.status, "started": t.started, "at": now,
                         "line": line(self.flow, t.walked, now, self.memory) if live else t.line,
+                        "notes": notes(self.flow, t.walked, now, self.memory) if live else [],
                         "view": _view(self.flow, t.walked) if t.walked else None,
                         "notices": _read(os.path.join(self.root, t.id, "notices.jsonl")),
                         "reminders": [r for r in t.reminders.values() if r["status"] not in (CANCELLED, DROPPED)],

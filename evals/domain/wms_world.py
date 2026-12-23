@@ -7,10 +7,11 @@ FC_MAP = ("## 事件\n- 是什麼：系統的事件\n- 查法：看紀錄\n- 資
           "## 訂單\n- 是什麼：一張訂單\n- 查法：看訂單\n- 資料：orders\n\n## 貨品\n- 是什麼：一樣貨品\n- 查法：看貨品\n- 資料：skus\n\n"
           "## 架位\n- 是什麼：放貨品的格子\n- 查法：看架位\n- 資料：bins\n")
 FC_CARD = ("---\ntype: Flow\ntitle: 測試\n---\n\n# 寫法\n\n- 對象：不是這裡的（給人看的那一節不讀）\n\n"
-           "## 訂單\n- 是什麼：一張訂單從收單到出貨，一樣貨品揀一次、裝一次\n- 對象：訂單\n- 重複：貨品\n- 一輪：架位\n- 名字：Y_IN 的 sku\n"
+           "## 訂單\n- 是什麼：一張訂單從收單到出貨，一樣貨品揀一次、裝一次\n- 對象：訂單\n- 重複：貨品\n- 一輪：架位\n"
+           "- 一輪的意思：這張訂單要去的架位，不是車現在的位置\n- 名字：Y_IN 的 sku\n"
            "- 計畫：Y_IN 的 bins\n"
-           "- 結束：Y_DROP 取消\n- 依據：（測試）\n\n| 步驟 | 等哪一筆 | 重複 |\n|---|---|---|\n| 收單 | Y_IN | |\n| 揀貨 | Y_PICK | ✓ |\n"
-           "| 裝箱 | Y_PACK、Y_BOX | ✓ |\n| 出貨 | Y_OUT | |\n")
+           "- 結束：Y_DROP 取消\n- 依據：（測試）\n\n| 步驟 | 等哪一筆 | 重複 | 意思 |\n|---|---|---|---|\n| 收單 | Y_IN | | 訂單建好了，還沒開始揀 |\n"
+           "| 揀貨 | Y_PICK | ✓ | 貨拿下來了，還沒裝箱 |\n| 裝箱 | Y_PACK、Y_BOX | ✓ | 這一架位的貨裝好了 |\n| 出貨 | Y_OUT | | 整張訂單送出去了 |\n")
 
 
 WMS_CFG = {"topology": {"get": "/v1/layout", "points": "spots", "edges": "aisles", "zones": "areas", "id": "code", "name": "title",
@@ -20,7 +21,8 @@ WMS_CFG = {"topology": {"get": "/v1/layout", "points": "spots", "edges": "aisles
                      "nearest": "near_spot", "nearest_m": "near_m", "package": "order", "target": "goal", "occupancies": "holds",
                      "occupant": "cart", "occupied": "on", "resource": "what", "confirmed": "sure", "at_point": "spot",
                      "at_edge": "aisle", "areas": "zones", "area": "zone", "inside": "carts", "reserved": "hold_for", "age": "stale_s"},
-           "moving": {"get": "/v1/motion", "robots": "carts", "robot": "cart", "under": "", "edge": "leg", "arrived": "done"},
+           "moving": {"get": "/v1/motion", "robots": "carts", "robot": "cart", "under": "", "edge": "leg", "arrived": "done",
+                      "steps": "path", "step": "spot", "step_point": "", "step_in": "due", "clock": "reported", "clock_unit": "s"},
            "say": {"sep": "~", "point": ["role", "slots", "buffer"], "zone": ["limit", "gate", "rule"], "inside": ["ONEWAY"],
                    "near": {"NOGO": 2.0}, "package": "訂單"}}
 WMS_WORDS = {"Spot:role": {"label": "用途", "type": "enum", "values": {"SHELF": "貨架", "DOCK": "月台（卸貨口）"}},

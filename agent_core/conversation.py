@@ -19,7 +19,7 @@ class ConversationMixin:
         self.current_task = text
         self.begin_turn()         # 新的回合：卡住偵測與「沒執行卻說做完」的計數歸零（turn_guard.py）
         self._gate_mode = self._program_reply = self._gate_open = self._first_reply_raw = None    # 這一回合的做法由第一關重新設（gate.start_turn）
-        self._task_looked = ""
+        self._task_looked, self._task_sides = "", None
         if text:
             self.task_history = (self.task_history + [text])[-TASK_HISTORY_KEEP:]
             self._user_said.append({"ts": time.strftime("%m-%d %H:%M"), "text": text})
@@ -130,10 +130,10 @@ class ConversationMixin:
         except Exception as e:
             return f"Ollama 連線錯誤: {e}"
 
-    def _main_json(self, extra, schema, check, again, tries=2):
+    def _main_json(self, extra, schema, check, again, then=None, tries=2):
         """主 session 在同一段對話裡回一次 JSON（第一次回覆、交回重挑、照先前的答、按了領域寫 goal；agent_core/gate.py）：照 ask_ai 的做法（system
         prompt 換新、上下文的水位、動態區接在最後一則）送出對話＋extra（extra 不寫進對話）；check(物件) → 用得到的或丟 ValueError；不能用再問一次
-        （接上這一次的原文與 again(為什麼)——程式的話，角色是系統：program_message；最多 tries 次）→ (用得到的或 None, 最後的錯,
+        （接上這一次的原文與 again(為什麼)——程式的話，角色是系統：program_message；then 是再問的那一次換的格式，沒給照舊；最多 tries 次）→ (用得到的或 None, 最後的錯,
         每一次 {messages（送出的全文）, raw, error, ms}, 全部花多久（毫秒）)。"""
         with self.messages_lock:
             if self.messages and self.messages[0]['role'] == 'system':
@@ -153,7 +153,7 @@ class ConversationMixin:
             calls.append({"messages": snapshot, "raw": raw, "error": err, "ms": round((time.time() - t0) * 1000)})
             if got:
                 break
-            extra = list(extra) + [{"role": "assistant", "content": raw or "（沒有回）"}, program_message(again(err))]
+            extra, schema = list(extra) + [{"role": "assistant", "content": raw or "（沒有回）"}, program_message(again(err))], then or schema
         return got, err, calls, round((time.time() - t_all) * 1000)
 
     def _chat_once(self, snapshot, schema=None):

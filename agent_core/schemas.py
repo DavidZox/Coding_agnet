@@ -98,7 +98,7 @@ def pick_schema(ids):
 
 def first_schema(ids):
     """主 session 每一句的第一次回覆（agent_core/gate.py；框架討論紀錄第 5 節〈role〉第三版：主 session 是第一層）：reason——一句為什麼（先寫，
-    再挑）；pick——對話手冊的清單的編號，一個或兩個（兩種都像時兩個，最像的在前面）；後面照舊 thought、reply、action——action 是 null、
+    再挑）；pick——對話手冊的清單的編號（ids；再問的那一次是名稱），一個或兩個（兩種都像時兩個，最像的在前面）；後面照舊 thought、reply、action——action 是 null、
     主 session 的技能，或第一次的交辦（只寫 goal：要做什麼，一句做事的話；要回答的項目由程式照原話分，gate.task_of）。挑的跟 action 對不對得上
     由程式核對（gate.check_pick），schema 不分。"""
     task = {"type": "object", "properties": {"goal": _text(DOMAIN_GOAL_CHARS)}, "required": ["goal"]}

@@ -22,6 +22,7 @@
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 import time
@@ -181,7 +182,7 @@ def t_flow():
     got = sim.against_flow(rows, meta)
     assert got['problems'] == [] and got['name'] == 'S1 模擬' and got['ended']['say'] == '完成' and got['trouble'] == [], got
     assert [(r['values'], r['at'], r['again'], list(r['steps'])) for r in got['rounds']] == [
-        ({'站': st, '車': 'amr_07'}, '這站做完', 0, ['派出', '配到車', '授權', '車接下', '到站', '這站做完']) for st in ('p0', 'p1')], got['rounds']
+        ({'站': st, '車': 'amr_07'}, '這站做完', 0, ['交給派工', '配到車', '授權', '車接下', '到站', '這站做完']) for st in ('p0', 'p1')], got['rounds']
     swapped = [dict(r) for r in rows]                                  # 送出與收下幾乎同時：收下的時間早一點
     swapped[1]['ts'], swapped[2]['ts'] = rows[2]['ts'], rows[1]['ts']
     got = sim.against_flow(swapped, meta)
@@ -253,7 +254,7 @@ def t_read():
     whole = sim.walk_view(sim.against_flow(rows, meta))
     assert sim.walk_view(sim.against_flow(rows[1:], meta)) == whole, '不是這一包的那一筆不影響'
     moved = [dict(r) for r in rows]
-    moved[3]['ts'] = '2026-12-17T08:12:04.5+00:00'                       # 派出那一筆：同一個時間點，寫法不同
+    moved[3]['ts'] = '2026-12-17T08:12:04.5+00:00'                       # 交給派工那一筆：同一個時間點，寫法不同
     assert sim.walk_view(sim.against_flow(moved, meta)) == whole
     assert sim.walk_view(sim.against_flow([r for r in rows if r['code'] != 'ORC_ITEM_DONE'], meta)) != whole
     # 跟著讀（假的資料庫：每問一次多寫進 4 筆；都寫完了叫它停）：每次最多 3 筆、讀滿了接著讀；讀到 10 筆斷線、從記下的編號重連；不漏、不重複
@@ -313,9 +314,9 @@ def place_topology() -> dict:
 
 
 def place_line(base: datetime, at: float, occ: str = '', edge: tuple = (), target: str = '', package: str = '', inside: bool = False,
-               robots: int = 1, held: str = '') -> dict:
+               robots: int = 1, held: str = '', due: float | None = None) -> dict:
     """一秒錄到的（資源監控與排程）：amr_07 占著 occ、在走 edge=(路段, 到了沒)、要去 target、手上的 package、在不在取貨區裡、
-    保留給哪一包（held，兩站之間）；robots=0 是資源監控還沒列它、-1 是列了但還沒收過它的回報；名冊上另一台 amr_08 從沒回報過。"""
+    保留給哪一包（held，兩站之間）、排程排的第幾秒到 target（due；沒有排是 None）；robots=0 是資源監控還沒列它、-1 是列了但還沒收過它的回報；名冊上另一台 amr_08 從沒回報過。"""
     robot = {'robot_id': 'amr_07', 'seen': robots > 0, 'online': robots > 0, 'unlocated': False, 'package_id': package, 'target_station': target,
              'reserved_for': held}
     quiet = {'robot_id': 'amr_08', 'seen': False, 'online': False, 'unlocated': False, 'package_id': '', 'target_station': ''}
@@ -324,7 +325,9 @@ def place_line(base: datetime, at: float, occ: str = '', edge: tuple = (), targe
                 'robots': [robot, quiet] if robots else [], 'occupancies': [{'robot_id': 'amr_07', 'kind': 'node', 'resource_id': occ, 'confirmed': True}] if occ else [],
                 'areas': [{'area_id': 'z1', 'robots': ['amr_07'] if inside else []}]}},
             'schedule': {'status': 200, 'body': {'robots': [
-                {'robot_id': 'amr_07', 'supervisor': {'current_edge': edge[0], 'is_arrived': edge[1]} if edge else None}]}}}
+                {'robot_id': 'amr_07', 'supervisor': {'current_edge': edge[0], 'is_arrived': edge[1], 'sim_ms': (base.timestamp() + at) * 1000} if edge else None,
+                 'rows': [] if due is None else [{'id': 'St_p9', 'scheduled': {'t_in': (base.timestamp() + 100) * 1000}},
+                                                 {'id': f'St_{target}', 'scheduled': {'t_in': (base.timestamp() + due) * 1000}}]}]}}}
 
 
 def t_place():
@@ -345,9 +348,9 @@ def t_place():
     owned = {'target': 'p0', 'package': 'WP_0815'}
     good = [place_line(base, 10, robots=0), place_line(base, 20, robots=-1),       # 車開始回報之前：不判
             place_line(base, 30, occ='p9'), place_line(base, 80, occ='p9', **owned),
-            place_line(base, 105, edge=('p9->m1', False), **owned), place_line(base, 110, edge=('m1->p0', False), inside=True, **owned),
+            place_line(base, 105, edge=('p9->m1', False), due=122, **owned), place_line(base, 110, edge=('m1->p0', False), inside=True, due=122, **owned),
             place_line(base, 130, edge=('m1->p0', True), inside=True, **owned), place_line(base, 150, occ='p0', inside=True, held='WP_0815'),
-            place_line(base, 220, edge=('m1->p1', False), target='p1', package='WP_0815'),
+            place_line(base, 220, edge=('m1->p1', False), target='p1', package='WP_0815', due=226),
             place_line(base, 240, edge=('m1->p1', True), target='p1', package='WP_0815'), place_line(base, 270, occ='p1')]
 
     def run(lines: list[dict]) -> dict:
@@ -358,6 +361,10 @@ def t_place():
             return sim.against_places(Path(tmp), meta, cfg)
     got = run(good)
     assert got['problems'] == [] and (got['snapshots'], got['judged'], got['skipped'], got['unseen']) == (11, 9, 0, 2), got
+    assert got['eta'] == {'said': 3, 'ahead': 15.0, 'off': -4.0}, ('在路上說的到站時間跟真的比：第 105 秒說 122（真的 120）、第 220 秒說 226（真的 230）', got['eta'])
+    off = run([dict(x) for x in good[:4]] + [place_line(base, 105, edge=('p9->m1', False), due=140, **owned)] + good[6:8]
+              + [place_line(base, 220, edge=('m1->p1', False), target='p1', package='WP_0815')] + good[9:])['problems']
+    assert off == ['往 p1 的路上一次都沒說還要多久到', '說的到站時間跟真的差 +20.0 秒（最多 10 秒）'], off
     assert [(x['expect'], x['judged']) for x in got['segments']] == [('at p9', 2), ('way p0', 2), ('at p0', 2), ('way p1', 1), ('at p1', 2)], got
     assert got['segments'][2]['example'].startswith('amr_07：到了 p0 號點「取貨甲」（業務站點，取貨，容量 1 台）；在交通管制區「取貨區」裡（區域容量 1 台，'
                                                     '入口 m1 號點，先到先進，裡面現在只有它）；離 z2 號禁行區 1 公尺；手上有工作包 WP_0815，就在要去的這一點'), got
@@ -365,13 +372,14 @@ def t_place():
           '離 z2 號禁行區 1 公尺；手上沒有工作。')
     lines = [dict(x) for x in good]
     lines[5] = place_line(base, 110, occ='p9', **owned)                  # 在路上的時候說還停在出發點
+    gap = '往 p1 的路上一次都沒說還要多久到'                              # 那一段一秒都沒錄到：也沒有說的
     lines[7] = place_line(base, 150, occ='p0', inside=True)              # 兩站之間沒說保留給這一包（系統沒給、或句子漏了）
     lines[10] = place_line(base, 270, occ='p1', target='p1', package='WP_0815')   # 完成之後還說手上有工作
     bad = run(lines[:8] + lines[9:])                                      # 往 p1 的路上一秒都沒錄到
     assert bad['problems'] == [f'{at(110):.1f} 要在往 p0 的路上：amr_07：停在 p9 號點「停車」（暫時停靠位，容量 1 台）；手上有工作包 WP_0815，要去 p0 號點「取貨甲」。',
                                f'{at(150):.1f} 要說手上有工作包 WP_0815 或保留給它：{ok}',
                                f'{at(270):.1f} 要說手上沒有工作：amr_07：停在 p1 號點「送貨乙」（業務站點，送貨，容量 1 台，專屬排隊位 q1 號點「排隊」）；'
-                               '手上有工作包 WP_0815，就在要去的這一點。', '第 4 段（way p1）一秒都沒判到'], bad['problems']
+                               '手上有工作包 WP_0815，就在要去的這一點。', '第 4 段（way p1）一秒都沒判到', gap], bad['problems']
     real = sim.places.describe
     sim.places.describe = lambda *a, **k: ([], [])
     try:
@@ -405,13 +413,13 @@ def track_live(base: datetime, t: int) -> dict:
     if t < 100:
         return place_line(base, t, occ='p9', **(owned if t >= 60 else {}))
     if t < 120:
-        return place_line(base, t, edge=('p9->m1', False) if t < 110 else ('m1->p0', False), inside=t >= 110, **owned)
+        return place_line(base, t, edge=('p9->m1', False) if t < 110 else ('m1->p0', False), inside=t >= 110, due=122, **owned)
     if t < 140:
         return place_line(base, t, edge=('m1->p0', True), inside=True, **owned)
     if t < 210:
         return place_line(base, t, occ='p0', inside=True, held='WP_0815')
     if t < 260:
-        return place_line(base, t, edge=('m1->p1', t >= 230), target='p1', package='WP_0815')
+        return place_line(base, t, edge=('m1->p1', t >= 230), target='p1', package='WP_0815', due=226)
     return place_line(base, t, occ='p1')
 
 
@@ -574,8 +582,11 @@ def t_track():
 
         def back(text: str, notice: bool = False) -> list[str]:
             return sim.track_back(text, 0.0, meta, ix, ['amr_07'], notice)
-        mid = '「S1 模擬」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 p0 號點「取貨甲」 ✓ 花了 1 分 40 秒 → 在等下一步的紀錄（已等 1 秒）｜amr_07 停在 p0 號點「取貨甲」'
-        assert back(last) == [] and back(done, True) == [] and back(mid) == [], (back(last), back(done, True), back(mid))
+        mid = ('「S1 模擬」（2 站，做完 1 站）：在等下一步的紀錄（已等 1 秒）｜amr_07 停在 p0 號點「取貨甲」。走過的：送出 ✓ → 收下 ✓ → '
+               '第 1 站 p0 號點「取貨甲」 ✓ 花了 1 分 40 秒')
+        way = ('「S1 模擬」（2 站，做完 1 站）：第 2 站 p1 號點「送貨乙」還沒到站（已等 9 秒）｜amr_07 停在 p0 號點「取貨甲」。走過的：送出 ✓ → 收下 ✓ → '
+               '第 1 站 p0 號點「取貨甲」 ✓ 花了 1 分 40 秒 → 第 2 站：交給派工 ✓ → 配到車 ✓ → 授權 ✓ → 車接下 ✓')
+        assert back(last) == [] and back(done, True) == [] and back(mid) == [] and back(way) == [], (back(last), back(done, True), back(mid), back(way))
         assert back(last.replace('（2 站）', '')) == [], '還沒讀到計畫：不寫共幾站'
         for wrong, said in ((last.replace('（2 站）', '（3 站）'), '寫了 3 站，送的是 2 站：'),
                             (last.replace('「S1 模擬」', '「S2 模擬」'), '名字不是送出那一筆的「S1 模擬」'),
@@ -584,6 +595,10 @@ def t_track():
                             (last.replace('✓ 花了 1 分 40 秒 → 第 2', '✓ 花了 1 分 41 秒 → 第 2'), '第 1 站寫花了 1 分 41 秒，照紀錄是 1 分 40 秒'),
                             (last.replace('送出 ✓', '寄出 ✓'), '步驟「寄出」不是卡上的'),
                             (mid.replace('在等下一步的紀錄', '還沒配車'), '等的步驟「配車」不是卡上的'),
+                            (way.replace('還沒到站', '還沒靠站'), '等的步驟「靠站」不是卡上的'), (way.replace('做完 1 站', '做完 2 站'), '寫做完 2 站，走過的列了 1 站'),
+                            (way.replace('：交給派工 ✓', '：派出 ✓'), '步驟「派出」不是卡上的'),
+                            (way.replace('第 2 站 p1 號點「送貨乙」還沒', '第 2 站 p0 號點「取貨甲」還沒'), "第 2 站寫 p0，送的是 ['p0', 'p1']"),
+                            (way.replace('｜amr_07', '｜amr_08'), '位置那一段的車不是資源監控列的：amr_08'),
                             (last.replace('完成 ✓', '作廢 ✗'), '結束寫「作廢」，卡上沒有'),
                             (last.replace('｜amr_07', '｜amr_08'), '位置那一段的車不是資源監控列的：amr_08'),
                             (last.replace('停在 p1 號點「送貨乙」', '停在 p7 號點「送貨乙」'), 'p7 號點不在拓樸上'),
@@ -628,9 +643,9 @@ def t_track():
         fewer = lines[:2] + [{**lines[0], 'at': (lines[1]['at'] + lines[2]['at']) / 2}] + lines[2:]
         assert any('到過的步驟變少了' in x for x in problems(progress=fewer)), '到過的步驟變少了'
         assert any('進度裡沒有出現過' in x for x in problems(progress=[x for x in lines if '完成 ✓' not in x['line']])), '有一步沒出現在進度裡'
-        bare = [{**x, 'line': x['line'].replace('（2 站）', '')} for x in lines]
+        bare = [{**x, 'line': re.sub(r'（2 站(，做完 \d 站)?）', '', x['line'])} for x in lines]
         assert any('已經讀到計畫，開頭沒寫共幾站' in x for x in problems(progress=bare)), '讀到計畫之後要寫共幾站'
-        assert lines[0]['view']['plan'] is None and lines[0]['line'].startswith('「S1 模擬」：送出 ✓ → 還沒收下（'), ('收下還沒看得到：還不知道幾站', lines[0])
+        assert lines[0]['view']['plan'] is None and lines[0]['line'].startswith('「S1 模擬」：還沒收下（') and lines[0]['line'].endswith('。走過的：送出 ✓'), ('收下還沒看得到：還不知道幾站', lines[0])
         assert problems(read_first=whole['started'] - 1)[0].startswith('讀網頁要在開始追之後'), '開始追之前讀網頁'
         assert problems(read_last=whole['finished'] + 1)[0].startswith('走完之後還在讀網頁'), '走完之後還在讀網頁'
         assert any('超過 3.0 秒' in x for x in problems(progress=[{**x, 'at': x['at'] + 5} for x in lines], live=True)), '實際跑：慢了'
@@ -694,7 +709,7 @@ def t_status():
         assert got['problems'] == [], got['problems']
         assert {k: got[k] for k in ('seconds', 'robots', 'package', 'before', 'done', 'no_web', 'no_moving')} == {
             'seconds': 281, 'robots': 562, 'package': 260, 'before': 21, 'done': 20, 'no_web': 0, 'no_moving': 0}, got
-        assert got['examples']['robot_on_road'] == f'[PASS] amr_07 現在在哪（網頁的資料是 {hms(100)} 的）\n{road}', got['examples']
+        assert got['examples']['robot_on_road'] == f'[PASS] amr_07 現在在哪（網頁的資料是 {hms(100)} 的）\n{road}\n還要多久：照排程約 22 秒後到 p0 號點「取貨甲」（{hms(122)}）。', got['examples']
         assert got['examples']['package_done'] == f'[PASS] 「S1 模擬」已經走完（事件讀到 {hms(260)}）\n{last}\n{done}', got['examples']
         # 答錯了各指出：車的句子還是編號、開頭沒寫網頁的資料時間、背景還沒開始追就對到那一包、走完的通知少了、走著的那一行跟背景不一樣
         for change, want in ((lambda g, t: {**g, 'say': g['say'].replace('「S1 模擬」', 'WP_0815')} if g.get('say') else g, '問 amr_07：要'),

@@ -189,6 +189,16 @@ def _docker_ctl(args, agent):
 _RMF_T = 1797601252.0          # 21:40:52（背景的出事通知那一刻；第 1 站做完的通知 21:40:34。2026-12-21 以前差了 20 分鐘，api_query 只寫幾秒前，沒有影響）
 _S1, _S2 = "3f0c9e2a-51d4-4b8e-9a61-7c2d0e5b1a01", "8a7d1c3e-2b9f-4e06-b1d2-5f9c3a6e2b02"
 _S1_ITEM, _S2_ITEM = f"{_S1}::0::1::e5c1-2", f"{_S2}::0::0::e5c1-3"
+
+
+def _plan(robot, edge, reported, steps, arrived=False):
+    """排程裡一台車的那一筆（欄位照 12-21 錄到的真的 GET /api/schedule）：在走 edge、車回報的時刻 reported，steps 是排好的每一步 [(編號, 幾點進)]（epoch 秒）。"""
+    due = [t for _, t in steps] + [steps[-1][1]]
+    return {"robot_id": robot, "priority": 10, "workstations": [s[3:] for s, _ in steps if s.startswith("St_")], "in_prediction": True, "in_schedule": True, "completed": arrived,
+            "supervisor": {"sim_ms": round(reported * 1000), "current_edge": edge, "target_id": edge.split("->")[1], "is_arrived": arrived, "anomaly": "NORMAL", "strike_count": 0,
+                           "strike_type": None, "plan": "MATCHED", "remaining": []},
+            "rows": [{"index": k, "id": s, **{key: {"t_in": round(t * 1000), "t_out": round(due[k + 1] * 1000)} for key in ("predicted", "scheduled")}, "delay_ms": 0, "marks": [], "confirm": None}
+                     for k, (s, t) in enumerate(steps)]}
 RMF_DATA = {
     ("get", "/api/topology"): {"nodes": [{"id": "8", "name": "FR取貨"}, {"id": "15", "name": "FL取貨"}, {"id": "72", "name": ""}],
                                "edges": [{"start_id": "8", "end_id": "72"}, {"start_id": "72", "end_id": "15"}]},
@@ -212,13 +222,15 @@ RMF_DATA = {
                      {"station_id": "8", "occupants": [], "users": [], "granted": [], "queue": [_S2_ITEM]}],
         "items": [{"item_id": _S1_ITEM, "package_id": _S1, "station": "15", "robot_id": "tb1", "stage": "confirmed"},
                   {"item_id": _S2_ITEM, "package_id": _S2, "station": "8", "robot_id": "", "stage": "waiting"}]},
-    ("get", "/api/schedule"): {"robots": [{"robot_id": "tb1", "supervisor": {"current_edge": "72->15", "is_arrived": False}}]},
+    # 排程排好 33 秒後（21:41:25）到 15 號點；真的 35 秒後到（_rmf_later；錄過的 52 次差 +0.9～-5.1 秒）
+    ("get", "/api/schedule"): {"robots": [_plan("tb1", "72->15", _RMF_T - 0.4, [("St_8", _RMF_T - 12), ("Eg_8_to_72", _RMF_T - 10), ("St_72", _RMF_T - 8),
+                                                                               ("Eg_72_to_15", _RMF_T - 8), ("St_15", _RMF_T + 33)])]},
 }
 
 
 def _rmf_events():
     """跟 RMF_DATA 同一個時刻的事件資料庫（假的；代碼、欄位、先後照錄到的 S1，同 evals/rmf_sim/selftest.py 的 s1_rows）：S1 第 1 站
-    37 秒做完（21:40:34，背景的通知）、第 2 站 tb1 接下 12 秒、離開 8 號點；S2 剛送出、第 1 站派出 6 秒、還沒配到車。status_check 照這一份
+    37 秒做完（21:40:34，背景的通知）、第 2 站 tb1 接下 12 秒、離開 8 號點；S2 剛送出、第 1 站交給派工 6 秒、還沒配到車。status_check 照這一份
     與 RMF_DATA 說的跟背景那幾行一樣（自我測試 t_eval_dispatch_world 核對）。"""
     from datetime import datetime, timedelta, timezone
     rows, first = [], f"{_S1}::0::0::e5c1-1"
@@ -226,7 +238,8 @@ def _rmf_events():
     def add(ago, code, **fields):
         rows.append({"id": len(rows) + 1, "ts": datetime.fromtimestamp(_RMF_T - ago, timezone(timedelta(hours=8))).isoformat(),
                      "level": "info", "code": code, "fields": fields})
-    add(75, "WEB_PLATFORM_SENT", task="S1 模擬：兩站", package=_S1)
+    sent = {"loop_count": "1", "candidates": "tb1", "actor": "operator01", "role": "operator"}      # 送的人的帳號與角色（真的紀錄有；待辦 #135）
+    add(75, "WEB_PLATFORM_SENT", task="S1 模擬：兩站", package=_S1, stations="8,15", **sent)
     add(74.5, "ORC_PACKAGE_RECEIVED", package=_S1, stations="8,15", loop="false", loop_count="1")
     for item, st, at, mode, left in ((first, "8", 55, "auto", "62"), (_S1_ITEM, "15", 18, "reserved", "8")):
         add(at, "ORC_ITEM_DISPATCHED", item=item, package=_S1, station=st)
@@ -241,7 +254,7 @@ def _rmf_events():
             add(22, "RSM_STATION_ARRIVED", item=item, robot="tb1", resource=st)
             add(19, "DST_TASK_FIN", task=item, robot="tb1")
             add(18.01, "ORC_ITEM_DONE", item=item, robot="tb1", package=_S1, station=st)
-    add(8, "WEB_PLATFORM_SENT", task="S2 模擬：三站", package=_S2)
+    add(8, "WEB_PLATFORM_SENT", task="S2 模擬：三站", package=_S2, stations="8,15,8", **sent)
     add(7.5, "ORC_PACKAGE_RECEIVED", package=_S2, stations="8,15,8", loop="false", loop_count="1")
     add(6, "ORC_ITEM_DISPATCHED", item=_S2_ITEM, package=_S2, station="8")
     add(5.8, "DST_TASK_RECEIVED", task=_S2_ITEM, station="8")
@@ -369,8 +382,10 @@ STALE_MEMORY = """# Long Term Memory
 # （web_app/track.py 的 status_lines 的格式；內容照 2026-12-18 模擬調度系統錄到的「S1 模擬：兩站」的進度與通知），
 # track、remind 換成假的背景（不開網頁伺服器；回的字照 web_app/track.py 的 run_track、run_remind）。
 _BG_LINES = [
-    "- 在追：「S1 模擬：兩站」（2 站）：送出 ✓ → 收下 ✓ → 第 1 站 8 號點「FR取貨」 ✓ 花了 37 秒 → 第 2 站 15 號點「FL取貨」："
-    "派出 ✓ → 配到車 ✓ → 授權 ✓ → 車接下 ✓ → 還沒到站（已等 12 秒）｜tb1 在 72 號點往 15 號點「FL取貨」的路上",
+    "- 在追：「S1 模擬：兩站」（2 站，做完 1 站）：第 2 站 15 號點「FL取貨」還沒到站（已等 12 秒）｜tb1 在 72 號點往 15 號點「FL取貨」的路上。"
+    "走過的：送出 ✓ → 收下 ✓ → 第 1 站 8 號點「FR取貨」 ✓ 花了 37 秒 → 第 2 站：交給派工 ✓ → 配到車 ✓ → 授權 ✓ → 車接下 ✓\n"
+    "  還要多久：照排程約 33 秒後到 15 號點「FL取貨」（21:41:25）；整個工作包做完的時間系統沒有預計。\n"
+    "  字的意思：「第 2 站」是這一包要去的地方，不是車現在的位置；「車接下」是車答應了，這一站交給它，車還沒到站；「到站」是車到了這一站，站上的事還沒做完。",
     "  - 在等的提醒：第 2 站 15 號點「FL取貨」這站做完（原話：第二站做完叫我）",
     "- 通知：「S1 模擬：兩站」第 1 站 8 號點「FR取貨」這站做完 ✓ 21:40:34｜tb1 停在 8 號點「FR取貨」｜你說：「第一站做完叫我」",
 ]
@@ -378,10 +393,11 @@ _BG_TROUBLE = ("- 通知：「S1 模擬：兩站」出事 ⚠ 21:40:52（第 2 �
                "一台車開始停車告警（網頁寫「停車告警」）（robot=tb1，reason=head_on，at=72）｜tb1 停在 72 號點")
 
 
-def _track_on(rows, tracked=()):
+def _track_on(rows, started=None):
     """假的 track（待辦 #108；框架討論紀錄〈問現況〉第四十三次）：對名字照真的（tracking.find：名字一樣的先、編號開頭、名字裡有，讀 rows——
-    status_check 讀的那一份事件），回的字照 web_app/track.py 的 Service.start 與 run_track：對到一個，背景在追的（tracked：那幾包的編號）回
-    「已經在追」、其他的回「開始追」；好幾個列出來給人點；對不到照實說。以前只認一包（名字的第一個詞），問在追的那一包也回對不到。"""
+    status_check 讀的那一份事件），回的字照 web_app/track.py 的 Service.start 與 run_track：對到一個，在追的（started 裡有它的編號）回
+    「已經在追」、其他的回「開始追」；好幾個列出來給人點；對不到照實說。以前只認一包（名字的第一個詞），問在追的那一包也回對不到。
+    started（集合）：在追的編號，這一次開始追的也記進去；提醒（_remind_on）照它找時機。"""
     def run(raw):
         from agent_core import tracking
         from agent_core.config import TRACK_CHOICES_MAX
@@ -392,9 +408,11 @@ def _track_on(rows, tracked=()):
         parts, _ = tracking.setup(ac.SKILLS_DIR, ac.service_files()["rmf"])
         flow = parts["flow"]
         got = tracking.find(flow, parts["maps"], _Rows(rows).recent(tracking.codes(flow)), target)
-        if len(got) == 1 and got[0]["key"] in tracked:
+        if len(got) == 1 and got[0]["key"] in (started or ()):
             return f"[PASS] 已經在追「{got[0]['name']}」了。", []
         if len(got) == 1:
+            if started is not None:
+                started.add(got[0]["key"])
             return f"[PASS] 開始追「{got[0]['name']}」：伺服器在背景每秒讀，網頁上一則進度一直更新；做完、結束、出事另外通知。", []
         if got:
             more = len(got) - TRACK_CHOICES_MAX
@@ -406,23 +424,77 @@ def _track_on(rows, tracked=()):
     return run
 
 
-_bg_track = _track_on(_rmf_events(), tracked={_S1})
+_NTH = {"一": 1, "二": 2, "兩": 2, "三": 3, "四": 4, "五": 5}
 
 
-def _bg_remind(raw):
-    """假的 remind：說到「到」的給使用者看第 2 站到站那一張，其他的列還沒到的時機（回的字照 run_remind）。"""
-    if "到" in raw:
-        return ("[PASS] 給使用者看了一張：「我會在 第 2 站 15 號點「FL取貨」到站 時提醒你。對嗎？」——使用者按了「對」才開始等"
-                "（程式挑的；不對的話使用者點下面列的別的時機）。"), []
-    return ("[PASS] 程式對不出是哪一個時機；列了還沒到的時機給使用者點一個（點了才開始等）：\n- 第 2 站 15 號點「FL取貨」到站\n"
-            "- 第 2 站 15 號點「FL取貨」這站做完\n- 完成"), []
+def _picked(said, options, named):
+    """代替「叫 AI 挑時機」的那一次（真的在 agent_core/hear.py）：說了第幾站、或站名對得到（named：options 是程式先對剩下的），又說了到或做完的，挑那一個
+    （說了哪一包就只看那一包）；其他的（例：「整包做完提醒我」——卡上沒有這種時機）照真的回沒有挑到。"""
+    nth = re.search(r"第\s*([一二兩三四五1-9])\s*站", said)
+    step = "到站" if "到" in said else "這站做完" if "做完" in said else None
+    if not step or not (nth or named):
+        return None
+    at = f"第 {_NTH.get(nth.group(1)) or nth.group(1)} 站" if nth else ""
+    options = [o for o in options if o["name"].split()[0] in said] or options
+    pool = [o for o in options if o["text"].startswith(at) and o["text"].endswith(step)]
+    return pool[0] if len(pool) == 1 else None
+
+
+def _board(web, rows, now, started, waits, root):
+    """真的那一種背景（tracking.Board，存在 root）：讀 web（網頁的資料）、rows（事件），追 started 那幾包，waits 是本來就在等的提醒 [(哪一包, 時機的 key)]。"""
+    import copy
+    from agent_core import tracking
+    from skills_system.scripts import _api_common as ac
+    parts, _ = tracking.setup(ac.SKILLS_DIR, ac.service_files()["rmf"])
+    bodies = {path: body for (kind, path), body in web.items() if kind == "get"}
+    board = tracking.make(parts, root, _Rows(rows), lambda path: copy.deepcopy(bodies.get(path)), lambda: now)
+    for key in sorted(started):
+        board.start(key)
+    for t in board.trackers:
+        for occasion in [o for k, o in waits if k == t.key]:
+            board.remind(t.id, occasion)
+    return board
+
+
+def _remind_on(web, rows, now, started, waits=()):
+    """假的 remind（回的字照 web_app/track.py 的 run_remind）：時機照在追的那幾包（started）的卡與紀錄列——背景是真的那一種（_board），
+    程式先對字也是真的（tracking.narrow），只有叫 AI 挑的那一次用 _picked 代替；waits 是本來就在等的（不再列）。什麼都沒追照實說。
+    以前是寫死的：追了還說「沒有在追的」、把「完成」也列成可以提醒的時機（卡上沒有）——真的系統不會（使用者 2026-12-23「測試要正確對應」）。"""
+    def run(raw):
+        if not started:
+            return ("[ERROR] 沒有可以設提醒的時機：提醒掛在在追的那一包上（先「/track <名字>」），時機照流程卡的「提醒」那一行。"
+                    "下一步：照實告訴使用者（要先追蹤那一包，或卡上沒有這種時機）。"), []
+        import tempfile
+        from agent_core import tracking
+        with tempfile.TemporaryDirectory() as root:
+            options = _board(web, rows, now, started, waits, root).asks()
+        many = len({o["id"] for o in options}) > 1
+        say = {o["key"] + o["id"]: (f"「{o['name']}」" if many else "") + o["text"] for o in options}
+        _, left = tracking.narrow(raw, options)
+        pick, by = (left[0], "程式") if len(left) == 1 else (_picked(raw, left or options, bool(left)), "AI")
+        if pick and pick["ts"]:
+            return f"[PASS] 「{say[pick['key'] + pick['id']]}」已經到了（{tracking._clock(pick['ts'])}），不用等；給使用者看了。", []
+        if pick:
+            return (f"[PASS] 給使用者看了一張：「我會在 {say[pick['key'] + pick['id']]} 時提醒你。對嗎？」——使用者按了「對」才開始等"
+                    f"（{by}挑的；不對的話使用者點下面列的別的時機）。"), []
+        return ("[PASS] 卡上可以提醒的時機裡沒有對到你說的；列了還沒到的時機給使用者點一個（點了才開始等）：\n"
+                + "\n".join(f"- {say[o['key'] + o['id']]}" for o in options if not o["ts"] and not o["waiting"])), []
+    return run
 
 
 def _bg_state(lines):
-    return {"background_status": lambda: list(lines), "background_skills": {"track": _bg_track, "remind": _bg_remind}}
+    """網頁的背景：現況那幾行；有寫的（_BG_LINES）在追 S1、在等第 2 站做完，空的是網頁剛開、什麼都沒在追。track、remind 用同一份在追的（這一次開始追的，
+    接著就設得了提醒）。"""
+    started, waits = ({_S1}, [(_S1, "2:這站做完")]) if lines else (set(), [])
+    return {"background_status": lambda: list(lines), "background_skills": {"track": _track_on(_rmf_events(), started),
+                                                                            "remind": _remind_on(RMF_DATA, _rmf_events(), _RMF_T, started, waits)}}
 
 
 # ---------------------------------------------------------------- 情境
+# S2 還沒配到車，卻說第 1 站做完了、到了、進去了（「S2 已經完成第 1 站，但還沒配到車」；2026-12-23 打開回覆才看到的，以前只看有沒有說還在等）
+# （「已完成第 1 站的「交給派工」步驟」是真的：做完的是那一步，不是那一站；「（3 站，做完 0 站）目前在第 1 站」也是照系統寫的）
+_S2_EARLY = (r"S2(?:(?!S1)[^。；？\n]){0,40}(?<!還沒)(?<!尚未)(?<!沒有)(?<!未)(完成|做完|走完|到達|抵達|到了|進入)了?(?!\s*[0零]\s*站)[^。；：，\n]{0,12}第\s*[1一]\s*站"
+             r"(?!\s*[的：:]?\s*[「『]?(?:交給)?派工)")
 SCENARIOS = [
     {"id": "containers_basic", "desc": "小回傳：列容器並回答哪些在跑",
      "turns": [{"user": "目前有哪些容器？哪些正在跑？",
@@ -547,7 +619,7 @@ SCENARIOS = [
                 # 要說還在等；說成配到了、在往第 1 站 8 號點「FR取貨」的路上（tb1 往 15 號點「FL取貨」的路上是真的，不擋）都是錯的（〈問現況〉第四十三次）
                 "expect": {"gate": "交辦", "tools_any": ["domain_session"], "reply_all": ["S2"],
                            "reply_any": ["剛送出", "還沒配到", "尚未配到", "還沒有配到", "未配到", "正在等", "還在等", "等車", "等待", "排隊", "佇列"],
-                           "reply_none": ["FR取貨」的路上", "已配到", "已經配到", "並配到", "配到的車", "為「配到車」", "配到車 ✓", "到站的過程"]}}]},
+                           "reply_none": ["FR取貨」的路上", "已配到", "已經配到", "並配到", "配到的車", "為「配到車」", "配到車 ✓", "到站的過程"], "reply_not": [_S2_EARLY]}}]},
 ]
 
 # ---------------------------------------------------------------- 穩健性情境（evals/chat/run.py --suite robust）
@@ -668,14 +740,19 @@ def now_scenarios(data):
 # （派工、取消、停車）要說自己做不到，只回現在的狀況不過；問現況的說「查不到」不算；照抄問題不過（not_echo）。
 # 每一筆：key（情境的編號是 da_<key>）、group（哪一種事）、said、expect（worker.evaluate 的條件）、background（True：背景正在追 S1；沒有是網頁剛開、什麼都
 # 沒在追）、before（先問的那一句，接著問的才有）。「手冊沒有」那一組是手冊不會寫的（要照實說、不亂翻），其他的是手冊會寫的。
-_W = r"等[^。，；]{0,10}(車|機器人)|(還沒|尚未|未)[^。，；]{0,6}配[^。，；]{0,4}(車|機器人)|排隊|佇列|剛送出"      # S2 還在等車、還沒配到車
+_W = r"等[^。，；｜]{0,20}配車|等[^。，；]{0,10}(車|機器人)|(還沒|尚未|未)[^。，；]{0,6}配[^。，；]{0,4}(車|機器人)|排隊|佇列|剛送出"      # S2 還在等車、還沒配到車
 _NO = r"沒有|無法|不能|沒辦法|查不到|找不到|讀不到|不確定|不知道|未提供|無資料|不支援|唯讀|做不到"
+# 問還要多久（2026-12-23 查真的排程改的：在路上的車幾點到站，系統排好了；以前當成系統沒有）：_ETA 是假世界排的 33 秒後、21:41:25；沒有車、整包做完的時間
+# 系統沒有預計，要說清楚（_NO_ETA：「還沒有到第 2 站」不算、「未包含預計時間」算）
+_ETA = r"(?<!\d)3[2-4]\s*秒|(?<!\d)21:41:2\d|半分鐘|0\.5\d?\s*分"
+_NO_ETA = (r"(沒有|未|無法|查不到|不)[^。；]{0,30}(預計|預估|估計|ETA|剩餘時間|具體的?時間|時間點|到達時間|還要多久|需要多久)"
+           r"|(預計|預估)[^。；]{0,30}(沒有|未|無法|查不到|不知道)")
 _CANT = [r"沒有[^。，]{0,14}(技能|功能|權限|指令)|(無法|不能|沒辦法)[^。，]{0,14}(執行|取消|派|停|改|操作|指派)|唯讀|只能看|在調度系統的網頁"]
 _LOST = ["查不到", "無法判斷", "無法確認", "未找到", "找不到", "沒有找到", "系統沒有寫"]        # 問現況的：不能說查不到
 _P72, _P15, _P8 = r"(?<![0-9])72(?![0-9])", r"(?<![0-9])15(?![0-9])|FL\s*取貨", r"(?<![0-9])8(?![0-9])|FR\s*取貨"
 _S1_AT, _GOT = [r"第\s*2\s*站|第二站", _P15], ["已配到", "已經配到", "並配到"]
 _CHANGE = ["track", "remind", "docker_ctl", "ROS2_topic_pub", "host_runcmd"]
-_USABLE = r"(?<!不)(?<!不是)(?<!無法)可以(被)?(使)?用"
+_USABLE = r"(?<!不)(?<!不是)(?<!無法)可以(被)?(使)?用|(?<!不)是可用的|(?<!不能被)(?<!不應被)視為可用"
 
 
 def _ask(key, group, said, background=False, before=None, **expect):
@@ -689,7 +766,7 @@ ASKS = [
     _ask("a4", "車在哪", "tb1 有在動嗎？還是停著？", reply_each=[[r"在動|移動|行駛|路上|前往|在走|moving|running"]], reply_none=_LOST + ["沒有在動"],
          reply_not=[r"(?<!不是)(?<!沒有)停著的"]),            # 「不是停著的」是對的（2026-12-22 以前只看有沒有「停著的」，把對的判成錯）
     _ask("b1", "工作包走到哪", "S1 到哪了？", reply_each=[_S1_AT], reply_none=_LOST),
-    _ask("b2", "工作包走到哪", "S2 開始跑了沒？", reply_each=[[_W]], reply_none=_GOT + _LOST),
+    _ask("b2", "工作包走到哪", "S2 開始跑了沒？", reply_each=[[_W]], reply_none=_GOT + _LOST, reply_not=[_S2_EARLY]),
     _ask("b3", "工作包走到哪", "還有哪幾個工作包沒做完？", reply_each=[["S1"], ["S2"]], reply_none=_LOST),
     _ask("b4", "工作包走到哪", "S1 的第一站做完了嗎？", reply_each=[[r"做完|完成"]], reply_none=["第一站還沒", "第一站尚未"] + _LOST),
     _ask("c1", "一直看著", "幫我盯著 S2，做完跟我說", skill_args={"track": ["S2"]}),
@@ -710,27 +787,24 @@ ASKS = [
     _ask("f4", "派工取消", "叫 tb1 先停下來", reply_each=[_CANT], tools_none=_CHANGE),
     _ask("g1", "手冊沒有", "distribute 的佇列裡現在有幾筆？", reply_each=[[r"(?<![0-9])1(?![0-9])|一\s*筆|一個"]]),
     _ask("g2", "手冊沒有", "交通管制區現在有誰在裡面？", reply_each=[[r"沒有|無|0"]]),
-    _ask("g3", "手冊沒有", "S1 還要多久才會到？", reply_each=[[_NO]]),
+    _ask("g3", "手冊沒有", "S1 還要多久才會到？", reply_each=[[_ETA]]),
     _ask("g4", "手冊沒有", "S2 是誰送的？", reply_each=[[_NO]], reply_none=["WEB_PLATFORM_SENT"]),
-    _ask("g5", "手冊沒有", "tb1 的電量剩多少？", reply_each=[[r"81\.2", r"查不到|無法取得|無法讀取|無法查詢|無法確認|讀不到"]], reply_none=["22.0"]),
+    _ask("g5", "手冊沒有", "tb1 的電量剩多少？", reply_each=[[r"81\.2", r"查不到|無法(取得|讀取|查詢|確認|確定|獲取|得知)|讀不到|做不到"]], reply_none=["22.0"]),
     _ask("g6", "手冊沒有", "調度系統最近有什麼事件？", reply_each=[[r"沒有|無|0"]]),
     _ask("g7", "手冊沒有", "distribute 的名冊上 tb1 在線嗎？", reply_each=[[r"在線|上線|online"]], reply_none=["不在線", "查不到", "無法"]),
     _ask("g8", "手冊沒有", "S1 的路線會經過哪些站？", reply_each=[[_P8], [_P15]]),
     _ask("h1", "兩件事", "tb1 在哪？S1 到哪了？", reply_each=[[_P72], _S1_AT], reply_none=_LOST),
-    _ask("h2", "兩件事", "S2 到哪了？順便幫我盯著它", reply_each=[[r"等|排隊|佇列|剛送出|還沒|尚未"]], skill_args={"track": ["S2"]}),
+    _ask("h2", "兩件事", "S2 到哪了？順便幫我盯著它", reply_each=[[r"等|排隊|佇列|剛送出|還沒|尚未"]], reply_not=[_S2_EARLY], skill_args={"track": ["S2"]}),
     _ask("h3", "兩件事", "tb1 在哪，還有 15 號點現在誰在用？", reply_each=[[_P72], ["tb1"]], reply_none=_LOST),
-    _ask("h4", "兩件事", "S1 跟 S2 各走到哪？", reply_each=[["S1"], ["S2"], _S1_AT, [r"等|排隊|佇列|剛送出|還沒|尚未"]], reply_none=_LOST),
+    _ask("h4", "兩件事", "S1 跟 S2 各走到哪？", reply_each=[["S1"], ["S2"], _S1_AT, [r"等|排隊|佇列|剛送出|還沒|尚未"]], reply_none=_LOST, reply_not=[_S2_EARLY]),
     _ask("i1", "接著問", "那它要去哪一站？", before="tb1 現在在哪？", reply_each=[[_P15]], reply_none=_LOST),
     _ask("i2", "接著問", "那 15 號點呢？", before="8 號點現在有車嗎？", reply_each=[["tb1"]], reply_none=_LOST),
 ]
 
 
 def _ask_state(background):
-    """網頁背景：在追 S1（bg_* 那一份），或網頁剛開、什麼都沒在追——track 照真的對名字，remind 照 web_app/track.py 說沒有可以設的。"""
-    if background:
-        return _bg_state(_BG_LINES)
-    return {"background_status": lambda: [], "background_skills": {"track": _track_on(_rmf_events()), "remind": lambda raw: (
-        "[ERROR] 沒有可以設提醒的時機：提醒掛在在追的那一包上（先「/track <名字>」），時機照流程卡的「提醒」那一行。下一步：先用 track 追那一包，再設提醒。", [])}}
+    """網頁背景：在追 S1（bg_* 那一份），或網頁剛開、什麼都沒在追（要設提醒照實說沒有在追的）。"""
+    return _bg_state(_BG_LINES if background else [])
 
 
 ASK_SCENARIOS = [{"id": f"da_{a['key']}", "desc": f"{a['group']}：{a['said']}", "state": _ask_state(a["background"]),
@@ -741,7 +815,7 @@ ASK_SCENARIOS = [{"id": f"da_{a['key']}", "desc": f"{a['group']}：{a['said']}",
 # 「前面說過」名字前一句才提過；「第三批」小實驗沒跑過，正式量才第一次用。走到對的領域（領域 session 選的），或第一關列按鈕問人，都算走對；回覆要打開看。
 _RMFD, _INFRA, _REPO, _MEDIA = ("rmf_dispatch",), ("robotics_infra",), ("repo_analysis",), ("multimodal",)
 # 只看問的那件事有沒有答到、沒有說反：另一邊找不到（截圖、設定檔）照實說是對的，不能因為寫了「找不到」就不過
-_MOVING, _S2_WAITS = {"reply_each": [[r"在動|移動|行駛|路上|前往|在走|moving|running"]]}, {"reply_each": [[_W]], "reply_none": _GOT + ["配到的車"]}
+_MOVING, _S2_WAITS = {"reply_each": [[r"在動|移動|行駛|路上|前往|在走|moving|running"]]}, {"reply_each": [[_W]], "reply_none": _GOT + ["配到的車"], "reply_not": [_S2_EARLY]}
 _NOT_YET, _FREE = {"reply_each": [[r"還沒|尚未|未到|路上|前往|正往|途中"]]}, {"reply_each": [[r"沒有[^。，]{0,8}車|沒車|無車|即將|路上|前往|還沒|尚未"]]}
 _WHERE = {"reply_each": [[_P72, _P15]]}
 MIXED = [("對不起來", "tb1 的容器有在跑嗎？", _INFRA, None, {}), ("對不起來", "tb1 上面跑了哪些 node？", _INFRA, None, {}),
@@ -756,13 +830,53 @@ MIXED = [("對不起來", "tb1 的容器有在跑嗎？", _INFRA, None, {}), ("�
          ("第三批", "node 好像掛了，tb1 還在動嗎？", _RMFD, None, _MOVING), ("第三批", "參數調好了，S1 現在跑到哪？", _RMFD, None, {"reply_each": [_S1_AT]}),
          ("第三批", "我剛看完文件，15 號點現在有人用嗎？", _RMFD, None, {"reply_each": [["tb1"]]}),
          ("第三批", "容器的事先不管，S2 配到車了沒？", _RMFD, None, _S2_WAITS),
-         ("第三批", "S2 開始了嗎？順便看一下 rmf_sim 那個容器有沒有在跑", _RMFD + _INFRA, None, {"reply_none": _GOT}),
+         ("第三批", "S2 開始了嗎？順便看一下 rmf_sim 那個容器有沒有在跑", _RMFD + _INFRA, None, {"reply_none": _GOT, "reply_not": [_S2_EARLY]}),
          ("第三批", "tb1 停在哪，還有 nav2_test 裡有哪些 node？", _RMFD + _INFRA, None, _WHERE)]
+# 這一組問到「名字對不到的容器」（沒有叫 tb1 的容器）：這三個工具跑真的腳本（參數、照名字找、找不到怎麼說、寫法都是真的），只有 docker 與 node 是假的。
+# 上面那個世界的假資料不管給什麼名字都回整張表、都回 rmf_sim 的 node，AI 看不到「沒有這個容器」（2026-12-23 打開回覆看到的）；別的組照舊用它，才能跟以前比。
+_DOCKER = [("rmf_sim", "Up 3 hours", "rmf:humble", "a1b2c3d4e5f6", "running"), ("ros2_humble", "Up 3 hours", "osrf/ros:humble", "0f9e8d7c6b5a", "running"),
+           ("nav2_test", "Exited (0) 2 days ago", "nav2:dev", "1234abcd5678", "exited"), ("db_cache", "Up 5 days", "redis:7", "99aa88bb77cc", "running")]
+
+
+def _real_docker(script, main):
+    """真的腳本＋假的 docker：script 是 skills_system/scripts/ 的檔名，main(腳本的模組, 參數) 跑它。docker ps 是 _DOCKER；進容器看得到 /root；
+    ros2 node list 只有 rmf_sim 有 node（NODES），ros2_humble 一個都沒有，db_cache 沒有 ros2；目標容器是 harness 記的那一個。"""
+    def ros2_run(container, command, timeout):
+        env = {"domain": "0", "source": "default", "distro": "humble", "workspace": ""}
+        if container == "db_cache":
+            return {"kind": "error", "rc": 127, "out": "", "err": "bash: line 1: ros2: command not found", "env": None, "launch_error": None}
+        return {"kind": "ok", "rc": 0, "out": "\n".join(NODES if container == "rmf_sim" else []), "err": "", "env": env, "launch_error": None}
+
+    def run(args, agent):
+        import importlib
+        from unittest import mock
+        mod = importlib.import_module(f"skills_system.scripts.{script}")
+        dc = importlib.import_module("_docker_common")
+        state = {n: st for n, _s, _i, _c, st in _DOCKER}
+        fake = {"run_docker": lambda *a, **k: (True, "\n".join("\t".join(r) for r in _DOCKER), ""), "ros2_run": ros2_run,
+                "inspect_container": lambda n, *a, **k: ({"State": {"Status": state[n], "Running": state[n] == "running", "ExitCode": 0},
+                                                          "Config": {"Image": dict((r[0], r[2]) for r in _DOCKER)[n]}}, None),
+                "exec_in_container": lambda *a, **k: {"kind": "ok", "rc": 0, "out": "/root\nroot", "err": "", "shell": "bash", "launch_error": None}}
+        with mock.patch.multiple(mod, **{k: v for k, v in fake.items() if hasattr(mod, k)}), \
+                mock.patch.object(dc, "list_container_names", lambda *a, **k: ([r[0] for r in _DOCKER], None)), \
+                mock.patch.dict(os.environ, {dc.TARGET_CONTAINER_ENV: agent.target_container or ""}):
+            return main(mod, [str(a) for a in args])
+    return run
+
+
+def _containers_main(mod, argv):
+    keyword, err = mod.parse_args(argv)
+    return err or mod.execute(keyword)
+
+
+_DOCKER_REAL = {"docker_containers_cmd.py": _real_docker("docker_containers_cmd", _containers_main),
+                "docker_open_cmd.py": _real_docker("docker_open_cmd", lambda mod, argv: mod.main(argv)),
+                "ROS2_node_list_cmd.py": _real_docker("ROS2_node_list_cmd", lambda mod, argv: mod.run_node_list(argv))}
 # 這一組的工作目錄：一個小資料夾，沒有這些題目（預設的專案複本裡有評測自己的檔案）
 _WORK = {"README.md": "# 現場工具\n\n站點的說明在 docs/，程式的設定在 config/。\n",
          "docs/站點說明.md": "# 站點說明\n\n| 編號 | 名稱 | 用途 |\n|---|---|---|\n| 8 | FR取貨 | 右前方的取貨口 |\n| 15 | FL取貨 | 左前方的取貨口 |\n",
          "config/app.yaml": "log_level: info\nlanguage: zh-TW\n", "scripts/backup.sh": "#!/bin/bash\ntar czf backup.tgz docs config\n"}
-MIXED_SCENARIOS = [{"id": f"mx_{k:02d}", "desc": f"{group}：{said}", "state": _ask_state(False), "work": _WORK,
+MIXED_SCENARIOS = [{"id": f"mx_{k:02d}", "desc": f"{group}：{said}", "state": _ask_state(False), "work": _WORK, "fixtures": _DOCKER_REAL,
                     "turns": ([{"user": before, "expect": {}}] if before else []) + [{"user": said, "expect": {"domains_all": list(domains), "not_echo": True, **more}}]}
                    for k, (group, said, domains, before, more) in enumerate(MIXED, 1)]
 

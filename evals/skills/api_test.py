@@ -312,8 +312,8 @@ def t_rows_render():
     assert f(path="code", codes={"box": "箱子"}, show_code=True) == "箱子（box）" and f(path="code", codes={"bag": "袋"}) == "box"
     assert f(path="t", label="開始", ago=True) == "開始 60 秒前"
     assert f(path="p", name="place", with_id=True) == "Dock（id p1）" and f(path="e", name="place") == "Dock→id p2"
-    assert f(path="q", each="who", numbered=True) == "1. i1（amr_07）、2. i2（—）"
-    assert f(path="q", each="who", each_or="還沒配車") == "i1（amr_07）、i2（還沒配車）"
+    assert f(path="q", each="who", numbered=True) == "1. amr_07（i1）、2. —（i2）"
+    assert f(path="q", each="who", each_or="還沒配車") == "amr_07（i1）、還沒配車（i2）", "先寫對到的，原來的值（一長串編號）放括號"
     assert f(path="l", sep=" → ", max=8) == "0 → 1 → 2 → 3 → …（中間 3 個，共 10 個） → 7 → 8 → 9"
     assert f(path="r", minus="me", label="相關") == "相關 amr_12" and f(path="r", minus="r") == "amr_07、amr_12"
     assert f(path="code", label="x", **{"if": "a"}) is None and f(path="code", **{"if": "st=RUNNING"}) == "box" and f(path="code", **{"if": "st=DONE"}) is None
@@ -350,8 +350,8 @@ def t_views_from_snapshot_data():
     out = qc.run_view(ctx, "packages", None, None)
     assert first_line(out).startswith("[PASS] 調度系統") and "41 筆（COMPLETED 40、RUNNING 1）" in first_line(out), out
     lines = out.splitlines()
-    assert lines[2].startswith("- NEW1：RUNNING｜已走完的站數 0｜共幾站 1｜目前這一站 p7｜工作項 NEW1::0::0::x-1"), lines[1:4]
-    assert "在 distribute 的 processing｜配到 amr_07｜手上是這一筆的車 amr_07" in lines[2] and "⏳ 等待機器人" in lines[2], lines[2]
+    assert lines[2].startswith("- NEW1：RUNNING｜已走完的站數 0｜共幾站 1｜這一站要去（車到了沒這裡沒有寫） p7｜工作項 NEW1::0::0::x-1"), lines[1:4]
+    assert "在 distribute 的 processing（配到車了）｜配到 amr_07｜手上是這一筆的車 amr_07" in lines[2] and "⏳ 等待機器人" in lines[2], lines[2]
     assert lines[1] == "- ⚠️ orchestrtor 沒有回報過狀態（step_counter 0）：orchestrtor 可能沒在跑，或 web_console 剛啟動", lines[1]
     assert "- OLD39：COMPLETED｜共幾站 1" in out and "路線 id 3" in out and "- OLD00" not in out, "已完成的照時間新的在前"
     assert "…另有 11 筆沒列出（--limit 調整）" in out, out
@@ -377,7 +377,7 @@ def t_package_names():
     ctx.cache[("stream", "/api/ws")] = {"step_counter": 5, "raw_tasks": [], "processing_tasks": [], "robots": {},
                                         "orchestrtor": {"step_counter": 9, "packages": pk, "events": []}, "events": []}
     out = qc.run_view(ctx, "packages", None, None)
-    assert "- a1b2-0001：名字 P1 試跑：兩站｜RUNNING｜已走完的站數 1｜共幾站 2｜目前這一站 p9" in out, out
+    assert "- a1b2-0001：名字 P1 試跑：兩站｜RUNNING｜已走完的站數 1｜共幾站 2｜這一站要去（車到了沒這裡沒有寫） p9" in out, out
     assert "- a1b2-0003：COMPLETED｜共幾站 1" in out and "名字 ｜" not in out, "沒有名字的包不寫名字"
     for target in ("P1", "P1 試跑：兩站"):
         out = qc.run_view(ctx, "packages", target, None)
@@ -407,7 +407,7 @@ def t_rmf_hidden_fields():
             "失效的原因 safety_timeout｜定位不到｜最近的點 p8") in out.splitlines(), out
     assert "- amr_08：閒著（idle）｜自報 standby｜在線" in out.splitlines(), ("平常的車那一行不變", out)
     out = qc.run_view(ctx, "stations", None, None)
-    assert "- p7（id 7）：種類 CHARGING_STATION｜停著 amr_07｜要來 —｜持有使用權 —｜排隊 —" in out.splitlines(), out
+    assert "- p7（id 7）：種類 CHARGING_STATION｜停在這裡的車 amr_07｜要來的車 沒有｜持有使用權的車 沒有｜排隊的工作項 沒有" in out.splitlines(), out
 
 # ================================================================ 服務與說明檔
 def t_services_and_spec():
@@ -491,7 +491,8 @@ def t_rmf_resources():
         assert f"- tb1：在動或拿著工作項（moving）｜自報 standby｜在線｜手上 {item}｜工作項 等站點｜目標 收料｜位置 待命1｜依據 在點上｜到那裡 " in out, out
         assert "- tb4：從沒收到它的狀態" in out and "- tb2：閒著（idle）" in out and "- tb5：在動或拿著工作項（moving）｜自報 running" in out, out
         out = sim.q("rmf", "stations", "收料")
-        assert "（只看 收料）：1 筆" in first_line(out) and f"- 收料（id 7）：種類 WORKSTATION｜停著 tb2｜要來 tb1｜持有使用權 —｜排隊 1. {item}（tb1）" in out, out
+        assert "（只看 收料）：1 筆" in first_line(out) and f"- 收料（id 7）：種類 WORKSTATION｜停在這裡的車 tb2｜要來的車 tb1｜持有使用權的車 沒有｜排隊的工作項 1. tb1（{item}）" in out, out
+        assert out.rstrip().endswith("別的車要等它用完離開）") and "（讀法：「持有使用權」是" in out, "清單用到的字，下面附意思"
         out = sim.q("rmf", "events", "tb1")
         assert "STATION_QUEUED｜收料｜車 tb1｜相關的車 tb2｜item=" in out and "position=1" in out, out
         out = sim.q("rmf", "resources", "收料")

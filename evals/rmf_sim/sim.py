@@ -710,6 +710,7 @@ def read_report(events: list[dict], follow: Follow, cfg: dict, meta: dict) -> di
 
 # ---------- 位置（harness 的 agent_core/places.py；框架討論紀錄第 5 節〈st3p〉） ----------
 
+ETA_OFF = 10.0               # 「還要多久到」說的到站時間（harness 照排程算的）跟真的到站最多差幾秒（錄過的 52 次：+0.9～-4.3）
 PLACE_SKIP = (1.0, 3.0)      # 切換的前 1 秒到後 3 秒不判（規則 1：網頁的快照比事件晚 1～3.5 秒，探路那一次 runs/20261217_223924 量的）
 POINT_RE = re.compile(r'(\S+?) 號點(?:「([^」]*)」)?')
 WAY_RE = re.compile(r'在 (\S+?) 號點(?:「[^」]*」)?往 (\S+?) 號點(?:「[^」]*」)?的路上')
@@ -908,7 +909,9 @@ def near(at: float, cuts: list[float]) -> bool:
 def against_places(run_dir: Path, meta: dict, cfg: dict) -> dict:
     """位置（規則 1～4）：跑的時候每秒錄的即時狀態，每一台寫一句（agent_core/places.py），跟照流程卡走出來的段、拓樸、字典對 →
     meta.json 的 places（幾個時間點、判了幾個、每一段的例子、對不上的）。規則 1 從第一次收到劇本那一台的回報起才判（之前系統也不知道它在哪，
-    記在 unseen）；之後每一秒都判，不見了算錯。"""
+    記在 unseen）；之後每一秒都判，不見了算錯。
+    eta：在路上每一秒說的「還要幾秒到」（places 的 eta）換成到站的時間，跟真的到站（流程卡走出來的）比 → 說了幾次、最早提前幾秒說的、差最多幾秒（說早了是負的）；
+    超過 ETA_OFF 秒、在路上一次都沒說算對不上（〈再確認〉第五十九次）。"""
     words = json.loads(DICTIONARY.read_text(encoding='utf-8'))['topology']
     topo_file, live = run_dir / 'api' / 'before' / f'{route_name(cfg["topology"]["get"])}.json', run_dir / 'api' / 'live.jsonl'
     if not topo_file.exists() or not live.exists():
@@ -918,7 +921,7 @@ def against_places(run_dir: Path, meta: dict, cfg: dict) -> dict:
     robot, word, package = meta['robot'], cfg['say']['package'], meta['package']
     owned, held = f'手上有{word} {package}', f'保留給{word} {package}'
     keys = (route_name(cfg['state']['get']), route_name(cfg['moving']['get']))
-    judged, examples, problems, count, skipped, unseen, seen = Counter(), {}, [], 0, 0, 0, False
+    judged, examples, problems, count, skipped, unseen, seen, due = Counter(), {}, [], 0, 0, 0, False, []
     for line in (json.loads(x) for x in live.read_text(encoding='utf-8').splitlines() if x.strip()):
         count += 1
         state, moving = (line.get(k) or {} for k in keys)
@@ -931,6 +934,9 @@ def against_places(run_dir: Path, meta: dict, cfg: dict) -> dict:
         problems += [p for f in facts for p in read_back(f['text'], robots, ix, words, cfg)]
         mine = next((f['text'] for f in facts if f['robot'] == robot), '')
         at = line['at']
+        eta = next((f['eta'] for f in facts if f['robot'] == robot), None)
+        if eta:
+            due.append((eta['to'], at, at - (state['body'].get(cfg['state']['age'] or '-') or 0) + eta['sec']))
         seen = seen or any(str(r.get(cfg['state']['robot'])) == robot and r.get(cfg['state']['seen']) is not False
                            for r in state['body'].get(cfg['state']['robots']) or [])
         if not seen:
@@ -954,8 +960,18 @@ def against_places(run_dir: Path, meta: dict, cfg: dict) -> dict:
             problems.append(f'{at:.1f} 要在往 {node} 的路上：{mine}')
     segments = [{'expect': f'{kind} {node}', 'judged': judged[n], 'example': examples.get(n, '')} for n, (_, _, (kind, node)) in enumerate(where)]
     problems += [f'第 {n + 1} 段（{s["expect"]}）一秒都沒判到' for n, s in enumerate(segments) if not s['judged']]
+    ways, told = [(t0, t1, node) for t0, t1, (kind, node) in where if kind == 'way'], []
+    for t0, t1, node in ways:
+        rows = [(t1 - at, when - t1) for to, at, when in due if to == node and at < t1 and at >= t0 - PLACE_SKIP[1]]
+        told += rows
+        if not rows:
+            problems.append(f'往 {node} 的路上一次都沒說還要多久到')
+    off = max((x for _, x in told), key=abs, default=None)
+    if off is not None and abs(off) > ETA_OFF:
+        problems.append(f'說的到站時間跟真的差 {off:+.1f} 秒（最多 {ETA_OFF:g} 秒）')
     problems = list(dict.fromkeys(problems))
     return {'snapshots': count, 'judged': sum(judged.values()), 'skipped': skipped, 'unseen': unseen, 'segments': segments,
+            'eta': {'said': len(told), 'ahead': round(max((a for a, _ in told), default=0), 1), 'off': None if off is None else round(off, 1)},
             'problems': problems[:20] + ([f'另外還有 {len(problems) - 20} 個'] if len(problems) > 20 else [])}
 
 
@@ -1251,17 +1267,18 @@ def place_back(part: str, robots: list[str], ix: dict) -> list[str]:
 
 
 def track_back(text: str, at: float, meta: dict, ix: dict, robots: list[str], notice: bool = False) -> list[str]:
-    """一則進度或通知讀回來核對（規則 4，評測這邊自己讀，不經過 tracking）：名字是送出那一筆的、共幾站（有寫的話）是送的站數、第 k 站是送的第 k 站
-    且是拓樸上的點、名字一樣；步驟名是卡上的；每一站花多久、送出後多久、幾點照紀錄的時間算得出來；「已等幾秒」對得上那一則的時間；位置那一段。"""
+    """一則進度或通知讀回來核對（規則 4，評測這邊自己讀，不經過 tracking）：名字是送出那一筆的、共幾站（有寫的話）是送的站數、「做完幾站」等於「走過的」裡收成一格的站數、
+    第 k 站是送的第 k 站且是拓樸上的點、名字一樣；步驟名是卡上的；每一站花多久、送出後多久、幾點照紀錄的時間算得出來；「已等幾秒」對得上那一則的時間；位置那一段。"""
     flow = meta['flow']
     card_flow, _ = card()
     says, ends = [st['say'] for st in card_flow['steps']], set(card_flow['ends'].values())
     task, stops, word = meta['document']['task'], [str(s) for s in meta['stops']], card_flow['round']
-    body, _, part = text.partition('｜')
+    front, _, walked = text.partition(tracking.PAST)                     # 還在走的：先說現在（位置接在後面），走過的在最後；走完的只有一段
+    body, _, part = front.partition('｜')
     out = [] if body.startswith(f'「{task}」') else [f'名字不是送出那一筆的「{task}」：{text[:40]}']
     rounds = flow['rounds']
     spans = [span_text(epoch(r['since']) - min(epoch(t) for ts in r['steps'].values() for t in ts)) for r in rounds]
-    for k, pid, name in re.findall(rf'第 (\d+) {word} (\S+?) 號點「([^」]*)」', body):
+    for k, pid, name in re.findall(rf'第 (\d+) {word} (\S+?) 號點「([^」]*)」', body + ' ' + walked):
         k = int(k)
         if k > len(stops) or pid != stops[k - 1]:
             out.append(f'第 {k} {word}寫 {pid}，送的是 {stops}')
@@ -1278,18 +1295,22 @@ def track_back(text: str, at: float, meta: dict, ix: dict, robots: list[str], no
                     f'（{"、".join(f"第 {k} {word} {s}" for k, s in enumerate(spans, 1))}）')
             out += [] if want in body else [f'完成的通知要有「{want}」：{body}']
     else:
-        head = re.match(rf'「{re.escape(task)}」(?:（(\d+) {word}）)?：', body)
+        head = re.match(rf'「{re.escape(task)}」(?:（(\d+) {word}(?:，做完 (\d+) {word})?）)?：', body)
+        past = walked or (body.split('：', 1)[1] if '：' in body else '')
+        spent = re.findall(rf'第 (\d+) {word} \S+ 號點「[^」]*」 ✓ 花了 ({SPAN_RE})', past)
         if not head:
             out.append(f'開頭要寫「{task}」：{body[:40]}')
         elif head.group(1) and int(head.group(1)) != len(stops):
             out.append(f'寫了 {head.group(1)} {word}，送的是 {len(stops)} {word}：{body[:40]}')
-        for k, said in re.findall(rf'第 (\d+) {word} \S+ 號點「[^」]*」 ✓ 花了 ({SPAN_RE})', body):
+        if head and head.group(2) and int(head.group(2)) != len(spent):
+            out.append(f'寫做完 {head.group(2)} {word}，走過的列了 {len(spent)} {word}')
+        for k, said in spent:
             if int(k) > len(spans) or said != spans[int(k) - 1]:
                 out.append(f'第 {k} {word}寫花了 {said}，照紀錄是 {spans[int(k) - 1] if int(k) <= len(spans) else "（沒有這一站）"}')
-        for step in re.findall(r'(?:^|：| → )([^ →：…]+) ✓', body.split('：', 1)[1] if '：' in body else ''):
+        for step in re.findall(r'(?:^|：| → )([^ →：…]+) ✓', past):
             if step not in says:
                 out.append(f'步驟「{step}」不是卡上的')
-        for step in re.findall(rf'(?: → |：){tracking.NOT_YET}([^（→]*)（', body):
+        for step in re.findall(rf'{tracking.NOT_YET}([^（→]*)（', body):
             if step not in says:
                 out.append(f'等的步驟「{step}」不是卡上的')
         out += [f'結束寫「{x}」，卡上沒有' for x in re.findall(r' → (\S+) ✗', body) if x not in ends]
@@ -1446,9 +1467,9 @@ def against_tracking(run_dir: Path, root: Path, meta: dict, run: dict, live: boo
     word = card()[0]['round']
     for p in progress:
         problems += [f'{p["at"]:.1f} {x}' for x in track_back(p['line'], p['at'], meta, ix, [meta['robot']])]
-        if p['view'].get('plan') and not re.match(rf'「[^」]*」（\d+ {word}）：', p['line']):
+        if p['view'].get('plan') and not re.match(rf'「[^」]*」（\d+ {word}(?:，做完 \d+ {word})?）：', p['line']):
             problems.append(f'{p["at"]:.1f} 已經讀到計畫，開頭沒寫共幾{word}：{p["line"][:40]}')
-        body, _, part = p['line'].partition('｜')
+        body, _, part = p['line'].split(tracking.PAST)[0].partition('｜')
         if part != '；'.join(p['place'].values()):
             problems.append(f'{p["at"]:.1f} 位置那一段跟存的記憶不一樣：{part}')
         waited = re.search(r'（已等 (\d+) 秒）', body)
@@ -1659,9 +1680,9 @@ def status_said(parts: dict, meta: dict, topo: dict, state: dict, moving: dict |
 
 
 def status_view(board: tracking.Board, package: str) -> dict | None:
-    """背景的追蹤那一包現在的那一則（Board.view）：{line, status, notices（出事、完成、結束，去掉「｜車在哪」）}；還沒開始追是 None。"""
+    """背景的追蹤那一包現在的那一則（Board.view）：{line, notes（還要多久、字的意思）, status, notices（出事、完成、結束，去掉「｜車在哪」）}；還沒開始追是 None。"""
     v = next((x for x in board.view(float('inf')) if x['key'] == package), None)
-    return None if v is None else {'line': v['line'], 'status': v['status'],
+    return None if v is None else {'line': v['line'], 'notes': v['notes'], 'status': v['status'],
                                    'notices': [n['text'].split('｜')[0] for n in v['notices'] if n['kind'] in STATUS_KINDS]}
 
 
@@ -1725,7 +1746,7 @@ def status_report(run_dir: Path, meta: dict) -> dict:
         live = view['status'] == tracking.TRACKING
         count['done'] += 0 if live else 1
         want = view['line'] if live else view['line'].split('｜')[0]
-        if (got.get('line'), got.get('notices'), got.get('status')) != (want, view['notices'][-BACKGROUND_NOTICES:], view['status']):
+        if (got.get('line'), got.get('notes'), got.get('notices'), got.get('status')) != (want, view['notes'], view['notices'][-BACKGROUND_NOTICES:], view['status']):
             problems.append(f'{at:.1f} 問「{name}」：背景是「{want}」{view["notices"]}（{view["status"]}），是「{got["text"]}」')
         examples.setdefault('package_running' if live else 'package_done', got['text'])
     replay(run_dir, meta, run_dir / 'tracking_status', each=each)
