@@ -363,7 +363,8 @@ def build(mod, data):
     M.section_mark("第 1 章　走一次「有人問」")
     M.divider("第 1 章　走一次「有人問」", [f"例子：問「{A['ask']}」（{A['model']}；模擬的調度系統正在跑一個兩站的工作包）",
                                        f"{len(A['stations'])} 站：程式先查名字 → 主 session 挑一種 → 領域 session 挑手冊的一節 → 程式照做 → AI 寫一兩句 → 程式核對、直接回給人",
-                                       "先看六張：對話手冊、對話知識拓樸、領域手冊、領域知識拓樸怎麼匯集成 AI 看的卷宗（主 session 一次、領域 session 兩次）",
+                                       "先看六張：對話手冊、對話知識拓樸、領域手冊、領域知識拓樸怎麼匯集成 AI 看的卷宗（主 session 一次、領域 session 兩次）"
+                                       + ("；再三張：手冊沒有時，領域 session 怎麼照技能清單自己挑技能" if (M.D.get("route") or {}).get("skills") else ""),
                                        "每一站：誰叫它、讀了哪些文件、AI 收到的全文、每一格程式拿去做什麼"], key="ch1")
     overview()
     if M.D.get("route"):

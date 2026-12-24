@@ -632,7 +632,7 @@ def main():
         import ask_data   # noqa: E402  第 1 章：capture.py 錄的那一次（同一個資料夾）
         data["ask"] = ask_data.collect(args.ask, ref)
         import route_data   # noqa: E402  第 1 章開頭：四份文件怎麼匯集成 AI 看的卷宗（同一次紀錄）
-        data["route"] = route_data.collect(args.ask, ref, data["ask"])
+        data["route"] = route_data.collect(args.ask, ref, data["ask"], args.talk)   # 有 --talk 才有「怎麼挑技能」那三張
     if args.talk:
         import talk_data   # noqa: E402  第 1 章最後、第 2 章、第 5 章：真的網頁那一次（同一個資料夾）
         data["talk"] = talk_data.collect(args.talk, ref)

@@ -1,4 +1,5 @@
-"""第 1 章開頭「四份文件怎麼匯集成 AI 看的卷宗」那六張的資料（不是專案的程式；deck_data.py --ask 叫它，接在 ask_data.collect 後面）。
+"""第 1 章開頭「四份文件怎麼匯集成 AI 看的卷宗」那六張與「領域 session 怎麼挑技能」那三張的資料（不是專案的程式；deck_data.py --ask 叫它，接在 ask_data.collect 後面；
+後面三張要 --talk：手冊沒有的那一句照真的網頁那一次）。
 使用者 2026-12-24 要的：「從原始問題一直到 AI 回答出來」——對話手冊、對話知識拓樸、領域手冊、領域知識拓樸各寫什麼、哪一支程式讀、最後哪一段
 放進 AI 的卷宗（上下文）；主 session 叫一次、領域 session 叫兩次，卷宗照 capture.py 錄的那一次送給模型的全文切，文件的原文照現在的檔案找（行號現算）。
 錄的那一次的格式、文件的寫法對不上就停（簡報不寫不存在的東西）。
@@ -6,6 +7,8 @@
 import glob
 import json
 import os
+import re
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 P = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -138,8 +141,106 @@ def docs(ref):
     ]
 
 
-def collect(d, ref, ask):
-    """d：capture.py 錄的資料夾；ask：ask_data.collect 的結果 → 六張的資料。"""
+STEP_KIND = {"api_query": "查調度系統", "status_check": "查調度系統", "ROS2_topic_echo": "讀 ROS 2", "docker_containers": "找容器", "docker_open": "找容器",
+             "ROS2_workspace_env": "載入 workspace"}      # 「怎麼挑技能」第 3 張的小計（沒列的算「其他」）
+
+
+def spec_script(tool):
+    """技能的規格書 skills_system/tools/<技能>.md 與它〈語法〉寫的腳本（EXECUTE: scripts/…）；沒有 EXECUTE 的是網頁的背景跑的（track、remind）。"""
+    rel = f"skills_system/tools/{tool}.md"
+    assert os.path.exists(os.path.join(P, rel)), f"技能清單上的 {tool} 沒有規格書 {rel}"
+    hit = re.search(r"EXECUTE: (scripts/[A-Za-z0-9_]+\.py)", read(rel))
+    return rel, f"skills_system/{hit.group(1)}" if hit else ""
+
+
+def skills(talk, ref, ask, todo_line):
+    """「領域 session 怎麼挑技能」那三張的資料（使用者 2026-12-24：「流程圖中，領域 session 我沒看到，會讓我不知道他怎麼選擇技能的」）。
+    手冊有這一件事：照 --ask 那一次（ask；做法寫了哪個技能，程式照做）；手冊沒有：照 --talk 那一次網頁上接著問的手冊沒有的幾句（sim.TALK_LOOK）裡
+    用了最多技能的那一句——領域 session 每一輪送出去的全文都在那一次的 job.json（messages）：技能清單、參數表單、每一步的結果。格式對不上就停。"""
+    meta = json.load(open(os.path.join(talk, "meta.json"), encoding="utf-8"))
+    look = ((meta.get("tracking_web") or {}).get("reminded") or {}).get("look") or []
+    assert look, f"{talk} 沒有接著問手冊沒有的幾句（run s1 --talk 的 TALK_LOOK）"
+    jobs = {}
+    for p in sorted(glob.glob(os.path.join(talk, "tracking_web", "logs", "domain_jobs", "*", "job.json"))):
+        j = json.load(open(p, encoding="utf-8"))
+        jobs[j["question"]] = j                                   # 同一句問了兩次：用後面那一次
+    cands = [(a, jobs[a["said"]]) for a in look if a["said"] in jobs and (jobs[a["said"]].get("book") or {}).get("none") and len(jobs[a["said"]]["steps"]) >= 2]
+    assert cands, "手冊沒有的那幾句都沒有用到兩個以上的技能：例子要看得到一個一個挑"
+    said, job = max(cands, key=lambda x: len(x[1]["steps"]))
+    msgs = job["messages"]
+    k_list = next((k for k, m in enumerate(msgs) if m["role"] == "user" and m["content"].startswith("【技能清單】")), None)
+    assert k_list, "那一次沒有【技能清單】那一則：格式變了，route_data.py 要跟著改"
+    k_form = next(k for k, m in enumerate(msgs) if k > k_list and m["role"] == "user" and m["content"].startswith("【參數表單】"))
+    chose, pick, fill = (json.loads(msgs[k]["content"]) for k in (k_list - 1, k_list + 1, k_form + 1))
+    assert chose["state"] == "domains" and pick["state"] == "skill", "技能清單前後不是「選領域 → 選技能」：格式變了，route_data.py 要跟著改"
+    text = msgs[k_list]["content"]
+    assert "有骨架的技能（" not in text, "技能清單裡有「有骨架的技能」了：route_data.py 要多切一塊"
+    listed = cut([msgs[k_list]], [
+        (0, "", "怎麼挑（規則）", "提示檔", "prompts/domain/session.md 的 skills：這一輪只寫技能的名稱，參數下一輪填"),
+        (0, "現在做不到的（", "現在做不到的", "技能說明", "領域的 SKILLS.md 開頭那一行；後半句（照什麼回）是提示檔寫的"),
+        (0, "\n做法：\n", "做法", "技能說明", "領域的 SKILLS.md〈做法〉：先查什麼、查法、常見情況照什麼順序查、欄位怎麼讀（人寫的）"),
+        (0, "\n工具（選了之後", "工具：一個技能兩行", "技能說明",
+         "說明照技能索引（skills_system/SKILLS.md），「args 的寫法」照那個技能的規格書（tools/<技能>.md〈語法〉）"),
+        (0, "### 共用的工具", "共用的工具", "技能說明", "skills_system/DOMAIN.md〈共用的工具〉：每個領域都能用，寫法同上")])[0]
+    form = cut([msgs[k_form]], [(0, "", "怎麼填（規則）", "提示檔", "prompts/domain/session.md 的 form_tool"),
+                               (0, "args 的寫法：", "args 的寫法", "技能說明", f"規格書 tools/{pick['skill']}.md 的〈語法〉")])[0]
+    tools = []
+    for b in listed["blocks"]:
+        for ln in b["lines"]:
+            m = re.match(r"^- \[([A-Za-z0-9_]+)\]", ln)
+            if m:
+                spec, script = spec_script(m.group(1))
+                tools.append({"name": m.group(1), "shared": b["label"] == "共用的工具", "spec": spec, "script": script})
+    assert pick["skill"] in [t["name"] for t in tools], f"AI 挑的 {pick['skill']} 不在技能清單上"
+    t0 = time.mktime(time.strptime(job["created"], "%Y-%m-%d %H:%M:%S"))
+    at = lambda s: round(time.mktime(time.strptime(s, "%Y-%m-%d %H:%M:%S")) - t0)      # noqa: E731  領域 session 開始後第幾秒
+    results = {}
+    for m in msgs:
+        hit = re.search(r"【第 (\d+) 步的結果】", m["content"]) if m["role"] == "user" else None
+        if hit:
+            results[int(hit.group(1))] = m["content"]
+    steps = [{"n": s["n"], "skill": s["skill"], "args": s["args"], "status": s["status"], "head": s["head"], "thought": s["thought"], "at": at(s["time"]),
+              "kind": STEP_KIND.get(s["skill"], "其他"), "rid": (s.get("result_ids") or [None])[0]} for s in job["steps"]]
+    assert len(results) == len(steps), f"每一步的結果有 {len(results)} 則、步驟有 {len(steps)} 步：格式變了，route_data.py 要跟著改"
+    first = steps[0]
+    assert (first["skill"], first["args"]) == (pick["skill"], fill["args"].strip()), "第 1 步跟 AI 挑的、填的對不上"
+    kinds = {}
+    for s in steps:
+        kinds[s["kind"]] = kinds.get(s["kind"], 0) + 1
+    problems = []
+    for item, why in (job.get("problems") or {}).items():
+        for w in why:
+            name = re.match(r"^「([^」]+)」在出處的那幾段裡找不到", w)
+            found = [n for n, t in sorted(results.items()) if name and name.group(1) in t] if name else []
+            problems.append({"item": item, "why": w, "found": found})
+    calls = [json.loads(x) for x in open(os.path.join(talk, "tracking_web", "logs", "domain_jobs", job["id"], "calls.jsonl"), encoding="utf-8") if x.strip()]
+    asked = next(a for a in look if a["said"] == said["said"])
+    reply = asked["reply"].split("\n")
+    items = [ln for ln in reply[1:] if re.match(r"^\d+\. ", ln)]
+    for p in problems:                                         # 給人看的那一項（程式照核對過的寫）有沒有留下沒過的那個名字
+        name = re.match(r"^「([^」]+)」", p["why"])
+        p["kept"] = bool(name) and any(name.group(1) in ln for ln in items)
+    R = ref
+    D = "agent_core/domain_session/domain_session.py"
+    return {
+        "book": {"ask": ask["ask"], "part": ask["part"], "todo": todo_line, "step": ask["step"], "seconds": ask["seconds"], "ai_ms": ask["ai_ms"][1:],
+                 "spec": spec_script(ask["step"]["skill"])},
+        "ask": said["said"], "run": os.path.basename(talk.rstrip("/")), "job": job["id"], "none": job["book"]["none"],
+        "seconds": at(job["updated"]), "total_ms": asked["ms"], "calls": len(calls), "model": calls[0]["model"], "limit": job["result"]["note"],
+        "chose": {"domains": chose["domains"], "thought": chose["thought"]},
+        "pick": {"skill": pick["skill"], "thought": pick["thought"]}, "fill": {"args": fill["args"], "thought": fill["thought"]},
+        "dossier": {"system": len(job["system"]), "task": len(msgs[0]["content"]), "chose": len(msgs[k_list - 1]["content"]), "list": len(text)},
+        "listed": listed, "form": form, "tools": tools, "steps": steps, "kinds": kinds,
+        "answers": [{"item": a["item"], "status": a["status"], "text": a["text"], "refs": a.get("refs") or []} for a in job["answers"]],
+        "problems": problems, "reply": reply[0], "items": items,
+        "refs": {"book": R(D, "def _book(self"), "pick": R(D, "def _book_pick"), "over": R(D, "if plan and len(todo) > DOMAIN_STEPS_MAX"),
+                 "guard": R(D, '"有要使用者確認的動作"'), "opened": R(D, 'self._tell(job, _h("opened")'), "list": R(D, "def _skills_text"),
+                 "form": R(D, "def _form_text"), "fill": R(D, "def _form_turn"), "args": R(D, "def _args_problem"), "tool": R(D, "def _tool("),
+                 "limit": R(D, 'if len(job["steps"]) >= DOMAIN_STEPS_MAX'), "check": R("agent_core/verification/report_checks.py", "def _problems")}}
+
+
+def collect(d, ref, ask, talk=""):
+    """d：capture.py 錄的資料夾；ask：ask_data.collect 的結果；talk：模擬 run s1 --talk 的那一次（有給才有「怎麼挑技能」那三張）→ 那幾張的資料。"""
     calls = [json.loads(x) for x in open(os.path.join(d, "logs", "model_calls.jsonl"), encoding="utf-8") if x.strip()]
     gate_job = json.load(open(glob.glob(os.path.join(d, "logs", "gate_jobs", "*", "job.json"))[0], encoding="utf-8"))
     dom_job = json.load(open(glob.glob(os.path.join(d, "logs", "domain_jobs", "*", "job.json"))[0], encoding="utf-8"))
@@ -234,7 +335,11 @@ def collect(d, ref, ask):
                               "不直接給：系統查過的名字跟著交辦單帶過來"]),
         ("領域 session 寫一兩句", ["—", "—", "不給：那一節的做法程式已經照著做了",
                                 "不直接給：#1 的位置、走過的步驟、誰送的、字的意思，是程式照讀法檔讀、照流程卡寫的"])]
+    if talk:
+        matrix.append(("領域 session 照技能清單自己挑（手冊沒有時）", ["—", "—", "不給：挑了「手冊沒有」才走這裡；改給技能清單（SKILLS.md 的〈做法〉〈工具〉＋規格書的〈語法〉）",
+                                                         "不直接給：技能讀到的（#N）才進來；欄位的意思現在寫在 SKILLS.md〈做法〉的讀法，跟知識拓樸重複"]))
     return {"ask": ask["ask"], "model": ask["model"], "time": ask["time"], "docs": four, "links": links, "matrix": matrix,
+            "skills": skills(talk, ref, ask, four[2]["snip"]["lines"][-1]) if talk else None,
             "main": {"stations": main, "dossier": main_doss, "total": sum(m["n"] for m in main_doss), "options": options, "index": index, "look": look,
                      "task": {"goal": dom_job["goal"], "items": dom_job["items"]}},
             "domain": {"stations": domain, "dossiers": [pick_doss, say_doss], "totals": [sum(m["n"] for m in pick_doss), sum(m["n"] for m in say_doss)],
