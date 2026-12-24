@@ -125,10 +125,11 @@ def goal_schema():
     return {"type": "object", "properties": props, "required": list(props)}
 
 
-def recall_schema(n):
+def recall_schema(n, written):
     """主 session 挑了「問先前的」之後，在同一段對話裡照程式載入的那幾行答（agent_core/main_session/gate.py；〈role〉第一段、第三版）：reason——一句為什麼
-    （先寫）；lines——答案寫在程式載入的哪幾行（1～n 的編號，可以是空的）；answer——照那幾行回答（沒寫到是空字串）。"""
-    props = {"reason": _text(PICK_REASON_CHARS),
+    （先寫）；written——那幾行有沒有寫到人問的（照抄 written 兩個名稱其中一個：有寫到、沒寫到；待辦 #130）；lines——答案寫在程式載入的哪幾行（1～n 的編號，
+    可以是空的）；answer——照那幾行回答（沒寫到是空字串）。"""
+    props = {"reason": _text(PICK_REASON_CHARS), "written": {"type": "string", "enum": list(written)},
              "lines": {"type": "array", "items": {"type": "integer", "enum": list(range(1, n + 1))}, "maxItems": n},
              "answer": _text(DOMAIN_ANSWER_CHARS)}
     return {"type": "object", "properties": props, "required": list(props)}

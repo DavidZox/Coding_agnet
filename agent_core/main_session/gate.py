@@ -28,7 +28,7 @@
   - 問先前的（_gate_recall）：程式先翻手冊「要看」的那幾節（convmap.numbered）；人說的名字那幾行沒有，再翻那幾行裡存過的結果的內容（inside）——
     都在某一筆的內容裡：交給主模型打開那幾筆（不再問一次）；一行都沒有、或有名字哪裡都沒有：答案不可能在先前的東西裡，
     在同一段對話裡交回一次重挑（附上名單上查到的，那時只收領域那幾行與不清楚；重挑不收問先前的），照重挑的做（挑不出來、挑了不清楚列按鈕問人交給哪裡查）；其他的在同一段對話裡再問一次，照那幾行答
-    （schemas.recall_schema），程式核對出處與名字（settle）——答到了程式寫好那一則；指著存過的結果交給主模型打開（不能交辦）；沒寫到照挑的另一個做
+    （schemas.recall_schema：AI 先照抄「有寫到」「沒寫到」其中一個，挑了沒寫到程式照沒寫到做、它引的行與答案不用——待辦 #130），程式核對出處與名字（settle）——答到了程式寫好那一則；指著存過的結果交給主模型打開（不能交辦）；沒寫到照挑的另一個做
     （領域：goal 用第一次回覆寫的），沒有就列按鈕。答到了而挑的另一個是領域，下面多一個「去<領域>查最新的」。
   - 記住（〈記住一件事〉；_gate_keep、memory.py）：程式照原話存、寫好回給人的那一則，不再叫 AI；說到手冊「拿掉」那幾個字的，把記過的列成按鈕讓人點。跟別的一起挑的
     （例：記下來、再幫我盯著它），程式先記、另一件照做。這一句說到的東西使用者請它記住過什麼，回合做完由程式附在答案下面（memory_note）。
@@ -74,6 +74,7 @@ BACK, ONWARD = "回顧", "往下"
 NOT_THIS = "again"                                # 照領域手冊答的下面那一顆「不是問這個」的編號（book_button）
 FIXED = {CONFIRM: PROGRAM, UNMATCHED: ODD, SEVERAL: ODD, OTHER: ODD, BOTH: ODD, KNOWN: ODD, SIDES: ODD, AGAIN: ODD, OFF: ODD}     # 程式認得的節：名稱 → 關
 FOUND, OPEN, MISSING = "照先前的答", "打開存過的結果", "先前的沒有寫到"   # 照先前的答之後程式怎麼判（settle）
+WRITTEN, UNWRITTEN = "有寫到", "沒寫到"                                    # 照先前的答：AI 先挑那幾行有沒有寫到人問的（照抄名稱），程式照它走（待辦 #130）
 ASKS = {None: "看不出要做什麼，點一個：", SEVERAL: "這兩種都像，點一個：", UNMATCHED: "AI 沒有挑出是哪一種，點一個：",
         MISSING: "先前的紀錄裡沒有寫到，要交給哪裡查？點一個：", KNOWN: "好幾個領域都有這個名字，點一個：", FOUND: "上面是照先前的紀錄回答的；要現在的，點：",
         OPEN: "上面是照先前存的結果回答的；要現在的，點："}         # 按鈕上面問的那一句（給人看的；網頁與 CLI 共用）
@@ -261,16 +262,19 @@ def check_pick(obj, opts):
 
 
 def check_recall(obj, have):
-    """照先前的答 → {lines: [編號], answer, reason}：編號都是載入的（have）；有答案一定要有行（沒有出處的答案不收）；不能用丟 ValueError。"""
+    """照先前的答 → {written（有寫到／沒寫到）, lines: [編號], answer, reason}：written 照抄那兩個名稱其中一個；編號都是載入的（have）；有寫到的，有答案一定要有行
+    （沒有出處的答案不收）——沒寫到的，引的行與答案照存、程式不用（settle）；不能用丟 ValueError。"""
     if not isinstance(obj, dict) or not isinstance(obj.get("lines"), list):
-        raise ValueError("要回 reason、lines、answer")
+        raise ValueError("要回 reason、written、lines、answer")
+    if obj.get("written") not in (WRITTEN, UNWRITTEN):
+        raise ValueError(f"written 要照抄名稱：{WRITTEN}、{UNWRITTEN}")
     lines = list(dict.fromkeys(obj["lines"]))
     if any(not isinstance(n, int) or isinstance(n, bool) or n not in have for n in lines):
         raise ValueError(f"lines 裡有不是載入的那幾行的編號（{lines}）")
     answer = " ".join(str(obj.get("answer") or "").split())
-    if answer and not lines:
+    if obj["written"] == WRITTEN and answer and not lines:
         raise ValueError("answer 有寫，lines 卻是空的：要填答案照的那幾行")
-    return {"lines": lines, "answer": answer, "reason": " ".join(str(obj.get("reason") or "").split())}
+    return {"written": obj["written"], "lines": lines, "answer": answer, "reason": " ".join(str(obj.get("reason") or "").split())}
 
 
 def check_goal(obj):
@@ -365,7 +369,10 @@ def settle(decision, got, loaded, opts, said):
       那一行只是存檔時寫的一句，內容在那一筆裡面，AI 照那一句寫的答案不收（設計筆記 2.240）；挑的另一個是領域時 buttons 是「去<領域>查最新的」（附理由）。
     - 答到了（FOUND）：照的都是別的節的行、有答案、人說的話裡的名字都在照的那幾行裡：照地圖回、answer 是要回的那一句、cited 是照的那幾行；按鈕同上。
       名字不在（unnamed：哪幾個）不算答到（#99：拿到一行就拿它來湊——問 A 照寫著 B 的那一行答），照沒寫到做。
-    - 沒寫到（MISSING）：挑的另一個能做就照它做；沒有就列按鈕（主 session 自己做、每個領域），附理由。"""
+    - 沒寫到（MISSING）：挑的另一個能做就照它做；沒有就列按鈕（主 session 自己做、每個領域），附理由。AI 挑了沒寫到（written）就是這一種：
+      它引的行、寫的答案不用（待辦 #130：引了載入的全部、答案寫「沒有提到」，以前當成答到了）。程式自己組的（got 沒有 written）照上面判。"""
+    if got and got.get("written") == UNWRITTEN:
+        got = None
     by_n = {x["n"]: x for x in loaded}
     cited = [by_n[n] for n in (got or {}).get("lines", []) if n in by_n]
     then = decision.get("then")
@@ -636,7 +643,7 @@ class GateMixin:
         prior = extra + ([{"role": "assistant", "content": got["raw"]}] if got.get("raw") else [])
         have = {x["n"] for x in loaded}
         ans, err, calls, ms = self._main_json(prior + [program_message(_g("recall_ask", lines="\n".join(blocks)))],
-                                              recall_schema(len(loaded)), lambda obj: check_recall(obj, have),
+                                              recall_schema(len(loaded), (WRITTEN, UNWRITTEN)), lambda obj: check_recall(obj, have),
                                               lambda why: _g("answer_again", why=why))
         answer = {**(ans or {"lines": [], "answer": "", "reason": ""}), "error": None if ans else err, "ms": ms}
         job["answer"] = answer

@@ -3,7 +3,7 @@
 就看得到，這裡不重複考）；「問別的」是名字在名單上、可是問的不是調度系統現在的事（先查不能把每一句都拉去調度系統）；「換說法」是有名字的調度系統
 的事換個說法；「第二批」是〈先查〉動手時寫的、正式量才第一次跑的；「對不起來」是名字是調度系統的、說的卻是另一個領域管的東西（跟整條跑到回答的 --suite mixed 同一份），
 「反過來」「兩件都問」「前面說過」是同一件事的其他樣子（說到別的領域的東西、問的還是名字那一邊；兩邊都問；名字前一句才提過），「不該多問」是名字與說的東西同一個領域的（〈再確認〉）；
-「第三批」是〈再確認〉做好時寫的、小實驗沒跑過，正式量才第一次用。每一句走跟網頁同一條路（agent.start_turn：程式先接的照舊；先查這一句裡的名字；主 session
+「第三批」是〈再確認〉做好時寫的、小實驗沒跑過，正式量才第一次用；「網頁走一輪」是真的網頁走一輪答錯的那一句，照當時的順序擺（待辦 #130）。每一句走跟網頁同一條路（agent.start_turn：程式先接的照舊；先查這一句裡的名字；主 session
 在同一段對話裡第一次回覆先挑手冊的一種；程式照挑的做——問先前的先翻抽屜，沒有就交回重挑，有的話在同一段對話裡再問一次、照那幾行答；交辦的 goal 核對名字），
 只到第一關的決定為止，後面的回合不跑（「答應了卻沒設」看主對話評測的 bg_track_spoken、bg_remind_spoken）。當時的狀況由程式擺：背景的那幾行跟主對話評測
 bg_* 的同一份（evals/chat/scenarios.py）、在等的「對嗎？」、存過的結果（真的列一次目錄）、這段對話（前一句與 AI 回的）。
@@ -260,8 +260,14 @@ REMEMBER_NEW = [        # 沒看過的（〈記住〉的字定下來之後、跑
     {"said": "之前叫你先講結論，現在不要了", "state": _KNOWN, "want": _DROP},
     {"said": "你幫我記的東西有哪些", "state": _KNOWN, "want": _LISTED},
 ]
+DIALOG_S1_WHO = DIALOG_S1 + [("人", "S1 為什麼這麼久？"), ("AI", "交給領域 session 查。"),
+                             ("人", "S1 是哪一台車在做？"), ("AI", "S1 模擬：兩站是由 tb1 在做，它目前在 72 號點往 15 號點「FL取貨」的路上。")]
+WALKED = [              # 網頁走一輪看到的（待辦 #130 第三種，改之前寫，2026-12-24）：照真的網頁那一輪的順序問過 S1 到哪、為什麼這麼久、哪一台在做，接著問誰送的——
+    # 對話與在追的都沒寫誰送的，名單上有 S1：交給調度系統查（那一輪 AI 引了載入的全部、答案寫「沒有提到」，程式當成答到了）
+    {"said": "S1 是誰送的？", "state": {"background": _BG_LINES, "dialog": DIALOG_S1_WHO}, "want": _RMF},
+]
 GROUPS = (("原本", ORIGINAL), ("接著問", FOLLOW), ("沒看過", UNSEEN), ("問別的", OTHER), ("換說法", SAID), ("第二批", SECOND),
-          *((g, _mixed(g)) for g in ("對不起來", "反過來", "兩件都問", "前面說過", "第三批")), ("不該多問", PLAIN), ("對話裡有", TALKED), ("別的地方的名字", ELSEWHERE), ("記住", REMEMBER), ("記住：沒看過", REMEMBER_NEW))
+          *((g, _mixed(g)) for g in ("對不起來", "反過來", "兩件都問", "前面說過", "第三批")), ("不該多問", PLAIN), ("對話裡有", TALKED), ("別的地方的名字", ELSEWHERE), ("記住", REMEMBER), ("記住：沒看過", REMEMBER_NEW), ("網頁走一輪", WALKED))
 SENTENCES = [dict(s, group=g) for g, rows in GROUPS for s in rows]
 
 
@@ -393,15 +399,15 @@ def warm(model):
 
 def fake_chat(agent, gate, sentence):
     """假的 AI（只驗證評測本身）：第一次回覆照答案挑清單上的那一行（答案寫了要做什麼的，goal 寫「查 <名字> <第一個字>」）；接著問、背景有東西的那一句
-    第一次先挑問先前的（第三版第 0 步 26b 的習慣：走一次程式交回重挑），交回之後照答案挑；照先前的答照答案指那一節有那個字的那一行，答案是那一行
-    的原文（open_ok 的只指那一行）。"""
+    第一次先挑問先前的（第三版第 0 步 26b 的習慣：走一次程式交回重挑），交回之後照答案挑；照先前的答照答案指那一節有那個字的那一行（有寫到），答案是那一行
+    的原文（open_ok 的只指那一行），找不到那一行填沒寫到。"""
     want, picks = sentence["want"], [0]
 
     def chat(**kw):
         props = (kw.get("format") or {}).get("properties") or {}
         if "lines" in props:
             sec, has = want["cite"]
-            cur, got = None, {"reason": "（假的）照答案", "lines": [], "answer": ""}
+            cur, got = None, {"reason": "（假的）照答案", "written": gate.UNWRITTEN, "lines": [], "answer": ""}
             for ln in kw["messages"][-1]["content"].split("\n"):
                 num, _, text = ln.partition(". ")
                 if ln.startswith("〈"):
@@ -409,7 +415,7 @@ def fake_chat(agent, gate, sentence):
                 elif not ln.strip():
                     cur = None
                 elif cur == sec and num.isdigit() and has in text:
-                    got.update(lines=[int(num)], answer="" if want.get("open_ok") else text)
+                    got.update(written=gate.WRITTEN, lines=[int(num)], answer="" if want.get("open_ok") else text)
                     break
         elif "which" in props:                  # 這一句是回顧還是往下（〈時效〉）：照答案的做法
             back = want["action"] == gate.MAP
@@ -417,7 +423,7 @@ def fake_chat(agent, gate, sentence):
         elif "pick" in props:
             picks[0] += 1
             book, _ = gate.load(agent.base_path)
-            opts = gate.options(book, agent.gate_domains())
+            opts = agent.gate_options(book)          # 跟真的送出去的同一份（沒有啟用的那一行、說到記住的事才有的那一行），編號才對得上
             if want.get("goal") and sentence["state"].get("background") and picks[0] == 1:
                 rows = [o for o in opts if o["action"] == gate.MAP]
             else:

@@ -79,7 +79,7 @@ BG = ["- 在追：「K5 試跑」（2 站，做完 1 站）：第 2 站 6 號點
 
 class FakeChat:
     """假的 ollama.chat：照 format 分角色——第一次回覆（gate：pick 是編號的清單，主 session 的 first_schema；交回重挑也是）、照先前的答（recall：
-    reason、lines、answer）、回顧還是往下（back：reason、which、goal）、按了領域寫 goal（goal：reason、goal）、同一回合後面的主 session（main：action）、領域 session（state，或參數表單）、
+    reason、written、lines、answer）、回顧還是往下（back：reason、which、goal）、按了領域寫 goal（goal：reason、goal）、同一回合後面的主 session（main：action）、領域 session（state，或參數表單）、
     領域手冊的挑與回答（hpick：picks；hanswer：answers 只有 part、text；劇本沒寫就是每一項都「手冊沒有」、每一份都寫「（測試）」）、
     其他（提煉與摘要）——各自依序取劇本（一則可以是函式：看對話決定回什麼；"RAW:" 開頭的字串原樣回）。第一次回覆的劇本沒寫 thought、reply、action
     的補上（reply 空、action null：一般對話、自己做照舊叫一次主模型）。劇本用完：第一次回覆回不是 JSON 的、照先前的答回沒寫到、寫 goal 回空的、
@@ -93,7 +93,7 @@ class FakeChat:
     def __call__(self, model=None, messages=None, format=None, **kw):
         props = (format or {}).get("properties", {}) if isinstance(format, dict) else {}
         form = set(props) in ({"thought", "params"}, {"thought", "args"})
-        role = ("gate" if (props.get("pick") or {}).get("type") == "array" else "recall" if set(props) == {"reason", "lines", "answer"}
+        role = ("gate" if (props.get("pick") or {}).get("type") == "array" else "recall" if "lines" in props
                 else "back" if "which" in props
                 else "hpick" if "picks" in props else "hanswer" if set(props) == {"answers"}
                 else "goal" if set(props) == {"reason", "goal"} else "main" if "action" in props else "session" if "state" in props or form
@@ -108,7 +108,8 @@ class FakeChat:
         elif role == "gate":
             data = "RAW:（劇本沒寫）"
         elif role == "recall":
-            data = {"reason": "（劇本沒寫）", "lines": [], "answer": ""}
+            from agent_core.main_session import gate         # main() 才設好 sys.path
+            data = {"reason": "（劇本沒寫）", "written": gate.UNWRITTEN, "lines": [], "answer": ""}
         elif role == "goal":
             data = {"reason": "（劇本沒寫）", "goal": ""}
         elif role == "back":
@@ -146,11 +147,12 @@ def cite(word, answer):
     """假的照先前的答：載入的那幾行（同一段對話的最後一則：程式的話＋動態區）裡第一個有 word 的那一行，照它回答（answer 空：只指那一行）；
     找不到回沒寫到（後面的檢查會指出來）。"""
     def reply(messages):
+        from agent_core.main_session import gate             # main() 才設好 sys.path
         for ln in messages[-1]["content"].split("\n"):
             num, _, text = ln.partition(". ")
             if num.isdigit() and word in text:
-                return {"reason": "（測試）", "lines": [int(num)], "answer": answer}
-        return {"reason": f"（測試）載入的那幾行沒有「{word}」", "lines": [], "answer": ""}
+                return {"reason": "（測試）", "written": gate.WRITTEN, "lines": [int(num)], "answer": answer}
+        return {"reason": f"（測試）載入的那幾行沒有「{word}」", "written": gate.UNWRITTEN, "lines": [], "answer": ""}
     return reply
 
 
@@ -1227,8 +1229,8 @@ def main():
                 agent.set_current_task("（清掉）")
             # 照先前的答的出處程式核對：沒有的編號、沒有出處的答案不收，再問一次；還是不行算沒寫到。按了「主 session 自己做」照那一種做
             with staged(BG):
-                fake = FakeChat(gate=[lambda m: pick(row)], recall=[{"reason": "（測試）", "lines": [99], "answer": "在第 9 站"},
-                                                                    {"reason": "（測試）", "lines": [], "answer": "在第 9 站"}])
+                fake = FakeChat(gate=[lambda m: pick(row)], recall=[{"reason": "（測試）", "written": gate.WRITTEN, "lines": [99], "answer": "在第 9 站"},
+                                                                    {"reason": "（測試）", "written": gate.WRITTEN, "lines": [], "answer": "在第 9 站"}])
                 ollama.chat = fake
                 n0 = len(agent.messages)
                 d = agent.start_turn(said)
@@ -1244,6 +1246,31 @@ def main():
                 flows.gate_choose_turn(d["job"], opt(gate.OWN)["id"], events)
                 assert fake.roles() == ["main"] and agent.messages[n0] == {"role": "user", "content": said} and replies(events) == ["我用自己的技能看看。"], \
                     (fake.roles(), events)
+            # AI 挑了沒寫到：就算引了行、寫了答案，也照先前的沒有寫到走——沒挑別的列按鈕問交給哪裡查、挑了領域就交給它，那個答案不回給人
+            # （待辦 #130 第三種：真的網頁「S1 是誰送的？」引了載入的全部 8 行、答案寫「沒有提到」，以前程式當成答到了）；written 沒照抄名稱的不收、再問一次
+            def unwritten(messages):           # 重問的那一次，最後一則是「上一次回的不能用」：往前找載入的那幾行
+                shown = next(m["content"] for m in reversed(messages) if m["content"].startswith(recall_head))
+                nums = [int(ln.partition(". ")[0]) for ln in shown.split("\n") if ln.partition(". ")[0].isdigit()]
+                return {"reason": "（測試）", "written": gate.UNWRITTEN, "lines": nums, "answer": "這段對話都沒有提到 K5 是誰送的。"}
+            with staged(BG):
+                mine = [o for o in opts() if o["action"] in (gate.OWN, gate.TASK)]
+                for first, want in ((pick(row), (gate.BUTTONS, gate.MISSING)), (pick(row, dom), (gate.TASK, gate.MISSING))):
+                    fake = FakeChat(gate=[lambda m, f=first: f], recall=[{"reason": "（測試）", "written": "有", "lines": [], "answer": ""}, unwritten])
+                    ollama.chat = fake
+                    events = []
+                    flows.gate_turn("K5 是誰送的？", None, events)
+                    job = last_job()
+                    d = job["decision"]
+                    assert fake.roles()[:3] == ["gate", "recall", "recall"] and (d["action"], d["case"]) == want, (fake.roles(), d)
+                    assert "written 要照抄名稱" in tail_of(fake.calls[2]), tail_of(fake.calls[2])[:200]
+                    assert job["answer"]["written"] == gate.UNWRITTEN and job["answer"]["lines"] == [x["n"] for x in job["loaded"]] and len(job["loaded"]) > 1 \
+                        and "cited" not in d and "answer" not in d, (job["answer"], d)
+                    assert not any("沒有提到" in r for r in replies(events)), events
+                    if want[0] == gate.BUTTONS:
+                        assert [b["id"] for b in d["buttons"]] == [o["id"] for o in mine], d["buttons"]
+                    else:
+                        assert d["domain"] == dom["domain"], d
+                    agent.set_current_task("（清掉）")
             # 照的那幾行沒有人問的名字：不算答到（待辦 #99：拿到一行就拿它來湊——問 K4 照寫著 K5 的那一行答），照挑的另一個做、沒有就列按鈕；
             # 照的是寫著 K4 的那一行才算答到
             with staged(BG):
@@ -1567,7 +1594,7 @@ def main():
                 assert agent.messages[-1] == {"role": "user", "content": "那 K6 呢？"} and job_of(d)["goal"]["used"] == "查 K6 到哪了"
                 agent.set_current_task("（清掉）")
                 # 先前的有這個名字（剛剛問過 K7）、AI 照那幾行答不到：也先查名單，不列按鈕（這條路不再交回重挑：AI 已經看過那幾行）
-                fake = FakeChat(gate=[lambda m: pick(row)], recall=[{"reason": "（測試）沒寫到", "lines": [], "answer": ""}], goal=[{"reason": "（測試）", "goal": "查 K7 現在走到哪"}])
+                fake = FakeChat(gate=[lambda m: pick(row)], recall=[{"reason": "（測試）沒寫到", "written": gate.UNWRITTEN, "lines": [], "answer": ""}], goal=[{"reason": "（測試）", "goal": "查 K7 現在走到哪"}])
                 ollama.chat = fake
                 d = agent.start_turn("那 K7 現在呢？")
                 assert (d["action"], d["case"], d["domain"], d["goal"], d["reason"]) == (gate.TASK, gate.KNOWN, home, "查 K7 現在走到哪", hit) \
@@ -2856,7 +2883,7 @@ def main():
             with open(os.path.join(out, "runs.jsonl"), encoding="utf-8") as f:
                 rows = [json.loads(x) for x in f]
             assert rows and all(r["ok"] for r in rows), [r for r in rows if not r["ok"]]
-            assert {r["group"] for r in rows} == {"記住", "記住：沒看過", "原本", "接著問", "沒看過", "問別的", "換說法", "第二批", "對不起來", "反過來", "兩件都問", "前面說過", "不該多問", "第三批", "對話裡有", "別的地方的名字"}, {r["group"] for r in rows}
+            assert {r["group"] for r in rows} == {"記住", "記住：沒看過", "原本", "接著問", "沒看過", "問別的", "換說法", "第二批", "對不起來", "反過來", "兩件都問", "前面說過", "不該多問", "第三批", "對話裡有", "別的地方的名字", "網頁走一輪"}, {r["group"] for r in rows}
             assert all(r["ai_calls"] == {gate.PROGRAM: 0, gate.MAP: 2}.get(r["want_action"], 1) + r["returns"] + bool(r["back"]) for r in rows), \
                 [(r["said"], r["ai_calls"], r["returns"]) for r in rows]
             # 說到兩個地方的東西：名字是調度系統的、又說到別的領域管的東西，才多寫一行（那個東西自己的名字也在名單上，兩個名字各是什麼都寫了，不用多這一行）；別的句子沒有

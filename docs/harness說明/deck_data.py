@@ -308,8 +308,8 @@ def ai_calls():
          "refs": [R("agent_core/common/schemas.py", "def first_schema"), R("agent_core/main_session/gate.py", "def _gate_first")]},
         {"where": "照先前的答", "when": "第一關挑了問先前的，程式照手冊的「要看」載入的那幾節有東西、人說的名字都在那幾行裡",
          "sees": "同一段對話裡再問一次：prompts/harness/gate.md 的 recall_ask＋程式載入的那幾行（一行一個編號）",
-         "reply": "reason、lines（答案在哪幾行）、answer",
-         "check": "編號要是載入的、有答案一定要有行、人問的名字要在照的那幾行裡，不對再問一次；照的是存過的結果一律交給主對話打開，別的節答到了程式直接回，"
+         "reply": "reason、written（照抄一個：有寫到、沒寫到）、lines（答案在哪幾行）、answer",
+         "check": "written 要照抄名稱、編號要是載入的、有答案一定要有行、人問的名字要在照的那幾行裡，不對再問一次；挑了沒寫到程式照沒寫到做（引的行、寫的答案不用）；照的是存過的結果一律交給主對話打開，別的節答到了程式直接回，"
                   "沒寫到列按鈕附理由。名字不在那幾行：程式先翻存過的結果的內容，都找到了直接打開那一筆（不問這一次），哪裡都沒有交回重挑一次（附上名單查到的）",
          "refs": [R("agent_core/common/schemas.py", "def recall_schema"), R("agent_core/main_session/gate.py", "def _gate_recall")]},
         {"where": "主對話", "when": "第一次回覆不能直接用、問先前的要打開存過的結果、工具或交辦的結果回來",
