@@ -101,7 +101,7 @@ def docs(ref):
          "snip": section(conv_book, "問先前的", ["做法", "要看"]),
          "reads": [(ref("agent_core/main_session/gate.py", "def load("), "讀手冊、核對寫法"),
                    (ref("agent_core/main_session/gate.py", "def handbook_block"), "清單：一種一行放進 system prompt")],
-         "ai": "主 session 第一次回覆：system prompt 裡的清單（第一關的每一種一行，領域的事每個領域一行）"},
+         "ai": "主 session 第一次回覆：system prompt 裡的清單（第一關的每一種一行，領域的事每個啟用的領域一行、關掉的併成一行）"},
         {"key": "conv_map", "name": "對話知識拓樸", "layer": "主 session", "kind": "知識拓樸", "path": conv_map,
          "count": f"{len(heads(conv_map))} 節（版本 {read(conv_map).split('version:', 1)[1].split()[0]}）",
          "what": "這段對話先前的東西有哪幾種（一種一節）、程式從哪裡讀、載入時一行長怎樣、彼此的關係",
@@ -149,19 +149,21 @@ def collect(d, ref, ask):
     head = calls[0]["messages"][0]["content"]
     assert "\n清單：\n" in head, "錄的那一次 system prompt 沒有對話手冊的清單：格式變了，route_data.py 要跟著改"
     options = [ln for ln in head.split("\n清單：\n", 1)[1].split("\n") if ln[:1].isdigit()]
-    dom_ids = [o.split(".")[0] for o in options if "領域的事：" in o]
-    assert dom_ids, "清單上沒有「領域的事」：例子要交給領域"
+    off_ids = [o["id"] for o in gate_job["options"] if o["action"] == "沒有啟用"]       # 關掉的領域併成的那一行（gate.OFF；網頁預設只開調度系統時有）
+    dom_ids = [o.split(".")[0] for o in options if "領域的事：" in o and o.split(".")[0] not in off_ids]
+    assert dom_ids, "清單上沒有啟用的「領域的事」：例子要交給領域"
     dom_rows = f"第 {dom_ids[0]} 行" if len(dom_ids) == 1 else f"第 {dom_ids[0]}～{dom_ids[-1]} 行"
+    off_rows = f"；第 {off_ids[0]} 行是關掉的領域併成一行（句子是提示檔寫的，每個領域的說法與管的東西照領域清單）" if off_ids else ""
     tail = calls[0]["messages"][-1]["content"]
     index = [ln.lstrip("- ") for ln in tail.split("## 先前的東西", 1)[1].split("\n")[1:] if ln.strip()]
     first = json.loads(calls[0]["response"])
     kind = next(o for o in gate_job["options"] if o["id"] == first["pick"][0])
     main_doss = cut(calls[0]["messages"], [
         (0, "", "角色與規則", "提示檔", "prompts/AGENT.md、prompts/harness/system_prompt.md：每一次都一樣"),
-        (0, "## Tasks", "交辦一節：每個領域一行", "領域清單", "照領域清單（每個領域 SKILLS.md 開頭那一句）"),
+        (0, "## Tasks", "交辦一節：每個領域一行", "領域清單", "照領域清單（每個啟用的領域 SKILLS.md 開頭那一句）"),
         (0, "## Available Skills", "技能索引", "技能說明", "skills_system/SKILLS.md：主 session 自己的技能"),
         (0, "## 對話手冊", "怎麼挑（規則）", "提示檔", "prompts/harness/gate.md：先寫 reason，pick 填清單的編號"),
-        (0, "\n清單：\n", "對話手冊的清單", "對話手冊", f"第一關的每一種一行；{dom_rows}是〈領域的事〉，每個領域一行（說明照領域清單）"),
+        (0, "\n清單：\n", "對話手冊的清單", "對話手冊", f"第一關的每一種一行；{dom_rows}是〈領域的事〉，每個啟用的領域一行（說明照領域清單）{off_rows}"),
         (1, "", "人說的話（原話，一字不改）", "人", "網頁送來的那一句"),
         (2, "", "系統先查到的名字", "名單", "程式照讀法檔讀調度系統、照領域知識拓樸認出來的；只說是什麼，不說答案"),
         (2, "[harness state]", "目前狀態", "提示檔", "工作目錄（程式填的）"),
@@ -222,7 +224,7 @@ def collect(d, ref, ask):
         {"n": 6, "name": "程式核對、給人看", "actor": "程式", "value": "號碼、名字、時間都要在 #1 裡；下面附原文；直接回給人", "link": 7,
          "refs": [(R("agent_core/verification/report_checks.py", "def _problems"), "核對"), (R("agent_core/domain_session/domain_session.py", "def _book_shown"), "附原文")]}]
     matrix = [
-        ("主 session 第一次回覆：挑一種", [f"清單：第一關的每一種一行、領域的事每個領域一行（這一次 {len(options)} 行）",
+        ("主 session 第一次回覆：挑一種", [f"清單：第一關的每一種一行、領域的事每個啟用的領域一行、關掉的併成一行（這一次 {len(options)} 行）",
                                      f"目錄：每一節現在幾行，不給內容（這一次「{index[0]}」）",
                                      "人說了〈人問的事〉的認得的字（例：盯、叫我），系統先查到的多一行「手冊有這一件事」（這一次沒有）",
                                      f"不直接給：程式照讀法檔讀系統、照它認名字，查到的放進來（「{look[0]}」）"]),

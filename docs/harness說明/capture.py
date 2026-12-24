@@ -5,7 +5,8 @@
 用法（專案的 Python；要 docker 與 Ollama，同一時間不要跑別的用 Ollama 的評測、別的模擬）：
     ~/aiagent_venv_env/.venv/bin/python -B docs/harness說明/capture.py [--model gemma4:26b] [--ask "tb1 現在在哪？在做什麼？"]
 它會：在背景起模擬、跑 S1（evals/rmf_sim/sim.py run s1 --keep，照常錄一次），等那台車接下工作包（資源監控的 item_confirmed）就問；
-問完等 S1 跑完、關掉模擬。確認關卡一律拒絕（只讀；調度系統的技能本來就只讀）。
+問完等 S1 跑完、關掉模擬。確認關卡一律拒絕（只讀；調度系統的技能本來就只讀）。啟用的領域跟網頁沒改過時一樣（DOMAIN.md〈預設啟用〉；
+要別的設環境變數 AGENT_DOMAINS_ON，例如 all）。
 寫到 evals/results/<時間>_harness_<模型>/（不進版控）：ask.json（問的那一句、幾點問、問的那一刻資源監控的原文、S1 錄在哪）、
 out.json（worker 的結果）、logs/（同維運評測：domain_jobs、tool_results、trajectory.jsonl、perf.jsonl，多一份 model_calls.jsonl：
 一次呼叫一行 {model, messages, format, options, think, response, ms, t0}）、sim.log。
@@ -66,6 +67,15 @@ def harness_copy():
     return tmp
 
 
+def web_domains():
+    """網頁沒改過時啟用的領域（DOMAIN.md〈預設啟用〉，orchestrator.on_names 給空的字那一種）：worker 沒設 AGENT_DOMAINS_ON 會全部打開
+    （評測的基準是全部打開量的），錄給簡報看的那一句要跟網頁一樣——2026-12-24 照評測的跑法錄到全部打開的清單，簡報跟網頁對不上。"""
+    from agent_core.main_session.orchestrator import load_registry, on_names, on_text
+    base = os.path.join(P, "skills_system")                 # 跟 agent 一樣：base_path 是 skills_system、tools_dir 在它底下
+    reg = load_registry(base, os.path.join(base, "tools"))
+    return on_text(reg, on_names(reg, ""))
+
+
 def resources():
     try:
         with urllib.request.urlopen(WEB + "/api/resources", timeout=3) as r:
@@ -118,6 +128,7 @@ def main():
             json.dump(sc, f, ensure_ascii=False)
         env = dict(os.environ, EVAL_MODEL=args.model, PYTHONPATH=tmp, PYTHONDONTWRITEBYTECODE="1", OPS_FS_ROOT=fs_root,
                    HARNESS_FS_ROOT=box, HOME=home, DOCKER_HOST="tcp://127.0.0.1:9", RMF_WEB_CONSOLE_URL=WEB, ROS_DOMAIN_ID="66", **PG_ENV)
+        env["AGENT_DOMAINS_ON"] = os.environ.get("AGENT_DOMAINS_ON") or web_domains()     # 跟網頁的預設一樣（要別的就設環境變數）
         proc = subprocess.run([PY, os.path.join(tmp, "evals", "ops", "worker.py"), sc_path, out_path], cwd=tmp, env=env,
                               capture_output=True, text=True, timeout=args.timeout)
         if not os.path.exists(out_path):
