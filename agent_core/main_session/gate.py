@@ -13,7 +13,7 @@
   只挑了另一個領域的，答案下面由程式多一個「看 <名字> 現在怎樣」（_gate_side）。
 - 挑（_gate_first）：主 session 的第一次回覆（schemas.first_schema：reason、pick，後面照舊 thought、reply、action）；pick 不在清單、格式不對、
   action 寫了交辦 pick 卻沒有領域（check_pick），在同一段對話裡再問一次（那一次 pick 填名稱），還是不行當「不清楚」；理由寫的是哪一行（剛好是那一行的名稱，或寫了只有
-  問先前的才有的目錄裡的一節）、編號卻是別行，照它寫的字（不再問；job 的 ai 記 filled：它原來填的編號）。程式在對話中間寫給主 session 的話（先查到的、再問一次、交回重挑、
+  問先前的才有的目錄裡的一節，或挑了領域、理由卻用「」寫出另一個領域的名稱）、編號卻是別行，照它寫的字（不再問；job 的 ai 記 filled：它原來填的編號）。程式在對話中間寫給主 session 的話（先查到的、再問一次、交回重挑、
   載入的先前的東西、按了領域要它寫 goal）角色都是系統（protocol.program_message；使用者 12-20：AI 才不會說成使用者說的）。
 - 決定（decide）：挑一個照那一種做；挑了「問先前的」先照先前的答，挑的另一個是答不到時的下一步；挑兩個、做法一樣照那個做法（例如兩個都是領域：
   領域 session 自己會選），一個是領域的事、一個是自己做的是兩件都要做（BOTH：先交辦，報告回來主 session 做自己的那一半；話裡要寫的檔案由程式看，
@@ -238,7 +238,9 @@ def check_pick(obj, opts):
     action 寫了交辦，pick 卻沒有交給領域的那一行——挑了不清楚、自己做或一般對話卻寫交辦，程式照挑的做會問人或自己做，不是它要的（設計筆記 2.244）。
     挑了問先前的不算（程式先翻先前的東西，action 寫的 goal 是答不到時用的），挑了記住的也不算（程式照原話存，它順手寫的交辦不看）；反過來挑了領域、action 沒寫交辦也不算（程式照原話寫交辦單）。
     理由寫的是哪一行、編號卻是別行：照它寫的字（同一件事它寫了兩次，字寫對、編號填錯；設計筆記 2.264）——① 理由剛好是清單上一行的名稱（編號那一行是領域、action 也寫了交辦的
-    不換：兩樣對一樣）；② 理由寫了目錄裡的一節（「在追的」…，只有問先前的那一種有）、話留空，編號卻是一般對話或自己做：它把目錄的第幾行當成編號了，照問先前的。"""
+    不換：兩樣對一樣）；② 理由寫了目錄裡的一節（「在追的」…，只有問先前的那一種有）、話留空，編號卻是一般對話或自己做：它把目錄的第幾行當成編號了，照問先前的；
+    ③ 挑了領域，理由卻用「」寫出另一個領域那一行的名稱（只寫到一個領域，挑的領域都不是它）：照理由寫的那一個交辦——交辦只說要交給領域、沒說哪一個，跟 ① 的兩樣對一樣不同
+    （設計筆記 2.286；只管領域對領域：理由順帶提到記住一件事、問先前的，編號是對的）。"""
     by_id = {o["id"]: o for o in opts}
     raw, act = (obj.get("pick"), obj.get("action")) if isinstance(obj, dict) else (None, None)
     raw = [str(p) for p in raw] if isinstance(raw, list) else []
@@ -250,6 +252,10 @@ def check_pick(obj, opts):
              or o["action"] == MAP and silent and not task and acts <= {DIRECT, OWN} and any(f"「{s}」" in reason for s in o["look"])]
     if wrote and wrote[0] not in picks and not any(p in named for p in raw):
         picks, filled = wrote[:1], picks
+    quoted = [o["id"] for o in opts if o["action"] == TASK and f"「{o['label']}」" in reason]
+    domains = [p for p in picks if p in by_id and by_id[p]["action"] == TASK]
+    if filled is None and len(quoted) == 1 and domains and quoted[0] not in domains and not any(p in named for p in raw):
+        picks, filled = list(dict.fromkeys(quoted[0] if p in domains else p for p in picks)), picks
     if not picks or len(picks) > 2 or any(p not in by_id for p in picks):
         raise ValueError("pick 要是清單上的，一個或兩個")
     if task and not {by_id[p]["action"] for p in picks} & {TASK, MAP, KEEP}:

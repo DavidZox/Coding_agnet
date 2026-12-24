@@ -802,6 +802,26 @@ def main():
             for said_back, rows in (("「" + shelf + "」是背景在追的事。", opts()), ("", [o for o in opts() if o["action"] != gate.MAP])):
                 got = gate.check_pick({**tail, "reply": said_back, "reason": f"問「{shelf}」是什麼", "pick": [chat_row["id"]]}, rows)
                 assert got["pick"] == [chat_row["id"]] and "filled" not in got, ("有回話的是真的要當一般對話；交回重挑的那一次沒有問先前的：不換", said_back, got)
+            # 挑了領域、理由卻用「」寫出另一個領域那一行的名稱（2026-12-24 網頁那幾輪 26b「現在每台車的電量剩多少？」：理由「對應「領域的事：調度系統」」、編號填找檔案，
+            # 或找檔案與容器——只開調度系統時被擋成沒有啟用；設計筆記 2.286）：照理由寫的那一個交辦，記下原來填的
+            doms = [o for o in opts() if o["action"] == gate.TASK]
+            assert len(doms) >= 3, "要三個領域才測得到「理由寫到兩個領域」"
+            other, third = doms[1], doms[2]
+            said_dom = f"使用者要查車的狀態，對應到「{other['label']}」"
+            for picks, want in (([dom["id"]], [other["id"]]), ([dom["id"], third["id"]], [other["id"]]), ([prior["id"], dom["id"]], [prior["id"], other["id"]])):
+                got = gate.check_pick({**tail, "reason": said_dom, "pick": picks, "action": asked}, opts())
+                assert (got["pick"], got.get("filled")) == (want, picks), (picks, got)
+            # 不換：理由寫的那一個已經挑了（多挑一個照舊）；理由寫到兩個領域；挑的不是領域（理由順帶提到領域）；再問的那一次（填名稱）
+            for reason, picks, act in ((said_dom, [other["id"], dom["id"]], asked), (f"不是「{dom['label']}」，是「{other['label']}」", [third["id"]], asked),
+                                       (said_dom, [chat_row["id"]], None), (said_dom, [dom["title"]], asked)):
+                got = gate.check_pick({**tail, "reason": reason, "pick": picks, "action": act}, opts())
+                assert "filled" not in got and got["pick"] == [dom["id"] if p == dom["title"] else p for p in picks], (reason, picks, got)
+            fake = FakeChat(gate=[{**tail, "reason": said_dom, "pick": [dom["id"]], "action": asked}])
+            ollama.chat = fake
+            d = agent.start_turn(said)
+            assert fake.roles() == ["gate"] and d["action"] == gate.TASK and d["domain"] == other["domain"] and d["filled"] == [dom["label"]], ("照理由交辦：不多問一次", fake.roles(), d)
+            assert job_of(d)["ai"]["filled"] == [dom["id"]], job_of(d)["ai"]
+            agent.set_current_task("（清掉）")
             with staged(BG):
                 fake = FakeChat(gate=[{**tail, "reason": prior["label"], "pick": [chat_row["id"]]}], recall=[cite("在追：「K5 試跑」", "K5 在第 2 站。")])
                 ollama.chat = fake
