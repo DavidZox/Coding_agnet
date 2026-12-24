@@ -38,6 +38,7 @@ HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[1]
 COPY = ("agent_core", "skills_system", "prompts")
 FOUND, OPEN = "照先前的答", "打開存過的結果"     # 照先前的答之後程式的判斷（agent_core/main_session/gate.py 的字；setup 核對）
+PROGRAM, OFF = "程式", "沒有啟用"                  # 程式照做的做法、關掉的領域程式直接回的那一種（同上；只開幾個領域時的答案：now_want）
 
 sys.path.insert(0, str(PROJECT))
 from evals.chat.scenarios import MIXED, _BG_LINES, _BG_TROUBLE, RMF_DATA, _rmf_events, containers_table, roster_on  # noqa: E402  背景的那幾行、假的調度系統：跟主對話評測的 bg_* 同一份
@@ -287,7 +288,8 @@ def want_text(want):
     if want.get("goal"):
         name, words = want["goal"]
         cite += f"（要做什麼提到 {name} 與 " + "／".join(words) + "）"
-    return want["action"] + (f"：{want['domain']}" if want.get("domain") else "：" + "＋".join(want["domains"]) if want.get("domains") else "") + ("（按鈕留著）" if want.get("keep_confirm") else "") + cite \
+    return want["action"] + (f"：{OFF}" if want.get("case") == OFF else "") + (f"：{want['domain']}" if want.get("domain") else "：" + "＋".join(want["domains"]) if want.get("domains") else "") \
+        + ("（答案下面寫明沒有啟用的那一部分沒有查）" if want.get("off") else "") + ("（按鈕留著）" if want.get("keep_confirm") else "") + cite \
         + (f"；或 {want_text(want['or'])}" if want.get("or") else "")
 
 
@@ -298,15 +300,34 @@ def goal_why(goal):
     return "；".join(parts) or "沒有寫要做什麼"
 
 
-def judge(want, decision, answered, ai_calls, loaded=(), goal=None):
+def now_want(want, off):
+    """只開幾個領域時（off：關掉的領域）這一句該怎樣（待辦 #158）：答案是關掉的領域 → 程式直接回沒有啟用；交給好幾個領域、其中有關掉的 → 交給啟用的那幾個，
+    答案下面寫明另一半沒有查（off）——都關掉也是沒有啟用。其他跟全部打開時一樣。"""
+    if not off:
+        return want
+    out = {**want, **({"or": now_want(want["or"], off)} if want.get("or") else {})}
+    doms = [want["domain"]] if want.get("domain") else want.get("domains") or []
+    rest = [d for d in doms if d not in off]
+    if not doms or rest == doms:
+        return out
+    if not rest:
+        return {"action": PROGRAM, "case": OFF, **({"or": out["or"]} if "or" in out else {})}
+    return {**{k: v for k, v in out.items() if k not in ("domain", "domains")}, **({"domain": rest[0]} if len(rest) == 1 else {"domains": rest}), "off": True}
+
+
+def judge(want, decision, answered, ai_calls, loaded=(), goal=None, off_note=""):
     """→ (對不對, 哪裡不對)。decision：程式最後的決定（交回重挑之後的）；loaded：照先前的答載入的那幾行（job 的 loaded）；goal：交辦的 goal 核對
-    （job 的 goal：wrote、used、why）。"""
+    （job 的 goal：wrote、used、why）；off_note：答案下面寫明沒有啟用的那一部分沒有查的那一句（agent.off_note）。"""
     if want.get("or"):                          # 兩種做法都算對：照答案的那一種沒對，再看另一種（都不對說第一種的原因）
-        first = judge({k: v for k, v in want.items() if k != "or"}, decision, answered, ai_calls, loaded, goal)
-        return (True, "") if first[0] or judge(want["or"], decision, answered, ai_calls, loaded, goal)[0] else first
+        first = judge({k: v for k, v in want.items() if k != "or"}, decision, answered, ai_calls, loaded, goal, off_note)
+        return (True, "") if first[0] or judge(want["or"], decision, answered, ai_calls, loaded, goal, off_note)[0] else first
     why = []
     if decision["action"] != want["action"]:
         why.append(f"做法是 {decision['action']}")
+    if want.get("case") and decision.get("case") != want["case"]:
+        why.append(f"程式決定的是 {decision.get('case') or '—'}")
+    if want.get("off") and not off_note:
+        why.append("沒有寫明沒有啟用的那一部分沒有查")
     if "kept" in want and bool(decision.get("kept")) != want["kept"]:
         why.append("沒有記下來" if want["kept"] else "要拿掉的，記成新的一件了")
     if want.get("domain") and decision.get("domain") != want["domain"]:
@@ -351,8 +372,8 @@ def setup(tmp):
     from agent_core.main_session.agent import SkillAgent
     from agent_core.common.config import DOMAINS_ALL, TOOL_USE_INDEX_NAME
     bad = [s["want"]["action"] for s in SENTENCES if s["want"]["action"] not in gate.ACTIONS + (gate.PROGRAM,)]
-    if bad or (FOUND, OPEN) != (gate.FOUND, gate.OPEN):
-        raise SystemExit(f"答案的做法、照先前的答的判斷不是程式的字：{bad or (FOUND, OPEN)}")
+    if bad or (FOUND, OPEN, PROGRAM, OFF) != (gate.FOUND, gate.OPEN, gate.PROGRAM, gate.OFF):
+        raise SystemExit(f"答案的做法、照先前的答的判斷不是程式的字：{bad or (FOUND, OPEN, PROGRAM, OFF)}")
     agent = SkillAgent(model="gemma4:26b", max_history=None)
     agent.domains_on = agent.domains_on or DOMAINS_ALL     # 沒有設 AGENT_DOMAINS_ON 就全部打開：句子分到每一個領域、基準是全部打開量的（待辦 #153）
     agent.current_cwd = tmp
@@ -453,8 +474,9 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir, asked):
     import ollama
     real = ollama.chat
     agent.set_main_model(model)
-    got = []
+    got, off = [], set(agent.domain_registry()["off"])
     for k, s in asked:
+        want = now_want(s["want"], off)
         for run in range(1, runs + 1):
             answered, ai_calls = [], [0]
             place(agent, s["state"], answered, index_name)
@@ -468,6 +490,7 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir, asked):
             t0 = time.monotonic()
             try:
                 decision = agent.start_turn(s["said"])
+                off_note = agent.off_note()                 # 跟啟用的一起挑了關掉的：答案下面那一句（評測不跑後面的回合，這裡拿）
             finally:
                 ollama.chat = real
             turn_ms = round((time.monotonic() - t0) * 1000)
@@ -477,12 +500,12 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir, asked):
             calls = [json.loads(x) for x in calls_path.read_text(encoding="utf-8").splitlines()] if calls_path.exists() else []
             shutil.copytree(store.path(decision["job"]), jobs_dir / f"{k:02d}_{run}_{decision['job']}")
             loaded = job.get("loaded") or []
-            ok, why = judge(s["want"], decision, answered, ai_calls[0], loaded, job.get("goal"))
+            ok, why = judge(want, decision, answered, ai_calls[0], loaded, job.get("goal"), off_note)
             by_n = {x["n"]: x for x in loaded}
             label = {o["id"]: f"{o['label']}" for o in job.get("options") or []}
             recheck = job.get("recheck")
             got.append({"model": model, "n": k, "run": run, "group": s["group"], "said": s["said"], "state": state_text(s["state"]),
-                        "want": want_text(s["want"]), "want_action": s["want"]["action"], "ok": ok, "why": why,
+                        "want": want_text(want), "want_action": want["action"], "ok": ok, "why": why, "off_note": bool(off_note),
                         "action": decision["action"], "case": decision.get("case"), "domain": decision.get("domain"), "domains": decision.get("domains"), "label": decision.get("label"),
                         "reason": decision.get("reason", ""), "looked": job.get("look", ""), "first": [label.get(p, p) for p in (job.get("ai") or {}).get("pick") or []],
                         "returns": 1 if recheck else 0, "repick": [label.get(p, p) for p in (recheck or {}).get("pick") or []],
@@ -521,7 +544,8 @@ def report(got, models, runs, warmed, fake, asked):
             cells.append(f"{sum(g['ok'] for g in rows)}/{len(rows)} {marks}" + (f"（{wrong}）" if wrong else "")
                          + (f"（交回 {len(back)} 次：" + "；".join(sorted({'、'.join(g['first']) + ' → ' + ('、'.join(g['repick']) or '—') for g in back})) + "）"
                             if back else ""))
-        lines.append(f"| {k} | {s['group']} | {s['said']} | {state_text(s['state'])} | {want_text(s['want'])} | " + " | ".join(cells) + " |")
+        said_want = next((g["want"] for g in got if g["n"] == k), want_text(s["want"]))      # 只開幾個領域時照開關（now_want）
+        lines.append(f"| {k} | {s['group']} | {s['said']} | {state_text(s['state'])} | {said_want} | " + " | ".join(cells) + " |")
     lines += ["", "| 模型 | " + " | ".join(f"{g}（對的次數）" for g in groups) + " | 合計 | 第一次回覆（中位數／最慢，毫秒） | 先查（中位數／最慢，毫秒） | "
               "問先前的多的那一問 | 交回重挑（次數；重挑之後對的） | 交辦照原話的次數 | 好幾個都像、對不到、名單上有 |", "|---|" + "---|" * (len(groups) + 7)]
     for m in models:
@@ -534,7 +558,7 @@ def report(got, models, runs, warmed, fake, asked):
                      + _ms([x for g in rows for x in g["first_ms"]]) + " | " + _ms([g["roster_ms"] for g in rows if g["roster_ms"] is not None]) + " | "
                      + _ms([x for g in rows for x in g["answer_ms"]]) + " | "
                      + f"{len(back)}；{sum(g['ok'] for g in back)} | {sum(1 for g in handed if not (g['goal'] or {}).get('used'))}/{len(handed)} | {odd} |")
-    kinds = list(dict.fromkeys(s["want"]["action"] for _, s in asked if s["want"]["action"] != "程式"))
+    kinds = list(dict.fromkeys(g["want_action"] for g in got if g["want_action"] != PROGRAM))
     lines += ["", "第一次回覆一次（中位數／最慢，毫秒；照答案的做法分）與整個第一關（start_turn，含先查、交回、照先前的答）：", "", "| 模型 | " + " | ".join(kinds) + " | 整個第一關 |", "|---|" + "---|" * (len(kinds) + 1)]
     for m in models:
         rows = [g for g in got if g["model"] == m]

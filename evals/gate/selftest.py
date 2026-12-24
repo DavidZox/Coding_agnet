@@ -11,9 +11,9 @@ prompts/harness/gate.md；框架討論紀錄第 5 節〈role〉第一步、第�
   回覆格式只有 null。
 - 清單照手冊與領域的清單列：加一個假的領域只有清單多一行（那個領域開頭那一句），手冊、拓樸、提示、程式都不用改；手冊、拓樸、第一關的提示
   與程式不寫任何領域的名稱或說法。
-- 啟用的領域（待辦 #153）：預設照 DOMAIN.md 的〈預設啟用〉——清單的領域只有啟用的那幾行，沒有啟用的併成一行（寫每一個與它管的東西）；挑了它程式直接回
-  沒有啟用（不再叫 AI、不查它的名單、這一句不進對話；問先前的翻不到、重挑挑了它也是）；跟啟用的一起挑照啟用的做，答案下面寫明那一部分沒有查（一次）；
-  角色那一句、交辦一節、領域 session 只有啟用的；主 session 直接叫關掉的工具、有骨架的技能、領域的名稱照實說沒有啟用；「/」照樣叫得到；只開兩個、全部
+- 啟用的領域（待辦 #153、#158）：預設照 DOMAIN.md 的〈預設啟用〉——AI 看到的清單、角色那一句、交辦一節跟全部打開時一字不差（關掉的照列、名單照查）；挑了關掉的
+  程式直接回沒有啟用（不再叫 AI、不交給領域 session、這一句不進對話；問先前的翻不到、重挑挑了它也是；名字只在它的名單上也是；名字是啟用的領域的，多一顆「看 <名字> 現在怎樣」）；
+  跟啟用的一起挑照啟用的做，答案下面寫明那一部分沒有查（一次）；按鈕只列啟用的；往下查最新的、要交給的關著不問；領域 session 只有啟用的；主 session 直接叫關掉的工具、有骨架的技能、領域的名稱照實說沒有啟用；「/」照樣叫得到；只開兩個、全部
   （跟以前一字不差）；系統參數頁〈啟用的領域〉在最前面、存了馬上換、寫錯的不收；DOMAIN.md 沒有〈預設啟用〉是全部、寫了〈領域〉裡沒有的名字另外提醒。
   這一項以外都全部打開（main 開頭的 AGENT_DOMAINS_ON：測的是第一關的通用做法）。
 - 在等「對嗎？」時打的對／不對：程式照做、不叫 AI、不進對話、不算新的一句；打了別的照第一關判（非預期〈在等「對嗎？」時說了別的〉）：
@@ -512,8 +512,9 @@ def main():
             reg_all = agent.domain_registry()                   # 其他項都全部打開（main 開頭的 AGENT_DOMAINS_ON）
             names = list(reg_all["domains"])
             full = gate.options(book, agent.gate_domains(), agent._gate_kept)
-            assert len(names) > 2 and not reg_all["off"] and agent.gate_options(book) == full and gate.OFF not in [o["action"] for o in full], \
-                "全部打開：清單跟以前一字不差、沒有「沒有啟用」那一行"
+            seen_all = (agent.handbook_block(), agent.domain_titles(True), agent.domain_block())      # 全部打開時 AI 看到的：清單、角色那一句、交辦一節
+            assert len(names) > 2 and not reg_all["off"] and list(reg_all["all"]) == names and agent.gate_options(book) == full \
+                and not any(o["off"] for o in full) and gate.OFF not in [o["action"] for o in full], "全部打開：清單跟以前一字不差、沒有一行是關掉的"
             catalog = sorted(c["name"] for c in agent.direct_catalog())
             domain_md = os.path.join(tmp, "skills_system", "DOMAIN.md")
             with open(domain_md, encoding="utf-8") as f:
@@ -534,25 +535,17 @@ def main():
                 return [m["event"] for m in got if m["type"] == "event"], chat
             try:
                 agent.roster_run = lambda script, args: ran.append(script) or "[PASS] 沒有（測試）"    # 名單是現成技能的領域（容器、檔案）有沒有被查
-                # ---- 預設：照 DOMAIN.md 的〈預設啟用〉
+                # ---- 預設：照 DOMAIN.md 的〈預設啟用〉——AI 看到的跟全部打開時一字不差（問的是哪個領域的事由 AI 判），關掉的那幾行只多一個程式看的 off（待辦 #158、#159）
                 agent.domains_on = ""
                 reg = agent.domain_registry()
                 on = [n for n in names if n in (reg["default_on"] or [])]
-                assert on and len(on) < len(names) and list(reg["domains"]) == on and list(reg["off"]) == [n for n in names if n not in on], \
+                assert on and len(on) < len(names) and list(reg["domains"]) == on and list(reg["off"]) == [n for n in names if n not in on] and list(reg["all"]) == names, \
                     (reg["default_on"], list(reg["domains"]), list(reg["off"]))
+                off1 = next(iter(reg["off"]))
                 rows = agent.gate_options(book)
-                tasks = [o for o in rows if o["action"] == gate.TASK]
-                offs = [o for o in rows if o["action"] == gate.OFF]
-                assert [o["domain"] for o in tasks] == on and len(offs) == 1 and rows.index(offs[0]) == rows.index(tasks[-1]) + 1, \
-                    ("領域只有啟用的那幾行，「沒有啟用」一行接在後面", look(rows))
-                assert [o for o in look(rows) if o["action"] not in (gate.TASK, gate.OFF)] == [o for o in look(full) if o["action"] != gate.TASK], \
-                    "其他種的字跟全部打開時一樣"
-                for d in reg["off"].values():
-                    assert (f"{label(d)}（{d['things']}）" if d["things"] else label(d)) in offs[0]["text"], ("那一行寫每個關掉的領域與它管的東西", offs[0]["text"])
-                assert f"{offs[0]['id']}. {offs[0]['text']}" in agent.handbook_block(), "system prompt 的清單有那一行"
-                role, tasks_block = agent.domain_titles(True), agent.domain_block()
-                assert all(label(d) in role and label(d) in tasks_block for d in reg["domains"].values()) \
-                    and not any(label(d) in role or label(d) in tasks_block for d in reg["off"].values()), ("角色那一句與交辦一節只有啟用的", role, tasks_block[:300])
+                assert look(rows) == look(full) and [o["id"] for o in rows] == [o["id"] for o in full] and [o["domain"] for o in rows if o["off"]] == list(reg["off"]) \
+                    and gate.OFF not in [o["action"] for o in rows], ("清單跟全部打開時一字不差、編號也一樣，關掉的那幾行多一個 off", look(rows))
+                assert (agent.handbook_block(), agent.domain_titles(True), agent.domain_block()) == seen_all, "system prompt 的清單、角色那一句、交辦一節跟全部打開時一字不差"
                 ds = domain_session.DomainSession(agent, reg)
                 system = ds._system()
                 assert ds._selectable({}) == on and all(f"- {n}（" in system for n in on) and not any(f"- {n}（" in system for n in reg["off"]), \
@@ -567,39 +560,78 @@ def main():
                     "啟用的照舊（要交辦）"
                 stats = flows.build_stats()
                 assert stats["domains_on"] == [label(d) for d in reg["domains"].values()] and stats["domains_off"] == [label(d) for d in reg["off"].values()], stats
-                # ---- 只挑了「沒有啟用」：程式直接回，不再叫 AI、不查關掉的名單、這一句不進對話
+                # ---- 只挑了關掉的領域：程式直接回，不再叫 AI、不交給領域 session、這一句不進對話；先查照樣查關掉的領域的名單（唯讀），存的清單記下哪幾行關著
                 agent.reset_conversation()
                 n_msgs = len(agent.messages)
-                events, fake = send("zz_on153 這個套件在哪裡？", FakeChat(gate=[lambda m: pick(now(gate.OFF))]))
+                events, fake = send("zz_on153 這個套件在哪裡？", FakeChat(gate=[lambda m: pick(now(gate.TASK, off1))]))
                 job = last_job()
                 note = [e for e in events if e["channel"] == "notice"]
                 assert fake.roles() == ["gate"] and job["decision"]["action"] == gate.PROGRAM and job["decision"]["case"] == gate.OFF, (fake.roles(), job["decision"])
                 assert len(note) == 1 and note[0]["title"] == gate.OFF and note[0]["text"] == job["decision"]["text"] \
                     and all(label(d) in note[0]["text"] for d in reg_all["domains"].values()) and "系統參數" in note[0]["text"], note
-                assert any(e["channel"] == "progress" and f"AI 挑了「{offs[0]['label']}」→ {gate.OFF}——程式照做、沒有再叫 AI" in e["text"] for e in events), events
-                assert not replies(events) and len(agent.messages) == n_msgs, ("這一句不進對話", replies(events), agent.messages[n_msgs:])
-                assert ran == [] and set(job["roster"]["have"]) | set(job["roster"]["problems"]) <= set(on), ("只查啟用的領域的名單", ran, job["roster"])
-                # ---- 啟用的與沒有啟用的一起挑：照啟用的做（交辦），答案下面寫明那一部分沒有查（一次）
+                assert any(e["channel"] == "progress" and f"AI 挑了「{now(gate.TASK, off1)['label']}」→ {gate.OFF}——程式照做、沒有再叫 AI" in e["text"] for e in events), events
+                assert not replies(events) and len(agent.messages) == n_msgs and not [e for e in events if e["channel"] == "gate"], ("這一句不進對話、沒有按鈕", replies(events), agent.messages[n_msgs:])
+                listers = {reg["all"][n]["lister"]["script"] for n in reg["off"] if reg["all"][n]["lister"]}
+                assert listers and listers <= set(ran) and [o["off"] for o in job["options"] if o["domain"] == off1] == [True], ("關掉的領域的名單也照查", ran, listers)
+                # ---- 啟用的與關掉的一起挑：照啟用的做（交辦），答案下面寫明那一部分沒有查（一次）
                 said = "tb1 和 zz_on153 現在怎樣"
-                events, fake = send(said, FakeChat(gate=[lambda m: pick(now(gate.TASK, on[0]), now(gate.OFF), goal=said)],
+                events, fake = send(said, FakeChat(gate=[lambda m: pick(now(gate.TASK, on[0]), now(gate.TASK, off1), goal=said)],
                                                    session=[{"thought": "（測試）", "state": "domains", "domains": [on[0]], "skill": "", "answers": [], "reply": "選領域"}],
                                                    main=[{"thought": "依報告回答", "reply": "tb1 查不到。", "action": None,
                                                           "answers": [{"item": 1, "status": "not_found", "text": "沒有查到", "refs": []}]}]))
                 note = [e for e in events if e["channel"] == "notice"]
-                assert "session" in fake.roles() and replies(events)[-1].startswith("tb1 查不到。"), (fake.roles(), replies(events))
+                assert "session" in fake.roles() and replies(events)[-1].startswith("tb1 查不到。") and last_job()["decision"]["domain"] == on[0], (fake.roles(), replies(events))
                 assert len(note) == 1 and note[0]["text"].startswith("這一句也說到沒有啟用的領域（") and events.index(note[0]) > max(
                     i for i, e in enumerate(events) if e["channel"] == "chat" and e.get("role") == "assistant") and agent.off_note() == "", note
-                # ---- 問先前的、翻不到交回重挑，重挑挑了沒有啟用的：一樣程式直接回
+                # ---- 問先前的、翻不到交回重挑，重挑挑了關掉的：一樣程式直接回
                 agent.reset_conversation()
-                events, fake = send("剛剛那個 zz_on153 是什麼？", FakeChat(gate=[lambda m: pick(now(gate.MAP)), lambda m: pick(now(gate.OFF))]))
+                events, fake = send("剛剛那個 zz_on153 是什麼？", FakeChat(gate=[lambda m: pick(now(gate.MAP)), lambda m: pick(now(gate.TASK, off1))]))
                 assert fake.roles() == ["gate", "gate"] and last_job()["decision"]["case"] == gate.OFF and len([e for e in events if e["channel"] == "notice"]) == 1, \
                     (fake.roles(), last_job()["decision"])
-                # ---- 只開兩個：清單兩行，「沒有啟用」寫另外兩個
+                # ---- 看不出來（不清楚）：名單上都沒有，按鈕只列啟用的領域
+                agent.reset_conversation()
+                events, fake = send("zz_on153 那個呢", FakeChat(gate=[lambda m: pick(now(gate.BUTTONS))]))
+                box = [e for e in events if e["channel"] == "gate"]
+                shown = [b["text"] for b in box[0]["buttons"]] if box else []
+                assert shown and all(now(gate.TASK, n)["label"] in shown for n in on) and not any(now(gate.TASK, n)["label"] in shown for n in reg["off"]), shown
+                # ---- 名字只在關掉的領域的名單上（程式要直接交給它的那一條，_gate_known）：程式直接回沒有啟用，不交、不列
+                from evals.chat.scenarios import containers_table
+                boxes = next(n for n in reg["off"] if (reg["all"][n]["lister"] or {}).get("script") == "docker_containers_cmd.py")
+                agent.roster_run = lambda script, args: containers_table() if script == "docker_containers_cmd.py" else "[PASS] 沒有（測試）"
+                agent.reset_conversation()
+                events, fake = send("db_cache 那個呢", FakeChat(gate=[lambda m: pick(now(gate.BUTTONS))]))
+                job = last_job()
+                assert fake.roles() == ["gate"] and job["decision"]["case"] == gate.OFF and list(job["roster"]["hits"]) == [boxes] \
+                    and not [e for e in events if e["channel"] == "gate"], (fake.roles(), job["decision"], job["roster"]["hits"])
+                # ---- 問先前的、那一則是關掉的領域查的、會變的：要交給的領域關著，不問回顧還是往下（_gate_back），照先前的答
+                agent.reset_conversation()
+                told = "db_cache 現在是 Up 5 days。"
+                agent.set_current_task("db_cache 現在怎樣")
+                agent.messages += [{"role": "user", "content": "db_cache 現在怎樣"},
+                                   {"role": "assistant", "content": json.dumps({"thought": "", "reply": told, "action": None}, ensure_ascii=False)}]
+                agent._told[told] = {"at": time.time() - 180, "domain": boxes}
+                events, fake = send("db_cache 剛剛說的再說一次", FakeChat(gate=[lambda m: pick(now(gate.MAP))], recall=[cite("Up 5 days", "db_cache 剛剛是 Up 5 days。")]))
+                assert "back" not in fake.roles() and last_job()["decision"]["case"] == gate.FOUND, (fake.roles(), last_job()["decision"])
+                # ---- 說到兩個地方的東西：名字是啟用的領域的、說的是關掉的領域管的東西，AI 挑了關掉的：程式回沒有啟用，下面多一顆「看 <名字> 現在怎樣」，按了交給啟用的
+                home, _, _, reader = roster_world()
+                saved_reader, agent.roster_reader, agent.roster_run = agent.roster_reader, reader(), nothing
+                try:
+                    word = next(w for w in composite.thing_words(reg["all"][boxes]) if w not in composite.thing_words(reg["all"][home]))
+                    agent.reset_conversation()
+                    events, fake = send(f"amr_07 的{word}有在跑嗎？", FakeChat(gate=[lambda m: pick(now(gate.TASK, boxes))]))
+                    job, box = last_job(), [e for e in events if e["channel"] == "gate"]
+                    assert (job["sides"] or {}).get("home") == home and job["decision"]["case"] == gate.OFF and fake.roles() == ["gate"] and len(box) == 1 \
+                        and [b["text"] for b in box[0]["buttons"]] == ["看 amr_07 現在怎樣"] and f"「{word}」是沒有啟用的領域管的" in box[0]["text"], (job.get("sides"), job["decision"], box)
+                    ollama.chat = FakeChat(goal=[{"reason": "（測試）", "goal": "看 amr_07 現在怎樣"}])
+                    d = agent.gate_choose(job["id"], box[0]["buttons"][0]["id"])
+                    assert d and (d["action"], d["domain"]) == (gate.TASK, home), d
+                finally:
+                    agent.roster_reader = saved_reader
+                # ---- 只開兩個：清單照樣全部列、字不變，中間那幾個關著
                 agent.domains_on = f"{names[-1]},{names[0]}"
                 reg2 = agent.domain_registry()
                 rows = agent.gate_options(book)
-                assert [o["domain"] for o in rows if o["action"] == gate.TASK] == [names[0], names[-1]] and list(reg2["off"]) == names[1:-1], look(rows)
-                assert all(label(reg_all["domains"][n]) in next(o for o in rows if o["action"] == gate.OFF)["text"] for n in names[1:-1])
+                assert look(rows) == look(full) and [o["domain"] for o in rows if o["off"]] == names[1:-1] == list(reg2["off"]), look(rows)
                 # ---- 「全部」：跟以前一字不差
                 agent.domains_on = "all"
                 assert agent.gate_options(book) == full and not agent.domain_registry()["off"]
@@ -2328,7 +2360,7 @@ def main():
                     put(path, orig)
             assert gate.version(book)["prompt"] == prompt
             assert len(job["index"]) == len(book["map"]["sections"]) - 1 and all(re.match(r"(-|\d[a-z]\.) ", x) for x in job["index"]), job["index"]
-            assert [o["id"] for o in job["options"]] == [o["id"] for o in usual()] and set(job["options"][0]) == {"id", "kind", "action", "domain", "label", "text"}
+            assert [o["id"] for o in job["options"]] == [o["id"] for o in usual()] and set(job["options"][0]) == {"id", "kind", "action", "domain", "label", "text", "off"}
             assert job["ai"]["pick"] == [opt(gate.DIRECT)["id"]] and job["ai"]["reason"] == "（測試）" and job["ai"]["error"] is None and job["ai"]["ms"] >= 0 \
                 and json.loads(job["ai"]["raw"])["pick"] == [opt(gate.DIRECT)["id"]], job["ai"]
             assert {k: job["decision"][k] for k in ("action", "case", "kind")} == {"action": gate.DIRECT, "case": None, "kind": opt(gate.DIRECT)["kind"]}, job["decision"]
@@ -2941,6 +2973,25 @@ def main():
                 many = [json.loads(x) for x in f]
             sent = {json.loads(open(p, encoding="utf-8").readline())["messages"][-1]["content"].split("CURRENT_WORKING_DIRECTORY: ")[1].split("\n")[0] for p in glob.glob(os.path.join(out + "3", "jobs", "fake", "*", "calls.jsonl"))}
             assert proc.returncode == 0 and len(many) == 8 and {r["said"] for r in many} == {"那 S2 呢？"} and len(sent) == 8, (proc.stderr[-800:], len(many), sent)
+            # 只開調度系統（網頁的預設；待辦 #158）：答案照開著的換（now_want）——全部打開時交給別的領域的，程式直接回沒有啟用；跟調度系統一起的，交給調度系統、
+            # 答案下面寫明另一半沒有查；其他的跟全部打開一樣。假的 AI 照全部打開的答案挑（AI 看到的跟全部打開一樣），擋是程式的事
+            proc = subprocess.run([sys.executable, "-B", os.path.join(HERE, "run.py"), "--fake", "--runs", "1", "--out", out + "4"],
+                                  capture_output=True, text=True, timeout=300, env=dict(env, AGENT_DOMAINS_ON="rmf_dispatch"))
+            with open(os.path.join(out + "4", "runs.jsonl"), encoding="utf-8") as f:
+                only = [json.loads(x) for x in f]
+            to = {r["said"]: [d for d in (r["domains"] or [r["domain"]]) if d] for r in rows if r["action"] == gate.TASK}
+            assert proc.returncode == 0 and [r["said"] for r in only] == [r["said"] for r in rows] and all(r["ok"] for r in only), \
+                (proc.stderr[-800:], [(r["said"], r["want"], r["why"]) for r in only if not r["ok"]][:3])
+            blocked, noted = [r for r in only if r["case"] == gate.OFF], [r for r in only if r["off_note"]]
+            assert {r["said"] for r in blocked} == {s for s, ds in to.items() if "rmf_dispatch" not in ds} and all(r["action"] == gate.PROGRAM for r in blocked), \
+                ("全部打開時交給別的領域的：程式回沒有啟用", [r["said"] for r in blocked])
+            assert noted and {r["said"] for r in noted} == {s for s, ds in to.items() if "rmf_dispatch" in ds and len(ds) > 1} and all(r["domain"] == "rmf_dispatch" for r in noted), \
+                ("跟調度系統一起的：交給調度系統、寫明另一半沒查", [r["said"] for r in noted])
+            same = {r["said"] for r in rows if r["said"] not in to or to[r["said"]] == ["rmf_dispatch"]}
+            assert [(r["action"], r["case"], r["domain"]) for r in only if r["said"] in same] == [(r["action"], r["case"], r["domain"]) for r in rows if r["said"] in same], "其他的跟全部打開一樣"
+            with open(os.path.join(out + "4", "report.md"), encoding="utf-8") as f:
+                text = f.read()
+            assert f"{gate.PROGRAM}：{gate.OFF}" in text and "（答案下面寫明沒有啟用的那一部分沒有查）" in text, text[-1500:]
             check = ("import sys; sys.path.insert(0, sys.argv[1]); import run\n"
                      "w = {'action': '交辦', 'domain': 'rmf_dispatch'}\n"
                      "assert run.judge(w, {'action': '交辦', 'domain': 'robotics_infra'}, [], 1) == (False, '第一個挑的領域是 robotics_infra')\n"
@@ -2949,6 +3000,12 @@ def main():
                      "assert run.judge({'action': '程式', 'answer': True}, {'action': '程式'}, [('c1', True)], 1) == (False, '叫了 AI 1 次')\n"
                      "assert run.judge({'action': '程式', 'answer': True}, {'action': '程式'}, [('c1', False)], 0)[0] is False\n"
                      "assert run.judge(w, {'action': '交辦', 'domain': 'rmf_dispatch'}, [], 1) == (True, '')\n"
+                     "off, mix = {'robotics_infra'}, {'action': '交辦', 'domains': ['rmf_dispatch', 'robotics_infra']}\n"
+                     "assert run.now_want({'action': '交辦', 'domain': 'robotics_infra', 'or': {'action': '列按鈕'}}, off) == {'action': '程式', 'case': '沒有啟用', 'or': {'action': '列按鈕'}}\n"
+                     "assert run.now_want(mix, off) == {'action': '交辦', 'domain': 'rmf_dispatch', 'off': True} and run.now_want(mix, set()) == mix and run.now_want(w, off) == w\n"
+                     "assert run.judge(run.now_want(mix, off), {'action': '交辦', 'domain': 'rmf_dispatch'}, [], 1) == (False, '沒有寫明沒有啟用的那一部分沒有查')\n"
+                     "assert run.judge(run.now_want(mix, off), {'action': '交辦', 'domain': 'rmf_dispatch'}, [], 1, off_note='那一部分沒有查')[0] is True\n"
+                     "assert run.judge({'action': '程式', 'case': '沒有啟用'}, {'action': '交辦', 'domain': 'robotics_infra'}, [], 1)[0] is False\n"
                      "g = {**w, 'goal': ('S2', ('到哪', '進度'))}\n"
                      "d = {'action': '交辦', 'domain': 'rmf_dispatch'}\n"
                      "assert run.judge(g, d, [], 1, (), {'wrote': '查 S2 的進度', 'used': '查 S2 的進度', 'why': None}) == (True, '')\n"
@@ -2982,9 +3039,10 @@ def main():
         for name, fn in [("對話手冊與對話知識拓樸寫錯的指出哪一節（要看連不到也是）；有問題時照「直接回」做、不挑、主 session 沒有清單與目錄、通知寫明哪一節；放在自己的資料夾、檔名跟領域一樣，找每個領域那一份的不看它", t_handbook),
                          ("清單照手冊與領域的清單列（在主 session 的 system prompt）：加一個假的領域只有清單多一行；手冊、拓樸、提示、程式不寫領域的名稱或說法", t_list),
                          ("這裡有哪些領域：角色那一句與交辦一節開頭照領域清單的順序列每個領域的標題（角色那一句的標題後面接每個領域的「管的東西」，領域 session 看的說明裡沒有）；加一個、拿掉一個跟著變；沒有領域不留空的位置、沒有交辦一節", t_domain_titles),
-                         ("啟用的領域（待辦 #153）：預設照 DOMAIN.md〈預設啟用〉——清單的領域只有啟用的那幾行、沒有啟用的併成一行；挑了它程式直接回（不叫 AI、"
-                          "不查它的名單、不進對話；問先前的重挑的也是），跟啟用的一起挑照啟用的做、答案下面寫明；角色那一句、交辦一節、領域 session 只有啟用的；"
-                          "「/」照樣叫得到；按「全部」跟以前一字不差；系統參數頁存了馬上換、寫錯的不收；〈預設啟用〉寫錯另外提醒", t_domains_on),
+                         ("啟用的領域（待辦 #153、#158）：預設照 DOMAIN.md〈預設啟用〉——AI 看到的清單、角色那一句、交辦一節跟全部打開一字不差、關掉的名單照查；挑了關掉的程式直接回"
+                          "（不叫 AI、不交給領域 session、不進對話；問先前的重挑的、名字只在它名單上的也是；名字是啟用的領域的多一顆按鈕），跟啟用的一起挑照啟用的做、答案下面寫明；"
+                          "按鈕只列啟用的；往下查最新的要交給的關著不問；領域 session 只有啟用的；「/」照樣叫得到；按「全部」跟以前一字不差；系統參數頁存了馬上換、寫錯的不收；"
+                          "〈預設啟用〉寫錯另外提醒", t_domains_on),
                          ("在等「對嗎？」時打的對／不對：程式照做、不叫 AI、不進對話；打了別的照第一次回覆挑、目錄只寫有一行；問剛剛問什麼照那一行答", t_confirm),
                          ("對不到：在同一段對話裡再問一次（程式的話是系統的、動態區接在它後面），還是不行列按鈕；第二次對得到照那一種做", t_unmatched),
                          ("編號跟 action 對不上：挑了不清楚、自己做或一般對話卻寫交辦，在同一段對話裡再問一次（系統的），還是不行列按鈕；"

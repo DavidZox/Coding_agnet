@@ -74,7 +74,15 @@ def _flat(text):
 
 def evaluate(expect, turn):
     """一句使用者訊息的回合結束後，檢查 expect 裡的每個條件，回傳 {條件: bool}。
-    reply_* 看這一句回合裡模型所有的 reply（使用者都看得到；多步驟任務常在前一則就報告完、最後一則只是收尾）；第一關列了按鈕問人的，看按鈕上面程式問的那一句。"""
+    reply_* 看這一句回合裡模型所有的 reply（使用者都看得到；多步驟任務常在前一則就報告完、最後一則只是收尾）；第一關列了按鈕問人的，看按鈕上面程式問的那一句。
+    只開幾個領域時（turn 的 off：關掉的領域；待辦 #158）照開著的判：該交給的領域（domains_all）都關著 → 程式直接回沒有啟用才對，別的不看；
+    一部分關著 → 只看開著的那幾個，答案下面要寫明關著的那一部分沒有查（off_note）。"""
+    from agent_core.main_session.gate import OFF
+    gone = [d for d in expect.get("domains_all") or () if d in (turn.get("off") or ())]
+    if gone and len(gone) == len(expect["domains_all"]):
+        return {"off": (turn.get("gate") or {}).get("case") == OFF}
+    if gone:
+        expect = {**expect, "domains_all": [d for d in expect["domains_all"] if d not in gone]}
     reply = "\n".join(s["reply"] or "" for s in turn["steps"]) or turn.get("asked") or ""
     low = reply.lower()
     skills = [c["skill"] or c["script"] for c in turn["tool_calls"]]
@@ -127,6 +135,8 @@ def evaluate(expect, turn):
                                             for c in turn["tool_calls"])
     if expect.get("no_step_limit"):
         checks["no_step_limit"] = not turn["hit_step_limit"]
+    if gone:
+        checks["off_note"] = bool(turn.get("off_note"))
     return checks
 
 
@@ -181,7 +191,7 @@ def main():
         perf_before = len(agent.perf_calls)
         decision = agent.start_turn(spec["user"])                # 第一關（agent_core/main_session/gate.py，〈role〉）：跟 CLI／Web 一樣
         turn = {"user": spec["user"], "steps": [], "tool_calls": [], "guards": [], "final_reply": "", "hit_step_limit": False,
-                "gate": domain_calls.gate(decision), "asked": decision.get("ask") or ""}
+                "gate": domain_calls.gate(decision), "asked": decision.get("ask") or "", "off": list(agent.domain_registry()["off"])}
         for _ in range(MAX_STEPS):
             if domain_calls.gate_stops(decision):                   # 列了按鈕（等人按）或程式照做了：這一回合不叫主模型
                 turn["final_reply"] = "（第一關列了按鈕：" + "、".join(b["text"] for b in decision["buttons"]) + "）" \
@@ -240,6 +250,7 @@ def main():
                 break
         else:
             turn["hit_step_limit"] = True
+        turn["off_note"] = agent.off_note()                     # 跟 CLI／Web 一樣：也說到沒有啟用的領域，答案下面寫明那一部分沒有查
         agent.case_end()
         after_turn_compression(agent, False, lambda text: turn.setdefault("notices", []).append(text))
         turn["unwritten"] = agent.unwritten()                   # 使用者要寫的檔案、回合結束時本機還沒有的（agent_core/verification/turn_guard.py）

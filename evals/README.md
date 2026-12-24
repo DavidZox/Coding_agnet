@@ -28,7 +28,7 @@ $PY evals/chat/selftest.py && $PY evals/gate/selftest.py && $PY evals/chat/extra
 $PY evals/skills/selftest.py               # 技能腳本（需要容器的情境沒有沙盒就略過）；只跑某幾組：selftest.py fs containers api
 ```
 
-**啟用的領域**（待辦 #153）：平常只開 `skills_system/DOMAIN.md`〈預設啟用〉寫的領域。第一關、交辦與領域 session 的自我測試開頭設 `AGENT_DOMAINS_ON=all`（測的是通用做法），只有第一關的 t_domains_on 測預設；真模型評測（`chat/`、`ops/`、`repo/`、`gate/run.py`）沒有設就全部打開（基準是全部打開量的），要量只開幾個的跑之前設 `AGENT_DOMAINS_ON=<名稱>,<名稱>`，或情境的 state 寫 `domains_on`。
+**啟用的領域**（待辦 #153）：平常只開 `skills_system/DOMAIN.md`〈預設啟用〉寫的領域。第一關、交辦與領域 session 的自我測試開頭設 `AGENT_DOMAINS_ON=all`（測的是通用做法），只有第一關的 t_domains_on 測預設；真模型評測（`chat/`、`ops/`、`repo/`、`gate/run.py`）沒有設就全部打開（基準是全部打開量的），要量只開幾個的跑之前設 `AGENT_DOMAINS_ON=<名稱>,<名稱>`，或情境的 state 寫 `domains_on`。只開幾個時評測照開關判（待辦 #158）：答案是關掉的領域 → 要程式回「沒有啟用」；要交給好幾個、其中有關掉的 → 交給開著的那幾個、答案下面要寫明另一半沒查（第一關 `gate/run.py` 的 now_want、主對話與錨點 `chat/worker.py` 的 evaluate）。
 
 ## 主對話（`chat/`）
 

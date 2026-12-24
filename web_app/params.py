@@ -95,7 +95,7 @@ def _domains():
     """〈啟用的領域〉那一組：[(標題, 一句話, [(鍵, 名稱, domains, {choices}, 說明, 出廠預設)])]。"""
     reg = _registry()
     choices = [{"name": n, "label": composite.domain_label(d)} for n, d in reg["domains"].items()]
-    helps = ("關掉的領域：問到它管的東西，程式直接回「沒有啟用」——不先查它的名單、不交給 AI 去查；網頁打「/」直接叫技能照舊可以用。"
+    helps = ("關掉的領域：AI 照舊看得到它、照樣判斷問的是不是它管的；問到它，程式直接回「沒有啟用」、不交給 AI 去查；網頁打「/」直接叫技能照舊可以用。"
              "出廠預設寫在領域的清單（skills_system/DOMAIN.md 的〈預設啟用〉）；現在先把調度系統做穩，所以只開它。")
     return [("啟用的領域", "按一下打開或關掉，「全部」全部打開；按「儲存變更」馬上生效，不用重新啟動。",
              [(*DOMAINS, {"choices": choices}, helps, _on("", reg))])]

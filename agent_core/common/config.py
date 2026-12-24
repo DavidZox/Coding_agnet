@@ -224,7 +224,7 @@ REPLY_ARGS_CHARS = 2000
 # 由領域 session 選領域、一次用一個技能做完；同一回合報告沒答到的，主模型可以在 action 再交辦一次。
 DOMAIN_INDEX_NAME = "DOMAIN.md"
 # 啟用哪些領域（網頁「系統參數」的〈啟用的領域〉；框架討論紀錄〈先只開放〉〈先打通〉，待辦 #153）：空的＝照 DOMAIN.md 的〈預設啟用〉（沒有那一節＝全部）、
-# DOMAINS_ALL＝全部、其他是逗號隔開的領域名稱。關掉的領域在第一關的清單上併成一行，挑了程式直接回沒有啟用；不先查它的名單、領域 session 不給選；
+# DOMAINS_ALL＝全部、其他是逗號隔開的領域名稱。關掉的領域，主 session 看到的跟全部打開時一樣（清單照列、名單照查），AI 挑了它程式直接回沒有啟用（待辦 #158）；領域 session 不給選；
 # 它的工具照舊不給主 session 直接用；網頁打「/」直接叫照舊可以。預設寫在 DOMAIN.md（內容），不寫在這裡：共用的程式不寫領域的名字。
 DOMAINS_ON = _env("AGENT_DOMAINS_ON", "")
 DOMAINS_ALL = "all"

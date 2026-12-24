@@ -5,8 +5,9 @@
    主 session 的 system prompt 多一節「交辦」（domain_block）：怎麼交辦，與每個領域一行（標題、說明的第一句），讓主模型知道哪些事要交辦。
    領域的工具（共用的以外）從主 session 的技能索引拿掉（skills_index_text），主模型直接叫的時候程式擋下來（domain_gate；有骨架的技能的
    名稱也擋）；領域 session 裡只能用它選的領域的工具與共用的工具（agent._sub_allowed）。規格有問題的領域不列、它的工具也不擋，問題放進通知。
-   啟用的領域（with_on；設定 AGENT_DOMAINS_ON，空的照 DOMAIN.md 的〈預設啟用〉）：清單、交辦、第一關、先查名單、領域 session 都只看啟用的（domains）；
-   關掉的另外放（off）——第一關併成一行（gate.py），它的工具照舊擋（hidden、skills 涵蓋全部），主模型叫了回「沒有啟用」（tool_off）。
+   啟用的領域（with_on；設定 AGENT_DOMAINS_ON，空的照 DOMAIN.md 的〈預設啟用〉）：主 session 看到的（角色那一句、交辦一節、第一關的清單、先查的名單）照全部的領域寫（all），
+   跟全部打開時一字不差——問的是哪個領域的事由 AI 判，有沒有啟用由程式擋（gate.py：挑了關掉的，程式直接回沒有啟用；使用者第七十六次）；領域 session 只看啟用的（domains）；
+   關掉的另外放（off），它的工具照舊擋（hidden、skills 涵蓋全部），主模型叫了回「沒有啟用」（tool_off）。
 2. **交辦**（run_task，F1）：主模型在 action 填 {"task": {"goal", "background", "constraints", "items"}}——子目標、使用者說明的背景、要求的
    限制與要回答的項目，不指定領域；每一筆 {quote}：一字不改地抄使用者的原話（這段對話裡使用者說過的任何一則，_user_words；框架討論紀錄
    第 6 輪的 B、第 27 輪：關鍵資訊由程式原樣帶著走，領域 session 照原話判斷項目的意思；背景與限制是第 32 輪的 U1，只用來理解）。
@@ -187,9 +188,10 @@ def on_text(reg, names):
 
 
 def with_on(reg, on):
-    """load_registry 的結果照設定分開：domains 只留啟用的，off 是關掉的（都照 DOMAIN.md 的順序）；hidden、skills 照舊涵蓋全部（關掉的工具也不給主 session 直接用）。"""
+    """load_registry 的結果照設定分開：domains 只留啟用的，off 是關掉的，all 是全部（主 session 看到的照它寫）——都照 DOMAIN.md 的順序；hidden、skills 照舊涵蓋全部
+    （關掉的工具也不給主 session 直接用）。"""
     names = set(on_names(reg, on))
-    return {**reg, "domains": {n: d for n, d in reg["domains"].items() if n in names}, "off": {n: d for n, d in reg["domains"].items() if n not in names}}
+    return {**reg, "domains": {n: d for n, d in reg["domains"].items() if n in names}, "off": {n: d for n, d in reg["domains"].items() if n not in names}, "all": reg["domains"]}
 
 
 def _quote(rows, ref):
@@ -235,18 +237,18 @@ class DomainMixin:
     def domain_titles(self, things=False):
         """這裡有哪些領域：每個領域的標題（DOMAIN.md 的順序），用「；」接（標題裡有頓號）；沒有領域是空的。主 session 自己的檔案不寫領域，
         程式照領域清單填進角色那一句與交辦一節開頭（〈role〉第二十三次），加一個領域就多一個。things：標題後面接那個領域 SKILLS.md 的
-        「管的東西」（角色那一句用；沒寫那一行的領域只有標題；〈role〉寫法二）。"""
+        「管的東西」（角色那一句用；沒寫那一行的領域只有標題；〈role〉寫法二）。關掉的領域照寫（all）：跟全部打開時一字不差，有沒有啟用由程式擋（gate.py）。"""
         return "；".join(prompt_files.load("harness/system_prompt.md", "domain_things", title=composite.domain_label(d), things=d["things"])
                         if things and d["things"] else composite.domain_label(d)
-                        for d in self.domain_registry()["domains"].values())
+                        for d in self.domain_registry()["all"].values())
 
     def domain_block(self):
-        """system prompt 的「交辦」一節；沒有領域時是空的。"""
+        """system prompt 的「交辦」一節；沒有領域時是空的。關掉的領域照列（all，跟角色那一句一樣）。"""
         reg = self.domain_registry()
-        if not reg["domains"]:
+        if not reg["all"]:
             return ""
         rows = [prompt_files.load("harness/system_prompt.md", "task_domain", title=composite.domain_label(d), intro=(d["intro"].split("\n") or [""])[0])
-                for d in reg["domains"].values()]
+                for d in reg["all"].values()]
         return prompt_files.load("harness/system_prompt.md", "tasks", titles=self.domain_titles(), domains="\n".join(rows),
                                  max=DOMAIN_ITEMS_MAX, tries=DOMAIN_ITEM_TRIES)
 

@@ -894,6 +894,36 @@ def main():
                             "S2 模擬：三站在第 1 站，已派出，還沒配到車（已等 6 秒）。", "S2 尚未配到車，已等待 6 秒。", "S2 還在等車，已等 6 秒。"):
                 assert all(evaluate(follow, handed(waiting)).values()), (waiting, evaluate(follow, handed(waiting)))
 
+        def t_eval_off():
+            # 只開幾個領域（網頁預設只開調度系統；待辦 #158）：評測照開著的判——該交給的都關著，程式直接回沒有啟用才對；一部分關著，只看開著的那一半、
+            # 答案下面要寫明另一半沒有查；全部打開照舊每個領域都要查。句子與條件用 --suite mixed 真的那幾題
+            import importlib.util
+            from agent_core.main_session.gate import OFF, PROGRAM, TASK
+            here, path0, loaded = os.getcwd(), list(sys.path), {}
+            for name in ("scenarios", "worker"):
+                spec = importlib.util.spec_from_file_location(f"chat_{name}_off", os.path.join(PROJECT, "evals", "chat", f"{name}.py"))
+                loaded[name] = importlib.util.module_from_spec(spec)
+                try:
+                    spec.loader.exec_module(loaded[name])
+                finally:
+                    os.chdir(here)
+                    sys.path[:] = path0
+            evaluate = loaded["worker"].evaluate
+            by = {s["turns"][-1]["user"]: s["turns"][-1]["expect"] for s in loaded["scenarios"].MIXED_SCENARIOS}
+            alone, both = by["tb1 的容器有在跑嗎？"], by["tb1 在哪？它的容器有在跑嗎？"]
+            assert alone["domains_all"] == ["robotics_infra"] and both["domains_all"] == ["rmf_dispatch", "robotics_infra"], (alone, both)
+            off = ["multimodal", "repo_analysis", "robotics_infra"]
+            shut = {"user": "tb1 的容器有在跑嗎？", "steps": [], "tool_calls": [], "guards": [], "hit_step_limit": False, "asked": "", "gate": {"action": PROGRAM, "case": OFF}, "off": off}
+            assert evaluate(alone, shut) == {"off": True} and evaluate(alone, {**shut, "gate": {"action": TASK, "domain": "robotics_infra", "case": None}}) == {"off": False}
+            assert evaluate(alone, {**shut, "off": []})["domains_all"] is False, "全部打開：要交給那個領域"
+            half = {"user": "tb1 在哪？它的容器有在跑嗎？", "steps": [{"reply": "tb1 在 72 號點，往 15 號點「FL取貨」的路上。"}], "guards": [], "hit_step_limit": False, "asked": "",
+                    "gate": {"action": TASK, "domain": "rmf_dispatch"}, "off": off, "off_note": "這一句也說到沒有啟用的領域，那一部分沒有查。",
+                    "tool_calls": [{"skill": "domain_session", "script": None, "args": ["查 tb1 在哪"], "domains": ["rmf_dispatch"]}]}
+            assert evaluate(both, half) == {"domains_all": True, "not_echo": True, "reply_each": True, "off_note": True}, evaluate(both, half)
+            assert evaluate(both, {**half, "off_note": ""})["off_note"] is False, "另一半沒查要寫明"
+            assert evaluate(both, {**half, "steps": [{"reply": "容器那個領域沒有啟用。"}]})["reply_each"] is False, "開著的那一半照舊要答到"
+            assert evaluate(both, {**half, "off": []}) == {"domains_all": False, "not_echo": True, "reply_each": True}, "全部打開：兩個領域都要查，不看那一句"
+
         def t_eval_anchors():
             # 錨點（--suite anchors；框架討論紀錄〈錨點〉）：題目在 evals/anchors/<領域>.md，手冊的每一節四種都要有。判法用真的錄到的回覆試——以前太寬、打開回覆才發現的都要判得出來
             # （說 15 號點可以用、把 S2 當成容器或 node、只回現在的狀況沒說做不到、照抄問題、拿程式碼的代碼當答案、說要幫忙卻什麼都沒設）；連不到的世界照真的說；
@@ -1793,6 +1823,7 @@ def main():
                          ("主對話評測的派工單假工具比照真的腳本：參數錯回腳本的 [ERROR]、--dry-run 回尚未送出、其他回已送出", t_fixture_ctl_like_script),
                          ("主對話評測的背景追蹤與提醒（〈mc1〉規則 4）：skill_args 只看那個技能自己的參數；假的 track、remind 回的字跟真的一字不差"
                           "（track 照真的對名字：在追的回已經在追、好幾包列出來；remind 跟真的服務讀同一份紀錄，一句一句比）；接著問 S2 的判法認「還沒配到車」、說成配到了、在路上的不過", t_eval_background),
+                         ("只開幾個領域時評測照開著的判（待辦 #158）：該交給的都關著，程式回沒有啟用才對；一部分關著，只看開著的那一半、答案下面要寫明另一半沒查；全部打開照舊每個領域都要查", t_eval_off),
                          ("錨點（--suite anchors）：手冊的每一節四種題目都有、題目不在 AI 讀的手冊與提示裡；判法用真的錄到的回覆試（說 15 號點可以用、把 S2 當成容器或 node、只報現況沒說做不到、照抄問題都判得出來），"
                           "名字說錯、連不到、不該照這一節的；連不到的世界跟真的說一樣的話；表寫錯的指出哪一題；重新判整份、照手冊的節分的那張表", t_eval_anchors),
                          ("剛問過又問（--suite again，〈時效〉）：兩句之間世界往前走 40 秒；現在怎樣要重新查、照最新的答，再聽一次不重查、寫幾點查的", t_eval_again),

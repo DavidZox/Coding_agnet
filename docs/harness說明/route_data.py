@@ -104,7 +104,7 @@ def docs(ref):
          "snip": section(conv_book, "問先前的", ["做法", "要看"]),
          "reads": [(ref("agent_core/main_session/gate.py", "def load("), "讀手冊、核對寫法"),
                    (ref("agent_core/main_session/gate.py", "def handbook_block"), "清單：一種一行放進 system prompt")],
-         "ai": "主 session 第一次回覆：system prompt 裡的清單（第一關的每一種一行，領域的事每個啟用的領域一行、關掉的併成一行）"},
+         "ai": "主 session 第一次回覆：system prompt 裡的清單（第一關的每一種一行，領域的事每個領域一行，關掉的也照列——挑了關掉的由程式回沒有啟用）"},
         {"key": "conv_map", "name": "對話知識拓樸", "layer": "主 session", "kind": "知識拓樸", "path": conv_map,
          "count": f"{len(heads(conv_map))} 節（版本 {read(conv_map).split('version:', 1)[1].split()[0]}）",
          "what": "這段對話先前的東西有哪幾種（一種一節）、程式從哪裡讀、載入時一行長怎樣、彼此的關係",
@@ -250,11 +250,11 @@ def collect(d, ref, ask, talk=""):
     head = calls[0]["messages"][0]["content"]
     assert "\n清單：\n" in head, "錄的那一次 system prompt 沒有對話手冊的清單：格式變了，route_data.py 要跟著改"
     options = [ln for ln in head.split("\n清單：\n", 1)[1].split("\n") if ln[:1].isdigit()]
-    off_ids = [o["id"] for o in gate_job["options"] if o["action"] == "沒有啟用"]       # 關掉的領域併成的那一行（gate.OFF；網頁預設只開調度系統時有）
+    off_ids = [o["id"] for o in gate_job["options"] if o.get("off")]          # 關掉的領域那幾行（字跟打開時一樣，程式自己記關著；網頁預設只開調度系統時有）
     dom_ids = [o.split(".")[0] for o in options if "領域的事：" in o and o.split(".")[0] not in off_ids]
     assert dom_ids, "清單上沒有啟用的「領域的事」：例子要交給領域"
-    dom_rows = f"第 {dom_ids[0]} 行" if len(dom_ids) == 1 else f"第 {dom_ids[0]}～{dom_ids[-1]} 行"
-    off_rows = f"；第 {off_ids[0]} 行是關掉的領域併成一行（句子是提示檔寫的，每個領域的說法與管的東西照領域清單）" if off_ids else ""
+    dom_rows = f"第 {dom_ids[0]} 行" if len(dom_ids) == 1 else f"第 {'、'.join(dom_ids)} 行"
+    off_rows = f"；第 {'、'.join(off_ids)} 行是關掉的領域（字跟打開時一樣，挑了由程式回沒有啟用）" if off_ids else ""
     tail = calls[0]["messages"][-1]["content"]
     index = [ln.lstrip("- ") for ln in tail.split("## 先前的東西", 1)[1].split("\n")[1:] if ln.strip()]
     first = json.loads(calls[0]["response"])
@@ -325,7 +325,7 @@ def collect(d, ref, ask, talk=""):
         {"n": 6, "name": "程式核對、給人看", "actor": "程式", "value": "號碼、名字、時間都要在 #1 裡；下面附原文；直接回給人", "link": 7,
          "refs": [(R("agent_core/verification/report_checks.py", "def _problems"), "核對"), (R("agent_core/domain_session/domain_session.py", "def _book_shown"), "附原文")]}]
     matrix = [
-        ("主 session 第一次回覆：挑一種", [f"清單：第一關的每一種一行、領域的事每個啟用的領域一行、關掉的併成一行（這一次 {len(options)} 行）",
+        ("主 session 第一次回覆：挑一種", [f"清單：第一關的每一種一行、領域的事每個領域一行（關掉的也照列，挑了由程式擋；這一次 {len(options)} 行）",
                                      f"目錄：每一節現在幾行，不給內容（這一次「{index[0]}」）",
                                      "人說了〈人問的事〉的認得的字（例：盯、叫我），系統先查到的多一行「手冊有這一件事」（這一次沒有）",
                                      f"不直接給：程式照讀法檔讀系統、照它認名字，查到的放進來（「{look[0]}」）"]),

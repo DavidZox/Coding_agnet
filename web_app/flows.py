@@ -274,6 +274,8 @@ def _gate_go(decision, events, content=None):
         events.append({"channel": "progress", "text": f"🧭 第一關：{picked}{decision['case']}——程式照做、沒有{'再' if picked else ''}叫 AI"})
         for ev in decision.get("events") or []:
             events.append(ev)
+        if decision.get("buttons"):              # 沒有啟用、句子裡的名字是啟用的領域的：下面多一顆「看 <名字> 現在怎樣」（gate._gate_off），等人按
+            events.append({"channel": "gate", "job": decision.get("job"), "text": decision.get("ask"), "buttons": decision["buttons"], "title": "🧭 還是要看這個？"})
         return False
     if decision.get("looked") and decision["case"] != "按鈕":       # 按了按鈕的：同一句剛剛寫過
         events.append({"channel": "progress", "text": f"🔎 {decision['looked']}"})

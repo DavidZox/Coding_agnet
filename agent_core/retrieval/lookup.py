@@ -3,6 +3,7 @@
 - 先查再挑（_gate_look；框架討論紀錄〈先查〉）：AI 看到這一句之前，程式先查這一句裡的名字在各領域現在的名單上是什麼（_gate_roster、roster.py）。先前的東西裡
   沒有的，另外一則接在人說的那一句後面，一個名字一行，只說那是什麼、不寫它的狀態（那是答案，要去查）——原話一字不改、排在前面。沒有名字、名單上沒有、先前的
   東西裡已經有的，什麼都不寫（AI 看到的字跟沒查一樣）。等滿了還讀不到的，接下來幾秒的話不再等。
+  關掉的領域也照查（domain_registry 的 all；使用者第七十六次）：AI 看到的跟全部打開時一字不差，有沒有啟用由第一關的程式擋（gate.py）。
   名字是一個領域的、這一句又說到另一個領域管的東西（各領域 SKILLS.md「管的東西：」那一行；_gate_sides、框架討論紀錄〈再確認〉），多一行寫那是哪裡管的——兩邊各是什麼
   AI 都看得到，照舊從同一張清單挑（格式不變、不多叫）；只挑了另一個領域的，答案下面由程式多一個「看 <名字> 現在怎樣」（_gate_side）。
 - 先前的東西（map_sources）：對話知識拓樸每一個來源現在的每一行——這段對話、檢索清單、背景的追蹤與通知（background_now）、在等的對嗎、記住的事；
@@ -159,10 +160,10 @@ class LookupMixin:
         # （2026-12-23 e4b「<車> 的容器有在跑嗎？」3/3 → 0/3）；交給領域 session 與給人看的照寫（_gone_text）
         lines += [] if sides else ["- " + _g("look_none", **g) for g in job["roster"]["gone"].values()]
         # 名單讀不到也是查到的事實：不寫的話，AI 不知道 S2 是什麼、把「15 號點」當成 15 號那一天，列一排按鈕問人（2026-12-23）
-        down = [n for n in job["roster"]["problems"] if self.domain_registry()["domains"][n]["roster"]]
+        down = [n for n in job["roster"]["problems"] if self.domain_registry()["all"][n]["roster"]]
         unread = absent([w for w in names(said) + roster.numbered(said) if not _FILE.search(w)], "\n".join([prior] + [h["name"] for hs in hits.values() for h in hs])) if down else []
         lines += [_g("look_down", names="、".join(unread), domains=self._roster_labels(down))] if unread else []
-        job["spoken"] = {n: got for n, d in self.domain_registry()["domains"].items() if (got := handbook.spoken(d["asks"], said, {h.get("kind") for h in hits.get(n) or []}))}
+        job["spoken"] = {n: got for n, d in self.domain_registry()["all"].items() if (got := handbook.spoken(d["asks"], said, {h.get("kind") for h in hits.get(n) or []}))}
         lines += [_g("look_ask", words="」「".join(dict.fromkeys(w for w, _ in got)), domain=self._roster_labels([n]), names="〉〈".join(a for _, a in got))
                   for n, got in job["spoken"].items()]                  # 人這樣說就是在要手冊的哪一件事（領域手冊「認得的字」）
         job["look"] = _g("look", lines="\n".join(lines)) if lines else ""
@@ -171,7 +172,7 @@ class LookupMixin:
     def _things_said(self, said):
         """這一句說到每個領域管的哪幾樣東西 → {領域: [字]}（各領域 SKILLS.md「管的東西：」那一行，composite.thing_words；不分大小寫、不管空白）。"""
         flat = "".join(said.split()).casefold()
-        return {n: [w for w in composite.thing_words(d) if "".join(w.split()).casefold() in flat] for n, d in self.domain_registry()["domains"].items()}
+        return {n: [w for w in composite.thing_words(d) if "".join(w.split()).casefold() in flat] for n, d in self.domain_registry()["all"].items()}
 
     def _gate_roster(self, job, said):
         """各領域的名單上有沒有這一句說的名字（roster.py；一句只查一次，記在 job 的 roster）→ {hits: {領域: [{name, what, state}]}, gone: {領域: 清單就是全部的、
@@ -180,7 +181,7 @@ class LookupMixin:
         再對一次（_gate_names）。"""
         if "roster" not in job:
             t0, out, self._gate_listed = time.time(), {"hits": {}, "gone": {}, "have": {}, "problems": {}}, {}
-            reg = self.domain_registry()["domains"]
+            reg = self.domain_registry()["all"]
             for name, d in reg.items():
                 parts, bad = walker.setup(self.base_path, d["roster"]) if d["roster"] else (None, [])
                 until, why = self._roster_quiet.get(name, (0, ""))
@@ -245,7 +246,7 @@ class LookupMixin:
         return hits + [h for h in more if h["name"] not in {x["name"] for x in hits}]
 
     def _roster_labels(self, found):
-        reg = self.domain_registry()["domains"]
+        reg = self.domain_registry()["all"]
         return "、".join(composite.domain_label(reg[n]) for n in found)
 
     def _roster_text(self, hits):
@@ -279,7 +280,7 @@ class LookupMixin:
         if not live:
             return {}
         at, meta = max(live, key=lambda x: x[0])
-        return {"at": at, "domain": next((n for n, d in self.domain_registry()["domains"].items() if meta.get("skill") in d["tools"]), None)}
+        return {"at": at, "domain": next((n for n, d in self.domain_registry()["all"].items() if meta.get("skill") in d["tools"]), None)}
 
     def _told_cited(self, rows):
         """照先前的答照的那幾行（job 的 loaded）→ 那是幾點的 {at, domain}：說過的話跟那一則一樣、背景在追的那幾行是現在的（tracked）；都不會變的是 {}。"""
@@ -287,7 +288,7 @@ class LookupMixin:
         if got:
             return max(got, key=lambda t: t["at"])
         if any(r.get("live") for r in rows):
-            home = next((n for n, d in self.domain_registry()["domains"].items() if any(self.background_spec(t) for t in d["tools"])), None)
+            home = next((n for n, d in self.domain_registry()["all"].items() if any(self.background_spec(t) for t in d["tools"])), None)
             return {"at": time.time(), "domain": home, "tracked": True}
         return {}
 

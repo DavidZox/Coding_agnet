@@ -41,6 +41,8 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 關掉的領域由程式擋（2026-12-24，第七十六次，待辦 #158）：自我測試 `--save-baseline <20261224_200834_phase_check> --only chat_selftest`
+  （主對話 32 → 33：加了 t_eval_off——只開幾個領域時對話評測照開著的判：該交給的都關著要回「沒有啟用」、一部分關著只看開著的那一半並要寫明另一半沒查、全部打開照舊；設計筆記 2.285）。
 - 第一段的準備（2026-12-24，第六十七～七十四次，待辦 #147、#153 與原始文本的分頁）：自我測試 `--save-baseline <20261224_121435_phase_check> --only chat_selftest,gate_selftest,host_selftest`
   （換主機的檢查 6 項第一次有基準：全部好、一次壞一樣只有那一行沒好且附怎麼修、連不到的最多等幾秒、只建紀錄的資料夾、套件沒裝照樣跑完、指令的結束碼；
   主對話 31 → 32：加了 t_texts_page——「原始文本」那一頁照資料夾自己列、照模組分、只給清單上的檔案；第一關 25 → 26：加了 t_domains_on——預設只開 `skills_system/DOMAIN.md`
