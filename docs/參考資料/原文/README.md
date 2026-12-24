@@ -1,7 +1,7 @@
 # 原文：允許轉載的論文
 
 > 授權允許轉載（CC BY 4.0、CC BY-SA 4.0）的論文放一份在這裡，原樣沒改；其他的只留網址（`../README.md`）。這一頁由 `../build_index.py` 照 `../refs.py` 產生。
-> 37 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。
+> 40 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。
 
 | 檔案 | 清單 | 論文 | 作者 | 出處與版本 | 授權 |
 |---|---|---|---|---|---|
@@ -42,3 +42,6 @@
 | [R102_arXiv-2605.26128v1.pdf](R102_arXiv-2605.26128v1.pdf) | [R102](../README.md#R102) | The Constraint Tax: Measuring Validity-Correctness Tradeoffs in Structured Outputs for Small Language Models | Jaideep Ray | [2605.26128v1](https://arxiv.org/abs/2605.26128) | CC BY 4.0 |
 | [R136_arXiv-2411.04468v1.pdf](R136_arXiv-2411.04468v1.pdf) | [R136](../README.md#R136) | Magentic-One: A Generalist Multi-Agent System for Solving Complex Tasks | Adam Fourney, Gagan Bansal, Hussein Mozannar, Cheng Tan, Eduardo Salinas, Erkang Zhu, Friederike Niedtner, Grace Proebsting, Griffin Bassman, Jack Gerrits, Jacob Alber, Peter Chang, Ricky Loynd, Robert West, Victor Dibia, Ahmed Awadallah, Ece Kamar, Rafah Hosn, Saleema Amershi | [2411.04468v1](https://arxiv.org/abs/2411.04468v1) | CC BY 4.0 |
 | [R143_arXiv-2602.08400v1.pdf](R143_arXiv-2602.08400v1.pdf) | [R143](../README.md#R143) | SCOUT-RAG: Scalable and Cost-Efficient Unifying Traversal for Agentic Graph-RAG over Distributed Domains | Longkun Li, Yuanben Zou, Jinghan Wu, Yuqing Wen, Jing Li, Hangwei Qian, Ivor Tsang | [2602.08400v1](https://arxiv.org/abs/2602.08400v1) | CC BY 4.0 |
+| [R147_arXiv-2312.05934v3.pdf](R147_arXiv-2312.05934v3.pdf) | [R147](../README.md#R147) | Fine-Tuning or Retrieval? Comparing Knowledge Injection in LLMs | Oded Ovadia, Menachem Brief, Moshik Mishaeli, Oren Elisha | [2312.05934v3](https://arxiv.org/abs/2312.05934v3) | CC BY 4.0 |
+| [R149_arXiv-2406.08660v2.pdf](R149_arXiv-2406.08660v2.pdf) | [R149](../README.md#R149) | Fine-Tuned 'Small' LLMs (Still) Significantly Outperform Zero-Shot Generative AI Models in Text Classification | Martin Juan José Bucher, Marco Martini | [2406.08660v2](https://arxiv.org/abs/2406.08660v2) | CC BY 4.0 |
+| [R151_arXiv-2512.15943v2.pdf](R151_arXiv-2512.15943v2.pdf) | [R151](../README.md#R151) | Small Language Models for Efficient Agentic Tool Calling: Outperforming Large Models with Targeted Fine-tuning | Polaris Jhandi, Owais Kazi, Shreyas Subramanian, Neel Sendas | [2512.15943v2](https://arxiv.org/abs/2512.15943v2) | CC BY 4.0 |
