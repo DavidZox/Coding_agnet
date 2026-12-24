@@ -1,5 +1,5 @@
 主 session 這一側的交辦（agent_core/main_session/orchestrator.py）：主模型「交辦」之後，程式交回主模型的文字（交辦的報告 report、停在確認關卡 ask_waiting、
-使用者回答之後接著做完 answered、取消 cancelled、依報告回答的說明 answer_hint），擋領域的工具與有骨架的技能（tool_blocked、skill_blocked）、
+使用者回答之後接著做完 answered、取消 cancelled、依報告回答的說明 answer_hint），擋領域的工具與有骨架的技能（tool_blocked、skill_blocked；沒有啟用的領域的 tool_off）、
 這個模型做不穩的問題先問使用者（limit_count_question、等回答 limit_waiting、不照樣查 limit_declined、用完技能的上限 limit_too_big，同一回合再動手 limit_declined_again、再交辦 limit_too_big_again；硬限制第二輪，agent_core/verification/limits.py）、交辦沒過核對的說明（err_*，項目都不是使用者的原話 err_quote、有一段沒放進任何一欄 err_cover；[ERROR] 後面的部分；不是原話的項目、背景與限制由程式拿掉，問句由程式整句放進項目，都不交回）、
 依報告回答時 answers 沒有通過核對的說明（answers_fix、answers_problem、answers_lead、why_*，漏了報告的編號與數字 why_dropped，
 回答的文字寫了存檔的 #編號 why_archive_id，要建議的項目別的項目查到了卻回查不到 why_advice（系統推來的事件附上了已知時 why_advice_known）；
@@ -57,6 +57,9 @@ text 寫回答，not_found 寫原因（照報告寫的說明）；refs 寫報告
 
 <!-- @history_line -->
 {n}. {goal}：{status}
+
+<!-- @tool_off -->
+{tool} 是「{domain}」領域的，那個領域現在沒有啟用：不能用，也不能交辦。下一步：照實跟使用者說這件事要用的領域沒有啟用，不要改用別的方法湊。
 
 <!-- @tool_blocked -->
 {tool} 是「{domain}」領域的工具，不直接用。下一步：在 action 填「交辦」{"task": {"goal": …, "items": […]}}，由領域 session 選領域與技能做完，再把報告交給你。

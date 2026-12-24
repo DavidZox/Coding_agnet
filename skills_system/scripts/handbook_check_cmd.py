@@ -14,6 +14,7 @@ import _api_common as ac  # noqa: E402  說明檔在哪裡（跟 api_query 同�
 from agent_core.background import asked  # noqa: E402
 from agent_core.retrieval import eventdb  # noqa: E402
 from agent_core.common.config import ASKED_JOBS_DIRNAME  # noqa: E402
+from agent_core.common.settings import logs_path  # noqa: E402
 
 CONNECT_SEC = "10"
 STATEMENT_MS = "10000"
@@ -68,7 +69,7 @@ def main(argv, reader=None, root=None):
             os.environ.setdefault("PGOPTIONS", f"-c statement_timeout={STATEMENT_MS}")
             conn = eventdb.connect(cfg)
             reader = asked.Events(conn, cfg)
-        res = asked.run(ac.SKILLS_DIR, p["who"], reader, root or os.path.join(_PROJECT_ROOT, "logs", ASKED_JOBS_DIRNAME))
+        res = asked.run(ac.SKILLS_DIR, p["who"], reader, root or logs_path(_PROJECT_ROOT, ASKED_JOBS_DIRNAME))
     except Exception as e:      # noqa: BLE001  連不上、查詢出錯：照原因說
         msg = " ".join(str(e).split())[:300]
         return (f"[ERROR] 讀不到「{p['service']}」的事件資料庫：{type(e).__name__}: {msg}。下一步：把這個原因照實告訴使用者"

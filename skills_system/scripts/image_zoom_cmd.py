@@ -22,7 +22,7 @@ import _path_common as pc  # noqa: E402
 
 ZOOM_MODEL = "gemma4:26b"        # 沒設 VISION_MODEL 時用的視覺模型：切塊放大量過 e4b 只有 26b 的三到五成（設計筆記 2.131）；image_inspect、附圖的提取照舊
 TIMEOUT_SECONDS = 300            # 整個技能（每一次呼叫的逾時照剩下的時間給）；必須低於 Agent_Runner.TOOL_EXEC_TIMEOUT (600)
-JOBS = os.path.join(_PROJECT_ROOT, "logs", "image_zoom_jobs")
+JOBS = pc.harness_logs_dir("image_zoom_jobs")
 USAGE = ("用法: scripts/image_zoom_cmd.py <影像檔> \"<問題>\" [--find 種類,種類]\n"
          "  影像檔：PNG／JPEG／WebP／BMP／GIF（相對於目前工作目錄或絕對路徑，可用 ~）；site_map 的局部圖（旁邊有同名的 .json）換成地圖座標\n"
          "  問題：要在圖上找什麼、看清楚什麼\n"

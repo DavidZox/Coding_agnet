@@ -24,11 +24,14 @@ def main():
     with open(sc_path, encoding="utf-8") as f:
         sc = json.load(f)
     from agent_core.main_session.agent import SkillAgent
+    from agent_core.common.config import DOMAINS_ALL
     from agent_core.common.protocol import action_text, program_message, tool_result_message
     from evals import domain_calls
     from agent_core.common.turn import _content_for_context, after_turn_compression
 
     agent = SkillAgent(model=os.environ.get("EVAL_MODEL", "gemma4:26b"))
+    agent.domains_on = agent.domains_on or DOMAINS_ALL     # 沒有設 AGENT_DOMAINS_ON 就全部打開：基準是全部打開量的（容器、檔案的情境）；
+    #                                                        要量只開幾個的，跑之前設那個環境變數，或情境的 state 寫 domains_on（待辦 #153）
     agent.reset_conversation()
     fs_root = os.environ["OPS_FS_ROOT"]
     agent.current_cwd = fs_root

@@ -328,6 +328,7 @@ def make_env():
 def main():
     tmp = make_env()
     os.environ["AGENT_PERF_LOG"] = "0"
+    os.environ["AGENT_DOMAINS_ON"] = "all"      # 這裡測交辦與領域 session 的通用做法（好幾個領域）：全部打開；預設由 evals/gate/selftest.py 的 t_domains_on 測（待辦 #153）
     # 工具結果的存檔平常只留最近 200 份（TOOL_RESULTS_KEEP）：測試放的舊存檔（t_stale_refs）在存檔多了之後會先被清掉；這裡不測這一條
     os.environ["AGENT_TOOL_RESULTS_KEEP"] = "100000"
     sys.path.insert(0, tmp)

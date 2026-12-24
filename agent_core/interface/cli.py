@@ -13,6 +13,7 @@ from ..common.config import (
 from ..main_session.gate import BUTTONS as GATE_BUTTONS, PROGRAM as GATE_PROGRAM
 from ..common.protocol import is_exempt_result, program_message, tool_result_message
 from ..common.stopping import ModelDown
+from ..common.settings import LOGS_DIRNAME
 from ..common.turn import (_append_discarded_tool_result, _content_for_context, after_turn_compression, context_kind, listing_raw,
                            oversized_notice)
 
@@ -48,7 +49,7 @@ def direct_cli(agent, user_msg):
         out = agent.run_direct(user_msg, approved=True, after=out["job"])
     print(f"\n🛠️ /{out['name']}：\n{'-'*30}\n{out['text']}\n{'-'*30}")
     if out.get("result_file"):
-        print(f"📄 已存檔 #{out['result_id']}（logs/{TOOL_RESULTS_DIRNAME}/{out['result_file']}）")
+        print(f"📄 已存檔 #{out['result_id']}（{LOGS_DIRNAME}/{TOOL_RESULTS_DIRNAME}/{out['result_file']}）")
     for c in out.get("candidates") or []:
         print(f"  候選：{c['fill']}")
     return True
@@ -117,7 +118,7 @@ def main():
                 agent.total_tool_tokens += tool_tokens
                 print(f"\n🚀 系統回傳:\n{'-'*30}\n{result}\n{'-'*30}")
                 if agent.last_result_file:
-                    print(f"📄 已存檔 #{agent.last_result_id}（logs/{TOOL_RESULTS_DIRNAME}/{agent.last_result_file}）；"
+                    print(f"📄 已存檔 #{agent.last_result_id}（{LOGS_DIRNAME}/{TOOL_RESULTS_DIRNAME}/{agent.last_result_file}）；"
                           f"之後可用 result_grep {agent.last_result_id} <關鍵字> 回查")
                 print(f"🧰 Tool Tokens: {tool_tokens}")
                 if (tool_tokens > TOOL_RESULT_TOKEN_THRESHOLD and not is_exempt_result(result, tool_tokens)
@@ -308,6 +309,9 @@ def main():
                     note = agent.memory_note()   # 這一句說到的東西，使用者請它記住過的
                     if note:
                         print(f"📌 {note}")
+                    off = agent.off_note()       # 也說到沒有啟用的領域：那一部分沒有查
+                    if off:
+                        print(f"📌 {off}")
                 agent.case_end()                 # 一句話一份（cases.py）：這一句（或按了按鈕接著做的那一段）做完了，記一行
                 ran = True
                 if not decision.get("buttons"):

@@ -21,6 +21,7 @@ import time
 from . import composite, edg, skill_spec
 from ..common import prompt_files
 from ..common.config import DIRECT_HEAD_LINES, DIRECT_JOBS_DIRNAME
+from ..common.settings import logs_path
 from ..records.jobstore import JobStore
 from ..common.turn import _content_for_context
 
@@ -99,8 +100,9 @@ class DirectMixin:
                     bg = None
                 out[fname[:-3]] = ("background" if bg else "tool", text)
         reg = self.domain_registry()
+        every = {**reg["domains"], **reg["off"]}         # 「/」是人直接叫的：關掉的領域照舊可以用
         for name, domain in reg["skills"].items():
-            out.setdefault(name, ("composite", (reg["domains"][domain], reg["domains"][domain]["skills"][name])))
+            out.setdefault(name, ("composite", (every[domain], every[domain]["skills"][name])))
         return out
 
     def direct_catalog(self):
@@ -118,7 +120,7 @@ class DirectMixin:
             if name in seen:
                 continue
             if kind == "composite":
-                domain = reg["domains"][reg["skills"][name]]
+                domain = {**reg["domains"], **reg["off"]}[reg["skills"][name]]
                 out.append({"name": name, "kind": kind, "group": f"{composite.domain_label(domain)}（有骨架的技能）",
                             "description": domain["catalog"].get(name, ""), "usage": self._usage(name, kind, spec)})
             else:
@@ -156,7 +158,7 @@ class DirectMixin:
             return None
         name, rest = got
         t0 = time.monotonic()
-        store = JobStore(os.path.join(self.script_dir, "logs", DIRECT_JOBS_DIRNAME))
+        store = JobStore(logs_path(self.script_dir, DIRECT_JOBS_DIRNAME))
         job = {"id": store.new_id(), "at": time.time(), "said": text.strip(), "skill": name, "args": rest, "approved": approved, "after": after}
         specs = self._direct_specs()
         kind, spec = specs.get(name, (None, None))
@@ -181,7 +183,7 @@ class DirectMixin:
 
     def direct_denied(self, jid):
         """人按了拒絕（確認關卡問的那一筆）：記在那一筆（沒有執行）。"""
-        store = JobStore(os.path.join(self.script_dir, "logs", DIRECT_JOBS_DIRNAME))
+        store = JobStore(logs_path(self.script_dir, DIRECT_JOBS_DIRNAME))
         job = store.load(jid)
         if job:
             job["guard"] = dict(job.get("guard") or {}, approved=False)

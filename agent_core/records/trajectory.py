@@ -4,6 +4,7 @@ import os
 import re
 import time
 from ..common.config import TRAJECTORY_LOG, TRAJECTORY_OUTPUT_HEAD
+from ..common.settings import logs_path
 
 
 class TrajectoryMixin:
@@ -92,7 +93,7 @@ class TrajectoryMixin:
     def _append_trajectory_log(self, record):
         """追加到 logs/trajectory.jsonl（跨 session 的稽核記錄；寫不進去不影響主流程）。"""
         try:
-            log_dir = os.path.join(self.script_dir, "logs")
+            log_dir = logs_path(self.script_dir)
             os.makedirs(log_dir, exist_ok=True)
             with open(os.path.join(log_dir, TRAJECTORY_LOG), "a", encoding="utf-8") as f:
                 f.write(json.dumps({"session": self.session_id, **record}, ensure_ascii=False) + "\n")

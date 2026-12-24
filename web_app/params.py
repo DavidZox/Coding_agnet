@@ -3,20 +3,25 @@ GET /api/settings → view()；POST /api/settings {鍵: 值} → update()（跟�
 
 - 出廠預設從 config.FACTORY 來（config.py 讀環境變數的時候記下來的），這裡只寫給人看的：名稱、單位、範圍、一句說明它管什麼。
 - 「連線」那一組從每個領域的讀法檔（*.service.json）來：裡面寫了 env、default、how、label 的都是一個可以調的位址——新的領域放一份讀法檔就會出現。
-- 對話用的模型、先想再答、自動接續改了馬上生效；其他的重新啟動之後才用新的值（POST /api/restart）。"""
+- 「啟用的領域」從領域的清單（DOMAIN.md）來：每個領域一顆、「全部」一顆；出廠預設是 DOMAIN.md 的〈預設啟用〉（orchestrator.on_names）——新的領域列進清單就會出現。
+- 對話用的模型、先想再答、自動接續、啟用的領域改了馬上生效；其他的重新啟動之後才用新的值（POST /api/restart）。"""
 import json
 import os
 import re
 
 from vision.inference import FACTORY_MODEL as VISION_FACTORY
 from agent_core.common import settings
-from agent_core.common.config import FACTORY
+from agent_core.common.settings import LOGS_DIRNAME
+from agent_core.common.config import CASES_DIRNAME, DOMAIN_JOBS_DIRNAME, DOMAINS_ALL, EXTRACT_JOBS_DIRNAME, FACTORY, GATE_JOBS_DIRNAME, OLLAMA_DEFAULT
 from agent_core.common.model_caps import supports_thinking
+from agent_core.execution import composite
+from agent_core.main_session import orchestrator
 from skills_system.scripts._api_common import service_files
 from .state import agent, state
 
 SAME = "跟對話用的同一個"
-# 每一頁：[(標題, 一句話, [(鍵, 名稱, 哪一種, {unit, min, max, empty}, 說明)])]。哪一種：model（從 Ollama 有的挑）、switch（開關）、int、float、text
+# 每一頁：[(標題, 一句話, [(鍵, 名稱, 哪一種, {unit, min, max, empty}, 說明)])]。哪一種：model（從 Ollama 有的挑）、switch（開關）、int、float、text、
+# domains（啟用的領域：每個領域一顆，_domains 組）
 PAGES = {
     "models": [
         ("用哪個模型", "對話用的模型與「先想再答」換了馬上生效，其他的重新啟動之後才用新的。", [
@@ -54,23 +59,46 @@ PAGES = {
             ("AGENT_TRACK_SHOW_DONE_SEC", "做完的在網頁上再留多久", "int", {"unit": "秒", "min": 60, "max": 86400}, "之後只在紀錄裡找得到。"),
             ("AGENT_BACKGROUND_NOTICES", "讓 AI 知道最近幾則通知", "int", {"unit": "則", "min": 1, "max": 10}, "你問「剛剛那個怎麼了」時，它看得到最近的這幾則。"),
         ]),
-        ("紀錄留多久", "每一句問答（logs/cases/）不會刪；這裡是過程的紀錄，超過時刪最舊的。", [
+        ("紀錄留多久", f"每一句問答（{LOGS_DIRNAME}/{CASES_DIRNAME}/）不會刪；這裡是過程的紀錄，超過時刪最舊的。", [
             ("AGENT_TOOL_RESULTS_KEEP", "查到的結果留幾份", "int", {"unit": "份", "min": 20, "max": 5000}, "右側的「#編號」就是它；刪掉的那幾份就不能再打開。"),
             ("AGENT_TOOL_RESULTS_MAX_MB", "查到的結果最多占多少", "float", {"unit": "MB", "min": 5, "max": 5000}, "跟上面那個，先到的算。"),
             ("AGENT_CONVERSATION_SEGMENTS_KEEP", "整理掉的對話原文留幾段", "int", {"unit": "段", "min": 10, "max": 5000}, "你問「之前說過的」時，從這裡找回來。"),
-            ("AGENT_GATE_JOBS_KEEP", "每一句怎麼判斷的留幾份", "int", {"unit": "份", "min": 50, "max": 20000}, "logs/gate_jobs/：先查到什麼、列了哪些給 AI、它選了哪一個、為什麼。"),
-            ("AGENT_DOMAIN_JOBS_KEEP", "每一次怎麼查的留幾份", "int", {"unit": "份", "min": 50, "max": 20000}, "logs/domain_jobs/：照手冊哪一節、用了哪些技能、每一步拿到什麼。"),
-            ("AGENT_EXTRACT_JOBS_KEEP", "挑重點的過程留幾份", "int", {"unit": "份", "min": 50, "max": 20000}, "logs/extract_jobs/：每一段讀了什麼、挑了什麼。"),
+            ("AGENT_GATE_JOBS_KEEP", "每一句怎麼判斷的留幾份", "int", {"unit": "份", "min": 50, "max": 20000}, f"{LOGS_DIRNAME}/{GATE_JOBS_DIRNAME}/：先查到什麼、列了哪些給 AI、它選了哪一個、為什麼。"),
+            ("AGENT_DOMAIN_JOBS_KEEP", "每一次怎麼查的留幾份", "int", {"unit": "份", "min": 50, "max": 20000}, f"{LOGS_DIRNAME}/{DOMAIN_JOBS_DIRNAME}/：照手冊哪一節、用了哪些技能、每一步拿到什麼。"),
+            ("AGENT_EXTRACT_JOBS_KEEP", "挑重點的過程留幾份", "int", {"unit": "份", "min": 50, "max": 20000}, f"{LOGS_DIRNAME}/{EXTRACT_JOBS_DIRNAME}/：每一段讀了什麼、挑了什麼。"),
         ]),
     ],
 }
 SMALLER = (("AGENT_SOFT_RATIO", "AGENT_HARD_RATIO"), ("AGENT_TRACK_TICK_SEC", "AGENT_LIVE_STALE_SEC"))     # 前一個要比後一個小
 OLLAMA = ("OLLAMA_HOST", "Ollama 的位址", "text", {}, "跑模型的程式在哪裡；這台自己跑就不用改。")
+DOMAINS = ("AGENT_DOMAINS_ON", "啟用的領域", "domains")
 NOW = {      # 馬上生效的：現在用的值、怎麼換
     "WEB_CONSOLE_MODEL": (lambda: agent.model, agent.set_main_model),
     "AGENT_MAIN_THINK": (lambda: _text(bool(agent.main_think)), lambda v: setattr(agent, "main_think", v == "on")),
     "AGENT_AUTO": (lambda: _text(bool(state["auto_mode"])), lambda v: state.update(auto_mode=v == "on")),
+    DOMAINS[0]: (lambda: _on(agent.domains_on), lambda v: setattr(agent, "domains_on", v)),
 }
+
+
+def _registry():
+    """領域的清單（全部，DOMAIN.md 的順序；還沒照啟用的分開）。"""
+    return orchestrator.load_registry(agent.base_path, agent.tools_dir)
+
+
+def _on(text, reg=None):
+    """設定的字 → 統一的寫法（空的照〈預設啟用〉、全部是 DOMAINS_ALL、其他照清單的順序用逗號接），才比得出改過沒。"""
+    reg = reg or _registry()
+    return orchestrator.on_text(reg, orchestrator.on_names(reg, text))
+
+
+def _domains():
+    """〈啟用的領域〉那一組：[(標題, 一句話, [(鍵, 名稱, domains, {choices}, 說明, 出廠預設)])]。"""
+    reg = _registry()
+    choices = [{"name": n, "label": composite.domain_label(d)} for n, d in reg["domains"].items()]
+    helps = ("關掉的領域：問到它管的東西，程式直接回「沒有啟用」——不先查它的名單、不交給 AI 去查；網頁打「/」直接叫技能照舊可以用。"
+             "出廠預設寫在領域的清單（skills_system/DOMAIN.md 的〈預設啟用〉）；現在先把調度系統做穩，所以只開它。")
+    return [("啟用的領域", "按一下打開或關掉，「全部」全部打開；按「儲存變更」馬上生效，不用重新啟動。",
+             [(*DOMAINS, {"choices": choices}, helps, _on("", reg))])]
 
 
 def available_models():
@@ -106,10 +134,11 @@ def _links():
 
 def _table():
     """這兩頁的全部 → {頁: [(標題, 一句話, [(鍵, 名稱, 哪一種, 選項, 說明, 出廠預設)])]}。"""
-    factory = {**{k: _text(v) for k, v in FACTORY.items()}, "VISION_MODEL": VISION_FACTORY, OLLAMA[0]: "http://127.0.0.1:11434"}
+    factory = {**{k: _text(v) for k, v in FACTORY.items()}, "VISION_MODEL": VISION_FACTORY, OLLAMA[0]: OLLAMA_DEFAULT}
     pages = {page: [(title, note, [(*row, factory[row[0]]) for row in rows]) for title, note, rows in groups] for page, groups in PAGES.items()}
     pages["params"].insert(0, ("連線", "換一台主機、或系統的位址不同時改這裡；帳號密碼不放這裡（資料庫的密碼在 ~/.pgpass）。",
                                _links() + [(*OLLAMA, factory[OLLAMA[0]])]))
+    pages["params"][:0] = _domains()
     return pages
 
 
@@ -123,6 +152,8 @@ def _same(row, text):
     """一個值統一寫法（3.0 跟 3 一樣、1 跟 on 一樣），才比得出改過沒；看不懂的照原樣。"""
     if row[2] == "switch":
         return "on" if text.lower() in ("on", "1", "true", "yes") else "off"
+    if row[2] == "domains":
+        return _on(text)
     if row[2] in ("int", "float"):
         try:
             return _text((int if row[2] == "int" else float)(text))
@@ -147,6 +178,12 @@ def _checked(row, value):
     text = _text(value) if isinstance(value, (bool, float)) else str(value).strip()
     if kind == "switch" and text not in ("on", "off"):
         raise ValueError(f"「{name}」只能是開或關")
+    if kind == "domains":
+        known = [c["name"] for c in opts["choices"]]
+        names = known if text == DOMAINS_ALL else [x.strip() for x in text.split(",") if x.strip()]
+        wrong = [x for x in names if x not in known]
+        if wrong or not names:
+            raise ValueError(f"「{name}」" + (f"沒有 {'、'.join(wrong)} 這個領域（有：{'、'.join(known)}）" if wrong else "至少要開一個"))
     if kind in ("int", "float"):
         try:
             number = (int if kind == "int" else float)(text)
@@ -206,4 +243,7 @@ def update(data):
 
 
 def _said(row, value):
+    if row[2] == "domains":
+        names = orchestrator.on_names(_registry(), value)
+        return "全部" if value == DOMAINS_ALL else "、".join(c["label"] for c in row[3]["choices"] if c["name"] in names)
     return {"on": "開", "off": "關"}[value] if row[2] == "switch" else (value or row[3]["empty"]) + (f" {row[3]['unit']}" if "unit" in row[3] else "")

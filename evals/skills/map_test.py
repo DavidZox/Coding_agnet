@@ -179,7 +179,7 @@ def t_site_map_report():
                      "- 單行道 4→31", "沿著路線量兩側障礙的距離"):
             assert want in out, (want, out[:3000])
         png = out.splitlines()[-1].rsplit("：", 1)[-1]
-        assert png.endswith(".png") and os.path.isfile(png) and os.sep + os.path.join("logs", "site_map") in png, out.splitlines()[-1]
+        assert png.endswith(".png") and os.path.isfile(png) and os.path.dirname(png) == _module().logs_path(_module()._PROJECT_ROOT, "site_map"), out.splitlines()[-1]
         os.remove(png)
 
 

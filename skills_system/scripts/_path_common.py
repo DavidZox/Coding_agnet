@@ -1,5 +1,5 @@
 """本機路徑的共用層：list_dir（ls）、search_text（grep）、find_file、code_ast_reader、change_dir（cd）、view_file（cat）、
-csv_query、file_ops、image_inspect 共用。只用標準庫。
+csv_query、file_ops、image_inspect 共用。只用標準庫（harness_logs_dir 用到時才讀 harness 的 agent_core/common/settings.py）。
 
 1. resolve()：把模型給的路徑換成絕對路徑（`~`、`$HOME` 展開；相對路徑相對於目前的工作目錄＝harness 的 cwd），檢查存在、
    種類（目錄／檔案）與權限，錯誤訊息一律是「[ERROR] 原因。下一步：…」。
@@ -11,7 +11,8 @@ csv_query、file_ops、image_inspect 共用。只用標準庫。
    找不到路徑的錯誤把它帶在 ToolError 的 near（收據記成 near：低階執行器的第 1 級照它判斷，好幾個候選時不替上一層選）。
 3. DEFAULT_EXCLUDES：search_text、find_file 預設略過的目錄（ROS 2 Workspace 的 build／install／log、.git、虛擬環境…）。
 4. newest_line()：「最新修改：A（時間）；其次：B、C」（list_dir、find_file 共用；數值由腳本算、模型照抄）。
-5. harness_logs_dir()：技能要寫的檔案（file_ops 的備份、stt_engine 的辨識結果）一律放 harness 的 logs/，不寫進使用者的目錄。
+5. harness_logs_dir()：技能要寫的檔案（file_ops 的備份、stt_engine 的辨識結果、image_zoom 的過程）一律放 harness 的 logs/，不寫進使用者的目錄；
+   這個資料夾的名字只寫在 agent_core/common/settings.py（logs_path）。
 6. 錯誤是 _receipt_common.ToolError（就是 str，另外帶收據用的種類）：找不到、種類不對、失效的連結＝args（換路徑就好），
    沒有權限＝env（換參數修不好）。
 7. path_glob()、include_ok()：名稱的寫法含 / 時比對整個路徑（不分大小寫）。find_file 的名稱關鍵字與 search_text、code_defs 的
@@ -41,8 +42,13 @@ _NOUN = {"dir": "目錄", "file": "檔案", "any": "路徑"}
 
 def harness_logs_dir(*sub):
     """<harness>/logs/<sub>（不建立）。HARNESS_LOGS_DIR 只給測試用（evals/skills 在臨時目錄跑，不碰正式的 logs/）。"""
-    root = (os.environ.get("HARNESS_LOGS_DIR") or "").strip() or os.path.join(HARNESS_ROOT, "logs")
-    return os.path.join(root, *sub)
+    root = (os.environ.get("HARNESS_LOGS_DIR") or "").strip()
+    if root:
+        return os.path.join(root, *sub)
+    if HARNESS_ROOT not in sys.path:
+        sys.path.append(HARNESS_ROOT)
+    from agent_core.common.settings import logs_path
+    return logs_path(HARNESS_ROOT, *sub)
 
 
 def expand(path):

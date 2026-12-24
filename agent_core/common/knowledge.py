@@ -4,17 +4,23 @@
 - 內文：一件一節（`## 名稱`），每一節幾行「- 標籤：內容」；標籤是哪幾個由每一種文件自己定，寫錯的指出哪一節。需要時一張表（`|` 開頭的列）。
 - `# ` 開頭的節是給人看的（寫法），程式不讀。
 - 放在哪裡（files）：一個領域一個資料夾（skills_system/<領域>/），檔名固定（config 的 HANDBOOK_NAME、MAP_NAME、FLOWS_NAME），程式在每個領域的資料夾
-  找同一個檔名；新的領域放一樣的檔名就讀得到（使用者 2026-12-22 同意集中：框架討論紀錄〈領域手冊〉）。
+  找同一個檔名；新的領域放一樣的檔名就讀得到（使用者 2026-12-22 同意集中：框架討論紀錄〈領域手冊〉）。主 session 的對話手冊與拓樸也是這樣放
+  （skills_system/<CONVERSATION_DIRNAME>/，待辦 #151），但它不是領域，files 不看那個資料夾。
 這裡只有讀；每一種文件自己的標籤與核對寫在它自己的模組。
 """
 import glob
 import os
 
+from .config import CONVERSATION_DIRNAME
+
 
 def files(base, name):
-    """每個領域的資料夾裡叫 name 的那一份 → [(「<領域>/<name>」：寫錯時指出是哪一份, 原文)]，照領域的名稱排；沒有這一份的領域就沒有。"""
+    """每個領域的資料夾裡叫 name 的那一份 → [(「<領域>/<name>」：寫錯時指出是哪一份, 原文)]，照領域的名稱排；沒有這一份的領域就沒有。
+    主 session 的資料夾（CONVERSATION_DIRNAME）不是領域，不算。"""
     out = []
     for path in sorted(glob.glob(os.path.join(base, "*", name))):
+        if os.path.basename(os.path.dirname(path)) == CONVERSATION_DIRNAME:
+            continue
         with open(path, encoding="utf-8") as f:
             out.append((f"{os.path.basename(os.path.dirname(path))}/{name}", f.read()))
     return out

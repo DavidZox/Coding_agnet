@@ -463,7 +463,7 @@ def label(s, x, y, w, say, align=PP_ALIGN.LEFT, color=T.TEXT_2):
 
 
 def spot(files):
-    """一包文件放在哪：一份寫檔名；短的寫檔名；同名的寫「*/名字」；其他寫資料夾與份數。"""
+    """一包文件放在哪：一份寫檔名；短的寫檔名；同名的寫「*/名字」；其他寫資料夾與份數（最上層的寫檔名，不寫一個「/」）。"""
     fs = [f.split("/", 1)[1] if f.startswith(("prompts/", "skills_system/")) else f for f in files]
     names = "、".join(fs)
     if len(fs) == 1 or len(names) <= 22:
@@ -471,7 +471,7 @@ def spot(files):
     base = {os.path.basename(f) for f in fs}
     if len(base) == 1:
         return f"*/{base.pop()}：{len(fs)} 份"
-    return "、".join(dict.fromkeys(os.path.dirname(f) + "/" for f in fs)) + f"：{len(fs)} 份"
+    return "、".join(dict.fromkeys(os.path.dirname(f) + "/" if "/" in f else f for f in fs)) + f"：{len(fs)} 份"
 
 
 def flow(s, a, b, say):

@@ -1,8 +1,8 @@
 {
  "chat_selftest": {
-  "label": "網頁改成調度系統的樣子：改過的設定、模型與系統參數兩頁（t_settings、t_settings_page）（2026-12-23）",
-  "passed": 31,
-  "total": 31
+  "label": "第一段的準備：換主機的檢查、原始文本的分頁、啟用的領域（待辦 #147、#153）（2026-12-24）",
+  "passed": 32,
+  "total": 32
  },
  "containers_sandbox": {
   "label": "列執行中的容器時第一行說另外有哪幾個停著（待辦 #119；技能 +1：t_list_not_running）（2026-12-22）",
@@ -25,14 +25,19 @@
   "total": 22
  },
  "gate_selftest": {
-  "label": "錨點、請它記住的事、第一關只給有關的挑（2026-12-24）",
-  "passed": 25,
-  "total": 25
+  "label": "第一段的準備：換主機的檢查、原始文本的分頁、啟用的領域（待辦 #147、#153）（2026-12-24）",
+  "passed": 26,
+  "total": 26
+ },
+ "host_selftest": {
+  "label": "第一段的準備：換主機的檢查、原始文本的分頁、啟用的領域（待辦 #147、#153）（2026-12-24）",
+  "passed": 6,
+  "total": 6
  },
  "integrity": {
-  "label": "一個模組一個資料夾（第六十六次）（2026-12-24）",
-  "passed": 20,
-  "total": 20
+  "label": "logs 的路徑只寫一個地方、主 session 的手冊與拓樸跟領域一樣放（待辦 #151）（2026-12-24）",
+  "passed": 21,
+  "total": 21
  },
  "ops_selftest": {
   "label": "評測 worker 的可用範圍（t_worker_fs_root）、沒回應的寫法補「收不到」「publisher 0 個」（2026-12-03）",

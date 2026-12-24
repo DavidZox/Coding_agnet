@@ -41,6 +41,7 @@ OFFLINE = [("skills", "技能自我測試", ["evals/skills/selftest.py"]),
            ("domain_selftest", "交辦與領域 session 的自我測試（交辦一節（不寫領域的名稱）、交辦的原話、擋領域的工具與領域的名稱、選領域與技能清單、參數表單（路徑只留原文的名稱）、有骨架的技能與回退、"
                                "程式算的彙整、狀態與上限、確認關卡、提煉、依報告回答的核對與完整性）", ["evals/domain/selftest.py"]),
            ("rmf_sim_selftest", "模擬調度系統的自我測試（劇本用的純邏輯：地圖與名冊、挑站、工作包、等車、資料區不匯出金鑰）", ["evals/rmf_sim/selftest.py"]),
+           ("host_selftest", "換主機的檢查的自我測試（全部好；一次壞一樣只有那一行沒好、附怎麼修；連不到的最多等幾秒；只建紀錄的資料夾；套件沒裝照樣跑完；指令的結束碼）", ["evals/host/selftest.py"]),
            ("integrity", "評測的完整性（模型會讀的文字沒有評測世界的名稱）", ["evals/integrity/selftest.py"])]
 CHAT_SCENARIOS = ("fleet_battery,fleet_followup,followup_in_context,cross_session_recall,compare_two_archives,count_from_script,"
                   "current_state_rerun,memory_stale_state,error_recovery,guard_restart,containers_basic")

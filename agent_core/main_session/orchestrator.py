@@ -5,6 +5,8 @@
    主 session 的 system prompt 多一節「交辦」（domain_block）：怎麼交辦，與每個領域一行（標題、說明的第一句），讓主模型知道哪些事要交辦。
    領域的工具（共用的以外）從主 session 的技能索引拿掉（skills_index_text），主模型直接叫的時候程式擋下來（domain_gate；有骨架的技能的
    名稱也擋）；領域 session 裡只能用它選的領域的工具與共用的工具（agent._sub_allowed）。規格有問題的領域不列、它的工具也不擋，問題放進通知。
+   啟用的領域（with_on；設定 AGENT_DOMAINS_ON，空的照 DOMAIN.md 的〈預設啟用〉）：清單、交辦、第一關、先查名單、領域 session 都只看啟用的（domains）；
+   關掉的另外放（off）——第一關併成一行（gate.py），它的工具照舊擋（hidden、skills 涵蓋全部），主模型叫了回「沒有啟用」（tool_off）。
 2. **交辦**（run_task，F1）：主模型在 action 填 {"task": {"goal", "background", "constraints", "items"}}——子目標、使用者說明的背景、要求的
    限制與要回答的項目，不指定領域；每一筆 {quote}：一字不改地抄使用者的原話（這段對話裡使用者說過的任何一則，_user_words；框架討論紀錄
    第 6 輪的 B、第 27 輪：關鍵資訊由程式原樣帶著走，領域 session 照原話判斷項目的意思；背景與限制是第 32 輪的 U1，只用來理解）。
@@ -31,11 +33,12 @@ from ..execution import composite
 from ..domain_session import domain_session
 from ..common import prompt_files
 from ..common.protocol import answers_text, no_answer, parse_agent_reply
-from ..common.config import DOMAIN_INDEX_NAME, DOMAIN_ITEM_TRIES, DOMAIN_ITEMS_MAX, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESULT_HEAD
+from ..common.config import DOMAIN_INDEX_NAME, DOMAIN_ITEM_TRIES, DOMAIN_ITEMS_MAX, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESULT_HEAD, DOMAINS_ALL
 
 _ENTRY = re.compile(r"^- \[([A-Za-z0-9_]+)\]\(([^)]+)\)")
 _INDEX_LINE = re.compile(r"^- \[([A-Za-z0-9_]+)\]\(tools/[^)]+\)")
 _YES = ("y", "yes", "是", "好", "同意", "可以", "1")
+ON_SECTION = "預設啟用"          # DOMAIN.md 的那一節：網頁沒改過時啟用的領域（with_on）
 
 
 def _d(key, /, **fields):
@@ -134,9 +137,10 @@ def _spans(text, quotes):
 
 def load_registry(base_path, tools_dir):
     """DOMAIN.md → {"domains": {名稱: composite.load_domain 的結果}, "shared": [工具], "hidden": {工具: 領域}, "skills": {有骨架的技能: 領域},
-    "problems": [...], "ask_problems": [...]}。沒有 DOMAIN.md＝沒有領域（主對話照舊）；規格有問題的領域不列，它的工具也不擋；手冊「人問的事」寫錯的（ask_problems）領域照列、
-    那幾句照沒有手冊的方式做。"""
-    out = {"domains": {}, "shared": [], "hidden": {}, "skills": {}, "problems": [], "ask_problems": []}
+    "problems": [...], "ask_problems": [...], "default_on": 〈預設啟用〉的領域（沒有那一節是 None＝全部）, "on_problems": 〈預設啟用〉寫了〈領域〉裡沒有的名字
+    （那幾行不算）}。沒有 DOMAIN.md＝沒有領域（主對話照舊）；
+    規格有問題的領域不列，它的工具也不擋；手冊「人問的事」寫錯的（ask_problems）領域照列、那幾句照沒有手冊的方式做。"""
+    out = {"domains": {}, "shared": [], "hidden": {}, "skills": {}, "problems": [], "ask_problems": [], "default_on": None, "on_problems": []}
     try:
         with open(os.path.join(base_path, DOMAIN_INDEX_NAME), encoding="utf-8") as f:
             lines = f.read().split("\n")
@@ -146,8 +150,11 @@ def load_registry(base_path, tools_dir):
     for ln in lines:
         if ln.startswith("## "):
             section = ln[3:].strip()
-        elif (m := _ENTRY.match(ln)) and section in ("領域", "共用的工具"):
-            (names if section == "領域" else out["shared"]).append(m.group(1))
+            if section == ON_SECTION:
+                out["default_on"] = []
+        elif (m := _ENTRY.match(ln)) and section in ("領域", "共用的工具", ON_SECTION):
+            {"領域": names, "共用的工具": out["shared"], ON_SECTION: out["default_on"]}[section].append(m.group(1))
+    out["on_problems"] = [n for n in out["default_on"] or [] if n not in names]
     for name in names:
         d = composite.load_domain(base_path, tools_dir, name)
         if d["problems"]:
@@ -163,6 +170,28 @@ def load_registry(base_path, tools_dir):
     return out
 
 
+def on_names(reg, on):
+    """啟用的領域的名稱（DOMAIN.md 的順序）。on：設定 AGENT_DOMAINS_ON 的字——空的照〈預設啟用〉（沒有那一節＝全部）、DOMAINS_ALL 是全部、
+    其他是逗號隔開的名稱（不在清單上的不算）。"""
+    on = (on or "").strip()
+    if on == DOMAINS_ALL or not on and reg["default_on"] is None:
+        return list(reg["domains"])
+    picked = set(reg["default_on"]) if not on else {x.strip() for x in on.split(",")}
+    return [n for n in reg["domains"] if n in picked]
+
+
+def on_text(reg, names):
+    """存進設定的寫法：全部是 DOMAINS_ALL，其他照 DOMAIN.md 的順序用逗號接（網頁的〈啟用的領域〉比對、存的都用這個）。"""
+    names = [n for n in reg["domains"] if n in set(names)]
+    return DOMAINS_ALL if names == list(reg["domains"]) else ",".join(names)
+
+
+def with_on(reg, on):
+    """load_registry 的結果照設定分開：domains 只留啟用的，off 是關掉的（都照 DOMAIN.md 的順序）；hidden、skills 照舊涵蓋全部（關掉的工具也不給主 session 直接用）。"""
+    names = set(on_names(reg, on))
+    return {**reg, "domains": {n: d for n, d in reg["domains"].items() if n in names}, "off": {n: d for n, d in reg["domains"].items() if n not in names}}
+
+
 def _quote(rows, ref):
     """使用者看到的出處原文：報告裡寫到這個 檔案:行號 的行，先挑以它開頭的那一行（報告附的原文），沒有就用第一行。"""
     label = answers.ref_label(ref)
@@ -174,11 +203,11 @@ class DomainMixin:
 
     # ---------------------------------------------------------------- 領域的清單
     def domain_registry(self):
-        """load_registry 的結果；DOMAIN.md 與領域的檔案改了才重讀（system prompt 每一輪都會組）。"""
-        sig = self._domain_signature()
+        """load_registry 的結果照啟用的領域分開（with_on；self.domains_on 是設定的字，網頁改了馬上換）；DOMAIN.md 與領域的檔案改了才重讀（system prompt 每一輪都會組）。"""
+        sig = (self._domain_signature(), self.domains_on)
         cache = getattr(self, "_domain_cache", None)
         if cache is None or cache[0] != sig:
-            reg = load_registry(self.base_path, self.tools_dir)
+            reg = with_on(load_registry(self.base_path, self.tools_dir), self.domains_on)
             self._domain_cache = (sig, reg)
             if reg["problems"]:
                 with self._compress_state_lock:
@@ -186,6 +215,9 @@ class DomainMixin:
             if reg["ask_problems"]:
                 with self._compress_state_lock:
                     self._notices.append("⚠️ 手冊「人問的事」有寫錯的地方，先照沒有手冊的方式做：" + "；".join(reg["ask_problems"][:5]))
+            if reg["on_problems"]:                  # 打錯字不是那個領域的規格壞了：另外一句（待辦 #153）
+                with self._compress_state_lock:
+                    self._notices.append(f"⚠️ DOMAIN.md 的〈{ON_SECTION}〉寫了〈領域〉裡沒有的名字，那幾行不算：" + "、".join(reg["on_problems"][:5]))
         return self._domain_cache[1]
 
     def _domain_signature(self):
@@ -282,11 +314,14 @@ class DomainMixin:
         name = os.path.basename(token)
         name = name[:-3] if name.endswith(".md") else name[:-len("_cmd.py")] if name.endswith("_cmd.py") else name
         composite_of = reg["skills"].get(name) if skill is None else None
+        off = next((d for d in (name if skill is None else None, composite_of, reg["hidden"].get(skill)) if d in reg["off"]), None)
         allowed = getattr(self, "_sub_allowed", None)
         if allowed is not None:
             if (skill is None and composite_of is None) or skill in allowed["tools"]:
                 return None
             return "[ERROR] " + prompt_files.load("domain/session.md", "not_my_tool", tool=skill or name, tools="、".join(sorted(allowed["tools"])))
+        if off:                                           # 關掉的領域的名稱、技能、工具：照實說沒有啟用，不交辦
+            return "[ERROR] " + _d("tool_off", tool=skill or name, domain=composite.domain_label(reg["off"][off]))
         if skill is None and name in reg["domains"]:      # 主 session 把領域的名稱當技能叫（e4b；設計筆記 2.64）：寫明要交辦
             return "[ERROR] " + _d("domain_named", name=name)
         if composite_of:

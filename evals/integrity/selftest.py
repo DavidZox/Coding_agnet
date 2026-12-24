@@ -198,16 +198,22 @@ def facing_docs():
     return sorted(docs)
 
 
-def code_strings(path):
-    """程式裡的字串常數（f-string 的文字部分也算）→ [(行號, 字串)]；docstring 不算。"""
-    with open(path, encoding="utf-8") as f:
-        tree = ast.parse(f.read())
+def _docstring_ids(tree):
+    """docstring 的字串節點（給人看的說明，掃描都不算）→ {id(節點)}"""
     docs = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
             first = node.body[0]
             if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
                 docs.add(id(first.value))
+    return docs
+
+
+def code_strings(path):
+    """程式裡的字串常數（f-string 的文字部分也算）→ [(行號, 字串)]；docstring 不算。"""
+    with open(path, encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    docs = _docstring_ids(tree)
     return [(n.lineno, n.value) for n in ast.walk(tree)
             if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs]
 
@@ -670,7 +676,7 @@ def t_generality():
 # 檔案 → 要看的那幾則（None：整份；有範本的看每一則，開頭給人看的說明不算）。AGENT.md〈Operations〉還沒定（待辦 #101），先不看。
 MAIN_SESSION_TEXTS = (("prompts/AGENT.md", None), ("prompts/harness/system_prompt.md", None), ("prompts/harness/gate.md", None),
                       ("prompts/harness/state_tail.md", ("header", "main_state", "objective", "drawers", "recall_open")),
-                      ("skills_system/conversation.md", None), ("skills_system/conversation_map.md", None))
+                      ("skills_system/conversation/HANDBOOK.md", None), ("skills_system/conversation/MAP.md", None))
 MAIN_SESSION_LATER = "## Operations"
 
 
@@ -717,12 +723,13 @@ def main_session_leaks(root=PROJECT, words=None, texts=MAIN_SESSION_TEXTS):
 def folder_problems(root):
     """技能書（root）的資料夾照不照「一個領域一個資料夾、檔名固定」→ [不照的地方]。資料夾只有 DOMAIN.md 列的領域與共用的 tools、scripts；領域的資料夾裡，
     .md 是固定的那幾個（SKILLS.md、手冊、資料地圖、流程卡）或 SKILLS.md 連到的（有骨架的技能），.json 是讀法檔（*.service.json）或讀法檔寫的字典——
-    叫別的名字的程式讀不到，放了等於沒寫。"""
-    from agent_core.common.config import DOMAIN_INDEX_NAME, FLOWS_NAME, HANDBOOK_NAME, MAP_NAME
+    叫別的名字的程式讀不到，放了等於沒寫。主 session 的資料夾（CONVERSATION_DIRNAME）只有對話手冊與拓樸（檔名跟領域的一樣，待辦 #151）。"""
+    from agent_core.common.config import CONVERSATION_DIRNAME, DOMAIN_INDEX_NAME, FLOWS_NAME, HANDBOOK_NAME, MAP_NAME
     with open(os.path.join(root, DOMAIN_INDEX_NAME), encoding="utf-8") as f:
         domains = set(re.findall(r"^- \[([a-z_0-9]+)\]\(\1/SKILLS\.md\)", f.read(), re.M))
     dirs = {d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)) and d != "__pycache__"}
-    out = [f"{d}/：不是領域（{DOMAIN_INDEX_NAME} 沒有），也不是共用的 tools、scripts" for d in sorted(dirs - domains - {"tools", "scripts"})]
+    out = [f"{d}/：不是領域（{DOMAIN_INDEX_NAME} 沒有），也不是共用的 tools、scripts 或主 session 的 {CONVERSATION_DIRNAME}"
+           for d in sorted(dirs - domains - {"tools", "scripts", CONVERSATION_DIRNAME})]
     out += [f"{d}/：{DOMAIN_INDEX_NAME} 列了，資料夾不在" for d in sorted(domains - dirs)]
     for d in sorted(domains & dirs):
         names = set(os.listdir(os.path.join(root, d))) - {"__pycache__"}
@@ -733,6 +740,9 @@ def folder_problems(root):
                 with open(os.path.join(root, d, n), encoding="utf-8") as f:
                     ok |= {n, (json.load(f).get("track") or {}).get("dictionary")}
         out += [f"{d}/{n}：程式不讀這個名字（領域的文件檔名固定）" for n in sorted(names - ok)]
+    if CONVERSATION_DIRNAME in dirs:
+        names = set(os.listdir(os.path.join(root, CONVERSATION_DIRNAME))) - {"__pycache__"}
+        out += [f"{CONVERSATION_DIRNAME}/{n}：程式不讀這個名字（主 session 只有 {HANDBOOK_NAME}、{MAP_NAME}）" for n in sorted(names - {HANDBOOK_NAME, MAP_NAME})]
     return out
 
 
@@ -743,13 +753,13 @@ def t_domain_folders():
         shutil.copytree(os.path.join(PROJECT, "skills_system"), root, ignore=shutil.ignore_patterns("__pycache__"))
         os.makedirs(os.path.join(root, "handbooks"))
         dom = next(d for d in sorted(os.listdir(root)) if os.path.isfile(os.path.join(root, d, "SKILLS.md")))
-        for rel in ("handbooks/x.md", f"{dom}/handbook.md", f"{dom}/words.json"):
+        for rel in ("handbooks/x.md", f"{dom}/handbook.md", f"{dom}/words.json", "conversation/notes.md"):
             with open(os.path.join(root, rel), "w", encoding="utf-8") as f:
                 f.write("{}")
         with open(os.path.join(root, "DOMAIN.md"), "a", encoding="utf-8") as f:
             f.write("\n- [no_such](no_such/SKILLS.md)\n")
         got = folder_problems(root)
-        assert [x.split("：")[0] for x in got] == ["handbooks/", "no_such/", f"{dom}/handbook.md", f"{dom}/words.json"], got
+        assert [x.split("：")[0] for x in got] == ["handbooks/", "no_such/", f"{dom}/handbook.md", f"{dom}/words.json", "conversation/notes.md"], got
 
 
 
@@ -787,6 +797,42 @@ def t_modules():
         got = module_problems(tmp)
         assert [x.split("：")[0] for x in got] == ["agent_core/loose.py", "agent_core/misc/", f"agent_core/{MODULES[2]}/", f"agent_core/{MODULES[0]}/",
                                                   f"agent_core/{MODULES[1]}/more/"], got
+
+
+def logs_literals(root=PROJECT, name=None):
+    """harness 自己的紀錄資料夾（logs/）的名字只寫在 agent_core/common/settings.py（LOGS_DIRNAME、logs_path；待辦 #151「「logs」寫在二十幾個地方」）：
+    程式（DEAD_SCAN_DIRS 與入口）把那個名字當路徑的一段（os.path.join 的參數、Path 的 /），或字串裡寫「<名字>/」的 → [(相對路徑, 行號, 字串)]。
+    docstring 是給人看的說明、不算；docker 的 logs 指令、工作資料夾裡收來的機器人 logs 不是這個資料夾（不是 join 的一段、後面沒有 /），也不算。
+    評測與簡報的腳本照舊寫自己的結果目錄，不在範圍裡。"""
+    if name is None:
+        with open(os.path.join(root, "agent_core", "common", "settings.py"), encoding="utf-8") as f:
+            name = re.search(r'^LOGS_DIRNAME = "([^"]+)"', f.read(), re.M).group(1)
+    slash, out = re.compile(r"(?<![\w.\-])" + re.escape(name) + "/"), []
+    for path in _py_files(root, DEAD_SCAN_DIRS) + [p for p in (os.path.join(root, f) for f in REF_FILES if f.endswith(".py")) if os.path.isfile(p)]:
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        docs, parts = _docstring_ids(tree), set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) == "join":
+                parts.update(map(id, n.args))
+            elif isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div):
+                parts.update((id(n.left), id(n.right)))
+        out += [(os.path.relpath(path, root), n.lineno, n.value[:60]) for n in ast.walk(tree)
+                if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs
+                and ((n.value == name and id(n) in parts) or slash.search(n.value))]
+    return sorted(out)
+
+
+def t_logs_path():
+    assert logs_literals() == [], logs_literals()
+    with tempfile.TemporaryDirectory(prefix="integrity_logs_") as tmp:      # 擋得下：join 的一段、Path 的 /、字串裡的 logs/；docstring、docker 的指令、別的東西的 logs 不算
+        os.makedirs(os.path.join(tmp, "agent_core", "common"))
+        shutil.copy(os.path.join(PROJECT, "agent_core", "common", "settings.py"), os.path.join(tmp, "agent_core", "common"))
+        with open(os.path.join(tmp, "agent_core", "x.py"), "w", encoding="utf-8") as f:
+            f.write('"""存在 logs/x 底下"""\nimport os\nfrom pathlib import Path\n\n'
+                    'A = os.path.join("r", "logs", "x")\nB = Path("r") / "logs"\nC = f"存在 {A}/logs/y"\nD = "見 logs/z"\n'
+                    'E = ("logs", "ps")\nF = store.path("j", "logs")\nG = "robot_logs/a"\n')
+        assert [x[1] for x in logs_literals(tmp)] == [5, 6, 7, 8], logs_literals(tmp)
 
 
 def t_main_session_words():
@@ -1155,6 +1201,7 @@ def main():
                      ("通用性（規劃書 0.2）：agent_core 的程式連註解都沒有系統的事件代碼與評測世界的車、站的名字；掃描抓得到埋的", t_generality),
                      ("技能書的資料夾：一個領域一個資料夾、檔名固定（手冊、資料地圖、流程卡、讀法檔、字典）；散到別的資料夾、叫別的名字的擋下", t_domain_folders),
                      ("一個模組一個資料夾（框架討論紀錄〈系統框架〉）：agent_core 的程式都在九塊的資料夾裡、每一塊開頭寫是哪一塊；散在外面、沒寫、多一塊、再分資料夾的擋下", t_modules),
+                     ("harness 的紀錄資料夾（logs/）的名字只寫在 settings.py（LOGS_DIRNAME、logs_path；待辦 #151）：程式裡把它當路徑的一段、字串裡寫 logs/ 的擋下；docstring、docker 的 logs 指令不算", t_logs_path),
                      ("主 session 自己的字（角色、對話的規則、第一關、動態區、對話手冊與拓樸）不寫領域的名稱（從每個領域的標題取；共用的工具不算；〈Operations〉待辦 #101）；掃描抓得到埋的", t_main_session_words),
                      ("調度系統的事件字典：筆數跟〈怎麼讀〉一樣、沒有 IP、網址、email、密碼與 token 的值、跟本機的參考表與拓譜欄位表一致；"
                       "產生的程式讀得了 xlsx、只收五張表、擋得住故意放的位址與密碼、多一欄與筆數不對；拓譜欄位收對、擋得住沒有 key、重複、讀不到",

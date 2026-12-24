@@ -9,6 +9,7 @@ from skills_system.scripts import _results_common
 from ..common.config import (
             CONVERSATION_ARCHIVE_SCRIPT,
             DERIVED_RESULT_SCRIPTS,
+            EXTRACT_JOBS_DIRNAME,
             RECALL_MAX_RECORDS,
             TOOL_RESULT_TOKEN_THRESHOLD,
             TOOL_SUMMARY_TAG,
@@ -19,6 +20,7 @@ from ..execution import skill_spec
 from .extract import Extraction, lines_text
 from ..common.protocol import action_text, parse_agent_reply
 from ..common.stopping import said_error
+from ..common.settings import LOGS_DIRNAME
 
 
 
@@ -223,7 +225,7 @@ class ToolSummaryMixin:
             self._append_tool_use_index(result_id, self.last_result_file, out["data"].get("index_hint"))
         status = "失敗（[ERROR]）" if result.lstrip().startswith("[ERROR]") else "成功"
         how = (f"分 {out['chunks']} 段由獨立 session 各讀一段再整合" if (out.get("chunks") or 0) > 1 else "由獨立 session 讀完整原文")
-        job = f"；提煉過程存在 logs/extract_jobs/{out['job']}/" if out.get("job") else ""
+        job = f"；提煉過程存在 {LOGS_DIRNAME}/{EXTRACT_JOBS_DIRNAME}/{out['job']}/" if out.get("job") else ""
         shown = "" if sub else "，完整內容已顯示給使用者"           # 領域 session 的工具輸出使用者沒有看到
         note = (f"（原始輸出約 {tool_tokens} tokens，超過門檻 {TOOL_RESULT_TOKEN_THRESHOLD}；以上依{'這一層的子目標' if sub else '使用者目標'}"
                 f"與這一步的目的{how}提煉{job}{shown}。{self._followup_guidance(ids, out, sub=sub)}）")
@@ -303,7 +305,7 @@ class ToolSummaryMixin:
             notes.append(f"一次最多讀 {RECALL_MAX_RECORDS} 份，{'、'.join('#' + r.lstrip('#') for r in extra)} 這次沒有讀（要的話另外 recall）。")
         gone = "".join(f"（{n}）\n" for n in notes) + "".join(f"{f}\n" for f in facts if f)
         how = f"，分 {out['chunks']} 段由獨立 session 各讀一段再整合" if (out.get("chunks") or 0) > 1 else ""
-        job = f"；提煉過程存在 logs/extract_jobs/{out['job']}/" if out.get("job") else ""
+        job = f"；提煉過程存在 {LOGS_DIRNAME}/{EXTRACT_JOBS_DIRNAME}/{out['job']}/" if out.get("job") else ""
         output_text = (f"{TOOL_SUMMARY_TAG}\n重新讀取存檔 {label} 的完整原文{how}，針對「{primary}」"
                        f"{'（聚焦：' + focus + '）' if focus else ''}提煉：\n{gone}{body}{self._notes_block(*[ln for _, _, ln in loaded])}\n"
                        f"（以上是獨立 session 回到完整原文、針對使用者的問題提煉的重點{job}。"

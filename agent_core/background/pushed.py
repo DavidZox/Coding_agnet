@@ -10,13 +10,13 @@
 回覆由程式組——推來的那一行、已知（照原文，含手冊查到的）、查過的建議、【原因】、處理建議的回答。沒有要查的那一題時不叫模型。
 """
 import json
-import os
 import time
 
 from ..retrieval import datamap
 from ..domain_session import domain_session, playbook
 from ..common import prompt_files
 from ..common.config import CHANGES_LINES, NUM_CTX, PICKS_MAX, PLAN_JOBS_DIRNAME
+from ..common.settings import logs_path
 from ..records.jobstore import JobStore
 from ..common.schemas import pick_schema
 
@@ -91,7 +91,7 @@ class PushedMixin:
             if not offer:
                 break
             if store is None:
-                store = JobStore(os.path.join(self.script_dir, "logs", PLAN_JOBS_DIRNAME))
+                store = JobStore(logs_path(self.script_dir, PLAN_JOBS_DIRNAME))
                 jid = store.new_id()
             user = _p("pick_user", event=push["event"], ask=push["ask"], known="\n".join(push["known"]),
                       advice="\n".join(f"- {a}" for a in book["advice"]) or "（沒有）",

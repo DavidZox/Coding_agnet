@@ -11,6 +11,7 @@ import os
 import time
 
 from ..common.config import MEMORY_BEFORE_CHARS, MEMORY_NAME
+from ..common.settings import logs_path
 
 
 def when(item):
@@ -39,7 +40,7 @@ class MemoryMixin:
     _memory_said = ""           # 回合做完時程式要附在答案下面的那一句：這一句說到的東西使用者請它記住過什麼，或這一句順便記住了什麼（第一關設）
 
     def memory_path(self):
-        return os.path.join(self.script_dir, "logs", MEMORY_NAME)
+        return logs_path(self.script_dir, MEMORY_NAME)
 
     def memory_items(self):
         """記住的每一件，舊的在前：{id, at, said, about: [{domain, key, name}]（說到哪些東西）, before: [那時候在說的每一行], points: 是不是指著前面說的}；

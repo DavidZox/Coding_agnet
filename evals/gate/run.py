@@ -343,11 +343,12 @@ def setup(tmp):
     os.chdir(tmp)
     from agent_core.main_session import gate
     from agent_core.main_session.agent import SkillAgent
-    from agent_core.common.config import TOOL_USE_INDEX_NAME
+    from agent_core.common.config import DOMAINS_ALL, TOOL_USE_INDEX_NAME
     bad = [s["want"]["action"] for s in SENTENCES if s["want"]["action"] not in gate.ACTIONS + (gate.PROGRAM,)]
     if bad or (FOUND, OPEN) != (gate.FOUND, gate.OPEN):
         raise SystemExit(f"答案的做法、照先前的答的判斷不是程式的字：{bad or (FOUND, OPEN)}")
     agent = SkillAgent(model="gemma4:26b", max_history=None)
+    agent.domains_on = agent.domains_on or DOMAINS_ALL     # 沒有設 AGENT_DOMAINS_ON 就全部打開：句子分到每一個領域、基準是全部打開量的（待辦 #153）
     agent.current_cwd = tmp
     agent.roster_reader = fleet_roster("tb2")                   # 句子裡問到的車、工作包都在名單上
     agent.roster_run = names_run(Path(tmp) / "_files")          # 容器、工作目錄裡的檔案也查得到

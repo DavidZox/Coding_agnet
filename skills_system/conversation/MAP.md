@@ -3,11 +3,12 @@ type: ConversationMap
 title: 主 session 的對話知識拓樸
 description: 這段對話裡先前的東西有哪幾種、程式從哪裡讀、給 AI 看什麼、人會怎麼說、彼此的關係；對話手冊寫「要看」的那一種，挑了程式才載入那幾節
 version: 0.3.0
+review: {"source": "這段對話的存檔：說過的話、存過的結果（#編號）、背景在追的與通知、在等的對嗎、記住的事", "kind": "通用"}
 ---
 # 寫法
 
 給程式讀、也給 AI 看。第一關（`agent_core/main_session/gate.py`）只給 AI 看目錄：每一節的名稱、是什麼、現在有幾行（一行都沒有時只寫一句）；AI 挑了對話手冊
-（`skills_system/conversation.md`）寫「- 要看：」的那一種，程式才照那一行把那幾節的內容載入，一行一個編號。讀法是知識文件通用的那一份
+（`skills_system/conversation/HANDBOOK.md`）寫「- 要看：」的那一種，程式才照那一行把那幾節的內容載入，一行一個編號。讀法是知識文件通用的那一份
 （`agent_core/common/knowledge.py`），寫法跟資料地圖一樣；框架討論紀錄第 5 節〈role〉。不寫任何系統的名字。
 
 一件一節（`## 名稱`），每一節幾行「- 標籤：內容」：

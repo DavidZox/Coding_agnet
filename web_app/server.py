@@ -3,15 +3,18 @@ import json
 import os
 import sys
 import threading
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from vision import VisionError
 from vision.web import static_file as vision_static_file
+from agent_core.interface import hostcheck
+from agent_core.common.config import PROJECT_ROOT
 from agent_core.records import memory
 from agent_core.common import settings
 from agent_core.common.stopping import ModelDown, Stopped
 from agent_core.common.turn import after_turn_compression
-from . import params
+from . import params, texts
 from agent_core.background import track
 from .commands import handle_slash_command, SLASH_COMMANDS
 from .flows import (
@@ -130,6 +133,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             note = agent.memory_note()      # 這一句說到的東西，使用者請它記住過的（agent_core/records/memory.py）：附在答案下面
             if note:
                 stream.append({"channel": "memory", "text": note})
+            off = agent.off_note()          # 也說到沒有啟用的領域：那一部分沒有查（agent_core/main_session/gate.py）
+            if off:
+                stream.append({"channel": "notice", "title": "沒有啟用", "text": off})
             case = agent.case_end()         # 一句話一份（agent_core/records/cases.py）：記一行；有回覆的在下面放 👍／👎
             if case:
                 stream.append({"channel": "case", "id": case})
@@ -144,7 +150,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         text = agent.stopped(down)
         clear_pending()
         _ui(stream)                         # 停之前在背景開始的（追蹤、提醒）照樣畫出來：已經做了
-        stream.append({"channel": "stopped", "title": "叫不到 AI" if down else "中止", "text": text})
+        stream.append({"channel": "notice", "title": "叫不到 AI" if down else "中止", "text": text})
         agent.case_end()
         self._finish(stream, False)
 
@@ -174,6 +180,23 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/memory":
             self._send_json(memory_view())
+            return
+        if self.path == "/api/hostcheck":
+            # 換主機的檢查（agent_core/interface/hostcheck.py）：「系統參數」最上面〈這台主機〉按了才查；對話用的模型照現在用的（網頁上換了馬上生效）
+            rows = hostcheck.run(PROJECT_ROOT, hostcheck.configured(agent.model))
+            self._send_json({"rows": rows, "head": hostcheck.summary(rows), "at": time.strftime("%H:%M:%S")})
+            return
+        if self.path == "/api/texts":
+            # 「原始文本」那一頁（web_app/texts.py）：程式讀的每一份內容的清單，照模組分；只能看
+            self._send_json({"groups": texts.listing()})
+            return
+        if self.path.startswith("/api/text?"):
+            from urllib.parse import parse_qs, urlsplit
+            got = texts.read((parse_qs(urlsplit(self.path).query).get("path") or [""])[0])
+            if got is None:
+                self.send_error(404, "not on the list")
+                return
+            self._send_json(got)
             return
         if self.path.startswith("/api/results/"):
             # 📄 工具結果存檔原文：/api/results/<編號|latest|index|檔名>（純文字；讓使用者點卡片上的編號就能看整份原文）

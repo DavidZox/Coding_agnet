@@ -65,7 +65,7 @@
   input.switch:checked { background: radial-gradient(circle 7px at 24px 50%, #ffffff 96%, transparent 100%), var(--accent); }
   .app-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   header.topbar { display: flex; align-items: center; gap: 16px; height: 60px; flex-shrink: 0; padding: 0 24px; background: var(--surface); border-bottom: 1px solid var(--border); position: relative; }
-  .crumb { flex: 1; min-width: 0; color: var(--text-muted); white-space: nowrap; }
+  .crumb { flex: 1; min-width: 0; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .crumb b { color: var(--text-primary); font-weight: 600; }
   .topbar-right { display: flex; align-items: center; gap: 10px; }
   .pill { display: inline-flex; align-items: center; gap: 5px; min-height: 0; padding: 3px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--surface-3); color: var(--text-secondary); border: none; }
@@ -73,6 +73,7 @@
   .pill.critical { background: var(--critical-soft); color: var(--critical); }
   .pill.warning { background: var(--warning-soft); color: var(--warning); }
   .pill:empty { display: none; }
+  #stat-domains { display: inline-block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
   #stat-model { cursor: pointer; }
   #stat-model:hover { color: var(--accent); }
   main { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 16px 20px; }
@@ -212,6 +213,12 @@
   .param-field input[type="number"] { width: 104px; }
   .param-field input[type="text"], .param-field select { width: 210px; }
   .param-row.edited .param-field input:not(.switch), .param-row.edited .param-field select { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .param-row.wide { grid-column: 1 / -1; }
+  .param-row.wide .param-head > div:first-child { flex: 0 0 auto; min-width: 150px; }
+  .param-row.wide .param-field { flex-shrink: 1; min-width: 0; }
+  .domain-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .chip { min-height: 0; padding: 3px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600; border: 1px solid var(--border-strong); background: transparent; color: var(--text-secondary); cursor: pointer; }
+  .chip.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
   .mod-badge { min-height: 0; margin-left: 6px; padding: 1px 8px; font-size: 11.5px; font-weight: 400; border-radius: 10px; border: 1px solid var(--warning); background: transparent; color: var(--warning); white-space: nowrap; }
   .mod-badge:hover { background: var(--warning-soft); }
   .param-wait { font-size: 11.5px; color: var(--accent); }
@@ -223,6 +230,21 @@
   .page-note:empty { display: none; }
   .page-note.bad { background: var(--critical-soft); color: var(--critical); }
   .page-note span { flex: 1; min-width: 260px; }
+  .host-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .host-head button { flex-shrink: 0; white-space: nowrap; }
+  .host-row { display: flex; gap: 8px; padding: 5px 0; border-top: 1px solid var(--border); font-size: 13px; }
+  .host-row .hint { margin: 2px 0 0; }
+  .texts { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; max-width: 1240px; }
+  #text-list { max-height: calc(100vh - 190px); overflow: auto; }
+  .text-group h3 { margin: 12px 0 4px; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+  .text-file { display: flex; justify-content: space-between; gap: 8px; width: 100%; min-height: 0; padding: 5px 8px; border: none; border-radius: var(--radius-sm);
+               background: transparent; color: var(--text-primary); font: inherit; font-size: 13px; font-weight: 400; text-align: left; cursor: pointer; }
+  .text-file:hover { background: var(--accent-soft); }
+  .text-file.active { background: var(--accent); color: #ffffff; }
+  .text-file small { flex-shrink: 0; color: inherit; opacity: .7; }
+  .text-view { margin: 0; }
+  #text-body { margin: 8px 0 0; max-height: calc(100vh - 250px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; }
+  #text-body:empty { display: none; }
 </style>
 <script>
 // 主題：畫面出來之前先設好，深色的不會先閃一下淺色（記在這個瀏覽器）
@@ -237,6 +259,7 @@ try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dat
   <div class="nav-group">AI Agent</div>
   <button class="nav-btn active" data-page="chat" onclick="showPage('chat')">對話</button>
   <button class="nav-btn" data-page="memory" onclick="showPage('memory')">記住的事</button>
+  <button class="nav-btn" data-page="texts" onclick="showPage('texts')">原始文本</button>
   <div class="nav-group">追蹤中</div>
   <div id="nav-tracks"><div class="nav-none">沒有在追的</div></div>
   <div class="nav-group">設定</div>
@@ -258,6 +281,7 @@ try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dat
     <span class="pill" id="stat-attach"></span>
     <span class="pill warning" id="stat-guard"></span>
     <span class="pill" id="stat-mode"></span>
+    <button class="pill" id="stat-domains" onclick="showPage('params')">-</button>
     <button class="pill" id="stat-model" title="對話用的模型；點一下可以換" onclick="showPage('models')">-</button>
     <button class="secondary mini-btn" id="theme-btn" onclick="toggleTheme()">深色</button>
     <span class="pill good" id="conn">● 連線中</span>
@@ -337,7 +361,22 @@ Enter 送出，Shift+Enter 換行；打「/」選指令"></textarea>
     <button onclick="saveSettings()">儲存變更</button>
   </div>
   <div class="page-note"></div>
+  <div class="card" id="host-card">
+    <div class="host-head"><div><h3>這台主機</h3><p class="hint">換一台主機、或有東西連不到的時候按「檢查」：每一樣好了沒、沒好怎麼修（跟指令 python3 web_console.py --check 同一份）。</p></div>
+      <button class="secondary" onclick="checkHost()">檢查</button></div>
+    <div id="host-rows"></div>
+  </div>
   <div class="cards"></div>
+</section>
+<section class="page" id="page-texts" hidden>
+  <div class="page-head">
+    <div><h2>原始文本</h2><p class="page-desc">AI 與程式讀的每一份文件的原文（手冊、知識拓樸、流程卡、字典、讀法檔、技能清單與說明、給 AI 的字），照模組分。這裡只能看；要改請用 VS Code 打開上面寫的那個檔案，存檔之後重新整理這一頁就看得到。</p></div>
+  </div>
+  <div class="page-note"></div>
+  <div class="texts">
+    <nav id="text-list"></nav>
+    <div class="card text-view"><div id="text-head" class="hint">點左邊的一份，這裡顯示全文。</div><pre id="text-body"></pre></div>
+  </div>
 </section>
 </div>
 </div>
@@ -471,7 +510,8 @@ function renderEvents(events) {
       renderEntry(chatLog, 'system', '系統核對', ev.text);
     } else if (ev.channel === 'memory') {
       renderEntry(chatLog, 'system', '記住的事', ev.text);
-    } else if (ev.channel === 'stopped') {
+    } else if (ev.channel === 'notice') {
+      // 系統在對話欄說的一則（標題＋字）：中止、叫不到 AI、這一句要用的領域沒有啟用
       renderEntry(chatLog, 'system', ev.title, ev.text);
     } else if (ev.channel === 'case') {
       showFeedback(ev.id);
@@ -493,6 +533,8 @@ function updateStatus(stats) {
   online(true);
   const put = (id, text, title) => { const el = document.getElementById(id); el.textContent = text; if (title !== undefined) el.title = title; };
   if (stats.main_model) put('stat-model', stats.main_model + (stats.main_think ? '（先想再答）' : ''));
+  if (stats.domains_on) put('stat-domains', '領域：' + (stats.domains_off.length ? stats.domains_on.join('；') || '都沒開' : '全部'),
+    `啟用的：${stats.domains_on.join('；') || '沒有'}` + (stats.domains_off.length ? `；沒有啟用的：${stats.domains_off.join('；')}` : '') + '；點一下到系統參數改');
   put('stat-mode', MODES[stats.mode] || stats.mode);
   put('stat-guard', stats.guard === false ? '改變系統前不會問你' : '');
   document.getElementById('auto-switch').checked = stats.mode === 'auto';
@@ -1200,8 +1242,8 @@ function showPage(name) {
   pageOpen = name;
   document.querySelectorAll('.nav-btn[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === name));
   document.getElementById('crumb').textContent = document.querySelector(`.nav-btn[data-page="${name}"]`).textContent;
-  ['chat', 'memory', 'models', 'params'].forEach(p => { document.getElementById('page-' + p).hidden = p !== name; });
-  if (name === 'chat') msgBox.focus(); else if (name === 'memory') loadMemory(); else loadSettings();
+  ['chat', 'memory', 'texts', 'models', 'params'].forEach(p => { document.getElementById('page-' + p).hidden = p !== name; });
+  if (name === 'chat') msgBox.focus(); else if (name === 'memory') loadMemory(); else if (name === 'texts') loadTexts(); else loadSettings();
 }
 async function loadMemory(drop) {
   // 記住的事：一件一張，可以拿掉（後端 web_app/server.py 的 memory_view）
@@ -1222,9 +1264,52 @@ async function loadMemory(drop) {
   }));
 }
 const pageEl = (name, cls) => document.querySelector(`#page-${name} ${cls}`);
+async function loadTexts() {
+  // 原始文本（後端 web_app/texts.py）：清單照模組分，點一份看全文；只能看，要改用 VS Code
+  let d;
+  try { d = await (await fetch('/api/texts')).json(); } catch (e) { tell('讀不到清單：' + e, true); return; }
+  tell('');
+  document.getElementById('text-list').replaceChildren(...d.groups.map(g => {
+    const box = document.createElement('div');
+    box.className = 'text-group';
+    box.innerHTML = `<h3>${esc(g.title)}</h3>`;
+    g.files.forEach(f => {
+      const b = document.createElement('button');
+      b.className = 'text-file';
+      b.dataset.path = f.path;
+      b.title = f.path;
+      b.innerHTML = `<span>${f.kind ? esc(f.kind) + '：' : ''}${esc(f.name)}</span><small>${esc(f.mtime)}</small>`;
+      b.onclick = () => showText(f.path);
+      box.appendChild(b);
+    });
+    return box;
+  }));
+}
+async function showText(path) {
+  document.querySelectorAll('.text-file').forEach(b => b.classList.toggle('active', b.dataset.path === path));
+  let d;
+  try {
+    const r = await fetch('/api/text?path=' + encodeURIComponent(path));
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    d = await r.json();
+  } catch (e) { tell('讀不到 ' + path + '：' + e, true); return; }
+  tell('');
+  document.getElementById('text-head').innerHTML = `<b>${esc(d.path)}</b>　${d.kind ? esc(d.kind) + '　' : ''}${esc(d.mtime)} 改的`;
+  document.getElementById('text-body').textContent = d.text;
+}
 async function loadSettings() {
   try { drawSettings(await (await fetch('/api/settings')).json()); }
   catch (e) { tell('讀不到設定：' + e, true); }
+}
+async function checkHost() {
+  // 換主機的檢查（後端 agent_core/interface/hostcheck.py）：每一樣一起查，連不到的每一樣最多等幾秒
+  const box = document.getElementById('host-rows'), mark = { true: '✅', false: '❌', null: '➖' };
+  box.textContent = '檢查中…';
+  try {
+    const d = await (await fetch('/api/hostcheck')).json();
+    box.innerHTML = `<p><b>${esc(d.head)}</b><span class="hint">（${esc(d.at)} 查的；➖ 是選用的，用到那一樣時才要）</span></p>` + d.rows.map(r => `<div class="host-row"><span>${mark[r.ok]}</span>
+      <div><b>${esc(r.name)}</b>：${esc(r.now)}${r.fix ? `<p class="hint">怎麼修：${esc(r.fix)}</p>` : ''}</div></div>`).join('');
+  } catch (e) { box.textContent = '查不了：' + e; }
 }
 async function postSettings(changes) {
   try {
@@ -1251,22 +1336,27 @@ function drawSettings(d, said) {
   if (pageOpen === 'chat') return;
   pageEl(pageOpen, '.cards').innerHTML = d.pages[pageOpen].map(g => `<div class="card"><h3>${esc(g.title)}</h3>${g.note ? `<p class="hint">${esc(g.note)}</p>` : ''}
     <div class="param-grid">${g.params.map(paramRow).join('')}</div></div>`).join('');
+  d.pages[pageOpen].flatMap(g => g.params).filter(p => p.kind === 'domains').forEach(p => markEdited(p.key));      // 啟用的領域：按鈕照現在的值亮
   const wait = d.waiting ? `有 ${d.waiting} 項要重新啟動才生效（約 2 秒；現在這段對話會清掉，紀錄都還在，在追的工作包會接著追）。` : '';
   tell(d.problem || [said, wait].filter(Boolean).join(''), !!d.problem, d.waiting);
 }
 function paramRow(p) {
-  const range = p.min !== undefined ? `範圍 ${p.min}～${p.max}，預設 ${p.default}` : p.kind === 'text' ? `預設 ${p.default}` : '';
-  return `<div class="param-row" data-row="${p.key}">
+  const range = p.min !== undefined ? `範圍 ${p.min}～${p.max}，預設 ${p.default}` : p.kind === 'text' ? `預設 ${p.default}`
+    : p.kind === 'domains' ? `預設：${domainLabels(p, p.default)}` : '';
+  return `<div class="param-row${p.kind === 'domains' ? ' wide' : ''}" data-row="${p.key}">
     <div class="param-head">
       <div><span class="param-name">${esc(p.name)}${p.changed ? `<button class="mod-badge" title="${esc(p.at)} 改的；按一下填回預設值（再按儲存）" onclick="fillDefault('${p.key}')">已改・恢復預設</button>` : ''}</span>
         <span class="param-key">${esc(p.key)}</span>${range ? `<span class="param-range">${esc(range)}</span>` : ''}${p.waiting ? '<span class="param-wait">重新啟動後生效</span>' : ''}</div>
-      <label class="param-field">${paramInput(p)}${esc(p.unit || '')}</label>
+      ${p.kind === 'domains' ? `<div class="param-field">${paramInput(p)}</div>` : `<label class="param-field">${paramInput(p)}${esc(p.unit || '')}</label>`}
     </div>
     <details class="param-help"><summary>說明</summary><div>${esc(p.help)}</div></details>
   </div>`;
 }
 function paramInput(p) {
   const at = `data-key="${p.key}" aria-label="${esc(p.name)}" oninput="markEdited('${p.key}')"`;
+  if (p.kind === 'domains') return `<input type="hidden" ${at} value="${esc(p.value)}"><span class="domain-chips">${p.choices.map(c =>
+    `<button type="button" class="chip" data-domain="${esc(c.name)}" onclick="pickDomain('${p.key}', '${esc(c.name)}')">${esc(c.label)}</button>`).join('')}<button type="button"
+    class="chip all" onclick="pickDomain('${p.key}', null)">全部</button></span>`;
   if (p.kind === 'switch') return `<input type="checkbox" class="switch" ${at} ${p.value === 'on' ? 'checked' : ''}>`;
   if (p.kind !== 'model') return `<input type="${p.kind === 'text' ? 'text' : 'number'}" step="any" ${at} value="${esc(p.value)}">`;
   const names = [...new Set([...(p.empty ? [''] : []), ...settings.models, p.value, p.default])];
@@ -1279,6 +1369,21 @@ const param = key => Object.values(settings.pages).flat().flatMap(g => g.params)
 function markEdited(key) {
   const el = inputs().find(x => x.dataset.key === key);
   el.closest('.param-row').classList.toggle('edited', inputValue(el) !== param(key).value);
+  if (param(key).kind === 'domains') {     // 啟用的領域：按鈕照填的值亮
+    const on = domainNames(param(key), el.value);
+    el.parentElement.querySelectorAll('.chip[data-domain]').forEach(b => b.classList.toggle('on', on.includes(b.dataset.domain)));
+    el.parentElement.querySelector('.chip.all').classList.toggle('on', el.value === 'all');
+  }
+}
+// 啟用的領域：存的字是 all（全部）或照清單順序用逗號接的名稱（後端 orchestrator.on_text）；name 是 null＝全部打開
+const domainNames = (p, value) => value === 'all' ? p.choices.map(c => c.name) : value.split(',').filter(Boolean);
+const domainLabels = (p, value) => value === 'all' ? '全部' : p.choices.filter(c => domainNames(p, value).includes(c.name)).map(c => c.label).join('、');
+function pickDomain(key, name) {
+  const p = param(key), el = inputs().find(x => x.dataset.key === key), now = domainNames(p, el.value);
+  const on = name === null ? p.choices.map(c => c.name) : now.includes(name) ? now.filter(n => n !== name) : [...now, name];
+  if (!on.length) { tell('至少要開一個領域。', true); return; }
+  el.value = on.length === p.choices.length ? 'all' : p.choices.map(c => c.name).filter(n => on.includes(n)).join(',');
+  markEdited(key);
 }
 function fillDefault(key) {
   const el = inputs().find(x => x.dataset.key === key), value = param(key).default;

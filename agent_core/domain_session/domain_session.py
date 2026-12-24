@@ -53,6 +53,7 @@ from ..records.jobstore import JobStore
 from ..common.protocol import CANNOT, parse_answers, tool_result_message
 from ..verification.report_checks import ReportChecks
 from ..common.schemas import DOMAIN_REPLY_CHARS, domain_form_schema, domain_session_schema, handbook_answer_schema, handbook_pick_schema
+from ..common.settings import logs_path
 from ..common.stopping import ModelDown, REPEAT_ABORT, Stopped
 from ..common.turn import _content_for_context
 
@@ -186,7 +187,7 @@ class DomainSession(ReportChecks):
         self.agent = agent
         self.reg = registry
         self.fixer = fixer
-        self.store = JobStore(os.path.join(agent.script_dir, "logs", DOMAIN_JOBS_DIRNAME))
+        self.store = JobStore(logs_path(agent.script_dir, DOMAIN_JOBS_DIRNAME))
 
     # ---------------------------------------------------------------- 進入點
     def start(self, question, goal, items, previous=None, attempt=1, earlier=None, background=None, constraints=None, dropped=None, added=None,
@@ -809,7 +810,7 @@ class DomainSession(ReportChecks):
         where = where if os.path.exists(where) else root
         inc = (params.get("files") or {}).get("value")
         exc = list((params.get("exclude") or {}).get("value") or [])
-        own = os.path.abspath(os.path.join(self.agent.script_dir, "logs"))
+        own = os.path.abspath(logs_path(self.agent.script_dir))
         if own.startswith(os.path.abspath(where).rstrip("/") + "/"):
             exc.append(os.path.basename(own))
         out = {}

@@ -16,6 +16,7 @@ import time
 
 from ..domain_session import handbook
 from ..common.config import CASES_DIRNAME, DOMAIN_JOBS_DIRNAME, GATE_JOBS_DIRNAME, TOOL_RESULTS_DIRNAME
+from ..common.settings import logs_path
 
 ASKED, MISSING, UNCHECKED, UNDONE, STOPPED, DOWN = "列按鈕問了人", "有查不到的", "有沒過核對的", "沒做完", "使用者中止", "叫不到模型"     # flags
 CASE_ID = re.compile(r"\d{8}_\d{6}(_\d+)?")             # 編號（網頁按 👍／👎 帶回來的只收這種寫法：會拿來組路徑）
@@ -103,11 +104,11 @@ class CaseMixin:
 
     # ---------------------------------------------------------------- 檔案
     def _case_dir(self, *rel):
-        return os.path.join(self.script_dir, "logs", CASES_DIRNAME, *rel)
+        return logs_path(self.script_dir, CASES_DIRNAME, *rel)
 
     def _case_jobs(self):
         """現在有的每一筆過程：{(種類, 編號)}（logs/*_jobs/*）。"""
-        return {tuple(p.split(os.sep)[-2:]) for p in glob.glob(os.path.join(self.script_dir, "logs", "*_jobs", "*"))}
+        return {tuple(p.split(os.sep)[-2:]) for p in glob.glob(logs_path(self.script_dir, "*_jobs", "*"))}
 
     def _case_write(self, line):
         path = self._case_dir(f"{line['id'][:6]}.jsonl")
@@ -124,14 +125,14 @@ class CaseMixin:
 
     def _case_status(self, jid):
         try:
-            with open(os.path.join(self.script_dir, "logs", DOMAIN_JOBS_DIRNAME, jid, "job.json"), encoding="utf-8") as f:
+            with open(logs_path(self.script_dir, DOMAIN_JOBS_DIRNAME, jid, "job.json"), encoding="utf-8") as f:
                 return json.load(f).get("status")
         except (OSError, ValueError):
             return None
 
     def _case_keep(self, line):
         """這一句用到的每一筆過程與工具結果（連收據）複製到 logs/<CASES_DIRNAME>/<編號>/；已經刪掉的跳過、留過的不重複。"""
-        logs = os.path.join(self.script_dir, "logs")
+        logs = logs_path(self.script_dir)
         found = [os.path.join(logs, kind, j) for kind, ids in line["jobs"].items() for j in ids]
         for s in line["skills"]:
             if s["file"]:

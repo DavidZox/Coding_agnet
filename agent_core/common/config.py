@@ -223,12 +223,17 @@ REPLY_ARGS_CHARS = 2000
 # 連到它的 SKILLS.md）與〈共用的工具〉；第一關挑到領域時程式照使用者的原話組「交辦」{"task": {"goal", "items"}}（agent_core/main_session/gate.py），
 # 由領域 session 選領域、一次用一個技能做完；同一回合報告沒答到的，主模型可以在 action 再交辦一次。
 DOMAIN_INDEX_NAME = "DOMAIN.md"
-# 第一關（agent_core/main_session/gate.py；框架討論紀錄第 5 節〈role〉，2026-12-19 定的）：主 session 的對話手冊與對話知識拓樸（skills_system/ 底下的這兩份；
-# 拓樸不叫 MAP_NAME 那個檔名：叫那個的每一份都當成系統的資料地圖讀）；每一句一筆存在 logs/<GATE_JOBS_DIRNAME>/（挑了什麼、為什麼、載入了什麼、用的版本；
+# 啟用哪些領域（網頁「系統參數」的〈啟用的領域〉；框架討論紀錄〈先只開放〉〈先打通〉，待辦 #153）：空的＝照 DOMAIN.md 的〈預設啟用〉（沒有那一節＝全部）、
+# DOMAINS_ALL＝全部、其他是逗號隔開的領域名稱。關掉的領域在第一關的清單上併成一行，挑了程式直接回沒有啟用；不先查它的名單、領域 session 不給選；
+# 它的工具照舊不給主 session 直接用；網頁打「/」直接叫照舊可以。預設寫在 DOMAIN.md（內容），不寫在這裡：共用的程式不寫領域的名字。
+DOMAINS_ON = _env("AGENT_DOMAINS_ON", "")
+DOMAINS_ALL = "all"
+# 第一關（agent_core/main_session/gate.py；框架討論紀錄第 5 節〈role〉，2026-12-19 定的）：主 session 的對話手冊與對話知識拓樸放在 skills_system/<CONVERSATION_DIRNAME>/，
+# 檔名跟領域的一樣（HANDBOOK_NAME、MAP_NAME；待辦 #151）——主 session 不是領域：找每個領域那一份的（knowledge.files）不看這個資料夾；
+# 每一句一筆存在 logs/<GATE_JOBS_DIRNAME>/（挑了什麼、為什麼、載入了什麼、用的版本；
 # 規劃書第 0 節第 7 條）。拓樸的〈存過的結果〉列最近幾筆（#編號）、〈這段對話〉列最近幾句（每一句最多幾個字）；
 # 背景的那幾行開頭是這幾個的算〈通知〉，其他的算〈在追的〉（agent_core/background/track.py 的 status_lines 寫的）
-CONVERSATION_NAME = "conversation.md"
-CONVERSATION_MAP_NAME = "conversation_map.md"
+CONVERSATION_DIRNAME = "conversation"
 GATE_JOBS_DIRNAME = "gate_jobs"
 CASES_DIRNAME = "cases"               # 一句話一份（cases.py；待辦 #114）：logs/<CASES_DIRNAME>/<年月>.jsonl 與有問題的整包過程，不刪
 GATE_JOBS_KEEP = _env("AGENT_GATE_JOBS_KEEP", 500)
@@ -363,5 +368,6 @@ TOOL_EXEC_TIMEOUT = 600
 # 有些模型關掉也還是會思考（deepseek-r1）。
 # =========================================================
 MAIN_MODEL = _env("WEB_CONSOLE_MODEL", "gemma4:e4b")
+OLLAMA_DEFAULT = "http://127.0.0.1:11434"     # 跑模型的程式（Ollama）的出廠位址：沒設 OLLAMA_HOST 時 ollama 套件連的就是這裡（網頁〈連線〉列的、連不到時說的都是這個）
 MAIN_THINK_DEFAULT = _env("AGENT_MAIN_THINK", False)
 AUTO_DEFAULT = _env("AGENT_AUTO", False)

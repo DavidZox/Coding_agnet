@@ -70,7 +70,7 @@ MODULE_CONTENT = {
     "interface": [],
     "retrieval": [("skills_system/rmf_dispatch/rmf.service.json", "讀法檔"), ("skills_system/rmf_dispatch/MAP.md", "資料地圖"),
                   ("skills_system/rmf_dispatch/FLOWS.md", "流程卡"), ("skills_system/rmf_dispatch/dictionary.json", "事件字典")],
-    "main_session": [("skills_system/conversation.md", "對話手冊"), ("skills_system/conversation_map.md", "對話知識拓樸"), ("skills_system/DOMAIN.md", "領域清單"),
+    "main_session": [("skills_system/conversation/HANDBOOK.md", "對話手冊"), ("skills_system/conversation/MAP.md", "對話知識拓樸"), ("skills_system/DOMAIN.md", "領域清單"),
                      ("prompts/harness/", "給 AI 的字"), ("prompts/AGENT.md", "角色")],
     "domain_session": [("skills_system/rmf_dispatch/HANDBOOK.md", "領域手冊"), ("skills_system/rmf_dispatch/SKILLS.md", "領域說明"), ("prompts/domain/", "給 AI 的字")],
     "execution": [("skills_system/tools/", "技能說明")],
@@ -183,8 +183,8 @@ def five():
     from agent_core.common.config import DOMAIN_STEPS_MAX, FLOWS_NAME, HANDBOOK_NAME, MAP_NAME
     from skills_system.scripts import _api_common
     dom = os.path.join(SK, "rmf_dispatch")
-    conv, bad = gate.parse(read("skills_system/conversation.md"), "conversation.md")
-    cmap, bad2 = convmap.parse(read("skills_system/conversation_map.md"), "conversation_map.md")
+    conv, bad = gate.parse(read("skills_system/conversation/HANDBOOK.md"), "conversation/HANDBOOK.md")
+    cmap, bad2 = convmap.parse(read("skills_system/conversation/MAP.md"), "conversation/MAP.md")
     books, bad3 = playbook.load(SK)
     maps, bad4 = datamap.load(SK)
     flows, bad5 = flowcards.load(SK)
@@ -244,7 +244,7 @@ def parts():
                   (R("agent_core/main_session/gate.py", "def _gate_first"), "第一次回覆"), (R("agent_core/main_session/gate.py", "def decide"), "照挑的決定"),
                   (R("agent_core/main_session/gate.py", "def _gate_recall"), "問先前的"), (R("agent_core/main_session/gate.py", "def settle"), "照結果決定"),
                   (R("agent_core/retrieval/lookup.py", "def _gate_look"), "先查名字"), (R("agent_core/main_session/gate.py", "def _gate_known"), "問人之前再看名單")],
-         "data": ["skills_system/conversation.md", "skills_system/conversation_map.md", "prompts/harness/gate.md"]},
+         "data": ["skills_system/conversation/HANDBOOK.md", "skills_system/conversation/MAP.md", "prompts/harness/gate.md"]},
         {"name": "主對話（主 session）", "lane": "前景", "who": "AI", "what": "管對話與存檔回想：第一次回覆能用就是回覆；打開存過的結果（問先前的答案在那一筆裡面）；交辦的報告回來依報告回答",
          "refs": [(R("agent_core/main_session/prompt.py", "def get_system_prompt"), "組 system prompt"), (R("agent_core/main_session/prompt.py", "def build_state_tail"), "動態區"),
                   (R("agent_core/main_session/conversation.py", "def ask_ai"), "叫模型")],
@@ -362,35 +362,35 @@ def data_items(run, ask=""):
     way = find_line("skills_system/rmf_dispatch/SKILLS.md", "## 做法")
     ev = dic["events"]["RSM_STATION_ARRIVED"]
     rel = sum(len(n["relations"]) for n in maps)
-    conv, conv_bad = gate.parse(read("skills_system/conversation.md"), "conversation.md")
+    conv, conv_bad = gate.parse(read("skills_system/conversation/HANDBOOK.md"), "conversation/HANDBOOK.md")
     assert not conv_bad, conv_bad
-    c_conf = find_line("skills_system/conversation.md", "## 回「對嗎？」")
-    c_chat = find_line("skills_system/conversation.md", "## 一般對話")
-    c_task = find_line("skills_system/conversation.md", "## 領域的事")
-    c_recall = find_line("skills_system/conversation.md", "## 問先前的")
-    cmap, cmap_bad = convmap.parse(read("skills_system/conversation_map.md"), "conversation_map.md")
+    c_conf = find_line("skills_system/conversation/HANDBOOK.md", "## 回「對嗎？」")
+    c_chat = find_line("skills_system/conversation/HANDBOOK.md", "## 一般對話")
+    c_task = find_line("skills_system/conversation/HANDBOOK.md", "## 領域的事")
+    c_recall = find_line("skills_system/conversation/HANDBOOK.md", "## 問先前的")
+    cmap, cmap_bad = convmap.parse(read("skills_system/conversation/MAP.md"), "conversation/MAP.md")
     assert not cmap_bad, cmap_bad
-    m_saved = find_line("skills_system/conversation_map.md", "## 存過的結果")
-    m_track = find_line("skills_system/conversation_map.md", "## 在追的")
-    m_note = find_line("skills_system/conversation_map.md", "## 通知")
+    m_saved = find_line("skills_system/conversation/MAP.md", "## 存過的結果")
+    m_track = find_line("skills_system/conversation/MAP.md", "## 在追的")
+    m_note = find_line("skills_system/conversation/MAP.md", "## 通知")
     items = [
-        {"key": "conv", "title": "對話手冊（主 session 的第一關）", "path": "skills_system/conversation.md",
+        {"key": "conv", "title": "對話手冊（主 session 的第一關）", "path": "skills_system/conversation/HANDBOOK.md",
          "what": "人說的一句是哪一種事、程式接著怎麼做：程式自己判的一種（回「對嗎？」）、第一關給 AI 挑的幾種、程式判出來的非預期幾種；不寫任何系統的名字",
          "who": [(R("agent_core/main_session/gate.py", "def load"), "讀、寫錯的指出哪一節"), (R("agent_core/main_session/gate.py", "def options"), "照它列第一關的清單"),
                  (R("agent_core/main_session/gate.py", "def yes_no"), "打的對／不對")],
          "grow": "多一種事＝多一節（做法只能是直接回、照地圖回、自己做、交辦、列按鈕、記住；照地圖回的寫「要看」拓樸的哪幾節）；領域那一項不寫名字，程式照領域的清單每個領域列一行",
          "facts": [f"第一關 {len(conv['kinds'])} 種：{'、'.join(k['name'] for k in conv['kinds'])}",
                    f"版本 {conv['version']}；對／不對的字 {len(conv['yes'])}＋{len(conv['no'])} 個（例：{conv['yes'][-1]}、{conv['no'][-1]}）"],
-         "snips": [lines("skills_system/conversation.md", c_conf, c_conf + 5), lines("skills_system/conversation.md", c_recall, c_recall + 5),
-                   lines("skills_system/conversation.md", c_task, c_task + 3)]},
-        {"key": "convmap", "title": "對話知識拓樸（主 session 先前的東西）", "path": "skills_system/conversation_map.md",
+         "snips": [lines("skills_system/conversation/HANDBOOK.md", c_conf, c_conf + 5), lines("skills_system/conversation/HANDBOOK.md", c_recall, c_recall + 5),
+                   lines("skills_system/conversation/HANDBOOK.md", c_task, c_task + 3)]},
+        {"key": "convmap", "title": "對話知識拓樸（主 session 先前的東西）", "path": "skills_system/conversation/MAP.md",
          "what": "這段對話裡先前的東西有哪幾種、程式從哪裡讀、給 AI 看什麼、人會怎麼說、彼此的關係；主 session 只看它的目錄（每一節現在有幾行），"
                  "挑了問先前的，程式才照手冊的「要看」載入那幾節（一行一個編號），AI 只照那幾行答（名字在存過的結果的內容裡時程式請主 session 打開那一筆）",
          "who": [(R("agent_core/retrieval/convmap.py", "def parse"), "讀、寫錯的指出哪一節"), (R("agent_core/main_session/gate.py", "def index_lines"), "第一關的目錄"),
                  (R("agent_core/retrieval/convmap.py", "def numbered"), "照「要看」載入、一行一個編號"), (R("agent_core/retrieval/lookup.py", "def map_sources"), "每一個來源現在的每一行")],
          "grow": "多一種先前的東西＝多一節＋程式多讀一個來源（來源只能寫程式認得的幾個）；對話手冊的「要看」寫它的名字，程式核對連得到",
          "facts": [f"{len(cmap['sections'])} 節：{'、'.join(s['name'] for s in cmap['sections'])}", f"版本 {cmap['version']}；不寫任何系統的名字"],
-         "snips": [lines("skills_system/conversation_map.md", m, m + 5) for m in (m_saved, m_track, m_note)]},
+         "snips": [lines("skills_system/conversation/MAP.md", m, m + 5) for m in (m_saved, m_track, m_note)]},
         {"key": "domain", "title": "領域清單與技能說明", "path": "skills_system/DOMAIN.md、<領域>/SKILLS.md、tools/<技能>.md",
          "what": "有哪些領域、每個領域管什麼（不包含什麼）、怎麼做、有哪些技能；每個技能的規格（怎麼用、參數、給程式看的欄位）",
          "who": [(R("agent_core/main_session/orchestrator.py", "def load_registry"), "主對話的「交辦」一節照它組"),

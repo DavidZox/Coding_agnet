@@ -6,6 +6,7 @@ import re
 import threading
 import time
 from skills_system.scripts import _results_common
+from ..common.settings import logs_path
 from ..common.config import (
             ACTIONS_INDEX_NAME,
             CONVERSATION_SEGMENTS_KEEP,
@@ -44,7 +45,7 @@ class ArchiveMixin:
 
     # ---------------------------------------------------------------- 📄 工具結果存檔
     def results_dir(self):
-        return os.path.join(self.script_dir, "logs", TOOL_RESULTS_DIRNAME)
+        return logs_path(self.script_dir, TOOL_RESULTS_DIRNAME)
 
     def _max_archived_id(self):
         """既有存檔裡最大的編號（沒有存檔就 0）：__init__ 用它當 trajectory_seq 的起點，讓編號跨 session 不重複。"""

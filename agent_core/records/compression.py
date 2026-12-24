@@ -19,6 +19,7 @@ from ..common.config import (
             USER_WORDS_MAX_CHARS,
 )
 from ..common import prompt_files
+from ..common.settings import logs_path
 from ..common.protocol import PROGRAM_ROLE, action_text, answers_text, parse_agent_reply
 from ..common.schemas import SUMMARY_SCHEMA
 from .tool_use_index import tidy_hint
@@ -175,7 +176,7 @@ class CompressionMixin:
     def _archive_summary(self, markdown, n_messages, meta, segment_id=None):
         """把新的融合摘要寫成 logs/summary_<ts>.md（同名 .json 另存結構化資料、使用者原話與對話片段存檔編號）。
         system prompt 只注入最新一份（rolling_summary）；下次啟動時從最新一份的 .json 接回摘要與使用者原話。"""
-        log_dir = os.path.join(self.script_dir, "logs")
+        log_dir = logs_path(self.script_dir)
         os.makedirs(log_dir, exist_ok=True)
         timestamp = time.strftime('%Y-%m-%d_%H-%M-%S')
         file_path = os.path.join(log_dir, f"summary_{timestamp}.md")
@@ -237,7 +238,7 @@ class CompressionMixin:
     def _load_latest_summary_state(self):
         """啟動時接回上一次的壓縮狀態：(滾動摘要, 使用者原話, 已丟掉的原話則數, 對話片段存檔編號)。
         優先讀最新一份 summary_*.json（有使用者原話）；舊版只有 .md 時退回 _load_latest_summary，原話從空的開始。"""
-        log_dir = os.path.join(self.script_dir, "logs")
+        log_dir = logs_path(self.script_dir)
         files = sorted(f for f in os.listdir(log_dir) if f.startswith("summary_") and f.endswith(".md")) \
             if os.path.isdir(log_dir) else []
         # 接回的摘要是之前的 session 留下的：記下它的時間，system prompt 會註明可能過時（_summary_block），壓縮一次後清掉
@@ -257,7 +258,7 @@ class CompressionMixin:
 
     def _load_latest_summary(self):
         """最新一份摘要 .md 的內文（去掉標頭行），作為跨 session 延續的滾動摘要（沒有 .json 的舊版存檔用）。"""
-        log_dir = os.path.join(self.script_dir, "logs")
+        log_dir = logs_path(self.script_dir)
         if not os.path.isdir(log_dir):
             return None
         files = sorted(f for f in os.listdir(log_dir) if f.startswith("summary_") and f.endswith(".md"))

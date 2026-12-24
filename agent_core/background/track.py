@@ -21,6 +21,7 @@ from datetime import datetime
 from agent_core.background import hear, tracking
 from agent_core.retrieval import walker
 from agent_core.common.config import BACKGROUND_NOTICES, REMIND_JOBS_DIRNAME, TRACK_CHOICES_MAX, TRACK_SHOW_DONE_SEC, TRACK_TICK_SEC
+from agent_core.common.settings import logs_path
 from agent_core.records.jobstore import JobStore
 from skills_system.scripts import _api_common as api_common
 
@@ -299,8 +300,8 @@ def service():
     """網頁伺服器的那一份（第一次用時照 agent 的技能書與 logs/tracking 建）。"""
     if "it" not in _service:
         agent = _service["agent"]
-        groups, problems = groups_from(agent.base_path, os.path.join(agent.script_dir, "logs", "tracking"))
-        _service["it"] = Service(groups, os.path.join(agent.script_dir, "logs", REMIND_JOBS_DIRNAME), broken="；".join(problems))
+        groups, problems = groups_from(agent.base_path, logs_path(agent.script_dir, "tracking"))
+        _service["it"] = Service(groups, logs_path(agent.script_dir, REMIND_JOBS_DIRNAME), broken="；".join(problems))
     return _service["it"]
 
 

@@ -361,7 +361,7 @@ def collect(d, ref):
             [("agent_core/main_session/gate.py", "def start_turn", "一句進來"), ("agent_core/main_session/gate.py", "def _gate_first", "第一次回覆（同一段對話，不另外叫看不到對話的 AI）"),
              ("agent_core/main_session/gate.py", "def handbook_block", "清單：對話手冊的每一種一行＋每個領域一行"), ("agent_core/main_session/gate.py", "def drawer_index", "目錄：先前的東西現在有幾行"),
              ("agent_core/common/schemas.py", "def first_schema", "回覆格式：reason、pick 排最前面")],
-            [("skills_system/conversation.md", "對話手冊：分哪幾種"), ("skills_system/conversation_map.md", "對話知識拓樸：先前的東西的目錄"),
+            [("skills_system/conversation/HANDBOOK.md", "對話手冊：分哪幾種"), ("skills_system/conversation/MAP.md", "對話知識拓樸：先前的東西的目錄"),
              ("skills_system/<領域>/SKILLS.md", "開頭那一句＝清單上的那一行"), ("prompts/harness/gate.md", "怎麼挑"), ("prompts/AGENT.md", "角色與規則"),
              ("prompts/harness/system_prompt.md", "各節的標題與規則"), ("prompts/harness/state_tail.md", "目前狀態")],
             f"挑了第 {kind['id']} 行「{kind['label']}」＋goal「{goal}」→ {at('task')}",

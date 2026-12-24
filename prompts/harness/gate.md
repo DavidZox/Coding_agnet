@@ -1,8 +1,8 @@
 第一關（agent_core/main_session/gate.py；框架討論紀錄第 5 節〈role〉第三版：主 session 是第一層）：人說的每一句，程式自己判得出來的（「/」開頭、按鈕、
 在等「對嗎？」時回的對／不對）以外，主 session 在同一段對話裡第一次回覆時先從對話手冊的清單挑一種（system prompt 的 handbook：程式照對話手冊
-skills_system/conversation.md 與領域的清單列），程式照那一種的做法接著做。動態區只有先前的東西的目錄（對話知識拓樸 skills_system/conversation_map.md
+skills_system/conversation/HANDBOOK.md 與領域的清單列），程式照那一種的做法接著做。動態區只有先前的東西的目錄（對話知識拓樸 skills_system/conversation/MAP.md
 的每一節有幾行，不給內容；一行都沒有時只寫一句 index_none；state_tail.md 的 drawers）。主 session 看到這一句之前，程式先查裡面的名字在各領域現在的
-名單上是什麼（agent_core/retrieval/roster.py；〈先查〉）：先前的東西裡沒有的，另外寫一則接在使用者那一句後面（look；一個名字一行 look_line）。名字是一個領域的、這一句又說到另一個領域管的東西（各領域「管的東西：」那一行）時，
+名單上是什麼（agent_core/retrieval/roster.py；〈先查〉；沒有啟用的領域不查，清單上併成一行 off_title、off_why，每個領域 off_domain：說法與管的東西）：先前的東西裡沒有的，另外寫一則接在使用者那一句後面（look；一個名字一行 look_line）。名字是一個領域的、這一句又說到另一個領域管的東西（各領域「管的東西：」那一行）時，
 那一則多一行寫那是哪個領域管的（look_thing；〈再確認〉）——兩邊各是什麼都看得到，AI 照舊從清單挑。挑了「問先前的」，程式先翻那幾節：都沒有、或人說的名字
 那幾節都沒有，在同一段對話裡交回一次重挑（recheck_*；{kind} 是問先前的那一種的名稱，重挑時格式不給那一行）；那一則是查來的、會變的，背景也沒有正在追它，先問一題這一句跟前面的對話是什麼關係（back：回顧、往下；〈時效〉，
 使用者 2026-12-23），往下的交給查它的那個領域查最新的；其他的載入那幾節，在同一段對話裡
@@ -24,6 +24,15 @@ goal_ask、goal_again）角色是系統（protocol.program_message；使用者 2
 
 清單：
 {options}
+
+<!-- @off_title -->
+沒有啟用的領域
+
+<!-- @off_why -->
+現在關著的：{domains}。說到這些東西挑這一行，系統會跟使用者說沒有啟用
+
+<!-- @off_domain -->
+{title}（{things}）
 
 <!-- @index_line -->
 {code} {name}：{n} 行——{what}

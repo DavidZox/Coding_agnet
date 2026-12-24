@@ -22,7 +22,6 @@
 4. 存檔（JobStore，logs/extract_jobs/<編號>/）：job.json（切段、每段的結果與核對、整合、最後的重點）、calls.jsonl（每次模型呼叫的
    prompt 與原文回覆）、events.jsonl（進度）。"""
 import json
-import os
 import re
 import threading
 import time
@@ -45,6 +44,7 @@ from ..common.config import (
             TOOL_USE_INDEX_HINT_TARGET,
 )
 from ..common import prompt_files
+from ..common.settings import logs_path
 from ..records.jobstore import JobStore
 from ..common.schemas import EXTRACT_WORKER_SCHEMA, TOOL_SUMMARY_MERGE_SCHEMA, extract_worker_multi_schema
 from ..common.stopping import said_error
@@ -311,7 +311,7 @@ class Extraction:
         self.allowed_ids = set(allowed_ids)
         self.terms = question_terms(question)
         self.allowed = allowed or purpose
-        self.store = JobStore(os.path.join(agent.script_dir, "logs", EXTRACT_JOBS_DIRNAME))
+        self.store = JobStore(logs_path(agent.script_dir, EXTRACT_JOBS_DIRNAME))
         self.lock = threading.Lock()
         self.texts = ["\n".join(s["lines"]) for s in sources]
         self.all_text = "\n".join(self.texts)

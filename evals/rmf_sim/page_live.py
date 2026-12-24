@@ -1,6 +1,6 @@
 """真的網頁走一輪：起一套模擬的調度系統跑 S1，開這份專案的網頁（複製一份，存檔不寫進專案），用無頭的 Chrome 打字、按按鈕，真的模型回答——
 設追蹤與提醒（按「對」）、請它記住一件事（之後問到同一包，附在答案下面）、照領域手冊的每一節問一句（sim.TALK_ASKS）、回答到一半按「中止」再接著問、等到站與做完的通知、
-開「記住的事」「模型」「系統參數」三頁；
+開「記住的事」「模型」「系統參數」三頁、「原始文本」點一份、按〈這台主機〉的「檢查」（模擬開著，每一樣都要好）；
 每一步拍一張，收網頁自己丟的錯。看的是人看得到的樣子；調度系統的資料對不對由 sim.py run 量。網頁有丟錯、停不下來、通知沒來、記住的沒有附上都算失敗（結束碼 1）。
 
     python3 evals/rmf_sim/page_live.py --model gemma4:26b      # 約 4 分鐘；要 docker、Chrome、Ollama；模擬用完就關
@@ -135,6 +135,19 @@ def walk(web: Console, sent: threading.Event) -> list:
         web.page.js(f"showPage('{name}'); 1")
         web.page.until(ready, what=title)
         web.shot(title)
+    web.page.js("showPage('texts'); 1")                 # 原始文本：清單照模組分，點對話手冊看全文
+    web.page.until("document.querySelectorAll('#text-list .text-file').length > 10", what='原始文本的清單')
+    web.page.js("document.querySelector('#text-list .text-file').click(); 1")
+    web.page.until("document.getElementById('text-body').textContent.length > 100", what='原始文本的全文')
+    web.shot('原始文本')
+    web.page.js("showPage('params'); 1")
+    web.page.until('inputs().length > 3', what='系統參數')
+    web.page.js('checkHost(); 1')                       # 〈這台主機〉（換主機的檢查）：模擬開著，每一樣都要好（選用的 ➖ 不算）
+    bad = web.page.until("document.querySelectorAll('#host-rows .host-row').length > 3 && JSON.stringify([...document.querySelectorAll('#host-rows .host-row')]"
+                         ".filter(r => r.querySelector('span').textContent === '❌').map(r => r.innerText))", timeout=30, what='這台主機的檢查')
+    web.shot('這台主機')
+    if json.loads(bad):
+        sim.fail(f'這台主機有沒好的：{json.loads(bad)}')
     return web.page.js('window.__errs')
 
 

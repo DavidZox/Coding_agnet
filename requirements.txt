@@ -1,0 +1,5 @@
+# harness 要的套件：python3 -m pip install -r requirements.txt
+# 換主機的檢查（python3 web_console.py --check）照這一份查；選用的（語音轉文字的 faster-whisper）寫在 agent_core/interface/hostcheck.py
+ollama
+pillow
+psycopg2-binary

@@ -1,6 +1,6 @@
 """對話知識拓樸（框架討論紀錄第 5 節〈role〉第一段，2026-12-19 使用者定的流程：挑 → 按需載入 → 補齊 → 按鈕附理由 → 程式寫交辦單）：
 主 session 這段對話裡先前的東西——有哪幾種（一種一節）、程式從哪裡讀（來源）、給 AI 看什麼、人會怎麼說、彼此的關係。
-- 文件 skills_system/<CONVERSATION_MAP_NAME>，讀法是知識文件通用的那一份（knowledge.py），寫錯的指出哪一節（parse）。
+- 文件 skills_system/<CONVERSATION_DIRNAME>/<MAP_NAME>（FILE），讀法是知識文件通用的那一份（knowledge.py），寫錯的指出哪一節（parse）。
 - 來源只能寫 SOURCES 那幾個（程式讀得到的；每一個怎麼讀在 lookup.LookupMixin.map_sources），每個剛好一節：文件與程式對不上時程式不能用。
 - 對話手冊（gate.py）第一關的那一種寫「- 要看：」連到這裡的節：第一關只看目錄（index：每一節的名稱、是什麼、現在有幾行），挑了那一種
   程式才照「要看」載入那幾節（numbered：一行一個編號）。
@@ -8,16 +8,17 @@
 import os
 
 from ..common import knowledge
-from ..common.config import CONVERSATION_MAP_NAME
+from ..common.config import CONVERSATION_DIRNAME, MAP_NAME
 
 TYPE = "ConversationMap"
+FILE = f"{CONVERSATION_DIRNAME}/{MAP_NAME}"     # 寫錯時指出是哪一份（跟領域的「<領域>/<檔名>」同一種寫法）
 LABELS = ("是什麼", "來源", "給 AI 看", "人會怎麼說", "關係")
 NEEDED = ("是什麼", "來源", "給 AI 看")
 SOURCES = ("這段對話", "檢索清單", "背景的追蹤", "背景的通知", "在等的對嗎", "記住的事")
 KEPT = "記住的事"            # 跨對話留著的那一個來源（agent_core/records/memory.py）：其他的都是這段對話、這次開機的
 
 
-def parse(text, path=CONVERSATION_MAP_NAME):
+def parse(text, path=FILE):
     """拓樸的原文 → (拓樸 {version, sections: [{name, what, source}]（照原文的順序）}, [寫錯的地方：附檔名與哪一節])。"""
     meta, found = knowledge.sections(text, LABELS)
     problems = [f"{path}〈{s['name']}〉：{b}" for s in found for b in s["bad"]]
@@ -48,12 +49,12 @@ def parse(text, path=CONVERSATION_MAP_NAME):
 
 
 def load(base):
-    """skills_system/<CONVERSATION_MAP_NAME> → (拓樸, [寫錯的地方])；讀不到也是寫錯。"""
+    """skills_system/<FILE> → (拓樸, [寫錯的地方])；讀不到也是寫錯。"""
     try:
-        with open(os.path.join(base, CONVERSATION_MAP_NAME), encoding="utf-8") as f:
+        with open(os.path.join(base, CONVERSATION_DIRNAME, MAP_NAME), encoding="utf-8") as f:
             return parse(f.read())
     except OSError as e:
-        return None, [f"{CONVERSATION_MAP_NAME}：讀不到（{type(e).__name__}）"]
+        return None, [f"{FILE}：讀不到（{type(e).__name__}）"]
 
 
 def index(cmap, current):

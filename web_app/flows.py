@@ -15,6 +15,7 @@ from agent_core.common.config import (
            TOOL_RESULT_TOKEN_THRESHOLD,
 )
 from agent_core.common.config import DIRECT_HEAD_LINES
+from agent_core.execution import composite
 from agent_core.execution.direct import parse_direct
 from agent_core.main_session.gate import BUTTONS, PROGRAM, SIDES
 from agent_core.common.protocol import action_text, is_exempt_result, program_message, tool_result_message
@@ -89,6 +90,8 @@ def build_stats():
         "vision_model": VISION_MODEL,
         "main_model": agent.model,             # 🧠 主對話的模型與 thinking（「🧠 模型」設定、/model、/think）
         "main_think": bool(agent.main_think),
+        "domains_on": [composite.domain_label(d) for d in agent.domain_registry()["domains"].values()],     # 啟用的領域（上面那一排）
+        "domains_off": [composite.domain_label(d) for d in agent.domain_registry()["off"].values()],
         "summary_model": agent.summary_model,
         "parallel_cal": state["parallel_cal"],
         "compressing": agent.compression_in_progress(),
@@ -266,8 +269,9 @@ def _gate_go(decision, events, content=None):
     列按鈕的在對話欄放按鈕（gate：問的那一句、每個按鈕附理由）、回合先結束；其他照常跑回合，答案下面的按鈕（去<領域>查最新的）在回合跑完之後放。"""
     for notice in agent.pop_notices():           # 對話手冊有問題（照「直接回」做）
         events.append({"channel": "system", "text": notice})
-    if decision["action"] == PROGRAM:            # 在等「對嗎？」時打了對／不對、按了記住的事下面的按鈕：程式照做，不叫 AI
-        events.append({"channel": "progress", "text": f"🧭 第一關：{decision['case']}——程式照做、沒有叫 AI"})
+    if decision["action"] == PROGRAM:            # 在等「對嗎？」時打了對／不對、按了記住的事下面的按鈕：程式照做，不叫 AI；挑了沒有啟用的領域：程式直接回，不再叫 AI
+        picked = f"AI 挑了「{decision['label']}」→ " if decision.get("label") else ""
+        events.append({"channel": "progress", "text": f"🧭 第一關：{picked}{decision['case']}——程式照做、沒有{'再' if picked else ''}叫 AI"})
         for ev in decision.get("events") or []:
             events.append(ev)
         return False

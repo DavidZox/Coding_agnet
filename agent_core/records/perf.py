@@ -8,6 +8,7 @@ import json
 import os
 import time
 from ..common.config import PERF_LOG, PERF_LOG_ENABLED
+from ..common.settings import logs_path
 
 
 def _ms(ns):
@@ -47,7 +48,7 @@ class PerfMixin:
         if not PERF_LOG_ENABLED:
             return
         try:
-            log_dir = os.path.join(self.script_dir, "logs")
+            log_dir = logs_path(self.script_dir)
             os.makedirs(log_dir, exist_ok=True)
             with open(os.path.join(log_dir, PERF_LOG), "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")

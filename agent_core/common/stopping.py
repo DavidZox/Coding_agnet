@@ -14,6 +14,7 @@ import ollama
 
 from ..records import cases
 from . import prompt_files
+from .config import OLLAMA_DEFAULT
 from .protocol import program_message
 
 POLL_SEC = 0.05                 # 等模型寫的時候，多久看一次有沒有按中止
@@ -42,7 +43,7 @@ def why_down(e, model):
     if isinstance(e, ollama.ResponseError) and e.status_code >= 500 and REPEAT_ABORT not in str(e):
         return f"Ollama 沒辦法跑 {model}（{e.error}）。換小一點的模型，或看 Ollama 的紀錄"
     if isinstance(e, (ConnectionError, httpx.TransportError)):
-        return f"連不到跑模型的 Ollama（{os.environ.get('OLLAMA_HOST') or '127.0.0.1:11434'}）。先確認它開著；它在別台的話，到「系統參數」的〈連線〉改位址"
+        return f"連不到跑模型的 Ollama（{os.environ.get('OLLAMA_HOST') or OLLAMA_DEFAULT}）。先確認它開著；它在別台的話，到「系統參數」的〈連線〉改位址"
     return ""
 
 

@@ -29,6 +29,7 @@ import time
 from ..common import prompt_files
 from . import skill_spec
 from ..common.config import EDG_EACH_MAX, EDG_FIX_PREDICT, EDG_JOBS_DIRNAME, EDG_JOBS_KEEP, EDG_MODEL, NUM_CTX
+from ..common.settings import logs_path
 from ..records.jobstore import JobStore
 from ..common.schemas import EDG_FIX_SCHEMA
 
@@ -313,7 +314,7 @@ class Executor:
 
     def __init__(self, agent, fixer=None):
         self.agent = agent
-        self.store = JobStore(os.path.join(agent.script_dir, "logs", EDG_JOBS_DIRNAME))
+        self.store = JobStore(logs_path(agent.script_dir, EDG_JOBS_DIRNAME))
         self.fixer = fixer if fixer is not None else ModelFixer(agent)
         self._cache = {}
 

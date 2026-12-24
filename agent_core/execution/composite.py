@@ -33,6 +33,7 @@ from ..domain_session import handbook
 from ..common import prompt_files
 from ..retrieval import walker
 from ..common.config import COMPOSITE_TOTALS_LINES, EDG_JOBS_DIRNAME, MID_REPLAN_MAX
+from ..common.settings import logs_path
 
 TYPES = ("name", "text", "path", "glob", "names", "words")
 _NOCASE = ("text", "words")       # 搜尋的字：骨架交給 search_text（不分大小寫），原文的核對也不分；骨架對它們加 --case 的載入時擋下
@@ -895,7 +896,7 @@ class Runner:
         rel = (attempt or {}).get("receipt_file")
         if not rel:
             return None
-        path = os.path.join(self.agent.script_dir, "logs", EDG_JOBS_DIRNAME, ej["id"], rel)
+        path = logs_path(self.agent.script_dir, EDG_JOBS_DIRNAME, ej["id"], rel)
         if path not in self._receipts:
             try:
                 with open(path, encoding="utf-8") as f:

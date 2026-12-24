@@ -139,10 +139,13 @@ def main():
     seed_archives(os.path.join(ROOT, "logs", "tool_results"), sc.get("seeds", []))
 
     from agent_core.main_session.agent import SkillAgent
+    from agent_core.common.config import DOMAINS_ALL
     from agent_core.common.protocol import action_text, program_message, tool_result_message
     from agent_core.common.turn import _content_for_context, after_turn_compression
 
     agent = SkillAgent(model=os.environ.get("EVAL_MODEL", "gemma4:e4b"))
+    agent.domains_on = agent.domains_on or DOMAINS_ALL     # 沒有設 AGENT_DOMAINS_ON 就全部打開：基準是全部打開量的（錨點也有該交給別的領域的題目）；
+    #                                                        要量只開幾個的，跑之前設那個環境變數，或情境的 state 寫 domains_on（待辦 #153）
     for said in sc.get("memory") or ():
         agent.memory_keep(said, {})
     if sc.get("memory"):

@@ -1,10 +1,12 @@
 """第一關（框架討論紀錄第 5 節〈role〉；2026-12-20 第三版：主 session 是第一層）：人說的每一句，程式先做它確定的（「/」開頭與按鈕在網頁、CLI
 前面已經接走；在等「對嗎？」時回的對／不對在這裡），剩下的由主 session 在同一段對話裡第一次回覆時先挑對話手冊的一種，程式照它挑的做——
 不照 reply 說的做（「我會通知你」不會變成真的設了：程式看的是挑了領域、有交辦單）。不另外叫看不到這段對話的 AI（使用者 12-20：上下文斷裂）。
-- 對話手冊（skills_system/<CONVERSATION_NAME>，知識文件通用的讀法 knowledge.py）與對話知識拓樸（convmap.py）：寫錯的指出哪一節（parse、load）。
+- 對話手冊（skills_system/<CONVERSATION_DIRNAME>/<HANDBOOK_NAME>，知識文件通用的讀法 knowledge.py）與對話知識拓樸（convmap.py）：寫錯的指出哪一節（parse、load）。
   第一關的做法只有 ACTIONS 那幾種，「交辦」「列按鈕」各一節；程式與非預期的那幾節（名稱程式認得：FIXED）一定要有；「照地圖回」的那一種寫「要看」
   （拓樸的哪幾節，程式核對連得到）。
 - 清單（options）：手冊第一關的每一種一行（名稱：是什麼（例：…））；做法是「交辦」的那一種換成每個領域一行（領域開頭的那一句，DOMAIN.md 列的順序）。
+  沒有啟用的領域（網頁「系統參數」的〈啟用的領域〉；orchestrator.with_on）併成一行接在後面（off_*：每個領域的說法與管的東西）：挑了它，程式直接回沒有啟用
+  （OFF：不查、不再叫 AI、不進對話）；跟別的一起挑的，照別的做，答案下面由程式寫明沒有啟用的那一部分沒有查（off_note）。
   放在主 session 的 system prompt（handbook_block）；動態區只有先前的東西的目錄（drawer_index：拓樸每一節現在幾行，不給內容）。
 - 先查再挑：AI 看到這一句之前程式先查的（名字在各領域現在的名單上是什麼、先前的東西、背景現在在追的）在 lookup.py（檢索）；
   只挑了另一個領域的，答案下面由程式多一個「看 <名字> 現在怎樣」（_gate_side）。
@@ -49,25 +51,28 @@ from ..retrieval import convmap, roster
 from ..domain_session import handbook
 from ..common import knowledge, prompt_files
 from ..records import memory
-from ..common.config import CONVERSATION_MAP_NAME, CONVERSATION_NAME, GATE_JOBS_DIRNAME, GATE_JOBS_KEEP, MEMORY_SHOW
+from ..common.config import CONVERSATION_DIRNAME, GATE_JOBS_DIRNAME, GATE_JOBS_KEEP, HANDBOOK_NAME, MEMORY_SHOW
 from ..records.jobstore import JobStore
 from ..retrieval.lookup import _FILE, _clip, _clock, absent, inside, lost, names
 from .orchestrator import said_items
 from ..common.protocol import parse_agent_reply, program_message
+from ..common.settings import logs_path
 from ..common.schemas import back_schema, first_schema, goal_schema, recall_schema
 
 TYPE = "Conversation"
+FILE = f"{CONVERSATION_DIRNAME}/{HANDBOOK_NAME}"     # 寫錯時指出是哪一份（跟領域的「<領域>/<檔名>」同一種寫法）
 LABELS = ("關", "是什麼", "例", "做法", "要看", "什麼時候", "對", "不對", "認得的字", "說做了", "拿掉", "問有哪些", "指前面的")
 PROGRAM, FIRST, ODD = "程式", "第一關", "非預期"
 DIRECT, MAP, OWN, TASK, BUTTONS, KEEP = "直接回", "照地圖回", "自己做", "交辦", "列按鈕", "記住"
 ACTIONS = (DIRECT, MAP, OWN, TASK, BUTTONS, KEEP)
 CONFIRM, UNMATCHED, SEVERAL, OTHER = "回「對嗎？」", "對不到", "好幾個都像", "在等「對嗎？」時說了別的"
 BOTH, KNOWN = "兩件都要做", "名單上有"           # 〈先查再問〉：挑了領域的事也挑了自己做／還是挑不出來、可是名單上有人說的名字
+OFF = "沒有啟用"                                 # 〈先只開放〉：挑了沒有啟用的領域那一行 → 程式直接回（清單那一行的 action、決定的 case）
 SIDES = "說到兩個地方的東西"                      # 〈再確認〉：名字是一個領域的，說的卻是另一個領域管的東西 → AI 看到這一句時，兩邊各是什麼都寫了
 AGAIN = "剛查過又問"                              # 〈時效〉：挑了問先前的，照的那一則是查來的、會變的 → 先問這一句跟前面的對話是什麼關係（BACK／ONWARD，照抄名稱）
 BACK, ONWARD = "回顧", "往下"
 NOT_THIS = "again"                                # 照領域手冊答的下面那一顆「不是問這個」的編號（book_button）
-FIXED = {CONFIRM: PROGRAM, UNMATCHED: ODD, SEVERAL: ODD, OTHER: ODD, BOTH: ODD, KNOWN: ODD, SIDES: ODD, AGAIN: ODD}     # 程式認得的節：名稱 → 關
+FIXED = {CONFIRM: PROGRAM, UNMATCHED: ODD, SEVERAL: ODD, OTHER: ODD, BOTH: ODD, KNOWN: ODD, SIDES: ODD, AGAIN: ODD, OFF: ODD}     # 程式認得的節：名稱 → 關
 FOUND, OPEN, MISSING = "照先前的答", "打開存過的結果", "先前的沒有寫到"   # 照先前的答之後程式怎麼判（settle）
 ASKS = {None: "看不出要做什麼，點一個：", SEVERAL: "這兩種都像，點一個：", UNMATCHED: "AI 沒有挑出是哪一種，點一個：",
         MISSING: "先前的紀錄裡沒有寫到，要交給哪裡查？點一個：", KNOWN: "好幾個領域都有這個名字，點一個：", FOUND: "上面是照先前的紀錄回答的；要現在的，點：",
@@ -89,7 +94,7 @@ def _words(text):
 
 
 # ---------------------------------------------------------------- 對話手冊
-def parse(text, path=CONVERSATION_NAME):
+def parse(text, path=FILE):
     """手冊的原文 → (手冊, [寫錯的地方：附檔名與哪一節])。手冊：{version, description, kinds: [第一關的每一種 {name, what, examples, action, look}]
     （照原文的順序；look：要看的拓樸的節）, yes: [算「對」的字], no: [算「不對」的字], keep、done、drop、asks、points: [記住的那一節：認得的字、AI 說做了、要拿掉、問記過什麼、指著前面說的說法]}。要看的節連不連得到由 load 對拓樸核對。"""
     meta, found = knowledge.sections(text, LABELS)
@@ -162,20 +167,20 @@ def claims(words, reply):
 
 
 def load(base):
-    """skills_system/<CONVERSATION_NAME> 與對話知識拓樸（convmap.load）→ (手冊（book["map"] 是拓樸）, [寫錯的地方])；手冊「要看」的每一節都要在拓樸裡；
+    """skills_system/<FILE> 與對話知識拓樸（convmap.load）→ (手冊（book["map"] 是拓樸）, [寫錯的地方])；手冊「要看」的每一節都要在拓樸裡；
     讀不到也是寫錯（第一關不能用）。"""
     try:
-        with open(os.path.join(base, CONVERSATION_NAME), encoding="utf-8") as f:
+        with open(os.path.join(base, CONVERSATION_DIRNAME, HANDBOOK_NAME), encoding="utf-8") as f:
             book, problems = parse(f.read())
     except OSError as e:
-        return None, [f"{CONVERSATION_NAME}：讀不到（{type(e).__name__}）"]
+        return None, [f"{FILE}：讀不到（{type(e).__name__}）"]
     cmap, more = convmap.load(base)
     problems += more
     have = {s["name"] for s in (cmap or {}).get("sections", [])}
     for k in book["kinds"]:
         gone = [n for n in k["look"] if n not in have]
         if gone:
-            problems.append(f"{CONVERSATION_NAME}〈{k['name']}〉：要看的〈{'〉〈'.join(gone)}〉不是對話知識拓樸（{CONVERSATION_MAP_NAME}）的節")
+            problems.append(f"{FILE}〈{k['name']}〉：要看的〈{'〉〈'.join(gone)}〉不是對話知識拓樸（{convmap.FILE}）的節")
     book["map"] = cmap
     return book, problems
 
@@ -186,15 +191,21 @@ def yes_no(book, said):
     return True if word in book["yes"] else False if word in book["no"] else None
 
 
-def options(book, domains, kept=True):
+def options(book, domains, kept=True, off=()):
     """第一關的清單：[{id（"1" 起）, kind（手冊的那一種）, action, domain（領域的那幾行才有）, label（按鈕上的字）, text（給 AI 看的那一行）,
     title（短的名字：那一種的名稱、領域的說法）, why（按鈕的理由：那一種是什麼、那個領域開頭那一句）, look（要看的拓樸的節）, codes（那幾節各自的編號 {編號: 節}）}]。
-    domains：[(名稱, 說法, 開頭那一句)]。kept：這一句說到記住的事（_gate_keeps）——沒說到就不列〈記住一件事〉，問先前的也不看「請你記住的」那一節（設計筆記 2.276）。"""
+    domains：[(名稱, 說法, 開頭那一句)]。kept：這一句說到記住的事（_gate_keeps）——沒說到就不列〈記住一件事〉，問先前的也不看「請你記住的」那一節（設計筆記 2.276）。
+    off：沒有啟用的領域 [(名稱, 說法, 管的東西)]——有的話併成一行接在領域的後面（action 是 OFF，沒有 domain）；沒有就跟以前一字不差。"""
     out, hidden = [], () if kept else convmap.kept(book["map"])
     for k in book["kinds"]:
         if k["action"] == TASK:
             out += [{"kind": k["name"], "action": TASK, "domain": name, "label": f"{k['name']}：{label}", "text": f"{k['name']}：{label}——{intro}",
                      "title": label, "why": intro, "look": k["look"]} for name, label, intro in domains]
+            if off:
+                title = _g("off_title")
+                why = _g("off_why", domains="；".join(_g("off_domain", title=label, things=things) if things else label for _, label, things in off))
+                out.append({"kind": k["name"], "action": OFF, "domain": None, "label": f"{k['name']}：{title}", "text": f"{k['name']}：{title}——{why}",
+                            "title": title, "why": why, "look": []})
         elif k["action"] != KEEP or kept:
             out.append({"kind": k["name"], "action": k["action"], "domain": None, "label": k["name"],
                         "text": f"{k['name']}：{k['what']}" + (f"（例：{k['examples']}）" if k["examples"] else ""),
@@ -244,7 +255,7 @@ def check_pick(obj, opts):
         picks, filled = wrote[:1], picks
     if not picks or len(picks) > 2 or any(p not in by_id for p in picks):
         raise ValueError("pick 要是清單上的，一個或兩個")
-    if task and not {by_id[p]["action"] for p in picks} & {TASK, MAP, KEEP}:
+    if task and not {by_id[p]["action"] for p in picks} & {TASK, MAP, KEEP, OFF}:
         raise ValueError("action 寫了交辦，pick 卻沒有交給領域的那一行")
     return {"pick": picks, "sections": [o["codes"][p] for p in raw for o in opts if p in o["codes"]], "reason": reason, **({"filled": filled} if filled is not None else {})}
 
@@ -313,11 +324,20 @@ def unlooked(job, decision, got):
 
 def decide(opts, got):
     """AI 挑的 → 程式的決定 {action, case（非預期是哪一種，沒有是 None）, picked: [清單的那幾行], buttons: [清單的那幾行], then（挑了「問先前的」時
-    挑的另一個：答不到的下一步，沒有是 None）}。"""
+    挑的另一個：答不到的下一步，沒有是 None）}。只挑了沒有啟用的那一行：action 是 OFF（程式直接回）；跟別的一起挑的照別的做，多一個 off（答案下面寫明）。"""
     by_id = {o["id"]: o for o in opts}
     picked = [by_id[p] for p in got["pick"] if p in by_id]
+    off = [o for o in picked if o["action"] == OFF]
+    if off and len(off) == len(picked):
+        return {"action": OFF, "case": OFF, "picked": off, "buttons": [], "then": None}
+    out = _decide(opts, [o for o in picked if o["action"] != OFF])
+    return {**out, "off": True} if off else out
+
+
+def _decide(opts, picked):
+    """decide 的其餘（沒有啟用的那一行已經拿掉；它也不列成按鈕：按了只會回沒有啟用）。"""
     picked = [o for o in picked if o["action"] != BUTTONS] or picked            # 挑了一種又加「不清楚」：照那一種做（不列只有一顆按鈕的）
-    rest = [o for o in opts if o["action"] != BUTTONS]
+    rest = [o for o in opts if o["action"] not in (BUTTONS, OFF)]
     if not picked:                                                  # 對不到兩次：當成「不清楚」
         return {"action": BUTTONS, "case": UNMATCHED, "picked": [], "buttons": rest, "then": None}
     recall = next((o for o in picked if o["action"] == MAP), None)
@@ -386,23 +406,31 @@ class GateMixin:
     unpressed = None            # () → 這一輪給人看的那一張還沒有人按時，程式接在回覆後面的那一句；沒有是空的（待辦 #111）
 
     def gate_store(self):
-        return JobStore(os.path.join(self.script_dir, "logs", GATE_JOBS_DIRNAME))
+        return JobStore(logs_path(self.script_dir, GATE_JOBS_DIRNAME))
 
     def gate_domains(self):
-        """第一關列的領域：[(名稱, 給人看的說法, 開頭那一句)]（DOMAIN.md 的順序；規格有問題的領域不列，跟交辦一樣）。"""
+        """第一關列的領域：[(名稱, 給人看的說法, 開頭那一句)]（DOMAIN.md 的順序；規格有問題的、沒有啟用的領域不列，跟交辦一樣）。"""
         return [(name, composite.domain_label(d), (d["intro"].split("\n") or [""])[0].strip()) for name, d in self.domain_registry()["domains"].items()]
+
+    def gate_off(self):
+        """沒有啟用的領域：[(名稱, 給人看的說法, 管的東西)]（第一關併成一行；options 的 off）。"""
+        return [(name, composite.domain_label(d), d["things"]) for name, d in self.domain_registry()["off"].items()]
+
+    def gate_options(self, book):
+        """這一句的清單（options）：啟用的領域、沒有啟用的那一行、說到記住的事才有的那一行——system prompt、目錄、挑的、按的都用這一份，編號才對得上。"""
+        return options(book, self.gate_domains(), self._gate_kept, self.gate_off())
 
     def handbook_block(self):
         """主 session 的 system prompt 的對話手冊那一節（清單一行一種；字是固定的，KV cache 照樣命中——只有說到記住的事的那一句，最後多一行）；手冊或拓樸有問題時不寫（這一句照直接回）。"""
         book, problems = load(self.base_path)
         if problems:
             return ""
-        return _g("handbook", options="\n".join(f"{o['id']}. {o['text']}" for o in options(book, self.gate_domains(), self._gate_kept)))
+        return _g("handbook", options="\n".join(f"{o['id']}. {o['text']}" for o in self.gate_options(book)))
 
     def drawer_index(self):
         """主 session 的動態區的目錄（prompt._drawers_block）：拓樸每一節現在幾行（index_lines）；手冊或拓樸有問題時是空的。"""
         book, problems = load(self.base_path)
-        return [] if problems else index_lines(book["map"], self.map_sources(), options(book, self.gate_domains(), self._gate_kept))
+        return [] if problems else index_lines(book["map"], self.map_sources(), self.gate_options(book))
 
     def start_turn(self, said, content=None):
         """一回合開始：記下這一句（set_current_task）→ 先查這一句裡的名字（_gate_look）→ 主 session 的第一次回覆挑一種 → 照做法：
@@ -433,7 +461,7 @@ class GateMixin:
                 self._notices.append("⚠️ 對話手冊有問題，這一句先直接回答（不交辦、不用技能）：" + "；".join(problems[:5]))
             return self._gate_apply(job, {"action": DIRECT, "case": "手冊有問題", "picked": [], "buttons": []}, content, problems=problems)
         self._gate_kept = job["kept"] = bool(lists(book["keep"], said) or current["記住的事"] and lists(book["drop"], said))      # 說到記住的事（要拿掉的，要真的記過東西）
-        opts = options(book, self.gate_domains(), self._gate_kept)
+        opts = self.gate_options(book)
         extra = [{"role": "user", "content": content or said}]
         note = self._gate_look(job, current, said)                      # 先查：這一句裡的名字是什麼，接在人說的那一句後面
         if note:
@@ -466,6 +494,9 @@ class GateMixin:
             decision = self._gate_keep(job, book, said, current, decision)
         if confirm and decision["case"] is None:
             decision["case"] = OTHER
+        if decision["action"] == OFF:                                   # 只挑了沒有啟用的領域（第一次，或問先前的之後重挑的）：程式直接回，不再叫 AI、不進對話
+            return self._gate_off(job, decision, got)
+        self._off_said = self._off_text(part=True) if decision.get("off") else ""     # 跟啟用的一起挑的：答案下面寫明那一部分沒有查（off_note）
         decision["reason"] = got["reason"]
         if decision["action"] == TASK and "goal" not in decision:
             decision["goal"] = self._gate_goal(job, task_goal(got), said, current)
@@ -498,7 +529,7 @@ class GateMixin:
         current = self.map_sources()
         if opt["action"] == MAP:                                        # 按了「問先前的」：照先前的答（沒有第一次回覆：不交回重挑）
             book, _ = load(self.base_path)
-            decision, _ = self._gate_recall(press, book, current, options(book, self.gate_domains(), self._gate_kept), {**decision, "then": None},
+            decision, _ = self._gate_recall(press, book, current, self.gate_options(book), {**decision, "then": None},
                                             {"raw": "", "reason": ""}, extra, said)
             decision["reason"] = ""
         elif opt["action"] == KEEP:                                     # 按了「記住一件事」：跟 AI 挑的一樣，記的是原來那一句
@@ -525,6 +556,28 @@ class GateMixin:
         self._gate_pending = {"job": jid, "after": True, "content": content or self.current_task,
                               "buttons": [dict(opt, id=NOT_THIS, label="不是問這個", why=why, goal=done["goal"], tried=done["tried"])]}
         return {"ask": f"上面是照手冊〈{done['asks']}〉做的。", "buttons": [{"id": NOT_THIS, "text": "不是問這個", "reason": why}]}
+
+    def _gate_off(self, job, decision, got):
+        """只挑了沒有啟用的那一行：程式寫好給人看的那一則、存這一句（PROGRAM，case 是 OFF），不再叫 AI、這一句不進對話。"""
+        text = self._off_text()
+        out = self._gate_save(job, {"action": PROGRAM, "case": OFF, "label": decision["picked"][0]["label"], "reason": got.get("reason", ""), "text": text,
+                                    "events": [{"channel": "notice", "title": OFF, "text": text}], "buttons": []})
+        self.case_gate(out, False)
+        self.case_reply(text)
+        return out
+
+    def _off_text(self, part=False):
+        """挑了沒有啟用的領域時給人看的（程式寫的）：哪些沒有啟用、現在啟用的是哪些、去哪裡打開。part：跟啟用的一起挑的（答案下面那一句）。"""
+        reg = self.domain_registry()
+        off = "；".join(composite.domain_label(d) for d in reg["off"].values())
+        on = "；".join(composite.domain_label(d) for d in reg["domains"].values()) or "沒有"
+        head = f"這一句也說到沒有啟用的領域（{off}），那一部分沒有查。" if part else f"這一句要用的領域沒有啟用（沒有啟用的：{off}），沒有查、也沒有交給 AI。"
+        return head + f"現在啟用的：{on}；要打開，到「系統參數」的〈啟用的領域〉。"
+
+    def off_note(self):
+        """回合做完：跟啟用的領域一起挑了沒有啟用的那一行時，附在答案下面的那一句（那一部分沒有查）；沒有是空的。拿一次就清掉。"""
+        text, self._off_said = getattr(self, "_off_said", ""), ""
+        return text
 
     def _gate_first(self, job, role, opts, extra):
         """主 session 這一句的第一次回覆（或交回重挑的那一次）：同一段對話＋extra（人說的這一句；重挑時多前一次的回覆與程式的話），格式 first_schema；

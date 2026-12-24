@@ -8,6 +8,7 @@ from ..records.cases import CaseMixin
 from ..records.compression import CompressionMixin
 from ..common.config import (
             DEFAULT_CHARS_PER_TOKEN,
+            DOMAINS_ON,
             GUARD_DEFAULT,
             MAIN_THINK_DEFAULT,
             MAX_CHARS_PER_TOKEN,
@@ -48,6 +49,7 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         self._summary_follows_main = not (summary_model or SUMMARY_MODEL)
         # 主對話的 thinking 模式（Ollama 的 think 參數；模型不支援時不送，見 model_caps.think_arg）。思考內容放在 last_thinking 給畫面看
         self.main_think = MAIN_THINK_DEFAULT
+        self.domains_on = DOMAINS_ON           # 啟用的領域（設定的字；orchestrator.with_on）：網頁「系統參數」改了馬上換
         self.last_thinking = ""
         self.script_dir = PROJECT_ROOT
         self.base_path = os.path.join(self.script_dir, "skills_system")

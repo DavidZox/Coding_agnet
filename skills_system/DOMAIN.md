@@ -19,3 +19,9 @@
 - [result_list](tools/result_list.md)
 - [result_grep](tools/result_grep.md)
 - [result_view](tools/result_view.md)
+
+## 預設啟用
+> 網頁「系統參數」的〈啟用的領域〉沒有改過時，只啟用這幾個（沒有這一節就全部啟用）；在網頁改了存在這台的設定（`logs/settings.json`），按「全部」就全部打開。
+> 關掉的領域：第一關的清單上併成一行，挑了程式直接回沒有啟用（不先查它的名單、不交給領域 session）；它的工具照舊不給主 session 直接用，網頁打「/」直接叫照舊可以。
+> 現在先把調度系統做穩（框架討論紀錄〈先只開放〉〈先打通〉）。測試與評測要量別的領域的自己打開（環境變數 `AGENT_DOMAINS_ON`，或程式裡設 `agent.domains_on`）：第一關、領域 session 的離線測試設 `all`；真模型評測沒有設就全部打開（基準是全部打開量的），要量只開幾個的跑之前設它；只有測預設的那一項（`evals/gate/selftest.py` 的 t_domains_on）照這一節。
+- [rmf_dispatch](rmf_dispatch/SKILLS.md)

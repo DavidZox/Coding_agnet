@@ -13,6 +13,7 @@ harness（Agent_Runner._archive_tool_result）每次腳本執行都把完整原�
 import json
 import os
 import re
+import sys
 import time
 
 INDEX_NAME = "index.md"
@@ -27,9 +28,12 @@ NOTE_MARK = "（讀法："
 
 def results_dir():
     d = (os.environ.get("TOOL_RESULTS_DIR") or "").strip()
-    if not d:
+    if not d:      # harness 執行技能時一定會給；沒給的是人自己在終端機跑：用 harness 的 logs/（名字只寫在 settings.py）
         harness = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        d = os.path.join(harness, "logs", "tool_results")
+        if harness not in sys.path:
+            sys.path.append(harness)
+        from agent_core.common.settings import logs_path
+        d = logs_path(harness, "tool_results")
     return d
 
 

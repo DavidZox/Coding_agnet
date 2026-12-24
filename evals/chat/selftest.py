@@ -403,6 +403,18 @@ def main():
             tried = []
             server.restart = lambda: tried.append(1) or 1 / 0
             try:
+                # 〈這台主機〉（換主機的檢查，evals/host/selftest.py 測查的本身）：路由照現在用的對話模型查，回每一行、第一行的總結與幾點查的
+                asked, real_run, before = [], server.hostcheck.run, agent.model
+                server.hostcheck.run = lambda root, models: asked.append(models) or [{"name": "Python", "ok": True, "now": "3.12", "fix": ""},
+                                                                                     {"name": "套件 x", "ok": False, "now": "沒裝", "fix": "裝 x"}]
+                agent.set_main_model("route-check:7b")             # 網頁上換過的（跟設定的不一樣）
+                try:
+                    got = call("/api/hostcheck")
+                finally:
+                    server.hostcheck.run = real_run
+                    agent.set_main_model(before)
+                assert got["rows"][1] == {"name": "套件 x", "ok": False, "now": "沒裝", "fix": "裝 x"} and got["head"] == "這台主機：2 項，1 項好了、1 項沒好", got
+                assert re.fullmatch(r"\d\d:\d\d:\d\d", got["at"]) and asked[0][0] == ("對話用的模型", "route-check:7b"), (got, asked)
                 with server.lock:
                     assert "還在回答" in refused("/api/restart", 409) and not tried
                 assert call("/api/restart", {}) == {"ok": True}
@@ -425,7 +437,7 @@ def main():
                 req = urllib.request.Request(url + "/api/send", data=json.dumps({"message": "你好"}).encode(), headers={"Content-Type": "application/json"})
                 with opener.open(req, timeout=60) as r:
                     said = [json.loads(x)["event"] for x in r.read().decode().splitlines() if json.loads(x)["type"] == "event"]
-                assert [e["title"] for e in said if e["channel"] == "stopped"] == ["叫不到 AI"] and "127.0.0.1:9" in str(said), ("沒開 Ollama：說連不到哪裡", said)
+                assert [e["title"] for e in said if e["channel"] == "notice"] == ["叫不到 AI"] and "127.0.0.1:9" in str(said), ("沒開 Ollama：說連不到哪裡", said)
                 from evals import browser
                 chrome = browser.chrome_path()
                 if chrome is None:
@@ -452,6 +464,33 @@ def main():
                     assert page.js("inputs().find(x => x.dataset.key === 'AGENT_ROSTER_SHOW').value") == "99", "填的留著"
                     page.js("document.getElementById('auto-switch').click(); 1")
                     page.until("document.getElementById('stat-mode').textContent === '自動接續'", what="左側的開關馬上生效")
+                    # 啟用的領域（待辦 #153；這個伺服器沒有設環境變數＝照 DOMAIN.md 的〈預設啟用〉）：上面那一排寫開了哪些；按鈕照值亮；只剩一個再按它不收；
+                    # 按「全部」存了馬上生效（不用重新啟動），上面那一排跟著換。這一段要有領域的清單（make_env 拿掉了），做完再拿掉
+                    domain_md = os.path.join(tmp, "skills_system", "DOMAIN.md")
+                    shutil.copy2(os.path.join(PROJECT, "skills_system", "DOMAIN.md"), domain_md)
+                    page.js("showPage('params'); fetch('/api/status').then(r => r.json()).then(updateStatus); 1")
+                    page.until("document.querySelectorAll('[data-row=AGENT_DOMAINS_ON] .chip').length > 2 && "
+                               "document.getElementById('stat-domains').textContent.startsWith('領域：')", what="有領域的清單之後再打開")
+                    row = shown("AGENT_DOMAINS_ON")
+                    on = row["value"].split(",")
+                    chips = "[...document.querySelectorAll('[data-row=AGENT_DOMAINS_ON] .chip.on')].map(b => b.dataset.domain || '全部')"
+                    pill = "document.getElementById('stat-domains').textContent"
+                    assert row["value"] == row["default"] and 0 < len(on) < len(row["choices"]), row
+                    page.js("document.getElementById('crumb').scrollIntoView(); 1")
+                    assert page.js(pill) == "領域：" + "；".join(c["label"] for c in row["choices"] if c["name"] in on) and page.js(chips) == on, (page.js(pill), page.js(chips))
+                    if len(on) == 1:
+                        page.js("document.querySelector('[data-row=AGENT_DOMAINS_ON] .chip.on').click(); 1")
+                        page.until(f"{note}.includes('至少要開一個領域')", what="只剩一個再按它：不收")
+                        assert page.js(chips) == on and not page.js("document.querySelector('[data-row=AGENT_DOMAINS_ON]').classList.contains('edited')")
+                    page.js("document.querySelector('[data-row=AGENT_DOMAINS_ON] .chip.all').click(); 1")
+                    assert page.js(chips) == [c["name"] for c in row["choices"]] + ["全部"] \
+                        and page.js("document.querySelector('[data-row=AGENT_DOMAINS_ON]').classList.contains('edited')"), page.js(chips)
+                    page.js("saveSettings(); 1")
+                    page.until(f"{note}.includes('存好了：啟用的領域 全部')", what="存好了")
+                    page.until(f"{pill} === '領域：全部'", what="上面那一排跟著換")
+                    assert (shown("AGENT_DOMAINS_ON")["value"], shown("AGENT_DOMAINS_ON")["waiting"]) == ("all", False), "馬上生效、不用重新啟動"
+                    call("/api/settings", {"AGENT_DOMAINS_ON": row["default"]})
+                    os.remove(domain_md)
                     page.js("showPage('chat'); msgBox.value = '選字中'; msgBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true })); 1")
                     assert page.js("[working, msgBox.value]") == [False, "選字中"], "注音選字時按 Enter 不送出"
                 finally:
@@ -459,6 +498,94 @@ def main():
             finally:
                 proc.terminate()
                 proc.wait(15)
+
+        def t_texts_page():
+            # 「原始文本」那一頁（web_app/texts.py）：清單照資料夾自己列、照模組分（多一個領域不用改程式）；只給清單上的檔案（腳本、捷徑、../ 跳出去的不給）；
+            # 沒有寫的路由；這份專案的內容每一份都列一次；網頁讀到的跟檔案一字不差；這台有 Chrome 時從網頁點
+            import threading
+            import urllib.error
+            import urllib.parse
+            import urllib.request
+            from http.server import ThreadingHTTPServer
+            from web_app import server, texts
+            base = tempfile.mkdtemp(prefix="texts_selftest_")
+
+            def put(rel, body="x\n"):
+                path = os.path.join(base, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(body)
+                return path
+            for rel in ("skills_system/conversation/HANDBOOK.md", "skills_system/conversation/MAP.md", "skills_system/DOMAIN.md", "skills_system/SKILLS.md",
+                        "skills_system/alpha/HANDBOOK.md", "skills_system/alpha/a.service.json", "skills_system/alpha/dictionary.json",
+                        "skills_system/scripts/x_cmd.py", "skills_system/alpha/scripts/y_cmd.py", "skills_system/tools/t.md", "prompts/harness/gate.md", "prompts/README.md"):
+                put(rel)
+            put("skills_system/alpha/SKILLS.md", "# alpha：示範的系統\n說明\n")
+            outside = put("elsewhere/secret.txt", "不在清單上\n")
+            os.symlink(outside, os.path.join(base, "skills_system", "alpha", "link.md"))
+            shown = lambda: [(g["title"], [(f["path"], f["kind"]) for f in g["files"]]) for g in texts.listing(base)]      # noqa: E731
+            assert shown() == [("主 session", [("skills_system/conversation/HANDBOOK.md", "對話手冊"), ("skills_system/conversation/MAP.md", "對話知識拓樸"),
+                                                 ("skills_system/DOMAIN.md", "領域的清單"), ("skills_system/SKILLS.md", "技能清單")]),
+                               ("領域 alpha：示範的系統", [("skills_system/alpha/HANDBOOK.md", "手冊"), ("skills_system/alpha/SKILLS.md", "技能清單"),
+                                                         ("skills_system/alpha/a.service.json", "讀法檔"), ("skills_system/alpha/dictionary.json", "字典")]),
+                               ("技能說明（一個技能一份）", [("skills_system/tools/t.md", "")]),
+                               ("給 AI 的字（prompts/）", [("prompts/README.md", ""), ("prompts/harness/gate.md", "")])], shown()
+            assert [f["name"] for g in texts.listing(base) for f in g["files"]][-2:] == ["README.md", "harness/gate.md"], "名字寫那一組的資料夾裡的路徑（同名的分得出來）"
+            put("skills_system/beta/FLOWS.md")
+            assert ("領域 beta", [("skills_system/beta/FLOWS.md", "流程卡")]) in shown(), "多一個領域：資料夾放進去就列（沒有 SKILLS.md 的照資料夾的名字）"
+            assert texts.read("skills_system/alpha/SKILLS.md", base)["text"] == "# alpha：示範的系統\n說明\n"
+            for bad in ("skills_system/scripts/x_cmd.py", "skills_system/alpha/link.md", "skills_system/alpha/../../elsewhere/secret.txt", "../elsewhere/secret.txt",
+                        outside, "skills_system/alpha/HANDBOOK.md/", ""):
+                assert texts.read(bad, base) is None, bad
+            listed = sorted(f["path"] for g in texts.listing() for f in g["files"])          # 這份專案（複製的）：內容的每一份都列、只列一次
+            want = sorted(os.path.relpath(os.path.join(here, n), tmp) for top in ("skills_system", "prompts") for here, _, names in os.walk(os.path.join(tmp, top))
+                          if not {"scripts", "__pycache__"} & set(os.path.relpath(here, tmp).split(os.sep)) for n in names)
+            assert listed == want, sorted(set(listed) ^ set(want))
+            local = ThreadingHTTPServer(("127.0.0.1", 0), server.ConsoleHandler)
+            local.handle_error = lambda *a: None
+            threading.Thread(target=local.serve_forever, daemon=True).start()
+            url, opener = f"http://127.0.0.1:{local.server_address[1]}", urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+            def code(path, data=None):
+                try:
+                    with opener.open(urllib.request.Request(url + path, data=data), timeout=20) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as e:
+                    return e.code, None
+            try:
+                status, got = code("/api/texts")
+                assert status == 200 and got["groups"] == texts.listing() and got["groups"][0]["title"] == "主 session", got
+                first = got["groups"][0]["files"][0]
+                with open(os.path.join(tmp, first["path"]), encoding="utf-8") as f:
+                    whole = f.read()
+                status, got = code("/api/text?path=" + urllib.parse.quote(first["path"]))
+                assert status == 200 and got["text"] == whole and got["path"] == first["path"] == "skills_system/conversation/HANDBOOK.md", (status, first)
+                for bad in ("skills_system/scripts/ls_cmd.py", "../web_console.py", "/etc/hostname", "skills_system/../web_console.py", ""):
+                    assert code("/api/text?path=" + urllib.parse.quote(bad))[0] == 404, bad
+                assert code("/api/text?path=" + urllib.parse.quote(first["path"]), data=json.dumps({"text": "改"}).encode())[0] == 404 and code("/api/texts", data=b"{}")[0] == 404, "沒有寫的路由"
+                with open(os.path.join(tmp, first["path"]), encoding="utf-8") as f:
+                    assert f.read() == whole
+                from evals import browser
+                chrome = browser.chrome_path()
+                if chrome is None:
+                    print("   （這台沒有 Chrome：t_texts_page 的網頁本身那一段略過）")
+                    return
+                page = browser.Page(chrome, os.path.join(tmp, "browser_texts"))
+                try:
+                    page.go(url, ready="typeof showPage === 'function'")
+                    page.js("document.querySelector('.nav-btn[data-page=texts]').click(); 1")
+                    page.until("document.querySelectorAll('#text-list .text-file').length > 10", what="原始文本的清單")
+                    assert page.js("[document.getElementById('crumb').textContent, document.getElementById('page-chat').hidden, document.getElementById('page-texts').hidden, "
+                                   "document.querySelector('#text-list .text-file').offsetParent !== null, "
+                                   "document.querySelector('#text-list .text-group h3').textContent]") == ["原始文本", True, False, True, "主 session"], "這一頁看得到"
+                    page.js("document.querySelector('#text-list .text-file').click(); 1")
+                    page.until("document.getElementById('text-body').textContent.length > 0", what="點了看得到全文")
+                    assert page.js("[document.getElementById('text-body').textContent, document.querySelector('.text-file.active').dataset.path]") == [whole, first["path"]]
+                finally:
+                    page.close()
+            finally:
+                local.shutdown()
+                local.server_close()
 
         def t_promise():
             # 說要去做卻沒有動作（「我會先查…」、action 是 null）：提醒一次，它接著真的去做；問使用者的、做過的事不提醒
@@ -1608,7 +1735,8 @@ def main():
                     cli_builtin = set(re.findall(r"""['"]/([a-z_]+)""", f.read()))
                 assert {"skills", "menu", "clear"} <= web_builtin and {"skills", "clear", "guard"} <= cli_builtin, (web_builtin, cli_builtin)
                 assert not set(catalog) & (web_builtin | cli_builtin), set(catalog) & (web_builtin | cli_builtin)
-                params = agent.domain_registry()["domains"]["repo_analysis"]["skills"]["cpp_symbol"]["parameters"]
+                reg = agent.domain_registry()          # 沒有啟用的領域「/」照樣叫得到（待辦 #153）：這一項照預設跑，那個領域可能在關著的那邊
+                params = {**reg["domains"], **reg["off"]}["repo_analysis"]["skills"]["cpp_symbol"]["parameters"]
                 got, err = composite_args(params, "a、b --path x y")
                 assert err is None and {k: (v["value"], v["source"]) for k, v in got.items()} == {
                     "names": (["a", "b"], "user"), "path": ("x", "user"), "exclude": (["y"], "user")}, got
@@ -1652,7 +1780,8 @@ def main():
                          ("🧠 主對話 thinking：支援的模型才送 think=True，思考內容推到右欄、不進對話", t_think_main),
                          ("改過的設定：出廠預設在程式、改過的只存一個檔，沒有經過程式的入口不讀也不寫；換模型（整理用的跟著換）、先想再答、自動接續馬上生效，"
                           "其他的標「重新啟動才生效」；改回預設的拿掉；不合的說哪一項、可以填什麼、全部不存；檔案寫壞照實說、不蓋掉", t_settings),
-                         ("「模型」「系統參數」兩頁：真的伺服器存了、重新啟動之後用新的值，改回預設再重新啟動就是預設；無頭的 Chrome 真的按", t_settings_page),
+                         ("「模型」「系統參數」兩頁：真的伺服器存了、重新啟動之後用新的值，改回預設再重新啟動就是預設；無頭的 Chrome 真的按；〈這台主機〉的路由照現在的對話模型查、回每一行與總結；啟用的領域：上面那一排寫開了哪些、按鈕照值亮、只剩一個再按不收、按「全部」存了馬上生效", t_settings_page),
+                         ("「原始文本」那一頁：清單照資料夾自己列、照模組分（多一個領域不用改程式）、專案的內容每一份列一次；只給清單上的檔案（腳本、捷徑、../ 跳出去的不給）；沒有寫的路由；網頁讀到的跟檔案一字不差；無頭的 Chrome 點一份看全文", t_texts_page),
                          ("說要去做卻沒有動作（「我會先查…」）：提醒一次（角色是系統）；問使用者的、做過的事不提醒", t_promise),
                          ("腳本 → 技能的對照：規格裡 EXECUTE 指令位置的腳本都對回那個技能（只提到的不算）", t_script_skill_map),
                          ("收據：寫收據的腳本執行完讀得到、軌跡記摘要、存檔旁邊存一份、刪存檔時一起刪；規格裡給程式看的欄位不給模型", t_receipts),

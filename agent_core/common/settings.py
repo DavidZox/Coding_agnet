@@ -7,7 +7,16 @@ import json
 import os
 import time
 
-PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "logs", "settings.json")   # 專案的根是 agent_core/common/ 往上兩層
+LOGS_DIRNAME = "logs"   # harness 自己的紀錄與記憶放在 harness 根目錄底下的這個資料夾；程式只有這裡寫這個名字（待辦 #151，完整性檢查擋），換名字改這裡與 .gitignore
+
+
+def logs_path(root, *parts):
+    """<root>/<LOGS_DIRNAME>/<parts…>：root 是那一份 harness 的根目錄（評測的複本各有自己的一份）。寫在這裡、不寫在 config.py：
+    這個模組要在 config 之前載入（上面說的先後），不能反過來 import config。"""
+    return os.path.join(root, LOGS_DIRNAME, *parts)
+
+
+PATH = logs_path(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "settings.json")   # 專案的根是 agent_core/common/ 往上兩層
 _file = None                    # load() 之後才有：沒有經過入口的（測試、評測）不讀也不寫
 START_ENV = dict(os.environ)    # 啟動時給的環境變數（還沒放進改過的）：重新啟動用這一份，恢復成預設的才不會留著舊的值（web_app/server.restart）
 
