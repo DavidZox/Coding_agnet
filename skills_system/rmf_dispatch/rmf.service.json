@@ -20,7 +20,7 @@
     "window_h": 24
   },
   "places": {
-    "_說明": "給程式看的（agent_core/places.py；規劃書第 13 節）：每一台車在哪、那裡是什麼、在哪一區、附近的禁行區、手上的工作。topology 是導航拓樸（點、路段、區域與各自的欄位列；point、zone 是字典 topology 一節的幾何名稱），state 是資源監控（每台車、占用、區域裡有誰；reserved 是兩站之間車保留給哪一包；age 是網頁收到那份資料之後過了幾秒，狀態記憶 livestate.py 用來算資料是幾點的），moving 是排程（每台在走的路段、到了沒；steps 是它排好的每一步，step_in 是排定幾點進那一步，clock 是這台車回報的時刻——兩個相減就是還要多久到，單位 clock_unit）。spots 是資源監控記的每一個站：停著誰、使用權給了哪個工作項、誰在排隊、容量，工作項配到哪台、是哪一包（問一個站現在能不能用；照系統自己的順序說：在充電、停著、給了誰、都沒有）。say：路段怎麼寫（sep）、點與區域要說哪些屬性（值的說法照字典）、哪幾種區域說在裡面、哪幾種說多近（公尺）、工作包叫什麼",
+    "_說明": "給程式看的（agent_core/retrieval/places.py；規劃書第 13 節）：每一台車在哪、那裡是什麼、在哪一區、附近的禁行區、手上的工作。topology 是導航拓樸（點、路段、區域與各自的欄位列；point、zone 是字典 topology 一節的幾何名稱），state 是資源監控（每台車、占用、區域裡有誰；reserved 是兩站之間車保留給哪一包；age 是網頁收到那份資料之後過了幾秒，狀態記憶 livestate.py 用來算資料是幾點的），moving 是排程（每台在走的路段、到了沒；steps 是它排好的每一步，step_in 是排定幾點進那一步，clock 是這台車回報的時刻——兩個相減就是還要多久到，單位 clock_unit）。spots 是資源監控記的每一個站：停著誰、使用權給了哪個工作項、誰在排隊、容量，工作項配到哪台、是哪一包（問一個站現在能不能用；照系統自己的順序說：在充電、停著、給了誰、都沒有）。say：路段怎麼寫（sep）、點與區域要說哪些屬性（值的說法照字典）、哪幾種區域說在裡面、哪幾種說多近（公尺）、工作包叫什麼",
     "topology": {"get": "/api/topology", "points": "nodes", "edges": "edges", "zones": "zones", "id": "id", "name": "name", "x": "x", "y": "y",
                  "ends": ["start_id", "end_id"], "ring": "points", "kind": "type", "fields": "fields", "key": "key", "value": "value",
                  "point": "Point", "zone": "Polygon"},
@@ -36,7 +36,7 @@
             "inside": ["traffic_zone"], "near": {"keepout": 3}, "package": "工作包"}
   },
   "track": {
-    "_說明": "給程式看的（agent_core/tracking.py 的 setup；規劃書第 14 節）：網頁的追蹤（/track、追蹤 …）照流程卡的哪一節走、事件與位置的說法用哪一份字典（跟這一份放在一起的檔名）；讀事件照 events_db、車在哪照 places、網頁的位址照 url",
+    "_說明": "給程式看的（agent_core/retrieval/walker.py 的 setup；規劃書第 14 節）：網頁的追蹤（/track、追蹤 …）照流程卡的哪一節走、事件與位置的說法用哪一份字典（跟這一份放在一起的檔名）；讀事件照 events_db、車在哪照 places、網頁的位址照 url",
     "flow": "工作包",
     "dictionary": "dictionary.json"
   },

@@ -1,6 +1,6 @@
-主對話的 system prompt 裡程式組進去的部分（agent_core/prompt.py 的 get_system_prompt，依序：AGENT.md → 工具回傳怎麼進上下文的規則
+主對話的 system prompt 裡程式組進去的部分（agent_core/main_session/prompt.py 的 get_system_prompt，依序：AGENT.md → 工具回傳怎麼進上下文的規則
 （context_rules）→ 記住的事 → 滾動摘要 → 使用者說過的話 → 過去的對話片段 → 技能索引 → 工具使用檢索清單）：各節的標題、長期記憶開頭的說明、
-接回舊摘要時的提醒。AGENT.md 本身是一個檔案；使用者請它記住的事在 logs/（agent_core/memory.py）；清單在 tool_use_index.md。{名稱} 是程式填的值。
+接回舊摘要時的提醒。AGENT.md 本身是一個檔案；使用者請它記住的事在 logs/（agent_core/records/memory.py）；清單在 tool_use_index.md。{名稱} 是程式填的值。
 這裡有哪些領域：程式照領域清單把每個領域的標題（用「；」接）填進 domains_here 的 {titles}、放進 AGENT.md 角色那一句的 {domains}，
 交辦一節開頭的 {titles} 也是同樣的標題；主 session 自己的字不寫領域（〈role〉第二十三次）。
 

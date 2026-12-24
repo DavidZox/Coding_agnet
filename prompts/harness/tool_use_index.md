@@ -1,4 +1,4 @@
-主對話 system prompt 尾端的兩個清單（agent_core/tool_use_index.py）：工具使用檢索清單（照獨立 session 的判斷下指令）、過去的對話片段；動態區最後一行的最新一筆（index_pointer）。{rows}＝程式排好的清單
+主對話 system prompt 尾端的兩個清單（agent_core/records/tool_use_index.py）：工具使用檢索清單（照獨立 session 的判斷下指令）、過去的對話片段；動態區最後一行的最新一筆（index_pointer）。{rows}＝程式排好的清單
 （每筆「- #編號（時間，程式算的事實）：描述」：之前的 session index_earlier、技能、即時狀態 index_live 或動作的紀錄 index_action，
 框架討論紀錄第 42 輪）。最近執行過的動作 actions_index（system prompt 尾端，{rows} 每筆「- #編號（時間）：技能 參數（狀態）：結果的第一行」）。index_harness 每一行前面的空白是原本程式碼裡的縮排，模型收到的就是這樣，照原樣留著。
 

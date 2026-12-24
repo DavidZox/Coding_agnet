@@ -1,4 +1,4 @@
-"""交辦與領域 session（agent_core/orchestrator.py、domain_session.py、composite.py；docs/框架討論紀錄.md）的離線自我測試：假的主模型與
+"""交辦與領域 session（agent_core/main_session/orchestrator.py、domain_session.py、composite.py；docs/框架討論紀錄.md）的離線自我測試：假的主模型與
 領域 session 的模型照劇本回，真的有骨架的技能、低階與工具（工作目錄是臨時的小專案），直接驅動 Web 的回合（web_app.flows.run_turn），
 幾秒跑完、不需要 Ollama。
 
@@ -30,7 +30,7 @@
   （目標容器等）比，狀態變了照樣執行；選領域照使用者的原話、要回答的項目一項一項對照（system prompt 與第一則）；
 - 狀態與上限：第一輪不是選領域、回覆不是 JSON、重選領域超過上限、技能用完上限；技能或輪數用到上限、還沒回報過時交回一次請它照做到的回報
   （這一輪只能回報、照舊核對、不再交回；回覆不能用的照做到的收尾；第 19 步的 (A)）；
-- 模型的硬限制（agent_core/limits.py，硬限制第二輪）：e4b 收到好幾個檔案裡的數量，這一回合第一次動手（主 session 的工具或交辦）之前先問使用者、用完技能的上限改成做不完；26b 照舊；
+- 模型的硬限制（agent_core/verification/limits.py，硬限制第二輪）：e4b 收到好幾個檔案裡的數量，這一回合第一次動手（主 session 的工具或交辦）之前先問使用者、用完技能的上限改成做不完；26b 照舊；
 - 確認關卡：停下來、主 session 轉問使用者（Web）、不同意 → [DENIED] 交給它接著做；
 - 長的結果照舊提煉（錨點是交辦的子目標與項目）；
 - 主 session 依報告回答的核對（出處不在報告 → 交回修一次；漏了報告這一項寫的編號或數字 → 交回修一次，名稱不核對）；同一個問題再交辦時
@@ -74,7 +74,7 @@ CAM_FILES = {       # cpp_symbol 分開宣告與定義（t_cpp_defs 寫進臨時
                              "  ++n_;\n}\n}  // namespace cam\n",
 }
 SESSION_MARK = "你是領域 session"
-NO_ETA = "還要多久：系統沒有預計（排程只算在路上的車幾點到站）。"     # 進度下面第一行：系統沒有排幾點到（tracking.left）
+NO_ETA = "還要多久：系統沒有預計（排程只算在路上的車幾點到站）。"     # 進度下面第一行：系統沒有排幾點到（walker.left）
 SCHED = ("class Sched:\n    def __init__(self, params=None, rate=5):\n        self.params = params if params is not None else {}\n"
          "        self.rate = 5\n\n    def set(self, value):\n        self.value = value\n")    # 往下一層的 R7（t_gap_questions）
 NODE_FILES = {   # ROS 節點的參數與預設值（框架討論紀錄第 52 輪的 node_params）：一個 C++ 節點、一個 Python 節點
@@ -114,7 +114,7 @@ def gate_pick(action, nth=0):
     當回覆，程式照舊叫一次主模型（劇本從那一次開始取）。哪幾種是那個做法照對話手冊讀，清單是程式寫在主 session 的 system prompt 的
     「清單：」後面「編號. 名稱：…」（領域那幾行的名稱是手冊那一種的名稱）。"""
     def fn(messages):
-        from agent_core import gate
+        from agent_core.main_session import gate
         book, _ = gate.load(os.path.join(PROJECT, "skills_system"))
         names = {k["name"] for k in book["kinds"] if k["action"] == action}
         listed = messages[0]["content"].split("清單：")[-1]
@@ -212,7 +212,7 @@ class FakeChat:
                 else "session" if "state" in props or form else "main" if "action" in props else "other")
         self.calls.append({"role": role, "format": format, "messages": messages})
         if role == "gate" and not self.q["gate"]:
-            from agent_core.gate import OWN
+            from agent_core.main_session.gate import OWN
             data = gate_pick(OWN)(messages)
         elif role == "fix":
             data = {"reason": "（測試）不修", "fixable": False, "args": []}
@@ -250,7 +250,7 @@ def dictionary_problems(maps, books, flows, events):
     流程卡每一步的代碼要帶著照地圖的關係連到對象的欄位（打 ✓ 的連到重複那一節）、結束的連到對象、名字與計畫的欄位是那一種事件有的，
     寫了一輪時打 ✓ 的步驟至少一種帶著連到它的欄位（一輪叫得出名字），有重複時要有一步同時帶著兩個（名字那一格不算）——不然程式串不起來
     （框架討論紀錄第 5 節〈st2b〉規則 1、〈st4t〉）。"""
-    from agent_core import asked
+    from agent_core.background import asked
     out = []
 
     def codes(where, cs):
@@ -282,7 +282,7 @@ def dictionary_problems(maps, books, flows, events):
             src = a.get("source", {})
             codes(f"〈{b['title']}〉建議「{a['say']}」", src.get("code", []))
             filters(f"〈{b['title']}〉建議「{a['say']}」", src.get("code", []), src.get("where", {}))
-        for a in b["ends"]:      # 結束的代碼也要帶著對象的欄位（人問的時候程式照它算多久結束，agent_core/asked.py）
+        for a in b["ends"]:      # 結束的代碼也要帶著對象的欄位（人問的時候程式照它算多久結束，agent_core/background/asked.py）
             codes(f"〈{b['title']}〉結束", [a["code"]])
             filters(f"〈{b['title']}〉結束", [a["code"]], a["where"])
             who = asked.subjects(b)
@@ -349,12 +349,14 @@ def main():
     try:
         import ollama
         ollama.list = lambda: {"models": []}
-        from agent_core import answers, composite, domain_session, skill_spec
-        from agent_core.config import DOMAIN_RESULT_HEAD, TOOL_RESULT_TOKEN_THRESHOLD
-        from agent_core.jobstore import JobStore
-        from agent_core.config import REPLY_ARGS_CHARS
-        from agent_core.protocol import action_text, drop_cut, parse_agent_reply
-        from agent_core.schemas import agent_reply_schema, domain_form_schema, domain_session_schema
+        from agent_core.verification import answers
+        from agent_core.execution import composite, skill_spec
+        from agent_core.domain_session import domain_session
+        from agent_core.common.config import DOMAIN_RESULT_HEAD, TOOL_RESULT_TOKEN_THRESHOLD
+        from agent_core.records.jobstore import JobStore
+        from agent_core.common.config import REPLY_ARGS_CHARS
+        from agent_core.common.protocol import action_text, drop_cut, parse_agent_reply
+        from agent_core.common.schemas import agent_reply_schema, domain_form_schema, domain_session_schema
         from web_app import flows
         from web_app.state import agent, state
         from evals import domain_calls
@@ -434,8 +436,8 @@ def main():
         def t_domain_limits():
             # 現在做不到的（框架討論紀錄〈再確認〉；使用者 2026-12-22「提醒目前他無法派送，未來有的時候再拿掉」）：領域的 SKILLS.md 開頭「現在做不到的：」那一行，
             # 選了那個領域才放在它的技能清單最上面；領域清單與主 session 都看不到；沒寫的領域清單跟以前一樣
-            from agent_core import prompt_files
-            from agent_core.protocol import answers_text, no_answer, parse_answers
+            from agent_core.common import prompt_files
+            from agent_core.common.protocol import answers_text, no_answer, parse_answers
             reg = agent.domain_registry()
             home = next(n for n, d in reg["domains"].items() if d["limits"])          # 有寫那一行的領域（照文件讀，不寫死）
             plain = next(n for n, d in reg["domains"].items() if not d["limits"])
@@ -596,7 +598,7 @@ def main():
             assert SESSION_MARK in first[0]["content"] and "repo_analysis" in first[0]["content"], "system prompt 有領域清單"
             # 領域 session 接自己的動態區（build_domain_tail）：工作目錄、目標容器、ROS 2 Workspace；主 session 的先前的東西的目錄、
             # 要打開哪幾筆不接（〈role〉拆乾淨）
-            from agent_core import prompt_files
+            from agent_core.common import prompt_files
             heads = [prompt_files.load("harness/state_tail.md", name, lines="", rids="").split("\n")[0] for name in ("drawers", "recall_open")]
             for msgs in (first, fake.session_msgs(1)):
                 assert "CURRENT_TARGET_CONTAINER" in msgs[-1]["content"] and "CURRENT_ROS2_WORKSPACE" in msgs[-1]["content"] \
@@ -1160,11 +1162,11 @@ def main():
             assert job["status"] == "stopped" and job["answers"] and "回了 2 輪還沒有回報（上限），照做到的回報" in job["result"]["note"], job["result"]["note"]
 
         def t_model_limits():
-            # 硬限制第二輪（agent_core/limits.py）：e4b 收到「好幾個檔案裡的數量」→ 這一回合第一次動手（主 session 的工具或交辦）之前先問使用者
+            # 硬限制第二輪（agent_core/verification/limits.py）：e4b 收到「好幾個檔案裡的數量」→ 這一回合第一次動手（主 session 的工具或交辦）之前先問使用者
             # （（H1），框架討論紀錄第 2 節〈硬限制第二輪（續，定案）〉）：回「否」那個動作與之後的工具、交辦都不執行、照實說；回「是」執行那個動作、
             # 同一回合不再問；Web 按「同意執行」之後才執行的工具也一樣先問；26b 照舊；e4b 用完技能的上限 → 不請它照做到的回報、主 session 收到
             # 做不完的說明、同一回合再交辦擋下；評測的紀錄另記 limit_asks
-            from agent_core import limits
+            from agent_core.verification import limits
             q = "pkg 裡哪些檔案呼叫了 alpha？各幾次、總共幾次？"
             assert limits.multi_file_count(q) and limits.multi_file_count("test/ 底下有幾個測試檔？")
             for t in ("容器裡有幾個 node？", "總共有幾個 topic？", "alpha 定義在哪個檔案的第幾行？", "這份數據裡發生了什麼？各在第幾秒？"):
@@ -1249,7 +1251,7 @@ def main():
         def t_domain_unreachable():
             # 第 15 步第 1 條：領域的工具回連不到正在跑的系統 → 那個領域這一次交辦拿掉、交回重選；再選它擋下、schema 的選項也拿掉；
             # 程式要的重選不算在上限裡；同一個工具回別的錯誤照舊；程式認的字跟 Docker 工具寫的一樣
-            from agent_core.config import DOMAIN_UNREACHABLE_MARKS
+            from agent_core.common.config import DOMAIN_UNREACHABLE_MARKS
             with open(os.path.join(PROJECT, "skills_system", "scripts", "_docker_common.py"), encoding="utf-8") as f:
                 assert DOMAIN_UNREACHABLE_MARKS[0] in f.read(), "程式認的字要跟 Docker 工具寫的一樣"
             saved = os.environ.get("DOCKER_HOST")
@@ -1617,7 +1619,7 @@ def main():
         def t_cover_parts():
             # 交辦的核對看每一句與「、」接的每一段（框架討論紀錄第 31 輪）：「。」結尾、要你做的句子也算；一句裡用「、」接的只抄一段不算——
             # 問句由程式整句放進項目（第 34 輪）、「。」結尾的交回，說明列出缺的那幾段；整句抄了、用「、」接的幾段抄在同一項就過
-            from agent_core.orchestrator import ask_parts, ask_sentences
+            from agent_core.main_session.orchestrator import ask_parts, ask_sentences
             assert ask_parts("a、b？c。d") == [(0, 1, "a"), (2, 3, "b？"), (4, 5, "c。"), (6, 7, "d")], ask_parts("a、b？c。d")
             assert ask_sentences("a、b？c。d") == [(0, 4, "a、b？", True), (4, 6, "c。", False), (6, 7, "d", False)], ask_sentences("a、b？c。d")
             agent.current_task = "照 docs/spec.md：alpha 的預設值是多少？引用規格的編號。"
@@ -2003,10 +2005,11 @@ def main():
                     "## 改訂單\n- 人會怎麼說：取消 ORD_9\n- 做不到：這裡只能看；請在倉庫的網頁改。\n")
 
         def t_handbook_asks():
-            # 領域手冊「人問的事」（agent_core/handbook.py；框架討論紀錄〈領域手冊〉第二部分）：跟排查手冊寫在同一本、各讀各的；一節幾行「- 標籤：內容」，
+            # 領域手冊「人問的事」（agent_core/domain_session/handbook.py；框架討論紀錄〈領域手冊〉第二部分）：跟排查手冊寫在同一本、各讀各的；一節幾行「- 標籤：內容」，
             # 寫錯的指出哪一節；認得的字要說到這個領域的東西才算；目錄只列跟這一句的名字有關的節；照挑的排要做什麼（好幾個名字、名單上沒有的、沒說是哪一個、兩項一樣的只做一次）
-            from agent_core import flowcards, handbook, playbook
-            from agent_core.config import GUARDED_SKILLS
+            from agent_core.retrieval import flowcards
+            from agent_core.domain_session import handbook, playbook
+            from agent_core.common.config import GUARDED_SKILLS
             card = flowcards.parse(fc_card, "f.md")[0][0]
             kinds, tools = handbook.words_of(card), ["status_check", "track", "remind", "docker_ctl"]
             assert kinds == {"車": "car", "訂單": "thing", "架位": "point"}, kinds
@@ -2081,7 +2084,8 @@ def main():
         def t_handbook_book():
             # 照手冊「人問的事」做（domain_session._book）：第一關只挑了一個領域、它的手冊有這一部分 → 領域 session 先叫 AI 挑一節（只列有關的）→ 程式照做 → AI 用一兩句回答 →
             # 程式核對、附系統查到的原文；叫 AI 兩次、不選領域、不選技能、不填參數。手冊沒有的照原來的迴圈做、AI 看到的字跟沒有手冊時一樣。假的第二個系統（倉庫）同一份程式照樣能用
-            from agent_core import handbook, orchestrator
+            from agent_core.domain_session import handbook
+            from agent_core.main_session import orchestrator
             base = os.path.join(tmp, "ask_base")
             os.makedirs(os.path.join(base, "wms"), exist_ok=True)
             cols = {"id": "seq", "ts": "at", "node": "source", "level": "sev", "code": "kind", "fields": "data", "line": "raw"}
@@ -2240,8 +2244,8 @@ def main():
                     assert job["book"]["none"].startswith("照手冊〈") and "沒有拿到" in job["book"]["none"] and job["book"]["reply"] == "" and job["book"]["parts"] == [] and job["steps"][0]["status"] == "ERROR" \
                         and domain_calls.book(job)["asks"] == [], job["book"]
                 # 整個系統連不到（網頁沒開）：直接照實說，不去別的地方翻、不叫 AI 回答；兩件都問的只說一次。程式認的字跟 status.py 寫的一樣
-                from agent_core import status as status_mod
-                from agent_core.config import DOMAIN_UNREACHABLE_MARKS
+                from agent_core.retrieval import status as status_mod
+                from agent_core.common.config import DOMAIN_UNREACHABLE_MARKS
                 with open(status_mod.__file__, encoding="utf-8") as f:
                     assert DOMAIN_UNREACHABLE_MARKS[1] in f.read()
                 told["wms c3"] = told["wms c1"] = f"[ERROR] {DOMAIN_UNREACHABLE_MARKS[1]} http://x:1：網頁沒開，或位址不對（/api：Connection refused）。下一步：把這個原因照實告訴使用者。"
@@ -2286,7 +2290,7 @@ def main():
             # 排查手冊（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉）：手冊是一份人看得懂的 .md（一類事件一節、查法表與建議表），通用的骨架照表查——
             # 對上推來的事件、照列的順序在資料夾的 log 裡挑推來的那一刻之前的行（事件照代碼與欄位、對象自己的 log 照檔名），後面的列用前面記下的值、條件沒對上不查；
             # 建議有條件的對上了＝查到原因；寫錯的地方指出哪一節哪一列；技能書裡的手冊每一節都讀得懂（寫到的代碼照字典核對在 t_dictionary_real）
-            from agent_core import playbook
+            from agent_core.domain_session import playbook
             books, problems = playbook.parse(pb_book, "t.md")
             assert problems == [] and [b["title"] for b in books] == ["停住：讓路"], problems
             book = books[0]
@@ -2326,7 +2330,7 @@ def main():
             # 建議表的四欄（框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉第 1 步）：查到｜種類｜建議｜怎麼做——種類是做、查（固定）、查（開放）；
             # 查（固定）的怎麼做跟查法表的查哪裡同一種寫法、查（開放）要寫範圍、查到、最多幾步與技能、做可以寫動手前、步驟、做完核對、復原；值照記下的填好；
             # 給人的建議與「手冊查到原因」只看做；選項照順序編號；舊的兩欄都讀成做、結果不變；寫錯指出哪一列
-            from agent_core import playbook
+            from agent_core.domain_session import playbook
             head = pb_book.split("| 查到 | 建議的做法 |")[0]
             book4 = head + ("| 查到 | 種類 | 建議 | 怎麼做 |\n|---|---|---|---|\n"
                             "| ①.kind=parked，② 查到 | 做 | 把 {①.other} 開走（它 {②.next}） | 動手前：{①.other} 還停著；步驟：在網頁上派它走；做完核對：{robot} 開始動 |\n"
@@ -2389,7 +2393,7 @@ def main():
 
         def t_playbook_look():
             # 照一個「查（固定）」的選項查（第 2 步）：推來的那一刻之前的最後 N 行／筆；已經在已知裡的不重複放（寫明幾行已經在已知裡）；都沒有寫查過、沒有
-            from agent_core import playbook
+            from agent_core.domain_session import playbook
             push = {"event": "08:01:45 x.event：X_STOP robot=amr_07 reason=wait", "ask": "amr_07 為什麼停了",
                     "known": ["rosout.log:3　08:01:45.000 [INFO] x.event：X_STOP robot=amr_07 reason=wait"], "facts": ""}
             opt = {"id": "S2", "kind": "查（固定）", "say": "看 amr_08 自己的 log 更早的紀錄", "source": {"log": "amr_08", "last": 3}}
@@ -2444,7 +2448,8 @@ def main():
         def t_playbook_ends():
             # 手冊的「- 結束：」（問轉推，框架討論紀錄〈問轉推〉）：選填、寫法同適用；寫錯指出是結束那一行；對象欄位是查法寫成 {欄位} 的那幾個
             # （{①.x} 不算）；技能書的手冊：保底速度那一節寫了結束、授權逾時的對象是工作與車、讀不到地圖沒有對象；結束的代碼沒有對象的欄位會擋
-            from agent_core import asked, playbook
+            from agent_core.background import asked
+            from agent_core.domain_session import playbook
             text = pb_book.replace("- 說明：（測試）", "- 結束：X_GO；X_DONE reason=ok\n- 說明：（測試）")
             books, problems = playbook.parse(text, "t.md")
             assert problems == [] and books[0]["ends"] == [{"code": "X_GO", "where": {}}, {"code": "X_DONE", "where": {"reason": "ok"}}], \
@@ -2464,12 +2469,12 @@ def main():
             assert got == ["〈停住：讓路〉結束：X_DONE 沒有對象的欄位（robot）"], ("結束的代碼要帶著對象的欄位（程式才知道是誰結束了）", got)
 
         def t_asked():
-            # 人問一個對象出了什麼事（agent_core/asked.py；框架討論紀錄〈問轉推〉規則 1）：照 S1 的樣子——對象往前看的範圍裡手冊管的事件幾筆
+            # 人問一個對象出了什麼事（agent_core/background/asked.py；框架討論紀錄〈問轉推〉規則 1）：照 S1 的樣子——對象往前看的範圍裡手冊管的事件幾筆
             # （別台的不算）、每一次多久結束（還沒結束的照實寫）、照手冊查最新的那一筆（查到的行、推來之前改了什麼）、固定查法程式全部先查
             # （已經在已知裡的不重複）、這一筆之後對象的紀錄、原因照手冊寫；讀了什麼（對象的欄位與手冊的代碼、那一筆之前手冊與地圖要的代碼、之後最多 10 筆）；
             # 存檔記下問了誰、選了哪一筆與為什麼、轉好的推來的那一行
             from datetime import datetime
-            from agent_core import asked
+            from agent_core.background import asked
             rows = slow_rows()
             db = FakeEvents(rows, len(rows))
             root = os.path.join(tmp, "asked_jobs")
@@ -2509,9 +2514,9 @@ def main():
             assert os.listdir(os.path.join(root, res["job"], "logs")) == ["events.log"], "轉好的紀錄照時間一份（手冊的最後幾筆照時間算）"
 
         def t_asked_same_as_pushed():
-            # 問轉推的規則 2：轉好的那一筆當成推來的事件、交給推來那一套（agent_core/pushed.py 的 investigate）——已知（那一筆、手冊查到的、推來之前改了什麼）
+            # 問轉推的規則 2：轉好的那一筆當成推來的事件、交給推來那一套（agent_core/background/pushed.py 的 investigate）——已知（那一筆、手冊查到的、推來之前改了什麼）
             # 與【原因】（手冊寫的做法）一字不差；推來那一套照舊叫一次選（AI 說可以回答了），手冊沒查到原因不交辦
-            from agent_core import asked
+            from agent_core.background import asked
             root = os.path.join(tmp, "asked_same")
             rows = slow_rows()
             res = asked.run(os.path.join(tmp, "skills_system"), "amr_07", FakeEvents(rows, len(rows)), root)
@@ -2532,7 +2537,7 @@ def main():
         def t_asked_errors():
             # 問轉推的規則 3：對象在紀錄裡找不到——[ERROR] 附下一步、列每個對象欄位出現過的值（每個最多 10 個，截了就說）；有紀錄、沒有手冊管的事件——
             # [PASS] 照實說、列它最後幾筆、下一步用 api_query；兩種都不存檔
-            from agent_core import asked
+            from agent_core.background import asked
             base, root = os.path.join(tmp, "skills_system"), os.path.join(tmp, "asked_err")
             extra = ev_rows([(90.0 + k, "registry", "REG_ROBOT_STATUS", {"robot": f"amr_{k + 10}", "prev": "IDLE", "next": "STANDBY"}) for k in range(11)],
                             first=100)
@@ -2551,7 +2556,7 @@ def main():
         def t_asked_generic():
             # 問轉推的規則 4：假的第二個系統（倉庫的訂單：代碼、欄位、程式都不一樣），手冊與地圖照它寫——對象是訂單（查法的 {order}）、
             # 結束照它的代碼算（2 分 5 秒）、手冊查到原因時原因照手冊寫、固定查法照樣先查、推來之前改了什麼照它的地圖；往前看幾小時照它的讀法
-            from agent_core import asked
+            from agent_core.background import asked
             base = os.path.join(tmp, "asked_wms")
             os.makedirs(os.path.join(base, "wms"), exist_ok=True)
             with open(os.path.join(base, "wms", "HANDBOOK.md"), "w", encoding="utf-8") as f:
@@ -2585,12 +2590,12 @@ def main():
             assert fixed[0] == "【固定查法】S2 看收單：" and fixed[1].endswith("intake：Y_IN order=o-1 sku=s-9"), fixed
 
         def t_eventdb_asked():
-            # 人問一個對象出了什麼事要的三種讀法（agent_core/eventdb.py 的 about、before、values；問轉推）：假的第二個系統照它的讀法組查詢——
+            # 人問一個對象出了什麼事要的三種讀法（agent_core/retrieval/eventdb.py 的 about、before、values；問轉推）：假的第二個系統照它的讀法組查詢——
             # 名稱加引號、值都當參數帶、每次都帶時間範圍與筆數上限；對象的紀錄新的在前、讀滿了接著往前讀、最多幾筆，或某一筆之後的照編號；
             # 那一筆之前每一種代碼、每一段字各取最後幾筆（字照字面比：% _ 不當萬用字元）、合起來照編號不重複；欄位出現過的值；沒有對象的欄位不查
             from datetime import timedelta
-            from agent_core import eventdb
-            from agent_core.config import EVENT_READ_ROWS
+            from agent_core.retrieval import eventdb
+            from agent_core.common.config import EVENT_READ_ROWS
             path = os.path.join(tmp, "wms_asked.json")
             cols = {"id": "seq", "ts": "at", "node": "source", "level": "sev", "code": "kind", "fields": "data", "line": "raw"}
             with open(path, "w", encoding="utf-8") as f:
@@ -2764,7 +2769,7 @@ def main():
         def t_datamap():
             # 資料地圖（框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉第 1 步）：一個系統一份、一種東西一節（- 標籤：內容）；寫錯的地方指出哪一節
             # （標籤看不懂、少了是什麼／查法／資料、資料看不懂、關係連到沒有的節）；同一次、變更與設定（指定的那幾行、影響）的寫法
-            from agent_core import datamap
+            from agent_core.retrieval import datamap
             text = ("---\ntype: Map\ntitle: 測試\n---\n\n# 寫法\n- 給人看的\n\n"
                     "## 站\n- 是什麼：停車的點\n- 查法：問系統\n- 資料：stations\n- 欄位：occupants 停著的車\n- 種類：object_type\n"
                     "- 關係：occupants → 車\n- 依據：（測試的出處）\n\n"
@@ -2800,7 +2805,7 @@ def main():
         def t_datamap_real():
             # 技能書裡的資料地圖：每一節都讀得懂（是什麼、查法、資料；關係連到有的節）、清單是資源監控快照有的那幾份（調度系統的 RSM-D08）；
             # 代碼與同一次的欄位照事件字典核對在 t_dictionary_real
-            from agent_core import datamap
+            from agent_core.retrieval import datamap
             maps, problems = datamap.load(os.path.join(PROJECT, "skills_system"))
             assert maps and problems == [], problems
             lists = {"robots", "stations", "occupancies", "areas", "items", "wait_requests"}
@@ -2815,7 +2820,8 @@ def main():
             # 記下的至少一種有，地圖同一次的欄位有好幾種事件帶著；放到錯的上面會擋：字典沒有的代碼、已移除的代碼、事件沒有的欄位、只有一種帶著的同一次。
             # 流程卡（〈st2b〉規則 1）：每一步、結束、名字的代碼都在字典、都使用中，每一步帶著連到對象（打 ✓ 的連到重複那一節）的欄位，有一步同時帶著兩個；
             # 放到錯的上面會擋：字典沒有的、已移除的、連不到的、名字與計畫的欄位沒有、沒有一步同時帶著兩個（名字那一格不算）、一輪叫不出名字
-            from agent_core import datamap, flowcards, playbook
+            from agent_core.retrieval import datamap, flowcards
+            from agent_core.domain_session import playbook
             with open(DICTIONARY, encoding="utf-8") as f:
                 events = json.load(f)["events"]
             maps, bad = datamap.load(os.path.join(PROJECT, "skills_system"))
@@ -2865,11 +2871,11 @@ def main():
                            "〈停住：讓路〉查法 ④：X_NONE 不在字典"], got
 
         def t_flowcards():
-            # 流程卡（agent_core/flowcards.py；框架討論紀錄第 5 節〈st2b〉規則 3、4）：照假的第二個系統（倉庫的訂單）的卡走——跟著對象、一樣貨品一輪、
+            # 流程卡（agent_core/retrieval/flowcards.py；框架討論紀錄第 5 節〈st2b〉規則 3、4）：照假的第二個系統（倉庫的訂單）的卡走——跟著對象、一樣貨品一輪、
             # 後面的步驟往前走、到過的又出現退回並記一次、沒到過的前面的步驟晚到只補時間、不是步驟的 WARN 記成出事、名字那一格不算貨品、
             # 別的訂單與沒帶對象的不算、走到最後一步或結束的紀錄就停（結束那一筆的欄位帶著）；出事記下等級；計畫照收單那一筆的 bins
             # （字用「、」「,」隔開、清單照原樣）；寫錯的卡指出哪一節哪一步；對象、重複、一輪沒有欄位連到它時指出
-            from agent_core import datamap, flowcards
+            from agent_core.retrieval import datamap, flowcards
             cards, bad = flowcards.parse(fc_card, "f/FLOWS.md")
             assert bad == [] and [c["name"] for c in cards] == ["訂單"], ("給人看的那一節不讀", cards, bad)
             card = cards[0]
@@ -2957,12 +2963,12 @@ def main():
                 ("沒有重複的卡：只跟著對象，名字沒寫用對象的值、沒寫計畫是 None", got)
 
         def t_eventdb():
-            # 讀服務的事件資料庫（agent_core/eventdb.py；框架討論紀錄第 5 節〈st3r〉規則 4、5）：技能書的讀法檔讀得懂；假的第二個系統（倉庫的日誌：
+            # 讀服務的事件資料庫（agent_core/retrieval/eventdb.py；框架討論紀錄第 5 節〈st3r〉規則 4、5）：技能書的讀法檔讀得懂；假的第二個系統（倉庫的日誌：
             # view、欄位名都不一樣）照它的讀法組查詢——名稱加上引號、值都當參數帶（不進查詢的字）、每次都帶時間範圍與筆數上限；讀到的換成標準的七欄；
             # 讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；編號不大於某一號的最後一筆（〈st4d〉）；某幾種代碼往前看的範圍裡全部（新的在前、讀滿了接著往前讀；追蹤對名字用）；照時間、再照編號排；
             # 連線設定檔的名稱可以用環境變數換；寫錯的讀法指出哪裡（名稱不合格的擋下）
             from datetime import datetime, timedelta, timezone
-            from agent_core import eventdb
+            from agent_core.retrieval import eventdb
             real, bad = eventdb.load(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "rmf.service.json"))
             assert bad == [] and real["view"] == '"analytics"."events"' and real["window"] == timedelta(hours=24), (real, bad)
             path = os.path.join(tmp, "wms.json")
@@ -3068,13 +3074,13 @@ def main():
         wms_cfg, wms_words, wms_topo = wms_world.WMS_CFG, wms_world.WMS_WORDS, wms_world.WMS_TOPO
 
         def t_places():
-            # 位置（agent_core/places.py；框架討論紀錄第 5 節〈st3p〉規則 5）：技能書的讀法檔讀得懂；假的第二個系統（倉庫：貨架、走道、單行區，
+            # 位置（agent_core/retrieval/places.py；框架討論紀錄第 5 節〈st3p〉規則 5）：技能書的讀法檔讀得懂；假的第二個系統（倉庫：貨架、走道、單行區，
             # 欄位名、編號、路段的寫法都不一樣）照它的讀法與字典寫出一樣格式的句子——停在、到了、在路上、停在路段上（未確認）、定位不到、沒有位置、
             # 離線；屬性的值照字典說（括號裡的補充不說、數字帶單位、指到點的寫點）；只說讀法檔說的那幾種區域與區域裡幾台；附近的區域只在停著時量、
             # 超過距離不說；手上的工作、就在要去的那一點、兩站之間保留給哪一包（系統沒有這一欄就說手上沒有工作）；拓樸沒有的點、路段、區域與
             # 字典沒有的值照實寫、列出來；寫錯的讀法指出哪裡；追蹤用的簡短位置（點只寫名字、不帶屬性）與點的名字（namer）；
             # 讀法檔要寫 state.age（資料多舊，狀態記憶用；系統沒有這一欄寫空字串）
-            from agent_core import places
+            from agent_core.retrieval import places
             real, bad = places.load(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "rmf.service.json"))
             assert bad == [] and real["say"]["near"] and real["moving"]["under"] and real["state"]["reserved"], (real, bad)
             cfg, words, topo = wms_cfg, wms_words, wms_topo
@@ -3155,12 +3161,12 @@ def main():
             assert places.load(path)[1][0].startswith("讀法檔讀不到"), "讀法檔壞了"
 
         def t_livestate():
-            # 狀態記憶（agent_core/livestate.py；框架討論紀錄第 5 節〈st4t〉規則 4）：假的第二個系統（倉庫）——還沒讀到、讀不到、資料太舊
+            # 狀態記憶（agent_core/retrieval/livestate.py；框架討論紀錄第 5 節〈st4t〉規則 4）：假的第二個系統（倉庫）——還沒讀到、讀不到、資料太舊
             # （超過 LIVE_STALE_SEC 秒沒有新的）、即時狀態沒有這一台都照實說，不拿舊的當現在；讀不到時舊的留著、照樣變舊；資料的時間是讀到的時間
             # 減掉資料多舊（讀法檔 state.age；系統沒有這一欄、值不是數字或小於 0 當成剛讀的）；位置那一段照 places 的簡短位置（離線的照寫）；
             # 點的名字照拓樸；對不上的照 places 列出來
-            from agent_core.config import LIVE_STALE_SEC
-            from agent_core.livestate import Memory
+            from agent_core.common.config import LIVE_STALE_SEC
+            from agent_core.retrieval.livestate import Memory
             state = {"carts": [{"cart": "c1", "connected": True, "order": "SO-9", "goal": "Z-9"}, {"cart": "c4", "connected": False, "order": "", "goal": ""}],
                      "holds": [{"cart": "c4", "on": "aisle", "what": "X-1~D-1", "sure": False}], "zones": [], "stale_s": 0.4}
             motion = {"carts": [{"cart": "c1", "leg": "X-1~D-1", "done": False}]}
@@ -3196,16 +3202,17 @@ def main():
             assert m.eta("c1", "D-1", 203.0) is None
 
         def t_tracking():
-            # 追蹤（agent_core/tracking.py；框架討論紀錄第 5 節〈st4t〉規則 3～7）：假的第二個系統（倉庫的訂單與推車：自己的卡、地圖、讀法與字典，
+            # 追蹤（agent_core/background/tracking.py；框架討論紀錄第 5 節〈st4t〉規則 3～7）：假的第二個系統（倉庫的訂單與推車：自己的卡、地圖、讀法與字典，
             # 系統的名稱只在資料）照同一份程式追——「/track」「追蹤」後面那一段；名字一樣的先、編號開頭（至少 TRACK_ID_MIN 個字）、名字裡有，
             # 好幾個列出來（還沒結束的只有一個就是它）、對不到交回（「追蹤是什麼意思」不搶）；只留帶著這一張或它的貨品的紀錄；進度照卡寫（名字、
             # 幾個架位、做完的一輪收成一格與花多久、正在走的每一步、退回幾次、等的那一步與等了多久、走完一輪寫「下一步」、車在哪照狀態記憶），
             # 到過的步驟或位置變了才寫新的一則；出事、完成、結束各說一次（字典的說明、欄位、停在哪）；狀態記憶太舊照實說；存檔、重新開從存檔
             # 接著讀（送過的不再送、沒變不重寫；走完的、別的卡、讀不到的不接）；沒有在追不讀網頁、不留狀態記憶
             from datetime import datetime, timedelta, timezone
-            from agent_core import datamap, flowcards, tracking
-            from agent_core.direct import parse_direct
-            from agent_core.config import TRACK_ID_MIN
+            from agent_core.retrieval import datamap, flowcards, walker
+            from agent_core.background import tracking
+            from agent_core.execution.direct import parse_direct
+            from agent_core.common.config import TRACK_ID_MIN
             tmap, bad = datamap.parse(wms_world.CART_MAP, "f.md")
             assert bad == [], bad
             maps, card = [("f.md", tmap)], flowcards.parse(fc_card, "f.md")[0][0]
@@ -3229,12 +3236,12 @@ def main():
                                               "請追蹤第一單", "/home/x 第一單", "/track/第一單")] == [
                 ("track", "第一單"), ("track", "「第一單」"), ("track", "第一單"), ("track", ""), ("track", ""), ("tracking", "第一單"),
                 None, None, None, None], "開頭是「/track」（直接叫技能；名字後面空白或中文字都算分開）；「追蹤 …」不再是程式認的開頭，交給 AI"
-            assert tracking.codes(card) == ["Y_DROP", "Y_IN", "Y_OUT"], tracking.codes(card)
+            assert walker.codes(card) == ["Y_DROP", "Y_IN", "Y_OUT"], walker.codes(card)
             seen = [rec(3, 2, "Y_IN", order="ord-0003", sku="第一單-補"), rec(2, 1, "Y_IN", order="ord-0002", sku="第二單"),
                     rec(1, 0, "Y_IN", order="ord-0001", sku="第一單")]                     # 最近的紀錄：新的在前
 
             def keys(target, got=seen):
-                return [c["key"] for c in tracking.find(card, maps, got, target)]
+                return [c["key"] for c in walker.find(card, maps, got, target)]
             everyone = ["ord-0003", "ord-0002", "ord-0001"]
             assert keys("第一單") == ["ord-0001"] and keys("單") == everyone, "名字一樣的先；名字裡有的好幾個都列"
             assert keys("ord-0002") == ["ord-0002"] and keys("ord-0001"[:TRACK_ID_MIN]) == everyone and keys("ord-0001"[:TRACK_ID_MIN - 1]) == []
@@ -3242,11 +3249,11 @@ def main():
             assert keys("「第一單」") == ["ord-0001"] and keys(" 『第一單』 ") == ["ord-0001"], "引號與前後的空白去掉再對"
             closed = [rec(5, 4, "Y_DROP", order="ord-0003"), rec(4, 3, "Y_OUT", order="ord-0002")] + seen
             assert keys("單", closed) == ["ord-0001"] and keys("第二單", closed) == ["ord-0002"], "好幾個都對到時還沒結束的只有一個就是它；名字一樣的結束了也對得到"
-            listed = tracking.candidates(card, maps, closed)
+            listed = walker.candidates(card, maps, closed)
             assert [(c["key"], c["name"], c["ended"], c["since"]) for c in listed] == [
                 ("ord-0003", "第一單-補", True, seen[0]["ts"]), ("ord-0002", "第二單", True, seen[1]["ts"]), ("ord-0001", "第一單", False, seen[2]["ts"])], \
                 "看得到的最早那一筆的時間（新的在前讀，留最後一筆的）"
-            assert [tracking.choice(c) for c in listed[1:]] == [f"「第二單」{hms(1)}，已經結束", f"「第一單」{hms(0)}，還沒做完"], "按鈕的字：名字、時間、走完了沒"
+            assert [walker.choice(c) for c in listed[1:]] == [f"「第二單」{hms(1)}，已經結束", f"「第一單」{hms(0)}，還沒做完"], "按鈕的字：名字、時間、走完了沒"
 
             src, web, reads, now = FakeEvents(rows), {}, [], [0.0]           # 假的事件資料庫：前 n 筆看得到
 
@@ -3380,9 +3387,9 @@ def main():
                 "之後又收、出了 300 張：名字與編號照樣對得到"
 
         def t_case_flags():
-            # 一句話一份（〈成長〉；待辦 #114；agent_core/cases.py）：交辦的句子——領域 session 的那一筆與它用的技能串在同一行；查不到的、沒過核對的、領域 session
+            # 一句話一份（〈成長〉；待辦 #114；agent_core/records/cases.py）：交辦的句子——領域 session 的那一筆與它用的技能串在同一行；查不到的、沒過核對的、領域 session
             # 沒做完的標出來、整包過程留下來；都好的不標、不留（網頁那一半與 👍／👎 在 evals/gate/selftest.py 的 t_cases）
-            from agent_core import cases
+            from agent_core.records import cases
             q = "pkg 裡的 alpha 定義在哪個檔案的第幾行？"
 
             def go(main_answer, session):
@@ -3410,7 +3417,8 @@ def main():
             # 領域 session 看得到現在在背景追的（待辦 #112；框架討論紀錄〈說提醒〉）：交辦單只有使用者的原話，不附的話它不知道在追哪一個，只能查了再猜。
             # 選的領域有在背景跑的技能（規格寫了 background：追蹤、提醒）、網頁登記了背景時，每一輪接在最後的動態區多在追的與在等的提醒（系統寫的那幾行，
             # 最近的通知不附）；沒在追的照實寫；選領域之前、別的領域、沒登記背景（CLI）、系統推來的事件（附了已知）都不附；主 session 的動態區照舊只有目錄
-            from agent_core import domain_session, prompt_files
+            from agent_core.domain_session import domain_session
+            from agent_core.common import prompt_files
             head = prompt_files.load("harness/state_tail.md", "background", lines="").rstrip()
             none = prompt_files.load("harness/state_tail.md", "background_none")
             lines = ["- 在追：「第一單」（2 架位）：收單 ✓ → 第 2 架位：還沒揀貨（已等 3 秒）", "  - 在等的提醒：第 2 架位裝箱（原話：裝箱好叫我）",
@@ -3457,14 +3465,15 @@ def main():
                 agent.unpressed = type(agent).unpressed
 
         def t_status():
-            # 人問一台車在哪、一張訂單走到哪（agent_core/status.py；框架討論紀錄〈問現況〉規則 1～3）：假的第二個系統（倉庫的訂單與推車：自己的卡、
+            # 人問一台車在哪、一張訂單走到哪（agent_core/retrieval/status.py；框架討論紀錄〈問現況〉規則 1～3）：假的第二個系統（倉庫的訂單與推車：自己的卡、
             # 地圖、讀法與字典）照同一份程式答——車照 places.describe 那一句（手上、保留給的那一張寫名字；沒有工作不讀事件；讀不到事件時寫編號、附一句；
             # 大小寫不同只有一台的也算）；訂單照追蹤的那一行（跟背景的追蹤同一秒那一則一樣；做完、結束的不接車在哪）與通知（出事、完成、結束，不接車在哪；
             # 最近 BACKGROUND_NOTICES 則）；開頭寫資料是幾點的（網頁：讀的時間減掉多舊；事件：讀到的最後一筆），太舊照實說；好幾張列出來、
             # 對不到列車與最近的；只有在走的那一頁讀不到照樣答、開頭照實寫；沒寫、網頁讀不到、事件資料庫讀不到照原因說
             from datetime import datetime, timedelta, timezone
-            from agent_core import datamap, flowcards, places, status, tracking
-            from agent_core.config import BACKGROUND_NOTICES, LIVE_STALE_SEC
+            from agent_core.retrieval import datamap, flowcards, places, status, walker
+            from agent_core.background import tracking
+            from agent_core.common.config import BACKGROUND_NOTICES, LIVE_STALE_SEC
             tmap, bad = datamap.parse(wms_world.CART_MAP, "f.md")
             assert bad == [], bad
             maps, card = [("f.md", tmap)], flowcards.parse(fc_card, "f.md")[0][0]
@@ -3597,7 +3606,7 @@ def main():
             assert len(both["text"].split("\n")) == 4 and words.startswith("字的意思：") and words.count("「揀貨」是") <= 1 and words.count("「裝箱」是") <= 1, words
             assert status.ask(parts, "「還沒做完的訂單」", FakeEvents(rows, n=11), get, now)["text"] == f"[PASS] 還沒做完的訂單有 0 個（網頁的資料是 {hms(9.7)} 的）。"
             assert status.ask(parts, "還沒做完的訂單", Broken(), get, now)["kind"] is None
-            assert [c["key"] for c in tracking.find(card, maps, src.recent(tracking.codes(card)), "還沒做完的訂單")] == ["ord-0002", "ord-0001"], "背景的追蹤也認這個說法"
+            assert [c["key"] for c in walker.find(card, maps, src.recent(walker.codes(card)), "還沒做完的訂單")] == ["ord-0002", "ord-0001"], "背景的追蹤也認這個說法"
 
             # 卡寫了「開始」：多一行開始了沒、是哪一台在做（人常問；只給進度那一行時 AI 把收下、交給派工說成開始跑了）；做完一輪、下一筆還沒到的不猜；即時狀態不認得、沒記車的只說開始了；
             # 走完、結束的不寫；重新找車（退回到開始之前）的那一輪照現在的說
@@ -3609,7 +3618,7 @@ def main():
             whose, sent = {**parts, "flow": flowcards.parse(fc_card.replace("- 結束：Y_DROP 取消\n", "- 送的人：Y_IN 的 by\n- 結束：Y_DROP 取消\n"), "f.md")[0][0]}, [dict(r, fields={**r["fields"], "by": "user07"}) if r["id"] == 1 else r for r in rows]
             assert [[x for x in status.ask(whose, one, FakeEvents(sent, n=n), get, now)["text"].split("\n") if x.startswith("誰送的")] for one, n in (("第一單", 3), ("第一單", 10), ("第二單", 3))] == [
                 [f"誰送的、幾點送的：user07，{hms(0)}。"], [f"誰送的、幾點送的：user07，{hms(0)}。"], [f"誰送的、幾點送的：紀錄裡沒有寫是誰，{hms(1)}。"]]
-            assert tracking.sender(whose["flow"], {"sender": "", "sent": None}) == "誰送的：紀錄裡沒有寫。" and tracking.sender(parts["flow"], {"sender": "", "sent": None}) == "", "沒有那一筆紀錄（別的地方送的）：時間也沒有；卡沒寫的不說"
+            assert walker.sender(whose["flow"], {"sender": "", "sent": None}) == "誰送的：紀錄裡沒有寫。" and walker.sender(parts["flow"], {"sender": "", "sent": None}) == "", "沒有那一筆紀錄（別的地方送的）：時間也沒有；卡沒寫的不說"
             told = lambda n, one: [x for x in status.ask(begun, one, FakeEvents(rows, n=n), get, now)["text"].split("\n") if x.startswith("開始了沒")]
             no = lambda sec: [f"開始了沒：還沒開始，還沒有車在做（還沒揀貨，已等 {sec} 秒）。"]
             assert [told(n, "第一單") for n in (1, 3, 4, 7, 9, 10)] == [no(10), ["開始了沒：開始了，做的車是 c3。"], ["開始了沒：開始了，做完 1 架位。"], ["開始了沒：開始了，做的車是 c1。"],
@@ -3626,7 +3635,7 @@ def main():
                 return view["line"], [x["text"] for x in view["notices"]]
             line, said_bg = board_at(8, "第一單")
             got = status.ask(parts, "第一單", src, get, now)
-            assert (got["kind"], got["key"], got["name"], got["status"]) == (status.THING, "ord-0001", "第一單", tracking.TRACKING), got
+            assert (got["kind"], got["key"], got["name"], got["status"]) == (status.THING, "ord-0001", "第一單", walker.TRACKING), got
             assert got["line"] == line == ("「第一單」（2 架位，做完 1 架位）：第 2 架位 D-1 號點「月台」還沒裝箱（已等 2 秒）｜c1 在 X-1 號點往 D-1 號點「月台」的路上。"
                                            "走過的：收單 ✓ → 第 1 架位 A-1 號點「A 排貨架」 ✓ 花了 3 秒 → 第 2 架位：揀貨 ✓"), (got["line"], line)
             words = "字的意思：「第 2 架位」是這張訂單要去的架位，不是車現在的位置；「揀貨」是貨拿下來了，還沒裝箱；「裝箱」是這一架位的貨裝好了。"
@@ -3710,14 +3719,15 @@ def main():
                                    "下一步：把這個原因照實告訴使用者（事件資料庫沒開、連線設定或帳號不對）。"), got["text"]
 
         def t_tracking_rebuild():
-            # 事件資料庫重建或還原過（agent_core/tracking.py；框架討論紀錄第 5 節〈st4d〉規則 1、2）：假的第二個系統（倉庫的訂單）——跟一份照編號
+            # 事件資料庫重建或還原過（agent_core/background/tracking.py；框架討論紀錄第 5 節〈st4d〉規則 1、2）：假的第二個系統（倉庫的訂單）——跟一份照編號
             # 一直接下去的資料庫（沒有重建）比：中途換成編號從 1 重新算的，在追的每一張各說一次、之後的步驟與完成照樣說、進度一樣；新的資料庫還沒有
             # 紀錄時看不出來、不說；新的資料庫已經長過讀到的那一號也看得出來；還原成比較舊的備份（前面幾筆一樣）同一筆不再留（不多一次、不變成退回）；
             # 很久沒有新紀錄、斷線重連、那一號之前的都清掉了都不說；重新開照存檔接著讀（不回資料庫重讀：資料庫裡已經沒有前面的，進度照樣不倒退）；
             # 重建的時候沒在跑、之後才重新開也說一次；存檔多記這一張自己的紀錄（rows.jsonl）、讀到的那一筆的時間、別人的重複的值；
             # 讀不到事件資料庫的時候車的位置照樣讀、進度照樣寫（網頁的那一則跟存檔一樣）
             from datetime import datetime, timedelta, timezone
-            from agent_core import datamap, flowcards, tracking
+            from agent_core.retrieval import datamap, flowcards, walker
+            from agent_core.background import tracking
             tmap, bad = datamap.parse(wms_world.CART_MAP, "f.md")
             assert bad == [], bad
             maps, card = [("f.md", tmap)], flowcards.parse(fc_card, "f.md")[0][0]
@@ -3784,7 +3794,7 @@ def main():
                 return [p["line"] for p in files(b, tid, "progress.jsonl")]
 
             def reset(name, k):
-                return (tracking.RESET, f"「{name}」⚠ 事件資料庫重建或還原過（讀到的第 {k} 號已經不是原來那一筆）：進度照已經記下的，之後照新的編號接著追")
+                return (walker.RESET, f"「{name}」⚠ 事件資料庫重建或還原過（讀到的第 {k} 號已經不是原來那一筆）：進度照已經記下的，之後照新的編號接著追")
 
             def go(b, src, steps):
                 """照 steps（[(看得到幾筆, 時間)]）一次一次讀。"""
@@ -3808,7 +3818,7 @@ def main():
             go(b, src, [(2, 9.5)])
             assert said(b, t1) == [reset("第一單", 5)] and said(b, t2) == [reset("第二單", 5)], ("在追的每一張各說一次", said(b, t1), said(b, t2))
             go(b, src, [(2, 10.5), (4, 14.5)])
-            assert said(b, t1) == [reset("第一單", 5)] + said(ref, r1) and said(b, t2, tracking.RESET) == [reset("第二單", 5)], \
+            assert said(b, t1) == [reset("第一單", 5)] + said(ref, r1) and said(b, t2, walker.RESET) == [reset("第二單", 5)], \
                 ("只說一次；之後的步驟與完成照樣說", said(b, t1))
             assert lines(b, t1) == lines(ref, r1) and lines(b, t2) == lines(ref, r2), ("進度跟沒有重建的一樣", lines(b, t1), lines(ref, r1))
             kept = files(b, t1, "rows.jsonl")
@@ -3896,15 +3906,16 @@ def main():
                 ("讀不到事件資料庫：位置照樣讀、進度照樣寫，網頁的那一則跟存檔一樣", lines(b, to)[-1], shown)
 
         def t_reminders():
-            # 提醒（agent_core/tracking.py、web_app/track.py；框架討論紀錄第 5 節〈st4r〉規則 1、3～6）：假的第二個系統（倉庫的訂單）的卡寫
+            # 提醒（agent_core/background/tracking.py、agent_core/background/track.py；框架討論紀錄第 5 節〈st4r〉規則 1、3～6）：假的第二個系統（倉庫的訂單）的卡寫
             # 「- 提醒：揀貨、裝箱」，照同一份程式——還沒到的時機照卡、計畫與拓樸列（一個架位兩個，照會發生的順序，字是程式寫的；在等的、到了的
             # 不再列；網頁最多列 TRACK_CHOICES_MAX 個、其餘說還有幾個；卡上沒寫提醒不列）；點了等，那一步第一次出現時跟進度同一次讀說一次
             # （字照實際的那一站）；點的時候已經到了直接說幾點到（說過的不再說）；不是時機的照實說；取消的、停止追蹤的不說；這一個結束了
             # 還沒到的說一次「沒等到」、寫停在哪；同一次讀到時先說到了的、再說完成；存檔、重新開接著等（說過的不再說）；不重複的步驟一個時機
             from datetime import datetime, timedelta, timezone
-            from agent_core import datamap, flowcards, tracking
-            from agent_core.config import TRACK_CHOICES_MAX
-            from web_app import track
+            from agent_core.retrieval import datamap, flowcards
+            from agent_core.background import tracking
+            from agent_core.common.config import TRACK_CHOICES_MAX
+            from agent_core.background import track
             tmap, bad = datamap.parse(wms_world.CART_MAP, "f.md")
             assert bad == [], bad
             maps = [("f.md", tmap)]
@@ -4037,17 +4048,18 @@ def main():
             assert tracking.options(three, flowcards.walk(three, rows[:1] + [rec(12, 3, "Y_CHECK", order="ord-0001")], "ord-0001", maps)) == []
 
         def t_remind_ask():
-            # 用說的設提醒（agent_core/tracking.py 的 asked、Board.asks、narrow、hint；agent_core/hear.py；web_app/track.py 的 Service.ask、remind；
+            # 用說的設提醒（agent_core/background/tracking.py 的 asked、Board.asks、narrow、hint；agent_core/background/hear.py；agent_core/background/track.py 的 Service.ask、remind；
             # 框架討論紀錄第 5 節〈st4r2〉規則 1、7、8）：假的第二個系統（倉庫的訂單）照它自己的卡（「揀貨」「裝箱」）——程式只認按鈕上的字
             # （名字、第幾架位、點與點的名字、步驟；空白不算；數字前後不能接數字），剩一個不叫 AI；剩好幾個或一個都不剩才叫 AI 從程式列的挑
             # （格式只允許編號或「沒有」；回的不能用、連不到當成沒有）；給人看一次、按了才等（原話照那一筆存的，不收網頁送的字）；挑到的已經到了
             # 直接說；叫了 AI 的都給照卡的通用說法（不寫哪一站）；好幾包在追時字前面加名字；每一句存一筆固定的欄位；到了、沒等到附上原話；
             # 重新開接著等（原話也在）
             from datetime import datetime, timedelta, timezone
-            from agent_core import datamap, flowcards, hear, tracking
-            from agent_core.direct import parse_direct
-            from agent_core.schemas import hear_schema
-            from web_app import track
+            from agent_core.retrieval import datamap, flowcards
+            from agent_core.background import hear, tracking
+            from agent_core.execution.direct import parse_direct
+            from agent_core.common.schemas import hear_schema
+            from agent_core.background import track
             tmap, bad = datamap.parse(wms_world.CART_MAP, "f.md")
             assert bad == [], bad
             maps = [("f.md", tmap)]
@@ -4271,11 +4283,11 @@ def main():
             assert len([n for n in notices(tid) if n["kind"] == "提醒"]) == 3, "每一個說一次"
 
         def t_tracking_web():
-            # 追蹤放進網頁（web_app/track.py；框架討論紀錄第 5 節〈st4w〉規則 1～7）：假的第二個系統（倉庫的訂單）照讀法檔的 track 一節建
-            # （tracking.setup：流程卡、地圖、字典、讀法都在資料；沒有這一節不追、寫錯指出哪裡），走網頁真的路由——「/track」對到好幾張列按鈕
+            # 追蹤放進網頁（agent_core/background/track.py；框架討論紀錄第 5 節〈st4w〉規則 1～7）：假的第二個系統（倉庫的訂單）照讀法檔的 track 一節建
+            # （walker.setup：流程卡、地圖、字典、讀法都在資料；沒有這一節不追、寫錯指出哪裡），走網頁真的路由——「/track」對到好幾張列按鈕
             # （程式寫的字、最多 TRACK_CHOICES_MAX 顆、其餘說還有幾張），點了開始那一張；/api/tracking/state 的那一則跟存檔最新那一則只差
             # 「等了幾秒」（讀的時候照現在算）、通知照存檔一個 id 一則；AI 回答到一半停住時狀態照樣讀得到、進度照樣變（背景跟對話分開）；
-            # 「/track」「/remind」是直接叫技能（〈mc1〉，agent_core/direct.py）：不叫 AI，你打的那一句與結果寫進主對話的紀錄（之後問得到），
+            # 「/track」「/remind」是直接叫技能（〈mc1〉，agent_core/execution/direct.py）：不叫 AI，你打的那一句與結果寫進主對話的紀錄（之後問得到），
             # 進度與通知不寫（主對話每一輪接在最後的只有先前的東西的目錄——在追的、通知各幾行，內容挑了問先前的才載入，〈role〉第三版）；
             # 「追蹤 …」不再是程式認的開頭，整句交給 AI、不寫右欄的那一行；
             # /track 對不到照實說（往前幾小時、對象叫什麼照資料）；「/tracking」沒有這個技能照實說、列名字接近的、不叫 AI；
@@ -4286,10 +4298,12 @@ def main():
             from datetime import datetime, timedelta, timezone
             from http.server import ThreadingHTTPServer
             import ollama
-            from agent_core import tracking
-            from agent_core.config import TRACK_CHOICES_MAX
+            from agent_core.background import tracking
+            from agent_core.retrieval import walker
+            from agent_core.common.config import TRACK_CHOICES_MAX
             from evals import browser
-            from web_app import server, track
+            from web_app import server
+            from agent_core.background import track
             base = os.path.join(tmp, "track_web_base")
             os.makedirs(os.path.join(base, "wms"), exist_ok=True)
             meanings = {"Y_JAM": {"meaning": "輸送帶卡住了。要人去清。"}, "Y_DROP": {"meaning": "訂單取消了"}}
@@ -4309,21 +4323,21 @@ def main():
                 with open(path, "w", encoding="utf-8") as f:
                     json.dump(s, f, ensure_ascii=False)
             write({k: v for k, v in spec.items() if k != "track"})
-            assert tracking.setup(base, path) == (None, []), "沒有 track 一節：不追、不算寫錯"
+            assert walker.setup(base, path) == (None, []), "沒有 track 一節：不追、不算寫錯"
             write({**spec, "track": {"flow": "沒有這張", "dictionary": "沒有.json"}})
-            got = tracking.setup(base, path)
+            got = walker.setup(base, path)
             assert got == (None, ["流程卡沒有〈沒有這張〉這一節", "讀不到字典 沒有.json：FileNotFoundError"]), got
             write(spec)
-            parts, bad = tracking.setup(base, path)
+            parts, bad = walker.setup(base, path)
             assert bad == [] and (parts["flow"]["name"], parts["url"], parts["title"], parts["events"]) == ("訂單", "http://127.0.0.1:9", "倉庫", meanings), bad
             os.environ["WMS_WEB_URL"] = "http://127.0.0.1:8"
             try:
-                assert tracking.setup(base, path)[0]["url"] == "http://127.0.0.1:8", "網頁的位址可以用環境變數換"
+                assert walker.setup(base, path)[0]["url"] == "http://127.0.0.1:8", "網頁的位址可以用環境變數換"
             finally:
                 del os.environ["WMS_WEB_URL"]
             groups, bad = track.groups_from(base, os.path.join(tmp, "track_web_files"))
             assert bad == [] and [(g.hours, g.thing) for g in groups] == [(2.0, "訂單")], "技能書底下有 track 一節的讀法檔一份一組"
-            real, bad = tracking.setup(os.path.join(tmp, "skills_system"), os.path.join(tmp, "skills_system", "rmf_dispatch", "rmf.service.json"))
+            real, bad = walker.setup(os.path.join(tmp, "skills_system"), os.path.join(tmp, "skills_system", "rmf_dispatch", "rmf.service.json"))
             assert real is not None and bad == [], ("技能書的讀法檔讀得懂", bad)
 
             when = datetime(2026, 12, 18, 8, 0, 0, tzinfo=timezone(timedelta(hours=8)))
@@ -4474,7 +4488,7 @@ def main():
                 said_to_ai = [m["content"] for m in agent.messages if m["role"] == "user" and not m["content"].startswith("[harness]")]
                 assert said_to_ai == ["追蹤是什麼意思"], ("那一句照舊給 AI；進度與通知不寫進對話紀錄", said_to_ai)
                 tail = next(c for c in fake.calls if c["role"] == "main")["messages"][-1]["content"]
-                import agent_core.gate as gate_mod
+                import agent_core.main_session.gate as gate_mod
                 book, _ = gate_mod.load(agent.base_path)
                 sec = {x["source"]: x["name"] for x in book["map"]["sections"]}
                 assert f". {sec['背景的追蹤']}：1 行——" in tail and re.search(rf". {sec['背景的通知']}：[1-9] 行——", tail) \
@@ -4670,7 +4684,7 @@ def main():
             part = page.split("// ===== 追蹤")[1].split("// ===== 影像附件")[0]
             assert "const TRACK_POLL_MS = 1000;" in part and "fetch('/api/tracking/state')" in part and "setTimeout(pollTracking, TRACK_POLL_MS)" in part
             assert "track.shown.has(k)" in part and "const k = t.id + '|' + n.id;" in part, "通知照 id 只顯示一次"
-            with open(os.path.join(tmp, "web_app", "track.py"), encoding="utf-8") as f:
+            with open(os.path.join(tmp, "agent_core", "background", "track.py"), encoding="utf-8") as f:
                 code = f.read()
             for word in ("工作包", "調度", "rmf", "tb1", "WEB_PLATFORM"):
                 assert word not in part and word not in code, word
@@ -4680,7 +4694,8 @@ def main():
             # 每一節最後幾筆紀錄（整頁存檔只列跟前一次存檔不一樣的；沒有前一次列推來那種事件的程式的參數；只有一個的照原文）、查法寫著設定頁、資料夾裡有那一份的
             # 列現在的值（參數頁列那個程式的參數、開關頁列開著的開關與數字），推來之前沒有紀錄的節寫一行；已經在已知的不再列；推來之後的不算；
             # 沒有地圖、推來的不歸任何一節管、沒有資料夾是空的。推來那一刻＝已知裡跟推來的那一行一樣、時間也對得上的那一行（以前取已知的第一行）
-            from agent_core import datamap, playbook
+            from agent_core.retrieval import datamap
+            from agent_core.domain_session import playbook
             base = os.path.join(tmp, "chg_base")
             os.makedirs(os.path.join(base, "t"), exist_ok=True)
             d = os.path.join(tmp, "chg_logs")
@@ -4773,7 +4788,7 @@ def main():
             """帶著程式給的事實交辦給領域 session 一次：項目是要查的那一題（附出處）與處理建議；核對裡本來就有的字只有推來的那一行、要查的與已知
             （附上的紀錄寫到要在引用的行裡）；附 檔名:行號 的行沒有用工具讀過也可以當出處（DomainSession.start 的 known、allowed、given；
             推來的事件問處理建議也是這樣交辦）→ {"job", "answers": 回覆裡每一項的回答}。測回答的核對（出處、時間的寫法、程式補上的出處）。"""
-            from agent_core import prompt_files
+            from agent_core.common import prompt_files
             agent.begin_turn()
             session = domain_session.DomainSession(agent, agent.domain_registry())
             question = prompt_files.load("harness/pushed.md", "question", event=push["event"], ask=push["ask"], known="\n".join(push["known"]),
@@ -5010,10 +5025,10 @@ def main():
             assert job["answers"][0]["text"].endswith("（沒有對應的檔名）"), job["answers"]
 
         def t_gap_questions():
-            # 第一次回報：程式從回報找出還沒查清楚的地方、寫成具體的問句、照項目分組交回一次（框架討論紀錄第 55 輪；agent_core/gaps.py）；
+            # 第一次回報：程式從回報找出還沒查清楚的地方、寫成具體的問句、照項目分組交回一次（框架討論紀錄第 55 輪；agent_core/verification/gaps.py）；
             # 交回之後再回報照舊收（只交回一次）；寫不出問句的照舊直接收（其他項目，例：t_tool_flow 的 turns）；交回之後用到上限或模型沒有回覆時
             # 照最後一次回報收尾（第 55 輪的 R55a ②）
-            from agent_core import gaps
+            from agent_core.verification import gaps
             d = tempfile.mkdtemp(prefix="gaps_")
             extra = {"cfg/limits.py": "# 速度的上限\nSPEED_CAP_LOW = 0.3\n# OLD_CAP = 0.5\n",
                      "pkg2/node.py": "class Node:\n    def run(self):\n        self.pub.publish(self.core.make_msg())\n        delay = self.params.delay_ms\n",

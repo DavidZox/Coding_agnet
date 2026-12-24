@@ -1,4 +1,4 @@
-交給獨立 session（提煉、recall）的「使用者的目標」（agent_core/prompt.py 的 _build_task_anchor_text）：Objective、使用者最新的一句、
+交給獨立 session（提煉、recall）的「使用者的目標」（agent_core/main_session/prompt.py 的 _build_task_anchor_text）：Objective、使用者最新的一句、
 同一串對話較早的幾句（任務線）。{名稱} 是程式填的值。
 
 <!-- @objective -->

@@ -15,7 +15,7 @@ JSON 的欄位順序就是模型生成的順序：重點（focus）放最後，�
 import json
 import re
 
-from agent_core import prompt_files
+from agent_core.common import prompt_files
 
 from .inference import DEFAULT_OPTIONS, analyze
 

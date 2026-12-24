@@ -1,5 +1,5 @@
 """內建的指令：「/」選單的指令（SLASH_COMMANDS）、/menu 的說明文字、handle_slash_command。「/<技能名> <參數>」直接叫技能不在這裡
-（agent_core/direct.py、flows.direct_turn；技能的名字不能跟這裡的指令撞到，evals/chat/selftest.py 的 t_direct 擋）。"""
+（agent_core/execution/direct.py、flows.direct_turn；技能的名字不能跟這裡的指令撞到，evals/chat/selftest.py 的 t_direct 擋）。"""
 from . import params
 from .state import agent, clear_pending, state
 

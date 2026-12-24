@@ -1,5 +1,5 @@
 """第 1 級修正的真模型評測（題目在 evals/edg/cases.py）：一個工具節點故意錯一個參數，低階執行器
-（agent_core/edg.py）照收據判斷、交給修正的模型（prompts/edg/）修一次、程式核對後重跑；看修得好的有沒有修好、修不好的有沒有往上交。
+（agent_core/execution/edg.py）照收據判斷、交給修正的模型（prompts/edg/）修一次、程式核對後重跑；看修得好的有沒有修好、修不好的有沒有往上交。
 
     python3 evals/edg/run.py --model gemma4:26b               # 主要的題目
     python3 evals/edg/run.py --model gemma4:e4b --set all     # 加上保留組
@@ -113,8 +113,8 @@ def main():
     try:
         src_root = snapshot.extract(snap_dir)
         sys.path.insert(0, tmp)
-        from agent_core import edg
-        from agent_core.agent import SkillAgent
+        from agent_core.execution import edg
+        from agent_core.main_session.agent import SkillAgent
         agent = SkillAgent(model=args.model)
         print(f"第 1 級修正的評測：{len(todo)} 題 × {args.runs} 次 → {out_dir}", flush=True)
         for c in todo:

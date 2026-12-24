@@ -1,4 +1,4 @@
-"""工具回傳的提煉（agent_core/extract.py）與存檔（result_*）的離線自我測試：假的 ollama.chat 依 schema 回答，不需要 Ollama。
+"""工具回傳的提煉（agent_core/verification/extract.py）與存檔（result_*）的離線自我測試：假的 ollama.chat 依 schema 回答，不需要 Ollama。
 
     python3 evals/chat/extract_selftest.py
 
@@ -116,8 +116,8 @@ def main():
     try:
         import ollama
         ollama.list = lambda: {"models": []}
-        from agent_core.agent import SkillAgent
-        from agent_core import extract
+        from agent_core.main_session.agent import SkillAgent
+        from agent_core.verification import extract
         from skills_system.scripts import _results_common as rc
         agent = SkillAgent(model="gemma4:e4b")
         agent.current_cwd = tmp
@@ -318,7 +318,7 @@ def main():
             assert f"===== 存檔 #{a}" in w and f"===== 存檔 #{b}" in w and "你一起讀全部" in w, w[:800]
             assert "要比較這幾份時，只列有差異的" in w, "合成一段：要比較時只列有差異的、幾份都有的不用一條一條列"
             assert fake.formats[0]["properties"]["facts"]["items"]["properties"]["record"]["enum"] == [str(a), str(b)], "record 只能填這兩份"
-            from agent_core.schemas import TOOL_SUMMARY_MERGE_SCHEMA
+            from agent_core.common.schemas import TOOL_SUMMARY_MERGE_SCHEMA
             assert fake.formats[1] == TOOL_SUMMARY_MERGE_SCHEMA, "整合的 schema 不變（只寫回答）"
             for name, bat, rid in (("tb1", 23.5, a), ("tb3", 30.5, a), ("tb4", 34.0, b), ("tb5", 37.5, b)):
                 assert f"{name} 電量 {bat}%（#{rid} 行 " in out, (name, out)
@@ -340,8 +340,8 @@ def main():
             # 程式整理好的清單（規格寫了 listing 的技能：每一行一筆、附路徑或行號，總數也是程式算的）放得進一段：直接給原文、不提煉——
             # 提煉只能從清單挑，e4b 的 worker 有時只摘開頭的總數（設計筆記 2.68）。照存檔的收據寫的技能認；放不進一段、不是清單型、
             # 沒有收據（凍結的工具）的照舊提煉
-            from agent_core.config import EXTRACT_CHUNK_CHARS, TOOL_RESULT_TOKEN_THRESHOLD
-            from agent_core.turn import _content_for_context, listing_raw
+            from agent_core.common.config import EXTRACT_CHUNK_CHARS, TOOL_RESULT_TOKEN_THRESHOLD
+            from agent_core.common.turn import _content_for_context, listing_raw
 
             def run(skill, n, use_summary=True):
                 rows = [f"src/模組_{i}/節點_{i}.py:{10 + i}: 宣告參數「最大速度_{i}」與「加速度上限_{i}」" for i in range(n)]
@@ -411,7 +411,7 @@ def main():
         def t_name_whole():
             # 待辦 4j ①：名稱要整個對上（以前用子字串比：寫錯的 av2_test 因為在 nav2_test 裡面就算對上，寫進了交班報告）；
             # 底線、斜線、點、冒號是分隔，開頭是斜線的不要求前面；依報告回答與領域 session 回報的核對用同一個函式，對不上的附相近的寫法
-            from agent_core import answers
+            from agent_core.verification import answers
             ev = "[PASS] 容器（含已停止）：共 3 個\n- nav2_test  Exited (1)\n- rmf_sim  Up\n- /tb1/odom 10 Hz\n- WP_A::0::0 COMPLETED\n- pkg/mod.py:3"
             assert extract.missing_tokens("av2_test 已停止", ev, ev) == ["av2_test"], "少了開頭的字母：不算對上"
             assert extract.missing_tokens("nav2_tes 已停止", ev, ev) == ["nav2_tes"], "少了結尾的字母：不算對上"
@@ -435,7 +435,7 @@ def main():
             # 待辦 4m ①：清單的序號不是寫出來的數字（以前只靠「10 以下的整數不核對」：第 10 項以後的序號原文裡剛好沒有就被擋，
             # 整份清單交回修、標成沒過）。只認照順序的序號（開頭、空白、冒號之後的 N. N) N、(N)，從 1 開始、下一個加 1，又從 1 開始是
             # 另一張清單）；清單裡寫的數字、單獨一個 13.、句子裡的 1、2、3 照樣核對；小數不當成序號
-            from agent_core import answers
+            from agent_core.verification import answers
             names = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta", "Iota", "Kappa", "Lambda", "Mu"]
             ev = "\n".join(f"class {n}Node(Node):" for n in names)
             listed = "\n".join(f"{k}. {n}Node" for k, n in enumerate(names, 1))
@@ -596,7 +596,7 @@ def main():
         def t_sub_guidance():
             # 領域 session 沒有 result_recall、也沒有使用者可以問——提煉結尾的下一步建議、沒有提煉時的說明
             # 只寫它能用的 result_grep、result_view；主對話照舊
-            from agent_core.turn import _content_for_context
+            from agent_core.common.turn import _content_for_context
             data = {"answer": "a", "facts": [], "errors": [], "not_covered": "無", "suggested_questions": [], "related_records": []}
             cases = {"answered": {"structured": True, "data": data},
                      "need_more": {"structured": True, "data": dict(data, related_records=[{"id": 5, "reason": "早上的那一份"}])},

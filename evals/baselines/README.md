@@ -41,6 +41,9 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 一個模組一個資料夾（2026-12-24，第六十六次）：自我測試 `--save-baseline <20261224_090724_phase_check> --only integrity`（完整性 19 → 20：加了 t_modules——agent_core 的程式都在九個模組的資料夾裡（最外層只有 `__init__.py`）、
+  每個資料夾的 `__init__.py` 開頭寫「<模組>（像機器人的<對應的>）：<做什麼>」（簡報照它畫）、資料夾裡不再分資料夾；放錯的四種擋得下）。只搬位置、行為不變，其他各組的項數不變（三份測試照新的位置改了路徑）。
+  模型看到的字只有待辦 #156 那幾處刻意沒動，真模型的基準沒動；設計筆記 2.278。
 - 網頁改成調度系統的樣子、模型與參數各一頁（2026-12-23，第六十三次）：自我測試 `--save-baseline <20261223_212827_phase_check> --only chat_selftest`（主對話 30 → 31：t_model_settings 換成 t_settings——改過的設定只存一個檔、不合的不存；加了 t_settings_page——真的伺服器重新啟動、別的網站的頁面不收、Chrome 真的按）。給 AI 看的字沒有動，真模型的基準不更新；真的網頁走一輪見 `evals/rmf_sim/page_live.py`。
 - 錨點、請它記住的事、第一關只給有關的挑（2026-12-24，第六十四次）：自我測試 `--save-baseline <20261224_061624_phase_check> --only skills,gate_selftest,domain_selftest`（第一關 22 → 25：加了 t_memory——請它記住、拿掉、AI 說記下了就真的記，t_press_all——每一種會列按鈕的情形、每一顆都按一遍，t_local——全新的一份用過之後存在哪；
   領域 session 97 → 98：加了 t_task_as_command——做到一半才想交辦、寫成了技能；技能 139 → 137：AI 自己寫記憶的那個技能拿掉了，它的兩項測試跟著拿掉）。真模型的基準沒動；這一次量的在設計筆記 2.272 與框架討論紀錄〈錨點〉。

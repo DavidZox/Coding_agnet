@@ -1,7 +1,7 @@
 """用說的設提醒的真模型評測（框架討論紀錄第 5 節〈st4r2〉規則 3、4）：句子與答案在 remind_ask.json（跑之前寫好；不照結果改句子、答案或提示）。
 三個世界：S1——錄過的一次 S1（~/cah_eval/rmf_sim/runs，不進版控），照紀錄的時間重播到剛收下（四個時機都還沒到）；two——同一份紀錄
 再做一包（包的編號與名字換掉、緊接著原來那一筆），兩包同時在追；wms——假的倉庫訂單（evals/domain/wms_world.py，照它自己的卡）。
-每一句走跟網頁同一條路（web_app/track.py 的 Service.ask：程式先對，剩好幾個或一個都不剩才叫 AI——agent_core/hear.py，用 --model 的模型），
+每一句走跟網頁同一條路（agent_core/background/track.py 的 Service.ask：程式先對，剩好幾個或一個都不剩才叫 AI——agent_core/background/hear.py，用 --model 的模型），
 看挑到的時機（哪一包、哪一個）、該程式對到的有沒有叫 AI、花多久（規則 4：程式對到的 1 秒內；叫 AI 的看最慢的）。
 開始前先叫一次模型（載入的時間不算）；世界列的時機跟 remind_ask.json 寫的不一樣（錄的那一次的站不一樣）就停。
 
@@ -27,10 +27,11 @@ PROJECT = HERE.parents[1]
 sys.path.insert(0, str(PROJECT))
 sys.path.insert(0, str(HERE))
 import sim  # noqa: E402
-from agent_core import datamap, flowcards, hear, tracking  # noqa: E402
-from agent_core.config import NUM_CTX  # noqa: E402
+from agent_core.retrieval import datamap, flowcards  # noqa: E402
+from agent_core.background import hear, tracking  # noqa: E402
+from agent_core.common.config import NUM_CTX  # noqa: E402
 from evals.domain import wms_world  # noqa: E402
-from web_app import track as web_track  # noqa: E402
+from agent_core.background import track as web_track  # noqa: E402
 
 DATA = HERE / 'remind_ask.json'
 PROGRAM_MS = 1000       # 規則 4：程式對到的，最慢幾毫秒

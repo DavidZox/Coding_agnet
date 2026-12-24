@@ -1,4 +1,4 @@
-滾動摘要（agent_core/compression.py 的 _summary_prompts；輸出 SUMMARY_SCHEMA）：上下文超過水位、或 /compress 時，把上一份摘要與要壓掉的舊訊息融合成新的一份。
+滾動摘要（agent_core/records/compression.py 的 _summary_prompts；輸出 SUMMARY_SCHEMA）：上下文超過水位、或 /compress 時，把上一份摘要與要壓掉的舊訊息融合成新的一份。
 - system：摘要 session 的規則。{max_chars}＝SUMMARY_MAX_CHARS、{hint_target}＝TOOL_USE_INDEX_HINT_TARGET。
 - first_time：還沒有上一份摘要時，user 裡「上一份摘要」放的字。
 - user：{previous}＝上一份摘要、{count}＝這次要併入幾則訊息、{messages}＝那幾則訊息（[user]／[assistant]／[harness …] 標頭＋原文）。

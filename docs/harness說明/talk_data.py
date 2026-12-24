@@ -1,7 +1,7 @@
 """第 1 章最後「問車在哪、工作包走到哪」、第 2 章「設提醒」、第 5 章「一句話一份」的資料（不是專案的程式；deck_data.py --talk 叫它）：
 模擬的調度系統真的跑、網頁真的開的那一次（evals/rmf_sim/sim.py run s1 --talk <模型>：在對話框打「第二站到了跟我說」→ 回「對嗎？」按「對」→ 到站通知），
 那一句的每一筆過程與一句話一份都在那一次的 tracking_web/logs。問現況的例子：那一次重播時問到的（meta.json 的 status）；「全部」與對不到的，
-用同一份程式（agent_core/status.py）在那一次的第一站路上重問一次。
+用同一份程式（agent_core/retrieval/status.py）在那一次的第一站路上重問一次。
 """
 import glob
 import json
@@ -35,7 +35,7 @@ def status_examples(sim, run, meta):
     """問現況的五種（第一行 [PASS]／[ERROR] 與下面那一句都照原文）。"""
     from pathlib import Path
 
-    from agent_core import status
+    from agent_core.retrieval import status
     parts, name, more = sim.status_parts(), meta["document"]["task"], {}
 
     def each(board, source, get, at):
@@ -75,22 +75,22 @@ def collect(run, ref):
     after = notice["at"] - sim.epoch(notice["ts"])
     steps = [
         {"who": "人", "name": "說一句", "at": hms(line["at"]), "say": [said], "refs": []},
-        {"who": "程式", "name": "先查", "at": "", "say": look or ["這一句沒有名字；背景正在追「S1」"], "refs": [ref("agent_core/gate.py", "def _gate_look")]},
+        {"who": "程式", "name": "先查", "at": "", "say": look or ["這一句沒有名字；背景正在追「S1」"], "refs": [ref("agent_core/retrieval/lookup.py", "def _gate_look")]},
         {"who": "AI", "name": "主 session：挑一種", "at": f"{g['ai']['ms'] / 1000:.1f} 秒", "say": [f"挑：{line['label']}", f"為什麼：{g['ai']['reason']}"],
-         "refs": [ref("agent_core/gate.py", "def _gate_first")]},
+         "refs": [ref("agent_core/main_session/gate.py", "def _gate_first")]},
         {"who": "AI", "name": "領域 session：挑一節", "at": f"{picked['ms'] / 1000:.1f} 秒", "say": [f"〈{line['book'][0]}〉", f"為什麼：{book['thought']}"],
-         "refs": [ref("agent_core/domain_session.py", "def _book_pick")]},
+         "refs": [ref("agent_core/domain_session/domain_session.py", "def _book_pick")]},
         {"who": "程式", "name": "照那一節做", "at": "", "say": ["手冊寫「做法：track {工作包}；remind {原話}」", "→ " + "；".join(f"{x['skill']} {x['args']}" for x in d["steps"]), "名字由程式填，不靠 AI"],
-         "refs": [ref("agent_core/handbook.py", "def plan")]},
+         "refs": [ref("agent_core/domain_session/handbook.py", "def plan")]},
         {"who": "程式＋AI", "name": "對時機", "at": f"AI {m['hear']['ms'] / 1000:.1f} 秒" if m.get("hear") else "不叫 AI",
          "say": [f"程式先對按鈕上的字：{'、'.join(m['found']) or '沒對到'}（按鈕寫「第 2 站」）",
                  f"→ 請 AI 從列的 {len(m['options'])} 個裡挑：{card['pick']['text']}" if m.get("hear") else f"→ 剩一個：{card['pick']['text']}"],
-         "refs": [ref("agent_core/tracking.py", "def narrow"), ref("agent_core/hear.py", "def pick")]},
+         "refs": [ref("agent_core/background/tracking.py", "def narrow"), ref("agent_core/background/hear.py", "def pick")]},
         {"who": "程式", "name": "給人看一張", "at": hms(m["at"]), "say": [f"我會在 {card['pick']['text']} 時提醒你。對嗎？", f"［對］　別的時機 {len(card['others'])} 個也列成按鈕"],
-         "refs": [ref("web_app/track.py", "def ask(")]},
-        {"who": "程式", "name": "直接回", "at": hms(line["at"] + line["sec"]), "say": [line["reply"].split("\n")[0], "用技能自己的話，不再叫 AI 重講"], "refs": [ref("agent_core/domain_session.py", "def _book_lead")]},
-        {"who": "人", "name": "按「對」", "at": hms(press["at"]), "say": ["這時候才開始等"], "refs": [ref("agent_core/tracking.py", "    def remind(self, key")]},
-        {"who": "程式", "name": "到站就說", "at": f"到站後 {after:.1f} 秒", "say": [notice["text"]], "refs": [ref("agent_core/tracking.py", "def _reminded")]}]
+         "refs": [ref("agent_core/background/track.py", "def ask(")]},
+        {"who": "程式", "name": "直接回", "at": hms(line["at"] + line["sec"]), "say": [line["reply"].split("\n")[0], "用技能自己的話，不再叫 AI 重講"], "refs": [ref("agent_core/domain_session/domain_session.py", "def _book_lead")]},
+        {"who": "人", "name": "按「對」", "at": hms(press["at"]), "say": ["這時候才開始等"], "refs": [ref("agent_core/background/tracking.py", "    def remind(self, key")]},
+        {"who": "程式", "name": "到站就說", "at": f"到站後 {after:.1f} 秒", "say": [notice["text"]], "refs": [ref("agent_core/background/tracking.py", "def _reminded")]}]
     kinds = {"gate_jobs": "第一關", "domain_jobs": "領域 session", "remind_jobs": "提醒", "extract_jobs": "提煉"}
     fields = [("編號（id）", line["id"], "第一關那一筆的編號；按 👍／👎 也記在它下面"), ("原話（said）", said, "之後照原話找同一類的句子"),
               ("第一關、手冊哪一節（label、book）", f"{line['label']}｜〈{'〉〈'.join(line['book'])}〉", "挑錯的一眼看得到；手冊沒有的，是下一節的材料"),
@@ -100,10 +100,10 @@ def collect(run, ref):
               ("模型、版本、花幾秒", f"{line['model']}、{line['version'] or '（這次是複製一份來跑，沒有版本；平常是 git 的編號）'}、{line['sec']} 秒", "改了程式或手冊之後，前後比得出來")]
     return {"run": os.path.basename(os.path.normpath(run)), "model": line["model"], "said": said, "steps": steps, "sec": line["sec"], "lag": round(after, 1),
             "case": {"fields": fields, "path": f"logs/cases/{line['id'][:6]}.jsonl",
-                     "refs": [(ref("agent_core/cases.py", "def case_begin"), "一句開始"), (ref("agent_core/cases.py", "def case_reply"), "回給人的那一則、有問題的地方"),
-                              (ref("agent_core/cases.py", "def case_end"), "做完了：記一行"), (ref("agent_core/cases.py", "def _case_keep"), "整包過程複製一份"),
+                     "refs": [(ref("agent_core/records/cases.py", "def case_begin"), "一句開始"), (ref("agent_core/records/cases.py", "def case_reply"), "回給人的那一則、有問題的地方"),
+                              (ref("agent_core/records/cases.py", "def case_end"), "做完了：記一行"), (ref("agent_core/records/cases.py", "def _case_keep"), "整包過程複製一份"),
                               (ref("web_app/server.py", "/api/feedback"), "👍／👎")]},
             "status": {"examples": status_examples(sim, run, meta),
-                       "refs": [(ref("agent_core/status.py", "def ask"), "看名字決定"), (ref("agent_core/status.py", "def _sentences"), "每一台一句、工作包寫名字"),
-                                (ref("agent_core/status.py", "def _thing_answer"), "工作包：照流程卡走到現在"), (ref("agent_core/tracking.py", "def find"), "對名字"),
-                                (ref("agent_core/status.py", "def _when"), "資料是幾點的")]}}
+                       "refs": [(ref("agent_core/retrieval/status.py", "def ask"), "看名字決定"), (ref("agent_core/retrieval/status.py", "def _sentences"), "每一台一句、工作包寫名字"),
+                                (ref("agent_core/retrieval/status.py", "def _thing_answer"), "工作包：照流程卡走到現在"), (ref("agent_core/retrieval/walker.py", "def find"), "對名字"),
+                                (ref("agent_core/retrieval/status.py", "def _when"), "資料是幾點的")]}}

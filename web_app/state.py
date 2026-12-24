@@ -2,8 +2,8 @@
 其他模組 import 這裡的物件（都是可變的 dict／物件、沒有重新賦值），所以大家看到的是同一份狀態。"""
 import threading
 from vision import VisionSession
-from agent_core.agent import SkillAgent
-from agent_core.config import AUTO_DEFAULT, MAIN_MODEL, PARALLEL_CAL_DEFAULT, TOOL_SUMMARY_DEFAULT
+from agent_core.main_session.agent import SkillAgent
+from agent_core.common.config import AUTO_DEFAULT, MAIN_MODEL, PARALLEL_CAL_DEFAULT, TOOL_SUMMARY_DEFAULT
 
 
 # =========================================================
@@ -12,9 +12,9 @@ from agent_core.config import AUTO_DEFAULT, MAIN_MODEL, PARALLEL_CAL_DEFAULT, TO
 
 agent = SkillAgent(model=MAIN_MODEL, max_history=None)  # 則數視窗停用，統一以 token 門檻壓縮
 agent.reset_conversation()
-agent.stop_event = threading.Event()        # ⏹ 網頁可以中止正在做的事（agent_core/stopping.py）：每一回合換一個新的（server.do_POST），/api/stop 設它
+agent.stop_event = threading.Event()        # ⏹ 網頁可以中止正在做的事（agent_core/common/stopping.py）：每一回合換一個新的（server.do_POST），/api/stop 設它
 
-from . import track  # noqa: E402  （track 要用的時候才讀 agent：不會循環）
+from agent_core.background import track  # noqa: E402  （track 要用的時候才讀 agent：不會循環）
 track.register(agent)   # 追蹤、提醒這兩個技能在網頁的背景跑（〈mc1〉）；主對話的背景現況也從那裡讀
 
 state = {

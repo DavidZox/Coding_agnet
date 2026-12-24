@@ -1,4 +1,4 @@
-"""低階執行器（agent_core/edg.py：有骨架的技能的圖由它執行）的離線自我測試：用寫好的圖、假的修正模型，不用真模型（幾秒）。
+"""低階執行器（agent_core/execution/edg.py：有骨架的技能的圖由它執行）的離線自我測試：用寫好的圖、假的修正模型，不用真模型（幾秒）。
 
 檢查圖、照收據守門（expect、complete）、從收據帶入參數（一項一個實例、去重、上限）、第 1 級（執行前的參數檢查、修一次、程式核對修正、
 逾時只照規格的 narrow 縮小、env 不修）、依賴沒成功就跳過、只收工具節點、確認關卡停下來與接回、存檔（job.json、收據、軌跡、#編號）、
@@ -62,9 +62,9 @@ def main():
     import ollama
     ollama.list = lambda: {"models": []}
     ollama.show = lambda *a, **k: {"capabilities": []}
-    from agent_core import edg
-    from agent_core.agent import SkillAgent
-    from agent_core.schemas import EDG_FIX_SCHEMA
+    from agent_core.execution import edg
+    from agent_core.main_session.agent import SkillAgent
+    from agent_core.common.schemas import EDG_FIX_SCHEMA
     agent = SkillAgent(model="fake-model")
     agent.current_cwd = work
 

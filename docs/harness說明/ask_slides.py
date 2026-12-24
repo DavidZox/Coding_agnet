@@ -26,8 +26,11 @@ def minimap(s, cur):
                                                                                          "color": T.BACKGROUND_1 if on else M.ACTC[st["actor"]]})]],
                 align=M.PP_ALIGN.CENTER)
         M.LINKS.append((c, ("ask", st["n"])))
-    M.text(s, 0.4, 1.04, 9.5, 0.22, [[(f"第 1 章：問「{A['ask']}」（{A['model']}，{A['time']}，模擬的 S1 跑到一半）", {"size": 8.5, "color": T.TEXT_2}),
-                                      ("　整條路", {"size": 8.5, "color": T.ACCENT_1, "link": ("ask", 0)})]], margin=0, check=False)
+    mod = next(st["mod"] for st in sts if st["n"] == cur)
+    M.text(s, 0.4, 1.04, 11.0, 0.22, [[(f"第 1 章：問「{A['ask']}」（{A['model']}，{A['time']}，模擬的 S1 跑到一半）", {"size": 8.5, "color": T.TEXT_2}),
+                                       ("　整條路", {"size": 8.5, "color": T.ACCENT_1, "link": ("ask", 0)}),
+                                       ("　｜這一站在：", {"size": 8.5, "color": T.TEXT_2}), (mod, {"size": 8.5, "bold": True, "color": T.ACCENT_1, "link": "modules"})]],
+           margin=0, check=False)
 
 
 def box_height(rows, w, size):
@@ -319,6 +322,7 @@ def overview():
         x, y = 0.4 + (per - 1 - col if row else col) * (w + gx), 1.55 + row * (h + 0.55)      # 第二排從右往左走，接成一條路
         c = M.rect(s, x, y, w, h, M.ACTC[st["actor"]], 0.85)
         M.paras(M.frame(c, 0.06), [[(f"{st['n']}　{st['name']}", {"size": 11, "bold": True, "color": M.ACTC[st["actor"]]})],
+                                   [(f"模組：{st['mod']}", {"size": 8.5, "color": T.TEXT_2})],
                                    [(trunc(st["out"], 62), {"size": 9.5})]], after=3)
         M.LINKS.append((c, ("ask", st["n"])))
         if k == len(sts) - 1:

@@ -1,4 +1,4 @@
-"""工具結果存檔（logs/tool_results/）的共用層，給 result_list／result_grep／result_view 三個技能與 harness 的提煉（agent_core/extract.py）用。
+"""工具結果存檔（logs/tool_results/）的共用層，給 result_list／result_grep／result_view 三個技能與 harness 的提煉（agent_core/verification/extract.py）用。
 
 harness（Agent_Runner._archive_tool_result）每次腳本執行都把完整原始輸出存成 <session>_<id>_<腳本>.md（key: value 檔頭 + 原文），
 並在 index.md 記一行。這裡負責：找存檔目錄（環境變數 TOOL_RESULTS_DIR，預設 <harness>/logs/tool_results）、目前 session
@@ -21,7 +21,7 @@ MAX_PATTERN_LEN = 200
 TIME_BUDGET_SECONDS = 3.0
 MAX_LINE_CHARS = 300          # 單行超過就截斷（高頻 topic 的 JSON 一行可能上千字）
 # 工具給的讀法（這份結果怎麼讀、什麼不在這裡）：一行一則、這個開頭。結果太長整理成重點時照原文接在重點後面，不經過模型
-# （agent_core/tool_summary.py；〈技能撰寫規範〉；s4 有讀法的查法結果 49 次、10 次被整理掉，設計筆記 2.140）
+# （agent_core/verification/tool_summary.py；〈技能撰寫規範〉；s4 有讀法的查法結果 49 次、10 次被整理掉，設計筆記 2.140）
 NOTE_MARK = "（讀法："
 
 

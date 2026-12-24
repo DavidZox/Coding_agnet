@@ -4,13 +4,13 @@
 - 等車與等工作包結束：只認在線又閒著的那一台；查事件用唯讀帳號、只找這個工作包的結束代碼；
 - 資料區照原本的路徑複製，金鑰、憑證與檔案鎖不複製。
 - 錄到的事件照事件字典核對：代碼在不在、是不是使用中、欄位是不是那一種事件有的。
-- 送的工作包照流程卡走；跟著讀（harness 的讀法 agent_core/eventdb.py）跟整份匯出的比、斷線重連、唯讀的擋法（假的資料庫）。
-- 位置（harness 的 agent_core/places.py）：照流程卡走出來的每一輪切段、每秒的句子跟段對、從句子讀回來對拓樸與字典（假的一次錄的）。
-- 追蹤（harness 的 agent_core/tracking.py、livestate.py）：照紀錄的時間重播、每一步的進度與通知跟整份紀錄照卡走的對、讀回來核對、
+- 送的工作包照流程卡走；跟著讀（harness 的讀法 agent_core/retrieval/eventdb.py）跟整份匯出的比、斷線重連、唯讀的擋法（假的資料庫）。
+- 位置（harness 的 agent_core/retrieval/places.py）：照流程卡走出來的每一輪切段、每秒的句子跟段對、從句子讀回來對拓樸與字典（假的一次錄的）。
+- 追蹤（harness 的 agent_core/background/tracking.py、livestate.py）：照紀錄的時間重播、每一步的進度與通知跟整份紀錄照卡走的對、讀回來核對、
   存檔被改或句子寫錯各指出（假的一次錄的；本機有錄好的 S1 時也重播）。
-- 網頁跟著跑（harness 網頁的追蹤 web_app/track.py）：照紀錄的時間重播、每 0.2 秒讀的狀態跟網頁自己的存檔一樣、每一步多久看得到；
+- 網頁跟著跑（harness 網頁的追蹤 agent_core/background/track.py）：照紀錄的時間重播、每 0.2 秒讀的狀態跟網頁自己的存檔一樣、每一步多久看得到；
   狀態被改各指出；真的開一次網頁（離線：讀不到資料庫照實回、停得掉）。
-- 問現況（harness 的 agent_core/status.py、技能 status_check）：照紀錄的時間重播，每一秒問車與那一包，跟同一秒的位置那一句、
+- 問現況（harness 的 agent_core/retrieval/status.py、技能 status_check）：照紀錄的時間重播，每一秒問車與那一包，跟同一秒的位置那一句、
   背景的追蹤那一則一樣；答錯了各指出；實際跑時問的（sim.py 的 Ask）跟錄的、跟著跑的追蹤比（假的一次錄的）。
 - 用說的設提醒的真模型評測（remind_ask.py）本身：再做一包、評分的每一種不對；本機有錄好的 S1 時用假的 AI 照答案整個跑一次。
 - 看圖用現在的調度系統再看一次（look.py）本身：挑位置、朝向與區域、挑哪幾張、判分的每一種；不叫模型整個跑一次（網頁用假的拍的，
@@ -34,7 +34,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sim  # noqa: E402
-from web_app import track  # noqa: E402  網頁的追蹤（sim 把專案的根加進了 sys.path）
+from agent_core.background import track  # noqa: E402  網頁的追蹤（sim 把專案的根加進了 sys.path）
 
 
 def stops_with_error(fn, *args) -> str:
@@ -536,7 +536,7 @@ def t_track():
 
         def lines(rows: list[dict]) -> str:
             return ''.join(json.dumps(x, ensure_ascii=False) + '\n' for x in rows)
-        first = next(n for n in notes if n['kind'] == sim.tracking.RESET)
+        first = next(n for n in notes if n['kind'] == sim.walker.RESET)
         assert rebuild_problems() == [], rebuild_problems()
         assert rebuild_problems('notices.jsonl', lines([n for n in notes if n is not first])) == [
             '「資料庫重建」在重新編號之後 None 秒說（要有、最慢 3.0 秒）'], '沒說'
@@ -718,7 +718,7 @@ def t_status():
                              (lambda g, t: {**g, 'text': g['text'].rsplit('\n', 1)[0]} if g['kind'] == 'robots' else g, '問每一台：要'),
                              (lambda g, t: {**g, 'kind': 'thing'} if g['kind'] is None else g, '背景還沒開始追，問「S1 模擬」卻對到了'),
                              (lambda g, t: {**g, 'notices': []} if g.get('status') == 'done' else g, '問「S1 模擬」：背景是'),
-                             (lambda g, t: {**g, 'line': g['line'].split('｜')[0]} if g.get('status') == sim.tracking.TRACKING else g,
+                             (lambda g, t: {**g, 'line': g['line'].split('｜')[0]} if g.get('status') == sim.walker.TRACKING else g,
                               '問「S1 模擬」：背景是')):
             assert any(want in p for p in answered(change, run, meta)), want
         # 網頁沒錄到的那一秒：要說讀不到網頁（說了別的指出）
@@ -922,7 +922,7 @@ def t_look():
 
 
 def web_replay(run: Path, meta: dict, say: bool = False) -> tuple[list[dict], dict]:
-    """網頁跟著跑、照紀錄的時間重播（時鐘、資料庫、網頁同 sim.replay）：真的網頁追蹤（web_app/track.py——對話框的「/track <名字>」、背景的 tick、
+    """網頁跟著跑、照紀錄的時間重播（時鐘、資料庫、網頁同 sim.replay）：真的網頁追蹤（agent_core/background/track.py——對話框的「/track <名字>」、背景的 tick、
     /api/tracking/state 給的狀態），像 sim.Page 那樣：還沒開始時每秒打一次，開始之後每秒 tick、每 TRACK_POLL 秒讀一次狀態，狀態裡列出
     sim.REMIND_AT 就點一次（網頁的按鈕走的 track.action；〈st4r〉規則 2；say：用說的設——Service.ask 說 sim.REMIND_SAY，假的 AI 照答案挑，
     按「對」帶那一筆的編號，〈st4r2〉規則 6），走完就停 → ([每一次讀到的 {at, **狀態}], {started, finished, answer, reminded})；
@@ -1083,7 +1083,7 @@ def t_web():
                   {'channel': 'track', 'note': '提醒還沒開始等。'}]
         assert sim.talk_shown(stream) == {'shown': ['reply', 'ask', 'reply', 'note'], 'reply': '已經設好提醒了。', 'note': '提醒還沒開始等。'}, sim.talk_shown(stream)
         talk = {**mine, 'talk': True, 'tracked': [meta['package']], **sim.talk_shown(stream)}
-        cases = run / 'tracking_web' / 'logs' / 'cases'              # 網頁留下的一句話一份（agent_core/cases.py；Page 跑完複製過來）
+        cases = run / 'tracking_web' / 'logs' / 'cases'              # 網頁留下的一句話一份（agent_core/records/cases.py；Page 跑完複製過來）
         cases.mkdir(parents=True)
         line = {'id': '20261222_101500', 'kind': 'turn', 'said': sim.REMIND_SAY, 'reply': talk['reply'],
                 'jobs': {'gate_jobs': ['a'], 'domain_jobs': ['b'], 'remind_jobs': ['c']}}
@@ -1236,12 +1236,12 @@ def main():
               "花多久、步驟、等的步驟（走完一輪寫下一步）、結束、車、點、路段、通知的時間寫錯各指出；存檔被改：通知重複、走完還有進度、"
               "步驟變少、少了一步、讀到計畫之後沒寫共幾站、讀網頁在開始之前或走完之後、實際跑超過 3 秒各指出，同一刻寫法不同不算錯；"
               "開始的時間是說的那一刻（開始時讀網頁在它之後）；本機有錄好的 S1 時重播也每一步都對", t_track),
-             ("網頁跟著跑（harness 網頁的追蹤 web_app/track.py，假的一次錄的照紀錄的時間重播、每 0.2 秒讀一次狀態）：送出看得到的那一秒就開始、"
+             ("網頁跟著跑（harness 網頁的追蹤 agent_core/background/track.py，假的一次錄的照紀錄的時間重播、每 0.2 秒讀一次狀態）：送出看得到的那一秒就開始、"
               "每一步看得到之後的那一次讀狀態就有、完成一次、每一次都跟存檔最新的一則一樣（等了幾秒照讀的時候算，不寫存檔）；狀態被改：慢了、"
               "存檔有新的一則狀態還是舊的、通知重複、通知沒出現、最後沒走完、同一包兩個、有一步沒出現過、跟著跑出錯、一直沒開始（寫出最後一次回的）、"
               "網頁自己的存檔不對各指出，只差等了幾秒不算錯；真的開一次網頁（複製的專案）：打得進 /track、讀不到資料庫照實回、"
               "沒開始不讀狀態、停得掉、複製的刪掉", t_web),
-             ("問現況（harness 的 agent_core/status.py、技能 status_check；假的一次錄的照紀錄的時間重播）：每一秒問每一台車，跟同一秒位置的那一句一樣"
+             ("問現況（harness 的 agent_core/retrieval/status.py、技能 status_check；假的一次錄的照紀錄的時間重播）：每一秒問每一台車，跟同一秒位置的那一句一樣"
               "（送出看得到之後編號換成名字）、開頭寫網頁的資料時間；問那一包：背景還沒開始追的時候對不到、開始之後跟背景同一秒的那一則一樣、"
               "走完的去掉車在哪、通知一樣；網頁沒錄到的那一秒說讀不到網頁；答錯了（句子還是編號、開頭沒寫資料時間、還沒開始就對到、通知少了、"
               "那一行跟背景不一樣、讀不到網頁沒說）各指出；實際跑時問的（每一站在路上一次、做完一次）：車、技能的腳本、那一包跟那幾秒錄的與"

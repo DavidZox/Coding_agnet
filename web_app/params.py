@@ -1,5 +1,5 @@
 """網頁的「模型」「系統參數」兩頁：列出可以調的設定、現在用的值、改過的，收改了的存起來。
-GET /api/settings → view()；POST /api/settings {鍵: 值} → update()（跟預設一樣的＝恢復，從改過的那一份拿掉）；存在 logs/settings.json（agent_core/settings.py）。
+GET /api/settings → view()；POST /api/settings {鍵: 值} → update()（跟預設一樣的＝恢復，從改過的那一份拿掉）；存在 logs/settings.json（agent_core/common/settings.py）。
 
 - 出廠預設從 config.FACTORY 來（config.py 讀環境變數的時候記下來的），這裡只寫給人看的：名稱、單位、範圍、一句說明它管什麼。
 - 「連線」那一組從每個領域的讀法檔（*.service.json）來：裡面寫了 env、default、how、label 的都是一個可以調的位址——新的領域放一份讀法檔就會出現。
@@ -9,9 +9,9 @@ import os
 import re
 
 from vision.inference import FACTORY_MODEL as VISION_FACTORY
-from agent_core import settings
-from agent_core.config import FACTORY
-from agent_core.model_caps import supports_thinking
+from agent_core.common import settings
+from agent_core.common.config import FACTORY
+from agent_core.common.model_caps import supports_thinking
 from skills_system.scripts._api_common import service_files
 from .state import agent, state
 

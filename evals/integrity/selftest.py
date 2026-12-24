@@ -11,7 +11,7 @@ file_ops 的範例正好是那一題的答案；設計筆記 2.17）。這裡把
   註解不算；scripts/mock_server.py（開發用的替身，本來就是評測沙盒）不算。
 
 另外檢查 prompts/ 的範本跟程式對得上（2026-10-25 把程式裡給模型的字搬進 prompts/ 之後，設計筆記 2.22）：程式用到的每一則（prompt_files.load
-或模組裡的 _t、_x… 這種取一則的小函式）都在、程式填的每個名稱範本裡都有 {名稱}、範本裡沒有沒人用的一則；讀範本的 agent_core/prompt_files.py
+或模組裡的 _t、_x… 這種取一則的小函式）都在、程式填的每個名稱範本裡都有 {名稱}、範本裡沒有沒人用的一則；讀範本的 agent_core/common/prompt_files.py
 本身（取一則、一次填完、讀不到回空字串）。
 
 還有沒人用的程式（2026-11 第 6 階段清掉舊路徑之後，不要再累積）：agent_core、web_app、vision、技能腳本裡定義了卻沒有人用的函式、方法、
@@ -72,6 +72,11 @@ ALLOWED = {"ros__parameters", "threshold_recovery_sec", "threshold_ovp_sec", "fl
            "web_console_url", "manual_trigger_url", "/opt/ros", "TaskAgent", "best_effort", "best-effort", "keep_last", "KeepLast", "/scan",
            "free_thresh", "occupied_thresh"}           # ROS map_server 地圖 YAML 的標準欄位（site_map 照它分空地與障礙）
 SKIP_CODE = {"skills_system/scripts/mock_server.py"}
+
+
+def _code(root, d):
+    """d 底下的程式；agent_core 是一個模組一個資料夾（框架討論紀錄〈系統框架〉），往下多看一層。"""
+    return sorted(glob.glob(os.path.join(root, d, "*.py")) + (glob.glob(os.path.join(root, d, "*", "*.py")) if d == "agent_core" else []))
 
 
 def _read(rel):
@@ -216,7 +221,7 @@ def find_leaks(pattern, docs=None, code=None):
                 for m in pattern.finditer(line):
                     hits.append((os.path.relpath(path, PROJECT), i, m.group(0), line.strip()[:160]))
     if code is None:
-        code = sorted(glob.glob(os.path.join(PROJECT, "agent_core", "*.py")) + glob.glob(os.path.join(PROJECT, "vision", "*.py"))
+        code = sorted(_code(PROJECT, "agent_core") + glob.glob(os.path.join(PROJECT, "vision", "*.py"))
                       + glob.glob(os.path.join(PROJECT, "web_app", "*.py")) + glob.glob(os.path.join(PROJECT, "skills_system", "scripts", "*.py")))
         code = [p for p in code if os.path.relpath(p, PROJECT) not in SKIP_CODE]
     for path in code:
@@ -240,7 +245,7 @@ def template_uses():
     加上段名；路徑、段名可以是字串、模組常數或 a if … else b。整份檔案用 f-string 組路徑的（extract/{name}）不算看不懂。"""
     uses, unresolved = [], []
     for d in CODE_DIRS:
-        for path in sorted(glob.glob(os.path.join(PROJECT, d, "*.py"))):
+        for path in _code(PROJECT, d):
             rel = os.path.relpath(path, PROJECT)
             tree = ast.parse(_read(rel))
             consts = {n.targets[0].id: n.value.value for n in tree.body
@@ -302,7 +307,7 @@ def unparsed_importers():
     取代以前的「至少 200 處」：用到的數量會隨程式增減（2026-11-18 拿掉任務引擎少了四十幾處），每個模組各自核對才不靠門檻。"""
     importers, seen = set(), set()
     for d in CODE_DIRS:
-        for path in sorted(glob.glob(os.path.join(PROJECT, d, "*.py"))):
+        for path in _code(PROJECT, d):
             rel = os.path.relpath(path, PROJECT)
             for n in ast.walk(ast.parse(_read(rel))):
                 if isinstance(n, ast.ImportFrom) and (any(a.name == "prompt_files" for a in n.names)
@@ -402,7 +407,7 @@ def review_problems(root=PROJECT):
     """每份技能規格的 review 寫了沒、寫得對不對：[(相對路徑, 問題)]。領域的 SKILLS.md 不是技能，不查。"""
     sys.path.insert(0, PROJECT)
     try:
-        from agent_core import skill_spec
+        from agent_core.execution import skill_spec
     finally:
         sys.path.remove(PROJECT)
     out = []
@@ -642,7 +647,7 @@ def generality_leaks(root=PROJECT, codes=None, names=None):
     words = sorted(set(codes) | set(names), key=len, reverse=True)
     pat = re.compile(r"(?<![A-Za-z0-9_-])(?:" + "|".join(re.escape(x) for x in words) + r")(?![A-Za-z0-9_-])")
     out = []
-    for path in sorted(glob.glob(os.path.join(root, "agent_core", "*.py"))):
+    for path in _code(root, "agent_core"):
         with open(path, encoding="utf-8") as f:
             for i, line in enumerate(f, 1):
                 out += [(f"{os.path.relpath(path, root)}:{i}", m.group()) for m in pat.finditer(line)]
@@ -671,7 +676,7 @@ MAIN_SESSION_LATER = "## Operations"
 
 def domain_words(root=PROJECT):
     """領域的名稱（DOMAIN.md〈領域〉每一行連到的 SKILLS.md 的標題「# <代號>：<標題>」）：代號、標題照「、」「與」拆開的每一段；
-    〈共用的工具〉（每一層都用）在技能索引的那一行寫到的不算（例：找檔案），純英文的普通字不算（例：log；跟 gate.names 一樣）。"""
+    〈共用的工具〉（每一層都用）在技能索引的那一行寫到的不算（例：找檔案），純英文的普通字不算（例：log；跟 lookup.names 一樣）。"""
     def read(rel):
         with open(os.path.join(root, rel), encoding="utf-8") as f:
             return f.read()
@@ -691,7 +696,7 @@ def domain_words(root=PROJECT):
 def main_session_leaks(root=PROJECT, words=None, texts=MAIN_SESSION_TEXTS):
     """主 session 自己的字寫了領域的名稱 → [(檔案〈那一則〉, 那個字)]。英數字的名稱前後接英數字的不算（log 不算 dialog、logs），
     中間的空白可有可無（ROS 2、ROS2）。"""
-    from agent_core import prompt_files
+    from agent_core.common import prompt_files
     words = domain_words(root) if words is None else words
     pats = [(w, re.compile(r"(?<![A-Za-z0-9_])" + r"\s*".join(map(re.escape, w.split())) + r"(?![A-Za-z0-9])", re.I)
              if re.fullmatch(r"[A-Za-z0-9_ ]+", w) else re.compile(re.escape(w))) for w in sorted(words)]
@@ -713,7 +718,7 @@ def folder_problems(root):
     """技能書（root）的資料夾照不照「一個領域一個資料夾、檔名固定」→ [不照的地方]。資料夾只有 DOMAIN.md 列的領域與共用的 tools、scripts；領域的資料夾裡，
     .md 是固定的那幾個（SKILLS.md、手冊、資料地圖、流程卡）或 SKILLS.md 連到的（有骨架的技能），.json 是讀法檔（*.service.json）或讀法檔寫的字典——
     叫別的名字的程式讀不到，放了等於沒寫。"""
-    from agent_core.config import DOMAIN_INDEX_NAME, FLOWS_NAME, HANDBOOK_NAME, MAP_NAME
+    from agent_core.common.config import DOMAIN_INDEX_NAME, FLOWS_NAME, HANDBOOK_NAME, MAP_NAME
     with open(os.path.join(root, DOMAIN_INDEX_NAME), encoding="utf-8") as f:
         domains = set(re.findall(r"^- \[([a-z_0-9]+)\]\(\1/SKILLS\.md\)", f.read(), re.M))
     dirs = {d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)) and d != "__pycache__"}
@@ -745,6 +750,43 @@ def t_domain_folders():
             f.write("\n- [no_such](no_such/SKILLS.md)\n")
         got = folder_problems(root)
         assert [x.split("：")[0] for x in got] == ["handbooks/", "no_such/", f"{dom}/handbook.md", f"{dom}/words.json"], got
+
+
+
+MODULES = ("interface", "retrieval", "main_session", "domain_session", "execution", "verification", "background", "records", "common")   # 框架討論紀錄〈系統框架〉的九塊
+
+
+def module_problems(root=PROJECT):
+    """一個模組一個資料夾（框架討論紀錄〈系統框架〉，使用者 2026-12-24「也能對上實作程式，知道物理上應該要改哪個位置」）：agent_core/ 的程式都在
+    那九塊的資料夾裡（最外層只有 __init__.py），每一塊的 __init__.py 開頭寫「<模組>（像機器人的<對應的>）：<做什麼>」（簡報照它畫），資料夾裡
+    不再分資料夾 → [問題]。"""
+    ac, out = os.path.join(root, "agent_core"), []
+    dirs = sorted(d for d in os.listdir(ac) if os.path.isdir(os.path.join(ac, d)) and d != "__pycache__")
+    out += [f"agent_core/{f}：不在模組的資料夾裡" for f in sorted(os.listdir(ac)) if f.endswith(".py") and f != "__init__.py"]
+    out += [f"agent_core/{d}/：不是框架的九塊之一（{'、'.join(MODULES)}）" for d in dirs if d not in MODULES]
+    out += [f"agent_core/{d}/：少了這一塊" for d in MODULES if d not in dirs]
+    for d in dirs:
+        init = os.path.join(ac, d, "__init__.py")
+        doc = ast.get_docstring(ast.parse(open(init, encoding="utf-8").read())) if os.path.isfile(init) else None
+        if not doc or not re.match(r"[^（\n]+（像機器人的[^）\n]+）：\S", doc):
+            out.append(f"agent_core/{d}/：__init__.py 開頭要寫「<模組>（像機器人的<對應的>）：<做什麼>」")
+        out += [f"agent_core/{d}/{x}/：模組的資料夾裡不再分資料夾" for x in sorted(os.listdir(os.path.join(ac, d)))
+                if os.path.isdir(os.path.join(ac, d, x)) and x != "__pycache__"]
+    return out
+
+
+def t_modules():
+    assert module_problems() == [], module_problems()
+    with tempfile.TemporaryDirectory(prefix="integrity_modules_") as tmp:      # 放錯的擋得下：散在最外層、資料夾沒寫是哪一塊、不是九塊之一、資料夾裡再分
+        ac = os.path.join(tmp, "agent_core")
+        shutil.copytree(os.path.join(PROJECT, "agent_core"), ac, ignore=shutil.ignore_patterns("__pycache__"))
+        open(os.path.join(ac, "loose.py"), "w").close()
+        open(os.path.join(ac, MODULES[0], "__init__.py"), "w").close()
+        os.makedirs(os.path.join(ac, MODULES[1], "more"))
+        os.rename(os.path.join(ac, MODULES[2]), os.path.join(ac, "misc"))
+        got = module_problems(tmp)
+        assert [x.split("：")[0] for x in got] == ["agent_core/loose.py", "agent_core/misc/", f"agent_core/{MODULES[2]}/", f"agent_core/{MODULES[0]}/",
+                                                  f"agent_core/{MODULES[1]}/more/"], got
 
 
 def t_main_session_words():
@@ -1041,7 +1083,7 @@ def main():
     def t_templates():
         sys.path.insert(0, PROJECT)
         try:
-            from agent_core import prompt_files
+            from agent_core.common import prompt_files
         finally:
             sys.path.remove(PROJECT)
         uses, unresolved = template_uses()
@@ -1070,7 +1112,7 @@ def main():
     def t_loader():
         sys.path.insert(0, PROJECT)
         try:
-            from agent_core import prompt_files
+            from agent_core.common import prompt_files
         finally:
             sys.path.remove(PROJECT)
         text = "給人看的說明\n<!-- @a -->\n\n  第一行 {v}\n  第二行\n\n\n<!-- @b -->\nJSON 例：{\"x\": 1}、{名稱}、{v}{w}\n"
@@ -1100,7 +1142,7 @@ def main():
                      ("prompts、SKILLS.md、技能規格沒有評測世界的名稱", t_docs),
                      ("agent_core、vision、web_app 與技能腳本回給模型的字串沒有評測世界的名稱", t_code),
                      ("prompts/ 的範本跟程式對得上：用到的每一則都在、填的名稱範本裡都有、沒有沒人用的一則", t_templates),
-                     ("讀範本（agent_core/prompt_files.py）：取一則、一次填完、讀不到回空字串、檔案改了就重讀", t_loader),
+                     ("讀範本（agent_core/common/prompt_files.py）：取一則、一次填完、讀不到回空字串、檔案改了就重讀", t_loader),
                      ("沒人用的程式：定義了卻沒有人用的函式、類別、常數，import 了卻沒用到的（清掉的舊路徑不要再累積）", t_dead_code),
                      ("文件寫的程式名稱（函式、常數、檔案）在程式裡找得到：改了程式漏改文件時擋下", t_doc_refs),
                      ("每個技能的規格都寫了必要性與通用性（讀哪個系統、通用還是專用、專用的理由；〈技能撰寫規範〉第 0 節）", t_skill_review),
@@ -1112,6 +1154,7 @@ def main():
                      ("phase_check 叫每一支評測時給的參數，那一支都認得（看 --help）：評測改了參數、phase_check 沒跟著改時擋下", t_phase_check_args),
                      ("通用性（規劃書 0.2）：agent_core 的程式連註解都沒有系統的事件代碼與評測世界的車、站的名字；掃描抓得到埋的", t_generality),
                      ("技能書的資料夾：一個領域一個資料夾、檔名固定（手冊、資料地圖、流程卡、讀法檔、字典）；散到別的資料夾、叫別的名字的擋下", t_domain_folders),
+                     ("一個模組一個資料夾（框架討論紀錄〈系統框架〉）：agent_core 的程式都在九塊的資料夾裡、每一塊開頭寫是哪一塊；散在外面、沒寫、多一塊、再分資料夾的擋下", t_modules),
                      ("主 session 自己的字（角色、對話的規則、第一關、動態區、對話手冊與拓樸）不寫領域的名稱（從每個領域的標題取；共用的工具不算；〈Operations〉待辦 #101）；掃描抓得到埋的", t_main_session_words),
                      ("調度系統的事件字典：筆數跟〈怎麼讀〉一樣、沒有 IP、網址、email、密碼與 token 的值、跟本機的參考表與拓譜欄位表一致；"
                       "產生的程式讀得了 xlsx、只收五張表、擋得住故意放的位址與密碼、多一欄與筆數不對；拓譜欄位收對、擋得住沒有 key、重複、讀不到",

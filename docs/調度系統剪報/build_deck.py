@@ -715,7 +715,7 @@ text(s, 4.85, 5.62, 8.1, 1.35,
 
 # ---------------------------------------------------------------- 第 8 站：怎麼開始、一行怎麼來
 def line_parts(line):
-    """一則進度 → [(那一段, 從哪裡來)]：照 tracking.line 的寫法拆（先說現在、再寫走過的；拆不開就整行一列）。"""
+    """一則進度 → [(那一段, 從哪裡來)]：照 walker.line 的寫法拆（先說現在、再寫走過的；拆不開就整行一列）。"""
     lab, plan, word = TK["label"], TK["plan"], TK["round_word"]
     m = re.match(r"(「[^」]*」)(（\d+ [^）]*）)?：(.*?)(（[^（）]*）)(｜.*?)?。走過的：(.*?) → (第 1 \S+ .*?✓ 花了 [^→]+?) → (第 2 \S+：.*)$", line)
     if not m:
@@ -735,9 +735,9 @@ ex = TK["lines"][4]
 s = station(8, "打「/track <名字或編號前幾碼>」（S1 由劇本在送出後照名字開始「S1 模擬：兩站」）；開始之後每秒一次",
             [(R["sim.Track"], "Track：送出後照名字開始、每秒 tick"), (R["direct.parse_direct"], "parse_direct：「/track」後面那一段"),
              (R["track.run_track"], "run_track：技能 track（在網頁的背景跑）"),
-             (R["tracking.find"], "find：照往前看的範圍裡的紀錄對名字或編號"), (R["eventdb.recent"], "recent：那幾種代碼往前看的範圍裡全部（分批讀）"),
+             (R["walker.find"], "find：照往前看的範圍裡的紀錄對名字或編號"), (R["eventdb.recent"], "recent：那幾種代碼往前看的範圍裡全部（分批讀）"),
              (R["tracking.start"], "start：剛好一包才開始，從它的第一筆讀"), (R["eventdb.first"], "first：帶著這一包的第一筆"),
-             (R["tracking.line"], "line：一行進度的寫法")],
+             (R["walker.line"], "line：一行進度的寫法")],
             [(DOC["card"], "流程卡〈工作包〉：九步，每一步等哪一種事件"),
              (DOC["card_labels"], "卡的一輪、名字、計畫"), (DOC["events_db"], "讀法檔的 events_db：往前看幾小時")],
             "一行一直更新的進度（下一張：整趟的幾則原文與做完的通知）",
@@ -755,9 +755,9 @@ table(s, 4.85, 3.62, 8.1, rows, [3.7, 4.4], size=8, h_row=0.38, head_h=0.28)
 
 # ---------------------------------------------------------------- 第 8 站：整趟的幾則原文
 s = station(8, "同上：開始之後每秒一次，每一則都存在 progress.jsonl、做完的通知存在 notices.jsonl",
-            [(R["tracking.tick"], "tick：每秒讀新的、每一個追蹤看一次"), (R["tracking.feed"], "feed：只留這一包的紀錄"),
-             (R["tracking.look"], "look：照卡再走一次，變了才寫一則"), (R["flowcards.walk"], "walk：跟第 5 站同一個"),
-             (R["tracking._notices"], "_notices：完成、結束、出事各說一次")],
+            [(R["tracking.tick"], "tick：每秒讀新的、每一個追蹤看一次"), (R["walker.feed"], "feed：只留這一包的紀錄"),
+             (R["walker.look"], "look：照卡再走一次，變了才寫一則"), (R["flowcards.walk"], "walk：跟第 5 站同一個"),
+             (R["walker._notices"], "_notices：完成、結束、出事各說一次")],
             [(DOC["card"], "流程卡〈工作包〉")],
             f"人看到的：一行一直更新的進度（這一趟改寫 {TK['live']['progress']} 次）與做完的一則通知；存檔在那一次的 tracking/<編號>/",
             ["重新開（harness 重新啟動）從存檔接著讀，送過的通知不再送"], suffix="：整趟的幾則原文")
@@ -862,7 +862,7 @@ text(s, 4.85, 5.4, 8.1, 1.55,
 
 # ---------------------------------------------------------------- 第 9 站：到了說一次
 s = station(9, "開始之後每秒一次：追蹤讀了新的紀錄、照卡走完之後，看在等的提醒",
-            [(R["tracking.look"], "look：照卡走完之後看提醒；同一次讀的通知照順序"),
+            [(R["walker.look"], "look：照卡走完之後看提醒；同一次讀的通知照順序"),
              (R["tracking._reminded"], "_reminded：第一次出現說一次；結束了還沒到說「沒等到」"),
              (R["tracking._remind_notice"], "_remind_notice：「名字」時機 ✓ 幾點到｜車在哪"),
              (R["tracking._missed_notice"], "_missed_notice：沒等到：結束的說法、幾點、停在哪"),
@@ -1035,8 +1035,8 @@ RB = D["rebuild"]
 s = station(8, f"每秒讀之前：先問讀到的那一號還是不是原來那一筆（量的時候：第 1 站到站之後把資料庫的容器連資料刪掉重建，{RB['run']}）",
             [(R["tracking.Board._moved"], "_moved：讀到的那一號還在不在、時間一不一樣"),
              (R["eventdb.upto"], "upto：編號不大於那一號的最後一筆（照編號往回找一筆）"),
-             (R["tracking.Tracker.reset"], "reset：說一次，之後從新的資料庫照新的編號讀"),
-             (R["tracking._ident"], "_ident：同一筆再讀到不再留（時間、哪個程式、原文都一樣）"),
+             (R["walker.Walker.reset"], "reset：說一次，之後從新的資料庫照新的編號讀"),
+             (R["walker._ident"], "_ident：同一筆再讀到不再留（時間、哪個程式、原文都一樣）"),
              (R["tracking.tick"], "tick：讀不到事件資料庫時，車的位置與進度照樣寫"),
              (R["tracking.resume"], "resume：重新開照存檔接著追，不回資料庫重讀"),
              (R["sim.rebuild_db"], "rebuild_db：量的時候刪掉、重建資料庫的容器（量法，不是產品）")],

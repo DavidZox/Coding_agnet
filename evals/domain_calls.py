@@ -11,9 +11,9 @@
 import os
 import shlex
 
-from agent_core.config import DOMAIN_JOBS_DIRNAME
-from agent_core.gate import BUTTONS, PROGRAM
-from agent_core.jobstore import JobStore
+from agent_core.common.config import DOMAIN_JOBS_DIRNAME
+from agent_core.main_session.gate import BUTTONS, PROGRAM
+from agent_core.records.jobstore import JobStore
 
 
 def gate(decision):

@@ -28,8 +28,10 @@ PROJECT = HERE.parent.parent
 sys.path.insert(0, str(PROJECT))
 sys.path.insert(0, str(PROJECT / "evals" / "rmf_sim"))
 import sim                                    # noqa: E402  12.7 的劇本與量法（常數、核對都用它的，不另寫一份）
-from agent_core import hear, places, schemas  # noqa: E402
-from agent_core.config import LIVE_STALE_SEC, TRACK_CHOICES_MAX, TRACK_ID_MIN, TRACK_TICK_SEC   # noqa: E402
+from agent_core.background import hear  # noqa: E402
+from agent_core.retrieval import places  # noqa: E402
+from agent_core.common import schemas  # noqa: E402
+from agent_core.common.config import LIVE_STALE_SEC, TRACK_CHOICES_MAX, TRACK_ID_MIN, TRACK_TICK_SEC   # noqa: E402
 
 RUN = "20261223_210036"                       # 一站一站走的那一次（S1，追蹤、提醒與網頁跟著跑）；程式改了做法之後換成新的紀錄
 RUNS = ("20261223_205435", "20261223_205839", RUN)     # 量的三次：每一次都同時有位置、追蹤、網頁與提醒
@@ -547,10 +549,10 @@ blv = btr.get("live") or {}
 if not rb or btr.get("problems") or bweb.get("problems") or blv.get("reset_lag") is None or bweb.get("reset_lag") is None:
     fail(f"重建的那一次 {REBUILD_RUN} 沒有重建的紀錄或有對不上的：換 REBUILD_RUN（sim.py run s1 --rebuild）")
 bnotes = jsonl(brun / "tracking" / blv["folder"] / "notices.jsonl")
-bresets = [n for n in bnotes if n["kind"] == sim.tracking.RESET]
-wresets = [n for d_ in (brun / "tracking_web" / "files").iterdir() for n in jsonl(d_ / "notices.jsonl") if n["kind"] == sim.tracking.RESET]
+bresets = [n for n in bnotes if n["kind"] == sim.walker.RESET]
+wresets = [n for d_ in (brun / "tracking_web" / "files").iterdir() for n in jsonl(d_ / "notices.jsonl") if n["kind"] == sim.walker.RESET]
 if len(bresets) != 1 or len(wresets) != 1 or bresets[0]["text"] != wresets[0]["text"]:
-    fail(f"重建的那一次「{sim.tracking.RESET}」要追蹤、網頁各說一次、字一樣：{[n['text'] for n in bresets]}、{[n['text'] for n in wresets]}")
+    fail(f"重建的那一次「{sim.walker.RESET}」要追蹤、網頁各說一次、字一樣：{[n['text'] for n in bresets]}、{[n['text'] for n in wresets]}")
 blind = bweb.get("blind") or [rb["at"], rb["at"], 0]
 seen_tail, outage_lines = None, []
 for st in jsonl(brun / "tracking_web" / "states.jsonl"):
@@ -586,56 +588,56 @@ R = {
     "sim.against_dictionary": ref("evals/rmf_sim/sim.py", "against_dictionary"), "sim.against_flow": ref("evals/rmf_sim/sim.py", "against_flow"),
     "sim.Watch": ref("evals/rmf_sim/sim.py", "Watch"), "sim.place_plan": ref("evals/rmf_sim/sim.py", "place_plan"),
     "sim.against_places": ref("evals/rmf_sim/sim.py", "against_places"), "sim.read_back": ref("evals/rmf_sim/sim.py", "read_back"),
-    "eventdb.load": ref("agent_core/eventdb.py", "load"), "eventdb.after": ref("agent_core/eventdb.py", "after"),
-    "eventdb.catch_up": ref("agent_core/eventdb.py", "catch_up"), "eventdb.first": ref("agent_core/eventdb.py", "first"),
-    "eventdb.ordered": ref("agent_core/eventdb.py", "ordered"),
-    "flowcards.load": ref("agent_core/flowcards.py", "load"), "flowcards.walk": ref("agent_core/flowcards.py", "walk"),
-    "places.load": ref("agent_core/places.py", "load"), "places.describe": ref("agent_core/places.py", "describe"),
-    "places._where": ref("agent_core/places.py", "_where"), "places._zones": ref("agent_core/places.py", "_zones"),
-    "places._near": ref("agent_core/places.py", "_near"), "places._work": ref("agent_core/places.py", "_work"),
-    "geometry.to_ring": ref("agent_core/geometry.py", "to_ring"),
+    "eventdb.load": ref("agent_core/retrieval/eventdb.py", "load"), "eventdb.after": ref("agent_core/retrieval/eventdb.py", "after"),
+    "eventdb.catch_up": ref("agent_core/retrieval/eventdb.py", "catch_up"), "eventdb.first": ref("agent_core/retrieval/eventdb.py", "first"),
+    "eventdb.ordered": ref("agent_core/retrieval/eventdb.py", "ordered"),
+    "flowcards.load": ref("agent_core/retrieval/flowcards.py", "load"), "flowcards.walk": ref("agent_core/retrieval/flowcards.py", "walk"),
+    "places.load": ref("agent_core/retrieval/places.py", "load"), "places.describe": ref("agent_core/retrieval/places.py", "describe"),
+    "places._where": ref("agent_core/retrieval/places.py", "_where"), "places._zones": ref("agent_core/retrieval/places.py", "_zones"),
+    "places._near": ref("agent_core/retrieval/places.py", "_near"), "places._work": ref("agent_core/retrieval/places.py", "_work"),
+    "geometry.to_ring": ref("agent_core/retrieval/geometry.py", "to_ring"),
     "sim.Track": ref("evals/rmf_sim/sim.py", "Track"), "sim.begin": ref("evals/rmf_sim/sim.py", "begin"),
     "sim.replay": ref("evals/rmf_sim/sim.py", "replay"), "sim.against_tracking": ref("evals/rmf_sim/sim.py", "against_tracking"),
     "sim.track_back": ref("evals/rmf_sim/sim.py", "track_back"), "sim.track_report": ref("evals/rmf_sim/sim.py", "track_report"),
-    "direct.parse_direct": ref("agent_core/direct.py", "parse_direct"), "track.run_track": ref("web_app/track.py", "run_track"), "tracking.find": ref("agent_core/tracking.py", "find"),
-    "tracking.candidates": ref("agent_core/tracking.py", "candidates"), "tracking.Tracker": ref("agent_core/tracking.py", "Tracker"),
-    "tracking.feed": ref("agent_core/tracking.py", "feed"), "tracking.look": ref("agent_core/tracking.py", "look"),
-    "tracking.line": ref("agent_core/tracking.py", "line"), "tracking._notices": ref("agent_core/tracking.py", "_notices"),
-    "tracking.Board": ref("agent_core/tracking.py", "Board"), "tracking.start": ref("agent_core/tracking.py", "start"),
-    "tracking.tick": ref("agent_core/tracking.py", "tick"), "tracking.resume": ref("agent_core/tracking.py", "resume"),
-    "tracking._live": ref("agent_core/tracking.py", "_live"),
-    "livestate.Memory": ref("agent_core/livestate.py", "Memory"), "livestate.update": ref("agent_core/livestate.py", "update"),
-    "livestate.say": ref("agent_core/livestate.py", "say"),
-    "eventdb.recent": ref("agent_core/eventdb.py", "recent"), "flowcards.related": ref("agent_core/flowcards.py", "related"),
-    "flowcards.fields_to": ref("agent_core/flowcards.py", "fields_to"), "places.namer": ref("agent_core/places.py", "namer"),
-    "flows.direct_turn": ref("web_app/flows.py", "direct_turn"), "track.Service": ref("web_app/track.py", "Service"),
-    "track.state": ref("web_app/track.py", "state"), "tracking.view": ref("agent_core/tracking.py", "view"),
+    "direct.parse_direct": ref("agent_core/execution/direct.py", "parse_direct"), "track.run_track": ref("agent_core/background/track.py", "run_track"), "walker.find": ref("agent_core/retrieval/walker.py", "find"),
+    "walker.candidates": ref("agent_core/retrieval/walker.py", "candidates"), "tracking.Tracker": ref("agent_core/background/tracking.py", "Tracker"),
+    "walker.feed": ref("agent_core/retrieval/walker.py", "feed"), "walker.look": ref("agent_core/retrieval/walker.py", "look"),
+    "walker.line": ref("agent_core/retrieval/walker.py", "line"), "walker._notices": ref("agent_core/retrieval/walker.py", "_notices"),
+    "tracking.Board": ref("agent_core/background/tracking.py", "Board"), "tracking.start": ref("agent_core/background/tracking.py", "start"),
+    "tracking.tick": ref("agent_core/background/tracking.py", "tick"), "tracking.resume": ref("agent_core/background/tracking.py", "resume"),
+    "tracking._live": ref("agent_core/background/tracking.py", "_live"),
+    "livestate.Memory": ref("agent_core/retrieval/livestate.py", "Memory"), "livestate.update": ref("agent_core/retrieval/livestate.py", "update"),
+    "livestate.say": ref("agent_core/retrieval/livestate.py", "say"),
+    "eventdb.recent": ref("agent_core/retrieval/eventdb.py", "recent"), "flowcards.related": ref("agent_core/retrieval/flowcards.py", "related"),
+    "flowcards.fields_to": ref("agent_core/retrieval/flowcards.py", "fields_to"), "places.namer": ref("agent_core/retrieval/places.py", "namer"),
+    "flows.direct_turn": ref("web_app/flows.py", "direct_turn"), "track.Service": ref("agent_core/background/track.py", "Service"),
+    "track.state": ref("agent_core/background/track.py", "state"), "tracking.view": ref("agent_core/background/tracking.py", "view"),
     "index.pollTracking": where("web_app/static/index.html", r"^async function pollTracking\("),
     "index.renderTracking": where("web_app/static/index.html", r"^function renderTracking\("),
     "sim.Page": ref("evals/rmf_sim/sim.py", "Page"), "sim.against_web": ref("evals/rmf_sim/sim.py", "against_web"),
     "make_dictionary.build": ref("docs/調度系統文件/make_dictionary.py", "build"),
     "make_dictionary.topology": ref("docs/調度系統文件/make_dictionary.py", "topology"),
-    "tracking._occasions": ref("agent_core/tracking.py", "_occasions"), "tracking.options": ref("agent_core/tracking.py", "options"),
-    "tracking.Tracker.remind": ref_in("agent_core/tracking.py", "Tracker", "remind"),
-    "tracking._reminded": ref_in("agent_core/tracking.py", "Tracker", "_reminded"),
-    "tracking._remind_notice": ref("agent_core/tracking.py", "_remind_notice"), "tracking._missed_notice": ref("agent_core/tracking.py", "_missed_notice"),
-    "tracking.Board.remind": ref_in("agent_core/tracking.py", "Board", "remind"),
-    "tracking.Board.unremind": ref_in("agent_core/tracking.py", "Board", "unremind"),
-    "tracking.Board.stop": ref_in("agent_core/tracking.py", "Board", "stop"),
-    "track.remind": ref_in("web_app/track.py", "Service", "remind"), "track.action": ref("web_app/track.py", "action"),
+    "tracking._occasions": ref("agent_core/background/tracking.py", "_occasions"), "tracking.options": ref("agent_core/background/tracking.py", "options"),
+    "tracking.Tracker.remind": ref_in("agent_core/background/tracking.py", "Tracker", "remind"),
+    "tracking._reminded": ref_in("agent_core/background/tracking.py", "Tracker", "_reminded"),
+    "tracking._remind_notice": ref("agent_core/background/tracking.py", "_remind_notice"), "tracking._missed_notice": ref("agent_core/background/tracking.py", "_missed_notice"),
+    "tracking.Board.remind": ref_in("agent_core/background/tracking.py", "Board", "remind"),
+    "tracking.Board.unremind": ref_in("agent_core/background/tracking.py", "Board", "unremind"),
+    "tracking.Board.stop": ref_in("agent_core/background/tracking.py", "Board", "stop"),
+    "track.remind": ref_in("agent_core/background/track.py", "Service", "remind"), "track.action": ref("agent_core/background/track.py", "action"),
     "index.renderReminders": where("web_app/static/index.html", r"^function renderReminders\("),
     "index.showRemindOptions": where("web_app/static/index.html", r"^function showRemindOptions\("),
     "index.setRemind": where("web_app/static/index.html", r"^async function setRemind\("),
     "sim.click_new": ref("evals/rmf_sim/sim.py", "click_new"), "sim.cancelled": ref("evals/rmf_sim/sim.py", "cancelled"),
     "sim.against_reminders": ref("evals/rmf_sim/sim.py", "against_reminders"), "sim.against_cancel": ref("evals/rmf_sim/sim.py", "against_cancel"),
-    "tracking.Board._moved": ref_in("agent_core/tracking.py", "Board", "_moved"), "tracking.Tracker.reset": ref_in("agent_core/tracking.py", "Tracker", "reset"),
-    "eventdb.upto": ref("agent_core/eventdb.py", "upto"), "tracking._ident": ref("agent_core/tracking.py", "_ident"),
+    "tracking.Board._moved": ref_in("agent_core/background/tracking.py", "Board", "_moved"), "walker.Walker.reset": ref_in("agent_core/retrieval/walker.py", "Walker", "reset"),
+    "eventdb.upto": ref("agent_core/retrieval/eventdb.py", "upto"), "walker._ident": ref("agent_core/retrieval/walker.py", "_ident"),
     "sim.rebuild_db": ref("evals/rmf_sim/sim.py", "rebuild_db"), "sim.against_rebuild": ref("evals/rmf_sim/sim.py", "against_rebuild"),
-    "track.run_remind": ref("web_app/track.py", "run_remind"), "track.ask": ref_in("web_app/track.py", "Service", "ask"),
-    "track._line": ref("web_app/track.py", "_line"), "track._keep": ref_in("web_app/track.py", "Service", "_keep"),
-    "tracking.narrow": ref("agent_core/tracking.py", "narrow"), "tracking.hint": ref("agent_core/tracking.py", "hint"),
-    "tracking.Board.asks": ref_in("agent_core/tracking.py", "Board", "asks"), "hear.pick": ref("agent_core/hear.py", "pick"),
-    "schemas.hear_schema": ref("agent_core/schemas.py", "hear_schema"),
+    "track.run_remind": ref("agent_core/background/track.py", "run_remind"), "track.ask": ref_in("agent_core/background/track.py", "Service", "ask"),
+    "track._line": ref("agent_core/background/track.py", "_line"), "track._keep": ref_in("agent_core/background/track.py", "Service", "_keep"),
+    "tracking.narrow": ref("agent_core/background/tracking.py", "narrow"), "tracking.hint": ref("agent_core/background/tracking.py", "hint"),
+    "tracking.Board.asks": ref_in("agent_core/background/tracking.py", "Board", "asks"), "hear.pick": ref("agent_core/background/hear.py", "pick"),
+    "schemas.hear_schema": ref("agent_core/common/schemas.py", "hear_schema"),
     "index.showAsk": where("web_app/static/index.html", r"^function showAsk\("),
     "sim.say_new": ref("evals/rmf_sim/sim.py", "say_new"), "remind_ask.main": ref("evals/rmf_sim/remind_ask.py", "main"),
 }
@@ -703,7 +705,7 @@ out = {
                  "saved": {k: tsaved[k] for k in ("id", "key", "name", "first", "last", "status")},
                  "id_min": TRACK_ID_MIN, "stale": LIVE_STALE_SEC,
                  "window_h": json.loads((PROJECT / "skills_system/rmf_dispatch/rmf.service.json").read_text(encoding="utf-8"))["events_db"]["window_h"],
-                 "codes": sim.tracking.codes(flow), "label": list(flow["label"] or []), "plan": list(flow["plan"] or []),
+                 "codes": sim.walker.codes(flow), "label": list(flow["label"] or []), "plan": list(flow["plan"] or []),
                  "round_word": flow["round"]},
     "track_runs": track_runs,
     "web": {"shots": [{"title": t, "at": clock(x["at"]), "file": x["file"], "page": x["page"], "size": x["size"]} for (t, _), x in zip(web_picks, shots)],

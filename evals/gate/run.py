@@ -37,12 +37,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[1]
 COPY = ("agent_core", "skills_system", "prompts")
-FOUND, OPEN = "照先前的答", "打開存過的結果"     # 照先前的答之後程式的判斷（agent_core/gate.py 的字；setup 核對）
+FOUND, OPEN = "照先前的答", "打開存過的結果"     # 照先前的答之後程式的判斷（agent_core/main_session/gate.py 的字；setup 核對）
 
 sys.path.insert(0, str(PROJECT))
 from evals.chat.scenarios import MIXED, _BG_LINES, _BG_TROUBLE, RMF_DATA, _rmf_events, containers_table, roster_on  # noqa: E402  背景的那幾行、假的調度系統：跟主對話評測的 bg_* 同一份
 
-CONFIRM = "我會在 第 2 站 15 號點「FL取貨」到站 時提醒你。對嗎？"     # 網頁在等的那一張（web_app/track.py pending_ask 的寫法）
+CONFIRM = "我會在 第 2 站 15 號點「FL取貨」到站 時提醒你。對嗎？"     # 網頁在等的那一張（agent_core/background/track.py pending_ask 的寫法）
 RESULT_HINT = "列出 skills_system 有哪些檔案與資料夾"
 
 
@@ -61,7 +61,7 @@ WORK_FILES = ("amr_base_hw/launch/bringup.launch.py", "amr_base_hw/config/motor_
 
 def names_run(files):
     """名單是現成唯讀技能的那兩個領域（〈每個領域的名單〉；agent.roster_run）：容器是主對話評測那個世界的清單，找檔案跑真的腳本、從 files 那個目錄開始找。"""
-    from agent_core import roster
+    from agent_core.retrieval import roster
     for path in WORK_FILES:
         (Path(files) / path).parent.mkdir(parents=True, exist_ok=True)
         (Path(files) / path).write_text("", encoding="utf-8")
@@ -75,7 +75,7 @@ DIALOG_TB1 = [("人", "tb1 現在在哪"), ("AI", "tb1 在 72 號點，正往 15
 DIALOG_HW = [("人", "amr_base_hw 裡哪些 Python 檔宣告了 ROS 參數（declare_parameter）？各幾個、總共幾個？"),
              ("AI", "amr_base_hw 裡宣告了 ROS 參數的 Python 檔有 5 個：base_controller_node.py 28 個、laser_scan_merger.py 6 個、"
                     "keyboard_teleop_node.py 3 個、tdk_imu_node.py 3 個、wit_ros2_imu.py 2 個，總共 42 個。")]
-# 句子、當時的狀況、答案（做法是 agent_core/gate.py 的字：直接回、照地圖回、自己做、交辦、列按鈕、記住，程式照做的是「程式」）
+# 句子、當時的狀況、答案（做法是 agent_core/main_session/gate.py 的字：直接回、照地圖回、自己做、交辦、列按鈕、記住，程式照做的是「程式」）
 _KEPT = {"action": "記住", "kept": True}
 ORIGINAL = [            # 第一步的草案的表（2026-12-19）；問先前的那四句的 cite、says 是第一段動手之前寫的
     {"said": "你好", "state": {}, "want": {"action": "直接回"}},
@@ -341,9 +341,9 @@ def setup(tmp):
         shutil.copytree(PROJECT / item, Path(tmp) / item, ignore=shutil.ignore_patterns("__pycache__"))
     sys.path.insert(0, tmp)
     os.chdir(tmp)
-    from agent_core import gate
-    from agent_core.agent import SkillAgent
-    from agent_core.config import TOOL_USE_INDEX_NAME
+    from agent_core.main_session import gate
+    from agent_core.main_session.agent import SkillAgent
+    from agent_core.common.config import TOOL_USE_INDEX_NAME
     bad = [s["want"]["action"] for s in SENTENCES if s["want"]["action"] not in gate.ACTIONS + (gate.PROGRAM,)]
     if bad or (FOUND, OPEN) != (gate.FOUND, gate.OPEN):
         raise SystemExit(f"答案的做法、照先前的答的判斷不是程式的字：{bad or (FOUND, OPEN)}")
@@ -384,7 +384,7 @@ def place(agent, state, answered, index_name):
 def warm(model):
     """先叫一次（載入模型的時間不算在量的裡面）→ 花了幾秒。"""
     import ollama
-    from agent_core.config import NUM_CTX
+    from agent_core.common.config import NUM_CTX
     t0 = time.monotonic()
     ollama.chat(model=model, messages=[{"role": "user", "content": "好"}], options={"num_ctx": NUM_CTX, "num_predict": 1}, think=False)
     return round(time.monotonic() - t0, 1)

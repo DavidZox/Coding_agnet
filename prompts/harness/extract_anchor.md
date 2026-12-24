@@ -1,4 +1,4 @@
-交給提煉（agent_core/extract.py）的「使用者想知道什麼」——放在 worker 與整合的 user 訊息最前面（agent_core/tool_summary.py）：
+交給提煉（agent_core/verification/extract.py）的「使用者想知道什麼」——放在 worker 與整合的 user 訊息最前面（agent_core/verification/tool_summary.py）：
 工具回傳的提煉＝使用者的目標＋這一步的目的（summary_purpose）；result_recall＝使用者現在的問題、決策 AI 要聚焦的點、每一份存檔的背景
 （對話片段、附圖分析、工具輸出各有說明怎麼讀）。使用者的目標本身在 prompt.py 組（prompts/harness/anchor.md）。{名稱} 是程式填的值。
 

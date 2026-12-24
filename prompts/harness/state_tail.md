@@ -1,6 +1,6 @@
-動態區（agent_core/prompt.py）：每次呼叫模型時接在最後一則訊息後面、不寫進對話歷史。主 session 的（build_state_tail）——目前狀態（main_state：
+動態區（agent_core/main_session/prompt.py）：每次呼叫模型時接在最後一則訊息後面、不寫進對話歷史。主 session 的（build_state_tail）——目前狀態（main_state：
 工作目錄）、Objective、檢索清單的最新一筆（tool_use_index.md 的 index_pointer）、先前的東西的目錄（drawers：對話知識拓樸每一節現在幾行，不給內容
-——這段對話、存過的結果、網頁背景在追的與通知、在等人回的「對嗎？」；內容挑了「問先前的」才載入，agent_core/gate.py；〈role〉第三版）、照先前的找到
+——這段對話、存過的結果、網頁背景在追的與通知、在等人回的「對嗎？」；內容挑了「問先前的」才載入，agent_core/main_session/gate.py；〈role〉第三版）、照先前的找到
 答案在哪一筆存過的結果（recall_open：挑了「問先前的」，答案在那一筆的內容裡）。領域 session 每一輪接的（build_domain_tail）——目前狀態（agent_state：
 工作目錄、容器裡的目錄、目標容器；target_none；workspace_*：ROS 2 Workspace）、Objective、檢索清單的最新一筆、現在在背景追的（background，沒有是
 background_none；只有選的領域有在背景跑的技能時；待辦 #112）；容器與 ROS 2 是領域的狀態，不給主 session（〈role〉拆乾淨）。{名稱} 是程式填的值。

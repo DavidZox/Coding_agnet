@@ -1,7 +1,7 @@
-程式核對後給主對話的提醒（agent_core/turn_guard.py）：同樣的動作一直得到同樣的結果（接在那次工具結果後面）、沒有動作卻說已經做了或說要做
+程式核對後給主對話的提醒（agent_core/verification/turn_guard.py）：同樣的動作一直得到同樣的結果（接在那次工具結果後面）、沒有動作卻說已經做了或說要做
 （接在對話後面、角色是系統：protocol.program_message，每回合最多一次）；回覆是空白的、寫到長度上限被截斷時重問一次的提醒
-（agent_core/conversation.py 的 ask_ai，只放進那一次送出的快照）與截斷的欄位後面接的說明（cut_mark，protocol.drop_cut）。
-使用者按了中止、叫不到模型時，留在對話裡的那一句（stopped、down；agent_core/stopping.py）也在這裡。什麼時候提醒由程式判斷，這裡只是說法。{名稱} 是程式填的值。
+（agent_core/main_session/conversation.py 的 ask_ai，只放進那一次送出的快照）與截斷的欄位後面接的說明（cut_mark，protocol.drop_cut）。
+使用者按了中止、叫不到模型時，留在對話裡的那一句（stopped、down；agent_core/common/stopping.py）也在這裡。什麼時候提醒由程式判斷，這裡只是說法。{名稱} 是程式填的值。
 
 <!-- @repeat_hint -->
 （系統提醒：你已經用同樣的動作得到同樣的結果了，不要再重複——換一個做法（例如先確認路徑、名稱或參數），或直接回覆使用者目前的狀況。{warn}）

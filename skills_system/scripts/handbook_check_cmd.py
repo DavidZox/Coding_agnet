@@ -1,5 +1,5 @@
 """handbook_check：人問一個對象（例如一台車）出了什麼事——程式把它在服務的事件資料庫裡的紀錄轉成跟系統推來的事件一樣的格式，照排查手冊查
-（agent_core/asked.py；框架討論紀錄〈問轉推〉）：往前看的範圍裡手冊管的事件有幾次、每一次多久結束、最新的那一筆照手冊查到什麼、手冊寫的固定查法、
+（agent_core/background/asked.py；框架討論紀錄〈問轉推〉）：往前看的範圍裡手冊管的事件有幾次、每一次多久結束、最新的那一筆照手冊查到什麼、手冊寫的固定查法、
 那一筆之後它的紀錄、原因照手冊寫。只讀：資料庫的連線唯讀，不改系統。讀法照服務的說明檔（<服務>.service.json 的 events_db）；手冊與資料地圖在每個領域的
 資料夾（那個目錄可以用環境變數 API_SKILLS_DIR 換）。轉好的紀錄存在 harness 的 logs/<ASKED_JOBS_DIRNAME>/<編號>/。
 連線最多等 PGCONNECT_TIMEOUT 秒、每個查詢最多 STATEMENT_MS 毫秒（環境變數有設照環境變數）。"""
@@ -11,8 +11,9 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 import _api_common as ac  # noqa: E402  說明檔在哪裡（跟 api_query 同一個）
-from agent_core import asked, eventdb  # noqa: E402
-from agent_core.config import ASKED_JOBS_DIRNAME  # noqa: E402
+from agent_core.background import asked  # noqa: E402
+from agent_core.retrieval import eventdb  # noqa: E402
+from agent_core.common.config import ASKED_JOBS_DIRNAME  # noqa: E402
 
 CONNECT_SEC = "10"
 STATEMENT_MS = "10000"

@@ -56,7 +56,7 @@ def build(run_dir):
     from datetime import datetime
     from pathlib import Path
 
-    from agent_core import places, status
+    from agent_core.retrieval import places, status
     from evals.rmf_sim import sim
     from skills_system.scripts import _api_common as ac
 

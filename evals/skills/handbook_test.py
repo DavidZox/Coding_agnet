@@ -21,7 +21,7 @@ def _module():
 
 
 class _Reader:
-    """假的讀法（agent_core/asked.py 要的 about、before、values、window_h）：紀錄放在清單裡；broken 時每一種讀法都丟例外（資料庫斷了）。"""
+    """假的讀法（agent_core/background/asked.py 要的 about、before、values、window_h）：紀錄放在清單裡；broken 時每一種讀法都丟例外（資料庫斷了）。"""
 
     def __init__(self, rows, broken=False):
         self.rows, self.broken, self.window_h = rows, broken, 24

@@ -7,19 +7,19 @@ from vision import (
     extract as vision_extract,
     index_hint as vision_index_hint,
 )
-from agent_core.config import (
-    KEEP_RECENT_TOKENS,
-    NUM_CTX,
-    SOFT_TOKEN_THRESHOLD,
-    TOKEN_THRESHOLD,
-    TOOL_RESULT_TOKEN_THRESHOLD,
+from agent_core.common.config import (
+           KEEP_RECENT_TOKENS,
+           NUM_CTX,
+           SOFT_TOKEN_THRESHOLD,
+           TOKEN_THRESHOLD,
+           TOOL_RESULT_TOKEN_THRESHOLD,
 )
-from agent_core.config import DIRECT_HEAD_LINES
-from agent_core.direct import parse_direct
-from agent_core.gate import BUTTONS, PROGRAM, SIDES
-from agent_core.protocol import action_text, is_exempt_result, program_message, tool_result_message
-from agent_core.turn import _append_discarded_tool_result, _content_for_context, context_kind, listing_raw, oversized_notice
-from agent_core import prompt_files
+from agent_core.common.config import DIRECT_HEAD_LINES
+from agent_core.execution.direct import parse_direct
+from agent_core.main_session.gate import BUTTONS, PROGRAM, SIDES
+from agent_core.common.protocol import action_text, is_exempt_result, program_message, tool_result_message
+from agent_core.common.turn import _append_discarded_tool_result, _content_for_context, context_kind, listing_raw, oversized_notice
+from agent_core.common import prompt_files
 
 _ATTACH = "harness/attachments.md"   # 附圖時放進主對話的字
 
@@ -30,7 +30,7 @@ MAX_AUTO_ITERATIONS = 25  # 安全防護：避免 auto 模式下模型無限迴�
 
 
 # =========================================================
-# 核心流程：重用 agent_core.SkillAgent 的方法，改寫成
+# 核心流程：重用 SkillAgent（agent_core/main_session/agent.py）的方法，改寫成
 # 「每次呼叫處理一小段、把過程逐筆推給前端」的形式。
 # 下面各函式的 events 參數實際上是 EventStream（見 HTTP Server 區塊），
 # 只用到 .append()，每 append 一筆就立刻串流送到瀏覽器。
@@ -247,7 +247,7 @@ def _handle_tool_result(result, events):
 
 
 def gate_turn(message, content, events):
-    """一句話進來（「/」與在等的確認關卡已經接走）：第一關（agent_core/gate.py；〈role〉）——程式先判、AI 從清單挑一種、程式照做法接著做。
+    """一句話進來（「/」與在等的確認關卡已經接走）：第一關（agent_core/main_session/gate.py；〈role〉）——程式先判、AI 從清單挑一種、程式照做法接著做。
     回傳是否在等使用者決策。content：附圖的分析接在後面的那一則（沒有就是 message）。"""
     return _gate_go(agent.start_turn(message, content), events, content)
 
@@ -372,7 +372,7 @@ def _await_domain(result, parsed, events):
 def _ask_domain(events):
     p = agent.domain_pending
     pending.update(mode="domain")
-    # 確認關卡（guard）與這個模型做不穩的問題（limit，agent_core/limits.py）都是回答是／否
+    # 確認關卡（guard）與這個模型做不穩的問題（limit，agent_core/verification/limits.py）都是回答是／否
     events.append({"channel": "domain_ask", "text": agent.domain_ask_text(), "kind": p["kind"], "candidates": ["是", "否"]})
     return True
 
@@ -400,7 +400,7 @@ def _ui(events):
 
 
 def direct_turn(message, events, after=None):
-    """對話框的「/<技能名> <參數>」（框架討論紀錄第 5 節〈mc1〉；agent_core/direct.py）：程式直接叫、不叫 AI。不是這種寫法回 None（交給主對話）；
+    """對話框的「/<技能名> <參數>」（框架討論紀錄第 5 節〈mc1〉；agent_core/execution/direct.py）：程式直接叫、不叫 AI。不是這種寫法回 None（交給主對話）；
     回傳是否在等使用者決策——會改東西的先問（pending mode＝direct，畫面上同一個「同意執行／拒絕」），按了同意 apply_decision 照同一句再叫一次
     （after＝問的那一筆的編號）。對話欄：你打的那一句與結果（長的只有開頭，全文在右欄與 #編號；有骨架的技能要人決定時候選是按鈕）；右欄：完整的結果。
     在網頁背景跑的（追蹤、提醒）照舊畫它們自己的那一則（按鈕、對嗎？），對話欄不再多寫一則。"""

@@ -1,7 +1,7 @@
 # prompts/：給模型的文字
 
 harness 送給模型的字都在這裡：改字不用改程式，存檔之後下一次呼叫就生效（看修改時間重讀，不用重新啟動）。讀法在
-`agent_core/prompt_files.py`；每個檔案給哪一種 session、誰組進 prompt 在下面的表；一句話從頭到尾讀了哪幾份，看〈[harness 系統說明簡報](../docs/harness說明/README.md)〉第 0、1 章。
+`agent_core/common/prompt_files.py`；每個檔案給哪一種 session、誰組進 prompt 在下面的表；一句話從頭到尾讀了哪幾份，看〈[harness 系統說明簡報](../docs/harness說明/README.md)〉第 0、1 章。
 
 ## 每個檔案給誰
 
@@ -11,7 +11,7 @@ harness 送給模型的字都在這裡：改字不用改程式，存檔之後下
 | `harness/system_prompt.md` | 主對話 system prompt 裡程式組的部分：工具回傳怎麼進上下文的規則（`context_rules`，接在 AGENT.md 後面）、各節的標題、長期記憶開頭的說明、接回舊摘要時的提醒、「交辦」一節（`tasks`：下面列的領域的事交給領域 session（不在這裡寫領域的名稱）；交辦的寫法——子目標與要回報的項目（每一項附使用者的原話 quote）、不指定領域；依報告回答的 answers、再交辦與次數的上限、Available Skills 列的你自己直接用；每個領域一行 `task_domain`） | `prompt.py`、`orchestrator.py` |
 | `harness/domain.md` | 主 session 這一側的交辦：交辦之後程式交回主模型的文字（交辦的報告 `report`、停在確認關卡 `ask_waiting`、使用者回答之後接著做完、取消、依報告回答的說明 `answer_hint`），擋領域的工具與有骨架的技能（`tool_blocked`、`skill_blocked`）、交辦沒過核對的說明（`err_*`；原話不在使用者說過的話裡 `err_quote`）、依報告回答時 answers 沒有通過核對的說明（`answers_fix`、`why_*`，漏了報告的編號與數字 `why_dropped`；`why_*` 也用在領域 session 回報的核對） | `orchestrator.py`、`answers.py`、`domain_session.py` |
 | `harness/pushed.md` | 系統推來的事件（只有一條路，2026-12-18 整理）：手冊有「查（固定）」的建議時的選（`pick_system`、`pick_user`）；手冊查到原因時交給領域 session 的問題（`question`：推來的那一行、要查的、【已知】、其他附上的），後面附手冊說的原因（`playbook_cause`）與手冊建議的做法（`playbook_advice`），項目只有處理建議（`item_advice`）；手冊沒查到原因時不叫模型 | `pushed.py` |
-| `harness/hear.md` | 網頁上用說的設提醒（2026-12-18，〈st4r2〉）：技能 remind（「/remind …」或領域 session 交給它的原話）、程式對不出是哪一個時機時，AI 從程式列的時機挑一個或說「沒有」（`system`：只看人說的「什麼時候」、先寫一句 reason、系統沒有記的那一刻挑同一包同一個地方最接近的那一步；`user`：人說的話與程式列的時機） | `hear.pick`（`web_app/track.py` 叫） |
+| `harness/hear.md` | 網頁上用說的設提醒（2026-12-18，〈st4r2〉）：技能 remind（「/remind …」或領域 session 交給它的原話）、程式對不出是哪一個時機時，AI 從程式列的時機挑一個或說「沒有」（`system`：只看人說的「什麼時候」、先寫一句 reason、系統沒有記的那一刻挑同一包同一個地方最接近的那一步；`user`：人說的話與程式列的時機） | `hear.pick`（`agent_core/background/track.py` 叫） |
 | `harness/gate.md` | 第一關（〈role〉第三版：主 session 是第一層）：主 session 的 system prompt 裡對話手冊的清單（`handbook`）、動態區的目錄的每一行（`index_*`）、拓樸〈存過的結果〉的每一行（`state_result`）、先查到的名字是什麼（`look`、`look_line`；接在使用者那一句後面）、清單上沒有這個名字（`look_none`）、是哪個領域的手冊的哪一件事（`look_ask`）、又說到另一個領域管的東西時那是哪裡管的（`look_thing`）、pick 對不到或跟 action 對不上再問一次（`again`）、先前的東西沒有時交回重挑（`recheck_*`；重挑不能再挑問先前的）、照載入的那幾行答（`recall_ask`、`answer_*`）、按了領域寫 goal（`goal_*`）、程式寫好的那一則的 thought 與 reply（`program_*`）；程式在對話中間寫的話角色是系統（`protocol.program_message`） | `gate.py` |
 | `harness/tool_use_index.md` | system prompt 尾端的工具使用檢索清單、過去的對話片段、動態區的最新一筆 | `tool_use_index.py` |
 | `harness/state_tail.md` | 動態區。主 session 的：目前狀態（`main_state`：工作目錄）、Objective、先前的東西的目錄（`drawers`：對話知識拓樸每一節現在幾行，不給內容；〈role〉第三版）、問先前的答案要打開存過的結果時寫明哪幾筆（`recall_open`）。領域 session 每一輪接的：目前狀態（`agent_state`：工作目錄、容器裡的目錄、目標容器；`workspace_*`：ROS 2 Workspace）、Objective——容器與 ROS 2 是領域的狀態，不給主 session（〈role〉拆乾淨） | `prompt.build_state_tail`、`prompt.build_domain_tail` |

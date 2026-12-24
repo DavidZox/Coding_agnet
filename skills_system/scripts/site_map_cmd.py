@@ -25,7 +25,7 @@ import time
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
-from agent_core.geometry import closest as _closest, to_ring  # noqa: E402  點到線段、點到多邊形（跟位置共用）
+from agent_core.retrieval.geometry import closest as _closest, to_ring  # noqa: E402  點到線段、點到多邊形（跟位置共用）
 from skills_system.scripts._api_common import service_files  # noqa: E402
 
 ROBOT_M = 0.6

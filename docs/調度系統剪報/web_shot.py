@@ -1,5 +1,5 @@
 """調度系統剪報的網頁截圖（不是專案的程式；deck_data.py 叫它）：照模擬調度系統錄的一次 S1，用真的網頁——web_app 的伺服器與 index.html、
-web_app/track.py 的追蹤——照紀錄的時間重播（跟 sim.replay 一樣：資料庫換成錄下來的 sim.Recorded、系統的網頁換成那一秒錄的、時鐘是重播的），
+agent_core/background/track.py 的追蹤——照紀錄的時間重播（跟 sim.replay 一樣：資料庫換成錄下來的 sim.Recorded、系統的網頁換成那一秒錄的、時鐘是重播的），
 在對話框打「/track <名字>」，停在給的幾個時間點，用無頭的 Chrome（evals/browser.py）拍網頁的對話那一欄。
 --remind <時機>（提醒）：那一則列出這個時機時按「提醒我」、拍輸入框上面那一排按鈕、點這個時機；之後的幾張從追蹤那一則拍起。
 --say（用說的設；那一次要是 sim.py run s1 --say 錄的）：照錄的時間在對話框打「/remind <那一句>」——AI 那一步換成錄的那一次存的回答
@@ -23,9 +23,11 @@ PROJECT = Path(__file__).resolve().parents[2]
 if COPY == PROJECT or not (COPY / "web_app").is_dir():          # import 網頁之前先看：import 的時候就會建 agent、寫它的 logs/
     sys.exit(f"[停下來] 工作目錄要是一份複製的專案（現在是 {COPY}）")
 sys.path.insert(0, str(COPY))
-from web_app import server, track          # noqa: E402  先 import 複製的那一份（agent 的存檔寫在那一份）
+from web_app import server          # noqa: E402  先 import 複製的那一份（agent 的存檔寫在那一份）
+from agent_core.background import track  # noqa: E402
 from web_app.state import agent            # noqa: E402
-from agent_core import tracking            # noqa: E402
+from agent_core.background import tracking            # noqa: E402
+from agent_core.retrieval import walker  # noqa: E402
 
 if not Path(agent.script_dir).resolve().is_relative_to(COPY):
     sys.exit(f"[停下來] 網頁的存檔會寫在 {agent.script_dir}，不是複製的那一份（{COPY}）")
@@ -62,7 +64,7 @@ def main(run_dir, out, moments, remind=None, say=False):
         got = now["line"].get(sim.route_name(path)) or {}
         return got.get("body") if got.get("status") == 200 else None
     base = COPY / "skills_system"
-    parts, bad = tracking.setup(str(base), str(base / sim.SERVICE.relative_to(sim.SKILLS)))
+    parts, bad = walker.setup(str(base), str(base / sim.SERVICE.relative_to(sim.SKILLS)))
     if parts is None:
         sys.exit(f"[停下來] 讀法檔的 track 一節：{'；'.join(bad) or '沒有'}")
     board = tracking.make(parts, str(COPY / "logs" / "tracking"), sim.Recorded(rows, clock), get, clock)

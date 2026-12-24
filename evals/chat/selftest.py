@@ -47,7 +47,7 @@ class FakeMain:
     def __call__(self, model=None, messages=None, format=None, **kw):
         props = sorted((format or {}).get("properties", {})) if isinstance(format, dict) else []
         if "pick" in props and format["properties"]["pick"].get("type") == "array":
-            from agent_core import gate
+            from agent_core.main_session import gate
             book, _ = gate.load(os.path.join(PROJECT, "skills_system"))
             own = {k["name"] for k in book["kinds"] if k["action"] == gate.OWN}
             listed = messages[0]["content"].split("清單：")[-1]           # 主 session 的 system prompt 的對話手冊（gate.handbook_block）
@@ -144,7 +144,7 @@ def main():
         def reminded(fake, head, messages=None):
             """程式核對後交回的提醒（turn_guard.reply_check）是程式寫的話：接進對話的那一則角色是系統（protocol.program_message），
             不在使用者的位置；下一次送出時動態區接在它後面（_with_state_tail）。設計筆記 2.245。"""
-            from agent_core.protocol import PROGRAM_ROLE
+            from agent_core.common.protocol import PROGRAM_ROLE
             if messages is not None:
                 told = [m for m in messages if m["content"].startswith(head)]
                 assert len(told) == 1 and told[0]["role"] == PROGRAM_ROLE, [(m["role"], m["content"][:40]) for m in told]
@@ -156,7 +156,7 @@ def main():
             # 程式核對後交回的提醒有兩種開頭：[harness]（沒做卻說做了、說要做卻沒動作）與【系統核對】（列了編號的項目沒有都答、依報告回答的 answers
             # 沒過核對）。以前四個迴圈都用使用者的角色接進對話，【系統核對】那幾種被當成使用者的話：〈這段對話〉寫成「人：【系統核對】…」、
             # 壓縮時當成使用者的原話留下、摘要與存檔標 [user]（7b48a1d 的主對話量測：照先前的答那一次載入的〈這段對話〉就有這一行）
-            from agent_core.protocol import PROGRAM_ROLE
+            from agent_core.common.protocol import PROGRAM_ROLE
             head = "【系統核對】"
             ask = "幫我整理 amr_07 的狀況：1. 原因 2. 處理建議"
             script = [say("原因：amr_07 的電量太低。"), say("原因：amr_07 的電量太低。\n處理建議：先送去充電。")]
@@ -207,8 +207,8 @@ def main():
             assert fake.calls == 2 and not any("沒有執行任何工具" in s for s in system), (fake.calls, system)
 
         def t_path_suggestions():
-            fake, tools, system = turn("看 agent_core/Agent.py", [step("scripts/cat_cmd.py", "agent_core/Agent.py"), say("找不到")])
-            assert "相近的路徑：agent_core/agent.py" in tools[0], tools[0]
+            fake, tools, system = turn("看 agent_core/main_session/Agent.py", [step("scripts/cat_cmd.py", "agent_core/main_session/Agent.py"), say("找不到")])
+            assert "相近的路徑：agent_core/main_session/agent.py" in tools[0], tools[0]
             fake, tools, system = turn("列出 skills_system/script", [step("scripts/ls_cmd.py", "skills_system/script"), say("好")])
             assert "相近的路徑：skills_system/scripts" in tools[0], tools[0]
             fake, tools, system = turn("切到 Agent_core", [step("scripts/cd_cmd.py", "Agent_core"), say("好")])
@@ -243,7 +243,7 @@ def main():
             assert first in text, "system prompt 裡沒有 prompts/AGENT.md"
             assert "## Context Mode：harness\n" in text and "工具使用檢索清單" in text, "system prompt 裡沒有上下文的規則（system_prompt.md 的 context_rules）"
             assert "No long-term memory." in text, "還沒有請它記住任何事"
-            from agent_core.extract import read_prompt as extract_prompt
+            from agent_core.verification.extract import read_prompt as extract_prompt
             for name in ("worker.md", "merger.md"):
                 assert extract_prompt(name).strip(), f"讀不到 prompts/extract/{name}"
 
@@ -265,7 +265,7 @@ def main():
                 return res
 
         def t_think_main():
-            from agent_core import model_caps
+            from agent_core.common import model_caps
             ollama.show = fake_show
             model_caps._cache.clear()
             old_model, old_think = agent.model, agent.main_think
@@ -294,9 +294,9 @@ def main():
                 agent.main_think = old_think
 
         def t_settings():
-            # 改過的設定（agent_core/settings.py）與網頁的「模型」「系統參數」兩頁（web_app/params.py）
-            from agent_core import config, settings
-            from agent_core.model_caps import think_arg
+            # 改過的設定（agent_core/common/settings.py）與網頁的「模型」「系統參數」兩頁（web_app/params.py）
+            from agent_core.common import config, settings
+            from agent_core.common.model_caps import think_arg
             from web_app import params
             path, old, had = os.path.join(tmp, "user", "settings.json"), (agent.model, agent.main_think, state["auto_mode"]), params.available_models
             ollama.show = fake_show
@@ -474,7 +474,7 @@ def main():
             import builtins
             import contextlib
             import io
-            from agent_core import cli
+            from agent_core.interface import cli
             asked = []
 
             def fake_input(prompt=""):
@@ -511,7 +511,7 @@ def main():
             agent.run_tool(say("好"))
             assert agent.last_receipt is None, "這一次沒有執行腳本"
             agent.current_cwd = tmp
-            import agent_core.archive as archive
+            import agent_core.records.archive as archive
             keep = archive.TOOL_RESULTS_KEEP
             archive.TOOL_RESULTS_KEEP = 1
             try:
@@ -542,10 +542,10 @@ def main():
 
         def t_reply_cut():
             # 回覆的字串上限（第 5 步 5-1 的評測：模型在參數裡一直重複同一段，沒有上限時一次寫兩萬多個 token、JSON 解析不了）
-            from agent_core.config import REPLY_ARGS_CHARS, REPLY_COMMAND_CHARS, REPLY_THOUGHT_CHARS, SCHEMA_MAX_CHARS
-            from agent_core import prompt_files
-            from agent_core.protocol import parse_agent_reply
-            from agent_core.schemas import _text, agent_reply_schema
+            from agent_core.common.config import REPLY_ARGS_CHARS, REPLY_COMMAND_CHARS, REPLY_THOUGHT_CHARS, SCHEMA_MAX_CHARS
+            from agent_core.common import prompt_files
+            from agent_core.common.protocol import parse_agent_reply
+            from agent_core.common.schemas import _text, agent_reply_schema
             props = agent_reply_schema()["properties"]
             act = props["action"]["anyOf"][1]["properties"]
             assert (props["thought"]["maxLength"], act["command"]["maxLength"], act["args"]["maxLength"]) == \
@@ -666,7 +666,7 @@ def main():
             # 假的 track、remind 回的字跟真的 run_track、run_remind 一字不差（真的那一段換成假的背景服務）——track 照真的對名字（〈問現況〉第四十三次、
             # 待辦 #108）：背景在追的那一包回已經在追、沒在追的開始追（名字的開頭、編號的開頭）、好幾包列出來、大小寫不同與沒有的對不到
             import importlib.util
-            from web_app import track
+            from agent_core.background import track
             here, path0, loaded = os.getcwd(), list(sys.path), {}
             for name in ("scenarios", "worker"):        # worker 載入時會切目錄、加 sys.path：載完還原
                 spec = importlib.util.spec_from_file_location(f"chat_{name}", os.path.join(PROJECT, "evals", "chat", f"{name}.py"))
@@ -702,14 +702,14 @@ def main():
 
                 def start(self, target):
                     return self.got
-            from agent_core import tracking
+            from agent_core.retrieval import walker
             rows, (s1, s2) = scen._rmf_events(), (("S1 模擬：兩站", scen._S1), ("S2 模擬：三站", scen._S2))
-            hours = tracking.setup(os.path.join(PROJECT, "skills_system"),
+            hours = walker.setup(os.path.join(PROJECT, "skills_system"),
                                    os.path.join(PROJECT, "skills_system", "rmf_dispatch", "rmf.service.json"))[0]["db"]["window"].total_seconds() / 3600
 
             def listed(name, key):
                 since = next(r["ts"] for r in rows if r["code"] == "WEB_PLATFORM_SENT" and r["fields"]["package"] == key)
-                return {"key": key, "text": tracking.choice({"name": name, "since": since, "ended": False})}
+                return {"key": key, "text": walker.choice({"name": name, "since": since, "ended": False})}
             try:
                 for raw, got in (("S1", {"already": "t1", "name": s1[0]}), ("「S2」", {"started": "t2", "name": s2[0]}),
                                  (scen._S2[:8], {"started": "t2", "name": s2[0]}), ("「」", None),
@@ -885,17 +885,18 @@ def main():
             assert part("RMF-Q3-05", "Q2", "Q3") and not part("RMF-Q3-05", "Q2") and part("RMF-Q4-04", "Q3") and part("RMF-Q4-09", "Q2") and table.picked(asks["RMF-Q1-01"], None, book) is None
             why = f"手冊〈{names['Q6']}〉寫自己查"
             assert part("RMF-Q6-03", none=why) and not part("RMF-Q6-03", none="手冊沒有：tb1｜") and part("RMF-Q6-03", "Q1") and not part("RMF-Q2-01", none=why)
-            # 連不到的世界：網頁、事件資料庫是真的去連沒有服務的位址；技能、名單、假的 track 說的跟真的一樣（track 跟 web_app/track.py 真的那一份逐字比）
+            # 連不到的世界：網頁、事件資料庫是真的去連沒有服務的位址；技能、名單、假的 track 說的跟真的一樣（track 跟 agent_core/background/track.py 真的那一份逐字比）
             run = lambda when, script, *args: scen._anchor_world(when)["fixtures"][script](list(args), None)
             assert not any(scen._anchor_world("")["fixtures"][x] for x in scen._OTHER_WORLD), "別的假世界的資料不混進來"
             status = "status_check_cmd.py"
             assert run("網頁連不到", status, "rmf", "tb1").startswith("[ERROR] 讀不到網頁") and "Connection refused" in run("網頁連不到", status, "rmf", "S1") and run("都連不到", status, "rmf", "15 號點").startswith("[ERROR] 讀不到網頁")
             assert "在 72 號點往 15 號點「FL取貨」的路上" in run("資料庫連不到", status, "rmf", "tb1") and "事件資料庫讀不到" in run("資料庫連不到", status, "rmf", "tb1") and run("資料庫連不到", status, "rmf", "S1").startswith("[ERROR] 「S1」不是即時狀態裡的車")
             from unittest import mock
-            from agent_core import roster, tracking
+            from agent_core.retrieval import roster, walker
+            from agent_core.background import tracking
             from skills_system.scripts import _api_common as ac
-            from web_app import track as webtrack
-            parts, _ = tracking.setup(ac.SKILLS_DIR, ac.service_files()["rmf"])
+            from agent_core.background import track as webtrack
+            parts, _ = walker.setup(ac.SKILLS_DIR, ac.service_files()["rmf"])
             down, url = run("網頁連不到", "api_query_cmd.py", "rmf", "robots"), parts["url"].rstrip("/")
             assert down.startswith("[ERROR]") and url in down and scen._NOBODY not in down and url in run("網頁連不到", status, "rmf", "tb1"), ("兩個工具說的是同一個位址", down)
             assert "S1 模擬：兩站" in run("資料庫連不到", "api_query_cmd.py", "rmf", "packages")
@@ -1077,17 +1078,17 @@ def main():
             waits = status(["rmf", known.split()[0]], agent)
             assert f"「{known}」（3 站，做完 0 站）：第 1 站 8 號點「FR取貨」還沒配到車（" in waits and "走過的：送出 ✓ → 收下 ✓ → 第 1 站：交給派工 ✓\n還要多久：系統沒有預計（排程只算在路上的車幾點到站）。\n開始了沒：還沒開始，還沒有車在做（還沒配到車，已等 6 秒）。\n要去的站：第 1 站 8 號點「FR取貨」、第 2 站 15 號點「FL取貨」、第 3 站 8 號點「FR取貨」。\n" + f"誰送的、幾點送的：operator01，{sent[1]}。\n字的意思：" in waits, waits
             # 第 1 站做完、第 2 站還在找車（或授權逾時退回去重新找）：說做完幾站、現在還沒有車在做，不說已經有車（真的流程卡：〈工作包〉的「開始」是配到車）
-            from agent_core import flowcards, tracking
+            from agent_core.retrieval import flowcards, walker
             card = flowcards.load(os.path.join(PROJECT, "skills_system"))[0][0]
             knows = type("M", (), {"knows": staticmethod(lambda v: v == "tb1")})
             between = {"ended": None, "since": None, "rounds": [{"at": "做完", "values": {"站": "8", "車": "tb1"}, "steps": {}}, {"at": "交給派工", "values": {"站": "15", "車": "tb1"}, "steps": {}}]}
-            assert card["start"] == "配到車" and tracking.started(card, between, knows, 0) == "開始了沒：開始了，做完 1 站；第 2 站還沒有車在做（還沒配到車）。" \
-                and tracking.started(card, {**between, "rounds": between["rounds"][1:]}, knows, 0) == "開始了沒：還沒開始，還沒有車在做（還沒配到車）。", tracking.started(card, between, knows, 0)
+            assert card["start"] == "配到車" and walker.started(card, between, knows, 0) == "開始了沒：開始了，做完 1 站；第 2 站還沒有車在做（還沒配到車）。" \
+                and walker.started(card, {**between, "rounds": between["rounds"][1:]}, knows, 0) == "開始了沒：還沒開始，還沒有車在做（還沒配到車）。", walker.started(card, between, knows, 0)
             # 走完、結束的：做完了沒、幾點、哪一台做的，程式直接說（只有「誰送的」那一行時，e4b 把送的人說成做的人：「由 operator01 執行」）；還沒做完的沒有這一行
             ts = "2026-12-21T05:12:36+00:00"
-            over = lambda code, say: tracking.finished(card, {**between, "ended": {"code": code, "say": say, "ts": ts, "fields": {}}}, knows)
-            assert over(card["steps"][-1]["codes"][0], "完成") == f"做完了沒：做完了（{tracking._clock(ts)}），做的車是 tb1。" and over("ORC_PACKAGE_CANCELLED", "取消") == f"做完了沒：沒有做完，取消了（{tracking._clock(ts)}），做的車是 tb1。" \
-                and tracking.finished(card, between, knows) == "" and "ORC_PACKAGE_CANCELLED" in card["ends"], over("ORC_PACKAGE_CANCELLED", "取消")
+            over = lambda code, say: walker.finished(card, {**between, "ended": {"code": code, "say": say, "ts": ts, "fields": {}}}, knows)
+            assert over(card["steps"][-1]["codes"][0], "完成") == f"做完了沒：做完了（{walker._clock(ts)}），做的車是 tb1。" and over("ORC_PACKAGE_CANCELLED", "取消") == f"做完了沒：沒有做完，取消了（{walker._clock(ts)}），做的車是 tb1。" \
+                and walker.finished(card, between, knows) == "" and "ORC_PACKAGE_CANCELLED" in card["ends"], over("ORC_PACKAGE_CANCELLED", "取消")
             # 排程的那一筆照真的欄位（12-21 錄到的 GET /api/schedule）：車的那一句下面寫得出幾秒後到（使用者 2026-12-23「測試要正確對應」）
             run = scen.RMF_DATA[("get", "/api/schedule")]["robots"][0]
             assert {"robot_id", "workstations", "completed", "supervisor", "rows"} <= set(run) and {"sim_ms", "current_edge", "is_arrived"} <= set(run["supervisor"]) \
@@ -1096,10 +1097,10 @@ def main():
             assert both.startswith("[PASS] 「S」對到 2 個工作包") and all(f"「{n}」" in both for n in tracked + [known]), both
             assert status(["rmf", "S9"], agent).startswith("[ERROR] 「S9」對不到") and status(["rmf"], agent).startswith("[ERROR]")
             # 第一關先查的名單（〈先查〉）是同一個世界：在追的、track 認得的那一包、那台車、有名字的站（用編號說也是）都對得到，沒有的對不到
-            from agent_core import gate, roster, tracking
-            parts, _ = tracking.setup(agent.base_path, os.path.join(agent.base_path, "rmf_dispatch", "rmf.service.json"))
+            from agent_core.retrieval import lookup, roster, walker
+            parts, _ = walker.setup(agent.base_path, os.path.join(agent.base_path, "rmf_dispatch", "rmf.service.json"))
             listed, bad = roster.read(parts, *scen.ROSTER(parts))
-            what = lambda said: [h["what"] + (f"（{h['state']}）" if h["state"] else "") for h in roster.match(said, gate.names(said), listed, parts["flow"]["object"])]
+            what = lambda said: [h["what"] + (f"（{h['state']}）" if h["state"] else "") for h in roster.match(said, lookup.names(said), listed, parts["flow"]["object"])]
             assert not bad and what(f"{tracked[0].split()[0]} 到哪了？") == [f"工作包「{tracked[0]}」（還沒做完）"] and what(f"那 {known.split()[0]} 呢？") == [
                 f"工作包「{known}」（還沒做完）"] and what(f"{car.group(1)} 在哪") == ["車"] and what(f"{car.group(4)}有車嗎") == [f"{car.group(3)} 號點"] \
                 and what(f"{car.group(3)} 號點可以用了嗎") == [f"點「{car.group(4)}」"] \
@@ -1278,12 +1279,12 @@ def main():
                 assert all(judged(by["now_4_package"]["turns"][0]["expect"], "S1 已經完成了").values())
                 assert not judged(by["now_3_package"]["turns"][0]["expect"], "S1 在第 2 站")["reply_each"]
                 # 第一關查的名單照那一秒（〈先查再問〉）：剛送出就有那一包、那台車，做完了寫已經結束
-                from agent_core import gate, roster, tracking
-                parts, _ = tracking.setup(agent.base_path, os.path.join(agent.base_path, "rmf_dispatch", "rmf.service.json"))
+                from agent_core.retrieval import lookup, roster, walker
+                parts, _ = walker.setup(agent.base_path, os.path.join(agent.base_path, "rmf_dispatch", "rmf.service.json"))
                 for sid, state in (("now_1_package", "還沒做完"), ("now_2_track", "還沒做完"), ("now_4_package", "已經結束")):
                     listed, bad = roster.read(parts, *by[sid]["roster"](parts))
                     said = "S1 到哪了？tb1 呢"
-                    assert not bad and [(h["what"], h["state"]) for h in roster.match(said, gate.names(said), listed, parts["flow"]["object"])] == [
+                    assert not bad and [(h["what"], h["state"]) for h in roster.match(said, lookup.names(said), listed, parts["flow"]["object"])] == [
                         ("工作包「S1 模擬：兩站」", state), ("車", "")], (sid, bad, listed)
                 fx = by["now_2_robot"]["fixtures"]
                 assert sorted(fx) == sorted(scen.COMMON_FIXTURES) and [k for k, v in fx.items() if v is not None] == [
@@ -1378,17 +1379,19 @@ def main():
             assert p("ls_cmd.py", '. ""') == ["."], "空字串照舊丟掉"
 
         def t_direct():
-            # 對話框直接叫技能（框架討論紀錄第 5 節〈mc1〉，agent_core/direct.py；使用者 2026-12-18 定的）：「/<技能名> <參數>」程式照規格執行、
+            # 對話框直接叫技能（框架討論紀錄第 5 節〈mc1〉，agent_core/execution/direct.py；使用者 2026-12-18 定的）：「/<技能名> <參數>」程式照規格執行、
             # 不叫 AI（規則 1）——讀不懂照實說用法、會改東西的經過同一個確認關卡（拒絕的不執行、記下來）、結果存成 #編號、你打的那一句與結果
             # 寫進主對話的紀錄（長的只寫成功／失敗與 #編號）；名字不能跟內建的指令撞；在網頁背景跑的（track、remind）交給網頁登記的那一段，
             # 網頁的事件推給畫面（AI 選的也一樣），主對話每一輪接在最後的只有先前的東西的目錄（〈role〉第三版：背景的內容挑了問先前的才載入）；CLI 沒有背景照實說；
             # 有骨架的技能照 parameters 讀（照順序或 --<參數名>），照圖執行、不交給修正的模型，要人決定的列候選、候選附上改好的那一句（規則 1、7）
             import re
-            from agent_core.config import DIRECT_HEAD_LINES, DIRECT_JOBS_DIRNAME, TOOL_REDUCED_TAG
-            from agent_core import gate, prompt_files
-            from agent_core.direct import composite_args, parse_direct
-            from agent_core.gate import MAP
-            from web_app import commands, track
+            from agent_core.common.config import DIRECT_HEAD_LINES, DIRECT_JOBS_DIRNAME, TOOL_REDUCED_TAG
+            from agent_core.main_session import gate
+            from agent_core.common import prompt_files
+            from agent_core.execution.direct import composite_args, parse_direct
+            from agent_core.main_session.gate import MAP
+            from web_app import commands
+            from agent_core.background import track
             from web_app.state import pending
 
             def boom(**kw):
@@ -1450,7 +1453,7 @@ def main():
                 del agent._exec_script
             assert len(spent) == 1 and total - spent[0] < 1.0, (total, spent)
             # 長的：對話欄只有開頭（全文在右欄與 #編號），主對話的紀錄只寫成功／失敗與 #編號（不提煉、不叫 AI）
-            waiting, ev, told = direct("/view_file agent_core/direct.py")
+            waiting, ev, told = direct("/view_file agent_core/execution/direct.py")
             tool, skill = chan(ev, "tool"), chan(ev, "chat", "skill")
             rows, rid = tool[0]["text"].split("\n"), tool[0]["result_id"]
             assert len(rows) > DIRECT_HEAD_LINES + 10 and skill[0]["text"] == "\n".join(rows[:DIRECT_HEAD_LINES]) + \
@@ -1601,7 +1604,7 @@ def main():
                     and catalog["py_usage"]["group"].endswith("（有骨架的技能）") and catalog["track"]["kind"] == "background", catalog["py_usage"]
                 # 名字不撞內建的指令（網頁的 SLASH_COMMANDS、CLI 的 if 鏈）：撞了內建的先接，那個技能就叫不到
                 web_builtin = {c["cmd"].split()[0][1:] for c in commands.SLASH_COMMANDS}
-                with open(os.path.join(tmp, "agent_core", "cli.py"), encoding="utf-8") as f:
+                with open(os.path.join(tmp, "agent_core", "interface", "cli.py"), encoding="utf-8") as f:
                     cli_builtin = set(re.findall(r"""['"]/([a-z_]+)""", f.read()))
                 assert {"skills", "menu", "clear"} <= web_builtin and {"skills", "clear", "guard"} <= cli_builtin, (web_builtin, cli_builtin)
                 assert not set(catalog) & (web_builtin | cli_builtin), set(catalog) & (web_builtin | cli_builtin)
@@ -1617,7 +1620,7 @@ def main():
                 waiting, ev, told = direct("/py_usage run_direct agent_core")
                 text, j = chan(ev, "tool")[0]["text"], last_job()
                 assert text.startswith("[PASS] /py_usage：跑完（有骨架的技能，程式照圖執行，沒有叫 AI）\n- 參數：name＝run_direct；path＝agent_core") \
-                    and "agent_core/direct.py" in text and "（彙整存成 #" in text, text[:600]
+                    and "agent_core/execution/direct.py" in text and "（彙整存成 #" in text, text[:600]
                 assert j["kind"] == "composite" and j["composite"]["status"] == "done" and len(j["result_ids"]) >= 2 and j["result_id"] == j["result_ids"][0], j
                 assert len(told) == 1 and "、".join(f"#{r}" for r in j["result_ids"]) in told[0], told
                 waiting, ev, told = direct("/cpp_symbol a、b --path x y")

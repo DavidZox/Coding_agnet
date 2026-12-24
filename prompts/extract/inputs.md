@@ -1,4 +1,4 @@
-提煉（agent_core/extract.py）交給 worker 與整合的 user 訊息裡，程式組進去的標籤與說明：worker（放得進一段時讀全部；好幾份加起來放得進一段時
+提煉（agent_core/verification/extract.py）交給 worker 與整合的 user 訊息裡，程式組進去的標籤與說明：worker（放得進一段時讀全部；好幾份加起來放得進一段時
 合成一段一起讀，worker_together）、整合、修一次。
 worker 與整合的規則在 worker.md、merger.md；最前面的「使用者想知道什麼」在 tool_summary 組（prompts/harness/extract_anchor.md）。
 {名稱} 是程式填的值。不在這裡的：交給主對話的提煉結果（回答、事實、未涵蓋的排版）——那是程式的輸出。

@@ -24,7 +24,7 @@ import os
 import re
 import time
 
-from agent_core import prompt_files
+from agent_core.common import prompt_files
 
 GRID = 3              # 每一層切成 GRID×GRID 格
 OVERLAP = 0.15        # 放大的範圍四邊各多看一格的幾成

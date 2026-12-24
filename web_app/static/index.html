@@ -830,7 +830,7 @@ function fillAsk(a) {
 }
 
 function answerAsk(a) {
-  // 打字回了「對嗎？」（第一關認出整句是對或不對，〈role〉；agent_core/gate.py）：對＝跟按「對」一樣；不對＝不設，其他還沒到的時機照舊列
+  // 打字回了「對嗎？」（第一關認出整句是對或不對，〈role〉；agent_core/main_session/gate.py）：對＝跟按「對」一樣；不對＝不設，其他還沒到的時機照舊列
   renderEntry(chatLog, 'system', '提醒', a.text);
   if (a.yes || !(a.others || []).length) closeRemind();
   else fillAsk({ ask: a.ask, others: a.others, more: a.more });

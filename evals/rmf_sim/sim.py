@@ -14,7 +14,7 @@ fleet_sim.py（docs/hw_spec_analysis/scripts/load/）。劇本扮演在網頁按
   python3 evals/rmf_sim/sim.py image      建映像、下載 postgres:17（第一次要下載，約 10 分鐘）
   python3 evals/rmf_sim/sim.py build      匯出原始碼、建置 fih_rmf_msgs、fih_rmf_maps、fih_rmf_system
   python3 evals/rmf_sim/sim.py run s1     起一套、跑劇本 S1、錄下來（~/cah_eval/rmf_sim/runs/<時間>/），跑完關掉；--keep 留著。
-                                          跑的時候 harness 的讀法（agent_core/eventdb.py）跟著讀事件資料庫，跑完跟整份匯出的比（meta.json 的 read）
+                                          跑的時候 harness 的讀法（agent_core/retrieval/eventdb.py）跟著讀事件資料庫，跑完跟整份匯出的比（meta.json 的 read）
   python3 evals/rmf_sim/sim.py up         只起一套（開發時讀它用），不跑劇本。harness 的讀法連這一套：
                                           PGSERVICEFILE=~/cah_eval/rmf_sim/pg_service.conf PGPASSFILE=~/cah_eval/rmf_sim/pgpass（up 寫、down 刪）
   python3 evals/rmf_sim/sim.py down       關掉、刪掉容器與網路（紀錄留著）
@@ -46,10 +46,11 @@ from pathlib import Path
 
 SKILLS = Path(__file__).resolve().parents[2] / 'skills_system'
 sys.path.insert(0, str(SKILLS.parent))
-from agent_core import datamap, eventdb, flowcards, places, status, tracking  # noqa: E402  讀事件資料庫、照流程卡走、位置、追蹤、問現況（通用的程式；讀法、卡與地圖在 skills_system）
-from agent_core.config import BACKGROUND_NOTICES  # noqa: E402  問現況的通知最多幾則（跟背景現況一樣）
+from agent_core.retrieval import datamap, eventdb, flowcards, places, status, walker  # noqa: E402  讀事件資料庫、照流程卡走、位置、追蹤、問現況（通用的程式；讀法、卡與地圖在 skills_system）
+from agent_core.background import tracking  # noqa: E402
+from agent_core.common.config import BACKGROUND_NOTICES  # noqa: E402  問現況的通知最多幾則（跟背景現況一樣）
 from skills_system.scripts import _api_common as api_common  # noqa: E402  即時畫面（/api/ws）的連線：跟 api_query 同一份
-from web_app import track as web_track  # noqa: E402  網頁的追蹤（Service、Group：用說的設提醒的重播）
+from agent_core.background import track as web_track  # noqa: E402  網頁的追蹤（Service、Group：用說的設提醒的重播）
 
 REPO = Path(os.environ.get('CAH_RMF_REPO', '~/fih_humanoid_amr')).expanduser()
 ROOT = Path(os.environ.get('CAH_RMF_SIM', '~/cah_eval/rmf_sim')).expanduser()
@@ -571,7 +572,7 @@ def card() -> tuple:
 
 
 def against_flow(rows: list[dict], meta: dict) -> dict:
-    """錄到的事件照流程卡〈工作包〉走劇本送的那一包（agent_core/flowcards.py；框架討論紀錄第 5 節〈st2b〉規則 2）→ 走到哪（flowcards.walk 的結果）
+    """錄到的事件照流程卡〈工作包〉走劇本送的那一包（agent_core/retrieval/flowcards.py；框架討論紀錄第 5 節〈st2b〉規則 2）→ 走到哪（flowcards.walk 的結果）
     加 problems（對不上劇本的地方）：S1 是一般的一包——要走到最後一步、一站一輪而且站照送的順序、每一輪走到一輪的最後一步、車是模擬的那一台、沒有出事。"""
     flow, maps = card()
     if flow is None:
@@ -589,7 +590,7 @@ def against_flow(rows: list[dict], meta: dict) -> dict:
     return {**got, 'problems': problems}
 
 
-# ---------- 跟著讀（harness 的讀法 agent_core/eventdb.py；框架討論紀錄第 5 節〈st3r〉） ----------
+# ---------- 跟著讀（harness 的讀法 agent_core/retrieval/eventdb.py；框架討論紀錄第 5 節〈st3r〉） ----------
 
 def reader_cfg() -> dict:
     """讀法檔的 events_db；連線設定檔與密碼檔指到這一套的（這個程式自己的環境變數，libpq 照它找）。"""
@@ -708,7 +709,7 @@ def read_report(events: list[dict], follow: Follow, cfg: dict, meta: dict) -> di
     return {**out, 'problems': problems}
 
 
-# ---------- 位置（harness 的 agent_core/places.py；框架討論紀錄第 5 節〈st3p〉） ----------
+# ---------- 位置（harness 的 agent_core/retrieval/places.py；框架討論紀錄第 5 節〈st3p〉） ----------
 
 ETA_OFF = 10.0               # 「還要多久到」說的到站時間（harness 照排程算的）跟真的到站最多差幾秒（錄過的 52 次：+0.9～-4.3）
 PLACE_SKIP = (1.0, 3.0)      # 切換的前 1 秒到後 3 秒不判（規則 1：網頁的快照比事件晚 1～3.5 秒，探路那一次 runs/20261217_223924 量的）
@@ -907,7 +908,7 @@ def near(at: float, cuts: list[float]) -> bool:
 
 
 def against_places(run_dir: Path, meta: dict, cfg: dict) -> dict:
-    """位置（規則 1～4）：跑的時候每秒錄的即時狀態，每一台寫一句（agent_core/places.py），跟照流程卡走出來的段、拓樸、字典對 →
+    """位置（規則 1～4）：跑的時候每秒錄的即時狀態，每一台寫一句（agent_core/retrieval/places.py），跟照流程卡走出來的段、拓樸、字典對 →
     meta.json 的 places（幾個時間點、判了幾個、每一段的例子、對不上的）。規則 1 從第一次收到劇本那一台的回報起才判（之前系統也不知道它在哪，
     記在 unseen）；之後每一秒都判，不見了算錯。
     eta：在路上每一秒說的「還要幾秒到」（places 的 eta）換成到站的時間，跟真的到站（流程卡走出來的）比 → 說了幾次、最早提前幾秒說的、差最多幾秒（說早了是負的）；
@@ -975,7 +976,7 @@ def against_places(run_dir: Path, meta: dict, cfg: dict) -> dict:
             'problems': problems[:20] + ([f'另外還有 {len(problems) - 20} 個'] if len(problems) > 20 else [])}
 
 
-# ---------- 追蹤（harness 的 agent_core/tracking.py、livestate.py；框架討論紀錄第 5 節〈st4t〉） ----------
+# ---------- 追蹤（harness 的 agent_core/background/tracking.py、livestate.py；框架討論紀錄第 5 節〈st4t〉） ----------
 
 TRACK_SEEN = 1.0      # 重播：一筆紀錄在事件的時間之後幾秒資料庫才看得到（事件紀錄每 1 秒寫一批，量過最慢 1.04 秒：設計筆記 2.227）
 TRACK_LAG = 3.0       # 規則 2：實際跑時，事件的時間到進度裡第一次有這一步最慢幾秒
@@ -997,7 +998,7 @@ SPAN_RE = r'(?:\d+ 小時(?: \d+ 分)?|\d+ 分(?: \d+ 秒)?|\d+ 秒)'
 
 
 class Recorded:
-    """錄下來的一次當成事件資料庫（重播用，跟 tracking.Events 一樣的讀法）：每一筆在「到它為止最晚的事件時間＋TRACK_SEEN」之後才看得到
+    """錄下來的一次當成事件資料庫（重播用，跟 walker.Events 一樣的讀法）：每一筆在「到它為止最晚的事件時間＋TRACK_SEEN」之後才看得到
     （照編號不跳號：前面的還沒看得到，後面的也不給）；clock() 是重播的時鐘。rebuild（〈st4d〉規則 3）：資料庫在這個時間（那一次讀完）連資料
     重建——那時看得到的之後都不見了，之後才看得到的照原本的順序從 1 重新編號（renumbered 是重新編號的第一筆看得到的時間）。"""
 
@@ -1031,7 +1032,7 @@ class Recorded:
         return {'id': got[-1]['id'], 'ts': got[-1]['ts']} if got else None
 
 
-class Seen(tracking.Source):
+class Seen(walker.Source):
     """harness 讀事件資料庫的讀法（網頁用的那一份：要用的時候才連、讀不到就斷開，下一次重連），再記下每一筆第一次讀到的時間
     （規則 2：meta 記資料庫看得到到程式拿到）。"""
 
@@ -1048,8 +1049,8 @@ class Seen(tracking.Source):
 
 
 def track_board(root: Path, source, get, clock) -> tracking.Board:
-    """一組追蹤：照讀法檔的 track 一節（流程卡〈FLOW〉、事件字典；網頁的追蹤用同一份：tracking.setup）。"""
-    parts, problems = tracking.setup(str(SKILLS), str(SERVICE))
+    """一組追蹤：照讀法檔的 track 一節（流程卡〈FLOW〉、事件字典；網頁的追蹤用同一份：walker.setup）。"""
+    parts, problems = walker.setup(str(SKILLS), str(SERVICE))
     if parts is None or parts['flow']['name'] != FLOW:
         fail(f'讀法檔 {SERVICE} 的 track 一節沒有、寫錯了或不是〈{FLOW}〉：{"；".join(problems) or "看 track 一節"}')
     return tracking.make(parts, str(root), source, get, clock)
@@ -1277,7 +1278,7 @@ def track_back(text: str, at: float, meta: dict, ix: dict, robots: list[str], no
     card_flow, _ = card()
     says, ends = [st['say'] for st in card_flow['steps']], set(card_flow['ends'].values())
     task, stops, word = meta['document']['task'], [str(s) for s in meta['stops']], card_flow['round']
-    front, _, walked = text.partition(tracking.PAST)                     # 還沒做完的：先說現在（位置接在後面），走過的在最後；走完的只有一段
+    front, _, walked = text.partition(walker.PAST)                     # 還沒做完的：先說現在（位置接在後面），走過的在最後；走完的只有一段
     body, _, part = front.partition('｜')
     out = [] if body.startswith(f'「{task}」') else [f'名字不是送出那一筆的「{task}」：{text[:40]}']
     rounds = flow['rounds']
@@ -1314,7 +1315,7 @@ def track_back(text: str, at: float, meta: dict, ix: dict, robots: list[str], no
         for step in re.findall(r'(?:^|：| → )([^ →：…]+) ✓', past):
             if step not in says:
                 out.append(f'步驟「{step}」不是卡上的')
-        for step in re.findall(rf'{tracking.NOT_YET}([^（→]*)（', body):
+        for step in re.findall(rf'{walker.NOT_YET}([^（→]*)（', body):
             if step not in says:
                 out.append(f'等的步驟「{step}」不是卡上的')
         out += [f'結束寫「{x}」，卡上沒有' for x in re.findall(r' → (\S+) ✗', body) if x not in ends]
@@ -1373,7 +1374,7 @@ def against_reminders(saved: dict, progress: list[dict], notes: list[dict], meta
     「（點的時候已經到了）」）；沒等到的剛好一則「沒等到 <key>」，跟結束的通知同一次讀（stop：{say, k, step} 結束的說法與停在哪，寫的話照它核對）；
     取消的、收掉的、還在等的不說，走完了不能還在等。"""
     task, out = meta['document']['task'], []
-    ended = next((n for n in notes if n['kind'] in (tracking.DONE, tracking.ENDED)), None)
+    ended = next((n for n in notes if n['kind'] in (walker.DONE, walker.ENDED)), None)
     for r in saved.get('reminders') or []:
         k, step = int(r['key'].split(':', 1)[0]), r['key'].split(':', 1)[1]
         said = [n for n in notes if n['id'] == f'{tracking.REMIND} {r["key"]}']
@@ -1439,9 +1440,9 @@ def against_tracking(run_dir: Path, root: Path, meta: dict, run: dict, live: boo
     if run.get('walked') is not None and walk_view(run['walked']) != walk_view(flow):
         problems.append('追蹤照卡走的跟整份紀錄照卡走的不一樣')
     want = {f'出事 {t["ts"]} {t["code"]}' for t in flow['trouble']} | ({'完成'} if (flow.get('ended') or {}).get('say') == '完成' else {'結束'})
-    own = [n for n in notes if n['kind'] not in (tracking.REMIND, tracking.MISSED, tracking.RESET)]    # 提醒另外核對、資料庫重建另外比（against_rebuild）
-    told = sum(n['kind'] == tracking.RESET for n in notes)
-    problems += [] if told == resets else [f'「{tracking.RESET}」要說 {resets} 次，說了 {told} 次']
+    own = [n for n in notes if n['kind'] not in (tracking.REMIND, tracking.MISSED, walker.RESET)]    # 提醒另外核對、資料庫重建另外比（against_rebuild）
+    told = sum(n['kind'] == walker.RESET for n in notes)
+    problems += [] if told == resets else [f'「{walker.RESET}」要說 {resets} 次，說了 {told} 次']
     ids = [n['id'] for n in own]
     problems += [] if sorted(ids) == sorted(want) else [f'通知要剛好是 {sorted(want)}，是 {ids}']
     end = max((n['at'] for n in own if n['kind'] in ('完成', '結束')), default=None)
@@ -1473,7 +1474,7 @@ def against_tracking(run_dir: Path, root: Path, meta: dict, run: dict, live: boo
         problems += [f'{p["at"]:.1f} {x}' for x in track_back(p['line'], p['at'], meta, ix, [meta['robot']])]
         if p['view'].get('plan') and not re.match(rf'「[^」]*」（\d+ {word}(?:，做完 \d+ {word})?）：', p['line']):
             problems.append(f'{p["at"]:.1f} 已經讀到計畫，開頭沒寫共幾{word}：{p["line"][:40]}')
-        body, _, part = p['line'].split(tracking.PAST)[0].partition('｜')
+        body, _, part = p['line'].split(walker.PAST)[0].partition('｜')
         if part != '；'.join(p['place'].values()):
             problems.append(f'{p["at"]:.1f} 位置那一段跟存的記憶不一樣：{part}')
         waited = re.search(r'（已等 (\d+) 秒）', body)
@@ -1522,7 +1523,7 @@ def against_cancel(run_dir: Path, root: Path, meta: dict, run: dict, cut: float)
         return {'problems': [problem]}
     keys = occasion_keys(meta)
     reached = {key for key in keys if (key_time(meta, key) or float('inf')) <= cut}
-    want = {tracking.ENDED, f'{tracking.REMIND} {CANCEL_LATE}'} | {f'{tracking.MISSED} {key}' for key in keys - set(CANCEL_DROP) - reached}
+    want = {walker.ENDED, f'{tracking.REMIND} {CANCEL_LATE}'} | {f'{tracking.MISSED} {key}' for key in keys - set(CANCEL_DROP) - reached}
     ids = [n['id'] for n in notes]
     problems = [] if sorted(ids) == sorted(want) else [f'通知要剛好是 {sorted(want)}，是 {ids}']
     problems += [] if saved['status'] == 'ended' else [f'追蹤要是結束（取消），是 {saved["status"]}']
@@ -1532,7 +1533,7 @@ def against_cancel(run_dir: Path, root: Path, meta: dict, run: dict, cut: float)
                key=lambda x: epoch(x[2]), default=None)
     cfg = place_cfg()
     ix = place_index(json.loads((run_dir / 'api' / 'before' / f'{route_name(cfg["topology"]["get"])}.json').read_text(encoding='utf-8'))['body'], cfg)
-    problems += [f'{n["at"]:.1f} 通知：{x}' for n in notes if n['kind'] == tracking.ENDED
+    problems += [f'{n["at"]:.1f} 通知：{x}' for n in notes if n['kind'] == walker.ENDED
                  for x in track_back(n['text'], n['at'], meta, ix, [meta['robot']], notice=True)]
     problems += against_reminders(saved, progress, notes, meta, ix, {'say': '取消', 'k': last[0], 'step': last[1]} if last else None)
     return {'folder': folder.name, 'cut': cut, 'notices': [n['text'] for n in notes], 'late': run.get('late'),
@@ -1583,12 +1584,12 @@ def against_rebuild(plain: Path, root: Path, run: dict, restart: float | None = 
     bad, _, want_saved, want_progress, want_notes = track_files(plain)
     if problem or bad:
         return {'problems': [x for x in (problem, bad) if x]}
-    resets = [n for n in notes if n['kind'] == tracking.RESET]          # 說幾次：against_tracking 的 resets
-    rest = [n for n in notes if n['kind'] != tracking.RESET]
+    resets = [n for n in notes if n['kind'] == walker.RESET]          # 說幾次：against_tracking 的 resets
+    rest = [n for n in notes if n['kind'] != walker.RESET]
     problems = []
     since = max(run['renumbered'], restart or float('-inf')) if run.get('renumbered') is not None else None
     lag = round(resets[0]['at'] - since, 2) if resets and since is not None else None
-    problems += [] if lag is not None and 0 <= lag <= TRACK_LAG else [f'「{tracking.RESET}」在重新編號之後 {lag} 秒說（要有、最慢 {TRACK_LAG} 秒）']
+    problems += [] if lag is not None and 0 <= lag <= TRACK_LAG else [f'「{walker.RESET}」在重新編號之後 {lag} 秒說（要有、最慢 {TRACK_LAG} 秒）']
     if [(n['id'], n['text']) for n in rest] != [(n['id'], n['text']) for n in want_notes]:
         problems.append(f'其他的通知跟沒改號的不一樣：{[n["id"] for n in rest]}、{[n["id"] for n in want_notes]}')
     else:
@@ -1614,9 +1615,9 @@ def track_report(run_dir: Path, meta: dict, live: dict | None = None) -> dict:
         out['live'] = {**live, **against_tracking(run_dir, run_dir / 'tracking', meta, live, True, (rebuilt or {}).get('reader'), 1 if rebuilt else 0)}
         out['live']['problems'] += outage(live.get('missed'), rebuilt)
         if rebuilt:                                     # 唯讀帳號建好之後最慢 TRACK_LAG 秒說「資料庫重建」
-            told = next((n for n in track_files(run_dir / 'tracking')[4] if n['kind'] == tracking.RESET), None)
+            told = next((n for n in track_files(run_dir / 'tracking')[4] if n['kind'] == walker.RESET), None)
             lag = out['live']['reset_lag'] = round(told['at'] - rebuilt['reader'], 2) if told else None
-            out['live']['problems'] += [] if lag is not None and lag <= TRACK_LAG else [f'「{tracking.RESET}」在唯讀帳號建好之後 {lag} 秒說（最慢 {TRACK_LAG} 秒）']
+            out['live']['problems'] += [] if lag is not None and lag <= TRACK_LAG else [f'「{walker.RESET}」在唯讀帳號建好之後 {lag} 秒說（最慢 {TRACK_LAG} 秒）']
         if live.get('reminded') is not None and set(live['reminded']) != keys:     # 加提醒之前錄的沒有這一項：不比
             out['live']['problems'].append(f'點過的時機要是 {sorted(keys)}，是 {live["reminded"]}')
         problems += [f'實際跑：{x}' for x in ([live['error']] if live.get('error') else []) + out['live']['problems']]
@@ -1660,16 +1661,16 @@ def track_report(run_dir: Path, meta: dict, live: dict | None = None) -> dict:
     return {**out, 'problems': problems}
 
 
-# ---------- 問現況（harness 的 agent_core/status.py、技能 status_check；框架討論紀錄〈問現況〉） ----------
+# ---------- 問現況（harness 的 agent_core/retrieval/status.py、技能 status_check；框架討論紀錄〈問現況〉） ----------
 STATUS_SETTLE = 3.0                       # 規則 9：做完之後幾秒才問（資源監控的占用回來；同 evals/chat/now_world.py 的 SETTLE_SEC）
 STATUS_NEAR = 1.0                         # 規則 9：實際跑時問的那一刻，跟前後幾秒內錄的比（網頁每秒錄一次；車在走，句子會變）
 STATUS_ASKS = 'status_asks.jsonl'         # 規則 9：實際跑時每一次問的（Ask）
-STATUS_KINDS = (tracking.TROUBLE, tracking.DONE, tracking.ENDED)   # 問現況會說的通知（提醒是點了才有，不算）
+STATUS_KINDS = (walker.TROUBLE, walker.DONE, walker.ENDED)   # 問現況會說的通知（提醒是點了才有，不算）
 
 
 def status_parts() -> dict:
-    """技能用的那一份（tracking.setup：流程卡、地圖、字典、讀法）。"""
-    parts, problems = tracking.setup(str(SKILLS), str(SERVICE))
+    """技能用的那一份（walker.setup：流程卡、地圖、字典、讀法）。"""
+    parts, problems = walker.setup(str(SKILLS), str(SERVICE))
     if parts is None:
         fail(f'讀法檔 {SERVICE} 的 track 一節沒有或寫錯了：{"；".join(problems) or "看 track 一節"}')
     return parts
@@ -1695,7 +1696,7 @@ def status_head(robot: str, data_at: float) -> str:
 
 
 def status_missing(cfg: dict) -> str:
-    """在走的那一頁讀不到時開頭要有的那一段（agent_core/status.py 的 _when）。"""
+    """在走的那一頁讀不到時開頭要有的那一段（agent_core/retrieval/status.py 的 _when）。"""
     return f'；在走的路段讀不到（{cfg["moving"]["get"]}：'
 
 
@@ -1706,7 +1707,7 @@ def data_time(parts: dict, state: dict, at: float) -> float:
 
 
 def status_report(run_dir: Path, meta: dict) -> dict:
-    """問現況（〈問現況〉規則 1）：重播（replay；tracking_status/）的每一秒，用技能的那一份（agent_core/status.py）問每一台車與送的那一包，
+    """問現況（〈問現況〉規則 1）：重播（replay；tracking_status/）的每一秒，用技能的那一份（agent_core/retrieval/status.py）問每一台車與送的那一包，
     跟同一秒比——車：status_said 那一句、開頭寫那一秒網頁的資料時間；那一包：背景的追蹤還沒開始時也對不到（不是 [PASS]），開始之後還沒做完的
     那一行等於背景同一秒的那一則（Board.view：同一份紀錄、同一份即時狀態），走完的那一行與通知等於背景最後那一則與通知去掉「｜車在哪」，
     通知最多 BACKGROUND_NOTICES 則。即時狀態沒錄到的那一秒要說讀不到網頁（no_web）；只有在走的沒錄到照樣答、開頭寫那一頁讀不到（no_moving；
@@ -1747,7 +1748,7 @@ def status_report(run_dir: Path, meta: dict) -> dict:
             problems.extend([f'{at:.1f} 背景還沒開始追，問「{name}」卻對到了：{got["text"]}'] if got['kind'] is not None else [])
             return
         count['package'] += 1
-        live = view['status'] == tracking.TRACKING
+        live = view['status'] == walker.TRACKING
         count['done'] += 0 if live else 1
         want = view['line'] if live else view['line'].split('｜')[0]
         if (got.get('line'), got.get('notes'), got.get('notices'), got.get('status')) != (want, view['notes'], view['notices'][-BACKGROUND_NOTICES:], view['status']):
@@ -1762,7 +1763,7 @@ def status_report(run_dir: Path, meta: dict) -> dict:
 
 class Ask(threading.Thread):
     """問現況跟著跑（〈問現況〉規則 9）：跟著跑的追蹤（track）每一站「有車接下」之後、「到站」之前問一次，做完 STATUS_SETTLE 秒之後問一次——
-    這個行程裡用技能的那一份（agent_core/status.py；讀真的網頁與事件資料庫）問那一台車與那一包，再用子行程跑一次技能的腳本問車
+    這個行程裡用技能的那一份（agent_core/retrieval/status.py；讀真的網頁與事件資料庫）問那一台車與那一包，再用子行程跑一次技能的腳本問車
     （harness 叫技能的方式；環境變數指到這一套的網頁與資料庫）。每一次記在 asked（寫進 run_dir 的 STATUS_ASKS）；車是追蹤那一包的那一台。"""
 
     def __init__(self, cfg: dict, track: Track, run_dir: Path, name: str, every: float = 0.2):
@@ -1778,7 +1779,7 @@ class Ask(threading.Thread):
         return next((f'{k}:路上' for k, r in enumerate(t.walked['rounds'], 1) if '有車接下' in r['steps'] and '到站' not in r['steps']), None)
 
     def run(self) -> None:
-        parts, source = status_parts(), tracking.Source(self.cfg)
+        parts, source = status_parts(), walker.Source(self.cfg)
         try:
             while not self.done.wait(self.every):
                 board = self.track.board
@@ -1791,7 +1792,7 @@ class Ask(threading.Thread):
                 key = self.moment(t)
                 if key and self.robot and key not in {a['key'] for a in self.asked}:
                     self.asked.append(self.ask(parts, source, key))
-                if key == '完成' or t.status not in (tracking.TRACKING, 'done'):
+                if key == '完成' or t.status not in (walker.TRACKING, 'done'):
                     return
         except Exception as e:                          # 停下來；比的時候寫出來
             self.error = f'{type(e).__name__}: {e}'
@@ -1859,7 +1860,7 @@ def against_asked(run_dir: Path, meta: dict, asked: list[dict], error: str = '')
                           and a['package_notices'] == done[-BACKGROUND_NOTICES:])
         else:
             near = {WAIT_RE.sub('', p['line']) for p in near_lines(progress, at, -STATUS_NEAR, STATUS_NEAR)}
-            ok_package = a['package_status'] == tracking.TRACKING and WAIT_RE.sub('', a['package_line'] or '') in near
+            ok_package = a['package_status'] == walker.TRACKING and WAIT_RE.sub('', a['package_line'] or '') in near
         problems += [f'{a["key"]}（{at:.1f}）問 {robot} 跟錄的不一樣：{a["robot_text"]}'] if not ok_robot else []
         problems += [f'{a["key"]}（{a["script_at"]:.1f}）技能的腳本問 {robot} 跟錄的不一樣：{a["script"]}'] if not ok_script else []
         problems += [f'{a["key"]}（{at:.1f}）問那一包跟跟著跑的追蹤不一樣：{a["package_text"]}'] if not ok_package else []
@@ -1891,7 +1892,7 @@ def talk_shown(events: list[dict]) -> dict:
 
 
 def talk_record(folder: Path, said: str) -> dict:
-    """網頁留下的一句話一份（folder 的 logs/cases，agent_core/cases.py）裡說 said 的那一行；不是剛好一行回空的。"""
+    """網頁留下的一句話一份（folder 的 logs/cases，agent_core/records/cases.py）裡說 said 的那一行；不是剛好一行回空的。"""
     rows = [json.loads(x) for f in sorted((folder / 'logs' / 'cases').glob('*.jsonl')) for x in f.read_text(encoding='utf-8').splitlines() if x.strip()]
     mine = [x for x in rows if x['kind'] == 'turn' and x['said'] == said]
     return mine[0] if len(mine) == 1 else {}
@@ -2088,11 +2089,11 @@ def against_web(run_dir: Path, meta: dict, page: dict) -> dict:
         if (key, step, ts) in occ:
             lags.setdefault(step, []).append(late(at, ts.timestamp(), since))
     problems += [f'「{s}」從事件到網頁的狀態 {max(v):.2f} 秒，超過 {TRACK_LAG} 秒' for s, v in lags.items() if max(v) > TRACK_LAG]
-    told = [at for at, n in shown.values() if n['kind'] == tracking.RESET]
-    problems += [] if len(told) == resets else [f'狀態裡「{tracking.RESET}」要 {resets} 則，有 {len(told)} 則']
+    told = [at for at, n in shown.values() if n['kind'] == walker.RESET]
+    problems += [] if len(told) == resets else [f'狀態裡「{walker.RESET}」要 {resets} 則，有 {len(told)} 則']
     reset_lag = round(told[0] - since, 2) if told and since is not None else None
     problems += [] if not rebuilt or (reset_lag is not None and reset_lag <= TRACK_LAG) else [
-        f'「{tracking.RESET}」在唯讀帳號建好之後 {reset_lag} 秒才到網頁的狀態（最慢 {TRACK_LAG} 秒）']
+        f'「{walker.RESET}」在唯讀帳號建好之後 {reset_lag} 秒才到網頁的狀態（最慢 {TRACK_LAG} 秒）']
     if [n['id'] for n in notes] != list(shown) or any(shown[n['id']][1] != n for n in notes):
         problems.append(f'狀態裡的通知跟存檔不一樣：狀態 {list(shown)}、存檔 {[n["id"] for n in notes]}')
     done = shown.get('完成')

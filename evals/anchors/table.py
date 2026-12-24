@@ -113,7 +113,8 @@ def load(text, path, asks, whens=("",), domains=(), background=(), changing=()):
 
     判分的條件（worker.evaluate）：一定要說到＝reply_each、不能說＝reply_not、「做 技能 字」＝skill_args（好幾個技能都行的是 tools_any）、對到別的領域＝domains_all；
     只是問的：不能追、不能設提醒，要真的查過（接著問的、主 session 自己答得出來的、名字說錯的、連不到的不要求）；手冊寫做不到的：不能真的去做；照抄問題一律不算。"""
-    from agent_core import handbook, knowledge
+    from agent_core.domain_session import handbook
+    from agent_core.common import knowledge
     cases, used = [], set()
     whole = knowledge.sections(text, ())[1]
     known, problems = phrases(text)

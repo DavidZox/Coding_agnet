@@ -1,4 +1,4 @@
-"""第一關的離線自我測試（agent_core/gate.py、agent_core/convmap.py、skills_system/conversation.md、skills_system/conversation_map.md、
+"""第一關的離線自我測試（agent_core/main_session/gate.py、agent_core/retrieval/convmap.py、skills_system/conversation.md、skills_system/conversation_map.md、
 prompts/harness/gate.md；框架討論紀錄第 5 節〈role〉第一步、第一段與第三版（主 session 是第一層），規則 1 寫在動手之前）：假的 ollama.chat 照劇本
 回答，幾秒鐘跑完、不需要 Ollama。第三版：第一關是主 session 自己的第一次回覆（同一段對話；system prompt 有對話手冊的清單、動態區只有目錄），
 程式照它挑的做；問先前的、交回重挑、按了領域寫 goal 都在同一段對話裡再問主 session（假的 AI 照 format 分：first_schema 是 gate）。
@@ -23,7 +23,7 @@ prompts/harness/gate.md；框架討論紀錄第 5 節〈role〉第一步、第�
 - 直接回、自己做：第一次回覆能用就是回覆（不再叫主模型）；不能用（寫了動作、空的）照舊叫一次主模型——直接回只有 null、自己做有技能沒有交辦；
   第一次回覆在主 session 的同一段對話裡（system prompt 有對話手冊的清單）、動態區只有目錄（拓樸每一節現在有幾行），背景與存過的結果的內容
   不在主模型的提示裡；同一回合後面的回覆沒有 pick。
-- 對話知識拓樸的來源：背景的那幾行（web_app/track.py 的 status_lines）分成〈在追的〉（在等的提醒標 └ 跟著那一件）與〈通知〉（背景讀不到也算）；
+- 對話知識拓樸的來源：背景的那幾行（agent_core/background/track.py 的 status_lines）分成〈在追的〉（在等的提醒標 └ 跟著那一件）與〈通知〉（背景讀不到也算）；
   這段對話一句一行（人說的、AI 回的；框架插入的與附圖的分析不算），太長的截掉，只留最近的幾句。
 - 問先前的：程式先翻「要看」的那幾節——一行都沒有、或人說的名字那幾節都沒有，在同一段對話裡交回一次重挑（程式的話寫明沒有哪個名字；
   重挑不收問先前的），照重挑的做（挑不出來、挑了不清楚列按鈕）；有的話載入那幾節（剛好那幾節、拓樸的順序、一行一個編號），在同一段對話裡再問一次照那幾行答；出處程式核對
@@ -31,7 +31,7 @@ prompts/harness/gate.md；框架討論紀錄第 5 節〈role〉第一步、第�
   指著存過的結果交給主模型打開（有技能、不能交辦、動態區寫明哪一筆）；沒寫到列按鈕問交給哪裡查（主 session 自己做、每個領域，附理由），
   按了照那一種做；同時挑了領域：答到了答案下面多「去<領域>查最新的」（按了是新的一回合、主 session 寫 goal 交辦；說了別的就過期），答不到就交辦；
   在「不清楚」的按鈕裡按了問先前的也照先前的答。
-- 先查再挑（〈先查〉，agent_core/roster.py）：AI 看到這一句之前先查各領域的名單——車、地圖上的點（含「N 號點」）、最近的工作對名字；先前的東西裡沒有的，
+- 先查再挑（〈先查〉，agent_core/retrieval/roster.py）：AI 看到這一句之前先查各領域的名單——車、地圖上的點（含「N 號點」）、最近的工作對名字；先前的東西裡沒有的，
   另外一則（系統的話）接在人說的那一句後面，一個名字一行、只說那是什麼；原話不改，沒有名字、先前的東西裡都有的字跟沒查一樣；查到的另外交給領域 session（goal
   補出來的名字也是；不放進主 session 的話裡）、給人看。還是挑不出來、只有一個領域有就直接交給它（主 session 寫要做什麼；不再問一次），好幾個都有只列那幾個；沒有的照實說現在有哪些、讀不到照實說；
   等滿了還讀不到的，接下來幾秒的話不再等。
@@ -64,7 +64,7 @@ import httpx
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 COPY = ["agent_core", "skills_system", "prompts", "web_app", "vision"]
-# 背景的那幾行（web_app/track.py status_lines 的寫法）：在追的一件＋它在等的提醒、走完的一件、一則通知、背景讀不到
+# 背景的那幾行（agent_core/background/track.py status_lines 的寫法）：在追的一件＋它在等的提醒、走完的一件、一則通知、背景讀不到
 BG = ["- 在追：「K5 試跑」（2 站，做完 1 站）：第 2 站 6 號點 還沒到站（已等 5 秒）。走過的：送出 ✓ → 第 1 站 3 號點 ✓ 花了 9 秒\n  字的意思：「到站」是車到了這一站。",
       "  - 在等的提醒：第 2 站 6 號點 做完（原話：第二站做完叫我）",
       "- 走完了：「K4 試跑」（1 站）：送出 ✓ → 第 1 站 3 號點 ✓ → 完成",
@@ -174,8 +174,11 @@ def main():
     try:
         import ollama
         ollama.list = lambda: {"models": []}
-        from agent_core import composite, convmap, flowcards, gate, knowledge, prompt_files
-        from agent_core.config import CONVERSATION_MAP_NAME, CONVERSATION_NAME, GATE_DIALOG_LINES, GATE_LINE_CHARS
+        from agent_core.execution import composite
+        from agent_core.retrieval import convmap, flowcards, lookup
+        from agent_core.main_session import gate
+        from agent_core.common import knowledge, prompt_files
+        from agent_core.common.config import CONVERSATION_MAP_NAME, CONVERSATION_NAME, GATE_DIALOG_LINES, GATE_LINE_CHARS
         from web_app import flows
         from web_app.state import agent, state
         agent.current_cwd = tmp
@@ -257,7 +260,7 @@ def main():
 
         @contextlib.contextmanager
         def staged(lines=(), confirm=None, answered=None):
-            """擺好網頁登記的那三個（背景的那幾行、在等的「對嗎？」、回了對不對：web_app/track.py register），離開時放回去。"""
+            """擺好網頁登記的那三個（背景的那幾行、在等的「對嗎？」、回了對不對：agent_core/background/track.py register），離開時放回去。"""
             saved = {k: getattr(agent, k) for k in ("background_status", "pending_confirm", "answer_confirm")}
             got = [] if answered is None else answered
             agent.background_status = lambda: list(lines)
@@ -386,7 +389,7 @@ def main():
             assert len([o for o in before if o["action"] == gate.TASK]) == len(reg["domains"]) > 0, before
             texts = {}
             for rel in (f"skills_system/{CONVERSATION_NAME}", f"skills_system/{CONVERSATION_MAP_NAME}", "prompts/harness/gate.md",
-                        "agent_core/gate.py", "agent_core/convmap.py"):
+                        "agent_core/main_session/gate.py", "agent_core/retrieval/convmap.py"):
                 with open(os.path.join(tmp, rel), encoding="utf-8") as f:
                     texts[rel] = f.read()
             for name, d in reg["domains"].items():
@@ -733,7 +736,7 @@ def main():
             # CLI：列出來（附理由）打編號；直接 Enter 不挑、這一句不進對話；照先前的答到了，回答之後列「去<領域>查最新的」
             import builtins
             import io
-            from agent_core import cli
+            from agent_core.interface import cli
 
             def run_cli(typed, fake):
                 lines, asked = list(typed), []
@@ -911,7 +914,7 @@ def main():
 
         # ------------------------------------------------------------ 拓樸的來源：背景分成在追的與通知；這段對話
         def t_sources():
-            from web_app import track
+            from agent_core.background import track
             st = {"problem": "讀不到事件資料庫", "trackings": [
                 {"status": "tracking", "line": "「K5 試跑」：派車 ✓ → 第 1 站…", "notes": ["還要多久：系統沒有預計。", "字的意思：「第 1 站」是要去的地方。"], "notices": [{"at": 2, "text": "「K5 試跑」第 1 站 到站"}],
                  "reminders": [{"status": "waiting", "text": "第 2 站 到站", "said": "第二站到了跟我說"}, {"status": "said", "text": "第 1 站 到站", "said": ""}]},
@@ -1089,20 +1092,20 @@ def main():
                     assert job_of(d)["decision"].get("unnamed") == want[2]
                     agent.set_current_task("（清掉）")
             # 指著存過的結果、答案在那一筆裡面：交給主模型打開（有技能、不能交辦、動態區寫明哪一筆）
-            agent.run_tool({"thought": "", "reply": "", "action": {"command": "scripts/ls_cmd.py", "args": "agent_core"}})
+            agent.run_tool({"thought": "", "reply": "", "action": {"command": "scripts/ls_cmd.py", "args": "agent_core/domain_session"}})
             rid = agent.last_result_id
-            agent._append_tool_use_index(rid, agent.last_result_file, "（測試）列出 agent_core 的檔案")
+            agent._append_tool_use_index(rid, agent.last_result_file, "（測試）列出 agent_core/domain_session 的檔案")
             # AI 照存檔時寫的那一句寫了答案也不收：照的是存過的結果就一律打開（2.240）
-            for written in ("", "那一筆是 agent_core 的檔案，共幾個。"):
+            for written in ("", "那一筆是 agent_core/domain_session 的檔案，共幾個。"):
                 with staged([]):
-                    fake = FakeChat(gate=[lambda m: pick(row)], recall=[cite(f"#{rid}（", written)], main=[say("那一筆是 agent_core 的檔案清單。")])
+                    fake = FakeChat(gate=[lambda m: pick(row)], recall=[cite(f"#{rid}（", written)], main=[say("那一筆是 agent_core/domain_session 的檔案清單。")])
                     ollama.chat = fake
                     events = []
                     flows.gate_turn("剛剛列的那些再說一次", None, events)
                     assert fake.roles()[:3] == ["gate", "recall", "main"], (written, fake.roles())
                     job = last_job()
                     assert job["decision"]["case"] == gate.OPEN and [str(r) for r in job["decision"]["open"]] == [str(rid)], (written, job["decision"])
-                    assert replies(events) == ["那一筆是 agent_core 的檔案清單。"] and not agent.last_reply_program, (written, events)
+                    assert replies(events) == ["那一筆是 agent_core/domain_session 的檔案清單。"] and not agent.last_reply_program, (written, events)
                     main = fake.first("main")
                     kinds = [a.get("properties", {}) for a in actions(main)]
                     assert any("command" in p for p in kinds) and not any("task" in p for p in kinds) and "pick" not in main["format"]["properties"], kinds
@@ -1213,10 +1216,10 @@ def main():
         # ------------------------------------------------------------ 先查再挑：AI 看到這一句之前先查各領域的名單（〈先查〉、〈先查再問〉）
         def roster_world():
             """假的名單（t_roster、t_sides 共用）→ (有寫「名單：」的領域, 讀法, 讀了幾次, reader（這幾台車、這幾個點、這幾個工作 → agent.roster_reader））。"""
-            from agent_core import tracking
+            from agent_core.retrieval import walker
             reg = agent.domain_registry()["domains"]
             home = next(n for n, d in reg.items() if d["roster"])                 # 有寫「名單：」的領域（照文件讀，不寫死）
-            parts, _ = tracking.setup(agent.base_path, reg[home]["roster"])
+            parts, _ = walker.setup(agent.base_path, reg[home]["roster"])
             flow, cfg, thing = parts["flow"], parts["places"], parts["flow"]["object"]
             key = next(f for f in flowcards.fields_to(parts["maps"], thing) if not f.startswith("_"))
             asked = {"read": 0}
@@ -1247,8 +1250,8 @@ def main():
             return home, parts, asked, reader
 
         def t_roster():
-            from agent_core import roster, tracking
-            from agent_core.config import ROSTER_RETRY_SEC, ROSTER_SHOW, ROSTER_WAIT_SEC
+            from agent_core.retrieval import roster, walker
+            from agent_core.common.config import ROSTER_RETRY_SEC, ROSTER_SHOW, ROSTER_WAIT_SEC
             home, parts, asked, reader = roster_world()
             reg, thing = agent.domain_registry()["domains"], parts["flow"]["object"]
             dom, label = opt(gate.TASK, domain=home), composite.domain_label(reg[home])
@@ -1256,7 +1259,7 @@ def main():
             def found(said, **world):
                 source, get = reader(**world)(parts)
                 listed, bad = roster.read(parts, source, get)
-                return [(h["name"], h["what"] + (f"（{h['state']}）" if h["state"] else "")) for h in roster.match(said, gate.names(said), listed, thing)], bad
+                return [(h["name"], h["what"] + (f"（{h['state']}）" if h["state"] else "")) for h in roster.match(said, lookup.names(said), listed, thing)], bad
             # 對名字：車、工作（名字裡有、還沒做完的優先）、有名字的點（反過來到句子裡找；沒有名字的、一個字的不算）；長的先、不重複；不在名單上是空的
             assert found("那 K7 呢？") == ([("K7", f"{thing}「K7 測試：兩站」（還沒做完）")], [])
             assert found("K6 做完了嗎")[0] == [("K6", f"{thing}「K6 測試」（已經結束）")]
@@ -1298,7 +1301,7 @@ def main():
                 with socket.create_server(("127.0.0.1", 0)) as quiet:
                     for url, longest, says in (("http://127.0.0.1:9", 1.0, "refused"), (f"http://127.0.0.1:{quiet.getsockname()[1]}", ROSTER_WAIT_SEC + 1.0, "timed out")):
                         os.environ[web_env] = url
-                        real, _ = tracking.setup(agent.base_path, reg[home]["roster"])
+                        real, _ = walker.setup(agent.base_path, reg[home]["roster"])
                         t0 = time.time()
                         source, get = roster.reader(real)
                         listed, bad = roster.read(real, source, get)
@@ -1342,15 +1345,15 @@ def main():
                 flows.gate_turn("K7 的事先這樣", None, events)
                 assert [e["text"] for e in events if e["channel"] == "progress"][0] == f"🔎 {hit}", events
                 import io
-                from agent_core import cli
+                from agent_core.interface import cli
                 ollama.chat, buf, real_input, typed = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT), reply="好。")]), io.StringIO(), builtins.input, ["K7 的事先這樣"]
                 builtins.input = lambda prompt="": typed.pop(0) if typed else (_ for _ in ()).throw(KeyboardInterrupt)
-                gate.GateMixin.roster_reader = staticmethod(reader())       # CLI 自己開一個 agent
+                lookup.LookupMixin.roster_reader = staticmethod(reader())       # CLI 自己開一個 agent
                 try:
                     with contextlib.redirect_stdout(buf):
                         cli.main()
                 finally:
-                    builtins.input, gate.GateMixin.roster_reader = real_input, None
+                    builtins.input, lookup.LookupMixin.roster_reader = real_input, None
                 assert f"🔎 {hit}\n🧭 第一關：「{opt(gate.DIRECT)['label']}」" in buf.getvalue(), buf.getvalue()[-1500:]
                 # 句子裡沒有名字（「它」）：主 session 寫的 goal 補出來的名字是什麼，也寫進交辦單
                 ollama.chat = FakeChat(gate=[lambda m: pick(dom, goal="查 K7 要去哪一站")])
@@ -1521,8 +1524,9 @@ def main():
 
         # ------------------------------------------------------------ 每個領域都有名單：名單是一個現成的唯讀技能（容器、檔案；〈每個領域的名單〉）
         def t_lister():
-            from agent_core import roster, skill_spec
-            from agent_core.config import ROSTER_ASK_MAX, ROSTER_SHOW, ROSTER_WAIT_SEC
+            from agent_core.retrieval import roster
+            from agent_core.execution import skill_spec
+            from agent_core.common.config import ROSTER_ASK_MAX, ROSTER_SHOW, ROSTER_WAIT_SEC
             reg, saved = agent.domain_registry()["domains"], agent.roster_run
             whole = next(n for n, d in reg.items() if d["lister"] and "args" not in d["lister"])        # 一次全部列出來的（容器）；照文件讀，不寫死
             single = next(n for n, d in reg.items() if d["lister"] and "args" in d["lister"])           # 一個名字查一次的（檔案）
@@ -1561,11 +1565,11 @@ def main():
             # 對名字：不分大小寫、只說了一段的寫是哪一個、好幾個都列；清單就是全部的、說到那種東西才說沒有
             items = [{"name": n, "what": "櫃子"} for n in ("sim_1", "nav2_test", "nav2_old", "db_cache")]
             shelf = {"what": "櫃子", "word": "櫃", "all": True}
-            look = lambda said, spec=shelf: [(h["name"], h["what"]) for h in roster.match_items(said, gate.names(said), spec, items)]
+            look = lambda said, spec=shelf: [(h["name"], h["what"]) for h in roster.match_items(said, lookup.names(said), spec, items)]
             assert look("SIM_1 跟 db_cache 呢") == [("SIM_1", "櫃子"), ("db_cache", "櫃子")] and look("sim_12 呢") == [] and look("test_9 呢") == []
             assert look("nav2 呢") == [("nav2", "櫃子：名字裡有它的有 2 個——nav2_test、nav2_old")] and look("nav2 呢", {**shelf, "all": False}) == []
             assert look("sim_1 看不到，然後在 sim_1 裡找") == [("sim_1", "櫃子")], "一句裡說了兩次：只寫一次，不會第二次又當成只說了一段（2026-12-23 維運題看到的）"
-            lost = lambda said, spec=shelf: roster.gone(said, gate.names(said), spec, items, roster.match_items(said, gate.names(said), spec, items))
+            lost = lambda said, spec=shelf: roster.gone(said, lookup.names(said), spec, items, roster.match_items(said, lookup.names(said), spec, items))
             assert lost("k9 的櫃子呢") == {"names": "k9", "what": "櫃子", "have": "sim_1、nav2_test、nav2_old、db_cache"} and not lost("k9 呢") and not lost("k9 跟 sim_1 的櫃子呢") \
                 and not lost("k9 的櫃子呢", {**shelf, "all": False}) and not lost("櫃子有哪些"), (lost("k9 的櫃子呢"), lost("k9 跟 sim_1 的櫃子呢"))
             assert not lost("看一下櫃子，寫進 out/2026-10-10.md") and not lost("櫃子的 a_1.yaml 呢") and not lost("櫃子裡有 /scan_1 嗎") and lost("k9 的櫃子寫進 a_1.md")["names"] == "k9", "路徑、檔名、topic 不是在叫一個櫃子（2026-12-23）"
@@ -1662,7 +1666,7 @@ def main():
         def t_back():
             # 挑了問先前的、那一則是查來的會變的、背景沒有在追它：再問一題這一句跟前面的對話是什麼關係（〈時效〉；使用者 2026-12-23：AI 只判這個，會不會過期由程式判）
             from skills_system.scripts import _results_common
-            from agent_core.config import TOLD_KEEP, TOOL_USE_INDEX_NAME
+            from agent_core.common.config import TOLD_KEEP, TOOL_USE_INDEX_NAME
             home, _, _, reader = roster_world()
             saved, reg = agent.roster_reader, agent.domain_registry()["domains"]
             row, dom = opt(gate.MAP), opt(gate.TASK, domain=home)
@@ -1905,7 +1909,7 @@ def main():
                 # 請它做的事（在背景跑的）：叫 AI 兩次（挑領域、挑一節），技能說的直接給人看——還要按什麼那一行寫了，回覆下面不再補一句
                 kept, said_once = (agent.background_skills, agent.unpressed), []
                 agent.background_skills = {watch["do"][0][0]: lambda raw: (f"[PASS] 開始看「{raw}」：要使用者按「對」。", [{"channel": "track", "x": raw}])}
-                agent.unpressed = lambda: "" if said_once else said_once.append(1) or "還沒按。"          # 真的也只說一次（web_app/track.py）
+                agent.unpressed = lambda: "" if said_once else said_once.append(1) or "還沒按。"          # 真的也只說一次（agent_core/background/track.py）
                 ollama.chat, events = FakeChat(gate=[lambda m: pick(dom, goal="盯著 K7")], hpick=[wrote(watch)]), []
                 flows.gate_turn(f"K7 幫我{watch['words'][0]}", None, events)
                 assert ollama.chat.roles() == ["gate", "hpick"] and replies(events)[-1] == "開始看「K7」：要你按「對」。" and said_once == [1] \
@@ -2018,7 +2022,7 @@ def main():
 
         # ------------------------------------------------------------ 兩件都要做：先交辦、回報之後自己做；要寫的檔案由程式看（〈先查再問〉、待辦 #113）
         def t_two_parts():
-            from agent_core.turn_guard import asked_files
+            from agent_core.verification.turn_guard import asked_files
             for text, want in (("把結果寫成 out.csv", ["out.csv"]), ("寫一份 README.md", ["README.md"]), ("最後在 ops/log.md 加一行", ["ops/log.md"]), ("把清單寫在 out/r.md", ["out/r.md"]),
                                ("重開它，最後在 notes/a.md 記一筆（時間、做了什麼）。", ["notes/a.md"]), ("整理 data/x.csv，寫成 out/y.md 的表格", ["out/y.md"]),
                                ("上限寫在 limits.py，幫我改成 3", []), ("plan.md 裡寫的上限是多少", []), ("這個參數寫在 config/a.yaml 的哪一行？", []), ("記住 config.yaml 的上限是 3", []),
@@ -2135,11 +2139,11 @@ def main():
 
         # ------------------------------------------------------------ 一句話一份（框架討論紀錄〈成長〉；待辦 #114）
         def t_cases():
-            # 每一句話從第一關到最後回給人的那一則串成一行（logs/cases/<年月>.jsonl）、👍／👎 記在同一個編號、有問題的整包過程留下來不刪（agent_core/cases.py）；
+            # 每一句話從第一關到最後回給人的那一則串成一行（logs/cases/<年月>.jsonl）、👍／👎 記在同一個編號、有問題的整包過程留下來不刪（agent_core/records/cases.py）；
             # 不叫 AI、不進對話；寫不進去只放一則通知、照樣回答
             from http.server import ThreadingHTTPServer
             from web_app import server
-            from agent_core import cases
+            from agent_core.records import cases
             httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.ConsoleHandler)
             threading.Thread(target=httpd.serve_forever, daemon=True).start()
             url, root = f"http://127.0.0.1:{httpd.server_address[1]}", os.path.join(tmp, "logs", "cases")
@@ -2245,11 +2249,12 @@ def main():
 
         # ------------------------------------------------------------ 中止這一回合（待辦 #144）
         def t_stop():
-            # ⏹ 中止（agent_core/stopping.py）：AI 正在寫的馬上停、連線關掉；正在跑的技能跑完才停、下一個不做；對話裡留人說的那一句與做到哪裡，接著問照常。
+            # ⏹ 中止（agent_core/common/stopping.py）：AI 正在寫的馬上停、連線關掉；正在跑的技能跑完才停、下一個不做；對話裡留人說的那一句與做到哪裡，接著問照常。
             # 沒有登記中止的（CLI、評測）照舊直接叫模型；背景壓縮不受影響
             from http.server import ThreadingHTTPServer
             from web_app import server
-            from agent_core import cases, stopping
+            from agent_core.records import cases
+            from agent_core.common import stopping
             closed, part = [], lambda text, think=None, **k: {"message": {"content": text, **({"thinking": think} if think else {})}, **k}
 
             def stream(*parts, more=False):
@@ -2421,7 +2426,7 @@ def main():
 
         # ------------------------------------------------------------ 使用者請它記住的事
         def t_memory():
-            # 對話手冊〈記住一件事〉（agent_core/memory.py）：AI 只挑那一種，程式照原話存、寫好回的那一則、不再叫 AI；說到哪一個東西記在它底下，之後說到同一個（叫別的名字也算）
+            # 對話手冊〈記住一件事〉（agent_core/records/memory.py）：AI 只挑那一種，程式照原話存、寫好回的那一則、不再叫 AI；說到哪一個東西記在它底下，之後說到同一個（叫別的名字也算）
             # 附在答案下面、不放進 AI 看的字；沒說到東西的每一次都給 AI 看（主 session、照領域手冊回答的那一則），一件都沒有時一個字都不多；要拿掉的列按鈕、按了才拿掉；
             # 記住再做一件的兩件都做；指著前面說的附上那時候在說什麼；檔案讀不懂照實說、不蓋掉；網頁的那一頁列得出來、拿得掉
             from http.server import ThreadingHTTPServer
@@ -2635,7 +2640,7 @@ def main():
         def t_local():
             # 全新的一份（還沒有 logs/）用過之後：存下來的資料夾要用時自己建；人的話、記住的事、改過的設定、過程與結果都在 git 不管的地方（換主機、給別人用都不會帶出去，
             # 也不會把程式的資料夾弄髒）。2026-12-23 以前「記住這件事」寫進 prompts/Memory.md，會跟著進 git
-            from agent_core import settings
+            from agent_core.common import settings
             from web_app import params, server
 
             def git(*args):

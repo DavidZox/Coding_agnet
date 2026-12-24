@@ -7,10 +7,12 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from vision import VisionError
 from vision.web import static_file as vision_static_file
-from agent_core import memory, settings
-from agent_core.stopping import ModelDown, Stopped
-from agent_core.turn import after_turn_compression
-from . import params, track
+from agent_core.records import memory
+from agent_core.common import settings
+from agent_core.common.stopping import ModelDown, Stopped
+from agent_core.common.turn import after_turn_compression
+from . import params
+from agent_core.background import track
 from .commands import handle_slash_command, SLASH_COMMANDS
 from .flows import (
     answer_domain_turn,
@@ -125,10 +127,10 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         AI 的最終回覆事件早已串流到前端，這裡的壓縮不影響使用者看到答案的時間；
         /parallel_cal on 時壓縮在背景執行緒進行，done 會立刻送出。"""
         if not awaiting_decision:
-            note = agent.memory_note()      # 這一句說到的東西，使用者請它記住過的（agent_core/memory.py）：附在答案下面
+            note = agent.memory_note()      # 這一句說到的東西，使用者請它記住過的（agent_core/records/memory.py）：附在答案下面
             if note:
                 stream.append({"channel": "memory", "text": note})
-            case = agent.case_end()         # 一句話一份（agent_core/cases.py）：記一行；有回覆的在下面放 👍／👎
+            case = agent.case_end()         # 一句話一份（agent_core/records/cases.py）：記一行；有回覆的在下面放 👍／👎
             if case:
                 stream.append({"channel": "case", "id": case})
             after_turn_compression(
@@ -138,7 +140,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         self._finish(stream, awaiting_decision)
 
     def _stopped(self, stream, down=""):
-        """使用者按了中止，或叫不到模型（down 是原因）（agent_core/stopping.py）：收好這一回合，寫做到哪裡；在等的決策一起取消，接著可以問下一句。"""
+        """使用者按了中止，或叫不到模型（down 是原因）（agent_core/common/stopping.py）：收好這一回合，寫做到哪裡；在等的決策一起取消，接著可以問下一句。"""
         text = agent.stopped(down)
         clear_pending()
         _ui(stream)                         # 停之前在背景開始的（追蹤、提醒）照樣畫出來：已經做了
@@ -359,7 +361,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         # 主 Agent 拿到的是「原文 + 影像分析」的純文字
         content = _run_vision_subsession(message, attachments, stream) if attachments else message
 
-        # 第一關（agent_core/gate.py，〈role〉）：記下這句話（任務線，跟 CLI、評測一致）→ 程式先判、AI 從清單挑一種 → 照做法接著做
+        # 第一關（agent_core/main_session/gate.py，〈role〉）：記下這句話（任務線，跟 CLI、評測一致）→ 程式先判、AI 從清單挑一種 → 照做法接著做
         self._finish_turn(stream, gate_turn(message, content, stream))
 
     def _handle_gate(self, data, stream):

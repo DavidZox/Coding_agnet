@@ -10,37 +10,26 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 P = os.path.abspath(os.path.join(HERE, "..", ".."))
 
-# 程式：一組一個框（key, 名稱, 誰判斷, 一句話, [檔案]）；每一個程式檔都要在某一組（照順序，先對到的算）；SHORT 是圖上「誰讀」寫的簡稱
+# 程式：一個模組一個框（key, 名稱, 誰判斷, 一句話, [檔案]）——agent_core/ 一個模組一個資料夾（框架討論紀錄〈系統框架〉），另外兩組是看圖（凍結）與評測；
+# 每一個程式檔都要在某一組（照順序，先對到的算）；SHORT 是圖上「誰讀」寫的簡稱
 CODE = [
-    ("web", "網頁", "程式", "對話、執行過程、模型與參數；背景的追蹤與提醒", ["web_app/*.py", "web_app/static/*", "web_console.py"]),
-    ("main", "主對話", "AI", "第一關挑一種、問先前的照拓樸答；組 prompt、叫模型、讀回覆", ["agent_core/agent.py", "agent_core/gate.py",
-                                                         "agent_core/convmap.py", "agent_core/roster.py", "agent_core/stopping.py",
-                                                         "agent_core/conversation.py", "agent_core/prompt.py",
-                                                         "agent_core/protocol.py", "agent_core/turn.py", "agent_core/tool_use_index.py",
-                                                         "agent_core/schemas.py", "agent_core/model_caps.py", "agent_core/limits.py", "agent_core/cli.py",
-                                                         "Agent_Runner.py"]),
-    ("task", "交辦與領域 session", "AI", "照手冊做；手冊沒有的才選技能自己查", ["agent_core/orchestrator.py", "agent_core/domain_session.py", "agent_core/handbook.py", "agent_core/gaps.py"]),
-    ("skill", "技能", "程式", "照規格執行、確認關卡；問車在哪；「/」直接叫", ["agent_core/dispatch.py", "agent_core/guard.py", "agent_core/skill_spec.py",
-                                                       "agent_core/direct.py", "agent_core/status.py",
-                                                       "agent_core/composite.py", "agent_core/edg.py", "skills_system/scripts/*.py"]),
-    ("extract", "提煉", "AI", "結果太長時分段摘、程式核對", ["agent_core/extract.py", "agent_core/tool_summary.py"]),
-    ("check", "回報與核對", "程式", "出處照存檔與收據核對；沒做卻說做了", ["agent_core/answers.py", "agent_core/turn_guard.py"]),
-    ("archive", "存檔與回憶", "程式", "#編號、收據、一句話一份、請它記住的、壓縮", ["agent_core/archive.py", "agent_core/jobstore.py", "agent_core/cases.py", "agent_core/memory.py", "agent_core/compression.py",
-                                                       "agent_core/trajectory.py", "agent_core/perf.py"]),
-    ("track", "追蹤、狀態記憶、提醒", "程式＋AI", "照流程卡等、每秒記住車、時機到了說", ["agent_core/tracking.py", "agent_core/livestate.py", "agent_core/places.py",
-                                                                "agent_core/geometry.py", "agent_core/flowcards.py", "agent_core/eventdb.py",
-                                                                "agent_core/hear.py"]),
-    ("pushed", "推來的事件", "程式＋AI", "照手冊查、照地圖找改了什麼（還沒接上網頁）", ["agent_core/pushed.py", "agent_core/playbook.py", "agent_core/datamap.py",
-                                                                                "agent_core/asked.py"]),
-    ("base", "設定與讀字", "程式", "常數與改過的設定；讀 prompts/、知識文件通用的讀法（大家都用，不畫線）", ["agent_core/config.py", "agent_core/settings.py", "agent_core/prompt_files.py",
-                                                                     "agent_core/knowledge.py", "agent_core/__init__.py"]),
+    ("interface", "介面", "程式", "收一句話、顯示回答與按鈕；設定頁；指令列", ["web_app/*.py", "web_app/static/*", "web_console.py", "Agent_Runner.py",
+                                                                   "agent_core/interface/*.py"]),
+    ("main", "主 session", "AI", "第一關挑一種、交給誰；缺資訊先問人", ["agent_core/main_session/*.py"]),
+    ("domain", "領域 session", "AI", "照領域手冊的一節做，寫成一兩句；沒有的才自己選技能", ["agent_core/domain_session/*.py"]),
+    ("skill", "技能", "程式", "照規格執行、會改東西的先問人；「/」直接叫", ["agent_core/execution/*.py", "skills_system/scripts/*.py"]),
+    ("retrieval", "檢索", "程式", "AI 看到之前先查：說到的是什麼、現在怎樣", ["agent_core/retrieval/*.py"]),
+    ("background", "背景監看", "程式＋AI", "照流程卡等、時機到了說；推來的事件（還沒接上網頁）", ["agent_core/background/*.py"]),
+    ("check", "核對", "程式＋AI", "出處、號碼、名字照結果核對；太長先摘", ["agent_core/verification/*.py"]),
+    ("records", "紀錄與記憶", "程式", "#編號、一句話一份、請它記住的、壓縮", ["agent_core/records/*.py"]),
+    ("common", "設定與共用", "程式", "常數與改過的設定；讀 prompts/ 與知識文件（大家都用，不畫線）", ["agent_core/common/*.py", "agent_core/__init__.py"]),
     ("vision", "看圖與聽（凍結）", "AI", "切塊放大、語音轉文字", ["vision/*.py"]),
     ("evals", "評測與守門", "程式", "自我測試、真模型評測、模擬調度系統、完整性檢查", ["evals/**/*.py"]),
 ]
-SHORT = {"web": "網頁", "main": "主對話", "task": "交辦", "skill": "技能", "extract": "提煉", "check": "核對", "archive": "存檔",
-         "track": "追蹤", "pushed": "推來", "base": "設定", "vision": "看圖", "evals": "評測"}
-NOT_WIRED = ("pushed",)   # 寫好、量過，還沒接上網頁（圖上畫虛線）
-CODE_SCOPE = ["agent_core/*.py", "web_app/*.py", "web_app/static/*", "vision/*.py", "skills_system/scripts/*.py", "*.py"]
+SHORT = {"interface": "介面", "main": "主 session", "domain": "領域", "skill": "技能", "retrieval": "檢索", "background": "背景", "check": "核對",
+         "records": "紀錄", "common": "設定", "vision": "看圖", "evals": "評測"}
+NOT_WIRED = ()   # 整組寫好、還沒接上網頁的（圖上畫虛線）；推來的事件（background/pushed.py）在背景監看這一組裡，寫在那一組的一句話
+CODE_SCOPE = ["agent_core/*.py", "agent_core/*/*.py", "web_app/*.py", "web_app/static/*", "vision/*.py", "skills_system/scripts/*.py", "*.py"]
 
 # 程式讀的文件（執行時）：(key, 名稱, 哪一包, [檔案])
 RUNTIME = [
@@ -79,61 +68,62 @@ HUMAN_SCOPE = ["*.md", "doc/**", "docs/**", "prompts/README.md", "evals/README.m
 
 # 技能說明與系統的知識誰讀：(文件, 讀它的程式, 那一行的字, 讀來做什麼)；給 AI 的字誰讀照檔名找（prompt_reads）
 READS = [
-    ("skills_system/SKILLS.md", "agent_core/agent.py", 'os.path.join(self.base_path, "SKILLS.md")', "主對話的技能索引"),
-    ("skills_system/DOMAIN.md", "agent_core/orchestrator.py", "os.path.join(base_path, DOMAIN_INDEX_NAME)", "領域清單 → 主對話的「交辦」一節"),
-    ("skills_system/conversation.md", "agent_core/gate.py", "os.path.join(base, CONVERSATION_NAME)", "對話手冊 → 第一關的清單與做法"),
-    ("skills_system/conversation_map.md", "agent_core/convmap.py", "os.path.join(base, CONVERSATION_MAP_NAME)", "對話知識拓樸 → 第一關的目錄、問先前的載入哪幾節"),
-    ("skills_system/*/SKILLS.md", "agent_core/composite.py", 'os.path.join(base_path, name, "SKILLS.md")', "領域的說明、做法、技能清單"),
-    ("skills_system/repo_analysis/*.md", "agent_core/composite.py", "os.path.join(base_path, name, rel)", "有骨架的技能的規格"),
-    ("skills_system/tools/*.md", "agent_core/agent.py", 'os.path.join(self.base_path, "tools")', "技能的規格（「/」直接叫的清單、用法與參數）"),
-    ("skills_system/tools/*.md", "agent_core/domain_session.py", 'os.path.join(self.agent.tools_dir, f"{tool}.md")', "領域 session 選了技能，給它看規格"),
-    ("skills_system/tools/*.md", "agent_core/composite.py", 'os.path.join(tools_dir, f"{t}.md")', "領域的技能清單裡每一個都要有規格"),
+    ("skills_system/SKILLS.md", "agent_core/main_session/agent.py", 'os.path.join(self.base_path, "SKILLS.md")', "主對話的技能索引"),
+    ("skills_system/DOMAIN.md", "agent_core/main_session/orchestrator.py", "os.path.join(base_path, DOMAIN_INDEX_NAME)", "領域清單 → 主對話的「交辦」一節"),
+    ("skills_system/conversation.md", "agent_core/main_session/gate.py", "os.path.join(base, CONVERSATION_NAME)", "對話手冊 → 第一關的清單與做法"),
+    ("skills_system/conversation_map.md", "agent_core/retrieval/convmap.py", "os.path.join(base, CONVERSATION_MAP_NAME)", "對話知識拓樸 → 第一關的目錄、問先前的載入哪幾節"),
+    ("skills_system/*/SKILLS.md", "agent_core/execution/composite.py", 'os.path.join(base_path, name, "SKILLS.md")', "領域的說明、做法、技能清單"),
+    ("skills_system/repo_analysis/*.md", "agent_core/execution/composite.py", "os.path.join(base_path, name, rel)", "有骨架的技能的規格"),
+    ("skills_system/tools/*.md", "agent_core/main_session/agent.py", 'os.path.join(self.base_path, "tools")', "技能的規格（「/」直接叫的清單、用法與參數）"),
+    ("skills_system/tools/*.md", "agent_core/domain_session/domain_session.py", 'os.path.join(self.agent.tools_dir, f"{tool}.md")', "領域 session 選了技能，給它看規格"),
+    ("skills_system/tools/*.md", "agent_core/execution/composite.py", 'os.path.join(tools_dir, f"{t}.md")', "領域的技能清單裡每一個都要有規格"),
     ("skills_system/*/*.service.json", "skills_system/scripts/_api_common.py", "def service_files", "每個領域的讀法檔；api_query 照它查"),
-    ("skills_system/*/*.service.json", "agent_core/eventdb.py", "def load(", "事件資料庫的讀法"),
-    ("skills_system/*/*.service.json", "agent_core/places.py", "def load(", "車與點的欄位、怎麼說"),
-    ("skills_system/*/*.service.json", "agent_core/gate.py", 'tracking.setup(self.base_path, d["roster"])', "第一關先查句子裡的名字"),
-    ("skills_system/*/*.service.json", "web_app/track.py", "api_common.service_files(base)", "有 track 一節的，一份一組追蹤"),
-    ("skills_system/*/MAP.md", "agent_core/datamap.py", "knowledge.files(base, MAP_NAME)", "地圖的每一節與「關係」"),
-    ("skills_system/*/dictionary.json", "agent_core/tracking.py", 'track.get("dictionary")', "事件代碼的意思"),
-    ("skills_system/*/FLOWS.md", "agent_core/flowcards.py", "knowledge.files(base, FLOWS_NAME)", "流程卡"),
-    ("skills_system/*/HANDBOOK.md", "agent_core/playbook.py", "knowledge.files(base, HANDBOOK_NAME)", "手冊第一部分：推來的事件"),
-    ("skills_system/*/HANDBOOK.md", "agent_core/handbook.py", "def load(", "手冊第二部分：人問的事"),
+    ("skills_system/*/*.service.json", "agent_core/retrieval/eventdb.py", "def load(", "事件資料庫的讀法"),
+    ("skills_system/*/*.service.json", "agent_core/retrieval/places.py", "def load(", "車與點的欄位、怎麼說"),
+    ("skills_system/*/*.service.json", "agent_core/retrieval/lookup.py", 'walker.setup(self.base_path, d["roster"])', "第一關之前先查句子裡的名字"),
+    ("skills_system/*/*.service.json", "agent_core/background/track.py", "api_common.service_files(base)", "有 track 一節的，一份一組追蹤"),
+    ("skills_system/*/MAP.md", "agent_core/retrieval/datamap.py", "knowledge.files(base, MAP_NAME)", "地圖的每一節與「關係」"),
+    ("skills_system/*/dictionary.json", "agent_core/retrieval/walker.py", 'track.get("dictionary")', "事件代碼的意思"),
+    ("skills_system/*/FLOWS.md", "agent_core/retrieval/flowcards.py", "knowledge.files(base, FLOWS_NAME)", "流程卡"),
+    ("skills_system/*/HANDBOOK.md", "agent_core/domain_session/playbook.py", "knowledge.files(base, HANDBOOK_NAME)", "手冊第一部分：推來的事件"),
+    ("skills_system/*/HANDBOOK.md", "agent_core/domain_session/handbook.py", "def load(", "手冊第二部分：人問的事"),
 ]
 
 # 程式寫的存檔（logs/ 底下）：(存檔, 寫它的程式, 那一行的字)
 WRITES = [
-    ("tool_results/：#編號＋收據", "agent_core/archive.py", '"logs", TOOL_RESULTS_DIRNAME'),
-    ("domain_jobs/：領域 session 每一步", "agent_core/domain_session.py", '"logs", DOMAIN_JOBS_DIRNAME'),
-    ("extract_jobs/：提煉每一段", "agent_core/extract.py", '"logs", EXTRACT_JOBS_DIRNAME'),
-    ("edg_jobs/：低階執行器的修正", "agent_core/edg.py", '"logs", EDG_JOBS_DIRNAME'),
-    ("plan_jobs/：推來的事件", "agent_core/pushed.py", '"logs", PLAN_JOBS_DIRNAME'),
-    ("tracking/：每一包的進度與通知", "web_app/track.py", '"logs", "tracking"'),
-    ("remind_jobs/：每一句用說的設的提醒", "web_app/track.py", '"logs", REMIND_JOBS_DIRNAME'),
-    ("direct_jobs/：每一次「/」直接叫", "agent_core/direct.py", '"logs", DIRECT_JOBS_DIRNAME'),
-    ("gate_jobs/：第一關的每一句", "agent_core/gate.py", '"logs", GATE_JOBS_DIRNAME'),
-    ("cases/：一句話一份、有問題的整包", "agent_core/cases.py", '"logs", CASES_DIRNAME'),
-    ("memory.json：請它記住的事（原話）", "agent_core/memory.py", '"logs", MEMORY_NAME'),
+    ("tool_results/：#編號＋收據", "agent_core/records/archive.py", '"logs", TOOL_RESULTS_DIRNAME'),
+    ("domain_jobs/：領域 session 每一步", "agent_core/domain_session/domain_session.py", '"logs", DOMAIN_JOBS_DIRNAME'),
+    ("extract_jobs/：提煉每一段", "agent_core/verification/extract.py", '"logs", EXTRACT_JOBS_DIRNAME'),
+    ("edg_jobs/：低階執行器的修正", "agent_core/execution/edg.py", '"logs", EDG_JOBS_DIRNAME'),
+    ("plan_jobs/：推來的事件", "agent_core/background/pushed.py", '"logs", PLAN_JOBS_DIRNAME'),
+    ("tracking/：每一包的進度與通知", "agent_core/background/track.py", '"logs", "tracking"'),
+    ("remind_jobs/：每一句用說的設的提醒", "agent_core/background/track.py", '"logs", REMIND_JOBS_DIRNAME'),
+    ("direct_jobs/：每一次「/」直接叫", "agent_core/execution/direct.py", '"logs", DIRECT_JOBS_DIRNAME'),
+    ("gate_jobs/：第一關的每一句", "agent_core/main_session/gate.py", '"logs", GATE_JOBS_DIRNAME'),
+    ("cases/：一句話一份、有問題的整包", "agent_core/records/cases.py", '"logs", CASES_DIRNAME'),
+    ("memory.json：請它記住的事（原話）", "agent_core/records/memory.py", '"logs", MEMORY_NAME'),
     ("asked_jobs/：問出了什麼事（還沒用）", "skills_system/scripts/handbook_check_cmd.py", '"logs", ASKED_JOBS_DIRNAME'),
-    ("summary_*.md：對話的摘要", "agent_core/compression.py", 'f"summary_{timestamp}.md"'),
-    ("trajectory.jsonl：每一次執行", "agent_core/trajectory.py", "os.path.join(log_dir, TRAJECTORY_LOG)"),
-    ("perf.jsonl：每一次叫模型多久", "agent_core/perf.py", "os.path.join(log_dir, PERF_LOG)"),
+    ("summary_*.md：對話的摘要", "agent_core/records/compression.py", 'f"summary_{timestamp}.md"'),
+    ("trajectory.jsonl：每一次執行", "agent_core/records/trajectory.py", "os.path.join(log_dir, TRAJECTORY_LOG)"),
+    ("perf.jsonl：每一次叫模型多久", "agent_core/records/perf.py", "os.path.join(log_dir, PERF_LOG)"),
 ]
 
 # 誰叫誰（執行的路）：(從, 到, 說明, 檔案, 那一行的字)；「系統」是調度系統（只讀）
 FLOWS = [
-    ("web", "main", "一句話進來", "web_app/flows.py", "ai_msg = agent.ask_ai()"),
-    ("web", "skill", "「/」直接叫", "web_app/flows.py", "out = agent.run_direct(message"),
-    ("main", "task", "交辦", "agent_core/dispatch.py", "return self.run_task(action)"),
-    ("task", "skill", "執行選的技能", "agent_core/domain_session.py", "self.agent._run_tool_once("),
-    ("task", "check", "報告的出處", "agent_core/domain_session.py", "from . import answers"),
-    ("skill", "extract", "結果太長", "agent_core/tool_summary.py", "Extraction(self, kind, sources"),
-    ("skill", "archive", "結果存成 #編號", "agent_core/dispatch.py", "self._record_trajectory(script_name, clean_args, output_text"),
+    ("interface", "main", "一句話進來", "web_app/flows.py", "ai_msg = agent.ask_ai()"),
+    ("interface", "skill", "「/」直接叫", "web_app/flows.py", "out = agent.run_direct(message"),
+    ("interface", "background", "背景每秒", "web_app/server.py", "track.service().begin()"),
+    ("interface", "vision", "附圖、說話", "web_app/flows.py", "from vision import ("),
+    ("main", "retrieval", "先查名字", "agent_core/main_session/gate.py", "note = self._gate_look(job, current, said)"),
+    ("main", "domain", "交辦", "agent_core/main_session/orchestrator.py", "job = domain_session.DomainSession(self, self.domain_registry()).start("),
+    ("domain", "skill", "執行選的技能", "agent_core/domain_session/domain_session.py", "self.agent._run_tool_once("),
+    ("domain", "check", "出處；太長先摘", "agent_core/domain_session/domain_session.py", "class DomainSession(ReportChecks):"),
+    ("skill", "records", "結果存成 #編號", "agent_core/execution/dispatch.py", "self._record_trajectory(script_name, clean_args, output_text"),
     ("skill", "vision", "看圖的技能", "skills_system/scripts/image_inspect_cmd.py", "from vision import DEFAULT_MODEL, VisionError, analyze"),
-    ("web", "vision", "附圖、說話", "web_app/flows.py", "from vision import ("),
-    ("web", "track", "背景每秒", "web_app/track.py", "from agent_core import hear, tracking"),
-    ("pushed", "task", "請領域 session 給建議", "agent_core/pushed.py", "domain_session.DomainSession(self"),
+    ("background", "domain", "推來的：請它給建議", "agent_core/background/pushed.py", "session = domain_session.DomainSession(self, self.domain_registry())"),
+    ("background", "retrieval", "照流程卡走到哪", "agent_core/background/tracking.py", "from agent_core.retrieval.walker import ("),
     ("skill", "系統", "api_query（唯讀）", "skills_system/scripts/_api_common.py", "urllib.request.urlopen(urllib.request.Request(url"),
-    ("track", "系統", "事件資料庫、網頁（唯讀）", "agent_core/eventdb.py", "psycopg2.connect("),
+    ("retrieval", "系統", "事件資料庫、網頁（唯讀）", "agent_core/retrieval/eventdb.py", "psycopg2.connect("),
 ]
 
 # 人看的文件寫哪一塊：(文件的組, 寫的那一包或那一組, 那一份文件裡要有的字)
@@ -207,6 +197,8 @@ def files_text(files):
     """一組程式的檔案寫成一段：同一個資料夾的併成「資料夾/：a、b」（.py 拿掉）；一個資料夾 12 支以上、或分散在 6 個以上的資料夾，寫支數。"""
     dirs = {}
     for f in files:
+        if f.endswith("__init__.py"):          # 每個資料夾都有，不列
+            continue
         dirs.setdefault(os.path.dirname(f), []).append(os.path.basename(f)[:-3] if f.endswith(".py") else os.path.basename(f))
     if len(dirs) > 6:
         tops = sorted({d.split("/")[1] for d in dirs if d.count("/") >= 1})

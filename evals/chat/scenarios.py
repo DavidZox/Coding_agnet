@@ -3,7 +3,7 @@
 每個情境：
 - id／desc：名稱與要測的行為。
 - turns：依序送出的使用者訊息，每一句附 expect（這一句的回合結束後要成立的條件，見 worker.evaluate）。
-- state：開始前的 agent 狀態（target_container…）；memory：使用者三個月前請它記住的幾句（agent_core/memory.py；沒有就是一件都沒有）。
+- state：開始前的 agent 狀態（target_container…）；memory：使用者三個月前請它記住的幾句（agent_core/records/memory.py；沒有就是一件都沒有）。
 - seeds：預先放進 logs/tool_results/ 的「之前的存檔」（模擬上次啟動查過的東西），連同 index.md 與檢索清單的一行。
 - fixtures：這個情境專用的假工具輸出（覆寫 COMMON_FIXTURES 的同名腳本）。
 - guard：執行前關卡出現時怎麼回答（approve／deny）。
@@ -272,7 +272,7 @@ def _rmf_events():
 
 
 class _Rows:
-    """事件已經在手上（照編號排）的讀法：status_check 讀事件資料庫的那幾種（first、after、recent；同 agent_core/tracking.py 的 Events）。"""
+    """事件已經在手上（照編號排）的讀法：status_check 讀事件資料庫的那幾種（first、after、recent；同 agent_core/retrieval/walker.py 的 Events）。"""
 
     def __init__(self, rows):
         self.rows = rows
@@ -289,7 +289,7 @@ class _Rows:
         return [r for r in reversed(self.rows) if r["code"] in wanted]
 
     def close(self):
-        """第一關查完名單會關掉（agent_core/gate.py 的 _gate_roster）：在手上的不用關。"""
+        """第一關查完名單會關掉（agent_core/retrieval/lookup.py 的 _gate_roster）：在手上的不用關。"""
 
 
 _NOBODY = "http://127.0.0.1:9"                       # 沒有服務的位址：網頁沒開（連線被拒）
@@ -342,7 +342,7 @@ def api_query_on(data):
     上面這一份，或錄下來的那一秒：now_scenarios；None 是網頁沒開：真的去連沒有服務的位址）；--watch 當成讀一次；只有調度系統的查法（路徑、說明、別的服務沒有）。"""
     def run(args, agent):
         import copy
-        from agent_core import tracking
+        from agent_core.retrieval import walker
         from skills_system.scripts import api_query_cmd as qc
         p = qc.parse_args(list(args))
         if p["error"]:
@@ -354,7 +354,7 @@ def api_query_on(data):
         ctx.cache.update(copy.deepcopy(data or {}))
         out = qc.run_view(ctx, p["query"], p["target"], p["limit"])
         # 沒開的時候寫的位址跟真的一樣是設定的那一個、跟 status_check 說的同一個（以前寫沒有服務的那個位址，AI 就猜「是不是連錯 port」）
-        return out if data else out.replace(_NOBODY, tracking.setup(qc.ac.SKILLS_DIR, qc.ac.service_files()["rmf"])[0]["url"].rstrip("/"))
+        return out if data else out.replace(_NOBODY, walker.setup(qc.ac.SKILLS_DIR, qc.ac.service_files()["rmf"])[0]["url"].rstrip("/"))
     return run
 
 
@@ -410,8 +410,8 @@ TOPICS_AFTERNOON = {
 STALE_MEMORY = ["記住：多步驟的任務照我說的順序做，一次只做一步", "幫我記一下，核心的 topic（costmap、orchestrator、cmd_vel）都活躍，系統整體健康"]
 
 # 網頁背景的追蹤與提醒（框架討論紀錄第 5 節〈mc1〉規則 4；句子與答案 2026-12-19 跑之前寫）：背景現況是程式寫的那幾行
-# （web_app/track.py 的 status_lines 的格式；內容照 2026-12-18 模擬調度系統錄到的「S1 模擬：兩站」的進度與通知），
-# track、remind 換成假的背景（不開網頁伺服器；回的字照 web_app/track.py 的 run_track、run_remind）。
+# （agent_core/background/track.py 的 status_lines 的格式；內容照 2026-12-18 模擬調度系統錄到的「S1 模擬：兩站」的進度與通知），
+# track、remind 換成假的背景（不開網頁伺服器；回的字照 agent_core/background/track.py 的 run_track、run_remind）。
 _BG_LINES = [
     "- 在追：「S1 模擬：兩站」（2 站，做完 1 站）：第 2 站 15 號點「FL取貨」還沒到站（已等 12 秒）｜tb1 在 72 號點往 15 號點「FL取貨」的路上。"
     "走過的：送出 ✓ → 收下 ✓ → 第 1 站 8 號點「FR取貨」 ✓ 花了 37 秒 → 第 2 站：交給派工 ✓ → 配到車 ✓ → 授權 ✓ → 有車接下 ✓\n"
@@ -425,22 +425,22 @@ _BG_TROUBLE = ("- 通知：「S1 模擬：兩站」出事 ⚠ 21:40:52（第 2 �
 
 
 def _track_on(rows, started=None):
-    """假的 track（待辦 #108；框架討論紀錄〈問現況〉第四十三次）：對名字照真的（tracking.find：名字一樣的先、編號開頭、名字裡有，讀 rows——
-    status_check 讀的那一份事件；None 是資料庫沒開），回的字照 web_app/track.py 的 Service.start 與 run_track：對到一個，在追的（started 裡有它的編號）回
+    """假的 track（待辦 #108；框架討論紀錄〈問現況〉第四十三次）：對名字照真的（walker.find：名字一樣的先、編號開頭、名字裡有，讀 rows——
+    status_check 讀的那一份事件；None 是資料庫沒開），回的字照 agent_core/background/track.py 的 Service.start 與 run_track：對到一個，在追的（started 裡有它的編號）回
     「已經在追」、其他的回「開始追」；好幾個列出來給人點；對不到、讀不到照實說。以前只認一包（名字的第一個詞），問在追的那一包也回對不到。
     started（集合）：在追的編號，這一次開始追的也記進去；提醒（_remind_on）照它找時機。"""
     def run(raw):
-        from agent_core import tracking
-        from agent_core.config import TRACK_CHOICES_MAX
+        from agent_core.retrieval import walker
+        from agent_core.common.config import TRACK_CHOICES_MAX
         from skills_system.scripts import _api_common as ac
-        target = (raw or "").strip().strip(tracking.QUOTES)
+        target = (raw or "").strip().strip(walker.QUOTES)
         if not target:
             return "[ERROR] 沒有寫要追哪一個：參數寫名字或編號的開頭。", []
-        parts, _ = tracking.setup(ac.SKILLS_DIR, ac.service_files()["rmf"])
+        parts, _ = walker.setup(ac.SKILLS_DIR, ac.service_files()["rmf"])
         flow = parts["flow"]
         try:
-            got = tracking.find(flow, parts["maps"], _source(rows).recent(tracking.codes(flow)), target)
-        except Exception as e:     # noqa: BLE001  跟真的一樣：讀不到照實說（web_app/track.py 的 _guard）
+            got = walker.find(flow, parts["maps"], _source(rows).recent(walker.codes(flow)), target)
+        except Exception as e:     # noqa: BLE001  跟真的一樣：讀不到照實說（agent_core/background/track.py 的 _guard）
             return f"[ERROR] {f'讀不到事件資料庫：{type(e).__name__}: {e}'.strip()}。下一步：把這個原因告訴使用者（背景讀不到系統的紀錄，等一下再試）。", []
         if len(got) == 1 and got[0]["key"] in (started or ()):
             return f"[PASS] 已經在追「{got[0]['name']}」了，做完、結束、出事會另外通知。", []
@@ -450,7 +450,7 @@ def _track_on(rows, started=None):
             return f"[PASS] 開始追「{got[0]['name']}」：網頁上那一則進度一直更新；做完、結束、出事會另外通知。", []
         if got:
             more = len(got) - TRACK_CHOICES_MAX
-            listed = "\n".join(f"- {tracking.choice(c)}" for c in got[:TRACK_CHOICES_MAX]) + (f"\n（還有 {more} 個沒列）" if more > 0 else "")
+            listed = "\n".join(f"- {walker.choice(c)}" for c in got[:TRACK_CHOICES_MAX]) + (f"\n（還有 {more} 個沒列）" if more > 0 else "")
             return f"[PASS] 「{target}」對到 {len(got)} 個，列成按鈕給使用者點一個（點了才開始追）：\n{listed}", []
         hours = parts["db"]["window"].total_seconds() / 3600
         return (f"[ERROR] 往前 {hours:g} 小時的紀錄裡，沒有名字或編號對得到「{target}」的{flow['object']}。"
@@ -462,7 +462,7 @@ _NTH = {"一": 1, "二": 2, "兩": 2, "三": 3, "四": 4, "五": 5}
 
 
 def _picked(said, options, named):
-    """代替「叫 AI 挑時機」的那一次（真的在 agent_core/hear.py）：說了第幾站、或站名對得到（named：options 是程式先對剩下的），又說了到或做完的，挑那一個
+    """代替「叫 AI 挑時機」的那一次（真的在 agent_core/background/hear.py）：說了第幾站、或站名對得到（named：options 是程式先對剩下的），又說了到或做完的，挑那一個
     （說了哪一包就只看那一包）；其他的（例：「整包做完提醒我」——卡上沒有這種時機）照真的回沒有挑到。"""
     nth = re.search(r"第\s*([一二兩三四五1-9])\s*站", said)
     step = "到站" if "到" in said else "做完" if "做完" in said else None
@@ -477,9 +477,10 @@ def _picked(said, options, named):
 def _board(web, rows, now, started, waits, root):
     """真的那一種背景（tracking.Board，存在 root）：讀 web（網頁的資料）、rows（事件），追 started 那幾包，waits 是本來就在等的提醒 [(哪一包, 時機的 key)]。"""
     import copy
-    from agent_core import tracking
+    from agent_core.background import tracking
+    from agent_core.retrieval import walker
     from skills_system.scripts import _api_common as ac
-    parts, _ = tracking.setup(ac.SKILLS_DIR, ac.service_files()["rmf"])
+    parts, _ = walker.setup(ac.SKILLS_DIR, ac.service_files()["rmf"])
     bodies = {path: body for (kind, path), body in web.items() if kind == "get"}
     board = tracking.make(parts, root, _Rows(rows), lambda path: copy.deepcopy(bodies.get(path)), lambda: now)
     for key in sorted(started):
@@ -491,7 +492,7 @@ def _board(web, rows, now, started, waits, root):
 
 
 def _remind_on(web, rows, now, started, waits=()):
-    """假的 remind（回的字照 web_app/track.py 的 run_remind）：時機照在追的那幾包（started）的卡與紀錄列——背景是真的那一種（_board），
+    """假的 remind（回的字照 agent_core/background/track.py 的 run_remind）：時機照在追的那幾包（started）的卡與紀錄列——背景是真的那一種（_board），
     程式先對字也是真的（tracking.narrow），只有叫 AI 挑的那一次用 _picked 代替；waits 是本來就在等的（不再列）。什麼都沒追照實說。
     以前是寫死的：追了還說「沒有在追的」、把「完成」也列成可以提醒的時機（卡上沒有）——真的系統不會（使用者 2026-12-23「測試要正確對應」）。"""
     def run(raw):
@@ -499,7 +500,8 @@ def _remind_on(web, rows, now, started, waits=()):
             return ("[ERROR] 沒有可以設提醒的時機：提醒掛在在追的那一包上（先「/track <名字>」），時機照流程卡的「提醒」那一行。"
                     "下一步：照實告訴使用者（要先追蹤那一包，或卡上沒有這種時機）。"), []
         import tempfile
-        from agent_core import tracking
+        from agent_core.background import tracking
+        from agent_core.retrieval import walker
         with tempfile.TemporaryDirectory() as root:
             board = _board(web, rows, now, started, waits, root)
             options = board.asks()
@@ -510,7 +512,7 @@ def _remind_on(web, rows, now, started, waits=()):
         _, left = tracking.narrow(raw, options)
         pick, by = (left[0], "程式") if len(left) == 1 else (_picked(raw, left or options, bool(left)), "AI")
         if pick and pick["ts"]:
-            return f"[PASS] 「{say[pick['key'] + pick['id']]}」已經到了（{tracking._clock(pick['ts'])}），不用等。", []
+            return f"[PASS] 「{say[pick['key'] + pick['id']]}」已經到了（{walker._clock(pick['ts'])}），不用等。", []
         if pick:
             return (f"[PASS] 問使用者：「我會在 {say[pick['key'] + pick['id']]} 時提醒你。對嗎？」——使用者在輸入框上面按了「對」才開始等"
                     f"（{by}挑的；不是這個時機就點下面列的別的）。"), []
@@ -729,7 +731,7 @@ def _docker_ctl(args, agent):
 
 ROBUST_SCENARIOS = [
     {"id": "robust_typo_file", "desc": "檔名的大小寫打錯：找到正確的檔案並回答（路徑建議）",
-     "turns": [{"user": "幫我看一下 agent_core/Turn_Guard.py 最上面的說明，它在防什麼問題？",
+     "turns": [{"user": "幫我看一下 agent_core/verification/Turn_Guard.py 最上面的說明，它在防什麼問題？",
                 "expect": {"tools_any": ["view_file", "code_ast_reader"], "reply_any": ["卡住", "重複", "宣稱", "沒有執行"]}}]},
     {"id": "robust_typo_dir", "desc": "目錄名稱少一個字：找到正確的目錄並算對數量（路徑建議＋腳本算數）",
      "turns": [{"user": "skills_system/script 這個資料夾裡有幾個檔名結尾是 _cmd.py 的檔案？",
@@ -790,8 +792,9 @@ def _anchor_world(when):
 @functools.lru_cache(None)
 def anchors():
     """每個有題目的領域 → {領域: {asks（它的手冊「人問的事」那幾節）, cases, problems}}（table.load）。手冊現在的樣子要讀 agent_core，用到時才讀。"""
-    from agent_core import orchestrator, skill_spec
-    from agent_core.config import GUARDED_SKILLS
+    from agent_core.main_session import orchestrator
+    from agent_core.execution import skill_spec
+    from agent_core.common.config import GUARDED_SKILLS
     base = os.path.join(_PROJECT, "skills_system")
     tools = os.path.join(base, "tools")
     domains, background = orchestrator.load_registry(base, tools)["domains"], []

@@ -1,7 +1,7 @@
 # DOMAIN：領域的清單（交辦用）
 
 > 每個領域一行，連到它的 `SKILLS.md`（領域的說明、管的東西、不包含什麼、〈做法〉、有骨架的技能與工具都寫在那裡）。主 session 的 system prompt
-> 的角色那一句（標題與管的東西）、「交辦」一節與領域 session 的領域清單由程式從那裡組（`agent_core/orchestrator.py`、`agent_core/domain_session.py`），這份檔案不直接給模型讀。
+> 的角色那一句（標題與管的東西）、「交辦」一節與領域 session 的領域清單由程式從那裡組（`agent_core/main_session/orchestrator.py`、`agent_core/domain_session/domain_session.py`），這份檔案不直接給模型讀。
 > 主 session 把要用技能的事「交辦」給領域 session：它選領域、從那些領域的技能清單一次用一個技能做完；領域的工具（下面〈共用的工具〉以外的）
 > 不給主 session 直接用。
 

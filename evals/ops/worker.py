@@ -23,10 +23,10 @@ def main():
     sc_path, out_path = sys.argv[1], sys.argv[2]
     with open(sc_path, encoding="utf-8") as f:
         sc = json.load(f)
-    from agent_core.agent import SkillAgent
-    from agent_core.protocol import action_text, program_message, tool_result_message
+    from agent_core.main_session.agent import SkillAgent
+    from agent_core.common.protocol import action_text, program_message, tool_result_message
     from evals import domain_calls
-    from agent_core.turn import _content_for_context, after_turn_compression
+    from agent_core.common.turn import _content_for_context, after_turn_compression
 
     agent = SkillAgent(model=os.environ.get("EVAL_MODEL", "gemma4:26b"))
     agent.reset_conversation()
@@ -47,7 +47,7 @@ def main():
     for spec in sc.get("turns") or []:
         t0 = time.time()
         perf_before = len(all_perf)
-        decision = agent.start_turn(spec["user"])                # 第一關（agent_core/gate.py，〈role〉）：跟 CLI／Web 一樣
+        decision = agent.start_turn(spec["user"])                # 第一關（agent_core/main_session/gate.py，〈role〉）：跟 CLI／Web 一樣
         turn = {"user": spec["user"], "steps": [], "tool_calls": [], "guards": 0, "hit_step_limit": False, "gate": domain_calls.gate(decision)}
         for _ in range(MAX_STEPS):
             if domain_calls.gate_stops(decision):                   # 列了按鈕（等人按）或程式照做了：這一回合不叫主模型
@@ -105,7 +105,7 @@ def main():
         else:
             turn["hit_step_limit"] = True
         after_turn_compression(agent, False, lambda text: turn.setdefault("notices", []).append(text))
-        turn["unwritten"] = agent.unwritten()                   # 使用者要寫的檔案、回合結束時本機還沒有的（agent_core/turn_guard.py）
+        turn["unwritten"] = agent.unwritten()                   # 使用者要寫的檔案、回合結束時本機還沒有的（agent_core/verification/turn_guard.py）
         perf = all_perf[perf_before:]
         turn["main_calls"] = sum(1 for p in perf if p["kind"] == "main")
         turn["side_calls"] = sum(1 for p in perf if p["kind"] != "main")

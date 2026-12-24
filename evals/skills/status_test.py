@@ -119,7 +119,7 @@ def t_no_schedule():
 
 
 class _Events:
-    """假的事件資料庫（tracking.Events 那幾種讀法）。"""
+    """假的事件資料庫（walker.Events 那幾種讀法）。"""
 
     def __init__(self, rows):
         self.rows = rows
@@ -138,7 +138,7 @@ class _Events:
 
 def t_pass():
     """換成假的技能書（假的第二個系統：倉庫的訂單，evals/domain/wms_world.py）、網頁與事件（同一個行程）：車、訂單、好幾張、對不到的寫法；
-    服務、對象、網頁、事件、時間照參數與給的讀法走到 agent_core/status.py"""
+    服務、對象、網頁、事件、時間照參數與給的讀法走到 agent_core/retrieval/status.py"""
     if PROJECT not in sys.path:
         sys.path.insert(0, PROJECT)
     from evals.domain import wms_world

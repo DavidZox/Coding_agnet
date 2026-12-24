@@ -1,6 +1,6 @@
 """status_check：人問一台車現在在哪、一個工作（例：工作包）走到哪、一個站現在能不能用——程式對名字：是即時狀態裡的車，寫那一台的一句話（對象寫「全部」是每一台各一句）；
 是地圖上的點，先寫能不能用、再寫誰停著、留給誰、誰在排隊（對象寫「全部的站」是有事的每一個各一句，空著的列名字；「站」是流程卡〈一輪〉叫的）；
-對到流程卡的對象，從它的第一筆讀到現在、照卡走一次，寫進度那一行（agent_core/status.py；框架討論紀錄〈問現況〉）。只讀：網頁只用 GET、資料庫的連線唯讀，
+對到流程卡的對象，從它的第一筆讀到現在、照卡走一次，寫進度那一行（agent_core/retrieval/status.py；框架討論紀錄〈問現況〉）。只讀：網頁只用 GET、資料庫的連線唯讀，
 不改系統。讀法照服務的說明檔（<服務>.service.json 的 url、places、events_db、track）；流程卡、地圖、
 字典跟它放在同一個領域的資料夾（那個目錄可以用環境變數 API_SKILLS_DIR 換）。網頁一個路由最多等 HTTP_TIMEOUT_SECONDS 秒；資料庫要用的時候才連，連線最多等 PGCONNECT_TIMEOUT 秒、每個查詢最多 STATEMENT_MS 毫秒
 （環境變數有設照環境變數）。"""
@@ -16,7 +16,7 @@ for _path in (_HERE, _PROJECT_ROOT):            # 當成模組 import 時（測�
     if _path not in sys.path:
         sys.path.insert(0, _path)
 import _api_common as ac  # noqa: E402  說明檔在哪裡、網頁的逾時（跟 api_query 同一個）
-from agent_core import status, tracking  # noqa: E402
+from agent_core.retrieval import status, walker  # noqa: E402
 
 CONNECT_SEC = "10"
 STATEMENT_MS = "10000"
@@ -65,7 +65,7 @@ def main(argv, source=None, get=None, now=None):
     if p["error"]:
         return p["error"]
     path = ac.service_files().get(p["service"])
-    parts, problems = tracking.setup(ac.SKILLS_DIR, path) if path else (None, [])
+    parts, problems = walker.setup(ac.SKILLS_DIR, path) if path else (None, [])
     if parts is None:
         why = (f"說明檔的追蹤讀法寫錯了：{'；'.join(problems)}" if problems else
                "說明檔沒有追蹤的讀法（track）" if path else "沒有登記這個服務")
@@ -75,7 +75,7 @@ def main(argv, source=None, get=None, now=None):
     if own:
         os.environ.setdefault("PGCONNECT_TIMEOUT", CONNECT_SEC)
         os.environ.setdefault("PGOPTIONS", f"-c statement_timeout={STATEMENT_MS}")
-        source = tracking.Source(parts["db"])
+        source = walker.Source(parts["db"])
     try:
         return status.ask(parts, p["who"], source, get or web(parts["url"]), time.time() if now is None else now)["text"]
     finally:

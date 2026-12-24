@@ -1,4 +1,4 @@
-照領域手冊「人問的事」那一部分做時，領域 session 看到的字（agent_core/domain_session.py 的 _book；內容在 skills_system/<領域>/HANDBOOK.md，讀法 agent_core/handbook.py；框架討論紀錄〈領域手冊〉第二部分）。兩次都很短，各自一份 system：
+照領域手冊「人問的事」那一部分做時，領域 session 看到的字（agent_core/domain_session/domain_session.py 的 _book；內容在 skills_system/<領域>/HANDBOOK.md，讀法 agent_core/domain_session/handbook.py；框架討論紀錄〈領域手冊〉第二部分）。兩次都很短，各自一份 system：
 1. 挑（pick_system、pick）：每一項問的是哪一個東西、是手冊的哪一件事。目錄（menu_line、menu_none）只列跟這一句的名字有關的節，名字是什麼（name_line）、哪幾個字是手冊哪一節的說法（say_line）寫在前面；回的不能用再問一次（pick_again）。
    挑了「手冊沒有」的、手冊寫了要自己查的、問的東西手冊沒有管的（程式核對，handbook.fits），照原來的方式做（session.md）；請它做的事話裡沒有要求的，程式不做（handbook.wanted）。
    照手冊查了卻沒拿到（讀不到、連不到）的，做過的那一步留在對話裡，告訴它改照技能清單自己查（opened）。

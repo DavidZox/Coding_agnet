@@ -509,7 +509,7 @@ def t_receipt_main():
 def t_spec_matches_receipts():
     """規格的 parameters（必填的一定寫 fetch 或 ask）與 receipt 跟腳本寫的收據一致；載入給模型時拿掉這兩個欄位"""
     sys.path.insert(0, PROJECT)
-    from agent_core import skill_spec
+    from agent_core.execution import skill_spec
     if not SEEN:
         raise Skip("這一組的其他情境沒有跑（單獨跑這一個情境沒有收據可以核對）")
     for skill in V1:
@@ -549,7 +549,7 @@ def t_parse_args_contract():
     設計筆記 2.68）只有五個清單型的技能、值是 true、載入給模型時拿掉"""
     import importlib
     sys.path.insert(0, PROJECT)
-    from agent_core import skill_spec
+    from agent_core.execution import skill_spec
     ok_args = {"search_text": ["x", "."], "find_file": ["x", "."], "list_dir": ["."], "view_file": ["a.txt"],
                "code_ast_reader": ["a.py", "--refs", "x"], "result_list": [], "result_grep": ["latest", "x"], "result_view": ["latest"],
                "code_defs": ["."]}

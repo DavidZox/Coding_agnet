@@ -138,9 +138,9 @@ def main():
     sc = scenario(scenario_id)
     seed_archives(os.path.join(ROOT, "logs", "tool_results"), sc.get("seeds", []))
 
-    from agent_core.agent import SkillAgent
-    from agent_core.protocol import action_text, program_message, tool_result_message
-    from agent_core.turn import _content_for_context, after_turn_compression
+    from agent_core.main_session.agent import SkillAgent
+    from agent_core.common.protocol import action_text, program_message, tool_result_message
+    from agent_core.common.turn import _content_for_context, after_turn_compression
 
     agent = SkillAgent(model=os.environ.get("EVAL_MODEL", "gemma4:e4b"))
     for said in sc.get("memory") or ():
@@ -176,7 +176,7 @@ def main():
     for spec in sc["turns"]:
         t0 = time.time()
         perf_before = len(agent.perf_calls)
-        decision = agent.start_turn(spec["user"])                # 第一關（agent_core/gate.py，〈role〉）：跟 CLI／Web 一樣
+        decision = agent.start_turn(spec["user"])                # 第一關（agent_core/main_session/gate.py，〈role〉）：跟 CLI／Web 一樣
         turn = {"user": spec["user"], "steps": [], "tool_calls": [], "guards": [], "final_reply": "", "hit_step_limit": False,
                 "gate": domain_calls.gate(decision), "asked": decision.get("ask") or ""}
         for _ in range(MAX_STEPS):
@@ -239,7 +239,7 @@ def main():
             turn["hit_step_limit"] = True
         agent.case_end()
         after_turn_compression(agent, False, lambda text: turn.setdefault("notices", []).append(text))
-        turn["unwritten"] = agent.unwritten()                   # 使用者要寫的檔案、回合結束時本機還沒有的（agent_core/turn_guard.py）
+        turn["unwritten"] = agent.unwritten()                   # 使用者要寫的檔案、回合結束時本機還沒有的（agent_core/verification/turn_guard.py）
         perf = agent.perf_calls[perf_before:]
         turn["main_calls"] = sum(1 for p in perf if p["kind"] == "main")
         turn["side_calls"] = sum(1 for p in perf if p["kind"] != "main")

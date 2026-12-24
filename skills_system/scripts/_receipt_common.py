@@ -1,6 +1,6 @@
 """收據：腳本另外寫一份給程式讀的結構化結果；給模型的文字照舊印在標準輸出，一個字都不變。
 
-harness 執行腳本時用環境變數 AGENT_RECEIPT_PATH 指定收據寫到哪個檔案（agent_core/dispatch.py 的 _exec_script）；沒有設定就不寫，
+harness 執行腳本時用環境變數 AGENT_RECEIPT_PATH 指定收據寫到哪個檔案（agent_core/execution/dispatch.py 的 _exec_script）；沒有設定就不寫，
 直接在終端機跑腳本跟以前一樣。腳本的 execute(argv) 回傳給模型的文字，另外：
 - 錯誤的出口：`return fail(text, "args")`（text 是 _path_common.resolve 這類共用層回的 ToolError 時，種類可以省略）；
 - 成功的出口：`result("pass" 或 "empty", counts={...}, items=[...], truncated=..., 其他欄位)`，再回傳文字；

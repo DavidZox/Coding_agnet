@@ -290,15 +290,15 @@ def snippet(s, x, y, w, h, snip, size=8.5, title=None):
 
 
 CHAPTERS = [
-    ("ch0", "第 0 章", "一張圖看全部", "有哪些部分、各做什麼、在哪個檔案；程式框架與所有文件的連結圖；AI 在哪裡出手", True),
+    ("ch0", "第 0 章", "一張圖看全部", "系統框架：九個模組（像機器人的感知、規劃、控制）、一個模組一個資料夾；通用的五步；程式框架與所有文件的連結圖", True),
     ("ch1", "第 1 章", "走一次「有人問」", "一句「S1 到哪了？」從對話框進來：先查名字、挑手冊的一節、程式照做、AI 說一兩句，回到人", bool(D.get("ask"))),
-    ("ch2", "第 2 章", "走一次「背景等」", "設提醒走一次（說「第二站到了跟我說」）；追蹤的每一步先看 docs/調度系統剪報/", bool(D.get("talk"))),
+    ("ch2", "第 2 章", "走一次「背景等」", "背景監看：設提醒走一次（說「第二站到了跟我說」）；追蹤的每一步先看 docs/調度系統剪報/", bool(D.get("talk"))),
     ("ch3", "第 3 章", "走一次「系統推來」", "排查手冊 → 資料地圖 → 建議（寫好、還沒接上網頁；接上之後補）", False),
     ("ch4", "第 4 章", "資料：程式以外的文件", "手冊、知識拓樸、流程卡、事件字典、讀法檔、技能說明：各是什麼、誰讀、怎麼長", True),
-    ("ch5", "第 5 章", "存檔與回憶", "一句話一份、👍／👎；#編號、收據、壓縮與回顧之後補", bool(D.get("talk"))),
-    ("ch6", "第 6 章", "守門", "確認關卡、程式核對、測試與完整性檢查", False),
+    ("ch5", "第 5 章", "紀錄與記憶", "一句話一份、👍／👎；#編號、收據、壓縮與回顧之後補", bool(D.get("talk"))),
+    ("ch6", "第 6 章", "守門", "技能的確認關卡、核對、測試與完整性檢查", False),
     ("ch7", "第 7 章", "怎麼長大", "加一個技能、一節手冊、一張卡、一個領域，各動哪些資料；之後的背景排隊", False),
-    ("ch8", "第 8 章", "看圖（保留的技能）", "切塊放大走一次、量到的數字、地圖；用最新的調度系統再看一次（提案）；之後的用法", bool(D.get("vision"))),
+    ("ch8", "第 8 章", "看圖（保留的技能）", "技能裡凍結的一塊：切塊放大走一次、量到的數字、地圖；用最新的調度系統再看一次（提案）；之後的用法", bool(D.get("vision"))),
 ]
 
 # =========================== 投影片 ===========================
@@ -351,18 +351,21 @@ text(s, 7.0, y + 1.6, 6.0, 0.75, [[("業界對照：", {"size": 10, "bold": True
 
 # ---------------------------------------------------------------- 第 0 章
 section_mark("第 0 章　一張圖看全部")
-divider("第 0 章　一張圖看全部", ["通用的框架：不管從哪裡進來，都走同樣五步", "最新架構：一句話從頭到尾，哪一步看哪一本手冊；網頁；做到哪、接下來", "有哪些部分、各做什麼、在哪個檔案",
+divider("第 0 章　一張圖看全部", ["系統框架：像機器人一樣分層，九個模組；每一個模組的程式與內容在哪；出了問題照順序一層一層看；一個模組一個資料夾",
+                                "通用的框架：不管從哪裡進來，都走同樣五步", "最新架構：一句話從頭到尾，哪一步看哪一本手冊；網頁；做到哪、接下來", "有哪些部分、各做什麼、在哪個模組",
                                 "程式框架與所有文件：誰叫誰、誰讀哪一份、誰寫哪裡", "AI 在哪裡出手、程式怎麼收；為什麼這樣分"], key="ch0")
 
+import frame_slides  # noqa: E402  系統框架那四張（同一個資料夾；借用這裡的小工具）
 import five_slides  # noqa: E402  通用的五步、最新架構那四張（同一個資料夾；借用這裡的小工具）
 import peer_slides  # noqa: E402  業界對照（docs/參考資料/refs.py）：放在講同一件事的那一張後面，最後一節是一覽與參考資料
-five_slides.slides(globals(), D["five"])
 peer_slides.load(sys.modules[__name__])
+frame_slides.slides(globals(), D["frame"], D.get("ask"))
+peer_slides.slide("framework")
+five_slides.slides(globals(), D["five"])
 peer_slides.slide("grow")
 peer_slides.slide("memory")
 peer_slides.slide("lookup")
 
-s = content("整個 harness：前景回答人、背景替人等、都存檔", sub="（一塊一個方框；顏色是誰做的；虛線＝寫好、還沒接上網頁；兩邊讀同一份資料）")
 PART = {p["name"]: p for p in D["parts"]}
 
 
@@ -373,42 +376,6 @@ def box(s, x, y, w, h, name, say, who, dash=False, size=10.5):
     return c
 
 
-chip(s, 0.35, 1.55, 1.25, 0.4, "人", ACTC["人"], 11)
-box(s, 0.35, 2.05, 1.25, 1.0, "網頁", "對話、執行過程；一次一句", "程式")
-text(s, 1.75, 1.45, 9.4, 0.3, [[("前景：有人問（一次一句；AI 回答時下一句要等）", {"size": 10.5, "bold": True, "color": T.TEXT_2})]], margin=0.02, check=False)
-fx = [("主對話＋第一關", "先查名字、挑一種", "AI"), ("交辦", "交辦單由程式寫", "程式"), ("領域 session", "挑手冊的一節；沒有才自己選技能", "AI"),
-      ("技能", "程式照手冊填名字、執行", "程式"), ("回答與核對", "AI 一兩句，程式對原文", "程式＋AI")]
-for k, (n, say, who) in enumerate(fx):
-    x = 1.75 + k * 1.9
-    box(s, x, 1.8, 1.7, 0.95, n, say, who)
-    if k:
-        arrow(s, x - 0.2, 2.27, x, 2.27)
-arrow(s, 1.6, 2.4, 1.75, 2.27)
-box(s, 1.75 + 3 * 1.9, 2.9, 1.7, 0.6, "提煉", "太長時分段摘", "AI")
-arrow(s, 1.75 + 3 * 1.9 + 0.85, 2.75, 1.75 + 3 * 1.9 + 0.85, 2.9)
-arrow(s, 1.75 + 4 * 1.9 + 0.3, 2.75, 1.75 + 0.6, 2.75, dash=True)
-text(s, 2.4, 2.95, 5.0, 0.3, [[("照手冊的直接回給人；自己查的，報告交回主對話再回答", {"size": 8.5, "color": T.TEXT_2})]], margin=0.0, check=False)
-text(s, 1.75, 3.65, 9.4, 0.3, [[("背景：替人等（程式每秒讀；通知另外一則，不打斷對話）", {"size": 10.5, "bold": True, "color": T.TEXT_2})]], margin=0.02, check=False)
-bx = [("追蹤", "照流程卡等一個工作包", "程式", False), ("狀態記憶", "每台車最新的一句", "程式", False),
-      ("提醒", "時機到了另外說；用說的才叫 AI", "程式＋AI", False), ("推來的事件", "照手冊查、給建議", "程式＋AI", True)]
-for k, (n, say, who, dash) in enumerate(bx):
-    box(s, 1.75 + k * 2.37, 3.95, 2.17, 0.85, n, say, who, dash)
-box(s, 11.45, 1.8, 1.55, 3.0, "調度系統", "網頁 API：資源監控、排程、拓樸\n\n事件資料庫\n\n（只讀）", "系統", size=11)
-arrow(s, 1.75 + 3 * 1.9 + 0.85, 1.8, 1.75 + 3 * 1.9 + 0.85, 1.7, color=T.ACCENT_5)
-arrow(s, 1.75 + 3 * 1.9 + 0.85, 1.7, 11.45, 1.7, color=T.ACCENT_5)
-text(s, 9.6, 1.47, 1.8, 0.24, [[("技能讀（唯讀）", {"size": 8, "color": T.TEXT_2})]], margin=0, check=False)
-arrow(s, 1.75 + 3 * 2.37 + 2.17, 4.37, 11.45, 4.37)
-text(s, 0.35, 5.0, 12.65, 0.28, [[("資料（不是程式；紫色）：每一塊照它做，換系統換的是這些", {"size": 10, "bold": True, "color": T.ACCENT_4})]], margin=0.02, check=False)
-dx = ["對話手冊", "領域清單與技能說明", "讀法檔", "事件字典", "資料地圖（知識拓樸）", "流程卡", "領域手冊"]
-for k, n in enumerate(dx):
-    c = chip(s, 0.35 + k * 1.81, 5.3, 1.72, 0.42, n, ACTC["資料"], 9)
-    LINKS.append((c, ("data", k)))
-text(s, 0.35, 5.85, 12.65, 0.28, [[("存檔與回憶（綠色）：每一步都留下來", {"size": 10, "bold": True, "color": T.ACCENT_3})]], margin=0.02, check=False)
-for k, (n, say) in enumerate((("#編號存檔", "每一次的結果全文；有收據另存"), ("工作的資料夾", "logs/<種類>_jobs：每一次 AI 的呼叫"),
-                              ("一句話一份", "每一句串成一行；👍／👎"), ("壓縮與摘要", "對話太長時摘要，原話另存"), ("回顧", "之後照 #編號讀回、搜"))):
-    text(s, 0.35 + k * 2.55, 6.15, 2.45, 0.62, [[(n, {"size": 10, "bold": True, "color": T.ACCENT_3})], [(say, {"size": 8.5})]],
-         fill=T.ACCENT_3, tint=0.88, anchor=MSO_ANCHOR.MIDDLE, check=False)
-
 BACK = [p["name"] for p in D["parts"] if p["lane"] == "背景"]
 PAGES = (("每一塊做什麼、在哪裡（一）：網頁、主 session、交辦", ["網頁", "第一關", "主對話（主 session）", "交辦", "領域 session"]),
          ("每一塊做什麼、在哪裡（二）：技能、核對、存檔", ["技能", "問車在哪、工作走到哪", "提煉", "回報與核對", "存檔與回憶", "一句話一份"]),
@@ -416,15 +383,17 @@ PAGES = (("每一塊做什麼、在哪裡（一）：網頁、主 session、交�
 if sorted(n for _, ns in PAGES for n in ns) != sorted(PART):
     sys.exit("[ERROR] deck_data.py 的 parts() 變了：build_deck.py 的 PAGES 要給每一塊一頁")
 for title, names in PAGES:
-    s = content(title, sub="誰判斷：程式／AI；程式的位置是現在的檔案:行號（重產時現找）")
-    rows = [["部分", "做什麼", "誰判斷", "程式在哪", "讀的資料"]]
+    s = content(title, sub="誰判斷：程式／AI；模組照程式的位置（第 0 章〈系統框架〉）；程式的位置是現在的檔案:行號（重產時現找）")
+    rows = [["部分", "模組", "做什麼", "誰判斷", "程式在哪", "讀的資料"]]
     fills = {}
     for p in [PART[n] for n in names]:
-        fills[(len(rows), 2)] = (ACTC[p["who"]], 0.8)
-        rows.append([[(p["name"], {"bold": True})], p["what"], [(p["who"], {"bold": True, "color": ACTC[p["who"]]})],
-                     [(f"{r}　{say}\n" if k < len(p["refs"]) - 1 else f"{r}　{say}", {"size": 8, "color": T.ACCENT_1}) for k, (r, say) in enumerate(p["refs"])],
+        fills[(len(rows), 3)] = (ACTC[p["who"]], 0.8)
+        fills[(len(rows), 1)] = (T.ACCENT_1, 0.9)
+        rows.append([[(p["name"], {"bold": True})], [("、".join(p["mods"]), {"size": 8.5, "bold": True, "color": T.ACCENT_1})], p["what"],
+                     [(p["who"], {"bold": True, "color": ACTC[p["who"]]})],
+                     [(f"{r.replace('agent_core/', '', 1)}　{say}" + ("\n" if k < len(p["refs"]) - 1 else ""), {"size": 8, "color": T.ACCENT_1}) for k, (r, say) in enumerate(p["refs"])],
                      [("\n".join(p["data"]) or "—", {"size": 8, "color": T.ACCENT_4})]])
-    tb = table(s, 0.4, 1.45, 12.5, rows, [1.7, 4.2, 1.0, 3.6, 2.0], size=9.5, h_row=min(0.62, 5.55 / len(rows)), fills=fills)
+    tb = table(s, 0.4, 1.45, 12.5, rows, [1.45, 1.05, 3.6, 0.85, 3.6, 1.95], size=9.5, h_row=min(0.62, 5.55 / len(rows)), fills=fills)
     tb.table.rows[0].height = Inches(0.32)
     if names == BACK:
         text(s, 0.4, 5.0, 12.5, 1.1, [[("背景跟前景分開：", {"size": 11, "bold": True}),
@@ -454,8 +423,8 @@ def lines_of(refs):
 
 # 一張圖：上＝人看的文件、中＝程式框架（一組一格；左邊是調度系統）、下＝程式讀的文件與存檔。位置照組的 key 排（新的組沒有位置就停）；
 # 線照 framework.py 算的：黑＝誰叫誰（每一條都畫，畫不出來就停）、紫／綠＝這一層讀／寫那一包（每一份誰讀寫在框裡）、灰虛線＝寫哪一塊。
-POS = {"web": (0, 0), "main": (1, 0), "task": (2, 0), "skill": (3, 0), "extract": (4, 0), "base": (5, 0),
-       "track": (0, 1), "pushed": (1, 1), "check": (2, 1), "archive": (3, 1), "vision": (4, 1), "evals": (5, 1)}
+POS = {"interface": (0, 0), "main": (1, 0), "domain": (2, 0), "skill": (3, 0), "common": (5, 0),
+       "retrieval": (0, 1), "background": (1, 1), "check": (2, 1), "records": (3, 1), "vision": (4, 1), "evals": (5, 1)}
 H_ORDER = ["h_source", "h_now", "h_entry", "h_plan", "h_why", "h_todo", "h_decks"]
 PKGS = [("系統的知識", "skills_system/；換一套系統，換的是這些", T.ACCENT_4, 0.88, 2.9, 2),
         ("技能說明", "skills_system/", T.ACCENT_4, 0.94, 2.55, 2), ("給 AI 的字", "prompts/；改字不用改程式", T.ACCENT_2, 0.9, 4.1, 3)]
@@ -577,12 +546,12 @@ for e in F["explains"]:
         skipped.append(e)
 # 中：程式框架與左邊的調度系統
 rect(s, 1.62, Y2, W - 0.3 - 1.62, H2, T.ACCENT_1, 0.95)
-text(s, 7.6, Y2 + 0.02, W - 0.3 - 7.7, 0.2, [[("程式框架（藍＝程式判斷、橘＝AI 判斷、淺橘＝程式為主；虛線＝寫好、還沒接上網頁）",
+text(s, 7.6, Y2 + 0.02, W - 0.3 - 7.7, 0.2, [[("程式框架：九個模組＋看圖、評測（藍＝程式、橘＝AI、淺橘＝程式為主）",
                                                {"size": 8, "bold": True, "color": T.ACCENT_1})]], margin=0, align=PP_ALIGN.RIGHT, check=False)
 box(s, SYS_L, Y2, SYS_R - SYS_L, H2, "調度系統", "網頁 API、事件資料庫\n\n只讀，一個檔都不改", "系統", size=9.5)
 for g in F["code"]:
     c, r = POS[g["key"]]
-    n = len([f for f in g["files"] if f.endswith(".py")])
+    n = len([f for f in g["files"] if f.endswith(".py") and not f.endswith("__init__.py")])
     box(s, gx(c), gy(r), BW, BH, g["name"], f"{g['say']}\n{n} 支程式", g["who"], dash=not g["wired"], size=9)
 for f in F["flows"]:
     flow(s, f["a"], f["b"], f["say"])
@@ -620,8 +589,8 @@ label(s, x + w / 2 + 0.06, Y2 + H2 + 0.05, 1.5, "寫", color=T.ACCENT_3)
 if skipped:
     WARN.append("〈程式框架與所有文件〉沒畫的灰虛線（表上有）：" + "、".join(f"{e['from']}→{e['to']}" for e in skipped))
 
-s = content("程式框架：每一組的檔案、叫誰（黑線）、寫哪裡（綠線）", sub="叫誰、寫哪裡後面是那一行（檔案:行號）；「設定與讀字」大家都用、「評測與守門」測全部，不畫線")
-rows = [["組", "誰判斷", "檔案", "叫誰（黑線）", "寫的存檔（綠線）"]]
+s = content("程式框架：每一個模組的檔案、叫誰（黑線）、寫哪裡（綠線）", sub="叫誰、寫哪裡後面是那一行（檔案:行號）；「設定與共用」大家都用、「評測與守門」測全部，不畫線")
+rows = [["模組", "誰判斷", "檔案", "叫誰（黑線）", "寫的存檔（綠線）"]]
 fills = {}
 for g in F["code"]:
     fills[(len(rows), 1)] = (ACTC[g["who"]], 0.8)
@@ -629,10 +598,10 @@ for g in F["code"]:
     writes = [w for w in F["writes"] if w["from"] == g["key"]]
     call_runs, write_runs = [], []
     for k, f in enumerate(calls):
-        call_runs += [(f"{GN[f['b']]}：{f['say']}　", {"size": 7.5}), (f["ref"] + ("\n" if k < len(calls) - 1 else ""), {"size": 7, "color": T.ACCENT_1})]
+        call_runs += [(f"{GN[f['b']]}：{f['say']}　", {"size": 7.5}), (f["ref"].replace("agent_core/", "", 1) + ("\n" if k < len(calls) - 1 else ""), {"size": 7, "color": T.ACCENT_1})]
     for k, w in enumerate(writes):
         write_runs += [(w["what"].split("：")[0] + "　", {"size": 7.5}),
-                       (f"{w['by']}:{w['line']}" + ("\n" if k < len(writes) - 1 else ""), {"size": 7, "color": T.ACCENT_1})]
+                       (f"{w['by'].replace('agent_core/', '', 1)}:{w['line']}" + ("\n" if k < len(writes) - 1 else ""), {"size": 7, "color": T.ACCENT_1})]
     rows.append([[(g["name"], {"bold": True, "size": 8.5})], [(g["who"], {"bold": True, "color": ACTC[g["who"]], "size": 8})], [(brk(g["text"]), {"size": 7.5})],
                  call_runs or [("—", {"size": 7.5})], write_runs or [("—", {"size": 7.5})]])
 table(s, 0.4, 1.42, 12.5, rows, [1.3, 0.6, 3.75, 4.25, 2.6], size=8, h_row=0.28, fills=fills)

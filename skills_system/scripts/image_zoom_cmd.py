@@ -185,7 +185,7 @@ def _view_record(path):
 def zoom_job(image, question, options=None, max_depth=None, find=None):
     """跑一次（execute 用；options＝給模型的 options，max_depth＝最多放大幾層，find＝一定要找的東西）→ (給模型的文字, job 或 None)。"""
     from PIL import Image
-    from agent_core.jobstore import JobStore
+    from agent_core.records.jobstore import JobStore
     from vision import VisionError, from_file, zoom
     from vision.inference import analyze
     path = os.path.abspath(pc.expand(image))

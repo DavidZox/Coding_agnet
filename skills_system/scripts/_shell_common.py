@@ -31,7 +31,7 @@ NONINTERACTIVE_ENV = {"PAGER": "cat", "GIT_PAGER": "cat", "SYSTEMD_PAGER": "", "
 MAX_LINE_BYTES = 1 << 20      # 逐行處理時單行最多保留 1MB（一行 50MB 的 minified JSON 不會吃光記憶體）
 
 
-# harness 認得的狀態標記（agent_core/dispatch.py 的 STATE_MARKERS）：只認輸出最後連續的標記行
+# harness 認得的狀態標記（agent_core/execution/dispatch.py 的 STATE_MARKERS）：只認輸出最後連續的標記行
 STATE_MARKERS = ("[CWD_CHANGED]", "[CONTAINER_CWD]", "[TARGET_CONTAINER]", "[ROS2_WORKSPACE]")
 
 

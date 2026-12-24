@@ -25,7 +25,7 @@ python3 Agent_Runner.py     # 命令列
 - **右邊是執行過程**：系統查了什麼、AI 收到什麼、它為什麼這樣挑；「打開全文」看整份。
 - **左側選單**：對話、記住的事、模型、系統參數四頁；在追的工作包走到哪；「自動接續」開著時查到的結果自動接著用。
 - **請它記住**：說「幫我記住…」「以後都…」，原話存在這台（`logs/memory.json`），之後說到同一個東西附在答案下面；「記住的事」那一頁可以拿掉。
-- 改過的設定只存在 `logs/settings.json`，出廠預設寫在 `agent_core/config.py`（值的旁邊有為什麼）。先後：網頁上改的 → 啟動時給的環境變數 → 出廠預設。
+- 改過的設定只存在 `logs/settings.json`，出廠預設寫在 `agent_core/common/config.py`（值的旁邊有為什麼）。先後：網頁上改的 → 啟動時給的環境變數 → 出廠預設。
 - 打「/」會列出指令與可以直接叫的技能（例：`/track <工作包的名字>`）；`/menu` 是完整的說明。
 
 ## 一句話怎麼走（五步）
@@ -42,8 +42,8 @@ python3 Agent_Runner.py     # 命令列
 
 | 資料夾 | 內容 |
 |---|---|
-| `agent_core/` | 核心：第一步（`gate.py`、`roster.py`）、照手冊做（`handbook.py`、`domain_session.py`）、追蹤（`tracking.py`）、設定（`config.py`、`settings.py`）…每個檔案的開頭寫它做什麼 |
-| `web_app/` | 網頁與伺服器（只用標準庫）；`params.py` 是可以調的參數那張表 |
+| `agent_core/` | 核心，像機器人一樣分層、一個模組一個資料夾：介面 `interface/`、檢索 `retrieval/`（先查名字、走到哪）、主 session `main_session/`（第一關、交辦）、領域 session `domain_session/`（照手冊做）、技能 `execution/`、核對 `verification/`、背景監看 `background/`（追蹤、提醒）、紀錄與記憶 `records/`、設定與共用 `common/`（`config.py`、`settings.py`）。每個資料夾的 `__init__.py` 寫它是哪一塊，簡報第 0 章有圖 |
+| `web_app/` | 網頁與伺服器（介面的一部分，只用標準庫）；`params.py` 是可以調的參數那張表 |
 | `prompts/` | 給模型的字，全部在這裡；改字不用改程式 |
 | `skills_system/` | 領域與技能。一個領域一個資料夾、檔名固定：`SKILLS.md`、`HANDBOOK.md`（手冊）、`MAP.md` 與 `FLOWS.md`（知識拓樸）、`<服務>.service.json`（從哪裡讀） |
 | `vision/` | 看圖（附圖、切塊放大） |

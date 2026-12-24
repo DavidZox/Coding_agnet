@@ -12,7 +12,7 @@ import time
 def main(case_path, out_path):
     with open(case_path, encoding="utf-8") as f:
         case = json.load(f)
-    from agent_core.agent import SkillAgent
+    from agent_core.main_session.agent import SkillAgent
     agent = SkillAgent(model=os.environ.get("EVAL_MODEL", "gemma4:26b"))
     agent.current_cwd = os.getcwd()
     if case.get("texts"):
