@@ -7,8 +7,8 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from vision import VisionError
 from vision.web import static_file as vision_static_file
-from agent_core import settings
-from agent_core.stopping import Stopped
+from agent_core import memory, settings
+from agent_core.stopping import ModelDown, Stopped
 from agent_core.turn import after_turn_compression
 from . import params, track
 from .commands import handle_slash_command, SLASH_COMMANDS
@@ -125,6 +125,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         AI 的最終回覆事件早已串流到前端，這裡的壓縮不影響使用者看到答案的時間；
         /parallel_cal on 時壓縮在背景執行緒進行，done 會立刻送出。"""
         if not awaiting_decision:
+            note = agent.memory_note()      # 這一句說到的東西，使用者請它記住過的（agent_core/memory.py）：附在答案下面
+            if note:
+                stream.append({"channel": "memory", "text": note})
             case = agent.case_end()         # 一句話一份（agent_core/cases.py）：記一行；有回覆的在下面放 👍／👎
             if case:
                 stream.append({"channel": "case", "id": case})
@@ -134,12 +137,12 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             )
         self._finish(stream, awaiting_decision)
 
-    def _stopped(self, stream):
-        """使用者按了中止（agent_core/stopping.py）：收好這一回合，寫做到哪裡；在等的決策一起取消，接著可以問下一句。"""
-        text = agent.stopped()
+    def _stopped(self, stream, down=""):
+        """使用者按了中止，或叫不到模型（down 是原因）（agent_core/stopping.py）：收好這一回合，寫做到哪裡；在等的決策一起取消，接著可以問下一句。"""
+        text = agent.stopped(down)
         clear_pending()
         _ui(stream)                         # 停之前在背景開始的（追蹤、提醒）照樣畫出來：已經做了
-        stream.append({"channel": "stopped", "text": text})
+        stream.append({"channel": "stopped", "title": "叫不到 AI" if down else "中止", "text": text})
         agent.case_end()
         self._finish(stream, False)
 
@@ -166,6 +169,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if self.path == "/api/settings":
             # 「模型」「系統參數」兩頁要畫的（params.py）
             self._send_json(params.view())
+            return
+        if self.path == "/api/memory":
+            self._send_json(memory_view())
             return
         if self.path.startswith("/api/results/"):
             # 📄 工具結果存檔原文：/api/results/<編號|latest|index|檔名>（純文字；讓使用者點卡片上的編號就能看整份原文）
@@ -217,6 +223,11 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 traceback.print_exc()
                 self._send_json({"error": f"伺服器存設定時發生錯誤：{e}"}, status=500)
             return
+        if self.path == "/api/memory":
+            # 「記住的事」那一頁的「拿掉」：{drop: 編號}
+            agent.memory_drop([str(self._read_json().get("drop") or "")])
+            self._send_json(memory_view())
+            return
         if self.path == "/api/restart":
             # 存了的設定要重新啟動才用新的值：AI 在回答的時候不做（那一回合拿著對話的 lock）
             if not lock.acquire(blocking=False):
@@ -260,6 +271,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                     self._handle_decision(data, stream)
             except Stopped:
                 self._stopped(stream)
+            except ModelDown as e:
+                self._stopped(stream, str(e))
             except Exception as e:
                 # 串流 header 已送出，無法再改 HTTP 狀態碼，改以 error 訊息
                 # 告知前端；同時把 traceback 印在伺服器端方便除錯。
@@ -374,6 +387,16 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         outcome = apply_decision(action, stream)   # continue／await／stop（見 flows.apply_decision）
         awaiting = run_turn(stream) if outcome == "continue" else outcome == "await"
         self._finish_turn(stream, awaiting)
+
+
+def memory_view():
+    """「記住的事」那一頁要畫的（新的在前）：{items: [{id, said（原話）, when, about（說到哪些東西；沒有是每一次都看）, before（指著前面說的才有）}], problem: 讀不懂的原因}。"""
+    try:
+        items = agent.memory_items()
+    except ValueError as e:
+        return {"items": [], "problem": str(e)}
+    return {"problem": "", "items": [{"id": x["id"], "said": x["said"], "when": memory.when(x), "about": list(dict.fromkeys(a["name"] for a in x["about"])),
+                                      "before": x["before"] if x["points"] else []} for x in reversed(items)]}
 
 
 def restart():

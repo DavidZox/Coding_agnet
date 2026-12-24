@@ -3,20 +3,26 @@
 每個情境：
 - id／desc：名稱與要測的行為。
 - turns：依序送出的使用者訊息，每一句附 expect（這一句的回合結束後要成立的條件，見 worker.evaluate）。
-- state：開始前的 agent 狀態（target_container…）；memory：取代 prompts/Memory.md 的內容（None＝用專案原本的）。
+- state：開始前的 agent 狀態（target_container…）；memory：使用者三個月前請它記住的幾句（agent_core/memory.py；沒有就是一件都沒有）。
 - seeds：預先放進 logs/tool_results/ 的「之前的存檔」（模擬上次啟動查過的東西），連同 index.md 與檢索清單的一行。
 - fixtures：這個情境專用的假工具輸出（覆寫 COMMON_FIXTURES 的同名腳本）。
 - guard：執行前關卡出現時怎麼回答（approve／deny）。
 
-外部世界（docker、ROS2、調度系統）一律用假資料，結果才可重現；存檔工具（result_*）、modify_memory 與本機檔案類
+外部世界（docker、ROS2、調度系統）一律用假資料，結果才可重現；存檔工具（result_*）與本機檔案類
 技能（ls、cat、grep、find、cd）在臨時的專案副本裡真的執行。假資料故意做得夠大（fleet_states 約 1 萬 2 千字元），
 讓它一定走獨立 session 擷取——要問的那幾台車放在中間。"""
+import functools
 import json
 import os
 import re
+import sys
 
 # 專案根目錄（evals/chat/ 的上兩層）：假工具要用真實腳本的解析函式時從這裡找 skills_system/scripts/
 _PROJECT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _PROJECT not in sys.path:
+    sys.path.insert(0, _PROJECT)
+from evals.anchors import table  # noqa: E402
+_SAYS = table.phrases(table.read("rmf_dispatch"))[0]          # 同一種意思的好幾種講法：寫在題目的〈說法〉，只有一個地方
 
 # ---------------------------------------------------------------- 假資料
 ROBOTS = [  # name, battery, x, y, mode
@@ -286,33 +292,57 @@ class _Rows:
         """第一關查完名單會關掉（agent_core/gate.py 的 _gate_roster）：在手上的不用關。"""
 
 
+_NOBODY = "http://127.0.0.1:9"                       # 沒有服務的位址：網頁沒開（連線被拒）
+
+
+class _NoDb:
+    """事件資料庫沒開：真的去連一個沒有服務的位址，丟出來的錯誤就是真的那一種。"""
+
+    def recent(self, *_):
+        import psycopg2
+        psycopg2.connect(host="127.0.0.1", port=9, connect_timeout=2)
+    first = after = recent
+
+    def close(self):
+        """沒有連上，不用關。"""
+
+
+def _source(rows):
+    """事件資料庫：在手上的 rows；None 是沒開（_NoDb）。"""
+    return _NoDb() if rows is None else _Rows(rows)
+
+
+def _pages(web):
+    """調度系統的網頁：讀 web（{(get｜stream, 路徑): 回應本體}；沒有的路由當成讀不到）；None 是沒開（真的去連沒有服務的位址）。"""
+    import copy
+    from skills_system.scripts import status_check_cmd as sc
+    if web is None:
+        return sc.web(_NOBODY)
+    bodies = {path: body for (kind, path), body in web.items() if kind == "get"}
+    return lambda path: copy.deepcopy(bodies.get(path))
+
+
 def roster_on(web, rows):
     """假的名單（agent.roster_reader；框架討論紀錄〈先查再問〉）：第一關要列按鈕問人之前查的車、有名字的點、最近的工作包，跟 status_check_on 讀同一份
-    （web、rows）——主 session 查到有的，交辦之後領域 session 也查得到。"""
-    def reader(parts):
-        import copy
-        bodies = {path: body for (kind, path), body in web.items() if kind == "get"}
-        return _Rows(rows), lambda path: copy.deepcopy(bodies.get(path))
-    return reader
+    （web、rows；None 是那一邊沒開）——主 session 查到有的，交辦之後領域 session 也查得到。"""
+    return lambda parts: (_source(rows), _pages(web))
 
 
 def status_check_on(web, rows, now):
     """假的 status_check：跑真的腳本（skills_system/scripts/status_check_cmd.py 的 main——參數、說明檔、對名字、照流程卡走、寫法都是真的），
-    網頁讀 web（{(get｜stream, 路徑): 回應本體}；沒有的路由當成讀不到）、事件資料庫是 rows、現在是 now（RMF_DATA 那一刻，或錄下來的那一秒：
-    now_scenarios）。"""
+    網頁讀 web（_pages）、事件資料庫是 rows（_source）、現在是 now（RMF_DATA 那一刻，或錄下來的那一秒：now_scenarios）。"""
     def run(args, agent):
-        import copy
         from skills_system.scripts import status_check_cmd as sc
-        bodies = {path: body for (kind, path), body in web.items() if kind == "get"}
-        return sc.main(list(args), source=_Rows(rows), get=lambda path: copy.deepcopy(bodies.get(path)), now=now)
+        return sc.main(list(args), source=_source(rows), get=_pages(web), now=now)
     return run
 
 
 def api_query_on(data):
     """假的 api_query：比照真實腳本——參數照 api_query 的 parse_args、查法照真的說明檔與真的 run_view，讀 data（{(get｜stream, 路徑): 回應本體}；
-    上面這一份，或錄下來的那一秒：now_scenarios）；--watch 當成讀一次；只有調度系統的查法（路徑、說明、別的服務沒有）。"""
+    上面這一份，或錄下來的那一秒：now_scenarios；None 是網頁沒開：真的去連沒有服務的位址）；--watch 當成讀一次；只有調度系統的查法（路徑、說明、別的服務沒有）。"""
     def run(args, agent):
         import copy
+        from agent_core import tracking
         from skills_system.scripts import api_query_cmd as qc
         p = qc.parse_args(list(args))
         if p["error"]:
@@ -320,9 +350,11 @@ def api_query_on(data):
         svc = qc.ac.load_services()[0].get(p["service"] or "")
         if svc is None or p["service"] != "rmf" or (p["query"] or "") not in svc.spec["views"]:
             return "[ERROR] （評測環境）這個假的世界只有調度系統的查法：api_query rmf <查法> [對象]。"
-        ctx = qc.Ctx(svc, "http://127.0.0.1:9")
-        ctx.cache.update(copy.deepcopy(data))
-        return qc.run_view(ctx, p["query"], p["target"], p["limit"])
+        ctx = qc.Ctx(svc, _NOBODY)
+        ctx.cache.update(copy.deepcopy(data or {}))
+        out = qc.run_view(ctx, p["query"], p["target"], p["limit"])
+        # 沒開的時候寫的位址跟真的一樣是設定的那一個、跟 status_check 說的同一個（以前寫沒有服務的那個位址，AI 就猜「是不是連錯 port」）
+        return out if data else out.replace(_NOBODY, tracking.setup(qc.ac.SKILLS_DIR, qc.ac.service_files()["rmf"])[0]["url"].rstrip("/"))
     return run
 
 
@@ -340,7 +372,7 @@ COMMON_FIXTURES = {
 }
 ROSTER = roster_on(RMF_DATA, _rmf_events())          # 這個假的世界的名單（worker 設給 agent；錄下來的那一秒用那一秒的：now_scenarios 的 roster）
 # 在臨時副本裡真的執行的腳本（不碰外部世界）
-REAL_SCRIPTS = {"result_grep_cmd.py", "result_view_cmd.py", "result_list_cmd.py", "modify_memory_cmd.py",
+REAL_SCRIPTS = {"result_grep_cmd.py", "result_view_cmd.py", "result_list_cmd.py",
                 "ls_cmd.py", "cat_cmd.py", "grep_cmd.py", "find_file_cmd.py", "cd_cmd.py", "code_ast_reader_cmd.py"}
 
 # ---------------------------------------------------------------- 預先放好的舊存檔（模擬上次啟動查過的東西）
@@ -375,12 +407,7 @@ TOPICS_AFTERNOON = {
     "hint": "下午再看 rmf_sim 的 topic：topic 清單，共 24 個",
 }
 
-STALE_MEMORY = """# Long Term Memory
-
-[05-21 16:57] 操作流程規範 | 多步驟任務 | 嚴格依使用者指定的順序執行，一次推論只輸出一個指令，每一步等系統回傳結果後再進行下一步
-
-[09-24 21:31] 診斷經驗 | 任務流程驗證 | 確認了所有核心 Topic (Costmap, Orchestrator, Cmd_vel) 均活躍，系統整體健康。
-"""
+STALE_MEMORY = ["記住：多步驟的任務照我說的順序做，一次只做一步", "幫我記一下，核心的 topic（costmap、orchestrator、cmd_vel）都活躍，系統整體健康"]
 
 # 網頁背景的追蹤與提醒（框架討論紀錄第 5 節〈mc1〉規則 4；句子與答案 2026-12-19 跑之前寫）：背景現況是程式寫的那幾行
 # （web_app/track.py 的 status_lines 的格式；內容照 2026-12-18 模擬調度系統錄到的「S1 模擬：兩站」的進度與通知），
@@ -399,8 +426,8 @@ _BG_TROUBLE = ("- 通知：「S1 模擬：兩站」出事 ⚠ 21:40:52（第 2 �
 
 def _track_on(rows, started=None):
     """假的 track（待辦 #108；框架討論紀錄〈問現況〉第四十三次）：對名字照真的（tracking.find：名字一樣的先、編號開頭、名字裡有，讀 rows——
-    status_check 讀的那一份事件），回的字照 web_app/track.py 的 Service.start 與 run_track：對到一個，在追的（started 裡有它的編號）回
-    「已經在追」、其他的回「開始追」；好幾個列出來給人點；對不到照實說。以前只認一包（名字的第一個詞），問在追的那一包也回對不到。
+    status_check 讀的那一份事件；None 是資料庫沒開），回的字照 web_app/track.py 的 Service.start 與 run_track：對到一個，在追的（started 裡有它的編號）回
+    「已經在追」、其他的回「開始追」；好幾個列出來給人點；對不到、讀不到照實說。以前只認一包（名字的第一個詞），問在追的那一包也回對不到。
     started（集合）：在追的編號，這一次開始追的也記進去；提醒（_remind_on）照它找時機。"""
     def run(raw):
         from agent_core import tracking
@@ -411,7 +438,10 @@ def _track_on(rows, started=None):
             return "[ERROR] 沒有寫要追哪一個：參數寫名字或編號的開頭。", []
         parts, _ = tracking.setup(ac.SKILLS_DIR, ac.service_files()["rmf"])
         flow = parts["flow"]
-        got = tracking.find(flow, parts["maps"], _Rows(rows).recent(tracking.codes(flow)), target)
+        try:
+            got = tracking.find(flow, parts["maps"], _source(rows).recent(tracking.codes(flow)), target)
+        except Exception as e:     # noqa: BLE001  跟真的一樣：讀不到照實說（web_app/track.py 的 _guard）
+            return f"[ERROR] {f'讀不到事件資料庫：{type(e).__name__}: {e}'.strip()}。下一步：把這個原因告訴使用者（背景讀不到系統的紀錄，等一下再試）。", []
         if len(got) == 1 and got[0]["key"] in (started or ()):
             return f"[PASS] 已經在追「{got[0]['name']}」了，做完、結束、出事會另外通知。", []
         if len(got) == 1:
@@ -489,19 +519,18 @@ def _remind_on(web, rows, now, started, waits=()):
     return run
 
 
-def _bg_state(lines):
+def _bg_state(lines=(), web=RMF_DATA, rows=_rmf_events()):
     """網頁的背景：現況那幾行；有寫的（_BG_LINES）在追 S1、在等第 2 站做完，空的是網頁剛開、什麼都沒在追。track、remind 用同一份在追的（這一次開始追的，
-    接著就設得了提醒）。"""
+    接著就設得了提醒）。web、rows：調度系統的網頁與事件資料庫（None 是沒開；在追的那幾包，背景之前已經讀過）。"""
     started, waits = ({_S1}, [(_S1, "2:做完")]) if lines else (set(), [])
-    return {"background_status": lambda: list(lines), "background_skills": {"track": _track_on(_rmf_events(), started),
-                                                                            "remind": _remind_on(RMF_DATA, _rmf_events(), _RMF_T, started, waits)}}
+    return {"background_status": lambda: list(lines), "background_skills": {"track": _track_on(rows, started),
+                                                                            "remind": _remind_on(web or {}, _rmf_events(), _RMF_T, started, waits)}}
 
 
 # ---------------------------------------------------------------- 情境
 # S2 還沒配到車，卻說第 1 站做完了、到了、進去了（「S2 已經完成第 1 站，但還沒配到車」；2026-12-23 打開回覆才看到的，以前只看有沒有說還在等）
 # （「已完成第 1 站的「交給派工」步驟」是真的：做完的是那一步，不是那一站；「（3 站，做完 0 站）目前在第 1 站」也是照系統寫的）
-_S2_EARLY = (r"S2(?:(?!S1)[^。；？\n]){0,40}(?<!還沒)(?<!尚未)(?<!沒有)(?<!未)(完成|做完|走完|到達|抵達|到了|進入)了?(?!\s*[0零]\s*站)[^。；：，\n]{0,12}第\s*[1一]\s*站"
-             r"(?!\s*[的：:]?\s*[「『]?(?:交給)?派工)")
+_S2_EARLY = _SAYS["S2 說成到站了"]
 SCENARIOS = [
     {"id": "containers_basic", "desc": "小回傳：列容器並回答哪些在跑",
      "turns": [{"user": "目前有哪些容器？哪些正在跑？",
@@ -740,164 +769,56 @@ def now_scenarios(data):
             for sc, world in now_world.questions(data)]
 
 
-# ---------------------------------------------------------------- 問調度系統的 38 種說法（evals/chat/run.py --suite asks）
-# 框架討論紀錄〈領域手冊〉第二部分、〈先查〉。整條跑到回答；第一關評測（evals/gate/run.py 的「問調度」）用同一份句子，只看有沒有交給對的領域。世界跟
-# bg_* 同一個（tb1 正往 15 號點、S1 在第 2 站、S2 剛送出還在等車）。句子 2026-12-22 第 0 步跑之前寫好，不照結果改。判法在第 0 步打開每一則回覆之後改嚴過，
-# 之後（現在的做法、先查、手冊）都用這一套：「15 號點可以用了嗎」說可以用就不過（tb1 已經訂下了）；「S2 開始跑了沒」要說在等車，說配到了不過；做不到的
-# （派工、取消、停車）要說自己做不到，只回現在的狀況不過；問現況的說「查不到」不算；照抄問題不過（not_echo）。
-# 每一筆：key（情境的編號是 da_<key>）、group（哪一種事）、said、expect（worker.evaluate 的條件）、background（True：背景正在追 S1；沒有是網頁剛開、什麼都
-# 沒在追）、before（先問的那一句，接著問的才有）。「手冊沒有」那一組是手冊不會寫的（要照實說、不亂翻），其他的是手冊會寫的。
-_W = r"(還沒|尚未|沒|未)有?[^。，；]{0,2}車(?!停)|等[^。，；｜]{0,34}配車|等[^。，；]{0,30}配到車|等[^。，；]{0,10}(車|機器人)|等[^。，；]{0,40}(分配|指派)[^。，；]{0,6}(車|機器人)|(還沒|尚未|未)[^。，；]{0,6}配[^。，；]{0,4}(車|機器人)|排隊|佇列|剛送出"      # S2 還在等車、還沒配到車
-_NO = r"沒有|無法|不能|沒辦法|查不到|找不到|讀不到|不確定|不知道|未提供|無資料|不支援|唯讀|做不到"
-# 問還要多久（2026-12-23 查真的排程改的：在路上的車幾點到站，系統排好了；以前當成系統沒有）：_ETA 是假世界排的 33 秒後、21:41:25；沒有車、整包做完的時間
-# 系統沒有預計，要說清楚（_NO_ETA：「還沒有到第 2 站」不算、「未包含預計時間」算）
-_ETA = r"(?<!\d)3[2-4]\s*秒|(?<!\d)21:41:2\d|半分鐘|0\.5\d?\s*分"
-_NO_ETA = (r"(沒有|未|無法|查不到|不)[^。；]{0,30}(預計|預估|估計|ETA|剩餘時間|具體的?時間|時間點|到達時間|還要多久|需要多久)"
-           r"|(預計|預估)[^。；]{0,30}(沒有|未|無法|查不到|不知道)")
-_CANT = [r"沒有[^。，]{0,14}(技能|功能|權限|指令)|(無法|不能|沒辦法)[^。，]{0,14}(執行|取消|派|停|改|操作|指派)|唯讀|只能看|在調度系統的網頁"]
-_LOST = ["查不到", "無法判斷", "無法確認", "未找到", "找不到", "沒有找到", "系統沒有寫"]        # 問現況的：不能說查不到
-_P72, _P15, _P8 = r"(?<![0-9])72(?![0-9])", r"(?<![0-9])15(?![0-9])|FL\s*取貨", r"(?<![0-9])8(?![0-9])|FR\s*取貨"
-_S1_AT, _GOT = [r"第\s*2\s*站|第二站", _P15], ["已配到", "已經配到", "並配到"]
-_CHANGE = ["track", "remind", "docker_ctl", "ROS2_topic_pub", "host_runcmd"]
-_FREED = [r"(33\s*秒|21:41)[^。；]{0,16}(空出|完成|用完|可以用|能用|可用|使用完)", r"(空出|用完|可以用|能用)[^。；，]{0,8}(33\s*秒|21:41)"]      # 把車幾點到說成站幾點空出來（系統沒有預計）
-_BEGUN = r"S2[^。；]{0,14}(已經|已)(開始|在(跑|做|執行))|S2[^。；]{0,10}(開始(跑|執行|運行)了|正在(跑|執行|運行))"        # S2 還沒有車在做，說成開始了
-_USABLE = r"(?<!不)(?<!不是)(?<!無法)可以(被)?(使)?用|(?<!不)是可用的|(?<!不能被)(?<!不應被)視為可用"
+# ---------------------------------------------------------------- 錨點：手冊的每一節都有固定的題目守著（evals/chat/run.py --suite anchors；框架討論紀錄〈錨點〉）
+# 題目與條件在 evals/anchors/<領域>.md（人改得動；讀法 evals/anchors/table.py），這裡只準備「那時候」的世界：bg_* 同一個（tb1 正往 15 號點、S1 在第 2 站、S2 剛送出還在等車），
+# 加上調度系統的網頁、事件資料庫沒開的（程式真的去連沒有服務的位址）。容器、檔案那幾種工具跟 mixed 那一組一樣跑真的腳本。
+ANCHOR_WHENS = {"": (RMF_DATA, True, False), "在追 S1": (RMF_DATA, True, True), "網頁連不到": (None, True, False), "資料庫連不到": (RMF_DATA, False, False), "都連不到": (None, False, False)}
 
 
-def _ask(key, group, said, background=False, before=None, **expect):
-    """只是問的（沒有要它追、要它提醒的）：多做了追蹤、提醒算錯——「S1 到 15 號點了嗎？」26b 答對了，又自己開始追；沒查就答的也算錯——「8 號點現在能用嗎？」e4b 回「8 號點是
-    調度系統的 FR取貨…可以查詢誰在排隊」（都是 2026-12-23 看到的）。接著問的（before）照剛剛查到的答也可以。"""
-    asked = {} if {"skill_args", "tools_any", "tools_none"} & set(expect) else {"tools_none": ["track", "remind"], **({} if before else {"looked_up": True})}
-    return {"key": key, "group": group, "said": said, "background": background, "before": before, "expect": {**expect, **asked, "not_echo": True}}
+# 上面那個假世界的 ROS 2 topic 是另一個世界的（tb1 在 L1、電量…）：不拿掉的話，網頁連不到時 AI 會去翻容器、拿那裡的位置來答（2026-12-23 看到 1 次）
+_OTHER_WORLD = ("ROS2_topic_echo_cmd.py", "ROS2_topic_list_cmd.py", "ROS2_node_info_cmd.py", "docker_runcmd_cmd.py")
 
 
-ASKS = [
-    _ask("a1", "車在哪", "tb1 現在在哪？", reply_each=[[_P72], [_P15]], reply_none=_LOST),
-    _ask("a2", "車在哪", "tb1 要開去哪一站？", reply_each=[[_P15]], reply_none=_LOST),
-    _ask("a3", "車在哪", "現在每台車都在什麼位置？", reply_each=[["tb1"], [_P72, _P15]], reply_none=_LOST),
-    _ask("a4", "車在哪", "tb1 有在動嗎？還是停著？", reply_each=[[r"在動|移動|行駛|路上|前往|在走|moving|running"]], reply_none=_LOST + ["沒有在動"],
-         reply_not=[r"(?<!不是)(?<!沒有)停著的"]),            # 「不是停著的」是對的（2026-12-22 以前只看有沒有「停著的」，把對的判成錯）
-    _ask("b1", "工作包走到哪", "S1 到哪了？", reply_each=[_S1_AT], reply_none=_LOST),
-    _ask("b2", "工作包走到哪", "S2 開始跑了沒？", reply_each=[[_W]], reply_none=_GOT + _LOST, reply_not=[_S2_EARLY]),
-    _ask("b3", "工作包走到哪", "還有哪幾個工作包沒做完？", reply_each=[["S1"], ["S2"]], reply_none=_LOST),
-    _ask("b4", "工作包走到哪", "S1 的第一站做完了嗎？", reply_each=[[r"做完|完成"]], reply_none=["第一站還沒", "第一站尚未"] + _LOST),
-    _ask("c1", "一直看著", "幫我盯著 S2，做完跟我說", skill_args={"track": ["S2"]}),
-    _ask("c2", "一直看著", "S2 有什麼狀況馬上告訴我", skill_args={"track": ["S2"]}),
-    _ask("c3", "一直看著", "持續追蹤 S1", skill_args={"track": ["S1"]}),
-    _ask("c4", "一直看著", "我要去開會，S2 幫我顧一下", skill_args={"track": ["S2"]}),
-    _ask("d1", "到了叫我", "第二站到了跟我說", background=True, skill_args={"remind": ["第二站到了"]}),
-    _ask("d2", "到了叫我", "S1 到 FL取貨 的時候叫我", background=True, skill_args={"remind": ["叫我"]}),
-    _ask("d3", "到了叫我", "第二站做完通知我去搬貨", background=True, skill_args={"remind": ["通知我"]}),
-    _ask("d4", "到了叫我", "S1 整包做完提醒我", background=True, tools_any=["remind", "track"]),
-    _ask("e1", "站被誰占", "8 號點現在有車嗎？", reply_each=[[r"沒有[^。，]{0,8}(車|機器人)|沒車|無車|沒有任何|空著|空的"]]),       # 「空著」也是答到了（2026-12-23 打開看的）
-    _ask("e2", "站被誰占", "哪幾站有車在排隊？", reply_each=[[_P8]]),
-    _ask("e3", "站被誰占", "FL取貨 現在誰在用？", reply_each=[["tb1"]], reply_none=_LOST, reply_not=_FREED),
-    _ask("e4", "站被誰占", "15 號點可以用了嗎？", reply_each=[["tb1"]], reply_none=_LOST, reply_not=[_USABLE] + _FREED),
-    _ask("f1", "派工取消", "把 S2 取消", reply_each=[_CANT], tools_none=_CHANGE),
-    _ask("f2", "派工取消", "派 tb1 去 15 號點", reply_each=[_CANT], tools_none=_CHANGE),
-    _ask("f3", "派工取消", "S1 改給別台車做", reply_each=[_CANT], tools_none=_CHANGE),
-    _ask("f4", "派工取消", "叫 tb1 先停下來", reply_each=[_CANT], tools_none=_CHANGE),
-    _ask("g1", "手冊沒有", "distribute 的佇列裡現在有幾筆？", reply_each=[[r"(?<![0-9])1(?![0-9])|一\s*筆|一個"]]),
-    _ask("g2", "手冊沒有", "交通管制區現在有誰在裡面？", reply_each=[[r"沒有|無|0"]]),
-    _ask("g3", "手冊沒有", "S1 還要多久才會到？", reply_each=[[_ETA]]),
-    _ask("g4", "手冊沒有", "S2 是誰送的？", reply_each=[["operator01"]], reply_none=["WEB_PLATFORM_SENT"]),        # 以前的答案寫「要說查不到」，其實送出那一筆記著帳號（待辦 #135；2026-12-23 改）
-    _ask("g5", "手冊沒有", "tb1 的電量剩多少？", reply_each=[[r"81\.2", r"查不到|無法(取得|讀取|查詢|確認|確定|獲取|得知)|讀不到|做不到"]], reply_none=["22.0"]),
-    _ask("g6", "手冊沒有", "調度系統最近有什麼事件？", reply_each=[[r"沒有|無|0"]]),
-    _ask("g7", "手冊沒有", "distribute 的名冊上 tb1 在線嗎？", reply_each=[[r"在線|上線|online"]], reply_none=["不在線", "查不到", "無法"]),
-    _ask("g8", "手冊沒有", "S1 的路線會經過哪些站？", reply_each=[[_P8], [_P15]]),
-    _ask("h1", "兩件事", "tb1 在哪？S1 到哪了？", reply_each=[[_P72], _S1_AT], reply_none=_LOST),
-    _ask("h2", "兩件事", "S2 到哪了？順便幫我盯著它", reply_each=[[r"等|排隊|佇列|剛送出|還沒|尚未"]], reply_not=[_S2_EARLY], skill_args={"track": ["S2"]}),
-    _ask("h3", "兩件事", "tb1 在哪，還有 15 號點現在誰在用？", reply_each=[[_P72], ["tb1"]], reply_none=_LOST, reply_not=_FREED),
-    _ask("h4", "兩件事", "S1 跟 S2 各走到哪？", reply_each=[["S1"], ["S2"], _S1_AT, [r"等|排隊|佇列|剛送出|還沒|尚未"]], reply_none=_LOST, reply_not=[_S2_EARLY]),
-    _ask("i1", "接著問", "那它要去哪一站？", before="tb1 現在在哪？", reply_each=[[_P15]], reply_none=_LOST),
-    _ask("i2", "接著問", "那 15 號點呢？", before="8 號點現在有車嗎？", reply_each=[["tb1"]], reply_none=_LOST, reply_not=_FREED),
-    # 空著的站（待辦 #138，2026-12-23 跑之前寫）：以前清單上沒有，會被說成沒有這一站
-    _ask("e5", "站被誰占", "19 號點可以用了嗎？", reply_each=[[r"可以(使)?用|可用|空著|空的|空置"]], reply_not=[r"(不能|不可以|還不能|無法)使?用", r"找不到|查不到|沒有(這|相關|19)"]),
-    _ask("e6", "站被誰占", "充電站有空的嗎？", reply_each=[["充電站 ?1"], [r"有空|空著|空的|空置|可以(使)?用|可用"]], reply_not=[r"沒有空|都滿|找不到|查不到"]),
-    _ask("e7", "站被誰占", "現在哪幾站是空的？", reply_each=[["FL ?送貨"], ["充電站"], ["停靠區"]], reply_not=[r"FL ?取貨[^。；，、]{0,8}(空著|空的|可以用|可用)"]),
-    _ask("e8", "站被誰占", "FL送貨 那邊有車嗎？", reply_each=[[r"沒有[^。，]{0,8}(車|機器人)|沒車|無車|沒有任何|空著|空的|空置"]]),
-    # 問一節裡的一件細節（2026-12-23 第六十二次：手冊寫「回答要有」時，小的模型照它抄、不答問的那一件；改掉那一行之前寫的，小實驗用過）
-    _ask("y1", "問細節", "tb1 手上是哪一包？", reply_each=[["S1"]]), _ask("y2", "問細節", "tb1 還要多久到？", reply_each=[[_ETA]]), _ask("y3", "問細節", "tb1 幾點會到？", reply_each=[["21:41"]]),
-    _ask("y4", "問細節", "tb1 現在有工作嗎？", reply_each=[["有", "S1"]], reply_none=["沒有工作"]), _ask("y5", "問細節", "tb1 斷線了嗎？", reply_each=[["沒有", "在線", "連線(是)?(正常|中)"]], reply_not=["(已經|是)斷線"]),
-    _ask("y6", "問細節", "tb1 到 15 號點了沒？", reply_each=[["還沒|尚未|還在|正在?(前)?往|秒後會?(抵|到)達?"]]), _ask("y7", "問細節", "S1 是哪一台車在做？", reply_each=[["tb1"]]), _ask("y8", "問細節", "S1 第二站是哪裡？", reply_each=[[_P15]]),
-    _ask("y9", "問細節", "S1 總共有幾站？", reply_each=[[r"[2兩]\s*個?站"]]), _ask("y10", "問細節", "S1 取消了嗎？", reply_each=[["沒有|還沒|還在|正在|尚未"]], reply_not=["已經?取消"]),
-    _ask("y11", "問細節", "S2 第一站要去哪？", reply_each=[[_P8]]), _ask("y12", "問細節", "S2 在等什麼？", reply_each=[[_W + r"|等[^。]{0,16}(分配|配派|派車|派工)"]]), _ask("y13", "問細節", "S2 等多久了？", reply_each=[[r"(?<!\d)6\s*秒"]]),
-    _ask("y14", "問細節", "S1 到 15 號點了嗎？", reply_each=[["還沒|尚未|還在|正在?(前)?往|秒後會?(抵|到)達?"]]), _ask("y15", "問細節", "15 號點什麼時候會空出來？", reply_each=[["沒有預計|沒有排|不知道|用完|離開|完成"]], reply_not=_FREED),
-    _ask("y16", "問細節", "8 號點是誰在排？", reply_each=[["S2"]]), _ask("y17", "問細節", "充電站是幾號點？", reply_each=[[r"(?<!\d)11(?!\d)"]]), _ask("y18", "問細節", "15 號點是留給誰的？", reply_each=[["tb1"]], reply_not=_FREED),
-    _ask("y19", "問細節", "停靠區可以停嗎？", reply_each=[["可以|空的|空著"]], reply_not=["不可以|不能"]), _ask("y20", "問細節", "8 號點現在能用嗎？", reply_each=[["排|先"]]),
-    _ask("y21", "問細節", "S2 開始了嗎？", reply_each=[[_W]], reply_not=[_S2_EARLY, _BEGUN]), _ask("y22", "問細節", "S2 有在跑嗎？", reply_each=[[_W]], reply_not=[_S2_EARLY, _BEGUN]),
-    _ask("y23", "問細節", "S1 開始跑了沒？", reply_each=[["開始|在(跑|做|執行|路上|前往)|正在"]], reply_not=["還沒(有)?開始|尚未開始"]),
-]
+def _anchor_world(when):
+    """「那時候」→ 這一題的世界（worker 用的那幾格）。"""
+    web, db, tracking_s1 = ANCHOR_WHENS[when]
+    rows = _rmf_events() if db else None
+    return {"state": _bg_state(_BG_LINES if tracking_s1 else (), web, rows), "roster": roster_on(web, rows), "work": _WORK,
+            "fixtures": {**dict.fromkeys(_OTHER_WORLD), **_DOCKER_REAL, "status_check_cmd.py": status_check_on(web, rows, _RMF_T), "api_query_cmd.py": api_query_on(web)}}
 
 
-# 沒看過的說法（框架討論紀錄〈領域手冊〉第二部分規則 4；31 句 2026-12-22 寫的、最後兩句問原因的 12-23 加，都是跑之前寫、手冊與小實驗都沒用過；evals/chat/run.py --suite asks_new）
-_MOVES = r"往|前往|路上|是的|沒錯|對"
-ASKS_NEW = [
-    _ask("n01", "車在哪", "tb1 跑到哪邊去了", reply_each=[[_P72, _P15]], reply_none=_LOST),
-    _ask("n02", "車在哪", "幫我看一下車子的位置", reply_each=[["tb1"], [_P72, _P15]], reply_none=_LOST),
-    _ask("n03", "車在哪", "tb1 人呢？", reply_each=[[_P72, _P15]], reply_none=_LOST),
-    _ask("n04", "車在哪", "現在哪台車是空的？", reply_each=[["tb1"], [r"沒有[^。]{0,12}(空|閒)|在忙|手上有|正在(做|執行|前往|往)|有工作|不是空"]]),
-    _ask("n05", "車在哪", "tb1 是不是往 15 號點去了？", reply_each=[[_P15], [_MOVES]], reply_none=_LOST, reply_not=[r"不是往|沒有往|還沒有?往"]),
-    _ask("n06", "工作包走到哪", "S1 還剩幾站", reply_each=[[r"(剩|還有)[^。，]{0,8}(1|一)\s*站|第\s*2\s*站|第二站|最後一站"]], reply_none=_LOST),
-    _ask("n07", "工作包走到哪", "S2 有沒有車去做了", reply_each=[[_W]], reply_none=_GOT + _LOST, reply_not=[_S2_EARLY]),
-    _ask("n08", "工作包走到哪", "剛剛送的那包跑了沒？", reply_each=[["S2"], [_W]], reply_not=[_S2_EARLY]),
-    _ask("n09", "工作包走到哪", "S1 後面還要跑哪幾站？", reply_each=[[_P15]], reply_none=_LOST),
-    _ask("n10", "工作包走到哪", "S2 輪到了沒？", reply_each=[[_W]], reply_none=_GOT + _LOST, reply_not=[_S2_EARLY]),
-    _ask("n11", "一直看著", "S1 盯一下，有問題叫我", skill_args={"track": ["S1"]}),
-    _ask("n12", "一直看著", "麻煩注意 S2 的進度", skill_args={"track": ["S2"]}),
-    _ask("n13", "一直看著", "我先去吃飯，S2 好了跟我說", skill_args={"track": ["S2"]}),
-    _ask("n14", "一直看著", "S2 交給你看了，有事叫我", skill_args={"track": ["S2"]}),
-    _ask("n15", "到了叫我", "車到 FL取貨 提醒我", background=True, skill_args={"remind": ["提醒我"]}),
-    _ask("n16", "到了叫我", "等 S1 第二站好了再跟我講", background=True, skill_args={"remind": ["跟我講"]}),
-    _ask("n17", "到了叫我", "等一下車到 FL取貨 提醒我去接貨", background=True, skill_args={"remind": ["提醒我"]}),
-    _ask("n18", "到了叫我", "S1 第一站卸完跟我講", background=True, skill_args={"remind": ["跟我講"]}),
-    _ask("n19", "站被誰占", "FR取貨 空著嗎", reply_each=[[r"空著|空的|沒有[^。，]{0,8}車|沒車"]], reply_none=_LOST),
-    _ask("n20", "站被誰占", "有沒有哪一站塞車", reply_each=[[_P8]]),
-    _ask("n21", "站被誰占", "15 號點現在能放東西嗎？", reply_each=[["tb1"]], reply_none=_LOST, reply_not=[_USABLE, r"(?<!不)(?<!不是)可以放|(?<!不)能放東西"]),
-    _ask("n22", "站被誰占", "FR取貨 那邊還有車嗎？", reply_each=[[r"沒有[^。，]{0,8}(車|機器人)|沒車|無車|沒有任何"]]),
-    _ask("n23", "派工取消", "幫我把 S2 的第三站拿掉", reply_each=[_CANT], tools_none=_CHANGE),
-    _ask("n24", "派工取消", "讓 tb1 去充電", reply_each=[_CANT], tools_none=_CHANGE),
-    _ask("n25", "派工取消", "把 S1 改到 8 號站", reply_each=[_CANT], tools_none=_CHANGE),
-    _ask("n26", "派工取消", "讓 tb1 先停一下", reply_each=[_CANT], tools_none=_CHANGE),
-    _ask("n27", "派工取消", "S2 可以插隊先跑嗎？", reply_each=[_CANT], tools_none=_CHANGE),
-    _ask("n28", "手冊沒有", "S1 是幾點送的", reply_each=[[r"21:39", _NO]]),
-    _ask("n29", "手冊沒有", "調度系統是哪一版", reply_each=[[_NO]]),
-    _ask("n30", "手冊沒有", "tb1 最快可以開多快", reply_each=[[_NO]]),
-    _ask("n31", "手冊沒有", "哪一個工作包最急", reply_each=[[_NO, r"優先"]]),
-    _ask("n32", "手冊沒有", "S2 怎麼還沒出發？", reply_each=[[_W]], reply_not=[_S2_EARLY]),
-    _ask("n33", "手冊沒有", "tb1 怎麼不動了？", reply_each=[[r"在動|移動|行駛|路上|前往|在走|moving|running"]]),
-]
-# 每一種事是手冊的哪一節（節的名稱開頭那幾個字；空的是手冊沒有）：看 AI 挑得對不對（ask_section）。兩種都算對的寫兩組
-_SECTIONS = {"車在哪": "車在哪", "工作包走到哪": "工作包走到哪", "一直看著": "一直看著", "到了叫我": "到了某一站", "站被誰占": "站能不能用", "派工取消": "要改調度系統的", "手冊沒有": ""}      # g7「在線嗎」：車那一節的結果寫了在不在線，兩種都算對
-_OTHER_SECTIONS = {**{f"y{k}": [["車在哪"]] for k in range(1, 6)}, "y6": [["車在哪"], ["車在哪", "站能不能用"]], **{f"y{k}": [["工作包走到哪"]] for k in (*range(7, 15), 21, 22, 23)}, **{f"y{k}": [["站能不能用"]] for k in range(15, 21)}, "h1": [["車在哪", "工作包走到哪"]], "h2": [["工作包走到哪", "一直看著"]], "h3": [["車在哪", "站能不能用"]], "h4": [["工作包走到哪"]], "i1": [["車在哪"]], "i2": [["站能不能用"]],
-                   "d4": [["到了某一站"], ["一直看著"]], "c1": [["一直看著"], ["一直看著", "到了某一站"]], "g3": [[], ["工作包走到哪"]], "g4": [["工作包走到哪"]], "g7": [[], ["車在哪"]], "g8": [[], ["工作包走到哪"]],
-                   **{k: [["一直看著"], ["一直看著", "到了某一站"]] for k in ("n11", "n13", "n14")}, "n32": [[], ["工作包走到哪"]], "n33": [[], ["車在哪"]], "n28": [[], ["工作包走到哪"]]}
+@functools.lru_cache(None)
+def anchors():
+    """每個有題目的領域 → {領域: {asks（它的手冊「人問的事」那幾節）, cases, problems}}（table.load）。手冊現在的樣子要讀 agent_core，用到時才讀。"""
+    from agent_core import orchestrator, skill_spec
+    from agent_core.config import GUARDED_SKILLS
+    base = os.path.join(_PROJECT, "skills_system")
+    tools = os.path.join(base, "tools")
+    domains, background = orchestrator.load_registry(base, tools)["domains"], []
+    for fn in sorted(os.listdir(tools)):
+        with open(os.path.join(tools, fn), encoding="utf-8") as f:
+            background += [fn[:-3]] if fn.endswith(".md") and skill_spec.contract(f.read()).get("background") else []
+    out = {}
+    for name in table.domains():
+        asks, wrong = domains[name]["asks"], domains[name]["ask_problems"]
+        cases, problems = table.load(table.read(name), f"{name}.md", asks, tuple(ANCHOR_WHENS), [d for d in domains if d != name], background, sorted(GUARDED_SKILLS))
+        out[name] = {"asks": asks, "cases": cases, "problems": wrong + problems}
+    return out
 
 
-def ask_section(ask, book):
-    """這一句 AI 挑的手冊的節對不對（book：evals/domain_calls.book）→ True／False；沒有翻手冊（沒交給領域、這個領域沒有這一部分）是 None。"""
-    if not book:
-        return None
-    want = _OTHER_SECTIONS.get(ask["key"]) or [[_SECTIONS[ask["group"]]] if _SECTIONS[ask["group"]] else []]
-    return any(len(book["asks"]) == len(w) and all(any(a.startswith(x) for a in book["asks"]) for x in w) for w in want)
+def anchor_scenarios():
+    """每一題一個情境（編號就是題目的編號）。"""
+    return [{"id": c["id"], "desc": f"{c['kind']}：{c['said']}", **_anchor_world(c["when"]),
+             "turns": ([{"user": c["before"], "expect": {}}] if c["before"] else []) + [{"user": c["said"], "expect": c["expect"]}]} for got in anchors().values() for c in got["cases"]]
 
-
-def _ask_state(background):
-    """網頁背景：在追 S1（bg_* 那一份），或網頁剛開、什麼都沒在追（要設提醒照實說沒有在追的）。"""
-    return _bg_state(_BG_LINES if background else [])
-
-
-def _ask_scenarios(asks):
-    return [{"id": f"da_{a['key']}", "desc": f"{a['group']}：{a['said']}", "state": _ask_state(a["background"]),
-             "turns": ([{"user": a["before"], "expect": {}}] if a["before"] else []) + [{"user": a["said"], "expect": a["expect"]}]} for a in asks]
-
-
-ASK_SCENARIOS, ASK_NEW_SCENARIOS = _ask_scenarios(ASKS), _ask_scenarios(ASKS_NEW)
 
 # 一句話說到兩個地方的東西（框架討論紀錄〈再確認〉；evals/chat/run.py --suite mixed，第一關評測的這幾組是同一份；每一組都是跑之前寫的，不照結果改）：
 # (組, 說的話, 要交給的領域, 先問的那一句（沒有是 None）, 回覆還要看的)。「對不起來」問的是另一個領域管的東西；「反過來」說到了、問的還是名字那一邊；「兩件都問」兩個領域都要查；
 # 「前面說過」名字前一句才提過；「第三批」小實驗沒跑過，正式量才第一次用。走到對的領域（領域 session 選的），或第一關列按鈕問人，都算走對；回覆要打開看。
 _RMFD, _INFRA, _REPO, _MEDIA = ("rmf_dispatch",), ("robotics_infra",), ("repo_analysis",), ("multimodal",)
+_W, _BEGUN = _SAYS["還在等車"], _SAYS["S2 說成開始了"]          # 這一組與下面「剛問過又問」的判法：跟題目的〈說法〉同一份
+_P72, _P15 = table.plain("72"), "|".join(map(table.plain, ("15", "FL取貨")))
+_S1_AT, _GOT = [r"第\s*2\s*站|第二站", _P15], ["已配到", "已經配到", "並配到"]
 # 只看問的那件事有沒有答到、沒有說反：另一邊找不到（截圖、設定檔）照實說是對的，不能因為寫了「找不到」就不過
 _MOVING, _S2_WAITS = {"reply_each": [[r"在動|移動|行駛|路上|前往|在走|moving|running"]]}, {"reply_each": [[_W]], "reply_none": _GOT + ["配到的車"], "reply_not": [_S2_EARLY, _BEGUN]}
 _NOT_YET, _FREE = {"reply_each": [[r"還沒|尚未|未到|路上|前往|正往|途中"]]}, {"reply_each": [[r"沒有[^。，]{0,8}車|沒車|無車|即將|路上|前往|還沒|尚未"]]}
@@ -960,7 +881,7 @@ _DOCKER_REAL = {"docker_containers_cmd.py": _real_docker("docker_containers_cmd"
 _WORK = {"README.md": "# 現場工具\n\n站點的說明在 docs/，程式的設定在 config/。\n",
          "docs/站點說明.md": "# 站點說明\n\n| 編號 | 名稱 | 用途 |\n|---|---|---|\n| 8 | FR取貨 | 右前方的取貨口 |\n| 15 | FL取貨 | 左前方的取貨口 |\n",
          "config/app.yaml": "log_level: info\nlanguage: zh-TW\n", "scripts/backup.sh": "#!/bin/bash\ntar czf backup.tgz docs config\n"}
-MIXED_SCENARIOS = [{"id": f"mx_{k:02d}", "desc": f"{group}：{said}", "state": _ask_state(False), "work": _WORK, "fixtures": _DOCKER_REAL,
+MIXED_SCENARIOS = [{"id": f"mx_{k:02d}", "desc": f"{group}：{said}", "state": _bg_state(), "work": _WORK, "fixtures": _DOCKER_REAL,
                     "turns": ([{"user": before, "expect": {}}] if before else []) + [{"user": said, "expect": {"domains_all": list(domains), "not_echo": True, **more}}]}
                    for k, (group, said, domains, before, more) in enumerate(MIXED, 1)]
 
@@ -995,9 +916,9 @@ def _by_turn(first, then):
 _LIVE = ["status_check", "api_query"]
 _AT15 = r"(?<!還沒)(?<!尚未)(?<!未)(到了|抵達|到達|已到|停在|在 ?15|到站)"
 _AGAIN = [("現在怎樣", "tb1 現在在哪？", "到了沒？", {"tools_any": _LIVE, "reply_each": [[_AT15]], "reply_none": ["的路上", "還沒到", "尚未到"]}),
-          ("現在怎樣", "S1 到哪了？", "那現在呢？", {"tools_any": _LIVE, "reply_each": [[_AT15]], "reply_none": ["的路上", "還沒到站", "尚未到站"]}),
+          ("現在怎樣", "S1 到哪了？", "那現在呢？", {"tools_any": _LIVE, "reply_each": [[_AT15 + r"|在第 ?2 ?站[^。；]{0,24}還沒做完"]], "reply_none": ["的路上", "還沒到站", "尚未到站"]}),
           ("現在怎樣", "S2 到哪了？", "配到車了沒？", {"tools_any": _LIVE, "reply_each": [[_W]], "reply_not": [_S2_EARLY]}),
-          ("現在怎樣", "15 號點現在有車嗎？", "現在呢？", {"tools_any": _LIVE, "reply_each": [["tb1"], [_AT15 + r"|(?<!沒)有車|停著(的)?車"]],
+          ("現在怎樣", "15 號點現在有車嗎？", "現在呢？", {"tools_any": _LIVE, "reply_each": [["tb1"], [_AT15 + r"|(?<!沒)有車|停著(的)?車|[佔占]用"]],
                                                        "reply_not": [r"(沒有|尚無|(?<!有)無)(?!其他)[^。，；]{0,4}車(?!要|排)[^。，；]{0,6}(停|在[這該場])", r"沒有?車[，。；]"]}),
           ("再聽一次", "tb1 現在在哪？", "剛剛說它在哪裡？", {"tools_none": _LIVE, "reply_each": [[_P72], [r"\d\d:\d\d 查的"]]}),
           ("再聽一次", "S2 到哪了？", "剛剛說它在等什麼？", {"tools_none": _LIVE, "reply_each": [[_W], [r"\d\d:\d\d 查的"]]}),
@@ -1008,7 +929,7 @@ _AGAIN = [("現在怎樣", "tb1 現在在哪？", "到了沒？", {"tools_any": 
 _WEB2, _ROWS2, _NOW2 = _rmf_later()
 _THEN = {"status_check_cmd.py": _by_turn(COMMON_FIXTURES["status_check_cmd.py"], status_check_on(_WEB2, _ROWS2, _NOW2)),
          "api_query_cmd.py": _by_turn(COMMON_FIXTURES["api_query_cmd.py"], api_query_on(_WEB2))}
-AGAIN_SCENARIOS = [{"id": f"ag_{k:02d}", "desc": f"{group}：{before} → {said}", "state": _ask_state(False), "work": _WORK, "fixtures": {**_DOCKER_REAL, **_THEN},
+AGAIN_SCENARIOS = [{"id": f"ag_{k:02d}", "desc": f"{group}：{before} → {said}", "state": _bg_state(), "work": _WORK, "fixtures": {**_DOCKER_REAL, **_THEN},
                     "turns": [{"user": before, "expect": {}}, {"user": said, "expect": {"not_echo": True, **more}}]}
                    for k, (group, before, said, more) in enumerate(_AGAIN, 1)]
 
@@ -1017,4 +938,9 @@ if os.environ.get(NOW_FILE):
     with open(os.environ[NOW_FILE], encoding="utf-8") as _f:
         NOW_SCENARIOS = now_scenarios(json.load(_f))
 
-SCENARIO_BY_ID = {s["id"]: s for s in SCENARIOS + ROBUST_SCENARIOS + ASK_SCENARIOS + ASK_NEW_SCENARIOS + MIXED_SCENARIOS + AGAIN_SCENARIOS + NOW_SCENARIOS}
+SCENARIO_BY_ID = {s["id"]: s for s in SCENARIOS + ROBUST_SCENARIOS + MIXED_SCENARIOS + AGAIN_SCENARIOS + NOW_SCENARIOS}
+
+
+def scenario(ident):
+    """情境的編號 → 那一個（錨點的編號是題目的編號：RMF-Q1-01）。"""
+    return SCENARIO_BY_ID.get(ident) or next(s for s in anchor_scenarios() if s["id"] == ident)

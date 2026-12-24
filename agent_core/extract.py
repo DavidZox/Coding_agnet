@@ -47,6 +47,7 @@ from .config import (
 from . import prompt_files
 from .jobstore import JobStore
 from .schemas import EXTRACT_WORKER_SCHEMA, TOOL_SUMMARY_MERGE_SCHEMA, extract_worker_multi_schema
+from .stopping import said_error
 
 LINE_MAX_CHARS = 2000          # 交給模型的一行最多幾個字（更長的截斷並註明；只有一行的那一段放寬到整段的篇幅）
 EVIDENCE_SPAN = 2              # 核對時引用的行前後各多看幾行（模型的行號常差一兩行）
@@ -342,7 +343,7 @@ class Extraction:
                 format=schema, options={"temperature": 0.2, "num_ctx": NUM_CTX, "num_predict": predict}, think=False)
             raw = (res["message"]["content"] or "").strip()
         except Exception as e:   # noqa: BLE001  一次呼叫失敗只影響這一段，記下來交給整合與呼叫端
-            err = f"{type(e).__name__}: {e}"
+            err = said_error(e)
         data = parse_json(raw) if raw else None
         if data is None and not err:
             err = "回覆不是 JSON" if raw else "沒有回覆"
@@ -509,7 +510,7 @@ class Extraction:
             out = self._merge()
             self.job["status"] = "done"
         except Exception as e:
-            self.job.update(status="failed", error=f"{type(e).__name__}: {e}")
+            self.job.update(status="failed", error=said_error(e))
             raise
         finally:
             self.job["seconds"] = round(time.time() - t0, 1)

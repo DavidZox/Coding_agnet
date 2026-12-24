@@ -25,7 +25,7 @@ CODE = [
                                                        "agent_core/composite.py", "agent_core/edg.py", "skills_system/scripts/*.py"]),
     ("extract", "提煉", "AI", "結果太長時分段摘、程式核對", ["agent_core/extract.py", "agent_core/tool_summary.py"]),
     ("check", "回報與核對", "程式", "出處照存檔與收據核對；沒做卻說做了", ["agent_core/answers.py", "agent_core/turn_guard.py"]),
-    ("archive", "存檔與回憶", "程式", "#編號、收據、一句話一份、壓縮", ["agent_core/archive.py", "agent_core/jobstore.py", "agent_core/cases.py", "agent_core/compression.py",
+    ("archive", "存檔與回憶", "程式", "#編號、收據、一句話一份、請它記住的、壓縮", ["agent_core/archive.py", "agent_core/jobstore.py", "agent_core/cases.py", "agent_core/memory.py", "agent_core/compression.py",
                                                        "agent_core/trajectory.py", "agent_core/perf.py"]),
     ("track", "追蹤、狀態記憶、提醒", "程式＋AI", "照流程卡等、每秒記住車、時機到了說", ["agent_core/tracking.py", "agent_core/livestate.py", "agent_core/places.py",
                                                                 "agent_core/geometry.py", "agent_core/flowcards.py", "agent_core/eventdb.py",
@@ -44,7 +44,7 @@ CODE_SCOPE = ["agent_core/*.py", "web_app/*.py", "web_app/static/*", "vision/*.p
 
 # 程式讀的文件（執行時）：(key, 名稱, 哪一包, [檔案])
 RUNTIME = [
-    ("p_agent", "主對話的身分與長期記憶", "給 AI 的字", ["prompts/AGENT.md", "prompts/Memory.md"]),
+    ("p_agent", "主對話的身分", "給 AI 的字", ["prompts/AGENT.md"]),
     ("p_harness", "harness 的字", "給 AI 的字", ["prompts/harness/*.md"]),
     ("p_domain", "領域 session 的字", "給 AI 的字", ["prompts/domain/*.md"]),
     ("p_extract", "提煉與壓縮的字", "給 AI 的字", ["prompts/extract/*.md", "prompts/summary/*.md"]),
@@ -112,6 +112,7 @@ WRITES = [
     ("direct_jobs/：每一次「/」直接叫", "agent_core/direct.py", '"logs", DIRECT_JOBS_DIRNAME'),
     ("gate_jobs/：第一關的每一句", "agent_core/gate.py", '"logs", GATE_JOBS_DIRNAME'),
     ("cases/：一句話一份、有問題的整包", "agent_core/cases.py", '"logs", CASES_DIRNAME'),
+    ("memory.json：請它記住的事（原話）", "agent_core/memory.py", '"logs", MEMORY_NAME'),
     ("asked_jobs/：問出了什麼事（還沒用）", "skills_system/scripts/handbook_check_cmd.py", '"logs", ASKED_JOBS_DIRNAME'),
     ("summary_*.md：對話的摘要", "agent_core/compression.py", 'f"summary_{timestamp}.md"'),
     ("trajectory.jsonl：每一次執行", "agent_core/trajectory.py", "os.path.join(log_dir, TRAJECTORY_LOG)"),

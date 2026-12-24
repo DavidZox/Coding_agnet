@@ -12,6 +12,7 @@ from .config import (
 )
 from .gate import BUTTONS as GATE_BUTTONS, PROGRAM as GATE_PROGRAM
 from .protocol import is_exempt_result, program_message, tool_result_message
+from .stopping import ModelDown
 from .turn import (_append_discarded_tool_result, _content_for_context, after_turn_compression, context_kind, listing_raw,
                    oversized_notice)
 
@@ -68,7 +69,7 @@ def main():
     print("AI Agent（調度系統的資訊整合）+ Token Tracker 已啟動")
     print(f"執行前關卡：{'開' if agent.guard_enabled else '關'}（/guard on|off）")
     print("="*50)
-    for notice in agent.pop_notices():   # 例如長期記憶超過載入上限
+    for notice in agent.pop_notices():   # 例如記住的事超過載入上限
         print(notice)
 
     def execute_turn():
@@ -300,8 +301,13 @@ def main():
                         print(f"🔎 {decision['looked']}")
                     print(f"🧭 第一關：「{decision.get('label') or '—'}」→ {decision['action']}{cited}"
                           + (f"（{decision['reason']}）" if decision.get("reason") else ""))
-                if not ran and decision["action"] not in (GATE_BUTTONS, GATE_PROGRAM):     # 程式照做的（回「對嗎？」）只有網頁有
+                if not ran and decision["action"] == GATE_PROGRAM:       # 程式照做的（按了記住的事下面的按鈕；回「對嗎？」只有網頁有）
+                    print(f"📌 {decision['text']}")
+                elif not ran and decision["action"] != GATE_BUTTONS:
                     execute_turn()
+                    note = agent.memory_note()   # 這一句說到的東西，使用者請它記住過的
+                    if note:
+                        print(f"📌 {note}")
                 agent.case_end()                 # 一句話一份（cases.py）：這一句（或按了按鈕接著做的那一段）做完了，記一行
                 ran = True
                 if not decision.get("buttons"):
@@ -318,6 +324,9 @@ def main():
                 if nxt is not None:
                     decision, ran = nxt, False
 
+        except ModelDown as e:
+            print(f"⚠️ 叫不到 AI：{agent.stopped(str(e))}")
+            agent.case_end()
         except KeyboardInterrupt:
             print("\n👋 Bye")
             break

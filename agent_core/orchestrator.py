@@ -111,6 +111,12 @@ def ask_sentences(text):
     return out
 
 
+def said_items(text):
+    """使用者這一則照原話分成要回答的項目：每一句一項；超過 DOMAIN_ITEMS_MAX 句的整則一項。"""
+    parts = [s for _, _, s, _ in ask_sentences(text)]
+    return parts if 0 < len(parts) <= DOMAIN_ITEMS_MAX else [text]
+
+
 def _spans(text, quotes):
     """每一則原話（_unquote）在 text 裡出現的每一個位置 → [(開始, 結束)]。"""
     out = []
@@ -306,8 +312,8 @@ class DomainMixin:
                 else:
                     dropped.append(x["quote"])
         items, background, constraints, added = kept["items"], kept["background"], kept["constraints"], []
-        if not self._domain_turn["tasks"]:      # 一輪還沒有收下的交辦：問句由程式整句放進 items（第 34 輪的 W1b）
-            items, added = self._ask_items(items)
+        if not self._domain_turn["tasks"]:      # 一輪還沒有收下的交辦：問句由程式整句放進 items（第 34 輪的 W1b）；只寫了要做什麼的（第一次交辦本來就只寫這個），項目照原話分
+            items, added = self._ask_items(items) if written else [said_items(composite._norm(self.current_task or "")) for _ in range(2)]
         lost = [(k, q) for k, q in enumerate(written, 1) if not _in_words(q, said)]
         why = self._check_task(goal, items, background, constraints, lost)
         if why:

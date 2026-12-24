@@ -1,6 +1,7 @@
 """回覆協議與訊息包裝：解析主模型的 JSON 回覆、把工具結果包成主對話訊息、判斷回傳是不是規格文件或已提煉的結果。"""
 import json
 import os
+import re
 from .config import (DOMAIN_RESULT_HEAD, REPLY_ARGS_CHARS, REPLY_COMMAND_CHARS, REPLY_THOUGHT_CHARS, SKILL_DOC_PREFIX, TOOL_RESULT_FRAME,
                      TOOL_SUMMARY_TAG)
 from . import prompt_files
@@ -8,6 +9,7 @@ from . import prompt_files
 _FRAME = "harness/tool_results.md"   # 工具結果的框架句（【系統回傳】是程式認的標記，留在程式）
 _CAPS = (("thought", REPLY_THOUGHT_CHARS),)            # 回覆的字串上限（schemas.agent_reply_schema；reply 不設上限）
 _ACTION_CAPS = (("command", REPLY_COMMAND_CHARS), ("args", REPLY_ARGS_CHARS))
+_TASK_COMMANDS = ("task", "交辦")                      # 交辦寫成了技能（_task_command）
 
 
 def quote_cli_arg(arg):
@@ -59,6 +61,18 @@ def _task(e):
             "constraints": _quotes(e.get("constraints") or []), "items": _quotes(e.get("items"))}
 
 
+def _task_command(args):
+    """寫成技能的交辦（command 是 task 或 交辦）的參數 → 交辦（_task）：JSON（多包一層 task 的也收）或一句要做什麼；讀不懂的 goal 是空的（run_task 會說怎麼寫）。
+    第一關挑了「自己做」的回合，後面的回覆格式只給寫技能，程式的提醒卻叫它填「交辦」（harness/domain.md 的 tool_blocked）：它只能這樣寫（設計筆記 2.275）。"""
+    if not isinstance(args, dict):
+        text = str(args or "").strip()
+        try:
+            args = json.loads(text) if text.startswith("{") else {"goal": text if re.search(r"\w", text) else ""}
+        except ValueError:
+            args = {}
+    return _task(args["task"] if isinstance(args.get("task"), dict) else args)
+
+
 def parse_agent_reply(raw):
     """模型回覆（JSON 字串）→ {"thought", "reply", "action", "answers", "valid", "cut"}。
 
@@ -66,7 +80,7 @@ def parse_agent_reply(raw):
     （agent_core/orchestrator.py；項目去掉空白與空的，數量與長度由 run_task 核對）。不是合法 JSON 時 valid=False、reply=原文、
     action=None：降級成「只顯示文字、不執行任何東西」，絕不退回用文字比對找指令（那正是要避免的誤觸發來源）。
     對非 format= 強制的後端保留一點容錯：args 給成陣列／物件、把整行 `EXECUTE: ...` 塞進 command、
-    command 裡夾帶參數，都會被整理成同一種形狀；command 寫成 null／none 的跟 action 填 null 一樣（e4b 收尾時這樣寫，第 5 步 5-1 的評測）。
+    command 裡夾帶參數、交辦寫成技能（_task_command），都會被整理成同一種形狀；command 寫成 null／none 的跟 action 填 null 一樣（e4b 收尾時這樣寫，第 5 步 5-1 的評測）。
     answers 是依交辦的報告回答的每一項（沒有時是空的清單，parse_answers）。cut：寫到字串上限（被截斷）的欄位（thought、command、args；
     REPLY_*_CHARS），呼叫的一方重問一次（conversation.ask_ai），還是被截斷就 drop_cut。"""
     text = (raw or "").strip()
@@ -107,6 +121,8 @@ def parse_agent_reply(raw):
         if command.upper().startswith("EXECUTE:"):
             command = command[len("EXECUTE:"):].strip()
         head, _, rest = command.partition(" ")
+        if head in _TASK_COMMANDS:
+            return {"thought": thought, "reply": reply, "action": {"task": _task_command(action.get("args") or rest)}, "answers": answers, "valid": True, "cut": cut}
         if rest.strip():  # command 夾帶了參數："scripts/cd_cmd.py /opt" → 拆到 args 前面
             # 同樣的參數 command 與 args 都寫了一次（實測 ops worker 常這樣）：只留一份，不然參數會重複（ls rmf_sim ls）
             same = " ".join(rest.split()) == " ".join(args.split()) or (args and " ".join(args.split()).startswith(" ".join(rest.split())))

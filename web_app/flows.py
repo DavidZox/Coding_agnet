@@ -266,8 +266,8 @@ def _gate_go(decision, events, content=None):
     列按鈕的在對話欄放按鈕（gate：問的那一句、每個按鈕附理由）、回合先結束；其他照常跑回合，答案下面的按鈕（去<領域>查最新的）在回合跑完之後放。"""
     for notice in agent.pop_notices():           # 對話手冊有問題（照「直接回」做）
         events.append({"channel": "system", "text": notice})
-    if decision["action"] == PROGRAM:            # 在等「對嗎？」時打了對／不對：程式照做，不叫 AI
-        events.append({"channel": "progress", "text": f"🧭 第一關：你回了「對嗎？」（{decision['case']}），程式照做、沒有叫 AI"})
+    if decision["action"] == PROGRAM:            # 在等「對嗎？」時打了對／不對、按了記住的事下面的按鈕：程式照做，不叫 AI
+        events.append({"channel": "progress", "text": f"🧭 第一關：{decision['case']}——程式照做、沒有叫 AI"})
         for ev in decision.get("events") or []:
             events.append(ev)
         return False
@@ -278,7 +278,7 @@ def _gate_go(decision, events, content=None):
     cited = f"，照第 {'、'.join(map(str, decision['cited']))} 行" if decision.get("cited") else ""
     events.append({"channel": "progress", "text": f"🧭 第一關：{head}「{decision.get('label') or '—'}」→ {decision['action']}{cited}{why}"})
     box = {"channel": "gate", "job": decision.get("job"), "text": decision.get("ask"), "buttons": decision["buttons"],
-           "title": "🧭 是哪一種？" if decision["action"] == BUTTONS else "🧭 還是要看這個？" if decision["case"] == SIDES else "🧭 要現在的嗎？"}
+           "title": decision.get("title") or ("🧭 是哪一種？" if decision["action"] == BUTTONS else "🧭 還是要看這個？" if decision["case"] == SIDES else "🧭 要現在的嗎？")}
     if decision["action"] == BUTTONS:
         events.append(box)
         return False

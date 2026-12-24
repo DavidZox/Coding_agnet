@@ -7,8 +7,7 @@ harness 送給模型的字都在這裡：改字不用改程式，存檔之後下
 
 | 檔案 | 給誰 | 程式 |
 |---|---|---|
-| `AGENT.md` | 主對話的 system prompt（角色、跨領域的做法、執行協議、記憶協議、溝通風格；只屬於一個領域的做法在那個領域 `SKILLS.md` 的〈做法〉，選了那個領域時列在領域 session 的技能清單裡。角色是通用的資訊整合助理：主 session 管對話與存檔回想，不寫哪一個領域的名稱（〈role〉拆乾淨，`evals/integrity/selftest.py` 擋；〈Operations〉一節還沒整理，待辦 #101）；角色那一句的 `{domains}` 由程式照領域清單填「這裡有這幾個領域：…」（`harness/system_prompt.md` 的 `domains_here`，每個領域的標題，後面接那個領域 `SKILLS.md` 的「管的東西」——`domain_things`；〈role〉第二十三次、寫法二）） | `prompt.get_system_prompt` |
-| `Memory.md` | 主對話：長期記憶——**資料，不是規則**：使用者要求時 `modify_memory` 寫入 | `prompt.load_long_term_memory` |
+| `AGENT.md` | 主對話的 system prompt（角色、跨領域的做法、執行協議、溝通風格；只屬於一個領域的做法在那個領域 `SKILLS.md` 的〈做法〉，選了那個領域時列在領域 session 的技能清單裡。角色是通用的資訊整合助理：主 session 管對話與存檔回想，不寫哪一個領域的名稱（〈role〉拆乾淨，`evals/integrity/selftest.py` 擋；〈Operations〉一節還沒整理，待辦 #101）；角色那一句的 `{domains}` 由程式照領域清單填「這裡有這幾個領域：…」（`harness/system_prompt.md` 的 `domains_here`，每個領域的標題，後面接那個領域 `SKILLS.md` 的「管的東西」——`domain_things`；〈role〉第二十三次、寫法二）） | `prompt.get_system_prompt` |
 | `harness/system_prompt.md` | 主對話 system prompt 裡程式組的部分：工具回傳怎麼進上下文的規則（`context_rules`，接在 AGENT.md 後面）、各節的標題、長期記憶開頭的說明、接回舊摘要時的提醒、「交辦」一節（`tasks`：下面列的領域的事交給領域 session（不在這裡寫領域的名稱）；交辦的寫法——子目標與要回報的項目（每一項附使用者的原話 quote）、不指定領域；依報告回答的 answers、再交辦與次數的上限、Available Skills 列的你自己直接用；每個領域一行 `task_domain`） | `prompt.py`、`orchestrator.py` |
 | `harness/domain.md` | 主 session 這一側的交辦：交辦之後程式交回主模型的文字（交辦的報告 `report`、停在確認關卡 `ask_waiting`、使用者回答之後接著做完、取消、依報告回答的說明 `answer_hint`），擋領域的工具與有骨架的技能（`tool_blocked`、`skill_blocked`）、交辦沒過核對的說明（`err_*`；原話不在使用者說過的話裡 `err_quote`）、依報告回答時 answers 沒有通過核對的說明（`answers_fix`、`why_*`，漏了報告的編號與數字 `why_dropped`；`why_*` 也用在領域 session 回報的核對） | `orchestrator.py`、`answers.py`、`domain_session.py` |
 | `harness/pushed.md` | 系統推來的事件（只有一條路，2026-12-18 整理）：手冊有「查（固定）」的建議時的選（`pick_system`、`pick_user`）；手冊查到原因時交給領域 session 的問題（`question`：推來的那一行、要查的、【已知】、其他附上的），後面附手冊說的原因（`playbook_cause`）與手冊建議的做法（`playbook_advice`），項目只有處理建議（`item_advice`）；手冊沒查到原因時不叫模型 | `pushed.py` |

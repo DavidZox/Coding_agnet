@@ -521,7 +521,7 @@ def main():
         def t_task_checks():
             agent.set_current_task("檢查")
             assert "goal" in agent.run_task({"task": {"goal": "", "items": [{"quote": "檢查"}]}}), "子目標是空的要擋"
-            assert "1～6 項" in agent.run_task({"task": {"goal": "g", "items": []}}), "項目數要擋"
+            assert "1～6 項" in agent.run_task({"task": {"goal": "g", "items": [{"quote": "檢查"}] * 7}}), "項目數要擋"
             fake = FakeChat(main=[task("找 alpha", ["定義在哪"]), task("找 alpha", ["定義在哪"]), say("好")])
             events, _ = turn("找 alpha 定義在哪", fake)
             outs = tools_of(events)
@@ -551,6 +551,25 @@ def main():
             fake = FakeChat(main=[task("找 pkg 裡呼叫 beta 的函式", ["那呼叫它的函式呢", "它還被誰用到"]), say("好")])
             events, _ = turn("那呼叫它的函式呢？", fake)
             assert tools_of(events)[0].startswith(DOMAIN_RESULT_HEAD), ("之前一則訊息裡的原話也可以（這一則的問句也放進了項目）", tools_of(events)[0][:200])
+
+        def t_task_as_command():
+            # 做到一半才想交辦：這一回合第一關挑的是「自己做」，後面的回覆格式只給寫技能，程式的提醒卻叫它填「交辦」——它只好寫成技能 task／交辦（存過的 12,755 個回合裡
+            # 18 個這樣，只有 3 個做得完）。照它的意思交辦：寫 JSON、多包一層、只寫一句話的都收；沒寫項目的由程式照原話分；沒寫要做什麼的說清楚怎麼寫，不說成沒有這個技能
+            for command, args, goal, items in (("task", '{"goal": "找 alpha"}', "找 alpha", []), ("task", '{"task": {"goal": "找 alpha"}}', "找 alpha", []), ("交辦", "找 alpha 定義在哪", "找 alpha 定義在哪", []),
+                                               ("task", '{"goal": "找 alpha", "background": [], "items": [{"quote": "在哪"}]}', "找 alpha", ["在哪"]), ("task", {"goal": "找 alpha"}, "找 alpha", []),
+                                               ('交辦 {"task": {"goal": "找 alpha"}}', "", "找 alpha", []), ("交辦", "", "", []), ("task", '{"goal": "找 al', "", []), ("task", "...", "", [])):
+                got = parse_agent_reply(json.dumps({"thought": "", "reply": "交辦", "action": {"command": command, "args": args}}, ensure_ascii=False))["action"]
+                assert got == {"task": {"goal": goal, "background": [], "constraints": [], "items": [{"quote": x} for x in items]}}, (command, args, got)
+            assert parse_agent_reply(json.dumps({"thought": "", "reply": "", "action": {"command": "task_ctl", "args": "list"}}))["action"] == {"command": "task_ctl", "args": "list"}
+            for said, step, items in (("看一下有哪些檔案，再把 alpha 的定義寫進 note.txt。", {"command": "task", "args": '{"goal": "找 alpha 的定義"}'}, ["看一下有哪些檔案，再把 alpha 的定義寫進 note.txt。"]),
+                                      ("看一下有哪些檔案。alpha 定義在哪？", {"command": "交辦", "args": "找 alpha 定義在哪"}, ["看一下有哪些檔案。", "alpha 定義在哪？"])):
+                fake = FakeChat(main=[{"thought": "", "reply": "先看", "action": {"command": "scripts/ls_cmd.py", "args": "."}}, {"thought": "", "reply": "交辦", "action": step}, say("好")],
+                                session=[ds("domains", domains=["repo_analysis"])])
+                outs = tools_of(turn(said, fake)[0])
+                assert outs[1].startswith(DOMAIN_RESULT_HEAD) and last_job()["items"] == items, (said, outs[1][:300], last_job()["items"])
+            fake = FakeChat(main=[{"thought": "", "reply": "先看", "action": {"command": "scripts/ls_cmd.py", "args": "."}}, {"thought": "", "reply": "...", "action": {"command": "交辦", "args": ""}}, say("好")])
+            told = tools_of(turn("alpha 定義在哪", fake)[0])[1]
+            assert told.startswith("[ERROR]") and "goal 是空的" in told and "command 填 task" in told and "沒有 `" not in told, told[:300]
 
         # ------------------------------------------------------------ 領域 session：工具
         def t_domain_named():
@@ -940,7 +959,7 @@ def main():
                 raise RuntimeError("prediction aborted, token repeat limit reached (status code: 500)")
 
             def down(_messages):
-                raise ConnectionError("connection refused")
+                raise RuntimeError("unexpected end of stream")
 
             fake = FakeChat(main=[task("找 alpha", ["alpha 定義在哪"]), say("好")],
                             session=[abort, ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), abort,
@@ -962,7 +981,7 @@ def main():
             assert "state" in calls[11]["format"]["properties"], "下一輪是選技能的決定"
             with open(os.path.join(tmp, "logs", "domain_jobs", job["id"], "calls.jsonl"), encoding="utf-8") as f:
                 errors = [json.loads(x).get("error") or "" for x in f]
-            assert sum("token repeat limit" in e for e in errors) == 4 and sum("connection refused" in e for e in errors) == 1, errors
+            assert sum("token repeat limit" in e for e in errors) == 4 and sum("unexpected end" in e for e in errors) == 1, errors
 
         def t_totals():
             def report(messages):
@@ -1232,7 +1251,7 @@ def main():
             # 程式要的重選不算在上限裡；同一個工具回別的錯誤照舊；程式認的字跟 Docker 工具寫的一樣
             from agent_core.config import DOMAIN_UNREACHABLE_MARKS
             with open(os.path.join(PROJECT, "skills_system", "scripts", "_docker_common.py"), encoding="utf-8") as f:
-                assert all(m in f.read() for m in DOMAIN_UNREACHABLE_MARKS), "程式認的字要跟 Docker 工具寫的一樣"
+                assert DOMAIN_UNREACHABLE_MARKS[0] in f.read(), "程式認的字要跟 Docker 工具寫的一樣"
             saved = os.environ.get("DOCKER_HOST")
             os.environ["DOCKER_HOST"] = "tcp://127.0.0.1:9"      # 沒有 daemon：工具自己回連不到（碰不到真的容器）
             try:
@@ -2220,6 +2239,19 @@ def main():
                         and "改照技能清單自己查" in sent[0][-1]["content"] and "技能清單" in sent[1][-1]["content"], (said, sent[0][len(plain):])
                     assert job["book"]["none"].startswith("照手冊〈") and "沒有拿到" in job["book"]["none"] and job["book"]["reply"] == "" and job["book"]["parts"] == [] and job["steps"][0]["status"] == "ERROR" \
                         and domain_calls.book(job)["asks"] == [], job["book"]
+                # 整個系統連不到（網頁沒開）：直接照實說，不去別的地方翻、不叫 AI 回答；兩件都問的只說一次。程式認的字跟 status.py 寫的一樣
+                from agent_core import status as status_mod
+                from agent_core.config import DOMAIN_UNREACHABLE_MARKS
+                with open(status_mod.__file__, encoding="utf-8") as f:
+                    assert DOMAIN_UNREACHABLE_MARKS[1] in f.read()
+                told["wms c3"] = told["wms c1"] = f"[ERROR] {DOMAIN_UNREACHABLE_MARKS[1]} http://x:1：網頁沒開，或位址不對（/api：Connection refused）。下一步：把這個原因照實告訴使用者。"
+                for said, given in (("c3 在哪？", {"found": [c3]}), ("c3 在哪？跟 c1 呢", {"found": [c3, c1]})):
+                    job, chat = ask(said, picks=[[(1, "1")]], **given)
+                    assert [r for r, _, _ in chat.sent] == ["pick"] and job["status"] == "done" and job["book"]["reply"] == "查不到。讀不到網頁 http://x:1：網頁沒開，或位址不對（/api：Connection refused）。" \
+                        and job["book"]["none"] == "" and list(job["unreachable"]) == ["wms"] and domain_calls.book(job)["asks"] == ["推車在哪"], (said, [r for r, _, _ in chat.sent], job["book"])
+                # 問了兩件不同的事、第一件就連不到：第二件不用再試（只去連了一次），算在說了連不到的那一份裡
+                job, chat = ask("c3 在哪？第三單呢？", items=["c3 在哪？", "第三單呢？"], picks=[[(1, "1"), (2, "2")]], found=[c3], lost=["第三單"], whole=False)
+                assert len(calls) == 1 and [r for r, _, _ in chat.sent] == ["pick"] and [p["items"] for p in job["book"]["parts"]] == [[1, 2]] and job["book"]["reply"].count("讀不到網頁") == 1, (calls, job["book"])
                 # 手冊寫了「自己查」的那一節：什麼都不做，AI 看到的字跟沒有手冊時一樣；排在別的節一起挑的也是
                 with open(os.path.join(base, "wms", "HANDBOOK.md"), "w", encoding="utf-8") as f:
                     f.write(ask_book + "\n## 為什麼沒動\n- 人會怎麼說：c9 為什麼不走\n- 對象：車\n- 查得到：原因\n- 做法：自己查\n")
@@ -3664,15 +3696,15 @@ def main():
             # 例外
             assert status.ask(parts, " 『』 ", src, get, now)["text"] == "[ERROR] 沒有寫要查哪一個：參數寫車的名字（每一台寫「全部」）、點的編號或名字，或訂單的名字、編號的開頭。"
             web["/v1/fleet"] = None
-            assert status.ask(parts, "c1", src, get, now)["text"] == ("[ERROR] 讀不到網頁 http://127.0.0.1:9（/v1/fleet：讀不到）。"
-                                                                    "下一步：把這個原因照實告訴使用者（網頁沒開、位址不對）。")
+            assert status.ask(parts, "c1", src, get, now)["text"] == ("[ERROR] 讀不到網頁 http://127.0.0.1:9：網頁沒開，或位址不對（/v1/fleet：讀不到）。"
+                                                                    "下一步：把這個原因照實告訴使用者。")
             web["/v1/fleet"] = []
             assert "（/v1/fleet：回應不是 JSON 物件）" in status.ask(parts, "c1", src, get, now)["text"]
             web["/v1/fleet"] = fleet
 
             def boom(path):
                 raise ConnectionRefusedError(111, "Connection refused")
-            assert status.ask(parts, "c1", src, boom, now)["text"].startswith("[ERROR] 讀不到網頁 http://127.0.0.1:9（/v1/layout：ConnectionRefusedError: [Errno 111] Connection refused）")
+            assert status.ask(parts, "c1", src, boom, now)["text"].startswith("[ERROR] 讀不到網頁 http://127.0.0.1:9：網頁沒開，或位址不對（/v1/layout：ConnectionRefusedError: [Errno 111] Connection refused）")
             got = status.ask(parts, "第一單", Broken(), get, now)
             assert got["text"] == ("[ERROR] 「第一單」不是即時狀態裡的車；要對訂單得讀事件資料庫，讀不到：RuntimeError: server closed the connection unexpectedly。"
                                    "下一步：把這個原因照實告訴使用者（事件資料庫沒開、連線設定或帳號不對）。"), got["text"]
@@ -4445,7 +4477,7 @@ def main():
                 import agent_core.gate as gate_mod
                 book, _ = gate_mod.load(agent.base_path)
                 sec = {x["source"]: x["name"] for x in book["map"]["sections"]}
-                assert f"- {sec['背景的追蹤']}：1 行——" in tail and re.search(rf"- {sec['背景的通知']}：[1-9] 行——", tail) \
+                assert f". {sec['背景的追蹤']}：1 行——" in tail and re.search(rf". {sec['背景的通知']}：[1-9] 行——", tail) \
                     and "「同名單」" not in tail and jam not in tail, \
                     ("主對話每一輪接在最後的只有先前的東西的目錄（在追的、通知各幾行），內容挑了問先前的才載入", tail[-600:])
                 ollama.chat = FakeChat(main=[say("沒有這個指令。")])
@@ -5303,6 +5335,7 @@ def main():
                          ("回覆的欄位順序（主 session 的 action 最後；領域 session 照說明的順序）", t_reply_order), ("擋領域的工具與有骨架的技能", t_gate),
                          ("主 session 把領域的名稱當技能：說明要交辦；看到的字不寫識別名稱", t_domain_named),
                          ("交辦的核對", t_task_checks), ("交辦的每一項是使用者的原話（核對、帶到領域 session、追問時用之前的訊息）", t_quote),
+                         ("做到一半才想交辦、寫成了技能（task、交辦）：照它的意思交辦，沒寫的項目由程式照原話分；沒寫要做什麼的說清楚怎麼寫", t_task_as_command),
                          ("領域 session 用工具：選領域、技能清單、結果、回報、主 session 照項目回答；領域 session 接自己的動態區（目標容器、ROS 2 Workspace），不接主 session 的先前的東西的目錄", t_tool_flow),
                          ("評測的紀錄（domain_calls）", t_tool_records),
                          ("有骨架的技能：合約、執行、一模一樣的不執行", t_composite),

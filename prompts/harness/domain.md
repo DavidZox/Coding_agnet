@@ -71,7 +71,7 @@ text 寫回答，not_found 寫原因（照報告寫的說明）；refs 寫報告
 沒有可以交辦的領域（DOMAIN.md 沒有列，或領域的規格有問題）。下一步：用 Available Skills 裡的技能，或照實回答使用者。
 
 <!-- @err_goal -->
-交辦的 goal 是空的。下一步：goal 照使用者的原話寫這一件事要找什麼、要做什麼。
+交辦的 goal 是空的。下一步：goal 照使用者的原話寫這一件事要找什麼、要做什麼（action 只能用技能時，command 填 task，args 填這一句）。
 
 <!-- @err_items -->
 交辦的 items 有 {count} 項（要 1～{max} 項）。下一步：每一項寫 quote：一字不改地抄使用者的原話裡、這一項在問的那一段。

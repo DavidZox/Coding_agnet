@@ -11,6 +11,7 @@ from .config import SKILL_DOC_PREFIX, TOOL_EXEC_TIMEOUT
 
 from . import prompt_files, skill_spec
 from .protocol import action_text, parse_agent_reply
+from .stopping import ModelDown
 
 
 def _read_receipt(path):
@@ -258,6 +259,8 @@ class DispatchMixin:
             clean_args = self._parse_script_args(script_name, remainder)
             return self.run_script(script_name, clean_args, remainder)   # remainder：原始的參數字串（file_ops 的內容含引號時，shlex 拆過的會壞掉）
 
+        except ModelDown:        # 領域 session 做到一半叫不到模型：不是這個動作的錯，換參數重試沒有用
+            raise
         except Exception as e:   # noqa: BLE001  偽技能（result_recall）或 harness 自己的錯：照實回報，[ERROR] 開頭才會被當成失敗
             return (f"[ERROR] 執行時發生未預期的錯誤（{type(e).__name__}: {e}）。下一步：確認參數（引號要成對）後重試一次；"
                     f"同樣的錯誤再出現就把這段訊息告訴使用者，不要一直重試。")

@@ -19,7 +19,7 @@ def _env(key, default):
 # 專案根目錄（prompts/、skills_system/、logs/ 所在）：agent_core/ 的上一層
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # 給模型的文字都在 prompts/（可以直接改，不用改程式；讀法見 agent_core/prompt_files.py，各檔案給誰見 prompts/README.md）：
-# AGENT.md（主對話的 system prompt）、Memory.md（長期記憶）、harness/（主對話的 system prompt
+# AGENT.md（主對話的 system prompt）、harness/（主對話的 system prompt
 # 與動態區裡程式組的部分、程式核對後的提醒、工具結果的包裝）、summary/（滾動摘要）、extract/（工具回傳的提煉）、vision/（附圖的影像提取）
 PROMPTS_DIR = os.path.join(PROJECT_ROOT, "prompts")
 
@@ -37,7 +37,7 @@ PROMPTS_DIR = os.path.join(PROJECT_ROOT, "prompts")
 
 # Ollama 一次請求的 context 上限。模型本身支援更長（gemma4:e4b 為 131072），這裡是為了記憶體
 # 與速度自設的；主對話、壓縮摘要、工具摘要三種 session 共用同一個值。可用 AGENT_NUM_CTX 覆寫。
-# 預設從 12288 提高到 32768：system prompt（AGENT.md + SKILLS.md + Memory.md + 滾動摘要）本身約
+# 預設從 12288 提高到 32768：system prompt（AGENT.md + SKILLS.md + 記住的事 + 滾動摘要）本身約
 # 3000～4000 tokens，在 12288 下佔了三成，各水位之間只剩幾百 tokens 給對話，實測兩分鐘內連壓四次、
 # 每次 10～15 秒，使用上明顯遲滯。記憶體較小的設備請用環境變數設回 12288 或更低。
 NUM_CTX = _env("AGENT_NUM_CTX", 32768)
@@ -96,10 +96,12 @@ CONVERSATION_SEGMENTS_KEEP = _env("AGENT_CONVERSATION_SEGMENTS_KEEP", 100)
 VISION_ARCHIVE_SCRIPT = "vision_extract"
 VISION_RESULTS_KEEP = _env("AGENT_VISION_RESULTS_KEEP", 100)
 
-# 🧠 長期記憶（Memory.md）載入上限（字元）：以前只讀最後 30 行，條目變多時最舊的規則會無聲消失。
-# 現在整份載入；超過上限才丟最舊的條目，並在 system prompt 與 UI 明說還有幾條沒載入。用字元數而不是 token，
-# 載入結果才不會隨 chars_per_token 校準浮動（浮動會讓 system prompt 每輪不同、KV cache 失效）。
+# 🧠 使用者請它記住的事（agent_core/memory.py；存在 logs/<MEMORY_NAME>，只在這台）。沒說到任何東西的那幾件（例：以後都先講結論）每一次都給 AI 看，
+# 總共最多 MEMORY_MAX_CHARS 字，超過丟最舊的、畫面提醒；那時候在說的每一行最多留 MEMORY_BEFORE_CHARS 字。
+MEMORY_NAME = "memory.json"
 MEMORY_MAX_CHARS = _env("AGENT_MEMORY_MAX_CHARS", 4000)
+MEMORY_BEFORE_CHARS = 200
+MEMORY_SHOW = 8             # 要拿掉哪一件：最多列幾件（最新的）
 
 # 摘要模型（壓縮摘要與工具摘要兩種獨立 session 共用）。預設 None = 與主模型相同。
 # 可用 AGENT_SUMMARY_MODEL 指定同家族的小模型以減少摘要耗時（例如 gemma3:1b）；但注意：
@@ -309,9 +311,9 @@ TRACK_CHOICES_MAX = 8
 DIRECT_JOBS_DIRNAME = "direct_jobs"
 DIRECT_HEAD_LINES = 30
 BACKGROUND_NOTICES = _env("AGENT_BACKGROUND_NOTICES", 3)
-# 領域的工具回 [ERROR]、第一行有這幾個字＝連不到正在跑的系統（工具自己寫的字：skills_system/scripts/_docker_common.py）：那個領域這一次交辦
-# 拿掉，沒有別的領域就交回重選（程式要的重選不算在 DOMAIN_RESELECT_MAX 裡；框架討論紀錄第 15 步第 1 條）
-DOMAIN_UNREACHABLE_MARKS = ("無法連線到 Docker daemon",)
+# 領域的工具回 [ERROR]、第一行有這幾個字＝連不到正在跑的系統（工具自己寫的字：skills_system/scripts/_docker_common.py、agent_core/status.py）：那個領域這一次交辦
+# 拿掉，沒有別的領域就交回重選（程式要的重選不算在 DOMAIN_RESELECT_MAX 裡；框架討論紀錄第 15 步第 1 條）；照領域的手冊查的直接照實說（設計筆記 2.272）
+DOMAIN_UNREACHABLE_MARKS = ("無法連線到 Docker daemon", "讀不到網頁")
 DOMAIN_GAP_CHECKS_MAX = 2     # 回報裡還沒查清楚的地方最多看幾次（第一次回報、交回之後的下一次：往下一層；gaps.py，框架討論紀錄第 56 輪）
 DOMAIN_SYNTAX_LINES = 3
 HANDBOOK_SHOW_LINES = _env("AGENT_HANDBOOK_SHOW_LINES", 12)     # 照領域手冊做的回答下面，每一步附系統查到的原文最多幾行（給人看的版面；全文在 #編號）

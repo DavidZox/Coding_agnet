@@ -49,7 +49,7 @@ from .config import (DOMAIN_GAP_CHECKS_MAX, DOMAIN_JOBS_DIRNAME, DOMAIN_JOBS_KEE
 from .jobstore import JobStore
 from .protocol import CANNOT, no_answer, parse_answers, tool_result_message
 from .schemas import DOMAIN_REPLY_CHARS, domain_form_schema, domain_session_schema, handbook_answer_schema, handbook_pick_schema
-from .stopping import Stopped
+from .stopping import ModelDown, REPEAT_ABORT, Stopped
 from .turn import _content_for_context
 
 STATES = ("domains", "skill", "report")
@@ -64,7 +64,6 @@ _EMPTY_ARG = re.compile(r"(?<!\S)\[\s*\](?!\S)")    # args 裡單獨的「[]」�
 # （「docker_containers args=""」，s11 一次，「args=」被當成容器的名稱；12-01～12-04 的 9799 張工具表單沒有別的 args=）一樣
 _ARGS_LABEL = re.compile(r"(?i)(?<![A-Za-z_])args\s*[:：=]")
 # Ollama（0.32 起）同一個 token 連續輸出太多次就中止、回這段錯誤（沒有選項可調）：重試的提醒寫明原因，不寫「不是 JSON」（設計筆記 2.147）
-_REPEAT_ABORT = "token repeat limit"
 # 程式給模型看的標題（「【子目標】」「【要回答的項目】（…）」「【第 2 步的結果】…（…）」）：表單的原文開頭抄了它、核對沒過時拿掉再核對
 # 一次（第 3 步 e4b 合約沒過的 191 個參數裡 110 個是這樣，值是對的；設計筆記 2.57 ①）
 _LABEL = re.compile(r"^【[^】]{1,20}】\s*(?:（[^）]{0,60}）)?\s*")
@@ -225,19 +224,20 @@ class DomainSession:
         return self._go(job, lambda: (self._book(job, home) if home and (self.reg["domains"].get(home["domain"]) or {}).get("asks") else None) or self._loop(job))
 
     def _go(self, job, run):
-        """做到完（run）；使用者中途按了中止的，紀錄寫明停了（不會一直是進行中），照舊往外丟。"""
+        """做到完（run）；使用者中途按了中止、叫不到模型的，紀錄寫明停了（不會一直是進行中），照舊往外丟。"""
         try:
             return run()
-        except Stopped:
+        except (Stopped, ModelDown) as e:
             job.update(status="cancelled", need_user=None, updated=_now())
             self.store.save(job)
-            self._note(job["id"], "🧭 使用者按了中止")
+            self._note(job["id"], f"🧭 {e or '使用者按了中止'}")
             raise
 
     # ---------------------------------------------------------------- 領域手冊：人問的事
     def _book(self, job, home):
         """照領域手冊「人問的事」做（handbook.py）→ 做完的 job；手冊沒有（或寫了要自己查）、挑不出來、要做的太多的回 None（照原來的迴圈做，AI 看到的字跟沒有手冊時一樣）；
-        照做了卻沒拿到（讀不到、連不到）的也回 None：真的不行就開放，做過的那幾步與原因留在對話裡，接著用別的技能找。名單讀得到、上面沒有他說的名字（home 的 lost、whole）不算：沒有就是答案。
+        照做了卻沒拿到（有一邊讀不到）的也回 None：真的不行就開放，做過的那幾步與原因留在對話裡，接著用別的技能找。名單讀得到、上面沒有他說的名字（home 的 lost、whole）不算：沒有就是答案；
+        整個系統連不到（_unreachable）也不算：直接照實說——別的地方翻得到的不是這個系統現在的（2026-12-23 網頁沒開時翻了 31 秒，拿容器裡另一個 topic 的位置來答）。
         ① _book_pick：AI 挑每一項是哪一件事；② 程式照那一節一步一步做（_tool：跟迴圈裡用工具同一條路，前一步沒做成就不做後面的）；③ _book_answer：AI 用一兩句回答、程式核對，
         沒過的只給人看系統查到的原文。經過記在 job 的 book：home、listed（列了哪幾節）、picks、whats（AI 寫的問的是哪一個東西）、thought、parts（每一份：節、第幾項、第幾步、AI 寫的、核對沒過的原因）、none（為什麼照原來的做）、
         reply（給人看的那一則）、said（其中 AI 寫的與「做不到」那一句；評測只判這一段）。"""
@@ -256,12 +256,15 @@ class DomainSession:
             return None
         job["domains"] = [home["domain"]]
         for g in plan:
+            if home["domain"] in job["unreachable"]:            # 整個系統連不到：後面的不做，算在說了連不到的那一份裡
+                book["parts"][-1]["items"] += [k for k in g["items"] if k not in book["parts"][-1]["items"]]
+                continue
             part = {"ask": g["ask"]["name"], "cannot": g["ask"]["cannot"], "items": g["items"], "steps": [], "failed": None, "text": "", "problems": [],
                     "act": bool(g["steps"]) and all(self.agent.background_spec(skill) for skill, _, _ in g["steps"])}        # 請它做的事：做了什麼、還要按什麼，技能自己說得最準
             book["parts"].append(part)
             self._note(job["id"], f"🧭 照手冊〈{part['ask']}〉")
             for skill, args, n in g["steps"]:
-                if part["failed"] is not None and n > part["failed"]:        # 前一步沒做成：後面的不做（同一步的別的名字照做）
+                if part["failed"] is not None and n > part["failed"] or home["domain"] in job["unreachable"]:        # 前一步沒做成：後面的不做（同一步的別的名字照做）
                     break
                 st = next((x for x in job["steps"] if (x["skill"], x["args"]) == (skill, args)), None)       # 前面那一份做過一樣的：用它的結果
                 if st is None:
@@ -270,7 +273,7 @@ class DomainSession:
                 part["steps"].append(st["n"])
                 if st["status"] == "ERROR" and part["failed"] is None:
                     part["failed"] = n
-        if any(p["failed"] is not None and not p["act"] for p in book["parts"]) and not (home["lost"] and home["whole"]):
+        if any(p["failed"] is not None and not p["act"] for p in book["parts"]) and not (home["lost"] and home["whole"]) and home["domain"] not in job["unreachable"]:
             book.update(none=f"照手冊〈{'〉〈'.join(book_asks(job))}〉做了，沒有拿到", parts=[])
             job["domains"] = []
             self._tell(job, _h("opened"), book["none"] + "：改照技能清單自己查")
@@ -295,7 +298,9 @@ class DomainSession:
                 res = self.agent._timed_chat("domain_book", model=model, messages=msgs, format=schema, options={"temperature": 0.2, "num_ctx": NUM_CTX}, think=False)
                 raw = (res["message"]["content"] or "").strip()
                 got = check(json.loads(raw))
-            except Exception as e:   # noqa: BLE001  叫不到、不是 JSON、核對沒過：再問一次
+            except ModelDown:
+                raise
+            except Exception as e:   # noqa: BLE001  不是 JSON、核對沒過：再問一次
                 err = str(e) if isinstance(e, ValueError) and not isinstance(e, json.JSONDecodeError) else f"{type(e).__name__}: {e}"
             self.store.append(job["id"], "calls.jsonl", {"role": role, "model": model, "user": msgs[-1]["content"], "response": raw, "error": err,
                                                          "ms": round((time.time() - t0) * 1000)})
@@ -311,7 +316,7 @@ class DomainSession:
         listed = handbook.menu(d["asks"], () if home["lost"] else {h["kind"] for h in home["found"]})
         none = str(len(d["asks"]) + 1)
         rows = [_h("menu_line", n=a["id"], name=a["name"], of=_h("menu_of", of="、".join(a["of"])) if a["of"] else "", got=_h("menu_got", got=a["got"]) if a["got"] else "", says=a["says"]) for a in listed]
-        acts = {a["id"]: a for a in listed if a["do"] and all(self.agent.background_spec(skill) for skill, _ in a["do"])}       # 請它做的那幾節
+        acts = {a["id"]: a for a in handbook.acts_of(listed, self.agent.background_spec)}
         known = [_h("name_line", name=h["name"], what=h["what"]) for h in home["found"]] + [_h("say_line", word=w, name=n) for w, n in handbook.spoken(listed, job["question"], {h["kind"] for h in home["found"]})]
         other = home.get("other")
         known += [f"- {other['text']}"] if other else []
@@ -371,7 +376,8 @@ class DomainSession:
             return True
         if parts:
             rows = [_h("part", n=n, items=asked[n - 1], steps="\n".join(_h("step", skill=st["skill"], args=st["args"], result=text) for st, text in p["results"])) for n, p in enumerate(parts, 1)]
-            self._book_ask(job, "answer", _h("answer_system", title=composite.domain_label(d)),
+            told = _h("answer_memory", memory=self.agent.load_long_term_memory()) if self.agent.memory_always() else ""
+            self._book_ask(job, "answer", _h("answer_system", title=composite.domain_label(d)) + told,
                            _h("answer", context=self._book_context(job), parts="\n\n".join(rows)).strip(), handbook_answer_schema(len(parts)), check)
             for p in parts:
                 p["text"] = "" if p["problems"] else p["text"]
@@ -1211,7 +1217,7 @@ class DomainSession:
     # ---------------------------------------------------------------- 模型
     def _ask(self, job, schema, parse, form=None):
         """模型一次 → (parsed, 原文)。form＝填哪個技能的表單（None＝每一輪的決定：state 要是三種之一）。不是 JSON（或 state 不對）：附上那一則
-        與提醒再問一次；寫到字串上限被截斷：不執行，接提醒再問一次；模型的服務因為一直重複同一段中止（_REPEAT_ABORT）：提醒寫明原因再問一次
+        與提醒再問一次；寫到字串上限被截斷：不執行，接提醒再問一次；模型的服務因為一直重複同一段中止（REPEAT_ABORT）：提醒寫明原因再問一次
         （工具的表單另外提醒不要用 "" 佔位：s6、s7 的 16 次中止都是 api_query 的表單把可以不寫的位置都寫成 ""、停不下來）。
         兩次都不行回 (None, 原文)。每次呼叫記進 calls.jsonl（送出的最後一則與回覆）。"""
         msgs = self._fit(job)
@@ -1223,6 +1229,8 @@ class DomainSession:
                 res = self.agent._timed_chat("domain_step", model=model, messages=msgs, format=schema,
                                              options={"temperature": 0.2, "num_ctx": NUM_CTX}, think=False)
                 raw = (res["message"]["content"] or "").strip()
+            except ModelDown:
+                raise
             except Exception as e:   # noqa: BLE001  模型呼叫失敗：當成沒有回覆
                 raw, err = "", f"{type(e).__name__}: {e}"
             parsed = parse(raw)
@@ -1238,7 +1246,7 @@ class DomainSession:
             if cut:
                 msgs = msgs + [{"role": "user", "content": _s("cut", fields="、".join(cut))}]
                 continue
-            if err and _REPEAT_ABORT in err:
+            if err and REPEAT_ABORT in err:
                 tool = form and not (job.get("form") or {}).get("composite")
                 note = _s("retry_repeat_tool" if tool else "retry_repeat")
             else:

@@ -54,7 +54,8 @@ def _task_item():
 
 def agent_reply_schema(tasks=False, items=0, tools=True):
     """主模型同一回合後面的回覆 {thought, reply, action}（第一次回覆是 first_schema；agent_core/gate.py）：tools＝可以用技能（挑了「一般對話」
-    的那一種時沒有：action 只能是 null）；tasks＝可以再交辦（這一回合交辦過、報告回來了才有——第一次交辦是第一次回覆寫 goal、程式照欄位寫交辦單）；
+    的那一種時沒有：action 只能是 null）；tasks＝可以再交辦（這一回合交辦過、報告回來了才有——第一次交辦是第一次回覆寫 goal、程式照欄位寫交辦單；
+    挑了自己做、做到一半才想交辦的寫成技能 task，程式收成交辦：protocol._task_command）；
     items＝這一回合交辦的報告要回答的項目數（有才多 answers）。"""
     actions = [{"type": "null"}]
     if tools:

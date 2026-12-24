@@ -61,7 +61,7 @@ def t_web_unreachable():
     """讀不到網頁（位址指到沒有服務的 port）：[ERROR] 寫位址、哪一個路由、原因，下一步照實告訴使用者；一行說完"""
     code, out = run_script("status_check_cmd.py", "rmf", "amr_07", env={"RMF_WEB_CONSOLE_URL": "http://127.0.0.1:9"})
     assert code == 0, (code, out)
-    assert_error(out, "讀不到網頁 http://127.0.0.1:9（/api/topology：URLError:", "下一步：把這個原因照實告訴使用者")
+    assert_error(out, "讀不到網頁 http://127.0.0.1:9：網頁沒開，或位址不對（/api/topology：URLError:", "下一步：把這個原因照實告訴使用者")
     assert "\n" not in out, ("一行說完", out)
 
 

@@ -469,7 +469,7 @@ class CompressionMixin:
 
     def pop_notices(self):
         """取出並清空背景壓縮的通知（CLI 在下一次輸入後印出；Web Console 在下一個請求或狀態輪詢時推送）。
-        長期記憶超過載入上限的提醒（load_long_term_memory 留下的）也在這裡一起送出，同一則只送一次。"""
+        記住的事超過載入上限的提醒（load_long_term_memory 留下的）也在這裡一起送出，同一則只送一次。"""
         with self._compress_state_lock:
             out, self._notices = self._notices, []
         if self._memory_warning:

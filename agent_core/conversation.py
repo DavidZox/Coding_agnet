@@ -8,6 +8,7 @@ from .gate import DIRECT
 from .model_caps import think_arg, thinking_text
 from .protocol import PROGRAM_ROLE, action_text, drop_cut, parse_agent_reply, program_message
 from .schemas import agent_reply_schema
+from .stopping import ModelDown
 
 
 class ConversationMixin:
@@ -31,7 +32,7 @@ class ConversationMixin:
         self.begin_turn()
         self.current_task = None  # /clear：避免舊任務敘述殘留誤導下一次的摘要 session
         self.task_history = []
-        self._told = {}
+        self._told, self._gate_used = {}, set()
         self.add_trajectory_boundary("clear")  # 軌跡本身保留（/trajectory 仍看得到），只記一個起點
         # 原地替換而不重綁 list：背景壓縮執行緒若正在對舊 list 做原地刪除，不會操作到已被丟棄的物件
         with self.messages_lock:
@@ -128,6 +129,8 @@ class ConversationMixin:
             self.last_reply_retry = "\n".join(notes) or None
             return raw_content
 
+        except ModelDown:
+            raise
         except Exception as e:
             return f"Ollama 連線錯誤: {e}"
 
@@ -149,7 +152,9 @@ class ConversationMixin:
             try:
                 raw, _ = self._chat_once(snapshot, schema)
                 got = check(json.loads(raw))
-            except Exception as e:   # noqa: BLE001  對不到（手冊〈對不到〉）、叫不到：再問一次
+            except ModelDown:
+                raise
+            except Exception as e:   # noqa: BLE001  對不到（手冊〈對不到〉）：再問一次
                 err = f"{type(e).__name__}: {e}"
             calls.append({"messages": snapshot, "raw": raw, "error": err, "ms": round((time.time() - t0) * 1000)})
             if got:

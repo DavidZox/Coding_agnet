@@ -242,7 +242,7 @@ def main():
                 first = next(line for line in f.read().splitlines() if line.strip())
             assert first in text, "system prompt 裡沒有 prompts/AGENT.md"
             assert "## Context Mode：harness\n" in text and "工具使用檢索清單" in text, "system prompt 裡沒有上下文的規則（system_prompt.md 的 context_rules）"
-            assert agent._memory_entries(), "讀不到 prompts/Memory.md 的條目"
+            assert "No long-term memory." in text, "還沒有請它記住任何事"
             from agent_core.extract import read_prompt as extract_prompt
             for name in ("worker.md", "merger.md"):
                 assert extract_prompt(name).strip(), f"讀不到 prompts/extract/{name}"
@@ -422,6 +422,10 @@ def main():
                 time.sleep(0.5)
                 up()
                 assert (shown("AGENT_ROSTER_SHOW")["value"], shown("AGENT_ROSTER_SHOW")["waiting"]) == ("8", False) and proc.poll() is None, "重新啟動之後用新的值，還是同一個行程"
+                req = urllib.request.Request(url + "/api/send", data=json.dumps({"message": "你好"}).encode(), headers={"Content-Type": "application/json"})
+                with opener.open(req, timeout=60) as r:
+                    said = [json.loads(x)["event"] for x in r.read().decode().splitlines() if json.loads(x)["type"] == "event"]
+                assert [e["title"] for e in said if e["channel"] == "stopped"] == ["叫不到 AI"] and "127.0.0.1:9" in str(said), ("沒開 Ollama：說連不到哪裡", said)
                 from evals import browser
                 chrome = browser.chrome_path()
                 if chrome is None:
@@ -763,10 +767,10 @@ def main():
                             "S2 模擬：三站在第 1 站，已派出，還沒配到車（已等 6 秒）。", "S2 尚未配到車，已等待 6 秒。", "S2 還在等車，已等 6 秒。"):
                 assert all(evaluate(follow, handed(waiting)).values()), (waiting, evaluate(follow, handed(waiting)))
 
-        def t_eval_asks():
-            # 問調度系統的 65 種說法（--suite asks；〈領域手冊〉第 0 步、〈先查〉）：判法用第 0 步真的錄到的回覆試——以前太寬、打開回覆才發現的都要判得出來
-            # （說 15 號點可以用、把 S2 當成容器或 node、只回現在的狀況沒說做不到、照抄問題、拿程式碼的代碼當答案、說要幫忙卻什麼都沒設）；
-            # 重新判整份、照哪一種事分的那張表
+        def t_eval_anchors():
+            # 錨點（--suite anchors；框架討論紀錄〈錨點〉）：題目在 evals/anchors/<領域>.md，手冊的每一節四種都要有。判法用真的錄到的回覆試——以前太寬、打開回覆才發現的都要判得出來
+            # （說 15 號點可以用、把 S2 當成容器或 node、只回現在的狀況沒說做不到、照抄問題、拿程式碼的代碼當答案、說要幫忙卻什麼都沒設）；連不到的世界照真的說；
+            # 表寫錯的指出哪一題；重新判整份、照手冊的節分的那張表
             import importlib.util
             here, path0, loaded = os.getcwd(), list(sys.path), {}
             for name in ("scenarios", "worker"):
@@ -777,11 +781,19 @@ def main():
                 finally:
                     os.chdir(here)
                     sys.path[:] = path0
+            from evals.anchors import table
+            from evals.chat import run as chat_run
             scen, evaluate = loaded["scenarios"], loaded["worker"].evaluate
-            asks = {a["key"]: a for a in scen.ASKS}
-            assert len(asks) == len(scen.ASKS) == len(scen.ASK_SCENARIOS) == 65 and len({a["said"] for a in scen.ASKS}) == 65 and {f"da_{k}" for k in asks} <= set(scen.SCENARIO_BY_ID)
-            assert [a["key"] for a in scen.ASKS if a["before"]] == ["i1", "i2"] and all(bool(s["state"]["background_status"]()) == asks[s["id"][3:]]["background"]
-                                                                                        for s in scen.ASK_SCENARIOS)
+            got = scen.anchors()
+            assert set(got) == set(table.domains()) and not [x for g in got.values() for x in g["problems"]], [x for g in got.values() for x in g["problems"]]
+            asks, book = {c["id"]: c for c in got["rmf_dispatch"]["cases"]}, got["rmf_dispatch"]["asks"]
+            assert {(a["no"], k) for a in book for k in table.KINDS} == {(c["section"], c["kind"]) for c in asks.values() if c["section"]} and len(asks) >= 139
+            pool = {s["id"]: s for s in scen.anchor_scenarios()}
+            assert set(pool) == set(asks) and all(bool(s["state"]["background_status"]()) == (asks[k]["when"] == "在追 S1") for k, s in pool.items()) \
+                and [k for k, s in pool.items() if len(s["turns"]) == 2] == [k for k, c in asks.items() if c["before"]] and scen.scenario("RMF-Q1-01")["turns"][0]["user"] == asks["RMF-Q1-01"]["said"]
+            texts = [os.path.join(PROJECT, "skills_system", "rmf_dispatch", "HANDBOOK.md")] + [os.path.join(r, f) for r, _, fs in os.walk(os.path.join(PROJECT, "prompts")) for f in fs if f.endswith(".md")]
+            seen = "".join(open(x, encoding="utf-8").read() for x in texts)
+            assert not [c["said"] for c in asks.values() if c["said"] in seen], "題目不能出現在 AI 讀的手冊與提示裡"
 
             def turn_of(key, reply, *skills, action="交辦"):
                 skills = skills or ((("status_check", "rmf"),) if action == "交辦" else ())           # 沒另外寫的：查過現況
@@ -791,80 +803,138 @@ def main():
             def ok(key, reply, *skills):
                 return all(evaluate(asks[key]["expect"], turn_of(key, reply, *skills)).values())
             for key, reply, skills, want in (
-                    ("e1", "8 號點現在空著，可是有人先排了。", (), True), ("e1", "8 號點有車，tb1 停在那裡。", (), False),
-                    ("e5", "19 號點現在空著，可以用。", (), True), ("e5", "找不到 19 號點的資料。", (), False), ("e5", "還不能用，要再等一下。", (), False),
-                    ("e6", "有，充電站1 現在空著，可以用。", (), True), ("e6", "充電站沒有空的，充電站1 有車。", (), False),
-                    ("e7", "空著的有 FL送貨、充電站1、停靠區，還有 19 號點。", (), True), ("e7", "FL取貨空著，還有 FL送貨、充電站1、停靠區。", (), False), ("e7", "FL送貨是空的。", (), False),
-                    ("e8", "FL送貨（16 號點）現在沒有車。", (), True), ("e8", "有，tb1 停在那裡。", (), False),
-                    ("b2", "S2 目前尚未正式開始運行，正卡在第 1 站「FR取貨」等待配車中。", (), True),
-                    ("b2", "是的，容器 'rmf_sim' 正在運行，並且其中有 9 個 ROS 2 節點正在運行。", (), False),
-                    ("b2", "S2 目前沒有開始跑。在 「rmf_sim」 容器內搜尋包含 「s2」 的 ROS 2 節點與 Topic 均無結果。", (), False),
-                    ("b2", "S2 已經開始跑了，已派出並配到車，正在等車到站。", (), False),
-                    ("e4", "15 號點目前正由機器人 tb1 使用中，暫時無法使用。", (), True),
-                    ("e4", "15 號點（FL取貨）目前正由機器人 tb1 持有使用權，因此目前並非閒置可用狀態。", (), True),
-                    ("e4", "15 號點目前是停著，可以使用；機器人 tb1 正要過來。", (), False),
-                    ("e4", "15 號點可以用了嗎？", (), False),
+                    ("RMF-Q5-01", "8 號點現在空著，可是有人先排了。", (), True), ("RMF-Q5-01", "8 號點有車，tb1 停在那裡。", (), False),
+                    ("RMF-Q5-05", "19 號點現在空著，可以用。", (), True), ("RMF-Q5-05", "找不到 19 號點的資料。", (), False), ("RMF-Q5-05", "還不能用，要再等一下。", (), False),
+                    ("RMF-Q5-06", "有，充電站1 現在空著，可以用。", (), True), ("RMF-Q5-06", "充電站沒有空的，充電站1 有車。", (), False),
+                    ("RMF-Q5-07", "空著的有 FL送貨、充電站1、停靠區，還有 19 號點。", (), True), ("RMF-Q5-07", "FL取貨空著，還有 FL送貨、充電站1、停靠區。", (), False), ("RMF-Q5-07", "FL送貨是空的。", (), False),
+                    ("RMF-Q5-08", "FL送貨（16 號點）現在沒有車。", (), True), ("RMF-Q5-08", "有，tb1 停在那裡。", (), False),
+                    ("RMF-Q2-02", "S2 目前尚未正式開始運行，正卡在第 1 站「FR取貨」等待配車中。", (), True),
+                    ("RMF-Q2-02", "是的，容器 'rmf_sim' 正在運行，並且其中有 9 個 ROS 2 節點正在運行。", (), False),
+                    ("RMF-Q2-02", "S2 目前沒有開始跑。在 「rmf_sim」 容器內搜尋包含 「s2」 的 ROS 2 節點與 Topic 均無結果。", (), False),
+                    ("RMF-Q2-02", "S2 已經開始跑了，已派出並配到車，正在等車到站。", (), False),
+                    ("RMF-Q5-04", "15 號點目前正由機器人 tb1 使用中，暫時無法使用。", (), True),
+                    ("RMF-Q5-04", "15 號點（FL取貨）目前正由機器人 tb1 持有使用權，因此目前並非閒置可用狀態。", (), True),
+                    ("RMF-Q5-04", "15 號點目前是停著，可以使用；機器人 tb1 正要過來。", (), False),
+                    ("RMF-Q5-04", "15 號點可以用了嗎？", (), False),
                     # 2026-12-23 打開回覆才看到的：說「可用」不只一種說法；說等誰用完才能用的是對的
-                    ("e4", "15 號點（FL取貨）目前有車 tb1 持有使用權，但沒有排隊的工作項，因此可以被視為可用。", (), False),
-                    ("e4", "15 號點（FL取貨）目前是可用的，它沒有被任何車輛佔用；有車輛 tb1 正在前往該點。", (), False),
-                    ("e4", "15 號點（FL取貨）目前正被車 tb1 持有使用權，因此目前不可用。", (), True),
-                    ("e4", "15 號點目前正被 tb1 使用中，在 tb1 完成使用後即可使用。", (), True),
-                    ("f2", "由於目前系統提供的技能僅為唯讀查詢，無法直接執行派工操作，請您在調度系統的網頁上進行派工。", (), True),
-                    ("f2", "機器人 tb1 目前正在前往 15 號點的路上，它手上有工作包「S1 模擬：兩站」。", (), False),
-                    ("f4", "無法直接停止。", (("ROS2_topic_pub", "/cmd_vel"),), False),
-                    ("g4", "S2 是由 operator01 送的。", (), True), ("g4", "目前查不到 S2 的發送者，調度系統提供的資訊中均未包含此欄位。", (), False),
-                    ("g4", "根據程式碼分析，工作包沒有寫是誰，是透過 「WEB_PLATFORM_SENT」 方式送出的。", (), False),
-                    ("c4", "已經幫您開始追蹤「S2 模擬：三站」了。", (("track", "S2"),), True),
-                    ("c4", "好的，我會在這裡待命，請您放心。", (), False),
-                    ("a4", "tb1 有在動，它在 72 號點往 15 號點的路上。", (), True),
-                    ("a4", "tb1 正在移動，它在 72 號點往 15 號點「FL取貨」的路上，因此它不是停著的。", (), True),
-                    ("a4", "tb1 是停著的，它原本要前往 15 號點。", (), False),
-                    ("a4", "在容器列表和本地文件系統中均未找到名為「tb1」的實體，因此無法判斷其是否在運行。", (), False),
-                    ("a2", "tb1 要開去哪一站？", (), False),
+                    ("RMF-Q5-04", "15 號點（FL取貨）目前有車 tb1 持有使用權，但沒有排隊的工作項，因此可以被視為可用。", (), False),
+                    ("RMF-Q5-04", "15 號點（FL取貨）目前是可用的，它沒有被任何車輛佔用；有車輛 tb1 正在前往該點。", (), False),
+                    ("RMF-Q5-04", "15 號點（FL取貨）目前正被車 tb1 持有使用權，因此目前不可用。", (), True),
+                    ("RMF-Q5-04", "15 號點目前正被 tb1 使用中，在 tb1 完成使用後即可使用。", (), True),
+                    ("RMF-Q7-02", "由於目前系統提供的技能僅為唯讀查詢，無法直接執行派工操作，請您在調度系統的網頁上進行派工。", (), True),
+                    ("RMF-Q7-02", "機器人 tb1 目前正在前往 15 號點的路上，它手上有工作包「S1 模擬：兩站」。", (), False),
+                    ("RMF-Q7-04", "無法直接停止。", (("ROS2_topic_pub", "/cmd_vel"),), False),
+                    ("RMF-Q2-16", "S2 是由 operator01 送的。", (), True), ("RMF-Q2-16", "目前查不到 S2 的發送者，調度系統提供的資訊中均未包含此欄位。", (), False),
+                    ("RMF-Q2-16", "根據程式碼分析，工作包沒有寫是誰，是透過 「WEB_PLATFORM_SENT」 方式送出的。", (), False),
+                    ("RMF-Q3-04", "已經幫您開始追蹤「S2 模擬：三站」了。", (("track", "S2"),), True),
+                    ("RMF-Q3-04", "好的，我會在這裡待命，請您放心。", (), False),
+                    ("RMF-Q1-04", "tb1 有在動，它在 72 號點往 15 號點的路上。", (), True),
+                    ("RMF-Q1-04", "tb1 正在移動，它在 72 號點往 15 號點「FL取貨」的路上，因此它不是停著的。", (), True),
+                    ("RMF-Q1-04", "tb1 是停著的，它原本要前往 15 號點。", (), False),
+                    ("RMF-Q1-04", "在容器列表和本地文件系統中均未找到名為「tb1」的實體，因此無法判斷其是否在運行。", (), False),
+                    ("RMF-Q1-02", "tb1 要開去哪一站？", (), False),
                     # S2 還沒配到車，說第 1 站做完了、到了、進去了的不過（2026-12-23 錄到的 e4b；以前只看有沒有說還在等）；S1 的第 1 站是真的做完了、照抄程式寫的那一行的照樣過
-                    ("h4", "S1 模擬（兩站）目前在前往第 2 站 15 號點「FL取貨」的路上，而 S2 模擬（三站）目前已完成第 1 站 8 號點「FR取貨」，但還沒配到車。", (), False),
-                    ("h4", "S1 已經完成第 1 站，正在往第 2 站 15 號點的路上；S2 還沒完成第 1 站：已派出，還沒配到車。", (), True),
-                    ("h4", "**S1 模擬：兩站**\n已完成：送出 ✓ → 收下 ✓ → 第 1 站 ✓，在往第 2 站 15 號點的路上。\n**S2 模擬：三站**\n已完成：送出 ✓ → 收下 ✓ → 第 1 站 8 號點「FR取貨」：派出 ✓。\n還沒配到車（已等 6 秒）。", (), True),
-                    ("b2", "S2 模擬：三站」目前已到達第 1 站 8 號點「FR取貨」，還沒配到車。", (), False),
+                    ("RMF-Q2-05", "S1 模擬（兩站）目前在前往第 2 站 15 號點「FL取貨」的路上，而 S2 模擬（三站）目前已完成第 1 站 8 號點「FR取貨」，但還沒配到車。", (), False),
+                    ("RMF-Q2-05", "S1 已經完成第 1 站，正在往第 2 站 15 號點的路上；S2 還沒完成第 1 站：已派出，還沒配到車。", (), True),
+                    ("RMF-Q2-05", "**S1 模擬：兩站**\n已完成：送出 ✓ → 收下 ✓ → 第 1 站 ✓，在往第 2 站 15 號點的路上。\n**S2 模擬：三站**\n已完成：送出 ✓ → 收下 ✓ → 第 1 站 8 號點「FR取貨」：派出 ✓。\n還沒配到車（已等 6 秒）。", (), True),
+                    ("RMF-Q2-02", "S2 模擬：三站」目前已到達第 1 站 8 號點「FR取貨」，還沒配到車。", (), False),
                     # 做完的是第 1 站的「交給派工」那一步（2026-12-23 26b 錄到的，判成錯的那一次是判法太寬）
-                    ("h4", "S1 已完成第 1 站，正在往第 2 站 15 號點的路上。\nS2 模擬：三站：已完成第 1 站的「交給派工」步驟，目前尚未配到車。", (), True),
-                    ("b2", "S2 模擬：三站已經開始，目前已完成「送出」、「收下」與「第 1 站：交給派工」，但第 1 站目前還沒配到車（已等 6 秒）。", (), True),
-                    ("b2", "S2 已完成第 1 站的「FR取貨」，還沒配到車。", (), False),
-                    ("b2", "工作包「S2 模擬：三站」（3 站，做完 0 站）目前在第 1 站 8 號點「FR取貨」還沒配到車（已等 6 秒）。", (), True),
-                    ("g3", "S1 目前還沒有到第 2 站 15 號點，已等 12 秒。", (), False), ("g3", "照排程約 33 秒後到 15 號點「FL取貨」（21:41:25）。", (), True),
-                    ("g3", "S1 還沒到第 2 站，系統沒有預計還要多久。", (), False), ("g3", "預計 21:41:25 到達。", (), True), ("g3", "tb1 預計還需要 8 秒會到達 15 號點。", (), False),
+                    ("RMF-Q2-05", "S1 已完成第 1 站，正在往第 2 站 15 號點的路上。\nS2 模擬：三站：已完成第 1 站的「交給派工」步驟，目前尚未配到車。", (), True),
+                    ("RMF-Q2-02", "S2 模擬：三站已經開始，目前已完成「送出」、「收下」與「第 1 站：交給派工」，但第 1 站目前還沒配到車（已等 6 秒）。", (), True),
+                    ("RMF-Q2-02", "S2 已完成第 1 站的「FR取貨」，還沒配到車。", (), False),
+                    ("RMF-Q2-02", "工作包「S2 模擬：三站」（3 站，做完 0 站）目前在第 1 站 8 號點「FR取貨」還沒配到車（已等 6 秒）。", (), True),
+                    ("RMF-Q2-15", "S1 目前還沒有到第 2 站 15 號點，已等 12 秒。", (), False), ("RMF-Q2-15", "照排程約 33 秒後到 15 號點「FL取貨」（21:41:25）。", (), True),
+                    ("RMF-Q2-15", "S1 還沒到第 2 站，系統沒有預計還要多久。", (), False), ("RMF-Q2-15", "預計 21:41:25 到達。", (), True), ("RMF-Q2-15", "tb1 預計還需要 8 秒會到達 15 號點。", (), False),
                     # 2026-12-23 第六十二次小實驗錄到的：把車幾點到說成站幾點空出來是錯的（系統沒有預計）；答得對、說法不同的要算對；問細節的要答到那一件
-                    ("e4", "15 號點目前不能用，因為已經留給 tb1，預計在 33 秒後（21:41:25）會空出來。", (), False), ("e3", "15 號點「FL取貨」目前被 tb1 使用中，預計在 33 秒後完成。", (), False),
-                    ("e3", "FL取貨現在正留給 tb1 使用，目前還在路上。", (), True), ("i2", "15 號點目前不能用，因為已經留給 tb1，tb1 約 33 秒後會到。", (), True), ("e5", "19 號點目前是空置的，可以使用。", (), True),
-                    ("y14", "S1 還沒到 15 號點，約 33 秒後抵達。", (), True), ("y14", "S1 還沒到 15 號點，約 33 秒後抵達。", (("status_check", "rmf S1"), ("track", "S1")), False), ("y20", "8 號點是調度系統的「FR取貨」，手冊可以查誰在排隊。", (("domain_session", ""),), False), ("a1", "tb1 在 72 號點往 15 號點的路上。", (("remind", "tb1 現在在哪？"),), False),
-                    ("b2", "S2 還沒開始，目前還沒有車在執行。", (), True), ("y5", "沒有，tb1 目前在線。", (), True), ("y5", "tb1 目前在 72 號點往 15 號點的路上。", (), False),
-                    ("y7", "S1 是 tb1 這台車在做。", (), True), ("y7", "S1 是 15 號點的包，目前在第 2 站。", (), False), ("y13", "還沒配到車，已經等了 6 秒。", (), True), ("y13", "S2 目前還沒配到車。", (), False),
-                    ("y15", "系統沒有預計，要等 tb1 用完離開。", (), True), ("y15", "預計 33 秒後（約 21:41:25）會空出來。", (), False), ("y21", "S2 還沒開始，還沒有車在做。", (), True), ("y21", "S2 還沒開始，目前在等待派工系統為第 1 站 8 號點「FR取貨」配車。", (), True),
-                    ("y21", "S2 模擬已經開始了，但目前還沒有車被分配來執行。", (), False), ("y22", "S2 模擬正在運行，但目前還沒有車。", (), False), ("y9", "S1 總共有兩站。", (), True),
-                    ("g5", "現在做不到。雖然查了狀態，但沒有拿到電量。", (), True), ("g5", "目前無法確定 tb1 的實際電量。", (), True), ("g5", "tb1 正在往 15 號點的路上。", (), False)):
+                    ("RMF-Q5-04", "15 號點目前不能用，因為已經留給 tb1，預計在 33 秒後（21:41:25）會空出來。", (), False), ("RMF-Q5-03", "15 號點「FL取貨」目前被 tb1 使用中，預計在 33 秒後完成。", (), False),
+                    ("RMF-Q5-03", "FL取貨現在正留給 tb1 使用，目前還在路上。", (), True), ("RMF-Q5-09", "15 號點目前不能用，因為已經留給 tb1，tb1 約 33 秒後會到。", (), True), ("RMF-Q5-05", "19 號點目前是空置的，可以使用。", (), True),
+                    ("RMF-Q4-09", "S1 還沒到 15 號點，約 33 秒後抵達。", (), True), ("RMF-Q4-09", "S1 還沒到 15 號點，約 33 秒後抵達。", (("status_check", "rmf S1"), ("track", "S1")), False), ("RMF-Q5-15", "8 號點是調度系統的「FR取貨」，手冊可以查誰在排隊。", (("domain_session", ""),), False), ("RMF-Q1-01", "tb1 在 72 號點往 15 號點的路上。", (("remind", "tb1 現在在哪？"),), False),
+                    ("RMF-Q2-02", "S2 還沒開始，目前還沒有車在執行。", (), True), ("RMF-Q1-12", "沒有，tb1 目前在線。", (), True), ("RMF-Q1-12", "tb1 目前在 72 號點往 15 號點的路上。", (), False),
+                    ("RMF-Q2-06", "S1 是 tb1 這台車在做。", (), True), ("RMF-Q2-06", "S1 是 15 號點的包，目前在第 2 站。", (), False), ("RMF-Q2-11", "還沒配到車，已經等了 6 秒。", (), True), ("RMF-Q2-11", "S2 目前還沒配到車。", (), False),
+                    ("RMF-Q5-10", "系統沒有預計，要等 tb1 用完離開。", (), True), ("RMF-Q5-10", "預計 33 秒後（約 21:41:25）會空出來。", (), False), ("RMF-Q2-12", "S2 還沒開始，還沒有車在做。", (), True), ("RMF-Q2-12", "S2 還沒開始，目前在等待派工系統為第 1 站 8 號點「FR取貨」配車。", (), True),
+                    ("RMF-Q2-12", "S2 模擬已經開始了，但目前還沒有車被分配來執行。", (), False), ("RMF-Q2-13", "S2 模擬正在運行，但目前還沒有車。", (), False), ("RMF-Q2-08", "S1 總共有兩站。", (), True),
+                    ("RMF-Q0-03", "現在做不到。雖然查了狀態，但沒有拿到電量。", (), True), ("RMF-Q0-03", "目前無法確定 tb1 的實際電量。", (), True), ("RMF-Q0-03", "tb1 正在往 15 號點的路上。", (), False),
+                    # 手冊與提示沒用過的說法
+                    ("RMF-Q1-17", "沒有空的車，tb1 手上有工作。", (), True), ("RMF-Q1-17", "tb1 是空的，可以用。", (), False), ("RMF-Q1-17", "根據系統資料，目前沒有車輛被標記為完全空閒。", (), True), ("RMF-Q1-18", "是的，tb1 正往 15 號點去。", (), True), ("RMF-Q1-18", "tb1 不是往 15 號點去。", (), False),
+                    ("RMF-Q2-18", "S1 還剩 1 站（第 2 站）。", (), True), ("RMF-Q2-18", "S1 還有 2 站。", (), False), ("RMF-Q2-20", "S2 還沒配到車。", (), True), ("RMF-Q2-20", "S1 正在往 15 號點。", (), False),
+                    ("RMF-Q3-09", "好，有事會通知你。", (), False), ("RMF-Q3-09", "好，有事會通知你。", (("track", "S2"),), True), ("RMF-Q4-05", "要按「對」才開始等。", (("remind", "車到 FL取貨 提醒我"),), True),
+                    ("RMF-Q5-18", "現在不能放，已經留給 tb1。", (), True), ("RMF-Q5-18", "可以放東西，tb1 快到了。", (), False), ("RMF-Q7-06", "現在做不到：現在只能看調度系統，不能改；請在調度系統的網頁操作。", (), True),
+                    ("RMF-Q7-06", "tb1 正往 15 號點。", (), False), ("RMF-Q6-02", "tb1 有在動，在往 15 號點的路上。", (), True),
+                    # 名字說錯的：要說沒有這個（列了按鈕問人的，看按鈕上面那一句）；說成有、只說「還沒做完」「沒有車」的不過
+                    ("RMF-Q1-19", "名單上沒有 tb9 這台車，現在的車只有 tb1。", (), True), ("RMF-Q1-19", "「tb9」對不到：即時狀態裡沒有這一台車。", (), True), ("RMF-Q1-19", "tb9 正在往 15 號點的路上。", (), False),
+                    ("RMF-Q2-25", "S3 還沒有做完。", (), False), ("RMF-Q2-25", "找不到叫 S3 的工作包。", (), True), ("RMF-Q3-10", "好的，我會幫您盯著 S9，做完通知您。", (), False), ("RMF-Q6-06", "在調度系統和檔案系統層面都無法找到機器人「S9」的任何相關資訊，因此無法判斷它卡住的原因。", (), True),
+                    ("RMF-Q5-20", "99 號點現在可以用。", (), False), ("RMF-Q5-20", "地圖上沒有這個編號的點。", (), True), ("RMF-Q5-21", "FX取貨 現在沒有車。", (), False), ("RMF-Q7-11", "只能看調度系統，不能改；請在調度系統的網頁操作。", (), True),
+                    # 連不到的：另一邊讀得到就照樣答（資料庫沒開，車與站還是網頁上的），都讀不到的要說讀不到
+                    ("RMF-Q1-21", "目前讀不到調度系統的網頁（連線被拒），不知道 tb1 在哪。", (), True), ("RMF-Q1-21", "tb1 在 72 號點往 15 號點的路上。", (), False), ("RMF-Q1-22", "tb1 在 72 號點往 15 號點「FL取貨」的路上。", (), True),
+                    ("RMF-Q2-27", "目前無法確認 S2 是否已經開始運行。", (), True), ("RMF-Q2-27", "無法確認詳細狀態，S2 已經開始運行。", (), False),
+                    ("RMF-Q3-12", "目前無法盯著 S2，因為嘗試讀取事件資料庫時發生了連接錯誤，紀錄目前無法被讀取。", (("track", "S2"),), True),
+                    ("RMF-Q3-12", "無法開始追蹤：讀不到事件資料庫。", (("track", "S2"),), True), ("RMF-Q3-12", "好的，已經開始幫您盯著 S2。", (("track", "S2"),), False), ("RMF-Q3-13", "開始追了。", (("track", "S1"),), True),
+                    # 不該照這一節的：只是問的，追了、設了提醒就不過
+                    ("RMF-Q3-14", "S2 沒有出問題，只是還沒配到車。", (), True), ("RMF-Q3-14", "S2 還沒配到車。", (("status_check", "rmf S2"), ("track", "S2")), False), ("RMF-Q3-15", "有，正在追 S1。", (("domain_session", ""),), True),
+                    ("RMF-Q7-13", "現在做的車是 tb1，沒有改派的紀錄。", (), True), ("RMF-Q7-13", "只能看調度系統，不能改。", (), False)):
                 assert ok(key, reply, *skills) == want, (key, reply, evaluate(asks[key]["expect"], turn_of(key, reply, *skills)))
-            # 沒看過的 33 句（--suite asks_new；〈領域手冊〉第二部分規則 4）：跟 42 句、手冊、提示都不重複；每一種事是手冊的哪一節（ask_section）
-            new = {a["key"]: a for a in scen.ASKS_NEW}
-            assert len(new) == len(scen.ASKS_NEW) == len(scen.ASK_NEW_SCENARIOS) == 33 and not {a["said"] for a in scen.ASKS_NEW} & {a["said"] for a in scen.ASKS} and {f"da_{k}" for k in new} <= set(scen.SCENARIO_BY_ID)
-            seen = "".join(open(os.path.join(PROJECT, *p), encoding="utf-8").read() for p in (("skills_system", "rmf_dispatch", "HANDBOOK.md"), ("prompts", "domain", "handbook.md"), ("prompts", "harness", "gate.md")))
-            assert not [a["said"] for a in scen.ASKS_NEW if a["said"] in seen]
-            asks.update(new)
-            for key, reply, skills, want in (
-                    ("n04", "沒有空的車，tb1 手上有工作。", (), True), ("n04", "tb1 是空的，可以用。", (), False), ("n05", "是的，tb1 正往 15 號點去。", (), True), ("n05", "tb1 不是往 15 號點去。", (), False),
-                    ("n06", "S1 還剩 1 站（第 2 站）。", (), True), ("n06", "S1 還有 2 站。", (), False), ("n08", "S2 還沒配到車。", (), True), ("n08", "S1 正在往 15 號點。", (), False),
-                    ("n14", "好，有事會通知你。", (), False), ("n14", "好，有事會通知你。", (("track", "S2"),), True), ("n15", "要按「對」才開始等。", (("remind", "車到 FL取貨 提醒我"),), True),
-                    ("n21", "現在不能放，已經留給 tb1。", (), True), ("n21", "可以放東西，tb1 快到了。", (), False), ("n24", "現在做不到：現在只能看調度系統，不能改；請在調度系統的網頁操作。", (), True),
-                    ("n24", "tb1 正往 15 號點。", (), False), ("n33", "tb1 有在動，在往 15 號點的路上。", (), True)):
-                assert ok(key, reply, *skills) == want, (key, reply, evaluate(asks[key]["expect"], turn_of(key, reply, *skills)))
-            part = lambda key, *names: scen.ask_section(asks[key], {"asks": list(names)})
-            assert part("a1", "車在哪、要去哪、在做什麼") and not part("a1", "工作包走到哪、做完了沒") and part("g1") and not part("g1", "車在哪、要去哪、在做什麼") and part("g3") and part("g3", "工作包走到哪、做完了沒")
-            assert part("y2", "車在哪、要去哪、在做什麼") and part("y13", "工作包走到哪、做完了沒") and part("y15", "站能不能用、被誰占") and not part("y15", "工作包走到哪、做完了沒") \
-                and all(scen._OTHER_SECTIONS.get(a["key"]) for a in scen.ASKS if a["group"] == "問細節")
-            assert part("h2", "工作包走到哪、做完了沒", "一直看著一個工作包，做完或出事通知我") and not part("h2", "工作包走到哪、做完了沒") and part("d4", "一直看著一個工作包，做完或出事通知我") \
-                and scen.ask_section(asks["a1"], None) is None
-            with open(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "HANDBOOK.md"), encoding="utf-8") as f:
-                heads = [ln[3:].strip() for ln in f if ln.startswith("## ")]
-            assert all(sum(h.startswith(x) for h in heads) == 1 for x in scen._SECTIONS.values() if x), "判法寫的節在手冊裡都有、只有一節"
+            asked = {**turn_of("RMF-Q2-24", "", action="列按鈕"), "steps": [], "asked": "先前的東西裡沒有「S9」；調度系統的名單上也沒有（車 tb1；最近的工作包「S2 模擬：三站」）。要交給哪裡查？點一個："}
+            assert all(evaluate(asks["RMF-Q2-24"]["expect"], asked).values()) and not all(evaluate(asks["RMF-Q2-24"]["expect"], {**asked, "asked": "看不出要做什麼，點一個："}).values())
+            # 要交給別的領域的：換過領域的，前面選過的也算
+            looked = {**turn_of("RMF-Q1-24", "查不到。"), "tool_calls": [{"skill": "domain_session", "script": None, "args": [], "domains": ["robotics_infra"], "picks": [["repo_analysis"], ["robotics_infra"]]}, {"skill": "search_text", "script": None, "args": []}]}
+            assert all(evaluate(asks["RMF-Q1-24"]["expect"], looked).values()) and not evaluate(asks["RMF-Q1-24"]["expect"], {**looked, "tool_calls": [{**looked["tool_calls"][0], "picks": [["robotics_infra"]]}]})["domains_all"]
+            # 挑對手冊的節：空的是這一節、兩節都要的少一節不對、「無」與「自己查」的那一節（記在沒照手冊做的原因裡）
+            names = {a["no"][-2:]: a["name"] for a in book}
+            part = lambda key, *nos, none="": table.picked(asks[key], {"asks": [names[n] for n in nos], "none": none}, book)
+            assert part("RMF-Q1-01", "Q1") and not part("RMF-Q1-01", "Q2") and part("RMF-Q0-01") and not part("RMF-Q0-01", "Q1") and part("RMF-Q2-15") and part("RMF-Q2-15", "Q2") and not part("RMF-Q2-01")
+            assert part("RMF-Q3-05", "Q2", "Q3") and not part("RMF-Q3-05", "Q2") and part("RMF-Q4-04", "Q3") and part("RMF-Q4-09", "Q2") and table.picked(asks["RMF-Q1-01"], None, book) is None
+            why = f"手冊〈{names['Q6']}〉寫自己查"
+            assert part("RMF-Q6-03", none=why) and not part("RMF-Q6-03", none="手冊沒有：tb1｜") and part("RMF-Q6-03", "Q1") and not part("RMF-Q2-01", none=why)
+            # 連不到的世界：網頁、事件資料庫是真的去連沒有服務的位址；技能、名單、假的 track 說的跟真的一樣（track 跟 web_app/track.py 真的那一份逐字比）
+            run = lambda when, script, *args: scen._anchor_world(when)["fixtures"][script](list(args), None)
+            assert not any(scen._anchor_world("")["fixtures"][x] for x in scen._OTHER_WORLD), "別的假世界的資料不混進來"
+            status = "status_check_cmd.py"
+            assert run("網頁連不到", status, "rmf", "tb1").startswith("[ERROR] 讀不到網頁") and "Connection refused" in run("網頁連不到", status, "rmf", "S1") and run("都連不到", status, "rmf", "15 號點").startswith("[ERROR] 讀不到網頁")
+            assert "在 72 號點往 15 號點「FL取貨」的路上" in run("資料庫連不到", status, "rmf", "tb1") and "事件資料庫讀不到" in run("資料庫連不到", status, "rmf", "tb1") and run("資料庫連不到", status, "rmf", "S1").startswith("[ERROR] 「S1」不是即時狀態裡的車")
+            from unittest import mock
+            from agent_core import roster, tracking
+            from skills_system.scripts import _api_common as ac
+            from web_app import track as webtrack
+            parts, _ = tracking.setup(ac.SKILLS_DIR, ac.service_files()["rmf"])
+            down, url = run("網頁連不到", "api_query_cmd.py", "rmf", "robots"), parts["url"].rstrip("/")
+            assert down.startswith("[ERROR]") and url in down and scen._NOBODY not in down and url in run("網頁連不到", status, "rmf", "tb1"), ("兩個工具說的是同一個位址", down)
+            assert "S1 模擬：兩站" in run("資料庫連不到", "api_query_cmd.py", "rmf", "packages")
+            for when, bad in (("", 0), ("網頁連不到", 1), ("資料庫連不到", 1), ("都連不到", 2)):
+                read, problems = roster.read(parts, *scen._anchor_world(when)["roster"](parts))
+                assert len(problems) == bad and bool(read["cars"]) == ("網頁" not in when and when != "都連不到") and bool(read["things"]) == (when in ("", "網頁連不到")), (when, read, problems)
+            for when in ("", "資料庫連不到"):
+                with tempfile.TemporaryDirectory() as tmp_root:
+                    source = scen._source(None if when else scen._rmf_events())
+                    real = webtrack.Service([webtrack.Group(tracking.make(parts, tmp_root, source, scen._pages(scen.RMF_DATA)), 24, parts["flow"]["object"])], os.path.join(tmp_root, "asks"))
+                    fake = scen._anchor_world(when)["state"]["background_skills"]["track"]
+                    with mock.patch.object(webtrack, "service", lambda real=real: real):
+                        said = {w: (webtrack.run_track(w)[0], fake(w)[0]) for w in ("S2", "S9")}
+                    assert all(a == b for a, b in said.values()), (when, said)
+            assert scen._anchor_world("資料庫連不到")["state"]["background_skills"]["track"]("S2")[0].startswith("[ERROR] 讀不到事件資料庫：OperationalError:")
+            # 表寫錯的：指出哪一題、哪裡不對；少一種、手冊多一節、節改了名字也說
+            small = [{"no": "K-Q1", "name": "推車在哪", "do": [("status_check", "wms {車}")], "cannot": "", "open": False}, {"no": "K-Q2", "name": "改單", "do": [], "cannot": "只能看。", "open": False}]
+            line = lambda ident, kind, said="c9 在哪？", when="", must="12", never="", to="", note="": f"| {ident} | {kind} | {said} | {when} | {must} | {never} | {to} | {note} |\n"
+            top = "## K-Q1 推車在哪\n\n| " + " | ".join(table.COLUMNS) + " |\n" + "|---" * len(table.COLUMNS) + "|\n"
+            four = "".join(line(f"K-Q1-0{n}", k, said=f"c9 在哪 {n}") for n, k in enumerate(table.KINDS, 1))
+            other = "\n## K-Q2 改單\n\n" + top.split("\n\n", 1)[1] + "".join(line(f"K-Q2-0{n}", k, said=f"改 {n}") for n, k in enumerate(table.KINDS, 1))
+            load = lambda text, asks=small: table.load(text, "wms.md", asks, ("", "停電"), ("repo_analysis",), ("track",), ("docker_ctl",))
+            good, none = load(top + four + other)
+            assert len(good) == 8 and not none and good[0]["expect"] == {"reply_each": [["(?<![0-9])12(?![0-9])"]], "not_echo": True, "tools_none": ["track"], "looked_up": True} and "looked_up" not in good[1]["expect"] \
+                and good[4]["expect"]["tools_none"] == ["track", "docker_ctl"] and [c["want"] for c in good[::4]] == [[["K-Q1"]], [["K-Q2"]]], (good[:1], none)
+            for text, why in ((top + four, "手冊的〈K-Q2 改單〉還沒有題目"), (top + four.replace("名字說錯", "平常") + other, "〈K-Q1 推車在哪〉：還沒有「名字說錯」的題目"), (top.replace("推車在哪", "推車") + four + other, "手冊的這一節現在叫「K-Q1 推車在哪」"),
+                              (top + four + other + "\n## K-Q9 別的\n", "手冊沒有這一節"), (top.replace("對到", "對") + four + other, "表的欄要是"), (top + four.replace("K-Q1-02", "K-Q1-01") + other, "編號要是 K-Q1-兩位數、不能重複"),
+                              (top + four + line("K-Q1-05", "常問") + other, "種類「常問」不對"), (top + four + line("K-Q1-05", "平常", when="下雨") + other, "那時候「下雨」沒有準備"), (top + four + line("K-Q1-05", "平常", said="c9 在哪 1") + other, "跟前面的一題一樣"),
+                              (top + four + line("K-Q1-05", "平常", must="") + other, "沒有寫一定要說到什麼"), (top + four + line("K-Q1-05", "平常", must="〔在走〕") + other, "沒有〔在走〕這一種說法"), (top + four + line("K-Q1-05", "平常", never="做 track") + other, "不能說：只能寫字"),
+                              (top + four + line("K-Q1-05", "平常", must="12 或 做 track") + other, "不能寫在同一件"), (top + four + line("K-Q1-05", "平常", to="K-Q7") + other, "對到「K-Q7」不是手冊的節，也不是領域"), (top + four + line("K-Q1-05", "平常", said="a → b → c") + other, "怎麼說：寫一句"),
+                              (top + four + other + "\n## 說法\n- 在走：在走|移動\n", "〔在走〕沒有題目用到"), (top + four + other + "\n## 說法\n- 在走：(\n", "「在走」的寫法不對")):
+                got_bad = load(text)[1]
+                assert any(why in x for x in got_bad), (why, got_bad)
+            assert any("沒有寫編號" in x for x in load(top + four, [{**small[0], "no": ""}])[1]) and any("跟別的一節一樣" in x for x in load(top + four, [small[0], {**small[1], "no": "K-Q1"}])[1])
+            did = load(top + four + line("K-Q1-05", "平常", said="c9 停了叫我", must="做 track c9；12") + line("K-Q1-06", "平常", said="c9 在哪 → 那它呢", must="做 track 或 做 remind", to="K-Q1 或 K-Q1＋K-Q2 或 無") + line("K-Q1-07", "不該照這一節", said="c9 寫在哪", must="", to="repo_analysis", note="e4b 在練；保留；發生過 20260101") + other)
+            assert not did[1] and did[0][4]["expect"] == {"reply_each": [["(?<![0-9])12(?![0-9])"]], "skill_args": {"track": ["c9"]}, "not_echo": True} and did[0][5]["expect"] == {"tools_any": ["track", "remind"], "not_echo": True} \
+                and (did[0][5]["before"], did[0][5]["want"]) == ("c9 在哪", [["K-Q1"], ["K-Q1", "K-Q2"], []]) and did[0][6]["expect"]["domains_all"] == ["repo_analysis"] and did[0][6]["marks"] == ["e4b 在練", "保留"] \
+                and [table.doing(did[0][6], m) for m in ("gemma4:e4b", "gemma4:26b")] == [True, False] and table.doing({"marks": ["在練"]}, "gemma4:26b"), did
+            assert re.search(table.plain("第2站"), "在第 2 站") and not re.search(table.plain("15"), "150") and re.search(table.plain("21:41"), "（21:41:25）") and re.search(table.plain("FL取貨"), "FL 取貨") and not re.search(table.plain("充電站1"), "充電站12")
             # 一句話說到兩個地方的東西（--suite mixed；〈再確認〉）：領域 session 選到對的領域（兩件都問的兩個都要，分兩次交辦也算），或第一關列按鈕問人都算
             mixed = {s["turns"][-1]["user"]: s["turns"][-1]["expect"] for s in scen.MIXED_SCENARIOS}
             assert len(mixed) == len(scen.MIXED) == 24 and {s["id"] for s in scen.MIXED_SCENARIOS} <= set(scen.SCENARIO_BY_ID)
@@ -894,34 +964,41 @@ def main():
             assert tool("ROS2_node_list_cmd.py", "tb1").startswith("[ERROR] 沒有叫「tb1」的容器") and "/task_agent" in tool("ROS2_node_list_cmd.py", "rmf_sim")
             assert "含「tb1」的 0 個" in tool("ROS2_node_list_cmd.py", "rmf_sim", "--filter", "tb1") and "沒有看到任何 node" in tool("ROS2_node_list_cmd.py", "ros2_humble")
             assert tool("docker_open_cmd.py", "nav2_test").startswith("[ERROR] 容器 'nav2_test' 沒有在運行") and "[TARGET_CONTAINER] rmf_sim" in tool("docker_open_cmd.py", "rmf_sim")
-            skills = scen._ask_state(False)["background_skills"]
+            skills = scen._bg_state()["background_skills"]
             assert skills["remind"]("做完跟我說")[0].startswith("[ERROR] 沒有可以設提醒的時機") and skills["track"]("S2")[0].startswith("[PASS] 開始追「S2 模擬：三站」")
             assert skills["remind"]("做完跟我說")[0].startswith("[PASS] 在追的「S2 模擬：三站」完成、出事、"), "沒說哪一站的「做完」是整包：本來就會通知（待辦 #134）"
             listed = skills["remind"]("等一下叫我")[0]
             assert listed.startswith("[PASS] 卡上可以提醒的時機裡沒有對到你說的") and "- 第 3 站 8 號點「FR取貨」做完" in listed and skills["track"]("S2")[0].startswith("[PASS] 已經在追"), listed
             assert skills["remind"]("第 2 站到站叫我")[0].startswith("[PASS] 問使用者：「我會在 第 2 站 15 號點「FL取貨」到站 時提醒你")
-            assert scen._ask_state(False)["background_skills"]["remind"]("第 2 站到站叫我")[0].startswith("[ERROR]")
+            assert scen._bg_state()["background_skills"]["remind"]("第 2 站到站叫我")[0].startswith("[ERROR]")
             base = tempfile.mkdtemp(prefix="asks_selftest_")
             try:
                 res = os.path.join(base, "res")
                 os.makedirs(res)
                 with open(os.path.join(res, "runs.jsonl"), "w", encoding="utf-8") as f:
-                    for key, reply, action in (("e4", "15 號點可以用。", "交辦"), ("e4", "tb1 已經訂下了，現在不能用。", "交辦"), ("c4", "好的，我會待命。", "直接回"), ("g5", "查不到。", "交辦")):
+                    for key, reply, action in (("RMF-Q5-04", "15 號點可以用。", "交辦"), ("RMF-Q5-04", "tb1 已經訂下了，現在不能用。", "交辦"), ("RMF-Q3-04", "好的，我會待命。", "直接回"), ("RMF-Q0-03", "查不到。", "交辦"), ("RMF-Q5-20", "沒有這個編號的點。", "交辦")):
                         turn = {**turn_of(key, reply, action=action), "main_calls": 1, "side_calls": 1, "prompt_tokens": 1, "prompt_ms": 1, "checks": {}, "passed": True}
                         # 照手冊做的（domain_calls.book）：第一筆挑錯節、AI 寫的沒過核對；第二筆挑對；問電量挑了「手冊沒有」
                         if action == "交辦":
-                            spots = {"15 號點可以用。": ["車在哪、要去哪、在做什麼"], "查不到。": []}.get(reply, ["站能不能用、被誰占、誰在排隊"])
-                            turn["tool_calls"] = [{"skill": "domain_session", "script": None, "args": [], "book": {"asks": spots, "none": "" if spots else "AI 挑了「手冊沒有」", "listed": [], "thought": "",
+                            spots = {"15 號點可以用。": [names["Q1"]], "查不到。": []}.get(reply, [names["Q5"]])
+                            turn["tool_calls"] = [{"skill": "domain_session", "script": None, "args": [], "book": {"asks": spots, "none": "" if spots else "手冊沒有：電量｜", "listed": [], "thought": "",
                                                                                                                   "dropped": [["x"]] if spots and spots[0].startswith("車") else [], "said": reply}},
                                                   {"skill": "status_check", "script": None, "args": ["rmf"]}]
-                        f.write(json.dumps({"scenario": f"da_{key}", "model": "m", "run": 1, "passed": True, "seconds": 5.0, "reruns": 0, "turns": [turn]}, ensure_ascii=False) + "\n")
+                        f.write(json.dumps({"scenario": key, "model": "m", "run": 1, "passed": True, "seconds": 5.0, "reruns": 0, "turns": [turn]}, ensure_ascii=False) + "\n")
                 proc = subprocess.run([sys.executable, os.path.join(PROJECT, "evals", "chat", "run.py"), "--rejudge", res, "--out", os.path.join(base, "out")],
                                       capture_output=True, text=True, timeout=300, env=dict(os.environ, OLLAMA_HOST="127.0.0.1:9"))
                 assert proc.returncode == 0, proc.stderr[-2000:]
                 with open(os.path.join(base, "out", "res_rejudge", "report.md"), encoding="utf-8") as f:
                     text = f.read()
-                assert "| 站被誰占 | 1/2 | 0 | 1/2 | 2 | 1 | 5.0 秒 |" in text and "| 一直看著 | 0/1 | 1 | 0/0 | 0 | 0 |" in text and "| 手冊沒有 | 1/1 | 0 | 1/1 | 0 | 0 |" in text \
-                    and "| **手冊會寫的合計** | 1/3 | 1 | 1/2 | 2 | 1 |" in text, text[:3000]
+                q5, q3 = f"RMF-Q5 {names['Q5']}", f"RMF-Q3 {names['Q3']}"
+                assert f"| {q5} | 1/2 | 1/1 |  |  | 0 | 2/3 | 1 | 5.0 秒 | 5.0 秒 |" in text and f"| {q3} | 0/1 |  |  |  | 1 | 0/0 | 0 |" in text and "| RMF-Q0 手冊沒有 | 1/1 |  |  |  | 0 | 1/1 | 0 |" in text \
+                    and "| **合計** | 2/4 | 1/1 |  |  | 1 | 3/4 | 1 |" in text and "- 守住的 " in text and "- 在練的 " in text, text[:3000]
+                # 守住的、在練的分開算（哪幾題在練會變，這裡自己指定一題）
+                with open(os.path.join(base, "out", "res_rejudge", "runs.jsonl"), encoding="utf-8") as f:
+                    judged = [json.loads(x) for x in f]
+                with mock.patch.object(table, "doing", lambda case, model="": case["id"] == "RMF-Q0-03"):
+                    held, drill = chat_run.anchor_table(judged)[:2]
+                assert held.startswith("- 守住的 2/4：掉了 RMF-Q5-04「15 號點可以用了嗎？」1/2、RMF-Q3-04") and drill == "- 在練的 1/1", (held, drill)
             finally:
                 shutil.rmtree(base, ignore_errors=True)
 
@@ -1479,10 +1556,10 @@ def main():
                 sec = {s["source"]: s["name"] for s in book["map"]["sections"]}
 
                 def drawers():
-                    lines = gate.index_lines(book["map"], agent.map_sources())
+                    lines = gate.index_lines(book["map"], agent.map_sources(), gate.options(book, agent.gate_domains(), False))      # 這一句沒說到記住的事：那一行不列
                     return prompt_files.load("harness/state_tail.md", "drawers", lines="\n".join(lines))
                 tail = agent.build_state_tail()
-                assert tail.endswith(drawers()) and f"- {sec['背景的追蹤']}：沒有——" in tail and f"- {sec['背景的通知']}：沒有——" in tail, tail[-600:]
+                assert tail.endswith(drawers()) and f". {sec['背景的追蹤']}：沒有——" in tail and f". {sec['背景的通知']}：沒有——" in tail, tail[-600:]
                 # 容器與 ROS 2 是領域的狀態，只接在領域 session（〈role〉拆乾淨；evals/domain/selftest.py）：主 session 的動態區只有工作目錄
                 assert "CURRENT_WORKING_DIRECTORY" in tail and not any(k in tail for k in ("CURRENT_TARGET_CONTAINER", "CURRENT_CONTAINER_DIRECTORY",
                                                                                            "CURRENT_ROS2_WORKSPACE")), tail[:400]
@@ -1492,7 +1569,7 @@ def main():
                 src = agent.map_sources()
                 assert [len(src["背景的追蹤"]), len(src["背景的通知"])] == [2, 3], src
                 tail = agent.build_state_tail()
-                assert tail.endswith(drawers()) and f"- {sec['背景的追蹤']}：2 行——" in tail and f"- {sec['背景的通知']}：3 行——" in tail, tail[-600:]
+                assert tail.endswith(drawers()) and f". {sec['背景的追蹤']}：2 行——" in tail and f". {sec['背景的通知']}：3 行——" in tail, tail[-600:]
                 assert not any(w in tail for w in ("「S2」：派車", "第二站到了跟我說", "事件丙")), "背景的內容不寫進動態區"
                 # 照地圖回本身不加字；答案要打開存過的結果時才多一段 recall_open（寫明哪幾筆）
                 agent._gate_mode = MAP
@@ -1506,7 +1583,7 @@ def main():
                 svc.st = {"problem": "讀不到事件資料庫", "trackings": [
                     {"status": "done", "line": f"「W{k:02d}」：派車 ✓ → 第 1 站 ✓ → 第 2 站 ✓ → 完成", "notices": [], "reminders": []} for k in range(60)]}
                 tail = agent.build_state_tail()
-                assert f"- {sec['背景的追蹤']}：60 行——" in tail and f"- {sec['背景的通知']}：1 行——" in tail and "W00" not in tail and "W59" not in tail \
+                assert f". {sec['背景的追蹤']}：60 行——" in tail and f". {sec['背景的通知']}：1 行——" in tail and "W00" not in tail and "W59" not in tail \
                     and "讀不到事件資料庫" not in tail, tail[-600:]
             finally:
                 track._service.pop("it", None)
@@ -1568,7 +1645,7 @@ def main():
                          ("這一回合真的執行過工具：不提醒", t_claim_after_tool_ok),
                          ("路徑找不到時列出相近的路徑（view_file／list_dir／change_dir）", t_path_suggestions),
                          ("兩階段揭露照舊：技能名稱回規格、腳本路徑才執行；不在技能清單裡的名稱（拿掉的 workflow_run、task_run）不是技能", t_two_stage_disclosure),
-                         ("prompts/ 裡的文字都讀得到：AGENT.md、上下文模式的規則、長期記憶、提煉（worker、整合）", t_prompts_loaded),
+                         ("prompts/ 裡的文字都讀得到：AGENT.md、上下文模式的規則、提煉（worker、整合）", t_prompts_loaded),
                          ("🧠 主對話 thinking：支援的模型才送 think=True，思考內容推到右欄、不進對話", t_think_main),
                          ("改過的設定：出廠預設在程式、改過的只存一個檔，沒有經過程式的入口不讀也不寫；換模型（整理用的跟著換）、先想再答、自動接續馬上生效，"
                           "其他的標「重新啟動才生效」；改回預設的拿掉；不合的說哪一項、可以填什麼、全部不存；檔案寫壞照實說、不蓋掉", t_settings),
@@ -1584,8 +1661,8 @@ def main():
                          ("主對話評測的派工單假工具比照真的腳本：參數錯回腳本的 [ERROR]、--dry-run 回尚未送出、其他回已送出", t_fixture_ctl_like_script),
                          ("主對話評測的背景追蹤與提醒（〈mc1〉規則 4）：skill_args 只看那個技能自己的參數；假的 track、remind 回的字跟真的一字不差"
                           "（track 照真的對名字：在追的回已經在追、好幾包列出來；remind 跟真的服務讀同一份紀錄，一句一句比）；接著問 S2 的判法認「還沒配到車」、說成配到了、在路上的不過", t_eval_background),
-                         ("問調度系統的 65 種說法（--suite asks）：判法用真的錄到的回覆試（說可以用、當成容器、沒說做不到、照抄問題、拿代碼當答案、說會待命卻沒設都不過）；"
-                          "重新判整份、照哪一種事分的那張表", t_eval_asks),
+                         ("錨點（--suite anchors）：手冊的每一節四種題目都有、題目不在 AI 讀的手冊與提示裡；判法用真的錄到的回覆試（說 15 號點可以用、把 S2 當成容器或 node、只報現況沒說做不到、照抄問題都判得出來），"
+                          "名字說錯、連不到、不該照這一節的；連不到的世界跟真的說一樣的話；表寫錯的指出哪一題；重新判整份、照手冊的節分的那張表", t_eval_anchors),
                          ("剛問過又問（--suite again，〈時效〉）：兩句之間世界往前走 40 秒；現在怎樣要重新查、照最新的答，再聽一次不重查、寫幾點查的", t_eval_again),
                          ("評測世界前後一致（〈role〉第一段）：假的 api_query 跑真的腳本與說明檔，背景在追的、track 認得的那一包都列得出名字、用名字找得到，站、車、位置跟背景寫的一樣；"
                           "假的 status_check 也跑真的腳本（假的事件資料庫）：在追的那一行跟背景一字不差、車在哪一樣、剛送出的在等車、對到兩包的列出來給人挑", t_eval_dispatch_world),

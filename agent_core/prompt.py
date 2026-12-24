@@ -1,7 +1,7 @@
 """PromptMixin：組 system prompt 與每次送出時附在最尾端的動態區。
 
 排列依「多久變一次」決定（Ollama 只重用跟上一次請求相同的開頭，從第一個不同的 token 開始全部重算）：
-- system prompt（get_system_prompt）只放不常變的：AGENT.md、工具回傳怎麼進上下文的規則、長期記憶、滾動摘要、
+- system prompt（get_system_prompt）只放不常變的：AGENT.md、工具回傳怎麼進上下文的規則、記住的事（沒說到任何東西的）、滾動摘要、
   使用者原話、交辦（orchestrator.py）、技能索引（領域的工具不列）、工具使用檢索清單、對話手冊的清單（gate.handbook_block）。清單一千多 tokens、
   只在跑完獨立 session 時多一筆，留在這裡最划算。
 - 動態區（build_state_tail）放小而常變的：工作目錄、Objective、檢索清單最新一筆、先前的東西的目錄（gate.drawer_index）。
@@ -10,7 +10,7 @@
   主 session 管對話與存檔回想（〈role〉拆乾淨）。"""
 import os
 import re
-from . import prompt_files
+from . import memory, prompt_files
 from .config import MEMORY_MAX_CHARS
 
 # 摘要裡「看起來是技能」的名稱：反引號包住的 snake_case（可帶 scripts/ 前綴與 _cmd.py／.py 後綴），或 scripts/<x>_cmd.py
@@ -35,28 +35,17 @@ def _an(key, /, **fields):
 
 class PromptMixin:
 
-    # ---------------------------------------------------------------- 長期記憶
-    def _memory_entries(self):
-        """Memory.md 的條目（非空、不是 # 標題或 > 說明的行）；檔案不在時回 None。"""
-        try:
-            with open(self.memory_file, "r", encoding="utf-8") as f:
-                lines = f.read().splitlines()
-        except OSError:
-            return None
-        return [ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith(("#", ">"))]
-
-    def load_long_term_memory(self, max_chars=None):
-        """整份載入 Memory.md（以條目為單位，不再只讀最後 30 行——條目一多，最舊、往往最基礎的規則會無聲消失）。
-        超過 MEMORY_MAX_CHARS 才丟最舊的條目，並在 system prompt 註明還有幾條沒載入、UI 提醒使用者整理。
-        開頭一句說明寫入時間的意義：描述某個時間點狀態的條目只代表當時，回答現況前要重查。"""
-        budget = MEMORY_MAX_CHARS if max_chars is None else max_chars
-        entries = self._memory_entries()
+    # ---------------------------------------------------------------- 記住的事
+    def load_long_term_memory(self):
+        """使用者請它記住、沒說到任何東西的那幾件（memory.memory_always；說到東西的由程式附在答案下面，不放進這裡）：一件一行，舊的在前。
+        超過 MEMORY_MAX_CHARS 丟最舊的（最新的那一件一定留），寫明還有幾件沒載入、畫面提醒。主 session、領域 session 的 system prompt 與照手冊回答的那一則共用。"""
+        entries = [f"- {memory.line(x)}" for x in self.memory_always()]
         if not entries:
             self.memory_dropped = 0
             return _sp("memory_none")
         kept, used = [], 0
         for e in reversed(entries):
-            if kept and used + len(e) > budget:
+            if kept and used + len(e) > MEMORY_MAX_CHARS:
                 break
             kept.append(e)
             used += len(e)
@@ -65,12 +54,11 @@ class PromptMixin:
         if dropped and dropped != self.memory_dropped:
             # 不在這裡呼叫 _add_notice：這個方法可能在 messages_lock 裡被呼叫（壓縮完刷新 system prompt），
             # _add_notice 要拿另一把鎖，順序跟背景壓縮相反。改成留一個字串，pop_notices 取走時一起送出。
-            self._memory_warning = (f"⚠️ 長期記憶有 {dropped} 條較舊的條目超過載入上限（{budget} 字，AGENT_MEMORY_MAX_CHARS）沒有載入，"
-                                    f"AI 看不到它們；請整理 Memory.md（合併或刪除過時的條目）。")
+            self._memory_warning = (f"⚠️ 請它記住的事有 {dropped} 件較舊的超過載入上限（{MEMORY_MAX_CHARS} 字，AGENT_MEMORY_MAX_CHARS）沒有載入，"
+                                    f"AI 看不到它們；不要的到「記住的事」那一頁拿掉。")
         self.memory_dropped = dropped
-        guide = (_sp("memory_guide"))
         note = "\n" + _sp("memory_dropped", count=dropped) if dropped else ""
-        return guide + "\n" + "\n".join(kept) + note
+        return _sp("memory_guide") + "\n" + "\n".join(kept) + note
 
     # ---------------------------------------------------------------- 各區塊
     def _build_objective_prompt(self):
@@ -218,5 +206,5 @@ class PromptMixin:
         """先前的東西的目錄（〈role〉第三版：使用者的按需載入）：對話知識拓樸每一節現在幾行（gate.drawer_index：這段對話、存過的結果、網頁背景
         在追的與通知、在等人回的「對嗎？」），不給內容——內容挑了「問先前的」程式才載入（gate._gate_recall）；對話手冊或拓樸有問題時不寫。"""
         lines = self.drawer_index()
-        return _st("drawers", lines="\n".join(lines)) if lines else ""
+        return _st("drawers" if len(lines) > 1 else "drawers_none", lines="\n".join(lines)) if lines else ""      # 一行都沒有時只有一句，不用教它填哪一個編號
 

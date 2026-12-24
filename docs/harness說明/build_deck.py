@@ -359,6 +359,7 @@ import peer_slides  # noqa: E402  業界對照（docs/參考資料/refs.py）：
 five_slides.slides(globals(), D["five"])
 peer_slides.load(sys.modules[__name__])
 peer_slides.slide("grow")
+peer_slides.slide("memory")
 peer_slides.slide("lookup")
 
 s = content("整個 harness：前景回答人、背景替人等、都存檔", sub="（一塊一個方框；顏色是誰做的；虛線＝寫好、還沒接上網頁；兩邊讀同一份資料）")
@@ -797,7 +798,7 @@ for x, w, say, who in ((0.35, 3.85, "主 session（人 ↔ AI）：對話與存�
 chip(s, 0.35, 1.93, 1.05, 0.42, "人說一句", ACTC["人"], 10)
 box(s, 1.6, 1.8, 2.6, 0.7, "① 程式先做確定的、先查名字", "「/」指令、按鈕、回「對嗎？」照做；\n其他的先查句子裡的名字是什麼", "程式", size=10)
 arrow(s, 1.4, 2.14, 1.6, 2.14)
-box(s, 0.35, 2.75, 1.7, 1.3, "對話手冊", "第一關五種：一般對話、問先前的、主 session 自己做、領域的事、不清楚；其他幾節說明程式怎麼判；不寫系統的名字", "資料", size=10)
+box(s, 0.35, 2.75, 1.7, 1.3, "對話手冊", "第一關六種：一般對話、問先前的、主 session 自己做、領域的事、記住一件事、不清楚；其他幾節說明程式怎麼判；不寫系統的名字", "資料", size=10)
 box(s, 2.35, 2.75, 1.85, 1.3, "對話知識拓樸", "這段對話、存過的結果、在追的、通知、在等的「對嗎？」；主 session 只看目錄，挑了問先前的才載入", "資料", size=10)
 arrow(s, 2.2, 2.5, 2.2, 4.3)
 box(s, 0.35, 4.3, 3.85, 0.75, "② 主 session 的第一次回覆：挑一種", "看得到整段對話與查到的名字；程式核對挑的在清單上、照那一種做（問先前的：載入那幾節，照那幾行答或打開存過的結果）", "AI")
@@ -858,7 +859,7 @@ for name, say, who, h in spine:
 text(s, 0.35, 1.5, 3.75, 0.3, [[("② 主 session 看的三樣（程式組好）", {"size": 10.5, "bold": True, "color": ACTC["AI"]})]], margin=0.02, check=False)
 left = [("整段對話＋人說的話＋查到的名字", "「S2 是調度系統的工作包」：先前已經有的不寫", "人", 1.85, 0.5),
         ("目錄（動態區，程式寫）", "對話知識拓樸每一節一行：名稱、現在有幾行、是什麼；不給內容（挑了問先前的，程式才載入那幾節：下一張）", "程式", 2.42, 0.78),
-        ("清單（system prompt）＝對話手冊＋領域的清單", "對話手冊第一關五種：一般對話、問先前的、主 session 自己做、領域的事、不清楚；「領域的事」程式換成每個領域一行（各領域 SKILLS.md 開頭那一句）",
+        ("清單（system prompt）＝對話手冊＋領域的清單", "對話手冊第一關六種：一般對話、問先前的、主 session 自己做、領域的事、記住一件事、不清楚；「領域的事」程式換成每個領域一行（各領域 SKILLS.md 開頭那一句）",
          "資料", 3.27, 0.95)]
 for name, say, who, ly, lh in left:
     box(s, 0.35, ly, 3.75, lh, name, say, who, size=10)
@@ -917,9 +918,9 @@ if D.get("recall"):
     for (x, w), say, who in zip(cols, heads, whos):
         text(s, x, 2.0, w, 0.3, [[(say, {"size": 10.5, "bold": True, "color": ACTC[who]})]], margin=0.02, check=False)
     # ② 目錄：每一節一行，現在有幾行；不給內容
-    text(s, 0.35, 2.32, 3.1, 2.25, [[(ln, {"size": 8})] for ln in RC["index"]], size=8, fill=ACTC["程式"], tint=0.92, after=3, margin=0.06, name="目錄")
-    box(s, 0.35, 4.7, 3.1, 0.78, f"第一次回覆挑：{RC['kind']}" + (f"（{RR['gate_ms']} 毫秒）" if RR else ""), "看整段對話與目錄（內容挑了才載入）；也挑了領域的，那一個是答不到時的下一步", "AI", size=10)
-    text(s, 0.35, 5.55, 3.1, 0.9, [[("要看（對話手冊〈" + RC["kind"] + "〉）：", {"size": 8.5, "bold": True, "color": ACTC["資料"]}),
+    text(s, 0.35, 2.32, 3.1, 2.42, [[(ln, {"size": 8})] for ln in RC["index"]], size=8, fill=ACTC["程式"], tint=0.92, after=2, margin=0.06, name="目錄")
+    box(s, 0.35, 4.82, 3.1, 0.78, f"第一次回覆挑：{RC['kind']}" + (f"（{RR['gate_ms']} 毫秒）" if RR else ""), "看整段對話與目錄（內容挑了才載入）；也挑了領域的，那一個是答不到時的下一步", "AI", size=10)
+    text(s, 0.35, 5.68, 3.1, 0.77, [[("要看（對話手冊〈" + RC["kind"] + "〉）：", {"size": 8.5, "bold": True, "color": ACTC["資料"]}),
                                    ("、".join(RC["look"]), {"size": 8.5})]], fill=ACTC["資料"], tint=0.92, margin=0.06, name="要看")
     # ③ 載入的那幾行：一節一段、一行一個編號
     body, last = [], None

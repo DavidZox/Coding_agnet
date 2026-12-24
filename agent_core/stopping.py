@@ -3,19 +3,46 @@
   從中間硬切會留下做到一半的狀態。
 - 怎麼停：丟 Stopped。它是 BaseException：一路上的 except Exception 是處理叫不到模型、回的不能用的（再問一次、照原因說），中止不能被當成那一種。網頁的伺服器接住（web_app/server.py）。
 - 停了之後（stopped）：對話裡留人說的那一句，後面系統寫「使用者中止了、做到哪裡」——接著問下一句時 AI 知道這一件沒有做完。背景的追蹤、提醒是別的執行緒，不受影響。
+- 叫不到模型（ModelDown；也在 _model 認）：Ollama 沒開、位址不對、沒有這個模型、載不起來——說清楚是哪一種、怎麼修，這一回合照中止的方式收好。它不是 AI 沒答好，再問一次沒有用。
 stop_event 由網頁每一回合換一個新的；沒有的（CLI、評測）照舊直接叫模型。"""
+import os
 import threading
+import time
 
+import httpx
 import ollama
 
 from . import cases, prompt_files
 from .protocol import program_message
 
 POLL_SEC = 0.05                 # 等模型寫的時候，多久看一次有沒有按中止
+RETRY_SEC = 1.0
+REPEAT_ABORT = "token repeat limit"     # Ollama 因為模型一直重複同一段而中止：是回的不能用，不是叫不到
 
 
 class Stopped(BaseException):
     """使用者按了中止。"""
+
+
+class ModelDown(Exception):
+    """叫不到模型；訊息是給人看的一句（哪裡不對、怎麼修）。「回的不能用就再問一次」的地方看到它要往外丟：全新的一份沒開 Ollama 時，畫面說的是「AI 沒有挑出是哪一種，
+    點一個」（2026-12-23）。"""
+
+
+def said_error(e):
+    """錯誤寫給人看的一段：叫不到模型的已經是一句話，不寫程式的名稱；其他的寫是哪一種。"""
+    return str(e) if isinstance(e, ModelDown) else f"{type(e).__name__}: {e}"
+
+
+def why_down(e, model):
+    """叫模型時丟的錯 → 給人看的一句；不是叫不到的（參數、格式、模型自己寫壞的）是空的。"""
+    if isinstance(e, ollama.ResponseError) and e.status_code == 404:
+        return f"Ollama 裡沒有 {model} 這個模型。到「模型」那一頁換一個有的，或先下載：ollama pull {model}"
+    if isinstance(e, ollama.ResponseError) and e.status_code >= 500 and REPEAT_ABORT not in str(e):
+        return f"Ollama 沒辦法跑 {model}（{e.error}）。換小一點的模型，或看 Ollama 的紀錄"
+    if isinstance(e, (ConnectionError, httpx.TransportError)):
+        return f"連不到跑模型的 Ollama（{os.environ.get('OLLAMA_HOST') or '127.0.0.1:11434'}）。先確認它開著；它在別台的話，到「系統參數」的〈連線〉改位址"
+    return ""
 
 
 def collect(parts, stop):
@@ -44,7 +71,20 @@ class StopMixin:
             raise Stopped
 
     def _model(self, **kwargs):
-        """叫模型一次（參數與回應跟 ollama.chat 一樣）。能中止的時候由另一條執行緒串流收，這一條等它收完、或等到使用者按了中止（馬上丟 Stopped，不等那一條）。"""
+        """叫模型一次（參數與回應跟 ollama.chat 一樣）；叫不到的等 RETRY_SEC 再叫一次（斷一下線、正在重新啟動），還是不行丟 ModelDown。"""
+        for last in (False, True):
+            try:
+                return self._call(**kwargs)
+            except Exception as e:
+                down = why_down(e, kwargs.get("model"))
+                if not down:
+                    raise
+                if last:
+                    raise ModelDown(down) from e
+                time.sleep(RETRY_SEC)
+
+    def _call(self, **kwargs):
+        """能中止的時候由另一條執行緒串流收，這一條等它收完、或等到使用者按了中止（馬上丟 Stopped，不等那一條）。"""
         if not self._stoppable():
             return ollama.chat(**kwargs)
         self.stop_check()
@@ -64,17 +104,17 @@ class StopMixin:
             raise box["error"]
         return box["got"]
 
-    def stopped(self):
-        """中止之後把這一回合收好 → 給人看的那一句：做到哪裡（執行過的技能；會改變系統的也在裡面，做了就是做了）。"""
+    def stopped(self, down=""):
+        """中止（或叫不到模型，down 是原因）之後把這一回合收好 → 給人看的那一句：做到哪裡（執行過的技能；會改變系統的也在裡面，做了就是做了）。"""
         did = [" ".join([r["skill"] or r["script"], *r["args"]]) for r in self.trajectory if r.get("kind") == "exec" and r["id"] >= (self._turn_first_id or 0)]
         done = "做到這裡：" + "；".join(did) if did else "還沒有做任何事"
         with self.messages_lock:
             if self._gate_mode is None and self.current_task:           # 第一關就停了：這一句還沒進對話
                 self.messages.append({"role": "user", "content": self.current_task})
-            self.messages.append(program_message(prompt_files.load("harness/reminders.md", "stopped", done=done)))
+            self.messages.append(program_message(prompt_files.load("harness/reminders.md", "down" if down else "stopped", done=done)))
         self._gate_mode = self._gate_mode or ""                         # 進對話了
         self._program_reply = self._first_reply_raw = self._gate_pending = self._gate_open = self._book_done = self.domain_pending = None
-        text = f"已中止，{done}。"
+        text = f"{down}。這一句{done}；好了之後再問一次。" if down else f"已中止，{done}。"
         if self._case:
-            self._case.update(reply=text, flags=[cases.STOPPED])
+            self._case.update(reply=text, flags=[cases.DOWN if down else cases.STOPPED])
         return text

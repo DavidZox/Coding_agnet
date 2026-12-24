@@ -1,6 +1,6 @@
 主對話的 system prompt 裡程式組進去的部分（agent_core/prompt.py 的 get_system_prompt，依序：AGENT.md → 工具回傳怎麼進上下文的規則
-（context_rules）→ 長期記憶 → 滾動摘要 → 使用者說過的話 → 過去的對話片段 → 技能索引 → 工具使用檢索清單）：各節的標題、長期記憶開頭的說明、
-接回舊摘要時的提醒。AGENT.md、Memory.md 本身各是一個檔案；清單在 tool_use_index.md。{名稱} 是程式填的值。
+（context_rules）→ 記住的事 → 滾動摘要 → 使用者說過的話 → 過去的對話片段 → 技能索引 → 工具使用檢索清單）：各節的標題、長期記憶開頭的說明、
+接回舊摘要時的提醒。AGENT.md 本身是一個檔案；使用者請它記住的事在 logs/（agent_core/memory.py）；清單在 tool_use_index.md。{名稱} 是程式填的值。
 這裡有哪些領域：程式照領域清單把每個領域的標題（用「；」接）填進 domains_here 的 {titles}、放進 AGENT.md 角色那一句的 {domains}，
 交辦一節開頭的 {titles} 也是同樣的標題；主 session 自己的字不寫領域（〈role〉第二十三次）。
 
@@ -8,7 +8,7 @@
 No long-term memory.
 
 <!-- @memory_guide -->
-（每條開頭的 [月-日 時:分] 是寫入時間。規則、偏好、做法一律遵守；描述某個時間點狀態或觀察的條目（例如「系統整體健康」「資源不足」）只代表當時：使用者問現在的狀態時，先用會實際查詢系統的工具重新查（主對話就交辦，由領域 session 查正在跑的系統）再回答，不要當成現況。）
+（使用者請你記住的原話，後面是什麼時候說的。要你怎麼做、某個字是什麼意思的，照著做；跟這一句無關的不用提；說的是那時候的狀況，不是現在的：使用者問現在怎樣，照樣去查。）
 
 <!-- @summary_none -->
 No history summary yet.
@@ -23,7 +23,7 @@ No history summary yet.
 （這份摘要是之前的對話留下的（{source}），不是這次啟動後的對話：裡面的進度、狀態與未完成事項可能已經過時——技能以下面的 Available Skills 為準，系統狀態以重新查詢為準；使用者沒有提起就不要主動接續裡面的未完成事項。）
 
 <!-- @memory_dropped -->
-（另有 {count} 條較舊的記憶超過載入上限，沒有載入。）
+（另有 {count} 件較舊的超過載入上限，沒有載入。）
 
 <!-- @context_rules -->
 ## Context Mode：harness

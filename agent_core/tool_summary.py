@@ -17,6 +17,7 @@ from .config import (
 from . import prompt_files, skill_spec
 from .extract import Extraction, lines_text
 from .protocol import action_text, parse_agent_reply
+from .stopping import said_error
 
 
 
@@ -168,7 +169,7 @@ class ToolSummaryMixin:
         try:
             out = Extraction(self, kind, sources, purpose, catalog, allowed, question=question, allowed=purpose).run()
         except Exception as e:   # noqa: BLE001  Ollama 沒有回應、存檔寫不進去…：照實回報，不讓例外變成「解析指令失敗」
-            return {"structured": False, "data": None, "raw": "", "error": f"{type(e).__name__}: {e}", "job": None}
+            return {"structured": False, "data": None, "raw": "", "error": said_error(e), "job": None}
         if out.get("structured") and out.get("data") is not None:
             self._validate_related(out["data"], allowed)
         return out

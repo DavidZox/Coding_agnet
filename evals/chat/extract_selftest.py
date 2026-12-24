@@ -284,7 +284,7 @@ def main():
             assert "整合沒有成功" in out and "tb1 電量 23.5%" in out, "整合失敗：程式排出各段的事實"
             ollama.chat = FakeExtract("raise")
             out = agent.summarize_tool_result(text, 3000, step={}, result_id=rid)
-            assert "獨立 session 提煉失敗：ConnectionError" in out and "提煉沒有成功" in out, out
+            assert "獨立 session 提煉失敗：連不到跑模型的 Ollama（" in out and "提煉沒有成功" in out and "ModelDown" not in out, out
             assert "已經回答了" not in out, "失敗時不能說成已經回答"
 
         def t_recall():

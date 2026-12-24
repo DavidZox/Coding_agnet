@@ -1,6 +1,7 @@
 """真的網頁走一輪：起一套模擬的調度系統跑 S1，開這份專案的網頁（複製一份，存檔不寫進專案），用無頭的 Chrome 打字、按按鈕，真的模型回答——
-設追蹤與提醒（按「對」）、照領域手冊的每一節問一句（sim.TALK_ASKS）、回答到一半按「中止」再接著問、等到站與做完的通知、開「模型」「系統參數」兩頁；
-每一步拍一張，收網頁自己丟的錯。看的是人看得到的樣子；調度系統的資料對不對由 sim.py run 量。網頁有丟錯、停不下來、通知沒來都算失敗（結束碼 1）。
+設追蹤與提醒（按「對」）、請它記住一件事（之後問到同一包，附在答案下面）、照領域手冊的每一節問一句（sim.TALK_ASKS）、回答到一半按「中止」再接著問、等到站與做完的通知、
+開「記住的事」「模型」「系統參數」三頁；
+每一步拍一張，收網頁自己丟的錯。看的是人看得到的樣子；調度系統的資料對不對由 sim.py run 量。網頁有丟錯、停不下來、通知沒來、記住的沒有附上都算失敗（結束碼 1）。
 
     python3 evals/rmf_sim/page_live.py --model gemma4:26b      # 約 4 分鐘；要 docker、Chrome、Ollama；模擬用完就關
 寫 ~/cah_eval/rmf_sim/page/<時間>/：<序號>_<名稱>.png、report.md（每一句多久、回了什麼、網頁的錯）、logs/（那一份網頁的存檔）、server.log。
@@ -28,6 +29,7 @@ from evals import browser  # noqa: E402
 
 SIZE = (1500, 950)                                      # 網頁的大小（像素）：跟人在筆電上看的差不多
 FOLLOW = '幫我盯著 S1，第二站到了跟我說'
+KEEP = '幫我記住：S1 是急件'
 SLOW, STOP_AFTER = 'S1 為什麼這麼久？', 1.5              # 要想比較久的一句；送出後幾秒按「中止」
 IDLE = "sendBtn.textContent === '送出' && !sendBtn.disabled"
 NOTICES = "[...chatLog.querySelectorAll('.entry.notice')].map(e => e.innerText)"
@@ -108,6 +110,7 @@ def walk(web: Console, sent: threading.Event) -> list:
     web.page.js("[...document.querySelectorAll('#remind-opts button')].find(b => b.textContent === '對').click(); 1")
     web.page.until("[...chatLog.querySelectorAll('.track-remind.waiting')].length", what='進度下面「等：…」那一行')
     web.shot('按了對')
+    web.ask(KEEP, '記住')
     spot = web.page.js("[...chatLog.querySelectorAll('.track-remind')].pop().innerText.match(/\\S+ 號點/)[0]")
     for k, (section, text) in enumerate(sim.TALK_ASKS):
         web.ask(text.replace('{站}', spot), f'{k + 1}_{section}')
@@ -121,14 +124,16 @@ def walk(web: Console, sent: threading.Event) -> list:
             web.shot('中止')
             if word != '中止':
                 sim.fail(f'處理中的按鈕要是「中止」，是「{word}」')
+    if not web.page.js(f"[...chatLog.querySelectorAll('.entry.system')].some(e => e.innerText.includes('你請我記住的：「{KEEP}」'))"):
+        sim.fail(f'問到 S1 時沒有附上「{KEEP}」')
     web.notice('到站', 180)
     web.notice('完成', 180)
     web.page.js('toggleTheme(); 1')
     web.shot('深色')
     web.page.js('toggleTheme(); 1')
-    for name, title in (('models', '模型'), ('params', '系統參數')):
+    for name, title, ready in (('memory', '記住的事', f"document.body.innerText.includes('說到 S1')"), ('models', '模型', 'inputs().length > 3'), ('params', '系統參數', 'inputs().length > 3')):
         web.page.js(f"showPage('{name}'); 1")
-        web.page.until('inputs().length > 3', what=title)
+        web.page.until(ready, what=title)
         web.shot(title)
     return web.page.js('window.__errs')
 

@@ -12,7 +12,7 @@ P = os.path.abspath(os.path.join(HERE, "..", ".."))
 MARK = re.compile(r"^<!-- @([\w.-]+) -->[ \t\r]*$", re.M)        # 同 agent_core/prompt_files.py
 PH = re.compile(r"\{([\w\u4e00-\u9fff]+)\}")                       # 程式填的 {名稱}
 TAIL = "\n\n[harness state]\n"                                       # 接在最後一則後面的目前狀態（prompts/harness/state_tail.md）
-CATN = {"tpl": "提示檔的字（prompts/：人寫的規則與標題）", "doc": "文件的內容（技能說明、領域清單、長期記憶）",
+CATN = {"tpl": "提示檔的字（prompts/：人寫的規則與標題）", "doc": "文件的內容（技能說明、領域清單）",
         "prog": "程式填的、程式組的（名稱、數字、清單、格式）", "user": "人說的話", "ai": "AI 之前寫的（上一站或上一輪）",
         "data": "技能讀到的系統資料（#編號的原文）"}
 
@@ -41,7 +41,7 @@ class Sources:
             marks = list(MARK.finditer(text))
             entries = [(m.group(1), text[m.end():marks[k + 1].start() if k + 1 < len(marks) else len(text)]) for k, m in enumerate(marks)] \
                 if marks else [(None, text)]
-            cat = "doc" if rel == "prompts/Memory.md" else "tpl"
+            cat = "tpl"
             for key, body in entries:
                 label = rel + (f"〈{key}〉" if key else "")
                 self.chunks += [(label, cat, x) for k, x in enumerate(PH.split(body)) if k % 2 == 0 and x.strip()]

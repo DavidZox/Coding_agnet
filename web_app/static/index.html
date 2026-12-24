@@ -215,6 +215,8 @@
   .mod-badge { min-height: 0; margin-left: 6px; padding: 1px 8px; font-size: 11.5px; font-weight: 400; border-radius: 10px; border: 1px solid var(--warning); background: transparent; color: var(--warning); white-space: nowrap; }
   .mod-badge:hover { background: var(--warning-soft); }
   .param-wait { font-size: 11.5px; color: var(--accent); }
+.memory-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.memory-item p { margin: 4px 0 0; }
   details.param-help { margin-top: 4px; font-size: 13px; color: var(--text-secondary); }
   details.param-help > summary { width: fit-content; cursor: pointer; color: var(--accent); }
   .page-note { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; max-width: 1240px; margin-bottom: 14px; padding: 10px 16px; border-radius: var(--radius-sm); background: var(--accent-soft); }
@@ -234,6 +236,7 @@ try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dat
   <div class="brand"><span class="logo">AI</span><div>FIH RMF<small>調度系統 AI Agent</small></div></div>
   <div class="nav-group">AI Agent</div>
   <button class="nav-btn active" data-page="chat" onclick="showPage('chat')">對話</button>
+  <button class="nav-btn" data-page="memory" onclick="showPage('memory')">記住的事</button>
   <div class="nav-group">追蹤中</div>
   <div id="nav-tracks"><div class="nav-none">沒有在追的</div></div>
   <div class="nav-group">設定</div>
@@ -313,6 +316,13 @@ Enter 送出，Shift+Enter 換行；打「/」選指令"></textarea>
     <div class="log" id="tool-log"></div>
   </section>
 </main>
+<section class="page" id="page-memory" hidden>
+  <div class="page-head">
+    <div><h2>記住的事</h2><p class="page-desc">在對話裡說「幫我記住…」「以後都…」就會記在這裡，一字不改；只存在這台（logs/memory.json）。說到哪一台、哪一包的，之後問到它時附在答案下面；沒說到的，每一次回答都先看。</p></div>
+  </div>
+  <div class="page-note"></div>
+  <div class="cards"></div>
+</section>
 <section class="page" id="page-models" hidden>
   <div class="page-head">
     <div><h2>模型</h2><p class="page-desc">AI 用哪個模型、一次讀多少。列的是這台的 Ollama 有的模型；要別的先用 ollama pull 下載。</p></div>
@@ -459,8 +469,10 @@ function renderEvents(events) {
       }
     } else if (ev.channel === 'check') {
       renderEntry(chatLog, 'system', '系統核對', ev.text);
+    } else if (ev.channel === 'memory') {
+      renderEntry(chatLog, 'system', '記住的事', ev.text);
     } else if (ev.channel === 'stopped') {
-      renderEntry(chatLog, 'system', '中止', ev.text);
+      renderEntry(chatLog, 'system', ev.title, ev.text);
     } else if (ev.channel === 'case') {
       showFeedback(ev.id);
     } else if (ev.channel === 'gate') {
@@ -1188,8 +1200,26 @@ function showPage(name) {
   pageOpen = name;
   document.querySelectorAll('.nav-btn[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === name));
   document.getElementById('crumb').textContent = document.querySelector(`.nav-btn[data-page="${name}"]`).textContent;
-  ['chat', 'models', 'params'].forEach(p => { document.getElementById('page-' + p).hidden = p !== name; });
-  if (name === 'chat') msgBox.focus(); else loadSettings();
+  ['chat', 'memory', 'models', 'params'].forEach(p => { document.getElementById('page-' + p).hidden = p !== name; });
+  if (name === 'chat') msgBox.focus(); else if (name === 'memory') loadMemory(); else loadSettings();
+}
+async function loadMemory(drop) {
+  // 記住的事：一件一張，可以拿掉（後端 web_app/server.py 的 memory_view）
+  let d;
+  try {
+    d = await (await fetch('/api/memory', drop ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ drop }) } : undefined)).json();
+  } catch (e) { tell('讀不到：' + e, true); return; }
+  tell(d.problem || (d.items.length ? '' : '還沒有記住任何事。'), !!d.problem);
+  pageEl('memory', '.cards').replaceChildren(...d.items.map(x => {
+    const card = document.createElement('div'), b = document.createElement('button');
+    card.className = 'card memory-item';
+    card.innerHTML = `<div><b>${esc(x.said)}</b><p class="hint">${esc(x.when)} 說的；${x.about.length ? `說到 ${esc(x.about.join('、'))} 時附在答案下面` : '每一次回答都先看'}${x.before.length ? `<br>那時候在說：${esc(x.before.join('／'))}` : ''}</p></div>`;
+    b.className = 'secondary mini-btn';
+    b.textContent = '拿掉';
+    b.onclick = () => loadMemory(x.id);
+    card.appendChild(b);
+    return card;
+  }));
 }
 const pageEl = (name, cls) => document.querySelector(`#page-${name} ${cls}`);
 async function loadSettings() {

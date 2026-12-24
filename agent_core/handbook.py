@@ -16,7 +16,7 @@ from . import knowledge
 from .config import GUARDED_SKILLS, HANDBOOK_NAME
 from .protocol import quote_cli_arg
 
-LABELS = ("人會怎麼說", "認得的字", "對象", "查得到", "做法", "沒說是哪一個", "做不到")
+LABELS = ("人會怎麼說", "認得的字", "對象", "查得到", "做法", "沒說是哪一個", "做不到", "編號")
 MARK = f"- {LABELS[0]}："                       # 有這一行的節是「人問的事」（playbook.parse 跳過）
 NONE = "手冊沒有"                                # 目錄最後多的那一行
 OPEN = "自己查"                                  # 做法這樣寫的那一節：沒有固定的做法，照技能清單自己找
@@ -37,15 +37,15 @@ def words_of(flow):
 
 
 def parse(text, path, kinds, tools):
-    """手冊的原文 → ([一節 {id, name, says, words, of（對象的字）, kinds, got（查得到）, do, bare: [(技能, 參數)], cannot, open（做法是自己查）}], [寫錯的地方])。kinds：words_of 的結果；
-    tools：這個領域的技能清單。"""
+    """手冊的原文 → ([一節 {id, no（編號：不變的，題目照它編；AI 看不到）, name, says, words, of（對象的字）, kinds, got（查得到）, do, bare: [(技能, 參數)], cannot, open（做法是自己查）}],
+    [寫錯的地方])。kinds：words_of 的結果；tools：這個領域的技能清單。"""
     asks, problems = [], []
     for s in knowledge.sections(text, LABELS)[1]:
         ln = s["lines"]
         if LABELS[0] not in ln:
             continue                                            # 推來的事件那一部分（playbook.py）
         where, bad = f"{path}〈{s['name']}〉", list(s["bad"])
-        ask = {"id": str(len(asks) + 1), "name": s["name"], "says": ln[LABELS[0]], "words": _list(ln.get("認得的字")), "of": _list(ln.get("對象")), "got": ln.get("查得到", ""),
+        ask = {"id": str(len(asks) + 1), "no": ln.get("編號", ""), "name": s["name"], "says": ln[LABELS[0]], "words": _list(ln.get("認得的字")), "of": _list(ln.get("對象")), "got": ln.get("查得到", ""),
                "do": _steps(ln.get("做法")), "bare": _steps(ln.get("沒說是哪一個")), "cannot": ln.get("做不到", ""), "open": ln.get("做法", "").strip() == OPEN}
         ask["do"] = [] if ask["open"] else ask["do"]
         ask["kinds"] = [kinds[w] for w in ask["of"] if w in kinds]
@@ -103,6 +103,11 @@ def spoken(asks, text, kinds):
         if got and (set(a["kinds"]) & set(kinds) or any(said(w, text) for w in a["of"])):
             out.append((got, a["name"]))
     return out
+
+
+def acts_of(asks, background):
+    """請它做的那幾節：做法的每一步都是在背景跑的技能（background(技能) 是真的）；其他的是問的。"""
+    return [a for a in asks if a["do"] and all(background(skill) for skill, _ in a["do"])]
 
 
 def wanted(acts, text):

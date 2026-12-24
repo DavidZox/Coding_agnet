@@ -6,15 +6,15 @@
     python3 evals/chat/run.py --fake                   # 假模型，只驗證評測流程本身（幾秒鐘）
     python3 evals/chat/run.py --suite now --run ~/cah_eval/rmf_sim/runs/<時間> --runs 3
                                                        # 錄下來的那一秒（〈問現況〉第 0 步；now_world.py）：先算好答案存成 now.json 再跑
-    python3 evals/chat/run.py --suite asks --runs 3    # 問調度系統的 65 種說法（報表多一張照哪一種事分的表：挑對手冊的哪一節、照手冊做了幾次）
-    python3 evals/chat/run.py --suite asks_new --runs 3    # 手冊與提示都沒用過的 33 種說法
+    python3 evals/chat/run.py --suite anchors --runs 3     # 錨點：手冊的每一節都有固定的題目守著（evals/anchors/<領域>.md；報表多一張照手冊的節與種類分的表）
+    python3 evals/chat/run.py --suite anchors --only RMF-Q5,RMF-Q2-01      # 只跑一節、幾題（編號的開頭也行）
     python3 evals/chat/run.py --suite mixed --runs 3   # 一句話說到兩個地方的東西（〈再確認〉）
     python3 evals/chat/run.py --suite again --runs 3   # 剛問過又問（〈時效〉）
     python3 evals/chat/run.py --rejudge evals/results/<結果目錄>
                                                        # 不叫模型：存的回覆照現在的判法重判（錄下來的那一秒重算答案），寫成新的結果目錄
 
 每一次都在臨時目錄複製一份專案（agent_core、skills_system、prompts、evals）來跑，
-不會動到正式的 logs/ 與 prompts/Memory.md。結果寫到 evals/results/<時間>/：runs.jsonl（每一次的完整紀錄，含每一步的
+不會動到正式的 logs/。結果寫到 evals/results/<時間>/：runs.jsonl（每一次的完整紀錄，含每一步的
 thought／reply／action 與每次模型呼叫的耗時）與 report.md（彙整表）。改 prompt、門檻或切換邏輯之後重跑一次，
 跟上一次的 report.md 比，才知道是變好還是變壞。"""
 import argparse
@@ -31,11 +31,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, PROJECT)
 from evals.chat import now_world  # noqa: E402
-from evals.chat.scenarios import (AGAIN_SCENARIOS, ASK_NEW_SCENARIOS, ASK_SCENARIOS, ASKS, ASKS_NEW, MIXED_SCENARIOS, NOW_FILE, ROBUST_SCENARIOS, SCENARIOS,  # noqa: E402
-                                  ask_section, now_scenarios)
+from evals.anchors import table  # noqa: E402
+from evals.chat.scenarios import AGAIN_SCENARIOS, MIXED_SCENARIOS, NOW_FILE, ROBUST_SCENARIOS, SCENARIOS, anchor_scenarios, anchors, now_scenarios  # noqa: E402
 
 COPY_ITEMS = ["agent_core", "skills_system", "prompts", "evals"]
-POOLS = {"main": SCENARIOS, "robust": ROBUST_SCENARIOS, "asks": ASK_SCENARIOS, "asks_new": ASK_NEW_SCENARIOS, "mixed": MIXED_SCENARIOS, "again": AGAIN_SCENARIOS}       # now 照錄的那一次算（now_scenarios）
+POOLS = {"main": SCENARIOS, "robust": ROBUST_SCENARIOS, "mixed": MIXED_SCENARIOS, "again": AGAIN_SCENARIOS, "anchors": anchor_scenarios()}       # now 照錄的那一次算（now_scenarios）
 
 
 def make_copy():
@@ -82,25 +82,26 @@ def _avg(xs):
     return round(sum(xs) / len(xs), 1) if xs else 0
 
 
-def ask_table(results):
-    """--suite asks、asks_new 的報表多一張表：每一種事答對幾次、沒對的裡有幾次停在第一關（沒有交辦出去）、翻了手冊的裡挑對節的幾次、照手冊做完的幾次、AI 寫的沒過核對只給原文的幾次、
-    最後那一句的時間；合計不算手冊不會寫的那一組。"""
-    by_id = {f"da_{a['key']}": a for a in ASKS + ASKS_NEW}
-    group = {k: a["group"] for k, a in by_id.items()}
-    lines = ["| 問法 | 答對 | 沒對的裡停在第一關 | 挑對手冊的節 | 照手冊做 | 只給原文 | 中位數 | 最慢 |", "|---|---|---|---|---|---|---|---|"]
-
-    def row(name, rs):
-        turns = [(r.get("passed"), r["turns"][-1]) for r in rs if r.get("turns")]
-        secs = [t["seconds"] for _, t in turns] or [0]
-        at_gate = sum(1 for ok, t in turns if not ok and (t.get("gate") or {}).get("action") != "交辦")
-        books = [(by_id[r["scenario"]], next((c["book"] for c in r["turns"][-1]["tool_calls"] if c.get("book")), None)) for r in rs if r.get("turns")]
-        picked = [ask_section(a, b) for a, b in books if b]
-        lines.append(f"| {name} | {sum(bool(r.get('passed')) for r in rs)}/{len(rs)} | {at_gate} | {sum(picked)}/{len(picked)} | {sum(bool(b and b['asks']) for _, b in books)} | "
-                     f"{sum(bool(b and b['dropped']) for _, b in books)} | {statistics.median(secs):.1f} 秒 | {max(secs):.1f} 秒 |")
-    for g in dict.fromkeys(group.values()):
-        if [r for r in results if group[r["scenario"]] == g]:
-            row(g, [r for r in results if group[r["scenario"]] == g])
-    row("**手冊會寫的合計**", [r for r in results if group[r["scenario"]] != "手冊沒有"])
+def anchor_table(results):
+    """--suite anchors 的報表多的兩張表：守住的、在練的各對幾次（守住的掉了哪幾題）；手冊的每一節照種類對幾次，沒對的裡有幾次停在第一關（沒有交辦出去）、
+    翻了手冊的裡挑對節的幾次、AI 寫的沒過核對只給原文的幾次、最後那一句的時間。"""
+    found = {c["id"]: (c, got["asks"]) for got in anchors().values() for c in got["cases"]}
+    rows = [(*found[r["scenario"]], r) for r in results]
+    ok = lambda rs: f"{sum(bool(r.get('passed')) for *_, r in rs)}/{len(rs)}"
+    held, doing = [x for x in rows if not table.doing(x[0], x[2].get("model") or "")], [x for x in rows if table.doing(x[0], x[2].get("model") or "")]
+    lost = [f"{c['id']}「{c['said']}」{ok([x for x in held if x[0] is c])}" for c in {x[0]["id"]: x[0] for x in held}.values() if not all(x[2].get("passed") for x in held if x[0] is c)]
+    lines = [f"- 守住的 {ok(held)}" + (f"：掉了 {'、'.join(lost)}" if lost else ""), f"- 在練的 {ok(doing)}",
+             f"- 手冊與提示沒用過的說法（保留）{ok([x for x in rows if table.KEPT_OUT in x[0]['marks']])}", "",
+             "| 手冊的節 | " + " | ".join(table.KINDS) + " | 沒對的裡停在第一關 | 挑對手冊的節 | 只給原文 | 中位數 | 最慢 |", "|---" * (len(table.KINDS) + 6) + "|"]
+    for title in [*dict.fromkeys(c["title"] for c, *_ in rows), None]:
+        mine = [x for x in rows if title in (None, x[0]["title"])]
+        turns = [(c, asks, r, r["turns"][-1]) for c, asks, r in mine if r.get("turns")]
+        books = [(c, asks, next((k["book"] for k in t["tool_calls"] if k.get("book")), None)) for c, asks, _, t in turns]
+        picked = [table.picked(c, b, asks) for c, asks, b in books if b]
+        secs = [t["seconds"] for *_, t in turns] or [0]
+        lines.append(f"| {title or '**合計**'} | " + " | ".join(ok(k) if (k := [x for x in mine if x[0]["kind"] == kind]) else "" for kind in table.KINDS)
+                     + f" | {sum(1 for *_, r, t in turns if not r.get('passed') and (t.get('gate') or {}).get('action') != '交辦')} | {sum(picked)}/{len(picked)} | "
+                     f"{sum(bool(b and b['dropped']) for *_, b in books)} | {statistics.median(secs):.1f} 秒 | {max(secs):.1f} 秒 |")
     return lines
 
 
@@ -137,8 +138,8 @@ def write_report(results, out_dir, args, pool, note=""):
             cell = f"{ok}/{len(rs)}（{_avg([r.get('seconds') for r in rs])} 秒）" + (f" ✗ {'、'.join(fails)}" if fails else "") + err
         lines.append(f"| {sc['id']} | {sc['desc']} | {cell} |")
 
-    if args.suite in ("asks", "asks_new"):
-        lines += ["", "## 照哪一種事分", ""] + ask_table(results)
+    if args.suite == "anchors":
+        lines += ["", "## 照手冊的節分", ""] + anchor_table(results)
     lines += ["", "## 每一次的最後回答與工具呼叫", ""]
     for r in results:
         lines.append(f"### {r['scenario']} · 第 {r.get('run', 1)} 次 · {'✅' if r.get('passed') else '❌'}")
@@ -203,14 +204,14 @@ def rejudge(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--runs", type=int, default=1)
-    ap.add_argument("--only", default="", help="只跑這些情境（逗號分隔）")
+    ap.add_argument("--only", default="", help="只跑這些情境（逗號分隔；錨點寫編號的開頭也行，例：RMF-Q5）")
     ap.add_argument("--model", default=os.environ.get("EVAL_MODEL", "gemma4:e4b"))
     ap.add_argument("--fake", action="store_true", help="假模型，只驗證評測流程")
     ap.add_argument("--timeout", type=int, default=900, help="單一情境的逾時秒數")
     ap.add_argument("--keep", action="store_true", help="保留每一次的臨時專案副本（除錯用）")
     ap.add_argument("--out", default=os.path.join(PROJECT, "evals", "results"))
-    ap.add_argument("--suite", choices=["main", "robust", "asks", "asks_new", "mixed", "again", "now"], default="main",
-                    help="main＝主對話的情境；robust＝穩健性情境（路徑打錯、一直回同一個錯誤、宣稱完成、引號）；asks＝問調度系統的 65 種說法；asks_new＝沒看過的 33 種；"
+    ap.add_argument("--suite", choices=[*POOLS, "now"], default="main",
+                    help="main＝主對話的情境；robust＝穩健性情境（路徑打錯、一直回同一個錯誤、宣稱完成、引號）；anchors＝錨點（手冊的每一節固定的題目，evals/anchors/）；"
                          "mixed＝一句話說到兩個地方的東西（24 句）；again＝剛問過又問（10 段，兩句之間世界往前走 40 秒）；"
                          "now＝錄下來的那一秒（四個時刻 ×「車在哪」「工作包到哪」，要 --run）")
     ap.add_argument("--run", default="", help="--suite now：錄的那一次（evals/rmf_sim/sim.py run s1 的結果目錄）")
@@ -232,7 +233,7 @@ def main():
         pool = now_scenarios(now)
     else:
         pool = POOLS[args.suite]
-    scenarios = [s for s in pool if not only or s["id"] in only]
+    scenarios = [s for s in pool if not only or s["id"] in only or args.suite == "anchors" and s["id"].startswith(tuple(only))]
     tag = ("_fake" if args.fake else "") + (f"_{args.suite}" if args.suite != "main" else "") + (f"_{args.tag}" if args.tag else "")
     out_dir = os.path.join(args.out, time.strftime("%Y%m%d_%H%M%S") + tag)
     os.makedirs(out_dir, exist_ok=True)

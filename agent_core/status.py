@@ -258,7 +258,7 @@ def ask(parts, target, source, get, now):
         return _fail(f"沒有寫要查哪一個：參數寫車的名字（每一台寫「{ALL}」）、點的編號或名字，或{thing}的名字、編號的開頭。")
     web, why, missing = _web(parts["places"], get)
     if web is None:
-        return _fail(f"讀不到網頁 {parts['url']}（{why}）。下一步：把這個原因照實告訴使用者（網頁沒開、位址不對）。")
+        return _fail(f"讀不到網頁 {parts['url']}：網頁沒開，或位址不對（{why}）。下一步：把這個原因照實告訴使用者。")
     live = Memory(parts["places"], parts["words"], web["topology"])
     live.update(now, web["state"], web["moving"])
     when = _when(live, now, missing)

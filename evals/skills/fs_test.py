@@ -1,8 +1,7 @@
 """本機檔案與指令類技能的離線測試：list_dir、search_text、find_file、code_ast_reader、code_defs、change_dir、view_file、host_runcmd、csv_query、
-file_ops、modify_memory、stt_engine、image_inspect（規範見 doc/技能撰寫規範.md）。
+file_ops、stt_engine、image_inspect（規範見 doc/技能撰寫規範.md）。
 
-每個情境在新的臨時目錄跑（cwd＝臨時目錄）；會寫檔的技能用 HARNESS_LOGS_DIR／HARNESS_MEMORY_FILE 指到臨時目錄，不碰正式的 logs/ 與
-prompts/Memory.md。外部的東西用假的：faster-whisper 用假的套件（PYTHONPATH）、Ollama 用本機的假 HTTP 服務（OLLAMA_HOST）、
+每個情境在新的臨時目錄跑（cwd＝臨時目錄）；會寫檔的技能用 HARNESS_LOGS_DIR 指到臨時目錄，不碰正式的 logs/。外部的東西用假的：faster-whisper 用假的套件（PYTHONPATH）、Ollama 用本機的假 HTTP 服務（OLLAMA_HOST）、
 docker inspect 用 PATH 前面的假 docker。以 root 執行時（權限擋不住 root）略過權限的情境。
 
     python3 evals/skills/selftest.py fs
@@ -47,8 +46,7 @@ def _read(p):
 
 
 def _env(d, **extra):
-    e = {"HARNESS_LOGS_DIR": os.path.join(d, "_logs"), "HARNESS_MEMORY_FILE": os.path.join(d, "Memory.md"),
-         "HARNESS_RAW_ARGS": "", "TARGET_CONTAINER": ""}
+    e = {"HARNESS_LOGS_DIR": os.path.join(d, "_logs"), "HARNESS_RAW_ARGS": "", "TARGET_CONTAINER": ""}
     e.update(extra)
     return e
 
@@ -935,26 +933,6 @@ def t_fileops_permission():
         assert_error(run_raw("file_ops_cmd.py", 'write ro/x.txt --text "x"', d), "沒有權限", "下一步")
     finally:
         os.chmod(ro, 0o755)
-
-
-# ================================================================ modify_memory
-def t_memory_write_dup_and_cap():
-    """modify_memory：寫入（不碰正式的 Memory.md）、重複不寫、超過 300 字回 [ERROR]（以前 5000 字的條目會擠掉所有舊記憶）"""
-    d = _tmp()
-    out = run_raw("modify_memory_cmd.py", '"技能用法 | 數檔案 | list_dir 用 --filter 計數"', d)
-    assert out.startswith("[PASS] 成功寫入長期記憶") and "目前共 1 條" in out, out
-    assert "list_dir 用 --filter 計數" in _read(os.path.join(d, "Memory.md"))
-    assert "未重複寫入" in run_raw("modify_memory_cmd.py", '"技能用法 | 數檔案 | list_dir 用 --filter 計數"', d)
-    assert_error(run_raw("modify_memory_cmd.py", '"' + "長" * 400 + '"', d), "超過上限 300 字", "精簡")
-
-
-def t_memory_unquoted_option_word():
-    """modify_memory：沒加引號、內容中間有 --filter 也照寫（以前整條被拒絕）；整個參數是選項時說要加引號"""
-    d = _tmp()
-    out = run_raw("modify_memory_cmd.py", "技能用法 | list_dir 要用 --filter | 照做", d)
-    assert out.startswith("[PASS]") and "list_dir 要用 --filter" in _read(os.path.join(d, "Memory.md")), out
-    assert_error(run_raw("modify_memory_cmd.py", "--skill list_dir", d), "沒有任何選項", "引號")
-    assert_error(run("modify_memory_cmd.py", d=d), "不可為空")
 
 
 # ================================================================ stt_engine

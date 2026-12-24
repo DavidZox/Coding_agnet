@@ -13,7 +13,6 @@ from .config import (
     MAX_CHARS_PER_TOKEN,
     MIN_CHARS_PER_TOKEN,
     PROJECT_ROOT,
-    PROMPTS_DIR,
     SUMMARY_MODEL,
 )
 from .conversation import ConversationMixin
@@ -21,6 +20,7 @@ from .direct import DirectMixin
 from .dispatch import DispatchMixin
 from .gate import GateMixin
 from .guard import GuardMixin
+from .memory import MemoryMixin
 from .orchestrator import DomainMixin
 from .perf import PerfMixin
 from .prompt import PromptMixin
@@ -34,7 +34,7 @@ from .turn_guard import TurnGuardMixin
 
 class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
                  ToolSummaryMixin, ToolUseIndexMixin, ArchiveMixin, TrajectoryMixin, CompressionMixin,
-                 PerfMixin, TurnGuardMixin, DomainMixin, PushedMixin, DirectMixin, GateMixin, CaseMixin, StopMixin):
+                 PerfMixin, TurnGuardMixin, DomainMixin, PushedMixin, DirectMixin, GateMixin, MemoryMixin, CaseMixin, StopMixin):
     def __init__(self, model="gemma4:e4b", max_history=None, summary_model=None):
         # max_history：訊息「則數」滑動視窗，預設停用（None）。上下文大小統一以 token 門檻
         # （TOKEN_THRESHOLD）觸發壓縮歸檔；這個參數只保留作為極端情境的保險絲，需要時再開。
@@ -51,7 +51,6 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         self.script_dir = PROJECT_ROOT
         self.base_path = os.path.join(self.script_dir, "skills_system")
         self.index_file = os.path.join(self.base_path, "SKILLS.md")
-        self.memory_file = os.path.join(PROMPTS_DIR, "Memory.md")
 
         # 預設工作目錄以程式所在位置為準，不寫死機器特定路徑
         self.current_cwd = self.script_dir
@@ -104,7 +103,7 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         self._last_main_sys_hash = None
         self._history_rewritten = False
 
-        # 🧠 長期記憶載入狀態（load_long_term_memory）：超過上限沒載入的條目數，與待送給 UI 的提醒
+        # 🧠 記住的事載入狀態（load_long_term_memory）：超過上限沒載入的件數，與待送給 UI 的提醒
         self.memory_dropped = 0
         self._memory_warning = None
 
@@ -187,6 +186,7 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         self._task_tried = None     # 人按了「不是問這個」：剛剛照手冊那一次的經過，交給領域 session（它的【上一次的經過】）
         # 說過的話是幾點查的（〈時效〉；gate.told_add）：{回覆: {at: 秒, domain: 哪個領域查的}}，只記會變的；_told_from 是這一則照的那幾行的（照先前的答時第一關設）
         self._told = {}
+        self._gate_used = set()             # 這段對話交給過哪幾個領域（gate._gate_near）
         self._told_from = None
 
     # ---------------------------------------------------------------- 主對話的模型（網頁的「模型」頁換的）

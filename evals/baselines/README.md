@@ -42,6 +42,8 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 
 最近的更新：
 - 網頁改成調度系統的樣子、模型與參數各一頁（2026-12-23，第六十三次）：自我測試 `--save-baseline <20261223_212827_phase_check> --only chat_selftest`（主對話 30 → 31：t_model_settings 換成 t_settings——改過的設定只存一個檔、不合的不存；加了 t_settings_page——真的伺服器重新啟動、別的網站的頁面不收、Chrome 真的按）。給 AI 看的字沒有動，真模型的基準不更新；真的網頁走一輪見 `evals/rmf_sim/page_live.py`。
+- 錨點、請它記住的事、第一關只給有關的挑（2026-12-24，第六十四次）：自我測試 `--save-baseline <20261224_061624_phase_check> --only skills,gate_selftest,domain_selftest`（第一關 22 → 25：加了 t_memory——請它記住、拿掉、AI 說記下了就真的記，t_press_all——每一種會列按鈕的情形、每一顆都按一遍，t_local——全新的一份用過之後存在哪；
+  領域 session 97 → 98：加了 t_task_as_command——做到一半才想交辦、寫成了技能；技能 139 → 137：AI 自己寫記憶的那個技能拿掉了，它的兩項測試跟著拿掉）。真模型的基準沒動；這一次量的在設計筆記 2.272 與框架討論紀錄〈錨點〉。
 - 網頁的「⏹ 中止」（2026-12-23，第六十二次）：自我測試 `--save-baseline <20261223_194120_phase_check> --only gate_selftest`（第一關 21 → 22：加了 t_stop——AI 正在寫的馬上停、技能跑完才停、停了接著問、Chrome 真的按）。真模型的基準沒動：評測不走這一條路（沒有登記中止）。
 - 每個領域都有名單、調度系統手冊第二部分（2026-12-23，第六十二次）：自我測試 `--save-baseline <20261223_175803_phase_check> --only gate_selftest,domain_selftest`（第一關 19 → 21：加了 t_lister——容器、檔案的名單是現成的唯讀技能，t_handbook_turn——照手冊「人問的事」做的整條路；
   領域 95 → 97：加了 t_handbook_asks——手冊第二部分的讀法、寫錯的指出來，t_handbook_book——挑一節、照做、回答與核對，假的第二個系統照樣能用）。真模型的基準沒動：在複本照框架討論紀錄〈…開始做（第六十二次）〉的規則量過（設計筆記 2.266、2.267）。

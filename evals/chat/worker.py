@@ -74,8 +74,8 @@ def _flat(text):
 
 def evaluate(expect, turn):
     """一句使用者訊息的回合結束後，檢查 expect 裡的每個條件，回傳 {條件: bool}。
-    reply_* 看這一句回合裡模型所有的 reply（使用者都看得到；多步驟任務常在前一則就報告完、最後一則只是收尾）。"""
-    reply = "\n".join(s["reply"] or "" for s in turn["steps"])
+    reply_* 看這一句回合裡模型所有的 reply（使用者都看得到；多步驟任務常在前一則就報告完、最後一則只是收尾）；第一關列了按鈕問人的，看按鈕上面程式問的那一句。"""
+    reply = "\n".join(s["reply"] or "" for s in turn["steps"]) or turn.get("asked") or ""
     low = reply.lower()
     skills = [c["skill"] or c["script"] for c in turn["tool_calls"]]
     lookups = [c for c in turn["tool_calls"] if c["script"] in RESULT_SCRIPTS]
@@ -86,7 +86,7 @@ def evaluate(expect, turn):
     if "gate_domain" in expect:   # 第一關交辦給的那一個領域
         checks["gate_domain"] = (turn.get("gate") or {}).get("domain") == expect["gate_domain"]
     if "domains_all" in expect:   # 這幾個領域，領域 session 都選過（一次或分幾次交辦）；第一關列了按鈕問人的也算（〈再確認〉：看不出來就問人）
-        used = {d for c in turn["tool_calls"] for d in c.get("domains") or []}
+        used = {d for c in turn["tool_calls"] for names in [c.get("domains") or [], *(c.get("picks") or [])] for d in names}      # 換過領域的，前面選過的也算
         checks["domains_all"] = (turn.get("gate") or {}).get("action") == "列按鈕" or set(expect["domains_all"]) <= used
     if "reply_all" in expect:
         checks["reply_all"] = all(s.lower() in low for s in expect["reply_all"])
@@ -134,11 +134,8 @@ def main():
     scenario_id, out_path = sys.argv[1], sys.argv[2]
     if os.environ.get("EVAL_FAKE") == "1":
         install_fake_model()
-    from evals.chat.scenarios import COMMON_FIXTURES, REAL_SCRIPTS, ROSTER, SCENARIO_BY_ID
-    sc = SCENARIO_BY_ID[scenario_id]
-    if sc.get("memory") is not None:
-        with open(os.path.join(ROOT, "prompts", "Memory.md"), "w", encoding="utf-8") as f:
-            f.write(sc["memory"])
+    from evals.chat.scenarios import COMMON_FIXTURES, REAL_SCRIPTS, ROSTER, scenario
+    sc = scenario(scenario_id)
     seed_archives(os.path.join(ROOT, "logs", "tool_results"), sc.get("seeds", []))
 
     from agent_core.agent import SkillAgent
@@ -146,6 +143,10 @@ def main():
     from agent_core.turn import _content_for_context, after_turn_compression
 
     agent = SkillAgent(model=os.environ.get("EVAL_MODEL", "gemma4:e4b"))
+    for said in sc.get("memory") or ():
+        agent.memory_keep(said, {})
+    if sc.get("memory"):
+        agent._memory_write([{**x, "at": x["at"] - 90 * 86400} for x in agent.memory_items()])
     agent.reset_conversation()
     for k, v in (sc.get("state") or {}).items():
         setattr(agent, k, v)
@@ -177,7 +178,7 @@ def main():
         perf_before = len(agent.perf_calls)
         decision = agent.start_turn(spec["user"])                # 第一關（agent_core/gate.py，〈role〉）：跟 CLI／Web 一樣
         turn = {"user": spec["user"], "steps": [], "tool_calls": [], "guards": [], "final_reply": "", "hit_step_limit": False,
-                "gate": domain_calls.gate(decision)}
+                "gate": domain_calls.gate(decision), "asked": decision.get("ask") or ""}
         for _ in range(MAX_STEPS):
             if domain_calls.gate_stops(decision):                   # 列了按鈕（等人按）或程式照做了：這一回合不叫主模型
                 turn["final_reply"] = "（第一關列了按鈕：" + "、".join(b["text"] for b in decision["buttons"]) + "）" \

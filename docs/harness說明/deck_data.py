@@ -3,7 +3,7 @@
 
 用法（專案的 Python；做法見同一個資料夾的 README.md）：
     ~/aiagent_venv_env/.venv/bin/python -B docs/harness說明/deck_data.py <輸出的 JSON> [--ask <capture.py 錄的資料夾>] [--talk <模擬 run s1 --talk 的那一次>]
-        [--recall <第一關的真模型量測>] [--run <模擬錄的一次>]
+        [--recall <第一關的真模型量測>] [--run <模擬錄的一次>] [--anchors <錨點的結果目錄>,…]
 --ask 沒給就不產第 1 章；--talk 沒給就不產「問車在哪」那一張、第 2 章與第 5 章；--run 是第 4 章「導航拓樸＋狀態記憶」那一張的例子（沒給用 --ask 那一次錄的 S1，再沒有用最新的一次），第 8 章「用最新的調度系統再看一次」也讀這一次的網頁 API 與地圖套件。
 """
 import argparse
@@ -99,18 +99,41 @@ def five():
                      "changes": ref("agent_core/datamap.py", "def changes"), "status": ref("agent_core/status.py", "def ask")}}
 
 
+def anchors(dirs):
+    """錨點那一張：題目照現在的 evals/anchors/（每一節、每一種幾題，另外挑一節給人看題目長什麼樣）；量到的照結果目錄（evals/chat/run.py --suite anchors，一個模型一個）的
+    runs.jsonl 算——每一節對幾次、一句幾秒（中位數）、兩個模型每一次都對的有幾題。沒給結果目錄就只有題目。"""
+    from evals.anchors import table
+    from evals.chat import scenarios
+    got = scenarios.anchors()["rmf_dispatch"]
+    assert not got["problems"], got["problems"]
+    cases, runs = got["cases"], {}
+    for d in dirs:
+        for line in open(os.path.join(d, "runs.jsonl"), encoding="utf-8"):
+            r = json.loads(line)
+            runs.setdefault(r["model"], {}).setdefault(r["scenario"], []).append((bool(r.get("passed")), r["turns"][-1]["seconds"] if r.get("turns") else None))
+    for m, by in runs.items():
+        assert set(by) == {c["id"] for c in cases}, (m, sorted({c["id"] for c in cases} ^ set(by))[:5])
+    score = lambda m, cs: (sum(ok for c in cs for ok, _ in runs[m][c["id"]]), sum(len(runs[m][c["id"]]) for c in cs))
+    rows = [{"title": t.split(" ", 1), "kinds": [sum(c["kind"] == k for c in mine) for k in table.KINDS], "scores": [score(m, mine) for m in runs]}
+            for t in dict.fromkeys(c["title"] for c in cases) for mine in [[c for c in cases if c["title"] == t]]]
+    return {"kinds": list(table.KINDS), "rows": rows, "total": len(cases), "models": list(runs), "scores": [score(m, cases) for m in runs],
+            "secs": [statistics.median(s for by in runs[m].values() for _, s in by if s) for m in runs], "runs": max((len(v) for by in runs.values() for v in by.values()), default=0),
+            "solid": sum(all(ok for by in runs.values() for ok, _ in by[c["id"]]) for c in cases) if runs else None, "practice": sum(any(m != table.KEPT_OUT for m in c["marks"]) for c in cases),
+            "sample": [{"kind": k, "said": next(c["said"] for c in cases if c["section"] == "RMF-Q5" and c["kind"] == k)} for k in table.KINDS]}
+
+
 # ---------------------------------------------------------------- 第 0 章：每一塊做什麼、在哪裡
 def parts():
     """一塊一列：名稱、做什麼（一句）、誰判斷、程式（檔案:行號）、讀的資料。"""
     R = ref
     return [
-        {"name": "網頁", "lane": "人", "who": "程式", "what": "左邊對話、右邊執行過程，另外兩頁是模型與系統參數；一次處理一句（一把鎖），按「中止」就停；追蹤與提醒另外每秒讀；「/」開頭的程式直接叫技能",
+        {"name": "網頁", "lane": "人", "who": "程式", "what": "左邊對話、右邊執行過程，另外三頁是記住的事、模型與系統參數；一次處理一句（一把鎖），按「中止」就停；追蹤與提醒另外每秒讀；「/」開頭的程式直接叫技能",
          "refs": [(R("web_app/server.py", "/api/send"), "收一句"), (R("web_app/flows.py", "def run_turn"), "跑一回合"),
                   (R("web_app/flows.py", "def direct_turn"), "「/」直接叫")],
          "data": []},
         {"name": "第一關", "lane": "前景", "who": "程式＋AI", "what": "人說的每一句先過：程式先接確定的（「/」、按鈕、在等「對嗎？」時打的對／不對）；"
                                                               "其他的先查句子裡的名字在各領域的名單（車、站、工作包）上是什麼，寫一行接在那一句後面，再由主 session 在同一段對話裡的第一次回覆從對話手冊的清單挑一種，"
-                                                              "程式照那一種做（直接回、問先前的、自己做、交辦、列按鈕）；"
+                                                              "程式照那一種做（直接回、問先前的、自己做、交辦、列按鈕、記住）；程式已經知道不是的做法、跟這一句無關的領域，不給它挑；"
                                                               "問先前的：程式照「要看」載入對話知識拓樸那幾節，名字在存過的結果的內容裡就打開那一筆，其他的在同一段對話裡照那幾行答、程式核對出處；"
                                                               "挑不出來、只有一個領域有這個名字就交給它；領域的事與自己做都挑了，先交辦、報告回來再自己做",
          "refs": [(R("agent_core/gate.py", "def start_turn"), "一句進來"), (R("agent_core/gate.py", "def options"), "照手冊列清單"),
@@ -247,7 +270,7 @@ def data_items(run, ask=""):
          "what": "人說的一句是哪一種事、程式接著怎麼做：程式自己判的一種（回「對嗎？」）、第一關給 AI 挑的幾種、程式判出來的非預期幾種；不寫任何系統的名字",
          "who": [(R("agent_core/gate.py", "def load"), "讀、寫錯的指出哪一節"), (R("agent_core/gate.py", "def options"), "照它列第一關的清單"),
                  (R("agent_core/gate.py", "def yes_no"), "打的對／不對")],
-         "grow": "多一種事＝多一節（做法只能是直接回、照地圖回、自己做、交辦、列按鈕；照地圖回的寫「要看」拓樸的哪幾節）；領域那一項不寫名字，程式照領域的清單每個領域列一行",
+         "grow": "多一種事＝多一節（做法只能是直接回、照地圖回、自己做、交辦、列按鈕、記住；照地圖回的寫「要看」拓樸的哪幾節）；領域那一項不寫名字，程式照領域的清單每個領域列一行",
          "facts": [f"第一關 {len(conv['kinds'])} 種：{'、'.join(k['name'] for k in conv['kinds'])}",
                    f"版本 {conv['version']}；對／不對的字 {len(conv['yes'])}＋{len(conv['no'])} 個（例：{conv['yes'][-1]}、{conv['no'][-1]}）"],
          "snips": [lines("skills_system/conversation.md", c_conf, c_conf + 5), lines("skills_system/conversation.md", c_recall, c_recall + 5),
@@ -409,7 +432,7 @@ def recall_walk(gate_dir=""):
     assert not bad, bad
     reg = orchestrator.load_registry(SK, os.path.join(SK, "tools"))
     domains = [(name, composite.domain_label(d), (d["intro"].split("\n") or [""])[0].strip()) for name, d in reg["domains"].items()]
-    opts = gate.options(book, domains)
+    opts = gate.options(book, domains, False)       # 例子那一句沒說到記住的事
     track, notes = gate.background_parts(_BG_LINES)
     current = {"這段對話": [], "檢索清單": [], "背景的追蹤": track, "背景的通知": notes, "在等的對嗎": []}
     recall = next(o for o in opts if o["action"] == gate.MAP)
@@ -435,7 +458,7 @@ def recall_walk(gate_dir=""):
     missing = gate.settle({"action": gate.MAP, "picked": [recall], "then": None}, {"lines": [], "answer": ""}, loaded, opts, said)
     assert found["case"] == gate.FOUND and found["buttons"] and missing["case"] == gate.MISSING, (found, missing)
     R = ref
-    return {"said": said, "index": gate.index_lines(book["map"], current), "kind": recall["kind"], "look": recall["look"],
+    return {"said": said, "index": gate.index_lines(book["map"], current, opts), "kind": recall["kind"], "look": recall["look"],
             "domain": dom["title"], "loaded": [{k: x[k] for k in ("n", "section", "text")} for x in loaded], "example": example, "real": real,
             "follow": [{"text": b["label"], "reason": b["why"]} for b in found["buttons"]], "ask_found": gate.ASKS[gate.FOUND],
             "ask_missing": gate.ASKS[gate.MISSING], "missing": [{"text": b["label"], "reason": b["why"]} for b in missing["buttons"]],
@@ -480,6 +503,7 @@ def main():
     ap.add_argument("--talk", default="", help="模擬 run s1 --talk 走完的那一次（第 1 章最後「問車在哪」、第 2 章「設提醒」、第 5 章「一句話一份」）")
     ap.add_argument("--recall", default="", help="第一關的真模型量測的結果目錄（第 4 章「問先前的怎麼走」④ 用 26b 真的回的那一次；"
                                                 "「主 session 的 AI」① ② 的時間與字數）")
+    ap.add_argument("--anchors", default="", help="錨點的結果目錄（evals/chat/run.py --suite anchors），一個模型一個，用逗號隔開")
     args = ap.parse_args()
     run = args.run
     if not run and args.ask:
@@ -489,7 +513,7 @@ def main():
     head = git("rev-parse", "--short", "HEAD")
     data = {"made": time.strftime("%Y-%m-%d %H:%M"), "head": head + ("（有還沒 commit 的改動）" if git("status", "--porcelain", "--", "agent_core",
                                                                                                "web_app", "prompts", "skills_system") else ""),
-            "five": five(), "parts": parts(), "ai_calls": ai_calls(), "data": data_items(run, args.ask), "topology": topology_png(), "ask": None}
+            "five": {**five(), "anchors": anchors([d for d in args.anchors.split(",") if d])}, "parts": parts(), "ai_calls": ai_calls(), "data": data_items(run, args.ask), "topology": topology_png(), "ask": None}
     import framework   # noqa: E402  第 0 章「程式框架與所有文件」的圖與表（同一個資料夾）
     data["framework"] = framework.build()
     data["recall"] = recall_walk(args.recall)

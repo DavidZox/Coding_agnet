@@ -100,19 +100,19 @@ def _part(word, name):
 
 def match_items(said, words, lister, items):
     """這一句說的名字是清單上的哪一個（不分大小寫；字和字之間有空白也算、長的先；清單就是全部的，只說了一段的也算：一個寫是哪一個、好幾個都列）
-    → [{name: 人說的那一段, what, state: "", whole: True（what 整句念得通，不用再寫是哪個領域的）}]。"""
+    → [{name: 人說的那一段, what, state: "", whole: True（what 整句念得通，不用再寫是哪個領域的）, key: 清單上的那一個}]。"""
     hits, text = [], said
     for it in sorted((i for i in items if len(i["name"]) > 1), key=lambda i: -len(i["name"])):
         found = re.search(_loose(it["name"]), text, re.I)
         if found:
-            hits.append((found.start(), {"name": found.group(0), "what": it["what"], "state": "", "whole": True}))
+            hits.append((found.start(), {"name": found.group(0), "what": it["what"], "state": "", "whole": True, "key": it["name"]}))
             text = text[:found.start()] + "\n" * (found.end() - found.start()) + text[found.end():]
     seen = {_flat(h["name"]) for _, h in hits}                               # 整個名字對到過的（一句裡說了兩次）不再當成只說了一段
     for w in (w for w in words if lister.get("all") and w in text and _flat(w) not in seen):
         near = [i["name"] for i in items if _part(w, i["name"])]
         if near:
             what = f"{lister['what']} {near[0]}" if len(near) == 1 else f"{lister['what']}：名字裡有它的有 {len(near)} 個——{'、'.join(near[:ROSTER_SHOW])}"
-            hits.append((text.index(w), {"name": w, "what": what, "state": "", "whole": True}))
+            hits.append((text.index(w), {"name": w, "what": what, "state": "", "whole": True, "key": near[0] if len(near) == 1 else w}))
     return [h for _, h in sorted(hits, key=lambda x: x[0])]
 
 
@@ -148,13 +148,13 @@ def _loose(name):
 
 def match(said, words, listed, thing):
     """這一句說的名字是名單上的什麼 → [{"name": 人說的那一段, "what": 那是什麼, "state": 對到一個工作時它還沒做完或已經結束（其他是空的）,
-    "kind": 哪一種（car 車、thing 工作、point 點；領域手冊照它列有關的節，handbook.words_of）}]（一樣東西只列一次；沒有是空的）。thing：流程卡的對象叫什麼。"""
+    "kind": 哪一種（car 車、thing 工作、point 點；領域手冊照它列有關的節，handbook.words_of）, "key": 是哪一個（同一個東西不管怎麼叫都一樣：記住的事照它對）}]（一樣東西只列一次；沒有是空的）。thing：流程卡的對象叫什麼。"""
     hits, seen = [], set()
 
     def add(name, kind, key, what, state=""):
         if (kind, key) not in seen:
             seen.add((kind, key))
-            hits.append({"name": name, "what": what, "state": state, "kind": "thing" if kind == "things" else kind})
+            hits.append({"name": name, "what": what, "state": state, "kind": "thing" if kind == "things" else kind, "key": key})
 
     def car(name):
         same = [c for c in listed["cars"] if c == name] or [c for c in listed["cars"] if c.casefold() == name.casefold()]
@@ -185,6 +185,11 @@ def match(said, words, listed, thing):
             add(name, kind, key, what, state)
             text = text[:found.start()] + "\n" + text[found.end():]          # 對到的那一段拿掉：短的名字不在裡面再對一次
     return hits
+
+
+def numbered(text):
+    """這一句用編號說的點（「15 號點」「15號站」），照人說的那一段。"""
+    return [m.group(0) for m in _NUMBER.finditer(text or "")]
 
 
 def have(listed, thing):
