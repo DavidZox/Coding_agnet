@@ -1,7 +1,7 @@
 # 原文：允許轉載的論文
 
 > 授權允許轉載（CC BY 4.0、CC BY-SA 4.0）的論文放一份在這裡，原樣沒改；其他的只留網址（`../README.md`）。這一頁由 `../build_index.py` 照 `../refs.py` 產生。
-> 40 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。
+> 41 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。
 
 | 檔案 | 清單 | 論文 | 作者 | 出處與版本 | 授權 |
 |---|---|---|---|---|---|
@@ -45,3 +45,4 @@
 | [R147_arXiv-2312.05934v3.pdf](R147_arXiv-2312.05934v3.pdf) | [R147](../README.md#R147) | Fine-Tuning or Retrieval? Comparing Knowledge Injection in LLMs | Oded Ovadia, Menachem Brief, Moshik Mishaeli, Oren Elisha | [2312.05934v3](https://arxiv.org/abs/2312.05934v3) | CC BY 4.0 |
 | [R149_arXiv-2406.08660v2.pdf](R149_arXiv-2406.08660v2.pdf) | [R149](../README.md#R149) | Fine-Tuned 'Small' LLMs (Still) Significantly Outperform Zero-Shot Generative AI Models in Text Classification | Martin Juan José Bucher, Marco Martini | [2406.08660v2](https://arxiv.org/abs/2406.08660v2) | CC BY 4.0 |
 | [R151_arXiv-2512.15943v2.pdf](R151_arXiv-2512.15943v2.pdf) | [R151](../README.md#R151) | Small Language Models for Efficient Agentic Tool Calling: Outperforming Large Models with Targeted Fine-tuning | Polaris Jhandi, Owais Kazi, Shreyas Subramanian, Neel Sendas | [2512.15943v2](https://arxiv.org/abs/2512.15943v2) | CC BY 4.0 |
+| [R156_arXiv-2512.04123v4.pdf](R156_arXiv-2512.04123v4.pdf) | [R156](../README.md#R156) | Measuring Agents in Production | Melissa Z. Pan 等 25 人 | [2512.04123v4](https://arxiv.org/abs/2512.04123v4) | CC BY 4.0 |
