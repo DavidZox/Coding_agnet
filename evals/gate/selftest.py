@@ -1239,13 +1239,26 @@ def main():
                 again = fake.calls[2]["messages"]
                 assert again[-2]["role"] == "assistant" and again[-1]["content"].startswith("上一次回的不能用") and "[99]" in again[-1]["content"], again[-2:]
                 job = job_of(d)
-                assert job["answer"]["lines"] == [] and job["answer"]["answer"] == "" and "answer 有寫" in job["answer"]["error"], job["answer"]
+                assert job["answer"]["lines"] == [] and job["answer"]["answer"] == "" and f"填了{gate.WRITTEN}，lines 卻是空的" in job["answer"]["error"], job["answer"]
                 fake = FakeChat(main=[say("我用自己的技能看看。")])
                 ollama.chat = fake
                 events = []
                 flows.gate_choose_turn(d["job"], opt(gate.OWN)["id"], events)
                 assert fake.roles() == ["main"] and agent.messages[n0] == {"role": "user", "content": said} and replies(events) == ["我用自己的技能看看。"], \
                     (fake.roles(), events)
+            # 填了有寫到，行與答案卻都空著（第七十六次 26b 量到 6 次：「剛剛查的那個結果再說一次」「S1 現在到底第幾站了？」，以前照沒寫到做、列按鈕或交給領域）：
+            # 不收、再問一次，指了行就照那幾行答
+            def pointed(messages):             # 重問的那一次，最後一則是「上一次回的不能用」：往前找載入的那幾行，指有 K5 的那一行
+                shown = next(m["content"] for m in reversed(messages) if m["content"].startswith(recall_head))
+                num = next(int(ln.partition(". ")[0]) for ln in shown.split("\n") if ln.partition(". ")[0].isdigit() and "K5" in ln)
+                return {"reason": "（測試）", "written": gate.WRITTEN, "lines": [num], "answer": "K5 在第 2 站 6 號點，還沒到站。"}
+            with staged(BG):
+                fake = FakeChat(gate=[lambda m: pick(row)], recall=[{"reason": "（測試）", "written": gate.WRITTEN, "lines": [], "answer": ""}, pointed])
+                ollama.chat = fake
+                d = agent.start_turn("K5 現在到哪了？")
+                assert fake.roles() == ["gate", "recall", "recall"] and (d["action"], d["case"]) == (gate.MAP, gate.FOUND) and "K5 在第 2 站" in d["answer"], (fake.roles(), d)
+                assert f"填了{gate.WRITTEN}，lines 卻是空的" in tail_of(fake.calls[2]) and "填了有寫到，lines 一定要填寫著的那幾行" in tail_of(fake.calls[2]), tail_of(fake.calls[2])[:300]
+                agent.set_current_task("（清掉）")
             # AI 挑了沒寫到：就算引了行、寫了答案，也照先前的沒有寫到走——沒挑別的列按鈕問交給哪裡查、挑了領域就交給它，那個答案不回給人
             # （待辦 #130 第三種：真的網頁「S1 是誰送的？」引了載入的全部 8 行、答案寫「沒有提到」，以前程式當成答到了）；written 沒照抄名稱的不收、再問一次
             def unwritten(messages):           # 重問的那一次，最後一則是「上一次回的不能用」：往前找載入的那幾行

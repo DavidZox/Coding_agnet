@@ -28,7 +28,7 @@
   - 問先前的（_gate_recall）：程式先翻手冊「要看」的那幾節（convmap.numbered）；人說的名字那幾行沒有，再翻那幾行裡存過的結果的內容（inside）——
     都在某一筆的內容裡：交給主模型打開那幾筆（不再問一次）；一行都沒有、或有名字哪裡都沒有：答案不可能在先前的東西裡，
     在同一段對話裡交回一次重挑（附上名單上查到的，那時只收領域那幾行與不清楚；重挑不收問先前的），照重挑的做（挑不出來、挑了不清楚列按鈕問人交給哪裡查）；其他的在同一段對話裡再問一次，照那幾行答
-    （schemas.recall_schema：AI 先照抄「有寫到」「沒寫到」其中一個，挑了沒寫到程式照沒寫到做、它引的行與答案不用——待辦 #130），程式核對出處與名字（settle）——答到了程式寫好那一則；指著存過的結果交給主模型打開（不能交辦）；沒寫到照挑的另一個做
+    （schemas.recall_schema：AI 先照抄「有寫到」「沒寫到」其中一個，挑了沒寫到程式照沒寫到做、它引的行與答案不用——待辦 #130；有寫到卻沒指行的不收、再問一次），程式核對出處與名字（settle）——答到了程式寫好那一則；指著存過的結果交給主模型打開（不能交辦）；沒寫到照挑的另一個做
     （領域：goal 用第一次回覆寫的），沒有就列按鈕。答到了而挑的另一個是領域，下面多一個「去<領域>查最新的」。
   - 記住（〈記住一件事〉；_gate_keep、memory.py）：程式照原話存、寫好回給人的那一則，不再叫 AI；說到手冊「拿掉」那幾個字的，把記過的列成按鈕讓人點。跟別的一起挑的
     （例：記下來、再幫我盯著它），程式先記、另一件照做。這一句說到的東西使用者請它記住過什麼，回合做完由程式附在答案下面（memory_note）。
@@ -262,8 +262,9 @@ def check_pick(obj, opts):
 
 
 def check_recall(obj, have):
-    """照先前的答 → {written（有寫到／沒寫到）, lines: [編號], answer, reason}：written 照抄那兩個名稱其中一個；編號都是載入的（have）；有寫到的，有答案一定要有行
-    （沒有出處的答案不收）——沒寫到的，引的行與答案照存、程式不用（settle）；不能用丟 ValueError。"""
+    """照先前的答 → {written（有寫到／沒寫到）, lines: [編號], answer, reason}：written 照抄那兩個名稱其中一個；編號都是載入的（have）；有寫到的一定要有行
+    （寫在哪幾行；問的在一筆存過的結果裡，指那一行——沒有出處的不收：26b 填了有寫到、行與答案都空著，以前照沒寫到做，第七十六次量到 6 次）——
+    沒寫到的，引的行與答案照存、程式不用（settle）；不能用丟 ValueError。"""
     if not isinstance(obj, dict) or not isinstance(obj.get("lines"), list):
         raise ValueError("要回 reason、written、lines、answer")
     if obj.get("written") not in (WRITTEN, UNWRITTEN):
@@ -272,8 +273,8 @@ def check_recall(obj, have):
     if any(not isinstance(n, int) or isinstance(n, bool) or n not in have for n in lines):
         raise ValueError(f"lines 裡有不是載入的那幾行的編號（{lines}）")
     answer = " ".join(str(obj.get("answer") or "").split())
-    if obj["written"] == WRITTEN and answer and not lines:
-        raise ValueError("answer 有寫，lines 卻是空的：要填答案照的那幾行")
+    if obj["written"] == WRITTEN and not lines:
+        raise ValueError(f"填了{WRITTEN}，lines 卻是空的：要填寫著的那幾行")
     return {"written": obj["written"], "lines": lines, "answer": answer, "reason": " ".join(str(obj.get("reason") or "").split())}
 
 
