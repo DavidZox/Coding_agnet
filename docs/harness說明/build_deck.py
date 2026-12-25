@@ -289,8 +289,10 @@ def snippet(s, x, y, w, h, snip, size=8.5, title=None):
     text(s, x, y + 0.28, w, h - 0.28, body, size=size, fill=T.ACCENT_4, tint=0.94, spacing=1.0, name="原文")
 
 
+import plain_slides  # noqa: E402  白話版（同一個資料夾；借用這裡的小工具）：章名與封面寫它的張數
 CHAPTERS = [
-    ("plain", "白話版", "十張看懂", "第一次看只看這一章：它是什麼、九個模組、一句話怎麼走、網頁怎麼用、邊界（四道圍欄）、人改的文件、怎麼量、接下來", True),
+    ("plain", "白話版", f"{plain_slides.count(D)}張看懂", "第一次看只看這一章：它是什麼、九個模組、一句話怎麼走"
+     + ("（再五張：AI 每一次收到的原文）" if D.get("chain") else "") + "、網頁怎麼用、邊界（四道圍欄）、人改的文件、怎麼量、接下來", True),
     ("ch0", "第 0 章", "一張圖看全部", "系統框架：九個模組（像機器人的感知、規劃、控制）、一個模組一個資料夾；通用的五步；程式框架與所有文件的連結圖", True),
     ("ch1", "第 1 章", "走一次「有人問」", "一句「S1 到哪了？」從對話框進來：四份文件怎麼匯集成 AI 看的卷宗；先查名字、挑手冊的一節、程式照做、AI 說一兩句，回到人", bool(D.get("ask"))),
     ("ch2", "第 2 章", "走一次「背景等」", "背景監看：設提醒走一次（說「第二站到了跟我說」）；追蹤的每一步先看 docs/調度系統剪報/", bool(D.get("talk"))),
@@ -313,7 +315,7 @@ for r in s.shapes.title.text_frame.paragraphs[0].runs:
 sub = s.placeholders[1]
 sub.text = ""
 done = "、".join(f"{c[1]}" for c in CHAPTERS if c[4])
-paras(sub.text_frame, [[("調度系統的 AI 值班助理：你問的、系統推來的，先查、照手冊做，再用一兩句話說清楚。第一次看，只看「白話版」那一章（十張）",
+paras(sub.text_frame, [[(f"調度系統的 AI 值班助理：你問的、系統推來的，先查、照手冊做，再用一兩句話說清楚。第一次看，只看「白話版」那一章（{plain_slides.count(D)}張）",
                          {"size": 16, "bold": True, "color": T.BACKGROUND_1})],
                        [("後面幾章是細節：每一塊做什麼、在哪個檔案、讀哪些資料、AI 在哪裡出手", {"size": 13, "color": T.BACKGROUND_2})],
                        [(f"{D['made']}｜程式 {D['head']}｜這一版有：{done}；其他章照同一個版面陸續補（邊發展邊更新）", {"size": 13, "color": T.BACKGROUND_2})],
@@ -353,7 +355,6 @@ text(s, 7.0, y + 1.6, 6.0, 0.75, [[("業界對照：", {"size": 10, "bold": True
 
 # ---------------------------------------------------------------- 白話版（plain_slides.py）
 import peer_slides  # noqa: E402  業界對照（docs/參考資料/refs.py）：放在講同一件事的那一張後面，最後一節是一覽與參考資料
-import plain_slides  # noqa: E402  白話版：十張看懂（同一個資料夾；借用這裡的小工具）
 peer_slides.load(sys.modules[__name__])
 plain_slides.slides(globals(), D)
 

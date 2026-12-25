@@ -1,6 +1,6 @@
 # 參考資料：業界的做法與論文
 
-> 我們討論時查過的業界資料與論文（2026-10-23～12-25，164 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
+> 我們討論時查過的業界資料與論文（2026-10-23～12-25，166 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
 > 照它產生，不要手改。簡報 `docs/harness說明/harness系統說明.pptx` 的「業界對照」與最後的〈參考資料〉讀同一份；每一次查了什麼在
 > `搜尋紀錄.md`（`extract_web.py` 從對話紀錄抽出來的）。
 > 摘要照查的那天讀到的寫（搜尋結果與網頁），細節以原文為準；廠商的部落格多半是行銷、沒有獨立驗證；查的時候只用一般的字，沒有放專案的內容。
@@ -304,13 +304,14 @@
 | <a id="R21"></a>R21 | [A2A protocol：Agent Card 與 skills（Google Cloud Agent Registry 文件）](https://docs.cloud.google.com/agent-registry/a2a-protocol)<br>Google Cloud，官方文件；查於 2026-12-19 | 每個 agent 用一張 Agent Card 公開自己會的 skills；每一項有 id、name、description，examples 是這一項能處理的範例說法或情境，tags 是關鍵字。<br>要注意：各版本對 tags 是否必填說法不一，摘要建議以 a2a-protocol.org 的規格為準。 | examples 就是「人可能怎麼說」，對照「能幫人做的事」每一件附人會怎麼說（框架討論紀錄.md〈role〉第四次）。（簡報：清單只放名字與一句說明，要用才載入） |
 | <a id="R22"></a>R22 | [Skills（Claude Code 文件）](https://code.claude.com/docs/en/skills.md)<br>Anthropic，官方文件；查於 2026-10-23 | 技能是一個有 SKILL.md 的資料夾，附的說明檔用到才載入、腳本是執行而不是載入；舊的自訂指令（/名稱）已併進技能，同名時技能優先。<br>要注意：是對照：文件沒有引用這一頁。 | SKILLS.md 每個技能一行常駐、tools/<名稱>.md 用到才載入（設計筆記 2.3），/技能名 直接叫技能（README〈快速開始〉），是同一類做法。（簡報：整個骨架：跟 Claude Code 比、清單只放名字與一句說明，要用才載入） |
 
-### 7. 資料地圖（知識拓樸）（3 份）
+### 7. 資料地圖（知識拓樸）（4 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
 | <a id="R23"></a>R23 | [Knowledge Graph as context for LLMs: demonstrating decisive RCA and faster production performance](https://grafana.com/blog/knowledge-graph-as-context-for-llms-demonstrating-decisive-rca-and-faster-production-performance)<br>Grafana，業界部落格；查於 2026-12-14 | 把服務之間的關係圖（知識圖）給 AI 當背景：重播的一件事裡，有圖的 AI 15 次找對原因，只給原始監控資料只有 1 次；作者自己說這是挑過、適合知識圖的單一案例。<br>要注意：廠商部落格、單一案例，沒有獨立驗證。 | 資料地圖（知識拓樸）同一個方向；差別是我們的地圖是人寫的文件，業界多半從系統自動產生（設計筆記與已知限制.md 2.204）。（簡報：把系統的關係圖給 AI） |
 | <a id="R24"></a>R24 | [GALA: Graph-Augmented LLM Agents for Root Cause Analysis and Incident Response in Microservices](https://arxiv.org/abs/2608.08968)<br>Yifang Tian 等，2026，論文；查於 2026-12-14<br>另見：<https://arxiv.org/abs/2508.12472><br>授權：CC BY 4.0（早期版本是 CC BY-NC-SA 4.0，限非商用，沒放）<br>原文：[原文/R24_arXiv-2608.08968v1.pdf](%E5%8E%9F%E6%96%87/R24_arXiv-2608.08968v1.pdf) | 微服務的找原因：先用兩種訊號（含指標的排名）提出候選原因，再照服務的關係圖往下找局部的多種證據；作者說在兩個測驗上整體最好。早期版本（2025-08，另見的網址）說在一個公開的測驗上，準確度比之前最好的方法最多高 42.22%。<br>要注意：沒拿到新版的摘要與全文，只看了結論與別篇的引用（新版把系統叫 GALA+）；早期版本「最多高 42.22%」比的基準沒看原文。 | 資料地圖當背景、照圖往下一層查證，方向一樣（設計筆記與已知限制.md 2.204）。（簡報：把系統的關係圖給 AI） |
 | <a id="R25"></a>R25 | [The SRE agent playbook](https://pagerduty.com/eng/the-sre-agent-playbook)<br>PagerDuty，業界部落格；查於 2026-12-14 | 選 AI 值班工具時要問它能不能說明為什麼認為兩個服務有關聯，並且找會跟著程式變更一起更新的關係圖。<br>要注意：廠商部落格；摘要只有這一句建議。 | 業界的圖跟著程式自動更新、我們的資料地圖是人寫的，2.204 記成差別（設計筆記與已知限制.md 2.204）。（簡報：把系統的關係圖給 AI） |
+| <a id="R165"></a>R165 | [Local Search（GraphRAG 文件）](https://microsoft.github.io/graphrag/query/local_search/)<br>Microsoft，2025，官方文件；查於 2026-12-25 | 先找出知識圖裡跟使用者那一句意思相近的東西（entities），當成進入知識圖的入口（「These entities serve as access points into the knowledge graph」；用東西的說明的向量比對）；再從入口拉出連著的東西、關係、附帶的屬性、群組的摘要，與原始文件裡跟這些東西有關的段落；每一種都排序、過濾，「to fit within a single context window of pre-defined size」。適合問文件裡說到的某個特定東西。<br>要注意：研究助手讀了這一頁；頁面沒寫每一種放多少，也沒寫授權，只留網址與短句。Global Search 那一頁沒有讀。 | 使用者 2026-12-25（第八十二次之二）問「檢索一般是用在知識拓樸，我們目前用在手冊跟名單上，這樣會跟業界想法不同嗎」：它查知識圖也是先找到問題裡的東西才進去，跟我們先查名字（名單）同一個起點。不一樣：它用意思相近（向量）找入口，我們現在只對字（相近的先不做，待辦 #128）；我們的知識拓樸現在只由程式在翻結果時用，還沒有「從那幾個東西出發、拉相連的一小塊給 AI」。 |
 
 ### 8. 手冊（SOP）與根因分析（14 份）
 
@@ -374,7 +375,7 @@
 | <a id="R85"></a>R85 | [LLM Command Generators；Deprecated components（Rasa 文件）](https://rasa.com/docs/reference/config/components/llm-command-generators)<br>Rasa，官方文件；查於 2026-12-22<br>另見：<https://rasa.com/docs/reference/config/components/deprecated-components><br>另見：<https://rasa.com/docs/pro/customize/command-generator> | 叫 AI 之前，程式先拿人說的話去對每一件能做的事，只把最像的幾件放進提示；建議用的版本只叫一次 AI，回一串指令，其中一個是「一句話可能對到好幾件時，把可能的列成選項問清楚」。另一種分好幾步問的版本，當初是為了便宜、比較小的模型設計的，現在標成淘汰，4.0 會拿掉（沒寫原因）。<br>要注意：讀了這三頁；怎麼挑出「最像的幾件」那一節沒讀到，列出選項之後怎麼問人也沒寫。 | 就是使用者第五十三次說的順序：程式在 AI 看到之前先檢查、把選項給它，在主 session 一次處理完。我們多一層：選完由程式核對，選的跟挑的領域不一樣時照選的。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
 | <a id="R86"></a>R86 | [Degradation of Multi-Task Prompting Across Six NLP Tasks and LLM Families](https://www.mdpi.com/2079-9292/14/21/4349)<br>Federico Di Maio、Manuel Gozzi，2025，論文；查於 2026-12-22<br>另見：<https://doi.org/10.3390/electronics14214349><br>授權：CC BY 4.0<br>原文：[原文/R86_electronics-14-04349.pdf](%E5%8E%9F%E6%96%87/R86_electronics-14-04349.pdf) | 一個提示裡從一件事一件一件加到六件（整理成 JSON、翻譯、情感、情緒、主題、找名稱），看會掉多少。六個小模型不一樣，沒有通用的規則。Gemma 3 4B：兩件時，兩種順序都沒事；再往上加，要看懂意思的兩件（情緒、主題）會垮——照一種順序是加到第六件（情緒 31.1% → 1.5%、主題 38.4% → 3.2%），順序倒過來時情緒一加進去（第三件）就垮。作者說撐不撐得住跟模型的設計比較有關，不只是大小。<br>要注意：讀了摘要與 Gemma 3 4B 的兩節（數字對過原文與圖 9）；倒過來那一組，內文的數字跟圖 19 對不上（內文寫情緒 24.2% → 2.7%，圖上第三件時就是 0.2%），所以只寫趨勢。量的是 Gemma 3，不是我們用的 Gemma 4，也不是分派。 | 我們一次回覆只從一件判斷加到兩件，這篇的結果是還好的那一段；但 e4b 是別的模型，還是自己量（〈再確認〉的小實驗）。提醒的是不要一直往同一次回覆裡加。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
 
-### 13. 背景替人等、提醒、主動回報（4 份）
+### 13. 背景替人等、提醒、主動回報（5 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -382,6 +383,7 @@
 | <a id="R41"></a>R41 | [Introducing ambient agents（含 Agent Inbox）](https://blog.langchain.com/introducing-ambient-agents)<br>LangChain，2025，業界部落格；查於 2026-12-18 | ambient agent 等的是事件、不是人：盯著事件在背景處理；要人的時候放進 Agent Inbox，分通知、問人、請人核准三種，因為全自動的背景 agent 不能保證不出錯。<br>要注意：摘要說 LangChain 2025 年 1 月的文章提出這三種，沒寫是哪個網址，這裡選結果裡的〈Introducing ambient agents〉；來源多是 LangChain 自己的部落格。 | 背景替人等、需要人時另外通知或問（框架討論紀錄第 4 節的背景回報）。（簡報：背景替人等、到了說一聲） |
 | <a id="R42"></a>R42 | [Bits AI SRE（Datadog）](https://datadoghq.com/blog/bits-ai-sre/)<br>Datadog，業界部落格；查於 2026-12-18<br>另見：<https://docs.datadoghq.com/bits_ai/managing_incidents> | 找到可能的原因後，把發現與證據貼回 Slack；工程師也可以在事件的頻道叫它開始查，進度回在討論串。<br>要注意：摘要沒指出這段出自部落格還是文件頁。 | 警報一來在背景查、貼回那一件事自己的討論串、修不修由人定（框架討論紀錄第 4 節的背景回報）。（簡報：背景替人等、到了說一聲） |
 | <a id="R43"></a>R43 | [Paige (SRE Agent)（PagerDuty 文件）](https://support.pagerduty.com/docs/sre-agent)<br>PagerDuty，官方文件；查於 2026-12-18 | 可以設成虛擬的值班者，事件一觸發就開始調查。<br>要注意：摘要只有一句。 | 警報一來就在背景開始查，對照我們推來的事件先在背景整理（框架討論紀錄第 4 節的背景回報）。（簡報：背景替人等、到了說一聲） |
+| <a id="R166"></a>R166 | [Intelligent Alert Grouping（PagerDuty Docs）](https://docs.pagerduty.com/ai-automation/aiops/noise-reduction/alert-grouping/intelligent-alert-grouping)<br>PagerDuty，2026，官方文件；查於 2026-12-25 | 預設只在同一個服務裡合（「does not group alerts from other services」）；新的告警併進一件事要三個都成立：最近一筆在設定的時間窗內、那件事不到 24 小時、內容判斷為相像（看摘要等最多五個欄位的文字相似，不是一模一樣才算）。時間窗的建議值照這個服務過去告警的平均間隔算，重要的服務建議 5 分鐘；會照人在網頁上手動合併、拆開調整；一件事最多 1,000 筆告警。<br>要注意：研究助手讀的（原本 support.pagerduty.com 的網址轉到這裡）；這一頁沒寫合起來之後補哪些背景（服務的關係、手冊連結），那在別的頁面，沒有讀。 | 使用者 2026-12-25（第八十二次之二）想到「多筆推播事件時，領域 session 更需要檢索」：業界先把同一個東西、同一段時間的事件合成一件，再處理那一件；我們的推播也可以先由程式照同一台車、同一個工作包、同一個站與時間合起來，再從那幾個東西出發查知識拓樸（還沒做，推播接上網頁時一起設計）。 |
 
 ### 14. 系統怎麼成長：留過程、整理經驗、改手冊（7 份）
 

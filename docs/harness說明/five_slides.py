@@ -159,9 +159,10 @@ def slides(B, F):
         rows.append([[(r["title"][-1], {"bold": True})], *(str(n or "—") for n in r["kinds"]), *(f"{a}／{b}" for a, b in r["scores"])])
     rows.append([[("合計", {"bold": True})], *(str(sum(r["kinds"][k] for r in A["rows"])) for k in range(len(A["kinds"]))), *([(f"{a}／{b}", {"bold": True})] for a, b in A["scores"])])
     more = len(A["models"])
-    table(s, 0.35, 1.45, 8.3, rows, [8.3 - 4 * 0.98 - more * 0.95] + [0.98] * 4 + [0.95] * more, size=10, h_row=0.44, fills={(k, 0): (DOC, 0.88) for k in range(1, len(rows))})
+    table(s, 0.35, 1.45, 8.3, rows, [8.3 - 4 * 0.85 - more * 0.95] + [0.85] * 4 + [0.95] * more, size=10, h_row=min(0.44, 4.4 / len(rows)),
+          fills={(k, 0): (DOC, 0.88) for k in range(1, len(rows))})      # 節多了列就矮一點，表不壓到下面的「怎麼讀」
     if A["models"]:
-        text(s, 0.35, 6.02, 8.3, 1.0, [
+        text(s, 0.35, 6.12, 8.3, 0.9, [
             [("怎麼讀：", {"size": 11, "bold": True, "color": DOC}), (f"右邊是答對幾次（每題問 {A['runs']} 次）。兩個模型每一次都對的有 {A['solid']} 題；一句 "
                                                                 + "、".join(f"{m.split(':')[-1]} {x:.1f} 秒" for m, x in zip(A["models"], A["secs"])) + "（中位數）。", {"size": 11})],
             [("在練的：", {"size": 11, "bold": True, "color": RED}), (f"還沒穩的 {A['practice']} 題照樣列著，連三次都對才改成守住。", {"size": 11})]],

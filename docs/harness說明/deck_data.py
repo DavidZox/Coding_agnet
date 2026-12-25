@@ -640,6 +640,8 @@ def main():
     if args.talk:
         import talk_data   # noqa: E402  第 1 章最後、第 2 章、第 5 章：真的網頁那一次（同一個資料夾）
         data["talk"] = talk_data.collect(args.talk, ref)
+        import chain_data   # noqa: E402  白話版「一句話走到 AI」：同一次網頁裡電量那一句的三次叫 AI 與「S1 到哪了？」問先前的（同一個資料夾）
+        data["chain"] = chain_data.collect(args.talk, ref)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
     print(args.out)
