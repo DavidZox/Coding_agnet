@@ -1,0 +1,82 @@
+{
+  "_說明": "推來的事件第 2 段（框架討論紀錄第八十五次）：每一個劇本讓評測自己的模擬車（bad_fleet.py）出一種事，錄調度系統真的記下的事件。跑之前寫好，程式照它判：core 是錄成功要看到的（照順序；$fault 是出事的那台車、$package 是送的工作包、$muted 是停發的那幾台；each 是那幾台每一台都要有、within_sec 是第一筆到最後一筆最多幾秒；min 是至少幾筆），一樣都沒有就是沒錄成，不改規則、查原因；chain 是 Excel〈組合（測試的重點）〉那一列寫的「依時間會看到的事件」（| 是其中一種就算），只拿來比對、寫進紀錄，對不上的回去改 Excel 或手冊，不算錄壞；auto_dispatch 是跑之前在調度系統的網頁「自動調度」改的開關與門檻（扮演現場的人，只改這一套模擬）。",
+  "offline": {
+    "title": "車在送工作包的路上斷線，60 秒後恢復",
+    "combo": "車離線，手上的工作退回",
+    "auto_dispatch": {},
+    "core": [
+      {"code": "REG_ROBOT_OFFLINE", "fields": {"robot": "$fault"}},
+      {"code": "DST_ROBOT_EVICTED", "fields": {"robot": "$fault"}},
+      {"code": "REG_ROBOT_STATUS", "fields": {"robot": "$fault", "prev": "OFFLINE"}}
+    ],
+    "chain": ["REG_ROBOT_OFFLINE", "RSM_STALLED", "DST_AUTH_ABORTED|DST_ROBOT_EVICTED", "DST_OVERPENDING", "DST_TASK_HELD"]
+  },
+  "fault": {
+    "title": "車在去第一站的路上回報故障，換車重做，之後現場復位",
+    "combo": "車失效，換車重做",
+    "auto_dispatch": {"fault_fail_restart": true},
+    "core": [
+      {"code": "RSM_FAULT", "fields": {"robot": "$fault"}},
+      {"code": "ORC_FAULT_RESTART", "fields": {"package": "$package"}},
+      {"code": "ORC_PACKAGE_DONE", "fields": {"package": "$package"}},
+      {"code": "RSM_FAULT_RESET", "fields": {"robot": "$fault"}}
+    ],
+    "chain": ["RSM_STALLED", "RSM_FAULT", "ORC_FAULT_RESTART", "DST_FAULT_CANCEL", "ORC_FAULT_REPEAT"]
+  },
+  "step_skip": {
+    "title": "第一站的步驟失敗兩次（自動重試一次）、暫停，人在網頁按略過",
+    "combo": "某一站失敗、暫停、人處置",
+    "auto_dispatch": {"step_fail_platform": true},
+    "core": [
+      {"code": "ORC_STEP_RETRY", "fields": {"package": "$package"}},
+      {"code": "ORC_PACKAGE_PAUSED", "fields": {"package": "$package"}},
+      {"code": "ORC_PACKAGE_RESOLVED", "fields": {"package": "$package", "decision": "skip"}},
+      {"code": "ORC_PACKAGE_DONE", "fields": {"package": "$package"}}
+    ],
+    "chain": ["ORC_STEP_RETRY", "ORC_PACKAGE_PAUSED", "ORC_STATION_SKIPPED"]
+  },
+  "auth_skip": {
+    "title": "車收到授權都不回，逾時兩次之後人在網頁按略過此站，車恢復",
+    "combo": "授權逾時一直重來",
+    "auto_dispatch": {},
+    "core": [
+      {"code": "DST_AUTH_TIMEOUT", "fields": {"robot": "$fault"}, "min": 2},
+      {"code": "ORC_STATION_SKIPPED", "fields": {"package": "$package"}},
+      {"code": "ORC_PACKAGE_DONE", "fields": {"package": "$package"}}
+    ],
+    "chain": ["DST_AUTH_TIMEOUT", "DST_OVERPENDING", "DST_AUTH_REASSIGN"]
+  },
+  "auth_resend": {
+    "title": "車收到授權都不回，逾時兩次之後人在網頁按重送此站，車恢復",
+    "combo": "授權逾時一直重來",
+    "auto_dispatch": {},
+    "core": [
+      {"code": "DST_AUTH_TIMEOUT", "fields": {"robot": "$fault"}, "min": 2},
+      {"code": "ORC_STATION_RESENT", "fields": {"package": "$package"}},
+      {"code": "ORC_PACKAGE_DONE", "fields": {"package": "$package"}}
+    ],
+    "chain": ["DST_AUTH_TIMEOUT", "DST_OVERPENDING", "DST_AUTH_REASSIGN"]
+  },
+  "overtime": {
+    "title": "車接下工作卻走不動，到站超過 20 秒轉暫停",
+    "combo": "做太久轉暫停",
+    "auto_dispatch": {"overtime_pause": true, "overtime_arrive_sec": 20},
+    "core": [
+      {"code": "ORC_OVERTIME", "fields": {"package": "$package", "robot": "$fault"}},
+      {"code": "ORC_OVERTIME_PAUSED", "fields": {"package": "$package"}},
+      {"code": "DST_OVERTIME_CANCEL", "fields": {"robot": "$fault"}}
+    ],
+    "chain": ["ORC_OVERTIME", "ORC_OVERTIME_PAUSED", "DST_OVERTIME_CANCEL"]
+  },
+  "storm": {
+    "title": "10 台車同時停發（一次 10 台離線），送一個只能給它們的工作包，70 秒後一起恢復",
+    "combo": "沒有車可以接",
+    "auto_dispatch": {},
+    "core": [
+      {"code": "REG_ROBOT_OFFLINE", "fields": {"robot": "$muted"}, "each": true, "within_sec": 10},
+      {"code": "DST_ROBOT_EVICTED", "fields": {"robot": "$muted"}, "each": true},
+      {"code": "REG_ROBOT_STATUS", "fields": {"robot": "$muted", "prev": "OFFLINE"}, "each": true}
+    ],
+    "chain": ["DST_RESOURCE_BLOCKED", "REG_ROBOT_OFFLINE"]
+  }
+}

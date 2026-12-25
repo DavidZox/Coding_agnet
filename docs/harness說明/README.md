@@ -72,7 +72,7 @@ cd ~/Coding_agnet
 ~/tools/pptx_venv/bin/python docs/harness說明/build_deck.py <scratchpad>/deck.json
 ```
 
-- 程式改了行號：只要重跑 2、3（紀錄不用重錄）。這一版用的紀錄（2026-12-25 第八十三次之二，程式 76f1cf2）：`--ask evals/results/20261225_205026_harness_gemma4-26b`、
+- 程式改了行號：只要重跑 2、3（紀錄不用重錄）。這一版用的紀錄（2026-12-25 第八十三次之二，程式 76f1cf2；第八十四次推來的事件第 1 段 commit 996f3c3 之後只重算行號、框架那張圖加推來的事件表、網頁的四張圖換成 `~/cah_eval/rmf_sim/page/20261225_221232` 拍的——左邊選單多了「推來的事件」）：`--ask evals/results/20261225_205026_harness_gemma4-26b`、
   `--talk ~/cah_eval/rmf_sim/runs/20261225_205225`、`--recall ~/cah_eval/s82b_20261225/gate_dispatch`、
   `--anchors ~/cah_eval/s83_20261225/anchors_dispatch/20261225_173110_anchors,~/cah_eval/s83_20261225/anchors_dispatch/20261225_180038_anchors`
   （`--ask`、`--talk` 是 commit 之後錄的；錨點是第八十三次量的，程式跟 76f1cf2 一字不差；第一關是第八十二次之二量的，問先前的那一張載入的那幾行 `deck_data.py` 照現在的程式核對過；`~` 在逗號後面要寫成完整路徑；都不進版控，換機器要一起搬）。

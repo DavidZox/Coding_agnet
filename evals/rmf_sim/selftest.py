@@ -1209,6 +1209,129 @@ def t_watch_frames():
     assert old and all(set(x) == {'at', 'resources'} for x in old), ('沒有 frames 的照舊只錄路由', old[:2])
 
 
+def t_bad_fleet():
+    import bad_fleet
+    plan = bad_fleet.Plan(['amr_07', 'p0'])
+    assert plan.moves('amr_07') and plan.publishes('amr_07') and plan.command('amr_07', 'authorize') == 'pass'
+    assert plan.apply({'robot': 'amr_07', 'do': 'mute'}) is None
+    assert not plan.publishes('amr_07') and plan.moves('amr_07'), '斷線：照走（手上那一站開完），只是收發不到'
+    assert [plan.command('amr_07', c) for c in ('authorize', 'cancel', 'confirm')] == ['drop'] * 3
+    assert plan.apply({'robot': 'amr_07', 'do': 'unmute'}) is None and plan.publishes('amr_07')
+    plan.apply({'robot': 'amr_07', 'do': 'ignore_auth'})
+    assert plan.command('amr_07', 'authorize') == 'ignore' and plan.command('amr_07', 'cancel') == 'pass'
+    plan.apply({'robot': 'amr_07', 'do': 'answer_auth'})
+    plan.apply({'robot': 'amr_07', 'do': 'freeze'})
+    assert not plan.moves('amr_07') and plan.publishes('amr_07'), '走不動：照樣回報'
+    plan.apply({'robot': 'amr_07', 'do': 'unfreeze'})
+    assert plan.moves('amr_07') and plan.reported('amr_07') == ''
+    plan.apply({'robot': 'amr_07', 'do': 'fail'})
+    assert plan.reported('amr_07') == 'fail' and plan.command('amr_07', 'authorize') == 'ignore', '壞了不接新的工作'
+    assert plan.command('amr_07', 'cancel') == 'recovery' and plan.reported('amr_07') == 'recovery', '壞了收到取消：改回報 recovery 等現場復位'
+    assert plan.command('amr_07', 'cancel') == 'pass' and plan.command('amr_07', 'authorize') == 'ignore'
+    plan.apply({'robot': 'amr_07', 'do': 'reset'})
+    assert plan.reported('amr_07') == '' and plan.command('amr_07', 'authorize') == 'pass'
+    assert plan.take_step_failure('p0') is None
+    assert plan.apply({'robot': 'p0', 'do': 'fail_step', 'times': 2, 'error_code': 'E_GRIP', 'retryable': False}) is None
+    assert plan.take_step_failure('p0') == {'error_code': 'E_GRIP', 'retryable': False}
+    assert plan.take_step_failure('p0') == {'error_code': 'E_GRIP', 'retryable': False} and plan.take_step_failure('p0') is None
+    plan.apply({'robot': 'p0', 'do': 'fail_step'})
+    assert plan.take_step_failure('p0') == {'error_code': bad_fleet.STEP_ERROR, 'retryable': True}, '沒給：一次、預設的錯誤碼、能重試'
+    assert plan.apply({'robot': 'zz', 'do': 'mute'}).startswith('沒有這台車')
+    assert plan.apply({'robot': 'p0', 'do': 'jump'}).startswith('不認得的指令')
+    for bad in (0, -1, 1.5, True, '2'):
+        assert '1 以上的整數' in plan.apply({'robot': 'p0', 'do': 'fail_step', 'times': bad}), bad
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / 'cmd.jsonl'
+        assert bad_fleet.read_new(path, 0) == ([], [], 0), '還沒有檔案：什麼都沒有'
+        path.write_text('{"robot": "p0", "do": "mute"}\nnot json\n[1]\n\n{"robot": "p0", "do": "unm', encoding='utf-8')
+        good, bad, offset = bad_fleet.read_new(path, 0)
+        assert good == [{'robot': 'p0', 'do': 'mute'}] and bad == ['not json', '[1]'], (good, bad)
+        assert offset == len('{"robot": "p0", "do": "mute"}\nnot json\n[1]\n\n'.encode('utf-8')), '還沒寫完的最後一行留到下一次'
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write('ute"}\n')
+        assert bad_fleet.read_new(path, offset) == ([{'robot': 'p0', 'do': 'unmute'}], [], path.stat().st_size)
+
+
+def t_incidents():
+    import incidents
+    events = sim.dictionary_events()
+    spec, combos = incidents.load_spec(), incidents.combos()
+    assert combos and incidents.spec_problems(spec, events, combos) == [], incidents.spec_problems(spec, events, combos)
+    assert set(spec) == set(incidents.SCENARIOS), '每一個劇本都有規則、都有程式'
+    wrong = {'a': {'title': 't', 'combo': '不存在的組合', 'auto_dispatch': {}, 'chain': ['NO_SUCH_CODE|REG_ROBOT_OFFLINE'],
+                   'core': [{'code': 'NO_SUCH_CODE'}, {'code': 'REG_ROBOT_OFFLINE', 'fields': {'robot': '$fault', 'colour': 'x'}},
+                            {'code': 'DST_ROBOT_EVICTED', 'fields': {'robot': '$fault'}, 'each': True}]},
+             'b': {'title': 't'}}
+    got = incidents.spec_problems(wrong, events, combos)
+    for want in ('a：推來的事件表', 'a：core 的 NO_SUCH_CODE', 'a：REG_ROBOT_OFFLINE 沒有欄位 colour', 'a：DST_ROBOT_EVICTED 寫了 each',
+                 'a：chain 的 NO_SUCH_CODE', 'b：少了 combo、auto_dispatch、core、chain'):
+        assert any(g.startswith(want) for g in got), (want, got)
+    assert len(got) == 6, got
+    t0 = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone(timedelta(hours=8)))
+
+    def ev(n, code, sec, level='warn', **fields):
+        return {'id': n, 'ts': (t0 + timedelta(seconds=sec)).isoformat(), 'level': level, 'code': code, 'fields': {k: str(v) for k, v in fields.items()}}
+    pkg = 'WP_0815'
+    who = {'fault': 'amr_07', 'package': pkg, 'muted': ['m1', 'm2']}
+    assert incidents.fits(ev(1, 'X', 0, task=f'{pkg}::0::1::ab'), {'task': '$package'}, who), '工作的編號帶著工作包'
+    assert not incidents.fits(ev(1, 'X', 0, package='other'), {'package': '$package'}, who)
+    assert not incidents.fits(ev(1, 'X', 0, package=pkg), {'package': '$package'}, {}), '還不知道工作包時不算'
+    assert incidents.fits(ev(1, 'X', 0, robot='m2', prev='OFFLINE'), {'robot': '$muted', 'prev': 'OFFLINE'}, who)
+    assert not incidents.fits(ev(1, 'X', 0, robot='amr_07'), {'robot': '$muted'}, who)
+    rows = [ev(1, 'ERC_STARTED', 0, 'info'), ev(2, 'DST_ROBOT_EVICTED', 1, robot='amr_07'), ev(3, 'REG_ROBOT_OFFLINE', 2, robot='amr_07'),
+            ev(4, 'REG_ROBOT_OFFLINE', 3, robot='p0'), ev(5, 'DST_ROBOT_EVICTED', 70, robot='amr_07'),
+            ev(6, 'REG_ROBOT_STATUS', 80, 'info', robot='amr_07', prev='OFFLINE', next='IDLE')]
+    core = spec['offline']['core']
+    ok = incidents.core_check(rows, core, who)
+    assert ok['problems'] == [] and [i.get('id') for i in ok['items']] == [3, 5, 6], ok
+    late = incidents.core_check(rows[:5], core, who)
+    assert late['problems'] and '只有 0 筆' in late['problems'][0] and 'REG_ROBOT_STATUS' in late['problems'][0], late
+    early = incidents.core_check([rows[1], rows[2]], core, who)
+    assert any('DST_ROBOT_EVICTED' in p for p in early['problems']), '在上一項之前的那一筆不算'
+    twice = [{'code': 'DST_AUTH_TIMEOUT', 'fields': {'robot': '$fault'}, 'min': 2}]
+    assert incidents.core_check([ev(1, 'DST_AUTH_TIMEOUT', 0, robot='amr_07')], twice, who)['problems'], '要 2 筆只有 1 筆'
+    assert incidents.core_check([ev(1, 'DST_AUTH_TIMEOUT', 0, robot='amr_07'), ev(2, 'DST_AUTH_TIMEOUT', 20, robot='amr_07')], twice, who)['items'][0]['id'] == 2
+    each = [{'code': 'REG_ROBOT_OFFLINE', 'fields': {'robot': '$muted'}, 'each': True, 'within_sec': 10}]
+    both = [ev(1, 'REG_ROBOT_OFFLINE', 0, robot='m1'), ev(2, 'REG_ROBOT_OFFLINE', 4, robot='m2'), ev(3, 'REG_ROBOT_OFFLINE', 5, robot='m1')]
+    assert incidents.core_check(both, each, who) == {'items': [{'code': 'REG_ROBOT_OFFLINE', 'count': 2, 'first': both[0]['ts'], 'span_sec': 4.0}], 'problems': []}
+    assert incidents.core_check(both[:1], each, who)['problems'] == ['REG_ROBOT_OFFLINE：m2 沒有']
+    slow = [both[0], ev(2, 'REG_ROBOT_OFFLINE', 12, robot='m2')]
+    assert '超過 10 秒' in incidents.core_check(slow, each, who)['problems'][0]
+    assert incidents.core_check(both, each, {})['problems'] == ['REG_ROBOT_OFFLINE：沒有停發的車（劇本沒走到出事那一步）'], '劇本在出事之前就停了：照實說、不當掉'
+    since = incidents.epoch_of(rows[2]['ts'])
+    chain = incidents.chain_report(rows, ['REG_ROBOT_OFFLINE', 'RSM_STALLED', 'DST_AUTH_ABORTED|DST_ROBOT_EVICTED'], since)
+    assert chain['missing'] == ['RSM_STALLED'] and chain['in_order'] and chain['steps'][2]['id'] == 5, chain
+    assert not incidents.chain_report(rows, ['REG_ROBOT_STATUS', 'REG_ROBOT_OFFLINE'], 0)['in_order'], '回來（第 6 筆）寫在離線（第 3 筆）前面'
+    assert incidents.others(rows + [ev(7, 'DST_OVERPENDING', 90)], spec['offline'], since) == {}, '鏈與要看到的都不算'
+    assert incidents.others(rows + [ev(7, 'SUP_WAIT_LONG', 90), ev(8, 'SUP_WAIT_LONG', 91), ev(9, 'SUP_INFO', 92, 'info')], spec['offline'], since) == {'SUP_WAIT_LONG': 2}
+    table = {'rows': [{'n': 2, 'code': 'RSM_STALLED', 'on': True, 'where': {'reason': ['no_progress']}, 'problems': []},
+                      {'n': 6, 'code': 'RSM_STALLED', 'on': False, 'where': {'reason': ['offline']}, 'problems': []},
+                      {'n': 7, 'code': 'REG_ROBOT_OFFLINE', 'on': True, 'where': {}, 'problems': []},
+                      {'n': 9, 'code': 'DST_TASK_HELD', 'on': True, 'where': {}, 'problems': ['寫錯了']}]}
+    sorted_ = incidents.classify([ev(1, 'REG_ROBOT_OFFLINE', 0, robot='a'), ev(2, 'RSM_STALLED', 1, reason='offline'),
+                                  ev(3, 'RSM_STALLED', 2, reason='no_progress'), ev(4, 'RSM_STALLED', 3, reason='weird'),
+                                  ev(5, 'DST_TASK_HELD', 4, task='t'), ev(6, 'ORC_X', 5, 'error'), ev(7, 'REG_ROBOT_STATUS', 6, 'info')], table)
+    assert sorted_ == {'REG_ROBOT_OFFLINE': {'level': 'warn', 'count': 1, 'rows': {'第 7 列': 1}, 'unmatched': 0, 'unlisted': 0},
+                       'RSM_STALLED': {'level': 'warn', 'count': 3, 'rows': {'第 6 列（否）': 1, '第 2 列': 1}, 'unmatched': 1, 'unlisted': 0},
+                       'DST_TASK_HELD': {'level': 'warn', 'count': 1, 'rows': {}, 'unmatched': 1, 'unlisted': 0},
+                       'ORC_X': {'level': 'error', 'count': 1, 'rows': {}, 'unmatched': 0, 'unlisted': 1}}, sorted_
+    logs = [{'at': since - 50, 'robot': '', 'what': 'started'}, {'at': since - 1, 'robot': 'zz', 'what': 'mute', 'refused': '沒有這台車：zz'},
+            {'at': since, 'robot': 'amr_07', 'what': 'mute'}, {'at': since + 99, 'robot': '', 'what': 'stopped'}]
+    assert incidents.injections(logs) == [logs[2]]
+    done = incidents.report(rows, logs, spec['offline'], who, table, events)
+    assert done['problems'] == [] and done['since'] == round(since, 3) and done['pushed'] == {
+        'REG_ROBOT_OFFLINE': {'level': 'warn', 'count': 2, 'rows': {'第 7 列': 2}, 'unmatched': 0, 'unlisted': 0},
+        'DST_ROBOT_EVICTED': {'level': 'warn', 'count': 1, 'rows': {}, 'unmatched': 0, 'unlisted': 1}}, done
+    assert '模擬車沒有出事的紀錄（logs/bad_fleet.jsonl）' in incidents.report(rows, logs[:2], spec['offline'], who, table, events)['problems']
+    odd = incidents.report(rows + [ev(9, 'NO_SUCH_CODE', 99)], logs, spec['offline'], who, table, events)['problems']
+    assert odd == ['事件字典沒有 NO_SUCH_CODE（1 筆）'], odd
+    kinds = {'1': 'WORKSTATION', '2': 'WORKSTATION', '3': 'PARKING', '4': '', '5': 'TEMP_PARKING', '6': ''}
+    adj = {'1': {'2'}, '2': {'3'}, '3': {'4'}, '4': {'5'}, '5': {'6'}, '6': {'1'}}
+    starts, stops = incidents.place(['1', '2', '3'], kinds, adj, 4)
+    assert stops == ['1', '2'] and starts == ['3', '5', '4', '6'], (starts, stops)
+    assert '不夠 5 台車' in stops_with_error(incidents.place, ['1', '2', '3'], kinds, adj, 5)
+
+
 def main():
     tests = [("讀部署腳本的地圖（各取第一個；改了寫法就停）、robots.yaml 的車（註解、數字開頭的不算）", t_deploy_and_roster),
              ("挑出發點與兩站：路網跟模擬車一樣（單行道、另一頭不在圖上的不算），只挑走得到也走得回的，兩站先挑工作站、出發點先挑停車位，"
@@ -1222,6 +1345,13 @@ def main():
              ("資料區照原本的路徑複製，金鑰、憑證、檔案鎖不複製（名字只是開頭一樣的照樣複製）", t_appdata),
              ("錄到的事件照事件字典核對：字典沒有的代碼、已移除的代碼、那一種事件沒有的欄位各記下來（沒有代碼的也算）；"
               "都對上只有筆數；字典讀得到", t_dictionary),
+             ("會出事的模擬車（bad_fleet.py 的純邏輯；推來的事件第 2 段）：停發＝收發不到但照走、授權不回、走不動照樣回報、壞了不接新的、"
+              "壞了收到取消改回報 recovery、復位才接；步驟失敗用掉幾次就停、沒給用預設；沒有的車、不認得的指令、次數寫錯擋下；"
+              "指令檔只讀寫完的行（讀不懂的另外列、還沒寫完的留到下一次、檔案還沒有）", t_bad_fleet),
+             ("出事的劇本（incidents.py 的純邏輯）：規則（incidents.json）對得上事件字典與 Excel〈組合〉、每一個劇本都有程式；寫錯的每一種指出；"
+              "$fault、$package（工作的編號帶著工作包）、$muted；要看到的照順序找（在上一項之前的不算）、至少幾筆、每一台都要有與幾秒內；"
+              "跟 Excel 的鏈比（沒出現的、順序）；規則沒寫到的 WARN、ERROR；照推來的事件表分（對到列、否、條件不合、不在表上、寫錯的列不算）；"
+              "模擬車沒有出事的紀錄、字典沒有的代碼算沒對上；出發點不重複、停車位優先、不夠就停", t_incidents),
              ("送的工作包照流程卡〈工作包〉走（照 S1 的樣子做的一包）：走完、一站一輪、站照送的順序、車是那一台、沒有出事；照時間排（幾乎同時的晚到只補時間）；"
               "少一站的做完、少了完成、中途中止、授權逾時換車各指出哪裡；本機有錄好的 S1 時也照卡走完", t_flow),
              ("跟著讀（harness 的讀法，假的資料庫一批一批寫進去）：每次最多幾筆、讀滿了接著讀，讀到一半斷線、從記下的編號重連，不漏、不重複；"

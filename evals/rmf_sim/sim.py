@@ -410,14 +410,15 @@ def cmd_build(args) -> None:
     say(f'[PASS] 建置好了：{out}')
 
 
-def cmd_up(_args) -> dict:
+def cmd_up(_args, folder: str = 'runs', suffix: str = '') -> dict:
+    """起一套：紀錄寫在 ROOT/folder/<時間><suffix>/（出事的劇本 incidents.py 用 folder='incidents'，不跟 S1 的混在一起）。"""
     if exists('container', SIM) or exists('container', PG):
         fail(f'已經有一套在跑（{SIM}、{PG}）：先 python3 evals/rmf_sim/sim.py down')
     key, name = src_key(), image_name()
     src, out = ROOT / 'src' / key, ROOT / 'build' / key
     if not (out / 'install' / 'setup.bash').exists() or not exists('image', PG_IMAGE):
         fail('還沒準備好：先 python3 evals/rmf_sim/sim.py image，再 build')
-    run_dir = ROOT / 'runs' / datetime.now().strftime('%Y%m%d_%H%M%S')
+    run_dir = ROOT / folder / (datetime.now().strftime('%Y%m%d_%H%M%S') + suffix)
     for sub in ('home', 'logs', 'api'):
         (run_dir / sub).mkdir(parents=True)
     state = {'run_dir': str(run_dir), 'image': name, 'src': key, 'started': now(),

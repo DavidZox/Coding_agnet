@@ -13,7 +13,7 @@ P = os.path.abspath(os.path.join(HERE, "..", ".."))
 # 程式：一個模組一個框（key, 名稱, 誰判斷, 一句話, [檔案]）——agent_core/ 一個模組一個資料夾（框架討論紀錄〈系統框架〉），另外兩組是看圖（凍結）與評測；
 # 每一個程式檔都要在某一組（照順序，先對到的算）；SHORT 是圖上「誰讀」寫的簡稱
 CODE = [
-    ("interface", "介面", "程式", "收一句話、顯示回答與按鈕；設定頁（含啟用的領域）、原始文本；指令列；換主機的檢查", ["web_app/*.py", "web_app/static/*", "web_console.py", "Agent_Runner.py",
+    ("interface", "介面", "程式", "收一句話、顯示回答與按鈕；設定頁（含啟用的領域）、原始文本、推來的事件表；指令列；換主機的檢查", ["web_app/*.py", "web_app/static/*", "web_console.py", "Agent_Runner.py",
                                                                    "agent_core/interface/*.py"]),
     ("main", "主 session", "AI", "第一關挑一種、交給誰；缺資訊先問人；挑到關著的領域由程式回", ["agent_core/main_session/*.py"]),
     ("domain", "領域 session", "AI", "照領域手冊的一節做，寫成一兩句；沒有的才自己選技能", ["agent_core/domain_session/*.py"]),
@@ -47,7 +47,7 @@ RUNTIME = [
     ("k_service", "讀法檔", "系統的知識", ["skills_system/*/*.service.json"]),
     ("k_map", "資料地圖（知識拓樸）與事件字典", "系統的知識", ["skills_system/*/MAP.md", "skills_system/*/dictionary.json"]),
     ("k_flow", "流程卡", "系統的知識", ["skills_system/*/FLOWS.md"]),
-    ("k_book", "領域手冊（推來的事件、人問的事）", "系統的知識", ["skills_system/*/HANDBOOK.md"]),
+    ("k_book", "領域手冊（推來的事件、人問的事）與推來的事件表", "系統的知識", ["skills_system/*/HANDBOOK.md", "skills_system/*/PUSHED.xlsx"]),
 ]
 RUNTIME_SCOPE = ["prompts/**", "skills_system/**"]
 
@@ -87,6 +87,7 @@ READS = [
     ("skills_system/*/FLOWS.md", "agent_core/retrieval/flowcards.py", "knowledge.files(base, FLOWS_NAME)", "流程卡"),
     ("skills_system/*/HANDBOOK.md", "agent_core/domain_session/playbook.py", "knowledge.files(base, HANDBOOK_NAME)", "手冊第一部分：推來的事件"),
     ("skills_system/*/HANDBOOK.md", "agent_core/domain_session/handbook.py", "def load(", "手冊第二部分：人問的事"),
+    ("skills_system/*/PUSHED.xlsx", "agent_core/retrieval/pushtable.py", "os.path.join(folder, PUSHED_NAME)", "推來的事件表：每一列對事件字典（網頁「推來的事件」那一頁）"),
 ]
 
 # 程式寫的存檔（logs/ 底下）：(存檔, 寫它的程式, 那一行的字)

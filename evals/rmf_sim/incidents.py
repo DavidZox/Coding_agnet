@@ -1,0 +1,526 @@
+#!/usr/bin/env python3
+"""推來的事件第 2 段（框架討論紀錄第八十五次）：讓評測自己的模擬車出事，錄調度系統真的記下的事件。
+
+調度系統一個檔都不改：起、關、登入、送工作包都用 sim.py 的；車用 bad_fleet.py——沿用調度系統自己的模擬車（fleet_sim.py），只在外面包一層
+出事的方式，主機這邊照劇本把指令寫進紀錄資料夾的 logs/bad_fleet_cmd.jsonl。劇本、錄成功要看到的事件寫在 incidents.json（跑之前寫）；
+要改調度系統的開關時照現場的人一樣在網頁「自動調度」改（只改這一套模擬）。
+
+用法：
+  python3 evals/rmf_sim/incidents.py list                    每一個劇本出什麼事、對 Excel〈組合〉的哪一列
+  python3 evals/rmf_sim/incidents.py run offline [fault …]    起一套、跑、錄、關（all＝全部，一個一個跑）；--keep 跑完不關（只能一個）
+  python3 evals/rmf_sim/incidents.py check [紀錄的資料夾 …]   照現在的規則、事件字典、推來的事件表重新核對錄好的（預設最新的一次），寫回 meta.json
+錄在 ~/cah_eval/rmf_sim/incidents/<時間>_<劇本>/：events.jsonl（全部的事件，唯讀帳號讀）、logs/bad_fleet.jsonl（車做了什麼、什麼時候）、
+logs/bad_fleet_cmd.jsonl（劇本下的指令）、logs/deploy.log、logs/fleet.log、api/before/、api/end/（網頁讀得到的）、meta.json（劇本每一步、核對的結果 check）。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import sim  # noqa: E402  起、關、登入、送工作包、讀事件（sim 把專案的根加進了 sys.path）
+from agent_core.common.config import PUSHED_NAME  # noqa: E402
+from agent_core.common.xlsx import read as read_xlsx  # noqa: E402
+from agent_core.retrieval import pushtable  # noqa: E402  推來的事件表：每一筆 WARN、ERROR 對到哪一列
+
+SPEC_FILE = HERE / 'incidents.json'
+FOLDER = 'incidents'                                   # ~/cah_eval/rmf_sim/incidents/<時間>_<劇本>/
+FLEET_FILE, FLEET_IN = HERE / 'bad_fleet.py', '/tmp/cah_bad_fleet.py'   # 會出事的模擬車：複製進容器跑（不寫進調度系統的原始碼）
+DOMAIN_DIR = sim.SKILLS / 'rmf_dispatch'               # 推來的事件表（PUSHED.xlsx）在調度系統的領域資料夾
+COMBO_SHEET = '組合（測試的重點）'                       # 推來的事件表裡〈組合〉那一張：規則的 combo 要是它的一列
+STORM = [f'st{n:02d}' for n in range(1, 11)]            # 風暴的 10 台（名冊外的，跑之前在網頁加進名冊）
+BAD = ('warn', 'error')
+AFTER_SEC = 120                                        # 車斷線：恢復之後再看多久工作包有沒有結束（沒結束記觀察）
+
+
+def say(text: str) -> None:
+    print(text, flush=True)
+
+
+# ---------- 規則（incidents.json）：純邏輯，自我測試測這幾個 ----------
+
+def load_spec(path: Path = SPEC_FILE) -> dict:
+    return {k: v for k, v in json.loads(path.read_text(encoding='utf-8')).items() if not k.startswith('_')}
+
+
+def combos(folder: Path = DOMAIN_DIR) -> list[str]:
+    """推來的事件表〈組合〉那一張的第一欄（表頭不算）；讀不到時是空的。"""
+    try:
+        rows = read_xlsx(str(folder / PUSHED_NAME)).get(COMBO_SHEET) or []
+    except (OSError, ValueError):
+        return []
+    return [str(r[0]).strip() for r in rows[1:] if r and str(r[0]).strip()]
+
+
+def spec_problems(spec: dict, events: dict, combo_names: list[str]) -> list[str]:
+    """規則本身寫錯的地方（跑之前就擋）：每一項都要有；core、chain 的代碼要在事件字典、現在的版本在用；core 的欄位要是那一種事件有的；
+    each 要有一個欄位是 $muted；combo 要是〈組合〉的一列。"""
+    out = []
+    for name, sc in spec.items():
+        missing = [k for k in ('title', 'combo', 'auto_dispatch', 'core', 'chain') if k not in sc]
+        if missing:
+            out.append(f'{name}：少了 {"、".join(missing)}')
+            continue
+        if sc['combo'] not in combo_names:
+            out.append(f'{name}：推來的事件表〈{COMBO_SHEET}〉沒有「{sc["combo"]}」')
+        for item in sc['core']:
+            ev = events.get(item.get('code'))
+            if not ev or not ev.get('in_use'):
+                out.append(f'{name}：core 的 {item.get("code")} 不在事件字典、或現在的版本沒有在用')
+                continue
+            out += [f'{name}：{item["code"]} 沒有欄位 {f}' for f in item.get('fields') or {} if f not in (ev.get('fields') or [])]
+            if item.get('each') and '$muted' not in (item.get('fields') or {}).values():
+                out.append(f'{name}：{item["code"]} 寫了 each，欄位裡要有一個是 $muted')
+        out += [f'{name}：chain 的 {c} 不在事件字典' for alt in sc['chain'] for c in alt.split('|') if c not in events]
+    return out
+
+
+def epoch_of(ts: str) -> float:
+    return datetime.fromisoformat(ts).timestamp()
+
+
+def fits(row: dict, fields: dict, who: dict) -> bool:
+    """一筆事件符不符合 fields：$fault 換成出事的那台、$muted 是停發的那幾台之一、$package 是欄位裡有那個工作包的編號（工作的編號是「工作包::輪::站::…」）。"""
+    got = row.get('fields') or {}
+    for key, want in fields.items():
+        value = str(got.get(key, ''))
+        if want == '$package':
+            ok = bool(who.get('package')) and who['package'] in value
+        elif want == '$fault':
+            ok = value == who.get('fault')
+        elif want == '$muted':
+            ok = value in (who.get('muted') or [])
+        else:
+            ok = value == str(want)
+        if not ok:
+            return False
+    return True
+
+
+def core_check(rows: list[dict], core: list[dict], who: dict) -> dict:
+    """照順序找 core 的每一項（每一項從上一項找到的那一筆之後找）→ {items: 每一項找到的（id、時間、幾筆）, problems: 沒找到的}。"""
+    pos, items, problems = -1, [], []
+    for item in core:
+        code, fields = item['code'], item.get('fields') or {}
+        hits = [(i, r) for i, r in enumerate(rows) if i > pos and r.get('code') == code and fits(r, fields, who)]
+        if item.get('each'):
+            key = next(k for k, v in fields.items() if v == '$muted')
+            first = {}
+            for i, r in hits:
+                first.setdefault(str(r['fields'].get(key)), (i, r))
+            muted = who.get('muted') or []
+            missing = [x for x in muted if x not in first]
+            got = sorted(first.values(), key=lambda p: p[0])
+            span = round(epoch_of(got[-1][1]['ts']) - epoch_of(got[0][1]['ts']), 2) if got else None
+            items.append({'code': code, 'count': len(got), 'first': got[0][1]['ts'] if got else None, 'span_sec': span})
+            if not muted:
+                problems.append(f'{code}：沒有停發的車（劇本沒走到出事那一步）')
+            elif missing:
+                problems.append(f'{code}：{"、".join(missing)} 沒有')
+            elif item.get('within_sec') is not None and span > item['within_sec']:
+                problems.append(f'{code}：第一筆到最後一筆 {span} 秒，超過 {item["within_sec"]} 秒')
+            if got and not missing:
+                pos = got[-1][0]
+            continue
+        need = item.get('min', 1)
+        if len(hits) < need:
+            problems.append(f'{code}（{json.dumps(fields, ensure_ascii=False)}）：要 {need} 筆，只有 {len(hits)} 筆')
+            items.append({'code': code, 'count': len(hits)})
+            continue
+        i, r = hits[need - 1]
+        pos = i
+        items.append({'code': code, 'id': r['id'], 'at': r['ts'], 'count': len(hits)})
+    return {'items': items, 'problems': problems}
+
+
+def chain_report(rows: list[dict], chain: list[str], since: float) -> dict:
+    """Excel〈組合〉那一列寫的鏈跟錄到的比（從出事那一刻起）：每一種第一次出現在哪、幾筆；出現的照寫的順序嗎；沒出現的。只比對，不算錄壞。"""
+    after = [r for r in rows if epoch_of(r['ts']) >= since]
+    steps = []
+    for alt in chain:
+        hits = [r for r in after if r.get('code') in alt.split('|')]
+        steps.append({'want': alt, 'count': len(hits), **({'code': hits[0]['code'], 'id': hits[0]['id'], 'at': hits[0]['ts']} if hits else {})})
+    present = [s for s in steps if s['count']]
+    return {'steps': steps, 'missing': [s['want'] for s in steps if not s['count']],
+            'in_order': all(a['id'] < b['id'] for a, b in zip(present, present[1:]))}
+
+
+def others(rows: list[dict], sc: dict, since: float) -> dict:
+    """出事之後錄到、規則沒寫到的 WARN、ERROR：代碼 → 幾筆（觀察：Excel〈組合〉要不要補）。"""
+    known = {c for alt in sc['chain'] for c in alt.split('|')} | {i['code'] for i in sc['core']}
+    return dict(Counter(r['code'] for r in rows if epoch_of(r['ts']) >= since and r.get('level') in BAD and r['code'] not in known).most_common())
+
+
+def classify(rows: list[dict], table: dict | None) -> dict:
+    """每一筆 WARN、ERROR 照推來的事件表分（pushtable.match，第 3 段監看要用的同一個判法）→ 代碼：{level, count, rows: {列（否的標出來）: 筆數},
+    unmatched: 代碼在表上、條件都不合的筆數, unlisted: 不在表上的筆數}。"""
+    listed = {r['code'] for r in (table or {}).get('rows', [])}
+    out = {}
+    for r in rows:
+        if r.get('level') not in BAD:
+            continue
+        e = out.setdefault(r['code'], {'level': r['level'], 'count': 0, 'rows': {}, 'unmatched': 0, 'unlisted': 0})
+        e['count'] += 1
+        hit = pushtable.match(table, r['code'], r.get('fields') or {})
+        if hit:
+            key = f"第 {hit['n']} 列" + ('' if hit['on'] else '（否）')
+            e['rows'][key] = e['rows'].get(key, 0) + 1
+        elif r['code'] in listed:
+            e['unmatched'] += 1
+        else:
+            e['unlisted'] += 1
+    return out
+
+
+def injections(log_rows: list[dict]) -> list[dict]:
+    """模擬車的紀錄裡出事的那幾筆（指令照做了的、擋下的授權、改回報 recovery、步驟失敗、停發時丟掉的完成回報），不含開始、結束與被拒的指令。"""
+    return [r for r in log_rows if r.get('what') not in ('started', 'stopped', 'unreadable') and not r.get('refused')]
+
+
+def report(rows: list[dict], log_rows: list[dict], sc: dict, who: dict, table: dict | None, events: dict) -> dict:
+    """一次錄好的 → 核對的結果：core（錄成功要看到的）、chain（跟 Excel〈組合〉比）、others（規則沒寫到的 WARN、ERROR）、pushed（照推來的事件表分）、
+    dictionary（照事件字典核對）；problems 是 core 沒找到的與字典對不上的。出事那一刻＝模擬車第一筆出事的紀錄。"""
+    hurt = injections(log_rows)
+    since = hurt[0]['at'] if hurt else (epoch_of(rows[0]['ts']) if rows else 0.0)
+    core = core_check(rows, sc['core'], who)
+    dic = sim.against_dictionary(rows, events)
+    after = [r for r in rows if epoch_of(r['ts']) >= since]
+    problems = list(core['problems'])
+    if not hurt:
+        problems.append('模擬車沒有出事的紀錄（logs/bad_fleet.jsonl）')
+    problems += [f'事件字典沒有 {c}（{n} 筆）' for c, n in dic['unknown'].items()] + [f'已移除的代碼 {c}（{n} 筆）' for c, n in dic['retired'].items()]
+    problems += [f'{c} 有字典沒寫的欄位 {"、".join(f)}' for c, f in dic['fields'].items()]
+    return {'since': round(since, 3), 'injections': hurt, 'core': core,
+            'chain': chain_report(rows, sc['chain'], since), 'others': others(rows, sc, since), 'pushed': classify(after, table),
+            'dictionary': dic, 'problems': problems}
+
+
+def place(stations: list[str], kinds: dict, adj: dict, n: int) -> tuple[list[str], list[str]]:
+    """n 台車的出發點與兩站：出發點的第一個與兩站照 sim.pick（跟 S1 同一套）；其他的從走得到也走得回的點裡挑，停車位優先、照編號、不重複、不是那兩站。"""
+    start, stops = sim.pick(stations, kinds, adj)
+    rest = sorted((s for s in sim.round_trip(adj) if s not in stops and s != start),
+                  key=lambda s: (kinds.get(s) not in ('PARKING', 'TEMP_PARKING'), not s.isdigit(), int(s) if s.isdigit() else 0, s))
+    starts = [start] + rest[:n - 1]
+    if len(starts) < n:
+        sim.fail(f'走得到也走得回的點不夠 {n} 台車放（只有 {len(starts)} 個）')
+    return starts, stops
+
+
+# ---------- 跑的時候 ----------
+
+class Feed:
+    """跑的時候照編號往後讀事件（唯讀帳號，跟 sim.package_end 一樣用 psql）：讀到的都留著；wait 等到第 n 筆符合的。"""
+
+    def __init__(self) -> None:
+        self.rows, self.last = [], 0
+
+    def poll(self) -> None:
+        out = sim.psql(f'SELECT row_to_json(e) FROM (SELECT * FROM analytics.events WHERE id > {self.last} ORDER BY id) e', reader=True, check=False)
+        for line in out.stdout.splitlines():
+            if line.strip():
+                row = json.loads(line)
+                self.rows.append(row)
+                self.last = max(self.last, row['id'])
+
+    def wait(self, what: str, code: str, timeout: float, since: int = 0, n: int = 1, who: dict | None = None, **fields) -> dict:
+        end = time.monotonic() + timeout
+        while True:
+            self.poll()
+            hits = [r for r in self.rows if r['id'] > since and r['code'] == code and fits(r, fields, who or {})]
+            if len(hits) >= n:
+                return hits[n - 1]
+            if time.monotonic() > end:
+                sim.fail(f'等「{what}」（{code}）超過 {timeout:.0f} 秒')
+            time.sleep(0.5)
+
+
+class Run:
+    """一次劇本：起好的這一套、車、站、送的工作包、每一步（steps）。"""
+
+    def __init__(self, state: dict, name: str) -> None:
+        self.state, self.name, self.dir = state, name, Path(state['run_dir'])
+        self.sc, self.steps, self.feed, self.who = load_spec()[name], [], Feed(), {}
+
+    def note(self, what: str, **detail) -> None:
+        self.steps.append({'at': sim.now(), 'what': what, **detail})
+        say(f'  {what} {json.dumps(detail, ensure_ascii=False) if detail else ""}')
+
+    def tell(self, *cmds: dict) -> None:
+        """寫給模擬車的指令（一次寫完，車每 0.1 秒讀新的那幾行）。"""
+        with open(self.dir / 'logs' / 'bad_fleet_cmd.jsonl', 'a', encoding='utf-8') as f:
+            f.write(''.join(json.dumps({**c, 'sent': round(time.time(), 3)}, ensure_ascii=False) + '\n' for c in cmds))
+        self.note('叫模擬車出事' if cmds[0]['do'] not in ('unmute', 'answer_auth', 'unfreeze', 'reset') else '叫模擬車恢復',
+                  robots=[c['robot'] for c in cmds], do=cmds[0]['do'])
+
+    def setup(self, extra: list[str]) -> None:
+        """名冊（robots.yaml 的，加上 extra）→ 網頁「自動調度」改這個劇本要的開關 → 模擬車開始回報、等每一台在線閒著 → 存一份網頁讀得到的（api/before）。"""
+        src = sim.ROOT / 'src' / self.state['src']
+        scenario, map_file = sim.deploy_map((src / 'src' / sim.DEPLOY / 'scripts' / 'rmf_deploy.sh').read_text(encoding='utf-8'))
+        self.robots = sim.roster_ids((src / 'src' / 'fih_rmf_maps' / 'maps' / scenario / 'robots.yaml').read_text(encoding='utf-8'))[:2] + extra
+        self.map_id = sim.get('/api/map_info').get('map_id') or sim.fail('GET /api/map_info 沒有 map_id')
+        kinds, adj = sim.site_graph(json.loads((src / 'src' / 'fih_rmf_maps' / 'maps' / scenario / map_file).read_text(encoding='utf-8')))
+        self.starts, self.stops = place([str(s.get('id')) for s in sim.get('/api/stations').get('stations') or []], kinds, adj, len(self.robots))
+        admin = sim.login('admin01', 'admin')
+        status, payload, _ = sim.http('POST', '/api/roster/from_robots_yaml', cookie=admin)
+        self.note('名冊從 robots.yaml 帶入（admin01）', status=status)
+        for rid in extra:
+            status, payload, _ = sim.http('PUT', f'/api/roster/robots/{rid}', {'enabled': True}, cookie=admin)
+            if status != 200:
+                sim.fail(f'名冊加 {rid} 失敗：HTTP {status} {str(payload)[:200]}')
+        if extra:
+            self.note('名冊加車（admin01）', robots=extra)
+        if self.sc['auto_dispatch']:
+            status, payload, _ = sim.http('PUT', '/api/auto_dispatch', {'values': self.sc['auto_dispatch']}, cookie=admin)
+            self.note('網頁「自動調度」改開關（admin01）', values=self.sc['auto_dispatch'], status=status)
+            if status != 200:
+                sim.fail(f'改自動調度失敗：HTTP {status} {str(payload)[:300]}')
+            time.sleep(6)                               # 各部分最慢約 5 秒讀到新的值
+        sim.sh(['docker', 'cp', str(FLEET_FILE), f'{sim.SIM}:{FLEET_IN}'])
+        cars = ','.join(f'{rid}:{at}' for rid, at in zip(self.robots, self.starts))
+        logs = sim.LOGS
+        fleet = (f'source /opt/ros/jazzy/setup.bash && source {sim.BUILD}/install/setup.bash && exec python3 {FLEET_IN} '
+                 f'--fleet-dir {sim.WS}/src/{sim.FLEET}/load --map {sim.WS}/src/fih_rmf_maps/maps/{scenario}/{map_file} --robots {cars} '
+                 f'--stats {logs}/fleet_stats.json --commands {logs}/bad_fleet_cmd.jsonl --log {logs}/bad_fleet.jsonl > {logs}/fleet.log 2>&1')
+        (self.dir / 'logs' / 'bad_fleet_cmd.jsonl').touch()
+        sim.sh(['docker', 'exec', '-d', *sim.as_me(), sim.SIM, 'bash', '-c', fleet])
+        self.note('模擬車開始回報（評測自己的會出事的模擬車）', robots=dict(zip(self.robots, self.starts)), stops=self.stops)
+        for rid in self.robots:
+            sim.wait(f'{rid} 在線、閒著', lambda r=rid: sim.robot_ready(r), 120)
+        sim.snapshot(self.dir, 'before')
+
+    def send(self, candidates: list[str]) -> str:
+        operator = sim.login('operator01', 'operator')
+        doc = sim.platform_doc(self.map_id, self.stops, candidates[0])
+        doc.update(task=f'評測 {self.name}：兩站', x_candidate_robots=candidates)
+        status, payload, _ = sim.http('POST', '/api/work_packages', doc, cookie=operator)
+        self.note('送出工作包（operator01）', package=doc['work_package_id'], stops=self.stops, candidates=candidates, status=status)
+        if status != 200 or not sim.sent(payload):
+            sim.fail(f'工作包沒被收下：HTTP {status} {str(payload)[:300]}')
+        self.who['package'] = doc['work_package_id']
+        return doc['work_package_id']
+
+    def press(self, path: str, body: dict, what: str) -> None:
+        """扮演在網頁按處置的人（operator01）：要回 202。"""
+        status, payload, _ = sim.http('POST', path, body, cookie=sim.login('operator01', 'operator'))
+        self.note(what, body=body, status=status)
+        if status != 202:
+            sim.fail(f'{what}沒被收下：HTTP {status} {str(payload)[:300]}')
+
+
+def s_offline(run: Run) -> None:
+    a = run.robots[0]
+    run.who['fault'] = a
+    pkg = run.send([a])
+    got = run.feed.wait(f'{a} 接下第一站', 'DST_TASK_CONFIRMED', 120, robot=a, station=run.stops[0])
+    time.sleep(2)
+    run.tell({'robot': a, 'do': 'mute'})
+    run.feed.wait(f'{a} 從狀態表除名', 'DST_ROBOT_EVICTED', 150, since=got['id'], robot=a)
+    time.sleep(10)
+    run.tell({'robot': a, 'do': 'unmute'})
+    end = time.monotonic() + AFTER_SEC              # 調度系統等完成回報、不會逾時往下走：沒結束是觀察，不算劇本錯
+    while not (code := sim.package_end(pkg, 0)) and time.monotonic() < end:
+        time.sleep(2)
+    run.note('工作包結束' if code else f'恢復之後 {AFTER_SEC} 秒工作包還沒結束（觀察）', code=code)
+
+
+def s_fault(run: Run) -> None:
+    pkg = run.send(run.robots[:2])
+    got = run.feed.wait('有車接下第一站', 'DST_TASK_CONFIRMED', 120, station=run.stops[0])
+    x = got['fields']['robot']
+    run.who['fault'] = x
+    time.sleep(2)
+    run.tell({'robot': x, 'do': 'fail'})
+    run.feed.wait('換車重做', 'ORC_FAULT_RESTART', 90, since=got['id'], who=run.who, package='$package')
+    run.feed.wait('工作包做完', 'ORC_PACKAGE_DONE', 300, since=got['id'], who=run.who, package='$package')
+    run.tell({'robot': x, 'do': 'reset'})
+    run.feed.wait(f'{x} 現場復位', 'RSM_FAULT_RESET', 60, since=got['id'], robot=x)
+    run.note('工作包結束', code='ORC_PACKAGE_DONE', package=pkg)
+
+
+def s_step_skip(run: Run) -> None:
+    a = run.robots[0]
+    run.who['fault'] = a
+    run.tell({'robot': a, 'do': 'fail_step', 'times': 2})
+    pkg = run.send([a])
+    paused = run.feed.wait('工作包暫停', 'ORC_PACKAGE_PAUSED', 300, who=run.who, package='$package')
+    time.sleep(3)
+    run.press(f'/api/work_packages/{pkg}/resolve', {'decision': 'skip', 'station_id': paused['fields']['station_id'], 'reason': '評測：略過此站'},
+              '網頁按略過（暫停中的處置）')
+    run.feed.wait('工作包做完', 'ORC_PACKAGE_DONE', 300, since=paused['id'], who=run.who, package='$package')
+    run.note('工作包結束', code='ORC_PACKAGE_DONE', package=pkg)
+
+
+def auth_then(run: Run, decision: str, code: str) -> None:
+    """車收到授權都不回 → 逾時兩次 → 網頁按略過此站或重送此站（執行中的處置）→ 等那一筆 → 車恢復 → 做完。"""
+    a = run.robots[0]
+    run.who['fault'] = a
+    run.tell({'robot': a, 'do': 'ignore_auth'})
+    pkg = run.send([a])
+    late = run.feed.wait(f'{a} 授權逾時兩次', 'DST_AUTH_TIMEOUT', 150, n=2, robot=a)
+    run.press(f'/api/work_packages/{pkg}/station', {'decision': decision, 'station': run.stops[0], 'reason': f'評測：{decision}'},
+              '網頁按' + ('略過此站' if decision == 'skip' else '重送此站') + '（執行中的處置）')
+    run.feed.wait(code, code, 90, since=late['id'], who=run.who, package='$package')
+    run.tell({'robot': a, 'do': 'answer_auth'})
+    run.feed.wait('工作包做完', 'ORC_PACKAGE_DONE', 300, since=late['id'], who=run.who, package='$package')
+    run.note('工作包結束', code='ORC_PACKAGE_DONE', package=pkg)
+
+
+def s_overtime(run: Run) -> None:
+    a = run.robots[0]
+    run.who['fault'] = a
+    pkg = run.send([a])
+    got = run.feed.wait(f'{a} 接下第一站', 'DST_TASK_CONFIRMED', 120, robot=a, station=run.stops[0])
+    time.sleep(1)
+    run.tell({'robot': a, 'do': 'freeze'})
+    run.feed.wait('做太久轉暫停', 'ORC_OVERTIME_PAUSED', 120, since=got['id'], who=run.who, package='$package')
+    run.feed.wait(f'對 {a} 送取消', 'DST_OVERTIME_CANCEL', 30, since=got['id'], robot=a)
+    time.sleep(5)
+    run.tell({'robot': a, 'do': 'unfreeze'})
+    run.note('工作包停在暫停（等人處置）', package=pkg)
+
+
+def s_storm(run: Run) -> None:
+    run.who['muted'] = STORM
+    run.tell(*({'robot': rid, 'do': 'mute'} for rid in STORM))
+    first = run.feed.wait('第一台離線', 'REG_ROBOT_OFFLINE', 30, who=run.who, robot='$muted')
+    for rid in STORM:
+        run.feed.wait(f'{rid} 離線', 'REG_ROBOT_OFFLINE', 30, since=first['id'] - 1, robot=rid)
+    run.send(STORM)
+    for rid in STORM:
+        run.feed.wait(f'{rid} 從狀態表除名', 'DST_ROBOT_EVICTED', 150, since=first['id'], robot=rid)
+    time.sleep(5)
+    run.tell(*({'robot': rid, 'do': 'unmute'} for rid in STORM))
+    for rid in STORM:
+        run.feed.wait(f'{rid} 回來', 'REG_ROBOT_STATUS', 60, since=first['id'], robot=rid, prev='OFFLINE')
+    run.note('工作包結束', code=sim.wait('工作包結束', lambda: sim.package_end(run.who['package'], 0), 300, every=2))
+
+
+SCENARIOS = {'offline': (s_offline, []), 'fault': (s_fault, []), 'step_skip': (s_step_skip, []),
+             'auth_skip': (lambda r: auth_then(r, 'skip', 'ORC_STATION_SKIPPED'), []),
+             'auth_resend': (lambda r: auth_then(r, 'resend', 'ORC_STATION_RESENT'), []),
+             'overtime': (s_overtime, []), 'storm': (s_storm, STORM)}
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [json.loads(x) for x in path.read_text(encoding='utf-8').splitlines() if x.strip()]
+
+
+def table() -> dict | None:
+    return pushtable.load(str(DOMAIN_DIR))
+
+
+def check_dir(run_dir: Path) -> dict:
+    """照現在的規則、事件字典、推來的事件表重新核對一次錄好的（不用 docker），寫回 meta.json 的 check。"""
+    meta = json.loads((run_dir / 'meta.json').read_text(encoding='utf-8'))
+    sc = load_spec()[meta['scenario']]
+    meta['check'] = report(read_jsonl(run_dir / 'events.jsonl'), read_jsonl(run_dir / 'logs' / 'bad_fleet.jsonl'), sc, meta.get('who') or {},
+                           table(), sim.dictionary_events())
+    (run_dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
+    return meta
+
+
+def record(run: Run, error: str) -> dict:
+    """錄下來：先停模擬車（寫統計），全部的事件、部署的輸出、網頁讀得到的（api/end），寫 meta.json，再照規則核對。"""
+    sim.sh(['docker', 'exec', *sim.as_me(), sim.SIM, 'pkill', '-TERM', '-f', FLEET_IN], check=False)
+    time.sleep(1.5)
+    rows = sim.psql('SELECT row_to_json(e) FROM (SELECT * FROM analytics.events ORDER BY id) e', reader=True, check=False)
+    (run.dir / 'events.jsonl').write_text(rows.stdout, encoding='utf-8')
+    logs = sim.sh(['docker', 'logs', sim.SIM], check=False)
+    (run.dir / 'logs' / 'deploy.log').write_text(logs.stdout + logs.stderr, encoding='utf-8')
+    sim.snapshot(run.dir, 'end')
+    codes = Counter(json.loads(x)['code'] for x in rows.stdout.splitlines() if x.strip())
+    meta = {'scenario': run.name, 'title': run.sc['title'], 'combo': run.sc['combo'], 'error': error, 'repo_head': sim.git('rev-parse', '--short=9', 'HEAD'),
+            'src': run.state['src'], 'image': run.state['image'], 'domain': sim.DOMAIN, 'started': run.state['started'], 'recorded': sim.now(),
+            'robots': dict(zip(getattr(run, 'robots', []), getattr(run, 'starts', []))), 'stops': getattr(run, 'stops', []), 'who': run.who,
+            'auto_dispatch': run.sc['auto_dispatch'], 'steps': run.steps, 'events': sum(codes.values()), 'codes': dict(codes.most_common())}
+    (run.dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
+    return check_dir(run.dir)
+
+
+def summary(meta: dict, run_dir: Path) -> str:
+    ck = meta['check']
+    pushed = ck['pushed']
+    rows = sum(sum(e['rows'].values()) for e in pushed.values())
+    ask = sum(n for e in pushed.values() for k, n in e['rows'].items() if '否' not in k)
+    head = '[ERROR]' if meta['error'] or ck['problems'] else '[PASS]'
+    return (f'{head} {meta["scenario"]}（{meta["title"]}）：{run_dir}；事件 {meta["events"]} 筆；'
+            + (f'劇本停在：{meta["error"]}；' if meta['error'] else '')
+            + (f'沒對上：{"；".join(ck["problems"])}；' if ck['problems'] else '要看到的都看到了；')
+            + f'Excel〈組合〉的鏈：{"照順序" if ck["chain"]["in_order"] else "順序不一樣"}，沒出現 {"、".join(ck["chain"]["missing"]) or "（都有）"}；'
+            + f'規則沒寫到的 WARN、ERROR：{json.dumps(ck["others"], ensure_ascii=False)}；'
+            + f'出事之後的 WARN、ERROR 對推來的事件表：對到列 {rows} 筆（要問 AI {ask}）、代碼在表上條件不合 {sum(e["unmatched"] for e in pushed.values())}、'
+              f'不在表上 {sum(e["unlisted"] for e in pushed.values())}')
+
+
+def cmd_list(_args) -> None:
+    for name, sc in load_spec().items():
+        say(f'{name}：{sc["title"]}（Excel〈組合〉「{sc["combo"]}」；改的開關 {json.dumps(sc["auto_dispatch"], ensure_ascii=False) or "沒有"}）')
+
+
+def cmd_run(args) -> None:
+    names = list(SCENARIOS) if args.names == ['all'] else args.names
+    unknown = [n for n in names if n not in SCENARIOS]
+    if unknown:
+        sim.fail(f'沒有這個劇本：{"、".join(unknown)}（有 {"、".join(SCENARIOS)}）')
+    if args.keep and len(names) > 1:
+        sim.fail('--keep 只能跑一個劇本')
+    problems = spec_problems(load_spec(), sim.dictionary_events(), combos())
+    if problems:
+        sim.fail('規則寫錯了（incidents.json）：' + '；'.join(problems))
+    failed = []
+    for name in names:
+        say(f'== {name}')
+        state = sim.cmd_up(args, folder=FOLDER, suffix='_' + name)
+        run, error = Run(state, name), ''
+        try:
+            run.setup(SCENARIOS[name][1])
+            SCENARIOS[name][0](run)
+        except SystemExit as e:                    # 劇本中途停了：錄到的照樣留下來，方便查
+            error = str(e)
+        meta = record(run, error)
+        if not args.keep:
+            sim.cmd_down(args)
+        line = summary(meta, run.dir)
+        say(line)
+        if line.startswith('[ERROR]'):
+            failed.append(name)
+    if failed:
+        sim.fail(f'沒錄成的劇本：{"、".join(failed)}（看各自的 meta.json）')
+
+
+def cmd_check(args) -> None:
+    dirs = [Path(d) for d in args.runs]
+    if not dirs:
+        found = sorted((sim.ROOT / FOLDER).glob('*/meta.json'))
+        if not found:
+            sim.fail(f'{sim.ROOT / FOLDER} 還沒有錄好的')
+        dirs = [found[-1].parent]
+    for d in dirs:
+        say(summary(check_dir(d), d))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
+    sub = parser.add_subparsers(dest='cmd', required=True)
+    sub.add_parser('list', help='每一個劇本').set_defaults(func=cmd_list)
+    run = sub.add_parser('run', help='起一套、跑劇本、錄下來、關')
+    run.add_argument('names', nargs='+', help='劇本的名字（all＝全部）')
+    run.add_argument('--keep', action='store_true', help='跑完不關（只能一個劇本）')
+    run.set_defaults(func=cmd_run)
+    check = sub.add_parser('check', help='照現在的規則重新核對錄好的')
+    check.add_argument('runs', nargs='*', help='紀錄的資料夾（預設最新的一次）')
+    check.set_defaults(func=cmd_check)
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == '__main__':
+    main()
