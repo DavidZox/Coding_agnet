@@ -33,11 +33,11 @@ from agent_core.retrieval import places  # noqa: E402
 from agent_core.common import schemas  # noqa: E402
 from agent_core.common.config import LIVE_STALE_SEC, TRACK_CHOICES_MAX, TRACK_ID_MIN, TRACK_TICK_SEC   # noqa: E402
 
-RUN = "20261223_210036"                       # 一站一站走的那一次（S1，追蹤、提醒與網頁跟著跑）；程式改了做法之後換成新的紀錄
-RUNS = ("20261223_205435", "20261223_205839", RUN)     # 量的三次：每一次都同時有位置、追蹤、網頁與提醒
-REBUILD_RUN = "20261223_211730"              # 資料庫重建的那一次（sim.py run s1 --rebuild）
-SAY_RUNS = ("20261223_211147", "20261223_211339", "20261223_211534")       # 用說的設實際跑的三次（sim.py run s1 --say gemma4:26b）；第一次拍網頁
-ASK_EVALS = ("remind_ask_20261223_211925_gemma4_26b", "remind_ask_20261223_211939_gemma4_e4b")   # 句子的真模型評測（evals/rmf_sim/remind_ask.py，每個模型 3 次）
+RUN = "20261225_113859"                       # 一站一站走的那一次（S1，追蹤、提醒與網頁跟著跑）；程式改了做法之後換成新的紀錄
+RUNS = ("20261225_113511", "20261225_113706", RUN)     # 量的三次：每一次都同時有位置、追蹤、網頁與提醒
+REBUILD_RUN = "20261225_114638"              # 資料庫重建的那一次（sim.py run s1 --rebuild）
+SAY_RUNS = ("20261225_114055", "20261225_114249", "20261225_114442")       # 用說的設實際跑的三次（sim.py run s1 --say gemma4:26b）；第一次拍網頁
+ASK_EVALS = ("remind_ask_20261225_114833_gemma4_26b", "remind_ask_20261225_114847_gemma4_e4b")   # 句子的真模型評測（evals/rmf_sim/remind_ask.py，每個模型 3 次）
 
 
 def fail(text):

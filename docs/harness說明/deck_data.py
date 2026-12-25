@@ -205,12 +205,15 @@ def five():
 
 def anchors(dirs):
     """錨點那一張：題目照現在的 evals/anchors/（每一節、每一種幾題，另外挑一節給人看題目長什麼樣）；量到的照結果目錄（evals/chat/run.py --suite anchors，一個模型一個）的
-    runs.jsonl 算——每一節對幾次、一句幾秒（中位數）、兩個模型每一次都對的有幾題。沒給結果目錄就只有題目。"""
+    runs.jsonl 算——每一節對幾次、一句幾秒（中位數）、兩個模型每一次都對的有幾題。沒給結果目錄就只有題目。
+    held 是算過不過的那一把尺（接續開發說明 4.5）：守住的（沒有在練）、答案在預設啟用的領域裡的（問別的領域的只觀察）。"""
     from evals.anchors import table
     from evals.chat import scenarios
     got = scenarios.anchors()["rmf_dispatch"]
     assert not got["problems"], got["problems"]
     cases, runs = got["cases"], {}
+    on = set(orchestrator.on_names(orchestrator.load_registry(SK, os.path.join(SK, "tools")), ""))
+    held = [c for c in cases if not any(m != table.KEPT_OUT for m in c["marks"]) and set(c["domains"]) <= on]
     for d in dirs:
         for line in open(os.path.join(d, "runs.jsonl"), encoding="utf-8"):
             r = json.loads(line)
@@ -221,6 +224,7 @@ def anchors(dirs):
     rows = [{"title": t.split(" ", 1), "kinds": [sum(c["kind"] == k for c in mine) for k in table.KINDS], "scores": [score(m, mine) for m in runs]}
             for t in dict.fromkeys(c["title"] for c in cases) for mine in [[c for c in cases if c["title"] == t]]]
     return {"kinds": list(table.KINDS), "rows": rows, "total": len(cases), "models": list(runs), "scores": [score(m, cases) for m in runs],
+            "held": len(held), "watch": sum(not set(c["domains"]) <= on for c in cases), "held_scores": [score(m, held) for m in runs],
             "secs": [statistics.median(s for by in runs[m].values() for _, s in by if s) for m in runs], "runs": max((len(v) for by in runs.values() for v in by.values()), default=0),
             "solid": sum(all(ok for by in runs.values() for ok, _ in by[c["id"]]) for c in cases) if runs else None, "practice": sum(any(m != table.KEPT_OUT for m in c["marks"]) for c in cases),
             "sample": [{"kind": k, "said": next(c["said"] for c in cases if c["section"] == "RMF-Q5" and c["kind"] == k)} for k in table.KINDS]}

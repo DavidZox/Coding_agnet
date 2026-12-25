@@ -70,10 +70,10 @@ def harness_copy():
 def web_domains():
     """網頁沒改過時啟用的領域（DOMAIN.md〈預設啟用〉，orchestrator.on_names 給空的字那一種）：worker 沒設 AGENT_DOMAINS_ON 會全部打開
     （評測的基準是全部打開量的），錄給簡報看的那一句要跟網頁一樣——2026-12-24 照評測的跑法錄到全部打開的清單，簡報跟網頁對不上。"""
-    from agent_core.main_session.orchestrator import load_registry, on_names, on_text
+    from agent_core.main_session.orchestrator import load_registry, on_names, on_text, own_on
     base = os.path.join(P, "skills_system")                 # 跟 agent 一樣：base_path 是 skills_system、tools_dir 在它底下
     reg = load_registry(base, os.path.join(base, "tools"))
-    return on_text(reg, on_names(reg, ""))
+    return on_text(reg, on_names(reg, ""), own_on(reg, ""))     # 「主 session 自己做」也照網頁的預設（第八十一次多的開關）
 
 
 def resources():

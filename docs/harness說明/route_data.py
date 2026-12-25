@@ -156,7 +156,8 @@ def spec_script(tool):
 def skills(talk, ref, ask, todo_line):
     """「領域 session 怎麼挑技能」那三張的資料（使用者 2026-12-24：「流程圖中，領域 session 我沒看到，會讓我不知道他怎麼選擇技能的」）。
     手冊有這一件事：照 --ask 那一次（ask；做法寫了哪個技能，程式照做）；手冊沒有：照 --talk 那一次網頁上接著問的手冊沒有的幾句（sim.TALK_LOOK）裡
-    用了最多技能的那一句——領域 session 每一輪送出去的全文都在那一次的 job.json（messages）：技能清單、參數表單、每一步的結果。格式對不上就停。"""
+    用了最多技能的那一句——領域 session 每一輪送出去的全文都在那一次的 job.json（messages）：技能清單、參數表單、每一步的結果。格式對不上就停。
+    第八十一次起調度系統只拿得到自己的工具，手冊沒有的那幾句常常一步就查到：一步的也算（投影片照實寫幾步）。"""
     meta = json.load(open(os.path.join(talk, "meta.json"), encoding="utf-8"))
     look = ((meta.get("tracking_web") or {}).get("reminded") or {}).get("look") or []
     assert look, f"{talk} 沒有接著問手冊沒有的幾句（run s1 --talk 的 TALK_LOOK）"
@@ -164,8 +165,8 @@ def skills(talk, ref, ask, todo_line):
     for p in sorted(glob.glob(os.path.join(talk, "tracking_web", "logs", "domain_jobs", "*", "job.json"))):
         j = json.load(open(p, encoding="utf-8"))
         jobs[j["question"]] = j                                   # 同一句問了兩次：用後面那一次
-    cands = [(a, jobs[a["said"]]) for a in look if a["said"] in jobs and (jobs[a["said"]].get("book") or {}).get("none") and len(jobs[a["said"]]["steps"]) >= 2]
-    assert cands, "手冊沒有的那幾句都沒有用到兩個以上的技能：例子要看得到一個一個挑"
+    cands = [(a, jobs[a["said"]]) for a in look if a["said"] in jobs and (jobs[a["said"]].get("book") or {}).get("none") and jobs[a["said"]]["steps"]]
+    assert cands, "手冊沒有的那幾句都沒有用到技能：例子要看得到 AI 挑技能"
     said, job = max(cands, key=lambda x: len(x[1]["steps"]))
     msgs = job["messages"]
     k_list = next((k for k, m in enumerate(msgs) if m["role"] == "user" and m["content"].startswith("【技能清單】")), None)

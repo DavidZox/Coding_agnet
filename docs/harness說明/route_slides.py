@@ -652,8 +652,8 @@ def skills_list():
 def skills_walk():
     K = R["skills"]
     steps = K["steps"]
-    s = page(f"真的網頁那一次：AI 一個一個挑了 {len(steps)} 個技能", 9,
-             f"「{K['ask']}」（{K['model']}）：每一步 AI 先寫技能的名稱、再填參數，程式跑腳本、把結果交回去，AI 看了再挑下一個")
+    s = page(f"真的網頁那一次：AI 挑了 {len(steps)} 個技能" + ("，一個一個挑" if len(steps) > 1 else "，一步就查到"), 9,
+             f"「{K['ask']}」（{K['model']}）：每一步 AI 先寫技能的名稱、再填參數，程式跑腳本、把結果交回去，AI 看了結果再挑下一個或回報")
     colw = [0.38, 0.55, 1.45, 1.75, 4.4, 4.0]
     ru, tu = room(colw[4] - 0.12, 7.5) * 2 - 4, room(colw[5] - 0.12, 7.5) * 2 - 4
     rows = [["步", "第幾秒", "AI 挑的技能", "AI 填的參數", "程式跑腳本的結果（第一行）", "AI 為什麼這樣挑（它寫的 thought）"]]
@@ -665,12 +665,13 @@ def skills_walk():
     ty = 1.45 + 0.355 * len(rows) + 0.06
     k = K["kinds"]
     errs = sum(1 for st in steps if st["status"] == "ERROR")
+    tail = ([("找容器、載入 workspace 每一次都一樣：放進腳本（技能自己做）或寫成手冊的一節，AI 就不用一步一步試（跟拆技能一起討論：待辦 #161）", {"size": 9})]
+            if {"找容器", "載入 workspace"} & set(k) else [("調度系統只拿得到自己的工具（只開調度系統時別的領域的工具遮掉）：讀調度系統算好的，一步就有答案", {"size": 9})])
     note(s, X0, ty, 12.53, 0.44, [[(f"{len(steps)} 個技能裡：" + "、".join(f"{n}（{c}）" for n, c in k.items()) + f"；拿到錯誤 {errs} 次", {"size": 9, "bold": True})],
-                                  [("找容器、載入 workspace 每一次都一樣：放進腳本（技能自己做）或寫成手冊的一節，AI 就不用一步一步試（跟拆技能一起討論：待辦 #161）",
-                                    {"size": 9})]], 9)
+                                  tail], 9)
     yb, hb = ty + 0.5, 7.05 - ty - 0.5
     ans = K["answers"][0]
-    box(s, X0, yb, 4.1, hb, [head("⑤ AI 回報", "AI"), small(f"{K['limit']}：程式叫它這一輪只回報"), [(ans["text"], {"size": 8})],
+    box(s, X0, yb, 4.1, hb, [head("⑤ AI 回報", "AI"), small(f"{K['limit']}：程式叫它這一輪只回報" if K["limit"] else "查到了：AI 自己寫回報（沒有到步數的上限）"), [(ans["text"], {"size": 8})],
                              [(f"出處：{'、'.join(ans['refs'])}", {"size": 7.5})]], style_of("AI"), size=8, name="回報")
     bad = K["problems"]
     rid = {st["n"]: st["rid"] for st in steps}

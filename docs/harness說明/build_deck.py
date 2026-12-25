@@ -290,6 +290,7 @@ def snippet(s, x, y, w, h, snip, size=8.5, title=None):
 
 
 CHAPTERS = [
+    ("plain", "白話版", "十張看懂", "第一次看只看這一章：它是什麼、九個模組、一句話怎麼走、網頁怎麼用、邊界（四道圍欄）、人改的文件、怎麼量、接下來", True),
     ("ch0", "第 0 章", "一張圖看全部", "系統框架：九個模組（像機器人的感知、規劃、控制）、一個模組一個資料夾；通用的五步；程式框架與所有文件的連結圖", True),
     ("ch1", "第 1 章", "走一次「有人問」", "一句「S1 到哪了？」從對話框進來：四份文件怎麼匯集成 AI 看的卷宗；先查名字、挑手冊的一節、程式照做、AI 說一兩句，回到人", bool(D.get("ask"))),
     ("ch2", "第 2 章", "走一次「背景等」", "背景監看：設提醒走一次（說「第二站到了跟我說」）；追蹤的每一步先看 docs/調度系統剪報/", bool(D.get("talk"))),
@@ -312,8 +313,9 @@ for r in s.shapes.title.text_frame.paragraphs[0].runs:
 sub = s.placeholders[1]
 sub.text = ""
 done = "、".join(f"{c[1]}" for c in CHAPTERS if c[4])
-paras(sub.text_frame, [[("從主對話一路到領域、技能、手冊、知識拓樸、存檔與回憶：每一塊做什麼、在哪個檔案、讀哪些資料、AI 在哪裡出手",
+paras(sub.text_frame, [[("調度系統的 AI 值班助理：你問的、系統推來的，先查、照手冊做，再用一兩句話說清楚。第一次看，只看「白話版」那一章（十張）",
                          {"size": 16, "bold": True, "color": T.BACKGROUND_1})],
+                       [("後面幾章是細節：每一塊做什麼、在哪個檔案、讀哪些資料、AI 在哪裡出手", {"size": 13, "color": T.BACKGROUND_2})],
                        [(f"{D['made']}｜程式 {D['head']}｜這一版有：{done}；其他章照同一個版面陸續補（邊發展邊更新）", {"size": 13, "color": T.BACKGROUND_2})],
                        [("檔案:行號、數字與原文都由 deck_data.py 照現在的程式與紀錄現找；程式改了重產一次就跟著改，找不到要引用的那一行就不產生",
                          {"size": 11, "color": T.BACKGROUND_2})]], align=PP_ALIGN.LEFT, after=6)
@@ -326,9 +328,9 @@ for key, no, name, say, ok in CHAPTERS:
     c = chip(s, 0.4, y, 1.1, 0.5, no, T.ACCENT_1 if ok else T.ACCENT_5, 11, 0.75 if ok else 0.85)
     if ok:
         LINKS.append((c, key))
-    text(s, 1.6, y - 0.03, 5.1, 0.58, [[(name, {"size": 11.5, "bold": True, "color": T.TEXT_1 if ok else T.TEXT_2})],
+    text(s, 1.6, y - 0.03, 5.1, 0.52, [[(name, {"size": 11.5, "bold": True, "color": T.TEXT_1 if ok else T.TEXT_2})],
                                        [(say, {"size": 9, "color": T.TEXT_2})]], margin=0.02, check=False)
-    y += 0.57
+    y += 0.53
 text(s, 7.0, 1.3, 6.0, 0.4, [[("顏色＝誰做的", {"size": 15, "bold": True})]], check=False)
 y = 1.8
 for a, b in (("程式", "harness 照寫好的規則做事：讀、串、核對、存檔、等"),
@@ -349,16 +351,20 @@ text(s, 7.0, y + 1.6, 6.0, 0.75, [[("業界對照：", {"size": 10, "bold": True
                                    "最後是一覽與參考資料（", {"size": 10}), ("點這裡", {"size": 10, "color": T.ACCENT_1, "link": "peer_all"}),
                                   ("；資料夾 docs/參考資料/）", {"size": 10})]], margin=0.02, check=False)
 
+# ---------------------------------------------------------------- 白話版（plain_slides.py）
+import peer_slides  # noqa: E402  業界對照（docs/參考資料/refs.py）：放在講同一件事的那一張後面，最後一節是一覽與參考資料
+import plain_slides  # noqa: E402  白話版：十張看懂（同一個資料夾；借用這裡的小工具）
+peer_slides.load(sys.modules[__name__])
+plain_slides.slides(globals(), D)
+
 # ---------------------------------------------------------------- 第 0 章
 section_mark("第 0 章　一張圖看全部")
 divider("第 0 章　一張圖看全部", ["系統框架：像機器人一樣分層，九個模組；每一個模組的程式與內容在哪；出了問題照順序一層一層看；一個模組一個資料夾",
-                                "通用的框架：不管從哪裡進來，都走同樣五步", "最新架構：一句話從頭到尾，哪一步看哪一本手冊；網頁；做到哪、接下來", "有哪些部分、各做什麼、在哪個模組",
+                                "通用的框架：不管從哪裡進來，都走同樣五步", "最新架構：一句話從頭到尾，哪一步看哪一本手冊；手冊的每一節、錨點、請它記住", "有哪些部分、各做什麼、在哪個模組",
                                 "程式框架與所有文件：誰叫誰、誰讀哪一份、誰寫哪裡", "AI 在哪裡出手、程式怎麼收；為什麼這樣分"], key="ch0")
 
 import frame_slides  # noqa: E402  系統框架那四張（同一個資料夾；借用這裡的小工具）
 import five_slides  # noqa: E402  通用的五步、最新架構那四張（同一個資料夾；借用這裡的小工具）
-import peer_slides  # noqa: E402  業界對照（docs/參考資料/refs.py）：放在講同一件事的那一張後面，最後一節是一覽與參考資料
-peer_slides.load(sys.modules[__name__])
 frame_slides.slides(globals(), D["frame"], D.get("ask"))
 peer_slides.slide("framework")
 five_slides.slides(globals(), D["five"])
