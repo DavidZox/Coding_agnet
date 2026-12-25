@@ -40,9 +40,9 @@
   "total": 21
  },
  "ops_selftest": {
-  "label": "評測 worker 的可用範圍（t_worker_fs_root）、沒回應的寫法補「收不到」「publisher 0 個」（2026-12-03）",
-  "passed": 19,
-  "total": 19
+  "label": "調度系統替身照新版 094b06383 核對（t_sim_resources_new_version，待辦 #169）（2026-12-25）",
+  "passed": 20,
+  "total": 20
  },
  "repo_selftest": {
   "label": "第 18 步（分級的題目）（2026-12-01）",

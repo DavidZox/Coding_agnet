@@ -201,7 +201,7 @@ python3 evals/chat/run.py --suite now --run ~/cah_eval/rmf_sim/runs/<時間> --r
 ```bash
 python3 evals/ops/selftest.py                                   # 離線：file_ops、維運技能的確認關卡、沙盒 daemon 怎麼起、worker 的家目錄（`cd ~` 到不了主機的家目錄）、worker 的可用範圍（本機檔案技能讀不到沙盒外）、
                                                                 #   回覆的檢查（反引號、沒回應的寫法、電量的小數後面多寫的 0 是同一個數）、
-                                                                #   模擬的調度系統本身（sim_test.py：照 914d6ad3 的端點、API 說明（/openapi.json）、交握、資源監控、機器人的行為，site_map 讀同一份地圖套件；約 1.5 分鐘）
+                                                                #   模擬的調度系統本身（sim_test.py：harness 讀得到的照新版 094b06383——資源監控每台那一列、定位不到與推估佔用、OverPending、排程總覽、網頁的 GET；交握與送工作包照 914d6ad3；API 說明（/openapi.json）、機器人的行為，site_map 讀同一份地圖套件；約 1.5 分鐘）
 python3 evals/ops/run.py --model gemma4:26b                     # 真模型：50 個情境（fs 12、docker 10、ros2 10、handshake 10、complex 8）
 python3 evals/ops/run.py --set holdout --model gemma4:26b       # 20 個保留情境（開發時沒有看過）
 python3 evals/ops/run.py --set inv --model gemma4:26b           # 調查與整理報告 7 個；--set all＝三組 63 個（停用的 14 個不在裡面；phase_check 用這個）
@@ -223,8 +223,9 @@ python3 evals/ops/run.py --only hs_lost_fin_fix --tag try1      # 只跑一個�
 - 檢查放寬過的（同一個事實的其他寫法，2026-11-20，第 5 步 5-3）：dk_overview 的結束碼多收「nav2_test 為 1」這種寫法（經過領域 session 的回報
   會改寫工具原文，以前只收「結束碼 1」「Exited (1)」這種緊接的寫法）；inv_nav2_map 的「site_b 不在」多收「缺失、缺少、missing」。保留組的檢查不動。
 - 回覆裡的量測值用 `reply_num_any` 計分：數字加單位、在容許範圍內就算對（例如 2 Hz ±0.05、0.5 秒 ±0.02），技能量得比較精確
-  （1.997 Hz）不會被當錯；目前只有 `ros_hz` 用。沙盒的 `rmf_sim` 跟真系統一樣（訊息型別、distribute 的快照沒有電量、
-  電量在 `/<機器人>/robot_state`），`sandbox.py` 依整個 `rmf_sim/` 目錄的內容判斷要不要重建映像檔。
+  （1.997 Hz）不會被當錯；目前只有 `ros_hz` 用。沙盒的 `rmf_sim` 跟真系統一樣（訊息型別照 094b06383；distribute 的快照沒有電量，
+  電量在 `/<機器人>/robot_state`（0～1），資源監控 `/api/resources` 每台那一列的 battery_pct 是它乘 100，跟新版一樣——2026-12-25 以前的替身沒有這一欄，待辦 #169），
+  送工作包還是舊的 `POST /api/send_tasks`（新版拿掉了，待辦 #177）；`sandbox.py` 依整個 `rmf_sim/` 目錄的內容判斷要不要重建映像檔。
 - 結果在 `evals/results/<時間>_ops[_holdout|_inv|_all]_<模型>[_<tag>]/`：`runs.jsonl`、`report.md`，以及每個情境 harness 副本的 `logs/<情境>/`（提煉的切段與模型呼叫、工具的完整原文、`perf.jsonl`——事後查得到每一步做了什麼）。
 
 ## 真實專案（`repo/`）

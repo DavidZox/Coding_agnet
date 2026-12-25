@@ -4,7 +4,7 @@ project(fih_rmf_msgs)
 find_package(ament_cmake REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 
-# 只放 rmf_sim 用到的訊息（含巢狀的），定義照 amr_base/src/fih_rmf_msgs（commit 914d6ad3）原樣複製
+# 只放 rmf_sim 用到的訊息（含巢狀的），定義照 amr_base/src/fih_rmf_msgs（commit 094b06383）原樣複製
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/AllFleetStates.msg"
   "msg/AllocatorCommand.msg"
@@ -20,6 +20,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/FleetStates.msg"
   "msg/HandshakeState.msg"
   "msg/OrchestratorUiState.msg"
+  "msg/OvertimeSpan.msg"
   "msg/RobotState.msg"
   "msg/Sequence.msg"
   "msg/StaticOccupancy.msg"

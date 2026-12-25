@@ -1,5 +1,6 @@
 """模擬的調度系統（evals/ops/dataset/sandbox/rmf_sim/rmf_sim.py）本身的離線測試：在主機上跑 --no-ros（訊息在程序裡繞一圈），
-照真的 fih_rmf_system（914d6ad3）核對——HTTP 的路徑、回應與驗證錯誤的形狀，/api/ws 一幀的欄位，交握（配對就占住、confirm 之後
+照真的 fih_rmf_system 核對（harness 讀得到的照新版 094b06383：資源監控每台那一列、定位不到與推估佔用、OverPending、/api/schedule、
+網頁的 GET；其他照 914d6ad3，送工作包還是舊的 POST /api/send_tasks，待辦 #169 ⑤）——HTTP 的路徑、回應與驗證錯誤的形狀，/api/ws 一幀的欄位，交握（配對就占住、confirm 之後
 機器人回 no、授權逾時先退回 raw 再進 OverPending、刪除、完成訊號只認配到的那台），名冊（序號形式的 id、topic 名稱換字元、
 名冊裡沒模擬的顯示離線），RM 的等站點，機器人的各種行為，設定錯誤，沒有 PyYAML 時用的小 YAML 解析器。
 
@@ -380,6 +381,64 @@ def t_sim_resources_stalls():
         assert all(e["code"] for e in sim.rm.view()["events"]) and len(sim.rm.view()["events"]) <= 50
 
 
+# 094b06383 的 /api/resources 每台那一列（resource_ledger._robot 的欄位，順序照 msg_codec.resource_states_to_dict）
+ROW_KEYS = ["robot_id", "seen", "state", "online", "activity", "stall_reason", "stalled_since", "blocked", "waiting", "is_charging", "item_id",
+            "package_id", "target_station", "reserved_for", "item_confirmed", "item_stage", "fault_state", "fault_reason", "fault_since",
+            "reset_confirmed", "held", "hold_reason", "hold_operator", "hold_since", "hold_stopped", "hold_work", "unlocated", "nearest",
+            "nearest_m", "item_sent_since", "unlocated_since", "traffic_hold", "traffic_hold_reason", "traffic_hold_with", "traffic_hold_since",
+            "traffic_hold_at", "yielding", "yield_with", "yield_since", "yield_spot", "map_id", "map_version", "map_state", "can_cancel",
+            "battery_pct", "v", "omega"]
+
+
+def t_sim_resources_new_version():
+    """模擬：資源監控照 094b06383——每台那一列的欄位與順序（沒收過狀態的也一樣）、電量是 battery_level 乘 100（沒回報 -1）、定位不到寫最近的
+    點與距離並記 UNLOCATED、3 m 內多一筆推估的佔用（confirmed false，站點那一列不算它）、太遠不推估、回到點上記 LOCATED 清掉；快照多
+    map_hold、distribute_run、clock_back；工作項的階段沒有 sent"""
+    c = _Clock()
+    with tempfile.TemporaryDirectory(prefix="rmf_sim_unit_") as root:
+        cfg = {"map_dir": world_b(root),
+               "robots": [{"id": "tb1", "station": "待命1", "battery": 64.0},                     # 停著不動：電量不會掉
+                          {"id": "tb2", "station": "待命1", "battery": 57.0, "x": 24.5, "y": 5.5},     # 19 號點（待命1）往北 1 m
+                          {"id": "tb3", "station": "待命1", "x": 24.5, "y": 0.5},                     # 往南 4 m：每一點都超過 3 m
+                          {"id": "tb5", "station": "暫停1"}],                                          # tb4 不模擬：從沒收過狀態
+               "packages": [{"task_id": "WP_S", "assign_amr": "tb5", "stops": [{"station": "收料"}]}]}
+        sim = c.mod.Sim(cfg)
+        assert sim.rm.view()["clock_back"] is None
+        stages = set()
+        for _ in range(60):
+            c.run(sim, 0.5)
+            stages |= {r["item_stage"] for r in sim.rm.view()["robots"]}
+        assert stages <= {"", "waiting", "authorizing", "confirmed"} and "confirmed" in stages, stages
+        view = sim.rm.view()
+        assert list(view) == ["available", "age_sec", "run_id", "stamp", "robots", "stations", "occupancies", "areas", "items", "wait_requests",
+                              "map_hold", "distribute_run", "events", "clock_back"], list(view)
+        assert view["map_hold"] == "" and len(view["distribute_run"]) == 8 and view["clock_back"] is None, view["distribute_run"]
+        assert all(list(r) == ROW_KEYS for r in view["robots"]), [list(r) for r in view["robots"] if list(r) != ROW_KEYS][:1]
+        rows = {r["robot_id"]: r for r in view["robots"]}
+        assert rows["tb1"]["battery_pct"] == 64.0 and rows["tb1"]["unlocated"] is False and rows["tb1"]["nearest"] == "", rows["tb1"]
+        assert rows["tb4"]["seen"] is False and rows["tb4"]["battery_pct"] == -1.0, rows["tb4"]
+        tb2 = rows["tb2"]
+        assert tb2["battery_pct"] == round(57.0 / 100, 4) * 100 and tb2["state"] == "standby", tb2
+        assert tb2["unlocated"] is True and tb2["nearest"] == "19" and tb2["nearest_m"] == 1.0 and tb2["unlocated_since"] > 0, tb2
+        assert rows["tb3"]["unlocated"] is True and rows["tb3"]["nearest_m"] == 4.0, rows["tb3"]
+        occ = {o["robot_id"]: o for o in view["occupancies"]}
+        assert occ["tb2"] == {"robot_id": "tb2", "kind": "node", "resource_id": "19", "edge_ids": [], "basis": "estimated", "confirmed": False,
+                              "since": occ["tb2"]["since"]}, occ["tb2"]
+        assert "tb3" not in occ, "最近的點超過 3 m 不推估"
+        st = {x["station_id"]: x for x in view["stations"]}
+        assert "tb2" not in st["19"]["occupants"], st["19"]
+        hit = _rm_codes(sim, "UNLOCATED", robot_id="tb2")
+        assert hit and "nearest=19" in hit[0]["detail"] and "distance_m=1" in hit[0]["detail"], hit
+        sim.robots["tb2"].y = 4.5
+        c.run(sim, 1)
+        view = sim.rm.view()
+        tb2 = next(r for r in view["robots"] if r["robot_id"] == "tb2")
+        assert tb2["unlocated"] is False and tb2["nearest"] == "" and tb2["unlocated_since"] == 0.0, tb2
+        assert [o["basis"] for o in view["occupancies"] if o["robot_id"] == "tb2"] == ["near_node"], view["occupancies"]
+        back = _rm_codes(sim, "LOCATED", robot_id="tb2")
+        assert back and back[0]["resource_id"] == "19" and "reason=located" in back[0]["detail"], back
+
+
 # ================================================================ 世界 B：端點、驗證、五台機器人的交握
 B_ROBOTS = [{"id": "tb1", "station": "暫停1", "behavior": "normal", "speed": 6.0}, {"id": "tb2", "station": "待命1", "behavior": "busy"},
             {"id": "tb3", "station": "待命2", "behavior": "silent"}, {"id": "tb4", "station": "充電1", "behavior": "lost_fin", "speed": 6.0},
@@ -411,6 +470,10 @@ def t_sim_http_shapes():
         st, body, hdr = sim.get("/api/map/image")
         assert st == 200 and body[:4] == b"\x89PNG" and hdr.get("Cache-Control") == "no-cache", (st, hdr)
         assert sim.get("/api/work_packages/WP_X")[1] == {"work_package_id": "WP_X", "document": None, "events": []}
+        sched = sim.get("/api/schedule")[1]                # 094b06383 的排程總覽：替身沒有交通層，四個來源都沒收到
+        assert list(sched) == ["now", "supervisor_state", "sources", "same_batch", "base_ms", "decisions", "robots", "clock_now"], sched
+        assert sched["robots"] == [] and [s["name"] for s in sched["sources"]] == ["prediction", "schedule", "monitor", "status"], sched
+        assert all(s["stamp_ms"] is None and s["received_at"] is None for s in sched["sources"]), sched["sources"]
         assert sim.req("POST", "/api/work_packages", {"x": 1})[0] == 501
         st, body, hdr = sim.req("GET", "/api/send_tasks")
         assert st == 405 and body == {"detail": "Method Not Allowed"} and hdr.get("Allow") == "POST", (st, body, hdr)
@@ -485,11 +548,17 @@ def t_sim_five_robots():
         wait(lambda: sim.log("assign_blocked", robot="tb2", reason="busy"), 10, "tb2 忙碌中")
         wait(lambda: [e for e in sim.log("overpending", reason="wait_timeout") if any(t.startswith("WP_B::") for t in e["tasks"])], 15,
              "WP_B 等太久進 OverPending")
+        ovb = wait(lambda: next((x for x in sim.frame()["overpending_tasks"] if x["id"].startswith("WP_B::")), None), 10,
+                   "ws 那一幀帶著 WP_B 的 OverPending")
+        assert list(ovb) == ["id", "wait", "reason", "robot", "held", "cooldown_sec"], ovb     # 094b06383 多後四個
+        assert ovb["reason"] == "wait_timeout" and ovb["robot"] == "tb2" and ovb["held"] is False and ovb["cooldown_sec"] == 3.0, ovb
         assert not sim.log("allocator_status", robot="tb2"), "忙碌的不授權"
         # 沒回應的：授權逾時 → OverPending，車還占著；刪除後放開
         wait(lambda: sim.log("authorize_timeout", robot="tb3"), 15, "tb3 授權逾時")
         ov = wait(lambda: [t for t in sim.state()["distribute"]["overpending"] if t.startswith("WP_C::")], 15, "WP_C 進 OverPending")
         assert [e for e in sim.log("overpending", reason="auth_timeout") if ov[0] in e["tasks"]]
+        ovc = wait(lambda: next((x for x in sim.frame()["overpending_tasks"] if x["id"] == ov[0]), None), 10, "ws 那一幀帶著 WP_C 的 OverPending")
+        assert ovc["reason"] == "auth_timeout" and ovc["robot"] == "tb3", ovc
         r3 = sim.frame()["robots"]["tb3"]
         assert r3["state"] == "duty" and r3["last_task_id"] == ov[0], r3
         sim.req("DELETE", "/api/overpending_tasks/" + ov[0])
@@ -548,10 +617,8 @@ def t_sim_resources_http():
     with Sim(world_b, {"robots": robots, "params": {"timer_period_sec": 0.25}}) as sim:
         view = wait(lambda: (lambda v: v if v["available"] else None)(sim.get("/api/resources")[1]), 5, "資源監控算過一次")
         assert list(view) == ["available", "age_sec", "run_id", "stamp", "robots", "stations", "occupancies", "areas", "items",
-                              "wait_requests", "events"], list(view)
-        assert list(view["robots"][0]) == ["robot_id", "seen", "state", "online", "activity", "stall_reason", "stalled_since", "blocked",
-                                           "waiting", "is_charging", "item_id", "package_id", "target_station", "reserved_for",
-                                           "item_confirmed", "item_stage"], view["robots"][0]
+                              "wait_requests", "map_hold", "distribute_run", "events", "clock_back"], list(view)
+        assert list(view["robots"][0]) == ROW_KEYS, view["robots"][0]
         assert list(view["stations"][0]) == ["station_id", "name", "object_type", "can_wait", "capacity", "occupants", "users", "granted",
                                              "queue"] and view["stations"][0]["station_id"] == "1", view["stations"][0]
         assert {a["name"] for a in view["areas"]} == {"組裝線", "充電區"} and view["areas"][0]["kind"] == "traffic_zone", view["areas"]
@@ -581,14 +648,19 @@ def t_sim_resources_http():
     assert "Traceback" not in sim.stderr, sim.stderr[-2000:]
 
 
-# 914d6ad3 的 web_console 每一個 GET（web_console/*_routes.py 與 app.py 的裝飾器；/api 的 router 加 /api）
+# 094b06383 的 web_console 每一個 GET（web_console/*_routes.py 與 app.py 的裝飾器；/api 的 router 加 /api）
 REAL_GETS = {"/", "/console_platform.js", "/api/auto_dispatch", "/api/dispatch/work_packages", "/api/map/image", "/api/topology", "/api/roster",
              "/api/platform_inbox", "/api/platform_settings", "/api/me", "/api/resources", "/api/schedule", "/api/stations", "/api/map_info",
-             "/api/robots", "/api/work_packages/{package_id}", "/api/tuning"}
+             "/api/robots", "/api/work_packages/{package_id}", "/api/tuning", "/api/interruptions", "/api/quarantined_packages",
+             "/api/quarantined_packages/{package_id}", "/api/robots/overview", "/api/robots/platform", "/api/startup",
+             "/api/map_service/folders", "/api/map_service/folders/{folder}/robots", "/api/map_service/library",
+             "/api/map_service/maps/{map_id}/diff", "/api/map_service/maps/{map_id}/versions", "/api/map_service/maps/{map_id}/versions/{version}",
+             "/api/map_service/maps/{map_id}/versions/{version}/bundle", "/api/map_service/maps/{map_id}/versions/{version}/files/{role}",
+             "/api/map_service/site", "/api/map_service/site/precheck"}
 
 
 def t_sim_openapi():
-    """模擬：/openapi.json（FastAPI 預設公開的 API 說明）照真的——列的 GET 都是 914d6ad3 也有的、模擬有做的 GET 都列了（評測自己用的
+    """模擬：/openapi.json（FastAPI 預設公開的 API 說明）照真的——列的 GET 都是 094b06383 也有的、模擬有做的 GET 都列了（評測自己用的
     /api/sim_state、/api/received 不列）、網頁與圖檔寫成非 JSON、寫的方法都真的接得到"""
     with Sim(world_b, {"robots": B_ROBOTS[:1], "params": B_PARAMS}) as sim:
         st, api, _ = sim.get("/openapi.json")

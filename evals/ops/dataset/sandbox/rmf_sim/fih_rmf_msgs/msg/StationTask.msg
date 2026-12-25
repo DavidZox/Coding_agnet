@@ -18,3 +18,5 @@ string station_id             # 平台的工站 id；網頁的派工是空字串
 string subtask
 string on_failure
 fih_rmf_msgs/StationStep[] steps   # 這一站的步驟；空的時 distribute 不送 /{rid}/station_steps
+# 2026-12-02 起（fail_safety 的 FS-1b）：
+int32 attempt                # 這一輪這一站第幾次派（第一次是 0；換車重做、離線回來之後、重新啟動之後重新派各加一）；mqtt_tx 組 actionId 的 r<n>

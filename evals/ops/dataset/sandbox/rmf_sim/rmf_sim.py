@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""rmf_sim：調度系統 fih_rmf_system（amr_base 的 commit 914d6ad3）的沙盒替身（評測用）。一個程序模擬 distribute（ResourceAllocator）、
+"""rmf_sim：調度系統 fih_rmf_system 的沙盒替身（評測用）：照 amr_base 的 commit 914d6ad3 寫，harness 讀得到的照新版 094b06383 對齊
+（2026-12-25，待辦 #169：資源監控每台那一列的欄位、定位不到與推估佔用、工作項的階段、/api/ws 的 OverPending、/api/schedule、fih_rmf_msgs/）；
+POST /api/send_tasks（網頁的舊格式）還是 914d6ad3 的——新版 2026-12-19 起拿掉、改成登入之後送平台格式的 POST /api/work_packages，
+替身還沒跟（待辦 #169 ⑤）。一個程序模擬 distribute（ResourceAllocator）、
 orchestrtor、registry、資源監控器（RM：只模擬「目標站核准」）、web_console（port 8020）、manual_trigger（port 8002），以及每台機器人的
-TaskAgent 與 RobotStateBroadcaster。節點名稱、topic、訊息型別照真的系統（fih_rmf_msgs/ 是 914d6ad3 的定義），HTTP 的路徑、請求、
+TaskAgent 與 RobotStateBroadcaster。節點名稱、topic、訊息型別照真的系統（fih_rmf_msgs/ 是 094b06383 的定義），HTTP 的路徑、請求、
 回應與驗證錯誤照真的 web_console（FastAPI＋pydantic 2）。agent 可以用 ROS2_* 技能觀察、用 ros2 topic pub 或 manual_trigger 介入。
 
 世界（設定的 map_dir，預設 /opt/rmf_sim/world）是 fih_rmf_maps 格式的地圖套件，照真的系統讀：
@@ -49,6 +52,11 @@ manual_trigger，機器人端 TaskAgent 的 AllocatorHandshake）：
   stalled；停滯：離線馬上、safety 停住 10 秒、running 30 秒走不到 0.1 m、standby 拿著不是「等站點」的工作項又不在目標站 30 秒）、所在的點
   （對位、到站、0.35 m 內的點、路段）、停著的車的佔用、到站離站、交通管制區裡的車；distribute 每一步同步工作層、問使用權：每站 1 台，
   持有的工作項與停在那裡的車都算占著，排隊照優先＋每分鐘 10、申請先後，車已經在站上的直接核准；有變化時記事件（最近 50 則）。
+  每台那一列的欄位照 094b06383：電量 battery_pct 是 battery_level 乘 100（沒回報 -1）；定位不到（在線、不是 running、對位、到站、點、
+  路段都對不上）寫最近的點與距離，最近的點在 3 m 內時多一筆推估的佔用（basis estimated、confirmed false；站點那一列的 occupants 不算它）；
+  失效判斷（兩個開關預設關）、暫停派遣、停車告警、移位避讓、車上的地圖、取消的能力沒有模擬，給新版「沒有這件事」時的值。
+- GET /api/schedule（排程總覽）：替身沒有交通層（predictor、scheduler、supervisor），回真的 web_console 四個來源都沒收到時的樣子
+  （robots 是空的，在走的車照樣沒有路段——跟沒開交通層的真的系統一樣）。
 
 機器人的行為（robots 的 behavior）：
   normal         照上面的 TaskAgent。
@@ -628,7 +636,9 @@ def distribute_ui_state_to_msg(snap):
             "buffer_tasks": [{"id": _s(t["id"]), "type": _s(t["type"]), "level": _s(t["level"]), "station": _s(t["station"])}
                              for t in snap.get("buffer_tasks") or []],
             "raw_tasks": [{"id": _s(t["id"]), "age": _f(t["age"])} for t in snap.get("raw_tasks") or []],
-            "overpending_tasks": [{"id": _s(t["id"]), "wait": _f(t["wait"])} for t in snap.get("overpending_tasks") or []],
+            "overpending_tasks": [{"id": _s(t["id"]), "wait": _f(t["wait"]), "reason": _s(t.get("reason")), "robot": _s(t.get("robot")),
+                                   "held": bool(t.get("held", False)), "cooldown_sec": _f(t.get("cooldown_sec"))}
+                                  for t in snap.get("overpending_tasks") or []],
             "processing_tasks": [{"id": _s(t["id"]), "type": _s(t["type"]), "robot": _s(t["robot"]), "station": _s(t["station"])}
                                  for t in snap.get("processing_tasks") or []],
             "robots": [robot(rid, info) for rid, info in (snap.get("robots") or {}).items()]}
@@ -645,7 +655,8 @@ def distribute_ui_state_to_dict(msg):
     return {"step_counter": msg.get("step_counter"), "state": msg.get("state"), "events": list(msg.get("events") or []),
             "buffer_tasks": [dict(t) for t in msg.get("buffer_tasks") or []],
             "raw_tasks": [{"id": t.get("id"), "age": t.get("age")} for t in msg.get("raw_tasks") or []],
-            "overpending_tasks": [{"id": t.get("id"), "wait": t.get("wait")} for t in msg.get("overpending_tasks") or []],
+            "overpending_tasks": [{"id": t.get("id"), "wait": t.get("wait"), "reason": t.get("reason"), "robot": t.get("robot"),
+                                   "held": t.get("held"), "cooldown_sec": t.get("cooldown_sec")} for t in msg.get("overpending_tasks") or []],
             "processing_tasks": [{"id": t.get("id"), "type": t.get("type"), "robot": t.get("robot") or None, "station": t.get("station")}
                                  for t in msg.get("processing_tasks") or []],
             "robots": {r.get("robot_id"): robot(r) for r in msg.get("robots") or []}}
@@ -1095,7 +1106,11 @@ class Distribute:
         return {"state": self.state, "events": list(self.events),
                 "buffer_tasks": [{"id": x.task_id, "type": x.task_type, "level": x.level, "station": label(x.station)} for x in self.buffer],
                 "raw_tasks": [{"id": x.task_id, "age": round(x.age(t), 1)} for x in self.raw + [w for w in self.waiting if w not in bound]],
-                "overpending_tasks": [{"id": x.task_id, "wait": round(t - x.ovp_start, 1) if x.ovp_start else 0} for x in self.overpending],
+                "overpending_tasks": [{"id": x.task_id, "wait": round(t - x.ovp_start, 1) if x.ovp_start else 0,
+                                       "reason": "auth_timeout" if x.auth_timed_out else "wait_timeout", "robot": x.assigned_to or "",
+                                       "held": bool(x.held_for_evicted),
+                                       "cooldown_sec": 0.0 if x.held_for_evicted else float(self.sim.params["threshold_recovery_sec"])}
+                                      for x in self.overpending],
                 "processing_tasks": [{"id": x.task_id, "type": x.task_type, "robot": x.assigned_to, "station": label(x.station)}
                                      for x in self.processing + bound],
                 "robots": {rid: self._robot_view(rid, t) for rid in self.robot_ids}}
@@ -1133,9 +1148,10 @@ class Distribute:
 RM_PERIOD_SEC = 0.5            # 每 0.5 秒重算一次（resource_monitor_node 的 timer）
 RM_PUBLISH_SEC = 1.0           # 快照沒變時至少每 1 秒發一次（PUBLISH_PERIOD_SEC）
 RM_EVENTS_KEPT = 50            # web_console 留最近 50 則（resource_view.py）
+RM_LIVE_KEYS = ("battery_pct", "v", "omega")   # 每台即時的值：比快照變了沒時不看（094b06383 的 LIVE_KEYS）
 RM = {"near_radius_m": 0.35, "stop_speed_mps": 0.05, "progress_m": 0.10, "stall_sec": 30.0, "safety_stall_sec": 10.0,
-      "aging_per_min": 10.0}   # tuning.yaml 的 resource_monitor（預設值）
-HOLDING = ("authorizing", "sent", "confirmed")
+      "aging_per_min": 10.0, "estimate_max_m": 3.0, "report_max_m": 1.0}   # tuning.yaml 的 resource_monitor（預設值；後兩個照 094b06383）
+HOLDING = ("authorizing", "confirmed")   # 094b06383 沒有 sent（2026-12-08 起）
 BUSY_WOBBLE_M, BUSY_WOBBLE_SEC = 0.3, 20.0
 
 
@@ -1157,14 +1173,17 @@ class _Track:
     def __init__(self):
         self.item = None                                  # 最近一次的機器人狀態（RobotState 的 dict＋online）
         self.anchor = self.stopped_since = self.standby_since = self.stall = self.occupancy = self.station = None
+        self.unlocated = self.estimate = None              # 定位不到 (最近的點, 距離)、推估的佔用（094b06383）
+        self.unlocated_since = 0.0
 
 
 class ResourceMonitor:
-    """資源監控的「看」（GET /api/resources）：照 914d6ad3 的 resource_ledger——每台的四類（moving／idle／working／stalled）、停滯與原因
+    """資源監控的「看」（GET /api/resources）：照 914d6ad3 的 resource_ledger，每台那一列的欄位、定位不到與推估佔用照 094b06383——每台的四類（moving／idle／working／stalled）、停滯與原因
     （offline、fail、safety_stopped、no_progress、standby_with_item；門檻 30／10 秒）、所在的點（docked、staging、arrived、near_node 0.35 m、
     on_edge）、停著的車的佔用、到站離站；業務站點的使用權（每站 1 台：持有的工作項加上停在那裡的車；排隊照優先＋每分鐘加 10、申請先後）；
     交通管制區裡的車；有變化時的事件（最近 50 則）。distribute 每一步同步工作層、問使用權（真的經 /resource_monitor/sync）。
-    沒有模擬：互斥群組、交通管制區的放行與路線檢查、等待成圈的放行、等待位／回待命／充電的請求（自動調度預設全關）、人工操作；
+    沒有模擬：互斥群組、交通管制區的放行與路線檢查、等待成圈的放行、等待位／回待命／充電的請求（自動調度預設全關）、人工操作、
+    失效判斷（兩個開關預設關）、暫停派遣、停車告警、移位避讓、車上的地圖、取消的能力（那一列給新版「沒有這件事」時的值）；
     hold_stations 的站一直不核准（評測用）。"""
 
     def __init__(self, sim):
@@ -1179,12 +1198,14 @@ class ResourceMonitor:
         self.events = collections.deque(maxlen=RM_EVENTS_KEPT)
         self.snapshot = self.last = self.last_sent = self.received = None
         self.synced = False
+        self.distribute_run = ""                          # 最近一次同步的 distribute 的 run_id（094b06383 的 _work_run）
 
     # ------------------------------------------------ distribute 同步、問使用權
     def sync(self, items, t):
         if not self.synced:
             self.synced = True
-            self._emit("DISTRIBUTE_SYNCED", t, distribute_run=uuid.uuid4().hex[:8], prev="", items=len(items))
+            self.distribute_run = uuid.uuid4().hex[:8]
+            self._emit("DISTRIBUTE_SYNCED", t, distribute_run=self.distribute_run, prev="", items=len(items))
         self.items = items
         self.reply = self._decide(t)
 
@@ -1288,9 +1309,10 @@ class ResourceMonitor:
         self._check_shared(stations, robots, t)
         self._check_areas(areas, t)
         snapshot = {"run_id": self.run_id, "robots": robots, "stations": stations, "occupancies": occupancies, "areas": areas,
-                    "items": [dict(i) for i in self.items], "wait_requests": []}
-        if snapshot != self.last or self.last_sent is None or t - self.last_sent >= RM_PUBLISH_SEC:
-            self.last, self.last_sent = snapshot, t
+                    "items": [dict(i) for i in self.items], "wait_requests": [], "map_hold": "", "distribute_run": self.distribute_run}
+        steady = dict(snapshot, robots=[{k: v for k, v in r.items() if k not in RM_LIVE_KEYS} for r in robots])   # 即時的值變了不算（094b06383）
+        if steady != self.last or self.last_sent is None or t - self.last_sent >= RM_PUBLISH_SEC:
+            self.last, self.last_sent = steady, t
             self.snapshot, self.received = dict(snapshot, stamp=t), time.time()
 
     def _held_item(self, rid):
@@ -1303,13 +1325,21 @@ class ResourceMonitor:
                "stalled_since": 0.0, "blocked": False, "waiting": False, "is_charging": False,
                "item_id": item["item_id"] if item else "", "package_id": item["package_id"] if item else "",
                "target_station": item["station"] if item else "", "reserved_for": "",
-               "item_confirmed": bool(item and item["confirmed"]), "item_stage": item["stage"] if item else ""}
+               "item_confirmed": bool(item and item["confirmed"]), "item_stage": item["stage"] if item else "",
+               # 以下照 094b06383 的那一列（順序照 msg_codec.resource_states_to_dict）；沒有模擬的功能給「沒有這件事」時的值
+               "fault_state": "", "fault_reason": "", "fault_since": 0.0, "reset_confirmed": False, "held": False,
+               "hold_reason": "", "hold_operator": "", "hold_since": 0.0, "hold_stopped": False, "hold_work": False,
+               "unlocated": False, "nearest": "", "nearest_m": 0.0, "item_sent_since": 0.0, "unlocated_since": 0.0,
+               "traffic_hold": False, "traffic_hold_reason": "", "traffic_hold_with": [], "traffic_hold_since": 0.0, "traffic_hold_at": "",
+               "yielding": False, "yield_with": [], "yield_since": 0.0, "yield_spot": "",
+               "map_id": "", "map_version": "", "map_state": "", "can_cancel": False, "battery_pct": -1.0, "v": 0.0, "omega": 0.0}
         if track.item is None:
             return row, [], None
         rs = track.item
         status, online = rs["sequence"]["state"], bool(rs.get("online"))
         target = row["target_station"]
         location = self._locate(rs)
+        self._note_unlocated(rid, track, rs, status, online, location, t)
         at_target = bool(target) and location is not None and location[0] == "node" and location[1] == target
         reason = self._stall_reason(track, rs, bool(row["item_id"]) and row["item_stage"] != "waiting", at_target, t)
         self._update_stall(rid, track, reason, location, t)
@@ -1322,11 +1352,54 @@ class ResourceMonitor:
         else:
             activity = "idle"
         occupancy = self._occupy(rid, track, rs, activity, location, t)
+        occupied = [occupancy] if occupancy else []
+        estimate = self._estimate(rid, track, occupancy, t)
+        if estimate is not None:
+            occupied.append(estimate)
         self._update_station(rid, track, row["item_id"], target, status, location, t)
+        cs = rs["current_state"]
+        level = cs.get("battery_level")
         row.update(state=status, online=online, activity=activity, stall_reason=reason,
                    stalled_since=track.stall["since"] if track.stall else 0.0, blocked=track.stall is not None,
-                   is_charging=bool(rs["current_state"].get("is_charging")))
-        return row, [occupancy] if occupancy else [], location
+                   is_charging=bool(cs.get("is_charging")),
+                   battery_pct=float(level * 100) if isinstance(level, (int, float)) and not isinstance(level, bool) and 0 < level <= 1 else -1.0,
+                   v=float(cs.get("v") or 0.0), omega=float(cs.get("omega") or 0.0),
+                   unlocated=track.unlocated is not None, nearest=(track.unlocated or ("", 0.0))[0],
+                   nearest_m=(track.unlocated or ("", 0.0))[1], unlocated_since=track.unlocated_since)
+        return row, occupied, location
+
+    def _nearest(self, here):
+        """離 here 最近的點 → (點的 id, 距離)；一樣近照 id 排；沒有點是 None（resource_ledger._nearest_node）。"""
+        near = min(((math.hypot(n["x"] - here[0], n["y"] - here[1]), k) for k, n in self.world.nodes.items()), default=None)
+        return None if near is None else (near[1], near[0])
+
+    def _note_unlocated(self, rid, track, rs, status, online, location, t):
+        """定位不到（094b06383 的 _note_unlocated）：在線、不是 running、_locate 對不上時記最近的點與距離，剛開始記 UNLOCATED；之後對得上、
+        跑起來或離線時記 LOCATED（reason located、running、offline）並清掉。"""
+        if online and status != "running" and location is None:
+            cs = rs["current_state"]
+            near = self._nearest((cs["x"], cs["y"])) or ("", 0.0)
+            if track.unlocated is None:
+                self._emit("UNLOCATED", t, robot=rid, nearest=near[0], distance_m=round(near[1], 2))
+                track.unlocated_since = t
+            track.unlocated = (near[0], round(near[1], 2))
+        elif track.unlocated is not None:
+            reason = "offline" if not online else "running" if status == "running" else "located"
+            self._emit("LOCATED", t, robot=rid, resource=location[1] if location else "", reason=reason)
+            track.unlocated, track.unlocated_since = None, 0.0
+
+    def _estimate(self, rid, track, occupancy, t):
+        """推估的佔用（094b06383 的 _estimate）：沒有佔用、定位不到、最近的點在 estimate_max_m 內時，那一點（basis estimated、
+        confirmed false）；同一點的 since 照第一次的時間。"""
+        near, limit = track.unlocated, RM["estimate_max_m"]
+        if occupancy is not None or near is None or not near[0] or limit <= 0 or near[1] > limit:
+            track.estimate = None
+            return None
+        prev = track.estimate
+        same = prev is not None and prev["resource_id"] == near[0]
+        track.estimate = {"robot_id": rid, "kind": "node", "resource_id": near[0], "edge_ids": [], "basis": "estimated",
+                          "confirmed": False, "since": prev["since"] if same else t}
+        return track.estimate
 
     def _locate(self, rs):
         cs = rs["current_state"]
@@ -1338,13 +1411,27 @@ class ResourceMonitor:
                 if pose is not None and math.dist(pose, here) <= radius:
                     return "node", key, basis
         target = str(cs.get("target_id") or "")
-        if cs.get("is_arrived") and target in self.world.nodes:
+        if cs.get("is_arrived") and target in self.world.nodes and self._believable(here, target):
             return "node", target, "arrived"
         near = min(((math.hypot(n["x"] - here[0], n["y"] - here[1]), k) for k, n in self.world.nodes.items()), default=None)
         if near is not None and near[0] <= radius:
             return "node", near[1], "near_node"
         edge = cs.get("current_edge") or ""
-        return ("edge", edge, "on_edge") if "->" in edge else None
+        return ("edge", edge, "on_edge") if "->" in edge and self._believable(here, *edge.split("->", 1)) else None
+
+    def _believable(self, here, a, b=None):
+        """回報的點 a（或路段 a->b）跟座標對得上嗎（094b06383 的 _believable）：report_max_m 是 0、點不在拓譜圖上時照回報；
+        不然離那一點（路段是離那一段線段）不超過 report_max_m。"""
+        limit = RM["report_max_m"]
+        points = [self.world.nodes.get(k) for k in ((a,) if b is None else (a, b))]
+        if limit <= 0 or any(n is None or n.get("x") is None or n.get("y") is None for n in points):
+            return True
+        if b is None:
+            return math.dist((points[0]["x"], points[0]["y"]), here) <= limit
+        (ax, ay), (bx, by) = (points[0]["x"], points[0]["y"]), (points[1]["x"], points[1]["y"])
+        dx, dy = bx - ax, by - ay
+        k = 0.0 if dx == dy == 0 else max(0.0, min(1.0, ((here[0] - ax) * dx + (here[1] - ay) * dy) / (dx * dx + dy * dy)))
+        return math.dist((ax + k * dx, ay + k * dy), here) <= limit
 
     def _stall_reason(self, track, rs, has_item, at_target, t):
         cs, status = rs["current_state"], rs["sequence"]["state"]
@@ -1425,7 +1512,8 @@ class ResourceMonitor:
     def _station_row(self, key, robots, occupancies):
         node, decision = self.world.nodes[key], self.decision.get(key, {})
         return {"station_id": key, "name": node["name"], "object_type": node["object_type"] or "", "can_wait": node["can_wait"],
-                "capacity": 1, "occupants": [o["robot_id"] for o in occupancies if o["kind"] == "node" and o["resource_id"] == key],
+                "capacity": 1, "occupants": [o["robot_id"] for o in occupancies if o["kind"] == "node" and o["resource_id"] == key
+                                             and o["basis"] != "estimated"],
                 "users": [r["robot_id"] for r in robots if r["target_station"] == key],
                 "granted": list(decision.get("granted", [])), "queue": list(decision.get("queue", []))}
 
@@ -1461,15 +1549,17 @@ class ResourceMonitor:
         self.sim.record("rm_event", code=code, robot=robot, resource=resource, robots=list(robots), detail=detail)
 
     def view(self):
-        """GET /api/resources（resource_view.py）：還沒算過時 available false（沒有 wait_requests）；之後 age_sec 是收到快照以來的秒數。"""
+        """GET /api/resources（resource_view.py）：還沒算過時 available false（沒有 wait_requests）；之後 age_sec 是收到快照以來的秒數。
+        094b06383 多 map_hold、distribute_run（快照的）與 clock_back（網頁記的時間往回跳；替身的時間不會往回跳，一律 None）。"""
         events = list(self.events)
         if self.snapshot is None:
             return {"available": False, "age_sec": None, "run_id": None, "stamp": None, "robots": [], "stations": [], "occupancies": [],
-                    "areas": [], "items": [], "events": events}
+                    "areas": [], "items": [], "events": events, "clock_back": None}
         snap = self.snapshot
         return {"available": True, "age_sec": round(time.time() - self.received, 1), "run_id": snap["run_id"], "stamp": snap["stamp"],
                 "robots": snap["robots"], "stations": snap["stations"], "occupancies": snap["occupancies"], "areas": snap["areas"],
-                "items": snap["items"], "wait_requests": snap["wait_requests"], "events": events}
+                "items": snap["items"], "wait_requests": snap["wait_requests"], "map_hold": snap["map_hold"],
+                "distribute_run": snap["distribute_run"], "events": events, "clock_back": None}
 
 
 # ================================================================ orchestrtor
@@ -2364,6 +2454,7 @@ class WebConsole(_Api):
         (r"/api/overpending_tasks/([^/]+)", {"DELETE": "cancel_overpending"}),
         (r"/api/tuning", {"GET": "get_tuning", "PUT": "put_tuning"}),
         (r"/api/resources", {"GET": "resources"}), (r"/api/resources/command", {"POST": "resources_command"}),
+        (r"/api/schedule", {"GET": "schedule"}),
         (r"/api/sim_state", {"GET": "sim_state"}), (r"/api/received", {"GET": "received"}), (r"/openapi.json", {"GET": "openapi"})))
     # FastAPI 預設公開的 API 說明（真的 web_console 是 FastAPI(title=…)，沒關掉 /openapi.json）：只列這裡有做的、真的系統也有的端點，
     # 說明是我們自己的話；評測自己用的 /api/sim_state、/api/received 不列（api_query 只查這裡列的 GET）。網頁與圖檔照 FastAPI 寫成非 JSON。
@@ -2377,7 +2468,8 @@ class WebConsole(_Api):
                ("/api/overpending_tasks/{task_id}", "delete", "刪除逾時區的工作項", ""),
                ("/api/tuning", "get", "調參：distribute、orchestrtor 與資源監控的參數（目前的值與範圍）", ""),
                ("/api/tuning", "put", "改調參", ""), ("/api/resources", "get", "資源監控最新的快照與最近的事件", ""),
-               ("/api/resources/command", "post", "資源監控的人工操作", ""))
+               ("/api/resources/command", "post", "資源監控的人工操作", ""),
+               ("/api/schedule", "get", "排程總覽：predictor、scheduler 的計畫與 supervisor 的確認狀態，每台機器人一張表", ""))
 
     def do_GET(self):
         if urlparse(self.path).path == "/api/ws" and "websocket" in (self.headers.get("Upgrade") or "").lower():
@@ -2386,7 +2478,8 @@ class WebConsole(_Api):
 
     def index(self):
         self._html("<h3>web_console（評測沙盒的 rmf_sim）</h3><p>API：/api/robots、/api/stations、/api/topology、/api/map_info、"
-                   "/api/send_tasks、/api/work_packages/{id}、/api/overpending_tasks/{id}、/api/tuning、WebSocket /api/ws</p>")
+                   "/api/send_tasks、/api/work_packages/{id}、/api/overpending_tasks/{id}、/api/tuning、/api/resources、/api/schedule、"
+                   "WebSocket /api/ws</p>")
 
     def robots(self):
         self._send(200, {"robots": SIM.world.robot_ids()})
@@ -2443,8 +2536,18 @@ class WebConsole(_Api):
     def resources(self):
         self._send(200, SIM.rm.view())
 
+    def schedule(self):
+        """GET /api/schedule（schedule_routes.get_schedule）：替身沒有交通層，是 ScheduleView 四個來源都沒收到時的快照，加上 clock_now
+        （調度系統的時鐘；替身沒有模擬時間，是牆鐘）。"""
+        clock = time.time()
+        sources = (("prediction", "Predictor 優化前", "/fleet_prediction_plans"), ("schedule", "Scheduler 優化後", "/fleet_scheduled_plans"),
+                   ("monitor", "Supervisor 剩餘計畫", "/adapter_input"), ("status", "Supervisor 狀態", "/supervisor_status"))
+        self._send(200, {"now": clock, "supervisor_state": None,
+                         "sources": [{"name": n, "label": label, "topic": topic, "stamp_ms": None, "received_at": None} for n, label, topic in sources],
+                         "same_batch": False, "base_ms": None, "decisions": [], "robots": [], "clock_now": clock})
+
     def resources_command(self):
-        self._send(501, {"detail": "評測沙盒的 rmf_sim 沒有模擬資源監控的人工操作（ack_blocked、clear_offline、clear_sent）"})
+        self._send(501, {"detail": "評測沙盒的 rmf_sim 沒有模擬資源監控的人工操作（ack_blocked、clear_offline）"})
 
     def platform_packages(self):
         self._send(501, {"detail": "評測沙盒的 rmf_sim 沒有模擬平台格式（schema 2.0）的工作包；網頁格式的用 POST /api/send_tasks"})
