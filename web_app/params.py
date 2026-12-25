@@ -3,7 +3,7 @@ GET /api/settings → view()；POST /api/settings {鍵: 值} → update()（跟�
 
 - 出廠預設從 config.FACTORY 來（config.py 讀環境變數的時候記下來的），這裡只寫給人看的：名稱、單位、範圍、一句說明它管什麼。
 - 「連線」那一組從每個領域的讀法檔（*.service.json）來：裡面寫了 env、default、how、label 的都是一個可以調的位址——新的領域放一份讀法檔就會出現。
-- 「啟用的領域」從領域的清單（DOMAIN.md）來：每個領域一顆、「全部」一顆；出廠預設是 DOMAIN.md 的〈預設啟用〉（orchestrator.on_names）——新的領域列進清單就會出現。
+- 「啟用的領域」從領域的清單（DOMAIN.md）來：每個領域一顆、「主 session 自己做」一顆（第八十一次）、「全部」一顆；出廠預設是 DOMAIN.md 的〈預設啟用〉（orchestrator.on_names、own_on）——新的領域列進清單就會出現。
 - 對話用的模型、先想再答、自動接續、啟用的領域改了馬上生效；其他的重新啟動之後才用新的值（POST /api/restart）。"""
 import json
 import os
@@ -12,7 +12,7 @@ import re
 from vision.inference import FACTORY_MODEL as VISION_FACTORY
 from agent_core.common import settings
 from agent_core.common.settings import LOGS_DIRNAME
-from agent_core.common.config import CASES_DIRNAME, DOMAIN_JOBS_DIRNAME, DOMAINS_ALL, EXTRACT_JOBS_DIRNAME, FACTORY, GATE_JOBS_DIRNAME, OLLAMA_DEFAULT
+from agent_core.common.config import CASES_DIRNAME, DOMAIN_JOBS_DIRNAME, DOMAINS_ALL, DOMAINS_OWN, EXTRACT_JOBS_DIRNAME, FACTORY, GATE_JOBS_DIRNAME, OLLAMA_DEFAULT
 from agent_core.common.model_caps import supports_thinking
 from agent_core.execution import composite
 from agent_core.main_session import orchestrator
@@ -88,14 +88,15 @@ def _registry():
 def _on(text, reg=None):
     """設定的字 → 統一的寫法（空的照〈預設啟用〉、全部是 DOMAINS_ALL、其他照清單的順序用逗號接），才比得出改過沒。"""
     reg = reg or _registry()
-    return orchestrator.on_text(reg, orchestrator.on_names(reg, text))
+    return orchestrator.on_text(reg, orchestrator.on_names(reg, text), orchestrator.own_on(reg, text))
 
 
 def _domains():
     """〈啟用的領域〉那一組：[(標題, 一句話, [(鍵, 名稱, domains, {choices}, 說明, 出廠預設)])]。"""
     reg = _registry()
-    choices = [{"name": n, "label": composite.domain_label(d)} for n, d in reg["domains"].items()]
-    helps = ("關掉的領域：AI 照舊看得到它、照樣判斷問的是不是它管的；問到它，程式直接回「沒有啟用」、不交給 AI 去查；網頁打「/」直接叫技能照舊可以用。"
+    choices = [{"name": n, "label": composite.domain_label(d)} for n, d in reg["domains"].items()] + [{"name": DOMAINS_OWN, "label": agent.own_label()}]
+    helps = ("關掉的領域：AI 照舊看得到它、照樣判斷問的是不是它管的；問到它，程式直接回「沒有啟用」、不交給 AI 去查；它的技能誰都不能用（網頁打「/」也不執行），它的名單也不查。"
+             f"「{agent.own_label()}」是主 session 用自己的技能做的（本機的目錄、檔案、表格、指令），關掉時一樣。"
              "出廠預設寫在領域的清單（skills_system/DOMAIN.md 的〈預設啟用〉）；現在先把調度系統做穩，所以只開它。")
     return [("啟用的領域", "按一下打開或關掉，「全部」全部打開；按「儲存變更」馬上生效，不用重新啟動。",
              [(*DOMAINS, {"choices": choices}, helps, _on("", reg))])]
@@ -182,7 +183,7 @@ def _checked(row, value):
         known = [c["name"] for c in opts["choices"]]
         names = known if text == DOMAINS_ALL else [x.strip() for x in text.split(",") if x.strip()]
         wrong = [x for x in names if x not in known]
-        if wrong or not names:
+        if wrong or not [x for x in names if x != DOMAINS_OWN]:
             raise ValueError(f"「{name}」" + (f"沒有 {'、'.join(wrong)} 這個領域（有：{'、'.join(known)}）" if wrong else "至少要開一個"))
     if kind in ("int", "float"):
         try:
@@ -244,6 +245,7 @@ def update(data):
 
 def _said(row, value):
     if row[2] == "domains":
-        names = orchestrator.on_names(_registry(), value)
+        reg = _registry()
+        names = orchestrator.on_names(reg, value) + ([DOMAINS_OWN] if orchestrator.own_on(reg, value) else [])
         return "全部" if value == DOMAINS_ALL else "、".join(c["label"] for c in row[3]["choices"] if c["name"] in names)
     return {"on": "開", "off": "關"}[value] if row[2] == "switch" else (value or row[3]["empty"]) + (f" {row[3]['unit']}" if "unit" in row[3] else "")

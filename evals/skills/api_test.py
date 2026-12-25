@@ -388,7 +388,7 @@ def t_package_names():
 
 def t_rmf_hidden_fields():
     """資源監控的機器人與站點也列查證要用的欄位（第 28 步，框架討論紀錄第 2 節〈查證用的資料地圖（定案）〉：資料地圖寫的欄位，查法要看得到）：
-    暫停派遣與原因、失效判斷與原因、定位不到與最近的點（只在是的時候寫）、站的種類；平常的車那一行不變（假的快照，不連網路）"""
+    暫停派遣與原因、失效判斷與原因、定位不到與最近的點（只在是的時候寫）、站的種類；平常的車那一行不變；電量與充電中（-1 是沒有回報）（假的快照，不連網路）"""
     qc, ac = load("api_query_cmd"), load("_api_common")
     with open(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "rmf.service.json"), encoding="utf-8") as fh:
         spec = json.load(fh)
@@ -408,6 +408,13 @@ def t_rmf_hidden_fields():
     assert "- amr_08：閒著（idle）｜自報 standby｜在線" in out.splitlines(), ("平常的車那一行不變", out)
     out = qc.run_view(ctx, "stations", None, None)
     assert "- p7（id 7）：種類 CHARGING_STATION｜停在這裡的車 amr_07｜要來的車 沒有｜持有使用權的車 沒有｜排隊的工作項 沒有" in out.splitlines(), out
+    # 電量與充電中（新版調度系統的 battery_pct、is_charging；第八十一次電量改讀調度系統）：百分比照寫，-1 是沒有回報
+    robots = ctx.cache[("get", "/api/resources")]["robots"]
+    robots[0].update(is_charging=True, battery_pct=85.0)
+    robots[1].update(is_charging=False, battery_pct=-1.0)
+    out = qc.run_view(ctx, "robots", None, None).splitlines()
+    assert "｜在線｜充電中｜電量（%） 85｜暫停派遣中｜" in next(x for x in out if x.startswith("- amr_07：")) \
+        and "- amr_08：閒著（idle）｜自報 standby｜在線｜電量（%） 沒有回報" in out, out
 
 # ================================================================ 服務與說明檔
 def t_services_and_spec():
@@ -499,11 +506,12 @@ def t_rmf_resources():
         assert "（只看 收料）：機器人 2 筆、站點 1 筆" in first_line(out), out
         assert "## 機器人（2 筆" in out and "- tb1：" in out and "- tb2：" in out and "- tb3：" not in out, out
         # 系統的寫法的意思（說明檔每一段的 note）跟著那一段的結果印出來，寫成「（讀法：…）」（整理成重點時照原文保留，設計筆記 2.140）：
-        # 「在動」也包含還沒出發的、反覆核准又收回是授權沒被接受；robot_state 的路線與下一個點不是停的站、要去的站
+        # 「在動」也包含還沒出發的、反覆核准又收回是授權沒被接受；停的站、要去的站照這裡的位置與目標
         assert "（讀法：「在動或拿著工作項」也包含手上有工作項、還沒出發的" in out and "（讀法：同一個工作項一再 STATION_GRANTED 又 GRANT_DROPPED" in out, out
-        assert "sequence.workstations 是路線（閒著時是空的）、current_state.target_id 是路線上的下一個點" in out, out
-        # 反覆核准又收回的下一步寫出來：聽交握分出沒回還是回 no（s5 有 2 次看到這裡就回報、沒聽，設計筆記 2.142）
-        assert "要知道是根本沒回還是一直回 no，聽 /<機器人>/handshake_states（ROS2_topic_echo）" in out, out
+        assert "停在哪一站、要去哪一站照這裡的位置與目標" in out and "robot_state" not in out, out
+        # 反覆核准又收回：根本沒回還是一直回 no，調度系統分不出（交握只在 ROS 2）——照實說，不叫它改去聽 ROS 2
+        # （只以調度系統得到的為主：使用者第八十次；以前的「聽 handshake_states」見設計筆記 2.142、2.287）
+        assert "根本沒回還是一直回 no，調度系統分不出（交握只在 ROS 2）" in out and "ROS2_topic_echo" not in out and "handshake_states" not in out, out
         out = sim.q("rmf", "robots", "tb9")
         assert_error(out, "沒有跟「tb9」相關的", "相近的", "下一步：確認 id 或名稱")
         assert "裡有。下一步" not in out, out

@@ -224,10 +224,12 @@ REPLY_ARGS_CHARS = 2000
 # 由領域 session 選領域、一次用一個技能做完；同一回合報告沒答到的，主模型可以在 action 再交辦一次。
 DOMAIN_INDEX_NAME = "DOMAIN.md"
 # 啟用哪些領域（網頁「系統參數」的〈啟用的領域〉；框架討論紀錄〈先只開放〉〈先打通〉，待辦 #153）：空的＝照 DOMAIN.md 的〈預設啟用〉（沒有那一節＝全部）、
-# DOMAINS_ALL＝全部、其他是逗號隔開的領域名稱。關掉的領域，主 session 看到的跟全部打開時一樣（清單照列、名單照查），AI 挑了它程式直接回沒有啟用（待辦 #158）；領域 session 不給選；
-# 它的工具照舊不給主 session 直接用；網頁打「/」直接叫照舊可以。預設寫在 DOMAIN.md（內容），不寫在這裡：共用的程式不寫領域的名字。
+# DOMAINS_ALL＝全部、其他是逗號隔開的領域名稱（DOMAINS_OWN＝第一關的「主 session 自己做」與它用的工具：DOMAIN.md 的〈主 session 自己的工具〉；第八十一次）。
+# 關掉的，主 session 看到的跟全部打開時一樣（清單照列），AI 挑了它程式直接回沒有啟用（待辦 #158）；領域 session 不給選；它的工具誰都不能用（網頁打「/」也不執行），
+# 它的名單不查（第八十一次）。預設寫在 DOMAIN.md（內容），不寫在這裡：共用的程式不寫領域的名字。
 DOMAINS_ON = _env("AGENT_DOMAINS_ON", "")
 DOMAINS_ALL = "all"
+DOMAINS_OWN = "own"
 # 第一關（agent_core/main_session/gate.py；框架討論紀錄第 5 節〈role〉，2026-12-19 定的）：主 session 的對話手冊與對話知識拓樸放在 skills_system/<CONVERSATION_DIRNAME>/，
 # 檔名跟領域的一樣（HANDBOOK_NAME、MAP_NAME；待辦 #151）——主 session 不是領域：找每個領域那一份的（knowledge.files）不看這個資料夾；
 # 每一句一筆存在 logs/<GATE_JOBS_DIRNAME>/（挑了什麼、為什麼、載入了什麼、用的版本；

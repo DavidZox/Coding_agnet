@@ -3,7 +3,7 @@
 - 認得的名字（direct_catalog）：skills_system/tools/ 有規格的技能（執行腳本的；在網頁的背景跑的——規格寫了 background）與領域的有骨架的技能
   （skills_system/<領域>/<名稱>.md）。內建的指令（/skills、/model…）由呼叫端先接；名字撞到的由測試擋（evals/chat/selftest.py 的 t_direct）。
   「/」後面要是一個名字（英文字母、數字、底線），後面接空白或中文字（「/track第一單」也算）：「/home/…」這種路徑開頭的一句不算（回 None），
-  照舊交給主對話。
+  照舊交給主對話。關掉的領域（或「主 session 自己做」）的技能認得、不列、不執行（orchestrator.switched_off；第八十一次）。
 - 參數照那個技能自己的規格讀：腳本有 parse_args 的先用它檢查（edg.parse），讀不懂照實說用法（規格〈語法〉的那幾行），不交給 AI 猜；
   有骨架的技能照規格的 parameters（照順序填，或 `--<參數名> <值>`；清單用「、」或「,」分開），值是人自己打的、不核對原文（核對原文是怕 AI 抄錯）。
 - 會改東西的經過同一個確認關卡（guard_check）：回 guard，呼叫端問了人、按了同意再用 approved=True 叫一次。
@@ -100,7 +100,7 @@ class DirectMixin:
                     bg = None
                 out[fname[:-3]] = ("background" if bg else "tool", text)
         reg = self.domain_registry()
-        every = {**reg["domains"], **reg["off"]}         # 「/」是人直接叫的：關掉的領域照舊可以用
+        every = reg["all"]                               # 關掉的領域的也認得：叫了回沒有啟用（run_direct；switched_off）
         for name, domain in reg["skills"].items():
             out.setdefault(name, ("composite", (every[domain], every[domain]["skills"][name])))
         return out
@@ -108,7 +108,7 @@ class DirectMixin:
     def direct_catalog(self):
         """「/」的清單（網頁的選單、/skills）：[{name, kind, group, description, usage}]。腳本與背景的照技能索引的分類與那一行的說明
         （list_skills；索引沒列的接在最後「其他」），有骨架的照領域（「<領域的說法>（有骨架的技能）」、領域 SKILLS.md 那一行的說明）。"""
-        specs = self._direct_specs()
+        specs = {n: v for n, v in self._direct_specs().items() if not self.switched_off(n)}      # 關掉的不列（第八十一次）
         out, seen = [], set()
         for sk in self.list_skills():
             if sk["name"] in specs:
@@ -120,7 +120,7 @@ class DirectMixin:
             if name in seen:
                 continue
             if kind == "composite":
-                domain = {**reg["domains"], **reg["off"]}[reg["skills"][name]]
+                domain = reg["all"][reg["skills"][name]]
                 out.append({"name": name, "kind": kind, "group": f"{composite.domain_label(domain)}（有骨架的技能）",
                             "description": domain["catalog"].get(name, ""), "usage": self._usage(name, kind, spec)})
             else:
@@ -149,7 +149,7 @@ class DirectMixin:
 
     # ---------------------------------------------------------------- 叫一次
     def run_direct(self, text, approved=False, after=None):
-        """「/<名字> <參數>」→ dict：status＝unknown（沒有這個技能）／usage（參數讀不懂）／guard（要確認，沒有執行）／ran（跑了，[ERROR] 也算）／
+        """「/<名字> <參數>」→ dict：status＝unknown（沒有這個技能）／off（關掉的領域或主 session 自己做的，沒有執行）／usage（參數讀不懂）／guard（要確認，沒有執行）／ran（跑了，[ERROR] 也算）／
         need（有骨架的技能要人決定）；text（給人看的）、result_id、result_file、guard、candidates（[{text, fill}]）、events（網頁背景那一段的畫面）、
         job（存的那一筆的編號）。不是這種寫法的回 None。跑了的（ran、need）照樣寫進主對話的紀錄（direct_message）。
         approved：人按了同意（after 是問的那一筆的編號，記在這一筆）。"""
@@ -163,11 +163,14 @@ class DirectMixin:
         specs = self._direct_specs()
         kind, spec = specs.get(name, (None, None))
         job["kind"] = kind
+        off = self.switched_off(name) if kind else None
         if kind is None:
             close = difflib.get_close_matches(name, list(specs), n=5, cutoff=0.6)
             close += [n for n in specs if n not in close and (name.lower() in n.lower() or n.lower() in name.lower())][:5 - len(close)]
             out = {"status": "unknown", "text": f"[ERROR] 沒有 /{name} 這個指令或技能。" + (f"名字接近的：{'、'.join('/' + c for c in close)}。" if close else "")
                                                + "打「/」看可以直接叫的技能（/skills 列出全部）。"}
+        elif off:                                       # 關掉的領域（或主 session 自己做）的技能：誰都不能用，不執行（第八十一次）
+            out = {"status": "off", "text": f"[ERROR] /{name} 是{off}的技能，現在沒有啟用，沒有執行。要用的話到「系統參數」的〈啟用的領域〉打開。"}
         elif kind == "composite":
             out = self._direct_composite(name, spec, rest, job)
         elif kind == "background":

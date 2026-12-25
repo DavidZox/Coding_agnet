@@ -1542,7 +1542,7 @@ def main():
             # 網頁的事件推給畫面（AI 選的也一樣），主對話每一輪接在最後的只有先前的東西的目錄（〈role〉第三版：背景的內容挑了問先前的才載入）；CLI 沒有背景照實說；
             # 有骨架的技能照 parameters 讀（照順序或 --<參數名>），照圖執行、不交給修正的模型，要人決定的列候選、候選附上改好的那一句（規則 1、7）
             import re
-            from agent_core.common.config import DIRECT_HEAD_LINES, DIRECT_JOBS_DIRNAME, TOOL_REDUCED_TAG
+            from agent_core.common.config import DIRECT_HEAD_LINES, DIRECT_JOBS_DIRNAME, DOMAINS_ALL, TOOL_REDUCED_TAG
             from agent_core.main_session import gate
             from agent_core.common import prompt_files
             from agent_core.execution.direct import composite_args, parse_direct
@@ -1755,7 +1755,15 @@ def main():
             assert "確定執行？(y/n): " in asked and "🚫 已拒絕，這個動作沒有執行。" in out and not os.path.exists(os.path.join(tmp, "direct_cli.txt")), out[-800:]
             # 有骨架的技能（領域的；這裡的環境拿掉了領域的清單，放回來測）
             shutil.copy2(os.path.join(PROJECT, "skills_system", "DOMAIN.md"), os.path.join(tmp, "skills_system", "DOMAIN.md"))
+            was_on = agent.domains_on
             try:
+                # 照預設（只開調度系統、主 session 自己做關著）：關著的領域的技能不列、「/」叫了不執行、也不寫進主對話（第八十一次）
+                agent.domains_on = ""
+                assert "py_usage" not in {c["name"] for c in agent.direct_catalog()}
+                waiting, ev, told = direct("/py_usage run_direct agent_core")
+                assert told == [] and not chan(ev, "tool") and chan(ev, "chat", "skill")[0]["text"].startswith("[ERROR] /py_usage 是") \
+                    and "現在沒有啟用，沒有執行" in chan(ev, "chat", "skill")[0]["text"], ev
+                agent.domains_on = DOMAINS_ALL         # 下面測有骨架的技能本身：全部打開
                 catalog = {c["name"]: c for c in agent.direct_catalog()}
                 assert (catalog["py_usage"]["kind"], catalog["py_usage"]["usage"]) == ("composite", ["/py_usage <name> [--path <path>] [--exclude <exclude>]"]) \
                     and catalog["py_usage"]["group"].endswith("（有骨架的技能）") and catalog["track"]["kind"] == "background", catalog["py_usage"]
@@ -1765,8 +1773,7 @@ def main():
                     cli_builtin = set(re.findall(r"""['"]/([a-z_]+)""", f.read()))
                 assert {"skills", "menu", "clear"} <= web_builtin and {"skills", "clear", "guard"} <= cli_builtin, (web_builtin, cli_builtin)
                 assert not set(catalog) & (web_builtin | cli_builtin), set(catalog) & (web_builtin | cli_builtin)
-                reg = agent.domain_registry()          # 沒有啟用的領域「/」照樣叫得到（待辦 #153）：這一項照預設跑，那個領域可能在關著的那邊
-                params = {**reg["domains"], **reg["off"]}["repo_analysis"]["skills"]["cpp_symbol"]["parameters"]
+                params = agent.domain_registry()["domains"]["repo_analysis"]["skills"]["cpp_symbol"]["parameters"]
                 got, err = composite_args(params, "a、b --path x y")
                 assert err is None and {k: (v["value"], v["source"]) for k, v in got.items()} == {
                     "names": (["a", "b"], "user"), "path": ("x", "user"), "exclude": (["y"], "user")}, got
@@ -1790,6 +1797,7 @@ def main():
                     assert name == "cpp_symbol" and err is None and {k: v["value"] for k, v in again.items()} == {
                         "names": ["a", "b"], "path": c["text"], "exclude": ["y"]}, c
             finally:
+                agent.domains_on = was_on
                 os.remove(os.path.join(tmp, "skills_system", "DOMAIN.md"))
             ollama.chat = boom
             ev = []

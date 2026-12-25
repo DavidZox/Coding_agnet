@@ -682,7 +682,7 @@ MAIN_SESSION_LATER = "## Operations"
 
 def domain_words(root=PROJECT):
     """領域的名稱（DOMAIN.md〈領域〉每一行連到的 SKILLS.md 的標題「# <代號>：<標題>」）：代號、標題照「、」「與」拆開的每一段；
-    〈共用的工具〉（每一層都用）在技能索引的那一行寫到的不算（例：找檔案），純英文的普通字不算（例：log；跟 lookup.names 一樣）。"""
+    〈共用的工具〉與它後面的〈主 session 自己的工具〉在技能索引的那一行寫到的不算（例：找檔案），純英文的普通字不算（例：log；跟 lookup.names 一樣）。"""
     def read(rel):
         with open(os.path.join(root, rel), encoding="utf-8") as f:
             return f.read()

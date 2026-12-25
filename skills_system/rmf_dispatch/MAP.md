@@ -2,7 +2,7 @@
 type: Map
 title: 調度系統（fih_rmf_system）的資料地圖
 description: 調度系統有哪些東西、記在哪、欄位的意思、跟誰有關——追蹤與流程卡照它把紀錄串到對象、推來的事件照它查推來之前改了什麼；什麼情況是什麼原因寫在手冊（rmf_dispatch/HANDBOOK.md）
-version: 0.4.5
+version: 0.4.6
 review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b）：docs/specs/nodes/resource_monitor.md 的 RSM-D08（資源監控的快照）、RSM-F34（站點）；docs/specs/overview.md 的事件目錄、SYS-D14（參數）、SYS-D15（地圖與名冊）、SYS-D18～D19（重新啟動）；各 node 的參數表；web_console 的系統參數與自動調度；機器人端導航程式的 GlobalPlanner、TaskAgent；導航拓樸的對法照 f9bd6c614 的 web_console/map_routes.py（/api/topology）、site_map.py（resources）與 resource_monitor/resource_ledger.py（占用）", "kind": "專用", "why": "調度系統的資料長什麼樣是這套系統專用的知識，只寫在這份地圖；讀地圖、照一節查的骨架是通用的", "bound": "fih_rmf_system 的資源監控快照與事件目錄"}
 ---
 
@@ -26,9 +26,9 @@ review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b
 
 ## 車
 - 是什麼：車隊裡的一台機器人：資源監控對它的判斷（在做什麼、有沒有停住、手上的工作）
-- 查法：api_query rmf robots [車]（在做什麼、停滯、手上的工作、位置；被暫停派遣、判失效、定位不到時也列）
+- 查法：api_query rmf robots [車]（在做什麼、停滯、手上的工作、位置、電量；被暫停派遣、判失效、定位不到時也列）
 - 資料：robots
-- 欄位：state 車自己回報的狀態；activity 資源監控分的四類（moving 在走、idle 閒著、working 在站上作業、stalled 停住了）；stall_reason 停住的原因；is_charging 正在充電；item_id、package_id、target_station 手上的工作項、它的工作包、要去的站；held、hold_reason 被暫停派遣與原因（只指平台或操作員按的暫停派遣；電量低時 distribute 不配工作不是這一欄，看事件 DST_BATTERY_HOLD）；fault_state、fault_reason 失效的判斷；unlocated、nearest 定位不到與最近的點
+- 欄位：state 車自己回報的狀態；activity 資源監控分的四類（moving 在走、idle 閒著、working 在站上作業、stalled 停住了）；stall_reason 停住的原因；is_charging 正在充電；battery_pct 電量（百分比，沒有回報是 -1）；item_id、package_id、target_station 手上的工作項、它的工作包、要去的站；held、hold_reason 被暫停派遣與原因（只指平台或操作員按的暫停派遣；電量低時 distribute 不配工作不是這一欄，看事件 DST_BATTERY_HOLD）；fault_state、fault_reason 失效的判斷；unlocated、nearest 定位不到與最近的點
 - 種類：state、activity
 - 關係：item_id → 工作項；target_station → 站
 - 依據：resource_monitor.md RSM-D08 的 robots

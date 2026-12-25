@@ -300,12 +300,14 @@ def goal_why(goal):
     return "；".join(parts) or "沒有寫要做什麼"
 
 
-def now_want(want, off):
-    """只開幾個領域時（off：關掉的領域）這一句該怎樣（待辦 #158）：答案是關掉的領域 → 程式直接回沒有啟用；交給好幾個領域、其中有關掉的 → 交給啟用的那幾個，
-    答案下面寫明另一半沒有查（off）——都關掉也是沒有啟用。其他跟全部打開時一樣。"""
-    if not off:
+def now_want(want, off, own=True):
+    """只開幾個領域時（off：關掉的領域；own：「主 session 自己做」開著嗎）這一句該怎樣（待辦 #158）：答案是關掉的領域 → 程式直接回沒有啟用；交給好幾個領域、其中有關掉的 → 交給啟用的那幾個，
+    答案下面寫明另一半沒有查（off）——都關掉也是沒有啟用；答案是自己做、自己做關著，也是沒有啟用（第八十一次）。其他跟全部打開時一樣。"""
+    if not off and own:
         return want
-    out = {**want, **({"or": now_want(want["or"], off)} if want.get("or") else {})}
+    out = {**want, **({"or": now_want(want["or"], off, own)} if want.get("or") else {})}
+    if want["action"] == "自己做" and not own:
+        return {"action": PROGRAM, "case": OFF, **({"or": out["or"]} if "or" in out else {})}
     doms = [want["domain"]] if want.get("domain") else want.get("domains") or []
     rest = [d for d in doms if d not in off]
     if not doms or rest == doms:
@@ -396,8 +398,13 @@ def place(agent, state, answered, index_name):
         path.unlink(missing_ok=True)
     for said in state.get("memory") or ():
         agent.memory_keep(said, {"rmf_dispatch": [{"key": "tb1", "name": "tb1"}]} if "tb1" in said else {})
-    if state.get("result"):
-        agent.run_tool({"thought": "", "reply": "", "action": {"command": "scripts/ls_cmd.py", "args": "skills_system"}})
+    if state.get("result"):                 # 先前存過的一筆（擺好的，不是這一句做的）：開關照全部打開，主 session 自己做關著時也存得下來
+        from agent_core.common.config import DOMAINS_ALL
+        on, agent.domains_on = agent.domains_on, DOMAINS_ALL
+        try:
+            agent.run_tool({"thought": "", "reply": "", "action": {"command": "scripts/ls_cmd.py", "args": "skills_system"}})
+        finally:
+            agent.domains_on = on
         agent._append_tool_use_index(agent.last_result_id, agent.last_result_file, RESULT_HINT)
     for who, text in state.get("dialog") or []:
         if who == "人":
@@ -474,9 +481,9 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir, asked):
     import ollama
     real = ollama.chat
     agent.set_main_model(model)
-    got, off = [], set(agent.domain_registry()["off"])
+    got, off, own = [], set(agent.domain_registry()["off"]), agent.domain_registry()["own_on"]
     for k, s in asked:
-        want = now_want(s["want"], off)
+        want = now_want(s["want"], off, own)
         for run in range(1, runs + 1):
             answered, ai_calls = [], [0]
             place(agent, s["state"], answered, index_name)

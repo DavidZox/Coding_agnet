@@ -7,7 +7,8 @@
 - 清單（options）：手冊第一關的每一種一行（名稱：是什麼（例：…））；做法是「交辦」的那一種換成每個領域一行（領域開頭的那一句，DOMAIN.md 列的順序）。
   沒有啟用的領域（網頁「系統參數」的〈啟用的領域〉；orchestrator.with_on）照樣一行、字不變（那一行多一個程式看的 off）：AI 看到的跟全部打開時一字不差，問的是哪個領域的事
   由 AI 判，有沒有啟用由程式擋（使用者第七十六次）——只挑了關掉的，程式直接回沒有啟用（OFF：不交給領域 session、不再叫 AI、不進對話）；跟啟用的一起挑的，照啟用的做，
-  答案下面由程式寫明沒有啟用的那一部分沒有查（off_note）；程式自己要交給一個領域時（名單上只有它有、往下查最新的）也先看有沒有啟用，按鈕只列啟用的。
+  答案下面由程式寫明沒有啟用的那一部分沒有查（off_note）；程式自己要交給一個領域時（往下查最新的）也先看有沒有啟用，按鈕只列啟用的；關掉的領域的名單不查。
+  「主 session 自己做」也有開關（orchestrator.own_on；設定的字 DOMAINS_OWN）：關著時那一行一樣照寫、多一個 off（第八十一次）。
   放在主 session 的 system prompt（handbook_block）；動態區只有先前的東西的目錄（drawer_index：拓樸每一節現在幾行，不給內容）。
 - 先查再挑：AI 看到這一句之前程式先查的（名字在各領域現在的名單上是什麼、先前的東西、背景現在在追的）在 lookup.py（檢索）；
   只挑了另一個領域的，答案下面由程式多一個「看 <名字> 現在怎樣」（_gate_side）。
@@ -193,18 +194,19 @@ def yes_no(book, said):
     return True if word in book["yes"] else False if word in book["no"] else None
 
 
-def options(book, domains, kept=True, off=()):
+def options(book, domains, kept=True, off=(), own_off=False):
     """第一關的清單：[{id（"1" 起）, kind（手冊的那一種）, action, domain（領域的那幾行才有）, label（按鈕上的字）, text（給 AI 看的那一行）,
     title（短的名字：那一種的名稱、領域的說法）, why（按鈕的理由：那一種是什麼、那個領域開頭那一句）, look（要看的拓樸的節）, codes（那幾節各自的編號 {編號: 節}）}]。
     domains：[(名稱, 說法, 開頭那一句)]。kept：這一句說到記住的事（_gate_keeps）——沒說到就不列〈記住一件事〉，問先前的也不看「請你記住的」那一節（設計筆記 2.276）。
-    off：關掉的領域的名稱——那幾行照寫、字不變，每一行多一個 off（程式看的：只挑了關掉的，程式直接回沒有啟用；不列成按鈕）。"""
+    off：關掉的領域的名稱——那幾行照寫、字不變，每一行多一個 off（程式看的：只挑了關掉的，程式直接回沒有啟用；不列成按鈕）；own_off：「主 session 自己做」關著，
+    那一行一樣（第八十一次）。"""
     out, hidden = [], () if kept else convmap.kept(book["map"])
     for k in book["kinds"]:
         if k["action"] == TASK:
             out += [{"kind": k["name"], "action": TASK, "domain": name, "label": f"{k['name']}：{label}", "text": f"{k['name']}：{label}——{intro}",
                      "title": label, "why": intro, "look": k["look"], "off": name in off} for name, label, intro in domains]
         elif k["action"] != KEEP or kept:
-            out.append({"kind": k["name"], "action": k["action"], "domain": None, "label": k["name"], "off": False,
+            out.append({"kind": k["name"], "action": k["action"], "domain": None, "label": k["name"], "off": own_off and k["action"] == OWN,
                         "text": f"{k['name']}：{k['what']}" + (f"（例：{k['examples']}）" if k["examples"] else ""),
                         "title": k["name"], "why": k["what"], "look": [s for s in k["look"] if s not in hidden]})
     for n, o in enumerate(out, 1):
@@ -423,8 +425,14 @@ class GateMixin:
         return [(name, composite.domain_label(d), (d["intro"].split("\n") or [""])[0].strip()) for name, d in self.domain_registry()["all"].items()]
 
     def gate_options(self, book):
-        """這一句的清單（options）：每個領域一行（關掉的也列，off 是程式看的）、說到記住的事才有的那一行——system prompt、目錄、挑的、按的都用這一份，編號才對得上。"""
-        return options(book, self.gate_domains(), self._gate_kept, self.domain_registry()["off"])
+        """這一句的清單（options）：每個領域一行（關掉的也列，off 是程式看的；主 session 自己做關著也一樣）、說到記住的事才有的那一行——system prompt、目錄、挑的、按的都用這一份，編號才對得上。"""
+        reg = self.domain_registry()
+        return options(book, self.gate_domains(), self._gate_kept, reg["off"], not reg["own_on"])
+
+    def own_label(self):
+        """「主 session 自己做」那一種的名稱（對話手冊第一關做法是自己做的那一節；開關的按鈕、沒有啟用的那一句都用它）；手冊讀不到時是做法的名稱。"""
+        book, _ = load(self.base_path)
+        return next((k["name"] for k in (book or {}).get("kinds") or [] if k["action"] == OWN), OWN)
 
     def handbook_block(self):
         """主 session 的 system prompt 的對話手冊那一節（清單一行一種；字是固定的，KV cache 照樣命中——只有說到記住的事的那一句，最後多一行）；手冊或拓樸有問題時不寫（這一句照直接回）。"""
@@ -577,11 +585,12 @@ class GateMixin:
         return out
 
     def _off_text(self, part=False):
-        """挑了沒有啟用的領域時給人看的（程式寫的）：哪些沒有啟用、現在啟用的是哪些、去哪裡打開。part：跟啟用的一起挑的（答案下面那一句）。"""
+        """挑了沒有啟用的領域（或主 session 自己做）時給人看的（程式寫的）：哪些沒有啟用、現在啟用的是哪些、去哪裡打開。part：跟啟用的一起挑的（答案下面那一句）。"""
         reg = self.domain_registry()
-        off = "；".join(composite.domain_label(d) for d in reg["off"].values())
-        on = "；".join(composite.domain_label(d) for d in reg["domains"].values()) or "沒有"
-        head = f"這一句也說到沒有啟用的領域（{off}），那一部分沒有查。" if part else f"這一句要用的領域沒有啟用（沒有啟用的：{off}），沒有查、也沒有交給 AI。"
+        own = [self.own_label()]
+        off = "；".join([composite.domain_label(d) for d in reg["off"].values()] + ([] if reg["own_on"] else own))
+        on = "；".join([composite.domain_label(d) for d in reg["domains"].values()] + (own if reg["own_on"] else [])) or "沒有"
+        head = f"這一句也說到沒有啟用的（{off}），那一部分沒有查。" if part else f"這一句要用的沒有啟用（沒有啟用的：{off}），沒有查、也沒有交給 AI。"
         return head + f"現在啟用的：{on}；要打開，到「系統參數」的〈啟用的領域〉。"
 
     def off_note(self):
@@ -694,15 +703,11 @@ class GateMixin:
         """要列按鈕問人之前（不清楚、對不到、先前的沒寫到、兩種都像）都先經過這裡（〈先查再問〉）：各領域的名單上有人說的名字——只有一個領域有，直接交給它
         （跟人按了那顆按鈕走同一條：主 session 寫要做什麼、核對名字）；好幾個領域都有，只列那幾個。兩種都像的只看挑的那兩種：其中一個領域有就是它，
         要做什麼用這一次回覆寫的。都沒有的照舊列按鈕，問的那一句照實寫（_roster_ask）。不列按鈕的照原來的 → (決定, 用的那一次回覆)。
-        關掉的領域不交、不列：名字只在關掉的領域的名單上，程式直接回沒有啟用（OFF）；啟用的也有，照啟用的做、答案下面寫明另一半沒有查。"""
+        關掉的領域的名單不查（_gate_roster；第八十一次）：對到的都是啟用的領域。"""
         if decision["action"] != BUTTONS:
             return decision, got
         seen, several = self._gate_roster(job, said), decision["case"] == SEVERAL
         found = [o for o in (decision["picked"] if several else opts) if o["domain"] in seen["hits"]]
-        off = [o for o in found if o["off"]]
-        if off and len(off) == len(found):
-            return {"action": OFF, "case": OFF, "picked": off, "buttons": [], "then": None}, {**got, "reason": self._roster_text(seen["hits"])}
-        found, decision = [o for o in found if not o["off"]], {**decision, "off": True} if off else decision
         if not found:
             return (decision if several else {**decision, "ask": self._roster_ask(said, current, seen)}), got
         if len(found) == 1 and decision["case"] is None and job.get("kept") and not job["barred"]:       # 話裡有要記住的字、不是在問，AI 又說不清楚：要記著還是要查，只有人知道
@@ -710,7 +715,7 @@ class GateMixin:
         if len(found) > 1:
             return {**decision, "case": KNOWN, "buttons": found}, got
         text = self._roster_text(seen["hits"])
-        known = {"action": TASK, "case": KNOWN, "picked": found, "buttons": [], "then": None, **({"off": True} if off else {})}
+        known = {"action": TASK, "case": KNOWN, "picked": found, "buttons": [], "then": None}
         return (known if several else {**known, "goal": self._gate_goal_ask(job, found[0], extra, said, current, known=text)}), {**got, "reason": text}
 
     def _gate_back(self, job, opts, extra, said, current, decision, got):

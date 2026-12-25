@@ -1,13 +1,15 @@
 """主 session 這一側的交辦（2026-11-23 框架，docs/框架討論紀錄.md）：SkillAgent 的 mixin。
 
 1. **領域**（skills_system/DOMAIN.md）：〈領域〉每個領域一行，連到它的 SKILLS.md（說明、不包含什麼、〈做法〉、有骨架的技能、工具）；
-   〈共用的工具〉主 session 與領域 session 都直接用（回顧存檔；列目錄、找檔案：只看有什麼、在哪裡）。
+   〈共用的工具〉主 session 與領域 session 都直接用（回顧存檔）；〈主 session 自己的工具〉是第一關「主 session 自己做」用的（本機的目錄、檔案、表格、指令），
+   跟著開關（DOMAINS_OWN）——其他的工具都只歸一個領域（第八十一次：一個工具一個主人，開關的規則就一條）。
    主 session 的 system prompt 多一節「交辦」（domain_block）：怎麼交辦，與每個領域一行（標題、說明的第一句），讓主模型知道哪些事要交辦。
-   領域的工具（共用的以外）從主 session 的技能索引拿掉（skills_index_text），主模型直接叫的時候程式擋下來（domain_gate；有骨架的技能的
+   領域的工具（共用的與主 session 自己的以外）從主 session 的技能索引拿掉（skills_index_text），主模型直接叫的時候程式擋下來（domain_gate；有骨架的技能的
    名稱也擋）；領域 session 裡只能用它選的領域的工具與共用的工具（agent._sub_allowed）。規格有問題的領域不列、它的工具也不擋，問題放進通知。
    啟用的領域（with_on；設定 AGENT_DOMAINS_ON，空的照 DOMAIN.md 的〈預設啟用〉）：主 session 看到的（角色那一句、交辦一節、第一關的清單、先查的名單）照全部的領域寫（all），
    跟全部打開時一字不差——問的是哪個領域的事由 AI 判，有沒有啟用由程式擋（gate.py：挑了關掉的，程式直接回沒有啟用；使用者第七十六次）；領域 session 只看啟用的（domains）；
-   關掉的另外放（off），它的工具照舊擋（hidden、skills 涵蓋全部），主模型叫了回「沒有啟用」（tool_off）。
+   關掉的另外放（off），它的工具照舊擋（hidden、skills 涵蓋全部），主模型叫了回「沒有啟用」（tool_off）；「主 session 自己做」關掉時（own_on），
+   主 session 自己的工具也一樣（own_off）。關掉的誰都不能用：網頁打「/」也不執行（switched_off；第八十一次）。
 2. **交辦**（run_task，F1）：主模型在 action 填 {"task": {"goal", "background", "constraints", "items"}}——子目標、使用者說明的背景、要求的
    限制與要回答的項目，不指定領域；每一筆 {quote}：一字不改地抄使用者的原話（這段對話裡使用者說過的任何一則，_user_words；框架討論紀錄
    第 6 輪的 B、第 27 輪：關鍵資訊由程式原樣帶著走，領域 session 照原話判斷項目的意思；背景與限制是第 32 輪的 U1，只用來理解）。
@@ -34,12 +36,13 @@ from ..execution import composite
 from ..domain_session import domain_session
 from ..common import prompt_files
 from ..common.protocol import answers_text, no_answer, parse_agent_reply
-from ..common.config import DOMAIN_INDEX_NAME, DOMAIN_ITEM_TRIES, DOMAIN_ITEMS_MAX, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESULT_HEAD, DOMAINS_ALL
+from ..common.config import DOMAIN_INDEX_NAME, DOMAIN_ITEM_TRIES, DOMAIN_ITEMS_MAX, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESULT_HEAD, DOMAINS_ALL, DOMAINS_OWN
 
 _ENTRY = re.compile(r"^- \[([A-Za-z0-9_]+)\]\(([^)]+)\)")
 _INDEX_LINE = re.compile(r"^- \[([A-Za-z0-9_]+)\]\(tools/[^)]+\)")
 _YES = ("y", "yes", "是", "好", "同意", "可以", "1")
 ON_SECTION = "預設啟用"          # DOMAIN.md 的那一節：網頁沒改過時啟用的領域（with_on）
+OWN_SECTION = "主 session 自己的工具"    # DOMAIN.md 的那一節：第一關「主 session 自己做」用的工具（跟著開關 DOMAINS_OWN）
 
 
 def _d(key, /, **fields):
@@ -137,11 +140,11 @@ def _spans(text, quotes):
 
 
 def load_registry(base_path, tools_dir):
-    """DOMAIN.md → {"domains": {名稱: composite.load_domain 的結果}, "shared": [工具], "hidden": {工具: 領域}, "skills": {有骨架的技能: 領域},
-    "problems": [...], "ask_problems": [...], "default_on": 〈預設啟用〉的領域（沒有那一節是 None＝全部）, "on_problems": 〈預設啟用〉寫了〈領域〉裡沒有的名字
-    （那幾行不算）}。沒有 DOMAIN.md＝沒有領域（主對話照舊）；
+    """DOMAIN.md → {"domains": {名稱: composite.load_domain 的結果}, "shared": [工具], "own": [主 session 自己的工具], "hidden": {工具: 領域}, "skills": {有骨架的技能: 領域},
+    "problems": [...], "ask_problems": [...], "default_on": 〈預設啟用〉的領域（沒有那一節是 None＝全部；DOMAINS_OWN 是主 session 自己做）, "on_problems": 〈預設啟用〉寫了〈領域〉裡沒有的名字
+    （那幾行不算）}。hidden 是領域的工具裡不是共用的、也不是主 session 自己的：主 session 不直接用。沒有 DOMAIN.md＝沒有領域（主對話照舊）；
     規格有問題的領域不列，它的工具也不擋；手冊「人問的事」寫錯的（ask_problems）領域照列、那幾句照沒有手冊的方式做。"""
-    out = {"domains": {}, "shared": [], "hidden": {}, "skills": {}, "problems": [], "ask_problems": [], "default_on": None, "on_problems": []}
+    out = {"domains": {}, "shared": [], "own": [], "hidden": {}, "skills": {}, "problems": [], "ask_problems": [], "default_on": None, "on_problems": []}
     try:
         with open(os.path.join(base_path, DOMAIN_INDEX_NAME), encoding="utf-8") as f:
             lines = f.read().split("\n")
@@ -153,9 +156,9 @@ def load_registry(base_path, tools_dir):
             section = ln[3:].strip()
             if section == ON_SECTION:
                 out["default_on"] = []
-        elif (m := _ENTRY.match(ln)) and section in ("領域", "共用的工具", ON_SECTION):
-            {"領域": names, "共用的工具": out["shared"], ON_SECTION: out["default_on"]}[section].append(m.group(1))
-    out["on_problems"] = [n for n in out["default_on"] or [] if n not in names]
+        elif (m := _ENTRY.match(ln)) and section in ("領域", "共用的工具", OWN_SECTION, ON_SECTION):
+            {"領域": names, "共用的工具": out["shared"], OWN_SECTION: out["own"], ON_SECTION: out["default_on"]}[section].append(m.group(1))
+    out["on_problems"] = [n for n in out["default_on"] or [] if n not in names and n != DOMAINS_OWN]
     for name in names:
         d = composite.load_domain(base_path, tools_dir, name)
         if d["problems"]:
@@ -164,34 +167,45 @@ def load_registry(base_path, tools_dir):
         out["domains"][name] = d
         out["ask_problems"] += d["ask_problems"]
         for t in d["tools"]:
-            if t not in out["shared"]:
+            if t not in out["shared"] and t not in out["own"]:
                 out["hidden"].setdefault(t, name)
         for sk in d["skills"]:
             out["skills"].setdefault(sk, name)
     return out
 
 
-def on_names(reg, on):
-    """啟用的領域的名稱（DOMAIN.md 的順序）。on：設定 AGENT_DOMAINS_ON 的字——空的照〈預設啟用〉（沒有那一節＝全部）、DOMAINS_ALL 是全部、
-    其他是逗號隔開的名稱（不在清單上的不算）。"""
+def _picked(reg, on):
+    """設定 AGENT_DOMAINS_ON 的字 → 打開的名稱（set）；全部打開是 None。空的照〈預設啟用〉（沒有那一節＝全部）、DOMAINS_ALL 是全部、其他是逗號隔開的名稱。"""
     on = (on or "").strip()
     if on == DOMAINS_ALL or not on and reg["default_on"] is None:
-        return list(reg["domains"])
-    picked = set(reg["default_on"]) if not on else {x.strip() for x in on.split(",")}
-    return [n for n in reg["domains"] if n in picked]
+        return None
+    return set(reg["default_on"]) if not on else {x.strip() for x in on.split(",")}
 
 
-def on_text(reg, names):
-    """存進設定的寫法：全部是 DOMAINS_ALL，其他照 DOMAIN.md 的順序用逗號接（網頁的〈啟用的領域〉比對、存的都用這個）。"""
+def on_names(reg, on):
+    """啟用的領域的名稱（DOMAIN.md 的順序；不在清單上的不算）。"""
+    picked = _picked(reg, on)
+    return [n for n in reg["domains"] if picked is None or n in picked]
+
+
+def own_on(reg, on):
+    """第一關的「主 session 自己做」與它用的工具（〈主 session 自己的工具〉）有沒有打開：設定的字有 DOMAINS_OWN，或全部打開。"""
+    picked = _picked(reg, on)
+    return picked is None or DOMAINS_OWN in picked
+
+
+def on_text(reg, names, own):
+    """存進設定的寫法：全部（領域都開、主 session 自己做也開）是 DOMAINS_ALL，其他照 DOMAIN.md 的順序用逗號接、主 session 自己做在最後（網頁的〈啟用的領域〉比對、存的都用這個）。"""
     names = [n for n in reg["domains"] if n in set(names)]
-    return DOMAINS_ALL if names == list(reg["domains"]) else ",".join(names)
+    return DOMAINS_ALL if names == list(reg["domains"]) and own else ",".join(names + ([DOMAINS_OWN] if own else []))
 
 
 def with_on(reg, on):
     """load_registry 的結果照設定分開：domains 只留啟用的，off 是關掉的，all 是全部（主 session 看到的照它寫）——都照 DOMAIN.md 的順序；hidden、skills 照舊涵蓋全部
-    （關掉的工具也不給主 session 直接用）。"""
+    （關掉的工具也不給主 session 直接用）；own_on：主 session 自己做有沒有打開。"""
     names = set(on_names(reg, on))
-    return {**reg, "domains": {n: d for n, d in reg["domains"].items() if n in names}, "off": {n: d for n, d in reg["domains"].items() if n not in names}, "all": reg["domains"]}
+    return {**reg, "domains": {n: d for n, d in reg["domains"].items() if n in names}, "off": {n: d for n, d in reg["domains"].items() if n not in names}, "all": reg["domains"],
+            "own_on": own_on(reg, on)}
 
 
 def _quote(rows, ref):
@@ -324,6 +338,8 @@ class DomainMixin:
             return "[ERROR] " + prompt_files.load("domain/session.md", "not_my_tool", tool=skill or name, tools="、".join(sorted(allowed["tools"])))
         if off:                                           # 關掉的領域的名稱、技能、工具：照實說沒有啟用，不交辦
             return "[ERROR] " + _d("tool_off", tool=skill or name, domain=composite.domain_label(reg["off"][off]))
+        if skill in reg["own"] and not reg["own_on"]:     # 主 session 自己做關著：它用的工具也不用（第八十一次）
+            return "[ERROR] " + _d("own_off", tool=skill, name=self.own_label())
         if skill is None and name in reg["domains"]:      # 主 session 把領域的名稱當技能叫（e4b；設計筆記 2.64）：寫明要交辦
             return "[ERROR] " + _d("domain_named", name=name)
         if composite_of:
@@ -331,6 +347,18 @@ class DomainMixin:
         if skill not in reg["hidden"]:
             return None
         return "[ERROR] " + _d("tool_blocked", tool=skill, domain=composite.domain_label(reg["domains"][reg["hidden"][skill]]))
+
+    def switched_off(self, name):
+        """這個技能（腳本、背景或有骨架的；人在網頁打「/」直接叫的、「/」的清單）現在關著嗎 → 關掉的那幾個的說法（領域、主 session 自己做；用「、」接）；
+        開著、共用的、不歸誰的回 None。歸好幾個的（列目錄、找檔案：主 session 自己的，也在找檔案的領域的清單上）有一個開著就能用（第八十一次：關掉的誰都不能用）。"""
+        reg = self.domain_registry()
+        if name in reg["shared"]:
+            return None
+        owners = [n for n, d in reg["all"].items() if name in d["tools"] or name in d["skills"]]
+        own = name in reg["own"]
+        if not owners and not own or any(n in reg["domains"] for n in owners) or own and reg["own_on"]:
+            return None
+        return "、".join([composite.domain_label(reg["all"][n]) for n in owners] + ([self.own_label()] if own else []))
 
     # ---------------------------------------------------------------- 交辦
     def run_task(self, action):

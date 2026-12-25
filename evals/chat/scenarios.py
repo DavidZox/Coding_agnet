@@ -226,7 +226,7 @@ RMF_DATA = {
         "available": True, "age_sec": 0.4, "stamp": _RMF_T, "areas": [], "events": [],
         "occupancies": [{"robot_id": "tb1", "resource_id": "72->15", "basis": "on_edge", "since": _RMF_T - 8}],
         "robots": [{"robot_id": "tb1", "seen": True, "online": True, "state": "running", "activity": "moving", "item_id": _S1_ITEM,
-                    "item_stage": "confirmed", "target_station": "15", "package_id": _S1}],
+                    "item_stage": "confirmed", "target_station": "15", "package_id": _S1, "is_charging": False, "battery_pct": 81.2}],   # 電量跟 ROS 2 那一份同一個數（新版調度系統才有；第八十一次）
         "stations": [{"station_id": "15", "occupants": [], "users": ["tb1"], "granted": [_S1_ITEM], "queue": []},
                      {"station_id": "8", "occupants": [], "users": [], "granted": [], "queue": [_S2_ITEM]}]
         + [{"station_id": k, "occupants": [], "users": [], "granted": [], "queue": [], "capacity": 1} for k in _EMPTY],

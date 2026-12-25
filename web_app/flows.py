@@ -45,6 +45,12 @@ def current_mode_label():
     return "manual"
 
 
+def switches(on):
+    """上面那一排的〈啟用的領域〉：開著（on）或關著的那幾個的說法，照 DOMAIN.md 的順序，「主 session 自己做」在最後（orchestrator.with_on 的 own_on）。"""
+    reg = agent.domain_registry()
+    return [composite.domain_label(d) for d in reg["domains" if on else "off"].values()] + ([agent.own_label()] if reg["own_on"] == on else [])
+
+
 def build_stats():
     
     # ROS 2 Workspace 狀態：從 SkillAgent 讀取，不在 Web Console 另外維護。
@@ -90,8 +96,8 @@ def build_stats():
         "vision_model": VISION_MODEL,
         "main_model": agent.model,             # 🧠 主對話的模型與 thinking（「🧠 模型」設定、/model、/think）
         "main_think": bool(agent.main_think),
-        "domains_on": [composite.domain_label(d) for d in agent.domain_registry()["domains"].values()],     # 啟用的領域（上面那一排）
-        "domains_off": [composite.domain_label(d) for d in agent.domain_registry()["off"].values()],
+        "domains_on": switches(True),           # 啟用的領域（上面那一排；主 session 自己做也算一個）
+        "domains_off": switches(False),
         "summary_model": agent.summary_model,
         "parallel_cal": state["parallel_cal"],
         "compressing": agent.compression_in_progress(),

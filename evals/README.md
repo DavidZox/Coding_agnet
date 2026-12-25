@@ -28,7 +28,7 @@ $PY evals/chat/selftest.py && $PY evals/gate/selftest.py && $PY evals/chat/extra
 $PY evals/skills/selftest.py               # 技能腳本（需要容器的情境沒有沙盒就略過）；只跑某幾組：selftest.py fs containers api
 ```
 
-**啟用的領域**（待辦 #153）：平常只開 `skills_system/DOMAIN.md`〈預設啟用〉寫的領域。第一關、交辦與領域 session 的自我測試開頭設 `AGENT_DOMAINS_ON=all`（測的是通用做法），只有第一關的 t_domains_on 測預設；真模型評測（`chat/`、`ops/`、`repo/`、`gate/run.py`）沒有設就全部打開（基準是全部打開量的），要量只開幾個的跑之前設 `AGENT_DOMAINS_ON=<名稱>,<名稱>`，或情境的 state 寫 `domains_on`。只開幾個時評測照開關判（待辦 #158）：答案是關掉的領域 → 要程式回「沒有啟用」；要交給好幾個、其中有關掉的 → 交給開著的那幾個、答案下面要寫明另一半沒查（第一關 `gate/run.py` 的 now_want、主對話與錨點 `chat/worker.py` 的 evaluate）。
+**啟用的領域**（待辦 #153）：平常只開 `skills_system/DOMAIN.md`〈預設啟用〉寫的領域。第一關、交辦與領域 session 的自我測試開頭設 `AGENT_DOMAINS_ON=all`（測的是通用做法），只有第一關的 t_domains_on 測預設；真模型評測（`chat/`、`ops/`、`repo/`、`gate/run.py`）沒有設就全部打開（基準是全部打開量的），要量只開幾個的跑之前設 `AGENT_DOMAINS_ON=<名稱>,<名稱>`，或情境的 state 寫 `domains_on`；「主 session 自己做」也是一個開關（`own`，「全部」包含它、預設不開；設計筆記 2.287）。只開幾個時評測照開關判（待辦 #158）：答案是關掉的領域 → 要程式回「沒有啟用」；要交給好幾個、其中有關掉的 → 交給開著的那幾個、答案下面要寫明另一半沒查；答案是自己做、own 沒開 → 要程式回「沒有啟用」（第一關 `gate/run.py` 的 now_want、主對話與錨點 `chat/worker.py` 的 evaluate）。
 
 ## 主對話（`chat/`）
 
@@ -388,7 +388,7 @@ python3 evals/integrity/selftest.py   # 離線（幾秒）
 還有一項（2026-12-20，框架討論紀錄〈role〉拆乾淨）：**主 session 自己的字沒有領域的名稱**（`t_main_session_words`）——主 session 管對話與存檔回想，
 只屬於一個領域的事放那個領域。掃 `prompts/AGENT.md`、`prompts/harness/system_prompt.md`、`prompts/harness/gate.md`、`prompts/harness/state_tail.md`
 給主 session 的那幾則（header、main_state、objective、drawers、recall_open）、對話手冊與對話知識拓樸；名稱從每個領域 `SKILLS.md` 的標題
-「# <代號>：<標題>」自動取（代號、標題照「、」「與」拆開的每一段），共用的工具（找檔案…）與純英文字母的字（log）不算。`AGENT.md` 的〈Operations〉
+「# <代號>：<標題>」自動取（代號、標題照「、」「與」拆開的每一段），共用的工具與主 session 自己的工具（找檔案…）與純英文字母的字（log）不算。`AGENT.md` 的〈Operations〉
 一節還沒整理（待辦 #101），先不掃。
 
 ## 提煉（`extract/`）

@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 SOURCE = os.path.join(HERE, "system_reference.xlsx")
 TOPOLOGY = os.path.join(HERE, "fields.json")
-TARGET = os.path.join(PROJECT, "skills_system", "maps", "rmf_dispatch_dictionary.json")
+TARGET = os.path.join(PROJECT, "skills_system", "rmf_dispatch", "dictionary.json")
 
 # 收的表：(表名, 字典的鍵, 當鍵的那一欄（None：每一列照順序放進清單）, ((欄名的開頭, 字典裡的名稱), …), 下一段表的第一格)
 TABLES = (

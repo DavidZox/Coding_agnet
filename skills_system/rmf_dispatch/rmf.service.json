@@ -8,8 +8,8 @@
   "poll_sec": 1.0,
   "streams": {"/api/ws": "即時畫面：每 0.5 秒一幀（工作包、distribute 的佇列、distribute 看到的機器人、事件）"},
   "notes": [
-    "電量與充電不在這個服務：看 /<機器人>/robot_state 的 current_state.battery_level（0～1）與 is_charging（ROS2_topic_echo；機器人 id 裡的 - . : 在 topic 名稱換成 _）",
-    "機器人回的交握不在這個服務：/<機器人>/handshake_states（ROS2_topic_echo）",
+    "電量與充電中在 robots 查法（資源監控的每台車；電量是百分比，沒有回報是 -1）",
+    "機器人回的交握不在這個服務（只在 ROS 2）：調度系統沒有提供，照實說",
     "這個技能只讀：派工、取消、手動交握不提供，使用者要做就請他在調度系統的網頁操作"
   ],
   "events_db": {
@@ -48,7 +48,7 @@
     "resources": {"label": "資源監控", "desc": "資源監控的判斷一次看：機器人、站點、交通管制區、最近的事件（帶機器人或站只看相關的）",
                   "sections": ["robots", "stations", "zones", "events"]},
     "robots": {
-      "label": "機器人", "desc": "每台在做什麼、有沒有停滯與原因、手上的工作項到哪一步與目標站、停在哪個點、暫停派遣、失效判斷、定位不到（資源監控的判斷）",
+      "label": "機器人", "desc": "每台在做什麼、有沒有停滯與原因、手上的工作項到哪一步與目標站、停在哪個點、電量與充電中、暫停派遣、失效判斷、定位不到（資源監控的判斷）",
       "get": "/api/resources", "age": "age_sec", "stamp": "stamp",
       "ready": {"field": "available", "stop": true,
                 "text": "資源監控還沒有資料（web_console 啟動之後還沒收到 resource_monitor 的狀態）。下一步：稍等幾秒再看；一直沒有就請使用者確認 resource_monitor 節點有在跑"},
@@ -75,6 +75,7 @@
         {"path": "occupancy.since", "label": "到那裡", "ago": true},
         {"path": "waiting", "label": "在等待位停著"},
         {"path": "is_charging", "label": "充電中"},
+        {"path": "battery_pct", "label": "電量（%）", "codes": {"-1.0": "沒有回報", "-1": "沒有回報"}},
         {"path": "reserved_for", "label": "保留給工作包"},
         {"path": "held", "label": "暫停派遣中"},
         {"path": "hold_reason", "label": "暫停的原因", "if": "held"},
@@ -86,7 +87,7 @@
       "count": "activity",
       "match": ["robot_id", "target_station", "occupancy.resource_id"],
       "state": ["activity", "stall_reason", "blocked", "online", "state", "item_id", "item_stage", "target_station", "occupancy.resource_id", "occupancy.basis"],
-      "note": "「在動或拿著工作項」也包含手上有工作項、還沒出發的（自報 standby，滿停滯的秒數才改成停滯，預設 30 秒）：真的在走看自報 running 與位置的依據。電量不在這裡：/<機器人>/robot_state 的 current_state.battery_level（ROS2_topic_echo）；那則訊息的 sequence.workstations 是路線（閒著時是空的）、current_state.target_id 是路線上的下一個點，停在哪一站、要去哪一站照這裡的位置與目標"
+      "note": "「在動或拿著工作項」也包含手上有工作項、還沒出發的（自報 standby，滿停滯的秒數才改成停滯，預設 30 秒）：真的在走看自報 running 與位置的依據；停在哪一站、要去哪一站照這裡的位置與目標"
     },
     "stations": {
       "label": "站點", "desc": "有車停著、要來、持有使用權或排隊的站：站的種類、停著誰、誰要來、誰持有使用權、排隊第幾位與配到的車（資源監控）",
@@ -131,7 +132,7 @@
         {"path": "detail"}
       ],
       "match": ["robot_id", "robots", "resource_id"],
-      "note": "同一個工作項一再 STATION_GRANTED 又 GRANT_DROPPED（expired：工作項還在、不再持有那一站，例如授權逾時退回佇列），是授權一直沒被接受（即時畫面的事件會寫授權逾時）：要知道是根本沒回還是一直回 no，聽 /<機器人>/handshake_states（ROS2_topic_echo）"
+      "note": "同一個工作項一再 STATION_GRANTED 又 GRANT_DROPPED（expired：工作項還在、不再持有那一站，例如授權逾時退回佇列），是授權一直沒被接受（即時畫面的事件會寫授權逾時）：根本沒回還是一直回 no，調度系統分不出（交握只在 ROS 2）"
     },
     "snapshot": {"label": "即時畫面", "desc": "一幀即時畫面一次看：工作包、distribute 的佇列、distribute 看到的機器人、事件（帶工作包、工作項或機器人只看相關的）",
                  "sections": ["packages", "queue", "fleet", "log"]},
@@ -205,14 +206,14 @@
         {"path": "reserved_for", "label": "保留給工作包"}
       ],
       "count": "status", "match": ["_key", "last_task_id^"], "state": ["status", "state", "real_state", "last_task_id"],
-      "note": "電量不在這裡：/<機器人>/robot_state 的 current_state.battery_level（ROS2_topic_echo）；那則訊息的 sequence.workstations 是路線（閒著時是空的）、current_state.target_id 是路線上的下一個點（這裡的下一個點）；停在哪一站、要去哪一站看 robots 查法的位置與目標"
+      "note": "電量、停在哪一站、要去哪一站看 robots 查法（電量、位置與目標）"
     },
     "log": {
       "label": "即時畫面的事件", "desc": "即時畫面裡 orchestrtor 與 distribute 最近的事件（文字，每個來源最後 6 則）",
       "stream": "/api/ws", "rows": ["orchestrtor.events", "events"], "tail": 6, "events": true,
       "fields": [{"path": "_in", "codes": {"orchestrtor.events": "orchestrtor", "events": "distribute"}}, {"path": "_value"}],
       "match": ["_value~"],
-      "note": "授權逾時（某台 未回應）：時限內這台沒有接受這一筆的授權——沒回 yes 都算，一直回 no 也是；要知道是根本沒回還是回了 no，聽 /<機器人>/handshake_states（ROS2_topic_echo）"
+      "note": "授權逾時（某台 未回應）：時限內這台沒有接受這一筆的授權——沒回 yes 都算，一直回 no 也是；根本沒回還是回了 no，調度系統分不出（交握只在 ROS 2）"
     }
   }
 }

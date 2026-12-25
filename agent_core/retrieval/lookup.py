@@ -1,6 +1,6 @@
 """先查（檢索；從 gate.py 拆出來的：框架討論紀錄〈系統框架〉）：AI 看到人說的這一句之前，程式先查的那幾樣——都是程式，不叫 AI；
 查到的給第一關（gate.py）挑、交辦時一起交給領域 session。
-- 先查再挑（_gate_look；框架討論紀錄〈先查〉）：AI 看到這一句之前，程式先查這一句裡的名字在各領域現在的名單上是什麼（_gate_roster、roster.py）。先前的東西裡
+- 先查再挑（_gate_look；框架討論紀錄〈先查〉）：AI 看到這一句之前，程式先查這一句裡的名字在啟用的領域現在的名單上是什麼（_gate_roster、roster.py；關掉的不查）。先前的東西裡
   沒有的，另外一則接在人說的那一句後面，一個名字一行，只說那是什麼、不寫它的狀態（那是答案，要去查）——原話一字不改、排在前面。沒有名字、名單上沒有、先前的
   東西裡已經有的，什麼都不寫（AI 看到的字跟沒查一樣）。等滿了還讀不到的，接下來幾秒的話不再等。
   關掉的領域也照查（domain_registry 的 all；使用者第七十六次）：AI 看到的跟全部打開時一字不差，有沒有啟用由第一關的程式擋（gate.py）。
@@ -175,13 +175,13 @@ class LookupMixin:
         return {n: [w for w in composite.thing_words(d) if "".join(w.split()).casefold() in flat] for n, d in self.domain_registry()["all"].items()}
 
     def _gate_roster(self, job, said):
-        """各領域的名單上有沒有這一句說的名字（roster.py；一句只查一次，記在 job 的 roster）→ {hits: {領域: [{name, what, state}]}, gone: {領域: 清單就是全部的、
+        """啟用的領域的名單上有沒有這一句說的名字（roster.py；一句只查一次，記在 job 的 roster；關掉的領域的名單不查——它的技能誰都不能用，第八十一次）→ {hits: {領域: [{name, what, state}]}, gone: {領域: 清單就是全部的、
         說到那種東西卻沒有這個名字的（roster.gone）}, have: {領域: 現在有哪些}, problems: {領域: 讀不到的原因}, ms}。沒有領域寫名單、都讀不到時 hits 是空的。等滿了
         （ROSTER_WAIT_SEC）還讀不到的，接下來 ROSTER_RETRY_SEC 秒的話不再等它。讀到的名單留到下一句（_gate_listed：{領域: 一段字 → 對到的}）：交辦的 goal 補出來的名字
         再對一次（_gate_names）。"""
         if "roster" not in job:
             t0, out, self._gate_listed = time.time(), {"hits": {}, "gone": {}, "have": {}, "problems": {}}, {}
-            reg = self.domain_registry()["all"]
+            reg = self.domain_registry()["domains"]
             for name, d in reg.items():
                 parts, bad = walker.setup(self.base_path, d["roster"]) if d["roster"] else (None, [])
                 until, why = self._roster_quiet.get(name, (0, ""))

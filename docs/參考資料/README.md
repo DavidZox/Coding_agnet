@@ -1,6 +1,6 @@
 # 參考資料：業界的做法與論文
 
-> 我們討論時查過的業界資料與論文（2026-10-23～12-24，160 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
+> 我們討論時查過的業界資料與論文（2026-10-23～12-25，164 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
 > 照它產生，不要手改。簡報 `docs/harness說明/harness系統說明.pptx` 的「業界對照」與最後的〈參考資料〉讀同一份；每一次查了什麼在
 > `搜尋紀錄.md`（`extract_web.py` 從對話紀錄抽出來的）。
 > 摘要照查的那天讀到的寫（搜尋結果與網頁），細節以原文為準；廠商的部落格多半是行銷、沒有獨立驗證；查的時候只用一般的字，沒有放專案的內容。
@@ -13,6 +13,7 @@
 
 | 我們的哪一塊 | 一句話 | 簡報 | 資料 |
 |---|---|---|---|
+| [邊界：開關與四道圍欄](#guardrails) | 一樣：業界的圍欄裝在三個地方——進來的話、工具（範圍給最少、會改東西的要人核准）、最後的回答——我們的開關、第一關、確認關卡、核對都對得上。不一樣：業界常另叫一個判斷的模型；我們只叫一次 AI、由程式限制它能選的，比較省、適合小模型。之後只在量到錯的時候才動。 | 白話版〈邊界〉之後 | [R163](#R163)、[R161](#R161)、[R162](#R162)、[R164](#R164) |
 | [程式先做、AI 只在需要的地方](#principles) | 一樣：業界也建議先用寫好的程式路徑，AI 只在需要彈性的地方；小模型做範圍窄的事、工具少給。不一樣：我們做不到的交給人，不是換大模型。 | 第 0 章最後 | [R01](#R01)、[R92](#R92)、[R94](#R94)、[R93](#R93)、[R96](#R96)、[R95](#R95)、[R02](#R02)、[R03](#R03)、[R04](#R04)、[R26](#R26)、[R44](#R44) |
 | [系統框架：像機器人一樣分層](#framework) | 一樣：論文也把 AI agent 拆成感知、規劃、記憶、執行幾塊，建議像機器人平台（ROS）那樣做成模組；Nav2 一塊一個伺服器、先做什麼寫在檔案裡。不一樣：我們的規劃分兩層、多一塊程式做的核對；用小模型，所以程式先做。 | 第 0 章最前面「系統框架」那四張之後 | [R118](#R118)、[R119](#R119)、[R120](#R120) |
 | [整個骨架：跟 Claude Code 比](#harness) | 骨架一樣（主對話、各自上下文的子任務、技能先看清單、改東西先問、步驟由程式管）；我們多了程式核對與固定格式，因為用的是小模型。 | 第 0 章最後 | [R11](#R11)、[R22](#R22)、[R20](#R20)、[R07](#R07)、[R08](#R08)、[R06](#R06)、[R05](#R05)、[R68](#R68)、[R69](#R69) |
@@ -30,6 +31,17 @@
 | [看圖與聽](#vision) | 不一樣：業界多用會指座標的視覺模型或專門的偵測模型；我們用通用的 Gemma 4，加上程式切格子、放大、框回原圖。聽：一樣先轉文字。 | 第 8 章最後；視覺模態簡報〈接下來〉前面那一張 | [R51](#R51)、[R53](#R53)、[R59](#R59)、[R60](#R60)、[R52](#R52)、[R54](#R54)、[R55](#R55)、[R58](#R58)、[R56](#R56)、[R57](#R57)、[R61](#R61)、[R65](#R65)、[R62](#R62)、[R63](#R63)、[R64](#R64) |
 
 ## 對照（簡報裡的每一張「業界對照」）
+
+<a id="guardrails"></a>
+### 邊界：開關與四道圍欄（簡報：白話版〈邊界〉之後）
+
+| 我們 | 業界／論文怎麼做 | 一樣嗎 |
+|---|---|---|
+| 領域開關＋一個工具只歸一個地方管：出廠只開調度系統；關掉的由程式拒絕執行（AI 的清單照列、標明關著）。 | OWASP「權限過大」：工具越少越好，只給用得到的功能與權限（例：只讀）；准不准由下游的系統判，不靠 LLM。Manus：工具清單不變，由程式遮住這一步不能選的。（[R163](#R163)、[R161](#R161)） | 一樣：範圍給最少，由程式擋。 |
+| 第一關：主 session 回答之前，先叫一次 AI 從清單挑「哪一種話、哪一個領域」；挑到關掉的由程式直接回「沒有啟用」。 | OpenAI：進來的話先過圍欄，判定不行整個流程停（可以設成先判完再開始）。NVIDIA NeMo：話題圍欄讓 AI 只談跟用途有關的事。（[R162](#R162)、[R164](#R164)） | 位置一樣。他們常另叫一個判斷的模型；我們只叫一次 AI、由程式限制選項。 |
+| 手冊每一節寫「認得的字」、錨點守著；說到那些字，程式先把選項縮到那個領域。 | NVIDIA NeMo 的對話圍欄：每個話題寫幾句例句；準不準看例句的數量與品質。（[R164](#R164)） | 一樣的想法；我們用錨點量。 |
+| 確認關卡：會改東西的先停下來，人按「對」才做；調度系統只讀，要改的直接說做不到。 | OpenAI：會改東西的工具設成要人核准，流程先停、核准後接著做。OWASP：Require user approval。（[R162](#R162)、[R163](#R163)） | 一樣。 |
+| 核對：回答裡的號碼、名字、時間要在查到的結果裡。 | OpenAI：回答的圍欄（output guardrails）在 agent 做完之後檢查最後的回答。（[R162](#R162)） | 位置一樣；我們只核對事實。 |
 
 <a id="principles"></a>
 ### 程式先做、AI 只在需要的地方（簡報：第 0 章最後）
@@ -267,7 +279,7 @@
 | <a id="R142"></a>R142 | [Root cause analysis concepts（Dynatrace）](https://docs.dynatrace.com/docs/shortlink/next-gen-ai-analytics)<br>Dynatrace，官方文件；查於 2026-12-24 | 根因分析把拓樸上所有的相依（垂直的、水平的）都算進去。<br>要注意：研究助手 2026-12-24 讀的（廠商文件，更新於 2026-12-10）。 | 跨領域的事（車卡住 → 它的容器）要靠拓樸上的相依知道下一個去哪一個領域查；我們的關係表就是這一塊。 |
 | <a id="R143"></a>R143 | [SCOUT-RAG: Scalable and Cost-Efficient Unifying Traversal for Agentic Graph-RAG over Distributed Domains](https://arxiv.org/abs/2602.08400)<br>新加坡國立大學、西安交通大學、新加坡科技研究局（Li 等 7 人），2026，論文（預印本）；查於 2026-12-24<br>授權：CC BY 4.0<br>原文：[原文/R143_arXiv-2602.08400v1.pdf](%E5%8E%9F%E6%96%87/R143_arXiv-2602.08400v1.pdf) | 知識圖分散在好幾個領域、看不到全貌時（例：醫院、跨國組織），要決定查哪些領域、查多深。四個 agent 分工：估計每個領域相不相關、決定什麼時候擴到別的領域、調整往下查的深度、整理答案。摘要說：跟集中式的做法（DRIFT、每個領域都查）差不多好，跨領域的呼叫、token 和時間少很多。<br>要注意：只讀了摘要（研究助手與我各讀一次）；摘要沒有數字。 | 跟〈複合領域〉的「先在本領域查、需要時才擴到別的領域」同一個想法；我們由程式照關係表決定要不要擴，不另外叫 AI。 |
 
-### 5. 第一關：先分是哪一種話（7 份）
+### 5. 第一關：先分是哪一種話（11 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -278,6 +290,10 @@
 | <a id="R101"></a>R101 | [Lost in Space: Finding the Right Tokens for Structured Output](https://arxiv.org/abs/2502.14969)<br>康乃爾大學（Hamilton、Mimno），2025，論文；查於 2026-12-23<br>授權：CC BY 4.0<br>原文：[原文/R101_arXiv-2502.14969v2.pdf](%E5%8E%9F%E6%96%87/R101_arXiv-2502.14969v2.pdf) | 限定輸出格式時，看起來意思一樣的幾種寫法，準不準差很多，模型越小差越多。選擇題（Llama 3.1 8b、七套題的平均）：回字母 49 分，回數字 1、2、3 只有 38 分；答案前面先換一行變 67 分。建議：每個模型自己量過再決定；用那一種題目慣用的寫法（選擇題用字母）。<br>要注意：讀了全文。八個模型裡沒有 Gemma 4；選擇題那張表只有一個模型；它的「As Word」是 Choice 1、Choice 2，不是有意思的名稱。 | 第一關的清單用的正是數字 1～8。待辦 #104 的下一個要量的：換成字母。我們自己量到的「第一次填名稱反而變差、再問時填名稱才好」也是同一個道理：要自己量，不能猜。（簡報：第一關：先分是哪一種話） |
 | <a id="R102"></a>R102 | [The Constraint Tax: Measuring Validity-Correctness Tradeoffs in Structured Outputs for Small Language Models](https://arxiv.org/abs/2605.26128)<br>Jaideep Ray，2026，論文；查於 2026-12-23<br>授權：CC BY 4.0<br>原文：[原文/R102_arXiv-2605.26128v1.pdf](%E5%8E%9F%E6%96%87/R102_arXiv-2605.26128v1.pdf) | 30 億參數以下的小模型，硬性限定格式之後，格式對的從 61.5% 變 100%，答案對的卻從 19.7% 掉到 11.0%；「格式對、內容錯」49.5% → 88.9%。叫工具排行程的題目：只用文字要求格式 91.5%，硬性限定 48.0%。先讓它把題目做完、最後才套格式最好。作者的說法：reason free, constrain late（先自由想，最後才限定）。<br>要注意：讀了第 1～7 節。一個作者的預印本；題目是程式產生的；量的模型比 e4b 小。 | 第一次回覆的格式把編號排在「想法、要做什麼」前面，e4b 常常寫到後面才想清楚，編號已經填了——待辦 #104 的另一個候選：編號放到最後面填。也說明為什麼格式對還要由程式核對內容（`gate.check_pick`、出處的核對）。（簡報：第一關：先分是哪一種話） |
 | <a id="R103"></a>R103 | [Large Language Models Are Not Robust Multiple Choice Selectors](https://arxiv.org/abs/2309.03882)<br>清華大學、騰訊（Zheng 等 5 人），2024，論文；查於 2026-12-23<br>另見：<https://github.com/chujiezheng/LLM-MCQ-Bias><br>授權：arXiv 預設（不能轉載，只留網址） | 20 個模型、三套選擇題：模型本來就比較愛選某幾個代號（正確答案平均分配時，llama-30B 選 A 34.6%、選 D 15.8%）；把正確答案都搬到同一個位置，分數差到十幾分。主因是代號那個字本身，不是排在第幾個；叫它一步一步想也修不好。<br>要注意：讀了摘要與第 1、2 節；只引用量到的結果，沒有用它的做法（要模型的機率）。 | e4b 編號對不上的 28 次裡 17 次填的是 1（一般對話）——第一行的代號本來就比較容易被選。所以不能只靠再問一次，要由程式核對，再換一種填法。（簡報：第一關：先分是哪一種話） |
+| <a id="R161"></a>R161 | [Context Engineering for AI Agents: Lessons from Building Manus](https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus)<br>Manus（Yichao 'Peak' Ji），2025，部落格；查於 2026-12-25 | 〈Mask, Don't Remove〉一節：除非真的必要，做事的途中不要增減工具（「unless absolutely necessary, avoid dynamically adding or removing tools mid-iteration」）。工具全部照列，由一個看當下狀況的狀態機決定這一步能用哪幾個：解碼時遮住不能選的（mask the token logits），或先替模型寫好回覆的開頭（response prefill），限制能做的動作、不改工具的定義。原因兩個：工具的定義在對話的前面，一改，後面的快取（KV-cache）全部作廢；前面的動作與結果提到的工具不見了，模型會搞混，沒有限制解碼時常寫出不合格式或編出來的動作。例：人剛送出一句，就只能回話、不能動手；工具名稱用一樣的開頭（browser_、shell_），就能只開放某一組。<br>要注意：研究助手讀全文（2025-07-18 的文章）；引用只留短句。講的是他們自己的 agent，沒有量測數字；限制解碼是他們的做法，我們用的是格式（schema）只給能填的值。 | 跟第一關一樣：清單照全部的領域寫、一字不改（第七十六次），關掉的、程式確定不對的由格式擋（schema 只給能填的編號：關掉的領域、_gate_barred 擋的「要做事的句子不挑只是問的」）。第八十一次「把 S1 取消」的修法提案（待辦 #167）也是這一種：AI 看到的清單不改，程式只拿掉一個確定錯的選項。（簡報：邊界：開關與四道圍欄） |
+| <a id="R162"></a>R162 | [Guardrails（Agents SDK 文件）／Guardrails and human review（API 文件）](https://openai.github.io/openai-agents-python/guardrails/)<br>OpenAI，2026，官方文件；查於 2026-12-25<br>另見：<https://developers.openai.com/api/docs/guides/agents/guardrails-approvals> | 三種圍欄：進來的話（input，只在第一個 agent 收到的話上跑）、最後的回答（output，agent 做完才跑）、工具（tool，接在自己寫的工具上，執行前查參數、執行後查結果）。圍欄判定不行就「絆線」（tripwire）：程式立刻丟出例外、整個流程停下。進來的話的檢查可以跟模型同時跑，也可以先跑完再開始——「Blocking execution guarantees that the expensive model does not start」（擋住時貴的模型根本不會開始）。第二份說：自動的檢查用圍欄、要不要做由人決定（「Use guardrails for automatic checks and human review for approval decisions.」）；會改東西的工具設成要人核准，流程先停、核准後接著做；檢查放在會改東西的那個工具旁邊（「Put validation next to the tool that creates the side effect.」）；兩者「Together, they define when a run should continue, pause, or stop.」。<br>要注意：研究助手讀兩頁全文；頁面沒寫日期與授權，只留網址與短句。講的是做法與介面，沒有量測數字。 | 第八十一次使用者問「開關跟這些邊界判斷算不算業界的邊界圍欄」：算，而且位置一樣——第一關（gate）＝進來的話的圍欄：主 session 回答之前先叫一次 AI 從清單挑「哪一種話、哪一個領域」，程式限制能挑的（關掉的、確定不對的不能選），挑到關掉的由程式直接回「沒有啟用」、不叫後面的 AI；核對（verification）＝回答的圍欄；確認關卡（guard.py）＝會改東西的工具要人核准。不一樣：他們的圍欄多半另叫一個模型或寫一段程式判斷，我們第一關是一次 AI 選單＋程式的格式與清單限制（schema 只給能填的）。（簡報：邊界：開關與四道圍欄） |
+| <a id="R163"></a>R163 | [LLM06:2025 Excessive Agency（OWASP Top 10 for LLM Applications 2025）](https://genai.owasp.org/llmrisk/llm062025-excessive-agency/)<br>OWASP Gen AI Security Project，2025，業界標準（資安）；查於 2026-12-25<br>另見：<https://genai.owasp.org/top-10-for-llm-applications-2026/><br>授權：CC BY-SA 4.0（網站頁尾：除另有註明，網站內容皆是） | LLM 的輸出出乎意料、模稜兩可或被操弄時，讓有害的動作做得出來的弱點；三個根源：功能過多（給了用不到的工具或功能）、權限過大（工具在下游系統的權限超過需要）、自主過多（影響大的動作沒有另外核准）。防範八項：Minimize extensions（工具越少越好）、Minimize extension functionality、Avoid open-ended extensions（不給什麼都能做的，例如任意指令）、Minimize extension permissions（例：只給讀的權限）、Execute extensions in user's context、Require user approval、Complete mediation（准不准由下游系統判：「Implement authorization in downstream systems rather than relying on an LLM to decide if an action is allowed or not.」）、Sanitise LLM inputs and outputs；另外兩項（記錄與監看、限制次數）只能減少損害、擋不住。<br>要注意：研究助手讀全文；引用只留短句。網站選單有 2026 年版的連結，這一項在新版的編號與名稱沒有讀、沒有確認。是資安的觀點（防誤用、防被操弄），我們拿來對照的是「範圍給最少」這一半。 | 領域開關與「一個工具一個主人」（第八十一次）＝Minimize extensions：關掉的領域、主 session 自己做的工具（找檔案、跑指令…）由程式拒絕執行（AI 的清單照列、標明關著，第七十六次）；調度系統先只讀（不寫）＝Minimize extension permissions；確認關卡＝Require user approval；開關由程式判、不靠 AI 自己守規矩＝Complete mediation。（簡報：邊界：開關與四道圍欄） |
+| <a id="R164"></a>R164 | [Topic Control（Guardrail Catalog）／Topical Rails（Colang 1.0 教學）](https://docs.nvidia.com/nemo/guardrails/latest/configure-guardrails/guardrail-catalog/topic-control)<br>NVIDIA NeMo Guardrails，2026，官方文件；查於 2026-12-25<br>另見：<https://docs.nvidia.com/nemo/guardrails/latest/configure-guardrails/colang/colang-1/tutorials/6-topical-rails.md> | 話題圍欄「keep the bot talking only about the topics related to its purpose」。做法有幾種：一是把對話的規則寫成提示，交給專門判斷「有沒有離題」的模型（NVIDIA 的 Topic Control 模型），離題就擋（「The flow blocks the message when is_blocked is true.」）；二是對話圍欄（dialog rails）：每個要擋或要放的話題寫幾句使用者會說的例句，由 LLM 把這一句對到最像的意圖，再照寫好的流程回答；教學也列了一般的指示、進來與出去的檢查兩種。準不准：「the performance of dialog rails is depends strongly on the number and quality of the provided examples」（原文的錯字照留）。<br>要注意：研究助手讀兩頁；頁面沒寫授權，只留網址與短句。沒有量測數字。Colang 2.0 的對話圍欄那一頁沒有讀。 | 第一關把一句話分到「哪一種話、哪一個領域」、關掉的領域不讓選，就是話題圍欄這一種；手冊每一節的「認得的字」與錨點的題目，跟他們每個話題寫例句是同一種想法（例句的數量與品質決定準不準——我們用錨點量）。不一樣：他們另叫一個判斷模型，我們只在第一關叫一次、由程式限制能選的。（簡報：邊界：開關與四道圍欄） |
 
 ### 6. 兩層、兩張清單、文件的格式（4 份）
 

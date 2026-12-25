@@ -52,7 +52,7 @@ PROJECT = os.path.dirname(os.path.dirname(HERE))
 COPY = ["agent_core", "skills_system", "prompts", "web_app", "vision"]
 DICTIONARY = os.path.join(PROJECT, "skills_system", "rmf_dispatch", "dictionary.json")   # 調度系統的事件字典（make_dictionary.py 產生）
 HIDDEN = ("search_text", "view_file", "code_ast_reader")     # 領域讀內容的工具：主 session 不直接用
-SHARED = ("list_dir", "find_file", "result_list", "result_grep", "result_view")   # 共用的工具（DOMAIN.md）
+SHARED = ("list_dir", "find_file", "result_list", "result_grep", "result_view")   # 主 session 的索引照列的：共用的（回顧存檔）與主 session 自己的（列目錄、找檔案；DOMAIN.md）
 FILES = {
     "pkg/mod.py": "def alpha(x):\n    return x + 1\n\n\ndef beta():\n    return alpha(2)\n",
     "pkg/use.py": "from pkg.mod import alpha\n\n\ndef gamma():\n    return alpha(3)\n",
@@ -507,7 +507,7 @@ def main():
             assert "交辦" in (agent.domain_gate("search_text") or ""), "主 session 叫領域的工具要擋"
             assert "交辦" in (agent.domain_gate("scripts/grep_cmd.py") or ""), "腳本也擋"
             assert "有骨架的技能" in (agent.domain_gate("py_usage") or ""), "有骨架的技能的名稱也擋"
-            assert agent.domain_gate("list_dir") is None, "共用的工具照用"
+            assert agent.domain_gate("list_dir") is None, "主 session 自己的工具照用（自己做打開時）"
             named = agent.domain_gate("repo_analysis") or ""
             assert "是領域的名稱，不是技能" in named and "交辦" in named, named
             assert "repo_analysis" not in agent.domain_gate("search_text") and "repo_analysis" not in agent.domain_gate("py_usage"), \
@@ -520,6 +520,33 @@ def main():
                 assert "不在你選的領域的技能清單裡" in blocked and "search_text" in blocked, blocked
             finally:
                 agent._sub_allowed = None
+            # 一個工具一個主人（第八十一次）：共用的只有回顧存檔；列目錄、找檔案是主 session 自己的（也在找檔案的領域的清單上）；其他的工具只歸一個領域
+            reg = agent.domain_registry()
+            assert reg["shared"] == ["result_list", "result_grep", "result_view"] and {"list_dir", "find_file", "host_runcmd", "file_ops"} <= set(reg["own"]) \
+                and not set(reg["own"]) & set(reg["hidden"]), (reg["shared"], reg["own"])
+            owners = {}
+            for n, d in reg["all"].items():
+                for t in d["tools"]:
+                    if t not in reg["shared"] and t not in reg["own"]:
+                        owners.setdefault(t, []).append(n)
+            assert not {t: ns for t, ns in owners.items() if len(ns) > 1}, ("一個工具只歸一個領域", {t: ns for t, ns in owners.items() if len(ns) > 1})
+            session = domain_session.DomainSession(agent, reg)
+            rmf = session._available({"domains": ["rmf_dispatch"]})[1]
+            assert not {"list_dir", "find_file", "ROS2_topic_echo", "docker_containers", "docker_open", "ROS2_workspace_env"} & set(rmf) and set(reg["shared"]) <= set(rmf), \
+                ("調度系統只讀調度系統：別的領域的工具、列目錄與找檔案都不在它的清單上", rmf)
+            assert {"list_dir", "find_file"} <= set(session._available({"domains": ["repo_analysis"]})[1]), "找檔案的領域照用列目錄、找檔案"
+            # 主 session 自己做關著（網頁的預設）：它用的工具主 session 也不能用，照實說沒有啟用；回顧存檔照用；打開照用
+            saved = agent.domains_on
+            try:
+                agent.domains_on = "rmf_dispatch"
+                for t in ("list_dir", "host_runcmd", "scripts/ls_cmd.py"):
+                    got = agent.domain_gate(t) or ""
+                    assert got.startswith("[ERROR] ") and "沒有啟用" in got and agent.own_label() in got, (t, got)
+                assert agent.domain_gate("result_view") is None, "回顧存檔照用"
+                agent.domains_on = "rmf_dispatch,own"
+                assert agent.domain_gate("host_runcmd") is None and agent.domain_gate("list_dir") is None, "打開照用"
+            finally:
+                agent.domains_on = saved
 
         def t_task_checks():
             agent.set_current_task("檢查")
@@ -5348,7 +5375,7 @@ def main():
                           "多模態的清單有 image_zoom 的說明與〈做法〉", t_index_lines),
                          ("現在做不到的（〈再確認〉）：領域文件開頭那一行，選了那個領域才放在技能清單最上面，領域清單與主 session 看不到、沒寫的不變；"
                           "回報寫「現在做不到」的照它寫，不加「查不到」", t_domain_limits),
-                         ("回覆的欄位順序（主 session 的 action 最後；領域 session 照說明的順序）", t_reply_order), ("擋領域的工具與有骨架的技能", t_gate),
+                         ("回覆的欄位順序（主 session 的 action 最後；領域 session 照說明的順序）", t_reply_order), ("擋領域的工具與有骨架的技能；一個工具一個主人（調度系統只讀調度系統），主 session 自己做關著時它的工具也擋", t_gate),
                          ("主 session 把領域的名稱當技能：說明要交辦；看到的字不寫識別名稱", t_domain_named),
                          ("交辦的核對", t_task_checks), ("交辦的每一項是使用者的原話（核對、帶到領域 session、追問時用之前的訊息）", t_quote),
                          ("做到一半才想交辦、寫成了技能（task、交辦）：照它的意思交辦，沒寫的項目由程式照原話分；沒寫要做什麼的說清楚怎麼寫", t_task_as_command),
