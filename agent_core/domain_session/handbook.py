@@ -2,7 +2,8 @@
 一件事一節（`## 名稱`），每一節幾行「- 標籤：內容」（LABELS；讀法是知識文件通用的 knowledge.py）；有「人會怎麼說」的節是這一部分的。寫法寫在手冊自己的開頭。
 內容只在手冊（人改），這裡是通用的骨架，全部是程式、不叫 AI：
 - 讀（parse、load）：寫錯的指出哪一節——技能要在這個領域的清單上、不能是會改變系統的，格子（{…}）要是「對象」寫的那幾種或 {原話}。
-- 這一句是不是手冊的哪一節（spoken）：有「認得的字」、又說到這個領域的東西（名單上的名字，或對象的字）——主 session 挑之前寫在這一句的旁邊（gate._gate_look）。
+- 這一句是不是手冊的哪一節（spoken）：有「認得的字」、又說到這個領域的東西（名單上的名字，或對象的字）——主 session 挑之前寫在這一句的旁邊（gate._gate_look），領域 session 寫在目錄前面。
+  要它做事的那幾節（requests：在背景跑的、寫「做不到」的）的字要說在不是問句的那一小句（told）；說到了，主 session 就只能交給這個領域（gate._gate_asked）。
 - 給 AI 挑的目錄（menu）：這一句說到的名字是哪幾種（roster 的 kind），只列有那一種的節；一行寫名稱、對象、查得到哪些事、例子（只有名稱與例子時，「S1 是哪一台車在做」會被當成手冊沒有）。AI 挑之前先寫問的是哪一個東西，那個東西不是手冊管的（每一節的對象），就是手冊沒有（fits）——
   手冊沒寫的事會被硬挑成最像的一節（「<某個程式> 的佇列有幾筆」挑成〈工作包走到哪〉）。
 - 做法寫「自己查」（OPEN）的那一節（要找原因、沒有固定做法的）：挑到它就跟手冊沒有一樣，照原來的方式做——寫成一節，AI 才不會挑最像的那一節（〈為什麼卡住〉挑成〈走到哪〉）。
@@ -24,6 +25,7 @@ CAR, RAW = "車", "原話"                          # 名單上的車叫什麼�
 _SLOT = re.compile(r"\{([^{}]+)\}")
 _NAME = re.compile(r"[A-Za-z][\w.\-]*\d")
 _IT = re.compile(r"[它他]|那[個台包]|這[個台包]")
+PART, ASKS = re.compile(r"[^，,。；;！!？?\n]+[？?]?"), re.compile(r"(嗎|呢|沒|[？?])$")        # 一句話的每一小句（問號留著）；是在問的（主 session 也照這個判：gate.asking）
 
 
 def _steps(text):
@@ -94,12 +96,19 @@ def said(name, text):
     return _flat(name) in _flat(text)
 
 
-def spoken(asks, text, kinds):
+def told(text):
+    """一句話裡不是在問的那幾小句：要它做事的字要說在這裡才算——「S1 取消了嗎？」是在問 S1 取消了沒，不是要它取消。"""
+    return [p for p in PART.findall(text) if not ASKS.search(p.strip())]
+
+
+def spoken(asks, text, kinds, requests=()):
     """這一句說到的「認得的字」→ [(字, 節的名稱)]；要說到那一節的對象才算（kinds：這一句說的名字在名單上是哪幾種；或直接寫到對象的字，例：站）——
-    「檔案找到了跟我說」不是在說這個領域的事。"""
-    out = []
+    「檔案找到了跟我說」不是在說這個領域的事。要它做事的那幾節（requests：節的名稱）的字要說在不是問句的那一小句（told）：問「S1 取消了嗎？」旁邊寫
+    「『取消』是〈要改調度系統的〉的說法」，e4b 會照著回做不到（第八十二次 RMF-Q7-10 3／3 → 0／3）。"""
+    plain, out = told(text), []
     for a in asks:
-        got = next((w for w in a["words"] if said(w, text)), None)
+        where = plain if a["name"] in requests else [text]
+        got = next((w for w in a["words"] if any(said(w, p) for p in where)), None)
         if got and (set(a["kinds"]) & set(kinds) or any(said(w, text) for w in a["of"])):
             out.append((got, a["name"]))
     return out
@@ -108,6 +117,11 @@ def spoken(asks, text, kinds):
 def acts_of(asks, background):
     """請它做的那幾節：做法的每一步都是在背景跑的技能（background(技能) 是真的）；其他的是問的。"""
     return [a for a in asks if a["do"] and all(background(skill) for skill, _ in a["do"])]
+
+
+def requests(asks, background):
+    """人要它做事的那幾節的名稱：請它做的（acts_of），加上寫「做不到」的——人還是在要它做事，只是答案是做不到（「把 S1 取消」；待辦 #167）。"""
+    return {a["name"] for a in acts_of(asks, background)} | {a["name"] for a in asks if a["cannot"]}
 
 
 def wanted(acts, text):
@@ -131,7 +145,8 @@ def fits(asks, what, found):
 
 def accept(rows, asks, acts, items, found, lost, none, others=()):
     """AI 挑的（rows：[{item, what, matter}]）程式對過 → ([(第幾項, 節的編號；不收的是 none)], [問的是哪一個東西，不收的附原因])：
-    - 請它做的那幾節（acts：{編號: 節}）：話裡沒有要求（wanted）就不做——同一項還挑了問的，只照問的做；沒有就是手冊沒有。
+    - 請它做的那幾節（acts：{編號: 節}）：話裡沒有要求（wanted）就不做——同一項還挑了問的，只照問的做；沒有就是手冊沒有。AI 寫的東西對不上（「做完跟我說」），
+      這一項又只說到一個那一節對象那一種的東西（S1 是工作包），照它做（_only；待辦 #172：寫成要盯「做完跟我說」，整項變成手冊沒有、開放給 AI）。
     - 問的東西要是手冊管的（fits）；同一項、同一節寫了好幾筆（「第二站」「做完」），有一筆是就算。說了名單上沒有的名字（lost）時不對：照人說的查，技能會照實說沒有。
     - 問的是別的領域管的東西（others：這一句說到的那幾個字，例：「容器」）→ 手冊沒有：「<車> 的容器有在跑嗎？」不能拿那台車的位置來答；那一項只說到那個東西、沒有說這個領域的
       名字（「它的容器有在跑嗎？」）也是。"""
@@ -145,10 +160,17 @@ def accept(rows, asks, acts, items, found, lost, none, others=()):
             why = "（話裡沒有要求）"
             key = None if any(q["item"] == r["item"] and q["matter"] not in acts for q in rows) else (r["item"], none)
         elif r["matter"] != none and key not in fit:
-            why, key = "（手冊沒有管這個東西）", (r["item"], none)
+            one = _only(acts[r["matter"]], items[r["item"] - 1], found) if r["matter"] in acts and r["item"] not in away else None
+            why, key = (f"（這一項只說到「{one}」，照它）", key) if one else ("（手冊沒有管這個東西）", (r["item"], none))
         picks += [key] if key else []
         whats.append(w + why)
     return list(dict.fromkeys(picks)), whats
+
+
+def _only(ask, text, found):
+    """這一項（text）說到的名單上的東西裡，是這一節對象那一種的只有一個 → 它的名字；沒有或好幾個是 None（不替人挑是哪一個）。"""
+    hits = list(dict.fromkeys(h["name"] for h in found if h["kind"] in ask["kinds"] and said(h["name"], text)))
+    return hits[0] if len(hits) == 1 else None
 
 
 def _named(ask, word, text, found, lost):

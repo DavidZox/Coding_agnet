@@ -1134,12 +1134,12 @@ def main():
                 res = os.path.join(base, "res")
                 os.makedirs(res)
                 with open(os.path.join(res, "runs.jsonl"), "w", encoding="utf-8") as f:
-                    for key, reply, action in (("RMF-Q5-04", "15 號點可以用。", "交辦"), ("RMF-Q5-04", "tb1 已經訂下了，現在不能用。", "交辦"), ("RMF-Q3-04", "好的，我會待命。", "直接回"), ("RMF-Q0-03", "查不到。", "交辦"), ("RMF-Q5-20", "沒有這個編號的點。", "交辦")):
+                    for key, reply, action in (("RMF-Q5-04", "15 號點可以用。", "交辦"), ("RMF-Q5-04", "tb1 已經訂下了，現在不能用。", "交辦"), ("RMF-Q3-04", "好的，我會待命。", "直接回"), ("RMF-Q0-02", "沒有。", "交辦"), ("RMF-Q5-20", "沒有這個編號的點。", "交辦")):
                         turn = {**turn_of(key, reply, action=action), "main_calls": 1, "side_calls": 1, "prompt_tokens": 1, "prompt_ms": 1, "checks": {}, "passed": True}
-                        # 照手冊做的（domain_calls.book）：第一筆挑錯節、AI 寫的沒過核對；第二筆挑對；問電量挑了「手冊沒有」
+                        # 照手冊做的（domain_calls.book）：第一筆挑錯節、AI 寫的沒過核對；第二筆挑對；問交通管制區挑了「手冊沒有」（手冊沒有這一節）
                         if action == "交辦":
-                            spots = {"15 號點可以用。": [names["Q1"]], "查不到。": []}.get(reply, [names["Q5"]])
-                            turn["tool_calls"] = [{"skill": "domain_session", "script": None, "args": [], "book": {"asks": spots, "none": "" if spots else "手冊沒有：電量｜", "listed": [], "thought": "",
+                            spots = {"15 號點可以用。": [names["Q1"]], "沒有。": []}.get(reply, [names["Q5"]])
+                            turn["tool_calls"] = [{"skill": "domain_session", "script": None, "args": [], "book": {"asks": spots, "none": "" if spots else "手冊沒有：交通管制區｜", "listed": [], "thought": "",
                                                                                                                   "dropped": [["x"]] if spots and spots[0].startswith("車") else [], "said": reply}},
                                                   {"skill": "status_check", "script": None, "args": ["rmf"]}]
                         f.write(json.dumps({"scenario": key, "model": "m", "run": 1, "passed": True, "seconds": 5.0, "reruns": 0, "turns": [turn]}, ensure_ascii=False) + "\n")
@@ -1154,7 +1154,7 @@ def main():
                 # 守住的、在練的分開算（哪幾題在練會變，這裡自己指定一題）
                 with open(os.path.join(base, "out", "res_rejudge", "runs.jsonl"), encoding="utf-8") as f:
                     judged = [json.loads(x) for x in f]
-                with mock.patch.object(table, "doing", lambda case, model="": case["id"] == "RMF-Q0-03"):
+                with mock.patch.object(table, "doing", lambda case, model="": case["id"] == "RMF-Q0-02"):
                     held, drill = chat_run.anchor_table(judged)[:2]
                 assert held.startswith("- 守住的 2/4：掉了 RMF-Q5-04「15 號點可以用了嗎？」1/2、RMF-Q3-04") and drill == "- 在練的 1/1", (held, drill)
             finally:

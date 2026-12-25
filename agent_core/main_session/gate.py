@@ -81,7 +81,7 @@ ASKS = {None: "看不出要做什麼，點一個：", SEVERAL: "這兩種都像�
         MISSING: "先前的紀錄裡沒有寫到，要交給哪裡查？點一個：", KNOWN: "好幾個領域都有這個名字，點一個：", FOUND: "上面是照先前的紀錄回答的；要現在的，點：",
         OPEN: "上面是照先前存的結果回答的；要現在的，點："}         # 按鈕上面問的那一句（給人看的；網頁與 CLI 共用）
 _TRIM = re.compile(r"[\s。．.！!～~，,、]+$")
-_PART, _ASKS = re.compile(r"[^，,。；;！!？?\n]+[？?]?"), re.compile(r"(嗎|呢|沒|[？?])$")        # 一句話的每一小句（問號留著）；是在問的
+_PART, _ASKS = handbook.PART, handbook.ASKS        # 一句話的每一小句（問號留著）；是在問的（領域手冊「要它做事的字」也照這個判：handbook.told）
 _WHAT, _DONE = re.compile(r"哪|幾|什麼|誰|多少|多久|怎麼|有沒有|是不是"), re.compile(r"已|會|了")               # 沒有問號、也是在問的；說做了、會做的
 
 
@@ -492,9 +492,13 @@ class GateMixin:
                    and (not asking(said) or lists(book["asks"], said)))                                                        # 說了就真的記（設計筆記 2.274）
         if drop or claimed:                                             # 照〈記住一件事〉做
             decision = decide(opts, {"pick": [o["id"] for o in opts if o["action"] == KEEP]})
+        if decision["case"] == SEVERAL and {o["action"] for o in decision["picked"]} == {DIRECT, TASK} and any(o["domain"] in job["spoken"] for o in decision["picked"]):
+            decision = decide(opts, {"pick": [o["id"] for o in decision["picked"] if o["action"] == TASK]})   # 程式查到這一句說到那個領域手冊的事，AI 又多挑一般對話（不用查）：
+            #                                                             照那個領域做，不列按鈕（第八十二次網頁那一輪「現在每台車的電量剩多少？」5 次 2 次列按鈕）
         idle = unlooked(job, decision, got)
-        if (idle or decision["action"] == KEEP) and self._gate_asked(job):       # 「記得第二站到了叫我」：是要它做一件事，記下來不會做（記住、再做一件的照兩件都做：decide）
-            decision = decide(opts, {"pick": [o["id"] for o in opts if o["domain"] in self._gate_asked(job)][:2]})
+        alone = [o["action"] for o in decision["picked"]] == [OWN] and not decision.get("keep")     # 只挑了主 session 自己做（關著的也是）
+        if (idle or alone or decision["action"] == KEEP) and self._gate_asked(job):   # 「記得第二站到了叫我」：是要它做一件事，記下來不會做、自己做也做不了（「S2 好了跟我說」，待辦 #167；
+            decision = decide(opts, {"pick": [o["id"] for o in opts if o["domain"] in self._gate_asked(job)][:2]})     # 記住或自己做、再做一件的照兩件都做：decide）
         elif idle:                                                      # 名單上有這個名字的領域直接接，都沒有的照實說沒有、列按鈕（_gate_known）
             decision = decide(opts, {"pick": []})
         if decision["action"] == MAP:                                   # 問先前的，那一則會變：先問這一句是回顧還是往下（〈時效〉）
@@ -681,11 +685,12 @@ class GateMixin:
         return [n for n, words in self._things_said(live).items() if words or n in found | self._gate_used] if found else []
 
     def _gate_asked(self, job):
-        """這一句是在要哪幾個領域做事（說到它的手冊「請它做的」那幾節認得的字，又說到那個領域的東西：「第二站到了叫我」）→ [領域]。AI 有時把它挑成問先前的（背景剛好有一則很像的
-        提醒，就回「已經設好了」）或要記住的，結果什麼都沒做（設計筆記 2.271）。說到那個字的那一小句是問句的不算：「S1 你現在有在追嗎？」是問先前的。"""
-        reg, told = self.domain_registry()["all"], [p for p in _PART.findall(job["said"]) if not _ASKS.search(p.strip())]
-        return [n for n, got in job["spoken"].items()
-                if any(name in {a["name"] for a in handbook.acts_of(reg[n]["asks"], self.background_spec)} and any(handbook.said(w, p) for p in told) for w, name in got)]
+        """這一句是在要哪幾個領域做事（說到它的手冊要它做事的那幾節認得的字，又說到那個領域的東西：「第二站到了叫我」）→ [領域]。AI 有時把它挑成問先前的（背景剛好有一則很像的
+        提醒，就回「已經設好了」）或要記住的，結果什麼都沒做（設計筆記 2.271）。要它做事的那幾節（handbook.requests）也算寫「做不到」的：在追 S1 時說「把 S1 取消」，
+        AI 挑了問先前的、照在追的那幾行回「S1 模擬：兩站」，該回的是手冊的「做不到」（待辦 #167）。說到那個字的那一小句是問句的不算（job 的 spoken 已經照這個查：
+        handbook.told）：「S1 你現在有在追嗎？」是問先前的。"""
+        reg = self.domain_registry()["all"]
+        return [n for n, got in job["spoken"].items() if any(name in handbook.requests(reg[n]["asks"], self.background_spec) for _, name in got)]
 
     def _roster_ask(self, said, current, seen):
         """列按鈕時問的那一句照實寫：人說的名字先前的東西沒有、名單上也沒有（現在有哪些），或名單讀不到；沒有這種名字的是 None（照 ASKS）。"""

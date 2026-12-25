@@ -2213,8 +2213,9 @@ def main():
                     assert (d["action"], d["domain"], ollama.chat.roles()) == (gate.TASK, home, ["gate"]) and not agent.memory_items(), d
                     agent.set_current_task("（清掉）")
                     # 程式已經知道不是的不給挑：說的是要它做一件事 → 直接回、問先前的、不清楚；說到名字又是在問 → 直接回（沒查過不直接答，待辦 #127）；說到那個字的那一小句是在問的不算要它做事
-                    word = watch["words"][0]
+                    word, stop = watch["words"][0], next(a for a in asks if a["cannot"] and a["words"])["words"][0]     # 寫「做不到」的那一節認得的字也算要它做事（待辦 #167）
                     for said, out in ((f"K7 幫我{word}", {gate.DIRECT, gate.MAP, gate.BUTTONS}), (f"K7 好了沒，沒好幫我{word}", {gate.DIRECT, gate.MAP, gate.BUTTONS}),
+                                      (f"把 K7 {stop}", {gate.DIRECT, gate.MAP, gate.BUTTONS}), (f"K7 {stop}了嗎？", {gate.DIRECT}),
                                       (f"K7 你現在有在{word}嗎？", {gate.DIRECT}), ("K7 還剩幾站", {gate.DIRECT}), ("K9 到哪了？", {gate.DIRECT}), ("99 號點能用嗎", {gate.DIRECT}),
                                       ("謝謝，K7 的事先這樣", set()), ("你會做什麼？", set()), (f"檔案好了幫我{word}", set()), ("K7 是急件，記一下", set())):
                         ollama.chat = fake = FakeChat(gate=[lambda m: pick(dom, goal="（測試）")])
@@ -2224,6 +2225,20 @@ def main():
                         assert set(job_of(d)["barred"]) == out and kept == ("記" in said) and job_of(d)["near"] == near \
                             and fake.calls[0]["format"]["properties"]["pick"]["items"]["enum"] == every([o for o in rows if o["action"] not in out and (not near or o["domain"] in (None, home))]), (said, job_of(d)["barred"], kept, job_of(d)["near"])
                         agent.set_current_task("（清掉）")
+                    # 要它做事的字說在問句裡：「手冊有這一件事」那一行不寫（handbook.told；第八十二次 e4b「S1 取消了嗎？」照提示回做不到）
+                    stop_name = next(a for a in asks if a["cannot"] and a["words"])["name"]
+                    for said, hint in ((f"把 K7 {stop}", True), (f"K7 {stop}了嗎？", False)):
+                        ollama.chat = FakeChat(gate=[lambda m: pick(dom, goal="（測試）")])
+                        d = agent.start_turn(said)
+                        assert (home in job_of(d)["spoken"]) == hint == (f"〈{stop_name}〉" in job_of(d)["look"]), (said, job_of(d)["spoken"], job_of(d)["look"])
+                        agent.set_current_task("（清掉）")
+                # 程式查到這一句說到那個領域手冊的事，AI 又多挑一般對話：照那個領域做、不列按鈕；沒說到手冊的字的照舊列按鈕（第八十二次網頁那一輪問電量 5 次 2 次列按鈕）
+                asked = next(a for a in asks if a["words"] and a["of"] and not a["cannot"] and not (a["do"] and all(agent.background_spec(sk) for sk, _ in a["do"])))
+                for said, want in ((f"哪個{asked['of'][0]}{asked['words'][0]}？", gate.TASK), ("幫我看一下調度系統", gate.BUTTONS)):
+                    ollama.chat = FakeChat(gate=[lambda m: pick(dom, opt(gate.DIRECT), goal="（測試）")])
+                    d = agent.start_turn(said)
+                    assert d["action"] == want and (home in job_of(d)["spoken"]) == (want == gate.TASK), (said, d, job_of(d)["spoken"])
+                    agent.set_current_task("（清掉）")
                 # 不給挑一般對話時，挑了「自己做」又沒有要用哪個技能，等於沒查就回：名單上有的交給那個領域（要它做事的也是），都沒有的照實說沒有；真的要用技能的照做
                 own = opt(gate.OWN)
                 for said, command, want in (("K7 輪到了沒？", None, (gate.TASK, home)), (f"我先去吃飯，K7 幫我{word}", None, (gate.TASK, home)), ("K9 在哪？", None, (gate.BUTTONS, None)),
@@ -2232,6 +2247,20 @@ def main():
                     d = agent.start_turn(said)
                     assert (d["action"], d["domain"]) == want and ("都沒有「K9」" in d["ask"] or want[0] != gate.BUTTONS), (said, d)
                     agent.set_current_task("（清掉）")
+                # 要它做事卻只挑了自己做（關著的本來回沒有啟用、開著的本來照自己做）：一樣交給那個領域；領域的事與自己做都挑的照兩件都做
+                # （待辦 #167：e4b 把「我先去吃飯，S2 好了跟我說」挑成關著的自己做，程式回沒有啟用）
+                try:
+                    for on in (home, "all"):
+                        agent.domains_on = on
+                        for rows, command, want in (((own,), None, (gate.TASK, home, None)), ((own,), ("scripts/ls_cmd.py", "."), (gate.TASK, home, None)),
+                                                    ((dom, own), None, (gate.TASK, home, gate.BOTH if on == "all" else None))):
+                            ollama.chat = FakeChat(gate=[lambda m, rows=rows, command=command: pick(*rows, reply="好。", goal="盯著 K7" if rows[0] is dom else None, command=command)],
+                                                   goal=[{"reason": "（測試）", "goal": "盯著 K7"}])
+                            d = agent.start_turn(f"我先去吃飯，K7 幫我{word}")
+                            assert (d["action"], d.get("domain"), d.get("case")) == want, (on, [o["action"] for o in rows], command, d)
+                            agent.set_current_task("（清掉）")
+                finally:
+                    agent.domains_on = "all"
                 # 先挑了問先前的、程式翻過沒有、退回重挑的那一次也一樣：不給直接回；挑了自己做又沒有要用技能的不收（2026-12-24 錨點「S9 到哪了？」e4b 重挑時直接回「還沒有 S9 的紀錄」）
                 back, talk_back = opt(gate.MAP), opt(gate.DIRECT)
                 for second, want in ((pick(own, reply="沒有這個紀錄。"), (gate.BUTTONS, None)), (pick(dom, goal="查 K9 到哪了"), (gate.TASK, home))):

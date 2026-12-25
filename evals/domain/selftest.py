@@ -2070,6 +2070,11 @@ def main():
             said = lambda text, *kinds: handbook.spoken(asks, text, kinds)
             assert said("訂單好了 叫 我") == [("叫我", "揀好叫我")] and said("w-1 好了通知我", "thing") == [("通知我", "揀好叫我")] and said("檔案找到了叫我") == [] and said("訂單在哪") == []
             assert said("c1 停下來叫我", "car") == [], "說的名字不是那一節的對象：不算"
+            # 要它做事的那幾節（requests：請它做的、寫「做不到」的）的字要說在不是問句的那一小句：問「好了有通知我嗎？」不算（第八十二次 e4b「S1 取消了嗎？」照提示回做不到）
+            req = handbook.requests(asks, {"track", "remind"}.__contains__)
+            assert req == {"揀好叫我", "改訂單"} and handbook.told("w-1 好了嗎？好了叫我") == ["好了叫我"], req
+            assert [handbook.spoken(asks, x, ["thing"], req) for x in ("w-1 好了通知我", "w-1 好了有通知我嗎？", "w-1 好了嗎？好了叫我")] == [[("通知我", "揀好叫我")], [], [("叫我", "揀好叫我")]] \
+                and handbook.spoken(asks, "w-1 好了有通知我嗎？", ["thing"]) == [("通知我", "揀好叫我")], "沒給 requests 的照舊（每一節都照整句找）"
             assert [handbook.wanted(asks[1:3], x) for x in ("揀好 叫我", "揀好了嗎？")] == [True, False] and handbook.wanted(asks[:1], "c1 在哪") and [bool(a["got"]) for a in asks] == [True, False, False, False]
             # 目錄：說到車只列車的那一節與沒寫對象的；沒說到名字全部列
             assert [a["name"] for a in handbook.menu(asks, {"car"})] == ["推車在哪", "改訂單"] and [a["name"] for a in handbook.menu(asks, {"point"})] == ["揀好叫我", "改訂單"]
@@ -2096,6 +2101,12 @@ def main():
             found = [{"name": "月台", "what": "D-1 號點", "kind": "point"}]
             found += [{"name": "北側月台", "what": "D-9 號點", "kind": "point"}]
             assert all(handbook.fits(asks, x, found + [{"name": "15 號點", "what": "點", "kind": "point"}]) for x in ("月台", "北側", "點 15", "D-1 號點", "每一張單", "第二個架位", "ord-0001", "它", "")) and not any(handbook.fits(asks, x, found) for x in ("輸送帶", "倉庫的系統"))
+            # 請它做的那幾節：AI 寫的東西對不上（「好了叫我」不是東西），這一項只說到一個那一種的東西 → 照它；說到兩個、或是問的那幾節，照舊是手冊沒有（待辦 #172）
+            acts = {a["id"]: a for a in handbook.acts_of(asks, {"track", "remind"}.__contains__)}
+            one, two = {"name": "第一單", "what": "訂單「第一單」", "kind": "thing"}, {"name": "第二單", "what": "訂單「第二單」", "kind": "thing"}
+            took = lambda matter, item, found: handbook.accept([{"item": 1, "what": "好了叫我", "matter": matter}], asks, acts, [item], found, [], "5")
+            assert took("3", "幫我看第一單，好了叫我", [one]) == ([(1, "3")], ["好了叫我（這一項只說到「第一單」，照它）"]) and took("3", "第一單跟第二單好了叫我", [one, two])[0] == [(1, "5")] \
+                and took("2", "第一單好了叫我", [one])[0] == [(1, "5")], "問的那幾節不替它填"
             # 回答只有他說的那個名字、沒有說它怎樣：不算回答；答的是別的東西（哪一台車）、幾站，一個字也是回答
             w1 = [{"name": "第一單", "what": "訂單「第一單 兩件」", "kind": "thing"}]
             assert [handbook.only_name(x, w1) for x in ("第一單", "「第一單　兩件」。", "訂單「第一單 兩件」", "c1", "兩件", "第一單揀好了", "有。")] == [True, True, True, False, False, False, False] and not handbook.only_name("c1", [])
@@ -2192,6 +2203,10 @@ def main():
                 job, _ = ask("第一單呢", [w1], items=["第一單呢", "它呢"], picks=[[(1, "2"), (2, "2")]], answers=[["第一單還沒裝箱。"]])
                 assert calls == [("status_check_cmd.py", "wms 第一單")] and len(job["book"]["parts"]) == 1, (calls, job["book"])
                 # 做不到的：不查、不叫 AI 回答
+                # 要它做事的那幾節的字說在問句裡：目錄前面不寫「是〈…〉的說法」（handbook.told；第八十二次 e4b「S1 取消了嗎？」照它回做不到）
+                for text, hint in (("第一單揀好通知我", True), ("第一單揀好了有通知我嗎？", False)):
+                    job, chat = ask(text, [w1], picks=[[(1, "2")]], answers=[["還沒裝箱。"]])
+                    assert ("「通知我」是〈揀好叫我〉的說法" in chat.sent[0][1][1]["content"]) == hint, (text, chat.sent[0][1][1]["content"])
                 job, chat = ask("取消第一單", [w1], picks=[[(1, "4")]])
                 assert [r for r, _, _ in chat.sent] == ["pick"] and calls == [] and job["book"]["reply"] == "現在做不到：這裡只能看；請在倉庫的網頁改。" and domain_session.cannot_items(job) == [("取消第一單", job["book"]["reply"])], job["book"]
                 # 名單上沒有的：照人說的查，技能說對不到 → 程式照它說的原因寫、不問 AI（給它看錯誤訊息會照人問的話編），不拿別的來答；寫給 AI 的「下一步」不給人看
