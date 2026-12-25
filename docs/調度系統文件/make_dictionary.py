@@ -15,20 +15,20 @@
   （寧可多收：夾在說明裡的值也收），那一格不只是名稱時原文另存 fields_note。
 
 調度系統換版時：換上新的參考表（同一個檔名），在專案根目錄跑 python3 docs/調度系統文件/make_dictionary.py。不要手改字典：
-evals/integrity/selftest.py 的 t_dictionary 在本機有參考表時照它重新產生、比對。只用標準函式庫。
+evals/integrity/selftest.py 的 t_dictionary 在本機有參考表時照它重新產生、比對。只用標準函式庫（讀 Excel 用程式的 agent_core/common/xlsx.py）。
 """
 import json
 import os
 import re
 import sys
-import xml.etree.ElementTree as ET
-import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 SOURCE = os.path.join(HERE, "system_reference.xlsx")
 TOPOLOGY = os.path.join(HERE, "fields.json")
 TARGET = os.path.join(PROJECT, "skills_system", "rmf_dispatch", "dictionary.json")
+sys.path.insert(0, PROJECT)
+from agent_core.common.xlsx import read as read_xlsx  # noqa: E402  （讀 Excel 跟程式同一支：只用標準函式庫）
 
 # 收的表：(表名, 字典的鍵, 當鍵的那一欄（None：每一列照順序放進清單）, ((欄名的開頭, 字典裡的名稱), …), 下一段表的第一格)
 TABLES = (
@@ -60,31 +60,7 @@ _SECRET = re.compile(r"(?i)[a-z_]*(?:password|passwd|secret|token|api_?key)[a-z_
 _KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\beyJ[A-Za-z0-9_-]{10,}")
 
 
-# ---------------------------------------------------------------- 讀 xlsx
-def _local(tag):
-    return tag.rsplit("}", 1)[-1]
-
-
-def _text(node):
-    """行內字串（<is>）或共用字串（<si>）的字：整段 <t>，或格式化的字分好幾段 <r><t>（注音 <rPh> 不算）。"""
-    out = []
-    for child in node:
-        name = _local(child.tag)
-        if name == "t":
-            out.append(child.text or "")
-        elif name == "r":
-            out += [t.text or "" for t in child if _local(t.tag) == "t"]
-    return "".join(out)
-
-
-def _column(ref):
-    """「AB12」→ 27（從 0 起算）。"""
-    n = 0
-    for ch in re.match(r"[A-Z]+", ref).group(0):
-        n = n * 26 + ord(ch) - 64
-    return n - 1
-
-
+# ---------------------------------------------------------------- 讀 xlsx（讀法在 agent_core/common/xlsx.py）
 def cell_name(row, col):
     """(第幾列, 第幾欄)（都從 0 起算）→ 「AB12」。"""
     name, col = "", col + 1
@@ -92,39 +68,6 @@ def cell_name(row, col):
         col, rest = divmod(col - 1, 26)
         name = chr(65 + rest) + name
     return f"{name}{row + 1}"
-
-
-def read_xlsx(src):
-    """xlsx（路徑或檔案物件）→ {表名: [[每一格的字]]}：列與欄照表上的位置，空的列是 []、中間空的格是 ""。"""
-    with zipfile.ZipFile(src) as z:
-        shared = []
-        if "xl/sharedStrings.xml" in z.namelist():
-            shared = [_text(si) for si in ET.fromstring(z.read("xl/sharedStrings.xml")) if _local(si.tag) == "si"]
-        rels = {r.get("Id"): r.get("Target") for r in ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))}
-        book = {}
-        for sheet in ET.fromstring(z.read("xl/workbook.xml")).iter():
-            if _local(sheet.tag) != "sheet":
-                continue
-            target = rels[next(v for k, v in sheet.attrib.items() if _local(k) == "id")]
-            rows = []
-            for row in ET.fromstring(z.read(target.lstrip("/") if target.startswith("/") else "xl/" + target)).iter():
-                if _local(row.tag) != "row":
-                    continue
-                r = int(row.get("r", len(rows) + 1)) - 1
-                rows += [[] for _ in range(r + 1 - len(rows))]
-                cells = rows[r]
-                for c in row:
-                    if _local(c.tag) != "c":
-                        continue
-                    col = _column(c.get("r")) if c.get("r") else len(cells)
-                    cells += [""] * (col + 1 - len(cells))
-                    if c.get("t") == "inlineStr":
-                        cells[col] = "".join(_text(x) for x in c if _local(x.tag) == "is")
-                    else:
-                        v = next((x.text or "" for x in c if _local(x.tag) == "v"), "")
-                        cells[col] = shared[int(v)] if c.get("t") == "s" and v else v
-            book[sheet.get("name")] = rows
-    return book
 
 
 # ---------------------------------------------------------------- 一格的字

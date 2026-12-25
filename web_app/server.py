@@ -14,7 +14,7 @@ from agent_core.records import memory
 from agent_core.common import settings
 from agent_core.common.stopping import ModelDown, Stopped
 from agent_core.common.turn import after_turn_compression
-from . import params, texts
+from . import params, pushed, texts
 from agent_core.background import track
 from .commands import handle_slash_command, SLASH_COMMANDS
 from .flows import (
@@ -185,6 +185,10 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             # 換主機的檢查（agent_core/interface/hostcheck.py）：「系統參數」最上面〈這台主機〉按了才查；對話用的模型照現在用的（網頁上換了馬上生效）
             rows = hostcheck.run(PROJECT_ROOT, hostcheck.configured(agent.model))
             self._send_json({"rows": rows, "head": hostcheck.summary(rows), "at": time.strftime("%H:%M:%S")})
+            return
+        if self.path == "/api/pushed":
+            # 「推來的事件」那一頁（web_app/pushed.py）：每一次重新讀 Excel，寫錯的那幾列一起回；只能看
+            self._send_json({"domains": pushed.view(), "at": time.strftime("%H:%M:%S")})
             return
         if self.path == "/api/texts":
             # 「原始文本」那一頁（web_app/texts.py）：程式讀的每一份內容的清單，照模組分；只能看

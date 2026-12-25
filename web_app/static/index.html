@@ -245,6 +245,20 @@
   .text-view { margin: 0; }
   #text-body { margin: 8px 0 0; max-height: calc(100vh - 250px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; }
   #text-body:empty { display: none; }
+  .pushed-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 10px; }
+  .pushed-bar input[type=search] { flex: 1; min-width: 220px; max-width: 420px; }
+  .pushed-bar label { display: inline-flex; gap: 4px; align-items: center; font-size: 13px; color: var(--text-secondary); }
+  .pushed-scroll { max-height: calc(100vh - 300px); overflow: auto; border: 1px solid var(--divider); border-radius: var(--radius-sm); }
+  .pushed-table { width: 100%; border-collapse: collapse; font-size: 12.5px; line-height: 1.45; }
+  .pushed-table th, .pushed-table td { padding: 6px 8px; border-bottom: 1px solid var(--divider); text-align: left; vertical-align: top; }
+  .pushed-table th { position: sticky; top: 0; z-index: 1; background: var(--surface); font-weight: 400; color: var(--text-muted); white-space: nowrap; }
+  .pushed-table th.used { font-weight: 700; color: var(--text); }
+  .pushed-table td.code { font-family: var(--mono); white-space: nowrap; }
+  .pushed-table td.long { min-width: 15em; }
+  .pushed-table tr.off td { color: var(--text-muted); }
+  .pushed-table tr.bad td { background: var(--critical-soft); }
+  .pushed-table td .why { display: block; margin-top: 2px; color: var(--critical); font-weight: 600; }
+  .pushed-problems { margin: 6px 0 10px; padding-left: 20px; color: var(--critical); font-size: 13px; }
 </style>
 <script>
 // 主題：畫面出來之前先設好，深色的不會先閃一下淺色（記在這個瀏覽器）
@@ -258,6 +272,7 @@ try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dat
   <div class="brand"><span class="logo">AI</span><div>FIH RMF<small>調度系統 AI Agent</small></div></div>
   <div class="nav-group">AI Agent</div>
   <button class="nav-btn active" data-page="chat" onclick="showPage('chat')">對話</button>
+  <button class="nav-btn" data-page="pushed" onclick="showPage('pushed')">推來的事件</button>
   <button class="nav-btn" data-page="memory" onclick="showPage('memory')">記住的事</button>
   <button class="nav-btn" data-page="texts" onclick="showPage('texts')">原始文本</button>
   <div class="nav-group">追蹤中</div>
@@ -367,6 +382,14 @@ Enter 送出，Shift+Enter 換行；打「/」選指令"></textarea>
     <div id="host-rows"></div>
   </div>
   <div class="cards"></div>
+</section>
+<section class="page" id="page-pushed" hidden>
+  <div class="page-head">
+    <div><h2>推來的事件</h2><p class="page-desc">系統記了 WARN、ERROR 的事件時，程式照這張表判算不算「推來」、推來時要問 AI 哪一題（一種事件一題）。表是 Excel、人改：用 Excel 打開下面寫的那個檔，存檔之後按「重新讀取」。粗體的欄程式會讀，其他的欄給人看；寫錯的那一列標紅，不拿來用。</p></div>
+    <button class="secondary" id="pushed-reload" onclick="loadPushed()">重新讀取</button>
+  </div>
+  <div class="page-note"></div>
+  <div id="pushed-body"></div>
 </section>
 <section class="page" id="page-texts" hidden>
   <div class="page-head">
@@ -1242,8 +1265,8 @@ function showPage(name) {
   pageOpen = name;
   document.querySelectorAll('.nav-btn[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === name));
   document.getElementById('crumb').textContent = document.querySelector(`.nav-btn[data-page="${name}"]`).textContent;
-  ['chat', 'memory', 'texts', 'models', 'params'].forEach(p => { document.getElementById('page-' + p).hidden = p !== name; });
-  if (name === 'chat') msgBox.focus(); else if (name === 'memory') loadMemory(); else if (name === 'texts') loadTexts(); else loadSettings();
+  ['chat', 'pushed', 'memory', 'texts', 'models', 'params'].forEach(p => { document.getElementById('page-' + p).hidden = p !== name; });
+  if (name === 'chat') msgBox.focus(); else if (name === 'pushed') loadPushed(); else if (name === 'memory') loadMemory(); else if (name === 'texts') loadTexts(); else loadSettings();
 }
 async function loadMemory(drop) {
   // 記住的事：一件一張，可以拿掉（後端 web_app/server.py 的 memory_view）
@@ -1264,6 +1287,47 @@ async function loadMemory(drop) {
   }));
 }
 const pageEl = (name, cls) => document.querySelector(`#page-${name} ${cls}`);
+async function loadPushed() {
+  // 推來的事件（後端 web_app/pushed.py → agent_core/retrieval/pushtable.py）：每一次重新讀 Excel；搜尋、類別、只看啟用的都在網頁上篩，不再讀一次
+  let d;
+  try { d = await (await fetch('/api/pushed')).json(); } catch (e) { tell('讀不到：' + e, true); return; }
+  const bad = d.domains.reduce((n, x) => n + x.problems.length, 0);
+  tell(d.domains.length ? (bad ? `${d.at} 讀的：有 ${bad} 個地方寫錯（下面標紅的那幾列）` : `${d.at} 讀的：沒有寫錯的地方`) : '還沒有領域放推來的事件表。', bad > 0);
+  document.getElementById('pushed-body').replaceChildren(...d.domains.map(drawPushed));
+}
+const pushedCell = h => h.startsWith('事件代碼') ? 'code' : ['白話', '預設問題', '為什麼'].some(w => h.startsWith(w)) ? 'long' : '';   // 代碼不斷行；長的字給寬一點
+function drawPushed(x) {
+  const card = document.createElement('div'), cats = [...new Set(x.rows.map(r => r.category).filter(Boolean))];
+  const on = x.rows.filter(r => r.on).length;
+  card.className = 'card pushed-card';
+  card.innerHTML = `<h3>${esc(x.title)}</h3>
+    <p class="hint">${esc(x.file)}（${esc(x.mtime)} 改的）：${x.rows.length} 列，要問 AI 的 ${on} 列、不另外問的 ${x.rows.length - on} 列。現在發生的事件與推來幾次：背景監看接上之後才有（還沒做）。</p>
+    ${x.problems.length ? `<ul class="pushed-problems">${x.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+    <div class="pushed-bar"><input type="search" placeholder="找代碼、問題或任何一格的字" aria-label="搜尋">
+      <button class="chip on" data-cat="">全部</button>${cats.map(c => `<button class="chip" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+      <label><input type="checkbox" class="only-on">只看要問 AI 的</label><span class="hint shown"></span></div>
+    <div class="pushed-scroll"><table class="pushed-table main"><thead><tr><th>列</th>${x.head.map((h, i) => `<th class="${x.used.includes(i) ? 'used' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
+      <tbody>${x.rows.map(r => `<tr class="${r.on ? '' : 'off'} ${r.problems.length ? 'bad' : ''}" data-cat="${esc(r.category)}" data-on="${r.on ? 1 : 0}">
+        <td>${r.n}</td>${r.cells.map((c, i) => `<td class="${pushedCell(x.head[i])}">${esc(c)}${i === 0 && r.problems.length ? r.problems.map(p => `<span class="why">${esc(p)}</span>`).join('') : ''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <details class="pushed-more"><summary>字典裡還沒選的 WARN、ERROR（${x.unselected.length} 種）：要加就在 Excel 加一列</summary>
+      <div class="pushed-scroll"><table class="pushed-table"><thead><tr><th class="used">事件代碼</th><th>等級</th><th>哪一個部分</th><th>說明</th></tr></thead>
+      <tbody>${x.unselected.map(u => `<tr><td class="code">${esc(u.code)}</td><td>${esc(u.level)}</td><td>${esc(u.part)}</td><td>${esc(u.meaning)}</td></tr>`).join('')}</tbody></table></div></details>`;
+  const box = card.querySelector('.pushed-bar'), search = box.querySelector('input[type=search]'), only = box.querySelector('.only-on');
+  let cat = '';
+  const filter = () => {
+    const q = search.value.trim().toLowerCase();
+    let n = 0;
+    card.querySelectorAll('.pushed-table.main tbody tr').forEach(tr => {
+      const show = (!cat || tr.dataset.cat === cat) && (!only.checked || tr.dataset.on === '1') && (!q || tr.textContent.toLowerCase().includes(q));
+      tr.hidden = !show; n += show ? 1 : 0;
+    });
+    box.querySelector('.shown').textContent = `顯示 ${n} 列`;
+  };
+  box.querySelectorAll('.chip').forEach(b => b.onclick = () => { cat = b.dataset.cat; box.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === b)); filter(); });
+  search.oninput = filter; only.onchange = filter;
+  filter();
+  return card;
+}
 async function loadTexts() {
   // 原始文本（後端 web_app/texts.py）：清單照模組分，點一份看全文；只能看，要改用 VS Code
   let d;

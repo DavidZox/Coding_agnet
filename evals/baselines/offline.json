@@ -1,8 +1,8 @@
 {
  "chat_selftest": {
-  "label": "關掉的領域由程式擋（待辦 #158）（2026-12-24）",
-  "passed": 33,
-  "total": 33
+  "label": "第八十四次：推來的事件第 1 段（Excel 由程式讀、網頁一頁）（2026-12-25）",
+  "passed": 34,
+  "total": 34
  },
  "containers_sandbox": {
   "label": "列執行中的容器時第一行說另外有哪幾個停著（待辦 #119；技能 +1：t_list_not_running）（2026-12-22）",
@@ -35,9 +35,9 @@
   "total": 6
  },
  "integrity": {
-  "label": "logs 的路徑只寫一個地方、主 session 的手冊與拓樸跟領域一樣放（待辦 #151）（2026-12-24）",
-  "passed": 21,
-  "total": 21
+  "label": "第八十四次：推來的事件第 1 段（Excel 由程式讀、網頁一頁）（2026-12-25）",
+  "passed": 22,
+  "total": 22
  },
  "ops_selftest": {
   "label": "調度系統替身照新版 094b06383 核對（t_sim_resources_new_version，待辦 #169）（2026-12-25）",

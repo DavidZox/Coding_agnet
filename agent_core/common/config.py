@@ -268,6 +268,9 @@ PICK_REASON_CHARS = 200
 HANDBOOK_NAME = "HANDBOOK.md"
 MAP_NAME = "MAP.md"
 FLOWS_NAME = "FLOWS.md"
+# - 推來的事件表（Excel，人改；使用者第八十三次之三）：哪幾種事件算推來、推來時要問 AI 哪一題，讀的是 PUSHED_SHEET 那一張（agent_core/retrieval/pushtable.py）
+PUSHED_NAME = "PUSHED.xlsx"
+PUSHED_SHEET = "推來的事件"
 # 人問一個對象出了什麼事（框架討論紀錄〈問轉推〉，2026-12-21 定的；agent_core/background/asked.py、技能 handbook_check）：轉成推來的格式照排查手冊查，
 # 用到的紀錄與挑了哪一筆、為什麼存在 logs/<ASKED_JOBS_DIRNAME>/<編號>/（留最近 ASKED_JOBS_KEEP 次）；對象手冊管的與結束的那幾種紀錄最多讀 ASKED_ROWS_MAX 筆；
 # 對到的事件、沒有手冊管的事件時對象最近的紀錄、找不到對象時每個欄位出現過的值，各最多列 ASKED_SHOW 筆；那一筆之後對象的紀錄最多列 ASKED_AFTER_ROWS 筆——都是資源的上限

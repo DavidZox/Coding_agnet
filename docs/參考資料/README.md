@@ -1,6 +1,6 @@
 # 參考資料：業界的做法與論文
 
-> 我們討論時查過的業界資料與論文（2026-10-23～12-25，166 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
+> 我們討論時查過的業界資料與論文（2026-10-23～12-25，171 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
 > 照它產生，不要手改。簡報 `docs/harness說明/harness系統說明.pptx` 的「業界對照」與最後的〈參考資料〉讀同一份；每一次查了什麼在
 > `搜尋紀錄.md`（`extract_web.py` 從對話紀錄抽出來的）。
 > 摘要照查的那天讀到的寫（搜尋結果與網頁），細節以原文為準；廠商的部落格多半是行銷、沒有獨立驗證；查的時候只用一般的字，沒有放專案的內容。
@@ -375,7 +375,7 @@
 | <a id="R85"></a>R85 | [LLM Command Generators；Deprecated components（Rasa 文件）](https://rasa.com/docs/reference/config/components/llm-command-generators)<br>Rasa，官方文件；查於 2026-12-22<br>另見：<https://rasa.com/docs/reference/config/components/deprecated-components><br>另見：<https://rasa.com/docs/pro/customize/command-generator> | 叫 AI 之前，程式先拿人說的話去對每一件能做的事，只把最像的幾件放進提示；建議用的版本只叫一次 AI，回一串指令，其中一個是「一句話可能對到好幾件時，把可能的列成選項問清楚」。另一種分好幾步問的版本，當初是為了便宜、比較小的模型設計的，現在標成淘汰，4.0 會拿掉（沒寫原因）。<br>要注意：讀了這三頁；怎麼挑出「最像的幾件」那一節沒讀到，列出選項之後怎麼問人也沒寫。 | 就是使用者第五十三次說的順序：程式在 AI 看到之前先檢查、把選項給它，在主 session 一次處理完。我們多一層：選完由程式核對，選的跟挑的領域不一樣時照選的。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
 | <a id="R86"></a>R86 | [Degradation of Multi-Task Prompting Across Six NLP Tasks and LLM Families](https://www.mdpi.com/2079-9292/14/21/4349)<br>Federico Di Maio、Manuel Gozzi，2025，論文；查於 2026-12-22<br>另見：<https://doi.org/10.3390/electronics14214349><br>授權：CC BY 4.0<br>原文：[原文/R86_electronics-14-04349.pdf](%E5%8E%9F%E6%96%87/R86_electronics-14-04349.pdf) | 一個提示裡從一件事一件一件加到六件（整理成 JSON、翻譯、情感、情緒、主題、找名稱），看會掉多少。六個小模型不一樣，沒有通用的規則。Gemma 3 4B：兩件時，兩種順序都沒事；再往上加，要看懂意思的兩件（情緒、主題）會垮——照一種順序是加到第六件（情緒 31.1% → 1.5%、主題 38.4% → 3.2%），順序倒過來時情緒一加進去（第三件）就垮。作者說撐不撐得住跟模型的設計比較有關，不只是大小。<br>要注意：讀了摘要與 Gemma 3 4B 的兩節（數字對過原文與圖 9）；倒過來那一組，內文的數字跟圖 19 對不上（內文寫情緒 24.2% → 2.7%，圖上第三件時就是 0.2%），所以只寫趨勢。量的是 Gemma 3，不是我們用的 Gemma 4，也不是分派。 | 我們一次回覆只從一件判斷加到兩件，這篇的結果是還好的那一段；但 e4b 是別的模型，還是自己量（〈再確認〉的小實驗）。提醒的是不要一直往同一次回覆裡加。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
 
-### 13. 背景替人等、提醒、主動回報（5 份）
+### 13. 背景替人等、提醒、主動回報（6 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -384,8 +384,18 @@
 | <a id="R42"></a>R42 | [Bits AI SRE（Datadog）](https://datadoghq.com/blog/bits-ai-sre/)<br>Datadog，業界部落格；查於 2026-12-18<br>另見：<https://docs.datadoghq.com/bits_ai/managing_incidents> | 找到可能的原因後，把發現與證據貼回 Slack；工程師也可以在事件的頻道叫它開始查，進度回在討論串。<br>要注意：摘要沒指出這段出自部落格還是文件頁。 | 警報一來在背景查、貼回那一件事自己的討論串、修不修由人定（框架討論紀錄第 4 節的背景回報）。（簡報：背景替人等、到了說一聲） |
 | <a id="R43"></a>R43 | [Paige (SRE Agent)（PagerDuty 文件）](https://support.pagerduty.com/docs/sre-agent)<br>PagerDuty，官方文件；查於 2026-12-18 | 可以設成虛擬的值班者，事件一觸發就開始調查。<br>要注意：摘要只有一句。 | 警報一來就在背景開始查，對照我們推來的事件先在背景整理（框架討論紀錄第 4 節的背景回報）。（簡報：背景替人等、到了說一聲） |
 | <a id="R166"></a>R166 | [Intelligent Alert Grouping（PagerDuty Docs）](https://docs.pagerduty.com/ai-automation/aiops/noise-reduction/alert-grouping/intelligent-alert-grouping)<br>PagerDuty，2026，官方文件；查於 2026-12-25 | 預設只在同一個服務裡合（「does not group alerts from other services」）；新的告警併進一件事要三個都成立：最近一筆在設定的時間窗內、那件事不到 24 小時、內容判斷為相像（看摘要等最多五個欄位的文字相似，不是一模一樣才算）。時間窗的建議值照這個服務過去告警的平均間隔算，重要的服務建議 5 分鐘；會照人在網頁上手動合併、拆開調整；一件事最多 1,000 筆告警。<br>要注意：研究助手讀的（原本 support.pagerduty.com 的網址轉到這裡）；這一頁沒寫合起來之後補哪些背景（服務的關係、手冊連結），那在別的頁面，沒有讀。 | 使用者 2026-12-25（第八十二次之二）想到「多筆推播事件時，領域 session 更需要檢索」：業界先把同一個東西、同一段時間的事件合成一件，再處理那一件；我們的推播也可以先由程式照同一台車、同一個工作包、同一個站與時間合起來，再從那幾個東西出發查知識拓樸（還沒做，推播接上網頁時一起設計）。 |
+| <a id="R167"></a>R167 | [Alertmanager／Configuration（route、inhibit_rules）（Prometheus 官方文件）](https://prometheus.io/docs/alerting/latest/alertmanager/)<br>Prometheus，2026，官方文件；查於 2026-12-25<br>另見：<https://prometheus.io/docs/alerting/latest/configuration/> | 合成（Grouping）把性質相同的告警合成一則通知：例子是網路斷了、叢集裡幾十到幾百個服務的告警同時送來，值班的人只要收到一則（照叢集與告警名稱分組，送一則精簡的通知）。壓住（Inhibition）：某些告警已經在響時，不發其他告警的通知（例：整個叢集連不到的告警在響時，這個叢集的其他告警都靜音）；規則寫「來源」與「被壓住的」各自的條件，加上兩邊要一樣的標籤（equal）；一個同時符合兩邊的告警不能被同樣符合兩邊的壓住（包括自己），官方建議條件寫成不會同時符合兩邊。靜音（Silences）：手動在一段時間內靜音。時間：group_wait 新的一群先等多久才發第一則（預設 30 秒；等的時候就解除的不發），group_interval 同一群之後多久看一次有沒有新的或解除的、有才再發（預設 5 分鐘），repeat_interval 沒有變化時多久重發一次（預設 4 小時）。<br>要注意：研究助手讀的原文（逐字的）；設定頁很長，後半（接收者、Slack 的回覆串）只看了摘要，沒有用。秒數是它的預設：它管的是伺服器的告警，我們的現場要快，我們的值另外定、量了再調。 | 使用者第八十四次「我也怕可能同時有一堆事件同時發生」：推來的事件照同一套——程式先把同一台車、同一個工作包、同一個站的合成一件；新的一件先等一下才通知、叫 AI，之後有變化最快隔一段時間更新一次；系統層的 ERROR（MQTT、資料庫、地圖）還開著時，各台車的離線、停滯併到它底下、不各開一則（壓住）；哪一種壓住哪一種寫在 Excel（人改），程式擋「自己壓住自己」。設計草案，規劃的第 3 段做。 |
 
-### 14. 系統怎麼成長：留過程、整理經驗、改手冊（7 份）
+### 14. 直接操作：沒有模型也能用、指令多了怎麼找（4 份）
+
+| 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
+|---|---|---|---|
+| <a id="R168"></a>R168 | [Application Commands（Discord Developer Docs）](https://discord.com/developers/docs/interactions/application-commands)<br>Discord，2026，官方文件；查於 2026-12-25 | 斜線指令的參數有型別（字、整數、使用者、頻道、角色、附件…）。參數可以給固定的選項（choices，最多 25 個；給了就只能從裡面選），或打字時由程式回建議（autocomplete，字與數字的參數才有；不限定只能選建議的）；兩種不能同時用（給了選項就不能開建議）。指令可以分子指令與子指令群組（照相同的動作或對象分），只能巢狀一層；用了子指令之後，上一層的指令本身不能直接叫。<br>要注意：網址轉到 docs.discord.com；頁面很長，只有前半逐字讀到（選項最多 25 個、不能同時用、巢狀一層是逐字的）。打字時怎麼把打到一半的字送給程式、建議最多幾個在後半，只看了摘要，沒有用。 | 使用者第八十四次「以後技能越來越多，我怕會越來越難用下拉選項看」：選了技能之後參數一格一格填；參數是車、工作包、站的名字時，程式從名單給按鈕（少的直接列、多的打字篩），不用背語法。 |
+| <a id="R169"></a>R169 | [Implementing slash commands（Slack Developer Docs）](https://api.slack.com/interactivity/slash-commands)<br>Slack，2026，官方文件；查於 2026-12-25<br>另見：<https://docs.slack.dev/interactivity/implementing-slash-commands> | 斜線指令是在訊息框打一串字叫 app。每個指令有「用法提示」（Usage Hint）：使用者要叫這個指令時顯示，有參數的建議寫在這裡；它顯示在自動完成的那一列，要短到不會被截掉。<br>要注意：整頁讀到（網址轉到 docs.slack.dev）；這一頁沒有寫 Slack 打字時怎麼排列、篩選指令。 | 「/」的清單選到一個技能時，旁邊顯示它的用法一行（現在已經有 usage：保留、寫短）。 |
+| <a id="R170"></a>R170 | [Command Palette（Visual Studio Code UX Guidelines）](https://code.visualstudio.com/api/ux-guidelines/command-palette)<br>Microsoft，2026，官方文件；查於 2026-12-25 | 指令面板是找到所有指令的地方，指令的名字要取得讓人容易找。要：適當的地方加快捷鍵、清楚的名字、同一類的指令放同一個分類（圖例是名字前面帶分類，例：「GitHub Issues」）；不要：蓋掉已有的快捷鍵、名字裡放表情符號。<br>要注意：逐字讀到的是 UX 規範這一頁。使用介面說明那一頁（指令面板怎麼篩、最近用過的排前面、> @ : 這些開頭字）讀的時候被截斷、只看了摘要，沒有用。 | 「/」的清單從一長串改成搜尋：名字、說明、分類（領域）都比得到，每一項前面帶分類；常用的放前面。 |
+| <a id="R171"></a>R171 | [GitHub Command Palette（GitHub Docs）](https://docs.github.com/en/get-started/accessibility/github-command-palette)<br>GitHub，2026，官方文件；查於 2026-12-25 | 指令面板照你現在的位置與最近用過的東西給建議；打開時左上角顯示現在的位置，當成建議的範圍（例：一個組織）。打不同的開頭字換找的東西：「>」進指令模式、「#」找 issue 與 PR、「@」找使用者、組織與 repo、「/」在 repo 裡找檔案、「!」找專案、「?」看說明；指令模式裡照你在哪裡建議指令。<br>要注意：研究助手讀的原文（開頭字那張表逐字）；頁面沒有把「模式」列成一節，搜尋、導覽、指令三種模式散在說明裡。 | 「先選東西、再選要做什麼」：打「@」接車、工作包、站的名字（名單上的），只列這個東西能做的（現況、手上的工作、照手冊查、追蹤、提醒）；推來的事件那一則下面的按鈕照那件事給（同一個「現在在哪裡」的想法）。 |
+
+### 15. 系統怎麼成長：留過程、整理經驗、改手冊（7 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -397,7 +407,7 @@
 | <a id="R105"></a>R105 | [Trace2Skill: Distill Trajectory-Local Lessons into Transferable Agent Skills](https://arxiv.org/abs/2603.25158)<br>阿里巴巴 Qwen、蘇黎世聯邦理工等（Jingwei Ni 等 10 人），2026，論文；查於 2026-12-23<br>另見：<https://github.com/Qwen-Applications/Trace2Skill><br>授權：CC BY 4.0<br>原文：[原文/R105_arXiv-2603.25158v5.pdf](%E5%8E%9F%E6%96%87/R105_arXiv-2603.25158v5.pdf) | 把跑過的一批過程一起看、一次整理成一份技能（跟手冊一樣是給模型照著做的文件）。試算表的題目，Gemma 4 31B：不給手冊 41.2%，給別人寫好的通用手冊反而變成 37.7%，用它自己做錯的過程整理出來的 60.5%。一批一起看比一筆一筆改好也快（65.8% 對 59.0～61.8%，3 分鐘對 15～60 分鐘）；整理的時候打開做出來的檔案、驗證改法有用，比只讀紀錄好。<br>要注意：讀了摘要、第 1～4 節與圖 3、圖 4、表 4（第 5 版）；預印本。Gemma 4 用自己的過程、連做對的一起整理時只有 47.2%：多看做錯的比較有用。題目是試算表，不是問答。 | 交接包要一批（不是一件一件送）、要有做錯的、要附得出檔案讓強模型自己打開看，改完要用題目驗證。（簡報：怎麼知道有沒有改壞、怎麼讓手冊長大） |
 | <a id="R106"></a>R106 | [Dreams（Claude Managed Agents 文件，研究預覽）](https://platform.claude.com/docs/en/managed-agents/dreams)<br>Anthropic，2026，官方文件；查於 2026-12-23<br>另見：<https://claude.com/changelog/managed-agents-dreaming-preview> | agent 邊做邊寫的記憶會越積越多重複、互相矛盾、過時的。事後另外跑一次：讀原本的記憶與 1～100 次過去的對話，合併重複、過時的換成最新的、寫出新發現，產生另一份——原本那一份不動，看過不滿意可以丟掉。<br>要注意：讀了說明文件；研究預覽、要申請。用它就要把紀錄送到雲端，我們不用，只參考做法。 | 同一個做法：平常只記，隔一段時間拿一批給強模型整理，出來的是一份建議，人看過才換。（簡報：怎麼知道有沒有改壞、怎麼讓手冊長大） |
 
-### 15. 測試案例當錨點：改了東西才知道有沒有變差（3 份）
+### 16. 測試案例當錨點：改了東西才知道有沒有變差（3 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -405,13 +415,13 @@
 | <a id="R108"></a>R108 | [Test Coverage；Test Cases（Rasa 文件）](https://rasa.com/docs/reference/testing/e2e/coverage/)<br>Rasa，2026，官方文件；查於 2026-12-23<br>另見：<https://rasa.com/docs/reference/testing/e2e/test-cases/> | 題目寫成檔案（人說什麼、該有什麼反應）。跑完出一張表：每一個流程有幾步、題目走過幾成、哪幾行沒有走過；過的與沒過的分開算。<br>要注意：讀了 coverage 那一頁全文、test-cases 的格式。跟調度系統的 check_spec_coverage.py（規格的每一條都要有測試對應）是同一個想法。 | 手冊的每一節就像它的一個流程：照樣出一張「每一節有幾題在守、缺哪一種」的表。（簡報：怎麼知道有沒有改壞、怎麼讓手冊長大） |
 | <a id="R109"></a>R109 | [Evaluation best practices（OpenAI 文件）](https://developers.openai.com/api/docs/guides/evaluation-best-practices)<br>OpenAI，2026，官方文件；查於 2026-12-23 | 邊開發邊評測，每一步都有範圍清楚的測試；開發的時候就把例子留下來當題目，留之前先拿掉用不到的個人資料；每次修改都跑，並從正式使用找新的情況、讓題目長大；自動判的分數要拿人的判斷校正。<br>要注意：讀了提示與流程那幾節。 | 一樣的方向；我們的紀錄（logs/cases）已經在留，還沒有「變成題目」的固定做法。（簡報：怎麼知道有沒有改壞、怎麼讓手冊長大） |
 
-### 16. 最佳化（之後的基因演算法）（1 份）
+### 17. 最佳化（之後的基因演算法）（1 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
 | <a id="R44"></a>R44 | [Large Language Models for Supply Chain Optimization（OptiGuide）](https://arxiv.org/abs/2307.03875)<br>Microsoft Research，2023，論文；查於 2026-12-18<br>授權：CC BY 4.0<br>原文：[原文/R44_arXiv-2307.03875v2.pdf](%E5%8E%9F%E6%96%87/R44_arXiv-2307.03875v2.pdf) | LLM 不自己算最佳化：把人問的「如果…會怎樣」改成最佳化程式的輸入、重跑求解器，再解釋結果；已用在 Azure 供應鏈的伺服器部署規劃，回答規劃人員的 what-if 問題。 | 之後的基因演算法最佳化照這個分工：算的是最佳化，AI 只說明、把「如果…」改成輸入請它重算（調度系統資訊統整規劃書.md 第 0 節第 7 條；待辦清單.md #33）。（簡報：程式先做、AI 只在需要的地方） |
 
-### 17. 選模型與可靠度（21 份）
+### 18. 選模型與可靠度（21 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -437,7 +447,7 @@
 | <a id="R154"></a>R154 | [Gemma 4 Fine-tuning Guide（Unsloth 文件）](https://unsloth.ai/docs/models/gemma-4/train)<br>Unsloth，2026，實務文件（工具廠商）；查於 2026-12-24 | 可以訓練的有 E2B、E4B、12B、26B-A4B、31B。顯示卡記憶體：E2B LoRA 8～10GB、E4B LoRA 17GB、31B QLoRA 22GB、26B-A4B LoRA 要超過 40GB（混合專家模型不建議 QLoRA，建議 16 位元的 LoRA）；建議 E4B QLoRA 而不是 E2B LoRA。E2B、E4B 層與層之間共用 KV，照一般 QLoRA 教學關掉 use_cache 會讓訓練壞掉（它已修）。<br>要注意：工具廠商自己寫的數字，沒有實測。Google 自己的 QLoRA 教學網址轉到別的網域，沒有讀。 | 這台的顯示卡（32GB，平常約 25GB 空著）：e4b 做 LoRA 放得下、31b 做 QLoRA 勉強，主要用的 26b（26B-A4B）做 LoRA 放不下。 |
 | <a id="R155"></a>R155 | [Distilling Step-by-Step! Outperforming Larger Language Models with Less Training Data and Smaller Model Sizes](https://arxiv.org/abs/2305.02301)<br>Google 等（Hsieh 等 9 人），2023，論文；查於 2026-12-24<br>授權：arXiv 一般授權（不轉載） | 摘要：除了大模型給的答案，也把它的推理過程當額外的教材訓練小模型。4 個測驗上，比一般微調、蒸餾用的資料少，比給例子的大模型用的模型小；其中一個測驗，微調的 770M T5 只用 80% 的資料就勝過給例子的 540B PaLM（同樣的 T5 一般微調用到 100% 的資料也追不上）。<br>要注意：只讀了摘要（從 arXiv 抓摘要核對過）；比的是 2023 年的模型。 | 我們的〈成長〉是讓強的模型把經驗整理進手冊（人看得懂、改得動）；這篇是整理進小模型的權重。兩種都拿大模型做過的過程當教材。 |
 
-### 18. 看圖（10 份）
+### 19. 看圖（10 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -452,7 +462,7 @@
 | <a id="R59"></a>R59 | [Object detection with the PaliGemma 2 model（PyImageSearch，網址上的標題）](https://pyimagesearch.com/2025/04/14/object-detection-with-the-paligemma-2-model/)<br>PyImageSearch，2025，教學；查於 2026-12-02 | PaliGemma 把偵測結果寫成文字：四個位置記號（正規化的框座標）再接物體的名稱；範例用 transformers 載入。<br>要注意：教學文章；搜尋沒找到在 Ollama 跑的來源。 | 候選之一，要用 transformers 跑、不是 Ollama（框架討論紀錄 12-02：查了能指位置、不是中國的模型）。（簡報：看圖與聽） |
 | <a id="R60"></a>R60 | [Find objects in images（OpenRouter cookbook）](https://openrouter.ai/docs/cookbook/image-understanding/find-objects-in-images)<br>OpenRouter，教學；查於 2026-12-02 | Moondream 模型在一般的對話請求裡支援 /detect 與 /point 兩個指令，例如 /detect 一個物體名稱，回每個找到的框。<br>要注意：只看到透過 OpenRouter 或 Hugging Face 的用法，Ollama 能不能跑沒確認。 | 候選之一（框架討論紀錄 12-02：查了能指位置、不是中國的模型）。（簡報：看圖與聽） |
 
-### 19. 語音（5 份）
+### 20. 語音（5 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -462,7 +472,7 @@
 | <a id="R64"></a>R64 | [Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)<br>hexgrad（Hugging Face），官方文件；查於 2026-12-02 | 82M 參數的開放語音輸出模型；基本版只有英文，v1.1-zh 加了 100 位中文說話者，Apache 2.0；中文資料由 LongMaoData 另外授權，而且不是 v1.0 的直接升級、少了很多聲音。<br>要注意：待辦寫的「偏大陸口音」摘要沒提；訓練資料的授權只有 LongMaoData 的聲明。 | 語音輸出的候選（待辦清單.md #37）。（簡報：看圖與聽） |
 | <a id="R65"></a>R65 | [Gemma 3n 上線時的筆記（Simon Willison's Weblog）](https://simonwillison.net/b/8801)<br>Simon Willison（個人部落格），2025，實務文章；查於 2026-12-02 | Gemma 3n 剛推出時，Ollama 的版本看起來還不支援圖片與聲音輸入；mlx-vlm 的版本可以處理聲音。<br>要注意：2025 年的舊資料，現在的 Ollama 可能不同；沒找到 2026 年的確認。 | 跟使用者說的「Ollama 不支援 Gemma 的語音」一致（框架討論紀錄 12-02〈用語音做調度的調整〉；待辦清單 #37）。（簡報：看圖與聽） |
 
-### 20. 工程問題（2 份）
+### 21. 工程問題（2 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|

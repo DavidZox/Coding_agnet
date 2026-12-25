@@ -587,6 +587,88 @@ def main():
                 local.shutdown()
                 local.server_close()
 
+        def t_pushed_page():
+            # 「推來的事件」那一頁（web_app/pushed.py；使用者第八十三次之三）：專案的那一張讀得到、程式讀的欄標出來、還沒選的列出來；改了 Excel 再讀一次就是新的
+            # （寫錯的那一列標出來）；只有 GET；「原始文本」照格子列出 Excel 的字；這台有 Chrome 時從網頁點：搜尋、類別、只看要問 AI 的、重新讀取
+            import threading
+            import urllib.error
+            import urllib.request
+            from http.server import ThreadingHTTPServer
+            from agent_core.common import xlsx
+            from agent_core.common.config import PUSHED_NAME, PUSHED_SHEET
+            from evals import xlsx_file
+            from web_app import pushed, server, texts
+            rel = os.path.join("skills_system", "rmf_dispatch", PUSHED_NAME)
+            path = os.path.join(tmp, rel)
+            sheet = xlsx.read(path)[PUSHED_SHEET]
+            [d] = pushed.view()
+            want = [r for r in sheet[1:] if any(c.strip() for c in r)]
+            assert (d["domain"], d["file"], len(d["rows"]), d["problems"]) == ("rmf_dispatch", rel, len(want), []), (d["file"], len(d["rows"]), d["problems"][:3])
+            assert [d["head"][i] for i in d["used"]] == ["啟用", "類別", "事件代碼", "條件", "白話：發生了什麼", "預設問題（最重要的一個）"], d["used"]
+            on = sum(r["on"] for r in d["rows"])
+            assert 0 < on < len(d["rows"]) and d["unselected"] and not {u["code"] for u in d["unselected"]} & {r["cells"][d["head"].index("事件代碼")] for r in d["rows"]}
+            whole = texts.read(rel)
+            assert whole["kind"] == "推來的事件表" and f"〈{PUSHED_SHEET}〉" in whole["text"] and " ｜ ".join(sheet[0]) in whole["text"], whole["text"][:200]
+            local = ThreadingHTTPServer(("127.0.0.1", 0), server.ConsoleHandler)
+            local.handle_error = lambda *a: None
+            threading.Thread(target=local.serve_forever, daemon=True).start()
+            url, opener = f"http://127.0.0.1:{local.server_address[1]}", urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+            def code(data=None):
+                try:
+                    with opener.open(urllib.request.Request(url + "/api/pushed", data=data), timeout=20) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as e:
+                    return e.code, None
+            backup = path + ".bak"
+            shutil.copyfile(path, backup)
+            try:
+                status, got = code()
+                assert status == 200 and got["domains"] == pushed.view(), status
+                assert code(b"{}")[0] == 404, "只能看：沒有寫的路由"
+                from evals import browser
+                chrome = browser.chrome_path()
+                page = None
+                if chrome is None:
+                    print("   （這台沒有 Chrome：t_pushed_page 的網頁本身那一段略過）")
+                else:
+                    page = browser.Page(chrome, os.path.join(tmp, "browser_pushed"))
+                    page.go(url, ready="typeof showPage === 'function'")
+                    page.js("document.querySelector('.nav-btn[data-page=pushed]').click(); 1")
+                    rows = "document.querySelectorAll('#page-pushed .pushed-table.main tbody tr')"
+                    shown = f"[...{rows}].filter(tr => !tr.hidden).length"
+                    page.until(f"{rows}.length > 0", what="推來的事件那一張表")
+                    seen = page.js(f"[document.getElementById('crumb').textContent, document.getElementById('page-chat').hidden, {shown}, "
+                                   "document.querySelectorAll('#page-pushed .pushed-table.main th.used').length, document.querySelector('#page-pushed .page-note').textContent]")
+                    assert seen[:4] == ["推來的事件", True, len(want), 6] and "沒有寫錯" in seen[4], ("這一頁看得到：每一列、程式讀的六欄標粗", seen)
+                    find = lambda q: page.js("(() => { const s = document.querySelector('#page-pushed input[type=search]'); "      # noqa: E731
+                                             f"s.value = {json.dumps(q)}; s.dispatchEvent(new Event('input')); return 1; }})()")
+                    find("REG_ROBOT_OFFLINE")
+                    assert page.js(shown) == sum("REG_ROBOT_OFFLINE" in " ".join(r) for r in want), "搜尋：任何一格的字"
+                    find("")
+                    page.js("document.querySelector('#page-pushed .only-on').click(); 1")
+                    assert page.js(shown) == on, "只看要問 AI 的"
+                    page.js("document.querySelector('#page-pushed .only-on').click(); document.querySelector('#page-pushed .chip[data-cat=\"系統\"]').click(); 1")
+                    assert page.js(shown) == sum(r["category"] == "系統" for r in d["rows"]), "類別"
+                rows2 = [list(r) for r in sheet]
+                rows2[1][d["head"].index("預設問題（最重要的一個）")] = "沒有問號"        # 人改了 Excel（寫錯一格）：不用重新啟動，再讀一次就是新的
+                with open(path, "wb") as f:
+                    f.write(xlsx_file.make({PUSHED_SHEET: rows2}).getvalue())
+                status, got = code()
+                assert got["domains"][0]["problems"] == ["第 2 列：預設問題要是問句（「？」結尾）"] and got["domains"][0]["rows"][0]["problems"], got["domains"][0]["problems"]
+                if page is not None:
+                    try:
+                        page.js("document.getElementById('pushed-reload').click(); 1")
+                        page.until("document.querySelector('#page-pushed .page-note').classList.contains('bad')", what="重新讀取：寫錯的標出來")
+                        assert page.js("[document.querySelectorAll('#page-pushed tr.bad').length, document.querySelector('#page-pushed .pushed-problems li').textContent]") \
+                            == [1, "第 2 列：預設問題要是問句（「？」結尾）"]
+                    finally:
+                        page.close()
+            finally:
+                shutil.move(backup, path)
+                local.shutdown()
+                local.server_close()
+
         def t_promise():
             # 說要去做卻沒有動作（「我會先查…」、action 是 null）：提醒一次，它接著真的去做；問使用者的、做過的事不提醒
             fake, tools, system = turn("amr_07 的設定在哪裡", [say("我會先查 amr_07 的設定檔。"), step("scripts/ls_cmd.py", "."), say("在目前的目錄。")])
@@ -1820,6 +1902,7 @@ def main():
                           "其他的標「重新啟動才生效」；改回預設的拿掉；不合的說哪一項、可以填什麼、全部不存；檔案寫壞照實說、不蓋掉", t_settings),
                          ("「模型」「系統參數」兩頁：真的伺服器存了、重新啟動之後用新的值，改回預設再重新啟動就是預設；無頭的 Chrome 真的按；〈這台主機〉的路由照現在的對話模型查、回每一行與總結；啟用的領域：上面那一排寫開了哪些、按鈕照值亮、只剩一個再按不收、按「全部」存了馬上生效", t_settings_page),
                          ("「原始文本」那一頁：清單照資料夾自己列、照模組分（多一個領域不用改程式）、專案的內容每一份列一次；只給清單上的檔案（腳本、捷徑、../ 跳出去的不給）；沒有寫的路由；網頁讀到的跟檔案一字不差；無頭的 Chrome 點一份看全文", t_texts_page),
+                         ("「推來的事件」那一頁：專案的 Excel 每一列、程式讀的欄、還沒選的；改了 Excel 再讀一次就是新的、寫錯的標出來；只有 GET；原始文本照格子列出 Excel；無頭的 Chrome 搜尋、類別、只看要問 AI 的、重新讀取", t_pushed_page),
                          ("說要去做卻沒有動作（「我會先查…」）：提醒一次（角色是系統）；問使用者的、做過的事不提醒", t_promise),
                          ("腳本 → 技能的對照：規格裡 EXECUTE 指令位置的腳本都對回那個技能（只提到的不算）", t_script_skill_map),
                          ("收據：寫收據的腳本執行完讀得到、軌跡記摘要、存檔旁邊存一份、刪存檔時一起刪；規格裡給程式看的欄位不給模型", t_receipts),
