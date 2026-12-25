@@ -1,7 +1,7 @@
 """白話版「一句話走到 AI」那五張（plain_slides.py 在「一句話怎麼走：五步」後面叫它；資料是 chain_data.py 收的，deck_data.py 有 --talk 才有）。
 使用者 2026-12-25 第八十二次之二：「能把兩個session目前從使用者問題到給AI的上下文中，這中間的鏈路白話的對照實際文本內容跟我說一遍嗎」「你上面這個說明加入說明簡報中」。
 
-一張一件事：整條路（兩個 session、叫 AI 三次；紅色號碼是這一輪修的三個地方）→ 第 1 站收到的四樣 → 第 2、3 站收到的 → 另一條路（問先前的）
+一張一件事：整條路（兩個 session、叫 AI 三次；紅色號碼是 12-25 修的三個地方）→ 第 1 站收到的四樣 → 第 2、3 站收到的 → 另一條路（問先前的）
 → 手冊與知識拓樸在兩邊各做什麼（加上程式先查的順序）。原文都是錄的那一次真的送出去的字：太長的剪短、加「…」，工作包的長編號只留前 8 碼；每一段標明從哪裡來。
 """
 import json
@@ -45,7 +45,7 @@ def slides(B, C, more):
         return UUID.sub(lambda m: m.group(1) + "…", s)
 
     def pin(s, x, y, k):
-        """紅底白字的號碼（這一輪修的第 k+1 個地方），圓心在 (x, y)。"""
+        """紅底白字的號碼（12-25 修的第 k+1 個地方），圓心在 (x, y)。"""
         c = rect(s, x - 0.15, y - 0.15, 0.3, 0.3, RED, 0.0, radius=0.5)
         paras(frame(c, 0, MSO_ANCHOR.MIDDLE), [[(str(k + 1), {"size": 11, "bold": True, "color": T.BACKGROUND_1})]], align=PP_ALIGN.CENTER)
 
@@ -71,14 +71,14 @@ def slides(B, C, more):
         text(s, x, y, w, h, rows, size=size, fill=GRAY, tint=0.94, margin=0.1, after=2, name=name)
 
     def fixed(s, x, y, w, h, items, size=10):
-        """這一輪修的：[(第幾個, 粗體, 說明)]。"""
-        text(s, x, y, w, h, [[("這一輪修的", {"size": size + 1.5, "bold": True, "color": RED})]]
+        """12-25 修的：[(第幾個, 粗體, 說明)]。"""
+        text(s, x, y, w, h, [[("12-25 修的", {"size": size + 1.5, "bold": True, "color": RED})]]
              + [[(FIX[k] + " ", {"size": size + 1, "bold": True, "color": RED}), (head, {"size": size, "bold": True}), ("：" + say, {"size": size})]
-                for k, head, say in items], size=size, fill=RED, tint=0.93, margin=0.1, after=3, anchor=MSO_ANCHOR.MIDDLE, name="這一輪修的")
+                for k, head, say in items], size=size, fill=RED, tint=0.93, margin=0.1, after=3, anchor=MSO_ANCHOR.MIDDLE, name="12-25 修的")
 
     # ---------------------------------------------------------------- 1. 整條路
     s = content("一句話走到 AI：兩個 session、叫 AI 三次", key="plain_chain",
-                sub=f"例：網頁上問「{f['said']}」（接模擬的調度系統、26b 真的問的那一次）；紫＝人改的文件、藍＝程式、橘＝AI；紅色號碼＝這一輪修的三個地方（下面）")
+                sub=f"例：網頁上問「{f['said']}」（接模擬的調度系統、26b 真的問的那一次）；紫＝人改的文件、藍＝程式、橘＝AI；紅色號碼＝12-25 修的三個地方（下面）")
     Y1, Y2, BH = 1.6, 3.85, 1.5
     for y, head, say in ((Y1, "主 session", "跟你對話、記得說過的"), (Y2, "領域 session", "只管調度系統")):
         c = rect(s, 0.37, y, 0.95, BH, T.TEXT_1, 0.0)
@@ -168,7 +168,7 @@ def slides(B, C, more):
     text(s, 0.37, 6.07, 6.2, 0.83, [[("程式接著：", {"size": 9.5, "bold": True, "color": PRO}),
                                      (f"核對「{pk['what']}」是{obj}（第 {pk['matter']} 節的對象）✓ → 照第 {pk['matter']} 節的做法查：{d['skill']}{every}", {"size": 9.5})],
                                     [(FIX[2] + " ", {"size": 10, "bold": True, "color": RED}),
-                                     ("請它做事的那幾節，AI 那一格寫錯、這句又只說到一個時，程式直接填（這一輪修的）", {"size": 9.5})]],
+                                     ("請它做事的那幾節，AI 那一格寫錯、這句又只說到一個時，程式直接填（12-25 修的）", {"size": 9.5})]],
          size=9.5, fill=PRO, tint=0.9, margin=0.1, after=2, anchor=MSO_ANCHOR.MIDDLE, name="第 2 站程式接著")
     raw(s, 6.77, 1.95, 6.2, 1.0, [[tag("固定的提示", DOC), ("系統提示", {"size": 9, "bold": True})]] + [[(x, {"size": 9})] for x in C["answer_says"]], name="第 3 站的提示")
     raw(s, 6.77, 3.05, 6.2, 2.3, [[tag("程式照手冊查的", PRO), ("【系統照手冊查的】" + d["skill"], {"size": 9})]]
