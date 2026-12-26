@@ -521,10 +521,11 @@ def summary(meta: dict, run_dir: Path) -> str:
               f'不在表上 {sum(e["unlisted"] for e in pushed.values())}')
 
 
-def replay(rows: list[dict], on_at: float | None = None) -> dict:
+def replay(rows: list[dict], on_at: float | None = None, each=None, nums: dict | None = None) -> dict:
     """推來的事件監看（agent_core/background/watch.py，第八十八次）照錄好的事件重播，不用 docker、不叫 AI：假的時鐘每秒一圈，從第一筆的前 1 秒
     到最後一筆之後 quiet＋60 秒（收起來的都收完）；假的資料庫照編號放出（寫進去的時間到了才看得到，前面的還沒到、後面的也看不到）。
-    內容照現在的（推來的事件表、資料地圖、事件字典、流程卡）。on_at：開關第幾秒才打開（None＝一開始就開著）。
+    內容照現在的（推來的事件表、資料地圖、事件字典、流程卡）。on_at：開關第幾秒才打開（None＝一開始就開著）。each(監看, 那一秒)：每一圈之後叫
+    （交給 AI 寫的評測 incident_ai.py 拿排出來的那幾次）。nums：監看的數字（同 watch.Watch；沒給的照 config，評測拿來寫明自動問 AI 幾件）。
     → {watch（重播完的那一個）, notices（每一件：[(第幾版, 幾點)]）}。"""
     parts, bad = walker.setup(str(sim.SKILLS), str(DOMAIN_DIR / 'rmf.service.json'))
     if not parts:
@@ -554,9 +555,11 @@ def replay(rows: list[dict], on_at: float | None = None) -> dict:
             return got, (got[-1]['id'] if got else last)
     notices = {}
     with tempfile.TemporaryDirectory(prefix='watch_replay_') as tmp:
-        w = watch.Watch(str(DOMAIN_DIR), tmp, Source(), parts, on=lambda: on_at is None or now[0] - first >= on_at, clock=lambda: now[0])
+        w = watch.Watch(str(DOMAIN_DIR), tmp, Source(), parts, on=lambda: on_at is None or now[0] - first >= on_at, clock=lambda: now[0], nums=nums)
         while now[0] <= end + w.nums['quiet'] + 60:
             w.tick()
+            if each is not None:
+                each(w, now[0])
             for i in w.state['incidents']:
                 if i['version'] and notices.get(i['id'], [(0, 0)])[-1][0] != i['version']:
                     notices.setdefault(i['id'], []).append((i['version'], i['told_at']))
@@ -605,11 +608,11 @@ def live_fetch(live: list[dict], now: list[float]):
 
 
 def replay_checks(rows: list[dict], live: list[dict], linked: bool = True, on_at: float | None = None, restart_at: float | None = None,
-                  mine: tuple = ()) -> dict:
+                  mine: tuple = (), each=None, nums: dict | None = None) -> dict:
     """定期檢查（agent_core/background/checks.py，第八十九次）照錄好的每秒清單重播，推來的事件監看照錄好的事件一起（跟 replay 一樣的假時鐘與假資料庫；
     同一圈先定期檢查、再監看，跟 track.Service 一樣）。linked：監看接上定期檢查的清單（#185）與「系統推來時馬上看一次」（③b 後半），跟 Service 一樣；False＝都不接，拿來比；
     on_at：定期檢查的開關第幾秒才打開（None＝一開始就開著，-1＝全程關著）；restart_at：第幾秒重新開（同一個存檔建一個新的）；
-    mine：重播之前先加的你加的幾項（checks.Checks.add 的那一份；在第一份錄到的那一秒加，名單讀得到）。
+    mine：重播之前先加的你加的幾項（checks.Checks.add 的那一份；在第一份錄到的那一秒加，名單讀得到）；each(監看, 那一秒)：每一圈監看讀完之後叫（同 replay）；nums：監看的數字（同 replay）。
     → {checks, watch, ended（每一件結束、收起來的時間）, every, wait, base（第一次讀到的那一份是幾點錄的）, first（重播從幾點開始）}。"""
     parts, bad = walker.setup(str(sim.SKILLS), str(DOMAIN_DIR / 'rmf.service.json'))
     if not parts:
@@ -636,7 +639,7 @@ def replay_checks(rows: list[dict], live: list[dict], linked: bool = True, on_at
     on = (lambda: False) if on_at == -1 else (lambda: on_at is None or now[0] - first >= on_at)
     ended, base = {}, None
     with tempfile.TemporaryDirectory(prefix='checks_replay_') as tmp:
-        w = watch.Watch(str(DOMAIN_DIR), str(Path(tmp) / 'pushed'), Source(), parts, on=lambda: True, clock=lambda: now[0])
+        w = watch.Watch(str(DOMAIN_DIR), str(Path(tmp) / 'pushed'), Source(), parts, on=lambda: True, clock=lambda: now[0], nums=nums)
 
         def make():
             c = checks.Checks(svc, 'http://replay', str(Path(tmp) / 'checks' / DOMAIN_DIR.name), fetch=live_fetch(live, now), on=on, clock=lambda: now[0])
@@ -657,6 +660,8 @@ def replay_checks(rows: list[dict], live: list[dict], linked: bool = True, on_at
             if base is None and not c.state['items'][c.items[0]['name']]['first']:
                 base = times[bisect.bisect_right(times, now[0]) - 1]
             w.tick()
+            if each is not None:
+                each(w, now[0])
             for i in w.state['incidents']:
                 if i['status'] in (watch.ENDED, watch.CLOSED) and i['id'] not in ended:
                     ended[i['id']] = now[0]

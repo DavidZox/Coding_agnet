@@ -233,6 +233,7 @@ def anchors(dirs):
 # ---------------------------------------------------------------- 第 0 章：每一塊做什麼、在哪裡
 def parts():
     """一塊一列：名稱、做什麼（一句）、誰判斷、程式（檔案:行號）、讀的資料；在哪一個模組照程式的位置算（mods）。"""
+    from agent_core.common.config import PUSHED_AI_MAX
     R = ref
     out = [
         {"name": "網頁", "lane": "人", "who": "程式", "what": "左邊對話、右邊執行過程，另外三頁是記住的事、模型與系統參數；一次處理一句（一把鎖），按「中止」就停；追蹤與提醒另外每秒讀；「/」開頭的程式直接叫技能",
@@ -299,9 +300,11 @@ def parts():
          "refs": [(R("agent_core/background/checks.py", "class Checks"), "一個領域的定期檢查"), (R("agent_core/background/checks.py", "def _look"), "跟上一次比"),
                   (R("agent_core/background/watch.py", "def _settle"), "清單拿掉就結束"), (R("agent_core/background/track.py", "def check_state"), "網頁每 2 秒讀")],
          "data": ["skills_system/rmf_dispatch/rmf.service.json"]},
-        {"name": "推來的事件", "lane": "背景", "who": "程式＋AI", "what": "推來的一件：先照手冊查、照資料地圖找推來之前改了什麼，再請領域 session 給建議（寫好、還沒接上監看，第 4 段）",
-         "refs": [(R("agent_core/background/pushed.py", "def investigate"), "推來的"), (R("agent_core/domain_session/playbook.py", "def run("), "照手冊查")],
-         "data": ["skills_system/rmf_dispatch/HANDBOOK.md", "skills_system/rmf_dispatch/MAP.md"]},
+        {"name": "推來的一件交給 AI", "lane": "背景", "who": "程式＋AI",
+         "what": f"卡片上的題目（④a）：程式先查好事實、AI 一次答、核對過才接上；按了才問（自動問幾件可設，出廠 {PUSHED_AI_MAX}）。找原因那一條（pushed.py）還沒接上",
+         "refs": [(R("agent_core/background/pushed_ai.py", "def gather"), "程式先查"), (R("agent_core/background/pushed_ai.py", "def write"), "AI 答、程式核對"),
+                  (R("agent_core/background/pushed.py", "def investigate"), "還沒接上的那一條")],
+         "data": ["prompts/harness/pushed.md", "skills_system/rmf_dispatch/HANDBOOK.md", "skills_system/rmf_dispatch/dictionary.json"]},
     ]
     names = {d: ast.get_docstring(ast.parse(read(f"agent_core/{d}/__init__.py"))).split("（", 1)[0] for d in MODULE_DIRS}
     for p in out:      # 在哪一個模組：照程式的位置（第 0 章〈系統框架〉）
@@ -311,6 +314,7 @@ def parts():
 
 def ai_calls():
     """harness 叫 AI 的每一個地方：什麼時候（由程式判）、給它看什麼、它只能回什麼、程式怎麼收。"""
+    from agent_core.common.config import PUSHED_AI_MAX
     R = ref
     return [
         {"where": "第一關", "when": "人說了一句（「/」、按鈕、在等「對嗎？」時打的對／不對以外）：主 session 這一句的第一次回覆",
@@ -347,7 +351,12 @@ def ai_calls():
         {"where": "用說的設提醒", "when": "程式對不出是哪一個時機", "sees": "prompts/harness/hear.md＋人說的話＋程式列的時機",
          "reply": "reason、pick（只能是列的編號或「沒有」）", "check": "人按「對」才等；回的不能用就列全部按鈕",
          "refs": [R("agent_core/common/schemas.py", "def hear_schema"), R("agent_core/background/hear.py", "def pick")]},
-        {"where": "推來的事件", "when": "手冊有幾種查法可選；查到原因要建議", "sees": "prompts/harness/pushed.md＋查到的行",
+        {"where": "推來的一件答卡片上的題目", "when": f"按「請 AI 看這一件」，或自動推播開著、通知出去時有沒問過的題目且排在前幾件（系統參數，出廠 {PUSHED_AI_MAX}）",
+         "sees": "prompts/harness/pushed.md 的 incident_*＋要答的題目（照問號切、編號）＋程式查的事實（卡片、每一筆的原文、字典、status_check、handbook_check）",
+         "reply": "answers：一題一格",
+         "check": "每一格都要有字；號碼、名字要在事實或題目裡，不對交回一次；還不對只出程式查的",
+         "refs": [R("agent_core/common/schemas.py", "def incident_answer_schema"), R("agent_core/background/pushed_ai.py", "def write")]},
+        {"where": "推來的事件（找原因）", "when": "手冊有幾種查法可選；查到原因要建議（寫好、只有測試在叫，還沒接上網頁）", "sees": "prompts/harness/pushed.md＋查到的行",
          "reply": "選哪一種查法；建議交給領域 session", "check": "原因照手冊說（AI 不改）；建議由程式保證有答",
          "refs": [R("agent_core/common/schemas.py", "def pick_schema"), R("agent_core/background/pushed.py", "def _pick")]},
         {"where": "低階執行器的修正", "when": "有骨架的技能裡一個工具參數錯或逾時", "sees": "prompts/edg/fix.md＋規格、參數、錯誤",

@@ -13,6 +13,8 @@
   同一段重播再跑一次、加上 MINE 那兩項（跟同一個資料夾的 web_add.py 在網頁上點的一樣，在第一圈之後加——時間才跟它拍的圖一樣）：名字與那一句、說的每一則、
   太久沒動每一次看到的（從幾點起算、換一步重算、做完不再看）與夠久了先不說的每一次（清單上有它、還是靠相關的東西認得）、寫進推來的那一件的每一行。
 - 怎麼量的：每一個劇本最新錄的一段照現在的程式重播、核對（incidents.watch_check、checks_check；只讀，不寫回錄好的資料夾）。
+- 交給 AI 寫（④a）：evals/rmf_sim/incident_ai.py 量的結果（~/cah_eval/rmf_sim/incident_ai/，只讀）——走一次＝26b 第 1 次車斷線開頭那一件（AI 收到的字照
+  calls.jsonl 原樣、照來源分段，回的、核對）；量到的＝不加的兩層（facts）、26b 與 e4b 每一次、七段疊在一起（overlay）、盲判（*_blind：verdicts.json 與 blind_key.json）。
 
 用法（專案的 Python；做法見同一個資料夾的 README.md）：
     ~/aiagent_venv_env/.venv/bin/python -B docs/推來的事件與定期檢查/deck_data.py <輸出的 JSON> [錄好的一段的資料夾]
@@ -121,7 +123,24 @@ WHERE = {                                          # 簡報要指的地方：鍵
     "h_checks": ("web_app/static/index.html", "function renderChecks(", None),
     "h_page": ("web_app/static/index.html", "function drawChecks(", None),
     "cmd_check": ("web_app/commands.py", "def check_text(rest):", None),
+    "ai_top": (B + "watch.py", 'top = {i["id"] for i in told[:self.nums["ai"]]}', "def _notify"),
+    "ai_queue": (B + "watch.py", "def _ai_queue(", None),
+    "ai_want": (B + "watch.py", "def want_ai(", None),
+    "ai_done": (B + "watch.py", "def ai_done(", None),
+    "ai_take": (B + "track.py", "def _take(", None),
+    "ai_one": (B + "track.py", "def _ai_one(", None),
+    "ai_looker": (B + "track.py", "def _looker(", None),
+    "ai_snapshot": (B + "pushed_ai.py", "def snapshot(", None),
+    "ai_gather": (B + "pushed_ai.py", "def gather(", None),
+    "ai_write": (B + "pushed_ai.py", "def write(", None),
+    "ai_check": (B + "pushed_ai.py", "def _check(", None),
+    "ai_run": (B + "pushed_ai.py", "def run(", None),
+    "ai_schema": ("agent_core/common/schemas.py", "def incident_answer_schema(", None),
+    "ai_prompt": ("prompts/harness/pushed.md", "<!-- @incident_system -->", None),
+    "ai_cfg": ("agent_core/common/config.py", "PUSHED_AI_MAX = ", None),
+    "h_ai": ("web_app/static/index.html", "function pushedAi(", None),
 }
+AI_DIR = Path.home() / "cah_eval" / "rmf_sim" / "incident_ai"      # evals/rmf_sim/incident_ai.py 寫結果的地方（模擬的資料，不進專案）
 
 
 def at(rel, needle, after=None):
@@ -359,6 +378,92 @@ def walk_mine(run_dir):
     return out
 
 
+def _latest(kind, runs=0):
+    """incident_ai.py 最新一次的結果（<時間>_<kind>）→ (資料夾, result.json)；ai 的要跑滿 runs 次。沒有 → (None, None)。"""
+    for d in sorted(AI_DIR.glob(f"*_{kind}"), reverse=True):
+        f = d / "result.json"
+        got = json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+        if got and len(got.get("runs", [None] * runs)) >= runs:
+            return d, got
+    return None, None
+
+
+TOP = ("要答的", "程式查的事實", "推來的這一件", "每一筆的原文", "這幾種事件的意思", "現在的狀態", "照手冊查")   # pushed_ai.gather 與 incident_user 的段名
+
+
+def _parts(text):
+    """AI 收到的 user 那一段 → [(段名, 字數, 內容)]：照 TOP 那幾個「【…】」分段（段名那一行算在那一段；技能輸出裡自己的【…】算在它那一段）。"""
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"【(.+?)】", line)
+        if m and m.group(1) in TOP:
+            out.append([m.group(1), 0, []])
+        if out:
+            out[-1][1] += len(line)
+            out[-1][2].append(line)
+    return [(name, n, "\n".join(lines)) for name, n, lines in out]
+
+
+CASES_AI = (("rule", "fault", "換給哪一台", "做的車是"), ("wrong", "overtime", "現在是誰在做", "做的車是"))   # 沒答到的兩種各舉一個：(種類, 劇本, 問句有的字, 事實那一行有的字)
+
+
+def _case(run, key, q_has, fact_has):
+    """26b 第 1 次裡劇本 key 的那一件：問句有 q_has 的那一句 → {call, q, said（AI 回的）, fact（程式查的事實裡有 fact_has 的那一行）}；找不到就停。"""
+    for job in run["jobs"]:
+        part = next((p for a in job["answers"] for p in a["parts"] if q_has in p["q"]), None) if job["segment"].endswith("_" + key) else None
+        fact = next((x.strip() for x in job["facts"].splitlines() if fact_has in x), None) if part else None
+        if part and fact:
+            return {"call": job["call"], "q": part["q"], "said": part["text"], "fact": fact}
+    sys.exit(f"[停下來] 量的結果裡找不到 {key} 的「{q_has}」與事實「{fact_has}」：重量過了，先改 deck_data.py 的 CASES_AI")
+
+
+def walk_ai():
+    """推來的一件交給 AI 寫（④a）：incident_ai.py 量的結果（只讀）→ 走一次（26b 第 1 次，車斷線開頭那一件：AI 收到的字照來源分段、回的）與量到的。還沒量過就停。"""
+    d26, r26 = _latest("ai_gemma4_26b", 3)
+    de4, re4 = _latest("ai_gemma4_e4b", 3)
+    df, rf = _latest("facts")
+    do, ro = _latest("overlay")
+    blind = next(iter(sorted(AI_DIR.glob("*_blind"), reverse=True)), None)
+    if not (d26 and df and do and blind):
+        sys.exit("[停下來] 還沒有 incident_ai.py 量的結果（facts、overlay、ai --model gemma4:26b --runs 3、盲判的 *_blind）")
+    job = next(j for j in r26["runs"][0]["jobs"] if j["segment"].endswith("_" + CASE))
+    call = json.loads((d26 / "run1" / "jobs" / job["job"] / "calls.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    system, user = call["messages"][0]["content"], call["messages"][1]["content"]
+    one = {"segment": job["segment"], "first": job["first"], "call": job["call"], "asks": job["asks"], "model": call["model"], "ms": call["ms"],
+           "system": system, "parts": _parts(user), "reply": json.loads(call["response"])["answers"], "looked": job["looked"],
+           "answers": job["answers"], "calls": job["calls"]}
+    layers = rf["layers"]
+    verdicts = {v["code"]: v["verdict"] for v in json.loads((blind / "verdicts.json").read_text(encoding="utf-8"))}
+    key = json.loads((blind / "blind_key.json").read_text(encoding="utf-8"))
+
+    def runs(r, model):
+        out = []
+        for k, run in enumerate(r["runs"], 1):
+            asks = run["judge"]["asks"]
+            must = [m for a in asks for m in a["must"]]
+            bad = [c for c, b in key.items() if b["model"] == model and b["run"] == k and verdicts.get(c) != "ok"]
+            out.append({"answered": sum(a["answered"] for a in asks), "asks": len(asks), "must": sum(m["part"] for m in must), "of": len(must),
+                        "never_ok": sum(n["ok"] for a in asks for n in a.get("never", [])), "never": sum(len(a.get("never", [])) for a in asks),
+                        "blind_bad": len(bad), "blind": sum(1 for b in key.values() if b["model"] == model and b["run"] == k),
+                        "ms": sorted(j["ai_ms"] for j in run["jobs"] if j.get("ai_ms")), "calls": sum(j["calls"] for j in run["jobs"]),
+                        "jobs": len(run["jobs"]), "twice": len(run["twice"]), "changed": len(run["changed"])})
+        return out
+    where = {}                                                       # 26b 第 1 次沒答到的，事實裡在哪一層
+    for a in r26["runs"][0]["judge"]["asks"]:
+        for m in a["must"]:
+            if not m["part"]:
+                lay = next((x for x in layers if x["call"] == a["call"] and x["id"] == m["id"]), {})
+                k = "card" if lay.get("card") else "facts" if lay.get("facts") else "none"
+                where[k] = where.get(k, 0) + 1
+    blind_what = {b["code"]: b["what"] for b in json.loads((blind / "blind.json").read_text(encoding="utf-8"))}
+    bad26 = sorted({blind_what[c] for c, b in key.items() if b["model"] == "gemma4:26b" and b["run"] == 1 and verdicts.get(c) != "ok"})
+    return {"one": one, "cases": {kind: _case(r26["runs"][0], *rest) for kind, *rest in CASES_AI}, "blind_bad": bad26, "dirs": {"26b": d26.name, "e4b": de4.name if de4 else "", "facts": df.name, "overlay": do.name, "blind": blind.name},
+            "layers": {"of": len(layers), "card": sum(x["card"] for x in layers), "facts": sum(x["facts"] for x in layers),
+                       "missing": [x["fact"] for x in layers if not x["facts"]], "jobs": len(rf["jobs"]), "problems": len(rf["problems"])},
+            "runs": {"26b": runs(r26, "gemma4:26b"), "e4b": runs(re4, "gemma4:e4b") if re4 else []}, "miss_where": where,
+            "overlay": {k: ro.get(k) for k in ("ai_max", "incidents", "most_open", "asked", "calls", "facts_only", "button")}}
+
+
 def measure():
     """每一個劇本最新錄的一段：照現在的程式重播、核對（只讀）→ [{name, title, incidents, titles（每一件的標題）, watch（對不上的）, checks（對不上的）, observed}]。"""
     out = []
@@ -391,7 +496,7 @@ def main():
                      "quiet": config.PUSHED_QUIET_SEC, "chat": config.PUSHED_CHAT_MAX, "tick": config.TRACK_TICK_SEC,
                      "pushed_auto": bool(config.PUSHED_AUTO), "check_auto": bool(config.CHECK_AUTO), "lines_max": config.CHECK_LINES_MAX,
                      "add_every": list(config.CHECK_ADD_EVERY), "add_still": list(config.CHECK_ADD_STILL), "add_min": config.CHECK_ADD_EVERY_MIN,
-                     "added_name": config.CHECK_ADDED_NAME},
+                     "added_name": config.CHECK_ADDED_NAME, "ai": config.PUSHED_AI_MAX, "look": config.PUSHED_LOOK_MAX},
             **{k: v for k, v in got.items() if not k.startswith("_")}}
     data["case"] = walk(run_dir, got["_table"])
     data["mine"] = walk_mine(run_dir)
@@ -399,6 +504,7 @@ def main():
     data["table"]["used"] = [{"n": r["n"], "on": r["on"], "category": r["category"], "code": r["code"], "cond": r["cond"], "plain": r["plain"],
                               "ask": r["ask"], "need": r["need"]} for r in got["_table"]["rows"] if r["n"] in used]
     data["measure"] = measure()
+    data["ai"] = walk_ai()
     Path(sys.argv[1]).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"寫好 {sys.argv[1]}：程式 {data['head']}；走一次 {run_dir.name}（{len(data['case']['events'])} 個變化）；"
           f"量了 {len(data['measure'])} 個劇本")

@@ -146,6 +146,13 @@
   .entry.push .push-end { font-size: 12.5px; color: var(--text-muted); margin-top: 6px; }
   .entry.push .mini-btn { margin-top: 8px; }
   .entry.push.folded .push-lines, .entry.push.folded .push-asks { display: none; }
+  .ai-head { font-size: 12px; color: var(--text-muted); margin-top: 6px; }
+  .ai-ask { margin-top: 4px; }
+  .ai-a { margin: 2px 0 0 1em; }
+  .ai-q { color: var(--text-secondary); }
+  .ai-meta { margin: 1px 0 0 1em; font-size: 12px; color: var(--text-muted); }
+  .ai-facts { margin-top: 6px; font-size: 12px; color: var(--text-secondary); }
+  .ai-facts div { white-space: pre-wrap; max-height: 320px; overflow: auto; }
   .feedback { margin-top: 8px; display: flex; gap: 6px; align-items: center; font-size: 12.5px; color: var(--text-muted); }
   .feedback .mini-btn.on { background: var(--accent-soft); border-color: var(--accent); }
   .feedback input { flex: 1; height: 28px; padding: 3px 8px; background: var(--surface); color: inherit; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font: inherit; }
@@ -323,7 +330,7 @@ try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dat
   <button class="nav-btn" data-page="memory" onclick="showPage('memory')">記住的事</button>
   <button class="nav-btn" data-page="texts" onclick="showPage('texts')">原始文本</button>
   <div class="nav-group">背景（不用問也會說）</div>
-  <div class="nav-row"><button class="nav-btn" data-page="pushed" data-label="推來的事件" onclick="showPage('pushed')">推來的事件<small id="pushed-count"></small></button><input type="checkbox" class="switch" id="pushed-switch" aria-label="自動推播" title="開著：推來的事件在對話裡一件一則（程式整理的，不叫 AI）。關著：背景照樣看、照樣合，只在「推來的事件」那一頁看得到；打開時不補發" onchange="setPushed(this.checked)"></div>
+  <div class="nav-row"><button class="nav-btn" data-page="pushed" data-label="推來的事件" onclick="showPage('pushed')">推來的事件<small id="pushed-count"></small></button><input type="checkbox" class="switch" id="pushed-switch" aria-label="自動推播" title="開著：推來的事件在對話裡一件一則（程式整理的），卡片上的題目交給 AI 答（按「請 AI 看這一件」；系統參數設了幾件，開著的前幾件自動問，出廠 0）。關著：背景照樣看、照樣合，只在「推來的事件」那一頁看得到，不自動問 AI；打開時不補發" onchange="setPushed(this.checked)"></div>
   <div class="nav-row"><button class="nav-btn" data-page="checks" data-label="定期檢查" onclick="showPage('checks')">定期檢查<small id="checks-count"></small></button><input type="checkbox" class="switch" id="checks-switch" aria-label="定期檢查" title="開著：背景定期看系統自己的清單（例：調度系統的要人處理的），有新的、解除的在對話裡說一則（程式寫的，不叫 AI）。關著：照樣看、照樣比，只在「定期檢查」那一頁看得到；打開時不補發" onchange="setChecks(this.checked)"></div>
   <div class="nav-label">追蹤中</div>
   <div id="nav-tracks"><div class="nav-none">沒有在追的</div></div>
@@ -436,7 +443,7 @@ Enter 送出，Shift+Enter 換行；打「/」選指令"></textarea>
 </section>
 <section class="page" id="page-pushed" hidden>
   <div class="page-head">
-    <div><h2>推來的事件</h2><p class="page-desc">系統記了 WARN、ERROR 的事件時，程式照這張表判算不算「推來」、推來時要問 AI 哪一題（一種事件一題）；背景一直看著，把說到同一台車、同一個工作包或同一個站的合成一件（程式做的，不叫 AI），左側的開關開著才在對話裡一件一則。表是 Excel、人改：用 Excel 打開下面寫的那個檔，存檔之後按「重新讀取」。粗體的欄程式會讀，其他的欄給人看；寫錯的那一列標紅，不拿來用。</p></div>
+    <div><h2>推來的事件</h2><p class="page-desc">系統記了 WARN、ERROR 的事件時，程式照這張表判算不算「推來」、推來時要問 AI 哪一題（一種事件一題）；背景一直看著，把說到同一台車、同一個工作包或同一個站的合成一件（程式做的），左側的開關開著才在對話裡一件一則；卡片上的題目，程式先查好事實再交給 AI 答（按那一件的「請 AI 看這一件」；系統參數「最多自動問 AI 幾件」設了幾件，開著的照排優先前幾件自動問，出廠 0），AI 寫的號碼與名字程式核對過才放上來。表是 Excel、人改：用 Excel 打開下面寫的那個檔，存檔之後按「重新讀取」。粗體的欄程式會讀，其他的欄給人看；寫錯的那一列標紅，不拿來用。</p></div>
     <button class="secondary" id="pushed-reload" onclick="loadPushed()">重新讀取</button>
   </div>
   <div class="page-note"></div>
@@ -1103,7 +1110,7 @@ async function pollTracking() {
 
 // ===== 推來的事件（框架討論紀錄第八十八次；後端 agent_core/background/watch.py）：伺服器在背景一直看，網頁每 2 秒讀 /api/pushed/state。
 // 開關開著時一件一則：照通知的那一版畫（told），伺服器換了版本就換那一則的內容；對話裡開著的照排優先最多幾件，被擠到後面的那一則收成一行，
-// 其他的一行「還有 N 件」；開關打開、資料庫重建各說一次（lines）。全部是程式寫的，不叫 AI；左側寫今天幾件、開著幾件。 =====
+// 其他的一行「還有 N 件」；開關打開、資料庫重建各說一次（lines）。卡片是程式寫的，卡片上的題目 AI 答的接在那一題下面（pushedAi）；左側寫今天幾件、開著幾件。 =====
 const PUSHED_POLL_MS = 2000;
 const PUSHED_STATUS = { open: '開著', ended: '結束了', closed: '收起來了' };
 const pushedUi = { entries: new Map(), lines: new Set(), more: null, first: true };
@@ -1131,7 +1138,7 @@ function pushedEntry(id) {
 
 function drawPushedEntry(e, inc, into) {
   const v = inc.told, folded = !into && inc.status === 'open' && !inc.chat;
-  const sig = JSON.stringify([inc.version, folded, into || '']);
+  const sig = JSON.stringify([inc.version, folded, into || '', aiSig(inc.ai)]);
   if (e.sig === sig) return;
   e.sig = sig;
   e.div.classList.toggle('error', v.level === 'ERROR');
@@ -1142,9 +1149,43 @@ function drawPushedEntry(e, inc, into) {
   e.title.textContent = v.title;
   e.lines.textContent = v.lines.join('\n');
   e.looked.textContent = (v.looked || []).join('\n');      // 定期檢查你加的、勾了「系統推來時」的那幾項馬上看的（程式看的）
-  e.asks.textContent = v.asks.length ? `要確認的（Excel 寫的）：${v.asks.join('　')}` : '';
+  keepOpen(e.asks, () => { e.asks.innerHTML = pushedAi(inc.id, v.asks, inc.ai); });     // 每一題下面接 AI 寫的（④a）；點開的「程式查的」換內容時照樣開著
   e.end.textContent = into ? '同一筆說到兩件，這一件併進另一件了：看那一則' : folded ? '排在後面（有比較要緊的）：看「推來的事件」那一頁'
     : v.end ? `${v.status === 'ended' ? '結束' : '收起來'}：${v.end}` : '';
+}
+
+// 交給 AI 寫（第 4 段之 ④a；後端 agent_core/background/pushed_ai.py）：卡片上每一題下面接 AI 寫的（幾點、哪個模型、號碼與名字程式核對過），或現在的狀態；
+// 程式查的收起來、點開看（沒有 AI 時也是這一份）；「請 AI 看這一件」排還沒有 AI 回答的每一題。對話裡那一則與「推來的事件」那一頁同一段畫法。
+const AI_STATE = { wait: 'AI 還沒看（要問按「請 AI 看這一件」；自動問幾件在系統參數設，出廠 0）', queued: 'AI 在看…', failed: 'AI 寫的沒通過核對：只有程式查的',
+  no_model: '叫不到模型：只有程式查的', '': '還沒查' };
+const aiSig = ai => ai ? [ai.asks.map(r => r.state + r.at), ai.facts.length, ai.busy, ai.can] : null;
+function pushedAi(id, asks, ai) {
+  if (!asks.length) return '';
+  const rows = asks.map(a => {
+    const r = (ai && ai.asks.find(x => x.ask === a)) || { state: '', parts: [] };
+    const said = r.state === 'done' && r.parts.length
+      ? r.parts.map(p => `<div class="ai-a">${r.parts.length > 1 ? `<span class="ai-q">${esc(p.q)}</span> ` : ''}${esc(p.text)}</div>`).join('')
+        + `<div class="ai-meta">AI 寫的（${esc(r.at)}、${esc(r.model)}；號碼與名字程式核對過）</div>`
+      : `<div class="ai-meta">${esc(AI_STATE[r.state] ?? r.state)}</div>`;
+    return `<div class="ai-ask"><b>${esc(a)}</b>${said}</div>`;
+  }).join('');
+  const f = ai && ai.facts[0];
+  const facts = f ? `<details class="ai-facts" data-key="facts"><summary>程式查的（${esc(f.at)} 查的${f.note ? '；' + esc(f.note) : ''}）</summary><div>${esc(f.text)}</div></details>` : '';
+  const btn = (!ai || ai.can) && !(ai && ai.busy) ? `<button class="mini-btn" onclick="askAi(this, '${esc(id)}')">請 AI 看這一件</button>` : '';
+  return `<div class="ai-head">要回答的（Excel 寫的）</div>${rows}${btn}${facts}`;
+}
+function keepOpen(el, draw) {
+  // 重畫之前點開的（data-key 一樣的）重畫之後照樣開著
+  const open = new Set([...el.querySelectorAll('details[open][data-key]')].map(x => x.dataset.key));
+  draw();
+  el.querySelectorAll('details[data-key]').forEach(x => { if (open.has(x.dataset.key)) x.open = true; });
+}
+async function askAi(b, id) {
+  b.disabled = true;
+  try {
+    const got = await trackPost('ai', { id });
+    b.textContent = got.ok ? (got.queued ? `排了 ${got.queued} 題，AI 在看…` : '沒有要問的題目') : (got.error || '排不了');
+  } catch (e) { b.textContent = '排不了：' + e; }
 }
 
 function renderPushed(d) {
@@ -1171,6 +1212,10 @@ function renderPushed(d) {
     });
   });
   pushedUi.first = false;
+  if (pageOpen === 'pushed') watches.forEach(w => {           // 那一頁開著：現在的每一件跟著換（AI 寫好了接上；內容沒變不重畫）
+    const el = document.querySelector(`.pushed-live[data-domain="${CSS.escape(w.domain)}"]`), sig = JSON.stringify(w.incidents.map(i => [i.id, i.status, i.count, aiSig(i.ai)]));
+    if (el && el.dataset.sig !== sig) keepOpen(el, () => { el.innerHTML = drawPushedLive(w, true); el.dataset.sig = sig; });
+  });
   document.getElementById('pushed-switch').checked = !!d.auto;
   const count = document.getElementById('pushed-count');
   count.textContent = bad.length ? '讀不到事件資料庫' : watches.length ? `今天 ${today} 件・開著 ${open} 件` : '';
@@ -1701,8 +1746,8 @@ function pushedCount(live, key) {
   const c = live && live.counts[key];
   return c ? `<td>${c[0]}</td><td>${esc(new Date(c[1]).toLocaleTimeString('en-GB'))}</td>` : `<td>${live ? 0 : '-'}</td><td></td>`;
 }
-function drawPushedLive(live) {
-  // 現在的與今天結束的每一件（背景監看合好的，程式整理的）：開著的照排優先在上面
+function drawPushedLive(live, inner) {
+  // 現在的與今天結束的每一件（背景監看合好的，程式整理的）：開著的照排優先在上面；inner＝只要裡面（每 2 秒跟著換的時候）
   if (!live) return '<p class="hint">背景沒有在看這個領域（網頁伺服器重新啟動之後才會開始）。</p>';
   const head = `現在的與今天結束的：今天 ${live.today} 件、開著 ${live.open} 件；自動推播${live.on ? '開著（對話裡一件一則）' : '關著（只在這裡看得到）'}`
     + (live.problem ? `；<b>${esc(live.problem)}</b>` : '');
@@ -1710,10 +1755,11 @@ function drawPushedLive(live) {
       <div class="head">${esc(PUSHED_STATUS[v.status] || v.status)}　${esc(v.first)}～${esc(v.last)}　合成 ${v.count} 筆${v.things.length ? '：' + esc(v.things.join('、')) : ''}${v.chat ? '　在對話裡' : ''}</div>
       <b>${esc(v.title)}</b><div class="lines">${esc(v.lines.join('\n'))}</div>
       ${(v.looked || []).length ? `<div class="looked">${esc(v.looked.join('\n'))}</div>` : ''}
-      ${v.asks.length ? `<div>要確認的（Excel 寫的）：${esc(v.asks.join('　'))}</div>` : ''}
+      <div class="push-ai" data-key="${esc(v.id)}">${pushedAi(v.id, v.asks, v.ai)}</div>
       ${v.end ? `<div class="head">${v.status === 'ended' ? '結束' : '收起來'}：${esc(v.end)}</div>` : ''}
-      <details><summary>為什麼合在一起（${v.why.length} 筆）</summary><div>${esc(v.why.join('\n'))}</div></details></div>`;
-  return `<div class="pushed-live"><p class="hint">${head}</p>${live.incidents.map(one).join('') || '<p class="hint">今天還沒有。</p>'}</div>`;
+      <details data-key="${esc(v.id)}|why"><summary>為什麼合在一起（${v.why.length} 筆）</summary><div>${esc(v.why.join('\n'))}</div></details></div>`;
+  const body = `<p class="hint">${head}</p>${live.incidents.map(one).join('') || '<p class="hint">今天還沒有。</p>'}`;
+  return inner ? body : `<div class="pushed-live" data-domain="${esc(live.domain)}">${body}</div>`;
 }
 const pushedCell = h => h.startsWith('事件代碼') ? 'code' : ['白話', '預設問題', '為什麼'].some(w => h.startsWith(w)) ? 'long' : '';   // 代碼不斷行；長的字給寬一點
 function drawPushed(x) {

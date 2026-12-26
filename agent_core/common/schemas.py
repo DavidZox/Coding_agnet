@@ -158,6 +158,14 @@ def handbook_answer_schema(parts):
     return {"type": "object", "properties": props, "required": list(props)}
 
 
+def incident_answer_schema(parts):
+    """推來的一件交給 AI 寫（background/pushed_ai.write）：answers 每一個問句一格，鍵是問句的編號（"1"、"2"…，照順序都要寫）——一句拆成兩筆、
+    少寫一句都寫不出來（第九十四次試跑：「離線前在哪、手上有什麼工作？」26b 拆成兩筆都標第 1 句，第 2 句就沒位置寫）。"""
+    keys = [str(n) for n in range(1, parts + 1)]
+    props = {"answers": {"type": "object", "properties": {k: _text(DOMAIN_REPLY_CHARS) for k in keys}, "required": keys}}
+    return {"type": "object", "properties": props, "required": list(props)}
+
+
 def domain_form_schema(params=None):
     """選了技能的下一輪：那個技能的參數表單（F3）。params＝有骨架的技能這一輪要填的參數名稱——每個參數一欄 {quote, value}，參數名稱就是
     欄位（先抄原文再寫值；交回重填時只有沒過的那幾個）；None＝工具：只有 args。只有該填的欄位：有骨架的技能的參數寫成 args、工具的參數

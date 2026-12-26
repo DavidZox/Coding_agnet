@@ -20,6 +20,10 @@
   網頁對話照通知的那一版畫（told），頁面看現在的。開關（on）關著不出——照樣讀、照樣合；打開時不補發，只說一次關著的時候來了幾件。
 - 排優先：有 ERROR 的、系統層（開的那一筆沒有東西）、有「要人處理」的列、開得早的；對話裡開著的照排優先最多 chat 件（後來的 ERROR 擠掉排在最後的；
   同一級的照開的先後，不會跳來跳去），其他算在 more。
+- 交給 AI 寫（第 4 段之 ④a，框架討論紀錄第九十四次；agent_core/background/pushed_ai.py）：一則通知出去時卡片上有還沒問過的題目 → 排一次（jobs，track.Service
+  拿去背景另一條線做）：只排新出現的題目（同一題不排第二次）；開著的照排優先前 ai 件問 AI，其他只查（AI 還沒看；按「請 AI 看這一件」want_ai 才問，
+  沒過核對、叫不到模型的也是按了才再問）。
+  做好的記在那一件的 ai（每一題的狀態、每一次查的與 AI 寫的），卡片本身（render）不變、通知不等它。
 - 存：root/state.json（讀到哪、今天的次數、學到的、開著的與今天結束的每一件；變了才寫），結束、收起來、併進別的的一件另外寫進 root/<日期>.jsonl
   （每一筆、為什麼合在一起）。
 秒數與上限在 config.py（PUSHED_*，網頁「系統參數」），開關是 AGENT_PUSHED_AUTO（網頁左側「背景」）。"""
@@ -30,9 +34,10 @@ import re
 import time
 from datetime import datetime
 
+from . import pushed_ai
 from ..domain_session import playbook
 from ..retrieval import flowcards, pushtable
-from ..common.config import PUSHED_CHAT_MAX, PUSHED_MERGE_SEC, PUSHED_NAME, PUSHED_QUIET_SEC, PUSHED_UPDATE_SEC, PUSHED_WAIT_SEC
+from ..common.config import PUSHED_AI_MAX, PUSHED_CHAT_MAX, PUSHED_MERGE_SEC, PUSHED_NAME, PUSHED_QUIET_SEC, PUSHED_UPDATE_SEC, PUSHED_WAIT_SEC
 
 OPEN, ENDED, CLOSED, MERGED = "open", "ended", "closed", "merged"     # 一件：開著、結束（對象都結束了）、收起來（太久沒有新的）、併進別的一件
 LEARN_MAX = 5000            # 學起來的（工作項是哪一包、名字、結束了的對象）最多留幾個：舊的先丟
@@ -77,7 +82,8 @@ class Watch:
     on()：開關開著嗎（第一圈才開始問：網頁的背景建好之後由 track.Service 接上它的開關）；clock：時鐘（重播時換掉）；nums：秒數與上限（merge、wait、update、
     quiet、chat；測試換掉）。problem：上一次讀不到的原因（Service 寫）。listed()：定期檢查的清單上現在說到的東西 {(節, 值): 那一項的名字} 與最後一次讀到的時間
     （checks.Checks.listed；同一個領域有定期檢查時由 track.Service 接上，待辦 #185）。wake(東西)：一件開了或多了東西時，定期檢查你加的、勾了「系統推來時」的那幾項
-    馬上看一次，回寫進這一件的字（checks.Checks.wake；同樣由 track.Service 接上；③b 後半）。"""
+    馬上看一次，回寫進這一件的字（checks.Checks.wake；同樣由 track.Service 接上；③b 後半）。jobs：要交給 AI 寫（或只查）的那幾次（pushed_ai；track.Service 每一圈拿走，
+    做好了叫 ai_done）。"""
 
     def __init__(self, folder, root, source, parts, on=lambda: False, clock=time.time, nums=None, listed=lambda: ({}, 0), wake=lambda things: []):
         self.folder, self.root, self.source, self.on, self.clock, self.listed, self.wake = folder, root, source, on, clock, listed, wake
@@ -85,14 +91,17 @@ class Watch:
         self.flow, self.events = parts["flow"], parts["events"]
         self.links = flowcards.related(self.flow, parts["maps"])[0]
         self.nums = {"merge": PUSHED_MERGE_SEC, "wait": PUSHED_WAIT_SEC, "update": PUSHED_UPDATE_SEC, "quiet": PUSHED_QUIET_SEC,
-                     "chat": PUSHED_CHAT_MAX, **(nums or {})}
+                     "chat": PUSHED_CHAT_MAX, "ai": PUSHED_AI_MAX, **(nums or {})}
         last_step = self.flow["steps"][-1]
         self.ends = {**{c: last_step["say"] for c in last_step["codes"]}, **self.flow["ends"]}     # 對象結束的代碼 → 說法
-        self.table, self.mtime, self.problem, self.loose, self.saved, self.was_on = None, None, "", [], None, None
+        self.table, self.mtime, self.problem, self.loose, self.saved, self.was_on, self.jobs = None, None, "", [], None, None, []
         loaded = self._load()
         self.resumed = loaded is not None
         self.state = loaded or {"last": None, "last_ts": None, "off_since": None, "day": _day(self.clock()), "counts": {},
                                 "items": {}, "names": {}, "ended": {}, "incidents": [], "lines": [], "seq": 0}
+        for inc in self.state["incidents"]:             # 重新開：上一次排著、還沒做好的沒有了，那幾題當成還沒問（按「請 AI 看這一件」再問）
+            asks = (inc.get("ai") or {}).get("asks", {})
+            asks.update({a: pushed_ai.WAIT for a, s in asks.items() if s == pushed_ai.QUEUED})
 
     # ---- 一圈 ----
     def tick(self):
@@ -291,9 +300,13 @@ class Watch:
             self._join(inc, x, f"{abs(row['t'] - x['t']):.0f} 秒內同一個{self._say_things([th for th in x['things'] if th in inc['things']])}（表上是否，附上）")
 
     def _absorb(self, target, other, why):
-        """同一筆同時說到兩件：後開的併進先開的（那一件記 into）；那一件看過的（定期檢查）帶過來，不再看一次。"""
+        """同一筆同時說到兩件：後開的併進先開的（那一件記 into）；那一件看過的（定期檢查）與 AI 問過、寫過的帶過來，不再看、不再問一次。"""
         target["woke"] = target.get("woke", []) + [th for th in other.get("woke", []) if th not in target.get("woke", [])]
         target["looked"] = target.get("looked", []) + other.get("looked", [])
+        if other.get("ai"):
+            mine = target.setdefault("ai", {"asks": {}, "batches": []})
+            mine["asks"] = {**other["ai"]["asks"], **mine["asks"]}
+            mine["batches"] = sorted(mine["batches"] + other["ai"]["batches"], key=lambda b: b["t"])
         for s in other["rows"]:
             self._join(target, s, s["why"] if s["why"] != "開的那一筆" else why)
         for k, v in other["objects"].items():
@@ -330,8 +343,9 @@ class Watch:
                 self._archive(inc)
 
     def _notify(self, now):
-        """開著開關、開的時候開關開著的那幾件：第一則等 wait 秒，之後變了、離上一則至少 update 秒才換；對話裡開著的最多 chat 件（照排優先）。"""
-        on = bool(self.on())
+        """開著開關、開的時候開關開著的那幾件：第一則等 wait 秒，之後變了、離上一則至少 update 秒才換；對話裡開著的最多 chat 件（照排優先）。
+        出了一則的那幾件，卡片上有新出現的題目就排一次（_ai_queue）：開著的照排優先前 ai 件問 AI，其他只查。"""
+        on, fresh = bool(self.on()), []
         for inc in self.state["incidents"]:
             if inc["status"] == MERGED or not (on and inc["shown"]):
                 continue
@@ -341,9 +355,36 @@ class Watch:
             again = inc["version"] > 0 and sig != inc["sig"] and now - inc["told_at"] >= self.nums["update"]
             if first or again:
                 inc["version"], inc["sig"], inc["told"], inc["told_at"] = inc["version"] + 1, sig, view, now
+                fresh.append(inc)
         told = sorted((i for i in self.state["incidents"] if i["status"] == OPEN and i["version"]), key=self.rank)
         for n, inc in enumerate(told):                  # 對話裡：開著的照排優先前 chat 件（後來的 ERROR 擠掉排在最後的那一件）；結束的留著最後的樣子
             inc["in_chat"] = n < self.nums["chat"]
+        top = {i["id"] for i in told[:self.nums["ai"]]}
+        for inc in fresh:
+            self._ai_queue(inc, inc["told"]["asks"], inc["id"] in top, now)
+
+    def _ai_queue(self, inc, asks, want, now, again=False):
+        """卡片上的題目排一次交給 pushed_ai（jobs）→ 排了幾題。通知出去時只排卡片上新出現的題目（同一題不排第二次）：want＝問 AI，不然只查（那幾題標還沒問 AI）；
+        again＝按了「請 AI 看這一件」：還沒有 AI 回答、也沒排著的每一題（還沒問、沒過核對、叫不到模型的）都問。程式查的在背景做，這裡只取那一刻的樣子（pushed_ai.snapshot）。"""
+        ai = inc.setdefault("ai", {"asks": {}, "batches": []})
+        todo = [a for a in asks if ai["asks"].get(a) not in (pushed_ai.QUEUED, pushed_ai.DONE)] if again else [a for a in asks if a not in ai["asks"]]
+        if todo:
+            ai["asks"].update({a: pushed_ai.QUEUED if want else pushed_ai.WAIT for a in todo})
+            self.jobs.append({"incident": inc["id"], "asks": todo, "ai": want, "snap": pushed_ai.snapshot(self, inc, now)})
+        return len(todo)
+
+    def want_ai(self, inc_id):
+        """按了「請 AI 看這一件」：卡片上還沒有 AI 回答、也沒排著的每一題排一次問 AI（沒過核對、叫不到模型的也再問）→ 排了幾題；沒有這一件是 None。"""
+        inc = next((i for i in self.state["incidents"] if i["id"] == inc_id and i["status"] != MERGED), None)
+        return None if inc is None else self._ai_queue(inc, self.render(inc)["asks"], True, self.clock(), again=True)
+
+    def ai_done(self, inc_id, batch):
+        """背景做好了一次（pushed_ai.run 的結果）：記進那一件（每一題的狀態、這一次查的與 AI 寫的）；那一件已經不在了（換了一天）不記。"""
+        inc = next((i for i in self.state["incidents"] if i["id"] == inc_id), None)
+        if inc is not None:
+            ai = inc.setdefault("ai", {"asks": {}, "batches": []})
+            ai["asks"].update(batch["state"])
+            ai["batches"].append(batch)
 
     def rank(self, inc):
         """排優先（小的先）：有 ERROR、系統層、要人處理、開得早。"""
@@ -437,17 +478,22 @@ class Watch:
                 "why": [f"{_hms(s['t'])} {s['code']}：{s['why']}" for s in inc["rows"]], "rows": [s["id"] for s in inc["rows"]]}
 
     def view(self):
-        """網頁要的：{domain, on, problem, incidents（開著的與今天結束的，照排優先；每一件：render 的結果加 chat（在對話裡）、told（對話裡畫的那一版）、version）,
+        """網頁要的：{domain, on, problem, incidents（開著的與今天結束的，照排優先；每一件：render 的結果加 chat（在對話裡）、told（對話裡畫的那一版）、version、
+        ai（交給 AI 寫的：pushed_ai.view；還沒排過是 None））,
         merged（對話裡畫過、後來併進別的那幾件：{id, into}）, more（開著、通知過、還沒進對話的件數）, lines（要說一次的：開關打開、資料庫重建）,
         counts（代碼與條件 → [今天幾次, 最後一次]）, today（今天開了幾件）, open（開著幾件）}。"""
         st = self.state
         incs = [i for i in st["incidents"] if i["status"] != MERGED]
         order = sorted(incs, key=lambda i: (i["status"] != OPEN, self.rank(i)))
         return {"domain": self.name, "on": bool(self.on()), "problem": self.problem,
-                "incidents": [dict(self.render(i), chat=i["in_chat"], told=i["told"], version=i["version"]) for i in order],
+                "incidents": [self._entry(i) for i in order],
                 "merged": [{"id": i["id"], "into": i["into"]} for i in st["incidents"] if i["status"] == MERGED and i["version"]],
                 "more": sum(1 for i in incs if i["status"] == OPEN and i["version"] and not i["in_chat"]),
                 "lines": st["lines"], "counts": st["counts"], "today": len(incs), "open": sum(1 for i in incs if i["status"] == OPEN)}
+
+    def _entry(self, inc):
+        view = self.render(inc)
+        return dict(view, chat=inc["in_chat"], told=inc["told"], version=inc["version"], ai=pushed_ai.view(inc.get("ai"), view["asks"]))
 
     # ---- 存檔 ----
     def _load(self):

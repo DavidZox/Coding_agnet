@@ -281,6 +281,12 @@ PUSHED_UPDATE_SEC = _env("AGENT_PUSHED_UPDATE_SEC", 10)
 PUSHED_QUIET_SEC = _env("AGENT_PUSHED_QUIET_SEC", 600)
 PUSHED_CHAT_MAX = _env("AGENT_PUSHED_CHAT_MAX", 5)
 PUSHED_DIRNAME = "pushed"      # 監看的存檔：logs/pushed/<領域>/（state.json、每天一份結束的件）
+# 推來的一件交給 AI 寫（第 4 段之 ④a，框架討論紀錄第九十三、九十四次；agent_core/background/pushed_ai.py）：開著的件照排優先，前幾件有新的題目就自動請 AI 答
+# （其他寫「AI 還沒看」，按「請 AI 看這一件」才答）；出廠 0＝都不自動問、只按按鈕才答（第九十四次使用者決定：AI 答的量過答案表那一條才打開；評測自己設 3 量，
+# evals/rmf_sim/incident_ai.py 的 AI_MAX）；一次最多查這一件說到的幾個東西（status_check、handbook_check 各算）；每一次存一筆在 logs/<PUSHED_AI_DIRNAME>/
+PUSHED_AI_MAX = _env("AGENT_PUSHED_AI_MAX", 0)
+PUSHED_LOOK_MAX = 6
+PUSHED_AI_DIRNAME = "pushed_ai_jobs"
 # 定期檢查（框架討論紀錄第八十七、八十九次；agent_core/background/checks.py）：開關（網頁左側「背景」的「定期檢查」；關＝照樣讀、照樣比、那一頁看得到，對話裡不出；
 # 出廠關）；存檔 logs/checks/<領域>/state.json；對話裡的那幾則留最近幾則。看什麼、幾秒一次寫在讀法檔的 checks 一節（人改）
 CHECK_AUTO = _env("AGENT_CHECK_AUTO", False)

@@ -1258,7 +1258,8 @@ def t_watch_real():
     """推來的事件監看（agent_core/background/watch.py）照真的內容：調度系統的推來的事件表（壓住、要人處理兩欄）、資料地圖（〈事件〉的 tasks、with、robots）、
     事件字典、流程卡。紀錄照字典寫（模擬車走 ROS、錄不到 MQTT 斷線）：MQTT 斷線之後三台離線、停滯、除名都壓在它底下一件；工作進逾時冷卻的 tasks 是那一筆
     工作項 → 連到送出的那一包（跟授權逾時那一筆同一件），工作包做完 60 秒後結束；四台同一秒離線、沒有 MQTT 斷線 → 一件「同時 4 個」。
-    重播用 incidents.py watch 那一段（replay），它的核對（watch_check：不漏不重複、通知的時間）抓得到算了兩次與第一則晚了。"""
+    重播用 incidents.py watch 那一段（replay），它的核對（watch_check：不漏不重複、通知的時間）抓得到算了兩次與第一則晚了。
+    交給 AI 寫之前程式先查的（pushed_ai.gather）也照真的資料地圖、字典、手冊對一次（假的技能輸出；真的技能在 incident_ai.py facts 量）。"""
     import incidents
     from agent_core.retrieval import pushtable
     folder = sim.SKILLS / 'rmf_dispatch'
@@ -1286,7 +1287,12 @@ def t_watch_real():
     for robot in ('st01', 'st02', 'st03', 'st04'):
         rec(1000, 'REG_ROBOT_OFFLINE', 'warn', robot=robot, prev='idle')
     rows = [dict(r, id=k) for k, r in enumerate(sorted(rows, key=lambda r: r['ts']), 1)]     # 資料庫的編號照寫進去的先後
-    got_ = incidents.replay(rows)                       # 跟 incidents.py watch 同一段重播：假的資料庫照編號放出、假的時鐘每秒一圈
+    jobs = []
+
+    def take(w_, t):                                    # 交給 AI 寫的（第 4 段之 ④a）：每一圈排進來的拿走（track.Service 的背景做的事）
+        jobs.extend((round(t - base.timestamp()), j) for j in w_.jobs)
+        w_.jobs.clear()
+    got_ = incidents.replay(rows, each=take, nums={'ai': 3})     # 跟 incidents.py watch 同一段重播：假的資料庫照編號放出、假的時鐘每秒一圈；前 3 件自動問 AI
     w = got_['watch']
     assert incidents.watch_check(rows, got_) == [], incidents.watch_check(rows, got_)
     got = {round(i['first'] - base.timestamp()): (i['status'], [round(s['t'] - base.timestamp()) for s in i['rows']], {s['why'] for s in i['rows'][1:]})
@@ -1303,6 +1309,26 @@ def t_watch_real():
     late = dict(got_, notices=dict(got_['notices'], **{first['id']: [(1, first['seen'] + 30)]}))
     assert incidents.watch_check(rows, late) == [f'算了兩次的紀錄：[{first["rows"][0]["id"]}]', f'{first["id"]}：第一則在看到第一筆之後 30 秒'], \
         incidents.watch_check(rows, late)
+    # 交給 AI 寫之前程式先查的（照真的資料地圖、字典、手冊）：每一次通知只排這一件新出現的題目（車多了、題目的字跟著變就是新的一題）；
+    # 查車與工作包現在的狀態（工作項不查，它連到的工作包查）、手冊對到的那幾節照主角各查一次；字典的意思每一種都有；技能輸出的「下一步」不給 AI
+    assert [(t, j['ai'], j['asks']) for t, j in jobs] == [
+        (15, True, ['tb1 為什麼沒回應授權？這筆工作接下來給誰？', '「S9 測試」的工作項為什麼進逾時冷卻？冷卻完會怎樣？']),
+        (105, True, ['MQTT 從什麼時候連不上？哪幾台車會變成離線？', 'tb2、tb3 離線前在哪、手上有什麼工作？這些工作接下來會怎樣？']),
+        (115, True, ['tb2、tb3、tb4 離線前在哪、手上有什麼工作？這些工作接下來會怎樣？']), (165, True, ['tb2 被拿掉時手上是哪一站？那一站現在怎麼辦？']),
+        (175, True, ['tb2、tb3、tb4 被拿掉時手上是哪一站？那一站現在怎麼辦？']),
+        (1005, True, ['st01、st02、st03、st04 離線前在哪、手上有什麼工作？這些工作接下來會怎樣？'])], [(t, j['asks']) for t, j in jobs]
+    plain = []                                          # 出廠（config.PUSHED_AI_MAX＝0，第九十四次使用者決定）：照樣排、照樣查，都不問 AI（按「請 AI 看這一件」才問）
+    incidents.replay(rows, each=lambda w_, t: (plain.extend((round(t - base.timestamp()), j['ai'], j['asks']) for j in w_.jobs), w_.jobs.clear()))
+    assert plain == [(t, False, j['asks']) for t, j in jobs], plain
+    from agent_core.background import pushed_ai
+    looked, facts = {}, {}
+    for t, j in jobs:
+        facts[t], got_looks = pushed_ai.gather(j['snap'], lambda kind, who: f'{kind} {who} 的輸出\n下一步：不給 AI', str(sim.SKILLS), base.timestamp() + t)
+        looked[t] = [(x['kind'][0], x['who'], x['label']) for x in got_looks]
+        assert all(j['snap']['meanings'].values()) and '下一步' not in facts[t] and f"{len(j['snap']['rows'])} 筆" in facts[t], (t, j['snap']['meanings'])
+    assert looked[15] == [('s', 'tb1', '車 tb1'), ('s', pkg, '工作包「S9 測試」'), ('h', item, item), ('h', 'tb1', 'tb1')], looked[15]
+    assert looked[115] == [('s', r, f'車 {r}') for r in ('tb2', 'tb3', 'tb4')] + [('h', r, r) for r in ('tb2', 'tb3', 'tb4')], looked[115]
+    assert set(jobs[1][1]['snap']['meanings']) == {'MQR_LINK_DOWN', 'REG_ROBOT_OFFLINE', 'RSM_STALLED'} and '「接收」連不上 MQTT' in facts[105], facts[105]
 
 def t_checks_real():
     """定期檢查（agent_core/background/checks.py）照真的讀法檔（rmf.service.json 的 interruptions 查法與 checks 一節）與真的推來的事件表、流程卡：一筆寫成程式的一行
@@ -1583,7 +1609,8 @@ def main():
               "模擬車沒有出事的紀錄、字典沒有的代碼算沒對上；多加的車只擺在路網盡頭的停車位、充電站、工作站（路口、路上的點、排隊位、走道中間的不擺），"
               "交通管制區不超過容量、有那兩站的那一區留一個位置，不夠就停；現場的開關每一個劇本都先套、劇本自己的蓋上去", t_incidents),
              ("推來的事件監看照真的內容（推來的事件表的壓住與要人處理、資料地圖的 tasks、事件字典、流程卡；紀錄照字典寫）：MQTT 斷線之後三台離線、停滯、除名壓在它底下一件；"
-              "工作進逾時冷卻的那一筆工作項連到送出的那一包（跟授權逾時同一件）、做完 60 秒後結束；四台同一秒離線 → 一件「同時 4 個」", t_watch_real),
+              "工作進逾時冷卻的那一筆工作項連到送出的那一包（跟授權逾時同一件）、做完 60 秒後結束；四台同一秒離線 → 一件「同時 4 個」；"
+              "交給 AI 寫之前程式先查的：每一次通知只排新出現的題目，查車與工作包現在的狀態（工作項不查）與手冊對到的那幾節，字典的意思都有、技能的「下一步」不給 AI", t_watch_real),
              ("定期檢查照真的讀法檔（interruptions 查法與 checks 一節）：一筆一行（狀況白話與編號、等級、車、工作包的名字、開始多久前；解除的寫列了多久）、只是告知的不說、"
               "算不出來不當成解除；推來的車斷線那一件在清單上沒有它之後 60 秒結束、11 秒後才記的「回來、當成做完」併在同一件、比等工作包做完早；斷線 130 秒（#188）也一件；核對抓得到漏說與拆成兩件，兩次讀之間出現又消失的列成觀察、附推來的事件有沒有說到（量法 B′）", t_checks_real),
              ("定期檢查你加的照真的讀法檔（check_add 一節）與錄到的車斷線：工作包太久沒動在清單列著那台車時不說（除名之後那一筆不寫工作包，靠讀法檔寫的負責的車認得；拿掉這個關係就早說）、"
