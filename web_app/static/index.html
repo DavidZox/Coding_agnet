@@ -57,6 +57,12 @@
   .nav-btn.track-link span:first-child { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nav-btn.track-link .where { display: block; font-size: 11.5px; font-weight: 400; color: var(--nav-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nav-none { padding: 4px 22px; font-size: 12.5px; color: var(--nav-muted); }
+  .nav-row { display: flex; align-items: center; gap: 4px; margin: 1px 10px; }       /* 一頁＋旁邊一個開關（背景那一組） */
+  .nav-row .nav-btn { flex: 1; margin: 0; display: block; }
+  .nav-row .nav-btn small { display: block; }
+  .nav-row .nav-btn small.bad { color: var(--warning); }
+  .nav-row input.switch { margin-right: 8px; }
+  .nav-label { margin: 6px 10px 0; padding: 4px 12px; font-size: 13px; color: var(--nav-text); }
   .nav-foot { margin-top: auto; padding: 14px 20px 18px; font-size: 12px; color: var(--nav-muted); }
   .nav-foot summary { cursor: pointer; }
   .nav-foot .row { margin-top: 8px; line-height: 1.45; }
@@ -126,6 +132,18 @@
   .entry.notice.remind .tag { color: var(--accent); }
   .entry.notice.missed { border-left-color: var(--border-strong); background: var(--surface-2); }
   .entry.notice.missed .tag { color: var(--text-muted); }
+  .entry.push { border-left: 4px solid var(--warning); background: var(--warning-soft); }      /* 推來的事件：一件一則（程式整理的） */
+  .entry.push .tag { color: var(--warning); }
+  .entry.push.error { border-left-color: var(--critical); background: var(--critical-soft); }
+  .entry.push.error .tag { color: var(--critical); }
+  .entry.push.over { border-left-color: var(--border-strong); background: var(--surface-2); }
+  .entry.push.over .tag { color: var(--text-muted); }
+  .entry.push .push-title { font-weight: 600; }
+  .entry.push .push-lines { white-space: pre-line; font-size: 13px; margin-top: 4px; }
+  .entry.push .push-asks { font-size: 13px; margin-top: 6px; }
+  .entry.push .push-end { font-size: 12.5px; color: var(--text-muted); margin-top: 6px; }
+  .entry.push .mini-btn { margin-top: 8px; }
+  .entry.push.folded .push-lines, .entry.push.folded .push-asks { display: none; }
   .feedback { margin-top: 8px; display: flex; gap: 6px; align-items: center; font-size: 12.5px; color: var(--text-muted); }
   .feedback .mini-btn.on { background: var(--accent-soft); border-color: var(--accent); }
   .feedback input { flex: 1; height: 28px; padding: 3px 8px; background: var(--surface); color: inherit; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font: inherit; }
@@ -259,6 +277,14 @@
   .pushed-table tr.bad td { background: var(--critical-soft); }
   .pushed-table td .why { display: block; margin-top: 2px; color: var(--critical); font-weight: 600; }
   .pushed-problems { margin: 6px 0 10px; padding-left: 20px; color: var(--critical); font-size: 13px; }
+  .pushed-live { margin: 4px 0 14px; }
+  .pushed-inc { border: 1px solid var(--divider); border-left: 4px solid var(--warning); border-radius: var(--radius-sm); padding: 8px 12px; margin: 6px 0; font-size: 13px; }
+  .pushed-inc.error { border-left-color: var(--critical); }
+  .pushed-inc.over { border-left-color: var(--border-strong); color: var(--text-secondary); }
+  .pushed-inc .head { font-size: 12px; color: var(--text-muted); }
+  .pushed-inc .lines { white-space: pre-line; margin-top: 4px; }
+  .pushed-inc details { margin-top: 4px; color: var(--text-muted); font-size: 12px; }
+  .pushed-inc details div { white-space: pre-line; }
 </style>
 <script>
 // 主題：畫面出來之前先設好，深色的不會先閃一下淺色（記在這個瀏覽器）
@@ -272,10 +298,11 @@ try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dat
   <div class="brand"><span class="logo">AI</span><div>FIH RMF<small>調度系統 AI Agent</small></div></div>
   <div class="nav-group">AI Agent</div>
   <button class="nav-btn active" data-page="chat" onclick="showPage('chat')">對話</button>
-  <button class="nav-btn" data-page="pushed" onclick="showPage('pushed')">推來的事件</button>
   <button class="nav-btn" data-page="memory" onclick="showPage('memory')">記住的事</button>
   <button class="nav-btn" data-page="texts" onclick="showPage('texts')">原始文本</button>
-  <div class="nav-group">追蹤中</div>
+  <div class="nav-group">背景（不用問也會說）</div>
+  <div class="nav-row"><button class="nav-btn" data-page="pushed" data-label="推來的事件" onclick="showPage('pushed')">推來的事件<small id="pushed-count"></small></button><input type="checkbox" class="switch" id="pushed-switch" aria-label="自動推播" title="開著：推來的事件在對話裡一件一則（程式整理的，不叫 AI）。關著：背景照樣看、照樣合，只在「推來的事件」那一頁看得到；打開時不補發" onchange="setPushed(this.checked)"></div>
+  <div class="nav-label">追蹤中</div>
   <div id="nav-tracks"><div class="nav-none">沒有在追的</div></div>
   <div class="nav-group">設定</div>
   <button class="nav-btn" data-page="models" onclick="showPage('models')">模型</button>
@@ -385,7 +412,7 @@ Enter 送出，Shift+Enter 換行；打「/」選指令"></textarea>
 </section>
 <section class="page" id="page-pushed" hidden>
   <div class="page-head">
-    <div><h2>推來的事件</h2><p class="page-desc">系統記了 WARN、ERROR 的事件時，程式照這張表判算不算「推來」、推來時要問 AI 哪一題（一種事件一題）。表是 Excel、人改：用 Excel 打開下面寫的那個檔，存檔之後按「重新讀取」。粗體的欄程式會讀，其他的欄給人看；寫錯的那一列標紅，不拿來用。</p></div>
+    <div><h2>推來的事件</h2><p class="page-desc">系統記了 WARN、ERROR 的事件時，程式照這張表判算不算「推來」、推來時要問 AI 哪一題（一種事件一題）；背景一直看著，把說到同一台車、同一個工作包或同一個站的合成一件（程式做的，不叫 AI），左側的開關開著才在對話裡一件一則。表是 Excel、人改：用 Excel 打開下面寫的那個檔，存檔之後按「重新讀取」。粗體的欄程式會讀，其他的欄給人看；寫錯的那一列標紅，不拿來用。</p></div>
     <button class="secondary" id="pushed-reload" onclick="loadPushed()">重新讀取</button>
   </div>
   <div class="page-note"></div>
@@ -1015,6 +1042,92 @@ async function pollTracking() {
   if (track.live) track.timer = setTimeout(pollTracking, TRACK_POLL_MS);
 }
 
+// ===== 推來的事件（框架討論紀錄第八十八次；後端 agent_core/background/watch.py）：伺服器在背景一直看，網頁每 2 秒讀 /api/pushed/state。
+// 開關開著時一件一則：照通知的那一版畫（told），伺服器換了版本就換那一則的內容；對話裡開著的照排優先最多幾件，被擠到後面的那一則收成一行，
+// 其他的一行「還有 N 件」；開關打開、資料庫重建各說一次（lines）。全部是程式寫的，不叫 AI；左側寫今天幾件、開著幾件。 =====
+const PUSHED_POLL_MS = 2000;
+const PUSHED_STATUS = { open: '開著', ended: '結束了', closed: '收起來了' };
+const pushedUi = { entries: new Map(), lines: new Set(), more: null, first: true };
+
+function pushedEntry(id) {
+  let e = pushedUi.entries.get(id);
+  if (e) return e;
+  const div = document.createElement('div'), go = document.createElement('button');
+  div.className = 'entry push';
+  const [tag, title, lines, asks, end] = ['tag', 'push-title', 'push-lines', 'push-asks', 'push-end'].map(c => {
+    const x = document.createElement('div');
+    x.className = c;
+    return x;
+  });
+  go.className = 'mini-btn';
+  go.textContent = '看推來的事件';
+  go.onclick = () => showPage('pushed');
+  [tag, title, lines, asks, end, go].forEach(x => div.appendChild(x));
+  chatLog.appendChild(div);
+  chatLog.scrollTop = chatLog.scrollHeight;
+  e = { div, tag, title, lines, asks, end, sig: '' };
+  pushedUi.entries.set(id, e);
+  return e;
+}
+
+function drawPushedEntry(e, inc, into) {
+  const v = inc.told, folded = !into && inc.status === 'open' && !inc.chat;
+  const sig = JSON.stringify([inc.version, folded, into || '']);
+  if (e.sig === sig) return;
+  e.sig = sig;
+  e.div.classList.toggle('error', v.level === 'ERROR');
+  e.div.classList.toggle('over', !!into || v.status !== 'open');
+  e.div.classList.toggle('folded', folded || !!into);
+  e.tag.textContent = `推來的事件 ${v.first} 起（${into ? '併進另一件' : PUSHED_STATUS[v.status] || v.status}；合成 ${v.count} 筆`
+    + (v.things.length ? `：${v.things.join('、')}` : '') + `）${v.level === 'ERROR' ? '　ERROR' : ''}　程式整理的`;
+  e.title.textContent = v.title;
+  e.lines.textContent = v.lines.join('\n');
+  e.asks.textContent = v.asks.length ? `要確認的（Excel 寫的）：${v.asks.join('　')}` : '';
+  e.end.textContent = into ? '同一筆說到兩件，這一件併進另一件了：看那一則' : folded ? '排在後面（有比較要緊的）：看「推來的事件」那一頁'
+    : v.end ? `${v.status === 'ended' ? '結束' : '收起來'}：${v.end}` : '';
+}
+
+function renderPushed(d) {
+  const watches = d.watches || [];
+  let today = 0, open = 0, more = 0;
+  const bad = watches.map(w => w.problem).filter(Boolean);
+  watches.forEach(w => {
+    today += w.today; open += w.open; more += w.more;
+    (w.lines || []).forEach(ln => {
+      const k = w.domain + '|' + ln.id;
+      if (pushedUi.lines.has(k)) return;
+      pushedUi.lines.add(k);
+      if (!pushedUi.first) renderEntry(chatLog, 'system', '推來的事件', ln.text);
+    });
+    w.incidents.forEach(inc => {
+      if (!inc.version) return;
+      const had = pushedUi.entries.has(inc.id);
+      if (!had && (!inc.chat || (pushedUi.first && inc.status !== 'open'))) return;       // 進過對話的才畫；重新整理網頁時今天結束的不再畫
+      drawPushedEntry(pushedEntry(inc.id), inc);
+    });
+    (w.merged || []).forEach(m => {
+      const e = pushedUi.entries.get(m.id);
+      if (e && !e.div.classList.contains('over')) { e.div.classList.add('over', 'folded'); e.end.textContent = '同一筆說到兩件，這一件併進另一件了：看那一則'; }
+    });
+  });
+  pushedUi.first = false;
+  document.getElementById('pushed-switch').checked = !!d.auto;
+  const count = document.getElementById('pushed-count');
+  count.textContent = bad.length ? '讀不到事件資料庫' : watches.length ? `今天 ${today} 件・開著 ${open} 件` : '';
+  count.classList.toggle('bad', bad.length > 0);
+  count.title = bad.join('；');
+  if (more && d.auto) {
+    if (!pushedUi.more) { pushedUi.more = document.createElement('div'); pushedUi.more.className = 'entry system'; }
+    pushedUi.more.textContent = `推來的事件還有 ${more} 件開著（排在後面），看「推來的事件」那一頁。`;
+    if (pushedUi.more.dataset.n !== String(more)) { chatLog.appendChild(pushedUi.more); pushedUi.more.dataset.n = String(more); }
+  } else if (pushedUi.more) { pushedUi.more.remove(); pushedUi.more = null; }
+}
+
+async function pollPushed() {
+  try { renderPushed(await (await fetch('/api/pushed/state')).json()); } catch (e) { /* 伺服器斷了（重新啟動中）：下一次再讀 */ }
+  setTimeout(pollPushed, PUSHED_POLL_MS);
+}
+
 function showTrackChoices(ev) {
   const box = document.getElementById('track-cands');
   box.innerHTML = '';
@@ -1252,6 +1365,12 @@ function toggleTheme() {
 }
 if (document.documentElement.dataset.theme === 'dark') document.getElementById('theme-btn').textContent = '淺色';
 
+async function setPushed(on) {
+  // 左側「背景」的自動推播：馬上生效、存起來（下次開還是這樣）；打開時不補發，伺服器說一次關著的時候來了幾件
+  const res = await postSettings({ AGENT_PUSHED_AUTO: on ? 'on' : 'off' });
+  if (res.error) renderEntry(toolLog, 'system', '錯誤', res.error);
+}
+
 async function setAuto(on) {
   // 左側的開關：馬上生效、存起來（下次開還是這樣）
   const res = await postSettings({ AGENT_AUTO: on ? 'on' : 'off' });
@@ -1264,7 +1383,8 @@ let settings = null, pageOpen = 'chat';
 function showPage(name) {
   pageOpen = name;
   document.querySelectorAll('.nav-btn[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === name));
-  document.getElementById('crumb').textContent = document.querySelector(`.nav-btn[data-page="${name}"]`).textContent;
+  const btn = document.querySelector(`.nav-btn[data-page="${name}"]`);
+  document.getElementById('crumb').textContent = btn.dataset.label || btn.textContent;
   ['chat', 'pushed', 'memory', 'texts', 'models', 'params'].forEach(p => { document.getElementById('page-' + p).hidden = p !== name; });
   if (name === 'chat') msgBox.focus(); else if (name === 'pushed') loadPushed(); else if (name === 'memory') loadMemory(); else if (name === 'texts') loadTexts(); else loadSettings();
 }
@@ -1295,20 +1415,39 @@ async function loadPushed() {
   tell(d.domains.length ? (bad ? `${d.at} 讀的：有 ${bad} 個地方寫錯（下面標紅的那幾列）` : `${d.at} 讀的：沒有寫錯的地方`) : '還沒有領域放推來的事件表。', bad > 0);
   document.getElementById('pushed-body').replaceChildren(...d.domains.map(drawPushed));
 }
+function pushedCount(live, key) {
+  // 今天推來幾次、最後一次（背景監看照代碼與條件記的）；沒有在看寫「-」
+  const c = live && live.counts[key];
+  return c ? `<td>${c[0]}</td><td>${esc(new Date(c[1]).toLocaleTimeString('en-GB'))}</td>` : `<td>${live ? 0 : '-'}</td><td></td>`;
+}
+function drawPushedLive(live) {
+  // 現在的與今天結束的每一件（背景監看合好的，程式整理的）：開著的照排優先在上面
+  if (!live) return '<p class="hint">背景沒有在看這個領域（網頁伺服器重新啟動之後才會開始）。</p>';
+  const head = `現在的與今天結束的：今天 ${live.today} 件、開著 ${live.open} 件；自動推播${live.on ? '開著（對話裡一件一則）' : '關著（只在這裡看得到）'}`
+    + (live.problem ? `；<b>${esc(live.problem)}</b>` : '');
+  const one = v => `<div class="pushed-inc ${v.level === 'ERROR' ? 'error' : ''} ${v.status === 'open' ? '' : 'over'}">
+      <div class="head">${esc(PUSHED_STATUS[v.status] || v.status)}　${esc(v.first)}～${esc(v.last)}　合成 ${v.count} 筆${v.things.length ? '：' + esc(v.things.join('、')) : ''}${v.chat ? '　在對話裡' : ''}</div>
+      <b>${esc(v.title)}</b><div class="lines">${esc(v.lines.join('\n'))}</div>
+      ${v.asks.length ? `<div>要確認的（Excel 寫的）：${esc(v.asks.join('　'))}</div>` : ''}
+      ${v.end ? `<div class="head">${v.status === 'ended' ? '結束' : '收起來'}：${esc(v.end)}</div>` : ''}
+      <details><summary>為什麼合在一起（${v.why.length} 筆）</summary><div>${esc(v.why.join('\n'))}</div></details></div>`;
+  return `<div class="pushed-live"><p class="hint">${head}</p>${live.incidents.map(one).join('') || '<p class="hint">今天還沒有。</p>'}</div>`;
+}
 const pushedCell = h => h.startsWith('事件代碼') ? 'code' : ['白話', '預設問題', '為什麼'].some(w => h.startsWith(w)) ? 'long' : '';   // 代碼不斷行；長的字給寬一點
 function drawPushed(x) {
   const card = document.createElement('div'), cats = [...new Set(x.rows.map(r => r.category).filter(Boolean))];
   const on = x.rows.filter(r => r.on).length;
   card.className = 'card pushed-card';
   card.innerHTML = `<h3>${esc(x.title)}</h3>
-    <p class="hint">${esc(x.file)}（${esc(x.mtime)} 改的）：${x.rows.length} 列，要問 AI 的 ${on} 列、不另外問的 ${x.rows.length - on} 列。現在發生的事件與推來幾次：背景監看接上之後才有（還沒做）。</p>
+    <p class="hint">${esc(x.file)}（${esc(x.mtime)} 改的）：${x.rows.length} 列，要問 AI 的 ${on} 列、不另外問的 ${x.rows.length - on} 列。</p>
     ${x.problems.length ? `<ul class="pushed-problems">${x.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+    ${drawPushedLive(x.live)}
     <div class="pushed-bar"><input type="search" placeholder="找代碼、問題或任何一格的字" aria-label="搜尋">
       <button class="chip on" data-cat="">全部</button>${cats.map(c => `<button class="chip" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}
       <label><input type="checkbox" class="only-on">只看要問 AI 的</label><span class="hint shown"></span></div>
-    <div class="pushed-scroll"><table class="pushed-table main"><thead><tr><th>列</th>${x.head.map((h, i) => `<th class="${x.used.includes(i) ? 'used' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
+    <div class="pushed-scroll"><table class="pushed-table main"><thead><tr><th>列</th><th title="背景監看今天對到這一列幾次（本機的日期換了歸零）">今天推來</th><th>最後一次</th>${x.head.map((h, i) => `<th class="${x.used.includes(i) ? 'used' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
       <tbody>${x.rows.map(r => `<tr class="${r.on ? '' : 'off'} ${r.problems.length ? 'bad' : ''}" data-cat="${esc(r.category)}" data-on="${r.on ? 1 : 0}">
-        <td>${r.n}</td>${r.cells.map((c, i) => `<td class="${pushedCell(x.head[i])}">${esc(c)}${i === 0 && r.problems.length ? r.problems.map(p => `<span class="why">${esc(p)}</span>`).join('') : ''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+        <td>${r.n}</td>${pushedCount(x.live, r.key)}${r.cells.map((c, i) => `<td class="${pushedCell(x.head[i])}">${esc(c)}${i === 0 && r.problems.length ? r.problems.map(p => `<span class="why">${esc(p)}</span>`).join('') : ''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <details class="pushed-more"><summary>字典裡還沒選的 WARN、ERROR（${x.unselected.length} 種）：要加就在 Excel 加一列</summary>
       <div class="pushed-scroll"><table class="pushed-table"><thead><tr><th class="used">事件代碼</th><th>等級</th><th>哪一個部分</th><th>說明</th></tr></thead>
       <tbody>${x.unselected.map(u => `<tr><td class="code">${esc(u.code)}</td><td>${esc(u.level)}</td><td>${esc(u.part)}</td><td>${esc(u.meaning)}</td></tr>`).join('')}</tbody></table></div></details>`;
@@ -1474,9 +1613,10 @@ async function restartServer() {
   tell('等了 30 秒還沒有回來：請看伺服器的終端機。', true);
 }
 
-// 初始載入時抓一次目前狀態；有在追的（重新整理網頁、伺服器重新啟動後接著追的）畫出來、接著每秒讀
+// 初始載入時抓一次目前狀態；有在追的（重新整理網頁、伺服器重新啟動後接著追的）畫出來、接著每秒讀；推來的事件一直每 2 秒讀
 fetch('/api/status').then(r => r.json()).then(updateStatus);
 pollTracking();
+pollPushed();
 </script>
 
 </body>

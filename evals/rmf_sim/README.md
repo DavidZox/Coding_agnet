@@ -25,11 +25,12 @@ $PY evals/rmf_sim/remind_ask.py --model gemma4:26b --runs 3   # 用說的設提�
 $PY evals/rmf_sim/look.py site      # 看圖用現在的調度系統再看一次（框架討論紀錄〈v1〉）A：現在部署用的那一張地圖的局部圖，8 個位置照名稱排序再挑最遠的，框站的紅點、框機器人（26b，4 輪）；--fake 不叫模型
 $PY evals/rmf_sim/look.py capture   # 〈v1〉B 之一：起一套跑 S1，無頭的 Chrome 開調度系統自己的「即時地圖」（1920×1080、全圖），每 2 秒拍一張整頁，拍之前、之後各記一次頁面畫的車（一樣才留）；跑完關掉
 $PY evals/rmf_sim/look.py web       # 〈v1〉B 之二：照規則挑 capture 拍的幾張（停在站旁邊、在走的每一段的中間那一張），每張三題（在哪一站旁邊、車頭朝哪、在哪一個交通管制區；答案由程式從同一刻的車與拓樸算），切塊放大與一次看整張各 4 輪；--shots 給拍的那一次（預設最新）；--fake 不叫模型
-$PY evals/rmf_sim/page_live.py --model gemma4:26b   # 真的網頁走一輪：起一套跑 S1，無頭的 Chrome 打字、按按鈕（追蹤與提醒、手冊每一節問一句、按一次「中止」、等通知、開記住的事、模型、系統參數、原始文本、推來的事件那幾頁），每一步拍一張、收網頁自己丟的錯；改了網頁就跑一次，約 4 分鐘
+$PY evals/rmf_sim/page_live.py --model gemma4:26b   # 真的網頁走一輪：起一套跑 S1，無頭的 Chrome 打字、按按鈕（追蹤與提醒、手冊每一節問一句、按一次「中止」、等通知、開記住的事、模型、系統參數、原始文本、推來的事件那幾頁；走完之後才打開自動推播——不補發、只說一次關著的時候來了幾件），每一步拍一張、收網頁自己丟的錯；改了網頁就跑一次，約 4 分鐘
 $PY evals/rmf_sim/sim.py up         # 只起一套（開發時讀它用）；down 關掉；status 看現在的狀態
 $PY evals/rmf_sim/sim.py check      # 錄到的事件照事件字典重新核對、送的工作包照流程卡再走一次、每秒的位置重寫重對、追蹤照紀錄的時間重播（含提醒、改成取消的那一次、資料庫重建的那兩次、用說的設的那兩次）、網頁跟著跑的重新核對、問現況照紀錄的時間重播每一秒問每一台車與那一包（〈問現況〉規則 1；跑的時候問的也重新比）（預設最新的一次，可以給紀錄的資料夾；字典、卡、位置或追蹤的程式改了之後用）
 $PY evals/rmf_sim/incidents.py run all     # 出事的劇本（推來的事件第 2 段，下面〈出事的劇本〉）：一個一個起一套、讓評測自己的模擬車出事、錄調度系統真的記下的事件、關；也可以只給劇本的名字（list 列出來）
 $PY evals/rmf_sim/incidents.py check       # 照現在的規則、事件字典、推來的事件表重新核對錄好的（預設最新的一次）
+$PY evals/rmf_sim/incidents.py watch       # 推來的事件監看照錄好的重播（推來的事件第 3 段；不用 docker、不叫 AI；預設每一個劇本最新的一次）：合成幾件、每一件有哪幾筆、為什麼合在一起、怎麼結束；核對不漏不重複、通知的時間；--on-at 秒＝開關晚幾秒才打開
 $PY evals/rmf_sim/selftest.py       # 自我測試（不用 docker，幾秒；phase_check 的 rmf_sim_selftest）
 ```
 
@@ -72,6 +73,8 @@ harness 的讀法（`agent_core/retrieval/eventdb.py`，讀法檔 `skills_system
 錄在 `~/cah_eval/rmf_sim/incidents/<時間>_<劇本>/`（不進版控）：`events.jsonl`（全部的事件）、`logs/`（車做了什麼、劇本下的指令、部署與車的輸出）、
 `api/before/`、`api/end/`、`meta.json`（劇本每一步 `steps`、出事的車與工作包 `who`、核對的結果 `check`：`core` 要看到的、`chain` 跟 Excel〈組合〉比、
 `others` 規則沒寫到的 WARN、ERROR、`pushed` 出事之後每一筆 WARN、ERROR 照推來的事件表分——對到哪一列、代碼在表上但條件不合、不在表上、`dictionary`、`problems`）。
+
+錄好的拿來量推來的事件監看（`incidents.py watch`；框架討論紀錄第八十八次）：照錄的時間一秒一秒交給 `agent_core/background/watch.py`（假的時鐘每秒一圈、假的資料庫照編號放出，寫進去的時間到了才看得到），內容照現在的推來的事件表、資料地圖、字典、流程卡；最後一筆之後再看 quiet＋60 秒，收起來的都收完。核對：對到表的 WARN、ERROR 每一筆只在一件裡出現一次、表上「是」的都在某一件裡；開的時候開關開著的每一件，第一則在看到第一筆之後 wait～wait＋1 秒、兩則至少隔 update 秒、結束與收起來的那一則有出。印每一件與為什麼合在一起，寫回那一次的 `meta.json`（`watch`）。第八十八次七段：82 筆合成 15 件、都對（設計筆記 2.295）。
 
 ## 錄下來的（`~/cah_eval/rmf_sim/runs/<時間>/`）
 

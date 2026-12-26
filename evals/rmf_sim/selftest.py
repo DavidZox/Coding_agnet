@@ -1254,6 +1254,56 @@ def t_bad_fleet():
         assert bad_fleet.read_new(path, offset) == ([{'robot': 'p0', 'do': 'unmute'}], [], path.stat().st_size)
 
 
+def t_watch_real():
+    """推來的事件監看（agent_core/background/watch.py）照真的內容：調度系統的推來的事件表（壓住、要人處理兩欄）、資料地圖（〈事件〉的 tasks、with、robots）、
+    事件字典、流程卡。紀錄照字典寫（模擬車走 ROS、錄不到 MQTT 斷線）：MQTT 斷線之後三台離線、停滯、除名都壓在它底下一件；工作進逾時冷卻的 tasks 是那一筆
+    工作項 → 連到送出的那一包（跟授權逾時那一筆同一件），工作包做完 60 秒後結束；四台同一秒離線、沒有 MQTT 斷線 → 一件「同時 4 個」。
+    重播用 incidents.py watch 那一段（replay），它的核對（watch_check：不漏不重複、通知的時間）抓得到算了兩次與第一則晚了。"""
+    import incidents
+    from agent_core.retrieval import pushtable
+    folder = sim.SKILLS / 'rmf_dispatch'
+    table = pushtable.load(str(folder))
+    assert table['problems'] == [], table['problems'][:3]
+    press = next(r for r in table['rows'] if r['code'] == 'MQR_LINK_DOWN')['press']
+    assert [p['code'] for p in press] == ['MQR_ROBOT_OFFLINE', 'REG_ROBOT_OFFLINE', 'RSM_STALLED', 'DST_ROBOT_EVICTED'] and press[2]['where'] == {'reason': 'offline'}, press
+    assert any(r['need'] for r in table['rows']), '要人處理那一欄程式讀得到'
+    base = datetime(2026, 12, 26, 9, 0, 0, tzinfo=timezone(timedelta(hours=8)))
+    rows = []
+
+    def rec(t, code, level='info', **fields):
+        rows.append({'id': len(rows) + 1, 'ts': (base + timedelta(seconds=t)).isoformat(), 'node': 'x', 'level': level, 'code': code, 'fields': fields, 'line': code})
+    pkg, item = 'a1b2c3d4-0000-4000-8000-000000000001', 'e5f6a7b8-0000-4000-8000-000000000002'
+    rec(0, 'WEB_PLATFORM_SENT', package=pkg, task='S9 測試', stations='8,9')
+    rec(1, 'ORC_ITEM_DISPATCHED', item=item, package=pkg, station='8', iteration=1, attempt=1)
+    rec(10, 'DST_AUTH_TIMEOUT', 'warn', task=item, robot='tb1', timeout_sec=10)
+    rec(11, 'DST_OVERPENDING', 'warn', reason='auth_timeout', tasks=item, cooldown_sec=10)
+    rec(100, 'MQR_LINK_DOWN', 'warn', broker='b', detail='refused')
+    for k, robot in enumerate(('tb2', 'tb3', 'tb4')):
+        rec(104 + k, 'REG_ROBOT_OFFLINE', 'warn', robot=robot, prev='idle')
+        rec(105 + k, 'RSM_STALLED', 'warn', robot=robot, resource='-', reason='offline', prev='idle')
+        rec(165 + k, 'DST_ROBOT_EVICTED', 'warn', robot=robot, after_sec=60)
+    rec(200, 'ORC_PACKAGE_DONE', package=pkg, iterations=1)
+    for robot in ('st01', 'st02', 'st03', 'st04'):
+        rec(1000, 'REG_ROBOT_OFFLINE', 'warn', robot=robot, prev='idle')
+    rows = [dict(r, id=k) for k, r in enumerate(sorted(rows, key=lambda r: r['ts']), 1)]     # 資料庫的編號照寫進去的先後
+    got_ = incidents.replay(rows)                       # 跟 incidents.py watch 同一段重播：假的資料庫照編號放出、假的時鐘每秒一圈
+    w = got_['watch']
+    assert incidents.watch_check(rows, got_) == [], incidents.watch_check(rows, got_)
+    got = {round(i['first'] - base.timestamp()): (i['status'], [round(s['t'] - base.timestamp()) for s in i['rows']], {s['why'] for s in i['rows'][1:]})
+           for i in w.state['incidents']}
+    hms = lambda t: (base + timedelta(seconds=t)).astimezone().strftime('%H:%M:%S')     # noqa: E731
+    assert got == {10: ('ended', [10, 11], {'同一個工作包「S9 測試」'}),
+                   100: ('closed', [100, 104, 105, 105, 106, 106, 107, 165, 166, 167], {f'被 MQR_LINK_DOWN（{hms(100)}）壓住'}),
+                   1000: ('closed', [1000, 1000, 1000, 1000], {'同時同一種（REG_ROBOT_OFFLINE，0 秒內）'})}, got
+    views = {round(i['first'] - base.timestamp()): w.render(i) for i in w.state['incidents']}
+    assert views[1000]['title'] == '同時 4 個：st01、st02、st03、st04 超過 3 秒沒回報狀態，判成離線' and views[100]['system'], views[1000]['title']
+    assert views[10]['end'] == f'工作包「S9 測試」完成（ORC_PACKAGE_DONE，{hms(200)}）' and '「S9 測試」的工作項為什麼進逾時冷卻？冷卻完會怎樣？' in views[10]['asks'], views[10]
+    first = w.state['incidents'][0]                     # 重播的核對抓得到：同一筆算了兩次、第一則晚了
+    first['rows'].append(first['rows'][0])
+    late = dict(got_, notices=dict(got_['notices'], **{first['id']: [(1, first['seen'] + 30)]}))
+    assert incidents.watch_check(rows, late) == [f'算了兩次的紀錄：[{first["rows"][0]["id"]}]', f'{first["id"]}：第一則在看到第一筆之後 30 秒'], \
+        incidents.watch_check(rows, late)
+
 def t_incidents():
     import incidents
     events = sim.dictionary_events()
@@ -1392,6 +1442,8 @@ def main():
               "跟 Excel 的鏈比（沒出現的、順序）；規則沒寫到的 WARN、ERROR；照推來的事件表分（對到列、否、條件不合、不在表上、寫錯的列不算）；"
               "模擬車沒有出事的紀錄、字典沒有的代碼算沒對上；多加的車只擺在路網盡頭的停車位、充電站、工作站（路口、路上的點、排隊位、走道中間的不擺），"
               "交通管制區不超過容量、有那兩站的那一區留一個位置，不夠就停；現場的開關每一個劇本都先套、劇本自己的蓋上去", t_incidents),
+             ("推來的事件監看照真的內容（推來的事件表的壓住與要人處理、資料地圖的 tasks、事件字典、流程卡；紀錄照字典寫）：MQTT 斷線之後三台離線、停滯、除名壓在它底下一件；"
+              "工作進逾時冷卻的那一筆工作項連到送出的那一包（跟授權逾時同一件）、做完 60 秒後結束；四台同一秒離線 → 一件「同時 4 個」", t_watch_real),
              ("送的工作包照流程卡〈工作包〉走（照 S1 的樣子做的一包）：走完、一站一輪、站照送的順序、車是那一台、沒有出事；照時間排（幾乎同時的晚到只補時間）；"
               "少一站的做完、少了完成、中途中止、授權逾時換車各指出哪裡；本機有錄好的 S1 時也照卡走完", t_flow),
              ("跟著讀（harness 的讀法，假的資料庫一批一批寫進去）：每次最多幾筆、讀滿了接著讀，讀到一半斷線、從記下的編號重連，不漏、不重複；"

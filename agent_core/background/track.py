@@ -8,7 +8,10 @@
 用說的設提醒（〈st4r2〉）：remind 的參數（原話）→ Service.ask——程式先對（tracking.narrow），剩一個就是它；剩好幾個或一個都不剩才叫 AI
 從程式列的挑（agent_core/background/hear.py，用網頁選的模型）；給人看一次，人按了（remind 帶著那一筆的編號）才等，原話照抄、到了附上。每一句存一筆
 （logs/remind_jobs/<編號>/：選了什麼、為什麼）。
-哪個系統、照哪一張卡追只在資料：每個領域的資料夾裡的讀法檔（*.service.json）有 track 一節的那幾份，一份一組（walker.setup）。"""
+哪個系統、照哪一張卡追只在資料：每個領域的資料夾裡的讀法檔（*.service.json）有 track 一節的那幾份，一份一組（walker.setup）。
+推來的事件監看（agent_core/background/watch.py；框架討論紀錄第八十八次）：同一個領域的資料夾有推來的事件表（PUSHED.xlsx）的，那一組多一個 watch，
+在同一圈裡接著追蹤跑（自己一條連線、一直讀；讀不到記在它自己的 problem）。自動推播的開關在這裡（auto：網頁左側「背景」，改了馬上生效）；
+網頁每幾秒讀的監看狀態是 pushed_state。"""
 import hashlib
 import json
 import os
@@ -18,9 +21,10 @@ import time
 import urllib.request
 from datetime import datetime
 
-from agent_core.background import hear, tracking
+from agent_core.background import hear, tracking, watch
 from agent_core.retrieval import walker
-from agent_core.common.config import BACKGROUND_NOTICES, REMIND_JOBS_DIRNAME, TRACK_CHOICES_MAX, TRACK_SHOW_DONE_SEC, TRACK_TICK_SEC
+from agent_core.common.config import (BACKGROUND_NOTICES, PUSHED_AUTO, PUSHED_DIRNAME, PUSHED_NAME, REMIND_JOBS_DIRNAME, TRACK_CHOICES_MAX,
+                                      TRACK_SHOW_DONE_SEC, TRACK_TICK_SEC)
 from agent_core.common.settings import logs_path
 from agent_core.records.jobstore import JobStore
 from skills_system.scripts import _api_common as api_common
@@ -42,21 +46,26 @@ def web_get(url):
 
 
 class Group:
-    """一組追蹤（一份讀法檔）：board、要說「往前幾小時」的範圍（events_db 的 window_h，小時）、對象叫什麼（流程卡的「對象」）。"""
+    """一組追蹤（一份讀法檔）：board、要說「往前幾小時」的範圍（events_db 的 window_h，小時）、對象叫什麼（流程卡的「對象」）、
+    推來的事件監看（watch.Watch；那個領域沒有推來的事件表是 None）。"""
 
-    def __init__(self, board, hours, thing):
-        self.board, self.hours, self.thing = board, hours, thing
+    def __init__(self, board, hours, thing, watcher=None):
+        self.board, self.hours, self.thing, self.watch = board, hours, thing, watcher
         self.resumed = False
 
 
 class Service:
     """網頁的追蹤：groups 一份讀法檔一組（測試換成假的）；lock 管背景的 tick、開始、停止與讀狀態（不是對話的鎖）；problem 是上一次讀不到的原因，
     broken 是讀法檔寫錯的地方（一直留著）；jobs 是用說的設提醒每一句存一筆的資料夾（〈st4r2〉；原話照那一筆取）；asking 是在等人回「對嗎？」的那一張
-    （最新的一張、挑到了、還沒到、還沒按；第一關把打字回的對／不對接到這裡，〈role〉）；shown 是給人看了、要人按、還沒按也還沒說過的那一張（unpressed）。"""
+    （最新的一張、挑到了、還沒到、還沒按；第一關把打字回的對／不對接到這裡，〈role〉）；shown 是給人看了、要人按、還沒按也還沒說過的那一張（unpressed）。
+    auto 是自動推播的開關（出廠是 config 的 PUSHED_AUTO；每一組的監看照它判出不出通知）。"""
 
-    def __init__(self, groups, jobs, every=TRACK_TICK_SEC, broken=""):
+    def __init__(self, groups, jobs, every=TRACK_TICK_SEC, broken="", auto=PUSHED_AUTO):
         self.groups, self.every, self.lock, self.problem, self.broken = groups, every, threading.Lock(), "", broken
         self.done, self.thread, self.jobs, self.asking, self.shown = threading.Event(), None, JobStore(jobs), None, None
+        self.auto = bool(auto)
+        for w in self._watches():
+            w.on = lambda: self.auto
 
     def begin(self):
         """背景開始：先從存檔接著追（伺服器重新啟動），之後每 every 秒讀一次；讀不到下一次再試。"""
@@ -80,6 +89,22 @@ class Service:
         with self.lock:
             for g in self.groups:
                 self._guard(lambda: self._tick(g), g)
+            for w in self._watches():
+                self._look(w)
+
+    def _watches(self):
+        return [g.watch for g in self.groups if getattr(g, "watch", None) is not None]
+
+    @staticmethod
+    def _look(w):
+        """監看讀一次：讀不到（事件資料庫斷了…）記在那一個監看的 problem、斷開，下一圈再試；讀到了清掉。"""
+        try:
+            w.tick()
+            w.problem = ""
+        except Exception as e:     # noqa: BLE001  照實說，背景不停
+            w.problem = f"讀不到事件資料庫：{type(e).__name__}: {e}".strip()
+            if hasattr(w.source, "close"):
+                w.source.close()
 
     def _tick(self, g):
         if not g.resumed:
@@ -264,6 +289,11 @@ class Service:
                    for k, g in enumerate(self.groups) for v in g.board.view(TRACK_SHOW_DONE_SEC)]
             return {"trackings": out, "problem": "；".join(x for x in (self.problem, self.broken) if x), "every": self.every}
 
+    def pushed_state(self):
+        """網頁每幾秒讀的推來的事件：{auto（自動推播開著嗎）, watches: [每一個領域的 Watch.view]}。"""
+        with self.lock:
+            return {"auto": self.auto, "watches": [w.view() for w in self._watches()]}
+
 
 def _line(o):
     """給 AI 看的一個時機（〈st4r2〉）：「名字」那個時機（已經到了、在等了照寫）——名字一定寫（人說的是不是這一包要對得到）。"""
@@ -281,15 +311,19 @@ def _version(flow):
     return hashlib.sha1(json.dumps(flow, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
 
 
-def groups_from(base, root):
-    """技能書底下每一份有 track 一節的讀法檔 → [Group]、[寫錯的地方]（讀事件照 events_db、讀網頁照 url）。"""
+def groups_from(base, root, pushed=None):
+    """技能書底下每一份有 track 一節的讀法檔 → [Group]、[寫錯的地方]（讀事件照 events_db、讀網頁照 url）。pushed：推來的事件監看的存檔資料夾——
+    給了的話，資料夾裡有推來的事件表的那幾組多一個監看（存在 pushed/<領域>/，自己一條連線）。"""
     got, problems = [], []
     for path in api_common.service_files(base).values():
         parts, bad = walker.setup(base, path)
         problems += [f"{os.path.basename(path)}：{b}" for b in bad]
         if parts:
             board = tracking.make(parts, root, walker.Source(parts["db"]), web_get(parts["url"]))
-            got.append(Group(board, parts["db"]["window"].total_seconds() / 3600, parts["flow"]["object"]))
+            folder = os.path.dirname(path)
+            watcher = (watch.Watch(folder, os.path.join(pushed, os.path.basename(folder)), walker.Source(parts["db"]), parts)
+                       if pushed and os.path.isfile(os.path.join(folder, PUSHED_NAME)) else None)
+            got.append(Group(board, parts["db"]["window"].total_seconds() / 3600, parts["flow"]["object"], watcher))
     return got, problems
 
 
@@ -297,10 +331,10 @@ _service = {}                   # it：網頁伺服器的那一份（service）�
 
 
 def service():
-    """網頁伺服器的那一份（第一次用時照 agent 的技能書與 logs/tracking 建）。"""
+    """網頁伺服器的那一份（第一次用時照 agent 的技能書與 logs/tracking 建；推來的事件監看存在 logs/pushed）。"""
     if "it" not in _service:
         agent = _service["agent"]
-        groups, problems = groups_from(agent.base_path, logs_path(agent.script_dir, "tracking"))
+        groups, problems = groups_from(agent.base_path, logs_path(agent.script_dir, "tracking"), logs_path(agent.script_dir, PUSHED_DIRNAME))
         _service["it"] = Service(groups, logs_path(agent.script_dir, REMIND_JOBS_DIRNAME), broken="；".join(problems))
     return _service["it"]
 

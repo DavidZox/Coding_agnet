@@ -291,7 +291,11 @@ def parts():
         {"name": "提醒", "lane": "背景", "who": "程式＋AI", "what": "技能 remind：照卡列可以等的時機；用說的：程式先對按鈕上的字，對不出來才叫 AI 從列的挑；問「對嗎？」，按了才等，還沒按時程式在回覆後面補一句",
          "refs": [(R("agent_core/background/tracking.py", "def narrow"), "程式先對"), (R("agent_core/background/hear.py", "def pick"), "AI 挑")],
          "data": ["skills_system/rmf_dispatch/FLOWS.md", "prompts/harness/hear.md"]},
-        {"name": "推來的事件", "lane": "背景", "who": "程式＋AI", "what": "系統推來一行：先照手冊查、照資料地圖找推來之前改了什麼，再請領域 session 給建議（寫好、還沒接上網頁）",
+        {"name": "推來的事件監看", "lane": "背景", "who": "程式", "what": "一直讀事件資料庫，照推來的事件表判斷算不算推來；說到同一台車、同一個工作包、同一個站的合成一件（表上的「壓住」、同時同一種），網頁一件一則、有變化才更新；自動推播有開關（出廠關，關著照樣看、照樣合）",
+         "refs": [(R("agent_core/background/watch.py", "class Watch"), "一個領域的監看"), (R("agent_core/background/watch.py", "def _find"), "合到哪一件"),
+                  (R("agent_core/background/watch.py", "def _notify"), "什麼時候說"), (R("agent_core/background/track.py", "def pushed_state"), "網頁每 2 秒讀")],
+         "data": ["skills_system/rmf_dispatch/PUSHED.xlsx", "skills_system/rmf_dispatch/MAP.md", "skills_system/rmf_dispatch/FLOWS.md"]},
+        {"name": "推來的事件", "lane": "背景", "who": "程式＋AI", "what": "推來的一件：先照手冊查、照資料地圖找推來之前改了什麼，再請領域 session 給建議（寫好、還沒接上監看，第 4 段）",
          "refs": [(R("agent_core/background/pushed.py", "def investigate"), "推來的"), (R("agent_core/domain_session/playbook.py", "def run("), "照手冊查")],
          "data": ["skills_system/rmf_dispatch/HANDBOOK.md", "skills_system/rmf_dispatch/MAP.md"]},
     ]

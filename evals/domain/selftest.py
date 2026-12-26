@@ -4021,6 +4021,223 @@ def main():
             assert "D-1" in lines(b, to)[-1] and "沒有新的資料" not in shown and unwaited(shown) == unwaited(lines(b, to)[-1]), \
                 ("讀不到事件資料庫：位置照樣讀、進度照樣寫，網頁的那一則跟存檔一樣", lines(b, to)[-1], shown)
 
+        def t_watch():
+            # 推來的事件監看（agent_core/background/watch.py；框架討論紀錄第八十八次 ③a 的規則 1～11）：假的第二個系統（倉庫的訂單與推車；推來的事件表、
+            # 字典、地圖、流程卡都是它自己的）照同一份程式——① 壓住（Excel 那一欄，條件不合的不壓）、② 同一個東西（60 秒內，或還沒結束的對象）、同一筆說到
+            # 兩件時後開的併進先開的、③ 沒有東西的同一部分、④ 同時同一種（標題「同時 N 個」）、⑤「否」先放著、之後同一個東西的拉進來（沒拉進去的只算次數）；
+            # 清單欄位拆開、「重複」的值換成學到的對象（學到時已經開著的件補上）；對象都結束、60 秒沒有新的才結束，10 分鐘沒有新的收起來（還沒結束的照實寫）；
+            # 第一則等 5 秒、之後變了至少 10 秒才換、結束那一則有出；對話裡最多幾件、後來的 ERROR 擠掉排在最後的；開關關著照樣合、不通知，打開時說一次
+            # 關著時來了幾件、不補發；每一列今天幾次照代碼與條件記；重新開接著讀（不重讀）、關著停下開著開始說一次；資料庫重建說一次、只算比讀過的新的；
+            # 讀不到照樣收起來、存檔後拋出；Excel 改了重新讀；日期換了次數歸零；結束、收起來、併進別的寫進當天的紀錄
+            from datetime import datetime, timedelta, timezone
+            from agent_core.background import watch
+            from agent_core.common.config import PUSHED_NAME, PUSHED_SHEET
+            from agent_core.retrieval import datamap, flowcards, pushtable
+            from evals.xlsx_file import make as xlsx_make
+            folder = os.path.join(tmp, "watch_base", "wms")
+            os.makedirs(folder)
+            fields = {"Y_JAM": ["cart", "bin"], "Y_LOST": ["cart"], "Y_SLOW": ["cart", "reason"], "Y_POWER": ["area"], "Y_SYNC": [],
+                      "Y_LATE": ["order", "sku", "cart"], "Y_HOLD": ["skus"], "Y_IN": ["order", "sku"], "Y_PICK": ["order", "sku", "cart"],
+                      "Y_OUT": ["order"], "Y_DROP": ["order"]}
+            levels = {"Y_POWER": "ERROR", "Y_IN": "INFO", "Y_PICK": "INFO", "Y_OUT": "INFO", "Y_DROP": "INFO"}
+            parts_of = {"Y_JAM": "輸送", "Y_POWER": "電力", "Y_SYNC": "電力"}
+            events = {c: {"level": levels.get(c, "WARN"), "fields": f, "part": parts_of.get(c, "推車"), "in_use": True} for c, f in fields.items()}
+            with open(os.path.join(folder, "words.json"), "w", encoding="utf-8") as f:
+                json.dump({"events": events}, f, ensure_ascii=False)
+            with open(os.path.join(folder, "wms.service.json"), "w", encoding="utf-8") as f:
+                json.dump({"track": {"dictionary": "words.json"}}, f)
+            head = ["啟用", "事件代碼", "條件", "白話", "預設問題", "壓住（同一段時間併到底下）", "要人處理"]
+            table = [head, ["是", "Y_JAM", "", "{cart} 在 {bin} 卡住", "{cart} 卡在哪？", "", "卡住"],
+                     ["是", "Y_LOST", "", "{cart} 斷線", "{cart} 斷線前在做什麼？", "", ""],
+                     ["否", "Y_SLOW", "", "{cart} 走得慢", "{cart} 為什麼慢？", "", ""],
+                     ["是", "Y_POWER", "", "{area} 停電", "哪裡停電？", "Y_LOST；Y_JAM bin=A-1", ""],
+                     ["是", "Y_SYNC", "", "對時跑掉", "為什麼對時跑掉？", "", ""],
+                     ["是", "Y_LATE", "", "{order} 晚了", "{order} 為什麼晚？", "", ""],
+                     ["是", "Y_HOLD", "", "{skus} 被扣住", "{skus} 為什麼被扣住？", "", ""]]
+
+            def write_table(rows, later=0):
+                path = os.path.join(folder, PUSHED_NAME)
+                with open(path, "wb") as f:
+                    f.write(xlsx_make({PUSHED_SHEET: rows}).getvalue())
+                if later:
+                    st = os.stat(path)
+                    os.utime(path, (st.st_atime + later, st.st_mtime + later))
+            write_table(table)
+            got = pushtable.load(folder)
+            assert got["problems"] == [] and [r["press"] for r in got["rows"] if r["press"]] == [[{"code": "Y_LOST", "where": {}}, {"code": "Y_JAM", "where": {"bin": "A-1"}}]], got
+            tmap, bad = datamap.parse(wms_world.CART_MAP.replace("sku → 貨品", "sku、skus → 貨品"), "f.md")
+            assert bad == [], bad
+            parts = {"flow": flowcards.parse(wms_world.REMIND_CARD, "f.md")[0][0], "maps": [("f.md", tmap)], "events": events}
+            t0 = datetime(2026, 12, 26, 9, 0, 0, tzinfo=timezone(timedelta(hours=8)))
+            rows = []
+
+            def rec(t, code, level="info", **values):
+                rows.append({"id": len(rows) + 1, "ts": (t0 + timedelta(seconds=t)).isoformat(), "node": "wms", "level": level, "code": code,
+                             "fields": values, "line": code})
+
+            def at(t):
+                return (t0 + timedelta(seconds=t)).timestamp()
+
+            def hms(t):
+                return datetime.fromtimestamp(at(t)).strftime("%H:%M:%S")
+
+            class Source:                                   # 假的事件資料庫：時鐘之前（含）的看得到；down 時讀不到
+                def __init__(self, db, now):
+                    self.db, self.now, self.down, self.reads = db, now, False, []
+
+                def seen(self):
+                    if self.down:
+                        raise OSError("連不上")
+                    return [r for r in self.db if datetime.fromisoformat(r["ts"]).timestamp() <= self.now[0]]
+
+                def latest(self):
+                    got = self.seen()
+                    return got[-1]["id"] if got else 0
+
+                def upto(self, ident):
+                    got = [r for r in self.seen() if r["id"] <= ident]
+                    return {"id": got[-1]["id"], "ts": got[-1]["ts"]} if got else None
+
+                def after(self, last):
+                    self.reads.append(last)
+                    got = [r for r in self.seen() if r["id"] > last]
+                    return got, (got[-1]["id"] if got else last)
+            rec(0, "Y_IN", order="o-1", sku="第一張")
+            rec(1, "Y_PICK", order="o-1", sku="s-1", cart="c1")
+            rec(10, "Y_JAM", "warn", cart="c1", bin="B-2")                  # A 開
+            rec(12, "Y_SLOW", "warn", cart="c1", reason="x")                # ② 否的直接併進 A（同一台）
+            rec(20, "Y_LATE", "warn", order="o-1", sku="s-1")               # B 開（訂單 o-1）
+            rec(30, "Y_LATE", "warn", order="o-1", sku="s-1", cart="c1")    # 同時說到 A、B：B 併進 A
+            rec(100, "Y_OUT", order="o-1")                                   # o-1 出貨 → A 160 秒結束
+            rec(150, "Y_LOST", "warn", cart="c9")                            # H 開
+            rec(180, "Y_JAM", "warn", cart="c10", bin="B-1")                 # I 開（要人處理）
+            rec(200, "Y_POWER", "error", area="north")                       # C 開（系統層、ERROR：擠掉排在最後的 H）
+            rec(203, "Y_SYNC", "warn")                                       # ③ 同一部分併進 C
+            rec(205, "Y_LOST", "warn", cart="c2")                            # ① 被 Y_POWER 壓住
+            rec(206, "Y_JAM", "warn", cart="c3", bin="A-1")                  # ① 條件合（bin=A-1）
+            rec(207, "Y_JAM", "warn", cart="c4", bin="B-9")                  # 條件不合 → D 開
+            rec(208, "Y_JAM", "warn", cart="c5", bin="B-8")                  # ④ 同時同一種併進 D
+            rec(300, "Y_SLOW", "warn", cart="c6", reason="y")                # ⑤ 否：先放著
+            rec(310, "Y_JAM", "warn", cart="c6", bin="B-5")                  # E 開，拉進 300 那一筆
+            rec(320, "Y_LOST", "warn", cart="c12")                           # ① C 還開著：100 多秒後照樣被壓住
+            rec(400, "Y_IN", order="o-2", sku="第二張")
+            rec(401, "Y_PICK", order="o-2", sku="s-2", cart="c8")
+            rec(402, "Y_HOLD", "warn", skus="s-2,s-9")                       # F 開：清單拆開，s-2 換成訂單 o-2
+            rec(500, "Y_SLOW", "warn", cart="c7", reason="z")                # 否：沒有一件拉它，只算次數
+            rec(600, "Y_HOLD", "warn", skus="s-3")                           # G 開（還不知道 s-3 是哪一張）
+            rec(601, "Y_PICK", order="o-3", sku="s-3")                       # 學到 s-3 是 o-3：G 補上
+            rec(603, "Y_DROP", order="o-3")                                  # o-3 取消 → G 663 秒結束
+            nums = {"merge": 60, "wait": 5, "update": 10, "quiet": 600, "chat": 2}
+
+            def run(root, until, on=lambda t: True, w=None, start=-1):
+                now = [at(start)]
+                if w is None:
+                    w = watch.Watch(folder, root, Source(rows, now), parts, clock=lambda: now[0], nums=nums)
+                w.source.now, w.clock = now, lambda: now[0]
+                t, told, chat = start, {}, []
+                versions = {i["id"]: i["version"] for i in w.state["incidents"]}      # 這一次跑之前就通知過的不算
+                while t <= until:
+                    now[0] = at(t)
+                    w.on = (lambda v: (lambda: v))(on(t))
+                    w.tick()
+                    for i in w.state["incidents"]:
+                        if i["version"] != versions.get(i["id"], 0):
+                            versions[i["id"]] = i["version"]
+                            told.setdefault(i["id"], []).append((i["version"], t, i["status"]))
+                    chat.append((t, sorted(i["rows"][0]["id"] for i in w.state["incidents"] if i["status"] == "open" and i["in_chat"]), w.view()["more"]))
+                    t += 1
+                return w, told, chat, w.source
+            root = os.path.join(tmp, "watch_logs", "wms")
+            w, told, chat, src = run(root, 1100)
+            incs = {i["rows"][0]["id"] if i["status"] != "merged" else -i["rows"][0]["id"]: i for i in w.state["incidents"]}
+            by_t = {round(datetime.fromisoformat(r["ts"]).timestamp() - at(0)): r["id"] for r in rows}
+            shape = {round(datetime.fromisoformat(i["rows"][0]["ts"]).timestamp() - at(0)): (i["status"], [round(s["t"] - at(0)) for s in i["rows"]])
+                     for i in w.state["incidents"]}
+            assert shape == {10: ("ended", [10, 12, 20, 30]), 20: ("merged", [20]), 150: ("closed", [150]), 180: ("closed", [180]),
+                             200: ("closed", [200, 203, 205, 206, 320]), 207: ("closed", [207, 208]), 300: ("closed", [300, 310]), 402: ("closed", [402]),
+                             600: ("ended", [600])}, shape
+            a, c, d, e, f, g = (incs[by_t[k]] for k in (10, 200, 207, 300, 402, 600))
+            why = {round(s["t"] - at(0)): s["why"] for i in w.state["incidents"] if i["status"] != "merged" for s in i["rows"]}
+            assert why[12] == "同一個車 c1" and why[30] == "同一個車 c1" and why[20] == f"Y_LATE（{hms(30)}）同時說到 車 c1 與 訂單「第一張」", why
+            assert why[203] == "同一部分（電力）、3 秒內" and why[205] == why[206] == why[320] == f"被 Y_POWER（{hms(200)}）壓住" and why[208] == "同時同一種（Y_JAM，1 秒內）", why
+            assert why[300] == "10 秒內同一個車 c6（表上是否，附上）", why
+            assert a["end"] == f"訂單「第一張」出貨（Y_OUT，{hms(100)}）" and g["end"] == f"訂單 o-3 取消（Y_DROP，{hms(603)}）", (a["end"], g["end"])
+            assert f["end"] == "10 分鐘沒有新的紀錄；訂單「第二張」還沒有記到結束" and e["end"] == "10 分鐘沒有新的紀錄", (f["end"], e["end"])
+            assert ["訂單", "o-3"] in g["things"] and ["貨品", "s-3"] in g["things"], g["things"]
+            va, vc, vd, vf = (w.render(x) for x in (a, c, d, f))
+            assert vd["title"] == "同時 2 個：c4、c5 在 B-9、B-8 卡住" and vd["together"] == 2, vd
+            assert vf["title"] == "「第二張」的貨品、s-9 被扣住" and vf["asks"] == ["「第二張」的貨品、s-9 為什麼被扣住？"], vf
+            assert va["lines"] == [f"{hms(10)} c1 在 B-2 卡住", f"{hms(12)} c1 走得慢（表上是否，附上）", f"{hms(20)}～{hms(30)} 「第一張」晚了 ×2",
+                                   f"{hms(100)} 訂單「第一張」出貨（Y_OUT）"] and va["asks"] == ["c1 卡在哪？", "「第一張」為什麼晚？"], va
+            assert vc["system"] and vc["level"] == "ERROR" and vc["title"] == "north 停電", vc
+            in_any = {s["id"] for i in w.state["incidents"] if i["status"] != "merged" for s in i["rows"]}
+            pushed = [r["id"] for r in rows if r["level"] in ("warn", "error")]
+            assert sorted(in_any) == sorted(x for x in pushed if x != by_t[500]), "對到表的每一筆只在一件裡；沒拉進去的否只算次數"
+            assert w.state["counts"]["Y_SLOW"][0] == 3 and w.state["counts"]["Y_JAM"][0] == 6 and w.state["counts"]["Y_SLOW"][1] == rows[by_t[500] - 1]["ts"], w.state["counts"]
+            for iid, ns in told.items():                       # 第一則等 5 秒、之後至少 10 秒、最後一則是結束或收起來的樣子
+                inc = next(i for i in w.state["incidents"] if i["id"] == iid)
+                seen = round(inc["seen"] - at(0))
+                assert ns[0][1] - seen == 5 and all(b[1] - a_[1] >= 10 for a_, b in zip(ns, ns[1:])), (iid, ns)
+                assert inc["status"] == "merged" or ns[-1][2] == inc["status"], (iid, ns, inc["status"])
+            assert [x for x in told[a["id"]]] == [(1, 15, "open"), (2, 30, "open"), (3, 100, "open"), (4, 160, "ended")], told[a["id"]]
+            bumped = {t: (ids, more) for t, ids, more in chat if t in (186, 205, 316, 410)}
+            assert bumped == {186: ([by_t[150], by_t[180]], 0), 205: ([by_t[180], by_t[200]], 1), 316: ([by_t[180], by_t[200]], 3),
+                              410: ([by_t[180], by_t[200]], 4)}, bumped
+            assert all(len(ids) <= 2 for _, ids, _ in chat), "對話裡開著的最多 2 件"
+            view = w.view()
+            assert view["today"] == 8 and view["open"] == 0 and view["merged"] == [{"id": incs[-by_t[20]]["id"], "into": a["id"]}], view["merged"]
+            day = datetime.fromtimestamp(at(10)).strftime("%Y%m%d")
+            with open(os.path.join(root, day + ".jsonl"), encoding="utf-8") as fh:
+                kept = [json.loads(x) for x in fh]
+            assert sorted(k["status"] for k in kept) == ["closed"] * 6 + ["ended"] * 2 + ["merged"] and all(k["view"]["why"] for k in kept), [k["status"] for k in kept]
+            # 開關：前 170 秒關著——照樣合（件與筆一樣）、不通知；打開時說一次關著時來了幾件（A 結束了、H 還開著；B 併進別的不算），之前開的不補發
+            w2, told2, _, _ = run(os.path.join(tmp, "watch_logs2", "wms"), 1100, on=lambda t: t >= 170)
+            shape2 = {round(datetime.fromisoformat(i["rows"][0]["ts"]).timestamp() - at(0)): (i["status"], [round(s["t"] - at(0)) for s in i["rows"]])
+                      for i in w2.state["incidents"]}
+            assert shape2 == shape, shape2
+            assert [ln["text"] for ln in w2.state["lines"]] == [f"自動推播打開了：關著的時候（{hms(-1)}～{hms(170)}）來了 2 件（1 件還開著），不補發，看「推來的事件」那一頁"], w2.state["lines"]
+            early = {i["id"] for i in w2.state["incidents"] if i["first"] < at(170)}
+            assert early and not (early & set(told2)) and {i["id"] for i in w2.state["incidents"] if i["first"] >= at(170)} <= set(told2), told2
+            w3, told3, _, _ = run(os.path.join(tmp, "watch_logs3", "wms"), 1100, on=lambda t: False)
+            assert not told3 and not w3.state["lines"] and len(w3.state["incidents"]) == len(w.state["incidents"]), "全程關著：通知 0 則"
+            # 重新開：接著存檔讀，不重讀前面的；這一次關著停下、下一次開著開始說一次（沒有推來的）
+            rec(1200, "Y_LOST", "warn", cart="c11")
+            reads_from = w.state["last"]
+            w4, told4, _, src4 = run(root, 1200, start=1150, w=watch.Watch(folder, root, Source(rows, [at(1150)]), parts, nums=nums), on=lambda t: False)
+            assert src4.reads[0] == reads_from and len(w4.state["incidents"]) == len(w.state["incidents"]) + 1 and not told4, src4.reads[:3]
+            w5, _, _, _ = run(root, 1210, start=1205, w=watch.Watch(folder, root, Source(rows, [at(1205)]), parts, nums=nums))
+            assert w5.state["lines"][-1]["text"] == f"自動推播打開了：關著的時候（{hms(1150)}～{hms(1205)}）來了 1 件（1 件還開著），不補發，看「推來的事件」那一頁", w5.state["lines"]
+            # 資料庫重建：讀到的那一號換成別的 → 說一次，從新的資料庫的第一筆讀，時間不比讀過的新的不算（還原回來的舊紀錄不再推）
+            root6 = os.path.join(tmp, "watch_logs6", "wms")
+            w6, _, _, src6 = run(root6, 50)
+            before = dict(w6.state["counts"])
+            restored = [dict(r, id=k + 1) for k, r in enumerate(rows[:3])] + [dict(rows[0], id=4, ts=(t0 + timedelta(seconds=55)).isoformat(), code="Y_LOST",
+                                                                                   level="warn", fields={"cart": "c20"})]
+            src6.db = restored
+            w6, _, _, src6 = run(root6, 70, start=51, w=w6)
+            assert w6.state["lines"][-1]["text"].startswith(f"⚠ 事件資料庫重建或還原過（讀到的第 {by_t[30]} 號已經不是原來那一筆）") \
+                and f"時間不比 {hms(30)} 新的不再算" in w6.state["lines"][-1]["text"], w6.state["lines"]
+            assert w6.state["counts"]["Y_JAM"] == before["Y_JAM"] and w6.state["counts"]["Y_LOST"][0] == 1, w6.state["counts"]
+            # 讀不到：照樣收起來、存檔之後拋出
+            src6.down = True
+            w6.clock = lambda: at(800)
+            try:
+                w6.tick()
+                raise AssertionError("讀不到要拋出")
+            except OSError:
+                pass
+            with open(os.path.join(root6, "state.json"), encoding="utf-8") as fh:
+                assert {i["status"] for i in json.load(fh)["incidents"]} <= {"closed", "merged"}, "讀不到時照樣收起來、存檔"
+            # Excel 改了：下一圈重新讀（不用重新開）
+            write_table([table[0]] + [["是"] + r[1:] if r[1] == "Y_SLOW" else r for r in table[1:]], later=5)
+            src6.down = False
+            w6.tick()
+            assert next(r for r in w6.table["rows"] if r["code"] == "Y_SLOW")["on"] is True
+            # 日期換了：次數歸零、只留開著的
+            w6.clock = lambda: at(86400 * 2)
+            w6.tick()
+            assert w6.state["counts"] == {} and all(i["status"] == "open" for i in w6.state["incidents"]), w6.state
+
         def t_reminders():
             # 提醒（agent_core/background/tracking.py、agent_core/background/track.py；框架討論紀錄第 5 節〈st4r〉規則 1、3～6）：假的第二個系統（倉庫的訂單）的卡寫
             # 「- 提醒：揀貨、裝箱」，照同一份程式——還沒到的時機照卡、計畫與拓樸列（一個架位兩個，照會發生的順序，字是程式寫的；在等的、到了的
@@ -5535,6 +5752,11 @@ def main():
                          ("追蹤時事件資料庫重建或還原過（假的第二個系統）：在追的每一張各說一次、之後的步驟與完成照樣說、進度跟沒有重建的一樣；"
                           "新的資料庫還沒有紀錄時不說、已經長過讀到的那一號也看得出來；還原成舊的備份同一筆不再留；很久沒有新紀錄、斷線重連、"
                           "前面的清掉了不說；重新開照存檔接著讀、不回資料庫重讀；重建之後才重新開也說一次；存檔多記這一張自己的紀錄；讀不到事件資料庫時車的位置與進度照樣寫", t_tracking_rebuild),
+                         ("推來的事件監看（假的第二個系統：倉庫自己的推來的事件表、字典、地圖、流程卡）：壓住（條件不合的不壓）、同一個東西（60 秒內或還沒結束的對象；同一筆說到兩件時後開的併進先開的）、"
+                          "沒有東西的同一部分、同時同一種（「同時 N 個」）、否的先放著之後拉進來（沒拉的只算次數）；清單拆開、重複的值換成學到的對象（學到時開著的件補上）；"
+                          "對象都結束 60 秒後結束、10 分鐘沒有新的收起來（還沒結束的照實寫）；第一則等 5 秒、之後至少 10 秒、結束那一則有出；對話裡最多幾件、後來的 ERROR 擠掉排在最後的；"
+                          "開關關著照樣合、不通知，打開時說一次關著時來了幾件、不補發；次數照代碼與條件記；重新開接著讀、關著停下開著開始說一次；資料庫重建說一次、只算比讀過的新的；"
+                          "讀不到照樣收起來、存檔後拋出；Excel 改了重新讀；換日次數歸零；結束、收起來、併進別的寫進當天的紀錄", t_watch),
                          ("提醒（假的第二個系統：卡寫「提醒：揀貨、裝箱」）：還沒到的時機照卡、計畫與拓樸列（照會發生的順序、在等的與到了的不再列、"
                           "網頁最多列幾個、卡上沒寫不列）；點了等，第一次出現時跟進度同一次讀說一次（字照實際的那一站）；點的時候已經到了直接說幾點到；"
                           "不是時機的照實說；取消的、停止追蹤的不說；結束了還沒到的說一次沒等到、寫停在哪；先說到了的再說完成；重新開接著等、不重說；"

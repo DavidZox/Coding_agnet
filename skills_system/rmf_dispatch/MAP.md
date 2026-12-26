@@ -89,11 +89,11 @@ review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b
 - 是什麼：系統自己記的事件（代碼＋欄位，一行一件），推來的那一行也是
 - 查法：api_query rmf events（資源監控最近的事件）；完整的在紀錄資料夾的 rosout.log（`<來源>.event` 那幾行）
 - 資料：事件
-- 欄位：robot 哪一台；other 另一台（衝突、讓路的對象）；resource 哪一個點、路段或站；at 車現在所在的點（例：要去充電時 resource 是充電站、at 是車停的地方）；station 工作項要去的站；task、item 工作項（送出工作包那一筆 WEB_PLATFORM_SENT 的 task 是工作包的名字）；package 工作包；reason 原因
+- 欄位：robot 哪一台；other 另一台（衝突、讓路的對象）；with 擋在前面的那一台（停車告警）；robots 有關的幾台（逗號分開）；resource 哪一個點、路段或站；at 車現在所在的點（例：要去充電時 resource 是充電站、at 是車停的地方）；station 工作項要去的站；task、item 工作項（送出工作包那一筆 WEB_PLATFORM_SENT 的 task 是工作包的名字）；tasks 哪幾筆工作項（逗號分開，例：進逾時冷卻的那幾筆）；package 工作包；reason 原因
 - 種類：代碼
-- 關係：robot → 車；other → 車；resource → 站；at → 站；station → 站；item、task → 工作項；package → 工作包
+- 關係：robot → 車；other → 車；with、robots → 車；resource → 站；at → 站；station → 站；item、task、tasks → 工作項；package → 工作包
 - 同一次：request
-- 依據：overview.md 的事件目錄（例：RSM_AUTO_CHARGE 的 resource 是充電站、at 是車所在的點；SCH_CONFLICT 的 other 是另一台）；排程（scheduler）發布計畫的那一段程式：同一次排程先記 SCH_TRAFFIC_HOLD、再記 SCH_PLAN_PUBLISHED，兩行帶同一個 request（註解寫明用它對上 predictor 的原始計畫與這一份）；supervisor 收到、丟掉那一份計畫也帶它，是之後的事
+- 依據：overview.md 的事件目錄（例：RSM_AUTO_CHARGE 的 resource 是充電站、at 是車所在的點；SCH_CONFLICT 的 other 是另一台；RSM_TRAFFIC_HOLD 的 with 是擋在前面的車；RSM_AREA_OVER_CAPACITY、SCH_WAIT_CYCLE 的 robots 是有關的車；DST_OVERPENDING 的 tasks 是哪幾筆工作）；排程（scheduler）發布計畫的那一段程式：同一次排程先記 SCH_TRAFFIC_HOLD、再記 SCH_PLAN_PUBLISHED，兩行帶同一個 request（註解寫明用它對上 predictor 的原始計畫與這一份）；supervisor 收到、丟掉那一份計畫也帶它，是之後的事
 
 ## 車自己的紀錄
 - 是什麼：機器人端自己寫的紀錄：收到工作、取消、到站、充電、安全模式、網路斷線

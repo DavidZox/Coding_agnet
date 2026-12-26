@@ -19,7 +19,7 @@ CODE = [
     ("domain", "領域 session", "AI", "照領域手冊的一節做，寫成一兩句；沒有的才自己選技能", ["agent_core/domain_session/*.py"]),
     ("skill", "技能", "程式", "照規格執行、會改東西的先問人；「/」直接叫", ["agent_core/execution/*.py", "skills_system/scripts/*.py"]),
     ("retrieval", "檢索", "程式", "AI 看到之前先查：說到的是什麼、現在怎樣", ["agent_core/retrieval/*.py"]),
-    ("background", "背景監看", "程式＋AI", "照流程卡等、時機到了說；推來的事件（還沒接上網頁）", ["agent_core/background/*.py"]),
+    ("background", "背景監看", "程式＋AI", "照流程卡等、時機到了說；推來的事件合成一件、網頁一則（照手冊查、交給 AI 還沒接）", ["agent_core/background/*.py"]),
     ("check", "核對", "程式＋AI", "出處、號碼、名字照結果核對；太長先摘", ["agent_core/verification/*.py"]),
     ("records", "紀錄與記憶", "程式", "#編號、一句話一份、請它記住的、壓縮", ["agent_core/records/*.py"]),
     ("common", "設定與共用", "程式", "常數與改過的設定；讀 prompts/ 與知識文件（大家都用，不畫線）", ["agent_core/common/*.py", "agent_core/__init__.py"]),
@@ -28,7 +28,7 @@ CODE = [
 ]
 SHORT = {"interface": "介面", "main": "主 session", "domain": "領域", "skill": "技能", "retrieval": "檢索", "background": "背景", "check": "核對",
          "records": "紀錄", "common": "設定", "vision": "看圖", "evals": "評測"}
-NOT_WIRED = ()   # 整組寫好、還沒接上網頁的（圖上畫虛線）；推來的事件（background/pushed.py）在背景監看這一組裡，寫在那一組的一句話
+NOT_WIRED = ()   # 整組寫好、還沒接上網頁的（圖上畫虛線）；推來的事件照手冊查（background/pushed.py）在背景監看這一組裡，寫在那一組的一句話
 CODE_SCOPE = ["agent_core/*.py", "agent_core/*/*.py", "web_app/*.py", "web_app/static/*", "vision/*.py", "skills_system/scripts/*.py", "*.py"]
 
 # 程式讀的文件（執行時）：(key, 名稱, 哪一包, [檔案])
@@ -88,6 +88,7 @@ READS = [
     ("skills_system/*/HANDBOOK.md", "agent_core/domain_session/playbook.py", "knowledge.files(base, HANDBOOK_NAME)", "手冊第一部分：推來的事件"),
     ("skills_system/*/HANDBOOK.md", "agent_core/domain_session/handbook.py", "def load(", "手冊第二部分：人問的事"),
     ("skills_system/*/PUSHED.xlsx", "agent_core/retrieval/pushtable.py", "os.path.join(folder, PUSHED_NAME)", "推來的事件表：每一列對事件字典（網頁「推來的事件」那一頁）"),
+    ("skills_system/*/PUSHED.xlsx", "agent_core/background/watch.py", "pushtable.load(self.folder)", "背景監看每一圈看表改了沒：算不算推來、壓住、要人處理"),
 ]
 
 # 程式寫的存檔（logs/ 底下）：(存檔, 寫它的程式, 那一行的字)
@@ -99,6 +100,7 @@ WRITES = [
     ("plan_jobs/：推來的事件", "agent_core/background/pushed.py", 'logs_path(self.script_dir, PLAN_JOBS_DIRNAME)'),
     ("tracking/：每一包的進度與通知", "agent_core/background/track.py", 'logs_path(agent.script_dir, "tracking")'),
     ("remind_jobs/：每一句用說的設的提醒", "agent_core/background/track.py", 'logs_path(agent.script_dir, REMIND_JOBS_DIRNAME)'),
+    ("pushed/：推來的事件讀到哪、每一件與為什麼合在一起", "agent_core/background/track.py", 'logs_path(agent.script_dir, PUSHED_DIRNAME)'),
     ("direct_jobs/：每一次「/」直接叫", "agent_core/execution/direct.py", 'logs_path(self.script_dir, DIRECT_JOBS_DIRNAME)'),
     ("gate_jobs/：第一關的每一句", "agent_core/main_session/gate.py", 'logs_path(self.script_dir, GATE_JOBS_DIRNAME)'),
     ("cases/：一句話一份、有問題的整包", "agent_core/records/cases.py", 'logs_path(self.script_dir, CASES_DIRNAME'),

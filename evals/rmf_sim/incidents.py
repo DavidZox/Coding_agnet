@@ -10,6 +10,8 @@
   python3 evals/rmf_sim/incidents.py list                    每一個劇本出什麼事、對 Excel〈組合〉的哪一列
   python3 evals/rmf_sim/incidents.py run offline [fault …]    起一套、跑、錄、關（all＝全部，一個一個跑）；--keep 跑完不關（只能一個）
   python3 evals/rmf_sim/incidents.py check [紀錄的資料夾 …]   照現在的規則、事件字典、推來的事件表重新核對錄好的（預設最新的一次），寫回 meta.json
+  python3 evals/rmf_sim/incidents.py watch [紀錄的資料夾 …]   推來的事件監看照錄好的重播（不用 docker、不叫 AI；預設每一個劇本最新的一次）：
+                                                              合成幾件、每一件有哪幾筆、為什麼合在一起、怎麼結束；不漏不重複、通知的時間；--on-at 秒＝開關晚幾秒才打開；寫回 meta.json
 錄在 ~/cah_eval/rmf_sim/incidents/<時間>_<劇本>/：events.jsonl（全部的事件，唯讀帳號讀）、logs/bad_fleet.jsonl（車做了什麼、什麼時候）、
 logs/bad_fleet_cmd.jsonl（劇本下的指令）、logs/deploy.log、logs/fleet.log、api/before/、api/end/（網頁讀得到的）、meta.json（劇本每一步、核對的結果 check）。
 """
@@ -19,6 +21,7 @@ import argparse
 import json
 import shutil
 import sys
+import tempfile
 import time
 from collections import Counter
 from datetime import datetime
@@ -29,7 +32,8 @@ sys.path.insert(0, str(HERE))
 import sim  # noqa: E402  起、關、登入、送工作包、讀事件（sim 把專案的根加進了 sys.path）
 from agent_core.common.config import PUSHED_NAME  # noqa: E402
 from agent_core.common.xlsx import read as read_xlsx  # noqa: E402
-from agent_core.retrieval import pushtable  # noqa: E402  推來的事件表：每一筆 WARN、ERROR 對到哪一列
+from agent_core.background import watch  # noqa: E402  推來的事件監看（watch 子指令照錄好的重播）
+from agent_core.retrieval import pushtable, walker  # noqa: E402  推來的事件表：每一筆 WARN、ERROR 對到哪一列
 
 SPEC_FILE = HERE / 'incidents.json'
 FOLDER = 'incidents'                                   # ~/cah_eval/rmf_sim/incidents/<時間>_<劇本>/
@@ -510,6 +514,72 @@ def summary(meta: dict, run_dir: Path) -> str:
               f'不在表上 {sum(e["unlisted"] for e in pushed.values())}')
 
 
+def replay(rows: list[dict], on_at: float | None = None) -> dict:
+    """推來的事件監看（agent_core/background/watch.py，第八十八次）照錄好的事件重播，不用 docker、不叫 AI：假的時鐘每秒一圈，從第一筆的前 1 秒
+    到最後一筆之後 quiet＋60 秒（收起來的都收完）；假的資料庫照編號放出（寫進去的時間到了才看得到，前面的還沒到、後面的也看不到）。
+    內容照現在的（推來的事件表、資料地圖、事件字典、流程卡）。on_at：開關第幾秒才打開（None＝一開始就開著）。
+    → {watch（重播完的那一個）, notices（每一件：[(第幾版, 幾點)]）}。"""
+    parts, bad = walker.setup(str(sim.SKILLS), str(DOMAIN_DIR / 'rmf.service.json'))
+    if not parts:
+        raise ValueError('；'.join(bad))
+    first, end = epoch_of(rows[0]['ts']), epoch_of(rows[-1]['ts'])
+    now = [first - 1]
+
+    class Source:                                       # 跟 walker.Source 一樣的三個讀法
+        @staticmethod
+        def latest():
+            return 0
+
+        @staticmethod
+        def upto(ident):
+            got = [r for r in rows if r['id'] <= ident]
+            return {'id': got[-1]['id'], 'ts': got[-1]['ts']} if got else None
+
+        @staticmethod
+        def after(last):
+            got = []
+            for r in rows:
+                if r['id'] <= last:
+                    continue
+                if epoch_of(r['ts']) > now[0]:
+                    break
+                got.append(r)
+            return got, (got[-1]['id'] if got else last)
+    notices = {}
+    with tempfile.TemporaryDirectory(prefix='watch_replay_') as tmp:
+        w = watch.Watch(str(DOMAIN_DIR), tmp, Source(), parts, on=lambda: on_at is None or now[0] - first >= on_at, clock=lambda: now[0])
+        while now[0] <= end + w.nums['quiet'] + 60:
+            w.tick()
+            for i in w.state['incidents']:
+                if i['version'] and notices.get(i['id'], [(0, 0)])[-1][0] != i['version']:
+                    notices.setdefault(i['id'], []).append((i['version'], i['told_at']))
+            now[0] += 1
+    return {'watch': w, 'notices': notices}
+
+
+def watch_check(rows: list[dict], got: dict) -> list[str]:
+    """重播的核對（第八十八次寫在動程式之前的量法 A、C）：對到表的 WARN、ERROR 每一筆只在一件裡出現一次、表上「是」的都在某一件裡；
+    開的時候開關開著的每一件：第一則在程式看到第一筆之後 wait～wait＋1 秒、兩則之間至少 update 秒、結束與收起來的最後一則是結束的樣子。→ 對不上的地方。"""
+    w, out = got['watch'], []
+    hit = {r['id']: pushtable.match(w.table, r['code'], r.get('fields') or {}) for r in rows if str(r.get('level', '')).upper() in pushtable.LEVELS}
+    seen = Counter(s['id'] for i in w.state['incidents'] if i['status'] != watch.MERGED for s in i['rows'])
+    twice = sorted(k for k, n in seen.items() if n > 1)
+    lost = sorted(k for k, h in hit.items() if h is not None and h['on'] and k not in seen)
+    out += ([f'算了兩次的紀錄：{twice}'] if twice else []) + ([f'表上「是」、沒進任何一件的紀錄：{lost}'] if lost else [])
+    for i in w.state['incidents']:
+        ns = got['notices'].get(i['id'], [])
+        if i['status'] == watch.MERGED or not i['shown']:
+            continue
+        gaps = [b[1] - a[1] for a, b in zip(ns, ns[1:])]
+        if not ns or not w.nums['wait'] <= ns[0][1] - i['seen'] <= w.nums['wait'] + 1:
+            out.append(f'{i["id"]}：第一則' + (f'在看到第一筆之後 {ns[0][1] - i["seen"]:.0f} 秒' if ns else '沒有出'))
+        elif min(gaps, default=w.nums['update']) < w.nums['update']:
+            out.append(f'{i["id"]}：兩則只隔 {min(gaps):.0f} 秒')
+        elif i['status'] != watch.OPEN and i['told']['status'] != i['status']:
+            out.append(f'{i["id"]}：{i["status"]} 的那一則沒有出')
+    return out
+
+
 def cmd_list(_args) -> None:
     site = site_switches()
     say(f'每一個劇本先照現場的設定改「自動調度」：{json.dumps(site, ensure_ascii=False) if site else "沒有（照出廠）"}')
@@ -559,6 +629,39 @@ def cmd_check(args) -> None:
         say(summary(check_dir(d), d))
 
 
+def cmd_watch(args) -> None:
+    dirs = [Path(d) for d in args.runs] or latest_each()
+    if not dirs:
+        sim.fail(f'{sim.ROOT / FOLDER} 還沒有錄好的')
+    for d in dirs:
+        rows = read_jsonl(d / 'events.jsonl')
+        got = replay(rows, args.on_at)
+        problems, w = watch_check(rows, got), got['watch']
+        incs = [w.render(i) for i in w.state['incidents'] if i['status'] != watch.MERGED]
+        say(f'{"[ERROR]" if problems else "[PASS]"} {d.name}：合成 {len(incs)} 件；'
+            + (f'對不上：{"；".join(problems)}' if problems else '不漏、不重複，通知的時間照設定')
+            + ''.join(f'；{ln["text"]}' for ln in w.state['lines']))
+        for v in incs:
+            say(f'  {v["first"]}～{v["last"]} {v["title"]}（{v["count"]} 筆：{"、".join(map(str, v["rows"]))}）→ {v["end"] or v["status"]}')
+            for why in v['why'][1:]:
+                say(f'      {why}')
+        meta = d / 'meta.json'
+        if meta.exists():
+            m = json.loads(meta.read_text(encoding='utf-8'))
+            m['watch'] = {'at': sim.now(), 'on_at': args.on_at, 'problems': problems, 'incidents': incs}
+            meta.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding='utf-8')
+
+
+def latest_each() -> list[Path]:
+    """每一個劇本最新錄的那一次（watch 預設重播的那幾段）。"""
+    out = []
+    for name in SCENARIOS:
+        found = sorted((sim.ROOT / FOLDER).glob(f'*_{name}/events.jsonl'))
+        if found:
+            out.append(found[-1].parent)
+    return out
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
     sub = parser.add_subparsers(dest='cmd', required=True)
@@ -570,6 +673,10 @@ def main() -> None:
     check = sub.add_parser('check', help='照現在的規則重新核對錄好的')
     check.add_argument('runs', nargs='*', help='紀錄的資料夾（預設最新的一次）')
     check.set_defaults(func=cmd_check)
+    replay_ = sub.add_parser('watch', help='推來的事件監看照錄好的重播')
+    replay_.add_argument('runs', nargs='*', help='紀錄的資料夾（預設每一個劇本最新的一次）')
+    replay_.add_argument('--on-at', type=float, help='開關第幾秒才打開（預設一開始就開著）')
+    replay_.set_defaults(func=cmd_watch)
     args = parser.parse_args()
     args.func(args)
 

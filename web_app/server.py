@@ -187,8 +187,13 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             self._send_json({"rows": rows, "head": hostcheck.summary(rows), "at": time.strftime("%H:%M:%S")})
             return
         if self.path == "/api/pushed":
-            # 「推來的事件」那一頁（web_app/pushed.py）：每一次重新讀 Excel，寫錯的那幾列一起回；只能看
-            self._send_json({"domains": pushed.view(), "at": time.strftime("%H:%M:%S")})
+            # 「推來的事件」那一頁（web_app/pushed.py）：每一次重新讀 Excel，寫錯的那幾列一起回；背景監看現在的件與今天的次數一起回；只能看
+            live = {w["domain"]: w for w in track.service().pushed_state()["watches"]}
+            self._send_json({"domains": pushed.view(live=live), "at": time.strftime("%H:%M:%S")})
+            return
+        if self.path == "/api/pushed/state":
+            # 推來的事件：網頁每 2 秒讀一次（背景監看的每一件、開關、要說一次的；不進對話的 lock）
+            self._send_json(track.service().pushed_state())
             return
         if self.path == "/api/texts":
             # 「原始文本」那一頁（web_app/texts.py）：程式讀的每一份內容的清單，照模組分；只能看

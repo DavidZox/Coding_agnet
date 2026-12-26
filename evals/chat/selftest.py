@@ -589,7 +589,8 @@ def main():
 
         def t_pushed_page():
             # 「推來的事件」那一頁（web_app/pushed.py；使用者第八十三次之三）：專案的那一張讀得到、程式讀的欄標出來、還沒選的列出來；改了 Excel 再讀一次就是新的
-            # （寫錯的那一列標出來）；只有 GET；「原始文本」照格子列出 Excel 的字；這台有 Chrome 時從網頁點：搜尋、類別、只看要問 AI 的、重新讀取
+            # （寫錯的那一列標出來）；只有 GET；「原始文本」照格子列出 Excel 的字；這台有 Chrome 時從網頁點：搜尋、類別、只看要問 AI 的、重新讀取；
+            # 背景監看（第八十八次）：/api/pushed 每個領域帶著它的監看（現在的與今天結束的、今天的次數；開關出廠是關），網頁左側「背景」有開關、這一頁有那一段
             import threading
             import urllib.error
             import urllib.request
@@ -604,7 +605,9 @@ def main():
             [d] = pushed.view()
             want = [r for r in sheet[1:] if any(c.strip() for c in r)]
             assert (d["domain"], d["file"], len(d["rows"]), d["problems"]) == ("rmf_dispatch", rel, len(want), []), (d["file"], len(d["rows"]), d["problems"][:3])
-            assert [d["head"][i] for i in d["used"]] == ["啟用", "類別", "事件代碼", "條件", "白話：發生了什麼", "預設問題（最重要的一個）"], d["used"]
+            assert [d["head"][i] for i in d["used"]] == ["啟用", "類別", "事件代碼", "條件", "白話：發生了什麼", "預設問題（最重要的一個）",
+                                                          "壓住（同一段時間把這幾種併到這一件底下）", "要人處理（調度系統自己的清單）"], d["used"]
+            assert d["live"] is None and all(r["key"] for r in d["rows"]), "沒給監看的是 None；每一列有記次數的鍵"
             on = sum(r["on"] for r in d["rows"])
             assert 0 < on < len(d["rows"]) and d["unselected"] and not {u["code"] for u in d["unselected"]} & {r["cells"][d["head"].index("事件代碼")] for r in d["rows"]}
             whole = texts.read(rel)
@@ -624,7 +627,9 @@ def main():
             shutil.copyfile(path, backup)
             try:
                 status, got = code()
-                assert status == 200 and got["domains"] == pushed.view(), status
+                live = got["domains"][0]["live"]
+                assert status == 200 and [dict(x, live=None) for x in got["domains"]] == pushed.view(), status
+                assert (live["domain"], live["on"], live["today"], live["open"], live["incidents"], live["counts"]) == ("rmf_dispatch", False, 0, 0, [], {}), live
                 assert code(b"{}")[0] == 404, "只能看：沒有寫的路由"
                 from evals import browser
                 chrome = browser.chrome_path()
@@ -640,7 +645,39 @@ def main():
                     page.until(f"{rows}.length > 0", what="推來的事件那一張表")
                     seen = page.js(f"[document.getElementById('crumb').textContent, document.getElementById('page-chat').hidden, {shown}, "
                                    "document.querySelectorAll('#page-pushed .pushed-table.main th.used').length, document.querySelector('#page-pushed .page-note').textContent]")
-                    assert seen[:4] == ["推來的事件", True, len(want), 6] and "沒有寫錯" in seen[4], ("這一頁看得到：每一列、程式讀的六欄標粗", seen)
+                    assert seen[:4] == ["推來的事件", True, len(want), 8] and "沒有寫錯" in seen[4], ("這一頁看得到：每一列、程式讀的八欄標粗", seen)
+                    page.until("!pushedUi.first", what="背景監看的那一份讀過一次")
+                    side = page.js("[document.getElementById('pushed-switch').checked, document.querySelector('#page-pushed .pushed-live').textContent, "
+                                   "document.getElementById('pushed-count').textContent]")
+                    assert side[0] is False and "今天 0 件、開著 0 件；自動推播關著" in side[1] and "今天還沒有" in side[1] and side[2] == "今天 0 件・開著 0 件", side
+                    # 對話裡一件一則（renderPushed，伺服器每 2 秒回的那一份）：照通知的那一版畫、換版本換同一則、被擠到後面收成一行、「還有 N 件」一行、
+                    # 要說一次的只說一次、併進別的那一則寫明；同一次 JS 裡餵、看（背景每 2 秒讀的那一次不會插進來）
+                    feed = """(d => { renderPushed(d); const es = [...document.querySelectorAll('#chat-log .entry.push')];
+                        return [es.length, es.map(e => [e.querySelector('.tag').textContent, e.querySelector('.push-title').textContent, e.className,
+                                e.querySelector('.push-end').textContent, e.querySelector('.push-lines').textContent]),
+                                [...document.querySelectorAll('#chat-log .entry.system')].map(e => [e.querySelector('.tag')?.textContent || '', e.lastChild.textContent])
+                                    .filter(([t, x]) => (t + x).includes('推來的事件'))]; })"""
+                    told = {"id": "i1", "status": "open", "title": "c1 卡住", "lines": ["09:00:10 c1 卡住", "09:00:12 c1 走得慢（表上是否，附上）"], "asks": ["c1 卡在哪？"],
+                            "end": None, "count": 2, "level": "WARN", "first": "09:00:10", "things": ["車 c1"]}
+                    one = {"id": "i1", "status": "open", "chat": True, "version": 1, "told": told}
+                    two = {"id": "i2", "status": "open", "chat": False, "version": 1, "told": dict(told, id="i2", title="c2 斷線", first="09:00:20", things=["車 c2"])}
+                    state = lambda incs, more=0, lines=(), merged=(): {"auto": True, "watches": [{"domain": "d", "today": 2, "open": 2, "more": more, "problem": "",   # noqa: E731
+                                                                                                 "lines": list(lines), "merged": list(merged), "incidents": incs}]}
+                    hello = {"id": 99, "text": "自動推播打開了：關著的時候（09:00:00～09:00:09）沒有推來的"}
+                    n, es, said = page.js(f"({feed})({json.dumps(state([one, two], 1, [hello]), ensure_ascii=False)})")
+                    assert n == 1 and es[0][0] == "推來的事件 09:00:10 起（開著；合成 2 筆：車 c1）　程式整理的" and es[0][1] == "c1 卡住" \
+                        and "09:00:12 c1 走得慢" in es[0][4], ("在對話裡的才畫、照通知的那一版", es)
+                    assert said == [["推來的事件", hello["text"]], ["", "推來的事件還有 1 件開著（排在後面），看「推來的事件」那一頁。"]], said
+                    closed = dict(one, status="closed", version=2, told=dict(told, status="closed", end="10 分鐘沒有新的紀錄"))
+                    n, es, said = page.js(f"({feed})({json.dumps(state([closed, two], 0, [hello]), ensure_ascii=False)})")
+                    assert n == 1 and "over" in es[0][2] and es[0][3] == "收起來：10 分鐘沒有新的紀錄" and "收起來了" in es[0][0], ("換版本換同一則", es)
+                    assert said == [["推來的事件", hello["text"]]], ("要說一次的不重說；沒有排在後面的那一行拿掉", said)
+                    n, es, _ = page.js(f"({feed})({json.dumps(state([dict(two, chat=True), dict(one, id='i3', chat=True)]), ensure_ascii=False)})")
+                    n, es, _ = page.js(f"({feed})({json.dumps(state([dict(two, chat=False), dict(one, id='i3', chat=True)], 1), ensure_ascii=False)})")
+                    folded = next(e for e in es if e[1] == "c2 斷線")
+                    assert n == 3 and "folded" in folded[2] and folded[3] == "排在後面（有比較要緊的）：看「推來的事件」那一頁", ("被擠到後面收成一行", es)
+                    n, es, _ = page.js(f"({feed})({json.dumps(state([], 0, [], [{'id': 'i3', 'into': 'i2'}]), ensure_ascii=False)})")
+                    assert any(e[0].startswith("推來的事件 09:00:10") and "folded" in e[2] and "併進另一件" in e[3] for e in es), ("併進別的那一則寫明", es)
                     find = lambda q: page.js("(() => { const s = document.querySelector('#page-pushed input[type=search]'); "      # noqa: E731
                                              f"s.value = {json.dumps(q)}; s.dispatchEvent(new Event('input')); return 1; }})()")
                     find("REG_ROBOT_OFFLINE")
@@ -1902,7 +1939,7 @@ def main():
                           "其他的標「重新啟動才生效」；改回預設的拿掉；不合的說哪一項、可以填什麼、全部不存；檔案寫壞照實說、不蓋掉", t_settings),
                          ("「模型」「系統參數」兩頁：真的伺服器存了、重新啟動之後用新的值，改回預設再重新啟動就是預設；無頭的 Chrome 真的按；〈這台主機〉的路由照現在的對話模型查、回每一行與總結；啟用的領域：上面那一排寫開了哪些、按鈕照值亮、只剩一個再按不收、按「全部」存了馬上生效", t_settings_page),
                          ("「原始文本」那一頁：清單照資料夾自己列、照模組分（多一個領域不用改程式）、專案的內容每一份列一次；只給清單上的檔案（腳本、捷徑、../ 跳出去的不給）；沒有寫的路由；網頁讀到的跟檔案一字不差；無頭的 Chrome 點一份看全文", t_texts_page),
-                         ("「推來的事件」那一頁：專案的 Excel 每一列、程式讀的欄、還沒選的；改了 Excel 再讀一次就是新的、寫錯的標出來；只有 GET；原始文本照格子列出 Excel；無頭的 Chrome 搜尋、類別、只看要問 AI 的、重新讀取", t_pushed_page),
+                         ("「推來的事件」那一頁：專案的 Excel 每一列、程式讀的欄、還沒選的；改了 Excel 再讀一次就是新的、寫錯的標出來；只有 GET；原始文本照格子列出 Excel；無頭的 Chrome 搜尋、類別、只看要問 AI 的、重新讀取；背景監看（第八十八次）：每個領域帶著現在的與今天的、開關出廠關著；對話裡一件一則照通知的那一版、換版本換同一則、擠到後面收成一行、「還有 N 件」、要說一次的只說一次、併進別的寫明", t_pushed_page),
                          ("說要去做卻沒有動作（「我會先查…」）：提醒一次（角色是系統）；問使用者的、做過的事不提醒", t_promise),
                          ("腳本 → 技能的對照：規格裡 EXECUTE 指令位置的腳本都對回那個技能（只提到的不算）", t_script_skill_map),
                          ("收據：寫收據的腳本執行完讀得到、軌跡記摘要、存檔旁邊存一份、刪存檔時一起刪；規格裡給程式看的欄位不給模型", t_receipts),
