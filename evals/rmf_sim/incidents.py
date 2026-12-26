@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 import time
 from collections import Counter
@@ -31,12 +32,13 @@ from agent_core.retrieval import pushtable  # noqa: E402  推來的事件表：�
 
 SPEC_FILE = HERE / 'incidents.json'
 FOLDER = 'incidents'                                   # ~/cah_eval/rmf_sim/incidents/<時間>_<劇本>/
-FLEET_FILE, FLEET_IN = HERE / 'bad_fleet.py', '/tmp/cah_bad_fleet.py'   # 會出事的模擬車：複製進容器跑（不寫進調度系統的原始碼）
+FLEET_FILE = HERE / 'bad_fleet.py'                    # 會出事的模擬車：複製進這一次紀錄的 logs/，容器裡從那裡跑（紀錄留著用的那一份；不寫進調度系統的原始碼）
+FLEET_IN = f'{sim.LOGS}/bad_fleet.py'                # 容器裡看到的位置（logs/ 掛在容器的 sim.LOGS）
 DOMAIN_DIR = sim.SKILLS / 'rmf_dispatch'               # 推來的事件表（PUSHED.xlsx）在調度系統的領域資料夾
 COMBO_SHEET = '組合（測試的重點）'                       # 推來的事件表裡〈組合〉那一張：規則的 combo 要是它的一列
-STORM = [f'st{n:02d}' for n in range(1, 11)]            # 風暴的 10 台（名冊外的，跑之前在網頁加進名冊）
+STORM = [f'st{n:02d}' for n in range(1, 11)]            # 風暴的 10 台（開機前加進這一套的車隊清單，sim.fleet_list）
 BAD = ('warn', 'error')
-AFTER_SEC = 120                                        # 車斷線：恢復之後再看多久工作包有沒有結束（沒結束記觀察）
+AFTER_SEC = 120                                        # 車斷線、風暴：恢復之後再看多久工作包有沒有結束（沒結束記觀察，observe_end）
 
 
 def say(text: str) -> None:
@@ -259,7 +261,8 @@ class Run:
                   robots=[c['robot'] for c in cmds], do=cmds[0]['do'])
 
     def setup(self, extra: list[str]) -> None:
-        """名冊（robots.yaml 的，加上 extra）→ 網頁「自動調度」改這個劇本要的開關 → 模擬車開始回報、等每一台在線閒著 → 存一份網頁讀得到的（api/before）。"""
+        """名冊（robots.yaml 的；extra 是開機前多加進車隊清單的，sim.cmd_up 的 extra_robots）→ 網頁「自動調度」改這個劇本要的開關 → 模擬車開始回報、
+        等每一台在線閒著 → 存一份網頁讀得到的（api/before）。"""
         src = sim.ROOT / 'src' / self.state['src']
         scenario, map_file = sim.deploy_map((src / 'src' / sim.DEPLOY / 'scripts' / 'rmf_deploy.sh').read_text(encoding='utf-8'))
         self.robots = sim.roster_ids((src / 'src' / 'fih_rmf_maps' / 'maps' / scenario / 'robots.yaml').read_text(encoding='utf-8'))[:2] + extra
@@ -269,19 +272,15 @@ class Run:
         admin = sim.login('admin01', 'admin')
         status, payload, _ = sim.http('POST', '/api/roster/from_robots_yaml', cookie=admin)
         self.note('名冊從 robots.yaml 帶入（admin01）', status=status)
-        for rid in extra:
-            status, payload, _ = sim.http('PUT', f'/api/roster/robots/{rid}', {'enabled': True}, cookie=admin)
-            if status != 200:
-                sim.fail(f'名冊加 {rid} 失敗：HTTP {status} {str(payload)[:200]}')
-        if extra:
-            self.note('名冊加車（admin01）', robots=extra)
+        if status != 200:
+            sim.fail(f'名冊帶入失敗：HTTP {status} {str(payload)[:200]}')
         if self.sc['auto_dispatch']:
             status, payload, _ = sim.http('PUT', '/api/auto_dispatch', {'values': self.sc['auto_dispatch']}, cookie=admin)
             self.note('網頁「自動調度」改開關（admin01）', values=self.sc['auto_dispatch'], status=status)
             if status != 200:
                 sim.fail(f'改自動調度失敗：HTTP {status} {str(payload)[:300]}')
             time.sleep(6)                               # 各部分最慢約 5 秒讀到新的值
-        sim.sh(['docker', 'cp', str(FLEET_FILE), f'{sim.SIM}:{FLEET_IN}'])
+        shutil.copy2(FLEET_FILE, self.dir / 'logs' / FLEET_FILE.name)   # 不用 docker cp：開機前多掛了車隊清單時 docker cp 會失敗（唯讀的掛載）
         cars = ','.join(f'{rid}:{at}' for rid, at in zip(self.robots, self.starts))
         logs = sim.LOGS
         fleet = (f'source /opt/ros/jazzy/setup.bash && source {sim.BUILD}/install/setup.bash && exec python3 {FLEET_IN} '
@@ -323,7 +322,13 @@ def s_offline(run: Run) -> None:
     run.feed.wait(f'{a} 從狀態表除名', 'DST_ROBOT_EVICTED', 150, since=got['id'], robot=a)
     time.sleep(10)
     run.tell({'robot': a, 'do': 'unmute'})
-    end = time.monotonic() + AFTER_SEC              # 調度系統等完成回報、不會逾時往下走：沒結束是觀察，不算劇本錯
+    observe_end(run, pkg)
+
+
+def observe_end(run: Run, pkg: str) -> None:
+    """恢復之後再看 AFTER_SEC 秒工作包有沒有結束：調度系統等完成回報（待辦 #180）、要人處理的（例：前方受阻的停車告警）都不會逾時往下走，
+    沒結束記觀察，不算劇本錯（要看到的是 core 那幾筆）。"""
+    end = time.monotonic() + AFTER_SEC
     while not (code := sim.package_end(pkg, 0)) and time.monotonic() < end:
         time.sleep(2)
     run.note('工作包結束' if code else f'恢復之後 {AFTER_SEC} 秒工作包還沒結束（觀察）', code=code)
@@ -398,7 +403,7 @@ def s_storm(run: Run) -> None:
     run.tell(*({'robot': rid, 'do': 'unmute'} for rid in STORM))
     for rid in STORM:
         run.feed.wait(f'{rid} 回來', 'REG_ROBOT_STATUS', 60, since=first['id'], robot=rid, prev='OFFLINE')
-    run.note('工作包結束', code=sim.wait('工作包結束', lambda: sim.package_end(run.who['package'], 0), 300, every=2))
+    observe_end(run, run.who['package'])
 
 
 SCENARIOS = {'offline': (s_offline, []), 'fault': (s_fault, []), 'step_skip': (s_step_skip, []),
@@ -478,7 +483,7 @@ def cmd_run(args) -> None:
     failed = []
     for name in names:
         say(f'== {name}')
-        state = sim.cmd_up(args, folder=FOLDER, suffix='_' + name)
+        state = sim.cmd_up(args, folder=FOLDER, suffix='_' + name, extra_robots=tuple(SCENARIOS[name][1]))
         run, error = Run(state, name), ''
         try:
             run.setup(SCENARIOS[name][1])

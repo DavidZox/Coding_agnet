@@ -3004,6 +3004,79 @@ def main():
             got = flowcards.walk(plain, rows, "o1", maps)
             assert (got["name"], got["plan"], got["at"], got["rounds"], got["ended"]["say"], got["records"]) == ("o1", None, "發", [], "發", 6), \
                 ("沒有重複的卡：只跟著對象，名字沒寫用對象的值、沒寫計畫是 None", got)
+            # 同一輪重來（待辦 #178）：新的貨品第一次出現時，架位跟還沒裝完、也沒結束的那一輪一樣＝同一輪重來（退回、記一次；它之後的紀錄、先出現在出事的紀錄的
+            # 也算那一輪）；那一輪裝完了、或卡沒寫「一輪」的不併（調度系統換車重做、自動重試、重送都用新的工作項再派同一站）
+            redo = [rec(1, "Y_IN", order="o1", sku="第一單", bins="b7、b9"), rec(2, "Y_PICK", order="o1", sku="s1", bin="b7"),
+                    rec(3, "Y_JAM", "warn", sku="s1x"),                         # 重來的貨品先出現在出事的紀錄
+                    rec(4, "Y_PICK", order="o1", sku="s1x", bin="b7"),          # 同一架位、上一輪還沒裝完：同一輪重來
+                    rec(5, "Y_PACK", sku="s1x", bin="b7"),
+                    rec(6, "Y_PICK", order="o1", sku="s2", bin="b9"), rec(7, "Y_PACK", sku="s2", bin="b9"),
+                    rec(8, "Y_PICK", order="o1", sku="s3", bin="b9")]           # 同一架位、可是上一輪裝完了：新的一輪（計畫可以走同一架位兩次）
+            t = [r["ts"] for r in redo]
+            got = flowcards.walk(card, redo, "o1", maps)
+            assert [(r["key"], r["at"], r["again"], r["values"], r["steps"]) for r in got["rounds"]] == [
+                ("s1", "裝箱", 1, {"架位": "b7"}, {"揀貨": [t[1], t[3]], "裝箱": [t[4]]}), ("s2", "裝箱", 0, {"架位": "b9"}, {"揀貨": [t[5]], "裝箱": [t[6]]}),
+                ("s3", "揀貨", 0, {"架位": "b9"}, {"揀貨": [t[7]]})] and [x["round"] for x in got["trouble"]] == ["s1"], got
+            bare = flowcards.parse(fc_card.replace("- 一輪：架位\n- 一輪的意思：這張訂單要去的架位，不是車現在的位置\n", ""), "f.md")[0][0]
+            assert [r["key"] for r in flowcards.walk(bare, redo, "o1", maps)["rounds"]] == ["s1", "s1x", "s2", "s3"], "卡沒寫一輪：不知道是不是同一個地方，不併"
+            # 一輪的結束（待辦 #178）：卡寫 代碼 說法、或 代碼 欄位=值 說法；帶著貨品的結束那一輪、只帶訂單的結束現在這一輪（最後開始的），值不合的不算；結束的那一輪
+            # 之後的步驟不算、新的貨品不再併進去；已經裝完的那一輪不改；那一筆是 WARN 照樣記成出事；卡沒寫的不認；寫錯的指出來
+            ends = fc_card.replace("- 結束：Y_DROP 取消\n", "- 開始：揀貨\n- 結束：Y_DROP 取消\n- 一輪的結束：Y_SKIP 略過、Y_DEC result=skip 跳過\n")
+            skip_card, bad = flowcards.parse(ends, "f.md")
+            assert bad == [] and skip_card[0]["round_ends"] == [{"code": "Y_SKIP", "field": None, "value": None, "say": "略過"},
+                                                              {"code": "Y_DEC", "field": "result", "value": "skip", "say": "跳過"}], (skip_card, bad)
+            skip_card = skip_card[0]
+            gone = [rec(1, "Y_IN", order="o1", sku="第一單", bins="b7、b9、b5"), rec(2, "Y_PICK", order="o1", sku="s1", bin="b7"),
+                    rec(3, "Y_SKIP", "warn", sku="s1", why="缺貨"),               # 帶著貨品：結束那一輪
+                    rec(4, "Y_PACK", sku="s1", bin="b7"),                       # 結束了的那一輪：之後的步驟不算
+                    rec(5, "Y_PICK", order="o1", sku="s1x", bin="b7"),          # 同一架位，可是上一輪結束了：新的一輪
+                    rec(6, "Y_DEC", order="o1", result="retry"),                # 欄位的值不合：不算
+                    rec(7, "Y_DEC", order="o1", result="skip"),                 # 只帶訂單：結束現在這一輪
+                    rec(8, "Y_PICK", order="o1", sku="s2", bin="b9"), rec(9, "Y_PACK", sku="s2", bin="b9"),
+                    rec(10, "Y_SKIP", sku="s2")]                                 # 已經裝完的那一輪：不改
+            t = [r["ts"] for r in gone]
+            got = flowcards.walk(skip_card, gone, "o1", maps)
+            assert [(r["key"], r["at"], r["steps"], r.get("ended")) for r in got["rounds"]] == [
+                ("s1", "揀貨", {"揀貨": [t[1]]}, {"code": "Y_SKIP", "say": "略過", "ts": t[2], "fields": {"sku": "s1", "why": "缺貨"}}),
+                ("s1x", "揀貨", {"揀貨": [t[4]]}, {"code": "Y_DEC", "say": "跳過", "ts": t[6], "fields": {"order": "o1", "result": "skip"}}),
+                ("s2", "裝箱", {"揀貨": [t[7]], "裝箱": [t[8]]}, None)] and [x["code"] for x in got["trouble"]] == ["Y_SKIP"], got
+            assert "ended" not in flowcards.walk(card, gone, "o1", maps)["rounds"][0], "卡沒寫一輪的結束：不認"
+            got, bad = flowcards.parse(fc_card.replace("- 結束：Y_DROP 取消\n", "- 結束：Y_DROP 取消\n- 一輪的結束：Y_SKIP、Y_PICK 略過、Y_DROP 略過、Y_DEC result=skip、y_skip 略過\n"), "f.md")
+            assert got == [] and [b.split("（")[0] for b in bad] == [f"f.md〈訂單〉：一輪的結束「{x}」看不懂、是一步或是整個的結束" for x in (
+                "Y_SKIP", "Y_PICK 略過", "Y_DROP 略過", "Y_DEC result=skip", "y_skip 略過")], ("沒有說法、是一步、是整個的結束、只有條件、代碼不對", bad)
+            nobody = ("## 收發\n- 是什麼：收到再發出\n- 對象：訂單\n- 一輪的結束：Y_SKIP 略過\n\n| 步驟 | 等哪一筆 | 重複 | 意思 |\n|---|---|---|---|\n"
+                      "| 收 | Y_IN | | 收到了 |\n| 發 | Y_OUT | | 發出了 |\n")
+            assert [b.split("（")[0] for b in flowcards.parse(nobody, "p.md")[1]] == ["p.md〈收發〉：寫了「- 一輪的結束：」就要有「- 重複：」"], flowcards.parse(nobody, "p.md")
+            # 進度的字（walker）：結束的那一輪寫卡的說法（「第 1 架位 b7：略過」），不算做完；之後在等下一步、從結束的那一筆算等了多久、不說要去那一架位；
+            # 開始了沒、做完了沒、完成的通知也照寫；字的意思不解釋它走過的步驟
+            from agent_core.retrieval import walker
+
+            class Seen:
+                """即時狀態：認得推車 c3、排程說 30 秒後到（點沒有名字）。"""
+                def knows(self, v):
+                    return v == "c3"
+
+                def point(self, _):
+                    return None
+
+                def eta(self, robot, point, now):
+                    return 30.0
+            cmaps = [("f.md", datamap.parse(wms_world.CART_MAP, "f.md")[0])]
+            carted = [dict(r, fields={**r["fields"], "cart": "c3"}) if r["code"] == "Y_PICK" else r for r in gone]
+            half = flowcards.walk(skip_card, carted[:3], "o1", cmaps)
+            now = walker._sec(t[2]) + 4
+            assert walker.line(skip_card, half, now) == "「第一單」（3 架位，做完 0 架位）：在等下一步的紀錄（已等 4 秒）。走過的：收單 ✓ → 第 1 架位 b7：略過", \
+                walker.line(skip_card, half, now)
+            assert (walker.started(skip_card, half, Seen(), now), walker.meaning(skip_card, half), walker.left(skip_card, half, now, Seen())) == (
+                "開始了沒：開始了，做完 0 架位。", "", f"{walker.LEFT}：{walker.NO_ETA}。"), half
+            full = flowcards.walk(skip_card, carted + [rec(11, "Y_OUT", order="o1")], "o1", cmaps)
+            out = rec(11, "")["ts"]
+            assert walker.line(skip_card, full, now) == "「第一單」（3 架位）：收單 ✓ → 第 1 架位 b7：略過 → 第 2 架位 b7：跳過 → 第 3 架位 b9 ✓ 花了 1 秒 → 出貨 ✓", \
+                walker.line(skip_card, full, now)
+            assert walker.finished(skip_card, full, Seen()) == f"做完了沒：做完了（{walker._clock(out)}），第 1 架位 b7 略過，第 2 架位 b7 跳過，做的車是 c3。", \
+                walker.finished(skip_card, full, Seen())
+            assert [n["text"] for n in walker._notices(skip_card, full, now, None, {}) if n["kind"] == walker.DONE] == [
+                f"「第一單」出貨 ✓ {walker._clock(out)}，收單後 10 秒（第 1 架位 略過、第 2 架位 跳過、第 3 架位 1 秒）"], walker._notices(skip_card, full, now, None, {})
 
         def t_eventdb():
             # 讀服務的事件資料庫（agent_core/retrieval/eventdb.py；框架討論紀錄第 5 節〈st3r〉規則 4、5）：技能書的讀法檔讀得懂；假的第二個系統（倉庫的日誌：
@@ -5441,7 +5514,8 @@ def main():
                          ("流程卡（假的第二個系統）：跟著對象、一樣東西一輪；後面的步驟往前走、到過的又出現退回並記一次、沒到過的晚到只補時間；"
                           "不是步驟的 WARN 記成出事（帶著等級）；名字那一格不算；別的對象不算；走到最後一步或結束的紀錄就停（帶著那一筆的欄位）；"
                           "計畫照卡寫的那一格（字、清單、空的）；寫錯指出哪一節哪一步（名字、計畫看不懂、一輪沒有重複）；"
-                          "對象、重複、一輪在地圖沒有欄位連到它時指出", t_flowcards),
+                          "對象、重複、一輪在地圖沒有欄位連到它時指出；同一個地方新的一個（還沒走完的那一輪）算同一輪重來；卡寫的一輪的結束（例：略過）"
+                          "結束那一輪、進度寫那個說法、不算做完（待辦 #178）", t_flowcards),
                          ("讀服務的事件資料庫（假的第二個系統）：照讀法組查詢（名稱加引號、值當參數、每次都帶時間範圍與筆數上限），讀到的換成標準的七欄；"
                           "讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；編號不大於某一號的最後一筆（照主鍵找一筆、不帶時間範圍）；某幾種代碼往前看的範圍裡全部（新的在前、讀滿了接著往前讀，沒有代碼不查）；照時間再照編號排；"
                           "連線設定檔的名稱可以用環境變數換；寫錯的讀法指出哪裡；技能書的讀法檔讀得懂", t_eventdb),

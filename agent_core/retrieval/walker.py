@@ -185,10 +185,10 @@ class Walker:
 
 def _view(flow, w):
     """走出來的結果裡進度用到的（內容變了才寫新的一則；量的時候照它找每一步第一次出現）：名字、計畫、不重複的步驟 {步驟: [幾點到]}、
-    每一輪 {key, label（一輪叫的那個值）, at, again, steps}、結束的代碼。"""
+    每一輪 {key, label（一輪叫的那個值）, at, again, steps, ended（照卡結束的那一輪才有：卡寫的說法）}、結束的代碼。"""
     return {"name": w["name"], "plan": w["plan"], "steps": w["steps"], "ended": (w["ended"] or {}).get("code"),
             "rounds": [{"key": r["key"], "label": r["values"].get(flow["round"]) if flow["round"] else None, "at": r["at"],
-                        "again": r["again"], "steps": r["steps"]} for r in w["rounds"]]}
+                        "again": r["again"], "steps": r["steps"], **({"ended": r["ended"]["say"]} if r.get("ended") else {})} for r in w["rounds"]]}
 
 
 def _robots(flow, w, memory):
@@ -240,13 +240,19 @@ def _round_span(r):
     return _sec(r["since"]) - min(_sec(t) for ts in r["steps"].values() for t in ts)
 
 
+def _since(w):
+    """在等的從幾點算：現在這一步到的時間；最後一輪照卡結束（例：略過）的從結束的那一筆算。"""
+    last = w["rounds"][-1] if w["rounds"] else None
+    return last["ended"]["ts"] if last and last.get("ended") else w["since"]
+
+
 def _waiting(flow, w):
-    """等的那一步：這一輪還沒走完是這一輪的下一步；還沒有一輪時是卡上的下一步；走完一輪之後寫 NEXT（再一輪還是最後一步，紀錄來了才知道）。"""
+    """等的那一步：這一輪還沒走完是這一輪的下一步；還沒有一輪時是卡上的下一步；走完或照卡結束（例：略過）一輪之後寫 NEXT（再一輪還是最後一步，紀錄來了才知道）。"""
     say = [st["say"] for st in flow["steps"]]
     reps = [st["say"] for st in flow["steps"] if st["repeat"]]
     if w["rounds"]:
-        last = w["rounds"][-1]["at"]
-        return NEXT if last == reps[-1] else reps[reps.index(last) + 1]
+        last = w["rounds"][-1]
+        return NEXT if last["at"] == reps[-1] or last.get("ended") else reps[reps.index(last["at"]) + 1]
     if w["at"] is None:
         return say[0]
     k = say.index(w["at"]) + 1
@@ -255,7 +261,7 @@ def _waiting(flow, w):
 
 def line(flow, w, now, memory=None):
     """那一則進度（規劃書 14.2）。還沒做完的先說現在：「名字」（共幾輪，做完幾輪）：正在走的那一輪還沒<下一步>（已等幾秒）｜車在哪。走過的：每一步 ✓、走完的一輪收成
-    一格（花了多久）、這一輪走過的每一步。走完、結束的照順序寫到最後一步（結束的那幾種寫 ✗）。
+    一格（花了多久）、照卡結束的一輪寫卡的說法（「第 1 站 8：略過」，不算做完）、這一輪走過的每一步。走完、結束的照順序寫到最後一步（結束的那幾種寫 ✗）。
     先說現在：以前整行照順序寫，「第 1 站 …：交給派工 ✓ → 還沒配到車」AI 會接成第 1 站做完了、到了（待辦 #122；五種寫法的比較在框架討論紀錄〈再確認〉）。"""
     say = [st["say"] for st in flow["steps"]]
     reps = [st["say"] for st in flow["steps"] if st["repeat"]]
@@ -264,7 +270,9 @@ def line(flow, w, now, memory=None):
     parts, done, going = [f"{s} {OK}" for s in say[:lo] if s in w["steps"]], 0, ""
     for k, r in enumerate(w["rounds"], 1):
         name = _round_name(flow, k, r, memory)
-        if r["at"] == reps[-1]:
+        if r.get("ended"):
+            parts.append(f"{name}：{r['ended']['say']}")
+        elif r["at"] == reps[-1]:
             done += 1
             parts.append(f"{name} {OK} 花了 {_span(_round_span(r))}")          # 只寫「✓ 37 秒」，AI 會說成在那一站停留了 37 秒（待辦 #125）
         else:
@@ -276,7 +284,7 @@ def line(flow, w, now, memory=None):
     if ended:
         parts += [f"{ended['say']} {BAD}"] if ended["code"] in flow["ends"] else []
         return f"「{w['name']}」" + (f"（{plan} {word}）" if plan else "") + "：" + " → ".join(parts) + at
-    waited = _waited(now - _sec(w["since"])) if w["since"] else "還沒有紀錄"
+    waited = _waited(now - _sec(_since(w))) if w["since"] else "還沒有紀錄"
     step = _waiting(flow, w)
     return (f"「{w['name']}」" + (f"（{plan} {word}，做完 {done} {word}）" if plan else "") + "：" + _joined(going, step if step == NEXT else NOT_YET + step)
             + f"（{waited}）{at}" + (f"{PAST}{' → '.join(parts)}" if parts else ""))
@@ -299,7 +307,7 @@ def left(flow, w, now, memory=None):
     if w["ended"]:
         return ""
     k = len(w["rounds"])
-    point = _label(flow, w, k) if k and flow["round"] else None
+    point = _label(flow, w, k) if k and flow["round"] and not w["rounds"][-1].get("ended") else None      # 略過的那一站不算要去的
     said = next((x for x in (arrival(memory, r, point, now) for r in _robots(flow, w, memory)) if x), "") if memory is not None else ""
     return f"{LEFT}：" + (f"{said}；整個{flow['object']}做完的時間系統沒有預計。" if said else f"{NO_ETA}。")
 
@@ -319,11 +327,12 @@ def started(flow, w, memory, now):
     word, reps = flow["round"] or "輪", [st["say"] for st in flow["steps"] if st["repeat"]]
     begun = [reps.index(r["at"]) >= reps.index(flow["start"]) for r in w["rounds"]]         # 看現在在哪一步：退回去重新找車的那一輪不算
     ago = f"開始了沒：開始了，做完 {sum(r['at'] == reps[-1] for r in w['rounds'])} {word}"
-    none = f"還沒有車在做（{NOT_YET}{_waiting(flow, w)}" + (f"，{_waited(now - _sec(w['since']))}" if w["since"] else "") + "）。"
+    wait = _waiting(flow, w)
+    none = f"還沒有車在做（{wait if wait == NEXT else NOT_YET + wait}" + (f"，{_waited(now - _sec(_since(w)))}" if w["since"] else "") + "）。"
     if not any(begun):
         return f"開始了沒：還沒開始，{none}"
     last = w["rounds"][-1]
-    if last["at"] == reps[-1]:                  # 走完一輪、下一筆還沒到：還有沒有下一輪不猜
+    if last["at"] == reps[-1] or last.get("ended"):      # 走完（或照卡結束）一輪、下一筆還沒到：還有沒有下一輪不猜
         return ago + "。"
     if not begun[-1]:
         return f"{ago}；第 {len(begun)} {word}{none}"
@@ -336,7 +345,8 @@ def finished(flow, w, memory):
     if not end:
         return ""
     said = "做完了" if end["code"] in flow["steps"][-1]["codes"] else f"沒有做完，{end['say']}了"
-    return f"做完了沒：{said}（{_clock(end['ts'])}）{_did(flow, w['rounds'], memory)}。"
+    stops = "".join(f"，{_joined(_round_name(flow, k, r, memory), r['ended']['say'])}" for k, r in enumerate(w["rounds"], 1) if r.get("ended"))
+    return f"做完了沒：{said}（{_clock(end['ts'])}）{stops}{_did(flow, w['rounds'], memory)}。"
 
 
 def _did(flow, rounds, memory):
@@ -372,7 +382,8 @@ def words_now(flow, w):
     now = w["rounds"][-1] if w["rounds"] else None
     wait = _waiting(flow, w)
     words = {f"第 {len(w['rounds'])} {flow['round']}": flow["round_meaning"]} if now and flow["round"] and wait != NEXT else {}
-    words.update({s: said[s] for s in (now["at"] if now else w["at"], wait) if s in said})
+    past = (None if now.get("ended") else now["at"]) if now else w["at"]      # 照卡結束的那一輪（例：略過）進度不寫它走過的步驟
+    words.update({s: said[s] for s in (past, wait) if s in said})
     return words
 
 
@@ -406,7 +417,7 @@ def _notices(flow, w, now, memory, events):
     first = min(times, key=lambda st: _sec(st[1])) if times else (ended["say"], ended["ts"])
     took = f"，{first[0]}後 {_span(_sec(ended['ts']) - _sec(first[1]))}"
     if ended["code"] in flow["steps"][-1]["codes"]:
-        each = "、".join(f"第 {k} {word} {_span(_round_span(r))}" for k, r in enumerate(w["rounds"], 1))
+        each = "、".join(f"第 {k} {word} {r['ended']['say'] if r.get('ended') else _span(_round_span(r))}" for k, r in enumerate(w["rounds"], 1))
         out.append({"at": now, "id": DONE, "kind": DONE, "ts": ended["ts"],
                     "text": f"「{w['name']}」{ended['say']} {OK} {_clock(ended['ts'])}{took}" + (f"（{each}）" if each else "") + tail})
     else:

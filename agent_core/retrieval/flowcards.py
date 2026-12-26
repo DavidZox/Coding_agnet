@@ -10,6 +10,9 @@
 - 帶著對象的值的紀錄算它的；帶著「重複」那一節的值、這個值又是這個對象的（有一筆紀錄同時帶著兩個）也算；只帶別的（例：只寫車）不算。
 - 步驟照表的順序，「重複」那幾步每一個值走一輪：後面的步驟到了往前走；到過的步驟又出現＝退回那一步、記一次（例：授權逾時之後重新配車）；
   沒到過的前面的步驟晚到（不同程式幾乎同時記的）只補時間，不退回。
+- 同一輪重來：新的一個值第一次出現時，它的「一輪」的值（例：站）跟現在還沒走完、也還沒結束的那一輪一樣，算同一輪又從那一步走（退回、記一次），
+  不算新的一輪——不認任何代碼（例：同一站換車重做、自動重試、重送都用新的工作項編號；待辦 #178）。
+- 一輪的結束（卡上寫的，例：略過）：那一輪用卡寫的說法結束，之後它的步驟不算；紀錄帶著是哪一輪就是那一輪，沒帶的是現在這一輪。
 - 出事不寫在卡上：不是步驟、紀錄自己的等級是 WARN 或 ERROR 的，一筆一筆記下；太久也照系統自己記的（做太久、逾時的紀錄）。
 - 結束：走到表的最後一步，或出現「結束」寫的那幾種。
 什麼情況怎麼處理寫在手冊（playbook.py），不在這裡。
@@ -20,7 +23,7 @@ from . import datamap
 from ..common import knowledge
 from ..common.config import FLOWS_NAME
 
-LABELS = ("是什麼", "對象", "重複", "一輪", "一輪的意思", "名字", "計畫", "送的人", "開始", "結束", "整個的說法", "提醒", "依據")
+LABELS = ("是什麼", "對象", "重複", "一輪", "一輪的意思", "名字", "計畫", "送的人", "開始", "結束", "一輪的結束", "整個的說法", "提醒", "依據")
 NEEDED = ("是什麼", "對象")
 HEAD = ["步驟", "等哪一筆", "重複", "意思"]
 MARK = "✓"
@@ -28,6 +31,7 @@ TROUBLE = ("WARN", "ERROR")                                    # 紀錄自己的
 _CODE = re.compile(r"[A-Z][A-Z0-9_]+$")
 _NAME = re.compile(r"([A-Z][A-Z0-9_]+) 的 ([A-Za-z_]\w*)$")
 _END = re.compile(r"([A-Z][A-Z0-9_]+) (\S+)$")
+_ROUND_END = re.compile(r"([A-Z][A-Z0-9_]+)(?: ([A-Za-z_]\w*)=(\S+))? (\S+)$")   # 一輪的結束：代碼 [欄位=值] 說法
 
 
 def _check(flow, rows):
@@ -75,6 +79,15 @@ def _check(flow, rows):
             bad.append(f"結束「{part}」看不懂或是一步（寫 代碼 說法，好幾種用「、」隔開；不寫步驟的代碼）")
             continue
         ends[e.group(1)] = e.group(2)
+    round_ends = []
+    for part in [p.strip() for p in flow["lines"].get("一輪的結束", "").split("、") if p.strip()]:
+        e = _ROUND_END.match(part)
+        if not e or "=" in e.group(4) or e.group(1) in seen or e.group(1) in ends:
+            bad.append(f"一輪的結束「{part}」看不懂、是一步或是整個的結束（寫 代碼 說法，只有某個欄位是某個值才算的寫 代碼 欄位=值 說法，好幾種用「、」隔開）")
+            continue
+        round_ends.append({"code": e.group(1), "field": e.group(2), "value": e.group(3), "say": e.group(4)})
+    if round_ends and "重複" not in flow["lines"]:
+        bad.append("寫了「- 一輪的結束：」就要有「- 重複：」（一輪是重複的那幾步）")
     says = [st["say"] for st in steps]
     asked = [p.strip() for p in flow["lines"].get("提醒", "").split("、") if p.strip()]
     for part in asked:
@@ -89,13 +102,14 @@ def _check(flow, rows):
     flow.update(object=flow["lines"].get("對象"), repeat=flow["lines"].get("重複"), round=flow["lines"].get("一輪"), round_meaning=flow["lines"].get("一輪的意思"),
                 label=found["名字"].groups() if found["名字"] else None, plan=found["計畫"].groups() if found["計畫"] else None,
                 sender=found["送的人"].groups() if found["送的人"] else None,
-                start=start, ends=ends, steps=steps, remind=[s for s in says if s in asked], whole=whole)
+                start=start, ends=ends, round_ends=round_ends, steps=steps, remind=[s for s in says if s in asked], whole=whole)
     return bad
 
 
 def parse(text, path=""):
     """流程卡的原文 → ([{name, path, lines: {標籤: 內容}, object, repeat, round（一輪叫什麼：地圖的節名，沒寫是 None）, round_meaning（一輪的意思）,
-    label、plan、sender（送的人）: (代碼, 欄位) 或 None, start（哪一步到了算開始做；沒寫是 None）, ends: {代碼: 說法}, steps: [{say, codes, repeat, meaning}], remind（可以設提醒的步驟，照表的順序；沒寫是 []）,
+    label、plan、sender（送的人）: (代碼, 欄位) 或 None, start（哪一步到了算開始做；沒寫是 None）, ends: {代碼: 說法}, round_ends（一輪的結束）: [{code, field, value, say}]（沒有條件的 field、value 是 None）,
+    steps: [{say, codes, repeat, meaning}], remind（可以設提醒的步驟，照表的順序；沒寫是 []）,
     whole（人說「整個對象」的字；沒寫是 []）}],
     [寫錯的地方])；寫錯的那一節不收。"""
     _, found = knowledge.sections(text, LABELS)                  # 開頭、一件一節、步驟表、標籤寫錯的指出哪一節：通用的讀法
@@ -179,18 +193,22 @@ def walk(flow, rows, key, maps):
     """照流程卡（parse 的一節）把一串紀錄（[{ts, code, fields, level}]，照時間排好）走一遍，跟著 key（對象的值；maps：datamap.load 的地圖）→
     {flow, key, name（卡寫的名字，沒有是 key）, plan（卡寫的計畫：要走的值，沒有是 None）, sender（卡寫的送的人，紀錄裡沒有是空的）, at（現在在哪一步，還沒有是 None）, since（那一步幾點到）,
      steps: {不重複的步驟: [幾點到]},
-     rounds: [{key, at, since, steps: {步驟: [幾點到]}, again（退回幾次）, values: {地圖的節: 值}（這一輪的步驟紀錄連到的別的東西，例：車、站）}],
-     trouble: [{ts, code, level, round, fields}], ended: None 或 {code, say, ts, fields}, records（算這個對象的有幾筆）}。"""
+     rounds: [{key, at, since, steps: {步驟: [幾點到]}, again（退回幾次）, values: {地圖的節: 值}（這一輪的步驟紀錄連到的別的東西，例：車、站）,
+               ended（只有照卡寫的「一輪的結束」結束的那一輪有：{code, say, ts, fields}）}],
+     trouble: [{ts, code, level, round, fields}], ended: None 或 {code, say, ts, fields}, records（算這個對象的有幾筆）}。
+    同一輪重來的新的值（新的工作項）都算進第一次的那一輪：rounds 的 key、trouble 的 round 都是第一次的值。"""
     links, values = related(flow, maps)
     owned = {v for r in rows if key in values(r, flow["object"]) for v in values(r, flow["repeat"])} if flow["repeat"] else set()
     index = {c: k for k, st in enumerate(flow["steps"]) for c in st["codes"]}
-    top, rounds = _state(None), {}
+    last = max((k for k, st in enumerate(flow["steps"]) if st["repeat"]), default=None)   # 一輪的最後一步：到了算這一輪走完
+    top, rounds, alias = _state(None), {}, {}                     # alias：同一輪重來的新的值 → 第一次的值
     out = {"flow": flow["name"], "key": key, "name": key, "plan": None, "sender": "", "sent": None, "at": None, "since": None, "trouble": [], "ended": None, "records": 0}
     for r in rows:
         code, fields, ts = r.get("code"), r.get("fields") or {}, r.get("ts")
         rep = next((v for v in values(r, flow["repeat"]) if v in owned), None) if flow["repeat"] else None
         if key not in values(r, flow["object"]) and rep is None:
             continue
+        rep = alias.get(rep, rep)
         out["records"] += 1
         if flow["label"] and code == flow["label"][0] and fields.get(flow["label"][1]):
             out["name"] = str(fields[flow["label"][1]])
@@ -201,6 +219,11 @@ def walk(flow, rows, key, maps):
         if code in flow["ends"]:
             out["ended"] = {"code": code, "say": flow["ends"][code], "ts": ts, "fields": fields}
             break
+        stop = next((e for e in flow["round_ends"] if e["code"] == code and (e["field"] is None or str(fields.get(e["field"])) == e["value"])), None)
+        if stop:                                                  # 一輪的結束：帶著是哪一輪就是那一輪，沒帶的是現在這一輪（最後開始的）
+            target = rounds.get(rep) if rep is not None else next(reversed(rounds.values()), None)
+            if target is not None and not target.get("ended") and target["at"] != last:      # 走完的那一輪不改（同時按的略過）
+                target["ended"] = {"code": code, "say": stop["say"], "ts": ts, "fields": fields}
         k = index.get(code)
         if k is None:
             if str(r.get("level") or "").upper() in TROUBLE:
@@ -209,7 +232,15 @@ def walk(flow, rows, key, maps):
         step = flow["steps"][k]
         if step["repeat"] and rep is None:
             continue                                             # 一輪的步驟沒帶著是哪一輪：不知道算哪一輪
+        if step["repeat"] and rep not in rounds and rounds and flow["round"]:
+            cur = next(reversed(rounds.values()))                 # 新的值第一次出現：一輪的值跟還沒走完、沒結束的那一輪一樣＝同一輪重來
+            here = values(r, flow["round"])
+            if not cur.get("ended") and cur["at"] != last and here and cur["values"].get(flow["round"]) == here[0]:
+                alias[rep] = cur["key"]
+                rep = cur["key"]
         state = rounds.setdefault(rep, _state(rep)) if step["repeat"] else top
+        if state.get("ended"):
+            continue                                             # 這一輪已經照卡結束了（例：略過）：之後它的步驟不算
         if _reach(state, k, ts):
             out["at"], out["since"] = step["say"], ts
         if step["repeat"]:
@@ -219,6 +250,9 @@ def walk(flow, rows, key, maps):
             out["ended"] = {"code": code, "say": step["say"], "ts": ts, "fields": fields}
             break
     say = [st["say"] for st in flow["steps"]]
+    for t in out["trouble"]:
+        t["round"] = alias.get(t["round"], t["round"])           # 重來的值第一次出現在出事的紀錄（還沒走到步驟）也算第一次的那一輪
     return {**out, "steps": {say[k]: t for k, t in sorted(top["steps"].items())},
             "rounds": [{"key": s["key"], "at": say[s["at"]], "since": s["steps"][s["at"]][-1], "again": s["again"], "values": s["values"],
-                        "steps": {say[k]: t for k, t in sorted(s["steps"].items())}} for s in rounds.values()]}
+                        "steps": {say[k]: t for k, t in sorted(s["steps"].items())}, **({"ended": s["ended"]} if s.get("ended") else {})}
+                       for s in rounds.values()]}

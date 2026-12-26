@@ -52,6 +52,8 @@ def t_deploy_and_roster():
     assert 'MAP_SCENARIO' in stops_with_error(sim.deploy_map, 'MAP_FILENAME=a.geojson\n')
     yaml = '# 機隊清單\nrobots:\n  - id: amr_07\n  - id: "rwfv2-a003"\n  # - id: amr_99\n  - id: 9bad\n'
     assert sim.roster_ids(yaml) == ['amr_07', 'rwfv2-a003'], sim.roster_ids(yaml)
+    more = sim.fleet_list(['amr_07', 'rwfv2-a003', 'st01'])          # 出事的劇本開機前多加車的清單：照原本的寫法讀得回來
+    assert sim.roster_ids(more) == ['amr_07', 'rwfv2-a003', 'st01'] and more.count('robots:') == 1, more
 
 
 def lane(a, b, both: bool) -> dict:
@@ -1333,7 +1335,7 @@ def t_incidents():
 
 
 def main():
-    tests = [("讀部署腳本的地圖（各取第一個；改了寫法就停）、robots.yaml 的車（註解、數字開頭的不算）", t_deploy_and_roster),
+    tests = [("讀部署腳本的地圖（各取第一個；改了寫法就停）、robots.yaml 的車（註解、數字開頭的不算）、出事的劇本多加車的清單讀得回來", t_deploy_and_roster),
              ("挑出發點與兩站：路網跟模擬車一樣（單行道、另一頭不在圖上的不算），只挑走得到也走得回的，兩站先挑工作站、出發點先挑停車位，"
               "不到 3 個就停；平台格式的工作包（schema 2.0、每次新的 UUID、每站一步、只給模擬的車）；"
               "送出的回應照 {\"results\": [...]} 看有沒有收下",

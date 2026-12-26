@@ -251,6 +251,12 @@ def roster_ids(text: str) -> list[str]:
     return re.findall(r'^\s*-\s*id:\s*["\']?([A-Za-z][A-Za-z0-9_.:-]*)', text, flags=re.M)
 
 
+def fleet_list(robots: list[str]) -> str:
+    """車隊清單（robots.yaml 的寫法，一行一台）：出事的劇本要比部署的多幾台時，開機前掛在建置好的那一份上面（只在這一套模擬容器裡，
+    原始碼與建置的成品都不動；調度系統開機時才讀這份，網頁名冊加的車它不訂閱）。"""
+    return '# 評測的出事劇本：部署的車隊清單多加幾台（只在這一套模擬容器裡）\nrobots:\n' + ''.join(f'  - id: {r}\n' for r in robots)
+
+
 def site_graph(geojson: dict) -> tuple[dict[str, str], dict[str, set[str]]]:
     """拓譜圖 → (每個點的種類 object_type, 路網)。路網跟模擬車（fleet_sim 用的 sites.load_site）一樣：LineString 的 startid → endid，
     is_bidirectional 為真的兩個方向都算；端點不在圖上的路段不算。"""
@@ -410,8 +416,9 @@ def cmd_build(args) -> None:
     say(f'[PASS] 建置好了：{out}')
 
 
-def cmd_up(_args, folder: str = 'runs', suffix: str = '') -> dict:
-    """起一套：紀錄寫在 ROOT/folder/<時間><suffix>/（出事的劇本 incidents.py 用 folder='incidents'，不跟 S1 的混在一起）。"""
+def cmd_up(_args, folder: str = 'runs', suffix: str = '', extra_robots: tuple[str, ...] = ()) -> dict:
+    """起一套：紀錄寫在 ROOT/folder/<時間><suffix>/（出事的劇本 incidents.py 用 folder='incidents'，不跟 S1 的混在一起）。
+    extra_robots：部署的車隊清單之外多加的車（fleet_list，清單也存在紀錄的資料夾 robots.yaml）。"""
     if exists('container', SIM) or exists('container', PG):
         fail(f'已經有一套在跑（{SIM}、{PG}）：先 python3 evals/rmf_sim/sim.py down')
     key, name = src_key(), image_name()
@@ -432,8 +439,14 @@ def cmd_up(_args, folder: str = 'runs', suffix: str = '') -> dict:
            'PGPASSWORD': state['pg_password'], 'RMF_ENABLE_EVENT_RECORDER': 'true', 'RMF_MIGRATE_WITHOUT_BACKUP': 'true'}
     sim_env = private(ROOT / 'sim.env', ''.join(f'{k}={v}\n' for k, v in env.items()))
     script = f'source /opt/ros/jazzy/setup.bash && source {BUILD}/install/setup.bash && exec bash {WS}/src/{DEPLOY}/scripts/rmf_deploy.sh'
+    fleet = []
+    if extra_robots:
+        scenario, _ = deploy_map((src / 'src' / DEPLOY / 'scripts' / 'rmf_deploy.sh').read_text(encoding='utf-8'))
+        base = roster_ids((src / 'src' / 'fih_rmf_maps' / 'maps' / scenario / 'robots.yaml').read_text(encoding='utf-8'))
+        (run_dir / 'robots.yaml').write_text(fleet_list(base + list(extra_robots)), encoding='utf-8')
+        fleet = ['-v', f'{run_dir / "robots.yaml"}:{BUILD}/install/fih_rmf_maps/share/fih_rmf_maps/maps/{scenario}/robots.yaml:ro']
     sh(['docker', 'run', '-d', '--name', SIM, '--network', NETWORK, '-p', f'127.0.0.1:{WEB_PORT}:8020', *as_me(),
-        '--env-file', str(sim_env), '-v', f'{src}:{WS}:ro', '-v', f'{out}:{BUILD}:ro', '-v', f'{run_dir / "home"}:{HOME}',
+        '--env-file', str(sim_env), '-v', f'{src}:{WS}:ro', '-v', f'{out}:{BUILD}:ro', *fleet, '-v', f'{run_dir / "home"}:{HOME}',
         '-v', f'{run_dir / "logs"}:{LOGS}', '--entrypoint', 'bash', name, '-c', script])
     say(f'帶起調度系統（ROS_DOMAIN_ID {DOMAIN}；資料庫的 migration、event_recorder、RMF 的各部分，約 1～2 分鐘）')
     wait('網頁回應', lambda: http('GET', '/')[0] == 200, 240, every=2)
