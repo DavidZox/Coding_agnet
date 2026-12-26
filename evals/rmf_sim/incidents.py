@@ -3,7 +3,8 @@
 
 調度系統一個檔都不改：起、關、登入、送工作包都用 sim.py 的；車用 bad_fleet.py——沿用調度系統自己的模擬車（fleet_sim.py），只在外面包一層
 出事的方式，主機這邊照劇本把指令寫進紀錄資料夾的 logs/bad_fleet_cmd.jsonl。劇本、錄成功要看到的事件寫在 incidents.json（跑之前寫）；
-要改調度系統的開關時照現場的人一樣在網頁「自動調度」改（只改這一套模擬）。
+要改調度系統的開關時照現場的人一樣在網頁「自動調度」改（只改這一套模擬）：每一個劇本先照 incidents.json 的 _現場（扮演現場的設定，第八十七次），
+劇本自己的再蓋上去。多加的車只擺在真的會停車、不擋路的點（place）。
 
 用法：
   python3 evals/rmf_sim/incidents.py list                    每一個劇本出什麼事、對 Excel〈組合〉的哪一列
@@ -36,7 +37,9 @@ FLEET_FILE = HERE / 'bad_fleet.py'                    # 會出事的模擬車：
 FLEET_IN = f'{sim.LOGS}/bad_fleet.py'                # 容器裡看到的位置（logs/ 掛在容器的 sim.LOGS）
 DOMAIN_DIR = sim.SKILLS / 'rmf_dispatch'               # 推來的事件表（PUSHED.xlsx）在調度系統的領域資料夾
 COMBO_SHEET = '組合（測試的重點）'                       # 推來的事件表裡〈組合〉那一張：規則的 combo 要是它的一列
-STORM = [f'st{n:02d}' for n in range(1, 11)]            # 風暴的 10 台（開機前加進這一套的車隊清單，sim.fleet_list）
+STORM = [f'st{n:02d}' for n in range(1, 5)]             # 風暴的 4 台（開機前加進這一套的車隊清單，sim.fleet_list）：部署的地圖不擋路的停車點放得下這麼多（place）
+SITE_KEY = '_現場'                                     # incidents.json 裡扮演現場的設定：每一個劇本都先照它改「自動調度」
+PARK_KINDS = ('PARKING', 'TEMP_PARKING', 'CHARGING_STATION', 'WORKSTATION')   # 真的會停車的點（路口、路上的點、排隊位不停）；照這個順序先挑
 BAD = ('warn', 'error')
 AFTER_SEC = 120                                        # 車斷線、風暴：恢復之後再看多久工作包有沒有結束（沒結束記觀察，observe_end）
 
@@ -49,6 +52,16 @@ def say(text: str) -> None:
 
 def load_spec(path: Path = SPEC_FILE) -> dict:
     return {k: v for k, v in json.loads(path.read_text(encoding='utf-8')).items() if not k.startswith('_')}
+
+
+def site_switches(path: Path = SPEC_FILE) -> dict:
+    """扮演現場的「自動調度」開關（incidents.json 的 _現場）：每一個劇本都一樣。"""
+    return (json.loads(path.read_text(encoding='utf-8')).get(SITE_KEY) or {}).get('auto_dispatch') or {}
+
+
+def switches(site: dict, sc: dict) -> dict:
+    """這個劇本跑之前在網頁「自動調度」改的：現場的設定，劇本自己的（只為了讓那一種事發生）蓋上去。"""
+    return {**site, **sc['auto_dispatch']}
 
 
 def combos(folder: Path = DOMAIN_DIR) -> list[str]:
@@ -203,14 +216,43 @@ def report(rows: list[dict], log_rows: list[dict], sc: dict, who: dict, table: d
             'dictionary': dic, 'problems': problems}
 
 
-def place(stations: list[str], kinds: dict, adj: dict, n: int) -> tuple[list[str], list[str]]:
-    """n 台車的出發點與兩站：出發點的第一個與兩站照 sim.pick（跟 S1 同一套）；其他的從走得到也走得回的點裡挑，停車位優先、照編號、不重複、不是那兩站。"""
+def traffic_zones(geojson: dict) -> list[tuple[int, set[str]]]:
+    """拓譜圖的交通管制區 → [(容量, 區裡的點)]（Polygon、object_type 是 TRAFFIC_ZONE；容量沒寫的當 1）。"""
+    return [(int(f['properties'].get('capacity') or 1), {str(x) for x in f['properties'].get('node_list') or []})
+            for f in geojson.get('features') or [] if f['properties'].get('object_type') == 'TRAFFIC_ZONE']
+
+
+def place(stations: list[str], kinds: dict, adj: dict, n: int, zones: list[tuple[int, set[str]]]) -> tuple[list[str], list[str]]:
+    """n 台車的出發點與兩站：出發點的第一個與兩站照 sim.pick（跟 S1 同一套）；其他的只擺在真的會停車、不擋路的點（第八十七次：以前照編號往下排，
+    車擺到路口、擠進交通管制區，記下的「超過容量」「閒車擋路」是擺出來的）——走得到也走得回、種類是 PARK_KINDS、路網的盡頭（只連一個點：
+    不在別台要走的路上）、不是那兩站；照種類（停車位先）再照編號挑；交通管制區裡的車不超過容量，有那兩站的那一區留一個位置給做工作包的車。
+    放不下就停，不擠到路口或路上。"""
     start, stops = sim.pick(stations, kinds, adj)
-    rest = sorted((s for s in sim.round_trip(adj) if s not in stops and s != start),
-                  key=lambda s: (kinds.get(s) not in ('PARKING', 'TEMP_PARKING'), not s.isdigit(), int(s) if s.isdigit() else 0, s))
-    starts = [start] + rest[:n - 1]
+    near = {}
+    for a, nbrs in adj.items():
+        for b in nbrs:
+            near.setdefault(a, set()).add(b)
+            near.setdefault(b, set()).add(a)
+    room = [[cap - (1 if nodes & set(stops) else 0), nodes] for cap, nodes in zones]
+
+    def take(spot: str) -> bool:
+        mine = [z for z in room if spot in z[1]]
+        if any(z[0] <= 0 for z in mine):
+            return False
+        for z in mine:
+            z[0] -= 1
+        return True
+    take(start)
+    rest = sorted((s for s in sim.round_trip(adj) if kinds.get(s) in PARK_KINDS and len(near.get(s, ())) == 1 and s not in stops and s != start),
+                  key=lambda s: (PARK_KINDS.index(kinds[s]), not s.isdigit(), int(s) if s.isdigit() else 0, s))
+    starts = [start]
+    for spot in rest:
+        if len(starts) == n:
+            break
+        if take(spot):
+            starts.append(spot)
     if len(starts) < n:
-        sim.fail(f'走得到也走得回的點不夠 {n} 台車放（只有 {len(starts)} 個）')
+        sim.fail(f'不擋路的停車點不夠 {n} 台車放（只有 {len(starts)} 個：{"、".join(starts)}）')
     return starts, stops
 
 
@@ -248,6 +290,7 @@ class Run:
     def __init__(self, state: dict, name: str) -> None:
         self.state, self.name, self.dir = state, name, Path(state['run_dir'])
         self.sc, self.steps, self.feed, self.who = load_spec()[name], [], Feed(), {}
+        self.switches = switches(site_switches(), self.sc)
 
     def note(self, what: str, **detail) -> None:
         self.steps.append({'at': sim.now(), 'what': what, **detail})
@@ -261,22 +304,24 @@ class Run:
                   robots=[c['robot'] for c in cmds], do=cmds[0]['do'])
 
     def setup(self, extra: list[str]) -> None:
-        """名冊（robots.yaml 的；extra 是開機前多加進車隊清單的，sim.cmd_up 的 extra_robots）→ 網頁「自動調度」改這個劇本要的開關 → 模擬車開始回報、
+        """名冊（robots.yaml 的；extra 是開機前多加進車隊清單的，sim.cmd_up 的 extra_robots）→ 網頁「自動調度」改現場的設定加這個劇本要的開關 → 模擬車開始回報、
         等每一台在線閒著 → 存一份網頁讀得到的（api/before）。"""
         src = sim.ROOT / 'src' / self.state['src']
         scenario, map_file = sim.deploy_map((src / 'src' / sim.DEPLOY / 'scripts' / 'rmf_deploy.sh').read_text(encoding='utf-8'))
         self.robots = sim.roster_ids((src / 'src' / 'fih_rmf_maps' / 'maps' / scenario / 'robots.yaml').read_text(encoding='utf-8'))[:2] + extra
         self.map_id = sim.get('/api/map_info').get('map_id') or sim.fail('GET /api/map_info 沒有 map_id')
-        kinds, adj = sim.site_graph(json.loads((src / 'src' / 'fih_rmf_maps' / 'maps' / scenario / map_file).read_text(encoding='utf-8')))
-        self.starts, self.stops = place([str(s.get('id')) for s in sim.get('/api/stations').get('stations') or []], kinds, adj, len(self.robots))
+        geo = json.loads((src / 'src' / 'fih_rmf_maps' / 'maps' / scenario / map_file).read_text(encoding='utf-8'))
+        kinds, adj = sim.site_graph(geo)
+        self.starts, self.stops = place([str(s.get('id')) for s in sim.get('/api/stations').get('stations') or []], kinds, adj, len(self.robots),
+                                        traffic_zones(geo))
         admin = sim.login('admin01', 'admin')
         status, payload, _ = sim.http('POST', '/api/roster/from_robots_yaml', cookie=admin)
         self.note('名冊從 robots.yaml 帶入（admin01）', status=status)
         if status != 200:
             sim.fail(f'名冊帶入失敗：HTTP {status} {str(payload)[:200]}')
-        if self.sc['auto_dispatch']:
-            status, payload, _ = sim.http('PUT', '/api/auto_dispatch', {'values': self.sc['auto_dispatch']}, cookie=admin)
-            self.note('網頁「自動調度」改開關（admin01）', values=self.sc['auto_dispatch'], status=status)
+        if self.switches:
+            status, payload, _ = sim.http('PUT', '/api/auto_dispatch', {'values': self.switches}, cookie=admin)
+            self.note('網頁「自動調度」改開關（admin01；現場的設定加這個劇本的）', values=self.switches, status=status)
             if status != 200:
                 sim.fail(f'改自動調度失敗：HTTP {status} {str(payload)[:300]}')
             time.sleep(6)                               # 各部分最慢約 5 秒讀到新的值
@@ -326,8 +371,8 @@ def s_offline(run: Run) -> None:
 
 
 def observe_end(run: Run, pkg: str) -> None:
-    """恢復之後再看 AFTER_SEC 秒工作包有沒有結束：調度系統等完成回報（待辦 #180）、要人處理的（例：前方受阻的停車告警）都不會逾時往下走，
-    沒結束記觀察，不算劇本錯（要看到的是 core 那幾筆）。"""
+    """恢復之後再看 AFTER_SEC 秒工作包有沒有結束：要人處理的（例：前方受阻的停車告警）不會逾時往下走；自動調度 K 關著時（出廠），離線時做完、
+    完成回報掉了的那一站也一直等（第八十七次查到，現場的設定打開 K）。沒結束記觀察，不算劇本錯（要看到的是 core 那幾筆）。"""
     end = time.monotonic() + AFTER_SEC
     while not (code := sim.package_end(pkg, 0)) and time.monotonic() < end:
         time.sleep(2)
@@ -445,7 +490,7 @@ def record(run: Run, error: str) -> dict:
     meta = {'scenario': run.name, 'title': run.sc['title'], 'combo': run.sc['combo'], 'error': error, 'repo_head': sim.git('rev-parse', '--short=9', 'HEAD'),
             'src': run.state['src'], 'image': run.state['image'], 'domain': sim.DOMAIN, 'started': run.state['started'], 'recorded': sim.now(),
             'robots': dict(zip(getattr(run, 'robots', []), getattr(run, 'starts', []))), 'stops': getattr(run, 'stops', []), 'who': run.who,
-            'auto_dispatch': run.sc['auto_dispatch'], 'steps': run.steps, 'events': sum(codes.values()), 'codes': dict(codes.most_common())}
+            'auto_dispatch': run.switches, 'steps': run.steps, 'events': sum(codes.values()), 'codes': dict(codes.most_common())}
     (run.dir / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
     return check_dir(run.dir)
 
@@ -466,8 +511,10 @@ def summary(meta: dict, run_dir: Path) -> str:
 
 
 def cmd_list(_args) -> None:
+    site = site_switches()
+    say(f'每一個劇本先照現場的設定改「自動調度」：{json.dumps(site, ensure_ascii=False) if site else "沒有（照出廠）"}')
     for name, sc in load_spec().items():
-        say(f'{name}：{sc["title"]}（Excel〈組合〉「{sc["combo"]}」；改的開關 {json.dumps(sc["auto_dispatch"], ensure_ascii=False) or "沒有"}）')
+        say(f'{name}：{sc["title"]}（Excel〈組合〉「{sc["combo"]}」；這個劇本另外改的開關 {json.dumps(sc["auto_dispatch"], ensure_ascii=False) if sc["auto_dispatch"] else "沒有"}）')
 
 
 def cmd_run(args) -> None:

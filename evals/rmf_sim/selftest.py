@@ -1284,10 +1284,15 @@ def t_incidents():
             ev(4, 'REG_ROBOT_OFFLINE', 3, robot='p0'), ev(5, 'DST_ROBOT_EVICTED', 70, robot='amr_07'),
             ev(6, 'REG_ROBOT_STATUS', 80, 'info', robot='amr_07', prev='OFFLINE', next='IDLE')]
     core = spec['offline']['core']
-    ok = incidents.core_check(rows, core, who)
-    assert ok['problems'] == [] and [i.get('id') for i in ok['items']] == [3, 5, 6], ok
-    late = incidents.core_check(rows[:5], core, who)
+    # 現場的設定打開 K（離線回來後重新確認）：離線之後記開始等它回來，回來停在那一站當成做完、整包做完（第八十七次）
+    k_rows = (rows[:4] + [ev(41, 'ORC_RECONNECT_WATCH', 6, 'info', robot='amr_07', package=pkg, item=f'{pkg}::0::0::a', station='p0')] + rows[4:]
+              + [ev(61, 'ORC_RECONNECT_ASSUMED_DONE', 91, robot='amr_07', package=pkg, station='p0'), ev(62, 'ORC_PACKAGE_DONE', 130, 'info', package=pkg)])
+    ok = incidents.core_check(k_rows, core, who)
+    assert ok['problems'] == [] and [i.get('id') for i in ok['items']] == [3, 41, 5, 6, 61, 62], ok
+    late = incidents.core_check(k_rows[:6], core, who)
     assert late['problems'] and '只有 0 筆' in late['problems'][0] and 'REG_ROBOT_STATUS' in late['problems'][0], late
+    k_off = incidents.core_check(rows, core, who)['problems']
+    assert k_off[0].startswith('ORC_RECONNECT_WATCH') and any(p.startswith('ORC_RECONNECT_ASSUMED_DONE') for p in k_off), 'K 關著時錄的（第八十六次那一段）不算錄成'
     early = incidents.core_check([rows[1], rows[2]], core, who)
     assert any('DST_ROBOT_EVICTED' in p for p in early['problems']), '在上一項之前的那一筆不算'
     twice = [{'code': 'DST_AUTH_TIMEOUT', 'fields': {'robot': '$fault'}, 'min': 2}]
@@ -1304,7 +1309,7 @@ def t_incidents():
     chain = incidents.chain_report(rows, ['REG_ROBOT_OFFLINE', 'RSM_STALLED', 'DST_AUTH_ABORTED|DST_ROBOT_EVICTED'], since)
     assert chain['missing'] == ['RSM_STALLED'] and chain['in_order'] and chain['steps'][2]['id'] == 5, chain
     assert not incidents.chain_report(rows, ['REG_ROBOT_STATUS', 'REG_ROBOT_OFFLINE'], 0)['in_order'], '回來（第 6 筆）寫在離線（第 3 筆）前面'
-    assert incidents.others(rows + [ev(7, 'DST_OVERPENDING', 90)], spec['offline'], since) == {}, '鏈與要看到的都不算'
+    assert incidents.others(rows + [ev(7, 'ORC_RECONNECT_ASSUMED_DONE', 90, package=pkg)], spec['offline'], since) == {}, '鏈與要看到的都不算'
     assert incidents.others(rows + [ev(7, 'SUP_WAIT_LONG', 90), ev(8, 'SUP_WAIT_LONG', 91), ev(9, 'SUP_INFO', 92, 'info')], spec['offline'], since) == {'SUP_WAIT_LONG': 2}
     table = {'rows': [{'n': 2, 'code': 'RSM_STALLED', 'on': True, 'where': {'reason': ['no_progress']}, 'problems': []},
                       {'n': 6, 'code': 'RSM_STALLED', 'on': False, 'where': {'reason': ['offline']}, 'problems': []},
@@ -1320,18 +1325,50 @@ def t_incidents():
     logs = [{'at': since - 50, 'robot': '', 'what': 'started'}, {'at': since - 1, 'robot': 'zz', 'what': 'mute', 'refused': '沒有這台車：zz'},
             {'at': since, 'robot': 'amr_07', 'what': 'mute'}, {'at': since + 99, 'robot': '', 'what': 'stopped'}]
     assert incidents.injections(logs) == [logs[2]]
-    done = incidents.report(rows, logs, spec['offline'], who, table, events)
+    done = incidents.report(k_rows, logs, spec['offline'], who, table, events)
     assert done['problems'] == [] and done['since'] == round(since, 3) and done['pushed'] == {
         'REG_ROBOT_OFFLINE': {'level': 'warn', 'count': 2, 'rows': {'第 7 列': 2}, 'unmatched': 0, 'unlisted': 0},
-        'DST_ROBOT_EVICTED': {'level': 'warn', 'count': 1, 'rows': {}, 'unmatched': 0, 'unlisted': 1}}, done
+        'DST_ROBOT_EVICTED': {'level': 'warn', 'count': 1, 'rows': {}, 'unmatched': 0, 'unlisted': 1},
+        'ORC_RECONNECT_ASSUMED_DONE': {'level': 'warn', 'count': 1, 'rows': {}, 'unmatched': 0, 'unlisted': 1}}, done
     assert '模擬車沒有出事的紀錄（logs/bad_fleet.jsonl）' in incidents.report(rows, logs[:2], spec['offline'], who, table, events)['problems']
-    odd = incidents.report(rows + [ev(9, 'NO_SUCH_CODE', 99)], logs, spec['offline'], who, table, events)['problems']
+    odd = incidents.report(k_rows + [ev(9, 'NO_SUCH_CODE', 99)], logs, spec['offline'], who, table, events)['problems']
     assert odd == ['事件字典沒有 NO_SUCH_CODE（1 筆）'], odd
-    kinds = {'1': 'WORKSTATION', '2': 'WORKSTATION', '3': 'PARKING', '4': '', '5': 'TEMP_PARKING', '6': ''}
-    adj = {'1': {'2'}, '2': {'3'}, '3': {'4'}, '4': {'5'}, '5': {'6'}, '6': {'1'}}
-    starts, stops = incidents.place(['1', '2', '3'], kinds, adj, 4)
-    assert stops == ['1', '2'] and starts == ['3', '5', '4', '6'], (starts, stops)
-    assert '不夠 5 台車' in stops_with_error(incidents.place, ['1', '2', '3'], kinds, adj, 5)
+    # 擺車（第八十七次）：只擺在路網盡頭的停車位、充電站、工作站；路口、路上的點、排隊位、走道中間的不擺；交通管制區不超過容量，有那兩站的那一區留一個位置
+    kinds = {'10': 'INTERSECTION', '11': 'PARKING', '12': 'PARKING', '13': 'QUEUE', '14': 'CHARGING_STATION', '15': 'CHARGING_STATION', '16': 'WAYPOINT',
+             '17': 'WORKSTATION', '18': 'WORKSTATION', '19': 'WORKSTATION', '20': 'WORKSTATION', '21': 'CHARGING_STATION', '22': 'WORKSTATION'}
+    roads = [('10', '11'), ('10', '12'), ('10', '13'), ('10', '14'), ('14', '15'), ('14', '21'), ('10', '16'), ('16', '17'), ('17', '18'),
+             ('16', '19'), ('10', '20'), ('16', '22')]
+    adj = {}
+    for a, b in roads:                                  # 雙向的路
+        adj.setdefault(a, set()).add(b)
+        adj.setdefault(b, set()).add(a)
+    geo = {'features': [{'geometry': {'type': 'Polygon'}, 'properties': {'object_type': 'TRAFFIC_ZONE', 'capacity': 1, 'node_list': [14, 15, 21]}},
+                        {'geometry': {'type': 'Polygon'}, 'properties': {'object_type': 'TRAFFIC_ZONE', 'capacity': 2, 'node_list': [17, 18, 19, 22]}},
+                        {'geometry': {'type': 'Polygon'}, 'properties': {'object_type': 'TRAFFIC_ZONE', 'node_list': ['x']}},
+                        {'geometry': {'type': 'Point'}, 'properties': {'id': 11, 'object_type': 'PARKING'}}]}
+    zones = incidents.traffic_zones(geo)
+    assert zones == [(1, {'14', '15', '21'}), (2, {'17', '18', '19', '22'}), (1, {'x'})], zones
+    stations = sorted(kinds, key=int)
+    starts, stops = incidents.place(stations, kinds, adj, 2, zones)
+    assert stops == ['17', '18'] and starts == ['11', '12'], (starts, stops)          # 兩台的劇本：出發點照 sim.pick、第二台挑停車位（跟以前一樣）
+    starts, _ = incidents.place(stations, kinds, adj, 5, zones)
+    # 13 排隊位、14 走道中間的充電站、16 路上的點不擺；21 跟 15 同一區、容量 1 只能一台；22 跟 19 同一區、那一區有兩站，留一個位置給做工作包的車
+    assert starts == ['11', '12', '15', '19', '20'], starts
+    assert '不夠 6 台車放（只有 5 個：11、12、15、19、20）' in stops_with_error(incidents.place, stations, kinds, adj, 6, zones)
+    ring_kinds = {'1': 'WORKSTATION', '2': 'WORKSTATION', '3': 'PARKING', '4': '', '5': 'TEMP_PARKING', '6': ''}
+    ring = {'1': {'2'}, '2': {'3'}, '3': {'4'}, '4': {'5'}, '5': {'6'}, '6': {'1'}}
+    assert '只有 1 個' in stops_with_error(incidents.place, ['1', '2', '3'], ring_kinds, ring, 2, []), '一圈的路上每一點都在別台要走的路上：不擺'
+    # 現場的設定：每一個劇本都先套，劇本自己的蓋上去
+    with tempfile.TemporaryDirectory() as tmp:
+        spec_file = Path(tmp) / 'incidents.json'
+        spec_file.write_text(json.dumps({'_說明': 'x', '_現場': {'auto_dispatch': {'reconnect_reconcile': True, 'k': 1}, '說明': 'y'},
+                                         'a': {'auto_dispatch': {'k': 2, 'j': True}}}), encoding='utf-8')
+        site = incidents.site_switches(spec_file)
+        assert site == {'reconnect_reconcile': True, 'k': 1} and list(incidents.load_spec(spec_file)) == ['a'], site
+        assert incidents.switches(site, incidents.load_spec(spec_file)['a']) == {'reconnect_reconcile': True, 'k': 2, 'j': True}
+        spec_file.write_text(json.dumps({'a': {'auto_dispatch': {}}}), encoding='utf-8')
+        assert incidents.site_switches(spec_file) == {} and incidents.switches({}, {'auto_dispatch': {}}) == {}
+    assert incidents.site_switches().get('reconnect_reconcile') is True, '專案的劇本檔：現場的設定打開 K（離線回來後重新確認）'
 
 
 def main():
@@ -1353,7 +1390,8 @@ def main():
              ("出事的劇本（incidents.py 的純邏輯）：規則（incidents.json）對得上事件字典與 Excel〈組合〉、每一個劇本都有程式；寫錯的每一種指出；"
               "$fault、$package（工作的編號帶著工作包）、$muted；要看到的照順序找（在上一項之前的不算）、至少幾筆、每一台都要有與幾秒內；"
               "跟 Excel 的鏈比（沒出現的、順序）；規則沒寫到的 WARN、ERROR；照推來的事件表分（對到列、否、條件不合、不在表上、寫錯的列不算）；"
-              "模擬車沒有出事的紀錄、字典沒有的代碼算沒對上；出發點不重複、停車位優先、不夠就停", t_incidents),
+              "模擬車沒有出事的紀錄、字典沒有的代碼算沒對上；多加的車只擺在路網盡頭的停車位、充電站、工作站（路口、路上的點、排隊位、走道中間的不擺），"
+              "交通管制區不超過容量、有那兩站的那一區留一個位置，不夠就停；現場的開關每一個劇本都先套、劇本自己的蓋上去", t_incidents),
              ("送的工作包照流程卡〈工作包〉走（照 S1 的樣子做的一包）：走完、一站一輪、站照送的順序、車是那一台、沒有出事；照時間排（幾乎同時的晚到只補時間）；"
               "少一站的做完、少了完成、中途中止、授權逾時換車各指出哪裡；本機有錄好的 S1 時也照卡走完", t_flow),
              ("跟著讀（harness 的讀法，假的資料庫一批一批寫進去）：每次最多幾筆、讀滿了接著讀，讀到一半斷線、從記下的編號重連，不漏、不重複；"

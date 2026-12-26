@@ -11,7 +11,7 @@
 改了以後：build_index.py 重寫 README.md；簡報照 docs/harness說明/README.md〈重產〉的 3。
 """
 
-SPAN = "2026-10-23～12-25"
+SPAN = "2026-10-23～12-26"
 
 TOPICS = [
     {"key": "principles", "title": "程式先做、AI 只在需要的地方；小模型"},
@@ -1857,6 +1857,42 @@ REFS = [
              "「!」找專案、「?」看說明；指令模式裡照你在哪裡建議指令。",
      "ours": "「先選東西、再選要做什麼」：打「@」接車、工作包、站的名字（名單上的），只列這個東西能做的（現況、手上的工作、照手冊查、追蹤、提醒）；推來的事件那一則下面的按鈕照那件事給（同一個「現在在哪裡」的想法）。",
      "note": "研究助手讀的原文（開頭字那張表逐字）；頁面沒有把「模式」列成一節，搜尋、導覽、指令三種模式散在說明裡。"},
+    {"id": "R172", "topic": "background", "short": "OpenClaw 的心跳：每隔一段時間（預設 30 分鐘）在主對話叫一次 AI 看一份清單，沒事回 HEARTBEAT_OK 就不打擾；清單每一項可以有自己的間隔，系統的事件可以叫它馬上跑",
+     "title": "Heartbeat（OpenClaw 官方文件，gateway/heartbeat）",
+     "org": "OpenClaw", "kind": "官方文件", "year": "2026", "found": "2026-12-26",
+     "url": "https://docs.openclaw.ai/gateway/heartbeat",
+     "more": ["https://cdn.jsdelivr.net/npm/openclaw@2026.7.1-2/docs/gateway/heartbeat.md",
+              "https://cdn.jsdelivr.net/npm/openclaw@2026.7.1-2/docs/automation/cron-jobs.md"],
+     "license": "",
+     "copies": [],
+     "says": "心跳在主對話裡定期跑一輪 AI，讓它把需要注意的事說出來、又不洗版（原文：Heartbeat runs periodic agent turns in the main session so the model can surface anything that needs attention without spamming you）。"
+             "預設開著、每 30 分鐘（用 Anthropic 的 OAuth／token 時 1 小時），every 設 0m 是關。預設的提示：有 HEARTBEAT.md 就讀、照著做，不要翻出以前對話的舊事；沒事回 HEARTBEAT_OK。"
+             "HEARTBEAT_OK 在回覆的開頭或結尾：拿掉之後剩下的不超過 ackMaxChars（預設 300 字）整則不送；在中間的不算；要說的事不要帶它。"
+             "HEARTBEAT.md 是「心跳的清單」：小、穩定、每 30 分鐘看一次也安全；檔案在、實際是空的（只有標題、空的勾選）就不跑，省 API 呼叫；沒有這個檔照樣跑、由模型決定。"
+             "清單可以寫 tasks（每一項名稱、間隔、提示，例 30m、2h），只有到期的那幾項放進這一次的提示，沒有到期的就不跑；上一次跑的時間記在對話的狀態裡。"
+             "顯示：沒事的預設不顯示（showOk false）、要說的顯示（showAlerts true）；三個顯示都關就整個不跑、不叫模型。"
+             "系統事件：`openclaw system event --text … --mode now` 馬上跑一次心跳，next-heartbeat（預設）等下一次；定時的工作與網頁的 wake 也一樣分這兩種。"
+             "只在某段時間跑（activeHours，例 09:00～22:00，開始算、結束不算），外面的跳過到下一次。"
+             "花費：心跳是完整的一輪 AI，間隔越短越貴；可以不帶對話紀錄（isolatedSession）、只帶清單（lightContext）、換便宜的模型、清單寫小；忙的時候可以跳過（skipWhenBusy，預設關）。"
+             "定時的工作（cron）是另一套：在主對話放提醒、系統事件，或在獨立的對話跑報表與雜事。",
+     "ours": "使用者第八十七次「心跳…可以用在吃系統觸發，亦可請AI針對特定使用者想關注的事情，做定期檢查，且可指定週期時間」——對得上的：每一項自己的週期（tasks 的間隔）、只跑到期的、沒事不說（它是 AI 回 HEARTBEAT_OK；我們由程式比上一次，沒變化不說）、"
+             "系統推來時馬上看一次（wake now）、只在某段時間看（activeHours）、對話在忙時等（skipWhenBusy）、整個關掉就不叫模型。不一樣的：它每一次都叫 AI 讀清單；我們程式查得到的由程式查、比對，"
+             "AI 只在「自己寫一句」的那一種、查到的有變化時才叫（本機的模型一次做一件）。定期檢查的設計草案，介面等使用者定（框架討論紀錄第八十七次）。",
+     "note": "研究助手讀的原文：npm 套件 openclaw 2026.7.1-2 附的文件（跟網站同一份；docs.openclaw.ai 這台驗不過憑證、讀不到）；預設值照原文。心跳與定時工作的比較表在網站的 /automation 那一頁，套件裡沒有，沒有看到。"},
+    {"id": "R173", "topic": "background", "short": "Healthchecks.io：工作每次做完送一個訊號，該來的沒有準時來（週期＋寬限）就叫人——「死人開關」式的心跳監看",
+     "title": "Healthchecks.io Documentation：Introduction、Configuring checks、Monitoring cron jobs",
+     "org": "Healthchecks.io", "kind": "官方文件", "year": "2026", "found": "2026-12-26",
+     "url": "https://healthchecks.io/docs/",
+     "more": ["https://healthchecks.io/docs/configuring_checks/", "https://healthchecks.io/docs/monitoring_cron_jobs/"],
+     "license": "",
+     "copies": [],
+     "says": "排程的工作每次做完送一個 HTTP 訊號（ping）；訊號沒有準時來就馬上叫，準時來就不出聲——文件自己說這是一種死人開關（dead man's switch）、心跳監看。"
+             "設定兩個數：週期（Period，預期兩次訊號之間多久）與寬限（Grace Time，晚了再等多久才叫）。狀態：新的（還沒收過）→ 正常（最近一次準時）→ 晚了（還在寬限內）→ 掛了（寬限過了，這時發通知）。"
+             "例：週期 1 小時、寬限 5 分鐘、最後一次 12:00 → 13:00 算晚了、13:05 掛了發通知。也可以照 cron 的時間表（加時區）判晚了沒。"
+             "可以另外送「開始」：開始了、寬限內沒等到「成功」就當失敗，也量得到做了多久。抓得到的：整台機器掛了、排程沒在跑、工作失敗、跑得異常久；只靠工作自己寄信，機器斷電、斷網時收不到。",
+     "ours": "推來的事件只看得到系統「記下來的」；該發生的沒發生要靠定時去看——第八十七次看到的：自動調度的 K 關著時，車離線回來停在站上、工作包一直等，系統什麼都不記。"
+             "定期檢查的「太久沒動」照這個想法：門檻（多久算晚、再等多久）是人定的；系統自己的「做太久」開著時用系統的（待辦 #86）。設計草案（框架討論紀錄第八十七次）。",
+     "note": "研究助手讀的原文（只留短的引用）；三頁都沒寫週期與寬限的預設值，也沒寫恢復時會不會通知。"},
 ]
 
 COMPARE = [

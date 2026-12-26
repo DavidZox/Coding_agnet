@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """評測自己的「會出事的模擬車」（推來的事件第 2 段；框架討論紀錄第八十五次）：在模擬調度系統的容器裡跑，沿用調度系統自己的模擬車
 （fih_rmf_system 的 docs/hw_spec_analysis/scripts/load/fleet_sim.py 的 FleetSim、Robot，一個字都不改；這裡只在外面包一層），
-每一台平常跟它一模一樣，被叫出事才不一樣。主機上的劇本（evals/rmf_sim/incidents.py）把指令一行一個寫進 --commands 那個檔，
+每一台平常跟它一模一樣，被叫出事才不一樣；只多一件真的機器人端（amr_base_sw 的 TaskAgent，2026-12-21 起）開機就做的：報自己支援的即時動作
+（/{車}/robot_capabilities：cancelOrder，TRANSIENT_LOCAL depth 1；fleet_sim 沒報，調度系統會當成不能取消，人取消執行中的工作包時跟真的車不一樣；第八十七次）。主機上的劇本（evals/rmf_sim/incidents.py）把指令一行一個寫進 --commands 那個檔，
 這裡每 0.1 秒讀新的那幾行照做；做了什麼、擋了什麼寫進 --log（一行一筆，劇本照它核對出事的時間）。
 
 出事的方式（一台車可以疊好幾種）：
@@ -27,6 +28,7 @@ import time
 from pathlib import Path
 
 DOES = ('mute', 'unmute', 'ignore_auth', 'answer_auth', 'freeze', 'unfreeze', 'fail', 'reset', 'fail_step')
+INSTANT_ACTIONS = ('cancelOrder',)  # 跟真的 TaskAgent 報的一樣（_INSTANT_ACTIONS）：收到調度系統的取消會停下、刪掉手上那一筆（fleet_sim 的 cancel 就是這樣做）
 STEP_ERROR = 'SIM_STEP_FAILED'     # fail_step 沒給錯誤碼時用的（評測的模擬車自己的，調度系統只轉送、不解析）
 
 
@@ -126,7 +128,8 @@ def main() -> None:
     sys.path.insert(0, args.fleet_dir)
     import rclpy                                   # noqa: E402  容器裡才有
     import fleet_sim                               # noqa: E402  調度系統自己的模擬車（不改）
-    from fih_rmf_msgs.msg import StationSteps, StepState   # noqa: E402
+    from fih_rmf_msgs.msg import RobotCapabilities, StationSteps, StepState   # noqa: E402
+    from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy   # noqa: E402
 
     robots = [tuple(x.split(':', 1)) for x in args.robots.split(',') if x]
     plan = Plan([rid for rid, _ in robots])
@@ -164,8 +167,11 @@ def main() -> None:
     class BadFleet(fleet_sim.FleetSim):
         def __init__(self):
             super().__init__(args.node_name, fleet_sim.load_site(Path(args.map)), robots)
-            self.steps, self.pub_step, self.offset = {}, {}, 0
+            self.steps, self.pub_step, self.pub_cap, self.offset = {}, {}, {}, 0
+            latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
             for rid, r in self.robots.items():
+                self.pub_cap[rid] = self.create_publisher(RobotCapabilities, f'/{rid}/robot_capabilities', latched)   # 開機一則，晚到的也收得到
+                self.pub_cap[rid].publish(RobotCapabilities(robot_id=rid, instant_actions=list(INSTANT_ACTIONS)))
                 self.pub_state[rid] = Gate(rid, self.pub_state[rid], 'state')
                 self.pub_fin[rid] = Gate(rid, self.pub_fin[rid], 'fin')
                 self.pub_step[rid] = self.create_publisher(StepState, f'/{rid}/step_states', 10)

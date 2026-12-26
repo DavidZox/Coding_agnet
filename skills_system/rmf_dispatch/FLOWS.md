@@ -51,10 +51,10 @@ review: {"source": "fih_rmf_system 的參考表（docs/manual 產生的 system_r
 - 送的人：WEB_PLATFORM_SENT 的 actor
 - 開始：配到車
 - 結束：ORC_PACKAGE_ABORTED 中止、ORC_PACKAGE_CANCELLED 取消、WEB_PLATFORM_REJECTED 拒收
-- 一輪的結束：ORC_STATION_SKIPPED 略過、ORC_PACKAGE_RESOLVED decision=skip 略過
+- 一輪的結束：ORC_STATION_SKIPPED 略過、ORC_PACKAGE_RESOLVED decision=skip 略過、ORC_RECONNECT_ASSUMED_DONE 車離線回來當成做完
 - 整個的說法：整包、整個工作包、全部、做完、完成、跑完、好了
 - 提醒：到站、做完
-- 依據：參考表的〈工作包狀態〉（送出中、已接受、已指派、執行中、暫停、拒收、已完成、已取消、中止）與〈事件〉的說明；12.7 模擬調度系統 S1 錄到的順序（2026-12-17，兩站、一台車）。握手（DST_HANDSHAKE）只寫車，不當一步：有車接下（DST_TASK_CONFIRMED）是車回答接得下才會記的。平台送的工作包沒有送出那一步（從收下開始），所以計畫照收下那一筆的 stations（網頁送的、平台送的都有）。提醒只列每一站的到站、做完（使用者定的，框架討論紀錄第 5 節〈st4r〉）。12.7 出事的劇本錄到的（2026-12-25）：同一站換車重做、自動重試、重送都用新的工作項再派一次（ORC_ITEM_DISPATCHED 的 attempt），所以同一站的新工作項算同一站重來；略過一站有兩種紀錄：車在做的時候略過記 ORC_STATION_SKIPPED（帶著工作項），暫停之後人選略過記 ORC_PACKAGE_RESOLVED（decision=skip，只帶工作包）
+- 依據：參考表的〈工作包狀態〉（送出中、已接受、已指派、執行中、暫停、拒收、已完成、已取消、中止）與〈事件〉的說明；12.7 模擬調度系統 S1 錄到的順序（2026-12-17，兩站、一台車）。握手（DST_HANDSHAKE）只寫車，不當一步：有車接下（DST_TASK_CONFIRMED）是車回答接得下才會記的。平台送的工作包沒有送出那一步（從收下開始），所以計畫照收下那一筆的 stations（網頁送的、平台送的都有）。提醒只列每一站的到站、做完（使用者定的，框架討論紀錄第 5 節〈st4r〉）。12.7 出事的劇本錄到的（2026-12-25）：同一站換車重做、自動重試、重送都用新的工作項再派一次（ORC_ITEM_DISPATCHED 的 attempt），所以同一站的新工作項算同一站重來；略過一站有兩種紀錄：車在做的時候略過記 ORC_STATION_SKIPPED（帶著工作項），暫停之後人選略過記 ORC_PACKAGE_RESOLVED（decision=skip，只帶工作包）。自動調度 K「離線回來後重新確認」開著時（2026-12-26 錄）：車接下這一站之後離線、回來停在那一站待命，任務協調記 ORC_RECONNECT_ASSUMED_DONE、當成做完（推論：完成回報掉了，沒有 ORC_ITEM_DONE），接著派下一站；停在別處記 ORC_RECONNECT_REDISPATCHED、用新的工作項重派同一站（算同一站重來）
 
 | 步驟 | 等哪一筆 | 重複 | 意思 |
 |---|---|---|---|
