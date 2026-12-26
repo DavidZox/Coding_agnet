@@ -285,6 +285,13 @@
   .pushed-inc .lines { white-space: pre-line; margin-top: 4px; }
   .pushed-inc details { margin-top: 4px; color: var(--text-muted); font-size: 12px; }
   .pushed-inc details div { white-space: pre-line; }
+  .check-item { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+  .check-item > div { min-width: 0; }
+  .check-item > button { flex: none; white-space: nowrap; }
+  .check-item p { margin: 4px 0; font-size: 13px; }
+  .check-item .now, .check-item .recent { white-space: pre-line; font-size: 12.5px; line-height: 1.5; margin-top: 6px; }
+  .check-item .recent { color: var(--text-secondary); max-height: 260px; overflow: auto; border-top: 1px solid var(--divider); padding-top: 6px; }
+  .check-item .bad { color: var(--critical); }
 </style>
 <script>
 // 主題：畫面出來之前先設好，深色的不會先閃一下淺色（記在這個瀏覽器）
@@ -302,6 +309,7 @@ try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dat
   <button class="nav-btn" data-page="texts" onclick="showPage('texts')">原始文本</button>
   <div class="nav-group">背景（不用問也會說）</div>
   <div class="nav-row"><button class="nav-btn" data-page="pushed" data-label="推來的事件" onclick="showPage('pushed')">推來的事件<small id="pushed-count"></small></button><input type="checkbox" class="switch" id="pushed-switch" aria-label="自動推播" title="開著：推來的事件在對話裡一件一則（程式整理的，不叫 AI）。關著：背景照樣看、照樣合，只在「推來的事件」那一頁看得到；打開時不補發" onchange="setPushed(this.checked)"></div>
+  <div class="nav-row"><button class="nav-btn" data-page="checks" data-label="定期檢查" onclick="showPage('checks')">定期檢查<small id="checks-count"></small></button><input type="checkbox" class="switch" id="checks-switch" aria-label="定期檢查" title="開著：背景定期看系統自己的清單（例：調度系統的要人處理的），有新的、解除的在對話裡說一則（程式寫的，不叫 AI）。關著：照樣看、照樣比，只在「定期檢查」那一頁看得到；打開時不補發" onchange="setChecks(this.checked)"></div>
   <div class="nav-label">追蹤中</div>
   <div id="nav-tracks"><div class="nav-none">沒有在追的</div></div>
   <div class="nav-group">設定</div>
@@ -417,6 +425,13 @@ Enter 送出，Shift+Enter 換行；打「/」選指令"></textarea>
   </div>
   <div class="page-note"></div>
   <div id="pushed-body"></div>
+</section>
+<section class="page" id="page-checks" hidden>
+  <div class="page-head">
+    <div><h2>定期檢查</h2><p class="page-desc">背景每隔幾秒去看系統自己的清單（例：調度系統的「要人處理的」），跟上一次比，有新的、解除的才說（程式做的，不叫 AI）；左側的開關開著才在對話裡說，關著照樣看、這一頁看得到。看什麼、多久一次寫在讀法檔的 checks 一節（人改，「原始文本」那一頁看得到）；也可以在對話框打 /check。</p></div>
+  </div>
+  <div class="page-note"></div>
+  <div id="checks-body"></div>
 </section>
 <section class="page" id="page-texts" hidden>
   <div class="page-head">
@@ -1128,6 +1143,72 @@ async function pollPushed() {
   setTimeout(pollPushed, PUSHED_POLL_MS);
 }
 
+// ===== 定期檢查（框架討論紀錄第八十九次；後端 agent_core/background/checks.py）：伺服器照讀法檔的 checks 一節每隔幾秒看一次系統自己的清單，網頁每 2 秒讀 /api/checks/state。
+// 開關開著時寫的那幾則（shown）進對話、一則一次；重新整理網頁時之前的不再畫；左側寫幾項、清單上現在幾件；那一頁每一項一張（最近的變化關著時寫的也看得到）。
+// 全部是程式寫的，不叫 AI。 =====
+const CHECKS_POLL_MS = 2000;
+const checksUi = { lines: new Set(), first: true, sig: '' };
+
+function renderChecks(d) {
+  const all = d.checks || [];
+  const bad = all.flatMap(c => [c.problem, ...c.items.map(it => it.problem)]).filter(Boolean);
+  all.forEach(c => (c.lines || []).forEach(ln => {
+    const k = c.domain + '|' + ln.id;
+    if (checksUi.lines.has(k)) return;
+    checksUi.lines.add(k);
+    if (!checksUi.first && ln.shown) renderEntry(chatLog, 'system', '定期檢查', ln.text);
+  }));
+  checksUi.first = false;
+  document.getElementById('checks-switch').checked = !!d.auto;
+  const items = all.flatMap(c => c.items), count = document.getElementById('checks-count');
+  count.textContent = !items.length ? '' : bad.length ? '讀不到' : `${items.length} 項・清單上 ${items.reduce((n, it) => n + it.now.length, 0)} 件`;
+  count.classList.toggle('bad', bad.length > 0);
+  count.title = bad.join('；');
+  if (pageOpen === 'checks') drawChecks(d);
+}
+
+function drawChecks(d) {
+  const sig = JSON.stringify(d);
+  if (sig === checksUi.sig) return;
+  checksUi.sig = sig;
+  const all = d.checks || [], body = document.getElementById('checks-body');
+  const problems = all.flatMap(c => c.problems.concat(c.problem ? [c.problem] : []));
+  tell(problems.length ? problems.join('；') : all.length ? '' : '沒有定期檢查（讀法檔沒有寫 checks 一節）。', problems.length > 0);
+  body.replaceChildren(...all.flatMap(c => c.items.map(it => {
+    const card = document.createElement('div'), b = document.createElement('button');
+    const recent = c.lines.filter(ln => ln.check === it.name).slice(-20).reverse();
+    card.className = 'card check-item';
+    card.innerHTML = `<div><h3>${esc(it.label)}</h3><p class="hint">讀 ${esc(it.view)}（${esc(it.what)}），每 ${it.every} 秒一次；${esc(it.say)}</p>`
+      + `<p>最後一次：${esc(it.last || '還沒讀過')}${it.problem ? `<br><span class="bad">讀不到：${esc(it.problem)}</span>` : ''}</p>`
+      + `<div class="now">${it.now.length ? '現在清單上：\n' + it.now.map(x => '- ' + esc(x)).join('\n') : '現在清單上沒有'}</div>`
+      + (recent.length ? `<div class="recent">最近的變化（新的在上面）：\n${recent.map(ln => esc(ln.text) + (ln.shown ? '' : '（開關關著，對話裡沒說）')).join('\n')}</div>` : '') + '</div>';
+    b.className = 'secondary mini-btn';
+    b.textContent = '現在看';
+    b.onclick = () => checkNow(it.name);
+    card.appendChild(b);
+    return card;
+  })));
+}
+
+async function pollChecks() {
+  try { renderChecks(await (await fetch('/api/checks/state')).json()); } catch (e) { /* 伺服器斷了（重新啟動中）：下一次再讀 */ }
+  setTimeout(pollChecks, CHECKS_POLL_MS);
+}
+
+async function loadChecks() {
+  try { renderChecks(await (await fetch('/api/checks/state')).json()); } catch (e) { tell('讀不到：' + e, true); }
+}
+
+async function checkNow(name) {
+  // 那一頁的「現在看」：那一項馬上讀一次（程式，不叫 AI）
+  let d;
+  try {
+    d = await (await fetch('/api/checks/now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) })).json();
+  } catch (e) { tell('讀不到：' + e, true); return; }
+  await loadChecks();
+  tell(d.ok ? `「${name}」看過了（${d.item.last}）` : d.error || '沒看成', !d.ok);
+}
+
 function showTrackChoices(ev) {
   const box = document.getElementById('track-cands');
   box.innerHTML = '';
@@ -1371,6 +1452,12 @@ async function setPushed(on) {
   if (res.error) renderEntry(toolLog, 'system', '錯誤', res.error);
 }
 
+async function setChecks(on) {
+  // 左側「背景」的定期檢查：馬上生效、存起來；打開時不補發，伺服器說一次關著的時候有幾件
+  const res = await postSettings({ AGENT_CHECK_AUTO: on ? 'on' : 'off' });
+  if (res.error) renderEntry(toolLog, 'system', '錯誤', res.error);
+}
+
 async function setAuto(on) {
   // 左側的開關：馬上生效、存起來（下次開還是這樣）
   const res = await postSettings({ AGENT_AUTO: on ? 'on' : 'off' });
@@ -1385,8 +1472,10 @@ function showPage(name) {
   document.querySelectorAll('.nav-btn[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === name));
   const btn = document.querySelector(`.nav-btn[data-page="${name}"]`);
   document.getElementById('crumb').textContent = btn.dataset.label || btn.textContent;
-  ['chat', 'pushed', 'memory', 'texts', 'models', 'params'].forEach(p => { document.getElementById('page-' + p).hidden = p !== name; });
-  if (name === 'chat') msgBox.focus(); else if (name === 'pushed') loadPushed(); else if (name === 'memory') loadMemory(); else if (name === 'texts') loadTexts(); else loadSettings();
+  ['chat', 'pushed', 'checks', 'memory', 'texts', 'models', 'params'].forEach(p => { document.getElementById('page-' + p).hidden = p !== name; });
+  if (name === 'checks') checksUi.sig = '';
+  if (name === 'chat') msgBox.focus(); else if (name === 'pushed') loadPushed(); else if (name === 'checks') loadChecks(); else if (name === 'memory') loadMemory();
+  else if (name === 'texts') loadTexts(); else loadSettings();
 }
 async function loadMemory(drop) {
   // 記住的事：一件一張，可以拿掉（後端 web_app/server.py 的 memory_view）
@@ -1613,10 +1702,11 @@ async function restartServer() {
   tell('等了 30 秒還沒有回來：請看伺服器的終端機。', true);
 }
 
-// 初始載入時抓一次目前狀態；有在追的（重新整理網頁、伺服器重新啟動後接著追的）畫出來、接著每秒讀；推來的事件一直每 2 秒讀
+// 初始載入時抓一次目前狀態；有在追的（重新整理網頁、伺服器重新啟動後接著追的）畫出來、接著每秒讀；推來的事件、定期檢查一直每 2 秒讀
 fetch('/api/status').then(r => r.json()).then(updateStatus);
 pollTracking();
 pollPushed();
+pollChecks();
 </script>
 
 </body>

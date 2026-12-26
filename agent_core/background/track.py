@@ -11,7 +11,10 @@
 哪個系統、照哪一張卡追只在資料：每個領域的資料夾裡的讀法檔（*.service.json）有 track 一節的那幾份，一份一組（walker.setup）。
 推來的事件監看（agent_core/background/watch.py；框架討論紀錄第八十八次）：同一個領域的資料夾有推來的事件表（PUSHED.xlsx）的，那一組多一個 watch，
 在同一圈裡接著追蹤跑（自己一條連線、一直讀；讀不到記在它自己的 problem）。自動推播的開關在這裡（auto：網頁左側「背景」，改了馬上生效）；
-網頁每幾秒讀的監看狀態是 pushed_state。"""
+網頁每幾秒讀的監看狀態是 pushed_state。
+定期檢查（agent_core/background/checks.py；框架討論紀錄第八十九次）：讀法檔有 checks 一節的，一份一個（checks_from），同一圈裡排在追蹤之後、推來的事件之前
+（同一個領域的監看拿它的清單判車恢復了沒，待辦 #185；它寫東西用監看的名字）。開關在這裡（check_auto：網頁左側「背景」的「定期檢查」）；網頁讀的是 check_state，
+「現在看」是 check_now（按鈕與「/check now」）。"""
 import hashlib
 import json
 import os
@@ -21,10 +24,10 @@ import time
 import urllib.request
 from datetime import datetime
 
-from agent_core.background import hear, tracking, watch
+from agent_core.background import checks, hear, tracking, watch
 from agent_core.retrieval import walker
-from agent_core.common.config import (BACKGROUND_NOTICES, PUSHED_AUTO, PUSHED_DIRNAME, PUSHED_NAME, REMIND_JOBS_DIRNAME, TRACK_CHOICES_MAX,
-                                      TRACK_SHOW_DONE_SEC, TRACK_TICK_SEC)
+from agent_core.common.config import (BACKGROUND_NOTICES, CHECK_AUTO, CHECK_DIRNAME, PUSHED_AUTO, PUSHED_DIRNAME, PUSHED_NAME, REMIND_JOBS_DIRNAME,
+                                      TRACK_CHOICES_MAX, TRACK_SHOW_DONE_SEC, TRACK_TICK_SEC)
 from agent_core.common.settings import logs_path
 from agent_core.records.jobstore import JobStore
 from skills_system.scripts import _api_common as api_common
@@ -58,14 +61,20 @@ class Service:
     """網頁的追蹤：groups 一份讀法檔一組（測試換成假的）；lock 管背景的 tick、開始、停止與讀狀態（不是對話的鎖）；problem 是上一次讀不到的原因，
     broken 是讀法檔寫錯的地方（一直留著）；jobs 是用說的設提醒每一句存一筆的資料夾（〈st4r2〉；原話照那一筆取）；asking 是在等人回「對嗎？」的那一張
     （最新的一張、挑到了、還沒到、還沒按；第一關把打字回的對／不對接到這裡，〈role〉）；shown 是給人看了、要人按、還沒按也還沒說過的那一張（unpressed）。
-    auto 是自動推播的開關（出廠是 config 的 PUSHED_AUTO；每一組的監看照它判出不出通知）。"""
+    auto 是自動推播的開關（出廠是 config 的 PUSHED_AUTO；每一組的監看照它判出不出通知）。checks 是定期檢查（checks_from；一個領域一個），
+    check_auto 是它的開關（出廠是 config 的 CHECK_AUTO）；同一個領域的監看接上它的清單（listed），它寫東西用監看的名字（name_of）。"""
 
-    def __init__(self, groups, jobs, every=TRACK_TICK_SEC, broken="", auto=PUSHED_AUTO):
+    def __init__(self, groups, jobs, every=TRACK_TICK_SEC, broken="", auto=PUSHED_AUTO, checks=(), check_auto=CHECK_AUTO):
         self.groups, self.every, self.lock, self.problem, self.broken = groups, every, threading.Lock(), "", broken
         self.done, self.thread, self.jobs, self.asking, self.shown = threading.Event(), None, JobStore(jobs), None, None
-        self.auto = bool(auto)
+        self.auto, self.checks, self.check_auto = bool(auto), list(checks), bool(check_auto)
         for w in self._watches():
             w.on = lambda: self.auto
+        for c in self.checks:
+            c.on = lambda: self.check_auto
+            for w in self._watches():
+                if w.name == c.domain:
+                    w.listed, c.name = c.listed, w.name_of
 
     def begin(self):
         """背景開始：先從存檔接著追（伺服器重新啟動），之後每 every 秒讀一次；讀不到下一次再試。"""
@@ -89,6 +98,8 @@ class Service:
         with self.lock:
             for g in self.groups:
                 self._guard(lambda: self._tick(g), g)
+            for c in self.checks:
+                self._check(c)
             for w in self._watches():
                 self._look(w)
 
@@ -105,6 +116,15 @@ class Service:
             w.problem = f"讀不到事件資料庫：{type(e).__name__}: {e}".strip()
             if hasattr(w.source, "close"):
                 w.source.close()
+
+    @staticmethod
+    def _check(c, force=""):
+        """定期檢查讀一次（到時間的那幾項；force：這一項馬上讀）：讀不到的原因它自己記在每一項；程式出錯記在 problem，背景不停。"""
+        try:
+            c.tick(force)
+            c.problem = ""
+        except Exception as e:     # noqa: BLE001  照實說，背景不停
+            c.problem = f"定期檢查出錯：{type(e).__name__}: {e}".strip()
 
     def _tick(self, g):
         if not g.resumed:
@@ -294,6 +314,21 @@ class Service:
         with self.lock:
             return {"auto": self.auto, "watches": [w.view() for w in self._watches()]}
 
+    def check_state(self):
+        """網頁每幾秒讀的定期檢查：{auto（開關開著嗎）, checks: [每一個領域的 Checks.view，多帶 problem（程式出錯）]}。"""
+        with self.lock:
+            return {"auto": self.check_auto, "checks": [dict(c.view(), problem=c.problem) for c in self.checks]}
+
+    def check_now(self, name):
+        """「現在看」（按鈕、「/check now <名字>」）：那一項馬上讀一次 → {ok, item（那一項的 view）} 或 {ok: False, error（有哪幾項）}。"""
+        with self.lock:
+            for c in self.checks:
+                if any(it["name"] == name for it in c.items):
+                    self._check(c, force=name)
+                    return {"ok": not c.problem, "item": next(x for x in c.view()["items"] if x["name"] == name), "error": c.problem}
+            names = [it["name"] for c in self.checks for it in c.items]
+            return {"ok": False, "error": f"沒有「{name}」這一項" + (f"（有 {'、'.join(names)}）" if names else "（讀法檔沒有寫定期檢查）")}
+
 
 def _line(o):
     """給 AI 看的一個時機（〈st4r2〉）：「名字」那個時機（已經到了、在等了照寫）——名字一定寫（人說的是不是這一包要對得到）。"""
@@ -327,15 +362,34 @@ def groups_from(base, root, pushed=None):
     return got, problems
 
 
+def checks_from(base, root):
+    """技能書底下每一份有 checks 一節的讀法檔 → [checks.Checks]（存在 root/<領域>/；網址照讀法檔的 url，env 有設用 env）、[寫錯的地方]。"""
+    services, _ = api_common.load_services(base)        # 讀法檔本身寫錯的由 api_query 與完整性檢查說
+    got, problems = [], []
+    for name, path in api_common.service_files(base).items():
+        svc = services.get(name)
+        if svc is None or not svc.spec.get("checks"):
+            continue
+        url, err = api_common.resolve_url(svc)
+        if err:
+            problems.append(f"{os.path.basename(path)}：{err}")
+            continue
+        c = checks.Checks(svc, url, os.path.join(root, os.path.basename(os.path.dirname(path))))
+        problems += [f"{os.path.basename(path)}：{b}" for b in c.problems]
+        got.append(c)
+    return got, problems
+
+
 _service = {}                   # it：網頁伺服器的那一份（service）；agent：登記的那一個（register）
 
 
 def service():
-    """網頁伺服器的那一份（第一次用時照 agent 的技能書與 logs/tracking 建；推來的事件監看存在 logs/pushed）。"""
+    """網頁伺服器的那一份（第一次用時照 agent 的技能書與 logs/tracking 建；推來的事件監看存在 logs/pushed、定期檢查存在 logs/checks）。"""
     if "it" not in _service:
         agent = _service["agent"]
         groups, problems = groups_from(agent.base_path, logs_path(agent.script_dir, "tracking"), logs_path(agent.script_dir, PUSHED_DIRNAME))
-        _service["it"] = Service(groups, logs_path(agent.script_dir, REMIND_JOBS_DIRNAME), broken="；".join(problems))
+        found, more = checks_from(agent.base_path, logs_path(agent.script_dir, CHECK_DIRNAME))
+        _service["it"] = Service(groups, logs_path(agent.script_dir, REMIND_JOBS_DIRNAME), broken="；".join(problems + more), checks=found)
     return _service["it"]
 
 

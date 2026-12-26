@@ -1,7 +1,8 @@
 """真的網頁走一輪：起一套模擬的調度系統跑 S1，開這份專案的網頁（複製一份，存檔不寫進專案），用無頭的 Chrome 打字、按按鈕，真的模型回答——
 設追蹤與提醒（按「對」）、請它記住一件事（之後問到同一包，附在答案下面）、照領域手冊的每一節問一句（sim.TALK_ASKS）、回答到一半按「中止」再接著問、等到站與做完的通知、
 開「記住的事」「模型」「系統參數」三頁、「原始文本」點一份、走完之後才打開自動推播（出廠關：之前的不補發，只說一次關著的時候來了幾件）、
-看「推來的事件」那一張表（沒有寫錯的地方）與現在的每一件（寫自動推播開著）、按〈這台主機〉的「檢查」（模擬開著，每一樣都要好）；
+看「推來的事件」那一張表（沒有寫錯的地方）與現在的每一件（寫自動推播開著）、打開定期檢查（出廠關：之前的不補發，只說一次關著的時候幾件）、
+看「定期檢查」那一頁（內建的「要人處理」讀過、不是讀不到）、按〈這台主機〉的「檢查」（模擬開著，每一樣都要好）；
 每一步拍一張，收網頁自己丟的錯。看的是人看得到的樣子；調度系統的資料對不對由 sim.py run 量。網頁有丟錯、停不下來、通知沒來、記住的沒有附上都算失敗（結束碼 1）。
 
     python3 evals/rmf_sim/page_live.py --model gemma4:26b      # 約 4 分鐘；要 docker、Chrome、Ollama；模擬用完就關
@@ -157,6 +158,16 @@ def walk(web: Console, sent: threading.Event) -> list:
         sim.fail(f'推來的事件表：{note}')
     if '自動推播開著' not in live:
         sim.fail(f'推來的事件那一頁沒寫自動推播開著：{live[:200]}')
+    web.page.js("showPage('chat'); document.getElementById('checks-switch').click(); 1")     # 定期檢查：走到這裡都關著（出廠）；打開不補發，說一次關著的時候幾件
+    said = web.page.until("([...chatLog.querySelectorAll('.entry.system')].find(e => e.innerText.includes('定期檢查打開了')) || {}).innerText",
+                          timeout=30, what='定期檢查打開了那一行')
+    web.note(f'走完之後打開定期檢查：{said}')
+    web.page.js("showPage('checks'); 1")                # 定期檢查那一頁：內建的「要人處理」一張，讀過、不是讀不到
+    card = web.page.until("(document.querySelector('#checks-body .check-item') || {}).innerText", timeout=30, what='定期檢查那一頁')
+    web.note(f'定期檢查那一頁：{card[:300]}')
+    web.shot('定期檢查')
+    if '要人處理' not in card or '讀不到' in card or '還沒讀過' in card:
+        sim.fail(f'定期檢查那一頁：{card[:300]}')
     web.page.js("showPage('params'); 1")
     web.page.until('inputs().length > 3', what='系統參數')
     web.page.js('checkHost(); 1')                       # 〈這台主機〉（換主機的檢查）：模擬開著，每一樣都要好（選用的 ➖ 不算）

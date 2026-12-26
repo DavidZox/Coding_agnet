@@ -281,6 +281,11 @@ PUSHED_UPDATE_SEC = _env("AGENT_PUSHED_UPDATE_SEC", 10)
 PUSHED_QUIET_SEC = _env("AGENT_PUSHED_QUIET_SEC", 600)
 PUSHED_CHAT_MAX = _env("AGENT_PUSHED_CHAT_MAX", 5)
 PUSHED_DIRNAME = "pushed"      # 監看的存檔：logs/pushed/<領域>/（state.json、每天一份結束的件）
+# 定期檢查（框架討論紀錄第八十七、八十九次；agent_core/background/checks.py）：開關（網頁左側「背景」的「定期檢查」；關＝照樣讀、照樣比、那一頁看得到，對話裡不出；
+# 出廠關）；存檔 logs/checks/<領域>/state.json；對話裡的那幾則留最近幾則。看什麼、幾秒一次寫在讀法檔的 checks 一節（人改）
+CHECK_AUTO = _env("AGENT_CHECK_AUTO", False)
+CHECK_DIRNAME = "checks"
+CHECK_LINES_MAX = 200
 # 人問一個對象出了什麼事（框架討論紀錄〈問轉推〉，2026-12-21 定的；agent_core/background/asked.py、技能 handbook_check）：轉成推來的格式照排查手冊查，
 # 用到的紀錄與挑了哪一筆、為什麼存在 logs/<ASKED_JOBS_DIRNAME>/<編號>/（留最近 ASKED_JOBS_KEEP 次）；對象手冊管的與結束的那幾種紀錄最多讀 ASKED_ROWS_MAX 筆；
 # 對到的事件、沒有手冊管的事件時對象最近的紀錄、找不到對象時每個欄位出現過的值，各最多列 ASKED_SHOW 筆；那一筆之後對象的紀錄最多列 ASKED_AFTER_ROWS 筆——都是資源的上限

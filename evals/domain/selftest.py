@@ -4238,6 +4238,164 @@ def main():
             w6.tick()
             assert w6.state["counts"] == {} and all(i["status"] == "open" for i in w6.state["incidents"]), w6.state
 
+        def t_checks():
+            # 定期檢查（agent_core/background/checks.py；框架討論紀錄第八十九次 ③b 前半的規則 B～E）：假的第二個系統（倉庫：自己的讀法檔、查法「要人看的」、checks 一節）照同一份程式——
+            # 第一次讀只記下來；之後照 key 比，新的、解除的一次讀一則（state 欄位＋多久前，東西照監看的名字；解除的寫列了多久）；skip 的（等級 low）不說；讀不到、清單算不出來記成
+            # problem、不當成都解除；開關關著照樣比、不出，打開時說一次關著的時候幾件、不補發；重新開接著比（已經在清單上的不再說）；關著停下開著開始也說一次；
+            # checks 一節寫錯的指出來；推來的事件的一件（#185，量法 C′）：說到的東西在清單上出現過、讀到都不在了，跟對象都結束一樣之後 merge 秒沒有新的才結束——讀到不在之後
+            # 10 秒才寫進來的那一筆併在同一件（不拆成兩件；只等 wait 秒會拆開）；清單上從來沒有它的東西的照舊 10 分鐘收起來；Service 接上開關、監看的清單與名字、check_state、
+            # check_now、出錯照實記
+            from datetime import datetime, timedelta, timezone
+            from agent_core.background import checks, track, watch
+            from agent_core.common.config import PUSHED_NAME, PUSHED_SHEET
+            from agent_core.retrieval import datamap, flowcards
+            from evals.xlsx_file import make as xlsx_make
+            from skills_system.scripts._api_common import Service
+            folder = os.path.join(tmp, "checks_base", "wms")
+            os.makedirs(folder)
+            events = {"Y_LOST": {"level": "WARN", "fields": ["cart"], "part": "推車", "in_use": True},
+                      "Y_JAM": {"level": "WARN", "fields": ["cart", "bin"], "part": "推車", "in_use": True},
+                      "Y_LATE": {"level": "WARN", "fields": ["order"], "part": "推車", "in_use": True}}
+            with open(os.path.join(folder, PUSHED_NAME), "wb") as f:
+                f.write(xlsx_make({PUSHED_SHEET: [["啟用", "事件代碼", "條件", "白話", "預設問題"], ["是", "Y_LOST", "", "{cart} 斷線", "{cart} 斷線前在做什麼？"],
+                                                  ["是", "Y_JAM", "", "{cart} 在 {bin} 卡住", "{cart} 卡在哪？"], ["是", "Y_LATE", "", "{order} 晚了", "{order} 為什麼晚？"]]}).getvalue())
+            alarms = {"label": "要人看的", "desc": "倉庫自己算好的要人看的每一件", "get": "/api/alarms", "stamp": "stamp",
+                      "ready": {"field": "ok", "stop": True, "text": "倉庫還算不出來"}, "rows": "alarms", "key": {"path": "id"},
+                      "fields": [{"path": "what", "codes": {"J": "卡住", "L": "斷線"}, "show_code": True}, {"path": "level", "label": "等級", "codes": {"high": "要處理", "low": "告知"}},
+                                 {"path": "cart", "label": "推車"}, {"path": "order", "label": "訂單"}, {"path": "since", "label": "開始", "ago": True}, {"path": "note", "label": "備註"}],
+                      "state": ["what", "level", "cart", "order"]}
+            spec = {"title": "倉庫", "url": {"env": "X", "default": "http://wms", "how": "x"}, "views": {"alarms": alarms},
+                    "checks": {"_說明": "x", "要人看": {"view": "alarms", "every_sec": 5, "skip": ["level=low"], "objects": {"車": "cart", "訂單": "order"}}}}
+            items, bad = checks.items_from(spec)
+            assert bad == [] and [(i["name"], i["label"], i["every"]) for i in items] == [("要人看", "要人看", 5.0)], (items, bad)
+            wrong = dict(spec, checks={"a": {"view": "nope"}, "b": {"view": "alarms", "skip": ["level"]}, "c": {"view": "alarms", "objects": ["cart"]},
+                                       "d": {"view": "alarms", "every_sec": "x"}})
+            assert [b.split("：")[0] for b in checks.items_from(wrong)[1]] == ["checks 的「a」", "checks 的「b」", "checks 的「c」", "checks 的「d」"], checks.items_from(wrong)
+            t0 = datetime(2026, 12, 26, 9, 0, 0, tzinfo=timezone(timedelta(hours=8)))
+            at = lambda t: (t0 + timedelta(seconds=t)).timestamp()                         # noqa: E731
+            hms = lambda t: datetime.fromtimestamp(at(t)).strftime("%H:%M:%S")             # noqa: E731
+
+            def fetch_at(now):
+                def fetch(_view):
+                    t = round(now[0] - at(0))
+                    if 50 <= t < 60:
+                        return None, "連不上"
+                    row = lambda k, what, lvl, cart, order="", since=0: {"id": k, "what": what, "level": lvl, "cart": cart, "order": order,     # noqa: E731
+                                                                           "since": at(since), "note": "x"}
+                    got = ([row("a0", "J", "high", "c0", since=-30)] if t < 70 else []) + ([row("a1", "L", "high", "c1", "o-1", 11)] if 12 <= t < 40 else []) \
+                        + ([row("a2", "J", "low", "c2")] if 20 <= t < 30 else [])
+                    return {"ok": not 60 <= t < 65, "stamp": now[0], "alarms": got}, None
+                return fetch
+            svc = Service("wms", spec)
+
+            def run(store, until, on=lambda t: True, start=-1, c=None):
+                now = [at(start)]
+                c = c or checks.Checks(svc, "http://wms", store, fetch=fetch_at(now), clock=lambda: now[0])
+                c.fetch, c.clock = fetch_at(now), lambda: now[0]
+                for t in range(start, until + 1):
+                    now[0] = at(t)
+                    c.on = (lambda v: (lambda: v))(on(t))
+                    c.tick()
+                return c
+            store = os.path.join(tmp, "checks_logs", "wms")
+            c = run(store, 100)
+            said = [(round(ln["at"] - at(0)), ln["new"], ln["gone"], ln["shown"]) for ln in c.state["lines"]]
+            assert said == [(14, ["a1"], [], True), (44, [], ["a1"], True), (74, [], ["a0"], True)], said
+            assert c.state["lines"][0]["text"] == f"「要人看」{hms(14)}：\n多了 1 件：\n- 斷線（L）｜等級 要處理｜推車 c1｜訂單 o-1｜開始 3 秒前", c.state["lines"][0]["text"]
+            assert c.state["lines"][1]["text"] == f"「要人看」{hms(44)}：\n解除 1 件：\n- 斷線（L）｜等級 要處理｜推車 c1｜訂單 o-1（列了 30 秒）", c.state["lines"][1]["text"]
+            assert c.state["lines"][2]["text"].endswith("- 卡住（J）｜等級 要處理｜推車 c0（列了 1 分 15 秒）"), c.state["lines"][2]["text"]
+            st = c.state["items"]["要人看"]
+            assert st["problem"] == "" and st["last"] == f"{hms(99)} 清單上 0 件，沒有變", st
+            c2 = run(os.path.join(tmp, "checks_logs_p", "wms"), 62)
+            assert c2.state["items"]["要人看"]["problem"] == f"{hms(59)} 讀不到：連不上" and len(c2.state["lines"]) == 2, c2.state["items"]["要人看"]
+            c2 = run(os.path.join(tmp, "checks_logs_p", "wms"), 66, start=63, c=c2)
+            assert c2.state["items"]["要人看"]["problem"] == f"{hms(64)} 倉庫還算不出來" and len(c2.state["lines"]) == 2, "讀不到、算不出來都不當成解除"
+            # 開關：全程關著照樣比、不出；第 30 秒才打開：之前的不補發，說一次幾件
+            off = run(os.path.join(tmp, "checks_logs_off", "wms"), 100, on=lambda t: False)
+            assert [(round(ln["at"] - at(0)), ln["new"], ln["gone"], ln["shown"]) for ln in off.state["lines"]] == [x[:3] + (False,) for x in said], off.state["lines"]
+            late = run(os.path.join(tmp, "checks_logs_late", "wms"), 100, on=lambda t: t >= 30)
+            assert [(round(ln["at"] - at(0)), ln["check"], ln["shown"]) for ln in late.state["lines"]] == [(14, "要人看", False), (30, "", True), (44, "要人看", True), (74, "要人看", True)]
+            assert late.state["lines"][1]["text"] == f"定期檢查打開了：關著的時候（{hms(-1)}～{hms(30)}）新的 1 件、解除 0 件，不補發，看「定期檢查」那一頁", late.state["lines"][1]
+            # 重新開（存檔還在）：接著比，已經在清單上的 a1 不再當成新的；關著停下、開著開始說一次
+            rs = os.path.join(tmp, "checks_logs_rs", "wms")
+            run(rs, 30)
+            again = run(rs, 100, start=31, c=checks.Checks(svc, "http://wms", rs))
+            assert [(round(ln["at"] - at(0)), ln["new"], ln["gone"]) for ln in again.state["lines"]] == [x[:3] for x in said], again.state["lines"]
+            ro = os.path.join(tmp, "checks_logs_ro", "wms")
+            run(ro, 20, on=lambda t: False)
+            back = run(ro, 25, start=21, c=checks.Checks(svc, "http://wms", ro))
+            assert back.state["lines"][-1]["text"] == f"定期檢查打開了：關著的時候（{hms(-1)}～{hms(21)}）新的 1 件、解除 0 件，不補發，看「定期檢查」那一頁", back.state["lines"]
+            assert c.listed() == ({}, at(99)), c.listed()
+            mid = run(os.path.join(tmp, "checks_logs_mid", "wms"), 30)
+            assert mid.listed() == ({("車", "c0"): "要人看", ("車", "c1"): "要人看", ("訂單", "o-1"): "要人看"}, at(29)), mid.listed()
+            # 推來的事件（#185）：一件說到的車在清單上出現過、讀到不在了 → 之後 60 秒沒有新的才結束；讀到不在之後 10 秒寫進來的那一筆併在同一件
+            with open(os.path.join(folder, "words.json"), "w", encoding="utf-8") as f:
+                json.dump({"events": events}, f, ensure_ascii=False)
+            tmap, bad = datamap.parse(wms_world.CART_MAP, "f.md")
+            assert bad == [], bad
+            parts = {"flow": flowcards.parse(wms_world.REMIND_CARD, "f.md")[0][0], "maps": [("f.md", tmap)], "events": events}
+            rows = []
+
+            def rec(t, code, **values):
+                rows.append({"id": len(rows) + 1, "ts": (t0 + timedelta(seconds=t)).isoformat(), "node": "wms", "level": "warn", "code": code, "fields": values, "line": code})
+            rec(10, "Y_LOST", cart="c1")
+            rec(13, "Y_LATE", order="o-1")                         # 訂單 o-1 也在清單上（12～40）：結束的字「」旁邊不空格
+            rec(20, "Y_LATE", order="o-9")
+            rec(54, "Y_JAM", cart="c1", bin="B-1")
+
+            class Source:
+                def __init__(self, now):
+                    self.now = now
+
+                def latest(self):
+                    return 0
+
+                def upto(self, ident):
+                    return {"id": ident, "ts": rows[ident - 1]["ts"]} if ident else None
+
+                def after(self, last):
+                    got = [r for r in rows if r["id"] > last and datetime.fromisoformat(r["ts"]).timestamp() <= self.now[0]]
+                    return got, (got[-1]["id"] if got else last)
+
+            def both(linked):
+                now = [at(-1)]
+                w = watch.Watch(folder, os.path.join(tmp, f"checks_watch_{linked}", "wms"), Source(now), parts, clock=lambda: now[0],
+                                nums={"merge": 60, "wait": 5, "update": 10, "quiet": 600, "chat": 5})
+                k = checks.Checks(svc, "http://wms", os.path.join(tmp, f"checks_both_{linked}", "wms"), fetch=fetch_at(now), clock=lambda: now[0])
+                if linked:
+                    w.listed, k.name = k.listed, w.name_of
+                w.state["names"]["o-1"] = "揀貨單 1"                 # 學到的名字（真的從送出那一筆學；這裡只看結束的字）
+                done = {}
+                for t in range(-1, 700):
+                    now[0] = at(t)
+                    k.tick()
+                    w.tick()
+                    done.update({i["id"]: t for i in w.state["incidents"] if i["status"] != "open" and i["id"] not in done})
+                return w, done
+            w, done = both(True)
+            shape = {round(i["first"] - at(0)): (i["status"], [round(s["t"] - at(0)) for s in i["rows"]], done.get(i["id"])) for i in w.state["incidents"]}
+            assert shape == {10: ("ended", [10, 54], 114), 13: ("ended", [13], 104), 20: ("closed", [20], 620)}, shape
+            a = next(i for i in w.state["incidents"] if round(i["first"] - at(0)) == 10)
+            assert a["end"] == f"車 c1 不在「要人看」的清單上了（{hms(44)}）" and a["listed"]["things"] == [["車", "c1"]], (a["end"], a["listed"])
+            b = next(i for i in w.state["incidents"] if round(i["first"] - at(0)) == 13)
+            assert b["end"] == f"訂單「揀貨單 1」不在「要人看」的清單上了（{hms(44)}）", b["end"]
+            old, _ = both(False)                                   # 不接清單：同一份紀錄，車那一件要 10 分鐘才收
+            assert {round(i["first"] - at(0)): (i["status"], [round(s["t"] - at(0)) for s in i["rows"]]) for i in old.state["incidents"]} == \
+                {10: ("closed", [10, 54]), 13: ("closed", [13]), 20: ("closed", [20])}, old.state["incidents"]
+            # Service：接上開關、同一個領域的監看的清單與名字；check_state、check_now；出錯照實記、背景不停
+            jobs = os.path.join(tmp, "checks_jobs")
+            svc_c = checks.Checks(svc, "http://wms", os.path.join(tmp, "checks_svc", "wms"), fetch=fetch_at([at(15)]), clock=lambda: at(15))
+            group = track.Group(board=None, hours=1, thing="訂單", watcher=w)
+            service = track.Service([group], jobs, checks=[svc_c], check_auto=False)
+            assert w.listed == svc_c.listed and svc_c.name == w.name_of and svc_c.on() is False, "同一個領域：監看接上清單、定期檢查用監看的名字、開關照 Service"
+            service.check_auto = True
+            assert svc_c.on() is True and service.check_state()["auto"] is True
+            got = service.check_now("要人看")
+            assert got["ok"] and got["item"]["last"] == f"{hms(15)} 第一次讀：清單上 2 件（之前就在的不算新的）" and len(got["item"]["now"]) == 2, got
+            assert service.check_now("沒有的") == {"ok": False, "error": "沒有「沒有的」這一項（有 要人看）"}
+            svc_c.fetch = lambda view: 1 / 0
+            assert not service.check_now("要人看")["ok"] and service.check_state()["checks"][0]["problem"].startswith("定期檢查出錯：ZeroDivisionError"), service.check_state()
+
         def t_reminders():
             # 提醒（agent_core/background/tracking.py、agent_core/background/track.py；框架討論紀錄第 5 節〈st4r〉規則 1、3～6）：假的第二個系統（倉庫的訂單）的卡寫
             # 「- 提醒：揀貨、裝箱」，照同一份程式——還沒到的時機照卡、計畫與拓樸列（一個架位兩個，照會發生的順序，字是程式寫的；在等的、到了的
@@ -5757,6 +5915,10 @@ def main():
                           "對象都結束 60 秒後結束、10 分鐘沒有新的收起來（還沒結束的照實寫）；第一則等 5 秒、之後至少 10 秒、結束那一則有出；對話裡最多幾件、後來的 ERROR 擠掉排在最後的；"
                           "開關關著照樣合、不通知，打開時說一次關著時來了幾件、不補發；次數照代碼與條件記；重新開接著讀、關著停下開著開始說一次；資料庫重建說一次、只算比讀過的新的；"
                           "讀不到照樣收起來、存檔後拋出；Excel 改了重新讀；換日次數歸零；結束、收起來、併進別的寫進當天的紀錄", t_watch),
+                         ("定期檢查（假的第二個系統：倉庫自己的讀法檔、查法、checks 一節）：第一次讀只記下來；新的、解除的一次讀一則（state 欄位＋多久前；解除的寫列了多久）、skip 的不說；"
+                          "讀不到、算不出來不當成解除；開關關著照樣比、不出，打開時說一次幾件、不補發；重新開接著比、關著停下開著開始說一次；checks 一節寫錯指出來；"
+                          "推來的一件說到的東西在清單上出現過、讀到都不在了，之後 60 秒沒有新的才結束（讀到不在之後 10 秒寫進來的併在同一件），從來沒在清單上的照舊；"
+                          "Service 接上開關、監看的清單與名字、check_state、check_now、出錯照實記", t_checks),
                          ("提醒（假的第二個系統：卡寫「提醒：揀貨、裝箱」）：還沒到的時機照卡、計畫與拓樸列（照會發生的順序、在等的與到了的不再列、"
                           "網頁最多列幾個、卡上沒寫不列）；點了等，第一次出現時跟進度同一次讀說一次（字照實際的那一站）；點的時候已經到了直接說幾點到；"
                           "不是時機的照實說；取消的、停止追蹤的不說；結束了還沒到的說一次沒等到、寫停在哪；先說到了的再說完成；重新開接著等、不重說；"

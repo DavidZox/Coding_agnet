@@ -1,8 +1,8 @@
 {
  "chat_selftest": {
-  "label": "第八十四次：推來的事件第 1 段（Excel 由程式讀、網頁一頁）（2026-12-25）",
-  "passed": 34,
-  "total": 34
+  "label": "第八十九次之二：定期檢查（③b 前半；domain t_checks、rmf_sim t_checks_real、chat t_checks_page）（2026-12-26）（2026-12-26）",
+  "passed": 35,
+  "total": 35
  },
  "containers_sandbox": {
   "label": "列執行中的容器時第一行說另外有哪幾個停著（待辦 #119；技能 +1：t_list_not_running）（2026-12-22）",
@@ -10,9 +10,9 @@
   "total": 31
  },
  "domain_selftest": {
-  "label": "推來的事件第 3 段之 ③a：背景監看（domain t_watch、rmf_sim t_watch_real）（2026-12-26）",
-  "passed": 99,
-  "total": 99
+  "label": "第八十九次之二：定期檢查（③b 前半；domain t_checks、rmf_sim t_checks_real、chat t_checks_page）（2026-12-26）（2026-12-26）",
+  "passed": 100,
+  "total": 100
  },
  "edg_selftest": {
   "label": "第 58 輪（續）（第 1 級修正拿掉整個包在一對引號裡的新參數的引號）（2026-11-30）",
@@ -50,9 +50,9 @@
   "total": 15
  },
  "rmf_sim_selftest": {
-  "label": "推來的事件第 3 段之 ③a：背景監看（domain t_watch、rmf_sim t_watch_real）（2026-12-26）",
-  "passed": 18,
-  "total": 18
+  "label": "第八十九次之二：定期檢查（③b 前半；domain t_checks、rmf_sim t_checks_real、chat t_checks_page）（2026-12-26）（2026-12-26）",
+  "passed": 19,
+  "total": 19
  },
  "skills": {
   "label": "錨點、請它記住的事、第一關只給有關的挑（2026-12-24）",

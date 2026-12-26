@@ -195,6 +195,10 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             # 推來的事件：網頁每 2 秒讀一次（背景監看的每一件、開關、要說一次的；不進對話的 lock）
             self._send_json(track.service().pushed_state())
             return
+        if self.path == "/api/checks/state":
+            # 定期檢查（agent_core/background/checks.py）：網頁每 2 秒讀一次（每一項、最後一次的結果、對話裡的那幾則、開關；不進對話的 lock）
+            self._send_json(track.service().check_state())
+            return
         if self.path == "/api/texts":
             # 「原始文本」那一頁（web_app/texts.py）：程式讀的每一份內容的清單，照模組分；只能看
             self._send_json({"groups": texts.listing()})
@@ -247,6 +251,10 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             except Exception as e:
                 traceback.print_exc()
                 self._send_json({"error": f"伺服器處理追蹤時發生錯誤：{e}"}, status=500)
+            return
+        if self.path == "/api/checks/now":
+            # 定期檢查那一頁的「現在看」：{name}，那一項馬上讀一次（程式，不叫 AI）
+            self._send_json(track.service().check_now(str(self._read_json().get("name") or "")))
             return
         if self.path == "/api/settings":
             try:

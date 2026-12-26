@@ -12,6 +12,9 @@
   最後一筆在 merge 秒內，或那個東西是這一件裡還沒結束的對象（同時對到兩件以上，後開的併進先開的）；③ 這一筆沒有東西：同一個部分（字典的 part）、
   merge 秒內；④ 同時同一種：wait 秒內開的、開的那一筆是表上同一列；⑤ 都沒有：「是」開新的一件，「否」先放著，之後 merge 秒內開的一件有同一個東西就拉進去。
 - 結束：一件裡的對象都結束了（流程卡的最後一步與「結束」那幾種）、之後 merge 秒沒有新的 → 結束；quiet 秒沒有新的 → 收起來（還沒結束的照實寫）。
+  定期檢查的清單（checks.Checks.listed，例：調度系統的「要人處理」）上出現過它說到的東西、後來讀到都不在了（車恢復、處置完了）→ 跟對象都結束一樣，
+  之後 merge 秒沒有新的才結束（讓跟著記的那幾筆先合進來：調度系統在車回來 10 秒後才記「回來、當成做完」；中間又列上去就不算不在；待辦 #185）；
+  清單上從來沒有它的東西的照上面。
 - 通知：程式看到第一筆之後等 wait 秒出第一則，之後內容變了、離上一則至少 update 秒才更新（Alertmanager 的 group_wait、group_interval；參考資料 R167）；
   網頁對話照通知的那一版畫（told），頁面看現在的。開關（on）關著不出——照樣讀、照樣合；打開時不補發，只說一次關著的時候來了幾件。
 - 排優先：有 ERROR 的、系統層（開的那一筆沒有東西）、有「要人處理」的列、開得早的；對話裡開著的照排優先最多 chat 件（後來的 ERROR 擠掉排在最後的；
@@ -71,10 +74,11 @@ class Watch:
     """一個領域的推來的事件監看。folder：領域的資料夾（推來的事件表在這裡，每一圈看檔案改了沒、改了重新讀）；root：存檔的資料夾；
     source：讀事件（walker.Source 或重播用的：latest()、upto(編號)、after(編號) → (紀錄, 最後一號)）；parts：walker.setup 的結果（flow、maps、events）；
     on()：開關開著嗎（第一圈才開始問：網頁的背景建好之後由 track.Service 接上它的開關）；clock：時鐘（重播時換掉）；nums：秒數與上限（merge、wait、update、
-    quiet、chat；測試換掉）。problem：上一次讀不到的原因（Service 寫）。"""
+    quiet、chat；測試換掉）。problem：上一次讀不到的原因（Service 寫）。listed()：定期檢查的清單上現在說到的東西 {(節, 值): 那一項的名字} 與最後一次讀到的時間
+    （checks.Checks.listed；同一個領域有定期檢查時由 track.Service 接上，待辦 #185）。"""
 
-    def __init__(self, folder, root, source, parts, on=lambda: False, clock=time.time, nums=None):
-        self.folder, self.root, self.source, self.on, self.clock = folder, root, source, on, clock
+    def __init__(self, folder, root, source, parts, on=lambda: False, clock=time.time, nums=None, listed=lambda: ({}, 0)):
+        self.folder, self.root, self.source, self.on, self.clock, self.listed = folder, root, source, on, clock, listed
         self.name = os.path.basename(folder.rstrip("/"))
         self.flow, self.events = parts["flow"], parts["events"]
         self.links = flowcards.related(self.flow, parts["maps"])[0]
@@ -243,10 +247,10 @@ class Watch:
         return None, None
 
     def _say_things(self, things):
-        return "、".join(_words(node, self._name(node, v)) for node, v in things)
+        return "、".join(_words(node, self.name_of(node, v)) for node, v in things)
 
-    def _name(self, node, value):
-        """工作包照名字（沒學到寫編號的前 8 個字）；工作項的編號也只寫前 8 個字；其他照原樣。"""
+    def name_of(self, node, value):
+        """工作包照名字（沒學到寫編號的前 8 個字）；工作項的編號也只寫前 8 個字；其他照原樣（定期檢查寫東西也用它，track.Service 接上）。"""
         if node == self.flow["object"]:
             name = self.state["names"].get(value)
             return f"「{name}」" if name else value[:8]
@@ -292,16 +296,26 @@ class Watch:
     # ---- 結束、通知 ----
     def _settle(self, now):
         obj = self.flow["object"]
+        listed, read = self.listed()
         for inc in self._open():
-            objs = inc["objects"]
-            if objs and all(objs.values()) and now - inc["quiet"] >= self.nums["merge"]:
+            objs, mark = inc["objects"], inc.get("listed")
+            on_list = [th for th in inc["things"] if tuple(th) in listed]
+            if on_list:                                     # 說到的東西在定期檢查的清單上：記下是哪幾個、那一次讀的時間
+                inc["listed"] = mark = {"at": read, "things": on_list, "label": listed[tuple(on_list[0])], "gone": None}
+            elif mark and mark["gone"] is None and read > mark["at"]:
+                mark["gone"] = read                         # 讀到都不在了（車恢復、處置完了）
+            if mark and mark["gone"] is not None and now - max(mark["gone"], inc["quiet"]) >= self.nums["merge"]:
+                inc["status"] = ENDED                       # 跟對象都結束一樣再等 merge 秒：跟著記的那幾筆先合進來（#185）
+                inc["end"] = "；".join([_words(self._say_things(mark['things']), f"不在「{mark['label']}」的清單上了（{_hms(mark['gone'])}）")] + (
+                    [_words(obj, self.name_of(obj, k), f"{e['say']}（{e['code']}，{_hms(e['t'])}）") for k, e in objs.items()] if objs and all(objs.values()) else []))
+            elif objs and all(objs.values()) and now - inc["quiet"] >= self.nums["merge"]:
                 inc["status"] = ENDED
-                inc["end"] = "；".join(_words(obj, self._name(obj, k), f"{e['say']}（{e['code']}，{_hms(e['t'])}）") for k, e in objs.items())
+                inc["end"] = "；".join(_words(obj, self.name_of(obj, k), f"{e['say']}（{e['code']}，{_hms(e['t'])}）") for k, e in objs.items())
             elif now - inc["last"] >= self.nums["quiet"]:
                 inc["status"] = CLOSED
                 left = [k for k, e in objs.items() if e is None]
                 inc["end"] = f"{self.nums['quiet'] / 60:g} 分鐘沒有新的紀錄" + (
-                    "；" + _words(obj, "、".join(self._name(obj, k) for k in left), "還沒有記到結束") if left else "")
+                    "；" + _words(obj, "、".join(self.name_of(obj, k) for k in left), "還沒有記到結束") if left else "")
             if inc["status"] != OPEN:
                 self._archive(inc)
 
@@ -370,9 +384,9 @@ class Watch:
                     if not v or v == "-":
                         continue
                     if node == rep and v in self.state["items"]:
-                        v = _words(self._name(obj, self.state["items"][v]), f"的{rep}")
+                        v = _words(self.name_of(obj, self.state["items"][v]), f"的{rep}")
                     elif node in (obj, rep):
-                        v = self._name(node, v)
+                        v = self.name_of(node, v)
                     if v not in got:
                         got.append(v)
             return "、".join(got) or NO_RECORD
@@ -393,7 +407,7 @@ class Watch:
                           + ("（表上是否，附上）" if not on else "")))
         for k, e in inc["objects"].items():
             if e is not None:
-                lines.append((e["t"], _words(_hms(e["t"]), self.flow["object"], self._name(self.flow["object"], k), f"{e['say']}（{e['code']}）")))
+                lines.append((e["t"], _words(_hms(e["t"]), self.flow["object"], self.name_of(self.flow["object"], k), f"{e['say']}（{e['code']}）")))
         lines.sort(key=lambda x: x[0])
         asks = []
         for (_, on), rows in groups.items():
@@ -409,7 +423,7 @@ class Watch:
                 "lines": [x[1] for x in lines], "asks": asks, "end": inc["end"], "into": inc["into"], "count": len(inc["rows"]),
                 "level": "ERROR" if any(s["level"] == "ERROR" for s in inc["rows"]) else "WARN", "system": inc["system"],
                 "need": any(s["need"] for s in inc["rows"]), "first": _hms(inc["first"]), "last": _hms(inc["last"]),
-                "things": [_words(n, self._name(n, v)) for n, v in inc["things"]],
+                "things": [_words(n, self.name_of(n, v)) for n, v in inc["things"]],
                 "why": [f"{_hms(s['t'])} {s['code']}：{s['why']}" for s in inc["rows"]], "rows": [s["id"] for s in inc["rows"]]}
 
     def view(self):

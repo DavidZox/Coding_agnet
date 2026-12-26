@@ -134,6 +134,27 @@
       "match": ["robot_id", "robots", "resource_id"],
       "note": "同一個工作項一再 STATION_GRANTED 又 GRANT_DROPPED（expired：工作項還在、不再持有那一站，例如授權逾時退回佇列），是授權一直沒被接受（即時畫面的事件會寫授權逾時）：根本沒回還是一直回 no，調度系統分不出（交握只在 ROS 2）"
     },
+    "interruptions": {
+      "label": "要人處理的", "desc": "調度系統自己算好的「停下來等人處理」的每一件（網頁總覽的「要人處理的」照它列；由資源監控、orchestrtor、distribute 的快照算出來）：哪一種狀況、等級、車或工作包、從什麼時候開始、細節、網頁上可以按的",
+      "get": "/api/interruptions", "stamp": "stamp",
+      "ready": {"field": "available", "stop": true,
+                "text": "調度系統還算不出要人處理的清單（網頁還沒收到資源監控的狀態）。下一步：稍等幾秒再看；一直沒有就請使用者確認 resource_monitor 節點有在跑"},
+      "rows": "items", "key": {"path": "key"},
+      "fields": [
+        {"path": "situation", "title": "狀況", "show_code": true,
+         "codes": {"S1": "車停滯", "S2": "車離線", "S4": "車失效、等現場復位", "S5": "暫停派遣", "S6": "定位不到", "S7": "工作包等處置", "S8": "工作包等處置（遙控交接）",
+                   "S9": "失效保留（過了第一站才失效、工作包等那台車）", "S10": "冷卻（車沒回應授權或排太久，等一下重排）", "S12": "停車告警", "S13": "做太久",
+                   "S14": "移位避讓中", "S15": "車上的地圖不同"}},
+        {"path": "level", "label": "等級", "codes": {"critical": "要處理", "warning": "注意", "info": "只是告知、不用處理"}},
+        {"path": "robot", "label": "車"},
+        {"path": "package", "label": "工作包"},
+        {"path": "since", "label": "開始", "ago": true},
+        {"path": "detail", "label": "細節"},
+        {"path": "actions", "label": "網頁上可以按"}
+      ],
+      "count": "situation", "match": ["robot", "package", "key"], "state": ["situation", "level", "robot", "package"],
+      "note": "一台車離線時只列離線這一筆（停滯、失效、暫停派遣、停車告警都不另外列）；失效時不另外列停滯；關機、沒佔位置、手上沒工作的離線車不列。要處理的排在前面，同一級照開始早的在前（狀況的編號 S1～S15 是調度系統設計文件的編號）"
+    },
     "snapshot": {"label": "即時畫面", "desc": "一幀即時畫面一次看：工作包、distribute 的佇列、distribute 看到的機器人、事件（帶工作包、工作項或機器人只看相關的）",
                  "sections": ["packages", "queue", "fleet", "log"]},
     "packages": {
@@ -215,5 +236,10 @@
       "match": ["_value~"],
       "note": "授權逾時（某台 未回應）：時限內這台沒有接受這一筆的授權——沒回 yes 都算，一直回 no 也是；根本沒回還是回了 no，調度系統分不出（交握只在 ROS 2）"
     }
+  },
+  "checks": {
+    "_說明": "定期檢查（背景，網頁左側「背景」的「定期檢查」開關打開才在對話裡說，出廠關）：每一項讀一個查法（views 的名字）、every_sec 秒一次，照查法的 key 跟上一次比，有新的與解除的才說；skip 的條件（欄位=值）不算；objects 是一筆說到的東西（知識拓樸的節 → 欄位），推來的事件拿來判車恢復了沒",
+    "要人處理": {"view": "interruptions", "every_sec": 5, "skip": ["level=info"], "objects": {"車": "robot", "工作包": "package"},
+                 "say": "有新的、解除的才說；只是告知的（移位避讓中）不說"}
   }
 }

@@ -706,6 +706,104 @@ def main():
                 local.shutdown()
                 local.server_close()
 
+        def t_checks_page():
+            # 「定期檢查」（agent_core/background/checks.py；web_app/server.py 的 /api/checks/state、/api/checks/now；web_app/commands.py 的 /check；框架討論紀錄
+            # 第八十九次 ③b 前半）：專案的讀法檔（調度系統 checks 一節的「要人處理」）、假的清單——伺服器回每一項（開關出廠關、看什麼、多久一次、最後一次、現在清單上）；
+            # 「現在看」馬上讀一次、名字打錯說有哪幾項；/check 不經 AI 列出、/check now 馬上看（只有一項不用寫名字）、寫錯的回用法；系統參數有開關（出廠關）；
+            # 這台有 Chrome 時：左側寫幾項、清單上幾件，那一頁一項一張、關著寫的標「對話裡沒說」、按「現在看」上面寫看過了；開關打開之後寫的進對話、一則一次
+            import threading
+            import urllib.request
+            from datetime import datetime
+            from http.server import ThreadingHTTPServer
+            from agent_core.background import track
+            from web_app import commands, params, server
+            found, bad = track.checks_from(agent.base_path, os.path.join(tmp, "checks_page"))
+            assert bad == [] and [c.domain for c in found] == ["rmf_dispatch"], (bad, [c.domain for c in found])
+            [c] = found
+            now, items = [1798264000.0], []
+            c.clock = lambda: now[0]
+            c.fetch = lambda view: ({"available": True, "stamp": now[0], "items": [dict(x) for x in items], "ages": {}}, None)
+            hms = lambda t: datetime.fromtimestamp(t).strftime("%H:%M:%S")              # noqa: E731
+            svc = track._service["it"] = track.Service([], os.path.join(tmp, "checks_page_jobs"), checks=[c], check_auto=False)
+            local = ThreadingHTTPServer(("127.0.0.1", 0), server.ConsoleHandler)
+            local.handle_error = lambda *a: None
+            threading.Thread(target=local.serve_forever, daemon=True).start()
+            url, opener = f"http://127.0.0.1:{local.server_address[1]}", urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+            def call(path, body=None):
+                req = urllib.request.Request(url + path, data=None if body is None else json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+                with opener.open(req, timeout=20) as r:
+                    return json.loads(r.read())
+            page = None
+            try:
+                got = call("/api/checks/state")
+                [d] = got["checks"]
+                it = d["items"][0]
+                assert got["auto"] is False and d["domain"] == "rmf_dispatch" and len(d["items"]) == 1 \
+                    and (it["name"], it["view"], it["every"], it["last"], it["now"]) == ("要人處理", "interruptions", 5.0, "", []), got
+                assert call("/api/checks/now", {"name": "沒有的"}) == {"ok": False, "error": "沒有「沒有的」這一項（有 要人處理）"}
+                first = call("/api/checks/now", {"name": "要人處理"})
+                assert first["ok"] and first["item"]["last"] == f"{hms(now[0])} 第一次讀：清單上 0 件（之前就在的不算新的）", first
+                items.append({"key": "robot:tb1:offline", "situation": "S2", "kind": "offline", "level": "warning", "robot": "tb1", "package": "",
+                              "since": now[0] + 6, "detail": {}, "actions": ["clear_offline"]})
+                now[0] += 10
+                ev = []
+                assert commands.handle_slash_command("/check now", ev) and len(ev) == 1, ev           # 只有一項：名字不用寫
+                line = "車離線（S2）｜等級 注意｜車 tb1｜開始 4 秒前"
+                assert ev[0]["text"].startswith("「要人處理」馬上看了一次：\n「要人處理」：讀 interruptions（") and f"  最後一次：{hms(now[0])} 清單上 1 件：新的 1、解除 0" in ev[0]["text"] \
+                    and f"  現在清單上 1 件：\n  - {line}" in ev[0]["text"], ev[0]["text"]
+                lines = svc.check_state()["checks"][0]["lines"]
+                assert [(ln["text"], ln["shown"]) for ln in lines] == [(f"「要人處理」{hms(now[0])}：\n多了 1 件：\n- {line}", False)], lines
+                listed = commands.check_text("")
+                assert listed.startswith("定期檢查（關著：照樣看，只在「定期檢查」那一頁；程式做的，不叫 AI）\n「要人處理」：") and f"  - {line}" in listed, listed
+                assert commands.check_text("now 沒有的") == "沒有「沒有的」這一項（有 要人處理）" and commands.check_text("x").startswith("用法：/check"), "打錯的"
+                params.update({"AGENT_CHECK_AUTO": "on"})                                 # 左側的開關（不在兩頁上）：馬上生效
+                assert svc.check_auto is True and call("/api/checks/state")["auto"] is True
+                params.update({"AGENT_CHECK_AUTO": "off"})
+                assert svc.check_auto is False
+                from evals import browser
+                chrome = browser.chrome_path()
+                if chrome is None:
+                    print("   （這台沒有 Chrome：t_checks_page 的網頁本身那一段略過）")
+                    return
+                page = browser.Page(chrome, os.path.join(tmp, "browser_checks"))
+                page.go(url, ready="typeof showPage === 'function'")
+                page.until("document.getElementById('checks-count').textContent !== ''", what="左側寫幾項")
+                assert page.js("[document.getElementById('checks-count').textContent, document.getElementById('checks-switch').checked]") == ["1 項・清單上 1 件", False]
+                page.js("document.querySelector('.nav-btn[data-page=checks]').click(); 1")
+                page.until("document.querySelectorAll('#checks-body .check-item').length === 1", what="定期檢查那一頁一項一張")
+                card = page.js("document.querySelector('#checks-body .check-item').innerText")
+                assert "要人處理" in card and "每 5 秒一次" in card and f"- {line}" in card and "（開關關著，對話裡沒說）" in card, card
+                high = page.js("document.querySelector('#checks-body .check-item button').getBoundingClientRect().height")
+                assert high < 45, ("「現在看」一行，不被說明擠成直的", high)
+                page.js("document.querySelector('#checks-body .check-item button').click(); 1")
+                page.until("document.querySelector('#page-checks .page-note').textContent.includes('看過了')", what="按「現在看」")
+                said = ("[...document.querySelectorAll('#chat-log .entry.system')].filter(e => e.querySelector('.tag')?.textContent === '定期檢查')"
+                        ".map(e => e.lastChild.textContent)")
+                assert page.js(said) == [], "關著寫的不進對話"
+                page.js("document.getElementById('checks-switch').click(); 1")   # 點左側的開關（網頁 → 伺服器 → 設定 → 背景）
+                for _ in range(50):
+                    if svc.check_auto:
+                        break
+                    time.sleep(0.1)
+                assert svc.check_auto is True, "點了開關，背景的定期檢查打開"
+                items.clear()                                  # 打開之後：說一次關著的時候幾件（不補發）、解除的那一則；之後再讀也不重畫
+                now[0] += 10
+                assert svc.check_now("要人處理")["ok"]
+                page.until(f"{said}.length >= 2", what="打開之後寫的兩則進對話")
+                time.sleep(2.5)
+                shown = page.js(said)
+                assert len(shown) == 2 and shown[0].startswith("定期檢查打開了：關著的時候（") and "新的 1 件、解除 0 件" in shown[0] \
+                    and shown[1].startswith(f"「要人處理」{hms(now[0])}：\n解除 1 件：\n- 車離線（S2）｜等級 注意｜車 tb1（列了 "), shown
+                assert page.js("[document.getElementById('checks-switch').checked, document.getElementById('checks-count').textContent]") == [True, "1 項・清單上 0 件"]
+                params.update({"AGENT_CHECK_AUTO": "off"})                                # 改回出廠（存的那一份不留）
+            finally:
+                if page is not None:
+                    page.close()
+                track._service.pop("it", None)
+                local.shutdown()
+                local.server_close()
+
         def t_promise():
             # 說要去做卻沒有動作（「我會先查…」、action 是 null）：提醒一次，它接著真的去做；問使用者的、做過的事不提醒
             fake, tools, system = turn("amr_07 的設定在哪裡", [say("我會先查 amr_07 的設定檔。"), step("scripts/ls_cmd.py", "."), say("在目前的目錄。")])
@@ -1477,6 +1575,8 @@ def main():
                     json.dump(meta, f, ensure_ascii=False)
                 with open(os.path.join(folder, "api", "before", "topology.json"), "w", encoding="utf-8") as f:
                     json.dump({"status": 200, "body": topo}, f, ensure_ascii=False)
+                with open(os.path.join(folder, "api", "before", "interruptions.json"), "w", encoding="utf-8") as f:   # sim.py 跑之前拍的（SNAPSHOTS）：S1 沒有要人處理的
+                    json.dump({"status": 200, "body": {"available": True, "stamp": t0, "items": [], "ages": {}}}, f, ensure_ascii=False)
                 with open(os.path.join(folder, "api", "live.jsonl"), "w", encoding="utf-8") as f:
                     for k in range(96):
                         line = row(k + 0.5, ws)
@@ -1940,6 +2040,8 @@ def main():
                          ("「模型」「系統參數」兩頁：真的伺服器存了、重新啟動之後用新的值，改回預設再重新啟動就是預設；無頭的 Chrome 真的按；〈這台主機〉的路由照現在的對話模型查、回每一行與總結；啟用的領域：上面那一排寫開了哪些、按鈕照值亮、只剩一個再按不收、按「全部」存了馬上生效", t_settings_page),
                          ("「原始文本」那一頁：清單照資料夾自己列、照模組分（多一個領域不用改程式）、專案的內容每一份列一次；只給清單上的檔案（腳本、捷徑、../ 跳出去的不給）；沒有寫的路由；網頁讀到的跟檔案一字不差；無頭的 Chrome 點一份看全文", t_texts_page),
                          ("「推來的事件」那一頁：專案的 Excel 每一列、程式讀的欄、還沒選的；改了 Excel 再讀一次就是新的、寫錯的標出來；只有 GET；原始文本照格子列出 Excel；無頭的 Chrome 搜尋、類別、只看要問 AI 的、重新讀取；背景監看（第八十八次）：每個領域帶著現在的與今天的、開關出廠關著；對話裡一件一則照通知的那一版、換版本換同一則、擠到後面收成一行、「還有 N 件」、要說一次的只說一次、併進別的寫明", t_pushed_page),
+                         ("「定期檢查」（第八十九次）：伺服器回每一項（開關出廠關、看什麼、多久一次、最後一次、現在清單上）；現在看、名字打錯說有哪幾項；/check 與 /check now 不經 AI；"
+                          "系統參數有開關；無頭的 Chrome：左側幾項幾件、一項一張、關著寫的標出來不進對話、現在看；打開之後寫的進對話、一則一次", t_checks_page),
                          ("說要去做卻沒有動作（「我會先查…」）：提醒一次（角色是系統）；問使用者的、做過的事不提醒", t_promise),
                          ("腳本 → 技能的對照：規格裡 EXECUTE 指令位置的腳本都對回那個技能（只提到的不算）", t_script_skill_map),
                          ("收據：寫收據的腳本執行完讀得到、軌跡記摘要、存檔旁邊存一份、刪存檔時一起刪；規格裡給程式看的欄位不給模型", t_receipts),

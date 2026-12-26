@@ -1,5 +1,7 @@
 """內建的指令：「/」選單的指令（SLASH_COMMANDS）、/menu 的說明文字、handle_slash_command。「/<技能名> <參數>」直接叫技能不在這裡
-（agent_core/execution/direct.py、flows.direct_turn；技能的名字不能跟這裡的指令撞到，evals/chat/selftest.py 的 t_direct 擋）。"""
+（agent_core/execution/direct.py、flows.direct_turn；技能的名字不能跟這裡的指令撞到，evals/chat/selftest.py 的 t_direct 擋）。
+「/check」（定期檢查，agent_core/background/checks.py）也在這裡：程式列每一項與最後一次的結果、「/check now <名字>」馬上看一次，不叫 AI。"""
+from agent_core.background import track
 from . import params
 from .state import agent, clear_pending, state
 
@@ -14,6 +16,8 @@ SLASH_COMMANDS = [
     {"cmd": "/menu", "desc": "怎麼用、每個指令做什麼", "group": "說明與查看"},
     {"cmd": "/skills", "desc": "可以直接叫的技能與用法", "group": "說明與查看"},
     {"cmd": "/trajectory", "desc": "這次用過哪些技能、成功或失敗", "group": "說明與查看"},
+    {"cmd": "/check", "desc": "定期檢查：每一項看什麼、多久一次、最後一次的結果（程式，不叫 AI）", "group": "說明與查看"},
+    {"cmd": "/check now ", "desc": "定期檢查的那一項馬上看一次（後面接名字；只有一項可以不寫）", "group": "說明與查看", "args": True},
     {"cmd": "/auto on", "desc": "查到的結果自動接著用（跟左側的「自動接續」是同一個）", "group": "開關"},
     {"cmd": "/auto off", "desc": "每一步的結果先問你要不要用", "group": "開關"},
     {"cmd": "/hybrid on", "desc": "每一步先問你；說不用的，也讓 AI 知道、接著做", "group": "開關"},
@@ -38,6 +42,34 @@ MENU_TEXT = """左邊是對話：問工作包走到哪、車在哪、站能不�
 可以打的指令：
 """ + "\n".join(f"{c['cmd']:<18}{c['desc']}" for c in SLASH_COMMANDS) + """
 /<技能名> <參數>    直接叫一個技能，不經過 AI，結果一樣存成 #編號。例：/track <工作包的名字>（一直看著）、/remind <什麼時候提醒你>"""
+
+
+def check_text(rest):
+    """「/check」後面的字 → 給人看的（程式寫的）：空的＝每一項；「now <名字>」＝那一項馬上看一次（只有一項時名字可以不寫）。"""
+    svc = track.service()
+    word, _, name = rest.partition(" ")
+    got = svc.check_state()
+    items = [it for c in got["checks"] for it in c["items"]]
+    head = []
+    if word == "now":
+        name = name.strip() or (items[0]["name"] if len(items) == 1 else "")
+        done = svc.check_now(name)
+        if "item" not in done:
+            return done["error"]
+        items = [done["item"]]
+        head = [f"「{name}」馬上看了一次" + (f"：{done['error']}" if done["error"] else "：")]
+    elif rest:
+        return "用法：/check（每一項看什麼、最後一次的結果）、/check now <名字>（那一項馬上看一次）"
+    if not items:
+        return "沒有定期檢查（讀法檔沒有寫 checks 一節）"
+    out = head or [f"定期檢查（{'開著：有變化在對話裡說' if got['auto'] else '關著：照樣看，只在「定期檢查」那一頁'}；程式做的，不叫 AI）"]
+    for it in items:
+        out += [f"「{it['name']}」：讀 {it['view']}（{it['what']}），每 {it['every']:g} 秒一次；{it['say']}", f"  最後一次：{it['last'] or '還沒讀過'}"]
+        if it["problem"]:
+            out.append(f"  讀不到：{it['problem']}")
+        out += [f"  現在清單上 {len(it['now'])} 件" + ("：" if it["now"] else "")] + [f"  - {x}" for x in it["now"]]
+    out += [f"⚠ {p}" for c in got["checks"] for p in c["problems"] + ([c["problem"]] if c["problem"] else [])]
+    return "\n".join(out)
 
 
 def handle_slash_command(message, events):
@@ -99,5 +131,8 @@ def handle_slash_command(message, events):
         return True
     if lower == "/skills":
         events.append({"channel": "system", "text": agent.skills_text()})
+        return True
+    if lower == "/check" or lower.startswith("/check "):
+        events.append({"channel": "system", "text": check_text(text[len("/check"):].strip())})
         return True
     return False

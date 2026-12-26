@@ -19,7 +19,7 @@ CODE = [
     ("domain", "領域 session", "AI", "照領域手冊的一節做，寫成一兩句；沒有的才自己選技能", ["agent_core/domain_session/*.py"]),
     ("skill", "技能", "程式", "照規格執行、會改東西的先問人；「/」直接叫", ["agent_core/execution/*.py", "skills_system/scripts/*.py"]),
     ("retrieval", "檢索", "程式", "AI 看到之前先查：說到的是什麼、現在怎樣", ["agent_core/retrieval/*.py"]),
-    ("background", "背景監看", "程式＋AI", "照流程卡等、時機到了說；推來的事件合成一件、網頁一則（照手冊查、交給 AI 還沒接）", ["agent_core/background/*.py"]),
+    ("background", "背景監看", "程式＋AI", "照流程卡等、時機到了說；推來的事件合成一件（交給 AI 還沒接）；定期看系統的清單", ["agent_core/background/*.py"]),
     ("check", "核對", "程式＋AI", "出處、號碼、名字照結果核對；太長先摘", ["agent_core/verification/*.py"]),
     ("records", "紀錄與記憶", "程式", "#編號、一句話一份、請它記住的、壓縮", ["agent_core/records/*.py"]),
     ("common", "設定與共用", "程式", "常數與改過的設定；讀 prompts/ 與知識文件（大家都用，不畫線）", ["agent_core/common/*.py", "agent_core/__init__.py"]),
