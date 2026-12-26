@@ -395,5 +395,6 @@ TOOL_EXEC_TIMEOUT = 600
 # =========================================================
 MAIN_MODEL = _env("WEB_CONSOLE_MODEL", "gemma4:e4b")
 OLLAMA_DEFAULT = "http://127.0.0.1:11434"     # 跑模型的程式（Ollama）的出廠位址：沒設 OLLAMA_HOST 時 ollama 套件連的就是這裡（網頁〈連線〉列的、連不到時說的都是這個）
+MODEL_CHECK_SEC = 5                           # 網頁上面那一條「沒有模型」（A①）：問過 Ollama 叫不叫得到之後記幾秒（網頁每 5 秒讀一次 /api/model；問的是有哪些模型，不叫它寫字）
 MAIN_THINK_DEFAULT = _env("AGENT_MAIN_THINK", False)
 AUTO_DEFAULT = _env("AGENT_AUTO", False)

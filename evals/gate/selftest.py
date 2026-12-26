@@ -2744,6 +2744,122 @@ def main():
                 agent.reset_conversation()
                 agent.pop_notices()
 
+        def t_nomodel():
+            # 沒有模型（A①；框架討論紀錄第九十三次的量法 N1～N6，寫在動程式之前）：要叫 AI 挑之前先問（model_check：網頁開的時候才接，這裡換成假的），叫不到就不叫 AI——
+            # 程式寫原因與查到的名字、照手冊列按鈕（一顆一句「/」指令，點了跟自己打一樣、不叫 AI）；這一句跟叫不到時一樣留在對話裡（down 那一則）、紀錄標叫不到；
+            # 回「對嗎？」照舊由程式做；模型回來照常、AI 看得到上一句沒答到。問 Ollama 只列模型（stopping.model_down）；網頁上面那一條照 /api/model
+            from http.server import ThreadingHTTPServer
+            from web_app import server
+            from agent_core.records import cases
+            from agent_core.common import stopping
+            from agent_core.common.protocol import program_message
+
+            class Ollama:
+                """假的 Ollama：list 回這幾個模型；refused 是連不上。"""
+                def __init__(self, *names, refused=False):
+                    self.names, self.refused = names, refused
+
+                def list(self):
+                    if self.refused:
+                        raise httpx.ConnectError("[Errno 111] Connection refused")
+                    return {"models": [{"model": n} for n in self.names]}
+            assert stopping.model_down("zq:1b", Ollama("zq:1b")) == stopping.model_down("zq", Ollama("zq:latest")) == "", "有這個模型（沒寫版本是 latest）"
+            assert stopping.model_down("zq:1b", Ollama("zq:7b")).startswith("Ollama 裡沒有 zq:1b 這個模型") and stopping.model_down("zq", Ollama("zq:7b")).startswith("Ollama 裡沒有 zq 這個模型")
+            why = stopping.model_down("zq:1b", Ollama(refused=True))
+            assert why.startswith("連不到跑模型的 Ollama") and why == stopping.why_down(httpx.ConnectError("x"), "zq:1b"), ("跟叫的時候叫不到同一句", why)
+            home, _, _, reader = roster_world()
+            saved = agent.roster_reader, agent.model_check
+            agent.roster_reader = reader(cars=("tb1",), points=(("8", "FR取貨"), ("15", "FL取貨")), things=(("S1 模擬：兩站", False), ("S2 模擬：兩站", False)))
+            agent.model_check = lambda model: why
+            down_note = program_message(prompt_files.load("harness/reminders.md", "down", done="還沒有做任何事"))
+            try:
+                agent.reset_conversation()
+                cannot = next(a for a in agent.domain_registry()["all"][home]["asks"] if a["cannot"])
+                # N2：十句的按鈕剛好是這樣、照這個順序（用真的手冊；名字填好的「/」指令）；不叫模型；N5：對話裡是那一句＋down 那一則，紀錄標叫不到，第一關那一筆寫原因、列了哪幾節與為什麼
+                for said, want, line in (("S1 到哪了", ["/status_check rmf S1"], "S1 是"), ("幫我盯著 S1", ["/track S1"], "S1 是"),
+                                         ("S1 到第二站叫我", ["/track S1", "/remind S1 到第二站叫我"], "S1 是"),
+                                         ("tb1 在哪", ["/status_check rmf tb1", "/api_query rmf robots tb1"], "tb1 是"), ("tb1 還有多少電", ["/api_query rmf robots tb1"], "tb1 是"),
+                                         ("車子都在哪", ["/status_check rmf 全部", "/api_query rmf robots"], "這一句沒有交給 AI"),
+                                         ("取消 S1", [], f"手冊〈{cannot['name']}〉：{cannot['cannot']}"),
+                                         ("今天天氣如何", [], "（這一句裡找不到名單上的名字、也沒有手冊認得的字）；打「/」看能用的指令。"),
+                                         ("S9 到哪了", [], "的名單上沒有 S9（現在有：車 tb1；"), ("FL取貨 可以用了嗎", ["/status_check rmf FL取貨"], "FL取貨 是")):
+                    ollama.chat = fake = FakeChat()
+                    before = len(agent.messages)
+                    d = agent.start_turn(said)
+                    agent.case_end()
+                    text = d["events"][0]["text"]
+                    assert (d["action"], d["case"], fake.calls, d["events"][0]["title"]) == (gate.PROGRAM, gate.NOMODEL, [], gate.NOMODEL), (said, d, fake.roles())
+                    assert [b["send"] for b in d["buttons"]] == [b["text"] for b in d["buttons"]] == want and bool(d["ask"]) == bool(want) and all(b["reason"].startswith("手冊〈") for b in d["buttons"]), (said, d["buttons"])
+                    assert text.startswith(f"叫不到模型：{why}。這一句沒有交給 AI。") and line in text and text.endswith("手冊沒寫的事、要找原因的要 AI：模型好了之後再問一次。"), (said, text)
+                    assert agent.messages[before:] == [{"role": "user", "content": said}, down_note], (said, agent.messages[before:])
+                    job = job_of(d)
+                    offers = job["decision"]["offers"]
+                    assert job["decision"]["reason"] == why and ["/" + s for o in offers for s in o["steps"]] == want and all(o["why"] for o in offers) and "calls" not in job, (said, job["decision"])
+                    row = agent._case_lines(d["job"])[-1]
+                    assert cases.DOWN in row["flags"] and row["reply"] == text, (said, row)
+                assert [(o["ask"], o["why"]) for o in job_of(agent.start_turn("幫我盯著 S1"))["decision"]["offers"]][0][1] == "說了「盯」"
+                agent.case_end()
+                # N4：程式會的照做——在等「對嗎？」時回對：程式照做、不叫 AI（叫不到也一樣）
+                answered, book = [], gate.load(agent.base_path)[0]
+                with staged(confirm="我會在 第 2 站 到站 時提醒你。對嗎？", answered=answered):
+                    ollama.chat = fake = FakeChat()
+                    d = agent.start_turn(book["yes"][0])
+                    agent.case_end()
+                    assert d["case"] == gate.CONFIRM and answered[-1] == ("a1", True) and fake.calls == [], (d, answered)
+                # N6：模型回來，下一句照常交給 AI，AI 看得到上一句沒答到
+                agent.model_check = lambda model: ""
+                ollama.chat = fake = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT), reply="好。")])
+                d = agent.start_turn("好了嗎")
+                assert d["action"] == gate.DIRECT and fake.roles() == ["gate"] and "那時候叫不到模型" in "".join(m["content"] for m in fake.first("gate")["messages"]), (d, fake.roles())
+                agent._first_reply_raw = None
+                agent.set_current_task("（清掉）")
+                # N1、N3：網頁——上面那一條照 /api/model（記 MODEL_CHECK_SEC 秒；狀態跟著每個事件帶最後一次問到的）；按鈕點了送出的就是那一句「/」指令（照「/」直接叫、不叫模型）
+                httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.ConsoleHandler)
+                threading.Thread(target=httpd.serve_forever, daemon=True).start()
+                url = f"http://127.0.0.1:{httpd.server_address[1]}"
+                try:
+                    agent.model_check = lambda model: why
+                    flows._MODEL.update(model=None, at=0.0, down="")
+                    assert flows.build_stats()["model_down"] == "", "還沒問過：狀態不自己去問 Ollama（不擋串流）"
+                    with urllib.request.urlopen(url + "/api/model", timeout=10) as r:
+                        assert json.loads(r.read()) == {"model": agent.model, "down": why}
+                    assert flows.build_stats()["model_down"] == why
+                    agent.model_check = lambda model: ""
+                    assert flows.model_state(ask=True) == why, "記 MODEL_CHECK_SEC 秒：剛問過不再問"
+                    agent.model_check = lambda model: why
+                    from evals import browser
+                    chrome = browser.chrome_path()
+                    if chrome is None:
+                        print("   （這台沒有 Chrome：t_nomodel 的網頁那一段略過）")
+                    else:
+                        ran, real_exec = [], agent._run_script_process
+                        agent._run_script_process = lambda *a: ran.append(a[0]) or "[PASS] （測試）"
+                        page = browser.Page(chrome, os.path.join(tmp, "browser_nomodel"))
+                        try:
+                            ollama.chat = fake = FakeChat()
+                            page.go(url, ready="typeof showModelDown === 'function'")
+                            page.until("document.getElementById('model-down').classList.contains('show') && document.getElementById('model-down').textContent.startsWith('沒有模型：連不到跑模型的 Ollama')"
+                                       " && document.getElementById('stat-model').classList.contains('critical')", what="上面那一條：沒有模型與原因、模型那一顆變紅")
+                            page.js("msgBox.value = 'S1 到哪了'; sendBtn.click(); 1")
+                            page.until("[...chatLog.querySelectorAll('.entry.system')].some(e => e.textContent.includes('這一句沒有交給 AI'))"
+                                       " && [...chatLog.querySelectorAll('.gate-opt button')].some(b => b.textContent === '/status_check rmf S1') && sendBtn.textContent === '送出'", what="程式寫的一則與照手冊列的按鈕")
+                            page.js("[...chatLog.querySelectorAll('.gate-opt button')].find(b => b.textContent === '/status_check rmf S1').click(); 1")
+                            page.until("[...chatLog.querySelectorAll('.entry.user')].some(e => e.textContent.includes('/status_check rmf S1')) && sendBtn.textContent === '送出'", what="點了跟自己打那一句一樣")
+                            assert ran == ["status_check_cmd.py"] and fake.calls == [], (ran, fake.roles())
+                            agent.model_check, flows._MODEL["at"] = (lambda model: ""), 0.0
+                            page.js("pollModel(); 1")
+                            page.until("!document.getElementById('model-down').classList.contains('show') && !document.getElementById('stat-model').classList.contains('critical')", what="模型回來就收起來")
+                        finally:
+                            page.close()
+                            agent._run_script_process = real_exec
+                finally:
+                    httpd.shutdown()
+            finally:
+                agent.roster_reader, agent.model_check = saved
+                flows._MODEL.update(model=None, at=0.0, down="")
+                agent.set_current_task("（清掉）")
+                agent.reset_conversation()
+
         # ------------------------------------------------------------ 使用者請它記住的事
         def t_memory():
             # 對話手冊〈記住一件事〉（agent_core/records/memory.py）：AI 只挑那一種，程式照原話存、寫好回的那一則、不再叫 AI；說到哪一個東西記在它底下，之後說到同一個（叫別的名字也算）
@@ -3169,6 +3285,8 @@ def main():
                           "網頁的 👍／👎 在最後那一則回覆下面", t_cases),
                          ("⏹ 中止（待辦 #144）：AI 正在寫的馬上停、連線關掉，正在跑的技能跑完才停、下一個不做；對話裡留那一句與做到哪裡，接著問照常；領域 session 的紀錄寫明停了；"
                           "沒有登記中止的（CLI、評測）照舊；無頭的 Chrome 真的按：送出變成中止、停了變回送出；叫不到模型（沒開、沒有這個模型、載不起來）說哪裡不對、怎麼修，不說成 AI 沒答好", t_stop),
+                         ("沒有模型（A①）：叫 AI 挑之前先問，叫不到就不叫 AI——程式寫原因與查到的名字、照手冊列按鈕（十句剛好是量法寫的那幾句「/」指令）；這一句與 down 那一則留在對話裡、"
+                          "紀錄標叫不到、第一關那一筆寫列了哪幾節與為什麼；回「對嗎？」照舊；模型回來照常；網頁上面那一條照 /api/model，按鈕點了照「/」直接叫", t_nomodel),
                          ("使用者請它記住的事（對話手冊〈記住一件事〉）：AI 只挑那一種，程式照原話存、寫好回的那一則、不再叫 AI；之後說到同一個東西附在答案下面、不放進 AI 看的字；"
                           "沒說到東西的每一次都給 AI 看，一件都沒有時字不變；要拿掉的列按鈕、按了才拿掉；記住再做一件的都做；檔案讀不懂不蓋掉；網頁那一頁", t_memory),
                          ("每一種會列按鈕的情形，每一顆都按一遍（網頁的那一條路）：不出錯、按了一定有回話或接著問", t_press_all),

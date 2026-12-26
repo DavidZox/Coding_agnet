@@ -1,5 +1,7 @@
 """回合流程：第一關（gate_turn、gate_choose_turn）、run_turn（ask_ai → run_tool 迴圈）、工具結果的決策、附圖的視覺 sub-session、對話框直接叫技能
-（direct_turn）、狀態列。"""
+（direct_turn）、狀態列（叫不叫得到模型：model_state，網頁上面那一條「沒有模型」；A①）。"""
+import time
+
 from vision import (
     DEFAULT_MODEL as VISION_MODEL,
     VisionError,
@@ -14,7 +16,7 @@ from agent_core.common.config import (
            TOKEN_THRESHOLD,
            TOOL_RESULT_TOKEN_THRESHOLD,
 )
-from agent_core.common.config import DIRECT_HEAD_LINES
+from agent_core.common.config import DIRECT_HEAD_LINES, MODEL_CHECK_SEC
 from agent_core.execution import composite
 from agent_core.execution.direct import parse_direct
 from agent_core.main_session.gate import BUTTONS, PROGRAM, SIDES
@@ -28,6 +30,7 @@ from .state import agent, clear_pending, pending, state, vision_session
 
 
 MAX_AUTO_ITERATIONS = 25  # 安全防護：避免 auto 模式下模型無限迴圈卡住伺服器
+_MODEL = {"model": None, "at": 0.0, "down": ""}     # 最後一次問到的：哪一個模型、幾點問的、叫不到的原因（model_state）
 
 
 # =========================================================
@@ -51,8 +54,19 @@ def switches(on):
     return [composite.domain_label(d) for d in reg["domains" if on else "off"].values()] + ([agent.own_label()] if reg["own_on"] == on else [])
 
 
+def model_state(ask=False):
+    """網頁上面那一條「沒有模型」（A①）：對話用的模型叫不到的原因；叫得到、沒有接 model_check（測試、CLI）是空的。照最後一次問到的回；ask（/api/model，網頁每 5 秒讀一次）
+    又超過 MODEL_CHECK_SEC 秒、或換了模型時當下再問一次（agent.model_check：只問 Ollama 有哪些模型）——狀態跟著每一個事件送（build_stats），那裡只讀記下來的，問 Ollama 不擋串流。"""
+    if agent.model_check is None:
+        return ""
+    model = agent.model
+    if ask and (_MODEL["model"] != model or time.time() - _MODEL["at"] >= MODEL_CHECK_SEC):
+        _MODEL.update(model=model, at=time.time(), down=agent.model_check(model))
+    return _MODEL["down"] if _MODEL["model"] == model else ""
+
+
 def build_stats():
-    
+
     # ROS 2 Workspace 狀態：從 SkillAgent 讀取，不在 Web Console 另外維護。
     workspace_state = getattr(
         agent, "current_ros2_workspace", {}
@@ -95,6 +109,7 @@ def build_stats():
         "attachments": vision_session.count(),
         "vision_model": VISION_MODEL,
         "main_model": agent.model,             # 🧠 主對話的模型與 thinking（「🧠 模型」設定、/model、/think）
+        "model_down": model_state(),           # 叫不到模型的原因（A①；只讀最後一次問到的）
         "main_think": bool(agent.main_think),
         "domains_on": switches(True),           # 啟用的領域（上面那一排；主 session 自己做也算一個）
         "domains_off": switches(False),
@@ -280,8 +295,10 @@ def _gate_go(decision, events, content=None):
         events.append({"channel": "progress", "text": f"🧭 第一關：{picked}{decision['case']}——程式照做、沒有{'再' if picked else ''}叫 AI"})
         for ev in decision.get("events") or []:
             events.append(ev)
-        if decision.get("buttons"):              # 沒有啟用、句子裡的名字是啟用的領域的：下面多一顆「看 <名字> 現在怎樣」（gate._gate_off），等人按
-            events.append({"channel": "gate", "job": decision.get("job"), "text": decision.get("ask"), "buttons": decision["buttons"], "title": "🧭 還是要看這個？"})
+        if decision.get("buttons"):              # 沒有啟用、句子裡的名字是啟用的領域的：下面多一顆「看 <名字> 現在怎樣」（gate._gate_off），等人按；
+            #                                      叫不到模型：照手冊的做法，一顆一句「/」指令（gate._gate_nomodel；按鈕帶 send，網頁照自己打的那一句送）
+            events.append({"channel": "gate", "job": decision.get("job"), "text": decision.get("ask"), "buttons": decision["buttons"],
+                           "title": decision.get("title") or "🧭 還是要看這個？"})
         return False
     if decision.get("looked") and decision["case"] != "按鈕":       # 按了按鈕的：同一句剛剛寫過
         events.append({"channel": "progress", "text": f"🔎 {decision['looked']}"})

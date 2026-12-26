@@ -8,6 +8,7 @@
   手冊沒寫的事會被硬挑成最像的一節（「<某個程式> 的佇列有幾筆」挑成〈工作包走到哪〉）。
 - 做法寫「自己查」（OPEN）的那一節（要找原因、沒有固定做法的）：挑到它就跟手冊沒有一樣，照原來的方式做——寫成一節，AI 才不會挑最像的那一節（〈為什麼卡住〉挑成〈走到哪〉）。
 - 照挑的排要做什麼（plan）：格子換成這一句說的那一種名字（說了好幾個就一個一份，各答各的；名單上沒有的照人說的填——讓技能照實說沒有）；一個都填不出來就做「沒說是哪一個」。
+- 沒有模型、AI 挑不了的時候（offer；A①，框架討論紀錄第九十三次）：程式照同一套（認得的字、名字的種類、對象的字）列這一句能用的節與要做的，給人按（gate._gate_nomodel）。
 執行、AI 回答與核對在領域 session（domain_session._book）。手冊不寫回答要說什麼：以前有一行「回答要有」，小的模型照它抄、不答人問的那一件（設計筆記 2.267）。
 """
 import os
@@ -134,6 +135,28 @@ def wanted(acts, text):
 def menu(asks, kinds):
     """目錄列哪幾節：這一句說到的名字是哪幾種（kinds）就列對象有其中一種的，加上沒寫對象的；沒說到名字的全部列。"""
     return [a for a in asks if not kinds or not a["kinds"] or set(a["kinds"]) & set(kinds)]
+
+
+def offer(asks, text, found, background=lambda skill: False):
+    """沒有模型、AI 挑不了的時候，程式照手冊列這一句能用的做法給人按 → [{"ask": 那一節, "why": 為什麼列, "steps": [(技能, 參數)]}]（照手冊的順序；一節說了好幾個名字的一個一份，同 plan）：
+    - 這一句有「認得的字」的節（spoken）：只列那幾節（why：說了「<字>」）；
+    - 沒有的：名單上對到的名字（found）是哪幾種，列對象有那一種的節（menu；why：<名字> 是<那一種>）；沒說名字、說了對象的字（例：車）的，列對象有那個字的節，照「沒說是哪一個」做；都沒有就不列；
+    - 要它做事的節（acts_of）要這一句說到它的認得的字才列（wanted：只是問「到了嗎？」不列〈到了叫我〉）；寫「自己查」的不列（要 AI）；寫「做不到」的只在說到它的認得的字時列（steps 是空的，呼叫端寫那一句）。
+    名單上沒有的名字不填進格子：技能也只會說沒有，呼叫端寫名單上現在有哪些。"""
+    kinds = {h["kind"] for h in found}
+    heard = {name: word for word, name in spoken(asks, text, kinds, requests(asks, background))}
+    if heard:
+        picked = [(a, f"說了「{heard[a['name']]}」") for a in asks if a["name"] in heard]
+    elif kinds:
+        picked = [(a, "、".join(f"{h['name']} 是{a['of'][a['kinds'].index(h['kind'])]}" for h in found if h["kind"] in a["kinds"]) or "這一節沒寫對象") for a in menu(asks, kinds)]
+    else:
+        picked = [(a, f"說了「{w}」") for a in asks for w in [next((w for w in a["of"] if said(w, text)), None)] if w]
+    acts, out = acts_of(asks, background), []
+    for a, why in picked:
+        if a["open"] or (a["cannot"] and a["name"] not in heard) or (a in acts and not wanted([a], text)):
+            continue
+        out += [{"ask": a, "why": why, "steps": [s[:2] for s in g["steps"]]} for g in plan([a], [(1, a["id"])], [text], found, whole=background)]
+    return out
 
 
 def fits(asks, what, found):

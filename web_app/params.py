@@ -16,6 +16,7 @@ from agent_core.common import settings
 from agent_core.common.settings import LOGS_DIRNAME
 from agent_core.common.config import CASES_DIRNAME, DOMAIN_JOBS_DIRNAME, DOMAINS_ALL, DOMAINS_OWN, EXTRACT_JOBS_DIRNAME, FACTORY, GATE_JOBS_DIRNAME, OLLAMA_DEFAULT
 from agent_core.common.model_caps import supports_thinking
+from agent_core.common.stopping import listed_models
 from agent_core.execution import composite
 from agent_core.main_session import orchestrator
 from skills_system.scripts._api_common import service_files
@@ -118,14 +119,8 @@ def _domains():
 
 
 def available_models():
-    """Ollama 裡的模型名稱（排序）；連不到時是空的。"""
-    try:
-        import ollama
-        res = ollama.Client(timeout=3).list()       # 位址寫錯時不能一直等：要開得了這一頁才改得回來
-        models = res.get("models") if hasattr(res, "get") else getattr(res, "models", [])
-        return sorted({(m.get("model") or m.get("name")) if hasattr(m, "get") else getattr(m, "model", "") for m in models or []} - {None, ""})
-    except Exception:   # noqa: BLE001
-        return []
+    """Ollama 裡的模型名稱（排序；stopping.listed_models，跟「叫不叫得到」同一份）；連不到時是空的。"""
+    return sorted(listed_models()[0])
 
 
 def _text(value):

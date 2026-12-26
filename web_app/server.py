@@ -12,7 +12,7 @@ from agent_core.interface import hostcheck
 from agent_core.common.config import PROJECT_ROOT
 from agent_core.records import memory
 from agent_core.common import settings
-from agent_core.common.stopping import ModelDown, Stopped
+from agent_core.common.stopping import ModelDown, Stopped, model_down
 from agent_core.common.turn import after_turn_compression
 from . import params, pushed, texts
 from agent_core.background import track
@@ -27,6 +27,7 @@ from .flows import (
     direct_turn,
     gate_choose_turn,
     gate_turn,
+    model_state,
     run_turn,
 )
 from .state import (
@@ -165,6 +166,10 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/status":
             self._send_json(build_stats())
+            return
+        if self.path == "/api/model":
+            # 叫不叫得到對話用的模型（A①）：網頁每 5 秒讀一次，上面那一條「沒有模型」照它；不進對話的 lock（AI 在回答時照樣讀得到）
+            self._send_json({"model": agent.model, "down": model_state(ask=True)})
             return
         if self.path == "/api/commands":
             # 「/」選單的內容：功能開關／指令 + 可以直接叫的技能（direct_catalog：技能索引的分類、有骨架的照領域；每個附用法）
@@ -460,6 +465,7 @@ def main():
     port = int(os.environ.get("WEB_CONSOLE_PORT", "8765"))
     server = ThreadingHTTPServer((host, port), ConsoleHandler)
     track.service().begin()   # 📍 追蹤的背景：先從存檔接著追，之後每秒讀一次（沒有在追的時候不讀）
+    agent.model_check = model_down      # 叫 AI 之前先問叫不叫得到（A①）：叫不到時第一關由程式照手冊列按鈕、網頁上面寫「沒有模型」（測試不接，照舊直接叫）
 
     print("\n" + "=" * 50)
     print(f"🌐 FIH RMF 調度系統 AI Agent 已啟動: http://{host}:{port}")

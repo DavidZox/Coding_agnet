@@ -2093,6 +2093,17 @@ def main():
             assert todo([(1, "3")], ["揀好叫我"], []) == [("揀好叫我", [1], [("remind", "揀好叫我")])], "填不出來的那一步不做"
             assert todo([(1, "1"), (2, "1")], ["c1 在動嗎？", "還是停著？"], [c1]) == [("推車在哪", [1, 2], [("status_check", "wms c1")])], "兩項一樣的只做一次"
             assert todo([(1, "4")], ["取消第一單"], [w1]) == [("改訂單", [1], [])]
+            # 沒有模型時程式照手冊列的（offer；A①，第九十三次）：同一套換到倉庫照樣列——說了認得的字只列那幾節；沒有的照名字的種類列（要它做事的要說到它的字才列、做不到的要說到它的字、
+            # 自己查的不列）；沒說名字、說了對象的字的照「沒說是哪一個」；都沒有就不列
+            bg = {"track", "remind"}.__contains__
+            offer = lambda book, text, found: [(o["ask"]["name"], o["why"], o["steps"]) for o in handbook.offer(book, text, found, bg)]
+            assert offer(asks, "c1 在哪", [c1]) == [("推車在哪", "c1 是車", [("status_check", "wms c1")])]
+            assert offer(asks, "第一單揀到哪", [w1]) == [("訂單揀到哪", "第一單 是訂單", [("status_check", "wms 第一單")])], "要它做事的、做不到的沒說到它的字：不列"
+            assert offer(asks, "第一單揀好叫我", [w1]) == [("揀好叫我", "說了「叫我」", [("track", "第一單"), ("remind", "第一單揀好叫我")])]
+            assert offer(asks, "推車都在哪", []) == [("推車在哪", "說了「車」", [("status_check", "wms 全部")])] and offer(asks, "今天天氣如何", []) == []
+            assert offer(more, "c1 為什麼不走", [c1]) == [("推車在哪", "c1 是車", [("status_check", "wms c1")])], "自己查的不列（要 AI）"
+            said_cancel = handbook.parse(ask_book.replace("- 做不到：", "- 認得的字：取消\n- 對象：訂單\n- 做不到：", 1), "wms/HANDBOOK.md", kinds, tools)[0]
+            assert offer(said_cancel, "取消第一單", [w1]) == [("改訂單", "說了「取消」", [])], "做不到的說到它的字：列出來（沒有要做的，呼叫端寫那一句）"
             # 名字中間有空白的（「W-1 號架」）：指令列的加引號（不加會變成兩個參數），整段交給它的（在背景跑的、原話）不加；一步一步記是第幾步
             w3, given = {"name": "第 三單", "kind": "thing"}, ["第 三單揀好叫 我"]
             assert [g["steps"] for g in handbook.plan(asks, [(1, "2"), (1, "3")], given, [w3], whole=lambda skill: skill != "status_check")] == [

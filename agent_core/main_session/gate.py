@@ -10,6 +10,8 @@
   答案下面由程式寫明沒有啟用的那一部分沒有查（off_note）；程式自己要交給一個領域時（往下查最新的）也先看有沒有啟用，按鈕只列啟用的；關掉的領域的名單不查。
   「主 session 自己做」也有開關（orchestrator.own_on；設定的字 DOMAINS_OWN）：關著時那一行一樣照寫、多一個 off（第八十一次）。
   放在主 session 的 system prompt（handbook_block）；動態區只有先前的東西的目錄（drawer_index：拓樸每一節現在幾行，不給內容）。
+- 叫不到模型（NOMODEL、_gate_nomodel；A①，第九十三次）：要叫 AI 挑之前先問一次（model_check，網頁開的時候才接上），叫不到就不叫 AI——程式寫原因與查到的名字，
+  照各領域的手冊列這一句能用的做法（handbook.offer），一顆按鈕一句「/」指令；這一句照叫不到時一樣留在對話裡。程式會的（回「對嗎？」、查名字）在它前面，照舊。
 - 先查再挑：AI 看到這一句之前程式先查的（名字在各領域現在的名單上是什麼、先前的東西、背景現在在追的）在 lookup.py（檢索）；
   只挑了另一個領域的，答案下面由程式多一個「看 <名字> 現在怎樣」（_gate_side）。
 - 挑（_gate_first）：主 session 的第一次回覆（schemas.first_schema：reason、pick，後面照舊 thought、reply、action）；pick 不在清單、格式不對、
@@ -70,11 +72,12 @@ ACTIONS = (DIRECT, MAP, OWN, TASK, BUTTONS, KEEP)
 CONFIRM, UNMATCHED, SEVERAL, OTHER = "回「對嗎？」", "對不到", "好幾個都像", "在等「對嗎？」時說了別的"
 BOTH, KNOWN = "兩件都要做", "名單上有"           # 〈先查再問〉：挑了領域的事也挑了自己做／還是挑不出來、可是名單上有人說的名字
 OFF = "沒有啟用"                                 # 〈先只開放〉：挑了關掉的領域（清單那一行的 off）→ 程式直接回（決定的 action 與 case）
+NOMODEL = "沒有模型"                             # A①（第九十三次）：要叫 AI 挑之前問了，叫不到模型 → 程式照手冊列按鈕（_gate_nomodel）
 SIDES = "說到兩個地方的東西"                      # 〈再確認〉：名字是一個領域的，說的卻是另一個領域管的東西 → AI 看到這一句時，兩邊各是什麼都寫了
 AGAIN = "剛查過又問"                              # 〈時效〉：挑了問先前的，照的那一則是查來的、會變的 → 先問這一句跟前面的對話是什麼關係（BACK／ONWARD，照抄名稱）
 BACK, ONWARD = "回顧", "往下"
 NOT_THIS = "again"                                # 照領域手冊答的下面那一顆「不是問這個」的編號（book_button）
-FIXED = {CONFIRM: PROGRAM, UNMATCHED: ODD, SEVERAL: ODD, OTHER: ODD, BOTH: ODD, KNOWN: ODD, SIDES: ODD, AGAIN: ODD, OFF: ODD}     # 程式認得的節：名稱 → 關
+FIXED = {CONFIRM: PROGRAM, UNMATCHED: ODD, SEVERAL: ODD, OTHER: ODD, BOTH: ODD, KNOWN: ODD, SIDES: ODD, AGAIN: ODD, OFF: ODD, NOMODEL: ODD}     # 程式認得的節：名稱 → 關
 FOUND, OPEN, MISSING = "照先前的答", "打開存過的結果", "先前的沒有寫到"   # 照先前的答之後程式怎麼判（settle）
 WRITTEN, UNWRITTEN = "有寫到", "沒寫到"                                    # 照先前的答：AI 先挑那幾行有沒有寫到人問的（照抄名稱），程式照它走（待辦 #130）
 ASKS = {None: "看不出要做什麼，點一個：", SEVERAL: "這兩種都像，點一個：", UNMATCHED: "AI 沒有挑出是哪一種，點一個：",
@@ -483,6 +486,9 @@ class GateMixin:
         self._memory_said = memory.told(self.memory_about(job["roster"]["hits"])) if current["記住的事"] else ""      # 說到的東西，使用者請它記住過什麼
         job["barred"], job["near"] = self._gate_barred(job), self._gate_near(job)
         able = [o for o in opts if o["action"] not in job["barred"] and (not job["near"] or o["domain"] in (None, *job["near"]))]      # 這一句能挑的：第一次、退回重挑都只給這幾行
+        down = self.model_check(self.model) if self.model_check else ""      # 叫 AI 之前先問叫不叫得到（網頁才接；stopping.model_down）
+        if down:
+            return self._gate_nomodel(job, said, down)
         got = self._gate_first(job, "first", able, extra)
         job.update(index=index_lines(book["map"], current, opts), options=[{k: o[k] for k in ("id", "kind", "action", "domain", "label", "text", "off")} for o in opts])
         decision = decide(opts, got)
@@ -586,6 +592,38 @@ class GateMixin:
         self.case_reply(text)
         if buttons:
             self._gate_pending = {"job": out["job"], "buttons": buttons, "content": content or job["said"], "after": True}
+        return out
+
+    def _gate_nomodel(self, job, said, down):
+        """叫不到模型（A①；框架討論紀錄第九十三次、對話手冊〈沒有模型〉）：不叫 AI。程式寫一則——叫不到的原因、名單上查到的名字是什麼（名單上沒有的寫現在有哪些）——
+        再照各領域的手冊列這一句能用的做法（handbook.offer），一顆按鈕一句「/」指令（send：網頁照自己打的那一句送出，照「/」直接叫、不叫 AI）。這一句跟叫的時候叫不到一樣
+        留在對話裡（stopped：後面接 down 那一則），模型回來之後 AI 知道這一句沒答到。存一筆（PROGRAM，case 是 NOMODEL）：原因、列了哪幾節、為什麼列、每一顆是哪一句。"""
+        reg, got = self.domain_registry(), job["roster"]
+        known = {h["name"].casefold() for hs in got["hits"].values() for h in hs}
+        offers = [dict(o, domain=n) for n, d in reg["domains"].items() for o in handbook.offer(d["asks"], said, got["hits"].get(n) or [], self.background_spec)]
+        unknown = [w for w in names(said) + roster.numbered(said) if w.casefold() not in known and not _FILE.search(w)]
+        lines = [f"叫不到模型：{down}。這一句沒有交給 AI。", self._roster_text(got["hits"]) if got["hits"] else "", self._gone_text(job)]
+        lines += [f"{self._roster_labels([n])}的名單上沒有 {'、'.join(unknown)}（現在有：{have}）。" for n, have in got["have"].items() if unknown and have and reg["all"][n]["roster"]]
+        lines += [f"{self._roster_labels([n])}的名單現在讀不到（{why}）。" for n, why in got["problems"].items()]
+        lines += [f"手冊〈{o['ask']['name']}〉：{o['ask']['cannot']}" for o in offers if o["ask"]["cannot"]]
+        buttons = []
+        for o in offers:
+            for k, (skill, args) in enumerate(o["steps"]):
+                send = f"/{skill} {args}".strip()
+                if send not in {b["send"] for b in buttons}:
+                    order = f"第 {k + 1} 步（共 {len(o['steps'])} 步，照順序按）" if len(o["steps"]) > 1 else ""
+                    buttons.append({"id": str(len(buttons) + 1), "text": send, "send": send, "reason": f"手冊〈{o['ask']['name']}〉{order}：{o['why']}"})
+        if not buttons and not any(o["ask"]["cannot"] for o in offers):
+            lines.append("手冊沒有這一句能用的做法" + ("" if got["hits"] else "（這一句裡找不到名單上的名字、也沒有手冊認得的字）") + "；打「/」看能用的指令。")
+        lines.append("手冊沒寫的事、要找原因的要 AI：模型好了之後再問一次。")
+        text = "\n".join(x for x in lines if x)
+        self.stopped(down)
+        out = self._gate_save(job, {"action": PROGRAM, "case": NOMODEL, "reason": down, "text": text, "events": [{"channel": "notice", "title": NOMODEL, "text": text}],
+                                    "offers": [{"domain": o["domain"], "ask": o["ask"]["name"], "why": o["why"], "steps": [f"{s} {a}".strip() for s, a in o["steps"]]} for o in offers],
+                                    "buttons": buttons, "ask": "照手冊的做法（點了跟自己打那一句一樣：程式照做，不叫 AI）：" if buttons else "", "title": "📖 沒有模型：照手冊的做法"})
+        self.case_gate(out, False)
+        if self._case:
+            self._case["reply"] = text
         return out
 
     def _off_text(self, part=False):

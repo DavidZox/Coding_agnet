@@ -437,7 +437,7 @@ def main():
                 req = urllib.request.Request(url + "/api/send", data=json.dumps({"message": "你好"}).encode(), headers={"Content-Type": "application/json"})
                 with opener.open(req, timeout=60) as r:
                     said = [json.loads(x)["event"] for x in r.read().decode().splitlines() if json.loads(x)["type"] == "event"]
-                assert [e["title"] for e in said if e["channel"] == "notice"] == ["叫不到 AI"] and "127.0.0.1:9" in str(said), ("沒開 Ollama：說連不到哪裡", said)
+                assert [e["title"] for e in said if e["channel"] == "notice"] == ["沒有模型"] and "127.0.0.1:9" in str(said), ("沒開 Ollama：叫 AI 之前先問過（A①），說連不到哪裡", said)
                 from evals import browser
                 chrome = browser.chrome_path()
                 if chrome is None:

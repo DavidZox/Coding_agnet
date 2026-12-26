@@ -87,6 +87,8 @@
   #right-panel { flex: 1; }
   #right-panel.wide { flex: 2.2; }
   .panel-head { display: flex; align-items: baseline; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--divider); }
+  .model-down { display: none; padding: 10px 18px; background: var(--critical-soft); color: var(--critical); border-bottom: 1px solid var(--divider); font-size: 13px; line-height: 1.6; }
+  .model-down.show { display: block; }
   .panel-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
   .panel-head p { flex: 1; margin: 0; font-size: 12.5px; color: var(--text-muted); }
   .log { flex: 1; overflow-y: auto; padding: 16px 18px; }
@@ -354,6 +356,7 @@ try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dat
 <main id="page-chat">
   <section class="panel">
     <div class="panel-head"><h2>對話</h2><p>問工作包、機器人、站點的事，或請它盯著、到了叫你</p></div>
+    <div class="model-down" id="model-down"></div>
     <div class="log" id="chat-log"></div>
 <footer>
   <div id="track-bar">
@@ -503,6 +506,28 @@ function online(ok) {
   el.textContent = ok ? '● 連線中' : '● 斷線';
   el.className = 'pill ' + (ok ? 'good' : 'critical');
 }
+const MODEL_POLL_MS = 5000;   // 叫不叫得到對話用的模型（A①）：多久讀一次 /api/model（伺服器問 Ollama 有哪些模型、記 5 秒，不叫它寫字）
+function showModelDown(down) {
+  // 叫不到對話用的模型：對話欄最上面一條寫原因（跟「叫不到 AI」那一則同一句）與現在能做什麼，上面模型那一顆變紅；叫得到就收起來
+  const bar = document.getElementById('model-down'), chip = document.getElementById('stat-model');
+  bar.textContent = '';
+  if (down) {
+    const head = document.createElement('b');
+    head.textContent = '沒有模型：';
+    bar.append(head, down + '。現在只能用「/」指令與按鈕；打一般的一句話，程式會先查名字、照手冊列出能用的做法（不叫 AI）。');
+  }
+  bar.classList.toggle('show', !!down);
+  chip.classList.toggle('critical', !!down);
+  chip.title = down ? '叫不到這個模型：' + down + '；點一下可以換' : '對話用的模型；點一下可以換';
+}
+function pollModel() {
+  fetch('/api/model').then(r => r.json()).then(d => showModelDown(d.down)).catch(() => {});
+}
+function sendText(text) {
+  // 程式列的「/」指令按鈕（叫不到模型時照手冊列的）：跟自己打那一句一樣送出
+  msgBox.value = text;
+  sendMessage();
+}
 
 function renderEntry(container, cls, tag, text, oversized) {
   const div = document.createElement('div');
@@ -615,6 +640,7 @@ function updateStatus(stats) {
   online(true);
   const put = (id, text, title) => { const el = document.getElementById(id); el.textContent = text; if (title !== undefined) el.title = title; };
   if (stats.main_model) put('stat-model', stats.main_model + (stats.main_think ? '（先想再答）' : ''));
+  if (stats.model_down) showModelDown(stats.model_down);       // 伺服器最後一次問到叫不到（每一個事件都帶）；收起來只照 /api/model（每 5 秒當下問），兩個先後到不會蓋錯
   if (stats.domains_on) put('stat-domains', '領域：' + (stats.domains_off.length ? stats.domains_on.join('；') || '都沒開' : '全部'),
     `啟用的：${stats.domains_on.join('；') || '沒有'}` + (stats.domains_off.length ? `；沒有啟用的：${stats.domains_off.join('；')}` : '') + '；點一下到系統參數改');
   put('stat-mode', MODES[stats.mode] || stats.mode);
@@ -1009,7 +1035,8 @@ function showGate(ev) {
     const b = document.createElement('button');
     b.className = 'secondary';
     b.textContent = o.text;
-    b.onclick = () => { box.remove(); sendGate(ev.job, o.id); };
+    // 帶 send 的（叫不到模型時照手冊列的「/」指令）：點了跟自己打那一句一樣送出；按過的反灰、其他留著（兩步的照順序按）
+    b.onclick = o.send ? () => { b.disabled = true; sendText(o.send); } : () => { box.remove(); sendGate(ev.job, o.id); };
     opt.appendChild(b);
     if (o.reason) {
       const why = document.createElement('span');
@@ -1868,11 +1895,13 @@ async function restartServer() {
   tell('等了 30 秒還沒有回來：請看伺服器的終端機。', true);
 }
 
-// 初始載入時抓一次目前狀態；有在追的（重新整理網頁、伺服器重新啟動後接著追的）畫出來、接著每秒讀；推來的事件、定期檢查一直每 2 秒讀
+// 初始載入時抓一次目前狀態；有在追的（重新整理網頁、伺服器重新啟動後接著追的）畫出來、接著每秒讀；推來的事件、定期檢查一直每 2 秒讀；叫不叫得到模型每 5 秒讀
 fetch('/api/status').then(r => r.json()).then(updateStatus);
 pollTracking();
 pollPushed();
 pollChecks();
+pollModel();
+setInterval(pollModel, MODEL_POLL_MS);
 </script>
 
 </body>
