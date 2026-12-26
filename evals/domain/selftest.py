@@ -4243,7 +4243,8 @@ def main():
             # 第一次讀只記下來；之後照 key 比，新的、解除的一次讀一則（state 欄位＋多久前，東西照監看的名字；解除的寫列了多久）；skip 的（等級 low）不說；讀不到、清單算不出來記成
             # problem、不當成都解除；開關關著照樣比、不出，打開時說一次關著的時候幾件、不補發；重新開接著比（已經在清單上的不再說）；關著停下開著開始也說一次；
             # checks 一節寫錯的指出來；推來的事件的一件（#185，量法 C′）：說到的東西在清單上出現過、讀到都不在了，跟對象都結束一樣之後 merge 秒沒有新的才結束——讀到不在之後
-            # 10 秒才寫進來的那一筆併在同一件（不拆成兩件；只等 wait 秒會拆開）；清單上從來沒有它的東西的照舊 10 分鐘收起來；Service 接上開關、監看的清單與名字、check_state、
+            # 10 秒才寫進來的那一筆併在同一件（不拆成兩件；只等 wait 秒會拆開）；清單上出現過的東西那一件結束之前都算（#188：隔很久才來的一筆也併進來，不接清單的另開）；
+            # 清單上從來沒有它的東西的照舊 10 分鐘收起來；Service 接上開關、監看的清單與名字、check_state、
             # check_now、出錯照實記
             from datetime import datetime, timedelta, timezone
             from agent_core.background import checks, track, watch
@@ -4338,10 +4339,12 @@ def main():
 
             def rec(t, code, **values):
                 rows.append({"id": len(rows) + 1, "ts": (t0 + timedelta(seconds=t)).isoformat(), "node": "wms", "level": "warn", "code": code, "fields": values, "line": code})
+            rec(2, "Y_LOST", cart="c0")                            # #188：推車 c0 一直在清單上（～70），64 秒之後才來的下一筆照樣併在同一件
             rec(10, "Y_LOST", cart="c1")
             rec(13, "Y_LATE", order="o-1")                         # 訂單 o-1 也在清單上（12～40）：結束的字「」旁邊不空格
             rec(20, "Y_LATE", order="o-9")
             rec(54, "Y_JAM", cart="c1", bin="B-1")
+            rec(66, "Y_JAM", cart="c0", bin="B-2")
 
             class Source:
                 def __init__(self, now):
@@ -4374,14 +4377,16 @@ def main():
                 return w, done
             w, done = both(True)
             shape = {round(i["first"] - at(0)): (i["status"], [round(s["t"] - at(0)) for s in i["rows"]], done.get(i["id"])) for i in w.state["incidents"]}
-            assert shape == {10: ("ended", [10, 54], 114), 13: ("ended", [13], 104), 20: ("closed", [20], 620)}, shape
+            assert shape == {2: ("ended", [2, 66], 134), 10: ("ended", [10, 54], 114), 13: ("ended", [13], 104), 20: ("closed", [20], 620)}, shape
+            z = next(i for i in w.state["incidents"] if round(i["first"] - at(0)) == 2)
+            assert z["rows"][1]["why"] == "同一個車 c0（在「要人看」的清單上出現過）" and z["end"] == f"車 c0 不在「要人看」的清單上了（{hms(74)}）", (z["rows"][1]["why"], z["end"])
             a = next(i for i in w.state["incidents"] if round(i["first"] - at(0)) == 10)
             assert a["end"] == f"車 c1 不在「要人看」的清單上了（{hms(44)}）" and a["listed"]["things"] == [["車", "c1"]], (a["end"], a["listed"])
             b = next(i for i in w.state["incidents"] if round(i["first"] - at(0)) == 13)
             assert b["end"] == f"訂單「揀貨單 1」不在「要人看」的清單上了（{hms(44)}）", b["end"]
             old, _ = both(False)                                   # 不接清單：同一份紀錄，車那一件要 10 分鐘才收
             assert {round(i["first"] - at(0)): (i["status"], [round(s["t"] - at(0)) for s in i["rows"]]) for i in old.state["incidents"]} == \
-                {10: ("closed", [10, 54]), 13: ("closed", [13]), 20: ("closed", [20])}, old.state["incidents"]
+                {2: ("closed", [2]), 10: ("closed", [10, 54]), 13: ("closed", [13]), 20: ("closed", [20]), 66: ("closed", [66])}, old.state["incidents"]
             # Service：接上開關、同一個領域的監看的清單與名字；check_state、check_now；出錯照實記、背景不停
             jobs = os.path.join(tmp, "checks_jobs")
             svc_c = checks.Checks(svc, "http://wms", os.path.join(tmp, "checks_svc", "wms"), fetch=fetch_at([at(15)]), clock=lambda: at(15))
@@ -5917,7 +5922,7 @@ def main():
                           "讀不到照樣收起來、存檔後拋出；Excel 改了重新讀；換日次數歸零；結束、收起來、併進別的寫進當天的紀錄", t_watch),
                          ("定期檢查（假的第二個系統：倉庫自己的讀法檔、查法、checks 一節）：第一次讀只記下來；新的、解除的一次讀一則（state 欄位＋多久前；解除的寫列了多久）、skip 的不說；"
                           "讀不到、算不出來不當成解除；開關關著照樣比、不出，打開時說一次幾件、不補發；重新開接著比、關著停下開著開始說一次；checks 一節寫錯指出來；"
-                          "推來的一件說到的東西在清單上出現過、讀到都不在了，之後 60 秒沒有新的才結束（讀到不在之後 10 秒寫進來的併在同一件），從來沒在清單上的照舊；"
+                          "推來的一件說到的東西在清單上出現過、讀到都不在了，之後 60 秒沒有新的才結束（讀到不在之後 10 秒寫進來的併在同一件），清單上出現過的那一件結束之前隔很久才來的也併進來（#188），從來沒在清單上的照舊；"
                           "Service 接上開關、監看的清單與名字、check_state、check_now、出錯照實記", t_checks),
                          ("提醒（假的第二個系統：卡寫「提醒：揀貨、裝箱」）：還沒到的時機照卡、計畫與拓樸列（照會發生的順序、在等的與到了的不再列、"
                           "網頁最多列幾個、卡上沒寫不列）；點了等，第一次出現時跟進度同一次讀說一次（字照實際的那一站）；點的時候已經到了直接說幾點到；"

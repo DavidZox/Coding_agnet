@@ -663,24 +663,33 @@ def live_lists(live: list[dict], item: dict) -> list[tuple[float, dict]]:
 
 
 def checks_check(live: list[dict], got: dict) -> tuple[list[str], list[str]]:
-    """第八十九次之二寫在動程式之前的量法 B：錄到的清單在第一次讀到之後的每一個出現、解除都說到、最晚週期＋1 秒；同一筆不說兩次；只是告知的（等級 info）不說。
-    → (對不上的地方, 其中「出現不到一個週期」的那幾筆——讀的間隔之間就變回去，照字面也算沒說到，另外列出來)。"""
+    """量法 B′（第九十次改寫，B 是第八十九次之二寫在動程式之前的）：錄到的清單在第一次讀到之後，列了一個週期以上的每一個出現、解除都說到、最晚週期＋1 秒；
+    同一筆不說兩次；只是告知的（等級 info）不說。列不到一個週期（兩次讀之間就變回去，定期看本來就看不到）的不算沒過，另外列成觀察，
+    附推來的事件那邊有沒有一件說到同一個東西、而且有一筆在它前後一個週期內。→ (對不上的地方, 觀察)。"""
     c, every, out, short = got['checks'], got['every'], [], []
     item = c.items[0]
+    hms = lambda t: f'{datetime.fromtimestamp(t):%H:%M:%S}'                     # noqa: E731
     said = [(ln['at'], kind, key) for ln in c.state['lines'] if ln['check'] == item['name'] for kind in ('new', 'gone') for key in ln[kind]]
-    seq = [(t, k) for t, k in live_lists(live, item) if got['base'] is not None and t >= got['base']]
+    lists = live_lists(live, item)
+    seq = [(t, k) for t, k in lists if got['base'] is not None and t >= got['base']]
     changes = []
     for (_, before), (t, k) in zip(seq, seq[1:]):
         changes += [(t, 'new', key) for key in k if key not in before] + [(t, 'gone', key) for key in before if key not in k]
-    for n, (t, kind, key) in enumerate(changes):
-        if any(s[1] == kind and s[2] == key and t <= s[0] <= t + every + 1 for s in said):
+    missed = [(t, kind, key) for t, kind, key in changes if not any(s[1] == kind and s[2] == key and t <= s[0] <= t + every + 1 for s in said)]
+    w, paired = got['watch'], set()
+    for n, (t, kind, key) in enumerate(missed):
+        back = next((m for m in missed[n + 1:] if m[2] == key and m[1] != kind and m[0] - t < every), None)
+        if back is None or (t, kind, key) in paired:
+            if (t, kind, key) not in paired:
+                out.append(f'沒說到：{key} {"出現" if kind == "new" else "解除"} {hms(t)}')
             continue
-        near = [t2 for t2, _, key2 in changes if key2 == key and t2 != t and abs(t2 - t) < every]
-        why = f'{key} {"出現" if kind == "new" else "解除"} {datetime.fromtimestamp(t):%H:%M:%S}'
-        if near:
-            short.append(why + f'（{min(abs(t2 - t) for t2 in near):.0f} 秒內又變了）')
-        else:
-            out.append('沒說到：' + why)
+        paired.add(back)
+        r = next(k[key] for _, k in lists if key in k)
+        things = [[n_, str(r[f])] for n_, f in item['objects'].items() if r.get(f)]
+        hit = next((i for i in w.state['incidents'] if i['status'] != watch.MERGED and any(th in i['things'] for th in things)
+                    and any(t - every <= s['t'] <= back[0] + every for s in i['rows'])), None)
+        short.append(f'{key} {"只列了" if kind == "new" else "中間不在清單上"} {back[0] - t:.0f} 秒（{hms(t)}～{hms(back[0])}），每 {every:g} 秒讀一次看不到；'
+                     + (f'推來的事件有說到「{w.render(hit)["title"]}」' if hit else '推來的事件也沒有說到'))
     state = {}
     for _, kind, key in said:
         if state.get(key) == kind:
@@ -688,7 +697,7 @@ def checks_check(live: list[dict], got: dict) -> tuple[list[str], list[str]]:
         state[key] = kind
     info = {r['key'] for x in live for r in ((x.get('interruptions') or {}).get('body') or {}).get('items') or [] if isinstance(r, dict) and r.get('level') == 'info'}
     out += [f'只是告知的說了：{sorted(info & {key for _, _, key in said})}'] if info & {key for _, _, key in said} else []
-    return out + [f'出現不到一個週期、沒說到：{x}' for x in short], short
+    return out, short
 
 
 def ending_check(live: list[dict], got: dict, old: dict) -> tuple[list[str], list[dict]]:
@@ -811,7 +820,7 @@ def cmd_checks(args) -> None:
             say(f'[ERROR] {d.name}：沒有事件或沒有錄清單')
             continue
         got, old = replay_checks(rows, live), replay_checks(rows, live, linked=False)
-        problems, short = checks_check(live, got)
+        problems, short = checks_check(live, got)                       # short：列不到一個週期的（觀察，不算沒過）
         more, table = ending_check(live, got, old)
         problems += more
         lines = [(ln['check'], ln['new'], ln['gone']) for ln in got['checks'].state['lines']]
@@ -833,16 +842,19 @@ def cmd_checks(args) -> None:
             problems.append(f'重新開（第 {restart_at:.0f} 秒）之後寫的跟沒重新開的不一樣')
         said = [ln for ln in got['checks'].state['lines'] if ln['check']]
         say(f'{"[ERROR]" if problems else "[PASS]"} {d.name}：清單錄了 {len(live)} 份；對話裡 {len(said)} 則（出現 {sum(len(ln["new"]) for ln in said)}、解除 {sum(len(ln["gone"]) for ln in said)}）'
-            + (f'；對不上：{"；".join(problems)}' if problems else '；都說到、不重複、只是告知的不說，關著、中途打開、重新開都對'))
+            + (f'；對不上：{"；".join(problems)}' if problems else '；都說到、不重複、只是告知的不說，關著、中途打開、重新開都對')
+            + (f'；觀察 {len(short)} 筆（列不到一個週期）' if short else ''))
         for ln in said:
             say('  ' + ln['text'].replace('\n', '\n  '))
+        for x in short:
+            say(f'  觀察：{x}')
         for r in table:
             say(f'  推來的「{r["title"]}」（{r["rows"]} 筆）：{r["new"]}' + ('' if r['new'] == r['old'] else f'｜不接清單：{r["old"]}')
                 + (f'｜早 {r["sooner"]} 秒' if r['sooner'] else ''))
         meta = d / 'meta.json'
         if meta.exists():
             m = json.loads(meta.read_text(encoding='utf-8'))
-            m['checks'] = {'at': sim.now(), 'problems': problems, 'short': short, 'lines': [ln['text'] for ln in said], 'incidents': table,
+            m['checks'] = {'at': sim.now(), 'problems': problems, 'observed': short, 'lines': [ln['text'] for ln in said], 'incidents': table,
                            'restart_at': restart_at, 'on_at': round(span / 2)}
             meta.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding='utf-8')
 

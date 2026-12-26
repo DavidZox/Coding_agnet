@@ -1308,7 +1308,7 @@ def t_checks_real():
     """定期檢查（agent_core/background/checks.py）照真的讀法檔（rmf.service.json 的 interruptions 查法與 checks 一節）與真的推來的事件表、流程卡：一筆寫成程式的一行
     （狀況的白話與編號、等級、車、工作包照監看學到的名字、開始多久前；解除的寫列了多久）、只是告知的（S14 移位避讓中）不說、清單算不出來（available 是 false）
     不當成解除；推來的事件監看接上清單（#185，量法 C′）：車斷線那一件在清單上沒有 tb1、也安靜 60 秒之後結束，車回來 11 秒後才記的「回來、當成做完」併在同一件，
-    比不接清單（等工作包做完）早。重播與核對用 incidents.py checks 那一段（replay_checks、checks_check、ending_check），核對抓得到漏說的與拆成兩件的。"""
+    比不接清單（等工作包做完）早；車斷線很久（#188）回來那一筆也併在同一件。重播與核對用 incidents.py checks 那一段（replay_checks、checks_check、ending_check），核對抓得到漏說的與拆成兩件的；兩次讀之間出現又消失的列成觀察（量法 B′），附推來的事件有沒有說到。"""
     import incidents
     base = datetime(2026, 12, 26, 9, 0, 0, tzinfo=timezone(timedelta(hours=8)))
     at = lambda t: (base + timedelta(seconds=t)).timestamp()                          # noqa: E731
@@ -1354,6 +1354,29 @@ def t_checks_real():
     got['checks'].state['lines'].append(gone)
     w.state['incidents'].append(dict(w.state['incidents'][0], id='x', first=got['ended'][w.state['incidents'][0]['id']] + 1, listed=None, rows=[dict(w.state['incidents'][0]['rows'][0], id=999)]))
     assert any('拆成兩件' in x for x in incidents.ending_check(live, got, old)[0]), incidents.ending_check(live, got, old)
+    # 量法 B′（第九十次）：兩次讀之間出現又消失的（定期看本來就看不到）不算沒過、列成觀察，附推來的事件那邊有沒有說到同一個東西
+    blip = lambda key, t, **v: dict({'key': key, 'situation': 'S10', 'kind': 'x', 'level': 'warning', 'robot': '', 'package': '', 'since': at(t),   # noqa: E731
+                                     'detail': {}, 'actions': []}, **v)
+    live2 = [dict(x, interruptions={'status': 200, 'body': dict(x['interruptions']['body'], items=x['interruptions']['body']['items']
+                                                                  + ([blip('robot:tb1:x', 11, robot='tb1')] if round(x['at'] - at(0)) == 11 else [])
+                                                                  + ([blip('package:p9:x', 121, package='p9-other')] if round(x['at'] - at(0)) == 121 else []))})
+             for x in live]
+    got2 = incidents.replay_checks(rows, live2)
+    title = got2['watch'].render(got2['watch'].state['incidents'][0])['title']
+    assert incidents.checks_check(live2, got2) == ([], [f'robot:tb1:x 只列了 1 秒（{hms(11)}～{hms(12)}），每 5 秒讀一次看不到；推來的事件有說到「{title}」',
+                                                        f'package:p9:x 只列了 1 秒（{hms(121)}～{hms(122)}），每 5 秒讀一次看不到；推來的事件也沒有說到']), incidents.checks_check(live2, got2)
+    # #188（第九十次）：車斷線很久（130 秒、中間沒有別的紀錄），回來 11 秒後才記的「回來、當成做完」照樣併在同一件——tb1 在清單上出現過，那一件結束之前都算；
+    # 不接清單的照舊另開一件
+    long_rows = [dict(r, ts=(datetime.fromisoformat(r['ts']) + timedelta(seconds=60 if r['code'] in ('REG_ROBOT_STATUS', 'ORC_RECONNECT_ASSUMED_DONE', 'ORC_PACKAGE_DONE') else 0)).isoformat())
+                 for r in rows]
+    long_live = [{'at': at(t), 'interruptions': {'status': 200, 'body': {'available': True, 'stamp': at(t), 'ages': {}, 'items': [offline] if 10 <= t < 140 else []}}}
+                 for t in range(-5, 260)]
+    shape = lambda g: [(round(i['first'] - at(0)), i['status'], [round(s['t'] - at(0)) for s in i['rows']]) for i in g['watch'].state['incidents'] if i['status'] != 'merged']   # noqa: E731
+    got3 = incidents.replay_checks(long_rows, long_live)
+    assert shape(got3) == [(10, 'ended', [10, 10, 66, 151])], shape(got3)
+    one = got3['watch'].state['incidents'][0]
+    assert one['rows'][-1]['why'] == '同一個車 tb1（在「要人處理」的清單上出現過）' and round(got3['ended'][one['id']] - at(0)) == 211, (one['rows'][-1]['why'], got3['ended'])
+    assert shape(incidents.replay_checks(long_rows, long_live, linked=False)) == [(10, 'closed', [10, 10, 66]), (151, 'ended', [151])], '不接清單的照舊'
 
 
 def t_incidents():
@@ -1497,7 +1520,7 @@ def main():
              ("推來的事件監看照真的內容（推來的事件表的壓住與要人處理、資料地圖的 tasks、事件字典、流程卡；紀錄照字典寫）：MQTT 斷線之後三台離線、停滯、除名壓在它底下一件；"
               "工作進逾時冷卻的那一筆工作項連到送出的那一包（跟授權逾時同一件）、做完 60 秒後結束；四台同一秒離線 → 一件「同時 4 個」", t_watch_real),
              ("定期檢查照真的讀法檔（interruptions 查法與 checks 一節）：一筆一行（狀況白話與編號、等級、車、工作包的名字、開始多久前；解除的寫列了多久）、只是告知的不說、"
-              "算不出來不當成解除；推來的車斷線那一件在清單上沒有它之後 60 秒結束、11 秒後才記的「回來、當成做完」併在同一件、比等工作包做完早；核對抓得到漏說與拆成兩件", t_checks_real),
+              "算不出來不當成解除；推來的車斷線那一件在清單上沒有它之後 60 秒結束、11 秒後才記的「回來、當成做完」併在同一件、比等工作包做完早；斷線 130 秒（#188）也一件；核對抓得到漏說與拆成兩件，兩次讀之間出現又消失的列成觀察、附推來的事件有沒有說到（量法 B′）", t_checks_real),
              ("送的工作包照流程卡〈工作包〉走（照 S1 的樣子做的一包）：走完、一站一輪、站照送的順序、車是那一台、沒有出事；照時間排（幾乎同時的晚到只補時間）；"
               "少一站的做完、少了完成、中途中止、授權逾時換車各指出哪裡；本機有錄好的 S1 時也照卡走完", t_flow),
              ("跟著讀（harness 的讀法，假的資料庫一批一批寫進去）：每次最多幾筆、讀滿了接著讀，讀到一半斷線、從記下的編號重連，不漏、不重複；"

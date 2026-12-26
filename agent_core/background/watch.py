@@ -9,7 +9,8 @@
 - 東西：照資料地圖〈事件〉的關係（flowcards.related）連到哪一節的值都算；流程卡「重複」那一節的值（例：工作項）換成它的「對象」（例：工作包）——
   同一筆同時帶著兩個時學起來（學到時已經開著的件也補上）；逗號分開的清單拆開。名字照流程卡的「名字」（送出那一筆）。
 - 合成一件（每一次併進去都記為什麼）：① 壓住：開著的一件裡有一筆的「壓住」寫到這一筆（Excel 那一欄，寫法同手冊的適用）；② 同一個東西：
-  最後一筆在 merge 秒內，或那個東西是這一件裡還沒結束的對象（同時對到兩件以上，後開的併進先開的）；③ 這一筆沒有東西：同一個部分（字典的 part）、
+  最後一筆在 merge 秒內，或那個東西是這一件裡還沒結束的對象，或在定期檢查的清單上出現過（這一件結束之前都算；車斷線很久、中間沒有別的紀錄時，
+  回來那一筆才不會另開一件，待辦 #188）（同時對到兩件以上，後開的併進先開的）；③ 這一筆沒有東西：同一個部分（字典的 part）、
   merge 秒內；④ 同時同一種：wait 秒內開的、開的那一筆是表上同一列；⑤ 都沒有：「是」開新的一件，「否」先放著，之後 merge 秒內開的一件有同一個東西就拉進去。
 - 結束：一件裡的對象都結束了（流程卡的最後一步與「結束」那幾種）、之後 merge 秒沒有新的 → 結束；quiet 秒沒有新的 → 收起來（還沒結束的照實寫）。
   定期檢查的清單（checks.Checks.listed，例：調度系統的「要人處理」）上出現過它說到的東西、後來讀到都不在了（車恢復、處置完了）→ 跟對象都結束一樣，
@@ -227,13 +228,15 @@ class Watch:
             shared = [th for th in row["things"] if th in inc["things"]]
             near = row["t"] - inc["last"] <= merge
             waiting = [th for th in shared if th[0] == self.flow["object"] and inc["objects"].get(th[1], False) is None]
-            if shared and (near or waiting):
-                hits.append((inc, shared))
+            mark = inc.get("listed") or {}
+            listed = [th for th in shared if th in mark.get("things", [])]     # 清單上出現過的：這一件結束之前都當成還沒結束（#188）
+            if shared and (near or waiting or listed):
+                hits.append((inc, shared, "" if near or waiting else f"（在「{mark['label']}」的清單上出現過）"))
         if hits:
-            target, shared = hits[0]
-            for other, more in hits[1:]:
+            target, shared, why = hits[0]
+            for other, more, _ in hits[1:]:
                 self._absorb(target, other, f"{row['code']}（{_hms(row['t'])}）同時說到 {self._say_things(shared)} 與 {self._say_things(more)}")
-            return target, f"同一個{self._say_things(shared)}"
+            return target, f"同一個{self._say_things(shared)}{why}"
         if not row["things"]:                                                   # ③ 沒有東西：同一個部分、差不多同時
             for inc in opens:
                 near = [s for s in inc["rows"] if s["part"] == row["part"] and abs(row["t"] - s["t"]) <= merge]
