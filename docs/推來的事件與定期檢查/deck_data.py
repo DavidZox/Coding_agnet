@@ -9,6 +9,9 @@
 - 一段真的（預設：車斷線最新錄的；evals/rmf_sim/incidents.py run 錄的事件與每秒的「要人處理」清單）：照 incidents.replay_checks 的做法重播——
   假時鐘每秒一圈、同一圈先定期檢查再推來的事件（跟 track.Service 一樣）、兩個開關都開著、不用 docker、不叫 AI——每一圈記下變了什麼：每一筆 WARN、ERROR
   對到表上哪一列、合進哪一件與為什麼，定期檢查寫的每一則，清單上出現過與都不在了，每一版通知（多了哪幾行），結束；學起來的名字與結束了的工作包。
+- 你加的（③b 後半）：讀法檔的 check_add 一節（每一種東西：看哪一樣、哪幾欄能比低於、太久沒動看哪幾欄、什麼算還沒做完、相關的東西）、「新增一項」按鈕的數字；
+  同一段重播再跑一次、加上 MINE 那兩項（跟同一個資料夾的 web_add.py 在網頁上點的一樣，在第一圈之後加——時間才跟它拍的圖一樣）：名字與那一句、說的每一則、
+  太久沒動每一次看到的（從幾點起算、換一步重算、做完不再看）與夠久了先不說的每一次（清單上有它、還是靠相關的東西認得）、寫進推來的那一件的每一行。
 - 怎麼量的：每一個劇本最新錄的一段照現在的程式重播、核對（incidents.watch_check、checks_check；只讀，不寫回錄好的資料夾）。
 
 用法（專案的 Python；做法見同一個資料夾的 README.md）：
@@ -33,12 +36,14 @@ from agent_core.retrieval import flowcards, pushtable, walker  # noqa: E402
 
 DOMAIN = incidents.DOMAIN_DIR
 CASE = "offline"                                   # 預設拿來走一次的劇本（車斷線）
+MINE = ({"kind": "now", "thing": "車", "which": "tb1", "field": "battery_pct", "below": 30, "every": 60, "wake": True},   # 你加的兩項：跟 web_add.py 點的一樣
+        {"kind": "still", "thing": "工作包", "which": "", "minutes": 1, "every": 5, "wake": True})                    # （錄的一段只有幾分鐘：1 分鐘、每 5 秒）
 B = "agent_core/background/"
 WHERE = {                                          # 簡報要指的地方：鍵 → (檔案, 那一行有的字, 從有這個字的那一行之後找)
     "tick": (B + "track.py", "def tick(self):", "class Service"),
     "tick_checks": (B + "track.py", "self._check(c)", "def tick(self):"),
     "tick_watch": (B + "track.py", "self._look(w)", "def tick(self):"),
-    "wire": (B + "track.py", "w.listed, c.name = c.listed, w.name_of", "class Service"),
+    "wire": (B + "track.py", "w.listed, w.wake, c.name = c.listed, c.wake, w.name_of", "class Service"),
     "build": (B + "track.py", "def service():", None),
     "w_read": (B + "watch.py", "def _read(self):", None),
     "w_row": (B + "watch.py", "def _row(self, r):", None),
@@ -86,6 +91,20 @@ WHERE = {                                          # 簡報要指的地方：鍵
     "c_switch": (B + "checks.py", "def _switch(self, now):", None),
     "c_listed": (B + "checks.py", "def listed(self):", None),
     "c_save": (B + "checks.py", "def _save(self):", None),
+    "c_kinds": (B + "checks.py", "def kinds_from(spec):", None),
+    "c_options": (B + "checks.py", 'def options(self, thing="", kind="now"):', None),
+    "c_add": (B + "checks.py", 'def add(self, raw, replace="", dry=False):', None),
+    "c_words": (B + "checks.py", "def _words(self, sp, roster):", None),
+    "c_mine": (B + "checks.py", "def _look_mine(self, it, st, now, on, quiet=False):", None),
+    "c_since": (B + "checks.py", 'v["since"], v["said"] = (o["since"], o["said"])', "def _look_mine"),
+    "c_with": (B + "checks.py", 'not any(tuple(x) in listed for x in v["with"])', "def _look_mine"),
+    "c_wake": (B + "checks.py", "def wake(self, things):", None),
+    "w_wake": (B + "watch.py", 'inc.setdefault("looked", []).extend(self.wake(fresh))', "def _join"),
+    "t_change": (B + "track.py", "def check_change(self, what, body):", None),
+    "cfg_add": ("agent_core/common/config.py", "CHECK_ADD_EVERY = ", None),
+    "s_change": ("web_app/server.py", 'self.path.startswith("/api/checks/")', None),
+    "h_form": ("web_app/static/index.html", "function drawCheckForm(", None),
+    "cmd_add": ("web_app/commands.py", 'if lower == "/check add":', None),
     "t_load": ("agent_core/retrieval/pushtable.py", "def load(folder):", None),
     "t_match": ("agent_core/retrieval/pushtable.py", "def match(", None),
     "cfg_pushed": ("agent_core/common/config.py", "PUSHED_AUTO = ", None),
@@ -148,6 +167,18 @@ def content():
         views.append({"name": it["view"], "desc": v.get("desc", ""), "get": v.get("get", ""), "key": (v.get("key") or {}).get("path", ""),
                       "state": [{"path": p, "label": (fields.get(p) or {}).get("label") or (fields.get(p) or {}).get("title") or p}
                                 for p in v.get("state") or []]})
+    kinds, bad = checks.kinds_from(spec)
+    if bad or not kinds:
+        sys.exit(f"[停下來] 讀法檔的 check_add 一節：{bad or '沒有'}")
+
+    def label(view, path, short=False):
+        f = next((x for x in spec["views"][view].get("fields") or [] if x["path"] == path), {})
+        name = f.get("label") or f.get("title") or path
+        return name.split("（")[0] if short else name
+    add = [{"thing": n, "view": k["view"], "view_label": spec["views"][k["view"]].get("label") or k["view"], "name": k["name"],
+            "fields": [label(k["view"], x) for x in k["fields"]], "below": [label(k["view"], x) for x in k["below"]],
+            "still": [label(k["view"], x, True) for x in k["still"]], "open": [f"{label(k['view'], c.partition('=')[0], True)} {c.partition('=')[2]}" for c in k["open"]],
+            "with": {node: label(k["view"], x, True) for node, x in k["with"].items()}} for n, k in kinds.items()]
     parts, bad = walker.setup(str(sim.SKILLS), str(DOMAIN / "rmf.service.json"))
     if not parts:
         sys.exit(f"[停下來] 讀法檔的 track 一節：{'；'.join(bad)}")
@@ -166,7 +197,7 @@ def content():
                       "bad": sum(1 for r in rows if r["problems"]), "unselected": len(table["unselected"]),
                       "head": table["head"], "by": {c: sum(1 for r in rows if r["category"] == c) for c in dict.fromkeys(r["category"] for r in rows)},
                       "press": [{"n": r["n"], "code": r["code"], "plain": r["plain"], "press": [x["code"] for x in r["press"]]} for r in rows if r["press"]]},
-            "checks": [dict(it, every=int(it["every"])) for it in items], "views": views,
+            "checks": [dict(it, every=int(it["every"])) for it in items], "views": views, "check_add": add, "add_kinds": dict(checks.KINDS),
             "flow": {"name": flow["name"], "object": flow["object"], "repeat": flow["repeat"], "label": list(flow["label"]),
                      "done": {"say": flow["steps"][-1]["say"], "codes": flow["steps"][-1]["codes"]}, "ends": flow["ends"]},
             "links": pairs, "poll": poll, "_table": table}
@@ -193,7 +224,7 @@ def walk(run_dir, table):
         w = watch.Watch(str(DOMAIN), str(Path(tmp) / "pushed"), Source(rows, lambda: now[0]), parts, on=lambda: True, clock=lambda: now[0])
         c = checks.Checks(svc, "http://replay", str(Path(tmp) / "checks" / DOMAIN.name), fetch=incidents.live_fetch(live, now),
                           on=lambda: True, clock=lambda: now[0])
-        w.listed, c.name = c.listed, w.name_of                     # 跟 track.Service 接的一樣
+        w.listed, w.wake, c.name = c.listed, c.wake, w.name_of     # 跟 track.Service 接的一樣
         label = w.flow["label"]
         steps = [x["at"] for x in live]
         while steps[-1] < end + w.nums["quiet"] + 60:
@@ -223,7 +254,7 @@ def walk(run_dir, table):
                         seen["rows"].add(s["id"])
                         hit = pushtable.match(table, s["code"], s["fields"])
                         out.append({"kind": "row", "t": hms(s["t"]), "read": hms(now[0]), "inc": iid, "code": s["code"], "level": s["level"],
-                                    "on": s["on"], "n": hit["n"] if hit else None, "plain": w._fill(s["plain"], [s]),
+                                    "on": s["on"], "n": hit["n"] if hit else None, "plain": w._fill(s["plain"], [s]), "fields": s["fields"],
                                     "things": [watch._words(n, w.name_of(n, v)) for n, v in s["things"]], "why": s["why"]})
                 mark = inc.get("listed")
                 sig = json.dumps(mark and [mark["things"], mark["gone"]])              # 每一次讀都會換「那一次讀的時間」：只看說到的東西與都不在了
@@ -259,6 +290,75 @@ def walk(run_dir, table):
             "nums": dict(w.nums), "every": int(c.items[0]["every"]), "start": hms(live[0]["at"]), "seen_sec": sim.TRACK_SEEN}
 
 
+def walk_mine(run_dir):
+    """同一段重播（時鐘跟 walk 一樣）再跑一次，第一圈之後加上 MINE 那兩項（跟 web_add.py 在網頁上存起來的那一刻一樣）→ {added（幾點加的）,
+    items（名字、那一句、那時「哪一個」列的名單）, lines（說的每一則）, now（某個東西的現況每一次看到的）,
+    still（太久沒動每一次變了的：誰、從幾點起算、說了沒、那時每一欄的值、不再看）, held（夠久了先不說的每一次：清單上直接有它、還是靠相關的東西認得）,
+    looked（寫進推來的那一件的每一行）}。"""
+    rows = incidents.read_jsonl(run_dir / "events.jsonl")
+    live = incidents.read_jsonl(run_dir / "api" / "live.jsonl")
+    parts, _ = walker.setup(str(sim.SKILLS), str(DOMAIN / "rmf.service.json"))
+    svc = sim.api_common.load_services(str(sim.SKILLS))[0]["rmf"]
+    end = max(incidents.epoch_of(rows[-1]["ts"]), live[-1]["at"])
+    now = [live[0]["at"]]
+
+    class Source(sim.Recorded):
+        def latest(self):
+            return 0
+    out = {"added": hms(live[0]["at"]), "items": [], "lines": [], "now": [], "still": [], "held": [], "looked": []}
+    slow = next(sp for sp in MINE if sp["kind"] == "still")
+    with tempfile.TemporaryDirectory(prefix="deck_mine_") as tmp:
+        w = watch.Watch(str(DOMAIN), str(Path(tmp) / "pushed"), Source(rows, lambda: now[0]), parts, on=lambda: True, clock=lambda: now[0])
+        c = checks.Checks(svc, "http://replay", str(Path(tmp) / "checks" / DOMAIN.name), fetch=incidents.live_fetch(live, now),
+                          on=lambda: True, clock=lambda: now[0])
+        w.listed, w.wake, c.name = c.listed, c.wake, w.name_of
+        steps = [x["at"] for x in live]
+        while steps[-1] < end + w.nums["quiet"] + 60:
+            steps.append(steps[-1] + 1)
+        seen, last = {"lines": set(), "looked": set()}, {}
+        for k, now[0] in enumerate(steps):
+            c.tick()
+            w.tick()
+            if k == 0:
+                for sp in MINE:
+                    got = c.add(sp)
+                    if not got["ok"]:
+                        sys.exit(f"[停下來] 你加的那一項加不進去：{got['error']}")
+                    out["items"].append({"name": got["spec"]["name"], "say": got["say"], "kind": sp["kind"], "thing": sp["thing"], "which": sp["which"],
+                                         "every": sp["every"], "minutes": sp.get("minutes"), "below": sp.get("below"),
+                                         "roster": list(c.roster(sp["thing"], sp["kind"])[0])})      # 那時「哪一個」列的（系統現在的名單）
+            names = [x["name"] for x in out["items"]]
+            for ln in c.state["lines"]:
+                if ln["id"] not in seen["lines"] and ln["check"] in names:
+                    seen["lines"].add(ln["id"])
+                    out["lines"].append({"t": hms(ln["at"]), "check": ln["check"], "text": ln["text"]})
+            for inc in w.state["incidents"]:
+                for x in inc.get("looked") or []:
+                    if x not in seen["looked"]:
+                        seen["looked"].add(x)
+                        out["looked"].append({"t": hms(now[0]), "title": w.render(inc)["title"], "text": x})
+            for x in out["items"]:
+                st = c.state["items"].get(x["name"]) if x["kind"] == "now" else None
+                if st and st.get("read") == now[0]:      # 某個東西的現況每一次看到的（到時間看的、系統推來時看的都算）
+                    out["now"].append({"t": hms(now[0]), "check": x["name"], "last": st["last"].split(" ", 1)[1]})
+            still = next((x["name"] for x in out["items"] if x["kind"] == "still"), None)
+            st = c.state["items"].get(still) if still else None
+            if st and st.get("read") == now[0]:
+                for key, v in st["keys"].items():
+                    mark = (v["since"], v["said"])
+                    if last.get(key, (None, None))[:2] != mark:
+                        out["still"].append({"t": hms(now[0]), "who": v["who"], "since": hms(v["since"]), "said": v["said"], "parts": v["parts"]})
+                    last[key] = (*mark, v["who"])
+                for key in [x for x in last if x not in st["keys"]]:
+                    out["still"].append({"t": hms(now[0]), "who": last.pop(key)[2], "gone": True})
+                listed = c.listed()[0]
+                for key, v in st["keys"].items():          # 夠久了還沒說：內建那一項的清單上有它（direct）或它相關的東西（via：[節, 值]）——系統自己判了
+                    if not v["said"] and now[0] - v["since"] >= slow["minutes"] * 60:
+                        out["held"].append({"t": hms(now[0]), "who": v["who"], "direct": (slow["thing"], key) in listed,
+                                            "via": next(([n, x] for n, x in v["with"] if (n, x) in listed), None)})
+    return out
+
+
 def measure():
     """每一個劇本最新錄的一段：照現在的程式重播、核對（只讀）→ [{name, title, incidents, titles（每一件的標題）, watch（對不上的）, checks（對不上的）, observed}]。"""
     out = []
@@ -289,9 +389,12 @@ def main():
     data = {"made": datetime.now().strftime("%Y-%m-%d %H:%M"), "head": head(), "where": {k: at(*v) for k, v in WHERE.items()},
             "nums": {"merge": config.PUSHED_MERGE_SEC, "wait": config.PUSHED_WAIT_SEC, "update": config.PUSHED_UPDATE_SEC,
                      "quiet": config.PUSHED_QUIET_SEC, "chat": config.PUSHED_CHAT_MAX, "tick": config.TRACK_TICK_SEC,
-                     "pushed_auto": bool(config.PUSHED_AUTO), "check_auto": bool(config.CHECK_AUTO), "lines_max": config.CHECK_LINES_MAX},
+                     "pushed_auto": bool(config.PUSHED_AUTO), "check_auto": bool(config.CHECK_AUTO), "lines_max": config.CHECK_LINES_MAX,
+                     "add_every": list(config.CHECK_ADD_EVERY), "add_still": list(config.CHECK_ADD_STILL), "add_min": config.CHECK_ADD_EVERY_MIN,
+                     "added_name": config.CHECK_ADDED_NAME},
             **{k: v for k, v in got.items() if not k.startswith("_")}}
     data["case"] = walk(run_dir, got["_table"])
+    data["mine"] = walk_mine(run_dir)
     used = sorted({e["n"] for e in data["case"]["events"] if e["kind"] == "row" and e["n"]} | {e["n"] for e in data["case"]["others"] if e["n"]})
     data["table"]["used"] = [{"n": r["n"], "on": r["on"], "category": r["category"], "code": r["code"], "cond": r["cond"], "plain": r["plain"],
                               "ask": r["ask"], "need": r["need"]} for r in got["_table"]["rows"] if r["n"] in used]

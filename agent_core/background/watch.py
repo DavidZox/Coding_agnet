@@ -76,10 +76,11 @@ class Watch:
     source：讀事件（walker.Source 或重播用的：latest()、upto(編號)、after(編號) → (紀錄, 最後一號)）；parts：walker.setup 的結果（flow、maps、events）；
     on()：開關開著嗎（第一圈才開始問：網頁的背景建好之後由 track.Service 接上它的開關）；clock：時鐘（重播時換掉）；nums：秒數與上限（merge、wait、update、
     quiet、chat；測試換掉）。problem：上一次讀不到的原因（Service 寫）。listed()：定期檢查的清單上現在說到的東西 {(節, 值): 那一項的名字} 與最後一次讀到的時間
-    （checks.Checks.listed；同一個領域有定期檢查時由 track.Service 接上，待辦 #185）。"""
+    （checks.Checks.listed；同一個領域有定期檢查時由 track.Service 接上，待辦 #185）。wake(東西)：一件開了或多了東西時，定期檢查你加的、勾了「系統推來時」的那幾項
+    馬上看一次，回寫進這一件的字（checks.Checks.wake；同樣由 track.Service 接上；③b 後半）。"""
 
-    def __init__(self, folder, root, source, parts, on=lambda: False, clock=time.time, nums=None, listed=lambda: ({}, 0)):
-        self.folder, self.root, self.source, self.on, self.clock, self.listed = folder, root, source, on, clock, listed
+    def __init__(self, folder, root, source, parts, on=lambda: False, clock=time.time, nums=None, listed=lambda: ({}, 0), wake=lambda things: []):
+        self.folder, self.root, self.source, self.on, self.clock, self.listed, self.wake = folder, root, source, on, clock, listed, wake
         self.name = os.path.basename(folder.rstrip("/"))
         self.flow, self.events = parts["flow"], parts["events"]
         self.links = flowcards.related(self.flow, parts["maps"])[0]
@@ -264,7 +265,7 @@ class Watch:
         st["seq"] += 1
         inc = {"id": f"{datetime.fromtimestamp(row['t']):%Y%m%d_%H%M%S}_{st['seq']}", "status": OPEN, "seen": now, "first": row["t"], "last": row["t"],
                "quiet": row["t"], "rows": [], "things": [], "objects": {}, "system": not row["things"], "shown": bool(self.on()),
-               "version": 0, "told": None, "told_at": None, "sig": None, "in_chat": False, "end": None, "into": None}
+               "version": 0, "told": None, "told_at": None, "sig": None, "in_chat": False, "end": None, "into": None, "woke": [], "looked": []}
         st["incidents"].append(inc)
         self._join(inc, row, "開的那一筆")
 
@@ -280,13 +281,19 @@ class Watch:
         inc["last"], inc["quiet"] = max(inc["last"], row["t"]), max(inc["quiet"], row["t"])
         for th in row["things"]:
             self._add_thing(inc, th)
+        fresh = [th for th in inc["things"] if th not in inc.setdefault("woke", [])]
+        if fresh:                                       # 這一件說到新的東西：定期檢查勾了「系統推來時」的馬上看一次，寫進這一件（不另外說）
+            inc["woke"] += fresh
+            inc.setdefault("looked", []).extend(self.wake(fresh))
         pull = [x for x in self.loose if any(th in inc["things"] for th in x["things"]) and abs(row["t"] - x["t"]) <= self.nums["merge"]]
         self.loose = [x for x in self.loose if x not in pull]
         for x in pull:                                  # ⑤ 前面放著的「否」：同一個東西、merge 秒內的拉進來
             self._join(inc, x, f"{abs(row['t'] - x['t']):.0f} 秒內同一個{self._say_things([th for th in x['things'] if th in inc['things']])}（表上是否，附上）")
 
     def _absorb(self, target, other, why):
-        """同一筆同時說到兩件：後開的併進先開的（那一件記 into）。"""
+        """同一筆同時說到兩件：後開的併進先開的（那一件記 into）；那一件看過的（定期檢查）帶過來，不再看一次。"""
+        target["woke"] = target.get("woke", []) + [th for th in other.get("woke", []) if th not in target.get("woke", [])]
+        target["looked"] = target.get("looked", []) + other.get("looked", [])
         for s in other["rows"]:
             self._join(target, s, s["why"] if s["why"] != "開的那一筆" else why)
         for k, v in other["objects"].items():
@@ -397,7 +404,7 @@ class Watch:
 
     def render(self, inc):
         """一件 → 網頁要畫的：{id, status, title（同時好幾個寫「同時 N 個：」）, together, lines（照時間；表上同一列的併成一行，同樣的寫 ×N）,
-        asks（要回答的，去掉重複）, end, into, count, level, system, need, first, last, things, why（每一筆為什麼合進來）, rows}。
+        asks（要回答的，去掉重複）, looked（定期檢查系統推來時看的；沒有就不寫，沒用到的那一件跟以前一樣）, end, into, count, level, system, need, first, last, things, why（每一筆為什麼合進來）, rows}。
         只用這一件的資料（跟現在幾點無關），內容變了才算變了。"""
         groups = {}
         for s in inc["rows"]:
@@ -423,7 +430,7 @@ class Watch:
         together = len({th[1] for s in same for th in s["things"] if th[0] == node}) if node else 1
         title = self._fill(first["plain"], same if together > 1 else [first])
         return {"id": inc["id"], "status": inc["status"], "title": (f"同時 {together} 個：" if together > 1 else "") + title, "together": together,
-                "lines": [x[1] for x in lines], "asks": asks, "end": inc["end"], "into": inc["into"], "count": len(inc["rows"]),
+                "lines": [x[1] for x in lines], "asks": asks, **({"looked": inc["looked"]} if inc.get("looked") else {}), "end": inc["end"], "into": inc["into"], "count": len(inc["rows"]),
                 "level": "ERROR" if any(s["level"] == "ERROR" for s in inc["rows"]) else "WARN", "system": inc["system"],
                 "need": any(s["need"] for s in inc["rows"]), "first": _hms(inc["first"]), "last": _hms(inc["last"]),
                 "things": [_words(n, self.name_of(n, v)) for n, v in inc["things"]],

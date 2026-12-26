@@ -1379,6 +1379,71 @@ def t_checks_real():
     assert shape(incidents.replay_checks(long_rows, long_live, linked=False)) == [(10, 'closed', [10, 10, 66]), (151, 'ended', [151])], '不接清單的照舊'
 
 
+def t_checks_mine_real():
+    """定期檢查你加的（③b 後半，設計筆記 2.299）照真的讀法檔（rmf.service.json 的 check_add 一節、robots 與 packages 兩個查法）與錄到的車斷線的樣子
+    （量法 M3、M4 轉成的測試）：太久沒動（全部還沒做完的工作包、1 分鐘、每 5 秒）在「要人處理」的清單列著那台車的時候不說——車被除名之後清單上那一筆不再寫工作包，
+    靠讀法檔寫的相關的東西（負責的車）認得出來（拿掉這個關係就在清單還列著的時候說）；清單拿掉之後第一次看說一次、寫從幾點起沒變；換了一步重算、做完不再看。
+    系統推來時馬上看一次：勾了的那一項在推來的那一件開的時候看一次、寫進那一件，對話裡不另外說；之後併進來的不再看、沒勾的不看。內建那一項說的跟沒加的時候一樣。"""
+    import incidents
+    from agent_core.background import checks
+    base = datetime(2026, 12, 26, 9, 0, 0, tzinfo=timezone(timedelta(hours=8)))
+    at = lambda t: (base + timedelta(seconds=t)).timestamp()                          # noqa: E731
+    hms = lambda t: (base + timedelta(seconds=t)).astimezone().strftime('%H:%M:%S')    # noqa: E731
+    rows = []
+
+    def rec(t, code, level='info', **fields):
+        rows.append({'id': len(rows) + 1, 'ts': (base + timedelta(seconds=t)).isoformat(), 'node': 'x', 'level': level, 'code': code, 'fields': fields, 'line': code})
+    pkg = 'a1b2c3d4-0000-4000-8000-000000000001'
+    item, item2 = pkg + '::0::0::e5f6a7b8-1', pkg + '::1::0::e5f6a7b8-1'
+    rec(0, 'WEB_PLATFORM_SENT', package=pkg, task='S9 測試', stations='8,9')
+    rec(1, 'ORC_ITEM_DISPATCHED', item=item, package=pkg, station='8', iteration=1, attempt=1)
+    rec(10, 'REG_ROBOT_OFFLINE', 'warn', robot='tb1', prev='RUNNING')                # 照錄到的車斷線（20261226 offline）
+    rec(10, 'RSM_STALLED', 'warn', robot='tb1', reason='offline', resource='62')
+    rec(66, 'DST_ROBOT_EVICTED', 'warn', robot='tb1', after_sec=60)
+    rec(80, 'REG_ROBOT_STATUS', robot='tb1', prev='OFFLINE', next='STANDBY')
+    rec(91, 'ORC_RECONNECT_ASSUMED_DONE', 'warn', item=item, index='1/2', robot='tb1', package=pkg)
+    rec(150, 'ORC_PACKAGE_DONE', package=pkg, iterations=1)
+
+    def offline(t):                                      # 除名之後（66 起）清單上那一筆不再寫工作包，跟錄到的一樣
+        return {'key': 'robot:tb1:offline', 'situation': 'S2', 'kind': 'offline', 'level': 'warning', 'robot': 'tb1', 'package': pkg if t < 66 else '',
+                'since': at(10), 'detail': {'held': ['62']}, 'actions': ['clear_offline']}
+
+    def package(t):
+        first = t < 92
+        return {'package_id': pkg, 'task': 'S9 測試', 'status': 'RUNNING' if t < 150 else 'COMPLETED', 'station_index': 0 if first else 1, 'station_count': 2,
+                'stations': ['8', '9'], 'current_item': {'item_id': item if first else item2, 'station': '8' if first else '9', 'status': 'DISPATCHED', 'robot_id': 'tb1',
+                                                         'waiting_for_robot': False, 'assign_amr': ''}, 'updated_at': at(1 if first else 92), 'iteration': 0}
+    live = [{'at': at(t),
+             'interruptions': {'status': 200, 'body': {'available': True, 'stamp': at(t), 'ages': {}, 'items': [offline(t)] if 10 <= t < 80 else []}},
+             'resources': {'status': 200, 'body': {'available': True, 'age_sec': 0.0, 'stamp': at(t), 'occupancies': [], 'stations': [],
+                                                    'robots': [{'robot_id': 'tb1', 'seen': True, 'online': not 10 <= t < 80, 'battery_pct': 85, 'is_charging': False}]}},
+             'ws': {'status': 200, 'body': {'orchestrtor': {'step_counter': 100 + t, 'packages': [package(t)] if t >= 1 else []}, 'overpending_tasks': [], 'raw_tasks': [],
+                                            'processing_tasks': [], 'buffer_tasks': [], 'robots': []}}}
+            for t in range(-5, 200)]
+    still = {'kind': 'still', 'thing': '工作包', 'which': '', 'minutes': 1, 'every': 5, 'wake': False}
+    power = {'kind': 'now', 'thing': '車', 'which': 'tb1', 'field': 'battery_pct', 'below': 30, 'every': 60, 'wake': True}
+    got = incidents.replay_checks(rows, live, mine=(still, power))
+    c = got['checks']
+    assert [it['name'] for it in c.items] == ['要人處理', '工作包停超過 1 分鐘', 'tb1 的電量（%）低於 30'], [it['name'] for it in c.items]
+    said = [(ln['check'], round(ln['at'] - at(0))) for ln in c.state['lines']]
+    assert said == [('要人處理', 14), ('要人處理', 84), ('工作包停超過 1 分鐘', 84)], said
+    text = c.state['lines'][-1]['text']
+    assert text.startswith(f'「工作包停超過 1 分鐘」{hms(84)}：\n停在同一步超過 1 分鐘：\n- 工作包「S9 測試」｜') and text.endswith(f'負責的車 tb1｜{hms(4)} 起沒變'), text
+    plain = incidents.replay_checks(rows, live)
+    assert [ln['text'] for ln in plain['checks'].state['lines']] == [ln['text'] for ln in c.state['lines'] if ln['check'] == '要人處理'], '內建那一項說的跟沒加的時候一樣'
+    first = got['watch'].state['incidents'][0]
+    assert first['looked'] == [f'定期檢查「tb1 的電量（%）低於 30」{hms(10)} 看了：車 tb1｜電量（%） 85（沒有低於 30）'], first['looked']
+    assert got['watch'].render(first)['looked'] == first['looked'] and 'looked' not in plain['watch'].render(plain['watch'].state['incidents'][0]), '卡片上一行；沒有看的不多這一格'
+    # 拿掉讀法檔寫的相關的東西（工作包的負責的車）：除名之後那一筆不再寫工作包，清單還列著車就說了（量法 M3 第一次沒過的樣子）
+    real = checks.kinds_from
+    checks.kinds_from = lambda spec: (lambda k, b: ({n: dict(v, **{'with': {}}) for n, v in k.items()}, b))(*real(spec))
+    try:
+        bare = incidents.replay_checks(rows, live, mine=(still,))
+    finally:
+        checks.kinds_from = real
+    assert [round(ln['at'] - at(0)) for ln in bare['checks'].state['lines'] if ln['check'] == '工作包停超過 1 分鐘'] == [69], bare['checks'].state['lines']
+
+
 def t_incidents():
     import incidents
     events = sim.dictionary_events()
@@ -1521,6 +1586,8 @@ def main():
               "工作進逾時冷卻的那一筆工作項連到送出的那一包（跟授權逾時同一件）、做完 60 秒後結束；四台同一秒離線 → 一件「同時 4 個」", t_watch_real),
              ("定期檢查照真的讀法檔（interruptions 查法與 checks 一節）：一筆一行（狀況白話與編號、等級、車、工作包的名字、開始多久前；解除的寫列了多久）、只是告知的不說、"
               "算不出來不當成解除；推來的車斷線那一件在清單上沒有它之後 60 秒結束、11 秒後才記的「回來、當成做完」併在同一件、比等工作包做完早；斷線 130 秒（#188）也一件；核對抓得到漏說與拆成兩件，兩次讀之間出現又消失的列成觀察、附推來的事件有沒有說到（量法 B′）", t_checks_real),
+             ("定期檢查你加的照真的讀法檔（check_add 一節）與錄到的車斷線：工作包太久沒動在清單列著那台車時不說（除名之後那一筆不寫工作包，靠讀法檔寫的負責的車認得；拿掉這個關係就早說）、"
+              "清單拿掉之後說一次寫幾點起沒變、換一步重算、做完不看；勾了「系統推來時」的那一項在推來的那一件開的時候看一次、寫進那一件、對話裡不另外說；內建那一項說的不變", t_checks_mine_real),
              ("送的工作包照流程卡〈工作包〉走（照 S1 的樣子做的一包）：走完、一站一輪、站照送的順序、車是那一台、沒有出事；照時間排（幾乎同時的晚到只補時間）；"
               "少一站的做完、少了完成、中途中止、授權逾時換車各指出哪裡；本機有錄好的 S1 時也照卡走完", t_flow),
              ("跟著讀（harness 的讀法，假的資料庫一批一批寫進去）：每次最多幾筆、讀滿了接著讀，讀到一半斷線、從記下的編號重連，不漏、不重複；"

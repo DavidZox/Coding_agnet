@@ -5,7 +5,8 @@
 
 用法（裝了 python-pptx 的 Python；做法見同一個資料夾的 README.md）：
     ~/tools/pptx_venv/bin/python docs/推來的事件與定期檢查/build_deck.py <deck_data.py 寫的 JSON>
-寫到同一個資料夾的 推來的事件與定期檢查.pptx。網頁的兩張圖（網頁_第一則.png、網頁_結束.png）是 docs/harness說明/web_back.py 拿同一段重播拍的。
+寫到同一個資料夾的 推來的事件與定期檢查.pptx。網頁的兩張圖（網頁_第一則.png、網頁_結束.png）是 docs/harness說明/web_back.py 拿同一段重播拍的；
+〈定期檢查你加的〉與〈兩支怎麼接起來（二）〉的三張（網頁_新增一項.png、網頁_你加的.png、網頁_推來時看一次.png）是同一個資料夾的 web_add.py 拍的。
 """
 import io
 import json
@@ -349,6 +350,28 @@ def notice_after(t):
     return next(e for e in NOTICES if secs(t, e["t"]) >= 0)
 
 
+def plus(t, n):
+    """「時:分:秒」加 n 秒。"""
+    h, m, s_ = (int(x) for x in t.split(":"))
+    v = h * 3600 + m * 60 + s_ + int(n)
+    return f"{v // 3600:02d}:{v // 60 % 60:02d}:{v % 60:02d}"
+
+
+def dur(sec):
+    """秒數寫成句子裡的「1 分鐘」「5 秒」。"""
+    return f"{sec / 60:g} 分鐘" if sec >= 60 and sec % 60 == 0 else f"{sec:g} 秒"
+
+
+def every_text(sec):
+    """網頁「多久看一次」按鈕上的字（跟 index.html 的 EVERY_TEXT 一樣）。"""
+    return f"{sec / 60:g} 分" if sec >= 60 and sec % 60 == 0 else f"{sec:g} 秒"
+
+
+def changed(a, b):
+    """太久沒動兩次看到的各欄 → 「欄 舊 → 新」（沒有的寫「沒有」；欄名括號裡的說明拿掉）。"""
+    return "、".join(f"{k.split('（')[0]} {a.get(k, '沒有')} → {b.get(k, '沒有')}" for k in dict.fromkeys([*a, *b]) if a.get(k) != b.get(k))
+
+
 # =========================== 投影片 ===========================
 section_mark("封面與怎麼看")
 s = prs.slides.add_slide(L_TITLE)
@@ -359,7 +382,7 @@ for r in s.shapes.title.text_frame.paragraphs[0].runs:
     style(r, 36, True, T.BACKGROUND_1)
 sub = s.placeholders[1]
 sub.text = ""
-paras(sub.text_frame, [[("背景自己看、自己說的兩支程式：調度系統記下的事，同一件的好幾筆合成一件、說一次；每隔幾秒看調度系統自己的「要人處理」清單，有新的、解除的才說",
+paras(sub.text_frame, [[("背景自己看、自己說的兩支程式：調度系統記下的事，同一件的好幾筆合成一件、說一次；每隔幾秒看調度系統自己的「要人處理」清單，有新的、解除的才說；也可以自己用點的加幾項（某個東西的現況、太久沒動）",
                          {"size": 16, "bold": True, "color": T.BACKGROUND_1})],
                        [("全部是程式，不叫 AI；不是 harness（你問、AI 回答）的那一條路，是同一個網頁伺服器裡的「背景監看」那一塊", {"size": 13, "color": T.BACKGROUND_2})],
                        [(f"{D['made']}｜程式 {D['head']}｜例子：模擬的調度系統錄的一段「{C['title']}」（{C['name']}）", {"size": 13, "color": T.BACKGROUND_2})],
@@ -369,11 +392,11 @@ track(s)
 
 s = content("怎麼看這份簡報", sub="先看大圖（它是什麼、架構），再跟著一個真的例子一站一站走，最後才是規則的流程圖與細節")
 text(s, 0.4, 1.5, 6.2, 0.4, [[("五段", {"size": 15, "bold": True})]], check=False)
-PARTS = [("一", "它是什麼", "兩支程式各做什麼、在整個系統的哪裡、裡面有哪幾塊（架構圖兩張）、每一秒做什麼"),
+PARTS = [("一", "它是什麼", "一張圖看完（從調度系統到網頁）、網頁上每一個字的意思與來源、在整個系統的哪裡、裡面有哪幾塊（架構圖兩張）、每一秒做什麼"),
          ("二", "走一次：車斷線", f"「{C['title']}」：每一站調度系統寫了什麼、程式怎麼判、網頁上看到什麼"),
-         ("三", "規則：流程圖", "一筆紀錄進來之後怎麼合、什麼時候說與結束、定期檢查怎麼比、兩支怎麼接起來"),
+         ("三", "規則：流程圖", "一筆紀錄進來之後怎麼合、什麼時候說與結束、定期檢查怎麼比（內建的、你加的）、兩支怎麼接起來（清單判恢復、推來時看一次）"),
          ("四", "人改的、開關、存檔", "哪些是人改的文件（換系統只改這些）、兩個開關與可以調的數字、重新啟動接著做"),
-         ("五", "怎麼量、接下來", "七段錄好的照現在的程式重播核對；還沒做的與限制")]
+         ("五", "怎麼量、接下來", "七段錄好的照現在的程式重播核對；之後怎麼接 AI（還沒做）；還沒做的與限制")]
 for k, (no, head, say) in enumerate(PARTS):
     y = 2.0 + k * 0.92
     chip(s, 0.4, y, 0.62, 0.62, no, PRO, 16, 0.75)
@@ -391,30 +414,131 @@ text(s, 7.1, 5.85, 5.8, 1.0, [[("幾個字：", {"size": 10.5, "bold": True}), (
 
 # ---------------------------------------------------------------- 一、它是什麼
 section_mark("一、它是什麼")
-divider("一、它是什麼", ["兩支背景程式，各做一件事；在網頁伺服器裡跟對話分開跑", "大圖 → 在整個系統的哪裡 → 裡面有哪幾塊 → 每一秒做什麼"])
+divider("一、它是什麼", ["兩支背景程式，各做一件事；在網頁伺服器裡跟對話分開跑", "一張圖看完 → 網頁上每一個字 → 在整個系統的哪裡 → 裡面有哪幾塊 → 每一秒做什麼"])
 
-s = content("兩支背景程式：一支把推來的事合成一件，一支定期看清單",
-            sub="都在背景跑：不是你問了才答，是程式自己讀、自己判、在網頁上說；判斷用的資料是人改的文件，不叫 AI")
-box(s, 0.4, 1.6, 2.7, 2.9, "調度系統", ["每一筆事件寫進事件資料庫（INFO、WARN、ERROR）", "自己算好「要人處理」清單（停下來等人的每一件）"], SYS, tint=0.75)
-box(s, 3.75, 1.6, 5.2, 1.35, "推來的事件（watch.py）", [f"WARN、ERROR 照 Excel 判算不算；說到同一台車、同一個工作包、同一個站的合成一件：第一筆之後等 {N['wait']} 秒說一次，"
-                                                    f"變了才更新，結束了說一聲"], PRO, tint=0.88)
-box(s, 3.75, 3.15, 5.2, 1.35, f"定期檢查（checks.py）", [f"每 {CHK['every']} 秒讀一次「{CHK['label']}」清單，跟上一次比：多了的、解除的才說；"
-                                                     "清單上說到的車也告訴推來的事件（判它恢復了沒）"], PRO, tint=0.88)
-box(s, 9.6, 1.6, 3.35, 2.9, "網頁（人看）", ["對話裡：一件一張卡片、清單變了一則", "「推來的事件」「定期檢查」兩頁看細節", "左側兩個開關：要不要在對話裡說"], MAN, tint=0.88)
-for y in (2.27, 3.82):
-    arrow(s, 3.1, y, 3.75, y)
-    arrow(s, 8.95, y, 9.6, y)
-arrow(s, 6.35, 3.15, 6.35, 2.95, color=PRO)
-note(s, 6.45, 2.94, 2.4, 0.25, "清單上的車（判恢復）", size=9, color=PRO)
-for k, (head, say, color) in enumerate((("不叫 AI", "讀、對、合、比、寫全部是程式；AI 只在之後的第 ④ 段（一件寫一段）才加上去。", PRO),
-                                        ("跟對話分開", "背景自己一條路：AI 在回答你的時候，進度與通知照樣更新；不寫進 AI 的對話紀錄。", SAVE),
-                                        ("只讀", "不改調度系統：要處置（略過、重送、取消）請到調度系統的網頁按。", MAN))):
-    box(s, 0.4 + k * 4.2, 4.8, 4.0, 1.15, head, [say], color, tint=0.9)
-opened_n = OPENED["t"]
-text(s, 0.4, 6.15, 12.55, 0.7, [[("例：", {"size": 11.5, "bold": True, "color": MAN}),
-                                 (f"{FIRST['t']} {BOT} 斷線 → {opened_n} 開一件 → {NOTICES[0]['t']} 對話裡出一張卡片 → 除名、回來、做完都在同一張更新"
-                                  f"（{len(NOTICES) - 1} 次）→ {ENDED['t']} 說「結束了」；清單那邊 {CHECKS[0]['t']} 說多了一件、{CHECKS[1]['t']} 說解除", {"size": 11.5})]],
-     fill=T.TEXT_2, tint=0.94, margin=0.12, anchor=MSO_ANCHOR.MIDDLE, name="例")
+# 一張圖看完、網頁上的字（使用者第九十一次：「事件資訊從調度系統進來後，如何最後呈現在現在的網頁上，又是什麼意思，簡報是有說明，但是蠻分散的」）
+s = content("一張圖看完：調度系統記的事，怎麼變成網頁上的字",
+            sub=f"上面一條：推來的事件（調度系統記了要注意的事）；下面一條：定期檢查（調度系統自己算的「{CHK['label']}」清單）。灰字是車斷線那一段真的值；"
+                "全部是程式、不叫 AI；只讀，不改調度系統")
+X0, CW, GAP = 1.45, 1.76, 0.16
+
+
+def col(k):
+    return X0 + k * (CW + GAP)
+
+
+Y1, H1, Y2, H2 = 1.6, 2.15, 4.55, 1.95
+EG = {"size": 8.5, "color": T.TEXT_2}
+note(s, 0.4, Y1 + 0.7, 1.0, 0.8, "推來的\n事件", size=13, color=PRO, bold=True)
+note(s, 0.4, Y2 + 0.6, 1.0, 0.8, "定期\n檢查", size=13, color=PRO, bold=True)
+raw = "、".join(f"{k}={v}" for k, v in sorted((FIRST.get("fields") or {}).items(), key=lambda kv: kv[0] != "robot"))
+att = next((e for e in JOINS if e["t"] == FIRST["t"] and not e["on"]), None)       # 同一秒附上的「否」
+L1 = [("調度系統記一筆", SYS, "事件資料庫多一筆：時間、代碼、等級（INFO、WARN、ERROR）、欄位", f"例：{FIRST['t']} {FIRST['code']}（{FIRST['level']}）{raw}"),
+      (f"每 {N['tick']:g} 秒讀新的", PRO, "照編號往後拿，不漏、不重複；INFO 不推，只學（工作包叫什麼、做完了沒）",
+       f"例：{FIRST['read']} 讀到（寫進去之後約 {C['seen_sec']:g} 秒）"),
+      ("對 Excel（人改）", DOC, "這一種推不推：「是」可以開一件、「否」只附在別的一件、沒寫的不推",
+       f"例：第 {FIRST['n']} 列「是」，白話寫「{ROWS[FIRST['n']]['plain']}」"),
+      ("合成一件", PRO, "說到同一台車、同一個工作包或同一個站的併在一起；哪一欄算哪一種東西照資料地圖",
+       f"例：說到車 {BOT}、沒有開著的 → 開一件" + (f"；同一秒的 {att['code']}（第 {att['n']} 列「否」）同一台車 → 附上" if att else "")),
+      (f"等 {N['wait']} 秒寫成卡片", PRO, "標題＝開這一件那一筆的白話，一筆一行，要確認的照 Excel；變了才更新",
+       f"例：{NOTICES[0]['t']} 第 1 版；{ENDED['t']} 第 {NOTICES[-1]['version']} 版寫「結束了」")]
+for k, (head, color, say, eg) in enumerate(L1):
+    box(s, col(k), Y1, CW, H1, head, [say, [(eg, EG)]], color, size=9.5, tint=0.86 if color == SYS else 0.9, name="一條：" + head)
+    arrow(s, col(k) + CW, Y1 + H1 / 2, col(k + 1), Y1 + H1 / 2)
+item1 = CHECKS[0]["text"].split("\n")[2].lstrip("- ")             # 清單上的那一件（定期檢查那一則的第三行）
+L2 = {0: ("調度系統算清單", SYS, f"「{CHK['label']}」：停下來等人的每一件（調度系統網頁總覽的那一塊）", f"例：{item1}"),
+      1: (f"每 {CHK['every']} 秒讀一次", PRO, f"{VIEW['get']}；看哪一個清單、幾秒一次寫在讀法檔（人改）", f"例：{CHECKS[0]['t']} 讀到"),
+      2: ("跟上一次比", PRO, "多了＝新的、少了＝解除；只是告知的不算；第一次讀只記下來", f"例：多了 {NEW_N} 件（第一次讀是 {C['start']}，那時就在的不算新的）"),
+      4: ("寫一則", PRO, "幾點、多了幾件、解除幾件，一件一行（欄名照讀法檔）", f"例：「{CHK['label']}」{CHECKS[0]['t']}：多了 {NEW_N} 件")}
+for k, (head, color, say, eg) in L2.items():
+    box(s, col(k), Y2, CW, H2, head, [say, [(eg, EG)]], color, size=9.5, tint=0.86 if color == SYS else 0.9, name="二條：" + head)
+for a, b in ((0, 1), (1, 2), (2, 4), (4, 5)):
+    arrow(s, col(a) + CW, Y2 + H2 * 0.7, col(b), Y2 + H2 * 0.7)
+arrow(s, col(2) + CW * 0.8, Y2, col(3) + CW * 0.35, Y1 + H1, color=PRO, dash=True)
+note(s, col(3) + 0.12, Y2 + 0.05, CW - 0.1, 0.95, f"清單上的車、工作包也交給推來的事件：判那一件恢復了沒（例：{BOT} {CHECKS[1]['t']} 不在了，再等 {N['merge']} 秒結束）",
+     size=8.5, color=PRO)
+box(s, col(5), Y1, CW, Y2 + H2 - Y1, "網頁（同一個對話）", [f"每 {POLL:g} 秒來拿一次", "推來的：一件一張卡片，變了原地更新", "定期檢查：一則",
+                                                         "開關關著：只在「推來的事件」「定期檢查」兩頁看得到", [("每一個字的意思：下一張", EG)]], MAN, size=9.5, name="網頁")
+note(s, col(0), Y2 + H2 + 0.05, col(5) - col(0) - 0.1, 0.3, f"你加的（{'、'.join(D['add_kinds'].values())}）也走下面這一條：讀的是那一種東西的查法，"
+     "比的是變了沒、低於多少、多久沒動（三、規則〈定期檢查你加的〉）", size=9, color=PRO)
+code(s, [("w_read", "讀新的"), ("w_match", "對表"), ("w_find", "合成"), ("n_first", "寫卡片"), ("c_compare", "比"), ("c_listed", "清單上的東西")])
+
+
+def by_source(filled, template):
+    """Excel 的白話（{欄位} 換成值）→ [(字, 顏色)]：照寫的字是 Excel 的（人改），{欄位} 換進去的是調度系統記的值；對不上整句算 Excel。"""
+    parts = [x for x in re.split(r"(\{[^}]+\})", template) if x]
+    m = re.fullmatch("".join("(.+?)" if x.startswith("{") else re.escape(x) for x in parts), filled)
+    if not m:
+        return [(filled, DOC)]
+    vals = iter(m.groups())
+    return [(next(vals), T.TEXT_1) if x.startswith("{") else (x, DOC) for x in parts]
+
+
+def runs(pairs, size=10, bold=False):
+    return [(t, {"size": size, "color": c, "bold": bold}) for t, c in pairs]
+
+
+FINAL = NOTICES[-1]
+STATUS = {"open": "開著", "ended": "結束了", "closed": "收起來了"}                  # 跟 index.html 的 PUSHED_STATUS 一樣
+s = content("網頁上的字：每一個字是什麼意思、從哪裡來",
+            sub=f"車斷線那一段結束時（{FINAL['t']}）對話裡那一張卡片與定期檢查的一則，照現在的程式重播寫出來的字；字的顏色＝從哪裡來")
+text(s, 0.55, 1.42, 12.4, 0.32, [[("■ 黑字＝調度系統記的", {"size": 10.5, "bold": True, "color": T.TEXT_1}),
+                                  ("　　■ 紫字＝人改的文件寫的（Excel、流程卡、讀法檔）", {"size": 10.5, "bold": True, "color": DOC}),
+                                  ("　　■ 藍字＝程式算的、程式加的", {"size": 10.5, "bold": True, "color": PRO})]], margin=0.02, check=False)
+head_ = [("推來的事件 ", PRO), (FIRST["t"], T.TEXT_1),
+         (f" 起（{STATUS.get(FINAL['status'], FINAL['status'])}；合成 {FINAL['count']} 筆：{'、'.join(FINAL['things'])}）　程式整理的", PRO)]
+lines_ = []
+for e in JOINS:
+    one = [(e["t"] + " ", T.TEXT_1)] + by_source(e["plain"], ROWS[e["n"]]["plain"]) + ([("（表上是否，附上）", PRO)] if not e["on"] else [])
+    lines_.append(one)
+lines_.append([(DONE["t"] + " ", T.TEXT_1), (DONE["thing"], T.TEXT_1), (DONE["say"], DOC), (f"（{DONE['code']}）", T.TEXT_1)])
+assert ["".join(t for t, _ in x) for x in lines_] == FINAL["lines"], "卡片的行跟重播的不一樣：看 by_source 與 index.html 的寫法"
+asks_ = [("要確認的（Excel 寫的）：", PRO)]
+for k, a in enumerate(FINAL["asks"]):
+    tpl = next((r["ask"] for r in ROWS.values() if re.fullmatch(re.sub(r"\\\{[^}]+\\\}", "(.+?)", re.escape(r["ask"])), a)), a)
+    asks_ += ([("　", PRO)] if k else []) + by_source(a, tpl)
+GROUPS = [(1, [runs(head_, 9.5, True)], 9.5), (2, [runs(by_source(FINAL["title"], ROWS[FIRST["n"]]["plain"]), 12, True)], 12),
+          (3, [runs(x) for x in lines_[:-1]], 10), (4, [runs(lines_[-1])], 10), (5, [runs(asks_)], 10), (6, [runs([("結束：" + FINAL["end"], PRO)])], 10)]
+c1_ = CHECKS[0]["text"].split("\n")
+segs = c1_[2][2:].split("｜")
+chk_line = [("- " + segs[0], T.TEXT_1)]
+for sg in segs[1:]:
+    lab, _, val = sg.partition(" ")
+    ago = re.search(r"\d+ ?(秒|分|小時).*前$", val)
+    chk_line += [("｜", T.TEXT_1), (lab + " ", DOC)] + ([(val[:ago.start()], T.TEXT_1), (val[ago.start():], PRO)] if ago else [(val, T.TEXT_1)])
+CHECK_G = [runs([("「" + CHK["label"] + "」", DOC), (c1_[0][len(CHK["label"]) + 2:], PRO)]), runs([(c1_[1], PRO)]), runs(chk_line)]
+y = 1.95
+rect(s, 0.55, y - 0.08, 7.95, 0.1, T.TEXT_2, 0.95)
+tops = []
+for no, items, size in GROUPS:
+    mu = int((7.5 - 0.04) * 144 / size * 0.92)
+    h = sum(len(wrap("".join(t for t, _ in p), mu)) for p in items) * size * 1.32 / 72 + 0.06
+    tops.append((no, y, h, items, size))
+    y += h + 0.05
+card_h = y - 1.87
+rect(s, 0.55, 1.87, 7.95, card_h, AI, 0.9)                     # 網頁上推來的那一件是橘色的框
+for no, yy, h, items, size in tops:
+    text(s, 0.8, yy, 7.5, h, items, size=size, margin=0.02, name=f"卡片 {no}")
+    pin(s, 0.55, yy + 0.13, no, 0.26)
+y_c = 1.87 + card_h + 0.15
+rect(s, 0.55, y_c, 7.95, 0.98, T.TEXT_2, 0.93)
+text(s, 0.8, y_c + 0.06, 7.5, 0.88, CHECK_G, size=10, margin=0.02, name="定期檢查一則")
+pin(s, 0.55, y_c + 0.2, 7, 0.26)
+st_ = next((t for t in (att or {}).get("things", []) if t.startswith(LINK.get("resource", "站") + " ")), None)   # 停滯那一筆記的點
+NOTES_B = [(1, "一件的總覽", "幾點開始、開著還是結束了、合了幾筆、說到哪些東西（程式照資料地圖從每一筆的欄位找"
+                            + (f"；{st_}＝{att['code']} 記的、車那時佔著的點）" if st_ else "）")),
+           (2, "標題", "開這一件的那一筆，照 Excel 的「白話」寫；{robot} 這種空格換成那一筆記的值"),
+           (3, "一筆一行", "調度系統記的時間＋Excel 的白話；Excel 寫「否」的標「附上」（只附在這一件，不自己開一件）"),
+           (4, "工作包做完了", f"INFO 不推，但程式照流程卡學到最後一步「{FLOW['done']['say']}」；這一行不算在「合成幾筆」裡"),
+           (5, "要確認的", "Excel「預設問題」那一欄，一種事件一題（同一題只寫一次）；現在給人看，之後第 ④ 段交給 AI 照這幾題先查再寫"),
+           (6, "結束", "為什麼結束：程式判，三種先到的算（工作包都結束、清單上的都不在了，再等 1 分鐘；或太久沒有新的）"),
+           (7, "定期檢查的一則", f"調度系統「{CHK['label']}」清單多了一件：每一欄是清單上的值、欄名照讀法檔；「多了」「解除」「多久前」是程式比的、算的")]
+yn = 1.9
+for no, head, say in NOTES_B:
+    pin(s, 8.85, yn + 0.13, no, 0.26)
+    text(s, 9.05, yn, 3.95, 0.68, [[(head + "：", {"size": 10, "bold": True}), (say, {"size": 9.5})]], size=9.5, margin=0.02, name=f"說明 {no}")
+    yn += 0.71
+code(s, [("h_card", "卡片怎麼組字"), ("w_render", "一件寫成什麼"), ("c_line", "一則怎麼寫")])
 
 s = content("架構圖（一）：在整個系統的哪裡", sub="九個模組裡的「背景監看」（agent_core/background/）：跟你問的那一條路並排，共用網頁與人改的文件，不經過 AI")
 text(s, 0.4, 1.5, 12.5, 0.35, [[("你問的（harness）：一句話走過這幾塊", {"size": 12, "bold": True, "color": T.TEXT_2})]], margin=0.02, check=False)
@@ -440,7 +564,7 @@ code(s, [("build", "背景在哪裡建（網頁伺服器第一次用時）"), ("
 
 s = content("架構圖（二）：背景監看裡面有哪幾塊", sub="三支程式在 agent_core/background/；判斷用的資料在 skills_system/rmf_dispatch/（人改）；存檔在 logs/；網頁在 web_app/")
 for k, (head, say) in enumerate(((f"推來的事件表（{os.path.basename(TB['file'])}）", "哪幾種算、白話、要確認的、壓住"),
-                                 ("讀法檔（rmf.service.json）", "checks 一節：看哪一個清單、幾秒一次"), ("資料地圖（MAP.md）", f"robot 算{LINK['robot']}、station 算{LINK['station']}…"),
+                                 ("讀法檔（rmf.service.json）", "checks：內建看哪一個清單；check_add：新增一項能選的"), ("資料地圖（MAP.md）", f"robot 算{LINK['robot']}、station 算{LINK['station']}…"),
                                  ("流程卡（FLOWS.md）", "工作包叫什麼、什麼時候結束"), ("事件字典（dictionary.json）", "每一種事件的意思、哪一部分"))):
     box(s, 0.4 + k * 2.53, 1.5, 2.38, 0.95, head, [say], DOC, size=9.5, tint=0.88)
 box(s, 0.4, 2.95, 2.3, 2.55, "調度系統", [], SYS, tint=0.75)
@@ -449,12 +573,14 @@ box(s, 0.55, 4.45, 2.0, 0.85, f"「{CHK['label']}」", [f"{VIEW['get']}、每 {C
 rect(s, 3.1, 2.95, 6.1, 2.55, PRO, 0.93, line=PRO)
 note(s, 3.2, 3.0, 5.9, 0.3, "背景監看（agent_core/background/）", size=11.5, color=PRO, bold=True)
 box(s, 3.3, 3.4, 1.75, 1.9, "track.py", ["每秒一圈（Service）", "照順序叫右邊兩支", "開關在這裡"], PRO, size=9.5, tint=0.8)
-box(s, 5.45, 3.4, 3.55, 0.85, "checks.py　定期檢查", ["讀、跟上一次比、寫一則"], PRO, size=9.5, tint=0.8)
+box(s, 5.45, 3.4, 3.55, 0.85, "checks.py　定期檢查", ["內建的與你加的：讀、比、寫一則"], PRO, size=9.5, tint=0.8)
 box(s, 5.45, 4.45, 3.55, 0.85, "watch.py　推來的事件", ["對表、合成一件、看結束、通知"], PRO, size=9.5, tint=0.8)
 arrow(s, 5.05, 3.82, 5.45, 3.82, color=PRO)
 arrow(s, 5.05, 4.87, 5.45, 4.87, color=PRO)
 arrow(s, 7.2, 4.25, 7.2, 4.45, color=PRO)
 note(s, 7.3, 4.2, 1.7, 0.25, "清單上的東西", size=8.5, color=PRO)
+arrow(s, 6.0, 4.45, 6.0, 4.25, color=PRO)                     # 推來的一件多了東西：叫你加的看一次
+note(s, 6.1, 4.2, 1.15, 0.25, "推來時看一次", size=8.5, color=PRO)
 arrow(s, 2.55, 4.87, 3.3, 4.87, color=SYS)
 arrow(s, 2.55, 3.87, 3.3, 3.87, color=SYS)
 for k in range(5):                                  # 人改的五份：一條線接起來，程式讀（網頁「推來的事件」那一頁也讀 Excel：寫錯的列）
@@ -464,19 +590,19 @@ arrow(s, 6.15, 2.68, 6.15, 2.95, color=DOC, dash=True)
 arrow(s, 11.2, 2.68, 11.2, 2.95, color=DOC, dash=True)
 note(s, 6.25, 2.68, 2.8, 0.26, "程式照這幾份判（人改）", size=8.5, color=DOC)
 note(s, 11.3, 2.68, 1.6, 0.26, "那一頁讀 Excel", size=8.5, color=DOC)
-box(s, 9.6, 2.95, 3.35, 2.55, "網頁（web_app/）", [f"對話裡的卡片、一則（index.html 每 {POLL:g} 秒讀）", "「推來的事件」「定期檢查」兩頁", "/check 指令（commands.py）",
+box(s, 9.6, 2.95, 3.35, 2.55, "網頁（web_app/）", [f"對話裡的卡片、一則（index.html 每 {POLL:g} 秒讀）", "「推來的事件」「定期檢查」兩頁", "/check、/check add（commands.py）",
                                                 "左側兩個開關（存在 logs/settings.json）"], MAN, size=9.5)
 arrow(s, 9.2, 4.2, 9.6, 4.2)
-box(s, 3.1, 5.8, 6.1, 1.05, "存檔（logs/）", ["pushed/<領域>/state.json：讀到哪、開著與今天的每一件；結束的另寫 <日期>.jsonl", "checks/<領域>/state.json：每一項上一次的清單、對話裡的那幾則"],
+box(s, 3.1, 5.8, 6.1, 1.05, "存檔（logs/）", ["pushed/<領域>/state.json：讀到哪、開著與今天的每一件；結束的另寫 <日期>.jsonl", "checks/<領域>/：state.json 每一項上一次看到的、對話裡的那幾則；added.json 你加的"],
     SAVE, size=9.5)
 arrow(s, 6.15, 5.5, 6.15, 5.8, color=SAVE)
 box(s, 9.6, 5.8, 3.35, 1.05, "可以調的數字（config.py）", [f"合在一起 {N['merge']} 秒、等 {N['wait']} 秒、更新隔 {N['update']} 秒、收起來 {N['quiet']} 秒、對話最多 {N['chat']} 件"],
     T.TEXT_2, size=9.5, tint=0.9)
 box(s, 0.4, 5.8, 2.3, 1.05, "AI（之後）", ["第 ④ 段才接上"], AI, size=9.5, tint=0.92, line=AI, dash=True)
-code(s, [("tick", "每秒一圈"), ("wire", "推來的事件接上清單"), ("s_pushed", "網頁讀推來的事件"), ("s_checks", "網頁讀定期檢查")])
+code(s, [("tick", "每秒一圈"), ("wire", "推來的事件接上清單、推來時看一次"), ("s_pushed", "網頁讀推來的事件"), ("s_checks", "網頁讀定期檢查")])
 
 s = content("每一秒做什麼：一圈的順序", sub=f"網頁伺服器開著就在背景每 {N['tick']:g} 秒跑一圈；三件事照順序做完、存檔，網頁另外每 2 秒來讀一次")
-steps = [("每 1 秒", "背景的一圈開始", T.TEXT_2), ("① 追蹤", "你設的提醒（到了、做完）", PRO), (f"② 定期檢查", f"到時間的那幾項讀一次（「{CHK['label']}」每 {CHK['every']} 秒）", PRO),
+steps = [("每 1 秒", "背景的一圈開始", T.TEXT_2), ("① 追蹤", "你設的提醒（到了、做完）", PRO), (f"② 定期檢查", f"到時間的那幾項讀一次（內建「{CHK['label']}」每 {CHK['every']} 秒；你加的照各自的秒數）", PRO),
          ("③ 推來的事件", "讀新的紀錄 → 一筆一筆對表、合 → 看結束 → 該不該說", PRO), ("存檔", "變了才寫（logs/）", SAVE)]
 for k, (head, say, color) in enumerate(steps):
     x = 0.4 + k * 2.55
@@ -663,7 +789,8 @@ code(s, [("h_card", "卡片怎麼畫"), ("h_checks", "一則怎麼畫"), ("n_cha
 
 # ---------------------------------------------------------------- 三、規則
 section_mark("三、規則：流程圖")
-divider("三、規則：流程圖", ["一筆紀錄進來之後 → 什麼時候說、什麼時候結束 → 定期檢查怎麼比 → 兩支怎麼接起來", "每一個菱形是程式判的一個問題；旁邊灰字是車斷線那一段走到這裡的例子"])
+divider("三、規則：流程圖", ["一筆紀錄進來之後 → 什麼時候說、什麼時候結束 → 定期檢查怎麼比、你加的兩種 → 兩支怎麼接起來（清單判恢復、推來時馬上看一次）",
+                           "每一個菱形是程式判的一個問題；旁邊灰字是車斷線那一段走到這裡的例子"])
 
 s = content("推來的事件（一）：一筆紀錄進來之後", sub="左邊三關決定算不算；算的照右邊五條由上往下找要併進哪一件，找到就停（每一次併進去都記為什麼）")
 box(s, 0.4, 1.55, 3.3, 0.7, "新的一筆紀錄", ["照編號往後讀（每秒），不漏、不重複"], T.TEXT_2, size=9.5, tint=0.9)
@@ -732,7 +859,7 @@ text(s, 0.4, 5.95, 12.55, 0.85, [[("車斷線那一段：", {"size": 10.5, "bold
      fill=T.TEXT_2, tint=0.94, margin=0.1, name="例與上限")
 code(s, [("n_first", "第一則"), ("n_again", "更新"), ("end_objects", "對象都結束"), ("end_listed", "清單上不在了"), ("end_quiet", "收起來"), ("w_rank", "排優先")])
 
-s = content("定期檢查：每一項怎麼看、怎麼比", sub=f"一項＝看什麼（讀法檔的一個查法）＋多久一次＋什麼時候說；現在內建一項「{CHK['label']}」（讀法檔的 checks 一節，人改）")
+s = content("定期檢查：每一項怎麼看、怎麼比", sub=f"一項＝看什麼（讀法檔的一個查法）＋多久一次＋什麼時候說；現在內建一項「{CHK['label']}」（讀法檔的 checks 一節，人改）；你加的走同一圈（下兩張）")
 row1 = [("box", "每一秒（同一圈）", "背景的一圈叫到定期檢查", T.TEXT_2), ("dia", f"到時間了？", f"每 {CHK['every']} 秒", PRO),
         ("box", "讀清單", f"{VIEW['get']}（跟問的時候查的同一套讀法）", PRO), ("dia", "讀得到？", "", PRO), ("box", "拿掉不算的", f"{'、'.join(CHK['skip'])}（只是告知的，例：移位避讓中）", PRO)]
 row2 = [("box", "對話裡說一則", "開關開著；關著只在那一頁", MAN), ("dia", "開關開著？", "", PRO), ("box", "寫一則（程式寫的）", "幾點、多了幾件、解除幾件，每一件一行", PRO),
@@ -761,7 +888,126 @@ text(s, 0.4, 6.32, 12.55, 0.62, [[("清單上說到的車、工作包 → 給推
      fill=PRO, tint=0.93, margin=0.08, name="給推來的事件")
 code(s, [("c_due", "到時間了"), ("c_rows", "讀清單"), ("c_skip", "不算的"), ("c_first", "第一次只記"), ("c_compare", "比"), ("c_line", "寫一則"), ("c_listed", "給推來的事件")])
 
-s = content("兩支怎麼接起來：清單幫推來的事件判「恢復了沒」", sub="推來的事件只看事件紀錄，不知道車回來了沒；調度系統自己的清單知道——同一圈先讀清單，推來的事件拿來用兩次")
+# 你加的（③b 後半，使用者第九十二次「1.能先依你建議」）：用點的加一項、兩種怎麼判；推來時看一次在「兩支怎麼接起來（二）」
+MD = D["mine"]
+ADD = {k["thing"]: k for k in D["check_add"]}
+KINDS = D["add_kinds"]
+IT_NOW = next(x for x in MD["items"] if x["kind"] == "now")
+IT_STILL = next(x for x in MD["items"] if x["kind"] == "still")
+CAR, PKG = ADD[IT_NOW["thing"]], ADD[IT_STILL["thing"]]
+LOOKED, HELD, STEPS = MD["looked"], MD["held"], MD["still"]
+SAID = MD["lines"][0] if MD["lines"] else {}
+S_SAID = next((x for x in STEPS if x.get("said")), None)
+S_GONE = next((x for x in STEPS if x.get("gone")), None)
+assert (len(MD["lines"]) == 1 and SAID["check"] == IT_STILL["name"] and len(LOOKED) == 2 and IT_NOW["below"] is not None and S_SAID and S_GONE
+        and len(STEPS) >= 4 and STEPS[1]["since"] == S_SAID["since"] and any(h["direct"] for h in HELD) and any(not h["direct"] and h["via"] for h in HELD)), \
+    "你加的那兩項跟簡報排的不一樣（照「電量低於多少」與「工作包太久沒動、清單上先不說」排的）：先看 deck_data.py 的 mine"
+SHOT_T = plus(SAID["t"], 5)                 # web_add.py 拍卡片與對話的時間點：太久沒動說了那一則之後 5 秒（README 寫的指令）
+
+s = content("定期檢查你加的（一）：用點的加一項，按鈕從哪裡來",
+            sub=f"「定期檢查」那一頁按「＋ 新增一項」（對話框打 /check add 也是同一組）。不叫 AI：按鈕都是程式從系統現在的名單與讀法檔列的；"
+                f"車斷線那一段一開始（{MD['added']}）真的點了兩項")
+text(s, 0.4, 1.42, 12.5, 0.3, [[("■ 黑字＝系統現在的名單（程式讀的）", {"size": 10.5, "bold": True, "color": T.TEXT_1}),
+                                ("　　■ 紫字＝讀法檔的 check_add 一節（人改）", {"size": 10.5, "bold": True, "color": DOC}),
+                                ("　　■ 藍字＝程式（核對、取名字、config.py 的數字）", {"size": 10.5, "bold": True, "color": PRO})]], margin=0.02, check=False)
+CROP_A, CARD_A = (226, 200, 1480, 650), (226, 418, 1482, 580)   # 新增一項的表單；存好之後電量那一張卡片（照 1500×950 量的）
+xa, ya, wa = 0.4, 1.85, 7.75
+ka = wa / (CROP_A[2] - CROP_A[0])
+ha = (CROP_A[3] - CROP_A[1]) * ka
+s.shapes.add_picture(crop("網頁_新增一項.png", CROP_A), Inches(xa), Inches(ya), Inches(wa), Inches(ha))
+rect(s, xa, ya, wa, ha, line=T.TEXT_2, lw=0.5)
+for no, py in ((1, 290), (2, 330), (3, 369), (4, 408), (5, 486), (6, 522), (7, 561)):
+    pin(s, xa + (236 - CROP_A[0]) * ka, ya + (py - CROP_A[1]) * ka, no, 0.24)
+yc = ya + ha + 0.34
+note(s, xa, yc - 0.3, wa, 0.28, f"存起來之後：一項一張卡片（{SHOT_T} 的「定期檢查」那一頁，兩項裡的第一項）", size=10, color=MAN, bold=True)
+kc = wa / (CARD_A[2] - CARD_A[0])
+hc = (CARD_A[3] - CARD_A[1]) * kc
+s.shapes.add_picture(crop("網頁_你加的.png", CARD_A), Inches(xa), Inches(yc), Inches(wa), Inches(hc))
+rect(s, xa, yc, wa, hc, line=T.TEXT_2, lw=0.5)
+pin(s, xa + (236 - CARD_A[0]) * kc, yc + (450 - CARD_A[1]) * kc, 8, 0.24)
+text(s, xa, yc + hc + 0.08, wa, 0.85,
+     [[("存在 ", {"size": 9.5}), (f"logs/checks/<領域>/{N['added_name']}", {"size": 9.5, "color": SAVE}),
+       ("（一項一筆：看什麼、哪一個、門檻、幾秒、推來時看不看、開關）；對話框打 /check 也列出來；沒有模型也能用。", {"size": 9.5})],
+      [(f"第二項「{IT_STILL['name']}」：點「{KINDS['still']}」，東西自動換成{IT_STILL['thing']}；多久算太久、多久看一次用自訂"
+        f"（{dur(IT_STILL['minutes'] * 60)}、每 {dur(IT_STILL['every'])}：錄的一段只有幾分鐘）", {"size": 9.5, "color": T.TEXT_2})]],
+     size=9.5, margin=0.02, name="存在哪")
+NOTES_A = [(1, "看什麼", [(f"「{KINDS['now']}」「{KINDS['still']}」是程式會的兩種", PRO), ("；「自己寫一句」要 AI 看，之後才做（按不下去）", T.TEXT_2)]),
+           (2, "哪一種東西", [("、".join(ADD) + "＝讀法檔 check_add 一節寫的，換一個系統改這一節；", DOC),
+                           (f"{KINDS['still']}只能選寫了「沒動看哪幾欄」的（現在只有{'、'.join(k['thing'] for k in D['check_add'] if k['still'])}）", PRO)]),
+           (3, "哪一個", [(f"「全部的{CAR['thing']}」或 ", PRO), ("、".join(IT_NOW["roster"]), T.TEXT_1),
+                       (f"＝系統現在的名單（程式照讀法檔的「{CAR['view_label']}」查法讀的）", PRO)]),
+           (4, "看哪一樣、什麼時候說", [("「現況」＝那個查法的狀態欄位；", PRO), ("、".join(CAR["fields"]) + "＝check_add 寫的欄位，寫了能比的（" + "、".join(CAR["below"])
+                                                                         + "）才有「低於」", DOC), ("；不選低於就是變了才說", PRO)]),
+           (5, "多久看一次", [("、".join(every_text(x) for x in N["add_every"]) + f"或自訂，最少 {N['add_min']} 秒（config.py 的出廠值）", PRO)]),
+           (6, "系統推來時", [(f"預設勾著：{IT_NOW['which']} 有事件推來時馬上看一次，結果寫在推來的那一件上、不另外說（〈兩支怎麼接起來（二）〉）", PRO)]),
+           (7, "程式寫的", [("每點一下伺服器核對一次、寫成這一句；名字也由程式取，門檻寫在名字裡，同名的不收；按「存起來」才存", PRO)]),
+           (8, "卡片", [("「你加的」、開關（關著不看）、現在看、改（從第一次看重來，開關照舊）、移除；「最後一次」＝上一次看到的，「現在」＝那時的值", PRO)])]
+yn = 1.85
+for no, head, parts_ in NOTES_A:
+    pin(s, 8.52, yn + 0.12, no, 0.24)
+    text(s, 8.72, yn, 4.25, 0.6, [[(head + "：", {"size": 9.5, "bold": True})] + [(t, {"size": 9.5, "color": c}) for t, c in parts_]],
+         size=9.5, margin=0.02, name=f"說明 {no}")
+    yn += 0.625
+code(s, [("c_options", "列按鈕"), ("c_add", "核對、存"), ("c_words", "取名字與那一句"), ("h_form", "表單"), ("s_change", "網頁的入口"), ("cmd_add", "/check add")])
+
+s = content("定期檢查你加的（二）：兩種怎麼判，車斷線那一段的兩項",
+            sub="兩種都是程式讀、程式比，不叫 AI；跟內建的同一圈、各自到時間了才看。灰字與下面的時間軸是一開始加的兩項照現在的程式重播走的")
+looks = [x for x in MD["now"] if x["check"] == IT_NOW["name"] and secs(x["t"], ENDED["t"]) >= 0]
+vals = sorted({x["last"] for x in looks})
+woke_now = next((x["t"] for x in LOOKED if IT_NOW["name"] in x["text"]), "")
+box(s, 0.4, 1.5, 6.15, 1.9, f"{KINDS['now']}：照「什麼時候說」",
+    ["低於多少：變成低於說一次、回到不低於再說一次；新加的一項第一次看就已經低於也說（寫「第一次看就是」）",
+     "變了才說：第一次看只記下來；之後那一樣變了、多了、名單上沒有了才說",
+     [(f"這一段：「{IT_NOW['name']}」每 {dur(IT_NOW['every'])}看一次，到 {ENDED['t']} 看了 {len(looks)} 次"
+       + (f"都是「{vals[0]}」" if len(vals) == 1 else "：" + "、".join(vals)) + (f"（{woke_now} 那一次是推來時看的）" if woke_now else "") + " → 沒有說過",
+       {"size": 9.5, "color": T.TEXT_2})]], PRO, size=10, tint=0.9, name="現況怎麼判")
+box(s, 6.8, 1.5, 6.15, 1.9, f"{KINDS['still']}：還沒做完的{PKG['thing']}",
+    [f"還沒做完＝{'、'.join(PKG['open'])}；看這幾欄都沒變：{'、'.join(PKG['still'])}（都是讀法檔寫的）",
+     "從第一次看到這樣起算，換一步（任一欄變了）重算；超過幾分鐘說一次，同一步只說一次；做完的不再看",
+     f"「{CHK['label']}」的清單上有它、或有它相關的東西（讀法檔寫的：{'、'.join(PKG['with'].values())}）→ 系統自己判了，先不說"],
+    PRO, size=10, tint=0.9, name="太久沒動怎麼判")
+first_, step_ = STEPS[0], STEPS[1]
+after_ = [x for x in STEPS[STEPS.index(S_SAID) + 1:] if not x.get("gone")]
+assert after_, "說了那一則之後沒有再換一步：先看 deck_data.py 的 mine"
+direct = [h for h in HELD if h["direct"]]
+via = [h for h in HELD if not h["direct"] and h["via"]]
+via_name = PKG["with"].get(via[0]["via"][0], via[0]["via"][0])
+t_s, t_e = plus(first_["t"], -4), plus(S_GONE["t"], 4)
+XA, XB, Y_AX = 0.9, 12.9, 4.3
+
+
+def tx4(t):
+    return XA + (XB - XA) * secs(t_s, t) / secs(t_s, t_e)
+
+
+note(s, 0.4, 3.52, 12.5, 0.3, f"時間軸：「{IT_STILL['name']}」每 {dur(IT_STILL['every'])}看一次 {first_['who']}（紅色號碼對到下面的說明）", size=10.5, color=PRO, bold=True)
+rect(s, XA, Y_AX - 0.03, XB - XA, 0.06, PRO, 0.6)
+in_row = first_["who"] in c1["text"]                      # 清單上那一列一開始也寫了這個工作包
+rect(s, tx4(c1["t"]), Y_AX - 0.42, tx4(ev["t"]) - tx4(c1["t"]), 0.24, MAN, 0.55)
+note(s, tx4(c1["t"]) + 0.05, Y_AX - 0.43, tx4(ev["t"]) - tx4(c1["t"]) - 0.05, 0.26, f"「{CHK['label']}」清單上那一列：{BOT}" + ("＋這個工作包" if in_row else ""),
+     size=8.5, color=T.TEXT_1)
+rect(s, tx4(ev["t"]), Y_AX - 0.42, tx4(c2["t"]) - tx4(ev["t"]), 0.24, MAN, 0.75)
+note(s, tx4(c2["t"]) + 0.05, Y_AX - 0.43, 4.8, 0.26, f"← 除名（{ev['t']}）之後那一列只寫 {BOT}；{c2['t']} 解除", size=8.5, color=T.TEXT_1)
+seg(s, tx4(step_["since"]), Y_AX + 0.22, tx4(plus(step_["since"], IT_STILL["minutes"] * 60)), Y_AX + 0.22, color=T.TEXT_2, width=1)
+note(s, tx4(step_["since"]) + 0.1, Y_AX + 0.22, 3.0, 0.24, f"{step_['since']} 起 {dur(IT_STILL['minutes'] * 60)}", size=8.5)
+MARKS = [(1, first_["t"]), (2, step_["t"]), (3, c1["t"]), (4, direct[0]["t"]), (5, via[0]["t"]), (6, S_SAID["t"]), (7, after_[0]["t"]), (8, S_GONE["t"])]
+for no, t in MARKS:
+    pin(s, tx4(t), Y_AX, no, 0.24)
+EVENTS_B = [(1, first_["t"], f"第一次看：{first_['who']}還沒做完，從這時起算"),
+            (2, step_["t"], f"{changed(first_['parts'], step_['parts'])}：換一步，重算（{step_['since']} 起）"),
+            (3, c1["t"], f"{BOT} 上了「{CHK['label']}」清單" + ("（那一列也寫了這個工作包）" if in_row else "")),
+            (4, direct[0]["t"], f"滿 {dur(IT_STILL['minutes'] * 60)}：清單上有它 → 先不說（系統自己判了）"),
+            (5, "、".join(h["t"] for h in via), f"除名之後那一列只寫 {BOT}：照「{via_name}」認得是同一件 → 先不說（讀法檔沒寫這個關係的話，{via[0]['t']} 就會多說一則）"),
+            (6, S_SAID["t"], f"{c2['t']} 清單解除；下一次看：沒變超過 {dur(IT_STILL['minutes'] * 60)}、清單上沒有它也沒有 {BOT} → 說一則「{S_SAID['since']} 起沒變」"),
+            (7, "、".join(x["t"] for x in after_), "；".join(changed(a["parts"], b["parts"]) for a, b in zip([S_SAID] + after_, after_)) + "：每次換一步都重算（同一步才只說一次）"),
+            (8, S_GONE["t"], "做完了（不在還沒做完的裡）→ 不再看")]
+for k, (no, t, say) in enumerate(EVENTS_B):
+    x, y = (0.4 if k < 4 else 6.8), 4.78 + (k % 4) * 0.53
+    pin(s, x + 0.12, y + 0.13, no, 0.24)
+    text(s, x + 0.3, y, 5.85, 0.52, [[(t + "　", {"size": 9.5, "bold": True}), (say, {"size": 9.5})]], size=9.5, margin=0.02, name=f"時間軸 {no}")
+code(s, [("c_mine", "看一次、比"), ("c_since", "從幾點起算"), ("c_with", "清單上有它或相關的東西"), ("c_kinds", "讀 check_add 一節")])
+
+s = content("兩支怎麼接起來（一）：清單幫推來的事件判「恢復了沒」", sub="推來的事件只看事件紀錄，不知道車回來了沒；調度系統自己的清單知道——同一圈先讀清單，推來的事件拿來用兩次")
 Y_C, Y_P = 2.0, 3.9
 X0, X1 = 1.9, 12.7
 t_a, t_b = OPENED["t"], ENDED["t"]
@@ -792,6 +1038,45 @@ box(s, 6.8, 5.05, 6.15, 1.75, f"用法二：清單上的都不在了 → 再等 
      + (f"（這一段 {C['back_on']} 回來、{back['t']} 才記）。" if C.get("back_on") else "。")], PRO, size=10, tint=0.9)
 code(s, [("wire", "接起來"), ("c_listed", "清單上的東西"), ("w_mark", "記下在清單上"), ("w_gone", "都不在了"), ("r188", "#188")])
 
+s = content("兩支怎麼接起來（二）：推來時，你加的馬上看一次",
+            sub="推來的一件說到新的東西（車、工作包、站）時，勾了「系統推來時」的你加的那幾項不等到時間、馬上看一次；看到的寫一行在那一件上，對話裡不另外說一則")
+CROP_C = (236, 128, 893, 790)
+xc, yc, wc = 0.4, 1.78, 4.6
+kc = wc / (CROP_C[2] - CROP_C[0])
+hc = (CROP_C[3] - CROP_C[1]) * kc
+note(s, xc, 1.45, 6.0, 0.3, f"{SHOT_T} 的對話（web_add.py 拿同一段重播進真的網頁拍的）", size=10.5, color=MAN, bold=True)
+s.shapes.add_picture(crop("網頁_推來時看一次.png", CROP_C), Inches(xc), Inches(yc), Inches(wc), Inches(hc))
+rect(s, xc, yc, wc, hc, line=T.TEXT_2, lw=0.5)
+for no, py in ((1, 286), (2, 400), (3, 687)):
+    pin(s, xc + (247 - CROP_C[0]) * kc, yc + (py - CROP_C[1]) * kc, no, 0.26)
+WAKE = [("一件多了東西", PRO, "開的那一筆、併進來的每一筆說到這一件還沒看過的車、工作包、站"),
+        ("叫定期檢查", PRO, "開著、勾了「系統推來時」、看的是那一種東西（選了特定一個的要是它）的你加的，馬上看一次"),
+        ("寫一行在那一件", PRO, "「定期檢查「名字」幾點 看了：…」；卡片與「推來的事件」那一頁各一行，對話裡不另外說"),
+        ("照樣記下來", SAVE, "看到的值、太久沒動的起算點都記；同一件同一個東西只看一次")]
+for k, (head, color, say) in enumerate(WAKE):
+    x = 5.65 + k * 1.86
+    box(s, x, 1.5, 1.66, 1.6, head, [say], color, size=9, tint=0.9, name="推來時：" + head)
+    if k:
+        arrow(s, x - 0.2, 2.3, x, 2.3)
+bring = next(e for e in JOINS if e["read"] == LOOKED[1]["t"])
+before = list(dict.fromkeys(th for e in JOINS if secs(e["read"], bring["read"]) > 0 for th in e["things"]))   # 那一筆之前這一件說到的
+skip_ = [th for th in bring["things"] if th not in before and not th.startswith(IT_STILL["thing"])]
+box(s, 5.65, 3.3, 7.3, 2.15, "這一段：看了兩次",
+    [[(f"② {LOOKED[0]['t']}　", {"size": 9.5, "bold": True}),
+      (f"這一件開了、說到{CAR['thing']} {BOT} →「{IT_NOW['name']}」看一次：{LOOKED[0]['text'].split('看了：', 1)[1]}", {"size": 9.5})],
+     [(f"{LOOKED[1]['t']}　", {"size": 9.5, "bold": True}),
+      (f"「{bring['plain']}」那一筆說到{IT_STILL['thing']} →「{IT_STILL['name']}」看一次：{LOOKED[1]['text'].split('看了：', 1)[1]}", {"size": 9.5})],
+     [((f"同一筆也說到 {'、'.join(skip_)}，沒有看{skip_[0].split(' ')[0]}的你加的，就不看；" if skip_ else "")
+       + f"③ 是另外到時間看的那一次（{SAID['t']}，對話裡說一則）", {"size": 9.5, "color": T.TEXT_2})]],
+    MAN, size=9.5, tint=0.93, name="這一段看了兩次")
+box(s, 5.65, 5.6, 7.3, 1.2, "限制（記在設計筆記 2.299）",
+    ["推來時看的那一次照樣記下來：剛好在那一次變成低於、變了、超過幾分鐘的，寫在那一件上，對話裡不會再說一則",
+     f"只看那一件說到的東西：開的時候只說到{'、'.join(before)}，{IT_STILL['thing']}要等 {bring['t']} 那一筆說到它才看"],
+    T.TEXT_2, size=9.5, tint=0.92, name="推來時看的限制")
+text(s, 0.4, yc + hc + 0.05, wc, 0.3, [[(NUM[0] + " 推來的那一件　" + NUM[1] + " 看了的那一行　" + NUM[2] + " 到時間看、說的一則", {"size": 9, "color": T.TEXT_2})]],
+     margin=0.02, check=False)
+code(s, [("w_wake", "多了東西就叫"), ("c_wake", "看一次、寫一行"), ("c_mine", "照樣記（quiet）"), ("t_change", "網頁新增、開關、移除")])
+
 # ---------------------------------------------------------------- 四、人改的、開關、存檔
 section_mark("四、人改的、開關、存檔")
 divider("四、人改的、開關、存檔", ["換一個系統只改人改的文件、不改程式；兩個開關由人開；重新啟動接著做"])
@@ -802,18 +1087,20 @@ rows = [["人改的文件", "寫什麼", "程式拿它做什麼"],
          "對表判算不算、卡片上的字、要確認的那幾題；寫錯的列標出來不拿來用"],
         ["讀法檔的 checks 一節（rmf.service.json）", f"每一項看哪一個清單、幾秒一次、哪些不算、一筆說到哪些東西（現在「{CHK['label']}」：每 {CHK['every']} 秒）",
          "讀、比、寫一則；清單上的東西給推來的事件"],
+        ["讀法檔的 check_add 一節（同一份）", f"「新增一項」能選的：每一種東西（現在{'、'.join(k['thing'] for k in D['check_add'])}）看哪一個查法、哪幾欄、哪幾欄能比低於、"
+         "太久沒動看哪幾欄、什麼算還沒做完、相關的東西", "列按鈕、核對、取名字；照這些欄位讀、比"],
         ["資料地圖（MAP.md〈事件〉）", "事件的哪一欄算哪一種東西（robot 算車、station 算站…）", "找一筆說到的東西，判是不是同一件"],
         ["流程卡（FLOWS.md）", f"工作包的名字從哪一筆來、最後一步與結束的幾種", "學名字、判工作包結束了沒"],
         ["事件字典（dictionary.json）", "每一種事件的意思、是哪一部分", "說不到東西的照「同一部分」合；Excel 寫錯時對它"]]
-table(s, 0.4, 1.55, 12.55, rows, [3.1, 5.2, 4.25], size=10, h_row=0.62, fills={(i, 0): (DOC, 0.85) for i in range(1, len(rows))})
+table(s, 0.4, 1.55, 12.55, rows, [3.1, 5.2, 4.25], size=10, h_row=0.55, fills={(i, 0): (DOC, 0.85) for i in range(1, len(rows))})
 box(s, 0.4, 5.55, 6.15, 1.25, "程式（每個系統都一樣）", ["讀、對、合成一件的五條、結束的三條、什麼時候說、存檔與重新啟動；秒數在 config.py"], PRO, size=10.5, tint=0.9)
 box(s, 6.8, 5.55, 6.15, 1.25, "要多推一種事件？", ["在 Excel 加一列（啟用寫「是」）；網頁「推來的事件」那一頁按「重新讀取」就看得到寫錯的地方，不用改程式"], DOC, size=10.5, tint=0.9)
-code(s, [("t_load", "讀 Excel、檢查每一列"), ("t_match", "對表"), ("c_items", "讀 checks 一節")])
+code(s, [("t_load", "讀 Excel、檢查每一列"), ("t_match", "對表"), ("c_items", "讀 checks 一節"), ("c_kinds", "讀 check_add 一節")])
 
 s = content("兩個開關與可以調的數字", sub="開關在網頁左側「背景」，改了馬上生效、存起來；數字在「系統參數」那一頁（重新啟動之後才用新的值），出廠值在 config.py")
 rows = [["開關", "出廠", "開著", "關著"],
         ["自動推播（推來的事件）", "開" if N["pushed_auto"] else "關", "對話裡一件一張卡片、變了更新", "照樣讀、照樣合，只在「推來的事件」那一頁；打開時不補發，說一次關著的時候來了幾件"],
-        ["定期檢查", "開" if N["check_auto"] else "關", "清單變了在對話裡說一則", "照樣讀、照樣比，只在「定期檢查」那一頁；打開時不補發，說一次關著的時候新的幾件、解除幾件"]]
+        ["定期檢查", "開" if N["check_auto"] else "關", "清單變了在對話裡說一則；你加的每一項另有開關（卡片上，關著不看）", "照樣讀、照樣比，只在「定期檢查」那一頁；打開時不補發，說一次關著的時候新的幾件、解除幾件"]]
 table(s, 0.4, 1.55, 12.55, rows, [2.6, 0.9, 3.6, 5.45], size=10.5, h_row=0.6)
 rows = [["數字", "現在", "做什麼"],
         ["合在一起的時間", f"{N['merge']} 秒", "同一個東西的下一筆在這段時間內就併進同一件；結束前也等這麼久"],
@@ -821,25 +1108,28 @@ rows = [["數字", "現在", "做什麼"],
         ["更新至少隔多久", f"{N['update']} 秒", "內容變了也不會一直跳"],
         ["收起來", f"{N['quiet']} 秒", "這麼久沒有新的紀錄就收起來"],
         ["對話裡最多幾件", f"{N['chat']} 件", "其他的到那一頁看"],
-        ["定期檢查多久一次", f"{CHK['every']} 秒", "寫在讀法檔（人改），不在 config.py"]]
-table(s, 0.4, 3.6, 12.55, rows, [2.6, 1.3, 8.65], size=10.5, h_row=0.42)
-code(s, [("cfg_pushed", "出廠值"), ("p_switch", "左側開關存起來")])
+        ["定期檢查多久一次", f"{CHK['every']} 秒", "寫在讀法檔（人改），不在 config.py"],
+        ["新增一項的選項", f"{every_text(N['add_every'][0])}～{every_text(N['add_every'][-1])}",
+         f"多久看一次：{'、'.join(every_text(x) for x in N['add_every'])}或自訂（最少 {N['add_min']} 秒）；太久沒動：{'、'.join(f'{x} 分' for x in N['add_still'])}或自訂"]]
+table(s, 0.4, 3.6, 12.55, rows, [2.6, 1.3, 8.65], size=10.5, h_row=0.39)
+code(s, [("cfg_pushed", "出廠值"), ("p_switch", "左側開關存起來"), ("cfg_add", "新增一項的選項")])
 
 s = content("存檔與重新啟動：接著做，不漏、不重複", sub="兩支都把現在的樣子存在 logs/ 底下；網頁伺服器重新開，從存檔接著讀、接著比")
 box(s, 0.4, 1.55, 6.15, 2.6, "推來的事件：logs/pushed/<領域>/", ["state.json：讀到第幾號、今天每一種的次數、學到的名字與結束了的工作包、開著與今天結束的每一件（變了才寫）",
                                                          "<日期>.jsonl：結束、收起來、併進別的的一件，一件一行（每一筆、為什麼合在一起）",
                                                          "換了一天：次數歸零、只留開著的件"], SAVE, size=10.5, tint=0.9)
-box(s, 6.8, 1.55, 6.15, 2.6, "定期檢查：logs/checks/<領域>/", ["state.json：每一項上一次的清單（每一件第一次看到的時間）、最後一次的結果、對話裡的那幾則（最多 "
-                                                       f"{N['lines_max']} 則）、開關關著的那一段"], SAVE, size=10.5, tint=0.9)
+box(s, 6.8, 1.55, 6.15, 2.6, "定期檢查：logs/checks/<領域>/", ["state.json：每一項上一次看到的（內建的：清單與每一件第一次看到的時間；你加的：每一個的值、太久沒動從幾點起算、說了沒）、最後一次的結果、"
+                                                       f"對話裡的那幾則（最多 {N['lines_max']} 則）、開關關著的那一段",
+                                                       f"{N['added_name']}：你加的每一項（網頁的「新增一項」、卡片上的開關、改、移除寫的）"], SAVE, size=10.5, tint=0.9)
 for k, (head, say) in enumerate((("重新開：推來的事件", "從存的那一號接著讀：中間的一筆不漏、讀過的不重複；開著的件接著合、接著等結束。"),
-                                 ("重新開：定期檢查", "跟存的上一份清單比：已經在清單上的不再當成新的說。"),
+                                 ("重新開：定期檢查", f"跟存的上一份清單比：已經在清單上的不再當成新的說；你加的照 {N['added_name']} 接著看、照上一次看到的接著比（說過的不再說）。"),
                                  ("資料庫重建或還原過", "讀到的那一號已經不是原來那一筆：說一次，從新的資料庫接著讀；時間不比讀過的新的不再算（還原回來的舊紀錄不再推一次）。"))):
     box(s, 0.4 + k * 4.2, 4.45, 4.0, 1.75, head, [say], PRO, size=10.5, tint=0.9)
 code(s, [("w_read", "從存的那一號接著讀"), ("w_save", "推來的事件存檔"), ("c_save", "定期檢查存檔")])
 
 # ---------------------------------------------------------------- 五、怎麼量、接下來
 section_mark("五、怎麼量、接下來")
-divider("五、怎麼量、接下來", ["七段錄好的照現在的程式重播核對；還沒做的與限制"])
+divider("五、怎麼量、接下來", ["七段錄好的照現在的程式重播核對", "之後怎麼接 AI（第 ④、⑤ 段，還沒做）；還沒做的與限制"])
 
 s = content("怎麼知道沒改壞：七段錄好的，照現在的程式重播核對", sub="模擬的調度系統跑劇本、錄下事件與每秒的清單（evals/rmf_sim/incidents.py run）；改了程式就重播（watch、checks），不用 docker、不叫 AI")
 rows = [["錄好的一段", "合成幾件", "推來的事件", "定期檢查"]]
@@ -856,19 +1146,46 @@ box(s, 0.4, y, 6.15, 6.85 - y, "推來的事件核對什麼", ["表上的每一�
 box(s, 6.8, y, 6.15, 6.85 - y, "定期檢查核對什麼", ["清單上出現、解除的每一件都說到、不重複、只是告知的不說", "全程關著、中途打開、中途重新開都對；也跟自我測試一起在 phase_check 跑"],
     PRO, size=10, tint=0.9)
 
-s = content("還沒做的與限制", sub="定期檢查與推來的事件照「推來的事件」五段走：① 事件表 ✓ → ② 錄事件 ✓ → ③a 合成一件 ✓ → ③b 定期檢查（前半 ✓）→ ④ AI 一件一段 → ⑤ 知識拓樸")
-box(s, 0.4, 1.55, 6.15, 2.45, "接下來（③b 後半，介面示意等你看）", ["程式會的另外兩種：某個東西的現況（例：tb1 的電量低於 30 才說）、太久沒動（例：工作包停在同一步超過 10 分鐘）",
-                                                         "那一頁用點的新增（按鈕都是程式從名單與讀法檔列的）；/check add 同一組按鈕",
-                                                         "用說的（AI 從程式會的幾種挑；對不上的交給 AI 定期看）在 ④"], PRO, size=10.5, tint=0.9)
-box(s, 6.8, 1.55, 6.15, 2.45, "之後（④、⑤）", ["④ 一件開了、程式整理好，交給 AI 照手冊寫一段（要確認的那幾題先查好）",
-                                           "⑤ 知識拓樸：哪幾種事件常一起出現、誰引起誰，讓合成一件更準"], AI, size=10.5, tint=0.92, line=AI, dash=True)
+s = content("之後怎麼接 AI：第 ④、⑤ 段（還沒做）",
+            sub="現在兩支都不叫 AI。下面是做之前寫好的規劃（方向你在第八十四、八十五、八十八次同意過；紅虛線＝還沒做），做的時候先寫量法、細節再跟你確認")
+AI_CHAIN = [("一件開了（現在就有）", PRO, [f"第一筆之後等 {N['wait']} 秒，卡片照樣先出，不等 AI"], False),
+            ("程式先查", PRO, ["Excel 那幾題要的事實先查好（例：tb1 離線前在哪、手上有什麼工作），標出處與時間"], True),
+            ("AI 寫一段（領域 session）", AI, ["照手冊第一部分，每一題回一兩句；好幾件時多一句：這幾件是什麼關係、先處理哪一件"], True),
+            ("程式核對", PRO, ["名字、數字要在查到的裡面；每一題都有答；對不上的交回 AI 改"], True),
+            ("網頁", MAN, ["同一件的通知補上 AI 寫的那一段；還沒輪到的標「AI 還沒看」"], True)]
+text(s, 0.4, 1.45, 12.5, 0.32, [[("推來的一件", {"size": 12.5, "bold": True, "color": PRO})]], margin=0.02, check=False)
+for k, (head, color, body, todo) in enumerate(AI_CHAIN):
+    x = 0.4 + k * 2.52
+    box(s, x, 1.82, 2.3, 1.45, head, body, color, size=9.5, tint=0.9, line=MAN if todo else None, dash=todo, name="接 AI：" + head)
+    if k:
+        arrow(s, x - 0.22, 2.55, x, 2.55)
+RULES_AI = [f"AI 排隊有上限：本機的模型一次做一件，先做最前面 3 件（第八十五次定的）；其他先給程式版（事實＋手冊寫的做法），可以按「請 AI 看這一件」",
+            "同一件又來新的：表上「是」的才再叫 AI 整合一次；「否」的只附上，程式更新那一則",
+            "AI 不自己挑技能：推來的要快、不亂查，查什麼由程式照手冊與 Excel 決定；沒有模型時一直是程式版，照樣能用"]
+text(s, 0.4, 3.38, 12.55, 0.95, [[("・" + x, {"size": 10})] for x in RULES_AI], size=10, margin=0.04, name="接 AI 的規矩")
+box(s, 0.4, 4.45, 6.15, 2.3, "定期檢查：AI 只在兩個地方", [
+    "用說的加一項：「每 10 分鐘幫我看 tb1 電量，低於 30 跟我說」→ 把話對到「新增一項」那一組按鈕（用點的已經做好），表單填好給你按；對不出才讓 AI 從程式列的選項挑",
+    "「自己寫一句」那一種：每次看的時候程式照那一句先查，AI 看查到的寫一兩句或「沒事」；最短 10 分鐘一次、查到的跟上次一樣就不叫、沒有模型時暫停"],
+    AI, size=10.5, tint=0.93, line=MAN, dash=True, name="定期檢查接 AI")
+box(s, 6.8, 4.45, 6.15, 2.3, "⑤ 知識拓樸的檢索（待辦 #176）", [
+    "AI 回答之前，程式從這一件說到的東西與事件出發，拉知識拓樸相連的一層放在問題旁邊（一件一行、標出處）",
+    "先量不加的最好到哪裡，再加上去比（你第八十二次說的）；量法：每個模型 3 次——每一題都答、只用查到的、關係那一句對、要人做的跟手冊一樣、多快、叫了幾次 AI"],
+    PRO, size=10.5, tint=0.93, line=MAN, dash=True, name="知識拓樸")
+
+s = content("還沒做的與限制", sub="定期檢查與推來的事件照「推來的事件」五段走：① 事件表 ✓ → ② 錄事件 ✓ → ③a 合成一件 ✓ → ③b 定期檢查 ✓ → ④ AI 一件一段 → ⑤ 知識拓樸")
+box(s, 0.4, 1.55, 6.15, 2.2, "③b 後半做完了：你加的", [f"程式會的兩種：{KINDS['now']}（變了才說、低於多少才說）、{KINDS['still']}（還沒做完的工作包）；程式看、程式比，不叫 AI",
+                                                  "那一頁「＋ 新增一項」用點的加（按鈕從名單與讀法檔列的），/check add 同一組；卡片上開關、改、移除",
+                                                  "勾了「系統推來時」的，推來的一件說到它就馬上看一次，寫在那一件上"], PRO, size=10.5, tint=0.9)
+box(s, 6.8, 1.55, 6.15, 2.2, "之後（④、⑤）", ["④ 一件開了、程式整理好，交給 AI 照手冊寫一段（要確認的那幾題先查好）；用說的加一項、「自己寫一句」也在這一段",
+                                           "⑤ 知識拓樸的檢索：AI 回答前，程式從這一件說到的東西出發，拉相連的一層放在旁邊（上一張）"], AI, size=10.5, tint=0.92, line=AI, dash=True)
 LIMITS = [("#186", f"系統層的一件（例：MQTT 斷線）沒有「恢復」可以結束：表上沒有地方寫恢復的代碼，壓住會一直壓到 {N['quiet'] // 60} 分鐘收起來"),
           ("#187", "「否」的筆附進一件時也會更新那一則、把收起來往後延（待辦記的：七段疊在一起量時，「tb1 跟計畫不符」那一件附了 37 筆交通層的紀錄、更新 12 次）"),
           ("列不到一個週期的", f"清單上出現不到 {CHK['every']} 秒就解除的，定期檢查看不到（七段裡量到 {sum(len(m['observed']) for m in D['measure'])} 筆，記成觀察）；推來的事件照樣有"),
-          ("卡片的行數", "「合成 N 筆」只算推來的那幾筆；工作包完成那一行是學到的結束，不算在 N 裡（之後跟 ④ 一起看要不要標出來）")]
-text(s, 0.4, 4.25, 12.55, 0.35, [[("限制（記在待辦與設計筆記）", {"size": 12.5, "bold": True})]], margin=0.02, check=False)
+          ("卡片的行數", "「合成 N 筆」只算推來的那幾筆；工作包完成那一行是學到的結束，不算在 N 裡（之後跟 ④ 一起看要不要標出來）"),
+          ("你加的", "推來時看的那一次只寫在那一件、對話裡不再說；太久沒動從第一次看到起算（不是真的停下來那一刻）；車沒有太久沒動（調度系統自己判停滯）")]
+text(s, 0.4, 3.95, 12.55, 0.35, [[("限制（記在待辦與設計筆記）", {"size": 12.5, "bold": True})]], margin=0.02, check=False)
 for k, (head, say) in enumerate(LIMITS):
-    y = 4.65 + k * 0.56
+    y = 4.35 + k * 0.5
     chip(s, 0.4, y, 1.9, 0.44, head, MAN, 10)
     note(s, 2.45, y + 0.04, 10.5, 0.5, say, size=10, color=T.TEXT_1)
 

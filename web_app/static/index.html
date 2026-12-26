@@ -292,6 +292,19 @@
   .check-item .now, .check-item .recent { white-space: pre-line; font-size: 12.5px; line-height: 1.5; margin-top: 6px; }
   .check-item .recent { color: var(--text-secondary); max-height: 260px; overflow: auto; border-top: 1px solid var(--divider); padding-top: 6px; }
   .check-item .bad { color: var(--critical); }
+  .check-item .side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex: none; }
+  .check-item .side .btns { display: flex; gap: 6px; }
+  .check-item h3 .pill { margin-left: 8px; vertical-align: middle; }
+  .entry.push .push-looked, .pushed-inc .looked { white-space: pre-line; font-size: 12.5px; color: var(--text-secondary); margin-top: 4px; }
+  .check-form h3 { margin: 0 0 2px; }
+  .check-form .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 9px 0; font-size: 13.5px; }
+  .check-form .row > .name { width: 92px; flex: none; color: var(--text-secondary); font-size: 13px; }
+  .check-form .chip { min-height: 30px; padding: 0 14px; border-radius: 999px; background: var(--surface); color: var(--text-primary); border: 1px solid var(--border-strong); font-size: 13px; }
+  .check-form .chip.on { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
+  .check-form .chip:disabled { opacity: .45; cursor: not-allowed; }
+  .check-form input[type=number] { width: 84px; min-height: 30px; padding: 0 8px; background: var(--surface); color: var(--text-primary); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font: inherit; }
+  .check-form .say { flex: 1 1 360px; min-width: 0; padding: 8px 12px; background: var(--surface-2); border-radius: var(--radius-sm); }
+  .check-form .say.bad { color: var(--critical); }
 </style>
 <script>
 // 主題：畫面出來之前先設好，深色的不會先閃一下淺色（記在這個瀏覽器）
@@ -428,9 +441,11 @@ Enter 送出，Shift+Enter 換行；打「/」選指令"></textarea>
 </section>
 <section class="page" id="page-checks" hidden>
   <div class="page-head">
-    <div><h2>定期檢查</h2><p class="page-desc">背景每隔幾秒去看系統自己的清單（例：調度系統的「要人處理的」），跟上一次比，有新的、解除的才說（程式做的，不叫 AI）；左側的開關開著才在對話裡說，關著照樣看、這一頁看得到。看什麼、多久一次寫在讀法檔的 checks 一節（人改，「原始文本」那一頁看得到）；也可以在對話框打 /check。</p></div>
+    <div><h2>定期檢查</h2><p class="page-desc">背景每隔幾秒去看系統自己的清單（例：調度系統的「要人處理的」），跟上一次比，有新的、解除的才說（程式做的，不叫 AI）；左側的開關開著才在對話裡說，關著照樣看、這一頁看得到。內建的寫在讀法檔的 checks 一節（人改，「原始文本」那一頁看得到）；「新增一項」用點的加你自己的（某個東西的現況、太久沒動），對話框打 /check add 也是同一組按鈕；也可以在對話框打 /check。</p></div>
+    <button onclick="openCheckAdd()">＋ 新增一項</button>
   </div>
   <div class="page-note"></div>
+  <div id="checks-add" class="card check-form" hidden></div>
   <div id="checks-body"></div>
 </section>
 <section class="page" id="page-texts" hidden>
@@ -573,6 +588,8 @@ function renderEvents(events) {
       }
     } else if (ev.channel === 'check') {
       renderEntry(chatLog, 'system', '系統核對', ev.text);
+    } else if (ev.channel === 'checks_add') {
+      openCheckAdd();                       // 對話框打 /check add：打開「定期檢查」那一頁的新增一項（同一組按鈕）
     } else if (ev.channel === 'memory') {
       renderEntry(chatLog, 'system', '記住的事', ev.text);
     } else if (ev.channel === 'notice') {
@@ -1069,7 +1086,7 @@ function pushedEntry(id) {
   if (e) return e;
   const div = document.createElement('div'), go = document.createElement('button');
   div.className = 'entry push';
-  const [tag, title, lines, asks, end] = ['tag', 'push-title', 'push-lines', 'push-asks', 'push-end'].map(c => {
+  const [tag, title, lines, looked, asks, end] = ['tag', 'push-title', 'push-lines', 'push-looked', 'push-asks', 'push-end'].map(c => {
     const x = document.createElement('div');
     x.className = c;
     return x;
@@ -1077,10 +1094,10 @@ function pushedEntry(id) {
   go.className = 'mini-btn';
   go.textContent = '看推來的事件';
   go.onclick = () => showPage('pushed');
-  [tag, title, lines, asks, end, go].forEach(x => div.appendChild(x));
+  [tag, title, lines, looked, asks, end, go].forEach(x => div.appendChild(x));
   chatLog.appendChild(div);
   chatLog.scrollTop = chatLog.scrollHeight;
-  e = { div, tag, title, lines, asks, end, sig: '' };
+  e = { div, tag, title, lines, looked, asks, end, sig: '' };
   pushedUi.entries.set(id, e);
   return e;
 }
@@ -1097,6 +1114,7 @@ function drawPushedEntry(e, inc, into) {
     + (v.things.length ? `：${v.things.join('、')}` : '') + `）${v.level === 'ERROR' ? '　ERROR' : ''}　程式整理的`;
   e.title.textContent = v.title;
   e.lines.textContent = v.lines.join('\n');
+  e.looked.textContent = (v.looked || []).join('\n');      // 定期檢查你加的、勾了「系統推來時」的那幾項馬上看的（程式看的）
   e.asks.textContent = v.asks.length ? `要確認的（Excel 寫的）：${v.asks.join('　')}` : '';
   e.end.textContent = into ? '同一筆說到兩件，這一件併進另一件了：看那一則' : folded ? '排在後面（有比較要緊的）：看「推來的事件」那一頁'
     : v.end ? `${v.status === 'ended' ? '結束' : '收起來'}：${v.end}` : '';
@@ -1161,7 +1179,7 @@ function renderChecks(d) {
   checksUi.first = false;
   document.getElementById('checks-switch').checked = !!d.auto;
   const items = all.flatMap(c => c.items), count = document.getElementById('checks-count');
-  count.textContent = !items.length ? '' : bad.length ? '讀不到' : `${items.length} 項・清單上 ${items.reduce((n, it) => n + it.now.length, 0)} 件`;
+  count.textContent = !items.length ? '' : bad.length ? '讀不到' : `${items.length} 項・清單上 ${items.filter(it => !it.mine).reduce((n, it) => n + it.now.length, 0)} 件`;
   count.classList.toggle('bad', bad.length > 0);
   count.title = bad.join('；');
   if (pageOpen === 'checks') drawChecks(d);
@@ -1175,17 +1193,34 @@ function drawChecks(d) {
   const problems = all.flatMap(c => c.problems.concat(c.problem ? [c.problem] : []));
   tell(problems.length ? problems.join('；') : all.length ? '' : '沒有定期檢查（讀法檔沒有寫 checks 一節）。', problems.length > 0);
   body.replaceChildren(...all.flatMap(c => c.items.map(it => {
-    const card = document.createElement('div'), b = document.createElement('button');
+    // 一項一張：內建的（讀法檔，人改）只有「現在看」；你加的多一個開關、改、移除
+    const card = document.createElement('div'), side = document.createElement('div'), btns = document.createElement('div'), mine = it.mine;
     const recent = c.lines.filter(ln => ln.check === it.name).slice(-20).reverse();
     card.className = 'card check-item';
-    card.innerHTML = `<div><h3>${esc(it.label)}</h3><p class="hint">讀 ${esc(it.view)}（${esc(it.what)}），每 ${it.every} 秒一次；${esc(it.say)}</p>`
+    const tag = mine ? `<span class="pill good">你加的</span>${mine.on ? '' : '<span class="pill">關著</span>'}` : '<span class="pill">內建（讀法檔，人改）</span>';
+    const what = mine ? `${esc(it.say)}（讀 ${esc(it.view)}）` : `讀 ${esc(it.view)}（${esc(it.what)}），每 ${it.every} 秒一次；${esc(it.say)}`;
+    const now = mine ? (it.now.length ? '現在：\n' + it.now.map(x => '- ' + esc(x)).join('\n') : it.last ? '現在：名單上沒有' : '現在：還沒看過') :
+      (it.now.length ? '現在清單上：\n' + it.now.map(x => '- ' + esc(x)).join('\n') : '現在清單上沒有');
+    card.innerHTML = `<div><h3>${esc(it.label)}${tag}</h3><p class="hint">${what}</p>`
       + `<p>最後一次：${esc(it.last || '還沒讀過')}${it.problem ? `<br><span class="bad">讀不到：${esc(it.problem)}</span>` : ''}</p>`
-      + `<div class="now">${it.now.length ? '現在清單上：\n' + it.now.map(x => '- ' + esc(x)).join('\n') : '現在清單上沒有'}</div>`
+      + `<div class="now">${now}</div>`
       + (recent.length ? `<div class="recent">最近的變化（新的在上面）：\n${recent.map(ln => esc(ln.text) + (ln.shown ? '' : '（開關關著，對話裡沒說）')).join('\n')}</div>` : '') + '</div>';
-    b.className = 'secondary mini-btn';
-    b.textContent = '現在看';
-    b.onclick = () => checkNow(it.name);
-    card.appendChild(b);
+    side.className = 'side';
+    btns.className = 'btns';
+    const btn = (text, fn) => { const b = document.createElement('button'); b.className = 'secondary mini-btn'; b.textContent = text; b.onclick = fn; btns.appendChild(b); };
+    if (mine) {
+      const sw = document.createElement('input');
+      sw.type = 'checkbox'; sw.className = 'switch'; sw.checked = mine.on; sw.title = '這一項的開關：關著不看';
+      sw.onchange = () => changeCheck('switch', { domain: c.domain, name: it.name, on: sw.checked });
+      side.appendChild(sw);
+    }
+    btn('現在看', () => checkNow(it.name));
+    if (mine) {
+      btn('改', () => openCheckAdd({ ...it, domain: c.domain }));
+      btn('移除', () => { if (confirm(`移除「${it.name}」？（之前說過的留著）`)) changeCheck('remove', { domain: c.domain, name: it.name }); });
+    }
+    side.appendChild(btns);
+    card.appendChild(side);
     return card;
   })));
 }
@@ -1207,6 +1242,136 @@ async function checkNow(name) {
   } catch (e) { tell('讀不到：' + e, true); return; }
   await loadChecks();
   tell(d.ok ? `「${name}」看過了（${d.item.last}）` : d.error || '沒看成', !d.ok);
+}
+
+// ===== 定期檢查你加的（③b 後半，框架討論紀錄第九十一、九十二次；後端 checks.Checks 的 options、add、remove、switch）：「新增一項」的按鈕都是伺服器
+// 從讀法檔的 check_add 一節與系統現在的名單列的；每點一下伺服器核對一次、寫「程式寫的」那一句（dry），存起來才真的加。全部是程式，不叫 AI。 =====
+const checkForm = { open: false, domain: '', replace: '', spec: null, opts: null, preview: null };
+const EVERY_TEXT = s => s % 60 === 0 && s >= 60 ? `${s / 60} 分` : `${s} 秒`;
+
+async function checksPost(what, body) {
+  return (await fetch('/api/checks/' + what, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+}
+
+async function changeCheck(what, body) {
+  // 卡片的開關、移除（存好的你加的那一項）
+  let d;
+  try { d = await checksPost(what, body); } catch (e) { tell('讀不到：' + e, true); return; }
+  if (!d.ok) tell(d.error || '沒做成', true);
+  checksUi.sig = '';
+  await loadChecks();
+}
+
+async function openCheckAdd(it) {
+  // 新增（沒帶 it）或卡片的「改」：表單照存的那一份填好
+  if (pageOpen !== 'checks') showPage('checks');
+  checkForm.spec = it ? { ...it.mine } : { kind: 'now', thing: '', which: '', field: '', below: null, every: 60, minutes: 10, wake: true };
+  checkForm.replace = it ? it.name : '';
+  checkForm.domain = it ? it.domain : '';
+  checkForm.open = true;
+  await refreshCheckForm(true);
+}
+
+async function refreshCheckForm(reload) {
+  // reload：種類或東西換了，重新讀按鈕（名單、欄位）；之後核對一次、寫「程式寫的」
+  const sp = checkForm.spec;
+  try {
+    if (reload) {
+      checkForm.opts = await checksPost('options', { domain: checkForm.domain, thing: sp.thing, kind: sp.kind });
+      if (checkForm.opts.error) { tell(checkForm.opts.error, true); return; }
+      checkForm.domain = checkForm.opts.domain;
+      if (sp.thing !== checkForm.opts.thing) { sp.thing = checkForm.opts.thing; sp.which = ''; sp.field = ''; sp.below = null; }
+    }
+    checkForm.preview = await checksPost('add', { domain: checkForm.domain, spec: sp, replace: checkForm.replace, dry: true });
+  } catch (e) { tell('讀不到：' + e, true); return; }
+  drawCheckForm();
+}
+
+function drawCheckForm() {
+  const box = document.getElementById('checks-add'), o = checkForm.opts, sp = checkForm.spec, pv = checkForm.preview || {};
+  box.hidden = !checkForm.open;
+  if (!checkForm.open || !o) return;
+  box.replaceChildren();
+  const head = document.createElement('div');
+  head.innerHTML = `<h3>${checkForm.replace ? `改「${esc(checkForm.replace)}」` : '新增一項'}</h3><p class="hint">用點的，不叫 AI；按鈕都是程式從系統現在的名單與讀法檔的欄位列的。對話框打 /check add 也是這一組按鈕。</p>`;
+  box.appendChild(head);
+  const row = name => {
+    const r = document.createElement('div'), n = document.createElement('span');
+    r.className = 'row'; n.className = 'name'; n.textContent = name; r.appendChild(n);
+    box.appendChild(r);
+    return r;
+  };
+  const hint = (r, text) => { const h = document.createElement('span'); h.className = 'hint'; h.textContent = text; r.appendChild(h); };
+  const chip = (r, text, on, fn, disabled) => {
+    const b = document.createElement('button');
+    b.className = 'chip' + (on ? ' on' : ''); b.textContent = text; b.disabled = !!disabled;
+    b.onclick = fn; r.appendChild(b); return b;
+  };
+  const num = (r, value, fn, unit) => {
+    const i = document.createElement('input');
+    i.type = 'number'; i.min = 0; i.value = value ?? ''; i.onchange = () => fn(i.value === '' ? null : Number(i.value));
+    r.appendChild(i);
+    if (unit) r.appendChild(document.createTextNode(unit));
+    return i;
+  };
+  const set = (patch, reload) => { Object.assign(sp, patch); refreshCheckForm(reload); };
+  let r = row('看什麼');
+  Object.entries(o.kinds).forEach(([k, label]) => chip(r, label, sp.kind === k, () => set({ kind: k }, true)));
+  chip(r, '自己寫一句（要 AI 看，之後才做）', false, null, true);
+  r = row('哪一種東西');
+  o.things.forEach(t => chip(r, t.name, sp.thing === t.name, () => set({ thing: t.name, which: '', field: '', below: null }, true), sp.kind === 'still' && !t.still));
+  r = row('哪一個');
+  chip(r, (sp.kind === 'still' ? '全部還沒做完的' : '全部的') + sp.thing, !sp.which, () => set({ which: '' }));
+  (o.roster || []).forEach(x => chip(r, x.label, sp.which === x.key, () => set({ which: x.key })));
+  hint(r, o.roster_error ? `讀不到名單：${o.roster_error}` : sp.kind === 'still' ? '（選「全部」時，之後才送的也算）' : '（系統現在的名單）');
+  if (sp.kind === 'now') {
+    r = row('看哪一樣');
+    const field = (o.fields || []).find(f => f.path === sp.field) || (o.fields || [])[0];
+    (o.fields || []).forEach(f => chip(r, f.label, sp.field === f.path, () => set({ field: f.path, below: f.below ? sp.below : null })));
+    hint(r, '（讀法檔寫的欄位）');
+    r = row('什麼時候說');
+    chip(r, '變了才說', sp.below === null || sp.below === undefined, () => set({ below: null }));
+    if (field && field.below) {
+      chip(r, '低於', sp.below !== null && sp.below !== undefined, () => set({ below: sp.below ?? 30 }));
+      num(r, sp.below, v => set({ below: v }), '才說');
+    }
+  } else {
+    r = row('怎麼算沒動');
+    r.appendChild(document.createTextNode(`這幾欄都沒變：${(o.still || []).join('、')}`));
+    hint(r, '（讀法檔寫的欄位）');
+    r = row('多久算太久');
+    o.still_min.forEach(m => chip(r, `${m} 分`, sp.minutes === m, () => set({ minutes: m })));
+    num(r, o.still_min.includes(sp.minutes) ? null : sp.minutes, v => set({ minutes: v }), '分（自訂）');
+  }
+  r = row('多久看一次');
+  o.every.forEach(e => chip(r, EVERY_TEXT(e), sp.every === e, () => set({ every: e })));
+  num(r, o.every.includes(sp.every) ? null : sp.every, v => set({ every: v }), `秒（自訂，至少 ${o.min_every} 秒）`);
+  r = row('系統推來時');
+  const wake = document.createElement('label'), cb = document.createElement('input');
+  cb.type = 'checkbox'; cb.checked = !!sp.wake; cb.onchange = () => set({ wake: cb.checked });
+  const who = sp.which ? ((o.roster || []).find(x => x.key === sp.which) || { label: sp.which }).label : '';
+  wake.append(cb, ' ' + (!who ? `${sp.thing}有事件推來時，馬上看推來的那幾個` : /^[\x21-\x7e]+$/.test(who) ? `${who} 有事件推來時馬上看一次` : `「${who}」有事件推來時馬上看一次`)
+    + '（結果併進推來的那一件，不另外說）');
+  r.appendChild(wake);
+  r = row('程式寫的');
+  const say = document.createElement('span');
+  say.className = 'say' + (pv.ok ? '' : ' bad');
+  say.innerHTML = pv.ok ? `<b>${esc(pv.say)}</b>　程式看、程式比，不叫 AI` : esc(pv.error || '');
+  r.appendChild(say);
+  r = row('');
+  chip(r, '存起來', false, saveCheck, !pv.ok).classList.add('on');
+  chip(r, '取消', false, () => { checkForm.open = false; drawCheckForm(); });
+}
+
+async function saveCheck() {
+  let d;
+  try { d = await checksPost('add', { domain: checkForm.domain, spec: checkForm.spec, replace: checkForm.replace }); } catch (e) { tell('讀不到：' + e, true); return; }
+  if (!d.ok) { checkForm.preview = d; drawCheckForm(); return; }
+  checkForm.open = false;
+  drawCheckForm();
+  tell(`存好了：「${d.spec.name}」${d.say}`, false);
+  checksUi.sig = '';
+  await loadChecks();
 }
 
 function showTrackChoices(ev) {
@@ -1517,6 +1682,7 @@ function drawPushedLive(live) {
   const one = v => `<div class="pushed-inc ${v.level === 'ERROR' ? 'error' : ''} ${v.status === 'open' ? '' : 'over'}">
       <div class="head">${esc(PUSHED_STATUS[v.status] || v.status)}　${esc(v.first)}～${esc(v.last)}　合成 ${v.count} 筆${v.things.length ? '：' + esc(v.things.join('、')) : ''}${v.chat ? '　在對話裡' : ''}</div>
       <b>${esc(v.title)}</b><div class="lines">${esc(v.lines.join('\n'))}</div>
+      ${(v.looked || []).length ? `<div class="looked">${esc(v.looked.join('\n'))}</div>` : ''}
       ${v.asks.length ? `<div>要確認的（Excel 寫的）：${esc(v.asks.join('　'))}</div>` : ''}
       ${v.end ? `<div class="head">${v.status === 'ended' ? '結束' : '收起來'}：${esc(v.end)}</div>` : ''}
       <details><summary>為什麼合在一起（${v.why.length} 筆）</summary><div>${esc(v.why.join('\n'))}</div></details></div>`;

@@ -241,5 +241,13 @@
     "_說明": "定期檢查（背景，網頁左側「背景」的「定期檢查」開關打開才在對話裡說，出廠關）：每一項讀一個查法（views 的名字）、every_sec 秒一次，照查法的 key 跟上一次比，有新的與解除的才說；skip 的條件（欄位=值）不算；objects 是一筆說到的東西（知識拓樸的節 → 欄位），推來的事件拿來判車恢復了沒",
     "要人處理": {"view": "interruptions", "every_sec": 5, "skip": ["level=info"], "objects": {"車": "robot", "工作包": "package"},
                  "say": "有新的、解除的才說；只是告知的（移位避讓中）不說"}
+  },
+  "check_add": {
+    "_說明": "定期檢查用點的新增（網頁「定期檢查」那一頁的「新增一項」、對話框打 /check add）可以挑的：每一種東西（知識拓樸的節）讀哪一個查法（名單就是那個查法現在的每一筆），name 是寫名字的欄位；fields 是「看哪一樣」除了現況（查法的 state 欄位）以外可以挑的欄位，below 是其中可以選「低於多少才說」的；still 是「太久沒動」看哪幾欄都沒變（沒寫就不能選太久沒動），open 是還沒做完的條件（欄位=值，對到一個就算），with 是相關的東西（節 → 欄位；它或相關的東西在要人處理的清單上，太久沒動先不說：例如車被除名之後，清單上的車離線那一筆就不再寫工作包）。車停著不動調度系統自己會判停滯、列在要人處理的清單上，所以車沒有寫 still",
+    "車": {"view": "robots", "fields": ["battery_pct", "is_charging"], "below": ["battery_pct"]},
+    "工作包": {"view": "packages", "name": "task", "fields": ["status", "station_index"],
+             "still": ["status", "station_index", "current_item.station", "current_item.status", "current_item.robot_id"], "open": ["status=RUNNING", "status=PAUSED"],
+             "with": {"車": "current_item.robot_id"}},
+    "站": {"view": "stations", "fields": ["occupants", "granted", "queue"]}
   }
 }

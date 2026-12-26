@@ -256,6 +256,13 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             # 定期檢查那一頁的「現在看」：{name}，那一項馬上讀一次（程式，不叫 AI）
             self._send_json(track.service().check_now(str(self._read_json().get("name") or "")))
             return
+        if self.path.startswith("/api/checks/"):
+            # 定期檢查你加的（③b 後半）：options（新增一項的按鈕）、add（新增或改；dry 只核對、取名字與程式寫的那一句）、remove、switch（程式，不叫 AI）
+            try:
+                self._send_json(track.service().check_change(self.path[len("/api/checks/"):], self._read_json()))
+            except ValueError as e:
+                self._send_json({"error": str(e)}, status=404)
+            return
         if self.path == "/api/settings":
             try:
                 self._send_json({"message": params.update(self._read_json()), "settings": params.view()})

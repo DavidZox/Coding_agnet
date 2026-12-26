@@ -654,19 +654,23 @@ def main():
                     # 要說一次的只說一次、併進別的那一則寫明；同一次 JS 裡餵、看（背景每 2 秒讀的那一次不會插進來）
                     feed = """(d => { renderPushed(d); const es = [...document.querySelectorAll('#chat-log .entry.push')];
                         return [es.length, es.map(e => [e.querySelector('.tag').textContent, e.querySelector('.push-title').textContent, e.className,
-                                e.querySelector('.push-end').textContent, e.querySelector('.push-lines').textContent]),
+                                e.querySelector('.push-end').textContent, e.querySelector('.push-lines').textContent, e.querySelector('.push-looked').textContent]),
                                 [...document.querySelectorAll('#chat-log .entry.system')].map(e => [e.querySelector('.tag')?.textContent || '', e.lastChild.textContent])
                                     .filter(([t, x]) => (t + x).includes('推來的事件'))]; })"""
                     told = {"id": "i1", "status": "open", "title": "c1 卡住", "lines": ["09:00:10 c1 卡住", "09:00:12 c1 走得慢（表上是否，附上）"], "asks": ["c1 卡在哪？"],
                             "end": None, "count": 2, "level": "WARN", "first": "09:00:10", "things": ["車 c1"]}
-                    one = {"id": "i1", "status": "open", "chat": True, "version": 1, "told": told}
+                    look = "定期檢查「c1 的電力低於 30」09:00:10 看了：車 c1｜電力 20（低於 30）"         # 你加的、勾了「系統推來時」的那一項馬上看的（③b 後半）
+                    one = {"id": "i1", "status": "open", "chat": True, "version": 1, "told": dict(told, looked=[look])}
                     two = {"id": "i2", "status": "open", "chat": False, "version": 1, "told": dict(told, id="i2", title="c2 斷線", first="09:00:20", things=["車 c2"])}
                     state = lambda incs, more=0, lines=(), merged=(): {"auto": True, "watches": [{"domain": "d", "today": 2, "open": 2, "more": more, "problem": "",   # noqa: E731
                                                                                                  "lines": list(lines), "merged": list(merged), "incidents": incs}]}
                     hello = {"id": 99, "text": "自動推播打開了：關著的時候（09:00:00～09:00:09）沒有推來的"}
                     n, es, said = page.js(f"({feed})({json.dumps(state([one, two], 1, [hello]), ensure_ascii=False)})")
                     assert n == 1 and es[0][0] == "推來的事件 09:00:10 起（開著；合成 2 筆：車 c1）　程式整理的" and es[0][1] == "c1 卡住" \
-                        and "09:00:12 c1 走得慢" in es[0][4], ("在對話裡的才畫、照通知的那一版", es)
+                        and "09:00:12 c1 走得慢" in es[0][4] and es[0][5] == look, ("在對話裡的才畫、照通知的那一版；定期檢查看了的那一行", es)
+                    live = {"today": 1, "open": 1, "on": True, "problem": "", "incidents": [dict(told, looked=[look], last="09:00:12", chat=True, why=[]), dict(told, last="09:00:12", chat=False, why=[])]}
+                    html = page.js(f"drawPushedLive({json.dumps(live, ensure_ascii=False)})")
+                    assert html.count('class="looked"') == 1 and f'<div class="looked">{look}</div>' in html, ("那一頁的每一件也寫；沒有看的不多這一格", html)
                     assert said == [["推來的事件", hello["text"]], ["", "推來的事件還有 1 件開著（排在後面），看「推來的事件」那一頁。"]], said
                     closed = dict(one, status="closed", version=2, told=dict(told, status="closed", end="10 分鐘沒有新的紀錄"))
                     n, es, said = page.js(f"({feed})({json.dumps(state([closed, two], 0, [hello]), ensure_ascii=False)})")
@@ -797,6 +801,135 @@ def main():
                     and shown[1].startswith(f"「要人處理」{hms(now[0])}：\n解除 1 件：\n- 車離線（S2）｜等級 注意｜車 tb1（列了 "), shown
                 assert page.js("[document.getElementById('checks-switch').checked, document.getElementById('checks-count').textContent]") == [True, "1 項・清單上 0 件"]
                 params.update({"AGENT_CHECK_AUTO": "off"})                                # 改回出廠（存的那一份不留）
+            finally:
+                if page is not None:
+                    page.close()
+                track._service.pop("it", None)
+                local.shutdown()
+                local.server_close()
+
+        def t_checks_add_page():
+            # 定期檢查你加的（③b 後半，框架討論紀錄第九十一、九十二次；設計筆記 2.299）：專案的讀法檔（check_add 一節：車、工作包、站）、假的資源監控與即時畫面——
+            # 伺服器的 /api/checks/options（按鈕：種類、名單、欄位；車不能選太久沒動時換成工作包）、add（dry 只核對、寫程式寫的那一句；名單上沒有的不存）、打錯的路由 404；
+            # /check add 打開新增一項（不經 AI）、/check 列出你加的；這台有 Chrome 時真的點：「＋ 新增一項」→ amr_07、電量、低於 → 程式寫的那一句跟伺服器的一樣 → 存起來 →
+            # 一張「你加的」、左側多一項、存在 added.json；現在看寫現在的；開關關掉標「關著」；「改」照存的那一份填好、改成變了才說存起來換掉那一張（開關照舊關著）；
+            # 換到太久沒動東西跳到能選的工作包；移除（確認）之後只剩內建的
+            import threading
+            import urllib.error
+            import urllib.request
+            from http.server import ThreadingHTTPServer
+            from agent_core.background import track
+            from agent_core.common.config import CHECK_ADDED_NAME
+            from web_app import commands, server
+            root = os.path.join(tmp, "checks_add_page")
+            found, bad = track.checks_from(agent.base_path, root)
+            assert bad == [] and [c.domain for c in found] == ["rmf_dispatch"], (bad, [c.domain for c in found])
+            [c] = found
+            now = [1798264000.0]
+            c.clock = lambda: now[0]
+            pkg = {"package_id": "p-1", "task": "WP_0815", "status": "RUNNING", "station_index": 0, "station_count": 2, "stations": ["8", "9"], "iteration": 0, "updated_at": now[0],
+                   "current_item": {"item_id": "p-1::0::0::x-1", "station": "8", "status": "DISPATCHED", "robot_id": "amr_07", "waiting_for_robot": False, "assign_amr": ""}}
+
+            def fetch(view):                      # 照查法的來源給：要人處理的清單、資源監控（車）、即時畫面（工作包）
+                src = str(view.get("get") or view.get("stream") or "").rsplit("/", 1)[-1]
+                if src == "interruptions":
+                    return {"available": True, "stamp": now[0], "items": [], "ages": {}}, None
+                if src == "resources":
+                    return {"available": True, "age_sec": 0.0, "stamp": now[0], "occupancies": [], "stations": [],
+                            "robots": [{"robot_id": "amr_07", "seen": True, "online": True, "battery_pct": 25, "is_charging": False}]}, None
+                if src == "ws":
+                    return {"orchestrtor": {"step_counter": 3, "packages": [pkg]}, "overpending_tasks": [], "raw_tasks": [], "processing_tasks": [], "buffer_tasks": [],
+                            "robots": []}, None
+                return None, f"沒有 {src}"
+            c.fetch = fetch
+            track._service["it"] = track.Service([], os.path.join(tmp, "checks_add_jobs"), checks=[c], check_auto=False)
+            local = ThreadingHTTPServer(("127.0.0.1", 0), server.ConsoleHandler)
+            local.handle_error = lambda *a: None
+            threading.Thread(target=local.serve_forever, daemon=True).start()
+            url, opener = f"http://127.0.0.1:{local.server_address[1]}", urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            added = os.path.join(root, "rmf_dispatch", CHECK_ADDED_NAME)
+
+            def call(path, body=None):
+                req = urllib.request.Request(url + path, data=None if body is None else json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+                with opener.open(req, timeout=20) as r:
+                    return json.loads(r.read())
+            page = None
+            try:
+                opts = call("/api/checks/options", {"domain": "", "thing": "", "kind": "now"})
+                assert (opts["domain"], [t["name"] for t in opts["things"]], opts["thing"], opts["roster"]) == ("rmf_dispatch", ["車", "工作包", "站"], "車",
+                                                                                                             [{"key": "amr_07", "label": "amr_07"}]), opts
+                assert opts["fields"][0]["path"] == "" and opts["fields"][0]["label"].startswith("現況（") \
+                    and [(f["path"], f["below"]) for f in opts["fields"][1:]] == [("battery_pct", True), ("is_charging", False)], opts["fields"]
+                assert call("/api/checks/options", {"domain": "rmf_dispatch", "thing": "車", "kind": "still"})["thing"] == "工作包", "車不能選太久沒動：換成工作包"
+                spec = {"kind": "now", "thing": "車", "which": "amr_07", "field": "battery_pct", "below": 30, "every": 60, "wake": True}
+                dry = call("/api/checks/add", {"domain": "rmf_dispatch", "spec": spec, "dry": True})
+                assert dry["ok"] and dry["say"] == "每 1 分鐘看 amr_07 的電量（%），低於 30 才說；系統推來時馬上看一次（結果併進推來的那一件）" and c.added == [], dry
+                nope = call("/api/checks/add", {"domain": "rmf_dispatch", "spec": dict(spec, which="amr_99")})
+                assert nope["ok"] is False and nope["error"] == "現在的名單上沒有這個車（amr_99）" and c.added == [], nope
+                try:
+                    call("/api/checks/nope", {})
+                    raise AssertionError("打錯的路由要 404")
+                except urllib.error.HTTPError as e:
+                    assert e.code == 404, e.code
+                ev = []
+                assert commands.handle_slash_command("/check add", ev) and [e["channel"] for e in ev] == ["system", "checks_add"], ev
+                from evals import browser
+                chrome = browser.chrome_path()
+                if chrome is None:
+                    print("   （這台沒有 Chrome：t_checks_add_page 的網頁本身那一段略過）")
+                    return
+                page = browser.Page(chrome, os.path.join(tmp, "browser_checks_add"))
+                page.go(url, ready="typeof openCheckAdd === 'function'")
+                page.js("document.querySelector('.nav-btn[data-page=checks]').click(); 1")
+                page.until("document.querySelectorAll('#checks-body .check-item').length === 1", what="定期檢查那一頁（內建的一項）")
+                click = lambda scope, text: page.js(                                       # noqa: E731
+                    f"(t => {{ const b = [...document.querySelectorAll({json.dumps(scope)})].find(b => b.textContent.trim() === t); if (!b || b.disabled) return false; "
+                    f"b.click(); return true; }})({json.dumps(text, ensure_ascii=False)})")
+                on = lambda text: f"[...document.querySelectorAll('#checks-add .chip.on')].some(b => b.textContent.trim() === {json.dumps(text, ensure_ascii=False)})"  # noqa: E731
+                card = "[...document.querySelectorAll('#checks-body .check-item')].find(c => c.innerText.includes('你加的'))"
+                button = lambda text: page.js(f"[...{card}.querySelectorAll('button')].find(b => b.textContent === {json.dumps(text, ensure_ascii=False)}).click(); 1")  # noqa: E731
+                assert click("#page-checks .page-head button", "＋ 新增一項")
+                page.until("!document.getElementById('checks-add').hidden && !!document.querySelector('#checks-add .say')", what="新增一項打開")
+                for chip in ("amr_07", "電量（%）", "低於"):
+                    assert click("#checks-add .chip", chip), chip
+                    page.until(on(chip), what=f"點了「{chip}」")
+                page.until("document.querySelector('#checks-add .say').textContent.includes('低於 30 才說')", what="程式寫的那一句")
+                assert page.js("document.querySelector('#checks-add .say b').textContent") == dry["say"], "網頁上程式寫的那一句就是伺服器寫的"
+                assert click("#checks-add .chip", "存起來")
+                page.until("document.getElementById('checks-add').hidden && document.querySelectorAll('#checks-body .check-item').length === 2", what="存好：多一張")
+                name = "amr_07 的電量（%）低於 30"
+                with open(added, encoding="utf-8") as f:
+                    assert [x["name"] for x in json.load(f)] == [name], "存在 added.json"
+                assert page.js(f"{card}.querySelector('h3').textContent") == name + "你加的"
+                page.until("document.getElementById('checks-count').textContent === '2 項・清單上 0 件'", what="左側多一項（清單上幾件只算內建的）")
+                button("現在看")
+                page.until(f"{card}.innerText.includes('車 amr_07｜電量（%） 25（低於 30）')", what="現在看：寫現在的")
+                page.js(f"{card}.querySelector('input.switch').click(); 1")
+                page.until(f"{card}.querySelector('h3').textContent.includes('關著')", what="開關關掉（標題旁邊的標籤；最近的變化本來就有「開關關著」幾個字）")
+                assert c.added[0]["on"] is False
+                button("改")
+                page.until(f"(document.querySelector('#checks-add h3') || {{}}).textContent === {json.dumps('改「' + name + '」', ensure_ascii=False)}", what="改：照存的那一份")
+                assert all(page.js(on(x)) for x in ("某個東西的現況", "車", "amr_07", "電量（%）", "低於", "1 分")), "照存的那一份填好"
+                assert click("#checks-add .chip", "變了才說")
+                page.until(on("變了才說"), what="改成變了才說")
+                assert click("#checks-add .chip", "存起來")
+                page.until(f"document.getElementById('checks-add').hidden && {card}.querySelector('h3').textContent.startsWith('amr_07 的電量（%）你加的')", what="改好：換掉那一張")
+                assert [(x["name"], x["on"]) for x in c.added] == [("amr_07 的電量（%）", False)] and page.js("document.querySelectorAll('#checks-body .check-item').length") == 2, \
+                    ("換掉、不是多一張；開關照舊關著", c.added)
+                assert click("#page-checks .page-head button", "＋ 新增一項")
+                page.until("!document.getElementById('checks-add').hidden && document.querySelector('#checks-add h3').textContent === '新增一項'", what="再打開新增一項")
+                assert click("#checks-add .chip", "太久沒動")
+                page.until(on("工作包"), what="換到太久沒動：東西跳到能選的工作包")
+                page.until("document.querySelector('#checks-add .say').textContent.includes('都沒變超過 10 分鐘才說')", what="太久沒動的那一句")
+                assert click("#checks-add .chip", "取消")
+                page.until("document.getElementById('checks-add').hidden", what="取消")
+                listed = commands.check_text("")
+                assert "「amr_07 的電量（%）」（你加的，關著）：每 1 分鐘看 amr_07 的電量（%），變了才說" in listed, listed
+                page.js("window.confirm = () => true; 1")
+                button("移除")
+                page.until("document.querySelectorAll('#checks-body .check-item').length === 1", what="移除之後只剩內建的")
+                with open(added, encoding="utf-8") as f:
+                    assert c.added == [] and json.load(f) == [], "移除了，存檔也拿掉"
             finally:
                 if page is not None:
                     page.close()
@@ -2042,6 +2175,9 @@ def main():
                          ("「推來的事件」那一頁：專案的 Excel 每一列、程式讀的欄、還沒選的；改了 Excel 再讀一次就是新的、寫錯的標出來；只有 GET；原始文本照格子列出 Excel；無頭的 Chrome 搜尋、類別、只看要問 AI 的、重新讀取；背景監看（第八十八次）：每個領域帶著現在的與今天的、開關出廠關著；對話裡一件一則照通知的那一版、換版本換同一則、擠到後面收成一行、「還有 N 件」、要說一次的只說一次、併進別的寫明", t_pushed_page),
                          ("「定期檢查」（第八十九次）：伺服器回每一項（開關出廠關、看什麼、多久一次、最後一次、現在清單上）；現在看、名字打錯說有哪幾項；/check 與 /check now 不經 AI；"
                           "系統參數有開關；無頭的 Chrome：左側幾項幾件、一項一張、關著寫的標出來不進對話、現在看；打開之後寫的進對話、一則一次", t_checks_page),
+                         ("定期檢查你加的（③b 後半）：伺服器的按鈕（名單、欄位；車不能選太久沒動換成工作包）、dry 只核對、名單上沒有的不存、打錯的路由 404；/check add 打開新增一項；"
+                          "無頭的 Chrome 真的點：新增一項、程式寫的那一句跟伺服器一樣、存起來多一張、存檔、現在看、開關關掉、改（照存的填好、換掉那一張、開關照舊）、"
+                          "換到太久沒動跳到工作包、移除", t_checks_add_page),
                          ("說要去做卻沒有動作（「我會先查…」）：提醒一次（角色是系統）；問使用者的、做過的事不提醒", t_promise),
                          ("腳本 → 技能的對照：規格裡 EXECUTE 指令位置的腳本都對回那個技能（只提到的不算）", t_script_skill_map),
                          ("收據：寫收據的腳本執行完讀得到、軌跡記摘要、存檔旁邊存一份、刪存檔時一起刪；規格裡給程式看的欄位不給模型", t_receipts),

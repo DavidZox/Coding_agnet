@@ -13,8 +13,8 @@
 在同一圈裡接著追蹤跑（自己一條連線、一直讀；讀不到記在它自己的 problem）。自動推播的開關在這裡（auto：網頁左側「背景」，改了馬上生效）；
 網頁每幾秒讀的監看狀態是 pushed_state。
 定期檢查（agent_core/background/checks.py；框架討論紀錄第八十九次）：讀法檔有 checks 一節的，一份一個（checks_from），同一圈裡排在追蹤之後、推來的事件之前
-（同一個領域的監看拿它的清單判車恢復了沒，待辦 #185；它寫東西用監看的名字）。開關在這裡（check_auto：網頁左側「背景」的「定期檢查」）；網頁讀的是 check_state，
-「現在看」是 check_now（按鈕與「/check now」）。"""
+（同一個領域的監看拿它的清單判車恢復了沒，待辦 #185；它寫東西用監看的名字；監看的一件說到新的東西時叫它的 wake，你加的勾了「系統推來時」的馬上看一次）。
+開關在這裡（check_auto：網頁左側「背景」的「定期檢查」）；網頁讀的是 check_state，「現在看」是 check_now（按鈕與「/check now」），你加的新增、改、移除、開關是 check_change。"""
 import hashlib
 import json
 import os
@@ -74,7 +74,7 @@ class Service:
             c.on = lambda: self.check_auto
             for w in self._watches():
                 if w.name == c.domain:
-                    w.listed, c.name = c.listed, w.name_of
+                    w.listed, w.wake, c.name = c.listed, c.wake, w.name_of
 
     def begin(self):
         """背景開始：先從存檔接著追（伺服器重新啟動），之後每 every 秒讀一次；讀不到下一次再試。"""
@@ -328,6 +328,23 @@ class Service:
                     return {"ok": not c.problem, "item": next(x for x in c.view()["items"] if x["name"] == name), "error": c.problem}
             names = [it["name"] for c in self.checks for it in c.items]
             return {"ok": False, "error": f"沒有「{name}」這一項" + (f"（有 {'、'.join(names)}）" if names else "（讀法檔沒有寫定期檢查）")}
+
+    def check_change(self, what, body):
+        """定期檢查你加的（③b 後半；網頁「新增一項」、卡片的改、移除、開關與 /check add 都是這裡；程式，不叫 AI）：what 是 options（按鈕）、add（新增或改，
+        dry 只核對）、remove、switch；body 帶 domain（沒寫是第一個領域）與各自的參數 → 那一個領域的 Checks 回的結果；沒有定期檢查是 {ok: False, error}。"""
+        with self.lock:
+            c = next((c for c in self.checks if c.domain == body.get("domain") or not body.get("domain")), None)
+            if c is None:
+                return {"ok": False, "error": "沒有定期檢查（讀法檔沒有寫 checks 一節）"}
+            if what == "options":
+                return c.options(str(body.get("thing") or ""), str(body.get("kind") or "now"))
+            if what == "add":
+                return c.add(body.get("spec"), str(body.get("replace") or ""), bool(body.get("dry")))
+            if what == "remove":
+                return c.remove(str(body.get("name") or ""))
+            if what == "switch":
+                return c.switch(str(body.get("name") or ""), bool(body.get("on")))
+            raise ValueError(f"沒有 {what} 這個動作")
 
 
 def _line(o):

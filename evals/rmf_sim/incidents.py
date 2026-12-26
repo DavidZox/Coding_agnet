@@ -587,23 +587,29 @@ def watch_check(rows: list[dict], got: dict) -> list[str]:
     return out
 
 
-def live_fetch(live: list[dict], now: list[float], route: str = 'interruptions'):
-    """錄到的每秒那一份 → 定期檢查的 fetch(view)：給時鐘之前（含）最新的那一份（還沒錄到、那一次不是 200 照實說讀不到）。"""
+def live_fetch(live: list[dict], now: list[float]):
+    """錄到的每秒那一份 → 定期檢查的 fetch(view)：照查法的來源（get／stream 的最後一段：interruptions、resources、ws）給時鐘之前（含）最新的那一份
+    （還沒錄到、那一次不是 200、沒錄的來源——例：名稱表——照實說讀不到）。"""
     times = [x['at'] for x in live]
 
-    def fetch(_view):
+    def fetch(view):
         k = bisect.bisect_right(times, now[0]) - 1
         if k < 0:
             return None, '還沒有錄到'
-        got = live[k].get(route) or {}
+        route = str(view.get('get') or view.get('stream') or '').rstrip('/').rsplit('/', 1)[-1]
+        if route not in live[k]:
+            return None, f'沒有錄 {route}'
+        got = live[k][route] or {}
         return (got['body'], None) if got.get('status') == 200 else (None, f'HTTP {got.get("status")}：{str(got.get("body"))[:120]}')
     return fetch
 
 
-def replay_checks(rows: list[dict], live: list[dict], linked: bool = True, on_at: float | None = None, restart_at: float | None = None) -> dict:
+def replay_checks(rows: list[dict], live: list[dict], linked: bool = True, on_at: float | None = None, restart_at: float | None = None,
+                  mine: tuple = ()) -> dict:
     """定期檢查（agent_core/background/checks.py，第八十九次）照錄好的每秒清單重播，推來的事件監看照錄好的事件一起（跟 replay 一樣的假時鐘與假資料庫；
-    同一圈先定期檢查、再監看，跟 track.Service 一樣）。linked：監看接上定期檢查的清單（#185；False＝不接，拿來比）；on_at：定期檢查的開關第幾秒才打開
-    （None＝一開始就開著，-1＝全程關著）；restart_at：第幾秒重新開（同一個存檔建一個新的）。
+    同一圈先定期檢查、再監看，跟 track.Service 一樣）。linked：監看接上定期檢查的清單（#185）與「系統推來時馬上看一次」（③b 後半），跟 Service 一樣；False＝都不接，拿來比；
+    on_at：定期檢查的開關第幾秒才打開（None＝一開始就開著，-1＝全程關著）；restart_at：第幾秒重新開（同一個存檔建一個新的）；
+    mine：重播之前先加的你加的幾項（checks.Checks.add 的那一份；在第一份錄到的那一秒加，名單讀得到）。
     → {checks, watch, ended（每一件結束、收起來的時間）, every, wait, base（第一次讀到的那一份是幾點錄的）, first（重播從幾點開始）}。"""
     parts, bad = walker.setup(str(sim.SKILLS), str(DOMAIN_DIR / 'rmf.service.json'))
     if not parts:
@@ -635,9 +641,15 @@ def replay_checks(rows: list[dict], live: list[dict], linked: bool = True, on_at
         def make():
             c = checks.Checks(svc, 'http://replay', str(Path(tmp) / 'checks' / DOMAIN_DIR.name), fetch=live_fetch(live, now), on=on, clock=lambda: now[0])
             if linked:
-                w.listed, c.name = c.listed, w.name_of
+                w.listed, w.wake, c.name = c.listed, c.wake, w.name_of
             return c
         c = make()
+        now[0] = live[0]['at']
+        for sp in mine:
+            got = c.add(sp)
+            if not got['ok']:
+                raise ValueError(got['error'])
+        now[0] = first - 1
         while now[0] <= end + w.nums['quiet'] + 60:
             if restart_at is not None and abs(now[0] - first - restart_at) < 0.5:
                 c = make()
