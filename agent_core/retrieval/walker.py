@@ -7,6 +7,8 @@
 - 照卡走一個（Walker）：從那個東西的第一筆往後讀，只留帶著對象或重複那兩節的值的紀錄；有新的就用 flowcards.walk 再走一次、寫那一則進度
   （規劃書 14.2 的寫法；到過的步驟或位置那一段變了才寫一則新的）；完成、結束、出事各說一次。
 - 進度的字（框架討論紀錄〈再確認〉第五十七次）：只用卡上的說法；下面附還要多久（left：系統的排程算的）與現在這一步的意思（meaning）。網頁、主對話的背景現況、技能 status_check 都用同一份（notes）。
+- 照卡暫停著（flowcards 的 paused；待辦 #189）：進度寫「暫停（卡寫的說法；幾點起，已等多久）」、不寫還沒到哪一步；開始了沒寫現在沒有車在做、暫停之前是哪一台（不寫「開始了，做的車是」）；
+  還要多久寫等人處置之前不會往下走、系統沒有預計；字的意思附「暫停」（卡的「暫停的意思」）。
 系統的東西只在資料：讀哪裡（讀法檔）、流程卡（步驟與每一步的意思、名字、計畫、一輪與它的意思、提醒）、地圖（欄位連到哪一節）、字典（那一種事件是什麼意思）。
 """
 import json
@@ -188,7 +190,8 @@ def _view(flow, w):
     每一輪 {key, label（一輪叫的那個值）, at, again, steps, ended（照卡結束的那一輪才有：卡寫的說法）}、結束的代碼。"""
     return {"name": w["name"], "plan": w["plan"], "steps": w["steps"], "ended": (w["ended"] or {}).get("code"),
             "rounds": [{"key": r["key"], "label": r["values"].get(flow["round"]) if flow["round"] else None, "at": r["at"],
-                        "again": r["again"], "steps": r["steps"], **({"ended": r["ended"]["say"]} if r.get("ended") else {})} for r in w["rounds"]]}
+                        "again": r["again"], "steps": r["steps"], **({"ended": r["ended"]["say"]} if r.get("ended") else {})} for r in w["rounds"]],
+            **({"paused": w["paused"]["code"]} if w.get("paused") else {})}      # 暫停、接著走都寫一則新的進度；沒有暫停的跟以前一樣
 
 
 def _robots(flow, w, memory):
@@ -284,10 +287,14 @@ def line(flow, w, now, memory=None):
     if ended:
         parts += [f"{ended['say']} {BAD}"] if ended["code"] in flow["ends"] else []
         return f"「{w['name']}」" + (f"（{plan} {word}）" if plan else "") + "：" + " → ".join(parts) + at
-    waited = _waited(now - _sec(_since(w))) if w["since"] else "還沒有紀錄"
-    step = _waiting(flow, w)
-    return (f"「{w['name']}」" + (f"（{plan} {word}，做完 {done} {word}）" if plan else "") + "：" + _joined(going, step if step == NEXT else NOT_YET + step)
-            + f"（{waited}）{at}" + (f"{PAST}{' → '.join(parts)}" if parts else ""))
+    pause = w.get("paused")
+    if pause:                                           # 照卡暫停著：不寫還沒到哪一步（不會往下走），寫卡的說法與從幾點起
+        head = _joined(going, f"{flowcards.PAUSE}（{pause['say']}；{_clock(pause['ts'])} 起，{_waited(now - _sec(pause['ts']))}）")
+    else:
+        step = _waiting(flow, w)
+        head = _joined(going, step if step == NEXT else NOT_YET + step) + "（" + (_waited(now - _sec(_since(w))) if w["since"] else "還沒有紀錄") + "）"
+    return (f"「{w['name']}」" + (f"（{plan} {word}，做完 {done} {word}）" if plan else "") + "：" + head + at
+            + (f"{PAST}{' → '.join(parts)}" if parts else ""))
 
 
 def arrival(memory, robot, point, now):
@@ -306,6 +313,8 @@ def left(flow, w, now, memory=None):
     整個做完的時間系統沒有算（站上做多久不知道），也寫明。"""
     if w["ended"]:
         return ""
+    if w.get("paused"):
+        return f"{LEFT}：{flowcards.PAUSE}著，等人處置之前不會往下走，系統沒有預計什麼時候接著走。"
     k = len(w["rounds"])
     point = _label(flow, w, k) if k and flow["round"] and not w["rounds"][-1].get("ended") else None      # 略過的那一站不算要去的
     said = next((x for x in (arrival(memory, r, point, now) for r in _robots(flow, w, memory)) if x), "") if memory is not None else ""
@@ -329,6 +338,11 @@ def started(flow, w, memory, now):
     ago = f"開始了沒：開始了，做完 {sum(r['at'] == reps[-1] for r in w['rounds'])} {word}"
     wait = _waiting(flow, w)
     none = f"還沒有車在做（{wait if wait == NEXT else NOT_YET + wait}" + (f"，{_waited(now - _sec(_since(w)))}" if w["since"] else "") + "）。"
+    pause = w.get("paused")
+    if pause:                                           # 暫停著：沒有車在做（以前照最後一輪寫「做的車是 …」，人與 AI 都以為還有車在做；待辦 #189）
+        cars = _cars(flow, w["rounds"][-1:], memory) if any(begun) else ""
+        return (f"開始了沒：{'開始了' if any(begun) else '還沒開始'}，現在{flowcards.PAUSE}（{pause['say']}；{_clock(pause['ts'])} 起），沒有車在做"
+                + (f"；{flowcards.PAUSE}之前做的車是{' ' if cars[0].isascii() else ''}{cars}" if cars else "") + "。")
     if not any(begun):
         return f"開始了沒：還沒開始，{none}"
     last = w["rounds"][-1]
@@ -349,9 +363,14 @@ def finished(flow, w, memory):
     return f"做完了沒：{said}（{_clock(end['ts'])}）{stops}{_did(flow, w['rounds'], memory)}。"
 
 
+def _cars(flow, rounds, memory):
+    """這幾輪的紀錄連到的值裡，即時狀態認得的車（「、」接起來；沒有是空的）。"""
+    return "、".join(dict.fromkeys(v for r in rounds for node, v in r["values"].items() if node != flow["round"] and memory.knows(v)))
+
+
 def _did(flow, rounds, memory):
-    """「，做的車是 <車>」：這幾輪的紀錄連到的值裡，即時狀態認得的車；沒有是空的。"""
-    cars = "、".join(dict.fromkeys(v for r in rounds for node, v in r["values"].items() if node != flow["round"] and memory.knows(v)))
+    """「，做的車是 <車>」：_cars 有的才寫；沒有是空的。"""
+    cars = _cars(flow, rounds, memory)
     return f"，做的車是{' ' if cars[0].isascii() else ''}{cars}" if cars else ""
 
 
@@ -375,15 +394,18 @@ def meaning(flow, *walks):
 
 
 def words_now(flow, w):
-    """現在這一步用的字 → {字: 意思}，照卡寫（flowcards 的 round_meaning、步驟的 meaning）：正在走的「第 k 輪」、最後走過的那一步、在等的那一步。"""
+    """現在這一步用的字 → {字: 意思}，照卡寫（flowcards 的 round_meaning、步驟的 meaning）：正在走的「第 k 輪」、最後走過的那一步、在等的那一步；暫停著的不寫在等的那一步、加「暫停」（卡的「暫停的意思」）。"""
     if w["ended"]:
         return {}
     said = {st["say"]: st["meaning"] for st in flow["steps"]}
     now = w["rounds"][-1] if w["rounds"] else None
+    pause = w.get("paused")
     wait = _waiting(flow, w)
     words = {f"第 {len(w['rounds'])} {flow['round']}": flow["round_meaning"]} if now and flow["round"] and wait != NEXT else {}
     past = (None if now.get("ended") else now["at"]) if now else w["at"]      # 照卡結束的那一輪（例：略過）進度不寫它走過的步驟
-    words.update({s: said[s] for s in (past, wait) if s in said})
+    words.update({s: said[s] for s in (past, None if pause else wait) if s in said})      # 暫停著：進度不寫在等哪一步，不解釋它
+    if pause:
+        words[flowcards.PAUSE] = flow["pause_meaning"]
     return words
 
 

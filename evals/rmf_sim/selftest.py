@@ -202,6 +202,16 @@ def t_flow():
                             {**rows[j], 'code': 'DST_TASK_ASSIGNED', 'fields': {'mode': 'auto', 'task': item, 'robot': 'amr_08'}}] + rows[j + 1:]
     got = sim.against_flow(retry, meta)                                # 授權逾時、換一台配：退回配到車、記一次；出事記下來
     assert got['rounds'][1]['again'] == 1 and got['problems'] == ['出事：DST_AUTH_TIMEOUT'], got
+    c = next(i for i, r in enumerate(rows) if r['code'] == 'DST_TASK_CONFIRMED' and r['fields']['station'] == 'p1')
+    item = rows[c]['fields']['task']                                   # 做太久轉暫停（欄位照 12-26 錄到的；待辦 #189）：照卡暫停著，不是哪一步、沒有結束，出事照樣記
+    held = rows[:c + 1] + [{**rows[c], 'id': 98, 'code': 'ORC_OVERTIME_PAUSED', 'level': 'warn',
+                            'fields': {'item': item, 'step': '', 'robot': 'amr_07', 'package': 'WP_0815', 'error_code': 'ARRIVE_TIMEOUT', 'station_id': 'p1'}}]
+    got = sim.against_flow(held, meta)
+    assert (got['paused'] or {}).get('say') == '做太久' and got['ended'] is None and got['rounds'][1]['at'] == '有車接下' \
+        and got['problems'][-1] == '出事：ORC_OVERTIME_PAUSED', got
+    skipped = held + [{**rows[c], 'id': 99, 'code': 'ORC_PACKAGE_RESOLVED', 'fields': {'reason': 'x', 'package': 'WP_0815', 'decision': 'skip', 'station_id': 'p1'}}]
+    got = sim.against_flow(skipped, meta)                              # 人選略過此站：那一站照卡結束（略過）、接著走，不再暫停
+    assert got['paused'] is None and got['rounds'][1]['ended']['say'] == '略過', got
     runs = sorted((p for p in (sim.ROOT / 'runs').glob('*/meta.json')), reverse=True) if (sim.ROOT / 'runs').is_dir() else []
     run = next((p.parent for p in runs if json.loads(p.read_text(encoding='utf-8')).get('package')), None)
     if run:                                                            # 本機錄好的 S1（不進版控）：照卡也要走完
@@ -1616,7 +1626,7 @@ def main():
              ("定期檢查你加的照真的讀法檔（check_add 一節）與錄到的車斷線：工作包太久沒動在清單列著那台車時不說（除名之後那一筆不寫工作包，靠讀法檔寫的負責的車認得；拿掉這個關係就早說）、"
               "清單拿掉之後說一次寫幾點起沒變、換一步重算、做完不看；勾了「系統推來時」的那一項在推來的那一件開的時候看一次、寫進那一件、對話裡不另外說；內建那一項說的不變", t_checks_mine_real),
              ("送的工作包照流程卡〈工作包〉走（照 S1 的樣子做的一包）：走完、一站一輪、站照送的順序、車是那一台、沒有出事；照時間排（幾乎同時的晚到只補時間）；"
-              "少一站的做完、少了完成、中途中止、授權逾時換車各指出哪裡；本機有錄好的 S1 時也照卡走完", t_flow),
+              "少一站的做完、少了完成、中途中止、授權逾時換車各指出哪裡；做太久轉暫停照卡暫停著、人選略過那一站接著走（待辦 #189）；本機有錄好的 S1 時也照卡走完", t_flow),
              ("跟著讀（harness 的讀法，假的資料庫一批一批寫進去）：每次最多幾筆、讀滿了接著讀，讀到一半斷線、從記下的編號重連，不漏、不重複；"
               "跟整份匯出的比（只比讀到的那一段，同一個時間點寫法不同也算一樣）：漏了、重複、沒照編號、內容不一樣、多了各指出；"
               "照流程卡走的結果比要比的部分；連不上記下錯；唯讀照錯誤訊息認（別的錯不算擋住）", t_read),

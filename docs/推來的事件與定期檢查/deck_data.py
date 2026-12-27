@@ -404,7 +404,15 @@ def _parts(text):
     return [(name, n, "\n".join(lines)) for name, n, lines in out]
 
 
-CASES_AI = (("rule", "fault", "換給哪一台", "做的車是"), ("wrong", "overtime", "現在是誰在做", "做的車是"))   # 沒答到的兩種各舉一個：(種類, 劇本, 問句有的字, 事實那一行有的字)
+CASES_AI = (("rule", "fault", "工作包會怎麼處理", "做的車是"), ("fixed", "overtime", "現在是誰在做", "沒有車在做"))   # 各舉一個：(種類, 劇本, 問句有的字, 事實那一行有的字)；fixed＝#189 修了之後
+# 第九十五次（#189、A）的對照：每一種跑過的資料夾（26b, e4b；好幾個的合起來算）。只有 #189 的第一組在暫存區的副本跑（程式跟留下的一樣），#189＋只收一次也是副本（排法照舊、同一節手冊只附一次）
+BEFORE_189 = "20261226_232707_ai_gemma4_26b"                    # 第九十四次 26b：做太久那一件問「現在是誰在做」答 tb1
+COMPARE_95 = (("第九十四次（都沒改）", ("20261226_232707_ai_gemma4_26b",), ("20261226_232907_ai_gemma4_e4b",)),
+              ("只有 #189（留下的）", ("20261227_020825_ai_gemma4_26b", "20261227_021415_ai_gemma4_26b"), ("20261227_020922_ai_gemma4_e4b", "20261227_021508_ai_gemma4_e4b")),
+              ("#189＋A（重排、標籤、只收一次）", ("20261227_020519_ai_gemma4_26b",), ("20261227_020628_ai_gemma4_e4b",)),
+              ("#189＋只收一次（排法照舊）", ("20261227_021058_ai_gemma4_26b",), ("20261227_021146_ai_gemma4_e4b",)))
+A_CASE = ("offline", "那一站現在怎麼辦")                       # A 讓它變差的那一句：(劇本, 問句有的字)
+C_31B = "20261227_022232_ai_gemma4_31b"                         # C：換 gemma4:31b、事實跟只有 #189 的一樣（對照，沒有盲判）
 
 
 def _case(run, key, q_has, fact_has):
@@ -417,8 +425,44 @@ def _case(run, key, q_has, fact_has):
     sys.exit(f"[停下來] 量的結果裡找不到 {key} 的「{q_has}」與事實「{fact_has}」：重量過了，先改 deck_data.py 的 CASES_AI")
 
 
+def _said(folder, key, q_has):
+    """某一次量的 26b 第 1 次，劇本 key 的問句有 q_has 的那一句 → (問, AI 回的, 沒答到的點)。"""
+    run = json.loads((AI_DIR / folder / "result.json").read_text(encoding="utf-8"))["runs"][0]
+    for a in run["judge"]["asks"]:
+        for part in a["parts"]:
+            if a["key"] == key and q_has in part["q"]:
+                return {"call": a["call"], "q": part["q"], "said": part["text"], "miss": [m["id"] for m in a["must"] if not m["part"]]}
+    sys.exit(f"[停下來] {folder} 找不到 {key} 的「{q_has}」：改 deck_data.py 的 A_CASE")
+
+
+def compare_95():
+    """第九十五次的對照（COMPARE_95）→ {rows: [(名字, [26b 每一次的點], [e4b 每一次的點])], of, storm（風暴四台在哪 26b 答到幾次：只有 #189 → 加上 A）, with_a, without_a（A_CASE 那一句）}。"""
+    def points(folders):
+        out = []
+        for f in folders:
+            r = json.loads((AI_DIR / f / "result.json").read_text(encoding="utf-8"))
+            out += [sum(m["part"] for a in run["judge"]["asks"] for m in a["must"]) for run in r["runs"]]
+        return out
+
+    def hits(folders, ids):
+        got = [m["part"] for f in folders for run in json.loads((AI_DIR / f / "result.json").read_text(encoding="utf-8"))["runs"]
+               for a in run["judge"]["asks"] for m in a["must"] if m["id"] in ids]
+        return sum(got), len(got)
+    def ms(folder):                                                 # 每一次叫 AI 多久的中位數（秒）：第一次叫的要先載入模型，不算
+        got = sorted(j["ai_ms"] for run in json.loads((AI_DIR / folder / "result.json").read_text(encoding="utf-8"))["runs"]
+                     for j in run["jobs"][1:] if j.get("ai_ms"))
+        return round(got[len(got) // 2] / 1000, 1)
+    rows = [(name, points(a), points(b)) for name, a, b in COMPARE_95]
+    of = sum(len(a["must"]) for a in json.loads((AI_DIR / COMPARE_95[0][1][0] / "result.json").read_text(encoding="utf-8"))["runs"][0]["judge"]["asks"])
+    storm = ("t1", "t2", "t3", "t4")
+    return {"rows": rows, "of": of, "storm": [hits(COMPARE_95[1][1], storm), hits(COMPARE_95[2][1], storm)],
+            "with_a": _said(COMPARE_95[2][1][0], *A_CASE), "without_a": _said(COMPARE_95[1][1][-1], *A_CASE),
+            "c31": points((C_31B,)), "c31_s": ms(C_31B), "c26_s": ms(COMPARE_95[1][1][-1])}
+
+
 def walk_ai():
-    """推來的一件交給 AI 寫（④a）：incident_ai.py 量的結果（只讀）→ 走一次（26b 第 1 次，車斷線開頭那一件：AI 收到的字照來源分段、回的）與量到的。還沒量過就停。"""
+    """推來的一件交給 AI 寫（④a）：incident_ai.py 量的結果（只讀）→ 走一次（26b 第 1 次，車斷線開頭那一件：AI 收到的字照來源分段、回的）與量到的。還沒量過就停。
+    走一次的秒數（ms）是同一則在幾次裡的中位數、不是第 1 次的：那一則是每一次的第一則，前面跑過別的模型就要先載入（第九十五次：5.2 秒，另外兩次 0.9、1.0 秒）。"""
     d26, r26 = _latest("ai_gemma4_26b", 3)
     de4, re4 = _latest("ai_gemma4_e4b", 3)
     df, rf = _latest("facts")
@@ -429,7 +473,8 @@ def walk_ai():
     job = next(j for j in r26["runs"][0]["jobs"] if j["segment"].endswith("_" + CASE))
     call = json.loads((d26 / "run1" / "jobs" / job["job"] / "calls.jsonl").read_text(encoding="utf-8").splitlines()[0])
     system, user = call["messages"][0]["content"], call["messages"][1]["content"]
-    one = {"segment": job["segment"], "first": job["first"], "call": job["call"], "asks": job["asks"], "model": call["model"], "ms": call["ms"],
+    same = sorted(j["ai_ms"] for run in r26["runs"] for j in run["jobs"] if (j["segment"], j["call"]) == (job["segment"], job["call"]) and j.get("ai_ms"))
+    one = {"segment": job["segment"], "first": job["first"], "call": job["call"], "asks": job["asks"], "model": call["model"], "ms": same[len(same) // 2],
            "system": system, "parts": _parts(user), "reply": json.loads(call["response"])["answers"], "looked": job["looked"],
            "answers": job["answers"], "calls": job["calls"]}
     layers = rf["layers"]
@@ -457,7 +502,9 @@ def walk_ai():
                 where[k] = where.get(k, 0) + 1
     blind_what = {b["code"]: b["what"] for b in json.loads((blind / "blind.json").read_text(encoding="utf-8"))}
     bad26 = sorted({blind_what[c] for c, b in key.items() if b["model"] == "gemma4:26b" and b["run"] == 1 and verdicts.get(c) != "ok"})
-    return {"one": one, "cases": {kind: _case(r26["runs"][0], *rest) for kind, *rest in CASES_AI}, "blind_bad": bad26, "dirs": {"26b": d26.name, "e4b": de4.name if de4 else "", "facts": df.name, "overlay": do.name, "blind": blind.name},
+    before = json.loads((AI_DIR / BEFORE_189 / "result.json").read_text(encoding="utf-8"))
+    return {"one": one, "cases": {kind: _case(r26["runs"][0], *rest) for kind, *rest in CASES_AI}, "blind_bad": bad26, "compare": compare_95(),
+            "before_189": _case(before["runs"][0], "overtime", "現在是誰在做", "做的車是"), "dirs": {"26b": d26.name, "e4b": de4.name if de4 else "", "facts": df.name, "overlay": do.name, "blind": blind.name},
             "layers": {"of": len(layers), "card": sum(x["card"] for x in layers), "facts": sum(x["facts"] for x in layers),
                        "missing": [x["fact"] for x in layers if not x["facts"]], "jobs": len(rf["jobs"]), "problems": len(rf["problems"])},
             "runs": {"26b": runs(r26, "gemma4:26b"), "e4b": runs(re4, "gemma4:e4b") if re4 else []}, "miss_where": where,

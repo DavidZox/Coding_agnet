@@ -3088,6 +3088,55 @@ def main():
                 walker.finished(skip_card, full, Seen())
             assert [n["text"] for n in walker._notices(skip_card, full, now, None, {}) if n["kind"] == walker.DONE] == [
                 f"「第一單」出貨 ✓ {walker._clock(out)}，收單後 10 秒（第 1 架位 略過、第 2 架位 跳過、第 3 架位 1 秒）"], walker._notices(skip_card, full, now, None, {})
+            # 暫停（待辦 #189）：卡寫 代碼 說法（好幾種用「、」）與暫停的意思；那一筆來了整個停下來（不是一步、不是結束；WARN 照樣記成出事），之後再到任何一步
+            # （往前走、或退回重做：重揀）、一輪照卡結束（人選略過）、整個結束都算接著走了。進度寫「暫停（說法；幾點起）」、不寫還沒到哪一步；開始了沒寫現在沒有車在做、
+            # 暫停之前是哪一台（以前照最後一輪寫「開始了，做的車是 …」）；還要多久寫等人處置之前不會往下走；字的意思附暫停、不解釋在等的那一步；寫錯的指出來
+            halt = ends.replace("- 一輪的結束：Y_SKIP 略過、Y_DEC result=skip 跳過\n", "- 一輪的結束：Y_SKIP 略過、Y_DEC result=skip 跳過\n"
+                                "- 暫停：Y_HALT 缺貨、Y_HOLD 車被叫走\n- 暫停的意思：訂單停在這一架位，等人決定重揀、略過或取消；決定之前沒有車在揀\n")
+            halt_card, bad = flowcards.parse(halt, "f.md")
+            assert bad == [] and halt_card[0]["pauses"] == {"Y_HALT": "缺貨", "Y_HOLD": "車被叫走"} \
+                and halt_card[0]["pause_meaning"] == "訂單停在這一架位，等人決定重揀、略過或取消；決定之前沒有車在揀", (halt_card, bad)
+            halt_card = halt_card[0]
+            stuck = [rec(1, "Y_IN", order="o1", sku="第一單", bins="b7、b9"), rec(2, "Y_PICK", order="o1", sku="s1", bin="b7", cart="c3"),
+                     rec(3, "Y_HALT", "warn", order="o1", sku="s1", why="缺貨")]
+            t = [r["ts"] for r in stuck]
+            got = flowcards.walk(halt_card, stuck, "o1", cmaps)
+            assert got["paused"] == {"code": "Y_HALT", "say": "缺貨", "ts": t[2], "fields": {"order": "o1", "sku": "s1", "why": "缺貨"}} \
+                and (got["at"], got["since"], got["ended"]) == ("揀貨", t[1], None) and [x["code"] for x in got["trouble"]] == ["Y_HALT"], got
+            assert flowcards.walk(skip_card, stuck, "o1", cmaps)["paused"] is None, "卡沒寫暫停：不認"
+            now = walker._sec(t[2]) + 5
+            assert walker.line(halt_card, got, now) == f"「第一單」（2 架位，做完 0 架位）：第 1 架位 b7 暫停（缺貨；{walker._clock(t[2])} 起，已等 5 秒）。走過的：收單 ✓ → 第 1 架位：揀貨 ✓", \
+                walker.line(halt_card, got, now)
+            assert walker.started(halt_card, got, Seen(), now) == f"開始了沒：開始了，現在暫停（缺貨；{walker._clock(t[2])} 起），沒有車在做；暫停之前做的車是 c3。", \
+                walker.started(halt_card, got, Seen(), now)
+            assert walker.left(halt_card, got, now, Seen()) == f"{walker.LEFT}：暫停著，等人處置之前不會往下走，系統沒有預計什麼時候接著走。", walker.left(halt_card, got, now, Seen())
+            assert walker.meaning(halt_card, got) == ("字的意思：「第 1 架位」是這張訂單要去的架位，不是車現在的位置；「揀貨」是貨拿下來了，還沒裝箱；"
+                                                      "「暫停」是訂單停在這一架位，等人決定重揀、略過或取消；決定之前沒有車在揀。"), walker.meaning(halt_card, got)
+            before = flowcards.walk(halt_card, stuck[:2], "o1", cmaps)
+            assert walker._view(halt_card, got) == {**walker._view(halt_card, before), "paused": "Y_HALT"} and "paused" not in walker._view(halt_card, before), \
+                ("暫停寫一則新的進度；沒有暫停的跟以前一樣", walker._view(halt_card, got))
+            assert (walker.started(halt_card, before, Seen(), now), "裝箱" in walker.meaning(halt_card, before)) == ("開始了沒：開始了，做的車是 c3。", True), \
+                "沒有暫停：照舊"
+            for more, at, again, ended in ((rec(4, "Y_PICK", order="o1", sku="s1", bin="b7", cart="c3"), "揀貨", 1, None),   # 重揀：退回重做，接著走
+                                           (rec(4, "Y_PACK", sku="s1", bin="b7"), "裝箱", 0, None),                          # 往前走
+                                           (rec(4, "Y_DEC", order="o1", result="skip"), "揀貨", 0, "跳過")):                  # 人選略過：一輪的結束
+                go = flowcards.walk(halt_card, stuck + [more], "o1", cmaps)
+                assert (go["paused"], go["rounds"][0]["at"], go["rounds"][0]["again"], (go["rounds"][0].get("ended") or {}).get("say")) == (None, at, again, ended), \
+                    (more, go)
+                assert "暫停" not in walker.line(halt_card, go, now) + walker.started(halt_card, go, Seen(), now) + walker.meaning(halt_card, go), (more, go)
+            off = flowcards.walk(halt_card, stuck + [rec(4, "Y_DROP", "warn", order="o1")], "o1", cmaps)
+            assert (off["paused"], off["ended"]["say"], walker.left(halt_card, off, now), walker.meaning(halt_card, off)) == (None, "取消", "", ""), ("取消：結束了，不算暫停", off)
+            early = flowcards.walk(halt_card, stuck[:1] + [rec(2, "Y_HOLD", "warn", order="o1")], "o1", cmaps)
+            assert walker.line(halt_card, early, now).startswith("「第一單」（2 架位，做完 0 架位）：暫停（車被叫走；") and \
+                walker.started(halt_card, early, Seen(), now) == f"開始了沒：還沒開始，現在暫停（車被叫走；{walker._clock(t[1])} 起），沒有車在做。" and \
+                walker.meaning(halt_card, early) == "字的意思：「收單」是訂單建好了，還沒開始揀；「暫停」是訂單停在這一架位，等人決定重揀、略過或取消；決定之前沒有車在揀。", \
+                ("還沒開始就暫停：沒有車、不寫在等收單的下一步", early)
+            for wrong, want in (("- 暫停：Y_PICK 缺貨、Y_DROP 缺貨、Y_SKIP 缺貨、Y_HALT、y_halt 缺貨\n- 暫停的意思：等人\n",
+                                 [f"暫停「{x}」看不懂、是一步或是結束" for x in ("Y_PICK 缺貨", "Y_DROP 缺貨", "Y_SKIP 缺貨", "Y_HALT", "y_halt 缺貨")]),
+                                ("- 暫停：Y_HALT 缺貨\n", ["「- 暫停：」與「- 暫停的意思：」要一起寫"]),
+                                ("- 暫停的意思：等人\n", ["「- 暫停：」與「- 暫停的意思：」要一起寫"])):
+                got, bad = flowcards.parse(ends.replace("- 結束：Y_DROP 取消\n", "- 結束：Y_DROP 取消\n" + wrong), "f.md")
+                assert got == [] and [b.split("（")[0] for b in bad] == [f"f.md〈訂單〉：{x}" for x in want], ("步驟、結束、一輪的結束的代碼、沒有說法、代碼不對、少了一半", wrong, bad)
 
         def t_eventdb():
             # 讀服務的事件資料庫（agent_core/retrieval/eventdb.py；框架討論紀錄第 5 節〈st3r〉規則 4、5）：技能書的讀法檔讀得懂；假的第二個系統（倉庫的日誌：
@@ -6291,7 +6340,8 @@ def main():
                           "不是步驟的 WARN 記成出事（帶著等級）；名字那一格不算；別的對象不算；走到最後一步或結束的紀錄就停（帶著那一筆的欄位）；"
                           "計畫照卡寫的那一格（字、清單、空的）；寫錯指出哪一節哪一步（名字、計畫看不懂、一輪沒有重複）；"
                           "對象、重複、一輪在地圖沒有欄位連到它時指出；同一個地方新的一個（還沒走完的那一輪）算同一輪重來；卡寫的一輪的結束（例：略過）"
-                          "結束那一輪、進度寫那個說法、不算做完（待辦 #178）", t_flowcards),
+                          "結束那一輪、進度寫那個說法、不算做完（待辦 #178）；卡寫的暫停：進度寫暫停與說法、開始了沒寫沒有車在做、還要多久寫等人處置，"
+                          "再到任何一步、一輪照卡結束、整個結束就接著走（待辦 #189）", t_flowcards),
                          ("讀服務的事件資料庫（假的第二個系統）：照讀法組查詢（名稱加引號、值當參數、每次都帶時間範圍與筆數上限），讀到的換成標準的七欄；"
                           "讀滿了接著讀、問到不滿才停；帶著某個值的第一筆；編號不大於某一號的最後一筆（照主鍵找一筆、不帶時間範圍）；某幾種代碼往前看的範圍裡全部（新的在前、讀滿了接著往前讀，沒有代碼不查）；照時間再照編號排；"
                           "連線設定檔的名稱可以用環境變數換；寫錯的讀法指出哪裡；技能書的讀法檔讀得懂", t_eventdb),
