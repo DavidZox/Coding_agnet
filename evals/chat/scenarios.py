@@ -528,11 +528,11 @@ def _remind_on(web, rows, now, started, waits=()):
                                checks=[_checks(web, rows, now, os.path.join(root, "checks"))])
             occ = bg.occasions()
 
-            def heard(said, lines):                       # 叫 AI 挑（agent_core/background/hear.py）：真的模型跑的用真的；其他的照 _picked 只挑時機
+            def heard(said, lines, unused):               # 叫 AI 挑（agent_core/background/hear.py）：真的模型跑的用真的；其他的照 _picked 只挑時機
                 if os.environ.get("EVAL_MODEL") and os.environ.get("EVAL_FAKE") != "1":
                     import ollama
                     from agent_core.background import hear
-                    return hear.pick(ollama.chat, os.environ["EVAL_MODEL"], said, lines)
+                    return hear.pick(ollama.chat, os.environ["EVAL_MODEL"], said, lines, unused)
                 mine = {track._line(o): o for o in occ}
                 pool = [mine[x] for x in lines if x in mine]
                 pick = _picked(said, pool, bool(tracking.narrow(said, pool)[1]))

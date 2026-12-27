@@ -21,7 +21,7 @@ import re
 import time
 from datetime import datetime
 
-from agent_core.retrieval import flowcards
+from agent_core.retrieval import flowcards, roster
 from agent_core.retrieval.livestate import Memory
 from agent_core.retrieval.walker import (BAD, OK, TRACKING, Walker, _clock, _ident, _joined, _label, _round_title, _stopped, _tail,
                                          _view, codes, find, line, notes)
@@ -126,23 +126,14 @@ def _plain(text):
     return re.sub(r"\s+", "", text or "")
 
 
-def _has(flat, word):
-    """word 在 flat 裡（都去掉空白）；數字開頭、結尾的，前後不能接著數字（「5 號點」不算在「15 號點」裡）。"""
-    at = flat.find(word)
-    while at >= 0:
-        end = at + len(word)
-        if not (word[0].isdigit() and at and flat[at - 1].isdigit()) and not (word[-1].isdigit() and end < len(flat) and flat[end].isdigit()):
-            return True
-        at = flat.find(word, at + 1)
-    return False
-
-
 def narrow(text, options):
-    """程式先對（〈st4r2〉）：只認按鈕上的字（options 的 words）——句子裡出現了哪幾個（空白不算），每一個都對得上的時機才留下
+    """程式先對（〈st4r2〉）：只認按鈕上的字（options 的 words）——句子裡說到了哪幾個（roster.said：整個字，或名字的開頭一段；空白不算、第二站對得到「第 2 站」；
+    待辦 #197），說到的每一段都對得上的時機才留下（同一段對到好幾個字的，例：「夜班」對到兩包的名字，哪一個都算）
     → (對到的字, 留下的)；一個字都沒對到時留下的是空的（交給 AI 從全部挑）。"""
-    flat = _plain(text)
-    found = list(dict.fromkeys(wd for o in options for wd in o["words"] if _plain(wd) and _has(flat, _plain(wd))))
-    return found, [o for o in options if found and all(wd in o["words"] for wd in found)]
+    hits, pieces = roster.said(text, [wd for o in options for wd in o["words"]]), {}
+    for wd, piece in hits.items():
+        pieces.setdefault(piece, set()).add(wd)
+    return list(hits), [o for o in options if hits and all(ws & set(o["words"]) for ws in pieces.values())]
 
 
 def whole(text, flow, options):
@@ -150,8 +141,8 @@ def whole(text, flow, options):
     走完、結束本來就會說一次（always），不用設、也不拿某一輪的步驟湊（待辦 #134；步驟叫「做完」之後，「整包做完叫我」每一輪的「做完」都對得上）。options 是 Board.asks 的每一個時機。"""
     flat, steps = _plain(text), {st["say"] for st in flow["steps"]}
     said = next((w for w in flow["whole"] if _plain(w) in flat), "")
-    spots = [_plain(wd) for o in options for wd in o["words"] if wd not in steps and wd != o["name"]]
-    if any(_has(flat, x) for x in spots if x) or (flow["round"] and re.search(rf"第[0-9一二兩三四五六七八九十]+個?{re.escape(flow['round'])}", flat)):
+    spots = [wd for o in options for wd in o["words"] if wd not in steps and wd != o["name"]]
+    if roster.said(text, spots) or (flow["round"] and re.search(rf"第[0-9]+個?{re.escape(flow['round'])}", roster.ordinals(flat))):
         return ""
     return said
 

@@ -53,11 +53,11 @@ def answered(parsed):
 
 def names(text):
     """名字（程式核對用）：有英文字母、又有數字或底線或斜線的詞（例：amr_07、p0、/scan、config/camera.yaml）——純英文的普通字、沒有字母的
-    （數字、日期）與中文不算（中文的名字不核對：設計筆記的限制）。照出現的順序、不重複；詞尾的句點、連字號與斜線不算。"""
+    （數字、日期）、數字接著時間的單位（10min、5s：那是多久，roster.quantity；待辦 #197）與中文不算（中文的名字不核對：設計筆記的限制）。照出現的順序、不重複；詞尾的句點、連字號與斜線不算。"""
     out = []
     for tok in _TOKEN.findall(text or ""):
         tok = tok.strip(".-").rstrip("/")
-        if re.search(r"[A-Za-z]", tok) and re.search(r"[0-9_/]", tok) and tok not in out:
+        if re.search(r"[A-Za-z]", tok) and re.search(r"[0-9_/]", tok) and not roster.quantity(tok) and tok not in out:
             out.append(tok)
     return out
 

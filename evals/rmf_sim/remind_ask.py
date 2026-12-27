@@ -200,7 +200,7 @@ def fake_heard(s: dict, service: web_track.Service):
 def model_heard(model: str):
     """真的模型（ollama.chat，OLLAMA_HOST 指的那一台）。"""
     import ollama
-    return lambda _s, _service: (lambda said, lines: hear.pick(ollama.chat, model, said, lines))
+    return lambda _s, _service: (lambda said, lines, unused: hear.pick(ollama.chat, model, said, lines, unused))
 
 
 def warm(model: str) -> float:

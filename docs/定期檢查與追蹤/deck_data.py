@@ -14,6 +14,7 @@
 - 六層各適合盯什麼（第一百零三次）：規劃書第 16 節的兩張表（16.3 六層、16.4「要人處理的」每一種網頁上可以按什麼）照原文讀，16.4 的狀況跟讀法檔、調度系統的 interruptions.py（git show，只讀）
   對過；追蹤的步驟照流程卡〈工作包〉、定期檢查人加的可以挑的照讀法檔的 check_add。
 - #197（人說的對到選項，第一百零三次寫了草案）：watch_ask 的那個世界照現在的程式問 WORDS 那幾句，不叫 AI，記下程式自己挑了什麼、交給 AI 的有幾個、對的錯的在不在裡面。
+  第一百零四次做好：真的模型第一次量的（FIRST104，交給 AI 時還沒附上沒用上的數字）跟最新一次比——兩次都交給 AI 的送出去的字一樣幾句（sent_same），#28 兩次 AI 看到的、程式附上的、AI 寫的理由；錨點的守住的與在練的、背景那 6 個情境（ANCHOR_TAG4、BG_TAG4）。
 - 名字對不到（第一百零一次修的）：watch_ask 的那個世界照現在的程式問 LOST 那三句（第三句網頁換成這台沒有服務的位址），記下程式寫的卡片。
 
 用法（專案的 Python；做法見同一個資料夾的 README.md）：
@@ -47,7 +48,7 @@ B = "agent_core/background/"
 WHERE = {                                          # 鍵 → (檔案, 那一行有的字, 從有這個字的那一行之後找)
     "tick": (B + "track.py", "def tick(self):", "class Service"),
     "ask": (B + "track.py", "def ask(self, said, heard, note):", "class Service"),
-    "pick": (B + "hear.py", "def pick(chat, model, said, lines):", None),
+    "pick": (B + "hear.py", "def pick(chat, model, said, lines, unused=()):", None),
     "board_tick": (B + "tracking.py", "def tick(self):", "class Board"),
     "remind": (B + "tracking.py", "def remind(self, key, now, memory=None, said=\"\"):", "class Tracker"),
     "narrow": (B + "tracking.py", "def narrow(text, options):", None),
@@ -62,7 +63,10 @@ WHERE = {                                          # 鍵 → (檔案, 那一行�
     "c_each": (B + "checks.py", "def each(self, cand):", "class Checks"),
     "c_menu": (B + "checks.py", "def menu(self):", "class Checks"),
     "c_event": (B + "checks.py", "def _look_event(self, it, st, now, on):", "class Checks"),
-    "numbers": (B + "checks.py", "def numbers(text, drop=()):", None),
+    "numbers": ("agent_core/retrieval/roster.py", "def numbers(text, units=(), drop=()):", None),
+    "said": ("agent_core/retrieval/roster.py", "def said(text, words):", None),
+    "fill": (B + "checks.py", "def _fill(look, words, said, nums, units):", "class Checks"),
+    "unused": (B + "track.py", "def _unused(said, found, opts):", "class Service"),
     "lost": (B + "track.py", "def _lost(said, times, lists):", "class Service"),
     "named": ("agent_core/domain_session/handbook.py", "def _named(ask, word, text, found, lost, read=()):", None),
     "read": ("agent_core/retrieval/roster.py", 'out["read"].append("thing")', None),
@@ -136,6 +140,8 @@ SAID_SHOW = ("tb1 有警告的時候跟我說", "tb2 電量低於 90 叫我")   
 RESULTS = PROJECT / "evals" / "results"
 BEFORE = {"26b": "watch_ask_20261227_140212_gemma4_26b", "e4b": "watch_ask_20261227_140620_gemma4_e4b"}           # 第一百次量的（#195 之前：條件全部列出來）
 REMIND_BEFORE = {"26b": "remind_ask_20261227_before_gemma4_26b", "e4b": "remind_ask_20261227_before_gemma4_e4b"}  # remind_ask 接上條件、程式照 3f9a0a0（#195 之前）
+AFTER101 = {"26b": "watch_ask_20261227_r101b_gemma4_26b", "e4b": "watch_ask_20261227_r101b_gemma4_e4b"}             # 第一百零一次最後量的（#195 之後；第 13 張的「之後」、第 28 張舊的 21 句比的上一輪）
+FIRST104 = {"26b": "watch_ask_20261227_224311_r104_gemma4_26b", "e4b": "watch_ask_20261227_224311_r104_gemma4_e4b"}   # 第一百零四次第一次量的（交給 AI 時還沒附上沒用上的數字）
 
 
 def latest(pattern, more=False):
@@ -151,8 +157,8 @@ def rows_of(folder):
 
 
 def watch_results(model, folder=None):
-    """一次 watch_ask（沒給 folder：那個模型最新一次每句 3 次的）→ 總數、每一類、程式對得到的叫了幾次 AI、沒過的（說的、挑了什麼、AI 寫的理由）、CARDS 那幾句第 1 次的卡片、
-    每一句第 1 次 AI 看到的那幾行（saw；程式自己對到的沒有）。"""
+    """一次 watch_ask（沒給 folder：那個模型最新一次每句 3 次的）→ 總數、每一類、每一句（per：對幾次、幾次、程式自己對到幾次）、程式對得到的叫了幾次 AI、沒過的（說的、挑了什麼、AI 寫的理由）、CARDS 那幾句第 1 次的卡片、
+    每一句第 1 次 AI 看到的那幾行（saw；程式自己對到的沒有）；每一句第 1 次的原句、白話的答案、AI 寫的理由、程式在清單後面附的話（lines）。"""
     folder = folder or latest(f"watch_ask_*_{model.replace(':', '_')}")
     rows = rows_of(folder)
     data = json.loads(watch_ask.DATA.read_text(encoding="utf-8"))
@@ -168,20 +174,51 @@ def watch_results(model, folder=None):
         cards[str(n)] = {"said": r["said"], "by": c["by"], "found": c["found"], "pick": (c.get("pick") or {}).get("text", ""), "say": (c.get("pick") or {}).get("say", ""),
                          "need": c.get("need", ""), "none": c.get("none", ""), "menu": c.get("menu", ""), "others": [o["text"] for o in c.get("others") or []],
                          "reason": (r["hear"] or {}).get("reason", ""), "ms": r["ms"]}
-    return {"dir": folder.name, "ok": sum(not r["wrong"] for r in rows), "total": len(rows), "runs": max(r["run"] for r in rows), "kinds": kinds,
+    per, lines = {}, {}
+    for r in rows:                                          # 每一句：對幾次、幾次、程式自己對到幾次
+        got = per.setdefault(str(r["n"]), [0, 0, 0])
+        got[0] += not r["wrong"]
+        got[1] += 1
+        got[2] += r["by"] == "程式"
+    for r in (x for x in rows if x["run"] == 1):            # 每一句的原句與白話的答案（對的那一次卡片上的字；盯不了照寫）
+        want = data["sentences"][r["n"] - 1]["want"]
+        ok = next((x["card"]["pick"]["text"] for x in rows if x["n"] == r["n"] and not x["wrong"] and (x["card"].get("pick") or {}).get("text")), "")
+        lines[str(r["n"])] = {"said": r["said"], "kind": r["kind"], "by": data["sentences"][r["n"] - 1].get("by", ""),
+                              "want": "盯不了" if want.get("none") else ok or watch_ask.aim(want),
+                              "reason": (r["hear"] or {}).get("reason", "") if r["by"] != "程式" else "", "told": told(folder, r)}
+    return {"dir": folder.name, "ok": sum(not r["wrong"] for r in rows), "total": len(rows), "runs": max(r["run"] for r in rows), "kinds": kinds, "per": per, "lines": lines,
             "program_ai": sum(1 for r in rows if data["sentences"][r["n"] - 1].get("by") == "程式" and r["by"] != "程式"),
             "changed": max(r["changed"] for r in rows), "cards": cards, "ai_ms": statistics.median([r["ms"] for r in rows if r["by"] != "程式"] or [0]),
             "wrong": [dict({"run": r["run"], "n": r["n"], "said": r["said"], "wrong": r["wrong"], "reason": (r["hear"] or {}).get("reason", "")}, **seen(folder, r)) for r in rows if r["wrong"]],
             "saw": {str(r["n"]): saw(folder, r) for r in rows if r["run"] == 1 and r["by"] != "程式"}}
 
 
+def first_call(folder, r):
+    """那一句交給 AI 的第一次呼叫（存的 calls.jsonl 第一行：system、user）；程式自己對到的、沒存的是空的。"""
+    calls = folder / "jobs" / str((r.get("card") or {}).get("ask", "")) / "calls.jsonl"
+    return json.loads(calls.read_text(encoding="utf-8").splitlines()[0]) if calls.is_file() else {}
+
+
 def saw(folder, r):
-    """那一句 AI 看到的程式列的每一行（存的 calls.jsonl 第一次呼叫給的字，「1. 」之後的字）。"""
-    calls = folder / "jobs" / r["card"]["ask"] / "calls.jsonl"
-    if not calls.exists():
-        return []
-    user = json.loads(calls.read_text(encoding="utf-8").splitlines()[0])["user"]
-    return re.findall(r"^\d+\. (.+)$", user, re.M)
+    """那一句 AI 看到的程式列的每一行（第一次呼叫給的字，「1. 」之後的字）。"""
+    return re.findall(r"^\d+\. (.+)$", first_call(folder, r).get("user", ""), re.M)
+
+
+def told(folder, r):
+    """那一句交給 AI 時，程式在清單後面另外附的話（第一次呼叫給的字，最後一行「N. 」之後的；沒附的是空的）。"""
+    user = first_call(folder, r).get("user", "")
+    return re.split(r"^\d+\. .+$", user, flags=re.M)[-1].strip() if user else ""
+
+
+def sent_same(before, after):
+    """兩次 watch_ask 都交給 AI 的每一個說法（照原句對）：送給 AI 的字（system、user）一樣的有幾句、不一樣的是哪幾句（#幾）、system 是不是都一樣。"""
+    got = []
+    for folder in (before, after):
+        got.append({r["said"]: (r["n"], c.get("system"), c.get("user")) for r in rows_of(folder) if (c := first_call(folder, r))})
+    a, b = got
+    both = sorted(set(a) & set(b))
+    return {"both": len(both), "same": sum(a[x][1:] == b[x][1:] for x in both), "differ": sorted({a[x][0] for x in both if a[x][1:] != b[x][1:]}),
+            "system_same": all(a[x][1] == b[x][1] for x in both)}
 
 
 def more_results(model):
@@ -198,6 +235,7 @@ def more_results(model):
 ANCHOR_STEP1 = {"26b": "20261227_161719_anchors_r101_q4_before", "e4b": "20261227_162340_anchors_r101_q4_before"}   # #196 第 1 步：評測改好、手冊與程式照舊，只跑 RMF-Q4
 ANCHOR_TAG, BG_TAG = "anchors_r101_anchors", "r101_bg"     # #196 第 2 步（手冊改了、程式修了）：錨點全部、背景的 6 個情境（evals/chat/run.py --tag）
 ANCHOR_TAG3, BG_TAG3 = "anchors_r102b_anchors", "r102b_bg"   # 第 3 步（第一百零二次之二 #201、#202、#203：整句交給技能的那一節，程式不在前面替它猜；#201 看那一種的名單讀到了沒）
+ANCHOR_TAG4, BG_TAG4 = "anchors_r104_anchors", "r104_bg"   # 第一百零四次（#197 名字、數字的讀法；#28 數字要用上）
 NEW_Q4 = [f"RMF-Q4-{k}" for k in range(14, 22)]           # #196 加的題（在練）
 HOLE, HOLE_Q = "20261227_191008_anchors_r102_anchors", "RMF-Q4-12"   # 第一百零二次第一輪（#201 只看是不是整句那一節）：守住的 RMF-Q4-12 掉了，26b 第 1 次全部、第 2 次一半就停下改
 CMP = {"舊": ("20261227_173946_anchors_cmp_old", "20261227_174307_anchors_cmp_old_b1", "20261227_174506_anchors_cmp_old_b2"),
@@ -214,6 +252,31 @@ def by_model(tag):
         rows = rows_of(p)
         if rows:
             out[rows[0]["model"].split(":")[-1]] = p
+    return out
+
+
+def held_doing(folder):
+    """錨點的報告（report.md）「守住的」「在練的」那兩行 → ([對, 共, 掉了哪幾題], [對, 共])。"""
+    rep_ = (folder / "report.md").read_text(encoding="utf-8")
+    held, doing = re.search(r"^- 守住的 (\d+)/(\d+)(?:：掉了 (.+))?$", rep_, re.M), re.search(r"^- 在練的 (\d+)/(\d+)$", rep_, re.M)
+    if not (held and doing):
+        raise SystemExit(f"{folder.name}/report.md 找不到「守住的」「在練的」那兩行（還沒跑完？）")
+    return [int(held.group(1)), int(held.group(2)), held.group(3) or ""], [int(doing.group(1)), int(doing.group(2))]
+
+
+def round104():
+    """第一百零四次（#197）：錨點（ANCHOR_TAG4 最新的）報告的守住的、在練的；背景（BG_TAG4）只算第 3 步（BG_TAG3）那 6 個情境——
+    這一次的那一份漏了只跑那 6 個，整套主對話都跑了，別的情境是別的領域、只看不算（框架討論紀錄第一百零四次）。"""
+    six = {r["scenario"] for r in rows_of(by_model(BG_TAG3)["26b"])}
+    an, bg = by_model(ANCHOR_TAG4), by_model(BG_TAG4)
+    out = {}
+    for m in ("26b", "e4b"):
+        if m not in an or m not in bg:
+            raise SystemExit(f"evals/results 沒有 {m} 第一百零四次的錨點或背景（--tag {ANCHOR_TAG4.split('_', 1)[1]}、--tag {BG_TAG4}）")
+        held, doing = held_doing(an[m])
+        rows = [r for r in rows_of(bg[m]) if r["scenario"] in six]
+        out[m] = {"anchors": {"dir": an[m].name, "held": held, "doing": doing},
+                  "bg": {"dir": bg[m].name, "ok": sum(bool(r.get("passed")) for r in rows), "total": len(rows), "kinds": len({r["scenario"] for r in rows})}}
     return out
 
 
@@ -246,13 +309,9 @@ def anchors_q4():
             one[step] = {"dir": folder.name, "new": {k: per[k] for k in NEW_Q4 if k in per}, "old": [sum(v[0] for v in old), sum(v[1] for v in old)], "hole": per.get(HOLE_Q)}
             if step == "1":
                 continue
-            rep_ = (folder / "report.md").read_text(encoding="utf-8")
-            held, doing = re.search(r"^- 守住的 (\d+)/(\d+)(?:：掉了 (.+))?$", rep_, re.M), re.search(r"^- 在練的 (\d+)/(\d+)$", rep_, re.M)
-            if not (held and doing):
-                raise SystemExit(f"{folder.name}/report.md 找不到「守住的」「在練的」那兩行（還沒跑完？）")
+            held, doing = held_doing(folder)
             rows = rows_of(later[step][1][m])
-            one[step].update(held=[int(held.group(1)), int(held.group(2)), held.group(3) or ""], doing=[int(doing.group(1)), int(doing.group(2))],
-                             bg={"dir": later[step][1][m].name, "ok": sum(bool(r.get("passed")) for r in rows), "total": len(rows)})
+            one[step].update(held=held, doing=doing, bg={"dir": later[step][1][m].name, "ok": sum(bool(r.get("passed")) for r in rows), "total": len(rows)})
         out[m] = one
     replies = {}
     for r in rows_of(RESULTS / HOLE):                     # 洞的那一輪：那一題每一次回的、叫了哪幾個技能（只有 26b）
@@ -305,7 +364,7 @@ def lost_walk():
     第三句把定期檢查讀網頁的地方換成這台沒有服務的位址（真的連不上，不連外面）再問 → 程式寫的卡片。三句都該程式自己說、不叫 AI。"""
     data = json.loads(watch_ask.DATA.read_text(encoding="utf-8"))
 
-    def no_ai(said, _lines):
+    def no_ai(said, _lines, _unused):
         raise SystemExit(f"「{said}」叫了 AI：名字對不到應該程式自己說（程式改了，改簡報）")
     out = []
     with tempfile.TemporaryDirectory() as tmp:
@@ -322,9 +381,12 @@ def lost_walk():
     return out
 
 
-WORDS = (("名字的開頭一段", "評測 卡住 15 分鐘沒動靜的話通知我", "超過 15 分鐘", "", ""),     # #197 那一張走的句子（框架討論紀錄第一百零三次的量法 N1～N7 與 watch_ask #18）：
-         ("中文數字", "tb1 電量低於三十叫我", "低於 30", "", "程式"),                    # (哪一種, 句子, 對的那一個候選裡有的字（空的＝盯不了）, 錯的那一個候選裡有的字,
-         ("中文數字", "第二站做完叫我", "第 2 站 15 號點「FL取貨」做完", "", "程式"),     #  該程式挑的寫「程式」)
+# #197 那一張走的句子（watch_ask.json 的 ⑦ 那八句與 #18）：(哪一種, 句子, 對的那一個候選裡有的字（空的＝盯不了）, 錯的那一個候選裡有的字, 該程式挑的寫「程式」)
+WORDS = (("名字的開頭一段", "評測 卡住 15 分鐘沒動靜的話通知我", "超過 15 分鐘", "", ""),
+         ("名字的開頭一段", "FR 停的車有變化時跟我說", "FR取貨（id 8）的停在這裡的車變了", "", ""),
+         ("中文數字", "tb1 電量低於三十叫我", "低於 30", "", "程式"),
+         ("中文數字", "tb2 電量掉到百分之二十以下就跟我說", "低於 20", "", ""),
+         ("中文數字", "第二站做完叫我", "第 2 站 15 號點「FL取貨」做完", "", "程式"),
          ("單位與方向", "tb2 速度低於 0.5 公尺每秒叫我", "", "低於 0.5", ""),
          ("單位與方向", "tb1 的溫度超過 60 度叫我", "", "低於 60", ""),
          ("單位與方向", "tb1 電量超過 90 叫我", "", "低於 90", ""),
@@ -333,22 +395,24 @@ WORDS = (("名字的開頭一段", "評測 卡住 15 分鐘沒動靜的話通知
 
 def words_walk():
     """#197（人說的對到選項；第一百零三次寫了草案）：watch_ask 的那個世界照現在的程式問 WORDS 的每一句——不叫 AI（要叫的地方記下列了幾個、停在那裡）→
-    程式自己挑了什麼、說了什麼、交給 AI 的有幾個，對的、錯的那一個在不在列的裡面。#197 做好之後重產，這一張就是「之後」。"""
+    程式自己挑了什麼、說了什麼、交給 AI 的有幾個（附上了哪些沒用上的數字），對的、錯的那一個在不在列的裡面。#197 做好之後重產，這一張就是「之後」。"""
     data = json.loads(watch_ask.DATA.read_text(encoding="utf-8"))
     out = []
     with tempfile.TemporaryDirectory() as tmp:
         svc = watch_ask.world(watch_ask.segment(data["segment"], None), Path(tmp), Path(tmp) / "jobs", data)
         for kind, said, good, bad, by in WORDS:
-            seen = []
+            seen, extra = [], []
 
-            def look(text, lines):                              # 真的 hear.pick、模型連不到（watch_ask --no-model 那一個）：記下列了哪幾個
+            def look(text, lines, unused):                      # 真的 hear.pick、模型連不到（watch_ask --no-model 那一個）：記下列了哪幾個、附上了哪些沒用上的數字
                 seen.extend(lines)
-                return watch_ask.dead_heard(None, text, svc)(text, lines)
+                extra.extend(unused)
+                return watch_ask.dead_heard(None, text, svc)(text, lines, unused)
             card = svc.ask(said, look, lambda _: None)
             pick = (card.get("pick") or {}).get("text", "")
             listed = seen or [pick or card.get("need") or ""]
             now = (f"程式說名單上沒有「{'、'.join(card['lost'])}」" if card.get("lost") else f"程式自己挑了「{pick}」" if pick
-                   else "程式說還少一個數字" if card.get("need") else f"交給 AI 從 {len(seen)} 個裡挑" if seen else str(card.get("none") or ""))
+                   else "程式說還少一個數字" if card.get("need") else f"交給 AI 從 {len(seen)} 個裡挑" + (f"，附上沒用上的 {'、'.join(f'{v:g}' for v in extra)}" if extra else "") if seen
+                   else str(card.get("none") or ""))
             out.append({"kind": kind, "said": said, "now": now, "by": card.get("by", ""), "want": good or "盯不了", "want_by": by,
                         "has_good": bool(good) and any(good in x for x in listed), "has_bad": bool(bad) and any(bad in x for x in listed), "bad": bad})
     return out
@@ -471,9 +535,12 @@ def main():
             "checks": checks_walk(folder), "tracking": tracking_walk(page), "gone": gone(),
             "watch": {"26b": watch_results("gemma4:26b"), "e4b": watch_results("gemma4:e4b")},
             "watch_before": {m: watch_results(m, RESULTS / d) for m, d in BEFORE.items()},
+            "watch_101": {m: watch_results(m, RESULTS / d) for m, d in AFTER101.items()},
+            "watch_first104": {m: watch_results(m, RESULTS / d) for m, d in FIRST104.items()},
+            "sent104": {m: sent_same(RESULTS / d, latest(f"watch_ask_*_gemma4_{m}")) for m, d in FIRST104.items()},
             "more": {"26b": more_results("gemma4:26b"), "e4b": more_results("gemma4:e4b")},
             "remind": {m: {"before": remind_results(RESULTS / d), "after": remind_results(latest(f"remind_ask_*_gemma4_{m}"))} for m, d in REMIND_BEFORE.items()},
-            "said": said_walk(folder), "lost": lost_walk(), "anchors": anchors_q4(), "layers": layers(), "words": words_walk(),
+            "said": said_walk(folder), "lost": lost_walk(), "anchors": anchors_q4(), "r104": round104(), "layers": layers(), "words": words_walk(),
             "nums": {"tick": config.TRACK_TICK_SEC, "names_max": checks.NAMES_MAX, "every_default": config.CHECK_ADD_EVERY_DEFAULT}}
     out.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     print(out, "；定期檢查說了", len(data["checks"]["lines"]), "則；追蹤", data["tracking"]["page"])

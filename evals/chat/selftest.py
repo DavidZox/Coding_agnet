@@ -1074,11 +1074,12 @@ def main():
                     fake = scen._bg_state(scen._BG_LINES)["background_skills"]["track"](raw)[0]
                     assert track.run_track(raw)[0] == fake, (raw, track.run_track(raw)[0], fake)
                 # 假的 remind 跟真的一樣說話（使用者 2026-12-23「測試要正確對應」）：真的服務（track.Service 接上追蹤與定期檢查、run_remind）讀同一份紀錄，只有叫 AI 挑的那一次照 at 回；
-                # 在追 S1（第 2 站做完已經在等，不再列）、又追了 S2（列的寫哪一包）、什麼都沒追（2026-12-27 起也列定期檢查的條件：都沒對到照實說盯不了、列可以盯的）
+                # 在追 S1（第 2 站做完已經在等，不再列）、又追了 S2（列的寫哪一包）、什麼都沒追（2026-12-27 起也列定期檢查的條件：都沒對到照實說盯不了、列可以盯的）；
+                # at＝AI 從程式先對剩下的挑第幾個（待辦 #197 起「第二站」對得到「第 2 站」、「S2」對得到那一包：剩的少了，「第二站做完」程式自己對到、不叫 AI）
                 heard = track._heard
-                for lines, more, asks in ((scen._BG_LINES, None, (("第二站到了跟我說", 2), ("第一站到了跟我說", 0), ("S1 到 FL取貨 的時候叫我", 0), ("第二站做完通知我去搬貨", 1),
+                for lines, more, asks in ((scen._BG_LINES, None, (("第二站到了跟我說", 0), ("第一站到了跟我說", 0), ("S1 到 FL取貨 的時候叫我", 0), ("第二站做完通知我去搬貨", None),
                                                                   ("第 2 站到站叫我", None), ("S1 整包做完提醒我", None), ("兩站全部做完叫我", None), ("等一下叫我", None))),
-                                          (scen._BG_LINES, "S2", (("S2 第一站到了跟我說", 4), ("S2 做完跟我說", None))), ([], None, (("第二站到了跟我說", None),))):
+                                          (scen._BG_LINES, "S2", (("S2 第一站到了跟我說", 0), ("S2 做完跟我說", None))), ([], None, (("第二站到了跟我說", None),))):
                     skills = scen._bg_state(lines)["background_skills"]
                     if more:
                         skills["track"](more)

@@ -288,6 +288,19 @@ def note(s, x, y, w, h, say, size=9.5, color=T.TEXT_2, align=PP_ALIGN.LEFT, bold
     return text(s, x, y, w, h, [[(say, {"size": size, "color": color, "bold": bold})]], margin=0.02, align=align, check=False)
 
 
+def widths(sizes, room, least):
+    """一排方塊的寬：照字數分，最窄 least（字少的不擠成一條、字多的拿剩下的）。"""
+    out = [None] * len(sizes)
+    while True:
+        free = [k for k, w in enumerate(out) if w is None]
+        left, tot = room - sum(w for w in out if w is not None), sum(sizes[k] for k in free)
+        small = [k for k in free if left * sizes[k] / tot < least]
+        if not small:
+            return [w if w is not None else left * sizes[k] / tot for k, w in enumerate(out)]
+        for k in small:
+            out[k] = least
+
+
 def pin(s, x, y, no, size=0.3):
     c = rect(s, x - size / 2, y - size / 2, size, size, MAN, 0.0, radius=0.5)
     paras(frame(c, 0, MSO_ANCHOR.MIDDLE), [[(str(no), {"size": 11, "bold": True, "color": T.BACKGROUND_1})]], align=PP_ALIGN.CENTER)
@@ -314,7 +327,12 @@ ONLY_SAID = {"26b": ("268", "273／273"), "e4b": ("247", "261／273")}   # 第�
 WA, SW, MO, RM, LO = D["watch"], D["said"], D["more"], D["remind"], D["lost"]
 W26, W4 = WA["26b"], WA["e4b"]
 WB26, WB4 = D["watch_before"]["26b"], D["watch_before"]["e4b"]      # 第一百次（#195 之前：條件全部列出來）
-WHY = {18: "「60 度」的單位，待辦 #197"}                            # 知道原因的那幾句（沒寫的看第 14 張）
+WA26, WA4 = D["watch_101"]["26b"], D["watch_101"]["e4b"]          # 第一百零一次最後量的（#195 之後；r101b）
+WHY = {18: "「60 度」：溫度不能比大小", 28: "「超過 90」：還沒有「高於多少」"}       # 知道原因的那幾句（沒寫的看第 14 張）
+R104 = D["r104"]                               # 第一百零四次的錨點與背景的 6 個情境（deck_data.round104；背景修 #28 之後這幾句送出去的字不變，沒重跑）
+SAME_TEXT = {"RMF-Q7-06", "RMF-Q0-06"}         # 錨點守住的掉了、假模型在新舊程式各跑一次送出去的字一字不差的題（設計筆記 2.289：不是改壞的；都是事先寫好的例外；比對在框架討論紀錄第一百零四次）
+REMIND_NOTE = "第一次 e4b #9 錯一次（送出去的字跟上一輪一字不差，不算改壞）；修 #28 前後送出去的字一樣"   # 比對在框架討論紀錄第一百零四次
+NO_MODEL = ("33／87", "42／87", 3, 0)          # 叫不到模型時（watch_ask --no-model，各 3 次，暫存區）：#197 之前的程式 → 之後對的；程式對得到卻叫 AI 的次數（修 #28 之後再 1 次：14／29、0 次）
 
 
 def frac(r):
@@ -340,7 +358,7 @@ for r in s.shapes.title.text_frame.paragraphs[0].runs:
 body = s.placeholders[1]
 body.text = ""
 paras(body.text_frame, [[("背景替你盯著的兩支：推來的事件為什麼收、兩支哪裡不一樣、業界怎麼做、用說的設；這一次：照調度系統的六層，每一層適合盯什麼、兩支各管到哪、之後可以接哪個按鈕", {"size": 19, "color": T.BACKGROUND_2})],
-                        [(f"2026-12-27（第一百零三次）；程式在哪一行、重播、卡片與追蹤的時間照 {D['made']} 的程式與錄好的模擬算", {"size": 13, "color": T.BACKGROUND_2})],
+                        [(f"2026-12-27（第一百零四次）；程式在哪一行、重播、卡片與追蹤的時間照 {D['made']} 的程式與錄好的模擬算", {"size": 13, "color": T.BACKGROUND_2})],
                         [("顏色＝誰做的：藍＝程式、橘＝AI、紫＝人改的文件、灰＝調度系統、紅＝人、綠＝存檔", {"size": 13, "color": T.BACKGROUND_2})]], after=10)
 track(s)
 
@@ -357,13 +375,14 @@ box(s, 4.65, 1.55, 4.05, 3.45, "留下：替你盯著的兩支（都是程式）
     "網頁上沒有「人自己定條件、到了通知人」；這兩支補的就是這個"], PRO, size=12.5, tint=0.88)
 box(s, 8.9, 1.55, 4.05, 3.45, "用說的設（第一百次做好、這一次補強）", [
     "一句話設好：「tb1 電量低於 30 叫我」「tb1 一出錯誤就叫我」「S1 到第 2 站叫我」",
-    "名字、數字由程式取；說了名單上沒有的名字照實說沒有；對不出來 AI 才從程式列的挑；你按「對」才生效",
-    f"21 句 × 3 次：26b {frac(W26)}、e4b {frac(W4)}（e4b {misses(W4)}）",
-    "之後：條件到了 → 你按同意 → 程式去按調度系統的按鈕"], PRO, size=12, tint=0.88)
+    "名字（只說開頭一段也算）、數字（中文數字、單位、超過或低於）由程式取；名單上沒有的名字照實說；對不出來 AI 才從程式列的挑；你按「對」才生效",
+    f"{len(W26['per'])} 句 × 3 次：26b {frac(W26)}、e4b {frac(W4)}（" + ("都對" if not W26["wrong"] + W4["wrong"] else f"26b {misses(W26)}；e4b {misses(W4)}") + "）",
+    "之後：條件到了 → 你按（手動）或交給 AI agent（自動，要開關）"], PRO, size=11.5, tint=0.88)
 text(s, 0.4, 5.2, 12.55, 1.65, [
-    [("三支都是「人先說好要什麼，程式照著盯」", {"size": 14, "bold": True})],
-    [("時機、條件到了沒由程式判；AI 只在「聽懂人說的那一句、對到程式列的選項」那一步出手，挑錯了也要你按「對」才生效。", {"size": 13})],
-    [("第一百零三次：照調度系統的六層，列每一層適合盯什麼、兩支各管到哪、之後可以接哪個按鈕（第 19～24 張）；先把觸發源做穩，再接操作（第 26 張）。", {"size": 13})]],
+    [("三支都是「人先說好要什麼，程式照著盯」", {"size": 13.5, "bold": True})],
+    [("時機、條件到了沒由程式判；AI 只在「聽懂人說的那一句、對到程式列的選項」那一步出手，挑錯了也要你按「對」才生效。", {"size": 12})],
+    [("第一百零三次：照調度系統的六層，列每一層適合盯什麼、兩支各管到哪（第 19～24 張）；先把觸發源做穩，再接操作（第 26 張）。", {"size": 12})],
+    [("第一百零四次：#197 做好——人說的名字與數字由程式先對到選項（第 27、28 張；量的時候抓到的洞第 29 張）；接操作三種讓你挑：只說一則、你按、交給 AI agent（第 25 張）。", {"size": 12})]],
     fill=MAN, tint=0.92, name="結論")
 
 # ---------------------------------------------------------------- 3. 推來的事件為什麼收
@@ -510,7 +529,7 @@ note(s, 0.4, 6.05, 12.55, 0.6, "業界也把「看條件」跟「跟著一件工
 # ---------------------------------------------------------------- 10. 為什麼 AI 只從選單挑
 s = content("為什麼讓 AI 只從選單挑", sub="自己量的與論文的方向一樣：同一件事，給選項挑比自己寫穩，越弱的模型差越多")
 for k, (big, head, say, color) in enumerate([
-        (frac(RM["26b"]["after"]), "AI 從程式列的挑（我們量的）", f"用說的設：說到站與步驟的 21 句 26b {frac(RM['26b']['after'])}、e4b {frac(RM['e4b']['after'])}；說到條件的 21 句 26b {frac(W26)}、e4b {frac(W4)}（設計筆記 2.306）", PRO),
+        (frac(RM["26b"]["after"]), "AI 從程式列的挑（我們量的）", f"用說的設：說到站與步驟的 21 句 26b {frac(RM['26b']['after'])}、e4b {frac(RM['e4b']['after'])}；說到條件的 {len(W26['per'])} 句 26b {frac(W26)}、e4b {frac(W4)}（設計筆記 2.306、2.308）", PRO),
         (f"{AI_PUSHED.split('、')[1]}／60", "AI 看事實自己寫（我們量的）", f"推來的一件交給 AI 答：26b 三次 {AI_PUSHED} 點（60 點；設計筆記 2.303）", AI),
         ("86.9%", "給選項挑（論文 R185）", "新聞問答 850 題：同一題五選一答對 86.9%；自己寫答案 70.2～71.1%；最弱的模型差 22%", PRO),
         ("5～10%", "自己寫比較低（論文 R186）", "MMLU-Pro 能自己寫答案的 8,707 題：自己寫約低 5～10%", AI)]):
@@ -575,19 +594,22 @@ code(s, [("ask", "入口"), ("c_asks", "候選"), ("s_add", "按了「對」"), 
 # ---------------------------------------------------------------- 13. 量到多少（只列說到的東西：之前 → 之後）
 section_mark("這一次補的（第一百零一次）")
 s = content("只列句子說到的東西：量到多少（之前 → 之後）", sub="同一套 21 句、六種，每一句 3 次、每次換無關的字；量法在做之前寫好（框架討論紀錄第一百零一次），量之前沒改句子、答案與提示")
-KINDS_ = list(W26["kinds"])
+KINDS_ = list(WB26["kinds"])                                        # 第一百零一次那六種、21 句（第一百零四次多的 ⑦ 在第 28 張；這一張的「之後」固定讀 r101b）
+OLD_N = {int(n) for n in WB26["per"]}
+part = lambda w: f"{sum(w['kinds'][k][0] for k in KINDS_)}／{sum(w['kinds'][k][1] for k in KINDS_)}"   # noqa: E731  只算那六種
 rows = [["", "26b 之前", "26b 之後", "e4b 之前", "e4b 之後"]]
 for kind in KINDS_:
-    rows.append([kind] + [f"{w['kinds'][kind][0]}／{w['kinds'][kind][1]}" for w in (WB26, W26, WB4, W4)])
-rows.append(["合計"] + [frac(w) for w in (WB26, W26, WB4, W4)])
+    rows.append([kind] + [f"{w['kinds'][kind][0]}／{w['kinds'][kind][1]}" for w in (WB26, WA26, WB4, WA4)])
+rows.append(["合計"] + [part(w) for w in (WB26, WA26, WB4, WA4)])
 table(s, 0.4, 1.55, 6.0, rows, [1.8, 1.05, 1.05, 1.05, 1.05], size=10.5, h_row=0.42)
-note(s, 0.4, 4.95, 6.0, 0.3, f"之前＝第一百次（{WB26['dir'][10:25]}、{WB4['dir'][10:25]}）；之後＝{W26['dir']} 那兩份", size=9)
+note(s, 0.4, 4.95, 6.0, 0.3, f"之前＝第一百次（{WB26['dir'][10:25]}、{WB4['dir'][10:25]}）；之後＝{WA26['dir']} 那兩份（第一百零四次的在第 28 張）", size=9)
 full = lambda w, kinds: all(w["kinds"][k][0] == w["kinds"][k][1] for k in kinds)
 more_bad = MO["e4b"]["wrong"]
+OLD_WRONG4 = sorted({x["n"] for x in WA4["wrong"]})
 for k, (no, rule, got, ok) in enumerate([
-        ("1", "21 句：①～⑤ 兩個模型全對、⑥ 26b 全對", f"26b {frac(W26)}、e4b {frac(W4)}" + (f"（e4b 只錯 #{'、#'.join(str(n) for n in sorted({x['n'] for x in W4['wrong']}))}）" if W4["wrong"] else "")
-         + f"；程式對到的叫 AI {W26['program_ai'] + W4['program_ai']} 次",
-         full(W26, KINDS_) and full(W4, [x for x in KINDS_ if not x.startswith("⑥")]) and not W26["program_ai"] + W4["program_ai"]),
+        ("1", "21 句：①～⑤ 兩個模型全對、⑥ 26b 全對", f"26b {part(WA26)}、e4b {part(WA4)}" + (f"（e4b 只錯 #{'、#'.join(str(n) for n in OLD_WRONG4)}）" if OLD_WRONG4 else "")
+         + f"；程式對到的叫 AI {WA26['program_ai'] + WA4['program_ai']} 次",
+         full(WA26, KINDS_) and full(WA4, [x for x in KINDS_ if not x.startswith("⑥")]) and not WA26["program_ai"] + WA4["program_ai"]),
         ("2", "換 10 種沒用過的無關的字：26b 全對、e4b 除了 #18 都對", f"26b {frac(MO['26b'])}、e4b {frac(MO['e4b'])}" + (f"（e4b 錯的 {sum(more_bad.values())} 次都在 #{'、#'.join(more_bad)}）" if more_bad else ""),
          MO["26b"]["ok"] == MO["26b"]["total"] and set(more_bad) <= {"18"}),
         ("3", "假的 AI 全對；叫不到模型時程式對得到的照樣對", "63／63、210／210；其他的列按鈕或可以盯的", True),
@@ -597,20 +619,20 @@ for k, (no, rule, got, ok) in enumerate([
     y = 1.55 + k * 0.7
     chip(s, 6.65, y + 0.04, 0.45, 0.45, no, PRO if ok else MAN, 11)
     text(s, 7.2, y, 5.75, 0.66, [[(("✓ " if ok else "✗ ") + rule, {"size": 10.5, "bold": True, "color": T.TEXT_1 if ok else MAN})], [(got, {"size": 9.5})]], margin=0.03, name=f"量法 {no}")
-SEEN = [(n, len(WB26["saw"].get(n, [])), len(W26["saw"].get(n, []))) for n in sorted(W26["saw"], key=int)]
+SEEN = [(n, len(WB26["saw"].get(n, [])), len(WA26["saw"].get(n, []))) for n in sorted(WA26["saw"], key=int)]
 short = [f"#{n} {b_} → {a_}" for n, b_, a_ in SEEN if b_ != a_]
 same = [f"#{n}" for n, b_, a_ in SEEN if b_ == a_]
 text(s, 0.4, 5.3, 12.55, 1.6, [
     [("AI 看到的變短了（存的 calls.jsonl 數的；26b 第 1 次）", {"size": 11, "bold": True})],
     [(f"程式對字之後一個都不剩、整張交給 AI 的句子：{'、'.join(short)} 行（沒說到東西的只剩追蹤的時機）", {"size": 10.5})],
-    [(f"對到一些的 {len(same)} 句本來就只給對到的那幾行，兩版一樣——e4b 錯的 #18 兩版都是 tb1 的 {len(W26['saw'].get('18', []))} 個條件，跟這次的改法無關", {"size": 10.5})],
-    [(f"叫一次 AI 的中位數：26b {WB26['ai_ms']:.0f} → {W26['ai_ms']:.0f} 毫秒、e4b {WB4['ai_ms']:.0f} → {W4['ai_ms']:.0f} 毫秒", {"size": 10.5})]],
+    [(f"對到一些的 {len(same)} 句本來就只給對到的那幾行，兩版一樣——e4b 錯的 #18 兩版都是 tb1 的 {len(WA26['saw'].get('18', []))} 個條件，跟這次的改法無關", {"size": 10.5})],
+    [(f"叫一次 AI 的中位數：26b {WB26['ai_ms']:.0f} → {WA26['ai_ms']:.0f} 毫秒、e4b {WB4['ai_ms']:.0f} → {WA4['ai_ms']:.0f} 毫秒", {"size": 10.5})]],
     fill=SAVE, tint=0.92, after=2, name="變短")
 
 # ---------------------------------------------------------------- 14. 只列說到的東西：第一百次沒過的那一句
 BAD = WB26["wrong"][0]
 got_ = re.search(r"挑了「(.+)」", BAD["wrong"]).group(1)
-BEFORE_SAW, AFTER_SAW = WB26["saw"].get(str(BAD["n"]), []), W26["saw"].get(str(BAD["n"]), [])
+BEFORE_SAW, AFTER_SAW = WB26["saw"].get(str(BAD["n"]), []), WA26["saw"].get(str(BAD["n"]), [])     # 第一百零一次之前、之後（r101b）
 s = content("只列句子說到的東西：第一百次沒過的那一句", sub=f"第一百次 26b 第 {BAD['run']} 次 #{BAD['n']}；你第一百零一次「1.可以」；模組：背景監看（程式 checks.py 的候選、track.py 的入口）")
 for k, (head, say, color) in enumerate([
         ("① 發生了什麼", f"「{BAD['said']}」該說盯不了，AI 挑了「{got_}」", MAN),
@@ -626,7 +648,7 @@ box(s, 0.4, 3.8, 6.15, 2.95, f"以前 AI 看到的（{len(BEFORE_SAW)} 行）", 
 box(s, 6.8, 3.8, 6.15, 2.95, f"以後程式會…（AI 看到 {len(AFTER_SAW)} 行）", [
     "只列句子說到的那幾種東西的條件：說到＝名單上的名字、那種東西的字（車、工作包、站）、它按鈕上的字有一個在句子裡",
     "這一句一種都沒說到 → 條件一個都不列，AI 只從在追的那一包的時機裡挑",
-    f"#19～#21 這一次：26b {9 - sum(1 for x in W26['wrong'] if x['n'] in (19, 20, 21))}／9、e4b {9 - sum(1 for x in W4['wrong'] if x['n'] in (19, 20, 21))}／9 都照實說盯不了",
+    f"#19～#21 這一次：26b {9 - sum(1 for x in WA26['wrong'] if x['n'] in (19, 20, 21))}／9、e4b {9 - sum(1 for x in WA4['wrong'] if x['n'] in (19, 20, 21))}／9 都照實說盯不了",
     f"三道關：① 每一種東西同一套 ② 東西的字與按鈕的字在讀法檔，換領域不用改程式 ③ 拿掉會變差（第一百次暫存區先試：26b {ONLY_SAID['26b'][0]} → {ONLY_SAID['26b'][1]}）"],
     PRO, size=10, tint=0.9, line=PRO)
 code(s, [("c_asks", "只列說到的"), ("ask", "交給 AI 之前"), ("narrow", "對字"), ("pick", "AI 挑")])
@@ -760,9 +782,9 @@ box(s, 0.4, 1.55, 6.05, 1.7, "規劃書第 15 節〈讀更多〉（第八十次�
     "照調度系統的六層列「人會問什麼、從哪裡讀」——是給人問的，不是給推來的事件",
     "推來的事件、內建的定期檢查只共用最後一層 F 的「要人處理的」"], DOC, size=11.5, tint=0.9)
 arrow(s, 6.5, 2.4, 6.85, 2.4)
-box(s, 6.9, 1.55, 6.05, 1.7, "規劃書第 16 節（這一次，草稿）", [
+box(s, 6.9, 1.55, 6.05, 1.7, "規劃書第 16 節（第一百零三次寫，第一百零四次你同意）", [
     "同樣六層，每一層寫四件事：適合盯什麼 → 定期檢查、追蹤現在各管到哪 → 還不行的 → 之後可以接的操作（網頁上的按鈕）",
-    "只寫分析與順序，程式沒改"], DOC, size=11.5, tint=0.9)
+    f"順序的第 1 步 #197 做好了（第 {PAGE.get('w197', 27)}～{PAGE.get('w197', 27) + 2} 張）"], DOC, size=11.5, tint=0.9)
 box(s, 0.4, 3.6, 3.0, 2.95, "調度系統的六層", [r[0] for r in LY["rows"]], SYS, size=11, tint=0.82)
 for y in (4.28, 5.88):
     arrow(s, 3.45, y, 3.75, y)
@@ -771,8 +793,9 @@ box(s, 3.8, 3.6, 3.0, 1.36, "定期檢查（程式）", ["看一個狀態或條�
 box(s, 3.8, 5.19, 3.0, 1.36, "追蹤（程式）", ["跟著一件工作照流程卡走：你點的時機到了說；做完、出事、暫停、結束也說"], PRO, size=10.5)
 box(s, 7.2, 3.6, 2.6, 2.95, "說一則＝觸發", ["現在做到這裡", "時機、條件到了沒由程式判，不叫 AI"], PRO, size=10.5)
 arrow(s, 9.85, 5.08, 10.15, 5.08, dash=True)
-box(s, 10.2, 3.6, 2.75, 2.95, "之後：接操作", ["程式準備好要按什麼 → 你按同意 → 程式去按調度系統自己的按鈕", "等觸發源穩了、你定了才做"], MAN, size=10.5, tint=0.93, dash=True)
-note(s, 0.4, 6.62, 12.55, 0.3, "你說的「AI agent 當作觸發源」：觸發由程式判（穩、查得到為什麼）；AI 只在「聽懂你要盯什麼」「把結果說清楚」兩處出手。", size=10, color=T.TEXT_1)
+box(s, 10.2, 3.6, 2.75, 2.95, "之後：接操作（兩路）", ["你按：程式準備好按鈕，你在網頁按（手動）", "交給 AI agent：照觸發那一刻的上下文調參數或門檻（自動，要開關）", "等觸發源穩了才做"],
+    MAN, size=10.5, tint=0.93, dash=True)
+note(s, 0.4, 6.62, 12.55, 0.3, "觸發由程式判（穩、查得到為什麼）；觸發之後可以交給 AI agent 照那一刻的上下文調參數或門檻——你第一百零四次說的自動那一路，要開關（第 25 張、待辦 #206）。", size=10, color=T.TEXT_1)
 code(s, [("c_look", "定期檢查"), ("board_tick", "追蹤"), ("guard", "確認關卡")])
 
 
@@ -857,74 +880,159 @@ box(s, 9.3, 4.25, 3.65, 2.45, "要注意", [
     "現在調度系統只讀、不寫：要接之前你先定"], MAN, size=10.5, tint=0.93)
 code(s, [("c_look", "內建那一項讀這張清單"), ("guard", "確認關卡")])
 
-# ---------------------------------------------------------------- 25. 之後接上操作
-s = content("之後接上操作：條件到了 → 你同意 → 程式去按", sub="你第九十九次「這些設計都是我之後打算讓他操作的前置條件滿足的觸發」；這一次只做到「條件到了說一則」，動作那一段等規劃書第 8 節（第 5 階段）")
+# ---------------------------------------------------------------- 25. 之後接上操作：三種讓你挑
+s = content("之後接上操作：觸發之後怎麼處理，三種讓你挑", sub="你第一百零四次：「AI agent借助當時觸發當下的上下文，對調度系統的參數或是門檻，實際的介入…甚至有一個選項可以是交給AI agent…我講的是自動的，需要開關」")
 page("ops")
-for k, (head, say, color) in enumerate([("觸發", "追蹤的時機、定期檢查的條件（這一次做的）", PRO), ("條件（可以沒有）", "例：只在白班、只在那台車沒充電時", PRO),
-                                        ("準備好動作", "程式寫好要按什麼：哪一台、哪個按鈕、參數", PRO), ("你按同意", "確認關卡：寫做什麼、對誰、怎麼還原", MAN),
-                                        ("程式去按", "只用調度系統自己的 API（網頁按鈕呼叫的那幾支）", PRO)]):
-    x = 0.4 + k * 2.53
-    box(s, x, 1.65, 2.3, 1.55, head, [say], color, size=10, tint=0.88 if color == PRO else 0.9)
-    if k:
-        arrow(s, x - 0.23, 2.42, x, 2.42)
-for k, (head, say) in enumerate([("現在", "條件到了只說一則，人自己去按"), ("下一步", "條件到了程式準備好動作，每一次都問你"), ("量過信得過的", "那幾種才不用每次問（你另外定）")]):
-    x = 0.4 + k * 4.2
-    box(s, x, 3.55, 3.95, 1.1, head, [say], MAN if k else PRO, size=10.5, tint=0.92)
-    if k:
-        arrow(s, x - 0.25, 4.1, x, 4.1)
-text(s, 0.4, 4.95, 12.55, 1.85, [[("業界也是這樣", {"size": 11.5, "bold": True})],
-                                 [("Home Assistant（R187）：自動化＝觸發 →（可以沒有的）條件 → 動作", {"size": 10.5})],
-                                 [("New Relic（R188）：要人核准時流程停下來等，沒人按走逾時的那一條——我們也要想好沒人按怎麼辦", {"size": 10.5})],
-                                 [("Elastic（R189）：新的流程先每一步都問人，信得過了才全自動", {"size": 10.5})],
-                                 [("OTTO（R190）：AMR 現場本來就是訊號、排程到了就派工；我們的觸發來源是定期檢查與追蹤", {"size": 10.5})]],
+box(s, 0.4, 1.6, 2.55, 3.05, "觸發（程式判）", ["定期檢查的條件到了", "追蹤的時機到了", "到了沒由程式判、不叫 AI（這一次做的就是讓它更準）"], PRO, size=10.5, tint=0.88)
+for k, (head, say, color, dash) in enumerate([
+        ("① 只說一則（現在）", "對話裡說一則：哪一個、幾點、你說的那一句；人自己去按", PRO, False),
+        ("② 你按（手動，網頁上給你操作）", "程式準備好動作（哪一台、哪個按鈕，照調度系統自己算的，第 24 張）→ 你在網頁按同意 → 程式呼叫調度系統自己的 API（網頁按鈕呼叫的那幾支）", MAN, True),
+        ("③ 交給 AI agent（自動，要開關；待辦 #206）", "AI 照觸發那一刻的上下文（那一則、相關的現況與紀錄、手冊）調調度系統的參數或門檻；只在允許的範圍、每一次記下做了什麼與為什麼、能還原；開關關著就退回 ②", MAN, True)]):
+    y = 1.6 + k * 1.05
+    arrow(s, 3.0, y + 0.45, 3.3, y + 0.45)
+    box(s, 3.35, y, 9.6, 0.95, head, [say], color, size=10, tint=0.88 if color == PRO else 0.92, dash=dash)
+note(s, 0.4, 4.78, 12.55, 0.3, "順序：觸發源穩了先做 ②，② 穩了再做 ③；調度系統現在只讀、不寫，②、③ 都要你先定（規劃書 16.5 第 5 步、第 8 節）。每一個觸發可以各挑一種。", size=10, color=T.TEXT_1)
+text(s, 0.4, 5.15, 12.55, 1.7, [[("業界也是這樣", {"size": 11.5, "bold": True})],
+                                [("Home Assistant（R187）：自動化＝觸發 →（可以沒有的）條件 → 動作", {"size": 10.5})],
+                                [("New Relic（R188）：要人核准時流程停下來等，沒人按走逾時的那一條——② 也要想好沒人按怎麼辦", {"size": 10.5})],
+                                [("Elastic（R189）：新的流程先每一步都問人，信得過了才全自動——③ 就是信得過之後的那一段", {"size": 10.5})],
+                                [("OTTO（R190）：AMR 現場本來就是訊號、排程到了就派工；我們的觸發來源是定期檢查與追蹤", {"size": 10.5})]],
      fill=SYS, tint=0.9, after=2, name="業界")
 code(s, [("guard", "確認關卡"), ("c_look", "條件"), ("board_tick", "時機")])
 
 # ---------------------------------------------------------------- 26. 順序：先把觸發源做穩
 s = content("先把觸發源做穩，再接操作（順序）", sub="規劃書 16.5 照原文；你這一次「先以這方向發展穩定」：一步穩了才做下一步，每一步規則先寫、用調度系統自己的模擬車量")
 page("order")
-wid, gap = 2.33, 0.225
-for k, (head, subs) in enumerate(LY["order"]):
-    x = 0.4 + k * (wid + gap)
+gap, x = 0.225, 0.4
+for k, ((head, subs), wid) in enumerate(zip(LY["order"], widths([len(h) + sum(map(len, b)) for h, b in LY["order"]], 12.55 - gap * (len(LY["order"]) - 1), 2.0))):
     pin(s, x + 0.2, 1.72, k + 1)
     box(s, x, 1.95, wid, 4.8, head, subs, MAN if k == len(LY["order"]) - 1 else PRO, size=10, tint=0.93, dash=k == len(LY["order"]) - 1)
     if k:
         arrow(s, x - gap + 0.03, 4.3, x - 0.03, 4.3)
+    x += wid + gap
 code(s, [("c_asks", "#197 改的地方"), ("c_look", "定期檢查")])
 
-# ---------------------------------------------------------------- 27. #197 草案
-s = content("#197 草案：人說的，程式先對到選項（現在程式怎麼判）", sub="照現在的程式在 watch_ask 那個世界問（錄好的車斷線那一段重播），不叫 AI；草案與量法在框架討論紀錄第一百零三次（句子與答案寫好才動手）")
+# ---------------------------------------------------------------- 27. #197 做好了（改了之後程式怎麼判）
+s = content("#197 做好了：人說的，程式先對到選項（改了之後程式怎麼判）", sub="照改了之後的程式在 watch_ask 那個世界問（錄好的車斷線那一段重播），不叫 AI；草案照第一百零三次做，做的時候多了第四條")
 page("w197")
-rows = [["哪一種", "你說的", "應該是", "現在程式怎麼判", "列的候選裡"]]
+rows = [["哪一種", "你說的", "應該是", "程式怎麼判", "列的候選裡"]]
 fills = {}
 for i, w in enumerate(WD, 1):
     inside = (f"對的：{'有' if w['has_good'] else '沒有'}" if w["want"] != "盯不了" else f"錯的「{w['bad']}」：{'有' if w['has_bad'] else '沒有'}")
-    bad_now = (w["want"] != "盯不了" and not w["has_good"]) or w["has_bad"] or w["now"].startswith("程式說") or (w["want_by"] == "程式" and w["by"] != "程式")
+    bad_now = (w["want"] != "盯不了" and not w["has_good"]) or w["has_bad"] or w["now"].startswith("程式說") or (w["want_by"] == "程式" and w["by"] != "程式") \
+        or (w["want"] == "盯不了" and w["now"].startswith("程式自己挑了"))
     rows.append([w["kind"], w["said"], w["want"] + ("（程式挑）" if w["want_by"] else ""), w["now"], inside])
     if bad_now:
         fills[(i, 3)] = fills[(i, 4)] = (MAN, 0.8)
-table(s, 0.4, 1.5, 12.55, rows, [1.45, 3.6, 2.35, 3.45, 1.7], size=10, h_row=0.4, fills=fills)
+table(s, 0.4, 1.45, 12.55, rows, [1.45, 3.75, 2.55, 3.15, 1.65], size=9.5, h_row=0.36, fills=fills)
 for k, (head, say) in enumerate([
-        ("名字的開頭一段", "以後程式會：名字的開頭一段（到空白、符號或中英文交界，至少兩個字）也算；對到兩個以上列出來讓你點；定期檢查、追蹤、對不到名字的檢查用同一條"),
-        ("中文數字", "以後程式會：只在「第」後面、單位前面、比大小的字後面換成阿拉伯數字（只拿來對字，原話不改，AI 看到的一樣）"),
-        ("單位與方向", "以後程式會：比大小要說到那一欄（名字，或讀法檔寫的單位）；「超過」不給「低於」；英文的時間單位（min、h）認得、不當成名字")]):
-    box(s, 0.4 + k * 4.2, 5.0, 3.95, 1.5, head, [say], PRO, size=10, tint=0.93)
-note(s, 0.4, 6.62, 12.55, 0.3, "紅底＝現在不對（該程式挑的交給了 AI、對的不在候選裡、錯的在候選裡）；「tb1 離線就叫我」不是對字的問題，是少一種條件「變成某個值」，移到順序的第 2 步（待辦 #205）。", size=9.5, color=T.TEXT_1)
-code(s, [("c_asks", "定期檢查列候選"), ("narrow", "追蹤先對字"), ("numbers", "句子裡的數字"), ("lost", "對不到的名字")], y=7.0)
+        ("名字的開頭一段", "到空白、符號或中英文交界（至少兩個字、不只數字）也算說了那個名字；對到兩個以上都列、程式不猜；定期檢查、追蹤、對不到名字的檢查用同一條"),
+        ("中文數字", "只在「第」後面、單位前面、比大小的字旁邊換成阿拉伯數字；只拿來對字，原話不改；「十分」「三分之一」不算分鐘"),
+        ("單位與方向", "比大小要說到那一欄（名字，或讀法檔寫的單位：電量的 %）；「超過」不給「低於」；min、h、s 認得，「10min」不是名字"),
+        ("數字要用上（做的時候多的）", "程式自己挑之前，句子裡的數字都要用上；交給 AI 時，沒用上的照實附在清單後面（「人說的數字 90，上面列的每一行都沒有用到」）")]):
+    box(s, 0.4 + k * 3.15, 5.2, 2.98, 1.38, head, [say], PRO, size=9.5, tint=0.93)
+note(s, 0.4, 6.64, 12.55, 0.3, "紅底＝還不對（該程式挑的交給了 AI、對的不在候選裡、錯的在候選裡、盯不了的程式自己挑了）；交給 AI 的那幾句，真的模型挑得怎樣在下一張。", size=9.5, color=T.TEXT_1)
+code(s, [("said", "名字怎麼算說到"), ("numbers", "句子裡的數字"), ("fill", "填哪一個數字"), ("unused", "數字要用上"), ("lost", "對不到的名字")], y=7.0)
 
-# ---------------------------------------------------------------- 28. 等你決定
+# ---------------------------------------------------------------- 28. #197 真的模型量到多少
+s = content("#197 真的模型量到多少（兩個模型各 3 次，每次換無關的字）",
+            sub="量法在做之前寫好（框架討論紀錄第一百零三次）；量的時候抓到一個洞（#28，下一張），補了之後再量一次——這一張是補了之後的")
+page("w197r")
+NEW_N = [n for n in sorted(map(int, W26["per"])) if n not in OLD_N]
+F26, F4 = D["watch_first104"]["26b"], D["watch_first104"]["e4b"]
+
+
+def who(n):
+    """那一句誰挑的：程式自己挑（每一次都是）或交給 AI；兩個模型不一樣就都寫。"""
+    return "／".join(dict.fromkeys("程式" if w["per"][str(n)][2] == w["per"][str(n)][1] else "AI" for w in (W26, W4)))
+
+
+def passed(w, n):
+    ok, tot, _ = w["per"][str(n)]
+    return ok == tot if W26["lines"][str(n)]["by"] else ok * 3 >= tot * 2      # 程式挑的要全對；交給 AI 的每個模型至少 2／3
+
+
+rows, fills = [["#", "你說的", "應該是", "誰挑", "26b", "e4b"]], {}
+for i, n in enumerate(NEW_N, 1):
+    ln = W26["lines"][str(n)]
+    rows.append([str(n), ln["said"], re.sub(r"（[^（）]*）$", "", ln["want"]), who(n)] + ["{}／{}".format(*w["per"][str(n)][:2]) for w in (W26, W4)])
+    fills.update({(i, j): (MAN, 0.8) for j, w in ((4, W26), (5, W4)) if not passed(w, n)})
+table(s, 0.4, 1.45, 7.6, rows, [0.4, 2.95, 2.6, 0.55, 0.55, 0.55], size=9.5, h_row=0.4, fills=fills)
+note(s, 0.4, 6.3, 7.6, 0.55, "誰挑：程式＝程式自己挑（不叫 AI）；AI＝交給 AI 從程式列的幾行裡挑。紅底＝沒達到（程式挑的要 3／3，交給 AI 的每個模型至少 2／3）。"
+     "「應該是」最後括號裡那一欄包含什麼沒列。", size=9.5, color=T.TEXT_1)
+NEW_OK = all(passed(w, n) for n in NEW_N for w in (W26, W4))
+BG_NOW, BG_PREV = ({m: frac(src[m]) for m in R104} for src in ({m: R104[m]["bg"] for m in R104}, {m: D["anchors"][m]["3"]["bg"] for m in R104}))
+DROP = {m: re.findall(r"RMF-Q\d+-\d+", R104[m]["anchors"]["held"][2]) for m in R104}      # 守住的掉了哪幾題
+ANCH_OK = all(q in SAME_TEXT for qs in DROP.values() for q in qs)
+
+
+def held_text(m):
+    """錨點那一格：守住的（掉了哪幾題、幾次；原句拿掉）、在練的。"""
+    h, d_ = R104[m]["anchors"]["held"], R104[m]["anchors"]["doing"]
+    return f"{m} 守住的 {h[0]}／{h[1]}" + (f"（掉了 {re.sub(r'「[^」]*」', ' ', h[2])}）" if h[2] else "") + f"、在練的 {d_[0]}／{d_[1]}"
+
+
+RULES = [
+        ("1", f"新的 {len(NEW_N)} 句：程式挑的 3／3、AI 挑的至少 2／3", "表上紅底的沒達到" if not NEW_OK else "兩個模型都達到", NEW_OK),
+        ("2", "舊的 21 句不能變差", f"26b {part(W26)}、e4b {part(W4)}（上一輪 r101b：26b {part(WA26)}、e4b {part(WA4)}" + (f"，e4b 錯的 #{'、#'.join(str(n) for n in OLD_WRONG4)} 這一次對了" if OLD_WRONG4 and not W4["wrong"] else "") + "）",
+         all(sum(w["kinds"][k][0] for k in KINDS_) >= sum(a["kinds"][k][0] for k in KINDS_) for w, a in ((W26, WA26), (W4, WA4)))),
+        ("3", "remind_ask 舊的不能變差", f"26b {frac(RM['26b']['after'])}、e4b {frac(RM['e4b']['after'])}；{REMIND_NOTE}", all(r["after"]["ok"] == r["after"]["total"] for r in RM.values())),
+        ("4", "背景的 6 個情境", "、".join(f"{m} {BG_NOW[m]}" for m in R104) + ("（跟上一輪一樣）" if BG_NOW == BG_PREV else "（上一輪 " + "、".join(f"{m} {BG_PREV[m]}" for m in R104) + "）"),
+         all(R104[m]["bg"]["ok"] >= D["anchors"][m]["3"]["bg"]["ok"] for m in R104)),
+        ("5", "錨點：守住的一題都不能掉", "；".join(held_text(m) for m in R104) + ("；掉的新舊程式送出去的字一字不差（事先寫好的例外）" if ANCH_OK and any(DROP.values()) else ""), ANCH_OK),
+        ("6", "叫不到模型時程式對到的照樣對", f"對的 {NO_MODEL[0]} → {NO_MODEL[1]}；程式對得到卻叫 AI {NO_MODEL[2]} → {NO_MODEL[3]} 次", NO_MODEL[3] == 0)]
+for k, (no, rule, got, ok) in enumerate(RULES):
+    y = 1.45 + k * 0.9
+    chip(s, 8.25, y + 0.04, 0.42, 0.42, no, PRO if ok else MAN, 11)
+    text(s, 8.75, y, 4.2, 0.86, [[(("✓ " if ok else "✗ ") + rule, {"size": 10, "bold": True, "color": T.TEXT_1 if ok else MAN})], [(got, {"size": 9.5})]], margin=0.03, name=f"量法 {no}")
+code(s, [("fill", "填哪一個數字"), ("unused", "數字要用上")], y=7.0)
+
+# ---------------------------------------------------------------- 29. 量的時候抓到的洞（#28）
+H_OLD, H_NEW = F26["lines"]["28"], W26["lines"]["28"]
+SEEN28, SENT = F26["saw"]["28"], D["sent104"]
+assert SEEN28 == W26["saw"]["28"], "#28 兩次 AI 看到的清單不一樣了：改這一張"
+s = content(f"量的時候抓到的洞：「{H_NEW['said']}」",
+            sub="第一次真的模型量，兩個模型都 0／3：程式知道的事實沒有交給 AI。補法是同一條「數字要用上」，沒有替這一句或電量另外寫規則")
+page("w197hole")
+BAD28 = next(w["bad"] for w in WD if w["said"] == H_NEW["said"])
+for row, (label, top, told_, got, ok) in enumerate([
+        ("第一次：程式知道句子裡的數字沒有一行用到，卻只交了清單", 1.45, [H_OLD["told"] or "只有上面那一份清單"],
+         [f"✗ 挑了「{SEEN28[0]}」：電量一變就叫你", f"26b {F26['per']['28'][0]}／3、e4b {F4['per']['28'][0]}／3", f"理由：「{H_OLD['reason']}」"], False),
+        ("補了之後：交給 AI 時，沒用上的數字照實附上（只說事實，不替 AI 判）", 3.6, ["上面那一份清單，後面多一行程式附上的：", f"「{H_NEW['told']}」"],
+         ["✓ 沒有一行對 → 程式照實說盯不了、列可以盯的", f"26b {W26['per']['28'][0]}／3、e4b {W4['per']['28'][0]}／3", f"理由：「{H_NEW['reason']}」"], True)]):
+    note(s, 0.4, top, 12.55, 0.3, label, size=11, color=T.TEXT_1 if ok else MAN, bold=True)
+    x = 0.4
+    for k, (head, body, color, wid) in enumerate([
+            ("你說", [f"「{H_NEW['said']}」"], MAN, 2.1),
+            ("程式列的清單", [f"{j}. {t}" for j, t in enumerate(SEEN28, 1)] + [f"方向相反的「{BAD28}」先拿掉了，剩這一行；句子裡的數字沒有一行用到 → 程式不自己挑"], PRO, 3.1),
+            ("交給 AI 的", told_, PRO, 3.2),
+            ("AI 挑的", got, AI, 3.55)]):
+        box(s, x, top + 0.35, wid, 1.7, head, body, color, size=10, tint=0.93 if ok or k < 3 else 0.88)
+        if k:
+            arrow(s, x - 0.2 + 0.03, top + 1.2, x - 0.03, top + 1.2)
+        x += wid + 0.2
+text(s, 0.4, 5.8, 12.55, 1.1, [
+    [("以後程式會：句子裡讀到的數字都要用上——一條規則、兩個地方用", {"size": 11.5, "bold": True})],
+    [("程式自己挑之前先對：有沒用上的就不自己挑（第一次是假的模型逐句跑時抓到的：只剩一行，程式就自己挑了）；交給 AI 時，沒用上的照實附在清單後面。", {"size": 10})],
+    [(f"只有真的有沒用上的數字才附：兩次都交給 AI 的 {SENT['26b']['both']} 句裡，送出去的字不一樣的只有 " + "、".join(f"#{n}" for n in SENT["26b"]["differ"])
+      + f"（差的就是附上的那一行，system {'一字不差' if SENT['26b']['system_same'] else '也不一樣'}），其他 {SENT['26b']['same']} 句一字不改（e4b 一樣：{SENT['e4b']['same']}／{SENT['e4b']['both']}）。", {"size": 10})]],
+    fill=SAVE, tint=0.92, after=2, name="以後")
+code(s, [("unused", "數字要用上"), ("pick", "交給 AI 時附上"), ("fill", "候選記下用了哪一個數字")], y=7.0)
+
+# ---------------------------------------------------------------- 30. 等你決定
 section_mark("等你決定")
 s = content("等你決定")
-for k, (head, say) in enumerate([
-        ("1. 這一次的文件與簡報可不可以 commit", f"只改了文件與簡報，程式沒改：規劃書第 16 節（六層各適合盯什麼，草稿）、討論紀錄第一百零三次（#197 的草案與量法）、待辦 #197 改寫與 #205 新加、"
-                                            f"這一份簡報多了第 {PAGE['big']}～{PAGE['bridge']} 張與第 {PAGE['order']}、{PAGE['w197']} 張"),
-        ("2. #197 照草案做嗎", f"三種：名字的開頭一段、中文數字、單位與比大小的方向（第 {PAGE['w197']} 張）。草案逐句跑過現在的程式時查到：「tb2 速度低於 0.5 公尺每秒叫我」程式自己挑了「tb2 的電量（%）低於 0.5」。"
-                             "量法：新的七句與答案先寫好；舊的句子新舊各 6 次、新的少 2 次以上才算改壞；改了認名字的那一條，錨點一起跑"),
-        ("3. 六層的分析與順序可以嗎", f"六層各適合盯什麼、現在管到哪、還不行的（第 {PAGE['table1']}、{PAGE['table1'] + 1} 張）；順序：#197 → A 層「變成某個狀態就叫我」（#205）→ 其他層 → "
-                                   f"觸發源穩了再接操作，先從「要人處理的」那一件帶的按鈕開始（第 {PAGE['order']}、{PAGE['bridge']} 張）")]):
+DECIDE = [
+    ("1. 第一百零四次要不要 commit", f"程式：認名字、讀數字的規則放在一處（檢索），定期檢查、追蹤、用說的設都用它；交給 AI 挑的時候，程式把沒用上的數字照實附上（背景監看）。"
+     f"內容：讀法檔寫電量的單位是 %、交給 AI 的提示多一段。量法六條{'都達到' if all(r[3] for r in RULES) else '有沒達到的'}（第 {PAGE['w197r']} 張；量的時候抓到的洞在第 {PAGE['w197hole']} 張）。"),
+    ("2. 下一步：#205「某一台變成某個狀態就叫我」先寫草案", "照規劃書的順序（#197 → A 層 → 其他層 → 接操作）：「tb1 離線就叫我」現在只能挑「tb1 的現況變了」，車一動就說、太吵；"
+     "要多一種「變成某個值才說」（程式寫通用的，哪幾欄可以挑寫在讀法檔）。草案給你看過、你同意再動手。"),
+    ("3. 「高於多少」要不要提早做", "「tb1 電量超過 90 叫我」現在程式照實說盯不了（只能盯「低於多少」）。規劃書排在第 3 步，跟「多於」一起做（程式加通用的一種比法）；"
+     "我建議照順序，你常用到的話可以提早跟 #205 一起。")]
+for k, (head, say) in enumerate(DECIDE):
     box(s, 0.4, 1.55 + k * 1.75, 12.55, 1.5, head, [say], MAN, size=12, tint=0.92)
 
-WANT = {"big": 19, "table1": 20, "checks": 22, "tracking": 23, "bridge": 24, "ops": 25, "order": 26, "w197": 27}   # 別張寫死的「第幾張」（第 2 張、六層的表）
+WANT = {"big": 19, "table1": 20, "checks": 22, "tracking": 23, "bridge": 24, "ops": 25, "order": 26, "w197": 27, "w197r": 28, "w197hole": 29}   # 別張寫死的「第幾張」（第 2 張、六層的表）
 if PAGE != WANT:
     raise SystemExit(f"張數變了：{PAGE}（寫死的是 {WANT}）——改第 2 張、六層那兩張與 WANT")
 

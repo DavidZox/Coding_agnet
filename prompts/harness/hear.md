@@ -1,5 +1,6 @@
 聽懂人說的話（agent_core/background/hear.py；框架討論紀錄第 5 節〈st4r2〉用說的設提醒、第一百次一個入口兩個引擎）：人用自己的話說要在什麼時候被叫，程式先對不出來時，
 AI 只從程式列的候選挑一個（或說「沒有」）。候選有兩種：在追的工作的時機（agent_core/background/track.py 的 _line）、定期檢查可以盯的條件（「條件：」開頭，checks.Checks.asks 寫的）。
+句子裡的數字清單上每一行都沒用上時（track.Service._unused；待辦 #197，第一百零四次），清單後面多一則 unused，只說事實、不替 AI 判；沒有就不附，送出去的字跟以前一樣。
 格式只允許程式給的編號（schemas.hear_schema）；清單的字是程式寫的。不要寫評測世界的名稱、站名或例子（evals/integrity/selftest.py 會擋）。{名稱} 是程式填的值。
 
 <!-- @system -->
@@ -19,3 +20,6 @@ AI 只從程式列的候選挑一個（或說「沒有」）。候選有兩種�
 
 程式列出來的：
 {options}
+
+<!-- @unused -->
+程式對過：人說的數字 {numbers}，上面列的每一行都沒有用到。

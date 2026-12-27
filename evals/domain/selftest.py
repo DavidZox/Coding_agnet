@@ -4196,18 +4196,36 @@ def main():
             # 只列句子說到的東西的條件（第一百零一次，待辦 #195：名字、東西的字、按鈕上的字；沒說到的不給 AI）、兩邊都沒有可以列的不叫 AI（程式說盯不了、照樣存一筆）、名字裡的數字不算
             from datetime import datetime, timedelta, timezone
             from agent_core.background import checks, track, tracking
-            from agent_core.retrieval import datamap, flowcards
+            from agent_core.retrieval import datamap, flowcards, lookup, roster
             from agent_core.common.config import CHECK_ADD_EVERY_DEFAULT, CHECK_ADDED_NAME
             from skills_system.scripts._api_common import Service
-            # 句子裡的數字（程式取）
-            assert checks.numbers("15 號點的車電力低於 30 叫我", ["15 號點"]) == [(30.0, "")] and checks.numbers("15 號點的車電力低於 30 叫我") == [(15.0, ""), (30.0, "")], "對到的字先拿掉"
-            assert checks.numbers("電力掉到 2 0% 以下、第 2 張單、第3步") == [(20.0, "%")], "空白不算；「第」開頭的是第幾"
-            assert checks.numbers("停超過 10 分鐘、1.5 小時、90秒、3 鐘頭、5分") == [(10.0, "分"), (1.5, "小時"), (90.0, "秒"), (3.0, "小時"), (5.0, "分")]
-            assert checks.numbers("tb9 電力低於 30 叫我") == [(30.0, "")] and checks.numbers("amr_07 低於5%") == [(5.0, "%")], "名單上沒有的名字裡的數字不算（名字的一部分）"
+            # 句子裡的數字（程式取；待辦 #197 起在 roster：單位、比大小的方向——低、高，沒有是空的）
+            assert roster.numbers("15 號點的車電力低於 30 叫我", drop=["15 號點"]) == [(30.0, "", "低")] \
+                and roster.numbers("15 號點的車電力低於 30 叫我") == [(15.0, "", ""), (30.0, "", "低")], "對到的字先拿掉"
+            assert roster.numbers("電力掉到 2 0% 以下、第 2 張單、第3步", ["%"]) == [(20.0, "%", "低")], "空白不算；「第」開頭的是第幾；以下寫在後面"
+            assert roster.numbers("停超過 10 分鐘、1.5 小時、90秒、3 鐘頭、5分") == [(10.0, "分", "高"), (1.5, "小時", ""), (90.0, "秒", ""), (3.0, "小時", ""), (5.0, "分", "")]
+            assert roster.numbers("tb9 電力低於 30 叫我") == [(30.0, "", "低")] and roster.numbers("amr_07 低於5%", ["%"]) == [(5.0, "%", "低")], "名單上沒有的名字裡的數字不算（名字的一部分）"
+            # 待辦 #197：中文數字只在三種地方換（「第」後面、單位前面、比大小的字旁邊；百分之二十 → 20%），名字裡的、單獨一個「分」（十分＝很、三分之一）不動；
+            # 英文的時間單位；單位只認時間的與讀法檔那一欄寫的（公尺、度當成沒有單位）；數字接著時間的單位不是名字（lookup.names）
+            assert [roster._cn(x) for x in ("三十", "十二", "一百零五", "兩千三百", "一萬二千", "二〇二六")] == [30, 12, 105, 2300, 12000, 2026]
+            assert roster.numerals("低於三十、二十以下、百分之十五、第十二站、十五分鐘、兩小時、三號倉、十分感謝、三分之一、一出錯誤") \
+                == "低於30、20以下、15%、第12站、15分鐘、2小時、三號倉、十分感謝、三分之一、一出錯誤", roster.numerals("低於三十、二十以下、百分之十五、第十二站、十五分鐘")
+            assert roster.numbers("電量低於三十叫我") == [(30.0, "", "低")] and roster.numbers("掉到百分之二十以下", ["%"]) == [(20.0, "%", "低")] \
+                and roster.numbers("超過 10min、2h、3 hrs、90sec、5s、10hz") == [(10.0, "分", "高"), (2.0, "小時", ""), (3.0, "小時", ""), (90.0, "秒", ""), (5.0, "秒", ""), (10.0, "", "")]
+            assert roster.numbers("速度低於 0.5 公尺、溫度超過 60 度", ["%"]) == [(0.5, "", "低"), (60.0, "", "高")], "不認得的單位當成沒有單位"
+            assert lookup.names("停超過 10min、5s、1.5hr 就叫我，amr_07 跟 p0") == ["amr_07", "p0"], "數字接著時間的單位是多久，不是名字"
+            # 待辦 #197：名字的開頭一段（到空白、符號、中英文交界；至少兩個字、不能只有數字）也算說了那個名字；整個名字對到的優先；同一段對到好幾個都列；第二站對得到「第 2 站」
+            assert [roster.head(w) for w in ("夜班 WP_0815：三站", "p0取貨", "K-9 號點", "amr_07", "15 號點", "第 2 站", "東 區", "倉儲：二樓")] == [
+                "夜班", "p0", "K-9", "", "", "", "", "倉儲"]
+            assert roster.said("夜班 卡住了", ["夜班 甲", "夜班 乙", "早班"]) == {"夜班 甲": "夜班", "夜班 乙": "夜班"}, "同一段對到好幾個：都列"
+            assert roster.said("夜班 甲 卡住了", ["夜班 甲", "夜班 乙"]) == {"夜班 甲": "夜班 甲"}, "整個名字對到的優先"
+            assert roster.said("amr_07 卡住了", ["amr_08", "amr"]) == {} and roster.said("p0 到了", ["p0取貨"]) == {"p0取貨": "p0"} \
+                and roster.said("P0取貨 到了", ["p0取貨"]) == {"p0取貨": "P0取貨"}, "英文數字的前後不能再接英文數字；不分大小寫"
+            assert roster.said("第二站做完叫我", ["第 2 站", "做完", "第 1 站"]) == {"第 2 站": "第2站", "做完": "做完"} and roster.said("第十二站", ["第 1 站", "第 2 站"]) == {}
             assert checks._name_words("c1", "") == ["c1"] and checks._name_words("o-1", "「撿貨單一」") == ["撿貨單一"] and checks._name_words("7", "7") == [], \
                 "按鈕上的字：名字（沒有是 key）；只有數字的不算"
             carts = {"label": "推車", "desc": "每台推車", "get": "/api/carts", "stamp": "stamp", "rows": "carts", "key": {"path": "id"}, "state": ["state"],
-                     "fields": [{"path": "state", "label": "在做什麼"}, {"path": "power", "label": "電力"}]}
+                     "fields": [{"path": "state", "label": "在做什麼"}, {"path": "power", "label": "電力", "unit": "%"}]}
             orders = {"label": "訂單", "desc": "每張訂單", "get": "/api/orders", "stamp": "stamp", "rows": "orders", "key": {"path": "oid"}, "state": ["phase", "step"],
                       "fields": [{"path": "title", "label": "名稱"}, {"path": "phase", "label": "階段"}, {"path": "step", "label": "第幾步"}]}
             spec = {"title": "倉庫", "url": {"env": "X", "default": "http://wms", "how": "x"}, "views": {"carts": carts, "orders": orders},
@@ -4334,6 +4352,31 @@ def main():
             assert [o["need"] for o in left("撿貨單一 太久沒動 30 秒")[1]] == ["幾分鐘算太久"], "秒不算分鐘：照實問"
             assert [o["spec"]["below"] for o in left("c1 電力低於 30 或 20")[1]] == [30.0, 20.0], "兩個數字：兩個候選（交給 AI）"
             assert [o["spec"]["below"] for o in left("A-15 的 c1 電力低於 30", ["A-15"])[1]] == [30.0], "別的地方對到的字（追蹤的時機）裡的數字不算"
+            # 待辦 #197：中文數字；比大小要說到那一欄（名字或讀法檔寫的單位）、數字只拿沒寫單位或那一欄單位的；方向相反的不拿（全是相反的不列、也不問數字）；英文的時間單位
+            assert [o["text"] for o in left("c1 電力低於三十叫我")[1]] == ["c1 的電力低於 30"], "中文數字"
+            assert [o["text"] for o in left("c1 電力掉到百分之二十以下")[1]] == ["c1 的電力變了", "c1 的電力低於 20"], "百分之二十：20%"
+            assert [o["uses"] for o in left("c1 電力掉到百分之二十以下")[1]] == [None, 20.0] and [(o["spec"]["minutes"], o["uses"]) for o in left("撿貨單一 太久沒動 2 小時")[1]] == [(120.0, 2.0)], \
+                "候選記下用了句子裡的哪一個數字（照人說的值：2 小時填 120 分鐘、用的是 2；track.Service._unused 看有沒有都用上）"
+            assert [o["text"] for o in left("c1 低於 30% 叫我")[1]] == ["c1 的電力低於 30"], "只說了單位（讀法檔那一欄寫的 %）也算說到那一欄"
+            below = lambda said: [o["text"] for o in s2.asks(said)[0] if o["spec"] is None or o["spec"]["below"] is not None]       # noqa: E731
+            assert below("c1 速度低於 0.5 公尺叫我") == [] and below("c1 的溫度超過 60 度叫我") == [] and below("c1 電力超過 90 叫我") == [], \
+                ("沒說到那一欄、方向相反：不列低於，也不問數字", below("c1 速度低於 0.5 公尺叫我"), below("c1 電力超過 90 叫我"))
+            assert below("c1 電力超過 90 或低於 20") == ["c1 的電力低於 20"] and below("c1 電力低於 30 秒") == ["c1 的電力低於多少（還沒說數字）"], "單位不合的不拿"
+            assert [o["spec"]["minutes"] for o in left("撿貨單一 太久沒動超過 10min")[1]] == [10.0] and [o["spec"]["minutes"] for o in left("撿貨單一 太久沒動 2h")[1]] == [120.0] \
+                and [o["spec"]["minutes"] for o in left("撿貨單一 太久沒動三十分鐘")[1]] == [30.0], "英文的時間單位、中文數字"
+            assert not [o for o in s2.asks("撿貨單一 太久沒動不到 5 分鐘")[0] if o["spec"] is None or o["spec"]["kind"] == "still"], "太久沒動不拿「不到」的"
+            # 待辦 #197：名字的開頭一段（另一份訂單的名單：夜班 甲、夜班 乙、早班 WP_0815）——對到好幾個都列、不猜；整個名字對到的優先
+            night = [{"oid": "o-7", "title": "夜班 甲", "phase": "doing", "step": 1}, {"oid": "o-8", "title": "夜班 乙", "phase": "doing", "step": 2},
+                     {"oid": "o-9", "title": "早班 WP_0815", "phase": "doing", "step": 1}]
+            spec2 = dict(spec, views=dict(spec["views"], orders=dict(orders, get="/api/night")))
+            heads = checks.Checks(Service("wms", spec2), "http://wms", os.path.join(tmp, "checks_said_heads", "wms"), clock=lambda: now[0], on=lambda: True,
+                                  fetch=lambda view: ({"stamp": now[0], "orders": night}, None) if view["get"] == "/api/night" else fetch(view))
+            still = lambda said: [(o["which"], o["spec"]["minutes"]) for o in tracking.narrow(said, heads.asks(said)[0])[1]]      # noqa: E731
+            assert still("夜班 太久沒動超過 5 分鐘") == [("o-7", 5.0), ("o-8", 5.0)], still("夜班 太久沒動超過 5 分鐘")
+            assert still("夜班 甲 太久沒動超過 5 分鐘") == [("o-7", 5.0)] and still("早班 太久沒動超過 5 分鐘") == [("o-9", 5.0)]
+            got = heads.asks("早班 有變就說")
+            assert {o["which"] for o in got[0]} == {"o-9"} and track.Service._lost("早班 WP_0815 有變就說", [], got[2]) == [] \
+                and track.Service._lost("WP_08 有變就說", [], got[2]) == ["WP_08"], "名單上的名字對得到；只說了前面幾個字的不算"
             assert [(o["text"], o["spec"]["level"]) for o in left("c1 一出錯誤就叫我")[1]] == [("事件紀錄記了 c1 的錯誤（ERROR）", "ERROR")]
             assert {o["which"] for o in left("7 號車電力低於 30")[1]} == {""}, "只有數字的名字不算哪一個"
             assert s2.asks("倉庫的門打開時叫我")[0] == [], "句子沒說到任何一種東西：一個條件都不列（待辦 #195）"
@@ -4356,8 +4399,8 @@ def main():
             heard, notes = [], []
 
             def fake(pick=None, none=False, error=None):                        # 假的 AI：照劇本挑（hear.pick 的結果的樣子）
-                def call(said, lines):
-                    heard.append((said, lines))
+                def call(said, lines, unused):
+                    heard.append((said, lines, unused))
                     return {"pick": pick, "none": none, "reason": "（測試）為什麼", "model": "假的", "ms": 7, "error": error,
                             "system": "（測試）system", "user": f"人說的話：{said}", "raw": "{}"}
                 return call
@@ -4434,6 +4477,18 @@ def main():
             card = bg.ask("撿貨單一 太久沒動超過 5 分鐘叫我", fake(), notes.append)
             assert card["pick"]["text"] == "「撿貨單一」停在同一步超過 5 分鐘（階段、第幾步都沒變）" and bg.answer_ask(card["ask"], False)["text"] == "⏰ 好，不加這一項。"
             assert [sp["name"] for sp in mine.added] == ["c1 的電力低於 30", "c2 的電力低於 20", "c2 記了錯誤"] and job(card["ask"])["pressed"][-1]["answer"] == "不對"
+            # 待辦 #197：中文數字程式照樣對到；句子裡的數字沒用上的不自己挑（「超過 90」只剩「電力變了」：交給 AI）
+            calls = len(heard)
+            card = bg.ask("c2 電力低於四十叫我", fake(), notes.append)
+            assert card["by"] == "程式" and card["pick"]["text"] == "c2 的電力低於 40" and len(heard) == calls, card
+            card = bg.ask("c1 電力超過 90 叫我", fake(none=True), notes.append)
+            assert card["by"] == "AI" and heard[-1][1] == ["條件：c1 的電力變了"] and "pick" not in card and card["menu"] == menu, (card, heard[-1])
+            # 交給 AI 時，句子裡的數字清單上都沒用上的照實附上（第一百零四次：只交清單，兩個模型都把「超過 90」挑成「變了」）；沒有就是空的（送出去的字跟以前一樣）
+            assert heard[-1][2] == [90.0], heard[-1]
+            bg.ask("c1 電力低於 30 或 20 叫我", fake(none=True), notes.append)
+            assert heard[-1][1] == ["條件：c1 的電力低於 30", "條件：c1 的電力低於 20"] and heard[-1][2] == [], heard[-1]
+            bg.ask("c1 電力太低的時候叫我", fake(none=True), notes.append)
+            assert heard[-1][2] == [], heard[-1]
             # 在追的時機與條件一起列（假的第二個系統的卡：揀貨、裝箱）：程式先對兩邊一起；給 AI 的條件寫「條件：」；整個走完照舊；盯不了時列在追的時機與可以盯的
             flow = flowcards.parse(wms_world.REMIND_CARD, "f.md")[0][0]
             trows = [rec(1, 0, "Y_IN", "info", order="ord-0001", sku="第一單", bins="A-1、D-1"), rec(2, 2, "Y_PICK", "info", order="ord-0001", sku="s1", bin="A-1", cart="c3")]
@@ -4448,6 +4503,8 @@ def main():
             assert card["by"] == "程式" and card["pick"]["text"] == d1 + "裝箱" and not any(o["id"].startswith("check:") for o in card["others"]), card
             card = both.ask("c1 電力低於 30 叫我", fake(), notes.append)
             assert card["by"] == "程式" and card["pick"]["text"] == "c1 的電力低於 30", card
+            card = both.ask("第二架位裝箱叫我", fake(), notes.append)
+            assert card["by"] == "程式" and card["pick"]["text"] == d1 + "裝箱", ("第二架位對得到「第 2 架位」（待辦 #197）", card)
             card = both.ask("訂單的貨放好了叫我", fake(pick=0), notes.append)
             lines = heard[-1][1]
             assert notes[-1].endswith("個時機與條件裡挑一個…") and lines[0].startswith("「第一單」第 1 架位") and any(x.startswith("條件：") for x in lines) \
@@ -4658,8 +4715,8 @@ def main():
             heard, notes = [], []
 
             def fake(pick=None, none=False, error=None):                        # 假的 AI：照劇本挑（hear.pick 的結果的樣子）
-                def call(said, lines):
-                    heard.append((said, lines))
+                def call(said, lines, unused):
+                    heard.append((said, lines, unused))
                     return {"pick": pick, "none": none, "reason": "（測試）為什麼", "model": "假的", "ms": 7, "error": error,
                             "system": "（測試）system", "user": f"人說的話：{said}", "raw": "{}"}
                 return call
@@ -4689,6 +4746,11 @@ def main():
             assert left("到月台跟我說") == (["月台"], ["2:揀貨", "2:裝箱"]), "剩好幾個"
             assert left("A 排貨架的月台") == (["A 排貨架", "月台"], []), "對到的字互相衝突：一個都不剩"
             assert left("車去充電的時候") == ([], []), "一個字都沒對到：一個都不剩"
+            assert left("第二架位要裝箱的時候") == (["裝箱", "第 2 架位"], ["2:裝箱"]) and left("D-1 揀貨") == (["揀貨", "D-1 號點"], ["2:揀貨"]), \
+                ("第二對得到「第 2」；點的名字的開頭一段（待辦 #197）", left("第二架位要裝箱的時候"), left("D-1 揀貨"))
+            two = [{"words": ["夜班 甲", "到站"]}, {"words": ["夜班 乙", "到站"]}, {"words": ["早班", "到站"]}]
+            assert tracking.narrow("夜班 到站叫我", two) == (["夜班 甲", "到站", "夜班 乙"], two[:2]) and tracking.narrow("夜班 甲 到站", two) == (["夜班 甲", "到站"], two[:1]), \
+                "名字的開頭一段對到兩個：兩個都留（哪一個都算），不猜；整個名字對到的優先"
             near = [{"words": ["2 號點"]}, {"words": ["12 號點"]}, {"words": ["車 1"]}]
             assert tracking.narrow("12號點到了", near) == (["12 號點"], [near[1]]) and tracking.narrow("提醒 2 號點", near) == (["2 號點"], [near[0]]) \
                 and tracking.narrow("車12 到了", near) == ([], []), "數字開頭、結尾的字：前後不能接數字"
@@ -4725,18 +4787,27 @@ def main():
             assert kw["messages"][0]["content"] == got["system"] and kw["messages"][1]["content"] == got["user"] \
                 and got["user"].endswith(f"人說的話：月台放好叫我\n\n程式列出來的：\n1. {lines[0]}\n2. {lines[1]}"), got["user"]
             assert hear.pick(chat({"reason": "不是", "pick": "沒有"}), "m", "x", lines)["none"]
+            # 句子裡的數字清單上都沒用上的：清單後面照實附一行（程式對過的；待辦 #197）——沒有就不附（上面那一則結尾就是清單）
+            got = hear.pick(chat({"reason": "不是", "pick": "沒有"}), "m", "x 超過 90 或 0.5", lines, [90.0, 0.5])
+            assert got["none"] and calls[-1]["messages"][1]["content"] == got["user"] \
+                and got["user"].endswith(f"2. {lines[1]}\n\n程式對過：人說的數字 90、0.5，上面列的每一行都沒有用到。"), got["user"]
             for answer in ({"reason": "x", "pick": "9"}, "不是 JSON", RuntimeError("連不到")):
                 got = hear.pick(chat(answer), "m", "x", lines)
                 assert got["pick"] is None and not got["none"] and got["error"], (answer, got)
             assert re.fullmatch("[0-9a-f]{12}", hear.version()) and hear.version() == hear.version()
             # 說了名字、在追的裡沒有（英文加數字的才算名字）：不挑、不叫 AI，照實說在追的有哪些（以前「S9 第一站做完提醒我」回在追的那一包已經到了；第一百零一次）；
-            # 點的名字（按鈕上的字）、名單上的編號從頭對得到的都算有
+            # 點的名字（按鈕上的字）與它的開頭一段算有；名單上的編號只說了前面幾個字的不算（o-1 不是 o-12；待辦 #197：跟定期檢查、追蹤同一條）
             lost = svc.ask("X9 第 1 架位揀貨叫我", fake(0), notes.append)
             assert heard == [] and notes == [] and lost["lost"] == ["X9"] and "pick" not in lost and "already" not in lost \
                 and lost["none"] == "名單上沒有「X9」（現在有——在追的：「第一單」）：照名單上的名字再說一次；還沒追的要先追蹤（/track <名字>）", lost
             assert [track.Service._lost(x, occ, {}) for x in ("A-1 號點揀貨叫我", "第一單 揀貨", "x9 跟 A-1")] == [[], [], ["x9"]] \
-                and track.Service._lost("o-1 有變就說", [], {"訂單": [("o-12", "「撿貨單一」", ["撿貨單一"])]}) == [] \
+                and track.Service._lost("o-1 有變就說", [], {"訂單": [("o-12", "「撿貨單一」", ["撿貨單一"])]}) == ["o-1"] \
                 and track.Service._lost("b-1 有變就說", [], {"訂單": [("o-1", "「撿貨單一」", ["撿貨單一"])]}) == ["b-1"]
+            # 句子裡的數字每一個候選都沒用上的（待辦 #197）：對到的字裡的、「第」幾的不算；時機一個都不用；條件用的記在 uses
+            unused = track.Service._unused
+            assert unused("c1 電力超過 90 叫我", ["c1", "電力"], [{"uses": None}]) == [90.0] and unused("A-1 號點揀貨叫我", ["A-1 號點", "揀貨"], occ) == [] \
+                and unused("第 2 架位揀貨", ["揀貨"], occ) == [] and unused("c1 電力低於 30 或 20", ["c1", "電力"], [{"uses": 30.0}, {"uses": 20.0}]) == [] \
+                and unused("c1 電力低於 30 或 20", ["c1", "電力"], [{"uses": 30.0}]) == [20.0] and unused("x 等 5 分鐘", [], occ) == [5.0], "沒用上的數字"
             # 說的是整個走完：照實說本來就會通知——不叫 AI、不設、沒有要按的；一樣存一筆
             card0 = svc.ask("整張單出完叫我", fake(0), notes.append)
             assert card0 == {"said": "整張單出完叫我", "by": "程式", "found": ["整張單"], "none": ends, "whole": True, "others": [], "more": 0, "ask": card0["ask"]} \
@@ -4768,7 +4839,7 @@ def main():
                 and svc.unremind(tid, "1:裝箱") and len(job(jid1)["pressed"]) == 1, "編號不對：照第一段（沒有原話）"
             # 剩好幾個才叫 AI（只給剩下的、一定寫名字、在等的照寫）；右欄寫一行；AI 挑的照它的編號；存 AI 的那一次
             card2 = svc.ask("到月台跟我說，我要去排下一包", fake(1), notes.append)
-            assert heard == [("到月台跟我說，我要去排下一包", [f"「第一單」{d1}揀貨（已經在等了）", f"「第一單」{d1}裝箱"])], heard
+            assert heard == [("到月台跟我說，我要去排下一包", [f"「第一單」{d1}揀貨（已經在等了）", f"「第一單」{d1}裝箱"], [])], heard
             assert notes == ["⏰ 程式對不出是哪一個（對到的字：月台），請 AI 從 2 個時機裡挑一個…"], notes
             assert {k: v for k, v in card2.items() if k != "ask"} == {
                 "said": "到月台跟我說，我要去排下一包", "by": "AI", "found": ["月台"], "reason": "（測試）為什麼",

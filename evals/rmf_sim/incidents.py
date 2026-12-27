@@ -577,7 +577,7 @@ def said_specs(live: list[dict], events: list[dict] | None, sentences: tuple = S
                           events=event_source(events, now))
         bg = track.Service([], str(Path(tmp) / 'jobs'), checks=[c])
         for said in sentences:
-            card = bg.ask(said, lambda text, lines: dict(refuse), lambda text: None)
+            card = bg.ask(said, lambda text, lines, unused: dict(refuse), lambda text: None)
             pick = card.get('pick') or {}
             if card.get('by') != '程式' or not str(pick.get('id', '')).startswith(track.CHECK_ID):
                 problems.append(f'「{said}」程式沒有對到一個條件（{card.get("need") or card.get("none") or pick.get("text")}）')

@@ -155,7 +155,7 @@ def dead_heard(_s: dict, said: str, _service: web_track.Service):
     """--no-model：真的 hear.pick，模型連不到（跟 OLLAMA 沒開一樣丟錯）。"""
     def chat(**_kw):
         raise ConnectionError('連不到模型（評測：--no-model）')
-    return lambda text, lines: hear.pick(chat, '（沒有模型）', text, lines)
+    return lambda text, lines, unused: hear.pick(chat, '（沒有模型）', text, lines, unused)
 
 
 def no_model_problems(data: dict, got: list[dict]) -> list[str]:

@@ -201,3 +201,105 @@ def have(listed, thing):
     """名單上現在有哪些（對不到時照實說的那一段；每一種最多 ROSTER_SHOW 個）：「車 A、B；最近的<工作>「…」…」。"""
     return "；".join(x for x in (f"車 {shown(listed['cars'])}" if listed["cars"] else "",
                                 f"最近的{thing}{shown([_one(c) for c in listed['things']])}" if listed["things"] else "") if x)
+
+
+# ---- 人說的字（待辦 #197：用說的設提醒與定期檢查、對不到名字的檢查、第一關認名字都用這一段——名字跟數字一起分，一條規則一個地方） ----
+TIME = {"分鐘": "分", "分": "分", "min": "分", "mins": "分", "小時": "小時", "鐘頭": "小時", "h": "小時", "hr": "小時", "hrs": "小時",
+        "秒": "秒", "sec": "秒", "secs": "秒", "s": "秒"}                     # 時間的單位 → 分、小時、秒（語言本來就這樣寫，跟領域無關；欄位的單位寫在讀法檔）
+LOW, HIGH = "低", "高"                                                          # 比大小的方向
+COMPARE = {"低於": LOW, "少於": LOW, "小於": LOW, "不到": LOW, "超過": HIGH, "高於": HIGH, "大於": HIGH, "多於": HIGH}   # 寫在數字前面的（低於三十）
+COMPARE_AFTER = {"以下": LOW, "以上": HIGH}                                      # 寫在數字後面的（二十以下）
+_CN = "[零〇一二兩三四五六七八九十百千萬]+"
+_CN_DIGIT = {"零": 0, "〇": 0, "一": 1, "二": 2, "兩": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_CN_TEN = {"十": 10, "百": 100, "千": 1000}
+_ASCII_NAME = "A-Za-z0-9_./\\-"                                                 # 英文名字的字（跟 lookup.names 認名字的同一種：英文、數字、_ . / -）
+
+
+def _cn(text):
+    """中文數字 → 整數（十二、二十、一百零五、兩千三百、一萬二；沒有十百千萬的照位數念：二〇二六）。"""
+    if not re.search("[十百千萬]", text):
+        return int("".join(str(_CN_DIGIT[ch]) for ch in text))
+    total, part, digit = 0, 0, 0
+    for ch in text:
+        if ch in _CN_DIGIT:
+            digit = _CN_DIGIT[ch]
+        elif ch == "萬":
+            total, part, digit = (total + part + digit) * 10000, 0, 0
+        else:
+            part, digit = part + (digit or 1) * _CN_TEN[ch], 0
+    return total + part + digit
+
+
+def ordinals(text):
+    """「第」後面的中文數字換成阿拉伯數字（第二站 → 第2站）：對名字、按鈕上的字時只換這一種（名字裡的中文數字不動：三號倉）；只拿來對字，原話不改。"""
+    return re.sub(rf"(第\s*)({_CN})", lambda m: m.group(1) + str(_cn(m.group(2))), text or "")
+
+
+def numerals(text, units=()):
+    """取數字之前把中文數字換成阿拉伯數字——只在三種地方：「第」後面（ordinals）、單位前面（三十分鐘；百分之二十 → 20%）、比大小的字旁邊（低於三十、二十以下）；
+    只拿來取數字，原話不改。units：讀法檔寫的欄位的單位（例：%）；時間的單位都算，但單獨一個「分」接在中文數字後面不算（十分＝很、三分之一）。"""
+    after = sorted({u for u in TIME if u != "分"} | set(units) | {"%"} | set(COMPARE_AFTER), key=len, reverse=True)
+    text = re.sub(rf"百分之\s*({_CN}|[0-9]+(?:\.[0-9]+)?)", lambda m: (m.group(1) if m.group(1)[0].isdigit() else str(_cn(m.group(1)))) + "%",
+                  ordinals(text).replace("％", "%"))
+    text = re.sub(rf"((?:{'|'.join(map(re.escape, COMPARE))})\s*)({_CN})", lambda m: m.group(1) + str(_cn(m.group(2))), text)
+    return re.sub(rf"({_CN})(?=\s*(?:{'|'.join(map(re.escape, after))}))", lambda m: str(_cn(m.group(1))), text)
+
+
+def _unit_pattern(units):
+    """單位的寫法（長的先）：英文的單位後面不能再接英文字母（10hz 不是 10 小時）。"""
+    return "|".join(re.escape(u) + ("(?![A-Za-z])" if u.isascii() else "") for u in sorted(set(TIME) | set(units), key=len, reverse=True))
+
+
+def numbers(text, units=(), drop=()):
+    """句子裡人說的數字（程式取、不叫 AI）→ [(值, 單位, 方向)]：先拿掉已經對到的字（drop：名字、第幾站…對到的那一段）、空白不算，中文數字照 numerals 換；
+    「第」開頭的是第幾、不算；接在英文字母、底線後面的是名字的一部分、不算（名單上沒有的名字，例：amr_07、p0）。
+    單位：緊接著的時間的單位（TIME，寫成分、小時、秒）或 units 的一個（讀法檔那一欄寫的，例：%），其他的（公尺、度）當成沒有單位。
+    方向：緊接在前面的比大小的字（COMPARE：低於三十）或緊接在單位後面的（COMPARE_AFTER：二十以下）——LOW、HIGH，沒有是空的。"""
+    flat = re.sub(r"\s+", "", text or "")
+    for w in sorted({re.sub(r"\s+", "", x) for x in drop if x}, key=len, reverse=True):
+        flat = flat.replace(w, "｜")
+    flat = numerals(flat, units)
+    out = []
+    for m in re.finditer(rf"(第)?(?<![0-9.A-Za-z_])([0-9]+(?:\.[0-9]+)?)({_unit_pattern(units)})?", flat):
+        if m.group(1):
+            continue
+        before = next((d for w, d in COMPARE.items() if flat[:m.start(2)].endswith(w)), "")
+        after = next((d for w, d in COMPARE_AFTER.items() if flat[m.end():].startswith(w)), "")
+        out.append((float(m.group(2)), TIME.get(m.group(3) or "", m.group(3) or ""), before or after))
+    return out
+
+
+def quantity(token):
+    """一個英文加數字的詞是不是「數字接著時間的單位」（10min、5s、1.5hr）：那是多久，不是名字（lookup.names 不收）。"""
+    return re.fullmatch(rf"[0-9]+(?:\.[0-9]+)?(?:{'|'.join(map(re.escape, sorted((u for u in TIME if u.isascii()), key=len, reverse=True)))})", token, re.I) is not None
+
+
+def _segments(word):
+    """一個名字切成一段一段：英文名字的字連在一起的是一段、其他的字（中文…）連在一起的是一段，空白與其他符號隔開（夜班 WP_0815：三站 → 夜班、WP_0815、三站；
+    p0取貨 → p0、取貨；K-9 號點 → K-9、號點；amr_07 是一段）。"""
+    return re.findall(rf"[{_ASCII_NAME}]+|[^\s{_ASCII_NAME}\W]+", word or "")
+
+
+def head(word):
+    """名字的開頭一段（只說了它也算說了這個名字；待辦 #197）：切成兩段以上才有；至少兩個字、不能只有數字（太容易撞到別的數字）；沒有是空的。"""
+    seg = _segments(word)
+    return seg[0] if len(seg) > 1 and len(seg[0]) > 1 and not re.fullmatch(r"[0-9.]+", seg[0]) else ""
+
+
+def said(text, words):
+    """這一句說到了 words 的哪幾個（名單上的名字、按鈕上的字）→ {字: 句子裡說到的那一段}（照 words 的順序）：
+    整個字在句子裡（_loose：字和字之間有空白也算、英文數字開頭結尾的前後不能再接英文數字，不分大小寫；長的先，被對到的包住的不再算），
+    或沒有被整個對到的地方說了它的開頭一段（head；整個名字對到的優先）。同一段對到好幾個字（例：「夜班」對到兩包的名字）都列——哪一個由人或 AI 挑，程式不猜。
+    「第」後面的中文數字兩邊都先換（ordinals：第二站對得到「第 2 站」）。"""
+    text, words = ordinals(text), [w for w in dict.fromkeys(words) if w and w.strip()]
+    hits = {}
+    for w in sorted(words, key=lambda w: -len(_flat(w))):
+        m = re.search(_loose(ordinals(w)), text, re.I)
+        if m:
+            hits[w] = m.group(0)
+            text = text[:m.start()] + "\n" * (m.end() - m.start()) + text[m.end():]
+    for w in words:
+        m = None if w in hits or not head(w) else re.search(_loose(ordinals(head(w))), text, re.I)
+        if m:
+            hits[w] = m.group(0)
+    return {w: hits[w] for w in words if w in hits}

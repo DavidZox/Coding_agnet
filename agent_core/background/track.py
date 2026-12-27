@@ -195,8 +195,8 @@ class Service:
     def ask(self, said, heard, note):
         """remind 的參數（人的原話，〈st4r2〉；框架討論紀錄第一百次起一個入口、兩個引擎）→ 給人看的那一張。候選從兩邊一起列：追蹤的時機（在追的每一包，occasions）與
         定期檢查可以盯的條件（每一個領域的 Checks.asks：只列句子說到的那幾種東西（待辦 #195），哪一個、數字由程式從句子取）。說的是整個走完（tracking.whole，例：「整包做完叫我」）：照實說本來就會通知，不設（card 的 whole）。
-        其他的程式先對（tracking.narrow：只認按鈕上的字），剩一個就是它；剩好幾個或一個都不剩才叫 heard(said, [每一個候選那一行]) → hear.pick 的結果（連不到、回的不能用是 error，
-        當成沒有），叫之前 note(字) 在右欄寫一行；兩邊都沒有可以列的（沒有在追的、句子也沒說到東西）不叫 AI，程式直接說盯不了（接上了定期檢查才有這種，第一百零一次）。
+        其他的程式先對（tracking.narrow：只認按鈕上的字），剩一個、句子裡讀到的數字也都用上了（_unused）就是它；其他的才叫 heard(said, [每一個候選那一行], [句子裡的數字這些候選都沒用上的]（_unused；
+        hear.pick 照實附在清單後面）) → hear.pick 的結果（連不到、回的不能用是 error，當成沒有），叫之前 note(字) 在右欄寫一行；兩邊都沒有可以列的（沒有在追的、句子也沒說到東西）不叫 AI，程式直接說盯不了（接上了定期檢查才有這種，第一百零一次）。
         句子裡像名字的字在追的、名單上都對不到（_lost）：不挑、不叫 AI，照實說名單上沒有、現在有哪些；名單讀不到的說讀不到、原因（card 的 lost；以前對不到就當成沒說是哪一個——
         「amr_07 電量低於 30」名單上沒有 amr_07 就變成全部的車、「WP_0815 第一站做完」說成在追的另一包，第一百零一次）。挑到的時機已經到了：直接說到了幾點（Board.remind，不用按）。挑到的條件：先核對一次（Checks.add 的 dry：程式寫的那一句；
         已經有一樣的照實說）；沒說哪一個的（全部），名單上的每一個另外列成按鈕；要數字的那一種句子裡沒有數字：照實問（need），沒有「對」。
@@ -235,11 +235,11 @@ class Service:
             card = {"said": said, "by": "程式", "found": [ends[1]], "none": tracking.always(self.groups[ends[0]].board.flow, names), "whole": True, "others": [], "more": 0}
             return self._keep(card, options, [ends[1]], [], None)
         found, left = tracking.narrow(said, options)
-        pool, got, chosen = left or options, None, left[0] if len(left) == 1 else None
+        pool, got, chosen = left or options, None, left[0] if len(left) == 1 and not self._unused(said, found, left) else None
         if chosen is None and pool:                                  # 兩邊都沒有可以列的：不叫 AI（下面照實說盯不了）
             what = "時機" if not conds else "條件" if not times else "時機與條件"
             note(f"⏰ 程式對不出是哪一個（對到的字：{'、'.join(found) or '沒有'}），請 AI 從 {len(pool)} 個{what}裡挑一個…")
-            got = heard(said, [_line(o) for o in pool])
+            got = heard(said, [_line(o) for o in pool], self._unused(said, found, pool))
             chosen = None if got["pick"] is None else pool[got["pick"]]
         card = {"said": said, "by": "程式" if got is None else "AI", "found": found}
         if got:
@@ -288,11 +288,19 @@ class Service:
         return self._keep(card, options, found, left, got, chosen)
 
     @staticmethod
+    def _unused(said, found, opts):
+        """句子裡讀到的數字（roster.numbers；對到的字裡的不算）opts 每一個都沒用上的值（待辦 #197）：條件用了哪一個記在候選的 uses（低於多少、幾分鐘填的那一個），時機一個都不用。
+        程式對到剩一個、還有沒用上的，不替人挑（「amr_07 的 <欄位> 超過 90」只剩「amr_07 的 <欄位> 變了」：90 沒用到，不當成同一件）；交給 AI 時照實附上（hear.pick 的 unused）——
+        以前只交清單，兩個模型都把「超過 90」挑成「變了」（第一百零四次）。"""
+        return [v for v, _, _ in roster.numbers(said, drop=roster.said(said, found).values()) if all(o.get("uses") != v for o in opts)]
+
+    @staticmethod
     def _lost(said, times, lists):
         """句子裡像名字的字（lookup.names：英文加數字，跟第一關認名字同一條）在追的時機（包的名字、編號、按鈕上的字）與定期檢查的名單（每一種東西的編號、名字）都對不到的
-        ——從頭或分隔符號後面對得到就算（roster._part：只說「S2」對得到「S2 模擬：三站」）。"""
+        ——對得到跟定期檢查、追蹤對名字同一條（roster.said：整個名字，或名字的開頭一段——只說「S2」對得到「S2 模擬：三站」；只說了前面幾個字的編號不算：o-1 不是 o-12；待辦 #197）。"""
         known = [w for o in times for w in (o["name"], o["id"], *o["words"])] + [w for m in lists.values() for key, _, words in m for w in (key, *words)]
-        return [w for w in lookup.names(said) if not any(roster._part(w, k) for k in known)]
+        hit = ["".join(p.split()).casefold() for p in roster.said(said, known).values()]
+        return [w for w in lookup.names(said) if not any(w.casefold() in p for p in hit)]
 
     def _lost_text(self, lost, times, lists, bad):
         """對不到的名字給人看的那一句：名單讀不到的照實說讀不到、原因（不知道是不是說錯）；讀得到的說名單上沒有、現在有哪些。"""
@@ -483,10 +491,10 @@ def service():
     return _service["it"]
 
 
-def _heard(said, lines):
-    """叫 AI 從程式列的時機挑一個（agent_core/background/hear.py；〈st4r2〉）：用 agent 現在的模型（網頁選的那一個）。"""
+def _heard(said, lines, unused):
+    """叫 AI 從程式列的時機挑一個（agent_core/background/hear.py；〈st4r2〉）：用 agent 現在的模型（網頁選的那一個）；unused 是句子裡的數字清單上都沒用上的（Service._unused）。"""
     agent = _service["agent"]
-    return hear.pick(lambda **kw: agent._timed_chat("hear", **kw), agent.model, said, lines)
+    return hear.pick(lambda **kw: agent._timed_chat("hear", **kw), agent.model, said, lines, unused)
 
 
 def register(agent):

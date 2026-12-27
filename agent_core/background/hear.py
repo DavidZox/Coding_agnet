@@ -18,15 +18,18 @@ def _p(key, /, **fields):
 
 
 def version():
-    """給模型的字的版本（system 與 user 範本的雜湊）：每一筆都記著（規劃書第 0 節第 7 條），改了提示看得出來是哪一版挑的。"""
-    return hashlib.sha1((_p("system") + "\n" + _p("user")).encode("utf-8")).hexdigest()[:12]
+    """給模型的字的版本（system、user 與 unused 範本的雜湊）：每一筆都記著（規劃書第 0 節第 7 條），改了提示看得出來是哪一版挑的。"""
+    return hashlib.sha1((_p("system") + "\n" + _p("user") + "\n" + _p("unused")).encode("utf-8")).hexdigest()[:12]
 
 
-def pick(chat, model, said, lines):
-    """chat(**kwargs) → 模型的回應（照 ollama.chat 的參數）；said 是人的那一句；lines 是程式寫的每一個時機（照順序編號 1、2…）
+def pick(chat, model, said, lines, unused=()):
+    """chat(**kwargs) → 模型的回應（照 ollama.chat 的參數）；said 是人的那一句；lines 是程式寫的每一個時機（照順序編號 1、2…）；
+    unused 是句子裡的數字 lines 每一行都沒用上的（track.Service._unused；待辦 #197）：有才在清單後面照實附一行（程式對過的，不替 AI 判），沒有的送出去的字跟以前一樣
     → {pick: 第幾個（0 起；沒有、挑不出來是 None）, none: AI 說都不是, reason, model, ms, error, system, user, raw}。"""
     system = _p("system")
     user = _p("user", said=said, options="\n".join(f"{n}. {x}" for n, x in enumerate(lines, 1)))
+    if unused:
+        user += "\n\n" + _p("unused", numbers="、".join(f"{v:g}" for v in unused))
     ids = [str(n) for n in range(1, len(lines) + 1)]
     t0, raw, err, got = time.time(), "", None, {}
     try:
