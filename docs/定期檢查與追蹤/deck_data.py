@@ -16,6 +16,8 @@
 - #197（人說的對到選項，第一百零三次寫了草案）：watch_ask 的那個世界照現在的程式問 WORDS 那幾句，不叫 AI，記下程式自己挑了什麼、交給 AI 的有幾個、對的錯的在不在裡面。
   第一百零四次做好：真的模型第一次量的（FIRST104，交給 AI 時還沒附上沒用上的數字）跟最新一次比——兩次都交給 AI 的送出去的字一樣幾句（sent_same），#28 兩次 AI 看到的、程式附上的、AI 寫的理由；錨點的守住的與在練的、背景那 6 個情境（ANCHOR_TAG4、BG_TAG4）。
 - 名字對不到（第一百零一次修的）：watch_ask 的那個世界照現在的程式問 LOST 那三句（第三句網頁換成這台沒有服務的位址），記下程式寫的卡片。
+- 規則在哪裡（第一百零五次，使用者「目前都是改檢索部分的程式去解決這些問題的嗎？…我想清楚知道有哪些，在哪裡做的」）：每一條規則指的程式位置照 WHERE；
+  最近四輪改在哪幾個模組、各幾行照 git 讀這個專案自己的 commit（ROUNDS、rounds）。#205 的草案（寫之前照現在的程式跑）：WORDS205 那幾句照 walk 問（不叫 AI）。
 
 用法（專案的 Python；做法見同一個資料夾的 README.md）：
     ~/aiagent_venv_env/.venv/bin/python -B docs/定期檢查與追蹤/deck_data.py <輸出的 JSON> [錄好的一段的資料夾] [page_live 的那一次的資料夾]
@@ -74,6 +76,17 @@ WHERE = {                                          # 鍵 → (檔案, 那一行�
     "gate_lost": ("agent_core/main_session/gate.py", '"lost": [w for w in names(f"{said} {goal}")', None),
     "s_add": (B + "track.py", "def _add(self, tid, key, ask, job):", "class Service"),
     "guard": ("agent_core/execution/guard.py", "def guard_check(self, parsed):", "class GuardMixin"),
+    "gate_look": ("agent_core/retrieval/lookup.py", "def _gate_look(self, job, current, said):", None),       # 規則在哪裡（第一百零五次）
+    "quantity": ("agent_core/retrieval/roster.py", "def quantity(token):", None),
+    "walker": ("agent_core/retrieval/walker.py", "class Walker:", None),
+    "whole": (B + "tracking.py", "def whole(text, flow, options):", None),
+    "always": (B + "tracking.py", "def always(flow, names):", None),
+    "moved": (B + "tracking.py", "def _moved(self, t):", "class Board"),
+    "reminded": (B + "tracking.py", "def _reminded(self, w, now, memory):", "class Tracker"),
+    "menu_": (B + "track.py", "def _menu(self, tracked):", "class Service"),
+    "unpressed": (B + "track.py", "def unpressed(self):", "class Service"),
+    "items_from": (B + "checks.py", "def items_from(spec):", None),
+    "kinds_from": (B + "checks.py", "def kinds_from(spec):", None),
 }
 GONE = ["agent_core/background/watch.py", "agent_core/background/pushed_ai.py", "agent_core/background/pushed.py",
         "agent_core/retrieval/pushtable.py", "web_app/pushed.py", "prompts/harness/pushed.md", "evals/rmf_sim/incident_ai.py"]
@@ -393,14 +406,26 @@ WORDS = (("名字的開頭一段", "評測 卡住 15 分鐘沒動靜的話通知
          ("單位與方向", "評測 offline：兩站 停在同一步超過 10min 就叫我", "超過 10 分鐘", "", ""))
 
 
-def words_walk():
-    """#197（人說的對到選項；第一百零三次寫了草案）：watch_ask 的那個世界照現在的程式問 WORDS 的每一句——不叫 AI（要叫的地方記下列了幾個、停在那裡）→
-    程式自己挑了什麼、說了什麼、交給 AI 的有幾個（附上了哪些沒用上的數字），對的、錯的那一個在不在列的裡面。#197 做好之後重產，這一張就是「之後」。"""
+# #205（某一台變成某個狀態就叫我）草案那一張走的句子（第一百零五次寫草案之前照現在的程式跑；格式同 WORDS，對的那一個照草案寫的候選的字）
+WORDS205 = (("說到值的說法", "tb1 離線就叫我", "在線變成「離線」", "", "程式"),
+            ("說到值的說法", "tb2 停滯的時候跟我說", "在做什麼變成「停滯」", "", "程式"),
+            ("說到值的說法", "任何一台車暫停派遣中就叫我", "變成「暫停派遣中」", "", "程式"),
+            ("說到開頭一段", "tb2 判失效的時候叫我", "變成「判失效、等現場復位」", "", "程式"),
+            ("說到值的說法", "tb1 閒著的時候跟我說", "在做什麼變成「閒著」", "", "程式"),
+            ("說法不一樣", "有車被暫停派遣就叫我", "變成「暫停派遣中」", "", ""),
+            ("說法不一樣", "tb1 重新上線的時候通知我", "在線變成「在線」", "", ""),
+            ("數字沒用上", "tb1 離線超過 5 分鐘就叫我", "", "在線變成「離線」", ""),
+            ("沒有這一種", "tb1 爆胎就叫我", "", "現況", ""))
+
+
+def walk(words):
+    """watch_ask 的那個世界照現在的程式問 words（WORDS、WORDS205）的每一句——不叫 AI（要叫的地方記下列了幾個、停在那裡）→
+    程式自己挑了什麼、說了什麼、交給 AI 的有幾個（附上了哪些沒用上的數字），對的、錯的那一個在不在列的裡面。#197 做好之後重產，第 27 張就是「之後」；#205 做好之後 WORDS205 也是。"""
     data = json.loads(watch_ask.DATA.read_text(encoding="utf-8"))
     out = []
     with tempfile.TemporaryDirectory() as tmp:
         svc = watch_ask.world(watch_ask.segment(data["segment"], None), Path(tmp), Path(tmp) / "jobs", data)
-        for kind, said, good, bad, by in WORDS:
+        for kind, said, good, bad, by in words:
             seen, extra = [], []
 
             def look(text, lines, unused):                      # 真的 hear.pick、模型連不到（watch_ask --no-model 那一個）：記下列了哪幾個、附上了哪些沒用上的數字
@@ -526,6 +551,32 @@ def gone():
     return out
 
 
+ROUNDS = (("第一百次", "3f9a0a0", "#194 一個入口"), ("第一百零一次", "09aa70e", "#195、#196 只列說到的、名字對不到照實說"),
+          ("第一百零二次之二", "a922d1a", "#201～#203 整句交給 remind 的不猜"), ("第一百零四次", "dade1ef", "#197、#28 名字與數字"))   # 規則在哪裡（第一百零五次）：最近四輪有改程式的 commit
+CONTENT = "內容（人改）"
+
+
+def rounds():
+    """最近四輪（ROUNDS）的程式與內容改在哪幾個模組、各改了幾行（git 讀這個專案自己的 commit，只讀）：agent_core/<資料夾> 照它的 __init__.py 第一句的名字（檢索、背景監看…），
+    skills_system 與 prompts 是內容（人改），web_app 算介面；評測與文件不算。"""
+    names = {p.name: (p / "__init__.py").read_text(encoding="utf-8").split("（")[0].strip('"\n ')
+             for p in (PROJECT / "agent_core").iterdir() if (p / "__init__.py").exists()}
+    out = []
+    for label, sha, what in ROUNDS:
+        rows = subprocess.run(["git", "-c", "core.quotepath=off", "-C", str(PROJECT), "--no-optional-locks", "show", "--numstat", "--format=", sha],
+                              capture_output=True, text=True, check=True).stdout
+        parts = {}
+        for ln in rows.splitlines():
+            add, rm, path = ln.split("\t", 2)
+            top = path.split("/")
+            key = (names.get(top[1], top[1]) if top[0] == "agent_core" else CONTENT if top[0] in ("skills_system", "prompts")
+                   else names["interface"] if top[0] == "web_app" else None)
+            if key and add != "-":
+                parts[key] = parts.get(key, 0) + int(add) + int(rm)
+        out.append({"label": label, "sha": sha, "what": what, "parts": parts})
+    return out
+
+
 def main():
     out = Path(sys.argv[1])
     folder = Path(sys.argv[2]) if len(sys.argv) > 2 else max(p for p in (sim.ROOT / "incidents").glob(f"*_{CASE}") if (p / "api" / "live.jsonl").exists())
@@ -540,7 +591,8 @@ def main():
             "sent104": {m: sent_same(RESULTS / d, latest(f"watch_ask_*_gemma4_{m}")) for m, d in FIRST104.items()},
             "more": {"26b": more_results("gemma4:26b"), "e4b": more_results("gemma4:e4b")},
             "remind": {m: {"before": remind_results(RESULTS / d), "after": remind_results(latest(f"remind_ask_*_gemma4_{m}"))} for m, d in REMIND_BEFORE.items()},
-            "said": said_walk(folder), "lost": lost_walk(), "anchors": anchors_q4(), "r104": round104(), "layers": layers(), "words": words_walk(),
+            "said": said_walk(folder), "lost": lost_walk(), "anchors": anchors_q4(), "r104": round104(), "layers": layers(), "words": walk(WORDS),
+            "w205": walk(WORDS205), "rounds": rounds(),
             "nums": {"tick": config.TRACK_TICK_SEC, "names_max": checks.NAMES_MAX, "every_default": config.CHECK_ADD_EVERY_DEFAULT}}
     out.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     print(out, "；定期檢查說了", len(data["checks"]["lines"]), "則；追蹤", data["tracking"]["page"])
