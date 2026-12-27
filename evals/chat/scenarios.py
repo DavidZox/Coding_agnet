@@ -491,33 +491,48 @@ def _board(web, rows, now, started, waits, root):
     return board
 
 
+def _checks(web, rows, now, root):
+    """真的定期檢查（checks.Checks：讀法檔的 check_add 一節，名單照 web 讀——跟假的 api_query 同一份——、記了某一種事件照 rows 與資料地圖〈事件〉的關係），存在 root。"""
+    import copy
+    from agent_core.background import checks
+    from agent_core.retrieval import flowcards, walker
+    from skills_system.scripts import _api_common as ac
+    from skills_system.scripts import api_query_cmd as qc
+    path = ac.service_files()["rmf"]
+    parts, _ = walker.setup(ac.SKILLS_DIR, path)
+    svc = ac.load_services()[0]["rmf"]
+
+    def fetch(view):
+        ctx = qc.Ctx(svc, _NOBODY)
+        ctx.cache.update(copy.deepcopy(web or {}))
+        return ctx.fetch(view)
+    return checks.Checks(svc, _NOBODY, os.path.join(root, os.path.basename(os.path.dirname(path))), fetch=fetch, clock=lambda: now,
+                         events={"source": _Rows(rows), "links": flowcards.related(parts["flow"], parts["maps"])[0], "words": parts["events"]})
+
+
 def _remind_on(web, rows, now, started, waits=()):
-    """假的 remind（回的字照 agent_core/background/track.py 的 run_remind）：時機照在追的那幾包（started）的卡與紀錄列——背景是真的那一種（_board），
-    程式先對字也是真的（tracking.narrow），只有叫 AI 挑的那一次用 _picked 代替；waits 是本來就在等的（不再列）。什麼都沒追照實說。
-    以前是寫死的：追了還說「沒有在追的」、把「完成」也列成可以提醒的時機（卡上沒有）——真的系統不會（使用者 2026-12-23「測試要正確對應」）。"""
+    """假的 remind：跑真的那一支（agent_core/background/track.py 的 run_remind：候選從在追的那幾包的時機——真的 tracking.Board（_board）——與定期檢查可以盯的條件——
+    真的 checks.Checks（_checks）——一起列，程式先對、回的字都是真的），只有叫 AI 挑的那一次用 _picked 代替；waits 是本來就在等的（不再列）。
+    以前是照 run_remind 抄的字、只有時機（真的 2026-12-27 起也列條件，框架討論紀錄第一百次；使用者 2026-12-23「測試要正確對應」）。"""
     def run(raw):
-        if not started:
-            return ("[ERROR] 沒有可以設提醒的時機：提醒掛在在追的那一包上（先「/track <名字>」），時機照流程卡的「提醒」那一行。"
-                    "下一步：照實告訴使用者（要先追蹤那一包，或卡上沒有這種時機）。"), []
         import tempfile
-        from agent_core.background import tracking
+        from agent_core.background import track, tracking
         from agent_core.retrieval import walker
+        from skills_system.scripts import _api_common as ac
+        parts, _ = walker.setup(ac.SKILLS_DIR, ac.service_files()["rmf"])
         with tempfile.TemporaryDirectory() as root:
-            board = _board(web, rows, now, started, waits, root)
-            options = board.asks()
-        if tracking.whole(raw, board.flow, options):
-            return f"[PASS] {tracking.always(board.flow, list(dict.fromkeys(o['name'] for o in options)))}。", []
-        many = len({o["id"] for o in options}) > 1
-        say = {o["key"] + o["id"]: (f"「{o['name']}」" if many else "") + o["text"] for o in options}
-        _, left = tracking.narrow(raw, options)
-        pick, by = (left[0], "程式") if len(left) == 1 else (_picked(raw, left or options, bool(left)), "AI")
-        if pick and pick["ts"]:
-            return f"[PASS] 「{say[pick['key'] + pick['id']]}」已經到了（{walker._clock(pick['ts'])}），不用等。", []
-        if pick:
-            return (f"[PASS] 問使用者：「我會在 {say[pick['key'] + pick['id']]} 時提醒你。對嗎？」——使用者在輸入框上面按了「對」才開始等"
-                    f"（{by}挑的；不是這個時機就點下面列的別的）。"), []
-        return ("[PASS] 卡上可以提醒的時機裡沒有對到你說的；列了還沒到的時機給使用者點一個（點了才開始等）：\n"
-                + "\n".join(f"- {say[o['key'] + o['id']]}" for o in options if not o["ts"] and not o["waiting"])), []
+            board = _board(web, rows, now, started, waits, os.path.join(root, "tracking"))
+            bg = track.Service([track.Group(board, parts["db"]["window"].total_seconds() / 3600, parts["flow"]["object"])], os.path.join(root, "jobs"),
+                               checks=[_checks(web, rows, now, os.path.join(root, "checks"))])
+            occ = bg.occasions()
+
+            def heard(said, lines):                       # 代替叫 AI 挑（真的在 agent_core/background/hear.py）：照 _picked 只挑時機，條件的那幾行不挑
+                mine = {track._line(o): o for o in occ}
+                pool = [mine[x] for x in lines if x in mine]
+                pick = _picked(said, pool, bool(tracking.narrow(said, pool)[1]))
+                return {"pick": lines.index(track._line(pick)) if pick else None, "none": pick is None, "reason": "（評測環境）代替 AI", "model": "評測環境",
+                        "ms": 0, "error": None, "system": "", "user": "", "raw": ""}
+            return track.run_remind(raw, bg, heard)[0], []
     return run
 
 

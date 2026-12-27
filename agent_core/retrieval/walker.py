@@ -472,7 +472,8 @@ class Events:
 
 class Source(Events):
     """讀事件資料庫：要用的時候才連；讀不到就斷開（那一次照實說），下一次重連。網頁背景的追蹤（agent_core/background/track.py）沒有在追的時候斷開
-    （不留著連線）；技能 status_check 與第一關的名單（roster.py）用完就關（close）。limits：連線與查詢最多等多久（eventdb.connect）。"""
+    （不留著連線）；定期檢查「記了某一種事件」那一種接著讀（agent_core/background/checks.py：latest、upto、after）；技能 status_check 與第一關的名單（roster.py）
+    用完就關（close）。limits：連線與查詢最多等多久（eventdb.connect）。"""
 
     def __init__(self, cfg, **limits):
         super().__init__(None, cfg)
@@ -498,6 +499,9 @@ class Source(Events):
 
     def upto(self, ident):
         return self._use(eventdb.upto, ident)
+
+    def latest(self):
+        return self._use(eventdb.latest)
 
     def close(self):
         if self.conn is not None:

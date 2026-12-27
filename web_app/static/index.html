@@ -407,7 +407,7 @@ Enter 送出，Shift+Enter 換行；打「/」選指令"></textarea>
 </section>
 <section class="page" id="page-checks" hidden>
   <div class="page-head">
-    <div><h2>定期檢查</h2><p class="page-desc">背景每隔幾秒去看系統自己的清單（例：調度系統的「要人處理的」），跟上一次比，有新的、解除的才說（程式做的，不叫 AI）；左側的開關開著才在對話裡說，關著照樣看、這一頁看得到。內建的寫在讀法檔的 checks 一節（人改，「原始文本」那一頁看得到）；「新增一項」用點的加你自己的（某個東西的現況、太久沒動），對話框打 /check add 也是同一組按鈕；也可以在對話框打 /check。</p></div>
+    <div><h2>定期檢查</h2><p class="page-desc">背景每隔幾秒去看系統自己的清單（例：調度系統的「要人處理的」），跟上一次比，有新的、解除的才說（程式做的，不叫 AI）；左側的開關開著才在對話裡說，關著照樣看、這一頁看得到。內建的寫在讀法檔的 checks 一節（人改，「原始文本」那一頁看得到）；「新增一項」用點的加你自己的（某個東西的現況、太久沒動、記了某一種事件），對話框打 /check add 也是同一組按鈕；也可以在對話裡用說的（跟設提醒同一個入口，按「對」才加）；在對話框打 /check 馬上看一次。</p></div>
     <button onclick="openCheckAdd()">＋ 新增一項</button>
   </div>
   <div class="page-note"></div>
@@ -911,13 +911,16 @@ function showRemindOptions() {
 }
 
 function showAsk(a) {
-  // 用說的設提醒（〈st4r2〉）：對到的那一個問「對嗎？」（按「對」才等），其他還沒到的列成按鈕（挑錯了直接點對的）；
-  // 挑到的已經到了直接說；沒對到照實說、列按鈕；叫了 AI 的（程式自己對不出來）再寫一行照卡的通用說法（不寫哪一站）
-  let text = a.none || '';
+  // 用說的設提醒（〈st4r2〉；框架討論紀錄第一百次起一個入口：在追的工作的時機、定期檢查的條件一起列）：對到的那一個問「對嗎？」（按「對」才等、才加進定期檢查），
+  // 其他的列成按鈕（挑錯了直接點對的；條件沒說哪一個的，名單上的每一個）；挑到的已經到了直接說；條件還少一個數字照實問（沒有「對」）；
+  // 沒對到照實說、列按鈕與可以盯的；叫了 AI 的（程式自己對不出來）再寫一行照卡的通用說法（不寫哪一站）
+  let text = a.need || a.none || '';
   if (a.pick && a.already) text = `${a.pick.text} 已經到了（${a.already}），不用等`;
   else if (a.pick) text = `我會在 ${a.pick.text} 時提醒你。對嗎？`;
   const why = a.by === '程式' ? (a.found && a.found.length ? `程式對到的字：${a.found.join('、')}` : '') : (a.reason ? `AI：${a.reason}` : '');
-  renderEntry(chatLog, 'system', '提醒', [text, why ? `（${why}）` : '', a.hint || ''].filter(Boolean).join('\n'));
+  const how = a.pick && a.pick.say ? `定期檢查：${a.pick.say}` : '';
+  const menu = (a.menu || []).length ? '可以盯的：\n' + a.menu.map(x => '- ' + x).join('\n') : '';
+  renderEntry(chatLog, 'system', '提醒', [text, how, why ? `（${why}）` : '', menu, a.hint || ''].filter(Boolean).join('\n'));
   fillAsk(a);
 }
 
@@ -937,7 +940,8 @@ function fillAsk(a) {
   if (a.pick && !a.already) add('對', a.pick);
   (a.others || []).forEach(o => add(o.text, o));
   if (!box.children.length) { closeRemind(); return; }
-  document.getElementById('remind-head').textContent = a.pick && !a.already ? '對嗎？不是的話點一個：' : '點一個時機，到了跟你說：';
+  const times = !(a.others || []).some(o => String(o.id).startsWith('check:'));       // 只有在追的工作的時機（沒有定期檢查的條件）
+  document.getElementById('remind-head').textContent = a.pick && !a.already ? '對嗎？不是的話點一個：' : times ? '點一個時機，到了跟你說：' : '點一個，到了跟你說：';
   document.getElementById('remind-more').textContent = a.more ? `（還有 ${a.more} 個，前面的到了再列）` : '';
   remindBar.classList.add('show');
 }
@@ -1026,10 +1030,12 @@ async function sendGate(job, id) {
 }
 
 async function pressAsk(a, o) {
+  // 按了時機：開始等（追蹤那一則照常更新）；按了條件：加進定期檢查（跟用點的新增同一份），在對話裡說一次加了什麼
   closeRemind();
   try {
     const got = await trackPost('remind', { id: o.id, key: o.key, ask: a.ask || '' });
     if (got.problem) renderEntry(chatLog, 'system', '提醒', got.problem);
+    else if (got.added) { renderEntry(chatLog, 'system', '提醒', `⏰ 好，加了定期檢查「${got.added}」：${got.say}`); checksUi.sig = ''; loadChecks(); }
   } catch (e) { lost(e); }
   pollTracking();
 }
@@ -1168,7 +1174,7 @@ async function changeCheck(what, body) {
 async function openCheckAdd(it) {
   // 新增（沒帶 it）或卡片的「改」：表單照存的那一份填好
   if (pageOpen !== 'checks') showPage('checks');
-  checkForm.spec = it ? { ...it.mine } : { kind: 'now', thing: '', which: '', field: '', below: null, every: 60, minutes: 10 };
+  checkForm.spec = it ? { ...it.mine } : { kind: 'now', thing: '', which: '', field: '', below: null, every: null, minutes: 10, level: '' };
   checkForm.replace = it ? it.name : '';
   checkForm.domain = it ? it.domain : '';
   checkForm.open = true;
@@ -1183,7 +1189,10 @@ async function refreshCheckForm(reload) {
       checkForm.opts = await checksPost('options', { domain: checkForm.domain, thing: sp.thing, kind: sp.kind });
       if (checkForm.opts.error) { tell(checkForm.opts.error, true); return; }
       checkForm.domain = checkForm.opts.domain;
+      if (sp.every === null) sp.every = checkForm.opts.every_default;
       if (sp.thing !== checkForm.opts.thing) { sp.thing = checkForm.opts.thing; sp.which = ''; sp.field = ''; sp.below = null; }
+      const levels = (checkForm.opts.levels || []).map(x => x.level);
+      if (sp.kind === 'event' && !levels.includes(sp.level)) sp.level = levels[0] || '';
     }
     checkForm.preview = await checksPost('add', { domain: checkForm.domain, spec: sp, replace: checkForm.replace, dry: true });
   } catch (e) { tell('讀不到：' + e, true); return; }
@@ -1196,7 +1205,7 @@ function drawCheckForm() {
   if (!checkForm.open || !o) return;
   box.replaceChildren();
   const head = document.createElement('div');
-  head.innerHTML = `<h3>${checkForm.replace ? `改「${esc(checkForm.replace)}」` : '新增一項'}</h3><p class="hint">用點的，不叫 AI；按鈕都是程式從系統現在的名單與讀法檔的欄位列的。對話框打 /check add 也是這一組按鈕。</p>`;
+  head.innerHTML = `<h3>${checkForm.replace ? `改「${esc(checkForm.replace)}」` : '新增一項'}</h3><p class="hint">用點的，不叫 AI；按鈕都是程式從系統現在的名單與讀法檔的欄位列的。對話框打 /check add 也是這一組按鈕。也可以在對話框用說的（例：/remind 加上你要盯的那一句）：程式從同一組按鈕列候選，按「對」才存，存的跟這裡一樣。</p>`;
   box.appendChild(head);
   const row = name => {
     const r = document.createElement('div'), n = document.createElement('span');
@@ -1219,10 +1228,10 @@ function drawCheckForm() {
   };
   const set = (patch, reload) => { Object.assign(sp, patch); refreshCheckForm(reload); };
   let r = row('看什麼');
-  Object.entries(o.kinds).forEach(([k, label]) => chip(r, label, sp.kind === k, () => set({ kind: k }, true)));
-  chip(r, '自己寫一句（要 AI 看，之後才做）', false, null, true);
+  Object.entries(o.kinds).forEach(([k, label]) => chip(r, label, sp.kind === k, () => set({ kind: k }, true), k === 'event' && !o.things.some(t => t.event)));
   r = row('哪一種東西');
-  o.things.forEach(t => chip(r, t.name, sp.thing === t.name, () => set({ thing: t.name, which: '', field: '', below: null }, true), sp.kind === 'still' && !t.still));
+  o.things.forEach(t => chip(r, t.name, sp.thing === t.name, () => set({ thing: t.name, which: '', field: '', below: null }, true),
+                             (sp.kind === 'still' && !t.still) || (sp.kind === 'event' && !t.event)));
   r = row('哪一個');
   chip(r, (sp.kind === 'still' ? '全部還沒做完的' : '全部的') + sp.thing, !sp.which, () => set({ which: '' }));
   (o.roster || []).forEach(x => chip(r, x.label, sp.which === x.key, () => set({ which: x.key })));
@@ -1238,6 +1247,10 @@ function drawCheckForm() {
       chip(r, '低於', sp.below !== null && sp.below !== undefined, () => set({ below: sp.below ?? 30 }));
       num(r, sp.below, v => set({ below: v }), '才說');
     }
+  } else if (sp.kind === 'event') {
+    r = row('哪一種事件');
+    (o.levels || []).forEach(x => chip(r, x.label, sp.level === x.level, () => set({ level: x.level })));
+    hint(r, '（新記下來的事件裡，說到它、等級是這一種的才說；說到誰照資料地圖）');
   } else {
     r = row('怎麼算沒動');
     r.appendChild(document.createTextNode(`這幾欄都沒變：${(o.still || []).join('、')}`));

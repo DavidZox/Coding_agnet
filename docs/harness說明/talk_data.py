@@ -73,6 +73,7 @@ def collect(run, ref):
     picked = [c for c in rows(os.path.join(web, "logs", "domain_jobs", d["id"], "calls.jsonl")) if c["role"] == "pick"][-1]
     look = [ln.lstrip("- ") for ln in (g.get("look") or "").split("\n") if ln.strip()][1:]
     after = notice["at"] - sim.epoch(notice["ts"])
+    conds = [sum(o.get("engine") != "check" for o in m["options"]), sum(o.get("engine") == "check" for o in m["options"])]   # 一個入口（框架討論紀錄第一百次）：時機、條件各幾個
     steps = [
         {"who": "人", "name": "說一句", "at": hms(line["at"]), "say": [said], "refs": []},
         {"who": "程式", "name": "先查", "at": "", "say": look or ["這一句沒有名字；背景正在追「S1」"], "refs": [ref("agent_core/retrieval/lookup.py", "def _gate_look")]},
@@ -82,9 +83,9 @@ def collect(run, ref):
          "refs": [ref("agent_core/domain_session/domain_session.py", "def _book_pick")]},
         {"who": "程式", "name": "照那一節做", "at": "", "say": ["手冊寫「做法：track {工作包}；remind {原話}」", "→ " + "；".join(f"{x['skill']} {x['args']}" for x in d["steps"]), "名字由程式填，不靠 AI"],
          "refs": [ref("agent_core/domain_session/handbook.py", "def plan")]},
-        {"who": "程式＋AI", "name": "對時機", "at": f"AI {m['hear']['ms'] / 1000:.1f} 秒" if m.get("hear") else "不叫 AI",
+        {"who": "程式＋AI", "name": "對是哪一個", "at": f"AI {m['hear']['ms'] / 1000:.1f} 秒" if m.get("hear") else "不叫 AI",
          "say": [f"程式先對按鈕上的字：{'、'.join(m['found']) or '沒對到'}（按鈕寫「第 2 站」）",
-                 f"→ 請 AI 從列的 {len(m['options'])} 個裡挑：{card['pick']['text']}" if m.get("hear") else f"→ 剩一個：{card['pick']['text']}"],
+                 f"→ 請 AI 從列的 {len(m['options'])} 個（時機 {conds[0]}、定期檢查的條件 {conds[1]}）裡挑：{card['pick']['text']}" if m.get("hear") else f"→ 剩一個：{card['pick']['text']}"],
          "refs": [ref("agent_core/background/tracking.py", "def narrow"), ref("agent_core/background/hear.py", "def pick")]},
         {"who": "程式", "name": "給人看一張", "at": hms(m["at"]), "say": [f"我會在 {card['pick']['text']} 時提醒你。對嗎？", f"［對］　別的時機 {len(card['others'])} 個也列成按鈕"],
          "refs": [ref("agent_core/background/track.py", "def ask(")]},

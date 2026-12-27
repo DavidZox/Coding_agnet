@@ -153,7 +153,7 @@ def _items(fmt):
 
 
 class FakeEvents:
-    """假的事件資料庫（追蹤、提醒的測試；人問一個對象出了什麼事的測試用 about、before、values、window_h）：rows 的前 n 筆看得到
+    """假的事件資料庫（追蹤、提醒、定期檢查「記了某一種事件」的測試；人問一個對象出了什麼事的測試用 about、before、values、window_h）：rows 的前 n 筆看得到
     （rows 之後再加的也算）；recent 問過哪幾種記在 asked，about、before、values 問了什麼記在 calls。"""
 
     def __init__(self, rows, n=0, window_h=24):
@@ -169,6 +169,9 @@ class FakeEvents:
     def after(self, last):
         got = [r for r in self.visible() if r["id"] > last]
         return got, (got[-1]["id"] if got else last)
+
+    def latest(self):
+        return self.visible()[-1]["id"] if self.visible() else 0
 
     def recent(self, wanted):
         self.asked.append(sorted(wanted))
@@ -4005,7 +4008,7 @@ def main():
             # 不重說、移除、內建的不能移除、關掉不看、改了從第一次看重新開始；Service 的 check_change
             from datetime import datetime, timedelta, timezone
             from agent_core.background import checks, track
-            from agent_core.common.config import CHECK_ADDED_NAME
+            from agent_core.common.config import CHECK_ADD_EVERY_DEFAULT, CHECK_ADDED_NAME
             from skills_system.scripts._api_common import Service
             alarms = {"label": "要人看的", "desc": "倉庫自己算好的要人看的每一件", "get": "/api/alarms", "stamp": "stamp",
                       "ready": {"field": "ok", "stop": True, "text": "倉庫還算不出來"}, "rows": "alarms", "key": {"path": "id"},
@@ -4064,7 +4067,8 @@ def main():
             store = os.path.join(tmp, "checks_mine", "wms")
             c = make(store, now)
             opt = c.options("車")
-            assert opt["things"] == [{"name": "車", "still": False}, {"name": "訂單", "still": True}] and opt["roster"] == [{"key": "c1", "label": "c1"}, {"key": "c2", "label": "c2"}], opt
+            assert opt["things"] == [{"name": "車", "still": False, "event": False}, {"name": "訂單", "still": True, "event": False}] \
+                and opt["roster"] == [{"key": "c1", "label": "c1"}, {"key": "c2", "label": "c2"}] and opt["every_default"] == CHECK_ADD_EVERY_DEFAULT, opt
             assert opt["fields"] == [{"path": "", "label": "現況（在做什麼、位置）", "below": False}, {"path": "power", "label": "電力", "below": True}], opt["fields"]
             noted = dict(carts, fields=[dict(carts["fields"][0], title="在做什麼（推車自己報的）")] + carts["fields"][1:])
             noted = checks.Checks(Service("wms", dict(spec, views=dict(spec["views"], carts=noted))), "http://wms", os.path.join(tmp, "checks_noted", "wms"),
@@ -4077,7 +4081,7 @@ def main():
             assert c.options("車", "still")["thing"] == "訂單", "網頁從現況換到太久沒動（東西還是車）：換成能選的那一種，不停在不能選的"
             now[0] = at(-1)
             # 核對：哪裡不對照實說、不存
-            bad_ones = [({"kind": "x"}, "看什麼要是某個東西的現況、太久沒動其中一種"), ({"kind": "now", "thing": "船", "every": 30}, "哪一種東西要是車、訂單其中一種"),
+            bad_ones = [({"kind": "x"}, "看什麼要是某個東西的現況、太久沒動、記了某一種事件其中一種"), ({"kind": "now", "thing": "船", "every": 30}, "哪一種東西要是車、訂單其中一種"),
                         ({"kind": "still", "thing": "車", "minutes": 5, "every": 30}, "車不能選太久沒動（讀法檔沒有寫看哪幾欄）"),
                         ({"kind": "now", "thing": "車", "every": 3}, "多久看一次要寫秒數，至少 5 秒"), ({"kind": "now", "thing": "車", "every": "x"}, "多久看一次要寫秒數，至少 5 秒"),
                         ({"kind": "now", "thing": "車", "field": "spot", "every": 30}, "看哪一樣要是現況或電力"),
@@ -4151,6 +4155,255 @@ def main():
                 raise AssertionError("沒有的動作要拋出")
             except ValueError:
                 pass
+
+        def t_checks_said():
+            # 用說的設定期檢查（一個入口、兩個引擎，框架討論紀錄第一百次）與「記了某一種事件」：假的第二個系統（倉庫的推車、訂單，自己的 check_add 一節寫了 events）——
+            # 句子裡的數字程式取（第幾不算、對到的名字先拿掉、單位）；events 寫錯指出來；記了某一種事件：按鈕（等級）照讀法檔、事件資料庫與資料地圖〈事件〉的關係，核對、名字與那一句；
+            # 看一次：第一次從現在最後一號之後開始（之前的不算）、等級對又說到那個東西的才說（頓號分開的也算、學過的名字）、最多列幾筆、資料庫重建或還原過接著讀（那一句只跟著對到的說）、
+            # 讀不到記下來下一次接著讀、說的時候附上人說的那一句、重新開不重說；asks：哪一個只照名單上的名字（只有數字的不算）、沒對到是全部、數字與單位、要數字的沒說照樣列（need）；
+            # Service.ask 一個入口：程式對到一個條件不叫 AI、按了才加（跟用點的同一支、多存那一句）、網頁送來的對不上不加、沒說哪一個列名單上的每一個、還少數字照實問（沒有「對」）、
+            # 已經有一樣的照實說、都沒對到照實說盯不了並列可以盯的（條件不列成按鈕）、在追的時機與條件一起列（給 AI 的條件寫「條件：」；按鈕上的字的提示只在 AI 挑到時機、沒有列可以盯的時附）、整個走完照舊；打字回對／不對；還沒按補的那一句
+            from datetime import datetime, timedelta, timezone
+            from agent_core.background import checks, track, tracking
+            from agent_core.retrieval import datamap, flowcards
+            from agent_core.common.config import CHECK_ADD_EVERY_DEFAULT, CHECK_ADDED_NAME
+            from skills_system.scripts._api_common import Service
+            # 句子裡的數字（程式取）
+            assert checks.numbers("c1 電力低於 30 叫我", ["c1"]) == [(30.0, "")] and checks.numbers("c1 電力低於 30 叫我") == [(1.0, ""), (30.0, "")], "對到的名字先拿掉"
+            assert checks.numbers("電力掉到 2 0% 以下、第 2 張單、第3步") == [(20.0, "%")], "空白不算；「第」開頭的是第幾"
+            assert checks.numbers("停超過 10 分鐘、1.5 小時、90秒、3 鐘頭、5分") == [(10.0, "分"), (1.5, "小時"), (90.0, "秒"), (3.0, "小時"), (5.0, "分")]
+            assert checks._name_words("c1", "") == ["c1"] and checks._name_words("o-1", "「撿貨單一」") == ["撿貨單一"] and checks._name_words("7", "7") == [], \
+                "按鈕上的字：名字（沒有是 key）；只有數字的不算"
+            carts = {"label": "推車", "desc": "每台推車", "get": "/api/carts", "stamp": "stamp", "rows": "carts", "key": {"path": "id"}, "state": ["state"],
+                     "fields": [{"path": "state", "label": "在做什麼"}, {"path": "power", "label": "電力"}]}
+            orders = {"label": "訂單", "desc": "每張訂單", "get": "/api/orders", "stamp": "stamp", "rows": "orders", "key": {"path": "oid"}, "state": ["phase", "step"],
+                      "fields": [{"path": "title", "label": "名稱"}, {"path": "phase", "label": "階段"}, {"path": "step", "label": "第幾步"}]}
+            spec = {"title": "倉庫", "url": {"env": "X", "default": "http://wms", "how": "x"}, "views": {"carts": carts, "orders": orders},
+                    "check_add": {"車": {"view": "carts", "fields": ["power"], "below": ["power"], "events": {"錯誤": "error", "警告": "WARN"}},
+                                  "訂單": {"view": "orders", "name": "title", "fields": ["phase"], "still": ["phase", "step"], "open": ["phase=doing"], "events": {"警告": "WARN"}}}}
+            kinds, bad = checks.kinds_from(spec)
+            assert bad == [] and kinds["車"]["events"] == {"錯誤": "ERROR", "警告": "WARN"} and kinds["訂單"]["events"] == {"警告": "WARN"}, (kinds, bad)
+            for wrong in (["ERROR"], {"": "ERROR"}, {"錯誤": ""}, {"錯誤": 3}):
+                got = checks.kinds_from(dict(spec, check_add={"車": dict(spec["check_add"]["車"], events=wrong)}))
+                assert got[0] == {} and got[1][0].startswith("check_add 的「車」：events 寫錯"), (wrong, got)
+            t0 = datetime(2026, 12, 27, 9, 0, 0, tzinfo=timezone(timedelta(hours=8)))
+            at = lambda t: (t0 + timedelta(seconds=t)).timestamp()                         # noqa: E731
+            hms = lambda t: datetime.fromtimestamp(at(t)).strftime("%H:%M:%S")             # noqa: E731
+            now, down = [at(0)], []
+
+            def fetch(view):
+                if down:
+                    return None, "連不上"
+                t = round(now[0] - at(0))
+                if view["get"] == "/api/carts":
+                    return {"stamp": now[0], "carts": [{"id": "c1", "state": "go", "power": 50 if t < 100 else 25}, {"id": "c2", "state": "idle", "power": 80},
+                                                       {"id": "7", "state": "idle", "power": 90}]}, None
+                return {"stamp": now[0], "orders": [{"oid": "o-1", "title": "撿貨單一", "phase": "doing", "step": 1},
+                                                    {"oid": "o-2", "title": "撿貨單二", "phase": "done", "step": 3}]}, None
+
+            def rec(i, t, code, level, **fields):
+                return {"id": i, "ts": (t0 + timedelta(seconds=t)).isoformat(), "node": "wms", "level": level, "code": code, "fields": fields, "line": code}
+            rows = [rec(1, -50, "Y_JAM", "ERROR", cart="c1"),                              # 第一次看之前記的：不算
+                    rec(2, 6, "Y_JAM", "ERROR", cart="c1", order="o-1"), rec(3, 7, "Y_JAM", "error", cart="c2"),
+                    rec(4, 8, "Y_SLOW", "WARN", cart="c1、c2", order="o-1"),               # 頓號分開的兩台都算
+                    rec(5, 9, "Y_PICK", "INFO", cart="c1"), rec(6, 10, "Y_JAM", "ERROR", sku="s1")]   # 等級不對、沒說到車的不算
+            src = FakeEvents(rows, 1)
+            tmap, bad = datamap.parse(wms_world.CART_MAP, "f.md")
+            assert bad == [], bad
+            events = {"source": src, "links": flowcards.related(None, [("f.md", tmap)])[0], "words": {"Y_JAM": {"meaning": "推車卡住了。要人去看"}, "Y_SLOW": {"meaning": "推車走得慢"}}}
+            svc = Service("wms", spec)
+
+            def make(name, ev=events):
+                return checks.Checks(svc, "http://wms", os.path.join(tmp, name, "wms"), fetch=fetch, clock=lambda: now[0], on=lambda: True, events=ev)
+            # 記了某一種事件：按鈕、核對、名字與那一句
+            c = make("checks_said")
+            opt = c.options("車", "event")
+            assert [t["event"] for t in opt["things"]] == [True, True] and opt["thing"] == "車" \
+                and opt["levels"] == [{"level": "ERROR", "label": "錯誤（ERROR）"}, {"level": "WARN", "label": "警告（WARN）"}], opt
+            assert [t["event"] for t in make("checks_said_bare", None).options("車")["things"]] == [False, False], "沒有事件資料庫：不能選"
+            only = make("checks_said_only", dict(events, links=lambda code: [("cart", "車")]))
+            assert [t["event"] for t in only.options("車")["things"]] == [True, False], "資料地圖〈事件〉沒有連到訂單：訂單不能選"
+            assert only.add({"kind": "event", "thing": "訂單", "level": "WARN", "every": 30})["error"] == \
+                "訂單不能選記了某一種事件（讀法檔沒有寫 events，或沒有事件資料庫、資料地圖〈事件〉沒有連到訂單）"
+            assert c.add({"kind": "event", "thing": "車", "level": "INFO", "every": 30})["error"] == "哪一種事件要是錯誤（ERROR）、警告（WARN）其中一種"
+            one = c.add({"kind": "event", "thing": "車", "which": "c1", "level": "ERROR", "every": 5, "field": "power", "below": 3, "minutes": 2})
+            assert one["ok"] and one["spec"]["name"] == "c1 記了錯誤" and one["say"] == "每 5 秒看新記下來的事件，說到 c1、等級是錯誤（ERROR）的才說" \
+                and (one["spec"]["field"], one["spec"]["below"], one["spec"]["minutes"]) == ("", None, None), one
+            two = c.add({"kind": "event", "thing": "訂單", "level": "WARN", "every": 5, "said": "訂單有警告就跟我說"})
+            assert two["spec"]["name"] == "全部的訂單記了警告" and two["say"] == "每 5 秒看新記下來的事件，說到全部的訂單、等級是警告（WARN）的才說", two
+            assert c.add({"kind": "event", "thing": "車", "level": "WARN", "every": 5})["spec"]["name"] == "全部的車記了警告"
+            assert [it["view"] for it in c.items if it.get("mine")] == ["事件資料庫"] * 3
+            # 看一次：第一次只記下現在最後一號；之後等級對、說到它的才說
+            now[0] = at(5)
+            c.tick()
+            assert c.state["lines"] == [] and c.state["items"]["c1 記了錯誤"]["last"] == f"{hms(5)} 第一次看：從現在最後一筆（第 1 號）之後開始，之前記的不算"
+            src.n = 6
+            now[0] = at(11)
+            c.tick()
+            said = {ln["check"]: ln["text"] for ln in c.state["lines"]}
+            assert said == {"c1 記了錯誤": f"「c1 記了錯誤」{hms(11)}：\n記了錯誤 1 筆：\n- {hms(6)} Y_JAM｜車 c1｜推車卡住了",
+                            "全部的訂單記了警告": f"「全部的訂單記了警告」{hms(11)}：\n記了警告 1 筆：\n- {hms(8)} Y_SLOW｜訂單「撿貨單一」｜推車走得慢\n你說：「訂單有警告就跟我說」",
+                            "全部的車記了警告": f"「全部的車記了警告」{hms(11)}：\n記了警告 1 筆：\n- {hms(8)} Y_SLOW｜車 c1、c2｜推車走得慢"}, said
+            assert c.state["items"]["c1 記了錯誤"]["last"] == f"{hms(11)} 新記下來的 5 筆，1 筆是錯誤、說到它", c.state["items"]["c1 記了錯誤"]
+            # 最多列幾筆
+            rows += [rec(7, 12, "Y_JAM", "ERROR", cart="c1"), rec(8, 13, "Y_JAM", "ERROR", cart="c1")]
+            src.n, keep = 8, checks.CHECK_EVENT_ROWS_MAX
+            checks.CHECK_EVENT_ROWS_MAX = 1
+            try:
+                now[0] = at(17)
+                c.tick()
+            finally:
+                checks.CHECK_EVENT_ROWS_MAX = keep
+            assert len(c.state["lines"]) == 4 and c.state["lines"][-1]["text"] == \
+                f"「c1 記了錯誤」{hms(17)}：\n記了錯誤 2 筆：\n- {hms(12)} Y_JAM｜車 c1｜推車卡住了\n（還有 1 筆沒列）", c.state["lines"][-1]
+            # 資料庫重建或還原過：讀到的那一號換了一筆——從新的資料庫接著讀，時間不比讀過的那一筆新的不算；那一句跟著對到的說，沒對到的只寫在那一頁
+            src.rows, src.n = [rec(1, -50, "Y_JAM", "ERROR", cart="c1"), rec(2, 12, "Y_JAM", "ERROR", cart="c1"), rec(3, 20, "Y_JAM", "ERROR", cart="c1")], 3
+            now[0] = at(23)
+            c.tick()
+            note = f"事件資料庫重建或還原過（讀到的第 8 號已經不是原來那一筆）：從新的資料庫接著讀，時間不比 {hms(13)} 新的不算"
+            assert [ln["text"] for ln in c.state["lines"][4:]] == [f"「c1 記了錯誤」{hms(23)}：\n{note}\n記了錯誤 1 筆：\n- {hms(20)} Y_JAM｜車 c1｜推車卡住了"], c.state["lines"][4:]
+            assert c.state["items"]["全部的車記了警告"]["last"] == f"{hms(23)} {note}；新記下來的 1 筆，沒有對到的", c.state["items"]["全部的車記了警告"]
+            # 讀不到：記在那一項，下一次接著讀
+            src.after = lambda last: (_ for _ in ()).throw(RuntimeError("連不到\n第二行"))
+            now[0] = at(29)
+            c.tick()
+            assert c.state["items"]["c1 記了錯誤"]["problem"] == f"{hms(29)} 讀不到事件資料庫：RuntimeError：連不到" and len(c.state["lines"]) == 5
+            del src.after
+            src.rows.append(rec(4, 30, "Y_JAM", "ERROR", cart="c1"))
+            src.n = 4
+            now[0] = at(35)
+            c.tick()
+            assert c.state["items"]["c1 記了錯誤"]["problem"] == "" and c.state["lines"][-1]["text"].endswith(f"- {hms(30)} Y_JAM｜車 c1｜推車卡住了"), c.state["lines"][-1]
+            again = make("checks_said")
+            now[0] = at(41)
+            again.tick()
+            assert [it["name"] for it in again.items if it.get("mine")] == ["c1 記了錯誤", "全部的訂單記了警告", "全部的車記了警告"] \
+                and len(again.state["lines"]) == 6, "重新開：你加的還在、接著讀、不重說"
+            # asks：用說的可以挑的（哪一個、數字由程式取）
+            s2 = make("checks_said_asks")
+
+            def left(said, drop=()):
+                got, problems = s2.asks(said, drop)
+                assert problems == [], problems
+                return tracking.narrow(said, got)
+            found, kept = left("c1 電力低於 30 叫我")
+            assert found == ["c1", "電力", "低於"] and [(o["engine"], o["domain"], o["thing"], o["which"], o["name"], o["text"], o["spec"], o["need"]) for o in kept] == [
+                ("check", "wms", "車", "c1", "c1", "c1 的電力低於 30",
+                 {"kind": "now", "thing": "車", "which": "c1", "field": "power", "below": 30.0, "every": CHECK_ADD_EVERY_DEFAULT, "minutes": None, "level": ""}, "")], kept
+            kept = left("電力低於 30")[1]
+            assert [(o["which"], o["text"]) for o in kept] == [("", "全部的車的電力低於 30")], kept
+            assert [(o["which"], o["name"], o["text"], o["spec"]["which"]) for o in s2.each(kept[0])] == [
+                ("c1", "c1", "c1 的電力低於 30", "c1"), ("c2", "c2", "c2 的電力低於 30", "c2"), ("7", "", "7 的電力低於 30", "7")], "沒說哪一個：名單上的每一個"
+            kept = left("c1 電力太低")[1]
+            assert [(o["text"], o["spec"], o["need"]) for o in kept] == [("c1 的電力變了", kept[0]["spec"], ""), ("c1 的電力低於多少（還沒說數字）", None, "低於多少")], kept
+            kept = left("撿貨單一 太久沒動就叫我")[1]
+            assert [(o["which"], o["text"], o["need"]) for o in kept] == [("o-1", "「撿貨單一」停在同一步超過幾分鐘（還沒說數字；階段、第幾步都沒變）", "幾分鐘算太久")], kept
+            assert [o["spec"]["minutes"] for o in left("撿貨單一 太久沒動超過 5 分鐘")[1]] == [5.0] and [o["spec"]["minutes"] for o in left("撿貨單一 太久沒動 1.5 小時")[1]] == [90.0]
+            assert [o["need"] for o in left("撿貨單一 太久沒動 30 秒")[1]] == ["幾分鐘算太久"], "秒不算分鐘：照實問"
+            assert [o["spec"]["below"] for o in left("c1 電力低於 30 或 20")[1]] == [30.0, 20.0], "兩個數字：兩個候選（交給 AI）"
+            assert [o["spec"]["below"] for o in left("A-15 的 c1 電力低於 30", ["A-15"])[1]] == [30.0], "別的地方對到的字（追蹤的時機）裡的數字不算"
+            assert [(o["text"], o["spec"]["level"]) for o in left("c1 一出錯誤就叫我")[1]] == [("事件紀錄記了 c1 的錯誤（ERROR）", "ERROR")]
+            assert {o["which"] for o in left("7 號車電力低於 30")[1]} == {""}, "只有數字的名字不算哪一個"
+            down.append(1)
+            assert s2.asks("c1 電力低於 30")[1] == ["讀不到車的名單（讀不到：連不上）", "讀不到訂單的名單（讀不到：連不上）"]
+            down.clear()
+            # Service.ask：一個入口（沒有在追的，只有條件）
+            jobs = os.path.join(tmp, "checks_said_jobs")
+            mine = make("checks_said_svc")
+            bg = track.Service([], jobs, checks=[mine])
+            heard, notes = [], []
+
+            def fake(pick=None, none=False, error=None):                        # 假的 AI：照劇本挑（hear.pick 的結果的樣子）
+                def call(said, lines):
+                    heard.append((said, lines))
+                    return {"pick": pick, "none": none, "reason": "（測試）為什麼", "model": "假的", "ms": 7, "error": error,
+                            "system": "（測試）system", "user": f"人說的話：{said}", "raw": "{}"}
+                return call
+
+            def job(jid):
+                with open(os.path.join(jobs, jid, "job.json"), encoding="utf-8") as f:
+                    return json.load(f)
+            card = bg.ask("c1 電力低於 30 叫我", fake(), notes.append)
+            say = "每 1 分鐘看 c1 的電力，低於 30 才說"
+            assert heard == [] and notes == [] and card["by"] == "程式" and card["pick"] == {"id": "check:wms", "key": card["pick"]["key"], "text": "c1 的電力低於 30", "say": say} \
+                and card["others"] == [] and "menu" not in card, ("程式對到一個條件：不叫 AI、先核對一次（程式寫的那一句）", card)
+            assert mine.added == [] and not os.path.exists(os.path.join(tmp, "checks_said_svc", "wms", CHECK_ADDED_NAME)), "按之前不加"
+            assert bg.pending_ask() == {"ask": card["ask"], "text": "我會在 c1 的電力低於 30 時提醒你。對嗎？"}
+            assert bg.unpressed() == "定期檢查還沒加：要你在輸入框上面按「對」才會開始。" and bg.unpressed() == ""
+            saved = job(card["ask"])
+            picked = next(o for o in saved["options"] if str(o["n"]) == card["pick"]["key"])
+            assert set(picked) == set(track.CHECK_KEYS) and picked["engine"] == "check" and picked["spec"]["below"] == 30.0 and saved["left"] == [picked["n"]] \
+                and saved["hear"] is None and saved["pressed"] == [], saved
+            for tid, key, ask in (("check:wms", "999", card["ask"]), ("check:nope", card["pick"]["key"], card["ask"]), ("check:wms", card["pick"]["key"], "")):
+                assert bg.remind(tid, key, ask) == {"problem": "找不到這一項：要從用說的那一張卡片上按"}, (tid, key, ask)
+            assert mine.added == [], "網頁送來的對不上：不加"
+            assert bg.remind("check:wms", card["pick"]["key"], card["ask"]) == {"added": "c1 的電力低於 30", "say": say}
+            click = make("checks_said_click").add({"kind": "now", "thing": "車", "which": "c1", "field": "power", "below": 30, "every": CHECK_ADD_EVERY_DEFAULT})["spec"]
+            with open(os.path.join(tmp, "checks_said_svc", "wms", CHECK_ADDED_NAME), encoding="utf-8") as f:
+                assert json.load(f) == [dict(click, said="c1 電力低於 30 叫我")], "跟用點的同一支、同一份：多存人說的那一句"
+            assert job(card["ask"])["pressed"][-1]["answer"] == {"added": "c1 的電力低於 30", "say": say} and bg.pending_ask() is None
+            now[0] = at(60)
+            mine.tick()
+            now[0] = at(121)
+            mine.tick()
+            assert [ln["text"] for ln in mine.state["lines"]] == [f"「c1 的電力低於 30」{hms(121)}：\n低於 30 了：\n- 車 c1｜電力 25（上一次 50）\n你說：「c1 電力低於 30 叫我」"], \
+                mine.state["lines"]
+            card = bg.ask("c1 電力低於 30 叫我", fake(), notes.append)
+            assert "pick" not in card and card["none"] == "已經有「c1 的電力低於 30」這一項：要改的話按那一張的「改」" and card["others"] == [] and "menu" not in card, card
+            assert track.run_remind("c1 電力低於 30 叫我", bg, fake())[0] == "[ERROR] 已經有「c1 的電力低於 30」這一項：要改的話按那一張的「改」。下一步：照實告訴使用者。"
+            # 沒說哪一個：名單上的每一個列成按鈕，點了加那一個
+            card = bg.ask("電力低於 20 叫我", fake(), notes.append)
+            assert card["pick"]["text"] == "全部的車的電力低於 20" and [o["text"] for o in card["others"]] == ["c1 的電力低於 20", "c2 的電力低於 20", "7 的電力低於 20"], card
+            assert bg.unpressed() == "定期檢查還沒加：要你在輸入框上面按「對」才會開始（不是這個就點別的）。"
+            assert bg.remind(card["others"][1]["id"], card["others"][1]["key"], card["ask"])["added"] == "c2 的電力低於 20" and [sp["which"] for sp in mine.added] == ["c1", "c2"]
+            # 還少一個數字：照實問、沒有「對」、不替人填
+            card = bg.ask("c1 電力太低的時候叫我", fake(pick=1), notes.append)
+            assert heard[-1][1] == ["條件：c1 的電力變了", "條件：c1 的電力低於多少（還沒說數字）"] and notes[-1] == "⏰ 程式對不出是哪一個（對到的字：c1、電力），請 AI 從 2 個條件裡挑一個…", heard
+            need = "要盯的是「c1 的電力低於多少（還沒說數字）」：還少一個數字（低於多少），再說一次、帶數字（程式不替你填）"
+            assert card["need"] == need and "pick" not in card and card["others"] == [] and bg.pending_ask() is None and card["by"] == "AI", card
+            assert track.run_remind("c1 電力太低的時候叫我", bg, fake(pick=1))[0] == f"[PASS] {need}。"
+            # 都沒對到：照實說盯不了，列可以盯的（條件不列成按鈕）；AI 連不到不說盯不了，照樣列可以盯的
+            menu = ["定期檢查——車：現況、電力變了；電力低於多少；記了錯誤、警告的事件", "定期檢查——訂單：現況、階段變了；太久沒動（幾分鐘）；記了警告的事件"]
+            for answer, none in ((fake(none=True), "現在盯不了你說的這個：可以提醒的時機、可以盯的條件裡都沒有對到"), (fake(error="連不到"), "程式對不出是哪一個（AI 連不到或回的不能用）")):
+                card = bg.ask("倉庫的門打開時叫我", answer, notes.append)
+                assert card["none"] == none and card["menu"] == menu and card["others"] == [] \
+                    and all(x.startswith("條件：") and "全部" in x for x in heard[-1][1]), (card, heard[-1])
+            text = track.run_remind("倉庫的門打開時叫我", bg, fake(none=True))[0]
+            assert text == "[ERROR] 現在盯不了你說的這個：可以提醒的時機、可以盯的條件裡都沒有對到。下一步：照實告訴使用者現在盯不了，可以盯的是：\n- " + "\n- ".join(menu), text
+            # 打字回「對嗎？」：對＝跟按對一樣，不對＝不加
+            card = bg.ask("c2 一出錯誤就叫我", fake(), notes.append)
+            assert bg.answer_ask(card["ask"], True)["text"] == "⏰ 好，加了定期檢查「c2 記了錯誤」：每 1 分鐘看新記下來的事件，說到 c2、等級是錯誤（ERROR）的才說。"
+            card = bg.ask("撿貨單一 太久沒動超過 5 分鐘叫我", fake(), notes.append)
+            assert card["pick"]["text"] == "「撿貨單一」停在同一步超過 5 分鐘（階段、第幾步都沒變）" and bg.answer_ask(card["ask"], False)["text"] == "⏰ 好，不加這一項。"
+            assert [sp["name"] for sp in mine.added] == ["c1 的電力低於 30", "c2 的電力低於 20", "c2 記了錯誤"] and job(card["ask"])["pressed"][-1]["answer"] == "不對"
+            # 在追的時機與條件一起列（假的第二個系統的卡：揀貨、裝箱）：程式先對兩邊一起；給 AI 的條件寫「條件：」；整個走完照舊；盯不了時列在追的時機與可以盯的
+            flow = flowcards.parse(wms_world.REMIND_CARD, "f.md")[0][0]
+            trows = [rec(1, 0, "Y_IN", "info", order="ord-0001", sku="第一單", bins="A-1、D-1"), rec(2, 2, "Y_PICK", "info", order="ord-0001", sku="s1", bin="A-1", cart="c3")]
+            web = {"/v1/layout": wms_topo, "/v1/motion": {"carts": []},
+                   "/v1/fleet": {"carts": [{"cart": "c3", "connected": True, "order": "", "goal": ""}], "holds": [], "zones": [], "stale_s": 0.3}}
+            board = tracking.Board(os.path.join(tmp, "checks_said_track"), flow, [("f.md", tmap)], FakeEvents(trows, 2), web.get, wms_cfg, wms_words, {},
+                                   lambda: t0.timestamp() + 3)
+            both = track.Service([track.Group(board, 2, "訂單")], os.path.join(tmp, "checks_said_jobs2"), checks=[make("checks_said_both")])
+            both.start("第一單")
+            d1 = "第 2 架位 D-1 號點「月台」"
+            card = both.ask("月台 裝箱叫我", fake(), notes.append)
+            assert card["by"] == "程式" and card["pick"]["text"] == d1 + "裝箱" and not any(o["id"].startswith("check:") for o in card["others"]), card
+            card = both.ask("c1 電力低於 30 叫我", fake(), notes.append)
+            assert card["by"] == "程式" and card["pick"]["text"] == "c1 的電力低於 30", card
+            card = both.ask("貨放好了叫我", fake(pick=0), notes.append)
+            lines = heard[-1][1]
+            assert notes[-1].endswith("個時機與條件裡挑一個…") and lines[0].startswith("「第一單」第 1 架位") and any(x.startswith("條件：") for x in lines) \
+                and all(x.startswith(("「第一單」", "條件：")) for x in lines), lines
+            assert card["hint"] == tracking.hint(flow), ("AI 挑到時機：教人下次用按鈕上的字", card)
+            card = both.ask("貨放好了叫我", fake(pick=next(k for k, x in enumerate(lines) if x.startswith("條件："))), notes.append)
+            assert card["by"] == "AI" and (card.get("pick") or {"id": "check:"})["id"].startswith("check:") and "hint" not in card, \
+                ("AI 挑到條件：不附追蹤的時機的字（跟挑到的不相干）", card)
+            card = both.ask("倉庫的門打開時叫我", fake(none=True), notes.append)
+            assert card["menu"][0] == f"在追的工作：{tracking.hint(flow)}" and "hint" not in card, ("列了可以盯的：第一行就是它，不重複附", card)
+            assert both.ask("整張單出完叫我", fake(), notes.append)["whole"], "整個走完：照舊（本來就會說）"
+            text = track.run_remind("倉庫的門打開時叫我", both, fake(none=True))[0]
+            assert text.startswith("[PASS] 現在盯不了你說的這個：可以提醒的時機、可以盯的條件裡都沒有對到；列了按鈕給使用者點一個（點了才開始）：\n- ") \
+                and "\n可以盯的：\n- 在追的工作：卡上可以提醒的是每一架位的「揀貨」「裝箱」" in text and text.endswith("\n- " + "\n- ".join(menu)), text
 
         def t_reminders():
             # 提醒（agent_core/background/tracking.py、agent_core/background/track.py；框架討論紀錄第 5 節〈st4r〉規則 1、3～6）：假的第二個系統（倉庫的訂單）的卡寫
@@ -4410,7 +4663,7 @@ def main():
             assert kw["format"] == hear_schema(["1", "2"], hear.NONE) and list(kw["format"]["properties"]) == ["reason", "pick"] \
                 and kw["format"]["properties"]["pick"]["enum"] == ["1", "2", "沒有"] and kw["think"] is False and kw["options"]["temperature"] == 0.2, kw
             assert kw["messages"][0]["content"] == got["system"] and kw["messages"][1]["content"] == got["user"] \
-                and got["user"].endswith(f"人說的話：月台放好叫我\n\n程式列出來的時機：\n1. {lines[0]}\n2. {lines[1]}"), got["user"]
+                and got["user"].endswith(f"人說的話：月台放好叫我\n\n程式列出來的：\n1. {lines[0]}\n2. {lines[1]}"), got["user"]
             assert hear.pick(chat({"reason": "不是", "pick": "沒有"}), "m", "x", lines)["none"]
             for answer in ({"reason": "x", "pick": "9"}, "不是 JSON", RuntimeError("連不到")):
                 got = hear.pick(chat(answer), "m", "x", lines)
@@ -4432,10 +4685,10 @@ def main():
             press = "提醒還沒開始等：要你在輸入框上面按「對」才會開始（不是這個時機就點別的）。"
             assert [svc.unpressed(), svc.unpressed()] == [press, ""], "還沒按：說一次"
             j = job(jid1)
-            assert set(j) == {"id", "at", "said", "options", "found", "left", "hear", "card", "pressed", "versions"} and j["said"] == "月台 揀貨" \
+            assert set(j) == {"id", "at", "said", "options", "found", "left", "chosen", "hear", "card", "pressed", "versions"} and j["said"] == "月台 揀貨" \
                 and [o["n"] for o in j["options"]] == [1, 2, 3, 4] and j["options"][2] == {
                     "n": 3, "group": 0, "id": tid, "name": "第一單", "key": "2:揀貨", "text": d1 + "揀貨", "words": occ[2]["words"], "ts": None, "waiting": False} \
-                and (j["found"], j["left"], j["hear"], j["pressed"]) == (["揀貨", "月台"], [3], None, []) \
+                and (j["found"], j["left"], j["chosen"], j["hear"], j["pressed"]) == (["揀貨", "月台"], [3], 3, None, []) \
                 and j["card"] == {k: v for k, v in card1.items() if k != "ask"} and j["versions"]["prompt"] == hear.version() \
                 and len(j["versions"]["cards"]) == 1 and re.fullmatch("[0-9a-f]{12}", j["versions"]["cards"][0]), j
             assert not os.path.exists(os.path.join(jobs, jid1, "calls.jsonl")), "沒叫 AI：沒有 calls.jsonl"
@@ -4834,7 +5087,7 @@ def main():
                         got = say_remind("/remind 車去充電的時候", 2)                                  # 劇本沒寫：AI 回的不是程式給的編號
                         assert got == ["點一個時機，到了跟你說：", f"「{name}」{m1}揀貨", f"「{name}」{m1}裝箱"], ("AI 回的不能用：列按鈕、不擋", got)
                         assert page.js(ask_cards)[-1] == f"卡上可以提醒的時機裡沒有對到你說的（AI 連不到或回的不能用）\n{hint}", page.js(ask_cards)[-1]
-                        heard_lines = ollama.chat.calls[0]["messages"][1]["content"].split("程式列出來的時機：\n")[1].splitlines()
+                        heard_lines = ollama.chat.calls[0]["messages"][1]["content"].split("程式列出來的：\n")[1].splitlines()
                         assert [c["role"] for c in ollama.chat.calls] == ["pick"] and len(heard_lines) == 4 \
                             and heard_lines[2:] == [f"3. 「{name}」{m1}揀貨", f"4. 「{name}」{m1}裝箱"] and "（已經到了 " in heard_lines[0], \
                             ("一個字都沒對到：給 AI 全部（一定寫名字、到了的寫幾點到）", heard_lines)
@@ -4938,7 +5191,7 @@ def main():
 
         def t_datamap_changes():
             # 推來之前改了什麼（框架討論紀錄第 4 節〈f4 量完之後〉，2026-12-15 定案）：從推來的那一行出發，地圖「影響」寫著那一種事件的節，推來那一刻之前
-            # 每一節最後幾筆紀錄（整頁存檔只列跟前一次存檔不一樣的；沒有前一次列推來那種事件的程式的參數；只有一個的照原文）、查法寫著設定頁、資料夾裡有那一份的
+            # 每一節最後幾筆紀錄（整頁存檔只列跟前一次存檔不一樣的；沒有前一次列記這一筆的程式的參數；只有一個的照原文）、查法寫著設定頁、資料夾裡有那一份的
             # 列現在的值（參數頁列那個程式的參數、開關頁列開著的開關與數字），推來之前沒有紀錄的節寫一行；已經在已知的不再列；推來之後的不算；
             # 沒有地圖、推來的不歸任何一節管、沒有資料夾是空的。推來那一刻＝已知裡跟推來的那一行一樣、時間也對得上的那一行（以前取已知的第一行）
             from agent_core.retrieval import datamap
@@ -4972,15 +5225,15 @@ def main():
                     json.dump(data, f, ensure_ascii=False, indent=1)
             page_at = next(k for k, ln in enumerate(open(os.path.join(d, "x_page.json"), encoding="utf-8").read().split("\n"), 1) if '"x.timeout"' in ln)
             got = datamap.changes(base, d, push, 3)
-            assert got[0] == "【推來之前改了什麼】X_STOP 照資料地圖的「影響」歸〈參數〉〈自動〉〈重啟〉管；程式查的推來那一刻之前這幾節的紀錄（每一節最後 3 筆）與設定頁現在的值：", got[0]
+            assert got[0] == "【這一筆之前改了什麼】X_STOP 照資料地圖的「影響」歸〈參數〉〈自動〉〈重啟〉管；程式查的這一筆之前這幾節的紀錄（每一節最後 3 筆）與設定頁現在的值：", got[0]
             assert got[1].startswith("rosout.log:6　") and got[1].endswith("X_SET changes=x.timeout:3,x.speed:1（整頁存檔 3 個參數，沒有前一次存檔可以比，"
-                                                                             "列推來那種事件的程式（x）的 2 個）"), ("沒有前一次：列 x 的參數", got[1])
+                                                                             "列記這一筆的程式（x）的 2 個）"), ("沒有前一次：列 x 的參數", got[1])
             assert got[2].startswith("rosout.log:7　") and got[2].endswith("X_SET changes=x.timeout:3→0.3（整頁存檔 3 個參數，跟前一次存檔（rosout.log:6）不一樣的 1 個）"), \
                 ("有前一次：只列改了的，寫成舊→新", got[2])
-            assert got[3] == f"x_page.json:{page_at}　推來那一刻的設定頁（/api/x_page）x 的參數：x.timeout=0.3（判成離線的秒數）", ("參數頁：那個程式的參數", got[3])
+            assert got[3] == f"x_page.json:{page_at}　這一筆那時候的設定頁（/api/x_page）x 的參數：x.timeout=0.3（判成離線的秒數）", ("參數頁：那個程式的參數", got[3])
             assert got[4].startswith("rosout.log:8　") and got[4].endswith("X_AUTO actor=admin changes=idle:false"), ("只有一個的照原文", got[4])
-            assert got[5].startswith("x_auto.json:") and got[5].endswith("推來那一刻的設定頁（/api/x_auto）開著的開關：confirm；數字：sec=60.0"), ("開關頁", got[5])
-            assert got[6:] == ["推來那一刻之前沒有紀錄：〈重啟〉"] and not any("rosout.log:9　" in x or "rosout.log:10　" in x for x in got), \
+            assert got[5].startswith("x_auto.json:") and got[5].endswith("這一筆那時候的設定頁（/api/x_auto）開著的開關：confirm；數字：sec=60.0"), ("開關頁", got[5])
+            assert got[6:] == ["這一筆之前沒有紀錄：〈重啟〉"] and not any("rosout.log:9　" in x or "rosout.log:10　" in x for x in got), \
                 ("不歸它管的、推來之後的不列；沒有紀錄的節寫一行", got[6:])
             last1 = datamap.changes(base, d, push, 1)
             assert [x.split("　")[0] for x in last1[1:4]] == ["rosout.log:7", f"x_page.json:{page_at}", "rosout.log:8"] and "跟前一次存檔（rosout.log:6）" in last1[1], \
@@ -5536,6 +5789,10 @@ def main():
                          ("定期檢查你加的（假的第二個系統：倉庫的推車、訂單，自己的 check_add 一節）：寫錯指出來；按鈕照讀法檔與現在的名單；核對（種類、東西、欄位、低於、秒數、分鐘、名單、讀不到名單、名字重複）；"
                           "程式取的名字與那一句；低於多少（第一次看已經低於也說、變成低於與不低於了才說、代碼的值不算）、變了才說（寫哪幾欄怎麼變）；太久沒動（同一步一次、它或相關的推車在清單上先不說、"
                           "做完的不再看）；存檔、重新開不重說、關掉不看、移除、內建的不能移除、改了重新開始；Service 的 check_change", t_checks_mine),
+                         ("用說的設定期檢查與記了某一種事件（假的第二個系統，check_add 寫了 events）：句子裡的數字程式取（第幾不算、名字先拿掉、單位）；events 寫錯指出來；"
+                          "記了某一種事件的按鈕、核對、名字與那一句；看一次（第一次之前的不算、等級對又說到它、頓號分開、學過的名字、最多幾筆、重建接著讀、讀不到下一次接著讀、附上那一句、重新開不重說）；"
+                          "asks（哪一個只照名單上的名字、只有數字的不算、沒對到是全部、數字與單位、要數字的照樣列）；一個入口：程式對到一個條件不叫 AI、按了才加（跟用點的同一份、多存那一句）、"
+                          "對不上不加、沒說哪一個列每一個、還少數字照實問、已經有照實說、都沒對到照實說盯不了並列可以盯的、時機與條件一起列（挑到條件、列了可以盯的不附時機的提示）、整個走完照舊、打字回對／不對、還沒按補的那一句", t_checks_said),
                          ("提醒（假的第二個系統：卡寫「提醒：揀貨、裝箱」）：還沒到的時機照卡、計畫與拓樸列（照會發生的順序、在等的與到了的不再列、"
                           "網頁最多列幾個、卡上沒寫不列）；點了等，第一次出現時跟進度同一次讀說一次（字照實際的那一站）；點的時候已經到了直接說幾點到；"
                           "不是時機的照實說；取消的、停止追蹤的不說；結束了還沒到的說一次沒等到、寫停在哪；先說到了的再說完成；重新開接著等、不重說；"

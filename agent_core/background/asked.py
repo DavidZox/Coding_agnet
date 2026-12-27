@@ -190,7 +190,7 @@ def run(base, who, reader, root):
             + f"）；照手冊查最新的那一筆（{_clock(ev, True)}，〈{'〉〈'.join(titles)}〉）——" + ("手冊查到原因" if settled else "手冊沒有查到原因"),
             f"## 對到的事件（{len(eps)} 筆，舊→新" + (f"，列最後 {len(shown)} 筆" if len(shown) < len(eps) else "") + "）"]
     text += [f"- {_clock(e['row'], True)}〈{e['book']['title']}〉{_one(e['row']['line'])}——{_span(e)}" for e in shown]
-    text += [f"## 已知（照推來那一套整理：這一筆、手冊查到的、這一筆之前改了什麼；{len(push['known'])} 行）"] + [f"- {k}" for k in push["known"]]
+    text += [f"## 已知（照排查手冊整理：這一筆、手冊查到的、這一筆之前改了什麼；{len(push['known'])} 行）"] + [f"- {k}" for k in push["known"]]
     if looks:
         text += ["## 手冊的固定查法（程式全部先查：有新的附上，沒有寫查過、沒有）"] + looks
     text += [f"## 這一筆之後 {who} 的紀錄（{len(after)} 筆，最多 {ASKED_AFTER_ROWS} 筆）"] + [f"- {_clock(r)} {r['node']}：{_one(r['line'])}" for r in after]

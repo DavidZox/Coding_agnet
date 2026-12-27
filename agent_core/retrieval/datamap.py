@@ -130,7 +130,7 @@ def _items(fields):
 
 
 def _record(rec, earlier, who):
-    """那一節的一筆紀錄（rows 的一筆）→ 已知的一行；整頁存檔的只列跟前一次存檔（同一種代碼）不一樣的參數（寫成「舊→新」），沒有前一次時列推來那種事件的程式
+    """那一節的一筆紀錄（rows 的一筆）→ 已知的一行；整頁存檔的只列跟前一次存檔（同一種代碼）不一樣的參數（寫成「舊→新」），沒有前一次時列記這一筆的程式
     （who）的參數，後面寫出整頁幾個、列了幾個。"""
     text = playbook.line_text(rec[0])
     items = _items(rec[2])
@@ -143,13 +143,13 @@ def _record(rec, earlier, who):
         note = f"整頁存檔 {len(items)} 個參數，跟前一次存檔（{prev[0][1]}:{prev[0][2]}）不一樣的 {len(keep)} 個"
     else:
         keep = [(k, v) for k, v in items if who and k.split(".")[0] == who]
-        note = f"整頁存檔 {len(items)} 個參數，沒有前一次存檔可以比，列推來那種事件的程式（{who or '看不出來'}）的 {len(keep)} 個"
+        note = f"整頁存檔 {len(items)} 個參數，沒有前一次存檔可以比，列記這一筆的程式（{who or '看不出來'}）的 {len(keep)} 個"
     return re.sub(r"changes=\S+", lambda _: "changes=" + (",".join(f"{k}:{v}" for k, v in keep) or "（略）"), text, count=1) + f"（{note}）"
 
 
 def _pages(node, folder, who):
     """查法寫著設定頁（/api/<名稱>）、紀錄資料夾裡有 <名稱>.json（推來那一刻的；上線時改讀系統的 API）→ 已知的行：
-    有 sections 的（系統參數頁）列推來那種事件的程式（who）的參數；有 switches 的（自動調度分頁）列開著的開關與數字。資源快照（RESOURCES_SNAPSHOT）不是設定頁，不列。"""
+    有 sections 的（系統參數頁）列記這一筆的程式（who）的參數；有 switches 的（自動調度分頁）列開著的開關與數字。資源快照（RESOURCES_SNAPSHOT）不是設定頁，不列。"""
     out = []
     for name in dict.fromkeys(_PAGE.findall(node["lines"].get("查法", ""))):
         path = os.path.join(folder, f"{name}.json")
@@ -165,7 +165,7 @@ def _pages(node, folder, who):
 
         def at(needle):
             return next((k for k, ln in enumerate(lines, 1) if needle in ln), 1)
-        head = f"推來那一刻的設定頁（/api/{name}）"
+        head = f"這一筆那時候的設定頁（/api/{name}）"
         if isinstance(data, dict) and isinstance(data.get("sections"), list):
             params = [p for sec in data["sections"] for g in sec.get("groups") or [] for p in g.get("params") or []
                       if who and str(p.get("path", "")).split(".")[0] == who]
@@ -183,7 +183,7 @@ def _pages(node, folder, who):
 
 def changes(base, folder, push, last):
     """推來之前改了什麼：推來的那一行是哪一種事件（代碼），地圖「影響」寫著它的節（管這種事件的變更與設定），推來那一刻之前每一節的最後 last 筆
-    紀錄（_record：整頁存檔的只列改了的）與設定頁現在的值（_pages）→ 已知的行：第一行「【推來之前改了什麼】…」，接著每一節的行（檔名:行號　內容），
+    紀錄（_record：整頁存檔的只列改了的）與設定頁現在的值（_pages）→ 已知的行：第一行「【這一筆之前改了什麼】…」，接著每一節的行（檔名:行號　內容），
     最後一行寫推來之前沒有紀錄的節。已經在已知裡的行不再列。沒有地圖、沒有資料夾、推來的不是事件、沒有節管它是空的。"""
     code = playbook.event_of(push.get("event", ""))[0]
     maps, _ = load(base)
@@ -205,5 +205,5 @@ def changes(base, folder, push, last):
     if not lines and not empty:
         return []
     names = "〉〈".join(n["name"] for n in governing)
-    return ([f"【推來之前改了什麼】{code} 照資料地圖的「影響」歸〈{names}〉管；程式查的推來那一刻之前這幾節的紀錄（每一節最後 {last} 筆）與設定頁現在的值："]
-            + lines + ([f"推來那一刻之前沒有紀錄：〈{'〉〈'.join(empty)}〉"] if empty else []))
+    return ([f"【這一筆之前改了什麼】{code} 照資料地圖的「影響」歸〈{names}〉管；程式查的這一筆之前這幾節的紀錄（每一節最後 {last} 筆）與設定頁現在的值："]
+            + lines + ([f"這一筆之前沒有紀錄：〈{'〉〈'.join(empty)}〉"] if empty else []))

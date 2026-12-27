@@ -1360,6 +1360,38 @@ def t_checks_mine_real():
     assert [round(ln['at'] - at(0)) for ln in bare['checks'].state['lines'] if ln['check'] == '工作包停超過 1 分鐘'] == [69], bare['checks'].state['lines']
 
 
+def t_checks_said_real():
+    """用說的設定期檢查與記了某一種事件（框架討論紀錄第一百次）照真的讀法檔（rmf.service.json 的 check_add 一節寫的 events）、真的事件字典與資料地圖〈事件〉的關係
+    （量法 4 轉成的測試）：句子交給背景監看的那一支（track.Service.ask），程式對到一個條件才收；按「對」存的跟用點的那幾欄重播出來一樣（則數、時間、字，用說的多最後一行
+    「你說：…」）；記了警告、錯誤只說到那台車、等級對的那幾筆，寫字典的意思；第一次看之前記的不算；要 AI 才挑得出來的照實記成沒過。"""
+    import incidents
+    base = datetime(2026, 12, 27, 9, 0, 0, tzinfo=timezone(timedelta(hours=8)))
+    at = lambda t: (base + timedelta(seconds=t)).timestamp()                          # noqa: E731
+    hms = lambda t: (base + timedelta(seconds=t)).astimezone().strftime('%H:%M:%S')    # noqa: E731
+    robots = lambda t: [{'robot_id': 'tb1', 'seen': True, 'online': True, 'battery_pct': 85 if t < 90 else 25, 'is_charging': False},   # noqa: E731
+                        {'robot_id': 'tb2', 'seen': True, 'online': True, 'battery_pct': 85, 'is_charging': False}]
+    live = [{'at': at(t), 'interruptions': {'status': 200, 'body': {'available': True, 'stamp': at(t), 'ages': {}, 'items': []}},
+             'resources': {'status': 200, 'body': {'available': True, 'age_sec': 0.0, 'stamp': at(t), 'occupancies': [], 'stations': [], 'robots': robots(t)}},
+             'ws': {'status': 200, 'body': {'orchestrtor': {'step_counter': 100 + t, 'packages': []}, 'overpending_tasks': [], 'raw_tasks': [], 'processing_tasks': [],
+                                            'buffer_tasks': [], 'robots': []}}}
+            for t in range(0, 120)]
+
+    def rec(i, t, code, level, **fields):
+        return {'id': i, 'ts': (base + timedelta(seconds=t)).isoformat(), 'node': 'x', 'level': level, 'code': code, 'fields': fields, 'line': code}
+    events = [rec(1, -10, 'REG_ROBOT_OFFLINE', 'warn', robot='tb1', prev='IDLE'),                 # 第一次看之前記的：不算
+              rec(2, 20, 'REG_ROBOT_OFFLINE', 'warn', robot='tb1', prev='IDLE'), rec(3, 21, 'RSM_STALLED', 'warn', robot='tb2', resource='r', reason='offline'),
+              rec(4, 22, 'PRD_ROBOT_FAILED', 'error', robot='tb1', err='x', detail='y'), rec(5, 23, 'REG_STARTED', 'info', robots='tb1,tb2')]
+    got = incidents.said_vs_clicked(live, events, ('tb1 電量低於 30 叫我', 'tb1 有警告的時候跟我說', 'tb1 一出錯誤就叫我'))
+    assert got['problems'] == [] and [sp['name'] for sp in got['said']] == ['tb1 的電量（%）低於 30', 'tb1 記了警告', 'tb1 記了錯誤'], got
+    meaning = sim.dictionary_events()['REG_ROBOT_OFFLINE']['meaning'].split('。')[0]
+    texts = [ln['text'] for ln in got['lines']]
+    assert texts[0] == f'「tb1 記了警告」{hms(59)}：\n記了警告 1 筆：\n- {hms(20)} REG_ROBOT_OFFLINE｜車 tb1｜{meaning}\n你說：「tb1 有警告的時候跟我說」', texts
+    assert texts[1].startswith(f'「tb1 記了錯誤」{hms(59)}：\n記了錯誤 1 筆：\n- {hms(22)} PRD_ROBOT_FAILED｜車 tb1｜') and texts[1].endswith('\n你說：「tb1 一出錯誤就叫我」'), texts
+    assert texts[2:] == [f'「tb1 的電量（%）低於 30」{hms(119)}：\n低於 30 了：\n- 車 tb1｜電量（%） 25（上一次 85）\n你說：「tb1 電量低於 30 叫我」'], texts
+    problems = incidents.said_specs(live, events, ('tb2 的狀態變了跟我說',))[1]
+    assert len(problems) == 1 and problems[0].startswith('「tb2 的狀態變了跟我說」程式沒有對到一個條件'), problems
+
+
 def t_incidents():
     import incidents
     events = sim.dictionary_events()
@@ -1488,6 +1520,8 @@ def main():
               "算不出來不當成解除；工作包清單讀不到寫原樣；核對抓得到漏說，兩次讀之間出現又消失的列成觀察（量法 B′）", t_checks_real),
              ("定期檢查你加的照真的讀法檔（check_add 一節）與錄到的車斷線：工作包太久沒動在清單列著那台車時不說（除名之後那一筆不寫工作包，靠讀法檔寫的負責的車認得；拿掉這個關係就早說）、"
               "清單拿掉之後說一次寫幾點起沒變、換一步重算、做完不看；內建那一項說的不變", t_checks_mine_real),
+             ("用說的設定期檢查與記了某一種事件照真的讀法檔（check_add 的 events）、事件字典與資料地圖〈事件〉：程式對到一個條件才收；按「對」存的跟用點的重播出來一樣（用說的多附那一句）；"
+              "只說到那台車、等級對的那幾筆、寫字典的意思；第一次看之前的不算；要 AI 才挑得出來的記成沒過（量法 4）", t_checks_said_real),
              ("送的工作包照流程卡〈工作包〉走（照 S1 的樣子做的一包）：走完、一站一輪、站照送的順序、車是那一台、沒有出事；照時間排（幾乎同時的晚到只補時間）；"
               "少一站的做完、少了完成、中途中止、授權逾時換車各指出哪裡；做太久轉暫停照卡暫停著、人選略過那一站接著走（待辦 #189）；本機有錄好的 S1 時也照卡走完", t_flow),
              ("跟著讀（harness 的讀法，假的資料庫一批一批寫進去）：每次最多幾筆、讀滿了接著讀，讀到一半斷線、從記下的編號重連，不漏、不重複；"

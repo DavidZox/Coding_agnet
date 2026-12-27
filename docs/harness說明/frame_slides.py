@@ -118,7 +118,7 @@ def slides(B, F, A):
     # ---------------------------------------------------------------- 二、每一個模組的程式與內容在哪
     s = content("每一個模組：程式在哪、內容在哪", key="modules_table",
                 sub="程式在 agent_core/ 一個模組一個資料夾（網頁在 web_app/、技能的腳本在 skills_system/scripts/）；內容在 skills_system/ 與 prompts/。粗體＝出了問題先看的那一支。")
-    AI_AT = {"main_session": "第一關挑一種", "domain_session": "挑一節、寫一兩句", "verification": "太長才摘", "background": "用說的設提醒", "records": "對話太長才摘要"}
+    AI_AT = {"main_session": "第一關挑一種", "domain_session": "挑一節、寫一兩句", "verification": "太長才摘", "background": "用說的設（提醒、定期檢查）", "records": "對話太長才摘要"}
     head = ["模組", "機器人裡的", "管什麼", "程式（改它怎麼做）", "內容（改知識、做法、說法）", "AI"]
     data, fills = [], {}
     for k, m in enumerate(F["modules"], 1):

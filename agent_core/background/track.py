@@ -5,8 +5,9 @@
 （register：run_track、run_remind），回給 AI／人看的字與網頁要畫的事件；主對話每一輪接在最後的背景現況也從這裡讀（status_lines）。
 按鈕：點對到的那幾個的一個（start）、停止（stop）、點一個還沒到的時機（remind）、取消在等的（unremind）；網頁每 1 秒讀的狀態（state）。
 這些按鈕全部是程式，不叫 AI，也不寫進 AI 的對話紀錄。
-用說的設提醒（〈st4r2〉）：remind 的參數（原話）→ Service.ask——程式先對（tracking.narrow），剩一個就是它；剩好幾個或一個都不剩才叫 AI
-從程式列的挑（agent_core/background/hear.py，用網頁選的模型）；給人看一次，人按了（remind 帶著那一筆的編號）才等，原話照抄、到了附上。每一句存一筆
+用說的設提醒（〈st4r2〉；框架討論紀錄第一百次起一個入口、兩個引擎）：remind 的參數（原話）→ Service.ask——候選從兩邊一起列：追蹤的時機與定期檢查可以盯的條件
+（checks.Checks.asks：哪一個、數字程式取）；程式先對（tracking.narrow），剩一個就是它；剩好幾個或一個都不剩才叫 AI 從程式列的挑（agent_core/background/hear.py，
+用網頁選的模型）；給人看一次，人按了（remind 帶著那一筆的編號）才等或才加進定期檢查（跟用點的新增同一支 Checks.add），原話照抄、到了附上。每一句存一筆
 （logs/remind_jobs/<編號>/：選了什麼、為什麼）。
 哪個系統、照哪一張卡追只在資料：每個領域的資料夾裡的讀法檔（*.service.json）有 track 一節的那幾份，一份一組（walker.setup）。
 定期檢查（agent_core/background/checks.py；框架討論紀錄第八十九次）：讀法檔有 checks 一節的，一份一個（checks_from），同一圈裡排在追蹤之後。
@@ -22,7 +23,7 @@ import urllib.request
 from datetime import datetime
 
 from agent_core.background import checks, hear, tracking
-from agent_core.retrieval import walker
+from agent_core.retrieval import flowcards, walker
 from agent_core.common.config import (BACKGROUND_NOTICES, CHECK_AUTO, CHECK_DIRNAME, REMIND_JOBS_DIRNAME, TRACK_CHOICES_MAX, TRACK_SHOW_DONE_SEC,
                                       TRACK_TICK_SEC)
 from agent_core.common.settings import logs_path
@@ -30,6 +31,9 @@ from agent_core.records.jobstore import JobStore
 from skills_system.scripts import _api_common as api_common
 
 ASK_ID = re.compile(r"\d{8}_\d{6}(_\d+)?")          # 用說的設提醒那一筆的編號（網頁按的時候帶回來；別的字不收）
+CHECK_ID = "check:"                                   # 用說的設、挑到定期檢查的條件：卡片按鈕的 id 是 check:<領域>，key 是那一筆裡第幾個候選
+TRACK_KEYS = ("n", "group", "id", "name", "key", "text", "words", "ts", "waiting")                     # 每一句存的那一筆：追蹤的時機存這幾欄
+CHECK_KEYS = ("n", "engine", "domain", "id", "key", "thing", "which", "name", "text", "words", "spec", "need")   # 定期檢查的條件存這幾欄
 # 整句外面包著一對引號（AI 照下指令的習慣寫的，remind "…"）：拿掉再用——到了那一則會附上原話；裡面的引號、沒包住整句的不動
 QUOTED = re.compile(r'"([^"]*)"|\'([^\']*)\'|“([^“”]*)”|「([^「」]*)」')
 
@@ -151,6 +155,8 @@ class Service:
         """點了一個時機（〈st4r〉）→ 那一組的 Board.remind：{wait}（開始等）、{said, ts}（已經到了）、{problem}。ask 是用說的設時那一筆的編號
         （〈st4r2〉）：原話照那一筆存的（不收網頁送來的字），人按了什麼記進那一筆。"""
         job = self.jobs.load(ask) if ASK_ID.fullmatch(ask or "") else None
+        if tid.startswith(CHECK_ID):
+            return self._add(tid, key, ask, job)
         with self.lock:
             got = [g.board.remind(tid, key, (job or {}).get("said") or "") for g in self.groups if any(t.id == tid for t in g.board.trackers)]
             answer = got[0] if got else {"problem": "沒有在追這一個"}
@@ -163,56 +169,119 @@ class Service:
             self.jobs.save(job)
         return answer
 
+    def _add(self, tid, key, ask, job):
+        """按了條件的那一個（框架討論紀錄第一百次）：照那一筆存的候選（不收網頁送來的字）交給那個領域的 Checks.add——跟用點的新增同一支、同一份 added.json，
+        多存人說的那一句（said）→ {added: 名字, say: 程式寫的那一句} 或 {problem}；人按了什麼記進那一筆。"""
+        o = next((x for x in (job or {}).get("options") or [] if x.get("engine") == "check" and x.get("id") == tid and str(x.get("n")) == key and x.get("spec")), None)
+        c = next((c for c in self.checks if CHECK_ID + c.domain == tid), None)
+        if o is None or c is None:
+            return {"problem": "找不到這一項：要從用說的那一張卡片上按"}
+        with self.lock:
+            got = c.add(dict(o["spec"], said=job["said"]))
+            if self.asking and self.asking["ask"] == ask:
+                self.asking = None
+            if self.shown and self.shown["ask"] == ask:
+                self.shown = None
+        answer = {"added": got["spec"]["name"], "say": got["say"]} if got["ok"] else {"problem": got["error"]}
+        job["pressed"].append({"at": time.time(), "id": tid, "key": key, "answer": answer})
+        self.jobs.save(job)
+        return answer
+
     def occasions(self):
         """用說的設提醒時可以挑的（〈st4r2〉）：每一組的 Board.asks 合在一起（多帶 group：第幾組）。"""
         with self.lock:
             return [dict(o, group=k) for k, g in enumerate(self.groups) for o in g.board.asks()]
 
     def ask(self, said, heard, note):
-        """remind 的參數（人的原話，〈st4r2〉）→ 給人看的那一張。說的是整個走完（tracking.whole，例：「整包做完叫我」）：照實說本來就會通知，不設
-        （card 的 whole）。其他的程式先對（tracking.narrow：只認按鈕上的字），剩一個就是它；剩好幾個或一個都不剩才叫 heard(said, [每一個時機那一行])
-        → hear.pick 的結果（連不到、回的不能用是 error，當成沒有），叫之前 note(字) 在右欄寫一行。挑到的已經到了：直接說到了幾點（Board.remind，不用按）。
-        → {ask: 這一筆的編號, said, by: 程式／AI, found: 程式對到的字, pick: {id, key, text}（挑到的）, reason（AI 的）, already: 幾點到（挑到的已經到了）,
-           none: 沒對到的說法, others: [{id, key, text}]（其他還沒到、還沒在等的，最多 TRACK_CHOICES_MAX 個）, more,
-           hint: 通用的說法（叫了 AI 的都附：程式自己對不出來，教人下次用按鈕上的字）}。
-        每一句存一筆（jobs/<編號>/job.json：原話、列的時機、程式對到的字、剩下哪幾個、AI 挑的與為什麼、給人看的、人按了什麼、提示與流程卡的版本；
+        """remind 的參數（人的原話，〈st4r2〉；框架討論紀錄第一百次起一個入口、兩個引擎）→ 給人看的那一張。候選從兩邊一起列：追蹤的時機（在追的每一包，occasions）與
+        定期檢查可以盯的條件（每一個領域的 Checks.asks：哪一個、數字由程式從句子取）。說的是整個走完（tracking.whole，例：「整包做完叫我」）：照實說本來就會通知，不設（card 的 whole）。
+        其他的程式先對（tracking.narrow：只認按鈕上的字），剩一個就是它；剩好幾個或一個都不剩才叫 heard(said, [每一個候選那一行]) → hear.pick 的結果（連不到、回的不能用是 error，
+        當成沒有），叫之前 note(字) 在右欄寫一行。挑到的時機已經到了：直接說到了幾點（Board.remind，不用按）。挑到的條件：先核對一次（Checks.add 的 dry：程式寫的那一句；
+        已經有一樣的照實說）；沒說哪一個的（全部），名單上的每一個另外列成按鈕；要數字的那一種句子裡沒有數字：照實問（need），沒有「對」。
+        → {ask: 這一筆的編號, said, by: 程式／AI, found: 程式對到的字, pick: {id, key, text（條件的多帶 say：程式寫的那一句）}（挑到的）, reason（AI 的）, already: 幾點到（挑到的已經到了）,
+           need: 還少一個數字（挑到的條件）, none: 沒對到的說法, menu: [可以盯的，一種一行]（有條件的時候、沒對到時）,
+           others: [{id, key, text}]（挑到時機的：其他還沒到、還沒在等的時機；挑到條件的：沒說哪一個的是名單上的每一個，說了的是其他對到的條件；沒挑到的：兩邊都列；
+           最多 TRACK_CHOICES_MAX 個）, more, hint: 通用的說法（叫了 AI、有在追的、挑的不是條件、沒有列可以盯的（menu 的第一行就是它）才附：程式自己對不出來，教人下次用按鈕上的字）}。
+        每一句存一筆（jobs/<編號>/job.json：原話、列的候選、程式對到的字、剩下哪幾個、挑的是第幾個、AI 挑的與為什麼、給人看的、人按了什麼、提示與流程卡的版本；
         calls.jsonl：叫 AI 的那一次；規劃書第 0 節第 7 條）。"""
-        options = self.occasions()
-        if not options:
+        options = [dict(o, engine="track") for o in self.occasions()]
+        conds = []
+        with self.lock:
+            for c in self.checks:
+                conds += c.asks(said, tracking.narrow(said, options)[0])[0]
+        if not options and not conds:
             return {"said": said, "none": "沒有可以設提醒的時機：提醒掛在在追的那一包上（先「/track <名字>」），時機照流程卡的「提醒」那一行"}
-        many = len({o["id"] for o in options}) > 1
+        times = options
+        options = times + conds
+        many = len({o["id"] for o in times}) > 1
         for n, o in enumerate(options, 1):
-            o.update(n=n, label=(f"「{o['name']}」" if many else "") + o["text"])
-        ends = next(((k, w) for k, g in enumerate(self.groups) for w in [tracking.whole(said, g.board.flow, options)] if w), None)
+            o.update(n=n, label=(f"「{o['name']}」" if many and o["engine"] == "track" else "") + o["text"])
+            if o["engine"] == "check":
+                o.update(id=CHECK_ID + o["domain"], key=str(n))
+        ends = next(((k, w) for k, g in enumerate(self.groups) if any(o["group"] == k for o in times)
+                     for w in [tracking.whole(said, g.board.flow, options)] if w), None)
         if ends:                                                    # 說的是整個走完：本來就會說，不設、不叫 AI
-            names = list(dict.fromkeys(o["name"] for o in options if o["group"] == ends[0]))
+            names = list(dict.fromkeys(o["name"] for o in times if o["group"] == ends[0]))
             card = {"said": said, "by": "程式", "found": [ends[1]], "none": tracking.always(self.groups[ends[0]].board.flow, names), "whole": True, "others": [], "more": 0}
             return self._keep(card, options, [ends[1]], [], None)
         found, left = tracking.narrow(said, options)
         pool, got, chosen = left or options, None, left[0] if len(left) == 1 else None
         if chosen is None:
-            note(f"⏰ 程式對不出是哪一個（對到的字：{'、'.join(found) or '沒有'}），請 AI 從 {len(pool)} 個時機裡挑一個…")
+            what = "時機" if not conds else "條件" if not times else "時機與條件"
+            note(f"⏰ 程式對不出是哪一個（對到的字：{'、'.join(found) or '沒有'}），請 AI 從 {len(pool)} 個{what}裡挑一個…")
             got = heard(said, [_line(o) for o in pool])
             chosen = None if got["pick"] is None else pool[got["pick"]]
         card = {"said": said, "by": "程式" if got is None else "AI", "found": found}
         if got:
             card["reason"] = got["reason"]
+        rest_times = [o for o in times if not o["ts"] and not o["waiting"] and o is not chosen]
+        rest_conds = [o for o in left if o["engine"] == "check" and o["spec"] and o is not chosen]      # 條件只列對到字的（全部列會是一長串不相關的）
         if chosen is None:
-            card["none"] = "卡上可以提醒的時機裡沒有對到你說的" + ("（AI 連不到或回的不能用）" if got["error"] else "")
-        else:
+            if not conds:
+                card["none"] = "卡上可以提醒的時機裡沒有對到你說的" + ("（AI 連不到或回的不能用）" if got["error"] else "")
+            else:                                                   # AI 連不到不是盯不了：照樣列按鈕與可以盯的，讓人點
+                card["none"] = "程式對不出是哪一個（AI 連不到或回的不能用）" if got["error"] else "現在盯不了你說的這個：可以提醒的時機、可以盯的條件裡都沒有對到"
+            rest = rest_times + rest_conds
+        elif chosen["engine"] == "track":
             card["pick"] = {"id": chosen["id"], "key": chosen["key"], "text": chosen["label"]}
             if chosen["ts"]:
                 with self.lock:
                     answer = next((g.board.remind(chosen["id"], chosen["key"], said) for g in self.groups
                                    if any(t.id == chosen["id"] for t in g.board.trackers)), {})
                 card["already"] = _hms(answer.get("ts") or chosen["ts"])
-        rest = [o for o in options if not o["ts"] and not o["waiting"] and o is not chosen]
+            rest = rest_times
+        else:
+            c = next(c for c in self.checks if c.domain == chosen["domain"])
+            with self.lock:
+                dry = c.add(chosen["spec"], dry=True) if chosen["spec"] else None
+                each = c.each(chosen) if dry and dry["ok"] and not chosen["which"] else []
+            if dry is None:
+                card["need"] = f"要盯的是「{chosen['text']}」：還少一個數字（{chosen['need']}），再說一次、帶數字（程式不替你填）"
+                rest = []
+            elif not dry["ok"]:
+                card["none"] = dry["error"]
+                rest = []
+            else:
+                card["pick"] = {"id": chosen["id"], "key": chosen["key"], "text": chosen["label"], "say": dry["say"]}
+                for n, o in enumerate(each, len(options) + 1):               # 沒說哪一個：名單上的每一個也存進這一筆（按了照編號找）
+                    o.update(n=n, id=CHECK_ID + o["domain"], key=str(n), label=o["text"])
+                options += each
+                rest = each or rest_conds
+        if conds and chosen is None:                                 # 都沒對到：照實說現在盯不了，列可以盯的
+            card["menu"] = self._menu(bool(times))
         card.update(others=[{"id": o["id"], "key": o["key"], "text": o["label"]} for o in rest[:TRACK_CHOICES_MAX]],
                     more=max(0, len(rest) - TRACK_CHOICES_MAX))
-        if got is not None:
-            card["hint"] = "；".join(dict.fromkeys(tracking.hint(g.board.flow) for k, g in enumerate(self.groups)
-                                                  if any(o["group"] == k for o in options)))
-        return self._keep(card, options, found, left, got)
+        hint = "；".join(dict.fromkeys(tracking.hint(g.board.flow) for k, g in enumerate(self.groups) if any(o["group"] == k for o in times)))
+        if got is not None and hint and "menu" not in card and (chosen is None or chosen["engine"] == "track"):   # 挑到條件的不教時機的字；列了可以盯的，第一行就是它
+            card["hint"] = hint
+        return self._keep(card, options, found, left, got, chosen)
+
+    def _menu(self, tracked):
+        """盯不了的時候列可以盯的（一種一行）：追蹤的時機照卡（沒有在追的寫要先追蹤）、定期檢查每一種東西看得到的（Checks.menu）。"""
+        out = [f"在追的工作：{tracking.hint(g.board.flow)}" + ("" if tracked else "（要先追蹤那一包：/track <名字>）") for g in self.groups]
+        with self.lock:
+            out += [f"定期檢查——{line}" for c in self.checks for line in c.menu()]
+        return out
 
     def pending_ask(self):
         """在等人回的「對嗎？」→ {ask: 那一張的編號, text: 問的那一句（網頁上寫的一樣）}；沒有是 None。"""
@@ -227,8 +296,12 @@ class Service:
             card, self.shown = self.shown, None
         if card is None:
             return ""
+        if card.get("pick", {}).get("id", "").startswith(CHECK_ID):
+            return "定期檢查還沒加：要你在輸入框上面按「對」才會開始" + ("（不是這個就點別的）。" if card.get("others") else "。")
         if card.get("pick"):
             return "提醒還沒開始等：要你在輸入框上面按「對」才會開始" + ("（不是這個時機就點別的）。" if card.get("others") else "。")
+        if any(o["id"].startswith(CHECK_ID) for o in card.get("others") or []):
+            return "還沒開始：要你在輸入框上面點一個才會開始。"
         return "提醒還沒開始等：要你在輸入框上面點一個時機才會開始。"
 
     def answer_ask(self, ask, yes):
@@ -243,18 +316,20 @@ class Service:
         if yes:
             got = self.remind(card["pick"]["id"], card["pick"]["key"], ask)
             text = got.get("problem") or (f"⏰ 好，{card['pick']['text']} 時提醒你。" if "wait" in got
+                                          else f"⏰ 好，加了定期檢查「{got['added']}」：{got['say']}。" if "added" in got
                                           else f"⏰ {card['pick']['text']} 已經到了（{_hms(got['ts'])}）。" if got.get("ts") else "⏰ 好。")
             return {"text": text, "events": [{"channel": "track", "answered": {"ask": ask, "yes": True, "text": text}}]}
         job = self.jobs.load(ask)
         if job:
             job["pressed"].append({"at": time.time(), "answer": "不對"})
             self.jobs.save(job)
-        text = "⏰ 好，不設這個時機。" + ("要的話點下面別的時機。" if card.get("others") else "")
+        text = ("⏰ 好，不加這一項。" if card["pick"]["id"].startswith(CHECK_ID) else "⏰ 好，不設這個時機。") \
+            + ("要的話點下面別的。" if card.get("others") and card["pick"]["id"].startswith(CHECK_ID) else "要的話點下面別的時機。" if card.get("others") else "")
         return {"text": text, "events": [{"channel": "track", "answered": {"ask": ask, "yes": False, "text": text,
                                                                            "others": card.get("others") or [], "more": card.get("more", 0)}}]}
 
-    def _keep(self, card, options, found, left, got):
-        """存一筆（〈st4r2〉；規劃書第 0 節第 7 條）：固定的欄位。挑到了、還沒到的那一張是在等人回「對嗎？」的（asking）。"""
+    def _keep(self, card, options, found, left, got, chosen=None):
+        """存一筆（〈st4r2〉；規劃書第 0 節第 7 條）：固定的欄位（chosen：程式或 AI 最後挑的是第幾個，還少數字的、已經有的也記）。挑到了、還沒到的那一張是在等人回「對嗎？」的（asking）。"""
         jid = self.jobs.new_id()
         card["ask"] = jid
         with self.lock:
@@ -264,8 +339,8 @@ class Service:
             self.jobs.append(jid, "calls.jsonl", {"role": "hear", "model": got["model"], "system": got["system"], "user": got["user"],
                                                   "response": got["raw"], "error": got["error"], "ms": got["ms"]})
         self.jobs.save({"id": jid, "at": time.time(), "said": card["said"],
-                        "options": [{k: o[k] for k in ("n", "group", "id", "name", "key", "text", "words", "ts", "waiting")} for o in options],
-                        "found": found, "left": [o["n"] for o in left],
+                        "options": [{k: o.get(k) for k in (CHECK_KEYS if o.get("engine") == "check" else TRACK_KEYS)} for o in options],
+                        "found": found, "left": [o["n"] for o in left], "chosen": chosen["n"] if chosen else None,
                         "hear": {k: got[k] for k in ("model", "pick", "none", "reason", "ms", "error")} if got else None,
                         "card": {k: v for k, v in card.items() if k != "ask"}, "pressed": [],
                         "versions": {"prompt": hear.version(), "cards": [_version(g.board.flow) for g in self.groups]}})
@@ -317,7 +392,10 @@ class Service:
 
 
 def _line(o):
-    """給 AI 看的一個時機（〈st4r2〉）：「名字」那個時機（已經到了、在等了照寫）——名字一定寫（人說的是不是這一包要對得到）。"""
+    """給 AI 看的一個候選（〈st4r2〉）：時機寫「名字」那個時機（已經到了、在等了照寫）——名字一定寫（人說的是不是這一包要對得到）；
+    定期檢查的條件寫「條件：」開頭（框架討論紀錄第一百次，提示照這個分兩種）。"""
+    if o.get("engine") == "check":
+        return f"條件：{o['text']}"
     return (f"「{o['name']}」{o['text']}" + (f"（已經到了 {_hms(o['ts'])}）" if o["ts"] else "")
             + ("（已經在等了）" if o["waiting"] else ""))
 
@@ -345,7 +423,8 @@ def groups_from(base, root):
 
 
 def checks_from(base, root):
-    """技能書底下每一份有 checks 一節的讀法檔 → [checks.Checks]（存在 root/<領域>/；網址照讀法檔的 url，env 有設用 env）、[寫錯的地方]。"""
+    """技能書底下每一份有 checks 一節的讀法檔 → [checks.Checks]（存在 root/<領域>/；網址照讀法檔的 url，env 有設用 env；記了某一種事件那一種讀事件照同一份的 events_db、
+    說到什麼照資料地圖〈事件〉的關係——walker.setup，讀法檔沒有 track 一節或事件資料庫的沒有這一種）、[寫錯的地方]。"""
     services, _ = api_common.load_services(base)        # 讀法檔本身寫錯的由 api_query 與完整性檢查說
     got, problems = [], []
     for name, path in api_common.service_files(base).items():
@@ -356,7 +435,9 @@ def checks_from(base, root):
         if err:
             problems.append(f"{os.path.basename(path)}：{err}")
             continue
-        c = checks.Checks(svc, url, os.path.join(root, os.path.basename(os.path.dirname(path))))
+        parts, _ = walker.setup(base, path)            # 寫錯的由追蹤那一邊（groups_from）說
+        events = {"source": walker.Source(parts["db"]), "links": flowcards.related(parts["flow"], parts["maps"])[0], "words": parts["events"]} if parts else None
+        c = checks.Checks(svc, url, os.path.join(root, os.path.basename(os.path.dirname(path))), events=events)
         problems += [f"{os.path.basename(path)}：{b}" for b in c.problems]
         got.append(c)
     return got, problems
@@ -424,29 +505,41 @@ def run_track(raw):
     return f"[ERROR] {got['none']}。下一步：照使用者說的名字或編號的開頭再試一次；不知道是哪一個就問使用者。", events
 
 
-def run_remind(raw):
+def run_remind(raw, svc=None, heard=None):
     """技能 remind（skills_system/tools/remind.md）：參數是人的原話（照抄）→ (給 AI／人看的字, 網頁的事件：給人看的那一張，Service.ask)。
-    叫 AI 挑之前寫在右欄的那一行也是事件（progress）。有挑到的、沒對到但列了還沒到的時機的都是 [PASS]（等不等由人按）；說的是整個走完的照實說本來就會通知；沒有可以設的時機是 [ERROR]。"""
+    svc、heard：照哪一份背景、怎麼叫 AI 挑（沒給是網頁伺服器的那一份與 _heard；評測的假 remind 給它自己建的，evals/chat/scenarios.py——字照這一支）。
+    叫 AI 挑之前寫在右欄的那一行也是事件（progress）。有挑到的（時機或條件）、還少一個數字的、沒對到但列了按鈕的都是 [PASS]（等不等、加不加由人按）；說的是整個走完的
+    照實說本來就會通知；沒有可以設的是 [ERROR]（都沒對到的附上可以盯的）。"""
     said = (raw or "").strip()
     whole = QUOTED.fullmatch(said)
     said = next(x for x in whole.groups() if x is not None).strip() if whole else said
     if not said:
         return "[ERROR] 沒有寫什麼時候提醒：參數寫使用者的原話。", []
     events = []
-    card = service().ask(said, _heard, lambda text: events.append({"channel": "progress", "text": text}))
+    card = (svc or service()).ask(said, heard or _heard, lambda text: events.append({"channel": "progress", "text": text}))
     events.append({"channel": "track", "ask": card})
     pick = card.get("pick")
+    if pick and pick["id"].startswith(CHECK_ID):
+        return (f"[PASS] 問使用者：「我會在 {pick['text']} 時提醒你。對嗎？」——使用者在輸入框上面按了「對」才加進定期檢查"
+                f"（{card['by']}挑的；程式寫的：{pick['say']}；不是這個就點下面列的別的）。", events)
     if pick and card.get("already"):
         return f"[PASS] 「{pick['text']}」已經到了（{card['already']}），不用等。", events
     if pick:
         return (f"[PASS] 問使用者：「我會在 {pick['text']} 時提醒你。對嗎？」——使用者在輸入框上面按了「對」才開始等"
                 f"（{card['by']}挑的；不是這個時機就點下面列的別的）。", events)
+    if card.get("need"):
+        return f"[PASS] {card['need']}。", events
     if card.get("whole"):
         return f"[PASS] {card['none']}。", events
+    menu = "".join(f"\n- {x}" for x in card.get("menu") or [])
     if card.get("others"):
         rows = "\n".join(f"- {o['text']}" for o in card["others"])
+        if menu:
+            return f"[PASS] {card['none']}；列了按鈕給使用者點一個（點了才開始）：\n{rows}\n可以盯的：{menu}", events
         return f"[PASS] {card['none']}；列了還沒到的時機給使用者點一個（點了才開始等）：\n{rows}", events
-    return f"[ERROR] {card['none']}。下一步：照實告訴使用者（要先追蹤那一包，或卡上沒有這種時機）。", events
+    if menu:
+        return f"[ERROR] {card['none']}。下一步：照實告訴使用者現在盯不了，可以盯的是：{menu}", events
+    return f"[ERROR] {card['none']}。下一步：照實告訴使用者。", events
 
 
 def status_lines():

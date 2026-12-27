@@ -41,6 +41,8 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 用說的設定期檢查與追蹤一個入口（2026-12-27，第一百次）：自我測試 `--save-baseline <20261227_141123_phase_check> --only domain_selftest,rmf_sim_selftest`
+  （交辦與領域 92 → 93：加了 t_checks_said——用說的設：哪一個、數字只由程式取，程式先對、按「對」才存、存的跟用點的一樣，記了某一種事件；模擬調度系統 19 → 20：加了 t_checks_said_real——照錄好的真的代碼，說的跟點的說一樣的話；設計筆記 2.305）。
 - 關掉的領域由程式擋（2026-12-24，第七十六次，待辦 #158）：自我測試 `--save-baseline <20261224_200834_phase_check> --only chat_selftest`
   （主對話 32 → 33：加了 t_eval_off——只開幾個領域時對話評測照開著的判：該交給的都關著要回「沒有啟用」、一部分關著只看開著的那一半並要寫明另一半沒查、全部打開照舊；設計筆記 2.285）。
 - 第一段的準備（2026-12-24，第六十七～七十四次，待辦 #147、#153 與原始文本的分頁）：自我測試 `--save-baseline <20261224_121435_phase_check> --only chat_selftest,gate_selftest,host_selftest`

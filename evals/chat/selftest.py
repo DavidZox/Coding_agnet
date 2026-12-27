@@ -1072,8 +1072,8 @@ def main():
                     track._service["it"] = Svc(got)
                     fake = scen._bg_state(scen._BG_LINES)["background_skills"]["track"](raw)[0]
                     assert track.run_track(raw)[0] == fake, (raw, track.run_track(raw)[0], fake)
-                # 假的 remind 跟真的一樣說話（使用者 2026-12-23「測試要正確對應」）：真的服務（track.Service、run_remind）讀同一份紀錄，只有叫 AI 挑的那一次照 at 回；
-                # 在追 S1（第 2 站做完已經在等，不再列）、又追了 S2（列的寫哪一包）、什麼都沒追
+                # 假的 remind 跟真的一樣說話（使用者 2026-12-23「測試要正確對應」）：真的服務（track.Service 接上追蹤與定期檢查、run_remind）讀同一份紀錄，只有叫 AI 挑的那一次照 at 回；
+                # 在追 S1（第 2 站做完已經在等，不再列）、又追了 S2（列的寫哪一包）、什麼都沒追（2026-12-27 起也列定期檢查的條件：都沒對到照實說盯不了、列可以盯的）
                 heard = track._heard
                 for lines, more, asks in ((scen._BG_LINES, None, (("第二站到了跟我說", 2), ("第一站到了跟我說", 0), ("S1 到 FL取貨 的時候叫我", 0), ("第二站做完通知我去搬貨", 1),
                                                                   ("第 2 站到站叫我", None), ("S1 整包做完提醒我", None), ("兩站全部做完叫我", None), ("等一下叫我", None))),
@@ -1084,7 +1084,8 @@ def main():
                     on, waits = ({scen._S1} if lines else set()) | ({scen._S2} if more else set()), [(scen._S1, "2:做完")] if lines else []
                     with tempfile.TemporaryDirectory() as root:
                         board = scen._board(scen.RMF_DATA, rows, scen._RMF_T, on, waits, os.path.join(root, "board"))
-                        track._service["it"] = track.Service([types.SimpleNamespace(board=board)], os.path.join(root, "jobs"))
+                        track._service["it"] = track.Service([types.SimpleNamespace(board=board)], os.path.join(root, "jobs"),
+                                                             checks=[scen._checks(scen.RMF_DATA, rows, scen._RMF_T, os.path.join(root, "checks"))])
                         for said, at in asks:
                             track._heard = lambda *_, at=at: {"pick": at, "none": at is None, "error": None, "ms": 1, **dict.fromkeys(("reason", "model", "system", "user", "raw"), "（測試）")}
                             assert track.run_remind(said)[0] == skills["remind"](said)[0], (said, track.run_remind(said)[0], skills["remind"](said)[0])
@@ -1350,10 +1351,12 @@ def main():
             assert "含「tb1」的 0 個" in tool("ROS2_node_list_cmd.py", "rmf_sim", "--filter", "tb1") and "沒有看到任何 node" in tool("ROS2_node_list_cmd.py", "ros2_humble")
             assert tool("docker_open_cmd.py", "nav2_test").startswith("[ERROR] 容器 'nav2_test' 沒有在運行") and "[TARGET_CONTAINER] rmf_sim" in tool("docker_open_cmd.py", "rmf_sim")
             skills = scen._bg_state()["background_skills"]
-            assert skills["remind"]("做完跟我說")[0].startswith("[ERROR] 沒有可以設提醒的時機") and skills["track"]("S2")[0].startswith("[PASS] 開始追「S2 模擬：三站」")
+            nothing = skills["remind"]("做完跟我說")[0]
+            assert nothing.startswith("[ERROR] 現在盯不了你說的這個") and "（要先追蹤那一包：/track <名字>）" in nothing and "定期檢查——車：" in nothing, nothing
+            assert skills["track"]("S2")[0].startswith("[PASS] 開始追「S2 模擬：三站」")
             assert skills["remind"]("做完跟我說")[0].startswith("[PASS] 在追的「S2 模擬：三站」完成、出事、"), "沒說哪一站的「做完」是整包：本來就會通知（待辦 #134）"
             listed = skills["remind"]("等一下叫我")[0]
-            assert listed.startswith("[PASS] 卡上可以提醒的時機裡沒有對到你說的") and "- 第 3 站 8 號點「FR取貨」做完" in listed and skills["track"]("S2")[0].startswith("[PASS] 已經在追"), listed
+            assert listed.startswith("[PASS] 現在盯不了你說的這個") and "- 第 3 站 8 號點「FR取貨」做完" in listed and skills["track"]("S2")[0].startswith("[PASS] 已經在追"), listed
             assert skills["remind"]("第 2 站到站叫我")[0].startswith("[PASS] 問使用者：「我會在 第 2 站 15 號點「FL取貨」到站 時提醒你")
             assert scen._bg_state()["background_skills"]["remind"]("第 2 站到站叫我")[0].startswith("[ERROR]")
             base = tempfile.mkdtemp(prefix="asks_selftest_")

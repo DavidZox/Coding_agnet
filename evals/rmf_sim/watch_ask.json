@@ -1,0 +1,31 @@
+{
+ "說明": "用說的設定期檢查與追蹤合成一個入口的真模型評測（框架討論紀錄第一百次，量法第 1 條）：句子與答案 2026-12-27 跑之前寫好（記在框架討論紀錄第一百次），之後不改句子、答案或提示。want：key＝追蹤的時機（在追的那一包）；check＝定期檢查的條件（thing、which：名單上的 key，空的＝全部；kind：now 現況或某一欄、still 太久沒動、event 記了某一種事件；field：空的＝現況；below、minutes、level）；check 的 need＝要數字的那一種沒說數字（卡片照實問，沒有「對」）；none＝盯不了（照實說、列可以盯的）。by＝程式：該程式對到、不叫 AI（其他的程式對不出來，交給 AI）。每一次換無關的字：fillers 照第幾次（前面加、後面加）。roster：世界停的那一刻名單上要有的（站的名單是有車停、要來、排隊的：車配到、要去第 1 站的 FR取貨（8）才在上面；2026-12-27 做的時候補上，句子與答案沒改，框架討論紀錄第一百次〈做的時候改的〉）。",
+ "segment": "offline",
+ "package": "評測 offline：兩站",
+ "occasions": ["第 1 站 8 號點「FR取貨」到站", "第 1 站 8 號點「FR取貨」做完", "第 2 站 15 號點「FL取貨」到站", "第 2 站 15 號點「FL取貨」做完"],
+ "roster": {"車": ["tb1", "tb2"], "工作包": ["6ab817a5-9988-433e-9375-e0711d62fb92"], "站": ["8"]},
+ "fillers": [["", ""], ["麻煩", ""], ["", "，謝謝"]],
+ "sentences": [
+  {"kind": "① 現況低於", "said": "tb1 電量低於 30 叫我", "want": {"check": {"thing": "車", "which": "tb1", "kind": "now", "field": "battery_pct", "below": 30}}, "by": "程式"},
+  {"kind": "① 現況低於", "said": "tb2 的電量掉到 20% 以下就跟我說", "want": {"check": {"thing": "車", "which": "tb2", "kind": "now", "field": "battery_pct", "below": 20}}},
+  {"kind": "① 現況低於", "said": "任何一台車電量低於 15 都要叫我", "want": {"check": {"thing": "車", "which": "", "kind": "now", "field": "battery_pct", "below": 15}}, "by": "程式"},
+  {"kind": "① 現況低於", "said": "tb1 電量太低的時候叫我", "want": {"check": {"thing": "車", "which": "tb1", "need": "低於多少"}}},
+  {"kind": "② 變了才說", "said": "tb2 的狀態變了跟我說", "want": {"check": {"thing": "車", "which": "tb2", "kind": "now", "field": "", "below": null}}},
+  {"kind": "② 變了才說", "said": "tb1 開始充電或停止充電時通知我", "want": {"check": {"thing": "車", "which": "tb1", "kind": "now", "field": "is_charging", "below": null}}},
+  {"kind": "② 變了才說", "said": "評測 offline：兩站 的狀態有變就說", "want": {"check": {"thing": "工作包", "which": "6ab817a5-9988-433e-9375-e0711d62fb92", "kind": "now", "field": "status", "below": null}}, "by": "程式"},
+  {"kind": "② 變了才說", "said": "FR取貨 停的車有變化時跟我說", "want": {"check": {"thing": "站", "which": "8", "kind": "now", "field": "occupants", "below": null}}},
+  {"kind": "③ 太久沒動", "said": "評測 offline：兩站 停在同一步超過 10 分鐘跟我說", "want": {"check": {"thing": "工作包", "which": "6ab817a5-9988-433e-9375-e0711d62fb92", "kind": "still", "minutes": 10}}},
+  {"kind": "③ 太久沒動", "said": "還沒做完的工作包只要太久沒動超過 5 分鐘就叫我", "want": {"check": {"thing": "工作包", "which": "", "kind": "still", "minutes": 5}}},
+  {"kind": "③ 太久沒動", "said": "評測 offline：兩站 卡住 15 分鐘沒動靜的話通知我", "want": {"check": {"thing": "工作包", "which": "6ab817a5-9988-433e-9375-e0711d62fb92", "kind": "still", "minutes": 15}}},
+  {"kind": "④ 追蹤的時機", "said": "評測 offline：兩站 到第 2 站叫我", "want": {"key": "2:到站"}},
+  {"kind": "④ 追蹤的時機", "said": "第 1 站做完叫我", "want": {"key": "1:做完"}, "by": "程式"},
+  {"kind": "④ 追蹤的時機", "said": "車到第二站的時候提醒我去拿貨", "want": {"key": "2:到站"}},
+  {"kind": "⑤ 事件那一種", "said": "tb1 一出錯誤就叫我", "want": {"check": {"thing": "車", "which": "tb1", "kind": "event", "level": "ERROR"}}, "by": "程式"},
+  {"kind": "⑤ 事件那一種", "said": "tb2 有警告的時候跟我說", "want": {"check": {"thing": "車", "which": "tb2", "kind": "event", "level": "WARN"}}, "by": "程式"},
+  {"kind": "⑤ 事件那一種", "said": "任何車有錯誤紀錄就叫我", "want": {"check": {"thing": "車", "which": "", "kind": "event", "level": "ERROR"}}},
+  {"kind": "⑥ 盯不了的", "said": "tb1 的溫度超過 60 度叫我", "want": {"none": true}},
+  {"kind": "⑥ 盯不了的", "said": "有人走進管制區就跟我說", "want": {"none": true}},
+  {"kind": "⑥ 盯不了的", "said": "倉庫的門打開時叫我", "want": {"none": true}},
+  {"kind": "⑥ 盯不了的", "said": "調度系統的 CPU 太忙的時候跟我說", "want": {"none": true}}
+ ]
+}
