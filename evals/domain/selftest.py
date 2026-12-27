@@ -4162,16 +4162,18 @@ def main():
             # 看一次：第一次從現在最後一號之後開始（之前的不算）、等級對又說到那個東西的才說（頓號分開的也算、學過的名字）、最多列幾筆、資料庫重建或還原過接著讀（那一句只跟著對到的說）、
             # 讀不到記下來下一次接著讀、說的時候附上人說的那一句、重新開不重說；asks：哪一個只照名單上的名字（只有數字的不算）、沒對到是全部、數字與單位、要數字的沒說照樣列（need）；
             # Service.ask 一個入口：程式對到一個條件不叫 AI、按了才加（跟用點的同一支、多存那一句）、網頁送來的對不上不加、沒說哪一個列名單上的每一個、還少數字照實問（沒有「對」）、
-            # 已經有一樣的照實說、都沒對到照實說盯不了並列可以盯的（條件不列成按鈕）、在追的時機與條件一起列（給 AI 的條件寫「條件：」；按鈕上的字的提示只在 AI 挑到時機、沒有列可以盯的時附）、整個走完照舊；打字回對／不對；還沒按補的那一句
+            # 已經有一樣的照實說、都沒對到照實說盯不了並列可以盯的（條件不列成按鈕）、在追的時機與條件一起列（給 AI 的條件寫「條件：」；按鈕上的字的提示只在 AI 挑到時機、沒有列可以盯的時附）、整個走完照舊；打字回對／不對；還沒按補的那一句；
+            # 只列句子說到的東西的條件（第一百零一次，待辦 #195：名字、東西的字、按鈕上的字；沒說到的不給 AI）、兩邊都沒有可以列的不叫 AI（程式說盯不了、照樣存一筆）、名字裡的數字不算
             from datetime import datetime, timedelta, timezone
             from agent_core.background import checks, track, tracking
             from agent_core.retrieval import datamap, flowcards
             from agent_core.common.config import CHECK_ADD_EVERY_DEFAULT, CHECK_ADDED_NAME
             from skills_system.scripts._api_common import Service
             # 句子裡的數字（程式取）
-            assert checks.numbers("c1 電力低於 30 叫我", ["c1"]) == [(30.0, "")] and checks.numbers("c1 電力低於 30 叫我") == [(1.0, ""), (30.0, "")], "對到的名字先拿掉"
+            assert checks.numbers("15 號點的車電力低於 30 叫我", ["15 號點"]) == [(30.0, "")] and checks.numbers("15 號點的車電力低於 30 叫我") == [(15.0, ""), (30.0, "")], "對到的字先拿掉"
             assert checks.numbers("電力掉到 2 0% 以下、第 2 張單、第3步") == [(20.0, "%")], "空白不算；「第」開頭的是第幾"
             assert checks.numbers("停超過 10 分鐘、1.5 小時、90秒、3 鐘頭、5分") == [(10.0, "分"), (1.5, "小時"), (90.0, "秒"), (3.0, "小時"), (5.0, "分")]
+            assert checks.numbers("tb9 電力低於 30 叫我") == [(30.0, "")] and checks.numbers("amr_07 低於5%") == [(5.0, "%")], "名單上沒有的名字裡的數字不算（名字的一部分）"
             assert checks._name_words("c1", "") == ["c1"] and checks._name_words("o-1", "「撿貨單一」") == ["撿貨單一"] and checks._name_words("7", "7") == [], \
                 "按鈕上的字：名字（沒有是 key）；只有數字的不算"
             carts = {"label": "推車", "desc": "每台推車", "get": "/api/carts", "stamp": "stamp", "rows": "carts", "key": {"path": "id"}, "state": ["state"],
@@ -4283,7 +4285,7 @@ def main():
             s2 = make("checks_said_asks")
 
             def left(said, drop=()):
-                got, problems = s2.asks(said, drop)
+                got, problems, _ = s2.asks(said, drop)
                 assert problems == [], problems
                 return tracking.narrow(said, got)
             found, kept = left("c1 電力低於 30 叫我")
@@ -4304,8 +4306,13 @@ def main():
             assert [o["spec"]["below"] for o in left("A-15 的 c1 電力低於 30", ["A-15"])[1]] == [30.0], "別的地方對到的字（追蹤的時機）裡的數字不算"
             assert [(o["text"], o["spec"]["level"]) for o in left("c1 一出錯誤就叫我")[1]] == [("事件紀錄記了 c1 的錯誤（ERROR）", "ERROR")]
             assert {o["which"] for o in left("7 號車電力低於 30")[1]} == {""}, "只有數字的名字不算哪一個"
+            assert s2.asks("倉庫的門打開時叫我")[0] == [], "句子沒說到任何一種東西：一個條件都不列（待辦 #195）"
+            assert {o["thing"] for o in s2.asks("車子停下來的時候叫我")[0]} == {"車"} and {o["thing"] for o in s2.asks("訂單的貨放好了叫我")[0]} == {"訂單"}, "說到東西的字：只列那一種"
+            assert {o["thing"] for o in s2.asks("電力低於 30")[0]} == {"車"} and {o["thing"] for o in s2.asks("撿貨單一 有變就說")[0]} == {"訂單"}, "按鈕上的字、名單上的名字：只列那一種"
+            got = s2.asks("c1 電力低於 30")[2]
+            assert set(got) == {"車", "訂單"} and [m[0] for m in got["車"]] == ["c1", "c2", "7"], ("名單也回（同一次讀的；第一百零一次）", got)
             down.append(1)
-            assert s2.asks("c1 電力低於 30")[1] == ["讀不到車的名單（讀不到：連不上）", "讀不到訂單的名單（讀不到：連不上）"]
+            assert s2.asks("c1 電力低於 30")[1:] == (["讀不到車的名單（讀不到：連不上）", "讀不到訂單的名單（讀不到：連不上）"], {})
             down.clear()
             # Service.ask：一個入口（沒有在追的，只有條件）
             jobs = os.path.join(tmp, "checks_said_jobs")
@@ -4323,6 +4330,17 @@ def main():
             def job(jid):
                 with open(os.path.join(jobs, jid, "job.json"), encoding="utf-8") as f:
                     return json.load(f)
+            # 說了名字、名單上沒有：不挑、不叫 AI，照實說現在有哪些（以前當成沒說是哪一台，變成全部的車；第一百零一次）；名單讀不到的說讀不到、原因，不替人換成全部
+            card = bg.ask("c9 電力低於 30 叫我", fake(), notes.append)
+            assert heard == [] and notes == [] and card["by"] == "程式" and "pick" not in card and card["lost"] == ["c9"] and card["others"] == [] and "menu" not in card \
+                and card["none"].startswith("名單上沒有「c9」（現在有——車：c1、c2、7；訂單：") and card["none"].endswith("）：照名單上的名字再說一次"), card
+            assert (job(card["ask"])["card"]["lost"], job(card["ask"])["chosen"], mine.added) == (["c9"], None, []), "照樣存一筆、不加"
+            assert track.run_remind("c9 電力低於 30 叫我", bg, fake())[0].startswith("[ERROR] 名單上沒有「c9」（現在有——"), "技能回的第一行就說"
+            down.append(1)
+            card = bg.ask("c1 電力低於 30 叫我", fake(), notes.append)
+            down.clear()
+            assert heard == [] and "pick" not in card and card["lost"] == ["c1"] \
+                and card["none"] == "讀不到名單，對不出「c1」是哪一個（讀不到車的名單（讀不到：連不上）；讀不到訂單的名單（讀不到：連不上））", card
             card = bg.ask("c1 電力低於 30 叫我", fake(), notes.append)
             say = "每 1 分鐘看 c1 的電力，低於 30 才說"
             assert heard == [] and notes == [] and card["by"] == "程式" and card["pick"] == {"id": "check:wms", "key": card["pick"]["key"], "text": "c1 的電力低於 30", "say": say} \
@@ -4362,12 +4380,17 @@ def main():
             need = "要盯的是「c1 的電力低於多少（還沒說數字）」：還少一個數字（低於多少），再說一次、帶數字（程式不替你填）"
             assert card["need"] == need and "pick" not in card and card["others"] == [] and bg.pending_ask() is None and card["by"] == "AI", card
             assert track.run_remind("c1 電力太低的時候叫我", bg, fake(pick=1))[0] == f"[PASS] {need}。"
-            # 都沒對到：照實說盯不了，列可以盯的（條件不列成按鈕）；AI 連不到不說盯不了，照樣列可以盯的
+            # 都沒對到：照實說盯不了，列可以盯的（條件不列成按鈕）；AI 連不到不說盯不了，照樣列可以盯的；給 AI 的只有說到的那一種東西的條件
             menu = ["定期檢查——車：現況、電力變了；電力低於多少；記了錯誤、警告的事件", "定期檢查——訂單：現況、階段變了；太久沒動（幾分鐘）；記了警告的事件"]
             for answer, none in ((fake(none=True), "現在盯不了你說的這個：可以提醒的時機、可以盯的條件裡都沒有對到"), (fake(error="連不到"), "程式對不出是哪一個（AI 連不到或回的不能用）")):
-                card = bg.ask("倉庫的門打開時叫我", answer, notes.append)
-                assert card["none"] == none and card["menu"] == menu and card["others"] == [] \
-                    and all(x.startswith("條件：") and "全部" in x for x in heard[-1][1]), (card, heard[-1])
+                card = bg.ask("車子停下來的時候叫我", answer, notes.append)
+                assert card["none"] == none and card["menu"] == menu and card["others"] == [] and heard[-1][1] \
+                    and all(x.startswith("條件：") and "全部的車" in x for x in heard[-1][1]), (card, heard[-1])
+            # 句子沒說到任何一種東西、也沒有在追的：兩邊都沒有可以列的，不叫 AI（連不到也一樣），程式直接說盯不了、列可以盯的，照樣存一筆
+            calls = len(heard)
+            card = bg.ask("倉庫的門打開時叫我", fake(error="連不到"), notes.append)
+            assert len(heard) == calls and card["by"] == "程式" and card["none"] == "現在盯不了你說的這個：可以提醒的時機、可以盯的條件裡都沒有對到" \
+                and card["menu"] == menu and card["others"] == [] and job(card["ask"])["hear"] is None and job(card["ask"])["options"] == [], card
             text = track.run_remind("倉庫的門打開時叫我", bg, fake(none=True))[0]
             assert text == "[ERROR] 現在盯不了你說的這個：可以提醒的時機、可以盯的條件裡都沒有對到。下一步：照實告訴使用者現在盯不了，可以盯的是：\n- " + "\n- ".join(menu), text
             # 打字回「對嗎？」：對＝跟按對一樣，不對＝不加
@@ -4390,16 +4413,18 @@ def main():
             assert card["by"] == "程式" and card["pick"]["text"] == d1 + "裝箱" and not any(o["id"].startswith("check:") for o in card["others"]), card
             card = both.ask("c1 電力低於 30 叫我", fake(), notes.append)
             assert card["by"] == "程式" and card["pick"]["text"] == "c1 的電力低於 30", card
-            card = both.ask("貨放好了叫我", fake(pick=0), notes.append)
+            card = both.ask("訂單的貨放好了叫我", fake(pick=0), notes.append)
             lines = heard[-1][1]
             assert notes[-1].endswith("個時機與條件裡挑一個…") and lines[0].startswith("「第一單」第 1 架位") and any(x.startswith("條件：") for x in lines) \
                 and all(x.startswith(("「第一單」", "條件：")) for x in lines), lines
             assert card["hint"] == tracking.hint(flow), ("AI 挑到時機：教人下次用按鈕上的字", card)
-            card = both.ask("貨放好了叫我", fake(pick=next(k for k, x in enumerate(lines) if x.startswith("條件："))), notes.append)
+            assert all("訂單" in x for x in lines if x.startswith("條件：")), ("說到訂單：只列訂單的條件", lines)
+            card = both.ask("訂單的貨放好了叫我", fake(pick=next(k for k, x in enumerate(lines) if x.startswith("條件："))), notes.append)
             assert card["by"] == "AI" and (card.get("pick") or {"id": "check:"})["id"].startswith("check:") and "hint" not in card, \
                 ("AI 挑到條件：不附追蹤的時機的字（跟挑到的不相干）", card)
             card = both.ask("倉庫的門打開時叫我", fake(none=True), notes.append)
             assert card["menu"][0] == f"在追的工作：{tracking.hint(flow)}" and "hint" not in card, ("列了可以盯的：第一行就是它，不重複附", card)
+            assert heard[-1][1] and not any(x.startswith("條件：") for x in heard[-1][1]), ("沒說到東西：AI 只從在追的時機挑，條件都不列；盯不了照樣列可以盯的", heard[-1])
             assert both.ask("整張單出完叫我", fake(), notes.append)["whole"], "整個走完：照舊（本來就會說）"
             text = track.run_remind("倉庫的門打開時叫我", both, fake(none=True))[0]
             assert text.startswith("[PASS] 現在盯不了你說的這個：可以提醒的時機、可以盯的條件裡都沒有對到；列了按鈕給使用者點一個（點了才開始）：\n- ") \
@@ -4669,6 +4694,14 @@ def main():
                 got = hear.pick(chat(answer), "m", "x", lines)
                 assert got["pick"] is None and not got["none"] and got["error"], (answer, got)
             assert re.fullmatch("[0-9a-f]{12}", hear.version()) and hear.version() == hear.version()
+            # 說了名字、在追的裡沒有（英文加數字的才算名字）：不挑、不叫 AI，照實說在追的有哪些（以前「S9 第一站做完提醒我」回在追的那一包已經到了；第一百零一次）；
+            # 點的名字（按鈕上的字）、名單上的編號從頭對得到的都算有
+            lost = svc.ask("X9 第 1 架位揀貨叫我", fake(0), notes.append)
+            assert heard == [] and notes == [] and lost["lost"] == ["X9"] and "pick" not in lost and "already" not in lost \
+                and lost["none"] == "名單上沒有「X9」（現在有——在追的：「第一單」）：照名單上的名字再說一次；還沒追的要先追蹤（/track <名字>）", lost
+            assert [track.Service._lost(x, occ, {}) for x in ("A-1 號點揀貨叫我", "第一單 揀貨", "x9 跟 A-1")] == [[], [], ["x9"]] \
+                and track.Service._lost("o-1 有變就說", [], {"訂單": [("o-12", "「撿貨單一」", ["撿貨單一"])]}) == [] \
+                and track.Service._lost("b-1 有變就說", [], {"訂單": [("o-1", "「撿貨單一」", ["撿貨單一"])]}) == ["b-1"]
             # 說的是整個走完：照實說本來就會通知——不叫 AI、不設、沒有要按的；一樣存一筆
             card0 = svc.ask("整張單出完叫我", fake(0), notes.append)
             assert card0 == {"said": "整張單出完叫我", "by": "程式", "found": ["整張單"], "none": ends, "whole": True, "others": [], "more": 0, "ask": card0["ask"]} \

@@ -9,6 +9,7 @@
     python3 evals/rmf_sim/watch_ask.py --model gemma4:26b --runs 3
     python3 evals/rmf_sim/watch_ask.py --fake          # 假的 AI 照答案挑：只驗證評測本身（自我測試跑這個，幾秒）
     python3 evals/rmf_sim/watch_ask.py --no-model      # 叫不到模型（真的 hear.pick 連不到）：程式對到的照樣對，其他的列按鈕或可以盯的（量法 5）
+    python3 evals/rmf_sim/watch_ask.py --model gemma4:26b --more   # 換 10 種沒用過的無關的字（fillers_more，一種跑一次；第一百零一次量法 2）
 
 結果寫到 evals/results/watch_ask_<時間>_<模型>/：runs.jsonl（每一句每一次：給人看的那一張、挑的是哪一個、AI 回的原文、花多久）、report.md、
 jobs/（每一句存的那一筆，跟網頁一樣）。"""
@@ -34,7 +35,6 @@ from agent_core.background import checks, hear, tracking  # noqa: E402
 from agent_core.background import track as web_track  # noqa: E402
 
 DATA = HERE / 'watch_ask.json'
-CHECK_FIELDS = ('kind', 'thing', 'which', 'field', 'below', 'minutes', 'level')     # 條件的答案比 spec 的這幾欄（答案寫了的）
 
 
 def segment(name: str, run_dir: Path | None) -> Path:
@@ -86,16 +86,6 @@ def world(seg: Path, root: Path, jobs: Path, data: dict) -> web_track.Service:
     sim.fail(f'{seg}：重播到最後都沒有「{data["package"]}」開始追、時機都列出來又都還沒到、名單上有 {data["roster"]}')
 
 
-def matches(option: dict, want: dict) -> bool:
-    """候選（job 存的那一個，或 Checks.asks 的）跟條件的答案對得上：還少數字的比東西、哪一個、缺什麼；其他的比 spec 寫了的那幾欄。"""
-    if option.get('engine') != 'check':
-        return False
-    if want.get('need'):
-        return (option['thing'], option['which'], option['need']) == (want['thing'], want['which'], want['need'])
-    sp = option.get('spec') or {}
-    return not option.get('need') and all(sp.get(k) == want[k] for k in CHECK_FIELDS if k in want)
-
-
 def aim(want: dict) -> str:
     """答案寫成一句（報告與不對的原因）。"""
     if want.get('none'):
@@ -103,7 +93,7 @@ def aim(want: dict) -> str:
     if 'key' in want:
         return f'追蹤 {want["key"]}'
     w = want['check']
-    parts = [w['thing'], w['which'] or '全部'] + [f'{k}={w[k]}' for k in CHECK_FIELDS[2:] if w.get(k) not in (None, '')] + ([f'缺{w["need"]}'] if w.get('need') else [])
+    parts = [w['thing'], w['which'] or '全部'] + [f'{k}={w[k]}' for k in remind_ask.CHECK_FIELDS[2:] if w.get(k) not in (None, '')] + ([f'缺{w["need"]}'] if w.get('need') else [])
     return '條件 ' + ' '.join(str(p) for p in parts)
 
 
@@ -121,7 +111,7 @@ def grade(s: dict, card: dict, job: dict) -> str:
         ok = pick and not pick['id'].startswith(web_track.CHECK_ID) and pick['key'] == want['key']
         return '' if ok else f'該挑{aim(want)}，{"挑了「" + got + "」" if pick else "說「" + str(got) + "」"}'
     chosen = next((o for o in job['options'] if o['n'] == job.get('chosen')), None)
-    if chosen is None or not matches(chosen, want['check']):
+    if chosen is None or not remind_ask.matches(chosen, want['check']):
         return f'該挑{aim(want)}，{"挑了「" + chosen["text"] + "」" if chosen else "說「" + str(got) + "」"}'
     if want['check'].get('need'):
         return '' if card.get('need') and not pick else f'該照實問數字，卡片是「{got}」'
@@ -157,7 +147,7 @@ def fake_heard(s: dict, said: str, service: web_track.Service):
         line = next(web_track._line(o) for o in service.occasions() if o['key'] == want['key'])
     elif 'check' in want:
         drop = tracking.narrow(said, [dict(o, engine='track') for o in service.occasions()])[0]
-        line = next((f'條件：{o["text"]}' for o in service.checks[0].asks(said, drop)[0] if matches(o, want['check'])), None)
+        line = next((f'條件：{o["text"]}' for o in service.checks[0].asks(said, drop)[0] if remind_ask.matches(o, want['check'])), None)
     return sim.answer_key(line)
 
 
@@ -215,10 +205,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--runs', type=int, default=3)
     ap.add_argument('--fake', action='store_true', help='假的 AI 照答案挑（只驗證評測本身）')
     ap.add_argument('--no-model', action='store_true', help='叫不到模型（量法 5）')
+    ap.add_argument('--more', action='store_true', help='換 10 種沒用過的無關的字（watch_ask.json 的 fillers_more，一種跑一次）')
     ap.add_argument('--run', type=Path, help='錄好的那一段（預設最新一次）')
     ap.add_argument('--out', type=Path, help='結果放哪裡（預設 evals/results/watch_ask_<時間>_<模型>/）')
     args = ap.parse_args(argv)
     data = json.loads(DATA.read_text(encoding='utf-8'))
+    if args.more:                                           # 沒用過的無關的字：一種跑一次
+        data['fillers'], args.runs = data['fillers_more'], len(data['fillers_more'])
     seg = segment(data['segment'], args.run)
     name = '假的' if args.fake else '沒有模型' if args.no_model else args.model.replace(':', '_').replace('/', '_')
     out = args.out or PROJECT / 'evals' / 'results' / f'watch_ask_{datetime.now().strftime("%Y%m%d_%H%M%S")}_{name}'
@@ -233,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
         bad = no_model_problems(data, got)
         extra = [f'- 量法 5（叫不到模型）：{"達到" if not bad else "沒達到——" + "；".join(bad)}']
     (out / 'runs.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in got), encoding='utf-8')
-    label = '假的 AI（照答案挑）' if args.fake else '沒有模型（叫不到）' if args.no_model else args.model
+    label = ('假的 AI（照答案挑）' if args.fake else '沒有模型（叫不到）' if args.no_model else args.model) + ('，沒用過的無關的字' if args.more else '')
     text = report(data, got, label, args.runs, seg, warmed, extra)
     (out / 'report.md').write_text(text, encoding='utf-8')
     print(text.split('\n\n| #')[0])

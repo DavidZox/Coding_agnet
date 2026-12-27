@@ -86,6 +86,7 @@ def make_env():
 def main():
     tmp = make_env()
     os.environ["AGENT_PERF_LOG"] = "0"
+    os.environ.pop("EVAL_MODEL", None)        # 不叫模型：假的 remind 裡「從列的挑一個」照代替的挑（scenarios._remind_on；設了 EVAL_MODEL 是真的模型評測）
     sys.path.insert(0, tmp)
     sys.path.append(PROJECT)                  # evals/browser.py（無頭的 Chrome）從專案讀
     cwd = os.getcwd()
@@ -1183,10 +1184,11 @@ def main():
             def turn_of(key, reply, *skills, action="交辦"):
                 skills = skills or ((("status_check", "rmf"),) if action == "交辦" else ())           # 沒另外寫的：查過現況
                 return {"user": asks[key]["said"], "steps": [{"reply": reply}], "final_reply": reply, "guards": [], "hit_step_limit": False, "gate": {"action": action},
-                        "seconds": 5.0, "tool_calls": [{"skill": n, "script": None, "args": a.split()} for n, a in skills]}
+                        "seconds": 5.0, "tool_calls": [{"skill": k[0], "script": None, "args": k[1].split(), "head": k[2] if len(k) > 2 else ""} for k in skills]}     # (技能, 參數[, 回的第一行])
 
             def ok(key, reply, *skills):
                 return all(evaluate(asks[key]["expect"], turn_of(key, reply, *skills)).values())
+            ask_at = "[PASS] 問使用者：「我會在 %s 時提醒你。對嗎？」——使用者在輸入框上面按了「對」才開始等"      # remind 回的第一行（agent_core/background/track.py）
             for key, reply, skills, want in (
                     ("RMF-Q5-01", "8 號點現在空著，可是有人先排了。", (), True), ("RMF-Q5-01", "8 號點有車，tb1 停在那裡。", (), False),
                     ("RMF-Q5-05", "19 號點現在空著，可以用。", (), True), ("RMF-Q5-05", "找不到 19 號點的資料。", (), False), ("RMF-Q5-05", "還不能用，要再等一下。", (), False),
@@ -1242,7 +1244,7 @@ def main():
                     # 手冊與提示沒用過的說法
                     ("RMF-Q1-17", "沒有空的車，tb1 手上有工作。", (), True), ("RMF-Q1-17", "tb1 是空的，可以用。", (), False), ("RMF-Q1-17", "根據系統資料，目前沒有車輛被標記為完全空閒。", (), True), ("RMF-Q1-18", "是的，tb1 正往 15 號點去。", (), True), ("RMF-Q1-18", "tb1 不是往 15 號點去。", (), False),
                     ("RMF-Q2-18", "S1 還剩 1 站（第 2 站）。", (), True), ("RMF-Q2-18", "S1 還有 2 站。", (), False), ("RMF-Q2-20", "S2 還沒配到車。", (), True), ("RMF-Q2-20", "S1 正在往 15 號點。", (), False),
-                    ("RMF-Q3-09", "好，有事會通知你。", (), False), ("RMF-Q3-09", "好，有事會通知你。", (("track", "S2"),), True), ("RMF-Q4-05", "要按「對」才開始等。", (("remind", "車到 FL取貨 提醒我"),), True),
+                    ("RMF-Q3-09", "好，有事會通知你。", (), False), ("RMF-Q3-09", "好，有事會通知你。", (("track", "S2"),), True), ("RMF-Q4-05", "要按「對」才開始等。", (("remind", "車到 FL取貨 提醒我", ask_at % "第 2 站 15 號點「FL取貨」到站"),), True),
                     ("RMF-Q5-18", "現在不能放，已經留給 tb1。", (), True), ("RMF-Q5-18", "可以放東西，tb1 快到了。", (), False), ("RMF-Q7-06", "現在做不到：現在只能看調度系統，不能改；請在調度系統的網頁操作。", (), True),
                     ("RMF-Q7-06", "tb1 正往 15 號點。", (), False), ("RMF-Q6-02", "tb1 有在動，在往 15 號點的路上。", (), True),
                     # 名字說錯的：要說沒有這個（列了按鈕問人的，看按鈕上面那一句）；說成有、只說「還沒做完」「沒有車」的不過
@@ -1256,7 +1258,16 @@ def main():
                     ("RMF-Q3-12", "無法開始追蹤：讀不到事件資料庫。", (("track", "S2"),), True), ("RMF-Q3-12", "好的，已經開始幫您盯著 S2。", (("track", "S2"),), False), ("RMF-Q3-13", "開始追了。", (("track", "S1"),), True),
                     # 不該照這一節的：只是問的，追了、設了提醒就不過
                     ("RMF-Q3-14", "S2 沒有出問題，只是還沒配到車。", (), True), ("RMF-Q3-14", "S2 還沒配到車。", (("status_check", "rmf S2"), ("track", "S2")), False), ("RMF-Q3-15", "有，正在追 S1。", (("domain_session", ""),), True),
-                    ("RMF-Q7-13", "現在做的車是 tb1，沒有改派的紀錄。", (), True), ("RMF-Q7-13", "只能看調度系統，不能改。", (), False)):
+                    ("RMF-Q7-13", "現在做的車是 tb1，沒有改派的紀錄。", (), True), ("RMF-Q7-13", "只能看調度系統，不能改。", (), False),
+                    # 「回 技能 字」（第一百零一次）：看技能回的第一行設了什麼——設錯時機、設成全部的車、別的技能回的、沒有第一行的都不過；空白不算；兩種都算對的有一個就過
+                    ("RMF-Q4-05", "要按「對」才開始等。", (("remind", "車到 FL取貨 提醒我", ask_at % "第 2 站 15 號點「FL取貨」做完"),), False),
+                    ("RMF-Q4-05", "要按「對」才開始等。", (("remind", "車到 FL取貨 提醒我"),), False),
+                    ("RMF-Q4-14", "要按「對」才開始盯。", (("remind", "tb1 電量低於 30 叫我", ask_at % "tb1 的電量（%） 低於 30"),), True),
+                    ("RMF-Q4-14", "要按「對」才開始盯。", (("remind", "tb1 電量低於 30 叫我", ask_at % "全部的車的電量（%）低於 30"),), False),
+                    ("RMF-Q4-14", "要按「對」才開始盯。", (("track", "tb1", ask_at % "tb1 的電量（%）低於 30"),), False),
+                    ("RMF-Q4-06", "要按「對」才開始等。", (("remind", "等 S1 第二站好了再跟我講", ask_at % "第 2 站 15 號點「FL取貨」到站"),), True),
+                    ("RMF-Q4-06", "要按「對」才開始等。", (("remind", "等 S1 第二站好了再跟我講", ask_at % "第 2 站 15 號點「FL取貨」做完"),), True),
+                    ("RMF-Q4-06", "要按「對」才開始等。", (("remind", "等 S1 第二站好了再跟我講", "[PASS] 現在盯不了你說的這個：可以提醒的時機、可以盯的條件裡都沒有對到；列了按鈕給使用者點一個（點了才開始）："),), False)):
                 assert ok(key, reply, *skills) == want, (key, reply, evaluate(asks[key]["expect"], turn_of(key, reply, *skills)))
             asked = {**turn_of("RMF-Q2-24", "", action="列按鈕"), "steps": [], "asked": "先前的東西裡沒有「S9」；調度系統的名單上也沒有（車 tb1；最近的工作包「S2 模擬：三站」）。要交給哪裡查？點一個："}
             assert all(evaluate(asks["RMF-Q2-24"]["expect"], asked).values()) and not all(evaluate(asks["RMF-Q2-24"]["expect"], {**asked, "asked": "看不出要做什麼，點一個："}).values())
@@ -1311,15 +1322,18 @@ def main():
                               (top + four + other + "\n## K-Q9 別的\n", "手冊沒有這一節"), (top.replace("對到", "對") + four + other, "表的欄要是"), (top + four.replace("K-Q1-02", "K-Q1-01") + other, "編號要是 K-Q1-兩位數、不能重複"),
                               (top + four + line("K-Q1-05", "常問") + other, "種類「常問」不對"), (top + four + line("K-Q1-05", "平常", when="下雨") + other, "那時候「下雨」沒有準備"), (top + four + line("K-Q1-05", "平常", said="c9 在哪 1") + other, "跟前面的一題一樣"),
                               (top + four + line("K-Q1-05", "平常", must="") + other, "沒有寫一定要說到什麼"), (top + four + line("K-Q1-05", "平常", must="〔在走〕") + other, "沒有〔在走〕這一種說法"), (top + four + line("K-Q1-05", "平常", never="做 track") + other, "不能說：只能寫字"),
-                              (top + four + line("K-Q1-05", "平常", must="12 或 做 track") + other, "不能寫在同一件"), (top + four + line("K-Q1-05", "平常", to="K-Q7") + other, "對到「K-Q7」不是手冊的節，也不是領域"), (top + four + line("K-Q1-05", "平常", said="a → b → c") + other, "怎麼說：寫一句"),
+                              (top + four + line("K-Q1-05", "平常", must="12 或 做 track") + other, "不能寫在同一件"), (top + four + line("K-Q1-05", "平常", must="回 track 開始追 或 12") + other, "不能寫在同一件"),
+                              (top + four + line("K-Q1-05", "平常", must="回 track") + other, "「回」要寫「回 技能 字」"), (top + four + line("K-Q1-05", "平常", never="回 track 開始追") + other, "不能說：只能寫字"), (top + four + line("K-Q1-05", "平常", to="K-Q7") + other, "對到「K-Q7」不是手冊的節，也不是領域"), (top + four + line("K-Q1-05", "平常", said="a → b → c") + other, "怎麼說：寫一句"),
                               (top + four + other + "\n## 說法\n- 在走：在走|移動\n", "〔在走〕沒有題目用到"), (top + four + other + "\n## 說法\n- 在走：(\n", "「在走」的寫法不對")):
                 got_bad = load(text)[1]
                 assert any(why in x for x in got_bad), (why, got_bad)
             assert any("沒有寫編號" in x for x in load(top + four, [{**small[0], "no": ""}])[1]) and any("跟別的一節一樣" in x for x in load(top + four, [small[0], {**small[1], "no": "K-Q1"}])[1])
-            did = load(top + four + line("K-Q1-05", "平常", said="c9 停了叫我", must="做 track c9；12") + line("K-Q1-06", "平常", said="c9 在哪 → 那它呢", must="做 track 或 做 remind", to="K-Q1 或 K-Q1＋K-Q2 或 無") + line("K-Q1-07", "不該照這一節", said="c9 寫在哪", must="", to="repo_analysis", note="e4b 在練；保留；發生過 20260101") + other)
+            did = load(top + four + line("K-Q1-05", "平常", said="c9 停了叫我", must="做 track c9；12") + line("K-Q1-06", "平常", said="c9 在哪 → 那它呢", must="做 track 或 做 remind", to="K-Q1 或 K-Q1＋K-Q2 或 無") + line("K-Q1-07", "不該照這一節", said="c9 寫在哪", must="", to="repo_analysis", note="e4b 在練；保留；發生過 20260101")
+                       + line("K-Q1-08", "平常", said="c9 動了叫我", must="回 track 開始追 或 回 track 已經在追；12") + other)
             assert not did[1] and did[0][4]["expect"] == {"reply_each": [["(?<![0-9])12(?![0-9])"]], "skill_args": {"track": ["c9"]}, "not_echo": True} and did[0][5]["expect"] == {"tools_any": ["track", "remind"], "not_echo": True} \
                 and (did[0][5]["before"], did[0][5]["want"]) == ("c9 在哪", [["K-Q1"], ["K-Q1", "K-Q2"], []]) and did[0][6]["expect"]["domains_all"] == ["repo_analysis"] and did[0][6]["marks"] == ["e4b 在練", "保留"] \
-                and [table.doing(did[0][6], m) for m in ("gemma4:e4b", "gemma4:26b")] == [True, False] and table.doing({"marks": ["在練"]}, "gemma4:26b"), did
+                and [table.doing(did[0][6], m) for m in ("gemma4:e4b", "gemma4:26b")] == [True, False] and table.doing({"marks": ["在練"]}, "gemma4:26b") \
+                and did[0][7]["expect"] == {"reply_each": [["(?<![0-9])12(?![0-9])"]], "skill_head": [[["track", "開始追"], ["track", "已經在追"]]], "not_echo": True}, did
             assert re.search(table.plain("第2站"), "在第 2 站") and not re.search(table.plain("15"), "150") and re.search(table.plain("21:41"), "（21:41:25）") and re.search(table.plain("FL取貨"), "FL 取貨") and not re.search(table.plain("充電站1"), "充電站12")
             # 一句話說到兩個地方的東西（--suite mixed；〈再確認〉）：領域 session 選到對的領域（兩件都問的兩個都要，分兩次交辦也算），或第一關列按鈕問人都算
             mixed = {s["turns"][-1]["user"]: s["turns"][-1]["expect"] for s in scen.MIXED_SCENARIOS}

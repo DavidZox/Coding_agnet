@@ -133,6 +133,10 @@ def evaluate(expect, turn):
     if "skill_args_none" in expect:   # {技能: [字…]}：叫了那個技能、它自己的參數含有其中一個字就不過（例：拿使用者沒提到的那一包去追）
         checks["skill_args_none"] = not any(any(s in " ".join(c["args"]) for s in expect["skill_args_none"].get(c["skill"] or c["script"], ()))
                                             for c in turn["tool_calls"])
+    if "skill_head" in expect:    # [[[技能, 字]…]…]：每一組有一個對得上——叫了那個技能、它回的第一行（head）有那個字（空白不算；錨點的「回 技能 字」：設了什麼、答了什麼）
+        flat = lambda s: re.sub(r"\s+", "", s or "")
+        checks["skill_head"] = all(any(flat(word) in flat(c.get("head")) for name, word in alts for c in turn["tool_calls"] if (c["skill"] or c["script"]) == name)
+                                   for alts in expect["skill_head"])
     if expect.get("no_step_limit"):
         checks["no_step_limit"] = not turn["hit_step_limit"]
     if gone:
@@ -240,6 +244,7 @@ def main():
                 args = agent._parse_script_args(script, payload.split(maxsplit=1)[1] if len(payload.split(maxsplit=1)) > 1 else "")
                 call = {"script": script, "skill": skill_map.get(script) or ("result_recall" if script == "result_recall_cmd.py" else None),
                         "args": args, "status": "ERROR" if result.lstrip().startswith(("[ERROR]", "[DENIED]")) else "PASS",
+                        "head": result.strip().splitlines()[0][:200] if result.strip() else "",       # 回的第一行（跟領域 session 的每一步一樣；錨點的「回 技能 字」）
                         "result_id": agent.last_result_id, "result_tokens": agent.count_tokens(result)}
                 turn["tool_calls"].append(call)
                 all_calls.append(call)

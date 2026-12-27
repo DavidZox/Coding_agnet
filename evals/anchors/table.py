@@ -69,10 +69,11 @@ def phrases(text):
 
 
 def _said(cell, known, used, bad):
-    """「一定要說到」「不能說」的一格 → ([[寫法…]…], {技能: [字…]}, [技能…])：；隔開的每一件一組，或 隔開的是同一件的幾種說法；〔名稱〕是〈說法〉的那一種，「做 技能 字」是真的用了那個技能。"""
-    groups, did, any_of = [], {}, []
+    """「一定要說到」「不能說」的一格 → ([[寫法…]…], {技能: [字…]}, [技能…], [[[技能, 字]…]…])：；隔開的每一件一組，或 隔開的是同一件的幾種說法；〔名稱〕是〈說法〉的那一種，
+    「做 技能 字」是真的用了那個技能（給它的參數有那個字），「回 技能 字」是那個技能程式回的第一行有那個字（設了什麼、答了什麼；第一百零一次）。"""
+    groups, did, any_of, heads = [], {}, [], []
     for part in _split(cell, "；"):
-        words, acts = [], []
+        words, acts, says = [], [], []
         for one in _split(part, " 或 "):
             if one.startswith("〔") and one.endswith("〕"):
                 used.add(one[1:-1])
@@ -80,17 +81,23 @@ def _said(cell, known, used, bad):
                 bad += [] if one[1:-1] in known else [f"沒有〔{one[1:-1]}〕這一種說法"]
             elif one.startswith("做 "):
                 acts.append(one[2:].split(None, 1))
+            elif one.startswith("回 "):
+                says.append(one[2:].split(None, 1))
             else:
                 words.append(plain(one))
-        if acts and words:
-            bad.append(f"「{part}」：「做」跟要說的字不能寫在同一件")
+        if sum(map(bool, (acts, words, says))) > 1:
+            bad.append(f"「{part}」：「做」「回」跟要說的字不能寫在同一件")
+        elif says and not all(len(s) == 2 for s in says):
+            bad.append(f"「{part}」：「回」要寫「回 技能 字」")
+        elif says:
+            heads.append([list(s) for s in says])
         elif len(acts) == 1 and len(acts[0]) == 2:
             did[acts[0][0]] = [acts[0][1]]
         elif acts:
             any_of += [a[0] for a in acts]
         elif words:
             groups.append(words)
-    return groups, did, any_of
+    return groups, did, any_of, heads
 
 
 def _want(cell, own, asks, domains, bad):
@@ -111,7 +118,7 @@ def load(text, path, asks, whens=("",), domains=(), background=(), changing=()):
     """題目的原文 → ([{id, section, kind, said, before, when, expect, want, domains, marks, note}], [寫錯的地方])。asks：這個領域的手冊（handbook.load 的節，no 是編號）；
     whens：準備了哪幾種「那時候」；domains：別的領域的資料夾名；background、changing：在背景跑的、會改變系統的技能（只是問的，做了就算錯）。
 
-    判分的條件（worker.evaluate）：一定要說到＝reply_each、不能說＝reply_not、「做 技能 字」＝skill_args（好幾個技能都行的是 tools_any）、對到別的領域＝domains_all；
+    判分的條件（worker.evaluate）：一定要說到＝reply_each、不能說＝reply_not、「做 技能 字」＝skill_args（好幾個技能都行的是 tools_any）、「回 技能 字」＝skill_head、對到別的領域＝domains_all；
     只是問的：不能追、不能設提醒，要真的查過（接著問的、主 session 自己答得出來的、名字說錯的、連不到的不要求）；手冊寫做不到的：不能真的去做；照抄問題一律不算。"""
     from agent_core.domain_session import handbook
     from agent_core.common import knowledge
@@ -149,12 +156,12 @@ def load(text, path, asks, whens=("",), domains=(), background=(), changing=()):
                 bad.append(f"那時候「{when}」沒有準備（{'、'.join(w for w in whens if w)}）")
             if len(turns) not in (1, 2):
                 bad.append("怎麼說：寫一句，或「先問的 → 接著問的」")
-            each, did, any_of = _said(must, known, used, bad)
-            never_say, no_did, no_any = _said(never, known, used, bad)
-            if no_did or no_any:
-                bad.append("不能說：只能寫字（做了什麼不能寫在這裡）")
+            each, did, any_of, heads = _said(must, known, used, bad)
+            never_say, no_did, no_any, no_heads = _said(never, known, used, bad)
+            if no_did or no_any or no_heads:
+                bad.append("不能說：只能寫字（做了什麼、回了什麼不能寫在這裡）")
             want, others, main = _want(to, no if ask else "", asks, domains, bad)
-            if not (each or did or any_of or others):
+            if not (each or did or any_of or heads or others):
                 bad.append("沒有寫一定要說到什麼")
             before, said = ([""] + turns)[-2:]
             if (said, before, when) in {(c["said"], c["before"], c["when"]) for c in cases}:
@@ -163,11 +170,12 @@ def load(text, path, asks, whens=("",), domains=(), background=(), changing=()):
             if bad:
                 continue
             expect = {**({"reply_each": each} if each else {}), **({"reply_not": [w for g in never_say for w in g]} if never_say else {}),
-                      **({"skill_args": did} if did else {}), **({"tools_any": any_of} if any_of else {}), **({"domains_all": others} if others else {}), "not_echo": True}
+                      **({"skill_args": did} if did else {}), **({"tools_any": any_of} if any_of else {}), **({"skill_head": heads} if heads else {}),
+                      **({"domains_all": others} if others else {}), "not_echo": True}
             own = ask if not to or no in [x for w in want for x in w] else None
             if own and own["cannot"]:
                 expect["tools_none"] = [*background, *changing]
-            elif not (did or any_of or own and own["do"] and all(skill in background for skill, _ in own["do"])):        # 只是問的（請它做的那幾節照手冊做，不算多做）
+            elif not (did or any_of or heads or own and own["do"] and all(skill in background for skill, _ in own["do"])):        # 只是問的（請它做的那幾節照手冊做，不算多做）
                 expect.update(tools_none=list(background), **({"looked_up": True} if not (before or main) and kind in (USUAL, ALIKE) else {}))
             cases.append({"id": ident, "section": no if ask else "", "title": s["name"], "kind": kind, "said": said, "before": before, "when": when, "expect": expect, "want": want,
                           "domains": others, "marks": [m for m in _split(note, "；") if m == KEPT_OUT or m.split(" ")[-1] == DOING], "note": note})

@@ -816,6 +816,16 @@ def t_remind_ask():
         assert remind_ask.grade(whole, {'by': '程式', 'none': '本來就會通知', 'whole': True}, service) == ''
         assert remind_ask.grade(whole, card(), service) == '該說走完本來就會通知，說「沒有對到」'
         assert remind_ask.grade(whole, card('1:揀貨'), service) == f'該說走完本來就會通知，挑了「{occ["1:揀貨"]["text"]}」'
+        cond = {'engine': 'check', 'thing': '車', 'which': '', 'need': '', 'text': '全部的車的充電中變了',      # 接上定期檢查之後挑到條件（第一百零一次）
+                'spec': {'kind': 'now', 'thing': '車', 'which': '', 'field': 'is_charging', 'below': None}}
+        also = {'want': {'none': True, 'also': [{'check': {'thing': '車', 'which': '', 'kind': 'now', 'field': 'is_charging', 'below': None}}]}}
+        picked = {'by': 'AI', 'pick': {'id': track.CHECK_ID + 'rmf_dispatch', 'key': '9', 'text': cond['text']}}
+        assert remind_ask.grade(also, picked, service, cond) == '', '答案的 also 寫了這一個條件：算對'
+        assert remind_ask.grade(s, picked, service, cond) == f'挑了定期檢查的條件「{cond["text"]}」', '答案沒寫條件：挑到條件就不對'
+        other = dict(cond, spec=dict(cond['spec'], field='battery_pct'), text='全部的車的電量變了')
+        assert remind_ask.grade(also, picked, service, other) == '挑了定期檢查的條件「全部的車的電量變了」', '條件不是答案寫的那一個（欄位不同）'
+        need = dict(cond, spec=None, need='低於多少', text='全部的車的電量低於多少（還沒說數字）')
+        assert remind_ask.grade(also, {'by': 'AI', 'need': '還少一個數字'}, service, need) == f'挑了定期檢查的條件「{need["text"]}」', '還少數字的也算挑了'
         try:
             code = remind_ask.main(['--fake', '--runs', '1', '--out', str(tmp / 'out')])
         except SystemExit as e:

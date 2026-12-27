@@ -23,7 +23,7 @@ import urllib.request
 from datetime import datetime
 
 from agent_core.background import checks, hear, tracking
-from agent_core.retrieval import flowcards, walker
+from agent_core.retrieval import flowcards, lookup, roster, walker
 from agent_core.common.config import (BACKGROUND_NOTICES, CHECK_AUTO, CHECK_DIRNAME, REMIND_JOBS_DIRNAME, TRACK_CHOICES_MAX, TRACK_SHOW_DONE_SEC,
                                       TRACK_TICK_SEC)
 from agent_core.common.settings import logs_path
@@ -194,22 +194,28 @@ class Service:
 
     def ask(self, said, heard, note):
         """remind 的參數（人的原話，〈st4r2〉；框架討論紀錄第一百次起一個入口、兩個引擎）→ 給人看的那一張。候選從兩邊一起列：追蹤的時機（在追的每一包，occasions）與
-        定期檢查可以盯的條件（每一個領域的 Checks.asks：哪一個、數字由程式從句子取）。說的是整個走完（tracking.whole，例：「整包做完叫我」）：照實說本來就會通知，不設（card 的 whole）。
+        定期檢查可以盯的條件（每一個領域的 Checks.asks：只列句子說到的那幾種東西（待辦 #195），哪一個、數字由程式從句子取）。說的是整個走完（tracking.whole，例：「整包做完叫我」）：照實說本來就會通知，不設（card 的 whole）。
         其他的程式先對（tracking.narrow：只認按鈕上的字），剩一個就是它；剩好幾個或一個都不剩才叫 heard(said, [每一個候選那一行]) → hear.pick 的結果（連不到、回的不能用是 error，
-        當成沒有），叫之前 note(字) 在右欄寫一行。挑到的時機已經到了：直接說到了幾點（Board.remind，不用按）。挑到的條件：先核對一次（Checks.add 的 dry：程式寫的那一句；
+        當成沒有），叫之前 note(字) 在右欄寫一行；兩邊都沒有可以列的（沒有在追的、句子也沒說到東西）不叫 AI，程式直接說盯不了（接上了定期檢查才有這種，第一百零一次）。
+        句子裡像名字的字在追的、名單上都對不到（_lost）：不挑、不叫 AI，照實說名單上沒有、現在有哪些；名單讀不到的說讀不到、原因（card 的 lost；以前對不到就當成沒說是哪一個——
+        「amr_07 電量低於 30」名單上沒有 amr_07 就變成全部的車、「WP_0815 第一站做完」說成在追的另一包，第一百零一次）。挑到的時機已經到了：直接說到了幾點（Board.remind，不用按）。挑到的條件：先核對一次（Checks.add 的 dry：程式寫的那一句；
         已經有一樣的照實說）；沒說哪一個的（全部），名單上的每一個另外列成按鈕；要數字的那一種句子裡沒有數字：照實問（need），沒有「對」。
         → {ask: 這一筆的編號, said, by: 程式／AI, found: 程式對到的字, pick: {id, key, text（條件的多帶 say：程式寫的那一句）}（挑到的）, reason（AI 的）, already: 幾點到（挑到的已經到了）,
-           need: 還少一個數字（挑到的條件）, none: 沒對到的說法, menu: [可以盯的，一種一行]（有條件的時候、沒對到時）,
+           need: 還少一個數字（挑到的條件）, none: 沒對到的說法, lost: 對不到的名字, menu: [可以盯的，一種一行]（接上了定期檢查、沒對到時；這一句的條件都沒列也附）,
            others: [{id, key, text}]（挑到時機的：其他還沒到、還沒在等的時機；挑到條件的：沒說哪一個的是名單上的每一個，說了的是其他對到的條件；沒挑到的：兩邊都列；
            最多 TRACK_CHOICES_MAX 個）, more, hint: 通用的說法（叫了 AI、有在追的、挑的不是條件、沒有列可以盯的（menu 的第一行就是它）才附：程式自己對不出來，教人下次用按鈕上的字）}。
         每一句存一筆（jobs/<編號>/job.json：原話、列的候選、程式對到的字、剩下哪幾個、挑的是第幾個、AI 挑的與為什麼、給人看的、人按了什麼、提示與流程卡的版本；
         calls.jsonl：叫 AI 的那一次；規劃書第 0 節第 7 條）。"""
         options = [dict(o, engine="track") for o in self.occasions()]
-        conds = []
+        conds, bad, lists = [], [], {}
         with self.lock:
             for c in self.checks:
-                conds += c.asks(said, tracking.narrow(said, options)[0])[0]
-        if not options and not conds:
+                got, problems, members = c.asks(said, tracking.narrow(said, options)[0])
+                conds += got
+                bad += problems
+                for thing, m in members.items():
+                    lists.setdefault(thing, []).extend(m)
+        if not options and not self.checks:                          # 沒有在追的、也沒接上定期檢查：沒有可以設的
             return {"said": said, "none": "沒有可以設提醒的時機：提醒掛在在追的那一包上（先「/track <名字>」），時機照流程卡的「提醒」那一行"}
         times = options
         options = times + conds
@@ -218,6 +224,10 @@ class Service:
             o.update(n=n, label=(f"「{o['name']}」" if many and o["engine"] == "track" else "") + o["text"])
             if o["engine"] == "check":
                 o.update(id=CHECK_ID + o["domain"], key=str(n))
+        lost = self._lost(said, times, lists)
+        if lost:                                                    # 說了名字、哪裡都對不到：照實說，不換成全部或別的那一包
+            card = {"said": said, "by": "程式", "found": [], "none": self._lost_text(lost, times, lists, bad), "lost": lost, "others": [], "more": 0}
+            return self._keep(card, options, [], [], None)
         ends = next(((k, w) for k, g in enumerate(self.groups) if any(o["group"] == k for o in times)
                      for w in [tracking.whole(said, g.board.flow, options)] if w), None)
         if ends:                                                    # 說的是整個走完：本來就會說，不設、不叫 AI
@@ -226,7 +236,7 @@ class Service:
             return self._keep(card, options, [ends[1]], [], None)
         found, left = tracking.narrow(said, options)
         pool, got, chosen = left or options, None, left[0] if len(left) == 1 else None
-        if chosen is None:
+        if chosen is None and pool:                                  # 兩邊都沒有可以列的：不叫 AI（下面照實說盯不了）
             what = "時機" if not conds else "條件" if not times else "時機與條件"
             note(f"⏰ 程式對不出是哪一個（對到的字：{'、'.join(found) or '沒有'}），請 AI 從 {len(pool)} 個{what}裡挑一個…")
             got = heard(said, [_line(o) for o in pool])
@@ -237,10 +247,11 @@ class Service:
         rest_times = [o for o in times if not o["ts"] and not o["waiting"] and o is not chosen]
         rest_conds = [o for o in left if o["engine"] == "check" and o["spec"] and o is not chosen]      # 條件只列對到字的（全部列會是一長串不相關的）
         if chosen is None:
-            if not conds:
-                card["none"] = "卡上可以提醒的時機裡沒有對到你說的" + ("（AI 連不到或回的不能用）" if got["error"] else "")
+            failed = bool(got and got["error"])
+            if not self.checks:
+                card["none"] = "卡上可以提醒的時機裡沒有對到你說的" + ("（AI 連不到或回的不能用）" if failed else "")
             else:                                                   # AI 連不到不是盯不了：照樣列按鈕與可以盯的，讓人點
-                card["none"] = "程式對不出是哪一個（AI 連不到或回的不能用）" if got["error"] else "現在盯不了你說的這個：可以提醒的時機、可以盯的條件裡都沒有對到"
+                card["none"] = "程式對不出是哪一個（AI 連不到或回的不能用）" if failed else "現在盯不了你說的這個：可以提醒的時機、可以盯的條件裡都沒有對到"
             rest = rest_times + rest_conds
         elif chosen["engine"] == "track":
             card["pick"] = {"id": chosen["id"], "key": chosen["key"], "text": chosen["label"]}
@@ -267,7 +278,7 @@ class Service:
                     o.update(n=n, id=CHECK_ID + o["domain"], key=str(n), label=o["text"])
                 options += each
                 rest = each or rest_conds
-        if conds and chosen is None:                                 # 都沒對到：照實說現在盯不了，列可以盯的
+        if self.checks and chosen is None:                           # 都沒對到：照實說現在盯不了，列可以盯的（這一句的條件都沒列也附）
             card["menu"] = self._menu(bool(times))
         card.update(others=[{"id": o["id"], "key": o["key"], "text": o["label"]} for o in rest[:TRACK_CHOICES_MAX]],
                     more=max(0, len(rest) - TRACK_CHOICES_MAX))
@@ -275,6 +286,22 @@ class Service:
         if got is not None and hint and "menu" not in card and (chosen is None or chosen["engine"] == "track"):   # 挑到條件的不教時機的字；列了可以盯的，第一行就是它
             card["hint"] = hint
         return self._keep(card, options, found, left, got, chosen)
+
+    @staticmethod
+    def _lost(said, times, lists):
+        """句子裡像名字的字（lookup.names：英文加數字，跟第一關認名字同一條）在追的時機（包的名字、編號、按鈕上的字）與定期檢查的名單（每一種東西的編號、名字）都對不到的
+        ——從頭或分隔符號後面對得到就算（roster._part：只說「S2」對得到「S2 模擬：三站」）。"""
+        known = [w for o in times for w in (o["name"], o["id"], *o["words"])] + [w for m in lists.values() for key, _, words in m for w in (key, *words)]
+        return [w for w in lookup.names(said) if not any(roster._part(w, k) for k in known)]
+
+    def _lost_text(self, lost, times, lists, bad):
+        """對不到的名字給人看的那一句：名單讀不到的照實說讀不到、原因（不知道是不是說錯）；讀得到的說名單上沒有、現在有哪些。"""
+        words = "、".join(f"「{w}」" for w in lost)
+        if bad:
+            return f"讀不到名單，對不出{words}是哪一個（{'；'.join(bad)}）"
+        tracked = "、".join(dict.fromkeys(f"「{o['name']}」" for o in times))
+        have = ([f"在追的：{tracked}"] if times else []) + [f"{thing}：{roster.shown([who for _, who, _ in m])}" for thing, m in lists.items()]
+        return f"名單上沒有{words}（現在有——{'；'.join(have)}）：照名單上的名字再說一次" + ("" if self.checks else "；還沒追的要先追蹤（/track <名字>）")
 
     def _menu(self, tracked):
         """盯不了的時候列可以盯的（一種一行）：追蹤的時機照卡（沒有在追的寫要先追蹤）、定期檢查每一種東西看得到的（Checks.menu）。"""

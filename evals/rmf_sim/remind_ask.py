@@ -1,6 +1,8 @@
 """用說的設提醒的真模型評測（框架討論紀錄第 5 節〈st4r2〉規則 3、4）：句子與答案在 remind_ask.json（跑之前寫好；不照結果改句子、答案或提示）。
 三個世界：S1——錄過的一次 S1（~/cah_eval/rmf_sim/runs，不進版控），照紀錄的時間重播到剛收下（四個時機都還沒到）；two——同一份紀錄
 再做一包（包的編號與名字換掉、緊接著原來那一筆），兩包同時在追；wms——假的倉庫訂單（evals/domain/wms_world.py，照它自己的卡）。
+S1、two 也接上真的定期檢查（框架討論紀錄第一百零一次：網頁上條件跟時機一起列；名單照錄到的那一秒、事件照錄好的，同 watch_ask.py）；wms 的讀法檔沒有 check_add，只有時機。
+挑到條件的，答案的 also 有寫那一個才算對（比 spec 的欄位，同 watch_ask.py）。
 每一句走跟網頁同一條路（agent_core/background/track.py 的 Service.ask：程式先對，剩好幾個或一個都不剩才叫 AI——agent_core/background/hear.py，用 --model 的模型），
 看挑到的時機（哪一包、哪一個）、該程式對到的有沒有叫 AI、花多久（規則 4：程式對到的 1 秒內；叫 AI 的看最慢的）。
 開始前先叫一次模型（載入的時間不算）；世界列的時機跟 remind_ask.json 寫的不一樣（錄的那一次的站不一樣）就停。
@@ -26,9 +28,10 @@ HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[1]
 sys.path.insert(0, str(PROJECT))
 sys.path.insert(0, str(HERE))
+import incidents  # noqa: E402  錄好的網頁與事件照時鐘給定期檢查（live_fetch、event_source）
 import sim  # noqa: E402
 from agent_core.retrieval import datamap, flowcards  # noqa: E402
-from agent_core.background import hear, tracking  # noqa: E402
+from agent_core.background import checks, hear, tracking  # noqa: E402
 from agent_core.common.config import NUM_CTX  # noqa: E402
 from evals.domain import wms_world  # noqa: E402
 from agent_core.background import track as web_track  # noqa: E402
@@ -36,6 +39,7 @@ from agent_core.background import track as web_track  # noqa: E402
 DATA = HERE / 'remind_ask.json'
 PROGRAM_MS = 1000       # 規則 4：程式對到的，最慢幾毫秒
 AI_MS = 10000           # 規則 4：叫 AI 的，最慢幾毫秒（主力 26b；其他模型照實記）
+CHECK_FIELDS = ('kind', 'thing', 'which', 'field', 'below', 'minutes', 'level')     # 條件的答案比 spec 的這幾欄（答案寫了的；watch_ask.py 也用）
 
 
 def recorded(run_dir: Path | None) -> Path:
@@ -63,7 +67,7 @@ def again(rows: list[dict], package: str, name: str, other: tuple[str, str]) -> 
 
 def s1_world(run_dir: Path, root: Path, jobs: Path, want: int, second: str = '') -> web_track.Service:
     """錄過的那一次照紀錄的時間重播（時鐘、資料庫、網頁同 sim.replay），在追的每一包都開始、時機都列出來（共 want 個）、都還沒到就停；
-    second：再做一包（名字），兩包同時在追。"""
+    second：再做一包（名字），兩包同時在追。定期檢查（真的 checks.Checks：讀法檔的 check_add 一節）照錄到的那一秒的網頁與錄好的事件讀（第一百零一次）。"""
     meta = json.loads((run_dir / 'meta.json').read_text(encoding='utf-8'))
     rows = [json.loads(x) for x in (run_dir / 'events.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
     names = [meta['document']['task']] + ([second] if second else [])
@@ -71,7 +75,7 @@ def s1_world(run_dir: Path, root: Path, jobs: Path, want: int, second: str = '')
     cfg = sim.place_cfg()
     lines = [json.loads(x) for x in (run_dir / 'api' / 'live.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
     topo = json.loads((run_dir / 'api' / 'before' / f'{sim.route_name(cfg["topology"]["get"])}.json').read_text(encoding='utf-8'))['body']
-    tick = {'at': lines[0]['at'], 'line': lines[0]}
+    tick, now = {'at': lines[0]['at'], 'line': lines[0]}, [lines[0]['at']]
 
     def clock() -> float:
         return tick['at']
@@ -82,14 +86,18 @@ def s1_world(run_dir: Path, root: Path, jobs: Path, want: int, second: str = '')
         got = tick['line'].get(sim.route_name(path)) or {}
         return got.get('body') if got.get('status') == 200 else None
     board, started = sim.track_board(root, sim.Recorded(rows, clock), get, clock), set()
+    svc = sim.api_common.load_services(str(sim.SKILLS))[0]['rmf']
+    c = checks.Checks(svc, 'http://replay', str(root / 'checks' / incidents.DOMAIN_DIR.name), fetch=incidents.live_fetch(lines, now, incidents.before_of(run_dir)),
+                      clock=clock, events=incidents.event_source(rows, now))
     for line in lines:
         tick.update(at=line['at'], line=line)
+        now[0] = line['at']
         if board.trackers:
             board.tick()
         started |= {n for n in names if n not in started and sim.begin(board, n, clock) is not None}
         occasions = board.asks()
         if len(started) == len(names) and len(occasions) == want and not any(o['ts'] for o in occasions):
-            return web_track.Service([web_track.Group(board, 24, sim.FLOW)], str(jobs))
+            return web_track.Service([web_track.Group(board, 24, sim.FLOW)], str(jobs), checks=[c])
     sim.fail(f'{run_dir}：重播到最後都沒有 {len(names)} 包都開始、{want} 個時機都列出來又都還沒到')
 
 
@@ -133,12 +141,25 @@ def wanted(service: web_track.Service, want: dict) -> dict | None:
     return next(o for o in service.occasions() if o['key'] == want['key'] and o['name'] == want.get('name', o['name']))
 
 
-def grade(s: dict, card: dict, service: web_track.Service) -> str:
+def matches(option: dict, want: dict) -> bool:
+    """候選（job 存的那一個，或 Checks.asks 的）跟條件的答案對得上：還少數字的比東西、哪一個、缺什麼；其他的比 spec 寫了的那幾欄。"""
+    if option.get('engine') != 'check':
+        return False
+    if want.get('need'):
+        return (option['thing'], option['which'], option['need']) == (want['thing'], want['which'], want['need'])
+    sp = option.get('spec') or {}
+    return not option.get('need') and all(sp.get(k) == want[k] for k in CHECK_FIELDS if k in want)
+
+
+def grade(s: dict, card: dict, service: web_track.Service, chosen: dict | None = None) -> str:
     """一句的結果 → 不對的原因（對了是空字串）：該程式對到的不能叫 AI；說的是整個走完的要照實說本來就會通知；該說沒有的不能挑；挑的要是答案
-    那一包的那一個。"""
+    那一包的那一個。挑到條件（chosen：job 存的挑到的那一個；還少數字的也算挑了）：答案的 also 有寫那一個才算對。"""
     want, pick = s['want'], card.get('pick')
     if s.get('by') == '程式' and card.get('by') != '程式':
         return '該程式對到的叫了 AI'
+    if (chosen or {}).get('engine') == 'check':
+        ok = any(matches(chosen, a['check']) for a in want.get('also') or ())
+        return '' if ok else f'挑了定期檢查的條件「{chosen["text"]}」'
     if want.get('whole'):
         return '' if card.get('whole') else f'該說走完本來就會通知，{"挑了「" + pick["text"] + "」" if pick else "說「" + str(card.get("none")) + "」"}'
     if want.get('none'):
@@ -162,8 +183,9 @@ def evaluate(data: dict, services: dict, heard_of, runs: int, jobs: Path) -> lis
             job = json.loads((jobs / s['world'] / card['ask'] / 'job.json').read_text(encoding='utf-8'))
             calls = jobs / s['world'] / card['ask'] / 'calls.jsonl'
             response = json.loads(calls.read_text(encoding='utf-8').splitlines()[0])['response'] if calls.exists() else ''
+            chosen = next((o for o in job['options'] if o['n'] == job.get('chosen')), None)
             out.append({'run': run, 'n': n, 'kind': s['kind'], 'world': s['world'], 'said': s['said'], 'want': s['want'], 'card': card,
-                        'by': card.get('by'), 'ms': ms, 'hear': job['hear'], 'response': response, 'wrong': grade(s, card, service)})
+                        'by': card.get('by'), 'ms': ms, 'chosen': chosen, 'hear': job['hear'], 'response': response, 'wrong': grade(s, card, service, chosen)})
             mark = '✓' if not out[-1]['wrong'] else f'✗ {out[-1]["wrong"]}'
             print(f'  第 {run} 次 #{n}（{s["kind"]}）「{s["said"]}」：{card.get("by")} {ms} ms {mark}', flush=True)
     return out

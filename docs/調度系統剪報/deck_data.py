@@ -37,7 +37,7 @@ RUN = "20261225_113859"                       # 一站一站走的那一次（S1
 RUNS = ("20261225_113511", "20261225_113706", RUN)     # 量的三次：每一次都同時有位置、追蹤、網頁與提醒
 REBUILD_RUN = "20261225_114638"              # 資料庫重建的那一次（sim.py run s1 --rebuild）
 SAY_RUNS = ("20261225_114055", "20261225_114249", "20261225_114442")       # 用說的設實際跑的三次（sim.py run s1 --say gemma4:26b）；第一次拍網頁
-ASK_EVALS = ("remind_ask_20261225_114833_gemma4_26b", "remind_ask_20261225_114847_gemma4_e4b")   # 句子的真模型評測（evals/rmf_sim/remind_ask.py，每個模型 3 次）
+ASK_EVALS = ("remind_ask_20261227_r101b_gemma4_26b", "remind_ask_20261227_r101b_gemma4_e4b")   # 句子的真模型評測（evals/rmf_sim/remind_ask.py，每個模型 3 次）
 
 
 def fail(text):

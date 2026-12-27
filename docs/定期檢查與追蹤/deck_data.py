@@ -11,6 +11,7 @@
 - 收起來的推來的事件：git 5a259be 裡那幾支的行數（git show，只讀）。
 - 用說的設（第一百次）：evals/results 最新一次 watch_ask（26b、e4b）的每一句每一次（runs.jsonl：卡片、誰挑的、AI 寫的理由）——四句的卡片照 26b 第 1 次的原句；
   車斷線那一段用說的設的那幾句照 incidents.said_vs_clicked 重播（按「對」存的跟用點的比、說的時候的原文）。
+- 名字對不到（第一百零一次修的）：watch_ask 的那個世界照現在的程式問 LOST 那三句（第三句網頁換成這台沒有服務的位址），記下程式寫的卡片。
 
 用法（專案的 Python；做法見同一個資料夾的 README.md）：
     ~/aiagent_venv_env/.venv/bin/python -B docs/定期檢查與追蹤/deck_data.py <輸出的 JSON> [錄好的一段的資料夾] [page_live 的那一次的資料夾]
@@ -18,8 +19,10 @@
 import json
 import re
 import shutil
+import statistics
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -56,6 +59,10 @@ WHERE = {                                          # 鍵 → (檔案, 那一行�
     "c_menu": (B + "checks.py", "def menu(self):", "class Checks"),
     "c_event": (B + "checks.py", "def _look_event(self, it, st, now, on):", "class Checks"),
     "numbers": (B + "checks.py", "def numbers(text, drop=()):", None),
+    "lost": (B + "track.py", "def _lost(said, times, lists):", "class Service"),
+    "named": ("agent_core/domain_session/handbook.py", "def _named(ask, word, text, found, lost):", None),
+    "accept": ("agent_core/domain_session/handbook.py", "def accept(rows, asks, acts, items, found, lost, none, others=()):", None),
+    "gate_lost": ("agent_core/main_session/gate.py", '"lost": [w for w in names(f"{said} {goal}")', None),
     "s_add": (B + "track.py", "def _add(self, tid, key, ask, job):", "class Service"),
     "guard": ("agent_core/execution/guard.py", "def guard_check(self, parsed):", "class GuardMixin"),
 }
@@ -121,12 +128,28 @@ CARDS = (1, 15, 4, 20)                             # 簡報走一次的四句（
 SAID_SHOW = ("tb1 有警告的時候跟我說", "tb2 電量低於 90 叫我")   # 重播時說的那幾則挑這兩句的（incidents.SAID 裡的）
 
 
-def watch_results(model):
-    """evals/results 最新一次 watch_ask（那個模型）→ 總數、每一類、程式對得到的叫了幾次 AI、沒過的（說的、挑了什麼、AI 寫的理由）、CARDS 那幾句第 1 次的卡片。"""
-    found = sorted((PROJECT / "evals" / "results").glob(f"watch_ask_*_{model.replace(':', '_')}"))
+RESULTS = PROJECT / "evals" / "results"
+BEFORE = {"26b": "watch_ask_20261227_140212_gemma4_26b", "e4b": "watch_ask_20261227_140620_gemma4_e4b"}           # 第一百次量的（#195 之前：條件全部列出來）
+REMIND_BEFORE = {"26b": "remind_ask_20261227_before_gemma4_26b", "e4b": "remind_ask_20261227_before_gemma4_e4b"}  # remind_ask 接上條件、程式照 3f9a0a0（#195 之前）
+
+
+def latest(pattern, more=False):
+    """evals/results 裡符合的、最新寫完的那一份（照 runs.jsonl 寫完的時間挑：資料夾名有標籤時照名字排不準）；more：只要 --more 的，不然 --more 的不算。"""
+    found = sorted((p for p in RESULTS.glob(pattern) if ("_more_" in p.name) == more and (p / "runs.jsonl").exists()), key=lambda p: (p / "runs.jsonl").stat().st_mtime)
     if not found:
-        raise SystemExit(f"evals/results 沒有 {model} 的 watch_ask（evals/rmf_sim/watch_ask.py --model {model} --runs 3 跑一次）")
-    rows = [json.loads(x) for x in (found[-1] / "runs.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+        raise SystemExit(f"evals/results 沒有 {pattern}{'（--more）' if more else ''}：先跑那個評測")
+    return found[-1]
+
+
+def rows_of(folder):
+    return [json.loads(x) for x in (folder / "runs.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+
+
+def watch_results(model, folder=None):
+    """一次 watch_ask（沒給 folder：那個模型最新一次每句 3 次的）→ 總數、每一類、程式對得到的叫了幾次 AI、沒過的（說的、挑了什麼、AI 寫的理由）、CARDS 那幾句第 1 次的卡片、
+    每一句第 1 次 AI 看到的那幾行（saw；程式自己對到的沒有）。"""
+    folder = folder or latest(f"watch_ask_*_{model.replace(':', '_')}")
+    rows = rows_of(folder)
     data = json.loads(watch_ask.DATA.read_text(encoding="utf-8"))
     kinds = {}
     for r in rows:
@@ -140,10 +163,100 @@ def watch_results(model):
         cards[str(n)] = {"said": r["said"], "by": c["by"], "found": c["found"], "pick": (c.get("pick") or {}).get("text", ""), "say": (c.get("pick") or {}).get("say", ""),
                          "need": c.get("need", ""), "none": c.get("none", ""), "menu": c.get("menu", ""), "others": [o["text"] for o in c.get("others") or []],
                          "reason": (r["hear"] or {}).get("reason", ""), "ms": r["ms"]}
-    return {"dir": found[-1].name, "ok": sum(not r["wrong"] for r in rows), "total": len(rows), "runs": max(r["run"] for r in rows), "kinds": kinds,
+    return {"dir": folder.name, "ok": sum(not r["wrong"] for r in rows), "total": len(rows), "runs": max(r["run"] for r in rows), "kinds": kinds,
             "program_ai": sum(1 for r in rows if data["sentences"][r["n"] - 1].get("by") == "程式" and r["by"] != "程式"),
-            "changed": max(r["changed"] for r in rows), "cards": cards,
-            "wrong": [dict({"run": r["run"], "n": r["n"], "said": r["said"], "wrong": r["wrong"], "reason": (r["hear"] or {}).get("reason", "")}, **seen(found[-1], r)) for r in rows if r["wrong"]]}
+            "changed": max(r["changed"] for r in rows), "cards": cards, "ai_ms": statistics.median([r["ms"] for r in rows if r["by"] != "程式"] or [0]),
+            "wrong": [dict({"run": r["run"], "n": r["n"], "said": r["said"], "wrong": r["wrong"], "reason": (r["hear"] or {}).get("reason", "")}, **seen(folder, r)) for r in rows if r["wrong"]],
+            "saw": {str(r["n"]): saw(folder, r) for r in rows if r["run"] == 1 and r["by"] != "程式"}}
+
+
+def saw(folder, r):
+    """那一句 AI 看到的程式列的每一行（存的 calls.jsonl 第一次呼叫給的字，「1. 」之後的字）。"""
+    calls = folder / "jobs" / r["card"]["ask"] / "calls.jsonl"
+    if not calls.exists():
+        return []
+    user = json.loads(calls.read_text(encoding="utf-8").splitlines()[0])["user"]
+    return re.findall(r"^\d+\. (.+)$", user, re.M)
+
+
+def more_results(model):
+    """那個模型最新一次 watch_ask --more（換 10 種沒用過的無關的字）→ 總數、錯的是哪幾句各幾次。"""
+    folder = latest(f"watch_ask_*_{model.replace(':', '_')}", more=True)
+    rows = rows_of(folder)
+    wrong = {}
+    for r in rows:
+        if r["wrong"]:
+            wrong[str(r["n"])] = wrong.get(str(r["n"]), 0) + 1
+    return {"dir": folder.name, "ok": sum(not r["wrong"] for r in rows), "total": len(rows), "runs": max(r["run"] for r in rows), "wrong": wrong}
+
+
+ANCHOR_STEP1 = {"26b": "20261227_161719_anchors_r101_q4_before", "e4b": "20261227_162340_anchors_r101_q4_before"}   # #196 第 1 步：評測改好、手冊與程式照舊，只跑 RMF-Q4
+ANCHOR_TAG, BG_TAG = "anchors_r101_anchors", "r101_bg"     # #196 第 2 步（手冊改了、程式修了）：錨點全部、背景的 6 個情境（evals/chat/run.py --tag）
+NEW_Q4 = [f"RMF-Q4-{k}" for k in range(14, 22)]           # #196 加的題（在練）
+CMP = {"舊": ("20261227_173946_anchors_cmp_old", "20261227_174307_anchors_cmp_old_b1", "20261227_174506_anchors_cmp_old_b2"),
+       "新": ("20261227_174031_anchors_cmp_new", "20261227_174355_anchors_cmp_new_b1", "20261227_174602_anchors_cmp_new_b2")}
+# ↑ e4b 守住的掉了的兩題重跑：新＝現在的、舊＝只把手冊與 remind 說明換回 3f9a0a0 的副本，各 6 次，Q0-06 再各兩段 10 次（框架討論紀錄第一百零一次）
+
+
+def by_model(tag):
+    """evals/results 裡 tag 結尾的那幾份 → {26b／e4b: 資料夾}（照 runs.jsonl 第一行的模型；同一個模型有好幾份取最新寫完的）。"""
+    out = {}
+    for p in sorted((p for p in RESULTS.glob(f"*_{tag}") if (p / "runs.jsonl").exists()), key=lambda p: (p / "runs.jsonl").stat().st_mtime):
+        rows = rows_of(p)
+        if rows:
+            out[rows[0]["model"].split(":")[-1]] = p
+    return out
+
+
+def anchors_q4():
+    """#196：第 1 步（ANCHOR_STEP1）與第 2 步（ANCHOR_TAG 最新的）→ 每個模型：新的題每一題對幾次、原來的 13 題合起來、第 2 步報告的守住的與在練的、背景的 6 個情境（BG_TAG）；
+    掉了的重跑（CMP）新舊各對幾次；
+    題目的原句照錨點的表（evals/anchors/rmf_dispatch.md）。"""
+    said = {}
+    for line in (PROJECT / "evals" / "anchors" / "rmf_dispatch.md").read_text(encoding="utf-8").splitlines():
+        cells = [c.strip() for c in line.split("|")]
+        if len(cells) > 4 and cells[1] in NEW_Q4:
+            said[cells[1]] = {"kind": cells[2], "said": cells[3], "when": cells[4]}
+    step2, bg = by_model(ANCHOR_TAG), by_model(BG_TAG)
+    out = {"said": said}
+    for m, d in ANCHOR_STEP1.items():
+        if m not in step2 or m not in bg:
+            raise SystemExit(f"evals/results 沒有 {m} 的第 2 步（evals/chat/run.py --suite anchors --runs 3 --tag {ANCHOR_TAG.split('_', 1)[1]}；背景的 6 個情境 --tag {BG_TAG}）")
+        one = {}
+        for step, folder in (("1", RESULTS / d), ("2", step2[m])):
+            per = {}
+            for r in rows_of(folder):
+                if r["scenario"].startswith("RMF-Q4-"):
+                    per.setdefault(r["scenario"], [0, 0])
+                    per[r["scenario"]][0] += bool(r.get("passed"))
+                    per[r["scenario"]][1] += 1
+            old = [v for k, v in per.items() if k not in NEW_Q4]
+            one[step] = {"dir": folder.name, "new": {k: per[k] for k in NEW_Q4 if k in per}, "old": [sum(v[0] for v in old), sum(v[1] for v in old)]}
+        rep_ = (step2[m] / "report.md").read_text(encoding="utf-8")
+        held, doing = re.search(r"^- 守住的 (\d+)/(\d+)(?:：掉了 (.+))?$", rep_, re.M), re.search(r"^- 在練的 (\d+)/(\d+)$", rep_, re.M)
+        if not (held and doing):
+            raise SystemExit(f"{step2[m].name}/report.md 找不到「守住的」「在練的」那兩行（還沒跑完？）")
+        one["held"] = [int(held.group(1)), int(held.group(2)), held.group(3) or ""]
+        one["doing"] = [int(doing.group(1)), int(doing.group(2))]
+        rows = rows_of(bg[m])
+        one["bg"] = {"dir": bg[m].name, "ok": sum(bool(r.get("passed")) for r in rows), "total": len(rows)}
+        out[m] = one
+    out["cmp"] = {}
+    for ver, names in CMP.items():
+        per = {}
+        for name in names:
+            for r in rows_of(RESULTS / name):
+                per.setdefault(r["scenario"], [0, 0])
+                per[r["scenario"]][0] += bool(r.get("passed"))
+                per[r["scenario"]][1] += 1
+        out["cmp"][ver] = per
+    return out
+
+
+def remind_results(folder):
+    """一次 remind_ask → 總數、錯的幾次。"""
+    rows = rows_of(folder)
+    return {"dir": folder.name, "ok": sum(not r["wrong"] for r in rows), "total": len(rows)}
 
 
 def seen(folder, r):
@@ -153,6 +266,31 @@ def seen(folder, r):
         return {"lines": 0, "conds": 0}
     user = json.loads(calls.read_text(encoding="utf-8").splitlines()[0])["user"]
     return {"lines": len(re.findall(r"^\d+\. ", user, re.M)), "conds": len(re.findall(r"^\d+\. 條件：", user, re.M))}
+
+
+LOST = ("tb9 電量低於 30 叫我", "S9 第一站做完提醒我", "tb1 電量低於 30 叫我")   # 名字對不到那一張走的三句：名單上沒有的車、沒在追的工作包、網頁連不到時說名單上有的車
+
+
+def lost_walk():
+    """名字對不到（第一百零一次修的）：watch_ask 的那個世界（錄好的車斷線那一段重播到那一包剛開始追；車的名單 tb1、tb2）照現在的程式問 LOST 的前兩句；
+    第三句把定期檢查讀網頁的地方換成這台沒有服務的位址（真的連不上，不連外面）再問 → 程式寫的卡片。三句都該程式自己說、不叫 AI。"""
+    data = json.loads(watch_ask.DATA.read_text(encoding="utf-8"))
+
+    def no_ai(said, _lines):
+        raise SystemExit(f"「{said}」叫了 AI：名字對不到應該程式自己說（程式改了，改簡報）")
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        svc = watch_ask.world(watch_ask.segment(data["segment"], None), Path(tmp), Path(tmp) / "jobs", data)
+        for k, said in enumerate(LOST):
+            down = k == len(LOST) - 1
+            if down:
+                for c in svc.checks:
+                    c.fetch, c.base = None, "http://127.0.0.1:9"
+            card = svc.ask(said, no_ai, lambda _: None)
+            if not card.get("lost"):
+                raise SystemExit(f"「{said}」程式沒有說名字對不到：{card.get('none') or card.get('pick')}（程式改了，改簡報）")
+            out.append({"said": said, "lost": card["lost"], "none": card["none"], "down": down})
+    return out
 
 
 def said_walk(folder):
@@ -199,7 +337,11 @@ def main():
                                                              and "通知：提醒" in (p / "report.md").read_text(encoding="utf-8"))
     data = {"made": datetime.now().strftime("%Y-%m-%d %H:%M"), "archive": ARCHIVE, "where": where(), "menu": menu(),
             "checks": checks_walk(folder), "tracking": tracking_walk(page), "gone": gone(),
-            "watch": {"26b": watch_results("gemma4:26b"), "e4b": watch_results("gemma4:e4b")}, "said": said_walk(folder),
+            "watch": {"26b": watch_results("gemma4:26b"), "e4b": watch_results("gemma4:e4b")},
+            "watch_before": {m: watch_results(m, RESULTS / d) for m, d in BEFORE.items()},
+            "more": {"26b": more_results("gemma4:26b"), "e4b": more_results("gemma4:e4b")},
+            "remind": {m: {"before": remind_results(RESULTS / d), "after": remind_results(latest(f"remind_ask_*_gemma4_{m}"))} for m, d in REMIND_BEFORE.items()},
+            "said": said_walk(folder), "lost": lost_walk(), "anchors": anchors_q4(),
             "nums": {"tick": config.TRACK_TICK_SEC, "names_max": checks.NAMES_MAX, "every_default": config.CHECK_ADD_EVERY_DEFAULT}}
     out.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     print(out, "；定期檢查說了", len(data["checks"]["lines"]), "則；追蹤", data["tracking"]["page"])

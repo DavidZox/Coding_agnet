@@ -37,7 +37,7 @@ BELOW = "低於"                                               # 「什麼時候
 NAMES_MAX = 500                                              # 學過的名字一種東西最多記幾個（_learn）
 EVENT_VIEW = "事件資料庫"                                     # 記了某一種事件那一項讀的（網頁寫「讀 …」）
 # 句子裡的一個數字（用說的設：程式取，不叫 AI）：前面是「第」的是第幾、不算；緊接著的單位（%、分鐘、小時、秒）
-_NUMBER = re.compile(r"(第)?(?<![0-9.])([0-9]+(?:\.[0-9]+)?)(%|％|分鐘|分|小時|鐘頭|秒)?")
+_NUMBER = re.compile(r"(第)?(?<![0-9.A-Za-z_])([0-9]+(?:\.[0-9]+)?)(%|％|分鐘|分|小時|鐘頭|秒)?")
 _UNITS = {"%": "%", "％": "%", "分鐘": "分", "分": "分", "小時": "小時", "鐘頭": "小時", "秒": "秒"}
 
 
@@ -145,7 +145,7 @@ def _name_words(key, plain):
 
 def numbers(text, drop=()):
     """句子裡的數字（用說的設，程式取、不叫 AI）→ [(值, 單位)]：先拿掉已經對到的字（名字、第幾站…：drop）、空白不算；「第」開頭的是第幾、不算；
-    單位是緊接著的 %、分（分鐘）、小時、秒，沒有是空的。"""
+    接在英文字母、底線後面的是名字的一部分、不算（名單上沒有的名字，例：amr_07、p0；第一百零一次）；單位是緊接著的 %、分（分鐘）、小時、秒，沒有是空的。"""
     flat = re.sub(r"\s+", "", text or "")
     for w in sorted({re.sub(r"\s+", "", x) for x in drop if x}, key=len, reverse=True):
         flat = flat.replace(w, "｜")
@@ -573,7 +573,10 @@ class Checks:
         return f"{_after(target)}的{what}" + (f"{BELOW} {sp['below']:g}" if sp["below"] is not None else "變了")
 
     def asks(self, said, drop=()):
-        """用說的設可以挑的（track.Service.ask 跟追蹤的時機合在一起列）→ ([候選], [讀不到名單的原因])。
+        """用說的設可以挑的（track.Service.ask 跟追蹤的時機合在一起列）→ ([候選], [讀不到名單的原因], {東西: 名單（_members；讀得到的）})——名單是同一次讀的，
+        給呼叫端對人說的名字（track.Service.ask：在追的、名單上都對不到的照實說，不換成全部；第一百零一次）。
+        只列句子說到的那幾種東西（〈先查再挑〉只給跟這一句有關的；待辦 #195）：說到＝名單上的名字對到、那種東西的字（check_add 的鍵，例：車）在句子裡、或它按鈕上的字（_looks）有一個在句子裡；
+        沒說到的那幾種一個都不列（程式不對、也不給 AI 挑）。
         每一種東西的每一種看法（_looks）× 哪一個：句子裡對到名單上的名字的那幾個（空白不算；只有數字的名字不算），一個都沒對到是全部（卡片另外列名單上的每一個：each）。
         數字只照句子裡的（numbers；drop 是別的地方已經對到的字）：低於多少要沒有單位或 %、太久沒動要寫分或小時；要數字的那一種一個數字一個候選，句子裡沒有的照樣列，
         spec 是 None、need 寫缺什麼（挑到了照實問，不替人填）。
@@ -591,9 +594,13 @@ class Checks:
         minutes = [v * 60 if unit == "小時" else v for v, unit in nums if unit in ("分", "小時")]
         out = []
         for thing in self.kinds:
+            looks = self._looks(thing)
+            if not (found[thing] or tracking._has(flat, re.sub(r"\s+", "", thing))
+                    or any(tracking._has(flat, re.sub(r"\s+", "", w)) for _, words in looks for w in words)):
+                continue                                            # 句子沒說到這一種東西：它的條件不列
             roster = {key: who for key, who, _ in members[thing]}
             for key, _, names in found[thing] or [("", "", [])]:
-                for look, words in self._looks(thing):
+                for look, words in looks:
                     base = {"kind": look["kind"], "thing": thing, "which": key, "field": look.get("field", ""), "below": None, "every": CHECK_ADD_EVERY_DEFAULT,
                             "minutes": None, "level": look.get("level", "")}
                     fill = ("below", below) if look.get("below") else ("minutes", minutes) if look["kind"] == "still" else (None, [None])
@@ -603,7 +610,7 @@ class Checks:
                         out.append({"engine": "check", "domain": self.domain, "thing": thing, "which": key, "name": names[0] if names else "", "words": names + words,
                                     "text": self._text(sp, roster, need), "spec": None if need else sp,
                                     "need": ("低於多少" if fill[0] == "below" else "幾分鐘算太久") if need else ""})
-        return out, problems
+        return out, problems, {thing: members[thing] for thing in self.kinds if members[thing]}
 
     def each(self, cand):
         """「全部」的那一個候選 → 名單上的每一個各一個（卡片上列成按鈕：沒說哪一個、或說的名單上沒有，人點一個；缺資訊就問人）。"""

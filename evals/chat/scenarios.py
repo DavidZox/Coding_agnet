@@ -512,7 +512,9 @@ def _checks(web, rows, now, root):
 
 def _remind_on(web, rows, now, started, waits=()):
     """假的 remind：跑真的那一支（agent_core/background/track.py 的 run_remind：候選從在追的那幾包的時機——真的 tracking.Board（_board）——與定期檢查可以盯的條件——
-    真的 checks.Checks（_checks）——一起列，程式先對、回的字都是真的），只有叫 AI 挑的那一次用 _picked 代替；waits 是本來就在等的（不再列）。
+    真的 checks.Checks（_checks）——一起列，程式先對、回的字都是真的）；waits 是本來就在等的（不再列）。
+    叫 AI 從列的挑一個的那一次：真的模型跑的（run.py 設了 EVAL_MODEL、不是 --fake）用真的 hear.pick 與這一次評測的模型（跟網頁同一支；這一次不記進 calls.jsonl，
+    挑了什麼看技能回的字），假的模型與自我測試用 _picked 代替（只挑時機，條件的那幾行不挑）——第一百次以為是模型盯不了的那一句，是代替的造成的（框架討論紀錄第一百零一次）。
     以前是照 run_remind 抄的字、只有時機（真的 2026-12-27 起也列條件，框架討論紀錄第一百次；使用者 2026-12-23「測試要正確對應」）。"""
     def run(raw):
         import tempfile
@@ -526,7 +528,11 @@ def _remind_on(web, rows, now, started, waits=()):
                                checks=[_checks(web, rows, now, os.path.join(root, "checks"))])
             occ = bg.occasions()
 
-            def heard(said, lines):                       # 代替叫 AI 挑（真的在 agent_core/background/hear.py）：照 _picked 只挑時機，條件的那幾行不挑
+            def heard(said, lines):                       # 叫 AI 挑（agent_core/background/hear.py）：真的模型跑的用真的；其他的照 _picked 只挑時機
+                if os.environ.get("EVAL_MODEL") and os.environ.get("EVAL_FAKE") != "1":
+                    import ollama
+                    from agent_core.background import hear
+                    return hear.pick(ollama.chat, os.environ["EVAL_MODEL"], said, lines)
                 mine = {track._line(o): o for o in occ}
                 pool = [mine[x] for x in lines if x in mine]
                 pick = _picked(said, pool, bool(tracking.narrow(said, pool)[1]))
