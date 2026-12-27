@@ -11,6 +11,9 @@
 - 收起來的推來的事件：git 5a259be 裡那幾支的行數（git show，只讀）。
 - 用說的設（第一百次）：evals/results 最新一次 watch_ask（26b、e4b）的每一句每一次（runs.jsonl：卡片、誰挑的、AI 寫的理由）——四句的卡片照 26b 第 1 次的原句；
   車斷線那一段用說的設的那幾句照 incidents.said_vs_clicked 重播（按「對」存的跟用點的比、說的時候的原文）。
+- 六層各適合盯什麼（第一百零三次）：規劃書第 16 節的兩張表（16.3 六層、16.4「要人處理的」每一種網頁上可以按什麼）照原文讀，16.4 的狀況跟讀法檔、調度系統的 interruptions.py（git show，只讀）
+  對過；追蹤的步驟照流程卡〈工作包〉、定期檢查人加的可以挑的照讀法檔的 check_add。
+- #197（人說的對到選項，第一百零三次寫了草案）：watch_ask 的那個世界照現在的程式問 WORDS 那幾句，不叫 AI，記下程式自己挑了什麼、交給 AI 的有幾個、對的錯的在不在裡面。
 - 名字對不到（第一百零一次修的）：watch_ask 的那個世界照現在的程式問 LOST 那三句（第三句網頁換成這台沒有服務的位址），記下程式寫的卡片。
 
 用法（專案的 Python；做法見同一個資料夾的 README.md）：
@@ -34,6 +37,7 @@ import watch_ask                                   # noqa: E402  用說的設的
 import sim                                         # noqa: E402  模擬的設定：錄的資料在哪
 from agent_core.common import config               # noqa: E402
 from agent_core.background import checks           # noqa: E402
+from agent_core.retrieval import flowcards          # noqa: E402  流程卡（追蹤照它走）
 
 ARCHIVE = "5a259be"                                # 推來的事件收起來之前最後一個 commit（doc/收起來的部分.md 第 4 節）
 CASE = "offline"                                   # 走一次定期檢查用的劇本（車斷線）
@@ -318,6 +322,38 @@ def lost_walk():
     return out
 
 
+WORDS = (("名字的開頭一段", "評測 卡住 15 分鐘沒動靜的話通知我", "超過 15 分鐘", "", ""),     # #197 那一張走的句子（框架討論紀錄第一百零三次的量法 N1～N7 與 watch_ask #18）：
+         ("中文數字", "tb1 電量低於三十叫我", "低於 30", "", "程式"),                    # (哪一種, 句子, 對的那一個候選裡有的字（空的＝盯不了）, 錯的那一個候選裡有的字,
+         ("中文數字", "第二站做完叫我", "第 2 站 15 號點「FL取貨」做完", "", "程式"),     #  該程式挑的寫「程式」)
+         ("單位與方向", "tb2 速度低於 0.5 公尺每秒叫我", "", "低於 0.5", ""),
+         ("單位與方向", "tb1 的溫度超過 60 度叫我", "", "低於 60", ""),
+         ("單位與方向", "tb1 電量超過 90 叫我", "", "低於 90", ""),
+         ("單位與方向", "評測 offline：兩站 停在同一步超過 10min 就叫我", "超過 10 分鐘", "", ""))
+
+
+def words_walk():
+    """#197（人說的對到選項；第一百零三次寫了草案）：watch_ask 的那個世界照現在的程式問 WORDS 的每一句——不叫 AI（要叫的地方記下列了幾個、停在那裡）→
+    程式自己挑了什麼、說了什麼、交給 AI 的有幾個，對的、錯的那一個在不在列的裡面。#197 做好之後重產，這一張就是「之後」。"""
+    data = json.loads(watch_ask.DATA.read_text(encoding="utf-8"))
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        svc = watch_ask.world(watch_ask.segment(data["segment"], None), Path(tmp), Path(tmp) / "jobs", data)
+        for kind, said, good, bad, by in WORDS:
+            seen = []
+
+            def look(text, lines):                              # 真的 hear.pick、模型連不到（watch_ask --no-model 那一個）：記下列了哪幾個
+                seen.extend(lines)
+                return watch_ask.dead_heard(None, text, svc)(text, lines)
+            card = svc.ask(said, look, lambda _: None)
+            pick = (card.get("pick") or {}).get("text", "")
+            listed = seen or [pick or card.get("need") or ""]
+            now = (f"程式說名單上沒有「{'、'.join(card['lost'])}」" if card.get("lost") else f"程式自己挑了「{pick}」" if pick
+                   else "程式說還少一個數字" if card.get("need") else f"交給 AI 從 {len(seen)} 個裡挑" if seen else str(card.get("none") or ""))
+            out.append({"kind": kind, "said": said, "now": now, "by": card.get("by", ""), "want": good or "盯不了", "want_by": by,
+                        "has_good": bool(good) and any(good in x for x in listed), "has_bad": bool(bad) and any(bad in x for x in listed), "bad": bad})
+    return out
+
+
 def said_walk(folder):
     """車斷線那一段：incidents.SAID 那幾句用說的設（程式對、不叫 AI）、按「對」存起來，跟用點的各重播一次 → 存的幾項、對不上的地方、SAID_SHOW 那兩句說的話。"""
     live = [json.loads(x) for x in (folder / "api" / "live.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
@@ -345,6 +381,77 @@ def menu():
     return {"built": built, "things": things}
 
 
+PLAN = PROJECT / "docs" / "調度系統資訊統整規劃書.md"
+DISPATCH = Path.home() / "fih_humanoid_amr"                                  # 使用者的工作區（調度系統只用 git 讀，不改）
+INTERRUPTIONS = "amr_base/src/fih_rmf_system/fih_rmf_system/interruptions.py"
+ACTIONS_SEEN = ("ack_blocked", "clear_offline", "confirm_reset", "release_hold", "resolve_retry", "resolve_skip", "resolve_abort",
+                "cancel_package", "cancel_cooldown", "resend_station", "skip_station", "release_work")   # 寫規劃書 16.4 時 interruptions.py 的 ACTIONS
+
+
+def plan_table(text, head):
+    """規劃書某一個標題底下的第一張表 → (表頭, [[每一格]])；標題或表找不到就停（規劃書改了，改這裡）。"""
+    lines = text.split("\n")
+    at = next((i for i, x in enumerate(lines) if x.startswith(head)), None)
+    rows = []
+    for x in lines[at + 1:] if at is not None else []:
+        if x.startswith("#") or (rows and not x.startswith("|")):
+            break
+        if x.startswith("|"):
+            rows.append([c.strip() for c in x.strip().strip("|").split("|")])
+    if len(rows) < 3:
+        raise SystemExit(f"規劃書找不到「{head}」底下的表：規劃書改了，改 deck_data.py")
+    return rows[0], rows[2:]
+
+
+def plan_list(text, head):
+    """規劃書某一個標題底下的編號清單 → [(那一條的字, [底下的每一點])]（粗體與反引號拿掉）；找不到就停。"""
+    lines = text.split("\n")
+    at = next((i for i, x in enumerate(lines) if x.startswith(head)), None)
+    out = []
+    for x in lines[at + 1:] if at is not None else []:
+        if x.startswith("#"):
+            break
+        top, sub = re.match(r"(\d+)\. (.+)", x), re.match(r"\s+- (.+)", x)
+        if top:
+            out.append((re.sub(r"\*\*|`", "", top.group(2)), []))
+        elif sub and out:
+            out[-1][1].append(re.sub(r"\*\*|`", "", sub.group(1)))
+    if not out:
+        raise SystemExit(f"規劃書找不到「{head}」底下的清單：規劃書改了，改 deck_data.py")
+    return out
+
+
+def layers():
+    """六層各適合盯什麼（規劃書 16.3）、「要人處理的」每一種網頁上可以按什麼（16.4）、追蹤照的流程卡（FLOWS.md〈工作包〉）、定期檢查人加的可以挑的
+    （讀法檔的 check_add，照 checks.kinds_from）。16.4 的狀況要跟讀法檔 interruptions 的代碼一樣、調度系統 interruptions.py 的 ACTIONS 要跟寫的時候一樣，不一樣就停。"""
+    text = PLAN.read_text(encoding="utf-8")
+    head, rows = plan_table(text, "### 16.3 ")
+    acts_head, acts = plan_table(text, "### 16.4 ")
+    svc = sim.api_common.load_services(str(sim.SKILLS))[0]["rmf"].spec
+    codes = next(f for f in svc["views"]["interruptions"]["fields"] if f["path"] == "situation")["codes"]
+    listed = re.findall(r"S\d+", " ".join(r[0] for r in acts))
+    if sorted(listed) != sorted(codes):
+        raise SystemExit(f"規劃書 16.4 的狀況 {listed} 跟讀法檔 interruptions 的代碼 {list(codes)} 不一樣：改規劃書")
+    src = subprocess.run(["git", "--no-optional-locks", "-C", str(DISPATCH), "show", f"HEAD:{INTERRUPTIONS}"], capture_output=True, text=True, check=True).stdout
+    got = re.search(r"^ACTIONS = \(.*?(?=^\S)", src, re.M | re.S)                    # 到下一個頂格的那一行為止
+    now = tuple(re.findall(r"'(\w+)'", re.sub(r"#.*", "", got.group(0)))) if got else ()
+    if now != ACTIONS_SEEN:
+        raise SystemExit(f"調度系統 interruptions.py 的 ACTIONS 變了（{now}）：照它改規劃書 16.4 與 ACTIONS_SEEN")
+    fl = next(f for f in flowcards.load(str(sim.SKILLS))[0] if f["name"] == sim.FLOW)
+    kinds, _ = checks.kinds_from(svc)
+    things = [{"thing": t, "fields": [checks._label(svc["views"][k["view"]], f) for f in k["fields"]],
+               "below": [checks._label(svc["views"][k["view"]], f) for f in k["below"]], "still": bool(k["still"]), "events": list(k["events"])}
+              for t, k in kinds.items()]
+    who = {r[0].split("（")[0]: r[0][len(r[0].split("（")[0]):].strip("（）") for r in plan_table(text, "### 15.2 ")[1]}   # 第 15 節那一張的「調度系統裡是誰」
+    if sorted(who) != sorted(r[0] for r in rows):
+        raise SystemExit(f"規劃書 15.2 的層 {sorted(who)} 跟 16.3 的 {[r[0] for r in rows]} 對不起來：改規劃書")
+    return {"head": head, "rows": rows, "who": who, "order": plan_list(text, "### 16.5 "), "acts_head": acts_head, "acts": acts, "situations": len(codes), "actions": len(now),
+            "flow": {"steps": [{"say": s["say"], "repeat": s["repeat"], "meaning": s["meaning"]} for s in fl["steps"]], "round": fl["round"],
+                     "ends": list(fl["ends"].values()), "round_ends": list(dict.fromkeys(x["say"] for x in fl["round_ends"])),
+                     "pauses": list(fl["pauses"].values()), "remind": fl["remind"]},
+            "things": things}
+
+
 def gone():
     out = []
     for rel in GONE:
@@ -366,7 +473,7 @@ def main():
             "watch_before": {m: watch_results(m, RESULTS / d) for m, d in BEFORE.items()},
             "more": {"26b": more_results("gemma4:26b"), "e4b": more_results("gemma4:e4b")},
             "remind": {m: {"before": remind_results(RESULTS / d), "after": remind_results(latest(f"remind_ask_*_gemma4_{m}"))} for m, d in REMIND_BEFORE.items()},
-            "said": said_walk(folder), "lost": lost_walk(), "anchors": anchors_q4(),
+            "said": said_walk(folder), "lost": lost_walk(), "anchors": anchors_q4(), "layers": layers(), "words": words_walk(),
             "nums": {"tick": config.TRACK_TICK_SEC, "names_max": checks.NAMES_MAX, "every_default": config.CHECK_ADD_EVERY_DEFAULT}}
     out.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     print(out, "；定期檢查說了", len(data["checks"]["lines"]), "則；追蹤", data["tracking"]["page"])
