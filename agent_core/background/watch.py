@@ -6,6 +6,8 @@
   時間不比讀過的那一筆新的不算（還原回來的舊紀錄不再推一次）。
 - 對：pushtable.match（寫錯的列不算）；啟用「是」的會開一件，「否」只附上（同一件事時）或只算次數。每一列今天推來幾次、最後一次（照代碼與條件記，
   Excel 插了列也不會跑掉；本機的日期換了歸零）。
+- 走過的紀錄：流程卡寫到的那幾種（flowcards.say_of：步驟、結束、暫停、一輪的結束；不管等級）照讀到的順序記在記憶裡（最多 TRAIL_MAX 筆，不存檔：重新開從新讀到的記起）；
+  交給 AI 時照它找這一件說到的車手上的那一包、附上那幾包走過的紀錄（pushed_ai.snapshot；框架討論紀錄第九十七次）。
 - 東西：照資料地圖〈事件〉的關係（flowcards.related）連到哪一節的值都算；流程卡「重複」那一節的值（例：工作項）換成它的「對象」（例：工作包）——
   同一筆同時帶著兩個時學起來（學到時已經開著的件也補上）；逗號分開的清單拆開。名字照流程卡的「名字」（送出那一筆）。
 - 合成一件（每一次併進去都記為什麼）：① 壓住：開著的一件裡有一筆的「壓住」寫到這一筆（Excel 那一欄，寫法同手冊的適用）；② 同一個東西：
@@ -29,6 +31,7 @@
 秒數與上限在 config.py（PUSHED_*，網頁「系統參數」），開關是 AGENT_PUSHED_AUTO（網頁左側「背景」）。"""
 import hashlib
 import json
+from collections import deque
 import os
 import re
 import time
@@ -42,6 +45,7 @@ from ..common.config import PUSHED_AI_MAX, PUSHED_CHAT_MAX, PUSHED_MERGE_SEC, PU
 OPEN, ENDED, CLOSED, MERGED = "open", "ended", "closed", "merged"     # 一件：開著、結束（對象都結束了）、收起來（太久沒有新的）、併進別的一件
 LEARN_MAX = 5000            # 學起來的（工作項是哪一包、名字、結束了的對象）最多留幾個：舊的先丟
 LINES_MAX = 20              # 要說一次的（開關打開、資料庫重建）留最近幾行
+TRAIL_MAX = 500             # 走過的紀錄（流程卡寫到的那幾種）在記憶裡最多留幾筆：舊的先丟
 NO_RECORD = "紀錄沒寫"       # 白話、問題裡的 {欄位} 那一筆沒有
 _CJK_GAP = re.compile(r"(?<=[」\u3400-\u9fff]) (?=[「\u3400-\u9fff])")   # 填好的字裡兩邊都是中文（含「」）的空格：Excel 寫「{欄位} 晚了」，值是「名字」時不留空
 
@@ -95,6 +99,7 @@ class Watch:
         last_step = self.flow["steps"][-1]
         self.ends = {**{c: last_step["say"] for c in last_step["codes"]}, **self.flow["ends"]}     # 對象結束的代碼 → 說法
         self.table, self.mtime, self.problem, self.loose, self.saved, self.was_on, self.jobs = None, None, "", [], None, None, []
+        self.trail = deque(maxlen=TRAIL_MAX)            # 走過的紀錄：{id, t, code, say（卡寫的說法）, fields, values（照地圖連到的 {節: [值]}）}
         loaded = self._load()
         self.resumed = loaded is not None
         self.state = loaded or {"last": None, "last_ts": None, "off_since": None, "day": _day(self.clock()), "counts": {},
@@ -204,6 +209,9 @@ class Watch:
     def _row(self, r):
         values = self._values(r)
         self._learn(r, values)
+        say = flowcards.say_of(self.flow, r["code"], r.get("fields") or {})
+        if say is not None:
+            self.trail.append({"id": r["id"], "t": _t(r["ts"]), "code": r["code"], "say": say, "fields": r.get("fields") or {}, "values": values})
         if str(r.get("level", "")).upper() not in pushtable.LEVELS:
             return
         hit = pushtable.match(self.table, r["code"], r.get("fields") or {})

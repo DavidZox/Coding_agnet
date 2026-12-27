@@ -4302,7 +4302,8 @@ def main():
             # 推來的一件交給 AI 寫（agent_core/background/pushed_ai.py、watch.py 的 _ai_queue、track.Service 的另一條線；框架討論紀錄第九十四次 ④a）：假的第二個系統（倉庫）
             # 照同一份程式——第一則通知出去時卡片上的題目排一次（照問號切成問句、一次叫一個、一句一格）、之後的通知只排新出現的題目、同一題不排第二次；開著的照排優先只問前
             # ai 件、其他只查（AI 還沒看），按「請 AI 看這一件」才問、再按不重排；程式查的：卡片那一刻的樣子、每一筆原文、字的意思、說到的東西（一輪與還沒對到對象的重複不查）
-            # 的 status_check、對得上手冊的對象的 handbook_check（「下一步：」拿掉）；號碼與名字要在查到的或題目裡、沒寫的與對不上的附上原因交回一次（系統的角色），還不對只出
+            # 的 status_check（說到的車手上的那一張也查）、那幾張單走過的紀錄（流程卡寫到的那幾種，推來的不重複，別張單與斷線之前就出貨的不算；第九十七次）、
+            # 對得上手冊的對象的 handbook_check（「下一步：」拿掉）；號碼與名字要在查到的或題目裡、沒寫的與對不上的附上原因交回一次（系統的角色），還不對只出
             # 程式查的；叫不到模型、叫的時候出錯只出程式查的；卡片與通知跟沒有 AI 一模一樣；重新開時排著的當成還沒問；併進別的一件帶著問過的；Service 在鎖外做、記回那一件、按鈕
             from datetime import datetime, timedelta, timezone
             from agent_core.background import pushed_ai, track, watch
@@ -4359,6 +4360,11 @@ def main():
                     return got, (got[-1]["id"] if got else last)
             rec(0, "Y_IN", order="o-1", sku="第一張")
             rec(1, "Y_PICK", order="o-1", sku="s-1", cart="c1")
+            rec(2, "Y_IN", order="o-2", sku="第二張")                         # 第九十七次：別張單（c2 揀的）不混進 c1 那一件走過的紀錄
+            rec(3, "Y_PICK", order="o-2", sku="s-2", cart="c2")
+            rec(4, "Y_IN", order="o-9", sku="第九張")                         # c9 揀過的那一張、c9 斷線之前就出貨了 → 不算 c9 手上的
+            rec(5, "Y_PICK", order="o-9", sku="s-9", cart="c9")
+            rec(6, "Y_OUT", order="o-9")
             rec(10, "Y_JAM", "warn", cart="c1", bin="B-2")                    # A 開：15 秒第一則 → 排一次（兩句）
             rec(20, "Y_LATE", "warn", order="o-1", sku="s-1", cart="c1")      # 併進 A：新的題目 → 只排這一題
             rec(40, "Y_JAM", "warn", cart="c1", bin="B-2")                    # 併進 A：卡片變了、沒有新的題目 → 不排
@@ -4407,10 +4413,22 @@ def main():
                 {"q": "c1 卡在哪？", "text": "c1 卡在 B-2。"}, {"q": "還要多久？", "text": "系統沒有記還要多久。"}]}], b1
             assert sent[0]["keys"] == ["1", "2"] and len(sent) == 2 and sent[1]["messages"][-1]["role"] == "system" \
                 and "第 2 句寫了事實裡沒有的：42" in sent[1]["messages"][-1]["content"], "一句一格；交回附上哪幾個字、角色是系統"
-            assert looks == [("status_check", "c1"), ("handbook_check", "c1")], ("說到的車查狀態、架位（一輪）不查；對得上手冊的對象照手冊查", looks)
+            assert looks == [("status_check", "c1"), ("status_check", "o-1"), ("handbook_check", "c1")], \
+                ("說到的車查狀態、架位（一輪）不查；車手上的那一張（走過的紀錄裡最後一筆帶著 c1 的）也查（第九十七次）；對得上手冊的對象照手冊查", looks)
             facts = b1["facts"]
             assert "c1 在 B-2 卡住" in facts and "Y_JAM WARN cart=c1 bin=B-2" in facts and "Y_JAM 的意思（測試）" in facts and "下一步" not in facts \
-                and "[PASS] c1 的狀態（測試：status_check）。" in facts and "◆ 車 c1" in facts, facts
+                and "[PASS] c1 的狀態（測試：status_check）。" in facts and "◆ 車 c1" in facts and "◆ 訂單「第一張」" in facts, facts
+            # 第九十七次：那幾張單走過的紀錄（監看記下的、流程卡寫到的那幾種）接在現在的狀態後面——照時間、寫哪一步，那張單與它的貨品的編號不寫；別張單的不混進來
+            walked = facts.split("【訂單走過的紀錄】", 1)[1].split("\n【", 1)[0]
+            assert facts.index("【現在的狀態】") < facts.index("【訂單走過的紀錄】") < facts.index("【照手冊查】") and "（到 09:00:15 為止；流程卡〈訂單〉寫到的那幾種" in facts \
+                and "◆ 訂單「第一張」（2 筆）\n- 09:00:00 Y_IN（收單） sku=第一張\n- 09:00:01 Y_PICK（揀貨） cart=c1" in walked and "o-2" not in walked and "c2" not in walked, walked
+            assert w.trail.maxlen == watch.TRAIL_MAX and [r["code"] for r in w.trail] == ["Y_IN", "Y_PICK"] * 3 + ["Y_OUT"], \
+                ("監看只記流程卡寫到的那幾種（推來的 Y_JAM、Y_LATE、Y_LOST 不記）、有上限", [r["code"] for r in w.trail])
+            inc_a0 = next(i for i in w.state["incidents"] if i["id"] == a_id)
+            pick = next(r for r in w.trail if r["code"] == "Y_PICK" and r["fields"]["order"] == "o-1")
+            again_snap = pushed_ai.snapshot(w, dict(inc_a0, rows=inc_a0["rows"] + [dict(inc_a0["rows"][0], id=pick["id"])]), at(60))
+            assert [[name, [r["code"] for r in recs]] for name, recs in again_snap["trail"]] == [["訂單「第一張」", ["Y_IN"]]], \
+                ("這一件本來就有的那幾筆不在走過的紀錄裡重複列", again_snap["trail"])
             with open(os.path.join(store, b1["job"], "job.json"), encoding="utf-8") as fh:
                 job = json.load(fh)
             assert job["versions"]["prompt"] == pushed_ai.version() and job["questions"] == ["c1 卡在哪？", "還要多久？"] and job["answers"] == b1["answers"], job
@@ -4428,6 +4446,8 @@ def main():
             calls_before = len(sent)
             b3 = pushed_ai.run(jobs[2][1]["snap"], jobs[2][1]["asks"], look, base, store, chat=chat, model="m", down="叫不到（測試）", clock=lambda: at(55))
             assert b3["state"] == {"c9 斷線前在做什麼？": pushed_ai.NO_MODEL} and b3["note"] == "叫不到（測試）" and b3["facts"] and len(sent) == calls_before, b3
+            assert [x["who"] for x in b3["looked"] if x["kind"] == pushed_ai.STATUS] == ["c9"] and "走過的紀錄" not in b3["facts"], \
+                ("c9 揀過的那一張在斷線之前就出貨了：不算它手上的、不附走過的紀錄（第九十七次）", b3["looked"])
             b0 = pushed_ai.run(jobs[2][1]["snap"], jobs[2][1]["asks"], look, base, store, clock=lambda: at(55))
             assert b0["state"] == {"c9 斷線前在做什麼？": pushed_ai.WAIT} and not b0["ai"] and b0["facts"], "這一次不問 AI：只查"
             w.ai_done(b_id, b0)
@@ -6367,7 +6387,7 @@ def main():
                           "開關關著照樣合、不通知，打開時說一次關著時來了幾件、不補發；次數照代碼與條件記；重新開接著讀、關著停下開著開始說一次；資料庫重建說一次、只算比讀過的新的；"
                           "讀不到照樣收起來、存檔後拋出；Excel 改了重新讀；換日次數歸零；結束、收起來、併進別的寫進當天的紀錄", t_watch),
                          ("推來的一件交給 AI 寫（假的第二個系統：倉庫）：第一則通知出去時卡片上的題目排一次（照問號切成問句、一句一格）、之後只排新出現的題目、同一題不排第二次；"
-                          "開著的照排優先只問前幾件、其他只查，按「請 AI 看這一件」才問、再按不重排；程式查的：卡片、原文、字的意思、說到的東西的 status_check（一輪不查）、手冊的對象的 handbook_check（「下一步」拿掉）；"
+                          "開著的照排優先只問前幾件、其他只查，按「請 AI 看這一件」才問、再按不重排；程式查的：卡片、原文、字的意思、說到的東西的 status_check（一輪不查；車手上的那一張也查）、那幾張單走過的紀錄、手冊的對象的 handbook_check（「下一步」拿掉）；"
                           "號碼名字對不上、沒寫的交回一次（系統的角色），還不對只出程式查的；叫不到模型、叫的時候出錯只出程式查的；卡片與通知不變；重新開排著的當成還沒問；併進別的帶著問過的；"
                           "Service 排進另一條線、在鎖外做、記回那一件、按鈕", t_pushed_ai),
                          ("定期檢查（假的第二個系統：倉庫自己的讀法檔、查法、checks 一節）：第一次讀只記下來；新的、解除的一次讀一則（state 欄位＋多久前；解除的寫列了多久）、skip 的不說；"

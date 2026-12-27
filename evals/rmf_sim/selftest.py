@@ -1269,7 +1269,8 @@ def t_watch_real():
     事件字典、流程卡。紀錄照字典寫（模擬車走 ROS、錄不到 MQTT 斷線）：MQTT 斷線之後三台離線、停滯、除名都壓在它底下一件；工作進逾時冷卻的 tasks 是那一筆
     工作項 → 連到送出的那一包（跟授權逾時那一筆同一件），工作包做完 60 秒後結束；四台同一秒離線、沒有 MQTT 斷線 → 一件「同時 4 個」。
     重播用 incidents.py watch 那一段（replay），它的核對（watch_check：不漏不重複、通知的時間）抓得到算了兩次與第一則晚了。
-    交給 AI 寫之前程式先查的（pushed_ai.gather）也照真的資料地圖、字典、手冊對一次（假的技能輸出；真的技能在 incident_ai.py facts 量）。"""
+    交給 AI 寫之前程式先查的（pushed_ai.gather）也照真的資料地圖、字典、手冊對一次（假的技能輸出；真的技能在 incident_ai.py facts 量）：
+    說到的車手上的那一包也查（tb2 斷線前接下的「S9 第二包」）、那幾包走過的紀錄照真的流程卡〈工作包〉的說法（第九十七次）。"""
     import incidents
     from agent_core.retrieval import pushtable
     folder = sim.SKILLS / 'rmf_dispatch'
@@ -1288,6 +1289,11 @@ def t_watch_real():
     rec(1, 'ORC_ITEM_DISPATCHED', item=item, package=pkg, station='8', iteration=1, attempt=1)
     rec(10, 'DST_AUTH_TIMEOUT', 'warn', task=item, robot='tb1', timeout_sec=10)
     rec(11, 'DST_OVERPENDING', 'warn', reason='auth_timeout', tasks=item, cooldown_sec=10)
+    pkg2, item2 = 'a1b2c3d4-0000-4000-8000-000000000003', 'e5f6a7b8-0000-4000-8000-000000000004'     # tb2 斷線前接下的一包（info，不推）：只寫車的那幾筆照它找到手上的那一包
+    rec(50, 'WEB_PLATFORM_SENT', package=pkg2, task='S9 第二包', stations='15')
+    rec(51, 'ORC_ITEM_DISPATCHED', item=item2, package=pkg2, station='15', iteration=1, attempt=1)
+    rec(52, 'DST_TASK_ASSIGNED', task=item2, robot='tb2', mode='auto')
+    rec(53, 'DST_TASK_CONFIRMED', task=item2, robot='tb2', station='15')
     rec(100, 'MQR_LINK_DOWN', 'warn', broker='b', detail='refused')
     for k, robot in enumerate(('tb2', 'tb3', 'tb4')):
         rec(104 + k, 'REG_ROBOT_OFFLINE', 'warn', robot=robot, prev='idle')
@@ -1337,7 +1343,17 @@ def t_watch_real():
         looked[t] = [(x['kind'][0], x['who'], x['label']) for x in got_looks]
         assert all(j['snap']['meanings'].values()) and '下一步' not in facts[t] and f"{len(j['snap']['rows'])} 筆" in facts[t], (t, j['snap']['meanings'])
     assert looked[15] == [('s', 'tb1', '車 tb1'), ('s', pkg, '工作包「S9 測試」'), ('h', item, item), ('h', 'tb1', 'tb1')], looked[15]
-    assert looked[115] == [('s', r, f'車 {r}') for r in ('tb2', 'tb3', 'tb4')] + [('h', r, r) for r in ('tb2', 'tb3', 'tb4')], looked[115]
+    assert looked[115] == [('s', r, f'車 {r}') for r in ('tb2', 'tb3', 'tb4')] + [('s', pkg2, '工作包「S9 第二包」')] + [('h', r, r) for r in ('tb2', 'tb3', 'tb4')], looked[115]
+    # 第九十七次：那幾包走過的紀錄照流程卡〈工作包〉（步驟、結束、暫停、一輪的結束；寫哪一步），工作包與工作項的編號不寫，推來的那幾筆不重複
+    trail = {t: facts[t].split('【工作包走過的紀錄】', 1)[1].split('\n【', 1)[0] for t in (15, 115)}
+    assert trail[115].splitlines()[1:6] == ['◆ 工作包「S9 第二包」（4 筆）', f'- {hms(50)} WEB_PLATFORM_SENT（送出） task=S9 第二包 stations=15',
+                                           f'- {hms(51)} ORC_ITEM_DISPATCHED（交給派工） station=15 iteration=1 attempt=1',
+                                           f'- {hms(52)} DST_TASK_ASSIGNED（配到車） robot=tb2 mode=auto', f'- {hms(53)} DST_TASK_CONFIRMED（有車接下） robot=tb2 station=15'], trail[115]
+    assert '◆ 工作包「S9 測試」（2 筆）' in trail[15] and 'DST_AUTH_TIMEOUT' not in trail[15] and pkg not in trail[15] + trail[115] and item2 not in trail[115], trail[15]
+    from agent_core.retrieval import flowcards
+    says = [flowcards.say_of(w.flow, c, f) for c, f in (('ORC_PACKAGE_RESOLVED', {'decision': 'skip'}), ('ORC_PACKAGE_RESOLVED', {'decision': 'retry'}),
+                                                         ('ORC_OVERTIME_PAUSED', {}), ('ORC_PACKAGE_ABORTED', {}), ('ORC_ITEM_DONE', {}), ('REG_ROBOT_OFFLINE', {}))]
+    assert says == ['略過', '', '做太久', '中止', '做完', None], says
     assert set(jobs[1][1]['snap']['meanings']) == {'MQR_LINK_DOWN', 'REG_ROBOT_OFFLINE', 'RSM_STALLED'} and '「接收」連不上 MQTT' in facts[105], facts[105]
 
 def t_checks_real():
@@ -1620,7 +1636,7 @@ def main():
               "交通管制區不超過容量、有那兩站的那一區留一個位置，不夠就停；現場的開關每一個劇本都先套、劇本自己的蓋上去", t_incidents),
              ("推來的事件監看照真的內容（推來的事件表的壓住與要人處理、資料地圖的 tasks、事件字典、流程卡；紀錄照字典寫）：MQTT 斷線之後三台離線、停滯、除名壓在它底下一件；"
               "工作進逾時冷卻的那一筆工作項連到送出的那一包（跟授權逾時同一件）、做完 60 秒後結束；四台同一秒離線 → 一件「同時 4 個」；"
-              "交給 AI 寫之前程式先查的：每一次通知只排新出現的題目，查車與工作包現在的狀態（工作項不查）與手冊對到的那幾節，字典的意思都有、技能的「下一步」不給 AI", t_watch_real),
+              "交給 AI 寫之前程式先查的：每一次通知只排新出現的題目，查車與工作包現在的狀態（工作項不查；說到的車手上的那一包也查）與手冊對到的那幾節，那幾包走過的紀錄照真的流程卡，字典的意思都有、技能的「下一步」不給 AI", t_watch_real),
              ("定期檢查照真的讀法檔（interruptions 查法與 checks 一節）：一筆一行（狀況白話與編號、等級、車、工作包的名字、開始多久前；解除的寫列了多久）、只是告知的不說、"
               "算不出來不當成解除；推來的車斷線那一件在清單上沒有它之後 60 秒結束、11 秒後才記的「回來、當成做完」併在同一件、比等工作包做完早；斷線 130 秒（#188）也一件；核對抓得到漏說與拆成兩件，兩次讀之間出現又消失的列成觀察、附推來的事件有沒有說到（量法 B′）", t_checks_real),
              ("定期檢查你加的照真的讀法檔（check_add 一節）與錄到的車斷線：工作包太久沒動在清單列著那台車時不說（除名之後那一筆不寫工作包，靠讀法檔寫的負責的車認得；拿掉這個關係就早說）、"

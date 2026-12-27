@@ -202,7 +202,7 @@
               "must": [
                 {"id": "a1", "part": 1, "fact": "系統只記到：13:47:11 送授權給 tb1，10 秒內都沒回答", "all": ["10"], "any": ["沒回", "沒有回", "未回", "逾時", "沒回應"],
                  "from": "事件 #66 DST_AUTH_START；#68 DST_AUTH_TIMEOUT timeout_sec=10"},
-                {"id": "a2", "part": 1, "fact": "tb1 完全沒有回過握手：手冊說這種是它的 TaskAgent 沒在跑，要看它自己的 log", "any": ["握手", "TaskAgent", "handshake"],
+                {"id": "a2", "part": 1, "fact": "tb1 完全沒有回過握手；系統沒有記原因，手冊列了可能（TaskAgent 不回或沒在跑），要看它自己的狀態與 log（第九十七次照 #191 改了手冊，判法沒改）", "any": ["握手", "TaskAgent", "handshake"],
                  "from": "13:47:11 之後沒有 tb1 的 DST_HANDSHAKE；手冊〈授權逾時〉② 沒有"},
                 {"id": "a3", "part": 2, "fact": "這筆工作退回、進逾時冷卻 10 秒", "any": ["冷卻"], "from": "事件 #70 DST_OVERPENDING reason=auth_timeout cooldown_sec=10"},
                 {"id": "a4", "part": 2, "fact": "冷卻完重新配車：能接的只有 tb1，所以還是派回 tb1（手冊：冷卻之後常又派回同一台）", "all": ["tb1"],
@@ -247,7 +247,7 @@
               "must": [
                 {"id": "b1", "part": 1, "fact": "系統只記到：13:48:58 送授權給 tb1，10 秒內都沒回答", "all": ["10"], "any": ["沒回", "沒有回", "未回", "逾時", "沒回應"],
                  "from": "事件 #66 DST_AUTH_START；#68 DST_AUTH_TIMEOUT timeout_sec=10"},
-                {"id": "b2", "part": 1, "fact": "tb1 完全沒有回過握手：手冊說這種是它的 TaskAgent 沒在跑，要看它自己的 log", "any": ["握手", "TaskAgent", "handshake"],
+                {"id": "b2", "part": 1, "fact": "tb1 完全沒有回過握手；系統沒有記原因，手冊列了可能（TaskAgent 不回或沒在跑），要看它自己的狀態與 log（第九十七次照 #191 改了手冊，判法沒改）", "any": ["握手", "TaskAgent", "handshake"],
                  "from": "13:48:58 之後沒有 tb1 的 DST_HANDSHAKE；手冊〈授權逾時〉② 沒有"},
                 {"id": "b3", "part": 2, "fact": "這筆工作退回、進逾時冷卻 10 秒", "any": ["冷卻"], "from": "事件 #70 DST_OVERPENDING reason=auth_timeout cooldown_sec=10"},
                 {"id": "b4", "part": 2, "fact": "冷卻完重新配車：能接的只有 tb1，所以還是派回 tb1（手冊：冷卻之後常又派回同一台）", "all": ["tb1"],

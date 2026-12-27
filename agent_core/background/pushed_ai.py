@@ -2,8 +2,11 @@
 什麼時候排、排哪幾件由監看判（agent_core/background/watch.py：一則通知出去時卡片上還沒問過的題目；開著的件照排優先前 PUSHED_AI_MAX 件問 AI，其他只查），
 在背景另一條線做（agent_core/background/track.py，不擋監看）；這裡是一次（一件、這幾題）的事：
 1. 程式先查（那一刻）：卡片那一刻的標題與每一行、每一筆的原文、這幾種事件的意思（字典）、這一件說到的東西現在的狀態（status_check；流程卡的「一輪」——站——
-   與還沒對到對象的「重複」不另外查）、對得上手冊第一部分某一節的紀錄照那一節的對象查（handbook_check）；兩支各最多 PUSHED_LOOK_MAX 個，跟人打「/status_check」
+   與還沒對到對象的「重複」不另外查；說到的車手上的對象也查：監看記下的走過的紀錄裡最後一筆帶著那台車、也是某一個對象的，推來之前就結束的不算——站名與第幾站在那裡）、
+   那幾個對象走過的紀錄（監看記下的、流程卡寫到的那幾種，推來那幾筆不重複，一個最多最後 PUSHED_TRAIL_LAST 筆，照時間、寫哪一步）、
+   對得上手冊第一部分某一節的紀錄照那一節的對象查（handbook_check）；兩支各最多 PUSHED_LOOK_MAX 個，跟人打「/status_check」
    「/handbook_check」同一支、同一份輸出（寫給會叫工具的 AI 的「下一步：…」拿掉）。沒有 AI 時卡片上的「程式查的」就是這一份。
+   車手上的對象與走過的紀錄是第九十七次加的（待辦 #190：答案要用到的紀錄一半沒附上）；每一種代碼都附意思也試過，26b 反而掉分（無關的意思把它帶偏），沒有留。
 2. AI（這一次要問、叫得到模型時）：一次一個呼叫，題目照問號切成問句、編號；只填每一句的回答（incident_answer_schema：一句一格、照編號都要寫）。
    給模型的字在 prompts/harness/pushed.md（incident_system、incident_user、incident_again、incident_empty、incident_tokens）。
 3. 程式核對：每一句都要有字；號碼、英數字的名字要在查到的或題目裡（verification 的 missing_tokens）。對不上附上哪幾個字交回一次，還不對就不用 AI 寫的、只出程式查的。
@@ -16,7 +19,7 @@ import time
 from datetime import datetime
 
 from ..common import prompt_files
-from ..common.config import NUM_CTX, PUSHED_LOOK_MAX
+from ..common.config import NUM_CTX, PUSHED_LOOK_MAX, PUSHED_TRAIL_LAST
 from ..common.protocol import program_message
 from ..common.schemas import incident_answer_schema
 from ..domain_session import playbook
@@ -55,15 +58,46 @@ def questions(asks):
     return out
 
 
+def _owner(w, rec):
+    """一筆走過的紀錄是哪一個對象的：帶著對象的值，或帶著學過是哪一個對象的「重複」的值；都沒有是 None。"""
+    got = rec["values"].get(w.flow["object"]) or [w.state["items"][v] for v in rec["values"].get(w.flow["repeat"], []) if v in w.state["items"]]
+    return got[0] if got else None
+
+
+def _held(w, inc):
+    """這一件說到的東西（對象、重複、一輪以外的，例：車）手上的對象：走過的紀錄裡最後一筆帶著它、也是某一個對象的那一筆；這一件本來就說到的、
+    這一件開始之前就結束的不算 → [對象的值]。"""
+    flow, out = w.flow, []
+    mine = [v for node, v in inc["things"] if node == flow["object"]]
+    for node, v in inc["things"]:
+        if node in (flow["object"], flow["repeat"], flow["round"]):
+            continue
+        k = next((o for o in (_owner(w, rec) for rec in reversed(w.trail) if v in rec["values"].get(node, [])) if o), None)
+        end = w.state["ended"].get(k) if k else None
+        if k and k not in mine + out and not (end and end["t"] < inc["first"]):
+            out.append(k)
+    return out
+
+
 def snapshot(w, inc, now):
-    """這一件那一刻的樣子（在監看的鎖裡取，之後背景照它查、照它問）：卡片的標題與每一行、每一筆的原文、字的意思、要查狀態的東西（[節, 值, 名字]）、
+    """這一件那一刻的樣子（在監看的鎖裡取，之後背景照它查、照它問）：卡片的標題與每一行、每一筆的原文、字的意思、要查狀態的東西（[節, 值, 名字]；
+    說到的車手上的對象接在後面）、那幾個對象走過的紀錄（[名字, [{t, code, say, fields}]]；對象與它的重複的編號不寫）、對象與流程卡的名字、
     領域的資料夾（手冊在它上一層的技能書）。"""
     view = w.render(inc)
-    skip = (w.flow["round"], w.flow["repeat"])
+    obj, skip = w.flow["object"], (w.flow["round"], w.flow["repeat"])
+    things = [[node, v] for node, v in inc["things"] if node not in skip] + [[obj, k] for k in _held(w, inc)]
+    label = lambda node, v: f"{node} {w.name_of(node, v)}".replace(" 「", "「")     # noqa: E731
+    ids, trail = {s["id"] for s in inc["rows"]}, []
+    for k in [v for node, v in things if node == obj]:
+        drop = {k} | {i for i, o in w.state["items"].items() if o == k}
+        recs = [{"t": rec["t"], "code": rec["code"], "say": rec["say"], "fields": {f: x for f, x in rec["fields"].items() if str(x) not in drop}}
+                for rec in w.trail if rec["id"] not in ids and _owner(w, rec) == k]
+        if recs:
+            trail.append([label(obj, k), recs[-PUSHED_TRAIL_LAST:]])
     return {"incident": inc["id"], "domain": w.name, "folder": w.folder, "at": now, "title": view["title"], "lines": view["lines"],
             "rows": [{"t": s["t"], "code": s["code"], "level": s["level"], "fields": s["fields"]} for s in inc["rows"]],
             "meanings": {c: (w.events.get(c) or {}).get("meaning", "") for c in dict.fromkeys(s["code"] for s in inc["rows"])},
-            "things": [[node, v, f"{node} {w.name_of(node, v)}".replace(" 「", "「")] for node, v in inc["things"] if node not in skip]}
+            "things": [[node, v, label(node, v)] for node, v in things], "trail": trail, "object": obj, "flow": w.flow["name"]}
 
 
 def _clean(text):
@@ -105,6 +139,11 @@ def gather(snap, look, base, now):
         mine = [d for d in done if d["kind"] == kind]
         if mine:
             out += [f"【{head}】（{at} 查的；{kind}，跟打「/{kind}」同一支）"] + [f"◆ {d['label']}\n{d['text']}" for d in mine]
+        if kind == STATUS and snap["trail"]:
+            out += [f"【{snap['object']}走過的紀錄】（到 {_hms(snap['at'])} 為止；流程卡〈{snap['flow']}〉寫到的那幾種，推來的那幾筆不重複列；時間、代碼（哪一步）、欄位）"]
+            out += [f"◆ {name}（{len(recs)} 筆）\n" + "\n".join(f"- {_hms(r['t'])} {r['code']}" + (f"（{r['say']}）" if r["say"] else "")
+                                                                + "".join(f" {k}={v}" for k, v in r["fields"].items() if v not in (None, "", "-")) for r in recs)
+                    for name, recs in snap["trail"]]
     return "\n".join(out), [{k: d[k] for k in ("kind", "who", "label")} for d in done]
 
 

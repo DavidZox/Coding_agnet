@@ -172,6 +172,20 @@ def _reach(state, k, ts):
     return False
 
 
+def say_of(flow, code, fields=None):
+    """一筆紀錄在這張卡上是什麼 → 卡寫的說法：步驟的說法、結束、暫停、一輪的結束（寫了條件的要對上，沒對上是 ""）；卡上沒寫這一種是 None。
+    監看照它把走過的紀錄記在記憶裡，交給 AI 時附上、寫是哪一步（watch.py、pushed_ai.py；框架討論紀錄第九十七次）。"""
+    step = next((st["say"] for st in flow["steps"] if code in st["codes"]), None)
+    if step is not None:
+        return step
+    if code in flow["ends"] or code in flow["pauses"]:
+        return flow["ends"].get(code) or flow["pauses"][code]
+    ends = [e for e in flow["round_ends"] if e["code"] == code]
+    if not ends:
+        return None
+    return next((e["say"] for e in ends if e["field"] is None or str((fields or {}).get(e["field"])) == e["value"]), "")
+
+
 def fields_to(maps, node):
     """事件的哪幾個欄位照地圖的關係連到 node（地圖的節名）：要找帶著某個對象的第一筆時，每一個欄位都要找。"""
     return sorted({f for _, ns in maps for n in ns if (n["source"] or {}).get("events") for f, to in n["relations"] if to == node})

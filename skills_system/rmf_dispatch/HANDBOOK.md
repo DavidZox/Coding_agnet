@@ -138,7 +138,7 @@ review: {"source": "fih_rmf_system 的設計文件與程式（只讀）：每一
 
 - 適用：DST_AUTH_TIMEOUT
 - 說明：時限內這台沒有接受這一筆的授權（完全沒回、一直回 no 都算）：工作項退回佇列、進冷卻，冷卻之後常又派回同一台（mode=keep）。完全沒有回應與一直回 no 的原因不同。
-- 依據：distribute.md 第 1 節（AUTHORIZATION）；overview.md 事件目錄；skills_system/rmf_dispatch/SKILLS.md 的常見情況
+- 依據：distribute.md 第 1 節（AUTHORIZATION）；overview.md 事件目錄；skills_system/rmf_dispatch/SKILLS.md 的常見情況；完全沒有回的原因照 docs/design/MQTT_req/handshake/mqtt_handshake.md 第 4 節第 4 點（TaskAgent 不回：急停、暫停、保護停車、還在忙、站點查不到、對樁的服務有問題，跟走 DDS 的車一樣）與 handshake_exceptions.puml 的 D；系統不記是哪一種（待辦 #191）
 
 | # | 查什麼 | 查哪裡 | 只在這時候查 | 記下 |
 |---|---|---|---|---|
@@ -149,7 +149,7 @@ review: {"source": "fih_rmf_system 的設計文件與程式（只讀）：每一
 
 | 查到 | 種類 | 建議 | 怎麼做 |
 |---|---|---|---|
-| ② 沒有 | 做 | {robot} 完全沒有回過握手：它的 TaskAgent 沒在跑（看它自己的 log：當掉、讀不到設定）——修好之後重新啟動，確認 handshake_states 有回應 | |
+| ② 沒有 | 做 | {robot} 完全沒有回過握手，系統沒有記原因：可能是它的 TaskAgent 不回（急停、暫停、保護停車、還在忙、站點查不到、對樁的服務有問題），也可能是 TaskAgent 沒在跑（當掉、讀不到設定）——看 {robot} 自己的狀態與 log 才分得出是哪一種；排除之後確認 handshake_states 有回應 | |
 | ② 沒有 | 查（固定） | 看 {robot} 自己的 log 更早的紀錄（啟動時） | {robot} 的 log，最後 20 行 |
 | ② 沒有 | 查（固定） | 看 {robot} 在 registry 的狀態 | 事件 REG_ROBOT_STATUS、REG_ROBOT_OFFLINE，robot={robot}，最後 2 筆 |
 | ②.is_authored=no | 做 | {robot} 一直回 no：它在忙或狀態不對，查它目前的任務與狀態 | |
