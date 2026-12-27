@@ -104,9 +104,7 @@ class ReportChecks:
         return out
 
     def _cited(self, job, ref, archives, text="", refs=()):
-        """一個出處 → (種類, 對到的行, 那幾段的文字, 行號)：#編號 要是這個 session 的存檔；檔案:行號 要在它們的收據裡（那一行由程式從檔案讀）
-        或是交辦時程式給的行（job 的 given：系統推來的事件的已知與附上的紀錄，那幾行的原文就是那一段，框架討論紀錄第 2 節〈第 28 步：第 4 步量完之後
-        （定案）〉）；#編號加行號（#2: 595）、只寫行號的照收據對到 檔案:行號（answers.archive_lines，框架討論紀錄第 60 輪；行號是檔案的還是存檔原文的，
+        """一個出處 → (種類, 對到的行, 那幾段的文字, 行號)：#編號 要是這個 session 的存檔；檔案:行號 要在它們的收據裡（那一行由程式從檔案讀）；#編號加行號（#2: 595）、只寫行號的照收據對到 檔案:行號（answers.archive_lines，框架討論紀錄第 60 輪；行號是檔案的還是存檔原文的，
         兩種讀到不同的行時照這一項的回答 text 選，第 60 輪（續））；沒有檔案的結果（查 API 拿到的）裡的行、#編號: 那一行的內容換成 #N 原文第 k 行
         （數法照這一項的 text 與全部的出處 refs 一起選；answers.result_row 讀，規劃書 4.3 第 1 步）；#編號 是有骨架的技能的彙整時，那幾段加上
         同一步的其他結果（_totals_sources，第 61 輪）。"""
@@ -117,8 +115,6 @@ class ReportChecks:
         if m:
             path, first, last = answers.span(m)
             rows, texts = answers.rows_from_archives([p for _, p in archives], path, first, last, job["cwd"])
-            more, shown = answers.given_rows(job.get("given"), path, first, last, job["cwd"])
-            rows, texts = rows + more, texts + shown
             return ("line" if rows else "unknown"), rows, texts, list(range(first, last + 1))
         lines = answers.archive_lines(ref, archives, job["cwd"], text, refs)
         if lines:
@@ -144,12 +140,12 @@ class ReportChecks:
     def _problems(self, job, given, items=None):
         """回答的每一項跟引用的結果對不對得起來 → {項目: [說明]}；items：given 照哪幾項寫（沒給是交辦單的項目；照手冊做的一份一份對）。"""
         archives = self._archives(job)
-        # 讀過的結果：這個 session 的存檔，加上交辦時程式給的行（已知與附上的紀錄）——照原文寫的事實照樣要在引用的那一行（exact_facts）
-        source = "\n".join([answers.read(p) for _, p in archives] + list(job.get("given") or []))
+        # 讀過的結果：這個 session 的存檔——照原文寫的事實要在引用的那一行（exact_facts）
+        source = "\n".join(answers.read(p) for _, p in archives)
         problems = answers.answer_problems(items or job["items"], given, lambda ref, text="", refs=(): self._cited(job, ref, archives, text, refs),
                                            self._allowed(job), source,
-                                           unknown=lambda ref: self._ref_unknown(job, ref, archives), known=bool(job.get("known")),
-                                           locate=lambda token: answers.rows_with(archives, token, job["cwd"], job.get("given")))
+                                           unknown=lambda ref: self._ref_unknown(job, ref, archives),
+                                           locate=lambda token: answers.rows_with(archives, token, job["cwd"]))
         for k, why in list(self._stale_refs(given).items()) + list(self._other_source(job, given).items()):
             problems.setdefault(k, []).append(why)
         return problems
@@ -201,20 +197,12 @@ class ReportChecks:
                   where="、".join(f"#{r} 裡 {p} 的第 {n} 行" for r, p in owners[:3]), cite=f"{owners[0][1]}:{n}")
 
     @staticmethod
-    def _must(job):
-        """回報時一定要答的項目：附上了已知（系統推來的事件，pushed.py）時，要建議的項目——已知就是根據，schema 不給它查不到
-        （框架討論紀錄第 2 節〈第 28 步：分好已知量完之後（定案）〉）。其他交辦沒有。"""
-        return [k for k, it in enumerate(job["items"], 1) if answers.ADVICE.search(it)] if job.get("known") else []
-
-    @staticmethod
     def _allowed(job):
-        """回答的核對裡本來就有、不用在出處裡找的字：使用者的話（這一則與前文裡的）、子目標、項目。前文裡當時的回覆不算——答案要是這次查到的。
-        交辦時給了 allowed 的（系統推來的事件）用它代替問題整則：問題裡附上的紀錄寫到要在引用的行裡。"""
-        head = job["question"] if job.get("allowed") is None else job["allowed"]
-        return "\n".join([head, job["goal"], job.get("looked") or ""] + job["items"] + [x["user"] for x in job["earlier"]])
+        """回答的核對裡本來就有、不用在出處裡找的字：使用者的話（這一則與前文裡的）、子目標、項目。前文裡當時的回覆不算——答案要是這次查到的。"""
+        return "\n".join([job["question"], job["goal"], job.get("looked") or ""] + job["items"] + [x["user"] for x in job["earlier"]])
 
     def answer_lines(self, job, problems=None):
-        """每一項的回答（報告與系統推來的事件的回覆共用，pushed.py）：答到的附出處（#2: 595 列成對到的 檔案:行號）與那一行的原文、查不到的寫原因、
+        """每一項的回答（報告用）：答到的附出處（#2: 595 列成對到的 檔案:行號）與那一行的原文、查不到的寫原因、
         沒有通過核對的標出來。problems：{項目編號: [原因]}，沒給就用 job 記的。"""
         if problems is None:
             problems = {int(k): v for k, v in (job.get("problems") or {}).items()}

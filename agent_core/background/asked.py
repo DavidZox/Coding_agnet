@@ -1,5 +1,5 @@
 """人問一個對象出了什麼事（docs/框架討論紀錄.md〈問轉推〉，2026-12-21 定案）：把對象的事件紀錄轉成跟推來的事件一樣的格式，照推來那一套
-（agent_core/background/pushed.py）程式的那一半查——排查手冊（playbook.run）、推來之前改了什麼（datamap.changes）、手冊寫的「查（固定）」程式全部先查
+程式的那一半查（推來的事件 2026-12-27 收起來，git 5a259be 的 agent_core/background/pushed.py；這一半留在這裡）——排查手冊（playbook.run）、推來之前改了什麼（datamap.changes）、手冊寫的「查（固定）」程式全部先查
 （playbook.look：有新的附上，沒有寫查過、沒有）、原因照手冊寫（playbook.cause_rows）。推來那一套的兩個 AI（選查的 _pick、問處理建議的領域 session）
 不叫：結果是技能的輸出，交回問的那一個領域 session，處理建議由它照輸出寫。
 1. 讀：對象在往前看的範圍裡、手冊管的事件與結束的紀錄（欄位的值等於對象；欄位是手冊查法寫成 {欄位} 的那幾個）。讀法是 reader
@@ -22,7 +22,6 @@ from ..records.jobstore import JobStore
 
 _PLAIN = re.compile(r"\{([A-Za-z_]\w*)\}")      # 查法裡的 {欄位}：推來的那一筆的欄位（{①.x} 是前面的步驟記下的，不算）
 WHY = "對象在往前看的範圍裡、手冊管的事件最新的那一筆"
-LOOK_HEAD = "【固定查法】"                      # 程式全部先查的「查（固定）」（推來的事件是 AI 選的，寫【選的查】）
 EVENTS_LOG = "events.log"                       # 轉好的紀錄（照時間一份）
 
 
@@ -177,7 +176,7 @@ def run(base, who, reader, root):
     push = dict(push, known=push["known"] + datamap.changes(base, folder, push, CHANGES_LINES))
     looks, have = [], {k.split("　")[0] for k in push["known"] if "　" in k}
     for o in [o for o in (found or {}).get("options", []) if o["kind"] == "查（固定）"]:
-        g = playbook.look(o, push, folder, skip=have, head=LOOK_HEAD)
+        g = playbook.look(o, push, folder, skip=have)
         looks += g["lines"]
         have |= {x.split("　")[0] for x in g["lines"][1:]}
     after = eventdb.ordered(reader.about(pairs, after=ev["id"], most=ASKED_AFTER_ROWS))

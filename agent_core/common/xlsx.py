@@ -1,6 +1,5 @@
 """讀 Excel（.xlsx）：只用標準函式庫（zipfile＋ElementTree）——harness 的環境沒有讀 Excel 的套件，也不為了它多裝一個。
-人改的內容裡有 Excel 的：推來的事件表（skills_system/<領域>/PUSHED.xlsx，agent_core/retrieval/pushtable.py）；從調度系統的參考表產生字典
-（docs/調度系統文件/make_dictionary.py）也用這一支。只讀每一格存的字（數字照存的寫法，有公式的讀存下來的結果），不讀格式、顏色與資料驗證。"""
+從調度系統的參考表產生字典（docs/調度系統文件/make_dictionary.py）、網頁與 /cat 看 Excel 用這一支。只讀每一格存的字（數字照存的寫法，有公式的讀存下來的結果），不讀格式、顏色與資料驗證。"""
 import re
 import xml.etree.ElementTree as ET
 import zipfile

@@ -1,8 +1,8 @@
 {
  "chat_selftest": {
-  "label": "第九十二次 ③b 後半（定期檢查你加的）（2026-12-26）",
-  "passed": 36,
-  "total": 36
+  "label": "推來的事件收起來（第九十九次）（2026-12-27）",
+  "passed": 35,
+  "total": 35
  },
  "containers_sandbox": {
   "label": "列執行中的容器時第一行說另外有哪幾個停著（待辦 #119；技能 +1：t_list_not_running）（2026-12-22）",
@@ -10,9 +10,9 @@
   "total": 31
  },
  "domain_selftest": {
-  "label": "第九十四次 ④a 推來的一件交給 AI 寫（2026-12-26）",
-  "passed": 102,
-  "total": 102
+  "label": "推來的事件收起來（第九十九次）（2026-12-27）",
+  "passed": 92,
+  "total": 92
  },
  "edg_selftest": {
   "label": "第 58 輪（續）（第 1 級修正拿掉整個包在一對引號裡的新參數的引號）（2026-11-30）",
@@ -35,9 +35,9 @@
   "total": 6
  },
  "integrity": {
-  "label": "第八十四次：推來的事件第 1 段（Excel 由程式讀、網頁一頁）（2026-12-25）",
-  "passed": 22,
-  "total": 22
+  "label": "推來的事件收起來（第九十九次）（2026-12-27）",
+  "passed": 21,
+  "total": 21
  },
  "ops_selftest": {
   "label": "調度系統替身照新版 094b06383 核對（t_sim_resources_new_version，待辦 #169）（2026-12-25）",
@@ -50,9 +50,9 @@
   "total": 15
  },
  "rmf_sim_selftest": {
-  "label": "第九十二次 ③b 後半（定期檢查你加的）（2026-12-26）",
-  "passed": 20,
-  "total": 20
+  "label": "推來的事件收起來（第九十九次）（2026-12-27）",
+  "passed": 19,
+  "total": 19
  },
  "skills": {
   "label": "錨點、請它記住的事、第一關只給有關的挑（2026-12-24）",

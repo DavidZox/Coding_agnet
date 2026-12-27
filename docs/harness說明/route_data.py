@@ -113,7 +113,7 @@ def docs(ref):
                    (ref("agent_core/retrieval/convmap.py", "def numbered"), "挑了問先前的：照「要看」載入那幾行")],
          "ai": "主 session：動態區的目錄（每一節現在幾行，不給內容）；挑了問先前的，才把那幾節的每一行載入給它"},
         {"key": "dom_book", "name": "領域手冊", "layer": "領域", "kind": "手冊", "path": dom_book,
-         "count": f"第一部分（推來的事件）{len(part1)} 節、第二部分（人問的事）{len(part2)} 節",
+         "count": f"第一部分（排查）{len(part1)} 節、第二部分（人問的事）{len(part2)} 節",
          "what": "這個領域的事該怎麼做，一件事一節；人問的：對象、查得到什麼、做法（程式照著做）",
          "snip": section(dom_book, "工作包走到哪、要去哪幾站、做完了沒", ["對象", "做法"]),
          "reads": [(ref("agent_core/domain_session/handbook.py", "def menu"), "目錄：只列跟查到的名字有關的節"),

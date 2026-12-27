@@ -1264,197 +1264,64 @@ def t_bad_fleet():
         assert bad_fleet.read_new(path, offset) == ([{'robot': 'p0', 'do': 'unmute'}], [], path.stat().st_size)
 
 
-def t_watch_real():
-    """推來的事件監看（agent_core/background/watch.py）照真的內容：調度系統的推來的事件表（壓住、要人處理兩欄）、資料地圖（〈事件〉的 tasks、with、robots）、
-    事件字典、流程卡。紀錄照字典寫（模擬車走 ROS、錄不到 MQTT 斷線）：MQTT 斷線之後三台離線、停滯、除名都壓在它底下一件；工作進逾時冷卻的 tasks 是那一筆
-    工作項 → 連到送出的那一包（跟授權逾時那一筆同一件），工作包做完 60 秒後結束；四台同一秒離線、沒有 MQTT 斷線 → 一件「同時 4 個」。
-    重播用 incidents.py watch 那一段（replay），它的核對（watch_check：不漏不重複、通知的時間）抓得到算了兩次與第一則晚了。
-    交給 AI 寫之前程式先查的（pushed_ai.gather）也照真的資料地圖、字典、手冊對一次（假的技能輸出；真的技能在 incident_ai.py facts 量）：
-    說到的車手上的那一包也查（tb2 斷線前接下的「S9 第二包」）、那幾包走過的紀錄照真的流程卡〈工作包〉的說法（第九十七次）。"""
-    import incidents
-    from agent_core.retrieval import pushtable
-    folder = sim.SKILLS / 'rmf_dispatch'
-    table = pushtable.load(str(folder))
-    assert table['problems'] == [], table['problems'][:3]
-    press = next(r for r in table['rows'] if r['code'] == 'MQR_LINK_DOWN')['press']
-    assert [p['code'] for p in press] == ['MQR_ROBOT_OFFLINE', 'REG_ROBOT_OFFLINE', 'RSM_STALLED', 'DST_ROBOT_EVICTED'] and press[2]['where'] == {'reason': 'offline'}, press
-    assert any(r['need'] for r in table['rows']), '要人處理那一欄程式讀得到'
-    base = datetime(2026, 12, 26, 9, 0, 0, tzinfo=timezone(timedelta(hours=8)))
-    rows = []
-
-    def rec(t, code, level='info', **fields):
-        rows.append({'id': len(rows) + 1, 'ts': (base + timedelta(seconds=t)).isoformat(), 'node': 'x', 'level': level, 'code': code, 'fields': fields, 'line': code})
-    pkg, item = 'a1b2c3d4-0000-4000-8000-000000000001', 'e5f6a7b8-0000-4000-8000-000000000002'
-    rec(0, 'WEB_PLATFORM_SENT', package=pkg, task='S9 測試', stations='8,9')
-    rec(1, 'ORC_ITEM_DISPATCHED', item=item, package=pkg, station='8', iteration=1, attempt=1)
-    rec(10, 'DST_AUTH_TIMEOUT', 'warn', task=item, robot='tb1', timeout_sec=10)
-    rec(11, 'DST_OVERPENDING', 'warn', reason='auth_timeout', tasks=item, cooldown_sec=10)
-    pkg2, item2 = 'a1b2c3d4-0000-4000-8000-000000000003', 'e5f6a7b8-0000-4000-8000-000000000004'     # tb2 斷線前接下的一包（info，不推）：只寫車的那幾筆照它找到手上的那一包
-    rec(50, 'WEB_PLATFORM_SENT', package=pkg2, task='S9 第二包', stations='15')
-    rec(51, 'ORC_ITEM_DISPATCHED', item=item2, package=pkg2, station='15', iteration=1, attempt=1)
-    rec(52, 'DST_TASK_ASSIGNED', task=item2, robot='tb2', mode='auto')
-    rec(53, 'DST_TASK_CONFIRMED', task=item2, robot='tb2', station='15')
-    rec(100, 'MQR_LINK_DOWN', 'warn', broker='b', detail='refused')
-    for k, robot in enumerate(('tb2', 'tb3', 'tb4')):
-        rec(104 + k, 'REG_ROBOT_OFFLINE', 'warn', robot=robot, prev='idle')
-        rec(105 + k, 'RSM_STALLED', 'warn', robot=robot, resource='-', reason='offline', prev='idle')
-        rec(165 + k, 'DST_ROBOT_EVICTED', 'warn', robot=robot, after_sec=60)
-    rec(200, 'ORC_PACKAGE_DONE', package=pkg, iterations=1)
-    for robot in ('st01', 'st02', 'st03', 'st04'):
-        rec(1000, 'REG_ROBOT_OFFLINE', 'warn', robot=robot, prev='idle')
-    rows = [dict(r, id=k) for k, r in enumerate(sorted(rows, key=lambda r: r['ts']), 1)]     # 資料庫的編號照寫進去的先後
-    jobs = []
-
-    def take(w_, t):                                    # 交給 AI 寫的（第 4 段之 ④a）：每一圈排進來的拿走（track.Service 的背景做的事）
-        jobs.extend((round(t - base.timestamp()), j) for j in w_.jobs)
-        w_.jobs.clear()
-    got_ = incidents.replay(rows, each=take, nums={'ai': 3})     # 跟 incidents.py watch 同一段重播：假的資料庫照編號放出、假的時鐘每秒一圈；前 3 件自動問 AI
-    w = got_['watch']
-    assert incidents.watch_check(rows, got_) == [], incidents.watch_check(rows, got_)
-    got = {round(i['first'] - base.timestamp()): (i['status'], [round(s['t'] - base.timestamp()) for s in i['rows']], {s['why'] for s in i['rows'][1:]})
-           for i in w.state['incidents']}
-    hms = lambda t: (base + timedelta(seconds=t)).astimezone().strftime('%H:%M:%S')     # noqa: E731
-    assert got == {10: ('ended', [10, 11], {'同一個工作包「S9 測試」'}),
-                   100: ('closed', [100, 104, 105, 105, 106, 106, 107, 165, 166, 167], {f'被 MQR_LINK_DOWN（{hms(100)}）壓住'}),
-                   1000: ('closed', [1000, 1000, 1000, 1000], {'同時同一種（REG_ROBOT_OFFLINE，0 秒內）'})}, got
-    views = {round(i['first'] - base.timestamp()): w.render(i) for i in w.state['incidents']}
-    assert views[1000]['title'] == '同時 4 個：st01、st02、st03、st04 超過 3 秒沒回報狀態，判成離線' and views[100]['system'], views[1000]['title']
-    assert views[10]['end'] == f'工作包「S9 測試」完成（ORC_PACKAGE_DONE，{hms(200)}）' and '「S9 測試」的工作項為什麼進逾時冷卻？冷卻完會怎樣？' in views[10]['asks'], views[10]
-    first = w.state['incidents'][0]                     # 重播的核對抓得到：同一筆算了兩次、第一則晚了
-    first['rows'].append(first['rows'][0])
-    late = dict(got_, notices=dict(got_['notices'], **{first['id']: [(1, first['seen'] + 30)]}))
-    assert incidents.watch_check(rows, late) == [f'算了兩次的紀錄：[{first["rows"][0]["id"]}]', f'{first["id"]}：第一則在看到第一筆之後 30 秒'], \
-        incidents.watch_check(rows, late)
-    # 交給 AI 寫之前程式先查的（照真的資料地圖、字典、手冊）：每一次通知只排這一件新出現的題目（車多了、題目的字跟著變就是新的一題）；
-    # 查車與工作包現在的狀態（工作項不查，它連到的工作包查）、手冊對到的那幾節照主角各查一次；字典的意思每一種都有；技能輸出的「下一步」不給 AI
-    assert [(t, j['ai'], j['asks']) for t, j in jobs] == [
-        (15, True, ['tb1 為什麼沒回應授權？這筆工作接下來給誰？', '「S9 測試」的工作項為什麼進逾時冷卻？冷卻完會怎樣？']),
-        (105, True, ['MQTT 從什麼時候連不上？哪幾台車會變成離線？', 'tb2、tb3 離線前在哪、手上有什麼工作？這些工作接下來會怎樣？']),
-        (115, True, ['tb2、tb3、tb4 離線前在哪、手上有什麼工作？這些工作接下來會怎樣？']), (165, True, ['tb2 被拿掉時手上是哪一站？那一站現在怎麼辦？']),
-        (175, True, ['tb2、tb3、tb4 被拿掉時手上是哪一站？那一站現在怎麼辦？']),
-        (1005, True, ['st01、st02、st03、st04 離線前在哪、手上有什麼工作？這些工作接下來會怎樣？'])], [(t, j['asks']) for t, j in jobs]
-    plain = []                                          # 出廠（config.PUSHED_AI_MAX＝0，第九十四次使用者決定）：照樣排、照樣查，都不問 AI（按「請 AI 看這一件」才問）
-    incidents.replay(rows, each=lambda w_, t: (plain.extend((round(t - base.timestamp()), j['ai'], j['asks']) for j in w_.jobs), w_.jobs.clear()))
-    assert plain == [(t, False, j['asks']) for t, j in jobs], plain
-    from agent_core.background import pushed_ai
-    looked, facts = {}, {}
-    for t, j in jobs:
-        facts[t], got_looks = pushed_ai.gather(j['snap'], lambda kind, who: f'{kind} {who} 的輸出\n下一步：不給 AI', str(sim.SKILLS), base.timestamp() + t)
-        looked[t] = [(x['kind'][0], x['who'], x['label']) for x in got_looks]
-        assert all(j['snap']['meanings'].values()) and '下一步' not in facts[t] and f"{len(j['snap']['rows'])} 筆" in facts[t], (t, j['snap']['meanings'])
-    assert looked[15] == [('s', 'tb1', '車 tb1'), ('s', pkg, '工作包「S9 測試」'), ('h', item, item), ('h', 'tb1', 'tb1')], looked[15]
-    assert looked[115] == [('s', r, f'車 {r}') for r in ('tb2', 'tb3', 'tb4')] + [('s', pkg2, '工作包「S9 第二包」')] + [('h', r, r) for r in ('tb2', 'tb3', 'tb4')], looked[115]
-    # 第九十七次：那幾包走過的紀錄照流程卡〈工作包〉（步驟、結束、暫停、一輪的結束；寫哪一步），工作包與工作項的編號不寫，推來的那幾筆不重複
-    trail = {t: facts[t].split('【工作包走過的紀錄】', 1)[1].split('\n【', 1)[0] for t in (15, 115)}
-    assert trail[115].splitlines()[1:6] == ['◆ 工作包「S9 第二包」（4 筆）', f'- {hms(50)} WEB_PLATFORM_SENT（送出） task=S9 第二包 stations=15',
-                                           f'- {hms(51)} ORC_ITEM_DISPATCHED（交給派工） station=15 iteration=1 attempt=1',
-                                           f'- {hms(52)} DST_TASK_ASSIGNED（配到車） robot=tb2 mode=auto', f'- {hms(53)} DST_TASK_CONFIRMED（有車接下） robot=tb2 station=15'], trail[115]
-    assert '◆ 工作包「S9 測試」（2 筆）' in trail[15] and 'DST_AUTH_TIMEOUT' not in trail[15] and pkg not in trail[15] + trail[115] and item2 not in trail[115], trail[15]
-    from agent_core.retrieval import flowcards
-    says = [flowcards.say_of(w.flow, c, f) for c, f in (('ORC_PACKAGE_RESOLVED', {'decision': 'skip'}), ('ORC_PACKAGE_RESOLVED', {'decision': 'retry'}),
-                                                         ('ORC_OVERTIME_PAUSED', {}), ('ORC_PACKAGE_ABORTED', {}), ('ORC_ITEM_DONE', {}), ('REG_ROBOT_OFFLINE', {}))]
-    assert says == ['略過', '', '做太久', '中止', '做完', None], says
-    assert set(jobs[1][1]['snap']['meanings']) == {'MQR_LINK_DOWN', 'REG_ROBOT_OFFLINE', 'RSM_STALLED'} and '「接收」連不上 MQTT' in facts[105], facts[105]
-
 def t_checks_real():
-    """定期檢查（agent_core/background/checks.py）照真的讀法檔（rmf.service.json 的 interruptions 查法與 checks 一節）與真的推來的事件表、流程卡：一筆寫成程式的一行
-    （狀況的白話與編號、等級、車、工作包照監看學到的名字、開始多久前；解除的寫列了多久）、只是告知的（S14 移位避讓中）不說、清單算不出來（available 是 false）
-    不當成解除；推來的事件監看接上清單（#185，量法 C′）：車斷線那一件在清單上沒有 tb1、也安靜 60 秒之後結束，車回來 11 秒後才記的「回來、當成做完」併在同一件，
-    比不接清單（等工作包做完）早；車斷線很久（#188）回來那一筆也併在同一件。重播與核對用 incidents.py checks 那一段（replay_checks、checks_check、ending_check），核對抓得到漏說的與拆成兩件的；兩次讀之間出現又消失的列成觀察（量法 B′），附推來的事件有沒有說到。"""
+    """定期檢查（agent_core/background/checks.py）照真的讀法檔（rmf.service.json 的 interruptions 查法、checks 與 check_add 兩節）：一筆寫成程式的一行
+    （狀況的白話與編號、等級、車、工作包的名字、開始多久前；解除的寫列了多久）、只是告知的（S14 移位避讓中）不說、清單算不出來（available 是 false）
+    不當成解除。工作包的名字照 check_add 一節寫的工作包清單（packages 查法、名字是 task）查（推來的事件收起來之前是監看學的）；工作包清單讀不到寫原樣。
+    重播與核對用 incidents.py checks 那一段（replay_checks、checks_check），核對抓得到漏說的，兩次讀之間出現又消失的列成觀察（量法 B′）。"""
     import incidents
     base = datetime(2026, 12, 26, 9, 0, 0, tzinfo=timezone(timedelta(hours=8)))
     at = lambda t: (base + timedelta(seconds=t)).timestamp()                          # noqa: E731
     hms = lambda t: (base + timedelta(seconds=t)).astimezone().strftime('%H:%M:%S')    # noqa: E731
-    rows = []
-
-    def rec(t, code, level='info', **fields):
-        rows.append({'id': len(rows) + 1, 'ts': (base + timedelta(seconds=t)).isoformat(), 'node': 'x', 'level': level, 'code': code, 'fields': fields, 'line': code})
-    pkg, item = 'a1b2c3d4-0000-4000-8000-000000000001', 'a1b2c3d4-0000-4000-8000-000000000001::0::0::e5f6a7b8-1'
-    rec(0, 'WEB_PLATFORM_SENT', package=pkg, task='S9 測試', stations='8,9')
-    rec(1, 'ORC_ITEM_DISPATCHED', item=item, package=pkg, station='8', iteration=1, attempt=1)
-    rec(10, 'REG_ROBOT_OFFLINE', 'warn', robot='tb1', prev='RUNNING')          # 照錄到的車斷線（20261226 offline）：同一秒還有車隊重排、資源卡住，56 秒後踢出車隊
-    rec(10, 'SUP_COMPOSITION_CHANGED', 'warn', current='', requested='tb1:17982636')
-    rec(10, 'SUP_STATE', 'warn', prev='MONITORING', next='RESCHEDULE_T', reason='composition')
-    rec(10, 'RSM_STALLED', 'warn', robot='tb1', reason='offline', resource='62')
-    rec(66, 'DST_ROBOT_EVICTED', 'warn', robot='tb1', after_sec=60)
-    rec(80, 'REG_ROBOT_STATUS', robot='tb1', prev='OFFLINE', next='STANDBY')
-    rec(91, 'ORC_RECONNECT_ASSUMED_DONE', 'warn', item=item, index='1/2', robot='tb1', package=pkg)
-    rec(300, 'ORC_PACKAGE_DONE', package=pkg, iterations=1)
+    pkg = 'a1b2c3d4-0000-4000-8000-000000000001'
     offline = {'key': 'robot:tb1:offline', 'situation': 'S2', 'kind': 'offline', 'level': 'warning', 'robot': 'tb1', 'package': pkg, 'since': at(10),
                'detail': {'held': ['62']}, 'actions': ['clear_offline']}
     yielding = {'key': 'robot:tb2:yielding', 'situation': 'S14', 'kind': 'yielding', 'level': 'info', 'robot': 'tb2', 'package': '', 'since': at(30),
                 'detail': {'with': 'tb1', 'spot': '7'}, 'actions': []}
+    package = {'package_id': pkg, 'task': 'S9 測試', 'status': 'RUNNING', 'station_index': 0, 'station_count': 2, 'stations': ['8', '9'],
+               'current_item': {'item_id': pkg + '::0::0::e5f6a7b8-1', 'station': '8', 'status': 'DISPATCHED', 'robot_id': 'tb1', 'waiting_for_robot': False,
+                                'assign_amr': ''}, 'updated_at': at(1), 'iteration': 0}
     live = [{'at': at(t), 'interruptions': {'status': 200, 'body': {'available': not 100 <= t < 107, 'stamp': at(t), 'ages': {},
-                                                                     'items': ([offline] if 10 <= t < 80 else []) + ([yielding] if 30 <= t < 40 else [])}}}
+                                                                     'items': ([offline] if 10 <= t < 80 else []) + ([yielding] if 30 <= t < 40 else [])}},
+             'ws': {'status': 200, 'body': {'orchestrtor': {'step_counter': 100 + t, 'packages': [package]}, 'overpending_tasks': [], 'raw_tasks': [],
+                                            'processing_tasks': [], 'buffer_tasks': [], 'robots': []}}}
             for t in range(-5, 200)]
-    got = incidents.replay_checks(rows, live)
+    got = incidents.replay_checks(live)
     lines = [(round(ln['at'] - at(0)), ln['new'], ln['gone']) for ln in got['checks'].state['lines']]
     assert lines == [(14, ['robot:tb1:offline'], []), (84, [], ['robot:tb1:offline'])], lines
     assert got['checks'].state['lines'][0]['text'] == f'「要人處理」{hms(14)}：\n多了 1 件：\n- 車離線（S2）｜等級 注意｜車 tb1｜工作包「S9 測試」｜開始 4 秒前', got['checks'].state['lines'][0]
     assert got['checks'].state['lines'][1]['text'].endswith('- 車離線（S2）｜等級 注意｜車 tb1｜工作包「S9 測試」（列了 1 分 10 秒）'), got['checks'].state['lines'][1]
     assert incidents.checks_check(live, got) == ([], []), incidents.checks_check(live, got)
-    old = incidents.replay_checks(rows, live, linked=False)
-    more, table = incidents.ending_check(live, got, old)
-    assert more == [] and [(r['rows'], r['sooner']) for r in table] == [(4, 209)], (more, table)   # 不接清單的等工作包做完再安靜 60 秒（360）
-    first = got['watch'].state['incidents'][0]
-    assert round(got['ended'][first['id']] - at(0)) == 151, (got['ended'], '清單上沒有 tb1（84 讀到）、最後一筆（91）之後安靜 60 秒')
-    assert table[0]['new'] == f'車 tb1 不在「要人處理」的清單上了（{hms(84)}）' and table[0]['old'] == f'工作包「S9 測試」完成（ORC_PACKAGE_DONE，{hms(300)}）', table
     assert got['checks'].state['items']['要人處理']['problem'] == '', '清單算不出來的那幾秒之後讀到了，不留讀不到'
-    w = got['watch']                                     # 核對抓得到：漏說了解除、結束之後又開了一件說到同一台的
-    gone = got['checks'].state['lines'].pop()
+    bare = incidents.replay_checks([{k: v for k, v in x.items() if k != 'ws'} for x in live])      # 工作包清單沒錄到（讀不到）：寫原樣
+    assert f'｜工作包 {pkg}｜' in bare['checks'].state['lines'][0]['text'], bare['checks'].state['lines'][0]['text']
+    gone = got['checks'].state['lines'].pop()             # 核對抓得到：漏說了解除
     assert incidents.checks_check(live, got)[0] == [f'沒說到：robot:tb1:offline 解除 {hms(80)}'], incidents.checks_check(live, got)
     got['checks'].state['lines'].append(gone)
-    w.state['incidents'].append(dict(w.state['incidents'][0], id='x', first=got['ended'][w.state['incidents'][0]['id']] + 1, listed=None, rows=[dict(w.state['incidents'][0]['rows'][0], id=999)]))
-    assert any('拆成兩件' in x for x in incidents.ending_check(live, got, old)[0]), incidents.ending_check(live, got, old)
-    # 量法 B′（第九十次）：兩次讀之間出現又消失的（定期看本來就看不到）不算沒過、列成觀察，附推來的事件那邊有沒有說到同一個東西
+    # 量法 B′（第九十次）：兩次讀之間出現又消失的（定期看本來就看不到）不算沒過、列成觀察
     blip = lambda key, t, **v: dict({'key': key, 'situation': 'S10', 'kind': 'x', 'level': 'warning', 'robot': '', 'package': '', 'since': at(t),   # noqa: E731
                                      'detail': {}, 'actions': []}, **v)
     live2 = [dict(x, interruptions={'status': 200, 'body': dict(x['interruptions']['body'], items=x['interruptions']['body']['items']
                                                                   + ([blip('robot:tb1:x', 11, robot='tb1')] if round(x['at'] - at(0)) == 11 else [])
                                                                   + ([blip('package:p9:x', 121, package='p9-other')] if round(x['at'] - at(0)) == 121 else []))})
              for x in live]
-    got2 = incidents.replay_checks(rows, live2)
-    title = got2['watch'].render(got2['watch'].state['incidents'][0])['title']
-    assert incidents.checks_check(live2, got2) == ([], [f'robot:tb1:x 只列了 1 秒（{hms(11)}～{hms(12)}），每 5 秒讀一次看不到；推來的事件有說到「{title}」',
-                                                        f'package:p9:x 只列了 1 秒（{hms(121)}～{hms(122)}），每 5 秒讀一次看不到；推來的事件也沒有說到']), incidents.checks_check(live2, got2)
-    # #188（第九十次）：車斷線很久（130 秒、中間沒有別的紀錄），回來 11 秒後才記的「回來、當成做完」照樣併在同一件——tb1 在清單上出現過，那一件結束之前都算；
-    # 不接清單的照舊另開一件
-    long_rows = [dict(r, ts=(datetime.fromisoformat(r['ts']) + timedelta(seconds=60 if r['code'] in ('REG_ROBOT_STATUS', 'ORC_RECONNECT_ASSUMED_DONE', 'ORC_PACKAGE_DONE') else 0)).isoformat())
-                 for r in rows]
-    long_live = [{'at': at(t), 'interruptions': {'status': 200, 'body': {'available': True, 'stamp': at(t), 'ages': {}, 'items': [offline] if 10 <= t < 140 else []}}}
-                 for t in range(-5, 260)]
-    shape = lambda g: [(round(i['first'] - at(0)), i['status'], [round(s['t'] - at(0)) for s in i['rows']]) for i in g['watch'].state['incidents'] if i['status'] != 'merged']   # noqa: E731
-    got3 = incidents.replay_checks(long_rows, long_live)
-    assert shape(got3) == [(10, 'ended', [10, 10, 66, 151])], shape(got3)
-    one = got3['watch'].state['incidents'][0]
-    assert one['rows'][-1]['why'] == '同一個車 tb1（在「要人處理」的清單上出現過）' and round(got3['ended'][one['id']] - at(0)) == 211, (one['rows'][-1]['why'], got3['ended'])
-    assert shape(incidents.replay_checks(long_rows, long_live, linked=False)) == [(10, 'closed', [10, 10, 66]), (151, 'ended', [151])], '不接清單的照舊'
+    got2 = incidents.replay_checks(live2)
+    assert incidents.checks_check(live2, got2) == ([], [f'robot:tb1:x 只列了 1 秒（{hms(11)}～{hms(12)}），每 5 秒讀一次看不到',
+                                                        f'package:p9:x 只列了 1 秒（{hms(121)}～{hms(122)}），每 5 秒讀一次看不到']), incidents.checks_check(live2, got2)
 
 
 def t_checks_mine_real():
     """定期檢查你加的（③b 後半，設計筆記 2.299）照真的讀法檔（rmf.service.json 的 check_add 一節、robots 與 packages 兩個查法）與錄到的車斷線的樣子
     （量法 M3、M4 轉成的測試）：太久沒動（全部還沒做完的工作包、1 分鐘、每 5 秒）在「要人處理」的清單列著那台車的時候不說——車被除名之後清單上那一筆不再寫工作包，
     靠讀法檔寫的相關的東西（負責的車）認得出來（拿掉這個關係就在清單還列著的時候說）；清單拿掉之後第一次看說一次、寫從幾點起沒變；換了一步重算、做完不再看。
-    系統推來時馬上看一次：勾了的那一項在推來的那一件開的時候看一次、寫進那一件，對話裡不另外說；之後併進來的不再看、沒勾的不看。內建那一項說的跟沒加的時候一樣。"""
+    內建那一項說的跟沒加的時候一樣。"""
     import incidents
     from agent_core.background import checks
     base = datetime(2026, 12, 26, 9, 0, 0, tzinfo=timezone(timedelta(hours=8)))
     at = lambda t: (base + timedelta(seconds=t)).timestamp()                          # noqa: E731
     hms = lambda t: (base + timedelta(seconds=t)).astimezone().strftime('%H:%M:%S')    # noqa: E731
-    rows = []
-
-    def rec(t, code, level='info', **fields):
-        rows.append({'id': len(rows) + 1, 'ts': (base + timedelta(seconds=t)).isoformat(), 'node': 'x', 'level': level, 'code': code, 'fields': fields, 'line': code})
-    pkg = 'a1b2c3d4-0000-4000-8000-000000000001'
+    pkg = 'a1b2c3d4-0000-4000-8000-000000000001'                                       # 照錄到的車斷線（20261226 offline）：10 秒斷線、66 秒除名、80 秒回來
     item, item2 = pkg + '::0::0::e5f6a7b8-1', pkg + '::1::0::e5f6a7b8-1'
-    rec(0, 'WEB_PLATFORM_SENT', package=pkg, task='S9 測試', stations='8,9')
-    rec(1, 'ORC_ITEM_DISPATCHED', item=item, package=pkg, station='8', iteration=1, attempt=1)
-    rec(10, 'REG_ROBOT_OFFLINE', 'warn', robot='tb1', prev='RUNNING')                # 照錄到的車斷線（20261226 offline）
-    rec(10, 'RSM_STALLED', 'warn', robot='tb1', reason='offline', resource='62')
-    rec(66, 'DST_ROBOT_EVICTED', 'warn', robot='tb1', after_sec=60)
-    rec(80, 'REG_ROBOT_STATUS', robot='tb1', prev='OFFLINE', next='STANDBY')
-    rec(91, 'ORC_RECONNECT_ASSUMED_DONE', 'warn', item=item, index='1/2', robot='tb1', package=pkg)
-    rec(150, 'ORC_PACKAGE_DONE', package=pkg, iterations=1)
 
     def offline(t):                                      # 除名之後（66 起）清單上那一筆不再寫工作包，跟錄到的一樣
         return {'key': 'robot:tb1:offline', 'situation': 'S2', 'kind': 'offline', 'level': 'warning', 'robot': 'tb1', 'package': pkg if t < 66 else '',
@@ -1472,25 +1339,22 @@ def t_checks_mine_real():
              'ws': {'status': 200, 'body': {'orchestrtor': {'step_counter': 100 + t, 'packages': [package(t)] if t >= 1 else []}, 'overpending_tasks': [], 'raw_tasks': [],
                                             'processing_tasks': [], 'buffer_tasks': [], 'robots': []}}}
             for t in range(-5, 200)]
-    still = {'kind': 'still', 'thing': '工作包', 'which': '', 'minutes': 1, 'every': 5, 'wake': False}
-    power = {'kind': 'now', 'thing': '車', 'which': 'tb1', 'field': 'battery_pct', 'below': 30, 'every': 60, 'wake': True}
-    got = incidents.replay_checks(rows, live, mine=(still, power))
+    still = {'kind': 'still', 'thing': '工作包', 'which': '', 'minutes': 1, 'every': 5}
+    power = {'kind': 'now', 'thing': '車', 'which': 'tb1', 'field': 'battery_pct', 'below': 30, 'every': 60}
+    got = incidents.replay_checks(live, mine=(still, power))
     c = got['checks']
     assert [it['name'] for it in c.items] == ['要人處理', '工作包停超過 1 分鐘', 'tb1 的電量（%）低於 30'], [it['name'] for it in c.items]
     said = [(ln['check'], round(ln['at'] - at(0))) for ln in c.state['lines']]
     assert said == [('要人處理', 14), ('要人處理', 84), ('工作包停超過 1 分鐘', 84)], said
     text = c.state['lines'][-1]['text']
     assert text.startswith(f'「工作包停超過 1 分鐘」{hms(84)}：\n停在同一步超過 1 分鐘：\n- 工作包「S9 測試」｜') and text.endswith(f'負責的車 tb1｜{hms(4)} 起沒變'), text
-    plain = incidents.replay_checks(rows, live)
+    plain = incidents.replay_checks(live)
     assert [ln['text'] for ln in plain['checks'].state['lines']] == [ln['text'] for ln in c.state['lines'] if ln['check'] == '要人處理'], '內建那一項說的跟沒加的時候一樣'
-    first = got['watch'].state['incidents'][0]
-    assert first['looked'] == [f'定期檢查「tb1 的電量（%）低於 30」{hms(10)} 看了：車 tb1｜電量（%） 85（沒有低於 30）'], first['looked']
-    assert got['watch'].render(first)['looked'] == first['looked'] and 'looked' not in plain['watch'].render(plain['watch'].state['incidents'][0]), '卡片上一行；沒有看的不多這一格'
     # 拿掉讀法檔寫的相關的東西（工作包的負責的車）：除名之後那一筆不再寫工作包，清單還列著車就說了（量法 M3 第一次沒過的樣子）
     real = checks.kinds_from
     checks.kinds_from = lambda spec: (lambda k, b: ({n: dict(v, **{'with': {}}) for n, v in k.items()}, b))(*real(spec))
     try:
-        bare = incidents.replay_checks(rows, live, mine=(still,))
+        bare = incidents.replay_checks(live, mine=(still,))
     finally:
         checks.kinds_from = real
     assert [round(ln['at'] - at(0)) for ln in bare['checks'].state['lines'] if ln['check'] == '工作包停超過 1 分鐘'] == [69], bare['checks'].state['lines']
@@ -1499,18 +1363,18 @@ def t_checks_mine_real():
 def t_incidents():
     import incidents
     events = sim.dictionary_events()
-    spec, combos = incidents.load_spec(), incidents.combos()
-    assert combos and incidents.spec_problems(spec, events, combos) == [], incidents.spec_problems(spec, events, combos)
+    spec = incidents.load_spec()
+    assert incidents.spec_problems(spec, events) == [], incidents.spec_problems(spec, events)
     assert set(spec) == set(incidents.SCENARIOS), '每一個劇本都有規則、都有程式'
-    wrong = {'a': {'title': 't', 'combo': '不存在的組合', 'auto_dispatch': {}, 'chain': ['NO_SUCH_CODE|REG_ROBOT_OFFLINE'],
+    wrong = {'a': {'title': 't', 'auto_dispatch': {}, 'chain': ['NO_SUCH_CODE|REG_ROBOT_OFFLINE'],
                    'core': [{'code': 'NO_SUCH_CODE'}, {'code': 'REG_ROBOT_OFFLINE', 'fields': {'robot': '$fault', 'colour': 'x'}},
                             {'code': 'DST_ROBOT_EVICTED', 'fields': {'robot': '$fault'}, 'each': True}]},
              'b': {'title': 't'}}
-    got = incidents.spec_problems(wrong, events, combos)
-    for want in ('a：推來的事件表', 'a：core 的 NO_SUCH_CODE', 'a：REG_ROBOT_OFFLINE 沒有欄位 colour', 'a：DST_ROBOT_EVICTED 寫了 each',
-                 'a：chain 的 NO_SUCH_CODE', 'b：少了 combo、auto_dispatch、core、chain'):
+    got = incidents.spec_problems(wrong, events)
+    for want in ('a：core 的 NO_SUCH_CODE', 'a：REG_ROBOT_OFFLINE 沒有欄位 colour', 'a：DST_ROBOT_EVICTED 寫了 each',
+                 'a：chain 的 NO_SUCH_CODE', 'b：少了 auto_dispatch、core、chain'):
         assert any(g.startswith(want) for g in got), (want, got)
-    assert len(got) == 6, got
+    assert len(got) == 5, got
     t0 = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone(timedelta(hours=8)))
 
     def ev(n, code, sec, level='warn', **fields):
@@ -1553,27 +1417,13 @@ def t_incidents():
     assert not incidents.chain_report(rows, ['REG_ROBOT_STATUS', 'REG_ROBOT_OFFLINE'], 0)['in_order'], '回來（第 6 筆）寫在離線（第 3 筆）前面'
     assert incidents.others(rows + [ev(7, 'ORC_RECONNECT_ASSUMED_DONE', 90, package=pkg)], spec['offline'], since) == {}, '鏈與要看到的都不算'
     assert incidents.others(rows + [ev(7, 'SUP_WAIT_LONG', 90), ev(8, 'SUP_WAIT_LONG', 91), ev(9, 'SUP_INFO', 92, 'info')], spec['offline'], since) == {'SUP_WAIT_LONG': 2}
-    table = {'rows': [{'n': 2, 'code': 'RSM_STALLED', 'on': True, 'where': {'reason': ['no_progress']}, 'problems': []},
-                      {'n': 6, 'code': 'RSM_STALLED', 'on': False, 'where': {'reason': ['offline']}, 'problems': []},
-                      {'n': 7, 'code': 'REG_ROBOT_OFFLINE', 'on': True, 'where': {}, 'problems': []},
-                      {'n': 9, 'code': 'DST_TASK_HELD', 'on': True, 'where': {}, 'problems': ['寫錯了']}]}
-    sorted_ = incidents.classify([ev(1, 'REG_ROBOT_OFFLINE', 0, robot='a'), ev(2, 'RSM_STALLED', 1, reason='offline'),
-                                  ev(3, 'RSM_STALLED', 2, reason='no_progress'), ev(4, 'RSM_STALLED', 3, reason='weird'),
-                                  ev(5, 'DST_TASK_HELD', 4, task='t'), ev(6, 'ORC_X', 5, 'error'), ev(7, 'REG_ROBOT_STATUS', 6, 'info')], table)
-    assert sorted_ == {'REG_ROBOT_OFFLINE': {'level': 'warn', 'count': 1, 'rows': {'第 7 列': 1}, 'unmatched': 0, 'unlisted': 0},
-                       'RSM_STALLED': {'level': 'warn', 'count': 3, 'rows': {'第 6 列（否）': 1, '第 2 列': 1}, 'unmatched': 1, 'unlisted': 0},
-                       'DST_TASK_HELD': {'level': 'warn', 'count': 1, 'rows': {}, 'unmatched': 1, 'unlisted': 0},
-                       'ORC_X': {'level': 'error', 'count': 1, 'rows': {}, 'unmatched': 0, 'unlisted': 1}}, sorted_
     logs = [{'at': since - 50, 'robot': '', 'what': 'started'}, {'at': since - 1, 'robot': 'zz', 'what': 'mute', 'refused': '沒有這台車：zz'},
             {'at': since, 'robot': 'amr_07', 'what': 'mute'}, {'at': since + 99, 'robot': '', 'what': 'stopped'}]
     assert incidents.injections(logs) == [logs[2]]
-    done = incidents.report(k_rows, logs, spec['offline'], who, table, events)
-    assert done['problems'] == [] and done['since'] == round(since, 3) and done['pushed'] == {
-        'REG_ROBOT_OFFLINE': {'level': 'warn', 'count': 2, 'rows': {'第 7 列': 2}, 'unmatched': 0, 'unlisted': 0},
-        'DST_ROBOT_EVICTED': {'level': 'warn', 'count': 1, 'rows': {}, 'unmatched': 0, 'unlisted': 1},
-        'ORC_RECONNECT_ASSUMED_DONE': {'level': 'warn', 'count': 1, 'rows': {}, 'unmatched': 0, 'unlisted': 1}}, done
-    assert '模擬車沒有出事的紀錄（logs/bad_fleet.jsonl）' in incidents.report(rows, logs[:2], spec['offline'], who, table, events)['problems']
-    odd = incidents.report(k_rows + [ev(9, 'NO_SUCH_CODE', 99)], logs, spec['offline'], who, table, events)['problems']
+    done = incidents.report(k_rows, logs, spec['offline'], who, events)
+    assert done['problems'] == [] and done['since'] == round(since, 3) and 'pushed' not in done, done
+    assert '模擬車沒有出事的紀錄（logs/bad_fleet.jsonl）' in incidents.report(rows, logs[:2], spec['offline'], who, events)['problems']
+    odd = incidents.report(k_rows + [ev(9, 'NO_SUCH_CODE', 99)], logs, spec['offline'], who, events)['problems']
     assert odd == ['事件字典沒有 NO_SUCH_CODE（1 筆）'], odd
     # 擺車（第八十七次）：只擺在路網盡頭的停車位、充電站、工作站；路口、路上的點、排隊位、走道中間的不擺；交通管制區不超過容量，有那兩站的那一區留一個位置
     kinds = {'10': 'INTERSECTION', '11': 'PARKING', '12': 'PARKING', '13': 'QUEUE', '14': 'CHARGING_STATION', '15': 'CHARGING_STATION', '16': 'WAYPOINT',
@@ -1626,21 +1476,18 @@ def main():
              ("資料區照原本的路徑複製，金鑰、憑證、檔案鎖不複製（名字只是開頭一樣的照樣複製）", t_appdata),
              ("錄到的事件照事件字典核對：字典沒有的代碼、已移除的代碼、那一種事件沒有的欄位各記下來（沒有代碼的也算）；"
               "都對上只有筆數；字典讀得到", t_dictionary),
-             ("會出事的模擬車（bad_fleet.py 的純邏輯；推來的事件第 2 段）：停發＝收發不到但照走、授權不回、走不動照樣回報、壞了不接新的、"
+             ("會出事的模擬車（bad_fleet.py 的純邏輯）：停發＝收發不到但照走、授權不回、走不動照樣回報、壞了不接新的、"
               "壞了收到取消改回報 recovery、復位才接；步驟失敗用掉幾次就停、沒給用預設；沒有的車、不認得的指令、次數寫錯擋下；"
               "指令檔只讀寫完的行（讀不懂的另外列、還沒寫完的留到下一次、檔案還沒有）", t_bad_fleet),
-             ("出事的劇本（incidents.py 的純邏輯）：規則（incidents.json）對得上事件字典與 Excel〈組合〉、每一個劇本都有程式；寫錯的每一種指出；"
+             ("出事的劇本（incidents.py 的純邏輯）：規則（incidents.json）對得上事件字典、每一個劇本都有程式；寫錯的每一種指出；"
               "$fault、$package（工作的編號帶著工作包）、$muted；要看到的照順序找（在上一項之前的不算）、至少幾筆、每一台都要有與幾秒內；"
-              "跟 Excel 的鏈比（沒出現的、順序）；規則沒寫到的 WARN、ERROR；照推來的事件表分（對到列、否、條件不合、不在表上、寫錯的列不算）；"
+              "跟規則寫的鏈比（沒出現的、順序）；規則沒寫到的 WARN、ERROR；"
               "模擬車沒有出事的紀錄、字典沒有的代碼算沒對上；多加的車只擺在路網盡頭的停車位、充電站、工作站（路口、路上的點、排隊位、走道中間的不擺），"
               "交通管制區不超過容量、有那兩站的那一區留一個位置，不夠就停；現場的開關每一個劇本都先套、劇本自己的蓋上去", t_incidents),
-             ("推來的事件監看照真的內容（推來的事件表的壓住與要人處理、資料地圖的 tasks、事件字典、流程卡；紀錄照字典寫）：MQTT 斷線之後三台離線、停滯、除名壓在它底下一件；"
-              "工作進逾時冷卻的那一筆工作項連到送出的那一包（跟授權逾時同一件）、做完 60 秒後結束；四台同一秒離線 → 一件「同時 4 個」；"
-              "交給 AI 寫之前程式先查的：每一次通知只排新出現的題目，查車與工作包現在的狀態（工作項不查；說到的車手上的那一包也查）與手冊對到的那幾節，那幾包走過的紀錄照真的流程卡，字典的意思都有、技能的「下一步」不給 AI", t_watch_real),
-             ("定期檢查照真的讀法檔（interruptions 查法與 checks 一節）：一筆一行（狀況白話與編號、等級、車、工作包的名字、開始多久前；解除的寫列了多久）、只是告知的不說、"
-              "算不出來不當成解除；推來的車斷線那一件在清單上沒有它之後 60 秒結束、11 秒後才記的「回來、當成做完」併在同一件、比等工作包做完早；斷線 130 秒（#188）也一件；核對抓得到漏說與拆成兩件，兩次讀之間出現又消失的列成觀察、附推來的事件有沒有說到（量法 B′）", t_checks_real),
+             ("定期檢查照真的讀法檔（interruptions 查法、checks 與 check_add 兩節）：一筆一行（狀況白話與編號、等級、車、工作包的名字照工作包清單、開始多久前；解除的寫列了多久）、只是告知的不說、"
+              "算不出來不當成解除；工作包清單讀不到寫原樣；核對抓得到漏說，兩次讀之間出現又消失的列成觀察（量法 B′）", t_checks_real),
              ("定期檢查你加的照真的讀法檔（check_add 一節）與錄到的車斷線：工作包太久沒動在清單列著那台車時不說（除名之後那一筆不寫工作包，靠讀法檔寫的負責的車認得；拿掉這個關係就早說）、"
-              "清單拿掉之後說一次寫幾點起沒變、換一步重算、做完不看；勾了「系統推來時」的那一項在推來的那一件開的時候看一次、寫進那一件、對話裡不另外說；內建那一項說的不變", t_checks_mine_real),
+              "清單拿掉之後說一次寫幾點起沒變、換一步重算、做完不看；內建那一項說的不變", t_checks_mine_real),
              ("送的工作包照流程卡〈工作包〉走（照 S1 的樣子做的一包）：走完、一站一輪、站照送的順序、車是那一台、沒有出事；照時間排（幾乎同時的晚到只補時間）；"
               "少一站的做完、少了完成、中途中止、授權逾時換車各指出哪裡；做太久轉暫停照卡暫停著、人選略過那一站接著走（待辦 #189）；本機有錄好的 S1 時也照卡走完", t_flow),
              ("跟著讀（harness 的讀法，假的資料庫一批一批寫進去）：每次最多幾筆、讀滿了接著讀，讀到一半斷線、從記下的編號重連，不漏、不重複；"

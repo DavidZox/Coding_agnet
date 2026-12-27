@@ -587,129 +587,6 @@ def main():
                 local.shutdown()
                 local.server_close()
 
-        def t_pushed_page():
-            # 「推來的事件」那一頁（web_app/pushed.py；使用者第八十三次之三）：專案的那一張讀得到、程式讀的欄標出來、還沒選的列出來；改了 Excel 再讀一次就是新的
-            # （寫錯的那一列標出來）；只有 GET；「原始文本」照格子列出 Excel 的字；這台有 Chrome 時從網頁點：搜尋、類別、只看要問 AI 的、重新讀取；
-            # 背景監看（第八十八次）：/api/pushed 每個領域帶著它的監看（現在的與今天結束的、今天的次數；開關出廠是關），網頁左側「背景」有開關、這一頁有那一段
-            import threading
-            import urllib.error
-            import urllib.request
-            from http.server import ThreadingHTTPServer
-            from agent_core.common import xlsx
-            from agent_core.common.config import PUSHED_NAME, PUSHED_SHEET
-            from evals import xlsx_file
-            from web_app import pushed, server, texts
-            rel = os.path.join("skills_system", "rmf_dispatch", PUSHED_NAME)
-            path = os.path.join(tmp, rel)
-            sheet = xlsx.read(path)[PUSHED_SHEET]
-            [d] = pushed.view()
-            want = [r for r in sheet[1:] if any(c.strip() for c in r)]
-            assert (d["domain"], d["file"], len(d["rows"]), d["problems"]) == ("rmf_dispatch", rel, len(want), []), (d["file"], len(d["rows"]), d["problems"][:3])
-            assert [d["head"][i] for i in d["used"]] == ["啟用", "類別", "事件代碼", "條件", "白話：發生了什麼", "預設問題（最重要的一個）",
-                                                          "壓住（同一段時間把這幾種併到這一件底下）", "要人處理（調度系統自己的清單）"], d["used"]
-            assert d["live"] is None and all(r["key"] for r in d["rows"]), "沒給監看的是 None；每一列有記次數的鍵"
-            on = sum(r["on"] for r in d["rows"])
-            assert 0 < on < len(d["rows"]) and d["unselected"] and not {u["code"] for u in d["unselected"]} & {r["cells"][d["head"].index("事件代碼")] for r in d["rows"]}
-            whole = texts.read(rel)
-            assert whole["kind"] == "推來的事件表" and f"〈{PUSHED_SHEET}〉" in whole["text"] and " ｜ ".join(sheet[0]) in whole["text"], whole["text"][:200]
-            local = ThreadingHTTPServer(("127.0.0.1", 0), server.ConsoleHandler)
-            local.handle_error = lambda *a: None
-            threading.Thread(target=local.serve_forever, daemon=True).start()
-            url, opener = f"http://127.0.0.1:{local.server_address[1]}", urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-            def code(data=None):
-                try:
-                    with opener.open(urllib.request.Request(url + "/api/pushed", data=data), timeout=20) as r:
-                        return r.status, json.loads(r.read())
-                except urllib.error.HTTPError as e:
-                    return e.code, None
-            backup = path + ".bak"
-            shutil.copyfile(path, backup)
-            try:
-                status, got = code()
-                live = got["domains"][0]["live"]
-                assert status == 200 and [dict(x, live=None) for x in got["domains"]] == pushed.view(), status
-                assert (live["domain"], live["on"], live["today"], live["open"], live["incidents"], live["counts"]) == ("rmf_dispatch", False, 0, 0, [], {}), live
-                assert code(b"{}")[0] == 404, "只能看：沒有寫的路由"
-                from evals import browser
-                chrome = browser.chrome_path()
-                page = None
-                if chrome is None:
-                    print("   （這台沒有 Chrome：t_pushed_page 的網頁本身那一段略過）")
-                else:
-                    page = browser.Page(chrome, os.path.join(tmp, "browser_pushed"))
-                    page.go(url, ready="typeof showPage === 'function'")
-                    page.js("document.querySelector('.nav-btn[data-page=pushed]').click(); 1")
-                    rows = "document.querySelectorAll('#page-pushed .pushed-table.main tbody tr')"
-                    shown = f"[...{rows}].filter(tr => !tr.hidden).length"
-                    page.until(f"{rows}.length > 0", what="推來的事件那一張表")
-                    seen = page.js(f"[document.getElementById('crumb').textContent, document.getElementById('page-chat').hidden, {shown}, "
-                                   "document.querySelectorAll('#page-pushed .pushed-table.main th.used').length, document.querySelector('#page-pushed .page-note').textContent]")
-                    assert seen[:4] == ["推來的事件", True, len(want), 8] and "沒有寫錯" in seen[4], ("這一頁看得到：每一列、程式讀的八欄標粗", seen)
-                    page.until("!pushedUi.first", what="背景監看的那一份讀過一次")
-                    side = page.js("[document.getElementById('pushed-switch').checked, document.querySelector('#page-pushed .pushed-live').textContent, "
-                                   "document.getElementById('pushed-count').textContent]")
-                    assert side[0] is False and "今天 0 件、開著 0 件；自動推播關著" in side[1] and "今天還沒有" in side[1] and side[2] == "今天 0 件・開著 0 件", side
-                    # 對話裡一件一則（renderPushed，伺服器每 2 秒回的那一份）：照通知的那一版畫、換版本換同一則、被擠到後面收成一行、「還有 N 件」一行、
-                    # 要說一次的只說一次、併進別的那一則寫明；同一次 JS 裡餵、看（背景每 2 秒讀的那一次不會插進來）
-                    feed = """(d => { renderPushed(d); const es = [...document.querySelectorAll('#chat-log .entry.push')];
-                        return [es.length, es.map(e => [e.querySelector('.tag').textContent, e.querySelector('.push-title').textContent, e.className,
-                                e.querySelector('.push-end').textContent, e.querySelector('.push-lines').textContent, e.querySelector('.push-looked').textContent]),
-                                [...document.querySelectorAll('#chat-log .entry.system')].map(e => [e.querySelector('.tag')?.textContent || '', e.lastChild.textContent])
-                                    .filter(([t, x]) => (t + x).includes('推來的事件'))]; })"""
-                    told = {"id": "i1", "status": "open", "title": "c1 卡住", "lines": ["09:00:10 c1 卡住", "09:00:12 c1 走得慢（表上是否，附上）"], "asks": ["c1 卡在哪？"],
-                            "end": None, "count": 2, "level": "WARN", "first": "09:00:10", "things": ["車 c1"]}
-                    look = "定期檢查「c1 的電力低於 30」09:00:10 看了：車 c1｜電力 20（低於 30）"         # 你加的、勾了「系統推來時」的那一項馬上看的（③b 後半）
-                    one = {"id": "i1", "status": "open", "chat": True, "version": 1, "told": dict(told, looked=[look])}
-                    two = {"id": "i2", "status": "open", "chat": False, "version": 1, "told": dict(told, id="i2", title="c2 斷線", first="09:00:20", things=["車 c2"])}
-                    state = lambda incs, more=0, lines=(), merged=(): {"auto": True, "watches": [{"domain": "d", "today": 2, "open": 2, "more": more, "problem": "",   # noqa: E731
-                                                                                                 "lines": list(lines), "merged": list(merged), "incidents": incs}]}
-                    hello = {"id": 99, "text": "自動推播打開了：關著的時候（09:00:00～09:00:09）沒有推來的"}
-                    n, es, said = page.js(f"({feed})({json.dumps(state([one, two], 1, [hello]), ensure_ascii=False)})")
-                    assert n == 1 and es[0][0] == "推來的事件 09:00:10 起（開著；合成 2 筆：車 c1）　程式整理的" and es[0][1] == "c1 卡住" \
-                        and "09:00:12 c1 走得慢" in es[0][4] and es[0][5] == look, ("在對話裡的才畫、照通知的那一版；定期檢查看了的那一行", es)
-                    live = {"today": 1, "open": 1, "on": True, "problem": "", "incidents": [dict(told, looked=[look], last="09:00:12", chat=True, why=[]), dict(told, last="09:00:12", chat=False, why=[])]}
-                    html = page.js(f"drawPushedLive({json.dumps(live, ensure_ascii=False)})")
-                    assert html.count('class="looked"') == 1 and f'<div class="looked">{look}</div>' in html, ("那一頁的每一件也寫；沒有看的不多這一格", html)
-                    assert said == [["推來的事件", hello["text"]], ["", "推來的事件還有 1 件開著（排在後面），看「推來的事件」那一頁。"]], said
-                    closed = dict(one, status="closed", version=2, told=dict(told, status="closed", end="10 分鐘沒有新的紀錄"))
-                    n, es, said = page.js(f"({feed})({json.dumps(state([closed, two], 0, [hello]), ensure_ascii=False)})")
-                    assert n == 1 and "over" in es[0][2] and es[0][3] == "收起來：10 分鐘沒有新的紀錄" and "收起來了" in es[0][0], ("換版本換同一則", es)
-                    assert said == [["推來的事件", hello["text"]]], ("要說一次的不重說；沒有排在後面的那一行拿掉", said)
-                    n, es, _ = page.js(f"({feed})({json.dumps(state([dict(two, chat=True), dict(one, id='i3', chat=True)]), ensure_ascii=False)})")
-                    n, es, _ = page.js(f"({feed})({json.dumps(state([dict(two, chat=False), dict(one, id='i3', chat=True)], 1), ensure_ascii=False)})")
-                    folded = next(e for e in es if e[1] == "c2 斷線")
-                    assert n == 3 and "folded" in folded[2] and folded[3] == "排在後面（有比較要緊的）：看「推來的事件」那一頁", ("被擠到後面收成一行", es)
-                    n, es, _ = page.js(f"({feed})({json.dumps(state([], 0, [], [{'id': 'i3', 'into': 'i2'}]), ensure_ascii=False)})")
-                    assert any(e[0].startswith("推來的事件 09:00:10") and "folded" in e[2] and "併進另一件" in e[3] for e in es), ("併進別的那一則寫明", es)
-                    find = lambda q: page.js("(() => { const s = document.querySelector('#page-pushed input[type=search]'); "      # noqa: E731
-                                             f"s.value = {json.dumps(q)}; s.dispatchEvent(new Event('input')); return 1; }})()")
-                    find("REG_ROBOT_OFFLINE")
-                    assert page.js(shown) == sum("REG_ROBOT_OFFLINE" in " ".join(r) for r in want), "搜尋：任何一格的字"
-                    find("")
-                    page.js("document.querySelector('#page-pushed .only-on').click(); 1")
-                    assert page.js(shown) == on, "只看要問 AI 的"
-                    page.js("document.querySelector('#page-pushed .only-on').click(); document.querySelector('#page-pushed .chip[data-cat=\"系統\"]').click(); 1")
-                    assert page.js(shown) == sum(r["category"] == "系統" for r in d["rows"]), "類別"
-                rows2 = [list(r) for r in sheet]
-                rows2[1][d["head"].index("預設問題（最重要的一個）")] = "沒有問號"        # 人改了 Excel（寫錯一格）：不用重新啟動，再讀一次就是新的
-                with open(path, "wb") as f:
-                    f.write(xlsx_file.make({PUSHED_SHEET: rows2}).getvalue())
-                status, got = code()
-                assert got["domains"][0]["problems"] == ["第 2 列：預設問題要是問句（「？」結尾）"] and got["domains"][0]["rows"][0]["problems"], got["domains"][0]["problems"]
-                if page is not None:
-                    try:
-                        page.js("document.getElementById('pushed-reload').click(); 1")
-                        page.until("document.querySelector('#page-pushed .page-note').classList.contains('bad')", what="重新讀取：寫錯的標出來")
-                        assert page.js("[document.querySelectorAll('#page-pushed tr.bad').length, document.querySelector('#page-pushed .pushed-problems li').textContent]") \
-                            == [1, "第 2 列：預設問題要是問句（「？」結尾）"]
-                    finally:
-                        page.close()
-            finally:
-                shutil.move(backup, path)
-                local.shutdown()
-                local.server_close()
-
         def t_checks_page():
             # 「定期檢查」（agent_core/background/checks.py；web_app/server.py 的 /api/checks/state、/api/checks/now；web_app/commands.py 的 /check；框架討論紀錄
             # 第八十九次 ③b 前半）：專案的讀法檔（調度系統 checks 一節的「要人處理」）、假的清單——伺服器回每一項（開關出廠關、看什麼、多久一次、最後一次、現在清單上）；
@@ -861,9 +738,9 @@ def main():
                 assert opts["fields"][0]["path"] == "" and opts["fields"][0]["label"].startswith("現況（") \
                     and [(f["path"], f["below"]) for f in opts["fields"][1:]] == [("battery_pct", True), ("is_charging", False)], opts["fields"]
                 assert call("/api/checks/options", {"domain": "rmf_dispatch", "thing": "車", "kind": "still"})["thing"] == "工作包", "車不能選太久沒動：換成工作包"
-                spec = {"kind": "now", "thing": "車", "which": "amr_07", "field": "battery_pct", "below": 30, "every": 60, "wake": True}
+                spec = {"kind": "now", "thing": "車", "which": "amr_07", "field": "battery_pct", "below": 30, "every": 60}
                 dry = call("/api/checks/add", {"domain": "rmf_dispatch", "spec": spec, "dry": True})
-                assert dry["ok"] and dry["say"] == "每 1 分鐘看 amr_07 的電量（%），低於 30 才說；系統推來時馬上看一次（結果併進推來的那一件）" and c.added == [], dry
+                assert dry["ok"] and dry["say"] == "每 1 分鐘看 amr_07 的電量（%），低於 30 才說" and c.added == [], dry
                 nope = call("/api/checks/add", {"domain": "rmf_dispatch", "spec": dict(spec, which="amr_99")})
                 assert nope["ok"] is False and nope["error"] == "現在的名單上沒有這個車（amr_99）" and c.added == [], nope
                 try:
@@ -2172,7 +2049,6 @@ def main():
                           "其他的標「重新啟動才生效」；改回預設的拿掉；不合的說哪一項、可以填什麼、全部不存；檔案寫壞照實說、不蓋掉", t_settings),
                          ("「模型」「系統參數」兩頁：真的伺服器存了、重新啟動之後用新的值，改回預設再重新啟動就是預設；無頭的 Chrome 真的按；〈這台主機〉的路由照現在的對話模型查、回每一行與總結；啟用的領域：上面那一排寫開了哪些、按鈕照值亮、只剩一個再按不收、按「全部」存了馬上生效", t_settings_page),
                          ("「原始文本」那一頁：清單照資料夾自己列、照模組分（多一個領域不用改程式）、專案的內容每一份列一次；只給清單上的檔案（腳本、捷徑、../ 跳出去的不給）；沒有寫的路由；網頁讀到的跟檔案一字不差；無頭的 Chrome 點一份看全文", t_texts_page),
-                         ("「推來的事件」那一頁：專案的 Excel 每一列、程式讀的欄、還沒選的；改了 Excel 再讀一次就是新的、寫錯的標出來；只有 GET；原始文本照格子列出 Excel；無頭的 Chrome 搜尋、類別、只看要問 AI 的、重新讀取；背景監看（第八十八次）：每個領域帶著現在的與今天的、開關出廠關著；對話裡一件一則照通知的那一版、換版本換同一則、擠到後面收成一行、「還有 N 件」、要說一次的只說一次、併進別的寫明", t_pushed_page),
                          ("「定期檢查」（第八十九次）：伺服器回每一項（開關出廠關、看什麼、多久一次、最後一次、現在清單上）；現在看、名字打錯說有哪幾項；/check 與 /check now 不經 AI；"
                           "系統參數有開關；無頭的 Chrome：左側幾項幾件、一項一張、關著寫的標出來不進對話、現在看；打開之後寫的進對話、一則一次", t_checks_page),
                          ("定期檢查你加的（③b 後半）：伺服器的按鈕（名單、欄位；車不能選太久沒動換成工作包）、dry 只核對、名單上沒有的不存、打錯的路由 404；/check add 打開新增一項；"

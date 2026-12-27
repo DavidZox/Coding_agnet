@@ -1,6 +1,6 @@
 # 參考資料：業界的做法與論文
 
-> 我們討論時查過的業界資料與論文（2026-10-23～12-27，186 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
+> 我們討論時查過的業界資料與論文（2026-10-23～12-27，190 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
 > 照它產生，不要手改。簡報 `docs/harness說明/harness系統說明.pptx` 的「業界對照」與最後的〈參考資料〉讀同一份；每一次查了什麼在
 > `搜尋紀錄.md`（`extract_web.py` 從對話紀錄抽出來的）。
 > 摘要照查的那天讀到的寫（搜尋結果與網頁），細節以原文為準；廠商的部落格多半是行銷、沒有獨立驗證；查的時候只用一般的字，沒有放專案的內容。
@@ -379,7 +379,7 @@
 | <a id="R85"></a>R85 | [LLM Command Generators；Deprecated components（Rasa 文件）](https://rasa.com/docs/reference/config/components/llm-command-generators)<br>Rasa，官方文件；查於 2026-12-22<br>另見：<https://rasa.com/docs/reference/config/components/deprecated-components><br>另見：<https://rasa.com/docs/pro/customize/command-generator> | 叫 AI 之前，程式先拿人說的話去對每一件能做的事，只把最像的幾件放進提示；建議用的版本只叫一次 AI，回一串指令，其中一個是「一句話可能對到好幾件時，把可能的列成選項問清楚」。另一種分好幾步問的版本，當初是為了便宜、比較小的模型設計的，現在標成淘汰，4.0 會拿掉（沒寫原因）。<br>要注意：讀了這三頁；怎麼挑出「最像的幾件」那一節沒讀到，列出選項之後怎麼問人也沒寫。 | 就是使用者第五十三次說的順序：程式在 AI 看到之前先檢查、把選項給它，在主 session 一次處理完。我們多一層：選完由程式核對，選的跟挑的領域不一樣時照選的。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
 | <a id="R86"></a>R86 | [Degradation of Multi-Task Prompting Across Six NLP Tasks and LLM Families](https://www.mdpi.com/2079-9292/14/21/4349)<br>Federico Di Maio、Manuel Gozzi，2025，論文；查於 2026-12-22<br>另見：<https://doi.org/10.3390/electronics14214349><br>授權：CC BY 4.0<br>原文：[原文/R86_electronics-14-04349.pdf](%E5%8E%9F%E6%96%87/R86_electronics-14-04349.pdf) | 一個提示裡從一件事一件一件加到六件（整理成 JSON、翻譯、情感、情緒、主題、找名稱），看會掉多少。六個小模型不一樣，沒有通用的規則。Gemma 3 4B：兩件時，兩種順序都沒事；再往上加，要看懂意思的兩件（情緒、主題）會垮——照一種順序是加到第六件（情緒 31.1% → 1.5%、主題 38.4% → 3.2%），順序倒過來時情緒一加進去（第三件）就垮。作者說撐不撐得住跟模型的設計比較有關，不只是大小。<br>要注意：讀了摘要與 Gemma 3 4B 的兩節（數字對過原文與圖 9）；倒過來那一組，內文的數字跟圖 19 對不上（內文寫情緒 24.2% → 2.7%，圖上第三件時就是 0.2%），所以只寫趨勢。量的是 Gemma 3，不是我們用的 Gemma 4，也不是分派。 | 我們一次回覆只從一件判斷加到兩件，這篇的結果是還好的那一段；但 e4b 是別的模型，還是自己量（〈再確認〉的小實驗）。提醒的是不要一直往同一次回覆裡加。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
 
-### 13. 背景替人等、提醒、主動回報（15 份）
+### 13. 背景替人等、提醒、主動回報（19 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -398,6 +398,10 @@
 | <a id="R181"></a>R181 | [How to Set Up Milestone Templates and Monitors（與 Milestone on a Milestone Template）](https://docs.oracle.com/en/cloud/saas/transportation/26a/otmol/configuration/milestone_setup.htm)<br>Oracle，2026，官方文件；查於 2026-12-27<br>另見：<https://docs.oracle.com/en/cloud/saas/transportation/26a/otmol/monitor_profile/planned_milestone.htm> | 範本是「預期會發生的事件」的清單；監控是範本的一份複製，掛在一個業務物件（例：一張貨單）上看著它；照指派的條件自動掛（也可以手動）；「最後一個里程碑」的事件發生就算完成。例外：必要的里程碑沒來（Mandatory Missing）、次數超過上限、照時間判早到晚到（容許的範圍，例：早一小時、晚兩小時）。<br>要注意：研究助手讀了兩頁原文；例外的種類散在幾頁，沒有一份完整的清單。 | 跟我們的追蹤是同一種設計：流程卡＝範本（人寫，照調度系統的文件），追一包＝複製一份掛在那一包上、照卡一步一步對事件，走完就結束；「做太久」＝照時間的例外。業界把這種「跟著一件工作」的監看跟「看條件」的監控分開做。 |
 | <a id="R182"></a>R182 | [ANSI/ISA-18.2-2016 Management of Alarm Systems for the Process Industries（預覽）](https://www.isa.org/documents/d/isa-public/isa-18-2-preview)<br>ISA（國際自動化學會），2016，標準（預覽）；查於 2026-12-27 | 預覽的幾頁：範圍 1.2.7，警報以外的類比、離散與事件資料的顯示與處理不在範圍內；用語 3.1.3 active＝警報的條件成立的狀態；3.1.5 adjustable alarm／operator-set alarm＝門檻可以由值班的人手動改的警報；3.1.6 advanced alarming 的例子是 state-based alarming（照狀態調整）。<br>要注意：我用 pdftotext 讀的預覽（只有範圍與前幾個用語；alarm、alert 本身的定義不在預覽裡，不引用）；標準要付費，只留網址。 | 工業控制把「看條件」（警報）跟「事件紀錄」分開：定期檢查屬於前者；使用者自己設門檻的那一種，標準裡叫 operator-set alarm。警報太多時怎麼管（合理化、抑制）是這份標準的主要內容，之後定期檢查的通知變多時可以參考。 |
 | <a id="R183"></a>R183 | [Fleet Management Supervisor Software](https://seegrid.com/fleet-central/supervisor/)<br>Seegrid，—，廠商網頁；查於 2026-12-27 | 「Instant Notifications」：「Automatic text and email alerts can inform when an AMR has a low battery, completes a delivery, and more」，通知可以自訂；另外有車隊總覽與到達時間的畫面。<br>要注意：廠商說法；沒寫能設哪些、門檻能不能調。 | AMR 的車隊軟體也是兩種都有：看條件（低電量）＝我們的定期檢查；一趟做完＝我們的追蹤（到了說一聲）。畫面看得到之外，另外通知人。 |
+| <a id="R187"></a>R187 | [Understanding automations](https://www.home-assistant.io/docs/automation/basics/)<br>Home Assistant，2026，官方文件；查於 2026-12-27 | 自動化至少有觸發與動作，可以再加條件：觸發成立就開始、條件成立才做動作；例：「When Paulus enters home and it is after sunset, turn on the lights in the living room」；條件不一定要有。<br>要注意：研究助手讀的原文。家用的自動化，動作不用人核准。 | 第九十九次：使用者說定期檢查與追蹤是「之後打算讓他操作的前置條件滿足的觸發」——追蹤的時機、定期檢查的條件就是觸發與條件，之後接上的操作就是動作；業界的自動化也是這三段。 |
+| <a id="R188"></a>R188 | [Human-in-the-loop workflows](https://docs.newrelic.com/docs/workflow-automation/workflow-examples/advanced/human-in-the-loop/)<br>New Relic，2026，官方文件；查於 2026-12-27 | 產生一個網址、送到 Teams、Slack 或 email，流程在等待那一步停下來；人點網址選 approve 或 deny，各走一條路；等待時間到了沒人按就走逾時的那一條（等待最多一天）。<br>要注意：研究助手讀的原文；這一頁沒寫核准要放在哪一步之前（搜尋到的行銷文章那樣寫，不引用）。 | 之後條件到了要自動操作調度系統時，「先停下來給人按」跟我們的確認關卡一樣；還要想好沒人按時怎麼辦（逾時那一條）。 |
+| <a id="R189"></a>R189 | [Human-in-the-loop workflows](https://www.elastic.co/docs/explore-analyze/workflows/authoring-techniques/human-in-the-loop)<br>Elastic，2026，官方文件；查於 2026-12-27 | 什麼時候要人：會有影響的修復、分不清楚的分類、升級的關卡、自動化的核准——「A new workflow in test mode can pause and ask for approval on each action for the first few runs, then switch to full automation once trusted」；外部的核准連結不要用在破壞性、難以復原的流程。<br>要注意：研究助手讀的原文。 | 之後讓 AI 或程式操作調度系統的順序：先只通知（現在）→ 每一次都問人 → 量過信得過的那幾種才自動，跟使用者「先簡單再複雜、每一步量穩了才做下一步」一樣。 |
+| <a id="R190"></a>R190 | [Boosting material handling productivity with centralized AMR integrations](https://ottomotors.com/blog/boosting-amr-productivity-with-centralized-integrations/)<br>OTTO by Rockwell Automation，2024，廠商部落格；查於 2026-12-27 | 集中整合的系統只要寫一個派車的觸發，可以從平板、電腦、按鈕或排程；車隊軟體要接 WMS、MES、ERP 來觸發工作；例：輸送帶每 30 秒出一個棧板，AMR 的工作就每 30 秒自動觸發一次。<br>要注意：廠商說法；這一篇的 PLC 那一段講的是交接貨的安全，沒寫 PLC 或感測器觸發派車（搜尋摘要那樣寫，不引用）。 | AMR 的現場本來就是「條件或訊號到了 → 派工」；使用者要的「前置條件滿足的觸發，讓調度系統更自動化」是同一個方向，我們的觸發來源是定期檢查與追蹤。 |
 
 ### 14. 直接操作：沒有模型也能用、指令多了怎麼找（4 份）
 

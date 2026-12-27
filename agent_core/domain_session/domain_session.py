@@ -191,18 +191,13 @@ class DomainSession(ReportChecks):
 
     # ---------------------------------------------------------------- 進入點
     def start(self, question, goal, items, previous=None, attempt=1, earlier=None, background=None, constraints=None, dropped=None, added=None,
-              denied=None, known=None, allowed=None, given=None, own=None, looked="", sides=None, home=None):
+              denied=None, own=None, looked="", sides=None, home=None):
         """items：要回答的項目——每一項是使用者的原話（orchestrator 核對過；框架討論紀錄第 27 輪）。previous：同一個問題之前交辦的經過
         （[{"n", "job", "status_text", "note", "steps"}]，orchestrator 從這一回合的紀錄取）。earlier：這一則之前的對話（[{"user", "reply"}]，
         orchestrator._earlier_turns）→【前文】（_context；框架討論紀錄第 28 輪）。background、constraints：使用者說明的背景與要求的限制
         （也是原話，第 32 輪的 U1）；dropped：交辦寫了、不是使用者原話而被 orchestrator 拿掉的項目、背景與限制；added：orchestrator 整句放進
         項目的問句（第 33 輪的 V1、第 34 輪的 W1b）——這幾樣只記在 job：第一則訊息與提煉的錨點不放，領域 session 照原始問題理解（第 36 輪的 L1）。
         denied：使用者這一句話（同一回合）之前的交辦裡拒絕過的技能（orchestrator._turn_denied；第 54 輪）→ job 的 denied_before。
-        known：系統推來的事件附上的已知（pushed.py；系統自己的紀錄、程式找好的行，也寫在問題裡）→ 要建議的項目不收查不到（answers.answer_problems）。
-        allowed：回答的核對裡本來就有的字（_allowed）；None＝問題整則算。系統推來的事件只給推來的那一行、要查的、已知與手冊的建議——問題裡附上的紀錄
-        不算，寫到要在引用的行裡（框架討論紀錄第 2 節〈第 28 步：第 3 步量完之後（定案）〉的 1）。
-        given：程式給的、附 檔名:行號 的行（系統推來的事件的已知與附上的紀錄；只收「檔名:行號　內容」的）→ 沒有用工具讀過也可以當出處，
-        核對照樣看那一行（_cited；〈第 28 步：第 4 步量完之後（定案）〉）。
         own：這一句裡主 session 自己做的那一半（{files: 要寫、現在還沒有的檔案, both: 領域的事與自己做都挑了}；〈先查再問〉）→ 第一則多一段
         寫明不用做（_first）。
         looked：系統先查到這件事裡的名字是什麼（gate._gate_names；〈先查〉）→ 第一則多一段；那幾個名字的全名填參數、寫回答都算有根據（sources、_allowed），
@@ -213,10 +208,10 @@ class DomainSession(ReportChecks):
         jid = self.store.new_id()
         self.store.prune(DOMAIN_JOBS_KEEP)
         job = {"id": jid, "kind": "domain", "status": "running", "created": _now(), "updated": _now(), "cwd": self.agent.current_cwd,
-               "question": question, "allowed": allowed, "goal": (goal or question).strip(), "items": list(items or []),
+               "question": question, "goal": (goal or question).strip(), "items": list(items or []),
                "background": list(background or []), "constraints": list(constraints or []), "dropped": list(dropped or []),
-               "added": list(added or []), "attempt": attempt, "denied_before": list(denied or []), "known": list(known or []),
-               "given": [f"{h}　{b}" for h, b in answers.given_lines(given)], "own": own or {}, "looked": looked or "", "sides": sides,
+               "added": list(added or []), "attempt": attempt, "denied_before": list(denied or []),
+               "own": own or {}, "looked": looked or "", "sides": sides,
                "previous": list(previous or []), "earlier": list(earlier or []), "context": None, "domains": [], "picks": [], "unreachable": {}, "messages": [], "steps": [], "turns": 0, "form": None, "forms": 0,
                "blocked": [], "sources": "", "need_user": None, "asked": [], "nudged": False, "answers": [], "problems": {}, "result": None, "book": None}
         job["system"] = self._system()
@@ -463,7 +458,7 @@ class DomainSession(ReportChecks):
                 return self._end(job, "stopped", f"技能用了 {DOMAIN_STEPS_MAX} 次（上限）", "照做到的收尾")
             if job["turns"] >= DOMAIN_TURNS_MAX:
                 return self._end(job, "stopped", f"回了 {DOMAIN_TURNS_MAX} 輪還沒有回報（上限）", "照做到的收尾")
-            parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), must=self._must(job)), parse_reply)
+            parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"])), parse_reply)
             if parsed is None:
                 return self._end(job, "failed", "領域 session 的模型沒有回覆（或回覆不是 JSON）")
             job["turns"] += 1
@@ -507,7 +502,7 @@ class DomainSession(ReportChecks):
         report；回報照 _problems 核對、帶著核對的結果收尾（狀態照舊是 stopped；不再交回修、不問程式寫的問句、不對照限制：沒有步數了）。
         回覆不是 JSON、state 不是 report 或沒有 answers 回 None（照做到的收尾）。"""
         self._tell(job, _s("cap_report", why=why), f"{why}：請它照做到的回報一次")
-        parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), states=("report",), must=self._must(job)),
+        parsed, raw = self._ask(job, domain_session_schema(self._selectable(job), len(job["items"]), states=("report",)),
                                 parse_reply)
         if parsed is None:
             return None
@@ -1042,10 +1037,10 @@ class DomainSession(ReportChecks):
 
     def _fit(self, job):
         """送給模型的對話：system prompt＋存著的對話，最後一則接上領域 session 的動態區（build_domain_tail：工作目錄、目標容器、ROS 2 Workspace、
-        選的領域在背景追的…；主 session 的先前的東西的目錄不接，〈role〉拆乾淨；系統推來的事件（附了已知）不接在追的：那條路看的是推來的那一行）。
+        選的領域在背景追的…；主 session 的先前的東西的目錄不接，〈role〉拆乾淨）。
         超過硬水位時，舊的結果換成存檔編號（最新 _KEEP_RESULTS 份不動；存著的對話不改）。"""
         msgs = [{"role": "system", "content": job["system"]}] + [dict(m) for m in job["messages"]]
-        msgs[-1]["content"] += "\n\n" + self.agent.build_domain_tail(() if job.get("known") else job["domains"])
+        msgs[-1]["content"] += "\n\n" + self.agent.build_domain_tail(job["domains"])
         results = [i for i, m in enumerate(msgs) if m["role"] == "user" and m["content"].startswith("[tool result]")]
         size = sum(self.agent.count_tokens(m["content"]) for m in msgs)
         for k, i in enumerate(results[:-_KEEP_RESULTS] if len(results) > _KEEP_RESULTS else []):

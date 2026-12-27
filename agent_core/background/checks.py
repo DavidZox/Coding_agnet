@@ -1,5 +1,5 @@
-"""定期檢查（框架討論紀錄第八十七、八十九次；推來的事件第 3 段之 ③b）：每一項＝看什麼（讀法檔的一個查法）＋多久一次＋什麼時候說。
-跟追蹤、推來的事件監看在同一圈（agent_core/background/track.py 的 Service），不另做排程；全部是程式，不叫 AI。
+"""定期檢查（框架討論紀錄第八十七、八十九次）：每一項＝看什麼（讀法檔的一個查法）＋多久一次＋什麼時候說。
+跟追蹤在同一圈（agent_core/background/track.py 的 Service），不另做排程；全部是程式，不叫 AI。
 
 - 有哪幾項：讀法檔的 checks 一節（內建的，人改；例：「要人處理」＝讀 interruptions、5 秒一次、有新的與解除的才說、等級 info 的不說）。
 - 讀：跟 api_query 同一套（Ctx.fetch → view_rows、key_text、render_field；ready 不成立＝清單還算不出來）；重播與測試把 fetch 換成照錄到的回答給。
@@ -7,15 +7,14 @@
   東西照 name() 寫名字；解除的寫列了多久）。第一次讀只記下來（之前就在清單上的不算新的）；讀不到（連不上、清單還算不出來）記在那一項的 problem，
   不當成「都解除了」。
 - 說不說：開關（on）開著才在對話裡出；關著照樣讀、照樣比、那一頁看得到；打開時不補發，只說一次「關著的時候（幾點～幾點）新的 N 件、解除 M 件」。
-  第一圈接著存檔看上一次停下來時開著嗎（關著停的、這一次開著開始，照「打開了」說；跟推來的事件的開關一樣）。
-- 給推來的事件（待辦 #185）：listed()——現在清單上說到的東西（checks 一節的 objects：知識拓樸的節 → 欄位）、是哪一項的清單、最後一次讀到的時間；
-  監看拿來判一件說到的東西是不是都不在清單上了。
+  第一圈接著存檔看上一次停下來時開著嗎（關著停的、這一次開著開始，照「打開了」說）。
+- 名字：清單說到的東西（checks 一節的 objects：知識拓樸的節 → 欄位），check_add 一節那一種東西寫了名字的欄位（例：工作包寫 task）就照它的查法現在的名單寫名字
+  （還沒學過的讀一次名單學起來，名字不會變；名單上沒有的寫原樣）。
 - 存：<存檔>/state.json（每一項上一次的清單、最後一次的結果、對話裡的那幾則、開關關著的那一段）；重新啟動接著比，已經在清單上的不再當成新的說。
 - 你加的（③b 後半，框架討論紀錄第九十一、九十二次；網頁「新增一項」與 /check add 用點的，按鈕都是程式從讀法檔的 check_add 一節與系統現在的名單列的，不叫 AI）：
   某個東西的現況（一個或全部的車、工作包、站；看現況或一欄；變了才說，或低於多少才說——新加的一項第一次看條件已經成立也說）、
   太久沒動（還沒做完的工作包，讀法檔寫的那幾欄都沒變超過幾分鐘才說，同一步只說一次；從第一次看起算；內建那一項的清單上有它（系統自己判了，例：調度系統的「要人處理」）就不另外說）。
   一項一個開關（關著不看）；存在 <存檔>/added.json（重新開還在），改了從第一次看重新開始。
-- 系統推來時馬上看一次（wake）：推來的一件開了或多了東西，勾了這一格、說到同一個東西的你加的那幾項馬上看一次，看到的寫進推來的那一件（監看叫），對話裡不另外說。
 秒數在讀法檔（every_sec），留幾則在 config.py 的 CHECK_LINES_MAX、你加的最短幾秒與按鈕是 CHECK_ADD_*，開關是 AGENT_CHECK_AUTO（網頁左側「背景」）。"""
 import json
 import os
@@ -27,6 +26,7 @@ from ..common.config import CHECK_ADD_EVERY, CHECK_ADD_EVERY_MIN, CHECK_ADD_STIL
 
 KINDS = {"now": "某個東西的現況", "still": "太久沒動"}      # 你加的兩種（第三種「自己寫一句」要 AI 看，第 ④ 段才做）
 NOW_ALL = "現況"                                             # 「看哪一樣」的第一個：查法的 state 欄位
+NAMES_MAX = 500                                              # 學過的名字一種東西最多記幾個（_learn）
 
 
 def _hms(t):
@@ -146,12 +146,12 @@ def kinds_from(spec):
 
 def _spec(raw):
     """你加的一項（網頁、/check add 送來的，或 added.json 讀的）→ 固定的欄位：kind（KINDS）、thing（東西）、which（哪一個的 key；空的＝全部）、
-    field（看哪一欄；空的＝現況）、below（低於多少才說；None＝變了才說）、every（幾秒看一次）、minutes（太久沒動：幾分鐘）、wake（系統推來時馬上看一次）、
+    field（看哪一欄；空的＝現況）、below（低於多少才說；None＝變了才說）、every（幾秒看一次）、minutes（太久沒動：幾分鐘）、
     on（開關）、name、say（程式取的名字與那一句）、at（加的時間）。型別不對的留原樣給 Checks.check 說。"""
     raw = raw if isinstance(raw, dict) else {}
     return {"kind": str(raw.get("kind") or ""), "thing": str(raw.get("thing") or ""), "which": str(raw.get("which") or ""),
             "field": str(raw.get("field") or ""), "below": raw.get("below"), "every": raw.get("every"), "minutes": raw.get("minutes"),
-            "wake": bool(raw.get("wake")), "on": raw.get("on", True) is not False, "name": str(raw.get("name") or ""),
+            "on": raw.get("on", True) is not False, "name": str(raw.get("name") or ""),
             "say": str(raw.get("say") or ""), "at": raw.get("at")}
 
 
@@ -163,13 +163,13 @@ def _diff(old, new):
 
 class Checks:
     """一個領域的定期檢查。svc：讀法檔（_api_common.Service）；base：它的網址；store：存檔的資料夾（<根>/<領域>，名字就是網頁上寫的領域）；fetch(view) → (data, error)（沒給用 api_query 的
-    Ctx.fetch，每一次讀一份新的）；on()：開關（第一圈才開始問：網頁的背景建好之後由 track.Service 接上）；clock：現在的時間（重播換成假的）；
-    name(節, 值)：東西怎麼寫（同一個領域有推來的事件監看時由 track.Service 接上它的名字：工作包寫「名字」）。problem：程式出錯的原因（Service 寫）。
-    items：內建的（讀法檔的 checks 一節）加上你加的（mine 是存的那一份，added.json）；kinds：讀法檔的 check_add 一節（kinds_from）。"""
+    Ctx.fetch，每一次讀一份新的）；on()：開關（第一圈才開始問：網頁的背景建好之後由 track.Service 接上）；clock：現在的時間（重播換成假的）。
+    problem：程式出錯的原因（Service 寫）。items：內建的（讀法檔的 checks 一節）加上你加的（mine 是存的那一份，added.json）；kinds：讀法檔的 check_add 一節（kinds_from）；
+    names：學過的名字（{節: {值: 名字}}，_learn）。"""
 
-    def __init__(self, svc, base, store, fetch=None, on=lambda: False, clock=time.time, name=lambda node, value: value):
-        self.svc, self.base, self.store, self.fetch, self.on, self.clock, self.name = svc, base, store, fetch, on, clock, name
-        self.domain, self.problem = os.path.basename(store.rstrip("/")), ""
+    def __init__(self, svc, base, store, fetch=None, on=lambda: False, clock=time.time):
+        self.svc, self.base, self.store, self.fetch, self.on, self.clock = svc, base, store, fetch, on, clock
+        self.domain, self.problem, self.names = os.path.basename(store.rstrip("/")), "", {}
         self.builtin, self.problems = items_from(svc.spec)
         self.kinds, bad = kinds_from(svc.spec)
         self.problems += bad
@@ -229,7 +229,7 @@ class Checks:
         return ctx
 
     def _say(self, it, view, row, ctx, lk, at, ago=True):
-        """一件寫成一行：查法的 state 欄位（沒寫是不算「多久前」的全部）加上「多久前」的欄位；東西（objects 的欄位）照 name() 寫。"""
+        """一件寫成一行：查法的 state 欄位（沒寫是不算「多久前」的全部）加上「多久前」的欄位；東西（objects 的欄位）照 name() 寫（學過的名字）。"""
         fields = view.get("fields") or []
         paths = view.get("state") or [f["path"] for f in fields if not f.get("ago")]
         use = [next((f for f in fields if f["path"] == p), {"path": p}) for p in paths] + ([f for f in fields if f.get("ago")] if ago else [])
@@ -265,10 +265,10 @@ class Checks:
         rows, ctx, lk, at, err = self._read(view, now)
         if err:
             return None, err
+        rows = [r for r in rows if not any(_hit(r, c) for c in it["skip"])]
+        self._learn(it, rows)
         out = {}
         for r in rows:
-            if any(_hit(r, c) for c in it["skip"]):
-                continue
             out[aq.key_text(view, r, ctx)] = {
                 "line": self._say(it, view, r, ctx, lk, at), "plain": self._say(it, view, r, ctx, lk, at, ago=False),
                 "objs": [[node, aq.as_text(aq.get_path(r, path))] for node, path in it["objects"].items() if not aq.is_empty(aq.get_path(r, path))]}
@@ -308,13 +308,13 @@ class Checks:
 
     # ---- 你加的（③b 後半） ----
     def _who(self, thing, k, view, r, ctx):
-        """一個東西的名字（不帶種類）：讀法檔寫了名字的欄位用它（加「」）；key 有名稱表的照名稱表；其他照 name()（同一個領域的監看學到的名字）。"""
+        """一個東西的名字（不帶種類）：讀法檔寫了名字的欄位用它（加「」）；key 有名稱表的照名稱表；其他寫 key 原樣。"""
         name = aq.get_path(r, k["name"]) if k["name"] else None
         if not aq.is_empty(name):
             return f"「{aq.as_text(name)}」"
         if view["key"].get("name"):
             return aq.key_text(view, r, ctx)
-        return self.name(thing, aq.as_text(aq.get_path(r, view["key"]["path"])))
+        return aq.as_text(aq.get_path(r, view["key"]["path"]))
 
     def roster(self, thing, kind="now"):
         """系統現在的名單（「哪一個」的按鈕）→ ({key: 名字}, 讀不到的原因)：那一種東西的查法現在的每一筆；太久沒動只列還沒做完的。"""
@@ -341,16 +341,15 @@ class Checks:
         k, target = self.kinds[sp["thing"]], self._target(sp, roster)
         view = self.svc.spec["views"][k["view"]]
         lead = " " if target[:1].isascii() and target[:1].isalnum() else ""
-        wake = "；系統推來時馬上看一次（結果併進推來的那一件）" if sp["wake"] else ""
         if sp["kind"] == "still":
             lists = "、".join(f"「{it['label']}」" for it in self.builtin)
             near = "或它的" + "、".join(_label(view, p).split("（")[0] for p in k["with"].values()) if k["with"] else ""
             return (f"{target if sp['which'] else sp['thing']}停超過 {sp['minutes']:g} 分鐘",
                     f"每 {_every(sp['every'])}看{lead}{target}，{'、'.join(_label(view, p).split('（')[0] for p in k['still'])}都沒變超過 {sp['minutes']:g} 分鐘才說；同一步只說一次"
-                    + (f"；{lists}的清單上有它{near}（系統自己判了）就不另外說" if lists else "") + wake)
+                    + (f"；{lists}的清單上有它{near}（系統自己判了）就不另外說" if lists else ""))
         what = _label(view, sp["field"]) if sp["field"] else NOW_ALL
         when = f"低於 {sp['below']:g}" if sp["below"] is not None else ""
-        return (f"{_after(target)}的{what}{when}", f"每 {_every(sp['every'])}看{lead}{_after(target)}的{what}，{when + ' 才說' if when else '變了才說'}{wake}")
+        return (f"{_after(target)}的{what}{when}", f"每 {_every(sp['every'])}看{lead}{_after(target)}的{what}，{when + ' 才說' if when else '變了才說'}")
 
     def check(self, raw, replace=""):
         """你加的一項 → (存的那一份, 程式寫的那一句, [哪裡不對])：照 check_add 一節與系統現在的名單核對（選了特定一個時要在名單上，讀不到名單不存）；
@@ -496,9 +495,9 @@ class Checks:
             out[aq.as_text(key)] = v
         return out, ""
 
-    def _look_mine(self, it, st, now, on, quiet=False):
+    def _look_mine(self, it, st, now, on):
         """你加的一項看一次：變了才說（第一次只記下來）、低於多少（變成低於、不低於了才說；第一次看已經低於也說）、太久沒動（超過幾分鐘、同一步說一次；
-        內建那一項的清單上有它或相關的東西（with，例：負責的車離線）就先不說）；quiet（系統推來時看的）：照樣記，不在對話裡說。"""
+        內建那一項的清單上有它或相關的東西（with，例：負責的車離線）就先不說）。"""
         sp = it["mine"]
         cur, err = self._things(sp, now)
         if err:
@@ -509,7 +508,7 @@ class Checks:
         text, said, view = [], [], self.svc.spec["views"][it["view"]]
         out = f"{view.get('label') or it['view']}裡沒有了"
         if sp["kind"] == "still":
-            listed = self.listed()[0]
+            listed = self.listed()
             for key, v in cur.items():
                 o = old.get(key)
                 v["since"], v["said"] = (o["since"], o["said"]) if o and o.get("sig") == v["sig"] else (now, False)
@@ -550,52 +549,53 @@ class Checks:
             summary = (f"{'｜'.join(f'{n} {t}' for n, t in one['parts'].items())}，{summary}" if one else f"名單上沒有這個{sp['thing']}（{sp['which']}）")
         st["keys"] = cur
         st["last"] = f"{_hms(now)} {summary}"
-        if text and not quiet:
+        if text:
             self._line(it["name"], "\n".join([f"「{it['label']}」{_hms(now)}："] + text), now, on, said)
             if not on:
                 self.state["off"]["new"] += len(said)
 
     def _now_line(self, sp, v, at):
-        """卡片上「現在」與推來的那一件看到的一行：太久沒動加上多久沒變；低於多少的標出來。"""
+        """卡片上「現在」的一行：太久沒動加上多久沒變；低於多少的標出來。"""
         if sp["kind"] == "still":
             return f"{v['line']}｜{_span(max(0.0, at - v['since']))}沒變（{_hms(v['since'])} 起）"
         if sp["below"] is not None:
             return v["line"] + (f"（低於 {sp['below']:g}）" if v.get("low") else f"（沒有低於 {sp['below']:g}）")
         return v["line"]
 
-    def wake(self, things):
-        """推來的一件開了或多了東西（推來的事件監看叫；things：[[節, 值]]）→ [寫進那一件的字]：開著、勾了「系統推來時」、說到同一個東西的你加的那幾項
-        馬上看一次；看到的變化照樣記，不在對話裡另外說（結果在推來的那一件）。"""
-        out, now = [], self.clock()
-        for it in self.items:
-            sp = it.get("mine")
-            keys = [v for n, v in things if sp and n == sp["thing"] and (not sp["which"] or v == sp["which"])]
-            if not keys or not sp["on"] or not sp["wake"]:
-                continue
-            st = self._st(it)
-            self._look_mine(it, st, now, False, quiet=True)
-            if st["problem"]:
-                out.append(f"定期檢查「{it['label']}」{_hms(now)} 看了：{st['problem'][9:]}")
-                continue
-            seen = [self._now_line(sp, st["keys"][key], now) for key in keys if key in st["keys"]]
-            out.append(f"定期檢查「{it['label']}」{_hms(now)} 看了：" + ("；".join(seen) or f"名單上沒有{'、'.join(keys)}"))
-        if out:
-            self._save()
-        return out
-
     # ---- 給別的部分讀 ----
     def listed(self):
-        """推來的事件用（#185）：(現在清單上說到的東西 {(節, 值): 那一項的名字}, 最後一次讀到的時間——都還沒讀到過是 0)。"""
-        objs, read = {}, 0
+        """內建那幾項現在清單上說到的東西 {(節, 值): 那一項的名字}（太久沒動用：系統自己判了的不另外說；還沒讀過的不算）。"""
+        objs = {}
         for it in self.builtin:
             st = self.state["items"].get(it["name"]) or {}
             if st.get("first", True):
                 continue
-            read = max(read, st["read"])
             for v in st["keys"].values():
                 for o in v["objs"]:
                     objs.setdefault(tuple(o), it["label"])
-        return objs, read
+        return objs
+
+    def name(self, node, value):
+        """東西怎麼寫：學過名字的寫「名字」（_learn），其他寫原樣。"""
+        return self.names.get(node, {}).get(value) or value
+
+    def _learn(self, it, rows):
+        """一次讀到的清單說到的東西，check_add 一節那一種東西寫了名字的欄位（例：工作包寫 task）而還沒學過的：讀一次那一種東西的名單學起來
+        （名字不會變；名單上沒有的記成空的、寫原樣，不再讀；讀不到名單下一次再試；一種東西最多記 NAMES_MAX 個，舊的先丟）。"""
+        for node, path in it["objects"].items():
+            k = self.kinds.get(node)
+            if not k or not k["name"]:
+                continue
+            seen = self.names.setdefault(node, {})
+            want = {aq.as_text(aq.get_path(r, path)) for r in rows if not aq.is_empty(aq.get_path(r, path))} - set(seen)
+            if not want:
+                continue
+            roster, err = self.roster(node)
+            if err:
+                continue
+            seen.update({v: roster.get(v, "") for v in want})
+            for old in list(seen)[:max(0, len(seen) - NAMES_MAX)]:
+                del seen[old]
 
     def view(self):
         """網頁讀的：{on, items（每一項：名字、看什麼、多久一次、什麼時候說、不算的、最後一次、讀不到的原因、現在清單上的每一件；你加的多帶 mine＝存的那一份）,

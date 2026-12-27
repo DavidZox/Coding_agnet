@@ -9,32 +9,22 @@
 從程式列的挑（agent_core/background/hear.py，用網頁選的模型）；給人看一次，人按了（remind 帶著那一筆的編號）才等，原話照抄、到了附上。每一句存一筆
 （logs/remind_jobs/<編號>/：選了什麼、為什麼）。
 哪個系統、照哪一張卡追只在資料：每個領域的資料夾裡的讀法檔（*.service.json）有 track 一節的那幾份，一份一組（walker.setup）。
-推來的事件監看（agent_core/background/watch.py；框架討論紀錄第八十八次）：同一個領域的資料夾有推來的事件表（PUSHED.xlsx）的，那一組多一個 watch，
-在同一圈裡接著追蹤跑（自己一條連線、一直讀；讀不到記在它自己的 problem）。自動推播的開關在這裡（auto：網頁左側「背景」，改了馬上生效）；
-網頁每幾秒讀的監看狀態是 pushed_state。
-定期檢查（agent_core/background/checks.py；框架討論紀錄第八十九次）：讀法檔有 checks 一節的，一份一個（checks_from），同一圈裡排在追蹤之後、推來的事件之前
-（同一個領域的監看拿它的清單判車恢復了沒，待辦 #185；它寫東西用監看的名字；監看的一件說到新的東西時叫它的 wake，你加的勾了「系統推來時」的馬上看一次）。
+定期檢查（agent_core/background/checks.py；框架討論紀錄第八十九次）：讀法檔有 checks 一節的，一份一個（checks_from），同一圈裡排在追蹤之後。
 開關在這裡（check_auto：網頁左側「背景」的「定期檢查」）；網頁讀的是 check_state，「現在看」是 check_now（按鈕與「/check now」），你加的新增、改、移除、開關是 check_change。
-推來的一件交給 AI 寫（agent_core/background/pushed_ai.py；第 4 段之 ④a）：監看每一圈排出來的那幾次（Watch.jobs）放進這裡的另一條線（不在鎖裡做：程式先查要讀資料庫與網頁、
-叫模型要幾十秒，不擋監看與網頁），做好了在鎖裡記回那一件（Watch.ai_done）。程式先查跟人打「/status_check」「/handbook_check」同一支（_looker）；
-問 AI 用網頁選的模型（agent.model），先問叫不叫得到（stopping.model_down），叫不到只出程式查的。「請 AI 看這一件」是 want_ai（按鈕：action 的 ai）。"""
+推來的事件（監看、交給 AI 寫）2026-12-27 收起來（使用者第九十八次：停止發展；doc/收起來的部分.md 第 4 節）。"""
 import hashlib
 import json
 import os
-import queue
 import re
 import threading
 import time
 import urllib.request
 from datetime import datetime
 
-import ollama
-
-from agent_core.background import checks, hear, pushed_ai, tracking, watch
+from agent_core.background import checks, hear, tracking
 from agent_core.retrieval import walker
-from agent_core.common import stopping
-from agent_core.common.config import (BACKGROUND_NOTICES, CHECK_AUTO, CHECK_DIRNAME, PUSHED_AI_DIRNAME, PUSHED_AUTO, PUSHED_DIRNAME, PUSHED_NAME,
-                                      REMIND_JOBS_DIRNAME, TRACK_CHOICES_MAX, TRACK_SHOW_DONE_SEC, TRACK_TICK_SEC)
+from agent_core.common.config import (BACKGROUND_NOTICES, CHECK_AUTO, CHECK_DIRNAME, REMIND_JOBS_DIRNAME, TRACK_CHOICES_MAX, TRACK_SHOW_DONE_SEC,
+                                      TRACK_TICK_SEC)
 from agent_core.common.settings import logs_path
 from agent_core.records.jobstore import JobStore
 from skills_system.scripts import _api_common as api_common
@@ -56,11 +46,10 @@ def web_get(url):
 
 
 class Group:
-    """一組追蹤（一份讀法檔）：board、要說「往前幾小時」的範圍（events_db 的 window_h，小時）、對象叫什麼（流程卡的「對象」）、
-    推來的事件監看（watch.Watch；那個領域沒有推來的事件表是 None）、讀法檔的服務名稱（推來的一件程式先查時給技能的第一個參數）。"""
+    """一組追蹤（一份讀法檔）：board、要說「往前幾小時」的範圍（events_db 的 window_h，小時）、對象叫什麼（流程卡的「對象」）。"""
 
-    def __init__(self, board, hours, thing, watcher=None, service=""):
-        self.board, self.hours, self.thing, self.watch, self.service = board, hours, thing, watcher, service
+    def __init__(self, board, hours, thing):
+        self.board, self.hours, self.thing = board, hours, thing
         self.resumed = False
 
 
@@ -68,25 +57,14 @@ class Service:
     """網頁的追蹤：groups 一份讀法檔一組（測試換成假的）；lock 管背景的 tick、開始、停止與讀狀態（不是對話的鎖）；problem 是上一次讀不到的原因，
     broken 是讀法檔寫錯的地方（一直留著）；jobs 是用說的設提醒每一句存一筆的資料夾（〈st4r2〉；原話照那一筆取）；asking 是在等人回「對嗎？」的那一張
     （最新的一張、挑到了、還沒到、還沒按；第一關把打字回的對／不對接到這裡，〈role〉）；shown 是給人看了、要人按、還沒按也還沒說過的那一張（unpressed）。
-    auto 是自動推播的開關（出廠是 config 的 PUSHED_AUTO；每一組的監看照它判出不出通知）。checks 是定期檢查（checks_from；一個領域一個），
-    check_auto 是它的開關（出廠是 config 的 CHECK_AUTO）；同一個領域的監看接上它的清單（listed），它寫東西用監看的名字（name_of）。
-    推來的一件交給 AI 寫（pushed_ai）：ai＝{chat（照 ollama.chat 的參數）, model()（現在用的模型）, down(模型)（叫不到的原因，叫得到是空的）}，None＝不問 AI
-    （只出程式查的）；looks＝{領域: look(技能, 對象) → 技能的輸出}（程式先查；沒給的領域不查狀態與手冊）；ai_root：每一次存一筆的資料夾。
-    排著的放在 ai_jobs，背景開著時另一條線（ai_thread）一次做一個；測試與評測用 ai_step 自己推。"""
+    checks 是定期檢查（checks_from；一個領域一個），check_auto 是它的開關（出廠是 config 的 CHECK_AUTO）。"""
 
-    def __init__(self, groups, jobs, every=TRACK_TICK_SEC, broken="", auto=PUSHED_AUTO, checks=(), check_auto=CHECK_AUTO, ai=None, looks=None,
-                 ai_root=None):
+    def __init__(self, groups, jobs, every=TRACK_TICK_SEC, broken="", checks=(), check_auto=CHECK_AUTO):
         self.groups, self.every, self.lock, self.problem, self.broken = groups, every, threading.Lock(), "", broken
         self.done, self.thread, self.jobs, self.asking, self.shown = threading.Event(), None, JobStore(jobs), None, None
-        self.auto, self.checks, self.check_auto = bool(auto), list(checks), bool(check_auto)
-        self.ai, self.looks, self.ai_root, self.ai_jobs, self.ai_thread = ai, dict(looks or {}), ai_root or os.path.join(os.path.dirname(jobs.rstrip('/')), PUSHED_AI_DIRNAME), queue.Queue(), None
-        for w in self._watches():
-            w.on = lambda: self.auto
+        self.checks, self.check_auto = list(checks), bool(check_auto)
         for c in self.checks:
             c.on = lambda: self.check_auto
-            for w in self._watches():
-                if w.name == c.domain:
-                    w.listed, w.wake, c.name = c.listed, c.wake, w.name_of
 
     def begin(self):
         """背景開始：先從存檔接著追（伺服器重新啟動），之後每 every 秒讀一次；讀不到下一次再試。"""
@@ -112,73 +90,6 @@ class Service:
                 self._guard(lambda: self._tick(g), g)
             for c in self.checks:
                 self._check(c)
-            for w in self._watches():
-                self._look(w)
-                self._take(w)
-
-    def _take(self, w):
-        """監看排出來的那幾次放進另一條線（在鎖裡叫）；背景開著、那一條線還沒開就開。"""
-        for job in w.jobs:
-            self.ai_jobs.put((w, job))
-        w.jobs.clear()
-        if self.thread is not None and self.ai_thread is None and not self.ai_jobs.empty():
-            self.ai_thread = threading.Thread(target=self._ai_run, daemon=True)
-            self.ai_thread.start()
-
-    def _ai_run(self):
-        while not self.done.is_set():
-            try:
-                w, job = self.ai_jobs.get(timeout=1)
-            except queue.Empty:
-                continue
-            self._ai_one(w, job)
-
-    def ai_step(self):
-        """排著的全部做完（測試、評測一圈一圈推；背景開著時是另一條線在做）。"""
-        while True:
-            try:
-                w, job = self.ai_jobs.get_nowait()
-            except queue.Empty:
-                return
-            self._ai_one(w, job)
-
-    def _ai_one(self, w, job):
-        """排著的一次（pushed_ai.run）：不在鎖裡做；問 AI 的先問叫不叫得到模型（叫不到只出程式查的、照實記）；做好了在鎖裡記回那一件。"""
-        chat, model, down = None, "", ""
-        if job["ai"] and self.ai is not None:
-            chat, model = self.ai["chat"], self.ai["model"]() or ""
-            down = self.ai["down"](model) if model else ""
-        try:
-            batch = pushed_ai.run(job["snap"], job["asks"], self.looks.get(w.name) or _no_look, os.path.dirname(w.folder.rstrip("/")), self.ai_root,
-                                  chat=chat, model=model, down=down, clock=w.clock)
-        except Exception as e:     # noqa: BLE001  程式出錯：那幾題當成還沒問，照實寫，背景不停
-            batch = pushed_ai.broken(job["asks"], f"{type(e).__name__}: {e}", w.clock())
-        with self.lock:
-            w.ai_done(job["incident"], batch)
-
-    def want_ai(self, inc_id):
-        """「請 AI 看這一件」（推來的事件的卡片上的按鈕）→ {ok, queued（排了幾題）} 或 {ok: False, error}。"""
-        with self.lock:
-            for w in self._watches():
-                n = w.want_ai(inc_id)
-                if n is not None:
-                    self._take(w)
-                    return {"ok": True, "queued": n}
-        return {"ok": False, "error": "沒有這一件（換了一天，或併進別的一件了）"}
-
-    def _watches(self):
-        return [g.watch for g in self.groups if getattr(g, "watch", None) is not None]
-
-    @staticmethod
-    def _look(w):
-        """監看讀一次：讀不到（事件資料庫斷了…）記在那一個監看的 problem、斷開，下一圈再試；讀到了清掉。"""
-        try:
-            w.tick()
-            w.problem = ""
-        except Exception as e:     # noqa: BLE001  照實說，背景不停
-            w.problem = f"讀不到事件資料庫：{type(e).__name__}: {e}".strip()
-            if hasattr(w.source, "close"):
-                w.source.close()
 
     @staticmethod
     def _check(c, force=""):
@@ -372,11 +283,6 @@ class Service:
                    for k, g in enumerate(self.groups) for v in g.board.view(TRACK_SHOW_DONE_SEC)]
             return {"trackings": out, "problem": "；".join(x for x in (self.problem, self.broken) if x), "every": self.every}
 
-    def pushed_state(self):
-        """網頁每幾秒讀的推來的事件：{auto（自動推播開著嗎）, watches: [每一個領域的 Watch.view]}。"""
-        with self.lock:
-            return {"auto": self.auto, "watches": [w.view() for w in self._watches()]}
-
     def check_state(self):
         """網頁每幾秒讀的定期檢查：{auto（開關開著嗎）, checks: [每一個領域的 Checks.view，多帶 problem（程式出錯）]}。"""
         with self.lock:
@@ -426,34 +332,16 @@ def _version(flow):
     return hashlib.sha1(json.dumps(flow, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
 
 
-def groups_from(base, root, pushed=None):
-    """技能書底下每一份有 track 一節的讀法檔 → [Group]、[寫錯的地方]（讀事件照 events_db、讀網頁照 url）。pushed：推來的事件監看的存檔資料夾——
-    給了的話，資料夾裡有推來的事件表的那幾組多一個監看（存在 pushed/<領域>/，自己一條連線）。"""
+def groups_from(base, root):
+    """技能書底下每一份有 track 一節的讀法檔 → [Group]、[寫錯的地方]（讀事件照 events_db、讀網頁照 url）。"""
     got, problems = [], []
-    for name, path in api_common.service_files(base).items():
+    for path in api_common.service_files(base).values():
         parts, bad = walker.setup(base, path)
         problems += [f"{os.path.basename(path)}：{b}" for b in bad]
         if parts:
             board = tracking.make(parts, root, walker.Source(parts["db"]), web_get(parts["url"]))
-            folder = os.path.dirname(path)
-            watcher = (watch.Watch(folder, os.path.join(pushed, os.path.basename(folder)), walker.Source(parts["db"]), parts)
-                       if pushed and os.path.isfile(os.path.join(folder, PUSHED_NAME)) else None)
-            got.append(Group(board, parts["db"]["window"].total_seconds() / 3600, parts["flow"]["object"], watcher, name))
+            got.append(Group(board, parts["db"]["window"].total_seconds() / 3600, parts["flow"]["object"]))
     return got, problems
-
-
-def _looker(name):
-    """推來的一件程式先查（pushed_ai.gather）：跟人打「/status_check」「/handbook_check」同一支、同一份輸出（自己連資料庫、讀網頁，用完就關）。"""
-    from skills_system.scripts import status_check_cmd      # noqa: PLC0415  它把 scripts/ 加進 sys.path，handbook_check_cmd 才 import 得到 _api_common
-    from skills_system.scripts import handbook_check_cmd     # noqa: PLC0415
-
-    def look(kind, who):
-        return (status_check_cmd if kind == pushed_ai.STATUS else handbook_check_cmd).main([name, who])
-    return look
-
-
-def _no_look(kind, who):
-    return f"[ERROR] 沒有接上 {kind}（這個領域沒有讀法檔的服務名稱），沒有查 {who}"
 
 
 def checks_from(base, root):
@@ -478,15 +366,12 @@ _service = {}                   # it：網頁伺服器的那一份（service）�
 
 
 def service():
-    """網頁伺服器的那一份（第一次用時照 agent 的技能書與 logs/tracking 建；推來的事件監看存在 logs/pushed、定期檢查存在 logs/checks）。"""
+    """網頁伺服器的那一份（第一次用時照 agent 的技能書與 logs/tracking 建；定期檢查存在 logs/checks）。"""
     if "it" not in _service:
         agent = _service["agent"]
-        groups, problems = groups_from(agent.base_path, logs_path(agent.script_dir, "tracking"), logs_path(agent.script_dir, PUSHED_DIRNAME))
+        groups, problems = groups_from(agent.base_path, logs_path(agent.script_dir, "tracking"))
         found, more = checks_from(agent.base_path, logs_path(agent.script_dir, CHECK_DIRNAME))
-        _service["it"] = Service(groups, logs_path(agent.script_dir, REMIND_JOBS_DIRNAME), broken="；".join(problems + more), checks=found,
-                                 ai={"chat": ollama.chat, "model": lambda: _service["agent"].model, "down": stopping.model_down},
-                                 looks={g.watch.name: _looker(g.service) for g in groups if g.watch is not None},
-                                 ai_root=logs_path(agent.script_dir, PUSHED_AI_DIRNAME))
+        _service["it"] = Service(groups, logs_path(agent.script_dir, REMIND_JOBS_DIRNAME), broken="；".join(problems + more), checks=found)
     return _service["it"]
 
 
@@ -584,8 +469,7 @@ _STATUS = {walker.TRACKING: "在追", "done": "走完了", "ended": "結束了",
 
 
 def action(what, body):
-    """網頁的按鈕：start（按鈕帶的編號）、stop（追蹤的編號）、remind 與 unremind（追蹤的編號 id、時機 key；用說的設的再帶那一筆的編號 ask）、
-    ai（推來的一件的編號 id：「請 AI 看這一件」）。"""
+    """網頁的按鈕：start（按鈕帶的編號）、stop（追蹤的編號）、remind 與 unremind（追蹤的編號 id、時機 key；用說的設的再帶那一筆的編號 ask）。"""
     if what == "start":
         return service().start(str(body.get("key") or ""))
     if what == "stop":
@@ -594,6 +478,4 @@ def action(what, body):
         return service().remind(str(body.get("id") or ""), str(body.get("key") or ""), str(body.get("ask") or ""))
     if what == "unremind":
         return {"ok": service().unremind(str(body.get("id") or ""), str(body.get("key") or ""))}
-    if what == "ai":
-        return service().want_ai(str(body.get("id") or ""))
     raise ValueError(f"沒有 {what} 這個動作")

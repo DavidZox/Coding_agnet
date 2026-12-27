@@ -56,7 +56,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 if PROJECT not in sys.path:
     sys.path.insert(0, PROJECT)      # agent_core 與評測的共用小工具照套件讀（不靠前面的測試順手加進來）
-from evals.xlsx_file import make as _xlsx  # noqa: E402  （測試用的小 xlsx：字典的產生程式、推來的事件表都用）
+from evals.xlsx_file import make as _xlsx  # noqa: E402  （測試用的小 xlsx：字典的產生程式用）
 DICTIONARY = os.path.join(PROJECT, "skills_system", "rmf_dispatch", "dictionary.json")   # 調度系統的事件字典
 GENERATOR = os.path.join(PROJECT, "docs", "調度系統文件", "make_dictionary.py")                 # 從參考表產生字典的程式
 DATASET = os.path.join(PROJECT, "evals", "ops", "dataset")
@@ -723,9 +723,9 @@ def main_session_leaks(root=PROJECT, words=None, texts=MAIN_SESSION_TEXTS):
 
 def folder_problems(root):
     """技能書（root）的資料夾照不照「一個領域一個資料夾、檔名固定」→ [不照的地方]。資料夾只有 DOMAIN.md 列的領域與共用的 tools、scripts；領域的資料夾裡，
-    .md 是固定的那幾個（SKILLS.md、手冊、資料地圖、流程卡）或 SKILLS.md 連到的（有骨架的技能），推來的事件表（PUSHED_NAME），.json 是讀法檔（*.service.json）或讀法檔寫的字典——
+    .md 是固定的那幾個（SKILLS.md、手冊、資料地圖、流程卡）或 SKILLS.md 連到的（有骨架的技能），.json 是讀法檔（*.service.json）或讀法檔寫的字典——
     叫別的名字的程式讀不到，放了等於沒寫。主 session 的資料夾（CONVERSATION_DIRNAME）只有對話手冊與拓樸（檔名跟領域的一樣，待辦 #151）。"""
-    from agent_core.common.config import CONVERSATION_DIRNAME, DOMAIN_INDEX_NAME, FLOWS_NAME, HANDBOOK_NAME, MAP_NAME, PUSHED_NAME
+    from agent_core.common.config import CONVERSATION_DIRNAME, DOMAIN_INDEX_NAME, FLOWS_NAME, HANDBOOK_NAME, MAP_NAME
     with open(os.path.join(root, DOMAIN_INDEX_NAME), encoding="utf-8") as f:
         domains = set(re.findall(r"^- \[([a-z_0-9]+)\]\(\1/SKILLS\.md\)", f.read(), re.M))
     dirs = {d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)) and d != "__pycache__"}
@@ -735,7 +735,7 @@ def folder_problems(root):
     for d in sorted(domains & dirs):
         names = set(os.listdir(os.path.join(root, d))) - {"__pycache__"}
         with open(os.path.join(root, d, "SKILLS.md"), encoding="utf-8") as f:
-            ok = {"SKILLS.md", HANDBOOK_NAME, MAP_NAME, FLOWS_NAME, PUSHED_NAME} | set(re.findall(r"\]\(([\w.-]+)\)", f.read()))
+            ok = {"SKILLS.md", HANDBOOK_NAME, MAP_NAME, FLOWS_NAME} | set(re.findall(r"\]\(([\w.-]+)\)", f.read()))
         for n in names:
             if n.endswith(".service.json"):
                 with open(os.path.join(root, d, n), encoding="utf-8") as f:
@@ -754,14 +754,14 @@ def t_domain_folders():
         shutil.copytree(os.path.join(PROJECT, "skills_system"), root, ignore=shutil.ignore_patterns("__pycache__"))
         os.makedirs(os.path.join(root, "handbooks"))
         dom = next(d for d in sorted(os.listdir(root)) if os.path.isfile(os.path.join(root, d, "SKILLS.md")))
-        for rel in ("handbooks/x.md", f"{dom}/handbook.md", f"{dom}/words.json", "conversation/notes.md", "conversation/PUSHED.xlsx"):
+        for rel in ("handbooks/x.md", f"{dom}/handbook.md", f"{dom}/words.json", "conversation/notes.md"):
             with open(os.path.join(root, rel), "w", encoding="utf-8") as f:
                 f.write("{}")
         with open(os.path.join(root, "DOMAIN.md"), "a", encoding="utf-8") as f:
             f.write("\n- [no_such](no_such/SKILLS.md)\n")
         got = folder_problems(root)
         assert [x.split("：")[0] for x in got] == ["handbooks/", "no_such/", f"{dom}/handbook.md", f"{dom}/words.json",
-                                                   "conversation/PUSHED.xlsx", "conversation/notes.md"], got      # 推來的事件表只放領域的資料夾
+                                                   "conversation/notes.md"], got
 
 
 
@@ -977,88 +977,6 @@ def _dictionary_cases(gen, tmp):
         and "〈怎麼讀〉寫 events 有 4 筆，表裡收到 3 筆" in problems, problems
 
 
-def t_pushed_table():
-    """推來的事件表（agent_core/retrieval/pushtable.py；使用者第八十三次之三）：專案裡的每一張都讀得到列、沒有寫錯的地方；欄的順序換了也認得；
-    讀 Excel 只用標準函式庫（共用字串、跳過的格、空的列）；每一種寫錯的都指出第幾列、寫錯的不拿來對；條件寫得越多越先比、「否」的那一列也回、
-    對不到回 None；少了表頭的欄、沒有那一張、壞的檔、讀不到字典都說原因；還沒選的只列現在在用的 WARN／ERROR；「壓住」（第八十八次）寫法同手冊的適用——
-    寫了自己的代碼、字典沒有的代碼、那種事件沒有的欄位、看不懂的各指出，寫對的程式讀成代碼與條件；「要人處理」照原樣讀（背景監看排優先用）。"""
-    from agent_core.common.config import PUSHED_NAME, PUSHED_SHEET
-    from agent_core.retrieval import pushtable
-    got = pushtable.tables(os.path.join(PROJECT, "skills_system"))
-    assert got and all(t["rows"] and not t["problems"] for _, t in got), [(d, t["problems"][:3]) for d, t in got]
-    with tempfile.TemporaryDirectory(prefix="integrity_pushed_") as tmp:
-        folder = os.path.join(tmp, "demo")
-        os.makedirs(folder)
-        service = os.path.join(folder, "demo.service.json")
-        with open(service, "w", encoding="utf-8") as f:
-            json.dump({"track": {"dictionary": "words.json"}}, f)
-        events = {"A_STOP": {"level": "WARN", "fields": ["unit", "reason"], "in_use": True}, "A_DOWN": {"level": "ERROR", "fields": ["unit"], "in_use": True},
-                  "A_MIX": {"level": "WARN、INFO", "fields": ["unit"], "in_use": True}, "A_NOTE": {"level": "INFO", "fields": ["unit"], "in_use": True},
-                  "A_OLD": {"level": "已移除", "fields": [], "in_use": False}, "A_LEFT": {"level": "ERROR", "fields": [], "in_use": True}}
-        with open(os.path.join(folder, "words.json"), "w", encoding="utf-8") as f:
-            json.dump({"events": events}, f)
-        head = ["事件代碼", "啟用", "類別", "條件", "預設問題（最重要的一個）", "白話", "壓住（同一段時間）", "要人處理（調度系統自己的清單）"]   # 欄的順序跟專案的那一張不一樣
-        rows = [head,
-                ["A_STOP", "是", "車", "reason=jam、block", "{unit} 為什麼停？", "{unit} 停住"],         # 2
-                ["A_STOP", "否", "車", "reason=off", "{unit} 離線了嗎？", ""],                          # 3 不另外問
-                ["A_STOP", "是", "車", "", "{unit} 停了多久？", ""],                                    # 4 沒寫條件
-                ["A_DOWN", "是", "系統", None, "哪裡壞了？", ""],                                        # 5 跳過的格
-                [],                                                                                       # 6 空的列不算
-                ["A_MIX", "要", "車", "", "{unit} 怎麼了？", ""],                                       # 7
-                ["A_NOTE", "是", "車", "", "{unit} 怎麼了？", ""],                                      # 8
-                ["A_OLD", "是", "車", "", "怎麼了？", ""],                                              # 9
-                ["A_GONE", "是", "車", "", "怎麼了？", ""],                                             # 10
-                ["a_bad", "是", "車", "", "怎麼了？", ""],                                              # 11
-                ["A_DOWN", "是", "系統", "zone=1", "{robot} 在哪？", "{who}"],                         # 12
-                ["A_DOWN", "是", "系統", "", "哪裡壞了", ""],                                          # 13
-                ["A_STOP", "是", "車", "reason:jam", "{unit} 停了？", ""],                            # 14
-                ["A_DOWN", "是", "系統", "unit=u9", "哪一台壞了？", "", "A_DOWN；A_STOP reason=jam", "S1 停滯"],   # 15 壓住自己
-                ["A_STOP", "是", "車", "reason=slow", "{unit} 慢了？", "", "A_NONE"],                   # 16 字典沒有
-                ["A_STOP", "是", "車", "reason=late", "{unit} 晚了？", "", "A_DOWN zone=1"],            # 17 那種事件沒有這個欄位
-                ["A_STOP", "是", "車", "reason=bad", "{unit} 壞了？", "", "這不是代碼"],                 # 18 看不懂
-                ["A_DOWN", "是", "系統", "unit=u8", "哪一台壞了？", "", "A_STOP reason=jam；A_MIX", "S2 離線"]]   # 19 寫對的
-
-        def write(sheets, body=None):
-            with open(os.path.join(folder, PUSHED_NAME), "wb") as f:
-                f.write(body if body is not None else _xlsx(sheets, shared=["{unit} 為什麼停？"]).getvalue())
-            return pushtable.load(folder)
-        t = write({"說明": [["程式不讀"]], PUSHED_SHEET: rows})
-        assert t["head"] == head and [r["n"] for r in t["rows"]] == [2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19], t["rows"]
-        assert t["rows"][0]["ask"] == "{unit} 為什麼停？" and t["rows"][0]["where"] == {"reason": ["jam", "block"]} and t["rows"][3]["cond"] == "", t["rows"][:4]
-        assert {r["n"]: r["problems"] for r in t["rows"] if r["problems"]} == {
-            7: ["啟用寫「是」或「否」（現在是「要」）"],
-            8: ["A_NOTE 的等級是 INFO（這張表只收 WARN、ERROR）"],
-            9: ["A_OLD 在現在的版本沒有在用（字典的狀態：已移除）"],
-            10: ["事件字典沒有 A_GONE"],
-            11: ["事件代碼「a_bad」不像代碼（大寫英文、數字、底線）"],
-            12: ["A_DOWN 的紀錄沒有 zone、robot、who 這個欄位（有：unit）"],
-            13: ["預設問題要是問句（「？」結尾）", "跟第 5 列是同一個代碼與條件"],
-            14: ["條件「reason:jam」看不懂（寫 欄位=值，好幾個值用「、」，好幾個條件用「，」）"],
-            15: ["「壓住」寫了這一列自己的代碼 A_DOWN"], 16: ["「壓住」的 A_NONE 事件字典沒有"], 17: ["「壓住」的 A_DOWN 的紀錄沒有 zone 這個欄位"],
-            18: ["「壓住」那一格：寫的「這不是代碼」看不懂（寫 代碼 欄位=值）"]}, t["rows"]
-        assert t["problems"][0] == "第 7 列：啟用寫「是」或「否」（現在是「要」）" and len(t["problems"]) == 13, t["problems"]
-        good = next(r for r in t["rows"] if r["n"] == 19)
-        assert good["press"] == [{"code": "A_STOP", "where": {"reason": "jam"}}, {"code": "A_MIX", "where": {}}] and good["need"] == "S2 離線" \
-            and next(r for r in t["rows"] if r["n"] == 2)["press"] == [] and next(r for r in t["rows"] if r["n"] == 2)["need"] == "", good
-        hit = lambda code, fields: (pushtable.match(t, code, fields) or {}).get("n")      # noqa: E731
-        assert [hit("A_STOP", {"reason": "jam", "unit": "u1"}), hit("A_STOP", {"reason": "block,jam"}), hit("A_STOP", {"reason": "off"}),
-                hit("A_STOP", {"reason": "other"}), hit("A_STOP", {}), hit("A_DOWN", {"zone": "1"}), hit("A_MIX", {}), hit("A_LEFT", {}),
-                hit("A_STOP", {"reason": "slow"}), hit("A_DOWN", {"unit": "u8"}), hit("A_DOWN", {"unit": "u9"})] == \
-            [2, 2, 3, 4, 4, 5, None, None, 4, 19, 5], "細的先比、清單裡有一個就算、否的也回、寫錯的不拿來對（壓住寫錯的那一列也不拿來對）"
-        assert pushtable.match(t, "A_STOP", {"reason": "off"})["on"] is False
-        assert [u["code"] for u in t["unselected"]] == ["A_LEFT"], t["unselected"]
-        assert write({PUSHED_SHEET: [["事件代碼", "啟用", "條件"], ["A_DOWN", "是", ""]]})["problems"] == ["〈推來的事件〉第 1 列（表頭）少了「預設問題」"]
-        assert write({"別的": [head]})["problems"] == [f"{PUSHED_NAME} 沒有〈{PUSHED_SHEET}〉這一張"]
-        broken = write(None, b"not a zip file")
-        assert broken["rows"] == [] and broken["problems"][0].startswith(f"讀不到 {PUSHED_NAME}：不是讀得了的 xlsx"), broken["problems"]
-        os.remove(service)
-        blind = write({PUSHED_SHEET: rows})
-        assert blind["problems"][0] == "這個領域的讀法檔（*.service.json）沒有寫事件字典（track.dictionary）：代碼與欄位沒有核對" and len(blind["rows"]) == 17 \
-            and not any("字典沒有" in p for p in blind["problems"]), blind["problems"]
-        os.makedirs(os.path.join(tmp, "other"))
-        assert [d for d, _ in pushtable.tables(tmp)] == ["demo"] and pushtable.load(os.path.join(tmp, "other")) is None, "沒有放這張表的領域不列"
-
-
 def phase_check_bad_args(text):
     """phase_check 的文字裡每一個 [PY, "evals/….py", "--參數", …]：給了、那一支的 --help 裡沒有的參數 → [(腳本, [參數])]。"""
     bad = []
@@ -1251,9 +1169,7 @@ def main():
                      ("主 session 自己的字（角色、對話的規則、第一關、動態區、對話手冊與拓樸）不寫領域的名稱（從每個領域的標題取；共用的工具不算；〈Operations〉待辦 #101）；掃描抓得到埋的", t_main_session_words),
                      ("調度系統的事件字典：筆數跟〈怎麼讀〉一樣、沒有 IP、網址、email、密碼與 token 的值、跟本機的參考表與拓譜欄位表一致；"
                       "產生的程式讀得了 xlsx、只收五張表、擋得住故意放的位址與密碼、多一欄與筆數不對；拓譜欄位收對、擋得住沒有 key、重複、讀不到",
-                      t_dictionary),
-                     ("推來的事件表（Excel）：專案裡的沒有寫錯的地方；每一種寫錯的指出第幾列、不拿來對；細的條件先比、否的也回；少了欄、沒有那一張、壞的檔、讀不到字典都說原因",
-                      t_pushed_table)]:
+                      t_dictionary)]:
         check(name, fn)
     failed = [r for r in results if not r[1]]
     for name, _, tb in failed:

@@ -1,12 +1,11 @@
 {
-  "_說明": "推來的事件第 2 段（框架討論紀錄第八十五次）：每一個劇本讓評測自己的模擬車（bad_fleet.py）出一種事，錄調度系統真的記下的事件。跑之前寫好，程式照它判：core 是錄成功要看到的（照順序；$fault 是出事的那台車、$package 是送的工作包、$muted 是停發的那幾台；each 是那幾台每一台都要有、within_sec 是第一筆到最後一筆最多幾秒；min 是至少幾筆），一樣都沒有就是沒錄成，不改規則、查原因；chain 是 Excel〈組合（測試的重點）〉那一列寫的「依時間會看到的事件」（| 是其中一種就算），只拿來比對、寫進紀錄，對不上的回去改 Excel 或手冊，不算錄壞；auto_dispatch 是跑之前在調度系統的網頁「自動調度」改的開關與門檻（扮演現場的人，只改這一套模擬）：每一個劇本先照 _現場 的改，劇本自己的（只為了讓那一種事發生的開關與門檻）再蓋上去。",
+  "_說明": "框架討論紀錄第八十五次（原本是推來的事件第 2 段，推來的事件 2026-12-27 收起來，錄好的照舊拿來重播定期檢查）：每一個劇本讓評測自己的模擬車（bad_fleet.py）出一種事，錄調度系統真的記下的事件。跑之前寫好，程式照它判：core 是錄成功要看到的（照順序；$fault 是出事的那台車、$package 是送的工作包、$muted 是停發的那幾台；each 是那幾台每一台都要有、within_sec 是第一筆到最後一筆最多幾秒；min 是至少幾筆），一樣都沒有就是沒錄成，不改規則、查原因；chain 是「依時間會看到的事件」（| 是其中一種就算；原本抄自推來的事件表的〈組合〉那一張，表在 git 5a259be），只拿來比對、寫進紀錄，對不上的回去查規則或手冊，不算錄壞；auto_dispatch 是跑之前在調度系統的網頁「自動調度」改的開關與門檻（扮演現場的人，只改這一套模擬）：每一個劇本先照 _現場 的改，劇本自己的（只為了讓那一種事發生的開關與門檻）再蓋上去。",
   "_現場": {
     "auto_dispatch": {"reconnect_reconcile": true},
     "說明": "扮演現場的設定，每一個劇本都一樣（第八十七次，使用者：離線回來會卡，應該是開關沒開，要避免模擬不夠真實）：只開調度系統手冊寫的「什麼時候打開」對得上這個場域、又不會改掉別的劇本要看的事的。K「離線回來後重新確認」：手冊寫「機器人常短暫斷線、或機器人端會重新啟動的場域」打開；出廠是關的。其他開關照出廠，現場真的開了哪些要使用者確認。"
   },
   "offline": {
     "title": "車接下第一站之後斷線約 70 秒（超過 60 秒被除名），回來時停在那一站",
-    "combo": "車接下之後離線，回來時停在那一站",
     "auto_dispatch": {},
     "core": [
       {"code": "REG_ROBOT_OFFLINE", "fields": {"robot": "$fault"}},
@@ -20,7 +19,6 @@
   },
   "fault": {
     "title": "車在去第一站的路上回報故障，換車重做，之後現場復位",
-    "combo": "車失效，換車重做",
     "auto_dispatch": {"fault_fail_restart": true},
     "core": [
       {"code": "RSM_FAULT", "fields": {"robot": "$fault"}},
@@ -32,7 +30,6 @@
   },
   "step_skip": {
     "title": "第一站的步驟失敗兩次（自動重試一次）、暫停，人在網頁按略過",
-    "combo": "某一站失敗、暫停、人處置",
     "auto_dispatch": {"step_fail_platform": true},
     "core": [
       {"code": "ORC_STEP_RETRY", "fields": {"package": "$package"}},
@@ -44,7 +41,6 @@
   },
   "auth_skip": {
     "title": "車收到授權都不回，逾時兩次之後人在網頁按略過此站，車恢復",
-    "combo": "授權逾時一直重來",
     "auto_dispatch": {},
     "core": [
       {"code": "DST_AUTH_TIMEOUT", "fields": {"robot": "$fault"}, "min": 2},
@@ -55,7 +51,6 @@
   },
   "auth_resend": {
     "title": "車收到授權都不回，逾時兩次之後人在網頁按重送此站，車恢復",
-    "combo": "授權逾時一直重來",
     "auto_dispatch": {},
     "core": [
       {"code": "DST_AUTH_TIMEOUT", "fields": {"robot": "$fault"}, "min": 2},
@@ -66,7 +61,6 @@
   },
   "overtime": {
     "title": "車接下工作卻走不動，到站超過 20 秒轉暫停",
-    "combo": "做太久轉暫停",
     "auto_dispatch": {"overtime_pause": true, "overtime_arrive_sec": 20},
     "core": [
       {"code": "ORC_OVERTIME", "fields": {"package": "$package", "robot": "$fault"}},
@@ -77,7 +71,6 @@
   },
   "storm": {
     "title": "4 台車同時停發（車只擺在不擋路的停車點，這張圖放得下 4 台），送一個只能給它們的工作包，除名之後一起恢復",
-    "combo": "沒有車可以接",
     "auto_dispatch": {},
     "core": [
       {"code": "REG_ROBOT_OFFLINE", "fields": {"robot": "$muted"}, "each": true, "within_sec": 10},

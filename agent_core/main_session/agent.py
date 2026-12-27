@@ -26,7 +26,6 @@ from ..records.memory import MemoryMixin
 from .orchestrator import DomainMixin
 from ..records.perf import PerfMixin
 from .prompt import PromptMixin
-from ..background.pushed import PushedMixin
 from ..common.stopping import StopMixin
 from ..verification.tool_summary import ToolSummaryMixin
 from ..records.tool_use_index import ToolUseIndexMixin
@@ -36,7 +35,7 @@ from ..verification.turn_guard import TurnGuardMixin
 
 class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
                  ToolSummaryMixin, ToolUseIndexMixin, ArchiveMixin, TrajectoryMixin, CompressionMixin,
-                 PerfMixin, TurnGuardMixin, DomainMixin, PushedMixin, DirectMixin, GateMixin, LookupMixin, MemoryMixin, CaseMixin, StopMixin):
+                 PerfMixin, TurnGuardMixin, DomainMixin, DirectMixin, GateMixin, LookupMixin, MemoryMixin, CaseMixin, StopMixin):
     def __init__(self, model="gemma4:e4b", max_history=None, summary_model=None):
         # max_history：訊息「則數」滑動視窗，預設停用（None）。上下文大小統一以 token 門檻
         # （TOKEN_THRESHOLD）觸發壓縮歸檔；這個參數只保留作為極端情境的保險絲，需要時再開。

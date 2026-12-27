@@ -2,7 +2,7 @@
 使用者回答之後接著做完 answered、取消 cancelled、依報告回答的說明 answer_hint），擋領域的工具與有骨架的技能（tool_blocked、skill_blocked；沒有啟用的領域的 tool_off；「主 session 自己做」沒有啟用時它用的工具 own_off）、
 這個模型做不穩的問題先問使用者（limit_count_question、等回答 limit_waiting、不照樣查 limit_declined、用完技能的上限 limit_too_big，同一回合再動手 limit_declined_again、再交辦 limit_too_big_again；硬限制第二輪，agent_core/verification/limits.py）、交辦沒過核對的說明（err_*，項目都不是使用者的原話 err_quote、有一段沒放進任何一欄 err_cover；[ERROR] 後面的部分；不是原話的項目、背景與限制由程式拿掉，問句由程式整句放進項目，都不交回）、
 依報告回答時 answers 沒有通過核對的說明（answers_fix、answers_problem、answers_lead、why_*，漏了報告的編號與數字 why_dropped，
-回答的文字寫了存檔的 #編號 why_archive_id，要建議的項目別的項目查到了卻回查不到 why_advice（系統推來的事件附上了已知時 why_advice_known）；
+回答的文字寫了存檔的 #編號 why_archive_id，要建議的項目別的項目查到了卻回查不到 why_advice；
 why_* 也用在使用者看到的「沒有通過核對」與領域 session 回報的核對，agent_core/verification/answers.py）、沒有交辦直接回答時漏了使用者列的編號項目
 （items_missing，orchestrator.direct_reply_check）、主 session 自己還有一半要做時接在報告後面的一句（要寫的檔案還沒有 own_files、領域的事與自己做都挑了
 own_other；answers_fix 與 items_missing 由呼叫端接進對話、角色是系統：protocol.program_message）。開頭的 [PASS] 🗺️／[ERROR] 由程式加。{名稱} 是程式填的值。
@@ -140,9 +140,6 @@ text 裡的數字與名稱要是出處那幾行裡的，報告這一項寫的編
 
 <!-- @why_advice -->
 這一項要的是建議：根據{base}查到的寫做法（出處寫它根據的那幾行），不是在紀錄裡找有沒有寫
-
-<!-- @why_advice_known -->
-這一項要的是建議：根據問題附上的【已知】（系統自己的紀錄）與查到的寫做法，不是在紀錄裡找有沒有寫；更深的原因查不到時，照已知的寫
 
 <!-- @items_missing -->
 【系統核對】使用者這一則列了編號的項目，你的回覆漏了：{items}。照編號把每一項都寫出來。

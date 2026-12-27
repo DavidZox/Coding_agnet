@@ -252,43 +252,18 @@ GATE_LINE_CHARS = 300
 BACKGROUND_NOTICE_HEADS = ("通知", "背景讀不到")
 # 交辦的結果（報告、要確認的事）的開頭：程式整理好的，不再交給提煉（protocol.is_exempt_result）
 DOMAIN_RESULT_HEAD = "[PASS] 🗺️ "
-# 系統推來的事件（agent_core/background/pushed.py）：乾淨的 session 選建議的存檔在 logs/plan_jobs/
-PLAN_JOBS_DIRNAME = "plan_jobs"
 REMIND_JOBS_DIRNAME = "remind_jobs"   # 用說的設提醒（〈st4r2〉）：每一句一筆（選了什麼、為什麼；規劃書第 0 節第 7 條）
-# 建議帶著 AI 去查與做（框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉第 2 步）：推來的事件對上手冊、有「查（固定）」的選項時，AI 一次選一個
-# （或已知夠了、建議都不對），程式照選項查、查到的行加進已知，最多選 PICKS_MAX 次（agent_core/background/pushed.py；存檔在 logs/plan_jobs/，kind=pick）
-PICKS_MAX = 4
+# AI 從程式列的選項挑一個時寫的「為什麼」最多幾個字（schemas 的各種挑選）
 PICK_REASON_CHARS = 200
 # 一個領域一個資料夾（skills_system/<領域>/；框架討論紀錄〈領域手冊〉，使用者 2026-12-22 同意集中）：檔名固定，程式在每個領域的資料夾找同一個檔名
 # （knowledge.files），新的領域放一樣的檔名就讀得到。
-# - 領域手冊：這個領域的事該怎麼做，一件事一節。兩部分：「推來的事件」（排查手冊：推來的事件先照它查，playbook.py）、「人問的事」（人用說的問、請它做的，handbook.py）
+# - 領域手冊：這個領域的事該怎麼做，一件事一節。兩部分：「推來的事件」（排查手冊：人問一個對象為什麼時照它查，playbook.py；標題沿用，推來的事件 2026-12-27 收起來）、「人問的事」（人用說的問、請它做的，handbook.py）
 # - 知識拓樸：資料地圖（有哪些東西、記在哪、欄位的意思、跟誰有關，datamap.py）、流程卡（一個流程每一步等哪一筆紀錄，flowcards.py）、
 #   字典（讀法檔的 track 寫檔名）
 # - 從哪裡讀：讀法檔 <服務>.service.json（skills_system/scripts/_api_common.py 的 service_files）
 HANDBOOK_NAME = "HANDBOOK.md"
 MAP_NAME = "MAP.md"
 FLOWS_NAME = "FLOWS.md"
-# - 推來的事件表（Excel，人改；使用者第八十三次之三）：哪幾種事件算推來、推來時要問 AI 哪一題，讀的是 PUSHED_SHEET 那一張（agent_core/retrieval/pushtable.py）
-PUSHED_NAME = "PUSHED.xlsx"
-PUSHED_SHEET = "推來的事件"
-# 推來的事件監看（框架討論紀錄第八十三～八十八次；agent_core/background/watch.py）：自動推播的開關（網頁左側「背景」；關＝不在對話裡跳通知、不叫 AI，背景照樣讀、照樣合；
-# 出廠關，使用者決定才開）；說到同一個東西「差不多同時」是幾秒內（對象都結束之後也再等這麼久才算結束）；新的一件等幾秒才通知（看有沒有一起來的，Alertmanager 的
-# group_wait，參考資料 R167；它的預設 30 秒，現場要快）；同一件最快幾秒更新一次（group_interval）；幾秒沒有新的收起來；對話裡開著的最多幾件（其他收成一行，看「推來的事件」那一頁）
-PUSHED_AUTO = _env("AGENT_PUSHED_AUTO", False)
-PUSHED_MERGE_SEC = _env("AGENT_PUSHED_MERGE_SEC", 60)
-PUSHED_WAIT_SEC = _env("AGENT_PUSHED_WAIT_SEC", 5)
-PUSHED_UPDATE_SEC = _env("AGENT_PUSHED_UPDATE_SEC", 10)
-PUSHED_QUIET_SEC = _env("AGENT_PUSHED_QUIET_SEC", 600)
-PUSHED_CHAT_MAX = _env("AGENT_PUSHED_CHAT_MAX", 5)
-PUSHED_DIRNAME = "pushed"      # 監看的存檔：logs/pushed/<領域>/（state.json、每天一份結束的件）
-# 推來的一件交給 AI 寫（第 4 段之 ④a，框架討論紀錄第九十三、九十四次；agent_core/background/pushed_ai.py）：開著的件照排優先，前幾件有新的題目就自動請 AI 答
-# （其他寫「AI 還沒看」，按「請 AI 看這一件」才答）；出廠 0＝都不自動問、只按按鈕才答（第九十四次使用者決定：AI 答的量過答案表那一條才打開；評測自己設 3 量，
-# evals/rmf_sim/incident_ai.py 的 AI_MAX）；一次最多查這一件說到的幾個東西（status_check、handbook_check 各算）；一個工作包走過的紀錄最多附最後幾筆（第九十七次）；
-# 每一次存一筆在 logs/<PUSHED_AI_DIRNAME>/
-PUSHED_AI_MAX = _env("AGENT_PUSHED_AI_MAX", 0)
-PUSHED_LOOK_MAX = 6
-PUSHED_TRAIL_LAST = 30
-PUSHED_AI_DIRNAME = "pushed_ai_jobs"
 # 定期檢查（框架討論紀錄第八十七、八十九次；agent_core/background/checks.py）：開關（網頁左側「背景」的「定期檢查」；關＝照樣讀、照樣比、那一頁看得到，對話裡不出；
 # 出廠關）；存檔 logs/checks/<領域>/state.json；對話裡的那幾則留最近幾則。看什麼、幾秒一次寫在讀法檔的 checks 一節（人改）
 CHECK_AUTO = _env("AGENT_CHECK_AUTO", False)

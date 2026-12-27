@@ -14,7 +14,7 @@ from agent_core.records import memory
 from agent_core.common import settings
 from agent_core.common.stopping import ModelDown, Stopped, model_down
 from agent_core.common.turn import after_turn_compression
-from . import params, pushed, texts
+from . import params, texts
 from agent_core.background import track
 from .commands import handle_slash_command, SLASH_COMMANDS
 from .flows import (
@@ -190,15 +190,6 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             # 換主機的檢查（agent_core/interface/hostcheck.py）：「系統參數」最上面〈這台主機〉按了才查；對話用的模型照現在用的（網頁上換了馬上生效）
             rows = hostcheck.run(PROJECT_ROOT, hostcheck.configured(agent.model))
             self._send_json({"rows": rows, "head": hostcheck.summary(rows), "at": time.strftime("%H:%M:%S")})
-            return
-        if self.path == "/api/pushed":
-            # 「推來的事件」那一頁（web_app/pushed.py）：每一次重新讀 Excel，寫錯的那幾列一起回；背景監看現在的件與今天的次數一起回；只能看
-            live = {w["domain"]: w for w in track.service().pushed_state()["watches"]}
-            self._send_json({"domains": pushed.view(live=live), "at": time.strftime("%H:%M:%S")})
-            return
-        if self.path == "/api/pushed/state":
-            # 推來的事件：網頁每 2 秒讀一次（背景監看的每一件、開關、要說一次的；不進對話的 lock）
-            self._send_json(track.service().pushed_state())
             return
         if self.path == "/api/checks/state":
             # 定期檢查（agent_core/background/checks.py）：網頁每 2 秒讀一次（每一項、最後一次的結果、對話裡的那幾則、開關；不進對話的 lock）

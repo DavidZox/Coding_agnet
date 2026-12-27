@@ -75,7 +75,8 @@ MODULE_CONTENT = {
     "domain_session": [("skills_system/rmf_dispatch/HANDBOOK.md", "領域手冊"), ("skills_system/rmf_dispatch/SKILLS.md", "領域說明"), ("prompts/domain/", "給 AI 的字")],
     "execution": [("skills_system/tools/", "技能說明")],
     "verification": [("prompts/extract/", "提煉的字")],
-    "background": [("skills_system/rmf_dispatch/FLOWS.md", "等哪一步"), ("skills_system/rmf_dispatch/HANDBOOK.md", "第一部分：推來的事件")],
+    "background": [("skills_system/rmf_dispatch/FLOWS.md", "等哪一步"), ("skills_system/rmf_dispatch/rmf.service.json", "定期檢查看什麼"),
+                   ("skills_system/rmf_dispatch/HANDBOOK.md", "第一部分：排查（handbook_check）")],
     "records": [("prompts/summary/", "摘要的字")],
     "common": [],
 }
@@ -198,7 +199,7 @@ def five():
             "domains": len(orchestrator.load_registry(SK, os.path.join(SK, "tools"))["domains"]), "steps": DOMAIN_STEPS_MAX,
             "names": {"handbook": HANDBOOK_NAME, "map": MAP_NAME, "flows": FLOWS_NAME, "service": os.path.basename(service)}, "asks": asks(),
             "refs": {"main": ref("agent_core/main_session/gate.py", "def start_turn"), "roster": ref("agent_core/retrieval/lookup.py", "def _gate_look"),
-                     "domain": ref("agent_core/domain_session/domain_session.py", "class DomainSession"), "book": ref("agent_core/domain_session/domain_session.py", "def _book("), "pushed": ref("agent_core/background/pushed.py", "def investigate"),
+                     "domain": ref("agent_core/domain_session/domain_session.py", "class DomainSession"), "book": ref("agent_core/domain_session/domain_session.py", "def _book("),
                      "match": ref("agent_core/domain_session/playbook.py", "def matches"), "run": ref("agent_core/domain_session/playbook.py", "def run_book"),
                      "changes": ref("agent_core/retrieval/datamap.py", "def changes"), "status": ref("agent_core/retrieval/status.py", "def ask")}}
 
@@ -232,8 +233,8 @@ def anchors(dirs):
 
 # ---------------------------------------------------------------- 第 0 章：每一塊做什麼、在哪裡
 def parts():
-    """一塊一列：名稱、做什麼（一句）、誰判斷、程式（檔案:行號）、讀的資料；在哪一個模組照程式的位置算（mods）。"""
-    from agent_core.common.config import PUSHED_AI_MAX
+    """一塊一列：名稱、做什麼（一句）、誰判斷、程式（檔案:行號）、讀的資料；在哪一個模組照程式的位置算（mods）。
+    推來的事件監看、推來的一件交給 AI 那兩列 2026-12-27 跟著收起來（git 5a259be）。"""
     R = ref
     out = [
         {"name": "網頁", "lane": "人", "who": "程式", "what": "左邊對話、右邊執行過程，另外三頁是記住的事、模型與系統參數；一次處理一句（一把鎖），按「中止」就停；追蹤與提醒另外每秒讀；「/」開頭的程式直接叫技能",
@@ -292,19 +293,10 @@ def parts():
         {"name": "提醒", "lane": "背景", "who": "程式＋AI", "what": "技能 remind：照卡列可以等的時機；用說的：程式先對按鈕上的字，對不出來才叫 AI 從列的挑；問「對嗎？」，按了才等，還沒按時程式在回覆後面補一句",
          "refs": [(R("agent_core/background/tracking.py", "def narrow"), "程式先對"), (R("agent_core/background/hear.py", "def pick"), "AI 挑")],
          "data": ["skills_system/rmf_dispatch/FLOWS.md", "prompts/harness/hear.md"]},
-        {"name": "推來的事件監看", "lane": "背景", "who": "程式", "what": "一直讀事件資料庫，照推來的事件表判斷算不算推來；說到同一台車、同一個工作包、同一個站的合成一件（表上的「壓住」、同時同一種），網頁一件一則、有變化才更新；自動推播有開關（出廠關，關著照樣看、照樣合）",
-         "refs": [(R("agent_core/background/watch.py", "class Watch"), "一個領域的監看"), (R("agent_core/background/watch.py", "def _find"), "合到哪一件"),
-                  (R("agent_core/background/watch.py", "def _notify"), "什麼時候說"), (R("agent_core/background/track.py", "def pushed_state"), "網頁每 2 秒讀")],
-         "data": ["skills_system/rmf_dispatch/PUSHED.xlsx", "skills_system/rmf_dispatch/MAP.md", "skills_system/rmf_dispatch/FLOWS.md"]},
-        {"name": "定期檢查", "lane": "背景", "who": "程式", "what": "每隔幾秒讀系統自己的清單（調度系統的「要人處理的」，寫在讀法檔），跟上一次比，有新的、解除的才說；推來的一件說到的東西從清單拿掉、安靜 60 秒就結束",
+        {"name": "定期檢查", "lane": "背景", "who": "程式", "what": "每隔幾秒讀系統自己的清單（調度系統的「要人處理的」，寫在讀法檔），跟上一次比，有新的、解除的才說；你加的（某個東西的現況、太久沒動）照條件說；說到的工作包寫名字（自己照工作包清單學）",
          "refs": [(R("agent_core/background/checks.py", "class Checks"), "一個領域的定期檢查"), (R("agent_core/background/checks.py", "def _look"), "跟上一次比"),
-                  (R("agent_core/background/watch.py", "def _settle"), "清單拿掉就結束"), (R("agent_core/background/track.py", "def check_state"), "網頁每 2 秒讀")],
+                  (R("agent_core/background/checks.py", "def _look_mine"), "你加的"), (R("agent_core/background/track.py", "def check_state"), "網頁每 2 秒讀")],
          "data": ["skills_system/rmf_dispatch/rmf.service.json"]},
-        {"name": "推來的一件交給 AI", "lane": "背景", "who": "程式＋AI",
-         "what": f"卡片上的題目（④a）：程式先查好事實、AI 一次答、核對過才接上；按了才問（自動問幾件可設，出廠 {PUSHED_AI_MAX}）。找原因那一條（pushed.py）還沒接上",
-         "refs": [(R("agent_core/background/pushed_ai.py", "def gather"), "程式先查"), (R("agent_core/background/pushed_ai.py", "def write"), "AI 答、程式核對"),
-                  (R("agent_core/background/pushed.py", "def investigate"), "還沒接上的那一條")],
-         "data": ["prompts/harness/pushed.md", "skills_system/rmf_dispatch/HANDBOOK.md", "skills_system/rmf_dispatch/dictionary.json"]},
     ]
     names = {d: ast.get_docstring(ast.parse(read(f"agent_core/{d}/__init__.py"))).split("（", 1)[0] for d in MODULE_DIRS}
     for p in out:      # 在哪一個模組：照程式的位置（第 0 章〈系統框架〉）
@@ -313,8 +305,7 @@ def parts():
 
 
 def ai_calls():
-    """harness 叫 AI 的每一個地方：什麼時候（由程式判）、給它看什麼、它只能回什麼、程式怎麼收。"""
-    from agent_core.common.config import PUSHED_AI_MAX
+    """harness 叫 AI 的每一個地方：什麼時候（由程式判）、給它看什麼、它只能回什麼、程式怎麼收（推來的事件那兩個 2026-12-27 收起來）。"""
     R = ref
     return [
         {"where": "第一關", "when": "人說了一句（「/」、按鈕、在等「對嗎？」時打的對／不對以外）：主 session 這一句的第一次回覆",
@@ -351,14 +342,6 @@ def ai_calls():
         {"where": "用說的設提醒", "when": "程式對不出是哪一個時機", "sees": "prompts/harness/hear.md＋人說的話＋程式列的時機",
          "reply": "reason、pick（只能是列的編號或「沒有」）", "check": "人按「對」才等；回的不能用就列全部按鈕",
          "refs": [R("agent_core/common/schemas.py", "def hear_schema"), R("agent_core/background/hear.py", "def pick")]},
-        {"where": "推來的一件答卡片上的題目", "when": f"按「請 AI 看這一件」，或自動推播開著、通知出去時有沒問過的題目且排在前幾件（系統參數，出廠 {PUSHED_AI_MAX}）",
-         "sees": "prompts/harness/pushed.md 的 incident_*＋要答的題目（照問號切、編號）＋程式查的事實（卡片、每一筆的原文、字典、status_check、handbook_check）",
-         "reply": "answers：一題一格",
-         "check": "每一格都要有字；號碼、名字要在事實或題目裡，不對交回一次；還不對只出程式查的",
-         "refs": [R("agent_core/common/schemas.py", "def incident_answer_schema"), R("agent_core/background/pushed_ai.py", "def write")]},
-        {"where": "推來的事件（找原因）", "when": "手冊有幾種查法可選；查到原因要建議（寫好、只有測試在叫，還沒接上網頁）", "sees": "prompts/harness/pushed.md＋查到的行",
-         "reply": "選哪一種查法；建議交給領域 session", "check": "原因照手冊說（AI 不改）；建議由程式保證有答",
-         "refs": [R("agent_core/common/schemas.py", "def pick_schema"), R("agent_core/background/pushed.py", "def _pick")]},
         {"where": "低階執行器的修正", "when": "有骨架的技能裡一個工具參數錯或逾時", "sees": "prompts/edg/fix.md＋規格、參數、錯誤",
          "reply": "只改字面的參數（修不好就說修不好）", "check": "照規格再檢查一次", "refs": [R("agent_core/execution/edg.py", "class ModelFixer")]},
     ]
@@ -441,7 +424,7 @@ def data_items(run, ask=""):
         {"key": "map", "title": "資料地圖（知識拓樸）", "path": "skills_system/rmf_dispatch/MAP.md",
          "what": "系統裡有哪些東西（車、站、工作包、事件…）、記在哪、怎麼查、欄位的意思、跟誰有關係——把系統寫成 AI 與程式都讀得懂的字",
          "who": [(R("agent_core/retrieval/flowcards.py", "def related"), "追蹤照「關係」把紀錄串到工作包"),
-                 (R("agent_core/retrieval/datamap.py", "def changes"), "推來的事件照它找推來之前改了什麼")],
+                 (R("agent_core/retrieval/datamap.py", "def changes"), "人問出了什麼事：照它找那一件之前改了什麼")],
          "grow": "多一種東西＝多一節；關係寫「欄位 → 節」，圖就多一條線",
          "facts": [f"{len(maps)} 節、{rel} 條「關係」", f"版本 {re.search(r'^version:\s*(\S+)', read('skills_system/rmf_dispatch/MAP.md'), re.M).group(1)}"],
          "snips": [lines("skills_system/rmf_dispatch/MAP.md", car, car + 7)]},
@@ -453,10 +436,10 @@ def data_items(run, ask=""):
          "snips": [lines("skills_system/rmf_dispatch/FLOWS.md", pkg, pkg + 9),
                    lines("skills_system/rmf_dispatch/FLOWS.md", find_line("skills_system/rmf_dispatch/FLOWS.md", "| 步驟 |", after=pkg),
                          find_line("skills_system/rmf_dispatch/FLOWS.md", "| 完成 |", after=pkg))]},
-        {"key": "handbook", "title": "調度系統手冊（推來的事件、人問的事）", "path": "skills_system/rmf_dispatch/HANDBOOK.md",
-         "what": "調度系統的事該怎麼做，一件事一節。第一部分「推來的事件」（排查手冊）：每一類事件查哪裡、什麼條件是什麼原因、建議怎麼做；照設計文件寫，不照某一次的事件寫。第二部分「人問的事」：人會怎麼說、查得到什麼、程式照著做什麼",
-         "who": [(R("agent_core/domain_session/playbook.py", "def run("), "照手冊查"), (R("agent_core/background/pushed.py", "def investigate"), "推來的事件先走它")],
-         "grow": "推來的多一類、人問的多一種＝多一節，不用改程式",
+        {"key": "handbook", "title": "調度系統手冊（排查、人問的事）", "path": "skills_system/rmf_dispatch/HANDBOOK.md",
+         "what": "調度系統的事該怎麼做，一件事一節。第一部分（排查手冊；標題還寫「推來的事件」，#194）：每一類事件查哪裡、什麼條件是什麼原因、建議怎麼做，人問某個對象出了什麼事時技能 handbook_check 照它查；照設計文件寫。第二部分「人問的事」：人會怎麼說、查得到什麼、程式照著做什麼",
+         "who": [(R("agent_core/domain_session/playbook.py", "def run("), "照手冊查"), (R("agent_core/background/asked.py", "def run("), "人問出了什麼事（handbook_check）")],
+         "grow": "排查多一類、人問的多一種＝多一節，不用改程式",
          "facts": [f"第一部分 {len(sections)} 節：{'、'.join(s['title'] if isinstance(s, dict) and 'title' in s else str(s.get('name', '')) for s in sections)}"
                    if sections and isinstance(sections[0], dict) else "", f"第二部分 {len(asks())} 節：{'、'.join(re.split('[、：]', a['title'])[0] for a in asks())}"],
          "snips": [lines("skills_system/rmf_dispatch/HANDBOOK.md", stuck, min(stuck + 8, nxt - 1)),
@@ -528,7 +511,7 @@ def topology_png():
            "skinparam roundCorner 12", "skinparam packageStyle rectangle", "left to right direction",
            f'package "東西（{len(things)} 節：狀態與紀錄）" #EEF4FB {{']
     out += [f'  rectangle "**{n["name"]}**" as {alias[n["name"]]} #DAE8FC' for n in things]
-    out += ["}", f'package "變更與設定（{len(changes)} 節：推來之前改了什麼）" #FFF4E0 {{']
+    out += ["}", f'package "變更與設定（{len(changes)} 節：出事之前改了什麼）" #FFF4E0 {{']
     out += [f'  rectangle "**{n["name"]}**\\n影響 {len(n["affects"])} 種事件" as {alias[n["name"]]} #FFE6CC' for n in changes]
     out.append("}")
     edges = collections.OrderedDict()

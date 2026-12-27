@@ -4,7 +4,7 @@ GET /api/settings → view()；POST /api/settings {鍵: 值} → update()（跟�
 - 出廠預設從 config.FACTORY 來（config.py 讀環境變數的時候記下來的），這裡只寫給人看的：名稱、單位、範圍、一句說明它管什麼。
 - 「連線」那一組從每個領域的讀法檔（*.service.json）來：裡面寫了 env、default、how、label 的都是一個可以調的位址——新的領域放一份讀法檔就會出現。
 - 「啟用的領域」從領域的清單（DOMAIN.md）來：每個領域一顆、「主 session 自己做」一顆（第八十一次）、「全部」一顆；出廠預設是 DOMAIN.md 的〈預設啟用〉（orchestrator.on_names、own_on）——新的領域列進清單就會出現。
-- 對話用的模型、先想再答、自動接續、自動推播與定期檢查（左側「背景」，agent_core/background/track.py 的 Service.auto、check_auto）、啟用的領域改了馬上生效；其他的重新啟動之後才用新的值
+- 對話用的模型、先想再答、自動接續、定期檢查（左側「背景」，agent_core/background/track.py 的 Service.check_auto）、啟用的領域改了馬上生效；其他的重新啟動之後才用新的值
   （POST /api/restart）。"""
 import json
 import os
@@ -62,18 +62,6 @@ PAGES = {
             ("AGENT_TRACK_SHOW_DONE_SEC", "做完的在網頁上再留多久", "int", {"unit": "秒", "min": 60, "max": 86400}, "之後只在紀錄裡找得到。"),
             ("AGENT_BACKGROUND_NOTICES", "讓 AI 知道最近幾則通知", "int", {"unit": "則", "min": 1, "max": 10}, "你問「剛剛那個怎麼了」時，它看得到最近的這幾則。"),
         ]),
-        ("推來的事件", "系統記了 WARN、ERROR、對到「推來的事件」那張表的，背景把說到同一個東西的合成一件、網頁一件一則（程式做的）；卡片上的題目，程式先查好事實再交給 AI 答；自動推播的開關在左側「背景」。", [
-            ("AGENT_PUSHED_MERGE_SEC", "差不多同時是幾秒內", "int", {"unit": "秒", "min": 5, "max": 600},
-             "說到同一台車、同一個工作包或同一個站的，這麼久以內的合成一件；工作包都結束之後也再等這麼久沒有新的才算結束。"),
-            ("AGENT_PUSHED_WAIT_SEC", "新的一件等幾秒才說", "int", {"unit": "秒", "min": 0, "max": 120}, "等一下看有沒有一起來的，再一次說完；越長越完整、越晚知道。"),
-            ("AGENT_PUSHED_UPDATE_SEC", "同一件最快幾秒換一次", "int", {"unit": "秒", "min": 1, "max": 600}, "同一件又來了新的，對話裡那一則最快這麼久換一次內容，不會一直跳。"),
-            ("AGENT_PUSHED_QUIET_SEC", "多久沒有新的就收起來", "int", {"unit": "秒", "min": 60, "max": 86400},
-             "一直沒有記到結束的（例：工作包暫停等人處理、系統層的事），這麼久沒有新的紀錄就收起來，照實寫還沒結束。"),
-            ("AGENT_PUSHED_CHAT_MAX", "對話裡最多開著幾件", "int", {"unit": "件", "min": 1, "max": 20},
-             "照排優先（有 ERROR 的、系統層的、調度系統要人處理的、先來的）；其他的收成一行，看「推來的事件」那一頁。"),
-            ("AGENT_PUSHED_AI_MAX", "最多自動問 AI 幾件", "int", {"unit": "件", "min": 0, "max": 20},
-             "表上寫的題目，程式先查好事實再交給 AI 答；開著的照排優先，前這幾件的新題目一來就問，其他的只出程式查的、要問按那一件的「請 AI 看這一件」。0＝都不自動問（出廠：AI 答得夠不夠準還在量，先按了才問）。"),
-        ]),
         ("紀錄留多久", f"每一句問答（{LOGS_DIRNAME}/{CASES_DIRNAME}/）不會刪；這裡是過程的紀錄，超過時刪最舊的。", [
             ("AGENT_TOOL_RESULTS_KEEP", "查到的結果留幾份", "int", {"unit": "份", "min": 20, "max": 5000}, "右側的「#編號」就是它；刪掉的那幾份就不能再打開。"),
             ("AGENT_TOOL_RESULTS_MAX_MB", "查到的結果最多占多少", "float", {"unit": "MB", "min": 5, "max": 5000}, "跟上面那個，先到的算。"),
@@ -84,15 +72,13 @@ PAGES = {
         ]),
     ],
 }
-SMALLER = (("AGENT_SOFT_RATIO", "AGENT_HARD_RATIO"), ("AGENT_TRACK_TICK_SEC", "AGENT_LIVE_STALE_SEC"),     # 前一個要比後一個小
-           ("AGENT_PUSHED_WAIT_SEC", "AGENT_PUSHED_MERGE_SEC"), ("AGENT_PUSHED_MERGE_SEC", "AGENT_PUSHED_QUIET_SEC"))
+SMALLER = (("AGENT_SOFT_RATIO", "AGENT_HARD_RATIO"), ("AGENT_TRACK_TICK_SEC", "AGENT_LIVE_STALE_SEC"))     # 前一個要比後一個小
 OLLAMA = ("OLLAMA_HOST", "Ollama 的位址", "text", {}, "跑模型的程式在哪裡；這台自己跑就不用改。")
 DOMAINS = ("AGENT_DOMAINS_ON", "啟用的領域", "domains")
 NOW = {      # 馬上生效的：現在用的值、怎麼換
     "WEB_CONSOLE_MODEL": (lambda: agent.model, agent.set_main_model),
     "AGENT_MAIN_THINK": (lambda: _text(bool(agent.main_think)), lambda v: setattr(agent, "main_think", v == "on")),
     "AGENT_AUTO": (lambda: _text(bool(state["auto_mode"])), lambda v: state.update(auto_mode=v == "on")),
-    "AGENT_PUSHED_AUTO": (lambda: _text(track.service().auto), lambda v: setattr(track.service(), "auto", v == "on")),
     "AGENT_CHECK_AUTO": (lambda: _text(track.service().check_auto), lambda v: setattr(track.service(), "check_auto", v == "on")),
     DOMAINS[0]: (lambda: _on(agent.domains_on), lambda v: setattr(agent, "domains_on", v)),
 }
@@ -158,7 +144,6 @@ def _table():
 def _rows():
     rows = {row[0]: row for groups in _table().values() for _, _, group in groups for row in group}
     rows["AGENT_AUTO"] = ("AGENT_AUTO", "自動接續", "switch", {}, "", _text(FACTORY["AGENT_AUTO"]))      # 左側選單的開關（不在這兩頁上）
-    rows["AGENT_PUSHED_AUTO"] = ("AGENT_PUSHED_AUTO", "自動推播", "switch", {}, "", _text(FACTORY["AGENT_PUSHED_AUTO"]))
     rows["AGENT_CHECK_AUTO"] = ("AGENT_CHECK_AUTO", "定期檢查", "switch", {}, "", _text(FACTORY["AGENT_CHECK_AUTO"]))
     return rows
 

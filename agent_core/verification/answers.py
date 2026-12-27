@@ -173,7 +173,7 @@ def rows_from_archives(archives, path, first, last, cwd):
 
 def with_clock(text):
     """原文裡 log 行的秒數（1795849921.630312398）照已知的寫法換算成時:分:秒（15:12:01.630、15:12:01），也照原文的小數位數寫一次（15:12:01.630312398：
-    AI 有時照原文把小數寫到 9 位，設計筆記 2.179），接在後面：推來的已知與手冊查到的行寫時:分:秒，AI 照那種寫法寫時間，核對都認（設計筆記 2.178）。
+    AI 有時照原文把小數寫到 9 位，設計筆記 2.179），接在後面：手冊查到的行（handbook_check）寫時:分:秒，AI 照那種寫法寫時間，核對都認（設計筆記 2.178）。
     換算跟 playbook.line_text 同一種（本機時區）。"""
     clocks = []
     for m in _EPOCH.finditer(text or ""):
@@ -182,33 +182,9 @@ def with_clock(text):
     return (text or "") + ("\n" + " ".join(dict.fromkeys(clocks)) if clocks else "")
 
 
-def given_lines(lines):
-    """程式給的、附 檔名:行號 的行（「檔名:行號　內容」：系統推來的事件的已知與附上的紀錄，檔名是工作目錄底下的寫法；也收沒有檔案的結果裡的
-    「#N 原文第 k 行」）→ [(檔名:行號, 內容)]；其他的行（標題、說明）略過。"""
-    out = []
-    for ln in lines or []:
-        head, sep, body = str(ln).partition("　")
-        if sep and (REF.fullmatch(head) or ROW.fullmatch(head)):
-            out.append((head, body))
-    return out
-
-
-def given_rows(given, path, first, last, cwd):
-    """程式給的行（given_lines 的寫法）裡有沒有 path:first～last → (那幾行（檔案:行號：內容）, 那幾行的原文)：沒有用工具讀過也可以當出處
-    （框架討論紀錄第 2 節〈第 28 步：第 4 步量完之後（定案）〉），核對照樣看那一行。路徑的結尾一樣就算（同 rows_from_archives）。"""
-    rows, texts, root = [], [], os.path.abspath(cwd or ".")
-    for head, body in given_lines(given):
-        p, n = head.rsplit(":", 1)
-        full = os.path.join(root, p)
-        if (full == path or full.endswith("/" + path)) and first <= int(n) <= last:
-            rows.append(f"{p}:{n}：{body}")
-            texts.append(f"{head}　{body}")
-    return rows, texts
-
-
-def rows_with(archives, token, cwd, given=()):
-    """這幾份存檔（[(#編號, 存檔的路徑)]）的收據裡、與程式給的行（given，given_lines 的寫法）裡寫著 token（整個字）的那幾行 → [檔案:行號]
-    （cwd 底下的寫法，照存檔的順序、程式給的行在後，不重複）：照原文寫的事實沒有引用到寫著它的那一行時，交回附上（exact_facts）。"""
+def rows_with(archives, token, cwd):
+    """這幾份存檔（[(#編號, 存檔的路徑)]）的收據裡寫著 token（整個字）的那幾行 → [檔案:行號]
+    （cwd 底下的寫法，照存檔的順序，不重複）：照原文寫的事實沒有引用到寫著它的那一行時，交回附上（exact_facts）。"""
     out, cache = [], {}
     pat = re.compile(rf"(?<![\w.]){re.escape(token)}(?!\w)")
     for _, archive in archives:
@@ -220,7 +196,6 @@ def rows_with(archives, token, cwd, given=()):
                 text = line_of(p, n, cache)
                 if text is not None and pat.search(text):
                     out.append(f"{rel(p, cwd)}:{n}")
-    out += [head for head, body in given_lines(given) if pat.search(body)]
     return list(dict.fromkeys(out))
 
 
@@ -443,10 +418,9 @@ def dropped(reported, answer, allowed=""):
     return list(dict.fromkeys(lost))
 
 
-def answer_problems(items, answers, cited, allowed, source, unknown=None, known=False, locate=None):
+def answer_problems(items, answers, cited, allowed, source, unknown=None, locate=None):
     """answers 每一項的核對（G4 的步驟 7）→ {項目編號: [沒過的原因]}；全部過了是空的。查不到要寫原因；要建議的項目（ADVICE）在別的項目
-    查到了時不收查不到（why_advice）、問題附上了已知時也不收（known：系統推來的事件，程式整理的事實就是根據，why_advice_known；schema 只給 answered，
-    文字開頭寫查不到的也交回），答到時不要求出處、
+    查到了時不收查不到（why_advice），答到時不要求出處、
     名稱也不用在出處裡（建議是根據查到的事實提出的做法，事實的出處在別的項目；有寫出處的照樣核對寫法與在不在該在的地方）。
     items：要回答的項目；answers：parse 過的每一項 {item, status, text, refs}；cited(ref, text, refs) → (種類, 對到的行, 那幾段的文字, 行號)，
     text、refs 是這一項的回答與全部的出處（#N 加行號的讀法照它們選，archive_lines），種類是 line／id／unknown（不在該在的地方）／form（寫法看不懂）；allowed：本來就有的字（問題、項目、子目標），不核對；
@@ -465,16 +439,12 @@ def answer_problems(items, answers, cited, allowed, source, unknown=None, known=
             base = [j for j in found if j != k]
             if ADVICE.search(item) and base:     # 要建議的那一項：建議不是紀錄裡查得到的事實，別的項目查到了就根據它寫做法
                 bad_why.append(why("why_advice", base="、".join(f"第 {j} 項" for j in base)))
-            elif ADVICE.search(item) and known:  # 系統推來的事件：附上的已知就是根據（框架討論紀錄第 2 節〈第 28 步：調度系統先分好已知與要查的（定案）〉）
-                bad_why.append(why("why_advice_known"))
             elif not a["text"]:                   # 查不到要寫理由
                 bad_why.append(why("why_no_reason"))
         else:
             advice = bool(ADVICE.search(item))
             if not a["refs"] and not advice:
                 bad_why.append(why("why_no_refs"))
-            if advice and known and a["text"].lstrip().startswith("查不到"):    # schema 讓它只能 answered（schemas._answer 的 must），字還是寫查不到
-                bad_why.append(why("why_advice_known"))
             ids = [x for x in dict.fromkeys(_ARCHIVE_ID.findall(a["text"]))
                    if not re.search(rf"(?<![\w#]){re.escape(x)}(?!\d)", allowed or "")]
             if ids:          # 存檔的 #編號只寫在 refs；e4b 把規格書的編號寫成「#2」（框架討論紀錄第 26 輪）

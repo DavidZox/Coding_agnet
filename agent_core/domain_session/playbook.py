@@ -1,8 +1,8 @@
-"""排查手冊——領域手冊的「推來的事件」那一部分（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉、〈領域手冊〉）：系統推來的事件照手冊查
-（agent_core/background/pushed.py）。內容只在手冊——一個領域一份、人看得懂的 .md（skills_system/<領域>/<HANDBOOK_NAME>），一類事件一節，每一節一張查法表、一張建議表，
+"""排查手冊——領域手冊的「推來的事件」那一部分（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉、〈領域手冊〉）：人問一個對象出了什麼事時照手冊查
+（agent_core/background/asked.py、技能 handbook_check；系統推來的事件原本也照它查，2026-12-27 收起來，標題沿用）。內容只在手冊——一個領域一份、人看得懂的 .md（skills_system/<領域>/<HANDBOOK_NAME>），一類事件一節，每一節一張查法表、一張建議表，
 寫法寫在手冊的開頭。這裡是通用的骨架：讀手冊、找到跟推來的事件對得上的那一節、照查法表一列一列在資料夾的 log 裡挑行（key=value 的事件照代碼與
 欄位、對象自己的 log 照檔名）、記下每一步查到的行或「查過、沒有」、照建議表挑出對得上的做法。哪一類事件該查哪裡（系統專用的知識）只寫在手冊裡。
-查到的行照「檔名:行號　時間 [等級] logger：訊息」寫（跟推來的已知同一種寫法），由 agent_core/background/pushed.py 加進已知；建議表有條件的那幾列對上了
+查到的行照「檔名:行號　時間 [等級] logger：訊息」寫，由 agent_core/background/asked.py 加進已知；建議表有條件的那幾列對上了
 ＝手冊查到原因（settled）：原因由程式照手冊說，AI 只寫處理建議；沒對上就照實說系統的紀錄只到這裡、交給值班的人（系統沒記的原因不補）。
 建議表也可以寫四欄（查到｜種類｜建議｜怎麼做；框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉）：種類是「做」（處理的做法）、「查（固定）」（下一步查哪裡，
 怎麼做跟查法表的「查哪裡」同一種寫法，程式直接查）或「查（開放）」（方向寫好、怎麼查交給 AI：範圍、查到、最多幾步、技能）；舊的兩欄都讀成「做」。
@@ -17,6 +17,7 @@ from . import handbook
 from ..common import knowledge
 from ..common.config import HANDBOOK_NAME
 
+LOOK_HEAD = "【固定查法】"          # look 查到的第一行的標題：程式全部先查的「查（固定）」
 _LINE = re.compile(r"\[([^\]]*)\] \[(\d+(?:\.\d+)?)\] \[([^\]]*)\]:(?: (.*))?")      # toolkit 錄的 log 一行
 _EVENT = re.compile(r"([A-Z][A-Z0-9_]+)((?: \w+=(?:\"(?:[^\"\\]|\\.)*\"|\S*))*)\s*$")
 _FIELD = re.compile(r'(\w+)=("(?:[^"\\]|\\.)*"|\S*)')
@@ -357,7 +358,7 @@ def run_book(book, fields, rows, t0):
 
 def cause_rows(book):
     """照手冊查完（playbook.run 的結果；沒有對上手冊是 None）→ 【原因】那幾行：查到原因的照手冊寫（AI 不改）；沒查到的照實說系統的紀錄只到這裡、
-    列手冊寫的做法、交給值班的人（系統沒記的原因不補）。推來的事件（agent_core/background/pushed.py）與人問的（agent_core/background/asked.py）共用同一份寫法。"""
+    列手冊寫的做法、交給值班的人（系統沒記的原因不補）。人問的（agent_core/background/asked.py）用。"""
     causes, advice = (book or {}).get("causes") or [], (book or {}).get("advice") or []
     if causes:
         return ["【原因】手冊查到的（程式照手冊寫的，AI 不改）："] + [x for c in causes for x in
@@ -366,15 +367,15 @@ def cause_rows(book):
             + (["【手冊寫的做法】"] + [f"- {a}" for a in advice] if advice else []) + ["【請值班的人確認】請到現場或系統上看"])
 
 
-def look(option, push, folder, skip=(), head="【選的查】"):
-    """照一個「查（固定）」的選項查（值已經填好；推來的那一刻之前的紀錄）→ {"lines": [第一行「<head>編號 建議：」，接著查到的行（line_text）],
+def look(option, push, folder, skip=()):
+    """照一個「查（固定）」的選項查（值已經填好；推來的那一刻之前的紀錄）→ {"lines": [第一行「【固定查法】編號 建議：」，接著查到的行（line_text）],
     "found": 新查到幾行}。skip：已經在已知裡的 檔名:行號，不重複放（第一行寫明有幾行已經在已知裡）；都沒有寫「查過、沒有」。
-    head：推來的事件是 AI 選的（pushed._pick），人問的是程式全部先查（asked.py）。"""
+    人問的（asked.py）全部先查（推來的事件原本是 AI 選的、寫【選的查】，2026-12-27 收起來）。"""
     rows = read_logs(folder) if folder and os.path.isdir(folder) else []
     picked = sorted(h[0] for h in _select(option["source"], rows, trigger_time(push, rows)))
     new = [r for r in picked if f"{r[1]}:{r[2]}" not in set(skip)]
     note = (f"（另外 {len(picked) - len(new)} 行已經在已知裡）" if len(new) < len(picked) else "") if picked else "查過、沒有"
-    return {"lines": [f"{head}{option['id']} {option['say']}：{note}"] + [line_text(r) for r in new], "found": len(new)}
+    return {"lines": [f"{LOOK_HEAD}{option['id']} {option['say']}：{note}"] + [line_text(r) for r in new], "found": len(new)}
 
 
 def run(push, folder, base):
