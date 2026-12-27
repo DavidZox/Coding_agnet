@@ -5,9 +5,9 @@
 - 這一句是不是手冊的哪一節（spoken）：有「認得的字」、又說到這個領域的東西（名單上的名字，或對象的字）——主 session 挑之前寫在這一句的旁邊（gate._gate_look），領域 session 寫在目錄前面。
   要它做事的那幾節（requests：在背景跑的、寫「做不到」的）的字要說在不是問句的那一小句（told）；說到了，主 session 就只能交給這個領域（gate._gate_asked）。
 - 給 AI 挑的目錄（menu）：這一句說到的名字是哪幾種（roster 的 kind），只列有那一種的節；一行寫名稱、對象、查得到哪些事、例子（只有名稱與例子時，「S1 是哪一台車在做」會被當成手冊沒有）。AI 挑之前先寫問的是哪一個東西，那個東西不是手冊管的（每一節的對象），就是手冊沒有（fits）——
-  手冊沒寫的事會被硬挑成最像的一節（「<某個程式> 的佇列有幾筆」挑成〈工作包走到哪〉）。
+  手冊沒寫的事會被硬挑成最像的一節（「<某個程式> 的佇列有幾筆」挑成〈工作包走到哪〉）。做法有一步拿整句話（{原話}）的節不對：那一步自己讀整句；同一項別的寫的不是東西的也不算（accept）。
 - 做法寫「自己查」（OPEN）的那一節（要找原因、沒有固定做法的）：挑到它就跟手冊沒有一樣，照原來的方式做——寫成一節，AI 才不會挑最像的那一節（〈為什麼卡住〉挑成〈走到哪〉）。
-- 照挑的排要做什麼（plan）：格子換成這一句說的那一種名字（說了好幾個就一個一份，各答各的；名單上沒有的照人說的填——讓技能照實說沒有）；一個都填不出來就做「沒說是哪一個」。
+- 照挑的排要做什麼（plan）：格子換成這一句說的那一種名字（說了好幾個就一個一份，各答各的；名單上沒有的照人說的填——讓技能照實說沒有，做法有一步拿整句話的節不填進名單讀到了的那一種、交給那一步說）；一個都填不出來就做「沒說是哪一個」。
 - 沒有模型、AI 挑不了的時候（offer；A①，框架討論紀錄第九十三次）：程式照同一套（認得的字、名字的種類、對象的字）列這一句能用的節與要做的，給人按（gate._gate_nomodel）。
 執行、AI 回答與核對在領域 session（domain_session._book）。手冊不寫回答要說什麼：以前有一行「回答要有」，小的模型照它抄、不答人問的那一件（設計筆記 2.267）。
 """
@@ -40,8 +40,8 @@ def words_of(flow):
 
 
 def parse(text, path, kinds, tools):
-    """手冊的原文 → ([一節 {id, no（編號：不變的，題目照它編；AI 看不到）, name, says, words, of（對象的字）, kinds, got（查得到）, do, bare: [(技能, 參數)], cannot, open（做法是自己查）}],
-    [寫錯的地方])。kinds：words_of 的結果；tools：這個領域的技能清單。"""
+    """手冊的原文 → ([一節 {id, no（編號：不變的，題目照它編；AI 看不到）, name, says, words, of（對象的字）, kinds, got（查得到）, do, bare: [(技能, 參數)], cannot, open（做法是自己查）,
+    raw（做法有一步拿整句話：{原話}）}], [寫錯的地方])。kinds：words_of 的結果；tools：這個領域的技能清單。"""
     asks, problems = [], []
     for s in knowledge.sections(text, LABELS)[1]:
         ln = s["lines"]
@@ -51,6 +51,7 @@ def parse(text, path, kinds, tools):
         ask = {"id": str(len(asks) + 1), "no": ln.get("編號", ""), "name": s["name"], "says": ln[LABELS[0]], "words": _list(ln.get("認得的字")), "of": _list(ln.get("對象")), "got": ln.get("查得到", ""),
                "do": _steps(ln.get("做法")), "bare": _steps(ln.get("沒說是哪一個")), "cannot": ln.get("做不到", ""), "open": ln.get("做法", "").strip() == OPEN}
         ask["do"] = [] if ask["open"] else ask["do"]
+        ask["raw"] = any(RAW in _SLOT.findall(args) for _, args in ask["do"])
         ask["kinds"] = [kinds[w] for w in ask["of"] if w in kinds]
         if s["name"] == NONE or s["name"] in {a["name"] for a in asks}:
             bad.append("名稱重複，或跟目錄最後那一行一樣")
@@ -171,17 +172,25 @@ def accept(rows, asks, acts, items, found, lost, none, others=()):
     - 請它做的那幾節（acts：{編號: 節}）：話裡沒有要求（wanted）就不做——同一項還挑了問的，只照問的做；沒有就是手冊沒有。AI 寫的東西對不上（「做完跟我說」），
       這一項又只說到一個那一節對象那一種的東西（S1 是工作包），照它做（_only；待辦 #172：寫成要盯「做完跟我說」，整項變成手冊沒有、開放給 AI）。
     - 問的東西要是手冊管的（fits）；同一項、同一節寫了好幾筆（「第二站」「做完」），有一筆是就算。說了名單上沒有的名字（lost）時不對：照人說的查，技能會照實說沒有。
+    - 做法有一步拿整句話（{原話}）的節：不對 AI 寫的東西——那一步自己讀整句，盯不了、對不到它照實說；同一項挑了它、收下了，別的寫的不是東西的那幾筆不算
+      （待辦 #202：「任何一台車電量低於 15 都要叫我」寫成〈…條件成立時叫我〉與〈電量與充電〉兩筆，「電量低於 15」讓整項變成手冊沒有、開放給 AI 去翻容器。同一項真的還有一件
+      手冊沒有的事會漏答——使用者 2026-12-27「漏答比都不答跟答錯好」）。
     - 問的是別的領域管的東西（others：這一句說到的那幾個字，例：「容器」）→ 手冊沒有：「<車> 的容器有在跑嗎？」不能拿那台車的位置來答；那一項只說到那個東西、沒有說這個領域的
       名字（「它的容器有在跑嗎？」）也是。"""
     what = [" ".join(str(r["what"] or "").split()) for r in rows]
     away = {r["item"] for r in rows if any(said(x, items[r["item"] - 1]) for x in others) and not any(said(h["name"], items[r["item"] - 1]) for h in found)}
-    fit = {(r["item"], r["matter"]) for r, w in zip(rows, what) if r["item"] not in away and not any(said(x, w) for x in others) and (lost or fits(asks, w, found))}
+    elsewhere = [r["item"] in away or any(said(x, w) for x in others) for r, w in zip(rows, what)]
+    raw = {a["id"]: a["name"] for a in asks if a["raw"]}
+    fit = {(r["item"], r["matter"]) for r, w, out in zip(rows, what, elsewhere) if not out and (lost or r["matter"] in raw or fits(asks, w, found))}
+    whole = {k: raw[m] for k, m in fit if m in raw and (m not in acts or wanted(acts.values(), items[k - 1]))}       # 這一項整句交給那一節
     picks, whats = [], []
-    for r, w in zip(rows, what):
+    for r, w, out in zip(rows, what, elsewhere):
         key, why = (r["item"], r["matter"]), ""
         if r["matter"] in acts and not wanted(acts.values(), items[r["item"] - 1]):
             why = "（話裡沒有要求）"
             key = None if any(q["item"] == r["item"] and q["matter"] not in acts for q in rows) else (r["item"], none)
+        elif r["matter"] != none and key not in fit and not out and r["item"] in whole:
+            why, key = f"（整句交給〈{whole[r['item']]}〉）", None
         elif r["matter"] != none and key not in fit:
             one = _only(acts[r["matter"]], items[r["item"] - 1], found) if r["matter"] in acts and r["item"] not in away else None
             why, key = (f"（這一項只說到「{one}」，照它）", key) if one else ("（手冊沒有管這個東西）", (r["item"], none))
@@ -196,11 +205,14 @@ def _only(ask, text, found):
     return hits[0] if len(hits) == 1 else None
 
 
-def _named(ask, word, text, found, lost):
+def _named(ask, word, text, found, lost, read=()):
     """格子 {word} 在這一項填哪幾個：這一項的字裡說到的那一種名字，加上說了、名單上沒有的（lost；照人說的填，讓技能照實說沒有）；這一項都沒說到就是這一句
-    （found：連主 session 補出來的）說到的，再沒有就是 lost。"""
+    （found：連主 session 補出來的）說到的，再沒有就是 lost。做法有一步拿整句話的節（raw）不把 lost 填進名單讀到了的那一種（read）：上面沒有就不是那一種，交給那一步照實說
+    （待辦 #201：讀不到車的名單時「amr_07 電量低於 30 叫我」的 amr_07 被填進 {工作包}，track 說沒有這個工作包、後面的 remind 不做）；那一種的名單讀不到的照樣填——
+    不知道是不是，讓那一步照實說讀不到（第一百零二次：事件資料庫連不到時「WP_0815 到第二站的時候叫我」不填，track 不做，remind 從網頁讀得到名單、只說盯不了）。"""
     kind = ask["kinds"][ask["of"].index(word)]
     mine = [h["name"] for h in found if h["kind"] == kind]
+    lost = () if ask["raw"] and kind in read else lost
     return [n for n in mine + list(lost) if said(n, text)] or mine or list(lost)
 
 
@@ -221,9 +233,10 @@ def _bare(text):
     return re.sub(r"[\W_]+", "", text or "").casefold()
 
 
-def plan(asks, picks, items, found, lost=(), whole=lambda skill: False):
+def plan(asks, picks, items, found, lost=(), read=(), whole=lambda skill: False):
     """AI 挑的 picks（[(第幾項, 節的編號)]）→ 一份一份要做的 [{ask, items: [第幾項], steps: [(技能, 參數, 第幾步)]}]：同一節、要做的一樣的併成一份（兩項只做一次）；做法只有一步、說了好幾個名字的，
-    一個名字一份（一份裡放兩個，小的模型只答第一個）；做不到的節 steps 是空的。found：名單上對到的名字 [{name, kind}]；lost：說了、名單上沒有的名字；whole(技能)：參數整段交給它的（在背景跑的）——其他的是指令列，
+    一個名字一份（一份裡放兩個，小的模型只答第一個）；做不到的節 steps 是空的。found：名單上對到的名字 [{name, kind}]；lost：說了、名單上沒有的名字；read：名單讀到了的那幾種（roster.read）；
+    whole(技能)：參數整段交給它的（在背景跑的）——其他的是指令列，
     名字中間有空白的要加引號（「15 號點」不加會變成兩個參數）。"""
     by_id, out = {a["id"]: a for a in asks}, []
     for k, aid in picks:
@@ -231,7 +244,7 @@ def plan(asks, picks, items, found, lost=(), whole=lambda skill: False):
         steps = []
         for n, (skill, args) in enumerate(ask["do"]):
             slot = next((w for w in _SLOT.findall(args) if w != RAW), None)
-            for name in [None] if slot is None else _named(ask, slot, text, found, lost):
+            for name in [None] if slot is None else _named(ask, slot, text, found, lost, read):
                 name = name if name is None or whole(skill) else quote_cli_arg(name)
                 steps.append((skill, _SLOT.sub(lambda m, name=name: text if m.group(1) == RAW else name, args), n))
         steps = steps or [(skill, args.replace("{" + RAW + "}", text), n) for n, (skill, args) in enumerate(ask["bare"])]

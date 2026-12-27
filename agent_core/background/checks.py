@@ -573,7 +573,8 @@ class Checks:
         return f"{_after(target)}的{what}" + (f"{BELOW} {sp['below']:g}" if sp["below"] is not None else "變了")
 
     def asks(self, said, drop=()):
-        """用說的設可以挑的（track.Service.ask 跟追蹤的時機合在一起列）→ ([候選], [讀不到名單的原因], {東西: 名單（_members；讀得到的）})——名單是同一次讀的，
+        """用說的設可以挑的（track.Service.ask 跟追蹤的時機合在一起列）→ ([候選], [讀不到名單的原因：讀不到的幾種寫成一段、原因寫第一個——網頁連不到時每一種只差網址，
+        以前一種一段，一句五百多字（待辦 #203）], {東西: 名單（_members；讀得到的）})——名單是同一次讀的，
         給呼叫端對人說的名字（track.Service.ask：在追的、名單上都對不到的照實說，不換成全部；第一百零一次）。
         只列句子說到的那幾種東西（〈先查再挑〉只給跟這一句有關的；待辦 #195）：說到＝名單上的名字對到、那種東西的字（check_add 的鍵，例：車）在句子裡、或它按鈕上的字（_looks）有一個在句子裡；
         沒說到的那幾種一個都不列（程式不對、也不給 AI 挑）。
@@ -582,11 +583,10 @@ class Checks:
         spec 是 None、need 寫缺什麼（挑到了照實問，不替人填）。
         候選：{engine: "check", domain, thing, which, name（對到的那一個在按鈕上的字；全部是空的）, words（按鈕上的字：名字、欄位的名字、低於、太久沒動、事件的等級的字）,
         text（_text）, spec（按了「對」交給 add 的那一份；多久看一次照用點的預設）, need}。"""
-        flat, problems, members, found = re.sub(r"\s+", "", said or ""), [], {}, {}
+        flat, unread, members, found = re.sub(r"\s+", "", said or ""), [], {}, {}
         for thing in self.kinds:
             got, err = self._members(thing)
-            if err:
-                problems.append(f"讀不到{thing}的名單（{err}）")
+            unread += [(thing, err)] if err else []
             members[thing] = got
             found[thing] = [m for m in got if any(tracking._has(flat, re.sub(r"\s+", "", w)) for w in m[2])]
         nums = numbers(said, list(drop) + [w for got in found.values() for m in got for w in m[2]])
@@ -610,6 +610,7 @@ class Checks:
                         out.append({"engine": "check", "domain": self.domain, "thing": thing, "which": key, "name": names[0] if names else "", "words": names + words,
                                     "text": self._text(sp, roster, need), "spec": None if need else sp,
                                     "need": ("低於多少" if fill[0] == "below" else "幾分鐘算太久") if need else ""})
+        problems = [f"讀不到{'、'.join(t for t, _ in unread)}的名單（{unread[0][1]}）"] if unread else []
         return out, problems, {thing: members[thing] for thing in self.kinds if members[thing]}
 
     def each(self, cand):

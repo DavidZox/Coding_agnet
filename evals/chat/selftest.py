@@ -1296,9 +1296,10 @@ def main():
             down, url = run("網頁連不到", "api_query_cmd.py", "rmf", "robots"), parts["url"].rstrip("/")
             assert down.startswith("[ERROR]") and url in down and scen._NOBODY not in down and url in run("網頁連不到", status, "rmf", "tb1"), ("兩個工具說的是同一個位址", down)
             assert "S1 模擬：兩站" in run("資料庫連不到", "api_query_cmd.py", "rmf", "packages")
-            for when, bad in (("", 0), ("網頁連不到", 1), ("資料庫連不到", 1), ("都連不到", 2)):
+            for when, bad, kinds in (("", 0, ["car", "point", "thing"]), ("網頁連不到", 1, ["thing"]), ("資料庫連不到", 1, ["car", "point"]), ("都連不到", 2, [])):
                 read, problems = roster.read(parts, *scen._anchor_world(when)["roster"](parts))
-                assert len(problems) == bad and bool(read["cars"]) == ("網頁" not in when and when != "都連不到") and bool(read["things"]) == (when in ("", "網頁連不到")), (when, read, problems)
+                assert len(problems) == bad and bool(read["cars"]) == ("網頁" not in when and when != "都連不到") and bool(read["things"]) == (when in ("", "網頁連不到")) \
+                    and read["read"] == kinds, (when, read, problems)          # 讀到了哪幾種（第一百零二次：整句交給 remind 的那一節照它填格子）
             for when in ("", "資料庫連不到"):
                 with tempfile.TemporaryDirectory() as tmp_root:
                     source = scen._source(None if when else scen._rmf_events())

@@ -2018,7 +2018,7 @@ def main():
             assert handbook.menu(asks, set()) == asks
             # 照挑的排要做什麼
             c1, w1, w2 = {"name": "c1", "kind": "car"}, {"name": "第一單", "kind": "thing"}, {"name": "第二單", "kind": "thing"}
-            todo = lambda picks, items, found, lost=(): [(g["ask"]["name"], g["items"], [x[:2] for x in g["steps"]]) for g in handbook.plan(asks, picks, items, found, lost)]
+            todo = lambda picks, items, found, lost=(), read=(): [(g["ask"]["name"], g["items"], [x[:2] for x in g["steps"]]) for g in handbook.plan(asks, picks, items, found, lost, read)]
             assert todo([(1, "1")], ["c1 在哪"], [c1]) == [("推車在哪", [1], [("status_check", "wms c1")])]
             assert todo([(1, "1")], ["推車都在哪"], []) == [("推車在哪", [1], [("status_check", "wms 全部")])], "沒說是哪一個"
             assert todo([(1, "1")], ["c7 在哪"], [], ["c7"]) == [("推車在哪", [1], [("status_check", "wms c7")])], "名單上沒有的照人說的填：讓技能照實說沒有，不拿別的來答"
@@ -2028,6 +2028,15 @@ def main():
             assert todo([(1, "2"), (2, "3")], ["第一單揀到哪？", "好了叫我"], [w1]) == [("訂單揀到哪", [1], [("status_check", "wms 第一單")]),
                                                                            ("揀好叫我", [2], [("track", "第一單"), ("remind", "好了叫我")])], "這一項沒說名字就用這一句說到的"
             assert todo([(1, "3")], ["揀好叫我"], []) == [("揀好叫我", [1], [("remind", "揀好叫我")])], "填不出來的那一步不做"
+            # 做法有一步拿整句話（{原話}）的節：名單讀到了、上面沒有的名字不填進那一種的格子——不是那一種，交給那一步照實說（待辦 #201：讀不到車的名單時
+            # 「tb1 電量低於 30 叫我」的 tb1 被填進 {工作包}，track 說沒有這個工作包、remind 不做）；那一種的名單讀不到的照樣填——不知道是不是，讓那一步照實說讀不到
+            # （第一百零二次錨點 RMF-Q4-12：事件資料庫連不到時「S1 到第二站的時候叫我」不填，track 不做，remind 從網頁讀得到名單、只說盯不了）；對到的照填；沒有那一步的節照舊照人說的填（上面「c7 在哪」）
+            assert [a["raw"] for a in asks] == [False, False, True, False], [a["raw"] for a in asks]
+            every = ["car", "point", "thing"]
+            assert todo([(1, "3")], ["c7 好了叫我"], [], ["c7"], every) == [("揀好叫我", [1], [("remind", "c7 好了叫我")])], "名單讀到了、上面沒有：不是訂單，不填進 {訂單}"
+            assert todo([(1, "3")], ["c7 好了叫我"], [], ["c7"], ["car", "point"]) == [("揀好叫我", [1], [("track", "c7"), ("remind", "c7 好了叫我")])], "訂單的名單讀不到：照人說的填，讓 track 照實說讀不到"
+            assert todo([(1, "3")], ["第一單跟 c7 好了叫我"], [w1], ["c7"], every) == [("揀好叫我", [1], [("track", "第一單"), ("remind", "第一單跟 c7 好了叫我")])], "對到的照填、對不到的交給整句"
+            assert todo([(1, "1")], ["c7 在哪"], [], ["c7"], every) == [("推車在哪", [1], [("status_check", "wms c7")])], "沒有拿整句那一步的節：名單讀到了也照人說的填（技能照實說沒有）"
             assert todo([(1, "1"), (2, "1")], ["c1 在動嗎？", "還是停著？"], [c1]) == [("推車在哪", [1, 2], [("status_check", "wms c1")])], "兩項一樣的只做一次"
             assert todo([(1, "4")], ["取消第一單"], [w1]) == [("改訂單", [1], [])]
             # 沒有模型時程式照手冊列的（offer；A①，第九十三次）：同一套換到倉庫照樣列——說了認得的字只列那幾節；沒有的照名字的種類列（要它做事的要說到它的字才列、做不到的要說到它的字、
@@ -2049,12 +2058,25 @@ def main():
             found = [{"name": "月台", "what": "D-1 號點", "kind": "point"}]
             found += [{"name": "北側月台", "what": "D-9 號點", "kind": "point"}]
             assert all(handbook.fits(asks, x, found + [{"name": "15 號點", "what": "點", "kind": "point"}]) for x in ("月台", "北側", "點 15", "D-1 號點", "每一張單", "第二個架位", "ord-0001", "它", "")) and not any(handbook.fits(asks, x, found) for x in ("輸送帶", "倉庫的系統"))
-            # 請它做的那幾節：AI 寫的東西對不上（「好了叫我」不是東西），這一項只說到一個那一種的東西 → 照它；說到兩個、或是問的那幾節，照舊是手冊沒有（待辦 #172）
+            # 請它做的那幾節：AI 寫的東西對不上（「好了叫我」不是東西），這一項只說到一個那一種的東西 → 照它；說到兩個、或是問的那幾節，照舊是手冊沒有（待辦 #172）——
+            # 做法只有 track 的節（真的那一本〈一直看著一個工作包〉）；做法有拿整句那一步的節不對寫的東西，說到兩個也照做（兩個都追、整句交給 remind；待辦 #202）
             acts = {a["id"]: a for a in handbook.acts_of(asks, {"track", "remind"}.__contains__)}
+            watch = handbook.parse(ask_book.replace("- 做法：track {訂單}；remind {原話}\n", "- 做法：track {訂單}\n- 沒說是哪一個：track 全部\n", 1), "wms/HANDBOOK.md", kinds, tools)
+            assert watch[1] == [] and not watch[0][2]["raw"], watch[1]
             one, two = {"name": "第一單", "what": "訂單「第一單」", "kind": "thing"}, {"name": "第二單", "what": "訂單「第二單」", "kind": "thing"}
-            took = lambda matter, item, found: handbook.accept([{"item": 1, "what": "好了叫我", "matter": matter}], asks, acts, [item], found, [], "5")
+            took = lambda matter, item, found, book=watch[0]: handbook.accept([{"item": 1, "what": "好了叫我", "matter": matter}], book, {a["id"]: a for a in handbook.acts_of(book, bg)}, [item], found, [], "5")
             assert took("3", "幫我看第一單，好了叫我", [one]) == ([(1, "3")], ["好了叫我（這一項只說到「第一單」，照它）"]) and took("3", "第一單跟第二單好了叫我", [one, two])[0] == [(1, "5")] \
                 and took("2", "第一單好了叫我", [one])[0] == [(1, "5")], "問的那幾節不替它填"
+            assert took("3", "第一單跟第二單好了叫我", [one, two], asks) == ([(1, "3")], ["好了叫我"]), "拿整句話的節：不對寫的東西，說到兩個也照做"
+            # 挑到拿整句話的那一節（揀好叫我）：不對 AI 寫的東西（那一步自己讀整句）；同一項收下了它，別的寫的不是東西的那一筆不算、不讓整項變成手冊沒有（待辦 #202：
+            # 「任何一台車電量低於 15 都要叫我」寫成〈…條件成立時叫我〉＋〈電量與充電〉兩筆、整項開放給 AI 去翻容器）；說到別的領域的東西、明寫手冊沒有、話裡沒有要求、沒挑那一節的照舊
+            pick = lambda rows, item, found=(), others=(): handbook.accept([{"item": 1, "what": w, "matter": m} for w, m in rows], asks, acts, [item], list(found), [], "5", others)
+            assert pick([("任何一張單", "3"), ("揀超過 10 分鐘", "1")], "任何一張單揀超過 10 分鐘都叫我") == ([(1, "3")], ["任何一張單", "揀超過 10 分鐘（整句交給〈揀好叫我〉）"]), "量到的那一種拆法"
+            assert pick([("任何一張單", "1"), ("揀超過 10 分鐘", "3")], "任何一張單揀超過 10 分鐘都叫我")[0] == [(1, "1"), (1, "3")], "對調：挑到那一節的那一筆寫的不是東西也收"
+            assert pick([("揀超過 10 分鐘", "3")], "揀超過 10 分鐘都叫我")[0] == [(1, "3")] and pick([("揀超過 10 分鐘", "3")], "揀超過 10 分鐘了嗎？")[0] == [(1, "5")], "只有這一筆、寫的不是東西也收；話裡沒有要求照舊不做"
+            assert pick([("第一單", "3"), ("輸送帶", "1")], "第一單好了、輸送帶停了都叫我", [one], ["輸送帶"])[0] == [(1, "3"), (1, "5")], "說到別的領域的東西：照舊手冊沒有"
+            assert pick([("第一單", "3"), ("揀超過 10 分鐘", "5")], "第一單揀超過 10 分鐘叫我", [one])[0] == [(1, "3"), (1, "5")], "明寫手冊沒有的照舊"
+            assert pick([("c1", "1"), ("電力", "2")], "c1 在哪、電力多少", [{"name": "c1", "what": "車「c1」", "kind": "car"}])[0] == [(1, "1"), (1, "5")], "沒挑拿整句的那一節：照舊"
             # 回答只有他說的那個名字、沒有說它怎樣：不算回答；答的是別的東西（哪一台車）、幾站，一個字也是回答
             w1 = [{"name": "第一單", "what": "訂單「第一單 兩件」", "kind": "thing"}]
             assert [handbook.only_name(x, w1) for x in ("第一單", "「第一單　兩件」。", "訂單「第一單 兩件」", "c1", "兩件", "第一單揀好了", "有。")] == [True, True, True, False, False, False, False] and not handbook.only_name("c1", [])
@@ -2064,6 +2086,7 @@ def main():
             assert reg["ask_problems"] == [] and [n for n, d in reg["domains"].items() if d["asks"]] == ["rmf_dispatch"], reg["ask_problems"]
             real = reg["domains"]["rmf_dispatch"]
             assert all(sk in real["tools"] and sk not in GUARDED_SKILLS for a in real["asks"] for sk, _ in a["do"] + a["bare"]) and len(real["asks"]) >= 6
+            assert [a["no"] for a in real["asks"] if a["raw"]] == ["RMF-Q4"], "拿整句話的節（對不到的名字不填、寫的東西不對）只有〈…條件成立時叫我〉"
             assert playbook.load(os.path.join(tmp, "skills_system"))[1] == []
             # 請它看著的那一節認得「追」：網頁上就叫「在追的」（2026-12-23 漏了，「幫我追 <工作包>」兩個模型 6 次都只查一次就結束）
             assert [[n for _, n in handbook.spoken(real["asks"], x, {"thing"})] for x in ("幫我追 WP_0815", "追蹤 WP_0815", "幫我監控 WP_0815")] == [["一直看著一個工作包，做完或出事通知我"]] * 3 and handbook.spoken(real["asks"], "WP_0815 到哪了", {"thing"}) == []
@@ -2109,9 +2132,10 @@ def main():
             agent.background_skills = {"track": lambda raw: (calls.append(("track", raw)) or f"[PASS] 開始追「{raw}」：做完、出事另外通知。", []),
                                        "remind": lambda raw: (calls.append(("remind", raw)) or "[ERROR] 沒有可以設提醒的時機。下一步：先追那一張。", [])}
 
-            def ask(said, found=(), lost=(), items=None, home=True, other=None, whole=True, **script):
+            def ask(said, found=(), lost=(), items=None, home=True, other=None, whole=True, read=("car", "point", "thing"), **script):
                 ollama.chat, calls[:] = Book(**script), []
-                job = domain_session.DomainSession(agent, reg).start(said, said, items or [said], home={"domain": "wms", "found": list(found), "lost": list(lost), "whole": whole, "other": other} if home else None)
+                job = domain_session.DomainSession(agent, reg).start(said, said, items or [said], home={"domain": "wms", "found": list(found), "lost": list(lost), "whole": whole, "read": list(read),
+                                                                                                         "other": other} if home else None)
                 return job, ollama.chat
             c1, w1 = {"name": "c1", "what": "車", "kind": "car"}, {"name": "第一單", "what": "訂單「第一單」", "kind": "thing"}
             try:
@@ -2172,6 +2196,12 @@ def main():
                 agent.background_skills["track"] = lambda raw: (calls.append(("track", raw)) or "[ERROR] 沒有這一張。下一步：換名字。", [])
                 job, _ = ask("第一單揀好叫我", [w1], picks=[[(1, "3")]])
                 assert calls == [("track", "第一單")] and job["book"]["reply"] == "沒有做成。沒有這一張。", (calls, job["book"])
+                # 整句交給 remind 的那一節、說了名單上沒有的名字（待辦 #201；第一百零二次）：訂單的名單讀到了 → 不是訂單，track 不做、整句交給 remind 照實說；
+                # 訂單的名單讀不到 → 不知道是不是，照人說的填，讓 track 照實說（錨點 RMF-Q4-12：事件資料庫連不到時 track 說讀不到；不填的話 remind 從網頁讀得到名單、只說盯不了）
+                job, _ = ask("c7 好了叫我", lost=["c7"], picks=[[(1, "3")]])
+                assert calls == [("remind", "c7 好了叫我")] and job["book"]["reply"] == "沒有做成。沒有可以設提醒的時機。", (calls, job["book"])
+                job, _ = ask("c7 好了叫我", lost=["c7"], picks=[[(1, "3")]], whole=False, read=["car", "point"])
+                assert calls == [("track", "c7")] and job["book"]["reply"] == "沒有做成。沒有這一張。", (calls, job["book"])
                 # 都做成的（請它做的事：每一步都在背景跑）：系統直接說做了什麼、還要按什麼，不叫 AI（它會說成已經設好了、或正在等）；技能寫給 AI 的「使用者」換成「你」
                 agent.background_skills = {"track": lambda raw: ("[PASS] 開始追。", []), "remind": lambda raw: ("[PASS] 問使用者：對嗎？——使用者按了才開始等。", [])}
                 job, chat = ask("第一單揀好叫我", [w1], picks=[[(1, "3")]])
@@ -4191,11 +4221,11 @@ def main():
             t0 = datetime(2026, 12, 27, 9, 0, 0, tzinfo=timezone(timedelta(hours=8)))
             at = lambda t: (t0 + timedelta(seconds=t)).timestamp()                         # noqa: E731
             hms = lambda t: datetime.fromtimestamp(at(t)).strftime("%H:%M:%S")             # noqa: E731
-            now, down = [at(0)], []
+            now, down, cut = [at(0)], [], set()                                            # cut：讀不到的那幾個查法（待辦 #203）
 
             def fetch(view):
-                if down:
-                    return None, "連不上"
+                if down or view["get"] in cut:
+                    return None, "連不上" + (f" {view['get']}" if view["get"] in cut else "")
                 t = round(now[0] - at(0))
                 if view["get"] == "/api/carts":
                     return {"stamp": now[0], "carts": [{"id": "c1", "state": "go", "power": 50 if t < 100 else 25}, {"id": "c2", "state": "idle", "power": 80},
@@ -4312,8 +4342,13 @@ def main():
             got = s2.asks("c1 電力低於 30")[2]
             assert set(got) == {"車", "訂單"} and [m[0] for m in got["車"]] == ["c1", "c2", "7"], ("名單也回（同一次讀的；第一百零一次）", got)
             down.append(1)
-            assert s2.asks("c1 電力低於 30")[1:] == (["讀不到車的名單（讀不到：連不上）", "讀不到訂單的名單（讀不到：連不上）"], {})
+            assert s2.asks("c1 電力低於 30")[1:] == (["讀不到車、訂單的名單（讀不到：連不上）"], {}), "讀不到的幾種寫成一段、原因一個（待辦 #203：網頁連不到時一句五百多字）"
             down.clear()
+            cut.add("/api/orders")
+            assert s2.asks("c1 電力低於 30")[1] == ["讀不到訂單的名單（讀不到：連不上 /api/orders）"], "只有一種讀不到：只寫那一種"
+            cut.add("/api/carts")
+            assert s2.asks("c1 電力低於 30")[1] == ["讀不到車、訂單的名單（讀不到：連不上 /api/carts）"], "原因只差網址：寫第一個讀不到的"
+            cut.clear()
             # Service.ask：一個入口（沒有在追的，只有條件）
             jobs = os.path.join(tmp, "checks_said_jobs")
             mine = make("checks_said_svc")
@@ -4340,7 +4375,7 @@ def main():
             card = bg.ask("c1 電力低於 30 叫我", fake(), notes.append)
             down.clear()
             assert heard == [] and "pick" not in card and card["lost"] == ["c1"] \
-                and card["none"] == "讀不到名單，對不出「c1」是哪一個（讀不到車的名單（讀不到：連不上）；讀不到訂單的名單（讀不到：連不上））", card
+                and card["none"] == "讀不到名單，對不出「c1」是哪一個（讀不到車、訂單的名單（讀不到：連不上））", card
             card = bg.ask("c1 電力低於 30 叫我", fake(), notes.append)
             say = "每 1 分鐘看 c1 的電力，低於 30 才說"
             assert heard == [] and notes == [] and card["by"] == "程式" and card["pick"] == {"id": "check:wms", "key": card["pick"]["key"], "text": "c1 的電力低於 30", "say": say} \
@@ -5824,7 +5859,7 @@ def main():
                           "做完的不再看）；存檔、重新開不重說、關掉不看、移除、內建的不能移除、改了重新開始；Service 的 check_change", t_checks_mine),
                          ("用說的設定期檢查與記了某一種事件（假的第二個系統，check_add 寫了 events）：句子裡的數字程式取（第幾不算、名字先拿掉、單位）；events 寫錯指出來；"
                           "記了某一種事件的按鈕、核對、名字與那一句；看一次（第一次之前的不算、等級對又說到它、頓號分開、學過的名字、最多幾筆、重建接著讀、讀不到下一次接著讀、附上那一句、重新開不重說）；"
-                          "asks（哪一個只照名單上的名字、只有數字的不算、沒對到是全部、數字與單位、要數字的照樣列）；一個入口：程式對到一個條件不叫 AI、按了才加（跟用點的同一份、多存那一句）、"
+                          "asks（哪一個只照名單上的名字、只有數字的不算、沒對到是全部、數字與單位、要數字的照樣列、讀不到的幾種寫成一段）；一個入口：程式對到一個條件不叫 AI、按了才加（跟用點的同一份、多存那一句）、"
                           "對不上不加、沒說哪一個列每一個、還少數字照實問、已經有照實說、都沒對到照實說盯不了並列可以盯的、時機與條件一起列（挑到條件、列了可以盯的不附時機的提示）、整個走完照舊、打字回對／不對、還沒按補的那一句", t_checks_said),
                          ("提醒（假的第二個系統：卡寫「提醒：揀貨、裝箱」）：還沒到的時機照卡、計畫與拓樸列（照會發生的順序、在等的與到了的不再列、"
                           "網頁最多列幾個、卡上沒寫不列）；點了等，第一次出現時跟進度同一次讀說一次（字照實際的那一站）；點的時候已經到了直接說幾點到；"
@@ -5842,7 +5877,7 @@ def main():
                           "無頭的 Chrome 真的開網頁（沒有 Chrome 略過）：一包一則照讀到的更新、看圖的按鈕留著、右側放大縮小、一般的對話照樣通、按鈕、點了開始、停止、重新整理不重複、對不到照實說；"
                           "「提醒我」列時機、點了一行在等、按「不用了」取消的不說、到了另外一則與打勾、重新整理與重新啟動不重複", t_tracking_web),
                          ("領域手冊「人問的事」（假的第二個系統：倉庫）：跟排查手冊寫在同一本、各讀各的；寫錯指出哪一節；認得的字要說到這個領域的東西才算；目錄只列跟這一句的名字有關的節；"
-                          "照挑的排要做什麼——好幾個名字各做一次、名單上沒有的照人說的填、沒說是哪一個、兩項一樣的只做一次；真的那一本沒有寫錯的", t_handbook_asks),
+                          "照挑的排要做什麼——好幾個名字各做一次、名單上沒有的照人說的填（拿整句話的節不填）、沒說是哪一個、兩項一樣的只做一次；拿整句話的節不對寫的東西、同一項別的寫的不是東西的不算；真的那一本沒有寫錯的", t_handbook_asks),
                          ("照手冊「人問的事」做（假的第二個系統）：AI 挑一節 → 程式照做 → AI 一兩句 → 程式核對、附原文；叫 AI 兩次；數字不在結果裡的交回一次、還是不對只給原文；做不到的不查；"
                           "沒做成的程式先說；手冊沒有的照原來的迴圈做、AI 看到的字一模一樣；手冊寫錯時不用", t_handbook_book),
                          ("推來之前改了什麼：從推來的那一行出發，地圖「影響」寫著它的節推來之前的最後幾筆（整頁存檔只列改了的、沒有前一次列那個程式的參數）、"

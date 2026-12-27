@@ -203,7 +203,7 @@ class DomainSession(ReportChecks):
         looked：系統先查到這件事裡的名字是什麼（gate._gate_names；〈先查〉）→ 第一則多一段；那幾個名字的全名填參數、寫回答都算有根據（sources、_allowed），
         提煉長輸出時也看得到（_anchor）。
         sides：這一句說到兩個地方的東西（gate._gate_sides 的 {home, other, names, words…}；〈再確認〉）→ 回報時核對出處是不是那個東西的（_other_source）。
-        home：第一關只挑了一個領域時的 {domain, found: 這一句的名字在它名單上是什麼 [{name, what, kind}], lost: 說了、名單上沒有的名字, other: 又說到別的領域管的東西時 {words: 那幾個字, text: 那是哪裡管的}}（gate._gate_apply）→ 那個領域的手冊
+        home：第一關只挑了一個領域時的 {domain, found: 這一句的名字在它名單上是什麼 [{name, what, kind}], lost: 說了、名單上沒有的名字, whole: 名單整份讀得到, read: 讀到了的那幾種（上面沒有的名字不是那一種）, other: 又說到別的領域管的東西時 {words: 那幾個字, text: 那是哪裡管的}}（gate._gate_apply）→ 那個領域的手冊
         有「人問的事」就先照手冊做（_book）；沒給就直接進迴圈。"""
         jid = self.store.new_id()
         self.store.prune(DOMAIN_JOBS_KEEP)
@@ -244,7 +244,7 @@ class DomainSession(ReportChecks):
         d = self.reg["domains"][home["domain"]]
         book = job["book"] = {"home": home, "listed": [], "picks": [], "whats": [], "thought": "", "parts": [], "none": "", "reply": "", "said": ""}
         picks = self._book_pick(job, d)
-        plan = handbook.plan(d["asks"], picks, job["items"], home["found"], home["lost"], whole=self.agent.background_spec) if picks else []
+        plan = handbook.plan(d["asks"], picks, job["items"], home["found"], home["lost"], home["read"], whole=self.agent.background_spec) if picks else []
         todo = [s for g in plan for s in g["steps"]]
         if plan and len(todo) > DOMAIN_STEPS_MAX:
             book["none"] = f"要做 {len(todo)} 步，超過上限"

@@ -909,6 +909,7 @@ class GateMixin:
                                    "lost": [w for w in names(f"{said} {goal}") + (roster.numbered(said) if self.domain_registry()["all"][domains[0]]["roster"] else [])
                                             if w.casefold() not in known and not _FILE.search(w)],       # 用編號說的點也算（「99 號點」）；檔案、路徑、topic 不是領域的東西的名字
                                    "whole": domains[0] not in job["roster"]["problems"],       # 名單整份讀得到：上面沒有的就是沒有，不是讀不到
+                                   "read": job["roster"]["read"].get(domains[0], []),          # 讀到了的那幾種：上面沒有的名字不是那一種（handbook._named）
                                    "other": {"words": sides["words"], "text": self._sides_text(sides)} if sides else None}     # 又說到別的領域管的東西：問的是那個東西就不照手冊
             self._program_reply = json.dumps({"thought": _g("program_task" if goal else "program_task_raw", kind=top.get("label", "")),
                                               "reply": _g("program_task_reply"), "action": {"task": task_of(said, attached, goal)}}, ensure_ascii=False)

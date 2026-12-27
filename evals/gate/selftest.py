@@ -1598,7 +1598,7 @@ def main():
                         listed, bad = roster.read(real, source, get)
                         source.close()
                         took = time.time() - t0
-                        assert listed == {"cars": [], "points": {}, "things": []} and len(bad) == 2 and says in bad[0] \
+                        assert listed == {"cars": [], "points": {}, "things": [], "read": []} and len(bad) == 2 and says in bad[0] \
                             and "gate_selftest_none" in bad[1] and took < longest, (listed, bad, took)
             finally:
                 for k, v in before.items():
@@ -2312,7 +2312,7 @@ def main():
                     agent.roster_run = run
                 ollama.chat = FakeChat(gate=[lambda m: pick(dom, goal="查 K9 走到哪")])
                 agent.start_turn("K9 走到哪了？")
-                assert agent._task_home == {"domain": home, "found": [], "lost": ["K9"], "whole": True, "other": None}, ("名單上沒有的照人說的查", agent._task_home)
+                assert agent._task_home == {"domain": home, "found": [], "lost": ["K9"], "whole": True, "read": ["car", "point", "thing"], "other": None}, ("名單上沒有的照人說的查", agent._task_home)
                 agent.set_current_task("（清掉）")
                 # 用編號說的點也一樣（以前「99 號點可以用了嗎？」照手冊查不到之後到處翻 18 秒，還說「系統裡只有兩個站」）；地圖上有的不算
                 for said, gone in (("99 號點現在可以用嗎？", ["99 號點"]), ("9 號點現在可以用嗎？", [])):
@@ -2320,11 +2320,12 @@ def main():
                     agent.start_turn(said)
                     assert agent._task_home["lost"] == gone, (said, agent._task_home)
                     agent.set_current_task("（清掉）")
-                # 名單有一部分讀不到（事件資料庫沒開）：上面沒有的不能當成沒有——照手冊查不到時要接著用別的方法找（domain_session._book）
+                # 名單有一部分讀不到（事件資料庫沒開）：上面沒有的不能當成沒有——照手冊查不到時要接著用別的方法找（domain_session._book）；讀到了的是車與點，工作的不知道
+                # （整句交給 remind 的那一節照它填格子，handbook._named；第一百零二次）
                 agent.roster_reader = reader(db=False)
                 ollama.chat = FakeChat(gate=[lambda m: pick(dom, goal="查 K9 走到哪")])
                 agent.start_turn("K9 走到哪了？")
-                assert agent._task_home["lost"] == ["K9"] and agent._task_home["whole"] is False, agent._task_home
+                assert agent._task_home["lost"] == ["K9"] and agent._task_home["whole"] is False and agent._task_home["read"] == ["car", "point"], agent._task_home
                 agent.set_current_task("（清掉）")
                 agent.roster_reader = reader()
                 # 認得的字：說法又說到那一節的對象，主 session 挑之前就看得到是手冊的哪一件事；沒說到的、名單上沒有的什麼都不寫

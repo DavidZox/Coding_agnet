@@ -7,7 +7,8 @@
 - 沒有讀法檔的領域，名單就是一個現成的唯讀技能的輸出（scan；規格的 names 寫怎麼取名字，skill_spec.py）：一次全部列出來的（主機上的容器），或一個名字查一次的
   （工作目錄底下的檔案；只查別的名單上沒有的名字，或這一句說到那個領域管的東西時——不然每一個名字都去翻檔案，翻到的又不相關）。清單就是全部的，這一句說到那種東西
   又沒有這個名字，照實說沒有（gone）；不是全部的，找不到不說。
-- 一邊讀不到（網頁、事件資料庫、docker）另一邊照樣對，原因記下來；網頁一個路由最多等 ROSTER_WAIT_SEC 秒，資料庫連線等 DB_WAIT 秒（libpq 最少 2 秒）。"""
+- 一邊讀不到（網頁、事件資料庫、docker）另一邊照樣對，原因記下來，讀到了哪幾種也記（read：上面沒有的名字不是那一種；讀不到的那一種不知道是不是——領域手冊照它填格子，handbook._named）；
+  網頁一個路由最多等 ROSTER_WAIT_SEC 秒，資料庫連線等 DB_WAIT 秒（libpq 最少 2 秒）。"""
 import json
 import os
 import re
@@ -33,20 +34,24 @@ def reader(parts):
 
 
 def read(parts, source, get):
-    """讀一次 → ({"cars": [車], "points": {編號: 名字}, "things": [walker.candidates 的每一個]}, [讀不到的原因])。網頁第一頁就讀不到的，第二頁不再等。"""
-    cfg, out, bad = parts["places"], {"cars": [], "points": {}, "things": []}, []
+    """讀一次 → ({"cars": [車], "points": {編號: 名字}, "things": [walker.candidates 的每一個], "read": [讀到了的那幾種：car、point、thing（match 的 kind）]}, [讀不到的原因])。
+    網頁第一頁就讀不到的，第二頁不再等。"""
+    cfg, out, bad = parts["places"], {"cars": [], "points": {}, "things": [], "read": []}, []
     state, why = status.page(get, cfg["state"]["get"])
     if why:
         bad.append(why)
     else:
         out["cars"] = [str(r[cfg["state"]["robot"]]) for r in state.get(cfg["state"]["robots"]) or [] if r.get(cfg["state"]["robot"])]
+        out["read"].append("car")
         topo, why = status.page(get, cfg["topology"]["get"])
         if why:
             bad.append(why)
         else:
             out["points"] = places.points(cfg, topo)
+            out["read"].append("point")
     try:
         out["things"] = walker.candidates(parts["flow"], parts["maps"], source.recent(walker.codes(parts["flow"])))
+        out["read"].append("thing")
     except Exception as e:          # noqa: BLE001  讀不到事件資料庫：照原因記
         bad.append(f"事件資料庫：{type(e).__name__}: {' '.join(str(e).split())[:200]}")
     return out, bad

@@ -60,7 +60,8 @@ WHERE = {                                          # 鍵 → (檔案, 那一行�
     "c_event": (B + "checks.py", "def _look_event(self, it, st, now, on):", "class Checks"),
     "numbers": (B + "checks.py", "def numbers(text, drop=()):", None),
     "lost": (B + "track.py", "def _lost(said, times, lists):", "class Service"),
-    "named": ("agent_core/domain_session/handbook.py", "def _named(ask, word, text, found, lost):", None),
+    "named": ("agent_core/domain_session/handbook.py", "def _named(ask, word, text, found, lost, read=()):", None),
+    "read": ("agent_core/retrieval/roster.py", 'out["read"].append("thing")', None),
     "accept": ("agent_core/domain_session/handbook.py", "def accept(rows, asks, acts, items, found, lost, none, others=()):", None),
     "gate_lost": ("agent_core/main_session/gate.py", '"lost": [w for w in names(f"{said} {goal}")', None),
     "s_add": (B + "track.py", "def _add(self, tid, key, ask, job):", "class Service"),
@@ -192,10 +193,14 @@ def more_results(model):
 
 ANCHOR_STEP1 = {"26b": "20261227_161719_anchors_r101_q4_before", "e4b": "20261227_162340_anchors_r101_q4_before"}   # #196 第 1 步：評測改好、手冊與程式照舊，只跑 RMF-Q4
 ANCHOR_TAG, BG_TAG = "anchors_r101_anchors", "r101_bg"     # #196 第 2 步（手冊改了、程式修了）：錨點全部、背景的 6 個情境（evals/chat/run.py --tag）
+ANCHOR_TAG3, BG_TAG3 = "anchors_r102b_anchors", "r102b_bg"   # 第 3 步（第一百零二次之二 #201、#202、#203：整句交給技能的那一節，程式不在前面替它猜；#201 看那一種的名單讀到了沒）
 NEW_Q4 = [f"RMF-Q4-{k}" for k in range(14, 22)]           # #196 加的題（在練）
+HOLE, HOLE_Q = "20261227_191008_anchors_r102_anchors", "RMF-Q4-12"   # 第一百零二次第一輪（#201 只看是不是整句那一節）：守住的 RMF-Q4-12 掉了，26b 第 1 次全部、第 2 次一半就停下改
 CMP = {"舊": ("20261227_173946_anchors_cmp_old", "20261227_174307_anchors_cmp_old_b1", "20261227_174506_anchors_cmp_old_b2"),
        "新": ("20261227_174031_anchors_cmp_new", "20261227_174355_anchors_cmp_new_b1", "20261227_174602_anchors_cmp_new_b2")}
 # ↑ e4b 守住的掉了的兩題重跑：新＝現在的、舊＝只把手冊與 remind 說明換回 3f9a0a0 的副本，各 6 次，Q0-06 再各兩段 10 次（框架討論紀錄第一百零一次）
+CMP3 = {"RMF-Q4-13": ("26b", "r102b_q413"), "RMF-Q3-11": ("e4b", "r102b_q311"), "RMF-Q4-05": ("e4b", "r102b_q405")}
+# ↑ 第 3 步守住的掉了的三題：送出去的字新舊（09aa70e）一字不差，新舊各多跑 10 次（--tag <這裡的>_new／_old；框架討論紀錄第一百零二次之二）
 
 
 def by_model(tag):
@@ -209,21 +214,24 @@ def by_model(tag):
 
 
 def anchors_q4():
-    """#196：第 1 步（ANCHOR_STEP1）與第 2 步（ANCHOR_TAG 最新的）→ 每個模型：新的題每一題對幾次、原來的 13 題合起來、第 2 步報告的守住的與在練的、背景的 6 個情境（BG_TAG）；
-    掉了的重跑（CMP）新舊各對幾次；
+    """#196：第 1 步（ANCHOR_STEP1）、第 2 步（ANCHOR_TAG 最新的）、第 3 步（ANCHOR_TAG3 最新的）→ 每個模型每一步：新的題每一題對幾次、原來的 13 題合起來；
+    第 2、3 步再加報告的守住的與在練的、背景的 6 個情境（BG_TAG、BG_TAG3）；
+    掉了的重跑（CMP：第 2 步；CMP3：第 3 步，每一題 {model, 舊, 新}）新舊各對幾次；洞的那一題（HOLE_Q）在洞的那一輪回了什麼；
     題目的原句照錨點的表（evals/anchors/rmf_dispatch.md）。"""
     said = {}
     for line in (PROJECT / "evals" / "anchors" / "rmf_dispatch.md").read_text(encoding="utf-8").splitlines():
         cells = [c.strip() for c in line.split("|")]
-        if len(cells) > 4 and cells[1] in NEW_Q4:
+        if len(cells) > 4 and (cells[1] in NEW_Q4 or cells[1] == HOLE_Q):
             said[cells[1]] = {"kind": cells[2], "said": cells[3], "when": cells[4]}
-    step2, bg = by_model(ANCHOR_TAG), by_model(BG_TAG)
+    hole_said = said.pop(HOLE_Q)                          # 洞的那一題（守住的）另外放：第 16 張只列 #196 加的題
+    later = {"2": (by_model(ANCHOR_TAG), by_model(BG_TAG), ANCHOR_TAG, BG_TAG), "3": (by_model(ANCHOR_TAG3), by_model(BG_TAG3), ANCHOR_TAG3, BG_TAG3)}
     out = {"said": said}
     for m, d in ANCHOR_STEP1.items():
-        if m not in step2 or m not in bg:
-            raise SystemExit(f"evals/results 沒有 {m} 的第 2 步（evals/chat/run.py --suite anchors --runs 3 --tag {ANCHOR_TAG.split('_', 1)[1]}；背景的 6 個情境 --tag {BG_TAG}）")
+        for st, (an, bg, atag, btag) in later.items():
+            if m not in an or m not in bg:
+                raise SystemExit(f"evals/results 沒有 {m} 的第 {st} 步（evals/chat/run.py --suite anchors --runs 3 --tag {atag.split('_', 1)[1]}；背景的 6 個情境 --tag {btag}）")
         one = {}
-        for step, folder in (("1", RESULTS / d), ("2", step2[m])):
+        for step, folder in (("1", RESULTS / d), ("2", later["2"][0][m]), ("3", later["3"][0][m])):
             per = {}
             for r in rows_of(folder):
                 if r["scenario"].startswith("RMF-Q4-"):
@@ -231,16 +239,23 @@ def anchors_q4():
                     per[r["scenario"]][0] += bool(r.get("passed"))
                     per[r["scenario"]][1] += 1
             old = [v for k, v in per.items() if k not in NEW_Q4]
-            one[step] = {"dir": folder.name, "new": {k: per[k] for k in NEW_Q4 if k in per}, "old": [sum(v[0] for v in old), sum(v[1] for v in old)]}
-        rep_ = (step2[m] / "report.md").read_text(encoding="utf-8")
-        held, doing = re.search(r"^- 守住的 (\d+)/(\d+)(?:：掉了 (.+))?$", rep_, re.M), re.search(r"^- 在練的 (\d+)/(\d+)$", rep_, re.M)
-        if not (held and doing):
-            raise SystemExit(f"{step2[m].name}/report.md 找不到「守住的」「在練的」那兩行（還沒跑完？）")
-        one["held"] = [int(held.group(1)), int(held.group(2)), held.group(3) or ""]
-        one["doing"] = [int(doing.group(1)), int(doing.group(2))]
-        rows = rows_of(bg[m])
-        one["bg"] = {"dir": bg[m].name, "ok": sum(bool(r.get("passed")) for r in rows), "total": len(rows)}
+            one[step] = {"dir": folder.name, "new": {k: per[k] for k in NEW_Q4 if k in per}, "old": [sum(v[0] for v in old), sum(v[1] for v in old)], "hole": per.get(HOLE_Q)}
+            if step == "1":
+                continue
+            rep_ = (folder / "report.md").read_text(encoding="utf-8")
+            held, doing = re.search(r"^- 守住的 (\d+)/(\d+)(?:：掉了 (.+))?$", rep_, re.M), re.search(r"^- 在練的 (\d+)/(\d+)$", rep_, re.M)
+            if not (held and doing):
+                raise SystemExit(f"{folder.name}/report.md 找不到「守住的」「在練的」那兩行（還沒跑完？）")
+            rows = rows_of(later[step][1][m])
+            one[step].update(held=[int(held.group(1)), int(held.group(2)), held.group(3) or ""], doing=[int(doing.group(1)), int(doing.group(2))],
+                             bg={"dir": later[step][1][m].name, "ok": sum(bool(r.get("passed")) for r in rows), "total": len(rows)})
         out[m] = one
+    replies = {}
+    for r in rows_of(RESULTS / HOLE):                     # 洞的那一輪：那一題每一次回的、叫了哪幾個技能（只有 26b）
+        if r["scenario"] == HOLE_Q:
+            t = r["turns"][-1]
+            replies.setdefault("runs", []).append({"ok": bool(r.get("passed")), "reply": t["final_reply"], "skills": [c.get("skill") for c in t["tool_calls"] if c.get("via") == "domain_session"]})
+    out["hole"] = {"dir": HOLE, "q": HOLE_Q, **hole_said, **replies}
     out["cmp"] = {}
     for ver, names in CMP.items():
         per = {}
@@ -250,6 +265,16 @@ def anchors_q4():
                 per[r["scenario"]][0] += bool(r.get("passed"))
                 per[r["scenario"]][1] += 1
         out["cmp"][ver] = per
+    out["cmp3"] = {}
+    for q, (m, tag) in CMP3.items():
+        got = {}
+        for ver, side in (("舊", "old"), ("新", "new")):
+            folders = sorted((p for p in RESULTS.glob(f"*_anchors_{tag}_{side}") if (p / "runs.jsonl").exists()), key=lambda p: (p / "runs.jsonl").stat().st_mtime)
+            if not folders:
+                raise SystemExit(f"evals/results 沒有 {q} {ver}版的多跑（evals/chat/run.py --suite anchors --only {q} --runs 10 --tag {tag}_{side}）")
+            rows = [r for r in rows_of(folders[-1]) if r["scenario"] == q]
+            got[ver] = [sum(bool(r.get("passed")) for r in rows), len(rows)]
+        out["cmp3"][q] = {"model": m, **got}
     return out
 
 
