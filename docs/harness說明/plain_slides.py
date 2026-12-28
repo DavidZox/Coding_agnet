@@ -291,11 +291,15 @@ def slides(B, D):
                 ("操作：", "先只讀；要改的一律先問人")])]
     for k, (head, color, todo, rows) in enumerate(cols):
         x = 0.37 + k * 4.25
-        text(s, x, 1.55, 4.05, 4.3, [[(head, {"size": 16, "bold": True, "color": color})]]
+        text(s, x, 1.42, 4.05, 4.3, [[(head, {"size": 16, "bold": True, "color": color})]]
              + [[(a, {"size": 13, "bold": True}), (b, {"size": 13})] for a, b in rows],
              fill=color, tint=0.92, line=color if todo else None, dash=todo, margin=0.16, after=10, name=head)
         if k:
-            arrow(s, x - 0.2, 3.7, x, 3.7)
-    text(s, 0.37, 6.05, 12.6, 0.8, [[("收斂到了（2026-12-25）：", {"size": 13, "bold": True, "color": RED}),
+            arrow(s, x - 0.2, 3.57, x, 3.57)
+    text(s, 0.37, 5.8, 12.6, 0.45, [[("接下來（第一百零九次定的）：", {"size": 12, "bold": True, "color": RED}),
+                                     ("選項路由", {"size": 12, "color": T.ACCENT_1, "link": "rules_routes"}), ("——還在對字判意思的地方一次換一處；再往後", {"size": 12}),
+                                     ("檢索也用選項", {"size": 12, "color": T.ACCENT_1, "link": "rules_entities"}), ("——說得模糊的，列候選讓 AI 挑", {"size": 12})]],
+         fill=RED, tint=0.96, line=RED, dash=True, margin=0.12, anchor=MSO_ANCHOR.MIDDLE, name="接下來")
+    text(s, 0.37, 6.33, 12.6, 0.72, [[("收斂到了（2026-12-25）：", {"size": 13, "bold": True, "color": RED}),
                                      ("#167、#168 與量到的三個地方修完，調度系統的四項量測（第一關、固定的題目、對話三次、網頁走一輪）照事先寫的規則全過（程式 89a72c8）；只觀察的那幾項用的假調度系統也對上新版（#169）。邊界的工作停下，開始做功能。", {"size": 13})]],
-         fill=RED, tint=0.94, margin=0.14, anchor=MSO_ANCHOR.MIDDLE, name="收斂")
+         fill=RED, tint=0.94, margin=0.12, anchor=MSO_ANCHOR.MIDDLE, name="收斂")

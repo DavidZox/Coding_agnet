@@ -75,8 +75,8 @@ def make(key):
     return s
 
 
-def overview(per=8):
-    """〈業界對照與參考資料〉的第一張：每一張業界對照一句話（點了跳過去）；一張 per 列，多的接下一張（第一百零八次：16 列一張放不下）。"""
+def overview(per=9):
+    """〈業界對照與參考資料〉的第一張：每一張業界對照一句話（點了跳過去）；一張 per 列，多的接下一張（第一百零八次：16 列一張放不下；第一百零九次 18 項，一張 9 列、兩張）。"""
     pages = [R["COMPARE"][i:i + per] for i in range(0, len(R["COMPARE"]), per)]
     for n, part in enumerate(pages, 1):
         tag = f"（{n}／{len(pages)}）" if len(pages) > 1 else ""
