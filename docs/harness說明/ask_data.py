@@ -414,7 +414,7 @@ def collect(d, ref):
     final, place = out_["replies"][-1], progress_at(ask)
     station("show", "給人看", "程式核對、附上原文、直接回給人、記一份", "程式", "核對＋介面", "寫好了：不再經過主 session 重講一次（重講會掉字），程式排好直接回",
             [("agent_core/domain_session/domain_session.py", "def _book_shown", "下面附系統查到的原文"), ("agent_core/main_session/gate.py", "def book_button", "「不是問這個」的按鈕"),
-             ("web_app/server.py", "agent.case_end()", "這一句串成一份、放 👍／👎（第 5 章）")],
+             ("web_app/server.py", "agent.case_end()", "這一句串成一份、放 👍／👎（四、細節：存檔）")],
             [], "人看到的回答（右邊）；下面有「不是問這個」與 👍／👎",
             notes=[f"對照：同一刻（問完 {place['after']:.2f} 秒）背景的追蹤自己寫的是「{place['tail']}」——兩邊用同一份位置的程式，說的是同一件事"],
             prog={"steps": ["AI 寫的號碼、名字、時間在 #1 裡都有 ✓",

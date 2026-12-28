@@ -24,7 +24,7 @@ import sysconfig
 import urllib.error
 import urllib.request
 
-from ..common.config import DOMAIN_MODEL, MAIN_MODEL, OLLAMA_DEFAULT, PROJECT_ROOT, SUMMARY_MODEL
+from ..common.config import DOMAIN_MODEL, MAIN_MODEL, MOOD_MODEL, OLLAMA_DEFAULT, PROJECT_ROOT, SUMMARY_MODEL
 from ..common.settings import logs_path
 from ..retrieval import eventdb
 from skills_system.scripts._api_common import service_files
@@ -77,10 +77,10 @@ def _packages(root):
 
 
 def configured(main=None):
-    """要用的模型 → [(用在哪, 名稱)]：查資料、整理用的沒設就是跟對話用的同一個。main：網頁上換了馬上生效的那一個（沒給照設定）。
+    """要用的模型 → [(用在哪, 名稱)]：查資料、判句型、整理用的沒設就是跟對話用的同一個。main：網頁上換了馬上生效的那一個（沒給照設定）。
     看圖用的照 vision/ 的設定；vision/ 要的套件還沒裝就先不列（套件那幾行會說）。"""
     main = main or MAIN_MODEL
-    out = [("對話用的模型", main), ("查資料用的模型", DOMAIN_MODEL or main), ("整理用的模型", SUMMARY_MODEL or main)]
+    out = [("對話用的模型", main), ("查資料用的模型", DOMAIN_MODEL or main), ("判句型用的模型", MOOD_MODEL or main), ("整理用的模型", SUMMARY_MODEL or main)]
     try:
         from vision.inference import DEFAULT_MODEL
     except ImportError:

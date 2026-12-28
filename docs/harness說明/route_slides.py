@@ -348,7 +348,7 @@ def excerpt(b, units):
 def main_dossier():
     A = R["main"]
     s = page("主 session 的卷宗：這一次真的送出去的", 3,
-             "三則照順序（system＝規則與清單、user＝人說的、system＝系統查到的與目前狀態）；每一塊標明從哪裡來、多少字（點一塊跳到第 1 章那一站的全文）")
+             "三則照順序（system＝規則與清單、user＝人說的、system＝系統查到的與目前狀態）；每一塊標明從哪裡來、多少字（點一塊跳到「二、走一次：有人問」那一站的全文）")
     cols = [(X0, 6.15), (6.68, 2.15), (8.96, 3.97)]
     for k, m in enumerate(A["dossier"]):
         x, w = cols[k]
@@ -368,7 +368,7 @@ def main_dossier():
     recall = (M.D.get("recall") or {}).get("index") or []
     if recall:
         ink = DOC["對話知識拓樸"][0]
-        box(s, 8.96, 5.05, 3.97, 1.95, [[("問過幾句、背景在追 S1 時，目錄長這樣（第 4 章「問先前的怎麼走」）", {"size": 8.5, "bold": True, "color": ink})]]
+        box(s, 8.96, 5.05, 3.97, 1.95, [[("問過幾句、背景在追 S1 時，目錄長這樣（「二、走一次：問先前的」）", {"size": 8.5, "bold": True, "color": ink})]]
             + [[(fit(ln, room(3.97, 7.5) - 2), {"size": 7.5})] for ln in recall], style_of("對話知識拓樸"), size=7.5, name="目錄的例子",
             link="recall")
 

@@ -428,8 +428,8 @@ def t_main():
     assert got[0] == (hostcheck.PROJECT_ROOT, hostcheck.configured()), got[0]
     from vision.inference import DEFAULT_MODEL
     names = hostcheck.configured("x")
-    assert [u for u, _ in names] == ["對話用的模型", "查資料用的模型", "整理用的模型", "看圖用的模型"] and names[0] == ("對話用的模型", "x") and names[-1] == ("看圖用的模型", DEFAULT_MODEL)
-    assert names[1][1] == (hostcheck.DOMAIN_MODEL or "x") and names[2][1] == (hostcheck.SUMMARY_MODEL or "x"), "沒設的跟對話用的同一個"
+    assert [u for u, _ in names] == ["對話用的模型", "查資料用的模型", "判句型用的模型", "整理用的模型", "看圖用的模型"] and names[0] == ("對話用的模型", "x") and names[-1] == ("看圖用的模型", DEFAULT_MODEL)
+    assert names[1][1] == (hostcheck.DOMAIN_MODEL or "x") and names[2][1] == (hostcheck.MOOD_MODEL or "x") and names[3][1] == (hostcheck.SUMMARY_MODEL or "x"), "沒設的跟對話用的同一個"
 
 
 def main():

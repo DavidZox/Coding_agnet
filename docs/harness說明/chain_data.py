@@ -131,7 +131,7 @@ def collect(talk, ref):
     assert one["action"] == "交辦", f"錄的那一次電量那一句沒有交給領域（{one['action']}）：換一次錄的"
     for name, rel in DOCS.items():
         ref(rel, "")                                                    # 文件要在（不在 deck_data.ref 會停）
-    sites = {"told": ref("agent_core/domain_session/handbook.py", "def told"),
+    sites = {"mood": ref("agent_core/main_session/mood.py", "def judge"),
              "several": ref("agent_core/main_session/gate.py", "if decision[\"case\"] == SEVERAL and {o[\"action\"]"),
              "only": ref("agent_core/domain_session/handbook.py", "def _only"),
              "look": ref("agent_core/retrieval/lookup.py", "def _gate_look"),

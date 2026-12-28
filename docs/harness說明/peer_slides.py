@@ -1,6 +1,6 @@
 """「業界對照」與〈參考資料〉的投影片（build_deck.py 叫它，小工具用 build_deck.py 的）。
 資料是 docs/參考資料/refs.py——跟那個資料夾的 README.md（build_index.py 產生）同一份：
-- COMPARE 一項一張「業界對照」，放在簡報裡講同一件事的那一張後面（build_deck.py 照 key 叫 slide()）：左邊我們、中間業界或論文、右邊一樣嗎；
+- COMPARE 一項一張「業界對照」：各段講到時 build_deck.py 照 key 叫 slide() 先記下來，最後一段〈五、業界對照與參考資料〉照講到的順序產生（make）：左邊我們、中間業界或論文、右邊一樣嗎；
 - REFS 是最後〈參考資料〉的清單（refs_section()）：編號點了跳過去，網址可以點。
 編號、名稱、網址只寫在 refs.py；這裡只排版。"""
 import os
@@ -34,7 +34,16 @@ def lines_needed(text, w, size):
     return sum(len(M.wrap(part, mu)) for part in text.split("\n"))
 
 
+DEFERRED = []        # 各段講到業界也有在做的地方先記代號（slide），最後一段照這個順序一起產生（第一百零八次：使用者要整份簡報的敘述重新排過）
+
+
 def slide(key):
+    """講到業界或論文也有在做的地方：先記下來，最後一段〈五、業界對照與參考資料〉照講到的順序一張一張產生（make）。"""
+    if key not in DEFERRED:
+        DEFERRED.append(key)
+
+
+def make(key):
     """一張「業界對照」：表（我們｜業界／論文｜一樣嗎）＋下面這一張用到的資料（編號點了跳到〈參考資料〉）。"""
     c = next((c for c in R["COMPARE"] if c["key"] == key), None)
     if c is None:
@@ -66,30 +75,34 @@ def slide(key):
     return s
 
 
-def overview():
-    """〈參考資料〉的第一張：每一張業界對照一句話（點了跳過去）。"""
-    s = M.content("業界對照一覽：我們的每一塊、業界或論文怎麼做、一樣嗎", key="peer_all",
-                  sub=f"點左邊跳到那一張；資料一共 {len(R['REFS'])} 份（{R['SPAN']} 討論時查的，後面幾張）；摘要照查的那天讀到的寫，細節以原文為準")
-    rows = [["我們的哪一塊", "一句話", "資料"]]
-    for c in R["COMPARE"]:
-        used = list(dict.fromkeys(x for row in c["rows"] for x in row["refs"]))
-        rows.append([[(c["title"], {"bold": True, "color": T.ACCENT_1})], c["gist"], [(" ".join(used), {"size": 8, "color": T.ACCENT_1})]])
-    tb = M.table(s, 0.4, 1.45, 12.5, rows, [3.4, 6.9, 2.2], size=9.5, h_row=min(0.5, 5.5 / len(rows)))
-    for k, c in enumerate(R["COMPARE"]):
-        for p in tb.table.cell(k + 1, 0).text_frame.paragraphs:
-            for r in p.runs:
-                r.font.underline = True
-                M.LINKS.append((r, ("peer", c["key"])))
-    return s
+def overview(per=8):
+    """〈業界對照與參考資料〉的第一張：每一張業界對照一句話（點了跳過去）；一張 per 列，多的接下一張（第一百零八次：16 列一張放不下）。"""
+    pages = [R["COMPARE"][i:i + per] for i in range(0, len(R["COMPARE"]), per)]
+    for n, part in enumerate(pages, 1):
+        tag = f"（{n}／{len(pages)}）" if len(pages) > 1 else ""
+        s = M.content("業界對照一覽" + tag + "：每一塊業界怎麼做、一樣嗎", key="peer_all" if n == 1 else None,
+                      sub=f"點左邊跳到那一張；資料一共 {len(R['REFS'])} 份（{R['SPAN']} 討論時查的，後面幾張）；摘要照查的那天讀到的寫，細節以原文為準")
+        rows = [["我們的哪一塊", "一句話", "資料"]]
+        for c in part:
+            used = list(dict.fromkeys(x for row in c["rows"] for x in row["refs"]))
+            rows.append([[(c["title"], {"bold": True, "color": T.ACCENT_1})], c["gist"], [(" ".join(used), {"size": 8, "color": T.ACCENT_1})]])
+        tb = M.table(s, 0.4, 1.45, 12.5, rows, [3.4, 6.9, 2.2], size=9.5, h_row=min(0.5, 5.5 / len(rows)))
+        for k, c in enumerate(part):
+            for p in tb.table.cell(k + 1, 0).text_frame.paragraphs:
+                for r in p.runs:
+                    r.font.underline = True
+                    M.LINKS.append((r, ("peer", c["key"])))
 
 
 def refs_section():
-    """最後一節：一覽＋參考資料（一張兩欄；每一筆：編號、名稱、誰／哪一年／哪一種、網址、用在哪一張）。"""
-    M.section_mark("參考資料")
-    M.divider("參考資料：業界的做法與論文", ["討論時查過的業界資料與論文，跟我們的做法對照",
-                                           "每一張「業界對照」放在講同一件事的那一張後面；這裡是一覽與清單",
-                                           "資料夾 docs/參考資料/：每一份說了什麼、我們哪裡用到（README.md）、查了什麼（搜尋紀錄.md）"], key="refs")
+    """最後一段：一覽＋每一張業界對照（照前面講到的順序）＋參考資料（一張兩欄；每一筆：編號、名稱、誰／哪一年／哪一種、網址、用在哪一張）。"""
+    M.section_mark("五、業界對照與參考資料")
+    M.divider("五、業界對照與參考資料", ["前面講到業界或論文也有在做的地方，對照都集中在這一段：左邊我們、中間業界或論文、右邊一樣嗎",
+                                       "第一張是一覽，點了跳到那一張；最後是參考資料的清單",
+                                       "資料夾 docs/參考資料/：每一份說了什麼、我們哪裡用到（README.md）、查了什麼（搜尋紀錄.md）"], key="refs")
     overview()
+    for key in DEFERRED:
+        make(key)
     where = {}
     for c in R["COMPARE"]:
         for row in c["rows"]:

@@ -6,6 +6,7 @@
   調度系統手冊第二部分（skills_system/rmf_dispatch/HANDBOOK.md）照程式自己的讀法讀（composite.load_domain，跟執行時同一份）：每一節的認得的字、對象、是不是要它做事的。
 - 「在問」的字照程式的規則讀（gate._WHAT、handbook.ASKS），不另外抄一份。
 - 第三張的例子（PROBES）每一次產生都照現在的程式實際判一次（不叫模型、不連調度系統）；判的跟寫好的不一樣就停：程式改了，改這裡的例子與投影片的說明。
+- 第一百零八次起句型（在問、要它做事、不要）交給句型站（mood.py）：那幾句的「現在怎麼判」寫句型站量到的（rules_slides.py 的 MOOD_SEEN），不是程式對字。
 """
 import os
 import re
@@ -29,7 +30,8 @@ WHERE = {                                   # 鍵 → (檔案, 那一行有的�
     "direct": ("agent_core/execution/direct.py", "def parse_direct(text):"),
     "yes_no": (G, "def yes_no(book, said):"),
     "asking": (G, "def asking(said):"),
-    "told": (H + "handbook.py", "def told(text):"),
+    "mood": ("agent_core/main_session/mood.py", "def judge(chat, model, said, now=None):"),
+    "gate_mood": (G, "def _gate_mood(self, job, said):"),
     "asked": (G, "def _gate_asked(self, job):"),
     "unlooked": (G, "def unlooked(job, decision, got):"),
     "goal": (G, "def _gate_goal(self, job, wrote, said, current):"),
@@ -43,7 +45,7 @@ WHERE = {                                   # 鍵 → (檔案, 那一行有的�
     "lists": (G, "def lists(words, said):"),
     "names": (R + "lookup.py", "def names(text):"),
     "match": (R + "roster.py", "def match(said, words, listed, thing):"),
-    "spoken": (H + "handbook.py", "def spoken(asks, text, kinds, requests=()):"),
+    "spoken": (H + "handbook.py", "def spoken(asks, text, kinds, requests=(), doing=True):"),
     "look": (R + "lookup.py", "def _gate_look(self, job, current, said):"),
     "barred": (G, "def _gate_barred(self, job):"),
     "near": (G, "def _gate_near(self, job):"),
@@ -63,13 +65,10 @@ WHERE = {                                   # 鍵 → (檔案, 那一行有的�
 
 THING = {"thing"}                           # 例子裡的 S1 在模擬的名單上是工作包（roster 的 kind）
 PROBES = [                                  # 第三張的例子：(鍵, 說法, 照哪一條判, 名字是哪幾種, 現在的程式判的)
-    ("cancel_not", "不要取消 S1", "spoken", THING, [("取消", "做事")]),
-    ("cancel_whether", "S1 是否已經取消", "spoken", THING, [("取消", "做事")]),
-    ("cancel_ask", "S1 取消了嗎？", "spoken", THING, []),
+    ("cancel_not", "不要取消 S1", "spoken", THING, [("取消", "做事")]),            # 句型站判成不要時 doing 是 False，這幾個字就不算（第三張照句型站寫）
     ("keep_next", "S1 之後要去哪", "keep", None, ["之後"]),
     ("yes_ah", "對啊", "yes_no", None, "不算"),
     ("yes_ok", "OK", "yes_no", None, "不算"),
-    ("whether", "請確認 S1 是否已經完成", "asking", None, False),
     ("cn_name", "一號車在哪", "names", None, []),
     ("robot", "每台機器人的電量剩多少", "spoken", set(), []),
     ("car", "每台車的電量剩多少", "spoken", set(), [("電量", "問")]),
@@ -80,7 +79,7 @@ def probes(book, asks, requests):
     """PROBES 照現在的程式判一次 → {鍵: {said, rule, got, sections（spoken 對到的節）}}；判的跟寫好的不一樣就停。"""
     out = {}
     for key, said, rule, kinds, want in PROBES:
-        hits = handbook.spoken(asks, said, kinds, requests) if rule == "spoken" else []
+        hits = handbook.spoken(asks, said, kinds, requests) if rule == "spoken" else []          # doing 照預設（要它做事的字算）：只看字對不對得到
         got = {"spoken": [(w, "做事" if name in requests else "問") for w, name in hits],
                "keep": gate.lists(book["keep"], said) if rule == "keep" else None,
                "yes_no": {True: "對", False: "不對", None: "不算"}[gate.yes_no(book, said)] if rule == "yes_no" else None,

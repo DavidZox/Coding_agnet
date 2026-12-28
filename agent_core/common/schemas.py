@@ -128,6 +128,12 @@ def hear_schema(ids, none):
     return {"type": "object", "properties": props, "required": list(props)}
 
 
+def mood_schema(kinds):
+    """句型站（agent_core/main_session/mood.py；框架討論紀錄第一百零八次）：reason——一句為什麼（先寫，再挑）；kind——五種之一（在問、現在就做、之後叫我、不要、告訴）。"""
+    props = {"reason": _text(PICK_REASON_CHARS), "kind": {"type": "string", "enum": list(kinds)}}
+    return {"type": "object", "properties": props, "required": list(props)}
+
+
 def handbook_pick_schema(items, ids):
     """領域手冊「人問的事」的挑（domain_session._book_pick）：thought（一句為什麼，先寫）、picks——每一項是手冊的哪一件事：item（第幾項）、what（問的是哪一個東西，照人說的抄；
     程式核對是不是那一節的對象）、matter（目錄的編號）；一項裡有兩件事就兩筆。what 排在 matter 前面：先想清楚問的是什麼才挑（設計筆記 2.267）。"""

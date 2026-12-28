@@ -67,7 +67,7 @@ def slides(B, F, A):
     legend = [("藍", {"bold": True, "color": PROG}), ("＝程式：換一個系統原則上不用改　", {}), ("紫", {"bold": True, "color": DOC}),
               ("＝內容：人改得動，換一個系統就換這些　", {}), ("橘", {"bold": True, "color": AI}), ("＝AI 出手", {})]
     if A:
-        legend.append((f"　「例」＝第 1 章錄的那一句「{A['ask']}」，從問到答 {A['seconds']:.1f} 秒", {}))
+        legend.append((f"　「例」＝「二、走一次」錄的那一句「{A['ask']}」，從問到答 {A['seconds']:.1f} 秒", {}))
     text(s, 0.4, 1.05, 12.5, 0.32, [legend], size=10.5, margin=0.02, check=False)
     X1, W1, XM, WM, XC, WC, XB, WB = 0.4, 2.8, 3.75, 4.9, 9.15, 1.65, 11.2, 1.73
     TOP, H1, GAP = 2.32, 0.98, 0.3

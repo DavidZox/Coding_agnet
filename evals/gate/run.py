@@ -436,6 +436,9 @@ def fake_chat(agent, gate, sentence):
     want, picks = sentence["want"], [0]
 
     def chat(**kw):
+        from evals import fake_mood
+        if fake_mood.is_mood(kw.get("format")):      # 句型站（mood.py）：照假的判法（真的 AI 怎麼判在 evals/mood/run.py 量）
+            return {"message": {"content": fake_mood.answer(kw["messages"])}, "prompt_eval_count": 1, "eval_count": 1}
         props = (kw.get("format") or {}).get("properties") or {}
         if "lines" in props:
             sec, has = want["cite"]
@@ -526,7 +529,8 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir, asked):
                         "roster_ms": (job.get("roster") or {}).get("ms"),
                         "cited": [f"〈{by_n[n]['section']}〉{by_n[n]['text']}" for n in decision.get("cited") or [] if n in by_n],
                         "answer": decision.get("answer", ""), "open": decision.get("open"), "unnamed": decision.get("unnamed"), "ai_calls": ai_calls[0],
-                        "goal": job.get("goal"), "first_ms": [c["ms"] for c in calls if c.get("role") == "first"],
+                        "goal": job.get("goal"), "mood": job.get("mood"), "mood_ms": [c["ms"] for c in calls if c.get("role") == "mood"],      # 句型站（mood.py）
+                        "first_ms": [c["ms"] for c in calls if c.get("role") == "first"],
                         "recheck_ms": [c["ms"] for c in calls if c.get("role") == "recheck"], "answer_ms": [c["ms"] for c in calls if c.get("role") == "answer"],
                         "turn_ms": turn_ms, "raw": [c["raw"] for c in calls], "job": decision["job"]})
             agent.reset_conversation()

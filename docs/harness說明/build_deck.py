@@ -290,19 +290,18 @@ def snippet(s, x, y, w, h, snip, size=8.5, title=None):
 
 
 import plain_slides  # noqa: E402  白話版（同一個資料夾；借用這裡的小工具）：章名與封面寫它的張數
-CHAPTERS = [
-    ("plain", "白話版", f"{plain_slides.count(D)}張看懂", "第一次看只看這一章：它是什麼、九個模組、一句話怎麼走"
-     + ("（再五張：AI 每一次收到的原文）" if D.get("chain") else "") + "、網頁怎麼用、邊界（四道圍欄）、人改的文件、怎麼量、接下來", True),
-    ("rules", "規則地圖", "你問的那條路", "程式在哪裡對字、AI 在哪裡判斷意思、程式在哪裡核對；每一條規則的字寫在哪、程式在哪；只對字會漏什麼", bool(D.get("rules"))),
-    ("ch0", "第 0 章", "一張圖看全部", "系統框架：九個模組（像機器人的感知、規劃、控制）、一個模組一個資料夾；通用的五步；程式框架與所有文件的連結圖", True),
-    ("ch1", "第 1 章", "走一次「有人問」", "一句「S1 到哪了？」從對話框進來：四份文件怎麼匯集成 AI 看的卷宗；先查名字、挑手冊的一節、程式照做、AI 說一兩句，回到人", bool(D.get("ask"))),
-    ("ch2", "第 2 章", "走一次「背景等」", "背景監看：設提醒走一次（說「第二站到了跟我說」）；追蹤的每一步先看 docs/調度系統剪報/", bool(D.get("talk"))),
-    ("ch3", "第 3 章", "走一次「定期檢查」", "背景定期看系統的清單與你加的幾項（用點的、用說的都能加；用說的跟設提醒同一個入口）：怎麼判、跟追蹤哪裡不一樣先看另一份〈定期檢查與追蹤〉", False),
-    ("ch4", "第 4 章", "資料：程式以外的文件", "手冊、知識拓樸、流程卡、事件字典、讀法檔、技能說明：各是什麼、誰讀、怎麼長", True),
-    ("ch5", "第 5 章", "紀錄與記憶", "一句話一份、👍／👎；#編號、收據、壓縮與回顧之後補", bool(D.get("talk"))),
-    ("ch6", "第 6 章", "守門", "技能的確認關卡、核對、測試與完整性檢查", False),
-    ("ch7", "第 7 章", "怎麼長大", "加一個技能、一節手冊、一張卡、一個領域，各動哪些資料；之後的背景排隊", False),
-    ("ch8", "第 8 章", "看圖（保留的技能）", "技能裡凍結的一塊：切塊放大走一次、量到的數字、地圖；用最新的調度系統再看一次（提案）；之後的用法", bool(D.get("vision"))),
+CHAPTERS = [   # 第一百零八次使用者「蠻多架構圖的，請幫我重新整個系統性的調整一下敘述的流程」：五段——全貌 → 走一次 → 對字與判意思 → 細節 → 業界對照與參考資料
+    ("plain", "一、全貌", f"{plain_slides.count(D)}張看懂", "第一次看只看這一段：它是什麼、九個模組、一句話怎麼走"
+     + ("（再五張：AI 每一次收到的原文）" if D.get("chain") else "") + "、網頁怎麼用、邊界、人改的文件、怎麼量、接下來", True),
+    ("ch1", "二、走一次", "有人問", "一句「S1 到哪了？」從對話框到回答：每一站收到什麼、做了什麼（含 AI 收到的全文）", bool(D.get("ask"))),
+    ("ch2", "二、走一次", "背景等", "說「第二站到了跟我說」：設提醒走一次", bool(D.get("talk"))),
+    ("recall_div", "二、走一次", "問先前的", "看目錄 → 載入那幾節 → 照那幾行答 → 程式核對；主 session 同一段對話裡多問一兩次", bool(D.get("recall") or D.get("main_calls"))),
+    ("rules", "三、對字與判意思", "你問的那條路", "哪裡是程式對字、哪裡是 AI 判意思、哪裡是程式核對；句型站、ISO 24617-2、比較與數字的草案", bool(D.get("rules"))),
+    ("ch0", "四、細節", "框架與所有文件", "九個模組的程式與內容、出了問題怎麼找、五步、程式框架與所有文件的連結圖、AI 在哪裡出手、五條原則", True),
+    ("ch4", "四、細節", "資料文件", "手冊、知識拓樸、流程卡、事件字典、讀法檔、技能說明；兩套文件與第一關", True),
+    ("ch5", "四、細節", "存檔與回憶", "一句話一份、👍／👎", bool(D.get("talk"))),
+    ("ch8", "四、細節", "看圖", "保留的技能：切塊放大、量到的數字、地圖", bool(D.get("vision"))),
+    ("refs", "五、業界對照", "與參考資料", "前面講到業界或論文也有在做的地方，對照集中在這裡；參考資料的清單", True),
 ]
 
 # =========================== 投影片 ===========================
@@ -316,22 +315,22 @@ for r in s.shapes.title.text_frame.paragraphs[0].runs:
 sub = s.placeholders[1]
 sub.text = ""
 done = "、".join(f"{c[1]}" for c in CHAPTERS if c[4])
-paras(sub.text_frame, [[(f"調度系統的 AI 值班助理：你問的、請它盯著的，先查、照手冊做，再用一兩句話說清楚。第一次看，只看「白話版」那一章（{plain_slides.count(D)}張）",
+paras(sub.text_frame, [[(f"調度系統的 AI 值班助理：你問的、請它盯著的，先查、照手冊做，再用一兩句話說清楚。第一次看，只看「一、全貌」那一段（{plain_slides.count(D)}張）",
                          {"size": 16, "bold": True, "color": T.BACKGROUND_1})],
-                       [("後面幾章是細節：每一塊做什麼、在哪個檔案、讀哪些資料、AI 在哪裡出手", {"size": 13, "color": T.BACKGROUND_2})],
+                       [("接著走一次例子、看哪裡是程式對字哪裡是 AI 判意思，最後是每一塊的細節與業界對照", {"size": 13, "color": T.BACKGROUND_2})],
                        [(f"{D['made']}｜程式 {D['head']}｜這一版有：{done}；其他章照同一個版面陸續補（邊發展邊更新）", {"size": 13, "color": T.BACKGROUND_2})],
                        [("檔案:行號、數字與原文都由 deck_data.py 照現在的程式與紀錄現找；程式改了重產一次就跟著改，找不到要引用的那一行就不產生",
                          {"size": 11, "color": T.BACKGROUND_2})]], align=PP_ALIGN.LEFT, after=6)
 track(s)
 
 s = content("怎麼看這份簡報")
-text(s, 0.4, 1.3, 6.3, 0.4, [[("章節（灰色的之後補）", {"size": 15, "bold": True})]], check=False)
+text(s, 0.4, 1.3, 6.3, 0.4, [[("五段：全貌 → 走一次 → 對字與判意思 → 細節 → 業界對照", {"size": 15, "bold": True})]], check=False)
 y, step = 1.75, min(0.53, 5.4 / len(CHAPTERS))       # 章多了排密一點（到 7.15 為止）
 for key, no, name, say, ok in CHAPTERS:
-    c = chip(s, 0.4, y, 1.1, min(0.5, step - 0.04), no, T.ACCENT_1 if ok else T.ACCENT_5, 11, 0.75 if ok else 0.85)
+    c = chip(s, 0.4, y, 1.55, min(0.5, step - 0.04), no, T.ACCENT_1 if ok else T.ACCENT_5, 10, 0.75 if ok else 0.85)
     if ok:
         LINKS.append((c, key))
-    text(s, 1.6, y - 0.03, 5.3, step, [[(name, {"size": 11.5, "bold": True, "color": T.TEXT_1 if ok else T.TEXT_2})],
+    text(s, 2.05, y - 0.03, 4.85, step, [[(name, {"size": 11.5, "bold": True, "color": T.TEXT_1 if ok else T.TEXT_2})],
                                       [(say, {"size": 9 if step >= 0.53 else 8.5, "color": T.TEXT_2})]], margin=0.02, check=False)
     y += step
 text(s, 7.0, 1.3, 6.0, 0.4, [[("顏色＝誰做的", {"size": 15, "bold": True})]], check=False)
@@ -350,12 +349,12 @@ text(s, 7.0, y + 0.1, 6.0, 0.95, [[("紫色", {"size": 10.5, "bold": True, "colo
 text(s, 7.0, y + 1.15, 6.0, 0.5, [[("可以點：", {"size": 10, "bold": True, "color": T.ACCENT_1}),
                                   ("章節的按鈕、藍色字（放映時點；編輯畫面 Ctrl＋點）", {"size": 10})]], margin=0.02, check=False)
 text(s, 7.0, y + 1.6, 6.0, 0.75, [[("業界對照：", {"size": 10, "bold": True, "color": T.ACCENT_1}),
-                                  ("講到業界或論文也有在做的地方，後面接一張「業界對照」（左邊我們、中間業界或論文、右邊一樣嗎）；"
-                                   "最後是一覽與參考資料（", {"size": 10}), ("點這裡", {"size": 10, "color": T.ACCENT_1, "link": "peer_all"}),
+                                  ("講到業界或論文也有在做的地方，對照都集中在最後一段（左邊我們、中間業界或論文、右邊一樣嗎）："
+                                   "先一覽、再一張一張、最後參考資料（", {"size": 10}), ("點這裡", {"size": 10, "color": T.ACCENT_1, "link": "peer_all"}),
                                   ("；資料夾 docs/參考資料/）", {"size": 10})]], margin=0.02, check=False)
 
 # ---------------------------------------------------------------- 白話版（plain_slides.py）
-import peer_slides  # noqa: E402  業界對照（docs/參考資料/refs.py）：放在講同一件事的那一張後面，最後一節是一覽與參考資料
+import peer_slides  # noqa: E402  業界對照（docs/參考資料/refs.py）：各段講到時先記下來（slide），最後一段〈五、業界對照與參考資料〉一起產生
 peer_slides.load(sys.modules[__name__])
 plain_slides.slides(globals(), D)
 if D.get("rules"):
@@ -363,8 +362,8 @@ if D.get("rules"):
     rules_slides.build(sys.modules[__name__], D)
 
 # ---------------------------------------------------------------- 第 0 章
-section_mark("第 0 章　一張圖看全部")
-divider("第 0 章　一張圖看全部", ["系統框架：像機器人一樣分層，九個模組；每一個模組的程式與內容在哪；出了問題照順序一層一層看；一個模組一個資料夾",
+section_mark("四、細節：框架與所有文件")
+divider("四、細節：框架與所有文件", ["系統框架：像機器人一樣分層，九個模組；每一個模組的程式與內容在哪；出了問題照順序一層一層看；一個模組一個資料夾",
                                 "通用的框架：不管從哪裡進來，都走同樣五步", "最新架構：一句話從頭到尾，哪一步看哪一本手冊；手冊的每一節、錨點、請它記住", "有哪些部分、各做什麼、在哪個模組",
                                 "程式框架與所有文件：誰叫誰、誰讀哪一份、誰寫哪裡", "AI 在哪裡出手、程式怎麼收；為什麼這樣分"], key="ch0")
 
@@ -394,7 +393,7 @@ PAGES = (("每一塊做什麼、在哪裡（一）：網頁、主 session、交�
 if sorted(n for _, ns in PAGES for n in ns) != sorted(PART):
     sys.exit("[ERROR] deck_data.py 的 parts() 變了：build_deck.py 的 PAGES 要給每一塊一頁")
 for title, names in PAGES:
-    s = content(title, sub="誰判斷：程式／AI；模組照程式的位置（第 0 章〈系統框架〉）；程式的位置是現在的檔案:行號（重產時現找）")
+    s = content(title, sub="誰判斷：程式／AI；模組照程式的位置（四、細節：框架〈系統框架〉）；程式的位置是現在的檔案:行號（重產時現找）")
     rows = [["部分", "模組", "做什麼", "誰判斷", "程式在哪", "讀的資料"]]
     fills = {}
     for p in [PART[n] for n in names]:
@@ -643,7 +642,7 @@ for r in [r for r in F["reads"] if not r["doc"].startswith("prompts/")]:
     rows.append([[(r["doc"][len("skills_system/"):], {"bold": True, "size": 8.5, "color": T.ACCENT_4})], [(f"{pkg}：{GN[r['to']]}", {"size": 7.5})],
                  [(f"{r['by']}:{r['line']}", {"size": 7.5, "color": T.ACCENT_1})], [(r["what"], {"size": 8})],
                  [(GN[next(g["key"] for g in F["code"] if r["by"] in g["files"])], {"size": 7.5})]])
-s = content("技能說明與系統的知識：每一份誰讀", sub="紫色深的是系統的知識（換一套系統換的是這些，第 4 章），淺的是技能說明；改了這一份，影響右邊那個地方")
+s = content("技能說明與系統的知識：每一份誰讀", sub="紫色深的是系統的知識（換一套系統換的是這些，四、細節：資料文件），淺的是技能說明；改了這一份，影響右邊那個地方")
 table(s, 0.4, 1.45, 12.5, rows, [2.5, 2.8, 3.2, 2.6, 1.4], size=8, h_row=0.33, fills=fills)
 
 rows = [["哪一類", "檔案", "寫什麼", "什麼時候改", "寫哪一塊（那一份裡的一行）"]]
@@ -677,7 +676,7 @@ cards = [("程式能確定的，程式自己說", "AI 只在程式確定不了�
           "例：調度系統只讀；派工、取消請人在調度系統的網頁按。"),
          ("選了什麼、為什麼，都記下來", "會做選擇的程式在重要的時刻記固定的欄位（規劃書第 0 節第 7 條）。",
           "例：每一句用說的設（提醒、定期檢查）存一筆（列了哪些、程式對到的字、AI 的理由、最後挑的是哪一個、人按了什麼、提示的版本）；每一次「/」直接叫也存一筆（參數怎麼讀的、確認關卡怎麼判、花多久）。"),
-         ("換一套系統，換資料不改程式", "系統的知識寫在資料（第 4 章）；程式只有通用的零件，測試守住。",
+         ("換一套系統，換資料不改程式", "系統的知識寫在資料（四、細節：資料文件）；程式只有通用的零件，測試守住。",
           "例：假的第二個系統（倉庫的訂單）用同一套程式，照它自己的卡追蹤、設提醒；agent_core 裡不能有調度系統的名稱。")]
 for k, (head, say, ex) in enumerate(cards):
     x, y = 0.4 + (k % 3) * 4.2, 1.45 + (k // 3) * 2.85
@@ -699,13 +698,13 @@ if D.get("ask"):
 # ---------------------------------------------------------------- 第 2 章（talk_data.py：真的網頁那一次）
 if D.get("talk"):
     import talk_slides   # noqa: E402
-    section_mark("第 2 章　走一次「背景等」")
-    divider("第 2 章　走一次「背景等」", ["設提醒：用平常的話說一句，程式在背景等，到了說一聲", "追蹤的每一步（進度怎麼寫、多久讀一次、資料庫重建）先看 docs/調度系統剪報/"], key="ch2")
+    section_mark("二、走一次：背景等")
+    divider("二、走一次：背景等", ["設提醒：用平常的話說一句，程式在背景等，到了說一聲", "追蹤的每一步（進度怎麼寫、多久讀一次、資料庫重建）先看 docs/調度系統剪報/"], key="ch2")
     talk_slides.remind(sys.modules[__name__], D["talk"])
 
 # ---------------------------------------------------------------- 第 4 章
-section_mark("第 4 章　資料：程式以外的文件")
-divider("第 4 章　資料：程式以外的文件", ["系統的知識寫在這些文件裡，程式照它們做", "每一份：是什麼、誰讀它（程式:行號）、怎麼長、一段原文",
+section_mark("四、細節：資料文件")
+divider("四、細節：資料文件（程式以外的文件）", ["系統的知識寫在這些文件裡，程式照它們做", "每一份：是什麼、誰讀它（程式:行號）、怎麼長、一段原文",
                                         "換一套系統，換的是這些；程式不用改", "接下來：文件照角色分兩套、兩張清單接起來（主 session 這邊做好了）"], key="ch4")
 s = content(f"資料總覽：{len(D['data']) - 1} 份文件＋調度系統自己的拓樸", sub="點名字跳到那一份")
 rows = [["資料", "放在哪", "是什麼", "誰讀它", "怎麼長"]]
@@ -759,7 +758,7 @@ text(s, 0.4, 1.45, 6.1, 3.2, [[("怎麼知道程式真的是通用的", {"size":
                                 "用同一套程式追蹤、設提醒、用說的設——程式沒有為它多寫一行。", {"size": 11})],
                               [("完整性檢查擋住 agent_core 裡出現調度系統的事件代碼與車、站的名字（連註解都不行）；評測世界的名字也不能出現在給模型的字裡。",
                                 {"size": 11})],
-                              [("所以調度系統改了、或要接另一套系統：改或加第 4 章這些文件；程式只有讀、串、照卡走、等、核對這些通用的零件。", {"size": 11})]],
+                              [("所以調度系統改了、或要接另一套系統：改或加「四、細節：資料文件」這些文件；程式只有讀、串、照卡走、等、核對這些通用的零件。", {"size": 11})]],
      fill=T.ACCENT_1, tint=0.94, after=8, name="通用")
 text(s, 6.8, 1.45, 6.1, 3.2, [[("領域這一層也一樣（使用者 2026-12-18 定的方向）", {"size": 13, "bold": True, "color": T.ACCENT_4})],
                               [("加一個領域＝在 DOMAIN.md 加一行、寫它的 SKILLS.md（管什麼、不包含什麼、怎麼做）與技能的規格。主對話的「交辦」一節、"
@@ -804,7 +803,7 @@ for k, n in enumerate(("技能清單（SKILLS.md → tools/）", "資料地圖�
     chip(s, 9.1, 1.8 + k * 0.5, 3.85, 0.42, n, ACTC["資料"], 9.5)
 arrow(s, 9.1, 2.01, 8.7, 2.01)
 arrow(s, 9.0, 3.65, 8.7, 3.65)
-text(s, 9.1, 4.3, 3.85, 0.45, [[("每個領域自己一套（第 4 章前面幾張）；換一套系統，換的是這些", {"size": 8.5, "color": T.TEXT_2})]],
+text(s, 9.1, 4.3, 3.85, 0.45, [[("每個領域自己一套（資料文件那一段前面幾張）；換一套系統，換的是這些", {"size": 8.5, "color": T.TEXT_2})]],
      margin=0.02, check=False)
 box(s, 9.1, 5.3, 3.85, 0.72, "⑤ 一兩句回答，直接回給人", "程式核對號碼與名字、附上原文；手冊沒有的，AI 才從技能清單自己查", "AI")
 route(s, [(8.7, 4.85), (8.9, 4.85), (8.9, 5.66), (9.1, 5.66)], T.TEXT_2, width=1.5)
@@ -819,7 +818,7 @@ for k, say in enumerate(("開頭：type、title、description（一句話）、v
 # → 先前的流程，我有排錯再調整，簡報畫出來」）：中間一條是交辦這一條，左邊是 ② 主 session 看的三樣，右邊是挑到別的四種與主 session 的上下文。
 # 12-20 第三版照使用者排的順序：第一關就是主 session 的第一次回覆（看整段對話），不另外叫看不到對話的 AI
 s = content("第一關：人的一句話怎麼走到領域 session", key="chain",
-            sub="主 session 是第一層；問先前的在下一張；中間①～⑥是挑到「領域的事」的那一條（例：「第二站到了跟我說」）；第 1 章是真的一次")
+            sub="主 session 是第一層；問先前的在「二、走一次：問先前的」；中間①～⑥是挑到「領域的事」的那一條（例：「第二站到了跟我說」）；「二、走一次：有人問」是真的一次")
 CX, CW = 4.35, 4.0
 MID = CX + CW / 2
 chip(s, CX, 1.5, CW, 0.4, "人說一句（例：第二站到了跟我說）", ACTC["人"], 10)
@@ -885,6 +884,10 @@ peer_slides.slide("routing")
 # 第一段（問先前的，使用者 12-19 第七次提、第八次定的流程：挑 → 按需載入 → 補齊 → 按鈕附理由；12-20 第三版起都在主 session 的同一段對話裡）：
 # 一句「S1 到哪了？」走一次。目錄、載入的那幾行、按鈕與理由是 deck_data.recall_walk 照現在的程式算的；挑的與 ④ 回的是第一關的真模型量測裡
 # 26b 這一句第一次真的回的（deck_data --recall；沒給是格式的例子）。
+if D.get("recall") or D.get("main_calls"):        # 第一百零八次：從資料文件那一段搬出來，放在「二、走一次」（reorder 照新的順序排）
+    section_mark("二、走一次：問先前的")
+    divider("二、走一次：問先前的", ["問「剛剛那個怎樣？」：看目錄 → 載入那幾節 → 照那幾行答 → 程式核對",
+                                    "主 session 的 AI：同一段對話裡多問一兩次（問先前的、交回重挑、按了領域寫要做什麼）"], key="recall_div")
 if D.get("recall"):
     RC = D["recall"]
     RR = RC.get("real")
@@ -987,8 +990,8 @@ if D.get("main_calls"):
 
 # ---------------------------------------------------------------- 第 5 章（talk_data.py：真的網頁那一次留下的一份）
 if D.get("talk"):
-    section_mark("第 5 章　存檔與回憶")
-    divider("第 5 章　存檔與回憶", ["一句話一份：之後整理經驗、改手冊從這裡讀", "#編號、收據、工作的資料夾、壓縮與回顧之後補"], key="ch5")
+    section_mark("四、細節：存檔與回憶")
+    divider("四、細節：存檔與回憶", ["一句話一份：之後整理經驗、改手冊從這裡讀", "#編號、收據、工作的資料夾、壓縮與回顧之後補"], key="ch5")
     talk_slides.case(sys.modules[__name__], D["talk"])
 
 # ---------------------------------------------------------------- 第 8 章（vision_data.py 的資料；vision_slides.py）
@@ -998,6 +1001,35 @@ if D.get("vision"):
     peer_slides.slide("vision")
 
 peer_slides.refs_section()
+ORDER = ("封面與怎麼看", "一、全貌", "二、走一次：有人問", "二、走一次：背景等", "二、走一次：問先前的", "三、", "四、細節：框架", "四、細節：資料", "四、細節：存檔", "四、細節：看圖", "五、")
+
+
+def reorder(order):
+    """照新的順序排（各段照原本的程式順序產生，最後排一次；第一百零八次）：order 是段名的開頭，每一個剛好對到一段（沒產生的段跳過）；頁碼照新的位置重寫。"""
+    by = {name: ids for name, ids in SECTIONS}
+    picked = []
+    for head in order:
+        hit = [n for n in by if n.startswith(head)]
+        if len(hit) > 1:
+            raise SystemExit(f"[ERROR] 段名「{head}」對到好幾段：{hit}")
+        picked += [(hit[0], by[hit[0]])] if hit else []
+    if {n for n, _ in picked} != set(by):
+        raise SystemExit(f"[ERROR] 有段沒排到 ORDER：{sorted(set(by) - {n for n, _ in picked})}")
+    lst = prs.slides._sldIdLst
+    els = {int(el.get("id")): el for el in lst}
+    for el in list(lst):
+        lst.remove(el)
+    for _, ids in picked:
+        for sid in ids:
+            lst.append(els[sid])
+    SECTIONS[:] = [[n, ids] for n, ids in picked]
+    for n, slide in enumerate(prs.slides, 1):          # 頁碼（number 寫的那一格）
+        for sh in slide.shapes:
+            if sh.has_text_frame and abs(sh.left - Inches(W - 1.0)) < 2000 and abs(sh.top - Inches(H - 0.36)) < 2000 and sh.text_frame.text.strip().isdigit():
+                sh.text_frame.paragraphs[0].runs[0].text = str(n)
+
+
+reorder(ORDER)
 resolve_links()
 prs.save(OUT)
 

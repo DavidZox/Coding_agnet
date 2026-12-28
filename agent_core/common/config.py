@@ -336,6 +336,7 @@ DOMAIN_GAP_CHECKS_MAX = 2     # 回報裡還沒查清楚的地方最多看幾次
 DOMAIN_SYNTAX_LINES = 3
 HANDBOOK_SHOW_LINES = _env("AGENT_HANDBOOK_SHOW_LINES", 12)     # 照領域手冊做的回答下面，每一步附系統查到的原文最多幾行（給人看的版面；全文在 #編號）
 DOMAIN_MODEL = _env("AGENT_DOMAIN_MODEL", "")   # 領域 session 用的模型（空＝主對話的模型）
+MOOD_MODEL = _env("AGENT_MOOD_MODEL", "")       # 句型站用的模型（空＝主對話的模型；agent_core/main_session/mood.py）：換成另一個模型不會把主模型讀過的長提示的快取擠掉（設計筆記 2.310）
 # 模型的硬限制（agent_core/verification/limits.py；框架討論紀錄第 2 節〈硬限制第二輪（定案）〉）：哪個模型有哪幾條，照做事的那個模型（領域 session 的模型）。
 # 根據設計筆記 2.122：e4b 在真實專案「好幾個檔案裡的數量」6 次 ×5 題做對 14、做錯 15；e4b 用完 10 步 9 次都沒過。26b 擋哪一種都是擋掉的做對比做錯多，不設。
 MODEL_LIMITS = {"gemma4:e4b": ("multi_file_count", "cap_ask")}

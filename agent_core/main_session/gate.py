@@ -55,9 +55,10 @@ from ..retrieval import convmap, roster
 from ..domain_session import handbook
 from ..common import knowledge, prompt_files
 from ..records import memory
-from ..common.config import CONVERSATION_DIRNAME, GATE_JOBS_DIRNAME, GATE_JOBS_KEEP, HANDBOOK_NAME, MEMORY_SHOW
+from ..common.config import CONVERSATION_DIRNAME, GATE_JOBS_DIRNAME, GATE_JOBS_KEEP, HANDBOOK_NAME, MEMORY_SHOW, MOOD_MODEL
 from ..records.jobstore import JobStore
 from ..retrieval.lookup import _FILE, _clip, _clock, absent, inside, lost, names
+from . import mood
 from .orchestrator import said_items
 from ..common.protocol import parse_agent_reply, program_message
 from ..common.settings import logs_path
@@ -84,7 +85,7 @@ ASKS = {None: "看不出要做什麼，點一個：", SEVERAL: "這兩種都像�
         MISSING: "先前的紀錄裡沒有寫到，要交給哪裡查？點一個：", KNOWN: "好幾個領域都有這個名字，點一個：", FOUND: "上面是照先前的紀錄回答的；要現在的，點：",
         OPEN: "上面是照先前存的結果回答的；要現在的，點："}         # 按鈕上面問的那一句（給人看的；網頁與 CLI 共用）
 _TRIM = re.compile(r"[\s。．.！!～~，,、]+$")
-_PART, _ASKS = handbook.PART, handbook.ASKS        # 一句話的每一小句（問號留著）；是在問的（領域手冊「要它做事的字」也照這個判：handbook.told）
+_PART, _ASKS = handbook.PART, handbook.ASKS        # 一句話的每一小句（問號留著）；是在問的（只剩 asking 一小句一小句判有沒有關的領域、claims；整句是不是在問看句型站 mood）
 _WHAT, _DONE = re.compile(r"哪|幾|什麼|誰|多少|多久|怎麼|有沒有|是不是"), re.compile(r"已|會|了")               # 沒有問號、也是在問的；說做了、會做的
 
 
@@ -480,13 +481,15 @@ class GateMixin:
         self._gate_kept = job["kept"] = bool(lists(book["keep"], said) or current["記住的事"] and lists(book["drop"], said))      # 說到記住的事（要拿掉的，要真的記過東西）
         opts = self.gate_options(book)
         extra = [{"role": "user", "content": content or said}]
+        down = self.model_check(self.model) if self.model_check else ""      # 叫 AI 之前先問叫不叫得到（網頁才接；stopping.model_down）
+        job["mood"] = None if down else self._gate_mood(job, said)          # 句型站：不帶對話、另外叫一次 AI，判這一句是哪一種（mood.py）
+        job["doing"] = job["mood"] in mood.DOING                            # 要它做事（現在就做、之後叫我）：手冊「要它做事」的那幾節的字才算
         note = self._gate_look(job, current, said)                      # 先查：這一句裡的名字是什麼，接在人說的那一句後面
         if note:
             extra.append(program_message(note))
         self._memory_said = memory.told(self.memory_about(job["roster"]["hits"])) if current["記住的事"] else ""      # 說到的東西，使用者請它記住過什麼
         job["barred"], job["near"] = self._gate_barred(job), self._gate_near(job)
         able = [o for o in opts if o["action"] not in job["barred"] and (not job["near"] or o["domain"] in (None, *job["near"]))]      # 這一句能挑的：第一次、退回重挑都只給這幾行
-        down = self.model_check(self.model) if self.model_check else ""      # 叫 AI 之前先問叫不叫得到（網頁才接；stopping.model_down）
         if down:
             return self._gate_nomodel(job, said, down)
         got = self._gate_first(job, "first", able, extra)
@@ -495,7 +498,7 @@ class GateMixin:
         words = got["parsed"] if got["parsed"] and not got["parsed"]["action"] else None                 # 只回了話、沒有要用技能
         drop = decision["action"] == MAP and got.get("sections") == convmap.kept(book["map"]) and lists(book["drop"], said)  # 要拿掉記過的：先前的東西只能看
         claimed = (decision["action"] in (DIRECT, OWN) and job["kept"] and words and claims(book["done"], words["reply"])      # 它說記下了、其實沒有：
-                   and (not asking(said) or lists(book["asks"], said)))                                                        # 說了就真的記（設計筆記 2.274）
+                   and (job["mood"] != mood.ASK or lists(book["asks"], said)))                                                 # 說了就真的記（設計筆記 2.274；在問看句型站）
         if drop or claimed:                                             # 照〈記住一件事〉做
             decision = decide(opts, {"pick": [o["id"] for o in opts if o["action"] == KEEP]})
         if decision["case"] == SEVERAL and {o["action"] for o in decision["picked"]} == {DIRECT, TASK} and any(o["domain"] in job["spoken"] for o in decision["picked"]):
@@ -707,11 +710,21 @@ class GateMixin:
     def _gate_barred(self, job):
         """這一句不給挑的做法 → {做法: 為什麼}：程式已經知道不是的，格式就不收（不用多問 AI 一次；退回重挑的那一次也一樣）。存過的第一次回覆裡都找不到例外（設計筆記 2.273）：
         - 直接回、問先前的、不清楚：說的是要它做一件事（_gate_asked）；
-        - 直接回：說到名字（名單上的、像名字的、用編號說的點）又是在問——沒查過的事不直接回答（待辦 #127）。"""
+        - 直接回：說到名字（名單上的、像名字的、用編號說的點）又是在問（句型站判的在問；以前看「哪、幾、嗎、呢」，「是否」「能否」不算問句）——沒查過的事不直接回答（待辦 #127）。
+        句型站判不出來（None）就不照句型擋。"""
         said = job["said"]
         if self._gate_asked(job):
             return dict.fromkeys((DIRECT, MAP, BUTTONS), "說的是要做一件事")
-        return {DIRECT: "說到名字又是在問，要查過才能答"} if (job["roster"]["hits"] or names(said) or roster.numbered(said)) and asking(said) else {}
+        return {DIRECT: "說到名字又是在問，要查過才能答"} if (job["roster"]["hits"] or names(said) or roster.numbered(said)) and job.get("mood") == mood.ASK else {}
+
+    def _gate_mood(self, job, said):
+        """句型站（mood.judge；框架討論紀錄第一百零八次）：不帶對話、另外叫一次 AI（設定 MOOD_MODEL，沒設是主模型）→ 五種之一，判不出來是 None。
+        記進 job：mood_call（判的、為什麼、哪個模型、多久、錯誤、提示的版本）與 calls（送出去的全文與原文，role 是 mood）。"""
+        got = mood.judge(lambda **kw: self._timed_chat("mood", **kw), MOOD_MODEL or self.model, said)
+        job["mood_call"] = {k: got[k] for k in ("mood", "group", "reason", "model", "ms", "error", "version")}
+        job["calls"].append({"role": "mood", "messages": [{"role": "system", "content": got["system"]}, {"role": "user", "content": got["user"]}],
+                             "raw": got["raw"], "error": got["error"], "ms": got["ms"]})
+        return got["mood"]
 
     def _gate_near(self, job):
         """這一句跟哪幾個領域有關 → [領域]，格式只給這幾個（清單的字不變）：名字對到它的名單、說到它手冊的說法，或說到它管的東西。小的模型理由寫對、編號填成別的領域
@@ -725,8 +738,8 @@ class GateMixin:
     def _gate_asked(self, job):
         """這一句是在要哪幾個領域做事（說到它的手冊要它做事的那幾節認得的字，又說到那個領域的東西：「第二站到了叫我」）→ [領域]。AI 有時把它挑成問先前的（背景剛好有一則很像的
         提醒，就回「已經設好了」）或要記住的，結果什麼都沒做（設計筆記 2.271）。要它做事的那幾節（handbook.requests）也算寫「做不到」的：在追 S1 時說「把 S1 取消」，
-        AI 挑了問先前的、照在追的那幾行回「S1 模擬：兩站」，該回的是手冊的「做不到」（待辦 #167）。說到那個字的那一小句是問句的不算（job 的 spoken 已經照這個查：
-        handbook.told）：「S1 你現在有在追嗎？」是問先前的。"""
+        AI 挑了問先前的、照在追的那幾行回「S1 模擬：兩站」，該回的是手冊的「做不到」（待辦 #167）。句型站判成現在就做、之後叫我才算（job 的 spoken 已經照這個查：
+        handbook.spoken 的 doing）：「S1 你現在有在追嗎？」是在問，「不要取消 S1」是不要，都不算。"""
         reg = self.domain_registry()["all"]
         return [n for n, got in job["spoken"].items() if any(name in handbook.requests(reg[n]["asks"], self.background_spec) for _, name in got)]
 
@@ -910,6 +923,7 @@ class GateMixin:
                                             if w.casefold() not in known and not _FILE.search(w)],       # 用編號說的點也算（「99 號點」）；檔案、路徑、topic 不是領域的東西的名字
                                    "whole": domains[0] not in job["roster"]["problems"],       # 名單整份讀得到：上面沒有的就是沒有，不是讀不到
                                    "read": job["roster"]["read"].get(domains[0], []),          # 讀到了的那幾種：上面沒有的名字不是那一種（handbook._named）
+                                   "doing": bool(job.get("doing")), "mood": job.get("mood"),   # 句型站判的：要它做事的才寫「是〈…〉的說法」（domain_session._book_pick）
                                    "other": {"words": sides["words"], "text": self._sides_text(sides)} if sides else None}     # 又說到別的領域管的東西：問的是那個東西就不照手冊
             self._program_reply = json.dumps({"thought": _g("program_task" if goal else "program_task_raw", kind=top.get("label", "")),
                                               "reply": _g("program_task_reply"), "action": {"task": task_of(said, attached, goal)}}, ensure_ascii=False)

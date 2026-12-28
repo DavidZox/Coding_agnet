@@ -203,11 +203,19 @@ class FakeChat:
     （原樣回，測回覆不是 JSON）。第一次回覆的劇本用完了挑「自己做」、不能直接當回覆（主 session 照舊用自己的技能、照劇本回；第一次回覆本身在
     evals/gate/selftest.py 測）。"""
 
-    def __init__(self, main=(), session=(), pick=(), gate=()):
+    def __init__(self, main=(), session=(), pick=(), gate=(), mood=()):
         self.q = {"main": list(main), "session": list(session), "pick": list(pick), "gate": list(gate)}
         self.calls = []
+        self.mood_q, self.moods = list(mood), []            # 句型站：劇本（五種之一、函式、"RAW:"）；沒寫照 evals/fake_mood.kind_of
 
     def __call__(self, model=None, messages=None, format=None, **kw):
+        from evals import fake_mood                         # 句型站（mood.py）那一次：另外記在 moods，不算進 calls（舊的題目照舊數 AI 的那幾次）
+        if fake_mood.is_mood(format):
+            item = self.mood_q.pop(0) if self.mood_q else None
+            item = item(messages) if callable(item) else item
+            self.moods.append({"messages": messages, "kind": item})
+            content = item[4:] if isinstance(item, str) and item.startswith("RAW:") else fake_mood.answer(messages, item)
+            return {"message": {"content": content}, "prompt_eval_count": 100, "eval_count": 20}
         props = set((format or {}).get("properties", {})) if isinstance(format, dict) else set()
         form = props in ({"thought", "params"}, {"thought", "args"})
         listed = "pick" in props and format["properties"]["pick"].get("type") == "array"
@@ -2007,11 +2015,15 @@ def main():
             said = lambda text, *kinds: handbook.spoken(asks, text, kinds)
             assert said("訂單好了 叫 我") == [("叫我", "揀好叫我")] and said("w-1 好了通知我", "thing") == [("通知我", "揀好叫我")] and said("檔案找到了叫我") == [] and said("訂單在哪") == []
             assert said("c1 停下來叫我", "car") == [], "說的名字不是那一節的對象：不算"
-            # 要它做事的那幾節（requests：請它做的、寫「做不到」的）的字要說在不是問句的那一小句：問「好了有通知我嗎？」不算（第八十二次 e4b「S1 取消了嗎？」照提示回做不到）
+            # 要它做事的那幾節（requests：請它做的、寫「做不到」的）的字只在句型站判成要它做事（doing：現在就做、之後叫我）時算——問「好了有通知我嗎？」、
+            # 「不要通知我」都不算（第八十二次 e4b「S1 取消了嗎？」照提示回做不到；第一百零八次以前看那一小句是不是問句，否定的字不看）
             req = handbook.requests(asks, {"track", "remind"}.__contains__)
-            assert req == {"揀好叫我", "改訂單"} and handbook.told("w-1 好了嗎？好了叫我") == ["好了叫我"], req
-            assert [handbook.spoken(asks, x, ["thing"], req) for x in ("w-1 好了通知我", "w-1 好了有通知我嗎？", "w-1 好了嗎？好了叫我")] == [[("通知我", "揀好叫我")], [], [("叫我", "揀好叫我")]] \
-                and handbook.spoken(asks, "w-1 好了有通知我嗎？", ["thing"]) == [("通知我", "揀好叫我")], "沒給 requests 的照舊（每一節都照整句找）"
+            assert req == {"揀好叫我", "改訂單"}, req
+            assert [handbook.spoken(asks, x, ["thing"], req, doing=d) for x, d in (("w-1 好了通知我", True), ("w-1 好了有通知我嗎？", False), ("w-1 不要通知我", False))] \
+                == [[("通知我", "揀好叫我")], [], []], "要它做事的字只在 doing 時算"
+            assert handbook.spoken(asks, "w-1 好了有通知我嗎？", ["thing"]) == [("通知我", "揀好叫我")] \
+                and handbook.spoken(asks, "w-1 好了有通知我嗎？", ["thing"], req) == [("通知我", "揀好叫我")], "沒給 requests、沒給 doing（沒有模型時列按鈕）的照舊每一節都算"
+            assert not hasattr(handbook, "told"), "程式不再看那一小句是不是問句（交給句型站）"
             assert [handbook.wanted(asks[1:3], x) for x in ("揀好 叫我", "揀好了嗎？")] == [True, False] and handbook.wanted(asks[:1], "c1 在哪") and [bool(a["got"]) for a in asks] == [True, False, False, False]
             # 目錄：說到車只列車的那一節與沒寫對象的；沒說到名字全部列
             assert [a["name"] for a in handbook.menu(asks, {"car"})] == ["推車在哪", "改訂單"] and [a["name"] for a in handbook.menu(asks, {"point"})] == ["揀好叫我", "改訂單"]
@@ -2132,10 +2144,10 @@ def main():
             agent.background_skills = {"track": lambda raw: (calls.append(("track", raw)) or f"[PASS] 開始追「{raw}」：做完、出事另外通知。", []),
                                        "remind": lambda raw: (calls.append(("remind", raw)) or "[ERROR] 沒有可以設提醒的時機。下一步：先追那一張。", [])}
 
-            def ask(said, found=(), lost=(), items=None, home=True, other=None, whole=True, read=("car", "point", "thing"), **script):
+            def ask(said, found=(), lost=(), items=None, home=True, other=None, whole=True, read=("car", "point", "thing"), doing=False, **script):
                 ollama.chat, calls[:] = Book(**script), []
                 job = domain_session.DomainSession(agent, reg).start(said, said, items or [said], home={"domain": "wms", "found": list(found), "lost": list(lost), "whole": whole, "read": list(read),
-                                                                                                         "other": other} if home else None)
+                                                                                                         "doing": doing, "other": other} if home else None)      # doing：第一關句型站判成要它做事
                 return job, ollama.chat
             c1, w1 = {"name": "c1", "what": "車", "kind": "car"}, {"name": "第一單", "what": "訂單「第一單」", "kind": "thing"}
             try:
@@ -2175,9 +2187,9 @@ def main():
                 job, _ = ask("第一單呢", [w1], items=["第一單呢", "它呢"], picks=[[(1, "2"), (2, "2")]], answers=[["第一單還沒裝箱。"]])
                 assert calls == [("status_check_cmd.py", "wms 第一單")] and len(job["book"]["parts"]) == 1, (calls, job["book"])
                 # 做不到的：不查、不叫 AI 回答
-                # 要它做事的那幾節的字說在問句裡：目錄前面不寫「是〈…〉的說法」（handbook.told；第八十二次 e4b「S1 取消了嗎？」照它回做不到）
+                # 要它做事的那幾節的字只在第一關的句型站判成要它做事時寫「是〈…〉的說法」（交辦單的 doing；第八十二次 e4b「S1 取消了嗎？」照它回做不到）
                 for text, hint in (("第一單揀好通知我", True), ("第一單揀好了有通知我嗎？", False)):
-                    job, chat = ask(text, [w1], picks=[[(1, "2")]], answers=[["還沒裝箱。"]])
+                    job, chat = ask(text, [w1], picks=[[(1, "2")]], answers=[["還沒裝箱。"]], doing=hint)
                     assert ("「通知我」是〈揀好叫我〉的說法" in chat.sent[0][1][1]["content"]) == hint, (text, chat.sent[0][1][1]["content"])
                 job, chat = ask("取消第一單", [w1], picks=[[(1, "4")]])
                 assert [r for r, _, _ in chat.sent] == ["pick"] and calls == [] and job["book"]["reply"] == "現在做不到：這裡只能看；請在倉庫的網頁改。" and domain_session.cannot_items(job) == [("取消第一單", job["book"]["reply"])], job["book"]

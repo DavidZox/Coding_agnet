@@ -483,7 +483,7 @@ def topo_item(run, ask=""):
         o = json.load(open(os.path.join(ask, "out.json"), encoding="utf-8"))
         p = ask_data.progress_at(a)
         ans = o["replies"][-1].split("\n> ", 1)[0]
-        snips.append({"path": "第 1 章那一次的對照（同一刻）", "start": 0,
+        snips.append({"path": "走一次那一次的對照（同一刻）", "start": 0,
                       "lines": [f"人在對話裡問「{a['ask']}」，照手冊用技能 status_check 自己讀一次，答：「{ans}」",
                                 f"同一刻（問完 {p['after']:.2f} 秒）狀態記憶寫的：「{p['tail']}」——同一份寫位置的程式（places.describe）；對話問不用先追蹤。"]})
     snips.append({"path": "還沒做的", "start": 0, "lines": ["・「停了多久」：只記最新的一句，沒記從什麼時候開始。"]})

@@ -43,8 +43,16 @@ class FakeMain:
         self.script = list(script)
         self.calls = 0
         self.sent = []          # 每一次 ask_ai 送出的全文（看程式的提醒是誰說的）
+        self.mood_q, self.moods = [], []                    # 句型站（mood.py）：照 evals/fake_mood.kind_of 回
 
     def __call__(self, model=None, messages=None, format=None, **kw):
+        from evals import fake_mood                         # 句型站（mood.py）那一次：另外記在 moods，不算進 calls（舊的題目照舊數 AI 的那幾次）
+        if fake_mood.is_mood(format):
+            item = self.mood_q.pop(0) if self.mood_q else None
+            item = item(messages) if callable(item) else item
+            self.moods.append({"messages": messages, "kind": item})
+            content = item[4:] if isinstance(item, str) and item.startswith("RAW:") else fake_mood.answer(messages, item)
+            return {"message": {"content": content}, "prompt_eval_count": 100, "eval_count": 20}
         props = sorted((format or {}).get("properties", {})) if isinstance(format, dict) else []
         if "pick" in props and format["properties"]["pick"].get("type") == "array":
             from agent_core.main_session import gate

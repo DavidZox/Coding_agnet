@@ -64,7 +64,7 @@ def remind(M, D):
 def case(M, D):
     T, A, C = M.T, M.ACTC, D["case"]
     s = M.content("一句話一份：從你說的到最後的回覆，串成同一筆", "程式", key="case",
-                  sub=f"例：第 2 章那一句（{D['run']}）；{C['path']} 的一行，只加不改；全部是程式記的，不叫 AI，AI 看到的字一個都不變")
+                  sub=f"例：「二、走一次：背景等」那一句（{D['run']}）；{C['path']} 的一行，只加不改；全部是程式記的，不叫 AI，AI 看到的字一個都不變")
     rows = [["哪一格", "這一次寫的", "之後拿來做什麼"]]
     for name, got, use in C["fields"]:
         rows.append([[(name, {"bold": True, "size": 10.5, "color": A["存檔"]})], [(cut(got, 80), {"size": 10})], [(use, {"size": 10})]])

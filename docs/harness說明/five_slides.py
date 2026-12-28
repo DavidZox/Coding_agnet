@@ -54,7 +54,7 @@ def slides(B, F):
 
     # ---------------------------------------------------------------- 二、最新架構：一句話從頭到尾，哪一步看哪一本手冊、誰寫的誰做的
     s = content("最新架構：「S1 到哪了？」從頭到尾，哪一步看哪一本手冊", key="five_walk",
-                sub="S1 是一個工作包；紫＝文件寫的（人改）、藍＝程式做的、橘＝AI 做的。AI 出手三次：② ⑤ ⑦（第 1 章把這一句一站一站走一遍）")
+                sub="S1 是一個工作包；紫＝文件寫的（人改）、藍＝程式做的、橘＝AI 做的。AI 出手三次：② ⑤ ⑦（「二、走一次」把這一句一站一站走一遍）")
     x0, cw, gap = 1.5, 1.57, 0.08
     at = [x0 + k * (cw + gap) for k in range(7)]
     for a, b, who, say in ((0, 3, "主 session", "看對話手冊"), (4, 6, "調度系統的領域 session", "看調度系統手冊")):
@@ -127,7 +127,7 @@ def slides(B, F):
     for k, (name, say, key) in enumerate((("SKILLS.md", "管什麼、名單、有哪些技能", "domain"), (n["handbook"], "領域手冊", "handbook"), (n["map"], "知識拓樸：資料地圖", "map"),
                                           (n["flows"], "知識拓樸：流程卡", "flow"), ("dictionary.json", "知識拓樸：事件字典", "dictionary"), (n["service"], "讀法檔", "service"))):
         line(3.75 + k * 0.435, name, say, x=8.3, w=4.35, h=0.38, key=key)
-    text(s, 8.05, 6.5, 4.85, 0.4, [[("點名字跳到那一份的說明（第 4 章）", {"size": 9, "color": T.TEXT_2})]], margin=0.02, check=False)
+    text(s, 8.05, 6.5, 4.85, 0.4, [[("點名字跳到那一份的說明（四、細節：資料文件）", {"size": 9, "color": T.TEXT_2})]], margin=0.02, check=False)
     text(s, 0.35, 6.2, 7.35, 0.75, [[("排查手冊就是調度系統手冊的第一部分。", {"size": 11.5, "bold": True, "color": DOC}),
                                     ("人問「某台車出了什麼事」時，技能 handbook_check 照它一步一步查（「/」叫）；系統推來的事件原本也照它查，2026-12-27 收起來。", {"size": 10.5})]],
          fill=DOC, tint=0.9, margin=0.08, anchor=MSO_ANCHOR.MIDDLE, name="定位")

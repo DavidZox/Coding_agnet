@@ -27,7 +27,7 @@ def minimap(s, cur):
                 align=M.PP_ALIGN.CENTER)
         M.LINKS.append((c, ("ask", st["n"])))
     mod = next(st["mod"] for st in sts if st["n"] == cur)
-    M.text(s, 0.4, 1.04, 11.0, 0.22, [[(f"第 1 章：問「{A['ask']}」（{A['model']}，{A['time']}，模擬的 S1 跑到一半）", {"size": 8.5, "color": T.TEXT_2}),
+    M.text(s, 0.4, 1.04, 11.0, 0.22, [[(f"走一次：問「{A['ask']}」（{A['model']}，{A['time']}，模擬的 S1 跑到一半）", {"size": 8.5, "color": T.TEXT_2}),
                                        ("　整條路", {"size": 8.5, "color": T.ACCENT_1, "link": ("ask", 0)}),
                                        ("　｜這一站在：", {"size": 8.5, "color": T.TEXT_2}), (mod, {"size": 8.5, "bold": True, "color": T.ACCENT_1, "link": "modules"})]],
            margin=0, check=False)
@@ -360,8 +360,8 @@ def build(mod, data):
     global M, A, T
     M, A, T = mod, data, mod.T
     CATC.update({"tpl": T.ACCENT_3, "doc": T.ACCENT_4, "data": T.TEXT_1, "prog": T.ACCENT_1, "ai": T.ACCENT_2, "user": T.ACCENT_6})
-    M.section_mark("第 1 章　走一次「有人問」")
-    M.divider("第 1 章　走一次「有人問」", [f"例子：問「{A['ask']}」（{A['model']}；模擬的調度系統正在跑一個兩站的工作包）",
+    M.section_mark("二、走一次：有人問")
+    M.divider("二、走一次：有人問", [f"例子：問「{A['ask']}」（{A['model']}；模擬的調度系統正在跑一個兩站的工作包）",
                                        f"{len(A['stations'])} 站：程式先查名字 → 主 session 挑一種 → 領域 session 挑手冊的一節 → 程式照做 → AI 寫一兩句 → 程式核對、直接回給人",
                                        "先看六張：對話手冊、對話知識拓樸、領域手冊、領域知識拓樸怎麼匯集成 AI 看的卷宗（主 session 一次、領域 session 兩次）"
                                        + ("；再三張：手冊沒有時，領域 session 怎麼照技能清單自己挑技能" if (M.D.get("route") or {}).get("skills") else ""),

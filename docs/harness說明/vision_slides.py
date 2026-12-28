@@ -26,7 +26,7 @@ def minimap(s, cur):
                 align=M.PP_ALIGN.CENTER)
         M.LINKS.append((c, ("vision", st["n"])))
     a = V["ask"]
-    M.text(s, 0.4, 1.04, 12.5, 0.22, [[(f"第 8 章的例子：問「{a['question']}」（{a['size']} 的照片，26b；{V['doc']} 第 1 節）",
+    M.text(s, 0.4, 1.04, 12.5, 0.22, [[(f"看圖的例子：問「{a['question']}」（{a['size']} 的照片，26b；{V['doc']} 第 1 節）",
                                         {"size": 8.5, "color": T.TEXT_2})]], margin=0, check=False)
 
 
@@ -266,8 +266,8 @@ def limits():
 def build(mod, data):
     global M, V, T
     M, V, T = mod, data, mod.T
-    M.section_mark("第 8 章　看圖")
-    M.divider("第 8 章　看圖（保留的技能）", ["一個例子走一遍：照片裡堆高機的車號（四站）", "量到的數字：真實照片、畫的圖與地圖、26b 與 e4b",
+    M.section_mark("四、細節：看圖")
+    M.divider("四、細節：看圖（保留的技能）", ["一個例子走一遍：照片裡堆高機的車號（四站）", "量到的數字：真實照片、畫的圖與地圖、26b 與 e4b",
                                        "地圖：幾何交給程式，AI 框看得到的東西", "用現在的調度系統再看一次、修了再量（收尾）、之後的用法、還沒解決的"], key="ch8")
     overview()
     for st in V["stations"]:
