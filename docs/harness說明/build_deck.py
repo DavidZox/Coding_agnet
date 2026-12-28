@@ -645,7 +645,7 @@ for col, chunk in enumerate((docs_[:half], docs_[half:])):
         groups = "、".join(dict.fromkeys(next(g["name"] for g in F["code"] if f in g["files"]) for f, _ in refs))
         rows.append([[(doc[len("prompts/"):], {"bold": True, "size": 8, "color": T.ACCENT_2})], [(lines_of(refs), {"size": 7, "color": T.ACCENT_1})],
                      [(groups, {"size": 7.5})]])
-    table(s, 0.4 + col * 6.3, 1.45, 6.15, rows, [1.75, 2.75, 1.65], size=8, h_row=0.4)
+    table(s, 0.4 + col * 6.3, 1.45, 6.15, rows, [1.75, 2.75, 1.65], size=8, h_row=0.34)     # 第一百一十一次 27 份：一欄 14 列，最矮的列 0.4 → 0.34 才放得下
 
 rows = [["文件（skills_system/）", "哪一類", "讀它的程式（檔案:行號）", "讀來做什麼", "哪一組"]]
 fills = {}
@@ -672,8 +672,8 @@ table(s, 0.4, 1.45, 12.5, rows, [1.6, 3.6, 3.0, 1.8, 2.5], size=8, h_row=0.62)
 
 # AI 在哪裡出手：第一百零九次照 session 分兩張（原本照「平常的一句話／手冊沒有的、太長的」分；第二段的「主 session 的 AI：同一段對話裡多問一兩次」
 # 前兩列跟這裡一字不差，併進（一）：每一次的標題、實測的字數與秒數、叫模型的那一行、下面四段說明都搬過來）；第一百零八次的句型站多一列。
-MAIN = ("句型站", "第一關", "照先前的答", "主對話")
-KIND = {"句型站": "mood", "第一關": "first", "照先前的答": "answer", "主對話": "main"}
+MAIN = ("對不對站", "句型站", "第一關", "照先前的答", "主對話")
+KIND = {"對不對站": "agree", "句型站": "mood", "第一關": "first", "照先前的答": "answer", "主對話": "main"}
 MC = D.get("main_calls") or {"calls": [], "dir": "", "model": ""}
 mcall = {c["kind"]: c for c in MC["calls"]}
 measured = bool(MC.get("dir"))
@@ -682,26 +682,23 @@ assert [c["where"] for c in calls] == list(MAIN), [c["where"] for c in calls]
 s = content("AI 在哪裡出手（一）：主 session", "AI", key="ai_main")
 text(s, 0.4, 1.06, 12.5, 0.5, [[("主 session 的 AI：同一段對話裡多問一兩次。", {"size": 10.5, "bold": True}),
                                 ("12-20 第三版：第一關就是主 session 這一句的第一次回覆，照那幾行答也在同一段對話裡，每次只多給那一步要看的"
-                                 + (f"；時間與字數：{MC['dir']}（{MC['model'].split(':')[-1]}，中位數）" if measured else ""), {"size": 10, "color": T.TEXT_2})]],
+                                 + (f"；時間與字數：{MC['dir']}（{MC['model'].split(':')[-1]}，中位數；③ 不在第一關評測裡）" if measured else ""), {"size": 10, "color": T.TEXT_2})]],
      margin=0.02, check=False)
-text(s, 0.4, 1.56, 12.5, 0.3, [[("◎ 句型站每一句都有（不帶對話，另外叫）　→　① 每一句都有（就是主 session 的回覆）　→　要照那幾行答才有 ②　→　① 不能直接用、要打開存過的結果、結果回來才有 ③",
-                                 {"size": 9.5, "color": T.TEXT_2})]], margin=0.02, check=False)
 rows = [["哪裡", "什麼時候叫", "給它看什麼", "它只能回什麼", "程式怎麼收"]]
 for c in calls:
     m = mcall.get(KIND[c["where"]])
-    cell = [(c["where"], {"bold": True})]
-    if m:
-        cell.append(("\n" + m["title"], {"size": 8, "bold": True, "color": ACTC["AI"]}))
+    cell = [(m["title"], {"size": 8, "bold": True, "color": ACTC["AI"]})] if m else [(c["where"], {"bold": True})]   # 第一百一十一次：標題本來就帶名字，併成一行（多對不對站一列才放得下）
     cell.append(("\n" + "\n".join(r.replace("agent_core/", "") for r in c["refs"]), {"size": 7, "color": T.ACCENT_1}))   # 省掉開頭的 agent_core/，表格才放得下
     if m and measured:
         if m["ms"]:
             cell.append((f"\n送出 {m['chars']:,} 字 · {m['ms'] / 1000:.2f} 秒（{m['n']} 次）", {"size": 8.5, "bold": True, "color": ACTC["AI"]}))
         else:
-            cell.append(("\n（量的那一次還沒有句型站）" if m["kind"] == "mood" else "\n（不在第一關評測裡）", {"size": 7.5, "color": T.TEXT_2}))
+            note_ = {"mood": "\n（量的那一次還沒有句型站）", "agree": "\n（量的那一次還沒有對不對站）"}.get(m["kind"])     # ③ 不在第一關評測裡：寫在上面那一行（第一百一十一次，第一格少一行才放得下）
+            cell += [(note_, {"size": 7.5, "color": T.TEXT_2})] if note_ else []
     if m:
         cell.append(("\n叫模型：" + m["site"].replace("agent_core/", ""), {"size": 7, "color": T.ACCENT_1}))
     rows.append([cell, c["when"], c["sees"], c["reply"], c["check"]])
-table(s, 0.4, 1.86, 12.5, rows, [2.3, 1.95, 3.0, 1.8, 3.45], size=7.5, h_row=0.4)
+table(s, 0.4, 1.6, 12.5, rows, [2.45, 1.85, 3.2, 1.5, 3.5], size=7, h_row=0.4)      # 第一百一十一次多對不對站一列：字小半號、欄寬重分、拿掉上面那一行流程（跟「什麼時候叫」重複）才放得下
 first = mcall.get("first") or {}
 cost = f"① 中位數 {first['ms'] / 1000:.1f} 秒；" if measured and first.get("ms") else ""
 notes = [("三次都在主 session 的同一段對話裡", "人問的那句、① 的回覆、程式回的答案都記進對話紀錄，下一句看得到——本來就是同一個主 session（句型站不在這段對話裡：不帶對話另外判）", "存檔"),
@@ -710,7 +707,7 @@ notes = [("三次都在主 session 的同一段對話裡", "人問的那句、�
          ("代價", cost + "每一句多寫 reason、pick；問先前的多問一次 ②。拆乾淨之後 e4b 少挑錯（主對話基本題 19 → 28）；"
                    "角色拿掉領域的字，「那 S2 呢？」反而答不到：改由程式照領域清單把領域的名稱填進角色那一句（量了還不夠，再接每個領域管的東西；設計筆記 2.243）", "人")]
 for k, (head, say, who) in enumerate(notes):
-    text(s, 0.4 + k * 3.15, 6.14, 3.05, 0.98, [[(head, {"size": 9, "bold": True, "color": ACTC[who]})], [(say, {"size": 7.5})]],
+    text(s, 0.4 + k * 3.15, 6.16, 3.05, 0.96, [[(head, {"size": 9, "bold": True, "color": ACTC[who]})], [(say, {"size": 7.5})]],
          size=7.5, fill=ACTC[who], tint=0.9, after=1, margin=0.06, name=head)
 
 calls = [c for c in D["ai_calls"] if c["where"] not in MAIN]

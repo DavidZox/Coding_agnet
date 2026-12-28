@@ -4493,6 +4493,10 @@ def main():
             calls = len(heard)
             card = bg.ask("c2 電力低於四十叫我", fake(), notes.append)
             assert card["by"] == "程式" and card["pick"]["text"] == "c2 的電力低於 40" and len(heard) == calls, card
+            gone = bg.answer_ask(card["ask"], None)                              # 對不對站判成其他（第一百一十一次）：整張取消，不加、那一筆記「取消」
+            assert gone == {"text": "⏰ 剛剛那一項定期檢查沒有加（那一張收起來了）；要的話再說一次。", "events": [{"channel": "track", "answered": {
+                "ask": card["ask"], "yes": False, "text": gone["text"], "others": [], "more": 0}}]} and job(card["ask"])["pressed"][-1]["answer"] == "取消" \
+                and [sp["name"] for sp in mine.added][-1] == "c2 記了錯誤" and bg.pending_ask() is None, gone
             card = bg.ask("c1 電力超過 90 叫我", fake(none=True), notes.append)
             assert card["by"] == "AI" and heard[-1][1] == ["條件：c1 的電力變了"] and "pick" not in card and card["menu"] == menu, (card, heard[-1])
             # 交給 AI 時，句子裡的數字清單上都沒用上的照實附上（第一百零四次：只交清單，兩個模型都把「超過 90」挑成「變了」）；沒有就是空的（送出去的字跟以前一樣）
@@ -5005,6 +5009,14 @@ def main():
                                                                                                      "text": yes["text"]}}]} \
                 and board.trackers[0].reminders["2:裝箱"]["said"] == "月台把貨放好的時候" and svc.pending_ask() is None and svc.unpressed() == "", yes
             assert svc.unremind(tid, "2:裝箱")                                   # 還原成沒在等（取消；下面照沒在等的往下測）
+            # 對不對站判成其他（第一百一十一次）：整張取消——別的時機也不列（others 是空的，網頁整張收掉），那一筆記「取消」；不設、不再等、不再說還沒按
+            card3b = svc.ask("月台把貨放好的時候", fake(1), notes.append)
+            gone = svc.answer_ask(card3b["ask"], None)
+            assert gone == {"text": "⏰ 剛剛的提醒沒有設（那一張收起來了）；要的話再說一次。", "events": [{"channel": "track", "answered": {
+                "ask": card3b["ask"], "yes": False, "text": gone["text"], "others": [], "more": 0}}]} and card3b["others"] \
+                and job(card3b["ask"])["pressed"][-1]["answer"] == "取消" and board.trackers[0].reminders["2:裝箱"]["status"] == tracking.CANCELLED \
+                and svc.pending_ask() is None and svc.unpressed() == "", (gone, card3b)
+            assert svc.answer_ask(card3b["ask"], None) == {"text": "那一張「對嗎？」已經回過了。", "events": []}
             heard.clear()
             card4 = svc.ask("車去充電的時候", fake(None, none=True), notes.append)
             assert [x for x in heard[0][1]] == [f"「第一單」{a1}揀貨（已經到了 {hms(2)}）", f"「第一單」{a1}裝箱", f"「第一單」{d1}揀貨（已經在等了）",

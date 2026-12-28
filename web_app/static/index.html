@@ -947,7 +947,8 @@ function fillAsk(a) {
 }
 
 function answerAsk(a) {
-  // 打字回了「對嗎？」（第一關認出整句是對或不對，〈role〉；agent_core/main_session/gate.py）：對＝跟按「對」一樣；不對＝不設，其他還沒到的時機照舊列
+  // 打字回了「對嗎？」（第一關：手冊的對、不對，或對不對站判的，〈role〉；agent_core/main_session/gate.py）：對＝跟按「對」一樣；不對＝不設，其他還沒到的時機照舊列；
+  // 整張取消（對不對站判成不對、說了別的，第一百一十一次）的 others 是空的：整排收起來
   renderEntry(chatLog, 'system', '提醒', a.text);
   if (a.yes || !(a.others || []).length) closeRemind();
   else fillAsk({ ask: a.ask, others: a.others, more: a.more });

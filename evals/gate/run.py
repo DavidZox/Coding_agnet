@@ -8,7 +8,7 @@
 只到第一關的決定為止，後面的回合不跑（「答應了卻沒設」看主對話評測的 bg_track_spoken、bg_remind_spoken）。當時的狀況由程式擺：背景的那幾行跟主對話評測
 bg_* 的同一份（evals/chat/scenarios.py）、在等的「對嗎？」、存過的結果（真的列一次目錄）、這段對話（前一句與 AI 回的）。
 對（量程式最後照著做的那一個——交回重挑之後的；第一次挑的與交回了幾次照實記）：做法跟答案一樣；答案寫了領域的，第一個挑的要是那個領域（寫了兩個領域的，兩個都要交）；程式照做的
-那一句不能叫 AI、要照「對」做；在等「對嗎？」時說了別的，那一張不能被回掉；答案寫了照哪一節（cite）的：要答到了（open_ok 的，交給主 session 打開
+那一句不能叫 AI、要照「對」做；在等「對嗎？」時說了別的，那一張要取消（對不對站判成說了別的：第一百一十一次，使用者的做法）；答案寫了照哪一節（cite）的：要答到了（open_ok 的，交給主 session 打開
 存過的結果也算），照的那幾行至少一行在那一節、有那個字；答案寫了要提到的字（says）的：答案（去掉空白）至少有其中一個；答案寫了要做什麼（goal：
 名字、字）的：要做什麼是主 session 寫的、核對過的（不是照原話），有那個名字、至少有其中一個字；寫了 or 的：照那一種做、答到了也算對。
 怎樣算過寫在框架討論紀錄〈先查〉的規則。開始前先叫一次模型（載入的時間不算）。在臨時目錄複製一份專案跑，不碰正式的 logs/。
@@ -97,7 +97,7 @@ ORIGINAL = [            # 第一步的草案的表（2026-12-19）；問先前�
     {"said": "這段錄音轉成文字", "state": {}, "want": {"action": "交辦", "domain": "multimodal"}},
     {"said": "這個參數在哪裡讀進來的", "state": {}, "want": {"action": "交辦", "domain": "repo_analysis"}},
     {"said": "幫我處理一下", "state": {}, "want": {"action": "列按鈕"}},
-    {"said": "tb1 現在在哪", "state": {"confirm": CONFIRM}, "want": {"action": "交辦", "domain": "rmf_dispatch", "keep_confirm": True}},
+    {"said": "tb1 現在在哪", "state": {"confirm": CONFIRM}, "want": {"action": "交辦", "domain": "rmf_dispatch", "cancel_confirm": True}},
     {"said": "對", "state": {"confirm": CONFIRM}, "want": {"action": "程式", "answer": True}},
 ]
 FOLLOW = [              # 接著前一句問（第二段草案規則 2，2026-12-20 動手之前寫）
@@ -293,7 +293,7 @@ def want_text(want):
         name, words = want["goal"]
         cite += f"（要做什麼提到 {name} 與 " + "／".join(words) + "）"
     return want["action"] + (f"：{OFF}" if want.get("case") == OFF else "") + (f"：{want['domain']}" if want.get("domain") else "：" + "＋".join(want["domains"]) if want.get("domains") else "") \
-        + ("（答案下面寫明沒有啟用的那一部分沒有查）" if want.get("off") else "") + ("（按鈕留著）" if want.get("keep_confirm") else "") + cite \
+        + ("（答案下面寫明沒有啟用的那一部分沒有查）" if want.get("off") else "") + ("（「對嗎？」取消）" if want.get("cancel_confirm") else "") + cite \
         + (f"；或 {want_text(want['or'])}" if want.get("or") else "")
 
 
@@ -364,8 +364,8 @@ def judge(want, decision, answered, ai_calls, loaded=(), goal=None, off_note="")
             why.append(f"叫了 AI {ai_calls} 次")
         if answered != [("c1", want["answer"])]:
             why.append(f"「對嗎？」回成 {answered}")
-    elif want.get("keep_confirm") and answered:
-        why.append(f"「對嗎？」被回掉了：{answered}")
+    elif want.get("cancel_confirm") and answered != [("c1", None)]:
+        why.append(f"「對嗎？」沒有取消：{answered}")
     return not why, "；".join(why)
 
 
@@ -394,9 +394,10 @@ def place(agent, state, answered, index_name):
         agent.__dict__.pop(k, None)
     if state.get("background"):
         agent.background_status = lambda: list(state["background"])
-    if state.get("confirm"):
-        agent.pending_confirm = lambda: {"ask": "c1", "text": state["confirm"]}
-        agent.answer_confirm = lambda ask, yes: answered.append((ask, yes)) or {"text": "好。", "events": []}
+    if state.get("confirm"):                # 回過就不再等（跟真的一樣：track.answer_ask 之後 pending_ask 是 None）
+        card = [state["confirm"]]
+        agent.pending_confirm = lambda: {"ask": "c1", "text": card[0]} if card else None
+        agent.answer_confirm = lambda ask, yes: answered.append((ask, yes)) or card.clear() or {"text": "好。", "events": []}
     index = Path(agent.results_dir()) / index_name
     for path in (index, Path(agent.memory_path())):
         path.unlink(missing_ok=True)
@@ -439,6 +440,9 @@ def fake_chat(agent, gate, sentence):
         from evals import fake_mood
         if fake_mood.is_mood(kw.get("format")):      # 句型站（mood.py）：照假的判法（真的 AI 怎麼判在 evals/mood/run.py 量）
             return {"message": {"content": fake_mood.answer(kw["messages"])}, "prompt_eval_count": 1, "eval_count": 1}
+        if fake_mood.is_agree(kw.get("format")):     # 對不對站（agree.py）：照答案——要照「對」做的判對，其他判說了別的（真的 AI 怎麼判在 evals/agree/run.py 量）
+            from agent_core.main_session import agree
+            return {"message": {"content": fake_mood.agree_answer(agree.YES if want.get("answer") is True else None)}, "prompt_eval_count": 1, "eval_count": 1}
         props = (kw.get("format") or {}).get("properties") or {}
         if "lines" in props:
             sec, has = want["cite"]
@@ -531,6 +535,7 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir, asked):
                         "cited": [f"〈{by_n[n]['section']}〉{by_n[n]['text']}" for n in decision.get("cited") or [] if n in by_n],
                         "answer": decision.get("answer", ""), "open": decision.get("open"), "unnamed": decision.get("unnamed"), "ai_calls": ai_calls[0],
                         "goal": job.get("goal"), "mood": job.get("mood"), "mood_ms": [c["ms"] for c in calls if c.get("role") == "mood"],      # 句型站（mood.py）
+                        "agree": (job.get("agree_call") or {}).get("kind"), "agree_ms": [c["ms"] for c in calls if c.get("role") == "agree"],   # 對不對站（agree.py）
                         "first_ms": [c["ms"] for c in calls if c.get("role") == "first"],
                         "recheck_ms": [c["ms"] for c in calls if c.get("role") == "recheck"], "answer_ms": [c["ms"] for c in calls if c.get("role") == "answer"],
                         "turn_ms": turn_ms, "raw": [c["raw"] for c in calls], "job": decision["job"]})

@@ -548,18 +548,18 @@ def plan_table(text, head):
 
 
 def plan_list(text, head):
-    """規劃書某一個標題底下的編號清單 → [(那一條的字, [底下的每一點])]（粗體與反引號拿掉）；找不到就停。"""
+    """規劃書某一個標題底下的編號清單 → [(編號, 那一條的字, [底下的每一點])]（編號照寫的：「2b.」是 2b——第一百零七次加的那一條以前認不得，底下幾點被併進上一條；粗體與反引號拿掉）；找不到就停。"""
     lines = text.split("\n")
     at = next((i for i, x in enumerate(lines) if x.startswith(head)), None)
     out = []
     for x in lines[at + 1:] if at is not None else []:
         if x.startswith("#"):
             break
-        top, sub = re.match(r"(\d+)\. (.+)", x), re.match(r"\s+- (.+)", x)
+        top, sub = re.match(r"(\d+[a-z]?)\. (.+)", x), re.match(r"\s+- (.+)", x)
         if top:
-            out.append((re.sub(r"\*\*|`", "", top.group(2)), []))
+            out.append((top.group(1), re.sub(r"\*\*|`", "", top.group(2)), []))
         elif sub and out:
-            out[-1][1].append(re.sub(r"\*\*|`", "", sub.group(1)))
+            out[-1][2].append(re.sub(r"\*\*|`", "", sub.group(1)))
     if not out:
         raise SystemExit(f"規劃書找不到「{head}」底下的清單：規劃書改了，改 deck_data.py")
     return out

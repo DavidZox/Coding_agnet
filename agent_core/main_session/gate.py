@@ -1,5 +1,6 @@
 """第一關（框架討論紀錄第 5 節〈role〉；2026-12-20 第三版：主 session 是第一層）：人說的每一句，程式先做它確定的（「/」開頭與按鈕在網頁、CLI
-前面已經接走；在等「對嗎？」時回的對／不對在這裡），剩下的由主 session 在同一段對話裡第一次回覆時先挑對話手冊的一種，程式照它挑的做——
+前面已經接走；在等「對嗎？」時回的在這裡——整句是手冊的字程式直接照做，不是的另外叫一次 AI 判對、不對、說了別的：對不對站 agree.py，第一百一十一次），
+剩下的由主 session 在同一段對話裡第一次回覆時先挑對話手冊的一種，程式照它挑的做——
 不照 reply 說的做（「我會通知你」不會變成真的設了：程式看的是挑了領域、有交辦單）。不另外叫看不到這段對話的 AI（使用者 12-20：上下文斷裂）。
 - 對話手冊（skills_system/<CONVERSATION_DIRNAME>/<HANDBOOK_NAME>，知識文件通用的讀法 knowledge.py）與對話知識拓樸（convmap.py）：寫錯的指出哪一節（parse、load）。
   第一關的做法只有 ACTIONS 那幾種，「交辦」「列按鈕」各一節；程式與非預期的那幾節（名稱程式認得：FIXED）一定要有；「照地圖回」的那一種寫「要看」
@@ -40,7 +41,7 @@
   每個按鈕附理由（那一種是什麼、那個領域開頭那一句）；按鈕上面問的那一句照這一句的情況（ASKS），網頁與 CLI 共用。
 - 每一句存一筆（logs/<GATE_JOBS_DIRNAME>/<編號>/job.json：原話、目錄、清單、先查名單的（roster：哪個領域對到什麼、讀不到的原因、花多久；look：寫給 AI 的
   那一則）、第一次回覆（挑的、為什麼、原文）、交回重挑、載入的每一行、名字在哪一筆的內容裡（inside）、照先前的答、
-  goal 的核對、程式決定的、人按了什麼、手冊、拓樸與提示的版本、模型；calls.jsonl 是叫主模型的每一次——first、recheck、answer、goal；規劃書第 0 節
+  goal 的核對、程式決定的、人按了什麼、手冊、拓樸與提示的版本、模型；calls.jsonl 是叫模型的每一次——另外叫的兩站（agree、mood）、first、recheck、back、answer、goal；規劃書第 0 節
   第 7 條「程式記決定的理由」）。
 給模型的字在 prompts/harness/gate.md。
 """
@@ -58,7 +59,7 @@ from ..records import memory
 from ..common.config import CONVERSATION_DIRNAME, GATE_JOBS_DIRNAME, GATE_JOBS_KEEP, HANDBOOK_NAME, MEMORY_SHOW, MOOD_MODEL
 from ..records.jobstore import JobStore
 from ..retrieval.lookup import _FILE, _clip, _clock, absent, inside, lost, names
-from . import mood
+from . import agree, mood
 from .orchestrator import said_items
 from ..common.protocol import parse_agent_reply, program_message
 from ..common.settings import logs_path
@@ -402,6 +403,12 @@ def settle(decision, got, loaded, opts, said):
     return {**keep, "action": BUTTONS, "case": MISSING, "buttons": [o for o in opts if o["action"] in (OWN, TASK) and not o["off"]]}
 
 
+def _station_call(job, role, got):
+    """另外叫的那一站（句型站、對不對站；common/choose.py）送出去的全文與原文記進 job 的 calls（存成 calls.jsonl 的一筆，role 是哪一站）。"""
+    job["calls"].append({"role": role, "messages": [{"role": "system", "content": got["system"]}, {"role": "user", "content": got["user"]}],
+                         "raw": got["raw"], "error": got["error"], "ms": got["ms"]})
+
+
 def task_of(said, attached="", goal=""):
     """交辦單由程式照欄位寫：要做什麼＝主 session 寫、核對過的那一句（goal；沒有就是原話），每一句原話一項（said_items），背景與限制不另外分（領域 session 照原始問題理解；交辦的核對只收原話，程式寫的現況放進去也會被拿掉）。原話先照交辦的核對同一種方式
     正規化空白，核對（_in_words、_uncovered）一定對得到。attached：網頁附圖時接在原話後面的那一段（系統的影像分析）——接在要做什麼的後面，領域
@@ -418,7 +425,7 @@ class GateMixin:
 
     _gate_kept = False          # 這一句說到記住的事：清單與目錄多列記住的那兩行（options 的 kept；第一關每一句重新設，這一回合後面的呼叫照用）
     pending_confirm = None      # () → {ask: 那一張的編號, text: 問的那一句} 或 None（網頁登記：agent_core/background/track.py）
-    answer_confirm = None       # (ask, 對不對) → {text: 給人看的, events: [網頁要畫的]}
+    answer_confirm = None       # (ask, True 對／False 不對／None 整張取消) → {text: 給人看的, events: [網頁要畫的]}
     unpressed = None            # () → 這一輪給人看的那一張還沒有人按時，程式接在回覆後面的那一句；沒有是空的（待辦 #111）
 
     def gate_store(self):
@@ -452,26 +459,37 @@ class GateMixin:
 
     def start_turn(self, said, content=None):
         """一回合開始：記下這一句（set_current_task）→ 先查這一句裡的名字（_gate_look）→ 主 session 的第一次回覆挑一種 → 照做法：
-        - 在等「對嗎？」時回的對／不對（手冊〈回「對嗎？」〉）：程式照做、不叫 AI、不進對話、不查；
+        - 在等「對嗎？」時回的對／不對（手冊〈回「對嗎？」〉的字；不是那幾個字的，對不對站另外叫一次 AI 判，判成對的一樣）：程式照做、不進對話、不查；
+          AI 判成不對、說了別的：整張取消，系統在對話裡寫一句（agree.note），這一句接著照下面走（AI 回的不能用：卡片留著）；
         - 挑了「問先前的」：_gate_recall（先翻、交回重挑或照那幾行答），再照結果做；
         - 列按鈕：這一句先不進對話，等人按（gate_choose）；
         - 其他：這一句（content：附圖的分析接在後面的那一則；沒有就是 said）進對話，設好這一回合的做法（第一次回覆能用的 ask_ai 先回它；交辦由程式
           寫好那一則；照先前的答到了由程式寫好那一則）。
         對話手冊或拓樸有問題時照「直接回」做（不挑），問題放進通知（寫明哪一節）。
         → 決定 {job, action（程式／ACTIONS）, case, kind, domain, reason, buttons: [{id, text, reason}], ask（按鈕上面問的那一句）, text（程式做的給人看的字）,
-        events（網頁要畫的）}。"""
+        events（網頁要畫的）, cancelled（取消了「對嗎？」才有：AI 挑的那一個）}。"""
         book, problems = load(self.base_path)
         current = self.map_sources()
         job = {"said": said, "at": time.time(), "model": self.model, "versions": version(book), "pressed": [], "calls": []}
         self.case_begin(said)
         confirm = self.pending_confirm() if self.pending_confirm else None
+        down = self.model_check(self.model) if self.model_check else ""      # 叫 AI 之前先問叫不叫得到（網頁才接；stopping.model_down）
         if confirm and not problems:
-            yes = yes_no(book, said)
+            yes, kind = yes_no(book, said), None                        # 整句是手冊的字：程式確定，不叫 AI
+            if yes is None and not down:                                # 不是：對不對站另外叫一次 AI（agree.py），挑對、不對、說了別的——判不出來是 None
+                kind = self._gate_agree(job, confirm["text"], said)
+                yes = True if kind == agree.YES else None
             if yes is not None:                                         # 回「對嗎？」：程式照做，不是新的一句（不記成任務、不進對話）
                 out = self.answer_confirm(confirm["ask"], yes)
-                job.update(confirm=confirm, answer="對" if yes else "不對")
-                return self._gate_save(job, {"action": PROGRAM, "case": CONFIRM, "text": out["text"], "events": out.get("events") or []})
-            job["confirm"] = confirm                                     # 在等「對嗎？」時說了別的：照第一關處理，按鈕留著
+                job.update(confirm=confirm, answer=kind or ("對" if yes else "不對"))
+                return self._gate_save(job, {"action": PROGRAM, "case": CONFIRM, **({"label": kind} if kind else {}), "text": out["text"],
+                                             "events": out.get("events") or []})      # AI 挑的：網頁那一行寫「AI 挑了「對」」
+            job["confirm"] = confirm
+            if kind:                                                    # AI 判不對、說了別的：整張取消，系統在對話裡寫一句，這一句照平常處理（使用者的做法）
+                out = self.answer_confirm(confirm["ask"], None)
+                job["_card"] = {"label": kind, "events": out.get("events") or []}      # 記成 decision 的 cancelled（_gate_save）
+                with self.messages_lock:
+                    self.messages.append(program_message(agree.note(confirm["text"])))
         self.set_current_task(said)
         self._gate_pending = None
         if problems:
@@ -481,7 +499,6 @@ class GateMixin:
         self._gate_kept = job["kept"] = bool(lists(book["keep"], said) or current["記住的事"] and lists(book["drop"], said))      # 說到記住的事（要拿掉的，要真的記過東西）
         opts = self.gate_options(book)
         extra = [{"role": "user", "content": content or said}]
-        down = self.model_check(self.model) if self.model_check else ""      # 叫 AI 之前先問叫不叫得到（網頁才接；stopping.model_down）
         job["mood"] = None if down else self._gate_mood(job, said)          # 句型站：不帶對話、另外叫一次 AI，判這一句是哪一種（mood.py）
         job["doing"] = job["mood"] not in mood.NOT_DOING                    # 要它做事（判成在問、不要以外的，告訴、判不出來也算）：手冊「要它做事」的那幾節的字才算
         note = self._gate_look(job, current, said)                      # 先查：這一句裡的名字是什麼，接在人說的那一句後面
@@ -519,7 +536,7 @@ class GateMixin:
         decision = self._gate_side(job, opts, decision)
         if decision["action"] == KEEP or decision.get("keep"):
             decision = self._gate_keep(job, book, said, current, decision)
-        if confirm and decision["case"] is None:
+        if confirm and decision["case"] is None and "_card" not in job:  # 對不對站沒有判（AI 回的不能用）：卡片留著
             decision["case"] = OTHER
         if decision["action"] == OFF:                                   # 只挑了關掉的領域（第一次、問先前的之後重挑的、名單上只有它有）：程式直接回，不再叫 AI、不進對話
             return self._gate_off(job, decision, got, content)
@@ -722,9 +739,16 @@ class GateMixin:
         記進 job：mood_call（判的、為什麼、哪個模型、多久、錯誤、提示的版本）與 calls（送出去的全文與原文，role 是 mood）。"""
         got = mood.judge(lambda **kw: self._timed_chat("mood", **kw), MOOD_MODEL or self.model, said)
         job["mood_call"] = {k: got[k] for k in ("mood", "group", "reason", "model", "ms", "error", "version")}
-        job["calls"].append({"role": "mood", "messages": [{"role": "system", "content": got["system"]}, {"role": "user", "content": got["user"]}],
-                             "raw": got["raw"], "error": got["error"], "ms": got["ms"]})
+        _station_call(job, "mood", got)
         return got["mood"]
+
+    def _gate_agree(self, job, asked, said):
+        """對不對站（agree.judge；第一百一十一次）：在等「對嗎？」、人打的不是手冊的字——不帶對話、另外叫一次 AI（對話的模型）→ 對／不對／說了別的，
+        判不出來是 None。記進 job：agree_call（判的、為什麼、哪個模型、多久、錯誤、提示的版本）與 calls（送出去的全文與原文，role 是 agree）。"""
+        got = agree.judge(lambda **kw: self._timed_chat("agree", **kw), self.model, asked, said)
+        job["agree_call"] = {k: got[k] for k in ("kind", "reason", "model", "ms", "error", "version")}
+        _station_call(job, "agree", got)
+        return got["kind"]
 
     def _gate_near(self, job):
         """這一句跟哪幾個領域有關 → [領域]，格式只給這幾個（清單的字不變）：名字對到它的名單、說到它手冊的說法，或說到它管的東西。小的模型理由寫對、編號填成別的領域
@@ -944,11 +968,15 @@ class GateMixin:
         return out
 
     def _gate_save(self, job, out):
-        """存一筆（新的一句）→ out 多帶 job（這一筆的編號）。"""
+        """存一筆（新的一句）→ out 多帶 job（這一筆的編號）。這一句先把「對嗎？」取消了的（start_turn 的 _card）：多帶 cancelled（AI 挑了哪一個）
+        與收卡片的那一則（events 排在前面）——每一條出口都經過這裡，網頁照它寫一行、收卡片。"""
         store = self.gate_store()
         jid = store.new_id()
         store.prune(GATE_JOBS_KEEP)
         for call in job.pop("calls", []):
             store.append(jid, "calls.jsonl", {"model": job["model"], **call})
+        card = job.pop("_card", None)
+        if card:
+            out = {**out, "cancelled": card["label"], "events": card["events"] + (out.get("events") or [])}
         store.save({**job, "id": jid, "decision": {k: v for k, v in out.items() if k != "events"}})
         return {**out, "job": jid}

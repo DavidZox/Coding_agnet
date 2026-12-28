@@ -32,6 +32,8 @@ WHERE = {                                   # 鍵 → (檔案, 那一行有的�
     "asking": (G, "def asking(said):"),
     "mood": ("agent_core/main_session/mood.py", "def judge(chat, model, said, now=None):"),
     "gate_mood": (G, "def _gate_mood(self, job, said):"),
+    "agree": ("agent_core/main_session/agree.py", "def judge(chat, model, asked, said):"),
+    "gate_agree": (G, "def _gate_agree(self, job, asked, said):"),
     "asked": (G, "def _gate_asked(self, job):"),
     "unlooked": (G, "def unlooked(job, decision, got):"),
     "goal": (G, "def _gate_goal(self, job, wrote, said, current):"),

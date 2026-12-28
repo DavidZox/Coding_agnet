@@ -288,22 +288,26 @@ def note(s, x, y, w, h, say, size=9.5, color=T.TEXT_2, align=PP_ALIGN.LEFT, bold
     return text(s, x, y, w, h, [[(say, {"size": size, "color": color, "bold": bold})]], margin=0.02, align=align, check=False)
 
 
-def widths(sizes, room, least):
-    """一排方塊的寬：照字數分，最窄 least（字少的不擠成一條、字多的拿剩下的）。"""
-    out = [None] * len(sizes)
-    while True:
-        free = [k for k, w in enumerate(out) if w is None]
-        left, tot = room - sum(w for w in out if w is not None), sum(sizes[k] for k in free)
-        small = [k for k in free if left * sizes[k] / tot < least]
-        if not small:
-            return [w if w is not None else left * sizes[k] / tot for k, w in enumerate(out)]
-        for k in small:
-            out[k] = least
+def widths(cols, room, least, h, size):
+    """一排方塊的寬：每一欄是 [標題, 每一點…]，照估的行數分（跟 text 的 WARN 同一種估法）——要幾行÷放得下幾行，每一欄盡量一樣滿，最窄 least，剩的平分。
+    第一百一十一次以前照字數分：點多又短的欄分得太寬，字多的那幾欄放不下。"""
+    def full(col, w):
+        mu, ml = capacity(w, h, size, 0.1, 1.05 * 1.2)
+        return sum(len(wrap(x, mu)) for x in col) / ml
+    steps = [least + 0.05 * i for i in range(int((room - least) / 0.05) + 1)]
+    def need(f):
+        return [next((w for w in steps if full(col, w) <= f), room) for col in cols]
+    lo, hi = 0.0, 4.0
+    for _ in range(25):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if sum(need(mid)) > room else (lo, mid)
+    ws = need(hi)
+    return [w + (room - sum(ws)) / len(ws) for w in ws]
 
 
 def pin(s, x, y, no, size=0.3):
     c = rect(s, x - size / 2, y - size / 2, size, size, MAN, 0.0, radius=0.5)
-    paras(frame(c, 0, MSO_ANCHOR.MIDDLE), [[(str(no), {"size": 11, "bold": True, "color": T.BACKGROUND_1})]], align=PP_ALIGN.CENTER)
+    paras(frame(c, 0, MSO_ANCHOR.MIDDLE), [[(str(no), {"size": 11 if len(str(no)) < 2 else 8, "bold": True, "color": T.BACKGROUND_1})]], align=PP_ALIGN.CENTER)  # 「2b」兩個字小一點才在圓裡
 
 
 def crop(name, box_px):
@@ -905,9 +909,9 @@ code(s, [("guard", "確認關卡"), ("c_look", "條件"), ("board_tick", "時機
 s = content("先把觸發源做穩，再接操作（順序）", sub="規劃書 16.5 照原文；你這一次「先以這方向發展穩定」：一步穩了才做下一步，每一步規則先寫、用調度系統自己的模擬車量")
 page("order")
 gap, x = 0.225, 0.4
-for k, ((head, subs), wid) in enumerate(zip(LY["order"], widths([len(h) + sum(map(len, b)) for h, b in LY["order"]], 12.55 - gap * (len(LY["order"]) - 1), 2.0))):
-    pin(s, x + 0.2, 1.72, k + 1)
-    box(s, x, 1.95, wid, 4.8, head, subs, MAN if k == len(LY["order"]) - 1 else PRO, size=10, tint=0.93, dash=k == len(LY["order"]) - 1)
+for k, ((no, head, subs), wid) in enumerate(zip(LY["order"], widths([[h] + b for _, h, b in LY["order"]], 12.55 - gap * (len(LY["order"]) - 1), 1.4, 4.8, 8.5))):
+    pin(s, x + 0.2, 1.72, no)                   # 編號照規劃書寫的（2b 是第一百零七次加的那一條）；第一百一十一次多了 2b 一欄：字 10 → 8.5、照估的行數分寬、最窄 2.0 → 1.4 才放得下
+    box(s, x, 1.95, wid, 4.8, head, subs, MAN if k == len(LY["order"]) - 1 else PRO, size=8.5, tint=0.93, dash=k == len(LY["order"]) - 1)
     if k:
         arrow(s, x - gap + 0.03, 4.3, x - 0.03, 4.3)
     x += wid + gap

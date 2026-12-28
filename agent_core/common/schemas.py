@@ -128,8 +128,9 @@ def hear_schema(ids, none):
     return {"type": "object", "properties": props, "required": list(props)}
 
 
-def mood_schema(kinds):
-    """句型站（agent_core/main_session/mood.py；框架討論紀錄第一百零八次）：reason——一句為什麼（先寫，再挑）；kind——五種之一（在問、現在就做、之後叫我、不要、告訴）。"""
+def kind_schema(kinds):
+    """選項路由的一站（agent_core/common/choose.py；待辦 #211）：reason——一句為什麼（先寫，再挑）；kind——kinds 其中一個。句型站（五種：在問、現在就做、之後叫我、不要、告訴）、
+    對不對站（三種：對、不對、說了別的）共用。"""
     props = {"reason": _text(PICK_REASON_CHARS), "kind": {"type": "string", "enum": list(kinds)}}
     return {"type": "object", "properties": props, "required": list(props)}
 

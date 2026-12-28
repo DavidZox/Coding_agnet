@@ -357,7 +357,7 @@ def collect(d, ref):
     found = "；".join(ln.lstrip("- ") for ln in look[1:])
     station("ask", "人問", "人在對話框問一句", "人", "介面", f"人在網頁的對話框打「{ask['ask']}」送出",
             [("web_app/server.py", "/api/send", "網頁收到一句"), ("web_app/flows.py", "def gate_turn", "先過第一關，再跑一回合"),
-             ("agent_core/main_session/gate.py", "def start_turn", "一句進來：在等「對嗎？」時打的對或不對，程式照做"),
+             ("agent_core/main_session/gate.py", "def start_turn", "一句進來：在等「對嗎？」時打的對或不對，程式照做（不是手冊的字，對不對站另外問 AI）"),
              ("evals/ops/worker.py", "raw = agent.ask_ai()", "這次錄的時候由評測的 worker 代替網頁送出（同一組函式）")],
             [("skills_system/conversation/HANDBOOK.md", "〈回「對嗎？」〉：在等「對嗎？」時，哪幾句算對、算不對（這一次沒有在等）")],
             f"不是「/」開頭、不是按鈕、沒有在等「對嗎？」→ 程式不接走，先判句型（{at('mood')}）",
@@ -368,7 +368,7 @@ def collect(d, ref):
     station("mood", "判句型", "句型站：在問、要它做事，還是不要", "AI", "主 session",
             "程式沒有接走：先另外叫一次 AI（不帶對話，只有現在幾點與這一句），從五種挑一種",
             [("agent_core/main_session/gate.py", "def _gate_mood", "叫句型站，判的記進這一句的紀錄"), ("agent_core/main_session/mood.py", "def judge", "送出去：規則＋現在幾點與那一句"),
-             ("agent_core/common/schemas.py", "def mood_schema", "回覆格式：reason 先寫，kind 只能是五種之一")],
+             ("agent_core/common/schemas.py", "def kind_schema", "回覆格式：reason 先寫，kind 只能是五種之一（跟對不對站共用）")],
             [("prompts/harness/mood.md", "〈system〉五種各是什麼、怎麼分；〈user〉現在幾點與人說的話")],
             f"判成「{mc['mood']}」（{mc['group']}）→ {at('look')}",
             ai=views[0], keys=key_rows(0, [

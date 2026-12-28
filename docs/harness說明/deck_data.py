@@ -241,7 +241,7 @@ def parts():
          "refs": [(R("web_app/server.py", "/api/send"), "收一句"), (R("web_app/flows.py", "def run_turn"), "跑一回合"),
                   (R("web_app/flows.py", "def direct_turn"), "「/」直接叫")],
          "data": []},
-        {"name": "第一關", "lane": "前景", "who": "程式＋AI", "what": "人說的每一句先過：程式先接確定的（「/」、按鈕、在等「對嗎？」時打的對／不對）；"
+        {"name": "第一關", "lane": "前景", "who": "程式＋AI", "what": "人說的每一句先過：程式先接確定的（「/」、按鈕、在等「對嗎？」時打的對／不對——不是手冊的字由對不對站另外問 AI）；"
                                                               "其他的先查句子裡的名字在各領域的名單（車、站、工作包）上是什麼，寫一行接在那一句後面，再由主 session 在同一段對話裡的第一次回覆從對話手冊的清單挑一種，"
                                                               "程式照那一種做（直接回、問先前的、自己做、交辦、列按鈕、記住）；程式已經知道不是的做法、跟這一句無關的領域，不給它挑；"
                                                               "問先前的：程式照「要看」載入對話知識拓樸那幾節，名字在存過的結果的內容裡就打開那一筆，其他的在同一段對話裡照那幾行答、程式核對出處；"
@@ -308,11 +308,16 @@ def ai_calls():
     """harness 叫 AI 的每一個地方：什麼時候（由程式判）、給它看什麼、它只能回什麼、程式怎麼收（推來的事件那兩個 2026-12-27 收起來）。"""
     R = ref
     return [
-        {"where": "句型站", "when": "人說了一句（「/」、按鈕、在等「對嗎？」時打的對／不對以外），第一關之前另外叫一次（第一百零八次）；叫不到模型時不叫",
+        {"where": "對不對站", "when": "網頁在等「對嗎？」（設提醒的那一張），人打的整句不是對話手冊〈回「對嗎？」〉的字（第一百一十一次）；叫不到模型時不叫",
+         "sees": "prompts/harness/agree.md：三種各是什麼（對、不對、說了別的）＋系統問的那一句＋人回的那一句；不帶對話",
+         "reply": "reason（一句）、kind（三種挑一種）",
+         "check": "kind 要是三種之一；對跟按了「對」一樣（不再叫 AI、不進對話）；不對、說了別的整張取消，系統在對話裡寫一句，這一句照平常處理；判不出來卡片留著、照第一關",
+         "refs": [R("agent_core/common/choose.py", "def one"), R("agent_core/main_session/agree.py", "def judge")]},
+        {"where": "句型站", "when": "人說了一句（「/」、按鈕、在等「對嗎？」時回的對／不對以外），第一關之前另外叫一次（第一百零八次）；叫不到模型時不叫",
          "sees": "prompts/harness/mood.md：五種各是什麼（在問、現在就做、之後叫我、不要、告訴）＋現在幾點＋人說的那一句；不帶對話、不帶查到的",
          "reply": "reason（一句）、kind（五種挑一種）",
          "check": "kind 要是五種之一，不是或叫不到就當成判不出來、不照句型擋；在問＋說到名字 → 不准直接回；在問、不要 → 手冊要它做事的字不算，其他的（告訴、判不出來也是）都算",
-         "refs": [R("agent_core/common/schemas.py", "def mood_schema"), R("agent_core/main_session/mood.py", "def judge")]},
+         "refs": [R("agent_core/common/schemas.py", "def kind_schema"), R("agent_core/main_session/mood.py", "def judge")]},
         {"where": "第一關", "when": "人說了一句（「/」、按鈕、在等「對嗎？」時打的對／不對以外）：主 session 這一句的第一次回覆",
          "sees": "主 session 的整段對話＋這一句＋系統先查到的（句子裡的名字是什麼，一個一行；先前已經有的不寫）；system prompt 多對話手冊的清單（第一關的每一種一行、領域的事每個領域一行）；動態區有目錄（對話知識拓樸每一節現在有幾行，不給內容）",
          "reply": "reason、pick（清單上的編號，一個或兩個），後面照舊 thought、reply、action（交辦只寫 goal）",
@@ -598,15 +603,16 @@ def main_calls(calls, gate_dir):
                 row = json.loads(line)
                 if not row.get("error"):
                     stats.setdefault(row["role"], []).append((sum(len(m["content"]) for m in row["messages"]), row["ms"]))
-    sites = {"mood": ref("agent_core/main_session/gate.py", "def _gate_mood"),
+    sites = {"agree": ref("agent_core/main_session/gate.py", "def _gate_agree"), "mood": ref("agent_core/main_session/gate.py", "def _gate_mood"),
              "first": ref("agent_core/main_session/gate.py", "got, err, calls, ms = self._main_json(extra, first_schema"),
              "answer": ref("agent_core/main_session/gate.py", "ans, err, calls, ms = self._main_json(prior"),
              "main": ref("agent_core/main_session/conversation.py", "def ask_ai")}       # 叫模型的那一行
     out = []
-    for kind, where, title in (("mood", "句型站", "◎ 句型站：不帶對話另外判一次"), ("first", "第一關", "① 第一次回覆：這句是哪一種"),
-                               ("answer", "照先前的答", "② 照那幾行答（只有問先前的）"), ("main", "主對話", "③ 主 session 接著回")):
+    for kind, where, title in (("agree", "對不對站", "◎ 對不對站：在等「對嗎？」才另外判"), ("mood", "句型站", "◎ 句型站：不帶對話另外判一次"),
+                               ("first", "第一關", "① 第一關：第一次回覆，這句是哪一種"),
+                               ("answer", "照先前的答", "② 照先前的答：照那幾行答"), ("main", "主對話", "③ 主對話：主 session 接著回")):
         c, ps = by_where[where], stats.get(kind, [])
-        assert not gate_dir or kind in ("main", "mood") or ps, f"{gate_dir} 沒有 26b 的 {kind}"     # 句型站第一百零八次才有，之前量的沒有
+        assert not gate_dir or kind in ("main", "mood", "agree") or ps, f"{gate_dir} 沒有 26b 的 {kind}"     # 句型站第一百零八次、對不對站第一百一十一次才有，之前量的沒有
         out.append({"kind": kind, "title": title, "when": c["when"], "sees": c["sees"], "reply": c["reply"], "site": sites[kind],
                     "chars": round(statistics.median(x for x, _ in ps)) if ps else None,
                     "ms": round(statistics.median(y for _, y in ps)) if ps else None, "n": len(ps)})

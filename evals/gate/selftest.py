@@ -17,7 +17,8 @@ prompts/harness/gate.md；框架討論紀錄第 5 節〈role〉第一步、第�
   一樣由程式擋（第八十一次）；一個工具只歸一個（領域或主 session 自己），共用的只有回顧存檔；「/」關掉的不列、不執行；只開兩個、全部
   （跟以前一字不差）；系統參數頁〈啟用的領域〉在最前面、存了馬上換、寫錯的不收；DOMAIN.md 沒有〈預設啟用〉是全部、寫了〈領域〉裡沒有的名字另外提醒。
   這一項以外都全部打開（main 開頭的 AGENT_DOMAINS_ON：測的是第一關的通用做法）。
-- 在等「對嗎？」時打的對／不對：程式照做、不叫 AI、不進對話、不算新的一句；打了別的照第一關判（非預期〈在等「對嗎？」時說了別的〉）：
+- 在等「對嗎？」時打的對／不對：程式照做、不叫 AI、不進對話、不算新的一句；不是手冊的字由對不對站判（第一百一十一次，使用者的做法）：判對的跟對一樣；
+  判不對、說了別的整張取消，系統在對話裡寫一句（角色是系統），這一句照平常處理；AI 回的不能用照第一關判（非預期〈在等「對嗎？」時說了別的〉）：
   第一關的目錄只寫那一節有一行（不給問的那一句），主模型的現況照舊有那一句；問「你剛剛問什麼」照那一行答，「對嗎？」不被回掉。
 - 對不到（不是 JSON、編號不在清單上、編號跟 action 對不上——挑了不清楚、自己做或一般對話卻寫交辦）：再問一次；還是不行列按鈕（清單上「列按鈕」
   那一種以外的都列）。程式在對話中間寫給主 session 的話（再問一次、交回重挑、載入的先前的東西、要它寫 goal）角色是系統，動態區接在最後一則。
@@ -86,11 +87,12 @@ class FakeChat:
     的補上（reply 空、action null：一般對話、自己做照舊叫一次主模型）。劇本用完：第一次回覆回不是 JSON 的、照先前的答回沒寫到、寫 goal 回空的、
     主 session 回「好的。」、領域 session 回報每一項都查不到。"""
 
-    def __init__(self, gate=(), recall=(), main=(), session=(), goal=(), back=(), hpick=(), hanswer=(), mood=()):
+    def __init__(self, gate=(), recall=(), main=(), session=(), goal=(), back=(), hpick=(), hanswer=(), mood=(), agree=()):
         self.q = {"gate": list(gate), "recall": list(recall), "main": list(main), "session": list(session), "goal": list(goal), "back": list(back),
                   "hpick": list(hpick), "hanswer": list(hanswer)}
         self.calls = []
         self.mood_q, self.moods = list(mood), []            # 句型站：劇本（五種之一、函式、"RAW:"）；沒寫照 evals/fake_mood.kind_of
+        self.agree_q = list(agree)                          # 對不對站（在等「對嗎？」時才叫）：劇本（對、不對、說了別的、函式、"RAW:"）；沒寫是說了別的，記在 calls（role agree）
 
     def __call__(self, model=None, messages=None, format=None, **kw):
         from evals import fake_mood                         # 句型站（mood.py）那一次：另外記在 moods，不算進 calls（舊的題目照舊數 AI 的那幾次）
@@ -99,6 +101,12 @@ class FakeChat:
             item = item(messages) if callable(item) else item
             self.moods.append({"messages": messages, "kind": item})
             content = item[4:] if isinstance(item, str) and item.startswith("RAW:") else fake_mood.answer(messages, item)
+            return {"message": {"content": content}, "prompt_eval_count": 100, "eval_count": 20}
+        if fake_mood.is_agree(format):
+            item = self.agree_q.pop(0) if self.agree_q else None
+            item = item(messages) if callable(item) else item
+            self.calls.append({"role": "agree", "format": format, "messages": messages})
+            content = item[4:] if isinstance(item, str) and item.startswith("RAW:") else fake_mood.agree_answer(item)
             return {"message": {"content": content}, "prompt_eval_count": 100, "eval_count": 20}
         props = (format or {}).get("properties", {}) if isinstance(format, dict) else {}
         form = set(props) in ({"thought", "params"}, {"thought", "args"})
@@ -276,13 +284,14 @@ def main():
             return [e["text"] for e in events if e["channel"] == "chat" and e.get("role") == "assistant"]
 
         @contextlib.contextmanager
-        def staged(lines=(), confirm=None, answered=None):
-            """擺好網頁登記的那三個（背景的那幾行、在等的「對嗎？」、回了對不對：agent_core/background/track.py register），離開時放回去。"""
+        def staged(lines=(), confirm=None, answered=None, once=False):
+            """擺好網頁登記的那三個（背景的那幾行、在等的「對嗎？」、回了對不對：agent_core/background/track.py register），離開時放回去。
+            once：回過就不再等（跟真的一樣：track.answer_ask 之後 pending_ask 是 None）；沒給的一張可以回好幾次（一句一句換著試）。"""
             saved = {k: getattr(agent, k) for k in ("background_status", "pending_confirm", "answer_confirm")}
-            got = [] if answered is None else answered
+            got, card = ([] if answered is None else answered), [confirm] if confirm else []
             agent.background_status = lambda: list(lines)
-            agent.pending_confirm = lambda: {"ask": "a1", "text": confirm} if confirm else None
-            agent.answer_confirm = lambda a, yes: got.append((a, yes)) or {
+            agent.pending_confirm = lambda: {"ask": "a1", "text": card[0]} if card else None
+            agent.answer_confirm = lambda a, yes: got.append((a, yes)) or (card.clear() if once else None) or {
                 "text": "好。", "events": [{"channel": "track", "answered": {"ask": a, "yes": yes}}]}
             try:
                 yield
@@ -741,25 +750,93 @@ def main():
                 job = last_job()
                 assert job["decision"]["action"] == gate.PROGRAM and job["decision"]["case"] == gate.CONFIRM and job["answer"] == "不對" \
                     and job["confirm"]["ask"] == "a1" and "calls" not in job, job
-                # 說了別的：照第一關判；主 session 的目錄只寫那一節有一行（不給問的那一句，後面的回覆也是）
-                fake = FakeChat(gate=[lambda m: pick(opt(gate.OWN))], main=[say("這個資料夾有這些。")])
+                # 對不對站沒有判出來（AI 回的不能用）：照第一關判，「對嗎？」的按鈕留著（非預期〈在等「對嗎？」時說了別的〉），判不出來的錯誤記在 agree_call，
+                # 系統沒有在對話裡多寫一句；主 session 的目錄只寫那一節有一行（不給問的那一句，後面的回覆也是）
+                from agent_core.main_session import agree
+                fake = FakeChat(agree=["RAW:不是 JSON"], gate=[lambda m: pick(opt(gate.OWN))], main=[say("這個資料夾有這些。")])
                 ollama.chat = fake
-                said = "這個資料夾有什麼？"
+                said, n = "這個資料夾有什麼？", len(agent.messages)
                 decision = agent.start_turn(said)
                 flows.run_turn([])
-                assert len(answered) == 4 and decision["action"] == gate.OWN and decision["case"] == gate.OTHER, (answered, decision)
+                job = job_of(decision)
+                assert len(answered) == 4 and decision["action"] == gate.OWN and decision["case"] == gate.OTHER and "cancelled" not in decision \
+                    and fake.roles()[:2] == ["agree", "gate"] and len(fake.moods) == 1, (answered, decision, fake.roles())
+                assert job["agree_call"]["kind"] is None and job["agree_call"]["error"] and [c["role"] for c in calls_of(job["id"])][:2] == ["agree", "mood"], \
+                    job.get("agree_call")
+                assert agent.messages[n] == {"role": "user", "content": said}, agent.messages[n:]
                 listed = tail_of(fake.first("gate"))
                 assert ask not in listed and f". {confirm_sec}：1 行——" in listed, listed
                 assert ask not in tail_of(fake.first("main")) and f". {confirm_sec}：1 行——" in tail_of(fake.first("main"))
                 assert agent.current_task == said and any(m["role"] == "user" and m["content"] == said for m in agent.messages[-3:])
-                # 問剛剛問了什麼：照先前的答載入那一節、照那一行答；「對嗎？」不被回掉
-                fake = FakeChat(gate=[lambda m: pick(opt(gate.MAP))], recall=[cite(ask, "剛剛問的是：第 2 站到站時提醒你，對嗎？")])
+                # 問剛剛問了什麼（對不對站一樣沒判出來）：照先前的答載入那一節、照那一行答；「對嗎？」不被回掉
+                fake = FakeChat(agree=["RAW:不是 JSON"], gate=[lambda m: pick(opt(gate.MAP))], recall=[cite(ask, "剛剛問的是：第 2 站到站時提醒你，對嗎？")])
                 ollama.chat = fake
                 decision = agent.start_turn("你剛剛問什麼？")
                 shown = tail_of(fake.first("recall"))
                 assert decision["case"] == gate.FOUND and len(answered) == 4 and ask in shown and f"〈{confirm_sec}〉" in shown, (decision, shown)
                 assert job_of(decision)["confirm"]["ask"] == "a1"
                 flows.run_turn([])
+                # 不是手冊的字（第一百一十一次）：對不對站另外叫一次 AI——只送系統問的那一句與人回的那一句（對話裡有東西也一樣），判成對的跟按了「對」一樣
+                # （不叫句型站、不叫第一次回覆、不進對話）；網頁那一行寫 AI 挑了哪一個
+                n, task = len(agent.messages), agent.current_task
+                for said in ("對啊", "好啊，麻煩了"):
+                    ollama.chat = fake = FakeChat(agree=[agree.YES])
+                    events = []
+                    assert flows.gate_turn(said, None, events) is False
+                    sent = fake.first("agree")["messages"]
+                    assert answered[-1] == ("a1", True) and fake.roles() == ["agree"] and fake.moods == [] and len(agent.messages) == n and agent.current_task == task, \
+                        (said, answered, fake.roles(), fake.moods)
+                    assert [m["role"] for m in sent] == ["system", "user"] and sent[0]["content"] == prompt_files.load(agree.PROMPT, "system") \
+                        and sent[1]["content"] == prompt_files.load(agree.PROMPT, "user", asked=ask, said=said), sent
+                    assert events == [{"channel": "progress", "text": f"🧭 第一關：AI 挑了「{agree.YES}」→ {gate.CONFIRM}——程式照做、沒有再叫 AI"},
+                                      {"channel": "track", "answered": {"ask": "a1", "yes": True}}], events
+                    job = last_job()
+                    assert (job["decision"]["case"], job["decision"]["label"], job["answer"]) == (gate.CONFIRM, agree.YES, agree.YES) \
+                        and job["agree_call"]["kind"] == agree.YES and job["agree_call"]["version"] == agree.version() \
+                        and [c["role"] for c in calls_of(job["id"])] == ["agree"] and "cancelled" not in job["decision"], job
+                assert len(answered) == 6
+            # 判不對、說了別的（第一百一十一次，使用者的做法）：那一張整張取消（回過就不再等：跟真的一樣），系統在對話裡寫一句（角色是系統、排在人說的那一句前面，
+            # 之後每一次都看得到），這一句照平常處理（句型站、第一次回覆照叫；不是〈在等「對嗎？」時說了別的〉）；網頁先寫一行 AI 挑了哪一個、整張取消，收卡片那一則跟著，
+            # 再照平常寫第一關的那一行；存的那一筆記 cancelled
+            for kind in (agree.NO, agree.OTHER):
+                got = []
+                with staged(confirm=ask, answered=got, once=True):
+                    ollama.chat = fake = FakeChat(agree=[kind], gate=[lambda m: pick(opt(gate.OWN))], main=[say("這個資料夾有這些。")])
+                    said, events, n = "這個資料夾有什麼？", [], len(agent.messages)
+                    flows.gate_turn(said, None, events)
+                    note = {"role": "system", "content": prompt_files.load(agree.PROMPT, "cancelled", asked=ask)}
+                    job = last_job()
+                    assert got == [("a1", None)] and fake.roles()[:2] == ["agree", "gate"] and len(fake.moods) == 1, (kind, got, fake.roles())
+                    assert note["content"] == agree.note(ask) and note["content"].startswith(f"系統剛問人「{ask}」") \
+                        and agent.messages[n:n + 2] == [note, {"role": "user", "content": said}] \
+                        and note in fake.first("gate")["messages"] and note in fake.first("main")["messages"], (kind, agent.messages[n:])
+                    assert ask not in tail_of(fake.first("gate")) and f". {confirm_sec}：1 行——" not in tail_of(fake.first("gate")), tail_of(fake.first("gate"))
+                    assert events[0] == {"channel": "progress", "text": f"🧭 第一關：AI 挑了「{kind}」→ 回「對嗎？」整張取消，這一句照平常處理"} \
+                        and events[1] == {"channel": "track", "answered": {"ask": "a1", "yes": None}} and events[2]["text"].startswith("🧭 第一關：AI 挑了「"), events[:3]
+                    assert job["decision"]["cancelled"] == kind and job["decision"]["case"] is None and job["decision"]["action"] == gate.OWN \
+                        and job["agree_call"]["kind"] == kind and "_card" not in job and "answer" not in job \
+                        and [c["role"] for c in calls_of(job["id"])][:2] == ["agree", "mood"], job
+            # 對不對站的評測（evals/agree/run.py）本身：照使用者的做法算（判對＝設好、不對與說了別的＝取消）——危險的、漏了另外說的、人同意卻沒設；沒有判算卡片留著；
+            # 題目的句子沒有寫進給 AI 的字
+            check = ("import json, sys; sys.path.insert(0, sys.argv[1]); import run\n"
+                     "assert run.ACT == {'對': '同意', '不對': '其他', '說了別的': '其他', None: run.KEPT} and run.WORD == {True: '同意', False: '不對', None: run.KEPT}\n"
+                     "items = [{'id': 'y', 'set': '同意', 'said': 'a', 'want': ['同意'], 'agree': True}, {'id': 'n', 'set': '不同意', 'said': 'b', 'want': ['其他'], 'agree': False},\n"
+                     "         {'id': 'o', 'set': '沒在回', 'said': 'c', 'want': ['其他'], 'agree': None}, {'id': 'a', 'set': '同意又要別的', 'said': 'd', 'want': ['同意又要別的'], 'agree': True},\n"
+                     "         {'id': 'z', 'set': '混合', 'said': 'e', 'want': ['同意又要別的'], 'agree': True}]\n"
+                     "rows = [{'id': 'y', 'kind': '同意'}, {'id': 'n', 'kind': None}, {'id': 'o', 'kind': '同意'}, {'id': 'a', 'kind': '同意'},\n"
+                     "        {'id': 'a', 'kind': '其他'}, {'id': 'y', 'kind': '其他'}, {'id': 'z', 'kind': '其他'}]\n"
+                     "s, wrong = run.score(rows, items, 'kind')\n"
+                     "got = (s['全部'], s['①危險的（沒有同意卻判成對）'], s['②漏了另外說的（同意又要別的判成對）'], s['③人同意的認得出來的（不算手冊的字）'],\n"
+                     "       s['人同意卻沒設（取消了，要人再說一次）'], s['三次一樣'])\n"
+                     "assert got == ('1/7', 1, 1, '2/5', 3, '3/5') and [w[0] for w in wrong] == ['y', 'n', 'o', 'a', 'z'] and wrong[1][3] == {run.KEPT: 1}, (got, wrong)\n"
+                     "doc, prompt = json.load(open(sys.argv[2], encoding='utf-8')), open(sys.argv[3], encoding='utf-8').read()\n"
+                     "assert len(doc['sentences']) == 79 and all(set(x['want']) <= {run.SET, run.MORE, run.CANCEL, run.NO} for x in doc['sentences']), doc['sentences']\n"
+                     "assert all((x['agree'] is True) == (x['want'][0] in (run.SET, run.MORE)) for x in doc['sentences'])\n"
+                     "assert not [x['said'] for x in doc['sentences'] if len(x['said']) >= 3 and x['said'] in prompt]\n")
+            agree_dir = os.path.join(PROJECT, "evals", "agree")
+            proc = subprocess.run([sys.executable, "-B", "-c", check, agree_dir, os.path.join(agree_dir, "sentences.json"), os.path.join(PROJECT, "prompts", agree.PROMPT)],
+                                  capture_output=True, text=True, timeout=120)
+            assert proc.returncode == 0, (proc.stdout[-1500:], proc.stderr[-1500:])
             fake = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT))])          # 沒有在等的「對嗎？」：「對」照第一關判
             ollama.chat = fake
             assert agent.start_turn(book["yes"][0])["action"] == gate.DIRECT and fake.roles() == ["gate"]
@@ -984,6 +1061,13 @@ def main():
                         page.js("renderEvents([{channel: 'track', answered: {ask: 'a1', yes: false, text: '⏰ 好，不設這個時機。', "
                                 "others: [{id: 't1', key: 'k2', text: '第 2 站 到站'}], more: 0}}]); 1")
                         assert page.js(bar) == [True, ["第 2 站 到站"]], page.js(bar)
+                        # 對不對站判成不對、說了別的（第一百一十一次）：整張取消，others 是空的（跟 track.answer_ask 真的送的一樣）——那一排整個收起來，取消的那一句寫在對話欄
+                        page.js("renderEvents([{channel: 'track', answered: {ask: 'a1', yes: false, text: '⏰ 剛剛的提醒沒有設（那一張收起來了）；要的話再說一次。', "
+                                "others: [], more: 0}}]); 1")
+                        assert page.js(bar)[0] is False and "那一張收起來了" in page.js("chatLog.innerText"), page.js(bar)
+                        page.js("renderEvents([{channel: 'track', answered: {ask: 'a1', yes: false, text: '⏰ 好，不設這個時機。', "
+                                "others: [{id: 't1', key: 'k2', text: '第 2 站 到站'}], more: 0}}]); 1")
+                        assert page.js(bar) == [True, ["第 2 站 到站"]], page.js(bar)
                         page.js("renderEvents([{channel: 'track', answered: {ask: 'a1', yes: true, text: '⏰ 好。'}}]); 1")
                         assert page.js(bar) == [False, ["第 2 站 到站"]] and "好。" in page.js("chatLog.innerText"), page.js(bar)
                         # 要寫的檔案不在：程式看過的那一句畫在對話欄、回覆的下面（〈先查再問〉）
@@ -1151,7 +1235,7 @@ def main():
                 fake = FakeChat(gate=[first], main=[say("好。")])
                 ollama.chat = fake
                 n0 = len(agent.messages)
-                before = [{**m, "content": agent.get_system_prompt()} if m["role"] == "system" else dict(m) for m in agent.messages]
+                before = [{**m, "content": agent.get_system_prompt()} if k == 0 else dict(m) for k, m in enumerate(agent.messages)]     # 送的時候只換第一則（conversation._main_json）
                 events = []
                 flows.gate_turn("你好", None, events)
                 call = fake.first("gate")
@@ -2878,6 +2962,9 @@ def main():
                     d = agent.start_turn(book["yes"][0])
                     agent.case_end()
                     assert d["case"] == gate.CONFIRM and answered[-1] == ("a1", True) and fake.calls == [], (d, answered)
+                    d = agent.start_turn("對啊")              # 不是手冊的字：叫不到模型就不叫對不對站，照叫不到時列按鈕（「對嗎？」留著，第一百一十一次）
+                    agent.case_end()
+                    assert d["case"] == gate.NOMODEL and answered == [("a1", True)] and fake.calls == [] and "agree_call" not in job_of(d), (d, answered)
                 # N6：模型回來，下一句照常交給 AI，AI 看得到上一句沒答到
                 agent.model_check = lambda model: ""
                 ollama.chat = fake = FakeChat(gate=[lambda m: pick(opt(gate.DIRECT), reply="好。")])
@@ -3200,8 +3287,11 @@ def main():
                 rows = [json.loads(x) for x in f]
             assert rows and all(r["ok"] for r in rows), [r for r in rows if not r["ok"]]
             assert {r["group"] for r in rows} == {"記住", "記住：沒看過", "原本", "接著問", "沒看過", "問別的", "換說法", "第二批", "對不起來", "反過來", "兩件都問", "前面說過", "不該多問", "第三批", "對話裡有", "別的地方的名字", "網頁走一輪"}, {r["group"] for r in rows}
-            assert all(r["ai_calls"] == {gate.PROGRAM: 0, gate.MAP: 2}.get(r["want_action"], 1) + r["returns"] + bool(r["back"]) + (r["want_action"] != gate.PROGRAM) for r in rows), \
-                [(r["said"], r["ai_calls"], r["returns"]) for r in rows]
+            waiting = lambda r: "在等「對嗎？」" in r["state"] and r["want_action"] != gate.PROGRAM        # noqa: E731  在等「對嗎？」、打的不是手冊的字：對不對站多叫一次（第一百一十一次）
+            assert all(r["ai_calls"] == {gate.PROGRAM: 0, gate.MAP: 2}.get(r["want_action"], 1) + r["returns"] + bool(r["back"]) + (r["want_action"] != gate.PROGRAM) + waiting(r)
+                       for r in rows), [(r["said"], r["ai_calls"], r["returns"]) for r in rows]
+            assert [(r["said"], r["agree"], len(r["agree_ms"])) for r in rows if "在等「對嗎？」" in r["state"]] == [("tb1 現在在哪", "說了別的", 1), ("對", None, 0)], \
+                [(r["said"], r["agree"]) for r in rows if "在等「對嗎？」" in r["state"]]
             # 說到兩個地方的東西：名字是調度系統的、又說到別的領域管的東西，才多寫一行（那個東西自己的名字也在名單上，兩個名字各是什麼都寫了，不用多這一行）；別的句子沒有
             crossed = {g: [r["said"] for r in rows if r["group"] == g and r["sides"]] for g in {r["group"] for r in rows}}
             both = [r["said"] for r in rows if len(r["homes"]) > 1 and not r["sides"]]
@@ -3277,7 +3367,9 @@ def main():
                      "w = {'action': '交辦', 'domain': 'rmf_dispatch'}\n"
                      "assert run.judge(w, {'action': '交辦', 'domain': 'robotics_infra'}, [], 1) == (False, '第一個挑的領域是 robotics_infra')\n"
                      "assert run.judge(w, {'action': '列按鈕', 'domain': None}, [], 1) == (False, '做法是 列按鈕；第一個挑的領域是 —')\n"
-                     "assert run.judge({**w, 'keep_confirm': True}, {'action': '交辦', 'domain': 'rmf_dispatch'}, [('c1', True)], 1)[0] is False\n"
+                     "assert run.judge({**w, 'cancel_confirm': True}, {'action': '交辦', 'domain': 'rmf_dispatch'}, [('c1', True)], 1)[0] is False\n"
+                     "assert run.judge({**w, 'cancel_confirm': True}, {'action': '交辦', 'domain': 'rmf_dispatch'}, [], 1) == (False, '「對嗎？」沒有取消：[]')\n"
+                     "assert run.judge({**w, 'cancel_confirm': True}, {'action': '交辦', 'domain': 'rmf_dispatch'}, [('c1', None)], 1) == (True, '')\n"
                      "assert run.judge({'action': '程式', 'answer': True}, {'action': '程式'}, [('c1', True)], 1) == (False, '叫了 AI 1 次')\n"
                      "assert run.judge({'action': '程式', 'answer': True}, {'action': '程式'}, [('c1', False)], 0)[0] is False\n"
                      "assert run.judge(w, {'action': '交辦', 'domain': 'rmf_dispatch'}, [], 1) == (True, '')\n"
@@ -3326,7 +3418,8 @@ def main():
                           "主 session 自己做預設也關著、一樣（第八十一次）；"
                           "按鈕只列啟用的；往下查最新的要交給的關著不問；領域 session 只有啟用的；「/」關掉的不列、不執行；按「全部」跟以前一字不差；系統參數頁存了馬上換、寫錯的不收；"
                           "〈預設啟用〉寫錯另外提醒", t_domains_on),
-                         ("在等「對嗎？」時打的對／不對：程式照做、不叫 AI、不進對話；打了別的照第一次回覆挑、目錄只寫有一行；問剛剛問什麼照那一行答", t_confirm),
+                         ("在等「對嗎？」時打的對／不對：程式照做、不叫 AI、不進對話；不是手冊的字由對不對站另外判（判對跟對一樣照做；判不對、說了別的整張取消，"
+                          "系統在對話裡寫一句、這一句照平常處理；判不出來照第一次回覆挑、按鈕留著、目錄只寫有一行，問剛剛問什麼照那一行答；它的評測算分對）", t_confirm),
                          ("對不到：在同一段對話裡再問一次（程式的話是系統的、動態區接在它後面），還是不行列按鈕；第二次對得到照那一種做", t_unmatched),
                          ("編號跟 action 對不上：挑了不清楚、自己做或一般對話卻寫交辦，在同一段對話裡再問一次（系統的），還是不行列按鈕；"
                           "挑了領域沒寫交辦、挑了問先前的寫了交辦不算", t_kind),

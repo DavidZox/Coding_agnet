@@ -340,8 +340,9 @@ class Service:
         return "提醒還沒開始等：要你在輸入框上面點一個時機才會開始。"
 
     def answer_ask(self, ask, yes):
-        """人打字回了那一張「對嗎？」（第一關認出整句是對或不對，〈role〉）：對＝跟按「對」一樣（remind）；不對＝不設、那一筆記下來，其他還沒到的時機照舊
-        給人點。→ {text: 給人看的, events: [網頁要畫的：track 的 answered（關掉或換掉那一張）]}。"""
+        """人打字回了那一張「對嗎？」（第一關，〈role〉）：yes 是 True＝跟按「對」一樣（remind）；False（手冊的「不對」）＝不設那個時機、那一筆記下來，
+        其他還沒到的時機照舊給人點；None（對不對站判成不對、說了別的，框架討論紀錄第一百一十一次）＝整張取消、別的時機也不列，那一筆記「取消」。
+        → {text: 給人看的, events: [網頁要畫的：track 的 answered（關掉或換掉那一張）]}。"""
         with self.lock:
             card = self.asking if self.asking and self.asking["ask"] == ask else None
             if card:
@@ -356,8 +357,11 @@ class Service:
             return {"text": text, "events": [{"channel": "track", "answered": {"ask": ask, "yes": True, "text": text}}]}
         job = self.jobs.load(ask)
         if job:
-            job["pressed"].append({"at": time.time(), "answer": "不對"})
+            job["pressed"].append({"at": time.time(), "answer": "取消" if yes is None else "不對"})
             self.jobs.save(job)
+        if yes is None:                                             # 整張收掉：沒有別的時機可以點（網頁 answerAsk 照 others 是空的關掉）
+            text = ("⏰ 剛剛那一項定期檢查沒有加" if card["pick"]["id"].startswith(CHECK_ID) else "⏰ 剛剛的提醒沒有設") + "（那一張收起來了）；要的話再說一次。"
+            return {"text": text, "events": [{"channel": "track", "answered": {"ask": ask, "yes": False, "text": text, "others": [], "more": 0}}]}
         text = ("⏰ 好，不加這一項。" if card["pick"]["id"].startswith(CHECK_ID) else "⏰ 好，不設這個時機。") \
             + ("要的話點下面別的。" if card.get("others") and card["pick"]["id"].startswith(CHECK_ID) else "要的話點下面別的時機。" if card.get("others") else "")
         return {"text": text, "events": [{"channel": "track", "answered": {"ask": ask, "yes": False, "text": text,
