@@ -17,9 +17,13 @@ def slides(B, F):
     short = {k: v.replace("agent_core/", "") for k, v in F["refs"].items()}
 
     # ---------------------------------------------------------------- 一、同樣五步
-    s = content("通用的框架：不管從哪裡進來，都走同樣五步", key="five",
-                sub="顏色＝那一格誰做的（藍＝程式、橘＝AI、紅＝人）；紫色的字＝文件寫的；紅字、紅虛線＝定了、還沒做的（系統推來的那一欄 2026-12-27 收起來）")
-    X, LW, GAP, Y0, RH = (2.05, 7.55), 5.4, 0.09, 2.18, 0.88
+    # 第一百零九次：第一段「一句話怎麼走：都是同樣五步」併進來（那一張的白話、例子與最後一句放在右邊一欄與最下面），build_deck.py 的 MOVE 把這一張搬到第一段
+    A = B["D"].get("ask")
+    q, part = (A["ask"], A["part"]) if A else ("S1 到哪了？", "工作包走到哪")
+    s = content("一句話怎麼走：不管從哪裡進來，都走同樣五步", key="five",
+                sub="通用的框架：你問的每一句都走這五步（之後再接別的入口也一樣）。藍＝程式、橘＝AI、紅＝人；紫色的字＝文件寫的；紅字、紅虛線＝定了、還沒做的")
+    X, LW, GAP, Y0, RH = (1.98, 5.42), 3.3, 0.06, 2.18, 0.82
+    X3, W3 = 8.86, 4.09
     heads = (("你問的，在主 session", f"第一關（{short['main']}）", "人", "conv"), ("你問的，進到領域（例：調度系統）", f"主 session 的交辦單 → 領域 session（{short['domain']}）", "人", "domain"))
     for x, (name, where, who, key) in zip(X, heads):
         c = rect(s, x, 1.46, LW, 0.58, ACTC[who], 0.75)
@@ -27,6 +31,14 @@ def slides(B, F):
                                                   [(where, {"size": 8, "color": T.TEXT_2})]], align=PP_ALIGN.CENTER)
         LINKS.append((c, page[key]))
     arrow(s, X[0] + LW, 1.75, X[1], 1.75)
+    c = rect(s, X3, 1.46, W3, 0.58, ACTC["人"], 0.9)
+    paras(frame(c, 0.04, MSO_ANCHOR.MIDDLE), [[("白話＋例", {"size": 12, "bold": True, "color": ACTC["人"]})],
+                                              [(f"例：「{q}」（「二、走一次」錄的那一句）", {"size": 8, "color": T.TEXT_2})]], align=PP_ALIGN.CENTER)
+    plain = [("分到哪一件事", "程式先查你說到的名字；AI 從清單挑「是哪一種事、交給哪個領域」", f"「S1」是工作包 → 調度系統的事 → 手冊〈{part}〉"),
+             ("缺了才問人", "看不出是哪一個、對到好幾個，才列按鈕問你", "不缺，不用問"),
+             ("照手冊做", "手冊寫好「這種事怎麼查」，程式照著查；AI 不用挑工具", f"程式照〈{part}〉查 S1"),
+             ("要用到才查知識", "工作有哪幾步、每個字的意思（流程卡、事件字典），由程式讀", "流程卡：工作包有哪幾步，走到哪一步"),
+             ("手冊沒有才讓 AI 找", "照技能清單一步一步找；比較慢、比較容易錯", "這一句不用")]
     steps = [("1", "路由", "挑是哪一件事"), ("2", "缺資訊", "少了才問人"), ("3", "預設做法", "照手冊寫的做"), ("4", "知識拓樸", "要用到才載入"), ("5", "都沒有時", "手冊沒有這件事")]
     # 每一格：(誰做, 說法, 小字, 紅＝還沒有手冊（True）、紫＝那句是文件寫的（DOC）、灰＝說明（None）)
     cells = [
@@ -47,56 +59,20 @@ def slides(B, F):
         paras(frame(c, 0.05, MSO_ANCHOR.MIDDLE), [[(f"{no}　{name}", {"size": 13, "bold": True, "color": T.BACKGROUND_1})], [(say, {"size": 9, "color": T.BACKGROUND_2})]], align=PP_ALIGN.CENTER)
         for x, (who, what, note, missing) in zip(X, row):
             c = rect(s, x, y, LW, RH, ACTC[who], 0.85, line=RED if missing is True else None, dash=missing is True, lw=2.0)
-            paras(frame(c, 0.08, MSO_ANCHOR.MIDDLE), [[(what, {"size": 11.5, "bold": True, "color": ACTC[who]})],
-                                                      [(note, {"size": 9, "color": RED if missing is True else missing or T.TEXT_2})]])
-    text(s, 0.35, 7.03, 12.6, 0.28, [[("手冊寫「該怎麼做」（人改）；程式讀它、照做、核對；AI 只在要挑、要說的時候出手。換一個領域，換的是手冊與資料，程式一樣。", {"size": 10.5, "bold": True})]],
-         margin=0.02, check=False)
+            paras(frame(c, 0.07, MSO_ANCHOR.MIDDLE), [[(what, {"size": 11, "bold": True, "color": ACTC[who]})],
+                                                      [(note, {"size": 8.5, "color": RED if missing is True else missing or T.TEXT_2})]])
+        head, say, eg = plain[k]
+        text(s, X3, y, W3, RH, [[(head + "：", {"size": 9, "bold": True}), (say, {"size": 8.5})], [("例：", {"size": 8.5, "bold": True, "color": ACTC["人"]}), (eg, {"size": 8.5})]],
+             fill=ACTC["人"], tint=0.93, margin=0.07, anchor=MSO_ANCHOR.MIDDLE, after=1, name="白話＋例")
+    done = f"（這一次 {A['seconds']:.1f} 秒、叫 AI {A['calls']} 次）" if A else ""
+    text(s, 0.35, 6.6, 12.6, 0.7, [[("最後：", {"size": 10.5, "bold": True}), ("AI 照查到的寫一兩句 → 程式核對號碼與名字都在查到的結果裡 → 回給你，下面附原文", {"size": 10.5}),
+                                    (done, {"size": 9.5, "color": T.TEXT_2})],
+                                   [("手冊寫「該怎麼做」（人改）；程式讀它、照做、核對；AI 只在要挑、要說的時候出手。換一個領域，換的是手冊與資料，程式一樣。", {"size": 10.5, "bold": True}),
+                                    ("（系統推來的那一欄 2026-12-27 收起來）", {"size": 9, "color": T.TEXT_2})]],
+         fill=T.TEXT_2, tint=0.94, margin=0.08, after=2, anchor=MSO_ANCHOR.MIDDLE, check=False)
 
-    # ---------------------------------------------------------------- 二、最新架構：一句話從頭到尾，哪一步看哪一本手冊、誰寫的誰做的
-    s = content("最新架構：「S1 到哪了？」從頭到尾，哪一步看哪一本手冊", key="five_walk",
-                sub="S1 是一個工作包；紫＝文件寫的（人改）、藍＝程式做的、橘＝AI 做的。AI 出手三次：② ⑤ ⑦（「二、走一次」把這一句一站一站走一遍）")
-    x0, cw, gap = 1.5, 1.57, 0.08
-    at = [x0 + k * (cw + gap) for k in range(7)]
-    for a, b, who, say in ((0, 3, "主 session", "看對話手冊"), (4, 6, "調度系統的領域 session", "看調度系統手冊")):
-        c = rect(s, at[a], 1.42, at[b] + cw - at[a], 0.33, DOC, 0.85)
-        paras(frame(c, 0.03, MSO_ANCHOR.MIDDLE), [[(who, {"size": 11, "bold": True}), ("　" + say if say else "", {"size": 11, "bold": True, "color": DOC})]], align=PP_ALIGN.CENTER)
-    cols = [("① 先查名字", "路由"), ("② 挑是哪一種事", "路由"), ("③ 剛剛的？現在的？", "缺資訊就問人"), ("④ 交給領域", "交接"),
-            ("⑤ 挑手冊哪一節", "路由"), ("⑥ 照那一節做", "預設做法、知識拓樸"), ("⑦ 回答", "核對")]
-    todo = set()
-    rows3 = [("文件寫的", DOC, [
-                 "每個領域的名單（車、站、最近的工作包）與管的東西（容器、文件…），寫在領域文件開頭", f"對話手冊：{len(F['kinds'])} 種事，「領域的事」每個領域一行",
-                 "兩個選項：在問剛剛那次、接著問現在的（寫在給 AI 的字）", "—",
-                 f"調度系統手冊第二部分「人問的事」：{len(F['asks'])} 節，每一節寫查得到什麼、人會怎麼說",
-                 "那一節的做法：status_check rmf {工作包}\n流程卡：有哪幾步、每個字的意思", "給 AI 的字：第一句直接回答他問的，號碼、名字照結果寫"]),
-             ("程式做的", ACTC["程式"], [
-                 "AI 看到之前先查：「S1 是工作包」寫在你的話後面，原話不改；又說到別的領域的東西（tb1 的容器），也寫是哪裡管的", "把手冊列成清單給 AI；已經知道不是的做法、跟這一句無關的領域，都不給它挑；照它挑的做",
-                 "剛查過同一個東西、你又問它，才多問這一次；問現在的就重新查", "寫交辦單：你的原話、要做什麼；查到的名字一起帶過去",
-                 "只列跟 S1（工作包）有關的那幾節；問的東西不歸那一節管就再問一次",
-                 f"填上 S1、執行：照流程卡從第一筆走到現在，人常問的一件一行\n（{short['status']}）", "核對號碼、名字、時間都在結果裡；下面附原文，直接回給你"]),
-             ("AI 做的", ACTC["AI"], ["—", "挑「調度系統」，寫要做什麼", "兩個選一個", "—", "挑〈工作包走到哪〉", "—", "寫一兩句"])]
-    for k, (name, step) in enumerate(cols):
-        c = rect(s, at[k], 1.83, cw, 0.55, T.TEXT_1, 0.0)
-        paras(frame(c, 0.03, MSO_ANCHOR.MIDDLE), [[(name, {"size": 11.5, "bold": True, "color": T.BACKGROUND_1})],
-                                                  [("五步：" + step if step not in ("交接", "核對") else step, {"size": 8, "color": T.BACKGROUND_2})]], align=PP_ALIGN.CENTER)
-        if k:
-            arrow(s, at[k] - gap, 2.1, at[k], 2.1)
-    y = 2.46
-    for r, ((name, color, row), h) in enumerate(zip(rows3, (1.42, 1.48, 0.78))):
-        text(s, 0.35, y, 1.07, h, [[(name, {"size": 12, "bold": True, "color": color})]], fill=color, tint=0.8, anchor=MSO_ANCHOR.MIDDLE, align=PP_ALIGN.CENTER, margin=0.04, name=name[:4])
-        for k, say in enumerate(row):
-            missing = (r, k) in todo
-            c = rect(s, at[k], y, cw, h, color, 0.9, line=RED if missing else None, dash=missing, lw=2.0)
-            paras(frame(c, 0.07, MSO_ANCHOR.MIDDLE), [[(p, {"size": 9.5, "color": T.TEXT_2 if say == "—" else T.TEXT_1})] for p in say.split("\n")],
-                  align=PP_ALIGN.CENTER if say == "—" else PP_ALIGN.LEFT, after=2)
-        y += h + 0.08
-    text(s, 0.35, 6.38, 12.62, 0.68, [
-        [("手冊的第一部分（排查手冊，", {"size": 10.5, "bold": True, "color": DOC}), (f"{len(F['books'])} 節）：", {"size": 10.5, "bold": True, "color": DOC}),
-         ("現在只有技能 handbook_check 照它查（對話框打「/handbook_check」；不在調度系統的技能清單上）。系統推來的事件原本也走它，2026-12-27 收起來。", {"size": 10.5})],
-        [("要改做法：", {"size": 10.5, "bold": True, "color": DOC}), ("改紫色那一排的文件，不用改程式。", {"size": 10.5}),
-         ("　要加新的能力：", {"size": 10.5, "bold": True, "color": ACTC["程式"]}), ("寫一個技能，再在手冊寫什麼時候用它。", {"size": 10.5}),
-         ("　AI 說錯了：", {"size": 10.5, "bold": True, "color": ACTC["AI"]}), ("核對不到的那一件，寫進手冊。", {"size": 10.5})]],
-         fill=T.TEXT_2, tint=0.9, margin=0.08, anchor=MSO_ANCHOR.MIDDLE, name="另一條與要改什麼")
-
+    # ---------------------------------------------------------------- 二、最新架構（「S1 到哪了？」從頭到尾，哪一步看哪一本手冊）：第一百零九次併進第二段的「整條路」
+    #                                                                   （ask_slides.walk_rows：每一站的五步、文件寫的、程式做的、AI 做的；最下面兩句也搬過去）
     # ---------------------------------------------------------------- 三、各管什麼、放在哪裡
     s = content("手冊、知識拓樸、技能：各管什麼、放在哪裡", key="five_where", sub="一個領域一個資料夾、檔名固定：新的領域放一樣的檔名，程式就讀得到（2026-12-22 集中；以前調度系統的分在五個資料夾）")
     n = F["names"]

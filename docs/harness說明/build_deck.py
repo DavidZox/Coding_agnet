@@ -257,7 +257,7 @@ def content(title, actor=None, size=24, key=None, sub=""):
     return s
 
 
-def divider(title, sub, key=None):
+def divider(title, sub, key=None, size=17):
     s = prs.slides.add_slide(L_SECTION)
     CUR["title"] = title
     s.shapes.title.text = title
@@ -265,7 +265,7 @@ def divider(title, sub, key=None):
         style(r, 38, True, T.BACKGROUND_1)
     body = s.placeholders[1]
     body.text = ""
-    paras(body.text_frame, [[(x, {"size": 17, "color": T.BACKGROUND_2})] for x in sub], after=6)
+    paras(body.text_frame, [[(x, {"size": size, "color": T.BACKGROUND_2})] for x in sub], after=6)
     if key:
         TARGET[key] = s
     track(s)
@@ -295,11 +295,10 @@ CHAPTERS = [   # 第一百零八次使用者「蠻多架構圖的，請幫我重
      + ("（再五張：AI 每一次收到的原文）" if D.get("chain") else "") + "、網頁怎麼用、邊界、人改的文件、怎麼量、接下來", True),
     ("ch1", "二、走一次", "有人問", "一句「S1 到哪了？」從對話框到回答：每一站收到什麼、做了什麼（含 AI 收到的全文）", bool(D.get("ask"))),
     ("ch2", "二、走一次", "背景等", "說「第二站到了跟我說」：設提醒走一次", bool(D.get("talk"))),
-    ("recall_div", "二、走一次", "問先前的", "看目錄 → 載入那幾節 → 照那幾行答 → 程式核對；主 session 同一段對話裡多問一兩次", bool(D.get("recall") or D.get("main_calls"))),
+    ("recall_div", "二、走一次", "問先前的", "看目錄 → 載入那幾節 → 照那幾行答 → 程式核對（主 session 同一段對話裡多問一兩次：四、細節〈AI 在哪裡出手（一）〉）", bool(D.get("recall"))),
     ("rules", "三、對字與判意思", "你問的那條路", "哪裡是程式對字、哪裡是 AI 判意思、哪裡是程式核對；句型站、ISO 24617-2、比較與數字的草案", bool(D.get("rules"))),
-    ("ch0", "四、細節", "框架與所有文件", "九個模組的程式與內容、出了問題怎麼找、五步、程式框架與所有文件的連結圖、AI 在哪裡出手、五條原則", True),
+    ("ch0", "四、細節", "框架與所有文件", "九個模組的程式與內容、出了問題怎麼找、一句話一份（👍／👎）與請它記住、程式框架與所有文件的連結圖、AI 在哪裡出手、五條原則", True),
     ("ch4", "四、細節", "資料文件", "手冊、知識拓樸、流程卡、事件字典、讀法檔、技能說明；兩套文件與第一關", True),
-    ("ch5", "四、細節", "存檔與回憶", "一句話一份、👍／👎", bool(D.get("talk"))),
     ("ch8", "四、細節", "看圖", "保留的技能：切塊放大、量到的數字、地圖", bool(D.get("vision"))),
     ("refs", "五、業界對照", "與參考資料", "前面講到業界或論文也有在做的地方，對照集中在這裡；參考資料的清單", True),
 ]
@@ -363,8 +362,8 @@ if D.get("rules"):
 
 # ---------------------------------------------------------------- 第 0 章
 section_mark("四、細節：框架與所有文件")
-divider("四、細節：框架與所有文件", ["系統框架：像機器人一樣分層，九個模組；每一個模組的程式與內容在哪；出了問題照順序一層一層看；一個模組一個資料夾",
-                                "通用的框架：不管從哪裡進來，都走同樣五步", "最新架構：一句話從頭到尾，哪一步看哪一本手冊；手冊的每一節、錨點、請它記住", "有哪些部分、各做什麼、在哪個模組",
+divider("四、細節：框架與所有文件", ["系統框架：每一個模組的程式與內容在哪；出了問題照順序一層一層看；一個模組一個資料夾（九個模組那張圖與五步在「一、全貌」）",
+                                "有哪些部分、各做什麼、在哪個模組；一句話一份：之後整理經驗、改手冊從這裡讀（#編號、收據、工作的資料夾、壓縮與回顧之後補）；請它記住",
                                 "程式框架與所有文件：誰叫誰、誰讀哪一份、誰寫哪裡", "AI 在哪裡出手、程式怎麼收；為什麼這樣分"], key="ch0")
 
 import frame_slides  # noqa: E402  系統框架那四張（同一個資料夾；借用這裡的小工具）
@@ -392,8 +391,8 @@ PAGES = (("每一塊做什麼、在哪裡（一）：網頁、主 session、交�
          ("每一塊做什麼、在哪裡（三）：背景", BACK))
 if sorted(n for _, ns in PAGES for n in ns) != sorted(PART):
     sys.exit("[ERROR] deck_data.py 的 parts() 變了：build_deck.py 的 PAGES 要給每一塊一頁")
-for title, names in PAGES:
-    s = content(title, sub="誰判斷：程式／AI；模組照程式的位置（四、細節：框架〈系統框架〉）；程式的位置是現在的檔案:行號（重產時現找）")
+for n_, (title, names) in enumerate(PAGES):
+    s = content(title, key=f"parts{n_}", sub="誰判斷：程式／AI；模組照程式的位置（四、細節：框架〈系統框架〉）；程式的位置是現在的檔案:行號（重產時現找）")
     rows = [["部分", "模組", "做什麼", "誰判斷", "程式在哪", "讀的資料"]]
     fills = {}
     for p in [PART[n] for n in names]:
@@ -600,8 +599,10 @@ label(s, x + w / 2 + 0.06, Y2 + H2 + 0.05, 1.5, "寫", color=T.ACCENT_3)
 if skipped:
     WARN.append("〈程式框架與所有文件〉沒畫的灰虛線（表上有）：" + "、".join(f"{e['from']}→{e['to']}" for e in skipped))
 
-s = content("程式框架：每一個模組的檔案、叫誰（黑線）、寫哪裡（綠線）", sub="叫誰、寫哪裡後面是那一行（檔案:行號）；「設定與共用」大家都用、「評測與守門」測全部，不畫線")
-rows = [["模組", "誰判斷", "檔案", "叫誰（黑線）", "寫的存檔（綠線）"]]
+# 第一百零九次：「檔案」那一欄拿掉，併進〈每一個模組：程式在哪、內容在哪〉（同一份；frame_slides.py），這一張只留叫誰、寫哪裡
+s = content("程式框架：每一個模組叫誰（黑線）、寫哪裡（綠線）",
+            sub="叫誰、寫哪裡後面是那一行（檔案:行號）；每一個模組有哪些檔案在〈每一個模組：程式在哪、內容在哪〉；「設定與共用」大家都用、「評測與守門」測全部，不畫線")
+rows = [["模組", "誰判斷", "叫誰（黑線）", "寫的存檔（綠線）"]]
 fills = {}
 for g in F["code"]:
     fills[(len(rows), 1)] = (ACTC[g["who"]], 0.8)
@@ -613,9 +614,9 @@ for g in F["code"]:
     for k, w in enumerate(writes):
         write_runs += [(w["what"].split("：")[0] + "　", {"size": 7.5}),
                        (f"{w['by'].replace('agent_core/', '', 1)}:{w['line']}" + ("\n" if k < len(writes) - 1 else ""), {"size": 7, "color": T.ACCENT_1})]
-    rows.append([[(g["name"], {"bold": True, "size": 8.5})], [(g["who"], {"bold": True, "color": ACTC[g["who"]], "size": 8})], [(brk(g["text"]), {"size": 7.5})],
+    rows.append([[(g["name"], {"bold": True, "size": 8.5})], [(g["who"], {"bold": True, "color": ACTC[g["who"]], "size": 8})],
                  call_runs or [("—", {"size": 7.5})], write_runs or [("—", {"size": 7.5})]])
-table(s, 0.4, 1.42, 12.5, rows, [1.3, 0.6, 3.75, 4.25, 2.6], size=8, h_row=0.28, fills=fills)
+table(s, 0.4, 1.42, 12.5, rows, [1.7, 0.9, 6.0, 3.9], size=8, h_row=0.28, fills=fills)
 
 prompt_rows = {}
 for r in F["reads"]:
@@ -657,15 +658,57 @@ s = content("人看的文件：每一類寫什麼、什麼時候改", "人",
             sub="開發用的文件（程式不讀）；文件寫的函式、常數、檔案在程式裡找不到時，完整性檢查會擋（evals/integrity/selftest.py）")
 table(s, 0.4, 1.45, 12.5, rows, [1.6, 3.6, 3.0, 1.8, 2.5], size=8, h_row=0.62)
 
-COMMON = ("第一關", "照先前的答", "挑手冊的一節", "照結果寫一兩句", "用說的設（提醒、定期檢查）")          # 平常的一句話會走到的；其他的另外一張
-for title, calls in (("AI 在哪裡出手（一）：平常的一句話", [c for c in D["ai_calls"] if c["where"] in COMMON]),
-                     ("AI 在哪裡出手（二）：手冊沒有的、太長的", [c for c in D["ai_calls"] if c["where"] not in COMMON])):
-    assert calls, title
-    s = content(title, "AI", sub="什麼時候叫由程式判；給它看的字都在 prompts/（改字不用改程式）；它只能照固定的格式回，回來再由程式核對")
-    rows = [["哪裡", "什麼時候叫", "給它看什麼", "它只能回什麼", "程式怎麼收"]]
-    for c in calls:
-        rows.append([[(c["where"], {"bold": True}), ("\n" + "\n".join(c["refs"]), {"size": 7.5, "color": T.ACCENT_1})], c["when"], c["sees"], c["reply"], c["check"]])
-    table(s, 0.4, 1.45, 12.5, rows, [2.4, 2.0, 3.4, 2.2, 2.5], size=9, h_row=0.6)
+# AI 在哪裡出手：第一百零九次照 session 分兩張（原本照「平常的一句話／手冊沒有的、太長的」分；第二段的「主 session 的 AI：同一段對話裡多問一兩次」
+# 前兩列跟這裡一字不差，併進（一）：每一次的標題、實測的字數與秒數、叫模型的那一行、下面四段說明都搬過來）；第一百零八次的句型站多一列。
+MAIN = ("句型站", "第一關", "照先前的答", "主對話")
+KIND = {"句型站": "mood", "第一關": "first", "照先前的答": "answer", "主對話": "main"}
+MC = D.get("main_calls") or {"calls": [], "dir": "", "model": ""}
+mcall = {c["kind"]: c for c in MC["calls"]}
+measured = bool(MC.get("dir"))
+calls = [c for c in D["ai_calls"] if c["where"] in MAIN]
+assert [c["where"] for c in calls] == list(MAIN), [c["where"] for c in calls]
+s = content("AI 在哪裡出手（一）：主 session", "AI", key="ai_main")
+text(s, 0.4, 1.06, 12.5, 0.5, [[("主 session 的 AI：同一段對話裡多問一兩次。", {"size": 10.5, "bold": True}),
+                                ("12-20 第三版：第一關就是主 session 這一句的第一次回覆，照那幾行答也在同一段對話裡，每次只多給那一步要看的"
+                                 + (f"；時間與字數：{MC['dir']}（{MC['model'].split(':')[-1]}，中位數）" if measured else ""), {"size": 10, "color": T.TEXT_2})]],
+     margin=0.02, check=False)
+text(s, 0.4, 1.56, 12.5, 0.3, [[("◎ 句型站每一句都有（不帶對話，另外叫）　→　① 每一句都有（就是主 session 的回覆）　→　要照那幾行答才有 ②　→　① 不能直接用、要打開存過的結果、結果回來才有 ③",
+                                 {"size": 9.5, "color": T.TEXT_2})]], margin=0.02, check=False)
+rows = [["哪裡", "什麼時候叫", "給它看什麼", "它只能回什麼", "程式怎麼收"]]
+for c in calls:
+    m = mcall.get(KIND[c["where"]])
+    cell = [(c["where"], {"bold": True})]
+    if m:
+        cell.append(("\n" + m["title"], {"size": 8, "bold": True, "color": ACTC["AI"]}))
+    cell.append(("\n" + "\n".join(r.replace("agent_core/", "") for r in c["refs"]), {"size": 7, "color": T.ACCENT_1}))   # 省掉開頭的 agent_core/，表格才放得下
+    if m and measured:
+        if m["ms"]:
+            cell.append((f"\n送出 {m['chars']:,} 字 · {m['ms'] / 1000:.2f} 秒（{m['n']} 次）", {"size": 8.5, "bold": True, "color": ACTC["AI"]}))
+        else:
+            cell.append(("\n（量的那一次還沒有句型站）" if m["kind"] == "mood" else "\n（不在第一關評測裡）", {"size": 7.5, "color": T.TEXT_2}))
+    if m:
+        cell.append(("\n叫模型：" + m["site"].replace("agent_core/", ""), {"size": 7, "color": T.ACCENT_1}))
+    rows.append([cell, c["when"], c["sees"], c["reply"], c["check"]])
+table(s, 0.4, 1.86, 12.5, rows, [2.3, 1.95, 3.0, 1.8, 3.45], size=7.5, h_row=0.4)
+first = mcall.get("first") or {}
+cost = f"① 中位數 {first['ms'] / 1000:.1f} 秒；" if measured and first.get("ms") else ""
+notes = [("三次都在主 session 的同一段對話裡", "人問的那句、① 的回覆、程式回的答案都記進對話紀錄，下一句看得到——本來就是同一個主 session（句型站不在這段對話裡：不帶對話另外判）", "存檔"),
+         ("只有挑到領域的事", "程式照 ① 寫的 goal 寫交辦單 → 領域 session。領域 session 看交辦單、自己領域的技能清單、排查手冊、資料地圖與自己的動態區（容器、ROS 2），不看對話手冊與對話知識拓樸", "程式"),
+         ("為什麼回到同一段對話", "第二版另外叫的第一關看不到對話：「那 S2 呢？」三個模型都挑錯（設計筆記 2.241）；你 12-20 更正：第一層就是主 session，另外叫會上下文斷裂", "AI"),
+         ("代價", cost + "每一句多寫 reason、pick；問先前的多問一次 ②。拆乾淨之後 e4b 少挑錯（主對話基本題 19 → 28）；"
+                   "角色拿掉領域的字，「那 S2 呢？」反而答不到：改由程式照領域清單把領域的名稱填進角色那一句（量了還不夠，再接每個領域管的東西；設計筆記 2.243）", "人")]
+for k, (head, say, who) in enumerate(notes):
+    text(s, 0.4 + k * 3.15, 6.14, 3.05, 0.98, [[(head, {"size": 9, "bold": True, "color": ACTC[who]})], [(say, {"size": 7.5})]],
+         size=7.5, fill=ACTC[who], tint=0.9, after=1, margin=0.06, name=head)
+
+calls = [c for c in D["ai_calls"] if c["where"] not in MAIN]
+assert calls
+s = content("AI 在哪裡出手（二）：領域 session、背景、手冊沒有的、太長的", "AI", key="ai_other",
+            sub="什麼時候叫由程式判；給它看的字都在 prompts/（改字不用改程式）；它只能照固定的格式回，回來再由程式核對")
+rows = [["哪裡", "什麼時候叫", "給它看什麼", "它只能回什麼", "程式怎麼收"]]
+for c in calls:
+    rows.append([[(c["where"], {"bold": True}), ("\n" + "\n".join(c["refs"]), {"size": 7, "color": T.ACCENT_1})], c["when"], c["sees"], c["reply"], c["check"]])
+table(s, 0.4, 1.45, 12.5, rows, [2.3, 2.1, 3.4, 2.1, 2.6], size=8, h_row=0.45)
 
 s = content("為什麼這樣分：五條原則，每一條都有一個這裡的例子")
 cards = [("程式能確定的，程式自己說", "AI 只在程式確定不了的地方出手；什麼時候叫 AI 由程式判。",
@@ -698,26 +741,15 @@ if D.get("ask"):
 # ---------------------------------------------------------------- 第 2 章（talk_data.py：真的網頁那一次）
 if D.get("talk"):
     import talk_slides   # noqa: E402
-    section_mark("二、走一次：背景等")
-    divider("二、走一次：背景等", ["設提醒：用平常的話說一句，程式在背景等，到了說一聲", "追蹤的每一步（進度怎麼寫、多久讀一次、資料庫重建）先看 docs/調度系統剪報/"], key="ch2")
+    section_mark("二、走一次：背景等")       # 第一百零九次：這一段只有一張，分隔頁拿掉（那一頁的字一字不改搬到「二、走一次」的分隔頁，ask_slides.build）
     talk_slides.remind(sys.modules[__name__], D["talk"])
 
 # ---------------------------------------------------------------- 第 4 章
 section_mark("四、細節：資料文件")
 divider("四、細節：資料文件（程式以外的文件）", ["系統的知識寫在這些文件裡，程式照它們做", "每一份：是什麼、誰讀它（程式:行號）、怎麼長、一段原文",
                                         "換一套系統，換的是這些；程式不用改", "接下來：文件照角色分兩套、兩張清單接起來（主 session 這邊做好了）"], key="ch4")
-s = content(f"資料總覽：{len(D['data']) - 1} 份文件＋調度系統自己的拓樸", sub="點名字跳到那一份")
-rows = [["資料", "放在哪", "是什麼", "誰讀它", "怎麼長"]]
-for k, it in enumerate(D["data"]):
-    rows.append([[(it["title"], {"bold": True, "color": T.ACCENT_4})], [(it["path"], {"size": 8})], it["what"],
-                 [("\n".join(f"{r}" for r, _ in it["who"]), {"size": 7.5, "color": T.ACCENT_1})], it["grow"]])
-tb = table(s, 0.4, 1.45, 12.5, rows, [1.6, 1.9, 4.2, 2.3, 2.5], size=8.5, h_row=min(0.6, 4.6 / len(rows)))
-tb.table.rows[0].height = Inches(0.32)   # 標題列一行就夠；長的列自己撐高，整張要留在 7.1 吋以內
-for k in range(len(D["data"])):
-    for p in tb.table.cell(k + 1, 0).text_frame.paragraphs:
-        for r in p.runs:
-            r.font.underline = True
-            LINKS.append((r, ("data", k)))
+# 「資料總覽」（一份一列的表）：第一百零九次拿掉——每一列的是什麼、放在哪、誰讀它、怎麼長，後面每一份自己那一張都有；這一段的總覽改用「手冊、知識拓樸、技能：各管什麼、放在哪裡」
+# （five_slides.py，build_deck.py 的 MOVE 把它搬到這一段開頭，名字照樣點得過去）
 
 PEER_AFTER = {"conv": "first_gate", "domain": "lists", "map": "knowledge_map", "handbook": "runbook", "topology": "background"}
 for k, it in enumerate(D["data"]):
@@ -752,21 +784,7 @@ for k, it in enumerate(D["data"]):
     if it["key"] in PEER_AFTER:
         peer_slides.slide(PEER_AFTER[it["key"]])
 
-s = content("換一套系統，換的是這些文件：假的第二個系統走同一套程式")
-text(s, 0.4, 1.45, 6.1, 3.2, [[("怎麼知道程式真的是通用的", {"size": 13, "bold": True, "color": T.ACCENT_1})],
-                              [("測試裡有一個假的第二個系統（倉庫的訂單：架位、揀貨、裝箱），它有自己的資料地圖、流程卡、字典、讀法，"
-                                "用同一套程式追蹤、設提醒、用說的設——程式沒有為它多寫一行。", {"size": 11})],
-                              [("完整性檢查擋住 agent_core 裡出現調度系統的事件代碼與車、站的名字（連註解都不行）；評測世界的名字也不能出現在給模型的字裡。",
-                                {"size": 11})],
-                              [("所以調度系統改了、或要接另一套系統：改或加「四、細節：資料文件」這些文件；程式只有讀、串、照卡走、等、核對這些通用的零件。", {"size": 11})]],
-     fill=T.ACCENT_1, tint=0.94, after=8, name="通用")
-text(s, 6.8, 1.45, 6.1, 3.2, [[("領域這一層也一樣（使用者 2026-12-18 定的方向）", {"size": 13, "bold": True, "color": T.ACCENT_4})],
-                              [("加一個領域＝在 DOMAIN.md 加一行、寫它的 SKILLS.md（管什麼、不包含什麼、怎麼做）與技能的規格。主對話的「交辦」一節、"
-                                "領域 session 的技能清單都由程式照這些組。", {"size": 11})],
-                              [("「/技能名 參數」（〈mc1〉，2026-12-18 定的）：程式照技能的規格讀參數、經過確認關卡直接執行，不叫 AI；保留的技能、有骨架的技能也一樣。"
-                                "追蹤、提醒是調度系統領域的技能（規格在 tools/，在網頁的背景跑）：加一種背景回報＝寫規格、列進領域的 SKILLS.md，「/」的清單、"
-                                "領域 session 的清單都照這份資料。", {"size": 11})]],
-     fill=T.ACCENT_4, tint=0.94, after=8, name="領域")
+# 「換一套系統，換的是這些文件：假的第二個系統走同一套程式」：第一百零九次併進第一段「人改的是文件；程式每個系統都一樣」（plain_slides.py）
 
 # 第 4 章最後：〈role〉（使用者 2026-12-19 定的）——文件照角色分兩套、中間兩張清單。主 session 這一邊 12-20 做好（主 session 管對話與存檔回想），
 # 第二張清單（調度系統手冊〈人問的事〉）與「從它挑一節、程式照做」12-23 做好。
@@ -884,11 +902,8 @@ peer_slides.slide("routing")
 # 第一段（問先前的，使用者 12-19 第七次提、第八次定的流程：挑 → 按需載入 → 補齊 → 按鈕附理由；12-20 第三版起都在主 session 的同一段對話裡）：
 # 一句「S1 到哪了？」走一次。目錄、載入的那幾行、按鈕與理由是 deck_data.recall_walk 照現在的程式算的；挑的與 ④ 回的是第一關的真模型量測裡
 # 26b 這一句第一次真的回的（deck_data --recall；沒給是格式的例子）。
-if D.get("recall") or D.get("main_calls"):        # 第一百零八次：從資料文件那一段搬出來，放在「二、走一次」（reorder 照新的順序排）
+if D.get("recall"):        # 第一百零八次：從資料文件那一段搬出來，放在「二、走一次」（reorder 照新的順序排）；第一百零九次：只有這一張，分隔頁拿掉（字搬到「二、走一次」的分隔頁）
     section_mark("二、走一次：問先前的")
-    divider("二、走一次：問先前的", ["問「剛剛那個怎樣？」：看目錄 → 載入那幾節 → 照那幾行答 → 程式核對",
-                                    "主 session 的 AI：同一段對話裡多問一兩次（問先前的、交回重挑、按了領域寫要做什麼）"], key="recall_div")
-if D.get("recall"):
     RC = D["recall"]
     RR = RC.get("real")
     s = content("問先前的怎麼走：看目錄 → 載入那幾節 → 照那幾行答 → 程式核對", key="recall",
@@ -946,52 +961,11 @@ if D.get("recall"):
                                     refs_items(RC["refs"], 8)[0] + [("　" + "　".join(r + "　" + say for r, say in RC["refs"][1:]), {"size": 8, "color": T.ACCENT_1})]],
          margin=0.02, check=False)
 
-# 主 session 的 AI（〈role〉第九次使用者問進手冊的 AI 是不是跟主 session 分開了；12-20 第三版：不分開——第一關就是主 session 這一句的第一次回覆）：
-# 什麼時候、看到什麼、回什麼照現在的程式（deck_data.main_calls 照 ai_calls），① ② 的時間與送出的字照 --recall 給的那一次第一關評測（26b 的中位數；
-# 沒給就不寫數字）；③ 不在第一關評測裡，不寫數字。
-if D.get("main_calls"):
-    MC = D["main_calls"]
-    measured = bool(MC["dir"])
-    s = content("主 session 的 AI：同一段對話裡多問一兩次", key="main_calls",
-                sub="12-20 第三版：第一關就是主 session 這一句的第一次回覆，照那幾行答也在同一段對話裡，每次只多給那一步要看的"
-                    + (f"；時間與字數：{MC['dir']}（{MC['model'].split(':')[-1]}，中位數）" if measured else ""))
-    chip(s, 0.35, 1.5, 2.2, 0.4, "人說一句", ACTC["人"], 11)
-    text(s, 2.7, 1.52, 10.2, 0.4, [[("① 每一句都有（就是主 session 的回覆）　→　要照那幾行答才有 ②　→　① 不能直接用、要打開存過的結果、結果回來才有 ③",
-                                    {"size": 10, "color": T.TEXT_2})]], margin=0.02, check=False)
-    xs, cw, top, ch = (0.35, 4.725, 9.1), 3.85, 2.05, 2.8      # 三欄等寬，中間留箭頭
-    for x, c in zip(xs, MC["calls"]):
-        body = [[(c["title"], {"size": 12, "bold": True, "color": ACTC["AI"]})],
-                [("什麼時候：", {"size": 9, "bold": True}), (c["when"], {"size": 9})],
-                [("看到：", {"size": 9, "bold": True}), (c["sees"], {"size": 9})],
-                [("回：", {"size": 9, "bold": True}), (c["reply"], {"size": 9})]]
-        if measured and c["ms"]:
-            body.append([(f"送出 {c['chars']:,} 字 · {c['ms'] / 1000:.2f} 秒", {"size": 15, "bold": True, "color": ACTC["AI"]}),
-                         (f"　（{c['n']} 次）", {"size": 8, "color": T.TEXT_2})])
-        elif measured:
-            body.append([("（不在第一關評測裡）", {"size": 9, "color": T.TEXT_2})])
-        body.append([(c["site"], {"size": 8, "color": T.ACCENT_1})])
-        text(s, x, top, cw, ch, body, size=9, fill=ACTC["AI"], tint=0.9, after=3, margin=0.08, name=c["kind"])
-        arrow(s, x + cw / 2, top + ch + 0.02, x + cw / 2, 5.03)
-    for x1, x2 in zip(xs[:-1], xs[1:]):
-        arrow(s, x1 + cw + 0.04, top + ch / 2, x2 - 0.04, top + ch / 2, dash=True)
-    text(s, 0.35, 5.05, 12.6, 0.42, [[("三次都在主 session 的同一段對話裡", {"size": 11, "bold": True, "color": ACTC["存檔"]}),
-                                      ("：人問的那句、① 的回覆、程式回的答案都記進對話紀錄，下一句看得到——本來就是同一個主 session", {"size": 10})]],
-         size=10, fill=ACTC["存檔"], tint=0.88, margin=0.08, anchor=MSO_ANCHOR.MIDDLE, name="記進對話")
-    first = MC["calls"][0]
-    cost = f"① 中位數 {first['ms'] / 1000:.1f} 秒；" if measured and first["ms"] else ""
-    for x, head, say, who in ((xs[0], "只有挑到領域的事", "程式照 ① 寫的 goal 寫交辦單 → 領域 session。領域 session 看交辦單、自己領域的技能清單、排查手冊、"
-                                                     "資料地圖與自己的動態區（容器、ROS 2），不看對話手冊與對話知識拓樸", "程式"),
-                              (xs[1], "為什麼回到同一段對話", "第二版另外叫的第一關看不到對話：「那 S2 呢？」三個模型都挑錯（設計筆記 2.241）；"
-                                                         "你 12-20 更正：第一層就是主 session，另外叫會上下文斷裂", "AI"),
-                              (xs[2], "代價", cost + "每一句多寫 reason、pick；問先前的多問一次 ②。拆乾淨之後 e4b 少挑錯（主對話基本題 19 → 28）；"
-                                             "角色拿掉領域的字，「那 S2 呢？」反而答不到：改由程式照領域清單把領域的名稱填進角色那一句（量了還不夠，再接每個領域管的東西；設計筆記 2.243）", "人")):
-        text(s, x, 5.62, cw, 1.38, [[(head, {"size": 10.5, "bold": True, "color": ACTC[who]})], [(say, {"size": 9})]],
-             size=9, fill=ACTC[who], tint=0.9, after=2, margin=0.08, name=head)
+# 「主 session 的 AI：同一段對話裡多問一兩次」（〈role〉第九次使用者問進手冊的 AI 是不是跟主 session 分開了；12-20 第三版：不分開）：
+# 第一百零九次併進第四段〈AI 在哪裡出手（一）〉（前兩列跟那一張一字不差；① ② 的時間與送出的字照 --recall 那一次第一關評測，26b 的中位數）
 
 # ---------------------------------------------------------------- 第 5 章（talk_data.py：真的網頁那一次留下的一份）
-if D.get("talk"):
-    section_mark("四、細節：存檔與回憶")
-    divider("四、細節：存檔與回憶", ["一句話一份：之後整理經驗、改手冊從這裡讀", "#編號、收據、工作的資料夾、壓縮與回顧之後補"], key="ch5")
+if D.get("talk"):     # 第一百零九次：「存檔與回憶」只有這一張，分隔頁與這一段拿掉：MOVE 把它搬到「四、細節：框架」〈每一塊做什麼、在哪裡（三）〉後面，分隔頁的字搬到那一段的分隔頁
     talk_slides.case(sys.modules[__name__], D["talk"])
 
 # ---------------------------------------------------------------- 第 8 章（vision_data.py 的資料；vision_slides.py）
@@ -1001,7 +975,7 @@ if D.get("vision"):
     peer_slides.slide("vision")
 
 peer_slides.refs_section()
-ORDER = ("封面與怎麼看", "一、全貌", "二、走一次：有人問", "二、走一次：背景等", "二、走一次：問先前的", "三、", "四、細節：框架", "四、細節：資料", "四、細節：存檔", "四、細節：看圖", "五、")
+ORDER = ("封面與怎麼看", "一、全貌", "二、走一次：有人問", "二、走一次：背景等", "二、走一次：問先前的", "三、", "四、細節：框架", "四、細節：資料", "四、細節：看圖", "五、")
 
 
 def reorder(order):
@@ -1029,6 +1003,32 @@ def reorder(order):
                 sh.text_frame.paragraphs[0].runs[0].text = str(n)
 
 
+# 整合（第一百零九次，使用者「目前簡報中我覺得有蠻多重複的內容，幫我進行刪減跟整合 但是內容中有一些文本的細節不要有遺漏」）：同一件事只留一個地方。
+# MOVE：把一張搬到另一張後面（可以跨段；搬完再照 ORDER 排段）；ALIAS：拿掉的那一張的連結改指到併進去的那一張。
+HB = next((("data", k) for k, d in enumerate(D["data"]) if d["key"] == "handbook"), None)
+MOVE = [("modules", "plain_what"), ("five", "modules"),
+        ("five_where", "ch4"), ("five_asks", HB), ("anchors", "five_asks"), ("case", "parts2"), ("remember", "case")]
+ALIAS = {"plain_modules": "modules", "plain_five": "five", "five_walk": ("ask", 0), "main_calls": "ai_main", "ch2": "remind", "recall_div": "recall", "ch5": "case"}
+
+
+def move(key, after):
+    sid, at = TARGET[key].slide_id, TARGET[after].slide_id
+    for _, ids in SECTIONS:
+        if sid in ids:
+            ids.remove(sid)
+    for _, ids in SECTIONS:
+        if at in ids:
+            ids.insert(ids.index(at) + 1, sid)
+            return
+    raise SystemExit(f"[ERROR] 搬不過去：{key} → {after}")
+
+
+for key_, after_ in MOVE:
+    if key_ in TARGET and after_ in TARGET:
+        move(key_, after_)
+for old_, new_ in ALIAS.items():
+    if old_ not in TARGET and new_ in TARGET:
+        TARGET[old_] = TARGET[new_]
 reorder(ORDER)
 resolve_links()
 prs.save(OUT)

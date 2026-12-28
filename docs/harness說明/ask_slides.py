@@ -137,6 +137,7 @@ def prog_right(s, st):
         y += 0.28 + bh + 0.12
         if y > 6.4:     # 下面放不下另一個原文框了
             break
+    return y            # 用到哪裡（最後一站：〈這一次〉接在下面，lessons）
 
 
 # ---------------------------------------------------------------- 全文頁：照來源上色，[編號] 是來源
@@ -310,50 +311,104 @@ def num(key):
     return next((st["n"] for st in A["stations"] if st["key"] == key), None)
 
 
+def walk_rows():
+    """每一站：五步的哪一步、文件寫的、程式做的、AI 做的（第一百零九次：第四段「最新架構：「S1 到哪了？」從頭到尾，哪一步看哪一本手冊」併進這一張；
+    ③「剛剛的？現在的？」這一次沒有走到，寫在第 2 站）。數字照 deck_data.five。"""
+    F = M.D["five"]
+    status = F["refs"]["status"].replace("agent_core/", "")
+    return {
+        "ask": ("路由", "每個領域的名單（車、站、最近的工作包）與管的東西（容器、文件…），寫在領域文件開頭",
+                "AI 看到之前先查：「S1 是工作包」寫在你的話後面，原話不改；又說到別的領域的東西（tb1 的容器），也寫是哪裡管的", ""),
+        "gate": ("路由", f"對話手冊：{len(F['kinds'])} 種事，「領域的事」每個領域一行",
+                 "把手冊列成清單給 AI；已經知道不是的做法、跟這一句無關的領域，都不給它挑；照它挑的做", "挑「調度系統」，寫要做什麼"),
+        "task": ("交接", "", "寫交辦單：你的原話、要做什麼；查到的名字一起帶過去", ""),
+        "pick": ("路由", f"調度系統手冊第二部分「人問的事」：{len(F['asks'])} 節，每一節寫查得到什麼、人會怎麼說",
+                 "只列跟 S1（工作包）有關的那幾節；問的東西不歸那一節管就再問一次", "挑〈工作包走到哪〉"),
+        "run": ("預設做法、知識拓樸", "那一節的做法：status_check rmf {工作包}；流程卡：有哪幾步、每個字的意思",
+                f"填上 S1、執行：照流程卡從第一筆走到現在，人常問的一件一行（{status}）", ""),
+        "say": ("核對", "給 AI 的字：第一句直接回答他問的，號碼、名字照結果寫", "", "寫一兩句"),
+        "show": ("核對", "", "核對號碼、名字、時間都在結果裡；下面附原文，直接回給你", ""),
+    }
+
+
 def overview():
     sts = A["stations"]
+    rows = walk_rows()
     s = M.content(f"整條路：{len(sts)} 站、叫 AI {A['calls']} 次，{A['seconds']:.1f} 秒回答", key=("ask", 0),
                   sub=f"一格一站（顏色是誰做的；點一格跳過去）。AI 每一次：" + "、".join(f"{ms / 1000:.1f}" for ms in A["ai_ms"])
                       + " 秒；其他是程式（讀檔、核對、讀調度系統、存檔）")
-    per, gx, h = (len(sts) + 1) // 2, 0.15, 2.15
+    per, gx, h, gy = (len(sts) + 1) // 2, 0.15, 2.2, 0.42
     w = (12.5 - gx * (per - 1)) / per
+    DOC = M.ACTC["資料"]
     for k, st in enumerate(sts):
         row, col = divmod(k, per)
-        x, y = 0.4 + (per - 1 - col if row else col) * (w + gx), 1.55 + row * (h + 0.55)      # 第二排從右往左走，接成一條路
+        x, y = 0.4 + (per - 1 - col if row else col) * (w + gx), 1.5 + row * (h + gy)      # 第二排從右往左走，接成一條路
         c = M.rect(s, x, y, w, h, M.ACTC[st["actor"]], 0.85)
-        M.paras(M.frame(c, 0.06), [[(f"{st['n']}　{st['name']}", {"size": 11, "bold": True, "color": M.ACTC[st["actor"]]})],
-                                   [(f"模組：{st['mod']}", {"size": 8.5, "color": T.TEXT_2})],
-                                   [(trunc(st["out"], 62), {"size": 9.5})]], after=3)
+        step, doc, prog, ai = rows.get(st["key"], ("", "", "", ""))
+        body = [[(f"{st['n']}　{st['name']}", {"size": 10.5, "bold": True, "color": M.ACTC[st["actor"]]})],
+                [(f"模組：{st['mod']}", {"size": 8, "color": T.TEXT_2}), (("　｜" + ("五步：" + step if step not in ("交接", "核對") else step)) if step else "", {"size": 8, "color": T.TEXT_2})],
+                [(trunc(st["out"], 62), {"size": 9})]]
+        for lab, say, color in (("文件寫的：", doc, DOC), ("程式做的：", prog, M.ACTC["程式"]), ("AI 做的：", ai, M.ACTC["AI"])):
+            if say:
+                body.append([(lab, {"size": 8, "bold": True, "color": color}), (say, {"size": 8})])
+        if st["key"] == "gate":
+            body.append([("③ 剛剛的？現在的？（缺資訊就問人）：", {"size": 8, "bold": True, "color": T.TEXT_2}),
+                         ("剛查過同一個東西、你又問它，才多問這一次；問現在的就重新查。兩個選項：在問剛剛那次、接著問現在的（寫在給 AI 的字），AI 兩個選一個", {"size": 8})])
+        M.paras(M.frame(c, 0.06), body, after=2)
         M.LINKS.append((c, ("ask", st["n"])))
         if k == len(sts) - 1:
             break
         if col == per - 1:
-            M.arrow(s, x + w / 2, y + h, x + w / 2, y + h + 0.55)
+            M.arrow(s, x + w / 2, y + h, x + w / 2, y + h + gy)
         elif row == 0:
             M.arrow(s, x + w, y + h / 2, x + w + gx, y + h / 2)
         else:
             M.arrow(s, x, y + h / 2, x - gx, y + h / 2)
     chips = (("人", "人"), ("程式", "程式"), ("AI", "AI"))
     for k, (a, b) in enumerate(chips):
-        M.chip(s, 0.4 + k * 1.6, 6.55, 1.45, 0.36, M.ACTN[a], M.ACTC[a], 9.5)
-    M.text(s, 5.3, 6.5, 7.6, 0.5, [[("AI 出手三次：聽懂是哪一種、挑手冊的哪一節、把結果說清楚；每一次回的都由下一站的程式核對過才往下走",
-                                     {"size": 9.5, "color": T.TEXT_2})]], margin=0.02, check=False)
+        M.chip(s, 0.4, 6.36 + k * 0.33, 1.2, 0.28, M.ACTN[a], M.ACTC[a], 9)
+    F = M.D["five"]
+    M.text(s, 1.75, 6.3, 11.2, 1.05, [
+        [("AI 出手三次：聽懂是哪一種、挑手冊的哪一節、把結果說清楚；每一次回的都由下一站的程式核對過才往下走。", {"size": 9, "color": T.TEXT_2}),
+         ("格子裡：紫＝文件寫的（人改）、藍＝程式做的、橘＝AI 做的", {"size": 9, "color": T.TEXT_2})],
+        [(f"手冊的第一部分（排查手冊，{len(F['books'])} 節）：", {"size": 9, "bold": True, "color": DOC}),
+         ("現在只有技能 handbook_check 照它查（對話框打「/handbook_check」；不在調度系統的技能清單上）。系統推來的事件原本也走它，2026-12-27 收起來。", {"size": 9})],
+        [("要改做法：", {"size": 9, "bold": True, "color": DOC}), ("改紫色那一排的文件，不用改程式。", {"size": 9}),
+         ("　要加新的能力：", {"size": 9, "bold": True, "color": M.ACTC["程式"]}), ("寫一個技能，再在手冊寫什麼時候用它。", {"size": 9}),
+         ("　AI 說錯了：", {"size": 9, "bold": True, "color": M.ACTC["AI"]}), ("核對不到的那一件，寫進手冊。", {"size": 9})]],
+           margin=0.02, after=2, check=False)
 
 
-def lessons():
-    s = M.content("這一次：AI 判斷了什麼、程式確定了什麼")
+def lessons(s=None, y0=None):
+    """這一次：AI 判斷了什麼、程式確定了什麼、跟以前比。第一百零九次（使用者「蠻多重複的內容…」）：原本自己一張，上面兩塊跟〈整條路〉
+    每一格的「AI 做的」「程式做的」講同一件事（重述）；最後一站是程式的站、下面放得下時，只把「跟以前比」接在那一張下面（字不改、小一點），
+    放不下才照舊自己一張（兩塊都在）。"""
     ai = [("gate", "這一句是哪一種、要做什麼怎麼寫"), ("pick", f"手冊的哪一節（目錄 {A['menu']} 行挑一行）"), ("say", "用一兩句話說清楚")]
     prog = [("ask", "S1 是什麼：到系統的名單上查，不靠 AI 猜"), ("task", "名字沒掉、沒編；人說的每一句一項"), ("run", "照那一節的做法填名字、執行、照流程卡走到現在、存成 #1"),
             ("show", "號碼、名字、時間都要在 #1 裡；附上原文；記一份")]
-    for x, title, rows, who in ((0.4, f"AI 判斷的（{A['calls']} 次，每一次格式都限定了能寫什麼）", ai, "AI"), (6.75, "程式確定的（AI 回的每一樣都核對過才往下）", prog, "程式")):
-        M.text(s, x, 1.4, 6.15, 0.35, [[(title, {"size": 13, "bold": True, "color": M.ACTC[who]})]], margin=0.02, check=False)
-        items = [[(f"第 {num(k)} 站　", {"size": 12, "bold": True, "color": M.ACTC[who], "link": ("ask", num(k))}), (say, {"size": 12})] for k, say in rows if num(k)]
-        M.text(s, x, 1.8, 6.15, 2.95, items, fill=M.ACTC[who], tint=0.9, after=5, name=title)
-    seen = [[("跟以前比（同一種問題）", {"size": 13, "bold": True, "color": T.ACCENT_3})],
-            [("叫 AI 6 次 → 3 次，一句 7.6 秒 → 2.2 秒：", {"size": 11.5, "bold": True}), ("以前 AI 還要自己選領域、選技能、填參數，最後主 session 再重講一次；這幾件手冊寫好、程式照做就好。", {"size": 11.5})],
-            [("答得比較準：", {"size": 11.5, "bold": True}), ("同樣 38 種問法各 3 次，26b 104 → 113、e4b 93 → 113（滿分 114）。小的模型進步最多：它最容易錯在自己選工具、自己填參數。", {"size": 11.5})],
-            [("手冊沒有的才走長的那條：", {"size": 11.5, "bold": True}), ("AI 從技能清單自己選、自己填、看結果再決定下一步，最後附出處回報。慢、也比較容易錯，所以常問的都寫進手冊。", {"size": 11.5})]]
-    M.text(s, 0.4, 4.95, 12.5, 2.05, seen, fill=T.ACCENT_3, tint=0.9, after=4, name="看到的")
+    heads = {"AI": f"AI 判斷的（{A['calls']} 次，每一次格式都限定了能寫什麼）", "程式": "程式確定的（AI 回的每一樣都核對過才往下）"}
+    seen = [("叫 AI 6 次 → 3 次，一句 7.6 秒 → 2.2 秒：", "以前 AI 還要自己選領域、選技能、填參數，最後主 session 再重講一次；這幾件手冊寫好、程式照做就好。"),
+            ("答得比較準：", "同樣 38 種問法各 3 次，26b 104 → 113、e4b 93 → 113（滿分 114）。小的模型進步最多：它最容易錯在自己選工具、自己填參數。"),
+            ("手冊沒有的才走長的那條：", "AI 從技能清單自己選、自己填、看結果再決定下一步，最後附出處回報。慢、也比較容易錯，所以常問的都寫進手冊。")]
+
+    def items(rows, who, size):
+        return [[(f"第 {num(k)} 站　", {"size": size, "bold": True, "color": M.ACTC[who], "link": ("ask", num(k))}), (say, {"size": size})] for k, say in rows if num(k)]
+
+    def seen_rows(size, head):
+        return [[("跟以前比（同一種問題）", {"size": head, "bold": True, "color": T.ACCENT_3})]] + [[(a, {"size": size, "bold": True}), (b, {"size": size})] for a, b in seen]
+
+    if s is not None:
+        x, w, size = 4.8, 8.15, 8.5
+        rs = seen_rows(size, 9.5)
+        h = box_height(rs, w, size)
+        if y0 + h <= 7.05:
+            M.text(s, x, y0, w, h, rs, size=size, fill=T.ACCENT_3, tint=0.9, after=2, name="看到的")
+            return
+    s = M.content("這一次：AI 判斷了什麼、程式確定了什麼")
+    for x, rows, who in ((0.4, ai, "AI"), (6.75, prog, "程式")):
+        M.text(s, x, 1.4, 6.15, 0.35, [[(heads[who], {"size": 13, "bold": True, "color": M.ACTC[who]})]], margin=0.02, check=False)
+        M.text(s, x, 1.8, 6.15, 2.95, items(rows, who, 12), fill=M.ACTC[who], tint=0.9, after=5, name=heads[who])
+    M.text(s, 0.4, 4.95, 12.5, 2.05, seen_rows(11.5, 13), fill=T.ACCENT_3, tint=0.9, after=4, name="看到的")
 
 
 def build(mod, data):
@@ -361,15 +416,22 @@ def build(mod, data):
     M, A, T = mod, data, mod.T
     CATC.update({"tpl": T.ACCENT_3, "doc": T.ACCENT_4, "data": T.TEXT_1, "prog": T.ACCENT_1, "ai": T.ACCENT_2, "user": T.ACCENT_6})
     M.section_mark("二、走一次：有人問")
-    M.divider("二、走一次：有人問", [f"例子：問「{A['ask']}」（{A['model']}；模擬的調度系統正在跑一個兩站的工作包）",
+    # 第一百零九次：「背景等」「問先前的」兩段各只有一張，那兩頁分隔頁拿掉，字一字不改搬到這一頁（build_deck.py 照同樣的條件產生那兩張）
+    parts = [("有人問", True), ("背景等", bool(M.D.get("talk"))), ("問先前的", bool(M.D.get("recall")))]
+    extra = (["【背景等】設提醒：用平常的話說一句，程式在背景等，到了說一聲；追蹤的每一步（進度怎麼寫、多久讀一次、資料庫重建）先看 docs/調度系統剪報/"]
+             if M.D.get("talk") else []) + \
+            (["【問先前的】問「剛剛那個怎樣？」：看目錄 → 載入那幾節 → 照那幾行答 → 程式核對；"
+              "主 session 的 AI：同一段對話裡多問一兩次（問先前的、交回重挑、按了領域寫要做什麼）：在四、細節〈AI 在哪裡出手（一）〉"] if M.D.get("recall") else [])
+    M.divider("二、走一次：" + "、".join(n for n, ok in parts if ok), [f"【有人問】例子：問「{A['ask']}」（{A['model']}；模擬的調度系統正在跑一個兩站的工作包）",
                                        f"{len(A['stations'])} 站：程式先查名字 → 主 session 挑一種 → 領域 session 挑手冊的一節 → 程式照做 → AI 寫一兩句 → 程式核對、直接回給人",
                                        "先看六張：對話手冊、對話知識拓樸、領域手冊、領域知識拓樸怎麼匯集成 AI 看的卷宗（主 session 一次、領域 session 兩次）"
                                        + ("；再三張：手冊沒有時，領域 session 怎麼照技能清單自己挑技能" if (M.D.get("route") or {}).get("skills") else ""),
-                                       "每一站：誰叫它、讀了哪些文件、AI 收到的全文、每一格程式拿去做什麼"], key="ch1")
+                                       "每一站：誰叫它、讀了哪些文件、AI 收到的全文、每一格程式拿去做什麼"] + extra, key="ch1", size=14 if extra else 17)
     overview()
     if M.D.get("route"):
         import route_slides   # 四份文件怎麼匯集成卷宗那六張（同一個資料夾；資料是 route_data.py 算的）
         route_slides.build(M, M.D["route"])
+    last = ()
     for st in A["stations"]:
         s = M.content(f"第 {st['n']} 站　{st['name']}", st["actor"], size=22, key=("ask", st["n"]))
         minimap(s, st["n"])
@@ -378,6 +440,7 @@ def build(mod, data):
             ai_middle_right(s, st)
             fulltext_pages(st)
             keys_slide(st)
+            last = ()
         else:
-            prog_right(s, st)
-    lessons()
+            last = (s, prog_right(s, st))      # 最後一站是程式的站：〈這一次〉接在它下面（放得下的話）
+    lessons(*last)

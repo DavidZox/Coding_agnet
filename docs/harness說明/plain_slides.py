@@ -23,7 +23,7 @@ COUNT = {12: "十二", 17: "十七"}   # 這一章幾張（分隔頁、章節名
 
 
 def count(D):
-    """這一章幾張：十二張，有 --talk 的紀錄時多五張「一句話走到 AI」。"""
+    """這一章幾張：十二張（第一百零九次起：這裡的十張＋build_deck.py 的 MOVE 搬進來的〈系統框架〉〈五步〉），有 --talk 的紀錄時多五張「一句話走到 AI」。"""
     return COUNT[12 + (5 if D.get("chain") else 0)]
 
 
@@ -110,55 +110,10 @@ def slides(B, D):
              fill=T.TEXT_2, tint=0.94, margin=0.12, anchor=MSO_ANCHOR.MIDDLE, check=False)
     more(s, [("二、走一次：有人問（這一句一站一站走）", "ch1")] if ask else [("四、細節：框架", "ch0")])
 
-    # ---------------------------------------------------------------- 2. 九個模組
-    s = content("像機器人一樣分九塊：一塊一個資料夾", key="plain_modules",
-                sub="上面一排是一句話走的順序；下面三塊在旁邊幫忙。橘色的兩塊是 AI 出手的地方，其他都是程式")
-    row1 = ["interface", "retrieval", "main_session", "domain_session", "execution", "verification"]
-    bw, gap = 1.93, 0.2
-    for k, d in enumerate(row1):
-        m, x = mods[d], 0.37 + k * (bw + gap)
-        color = AI if d in ("main_session", "domain_session") else PRO
-        text(s, x, 1.55, bw, 2.45, [[(m["name"], {"size": 14, "bold": True, "color": color})], [(f"像機器人的{m['robot']}", {"size": 10.5, "color": T.TEXT_2})],
-                                    [(m["say"], {"size": 10.5})]], fill=color, tint=0.88, margin=0.1, after=4, name=m["name"])
-        if k:
-            arrow(s, x - gap, 2.75, x, 2.75)
-    for k, d in enumerate(("background", "records", "common")):
-        m = mods[d]
-        text(s, 0.37 + k * 4.25, 4.25, 4.05, 1.35, [[(m["name"], {"size": 14, "bold": True, "color": PRO}), (f"　像機器人的{m['robot']}", {"size": 10.5, "color": T.TEXT_2})],
-                                                    [(m["say"], {"size": 10.5})]], fill=PRO, tint=0.92, margin=0.1, after=3, name=m["name"])
-    text(s, 0.37, 5.95, 12.6, 0.85, [[("出了問題，照順序一層一層看存檔：", {"size": 12, "bold": True}), ("檢索 → 主 session → 領域 session → 技能 → 核對，就知道該改哪一個資料夾。", {"size": 12})],
-                                     [("換一個系統：", {"size": 12, "bold": True, "color": DOC}), ("這九塊的程式不動，換的是它們讀的文件（後面〈人改的是文件〉那一張）。", {"size": 12})]],
-         fill=T.TEXT_2, tint=0.94, margin=0.12, after=3, anchor=MSO_ANCHOR.MIDDLE, check=False)
-    more(s, [("系統框架那四張", "modules")])
-
-    # ---------------------------------------------------------------- 3. 一句話怎麼走：五步
-    q = ask["ask"] if ask else "S1 到哪了？"
-    part = ask["part"] if ask else "工作包走到哪"
-    s = content(f"一句話怎麼走：都是同樣五步（例：「{q}」）", key="plain_five",
-                sub="你問的每一句都走這五步（之後再接別的入口也一樣）；紫＝手冊與知識拓樸寫的（人改）、藍＝程式做的、橘＝AI 做的")
-    steps = [("1", "分到哪一件事", AI, "程式先查你說到的名字；AI 從清單挑「是哪一種事、交給哪個領域」",
-              f"「S1」是工作包 → 調度系統的事 → 手冊〈{part}〉"),
-             ("2", "缺了才問人", PRO, "看不出是哪一個、對到好幾個，才列按鈕問你", "不缺，不用問"),
-             ("3", "照手冊做", DOC, "手冊寫好「這種事怎麼查」，程式照著查；AI 不用挑工具", f"程式照〈{part}〉查 S1"),
-             ("4", "要用到才查知識", DOC, "工作有哪幾步、每個字的意思（流程卡、事件字典），由程式讀", "流程卡：工作包有哪幾步，走到哪一步"),
-             ("5", "手冊沒有才讓 AI 找", AI, "照技能清單一步一步找；比較慢、比較容易錯", "這一句不用")]
-    cw, cg = 2.38, 0.17
-    for k, (no, name, color, say, eg) in enumerate(steps):
-        x = 0.37 + k * (cw + cg)
-        c = rect(s, x, 1.55, cw, 0.75, T.TEXT_1, 0.0)
-        paras(frame(c, 0.06, MSO_ANCHOR.MIDDLE), [[(f"{no}　{name}", {"size": 13, "bold": True, "color": T.BACKGROUND_1})]], align=PP_ALIGN.CENTER)
-        text(s, x, 2.4, cw, 1.85, [[(say, {"size": 11.5})]], fill=color, tint=0.88, margin=0.12, anchor=MSO_ANCHOR.MIDDLE, name=name)
-        text(s, x, 4.35, cw, 1.15, [[("例：", {"size": 10.5, "bold": True, "color": MAN}), (eg, {"size": 10.5})]], fill=MAN, tint=0.93, margin=0.1,
-             anchor=MSO_ANCHOR.MIDDLE, name="例")
-        if k:
-            arrow(s, x - cg, 1.92, x, 1.92)
-    done = f"{ask['seconds']:.1f} 秒、叫 AI {ask['calls']} 次" if ask else ""
-    text(s, 0.37, 5.7, 12.6, 1.1, [[("最後：", {"size": 12.5, "bold": True}), ("AI 照查到的寫一兩句 → 程式核對號碼與名字都在查到的結果裡 → 回給你，下面附原文", {"size": 12.5}),
-                                    (f"（這一次 {done}）" if done else "", {"size": 11, "color": T.TEXT_2})],
-                                   [("手冊寫的跟程式做的分開：", {"size": 11.5, "bold": True, "color": DOC}),
-                                    ("手冊（人改）寫「該怎麼做」；程式讀它、照做、核對；AI 只在要挑、要說的時候出手。", {"size": 11.5})]],
-         fill=T.TEXT_2, tint=0.94, margin=0.12, after=4, anchor=MSO_ANCHOR.MIDDLE, check=False)
-    more(s, ([("AI 每一次收到什麼（下一張）", "plain_chain")] if chain else []) + [("通用的五步", "five"), ("哪一步看哪一本手冊", "five_walk")])
+    # ---------------------------------------------------------------- 2. 九個模組：第一百零九次併進第四段那張完整的（frame_slides.py 的「系統框架」），
+    #                                                                   build_deck.py 的 MOVE 把它搬到這裡；這一張的兩句話那一張的圖例與〈出了問題〉那一張都有
+    # ---------------------------------------------------------------- 3. 一句話怎麼走：五步：第一百零九次併進第四段那張「通用的框架」（five_slides.py；白話、例子、最後一句放在那一張的右邊與最下面），
+    #                                                                   build_deck.py 的 MOVE 把它搬到這裡
     if chain:
         import chain_slides   # noqa: E402  一句話走到 AI 那五張（同一個資料夾）
         chain_slides.slides(B, chain, more)
@@ -188,7 +143,7 @@ def slides(B, D):
         (3, "要改調度系統的", "例：「把 S1 取消」→ 直接說做不到，請你到調度系統的網頁操作"),
         (4, "記住的事", "「幫我記住：S1 是急件」，之後說到 S1 就附上"),
         (None, "等的時候不叫 AI：", "程式照工作的流程一步一步看；只有用說的設（提醒、定期檢查）、程式對不出是哪一個時，才請 AI 從程式列的挑。")])
-    more(s, ([("二、走一次：背景等（設提醒走一次）", "ch2")] if D.get("talk") else []) + [("請它記住", "remember")])
+    more(s, ([("二、走一次：背景等（設提醒走一次）", "remind")] if D.get("talk") else []) + [("請它記住", "remember")])
 
     # ---------------------------------------------------------------- 6. 網頁（三）：開關與設定
     s = content("網頁怎麼用（三）：開哪些領域、用哪個模型", key="web_params",
@@ -264,22 +219,34 @@ def slides(B, D):
     # ---------------------------------------------------------------- 11. 人改的文件
     s = content("人改的是文件；程式每個系統都一樣", key="plain_docs",
                 sub="換一個系統、加一種問法，改的是左邊的文件；右邊的程式只有通用的零件（讀、串、照做、核對、存檔、等）")
-    text(s, 0.37, 1.55, 6.2, 3.85, [[("文件（人寫、人改；換一個系統就換這些）", {"size": 15, "bold": True, "color": DOC})],
-                                    [("對話手冊：", {"size": 13, "bold": True}), (f"一句話分成 {len(F['kinds'])} 種（一般對話、問先前的、交給領域…）", {"size": 13})],
-                                    [("調度系統的手冊：", {"size": 13, "bold": True}), (f"人問的事 {len(F['asks'])} 節、出了狀況怎麼查 {len(F['books'])} 節；每一節寫人會怎麼說、怎麼查", {"size": 13})],
-                                    [("知識拓樸：", {"size": 13, "bold": True}), (f"資料地圖 {F['maps']} 節、流程卡 {F['flows']} 張、事件字典 {F['events']} 種（每個字的意思）", {"size": 13})],
-                                    [("技能說明與讀法檔：", {"size": 13, "bold": True}), (f"{F['tools']} 個技能怎麼用；每個欄位從調度系統的哪裡讀", {"size": 13})]],
-         fill=DOC, tint=0.9, margin=0.16, after=10, anchor=MSO_ANCHOR.MIDDLE, name="文件")
-    text(s, 6.77, 1.55, 6.2, 3.85, [[("程式（每個系統都一樣、算得出對錯）", {"size": 15, "bold": True, "color": PRO})],
-                                    [("一句話進來：", {"size": 13, "bold": True}), ("先查名字與狀態 → 列清單給 AI 挑 → 照手冊做 → 核對 → 存檔", {"size": 13})],
-                                    [("背景：", {"size": 13, "bold": True}), ("照流程卡一步一步看，到了說一聲", {"size": 13})],
-                                    [("AI 只做兩件事：", {"size": 13, "bold": True, "color": AI}), ("聽懂人說什麼、把結果說成人話；手冊沒有的才讓它自己找", {"size": 13})]],
-         fill=PRO, tint=0.9, margin=0.16, after=10, anchor=MSO_ANCHOR.MIDDLE, name="程式")
-    text(s, 0.37, 5.6, 12.6, 1.25, [[("例：", {"size": 13, "bold": True, "color": MAN}),
-                                     ("要讓它會答「電量剩多少」＝手冊加一節（人會怎麼說、認得的字、怎麼查）＋固定的題目加 3～5 題；程式不用改。", {"size": 13})],
-                                    [("怎麼知道程式真的通用：", {"size": 12.5, "bold": True, "color": DOC}),
-                                     ("測試裡有一個假的第二個系統（倉庫的訂單），用同一套程式，程式沒有為它多寫一行。", {"size": 12.5})]],
-         fill=T.TEXT_2, tint=0.94, margin=0.12, after=4, anchor=MSO_ANCHOR.MIDDLE, check=False)
+    text(s, 0.37, 1.5, 6.2, 2.75, [[("文件（人寫、人改；換一個系統就換這些）", {"size": 14, "bold": True, "color": DOC})],
+                                   [("對話手冊：", {"size": 12, "bold": True}), (f"一句話分成 {len(F['kinds'])} 種（一般對話、問先前的、交給領域…）", {"size": 12})],
+                                   [("調度系統的手冊：", {"size": 12, "bold": True}), (f"人問的事 {len(F['asks'])} 節、出了狀況怎麼查 {len(F['books'])} 節；每一節寫人會怎麼說、怎麼查", {"size": 12})],
+                                   [("知識拓樸：", {"size": 12, "bold": True}), (f"資料地圖 {F['maps']} 節、流程卡 {F['flows']} 張、事件字典 {F['events']} 種（每個字的意思）", {"size": 12})],
+                                   [("技能說明與讀法檔：", {"size": 12, "bold": True}), (f"{F['tools']} 個技能怎麼用；每個欄位從調度系統的哪裡讀", {"size": 12})]],
+         fill=DOC, tint=0.9, margin=0.14, after=6, anchor=MSO_ANCHOR.MIDDLE, name="文件")
+    text(s, 6.77, 1.5, 6.2, 2.75, [[("程式（每個系統都一樣、算得出對錯）", {"size": 14, "bold": True, "color": PRO})],
+                                   [("一句話進來：", {"size": 12, "bold": True}), ("先查名字與狀態 → 列清單給 AI 挑 → 照手冊做 → 核對 → 存檔", {"size": 12})],
+                                   [("背景：", {"size": 12, "bold": True}), ("照流程卡一步一步看，到了說一聲", {"size": 12})],
+                                   [("AI 只做兩件事：", {"size": 12, "bold": True, "color": AI}), ("聽懂人說什麼、把結果說成人話；手冊沒有的才讓它自己找", {"size": 12})]],
+         fill=PRO, tint=0.9, margin=0.14, after=6, anchor=MSO_ANCHOR.MIDDLE, name="程式")
+    text(s, 0.37, 4.35, 12.6, 0.45, [[("例：", {"size": 12, "bold": True, "color": MAN}),
+                                      ("要讓它會答「電量剩多少」＝手冊加一節（人會怎麼說、認得的字、怎麼查）＋固定的題目加 3～5 題；程式不用改。", {"size": 12})]],
+         fill=T.TEXT_2, tint=0.94, margin=0.1, anchor=MSO_ANCHOR.MIDDLE, check=False)
+    # 第一百零九次：第四段「換一套系統，換的是這些文件：假的第二個系統走同一套程式」併進來（原本這裡只有一句「怎麼知道程式真的通用」）
+    text(s, 0.37, 4.9, 6.2, 2.05, [[("怎麼知道程式真的是通用的", {"size": 11.5, "bold": True, "color": PRO})],
+                                   [("測試裡有一個假的第二個系統（倉庫的訂單：架位、揀貨、裝箱），它有自己的資料地圖、流程卡、字典、讀法，"
+                                     "用同一套程式追蹤、設提醒、用說的設——程式沒有為它多寫一行。", {"size": 9.5})],
+                                   [("完整性檢查擋住 agent_core 裡出現調度系統的事件代碼與車、站的名字（連註解都不行）；評測世界的名字也不能出現在給模型的字裡。", {"size": 9.5})],
+                                   [("所以調度系統改了、或要接另一套系統：改或加「四、細節：資料文件」這些文件；程式只有讀、串、照卡走、等、核對這些通用的零件。", {"size": 9.5})]],
+         fill=PRO, tint=0.94, margin=0.1, after=4, name="通用")
+    text(s, 6.77, 4.9, 6.2, 2.05, [[("領域這一層也一樣（使用者 2026-12-18 定的方向）", {"size": 11.5, "bold": True, "color": DOC})],
+                                   [("加一個領域＝在 DOMAIN.md 加一行、寫它的 SKILLS.md（管什麼、不包含什麼、怎麼做）與技能的規格。主對話的「交辦」一節、"
+                                     "領域 session 的技能清單都由程式照這些組。", {"size": 9})],
+                                   [("「/技能名 參數」（〈mc1〉，2026-12-18 定的）：程式照技能的規格讀參數、經過確認關卡直接執行，不叫 AI；保留的技能、有骨架的技能也一樣。"
+                                     "追蹤、提醒是調度系統領域的技能（規格在 tools/，在網頁的背景跑）：加一種背景回報＝寫規格、列進領域的 SKILLS.md，「/」的清單、"
+                                     "領域 session 的清單都照這份資料。", {"size": 9})]],
+         fill=DOC, tint=0.94, margin=0.1, after=4, name="領域")
     more(s, [("各管什麼、放在哪裡", "five_where"), ("四、細節：資料文件（每一份文件）", "ch4")])
 
     # ---------------------------------------------------------------- 12. 怎麼量

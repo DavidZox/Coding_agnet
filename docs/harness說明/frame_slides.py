@@ -116,31 +116,44 @@ def slides(B, F, A):
     tag(s, XB + 0.94, 2.02, 0.8, "主動說")
 
     # ---------------------------------------------------------------- 二、每一個模組的程式與內容在哪
+    # 第一百零九次（使用者「蠻多重複的內容…」）：「管什麼」那一欄拿掉（第一張圖每一個模組的框一字不差）；〈程式框架：每一個模組叫誰、寫哪裡〉的「檔案」欄併進來
+    # （那一欄跟這裡的程式是同一份；多的入口、腳本資料夾的支數、看圖與評測兩組的檔案搬到這裡），那一張只留叫誰、寫哪裡。
     s = content("每一個模組：程式在哪、內容在哪", key="modules_table",
-                sub="程式在 agent_core/ 一個模組一個資料夾（網頁在 web_app/、技能的腳本在 skills_system/scripts/）；內容在 skills_system/ 與 prompts/。粗體＝出了問題先看的那一支。")
-    AI_AT = {"main_session": "第一關挑一種", "domain_session": "挑一節、寫一兩句", "verification": "太長才摘", "background": "用說的設（提醒、定期檢查）", "records": "對話太長才摘要"}
-    head = ["模組", "機器人裡的", "管什麼", "程式（改它怎麼做）", "內容（改知識、做法、說法）", "AI"]
+                sub="程式在 agent_core/ 一個模組一個資料夾（網頁在 web_app/、技能的腳本在 skills_system/scripts/）；內容在 skills_system/ 與 prompts/。粗體＝出了問題先看的那一支。"
+                    "每一個模組管什麼：一、全貌〈系統框架〉")
+    G = {g["key"]: g for g in B["D"]["framework"]["code"]}     # 程式框架的組（framework.py 照檔案算的）
+    AI_AT = {"main_session": "第一關挑一種", "domain_session": "挑一節、寫一兩句", "verification": "太長才摘", "background": "用說的設（提醒、定期檢查）", "records": "對話太長才摘要",
+             "vision": "看圖（凍結）"}
+    head = ["模組", "機器人裡的", "程式（改它怎麼做）", "內容（改知識、做法、說法）", "AI"]
     data, fills = [], {}
+
+    def dot_list(where, names, bold=lambda x: False):
+        return [("　" * bool(where[1]) + where[0], {"size": 8.5, "color": GREY})] + [(x + ("・" if n < len(names) - 1 else ""), {"bold": bold(x)}) for n, x in enumerate(names)]
+
     for k, m in enumerate(F["modules"], 1):
         first = m["first"].rsplit("/", 1)[-1][:-3]
-        runs = [(f"agent_core/{m['dir']}/：", {"size": 8.5, "color": GREY})]
-        for n, f in enumerate(m["code"]):
-            runs.append((f, {"bold": f == first}))
-            runs.append(("・" if n < len(m["code"]) - 1 else "", {}))
+        runs = dot_list((f"agent_core/{m['dir']}/：", False), m["code"], lambda f: f == first)
         for where, names in m["extra"]:
-            runs.append(("　" + where + "：", {"size": 8.5, "color": GREY}))
-            runs += [(x + ("・" if n < len(names) - 1 else ""), {"bold": where + x + ".py" == m["first"]}) for n, x in enumerate(names)]
+            runs += dot_list((where + "：", True), names, lambda x: where + x + ".py" == m["first"])
+            if where == "skills_system/scripts/":
+                runs.append((f"（資料夾裡共 {sum(1 for f in G['skill']['files'] if f.startswith(where) and not f.endswith('__init__.py'))} 支，含共用的小工具）",
+                             {"size": 8.5, "color": GREY}))
+        if m["dir"] == "interface":
+            runs += dot_list(("入口：", True), [f[:-3] if f.endswith(".py") else f for f in G["interface"]["files"] if "/" not in f])
         docs = []
         for n, (path, label) in enumerate(m["content"]):
             docs += [(label, {}), (" " + (path.rsplit("/", 1)[-1] or path.split("/", 1)[-1]), {"size": 7.5, "color": GREY}), ("・" if n < len(m["content"]) - 1 else "", {})]
-        docs = docs or "—"
-        data.append([m["name"], m["robot"], m["say"], runs, docs, AI_AT.get(m["dir"], "—")])
+        data.append([m["name"], m["robot"], runs, docs or "—", AI_AT.get(m["dir"], "—")])
+    for key in ("vision", "evals"):                              # 不是九個模組的兩組（程式框架那一張也列）
+        head_, _, rest = G[key]["text"].partition("：")
+        data.append([G[key]["name"], "—", dot_list((head_ + "：", False), rest.split("、")), "—", AI_AT.get(key, "—")])
+    for k, row in enumerate(data, 1):
         fills[(k, 0)] = (PROG, 0.86)
-        fills[(k, 3)] = (PROG, 0.94)
-        fills[(k, 4)] = (DOC, 0.92)
-        if m["dir"] in AI_AT:
-            fills[(k, 5)] = (AI, 0.8)
-    tb = table(s, 0.4, 1.42, 12.5, [head] + data, [1.1, 0.85, 2.75, 4.25, 2.7, 0.85], size=9, h_row=0.55, fills=fills, bold_col=0)
+        fills[(k, 2)] = (PROG, 0.94)
+        fills[(k, 3)] = (DOC, 0.92)
+        if row[4] != "—":
+            fills[(k, 4)] = (AI, 0.8)
+    tb = table(s, 0.4, 1.66, 12.5, [head] + data, [1.3, 0.9, 5.55, 3.55, 1.2], size=9, h_row=0.44, fills=fills, bold_col=0)    # 副標題兩行
     tb.table.rows[0].height = B["Inches"](0.32)
 
     # ---------------------------------------------------------------- 三、出了問題，照順序一層一層看

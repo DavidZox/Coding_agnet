@@ -308,6 +308,11 @@ def ai_calls():
     """harness 叫 AI 的每一個地方：什麼時候（由程式判）、給它看什麼、它只能回什麼、程式怎麼收（推來的事件那兩個 2026-12-27 收起來）。"""
     R = ref
     return [
+        {"where": "句型站", "when": "人說了一句（「/」、按鈕、在等「對嗎？」時打的對／不對以外），第一關之前另外叫一次（第一百零八次）；叫不到模型時不叫",
+         "sees": "prompts/harness/mood.md：五種各是什麼（在問、現在就做、之後叫我、不要、告訴）＋現在幾點＋人說的那一句；不帶對話、不帶查到的",
+         "reply": "reason（一句）、kind（五種挑一種）",
+         "check": "kind 要是五種之一，不是或叫不到就當成判不出來、不照句型擋；在問＋說到名字 → 不准直接回；現在就做、之後叫我 → 手冊要它做事的字才算；不要、告訴 → 那些字不算",
+         "refs": [R("agent_core/common/schemas.py", "def mood_schema"), R("agent_core/main_session/mood.py", "def judge")]},
         {"where": "第一關", "when": "人說了一句（「/」、按鈕、在等「對嗎？」時打的對／不對以外）：主 session 這一句的第一次回覆",
          "sees": "主 session 的整段對話＋這一句＋系統先查到的（句子裡的名字是什麼，一個一行；先前已經有的不寫）；system prompt 多對話手冊的清單（第一關的每一種一行、領域的事每個領域一行）；動態區有目錄（對話知識拓樸每一節現在有幾行，不給內容）",
          "reply": "reason、pick（清單上的編號，一個或兩個），後面照舊 thought、reply、action（交辦只寫 goal）",
@@ -593,14 +598,15 @@ def main_calls(calls, gate_dir):
                 row = json.loads(line)
                 if not row.get("error"):
                     stats.setdefault(row["role"], []).append((sum(len(m["content"]) for m in row["messages"]), row["ms"]))
-    sites = {"first": ref("agent_core/main_session/gate.py", "got, err, calls, ms = self._main_json(extra, first_schema"),
+    sites = {"mood": ref("agent_core/main_session/gate.py", "def _gate_mood"),
+             "first": ref("agent_core/main_session/gate.py", "got, err, calls, ms = self._main_json(extra, first_schema"),
              "answer": ref("agent_core/main_session/gate.py", "ans, err, calls, ms = self._main_json(prior"),
              "main": ref("agent_core/main_session/conversation.py", "def ask_ai")}       # 叫模型的那一行
     out = []
-    for kind, where, title in (("first", "第一關", "① 第一次回覆：這句是哪一種"), ("answer", "照先前的答", "② 照那幾行答（只有問先前的）"),
-                               ("main", "主對話", "③ 主 session 接著回")):
+    for kind, where, title in (("mood", "句型站", "◎ 句型站：不帶對話另外判一次"), ("first", "第一關", "① 第一次回覆：這句是哪一種"),
+                               ("answer", "照先前的答", "② 照那幾行答（只有問先前的）"), ("main", "主對話", "③ 主 session 接著回")):
         c, ps = by_where[where], stats.get(kind, [])
-        assert not gate_dir or kind == "main" or ps, f"{gate_dir} 沒有 26b 的 {kind}"
+        assert not gate_dir or kind in ("main", "mood") or ps, f"{gate_dir} 沒有 26b 的 {kind}"     # 句型站第一百零八次才有，之前量的沒有
         out.append({"kind": kind, "title": title, "when": c["when"], "sees": c["sees"], "reply": c["reply"], "site": sites[kind],
                     "chars": round(statistics.median(x for x, _ in ps)) if ps else None,
                     "ms": round(statistics.median(y for _, y in ps)) if ps else None, "n": len(ps)})

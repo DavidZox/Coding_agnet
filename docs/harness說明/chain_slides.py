@@ -111,11 +111,8 @@ def slides(B, C, more):
     for k, (head, say, key) in enumerate(fixes):                       # 一個修法兩行：名稱與程式的位置、怎麼修
         rows += [[(FIX[k] + " ", {"size": 11.5, "bold": True, "color": RED}), (head, {"size": 10.5, "bold": True}),
                   ("　程式：" + loc[key], {"size": 8.5, "color": T.ACCENT_1})], [("　　" + say, {"size": 9.5})]]
-    text(s, 0.37, 5.55, 8.4, 1.35, rows, size=9.5, fill=RED, tint=0.93, margin=0.08, after=1, anchor=MSO_ANCHOR.MIDDLE, name="修的")
-    text(s, 8.95, 5.55, 4.02, 1.35, [[("一句話記", {"size": 12, "bold": True, "color": DOC})],
-                                     [("手冊", {"size": 11.5, "bold": True, "color": DOC}), ("回答「這是哪一件事、要怎麼查」；", {"size": 11.5})],
-                                     [("知識拓樸", {"size": 11.5, "bold": True, "color": DOC}), ("回答「這些字、這些東西是什麼意思」。", {"size": 11.5})]],
-         size=11.5, fill=DOC, tint=0.9, margin=0.12, after=3, anchor=MSO_ANCHOR.MIDDLE, name="一句話記")
+    text(s, 0.37, 5.55, 12.6, 1.35, rows, size=9.5, fill=RED, tint=0.93, margin=0.08, after=1, anchor=MSO_ANCHOR.MIDDLE, name="修的")
+    # 「一句話記」（手冊回答…；知識拓樸回答…）：第一百零九次拿掉，〈手冊和知識拓樸：兩個 session 各做什麼〉最後一行一字不差
     more(s, [("第一關（第三版）", "chain"), ("問先前的怎麼走", "recall"), ("哪一步看哪一本手冊", "five_walk")])
 
     # ---------------------------------------------------------------- 2. 第 1 站收到的四樣
