@@ -3,7 +3,7 @@
 每個情境：
 - id／desc：名稱與要測的行為。
 - turns：依序送出的使用者訊息，每一句附 expect（這一句的回合結束後要成立的條件，見 worker.evaluate）。
-- state：開始前的 agent 狀態（target_container…）；memory：使用者三個月前請它記住的幾句（agent_core/records/memory.py；沒有就是一件都沒有）。
+- state：開始前的 agent 狀態（target_container…）；memory：使用者三個月前按「記住」存的幾句（要記的事就是原話；agent_core/records/memory.py；沒有就是一件都沒有）。
 - seeds：預先放進 logs/tool_results/ 的「之前的存檔」（模擬上次啟動查過的東西），連同 index.md 與檢索清單的一行。
 - fixtures：這個情境專用的假工具輸出（覆寫 COMMON_FIXTURES 的同名腳本）。
 - guard：執行前關卡出現時怎麼回答（approve／deny）。

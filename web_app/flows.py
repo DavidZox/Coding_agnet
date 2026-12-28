@@ -292,7 +292,7 @@ def _gate_go(decision, events, content=None):
         events.append({"channel": "system", "text": notice})
     if decision.get("cancelled"):                # 在等「對嗎？」時 AI 挑了不對、說了別的：那一張整張取消（gate.start_turn），這一句照平常處理
         events.append({"channel": "progress", "text": f"🧭 第一關：AI 挑了「{decision['cancelled']}」→ 回「對嗎？」整張取消，這一句照平常處理"})
-    if decision["action"] == PROGRAM:            # 在等「對嗎？」時打了對／不對、按了記住的事下面的按鈕：程式照做，不叫 AI；挑了沒有啟用的領域：程式直接回，不再叫 AI
+    if decision["action"] == PROGRAM:            # 在等「對嗎？」時打了對／不對：程式照做，不叫 AI；挑了沒有啟用的領域：程式直接回，不再叫 AI
         picked = f"AI 挑了「{decision['label']}」→ " if decision.get("label") else ""
         events.append({"channel": "progress", "text": f"🧭 第一關：{picked}{decision['case']}——程式照做、沒有{'再' if picked else ''}叫 AI"})
         for ev in decision.get("events") or []:

@@ -14,8 +14,7 @@ TYPE = "ConversationMap"
 FILE = f"{CONVERSATION_DIRNAME}/{MAP_NAME}"     # 寫錯時指出是哪一份（跟領域的「<領域>/<檔名>」同一種寫法）
 LABELS = ("是什麼", "來源", "給 AI 看", "人會怎麼說", "關係")
 NEEDED = ("是什麼", "來源", "給 AI 看")
-SOURCES = ("這段對話", "檢索清單", "背景的追蹤", "背景的通知", "在等的對嗎", "記住的事")
-KEPT = "記住的事"            # 跨對話留著的那一個來源（agent_core/records/memory.py）：其他的都是這段對話、這次開機的
+SOURCES = ("這段對話", "檢索清單", "背景的追蹤", "背景的通知", "在等的對嗎")
 
 
 def parse(text, path=FILE):
@@ -60,11 +59,6 @@ def load(base):
 def index(cmap, current):
     """第一關的目錄：[(節的名稱, 是什麼, 現在有幾行)]（拓樸的順序）。current：{來源: [這個來源現在的每一行]}。"""
     return [(s["name"], s["what"], len(current.get(s["source"]) or [])) for s in cmap["sections"]]
-
-
-def kept(cmap):
-    """跨對話留著的那一節的名稱。"""
-    return [s["name"] for s in cmap["sections"] if s["source"] == KEPT]
 
 
 def numbered(cmap, current, names):

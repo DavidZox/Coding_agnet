@@ -23,6 +23,7 @@ from ..common import prompt_files
 from ..common.config import DIRECT_HEAD_LINES, DIRECT_JOBS_DIRNAME
 from ..common.settings import logs_path
 from ..records.jobstore import JobStore
+from ..records.transcript import HUMAN, SYSTEM
 from ..common.turn import _content_for_context
 
 DIRECT = re.compile(r"^/([A-Za-z_][A-Za-z0-9_]*)(?:(?:\s+|(?=[^\x00-\x7f]))(.*))?$", re.S)   # 名字後面空白或中文字都算分開
@@ -152,10 +153,13 @@ class DirectMixin:
         """「/<名字> <參數>」→ dict：status＝unknown（沒有這個技能）／off（關掉的領域或主 session 自己做的，沒有執行）／usage（參數讀不懂）／guard（要確認，沒有執行）／ran（跑了，[ERROR] 也算）／
         need（有骨架的技能要人決定）；text（給人看的）、result_id、result_file、guard、candidates（[{text, fill}]）、events（網頁背景那一段的畫面）、
         job（存的那一筆的編號）。不是這種寫法的回 None。跑了的（ran、need）照樣寫進主對話的紀錄（direct_message）。
-        approved：人按了同意（after 是問的那一筆的編號，記在這一筆）。"""
+        approved：人按了同意（after 是問的那一筆的編號，記在這一筆）。原始紀錄（records/transcript.py）：打的那一句（按了同意再叫的那一次不再寫）是人，
+        結果的前面幾行（跟對話欄一樣：DIRECT_HEAD_LINES）是系統。"""
         got = parse_direct(text)
         if got is None:
             return None
+        if not approved:
+            self.transcript_add(HUMAN, text)
         name, rest = got
         t0 = time.monotonic()
         store = JobStore(logs_path(self.script_dir, DIRECT_JOBS_DIRNAME))
@@ -182,6 +186,10 @@ class DirectMixin:
         store.save(job)
         if out["status"] in ("ran", "need"):
             self.direct_message(text.strip(), out)
+        rows = out["text"].split("\n")
+        more = len(rows) - DIRECT_HEAD_LINES
+        self.transcript_add(SYSTEM, "\n".join(rows[:DIRECT_HEAD_LINES]) + (f"\n…（後面還有 {more} 行" + (f"：全文在 #{out['result_id']}" if out.get("result_id") else "") + "）"
+                                                                         if more > 0 else ""))
         return out
 
     def direct_denied(self, jid):

@@ -121,11 +121,5 @@ reason 先寫一句：使用者那一句要什麼。which 照抄那一種的名�
 <!-- @program_task_reply -->
 交給領域 session 查。
 
-<!-- @program_keep -->
-挑了「{kind}」：程式照使用者的原話存（不經過 AI 改寫），存好了才回這一則。
-
-<!-- @memory_pressed -->
-使用者按了「{label}」。{text}
-
 <!-- @program_answer -->
 挑了「問先前的」：程式載入對話知識拓樸的那幾節，照第 {lines} 行回答。

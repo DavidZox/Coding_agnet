@@ -160,8 +160,8 @@ def main():
     agent = SkillAgent(model=os.environ.get("EVAL_MODEL", "gemma4:e4b"))
     agent.domains_on = agent.domains_on or DOMAINS_ALL     # 沒有設 AGENT_DOMAINS_ON 就全部打開：基準是全部打開量的（錨點也有該交給別的領域的題目）；
     #                                                        要量只開幾個的，跑之前設那個環境變數，或情境的 state 寫 domains_on（待辦 #153）
-    for said in sc.get("memory") or ():
-        agent.memory_keep(said, {})
+    for said in sc.get("memory") or ():            # 按「記住」存過的（要記的事就是原話、沒說到東西：每一次都給 AI 看）
+        agent.memory_add(said, said)
     if sc.get("memory"):
         agent._memory_write([{**x, "at": x["at"] - 90 * 86400} for x in agent.memory_items()])
     agent.reset_conversation()

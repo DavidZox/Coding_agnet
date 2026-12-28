@@ -1,4 +1,5 @@
-"""CLI 介面（python3 Agent_Runner.py）：互動迴圈、內建的指令、「/<技能名> <參數>」直接叫技能（agent_core/execution/direct.py；在網頁背景跑的追蹤、提醒 CLI 沒有）。"""
+"""CLI 介面（python3 Agent_Runner.py）：互動迴圈、內建的指令、「/<技能名> <參數>」直接叫技能（agent_core/execution/direct.py；在網頁背景跑的追蹤、提醒 CLI 沒有）、
+「/記住 <一段話>」（跟網頁輸入框旁的「記住」一樣：agent_core/main_session/remember.py）。"""
 
 from ..main_session.agent import SkillAgent
 from ..common.config import (
@@ -34,6 +35,33 @@ def _context_content_for_cli(agent, result, tool_tokens, use_summary):
     else:
         print(f"🧠 主對話收到：完整原文（≈{tool_tokens} tokens，未縮減）")
     return content
+
+def remember_cli(agent, said):
+    """「/記住 <一段話>」：跟網頁輸入框旁的「記住」一樣（agent_core/main_session/remember.py）——另外叫一次 AI 看原始紀錄、補指著對話的字指的是什麼（程式換字），做成一張卡、印出來，
+    跟以前存的有關的列出來問要取代哪幾件（直接 Enter＝不取代），打 y 才存（叫不到模型時原話直接當成要記的事）。"""
+    try:
+        card = agent.memory_draft(said)
+    except ValueError as e:
+        print(f"📌 {e}（用法：/記住 <要系統記住的話>）")
+        return
+    print("📌 要記住這一件嗎？（還沒存）")
+    print(f"  要記的事：{card['what']}")
+    for q in card["quote"]:
+        print(f"  引用對話裡的：{q['n']}. {q['text']}")
+    print(f"  {card['scope']}")
+    if card["said"] != card["what"]:
+        print(f"  你寫的：{card['said']}")
+    print(f"  （{card['how']}" + (f"；{card['seen']}" if card["seen"] else "") + "）")
+    replace = []
+    if card["replace"]:
+        print("  跟這一件有關、以前存的（取代：舊的留著、標「被取代」，之後不再用）：")
+        for k, r in enumerate(card["replace"], 1):
+            print(f"    {k}. 「{r['what']}」（{r['when']} 存的）")
+        picked = input("要取代哪幾件？（編號，用逗號分開；直接 Enter＝不取代）: ").replace("，", ",")
+        replace = [card["replace"][int(k) - 1]["id"] for k in picked.split(",") if k.strip().isdigit() and 1 <= int(k) <= len(card["replace"])]
+    keep = input("存嗎？(y/n): ").strip().lower() == "y"
+    print(f"📌 {agent.memory_save(card['job'], keep, replace)['text']}")
+
 
 def direct_cli(agent, user_msg):
     """「/<技能名> <參數>」（agent_core/execution/direct.py）：程式直接叫、印結果；會改東西的先問 y/n。不是這種寫法回 False（交給主對話）。"""
@@ -279,6 +307,11 @@ def main():
                 print("🧹 已清除 Sticky Objective")
                 continue
 
+            # --- 📌 「/記住 <一段話>」：另外叫一次 AI 看原始紀錄補指的是什麼、程式換字做成一張卡，打 y 才存（對話裡說「記住…」不會記）---
+            if user_msg.startswith("/記住"):
+                remember_cli(agent, user_msg[len("/記住"):])
+                continue
+
             # --- 🛠️ 「/<技能名> <參數>」：程式直接叫、不叫 AI（〈mc1〉；內建的指令在上面先接）---
             if direct_cli(agent, user_msg):
                 continue
@@ -302,7 +335,7 @@ def main():
                         print(f"🔎 {decision['looked']}")
                     print(f"🧭 第一關：「{decision.get('label') or '—'}」→ {decision['action']}{cited}"
                           + (f"（{decision['reason']}）" if decision.get("reason") else ""))
-                if not ran and decision["action"] == GATE_PROGRAM:       # 程式照做的（按了記住的事下面的按鈕；回「對嗎？」只有網頁有）
+                if not ran and decision["action"] == GATE_PROGRAM:       # 程式照做的（挑了沒有啟用的領域；回「對嗎？」只有網頁有）
                     print(f"📌 {decision['text']}")
                 elif not ran and decision["action"] != GATE_BUTTONS:
                     execute_turn()

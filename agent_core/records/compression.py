@@ -174,7 +174,7 @@ class CompressionMixin:
         return markdown, meta
 
     def _archive_summary(self, markdown, n_messages, meta, segment_id=None):
-        """把新的融合摘要寫成 logs/summary_<ts>.md（同名 .json 另存結構化資料、使用者原話與對話片段存檔編號）。
+        """把新的融合摘要寫成 logs/summary_<ts>.md（同名 .json 另存結構化資料、使用者原話、對話片段存檔編號、那時候原始紀錄是哪一份與寫到第幾句）。
         system prompt 只注入最新一份（rolling_summary）；下次啟動時從最新一份的 .json 接回摘要與使用者原話。"""
         log_dir = logs_path(self.script_dir)
         os.makedirs(log_dir, exist_ok=True)
@@ -207,6 +207,7 @@ class CompressionMixin:
                     'user_words': self.user_words,                 # 程式逐字保留的使用者原話（啟動時接回）
                     'user_words_dropped': self.user_words_dropped,
                     'conversation_archives': self.conversation_archives,
+                    'transcript': self.transcript_mark(),          # 那時候原始紀錄是哪一份、寫到第幾句（records/transcript.py：壓縮不動它）
                 }, f, ensure_ascii=False, indent=2)
         except (OSError, TypeError, ValueError) as e:
             print(f"⚠️ 摘要 JSON 歸檔失敗（不影響主流程）：{e}")

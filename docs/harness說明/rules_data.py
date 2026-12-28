@@ -2,7 +2,7 @@
 第一百零六次「3.可以，基本上我覺得這塊跟關鍵字有關，或是這些跟語意判斷有關的要寫清楚，不然很難掌握整個上下文的邏輯，因為這裡很多都是在進AI前就處理了，我需要知道清楚一點，請白話說明」。
 
 - 每一條規則指的程式位置（WHERE）照那一行的字現找行號，找不到就停（程式改了，改這裡）。
-- 程式對的字照手冊的原文讀：對話手冊（skills_system/conversation/HANDBOOK.md）〈回「對嗎？」〉的對、不對與〈記住一件事〉的認得的字、拿掉；
+- 程式對的字照手冊的原文讀：對話手冊（skills_system/conversation/HANDBOOK.md）〈回「對嗎？」〉的對、不對（〈記住一件事〉第一百一十四次拿掉了：記住改成按鈕，程式不再對字）；
   調度系統手冊第二部分（skills_system/rmf_dispatch/HANDBOOK.md）照程式自己的讀法讀（composite.load_domain，跟執行時同一份）：每一節的認得的字、對象、是不是要它做事的。
 - 「在問」的字照程式的規則讀（gate._WHAT、handbook.ASKS），不另外抄一份。
 - 第三張的例子（PROBES）每一次產生都照現在的程式實際判一次（不叫模型、不連調度系統）；判的跟寫好的不一樣就停：程式改了，改這裡的例子與投影片的說明。
@@ -44,7 +44,6 @@ WHERE = {                                   # 鍵 → (檔案, 那一行有的�
     "book_done": ("agent_core/main_session/orchestrator.py", "self._book_done = {\"domain\""),
     "book_button": (G, "def book_button(self, jid, content=None):"),
     "load": (G, "def load(base):"),
-    "lists": (G, "def lists(words, said):"),
     "names": (R + "lookup.py", "def names(text):"),
     "match": (R + "roster.py", "def match(said, words, listed, thing):"),
     "spoken": (H + "handbook.py", "def spoken(asks, text, kinds, requests=(), doing=True):"),
@@ -54,7 +53,6 @@ WHERE = {                                   # 鍵 → (檔案, 那一行有的�
     "nomodel": (G, "def _gate_nomodel(self, job, said, down):"),
     "first": (G, "def _gate_first(self, job, role, opts, extra):"),
     "check_pick": (G, "def check_pick(obj, opts):"),
-    "claims": (G, "def claims(words, reply):"),
     "menu": (H + "handbook.py", "def menu(asks, kinds):"),
     "book_ask": (H + "domain_session.py", "def _book_ask(self, job, role, system, user, schema, check):"),
     "accept": (H + "handbook.py", "def accept(rows, asks, acts, items, found, lost, none, others=()):"),
@@ -68,7 +66,6 @@ WHERE = {                                   # 鍵 → (檔案, 那一行有的�
 THING = {"thing"}                           # 例子裡的 S1 在模擬的名單上是工作包（roster 的 kind）
 PROBES = [                                  # 第三張的例子：(鍵, 說法, 照哪一條判, 名字是哪幾種, 現在的程式判的)
     ("cancel_not", "不要取消 S1", "spoken", THING, [("取消", "做事")]),            # 句型站判成不要時 doing 是 False，這幾個字就不算（第三張照句型站寫）
-    ("keep_next", "S1 之後要去哪", "keep", None, ["之後"]),
     ("yes_ah", "對啊", "yes_no", None, "不算"),
     ("yes_ok", "OK", "yes_no", None, "不算"),
     ("cn_name", "一號車在哪", "names", None, []),
@@ -83,7 +80,6 @@ def probes(book, asks, requests):
     for key, said, rule, kinds, want in PROBES:
         hits = handbook.spoken(asks, said, kinds, requests) if rule == "spoken" else []          # doing 照預設（要它做事的字算）：只看字對不對得到
         got = {"spoken": [(w, "做事" if name in requests else "問") for w, name in hits],
-               "keep": gate.lists(book["keep"], said) if rule == "keep" else None,
                "yes_no": {True: "對", False: "不對", None: "不算"}[gate.yes_no(book, said)] if rule == "yes_no" else None,
                "asking": gate.asking(said) if rule == "asking" else None,
                "names": name_words(said) if rule == "names" else None}[rule]
@@ -125,7 +121,7 @@ def words(text):
 def collect():
     conv = os.path.join("skills_system", CONVERSATION_DIRNAME, HANDBOOK_NAME)
     book = {name: (tags, at) for name, tags, at in sections(conv)}
-    need = {"回「對嗎？」": ("對", "不對"), "記住一件事": ("認得的字", "拿掉", "說做了")}
+    need = {"回「對嗎？」": ("對", "不對")}
     for name, keys in need.items():
         if name not in book or any(k not in book[name][0] for k in keys):
             sys.exit(f"[ERROR] {conv} 沒有〈{name}〉的「{'」「'.join(keys)}」：對話手冊改了，改 rules_data.py")
@@ -142,6 +138,5 @@ def collect():
     book_ = gate.load(base)[0]
     return {"where": where(), "conv": conv, "domain_book": dom, "probes": probes(book_, d["asks"], requests),
             "yes": words(book["回「對嗎？」"][0]["對"]), "no": words(book["回「對嗎？」"][0]["不對"]), "yes_line": book["回「對嗎？」"][1],
-            "keep": words(book["記住一件事"][0]["認得的字"]), "drop": words(book["記住一件事"][0]["拿掉"]), "keep_line": book["記住一件事"][1],
-            "done": words(book["記住一件事"][0]["說做了"]), "kinds": [k["name"] for k in book_["kinds"]], "things": composite.thing_words(d),
+            "kinds": [k["name"] for k in book_["kinds"]], "things": composite.thing_words(d),
             "what": gate._WHAT.pattern.split("|"), "ends": re.findall(r"[^|()\[\]$？?]+", handbook.ASKS.pattern), "asks": asks}

@@ -34,6 +34,7 @@ class ConversationMixin:
         self.task_history = []
         self._told, self._gate_used = {}, set()
         self.add_trajectory_boundary("clear")  # 軌跡本身保留（/trajectory 仍看得到），只記一個起點
+        self.transcript_begin()                # 原始紀錄換一份（records/transcript.py；舊的那一份留著）
         # 原地替換而不重綁 list：背景壓縮執行緒若正在對舊 list 做原地刪除，不會操作到已被丟棄的物件
         with self.messages_lock:
             self.messages[:] = [{'role': 'system', 'content': self.get_system_prompt()}]

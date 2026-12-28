@@ -1,7 +1,7 @@
 # 原文：允許轉載的論文
 
 > 授權允許轉載（CC BY 4.0、CC BY-SA 4.0）的論文放一份在這裡，原樣沒改；其他的只留網址（`../README.md`）。這一頁由 `../build_index.py` 照 `../refs.py` 產生。
-> 46 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。
+> 51 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。
 
 | 檔案 | 清單 | 論文 | 作者 | 出處與版本 | 授權 |
 |---|---|---|---|---|---|
@@ -51,3 +51,8 @@
 | [R195_arXiv-2403.04314v1.pdf](R195_arXiv-2403.04314v1.pdf) | [R195](../README.md#R195) | Can Your Model Tell a Negation from an Implicature? Unravelling Challenges With Intent Encoders | Yuwei Zhang, Siffi Singh, Sailik Sengupta, Igor Shalyminov, Hang Su, Hwanjun Song, Saab Mansour | [arXiv v1](https://arxiv.org/abs/2403.04314v1) | CC BY 4.0 |
 | [R196_2025.acl-long.1271.pdf](R196_2025.acl-long.1271.pdf) | [R196](../README.md#R196) | Do LLMs Understand Dialogues? A Case Study on Dialogue Acts | Ayesha Qamar, Jonathan Tong, Ruihong Huang | [ACL 2025](https://aclanthology.org/2025.acl-long.1271/) | CC BY 4.0 |
 | [R200_arXiv-2402.14858v1.pdf](R200_arXiv-2402.14858v1.pdf) | [R200](../README.md#R200) | ChatEL: Entity Linking with Chatbots | Yifan Ding, Qingkai Zeng, Tim Weninger | [2402.14858v1](https://arxiv.org/abs/2402.14858v1) | CC BY 4.0 |
+| [R217_arXiv-2310.08560v2.pdf](R217_arXiv-2310.08560v2.pdf) | [R217](../README.md#R217) | MemGPT: Towards LLMs as Operating Systems | Charles Packer 等 | [2310.08560v2](https://arxiv.org/abs/2310.08560v2) | CC BY 4.0 |
+| [R219_2021.tacl-1.27.pdf](R219_2021.tacl-1.27.pdf) | [R219](../README.md#R219) | Decontextualization: Making Sentences Stand-Alone | Eunsol Choi 等 | [TACL vol. 9, pp. 447–461](https://aclanthology.org/2021.tacl-1.27.pdf) | CC BY 4.0 |
+| [R220_D19-1510.pdf](R220_D19-1510.pdf) | [R220](../README.md#R220) | Encode, Tag, Realize: High-Precision Text Editing | Eric Malmi 等 | [EMNLP-IJCNLP 2019, pp. 5054–5065](https://aclanthology.org/D19-1510.pdf) | CC BY 4.0 |
+| [R221_2020.emnlp-main.227.pdf](R221_2020.emnlp-main.227.pdf) | [R221](../README.md#R221) | Incomplete Utterance Rewriting as Semantic Segmentation | Qian Liu 等 | [EMNLP 2020, pp. 2846–2857](https://aclanthology.org/2020.emnlp-main.227.pdf) | CC BY 4.0 |
+| [R222_arXiv-2206.11218v2.pdf](R222_arXiv-2206.11218v2.pdf) | [R222](../README.md#R222) | Hierarchical Context Tagging for Utterance Rewriting | Lisa Jin 等 | [2206.11218v2](https://arxiv.org/abs/2206.11218v2) | CC BY 4.0 |

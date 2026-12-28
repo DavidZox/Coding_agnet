@@ -6,8 +6,8 @@
   關掉的領域也照查（domain_registry 的 all；使用者第七十六次）：AI 看到的跟全部打開時一字不差，有沒有啟用由第一關的程式擋（gate.py）。
   名字是一個領域的、這一句又說到另一個領域管的東西（各領域 SKILLS.md「管的東西：」那一行；_gate_sides、框架討論紀錄〈再確認〉），多一行寫那是哪裡管的——兩邊各是什麼
   AI 都看得到，照舊從同一張清單挑（格式不變、不多叫）；只挑了另一個領域的，答案下面由程式多一個「看 <名字> 現在怎樣」（_gate_side）。
-- 先前的東西（map_sources）：對話知識拓樸每一個來源現在的每一行——這段對話、檢索清單、背景的追蹤與通知（background_now）、在等的對嗎、記住的事；
-  AI 說過的話是查來的、會變的，記著是幾點查的（told_add、_told_of、_told_cited；〈時效〉）。
+- 先前的東西（map_sources）：對話知識拓樸每一個來源現在的每一行——這段對話（dialog_lines）、檢索清單、
+  背景的追蹤與通知（background_now）、在等的對嗎；AI 說過的話是查來的、會變的，記著是幾點查的（told_add、_told_of、_told_cited；〈時效〉）。
 - 名字（names、absent、lost、inside）：程式核對用的名字，與在哪裡找得到。
 給模型的字在 prompts/harness/gate.md（跟第一關同一份）。
 """
@@ -16,9 +16,8 @@ import re
 import time
 
 from ..execution import composite
-from . import convmap, roster, walker
+from . import roster, walker
 from ..domain_session import handbook
-from ..records import memory
 from ..common import prompt_files
 from ..common.config import (BACKGROUND_NOTICE_HEADS, GATE_DIALOG_LINES, GATE_LINE_CHARS, GATE_RECENT_RESULTS, ROSTER_RETRY_SEC, ROSTER_WAIT_SEC,
                              TOLD_KEEP)
@@ -110,6 +109,16 @@ class LookupMixin:
 
     def map_sources(self):
         """對話知識拓樸的每一個來源現在的每一行（convmap.SOURCES）→ {來源: [{text, rid（存過的結果才有）}]}。"""
+        rows = self._tool_use_index_rows(kind="tool", limit=GATE_RECENT_RESULTS)
+        confirm = self.pending_confirm() if self.pending_confirm else None
+        track, notes = self.background_now() or ([], [])
+        return {"這段對話": self.dialog_lines(),
+                "檢索清單": [{"text": _clip(_g("state_result", rid=rid, ts=ts, hint=hint)), "rid": rid} for rid, ts, hint in rows],
+                "背景的追蹤": [{**r, "live": True} for r in track], "背景的通知": notes,        # 通知是幾點發生過的事，不會變；在追的每秒更新
+                "在等的對嗎": [{"text": confirm["text"]}] if confirm else []}
+
+    def dialog_lines(self):
+        """這段對話最近說過的話（人說的、AI 回的；一句一行 {text, ai, told}，舊的在前，最多 GATE_DIALOG_LINES 句，太長的截掉後面）：對話知識拓樸〈這段對話〉。"""
         dialog = []
         for m in self.messages:
             if m["role"] == "user":
@@ -122,22 +131,7 @@ class LookupMixin:
                     told = self._told.get(parsed["reply"])  # 查來的、會變的：寫明是幾點查的（〈時效〉）
                     head = f"AI（{_clock(told['at'])} 查的，會變）" if told else "AI"
                     dialog.append({"text": _clip(f"{head}：{answered(parsed)}"), "ai": True, "told": told})
-        rows = self._tool_use_index_rows(kind="tool", limit=GATE_RECENT_RESULTS)
-        confirm = self.pending_confirm() if self.pending_confirm else None
-        track, notes = self.background_now() or ([], [])
-        return {"這段對話": dialog[-GATE_DIALOG_LINES:],
-                "檢索清單": [{"text": _clip(_g("state_result", rid=rid, ts=ts, hint=hint)), "rid": rid} for rid, ts, hint in rows],
-                "背景的追蹤": [{**r, "live": True} for r in track], "背景的通知": notes,        # 通知是幾點發生過的事，不會變；在追的每秒更新
-                "在等的對嗎": [{"text": confirm["text"]}] if confirm else [], "記住的事": [{"text": memory.line(x)} for x in self._memory_read()]}
-
-    def _memory_read(self):
-        """記住的每一件；讀不懂的放進通知、當成沒有（不蓋掉那一份）。"""
-        try:
-            return self.memory_items()
-        except ValueError as e:
-            with self._compress_state_lock:
-                self._notices.append(f"⚠️ {e}")
-            return []
+        return dialog[-GATE_DIALOG_LINES:]
 
     def background_now(self):
         """網頁背景現在的 (在追的, 通知)，每一行 {text}（background_parts）；沒有登記背景（CLI）是 None。主 session 的〈在追的〉〈通知〉（map_sources）
@@ -150,7 +144,7 @@ class LookupMixin:
         （沒有可寫的是空的：AI 看到的字跟沒查一樣）。只寫先前的東西（current：對話知識拓樸的每一行）裡沒有的名字，一個一行，只說那是什麼、不寫它的
         狀態（那是答案，要去查）；先前的東西裡有的不寫——AI 自己看目錄挑，多寫一句會被帶去重查。"""
         hits = self._gate_roster(job, said)["hits"]
-        prior = "\n".join(x["text"] for src, rows in current.items() if src != convmap.KEPT for x in rows)          # 記住的事不是這段對話說過的：名字照寫
+        prior = "\n".join(x["text"] for rows in current.values() for x in rows)
         sides = self._gate_sides(said, hits)                            # 說到兩個地方的東西：兩邊各是什麼都寫（名字先前提過也寫）
         lines = [_g("look_line", name=h["name"], what=self._roster_what(n, h)) for n, hs in hits.items() for h in hs if sides or absent([h["name"]], prior)]
         if sides:

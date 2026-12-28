@@ -17,6 +17,7 @@ import time
 from ..domain_session import handbook
 from ..common.config import CASES_DIRNAME, DOMAIN_JOBS_DIRNAME, GATE_JOBS_DIRNAME, TOOL_RESULTS_DIRNAME
 from ..common.settings import logs_path
+from .transcript import AI, SYSTEM
 
 ASKED, MISSING, UNCHECKED, UNDONE, STOPPED, DOWN = "列按鈕問了人", "有查不到的", "有沒過核對的", "沒做完", "使用者中止", "叫不到模型"     # flags
 CASE_ID = re.compile(r"\d{8}_\d{6}(_\d+)?")             # 編號（網頁按 👍／👎 帶回來的只收這種寫法：會拿來組路徑）
@@ -39,14 +40,14 @@ class CaseMixin:
 
     def case_begin(self, said, jid=None):
         self._case = {"id": jid, "said": said, "at": time.time(), "before": self._case_jobs(), "seq": self.trajectory_seq,
-                      "label": None, "action": None, "book": [], "reply": "", "flags": []}
+                      "label": None, "action": None, "book": [], "reply": "", "who": AI, "flags": []}
 
     def case_gate(self, out, asked):
         """第一關的決定（out：gate._gate_apply 回的）；asked：列了按鈕等人挑，這一句先停在這裡。"""
         if self._case:
             self._case.update(id=out["job"], label=out.get("label"), action=out["action"])
             if asked:
-                self._case.update(reply=out.get("ask") or "", flags=[ASKED])
+                self._case.update(reply=out.get("ask") or "", flags=[ASKED], who=SYSTEM)
 
     def case_book(self, book):
         """交給領域之後照手冊做的（domain_session._book 的紀錄；沒有翻手冊是 None）：記用了哪幾節、有沒有查不到的、AI 寫的沒過核對（只給人看原文）。"""
@@ -54,18 +55,22 @@ class CaseMixin:
             self._case["book"] = list(dict.fromkeys(p["ask"] for p in book["parts"])) or [handbook.NONE]
             self._case["checked"] = [UNCHECKED] if any(p["problems"] for p in book["parts"]) else []
 
-    def case_reply(self, text, parsed=None):
-        """回給人的那一則（之後還有就蓋過去）；parsed：依交辦的報告回答的——有查不到的、沒過核對的記進 flags。這一則是幾點查的也記下來（〈時效〉）。"""
+    def case_reply(self, text, parsed=None, program=False):
+        """回給人的那一則（之後還有就蓋過去）；parsed：依交辦的報告回答的——有查不到的、沒過核對的記進 flags。這一則是幾點查的也記下來（〈時效〉）。
+        program：程式寫好的（不是 AI 說的；ask_ai 回第一關寫好的那一則看 last_reply_program）——原始紀錄寫成系統（case_end）。"""
         self.told_add((parsed or {}).get("reply") or text)
         if not self._case:
             return
         found = [MISSING] if any(a["status"] == "not_found" for a in (parsed or {}).get("answers") or []) else []
         found += self._case.get("checked") or [] if self.last_reply_program else [UNCHECKED] if parsed and self._answer_problems(parsed) else []
-        self._case.update(reply=text, flags=found)
+        self._case.update(reply=text, flags=found, who=SYSTEM if program or self.last_reply_program else AI)
 
     def case_end(self):
-        """這一句做完了：記一行、有問題的把過程留下來 → 編號（網頁在回覆下面放 👍／👎）；沒有回覆（列按鈕等人挑、程式直接接走的）是 None。"""
+        """這一句做完了：最後回給人的那一則寫進原始紀錄（records/transcript.py；誰說的照 who）、記一行、有問題的把過程留下來 → 編號（網頁在回覆下面放 👍／👎）；
+        沒有回覆（列按鈕等人挑、程式直接接走的）是 None。"""
         case, self._case = self._case, None
+        if case and case["reply"]:
+            self.transcript_add(case["who"], case["reply"])
         if not case or not case["id"]:
             return None
         jobs = {GATE_JOBS_DIRNAME: [case["id"]]}

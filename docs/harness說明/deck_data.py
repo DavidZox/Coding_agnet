@@ -237,13 +237,13 @@ def parts():
     推來的事件監看、推來的一件交給 AI 那兩列 2026-12-27 跟著收起來（git 5a259be）。"""
     R = ref
     out = [
-        {"name": "網頁", "lane": "人", "who": "程式", "what": "左邊對話、右邊執行過程，另外三頁是記住的事、模型與系統參數；一次處理一句（一把鎖），按「中止」就停；追蹤與提醒另外每秒讀；「/」開頭的程式直接叫技能",
+        {"name": "網頁", "lane": "人", "who": "程式", "what": "左邊對話、右邊執行過程，另外三頁是記住的事、模型與系統參數；輸入框旁的「記住」做成一張卡、按「存」才存；一次處理一句（一把鎖），按「中止」就停；追蹤與提醒另外每秒讀；「/」開頭的程式直接叫技能",
          "refs": [(R("web_app/server.py", "/api/send"), "收一句"), (R("web_app/flows.py", "def run_turn"), "跑一回合"),
                   (R("web_app/flows.py", "def direct_turn"), "「/」直接叫")],
          "data": []},
         {"name": "第一關", "lane": "前景", "who": "程式＋AI", "what": "人說的每一句先過：程式先接確定的（「/」、按鈕、在等「對嗎？」時打的對／不對——不是手冊的字由對不對站另外問 AI）；"
                                                               "其他的先查句子裡的名字在各領域的名單（車、站、工作包）上是什麼，寫一行接在那一句後面，再由主 session 在同一段對話裡的第一次回覆從對話手冊的清單挑一種，"
-                                                              "程式照那一種做（直接回、問先前的、自己做、交辦、列按鈕、記住）；程式已經知道不是的做法、跟這一句無關的領域，不給它挑；"
+                                                              "程式照那一種做（直接回、問先前的、自己做、交辦、列按鈕）；程式已經知道不是的做法、跟這一句無關的領域，不給它挑；"
                                                               "問先前的：程式照「要看」載入對話知識拓樸那幾節，名字在存過的結果的內容裡就打開那一筆，其他的在同一段對話裡照那幾行答、程式核對出處；"
                                                               "挑不出來、只有一個領域有這個名字就交給它；領域的事與自己做都挑了，先交辦、報告回來再自己做",
          "refs": [(R("agent_core/main_session/gate.py", "def start_turn"), "一句進來"), (R("agent_core/main_session/gate.py", "def options"), "照手冊列清單"),
@@ -333,6 +333,11 @@ def ai_calls():
          "sees": "prompts/AGENT.md＋程式組的幾節（技能索引、交辦、對話手冊的清單）＋之前的對話（含第一次回覆、「/」直接叫的結果）＋動態區（工作目錄、目錄、要打開的那幾筆）",
          "reply": "thought、reply、answers、action（交辦或技能）", "check": "原話、出處、沒做卻說做了；對不上交回一次",
          "refs": [R("agent_core/common/schemas.py", "def agent_reply_schema"), R("agent_core/verification/turn_guard.py", "def reply_check")]},
+        {"where": "記住（按鈕；主 session）", "when": "人在網頁輸入框旁按「記住」（命令列「/記住 <一段話>」；第一百一十四次）；叫不到模型時不叫，原話直接當要記的事",
+         "sees": "同一段對話裡再問一次：prompts/harness/memory.md 的 ask＋程式列的前面對話最近幾句（一句一個編號）＋人寫的那一段（一字不改）",
+         "reply": "what（一句要記的事）、lines（指的是哪幾句的編號，沒有就填 []）",
+         "check": "編號要是列的、what 不能是空的，不對再問一次；引用的句子由程式照編號抄、說到的東西由程式查名單、什麼時候用由程式定；what 有人沒說的名字或掉了原話的名字 → 改存原話、卡片寫為什麼；人按「存」才存",
+         "refs": [R("agent_core/common/schemas.py", "def memory_schema"), R("agent_core/main_session/remember.py", "def memory_draft")]},
         {"where": "挑手冊的一節", "when": "交給的領域有手冊〈人問的事〉",
          "sees": "prompts/domain/handbook.md＋人的原話＋先查到的名字是什麼＋手冊的目錄（只列跟這幾個名字有關的節；每一節一行：對象、查得到什麼、例子）",
          "reply": "thought、picks（每一項：問的是哪一個東西、是目錄的哪一行，或「手冊沒有」）",
@@ -392,7 +397,7 @@ def data_items(run, ask=""):
          "what": "人說的一句是哪一種事、程式接著怎麼做：程式自己判的一種（回「對嗎？」）、第一關給 AI 挑的幾種、程式判出來的非預期幾種；不寫任何系統的名字",
          "who": [(R("agent_core/main_session/gate.py", "def load"), "讀、寫錯的指出哪一節"), (R("agent_core/main_session/gate.py", "def options"), "照它列第一關的清單"),
                  (R("agent_core/main_session/gate.py", "def yes_no"), "打的對／不對")],
-         "grow": "多一種事＝多一節（做法只能是直接回、照地圖回、自己做、交辦、列按鈕、記住；照地圖回的寫「要看」拓樸的哪幾節）；領域那一項不寫名字，程式照領域的清單每個領域列一行",
+         "grow": "多一種事＝多一節（做法只能是直接回、照地圖回、自己做、交辦、列按鈕；照地圖回的寫「要看」拓樸的哪幾節）；領域那一項不寫名字，程式照領域的清單每個領域列一行",
          "facts": [f"第一關 {len(conv['kinds'])} 種：{'、'.join(k['name'] for k in conv['kinds'])}",
                    f"版本 {conv['version']}；對／不對的字 {len(conv['yes'])}＋{len(conv['no'])} 個（例：{conv['yes'][-1]}、{conv['no'][-1]}）"],
          "snips": [lines("skills_system/conversation/HANDBOOK.md", c_conf, c_conf + 5), lines("skills_system/conversation/HANDBOOK.md", c_recall, c_recall + 5),
@@ -554,7 +559,7 @@ def recall_walk(gate_dir=""):
     assert not bad, bad
     reg = orchestrator.load_registry(SK, os.path.join(SK, "tools"))
     domains = [(name, composite.domain_label(d), (d["intro"].split("\n") or [""])[0].strip()) for name, d in reg["domains"].items()]
-    opts = gate.options(book, domains, False)       # 例子那一句沒說到記住的事
+    opts = gate.options(book, domains)
     track, notes = lookup.background_parts(_BG_LINES)
     current = {"這段對話": [], "檢索清單": [], "背景的追蹤": track, "背景的通知": notes, "在等的對嗎": []}
     recall = next(o for o in opts if o["action"] == gate.MAP)

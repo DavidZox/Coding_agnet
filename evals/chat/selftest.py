@@ -1994,7 +1994,7 @@ def main():
                 sec = {s["source"]: s["name"] for s in book["map"]["sections"]}
 
                 def drawers():
-                    lines = gate.index_lines(book["map"], agent.map_sources(), gate.options(book, agent.gate_domains(), False))      # 這一句沒說到記住的事：那一行不列
+                    lines = gate.index_lines(book["map"], agent.map_sources(), gate.options(book, agent.gate_domains()))
                     return prompt_files.load("harness/state_tail.md", "drawers", lines="\n".join(lines))
                 tail = agent.build_state_tail()
                 assert tail.endswith(drawers()) and f". {sec['背景的追蹤']}：沒有——" in tail and f". {sec['背景的通知']}：沒有——" in tail, tail[-600:]

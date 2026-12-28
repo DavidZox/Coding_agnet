@@ -239,6 +239,9 @@
   .param-wait { font-size: 11.5px; color: var(--accent); }
 .memory-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .memory-item p { margin: 4px 0 0; }
+.memory-item.replaced { opacity: .6; }
+.mem-replace { display: block; margin-top: 4px; font-size: 13px; }
+.mem-done { margin-top: 8px; font-weight: 600; }
   details.param-help { margin-top: 4px; font-size: 13px; color: var(--text-secondary); }
   details.param-help > summary { width: fit-content; cursor: pointer; color: var(--accent); }
   .page-note { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; max-width: 1240px; margin-bottom: 14px; padding: 10px 16px; border-radius: var(--radius-sm); background: var(--accent-soft); }
@@ -367,6 +370,7 @@ try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dat
     <button class="secondary" id="attach-btn" title="附加影像：框選畫面或選擇檔案" onclick="toggleAttachMenu()">附圖</button>
     <textarea id="msg" placeholder="例如：這個工作包到哪了？某台車現在在哪？
 Enter 送出，Shift+Enter 換行；打「/」選指令"></textarea>
+    <button class="secondary" id="remember-btn" title="要系統以後都記得：先在輸入框寫，再按這裡（AI 只補「剛剛那個」這種指著對話的字指的是什麼，其他照你寫的；你看過按「存」才存）" onclick="rememberDraft()">記住</button>
     <button id="send-btn" onclick="sendOrStop()">送出</button>
     <input type="file" id="file-input" accept="image/*" multiple style="display:none">
   </div>
@@ -379,7 +383,7 @@ Enter 送出，Shift+Enter 換行；打「/」選指令"></textarea>
 </main>
 <section class="page" id="page-memory" hidden>
   <div class="page-head">
-    <div><h2>記住的事</h2><p class="page-desc">在對話裡說「幫我記住…」「以後都…」就會記在這裡，一字不改；只存在這台（logs/memory.json）。說到哪一台、哪一包的，之後問到它時附在答案下面；沒說到的，每一次回答都先看。</p></div>
+    <div><h2>記住的事</h2><p class="page-desc">在對話的輸入框寫好、按旁邊的「記住」：另外叫一次 AI 看這段對話從頭到尾，只補你寫的「剛剛那個」這種指著對話的字指的是什麼（照抄對話裡的字換上去），其他照你寫的，你看過按「存」才記在這裡（你寫的原話一起存；跟以前存的有關的會列出來，勾了才取代：舊的留著、標「被取代」，之後不再用）；對話裡說「記住…」不會記。只存在這台（logs/memory.json）。說到哪一台、哪一包的，之後問到它時附在答案下面；沒說到的，每一次回答都先看。</p></div>
   </div>
   <div class="page-note"></div>
   <div class="cards"></div>
@@ -433,6 +437,7 @@ const chatLog = document.getElementById('chat-log');
 const toolLog = document.getElementById('tool-log');
 const msgBox = document.getElementById('msg');
 const sendBtn = document.getElementById('send-btn');
+const rememberBtn = document.getElementById('remember-btn');
 const decisionBar = document.getElementById('decision-bar');
 const guardBar = document.getElementById('guard-bar');
 const domainBar = document.getElementById('domain-bar');
@@ -641,6 +646,7 @@ function setBusy(busy) {
   sendBtn.disabled = false;
   msgBox.disabled = busy;
   attachBtn.disabled = busy;
+  rememberBtn.disabled = busy;
 }
 
 function sendOrStop() {
@@ -1028,6 +1034,75 @@ async function sendGate(job, id) {
     setBusy(false);
     msgBox.focus();
   }
+}
+
+// 輸入框旁的「記住」（agent_core/main_session/remember.py）：另外叫一次 AI 看這段對話從頭到尾（原始紀錄），補輸入框寫的那一段裡指著對話的字指的是什麼、程式換字（可以說「剛剛那個…」）→ 一張卡，
+// 按「存」才存（跟以前存的有關的列出來、不先勾，勾了才取代）；叫不到模型時原話直接當成要記的事。對話裡說「記住…」不會記
+async function rememberDraft() {
+  const text = msgBox.value.trim();
+  if (!text) { renderEntry(chatLog, 'system', '記住', '先在輸入框寫要系統記住的話（可以說「剛剛那個…」），再按「記住」。'); msgBox.focus(); return; }
+  rememberBtn.disabled = msgBox.disabled = sendBtn.disabled = true;
+  rememberBtn.textContent = '整理中…';
+  let d;
+  try { d = await memoryPost('/api/memory/draft', { text }); } catch (e) { rememberIdle(); lost(e); return; }
+  rememberIdle();
+  if (d.error) { renderEntry(chatLog, 'system', '記住', d.error); return; }
+  const c = d.card, lines = [`要記的事：${c.what}`];
+  if (c.quote.length) lines.push('引用對話裡的：', ...c.quote.map(q => `> ${q.n}. ${q.text}`));
+  lines.push(c.scope);
+  if (c.said !== c.what) lines.push(`你寫的：${c.said}`);
+  lines.push(`（${c.how}${c.seen ? '；' + c.seen : ''}）`);
+  renderEntry(chatLog, 'system', '要記住這一件嗎？（還沒存）', lines.join('\n'));
+  const entry = chatLog.lastElementChild;
+  const picks = c.replace.map(r => {          // 可能要取代的舊的（程式列的）：不先勾
+    const label = document.createElement('label'), cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = r.id;
+    label.className = 'mem-replace';
+    label.append(cb, ` 取代「${r.what}」（${r.when} 存的）`);
+    return label;
+  });
+  if (picks.length) {
+    const p = document.createElement('div');
+    p.className = 'hint';
+    p.textContent = '跟這一件有關、以前存的（勾了就取代：舊的留著、標「被取代」，之後不再用）：';
+    entry.append(p, ...picks);
+  }
+  const box = document.createElement('div');
+  box.className = 'skill-cands';
+  [['存', true], ['取消', false]].forEach(([label, keep]) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    if (!keep) b.className = 'secondary';
+    b.onclick = () => rememberSave(c.job, keep, box, text, picks);
+    box.appendChild(b);
+  });
+  entry.appendChild(box);
+}
+function rememberIdle() {
+  rememberBtn.textContent = '記住';
+  rememberBtn.disabled = msgBox.disabled = working;
+  sendBtn.disabled = false;
+}
+async function rememberSave(job, keep, box, text, picks) {
+  // 卡片上的「存」「取消」（勾了的取代一起送）：結果寫在這張卡上（對話不多一則），輸入框還是原來那一段就清掉
+  const entry = box.parentElement, replace = picks.filter(l => l.firstChild.checked).map(l => l.firstChild.value);
+  box.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  let d;
+  try { d = await memoryPost('/api/memory/save', { job, keep, replace }); } catch (e) { lost(e); return; }
+  if (d.error) { box.querySelectorAll('button').forEach(b => { b.disabled = false; }); renderEntry(chatLog, 'system', '記住', d.error); return; }
+  box.remove();
+  picks.forEach(l => { l.firstChild.disabled = true; });
+  entry.querySelector('.tag').textContent = keep ? '記住了' : '沒有存';
+  const done = document.createElement('div');
+  done.className = 'mem-done';
+  done.textContent = d.text;
+  entry.appendChild(done);
+  if (keep && msgBox.value.trim() === text) msgBox.value = '';
+  if (pageOpen === 'memory') loadMemory();
+}
+async function memoryPost(url, body) {
+  return (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
 }
 
 async function pressAsk(a, o) {
@@ -1562,8 +1637,8 @@ async function loadMemory(drop) {
   tell(d.problem || (d.items.length ? '' : '還沒有記住任何事。'), !!d.problem);
   pageEl('memory', '.cards').replaceChildren(...d.items.map(x => {
     const card = document.createElement('div'), b = document.createElement('button');
-    card.className = 'card memory-item';
-    card.innerHTML = `<div><b>${esc(x.said)}</b><p class="hint">${esc(x.when)} 說的；${x.about.length ? `說到 ${esc(x.about.join('、'))} 時附在答案下面` : '每一次回答都先看'}${x.before.length ? `<br>那時候在說：${esc(x.before.join('／'))}` : ''}</p></div>`;
+    card.className = 'card memory-item' + (x.replaced ? ' replaced' : '');
+    card.innerHTML = `<div><b>${esc(x.what)}</b><p class="hint">${esc(x.when)} 存的；${x.replaced ? `${esc(x.replaced)}，之後不附在答案下面、不給 AI 看` : x.about.length ? `說到 ${esc(x.about.join('、'))} 時附在答案下面` : '每一次回答都先看'}${x.quote.length ? `<br>引用對話裡的：${esc(x.quote.join('／'))}` : ''}${x.said !== x.what ? `<br>你寫的：${esc(x.said)}` : ''}<br>${esc(x.how)}</p></div>`;
     b.className = 'secondary mini-btn';
     b.textContent = '拿掉';
     b.onclick = () => loadMemory(x.id);

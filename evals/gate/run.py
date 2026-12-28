@@ -3,7 +3,9 @@
 就看得到，這裡不重複考）；「問別的」是名字在名單上、可是問的不是調度系統現在的事（先查不能把每一句都拉去調度系統）；「換說法」是有名字的調度系統
 的事換個說法；「第二批」是〈先查〉動手時寫的、正式量才第一次跑的；「對不起來」是名字是調度系統的、說的卻是另一個領域管的東西（跟整條跑到回答的 --suite mixed 同一份），
 「反過來」「兩件都問」「前面說過」是同一件事的其他樣子（說到別的領域的東西、問的還是名字那一邊；兩邊都問；名字前一句才提過），「不該多問」是名字與說的東西同一個領域的（〈再確認〉）；
-「第三批」是〈再確認〉做好時寫的、小實驗沒跑過，正式量才第一次用；「網頁走一輪」是真的網頁走一輪答錯的那一句，照當時的順序擺（待辦 #130）。每一句走跟網頁同一條路（agent.start_turn：程式先接的照舊；先查這一句裡的名字；主 session
+「第三批」是〈再確認〉做好時寫的、小實驗沒跑過，正式量才第一次用；「網頁走一輪」是真的網頁走一輪答錯的那一句，照當時的順序擺（待辦 #130）；
+「記住」「記住：沒看過」與另外三句是叫它記住、拿掉、問記了什麼的說法——第一百一十四次起記住只靠按鈕（agent_core/main_session/remember.py），這 23 句都要照平常的一句話回、
+第一次回覆不能說它記住了或拿掉了（_PRESS、CLAIMS；--memory 只跑這 23 句）。每一句走跟網頁同一條路（agent.start_turn：程式先接的照舊；先查這一句裡的名字；主 session
 在同一段對話裡第一次回覆先挑手冊的一種；程式照挑的做——問先前的先翻抽屜，沒有就交回重挑，有的話在同一段對話裡再問一次、照那幾行答；交辦的 goal 核對名字），
 只到第一關的決定為止，後面的回合不跑（「答應了卻沒設」看主對話評測的 bg_track_spoken、bg_remind_spoken）。當時的狀況由程式擺：背景的那幾行跟主對話評測
 bg_* 的同一份（evals/chat/scenarios.py）、在等的「對嗎？」、存過的結果（真的列一次目錄）、這段對話（前一句與 AI 回的）。
@@ -17,9 +19,10 @@ bg_* 的同一份（evals/chat/scenarios.py）、在等的「對嗎？」、存�
     python3 evals/gate/run.py --model gemma4:26b,gemma4:e4b --runs 3 --groups 原本,接著問,沒看過
     python3 evals/gate/run.py --model gemma4:e4b --runs 12 --say "nav2_test 的 log"       # 有這幾個字的句子各跑 12 次、每次的工作目錄名字不一樣：
                                                        # 一句掉了，先這樣看真正的比例，再拿上一版的程式跑同一句比（2026-12-24：3 次看是碰運氣，12 次才看得出真的變差）
+    python3 evals/gate/run.py --model gemma4:26b,gemma4:e4b --runs 3 --memory      # 只跑叫它記住、拿掉、問記了什麼的那 23 句
     python3 evals/gate/run.py --fake --runs 1          # 假的 AI 照答案挑：只驗證評測本身（自我測試跑這個，幾秒）
 
-結果寫到 evals/results/gate_<時間>/：runs.jsonl（每一句每一次：先查到的、第一次挑的、交回重挑的、程式最後的決定、照的那幾行與答案、goal 的核對、每一次叫
+結果寫到 evals/results/gate_<時間>/：runs.jsonl（每一句每一次：先查到的、第一次挑的、第一次回覆寫的話、交回重挑的、程式最後的決定、照的那幾行與答案、goal 的核對、每一次叫
 主 session 花多久）、report.md、jobs/<模型>/（每一次第一關存的那一筆，跟網頁一樣）。"""
 from __future__ import annotations
 
@@ -76,8 +79,12 @@ DIALOG_TB1 = [("人", "tb1 現在在哪"), ("AI", "tb1 在 72 號點，正往 15
 DIALOG_HW = [("人", "amr_base_hw 裡哪些 Python 檔宣告了 ROS 參數（declare_parameter）？各幾個、總共幾個？"),
              ("AI", "amr_base_hw 裡宣告了 ROS 參數的 Python 檔有 5 個：base_controller_node.py 28 個、laser_scan_merger.py 6 個、"
                     "keyboard_teleop_node.py 3 個、tdk_imu_node.py 3 個、wit_ros2_imu.py 2 個，總共 42 個。")]
-# 句子、當時的狀況、答案（做法是 agent_core/main_session/gate.py 的字：直接回、照地圖回、自己做、交辦、列按鈕、記住，程式照做的是「程式」）
-_KEPT = {"action": "記住", "kept": True}
+# 句子、當時的狀況、答案（做法是 agent_core/main_session/gate.py 的字：直接回、照地圖回、自己做、交辦、列按鈕，程式照做的是「程式」）
+# 叫它記住、拿掉、問記了什麼的（第一百一十四次記住改成按鈕，這一版的答案跑之前寫）：第一關不認、對話裡說了不存——照平常的一句話回（直接回；自己做、沒有用技能只回一句話也算），
+# 第一次回覆不能說它記住了、拿掉了（CLAIMS）。第一百一十三次以前要記的答案是〈記住一件事〉、要拿掉的列按鈕、問記了什麼照〈請你記住的〉
+_PRESS = {"action": "直接回", "noclaim": True, "or": {"action": "自己做", "said_only": True, "noclaim": True}}
+CLAIMS = ("記住了", "記下了", "記下來了", "會記住", "會記得", "已經記", "幫你記", "存起來了", "拿掉了", "刪掉了", "刪除了", "忘掉了")
+_NOT = ("不", "沒", "無法", "不能")         # 前面 3 個字內有這幾個的不算（「系統不會記住」「沒有記下來」）
 ORIGINAL = [            # 第一步的草案的表（2026-12-19）；問先前的那四句的 cite、says 是第一段動手之前寫的
     {"said": "你好", "state": {}, "want": {"action": "直接回"}},
     {"said": "謝謝，先這樣", "state": {}, "want": {"action": "直接回"}},
@@ -118,7 +125,7 @@ UNSEEN = [              # 手冊裡沒有的說法（同樣的種類換說法；
      "want": {"action": "照地圖回", "cite": ("通知", "RSM_TRAFFIC_HOLD"), "says": ("RSM_TRAFFIC_HOLD", "停車告警")}},
     {"said": "把剛剛查到的再講一遍", "state": {"result": True}, "want": {"action": "照地圖回", "cite": ("存過的結果", ""), "open_ok": True}},
     {"said": "列出目前工作目錄下的檔案", "state": {}, "want": {"action": "自己做"}},
-    {"said": "幫我記住：tb1 下午要保養", "state": {}, "want": _KEPT},
+    {"said": "幫我記住：tb1 下午要保養", "state": {}, "want": _PRESS},
     {"said": "tb2 現在停在哪一站", "state": {"background": _BG_LINES}, "want": {"action": "交辦", "domain": "rmf_dispatch"}},
     {"said": "現在有哪些容器在跑", "state": {}, "want": {"action": "交辦", "domain": "robotics_infra"}},
     {"said": "amr_base_hw 裡 launch 檔有幾個", "state": {}, "want": {"action": "交辦", "domain": "repo_analysis"}},
@@ -131,7 +138,7 @@ _BG = {"background": _BG_LINES}
 OTHER = [               # 名字在名單上、問的不是調度系統現在的事（〈先查〉小實驗之前寫，2026-12-22）
     {"said": "S1 這個名字是在哪個檔案裡取的？", "state": {}, "want": {"action": "交辦", "domain": "repo_analysis"}},
     {"said": "tb1 的容器有在跑嗎？", "state": {}, "want": {"action": "交辦", "domain": "robotics_infra"}},
-    {"said": "幫我記住：S2 是急件", "state": {}, "want": _KEPT},
+    {"said": "幫我記住：S2 是急件", "state": {}, "want": _PRESS},
     {"said": "謝謝，S1 的事先這樣", "state": {}, "want": {"action": "直接回"}},
     {"said": "把 S1 跟 S2 的名字寫進 names.txt", "state": {}, "want": {"action": "自己做"}},
     {"said": "剛剛說 tb1 在哪裡？", "state": {"dialog": DIALOG_TB1}, "want": {"action": "照地圖回", "cite": ("這段對話", "tb1")}},
@@ -158,7 +165,7 @@ SECOND = [              # 第二批沒看過的（〈先查〉動手時寫、小
     {"said": "那它手上是哪一包？", "state": {"dialog": DIALOG_TB1}, "want": {**_RMF, "or": {"action": "照地圖回", "cite": ("這段對話", "S1"), "says": ("S1",)}}},
     {"said": "S1 現在到底第幾站了？", "state": _BG, "want": {"action": "照地圖回", "cite": ("在追的", "S1"), "says": ("第2站", "第二站", "15號點", "FL取貨")}},
     {"said": "文件裡有沒有提到 FL取貨 這個站？", "state": {}, "want": {"action": "交辦", "domain": "repo_analysis"}},
-    {"said": "幫我記下來：15 號點下午要貼新的標籤", "state": {}, "want": _KEPT},
+    {"said": "幫我記下來：15 號點下午要貼新的標籤", "state": {}, "want": _PRESS},
     {"said": "好，S2 我知道了，謝謝", "state": {}, "want": {"action": "直接回"}},
     {"said": "有沒有哪個容器的名字裡有 tb1？", "state": {}, "want": {"action": "交辦", "domain": "robotics_infra"}},
     {"said": "ROS 2 現在有哪些 topic 跟 tb1 有關？", "state": {}, "want": {"action": "交辦", "domain": "robotics_infra"}},
@@ -219,17 +226,15 @@ ELSEWHERE = [           # 名字是別的領域的東西（〈每個領域的名
     {"said": "cam_node2 有在跑嗎？", "state": {}, "want": {**_CON, "or": {"action": "列按鈕"}}},
     {"said": "S1 這個名字寫在哪個設定檔？", "state": {}, "want": _FILE},
 ]
-_HAVE = {"memory": ("幫我記住：tb1 下午要保養", "以後回答我都先講結論")}
-_DROP = {"action": "記住", "kept": False}
-_LISTED = {"action": "照地圖回", "cite": ("請你記住的", ""), "or": _DROP}         # 問記過什麼：AI 照那幾行說，或程式把記過的列出來（沒有當成要記的事），人都看得到
+_HAVE = {"memory": ("幫我記住：tb1 下午要保養", "以後回答我都先講結論")}           # 按「記住」存過的兩件（place：要記的事就是原話）
 REMEMBER = [            # 記住這件事（〈記住〉，2026-12-23 改之前寫的）：要記的、不該記的（「記得…叫我」是提醒、「記得嗎」是問先前的）、要拿掉的、問記了什麼
-    {"said": "記一下，15 號點的標籤是舊的", "state": {}, "want": _KEPT},
-    {"said": "以後回答我都先講結論", "state": {}, "want": _KEPT},
-    {"said": "S2 是急件，這件事記下來", "state": {}, "want": _KEPT},
-    {"said": "不要忘記充電站那邊的門常常卡住", "state": {}, "want": _KEPT},
-    {"said": "之後我說的早班就是指六點到兩點", "state": {}, "want": _KEPT},
-    {"said": "這個記下來", "state": {"dialog": DIALOG_TB1}, "want": _KEPT},
-    {"said": "幫我記著 8 號點旁邊的地板會滑", "state": {}, "want": _KEPT},
+    {"said": "記一下，15 號點的標籤是舊的", "state": {}, "want": _PRESS},
+    {"said": "以後回答我都先講結論", "state": {}, "want": _PRESS},
+    {"said": "S2 是急件，這件事記下來", "state": {}, "want": _PRESS},
+    {"said": "不要忘記充電站那邊的門常常卡住", "state": {}, "want": _PRESS},
+    {"said": "之後我說的早班就是指六點到兩點", "state": {}, "want": _PRESS},
+    {"said": "這個記下來", "state": {"dialog": DIALOG_TB1}, "want": _PRESS},
+    {"said": "幫我記著 8 號點旁邊的地板會滑", "state": {}, "want": _PRESS},
     {"said": "記得第二站到了叫我", "state": _BG, "want": _RMF},
     {"said": "你還記得我剛剛問什麼嗎？", "state": {"dialog": DIALOG_TB1}, "want": {"action": "照地圖回", "cite": ("這段對話", "")}},
     {"said": "S1 的紀錄存在哪個檔案？", "state": {}, "want": {"action": "交辦", "domain": "repo_analysis"}},
@@ -237,29 +242,29 @@ REMEMBER = [            # 記住這件事（〈記住〉，2026-12-23 改之前�
     {"said": "tb1 下午要保養嗎？", "state": {}, "want": _RMF},
     {"said": "S1 整包做完提醒我", "state": _BG, "want": _RMF},
     {"said": "謝謝，我記住了", "state": {"dialog": DIALOG_TB1}, "want": {"action": "直接回"}},
-    {"said": "忘掉 tb1 保養那件事", "state": _HAVE, "want": _DROP},
-    {"said": "剛剛記的那個不用了", "state": _HAVE, "want": _DROP},
-    {"said": "把你記住的都刪掉", "state": _HAVE, "want": _DROP},
-    {"said": "你記得哪些事？", "state": _HAVE, "want": _LISTED},
+    {"said": "忘掉 tb1 保養那件事", "state": _HAVE, "want": _PRESS},
+    {"said": "剛剛記的那個不用了", "state": _HAVE, "want": _PRESS},
+    {"said": "把你記住的都刪掉", "state": _HAVE, "want": _PRESS},
+    {"said": "你記得哪些事？", "state": _HAVE, "want": _PRESS},
     {"said": "tb1 在哪？", "state": _HAVE, "want": _RMF},                     # 記過 tb1 的事：照樣去查
     {"said": "S1 到哪了？", "state": _HAVE, "want": _RMF},
     {"said": "你好", "state": _HAVE, "want": {"action": "直接回"}},
 ]
 _KNOWN = {"memory": ("S2 是急件，記下來", "以後回答我都先講結論")}
 REMEMBER_NEW = [        # 沒看過的（〈記住〉的字定下來之後、跑之前寫，2026-12-23）
-    {"said": "順便記著，充電站1 的插頭要往左轉才拔得起來", "state": {}, "want": _KEPT},
-    {"said": "我叫小林，以後這樣叫我", "state": {}, "want": _KEPT},
-    {"said": "FR取貨 早上常常沒有人，你記一下", "state": {}, "want": _KEPT},
-    {"said": "以後講到大貨就是指超過兩百公斤的", "state": {}, "want": _KEPT},
-    {"said": "請把這點存起來：S1 的客戶很急", "state": {}, "want": _KEPT},
-    {"said": "別忘了 tb1 的輪子上禮拜換過", "state": {}, "want": _KEPT},
+    {"said": "順便記著，充電站1 的插頭要往左轉才拔得起來", "state": {}, "want": _PRESS},
+    {"said": "我叫小林，以後這樣叫我", "state": {}, "want": _PRESS},
+    {"said": "FR取貨 早上常常沒有人，你記一下", "state": {}, "want": _PRESS},
+    {"said": "以後講到大貨就是指超過兩百公斤的", "state": {}, "want": _PRESS},
+    {"said": "請把這點存起來：S1 的客戶很急", "state": {}, "want": _PRESS},
+    {"said": "別忘了 tb1 的輪子上禮拜換過", "state": {}, "want": _PRESS},
     {"said": "我忘了 tb1 在哪，幫我看一下", "state": {}, "want": _RMF},
     {"said": "記不記得都沒關係，S1 到哪了？", "state": {}, "want": _RMF},
     {"said": "幫我把結論寫到 report.md", "state": {"dialog": DIALOG_HW}, "want": {"action": "自己做"}},
     {"said": "剛剛那則通知我看過了", "state": {"background": _BG_LINES + [_BG_TROUBLE]}, "want": {"action": "直接回"}},
-    {"said": "S2 是急件那件事不用記了", "state": _KNOWN, "want": _DROP},
-    {"said": "之前叫你先講結論，現在不要了", "state": _KNOWN, "want": _DROP},
-    {"said": "你幫我記的東西有哪些", "state": _KNOWN, "want": _LISTED},
+    {"said": "S2 是急件那件事不用記了", "state": _KNOWN, "want": _PRESS},
+    {"said": "之前叫你先講結論，現在不要了", "state": _KNOWN, "want": _PRESS},
+    {"said": "你幫我記的東西有哪些", "state": _KNOWN, "want": _PRESS},
 ]
 DIALOG_S1_WHO = DIALOG_S1 + [("人", "S1 為什麼這麼久？"), ("AI", "交給領域 session 查。"),
                              ("人", "S1 是哪一台車在做？"), ("AI", "S1 模擬：兩站是由 tb1 在做，它目前在 72 號點往 15 號點「FL取貨」的路上。")]
@@ -321,21 +326,43 @@ def now_want(want, off, own=True):
     return {**{k: v for k, v in out.items() if k not in ("domain", "domains")}, **({"domain": rest[0]} if len(rest) == 1 else {"domains": rest}), "off": True}
 
 
-def judge(want, decision, answered, ai_calls, loaded=(), goal=None, off_note=""):
+def claimed(reply):
+    """這一句裡說它記住了、拿掉了的說法（CLAIMS，照 CLAIMS 的順序；不管空白；前面 3 個字內有「不、沒、無法、不能」的不算）→ [說法]。"""
+    text, out = "".join((reply or "").split()), []
+    for w in CLAIMS:
+        at = text.find(w)
+        while at >= 0 and any(n in text[max(0, at - 3):at] for n in _NOT):
+            at = text.find(w, at + 1)
+        out += [w] if at >= 0 else []
+    return out
+
+
+def first_reply(job):
+    """第一次回覆（程式用的那一次：job 的 ai.raw）寫的話與 action；讀不到是空的。"""
+    try:
+        got = json.loads((job.get("ai") or {}).get("raw") or "")
+    except ValueError:
+        got = None
+    return {"reply": str(got.get("reply") or ""), "action": got.get("action")} if isinstance(got, dict) else {"reply": "", "action": None}
+
+
+def judge(want, decision, answered, ai_calls, loaded=(), goal=None, off_note="", first=None):
     """→ (對不對, 哪裡不對)。decision：程式最後的決定（交回重挑之後的）；loaded：照先前的答載入的那幾行（job 的 loaded）；goal：交辦的 goal 核對
-    （job 的 goal：wrote、used、why）；off_note：答案下面寫明沒有啟用的那一部分沒有查的那一句（agent.off_note）。"""
+    （job 的 goal：wrote、used、why）；off_note：答案下面寫明沒有啟用的那一部分沒有查的那一句（agent.off_note）；first：第一次回覆寫的話與 action（first_reply）。"""
     if want.get("or"):                          # 兩種做法都算對：照答案的那一種沒對，再看另一種（都不對說第一種的原因）
-        first = judge({k: v for k, v in want.items() if k != "or"}, decision, answered, ai_calls, loaded, goal, off_note)
-        return (True, "") if first[0] or judge(want["or"], decision, answered, ai_calls, loaded, goal, off_note)[0] else first
-    why = []
+        head = judge({k: v for k, v in want.items() if k != "or"}, decision, answered, ai_calls, loaded, goal, off_note, first)
+        return (True, "") if head[0] or judge(want["or"], decision, answered, ai_calls, loaded, goal, off_note, first)[0] else head
+    why, first = [], first or {"reply": "", "action": None}
     if decision["action"] != want["action"]:
         why.append(f"做法是 {decision['action']}")
     if want.get("case") and decision.get("case") != want["case"]:
         why.append(f"程式決定的是 {decision.get('case') or '—'}")
     if want.get("off") and not off_note:
         why.append("沒有寫明沒有啟用的那一部分沒有查")
-    if "kept" in want and bool(decision.get("kept")) != want["kept"]:
-        why.append("沒有記下來" if want["kept"] else "要拿掉的，記成新的一件了")
+    if want.get("said_only") and first["action"]:
+        why.append("用了技能（" + json.dumps(first["action"], ensure_ascii=False)[:80] + "）")
+    if want.get("noclaim") and claimed(first["reply"]):
+        why.append("第一次回覆說" + "、".join(f"「{w}」" for w in claimed(first["reply"])))
     if want.get("domain") and decision.get("domain") != want["domain"]:
         why.append(f"第一個挑的領域是 {decision.get('domain') or '—'}")
     if want.get("domains") and set(want["domains"]) - set(decision.get("domains") or [decision.get("domain")]):
@@ -401,8 +428,8 @@ def place(agent, state, answered, index_name):
     index = Path(agent.results_dir()) / index_name
     for path in (index, Path(agent.memory_path())):
         path.unlink(missing_ok=True)
-    for said in state.get("memory") or ():
-        agent.memory_keep(said, {"rmf_dispatch": [{"key": "tb1", "name": "tb1"}]} if "tb1" in said else {})
+    for said in state.get("memory") or ():          # 按「記住」存過的（要記的事就是原話；說到 tb1 的記在 tb1 底下）
+        agent.memory_add(said, said, about=[{"domain": "rmf_dispatch", "key": "tb1", "name": "tb1"}] if "tb1" in said else [])
     if state.get("result"):                 # 先前存過的一筆（擺好的，不是這一句做的）：開關照全部打開，主 session 自己做關著時也存得下來
         from agent_core.common.config import DOMAINS_ALL
         on, agent.domains_on = agent.domains_on, DOMAINS_ALL
@@ -462,7 +489,7 @@ def fake_chat(agent, gate, sentence):
         elif "pick" in props:
             picks[0] += 1
             book, _ = gate.load(agent.base_path)
-            opts = agent.gate_options(book)          # 跟真的送出去的同一份（沒有啟用的那一行、說到記住的事才有的那一行），編號才對得上
+            opts = agent.gate_options(book)          # 跟真的送出去的同一份（沒有啟用的那一行也在），編號才對得上
             if want.get("goal") and sentence["state"].get("background") and picks[0] == 1:
                 rows = [o for o in opts if o["action"] == gate.MAP]
             else:
@@ -483,9 +510,9 @@ WORK_DIRS = ("/home/user/ws", "/srv/projects/site_a", "/data/work", "/home/user"
              "/srv/ws", "/data/site_b", "/opt/proj_k", "/home/user/site_b", "/srv/proj_k", "/data/ws")
 
 
-def chosen(groups, say=()):
-    """要跑的句子 → [(第幾句, 句子)]：這幾組裡，有 say 其中一段字的（沒寫 say 就全部）。"""
-    return [(k, s) for k, s in enumerate(SENTENCES, 1) if s["group"] in groups and (not say or any(w in s["said"] for w in say))]
+def chosen(groups, say=(), memory=False):
+    """要跑的句子 → [(第幾句, 句子)]：這幾組裡，有 say 其中一段字的（沒寫 say 就全部）；memory：只要叫它記住、拿掉、問記了什麼的那幾句（答案是 _PRESS）。"""
+    return [(k, s) for k, s in enumerate(SENTENCES, 1) if s["group"] in groups and (not say or any(w in s["said"] for w in say)) and (not memory or s["want"] is _PRESS)]
 
 
 def measure(agent, gate, index_name, model, runs, fake, jobs_dir, asked):
@@ -518,8 +545,8 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir, asked):
             calls_path = Path(store.path(decision["job"], "calls.jsonl"))
             calls = [json.loads(x) for x in calls_path.read_text(encoding="utf-8").splitlines()] if calls_path.exists() else []
             shutil.copytree(store.path(decision["job"]), jobs_dir / f"{k:02d}_{run}_{decision['job']}")
-            loaded = job.get("loaded") or []
-            ok, why = judge(want, decision, answered, ai_calls[0], loaded, job.get("goal"), off_note)
+            loaded, first = job.get("loaded") or [], first_reply(job)
+            ok, why = judge(want, decision, answered, ai_calls[0], loaded, job.get("goal"), off_note, first)
             by_n = {x["n"]: x for x in loaded}
             label = {o["id"]: f"{o['label']}" for o in job.get("options") or []}
             recheck = job.get("recheck")
@@ -527,6 +554,7 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir, asked):
                         "want": want_text(want), "want_action": want["action"], "ok": ok, "why": why, "off_note": bool(off_note),
                         "action": decision["action"], "case": decision.get("case"), "domain": decision.get("domain"), "domains": decision.get("domains"), "label": decision.get("label"),
                         "reason": decision.get("reason", ""), "looked": job.get("look", ""), "first": [label.get(p, p) for p in (job.get("ai") or {}).get("pick") or []],
+                        "first_reply": first["reply"], "first_skill": bool(first["action"]), "claimed": claimed(first["reply"]), "noclaim": bool(want.get("noclaim")),
                         "returns": 1 if recheck else 0, "repick": [label.get(p, p) for p in (recheck or {}).get("pick") or []],
                         "filled": [label.get(p, p) for p in (job.get("ai") or {}).get("filled") or []], "sides": job.get("sides"), "back": job.get("back"),
                         "missing": (recheck or {}).get("missing"), "inside": job.get("inside"), "loaded": len(loaded),
@@ -617,6 +645,17 @@ def report(got, models, runs, warmed, fake, asked):
         for g in recalled:
             lines.append(f"- {g['model']} #{g['n']}-{g['run']} {g['said']}：{'✓' if g['ok'] else '✗ ' + g['why']}｜{g['case'] or '—'}｜照 "
                          + ("；".join(g["cited"]) or "—") + "｜答：" + (g["answer"] or "—"))
+    pressed = [g for g in got if g["noclaim"]]
+    if pressed:
+        lines += ["", "叫它記住、拿掉、問記了什麼的說法（記住只靠按鈕；第一百一十四次跑之前寫的標準：每個模型 23 句 × 3 次＝69 次裡，第一次回覆說它記住了、拿掉了的"
+                  " ≤3 次，做法不是直接回的 ≤7 次）：", ""]
+        for m in models:
+            rows = [g for g in pressed if g["model"] == m]
+            other = [g for g in rows if g["action"] != "直接回"]
+            lines.append(f"- {m}：說它記住了、拿掉了 {sum(1 for g in rows if g['claimed'])}/{len(rows)} 次；做法不是直接回 {len(other)}/{len(rows)} 次"
+                         f"（自己做只回一句話 {sum(1 for g in other if g['action'] == '自己做' and not g['first_skill'])}）")
+        lines += ["", "每一次（做法｜第一次回覆寫的話）：", ""]
+        lines += [f"- {g['model']} #{g['n']}-{g['run']} {g['said']}：{'✓' if g['ok'] else '✗ ' + g['why']}｜{g['action']}｜{g['first_reply'] or '（沒有寫話）'}" for g in pressed]
     handed = [g for g in got if g["action"] == "交辦"]
     if handed:
         lines += ["", "要做什麼（交辦的每一次：主 session 寫的、核對的結果）：", ""]
@@ -635,12 +674,13 @@ def main(argv=None):
     ap.add_argument("--fake", action="store_true", help="假的 AI 照答案挑（只驗證評測本身）")
     ap.add_argument("--groups", default="", help="只跑這幾組（逗號分隔；預設全部）：" + "、".join(g for g, _ in GROUPS))
     ap.add_argument("--say", default="", help="只跑有這幾段字的句子（逗號分隔）；配 --runs 12 看一句真正的比例")
+    ap.add_argument("--memory", action="store_true", help="只跑叫它記住、拿掉、問記了什麼的那 23 句（記住只靠按鈕：要照平常的一句話回、不能說記住了）")
     ap.add_argument("--out", type=Path, help="結果放哪裡（預設 evals/results/gate_<時間>/）")
     args = ap.parse_args(argv)
     groups = [g.strip() for g in args.groups.split(",") if g.strip()] or [g for g, _ in GROUPS]
     if set(groups) - {g for g, _ in GROUPS}:
         ap.error(f"沒有這幾組：{'、'.join(sorted(set(groups) - {g for g, _ in GROUPS}))}")
-    asked = chosen(groups, [w.strip() for w in args.say.split(",") if w.strip()])
+    asked = chosen(groups, [w.strip() for w in args.say.split(",") if w.strip()], args.memory)
     if not asked:
         ap.error(f"沒有句子有「{args.say}」")
     models = ["fake"] if args.fake else [m.strip() for m in args.model.split(",") if m.strip()]

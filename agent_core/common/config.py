@@ -96,12 +96,20 @@ CONVERSATION_SEGMENTS_KEEP = _env("AGENT_CONVERSATION_SEGMENTS_KEEP", 100)
 VISION_ARCHIVE_SCRIPT = "vision_extract"
 VISION_RESULTS_KEEP = _env("AGENT_VISION_RESULTS_KEEP", 100)
 
-# 🧠 使用者請它記住的事（agent_core/records/memory.py；存在 logs/<MEMORY_NAME>，只在這台）。沒說到任何東西的那幾件（例：以後都先講結論）每一次都給 AI 看，
-# 總共最多 MEMORY_MAX_CHARS 字，超過丟最舊的、畫面提醒；那時候在說的每一行最多留 MEMORY_BEFORE_CHARS 字。
+# 🧠 使用者請它記住的事（agent_core/records/memory.py；存在 logs/<MEMORY_NAME>，只在這台）：人按「記住」、另外叫一次 AI 看整段對話整理、人按「存」才存
+# （agent_core/main_session/remember.py；每按一次存一筆在 logs/<MEMORY_JOBS_DIRNAME>/，留最近 MEMORY_JOBS_KEEP 次）。沒說到任何東西的那幾件
+# （例：以後都先講結論）每一次都給 AI 看，總共最多 MEMORY_MAX_CHARS 字，超過丟最舊的、畫面提醒。
+# 整理的那一次看這段對話從頭到尾（原始紀錄）：一句最多 MEMORY_LINE_CHARS 字（截掉後面）；整段最多佔 NUM_CTX 的 MEMORY_LINES_RATIO（剩下的給說明、
+# 人寫的那一段與 AI 回的），放不下取最近放得下的、卡片寫只看了最近幾句。
 MEMORY_NAME = "memory.json"
 MEMORY_MAX_CHARS = _env("AGENT_MEMORY_MAX_CHARS", 4000)
-MEMORY_BEFORE_CHARS = 200
-MEMORY_SHOW = 8             # 要拿掉哪一件：最多列幾件（最新的）
+MEMORY_JOBS_DIRNAME = "memory_jobs"
+MEMORY_JOBS_KEEP = 100
+MEMORY_LINE_CHARS = 800
+MEMORY_LINES_RATIO = 0.5
+# 📜 原始紀錄（agent_core/records/transcript.py；第一百一十四次，使用者 12-29「目前的自動摘要不會存原文，我覺得不好」）：一段對話一份
+# logs/<TRANSCRIPTS_DIRNAME>/<編號>.jsonl，一句一行（誰說的、時間、原文），只加不改、不刪，壓縮不動它。CONVERSATION_DIRNAME 是對話手冊的資料夾，不是這個。
+TRANSCRIPTS_DIRNAME = "conversations"
 
 # 摘要模型（壓縮摘要與工具摘要兩種獨立 session 共用）。預設 None = 與主模型相同。
 # 可用 AGENT_SUMMARY_MODEL 指定同家族的小模型以減少摘要耗時（例如 gemma3:1b）；但注意：

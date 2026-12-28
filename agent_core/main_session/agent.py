@@ -26,16 +26,18 @@ from ..records.memory import MemoryMixin
 from .orchestrator import DomainMixin
 from ..records.perf import PerfMixin
 from .prompt import PromptMixin
+from .remember import RememberMixin
 from ..common.stopping import StopMixin
 from ..verification.tool_summary import ToolSummaryMixin
 from ..records.tool_use_index import ToolUseIndexMixin
 from ..records.trajectory import TrajectoryMixin
+from ..records.transcript import TranscriptMixin
 from ..verification.turn_guard import TurnGuardMixin
 
 
 class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
                  ToolSummaryMixin, ToolUseIndexMixin, ArchiveMixin, TrajectoryMixin, CompressionMixin,
-                 PerfMixin, TurnGuardMixin, DomainMixin, DirectMixin, GateMixin, LookupMixin, MemoryMixin, CaseMixin, StopMixin):
+                 PerfMixin, TurnGuardMixin, DomainMixin, DirectMixin, GateMixin, LookupMixin, MemoryMixin, RememberMixin, CaseMixin, TranscriptMixin, StopMixin):
     def __init__(self, model="gemma4:e4b", max_history=None, summary_model=None):
         # max_history：訊息「則數」滑動視窗，預設停用（None）。上下文大小統一以 token 門檻
         # （TOKEN_THRESHOLD）觸發壓縮歸檔；這個參數只保留作為極端情境的保險絲，需要時再開。
@@ -155,6 +157,7 @@ class SkillAgent(ConversationMixin, PromptMixin, DispatchMixin, GuardMixin,
         # =========================
         self.session_id = time.strftime("%Y%m%d_%H%M%S")
         self.trajectory = []
+        self.transcript_begin()     # 原始紀錄（records/transcript.py）：一段對話一份，新對話（reset_conversation）再換一份
         # 編號跨 session 全域遞增：從既有存檔（logs/tool_results/）的最大編號續編。純數字的 #16 才能在任何一次啟動
         # 都指到同一份存檔——工具使用檢索清單（_tool_use_index_block）就是靠這個讓模型只需要抄編號、不必抄檔名。
         # 配號走 _next_id（上鎖：背景壓縮也會為被壓縮的對話片段配號）。

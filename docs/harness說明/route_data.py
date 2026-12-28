@@ -100,7 +100,7 @@ def docs(ref):
         {"key": "conv_book", "name": "對話手冊", "layer": "主 session", "kind": "手冊", "path": conv_book,
          "count": f"第一關 {g.get('第一關', 0)} 種（AI 挑）、程式自己接 {g.get('程式', 0)} 種、程式判出來的狀況 {g.get('非預期', 0)} 種"
                   f"（版本 {read(conv_book).split('version:', 1)[1].split()[0]}）",
-         "what": "人說的一句分哪幾種、每一種程式接著怎麼做（直接回、照先前的答、自己做、交辦、列按鈕、記住）",
+         "what": "人說的一句分哪幾種、每一種程式接著怎麼做（直接回、照先前的答、自己做、交辦、列按鈕）",
          "snip": section(conv_book, "問先前的", ["做法", "要看"]),
          "reads": [(ref("agent_core/main_session/gate.py", "def load("), "讀手冊、核對寫法"),
                    (ref("agent_core/main_session/gate.py", "def handbook_block"), "清單：一種一行放進 system prompt")],

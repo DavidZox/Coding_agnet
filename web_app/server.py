@@ -273,6 +273,29 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             agent.memory_drop([str(self._read_json().get("drop") or "")])
             self._send_json(memory_view())
             return
+        if self.path in ("/api/memory/draft", "/api/memory/save"):
+            # 輸入框旁的「記住」（agent_core/main_session/remember.py）：draft {text} → 另外叫一次 AI 看原始紀錄整理成一張卡（還沒存）；save {job, keep, replace}
+            # → 卡片上按了「存」（勾了要取代的那幾件）或「取消」。整理時看原始紀錄（AI 回答到一半的那一則還沒寫進去），所以跟對話用同一把 lock：AI 在回答的時候不收
+            if not lock.acquire(blocking=False):
+                self._send_json({"error": "AI 還在回答，等它答完（或按中止）再按「記住」"}, status=409)
+                return
+            try:
+                data = self._read_json()
+                agent.stop_event = threading.Event()        # 這一次的：上一回合按的中止不算到這裡
+                if self.path == "/api/memory/draft":
+                    self._send_json({"card": agent.memory_draft(str(data.get("text") or ""))})
+                else:
+                    self._send_json(agent.memory_save(str(data.get("job") or ""), bool(data.get("keep")), [str(x) for x in data.get("replace") or []]))
+            except ValueError as e:
+                self._send_json({"error": str(e)}, status=400)
+            except Stopped:
+                self._send_json({"error": "中止了，沒有整理"}, status=409)
+            except Exception as e:
+                traceback.print_exc()
+                self._send_json({"error": f"伺服器處理「記住」時發生錯誤：{e}"}, status=500)
+            finally:
+                lock.release()
+            return
         if self.path == "/api/restart":
             # 存了的設定要重新啟動才用新的值：AI 在回答的時候不做（那一回合拿著對話的 lock）
             if not lock.acquire(blocking=False):
@@ -435,13 +458,17 @@ class ConsoleHandler(BaseHTTPRequestHandler):
 
 
 def memory_view():
-    """「記住的事」那一頁要畫的（新的在前）：{items: [{id, said（原話）, when, about（說到哪些東西；沒有是每一次都看）, before（指著前面說的才有）}], problem: 讀不懂的原因}。"""
+    """「記住的事」那一頁要畫的（新的在前）：{items: [{id, what（要記的事）, said（人寫的原話）, quote: [引用的句子], when, about（說到哪些東西；沒有是每一次都看）,
+    how（AI 補了指的是什麼、AI 看過沒有要換的，或存原話與為什麼）, replaced（被取代的：什麼時候、被哪一件；沒有是空的）}], problem: 讀不懂的原因}。"""
     try:
         items = agent.memory_items()
     except ValueError as e:
         return {"items": [], "problem": str(e)}
-    return {"problem": "", "items": [{"id": x["id"], "said": x["said"], "when": memory.when(x), "about": list(dict.fromkeys(a["name"] for a in x["about"])),
-                                      "before": x["before"] if x["points"] else []} for x in reversed(items)]}
+    whats = {x["id"]: x["what"] for x in items}
+    by = lambda x: f"{memory.when(x['replaced_at'])} 被「{whats[x['replaced_by']]}」取代" if x["replaced_by"] in whats else f"{memory.when(x['replaced_at'])} 被取代（取代它的那一件拿掉了）"
+    return {"problem": "", "items": [{"id": x["id"], "what": x["what"], "said": x["said"], "quote": [q["text"] for q in x["quote"]], "when": memory.when(x["at"]),
+                                      "about": list(dict.fromkeys(a["name"] for a in x["about"])), "how": x["how"], "replaced": by(x) if x.get("replaced_by") else ""}
+                                     for x in reversed(items)]}
 
 
 def restart():

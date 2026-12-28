@@ -1,9 +1,11 @@
-"""給 Ollama format= 的 JSON schema：主對話回覆、領域 session 的回覆、滾動摘要、工具摘要、提煉、第 1 級修正、聽懂人說的話（從程式列的挑）。"""
+"""給 Ollama format= 的 JSON schema：主對話回覆、領域 session 的回覆、滾動摘要、工具摘要、提煉、第 1 級修正、聽懂人說的話（從程式列的挑）、整理人按「記住」寫的那一段。"""
 from .config import (DOMAIN_ANSWER_CHARS, DOMAIN_GOAL_CHARS, DOMAIN_ITEM_CHARS, DOMAIN_ITEMS_MAX, DOMAIN_REFS_MAX, PICK_REASON_CHARS,
                      REPLY_ARGS_CHARS, REPLY_COMMAND_CHARS, REPLY_THOUGHT_CHARS, SCHEMA_MAX_CHARS)
 
 DOMAIN_REPLY_CHARS = 600         # 領域 session 每一輪的 reply（一句這一步在做什麼，回報時一句總結）
 DOMAIN_SKILL_CHARS = 80          # 領域 session 選的技能名稱
+MEMORY_SWAP_CHARS = 300          # 人按「記住」時另外叫的那一次 AI 寫的 from、to（各照抄一段字）
+MEMORY_SWAPS_MAX = 10            # 一次最多換幾處（一件事裡指著對話的字不多；有上限才不會一直列下去）
 
 
 def _text(n):
@@ -108,6 +110,16 @@ def back_schema(names):
 def goal_schema():
     """人按了清單上的一個領域（gate.gate_choose）：主 session 在同一段對話裡寫要交給它做什麼——reason（一句為什麼）、goal（一句做事的話）。"""
     props = {"reason": _text(PICK_REASON_CHARS), "goal": _text(DOMAIN_GOAL_CHARS)}
+    return {"type": "object", "properties": props, "required": list(props)}
+
+
+def memory_schema(shown):
+    """人按了「記住」（agent_core/main_session/remember.py）：另外叫的那一次 AI——lines（指的是程式列的這段對話的哪幾句：只收列出來的編號 shown（原始紀錄的第幾句），
+    可以是空的；還沒有話時只能是空的）、swaps（人寫的哪幾個字換成那幾句裡的哪幾個字：from、to 各照抄一段，沒有指著對話的字是空的）。要記的事由程式照 swaps 換字做；
+    其他（引用的原文、說到的東西、什麼時候用）也都是程式做的，不給它填。lines 在前：先填指的是哪幾句，再從那幾句抄。"""
+    lines = {"type": "array", "items": {"type": "integer", "enum": list(shown)} if shown else {"type": "integer"}, "maxItems": len(shown)}
+    swap = {"type": "object", "properties": {"from": _text(MEMORY_SWAP_CHARS), "to": _text(MEMORY_SWAP_CHARS)}, "required": ["from", "to"]}
+    props = {"lines": lines, "swaps": {"type": "array", "items": swap, "maxItems": MEMORY_SWAPS_MAX}}
     return {"type": "object", "properties": props, "required": list(props)}
 
 
