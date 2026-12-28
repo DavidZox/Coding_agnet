@@ -493,6 +493,7 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir, asked):
         want = now_want(s["want"], off, own)
         for run in range(1, runs + 1):
             answered, ai_calls = [], [0]
+            agent.reset_conversation()           # 每一句先重設（跟網頁、命令列啟動時一樣先放系統提示）：以前跑完才重設，整輪第一句沒有系統提示（第一百一十次）
             place(agent, s["state"], answered, index_name)
             agent.current_cwd = WORK_DIRS[(run - 1) % len(WORK_DIRS)]           # 擺好之後才設：擺一筆存過的結果要真的跑一次工具，跑完會換回暫存資料夾的亂數名字
             inner = fake_chat(agent, gate, s) if fake else real
@@ -533,7 +534,6 @@ def measure(agent, gate, index_name, model, runs, fake, jobs_dir, asked):
                         "first_ms": [c["ms"] for c in calls if c.get("role") == "first"],
                         "recheck_ms": [c["ms"] for c in calls if c.get("role") == "recheck"], "answer_ms": [c["ms"] for c in calls if c.get("role") == "answer"],
                         "turn_ms": turn_ms, "raw": [c["raw"] for c in calls], "job": decision["job"]})
-            agent.reset_conversation()
     return got
 
 

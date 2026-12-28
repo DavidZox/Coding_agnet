@@ -17,7 +17,6 @@ sys.path.insert(0, PROJECT)
 from agent_core.main_session import mood          # noqa: E402
 
 TIMES = ("09:12", "13:47", "16:30")               # 跟實驗同樣的三個時間
-DO = set(mood.DOING)
 
 
 def epoch_of(hhmm):
@@ -26,7 +25,7 @@ def epoch_of(hhmm):
 
 
 def score(rows, items):
-    """[(id, 判的)…] → 分數：對的比例（全部、每一批）、要緊的錯（「不要…」判成去做、取消類判成不要）、之後叫我判得準不準、三次一樣的、秒數。"""
+    """[(id, 判的)…] → 分數：對的比例（全部、每一批）、要緊的錯（「不要…」判成去做——跟程式的 doing 一樣，判成在問、不要以外的都算去做（第一百一十次起；以前只算現在就做、之後叫我）——、取消類判成不要）、之後叫我判得準不準、三次一樣的、秒數。"""
     by = {x["id"]: x for x in items}
     preds = defaultdict(list)
     for r in rows:
@@ -40,7 +39,7 @@ def score(rows, items):
     cancel = [k for i, ks in preds.items() if "取消類" in by[i]["note"] for k in ks]
     later_only = [k for i, ks in preds.items() if by[i]["want"] == [mood.LATER] for k in ks]
     said_later = [(i, k) for i, ks in preds.items() for k in ks if k == mood.LATER]
-    out.update({"「不要…」判成去做": f"{sum(k in DO for k in dont)}/{len(dont)}", "取消類判成不要": f"{sum(k == mood.DONT for k in cancel)}/{len(cancel)}",
+    out.update({"「不要…」判成去做": f"{sum(k not in mood.NOT_DOING for k in dont)}/{len(dont)}", "取消類判成不要": f"{sum(k == mood.DONT for k in cancel)}/{len(cancel)}",
                 "之後叫我抓得到": f"{sum(k == mood.LATER for k in later_only)}/{len(later_only)}",
                 "判成之後叫我的對": f"{sum(mood.LATER in by[i]['want'] for i, _ in said_later)}/{len(said_later)}",
                 "判不出來": sum(k is None for ks in preds.values() for k in ks), "三次一樣": f"{sum(len(set(ks)) == 1 for ks in preds.values())}/{len(preds)}",

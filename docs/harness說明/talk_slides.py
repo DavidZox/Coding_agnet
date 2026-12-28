@@ -42,17 +42,25 @@ def remind(M, D):
     T, A = M.T, M.ACTC
     s = M.content(f"設提醒走一次：說「{D['said']}」", key="remind",
                   sub=f"真的那一次（{D['run']}，{D['model']}，網頁）：從說到回覆 {D['sec']} 秒（第一次含模型載入），到站後 {D['lag']} 秒通知；藍＝程式、橘＝AI、紅＝人")
-    w, h, gx = 2.38, 2.0, 0.15
+    n1, h, gx = (len(D["steps"]) + 1) // 2, 2.0, 0.15                    # 第一排幾格（第一百一十次多了句型站：11 步 → 6＋5）
+    ends = {}
     for k, st in enumerate(D["steps"]):
-        row, col = divmod(k, 5)
+        row = int(k >= n1)
+        per, col = (n1, k) if not row else (len(D["steps"]) - n1, k - n1)
+        w = (12.5 - gx * (per - 1)) / per
         x, y = 0.4 + col * (w + gx), 1.5 + row * (h + 0.3)
         c = A[st["who"]]
-        body = [[(f"{k + 1}　{st['name']}", {"size": 12, "bold": True, "color": c}), (f"　{st['at']}" if st["at"] else "", {"size": 9, "color": T.TEXT_2})]]
-        body += [[(cut(x_, 76), {"size": 9.5})] for x_ in st["say"]] + [[("　".join(st["refs"]), {"size": 7.5, "color": T.ACCENT_1})]] * bool(st["refs"])
-        M.text(s, x, y, w, h, body, size=9.5, fill=c, tint=0.87, after=2, margin=0.07, name=st["name"])
+        for z in (1.0, 0.92, 0.85, 0.78):                                  # 格子窄、字多的縮小一點
+            body = [[(f"{k + 1}　{st['name']}", {"size": 12 * z, "bold": True, "color": c}), (f"　{st['at']}" if st["at"] else "", {"size": 9 * z, "color": T.TEXT_2})]]
+            body += [[(cut(x_, 76), {"size": 9.5 * z})] for x_ in st["say"]] + [[("　".join(st["refs"]), {"size": 7.5 * z, "color": T.ACCENT_1})]] * bool(st["refs"])
+            if M.filled(body, w, 0.07) <= h - 0.14:
+                break
+        M.text(s, x, y, w, h, body, size=9.5 * z, fill=c, tint=0.87, after=2, margin=0.07, name=st["name"])
         if col:
             M.arrow(s, x - gx, y + h / 2, x, y + h / 2)
-    M.route(s, [(0.4 + 4 * (w + gx) + w / 2, 1.5 + h), (0.4 + 4 * (w + gx) + w / 2, 1.5 + h + 0.15), (0.4 + w / 2, 1.5 + h + 0.15), (0.4 + w / 2, 1.5 + h + 0.3)], T.TEXT_2, width=1.5)
+        if (row, col) in ((0, per - 1), (1, 0)):
+            ends[row] = x + w / 2                                           # 第一排最後一格、第二排第一格的中間：接起來
+    M.route(s, [(ends[0], 1.5 + h), (ends[0], 1.5 + h + 0.15), (ends[1], 1.5 + h + 0.15), (ends[1], 1.5 + h + 0.3)], T.TEXT_2, width=1.5)
     why = [("為什麼照手冊做", "這件事要兩步：先追、再設提醒。以前讓 AI 自己選技能、填參數，39 次裡 16 次追到人沒提過的那一包；現在手冊把兩步寫好，名字由程式填。", "程式"),
            ("為什麼要按「對」、為什麼不讓 AI 重講", "時機（或定期檢查的條件）是 AI 挑的，可能不是你的意思；沒按之前什麼都沒設。以前 AI 重講時常說「已經設好了」，所以改成用技能自己的話直接回。", "人"),
            ("量到的", "背景在追一包時的 7 種說法各 3 次：26b 20／21、e4b 19／21。e4b 有時把「第二站到了跟我說」當成在問現況。", "AI")]

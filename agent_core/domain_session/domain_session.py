@@ -319,7 +319,7 @@ class DomainSession(ReportChecks):
         acts = {a["id"]: a for a in handbook.acts_of(listed, self.agent.background_spec)}
         known = [_h("name_line", name=h["name"], what=h["what"]) for h in home["found"]] + [_h("say_line", word=w, name=n) for w, n in handbook.spoken(
             listed, job["question"], {h["kind"] for h in home["found"]}, handbook.requests(listed, self.agent.background_spec),
-            doing=bool(home.get("doing")))]      # 要它做事的字只在句型站判成現在就做、之後叫我時寫（交辦單帶來的）
+            doing=bool(home.get("doing")))]      # 要它做事的字在句型站判成在問、不要時不寫（交辦單帶來的）
         other = home.get("other")
         known += [f"- {other['text']}"] if other else []
         names = _h("names", lines="\n".join(known)) if known else ""

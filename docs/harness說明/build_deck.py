@@ -88,6 +88,16 @@ def capacity(w, h, size, margin=0.1, spacing=1.25):
     return int((w - 2 * margin) * 144 / size * 0.92), int((h - 2 * margin) * 72 / (size * spacing))
 
 
+def filled(body, w, margin=0.06, after=2):
+    """一格字估的高度（英吋）：[[(字, {size…})…]…] 每一段照它自己的字級換行；中文一行約字級的 1.45 倍高（照轉出來的圖量的）。
+    放不下時縮小字級用（ask_slides 的整條路、talk_slides 的設提醒走一次）。"""
+    total = 0.0
+    for para in body:
+        size = max(o["size"] for _, o in para)
+        total += max(1, len(wrap("".join(t for t, _ in para), capacity(w, 1, size, margin)[0]))) * size * 1.45 / 72 + after / 72
+    return total
+
+
 # ---------------------------------------------------------------- 形狀與字（照調度系統剪報）
 def style(run, size=14, bold=False, color=T.TEXT_1, italic=False):
     f = run.font

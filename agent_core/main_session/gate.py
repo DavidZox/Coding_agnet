@@ -483,7 +483,7 @@ class GateMixin:
         extra = [{"role": "user", "content": content or said}]
         down = self.model_check(self.model) if self.model_check else ""      # 叫 AI 之前先問叫不叫得到（網頁才接；stopping.model_down）
         job["mood"] = None if down else self._gate_mood(job, said)          # 句型站：不帶對話、另外叫一次 AI，判這一句是哪一種（mood.py）
-        job["doing"] = job["mood"] in mood.DOING                            # 要它做事（現在就做、之後叫我）：手冊「要它做事」的那幾節的字才算
+        job["doing"] = job["mood"] not in mood.NOT_DOING                    # 要它做事（判成在問、不要以外的，告訴、判不出來也算）：手冊「要它做事」的那幾節的字才算
         note = self._gate_look(job, current, said)                      # 先查：這一句裡的名字是什麼，接在人說的那一句後面
         if note:
             extra.append(program_message(note))
@@ -738,8 +738,8 @@ class GateMixin:
     def _gate_asked(self, job):
         """這一句是在要哪幾個領域做事（說到它的手冊要它做事的那幾節認得的字，又說到那個領域的東西：「第二站到了叫我」）→ [領域]。AI 有時把它挑成問先前的（背景剛好有一則很像的
         提醒，就回「已經設好了」）或要記住的，結果什麼都沒做（設計筆記 2.271）。要它做事的那幾節（handbook.requests）也算寫「做不到」的：在追 S1 時說「把 S1 取消」，
-        AI 挑了問先前的、照在追的那幾行回「S1 模擬：兩站」，該回的是手冊的「做不到」（待辦 #167）。句型站判成現在就做、之後叫我才算（job 的 spoken 已經照這個查：
-        handbook.spoken 的 doing）：「S1 你現在有在追嗎？」是在問，「不要取消 S1」是不要，都不算。"""
+        AI 挑了問先前的、照在追的那幾行回「S1 模擬：兩站」，該回的是手冊的「做不到」（待辦 #167）。句型站判成在問、不要的不算，其他的都算（job 的 spoken 已經照這個查：
+        handbook.spoken 的 doing）：「S1 你現在有在追嗎？」是在問，「不要取消 S1」是不要，都不算；「第二站到了跟我說」判成告訴也算（第一百一十次）。"""
         reg = self.domain_registry()["all"]
         return [n for n, got in job["spoken"].items() if any(name in handbook.requests(reg[n]["asks"], self.background_spec) for _, name in got)]
 

@@ -243,12 +243,19 @@ def skills(talk, ref, ask, todo_line):
 def collect(d, ref, ask, talk=""):
     """d：capture.py 錄的資料夾；ask：ask_data.collect 的結果；talk：模擬 run s1 --talk 的那一次（有給才有「怎麼挑技能」那三張）→ 那幾張的資料。"""
     calls = [json.loads(x) for x in open(os.path.join(d, "logs", "model_calls.jsonl"), encoding="utf-8") if x.strip()]
+    by = {}                                                                     # 照回的格子分：句型站（kind）、主 session（reason）、挑一節（picks）、寫一兩句（answers）
+    for c in calls:
+        r = json.loads(c["response"])
+        by.setdefault("mood" if "kind" in r else "first" if "reason" in r else "pick" if "picks" in r else "say" if "answers" in r else "?", []).append(c)
+    assert all(len(by.get(k) or []) == 1 for k in ("first", "pick", "say")), f"錄的那一次主 session、挑一節、寫一兩句要各一次：{ {k: len(v) for k, v in by.items()} }"
+    main_call, pick_call, say_call = by["first"][0], by["pick"][0], by["say"][0]
+    at = {st["key"]: st["n"] for st in ask["stations"]}                          # 「二、走一次：有人問」的第幾站（照站的名字找）
     gate_job = json.load(open(glob.glob(os.path.join(d, "logs", "gate_jobs", "*", "job.json"))[0], encoding="utf-8"))
     dom_job = json.load(open(glob.glob(os.path.join(d, "logs", "domain_jobs", "*", "job.json"))[0], encoding="utf-8"))
     four, links = docs(ref)
     look = [ln.lstrip("- ") for ln in (gate_job.get("look") or "").split("\n")[1:] if ln.strip()]
     assert look, "錄的那一次第一關沒有查到名字：例子要有名字（S1）"
-    head = calls[0]["messages"][0]["content"]
+    head = main_call["messages"][0]["content"]
     assert "\n清單：\n" in head, "錄的那一次 system prompt 沒有對話手冊的清單：格式變了，route_data.py 要跟著改"
     options = [ln for ln in head.split("\n清單：\n", 1)[1].split("\n") if ln[:1].isdigit()]
     off_ids = [o["id"] for o in gate_job["options"] if o.get("off")]          # 關掉的領域那幾行（字跟打開時一樣，程式自己記關著；網頁預設只開調度系統時有）
@@ -256,11 +263,11 @@ def collect(d, ref, ask, talk=""):
     assert dom_ids, "清單上沒有啟用的「領域的事」：例子要交給領域"
     dom_rows = f"第 {dom_ids[0]} 行" if len(dom_ids) == 1 else f"第 {'、'.join(dom_ids)} 行"
     off_rows = f"；第 {'、'.join(off_ids)} 行是關掉的領域（字跟打開時一樣，挑了由程式回沒有啟用）" if off_ids else ""
-    tail = calls[0]["messages"][-1]["content"]
+    tail = main_call["messages"][-1]["content"]
     index = [ln.lstrip("- ") for ln in tail.split("## 先前的東西", 1)[1].split("\n")[1:] if ln.strip()]
-    first = json.loads(calls[0]["response"])
+    first = json.loads(main_call["response"])
     kind = next(o for o in gate_job["options"] if o["id"] == first["pick"][0])
-    main_doss = cut(calls[0]["messages"], [
+    main_doss = cut(main_call["messages"], [
         (0, "", "角色與規則", "提示檔", "prompts/AGENT.md、prompts/harness/system_prompt.md：每一次都一樣"),
         (0, "## Tasks", "交辦一節：每個領域一行", "領域清單", "照領域清單（每個啟用的領域 SKILLS.md 開頭那一句）"),
         (0, "## Available Skills", "技能索引", "技能說明", "skills_system/SKILLS.md：主 session 自己的技能"),
@@ -270,13 +277,13 @@ def collect(d, ref, ask, talk=""):
         (2, "", "系統先查到的名字", "名單", "程式照讀法檔讀調度系統、照領域知識拓樸認出來的；只說是什麼，不說答案"),
         (2, "[harness state]", "目前狀態", "提示檔", "工作目錄（程式填的）"),
         (2, "## 先前的東西", "先前的東西的目錄", "對話知識拓樸", "對話知識拓樸每一節現在幾行；內容挑了問先前的才載入")])
-    pick_doss = cut(calls[1]["messages"], [
+    pick_doss = cut(pick_call["messages"], [
         (0, "", "怎麼挑（規則）", "提示檔", "prompts/domain/handbook.md 的 pick_system"),
         (1, "【要回答的項目】", "要回答的項目", "交辦單", "程式照人的原話切，一句一項（交辦單帶過來）"),
         (1, "【使用者的原始問題】", "原話", "人", "交辦單帶過來"),
         (1, "【系統查過的名字】", "系統查過的名字", "名單", "主 session 那一關查到的，跟著交辦單帶過來，不用再找一次"),
         (1, "【手冊】", "領域手冊的目錄", "領域手冊", "第二部分每一節一行（名稱、對象、查得到、例），只列跟查到的名字有關的")])
-    say_doss = cut(calls[2]["messages"], [
+    say_doss = cut(say_call["messages"], [
         (0, "", "怎麼答（規則）", "提示檔", "prompts/domain/handbook.md 的 answer_system"),
         (1, "【第 1 份】", "#1：程式照那一節的做法查的", "程式查的", "status_check 照讀法檔讀事件資料庫與網頁，照流程卡寫成幾行"),
         (1, "【使用者問的】", "原話", "人", "交辦單帶過來")])
@@ -296,39 +303,39 @@ def collect(d, ref, ask, talk=""):
         hit = next((ln for ln in r1 if prefix in ln), None)
         assert hit, f"#1 沒有「{prefix}」那一行：status_check 寫的變了，route_data.py 要跟著改"
         lines_from.append({"line": hit, "from": say, "src": src, "raw": raw})
-    picks = json.loads(calls[1]["response"])["picks"]
-    say = json.loads(calls[2]["response"])["answers"][0]["text"]
+    picks = json.loads(pick_call["response"])["picks"]
+    say = json.loads(say_call["response"])["answers"][0]["text"]
     menu = next(b for b in pick_doss[1]["blocks"] if b["src"] == "領域手冊")["lines"][1:]
     R = ref
     main = [
-        {"n": 1, "name": "人問", "actor": "人", "value": ask["ask"], "link": 1, "refs": [(R("web_app/flows.py", "def gate_turn"), "網頁收到一句")]},
-        {"n": 2, "name": "檢索：查名字", "actor": "程式", "value": "；".join(look) + f"（{(gate_job.get('roster') or {}).get('ms', 0)} 毫秒）", "link": 1,
+        {"n": 1, "name": "人問", "actor": "人", "value": ask["ask"], "link": at["ask"], "refs": [(R("web_app/flows.py", "def gate_turn"), "網頁收到一句")]},
+        {"n": 2, "name": "檢索：查名字", "actor": "程式", "value": "；".join(look) + f"（{(gate_job.get('roster') or {}).get('ms', 0)} 毫秒）", "link": at["look"],
          "refs": [(R("agent_core/retrieval/lookup.py", "def _gate_roster"), "每個領域：名單那一行 → 讀法檔"), (R("agent_core/retrieval/roster.py", "def match(said"), "名字對名單")]},
-        {"n": 3, "name": "檢索：目錄", "actor": "程式", "value": "；".join(index), "link": 2,
+        {"n": 3, "name": "檢索：目錄", "actor": "程式", "value": "；".join(index), "link": at["gate"],
          "refs": [(R("agent_core/main_session/gate.py", "def drawer_index"), "照對話知識拓樸寫目錄")]},
         {"n": 4, "name": "對話手冊的清單", "actor": "程式", "value": f"{len(options)} 行：" + "、".join(o.split("：")[0].split(". ", 1)[1] for o in options[:3]) + "…",
-         "link": 2, "refs": [(R("agent_core/main_session/gate.py", "def handbook_block"), "一種一行＋每個領域一行")]},
-        {"n": 5, "name": "AI 第一次回覆：挑一種", "actor": "AI", "value": f"pick {first['pick'][0]}「{kind['label']}」；goal：{first['action']['task']['goal']}", "link": 2,
+         "link": at["gate"], "refs": [(R("agent_core/main_session/gate.py", "def handbook_block"), "一種一行＋每個領域一行")]},
+        {"n": 5, "name": "AI 第一次回覆：挑一種", "actor": "AI", "value": f"pick {first['pick'][0]}「{kind['label']}」；goal：{first['action']['task']['goal']}", "link": at["gate"],
          "refs": [(R("agent_core/main_session/gate.py", "def _gate_first"), "同一段對話裡的第一次回覆")]},
-        {"n": 6, "name": "程式寫交辦單", "actor": "程式", "value": f"goal＋原話一句一項（{len(dom_job['items'])} 項）＋查到的名字", "link": 3,
+        {"n": 6, "name": "程式寫交辦單", "actor": "程式", "value": f"goal＋原話一句一項（{len(dom_job['items'])} 項）＋查到的名字", "link": at["task"],
          "refs": [(R("agent_core/main_session/gate.py", "def task_of"), "照欄位寫，不叫 AI")]}]
     domain = [
-        {"n": 1, "name": "收到交辦單", "actor": "程式", "value": f"goal：{dom_job['goal']}；項目：" + "、".join(dom_job["items"]), "link": 3,
+        {"n": 1, "name": "收到交辦單", "actor": "程式", "value": f"goal：{dom_job['goal']}；項目：" + "、".join(dom_job["items"]), "link": at["task"],
          "refs": [(R("agent_core/main_session/orchestrator.py", "def run_task"), "交辦")]},
-        {"n": 2, "name": "領域手冊的目錄", "actor": "程式", "value": f"只列跟「工作包」有關的 {len(menu)} 行（含「手冊沒有」）", "link": 4,
+        {"n": 2, "name": "領域手冊的目錄", "actor": "程式", "value": f"只列跟「工作包」有關的 {len(menu)} 行（含「手冊沒有」）", "link": at["pick"],
          "refs": [(R("agent_core/domain_session/handbook.py", "def menu"), "照查到的名字挑節")]},
-        {"n": 3, "name": "AI 挑一節", "actor": "AI", "value": f"第 {picks[0]['matter']} 行〈{ask['part']}〉", "link": 4,
+        {"n": 3, "name": "AI 挑一節", "actor": "AI", "value": f"第 {picks[0]['matter']} 行〈{ask['part']}〉", "link": at["pick"],
          "refs": [(R("agent_core/domain_session/domain_session.py", "def _book_pick"), "挑；程式核對管不管得到")]},
-        {"n": 4, "name": "程式照那一節的做法做", "actor": "程式", "value": f"{ask['step']['skill']} {ask['step']['args']} → #1", "link": 5,
+        {"n": 4, "name": "程式照那一節的做法做", "actor": "程式", "value": f"{ask['step']['skill']} {ask['step']['args']} → #1", "link": at["run"],
          "refs": [(R("agent_core/domain_session/handbook.py", "def plan"), "做法填名字"), (R("skills_system/scripts/status_check_cmd.py", "def main"), "讀調度系統、照流程卡寫")]},
-        {"n": 5, "name": "AI 寫一兩句", "actor": "AI", "value": say, "link": 6,
+        {"n": 5, "name": "AI 寫一兩句", "actor": "AI", "value": say, "link": at["say"],
          "refs": [(R("agent_core/domain_session/domain_session.py", "def _book_answer"), "照結果寫")]},
-        {"n": 6, "name": "程式核對、給人看", "actor": "程式", "value": "號碼、名字、時間都要在 #1 裡；下面附原文；直接回給人", "link": 7,
+        {"n": 6, "name": "程式核對、給人看", "actor": "程式", "value": "號碼、名字、時間都要在 #1 裡；下面附原文；直接回給人", "link": at["show"],
          "refs": [(R("agent_core/verification/report_checks.py", "def _problems"), "核對"), (R("agent_core/domain_session/domain_session.py", "def _book_shown"), "附原文")]}]
     matrix = [
         ("主 session 第一次回覆：挑一種", [f"清單：第一關的每一種一行、領域的事每個領域一行（關掉的也照列，挑了由程式擋；這一次 {len(options)} 行）",
                                      f"目錄：每一節現在幾行，不給內容（這一次「{index[0]}」）",
-                                     "人說了〈人問的事〉的認得的字（例：盯、叫我），系統先查到的多一行「手冊有這一件事」（這一次沒有）",
+                                     "人說了〈人問的事〉的認得的字（例：盯、叫我），系統先查到的多一行「手冊有這一件事」（判成在問、不要的不算；這一次沒有）",
                                      f"不直接給：程式照讀法檔讀系統、照它認名字，查到的放進來（「{look[0]}」）"]),
         ("挑了問先前的才有：照那幾行答", ["—（照它挑了問先前的）", "載入「要看」那幾節的每一行，一行一個編號", "—",
                                      "不直接給：在追的那幾行（走到哪、走過哪幾步）是背景照流程卡寫的"]),

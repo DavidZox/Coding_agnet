@@ -187,6 +187,11 @@ def height(b, extra, w, size=7.5, with_note=True):
     return 0.37 + lines * size * 1.2 / 72
 
 
+def ask_at(key):
+    """「二、走一次：有人問」那一站的連結：照站的名字找（第一百一十次多了句型站，站號全部往後挪；寫死的號碼會跳錯站）。"""
+    return ("ask", next(st["n"] for st in M.D["ask"]["stations"] if st["key"] == key))
+
+
 def station(s, st, total):
     c = M.ACTC[st["actor"]]
     x = cx(st["n"] - 1)
@@ -299,7 +304,9 @@ def main_flow():
         [[("卷宗＝這一次送給 AI 的全部（上下文）", {"size": 10, "bold": True})],
          [("system prompt（角色與規則、交辦一節、技能索引、怎麼挑、清單）＋這段對話＋人這一句＋系統查到的＋目前狀態。", {"size": 8.5})],
          [("四份文件裡，直接進來的只有對話手冊（清單）與對話知識拓樸（目錄）；領域那兩份由程式讀，查到的才進來（「檢索查到的」那一塊）。",
-           {"size": 8.5})]], {"fill": T.TEXT_2, "tint": 0.92}, size=8.5, name="卷宗是什麼")
+           {"size": 8.5})],
+         [("查名字之前，句型站另外叫一次 AI（不帶對話、不看這四份文件）判在問還是要它做事；程式照它決定清單哪一行不收、手冊的字算不算。",
+           {"size": 8.5, "link": ask_at("mood")})]], {"fill": T.TEXT_2, "tint": 0.92}, size=8.5, name="卷宗是什麼")
     for j in (1, 2, 3):
         down(s, j, TOP + 1.52, MID)
     for st in A["stations"]:
@@ -326,7 +333,7 @@ def main_flow():
                                 [("項目：", {"size": 8, "bold": True}), ("、".join(f"{k}. {x}" for k, x in enumerate(task["items"], 1)), {"size": 8})],
                                 [("查到的名字：", {"size": 8, "bold": True}), ("；".join(A["look"]), {"size": 8})],
                                 [("→ 交給領域 session（後面第 2 張）", {"size": 8, "color": T.ACCENT_1, "link": ("route", 4)})]],
-        style_of("交辦單"), size=8, name="交辦單", link=("ask", 3))
+        style_of("交辦單"), size=8, name="交辦單", link=ask_at("task"))
     down(s, 5)
 
 
@@ -357,7 +364,7 @@ def main_dossier():
         for b in m["blocks"]:
             extra = excerpt(b, room(w - 0.1, 7.5) - 2)
             h = height(b, extra, w)
-            block(s, x, y, w, h, b, extra, link=("ask", 2))
+            block(s, x, y, w, h, b, extra, link=ask_at("gate"))
             y += h + 0.06
     y = 2.75
     note(s, 6.68, y, 2.15, 0.28, [[("從哪裡來", {"size": 10, "bold": True})]], 10)
@@ -405,9 +412,9 @@ def domain_flow():
     small = [b for b in pick[1]["blocks"] if b["src"] in ("交辦單", "人", "名單")]
     hs = (BH - 0.84 - 0.06 * (len(small) - 1)) / len(small)
     for k, b in enumerate(small):
-        block(s, cx(0) + 0.04, INNER + k * (hs + 0.06), w, hs, b, [fit(b["lines"][-1], line)], link=("ask", 4))
+        block(s, cx(0) + 0.04, INNER + k * (hs + 0.06), w, hs, b, [fit(b["lines"][-1], line)], link=ask_at("pick"))
     menu = next(b for b in pick[1]["blocks"] if b["src"] == "領域手冊")
-    block(s, cx(1) + 0.04, INNER, w, BH - 0.84, menu, [fit(x, line) for x in A["menu"]], link=("ask", 4), with_note=False)
+    block(s, cx(1) + 0.04, INNER, w, BH - 0.84, menu, [fit(x, line) for x in A["menu"]], link=ask_at("pick"), with_note=False)
     down(s, 0)
     down(s, 1)
     ai_note(s, 2, "③ 送給 AI 的就是這一整份", "AI 只回 thought（一句）與 picks（目錄的第幾行）；這一輪只挑、不回答",
@@ -415,16 +422,16 @@ def domain_flow():
     up(s, 2)
     dossier(s, 3, 4, f"卷宗 2：寫一兩句（{len(say)} 則、共 {chars(A['totals'][1])}）", "點框看全文", [say[0]["blocks"][0]], ("route", 5))
     r1 = next(b for b in say[1]["blocks"] if b["src"] == "程式查的")
-    block(s, cx(3) + 0.04, INNER, w, BH - 0.84, r1, [fit(x, line) for x in r1["lines"][1:2] + r1["lines"][3:]], link=("ask", 6), with_note=False)
+    block(s, cx(3) + 0.04, INNER, w, BH - 0.84, r1, [fit(x, line) for x in r1["lines"][1:2] + r1["lines"][3:]], link=ask_at("say"), with_note=False)
     down(s, 3)
     human = next(b for b in say[1]["blocks"] if b["src"] == "人")
-    block(s, cx(4) + 0.04, INNER, w, 0.5, human, [fit(human["lines"][-1], line)], link=("ask", 6))
+    block(s, cx(4) + 0.04, INNER, w, 0.5, human, [fit(human["lines"][-1], line)], link=ask_at("say"))
     ai_note(s, 4, "⑤ 送給 AI 的就是這一整份", "AI 用一兩句白話回答；號碼、站名、步驟照 #1 寫", "AI 沒看到手冊的做法，也沒看到流程卡：看到的是程式照它們寫好的 #1",
             y=INNER + 0.56, h=BH - 1.4)
     up(s, 4)
     box(s, cx(5), BOT, CW, BH, [[("人看到的", {"size": 9.5, "bold": True, "color": T.ACCENT_6})], [(A["say"], {"size": 8.5})],
                                 [("下面附系統查到的原文；有「不是問這個」與 👍／👎", {"size": 8, "color": T.TEXT_2})]],
-        style_of("人"), size=8.5, name="人看到的", link=("ask", 7))
+        style_of("人"), size=8.5, name="人看到的", link=ask_at("show"))
     down(s, 5)
 
 
@@ -440,7 +447,7 @@ def domain_dossier():
     for b in [b for m in pick for b in m["blocks"]]:
         extra = [fit(ln, units) for ln in (b["lines"][1:] if b["src"] != "提示檔" else b["lines"])]
         h = height(b, extra, w)
-        block(s, xl, y, w, h, b, extra, link=("ask", 4))
+        block(s, xl, y, w, h, b, extra, link=ask_at("pick"))
         y += h + 0.06
     xr = 6.83
     note(s, xr, 1.4, w, 0.3, [[(f"卷宗 2：寫一兩句（{len(say)} 則、共 {chars(A['totals'][1])}）", {"size": 10.5, "bold": True})]], 10.5)
@@ -448,13 +455,13 @@ def domain_dossier():
     rules = blocks[0]
     extra = [fit(ln, units) for ln in rules["lines"]]
     h = height(rules, extra, w)
-    block(s, xr, 1.72, w, h, rules, extra, link=("ask", 6))
+    block(s, xr, 1.72, w, h, rules, extra, link=ask_at("say"))
     r1 = next(b for b in blocks if b["src"] == "程式查的")
     rows = A["r1"]
     y0 = 1.72 + h + 0.06
     fh = 0.62 + sum(0.13 * (2 + bool(r["raw"]) + (k == 0)) + 0.05 for k, r in enumerate(rows))
     fr = shape(s, xr, y0, w, fh, {**style_of("程式查的"), "tint": 0.95})
-    M.LINKS.append((fr, ("ask", 6)))
+    M.LINKS.append((fr, ask_at("say")))
     tag(s, xr + 0.05, y0 + 0.05, 1.05, "程式查的")
     note(s, xr + 1.13, y0 + 0.03, w - 1.18, 0.26, [[(r1["label"], {"size": 8, "bold": True, "color": T.ACCENT_1}),
                                                    (f"　{chars(r1['n'])}　每一行照什麼寫的", {"size": 7.5, "color": T.TEXT_2})]], 8)
@@ -472,7 +479,7 @@ def domain_dossier():
         note(s, xr + 1.17, yy, w - 1.25, rh, items, 7.5)
         yy += rh
     human = next(b for b in blocks if b["src"] == "人")
-    block(s, xr, y0 + fh + 0.06, w, 0.5, human, [fit(human["lines"][-1], units)], link=("ask", 6))
+    block(s, xr, y0 + fh + 0.06, w, 0.5, human, [fit(human["lines"][-1], units)], link=ask_at("say"))
     bottom = y0 + fh + 0.62
     if bottom < 6.75:
         note(s, xr, bottom, w, 7.05 - bottom, [[("AI 這一次沒看到手冊的做法、流程卡、字典：看到的是程式照它們寫好的 #1。"
@@ -700,7 +707,7 @@ def matrix():
     for k, name in enumerate(names):
         box(s, X0 + w0 + gx + k * (w + gx), 1.45, w, 0.5, [[(name, {"size": 11, "bold": True, "color": DOC[name][0]})]], style_of(name), size=11,
             center=True, name=name)
-    links = [("ask", 2), "recall" if M.D.get("recall") else ("ask", 2), ("ask", 4), ("ask", 6)] + [("route", 7)] * (len(R["matrix"]) - 4)
+    links = [ask_at("gate"), "recall" if M.D.get("recall") else ask_at("gate"), ask_at("pick"), ask_at("say")] + [("route", 7)] * (len(R["matrix"]) - 4)
     pitch = min(1.08, (6.33 - 2.01) / len(R["matrix"]))
     for r, (title, cells) in enumerate(R["matrix"]):
         y = 2.01 + r * pitch

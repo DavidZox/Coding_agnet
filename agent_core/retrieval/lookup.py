@@ -163,7 +163,7 @@ class LookupMixin:
         down = [n for n in job["roster"]["problems"] if self.domain_registry()["all"][n]["roster"]]
         unread = absent([w for w in names(said) + roster.numbered(said) if not _FILE.search(w)], "\n".join([prior] + [h["name"] for hs in hits.values() for h in hs])) if down else []
         lines += [_g("look_down", names="、".join(unread), domains=self._roster_labels(down))] if unread else []
-        job["spoken"] = {n: got for n, d in self.domain_registry()["all"].items()        # 要它做事的那幾節的字只在句型站判成現在就做、之後叫我時算（handbook.spoken 的 doing）
+        job["spoken"] = {n: got for n, d in self.domain_registry()["all"].items()        # 要它做事的那幾節的字在句型站判成在問、不要時不算（handbook.spoken 的 doing）
                          if (got := handbook.spoken(d["asks"], said, {h.get("kind") for h in hits.get(n) or []}, handbook.requests(d["asks"], self.background_spec),
                                                     doing=job.get("doing", False)))}
         lines += [_g("look_ask", words="」「".join(dict.fromkeys(w for w, _ in got)), domain=self._roster_labels([n]), names="〉〈".join(a for _, a in got))

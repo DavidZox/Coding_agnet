@@ -72,10 +72,14 @@ def collect(run, ref):
     notice = next(n for n in rows(os.path.join(files[0], "notices.jsonl")) if n["kind"] == "提醒")
     picked = [c for c in rows(os.path.join(web, "logs", "domain_jobs", d["id"], "calls.jsonl")) if c["role"] == "pick"][-1]
     look = [ln.lstrip("- ") for ln in (g.get("look") or "").split("\n") if ln.strip()][1:]
+    mc = g.get("mood_call") or {}
+    assert mc.get("mood") and not mc.get("error"), f"{run} 那一句句型站沒有判出來（{mc}）：換一次錄的"
     after = notice["at"] - sim.epoch(notice["ts"])
     conds = [sum(o.get("engine") != "check" for o in m["options"]), sum(o.get("engine") == "check" for o in m["options"])]   # 一個入口（框架討論紀錄第一百次）：時機、條件各幾個
     steps = [
         {"who": "人", "name": "說一句", "at": hms(line["at"]), "say": [said], "refs": []},
+        {"who": "AI", "name": "句型站：判一種", "at": f"{mc['ms'] / 1000:.1f} 秒", "say": [f"判成「{mc['mood']}」（{mc['group']}）", f"為什麼：{mc['reason']}"],
+         "refs": [ref("agent_core/main_session/gate.py", "def _gate_mood")]},            # 第一百一十次加進來：查名字之前另外判一次
         {"who": "程式", "name": "先查", "at": "", "say": look or ["這一句沒有名字；背景正在追「S1」"], "refs": [ref("agent_core/retrieval/lookup.py", "def _gate_look")]},
         {"who": "AI", "name": "主 session：挑一種", "at": f"{g['ai']['ms'] / 1000:.1f} 秒", "say": [f"挑：{line['label']}", f"為什麼：{g['ai']['reason']}"],
          "refs": [ref("agent_core/main_session/gate.py", "def _gate_first")]},

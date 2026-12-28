@@ -1,5 +1,5 @@
 """白話版「一句話走到 AI」那四張的資料（不是專案的程式；deck_data.py --talk 叫它）：模擬 run s1 --talk 的那一次（網頁真的問的）裡，
-「現在每台車的電量剩多少？」三次叫 AI——主 session 挑是哪一種、領域 session 挑手冊的哪一節、看結果用一兩句回答——與「S1 到哪了？」問先前的那一條，
+「現在每台車的電量剩多少？」四次叫 AI——句型站另外判一次（第一百零八次起）、主 session 挑是哪一種、領域 session 挑手冊的哪一節、看結果用一兩句回答——與「S1 到哪了？」問先前的那一條，
 每一段送出去的原文標明從哪裡來（對話手冊、領域清單、程式查的、對話知識拓樸的目錄、調度系統手冊、程式照手冊查的、知識拓樸翻的、人說的）。
 使用者 2026-12-25 第八十二次之二：「能把兩個session目前從使用者問題到給AI的上下文中，這中間的鏈路白話的對照實際文本內容跟我說一遍嗎」「你上面這個說明加入說明簡報中」。
 錄的那一次不是這兩條路、送出去的字的記號對不上（程式或提示改了）就停：簡報不寫不存在的東西。
@@ -129,6 +129,9 @@ def collect(talk, ref):
     wj, wc = _one(gates, WHERE, "第一關")
     one = first_station(gj, _call(gc, "first", POWER))
     assert one["action"] == "交辦", f"錄的那一次電量那一句沒有交給領域（{one['action']}）：換一次錄的"
+    _call(gc, "mood", POWER)                                            # 句型站：另外叫一次（不帶對話），要剛好一次
+    mood = gj.get("mood_call") or {}
+    assert mood.get("mood") and not mood.get("error"), f"錄的那一次電量那一句句型站沒有判出來（{mood}）：換一次錄的"
     for name, rel in DOCS.items():
         ref(rel, "")                                                    # 文件要在（不在 deck_data.ref 會停）
     sites = {"mood": ref("agent_core/main_session/mood.py", "def judge"),
@@ -144,4 +147,5 @@ def collect(talk, ref):
     def filled(says):                                                   # 程式填的值照錄的那一次填（{things} 太長，寫「…」）
         return [x.replace("{title}", title).replace("（{things}）", "（…）").replace("{none}", none) for x in says]
     return {"run": os.path.basename(os.path.normpath(talk)), "power": POWER, "where": WHERE, "first": one, "domain": dom, "recall": recall_path(wj, wc),
+            "mood": {"kind": mood["mood"], "ms": mood["ms"]},
             "docs": DOCS, "sites": sites, "pick_says": filled(prompt_says("pick_system", "不要硬挑最像的")), "answer_says": filled(prompt_says("answer_system"))}

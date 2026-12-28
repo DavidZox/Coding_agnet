@@ -2377,7 +2377,7 @@ def main():
                 for said, kind, out in ((f"不要{stop} K7", mood.DONT, set()),                                       # 以前：要它做事的字不在問句裡 → 只能交辦
                                         (f"K7 是否已經{stop}", mood.ASK, {gate.DIRECT}),                           # 以前：「是否」不算問句 → 只能交辦
                                         ("請確認 K7 是否已經做完", mood.ASK, {gate.DIRECT}),                        # 以前：不算在問 → 不擋直接回
-                                        (f"K7 幫我{word}", mood.TELL, set()),                                       # 同一句判成告訴：照句型，不照字
+                                        (f"K7 幫我{word}", mood.TELL, {gate.DIRECT, gate.MAP, gate.BUTTONS}),       # 判成告訴也算要它做事（第一百一十次：只有在問、不要不算；以前不算，提醒交不出去）
                                         (f"K7 幫我{word}", mood.LATER, {gate.DIRECT, gate.MAP, gate.BUTTONS}),
                                         (f"把 K7 {stop}", mood.NOW, {gate.DIRECT, gate.MAP, gate.BUTTONS})):
                     ollama.chat = FakeChat(gate=[lambda m: pick(dom, goal="（測試）")], mood=[kind])
@@ -2389,8 +2389,13 @@ def main():
                 d = agent.start_turn("K7 到哪了？")
                 assert job_of(d)["mood"] is None and job_of(d)["mood_call"]["error"] and job_of(d)["barred"] == {}, job_of(d)
                 agent.set_current_task("（清掉）")
+                # 判不出來又說到要它做事的字：也算（不照句型擋；第一百一十次，以前當成不用做）
+                ollama.chat = FakeChat(gate=[lambda m: pick(dom, goal="（測試）")], mood=["RAW:不是 JSON"])
+                d = agent.start_turn(f"K7 幫我{word}")
+                assert job_of(d)["mood"] is None and set(job_of(d)["barred"]) == {gate.DIRECT, gate.MAP, gate.BUTTONS}, job_of(d)["barred"]
+                agent.set_current_task("（清掉）")
                 # 交給領域：要不要做事跟著交辦單帶過去（領域挑手冊時才寫「是〈…〉的說法」）
-                for kind, doing in ((mood.LATER, True), (mood.ASK, False)):
+                for kind, doing in ((mood.LATER, True), (mood.TELL, True), (mood.ASK, False), (mood.DONT, False)):      # 判成告訴也帶「要做事」（第一百一十次）
                     ollama.chat = FakeChat(gate=[lambda m: pick(dom, goal="（測試）")], mood=[kind])
                     d = agent.start_turn(f"K7 幫我{word}")
                     assert d["action"] == gate.TASK and agent._task_home["doing"] is doing and agent._task_home["mood"] == kind, (kind, agent._task_home)
@@ -3213,6 +3218,9 @@ def main():
             assert all((r["goal"] or {}).get("used") for r in rows if r["group"] == "接著問" and r["want_action"] == gate.TASK), rows
             sent = [open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(out, "jobs", "fake", "*", "calls.jsonl"))]
             assert len(os.listdir(os.path.join(out, "jobs", "fake"))) == len(rows) and sent and not [t for t in sent if "gate_run_" in t], "送給模型的字沒有暫存資料夾的亂數名字（兩版才比得起來）"
+            firsts = [c for t in sent for c in map(json.loads, t.splitlines()) if c.get("role") == "first"]
+            assert firsts and all(c["messages"][0]["role"] == "system" for c in firsts), \
+                "每一句的第一次回覆都帶系統提示（跟網頁一樣；第一百一十次以前整輪第一句沒有）"
             with open(os.path.join(out, "report.md"), encoding="utf-8") as f:
                 text = f.read()
             assert "說到兩個地方的東西（每一次" in text and text.count(" × 「") == sum(map(len, crossed.values())), text[-2000:]
