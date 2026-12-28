@@ -1,7 +1,7 @@
 # 原文：允許轉載的論文
 
 > 授權允許轉載（CC BY 4.0、CC BY-SA 4.0）的論文放一份在這裡，原樣沒改；其他的只留網址（`../README.md`）。這一頁由 `../build_index.py` 照 `../refs.py` 產生。
-> 42 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。
+> 45 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。
 
 | 檔案 | 清單 | 論文 | 作者 | 出處與版本 | 授權 |
 |---|---|---|---|---|---|
@@ -47,3 +47,6 @@
 | [R151_arXiv-2512.15943v2.pdf](R151_arXiv-2512.15943v2.pdf) | [R151](../README.md#R151) | Small Language Models for Efficient Agentic Tool Calling: Outperforming Large Models with Targeted Fine-tuning | Polaris Jhandi, Owais Kazi, Shreyas Subramanian, Neel Sendas | [2512.15943v2](https://arxiv.org/abs/2512.15943v2) | CC BY 4.0 |
 | [R156_arXiv-2512.04123v4.pdf](R156_arXiv-2512.04123v4.pdf) | [R156](../README.md#R156) | Measuring Agents in Production | Melissa Z. Pan 等 25 人 | [2512.04123v4](https://arxiv.org/abs/2512.04123v4) | CC BY 4.0 |
 | [R185_arXiv-2605.22785v1.pdf](R185_arXiv-2605.22785v1.pdf) | [R185](../README.md#R185) | Evaluating Commercial AI Chatbots as News Intermediaries | Mirac Suzgun, Emily Shen, Federico Bianchi, Alexander Spangher, Thomas Icard, Daniel E. Ho, Dan Jurafsky, James Zou | [2605.22785v1](https://arxiv.org/abs/2605.22785v1) | CC BY 4.0 |
+| [R194_2023.starsem-1.10.pdf](R194_2023.starsem-1.10.pdf) | [R194](../README.md#R194) | Language models are not naysayers: an analysis of language models on negation benchmarks | Thinh Hung Truong, Timothy Baldwin, Karin Verspoor, Trevor Cohn | [*SEM 2023](https://aclanthology.org/2023.starsem-1.10/) | CC BY 4.0 |
+| [R195_arXiv-2403.04314v1.pdf](R195_arXiv-2403.04314v1.pdf) | [R195](../README.md#R195) | Can Your Model Tell a Negation from an Implicature? Unravelling Challenges With Intent Encoders | Yuwei Zhang, Siffi Singh, Sailik Sengupta, Igor Shalyminov, Hang Su, Hwanjun Song, Saab Mansour | [arXiv v1](https://arxiv.org/abs/2403.04314v1) | CC BY 4.0 |
+| [R196_2025.acl-long.1271.pdf](R196_2025.acl-long.1271.pdf) | [R196](../README.md#R196) | Do LLMs Understand Dialogues? A Case Study on Dialogue Acts | Ayesha Qamar, Jonathan Tong, Ruihong Huang | [ACL 2025](https://aclanthology.org/2025.acl-long.1271/) | CC BY 4.0 |

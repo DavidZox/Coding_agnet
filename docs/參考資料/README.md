@@ -1,13 +1,13 @@
 # 參考資料：業界的做法與論文
 
-> 我們討論時查過的業界資料與論文（2026-10-23～12-27，190 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
+> 我們討論時查過的業界資料與論文（2026-10-23～12-28，196 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
 > 照它產生，不要手改。簡報 `docs/harness說明/harness系統說明.pptx` 的「業界對照」與最後的〈參考資料〉讀同一份；每一次查了什麼在
 > `搜尋紀錄.md`（`extract_web.py` 從對話紀錄抽出來的）。
 > 摘要照查的那天讀到的寫（搜尋結果與網頁），細節以原文為準；廠商的部落格多半是行銷、沒有獨立驗證；查的時候只用一般的字，沒有放專案的內容。
 > 「要注意」是整理時沒把握的地方（只看了摘要、廠商自己說的、出處對不上…）。
 > 以前放過的：`docs/手冊優先/`（12-07～12-17：〈04_業界與論文〉與 RCACopilot 的 PDF，全文在 git bbcfd1d）、`報告_框架還是模型/`
 > （12-11 的報告，git 557077b），12-17 整理 repo 時濃縮進規劃書附錄 A、B 後刪掉；它們引用的資料都在這份清單裡。
-> 原文：論文照授權——允許轉載的（CC BY、CC BY-SA）放一份在 `原文/`（42 份；作者、出處、版本、授權在 `原文/README.md`），arXiv 預設授權與限非商用的只留網址；網頁（官方文件、部落格、GitHub、模型卡）只留網址（多半沒有開放授權，內容也會更新）。
+> 原文：論文照授權——允許轉載的（CC BY、CC BY-SA）放一份在 `原文/`（45 份；作者、出處、版本、授權在 `原文/README.md`），arXiv 預設授權與限非商用的只留網址；網頁（官方文件、部落格、GitHub、模型卡）只留網址（多半沒有開放授權，內容也會更新）。
 
 ## 一覽：我們的每一塊、業界或論文怎麼做、一樣嗎
 
@@ -203,7 +203,7 @@
 
 ## 清單（照主題）
 
-### 1. 程式先做、AI 只在需要的地方；小模型（14 份）
+### 1. 程式先做、AI 只在需要的地方；小模型（15 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -221,6 +221,7 @@
 | <a id="R158"></a>R158 | [Build safe and maintainable agents（Glean 文件）](https://docs.glean.com/agents/agent-development-lifecycle/build-safe-and-maintainable-agents)<br>Glean，2026，官方文件（廠商）；查於 2026-12-24 | 〈先小、先專注〉：「最成功的 agent 從工作流程最窄的版本開始」「小而範圍清楚的 agent 比較容易驗證、使用者也比較快信任」「先解一個高價值的情境：不要一開始就做什麼都會的助理」。例子：不直接做全自動的續約助理，一步一步來——第一版只讀，第一版穩了，第二版才加會寫的。<br>要注意：廠商自己的產品文件（2026-08-27 更新），沒有數據。研究助手讀全文。 | 我們先只做調度系統、而且只讀（不寫調度系統），跟它的例子同一個順序。 |
 | <a id="R159"></a>R159 | [Choose a design pattern for your agentic AI system（Google Cloud Architecture Center）](https://docs.cloud.google.com/architecture/choose-design-pattern-agentic-ai-system)<br>Google Cloud，官方文件；查於 2026-12-24 | 「如果你剛開始做 agent，我們建議從單一 agent 開始」；單一 agent 的表現會隨工具變多、任務變複雜而掉，那時再考慮多個 agent、把特定的技能交給專門的 agent。工作可預期、很固定，或叫一次模型就做得到的，不用 agent 比較省。<br>要注意：講的是架構（幾個 agent），不是範圍（幾個領域）；頁面沒有日期。研究助手讀全文。 | 我們是一個主 session 加領域 session（單一迴圈），領域一個一個加，跟它說的先單一、表現掉了才分一樣；固定的事交給程式（程式能確定的程式說）。 |
 | <a id="R160"></a>R160 | [Organizational readiness for AI agents（Microsoft Cloud Adoption Framework）](https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ai-agents/organizational-readiness)<br>Microsoft，2026，官方文件；查於 2026-12-24<br>另見：<https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ai-agents/operational-standards> | 「agent 的點子通常比做得出來、撐得住的多」，所以要排先後；「很多組織跑了幾十個試點，一個都沒擴大」「沒有停止條件的試點很少結束」；「一開始的上線要拿業務的基準驗證預期的效益」，看結果再決定擴大、改進或收掉。另一頁的決策樹（圖片的說明文字）：除非很簡單，其他都先做單一 agent 的測試，看夠不夠再決定；跨安全與法規的界線、有好幾個團隊、確定之後會長大的，才一開始就做多個 agent。<br>要注意：查的時候開 business-strategy-plan 的網址，讀到的是這一頁（2026-11-15 更新）；決策樹那幾句只在 operational-standards 頁的圖片說明文字裡（2026-11-14 更新）。研究助手讀全文。 | 我們一段一段做、每段先寫規則再量、穩了才往下，跟它說的先拿基準驗證、再決定擴大一樣；先只做調度系統，就是先把一個做到可以擴大。 |
+| <a id="R193"></a>R193 | [Building the AI-powered local smart home](https://www.home-assistant.io/blog/2025/09/11/ai-in-home-assistant)<br>Home Assistant，2025，官方部落格；查於 2026-12-28<br>另見：<https://community.home-assistant.io/t/prefer-handling-commands-locally-during-continued-conversation/883012><br>另見：<https://community.home-assistant.io/t/why-prefer-handling-commands-locally-increases-the-time-from-2-5s-to-52s/947662> | 「By default, Assist will handle commands first. Only questions or commands it can't understand will be sent to the AI you've set up.」理由：簡單的指令回得快、比較省資源。設定裡這個選項叫 Prefer handling commands locally（社群的討論）；社群也回報了本機先對的毛病：對到不該對的意圖、接著對話時沒有回到本機、有人量到變很慢。<br>要注意：研究助手讀的原文（第一百零七次）。官方部落格只寫了快與省，沒寫數字；社群的毛病是個人回報、沒驗證。 | 跟我們現在一樣是「程式先對字、對不到才給 AI」。第一百零七次使用者說的「只會越寫越多這種條件」，就是本機那一層一直加說法的代價；草案改成句型與條件的意思交給 AI 判，程式留下核對（數字是不是人說的、名字在不在名單上）。 |
 
 ### 2. harness 的骨架（跟 Claude Code 等工具比）（12 份）
 
@@ -279,7 +280,7 @@
 | <a id="R142"></a>R142 | [Root cause analysis concepts（Dynatrace）](https://docs.dynatrace.com/docs/shortlink/next-gen-ai-analytics)<br>Dynatrace，官方文件；查於 2026-12-24 | 根因分析把拓樸上所有的相依（垂直的、水平的）都算進去。<br>要注意：研究助手 2026-12-24 讀的（廠商文件，更新於 2026-12-10）。 | 跨領域的事（車卡住 → 它的容器）要靠拓樸上的相依知道下一個去哪一個領域查；我們的關係表就是這一塊。 |
 | <a id="R143"></a>R143 | [SCOUT-RAG: Scalable and Cost-Efficient Unifying Traversal for Agentic Graph-RAG over Distributed Domains](https://arxiv.org/abs/2602.08400)<br>新加坡國立大學、西安交通大學、新加坡科技研究局（Li 等 7 人），2026，論文（預印本）；查於 2026-12-24<br>授權：CC BY 4.0<br>原文：[原文/R143_arXiv-2602.08400v1.pdf](%E5%8E%9F%E6%96%87/R143_arXiv-2602.08400v1.pdf) | 知識圖分散在好幾個領域、看不到全貌時（例：醫院、跨國組織），要決定查哪些領域、查多深。四個 agent 分工：估計每個領域相不相關、決定什麼時候擴到別的領域、調整往下查的深度、整理答案。摘要說：跟集中式的做法（DRIFT、每個領域都查）差不多好，跨領域的呼叫、token 和時間少很多。<br>要注意：只讀了摘要（研究助手與我各讀一次）；摘要沒有數字。 | 跟〈複合領域〉的「先在本領域查、需要時才擴到別的領域」同一個想法；我們由程式照關係表決定要不要擴，不另外叫 AI。 |
 
-### 5. 第一關：先分是哪一種話（11 份）
+### 5. 第一關：先分是哪一種話（14 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -294,6 +295,9 @@
 | <a id="R162"></a>R162 | [Guardrails（Agents SDK 文件）／Guardrails and human review（API 文件）](https://openai.github.io/openai-agents-python/guardrails/)<br>OpenAI，2026，官方文件；查於 2026-12-25<br>另見：<https://developers.openai.com/api/docs/guides/agents/guardrails-approvals> | 三種圍欄：進來的話（input，只在第一個 agent 收到的話上跑）、最後的回答（output，agent 做完才跑）、工具（tool，接在自己寫的工具上，執行前查參數、執行後查結果）。圍欄判定不行就「絆線」（tripwire）：程式立刻丟出例外、整個流程停下。進來的話的檢查可以跟模型同時跑，也可以先跑完再開始——「Blocking execution guarantees that the expensive model does not start」（擋住時貴的模型根本不會開始）。第二份說：自動的檢查用圍欄、要不要做由人決定（「Use guardrails for automatic checks and human review for approval decisions.」）；會改東西的工具設成要人核准，流程先停、核准後接著做；檢查放在會改東西的那個工具旁邊（「Put validation next to the tool that creates the side effect.」）；兩者「Together, they define when a run should continue, pause, or stop.」。<br>要注意：研究助手讀兩頁全文；頁面沒寫日期與授權，只留網址與短句。講的是做法與介面，沒有量測數字。 | 第八十一次使用者問「開關跟這些邊界判斷算不算業界的邊界圍欄」：算，而且位置一樣——第一關（gate）＝進來的話的圍欄：主 session 回答之前先叫一次 AI 從清單挑「哪一種話、哪一個領域」，程式限制能挑的（關掉的、確定不對的不能選），挑到關掉的由程式直接回「沒有啟用」、不叫後面的 AI；核對（verification）＝回答的圍欄；確認關卡（guard.py）＝會改東西的工具要人核准。不一樣：他們的圍欄多半另叫一個模型或寫一段程式判斷，我們第一關是一次 AI 選單＋程式的格式與清單限制（schema 只給能填的）。（簡報：邊界：開關與四道圍欄） |
 | <a id="R163"></a>R163 | [LLM06:2025 Excessive Agency（OWASP Top 10 for LLM Applications 2025）](https://genai.owasp.org/llmrisk/llm062025-excessive-agency/)<br>OWASP Gen AI Security Project，2025，業界標準（資安）；查於 2026-12-25<br>另見：<https://genai.owasp.org/top-10-for-llm-applications-2026/><br>授權：CC BY-SA 4.0（網站頁尾：除另有註明，網站內容皆是） | LLM 的輸出出乎意料、模稜兩可或被操弄時，讓有害的動作做得出來的弱點；三個根源：功能過多（給了用不到的工具或功能）、權限過大（工具在下游系統的權限超過需要）、自主過多（影響大的動作沒有另外核准）。防範八項：Minimize extensions（工具越少越好）、Minimize extension functionality、Avoid open-ended extensions（不給什麼都能做的，例如任意指令）、Minimize extension permissions（例：只給讀的權限）、Execute extensions in user's context、Require user approval、Complete mediation（准不准由下游系統判：「Implement authorization in downstream systems rather than relying on an LLM to decide if an action is allowed or not.」）、Sanitise LLM inputs and outputs；另外兩項（記錄與監看、限制次數）只能減少損害、擋不住。<br>要注意：研究助手讀全文；引用只留短句。網站選單有 2026 年版的連結，這一項在新版的編號與名稱沒有讀、沒有確認。是資安的觀點（防誤用、防被操弄），我們拿來對照的是「範圍給最少」這一半。 | 領域開關與「一個工具一個主人」（第八十一次）＝Minimize extensions：關掉的領域、主 session 自己做的工具（找檔案、跑指令…）由程式拒絕執行（AI 的清單照列、標明關著，第七十六次）；調度系統先只讀（不寫）＝Minimize extension permissions；確認關卡＝Require user approval；開關由程式判、不靠 AI 自己守規矩＝Complete mediation。（簡報：邊界：開關與四道圍欄） |
 | <a id="R164"></a>R164 | [Topic Control（Guardrail Catalog）／Topical Rails（Colang 1.0 教學）](https://docs.nvidia.com/nemo/guardrails/latest/configure-guardrails/guardrail-catalog/topic-control)<br>NVIDIA NeMo Guardrails，2026，官方文件；查於 2026-12-25<br>另見：<https://docs.nvidia.com/nemo/guardrails/latest/configure-guardrails/colang/colang-1/tutorials/6-topical-rails.md> | 話題圍欄「keep the bot talking only about the topics related to its purpose」。做法有幾種：一是把對話的規則寫成提示，交給專門判斷「有沒有離題」的模型（NVIDIA 的 Topic Control 模型），離題就擋（「The flow blocks the message when is_blocked is true.」）；二是對話圍欄（dialog rails）：每個要擋或要放的話題寫幾句使用者會說的例句，由 LLM 把這一句對到最像的意圖，再照寫好的流程回答；教學也列了一般的指示、進來與出去的檢查兩種。準不准：「the performance of dialog rails is depends strongly on the number and quality of the provided examples」（原文的錯字照留）。<br>要注意：研究助手讀兩頁；頁面沒寫授權，只留網址與短句。沒有量測數字。Colang 2.0 的對話圍欄那一頁沒有讀。 | 第一關把一句話分到「哪一種話、哪一個領域」、關掉的領域不讓選，就是話題圍欄這一種；手冊每一節的「認得的字」與錨點的題目，跟他們每個話題寫例句是同一種想法（例句的數量與品質決定準不準——我們用錨點量）。不一樣：他們另叫一個判斷模型，我們只在第一關叫一次、由程式限制能選的。（簡報：邊界：開關與四道圍欄） |
+| <a id="R194"></a>R194 | [Language models are not naysayers: an analysis of language models on negation benchmarks](https://aclanthology.org/2023.starsem-1.10/)<br>Thinh Hung Truong、Timothy Baldwin、Karin Verspoor、Trevor Cohn，2023，論文；查於 2026-12-28<br>另見：<https://arxiv.org/abs/2306.08189><br>授權：CC BY 4.0<br>原文：[原文/R194_2023.starsem-1.10.pdf](%E5%8E%9F%E6%96%87/R194_2023.starsem-1.10.pdf) | 測 GPT-neo、GPT-3、InstructGPT 做多種否定的題目：對句子裡有沒有否定不敏感、抓不到否定的字義、在否定之下推理會錯；零樣本、少樣本都一樣，指令微調過的比較好。<br>要注意：讀了摘要與結論。測的是 2023 年的模型與英文的題目；新的指令模型可能比較好，要自己量。 | 第一百零七次使用者要先判肯定句、否定句、疑問句：連 AI 都容易漏看否定，所以否定要當成先判的一個選項（「不要取消 S1」），而且要量；草案前的小實驗把「不要…」判成要做（會做出相反的事）單獨算。 |
+| <a id="R195"></a>R195 | [Can Your Model Tell a Negation from an Implicature? Unravelling Challenges With Intent Encoders](https://arxiv.org/abs/2403.04314)<br>UC San Diego、AWS AI Labs、KAIST（Yuwei Zhang 等），2024，論文；查於 2026-12-28<br>授權：CC BY 4.0<br>原文：[原文/R195_arXiv-2403.04314v1.pdf](%E5%8E%9F%E6%96%87/R195_arXiv-2403.04314v1.pdf) | 對話系統常用向量模型分意圖；他們加一種三句一組的題目專門量否定與言外之意：現在的意圖向量模型對這兩種理解不夠；用 LLM 產生的難例微調可以改善。<br>要注意：讀了摘要與結論。量的是向量模型，不是生成式的 AI 判斷。 | 只對字、或只看像不像（找意思相近的，待辦 #128），在否定上都會錯；這是草案改成讓 AI 直接判句型的理由之一。 |
+| <a id="R196"></a>R196 | [Do LLMs Understand Dialogues? A Case Study on Dialogue Acts](https://aclanthology.org/2025.acl-long.1271/)<br>Texas A&M University（Ayesha Qamar、Jonathan Tong、Ruihong Huang），2025，論文；查於 2026-12-28<br>授權：CC BY 4.0<br>原文：[原文/R196_2025.acl-long.1271.pdf](%E5%8E%9F%E6%96%87/R196_2025.acl-long.1271.pdf) | 對話行為分類（細分 50 種、多人對話）對 LLM 還是難：分不清誰在跟誰說、一句話的作用、偏向看最近的一句；三個前置的小題常常贏不了簡單的規則，跟人比差很多。用的是少樣本。<br>要注意：讀了摘要與結論；設定跟我們差很多（多人對話、50 種）。 | 我們要的只有三、四種大類，一次一句、領域窄，比它簡單很多——不能拿它說 AI 判不了句型；但提醒類別分越細越難，選項要少、要量（第一百零七次的小實驗）。 |
 
 ### 6. 兩層、兩張清單、文件的格式（4 份）
 
@@ -379,7 +383,7 @@
 | <a id="R85"></a>R85 | [LLM Command Generators；Deprecated components（Rasa 文件）](https://rasa.com/docs/reference/config/components/llm-command-generators)<br>Rasa，官方文件；查於 2026-12-22<br>另見：<https://rasa.com/docs/reference/config/components/deprecated-components><br>另見：<https://rasa.com/docs/pro/customize/command-generator> | 叫 AI 之前，程式先拿人說的話去對每一件能做的事，只把最像的幾件放進提示；建議用的版本只叫一次 AI，回一串指令，其中一個是「一句話可能對到好幾件時，把可能的列成選項問清楚」。另一種分好幾步問的版本，當初是為了便宜、比較小的模型設計的，現在標成淘汰，4.0 會拿掉（沒寫原因）。<br>要注意：讀了這三頁；怎麼挑出「最像的幾件」那一節沒讀到，列出選項之後怎麼問人也沒寫。 | 就是使用者第五十三次說的順序：程式在 AI 看到之前先檢查、把選項給它，在主 session 一次處理完。我們多一層：選完由程式核對，選的跟挑的領域不一樣時照選的。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
 | <a id="R86"></a>R86 | [Degradation of Multi-Task Prompting Across Six NLP Tasks and LLM Families](https://www.mdpi.com/2079-9292/14/21/4349)<br>Federico Di Maio、Manuel Gozzi，2025，論文；查於 2026-12-22<br>另見：<https://doi.org/10.3390/electronics14214349><br>授權：CC BY 4.0<br>原文：[原文/R86_electronics-14-04349.pdf](%E5%8E%9F%E6%96%87/R86_electronics-14-04349.pdf) | 一個提示裡從一件事一件一件加到六件（整理成 JSON、翻譯、情感、情緒、主題、找名稱），看會掉多少。六個小模型不一樣，沒有通用的規則。Gemma 3 4B：兩件時，兩種順序都沒事；再往上加，要看懂意思的兩件（情緒、主題）會垮——照一種順序是加到第六件（情緒 31.1% → 1.5%、主題 38.4% → 3.2%），順序倒過來時情緒一加進去（第三件）就垮。作者說撐不撐得住跟模型的設計比較有關，不只是大小。<br>要注意：讀了摘要與 Gemma 3 4B 的兩節（數字對過原文與圖 9）；倒過來那一組，內文的數字跟圖 19 對不上（內文寫情緒 24.2% → 2.7%，圖上第三件時就是 0.2%），所以只寫趨勢。量的是 Gemma 3，不是我們用的 Gemma 4，也不是分派。 | 我們一次回覆只從一件判斷加到兩件，這篇的結果是還好的那一段；但 e4b 是別的模型，還是自己量（〈再確認〉的小實驗）。提醒的是不要一直往同一次回覆裡加。（簡報：先查再挑、知道資料是幾點的、查到了再確認） |
 
-### 13. 背景替人等、提醒、主動回報（19 份）
+### 13. 背景替人等、提醒、主動回報（21 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -402,6 +406,8 @@
 | <a id="R188"></a>R188 | [Human-in-the-loop workflows](https://docs.newrelic.com/docs/workflow-automation/workflow-examples/advanced/human-in-the-loop/)<br>New Relic，2026，官方文件；查於 2026-12-27 | 產生一個網址、送到 Teams、Slack 或 email，流程在等待那一步停下來；人點網址選 approve 或 deny，各走一條路；等待時間到了沒人按就走逾時的那一條（等待最多一天）。<br>要注意：研究助手讀的原文；這一頁沒寫核准要放在哪一步之前（搜尋到的行銷文章那樣寫，不引用）。 | 之後條件到了要自動操作調度系統時，「先停下來給人按」跟我們的確認關卡一樣；還要想好沒人按時怎麼辦（逾時那一條）。 |
 | <a id="R189"></a>R189 | [Human-in-the-loop workflows](https://www.elastic.co/docs/explore-analyze/workflows/authoring-techniques/human-in-the-loop)<br>Elastic，2026，官方文件；查於 2026-12-27 | 什麼時候要人：會有影響的修復、分不清楚的分類、升級的關卡、自動化的核准——「A new workflow in test mode can pause and ask for approval on each action for the first few runs, then switch to full automation once trusted」；外部的核准連結不要用在破壞性、難以復原的流程。<br>要注意：研究助手讀的原文。 | 之後讓 AI 或程式操作調度系統的順序：先只通知（現在）→ 每一次都問人 → 量過信得過的那幾種才自動，跟使用者「先簡單再複雜、每一步量穩了才做下一步」一樣。 |
 | <a id="R190"></a>R190 | [Boosting material handling productivity with centralized AMR integrations](https://ottomotors.com/blog/boosting-amr-productivity-with-centralized-integrations/)<br>OTTO by Rockwell Automation，2024，廠商部落格；查於 2026-12-27 | 集中整合的系統只要寫一個派車的觸發，可以從平板、電腦、按鈕或排程；車隊軟體要接 WMS、MES、ERP 來觸發工作；例：輸送帶每 30 秒出一個棧板，AMR 的工作就每 30 秒自動觸發一次。<br>要注意：廠商說法；這一篇的 PLC 那一段講的是交接貨的安全，沒寫 PLC 或感測器觸發派車（搜尋摘要那樣寫，不引用）。 | AMR 的現場本來就是「條件或訊號到了 → 派工」；使用者要的「前置條件滿足的觸發，讓調度系統更自動化」是同一個方向，我們的觸發來源是定期檢查與追蹤。 |
+| <a id="R191"></a>R191 | [Numeric state crossed threshold](https://www.home-assistant.io/triggers/numeric_state/)<br>Home Assistant，2026，官方文件；查於 2026-12-28 | 數字的觸發有三個設定：above（下限）、below（上限），至少寫一個，兩個都寫是「進到這個範圍」；for 是值要一直停在門檻那一邊多久才觸發，沒寫就立刻。跨過門檻時觸發一次，停在同一邊不會一直響。頁面沒寫 above 含不含等於。<br>要注意：研究助手讀的原文（第一百零七次）。家用的自動化；頁面寫 for 的計時在重開或重新載入時歸零。 | 第一百零七次使用者要的「通式」：比較的說法收成幾種（低於、以下、高於、以上、等於、變成、不再是、變了），再加一個「持續多久」——跟業界的觸發同一種寫法（門檻＋方向＋持續）；我們的定期檢查也是跨過去說一次、回來說一次。 |
+| <a id="R192"></a>R192 | [Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)<br>Prometheus，2026，官方文件；查於 2026-12-28 | for 讓 Prometheus 從第一次看到條件成立，等一段時間才算觸發（firing）；還在等的叫 pending，沒寫 for 的第一次看到就觸發。keep_firing_for：條件不成立之後再多響一段時間，避免一下響、一下不響。<br>要注意：研究助手讀的原文（第一百零七次）。 | 「tb1 離線超過 5 分鐘就叫我」（待辦 #209）就是 for：條件成立先記時間，持續到了才叫人；跟現在「太久沒動」記第一次看到的時間是同一種程式。 |
 
 ### 14. 直接操作：沒有模型也能用、指令多了怎麼找（4 份）
 
