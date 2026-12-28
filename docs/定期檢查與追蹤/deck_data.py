@@ -18,6 +18,8 @@
 - 名字對不到（第一百零一次修的）：watch_ask 的那個世界照現在的程式問 LOST 那三句（第三句網頁換成這台沒有服務的位址），記下程式寫的卡片。
 - 規則在哪裡（第一百零五次，使用者「目前都是改檢索部分的程式去解決這些問題的嗎？…我想清楚知道有哪些，在哪裡做的」）：每一條規則指的程式位置照 WHERE；
   最近四輪改在哪幾個模組、各幾行照 git 讀這個專案自己的 commit（ROUNDS、rounds）。#205 的草案（寫之前照現在的程式跑）：WORDS205 那幾句照 walk 問（不叫 AI）。
+- #205 做好（第一百零六次，使用者「這部分其實蠻跳的，感覺需要用說明簡報圖文並茂說清楚」）：「程式對字、AI 判斷意思」那一張的兩句照 two_ways 現跑（AI 挑的照最新一次 watch_ask）；
+  WORDS205 重跑就是「之後」；量到多少照最新一次 watch_ask（38 句）、2.289 新舊各 6 次（R106）、背景的 6 個情境（BG_TAG6、WHERE_TAG6）。#197 那三張固定讀第一百零四次修好之後的（R104FIX）。
 
 用法（專案的 Python；做法見同一個資料夾的 README.md）：
     ~/aiagent_venv_env/.venv/bin/python -B docs/定期檢查與追蹤/deck_data.py <輸出的 JSON> [錄好的一段的資料夾] [page_live 的那一次的資料夾]
@@ -87,6 +89,10 @@ WHERE = {                                          # 鍵 → (檔案, 那一行�
     "unpressed": (B + "track.py", "def unpressed(self):", "class Service"),
     "items_from": (B + "checks.py", "def items_from(spec):", None),
     "kinds_from": (B + "checks.py", "def kinds_from(spec):", None),
+    "becomes": (B + "checks.py", "def _becomes(view, sp, target):", None),       # #205（第一百零六次）
+    "hold": (B + "checks.py", "def _hold(sp, view):", None),
+    "becomes_line": ("skills_system/rmf_dispatch/rmf.service.json", '"becomes": [', '"check_add"'),     # 讀法檔：check_add 的車那一行的 becomes
+    "online_codes": ("skills_system/rmf_dispatch/rmf.service.json", '{"path": "online"', '"robots"'),       # 讀法檔：在線那一欄的代碼
 }
 GONE = ["agent_core/background/watch.py", "agent_core/background/pushed_ai.py", "agent_core/background/pushed.py",
         "agent_core/retrieval/pushtable.py", "web_app/pushed.py", "prompts/harness/pushed.md", "evals/rmf_sim/incident_ai.py"]
@@ -155,6 +161,8 @@ BEFORE = {"26b": "watch_ask_20261227_140212_gemma4_26b", "e4b": "watch_ask_20261
 REMIND_BEFORE = {"26b": "remind_ask_20261227_before_gemma4_26b", "e4b": "remind_ask_20261227_before_gemma4_e4b"}  # remind_ask 接上條件、程式照 3f9a0a0（#195 之前）
 AFTER101 = {"26b": "watch_ask_20261227_r101b_gemma4_26b", "e4b": "watch_ask_20261227_r101b_gemma4_e4b"}             # 第一百零一次最後量的（#195 之後；第 13 張的「之後」、第 28 張舊的 21 句比的上一輪）
 FIRST104 = {"26b": "watch_ask_20261227_224311_r104_gemma4_26b", "e4b": "watch_ask_20261227_224311_r104_gemma4_e4b"}   # 第一百零四次第一次量的（交給 AI 時還沒附上沒用上的數字）
+R104FIX = {"26b": "watch_ask_20261227_231614_r104fix_gemma4_26b", "e4b": "watch_ask_20261227_231614_r104fix_gemma4_e4b"}  # 第一百零四次補了 #28 之後量的（#197 那三張；第一百零六次之後最新的是 38 句）
+R106 = RESULTS / "r106_289"                       # 第一百零六次照 2.289 新舊各 6 次（暫存區的比對程式寫的）：<模型>_old／_new.jsonl 是清單變長的 4 句、more_<模型>_old／_new.jsonl 是沒達到的兩句
 
 
 def latest(pattern, more=False):
@@ -249,6 +257,7 @@ ANCHOR_STEP1 = {"26b": "20261227_161719_anchors_r101_q4_before", "e4b": "2026122
 ANCHOR_TAG, BG_TAG = "anchors_r101_anchors", "r101_bg"     # #196 第 2 步（手冊改了、程式修了）：錨點全部、背景的 6 個情境（evals/chat/run.py --tag）
 ANCHOR_TAG3, BG_TAG3 = "anchors_r102b_anchors", "r102b_bg"   # 第 3 步（第一百零二次之二 #201、#202、#203：整句交給技能的那一節，程式不在前面替它猜；#201 看那一種的名單讀到了沒）
 ANCHOR_TAG4, BG_TAG4 = "anchors_r104_anchors", "r104_bg"   # 第一百零四次（#197 名字、數字的讀法；#28 數字要用上）
+BG_TAG6, WHERE_TAG6 = "r106_bg", "r106_where"             # 第一百零六次（#205）：背景的 6 個情境；26b 的 bg_ask_where 沒過一次之後重跑的 3 次
 NEW_Q4 = [f"RMF-Q4-{k}" for k in range(14, 22)]           # #196 加的題（在練）
 HOLE, HOLE_Q = "20261227_191008_anchors_r102_anchors", "RMF-Q4-12"   # 第一百零二次第一輪（#201 只看是不是整句那一節）：守住的 RMF-Q4-12 掉了，26b 第 1 次全部、第 2 次一半就停下改
 CMP = {"舊": ("20261227_173946_anchors_cmp_old", "20261227_174307_anchors_cmp_old_b1", "20261227_174506_anchors_cmp_old_b2"),
@@ -290,6 +299,27 @@ def round104():
         rows = [r for r in rows_of(bg[m]) if r["scenario"] in six]
         out[m] = {"anchors": {"dir": an[m].name, "held": held, "doing": doing},
                   "bg": {"dir": bg[m].name, "ok": sum(bool(r.get("passed")) for r in rows), "total": len(rows), "kinds": len({r["scenario"] for r in rows})}}
+    return out
+
+
+def round106():
+    """第一百零六次（#205）：2.289 新舊各 6 次（R106：每一句、每個模型、舊的與新的程式各對幾次）；背景的 6 個情境（BG_TAG6：沒過的是哪幾個）與 bg_ask_where 重跑（WHERE_TAG6）。"""
+    def count(name):
+        out = {}
+        for r in (json.loads(x) for x in (R106 / name).read_text(encoding="utf-8").splitlines() if x.strip()):
+            got = out.setdefault(str(r["n"]), [0, 0])
+            got[0] += not r["wrong"]
+            got[1] += 1
+        return out
+    bg, where = by_model(BG_TAG6), by_model(WHERE_TAG6)
+    out = {"cmp": {m: {"long": {"old": count(f"{m}_old.jsonl"), "new": count(f"{m}_new.jsonl")},
+                       "miss": {"old": count(f"more_{m}_old.jsonl"), "new": count(f"more_{m}_new.jsonl")}} for m in ("26b", "e4b")}, "bg": {}, "where": {}}
+    for m in ("26b", "e4b"):
+        rows = rows_of(bg[m])
+        out["bg"][m] = {"dir": bg[m].name, "ok": sum(bool(r.get("passed")) for r in rows), "total": len(rows), "failed": sorted({r["scenario"] for r in rows if not r.get("passed")})}
+    for m, p in where.items():
+        rows = rows_of(p)
+        out["where"][m] = {"dir": p.name, "ok": sum(bool(r.get("passed")) for r in rows), "total": len(rows)}
     return out
 
 
@@ -443,6 +473,31 @@ def walk(words):
     return out
 
 
+TWO = (30, 35)          # 「程式對字、AI 判斷意思」那一張（#205 做好之後，第一百零六次）的兩句：watch_ask.json 的第幾句——說到值的說法（程式自己挑）、說法不一樣（交給 AI）
+
+
+def two_ways():
+    """「程式對字、AI 判斷意思」那一張：watch_ask 的那個世界照現在的程式問 TWO 那兩句（不叫 AI）→ 每一句：程式列的每一行（給 AI 看的寫法）、程式對到的字、
+    對完剩下的那幾行、程式自己挑的；交給 AI 的那一句另外照 evals/results 最新一次 watch_ask（26b、e4b）記每一次 AI 挑的、寫的理由、對不對。"""
+    data = json.loads(watch_ask.DATA.read_text(encoding="utf-8"))
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        svc = watch_ask.world(watch_ask.segment(data["segment"], None), Path(tmp), Path(tmp) / "jobs", data)
+        for n in TWO:
+            said = data["sentences"][n - 1]["said"]
+            card = svc.ask(said, lambda text, lines, unused: watch_ask.dead_heard(None, text, svc)(text, lines, unused), lambda _: None)
+            job = json.loads((Path(tmp) / "jobs" / card["ask"] / "job.json").read_text(encoding="utf-8"))
+            line = {o["n"]: (f"條件：{o['text']}" if o.get("engine") == "check" else f"「{o['name']}」{o['text']}") for o in job["options"]}
+            out.append({"n": n, "said": said, "found": job["found"], "lines": list(line.values()), "left": [line[k] for k in job["left"]],
+                        "by": card.get("by", ""), "pick": (card.get("pick") or {}).get("text", ""), "say": (card.get("pick") or {}).get("say", "")})
+    ai = {}
+    for model in ("26b", "e4b"):
+        folder = latest(f"watch_ask_*_gemma4_{model}")
+        rows = [json.loads(x) for x in (folder / "runs.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+        ai[model] = {"folder": folder.name, "tries": [{"run": r["run"], "said": r["said"], "by": r["by"], "pick": (r["chosen"] or {}).get("text", ""),
+                                                       "reason": (r["hear"] or {}).get("reason", ""), "ok": not r["wrong"]} for r in rows if r["n"] == TWO[1]]}
+    return {"sentences": out, "ai": ai}
+
 def said_walk(folder):
     """車斷線那一段：incidents.SAID 那幾句用說的設（程式對、不叫 AI）、按「對」存起來，跟用點的各重播一次 → 存的幾項、對不上的地方、SAID_SHOW 那兩句說的話。"""
     live = [json.loads(x) for x in (folder / "api" / "live.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
@@ -588,11 +643,13 @@ def main():
             "watch_before": {m: watch_results(m, RESULTS / d) for m, d in BEFORE.items()},
             "watch_101": {m: watch_results(m, RESULTS / d) for m, d in AFTER101.items()},
             "watch_first104": {m: watch_results(m, RESULTS / d) for m, d in FIRST104.items()},
-            "sent104": {m: sent_same(RESULTS / d, latest(f"watch_ask_*_gemma4_{m}")) for m, d in FIRST104.items()},
+            "watch_104": {m: watch_results(m, RESULTS / d) for m, d in R104FIX.items()},
+            "sent104": {m: sent_same(RESULTS / d, RESULTS / R104FIX[m]) for m, d in FIRST104.items()},
             "more": {"26b": more_results("gemma4:26b"), "e4b": more_results("gemma4:e4b")},
             "remind": {m: {"before": remind_results(RESULTS / d), "after": remind_results(latest(f"remind_ask_*_gemma4_{m}"))} for m, d in REMIND_BEFORE.items()},
+            "remind_104": {m: remind_results(RESULTS / f"remind_ask_20261227_231614_r104fix_gemma4_{m}") for m in R104FIX},
             "said": said_walk(folder), "lost": lost_walk(), "anchors": anchors_q4(), "r104": round104(), "layers": layers(), "words": walk(WORDS),
-            "w205": walk(WORDS205), "rounds": rounds(),
+            "w205": walk(WORDS205), "two": two_ways(), "r106": round106(), "rounds": rounds(),
             "nums": {"tick": config.TRACK_TICK_SEC, "names_max": checks.NAMES_MAX, "every_default": config.CHECK_ADD_EVERY_DEFAULT}}
     out.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     print(out, "；定期檢查說了", len(data["checks"]["lines"]), "則；追蹤", data["tracking"]["page"])

@@ -39,7 +39,7 @@ from agent_core.background import track as web_track  # noqa: E402
 DATA = HERE / 'remind_ask.json'
 PROGRAM_MS = 1000       # 規則 4：程式對到的，最慢幾毫秒
 AI_MS = 10000           # 規則 4：叫 AI 的，最慢幾毫秒（主力 26b；其他模型照實記）
-CHECK_FIELDS = ('kind', 'thing', 'which', 'field', 'below', 'minutes', 'level')     # 條件的答案比 spec 的這幾欄（答案寫了的；watch_ask.py 也用）
+CHECK_FIELDS = ('kind', 'thing', 'which', 'field', 'below', 'minutes', 'level', 'to')     # 條件的答案比 spec 的這幾欄（答案寫了的；watch_ask.py 也用）
 
 
 def recorded(run_dir: Path | None) -> Path:

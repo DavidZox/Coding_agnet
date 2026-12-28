@@ -1174,7 +1174,7 @@ async function changeCheck(what, body) {
 async function openCheckAdd(it) {
   // 新增（沒帶 it）或卡片的「改」：表單照存的那一份填好
   if (pageOpen !== 'checks') showPage('checks');
-  checkForm.spec = it ? { ...it.mine } : { kind: 'now', thing: '', which: '', field: '', below: null, every: null, minutes: 10, level: '' };
+  checkForm.spec = it ? { ...it.mine } : { kind: 'now', thing: '', which: '', field: '', below: null, to: '', every: null, minutes: 10, level: '' };
   checkForm.replace = it ? it.name : '';
   checkForm.domain = it ? it.domain : '';
   checkForm.open = true;
@@ -1190,7 +1190,7 @@ async function refreshCheckForm(reload) {
       if (checkForm.opts.error) { tell(checkForm.opts.error, true); return; }
       checkForm.domain = checkForm.opts.domain;
       if (sp.every === null) sp.every = checkForm.opts.every_default;
-      if (sp.thing !== checkForm.opts.thing) { sp.thing = checkForm.opts.thing; sp.which = ''; sp.field = ''; sp.below = null; }
+      if (sp.thing !== checkForm.opts.thing) { sp.thing = checkForm.opts.thing; sp.which = ''; sp.field = ''; sp.below = null; sp.to = ''; }
       const levels = (checkForm.opts.levels || []).map(x => x.level);
       if (sp.kind === 'event' && !levels.includes(sp.level)) sp.level = levels[0] || '';
     }
@@ -1230,7 +1230,7 @@ function drawCheckForm() {
   let r = row('看什麼');
   Object.entries(o.kinds).forEach(([k, label]) => chip(r, label, sp.kind === k, () => set({ kind: k }, true), k === 'event' && !o.things.some(t => t.event)));
   r = row('哪一種東西');
-  o.things.forEach(t => chip(r, t.name, sp.thing === t.name, () => set({ thing: t.name, which: '', field: '', below: null }, true),
+  o.things.forEach(t => chip(r, t.name, sp.thing === t.name, () => set({ thing: t.name, which: '', field: '', below: null, to: '' }, true),
                              (sp.kind === 'still' && !t.still) || (sp.kind === 'event' && !t.event)));
   r = row('哪一個');
   chip(r, (sp.kind === 'still' ? '全部還沒做完的' : '全部的') + sp.thing, !sp.which, () => set({ which: '' }));
@@ -1239,13 +1239,20 @@ function drawCheckForm() {
   if (sp.kind === 'now') {
     r = row('看哪一樣');
     const field = (o.fields || []).find(f => f.path === sp.field) || (o.fields || [])[0];
-    (o.fields || []).forEach(f => chip(r, f.label, sp.field === f.path, () => set({ field: f.path, below: f.below ? sp.below : null })));
+    // 變成某個值的那幾欄（讀法檔的 becomes；待辦 #205）：「什麼時候說」只有「變成「值」」，值照讀法檔那一欄的代碼，換欄位時留著還合用的那一個
+    const toOf = f => ((f.to || []).some(x => x.value === sp.to) ? sp.to : ((f.to || [])[0] || {}).value || '');
+    (o.fields || []).forEach(f => chip(r, f.label, sp.field === f.path, () => set({ field: f.path, below: f.below ? sp.below : null, to: toOf(f) })));
     hint(r, '（讀法檔寫的欄位）');
     r = row('什麼時候說');
-    chip(r, '變了才說', sp.below === null || sp.below === undefined, () => set({ below: null }));
-    if (field && field.below) {
-      chip(r, '低於', sp.below !== null && sp.below !== undefined, () => set({ below: sp.below ?? 30 }));
-      num(r, sp.below, v => set({ below: v }), '才說');
+    if (field && (field.to || []).length) {
+      field.to.forEach(x => chip(r, `變成「${x.label}」`, sp.to === x.value, () => set({ to: x.value })));
+      hint(r, '（變成那個值說一次、不是了說一次；第一次看就是也說）');
+    } else {
+      chip(r, '變了才說', sp.below === null || sp.below === undefined, () => set({ below: null }));
+      if (field && field.below) {
+        chip(r, '低於', sp.below !== null && sp.below !== undefined, () => set({ below: sp.below ?? 30 }));
+        num(r, sp.below, v => set({ below: v }), '才說');
+      }
     }
   } else if (sp.kind === 'event') {
     r = row('哪一種事件');

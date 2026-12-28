@@ -293,10 +293,11 @@ import plain_slides  # noqa: E402  白話版（同一個資料夾；借用這裡
 CHAPTERS = [
     ("plain", "白話版", f"{plain_slides.count(D)}張看懂", "第一次看只看這一章：它是什麼、九個模組、一句話怎麼走"
      + ("（再五張：AI 每一次收到的原文）" if D.get("chain") else "") + "、網頁怎麼用、邊界（四道圍欄）、人改的文件、怎麼量、接下來", True),
+    ("rules", "規則地圖", "你問的那條路", "程式在哪裡對字、AI 在哪裡判斷意思、程式在哪裡核對；每一條規則的字寫在哪、程式在哪；只對字會漏什麼", bool(D.get("rules"))),
     ("ch0", "第 0 章", "一張圖看全部", "系統框架：九個模組（像機器人的感知、規劃、控制）、一個模組一個資料夾；通用的五步；程式框架與所有文件的連結圖", True),
     ("ch1", "第 1 章", "走一次「有人問」", "一句「S1 到哪了？」從對話框進來：四份文件怎麼匯集成 AI 看的卷宗；先查名字、挑手冊的一節、程式照做、AI 說一兩句，回到人", bool(D.get("ask"))),
     ("ch2", "第 2 章", "走一次「背景等」", "背景監看：設提醒走一次（說「第二站到了跟我說」）；追蹤的每一步先看 docs/調度系統剪報/", bool(D.get("talk"))),
-    ("ch3", "第 3 章", "走一次「定期檢查」", "背景定期看系統的清單與你加的幾項（用點的、用說的都能加；用說的跟設提醒同一個入口）：怎麼判、跟追蹤哪裡不一樣先看另一份〈定期檢查與追蹤〉（系統推來的那一章 2026-12-27 收起來）", False),
+    ("ch3", "第 3 章", "走一次「定期檢查」", "背景定期看系統的清單與你加的幾項（用點的、用說的都能加；用說的跟設提醒同一個入口）：怎麼判、跟追蹤哪裡不一樣先看另一份〈定期檢查與追蹤〉", False),
     ("ch4", "第 4 章", "資料：程式以外的文件", "手冊、知識拓樸、流程卡、事件字典、讀法檔、技能說明：各是什麼、誰讀、怎麼長", True),
     ("ch5", "第 5 章", "紀錄與記憶", "一句話一份、👍／👎；#編號、收據、壓縮與回顧之後補", bool(D.get("talk"))),
     ("ch6", "第 6 章", "守門", "技能的確認關卡、核對、測試與完整性檢查", False),
@@ -325,14 +326,14 @@ track(s)
 
 s = content("怎麼看這份簡報")
 text(s, 0.4, 1.3, 6.3, 0.4, [[("章節（灰色的之後補）", {"size": 15, "bold": True})]], check=False)
-y = 1.8
+y, step = 1.75, min(0.53, 5.4 / len(CHAPTERS))       # 章多了排密一點（到 7.15 為止）
 for key, no, name, say, ok in CHAPTERS:
-    c = chip(s, 0.4, y, 1.1, 0.5, no, T.ACCENT_1 if ok else T.ACCENT_5, 11, 0.75 if ok else 0.85)
+    c = chip(s, 0.4, y, 1.1, min(0.5, step - 0.04), no, T.ACCENT_1 if ok else T.ACCENT_5, 11, 0.75 if ok else 0.85)
     if ok:
         LINKS.append((c, key))
-    text(s, 1.6, y - 0.03, 5.1, 0.52, [[(name, {"size": 11.5, "bold": True, "color": T.TEXT_1 if ok else T.TEXT_2})],
-                                       [(say, {"size": 9, "color": T.TEXT_2})]], margin=0.02, check=False)
-    y += 0.53
+    text(s, 1.6, y - 0.03, 5.3, step, [[(name, {"size": 11.5, "bold": True, "color": T.TEXT_1 if ok else T.TEXT_2})],
+                                      [(say, {"size": 9 if step >= 0.53 else 8.5, "color": T.TEXT_2})]], margin=0.02, check=False)
+    y += step
 text(s, 7.0, 1.3, 6.0, 0.4, [[("顏色＝誰做的", {"size": 15, "bold": True})]], check=False)
 y = 1.8
 for a, b in (("程式", "harness 照寫好的規則做事：讀、串、核對、存檔、等"),
@@ -357,6 +358,9 @@ text(s, 7.0, y + 1.6, 6.0, 0.75, [[("業界對照：", {"size": 10, "bold": True
 import peer_slides  # noqa: E402  業界對照（docs/參考資料/refs.py）：放在講同一件事的那一張後面，最後一節是一覽與參考資料
 peer_slides.load(sys.modules[__name__])
 plain_slides.slides(globals(), D)
+if D.get("rules"):
+    import rules_slides  # noqa: E402  規則地圖：你問的那條路（同一個資料夾；借用這裡的小工具）
+    rules_slides.build(sys.modules[__name__], D)
 
 # ---------------------------------------------------------------- 第 0 章
 section_mark("第 0 章　一張圖看全部")

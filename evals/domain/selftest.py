@@ -4099,7 +4099,7 @@ def main():
             opt = c.options("車")
             assert opt["things"] == [{"name": "車", "still": False, "event": False}, {"name": "訂單", "still": True, "event": False}] \
                 and opt["roster"] == [{"key": "c1", "label": "c1"}, {"key": "c2", "label": "c2"}] and opt["every_default"] == CHECK_ADD_EVERY_DEFAULT, opt
-            assert opt["fields"] == [{"path": "", "label": "現況（在做什麼、位置）", "below": False}, {"path": "power", "label": "電力", "below": True}], opt["fields"]
+            assert opt["fields"] == [{"path": "", "label": "現況（在做什麼、位置）", "below": False, "to": []}, {"path": "power", "label": "電力", "below": True, "to": []}], opt["fields"]
             noted = dict(carts, fields=[dict(carts["fields"][0], title="在做什麼（推車自己報的）")] + carts["fields"][1:])
             noted = checks.Checks(Service("wms", dict(spec, views=dict(spec["views"], carts=noted))), "http://wms", os.path.join(tmp, "checks_noted", "wms"),
                                   fetch=fetch_at(now), clock=lambda: now[0])
@@ -4339,7 +4339,7 @@ def main():
             found, kept = left("c1 電力低於 30 叫我")
             assert found == ["c1", "電力", "低於"] and [(o["engine"], o["domain"], o["thing"], o["which"], o["name"], o["text"], o["spec"], o["need"]) for o in kept] == [
                 ("check", "wms", "車", "c1", "c1", "c1 的電力低於 30",
-                 {"kind": "now", "thing": "車", "which": "c1", "field": "power", "below": 30.0, "every": CHECK_ADD_EVERY_DEFAULT, "minutes": None, "level": ""}, "")], kept
+                 {"kind": "now", "thing": "車", "which": "c1", "field": "power", "below": 30.0, "every": CHECK_ADD_EVERY_DEFAULT, "minutes": None, "level": "", "to": ""}, "")], kept
             kept = left("電力低於 30")[1]
             assert [(o["which"], o["text"]) for o in kept] == [("", "全部的車的電力低於 30")], kept
             assert [(o["which"], o["name"], o["text"], o["spec"]["which"]) for o in s2.each(kept[0])] == [
@@ -4521,6 +4521,131 @@ def main():
             text = track.run_remind("倉庫的門打開時叫我", both, fake(none=True))[0]
             assert text.startswith("[PASS] 現在盯不了你說的這個：可以提醒的時機、可以盯的條件裡都沒有對到；列了按鈕給使用者點一個（點了才開始）：\n- ") \
                 and "\n可以盯的：\n- 在追的工作：卡上可以提醒的是每一架位的「揀貨」「裝箱」" in text and text.endswith("\n- " + "\n- ".join(menu)), text
+
+        def t_checks_becomes():
+            # 某一欄變成某個值才說（待辦 #205；框架討論紀錄第一百零五次的草案與量法）：假的第二個系統（倉庫的推車，自己的讀法檔，check_add 寫了 becomes）照同一份程式——
+            # becomes 寫錯指出來（不在查法、不是清單、跟 fields 重複）；按鈕（值照那一欄的 codes、括號裡的說明不放、是非題是欄位的名字）；核對（選了變成的欄位要挑值、值要是讀法檔的、
+            # 只有 becomes 的欄位能選變成、不能配低於、網頁送來的 false 照 api_query 的寫法存）；程式取的名字與那一句；看一次：變成、不是了各說一次、第一次看就是也說、
+            # 讀不到不當成不是、畫不出來的（if 不成立）不算是、不在清單上了說沒有了；最後一次與卡片上「現在」；盯不了時列可以盯的；
+            # 用說的（Service.ask）：說到值的說法程式自己挑（開頭一段也算）、說法不一樣的交給 AI（說到那一種東西就列每一個值）、句子裡的數字沒用上不自己挑、按了「對」存的跟用點的一樣
+            from datetime import datetime, timedelta, timezone
+            from agent_core.background import checks, track
+            from agent_core.common.config import CHECK_ADD_EVERY_DEFAULT
+            from skills_system.scripts._api_common import Service
+            carts = {"label": "推車", "desc": "每台推車", "get": "/api/carts", "stamp": "stamp", "rows": "carts", "key": {"path": "id"}, "state": ["state", "spot"],
+                     "fields": [{"path": "state", "title": "在做什麼", "codes": {"go": "在走", "idle": "閒著", "stuck": "卡住（30 秒沒前進）"}}, {"path": "spot", "label": "位置"},
+                                {"path": "link", "title": "連線", "codes": {"true": "連著", "false": "斷線、等重連"}, "if": "seen"},
+                                {"path": "paused", "label": "暫停接單中"}, {"path": "power", "label": "電力", "unit": "%"}]}
+            spec = {"title": "倉庫", "url": {"env": "X", "default": "http://wms", "how": "x"}, "views": {"carts": carts},
+                    "check_add": {"車": {"view": "carts", "fields": ["power"], "below": ["power"], "becomes": ["state", "link", "paused"]}}}
+            kinds, bad = checks.kinds_from(spec)
+            assert bad == [] and kinds["車"]["becomes"] == ["state", "link", "paused"], (kinds, bad)
+            for wrong in ({"becomes": ["nope"]}, {"becomes": "state"}, {"fields": ["power", "paused"], "becomes": ["paused"]}):
+                got = checks.kinds_from(dict(spec, check_add={"車": dict(spec["check_add"]["車"], **wrong)}))
+                assert got[0] == {} and got[1][0].startswith("check_add 的「車」：becomes 寫錯") and "becomes 不能跟 fields 重複" in got[1][0], (wrong, got)
+            t0 = datetime(2026, 12, 28, 9, 0, 0, tzinfo=timezone(timedelta(hours=8)))
+            at = lambda t: (t0 + timedelta(seconds=t)).timestamp()                         # noqa: E731
+            hms = lambda t: datetime.fromtimestamp(at(t)).strftime("%H:%M:%S")             # noqa: E731
+            now, down = [at(-1)], set(range(95, 105))                                      # 95～104 秒讀不到
+
+            def fetch(view):
+                t = round(now[0] - at(0))
+                if t in down:
+                    return None, "連不上"
+                c1 = {"id": "c1", "state": "go" if t < 30 else "stuck" if t < 60 else "idle", "spot": "A", "seen": True, "link": True, "paused": 40 <= t < 70, "power": 80}
+                c2 = {"id": "c2", "state": "idle", "spot": "B", "seen": True, "link": not 20 <= t < 50, "paused": True, "power": 50}      # 100 秒起不在清單上
+                c3 = {"id": "c3", "state": "idle", "spot": "C", "seen": False, "link": False, "power": 90}                               # 沒看到過：連線畫不出來
+                return {"stamp": now[0], "carts": [c1] + ([c2] if t < 100 else []) + [c3]}, None
+            svc = Service("wms", spec)
+
+            def make(name):
+                return checks.Checks(svc, "http://wms", os.path.join(tmp, name, "wms"), fetch=fetch, clock=lambda: now[0], on=lambda: True)
+
+            def run(c, start, until):
+                for t in range(start, until + 1):
+                    now[0] = at(t)
+                    c.tick()
+            c = make("checks_becomes")
+            assert c.options("車")["fields"] == [
+                {"path": "", "label": "現況（在做什麼、位置）", "below": False, "to": []}, {"path": "power", "label": "電力", "below": True, "to": []},
+                {"path": "state", "label": "在做什麼", "below": False, "to": [{"value": "go", "label": "在走"}, {"value": "idle", "label": "閒著"}, {"value": "stuck", "label": "卡住"}]},
+                {"path": "link", "label": "連線", "below": False, "to": [{"value": "true", "label": "連著"}, {"value": "false", "label": "斷線、等重連"}]},
+                {"path": "paused", "label": "暫停接單中", "below": False, "to": [{"value": "true", "label": "暫停接單中"}]}], \
+                ("值照那一欄的 codes（括號裡的說明不放）；是非題是欄位的名字", c.options("車")["fields"])
+            assert c.menu() == ["車：現況、電力變了；電力低於多少；在做什麼變成「在走」／「閒著」／「卡住」、連線變成「連著」／「斷線、等重連」、變成「暫停接單中」"], c.menu()
+            # 核對：哪裡不對照實說、不存
+            values = "「在走」、「閒著」、「卡住」"
+            for raw, say in [({"kind": "now", "thing": "車", "field": "state", "every": 30}, f"在做什麼要選變成哪一個：{values}"),
+                             ({"kind": "now", "thing": "車", "field": "state", "to": "fly", "every": 30}, f"在做什麼要選變成哪一個：{values}"),
+                             ({"kind": "now", "thing": "車", "field": "power", "to": "go", "every": 30}, "「變成」只能配在做什麼、連線、暫停接單中"),
+                             ({"kind": "now", "thing": "車", "to": "go", "every": 30}, "「變成」只能配在做什麼、連線、暫停接單中"),
+                             ({"kind": "now", "thing": "車", "field": "state", "to": "go", "below": 3, "every": 30}, "「低於」只能配電力，要寫數字"),
+                             ({"kind": "now", "thing": "車", "field": "spot", "every": 30}, "看哪一樣要是現況或電力、在做什麼、連線、暫停接單中")]:
+                got = c.add(raw)
+                assert not got["ok"] and got["error"] == say, (raw, got)
+            # 加三項（寫了代碼的兩種、是非題一種）：名字與那一句是程式寫的；網頁送來的 false 存成 api_query 的寫法
+            want = [({"kind": "now", "thing": "車", "which": "c1", "field": "state", "to": "stuck", "every": 5}, "c1 的在做什麼變成「卡住」",
+                     "每 5 秒看 c1 的在做什麼，變成「卡住」或不是「卡住」了才說", "stuck"),
+                    ({"kind": "now", "thing": "車", "field": "link", "to": False, "every": 5}, "全部的車的連線變成「斷線、等重連」",
+                     "每 5 秒看全部的車的連線，變成「斷線、等重連」或不是「斷線、等重連」了才說", "false"),
+                    ({"kind": "now", "thing": "車", "field": "paused", "to": "true", "every": 5}, "全部的車變成「暫停接單中」",
+                     "每 5 秒看全部的車的暫停接單中，變成「暫停接單中」或不是「暫停接單中」了才說", "true")]
+            for raw, name, say, to in want:
+                got = c.add(raw)
+                assert got["ok"] and (got["spec"]["name"], got["say"], got["spec"]["to"], got["spec"]["below"]) == (name, say, to, None), got
+            a, b, p = (w[1] for w in want)
+            run(c, -1, 49)
+            assert c.state["items"][p]["last"] == f"{hms(49)} 2 個是「暫停接單中」", c.state["items"][p]
+            run(c, 50, 104)
+            assert c.state["items"][p]["problem"] == f"{hms(104)} 讀不到：連不上", c.state["items"][p]
+            run(c, 105, 130)
+            said = [(round(ln["at"] - at(0)), ln["check"], ln["text"].split("\n", 1)[1]) for ln in c.state["lines"]]
+            assert said == [(-1, p, "變成「暫停接單中」了（第一次看就是）：\n- 車 c2｜暫停接單中 是"),
+                            (24, b, "變成「斷線、等重連」了：\n- 車 c2｜連線 斷線、等重連（上一次 連著）"),
+                            (34, a, "變成「卡住」了：\n- 車 c1｜在做什麼 卡住（30 秒沒前進）（上一次 在走）"),
+                            (44, p, "變成「暫停接單中」了：\n- 車 c1｜暫停接單中 是（上一次 沒有）"),
+                            (54, b, "不是「斷線、等重連」了：\n- 車 c2｜連線 連著"),
+                            (64, a, "不是「卡住」了：\n- 車 c1｜在做什麼 閒著"),
+                            (74, p, "不是「暫停接單中」了：\n- 車 c1｜暫停接單中 沒有"),
+                            (109, p, "不是「暫停接單中」了：\n- 車 c2（推車裡沒有了）")], \
+                ("變成、不是了各說一次；第一次看就是也說；沒看到過的 c3 不算斷線；讀不到的 99、104 秒不當成不是；不在清單上了說沒有了", said)
+            view = {it["name"]: it for it in c.view()["items"]}
+            assert view[a]["last"] == f"{hms(129)} 在做什麼 閒著，不是「卡住」" and view[a]["now"] == ["車 c1｜在做什麼 閒著（不是「卡住」）"], view[a]
+            assert view[b]["now"] == ["車 c1｜連線 連著（不是「斷線、等重連」）", "車 c3｜連線 沒有（不是「斷線、等重連」）"] and view[p]["problem"] == "", (view[b], view[p])
+            # 用說的：一個入口（Service.ask）
+            mine = make("checks_becomes_said")
+            bg = track.Service([], os.path.join(tmp, "checks_becomes_jobs"), checks=[mine])
+            heard = []
+
+            def fake(pick=None, none=False):                                      # 假的 AI：照劇本挑（hear.pick 的結果的樣子）
+                def call(said, lines, unused):
+                    heard.append((said, lines, unused))
+                    return {"pick": pick, "none": none, "reason": "（測試）", "model": "假的", "ms": 1, "error": None, "system": "", "user": "", "raw": "{}"}
+                return call
+            now[0] = at(0)
+            words = {o["text"]: o["words"] for o in mine.asks("c1 停下來")[0]}
+            assert words["c1 的在做什麼變成「卡住」"] == ["c1", "在做什麼", "卡住"] and words["c1 變成「暫停接單中」"] == ["c1", "暫停接單中"], ("按鈕上的字：欄位的名字與值的說法；是非題只有名字", words)
+            for said, text in (("c1 卡住就叫我", "c1 的在做什麼變成「卡住」"), ("c2 斷線的時候叫我", "c2 的連線變成「斷線、等重連」"),
+                               ("推車暫停接單中就叫我", "全部的車變成「暫停接單中」")):
+                card = bg.ask(said, fake(), lambda _n: None)
+                assert card["by"] == "程式" and card["pick"]["text"] == text and heard == [], ("說到值的說法：程式自己挑、不叫 AI（「斷線」是「斷線、等重連」的開頭一段）", said, card)
+            assert [o["text"] for o in card["others"]] == ["c1 變成「暫停接單中」", "c2 變成「暫停接單中」", "c3 變成「暫停接單中」"], ("沒說哪一台：名單上的每一台列成按鈕", card)
+            card = bg.ask("c1 停下來不動的時候叫我", fake(none=True), lambda _n: None)
+            lines = heard[-1][1]
+            assert [x for x in lines if "變成" in x] == ["條件：c1 的在做什麼變成「在走」", "條件：c1 的在做什麼變成「閒著」", "條件：c1 的在做什麼變成「卡住」",
+                                                    "條件：c1 的連線變成「連著」", "條件：c1 的連線變成「斷線、等重連」", "條件：c1 變成「暫停接單中」"] \
+                and card["by"] == "AI" and "pick" not in card and card["menu"] == ["定期檢查——" + mine.menu()[0]], ("說法不一樣：說到那一種東西就列每一個值，交給 AI；盯不了列可以盯的", lines, card)
+            card = bg.ask("c1 停下來不動的時候叫我", fake(pick=lines.index("條件：c1 的在做什麼變成「卡住」")), lambda _n: None)
+            assert card["by"] == "AI" and card["pick"]["text"] == "c1 的在做什麼變成「卡住」", card
+            card = bg.ask("c1 斷線超過 5 分鐘就叫我", fake(none=True), lambda _n: None)
+            assert heard[-1][1:] == (["條件：c1 的連線變成「斷線、等重連」"], [5.0]) and card["by"] == "AI" and "pick" not in card, ("數字沒用上：程式不自己挑，交給 AI 時照實附上", heard[-1])
+            # 按了「對」：存的跟用點的一樣（多存人說的那一句）
+            card = bg.ask("c1 卡住就叫我", fake(), lambda _n: None)
+            got = bg.remind(card["pick"]["id"], card["pick"]["key"], card["ask"])
+            clicked = make("checks_becomes_clicked").add({"kind": "now", "thing": "車", "which": "c1", "field": "state", "to": "stuck", "every": CHECK_ADD_EVERY_DEFAULT})
+            plain = lambda sp: {k: v for k, v in sp.items() if k not in ("said", "at")}         # noqa: E731
+            assert got == {"added": "c1 的在做什麼變成「卡住」", "say": clicked["say"]} and plain(mine.added[0]) == plain(clicked["spec"]) and mine.added[0]["said"] == "c1 卡住就叫我", \
+                (got, mine.added, clicked)
 
         def t_reminders():
             # 提醒（agent_core/background/tracking.py、agent_core/background/track.py；框架討論紀錄第 5 節〈st4r〉規則 1、3～6）：假的第二個系統（倉庫的訂單）的卡寫
@@ -5932,6 +6057,10 @@ def main():
                           "記了某一種事件的按鈕、核對、名字與那一句；看一次（第一次之前的不算、等級對又說到它、頓號分開、學過的名字、最多幾筆、重建接著讀、讀不到下一次接著讀、附上那一句、重新開不重說）；"
                           "asks（哪一個只照名單上的名字、只有數字的不算、沒對到是全部、數字與單位、要數字的照樣列、讀不到的幾種寫成一段）；一個入口：程式對到一個條件不叫 AI、按了才加（跟用點的同一份、多存那一句）、"
                           "對不上不加、沒說哪一個列每一個、還少數字照實問、已經有照實說、都沒對到照實說盯不了並列可以盯的、時機與條件一起列（挑到條件、列了可以盯的不附時機的提示）、整個走完照舊、打字回對／不對、還沒按補的那一句", t_checks_said),
+                         ("某一欄變成某個值才說（假的第二個系統：倉庫的推車，check_add 寫了 becomes；待辦 #205）：寫錯指出來；按鈕（值照 codes、括號裡的說明不放、是非題是欄位的名字）；"
+                          "核對（要挑值、值要是讀法檔的、只有 becomes 的欄位、不配低於、false 照 api_query 的寫法存）；名字與那一句；變成、不是了各說一次、第一次看就是也說、讀不到不當成不是、"
+                          "畫不出來的不算是、不在清單上說沒有了；最後一次與「現在」；盯不了列可以盯的；用說的：說到值的說法程式自己挑（開頭一段也算）、說法不一樣交給 AI（列每一個值）、"
+                          "數字沒用上不自己挑、按「對」存的跟用點的一樣", t_checks_becomes),
                          ("提醒（假的第二個系統：卡寫「提醒：揀貨、裝箱」）：還沒到的時機照卡、計畫與拓樸列（照會發生的順序、在等的與到了的不再列、"
                           "網頁最多列幾個、卡上沒寫不列）；點了等，第一次出現時跟進度同一次讀說一次（字照實際的那一站）；點的時候已經到了直接說幾點到；"
                           "不是時機的照實說；取消的、停止追蹤的不說；結束了還沒到的說一次沒等到、寫停在哪；先說到了的再說完成；重新開接著等、不重說；"

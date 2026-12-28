@@ -51,7 +51,7 @@ AFTER_SEC = 120                                        # 車斷線、風暴：�
 # 錄到的電量一直是 85，「低於 90」第一次看就說、車斷線那一段 tb1 記了警告：每一種都有說出來的，比得到）
 SAID = ('tb1 電量低於 30 叫我', 'tb2 電量低於 90 叫我', '任何一台車電量低於 15 都要叫我', '工作包的狀態有變就說', '還沒做完的工作包太久沒動超過 1 分鐘就叫我',
         'tb1 一出錯誤就叫我', 'tb1 有警告的時候跟我說', 'tb2 有警告的時候跟我說')
-CLICK_KEYS = ('kind', 'thing', 'which', 'field', 'below', 'every', 'minutes', 'level')      # 網頁「新增一項」送的那幾欄
+CLICK_KEYS = ('kind', 'thing', 'which', 'field', 'below', 'every', 'minutes', 'level', 'to')      # 網頁「新增一項」送的那幾欄
 
 
 def say(text: str) -> None:

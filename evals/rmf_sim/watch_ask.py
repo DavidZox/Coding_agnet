@@ -3,7 +3,7 @@
 剛送出、在追、時機都還沒到——追蹤（真的 tracking.Board）與定期檢查（真的 checks.Checks：讀法檔的 check_add 一節，名單照錄到的那一秒、事件照錄好的）都接上；
 每一句走跟網頁同一條路（agent_core/background/track.py 的 Service.ask：程式先對兩邊一起，剩好幾個或一個都不剩才叫 AI——agent_core/background/hear.py，
 用 --model 的模型）。每一次換無關的字（watch_ask.json 的 fillers：第 1 次原句、第 2 次前面加「麻煩」、第 3 次後面加「，謝謝」），不是同一段字重跑。
-看挑到的（時機；條件比種類、東西、哪一個、欄位、低於、分鐘、等級，還少數字的比缺什麼）、該程式對到的有沒有叫 AI、盯不了的有沒有照實說並列可以盯的、
+看挑到的（時機；條件比種類、東西、哪一個、欄位、低於、分鐘、等級、變成哪一個值，還少數字的比缺什麼）、該程式對到的有沒有叫 AI、盯不了的有沒有照實說並列可以盯的、
 按「對」之前定期檢查有沒有變動（評測不按）。開始前先叫一次模型（載入的時間不算）；世界列的時機跟 watch_ask.json 寫的不一樣就停。
 
     python3 evals/rmf_sim/watch_ask.py --model gemma4:26b --runs 3

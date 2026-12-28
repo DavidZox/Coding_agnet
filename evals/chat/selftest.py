@@ -691,7 +691,8 @@ def main():
             # 伺服器的 /api/checks/options（按鈕：種類、名單、欄位；車不能選太久沒動時換成工作包）、add（dry 只核對、寫程式寫的那一句；名單上沒有的不存）、打錯的路由 404；
             # /check add 打開新增一項（不經 AI）、/check 列出你加的；這台有 Chrome 時真的點：「＋ 新增一項」→ amr_07、電量、低於 → 程式寫的那一句跟伺服器的一樣 → 存起來 →
             # 一張「你加的」、左側多一項、存在 added.json；現在看寫現在的；開關關掉標「關著」；「改」照存的那一份填好、改成變了才說存起來換掉那一張（開關照舊關著）；
-            # 換到太久沒動東西跳到能選的工作包；移除（確認）之後只剩內建的
+            # 換到太久沒動東西跳到能選的工作包；移除（確認）之後只剩內建的；變成某個值（待辦 #205）：選了讀法檔 becomes 的在線，「什麼時候說」只有「變成「值」」（沒有變了才說、低於）、
+            # 先選第一個值，點「變成「離線」」→ 程式寫的那一句跟伺服器的一樣 → 存起來 → 現在看標出是不是
             import threading
             import urllib.error
             import urllib.request
@@ -737,7 +738,9 @@ def main():
                 assert (opts["domain"], [t["name"] for t in opts["things"]], opts["thing"], opts["roster"]) == ("rmf_dispatch", ["車", "工作包", "站"], "車",
                                                                                                              [{"key": "amr_07", "label": "amr_07"}]), opts
                 assert opts["fields"][0]["path"] == "" and opts["fields"][0]["label"].startswith("現況（") \
-                    and [(f["path"], f["below"]) for f in opts["fields"][1:]] == [("battery_pct", True), ("is_charging", False)], opts["fields"]
+                    and [(f["path"], f["below"], [x["value"] for x in f["to"]]) for f in opts["fields"][1:]] == [
+                        ("battery_pct", True, []), ("is_charging", False, []), ("online", False, ["true", "false"]), ("activity", False, ["moving", "idle", "working", "stalled"]),
+                        ("held", False, ["true"]), ("fault_state", False, ["safety_timing", "await_reset"])], opts["fields"]
                 assert call("/api/checks/options", {"domain": "rmf_dispatch", "thing": "車", "kind": "still"})["thing"] == "工作包", "車不能選太久沒動：換成工作包"
                 spec = {"kind": "now", "thing": "車", "which": "amr_07", "field": "battery_pct", "below": 30, "every": 60}
                 dry = call("/api/checks/add", {"domain": "rmf_dispatch", "spec": spec, "dry": True})
@@ -808,6 +811,25 @@ def main():
                 page.until("document.querySelectorAll('#checks-body .check-item').length === 1", what="移除之後只剩內建的")
                 with open(added, encoding="utf-8") as f:
                     assert c.added == [] and json.load(f) == [], "移除了，存檔也拿掉"
+                assert click("#page-checks .page-head button", "＋ 新增一項")
+                page.until("!document.getElementById('checks-add').hidden && document.querySelector('#checks-add h3').textContent === '新增一項'", what="新增一項（變成某個值）")
+                for chip in ("某個東西的現況", "amr_07", "在線"):
+                    assert click("#checks-add .chip", chip), chip
+                    page.until(on(chip), what=f"點了「{chip}」")
+                page.until(on("變成「在線」"), what="選了在線：值照讀法檔，先選第一個")
+                assert not page.js("[...document.querySelectorAll('#checks-add .chip')].some(b => ['變了才說', '低於'].includes(b.textContent.trim()))"), "變成的那一欄沒有變了才說、低於"
+                assert click("#checks-add .chip", "變成「離線」")
+                page.until("document.querySelector('#checks-add .say').textContent.includes('變成「離線」或不是「離線」了才說')", what="程式寫的那一句（變成）")
+                becomes = call("/api/checks/add", {"domain": "rmf_dispatch", "spec": {"kind": "now", "thing": "車", "which": "amr_07", "field": "online", "to": "false", "every": 60},
+                                                   "dry": True})
+                assert page.js("document.querySelector('#checks-add .say b').textContent") == becomes["say"] == "每 1 分鐘看 amr_07 的在線，變成「離線」或不是「離線」了才說", becomes
+                assert click("#checks-add .chip", "存起來")
+                page.until("document.getElementById('checks-add').hidden && document.querySelectorAll('#checks-body .check-item').length === 2", what="存好（變成）")
+                assert [(x["name"], x["field"], x["to"]) for x in c.added] == [("amr_07 的在線變成「離線」", "online", "false")], c.added
+                button("現在看")
+                page.until(f"{card}.innerText.includes('車 amr_07｜在線 在線（不是「離線」）')", what="現在看：標出是不是")
+                button("移除")
+                page.until("document.querySelectorAll('#checks-body .check-item').length === 1", what="移除（變成）")
             finally:
                 if page is not None:
                     page.close()
@@ -2072,7 +2094,7 @@ def main():
                           "系統參數有開關；無頭的 Chrome：左側幾項幾件、一項一張、關著寫的標出來不進對話、現在看；打開之後寫的進對話、一則一次", t_checks_page),
                          ("定期檢查你加的（③b 後半）：伺服器的按鈕（名單、欄位；車不能選太久沒動換成工作包）、dry 只核對、名單上沒有的不存、打錯的路由 404；/check add 打開新增一項；"
                           "無頭的 Chrome 真的點：新增一項、程式寫的那一句跟伺服器一樣、存起來多一張、存檔、現在看、開關關掉、改（照存的填好、換掉那一張、開關照舊）、"
-                          "換到太久沒動跳到工作包、移除", t_checks_add_page),
+                          "換到太久沒動跳到工作包、移除；變成某個值（在線 → 變成「離線」：只有變成的按鈕、那一句跟伺服器一樣、存起來、現在看標出是不是；待辦 #205）", t_checks_add_page),
                          ("說要去做卻沒有動作（「我會先查…」）：提醒一次（角色是系統）；問使用者的、做過的事不提醒", t_promise),
                          ("腳本 → 技能的對照：規格裡 EXECUTE 指令位置的腳本都對回那個技能（只提到的不算）", t_script_skill_map),
                          ("收據：寫收據的腳本執行完讀得到、軌跡記摘要、存檔旁邊存一份、刪存檔時一起刪；規格裡給程式看的欄位不給模型", t_receipts),

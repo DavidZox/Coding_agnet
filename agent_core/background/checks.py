@@ -12,7 +12,8 @@
   （還沒學過的讀一次名單學起來，名字不會變；名單上沒有的寫原樣）。
 - 存：<存檔>/state.json（每一項上一次的清單、最後一次的結果、對話裡的那幾則、開關關著的那一段）；重新啟動接著比，已經在清單上的不再當成新的說。
 - 你加的（③b 後半，框架討論紀錄第九十一、九十二次；網頁「新增一項」與 /check add 用點的，按鈕都是程式從讀法檔的 check_add 一節與系統現在的名單列的，不叫 AI）：
-  某個東西的現況（一個或全部的車、工作包、站；看現況或一欄；變了才說，或低於多少才說——新加的一項第一次看條件已經成立也說）、
+  某個東西的現況（一個或全部的車、工作包、站；看現況或一欄；變了才說，或低於多少才說，或變成某個值才說——讀法檔 becomes 寫的欄位，值照那一欄的 codes，待辦 #205；
+  低於多少與變成某個值成立、不成立了各說一次，新加的一項第一次看條件已經成立也說）、
   太久沒動（還沒做完的工作包，讀法檔寫的那幾欄都沒變超過幾分鐘才說，同一步只說一次；從第一次看起算；內建那一項的清單上有它（系統自己判了，例：調度系統的「要人處理」）就不另外說）。
   記了某一種事件（框架討論紀錄第一百次：check_add 那一種東西寫了 events——人說的字 → 紀錄的等級；接著讀事件資料庫新記下來的，第一次從現在最後一號開始、之前的不算，
   資料庫重建或還原過認得出來；等級對、說到那個東西——資料地圖〈事件〉的關係連到那一節——的寫成一則）。
@@ -141,10 +142,40 @@ def _name_words(key, plain):
     return [word] if word and not re.fullmatch(r"[0-9.\s]+", word) else []
 
 
+def _values(view, path):
+    """「變成某個值才說」可以挑的值（待辦 #205）→ [(值：照 api_query 的寫法，例：false、stalled, 人說的字)]：那一欄寫了 codes 的照 codes（括號裡的說明不放進來）；
+    沒寫 codes 的當成是非題：true 一個、字是欄位的名字（跟 api_query 畫的一樣：true 而且沒寫 codes 只寫欄位的名字，field_text）。"""
+    codes = _field(view, path).get("codes") or {}
+    if codes:
+        return [(code, text.split("（")[0]) for code, text in codes.items()]
+    return [("true", _label(view, path).split("（")[0])]
+
+
+def _to_word(view, sp):
+    """變成的那個值人說的字（_values；讀法檔改了認不得的寫原樣）。"""
+    return next((w for v, w in _values(view, sp["field"]) if v == sp["to"]), sp["to"])
+
+
+def _becomes(view, sp, target):
+    """變成某個值的那一句（名字、候選、卡片都是這一句）：寫了 codes 的「<哪一個>的<欄位>變成「<值>」」，是非題「<哪一個>變成「<欄位>」」。"""
+    if _field(view, sp["field"]).get("codes"):
+        return f"{_after(target)}的{_label(view, sp['field'])}變成「{_to_word(view, sp)}」"
+    return f"{_after(target)}變成「{_to_word(view, sp)}」"
+
+
+def _hold(sp, view):
+    """低於多少、變成某個值（成立與不成立了同一段；待辦 #205）的說法 → (成立了, 不成立了, 現在是, 現在不是)。"""
+    if sp["to"]:
+        word = f"「{_to_word(view, sp)}」"
+        return f"變成{word}了", f"不是{word}了", f"是{word}", f"不是{word}"
+    return f"低於 {sp['below']:g} 了", f"不低於 {sp['below']:g} 了", f"低於 {sp['below']:g}", f"沒有低於 {sp['below']:g}"
+
+
 def kinds_from(spec):
     """讀法檔的 check_add 一節（網頁「新增一項」與 /check add 可以挑的；人改）→ ({東西: {view, name, fields, below, still, open}}, [寫錯的地方])：
     東西用知識拓樸的節（例：車、工作包）；view 是讀哪一個查法（要有 key；名單就是它現在的每一筆）；name 是寫名字的欄位（沒寫照 key 的寫法）；
-    fields 是「看哪一樣」除了現況以外可以挑的欄位、below 是其中可以選「低於多少才說」的；still 是「太久沒動」看哪幾欄都沒變（沒寫就不能選）；
+    fields 是「看哪一樣」除了現況以外可以挑的欄位、below 是其中可以選「低於多少才說」的；becomes 是可以選「變成某個值才說」的欄位（值照那一欄的 codes，沒寫 codes 的當成是非題：
+    變成 true；待辦 #205）——跟 fields 分開寫、不能重複（兩邊都放，AI 會看到兩行差不多的）；still 是「太久沒動」看哪幾欄都沒變（沒寫就不能選）；
     open 是還沒做完的條件（欄位=值，對到一個就算；沒寫是名單上每一個）；with 是跟它相關的東西（{節: 欄位}，例：工作包負責的車）——它或相關的東西在內建那一項的清單上，
     太久沒動先不說；events 是「記了某一種事件」可以挑的等級（{人說的字: 紀錄的等級}，例：錯誤 → ERROR；沒寫就不能選）。欄位都要在查法的 fields；「_」開頭的是說明。"""
     out, bad = {}, []
@@ -158,12 +189,14 @@ def kinds_from(spec):
             bad.append(f"check_add 的「{thing}」：查法 {k.get('view')} 不在 views，或沒有 key 與 get／stream")
             continue
         paths = {f["path"] for f in view.get("fields") or []}
-        lists = {n: k.get(n) or [] for n in ("fields", "below", "still", "open")}
-        wrong = [n for n in ("fields", "below", "still") if not isinstance(lists[n], list) or not all(isinstance(p, str) and p in paths for p in lists[n])]
+        lists = {n: k.get(n) or [] for n in ("fields", "below", "still", "open", "becomes")}
+        wrong = [n for n in ("fields", "below", "still", "becomes") if not isinstance(lists[n], list) or not all(isinstance(p, str) and p in paths for p in lists[n])]
         if not isinstance(lists["open"], list) or not all(isinstance(x, str) and "=" in x for x in lists["open"]):
             wrong.append("open")
         if "below" not in wrong and not set(lists["below"]) <= set(lists["fields"]):
             wrong.append("below")
+        if not {"becomes", "fields"} & set(wrong) and set(lists["becomes"]) & set(lists["fields"]):
+            wrong.append("becomes")
         if k.get("name") is not None and k.get("name") not in paths:
             wrong.append("name")
         if not isinstance(k.get("with") or {}, dict) or not all(isinstance(p, str) and p in paths for p in (k.get("with") or {}).values()):
@@ -172,7 +205,7 @@ def kinds_from(spec):
         if not isinstance(events, dict) or not all(isinstance(w, str) and w and isinstance(lv, str) and lv for w, lv in events.items()):
             wrong.append("events")
         if wrong:
-            bad.append(f"check_add 的「{thing}」：{'、'.join(wrong)} 寫錯（欄位要在查法 {k['view']} 的 fields；below 要在 fields 裡；open 寫成「欄位=值」；with 寫成 {{節: 欄位}}；"
+            bad.append(f"check_add 的「{thing}」：{'、'.join(wrong)} 寫錯（欄位要在查法 {k['view']} 的 fields；below 要在 fields 裡；becomes 不能跟 fields 重複；open 寫成「欄位=值」；with 寫成 {{節: 欄位}}；"
                        f"events 寫成 {{人說的字: 紀錄的等級}}）")
             continue
         out[thing] = {"view": k["view"], "name": k.get("name") or "", "with": dict(k.get("with") or {}), "events": {w: lv.upper() for w, lv in events.items()}, **lists}
@@ -181,11 +214,12 @@ def kinds_from(spec):
 
 def _spec(raw):
     """你加的一項（網頁、/check add 送來的，用說的按了「對」的，或 added.json 讀的）→ 固定的欄位：kind（KINDS）、thing（東西）、which（哪一個的 key；空的＝全部）、
-    field（看哪一欄；空的＝現況）、below（低於多少才說；None＝變了才說）、every（幾秒看一次）、minutes（太久沒動：幾分鐘）、level（記了某一種事件：紀錄的等級）、
+    field（看哪一欄；空的＝現況）、below（低於多少才說；None＝變了才說）、to（變成哪一個值才說：照 api_query 的寫法，例：false；空的＝不是這一種）、every（幾秒看一次）、minutes（太久沒動：幾分鐘）、level（記了某一種事件：紀錄的等級）、
     on（開關）、name、say（程式取的名字與那一句）、said（用說的設的：人說的那一句，說的時候附上；用點的是空的）、at（加的時間）。型別不對的留原樣給 Checks.check 說。"""
     raw = raw if isinstance(raw, dict) else {}
     return {"kind": str(raw.get("kind") or ""), "thing": str(raw.get("thing") or ""), "which": str(raw.get("which") or ""),
-            "field": str(raw.get("field") or ""), "below": raw.get("below"), "every": raw.get("every"), "minutes": raw.get("minutes"),
+            "field": str(raw.get("field") or ""), "below": raw.get("below"), "to": "" if raw.get("to") in (None, "") else aq.as_text(raw.get("to")),
+            "every": raw.get("every"), "minutes": raw.get("minutes"),
             "level": str(raw.get("level") or ""), "on": raw.get("on", True) is not False, "name": str(raw.get("name") or ""),
             "say": str(raw.get("say") or ""), "said": str(raw.get("said") or ""), "at": raw.get("at")}
 
@@ -409,6 +443,9 @@ class Checks:
                     f"每 {_every(sp['every'])}看{lead}{target}，{'、'.join(_label(view, p).split('（')[0] for p in k['still'])}都沒變超過 {sp['minutes']:g} 分鐘才說；同一步只說一次"
                     + (f"；{lists}的清單上有它{near}（系統自己判了）就不另外說" if lists else ""))
         what = _label(view, sp["field"]) if sp["field"] else NOW_ALL
+        if sp["to"]:
+            word = _to_word(view, sp)
+            return _becomes(view, sp, target), f"每 {_every(sp['every'])}看{lead}{_after(target)}的{what}，變成「{word}」或不是「{word}」了才說"
         when = f"低於 {sp['below']:g}" if sp["below"] is not None else ""
         return (f"{_after(target)}的{what}{when}", f"每 {_every(sp['every'])}看{lead}{_after(target)}的{what}，{when + ' 才說' if when else '變了才說'}")
 
@@ -433,11 +470,16 @@ class Checks:
                 bad.append(f"{sp['thing']}不能選{KINDS['event']}（讀法檔沒有寫 events，或沒有事件資料庫、資料地圖〈事件〉沒有連到{sp['thing']}）")
             elif sp["level"] not in levels.values():
                 bad.append(f"哪一種事件要是{'、'.join(f'{w}（{lv}）' for w, lv in levels.items())}其中一種")
-            sp["field"], sp["below"], sp["minutes"] = "", None, None
+            sp["field"], sp["below"], sp["minutes"], sp["to"] = "", None, None, ""
         elif sp["kind"] == "now":
             sp["level"] = ""
-            if sp["field"] and sp["field"] not in k["fields"]:
-                bad.append(f"看哪一樣要是{NOW_ALL}或{'、'.join(_label(view, p) for p in k['fields'])}")
+            if sp["field"] and sp["field"] not in k["fields"] + k["becomes"]:
+                bad.append(f"看哪一樣要是{NOW_ALL}或{'、'.join(_label(view, p) for p in k['fields'] + k['becomes'])}")
+            elif sp["field"] in k["becomes"]:
+                if sp["to"] not in [v for v, _ in _values(view, sp["field"])]:
+                    bad.append(f"{_label(view, sp['field'])}要選變成哪一個：{'、'.join(f'「{w}」' for _, w in _values(view, sp['field']))}")
+            elif sp["to"]:
+                bad.append(f"「變成」只能配{'、'.join(_label(view, p) for p in k['becomes']) or '…（讀法檔沒有寫可以選變成的欄位）'}")
             if sp["below"] is not None:
                 n = _num(sp["below"])
                 if n is None or sp["field"] not in k["below"]:
@@ -454,7 +496,7 @@ class Checks:
                 bad.append("多久算太久要寫分鐘數（大於 0）")
             else:
                 sp["minutes"] = m
-            sp["field"], sp["below"] = "", None
+            sp["field"], sp["below"], sp["to"] = "", None, ""
         roster = {}
         if sp["which"]:
             roster, err = self.roster(sp["thing"], sp["kind"])
@@ -514,7 +556,7 @@ class Checks:
 
     def options(self, thing="", kind="now"):
         """「新增一項」的按鈕（程式從讀法檔的 check_add 一節與系統現在的名單列的，不叫 AI）→ {domain, kinds, things [{name, still, event}], thing, view, roster [{key, label}],
-        roster_error, fields [{path（空的＝現況）, label, below}], still（太久沒動看的那幾欄）, levels [{level, label}]（記了某一種事件可以挑的）, every, every_default,
+        roster_error, fields [{path（空的＝現況）, label, below, to（變成某個值才說可以挑的 [{value, label}]；其他的是空的）}], still（太久沒動看的那幾欄）, levels [{level, label}]（記了某一種事件可以挑的）, every, every_default,
         still_min, min_every, problems}。"""
         things = [{"name": n, "still": bool(k["still"]), "event": bool(self._levels(n))} for n, k in self.kinds.items()]
         can = {"still": "still", "event": "event"}.get(kind)
@@ -527,22 +569,24 @@ class Checks:
             view = self.svc.spec["views"][k["view"]]
             roster, err = self.roster(thing, kind)
             out.update(view=view.get("label") or k["view"], roster=[{"key": key, "label": label.strip("「」")} for key, label in roster.items()], roster_error=err,
-                       fields=[{"path": "", "label": _now_label(view), "below": False}]
-                       + [{"path": p, "label": _label(view, p), "below": p in k["below"]} for p in k["fields"]],
+                       fields=[{"path": "", "label": _now_label(view), "below": False, "to": []}]
+                       + [{"path": p, "label": _label(view, p), "below": p in k["below"], "to": []} for p in k["fields"]]
+                       + [{"path": p, "label": _label(view, p), "below": False, "to": [{"value": v, "label": w} for v, w in _values(view, p)]} for p in k["becomes"]],
                        still=[_label(view, p).split("（")[0] for p in k["still"]],              # 括號裡的說明不放進按鈕
                        levels=[{"level": lv, "label": f"{w}（{lv}）"} for w, lv in self._levels(thing).items()])
         return out
 
     # ---- 用說的設（一個入口，框架討論紀錄第一百次） ----
     def _looks(self, thing):
-        """那一種東西可以看的每一種（不含哪一個、數字）→ [(spec 的 kind、field、level 與要不要比大小, 按鈕上的字)]：現況與 fields 的每一欄變了、below 的欄位低於多少、
-        太久沒動（寫了 still 的）、記了每一個等級的事件（寫了 events 的）。"""
+        """那一種東西可以看的每一種（不含哪一個、數字）→ [(spec 的 kind、field、level、to 與要不要比大小, 按鈕上的字)]：現況與 fields 的每一欄變了、below 的欄位低於多少、
+        becomes 的每一欄變成每一個值（按鈕上的字：欄位的名字與值的說法，是非題只有欄位的名字；待辦 #205）、太久沒動（寫了 still 的）、記了每一個等級的事件（寫了 events 的）。"""
         k = self.kinds[thing]
         view = self.svc.spec["views"][k["view"]]
         short = lambda p: _label(view, p).split("（")[0]                                 # noqa: E731
         out = [({"kind": "now", "field": "", "below": False}, [NOW_ALL])]
         out += [({"kind": "now", "field": p, "below": False}, [short(p)]) for p in k["fields"]]
         out += [({"kind": "now", "field": p, "below": True}, [short(p), BELOW]) for p in k["below"]]
+        out += [({"kind": "now", "field": p, "below": False, "to": v}, list(dict.fromkeys([short(p), w]))) for p in k["becomes"] for v, w in _values(view, p)]
         out += [({"kind": "still"}, [KINDS["still"]])] if k["still"] else []
         out += [({"kind": "event", "level": lv}, [w]) for w, lv in self._levels(thing).items()]
         return out
@@ -556,6 +600,8 @@ class Checks:
         if sp["kind"] == "still":
             cols = "、".join(_label(view, p).split("（")[0] for p in k["still"])
             return f"{target}停在同一步超過" + ("幾分鐘（還沒說數字；" if need else f" {sp['minutes']:g} 分鐘（") + f"{cols}都沒變）"
+        if sp["to"]:
+            return _becomes(view, sp, target)
         what = _label(view, sp["field"]) if sp["field"] else _now_label(view)
         if need:
             return f"{_after(target)}的{what}{BELOW}多少（還沒說數字）"
@@ -587,7 +633,7 @@ class Checks:
         每一種東西的每一種看法（_looks）× 哪一個：句子裡對到名單上的名字的那幾個（只有數字的名字不算；開頭一段對到好幾個都列，程式不猜），一個都沒對到是全部（卡片另外列名單上的每一個：each）。
         數字只照句子裡的（roster.numbers：中文數字也算；drop 是別的地方已經對到的字，跟名字一樣先拿掉）、照 _fill 填：要數字的那一種一個數字一個候選，句子裡沒有的照樣列，
         spec 是 None、need 寫缺什麼（挑到了照實問，不替人填）。
-        候選：{engine: "check", domain, thing, which, name（對到的那一個在按鈕上的字；全部是空的）, words（按鈕上的字：名字、欄位的名字、低於、太久沒動、事件的等級的字）,
+        候選：{engine: "check", domain, thing, which, name（對到的那一個在按鈕上的字；全部是空的）, words（按鈕上的字：名字、欄位的名字、低於、變成的值的說法、太久沒動、事件的等級的字）,
         text（_text）, spec（按了「對」交給 add 的那一份；多久看一次照用點的預設）, uses（填進去的是句子裡的哪一個數字，照人說的值：「2 小時」是 2；沒用數字的是 None——
         track.Service._unused 看句子裡的數字有沒有都用上）, need}。"""
         unread, members = [], {}
@@ -610,7 +656,7 @@ class Checks:
                     if fill is None:
                         continue
                     base = {"kind": look["kind"], "thing": thing, "which": key, "field": look.get("field", ""), "below": None, "every": CHECK_ADD_EVERY_DEFAULT,
-                            "minutes": None, "level": look.get("level", "")}
+                            "minutes": None, "level": look.get("level", ""), "to": look.get("to", "")}
                     for value, uses in fill[1] or [(None, None)]:
                         sp = dict(base, **({fill[0]: value} if fill[0] else {}))
                         need = bool(fill[0]) and value is None
@@ -628,19 +674,21 @@ class Checks:
                      text=self._text(dict(cand["spec"], which=key), roster)) for key, _, names in got]
 
     def menu(self):
-        """盯不了的時候給人看的：定期檢查看得到的，一種東西一行（現況與每一欄變了；可以比大小的低於多少；太久沒動；記了哪幾種事件）。"""
+        """盯不了的時候給人看的：定期檢查看得到的，一種東西一行（現況與每一欄變了；可以比大小的低於多少；變成哪幾個值；太久沒動；記了哪幾種事件）。"""
         out = []
         for thing, k in self.kinds.items():
             view = self.svc.spec["views"][k["view"]]
             parts = ["、".join([NOW_ALL] + [_label(view, p) for p in k["fields"]]) + "變了"]
             parts += ["、".join(_label(view, p) for p in k["below"]) + f"{BELOW}多少"] if k["below"] else []
+            parts += ["、".join((f"{_label(view, p)}變成" if _field(view, p).get("codes") else "變成") + "／".join(f"「{w}」" for _, w in _values(view, p))
+                                for p in k["becomes"])] if k["becomes"] else []
             parts += [f"{KINDS['still']}（幾分鐘）"] if k["still"] else []
             parts += ["記了" + "、".join(self._levels(thing)) + "的事件"] if self._levels(thing) else []
             out.append(f"{thing}：{'；'.join(parts)}")
         return out
 
     def _things(self, sp, now):
-        """你加的一項讀一次 → ({key: {who, parts（欄位的名字 → 字）, line, 低於：value、low；太久沒動：sig}}, 讀不到的原因)。"""
+        """你加的一項讀一次 → ({key: {who, parts（欄位的名字 → 字）, line, 低於多少與變成某個值：hit（條件成立嗎）；太久沒動：sig、with}}, 讀不到的原因)。"""
         k = self.kinds[sp["thing"]]
         view = self.svc.spec["views"][k["view"]]
         rows, ctx, lk, at, err = self._read(view, now)
@@ -666,15 +714,18 @@ class Checks:
             if sp["kind"] == "still":
                 v["sig"] = [aq.as_text(aq.get_path(r, p)) for p in paths]
                 v["with"] = [[node, aq.as_text(aq.get_path(r, p))] for node, p in k["with"].items() if not aq.is_empty(aq.get_path(r, p))]
-            elif sp["below"] is not None:
+            elif sp["to"]:                                      # 變成某個值：照 api_query 畫的——那一欄畫得出來（if 成立、不是空的）而且值是它
+                f = _field(view, sp["field"])
+                v["hit"] = aq.field_text(f, r, ctx, lk, at) is not None and aq.as_text(aq.get_path(r, sp["field"])) == sp["to"]
+            elif sp["below"] is not None:                       # 低於多少：代碼寫的值（例：-1＝沒有回報）不算數字
                 raw = aq.get_path(r, sp["field"])
                 num = None if aq.as_text(raw) in (_field(view, sp["field"]).get("codes") or {}) else _num(raw)
-                v["value"], v["low"] = num, num is not None and num < sp["below"]
+                v["hit"] = num is not None and num < sp["below"]
             out[aq.as_text(key)] = v
         return out, ""
 
     def _look_mine(self, it, st, now, on):
-        """你加的一項看一次：變了才說（第一次只記下來）、低於多少（變成低於、不低於了才說；第一次看已經低於也說）、太久沒動（超過幾分鐘、同一步說一次；
+        """你加的一項看一次：變了才說（第一次只記下來）、低於多少與變成某個值（同一段：成立、不成立了才說；第一次看已經成立也說；待辦 #205）、太久沒動（超過幾分鐘、同一步說一次；
         內建那一項的清單上有它或相關的東西（with，例：負責的車離線）就先不說）。"""
         sp = it["mine"]
         if sp["kind"] == "event":
@@ -699,7 +750,7 @@ class Checks:
             if said:
                 text = [f"停在同一步超過 {sp['minutes']:g} 分鐘："] + [f"- {cur[key]['line']}｜{_hms(cur[key]['since'])} 起沒變" for key in said]
             summary = f"還沒做完的 {len(cur)} 個，" + (f"{len(said)} 個超過 {sp['minutes']:g} 分鐘" if said else f"沒有新的超過 {sp['minutes']:g} 分鐘")
-        elif sp["below"] is None:
+        elif sp["below"] is None and not sp["to"]:
             changed = [key for key in cur if key in old and cur[key]["parts"] != old[key]["parts"]] if not first else []
             new = [key for key in cur if key not in old] if not first else []
             gone = [key for key in old if key not in cur]
@@ -712,18 +763,18 @@ class Checks:
             said = changed + new + gone
             summary = "第一次看，之後變了才說" if first else "、".join(x for x in (f"變了 {len(changed)} 個" if changed else "", f"多了 {len(new)} 個" if new else "",
                                                                          f"沒有了 {len(gone)} 個" if gone else "") if x) or "沒有變"
-        else:
-            b = sp["below"]
-            down = [key for key, v in cur.items() if v["low"] and not (old.get(key) or {}).get("low")]
-            up = [key for key, v in old.items() if v.get("low") and not (cur.get(key) or {}).get("low")]
+        else:                                                 # 低於多少、變成某個值：成立與不成立了才說
+            became, back, yes, no = _hold(sp, view)
+            down = [key for key, v in cur.items() if v["hit"] and not (old.get(key) or {}).get("hit")]
+            up = [key for key, v in old.items() if v.get("hit") and not (cur.get(key) or {}).get("hit")]
             if down:
-                text += [f"低於 {b:g} 了" + ("（第一次看就是）" if first else "") + "："] + [
+                text += [became + ("（第一次看就是）" if first else "") + "："] + [
                     f"- {cur[key]['line']}" + (f"（上一次 {'、'.join(old[key]['parts'].values())}）" if key in old else "") for key in down]
             if up:
-                text += [f"不低於 {b:g} 了："] + [f"- {cur[key]['line']}" if key in cur else f"- {old[key]['who']}（{out}）" for key in up]
+                text += [f"{back}："] + [f"- {cur[key]['line']}" if key in cur else f"- {old[key]['who']}（{out}）" for key in up]
             said = down + up
-            low = [key for key, v in cur.items() if v["low"]]
-            summary = f"{len(low)} 個低於 {b:g}" if low else f"沒有低於 {b:g}"
+            hit = [key for key, v in cur.items() if v["hit"]]
+            summary = f"{len(hit)} 個{yes}" if hit else no
         if sp["which"] and sp["kind"] != "still":
             one = cur.get(sp["which"])
             summary = (f"{'｜'.join(f'{n} {t}' for n, t in one['parts'].items())}，{summary}" if one else f"名單上沒有這個{sp['thing']}（{sp['which']}）")
@@ -796,11 +847,12 @@ class Checks:
                 + (f"｜{meaning[:80]}{'…' if len(meaning) > 80 else ''}" if meaning else ""))
 
     def _now_line(self, sp, v, at):
-        """卡片上「現在」的一行：太久沒動加上多久沒變；低於多少的標出來。"""
+        """卡片上「現在」的一行：太久沒動加上多久沒變；低於多少、變成某個值的標出來是不是。"""
         if sp["kind"] == "still":
             return f"{v['line']}｜{_span(max(0.0, at - v['since']))}沒變（{_hms(v['since'])} 起）"
-        if sp["below"] is not None:
-            return v["line"] + (f"（低於 {sp['below']:g}）" if v.get("low") else f"（沒有低於 {sp['below']:g}）")
+        if sp["below"] is not None or sp["to"]:
+            _, _, yes, no = _hold(sp, self.svc.spec["views"][self.kinds[sp["thing"]]["view"]])
+            return v["line"] + f"（{yes if v.get('hit') else no}）"
         return v["line"]
 
     # ---- 給別的部分讀 ----

@@ -628,6 +628,8 @@ def main():
             "frame": frame(), "five": {**five(), "anchors": anchors([d for d in args.anchors.split(",") if d])}, "parts": parts(), "ai_calls": ai_calls(), "data": data_items(run, args.ask), "topology": topology_png(), "ask": None}
     import framework   # noqa: E402  第 0 章「程式框架與所有文件」的圖與表（同一個資料夾）
     data["framework"] = framework.build()
+    import rules_data   # noqa: E402  規則地圖：你問的那條路每一條規則的位置、手冊的原文、照現在的程式判的例子（同一個資料夾）
+    data["rules"] = rules_data.collect()
     data["recall"] = recall_walk(args.recall)
     data["main_calls"] = main_calls(data["ai_calls"], args.recall)
     import vision_data   # noqa: E402  第 8 章「看圖」：視覺模態說明的例子與數字、最新的格式（同一個資料夾）
