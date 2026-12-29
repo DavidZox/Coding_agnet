@@ -32,14 +32,14 @@ import os
 import re
 
 from ..verification import answers, limits
-from ..execution import composite
+from ..execution import composite, skill_spec
 from ..domain_session import domain_session
 from ..common import prompt_files
 from ..common.protocol import answers_text, no_answer, parse_agent_reply
 from ..common.config import DOMAIN_INDEX_NAME, DOMAIN_ITEM_TRIES, DOMAIN_ITEMS_MAX, DOMAIN_MODEL, DOMAIN_QUOTE_LINES, DOMAIN_RESULT_HEAD, DOMAINS_ALL, DOMAINS_OWN
 
 _ENTRY = re.compile(r"^- \[([A-Za-z0-9_]+)\]\(([^)]+)\)")
-_INDEX_LINE = re.compile(r"^- \[([A-Za-z0-9_]+)\]\(tools/[^)]+\)")
+_INDEX_LINE = re.compile(r"^- \[([A-Za-z0-9_]+)\]\([^)\s]+\.md\)")     # 連到 tools/ 或領域資料夾裡的技能檔（標準框架第 2 步）
 _YES = ("y", "yes", "是", "好", "同意", "可以", "1")
 ON_SECTION = "預設啟用"          # DOMAIN.md 的那一節：網頁沒改過時啟用的領域（with_on）
 OWN_SECTION = "主 session 自己的工具"    # DOMAIN.md 的那一節：第一關「主 session 自己做」用的工具（跟著開關 DOMAINS_OWN）
@@ -317,7 +317,7 @@ class DomainMixin:
         """技能名稱、規格（.md）或腳本 → 技能名稱；不是任何技能回 None。"""
         name = os.path.basename(token)
         name = name[:-3] if name.endswith(".md") else name
-        if os.path.exists(os.path.join(self.tools_dir, f"{name}.md")):
+        if skill_spec.spec_path(self.tools_dir, name):
             return name
         return self._script_skill_map().get(self._normalize_script_name(name))
 

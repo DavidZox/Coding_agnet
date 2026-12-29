@@ -91,7 +91,7 @@ agent_core/execution/composite.py 也用這份：合約沒過的說明（reject_
 
 <!-- @skills_domain -->
 ### {title}（{name}）
-{limits}{practice}{composites}{tools}
+{limits}{practice}{composites}{singles}{tools}
 
 <!-- @skills_limits -->
 現在做不到的（這裡沒有做這些的技能）：{limits}
@@ -110,6 +110,13 @@ agent_core/execution/composite.py 也用這份：合約沒過的說明（reject_
   什麼時候用：{when}
   參數：
 {params}
+
+<!-- @skills_singles -->
+一步就做完的技能（選了之後才給表單，在表單裡填參數，每個附抄的原文）：
+{entries}
+
+<!-- @single_entry -->
+- {name}：{description}
 
 <!-- @param_required -->
   - {name}（{kind}，必填）：{desc}

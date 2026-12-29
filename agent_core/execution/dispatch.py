@@ -43,7 +43,7 @@ class DispatchMixin:
 
     def list_skills(self):
         """解析 SKILLS.md 索引：每個技能的名稱、一行描述、所屬分類（## 標題）。
-        只列出 tools/<name>.md 真的存在的技能。「/」的清單（direct.direct_catalog：Web Console 的「/」選單與 /skills）照它排。"""
+        只列出規格檔真的存在的技能（skill_spec.spec_path：tools/ 或領域資料夾）。「/」的清單（direct.direct_catalog：Web Console 的「/」選單與 /skills）照它排。"""
         skills = []
         category = "其他"
         try:
@@ -58,19 +58,19 @@ class DispatchMixin:
             if not line.startswith("- ["):
                 continue
             name = line[3:line.index("]")] if "]" in line else ""
-            if not name or not os.path.exists(os.path.join(self.tools_dir, f"{name}.md")):
+            if not name or not skill_spec.spec_path(self.tools_dir, name):
                 continue
             desc = line.split("—", 1)[1].strip() if "—" in line else ""
             skills.append({"name": name, "description": desc, "category": category})
         return skills
 
     def _load_skill_doc(self, skill_name):
-        """若 skill_name 對應到 tools/<skill_name>.md，回傳其內容；否則回傳 None。
+        """若 skill_name 有規格檔（skill_spec.spec_path：tools/<skill_name>.md 或領域資料夾裡自己帶腳本的技能檔），回傳給模型看的內容；否則回傳 None。
         容忍 AI 直接照抄索引連結而帶上 .md 後綴（例如 list_dir.md）。"""
         if skill_name.endswith(".md"):
             skill_name = skill_name[:-3]
-        doc_path = os.path.join(self.tools_dir, f"{skill_name}.md")
-        if not os.path.exists(doc_path):
+        doc_path = skill_spec.spec_path(self.tools_dir, skill_name)
+        if not doc_path:
             return None
         with open(doc_path, "r", encoding="utf-8") as f:
             return skill_spec.for_model(f.read())      # 給程式看的欄位（parameters、receipt）不給模型
@@ -236,10 +236,7 @@ class DispatchMixin:
                 # 幾乎都是模型跳過「先載入規格」直接猜腳本檔名（例如 list_dir_cmd.py，實際是 ls_cmd.py）。
                 # 給可直接行動的指引：猜的名稱裡若含有某個技能名稱，就建議先 EXECUTE 那個技能取得規格。
                 stem = script_name[:-len("_cmd.py")] if script_name.endswith("_cmd.py") else script_name
-                candidates = [
-                    f[:-3] for f in sorted(os.listdir(self.tools_dir))
-                    if f.endswith(".md") and (f[:-3] in stem or stem in f[:-3])
-                ] if os.path.isdir(self.tools_dir) else []
+                candidates = [n for n in skill_spec.spec_files(self.tools_dir) if n in stem or stem in n]
                 if candidates:
                     return (f"[ERROR] 找不到腳本 {script_name}。這個名稱看起來是技能 {', '.join(candidates)}，請先把 action.command "
                             f"填成 `{candidates[0]}`（args 留空）載入規格文件，再依規格標明的實際腳本路徑執行。")

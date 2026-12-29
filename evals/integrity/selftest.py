@@ -724,7 +724,8 @@ def main_session_leaks(root=PROJECT, words=None, texts=MAIN_SESSION_TEXTS):
 def folder_problems(root):
     """技能書（root）的資料夾照不照「一個領域一個資料夾、檔名固定」→ [不照的地方]。資料夾只有 DOMAIN.md 列的領域與共用的 tools、scripts；領域的資料夾裡，
     .md 是固定的那幾個（SKILLS.md、手冊、資料地圖、流程卡）或 SKILLS.md 連到的（有骨架的技能），.json 是讀法檔（*.service.json）或讀法檔寫的字典——
-    叫別的名字的程式讀不到，放了等於沒寫。主 session 的資料夾（CONVERSATION_DIRNAME）只有對話手冊與拓樸（檔名跟領域的一樣，待辦 #151）。"""
+    叫別的名字的程式讀不到，放了等於沒寫。主 session 的資料夾（CONVERSATION_DIRNAME）只有對話手冊與拓樸（檔名跟領域的一樣，待辦 #151）。
+    領域資料夾裡自己帶腳本的技能檔（標準框架第 2 步）不能跟 tools/ 或別的領域的同名：程式照 skill_spec.spec_path 只找得到先找到的那一份。"""
     from agent_core.common.config import CONVERSATION_DIRNAME, DOMAIN_INDEX_NAME, FLOWS_NAME, HANDBOOK_NAME, MAP_NAME
     with open(os.path.join(root, DOMAIN_INDEX_NAME), encoding="utf-8") as f:
         domains = set(re.findall(r"^- \[([a-z_0-9]+)\]\(\1/SKILLS\.md\)", f.read(), re.M))
@@ -741,6 +742,14 @@ def folder_problems(root):
                 with open(os.path.join(root, d, n), encoding="utf-8") as f:
                     ok |= {n, (json.load(f).get("track") or {}).get("dictionary")}
         out += [f"{d}/{n}：程式不讀這個名字（領域的文件檔名固定）" for n in sorted(names - ok)]
+    from agent_core.execution import skill_spec
+    owner = {n[:-3]: "tools" for n in os.listdir(os.path.join(root, "tools")) if n.endswith(".md")} if "tools" in dirs else {}
+    for d in sorted(domains & dirs):            # 跟 skill_spec 找的順序一樣：tools/ 先，再照領域資料夾的名稱
+        for n in sorted(os.listdir(os.path.join(root, d))):
+            if n.endswith(".md") and skill_spec._own_script(os.path.join(root, d, n), n[:-3]):
+                if n[:-3] in owner:
+                    out.append(f"{d}/{n}：跟 {owner[n[:-3]]}/{n} 同名（程式只找得到 {owner[n[:-3]]} 那一份）")
+                owner.setdefault(n[:-3], d)
     if CONVERSATION_DIRNAME in dirs:
         names = set(os.listdir(os.path.join(root, CONVERSATION_DIRNAME))) - {"__pycache__"}
         out += [f"{CONVERSATION_DIRNAME}/{n}：程式不讀這個名字（主 session 只有 {HANDBOOK_NAME}、{MAP_NAME}）" for n in sorted(names - {HANDBOOK_NAME, MAP_NAME})]
@@ -762,6 +771,16 @@ def t_domain_folders():
         got = folder_problems(root)
         assert [x.split("：")[0] for x in got] == ["handbooks/", "no_such/", f"{dom}/handbook.md", f"{dom}/words.json",
                                                    "conversation/notes.md"], got
+        # 自己帶腳本的技能檔跟 tools/ 同名（標準框架第 2 步）：擋——程式只找得到 tools/ 那一份
+        from agent_core.execution import skill_spec
+        src = next(p for p in sorted(glob.glob(os.path.join(root, "*", "*.md")))
+                   if os.path.basename(os.path.dirname(p)) != "tools" and skill_spec._own_script(p, os.path.basename(p)[:-3]))
+        home = os.path.basename(os.path.dirname(src))
+        shutil.copy2(src, os.path.join(root, home, "list_dir.md"))
+        with open(os.path.join(root, home, "SKILLS.md"), "a", encoding="utf-8") as f:
+            f.write("\n- [list_dir](list_dir.md)\n")
+        got = folder_problems(root)
+        assert f"{home}/list_dir.md：跟 tools/list_dir.md 同名（程式只找得到 tools 那一份）" in got, got
 
 
 

@@ -75,8 +75,8 @@ def make(key):
     return s
 
 
-def overview(per=9):
-    """〈業界對照與參考資料〉的第一張：每一張業界對照一句話（點了跳過去）；一張 per 列，多的接下一張（第一百零八次：16 列一張放不下；第一百零九次 18 項，一張 9 列、兩張）。"""
+def overview(per=10):
+    """〈業界對照與參考資料〉的第一張：每一張業界對照一句話（點了跳過去）；一張 per 列，多的接下一張（第一百零八次：16 列一張放不下；第一百零九次 18 項，一張 9 列、兩張；第一百二十二次 19 項，一張 10 列、還是兩張）。"""
     pages = [R["COMPARE"][i:i + per] for i in range(0, len(R["COMPARE"]), per)]
     for n, part in enumerate(pages, 1):
         tag = f"（{n}／{len(pages)}）" if len(pages) > 1 else ""
@@ -86,7 +86,7 @@ def overview(per=9):
         for c in part:
             used = list(dict.fromkeys(x for row in c["rows"] for x in row["refs"]))
             rows.append([[(c["title"], {"bold": True, "color": T.ACCENT_1})], c["gist"], [(" ".join(used), {"size": 8, "color": T.ACCENT_1})]])
-        tb = M.table(s, 0.4, 1.45, 12.5, rows, [3.4, 6.9, 2.2], size=9.5, h_row=min(0.5, 5.5 / len(rows)))
+        tb = M.table(s, 0.4, 1.45, 12.5, rows, [3.4, 6.9, 2.2], size=9.5, h_row=min(0.5, 5.0 / len(rows)))   # 10 列時一列 0.45 吋：三行的列會撐高，留給它們
         for k, c in enumerate(part):
             for p in tb.table.cell(k + 1, 0).text_frame.paragraphs:
                 for r in p.runs:

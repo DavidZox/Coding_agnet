@@ -235,11 +235,10 @@ def main():
         def t_script_skill_map():
             # 腳本 → 技能：規格裡 `EXECUTE: scripts/<x>.py` 指令位置的腳本都對回那個技能（只提到的不算：code_ast_reader 的範例把
             # scripts/ls_cmd.py 當成參數，以前 ls_cmd.py 被認成 code_ast_reader，任務的 worker 用 list_dir 被擋）
-            import glob
             import re
+            from agent_core.execution import skill_spec
             mapping = agent._script_skill_map()
-            for p in glob.glob(os.path.join(tmp, "skills_system", "tools", "*.md")):
-                skill = os.path.basename(p)[:-3]
+            for skill, p in skill_spec.spec_files(agent.tools_dir).items():     # tools/ 與領域資料夾裡自己帶腳本的技能檔
                 for s in re.findall(r"EXECUTE:\s*scripts/([A-Za-z0-9_]+\.py)", open(p, encoding="utf-8").read()):
                     assert mapping.get(s) == skill, (s, mapping.get(s), skill)
             assert mapping["ls_cmd.py"] == "list_dir" and mapping["cat_cmd.py"] == "view_file"
@@ -987,11 +986,18 @@ def main():
             finally:
                 archive.TOOL_RESULTS_KEEP = keep
             assert rec["result_file"] in removed and not os.path.exists(side), "刪存檔時收據一起刪"
-            with open(os.path.join(tmp, "skills_system", "tools", "search_text.md"), encoding="utf-8") as f:
+            with open(os.path.join(tmp, "skills_system", "tools", "find_file.md"), encoding="utf-8") as f:
                 raw = f.read()
-            doc = agent._load_skill_doc("search_text")
+            doc = agent._load_skill_doc("find_file")
             assert "\nparameters:" in raw and "\nreceipt:" in raw and "parameters:" not in doc and "receipt:" not in doc, doc[:300]
             assert doc.startswith("---\ntype: Tool") and "# 語法" in doc
+            # 換成技能檔的（領域資料夾裡自己帶腳本的，標準框架第 2 步）也載得到：給程式看的欄位與〈骨架〉〈回退〉拿掉，給人看的照舊
+            with open(os.path.join(tmp, "skills_system", "repo_analysis", "search_text.md"), encoding="utf-8") as f:
+                raw = f.read()
+            doc = agent._load_skill_doc("search_text")
+            assert all(f"\n{k}:" in raw for k in ("parameters", "receipt", "topology", "answers")) and "# 骨架" in raw, raw[:300]
+            assert doc.startswith("---\ntype: Skill") and "# 語法" in doc and "# 什麼時候用" in doc and "# 骨架" not in doc and "# 回退" not in doc, doc[:300]
+            assert not any(f"\n{k}:" in doc for k in ("parameters", "receipt", "topology", "answers")), doc[:300]
 
         def t_cli_guard():
             # CLI 的主迴圈（真的 cli.main()）：會改變狀態的技能先問 y/n；n 不執行、y 才執行，AI 依結果回答
@@ -2128,6 +2134,17 @@ def main():
                 catalog = {c["name"]: c for c in agent.direct_catalog()}
                 assert (catalog["py_usage"]["kind"], catalog["py_usage"]["usage"]) == ("composite", ["/py_usage <name> [--path <path>] [--exclude <exclude>]"]) \
                     and catalog["py_usage"]["group"].endswith("（有骨架的技能）") and catalog["track"]["kind"] == "background", catalog["py_usage"]
+                # 換成技能檔的（領域資料夾裡自己帶腳本的，標準框架第 2 步）：「/」照舊是工具、照腳本的寫法（人的寫法不變；參數表只給 AI 的表單）
+                assert [catalog[n]["kind"] for n in ("view_file", "search_text", "code_ast_reader", "code_defs")] == ["tool"] * 4, \
+                    [(n, catalog[n]["kind"]) for n in ("view_file", "search_text", "code_ast_reader", "code_defs")]
+                assert catalog["view_file"]["usage"] and "--from" in " ".join(catalog["view_file"]["usage"]), catalog["view_file"]
+                waiting, ev, told = direct("/view_file direct_small/a.txt --from 1 --lines 1")
+                j = last_job()
+                assert (j["skill"], j["kind"], j["status"]) == ("view_file", "tool", "ran") and j["parse"]["script"] == "cat_cmd.py" \
+                    and j["parse"]["argv"] == ["direct_small/a.txt", "--from", "1", "--lines", "1"] and chan(ev, "tool")[0]["text"].startswith("[PASS]"), j
+                waiting, ev, told = direct("/search_text x direct_small -w")
+                j = last_job()
+                assert (j["skill"], j["kind"], j["status"]) == ("search_text", "tool", "ran") and j["parse"]["argv"] == ["x", "direct_small", "-w"], j
                 # 名字不撞內建的指令（網頁的 SLASH_COMMANDS、CLI 的 if 鏈）：撞了內建的先接，那個技能就叫不到
                 web_builtin = {c["cmd"].split()[0][1:] for c in commands.SLASH_COMMANDS}
                 with open(os.path.join(tmp, "agent_core", "interface", "cli.py"), encoding="utf-8") as f:

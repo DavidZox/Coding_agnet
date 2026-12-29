@@ -1,15 +1,42 @@
 ---
-type: Tool
+type: Skill
 title: 檔案內容搜尋
-description: 在檔案「內部文字」裡搜關鍵字（a|b 同義詞、不分大小寫），命中依檔案分組、筆數由腳本算好。
-version: 2.1.0
+description: 在檔案「內部文字」裡搜一段文字（a|b 同義詞、不分大小寫），命中依檔案分組、每個檔案幾筆與總數由腳本算好
+version: 3.0.0
 dependencies: ["grep"]
-parameters: [{"name": "keyword", "required": true, "ask": "要搜的字（使用者的問題裡沒有時才問）"}, {"name": "path", "required": false, "default": ".", "fetch": "find_file <目錄名稱>"}]
+answers: ["位置", "內容", "數量"]
+topology: {"depends_on": [], "sub_skills": ["search_text"]}
+parameters: [{"name": "keyword", "type": "text", "required": true, "desc": "要搜的那段文字（不分大小寫；好幾種說法用 | 隔開）：原文或前面結果裡的字", "ask": "要搜哪一段文字？"}, {"name": "path", "type": "path", "default": ".", "desc": "範圍：目錄或一個檔案", "fetch": {"tool": "find_file", "args": ["{value}", "."]}}, {"name": "files", "type": "glob", "desc": "只搜哪些檔案：檔案名稱的寫法（例如 *.py、*.yaml）"}, {"name": "exclude", "type": "names", "desc": "範圍裡不要的子目錄名稱（原文寫「不含 a、b」這種）"}, {"name": "all_dirs", "type": "option", "options": ["連預設略過的目錄也搜"], "desc": "原文或前面的結果說到要搜 build、install、log 這些預設略過的目錄時才填"}]
 receipt: {"counts": ["hits", "files"], "items": ["path", "line", "words?"], "fields": ["per_file", "inside_per_file", "inside_names", "pattern", "paths", "options", "excluded_dirs", "skipped", "timed_out"]}
 listing: true
 narrow: {"paths": {"rule": "inside", "arg": "路徑"}, "include": {"rule": "added", "arg": "--include"}}
 review: {"source": "本機的檔案（grep）", "kind": "通用"}
 ---
+
+# 什麼時候用
+要找「哪些檔案、哪幾行含某段文字」：log 的錯誤碼、程式裡的參數名稱、設定檔的鍵。命中依檔案分組，每個檔案幾筆與總數由腳本算好。
+只要數量用 count_in_scope，要每一行的前後兩行用 find_lines；找檔名用 find_file，看整個檔案用 view_file。
+
+# 骨架
+```json
+{"nodes": [
+  {"id": "hits", "tool": "search_text",
+   "args": ["{keyword}", "{path}", {"if": "files", "args": ["--include", "{files}"]}, {"if": "exclude", "args": ["--exclude-dir", "{exclude}"]},
+            {"if": "all_dirs", "args": ["--all-dirs"]}],
+   "expect": ["pass", "empty"], "report": "提到這段文字的行", "why": "列出範圍裡提到這段文字的每一行（依檔案分組，筆數由腳本算）"}
+]}
+```
+
+# 回退
+```json
+[]
+```
+
+# 策略與 SOP
+1. 好幾種說法一起搜用 `|` 隔開（error|fail）；不分大小寫。
+2. 預設略過 build、install、log、.git、node_modules、__pycache__、venv、.venv 目錄（名稱剛好是這些的）；原文說要搜這些才填 all_dirs。二進位檔不搜。
+3. 總共最多列 200 筆；每個檔案最多列「總數 ÷ 有命中的檔案數」筆、至少 20 筆，沒列出來的照樣算進數量——要看全部的行，先縮小範圍（path、files）再搜。
+4. 逾時 30 秒：範圍太大時縮小（path 換成裡面的目錄、files 加檔名的寫法）。
 
 # 用途
 找「哪些檔案、哪幾行含某段文字」（log 的錯誤碼、程式裡的參數名稱）。找檔名用 find_file，看整個檔案用 view_file。

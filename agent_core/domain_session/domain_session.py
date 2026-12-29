@@ -605,7 +605,7 @@ class DomainSession(ReportChecks):
             if self._domains(job, parsed, switched={"head": head, "form": self._form_text(name, new_skills.get(name)) if ok else ""}) and ok:
                 self._form(job, name, new_skills.get(name), parsed, shown=True)
             return
-        self._tell(job, _s("err_skill", skill=name or "（空的）", names="、".join(list(skills) + tools)), f"技能清單裡沒有「{name}」")
+        self._tell(job, _s("err_skill", skill=name or "（空的）", names="、".join(dict.fromkeys(list(skills) + tools))), f"技能清單裡沒有「{name}」")
 
     def _form(self, job, name, entry, parsed, shown=False):
         """把技能的參數表單交給它（下一輪填，_form_turn）。entry：有骨架的技能的（領域, 規格），工具是 None；shown：表單已經接在改選的那一則。"""
@@ -764,10 +764,11 @@ class DomainSession(ReportChecks):
         程式的標題（_LABEL）就拿掉標題再核對一次，再拿值本身當原文核對一次（值就在原文裡就收，composite.own_quote；設計筆記 2.69）。範圍是 path 的
         技能的搜尋字還是沒過的，最後數要搜的範圍裡有沒有（_scope_hits：每一個都有才收，出處寫 scope；檔名寫法不數；設計筆記 2.71、2.72）。要讀的那一份
         （沒有預設值的路徑）只寫了上層、或上層與名稱寫在同一段，抄的原文寫「<a> 的 <b>」的，照補路徑的做法找到剛好一份就換成那一份（_doc_of，記 given、of；
-        設計筆記 2.74）。都沒過的交回，說明照模型抄的 quote 寫（沒抄 quote 的寫明沒抄原文）。"""
+        設計筆記 2.74）。要讀的那一份（沒有預設值的路徑）與它的行號（line_of）在工作目錄裡找得到的不照原文核對，出處寫 disk（composite.on_disk；
+        行號排在最後，照同一張表單已經收下的檔案查；設計筆記 2.320）。都沒過的交回，說明照模型抄的 quote 寫（沒抄 quote 的寫明沒抄原文）。"""
         params, problems, later = {}, {}, []
         scope = composite.scope_param(spec)
-        for p in spec["parameters"]:
+        for p in sorted(spec["parameters"], key=lambda x: bool(x.get("line_of"))):     # 行號排最後：照已經收下的檔案查
             cell = cells.get(p["name"])
             if not cell:
                 continue
@@ -776,8 +777,12 @@ class DomainSession(ReportChecks):
                      else composite.relative(p, composite._unquote(cell["value"]), job["cwd"]))
             if composite.unmentioned(p, given, quote, job["cwd"]):
                 continue
-            value, why = (composite.verify_param(p, quote, given, job["sources"]) if quote or p["type"] == "command"
-                          else (None, _s("reject_no_quote", name=p["name"], value=given)))
+            src = "disk" if composite.on_disk(p, given, job["cwd"], params) else "contract"
+            if src == "disk":
+                value, why = (composite.plain_path(given) if p["type"] == "path" else given), None
+            else:
+                value, why = (composite.verify_param(p, quote, given, job["sources"]) if quote or p["type"] == "command"
+                              else (None, _s("reject_no_quote", name=p["name"], value=given)))
             for again in [x for x in (_LABEL.sub("", quote, count=1), composite.own_quote(p, given)) if x and x != quote] if why else []:
                 value2, why2 = composite.verify_param(p, again, given, job["sources"])
                 if not why2:
@@ -791,7 +796,7 @@ class DomainSession(ReportChecks):
             elif why:
                 problems[p["name"]] = why
             elif value is not None:
-                params[p["name"]] = {"value": value, "quote": quote, "source": "contract"}
+                params[p["name"]] = {"value": value, "quote": quote, "source": src}
                 if p["type"] == "path" and value != composite.plain_path(given):
                     params[p["name"]]["given"] = given      # 程式只留了原文裡的名稱（composite._name_only）：結果裡寫明
         for p, quote, given, why in later:
@@ -931,7 +936,7 @@ class DomainSession(ReportChecks):
 
     def _script_of(self, tool):
         try:
-            with open(os.path.join(self.agent.tools_dir, f"{tool}.md"), encoding="utf-8") as f:
+            with open(skill_spec.spec_path(self.agent.tools_dir, tool) or "", encoding="utf-8") as f:
                 return skill_spec.script(f.read(), tool)
         except OSError:
             return None
@@ -1149,16 +1154,20 @@ class DomainSession(ReportChecks):
         for name in job["domains"]:
             d = self.reg["domains"][name]
             practice = "\n".join(x for x in [d.get("practice")] + handbook.hints(d.get("asks") or [], None if handbook.open_only(d.get("asks") or []) else opened) if x)
-            entries = []
+            entries, singles = [], []
             for sk, spec in d["skills"].items():
+                if sk in d["tools"]:        # 自己帶腳本的技能檔：只列一行，挑了才給表單（標準框架「清單一行，挑了才給參數表」；第一百二十一次之三量到列成整項會跟組合技能的用途重疊）
+                    singles.append(_s("single_entry", name=sk, description=spec["meta"]["description"]))
+                    continue
                 entries.append(_s("composite_entry", name=sk, description=spec["meta"]["description"],
                                   when=" ".join(spec["sections"].get("什麼時候用", "").split()) or "—", params=self._param_rows(spec)))
-            tools = [t for t in d["tools"] if t not in listed]
-            listed |= set(tools)
+            tools = [t for t in d["tools"] if t not in listed and t not in d["skills"]]      # 自己帶腳本的技能檔列在上面的技能，不再當工具列一次
+            listed |= set(tools) | set(d["skills"])
             blocks.append(_s("skills_domain", name=name, title=d["title"],
                              limits=_s("skills_limits", limits=d["limits"]) + "\n" if d.get("limits") else "",
                              practice=_s("skills_practice", practice=practice) + "\n" if practice else "",
                              composites=_s("skills_composites", entries="\n".join(entries)) + "\n" if entries else "",
+                             singles=_s("skills_singles", entries="\n".join(singles)) + "\n" if singles else "",
                              tools=_s("skills_tools", entries=self._tool_entries(tools)) if tools else ""))
         shared = [t for t in self.reg["shared"] if t not in listed]
         if shared:
@@ -1179,7 +1188,7 @@ class DomainSession(ReportChecks):
     def _syntax_args(self, tool):
         """規格的〈語法〉裡每一個 `EXECUTE: scripts/x.py <參數>` 的參數部分（就是 args 要寫的）。"""
         try:
-            with open(os.path.join(self.agent.tools_dir, f"{tool}.md"), encoding="utf-8") as f:
+            with open(skill_spec.spec_path(self.agent.tools_dir, tool) or "", encoding="utf-8") as f:
                 body = skill_spec.sections(f.read()).get("語法", "")
         except OSError:
             return []

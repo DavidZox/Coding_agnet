@@ -1,13 +1,36 @@
 ---
-type: Tool
+type: Skill
 title: AST 程式碼結構化閱讀
-description: 用 AST 讀一個 Python 檔的結構（常數、類別、函式的完整簽名、第一行 docstring、每個 def／class 的行號範圍），不必讀全文；--refs 列出一個名稱在檔案裡的每一處。
-version: 2.2.0
-dependencies: []
-parameters: [{"name": "path", "required": true, "fetch": "find_file <檔名>.py"}]
+description: 用 AST 讀一個 Python 檔的結構（常數、類別、函式的完整簽名、第一行 docstring、每個 def／class 的行號範圍），不必讀全文；或一個名稱在這個檔案裡的每一處
+version: 3.0.1
+answers: ["位置", "數量", "內容"]
+topology: {"depends_on": [], "sub_skills": ["code_ast_reader"]}
+parameters: [{"name": "path", "type": "path", "required": true, "desc": "要看的那一個 Python 檔：原文或前面結果裡寫的檔名或路徑", "ask": "要看哪一個 Python 檔？", "fetch": {"tool": "find_file", "args": ["{value}", "."]}}, {"name": "refs", "type": "name", "desc": "要找的名稱（函式、類別、變數；a.b 只寫最後一段）：列出它在這個檔案裡的每一處"}]
 receipt: {"counts": ["lines", "classes?", "functions?", "constants?", "refs?", "defs?", "calls?", "imports?", "assigns?", "others?"], "items": ["name", "qualname?", "kind", "async?", "line", "decorator?", "end?", "parent?", "private?", "scope?", "text?", "path?", "in_class?"], "fields": ["path", "constants?", "refs?"]}
 review: {"source": "Python 檔（語法樹）", "kind": "專用", "why": "類別、函式的簽名與行號範圍要照語法算，模型從原文數不準"}
 ---
+
+# 什麼時候用
+要知道一個 Python 檔有哪些類別、函式與常數（完整簽名、第一行 docstring、每個 def／class 的行號範圍），不必讀全文；或一個名稱在這個檔案裡的每一處（定義、呼叫、import、指定，附行號與所在的函式）。
+看到行號範圍後用 view_file 只讀需要的那一段；其他語言或設定檔用 view_file；找一個名稱在哪些檔案用 search_text 或 py_usage。
+
+# 骨架
+```json
+{"nodes": [
+  {"id": "ast", "tool": "code_ast_reader", "args": ["{path}", {"if": "refs", "args": ["--refs", "{refs}"]}],
+   "expect": ["pass", "empty"], "report": "程式的結構", "why": "列出這個 Python 檔的類別、函式（簽名與行號範圍），或一個名稱在檔案裡的每一處"}
+]}
+```
+
+# 回退
+```json
+[]
+```
+
+# 策略與 SOP
+1. 先看結構、再讀那一段：從結果抄 def 開始的行號，交給 view_file 的 from（讀多少由程式決定）。
+2. refs 寫一個 Python 的名稱（a.b 只寫最後一段）；註解與字串裡提到的不算。
+3. 預設不列 `_` 開頭的函式、方法與常數（標頭寫有幾個沒列）；最多列 400 個 def／class；逾時 15 秒。
 
 # 用途
 先看一個 `.py` 檔有哪些類別、函式與常數，再用 view_file `--from 行號 --lines 行數` 只讀需要的那一段。簽名含預設值、`/`、`*`、

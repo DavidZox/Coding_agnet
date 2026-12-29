@@ -158,7 +158,7 @@ def load_domain(base_path, tools_dir, name):
     """skills_system/<領域>/SKILLS.md 與它列的有骨架的技能 → {"name", "title", "intro", "things", "limits", "roster", "lister", "skills": {名稱: 規格}, "catalog": {名稱: 那一行的說明},
     "tools", "practice", "problems"}。intro 是開頭的說明（含「不包含」）；things 是開頭說明裡「管的東西：」那一行（不在 intro 裡：領域 session 看到的字不變）；limits 是「現在做不到的：」那一行（也不在 intro 裡：領域 session 選了這個領域才放在技能清單最上面）；roster 是「名單：」連到的讀法檔、lister 是它連到的技能
     （{name, script, 規格的 names 那幾欄}；兩種只有一種，也不在 intro 裡）；
-    practice 是〈做法〉一節；tools 是〈工具〉列的單步工具；asks 是領域手冊「人問的事」那幾節（handbook.load；寫錯的放 ask_problems，這時 asks 是空的：照沒有手冊的方式做）。"""
+    practice 是〈做法〉一節；tools 是〈工具〉列的單步工具，加上〈複合技能〉裡自己帶腳本的技能檔（標準框架第 2 步）；asks 是領域手冊「人問的事」那幾節（handbook.load；寫錯的放 ask_problems，這時 asks 是空的：照沒有手冊的方式做）。"""
     out = {"name": name, "title": name, "intro": "", "things": "", "limits": "", "roster": None, "lister": None, "skills": {}, "catalog": {}, "tools": [], "practice": "", "asks": [], "ask_problems": [], "problems": []}
     try:
         with open(os.path.join(base_path, name, "SKILLS.md"), encoding="utf-8") as f:
@@ -195,8 +195,9 @@ def load_domain(base_path, tools_dir, name):
     out["practice"] = "\n".join(practice).strip()
     out["tools"] = [n for s, n, _ in entries if s == "工具"]
     for t in out["tools"]:
-        if not os.path.exists(os.path.join(tools_dir, f"{t}.md")):
-            out["problems"].append(f"工具 {t} 沒有規格（skills_system/tools/{t}.md）")
+        if not skill_spec.spec_path(tools_dir, t):
+            out["problems"].append(f"工具 {t} 沒有規格（skills_system/tools/{t}.md，或領域資料夾裡自己帶腳本的技能檔）")
+    loaded = []
     for _, sname, rel in [e for e in entries if e[0] == "複合技能"]:
         try:
             with open(os.path.join(base_path, name, rel), encoding="utf-8") as f:
@@ -206,6 +207,13 @@ def load_domain(base_path, tools_dir, name):
             out["problems"].append(f"{sname}：{e}")
             continue
         spec.update(name=sname, text=text)
+        loaded.append(spec)
+        if skill_spec.script(text, sname) and sname not in out["tools"]:
+            out["tools"].append(sname)      # 自己帶腳本的技能檔也是骨架裡一步能叫的工具（自己的骨架、別的技能的骨架與 sub_skills；主 session 照領域的工具藏起來）
+        if not out["catalog"].get(sname):
+            out["catalog"][sname] = spec["meta"].get("description", "")      # SKILLS.md 那一行只寫連結：說明從技能檔拿
+    for spec in loaded:
+        sname = spec["name"]
         for p in spec["parameters"] if isinstance(spec["parameters"], list) else []:
             why = _options(p, os.path.join(base_path, name)) if isinstance(p, dict) and "options_from" in p else None
             if why:
@@ -312,6 +320,9 @@ def validate_skill(spec, tools_dir, domain_tools):
                                   and isinstance(f.get("args"), list) and all(isinstance(a, str) for a in f["args"])
                                   and any("{value}" in a or "{stem}" in a for a in f["args"])):
             p.append(f"{n}：fetch 只用在路徑，寫成 {{\"tool\": 這個領域的工具, \"args\": [含 {{value}} 或 {{stem}} 的參數…]}}")
+    reads = {x.get("name") for x in params if isinstance(x, dict) and x.get("type") == "path" and "default" not in x}
+    p += [f"{x.get('name')}：line_of（是哪一個檔案的行號）要寫這個技能裡沒有預設值的路徑參數，而且自己是 number"
+          for x in params if isinstance(x, dict) and "line_of" in x and (x.get("type") != "number" or x["line_of"] not in reads)]
     nodes = (spec["skeleton"] or {}).get("nodes") if isinstance(spec["skeleton"], dict) else None
     fallbacks = spec["fallbacks"]
     if not isinstance(nodes, list) or not nodes:
@@ -502,6 +513,18 @@ def unmentioned(p, value, quote, cwd):
                                           for t in _QUOTE_NAME.findall(quote))
 
 
+def on_disk(p, value, cwd, params):
+    """不照原文核對、程式到磁碟上查的值（設計筆記 2.320）：要讀的那一份（種類是路徑、沒有預設值：看檔案、讀程式的檔案、查文件的那一份、節點）
+    在工作目錄裡找得到；行號（line_of 寫是哪一個參數的檔案）是範圍內的整數、那個檔案（params：同一張表單已經收下的）在工作目錄裡——超過檔案的
+    行數由腳本說。檔案在不在是事實，比 AI 抄的原文可靠：第 2 步保留組一題看檔案被擋（檔案都在、行號在檔案裡）碰到技能的上限（設計筆記 2.319）。
+    工作目錄本身（「.」不是一份）、工作目錄外的照舊照原文核對；要搜的範圍（有預設值的路徑）也照舊：範圍寫錯不會出錯，只會安靜地回 0 筆。"""
+    if p["type"] == "path" and "default" not in p:
+        return _inside(cwd, value, os.path.exists)
+    if p.get("line_of") and re.fullmatch(r"\d+", value or "") and p.get("min", 1) <= int(value) <= p.get("max", int(value)):
+        return _inside(cwd, (params.get(p["line_of"]) or {}).get("value"), os.path.isfile)
+    return False
+
+
 def own_quote(p, value):
     """值本身當抄的原文（照 quote 核對沒過時再核對一次）：名稱清單與搜尋的字每一個用「、」分開（_in_source 每一段分開找）。值就在原文裡，
     跟模型自己把 quote 抄成值的那一段一樣，不多放任何東西（設計筆記 2.69）。"""
@@ -586,6 +609,15 @@ def _named(found, value, name):
 
 def _exists(cwd, path):
     return os.path.exists(os.path.join(cwd or ".", os.path.expanduser(path)))
+
+
+def _inside(cwd, path, test):
+    """路徑在工作目錄裡（連結照實際指到的地方算；工作目錄本身不算）而且 test（存在、是檔案）成立。"""
+    if not cwd or not path or not isinstance(path, str):
+        return False
+    root = os.path.realpath(cwd)
+    full = os.path.realpath(os.path.join(root, os.path.expanduser(plain_path(path))))
+    return full.startswith(root.rstrip("/") + "/") and test(full)
 
 
 def _node_key(n):

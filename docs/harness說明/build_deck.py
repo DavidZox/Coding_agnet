@@ -383,6 +383,8 @@ import five_slides  # noqa: E402  通用的五步、最新架構那四張（同�
 frame_slides.slides(globals(), D["frame"], D.get("ask"))
 peer_slides.slide("framework")
 five_slides.slides(globals(), D["five"])
+peer_slides.slide("framework_layout")   # 手冊、知識拓樸、技能檔，業界同時都有嗎（第一百二十二次，使用者問的）
+peer_slides.slide("read_size")          # 讀多少：程式定、太長就提煉、要細節回存檔看（第一百二十二次之二，使用者問的；第一百二十三次放進來）
 peer_slides.slide("grow")
 peer_slides.slide("memory")
 peer_slides.slide("lookup")

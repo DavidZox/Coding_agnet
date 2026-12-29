@@ -575,7 +575,7 @@ def main():
                 assert lister and agent.switched_off("list_dir") == "、".join(lister + [agent.own_label()]) and agent.switched_off("result_view") is None \
                     and agent.switched_off("api_query") is None, "列目錄：主 session 自己的與用它的領域都關著才算關（兩個都寫出來）；回顧存檔、啟用的領域的照用"
                 for n, d in reg["off"].items():                  # 主 session 直接叫關掉的領域的工具、有骨架的技能、領域的名稱：照實說沒有啟用
-                    tool = next(t for t in d["tools"] if t not in reg["shared"])
+                    tool = next(t for t in d["tools"] if t not in reg["shared"] and t not in reg["own"])     # 只屬於這個領域的（主 session 自己做也用的找檔案、列目錄另有一句 own_off，交辦的自我測試量）
                     for token in [tool, n] + list(d["skills"])[:1]:
                         got = agent.domain_gate(token)
                         assert got and got.startswith("[ERROR] ") and "沒有啟用" in got and label(d) in got, (token, got)

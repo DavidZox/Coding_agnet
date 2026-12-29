@@ -1,4 +1,5 @@
-"""技能規格（skills_system/tools/<名稱>.md）裡給程式看的欄位（寫法見 doc/技能撰寫規範.md）。
+"""技能規格（skills_system/tools/<名稱>.md，或領域資料夾裡自己帶腳本的技能檔 skills_system/<領域>/<名稱>.md）裡給程式看的欄位（寫法見 doc/技能撰寫規範.md）。
+規格檔在哪裡只有這裡找（spec_path、spec_files；標準框架第 2 步，框架討論紀錄第一百二十一次之二）：先找 tools/，再找領域資料夾。
 
 frontmatter 的這幾個欄位是給程式看的，值寫成一行 JSON（JSON 也是 YAML，不用 PyYAML 就讀得到）：
 - parameters：每個參數怎麼取得——fetch（用哪個技能查，例如 `find_file <檔名>`）或 ask（要使用者決定什麼）；必填的參數一定有其中一個；
@@ -24,6 +25,7 @@ frontmatter 的這幾個欄位是給程式看的，值寫成一行 JSON（JSON �
 交給模型時這兩節也拿掉（for_model），模型只讀〈什麼時候用〉與〈策略與 SOP〉。
 """
 import json
+import os
 import re
 
 _MACHINE = re.compile(r"^(parameters|receipt|narrow|listing|live|names|review|background|topology|answers):\s*(.*)$")
@@ -131,3 +133,55 @@ def script(text, skill):
         return own
     m = _EXECUTE.search(text)
     return m.group(1) if m else None
+
+
+_NAME = re.compile(r"^[A-Za-z0-9_]+$")
+
+
+def _own_script(path, name):
+    """領域資料夾裡的這一份是自己帶腳本的技能檔：frontmatter 寫 type: Skill，而且〈語法〉那一節寫了它要執行的腳本（script；別的章節提到腳本不算）。
+    有骨架、沒有自己腳本的技能（py_usage…）、手冊、知識拓樸都不是。"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return False
+    head, _ = _split(text)
+    return bool(head) and "type: Skill" in head and script(sections(text).get("語法", ""), name) is not None
+
+
+def _domain_dirs(tools_dir):
+    """tools/ 旁邊的領域資料夾（skills_system/<領域>/；腳本的 scripts/ 不算），照名稱排。"""
+    base = os.path.dirname(os.path.abspath(tools_dir))
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return []
+    skip = {os.path.basename(os.path.abspath(tools_dir)), "scripts"}
+    return [os.path.join(base, d) for d in names if d not in skip and not d.startswith((".", "_")) and os.path.isdir(os.path.join(base, d))]
+
+
+def spec_path(tools_dir, name):
+    """技能 name 的規格檔：tools/<name>.md；沒有就找領域資料夾裡自己帶腳本的技能檔 <name>.md（_own_script）。找不到回 None。"""
+    if not isinstance(name, str) or not _NAME.match(name):
+        return None
+    p = os.path.join(tools_dir, f"{name}.md")
+    if os.path.isfile(p):
+        return p
+    return next((q for d in _domain_dirs(tools_dir) if os.path.isfile(q := os.path.join(d, f"{name}.md")) and _own_script(q, name)), None)
+
+
+def spec_files(tools_dir):
+    """所有能直接叫的技能的規格檔 {名字: 路徑}：tools/ 的每一份，加上領域資料夾裡自己帶腳本的技能檔；名字一樣的只算先找到的那一份
+    （tools/ 優先；重複由 evals/integrity/selftest.py 擋）。"""
+    out = {}
+    if os.path.isdir(tools_dir):
+        for fn in sorted(os.listdir(tools_dir)):
+            if fn.endswith(".md") and _NAME.match(fn[:-3]):
+                out[fn[:-3]] = os.path.join(tools_dir, fn)
+    for d in _domain_dirs(tools_dir):
+        for fn in sorted(os.listdir(d)):
+            name, path = fn[:-3], os.path.join(d, fn)
+            if fn.endswith(".md") and _NAME.match(name) and name not in out and _own_script(path, name):
+                out[name] = path
+    return out

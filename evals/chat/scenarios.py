@@ -819,9 +819,9 @@ def anchors():
     base = os.path.join(_PROJECT, "skills_system")
     tools = os.path.join(base, "tools")
     domains, background = orchestrator.load_registry(base, tools)["domains"], []
-    for fn in sorted(os.listdir(tools)):
-        with open(os.path.join(tools, fn), encoding="utf-8") as f:
-            background += [fn[:-3]] if fn.endswith(".md") and skill_spec.contract(f.read()).get("background") else []
+    for name, path in sorted(skill_spec.spec_files(tools).items()):
+        with open(path, encoding="utf-8") as f:
+            background += [name] if skill_spec.contract(f.read()).get("background") else []
     out = {}
     for name in table.domains():
         asks, wrong = domains[name]["asks"], domains[name]["ask_problems"]

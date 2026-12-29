@@ -83,9 +83,10 @@ def _now():
 # 工具規格與腳本的參數解析
 # =====================================================================================================================
 def load_spec(tools_dir, tool):
-    """{"text", "contract", "script"}；沒有規格回 None；給程式看的欄位 JSON 寫錯時 contract 是 {"error": …}。"""
+    """{"text", "contract", "script"}；沒有規格回 None；給程式看的欄位 JSON 寫錯時 contract 是 {"error": …}。規格檔照 skill_spec.spec_path 找（tools/ 或領域資料夾）。"""
+    path = skill_spec.spec_path(tools_dir, tool)
     try:
-        with open(os.path.join(tools_dir, f"{tool}.md"), encoding="utf-8") as f:
+        with open(path or "", encoding="utf-8") as f:
             text = f.read()
     except OSError:
         return None

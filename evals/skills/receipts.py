@@ -145,18 +145,17 @@ def uncovered():
 
 
 def specs():
-    """規格寫了 receipt 的技能 → (腳本檔名, receipt)。"""
+    """規格寫了 receipt 的技能 → (腳本檔名, receipt)。規格照 skill_spec.spec_files 找（tools/，與領域資料夾裡自己帶腳本的技能檔）。"""
     if PROJECT not in sys.path:
         sys.path.insert(0, PROJECT)
     from agent_core.execution import skill_spec
     out = {}
-    for fn in sorted(os.listdir(TOOLS)):
-        if fn.endswith(".md"):
-            with open(os.path.join(TOOLS, fn), encoding="utf-8") as f:
-                text = f.read()
-            spec = skill_spec.contract(text)
-            if "receipt" in spec:
-                out[fn[:-3]] = (skill_spec.script(text, fn[:-3]), spec["receipt"])
+    for name, path in sorted(skill_spec.spec_files(TOOLS).items()):     # tools/ 與領域資料夾裡自己帶腳本的技能檔
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        spec = skill_spec.contract(text)
+        if "receipt" in spec:
+            out[name] = (skill_spec.script(text, name), spec["receipt"])
     return out
 
 

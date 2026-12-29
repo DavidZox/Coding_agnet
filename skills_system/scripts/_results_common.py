@@ -99,24 +99,29 @@ def read_header(path, max_lines=40):
     return meta, body_start
 
 
-_TOOLS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
+_SKILLS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))      # skills_system/
 _LIVE_LINE = re.compile(r"^live:\s*true\s*$")
 _live = []
 
 
 def live_skills():
-    """工具規格（skills_system/tools/<名稱>.md）的 frontmatter 寫了 `live: true` 的技能（查執行中系統當下的狀態）；讀一次就記住。"""
+    """技能的規格（skills_system/tools/<名稱>.md，與領域資料夾裡的技能檔 skills_system/<領域>/<名稱>.md）frontmatter 寫了 `live: true` 的技能
+    （查執行中系統當下的狀態）；讀一次就記住。只有技能的規格會寫 live，手冊與知識拓樸沒有。"""
     if not _live:
         names = set()
-        for fn in sorted(os.listdir(_TOOLS_DIR)) if os.path.isdir(_TOOLS_DIR) else []:
-            if fn.endswith(".md"):
-                try:
-                    with open(os.path.join(_TOOLS_DIR, fn), encoding="utf-8") as f:
-                        head = f.read(4000).split("\n---", 1)[0]
-                except OSError:
-                    continue
-                if any(_LIVE_LINE.match(ln) for ln in head.split("\n")):
-                    names.add(fn[:-3])
+        for d in sorted(os.listdir(_SKILLS_DIR)):
+            folder = os.path.join(_SKILLS_DIR, d)
+            if d == "scripts" or not os.path.isdir(folder):
+                continue
+            for fn in sorted(os.listdir(folder)):
+                if fn.endswith(".md"):
+                    try:
+                        with open(os.path.join(folder, fn), encoding="utf-8") as f:
+                            head = f.read(4000).split("\n---", 1)[0]
+                    except OSError:
+                        continue
+                    if any(_LIVE_LINE.match(ln) for ln in head.split("\n")):
+                        names.add(fn[:-3])
         _live.append(names)
     return _live[0]
 

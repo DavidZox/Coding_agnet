@@ -100,19 +100,17 @@ class DirectMixin:
 
     # ---------------------------------------------------------------- 認得的名字
     def _direct_specs(self):
-        """{名字: (種類, 規格的內容或 (領域, 規格))}：tools/ 的規格（background 的是 background，其他是 tool）與領域的有骨架的技能（composite）。"""
+        """{名字: (種類, 規格的內容或 (領域, 規格))}：能直接叫的技能的規格（skill_spec.spec_files：tools/ 與領域資料夾裡自己帶腳本的技能檔；background 的是 background，
+        其他是 tool——自己帶腳本的技能檔照腳本原本的寫法叫，人那一邊不變）與領域的有骨架的技能（composite）。"""
         out = {}
-        if os.path.isdir(self.tools_dir):
-            for fname in sorted(os.listdir(self.tools_dir)):
-                if not fname.endswith(".md"):
-                    continue
-                with open(os.path.join(self.tools_dir, fname), encoding="utf-8") as f:
-                    text = f.read()
-                try:
-                    bg = skill_spec.contract(text).get("background")
-                except ValueError:
-                    bg = None
-                out[fname[:-3]] = ("background" if bg else "tool", text)
+        for name, path in skill_spec.spec_files(self.tools_dir).items():
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            try:
+                bg = skill_spec.contract(text).get("background")
+            except ValueError:
+                bg = None
+            out[name] = ("background" if bg else "tool", text)
         reg = self.domain_registry()
         every = reg["all"]                               # 關掉的領域的也認得：叫了回沒有啟用（run_direct；switched_off）
         for name, domain in reg["skills"].items():
@@ -338,8 +336,8 @@ class DirectMixin:
         """技能名稱（或規格檔名）是在網頁的背景跑的（規格寫了 background）→ 名稱；不是回 None。"""
         name = os.path.basename(token)
         name = name[:-3] if name.endswith(".md") else name
-        path = os.path.join(self.tools_dir, f"{name}.md")
-        if not os.path.exists(path):
+        path = skill_spec.spec_path(self.tools_dir, name)
+        if not path:
             return None
         with open(path, encoding="utf-8") as f:
             try:

@@ -9,6 +9,7 @@ import importlib
 import os
 import re
 import shlex
+from . import skill_spec
 from ..common.config import GUARD_DENIED_TAG, GUARDED_SKILLS
 from ..common.protocol import action_text
 
@@ -209,7 +210,7 @@ class GuardMixin:
         raw_token = os.path.basename(parts[0])
         remainder = parts[1] if len(parts) > 1 else ""
         doc_name = raw_token[:-3] if raw_token.endswith(".md") else raw_token
-        if os.path.exists(os.path.join(self.tools_dir, f"{doc_name}.md")):
+        if skill_spec.spec_path(self.tools_dir, doc_name):
             return None
         script_name = self._normalize_script_name(raw_token)
         script_path = os.path.join(self.base_path, "scripts", script_name)

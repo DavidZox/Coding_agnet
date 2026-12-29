@@ -2,7 +2,6 @@
 兩者共用 agent_core/verification/extract.py 的 Extraction（程式切段 → 每段一個 worker → 整合，程式核對引用的行號，全部的中間產物存檔）。
 這裡負責：錨點（使用者的目標、這一步的目的、recall 的問題與背景）、交給主對話的文字（_render_tool_summary）與下一步建議。"""
 import json
-import os
 import re
 import shlex
 from skills_system.scripts import _results_common
@@ -337,7 +336,7 @@ class ToolSummaryMixin:
         if not tool:
             return False
         try:
-            with open(os.path.join(self.tools_dir, f"{tool}.md"), encoding="utf-8") as f:
+            with open(skill_spec.spec_path(self.tools_dir, tool) or "", encoding="utf-8") as f:
                 return skill_spec.contract(f.read()).get("listing") is True
         except (OSError, ValueError):
             return False

@@ -513,10 +513,11 @@ def t_spec_matches_receipts():
     scripts = {script for script, _ in declared.values()}
     assert scripts == writers and len(writers) == 34, ("寫收據、規格沒寫的", sorted(writers - scripts), "規格寫了、腳本沒寫的", sorted(scripts - writers))
     for skill, (script, want) in declared.items():
-        with open(os.path.join(PROJECT, "skills_system", "tools", f"{skill}.md"), encoding="utf-8") as f:
+        with open(skill_spec.spec_path(receipts.TOOLS, skill), encoding="utf-8") as f:
             text = f.read()
         model = skill_spec.for_model(text)
-        assert "\nparameters:" not in model and "\nreceipt:" not in model and model.startswith("---\ntype: Tool"), skill
+        skill_file = model.startswith("---\ntype: Skill")       # 換成技能檔的（標準框架第 2 步起）
+        assert "\nparameters:" not in model and "\nreceipt:" not in model and (model.startswith("---\ntype: Tool") or skill_file), skill
         assert set(want) == {"counts", "items", "fields"} and all(isinstance(x, str) for k in want for x in want[k]), (skill, want)
         if skill not in V1:
             used = {x.rstrip("?") for x in want["items"] + want["fields"]} & receipts.RESERVED
@@ -526,6 +527,8 @@ def t_spec_matches_receipts():
             assert skill not in V1, skill
             continue
         assert len({p["name"] for p in params}) == len(params), skill
+        if skill_file:               # 技能檔的參數表是複合技能的寫法（必填的可以先 fetch、找不到再 ask），composite.validate_skill 核對
+            continue
         for p in params:
             if p["required"]:
                 assert ("fetch" in p) != ("ask" in p), (skill, p, "必填的參數要寫 fetch 或 ask（只寫一個）")
@@ -561,7 +564,7 @@ def t_parse_args_contract():
     real = (subprocess.run, subprocess.Popen, socket.create_connection)
     narrowed, listed = [], []
     for skill, (script, _want) in declared.items():
-        with open(os.path.join(PROJECT, "skills_system", "tools", f"{skill}.md"), encoding="utf-8") as f:
+        with open(skill_spec.spec_path(receipts.TOOLS, skill), encoding="utf-8") as f:
             text = f.read()
         assert script == V1.get(skill, script) and os.path.exists(os.path.join(SCRIPTS, script)), (skill, script)
         mod = importlib.import_module(f"skills_system.scripts.{script[:-3]}")

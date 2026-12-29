@@ -10,6 +10,7 @@
   主 session 管對話與存檔回想（〈role〉拆乾淨）。"""
 import os
 import re
+from ..execution import skill_spec
 from ..records import memory
 from ..common import prompt_files
 from ..common.config import MEMORY_MAX_CHARS
@@ -110,7 +111,7 @@ class PromptMixin:
                 name = m.group(1) or m.group(2)
                 if not name or (m.group(1) and "技能" not in line):
                     continue
-                if os.path.exists(os.path.join(self.tools_dir, f"{name}.md")) or \
+                if skill_spec.spec_path(self.tools_dir, name) or \
                         os.path.exists(os.path.join(self.base_path, "scripts", f"{name}_cmd.py")):
                     continue
                 names.add(name)

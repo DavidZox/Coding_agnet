@@ -3,6 +3,7 @@ import json
 import os
 import re
 import time
+from ..execution import skill_spec
 from ..common.config import TRAJECTORY_LOG, TRAJECTORY_OUTPUT_HEAD
 from ..common.settings import logs_path
 
@@ -17,14 +18,9 @@ class TrajectoryMixin:
         以前 ls_cmd.py 被認成 code_ast_reader（字母排在前面），任務的 worker 用 list_dir 被擋成「這一步不能用 code_ast_reader」、
         軌跡記錯技能（2026-10-24 發現）。"""
         mapping, commands, mentions = {}, {}, {}
-        if not os.path.isdir(self.tools_dir):
-            return mapping
-        for fname in sorted(os.listdir(self.tools_dir)):
-            if not fname.endswith(".md"):
-                continue
-            skill = fname[:-3]
+        for skill, path in skill_spec.spec_files(self.tools_dir).items():      # tools/ 與領域資料夾裡自己帶腳本的技能檔
             try:
-                with open(os.path.join(self.tools_dir, fname), "r", encoding="utf-8") as f:
+                with open(path, "r", encoding="utf-8") as f:
                     text = f.read()
             except OSError:
                 continue

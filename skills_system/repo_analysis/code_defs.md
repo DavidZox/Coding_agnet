@@ -1,15 +1,41 @@
 ---
-type: Tool
+type: Skill
 title: 程式列舉
-description: 一次列出範圍裡每份檔案的行數，與程式檔的類別、函式定義（Python 用 AST、C/C++ 照定義的寫法）；各檔案幾個、總共幾個由腳本算好。
-version: 1.2.0
-dependencies: []
-parameters: [{"name": "path", "required": false, "default": ".", "fetch": "find_file <目錄名稱>"}]
+description: 一次列出範圍裡每份檔案的行數，與程式檔的類別、函式定義（Python 用 AST、C/C++ 照定義的寫法）；各檔案幾個、總共幾個由腳本算好
+version: 2.0.0
+answers: ["數量", "位置"]
+topology: {"depends_on": [], "sub_skills": ["code_defs"]}
+parameters: [{"name": "path", "type": "path", "default": ".", "desc": "範圍：目錄或一個檔案", "fetch": {"tool": "find_file", "args": ["{value}", "."]}}, {"name": "files", "type": "glob", "desc": "只算哪些檔案：檔案名稱的寫法（例如 *.py、test_*.py）"}, {"name": "exclude", "type": "names", "desc": "範圍裡不要的子目錄名稱（原文寫「不含 a、b」這種）"}, {"name": "match", "type": "text", "desc": "只列名稱符合這個寫法的定義（正規表示式、分大小寫）：原文說到名稱的開頭、結尾或一部分時才填"}, {"name": "has", "type": "text", "desc": "只列名稱或所屬的類別有這個字的定義（照字面、不分大小寫；寫類別的名稱就列出它的成員）"}, {"name": "kind", "type": "option", "options": ["class", "def"], "desc": "只列類別寫 class、只列函式與方法寫 def：原文只問其中一種時才填"}, {"name": "per_file", "type": "option", "options": ["每份檔案一行"], "desc": "只要每份檔案的行數與定義的數量、不列定義時才填"}, {"name": "sort", "type": "option", "options": ["照行數排"], "desc": "照行數由多到少排：原文問最長、最大的檔案時才填"}]
 receipt: {"counts": ["files", "lines", "classes", "functions"], "items": ["path", "line", "end", "kind", "name", "qualname", "decorator?"], "fields": ["per_file", "paths", "include", "exclude_dirs", "name", "kind", "timed_out", "has?"]}
 listing: true
 narrow: {"paths": {"rule": "inside", "arg": "路徑"}, "include": {"rule": "added", "arg": "--include"}}
 review: {"source": "程式檔（Python 的語法樹、C/C++ 定義的寫法）", "kind": "專用", "why": "每個檔案有哪些定義、各幾個、總共幾個要程式照語法數"}
 ---
+
+# 什麼時候用
+要「全部」的時候用：範圍裡有幾份檔案、各幾行、最長的是哪幾份；有哪些類別、函式或方法（名稱符合某種寫法的）、各幾個、總共幾個；某個類別有哪些成員、定義在哪個檔案的第幾行（has）。數量都由腳本算好。
+
+# 骨架
+```json
+{"nodes": [
+  {"id": "defs", "tool": "code_defs",
+   "args": ["{path}", {"if": "files", "args": ["--include", "{files}"]}, {"if": "exclude", "args": ["--exclude-dir", "{exclude}"]},
+            {"if": "match", "args": ["--name", "{match}"]}, {"if": "has", "args": ["--has", "{has}"]}, {"if": "kind", "args": ["--kind", "{kind}"]},
+            {"if": "per_file", "args": ["--files"]}, {"if": "sort", "args": ["--sort", "lines"]}],
+   "expect": ["pass", "empty"], "report": "每份檔案的行數與定義", "why": "列出範圍裡每份檔案的行數與程式的定義（數量由腳本算）"}
+]}
+```
+
+# 回退
+```json
+[]
+```
+
+# 策略與 SOP
+1. 範圍用 path；只算某種檔名用 files；不要的子目錄用 exclude（預設已略過 build、install、log、.git、node_modules、__pycache__、venv、.venv）。
+2. match 是名稱的正規表示式、分大小寫（`^` 開頭、`$` 結尾）；has 照字面、不分大小寫，寫類別的名稱就列出它的成員。
+3. 只要每份檔案的行數與定義的數量用 per_file；要找最長的檔案加 sort。
+4. 最多列 300 份檔案、600 個定義（數量照樣全部算）；最多看 5000 份檔案；逾時 30 秒。
 
 # 用途
 要「全部」的時候用：範圍裡有幾份檔案、各幾行、最長的是哪幾份；有哪些類別、哪些函式或方法（名稱符合某種寫法的）、各幾個、總共幾個；

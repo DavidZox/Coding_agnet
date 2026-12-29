@@ -28,6 +28,7 @@ def main():
     from agent_core.common.protocol import action_text, program_message, tool_result_message
     from evals import domain_calls
     from agent_core.common.turn import _content_for_context, after_turn_compression
+    from agent_core.execution import skill_spec
 
     agent = SkillAgent(model=os.environ.get("EVAL_MODEL", "gemma4:26b"))
     agent.domains_on = agent.domains_on or DOMAINS_ALL     # 沒有設 AGENT_DOMAINS_ON 就全部打開：基準是全部打開量的（容器、檔案的情境）；
@@ -89,7 +90,7 @@ def main():
             payload = action_text(parsed["action"])
             token = os.path.basename(payload.split()[0]) if payload else ""
             script = agent._normalize_script_name(token)
-            is_doc = os.path.exists(os.path.join(agent.tools_dir, (token[:-3] if token.endswith(".md") else token) + ".md"))
+            is_doc = bool(skill_spec.spec_path(agent.tools_dir, token[:-3] if token.endswith(".md") else token))
             if parsed["action"].get("task"):                   # 交辦：領域 session 與它用到的技能（evals/domain_calls.py）
                 turn["tool_calls"] += domain_calls.calls(agent, parsed, result)
             elif not is_doc:

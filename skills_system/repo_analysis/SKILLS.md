@@ -13,14 +13,14 @@
 - [cpp_symbol](cpp_symbol.md) — C++ 程式（.h、.hpp、.cpp、.cc）裡的類別、函式、成員或設定：搜問題提到的名稱與前後幾行（附檔案、行號）；範圍裡沒有就看整個工作目錄的 C++ 檔
 - [config_trace](config_trace.md) — 一個參數、topic、節點或 launch 檔在 launch、設定檔（yaml、xml）與程式（.py、C++）裡出現在哪：誰設定、值多少、remap 成什麼、誰發布與訂閱、程式哪裡讀（附檔案、行號）；用一次查一站
 - [node_params](node_params.md) — ROS 節點（C++ 或 Python）在程式裡宣告了哪些參數、各自的預設值：在節點所在的套件或目錄的原始碼裡，列出宣告參數的每一行（預設值寫在那一行；附檔案、行號）
+- [search_text](search_text.md)
+- [view_file](view_file.md)
+- [code_ast_reader](code_ast_reader.md)
+- [code_defs](code_defs.md)
 
 ## 工具
-- [search_text](../tools/search_text.md)
 - [find_file](../tools/find_file.md)
 - [list_dir](../tools/list_dir.md)
-- [view_file](../tools/view_file.md)
-- [code_ast_reader](../tools/code_ast_reader.md)
-- [code_defs](../tools/code_defs.md)
 - [result_list](../tools/result_list.md)
 - [result_grep](../tools/result_grep.md)
 - [result_view](../tools/result_view.md)

@@ -143,6 +143,17 @@ def fill(params=None, args=None, thought="填表單"):
     return {"thought": thought, "params": {n: {"quote": q, "value": v} for n, v, q in params}}
 
 
+def st_fill(keyword, path=None, path_quote=None):
+    """search_text（標準框架第 2 步換成技能檔）的表單：要找的字、範圍（沒給＝沒提到，用預設的「.」）；抄的原文就是值，範圍可以另給。"""
+    return fill(params=[("keyword", keyword, keyword)] + ([("path", path, path_quote or path)] if path else []))
+
+
+def out_rid(msgs, tool="search_text"):
+    """技能那一步的結果裡，骨架跑 tool 的那一份存檔的編號（最後一個；小標題「— <說明>：<工具> <參數> → <狀態>（#編號）」）。
+    「存檔 #」開頭的是程式算的彙整，不是那一份。"""
+    return re.findall(rf"：{tool} [^\n]*（#(\d+)）", "\n".join(str(m.get("content") or "") for m in msgs))[-1]
+
+
 def _items(fmt):
     """回報的 schema 裡可以答的項目編號（照項目分開寫的 anyOf 也算，schemas._answer 的 must）。"""
     try:
@@ -736,11 +747,13 @@ def main():
             assert head and "repo_analysis" not in head[0] and "找檔案" in head[0], ("報告給主 session：領域寫它做什麼", report[:400])
 
         def t_tool_flow():
+            # search_text 換成技能檔（標準框架第 2 步，框架討論紀錄第一百二十一次之二）：清單上只列一行（第一百二十一次之三），選了給參數表單、
+            # 照一個節點的骨架跑腳本；還是工具的（find_file）照舊附 args 的寫法（工具表單本身：t_form_tool）
             q = "pkg 裡的 alpha 定義在哪個檔案的第幾行？"
             fake = FakeChat(
                 main=[task("在 pkg 找 alpha 定義在哪", ["alpha 定義在哪個檔案的第幾行"]),
                       answer("找到了。", [(1, "answered", "定義在 pkg/mod.py:1（def alpha）", ["pkg/mod.py:1"])])],
-                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='search_text "def alpha" pkg'),
+                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("alpha", "pkg"),
                          ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"])], reply="找到了")])
             events, _ = turn(q, fake)
             first = fake.session_msgs(0)
@@ -762,18 +775,26 @@ def main():
             assert "【子目標】" in first[-1]["content"] and "先選領域" in first[-1]["content"]
             listing = fake.session_msgs(1)[-1]["content"]
             assert "【技能清單】" in listing and "py_usage" in listing and "參數：" in listing, listing[:500]
-            assert "args 的寫法：`\"<關鍵字>\"" in listing and "`search_text " not in listing, "工具附 args 的寫法（只有參數的部分）"
+            assert "- search_text：" in listing and "args 的寫法：`\"<關鍵字>\"" not in listing and "`search_text " not in listing, \
+                ("換成技能檔的不是工具的 args 寫法", listing[:1500])
+            nxt = listing.split("- search_text：", 1)[1].split("\n")
+            assert not nxt[1].startswith("  "), ("技能檔只列一行，挑了才給表單", nxt[:3])
+            assert "args 的寫法：`\"<名稱關鍵字>\"" in listing and "`find_file " not in listing, "工具附 args 的寫法（只有參數的部分）"
             form = fake.session_msgs(2)[-1]["content"]
-            assert form.startswith("【參數表單】search_text（工具）") and "args 的寫法：`\"<關鍵字>\"" in form, form[:300]
-            assert list([c for c in fake.calls if c["role"] == "session"][2]["format"]["properties"]) == ["thought", "args"], "工具的表單只有 args"
+            assert form.startswith("【參數表單】search_text（有骨架的技能）") and "- keyword（" in form, form[:300]
+            props = [c for c in fake.calls if c["role"] == "session"][2]["format"]["properties"]
+            assert list(props) == ["thought", "params"] and list(props["params"]["properties"]) == ["keyword", "path", "files", "exclude", "all_dirs"], \
+                "技能的表單：參數名稱就是欄位"
             job = last_job()
             assert job["status"] == "done" and job["domains"] == ["repo_analysis"], job["status"]
             assert [s["skill"] for s in job["steps"]] == ["search_text"] and job["steps"][0]["result_ids"], job["steps"]
-            assert job["steps"][0]["args"] == '"def alpha" pkg', "args 開頭照抄的工具名稱拿掉"
+            st = job["steps"][0]
+            assert st["kind"] == "composite" and st["params"]["keyword"]["value"] == "alpha" and st["params"]["path"]["value"] == "pkg", st["params"]
+            assert [(o["tool"], o["args"]) for o in st["composite"]["outputs"]] == [("search_text", ["alpha", "pkg"])], "骨架照參數跑腳本"
             assert job["turns"] == 3 and job["forms"] == 1, ("表單的那一輪不算在回的輪數裡", job["turns"], job["forms"])
             assert not job["problems"], job["problems"]
             result = fake.session_msgs(3)[-1]["content"]
-            assert result.startswith("[tool result]") and "【第 1 步的結果】search_text" in result and "（存檔 #" in result, result[:300]
+            assert result.startswith("[tool result]") and "【第 1 步的結果】search_text" in result and "：search_text alpha pkg → " in result, result[:600]
             report = tools_of(events)[0]
             assert report.startswith(DOMAIN_RESULT_HEAD) and "交辦的報告（做完）" in report and "這一回合要回答的項目" in report, report[:300]
             assert "> " in report and "pkg/mod.py:1" in report, "報告的回答附出處那一行"
@@ -784,7 +805,7 @@ def main():
             fake = FakeChat(    # 這一項自己交辦一次（每一項從新的對話開始；之前用的是上一項留下的）
                 main=[task("在 pkg 找 alpha 定義在哪", ["alpha 定義在哪個檔案的第幾行"]),
                       answer("找到了。", [(1, "answered", "定義在 pkg/mod.py:1（def alpha）", ["pkg/mod.py:1"])])],
-                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='search_text "def alpha" pkg'),
+                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("alpha", "pkg"),
                          ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"])], reply="找到了")])
             turn("pkg 裡的 alpha 定義在哪個檔案的第幾行？", fake)
             parsed = {"action": {"task": {"goal": "在 pkg 找 alpha 定義在哪",
@@ -793,9 +814,20 @@ def main():
             head = recs[0]
             assert head["skill"] == "domain_session" and head["job"] and head["domains"] == ["repo_analysis"] and head["steps"] == 1, head
             assert head["turns"] == 3 and head["forms"] == 1, head
-            assert recs[1]["skill"] == "search_text" and recs[1]["via"] == "domain_session" and recs[1]["args"] == ["def alpha", "pkg"], recs[1]
+            # 換成技能檔的（標準框架第 2 步）：那一步一筆（參數的值），骨架跑的腳本再一筆（via＝那個技能）——情境的「用了哪個工具」照樣看得到
+            assert recs[1]["skill"] == "search_text" and recs[1]["via"] == "domain_session" and recs[1]["kind"] == "composite" \
+                and recs[1]["args"][:2] == ["alpha", "pkg"], recs[1]
+            assert len(recs) == 3 and recs[2]["skill"] == "search_text" and recs[2]["via"] == "search_text" and recs[2]["args"] == ["alpha", "pkg"], recs[2:]
             err = domain_calls.calls(agent, parsed, "[ERROR] 不行")
             assert len(err) == 1 and err[0]["status"] == "ERROR"
+            # 工具（args）：那一步一筆，參數照指令列拆開
+            fake = FakeChat(main=[task("在 pkg 找 mod 這個檔案", ["mod 在哪"]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="find_file"), fill(args='"mod" pkg'),
+                                     ds("report", answers=[(1, "not_found", "（測試）沒有查", [])], reply="查不到")])
+            turn("pkg 裡的 mod 在哪？", fake)
+            recs = domain_calls.calls(agent, {"action": {"task": {"goal": "在 pkg 找 mod 這個檔案", "items": [{"quote": "mod 在哪"}]}}},
+                                      DOMAIN_RESULT_HEAD + "報告")
+            assert len(recs) == 2 and recs[1]["skill"] == "find_file" and recs[1]["kind"] == "tool" and recs[1]["args"] == ["mod", "pkg"], recs
 
         # ------------------------------------------------------------ 領域 session：有骨架的技能
         def t_composite():
@@ -1039,47 +1071,94 @@ def main():
             assert not problems and params["path"]["value"] == "amr_07" and "of" not in params["path"], ("有預設值的路徑（要搜的範圍）不在這一項", params, problems)
             assert composite.path_of("x 的 amr_07 的 cam_driver", "amr_07") == ("amr_07/cam_driver", "amr_07 的 cam_driver"), "「x 的 <a> 的 <b>」也找得到"
 
+        def t_on_disk():
+            # 要讀的那一份與它的行號：工作目錄裡找得到就不照原文核對，出處寫 disk（提案 C，框架討論紀錄第一百二十三次，設計筆記 2.320）；
+            # 最後幾行、要搜的範圍、找不到的、工作目錄外與工作目錄本身照舊照原文核對；超過檔案的行數由腳本說
+            goal = "看 pkg 裡 beta 的定義"
+            fake = FakeChat(main=[task(goal, ["beta 回傳什麼"]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="view_file"),
+                                     fill(params=[("path", "pkg/mod.py", "前一次交辦看過的路徑"), ("from", "5", "第 9 行")])])
+            turn("pkg 裡 beta 回傳什麼？", fake)
+            job = last_job()
+            assert job["forms"] == 1 and not [b for b in job["blocked"] if "核對" in b["why"]], ("檔案在、行號在檔案裡：第一次就過", job["blocked"])
+            got = {k: {x: v[x] for x in ("value", "quote", "source")} for k, v in job["steps"][0]["params"].items()}
+            assert got == {"path": {"value": "pkg/mod.py", "quote": "前一次交辦看過的路徑", "source": "disk"},
+                           "from": {"value": "5", "quote": "第 9 行", "source": "disk"}}, got
+            shown = fake.session_msgs(3)[-1]["content"]
+            assert "def beta" in shown and "def alpha" not in shown, ("從第 5 行看", shown[:600])
+            sess = domain_session.DomainSession(agent, agent.domain_registry())
+            specs = agent.domain_registry()["domains"]["repo_analysis"]["skills"]
+            job = {"cwd": tmp, "sources": "看 pkg/gone.py 第 9 行；WP_0815"}
+
+            def form(skill, cells):
+                return sess._contract(job, specs[skill], {k: {"quote": q, "value": v} for k, (v, q) in cells.items()})
+
+            for skill, cells in (("view_file", {"path": ("pkg/mod.py", "沒有的一段"), "around": ("6", "")}),
+                                 ("view_file", {"path": (os.path.join(tmp, "pkg", "mod.py"), ""), "from": ("5000", "x")}),
+                                 ("code_ast_reader", {"path": ("pkg/use.py", "沒有的一段")}),
+                                 ("node_params", {"node": ("pkg", "沒有的一段")}),
+                                 ("doc_lookup", {"doc": ("amr_07/docs/cam_driver.md", "沒有的一段"), "words": ("WP_0815", "WP_0815")})):
+                params, problems, _ = form(skill, cells)
+                assert not problems and all(params[k]["source"] == "disk" for k in cells if k != "words"), (skill, cells, params, problems)
+            for skill, cells, want, why in (
+                    ("view_file", {"path": ("pkg/mod.py", "x"), "tail": ("3", "x")}, ["tail"], "最後幾行照舊要原文"),
+                    ("view_file", {"path": ("pkg/gone.py", "pkg/gone.py"), "from": ("2", "第 9 行")}, ["from"], "檔案還找不到：行號照舊要原文"),
+                    ("view_file", {"path": ("pkg/mod.py", "x"), "from": ("0", "x")}, ["from"], "範圍外的行號照舊交回"),
+                    ("view_file", {"path": ("pkg/nothere.py", "x")}, ["path"], "找不到的檔案照舊要原文"),
+                    ("view_file", {"path": (sys.executable, "x")}, ["path"], "工作目錄外照舊要原文"),
+                    ("view_file", {"path": (".", "x")}, ["path"], "工作目錄本身不是一份"),
+                    ("find_lines", {"keyword": ("WP_0815", "WP_0815"), "path": ("amr_07", "x")}, ["path"], "要搜的範圍照舊要原文（寫錯只會安靜地回 0 筆）")):
+                params, problems, bad = form(skill, cells)
+                assert bad == want, (why, params, problems)
+            text = open(os.path.join(tmp, "skills_system", "repo_analysis", "view_file.md"), encoding="utf-8").read()
+            assert text.count('"line_of": "path"') == 2, "看檔案的 from、around 是 path 那個檔案的行號：規格改了就改這個測試"
+            spec = dict(skill_spec.composite(text.replace('"line_of": "path"', '"line_of": "tail"', 1)), name="view_file", text=text)
+            problems = composite.validate_skill(spec, os.path.join(tmp, "skills_system", "tools"),
+                                                agent.domain_registry()["domains"]["repo_analysis"]["tools"])
+            assert any("line_of" in x for x in problems), ("line_of 要寫沒有預設值的路徑參數", problems)
+
         def t_args_copied():
             # 照抄的寫法程式清掉（設計筆記 2.179）：拿掉「args:」之後整段剛好被一對引號包住的拆掉——單引號一律拆
-            # （〈語法〉只用雙引號），雙引號在〈語法〉本來就有加雙引號的參數的工具（search_text "<關鍵字>"、docker_runcmd "<command>"）不拆，那可能是一句要搜的話或指令；
+            # （〈語法〉只用雙引號），雙引號在〈語法〉本來就有加雙引號的參數的工具（find_file "<名稱關鍵字>"、docker_runcmd "<command>"）不拆，那可能是一句要搜的話或指令；
             # 工具名稱後面接「()」也是照抄的名稱；結尾不成對的引號與逗號（「--running', 」）拿掉，只剩引號的是不用參數
             sess = domain_session.DomainSession(agent, agent.domain_registry())
             assert sess._own_args("docker_ctl", "docker_ctl args: 'logs nav2_test'") == "logs nav2_test", "單引號包住整段：拆"
             assert sess._own_args("docker_runcmd", "docker_runcmd args: 'scratch_tools \"docker ps -a\"'") == 'scratch_tools "docker ps -a"', "裡面的雙引號照留"
-            assert sess._own_args("search_text", 'search_text args: "a b"') == '"a b"', "要搜的一句話：不拆"
+            assert sess._own_args("find_file", 'find_file args: "a b"') == '"a b"', "要搜的一句話：不拆"
             assert sess._own_args("docker_runcmd", 'args: "ls /"') == '"ls /"', "指令本來就加雙引號：不拆"
-            assert sess._own_args("find_file", 'args: "docker" .') == '"docker" .' and sess._own_args("search_text", "args: \"a\" 'b'") == "\"a\" 'b'", \
+            assert sess._own_args("find_file", 'args: "docker" .') == '"docker" .' and sess._own_args("find_file", "args: \"a\" 'b'") == "\"a\" 'b'", \
                 "不是整段被一對引號包住：照舊"
             assert sess._own_args("docker_containers", "docker_containers()") == "" and \
                 sess._own_args("docker_containers", "docker_containers() --running") == "--running", "工具名稱後面接括號"
             assert sess._own_args("docker_containers", "--running', ") == "--running" and sess._own_args("docker_containers", "'''" + ", ") == "", \
                 "結尾不成對的引號與逗號"
-            assert sess._own_args("search_text", "\"it's\" pkg") == "\"it's\" pkg" and sess._own_args("search_text", '"a, b"') == '"a, b"', "引號裡的、成對的照舊"
+            assert sess._own_args("find_file", "\"it's\" pkg") == "\"it's\" pkg" and sess._own_args("find_file", '"a, b"') == '"a, b"', "引號裡的、成對的照舊"
 
         def t_form_tool():
-            fake = FakeChat(main=[task("找 pkg 裡的 alpha 定義在哪", ["定義在哪"]), say("好")],
-                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"),
-                                     fill(args='{"<關鍵字>": "def alpha", "[路徑…]": "pkg"}'), fill(args='"<關鍵字>" pkg'),
-                                     ds("skill", skill="search_text"), fill(args='"[a-z]+ alpha" pkg')])
-            turn("pkg 裡的 alpha 定義在哪？", fake)
+            # 工具的表單（args）：用還是工具的 find_file（search_text 換成技能檔，標準框架第 2 步；〈語法〉一樣是加雙引號的第一個參數）
+            fake = FakeChat(main=[task("找 pkg 裡的 mod 在哪", ["在哪"]), say("好")],
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="find_file"),
+                                     fill(args='{"<名稱關鍵字>": "mod", "[路徑]": "pkg"}'), fill(args='"<名稱關鍵字>" pkg'),
+                                     ds("skill", skill="find_file"), fill(args='"m[o]d*" pkg')])
+            turn("pkg 裡的 mod 在哪？", fake)
             calls = [c for c in fake.calls if c["role"] == "session"]
             form = fake.session_msgs(2)[-1]["content"]
-            assert form.startswith("【參數表單】search_text（工具）") and "不是 JSON" in form, form[:300]
+            assert form.startswith("【參數表單】find_file（工具）") and "不是 JSON" in form, form[:300]
             fix = fake.session_msgs(3)[-1]["content"]
-            assert "args 沒有通過核對" in fix and "args 寫成了 JSON" in fix and "`\"<關鍵字>\" [路徑…] [選項]`" in fix, fix[:400]
+            assert "args 沒有通過核對" in fix and "args 寫成了 JSON" in fix and "`\"<名稱關鍵字>\" [路徑] [--type f|d] [--all-dirs]`" in fix, fix[:400]
             assert set(calls[3]["format"]["properties"]) == {"thought", "args"}, "重填：一樣只有 args"
             failed = fake.session_msgs(4)[-1]["content"]
-            assert "重填之後還是沒有通過核對" in failed and "照抄了寫法裡的 <關鍵字>" in failed, failed[:300]
+            assert "重填之後還是沒有通過核對" in failed and "照抄了寫法裡的 <名稱關鍵字>" in failed, failed[:300]
             assert "state" in calls[4]["format"]["properties"], "重填還是沒過：回到每一輪的決定"
             job = last_job()
-            assert [(s["skill"], s["args"]) for s in job["steps"]] == [("search_text", '"[a-z]+ alpha" pkg')], job["steps"]
-            assert [b["why"] for b in job["blocked"]][:2] == ["search_text 的 args 寫法不對", "search_text 的 args 重填之後還是寫法不對"], job["blocked"]
+            assert [(s["skill"], s["args"]) for s in job["steps"]] == [("find_file", '"m[o]d*" pkg')], job["steps"]
+            assert [b["why"] for b in job["blocked"]][:2] == ["find_file 的 args 寫法不對", "find_file 的 args 重填之後還是寫法不對"], job["blocked"]
             assert job["forms"] == 3 and job["turns"] == 4, (job["forms"], job["turns"])
             sess = domain_session.DomainSession(agent, agent.domain_registry())
-            assert sess._args_problem("search_text", '"[A-Z]+_ERR" pkg -C 2') == "", "中括號的搜尋字不是佔位符"
-            assert sess._args_problem("search_text", '["def alpha", "pkg"]') and sess._args_problem("view_file", "<檔案> --from 3"), "陣列、照抄佔位符"
-            assert "[]" in sess._args_problem("search_text", '"def alpha" pkg [] []'), "可以不寫的部分填成「[]」：沒有換成值"
-            assert sess._args_problem("search_text", '"[]" pkg') == "" and sess._args_problem("search_text", '"a[]" pkg -C 2') == "", "引號裡的「[]」照搜"
+            assert sess._args_problem("find_file", '"[A-Z]*_ERR" pkg --type f') == "", "中括號的搜尋字不是佔位符"
+            assert sess._args_problem("find_file", '["mod", "pkg"]') and sess._args_problem("find_file", "<名稱關鍵字> pkg"), "陣列、照抄佔位符"
+            assert "[]" in sess._args_problem("find_file", '"mod" pkg [] []'), "可以不寫的部分填成「[]」：沒有換成值"
+            assert sess._args_problem("find_file", '"[]" pkg') == "" and sess._args_problem("find_file", '"a[]" pkg --type f') == "", "引號裡的「[]」照搜"
             # 可以不寫的部分不要用 "" 佔位；api_query 每一行最多一個可以不寫的位置（以前 `[服務] [查法或路徑] [對象]`：寫成 rmf "" "" …、停不下來，
             # Ollama 中止；框架討論紀錄第 2 節〈Ollama 中止與本機、容器分不清（定案）〉），而且三行都列得出來
             assert '""' not in domain_session._s("form_tool", skill="x", syntax="y") and "args 留空" in form, form[:400]
@@ -1093,12 +1172,12 @@ def main():
             assert sess._own_args("list_dir", "args: ..") == ".." and sess._own_args("find_file", "args: * /") == "* /", "路徑的標點照舊"
             assert sess._own_args("api_query", 'api_query rmf robots args: "rmf robots"') == "rmf robots", "包住整段的引號拆掉（t_args_copied）"
             assert sess._own_args("list_dir", "list_dir args: .") == "." and sess._own_args("list_dir", "args：pkg") == "pkg"
-            assert sess._own_args("search_text", '"args:" launch') == '"args:" launch', "引號裡的照搜"
-            assert sess._own_args("search_text", "search_text alpha pkg") == "alpha pkg"
+            assert sess._own_args("find_file", '"args:" launch') == '"args:" launch', "引號裡的照搜"
+            assert sess._own_args("find_file", "find_file mod pkg") == "mod pkg"
             # 欄位名稱寫成等號（s11：「docker_containers args=""」，args= 被當成容器的名稱）：跟冒號一樣（設計筆記 2.152）
             assert sess._own_args("docker_containers", 'docker_containers args=""') == "" and \
                 sess._own_args("docker_containers", "args= --running") == "--running", "照抄的 args= 跟 args: 一樣拿掉"
-            assert sess._own_args("search_text", '"args=" pkg') == '"args=" pkg', "引號裡的 args= 照搜"
+            assert sess._own_args("find_file", '"args=" pkg') == '"args=" pkg', "引號裡的 args= 照搜"
             rows = sess._syntax_args("api_query")
             assert len(rows) <= domain_session.DOMAIN_SYNTAX_LINES, rows
             assert all(len(re.findall(r"\[(?!-)[^\]]*\]", r.split(" [--")[0])) <= 1 for r in rows), rows
@@ -1113,9 +1192,9 @@ def main():
                 raise RuntimeError("unexpected end of stream")
 
             fake = FakeChat(main=[task("找 alpha", ["alpha 定義在哪"]), say("好")],
-                            session=[abort, ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), abort,
-                                     fill(args="alpha pkg"), ds("skill", skill="view_file"), down, fill(args="pkg/mod.py"),
-                                     ds("skill", skill="search_text"), abort, abort, ds("skill", skill="list_dir"), fill(args="pkg")])
+                            session=[abort, ds("domains", domains=["repo_analysis"]), ds("skill", skill="find_file"), abort,
+                                     fill(args="mod pkg"), ds("skill", skill="list_dir"), down, fill(args="pkg"),
+                                     ds("skill", skill="find_file"), abort, abort, ds("skill", skill="result_list"), fill(args="")])
             turn("alpha 定義在哪？", fake)
             msgs = [c["messages"] for c in fake.calls if c["role"] == "session"]
             note = msgs[1][-1]["content"]
@@ -1124,9 +1203,9 @@ def main():
             assert "args 一直重複同一段字" in note and "args 留空" in note and '""' not in note and "不是" not in note, note
             assert "不是表單的 JSON" in msgs[7][-1]["content"], ("別的錯照舊", msgs[7][-1]["content"])
             job = last_job()
-            assert [(s["skill"], s["args"]) for s in job["steps"]][:3] == [("search_text", "alpha pkg"), ("view_file", "pkg/mod.py"), ("list_dir", "pkg")], job["steps"]
+            assert [(s["skill"], s["args"]) for s in job["steps"]][:3] == [("find_file", "mod pkg"), ("list_dir", "pkg"), ("result_list", "")], job["steps"]
             # 表單兩次都沒填成：交回一則說明、回到選技能（不算一步），領域 session 沒有結束
-            assert job["status"] == "done" and "search_text 的參數表單兩次都沒有填成" in [b["why"] for b in job["blocked"]], (job["status"], job["blocked"])
+            assert job["status"] == "done" and "find_file 的參數表單兩次都沒有填成" in [b["why"] for b in job["blocked"]], (job["status"], job["blocked"])
             back, calls = msgs[11][-1]["content"], [c for c in fake.calls if c["role"] == "session"]
             assert "兩次都沒有填成" in back and msgs[11][-2] == {"role": "assistant", "content": ""}, msgs[11][-2:]
             assert "state" in calls[11]["format"]["properties"], "下一輪是選技能的決定"
@@ -1244,8 +1323,8 @@ def main():
             domain_session.DOMAIN_STEPS_MAX = 2
             try:
                 fake = FakeChat(main=[task("找 alpha 與 beta", ["找 alpha 與 beta"]), say("好")],
-                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args="alpha"),
-                                         ds("skill", skill="search_text"), fill(args="beta"), ds("skill", skill="search_text"), fill(args="gamma")])
+                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="find_file"), fill(args="alpha"),
+                                         ds("skill", skill="find_file"), fill(args="beta"), ds("skill", skill="find_file"), fill(args="gamma")])
                 turn("找 alpha 與 beta", fake)
             finally:
                 domain_session.DOMAIN_STEPS_MAX = saved
@@ -1263,10 +1342,10 @@ def main():
             saved = domain_session.DOMAIN_STEPS_MAX
             domain_session.DOMAIN_STEPS_MAX = 2
             try:
-                fake = FakeChat(main=[task("找 alpha 定義在哪", ["alpha 定義在哪？"]), say("好")],
-                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args="beta"),
-                                         ds("skill", skill="search_text"), fill(args="alpha"), cite("alpha 定義在 pkg/mod.py")])
-                turn("alpha 定義在哪？", fake)
+                fake = FakeChat(main=[task("在 pkg 找 alpha 定義在哪", ["alpha 定義在哪？"]), say("好")],
+                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="find_file"), fill(args="beta"),
+                                         ds("skill", skill="search_text"), st_fill("alpha", "pkg"), cite("alpha 定義在 pkg/mod.py")])
+                turn("pkg 裡的 alpha 定義在哪？", fake)
                 job = last_job()
                 assert job["status"] == "stopped" and len(job["steps"]) == 2, (job["status"], len(job["steps"]))
                 assert job["answers"] and job["answers"][0]["text"] == "alpha 定義在 pkg/mod.py" and not job["problems"], (job["answers"], job["problems"])
@@ -1279,20 +1358,20 @@ def main():
                 main_seen = "\n".join(str(m.get("content") or "") for m in [c for c in fake.calls if c["role"] == "main"][-1]["messages"])
                 assert "alpha 定義在 pkg/mod.py" in main_seen and "照做到的回報" in main_seen, "回報帶回主 session"
                 # 回報沒過核對（出處對不到）：標出來帶回、不再交回
-                fake = FakeChat(main=[task("找 alpha 定義在哪", ["alpha 定義在哪？"]), say("好")],
-                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args="beta"),
-                                         ds("skill", skill="search_text"), fill(args="alpha"), cite("alpha 定義在 pkg/mod.py", "#999"),
+                fake = FakeChat(main=[task("在 pkg 找 alpha 定義在哪", ["alpha 定義在哪？"]), say("好")],
+                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="find_file"), fill(args="beta"),
+                                         ds("skill", skill="search_text"), st_fill("alpha", "pkg"), cite("alpha 定義在 pkg/mod.py", "#999"),
                                          ds("report", answers=[(1, "answered", "不該再被問", [])])])
-                turn("alpha 定義在哪？", fake)
+                turn("pkg 裡的 alpha 定義在哪？", fake)
                 job = last_job()
                 assert job["status"] == "stopped" and job["problems"].get("1"), job["problems"]
                 assert len(fake.q["session"]) == 1, "沒過核對也不再交回修"
                 assert "⚠️ 沒有通過核對" in job["result"]["report"], job["result"]["report"][-400:]
                 # 回覆不是 JSON（兩次）：照做到的收尾
-                fake = FakeChat(main=[task("找 alpha 定義在哪", ["alpha 定義在哪？"]), say("好")],
-                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args="beta"),
-                                         ds("skill", skill="search_text"), fill(args="alpha"), "RAW:不是 JSON", "RAW:還是不是 JSON"])
-                turn("alpha 定義在哪？", fake)
+                fake = FakeChat(main=[task("在 pkg 找 alpha 定義在哪", ["alpha 定義在哪？"]), say("好")],
+                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="find_file"), fill(args="beta"),
+                                         ds("skill", skill="search_text"), st_fill("alpha", "pkg"), "RAW:不是 JSON", "RAW:還是不是 JSON"])
+                turn("pkg 裡的 alpha 定義在哪？", fake)
                 job = last_job()
                 assert job["status"] == "stopped" and not job["answers"] and "照做到的收尾" in job["result"]["note"], (job["answers"], job["result"]["note"])
             finally:
@@ -1301,10 +1380,10 @@ def main():
             saved = domain_session.DOMAIN_TURNS_MAX
             domain_session.DOMAIN_TURNS_MAX = 2
             try:
-                fake = FakeChat(main=[task("找 alpha 定義在哪", ["alpha 定義在哪？"]), say("好")],
-                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args="alpha"),
+                fake = FakeChat(main=[task("在 pkg 找 alpha 定義在哪", ["alpha 定義在哪？"]), say("好")],
+                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("alpha", "pkg"),
                                          cite("alpha 定義在 pkg/mod.py")])
-                turn("alpha 定義在哪？", fake)
+                turn("pkg 裡的 alpha 定義在哪？", fake)
             finally:
                 domain_session.DOMAIN_TURNS_MAX = saved
             job = last_job()
@@ -1378,7 +1457,7 @@ def main():
                 domain_session.DOMAIN_STEPS_MAX = 1
                 try:
                     fake = FakeChat(main=[task("找 alpha", ["alpha 在哪？"]), task("再找 alpha", ["alpha 在哪？"]), say("做不完")],
-                                    session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args="alpha")])
+                                    session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("alpha")])
                     events, _ = turn("alpha 在哪？", fake)
                 finally:
                     domain_session.DOMAIN_STEPS_MAX = steps
@@ -1546,10 +1625,11 @@ def main():
         def t_long_output():
             goal = "看 logs/big.log 最後的 step 是多少"
             fake = FakeChat(main=[task(goal, ["最後的 step"]), say("好")],
-                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="view_file"), fill(args="logs/big.log")])
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="view_file"),
+                                     fill(params=[("path", "logs/big.log", "logs/big.log")])])
             turn(goal, fake)
             st = last_job()["steps"][0]
-            assert st["status"] == "PASS" and st["summarized"], st
+            assert st["kind"] == "composite" and st["status"] == "done" and st["summarized"], st
             extract = [c for c in fake.calls if c["role"] == "other"]
             assert extract and any(goal in json.dumps(c["messages"], ensure_ascii=False) for c in extract), "提煉的錨點是交辦的子目標"
 
@@ -1562,9 +1642,9 @@ def main():
         def t_main_check():
             fake = FakeChat(
                 main=[task("在 pkg 找 alpha 定義在哪", ["定義在哪"]),
-                      answer("找到了。", [(1, "answered", "定義在 pkg/use.py:5", ["pkg/use.py:5"])]),
+                      answer("找到了。", [(1, "answered", "定義在 pkg/use.py:4", ["pkg/use.py:4"])]),
                       answer("找到了。", [(1, "answered", "定義在 pkg/mod.py:1（def alpha）", ["pkg/mod.py:1"])])],
-                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"def alpha" pkg'),
+                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("alpha", "pkg"),
                          ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"])], reply="找到了")])
             events, _ = turn("alpha 定義在哪", fake)
             mains = [c for c in fake.calls if c["role"] == "main"]
@@ -1576,7 +1656,7 @@ def main():
                 main=[task("照 docs/spec.md 回答", ["WAITING 時收到不同編號的確認會怎樣？引用規格的編號。"]),
                       answer("查到了。", [(1, "answered", "不變、繼續等", ["docs/spec.md:5"])]),
                       answer("查到了。", [(1, "answered", "不變、繼續等，最多 30 秒（SPEC-A12）", ["docs/spec.md:5"])])],
-                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"SPEC-A12" docs'),
+                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("WAITING", "docs/spec.md"),
                          ds("report", answers=[(1, "answered", "不變、繼續等，最多 30 秒（SPEC-A12）", ["docs/spec.md:5"])], reply="查到了")])
             events, _ = turn("照 docs/spec.md：WAITING 時收到不同編號的確認會怎樣？引用規格的編號。", fake)
             mains = [c for c in fake.calls if c["role"] == "main"]
@@ -1596,7 +1676,7 @@ def main():
                 main=[task("照 docs/spec.md 回答", ["WAITING 時收到不同編號的確認會怎樣？引用規格的編號。"]),
                       answer("查到了。", [(1, "answered", "不變、繼續等（SPEC-A12，見 #3）", ["docs/spec.md:5"])]),
                       answer("查到了。", [(1, "answered", "不變、繼續等（SPEC-A12）", ["docs/spec.md:5"])])],
-                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"SPEC-A12" docs'),
+                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("WAITING", "docs/spec.md"),
                          ds("report", answers=[(1, "answered", "不變、繼續等，規格書的編號 #9", ["docs/spec.md:5"])], reply="查到了"),
                          ds("report", answers=[(1, "answered", "不變、繼續等（SPEC-A12）", ["docs/spec.md:5"])], reply="查到了")])
             events, _ = turn("照 docs/spec.md：WAITING 時收到不同編號的確認會怎樣？引用規格的編號。", fake)
@@ -1627,7 +1707,7 @@ def main():
                 main=[task("照 docs/spec.md 回答", items),
                       answer("查到了。", [found, (2, "not_found", "規格書沒寫怎麼處理", [])]),
                       answer("查到了。", [found, (2, "answered", "照 SPEC-A12 繼續等，最多 30 秒", ["docs/spec.md:5"])])],
-                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"SPEC-A12" docs'),
+                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("WAITING", "docs/spec.md"),
                          ds("report", answers=[found, (2, "not_found", "規格書沒寫", [])], reply="查到了"),
                          ds("report", answers=[found, (2, "answered", "照 SPEC-A12 繼續等，最多 30 秒", ["docs/spec.md:5"])], reply="查到了")])
             events, _ = turn("照 docs/spec.md：WAITING 時收到不同編號的確認會怎樣？要怎麼處理？", fake)
@@ -1833,12 +1913,12 @@ def main():
             q = "照 docs/spec.md：WAITING 時收到不同編號的確認會怎樣？"
             fake = FakeChat(
                 main=[task("照 docs/spec.md 查 WAITING 時收到不同編號的確認", [q]), say("好")],
-                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"SPEC-A12" docs/spec.md'),
+                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("WAITING", "docs/spec.md"),
                          ds("report", answers=[(1, "answered", "不變：繼續等，最多 30 秒（SPEC-A12）", ["#5"])], reply="找到了"),
                          ds("report", answers=[(1, "answered", "不變：繼續等，最多 30 秒（SPEC-A12）", ["docs/spec.md:5"])], reply="改好了")])
             turn(q, fake)
             job = last_job()
-            rid = job["steps"][0]["result_ids"][0]
+            rid = job["steps"][0]["result_ids"][-1]        # 技能那一步：第一份是程式算的彙整，搜尋的原文在後面
             fix = fake.session_msgs(4)[-1]["content"]
             assert "出處 #5 不在這個 session 的結果裡" in fix and f"5 是 #{rid} 裡 docs/spec.md 的第 5 行" in fix and "「docs/spec.md:5」" in fix, fix[:600]
             assert job["status"] == "done" and not job["problems"], (job["status"], job["problems"])
@@ -1854,7 +1934,7 @@ def main():
             seen = {}
 
             def rid_of(msgs):
-                seen["rid"] = re.findall(r"存檔 #(\d+)", "\n".join(str(m.get("content") or "") for m in msgs))[-1]
+                seen["rid"] = out_rid(msgs)       # 搜尋的那一份（技能那一步也有程式算的彙整）
                 return seen["rid"]
 
             def report(how, reply="找到了"):
@@ -1863,7 +1943,7 @@ def main():
             row = "docs/spec.md:5：| SPEC-A12 | WAITING | 不同編號的確認 | 不變：繼續等，最多 30 秒 |"
             fake = FakeChat(main=[task("照 docs/spec.md 查 WAITING 時收到不同編號的確認", [q]),
                                   lambda msgs: answer("查到了。", [(1, "answered", "不變：繼續等，最多 30 秒（SPEC-A12）", [f"#{seen['rid']}: 5"])])],
-                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"SPEC-A12" docs/spec.md'),
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("WAITING", "docs/spec.md"),
                                      report("#{rid}: 5")])
             events, _ = turn(q, fake)
             job = last_job()
@@ -1887,7 +1967,7 @@ def main():
             assert answers.archive_lines(f"#{rid}: 3", arch, job["cwd"]) == ["docs/spec.md:5"], answers.archive_lines(f"#{rid}: 3", arch, job["cwd"])
             fake = FakeChat(main=[task("照 docs/spec.md 查 WAITING 時收到不同編號的確認", [q]),
                                   lambda msgs: answer("查到了。", [(1, "answered", "不變：繼續等，最多 30 秒（SPEC-A12）", [f"#{seen['rid']}: 3"])])],
-                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"SPEC-A12" docs/spec.md'),
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("WAITING", "docs/spec.md"),
                                      report("#{rid}: 3")])
             events, _ = turn(q, fake)
             job = last_job()
@@ -1902,7 +1982,7 @@ def main():
             q2 = "照 docs/table.md：ROW 那幾列裡，收到任務之後會怎樣？"
             try:
                 fake = FakeChat(main=[task("照 docs/table.md 查收到任務之後會怎樣", [q2]), say("好")],
-                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args="ROW docs/table.md"),
+                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("ROW", "docs/table.md"),
                                          lambda msgs: ds("report", answers=[(1, "answered", "進 RUN，計時 45 秒（TBL-B02）", [f"#{rid_of(msgs)}: 6"])],
                                                          reply="找到了")])
                 turn(q2, fake)
@@ -1924,7 +2004,7 @@ def main():
                 os.remove("docs/table.md")
             # 出處只寫了整份 #N（在一份文件裡搜的）：交回一次問是哪一行；改寫到行之後附原文
             fake = FakeChat(main=[task("照 docs/spec.md 查 WAITING 時收到不同編號的確認", [q]), say("好")],
-                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"SPEC-A12" docs/spec.md'),
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("WAITING", "docs/spec.md"),
                                      report("#{rid}", reply="第一次"), report("#{rid}: 5", reply="改到行")])
             turn(q, fake)
             job = last_job()
@@ -1934,14 +2014,14 @@ def main():
             assert f"   > {row}" in job["result"]["report"], job["result"]["report"][-400:]
             # 只問一次：第二次還是整份 #N 的照收，不標沒通過
             fake = FakeChat(main=[task("照 docs/spec.md 查 WAITING 時收到不同編號的確認", [q]), say("好")],
-                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"SPEC-A12" docs/spec.md'),
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("WAITING", "docs/spec.md"),
                                      report("#{rid}", reply="第一次"), report("#{rid}", reply="沒改")])
             turn(q, fake)
             job = last_job()
             assert job["status"] == "done" and not job["problems"] and len(job["gaps"]) == 1, (job["status"], job["problems"], job["gaps"])
             # 目錄裡搜的結果：不問
             fake = FakeChat(main=[task("照 docs/spec.md 查 WAITING 時收到不同編號的確認", [q]), say("好")],
-                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"SPEC-A12" docs'),
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("WAITING", "docs", "docs/spec.md"),
                                      report("#{rid}")])
             turn(q, fake)
             job = last_job()
@@ -2043,10 +2123,11 @@ def main():
 
             def run(text, given):
                 cite = lambda m: ds("report", answers=[(1, "answered", text, [f"#{agent.trajectory_seq}"])], reply="找到了")
-                fake = FakeChat(main=[lambda m: setattr(agent, "_task_sides", given) or task("看 alpha 的容器有沒有在跑", ["alpha 的容器有在跑嗎？"]), say("好")],
-                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"alpha" pkg'), cite,
+                fake = FakeChat(main=[lambda m: setattr(agent, "_task_sides", given) or task("看 pkg 裡 alpha 的容器有沒有在跑", ["pkg 裡 alpha 的容器有在跑嗎？"]),
+                                      say("好")],
+                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("alpha", "pkg"), cite,
                                          ds("report", answers=[(1, "not_found", "沒有找到 alpha 的容器", [])], reply="改好了")])
-                turn("alpha 的容器有在跑嗎？", fake)
+                turn("pkg 裡 alpha 的容器有在跑嗎？", fake)
                 return last_job(), [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "session"]
 
             job, seen = run("alpha 的容器有在跑", sides)
@@ -2240,7 +2321,9 @@ def main():
             assert [handbook.quoted(x, w1) for x in ("第一單 兩件」還沒揀好。", "「第一單 兩件」還沒揀好。", "第一單還沒揀好。", "月台」有車")] == ["「第一單 兩件」還沒揀好。", "「第一單 兩件」還沒揀好。", "第一單還沒揀好。", "月台」有車"], "開頭的全名少了前面那個「：補回來"
             # 真的那一本：沒有寫錯的、每一步的技能都在那個領域、都是查的或在背景跑的；排查手冊那一部分照舊讀得懂
             reg = agent.domain_registry()
-            assert reg["ask_problems"] == [] and [n for n, d in reg["domains"].items() if d["asks"]] == ["rmf_dispatch"], reg["ask_problems"]
+            assert reg["ask_problems"] == [] and [n for n, d in reg["domains"].items() if d["asks"]] == ["repo_analysis", "rmf_dispatch"] \
+                and handbook.open_only(reg["domains"]["repo_analysis"]["asks"]) and not handbook.open_only(reg["domains"]["rmf_dispatch"]["asks"]), \
+                ("找檔案、讀程式的那一本只有一節通用的「自己查」（標準框架第 2 步）", reg["ask_problems"])
             real = reg["domains"]["rmf_dispatch"]
             assert all(sk in real["tools"] and sk not in GUARDED_SKILLS for a in real["asks"] for sk, _ in a["do"] + a["bare"]) and len(real["asks"]) >= 6
             assert [a["no"] for a in real["asks"] if a["raw"]] == ["RMF-Q4"], "拿整句話的節（對不到的名字不填、寫的東西不對）只有〈…條件成立時叫我〉"
@@ -3562,13 +3645,13 @@ def main():
                 agent.gate_store().save({"id": jid, "said": q})
                 agent.case_begin(q)
                 agent.case_gate({"job": jid, "label": "領域的事", "action": "交辦"}, False)
-                events, _ = turn(q, FakeChat(main=[task("找 alpha 定義在哪", ["alpha 定義在哪個檔案的第幾行"])] + main_answer, session=session))
+                events, _ = turn(q, FakeChat(main=[task("在 pkg 找 alpha 定義在哪", ["alpha 定義在哪個檔案的第幾行"])] + main_answer, session=session))
                 assert agent.case_end() == jid, "有回覆：給網頁放 👍／👎 的編號"
                 return agent._case_lines(jid)[-1], [e["text"] for e in events if e["channel"] == "chat"][-1], os.path.isdir(os.path.join(tmp, "logs", "cases", jid))
-            found = [ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='search_text "def alpha" pkg'),
+            found = [ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("alpha", "pkg"),
                      ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"])], reply="找到了")]
             line, shown, kept = go([answer("找到了。", [(1, "answered", "定義在 pkg/mod.py:1（def alpha）", ["pkg/mod.py:1"])])], found)
-            assert line["flags"] == [] and not kept and line["reply"] == shown and [x["name"] for x in line["skills"]] == ["search_text", "domain_task"] \
+            assert line["flags"] == [] and not kept and line["reply"] == shown and [x["name"] for x in line["skills"]] == ["search_text", "search_text_totals", "domain_task"] \
                 and len(line["jobs"]["domain_jobs"]) == 1, line
             line, _, kept = go([answer("沒找到。", [(1, "not_found", "找不到 alpha 的定義", [])])], found)
             assert line["flags"] == [cases.MISSING] and kept, line
@@ -5699,7 +5782,7 @@ def main():
             agent.current_cwd = d
             try:
                 push = {"event": f"{clock(1795849922.0)[:8]} x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了"}
-                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"X_CAUSE" .'),
+                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("robot=amr_07"),
                                          ds("report", answers=[(1, "answered", f"{clock(1795849921.630312398)} 先有 X_CAUSE code=e42", ["rosout.log:1"]),
                                                                (2, "answered", "先處理 X_CAUSE 再復歸", [])], reply="找到了")])
                 ollama.chat = fake
@@ -5711,7 +5794,7 @@ def main():
                 agent.current_cwd = tmp
 
         def t_cite_seen():
-            # 看得到的行都可以引用（設計筆記 2.178）：搜尋附的前後幾行（-C）收據沒記，AI 引用其中一行以前被當成對不到；那一行的原文出現在 AI 讀過的結果裡就算看過，
+            # 看得到的行都可以引用（設計筆記 2.178）：搜尋附的前後幾行（-C；find_lines 的骨架帶前後兩行）收據沒記，AI 引用其中一行以前被當成對不到；那一行的原文出現在 AI 讀過的結果裡就算看過，
             # 核對照樣看那一行（寫的事實不在那一行、讀過的結果裡只有一行寫著時，程式補進出處：t_cite_fix）
             d = os.path.join(tmp, "seen_logs")
             os.makedirs(d, exist_ok=True)
@@ -5723,7 +5806,7 @@ def main():
             agent.current_cwd = d
             try:
                 push = {"event": "08:01:42 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了"}
-                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"X_STOP" . -C 1'),
+                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="find_lines"), fill(params=[("keyword", "X_STOP", "X_STOP")]),
                                          ds("report", answers=[(1, "answered", "停下來之前先有 X_CAUSE code=e42", ["rosout.log:2"]),
                                                                (2, "answered", "先處理 X_CAUSE 再復歸", [])], reply="找到了")])
                 ollama.chat = fake
@@ -5732,7 +5815,8 @@ def main():
                 assert not any("不在這個 session 的結果裡" in m for m in sent) and not res["job"].get("problems"), ("搜尋的前後幾行看到的行：收", sent[-1][-600:])
                 assert "> rosout.log:2：[INFO] [101.000000000] [x.event]: X_CAUSE" in res["answers"], ("回覆附那一行", res["answers"])
 
-                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"X_STOP|X_DONE" . -C 1'),
+                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="find_lines"),
+                                         fill(params=[("keyword", "X_STOP|X_DONE", "X_STOP")]),
                                          ds("report", answers=[(1, "answered", "旁邊那一筆是 reason=cancelled", ["rosout.log:2"]), (2, "answered", "看 amr_08", [])],
                                             reply="找到了")])
                 ollama.chat = fake
@@ -5755,7 +5839,7 @@ def main():
             agent.current_cwd = d
             try:
                 push = {"event": "08:01:42 x.event：X_STOP robot=amr_07", "ask": "amr_07 為什麼停了"}
-                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"robot=" .'),
+                fake = FakeChat(session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("robot="),
                                          ds("report", answers=[(1, "answered", "停下來之前先有 X_CAUSE code=e42", ["rosout.log:1"]), (2, "answered", "先處理 X_CAUSE", [])],
                                             reply="找到了")])
                 ollama.chat = fake
@@ -5988,14 +6072,14 @@ def main():
 
             def whole(reply):
                 def make(msgs):
-                    seen["rid"] = re.findall(r"存檔 #(\d+)", "\n".join(str(m.get("content") or "") for m in msgs))[-1]
+                    seen["rid"] = out_rid(msgs)       # 搜尋的那一份（不是程式算的彙整）
                     return ds("report", answers=[(1, "answered", "上限送到 SPEED_CAP_LOW", [f"#{seen['rid']}"])], reply=reply)
                 return make
             q = "照 cfg/limits.py：SPEED_CAP_LOW 送到哪裡？"
             try:
                 fake = FakeChat(main=[task("照 cfg/limits.py 查 SPEED_CAP_LOW 送到哪裡", ["送到哪裡？"]), say("好")],
                                 session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"),
-                                         fill(args="SPEED_CAP_LOW cfg/limits.py"), whole("第一次"), whole("第二次")])
+                                         st_fill("SPEED_CAP_LOW", "cfg/limits.py"), whole("第一次"), whole("第二次")])
                 turn(q, fake)
             finally:
                 shutil.rmtree("cfg", ignore_errors=True)
@@ -6066,20 +6150,20 @@ def main():
             found = ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"])], reply="找到了")
             fake = FakeChat(main=[task("在 pkg 找 alpha 定義在哪", ["alpha 定義在哪個檔案的第幾行"]), say("好")],
                             session=[ds("domains", domains=["robotics_infra"]), ds("skill", domains=["repo_analysis"], skill="search_text"),
-                                     fill(args='"def alpha" pkg'), found])
+                                     st_fill("alpha", "pkg"), found])
             turn("pkg 裡的 alpha 定義在哪個檔案的第幾行？", fake)
             job = last_job()
             assert [p["domains"] for p in job["picks"]] == [["robotics_infra"], ["repo_analysis"]], job["picks"]
             assert job["picks"][1].get("via") == "skill" and job["picks"][1].get("skill") == "search_text", job["picks"][1]
             assert [s["skill"] for s in job["steps"]] == ["search_text"] and job["status"] == "done", (job["steps"], job["status"])
             shown = fake.session_msgs(2)[-1]["content"]
-            assert "照改選領域處理" in shown and "【技能清單】" in shown and "【參數表單】search_text（工具）" in shown, shown[:600]
+            assert "照改選領域處理" in shown and "【技能清單】" in shown and "【參數表單】search_text（有骨架的技能）" in shown, shown[:600]
             assert shown.index("【技能清單】") < shown.index("【參數表單】"), "清單在前、表單接在後面"
             assert not [b for b in job["blocked"] if "技能清單裡沒有" in b["why"]], job["blocked"]
 
             fake = FakeChat(main=[task("在 pkg 找 alpha 定義在哪", ["alpha 定義在哪個檔案的第幾行"]), say("好")],
                             session=[ds("domains", domains=["robotics_infra"]), ds("skill", domains=["repo_analysis"], skill="station_lookup"),
-                                     ds("skill", skill="search_text"), fill(args='"def alpha" pkg'), found])
+                                     ds("skill", skill="search_text"), st_fill("alpha", "pkg"), found])
             turn("pkg 裡的 alpha 定義在哪個檔案的第幾行？", fake)
             job = last_job()
             shown = fake.session_msgs(2)[-1]["content"]
@@ -6123,6 +6207,51 @@ def main():
             # ros_moving 1／6，s9＋s11 6／6；設計筆記 2.152）
             assert "第一輪一定是這個" in system and f"最多再選 {domain_session.DOMAIN_RESELECT_MAX} 次" in system, system[:900]
 
+        def t_skill_files():
+            # 自己帶腳本的技能檔（標準框架第 2 步，框架討論紀錄第一百二十一次之二）：規格在哪裡只有 skill_spec 找——先 tools/，再領域資料夾裡 frontmatter 寫
+            # type: Skill、〈語法〉有自己的腳本的那一份；複合技能（沒有自己的腳本）、手冊、知識拓樸、技能清單、名字不對的都不算；同名時 tools/ 先
+            from agent_core.execution import skill_spec
+            tools_dir = agent.tools_dir
+            assert skill_spec.spec_path(tools_dir, "view_file") == os.path.join(tmp, "skills_system", "repo_analysis", "view_file.md")
+            assert skill_spec.spec_path(tools_dir, "find_file") == os.path.join(tools_dir, "find_file.md"), "tools/ 的照舊"
+            assert all(skill_spec.spec_path(tools_dir, n) is None for n in ("py_usage", "HANDBOOK", "MAP", "SKILLS", "../tools/find_file", "", None)), \
+                "複合技能、手冊、名字不對的不算"
+            files = skill_spec.spec_files(tools_dir)
+            assert {"search_text", "view_file", "code_ast_reader", "code_defs"} <= set(files) and "py_usage" not in files, sorted(files)
+            # 別的章節提到腳本的複合技能不算（只看〈語法〉）
+            fake_spec = os.path.join(tmp, "skills_system", "repo_analysis", "zz_mention.md")
+            with open(fake_spec, "w", encoding="utf-8") as f:
+                f.write("---\ntype: Skill\ntitle: x\n---\n\n# 策略與 SOP\n照 `EXECUTE: scripts/grep_cmd.py` 的結果。\n")
+            dup = os.path.join(tmp, "skills_system", "repo_analysis", "find_file.md")
+            shutil.copy2(skill_spec.spec_path(tools_dir, "view_file"), dup)
+            try:
+                assert skill_spec.spec_path(tools_dir, "zz_mention") is None and "zz_mention" not in skill_spec.spec_files(tools_dir), "〈語法〉沒有腳本"
+                assert skill_spec.spec_path(tools_dir, "find_file") == os.path.join(tools_dir, "find_file.md") \
+                    and skill_spec.spec_files(tools_dir)["find_file"] == os.path.join(tools_dir, "find_file.md"), "同名時 tools/ 先"
+            finally:
+                os.remove(fake_spec)
+                os.remove(dup)
+            # 換成技能檔的：是領域的工具（主 session 看不到；骨架的節點與 sub_skills 用得到），也是有骨架的技能；領域 session 的清單只列一行、
+            # 挑了才給表單（標準框架「清單一行，挑了才給參數表」；第一百二十一次之三：列成整項時「什麼時候用」跟組合技能的用途重疊，AI 挑錯）
+            reg = agent.domain_registry()
+            d = reg["domains"]["repo_analysis"]
+            for n in ("search_text", "view_file", "code_ast_reader", "code_defs"):
+                assert n in d["tools"] and n in d["skills"] and d["catalog"][n] and n in reg["hidden"], n
+            listing = domain_session.DomainSession(agent, reg)._skills_text({"domains": ["repo_analysis"]})
+            assert listing.count("- view_file：") == 1 and "`view_file " not in listing and "- [view_file](" not in listing, listing[:2000]
+            singles = listing.split("一步就做完的技能", 1)[-1]
+            for n in ("search_text", "view_file", "code_ast_reader", "code_defs"):
+                rest = listing.split(f"- {n}：", 1)[1].split("\n")
+                assert f"- {n}：" in singles and not rest[1].startswith("  "), ("技能檔只列一行（不附什麼時候用與參數）", n, rest[:3])
+            py = listing.split("- py_usage：", 1)[1].split("\n")
+            assert py[1].startswith("  什麼時候用：") and "  參數：" in py[:4], ("組合技能照舊附什麼時候用與參數表", py[:4])
+            # 看檔案讀多少由程式決定（第一百二十一次之三）：表單只問哪個檔案、從哪裡看；骨架不傳讀幾行、前後幾行
+            vf = d["skills"]["view_file"]
+            assert [p["name"] for p in vf["parameters"]] == ["path", "from", "around", "tail"], [p["name"] for p in vf["parameters"]]
+            assert "--lines" not in json.dumps(vf["skeleton"]) and "--context" not in json.dumps(vf["skeleton"]), vf["skeleton"]
+            assert not any(f"- [{n}](" in agent.skills_index_text() for n in ("search_text", "view_file", "code_ast_reader", "code_defs")), \
+                "主 session 的索引照舊不列（連結指到領域資料夾也認得）"
+
         def t_same_context():
             # 「一模一樣」連同執行時的狀態比（設計筆記 2.140：以前只比技能與參數，換了容器同樣的指令被擋、交回別的容器的結果）：
             # 目標容器換了照樣執行、狀態一樣的照舊擋
@@ -6132,8 +6261,8 @@ def main():
                 agent.target_container = "box_b"            # 跟 docker_open 換了目標容器一樣
                 return ds("skill", skill="search_text")
             fake = FakeChat(main=[task("在 pkg 找 alpha 定義在哪", ["alpha 定義在哪個檔案的第幾行"]), say("好")],
-                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), fill(args='"def alpha" pkg'),
-                                     moved, fill(args='"def alpha" pkg'), ds("skill", skill="search_text"), fill(args='"def alpha" pkg'),
+                            session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="search_text"), st_fill("alpha", "pkg"),
+                                     moved, st_fill("alpha", "pkg"), ds("skill", skill="search_text"), st_fill("alpha", "pkg"),
                                      ds("report", answers=[(1, "answered", "定義在 pkg/mod.py 第 1 行（def alpha）", ["pkg/mod.py:1"])], reply="找到了")])
             try:
                 turn("pkg 裡的 alpha 定義在哪個檔案的第幾行？", fake)
@@ -6155,8 +6284,10 @@ def main():
                          ("主 session 把領域的名稱當技能：說明要交辦；看到的字不寫識別名稱", t_domain_named),
                          ("交辦的核對", t_task_checks), ("交辦的每一項是使用者的原話（核對、帶到領域 session、追問時用之前的訊息）", t_quote),
                          ("做到一半才想交辦、寫成了技能（task、交辦）：照它的意思交辦，沒寫的項目由程式照原話分；沒寫要做什麼的說清楚怎麼寫", t_task_as_command),
-                         ("領域 session 用工具：選領域、技能清單、結果、回報、主 session 照項目回答；領域 session 接自己的動態區（目標容器、ROS 2 Workspace），不接主 session 的先前的東西的目錄", t_tool_flow),
-                         ("評測的紀錄（domain_calls）", t_tool_records),
+                         ("領域 session 用技能檔（search_text，標準框架第 2 步）：選領域、技能清單（技能檔只列一行；工具照舊附 args 的寫法）、參數表單、結果、回報、主 session 照項目回答；領域 session 接自己的動態區（目標容器、ROS 2 Workspace），不接主 session 的先前的東西的目錄", t_tool_flow),
+                         ("評測的紀錄（domain_calls）：技能檔那一步與骨架跑的腳本各一筆、工具一筆", t_tool_records),
+                         ("自己帶腳本的技能檔（標準框架第 2 步）：規格只由 skill_spec 找（tools/ 先、再領域資料夾；只看〈語法〉；複合技能、手冊不算）；"
+                          "是領域的工具也是有骨架的技能（清單只列一行、挑了才給表單；看檔案讀多少由程式決定），主 session 的索引照舊不列", t_skill_files),
                          ("有骨架的技能：合約、執行、一模一樣的不執行", t_composite),
                          ("路徑的一段混了說明的字或萬用字元：只留原文裡的名稱、結果裡寫明", t_path_names),
                          ("參數表單：抄到程式的標題照樣核對、重填還是沒過回到選技能", t_form),
@@ -6164,6 +6295,8 @@ def main():
                           "預設值配寫著別的名稱的 quote 交回", t_grounded),
                          ("參數表單：原文沒有的搜尋字，要搜的範圍裡有才收（出處寫範圍）、範圍裡沒有的與自己選的檔名寫法照舊交回", t_scope),
                          ("參數表單：要讀的那一份只寫了上層、或上層與名稱寫在同一段，照原文的「<a> 的 <b>」找到剛好一份才換（找不到、好幾份照舊）", t_doc_of),
+                         ("參數表單：要讀的那一份與它的行號在工作目錄裡找得到就不照原文核對（出處寫 disk）；最後幾行、要搜的範圍、找不到的、"
+                          "工作目錄外與工作目錄本身照舊照原文核對", t_on_disk),
                          ("工具的參數表單：args 寫成 JSON、照抄佔位符、填「[]」的交回重填；說明不出現 \"\"、照抄的「args:」拿掉、api_query 每一行最多一個可以不寫的位置", t_form_tool),
                          ("照抄的寫法程式清掉：包住整段的引號（〈語法〉本來就加雙引號的不拆）、工具名稱後面的「()」、結尾不成對的引號與逗號", t_args_copied),
                          ("模型的服務因為一直重複同一段中止：重試的提醒寫明原因（工具的表單：不用參數時留空）；表單兩次都沒填成回到選技能", t_repeat_abort),

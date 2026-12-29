@@ -73,7 +73,7 @@ MODULE_CONTENT = {
     "main_session": [("skills_system/conversation/HANDBOOK.md", "對話手冊"), ("skills_system/conversation/MAP.md", "對話知識拓樸"), ("skills_system/DOMAIN.md", "領域清單"),
                      ("prompts/harness/", "給 AI 的字"), ("prompts/AGENT.md", "角色")],
     "domain_session": [("skills_system/rmf_dispatch/HANDBOOK.md", "領域手冊"), ("skills_system/rmf_dispatch/SKILLS.md", "領域說明"), ("prompts/domain/", "給 AI 的字")],
-    "execution": [("skills_system/tools/", "技能說明")],
+    "execution": [("skills_system/tools/", "技能說明"), ("skills_system/repo_analysis/", "有骨架的技能、自己帶腳本的技能檔")],
     "verification": [("prompts/extract/", "提煉的字")],
     "background": [("skills_system/rmf_dispatch/FLOWS.md", "等哪一步"), ("skills_system/rmf_dispatch/rmf.service.json", "定期檢查看什麼"),
                    ("skills_system/rmf_dispatch/HANDBOOK.md", "第一部分：排查（handbook_check）")],
@@ -223,7 +223,7 @@ def standard():
                 "handbook": os.path.exists(os.path.join(path, HANDBOOK_NAME)), "map": os.path.exists(os.path.join(path, MAP_NAME)),
                 "skeleton": skeleton, "total": skeleton + len(dict.fromkeys(tools))}
     return [row("主 session", CONVERSATION_DIRNAME, len(conv_skills), mine, False)] + [
-        row(composite.domain_label(d), name, len(d["skills"]), [t for t in d["tools"] if t not in reg["shared"]], bool(d.get("practice")))
+        row(composite.domain_label(d), name, len(d["skills"]), [t for t in d["tools"] if t not in reg["shared"] and t not in d["skills"]], bool(d.get("practice")))
         for name, d in reg["domains"].items()]
 
 
@@ -288,7 +288,7 @@ def parts():
         {"name": "技能", "lane": "前景", "who": "程式", "what": "照規格執行腳本（第一行 [PASS]／[ERROR]）；會改狀態的先過確認關卡；人打「/技能名 參數」的照規格讀參數、直接執行（不叫 AI）",
          "refs": [(R("agent_core/execution/dispatch.py", "def run_tool"), "執行"), (R("agent_core/execution/guard.py", "def guard_check"), "確認關卡"),
                   (R("agent_core/execution/direct.py", "def run_direct"), "「/」直接叫")],
-         "data": ["skills_system/tools/*.md", "skills_system/scripts/"]},
+         "data": ["skills_system/tools/*.md", "skills_system/<領域>/<技能>.md（自己帶腳本的）", "skills_system/scripts/"]},
         {"name": "問車在哪、工作走到哪", "lane": "前景", "who": "程式", "what": "技能 status_check：參數只有服務與人說的名字，是車、每一台、還是工作包由程式對；車寫一句在哪，工作包照流程卡走到現在；"
                                                                       "開頭寫資料是幾點的，不用先追蹤",
          "refs": [(R("agent_core/retrieval/status.py", "def ask"), "看名字決定"), (R("agent_core/retrieval/places.py", "def describe"), "車在哪的一句"), (R("agent_core/retrieval/walker.py", "def find"), "對名字")],
@@ -433,10 +433,11 @@ def data_items(run, ask=""):
          "grow": "多一種先前的東西＝多一節＋程式多讀一個來源（來源只能寫程式認得的幾個）；對話手冊的「要看」寫它的名字，程式核對連得到",
          "facts": [f"{len(cmap['sections'])} 節：{'、'.join(s['name'] for s in cmap['sections'])}", f"版本 {cmap['version']}；不寫任何系統的名字"],
          "snips": [lines("skills_system/conversation/MAP.md", m, m + 5) for m in (m_saved, m_track, m_note)]},
-        {"key": "domain", "title": "領域清單與技能說明", "path": "skills_system/DOMAIN.md、<領域>/SKILLS.md、tools/<技能>.md",
+        {"key": "domain", "title": "領域清單與技能說明", "path": "skills_system/DOMAIN.md、<領域>/SKILLS.md、tools/<技能>.md 或 <領域>/<技能>.md",
          "what": "有哪些領域、每個領域管什麼（不包含什麼）、怎麼做、有哪些技能；每個技能的規格（怎麼用、參數、給程式看的欄位）",
          "who": [(R("agent_core/main_session/orchestrator.py", "def load_registry"), "主對話的「交辦」一節照它組"),
-                 (R("agent_core/execution/composite.py", "def load_domain"), "領域 session 的技能清單照它組")],
+                 (R("agent_core/execution/composite.py", "def load_domain"), "領域 session 的技能清單照它組"),
+                 (R("agent_core/execution/skill_spec.py", "def spec_path"), "技能的規格在哪一份：先 tools/，再領域資料夾")],
          "grow": "加一個領域＝在 DOMAIN.md 加一行、寫那個領域的 SKILLS.md 與技能規格；能派工了就刪掉「現在做不到的」那一行；程式都不用改",
          "facts": [f"現在 {len(reg['domains'])} 個領域：{'、'.join(composite.domain_label(d) for d in reg['domains'].values())}",
                    f"能直接用的技能（SKILLS.md 的索引）與領域的技能分開：主對話叫不到領域的技能（{len(reg['hidden'])} 個）"],
