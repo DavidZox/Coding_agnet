@@ -204,6 +204,29 @@ def five():
                      "changes": ref("agent_core/retrieval/datamap.py", "def changes"), "status": ref("agent_core/retrieval/status.py", "def ask")}}
 
 
+def standard():
+    """標準框架那一張（框架討論紀錄第一百一十七次：每個資料夾一樣的格子、每一支技能都有骨架與參數表）：照現在的檔案算每個資料夾的每一格——
+    技能清單有沒有、〈做法〉還在不在，手冊、知識拓樸有沒有，技能有骨架的幾支／全部幾支（還沒換成技能檔的一般技能也算進全部）。
+    主 session 的資料夾還沒有自己的技能清單：它的技能照 DOMAIN.md 的〈共用的工具〉〈主 session 自己的工具〉與總索引裡不歸任何領域的算
+    （列目錄、找檔案歸找檔案、讀程式；共用的那三支歸主 session）。統一的每一步改了檔案，重產這一張就跟著變。"""
+    from agent_core.common.config import CONVERSATION_DIRNAME, HANDBOOK_NAME, MAP_NAME
+    reg = orchestrator.load_registry(SK, os.path.join(SK, "tools"))
+    indexed = re.findall(r"^- \[([A-Za-z0-9_]+)\]\(tools/", read("skills_system/SKILLS.md"), re.M)
+    in_domain = {t for d in reg["domains"].values() for t in d["tools"]}
+    mine = list(reg["shared"]) + [t for t in reg["own"] + indexed if t not in in_domain and t not in reg["shared"]]
+    conv = os.path.join(SK, CONVERSATION_DIRNAME)
+    conv_skills = [f for f in glob.glob(os.path.join(conv, "*.md")) if re.search(r"^type:\s*Skill\s*$", read(os.path.relpath(f, P)), re.M)]
+
+    def row(label, folder, skeleton, tools, practice):
+        path = os.path.join(SK, folder)
+        return {"label": label, "folder": folder, "listed": os.path.exists(os.path.join(path, "SKILLS.md")), "practice": practice,
+                "handbook": os.path.exists(os.path.join(path, HANDBOOK_NAME)), "map": os.path.exists(os.path.join(path, MAP_NAME)),
+                "skeleton": skeleton, "total": skeleton + len(dict.fromkeys(tools))}
+    return [row("主 session", CONVERSATION_DIRNAME, len(conv_skills), mine, False)] + [
+        row(composite.domain_label(d), name, len(d["skills"]), [t for t in d["tools"] if t not in reg["shared"]], bool(d.get("practice")))
+        for name, d in reg["domains"].items()]
+
+
 def anchors(dirs):
     """錨點那一張：題目照現在的 evals/anchors/（每一節、每一種幾題，另外挑一節給人看題目長什麼樣）；量到的照結果目錄（evals/chat/run.py --suite anchors，一個模型一個）的
     runs.jsonl 算——每一節對幾次、一句幾秒（中位數）、兩個模型每一次都對的有幾題。沒給結果目錄就只有題目。
@@ -642,7 +665,7 @@ def main():
     head = git("rev-parse", "--short", "HEAD")
     data = {"made": time.strftime("%Y-%m-%d %H:%M"), "head": head + ("（有還沒 commit 的改動）" if git("status", "--porcelain", "--", "agent_core",
                                                                                                "web_app", "prompts", "skills_system") else ""),
-            "frame": frame(), "five": {**five(), "anchors": anchors([d for d in args.anchors.split(",") if d])}, "parts": parts(), "ai_calls": ai_calls(), "data": data_items(run, args.ask), "topology": topology_png(), "ask": None}
+            "frame": frame(), "five": {**five(), "anchors": anchors([d for d in args.anchors.split(",") if d])}, "std": standard(), "parts": parts(), "ai_calls": ai_calls(), "data": data_items(run, args.ask), "topology": topology_png(), "ask": None}
     import framework   # noqa: E402  第 0 章「程式框架與所有文件」的圖與表（同一個資料夾）
     data["framework"] = framework.build()
     import rules_data   # noqa: E402  規則地圖：你問的那條路每一條規則的位置、手冊的原文、照現在的程式判的例子（同一個資料夾）

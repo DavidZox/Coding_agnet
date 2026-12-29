@@ -2140,6 +2140,36 @@ def main():
                     and "agent_core/execution/direct.py" in text and "（彙整存成 #" in text, text[:600]
                 assert j["kind"] == "composite" and j["composite"]["status"] == "done" and len(j["result_ids"]) >= 2 and j["result_id"] == j["result_ids"][0], j
                 assert len(told) == 1 and "、".join(f"#{r}" for r in j["result_ids"]) in told[0], told
+                # 骨架裡會改東西的一步（第一百一十八次，標準框架第 1 步）：跑到那一步才問（前面的步驟照跑）；拒絕不執行、記在問的那一筆；
+                # 同意從那一步接著跑（前面的不重跑）——以前整個技能當成失敗、沒有問人
+                real_guard = agent.guard_check
+
+                def guard(parsed):
+                    a = parsed.get("action") or {}
+                    if "code_ast_reader" in str(a.get("command")) and "direct.py" in str(a.get("args")):
+                        return {"skill": "code_ast_reader", "script": "code_ast_reader_cmd.py", "command": f"{a['command']} {a['args']}", "reason": "測試用"}
+                    return real_guard(parsed)
+                agent.guard_check = guard
+                try:
+                    for answer in ("n", "y"):
+                        ran = len(agent.trajectory)
+                        waiting, ev, told = direct("/py_usage run_direct agent_core")
+                        asked = last_job()
+                        assert waiting is True and pending["mode"] == "direct" and told == [] and asked["status"] == "guard", (answer, asked.get("status"), ev[-1:])
+                        assert asked["paused"]["status"] == "need_user" and "direct.py" in chan(ev, "guard")[0]["text"], chan(ev, "guard")
+                        assert "grep_cmd.py" in [r["script"] for r in agent.trajectory[ran:]], "前面的步驟照跑（跑到會改東西的那一步才問）"
+                        ev, mark = [], len(agent.trajectory)
+                        assert flows.apply_decision(answer, ev) == "stop" and pending["mode"] is None
+                        later = [r["script"] for r in agent.trajectory[mark:]]
+                        if answer == "n":
+                            assert "code_ast_reader_cmd.py" not in later and last_job()["guard"]["approved"] is False and last_job()["id"] == asked["id"], (later, last_job())
+                        else:
+                            done = last_job()
+                            assert (done["after"], done["status"], done["composite"]["status"], done["guard"]["approved"]) == (asked["id"], "ran", "done", True), done
+                            assert "grep_cmd.py" not in later and "code_ast_reader_cmd.py" in later, ("接著跑：前面的不重跑", later)
+                            assert chan(ev, "tool")[0]["text"].startswith("[PASS] /py_usage：跑完"), chan(ev, "tool")
+                finally:
+                    agent.guard_check = real_guard
                 waiting, ev, told = direct("/cpp_symbol a、b --path x y")
                 skill, j = chan(ev, "chat", "skill")[0], last_job()
                 assert waiting is False and j["status"] == "need" and j["composite"]["need"]["param"] == "path" and len(skill["candidates"]) >= 2, (skill, j)

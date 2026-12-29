@@ -1,23 +1,30 @@
 """有骨架的技能（複合技能）：領域與技能規格的載入與核對、參數照原文核對（合約）、骨架代入參數、交給低階執行、照收據套用回退。
 領域 session（agent_core/domain_session/domain_session.py）選了有骨架的技能時由這裡執行（docs/框架討論紀錄.md F2、F3、F5）。
 
-1. **規格**（skills_system/<領域>/<技能>.md）：frontmatter 的 parameters（名稱、種類、說明、必填或預設、路徑的 fetch）、answers、topology，
+1. **規格**（skills_system/<領域>/<技能>.md）：frontmatter 的 parameters（名稱、種類、說明、必填或預設、路徑的 fetch；從清單挑的 options 或
+   options_from（從這個資料夾的哪一份資料拿：值是物件取它的鍵、是陣列取每一項）、數字的 min／max、沒提到時用現在的哪一個 state——
+   STATES：工作目錄、目標容器、容器裡的工作目錄、目標容器的 ROS 2 workspace）、answers、topology，
    〈骨架〉（工具節點：程式做的步驟）與〈回退〉（照收據的條件改圖）。骨架裡沒有判斷節點：讀交給提煉，下一步交給領域 session（F2）。
-2. **合約**（verify_param，F3）：每個參數的原文要一字不改地在給的原文裡（領域 session 給的：問題、子目標、項目、前面每一步的結果），
+2. **合約**（verify_param，F3）：參數的種類（TYPES）——名稱、文字、路徑、檔名寫法、名稱清單、搜尋的字，加上從清單挑（option：值要是清單上的一個，
+   大小寫不同照清單的寫法；就是選項路由）、數字（number：整數、原文裡有、在 min～max 裡）、存檔編號（id：#數字、原文裡有）、AI 寫的指令或提示
+   （command：不核對原文，執行時照樣經過確認關卡）。每個參數的原文要一字不改地在給的原文裡（領域 session 給的：問題、子目標、項目、前面每一步的結果），
    值照種類對得上原文（名稱、名稱清單、搜尋的字要原樣在原文裡；路徑的每一段是原文的名稱——一段混了說明的字或萬用字元時只留那個名稱，_name_only；
    文字與檔案名稱的寫法每一段在原文裡）。搜尋的字（text、words：骨架交給 search_text，不分大小寫）核對也不分大小寫。領域 session 照 quote 核對
    沒過時，拿值本身當原文再核對一次（own_quote）；空的與預設值當成沒提到——路徑的預設值配的 quote 寫了別的名稱的不算，照核對交回
    （unmentioned）；工作目錄底下的絕對路徑先換成相對的（relative）。範圍是 path 的技能的搜尋字，原文裡沒有、要搜的範圍裡有的也收
    （scope_param、scope_items；領域 session 照 Runner.count 數）；檔名寫法照舊照原文核對。
-3. **補齊**（Runner.run 的第一步）：沒提到的用預設值；路徑在工作目錄找不到時照 fetch 查一次（剛好一個就自己補，記在 auto_filled）。
+3. **補齊**（Runner.run 的第一步）：沒提到的先用 state 寫的現在的值（state_value；沒有值才往下），再用預設值；路徑在工作目錄找不到時照 fetch 查一次（剛好一個就自己補，記在 auto_filled）。
    必填的沒有、路徑有好幾個或找不到：不問使用者，回 need（說明與候選），交回領域 session 決定（寫完整的路徑、換參數、換技能或回報）。
 4. **排圖、執行**：〈骨架〉代入參數就是一張圖（`{"if": 參數, "args": [...]}` 的參數有值才放，名稱清單一項一組；節點寫 if 的，參數沒有值就
    不排）。交給低階（agent_core/execution/edg.py）：照圖執行、照收據守門、第 1 級修正；每個節點的結果存成 #編號（跟主對話同一條路）。
 5. **回退**（程式照收據比對條件，照列的順序取第一個還沒用過的）：add 在圖上加節點重排（跑過的不重跑）；switch 換成同一個領域的另一個
    技能（參數照寫好的對應帶過去）；ask 不問使用者，回 need（附範圍裡各子目錄的筆數當候選）。重排與換技能合計最多 MID_REPLAN_MAX 次，
    再要就熔斷；加的節點全都跑過＝不收斂，不再重排。
-6. **結果**：狀態（done 跑完、stopped 有節點沒成功、need 要領域 session 決定、circuit_break、failed）、最後用的技能與參數、自己補的、
+6. **結果**：狀態（done 跑完、stopped 有節點沒成功、need 要領域 session 決定、need_user 停在確認關卡、circuit_break、failed）、最後用的技能與參數、自己補的、
    回退與換技能的經過，與每一個節點跑過的實例（工具、參數、狀態、#編號）。原文由領域 session 照 #編號讀（太長的提煉）。
+   **確認關卡**：骨架裡會改變系統的那一步，低階停下來（need_user）——這裡也停下來，結果的 guard 是要問人的那一個動作、paused 是接回去要的
+   （低階的工作編號、這一版的圖是怎麼來的）；呼叫端（領域 session、「/」）問了人，用 resume(領域, 這個結果, 同意或拒絕) 接回同一張圖，
+   之後照舊套用回退。拒絕的那一步記成沒有成功（低階寫「使用者沒有同意執行」），沒有依賴它的步驟照跑。
 7. **彙整**（_totals，建議 2）：骨架裡寫了 report 的節點，照收據算的數量——AST 分的定義與每一種用到（每個檔案幾處、總共幾處）、搜尋每個
    檔案的筆數與總數、名稱符合的檔案有幾個（不含的子目錄從收據扣掉）。程式算的事實，不是判斷；領域 session 把它存成 #編號（回報時可以當出處），
    總數不用模型自己加（第 3 步的 cnt_hw_params：每個檔案的數量都對、總數沒有人加）。每一處的原文在各節點的結果，這裡不重列。
@@ -35,11 +42,13 @@ from ..retrieval import walker
 from ..common.config import COMPOSITE_TOTALS_LINES, EDG_JOBS_DIRNAME, MID_REPLAN_MAX
 from ..common.settings import logs_path
 
-TYPES = ("name", "text", "path", "glob", "names", "words")
+TYPES = ("name", "text", "path", "glob", "names", "words", "option", "number", "id", "command")
+STATES = ("cwd", "container", "container_cwd", "workspace")      # 參數表的 state：沒提到時用現在的哪一個（state_value）
 _NOCASE = ("text", "words")       # 搜尋的字：骨架交給 search_text（不分大小寫），原文的核對也不分；骨架對它們加 --case 的載入時擋下
 KINDS = ("位置", "數量", "內容")       # 複合技能規格的 answers：它答得了問題要的哪幾種（載入時核對寫法）
 STATUS_TEXT = {"done": "跑完", "stopped": "有節點沒有成功", "need": "要你決定（見下面的說明）",
-               "circuit_break": f"熔斷（重排與換技能超過 {MID_REPLAN_MAX} 次）", "failed": "失敗"}
+               "circuit_break": f"熔斷（重排與換技能超過 {MID_REPLAN_MAX} 次）", "failed": "失敗",
+               "need_user": "等人確認（有一步會改變系統的狀態）"}
 SWITCH_TYPES = {("name", "names"), ("name", "words"), ("names", "words"), ("words", "names")}   # 換技能時參數的種類可以這樣換（其他要一樣）
 CANDIDATES_MAX = 10
 WORD = re.compile(r"^[\w./:@~-]+(?: [\w./:@~-]+)*$")   # 搜尋的一個字（或英文的詞組，中間一個空白）：沒有 |、括號與其他正規表示式的符號
@@ -100,6 +109,37 @@ def domain_label(d):
 def thing_words(d):
     """「管的東西：」那一行拆成一件一件（頓號分開；「…的 X」只取 X）：人說的話裡有沒有說到這個領域管的東西（gate._gate_sides）。"""
     return [w for w in (x.rsplit("的", 1)[-1].strip() for x in (d.get("things") or "").split("、")) if w]
+
+
+def state_value(agent, key):
+    """參數表寫了 state 的參數沒提到時用的現在的值（STATES）：工作目錄、目標容器、容器裡的工作目錄、目標容器的 ROS 2 workspace
+    （記下的 workspace 不是目標容器的不算）；沒有回 ""。"""
+    if key == "cwd":
+        return agent.current_cwd or ""
+    if key == "container":
+        return agent.target_container or ""
+    if key == "container_cwd":
+        return agent.container_cwd or ""
+    ws = getattr(agent, "current_ros2_workspace", None) or {}
+    return str(ws.get("path") or "") if ws.get("container") and ws.get("container") == agent.target_container else ""
+
+
+def _options(p, folder):
+    """從清單挑的參數的 options_from（{"file": 這個資料夾裡的檔案, "key": 那一個鍵}）→ 清單放進 p["options"]；讀不到、寫錯回原因，不然 None。
+    值是物件取它的鍵（例：讀法檔的 views 是每一種查法）、是陣列取每一項（字串）——清單只寫在資料裡一份，參數表不再抄一次。"""
+    src = p.get("options_from")
+    if not isinstance(src, dict) or not isinstance(src.get("file"), str) or not isinstance(src.get("key"), str):
+        return "options_from 寫成 {\"file\": 這個資料夾裡的檔案, \"key\": 那一個鍵}"
+    try:
+        with open(os.path.join(folder, src["file"]), encoding="utf-8") as f:
+            value = json.load(f).get(src["key"])
+    except (OSError, ValueError, AttributeError) as e:
+        return f"options_from 讀不到 {src['file']}：{e}"
+    items = list(value) if isinstance(value, dict) else value if isinstance(value, list) else None
+    if not items or not all(isinstance(x, str) and x for x in items):
+        return f"options_from：{src['file']} 的 {src['key']} 要是物件（取鍵）或字串的陣列"
+    p["options"] = items
+    return None
 
 
 def _lister(path):
@@ -166,6 +206,10 @@ def load_domain(base_path, tools_dir, name):
             out["problems"].append(f"{sname}：{e}")
             continue
         spec.update(name=sname, text=text)
+        for p in spec["parameters"] if isinstance(spec["parameters"], list) else []:
+            why = _options(p, os.path.join(base_path, name)) if isinstance(p, dict) and "options_from" in p else None
+            if why:
+                out["problems"].append(f"{sname}：{p.get('name')}：{why}")
         out["problems"] += [f"{sname}：{p}" for p in validate_skill(spec, tools_dir, out["tools"])]
         out["skills"][sname] = spec
     out["problems"] += _switch_problems(out["skills"])
@@ -250,6 +294,13 @@ def validate_skill(spec, tools_dir, domain_tools):
             p.append(f"{n}：type 只能是 {'、'.join(TYPES)}")
         if not x.get("desc"):
             p.append(f"{n}：要寫 desc（給模型看的意思）")
+        if x.get("type") == "option" and not (isinstance(x.get("options"), list) and x["options"]
+                                              and all(isinstance(o, str) and o for o in x["options"])):
+            p.append(f"{n}：從清單挑的參數要寫 options（清單）或 options_from（從哪一份資料拿）")
+        if x.get("type") == "number" and any(k in x and not isinstance(x[k], int) for k in ("min", "max")):
+            p.append(f"{n}：min、max 要是整數")
+        if "state" in x and (x["state"] not in STATES or "default" in x):
+            p.append(f"{n}：state 只能是 {'、'.join(STATES)}（沒提到時用現在的哪一個），不跟 default 一起寫")
         if x.get("required"):
             always.add(n)
             if "default" in x:
@@ -479,13 +530,28 @@ def scope_items(p, value):
 
 
 def verify_param(p, quote, value, source):
-    """(值, 交回修的那一則)：值是 None 表示沒提到或沒過（沒過時第二個是給模型的說明）。名稱清單與搜尋的字的值是 list。"""
+    """(值, 交回修的那一則)：值是 None 表示沒提到或沒過（沒過時第二個是給模型的說明）。名稱清單與搜尋的字的值是 list。
+    AI 寫的指令或提示（command）不核對原文（照原樣，只去掉頭尾空白）。"""
+    if p["type"] == "command":
+        v = str(value or "").strip()
+        return (v, None) if v else (None, None)
     q, v, name = _unquote(quote), _unquote(value), p["name"]
     if not q and not v:
         return None, None
     if not q or not _in_source(q, source, p["type"]):
         return None, _i("reject_quote", name=name, quote=q or str(quote))
     t = p["type"]
+    if t == "option":
+        hit = next((o for o in p["options"] if o == v), None) or next((o for o in p["options"] if o.lower() == v.lower()), None)
+        return (hit, None) if hit else (None, _i("reject_option", name=name, value=v, options="、".join(p["options"])))
+    if t in ("number", "id"):
+        m = re.fullmatch(r"-?\d+" if t == "number" else r"#?(\d+)", v)
+        digits = (v.lstrip("-") if t == "number" else m.group(1)) if m else ""
+        if not digits or not re.search(rf"(?<!\d){digits}(?!\d)", q):
+            return None, _i("reject_number" if t == "number" else "reject_id", name=name, value=v, quote=q)
+        if t == "number" and not p.get("min", int(v)) <= int(v) <= p.get("max", int(v)):
+            return None, _i("reject_range", name=name, value=v, low=p.get("min", "—"), high=p.get("max", "—"))
+        return (v if t == "number" else digits), None
     if t == "name":
         return (v, None) if _IDENT.match(v) and v in q else (None, _i("reject_name", name=name, value=v, quote=q))
     if t in ("text", "glob"):
@@ -542,34 +608,58 @@ class Runner:
     def run(self, domain, skill, params):
         st = {"skill": skill, "params": {k: dict(v) for k, v in params.items()}, "auto_filled": [], "fetches": [], "graphs": [],
               "edg_jobs": [], "fallbacks": [], "applied": [], "replans": 0, "switched": [], "status": None, "note": "", "need": None,
-              "cwd": self.agent.current_cwd}
-        cause, edg_job = None, None
+              "guard": None, "cwd": self.agent.current_cwd}
+        return self._go(st, domain)
+
+    def resume(self, domain, st, approve):
+        """接回停在確認關卡的那一次（run 或 resume 回的、狀態是 need_user 的結果）：低階照人的決定（approve）接著跑同一張圖，之後照舊套用回退。"""
+        paused = st.pop("paused")
+        st["guard"] = None
+        ej = self._executor().resume(paused["edg_job"], approve=bool(approve))
+        if ej is None:
+            return self._end(st, "failed", note=f"找不到停下來的那一次（低階的工作 {paused['edg_job']}）")
+        self.note(f"🧱 {st['skill']}：人{'同意' if approve else '沒有同意'}，接著跑 → {edg.JOB_SAY.get(ej['status'], ej['status'])}")
+        return self._go(st, domain, dict(paused, ej=ej))
+
+    def _go(self, st, domain, paused=None):
+        """補齊參數 → 排圖 → 交給低階 → 照收據套用回退（重排、換技能），直到有結果。paused：接回停在確認關卡的那一次（低階已經接著跑完的 ej）。"""
+        cause, edg_job, ej = (paused["cause"], paused["edg_job"], paused["ej"]) if paused else (None, None, None)
         while True:
             spec = domain["skills"][st["skill"]]
-            need = self._complete(st, spec)
-            if need:
-                return self._end(st, "need", need=need)
+            if ej is None:
+                need = self._complete(st, spec)
+                if need:
+                    return self._end(st, "need", need=need)
             values = {k: v["value"] for k, v in st["params"].items()}
-            nodes, _ = expand_nodes(spec["skeleton"]["nodes"], values)
-            if not nodes:
-                gates = [n["if"] for n in spec["skeleton"]["nodes"] if n.get("if")]
-                return self._end(st, "need", need={"param": gates[0] if gates else "", "candidates": [],
-                                                   "question": _i("need_any", names="、".join(dict.fromkeys(gates)))})
-            graph = {"goal": f"{st['skill']}：" + "；".join(f"{k}＝{v}" for k, v in values.items()), "nodes": nodes}
+            if ej is not None:
+                graph = st["graphs"][-1]["graph"]
+            else:
+                nodes, _ = expand_nodes(spec["skeleton"]["nodes"], values)
+                if not nodes:
+                    gates = [n["if"] for n in spec["skeleton"]["nodes"] if n.get("if")]
+                    return self._end(st, "need", need={"param": gates[0] if gates else "", "candidates": [],
+                                                       "question": _i("need_any", names="、".join(dict.fromkeys(gates)))})
+                graph = {"goal": f"{st['skill']}：" + "；".join(f"{k}＝{v}" for k, v in values.items()), "nodes": nodes}
             while True:
-                st["graphs"].append({"version": len(st["graphs"]) + 1, "time": _now(), "skill": st["skill"], "cause": cause, "graph": graph})
-                ex = self._executor()
-                ej = ex.replan(edg_job, graph) if edg_job else ex.start(graph)
-                edg_job = ej["id"]
-                st["graphs"][-1]["edg_job"] = edg_job
-                if edg_job not in st["edg_jobs"]:
-                    st["edg_jobs"].append(edg_job)
-                self.note(f"🧱 {st['skill']} 第 {len(st['graphs'])} 版的圖：{len(graph['nodes'])} 個節點 → {ej['status']}")
+                if ej is None:
+                    st["graphs"].append({"version": len(st["graphs"]) + 1, "time": _now(), "skill": st["skill"], "cause": cause, "graph": graph})
+                    ex = self._executor()
+                    ej = ex.replan(edg_job, graph) if edg_job else ex.start(graph)
+                    edg_job = ej["id"]
+                    st["graphs"][-1]["edg_job"] = edg_job
+                    if edg_job not in st["edg_jobs"]:
+                        st["edg_jobs"].append(edg_job)
+                    again = f"（第 {len(st['graphs'])} 次排）" if len(st["graphs"]) > 1 else ""
+                    self.note(f"🧱 {st['skill']}：照骨架排了 {len(graph['nodes'])} 步{again} → {edg.JOB_SAY.get(ej['status'], ej['status'])}")
                 kind, info = self._after(st, domain, spec, ej, values, graph)
+                ej = None
                 if kind == "replan":
                     graph, cause = info, {"kind": "fallback", "fallback": st["fallbacks"][-1]["fallback"]}
                     continue
                 break
+            if kind == "pause":
+                st["paused"] = {"edg_job": edg_job, "cause": cause}
+                return info
             if kind == "switch":
                 cause, edg_job = {"kind": "switch", "fallback": st["fallbacks"][-1]["fallback"]}, None
                 continue
@@ -581,6 +671,10 @@ class Runner:
         for p in spec["parameters"]:
             cur = st["params"].get(p["name"])
             if cur is None:
+                now = state_value(self.agent, p["state"]) if p.get("state") else ""
+                if now:
+                    st["params"][p["name"]] = {"value": now, "source": "state"}
+                    continue
                 if "default" in p:
                     st["params"][p["name"]] = {"value": p["default"], "source": "default"}
                 elif p.get("required"):
@@ -638,10 +732,12 @@ class Runner:
 
     # ---------------------------------------------------------------- 執行之後：回退
     def _after(self, st, domain, spec, ej, values, graph):
-        """→ ("replan", 新的圖)、("switch", None) 或 ("end", 結果)。"""
+        """→ ("replan", 新的圖)、("switch", None)、("pause", 停在確認關卡的結果) 或 ("end", 結果)。"""
         st["graphs"][-1]["status"] = ej["status"]
         if ej["status"] == "need_user":
-            return "end", self._end(st, "failed", ej, note=_i("guard_in_skill", text=(ej.get("need_user") or {}).get("text", "")))
+            pending = ej.get("need_user") or {}
+            st["guard"] = {"node": pending.get("node"), "guard": pending.get("guard"), "text": pending.get("text", "")}
+            return "pause", self._end(st, "need_user", ej, note=pending.get("text", "")[:200])
         if ej["status"] == "invalid":
             return "end", self._end(st, "failed", ej, note="排出的圖沒有通過檢查：" + "；".join(ej["problems"]))
         for fb in spec["fallbacks"]:
@@ -668,7 +764,7 @@ class Runner:
                 continue
             st["replans"] += 1
             entry.update(result="replanned", added=[n["id"] for n in extra])
-            self.note(f"🧱 回退 {fb['id']}（{fb['say'][:60]}），加了 {'、'.join(entry['added'])}")
+            self.note(f"🧱 回退（{fb['say'][:60]}）：加了 {len(extra)} 步")
             return "replan", {"goal": graph["goal"], "nodes": graph["nodes"] + extra}
         stops = "；".join(f"{s['node']}：{s['reason'] or s['state']}" for s in ej.get("stops") or [])
         return "end", self._end(st, "stopped" if ej["status"] == "stopped" else "done", ej, note=stops)

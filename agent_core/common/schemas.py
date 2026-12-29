@@ -160,16 +160,19 @@ def handbook_answer_schema(parts):
     return {"type": "object", "properties": props, "required": list(props)}
 
 
-def domain_form_schema(params=None):
+def domain_form_schema(params=None, options=None):
     """選了技能的下一輪：那個技能的參數表單（F3）。params＝有骨架的技能這一輪要填的參數名稱——每個參數一欄 {quote, value}，參數名稱就是
     欄位（先抄原文再寫值；交回重填時只有沒過的那幾個）；None＝工具：只有 args。只有該填的欄位：有骨架的技能的參數寫成 args、工具的參數
-    寫成 params、參數那一筆的名稱跟叫 name 的參數撞在一起（第 3 步的紀錄，設計筆記 2.57 ①），都寫不出來。"""
+    寫成 params、參數那一筆的名稱跟叫 name 的參數撞在一起（第 3 步的紀錄，設計筆記 2.57 ①），都寫不出來。
+    options＝{參數名: 清單}（從清單挑的參數）：value 只能寫清單上的一個或 ""（沒提到）——選項路由，寫不出清單以外的。"""
     props = {"thought": _text(REPLY_THOUGHT_CHARS)}
     if params is None:
         props["args"] = _text(REPLY_ARGS_CHARS)
     else:
-        cell = {"type": "object", "properties": {"quote": _text(DOMAIN_GOAL_CHARS), "value": _text(DOMAIN_GOAL_CHARS)}, "required": ["quote", "value"]}
-        props["params"] = {"type": "object", "properties": {name: cell for name in params}, "required": list(params)}
+        def cell(name):
+            value = {"type": "string", "enum": list(options[name]) + [""]} if name in (options or {}) else _text(DOMAIN_GOAL_CHARS)
+            return {"type": "object", "properties": {"quote": _text(DOMAIN_GOAL_CHARS), "value": value}, "required": ["quote", "value"]}
+        props["params"] = {"type": "object", "properties": {name: cell(name) for name in params}, "required": list(params)}
     return {"type": "object", "properties": props, "required": list(props)}
 
 

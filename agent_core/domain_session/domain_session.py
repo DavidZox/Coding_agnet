@@ -242,7 +242,12 @@ class DomainSession(ReportChecks):
         沒過的只給人看系統查到的原文。經過記在 job 的 book：home、listed（列了哪幾節）、picks、whats（AI 寫的問的是哪一個東西）、thought、parts（每一份：節、第幾項、第幾步、AI 寫的、核對沒過的原因）、none（為什麼照原來的做）、
         reply（給人看的那一則）、said（其中 AI 寫的與「做不到」那一句；評測只判這一段）。"""
         d = self.reg["domains"][home["domain"]]
-        book = job["book"] = {"home": home, "listed": [], "picks": [], "whats": [], "thought": "", "parts": [], "none": "", "reply": "", "said": ""}
+        book = job["book"] = {"home": home, "listed": [], "picks": [], "whats": [], "thought": "", "parts": [], "none": "", "reply": "", "said": "", "opened": []}
+        if handbook.open_only(d["asks"]):           # 手冊只有寫「自己查」的節（還沒有固定的做法）：不叫 AI 挑，照技能清單自己找（提示在技能清單裡）
+            book["none"] = f"手冊只有寫{handbook.OPEN}的節"
+            self._note(job["id"], f"🧭 {book['none']}：照技能清單自己查")
+            self.store.save(job)
+            return None
         picks = self._book_pick(job, d)
         plan = handbook.plan(d["asks"], picks, job["items"], home["found"], home["lost"], home["read"], whole=self.agent.background_spec) if picks else []
         todo = [s for g in plan for s in g["steps"]]
@@ -341,6 +346,7 @@ class DomainSession(ReportChecks):
         picks = self._book_ask(job, "pick", _h("pick_system", title=composite.domain_label(d), things=d["things"], of=of, none=handbook.NONE), user,
                                handbook_pick_schema(len(items), [a["id"] for a in listed] + [none]), check)
         own = [a["name"] for a in listed if a["open"] and any(m == a["id"] for _, m in picks or [])]          # 手冊寫了要自己查的那幾節
+        book["opened"] = own                    # 那幾節的提示放進技能清單（_skills_text）
         if picks is None or own or any(m == none for _, m in picks):
             book["none"] = "AI 挑的不能用" if picks is None else f"手冊〈{own[0]}〉寫{handbook.OPEN}" if own else f"{handbook.NONE}：{'、'.join(book['whats'])}｜{book['thought']}"
             return None
@@ -435,6 +441,8 @@ class DomainSession(ReportChecks):
         if job.get("asked"):
             job["asked"][-1].update(approve=bool(approve), answered=_now())
         job.update(status="running", need_user=None)
+        if need["pending"].get("composite"):     # 有骨架的技能停在確認關卡：照人的決定接回同一張圖（composite.Runner.resume）
+            return self._go(job, lambda: self._composite_resume(job, need["pending"], approve) or self._loop(job))
         how = {"approved": True} if approve else {"output": self.agent.guard_denied_text(need["guard"])}
         return self._go(job, lambda: self._tool(job, need["pending"], guarded=True, **how) or self._loop(job))
 
@@ -623,7 +631,8 @@ class DomainSession(ReportChecks):
         skills, _ = self._available(job)
         spec = skills[name][1] if form["composite"] else None
         names = None if spec is None else [p["name"] for p in spec["parameters"] if form["only"] is None or p["name"] in form["only"]]
-        parsed, raw = self._ask(job, domain_form_schema(names), lambda text: parse_form(text, names), form=name)
+        options = {p["name"]: p["options"] for p in (spec or {}).get("parameters", []) if p["type"] == "option" and p["name"] in (names or [])}
+        parsed, raw = self._ask(job, domain_form_schema(names, options), lambda text: parse_form(text, names), form=name)
         job["form"] = None
         if parsed is None:      # 兩次都沒填成（中止、寫到上限、不是 JSON）：交回一則說明、回到選技能，不結束整個領域 session
             job["messages"].append({"role": "assistant", "content": ""})
@@ -668,8 +677,7 @@ class DomainSession(ReportChecks):
         how = composite.param_sig({k: v["value"] for k, v in params.items()})
         if self._same(job, name, how):
             return None
-        self._composite(job, pending, self.reg["domains"][skills[name][0]], name, params, how)
-        return None
+        return self._composite(job, pending, self.reg["domains"][skills[name][0]], name, params, how)
 
     def _denied_again(self, job, pending):
         """使用者這一句話裡拒絕過同一個技能（這個 job 的步驟，或同一回合之前的交辦：job 的 denied_before），這一步又是確認關卡要問的寫法
@@ -764,10 +772,11 @@ class DomainSession(ReportChecks):
             if not cell:
                 continue
             quote = composite._unquote(cell["quote"])
-            given = composite.relative(p, composite._unquote(cell["value"]), job["cwd"])
+            given = (str(cell["value"] or "").strip() if p["type"] == "command"           # AI 寫的指令：照原樣（空白不併）
+                     else composite.relative(p, composite._unquote(cell["value"]), job["cwd"]))
             if composite.unmentioned(p, given, quote, job["cwd"]):
                 continue
-            value, why = (composite.verify_param(p, quote, given, job["sources"]) if quote
+            value, why = (composite.verify_param(p, quote, given, job["sources"]) if quote or p["type"] == "command"
                           else (None, _s("reject_no_quote", name=p["name"], value=given)))
             for again in [x for x in (_LABEL.sub("", quote, count=1), composite.own_quote(p, given)) if x and x != quote] if why else []:
                 value2, why2 = composite.verify_param(p, again, given, job["sources"])
@@ -842,9 +851,25 @@ class DomainSession(ReportChecks):
         return composite.Runner(self.agent).find(job["cwd"], p, value)
 
     def _composite(self, job, parsed, domain, name, params, how):
-        """執行有骨架的技能（parsed：選技能那一輪的 thought、reply），每個節點的結果接進對話、記一步（連同執行時的狀態 ctx，_same）。"""
+        """執行有骨架的技能（parsed：選技能那一輪的 thought、reply），每個節點的結果接進對話、記一步（連同執行時的狀態 ctx，_same）。
+        骨架裡會改變系統的那一步停在確認關卡：記下接回去要的（_wait 的 pending 多一個 composite），回 job（停下來）；其他回 None。"""
         ctx = self._state_now()
         res = composite.Runner(self.agent, fixer=self.fixer, note=lambda t: self._note(job["id"], t)).run(domain, name, params)
+        return self._composite_after(job, parsed, domain["name"], name, params, how, ctx, res)
+
+    def _composite_resume(self, job, pending, approve):
+        """人回答了確認關卡：照決定接回停下來的那一張圖（拒絕的那一步記成沒有成功，沒有依賴它的照跑），之後跟 _composite 一樣。"""
+        c = pending["composite"]
+        res = composite.Runner(self.agent, fixer=self.fixer, note=lambda t: self._note(job["id"], t)).resume(
+            self.reg["domains"][c["domain"]], c["state"], approve)
+        return self._composite_after(job, pending, c["domain"], pending["skill"], c["params"], c["how"], c["ctx"], res, guarded=bool(approve))
+
+    def _composite_after(self, job, parsed, domain_name, name, params, how, ctx, res, guarded=None):
+        if res["status"] == "need_user":
+            pending = {"skill": name, "thought": parsed["thought"], "reply": parsed["reply"],
+                       "composite": {"domain": domain_name, "params": params, "how": how, "ctx": ctx, "state": res}}
+            self._wait(job, pending, res["guard"]["guard"])
+            return job
         lines = [_s("composite_status", status=composite.STATUS_TEXT[res["status"]], note=f"（{res['note']}）" if res["note"] else "")]
         for sw in res["switched"]:
             lines.append(_s("composite_switched", fallback=sw["fallback"], frm=sw["from"], to=sw["to"]))
@@ -874,10 +899,11 @@ class DomainSession(ReportChecks):
             parts.append(head + "\n" + content)
         step = {"skill": name, "kind": "composite", "params": params, "args": "", "how": how, "sig": how, "ctx": ctx, "thought": parsed["thought"],
                 "reply": parsed["reply"], "status": res["status"], "result_ids": rids, "totals": trid, "head": composite.STATUS_TEXT[res["status"]],
-                "summarized": summarized,
+                "summarized": summarized, "guard": None if guarded is None else {"approve": guarded},
                 "composite": dict({k: res[k] for k in ("skill", "switched", "fallbacks", "auto_filled", "need", "note", "edg_jobs")},
                                   outputs=[{k: o[k] for k in ("node", "tool", "args", "state", "result_id")} for o in res["outputs"]])}
         self._record(job, step, "\n\n".join(parts))
+        return None
 
     def _totals(self, res):
         """有骨架的技能的彙整（composite.Runner._totals）存成 #編號、回報時可以當出處 → (接在技能的狀態後面的那一段, #編號)；沒有是 ("", None)。"""
@@ -1095,13 +1121,19 @@ class DomainSession(ReportChecks):
     def _param_rows(spec, only=None):
         """有骨架的技能的參數，每個一行（名稱、種類、必填或沒提到時怎麼辦、意思）；only＝只列這幾個（交回重填時）。技能清單與表單共用。"""
         kinds = {"name": _s("type_name"), "text": _s("type_text"), "path": _s("type_path"), "glob": _s("type_glob"),
-                 "names": _s("type_names"), "words": _s("type_words")}
+                 "names": _s("type_names"), "words": _s("type_words"), "number": _s("type_number"), "id": _s("type_id"),
+                 "command": _s("type_command")}
+        states = {"cwd": _s("state_cwd"), "container": _s("state_container"), "container_cwd": _s("state_container_cwd"),
+                  "workspace": _s("state_workspace")}
         rows = []
         for p in spec["parameters"]:
             if only is not None and p["name"] not in only:
                 continue
-            common = {"name": p["name"], "kind": kinds[p["type"]], "desc": p["desc"]}
-            if p.get("required"):
+            kind = _s("type_option", options="、".join(p["options"])) if p["type"] == "option" else kinds[p["type"]]
+            common = {"name": p["name"], "kind": kind, "desc": p["desc"]}
+            if p.get("state"):
+                rows.append(_s("param_state", state=states[p["state"]], **common))
+            elif p.get("required"):
                 rows.append(_s("param_required", **common))
             elif "default" in p:
                 rows.append(_s("param_default", default=p["default"], **common))
@@ -1111,10 +1143,12 @@ class DomainSession(ReportChecks):
 
     def _skills_text(self, job):
         """選了領域之後交給模型的技能清單：每個領域現在做不到的（SKILLS.md 有寫才有）、〈做法〉、有骨架的技能（說明、什麼時候用、參數）、工具（索引的那一行與〈語法〉）；
-        最後是共用的工具（選的領域沒有列的）。"""
+        最後是共用的工具（選的領域沒有列的）。〈做法〉的位置接著放手冊裡寫「自己查」的節的提示（handbook.hints）：手冊只有那種節時全部，不然只放 AI 挑到的那幾節。"""
         blocks, listed = [], set()
+        opened = (job.get("book") or {}).get("opened") or []
         for name in job["domains"]:
             d = self.reg["domains"][name]
+            practice = "\n".join(x for x in [d.get("practice")] + handbook.hints(d.get("asks") or [], None if handbook.open_only(d.get("asks") or []) else opened) if x)
             entries = []
             for sk, spec in d["skills"].items():
                 entries.append(_s("composite_entry", name=sk, description=spec["meta"]["description"],
@@ -1123,7 +1157,7 @@ class DomainSession(ReportChecks):
             listed |= set(tools)
             blocks.append(_s("skills_domain", name=name, title=d["title"],
                              limits=_s("skills_limits", limits=d["limits"]) + "\n" if d.get("limits") else "",
-                             practice=_s("skills_practice", practice=d["practice"]) + "\n" if d.get("practice") else "",
+                             practice=_s("skills_practice", practice=practice) + "\n" if practice else "",
                              composites=_s("skills_composites", entries="\n".join(entries)) + "\n" if entries else "",
                              tools=_s("skills_tools", entries=self._tool_entries(tools)) if tools else ""))
         shared = [t for t in self.reg["shared"] if t not in listed]

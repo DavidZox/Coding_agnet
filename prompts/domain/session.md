@@ -6,7 +6,7 @@ composite_totals）、output_head、result_id）、程式擋下的說明（err_*
 技能或輪數用到上限、還沒回報過時請它照做到的回報一次（cap_report，第 19 步）、
 回報的核對沒過（answers_fix、why_ref_unknown、出處 #N 是收據裡的行號時 why_ref_line、出處是這一回合之前的即時狀態、動作或改過的檔案時 why_stale（框架討論紀錄第 42 輪）、說到兩個地方的東西而出處是另一邊的時 why_other_source；其他原因用 harness/domain.md 的 why_*）、回覆不是 JSON（retry、表單的 retry_form）、
 寫到長度上限被截斷（cut）、對話太長時清掉的舊結果（cleared）、提煉時的「想知道什麼」（anchor；使用者前面的話 anchor_earlier）。
-agent_core/execution/composite.py 也用這份：合約沒過的說明（reject_*）、要領域 session 決定的事（need_*）、骨架裡有要確認的動作（guard_in_skill）。
+agent_core/execution/composite.py 也用這份：合約沒過的說明（reject_*）、要領域 session 決定的事（need_*）。
 {名稱} 是程式填的值。
 
 <!-- @system -->
@@ -120,6 +120,21 @@ agent_core/execution/composite.py 也用這份：合約沒過的說明（reject_
 <!-- @param_optional -->
   - {name}（{kind}，沒有提到就不用）：{desc}
 
+<!-- @param_state -->
+  - {name}（{kind}，沒有提到就用現在的{state}）：{desc}
+
+<!-- @state_cwd -->
+工作目錄
+
+<!-- @state_container -->
+目標容器
+
+<!-- @state_container_cwd -->
+容器裡的工作目錄
+
+<!-- @state_workspace -->
+ROS 2 workspace
+
 <!-- @type_name -->
 名稱
 
@@ -137,6 +152,18 @@ agent_core/execution/composite.py 也用這份：合約沒過的說明（reject_
 
 <!-- @type_words -->
 搜尋的字（一個或幾個，用「、」分開）
+
+<!-- @type_option -->
+從這幾個挑一個：{options}
+
+<!-- @type_number -->
+整數
+
+<!-- @type_id -->
+存檔編號（#數字）
+
+<!-- @type_command -->
+你自己寫的指令或說明（不用抄原文；會改東西的照樣先問使用者）
 
 <!-- @skills_tools -->
 工具（選了之後在表單裡照「args 的寫法」寫參數）：
@@ -282,6 +309,18 @@ args 照抄了寫法裡的 {marks}（沒有換成值）
 <!-- @reject_names -->
 - {name}：「{missing}」不在抄的原文「{quote}」裡，或不是一個目錄的名稱（每個名稱要照原文寫，用「、」分開）
 
+<!-- @reject_option -->
+- {name}：「{value}」不是可以挑的（只能是：{options}）
+
+<!-- @reject_number -->
+- {name}：「{value}」要是整數，而且要出現在抄的原文「{quote}」裡
+
+<!-- @reject_range -->
+- {name}：「{value}」超出可以用的範圍（{low}～{high}）
+
+<!-- @reject_id -->
+- {name}：「{value}」要是存檔編號（#數字），而且要出現在抄的原文「{quote}」裡
+
 <!-- @reject_words -->
 - {name}：「{missing}」不在抄的原文「{quote}」裡，或不是一個名稱或短詞（每一個照原文一字不改地寫，空白也照原文；不要有括號；好幾個用「、」分開）
 
@@ -296,9 +335,6 @@ args 照抄了寫法裡的 {marks}（沒有換成值）
 
 <!-- @need_any -->
 參數 {names} 至少要寫一個。
-
-<!-- @guard_in_skill -->
-技能裡有要使用者確認的動作，沒有執行（{text}）
 
 <!-- @not_my_tool -->
 {tool} 不在你選的領域的技能清單裡，這裡不能用。可以用的：{tools}。

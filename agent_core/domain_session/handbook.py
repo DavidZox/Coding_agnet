@@ -7,6 +7,8 @@
 - 給 AI 挑的目錄（menu）：這一句說到的名字是哪幾種（roster 的 kind），只列有那一種的節；一行寫名稱、對象、查得到哪些事、例子（只有名稱與例子時，「S1 是哪一台車在做」會被當成手冊沒有）。AI 挑之前先寫問的是哪一個東西，那個東西不是手冊管的（每一節的對象），就是手冊沒有（fits）——
   手冊沒寫的事會被硬挑成最像的一節（「<某個程式> 的佇列有幾筆」挑成〈工作包走到哪〉）。做法有一步拿整句話（{原話}）的節不對：那一步自己讀整句；同一項別的寫的不是東西的也不算（accept）。
 - 做法寫「自己查」（OPEN）的那一節（要找原因、沒有固定做法的）：挑到它就跟手冊沒有一樣，照原來的方式做——寫成一節，AI 才不會挑最像的那一節（〈為什麼卡住〉挑成〈走到哪〉）。
+  這種節可以寫「提示」（好幾行，下面縮排；hints）：照技能清單自己找時給 AI 的做法，放在技能清單原本〈做法〉的位置（標準框架：〈做法〉搬進手冊）。
+  手冊只有這種節（open_only：還沒有固定做法的領域，先寫一節通用的）時不叫 AI 挑節——挑到哪一節都一樣是自己找。
 - 照挑的排要做什麼（plan）：格子換成這一句說的那一種名字（說了好幾個就一個一份，各答各的；名單上沒有的照人說的填——讓技能照實說沒有，做法有一步拿整句話的節不填進名單讀到了的那一種、交給那一步說）；一個都填不出來就做「沒說是哪一個」。
 - 沒有模型、AI 挑不了的時候（offer；A①，框架討論紀錄第九十三次）：程式照同一套（認得的字、名字的種類、對象的字）列這一句能用的節與要做的，給人按（gate._gate_nomodel）。
 執行、AI 回答與核對在領域 session（domain_session._book）。手冊不寫回答要說什麼：以前有一行「回答要有」，小的模型照它抄、不答人問的那一件（設計筆記 2.267）。
@@ -18,7 +20,8 @@ from ..common import knowledge
 from ..common.config import GUARDED_SKILLS, HANDBOOK_NAME
 from ..common.protocol import quote_cli_arg
 
-LABELS = ("人會怎麼說", "認得的字", "對象", "查得到", "做法", "沒說是哪一個", "做不到", "編號")
+LABELS = ("人會怎麼說", "認得的字", "對象", "查得到", "做法", "沒說是哪一個", "做不到", "編號", "提示")
+WRAPPED = ("提示",)                              # 可以寫好幾行的標籤（knowledge.sections 的 wrapped）
 MARK = f"- {LABELS[0]}："                       # 有這一行的節是「人問的事」（playbook.parse 跳過）
 NONE = "手冊沒有"                                # 目錄最後多的那一行
 OPEN = "自己查"                                  # 做法這樣寫的那一節：沒有固定的做法，照技能清單自己找
@@ -43,13 +46,14 @@ def parse(text, path, kinds, tools):
     """手冊的原文 → ([一節 {id, no（編號：不變的，題目照它編；AI 看不到）, name, says, words, of（對象的字）, kinds, got（查得到）, do, bare: [(技能, 參數)], cannot, open（做法是自己查）,
     raw（做法有一步拿整句話：{原話}）}], [寫錯的地方])。kinds：words_of 的結果；tools：這個領域的技能清單。"""
     asks, problems = [], []
-    for s in knowledge.sections(text, LABELS)[1]:
+    for s in knowledge.sections(text, LABELS, WRAPPED)[1]:
         ln = s["lines"]
         if LABELS[0] not in ln:
             continue                                            # 推來的事件那一部分（playbook.py）
         where, bad = f"{path}〈{s['name']}〉", list(s["bad"])
         ask = {"id": str(len(asks) + 1), "no": ln.get("編號", ""), "name": s["name"], "says": ln[LABELS[0]], "words": _list(ln.get("認得的字")), "of": _list(ln.get("對象")), "got": ln.get("查得到", ""),
-               "do": _steps(ln.get("做法")), "bare": _steps(ln.get("沒說是哪一個")), "cannot": ln.get("做不到", ""), "open": ln.get("做法", "").strip() == OPEN}
+               "do": _steps(ln.get("做法")), "bare": _steps(ln.get("沒說是哪一個")), "cannot": ln.get("做不到", ""), "open": ln.get("做法", "").strip() == OPEN,
+               "hint": ln.get("提示", "")}
         ask["do"] = [] if ask["open"] else ask["do"]
         ask["raw"] = any(RAW in _SLOT.findall(args) for _, args in ask["do"])
         ask["kinds"] = [kinds[w] for w in ask["of"] if w in kinds]
@@ -60,6 +64,8 @@ def parse(text, path, kinds, tools):
             bad.append("「做法」與「做不到」要剛好寫一種")
         if ask["open"] and (ask["bare"] or ask["words"]):
             bad.append(f"做法寫「{OPEN}」的，不寫「沒說是哪一個」「認得的字」")
+        if ask["hint"] and not ask["open"]:
+            bad.append(f"「提示」只寫在做法是「{OPEN}」的節（照技能清單自己找時給 AI 的做法）")
         for label, steps in (("做法", ask["do"]), ("沒說是哪一個", ask["bare"])):
             for skill, args in steps:
                 slots = set(_SLOT.findall(args)) - {RAW}
@@ -74,6 +80,16 @@ def parse(text, path, kinds, tools):
         problems += [f"{where}：{b}" for b in bad]
         asks.append(ask)
     return asks, problems
+
+
+def open_only(asks):
+    """手冊「人問的事」每一節都寫「自己查」（還沒有固定的做法）：不用叫 AI 挑節，挑到哪一節都是照技能清單自己找。"""
+    return bool(asks) and all(a["open"] for a in asks)
+
+
+def hints(asks, names=None):
+    """寫「自己查」的節的提示（放在技能清單原本〈做法〉的位置）：names 給了只拿那幾節（AI 挑到的），沒給是全部。"""
+    return [a["hint"] for a in asks if a["open"] and a["hint"] and (names is None or a["name"] in names)]
 
 
 def _list(text):

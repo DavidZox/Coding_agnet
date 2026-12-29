@@ -2,7 +2,7 @@
 
 檢查圖、照收據守門（expect、complete）、從收據帶入參數（一項一個實例、去重、上限）、第 1 級（執行前的參數檢查、修一次、程式核對修正、
 逾時只照規格的 narrow 縮小、env 不修）、依賴沒成功就跳過、只收工具節點、確認關卡停下來與接回、存檔（job.json、收據、軌跡、#編號）、
-修正的模型呼叫（prompt 只給規格、錯誤、子目標）。
+修正的模型呼叫（prompt 只給規格、錯誤、子目標）、沒有腳本的技能當一步（在網頁背景跑的、程式自己做的；收據照文字記）。
 
     python3 evals/edg/selftest.py
 """
@@ -20,6 +20,12 @@ COPY = ["agent_core", "skills_system", "prompts"]
 
 class Skip(Exception):
     pass
+
+
+PROBE_HEAD = "---\ntype: Tool\ntitle: 測試用\ndescription: 測試用\nversion: 1.0.0\ndependencies: []\n"
+PROBE_TAIL = 'receipt: {"counts": [], "items": [], "fields": []}\nreview: {"source": "測試", "kind": "通用"}\n---\n\n# 用途\n測試用。\n\n'
+BG_SPEC = PROBE_HEAD + "background: true\n" + PROBE_TAIL + "# 語法\n`EXECUTE: bg_probe <名字>`\n"      # 在網頁背景跑的（沒有腳本）
+RECALL_SPEC = PROBE_HEAD + PROBE_TAIL + '# 語法\n`EXECUTE: scripts/result_recall_cmd.py <編號> "<問題>"`\n'   # 程式自己做的（沒有腳本檔）
 
 
 class FakeFixer:
@@ -109,7 +115,8 @@ def main():
         before = len(agent.trajectory)
         job = run({"goal": "找 handle_cmd 定義在哪", "nodes": [
             {"id": "find", "tool": "find_file", "args": ["node_", "src", "--type", "f"], "why": "找節點的程式"},
-            {"id": "defs", "tool": "code_ast_reader", "args": [{"from": "find", "field": "path"}], "depends_on": ["find"]}]})
+            {"id": "defs", "tool": "code_ast_reader", "args": [{"from": "find", "field": "path"}], "depends_on": ["find"],
+             "report": "每個檔案的定義", "why": "每個檔案用 AST 分出定義"}]})
         assert job["status"] == "done", (job["status"], job["stops"])
         assert node(job, "find")["state"] == "done" and node(job, "defs")["state"] == "done"
         insts = node(job, "defs")["instances"]
@@ -124,7 +131,9 @@ def main():
         receipt = json.load(open(os.path.join(d, insts[0]["attempts"][0]["receipt_file"]), encoding="utf-8"))
         assert receipt["tool"] == "code_ast_reader" and receipt["status"] == "pass"
         events = open(os.path.join(d, "events.jsonl"), encoding="utf-8").read()
-        assert "開始執行決策圖" in events and "執行完：done" in events
+        assert "照骨架一步一步跑：共 2 步" in events and "骨架跑完：每一步都做完" in events and "決策圖" not in events, events
+        assert "找節點的程式（find_file）：做完" in events and "每個檔案的定義（code_ast_reader）：做完" in events, \
+            "每一步寫骨架的短標題（report），沒有才寫 why（在做什麼），不寫代號（待辦 #223）"
         assert agent.current_cwd == work, "跑完工作目錄換回主對話的"
 
     def t_expect_and_complete():
@@ -335,6 +344,44 @@ def main():
         finally:
             agent.guard_check = real
 
+    def t_non_script_nodes():
+        # 骨架的一步可以是沒有腳本的技能（第一百一十八次，標準框架第 1 步）：在網頁背景跑的（規格寫了 background）交給登記的那一段、
+        # 程式自己做的（result_recall）叫主對話的函式；收據照文字記（[ERROR] 是參數錯、沒有登記是環境擋住）——以前只會跑腳本，排不進圖
+        tools = agent.tools_dir
+        for name, text in (("bg_probe.md", BG_SPEC), ("recall_probe.md", RECALL_SPEC)):
+            with open(os.path.join(tools, name), "w", encoding="utf-8") as f:
+                f.write(text)
+        seen = []
+
+        def handler(raw):
+            seen.append(raw)
+            return ("[ERROR] 對不到「bad」" if raw == "bad" else f"[PASS] 開始追 {raw}"), []
+        agent.background_skills["bg_probe"] = handler
+        try:
+            g = {"goal": "g", "nodes": [{"id": "a", "tool": "bg_probe", "args": ["x"]}, {"id": "b", "tool": "recall_probe", "args": ["1", "問"]}]}
+            assert not edg.validate(tools, g)[0], edg.validate(tools, g)[0]
+            job = run({"goal": "g", "nodes": [{"id": "a", "tool": "bg_probe", "args": ["第一單"]}]})
+            a = node(job, "a")["instances"][0]["attempts"][0]
+            assert job["status"] == "done" and seen == ["第一單"] and a["status"] == "pass" and a["result_id"], (job["status"], a)
+            fixer = FakeFixer({"reason": "不修", "fixable": False, "args": []})
+            job = run({"goal": "g", "nodes": [{"id": "a", "tool": "bg_probe", "args": ["bad"]}]}, fixer)
+            a = node(job, "a")["instances"][0]["attempts"][0]
+            assert job["status"] == "stopped" and a["error_kind"] == "args" and len(fixer.reqs) == 1, (a, fixer.reqs)
+            del agent.background_skills["bg_probe"]
+            fixer = FakeFixer()
+            job = run({"goal": "g", "nodes": [{"id": "a", "tool": "bg_probe", "args": ["第一單"]}]}, fixer)
+            a = node(job, "a")["instances"][0]["attempts"][0]
+            assert job["status"] == "stopped" and a["error_kind"] == "env" and not fixer.reqs, ("沒有登記（CLI）：環境擋住、不修", a)
+            last = agent.last_result_id
+            job = run({"goal": "g", "nodes": [{"id": "b", "tool": "recall_probe", "args": ["99999", "那份說了什麼"]}]})
+            b = node(job, "b")["instances"][0]["attempts"][0]
+            assert b["status"] == "error" and b["error_kind"] == "args" and "99999" in b.get("text", ""), b
+            assert b["result_id"] is None and last is not None, "參數錯就回的不存檔：#編號不能是上一支的"
+        finally:
+            agent.background_skills.pop("bg_probe", None)
+            for name in ("bg_probe.md", "recall_probe.md"):
+                os.remove(os.path.join(tools, name))
+
     def t_model_fixer():
         seen = {}
 
@@ -456,6 +503,7 @@ def main():
              ("帶入的參數去重、實例的上限（要完整時不算做完）；同一個工具＋同樣的參數只跑一次", t_dedupe_cap_reuse),
              ("確認關卡：停下來（need_user）→ 同意後接回同一個節點；拒絕就往上報", t_guard_resume),
              ("重排：照新的圖接著跑同一個工作；沒變的節點不重跑、跑過的工具＋參數直接用之前的收據；拿掉與重跑的狀態記在 replans；重跑的收據檔名加上第幾版（不蓋掉之前的）", t_replan),
+             ("沒有腳本的技能當一步：在網頁背景跑的交給登記的那一段（沒有登記＝環境擋住、不修）、程式自己做的叫主對話的函式；收據照文字記、參數錯就回的不存檔", t_non_script_nodes),
              ("修正的模型：prompt 在 prompts/edg/、schema、記進 calls.jsonl；回覆不是 JSON 就不修", t_model_fixer),
              ("第 1 級的真模型評測：每一題的圖都過得了檢查；核對收據的欄位與範圍（範圍放大要擋）；修不好的題目要往上交；階段驗證跟基準比", t_eval_cases)]
     passed = skipped = 0

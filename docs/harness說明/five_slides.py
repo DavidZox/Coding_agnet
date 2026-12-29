@@ -108,6 +108,47 @@ def slides(B, F):
                                     ("人問「某台車出了什麼事」時，技能 handbook_check 照它一步一步查（「/」叫）；系統推來的事件原本也照它查，2026-12-27 收起來。", {"size": 10.5})]],
          fill=DOC, tint=0.9, margin=0.08, anchor=MSO_ANCHOR.MIDDLE, name="定位")
 
+    # ---------------------------------------------------------------- 三之二、標準框架（第一百一十七次定的；格子照現在的檔案算：deck_data.standard，統一的每一步重產就跟著變）
+    S = B["D"].get("std")
+    if S:
+        s = content("標準框架：每個資料夾一樣的格子，每一支技能一樣的格式", key="five_std",
+                    sub="使用者 2026-12-29 定的（「每一個技能，每一個腳本都要統一」）：照六步改，每一步量過才做下一步；左邊的格子照現在的檔案算，改一步重產一次")
+
+        def cell(done, say):
+            return [(("✓ " if done else "") + say, {"bold": not done, "color": T.TEXT_1 if done else RED})]
+
+        def head(name, say):
+            return [(name, {"bold": True}), ("\n" + say, {"size": 8.5, "color": T.TEXT_2})]
+        rows = [["格子"] + [r["label"] for r in S],
+                [head("技能清單", "只當目錄")] + [cell(r["listed"] and not r["practice"], ("有" if not r["practice"] else "〈做法〉要搬走") if r["listed"] else "新寫") for r in S],
+                [head("手冊", "照情況的做法")] + [cell(r["handbook"], "有" if r["handbook"] else "先寫通用的") for r in S],
+                [head("知識拓樸", "事實與名詞")] + [cell(r["map"], "有" if r["map"] else "先寫通用的") for r in S],
+                [head("技能", "有骨架、參數表的／全部")] + [cell(r["skeleton"] == r["total"], f"{r['skeleton']}／{r['total']}") for r in S]]
+        table(s, 0.35, 1.45, 7.75, rows, [1.55] + [6.2 / len(S)] * len(S), size=10, h_row=0.6, fills={(k, 0): (DOC, 0.85) for k in range(1, len(rows))})
+        text(s, 0.35, 4.75, 7.75, 1.35, [
+            [("每一支技能一樣的格式：", {"size": 11, "bold": True, "color": DOC}),
+             ("開頭（名字、一句說明＝技能清單那一行、參數表）→ 什麼時候用 → 骨架（只有一步也寫一步）→ 不行時換什麼 → 做法的道理", {"size": 10.5})],
+            [("參數表：", {"size": 11, "bold": True, "color": DOC}),
+             ("每個參數寫種類、要不要、沒給時怎麼辦（例：目標容器由程式補）、用之前先查什麼（#214）；「從清單挑」就是選項路由", {"size": 10.5})],
+            [("每一支腳本：", {"size": 11, "bold": True, "color": DOC}), ("跑之前先檢查參數、跑完留一份給程式看的結果紀錄（收據）", {"size": 10.5})]],
+             fill=DOC, tint=0.92, margin=0.1, after=3, anchor=MSO_ANCHOR.MIDDLE, name="格式")
+        rows = [["格子", "誰讀", "什麼時候載入", "誰觸發"],
+                [[("領域的清單", {"bold": True})], "程式組成主 session 的清單", "每一句", "程式"],
+                [[("技能清單", {"bold": True})], "程式組成領域 session 的清單", "選了那個資料夾", "程式"],
+                [[("手冊", {"bold": True})], "程式照做；AI 只挑哪一節", "挑了那個資料夾", "程式"],
+                [[("知識拓樸", {"bold": True})], "程式查、附上字的意思", "用到才讀", "程式"],
+                [[("技能", {"bold": True})], "AI 挑、填參數表；程式照骨架跑", "清單一行，挑了才給參數表", "AI；人用「/」"],
+                [[("腳本", {"bold": True})], "程式", "骨架跑到那一步", "程式"],
+                [[("測試題", {"bold": True})], "程式", "評測", "人"]]
+        table(s, 8.3, 1.45, 4.68, rows, [0.95, 1.6, 1.33, 0.8], size=9, h_row=0.5, fills={(k, 0): (DOC, 0.85) for k in range(1, len(rows))})
+        text(s, 8.3, 5.55, 4.68, 0.55, [[("除了發生過的事（程式存），每一格都是人改；給 AI 的字放 prompts/。", {"size": 9.5, "color": T.TEXT_2})]],
+             margin=0.04, anchor=MSO_ANCHOR.MIDDLE, check=False)
+        text(s, 0.35, 6.25, 12.63, 0.75, [[("六步：", {"size": 11, "bold": True, "color": RED}),
+                                          ("0 文件 → 1 程式先學會（AI 看到的字不變）→ 2 找檔案、讀程式 → 3 調度系統"
+                                           "（排查手冊的查法也改用技能）→ 4 容器與 ROS 2、音檔與影像檔 → 5 主 session（挑技能 → 填參數表 → 程式跑）→ 6 收尾：舊的那條路刪掉、架構圖照新的格子重畫",
+                                           {"size": 10.5})]],
+             fill=RED, tint=0.95, line=RED, dash=True, margin=0.1, anchor=MSO_ANCHOR.MIDDLE, name="六步")
+
     # ---------------------------------------------------------------- 四、調度系統手冊第二部分：人問的事
     s = content(f"調度系統手冊第二部分「人問的事」：{len(F['asks'])} 節", key="five_asks",
                 sub="照現在的手冊讀的：以後人又問了沒寫的事，就多寫一節，不用改程式（例子的名字是假的）")

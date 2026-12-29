@@ -41,6 +41,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 標準框架第 1 步前半（2026-12-29，第一百一十八次之二）：自我測試 `--save-baseline <20261229_130513_phase_check> --only domain_selftest,edg_selftest`（交辦與領域 session 94 → 97：加了 t_composite_guard——骨架裡會改東西的一步停下來問人、答了從那一步接著跑，t_param_types——參數的四種新種類與程式補的值，t_handbook_open——手冊只有自己查的節時不叫 AI 挑、「提示」；低階執行器 15 → 16：加了 t_non_script_nodes——沒有腳本的技能當一步；主對話的 t_direct 多「/」叫有骨架的技能先問，題數不變）。舊的三份小考在新、舊程式送給 AI 的字一樣（只差工具的輸出），真模型的基準不更新
 - 網頁的狀態列（2026-12-29，第一百一十五次）：自我測試 `--save-baseline <20261229_103714_phase_check> --only chat_selftest`（主對話 35 → 36：加了 t_status_strip——輸入框上面的狀態列，數字照伺服器、超過才換顏色並寫字、收起來記在瀏覽器、點上下文看細項、左邊沒有「系統資訊」）
 - 用說的設定期檢查與追蹤一個入口（2026-12-27，第一百次）：自我測試 `--save-baseline <20261227_141123_phase_check> --only domain_selftest,rmf_sim_selftest`
   （交辦與領域 92 → 93：加了 t_checks_said——用說的設：哪一個、數字只由程式取，程式先對、按「對」才存、存的跟用點的一樣，記了某一種事件；模擬調度系統 19 → 20：加了 t_checks_said_real——照錄好的真的代碼，說的跟點的說一樣的話；設計筆記 2.305）。

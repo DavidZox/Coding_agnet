@@ -5,7 +5,9 @@
 2. **執行前檢查參數**：用腳本自己的 parse_args（純函式，確認關卡也這樣讀參數），不花模型呼叫；會改變狀態的經過確認關卡
    （guard_check；要確認時停下來，need_user，resume 接回同一個節點）。
 3. **執行**：走主對話同一條路（dispatch.run_script）：存檔、#編號、收據、軌跡都一樣。帶入的參數一項一個實例（最多 EDG_EACH_MAX 個）；
-   同一個工具＋同樣的參數在同一張圖裡只跑一次。
+   同一個工具＋同樣的參數在同一張圖裡只跑一次。沒有腳本的技能也能是一步（runner）：規格寫了 background 的（追蹤、提醒）交給網頁登記的那一段
+   （direct.run_background；沒有登記＝環境擋住，env），程式自己做的（INTERNAL：result_recall）叫主對話同一個函式——它們不寫收據，
+   照回傳的文字記一份最少的（[ERROR] 開頭是參數錯 args，其他是 pass；只存在這裡的 receipts/，存檔旁邊不寫，主對話讀存檔的地方照舊）。
 4. **守門**：照收據判斷——狀態是節點的 expect（預設 pass；「0 筆也算答案」寫 ["pass", "empty"]）、要完整（complete）時 truncated 不能為真。
    成功但不合預期是 unexpected（結果沒有用），交回上一層照〈回退〉換做法。
 5. **第 1 級**：參數錯（args）與逾時（timeout）每個實例修一次——交給修正的模型（只給工具規格、錯誤、子目標），新的參數整個包在一對引號裡的
@@ -18,6 +20,8 @@
 
 每一次執行存在 logs/edg_jobs/<編號>/：job.json（圖、每個節點與實例的狀態、嘗試、修正）、receipts/（每次嘗試的收據全文；重排之後重跑的檔名加上第幾版）、
 events.jsonl（進度）、calls.jsonl（修正的模型呼叫）。確認關卡的決定記在實例的 decisions。
+進度（網頁的執行過程也看得到，AI 看不到）用白話：每一步寫骨架裡那一步的 report（短的標題）或 why（在做什麼）加上工具，都沒寫才用代號
+（跟領域 session 替結果下標題的順序一樣）；狀態照 STATE_SAY、JOB_SAY（待辦 #223）。
 """
 import importlib
 import json
@@ -41,6 +45,29 @@ INSTANCE_FINAL = ("done", "unexpected", "failed", "denied")
 ERROR_TEXT_MAX = 3000                     # 交給修正的錯誤原文最多幾個字
 _ID = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 _TOOL = re.compile(r"^[A-Za-z0-9_]+$")
+INTERNAL = {"result_recall_cmd.py": "_result_recall"}     # 程式自己做的技能（沒有腳本檔，主對話的函式做）：腳本名 → 函式名
+STATE_SAY = {"done": "做完", "failed": "沒有成功", "unexpected": "結果不合預期", "blocked": "跳過", "denied": "沒有同意", "need_user": "等人確認"}
+JOB_SAY = {"done": "每一步都做完", "stopped": "有一步沒有成功", "need_user": "等人確認", "invalid": "排出的步驟沒有通過檢查", "running": "還在跑"}
+
+
+def step_name(n):
+    """進度裡一步的寫法：骨架寫的 report（短的標題）或 why（這一步在做什麼）加上工具；都沒寫的用代號。"""
+    return f"{n.get('report') or n.get('why') or n.get('id')}（{n.get('tool')}）"
+
+
+def runner(spec):
+    """這個工具怎麼跑："script"（腳本）、"background"（規格寫了 background：在網頁的背景跑）、"internal"（INTERNAL：主對話的函式）；
+    都不是（沒有腳本）回 None。"""
+    if spec["contract"].get("background"):
+        return "background"
+    if spec["script"] in INTERNAL:
+        return "internal"
+    return "script" if spec["script"] else None
+
+
+def text_receipt(text, kind="args"):
+    """沒有腳本的技能的收據（只有狀態）：[ERROR] 開頭是 error（種類照給的），其他是 pass。"""
+    return {"status": "error", "error_kind": kind} if str(text).lstrip().startswith("[ERROR]") else {"status": "pass", "counts": {}, "items": []}
 
 
 def _i(key, /, **fields):
@@ -70,7 +97,9 @@ def load_spec(tools_dir, tool):
 
 
 def _parser(script):
-    """腳本的參數解析（parse_args：純函式，回傳的最後一個值是錯誤）；沒有就回 None。"""
+    """腳本的參數解析（parse_args：純函式，回傳的最後一個值是錯誤）；沒有（沒有腳本的技能也是）就回 None。"""
+    if not script or script in INTERNAL:
+        return None
     try:
         mod = importlib.import_module(f"skills_system.scripts.{script[:-3]}")
     except Exception:   # noqa: BLE001  載入不了：當成沒有參數解析（validate 已確認腳本存在；執行時腳本自己會報錯）
@@ -220,7 +249,7 @@ def validate(tools_dir, graph):
         if "error" in spec["contract"]:
             problems.append(f"{nid}：{tool} 的規格裡給程式看的欄位寫錯了：{spec['contract']['error']}")
             continue
-        if "receipt" not in spec["contract"] or not spec["script"]:
+        if "receipt" not in spec["contract"] or runner(spec) is None:
             problems.append(f"{nid}：{tool} 不寫收據，不能當工具節點（程式要照收據守門）")
             continue
         specs[tool] = spec
@@ -328,9 +357,9 @@ class Executor:
                "nodes": {nid: {"state": "pending"} for nid in order}, "stops": [], "need_user": None}
         if problems:
             self.store.save(job)
-            self._note(jid, "🔗 決策圖沒有通過檢查，沒有執行：" + "；".join(problems))
+            self._note(jid, "🔗 排出的步驟沒有通過檢查，沒有執行：" + "；".join(problems))
             return job
-        self._note(jid, f"🔗 開始執行決策圖：{len(order)} 個節點")
+        self._note(jid, f"🔗 照骨架一步一步跑：共 {len(order)} 步")
         return self._run(job, specs)
 
     def resume(self, jid, approve=None):
@@ -361,7 +390,7 @@ class Executor:
         if problems:
             job.update(status="invalid", problems=problems, updated=_now())
             self.store.save(job)
-            self._note(jid, "🔗 重排的圖沒有通過檢查，沒有執行：" + "；".join(problems))
+            self._note(jid, "🔗 回退改過的步驟沒有通過檢查，沒有執行：" + "；".join(problems))
             return job
         old = {n["id"]: n for n in job["graph"]["nodes"]}
         new = {n["id"]: n for n in graph["nodes"]}
@@ -378,7 +407,7 @@ class Executor:
                                               "added": [n for n in order if n not in old], "dropped": [n for n in old if n not in new],
                                               "replaced": replaced})
         job.update(graph=graph, order=order, nodes=nodes, problems=[], stops=[], need_user=None)
-        self._note(jid, f"🔗 重排：保留 {len(kept)} 個節點，要跑 {len(order) - len(kept)} 個")
+        self._note(jid, f"🔗 照回退改了步驟：{len(kept)} 步沿用、{len(order) - len(kept)} 步要跑")
         self._rebuild_cache(job)
         return self._run(job, specs)
 
@@ -411,7 +440,7 @@ class Executor:
                 bad = [d for d in n.get("depends_on", []) if job["nodes"][d]["state"] in BAD]
                 if bad:
                     st.update(state="blocked", reason=f"依賴的節點沒有成功：{'、'.join(bad)}")
-                    self._note(job["id"], f"🔗 {nid}：跳過（{st['reason']}）")
+                    self._note(job["id"], f"🔗 {step_name(n)}：跳過（{st['reason']}）")
                     continue
                 self._run_node(job, n, st, specs[n["tool"]], nodes)
                 job["updated"] = _now()
@@ -431,7 +460,8 @@ class Executor:
         job["status"] = "stopped" if job["stops"] else "done"
         job["updated"] = _now()
         self.store.save(job)
-        self._note(job["id"], f"🔗 決策圖執行完：{job['status']}" + "".join(f"；{s['node']} {s['state']}（{s['reason']}）" for s in job["stops"]))
+        self._note(job["id"], f"🔗 骨架跑完：{JOB_SAY[job['status']]}" + "".join(
+            f"；{step_name(nodes.get(s['node']) or {'id': s['node']})} {STATE_SAY.get(s['state'], s['state'])}（{s['reason']}）" for s in job["stops"]))
 
     # ---------------------------------------------------------------- 節點
     def _run_node(self, job, n, st, spec, nodes):
@@ -467,7 +497,7 @@ class Executor:
         if not st["instances"]:
             reasons.append(f"{each.get('from')} 的收據沒有可以帶入的項目")
         st["reason"] = "；".join(reasons)
-        self._note(job["id"], f"🔗 {n['id']}（{n['tool']}）：{st['state']}" + (f"（{st['reason']}）" if st["reason"] else ""))
+        self._note(job["id"], f"🔗 {step_name(n)}：{STATE_SAY.get(st['state'], st['state'])}" + (f"（{st['reason']}）" if st["reason"] else ""))
 
     def _instances(self, job, n):
         """這個節點要跑的參數：沒有帶入的就是一個；從前一個節點的收據帶入時，每一個項目一個（同樣的參數只留一個，最多 EDG_EACH_MAX 個）。"""
@@ -522,7 +552,7 @@ class Executor:
             if kind in FIXABLE and "fix" not in inst:
                 inst["fix"] = self._fix(job, n, spec, args, rec)
                 if inst["fix"].get("accepted"):
-                    self._note(job["id"], f"🔗 {n['id']}：第 1 級修正 {json.dumps(args, ensure_ascii=False)} → "
+                    self._note(job["id"], f"🔗 {step_name(n)}：參數錯了，修正一次 {json.dumps(args, ensure_ascii=False)} → "
                                           f"{json.dumps(inst['fix']['args'], ensure_ascii=False)}（{inst['fix']['reason']}）")
                     continue
                 reason = f"{reason}；沒有修正：{inst['fix']['why']}"
@@ -533,14 +563,15 @@ class Executor:
 
     def _attempt(self, job, n, i, inst, spec, args):
         """執行一次（或執行前的檢查就沒過）→ 這次嘗試的紀錄；要使用者確認時回 {"need_user": 關卡的說明}、拒絕過回 {"denied": …}。"""
-        script = spec["script"]
+        script, how = spec["script"], runner(spec)
         rec = {"args": list(args)}
         _, err = parse(script, args)
         if err:
             rec.update(check="pre", status="error", error_kind="args", text=str(err)[:ERROR_TEXT_MAX], head=str(err).splitlines()[0][:300])
             return rec
         raw = shlex.join(args)
-        guard = self.agent.guard_check({"action": {"command": f"scripts/{script}", "args": raw}})
+        command = n["tool"] if how == "background" else f"scripts/{script}"
+        guard = self.agent.guard_check({"action": {"command": command, "args": raw}})
         if guard:
             approved = inst.pop("approved", None)
             if approved is None:
@@ -553,8 +584,11 @@ class Executor:
             rec.update({k: prev.get(k) for k in ("check", "status", "error_kind", "counts", "truncated", "result_id", "receipt_file", "head")},
                        reused=True)
             return rec
-        text = self.agent.run_script(script, list(args), raw)
-        receipt = self.agent.last_receipt or {"status": "error", "error_kind": "parse", "note": "腳本沒有寫收據"}
+        if how == "script":
+            text = self.agent.run_script(script, list(args), raw)
+            receipt = self.agent.last_receipt or {"status": "error", "error_kind": "parse", "note": "腳本沒有寫收據"}
+        else:
+            text, receipt = self._run_inside(n["tool"], script, how, args)
         rec.update(check="run", status=receipt.get("status"), error_kind=receipt.get("error_kind"), counts=receipt.get("counts"),
                    truncated=bool(receipt.get("truncated")), result_id=self.agent.last_result_id,
                    head=(text.strip().splitlines() or [""])[0][:300])
@@ -566,6 +600,19 @@ class Executor:
         else:
             self._cache[key] = rec
         return rec
+
+    def _run_inside(self, tool, script, how, args):
+        """沒有腳本的技能跑一次 → (文字, 收據)：#編號與收據先清掉（參數錯就回的不存檔，不能拿到上一支的），收據照文字記（text_receipt）。
+        在網頁背景跑的收到的是原文（參數用空白接起來，跟「/」後面那一段一樣）；程式自己做的照主對話的寫法（shell 的引號，它自己拆）。"""
+        a = self.agent
+        a.last_result_id = a.last_result_file = None
+        a.last_receipt = None
+        if how == "background":
+            kind = "args" if tool in a.background_skills else "env"         # 沒有登記（CLI）：換參數也修不好
+            text = a.run_background(tool, " ".join(args))
+        else:
+            kind, text = "args", getattr(a, INTERNAL[script])(shlex.join(args))
+        return text, text_receipt(text, kind)
 
     @staticmethod
     def _outcome(n, rec):

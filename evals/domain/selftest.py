@@ -488,6 +488,116 @@ def main():
             assert no_answer("沒有這個檔案") == "查不到。沒有這個檔案" and answers_text([{"item": 1, "status": "not_found", "text": said, "refs": []},
                 {"item": 2, "status": "not_found", "text": "沒有", "refs": []}]) == f"1. {said}\n2. 查不到。沒有"
 
+        def t_param_types():
+            # 參數表的新種類（第一百一十八次，標準框架第 1 步）：從清單挑（清單從資料拿，選項路由）、數字、存檔編號、AI 寫的指令，與「沒提到時用現在的」；
+            # 核對、補值、給 AI 看的參數說明、表單（從清單挑的只能寫清單上的）、「/」的讀法——以前只有名稱、文字、路徑、檔名寫法、名稱清單、搜尋的字
+            from agent_core.execution.direct import composite_args
+            base = tempfile.mkdtemp(prefix="params_")
+            params = [{"name": "view", "type": "option", "options_from": {"file": "zz.service.json", "key": "views"}, "required": True, "desc": "查哪一種"},
+                      {"name": "lines", "type": "number", "min": 1, "max": 500, "default": 20, "desc": "幾行"},
+                      {"name": "rid", "type": "id", "desc": "哪一份存檔"}, {"name": "cmd", "type": "command", "desc": "要跑的指令"},
+                      {"name": "where", "type": "path", "state": "cwd", "desc": "在哪裡"}, {"name": "box", "type": "name", "state": "container", "desc": "哪個容器"}]
+            skeleton = {"nodes": [{"id": "a", "tool": "list_dir", "args": [{"if": "where", "args": ["{where}"]}]}]}
+
+            def skill(ps):
+                return ("---\ntype: Skill\ntitle: 測試用\ndescription: 測試用的新參數\nversion: 1.0.0\nanswers: [\"內容\"]\n"
+                        'topology: {"depends_on": [], "sub_skills": ["list_dir"]}\n'
+                        f"parameters: {json.dumps(ps, ensure_ascii=False)}\n---\n\n# 什麼時候用\n測試。\n\n"
+                        f"# 骨架\n```json\n{json.dumps(skeleton)}\n```\n\n# 回退\n```json\n[]\n```\n\n# 策略與 SOP\n測試。\n")
+            try:
+                os.makedirs(os.path.join(base, "zz"))
+                files = {"SKILLS.md": "# zz：假的系統\n\n假的系統（唯讀）。\n\n## 複合技能\n- [probe](probe.md) — 測試用\n- [bad](bad.md) — 寫錯的\n\n"
+                                      "## 工具\n- [list_dir](../tools/list_dir.md) — 看資料夾\n",
+                         "zz.service.json": json.dumps({"views": {"robots": {}, "stations": {}, "queue": {}}}),
+                         "probe.md": skill(params),
+                         "bad.md": skill([{"name": "a", "type": "option", "desc": "沒寫清單"}, {"name": "b", "type": "number", "min": "1", "desc": "範圍不是整數"},
+                                          {"name": "c", "type": "name", "state": "box", "desc": "沒有這種現在的值"},
+                                          {"name": "d", "type": "path", "state": "cwd", "default": ".", "desc": "兩個都寫"},
+                                          {"name": "where", "type": "path", "desc": "骨架用到"}])}
+                for name, text in files.items():
+                    with open(os.path.join(base, "zz", name), "w", encoding="utf-8") as f:
+                        f.write(text)
+                got = composite.load_domain(base, os.path.join(tmp, "skills_system", "tools"), "zz")
+                assert "probe" in got["skills"] and not [x for x in got["problems"] if x.startswith("probe")], got["problems"]
+                assert sorted(x.split("：")[1] for x in got["problems"] if x.startswith("bad")) == ["a", "b", "c", "d"], got["problems"]
+                spec = got["skills"]["probe"]
+                P = {p["name"]: p for p in spec["parameters"]}
+                assert P["view"]["options"] == ["robots", "stations", "queue"], "清單從資料拿（讀法檔的 views），參數表不再抄一次"
+                # 核對：從清單挑的照清單的寫法；數字與存檔編號要在原文裡；指令不核對原文
+                vp = composite.verify_param
+                assert vp(P["view"], "車子", "Robots", "車子在哪") == ("robots", None)
+                assert vp(P["view"], "車子", "cars", "車子在哪")[0] is None and "robots、stations、queue" in vp(P["view"], "車子", "cars", "車子在哪")[1]
+                assert vp(P["lines"], "前 50 行", "50", "看前 50 行") == ("50", None) and vp(P["lines"], "前 500 行", "50", "看前 500 行")[0] is None
+                assert "1～500" in (vp(P["lines"], "前 900 行", "900", "看前 900 行")[1] or ""), "超出範圍"
+                assert vp(P["rid"], "#12 那份", "#12", "#12 那份說什麼") == ("12", None) and vp(P["rid"], "#12 那份", "13", "#12 那份說什麼")[0] is None
+                assert vp(P["cmd"], "", "  ros2 topic list  ", "原文沒有") == ("ros2 topic list", None), "AI 寫的指令不核對原文"
+                # 補值：沒提到的先用現在的（工作目錄有、目標容器沒有就不補），再用預設值
+                was = agent.target_container
+                agent.target_container = ""
+                st = {"params": {"view": {"value": "robots", "source": "contract"}}, "cwd": tmp, "auto_filled": [], "fetches": []}
+                assert composite.Runner(agent)._complete(st, spec) is None
+                assert st["params"]["where"] == {"value": agent.current_cwd, "source": "state"} and "box" not in st["params"] \
+                    and st["params"]["lines"]["value"] == 20, st["params"]
+                agent.target_container = "cam_box"
+                st = {"params": {"view": {"value": "robots", "source": "contract"}}, "cwd": tmp, "auto_filled": [], "fetches": []}
+                composite.Runner(agent)._complete(st, spec)
+                agent.target_container = was
+                assert st["params"]["box"] == {"value": "cam_box", "source": "state"}, st["params"]
+                # 給 AI 看的參數說明與表單
+                rows = domain_session.DomainSession._param_rows(spec)
+                assert "- view（從這幾個挑一個：robots、stations、queue，必填）：查哪一種" in rows and "- where（路徑，沒有提到就用現在的工作目錄）：在哪裡" in rows \
+                    and "- rid（存檔編號（#數字），沒有提到就不用）" in rows and "- box（名稱，沒有提到就用現在的目標容器）" in rows, rows
+                schema = domain_form_schema(["view", "lines"], {"view": P["view"]["options"]})["properties"]["params"]["properties"]
+                assert schema["view"]["properties"]["value"]["enum"] == ["robots", "stations", "queue", ""] and "enum" not in schema["lines"]["properties"]["value"], schema
+                # 「/」：照種類讀
+                got2, err = composite_args(spec["parameters"], "Robots 50 #12 'ls -la'")
+                assert err is None and {k: v["value"] for k, v in got2.items()} == {"view": "robots", "lines": "50", "rid": "12", "cmd": "ls -la"}, (got2, err)
+                assert composite_args(spec["parameters"], "cars")[1] == "view「cars」要是這幾個之一：robots、stations、queue"
+                assert composite_args(spec["parameters"], "robots 900")[1] == "lines「900」要是整數（1～500）"
+                assert composite_args(spec["parameters"], "robots 5 x12")[1] == "rid「x12」要是存檔編號（#數字）"
+            finally:
+                shutil.rmtree(base, ignore_errors=True)
+
+        def t_handbook_open():
+            # 通用的手冊（第一百一十八次，標準框架第 1 步）：還沒有固定做法的領域先寫一節「自己查」，〈做法〉搬進那一節的「提示」（好幾行，下面縮排）——
+            # 手冊只有這種節時不叫 AI 挑節、提示全部放在技能清單原本〈做法〉的位置；混著固定做法的手冊，AI 挑到那一節才放（字跟原本〈做法〉一樣）
+            from agent_core.common import knowledge, prompt_files
+            from agent_core.domain_session import handbook
+            hint = "- 先看 A（`list_dir .`）\n- **常見情況**：\n  - 停了：看 B"
+            open_part = "## 這個領域的事\n- 人會怎麼說：這個領域的任何事\n- 做法：自己查\n- 提示：\n" + "".join(f"  {x}\n" for x in hint.split("\n"))
+            fixed = "## 看資料夾\n- 人會怎麼說：資料夾裡有什麼\n- 認得的字：資料夾\n- 做法：list_dir .\n"
+            head = "---\ntype: Handbook\ntitle: 測試\n---\n\n# 寫法\n給人看的。\n\n"
+            asks, bad = handbook.parse(head + open_part, "zz/HANDBOOK.md", {}, ["list_dir"])
+            assert not bad and len(asks) == 1 and asks[0]["open"] and asks[0]["hint"] == hint, (bad, asks)
+            _, bad = handbook.parse(head + fixed.replace("- 做法：list_dir .\n", "- 做法：list_dir .\n- 提示：不行\n"), "zz/HANDBOOK.md", {}, ["list_dir"])
+            assert bad and "「提示」只寫在做法是「自己查」的節" in bad[0], bad
+            assert knowledge.sections("## a\n- x：1\n  2\n", ("x",))[1][0]["lines"] == {"x": "1"}, "別的標籤下面縮排的行照舊不收（給人看的換行）"
+            assert knowledge.sections("## a\n- x：1\n  2\n\n  3\n", ("x",), ("x",))[1][0]["lines"] == {"x": "1\n2"}, "空行就結束"
+            base = tempfile.mkdtemp(prefix="handbook_open_")
+            try:
+                for name, book in (("zz", open_part), ("yy", open_part + "\n" + fixed)):
+                    os.makedirs(os.path.join(base, name))
+                    with open(os.path.join(base, name, "SKILLS.md"), "w", encoding="utf-8") as f:
+                        f.write(f"# {name}：假的系統\n\n假的系統（唯讀）。\n\n## 工具\n- [list_dir](../tools/list_dir.md) — 看資料夾\n")
+                    with open(os.path.join(base, name, "HANDBOOK.md"), "w", encoding="utf-8") as f:
+                        f.write(head + book)
+                reg = agent.domain_registry()
+                reg = dict(reg, domains=dict(reg["domains"], **{n: composite.load_domain(base, os.path.join(tmp, "skills_system", "tools"), n) for n in ("zz", "yy")}))
+                assert [len(reg["domains"][n]["asks"]) for n in ("zz", "yy")] == [1, 2] and not reg["domains"]["zz"]["problems"], reg["domains"]["zz"]["problems"]
+                session = domain_session.DomainSession(agent, reg)
+                row = prompt_files.load("domain/session.md", "skills_practice", practice=hint)
+                assert row in session._skills_text({"domains": ["zz"]}), "手冊只有自己查的節：提示放在〈做法〉的位置（字跟原本〈做法〉一樣）"
+                assert row not in session._skills_text({"domains": ["yy"]}) and row in session._skills_text({"domains": ["yy"], "book": {"opened": ["這個領域的事"]}}), \
+                    "混著固定做法的：AI 挑到那一節才放"
+                job = {"id": session.store.new_id(), "items": ["zz 那邊怎麼了"], "question": "zz 那邊怎麼了"}
+
+                def boom(**kw):
+                    raise AssertionError("手冊只有自己查的節：不叫 AI 挑節")
+                ollama.chat = boom
+                assert session._book(job, {"domain": "zz", "found": [], "lost": [], "read": [], "whole": False}) is None and "自己查" in job["book"]["none"], job["book"]
+            finally:
+                shutil.rmtree(base, ignore_errors=True)
+
         def t_reply_order():
             # 回覆的欄位順序就是生成順序（Ollama 照 schema 的順序輸出）。主 session：action 一律放最後——answers 排在 action 後面時，
             # 模型照範例寫完 action 要收尾的 `"}}` 不合法，結尾的符號寫進了 args（三階層第 5 步 5-3 的評測）；AGENT.md 的每個範例照這個順序、
@@ -1339,6 +1449,41 @@ def main():
             assert job["steps"][0]["status"] == "DENIED" and job["asked"][0]["approve"] is False, job["steps"]
             assert job["status"] == "done" and not agent.domain_pending
             assert "使用者回答「否」之後" in tools_of(events2)[0], tools_of(events2)[0][:200]
+
+        def t_composite_guard():
+            # 骨架裡會改東西的一步（第一百一十八次，標準框架第 1 步）：以前整個技能當成失敗；現在停在確認關卡、轉問人，
+            # 同意從那一步接著跑（前面跑過的不重跑），拒絕的那一步記成沒有成功、技能的狀態照實寫
+            real = agent.guard_check
+
+            def guard(parsed):
+                a = parsed.get("action") or {}
+                if "code_ast_reader" in str(a.get("command")) and "use.py" in str(a.get("args")):
+                    return {"skill": "code_ast_reader", "script": "code_ast_reader_cmd.py", "command": f"{a['command']} {a['args']}", "reason": "測試用"}
+                return real(parsed)
+            agent.guard_check = guard
+            try:
+                for said, approve, status in (("是", True, "done"), ("否", False, "stopped")):
+                    fake = FakeChat(main=[task("找 pkg 裡的 alpha 哪裡用到", ["哪裡用到"]), say("好")],
+                                    session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="py_usage"),
+                                             fill(params=[("name", "alpha", "alpha"), ("path", "pkg", "pkg")])])
+                    events, waiting = turn("pkg 裡的 alpha 哪裡用到？", fake)
+                    assert waiting and agent.domain_pending and agent.domain_pending["kind"] == "guard", "停在確認關卡（以前整個技能當成失敗、沒有問人）"
+                    assert "use.py" in agent.domain_pending["question"], agent.domain_pending["question"][:300]
+                    job = last_job()
+                    assert job["status"] == "need_user" and not job["steps"], "停下來時還沒記成一步"
+                    ran = len(agent.trajectory)
+                    flows.answer_domain_turn(said, [])
+                    job = last_job()
+                    comp = [s for s in job["steps"] if s["kind"] == "composite"]
+                    assert len(comp) == 1 and comp[0]["status"] == status and comp[0]["guard"] == {"approve": approve}, comp
+                    refs = [o for o in comp[0]["composite"]["outputs"] if o["tool"] == "code_ast_reader"]
+                    assert sorted(o["state"] for o in refs) == (["done", "done"] if approve else ["denied", "done"]), refs
+                    scripts = [r["script"] for r in agent.trajectory[ran:]]
+                    assert scripts.count("code_ast_reader_cmd.py") == (1 if approve else 0) and "grep_cmd.py" not in scripts, \
+                        ("接著跑只跑停下來的那一步（前面跑過的不重跑）", scripts)
+                    assert job["asked"][-1]["approve"] is approve and not agent.domain_pending, job["asked"]
+            finally:
+                agent.guard_check = real
 
         def t_guard_previous_domain():
             # 確認關卡寫出之前做過同樣的動作（框架討論紀錄第 45 輪）：領域 session 停在確認關卡時，問使用者的說明與交回主模型的文字都有那一行
@@ -6004,6 +6149,8 @@ def main():
                           "多模態的清單有 image_zoom 的說明與〈做法〉", t_index_lines),
                          ("現在做不到的（〈再確認〉）：領域文件開頭那一行，選了那個領域才放在技能清單最上面，領域清單與主 session 看不到、沒寫的不變；"
                           "回報寫「現在做不到」的照它寫，不加「查不到」", t_domain_limits),
+                         ("參數表的新種類：從清單挑（清單從資料拿）、數字、存檔編號、AI 寫的指令，與沒提到時用現在的；核對、補值、參數說明、表單、「/」的讀法", t_param_types),
+                         ("通用的手冊：只有「自己查」的節時不叫 AI 挑節、提示（好幾行）放在〈做法〉的位置；混著固定做法的 AI 挑到才放；提示只寫在自己查的節", t_handbook_open),
                          ("回覆的欄位順序（主 session 的 action 最後；領域 session 照說明的順序）", t_reply_order), ("擋領域的工具與有骨架的技能；一個工具一個主人（調度系統只讀調度系統），主 session 自己做關著時它的工具也擋", t_gate),
                          ("主 session 把領域的名稱當技能：說明要交辦；看到的字不寫識別名稱", t_domain_named),
                          ("交辦的核對", t_task_checks), ("交辦的每一項是使用者的原話（核對、帶到領域 session、追問時用之前的訊息）", t_quote),
@@ -6030,7 +6177,7 @@ def main():
                           "（否＝那個動作與之後的工具、交辦都不執行、照實說；是＝執行那個動作、同一回合不再問；Web 同意執行之後的工具也問）、"
                           "用完技能的上限改成做不完（不請它回報、同一回合不再交辦）、26b 照舊、評測另記 limit_asks", t_model_limits),
                          ("領域的工具回連不到正在跑的系統：那個領域這一次交辦拿掉、交回重選、再選擋下、schema 不列、程式要的重選不算上限；別的錯誤照舊", t_domain_unreachable),
-                         ("ROS 節點的參數與預設值：node_params 列出 C++ 與 Python 節點宣告參數的那幾行", t_node_params), ("確認關卡", t_guard), ("確認關卡寫出之前做過同樣的動作（領域 session 的說明與交回主模型的文字）", t_guard_previous_domain), ("使用者這一句話裡拒絕過的技能：換參數再選不再問、記成拒絕；查詢照常執行；同一回合再交辦也不問；下一句話照常問", t_denied_again), ("派工單的參數解析就錯時確認關卡不問（腳本自己會拒絕）", t_guard_parse_error), ("長的結果照舊提煉", t_long_output), ("再交辦帶著上一次的經過", t_previous),
+                         ("ROS 節點的參數與預設值：node_params 列出 C++ 與 Python 節點宣告參數的那幾行", t_node_params), ("確認關卡", t_guard), ("骨架裡會改東西的一步：停在確認關卡、轉問人；同意從那一步接著跑（前面的不重跑），拒絕的那一步記成沒有成功", t_composite_guard), ("確認關卡寫出之前做過同樣的動作（領域 session 的說明與交回主模型的文字）", t_guard_previous_domain), ("使用者這一句話裡拒絕過的技能：換參數再選不再問、記成拒絕；查詢照常執行；同一回合再交辦也不問；下一句話照常問", t_denied_again), ("派工單的參數解析就錯時確認關卡不問（腳本自己會拒絕）", t_guard_parse_error), ("長的結果照舊提煉", t_long_output), ("再交辦帶著上一次的經過", t_previous),
                          ("主 session 依報告回答的核對", t_main_check), ("依報告回答漏了報告的編號與數字：交回修一次", t_kept),
                          ("回答的文字寫了存檔的 #編號：交回修一次（回報與主 session 的回答；使用者自己寫了的、查不到的原因不擋）", t_archive_id),
                          ("要建議的項目：別的項目查到了，回報與主 session 的回答都不收「查不到」、交回一次；都查不到、問程式怎麼處理（事實）的照收；"

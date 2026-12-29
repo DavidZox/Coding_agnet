@@ -1016,7 +1016,7 @@ def reorder(order):
 # MOVE：把一張搬到另一張後面（可以跨段；搬完再照 ORDER 排段）；ALIAS：拿掉的那一張的連結改指到併進去的那一張。
 HB = next((("data", k) for k, d in enumerate(D["data"]) if d["key"] == "handbook"), None)
 MOVE = [("modules", "plain_what"), ("five", "modules"),
-        ("five_where", "ch4"), ("five_asks", HB), ("anchors", "five_asks"), ("case", "parts2"), ("remember", "case")]
+        ("five_where", "ch4"), ("five_std", "five_where"), ("five_asks", HB), ("anchors", "five_asks"), ("case", "parts2"), ("remember", "case")]
 ALIAS = {"plain_modules": "modules", "plain_five": "five", "five_walk": ("ask", 0), "main_calls": "ai_main", "ch2": "remind", "recall_div": "recall", "ch5": "case"}
 
 

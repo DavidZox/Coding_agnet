@@ -6,7 +6,8 @@
   照舊交給主對話。關掉的領域（或「主 session 自己做」）的技能認得、不列、不執行（orchestrator.switched_off；第八十一次）。
 - 參數照那個技能自己的規格讀：腳本有 parse_args 的先用它檢查（edg.parse），讀不懂照實說用法（規格〈語法〉的那幾行），不交給 AI 猜；
   有骨架的技能照規格的 parameters（照順序填，或 `--<參數名> <值>`；清單用「、」或「,」分開），值是人自己打的、不核對原文（核對原文是怕 AI 抄錯）。
-- 會改東西的經過同一個確認關卡（guard_check）：回 guard，呼叫端問了人、按了同意再用 approved=True 叫一次。
+- 會改東西的經過同一個確認關卡（guard_check）：回 guard，呼叫端問了人、按了同意再用 approved=True 叫一次。有骨架的技能是跑到會改東西的
+  那一步才停（composite 的 need_user）：跑到哪裡記在問的那一筆（paused），按了同意從那裡接著跑（composite.Runner.resume），前面的步驟不重跑。
 - 執行：腳本照 run_script（#編號、收據）；在網頁背景跑的交給網頁登記的那一段（background_skills；run_background，CLI 沒有登記照實說）；
   有骨架的照領域 session 一樣的 composite.Runner（補路徑、照圖執行、回退），不交給修正的模型（fixer=False）——要人決定的（路徑找到好幾個、
   少了參數）照實列出來，候選附上改好的那一句（網頁做成按鈕，點了放進輸入框），不替人挑。
@@ -30,7 +31,7 @@ DIRECT = re.compile(r"^/([A-Za-z_][A-Za-z0-9_]*)(?:(?:\s+|(?=[^\x00-\x7f]))(.*))
 _SYNTAX = re.compile(r"`EXECUTE:\s*(?:scripts/)?[\w.-]+\s*([^`]*)`")   # 在網頁背景跑的技能沒有腳本：寫 `EXECUTE: <技能名> <參數>`
 _LIST = re.compile(r"[、,，;；]+")
 _TYPE_SAY = {"name": "一個名稱（英文字母或底線開頭，只有英數字與底線）", "words": "名稱或短詞（好幾個用「、」或「,」分開；不要有 | 與括號）",
-             "names": "目錄的名稱（好幾個用「、」或「,」分開）"}
+             "names": "目錄的名稱（好幾個用「、」或「,」分開）", "number": "整數", "id": "存檔編號（#數字）"}
 
 
 def parse_direct(text):
@@ -41,7 +42,8 @@ def parse_direct(text):
 
 def composite_args(params, rest):
     """有骨架的技能的「/」參數 → ({名稱: {"value", "quote", "source": "user"}}, 錯誤的文字或 None)。照規格 parameters 的順序填（用 --<參數名>
-    填過的跳過），或 --<參數名> <值>；words 與 names 的值是清單（「、」「,」分開）。值照種類檢查（名稱、搜尋的字、目錄名稱），不核對原文。"""
+    填過的跳過），或 --<參數名> <值>；words 與 names 的值是清單（「、」「,」分開）。值照種類檢查（名稱、搜尋的字、目錄名稱；從清單挑的要是清單上的
+    一個（大小寫不同照清單的寫法）、數字是整數而且在範圍裡、存檔編號是 #數字、指令照原樣），不核對原文。"""
     try:
         argv = shlex.split(rest)
     except ValueError:
@@ -66,13 +68,24 @@ def composite_args(params, rest):
         return None, "少了必填的參數：" + "、".join(missing)
     out = {}
     for name, raw in got.items():
-        t = by[name]["type"]
-        value = (composite.words_of(raw) if t == "words" else [x.strip() for x in _LIST.split(raw) if x.strip()] if t == "names" else raw)
+        p = by[name]
+        t = p["type"]
+        if t == "option":
+            hit = next((o for o in p["options"] if o.lower() == raw.lower()), None)
+            if hit is None:
+                return None, f"{name}「{raw}」要是這幾個之一：{'、'.join(p['options'])}"
+            out[name] = {"value": hit, "quote": raw, "source": "user"}
+            continue
+        m = re.fullmatch(r"#?(\d+)", raw) if t == "id" else None
+        value = (composite.words_of(raw) if t == "words" else [x.strip() for x in _LIST.split(raw) if x.strip()] if t == "names"
+                 else m.group(1) if m else raw)
         bad = (t == "name" and not composite._IDENT.match(value)) or \
               (t == "words" and (not value or any(not composite.WORD.match(x) or x.startswith("-") for x in value))) or \
-              (t == "names" and (not value or any(not composite._DIRNAME.match(x) for x in value)))
+              (t == "names" and (not value or any(not composite._DIRNAME.match(x) for x in value))) or \
+              (t == "number" and not (re.fullmatch(r"-?\d+", raw) and p.get("min", int(raw)) <= int(raw) <= p.get("max", int(raw)))) or \
+              (t == "id" and m is None)
         if bad:
-            return None, f"{name}「{raw}」要是{_TYPE_SAY[t]}"
+            return None, f"{name}「{raw}」要是{_TYPE_SAY[t]}" + (f"（{p.get('min', '—')}～{p.get('max', '—')}）" if t == "number" and ("min" in p or "max" in p) else "")
         out[name] = {"value": value, "quote": raw, "source": "user"}
     return out, None
 
@@ -176,7 +189,7 @@ class DirectMixin:
         elif off:                                       # 關掉的領域（或主 session 自己做）的技能：誰都不能用，不執行（第八十一次）
             out = {"status": "off", "text": f"[ERROR] /{name} 是{off}的技能，現在沒有啟用，沒有執行。要用的話到「系統參數」的〈啟用的領域〉打開。"}
         elif kind == "composite":
-            out = self._direct_composite(name, spec, rest, job)
+            out = self._direct_composite(name, spec, rest, job, store.load(after) if approved and after else None)
         elif kind == "background":
             out = self._direct_background(name, rest, job)
         else:
@@ -228,15 +241,25 @@ class DirectMixin:
         return {"status": "ran", "text": output, "result_id": self.last_result_id, "result_file": self.last_result_file,
                 "events": self.pop_ui_events()}
 
-    def _direct_composite(self, name, spec, rest, job):
+    def _direct_composite(self, name, spec, rest, job, asked=None):
+        """asked：人按了同意的那一筆（問的時候存的；有 paused＝骨架停在確認關卡，從那裡接著跑）。"""
         domain, sk = spec
-        usage = self._usage(name, "composite", spec)[0]
-        params, err = composite_args(sk["parameters"], rest)
-        job["parse"] = {"checked": "規格的 parameters", "params": {k: v["value"] for k, v in (params or {}).items()}, "error": err}
-        if err:
-            return {"status": "usage", "text": f"[ERROR] {err}\n用法：{usage}\n" + "\n".join(f"- {p['name']}：{p['desc']}" for p in sk["parameters"])}
-        res = composite.Runner(self, fixer=False, note=self._direct_note).run(domain, name, params)
+        runner = composite.Runner(self, fixer=False, note=self._direct_note)
+        if asked and asked.get("paused"):
+            job.update(parse=asked.get("parse"), guard={"asked": True, "approved": True, "node": (asked.get("guard") or {}).get("node")})
+            res = runner.resume(domain, asked["paused"], True)
+        else:
+            usage = self._usage(name, "composite", spec)[0]
+            params, err = composite_args(sk["parameters"], rest)
+            job["parse"] = {"checked": "規格的 parameters", "params": {k: v["value"] for k, v in (params or {}).items()}, "error": err}
+            if err:
+                return {"status": "usage", "text": f"[ERROR] {err}\n用法：{usage}\n" + "\n".join(f"- {p['name']}：{p['desc']}" for p in sk["parameters"])}
+            res = runner.run(domain, name, params)
         job["composite"] = {k: res[k] for k in ("skill", "status", "note", "need", "switched", "auto_filled", "edg_jobs")}
+        if res["status"] == "need_user":            # 跑到會改東西的那一步：先問人（跑到哪裡存在這一筆，按了同意再接著跑）
+            guard = res["guard"]["guard"]
+            job.update(paused=res, guard={"asked": True, "reason": guard.get("reason"), "node": res["guard"]["node"]})
+            return {"status": "guard", "guard": guard, "text": self.guard_prompt_text(guard, by="你打的這一句")}
         lines = [f"[PASS] /{name}：{composite.STATUS_TEXT[res['status']]}（有骨架的技能，程式照圖執行，沒有叫 AI）" if res["status"] == "done"
                  else f"[ERROR] /{name}：{composite.STATUS_TEXT[res['status']]}" + (f"（{res['note']}）" if res["note"] else "")]
         lines.append("- 參數：" + "；".join(f"{k}＝{'、'.join(v['value']) if isinstance(v['value'], list) else v['value']}" for k, v in res["params"].items()))
