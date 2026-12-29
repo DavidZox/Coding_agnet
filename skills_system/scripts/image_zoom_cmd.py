@@ -6,6 +6,7 @@ MAX_DEPTH 層為止，最後把挑好的圖（一張或幾張，前面一定附�
 給模型的字在 prompts/vision/zoom.md。這裡是技能的外殼：參數、讀圖、來源（site_map 的局部圖——旁邊有同名的 .json——用 site_map 重畫、換成地圖座標
 （公尺）與離焦點多遠，第一張另外可以挑障礙的分塊 B1、B2…）、呼叫模型（vision 的 analyze；VISION_MODEL，沒設用 ZOOM_MODEL）、存檔（logs/image_zoom_jobs/<編號>/：job.json、
 calls.jsonl、view*.png、final*.png）與給模型的文字。整個技能 TIMEOUT_SECONDS 秒。
+parse_args(argv) 是純函式；收據（_receipt_common）記框了幾個、一定要找的找到幾個、放大幾層、叫了模型幾次、存檔在哪。
 """
 import json
 import math
@@ -19,6 +20,7 @@ for _p in (_HERE, _PROJECT_ROOT):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 import _path_common as pc  # noqa: E402
+from _receipt_common import fail, main, result  # noqa: E402
 
 ZOOM_MODEL = "gemma4:26b"        # 沒設 VISION_MODEL 時用的視覺模型：切塊放大量過 e4b 只有 26b 的三到五成（設計筆記 2.131）；image_inspect、附圖的提取照舊
 TIMEOUT_SECONDS = 300            # 整個技能（每一次呼叫的逾時照剩下的時間給）；必須低於 Agent_Runner.TOOL_EXEC_TIMEOUT (600)
@@ -109,17 +111,23 @@ class _Map:
 
 
 def _next(msg):
+    """視覺模型的錯誤 → (下一步, 收據的種類)。"""
     if "無法連線" in msg or "connect" in msg.lower():
-        return "請使用者啟動 Ollama（ollama serve）；不要重試"
+        return "請使用者啟動 Ollama（ollama serve）；不要重試", "env"
     if "模型不存在" in msg or "ollama pull" in msg:
-        return "請使用者先下載視覺模型（訊息裡的 ollama pull 指令），或改用 image_inspect 看整張；不要重試"
+        return "請使用者先下載視覺模型（訊息裡的 ollama pull 指令），或改用 image_inspect 看整張；不要重試", "env"
     if "逾時" in msg:
-        return "改問更具體的問題，或請使用者先裁切出要看的那一部分"
+        return "改問更具體的問題，或請使用者先裁切出要看的那一部分", "timeout"
     if "超過上限" in msg:
-        return "請使用者先縮小或裁切影像（20MB 以內）"
+        return "請使用者先縮小或裁切影像（20MB 以內）", "args"
     if "是目錄" in msg:
-        return "給目錄裡的影像檔路徑（用 list_dir 或 find_file \"*.png\" 找）"
-    return "確認是影像檔（PNG／JPEG／WebP／BMP／GIF）；看不出原因就把錯誤告訴使用者"
+        return "給目錄裡的影像檔路徑（用 list_dir 或 find_file \"*.png\" 找）", "args"
+    return "確認是影像檔（PNG／JPEG／WebP／BMP／GIF）；看不出原因就把錯誤告訴使用者", "args"
+
+
+def _vision_error(e, tail=""):
+    step, kind = _next(str(e))
+    return fail(f"[ERROR] {e}。下一步：{step}。{tail}", kind)
 
 
 def _fmt(src, rect):
@@ -137,7 +145,7 @@ def _where_text(src, b):
 def _report(src, job, jdir):
     from vision import zoom
     if job["answer"] is None:
-        return f"[ERROR] 模型的回答不能用（不是 JSON）。下一步：再試一次；還是不行改用 image_inspect 看整張圖。（存檔：{jdir}）"
+        return fail(f"[ERROR] 模型的回答不能用（不是 JSON）。下一步：再試一次；還是不行改用 image_inspect 看整張圖。（存檔：{jdir}）", "env")
     views, ans = job["views"], job["answer"].strip() or "（沒有寫回答）"
     w0 = zoom.span(views[0]["rect"])
     head = ans.splitlines()[0]
@@ -168,6 +176,8 @@ def _report(src, job, jdir):
     if job["notes"]:
         lines += ["## 注意"] + [f"- {x}" for x in job["notes"]]
     lines += ["## 圖"] + [f"- 圖 {k}：{views[n]['final_png']}" for k, n in enumerate(job["shown"], 1)]
+    result("pass", counts={"boxes": len(job["boxes"]), "depth": depth, "calls": job["calls"], **({"found": len(job["found"])} if job["find"] else {})},
+           image=job["image"], job_dir=jdir, model=job["model"])
     return "\n".join(lines + [f"存檔：{jdir}"])
 
 
@@ -190,22 +200,22 @@ def zoom_job(image, question, options=None, max_depth=None, find=None):
     from vision.inference import analyze
     path = os.path.abspath(pc.expand(image))
     if not os.path.exists(path):
-        return pc.not_found(image, "file", "影像檔"), None
+        return fail(pc.not_found(image, "file", "影像檔")), None
     t0 = time.time()
     try:
         img = from_file(path)
     except Image.DecompressionBombError as e:
-        return (f"[ERROR] 影像的像素太多，Pillow 拒絕開啟（防止解壓縮炸彈：{e}）。下一步：請使用者先縮小或裁切影像再看；不要重試同一個檔案。"), None
+        return fail(f"[ERROR] 影像的像素太多，Pillow 拒絕開啟（防止解壓縮炸彈：{e}）。下一步：請使用者先縮小或裁切影像再看；不要重試同一個檔案。", "args"), None
     except VisionError as e:
-        return f"[ERROR] {e}。下一步：{_next(str(e))}。", None
+        return _vision_error(e), None
     store = JobStore(JOBS)
     jid = store.new_id()
     rec = _view_record(path)
     try:
         src = _Map(rec, store.path(jid)) if rec else zoom.Photo(img)
     except (OSError, ValueError, KeyError, TypeError) as e:
-        return (f"[ERROR] {os.path.splitext(path)[0]}.json 是 site_map 的局部圖的紀錄，但照它重畫不了（{type(e).__name__}: {e}）。"
-                f"下一步：用 site_map --at 重新畫一張；或把 .json 移開，當成一般的圖看。"), None
+        return fail(f"[ERROR] {os.path.splitext(path)[0]}.json 是 site_map 的局部圖的紀錄，但照它重畫不了（{type(e).__name__}: {e}）。"
+                    f"下一步：用 site_map --at 重新畫一張；或把 .json 移開，當成一般的圖看。", "args"), None
     calls, model = [], os.environ.get("VISION_MODEL") or ZOOM_MODEL
 
     def ask(step, system, user, images, schema, timeout):
@@ -227,7 +237,7 @@ def zoom_job(image, question, options=None, max_depth=None, find=None):
         job = zoom.run(src, question, ask, save, t0 + TIMEOUT_SECONDS, max_depth, find)
     except VisionError as e:
         store.save({"id": jid, "image": path, "question": question, "error": str(e)})
-        return f"[ERROR] {e}。下一步：{_next(str(e))}。（存檔：{store.path(jid)}）", None
+        return _vision_error(e, f"（存檔：{store.path(jid)}）"), None
     job.update(id=jid, image=path, question=question, mode=src.kind, model=model, calls=len(calls), seconds=round(time.time() - t0, 1))
     store.save(dict(job, views=[{k: x for k, x in v.items() if k not in ("content", "blocks")} for v in job["views"]]))
     return _report(src, job, store.path(jid)), job
@@ -236,13 +246,9 @@ def zoom_job(image, question, options=None, max_depth=None, find=None):
 def execute(argv):
     opts, err = parse_args(argv)
     if err:
-        return err
+        return fail(err, "args")
     return zoom_job(opts["image"], opts["question"], find=opts["find"])[0]
 
 
-def main():
-    print(execute(sys.argv[1:]))
-
-
 if __name__ == "__main__":
-    main()
+    main(execute, "image_zoom")

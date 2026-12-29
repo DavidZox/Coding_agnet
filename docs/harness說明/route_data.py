@@ -327,7 +327,7 @@ def collect(d, ref, ask, talk=""):
         {"n": 3, "name": "AI 挑一節", "actor": "AI", "value": f"第 {picks[0]['matter']} 行〈{ask['part']}〉", "link": at["pick"],
          "refs": [(R("agent_core/domain_session/domain_session.py", "def _book_pick"), "挑；程式核對管不管得到")]},
         {"n": 4, "name": "程式照那一節的做法做", "actor": "程式", "value": f"{ask['step']['skill']} {ask['step']['args']} → #1", "link": at["run"],
-         "refs": [(R("agent_core/domain_session/handbook.py", "def plan"), "做法填名字"), (R("skills_system/scripts/status_check_cmd.py", "def main"), "讀調度系統、照流程卡寫")]},
+         "refs": [(R("agent_core/domain_session/handbook.py", "def plan"), "做法填名字"), (R("skills_system/scripts/status_check_cmd.py", "def execute"), "讀調度系統、照流程卡寫")]},
         {"n": 5, "name": "AI 寫一兩句", "actor": "AI", "value": say, "link": at["say"],
          "refs": [(R("agent_core/domain_session/domain_session.py", "def _book_answer"), "照結果寫")]},
         {"n": 6, "name": "程式核對、給人看", "actor": "程式", "value": "號碼、名字、時間都要在 #1 裡；下面附原文；直接回給人", "link": at["show"],

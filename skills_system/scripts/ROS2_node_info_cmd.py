@@ -12,6 +12,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _docker_common import (clip, describe_failure, domain_text, ros2_run, split_container_arg,  # noqa: E402
                             with_target_marker)
+from _receipt_common import fail, main, result  # noqa: E402
 
 TIMEOUT_SECONDS = 30
 USAGE = ("用法: scripts/ROS2_node_info_cmd.py [container_name] <node_name>"
@@ -23,8 +24,9 @@ STANDARD_SERVICES = ("describe_parameters", "get_parameter_types", "get_paramete
 NODES_TAG = "@@CAH_NODES@@"
 
 
-def parse_cli(argv):
-    """回傳 (container, node, error)。一個參數＝node（容器用目標容器）；兩個＝容器＋node（容器要對得到）。"""
+def parse_args(argv):
+    """→ (容器名稱（沒寫是空的）, node, None) 或 (None, None, [ERROR]…)。純函式：不查 docker——一個參數＝node（容器用目標容器）；
+    兩個＝容器＋node（容器對不對執行時才查）。"""
     args = [a.strip() for a in argv if a.strip()]
     if not args:
         return None, None, f"[ERROR] 參數不足，需要節點名稱。下一步：不知道名稱就先用 ROS2_node_list。\n{USAGE}"
@@ -35,11 +37,8 @@ def parse_cli(argv):
         return None, None, f"[ERROR] 參數太多：{' '.join(args)}。一次查一個 node。\n{USAGE}"
     if len(args) == 2 and args[0].startswith("/"):
         return None, None, f"[ERROR] 兩個參數時第一個要是容器名稱，收到 {args[0]!r}（一次查一個 node）。\n{USAGE}"
-    container, rest, err = split_container_arg(args, USAGE, must=len(args) == 2)
-    if err:
-        return None, None, err
-    node = rest[0]
-    return container, node if node.startswith("/") else "/" + node, None
+    node = args[-1]
+    return (args[0] if len(args) == 2 else ""), (node if node.startswith("/") else "/" + node), None
 
 
 def parse_info(text):
@@ -81,6 +80,8 @@ def report(node, container, out, env):
             lines += items
     if not sections:
         lines.append(clip(out, 2000) or "（ros2 node info 沒有輸出）")
+    result("pass", counts={**{key.lower().replace(" ", "_"): len(sections.get(key, [])) for key in SECTIONS}, "standard_services": hidden},
+           node=node, container=container, domain=(env or {}).get("domain"))
     return "\n".join(lines)
 
 
@@ -101,27 +102,29 @@ def run_node_info(container, node):
     container = (container or "").strip()
     node = (node or "").strip()
     if not container or not node:
-        return f"[ERROR] 參數不足，需要容器名稱與節點名稱。\n{USAGE}"
+        return fail(f"[ERROR] 參數不足，需要容器名稱與節點名稱。\n{USAGE}", "args")
     q = shlex.quote(node)
     cmd = (f"ros2 node info {q}; _rc=$?; if [ $_rc -ne 0 ]; then echo {NODES_TAG}; ros2 node list 2>/dev/null; fi; exit $_rc")
     res = ros2_run(container, cmd, TIMEOUT_SECONDS)
     out = res.get("out") or ""
     if res["kind"] == "error" and NODES_TAG in out and "unable to find node" in (res.get("err") or "").lower():
-        return not_found(node, container, out.split(NODES_TAG, 1)[1], res.get("env"), res.get("err"))
+        return fail(not_found(node, container, out.split(NODES_TAG, 1)[1], res.get("env"), res.get("err")), "args")
     if res["kind"] != "ok":
         res["out"] = out.split(NODES_TAG, 1)[0]
-        return describe_failure(res, f"容器 '{container}' 內的 `ros2 node info {node}`", TIMEOUT_SECONDS, container=container,
-                                timeout_hint="ros2 discovery 沒有回應：確認容器內的 ROS 2 daemon 與 DDS 網路設定（ROS2_domain_id 看 domain）。")
+        return fail(describe_failure(res, f"容器 '{container}' 內的 `ros2 node info {node}`", TIMEOUT_SECONDS, container=container,
+                                     timeout_hint="ros2 discovery 沒有回應：確認容器內的 ROS 2 daemon 與 DDS 網路設定（ROS2_domain_id 看 domain）。"))
     return with_target_marker(report(node, container, out, res.get("env")), container)
 
 
+def execute(argv):
+    arg, node, err = parse_args(argv)
+    if err:
+        return fail(err, "args")
+    container, _rest, err = split_container_arg([arg] if arg else [], USAGE, must=bool(arg))
+    if err:
+        return fail(err)
+    return run_node_info(container, node)
+
+
 if __name__ == "__main__":
-    try:
-        container, node, err = parse_cli(sys.argv[1:])
-        if err:
-            print(err)
-            sys.exit(0)
-        print(run_node_info(container, node))
-    except Exception as e:      # noqa: BLE001
-        print(f"[ERROR] ROS2_node_info 未預期的例外：{type(e).__name__}: {e}", file=sys.stderr)
-        sys.exit(1)
+    main(execute, "ROS2_node_info")

@@ -361,11 +361,11 @@ def collect(run, ref, out):
     z, cmd, sm = "vision/zoom.py", "skills_system/scripts/image_zoom_cmd.py", "skills_system/scripts/site_map_cmd.py"
     skills = [
         {"name": "image_zoom", "say": "切塊放大：小字、編號、遠處的東西；框出位置（程式換回原圖或地圖的公尺）", "who": "程式＋AI",
-         "refs": [[ref(z, "def run("), "切塊放大"], [ref(cmd, "def main("), "技能"]]},
+         "refs": [[ref(z, "def run("), "切塊放大"], [ref(cmd, "def execute("), "技能"]]},
         {"name": "image_inspect", "say": "看整張：整張的描述、抄文字", "who": "AI",
          "refs": [[ref("vision/inference.py", "def analyze("), "整張問一次"]]},
         {"name": "site_map", "say": "場域地圖：佔據地圖與拓樸疊在一起，程式算通道寬、分支、不一致、局部圖", "who": "程式",
-         "refs": [[ref(sm, "def load("), "讀地圖套件"], [ref(sm, "def main("), "技能"], [ref("agent_core/retrieval/geometry.py", "def closest("), "點到線段（跟位置共用）"]]},
+         "refs": [[ref(sm, "def load("), "讀地圖套件"], [ref(sm, "def execute("), "技能"], [ref("agent_core/retrieval/geometry.py", "def closest("), "點到線段（跟位置共用）"]]},
     ]
     how = [[ref("skills_system/multimodal/SKILLS.md", "`image_zoom`（問題寫清楚要找什麼）"), "交辦：領域 session 選多模態的領域，照〈做法〉選 image_zoom"],
            [ref("agent_core/execution/direct.py", "def run_direct"), "人自己打「/image_zoom <圖> <問題>」：程式照規格直接叫，不叫 AI"],

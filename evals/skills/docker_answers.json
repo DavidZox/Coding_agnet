@@ -1,0 +1,2107 @@
+{
+ "說明": "evals/skills/containers_test.py 的 RECEIPT_CASES 在開發用的沙盒錄下來的 docker 回答（_record_answers）",
+ "cases": {
+  "docker_containers [] @": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}\t{{.Status}}\t{{.Image}}\t{{.ID}}\t{{.State}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_busy\tUp 2 seconds\tbusybox:latest\t72c4e4a3635b\trunning\ncahsk_stopped\tExited (0) 3 seconds ago\tubuntu:24.04\t51a292451c49\texited\ncahsk_paused\tUp 4 seconds (Paused)\tubuntu:24.04\t1347995b3339\tpaused\ncahsk_box\tUp 5 seconds\tubuntu:24.04\tfc2d71148ea3\trunning\ncahsk_rmf\tUp 8 seconds\tcahtest/rmf_sim:jazzy\t97f6c2da0d95\trunning\n",
+      "err": "",
+      "elapsed": 0.00881018400832545,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {
+     "containers": 5,
+     "running": 3
+    }
+   }
+  },
+  "docker_containers [\"zz_none\"] @": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}\t{{.Status}}\t{{.Image}}\t{{.ID}}\t{{.State}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_busy\tUp 2 seconds\tbusybox:latest\t72c4e4a3635b\trunning\ncahsk_stopped\tExited (0) 3 seconds ago\tubuntu:24.04\t51a292451c49\texited\ncahsk_paused\tUp 4 seconds (Paused)\tubuntu:24.04\t1347995b3339\tpaused\ncahsk_box\tUp 5 seconds\tubuntu:24.04\tfc2d71148ea3\trunning\ncahsk_rmf\tUp 8 seconds\tcahtest/rmf_sim:jazzy\t97f6c2da0d95\trunning\n",
+      "err": "",
+      "elapsed": 0.00776705400494393,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "empty",
+    "error_kind": null,
+    "counts": {
+     "containers": 0
+    }
+   }
+  },
+  "docker_containers [] @（docker 連不上）": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}\t{{.Status}}\t{{.Image}}\t{{.ID}}\t{{.State}}"
+     ],
+     "result": {
+      "rc": 1,
+      "out": "",
+      "err": "Cannot connect to the Docker daemon at tcp://127.0.0.1:9. Is the docker daemon running?\n",
+      "elapsed": 0.007533194002462551,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "docker_images [\"ubuntu\"] @": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "images",
+      "--format",
+      "{{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Size}}\t{{.CreatedSince}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahtest/rmf_sim\tjazzy\t9264f0d4ca8b\t895MB\t52 minutes ago\nros\tjazzy-ros-base\t04b9d24bad69\t888MB\t2 months ago\nubuntu\tlatest\t6e92c4fd8dfd\t101MB\t3 months ago\nubuntu\t24.04\t69f919497cad\t78.2MB\t3 months ago\nbusybox\tlatest\taaef90e06523\t4.45MB\t7 months ago\n",
+      "err": "",
+      "elapsed": 0.007901464006863534,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {
+     "images": 2,
+     "dangling": 0
+    }
+   }
+  },
+  "docker_images [\"zz_none\"] @": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "images",
+      "--format",
+      "{{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Size}}\t{{.CreatedSince}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahtest/rmf_sim\tjazzy\t9264f0d4ca8b\t895MB\t52 minutes ago\nros\tjazzy-ros-base\t04b9d24bad69\t888MB\t2 months ago\nubuntu\tlatest\t6e92c4fd8dfd\t101MB\t3 months ago\nubuntu\t24.04\t69f919497cad\t78.2MB\t3 months ago\nbusybox\tlatest\taaef90e06523\t4.45MB\t7 months ago\n",
+      "err": "",
+      "elapsed": 0.008824613993056118,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "empty",
+    "error_kind": null,
+    "counts": {
+     "images": 0
+    }
+   }
+  },
+  "docker_images [] @（docker 連不上）": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "images",
+      "--format",
+      "{{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Size}}\t{{.CreatedSince}}"
+     ],
+     "result": {
+      "rc": 1,
+      "out": "",
+      "err": "Cannot connect to the Docker daemon at tcp://127.0.0.1:9. Is the docker daemon running?\n",
+      "elapsed": 0.006990634006797336,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "docker_open [\"{box}\"] @": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.008333774007041939,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "inspect",
+      "--type",
+      "container",
+      "cahsk_box"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "[{\"Id\": \"fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669\", \"Created\": \"2026-12-29T07:27:04.504692329Z\", \"Path\": \"sleep\", \"Args\": [\"infinity\"], \"State\": {\"Status\": \"running\", \"Running\": true, \"Paused\": false, \"Restarting\": false, \"OOMKilled\": false, \"Dead\": false, \"Pid\": 495, \"ExitCode\": 0, \"Error\": \"\", \"StartedAt\": \"2026-12-29T07:27:05.36572548Z\", \"FinishedAt\": \"0001-01-01T00:00:00Z\"}, \"Image\": \"sha256:69f919497cada9a8611f3de61df902d9f94bf20f84552ef5bd93125c38608ef9\", \"ResolvConfPath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/resolv.conf\", \"HostnamePath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/hostname\", \"HostsPath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/hosts\", \"LogPath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669-json.log\", \"Name\": \"/cahsk_box\", \"RestartCount\": 0, \"Driver\": \"overlay2\", \"Platform\": \"linux\", \"MountLabel\": \"\", \"ProcessLabel\": \"\", \"AppArmorProfile\": \"docker-default\", \"ExecIDs\": null, \"HostConfig\": {\"Binds\": null, \"ContainerIDFile\": \"\", \"LogConfig\": {\"Type\": \"json-file\", \"Config\": {}}, \"NetworkMode\": \"bridge\", \"PortBindings\": {}, \"RestartPolicy\": {\"Name\": \"no\", \"MaximumRetryCount\": 0}, \"AutoRemove\": false, \"VolumeDriver\": \"\", \"VolumesFrom\": null, \"ConsoleSize\": [0, 0], \"CapAdd\": null, \"CapDrop\": null, \"CgroupnsMode\": \"private\", \"Dns\": null, \"DnsOptions\": [], \"DnsSearch\": [], \"ExtraHosts\": null, \"GroupAdd\": null, \"IpcMode\": \"private\", \"Cgroup\": \"\", \"Links\": null, \"OomScoreAdj\": 0, \"PidMode\": \"\", \"Privileged\": false, \"PublishAllPorts\": false, \"ReadonlyRootfs\": false, \"SecurityOpt\": null, \"UTSMode\": \"\", \"UsernsMode\": \"\", \"ShmSize\": 67108864, \"Runtime\": \"runc\", \"Isolation\": \"\", \"CpuShares\": 0, \"Memory\": 0, \"NanoCpus\": 0, \"CgroupParent\": \"\", \"BlkioWeight\": 0, \"BlkioWeightDevice\": [], \"BlkioDeviceReadBps\": [], \"BlkioDeviceWriteBps\": [], \"BlkioDeviceReadIOps\": [], \"BlkioDeviceWriteIOps\": [], \"CpuPeriod\": 0, \"CpuQuota\": 0, \"CpuRealtimePeriod\": 0, \"CpuRealtimeRuntime\": 0, \"CpusetCpus\": \"\", \"CpusetMems\": \"\", \"Devices\": [], \"DeviceCgroupRules\": null, \"DeviceRequests\": null, \"MemoryReservation\": 0, \"MemorySwap\": 0, \"MemorySwappiness\": null, \"OomKillDisable\": null, \"PidsLimit\": null, \"Ulimits\": null, \"CpuCount\": 0, \"CpuPercent\": 0, \"IOMaximumIOps\": 0, \"IOMaximumBandwidth\": 0, \"MaskedPaths\": [\"/proc/asound\", \"/proc/acpi\", \"/proc/kcore\", \"/proc/keys\", \"/proc/latency_stats\", \"/proc/timer_list\", \"/proc/timer_stats\", \"/proc/sched_debug\", \"/proc/scsi\", \"/sys/firmware\", \"/sys/devices/virtual/powercap\"], \"ReadonlyPaths\": [\"/proc/bus\", \"/proc/fs\", \"/proc/irq\", \"/proc/sys\", \"/proc/sysrq-trigger\"]}, \"GraphDriver\": {\"Data\": {\"LowerDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6-init/diff:/var/lib/docker/overlay2/8ad6fd182ea3a550e14c977e58a61ed58f2f9d5e500440796ebb001ea51c8752/diff\", \"MergedDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6/merged\", \"UpperDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6/diff\", \"WorkDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6/work\"}, \"Name\": \"overlay2\"}, \"Mounts\": [], \"Config\": {\"Hostname\": \"fc2d71148ea3\", \"Domainname\": \"\", \"User\": \"\", \"AttachStdin\": false, \"AttachStdout\": false, \"AttachStderr\": false, \"Tty\": false, \"OpenStdin\": false, \"StdinOnce\": false, \"Env\": [\"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"], \"Cmd\": [\"sleep\", \"infinity\"], \"Image\": \"ubuntu:24.04\", \"Volumes\": null, \"WorkingDir\": \"\", \"Entrypoint\": null, \"OnBuild\": null, \"Labels\": {\"cahskilltest\": \"20474\", \"org.opencontainers.image.version\": \"24.04\"}}, \"NetworkSettings\": {\"Bridge\": \"\", \"SandboxID\": \"829ea9f1f03ed7952273a09aec07aa7dc1c2d9ebdb7b9f9db8436a2c74616baf\", \"SandboxKey\": \"/var/run/docker/netns/829ea9f1f03e\", \"Ports\": {}, \"HairpinMode\": false, \"LinkLocalIPv6Address\": \"\", \"LinkLocalIPv6PrefixLen\": 0, \"SecondaryIPAddresses\": null, \"SecondaryIPv6Addresses\": null, \"EndpointID\": \"415ba3b20d58583d7538c4a80ff554aca29bc4fe44c3fe638f2b926c92022b9e\", \"Gateway\": \"172.18.0.1\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"IPAddress\": \"172.18.0.3\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"MacAddress\": \"02:42:ac:12:00:03\", \"Networks\": {\"bridge\": {\"IPAMConfig\": null, \"Links\": null, \"Aliases\": null, \"MacAddress\": \"02:42:ac:12:00:03\", \"DriverOpts\": null, \"NetworkID\": \"07fc73d92ea97b4faa446ceee3dd11414c17c9c0d1d9a94bd136ca7452d9a301\", \"EndpointID\": \"415ba3b20d58583d7538c4a80ff554aca29bc4fe44c3fe638f2b926c92022b9e\", \"Gateway\": \"172.18.0.1\", \"IPAddress\": \"172.18.0.3\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"DNSNames\": null}}}}]",
+      "err": "",
+      "elapsed": 0.007837554003344849,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_box",
+      "timeout",
+      "-k",
+      "2",
+      "15",
+      "bash",
+      "-c",
+      "pwd; id -un 2>/dev/null || id -u"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "/\nroot\n",
+      "err": "",
+      "elapsed": 0.19888405500387307,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {}
+   }
+  },
+  "docker_open [\"{paused}\"] @": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.009155373991234228,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "inspect",
+      "--type",
+      "container",
+      "cahsk_paused"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "[{\"Id\": \"1347995b33395b8336ac3b3beabd484a4b5f5b0cc0662f8e4bfec6f0fbf0fd68\", \"Created\": \"2026-12-29T07:27:05.644426323Z\", \"Path\": \"sleep\", \"Args\": [\"infinity\"], \"State\": {\"Status\": \"paused\", \"Running\": true, \"Paused\": true, \"Restarting\": false, \"OOMKilled\": false, \"Dead\": false, \"Pid\": 553, \"ExitCode\": 0, \"Error\": \"\", \"StartedAt\": \"2026-12-29T07:27:06.495272609Z\", \"FinishedAt\": \"0001-01-01T00:00:00Z\"}, \"Image\": \"sha256:69f919497cada9a8611f3de61df902d9f94bf20f84552ef5bd93125c38608ef9\", \"ResolvConfPath\": \"/var/lib/docker/containers/1347995b33395b8336ac3b3beabd484a4b5f5b0cc0662f8e4bfec6f0fbf0fd68/resolv.conf\", \"HostnamePath\": \"/var/lib/docker/containers/1347995b33395b8336ac3b3beabd484a4b5f5b0cc0662f8e4bfec6f0fbf0fd68/hostname\", \"HostsPath\": \"/var/lib/docker/containers/1347995b33395b8336ac3b3beabd484a4b5f5b0cc0662f8e4bfec6f0fbf0fd68/hosts\", \"LogPath\": \"/var/lib/docker/containers/1347995b33395b8336ac3b3beabd484a4b5f5b0cc0662f8e4bfec6f0fbf0fd68/1347995b33395b8336ac3b3beabd484a4b5f5b0cc0662f8e4bfec6f0fbf0fd68-json.log\", \"Name\": \"/cahsk_paused\", \"RestartCount\": 0, \"Driver\": \"overlay2\", \"Platform\": \"linux\", \"MountLabel\": \"\", \"ProcessLabel\": \"\", \"AppArmorProfile\": \"docker-default\", \"ExecIDs\": null, \"HostConfig\": {\"Binds\": null, \"ContainerIDFile\": \"\", \"LogConfig\": {\"Type\": \"json-file\", \"Config\": {}}, \"NetworkMode\": \"bridge\", \"PortBindings\": {}, \"RestartPolicy\": {\"Name\": \"no\", \"MaximumRetryCount\": 0}, \"AutoRemove\": false, \"VolumeDriver\": \"\", \"VolumesFrom\": null, \"ConsoleSize\": [0, 0], \"CapAdd\": null, \"CapDrop\": null, \"CgroupnsMode\": \"private\", \"Dns\": null, \"DnsOptions\": [], \"DnsSearch\": [], \"ExtraHosts\": null, \"GroupAdd\": null, \"IpcMode\": \"private\", \"Cgroup\": \"\", \"Links\": null, \"OomScoreAdj\": 0, \"PidMode\": \"\", \"Privileged\": false, \"PublishAllPorts\": false, \"ReadonlyRootfs\": false, \"SecurityOpt\": null, \"UTSMode\": \"\", \"UsernsMode\": \"\", \"ShmSize\": 67108864, \"Runtime\": \"runc\", \"Isolation\": \"\", \"CpuShares\": 0, \"Memory\": 0, \"NanoCpus\": 0, \"CgroupParent\": \"\", \"BlkioWeight\": 0, \"BlkioWeightDevice\": [], \"BlkioDeviceReadBps\": [], \"BlkioDeviceWriteBps\": [], \"BlkioDeviceReadIOps\": [], \"BlkioDeviceWriteIOps\": [], \"CpuPeriod\": 0, \"CpuQuota\": 0, \"CpuRealtimePeriod\": 0, \"CpuRealtimeRuntime\": 0, \"CpusetCpus\": \"\", \"CpusetMems\": \"\", \"Devices\": [], \"DeviceCgroupRules\": null, \"DeviceRequests\": null, \"MemoryReservation\": 0, \"MemorySwap\": 0, \"MemorySwappiness\": null, \"OomKillDisable\": null, \"PidsLimit\": null, \"Ulimits\": null, \"CpuCount\": 0, \"CpuPercent\": 0, \"IOMaximumIOps\": 0, \"IOMaximumBandwidth\": 0, \"MaskedPaths\": [\"/proc/asound\", \"/proc/acpi\", \"/proc/kcore\", \"/proc/keys\", \"/proc/latency_stats\", \"/proc/timer_list\", \"/proc/timer_stats\", \"/proc/sched_debug\", \"/proc/scsi\", \"/sys/firmware\", \"/sys/devices/virtual/powercap\"], \"ReadonlyPaths\": [\"/proc/bus\", \"/proc/fs\", \"/proc/irq\", \"/proc/sys\", \"/proc/sysrq-trigger\"]}, \"GraphDriver\": {\"Data\": {\"LowerDir\": \"/var/lib/docker/overlay2/a8ec7eb6259dfb6d84fa25cde962d09880a063501ecccf2c42404526934fe2c7-init/diff:/var/lib/docker/overlay2/8ad6fd182ea3a550e14c977e58a61ed58f2f9d5e500440796ebb001ea51c8752/diff\", \"MergedDir\": \"/var/lib/docker/overlay2/a8ec7eb6259dfb6d84fa25cde962d09880a063501ecccf2c42404526934fe2c7/merged\", \"UpperDir\": \"/var/lib/docker/overlay2/a8ec7eb6259dfb6d84fa25cde962d09880a063501ecccf2c42404526934fe2c7/diff\", \"WorkDir\": \"/var/lib/docker/overlay2/a8ec7eb6259dfb6d84fa25cde962d09880a063501ecccf2c42404526934fe2c7/work\"}, \"Name\": \"overlay2\"}, \"Mounts\": [], \"Config\": {\"Hostname\": \"1347995b3339\", \"Domainname\": \"\", \"User\": \"\", \"AttachStdin\": false, \"AttachStdout\": false, \"AttachStderr\": false, \"Tty\": false, \"OpenStdin\": false, \"StdinOnce\": false, \"Env\": [\"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"], \"Cmd\": [\"sleep\", \"infinity\"], \"Image\": \"ubuntu:24.04\", \"Volumes\": null, \"WorkingDir\": \"\", \"Entrypoint\": null, \"OnBuild\": null, \"Labels\": {\"cahskilltest\": \"20474\", \"org.opencontainers.image.version\": \"24.04\"}}, \"NetworkSettings\": {\"Bridge\": \"\", \"SandboxID\": \"5c6285660e53b29bb415d26f64fd007c228fe3d84dec73ac1b0a3be537d011a6\", \"SandboxKey\": \"/var/run/docker/netns/5c6285660e53\", \"Ports\": {}, \"HairpinMode\": false, \"LinkLocalIPv6Address\": \"\", \"LinkLocalIPv6PrefixLen\": 0, \"SecondaryIPAddresses\": null, \"SecondaryIPv6Addresses\": null, \"EndpointID\": \"f30f5030781d564136778cd73d407bdae84306b270aa330717c1e19a69de366f\", \"Gateway\": \"172.18.0.1\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"IPAddress\": \"172.18.0.4\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"MacAddress\": \"02:42:ac:12:00:04\", \"Networks\": {\"bridge\": {\"IPAMConfig\": null, \"Links\": null, \"Aliases\": null, \"MacAddress\": \"02:42:ac:12:00:04\", \"DriverOpts\": null, \"NetworkID\": \"07fc73d92ea97b4faa446ceee3dd11414c17c9c0d1d9a94bd136ca7452d9a301\", \"EndpointID\": \"f30f5030781d564136778cd73d407bdae84306b270aa330717c1e19a69de366f\", \"Gateway\": \"172.18.0.1\", \"IPAddress\": \"172.18.0.4\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"DNSNames\": null}}}}]",
+      "err": "",
+      "elapsed": 0.008086164001724683,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "docker_open [\"{stopped}\"] @": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.00767903400992509,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "inspect",
+      "--type",
+      "container",
+      "cahsk_stopped"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "[{\"Id\": \"51a292451c49f382f20d3e195bbdb4fe20827077c7d328ee57d9c246ba01d0b1\", \"Created\": \"2026-12-29T07:27:06.884029544Z\", \"Path\": \"true\", \"Args\": [], \"State\": {\"Status\": \"exited\", \"Running\": false, \"Paused\": false, \"Restarting\": false, \"OOMKilled\": false, \"Dead\": false, \"Pid\": 0, \"ExitCode\": 0, \"Error\": \"\", \"StartedAt\": \"2026-12-29T07:27:07.648830459Z\", \"FinishedAt\": \"2026-12-29T07:27:07.803147542Z\"}, \"Image\": \"sha256:69f919497cada9a8611f3de61df902d9f94bf20f84552ef5bd93125c38608ef9\", \"ResolvConfPath\": \"/var/lib/docker/containers/51a292451c49f382f20d3e195bbdb4fe20827077c7d328ee57d9c246ba01d0b1/resolv.conf\", \"HostnamePath\": \"/var/lib/docker/containers/51a292451c49f382f20d3e195bbdb4fe20827077c7d328ee57d9c246ba01d0b1/hostname\", \"HostsPath\": \"/var/lib/docker/containers/51a292451c49f382f20d3e195bbdb4fe20827077c7d328ee57d9c246ba01d0b1/hosts\", \"LogPath\": \"/var/lib/docker/containers/51a292451c49f382f20d3e195bbdb4fe20827077c7d328ee57d9c246ba01d0b1/51a292451c49f382f20d3e195bbdb4fe20827077c7d328ee57d9c246ba01d0b1-json.log\", \"Name\": \"/cahsk_stopped\", \"RestartCount\": 0, \"Driver\": \"overlay2\", \"Platform\": \"linux\", \"MountLabel\": \"\", \"ProcessLabel\": \"\", \"AppArmorProfile\": \"docker-default\", \"ExecIDs\": null, \"HostConfig\": {\"Binds\": null, \"ContainerIDFile\": \"\", \"LogConfig\": {\"Type\": \"json-file\", \"Config\": {}}, \"NetworkMode\": \"bridge\", \"PortBindings\": {}, \"RestartPolicy\": {\"Name\": \"no\", \"MaximumRetryCount\": 0}, \"AutoRemove\": false, \"VolumeDriver\": \"\", \"VolumesFrom\": null, \"ConsoleSize\": [0, 0], \"CapAdd\": null, \"CapDrop\": null, \"CgroupnsMode\": \"private\", \"Dns\": null, \"DnsOptions\": [], \"DnsSearch\": [], \"ExtraHosts\": null, \"GroupAdd\": null, \"IpcMode\": \"private\", \"Cgroup\": \"\", \"Links\": null, \"OomScoreAdj\": 0, \"PidMode\": \"\", \"Privileged\": false, \"PublishAllPorts\": false, \"ReadonlyRootfs\": false, \"SecurityOpt\": null, \"UTSMode\": \"\", \"UsernsMode\": \"\", \"ShmSize\": 67108864, \"Runtime\": \"runc\", \"Isolation\": \"\", \"CpuShares\": 0, \"Memory\": 0, \"NanoCpus\": 0, \"CgroupParent\": \"\", \"BlkioWeight\": 0, \"BlkioWeightDevice\": [], \"BlkioDeviceReadBps\": [], \"BlkioDeviceWriteBps\": [], \"BlkioDeviceReadIOps\": [], \"BlkioDeviceWriteIOps\": [], \"CpuPeriod\": 0, \"CpuQuota\": 0, \"CpuRealtimePeriod\": 0, \"CpuRealtimeRuntime\": 0, \"CpusetCpus\": \"\", \"CpusetMems\": \"\", \"Devices\": [], \"DeviceCgroupRules\": null, \"DeviceRequests\": null, \"MemoryReservation\": 0, \"MemorySwap\": 0, \"MemorySwappiness\": null, \"OomKillDisable\": null, \"PidsLimit\": null, \"Ulimits\": null, \"CpuCount\": 0, \"CpuPercent\": 0, \"IOMaximumIOps\": 0, \"IOMaximumBandwidth\": 0, \"MaskedPaths\": [\"/proc/asound\", \"/proc/acpi\", \"/proc/kcore\", \"/proc/keys\", \"/proc/latency_stats\", \"/proc/timer_list\", \"/proc/timer_stats\", \"/proc/sched_debug\", \"/proc/scsi\", \"/sys/firmware\", \"/sys/devices/virtual/powercap\"], \"ReadonlyPaths\": [\"/proc/bus\", \"/proc/fs\", \"/proc/irq\", \"/proc/sys\", \"/proc/sysrq-trigger\"]}, \"GraphDriver\": {\"Data\": {\"LowerDir\": \"/var/lib/docker/overlay2/7510f2aedc70f98d96f9e30275d56706cbdfecfd73165d40e8980039c1a1eefd-init/diff:/var/lib/docker/overlay2/8ad6fd182ea3a550e14c977e58a61ed58f2f9d5e500440796ebb001ea51c8752/diff\", \"MergedDir\": \"/var/lib/docker/overlay2/7510f2aedc70f98d96f9e30275d56706cbdfecfd73165d40e8980039c1a1eefd/merged\", \"UpperDir\": \"/var/lib/docker/overlay2/7510f2aedc70f98d96f9e30275d56706cbdfecfd73165d40e8980039c1a1eefd/diff\", \"WorkDir\": \"/var/lib/docker/overlay2/7510f2aedc70f98d96f9e30275d56706cbdfecfd73165d40e8980039c1a1eefd/work\"}, \"Name\": \"overlay2\"}, \"Mounts\": [], \"Config\": {\"Hostname\": \"51a292451c49\", \"Domainname\": \"\", \"User\": \"\", \"AttachStdin\": false, \"AttachStdout\": false, \"AttachStderr\": false, \"Tty\": false, \"OpenStdin\": false, \"StdinOnce\": false, \"Env\": [\"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"], \"Cmd\": [\"true\"], \"Image\": \"ubuntu:24.04\", \"Volumes\": null, \"WorkingDir\": \"\", \"Entrypoint\": null, \"OnBuild\": null, \"Labels\": {\"cahskilltest\": \"20474\", \"org.opencontainers.image.version\": \"24.04\"}}, \"NetworkSettings\": {\"Bridge\": \"\", \"SandboxID\": \"\", \"SandboxKey\": \"\", \"Ports\": {}, \"HairpinMode\": false, \"LinkLocalIPv6Address\": \"\", \"LinkLocalIPv6PrefixLen\": 0, \"SecondaryIPAddresses\": null, \"SecondaryIPv6Addresses\": null, \"EndpointID\": \"\", \"Gateway\": \"\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"IPAddress\": \"\", \"IPPrefixLen\": 0, \"IPv6Gateway\": \"\", \"MacAddress\": \"\", \"Networks\": {\"bridge\": {\"IPAMConfig\": null, \"Links\": null, \"Aliases\": null, \"MacAddress\": \"\", \"DriverOpts\": null, \"NetworkID\": \"07fc73d92ea97b4faa446ceee3dd11414c17c9c0d1d9a94bd136ca7452d9a301\", \"EndpointID\": \"\", \"Gateway\": \"\", \"IPAddress\": \"\", \"IPPrefixLen\": 0, \"IPv6Gateway\": \"\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"DNSNames\": null}}}}]",
+      "err": "",
+      "elapsed": 0.007760064007015899,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "docker_open [\"zz_none\"] @": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.008381034000194632,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "args",
+    "counts": null
+   }
+  },
+  "docker_est [\"ubuntu:24.04\", \"--name\", \"{est}\"] @": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.00759660400217399,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "run",
+      "-d",
+      "--name",
+      "cahsk_est",
+      "ubuntu:24.04",
+      "tail",
+      "-f",
+      "/dev/null"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144\n",
+      "err": "",
+      "elapsed": 1.1618138039921178,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "inspect",
+      "--type",
+      "container",
+      "cahsk_est"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "[{\"Id\": \"a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144\", \"Created\": \"2026-12-29T07:27:11.486988559Z\", \"Path\": \"tail\", \"Args\": [\"-f\", \"/dev/null\"], \"State\": {\"Status\": \"running\", \"Running\": true, \"Paused\": false, \"Restarting\": false, \"OOMKilled\": false, \"Dead\": false, \"Pid\": 877, \"ExitCode\": 0, \"Error\": \"\", \"StartedAt\": \"2026-12-29T07:27:12.359161065Z\", \"FinishedAt\": \"0001-01-01T00:00:00Z\"}, \"Image\": \"sha256:69f919497cada9a8611f3de61df902d9f94bf20f84552ef5bd93125c38608ef9\", \"ResolvConfPath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/resolv.conf\", \"HostnamePath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/hostname\", \"HostsPath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/hosts\", \"LogPath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144-json.log\", \"Name\": \"/cahsk_est\", \"RestartCount\": 0, \"Driver\": \"overlay2\", \"Platform\": \"linux\", \"MountLabel\": \"\", \"ProcessLabel\": \"\", \"AppArmorProfile\": \"docker-default\", \"ExecIDs\": null, \"HostConfig\": {\"Binds\": null, \"ContainerIDFile\": \"\", \"LogConfig\": {\"Type\": \"json-file\", \"Config\": {}}, \"NetworkMode\": \"bridge\", \"PortBindings\": {}, \"RestartPolicy\": {\"Name\": \"no\", \"MaximumRetryCount\": 0}, \"AutoRemove\": false, \"VolumeDriver\": \"\", \"VolumesFrom\": null, \"ConsoleSize\": [0, 0], \"CapAdd\": null, \"CapDrop\": null, \"CgroupnsMode\": \"private\", \"Dns\": null, \"DnsOptions\": [], \"DnsSearch\": [], \"ExtraHosts\": null, \"GroupAdd\": null, \"IpcMode\": \"private\", \"Cgroup\": \"\", \"Links\": null, \"OomScoreAdj\": 0, \"PidMode\": \"\", \"Privileged\": false, \"PublishAllPorts\": false, \"ReadonlyRootfs\": false, \"SecurityOpt\": null, \"UTSMode\": \"\", \"UsernsMode\": \"\", \"ShmSize\": 67108864, \"Runtime\": \"runc\", \"Isolation\": \"\", \"CpuShares\": 0, \"Memory\": 0, \"NanoCpus\": 0, \"CgroupParent\": \"\", \"BlkioWeight\": 0, \"BlkioWeightDevice\": [], \"BlkioDeviceReadBps\": [], \"BlkioDeviceWriteBps\": [], \"BlkioDeviceReadIOps\": [], \"BlkioDeviceWriteIOps\": [], \"CpuPeriod\": 0, \"CpuQuota\": 0, \"CpuRealtimePeriod\": 0, \"CpuRealtimeRuntime\": 0, \"CpusetCpus\": \"\", \"CpusetMems\": \"\", \"Devices\": [], \"DeviceCgroupRules\": null, \"DeviceRequests\": null, \"MemoryReservation\": 0, \"MemorySwap\": 0, \"MemorySwappiness\": null, \"OomKillDisable\": null, \"PidsLimit\": null, \"Ulimits\": null, \"CpuCount\": 0, \"CpuPercent\": 0, \"IOMaximumIOps\": 0, \"IOMaximumBandwidth\": 0, \"MaskedPaths\": [\"/proc/asound\", \"/proc/acpi\", \"/proc/kcore\", \"/proc/keys\", \"/proc/latency_stats\", \"/proc/timer_list\", \"/proc/timer_stats\", \"/proc/sched_debug\", \"/proc/scsi\", \"/sys/firmware\", \"/sys/devices/virtual/powercap\"], \"ReadonlyPaths\": [\"/proc/bus\", \"/proc/fs\", \"/proc/irq\", \"/proc/sys\", \"/proc/sysrq-trigger\"]}, \"GraphDriver\": {\"Data\": {\"LowerDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057-init/diff:/var/lib/docker/overlay2/8ad6fd182ea3a550e14c977e58a61ed58f2f9d5e500440796ebb001ea51c8752/diff\", \"MergedDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057/merged\", \"UpperDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057/diff\", \"WorkDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057/work\"}, \"Name\": \"overlay2\"}, \"Mounts\": [], \"Config\": {\"Hostname\": \"a63074e2cd0d\", \"Domainname\": \"\", \"User\": \"\", \"AttachStdin\": false, \"AttachStdout\": false, \"AttachStderr\": false, \"Tty\": false, \"OpenStdin\": false, \"StdinOnce\": false, \"Env\": [\"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"], \"Cmd\": [\"tail\", \"-f\", \"/dev/null\"], \"Image\": \"ubuntu:24.04\", \"Volumes\": null, \"WorkingDir\": \"\", \"Entrypoint\": null, \"OnBuild\": null, \"Labels\": {\"org.opencontainers.image.version\": \"24.04\"}}, \"NetworkSettings\": {\"Bridge\": \"\", \"SandboxID\": \"6ae46719a6a8b18be79934d0f7c862ae20e8c2fcddbc90962c234e607f53402a\", \"SandboxKey\": \"/var/run/docker/netns/6ae46719a6a8\", \"Ports\": {}, \"HairpinMode\": false, \"LinkLocalIPv6Address\": \"\", \"LinkLocalIPv6PrefixLen\": 0, \"SecondaryIPAddresses\": null, \"SecondaryIPv6Addresses\": null, \"EndpointID\": \"55cacbfeaae55f59e2df83830034d24bb386cadc41a219bfb804dffcc6af8ccc\", \"Gateway\": \"172.18.0.1\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"IPAddress\": \"172.18.0.6\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"MacAddress\": \"02:42:ac:12:00:06\", \"Networks\": {\"bridge\": {\"IPAMConfig\": null, \"Links\": null, \"Aliases\": null, \"MacAddress\": \"02:42:ac:12:00:06\", \"DriverOpts\": null, \"NetworkID\": \"07fc73d92ea97b4faa446ceee3dd11414c17c9c0d1d9a94bd136ca7452d9a301\", \"EndpointID\": \"55cacbfeaae55f59e2df83830034d24bb386cadc41a219bfb804dffcc6af8ccc\", \"Gateway\": \"172.18.0.1\", \"IPAddress\": \"172.18.0.6\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"DNSNames\": null}}}}]",
+      "err": "",
+      "elapsed": 0.008777794995694421,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "inspect",
+      "--type",
+      "container",
+      "cahsk_est"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "[{\"Id\": \"a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144\", \"Created\": \"2026-12-29T07:27:11.486988559Z\", \"Path\": \"tail\", \"Args\": [\"-f\", \"/dev/null\"], \"State\": {\"Status\": \"running\", \"Running\": true, \"Paused\": false, \"Restarting\": false, \"OOMKilled\": false, \"Dead\": false, \"Pid\": 877, \"ExitCode\": 0, \"Error\": \"\", \"StartedAt\": \"2026-12-29T07:27:12.359161065Z\", \"FinishedAt\": \"0001-01-01T00:00:00Z\"}, \"Image\": \"sha256:69f919497cada9a8611f3de61df902d9f94bf20f84552ef5bd93125c38608ef9\", \"ResolvConfPath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/resolv.conf\", \"HostnamePath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/hostname\", \"HostsPath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/hosts\", \"LogPath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144-json.log\", \"Name\": \"/cahsk_est\", \"RestartCount\": 0, \"Driver\": \"overlay2\", \"Platform\": \"linux\", \"MountLabel\": \"\", \"ProcessLabel\": \"\", \"AppArmorProfile\": \"docker-default\", \"ExecIDs\": null, \"HostConfig\": {\"Binds\": null, \"ContainerIDFile\": \"\", \"LogConfig\": {\"Type\": \"json-file\", \"Config\": {}}, \"NetworkMode\": \"bridge\", \"PortBindings\": {}, \"RestartPolicy\": {\"Name\": \"no\", \"MaximumRetryCount\": 0}, \"AutoRemove\": false, \"VolumeDriver\": \"\", \"VolumesFrom\": null, \"ConsoleSize\": [0, 0], \"CapAdd\": null, \"CapDrop\": null, \"CgroupnsMode\": \"private\", \"Dns\": null, \"DnsOptions\": [], \"DnsSearch\": [], \"ExtraHosts\": null, \"GroupAdd\": null, \"IpcMode\": \"private\", \"Cgroup\": \"\", \"Links\": null, \"OomScoreAdj\": 0, \"PidMode\": \"\", \"Privileged\": false, \"PublishAllPorts\": false, \"ReadonlyRootfs\": false, \"SecurityOpt\": null, \"UTSMode\": \"\", \"UsernsMode\": \"\", \"ShmSize\": 67108864, \"Runtime\": \"runc\", \"Isolation\": \"\", \"CpuShares\": 0, \"Memory\": 0, \"NanoCpus\": 0, \"CgroupParent\": \"\", \"BlkioWeight\": 0, \"BlkioWeightDevice\": [], \"BlkioDeviceReadBps\": [], \"BlkioDeviceWriteBps\": [], \"BlkioDeviceReadIOps\": [], \"BlkioDeviceWriteIOps\": [], \"CpuPeriod\": 0, \"CpuQuota\": 0, \"CpuRealtimePeriod\": 0, \"CpuRealtimeRuntime\": 0, \"CpusetCpus\": \"\", \"CpusetMems\": \"\", \"Devices\": [], \"DeviceCgroupRules\": null, \"DeviceRequests\": null, \"MemoryReservation\": 0, \"MemorySwap\": 0, \"MemorySwappiness\": null, \"OomKillDisable\": null, \"PidsLimit\": null, \"Ulimits\": null, \"CpuCount\": 0, \"CpuPercent\": 0, \"IOMaximumIOps\": 0, \"IOMaximumBandwidth\": 0, \"MaskedPaths\": [\"/proc/asound\", \"/proc/acpi\", \"/proc/kcore\", \"/proc/keys\", \"/proc/latency_stats\", \"/proc/timer_list\", \"/proc/timer_stats\", \"/proc/sched_debug\", \"/proc/scsi\", \"/sys/firmware\", \"/sys/devices/virtual/powercap\"], \"ReadonlyPaths\": [\"/proc/bus\", \"/proc/fs\", \"/proc/irq\", \"/proc/sys\", \"/proc/sysrq-trigger\"]}, \"GraphDriver\": {\"Data\": {\"LowerDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057-init/diff:/var/lib/docker/overlay2/8ad6fd182ea3a550e14c977e58a61ed58f2f9d5e500440796ebb001ea51c8752/diff\", \"MergedDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057/merged\", \"UpperDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057/diff\", \"WorkDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057/work\"}, \"Name\": \"overlay2\"}, \"Mounts\": [], \"Config\": {\"Hostname\": \"a63074e2cd0d\", \"Domainname\": \"\", \"User\": \"\", \"AttachStdin\": false, \"AttachStdout\": false, \"AttachStderr\": false, \"Tty\": false, \"OpenStdin\": false, \"StdinOnce\": false, \"Env\": [\"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"], \"Cmd\": [\"tail\", \"-f\", \"/dev/null\"], \"Image\": \"ubuntu:24.04\", \"Volumes\": null, \"WorkingDir\": \"\", \"Entrypoint\": null, \"OnBuild\": null, \"Labels\": {\"org.opencontainers.image.version\": \"24.04\"}}, \"NetworkSettings\": {\"Bridge\": \"\", \"SandboxID\": \"6ae46719a6a8b18be79934d0f7c862ae20e8c2fcddbc90962c234e607f53402a\", \"SandboxKey\": \"/var/run/docker/netns/6ae46719a6a8\", \"Ports\": {}, \"HairpinMode\": false, \"LinkLocalIPv6Address\": \"\", \"LinkLocalIPv6PrefixLen\": 0, \"SecondaryIPAddresses\": null, \"SecondaryIPv6Addresses\": null, \"EndpointID\": \"55cacbfeaae55f59e2df83830034d24bb386cadc41a219bfb804dffcc6af8ccc\", \"Gateway\": \"172.18.0.1\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"IPAddress\": \"172.18.0.6\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"MacAddress\": \"02:42:ac:12:00:06\", \"Networks\": {\"bridge\": {\"IPAMConfig\": null, \"Links\": null, \"Aliases\": null, \"MacAddress\": \"02:42:ac:12:00:06\", \"DriverOpts\": null, \"NetworkID\": \"07fc73d92ea97b4faa446ceee3dd11414c17c9c0d1d9a94bd136ca7452d9a301\", \"EndpointID\": \"55cacbfeaae55f59e2df83830034d24bb386cadc41a219bfb804dffcc6af8ccc\", \"Gateway\": \"172.18.0.1\", \"IPAddress\": \"172.18.0.6\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"DNSNames\": null}}}}]",
+      "err": "",
+      "elapsed": 0.009029193999595009,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "inspect",
+      "--type",
+      "container",
+      "cahsk_est"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "[{\"Id\": \"a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144\", \"Created\": \"2026-12-29T07:27:11.486988559Z\", \"Path\": \"tail\", \"Args\": [\"-f\", \"/dev/null\"], \"State\": {\"Status\": \"running\", \"Running\": true, \"Paused\": false, \"Restarting\": false, \"OOMKilled\": false, \"Dead\": false, \"Pid\": 877, \"ExitCode\": 0, \"Error\": \"\", \"StartedAt\": \"2026-12-29T07:27:12.359161065Z\", \"FinishedAt\": \"0001-01-01T00:00:00Z\"}, \"Image\": \"sha256:69f919497cada9a8611f3de61df902d9f94bf20f84552ef5bd93125c38608ef9\", \"ResolvConfPath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/resolv.conf\", \"HostnamePath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/hostname\", \"HostsPath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/hosts\", \"LogPath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144-json.log\", \"Name\": \"/cahsk_est\", \"RestartCount\": 0, \"Driver\": \"overlay2\", \"Platform\": \"linux\", \"MountLabel\": \"\", \"ProcessLabel\": \"\", \"AppArmorProfile\": \"docker-default\", \"ExecIDs\": null, \"HostConfig\": {\"Binds\": null, \"ContainerIDFile\": \"\", \"LogConfig\": {\"Type\": \"json-file\", \"Config\": {}}, \"NetworkMode\": \"bridge\", \"PortBindings\": {}, \"RestartPolicy\": {\"Name\": \"no\", \"MaximumRetryCount\": 0}, \"AutoRemove\": false, \"VolumeDriver\": \"\", \"VolumesFrom\": null, \"ConsoleSize\": [0, 0], \"CapAdd\": null, \"CapDrop\": null, \"CgroupnsMode\": \"private\", \"Dns\": null, \"DnsOptions\": [], \"DnsSearch\": [], \"ExtraHosts\": null, \"GroupAdd\": null, \"IpcMode\": \"private\", \"Cgroup\": \"\", \"Links\": null, \"OomScoreAdj\": 0, \"PidMode\": \"\", \"Privileged\": false, \"PublishAllPorts\": false, \"ReadonlyRootfs\": false, \"SecurityOpt\": null, \"UTSMode\": \"\", \"UsernsMode\": \"\", \"ShmSize\": 67108864, \"Runtime\": \"runc\", \"Isolation\": \"\", \"CpuShares\": 0, \"Memory\": 0, \"NanoCpus\": 0, \"CgroupParent\": \"\", \"BlkioWeight\": 0, \"BlkioWeightDevice\": [], \"BlkioDeviceReadBps\": [], \"BlkioDeviceWriteBps\": [], \"BlkioDeviceReadIOps\": [], \"BlkioDeviceWriteIOps\": [], \"CpuPeriod\": 0, \"CpuQuota\": 0, \"CpuRealtimePeriod\": 0, \"CpuRealtimeRuntime\": 0, \"CpusetCpus\": \"\", \"CpusetMems\": \"\", \"Devices\": [], \"DeviceCgroupRules\": null, \"DeviceRequests\": null, \"MemoryReservation\": 0, \"MemorySwap\": 0, \"MemorySwappiness\": null, \"OomKillDisable\": null, \"PidsLimit\": null, \"Ulimits\": null, \"CpuCount\": 0, \"CpuPercent\": 0, \"IOMaximumIOps\": 0, \"IOMaximumBandwidth\": 0, \"MaskedPaths\": [\"/proc/asound\", \"/proc/acpi\", \"/proc/kcore\", \"/proc/keys\", \"/proc/latency_stats\", \"/proc/timer_list\", \"/proc/timer_stats\", \"/proc/sched_debug\", \"/proc/scsi\", \"/sys/firmware\", \"/sys/devices/virtual/powercap\"], \"ReadonlyPaths\": [\"/proc/bus\", \"/proc/fs\", \"/proc/irq\", \"/proc/sys\", \"/proc/sysrq-trigger\"]}, \"GraphDriver\": {\"Data\": {\"LowerDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057-init/diff:/var/lib/docker/overlay2/8ad6fd182ea3a550e14c977e58a61ed58f2f9d5e500440796ebb001ea51c8752/diff\", \"MergedDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057/merged\", \"UpperDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057/diff\", \"WorkDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057/work\"}, \"Name\": \"overlay2\"}, \"Mounts\": [], \"Config\": {\"Hostname\": \"a63074e2cd0d\", \"Domainname\": \"\", \"User\": \"\", \"AttachStdin\": false, \"AttachStdout\": false, \"AttachStderr\": false, \"Tty\": false, \"OpenStdin\": false, \"StdinOnce\": false, \"Env\": [\"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"], \"Cmd\": [\"tail\", \"-f\", \"/dev/null\"], \"Image\": \"ubuntu:24.04\", \"Volumes\": null, \"WorkingDir\": \"\", \"Entrypoint\": null, \"OnBuild\": null, \"Labels\": {\"org.opencontainers.image.version\": \"24.04\"}}, \"NetworkSettings\": {\"Bridge\": \"\", \"SandboxID\": \"6ae46719a6a8b18be79934d0f7c862ae20e8c2fcddbc90962c234e607f53402a\", \"SandboxKey\": \"/var/run/docker/netns/6ae46719a6a8\", \"Ports\": {}, \"HairpinMode\": false, \"LinkLocalIPv6Address\": \"\", \"LinkLocalIPv6PrefixLen\": 0, \"SecondaryIPAddresses\": null, \"SecondaryIPv6Addresses\": null, \"EndpointID\": \"55cacbfeaae55f59e2df83830034d24bb386cadc41a219bfb804dffcc6af8ccc\", \"Gateway\": \"172.18.0.1\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"IPAddress\": \"172.18.0.6\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"MacAddress\": \"02:42:ac:12:00:06\", \"Networks\": {\"bridge\": {\"IPAMConfig\": null, \"Links\": null, \"Aliases\": null, \"MacAddress\": \"02:42:ac:12:00:06\", \"DriverOpts\": null, \"NetworkID\": \"07fc73d92ea97b4faa446ceee3dd11414c17c9c0d1d9a94bd136ca7452d9a301\", \"EndpointID\": \"55cacbfeaae55f59e2df83830034d24bb386cadc41a219bfb804dffcc6af8ccc\", \"Gateway\": \"172.18.0.1\", \"IPAddress\": \"172.18.0.6\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"DNSNames\": null}}}}]",
+      "err": "",
+      "elapsed": 0.010890245001064613,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "inspect",
+      "--type",
+      "container",
+      "cahsk_est"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "[{\"Id\": \"a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144\", \"Created\": \"2026-12-29T07:27:11.486988559Z\", \"Path\": \"tail\", \"Args\": [\"-f\", \"/dev/null\"], \"State\": {\"Status\": \"running\", \"Running\": true, \"Paused\": false, \"Restarting\": false, \"OOMKilled\": false, \"Dead\": false, \"Pid\": 877, \"ExitCode\": 0, \"Error\": \"\", \"StartedAt\": \"2026-12-29T07:27:12.359161065Z\", \"FinishedAt\": \"0001-01-01T00:00:00Z\"}, \"Image\": \"sha256:69f919497cada9a8611f3de61df902d9f94bf20f84552ef5bd93125c38608ef9\", \"ResolvConfPath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/resolv.conf\", \"HostnamePath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/hostname\", \"HostsPath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/hosts\", \"LogPath\": \"/var/lib/docker/containers/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144/a63074e2cd0d966474645374feb5e4aa9a42363c2fca32824c9506ff90898144-json.log\", \"Name\": \"/cahsk_est\", \"RestartCount\": 0, \"Driver\": \"overlay2\", \"Platform\": \"linux\", \"MountLabel\": \"\", \"ProcessLabel\": \"\", \"AppArmorProfile\": \"docker-default\", \"ExecIDs\": null, \"HostConfig\": {\"Binds\": null, \"ContainerIDFile\": \"\", \"LogConfig\": {\"Type\": \"json-file\", \"Config\": {}}, \"NetworkMode\": \"bridge\", \"PortBindings\": {}, \"RestartPolicy\": {\"Name\": \"no\", \"MaximumRetryCount\": 0}, \"AutoRemove\": false, \"VolumeDriver\": \"\", \"VolumesFrom\": null, \"ConsoleSize\": [0, 0], \"CapAdd\": null, \"CapDrop\": null, \"CgroupnsMode\": \"private\", \"Dns\": null, \"DnsOptions\": [], \"DnsSearch\": [], \"ExtraHosts\": null, \"GroupAdd\": null, \"IpcMode\": \"private\", \"Cgroup\": \"\", \"Links\": null, \"OomScoreAdj\": 0, \"PidMode\": \"\", \"Privileged\": false, \"PublishAllPorts\": false, \"ReadonlyRootfs\": false, \"SecurityOpt\": null, \"UTSMode\": \"\", \"UsernsMode\": \"\", \"ShmSize\": 67108864, \"Runtime\": \"runc\", \"Isolation\": \"\", \"CpuShares\": 0, \"Memory\": 0, \"NanoCpus\": 0, \"CgroupParent\": \"\", \"BlkioWeight\": 0, \"BlkioWeightDevice\": [], \"BlkioDeviceReadBps\": [], \"BlkioDeviceWriteBps\": [], \"BlkioDeviceReadIOps\": [], \"BlkioDeviceWriteIOps\": [], \"CpuPeriod\": 0, \"CpuQuota\": 0, \"CpuRealtimePeriod\": 0, \"CpuRealtimeRuntime\": 0, \"CpusetCpus\": \"\", \"CpusetMems\": \"\", \"Devices\": [], \"DeviceCgroupRules\": null, \"DeviceRequests\": null, \"MemoryReservation\": 0, \"MemorySwap\": 0, \"MemorySwappiness\": null, \"OomKillDisable\": null, \"PidsLimit\": null, \"Ulimits\": null, \"CpuCount\": 0, \"CpuPercent\": 0, \"IOMaximumIOps\": 0, \"IOMaximumBandwidth\": 0, \"MaskedPaths\": [\"/proc/asound\", \"/proc/acpi\", \"/proc/kcore\", \"/proc/keys\", \"/proc/latency_stats\", \"/proc/timer_list\", \"/proc/timer_stats\", \"/proc/sched_debug\", \"/proc/scsi\", \"/sys/firmware\", \"/sys/devices/virtual/powercap\"], \"ReadonlyPaths\": [\"/proc/bus\", \"/proc/fs\", \"/proc/irq\", \"/proc/sys\", \"/proc/sysrq-trigger\"]}, \"GraphDriver\": {\"Data\": {\"LowerDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057-init/diff:/var/lib/docker/overlay2/8ad6fd182ea3a550e14c977e58a61ed58f2f9d5e500440796ebb001ea51c8752/diff\", \"MergedDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057/merged\", \"UpperDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057/diff\", \"WorkDir\": \"/var/lib/docker/overlay2/39882adc1a554b01f9f03024c1716c05151a7101da15afb0e98667983db82057/work\"}, \"Name\": \"overlay2\"}, \"Mounts\": [], \"Config\": {\"Hostname\": \"a63074e2cd0d\", \"Domainname\": \"\", \"User\": \"\", \"AttachStdin\": false, \"AttachStdout\": false, \"AttachStderr\": false, \"Tty\": false, \"OpenStdin\": false, \"StdinOnce\": false, \"Env\": [\"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"], \"Cmd\": [\"tail\", \"-f\", \"/dev/null\"], \"Image\": \"ubuntu:24.04\", \"Volumes\": null, \"WorkingDir\": \"\", \"Entrypoint\": null, \"OnBuild\": null, \"Labels\": {\"org.opencontainers.image.version\": \"24.04\"}}, \"NetworkSettings\": {\"Bridge\": \"\", \"SandboxID\": \"6ae46719a6a8b18be79934d0f7c862ae20e8c2fcddbc90962c234e607f53402a\", \"SandboxKey\": \"/var/run/docker/netns/6ae46719a6a8\", \"Ports\": {}, \"HairpinMode\": false, \"LinkLocalIPv6Address\": \"\", \"LinkLocalIPv6PrefixLen\": 0, \"SecondaryIPAddresses\": null, \"SecondaryIPv6Addresses\": null, \"EndpointID\": \"55cacbfeaae55f59e2df83830034d24bb386cadc41a219bfb804dffcc6af8ccc\", \"Gateway\": \"172.18.0.1\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"IPAddress\": \"172.18.0.6\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"MacAddress\": \"02:42:ac:12:00:06\", \"Networks\": {\"bridge\": {\"IPAMConfig\": null, \"Links\": null, \"Aliases\": null, \"MacAddress\": \"02:42:ac:12:00:06\", \"DriverOpts\": null, \"NetworkID\": \"07fc73d92ea97b4faa446ceee3dd11414c17c9c0d1d9a94bd136ca7452d9a301\", \"EndpointID\": \"55cacbfeaae55f59e2df83830034d24bb386cadc41a219bfb804dffcc6af8ccc\", \"Gateway\": \"172.18.0.1\", \"IPAddress\": \"172.18.0.6\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"DNSNames\": null}}}}]",
+      "err": "",
+      "elapsed": 0.009542033993056975,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {}
+   }
+  },
+  "docker_est [\"ubuntu:24.04\", \"--name\", \"{box}\"] @": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_est\ncahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.00788731400098186,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "inspect",
+      "--type",
+      "container",
+      "cahsk_box"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "[{\"Id\": \"fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669\", \"Created\": \"2026-12-29T07:27:04.504692329Z\", \"Path\": \"sleep\", \"Args\": [\"infinity\"], \"State\": {\"Status\": \"running\", \"Running\": true, \"Paused\": false, \"Restarting\": false, \"OOMKilled\": false, \"Dead\": false, \"Pid\": 495, \"ExitCode\": 0, \"Error\": \"\", \"StartedAt\": \"2026-12-29T07:27:05.36572548Z\", \"FinishedAt\": \"0001-01-01T00:00:00Z\"}, \"Image\": \"sha256:69f919497cada9a8611f3de61df902d9f94bf20f84552ef5bd93125c38608ef9\", \"ResolvConfPath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/resolv.conf\", \"HostnamePath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/hostname\", \"HostsPath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/hosts\", \"LogPath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669-json.log\", \"Name\": \"/cahsk_box\", \"RestartCount\": 0, \"Driver\": \"overlay2\", \"Platform\": \"linux\", \"MountLabel\": \"\", \"ProcessLabel\": \"\", \"AppArmorProfile\": \"docker-default\", \"ExecIDs\": null, \"HostConfig\": {\"Binds\": null, \"ContainerIDFile\": \"\", \"LogConfig\": {\"Type\": \"json-file\", \"Config\": {}}, \"NetworkMode\": \"bridge\", \"PortBindings\": {}, \"RestartPolicy\": {\"Name\": \"no\", \"MaximumRetryCount\": 0}, \"AutoRemove\": false, \"VolumeDriver\": \"\", \"VolumesFrom\": null, \"ConsoleSize\": [0, 0], \"CapAdd\": null, \"CapDrop\": null, \"CgroupnsMode\": \"private\", \"Dns\": null, \"DnsOptions\": [], \"DnsSearch\": [], \"ExtraHosts\": null, \"GroupAdd\": null, \"IpcMode\": \"private\", \"Cgroup\": \"\", \"Links\": null, \"OomScoreAdj\": 0, \"PidMode\": \"\", \"Privileged\": false, \"PublishAllPorts\": false, \"ReadonlyRootfs\": false, \"SecurityOpt\": null, \"UTSMode\": \"\", \"UsernsMode\": \"\", \"ShmSize\": 67108864, \"Runtime\": \"runc\", \"Isolation\": \"\", \"CpuShares\": 0, \"Memory\": 0, \"NanoCpus\": 0, \"CgroupParent\": \"\", \"BlkioWeight\": 0, \"BlkioWeightDevice\": [], \"BlkioDeviceReadBps\": [], \"BlkioDeviceWriteBps\": [], \"BlkioDeviceReadIOps\": [], \"BlkioDeviceWriteIOps\": [], \"CpuPeriod\": 0, \"CpuQuota\": 0, \"CpuRealtimePeriod\": 0, \"CpuRealtimeRuntime\": 0, \"CpusetCpus\": \"\", \"CpusetMems\": \"\", \"Devices\": [], \"DeviceCgroupRules\": null, \"DeviceRequests\": null, \"MemoryReservation\": 0, \"MemorySwap\": 0, \"MemorySwappiness\": null, \"OomKillDisable\": null, \"PidsLimit\": null, \"Ulimits\": null, \"CpuCount\": 0, \"CpuPercent\": 0, \"IOMaximumIOps\": 0, \"IOMaximumBandwidth\": 0, \"MaskedPaths\": [\"/proc/asound\", \"/proc/acpi\", \"/proc/kcore\", \"/proc/keys\", \"/proc/latency_stats\", \"/proc/timer_list\", \"/proc/timer_stats\", \"/proc/sched_debug\", \"/proc/scsi\", \"/sys/firmware\", \"/sys/devices/virtual/powercap\"], \"ReadonlyPaths\": [\"/proc/bus\", \"/proc/fs\", \"/proc/irq\", \"/proc/sys\", \"/proc/sysrq-trigger\"]}, \"GraphDriver\": {\"Data\": {\"LowerDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6-init/diff:/var/lib/docker/overlay2/8ad6fd182ea3a550e14c977e58a61ed58f2f9d5e500440796ebb001ea51c8752/diff\", \"MergedDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6/merged\", \"UpperDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6/diff\", \"WorkDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6/work\"}, \"Name\": \"overlay2\"}, \"Mounts\": [], \"Config\": {\"Hostname\": \"fc2d71148ea3\", \"Domainname\": \"\", \"User\": \"\", \"AttachStdin\": false, \"AttachStdout\": false, \"AttachStderr\": false, \"Tty\": false, \"OpenStdin\": false, \"StdinOnce\": false, \"Env\": [\"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"], \"Cmd\": [\"sleep\", \"infinity\"], \"Image\": \"ubuntu:24.04\", \"Volumes\": null, \"WorkingDir\": \"\", \"Entrypoint\": null, \"OnBuild\": null, \"Labels\": {\"cahskilltest\": \"20474\", \"org.opencontainers.image.version\": \"24.04\"}}, \"NetworkSettings\": {\"Bridge\": \"\", \"SandboxID\": \"829ea9f1f03ed7952273a09aec07aa7dc1c2d9ebdb7b9f9db8436a2c74616baf\", \"SandboxKey\": \"/var/run/docker/netns/829ea9f1f03e\", \"Ports\": {}, \"HairpinMode\": false, \"LinkLocalIPv6Address\": \"\", \"LinkLocalIPv6PrefixLen\": 0, \"SecondaryIPAddresses\": null, \"SecondaryIPv6Addresses\": null, \"EndpointID\": \"415ba3b20d58583d7538c4a80ff554aca29bc4fe44c3fe638f2b926c92022b9e\", \"Gateway\": \"172.18.0.1\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"IPAddress\": \"172.18.0.3\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"MacAddress\": \"02:42:ac:12:00:03\", \"Networks\": {\"bridge\": {\"IPAMConfig\": null, \"Links\": null, \"Aliases\": null, \"MacAddress\": \"02:42:ac:12:00:03\", \"DriverOpts\": null, \"NetworkID\": \"07fc73d92ea97b4faa446ceee3dd11414c17c9c0d1d9a94bd136ca7452d9a301\", \"EndpointID\": \"415ba3b20d58583d7538c4a80ff554aca29bc4fe44c3fe638f2b926c92022b9e\", \"Gateway\": \"172.18.0.1\", \"IPAddress\": \"172.18.0.3\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"DNSNames\": null}}}}]",
+      "err": "",
+      "elapsed": 0.007327514002099633,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "args",
+    "counts": null
+   }
+  },
+  "docker_est [\"ubuntu:24.04\", \"--name\", \"{est}\"] @（docker 連不上）": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 1,
+      "out": "",
+      "err": "Cannot connect to the Docker daemon at tcp://127.0.0.1:9. Is the docker daemon running?\n",
+      "elapsed": 0.007001623001997359,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "docker_runcmd [\"echo\", \"hi\"] @{box}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_est\ncahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.007556732991361059,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_box",
+      "timeout",
+      "-k",
+      "2",
+      "120",
+      "bash",
+      "-c",
+      "export PYTHONUNBUFFERED=1\nprintf '%s%s\\n' '__CAH_START_6a162865__' \"$PWD\"\necho hi\n__cah_rc=$?; printf '\\n%s%s\\n' '__CAH_END_6a162865__' \"$PWD\"; exit $__cah_rc"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "__CAH_START_6a162865__/\nhi\n\n__CAH_END_6a162865__/\n",
+      "err": "",
+      "elapsed": 0.2803592540003592,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {
+     "exit_code": 0,
+     "lines": 1
+    }
+   }
+  },
+  "docker_runcmd [\"true\"] @{box}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_box",
+      "timeout",
+      "-k",
+      "2",
+      "120",
+      "bash",
+      "-c",
+      "export PYTHONUNBUFFERED=1\nprintf '%s%s\\n' '__CAH_START_41544ef8__' \"$PWD\"\ntrue\n__cah_rc=$?; printf '\\n%s%s\\n' '__CAH_END_41544ef8__' \"$PWD\"; exit $__cah_rc"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "__CAH_START_41544ef8__/\n\n__CAH_END_41544ef8__/\n",
+      "err": "",
+      "elapsed": 0.09294721500191372,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "empty",
+    "error_kind": null,
+    "counts": {
+     "exit_code": 0,
+     "lines": 0
+    }
+   }
+  },
+  "docker_runcmd [\"ls /zz_none\"] @{box}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_box",
+      "timeout",
+      "-k",
+      "2",
+      "120",
+      "bash",
+      "-c",
+      "export PYTHONUNBUFFERED=1\nprintf '%s%s\\n' '__CAH_START_6b9a55cd__' \"$PWD\"\nls /zz_none\n__cah_rc=$?; printf '\\n%s%s\\n' '__CAH_END_6b9a55cd__' \"$PWD\"; exit $__cah_rc"
+     ],
+     "result": {
+      "rc": 2,
+      "out": "__CAH_START_6b9a55cd__/\n\n__CAH_END_6b9a55cd__/\n",
+      "err": "ls: cannot access '/zz_none': No such file or directory\n",
+      "elapsed": 0.08928783299052157,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "args",
+    "counts": null
+   }
+  },
+  "docker_runcmd [\"zz_no_such_command\"] @{box}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_box",
+      "timeout",
+      "-k",
+      "2",
+      "120",
+      "bash",
+      "-c",
+      "export PYTHONUNBUFFERED=1\nprintf '%s%s\\n' '__CAH_START_9386ffca__' \"$PWD\"\nzz_no_such_command\n__cah_rc=$?; printf '\\n%s%s\\n' '__CAH_END_9386ffca__' \"$PWD\"; exit $__cah_rc"
+     ],
+     "result": {
+      "rc": 127,
+      "out": "__CAH_START_9386ffca__/\n\n__CAH_END_9386ffca__/\n",
+      "err": "bash: line 3: zz_no_such_command: command not found\n",
+      "elapsed": 0.09241823400952853,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "docker_runcmd [\"echo\", \"hi\"] @{paused}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_est\ncahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.008349033989361487,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_paused",
+      "timeout",
+      "-k",
+      "2",
+      "120",
+      "bash",
+      "-c",
+      "export PYTHONUNBUFFERED=1\nprintf '%s%s\\n' '__CAH_START_ff8883e5__' \"$PWD\"\necho hi\n__cah_rc=$?; printf '\\n%s%s\\n' '__CAH_END_ff8883e5__' \"$PWD\"; exit $__cah_rc"
+     ],
+     "result": {
+      "rc": 1,
+      "out": "",
+      "err": "Error response from daemon: Container cahsk_paused is paused, unpause the container before exec\n",
+      "elapsed": 0.00927579500421416,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "docker_ctl [\"status\", \"{box}\"] @": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_est\ncahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.007882434001658112,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "inspect",
+      "--type",
+      "container",
+      "cahsk_box"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "[{\"Id\": \"fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669\", \"Created\": \"2026-12-29T07:27:04.504692329Z\", \"Path\": \"sleep\", \"Args\": [\"infinity\"], \"State\": {\"Status\": \"running\", \"Running\": true, \"Paused\": false, \"Restarting\": false, \"OOMKilled\": false, \"Dead\": false, \"Pid\": 495, \"ExitCode\": 0, \"Error\": \"\", \"StartedAt\": \"2026-12-29T07:27:05.36572548Z\", \"FinishedAt\": \"0001-01-01T00:00:00Z\"}, \"Image\": \"sha256:69f919497cada9a8611f3de61df902d9f94bf20f84552ef5bd93125c38608ef9\", \"ResolvConfPath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/resolv.conf\", \"HostnamePath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/hostname\", \"HostsPath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/hosts\", \"LogPath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669-json.log\", \"Name\": \"/cahsk_box\", \"RestartCount\": 0, \"Driver\": \"overlay2\", \"Platform\": \"linux\", \"MountLabel\": \"\", \"ProcessLabel\": \"\", \"AppArmorProfile\": \"docker-default\", \"ExecIDs\": null, \"HostConfig\": {\"Binds\": null, \"ContainerIDFile\": \"\", \"LogConfig\": {\"Type\": \"json-file\", \"Config\": {}}, \"NetworkMode\": \"bridge\", \"PortBindings\": {}, \"RestartPolicy\": {\"Name\": \"no\", \"MaximumRetryCount\": 0}, \"AutoRemove\": false, \"VolumeDriver\": \"\", \"VolumesFrom\": null, \"ConsoleSize\": [0, 0], \"CapAdd\": null, \"CapDrop\": null, \"CgroupnsMode\": \"private\", \"Dns\": null, \"DnsOptions\": [], \"DnsSearch\": [], \"ExtraHosts\": null, \"GroupAdd\": null, \"IpcMode\": \"private\", \"Cgroup\": \"\", \"Links\": null, \"OomScoreAdj\": 0, \"PidMode\": \"\", \"Privileged\": false, \"PublishAllPorts\": false, \"ReadonlyRootfs\": false, \"SecurityOpt\": null, \"UTSMode\": \"\", \"UsernsMode\": \"\", \"ShmSize\": 67108864, \"Runtime\": \"runc\", \"Isolation\": \"\", \"CpuShares\": 0, \"Memory\": 0, \"NanoCpus\": 0, \"CgroupParent\": \"\", \"BlkioWeight\": 0, \"BlkioWeightDevice\": [], \"BlkioDeviceReadBps\": [], \"BlkioDeviceWriteBps\": [], \"BlkioDeviceReadIOps\": [], \"BlkioDeviceWriteIOps\": [], \"CpuPeriod\": 0, \"CpuQuota\": 0, \"CpuRealtimePeriod\": 0, \"CpuRealtimeRuntime\": 0, \"CpusetCpus\": \"\", \"CpusetMems\": \"\", \"Devices\": [], \"DeviceCgroupRules\": null, \"DeviceRequests\": null, \"MemoryReservation\": 0, \"MemorySwap\": 0, \"MemorySwappiness\": null, \"OomKillDisable\": null, \"PidsLimit\": null, \"Ulimits\": null, \"CpuCount\": 0, \"CpuPercent\": 0, \"IOMaximumIOps\": 0, \"IOMaximumBandwidth\": 0, \"MaskedPaths\": [\"/proc/asound\", \"/proc/acpi\", \"/proc/kcore\", \"/proc/keys\", \"/proc/latency_stats\", \"/proc/timer_list\", \"/proc/timer_stats\", \"/proc/sched_debug\", \"/proc/scsi\", \"/sys/firmware\", \"/sys/devices/virtual/powercap\"], \"ReadonlyPaths\": [\"/proc/bus\", \"/proc/fs\", \"/proc/irq\", \"/proc/sys\", \"/proc/sysrq-trigger\"]}, \"GraphDriver\": {\"Data\": {\"LowerDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6-init/diff:/var/lib/docker/overlay2/8ad6fd182ea3a550e14c977e58a61ed58f2f9d5e500440796ebb001ea51c8752/diff\", \"MergedDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6/merged\", \"UpperDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6/diff\", \"WorkDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6/work\"}, \"Name\": \"overlay2\"}, \"Mounts\": [], \"Config\": {\"Hostname\": \"fc2d71148ea3\", \"Domainname\": \"\", \"User\": \"\", \"AttachStdin\": false, \"AttachStdout\": false, \"AttachStderr\": false, \"Tty\": false, \"OpenStdin\": false, \"StdinOnce\": false, \"Env\": [\"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"], \"Cmd\": [\"sleep\", \"infinity\"], \"Image\": \"ubuntu:24.04\", \"Volumes\": null, \"WorkingDir\": \"\", \"Entrypoint\": null, \"OnBuild\": null, \"Labels\": {\"cahskilltest\": \"20474\", \"org.opencontainers.image.version\": \"24.04\"}}, \"NetworkSettings\": {\"Bridge\": \"\", \"SandboxID\": \"829ea9f1f03ed7952273a09aec07aa7dc1c2d9ebdb7b9f9db8436a2c74616baf\", \"SandboxKey\": \"/var/run/docker/netns/829ea9f1f03e\", \"Ports\": {}, \"HairpinMode\": false, \"LinkLocalIPv6Address\": \"\", \"LinkLocalIPv6PrefixLen\": 0, \"SecondaryIPAddresses\": null, \"SecondaryIPv6Addresses\": null, \"EndpointID\": \"415ba3b20d58583d7538c4a80ff554aca29bc4fe44c3fe638f2b926c92022b9e\", \"Gateway\": \"172.18.0.1\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"IPAddress\": \"172.18.0.3\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"MacAddress\": \"02:42:ac:12:00:03\", \"Networks\": {\"bridge\": {\"IPAMConfig\": null, \"Links\": null, \"Aliases\": null, \"MacAddress\": \"02:42:ac:12:00:03\", \"DriverOpts\": null, \"NetworkID\": \"07fc73d92ea97b4faa446ceee3dd11414c17c9c0d1d9a94bd136ca7452d9a301\", \"EndpointID\": \"415ba3b20d58583d7538c4a80ff554aca29bc4fe44c3fe638f2b926c92022b9e\", \"Gateway\": \"172.18.0.1\", \"IPAddress\": \"172.18.0.3\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"DNSNames\": null}}}}]",
+      "err": "",
+      "elapsed": 0.008689374008099549,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {}
+   }
+  },
+  "docker_ctl [\"logs\", \"{box}\"] @": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_est\ncahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.008164073995430954,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "inspect",
+      "--type",
+      "container",
+      "cahsk_box"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "[{\"Id\": \"fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669\", \"Created\": \"2026-12-29T07:27:04.504692329Z\", \"Path\": \"sleep\", \"Args\": [\"infinity\"], \"State\": {\"Status\": \"running\", \"Running\": true, \"Paused\": false, \"Restarting\": false, \"OOMKilled\": false, \"Dead\": false, \"Pid\": 495, \"ExitCode\": 0, \"Error\": \"\", \"StartedAt\": \"2026-12-29T07:27:05.36572548Z\", \"FinishedAt\": \"0001-01-01T00:00:00Z\"}, \"Image\": \"sha256:69f919497cada9a8611f3de61df902d9f94bf20f84552ef5bd93125c38608ef9\", \"ResolvConfPath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/resolv.conf\", \"HostnamePath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/hostname\", \"HostsPath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/hosts\", \"LogPath\": \"/var/lib/docker/containers/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669/fc2d71148ea305f4d049c77f8b5ae19889312f90d0eadd810a836e6c5746b669-json.log\", \"Name\": \"/cahsk_box\", \"RestartCount\": 0, \"Driver\": \"overlay2\", \"Platform\": \"linux\", \"MountLabel\": \"\", \"ProcessLabel\": \"\", \"AppArmorProfile\": \"docker-default\", \"ExecIDs\": null, \"HostConfig\": {\"Binds\": null, \"ContainerIDFile\": \"\", \"LogConfig\": {\"Type\": \"json-file\", \"Config\": {}}, \"NetworkMode\": \"bridge\", \"PortBindings\": {}, \"RestartPolicy\": {\"Name\": \"no\", \"MaximumRetryCount\": 0}, \"AutoRemove\": false, \"VolumeDriver\": \"\", \"VolumesFrom\": null, \"ConsoleSize\": [0, 0], \"CapAdd\": null, \"CapDrop\": null, \"CgroupnsMode\": \"private\", \"Dns\": null, \"DnsOptions\": [], \"DnsSearch\": [], \"ExtraHosts\": null, \"GroupAdd\": null, \"IpcMode\": \"private\", \"Cgroup\": \"\", \"Links\": null, \"OomScoreAdj\": 0, \"PidMode\": \"\", \"Privileged\": false, \"PublishAllPorts\": false, \"ReadonlyRootfs\": false, \"SecurityOpt\": null, \"UTSMode\": \"\", \"UsernsMode\": \"\", \"ShmSize\": 67108864, \"Runtime\": \"runc\", \"Isolation\": \"\", \"CpuShares\": 0, \"Memory\": 0, \"NanoCpus\": 0, \"CgroupParent\": \"\", \"BlkioWeight\": 0, \"BlkioWeightDevice\": [], \"BlkioDeviceReadBps\": [], \"BlkioDeviceWriteBps\": [], \"BlkioDeviceReadIOps\": [], \"BlkioDeviceWriteIOps\": [], \"CpuPeriod\": 0, \"CpuQuota\": 0, \"CpuRealtimePeriod\": 0, \"CpuRealtimeRuntime\": 0, \"CpusetCpus\": \"\", \"CpusetMems\": \"\", \"Devices\": [], \"DeviceCgroupRules\": null, \"DeviceRequests\": null, \"MemoryReservation\": 0, \"MemorySwap\": 0, \"MemorySwappiness\": null, \"OomKillDisable\": null, \"PidsLimit\": null, \"Ulimits\": null, \"CpuCount\": 0, \"CpuPercent\": 0, \"IOMaximumIOps\": 0, \"IOMaximumBandwidth\": 0, \"MaskedPaths\": [\"/proc/asound\", \"/proc/acpi\", \"/proc/kcore\", \"/proc/keys\", \"/proc/latency_stats\", \"/proc/timer_list\", \"/proc/timer_stats\", \"/proc/sched_debug\", \"/proc/scsi\", \"/sys/firmware\", \"/sys/devices/virtual/powercap\"], \"ReadonlyPaths\": [\"/proc/bus\", \"/proc/fs\", \"/proc/irq\", \"/proc/sys\", \"/proc/sysrq-trigger\"]}, \"GraphDriver\": {\"Data\": {\"LowerDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6-init/diff:/var/lib/docker/overlay2/8ad6fd182ea3a550e14c977e58a61ed58f2f9d5e500440796ebb001ea51c8752/diff\", \"MergedDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6/merged\", \"UpperDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6/diff\", \"WorkDir\": \"/var/lib/docker/overlay2/25abf1cd639f9bf4d8ccb0dc2e2f581f959f7feb55c36eb0ffda8362bb539fb6/work\"}, \"Name\": \"overlay2\"}, \"Mounts\": [], \"Config\": {\"Hostname\": \"fc2d71148ea3\", \"Domainname\": \"\", \"User\": \"\", \"AttachStdin\": false, \"AttachStdout\": false, \"AttachStderr\": false, \"Tty\": false, \"OpenStdin\": false, \"StdinOnce\": false, \"Env\": [\"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"], \"Cmd\": [\"sleep\", \"infinity\"], \"Image\": \"ubuntu:24.04\", \"Volumes\": null, \"WorkingDir\": \"\", \"Entrypoint\": null, \"OnBuild\": null, \"Labels\": {\"cahskilltest\": \"20474\", \"org.opencontainers.image.version\": \"24.04\"}}, \"NetworkSettings\": {\"Bridge\": \"\", \"SandboxID\": \"829ea9f1f03ed7952273a09aec07aa7dc1c2d9ebdb7b9f9db8436a2c74616baf\", \"SandboxKey\": \"/var/run/docker/netns/829ea9f1f03e\", \"Ports\": {}, \"HairpinMode\": false, \"LinkLocalIPv6Address\": \"\", \"LinkLocalIPv6PrefixLen\": 0, \"SecondaryIPAddresses\": null, \"SecondaryIPv6Addresses\": null, \"EndpointID\": \"415ba3b20d58583d7538c4a80ff554aca29bc4fe44c3fe638f2b926c92022b9e\", \"Gateway\": \"172.18.0.1\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"IPAddress\": \"172.18.0.3\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"MacAddress\": \"02:42:ac:12:00:03\", \"Networks\": {\"bridge\": {\"IPAMConfig\": null, \"Links\": null, \"Aliases\": null, \"MacAddress\": \"02:42:ac:12:00:03\", \"DriverOpts\": null, \"NetworkID\": \"07fc73d92ea97b4faa446ceee3dd11414c17c9c0d1d9a94bd136ca7452d9a301\", \"EndpointID\": \"415ba3b20d58583d7538c4a80ff554aca29bc4fe44c3fe638f2b926c92022b9e\", \"Gateway\": \"172.18.0.1\", \"IPAddress\": \"172.18.0.3\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"DNSNames\": null}}}}]",
+      "err": "",
+      "elapsed": 0.007831884009647183,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "logs",
+      "-t",
+      "--tail",
+      "40",
+      "cahsk_box"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "",
+      "err": "",
+      "elapsed": 0.008467603998724371,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "empty",
+    "error_kind": null,
+    "counts": {
+     "lines": 0
+    }
+   }
+  },
+  "docker_ctl [\"status\", \"zz_none\"] @": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_est\ncahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.007763294008327648,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "args",
+    "counts": null
+   }
+  },
+  "docker_ctl [\"logs\", \"{box}\"] @（docker 連不上）": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 1,
+      "out": "",
+      "err": "Cannot connect to the Docker daemon at tcp://127.0.0.1:9. Is the docker daemon running?\n",
+      "elapsed": 0.0067795740033034235,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "ROS2_node_list [] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n/distribute\n/fastapi_handshake_bridge\n/fastapi_resource_bridge\n/orchestrtor\n/registry\n/tb1/RobotStateBroadcaster\n/tb1/task_agent\n/tb2/RobotStateBroadcaster\n/tb2/task_agent\n/tb3/RobotStateBroadcaster\n/tb3/task_agent\n/tb4/RobotStateBroadcaster\n/tb4/task_agent\n/tb5/RobotStateBroadcaster\n/tb5/task_agent\n",
+      "err": "bash: cannot set terminal process group (223): Inappropriate ioctl for device\nbash: no job control in this shell\nexit\n",
+      "elapsed": 0.44527126199682243,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {
+     "nodes": 15
+    }
+   }
+  },
+  "ROS2_node_list [\"--filter\", \"zz_none\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n/distribute\n/fastapi_handshake_bridge\n/fastapi_resource_bridge\n/orchestrtor\n/registry\n/tb1/RobotStateBroadcaster\n/tb1/task_agent\n/tb2/RobotStateBroadcaster\n/tb2/task_agent\n/tb3/RobotStateBroadcaster\n/tb3/task_agent\n/tb4/RobotStateBroadcaster\n/tb4/task_agent\n/tb5/RobotStateBroadcaster\n/tb5/task_agent\n",
+      "err": "bash: cannot set terminal process group (258): Inappropriate ioctl for device\nbash: no job control in this shell\nexit\n",
+      "elapsed": 0.4574589689873392,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "empty",
+    "error_kind": null,
+    "counts": {
+     "nodes": 15,
+     "matched": 0
+    }
+   }
+  },
+  "ROS2_node_list [\"zz_none\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_est\ncahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.010302954993676394,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "args",
+    "counts": null
+   }
+  },
+  "ROS2_node_list [] @{paused}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_paused",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 1,
+      "out": "",
+      "err": "Error response from daemon: Container cahsk_paused is paused, unpause the container before exec\n",
+      "elapsed": 0.009808814997086301,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "ROS2_node_list [] @{busy}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_busy",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 127,
+      "out": "",
+      "err": "timeout: can't execute 'bash': No such file or directory\n",
+      "elapsed": 0.9770582060009474,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "ROS2_topic_list [] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n/all_fleet_states\n/allocator_status\n/cahsk_chatter\n/cancel_overpending_task\n/cancel_work_package\n/distribute/transition_event\n/distribute_ui_state\n/fleet_states\n/incoming_tasks\n/incoming_work_packages\n/orchestrtor/transition_event\n/orchestrtor_ui_state\n/parameter_events\n/registry/transition_event\n/rosout\n/tb1/allocator_status\n/tb1/handshake_states\n/tb1/robot_state\n/tb1/task_exec_fin\n/tb2/allocator_status\n/tb2/handshake_states\n/tb2/robot_state\n/tb2/task_exec_fin\n/tb3/allocator_status\n/tb3/handshake_states\n/tb3/robot_state\n/tb3/task_exec_fin\n/tb4/allocator_status\n/tb4/handshake_states\n/tb4/robot_state\n/tb4/task_exec_fin\n/tb5/allocator_status\n/tb5/handshake_states\n/tb5/robot_state\n/tb5/task_exec_fin\n",
+      "err": "bash: cannot set terminal process group (293): Inappropriate ioctl for device\nbash: no job control in this shell\nexit\n",
+      "elapsed": 0.45649319799849764,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {
+     "topics": 35,
+     "own": 33
+    }
+   }
+  },
+  "ROS2_topic_list [\"--filter\", \"zz_none\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n/all_fleet_states\n/allocator_status\n/cahsk_chatter\n/cancel_overpending_task\n/cancel_work_package\n/distribute/transition_event\n/distribute_ui_state\n/fleet_states\n/incoming_tasks\n/incoming_work_packages\n/orchestrtor/transition_event\n/orchestrtor_ui_state\n/parameter_events\n/registry/transition_event\n/rosout\n/tb1/allocator_status\n/tb1/handshake_states\n/tb1/robot_state\n/tb1/task_exec_fin\n/tb2/allocator_status\n/tb2/handshake_states\n/tb2/robot_state\n/tb2/task_exec_fin\n/tb3/allocator_status\n/tb3/handshake_states\n/tb3/robot_state\n/tb3/task_exec_fin\n/tb4/allocator_status\n/tb4/handshake_states\n/tb4/robot_state\n/tb4/task_exec_fin\n/tb5/allocator_status\n/tb5/handshake_states\n/tb5/robot_state\n/tb5/task_exec_fin\n",
+      "err": "bash: cannot set terminal process group (330): Inappropriate ioctl for device\nbash: no job control in this shell\nexit\n",
+      "elapsed": 0.7022450749936979,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "empty",
+    "error_kind": null,
+    "counts": {
+     "topics": 35,
+     "own": 33,
+     "matched": 0
+    }
+   }
+  },
+  "ROS2_topic_list [\"zz_none\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_est\ncahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.008825804005027749,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "args",
+    "counts": null
+   }
+  },
+  "ROS2_topic_list [] @{paused}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_paused",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 1,
+      "out": "",
+      "err": "Error response from daemon: Container cahsk_paused is paused, unpause the container before exec\n",
+      "elapsed": 0.008227354002883658,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "ROS2_node_info [\"/distribute\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n/distribute\n  Subscribers:\n    /all_fleet_states: fih_rmf_msgs/msg/AllFleetStates\n    /cancel_overpending_task: fih_rmf_msgs/msg/CancelOverpendingTask\n    /incoming_tasks: fih_rmf_msgs/msg/StationTask\n    /tb1/handshake_states: fih_rmf_msgs/msg/HandshakeState\n    /tb1/task_exec_fin: fih_rmf_msgs/msg/TaskExecutionFinished\n    /tb2/handshake_states: fih_rmf_msgs/msg/HandshakeState\n    /tb2/task_exec_fin: fih_rmf_msgs/msg/TaskExecutionFinished\n    /tb3/handshake_states: fih_rmf_msgs/msg/HandshakeState\n    /tb3/task_exec_fin: fih_rmf_msgs/msg/TaskExecutionFinished\n    /tb4/handshake_states: fih_rmf_msgs/msg/HandshakeState\n    /tb4/task_exec_fin: fih_rmf_msgs/msg/TaskExecutionFinished\n    /tb5/handshake_states: fih_rmf_msgs/msg/HandshakeState\n    /tb5/task_exec_fin: fih_rmf_msgs/msg/TaskExecutionFinished\n  Publishers:\n    /allocator_status: std_msgs/msg/String\n    /distribute/transition_event: lifecycle_msgs/msg/TransitionEvent\n    /distribute_ui_state: fih_rmf_msgs/msg/DistributeUiState\n    /parameter_events: rcl_interfaces/msg/ParameterEvent\n    /rosout: rcl_interfaces/msg/Log\n  Service Servers:\n    /distribute/change_state: lifecycle_msgs/srv/ChangeState\n    /distribute/describe_parameters: rcl_interfaces/srv/DescribeParameters\n    /distribute/get_available_states: lifecycle_msgs/srv/GetAvailableStates\n    /distribute/get_available_transitions: lifecycle_msgs/srv/GetAvailableTransitions\n    /distribute/get_parameter_types: rcl_interfaces/srv/GetParameterTypes\n    /distribute/get_parameters: rcl_interfaces/srv/GetParameters\n    /distribute/get_state: lifecycle_msgs/srv/GetState\n    /distribute/get_transition_graph: lifecycle_msgs/srv/GetAvailableTransitions\n    /distribute/get_type_description: type_description_interfaces/srv/GetTypeDescription\n    /distribute/list_parameters: rcl_interfaces/srv/ListParameters\n    /distribute/set_parameters: rcl_interfaces/srv/SetParameters\n    /distribute/set_parameters_atomically: rcl_interfaces/srv/SetParametersAtomically\n  Service Clients:\n\n  Action Servers:\n\n  Action Clients:\n\n",
+      "err": "bash: cannot set terminal process group (367): Inappropriate ioctl for device\nbash: no job control in this shell\nexit\n",
+      "elapsed": 0.4459681529988302,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {
+     "subscribers": 13,
+     "publishers": 5,
+     "service_servers": 5,
+     "service_clients": 0,
+     "action_servers": 0,
+     "action_clients": 0,
+     "standard_services": 7
+    }
+   }
+  },
+  "ROS2_node_info [\"/zz_none\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 1,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n@@CAH_NODES@@\n/distribute\n/fastapi_handshake_bridge\n/fastapi_resource_bridge\n/orchestrtor\n/registry\n/tb1/RobotStateBroadcaster\n/tb1/task_agent\n/tb2/RobotStateBroadcaster\n/tb2/task_agent\n/tb3/RobotStateBroadcaster\n/tb3/task_agent\n/tb4/RobotStateBroadcaster\n/tb4/task_agent\n/tb5/RobotStateBroadcaster\n/tb5/task_agent\n",
+      "err": "bash: cannot set terminal process group (402): Inappropriate ioctl for device\nbash: no job control in this shell\nUnable to find node '/zz_none'\nexit\n",
+      "elapsed": 0.6397231849987293,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "args",
+    "counts": null
+   }
+  },
+  "ROS2_node_info [\"/distribute\"] @{paused}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_paused",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 1,
+      "out": "",
+      "err": "Error response from daemon: Container cahsk_paused is paused, unpause the container before exec\n",
+      "elapsed": 0.009145104006165639,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "ROS2_domain_id [] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "20",
+      "bash",
+      "-c",
+      "printf \"@@SHELL|%s\\n\" \"$(bash -ic 'command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d "
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@SHELL|174\n@@P|1|174|python3|python3 -u /opt/rmf_sim/rmf_sim.py --config /opt/rmf_sim/config.json \n@@P|135|174|bash|bash -ic ros2 topic echo /cahsk_chatter std_msgs/msg/String > /dev/null \n@@P|176|174|ros2|/usr/bin/python3 /opt/ros/jazzy/bin/ros2 topic echo /cahsk_chatter std_msgs/msg/String \n@@P|71|174|python3|/usr/bin/python3 -c from ros2cli.daemon.daemonize import main; main() --name ros2-daemon --ros-domain-id 174 --rmw-implementation rmw_fastrtps_cpp \n",
+      "err": "",
+      "elapsed": 0.6858797669992782,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "inspect",
+      "--type",
+      "container",
+      "cahsk_rmf"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "[{\"Id\": \"97f6c2da0d9560a7e6797ed969b1bc04dc5f5d833b50179b7fcfebb9ddc6cffb\", \"Created\": \"2026-12-29T07:27:01.650040018Z\", \"Path\": \"/ros_entrypoint.sh\", \"Args\": [\"bash\", \"-c\", \"source /opt/ros/jazzy/setup.bash && source /workspaces/amr_base/install/setup.bash && exec python3 -u /opt/rmf_sim/rmf_sim.py --config /opt/rmf_sim/config.json\"], \"State\": {\"Status\": \"running\", \"Running\": true, \"Paused\": false, \"Restarting\": false, \"OOMKilled\": false, \"Dead\": false, \"Pid\": 310, \"ExitCode\": 0, \"Error\": \"\", \"StartedAt\": \"2026-12-29T07:27:03.036486979Z\", \"FinishedAt\": \"0001-01-01T00:00:00Z\"}, \"Image\": \"sha256:9264f0d4ca8b3ea126907252734e4e705fcc151546ebbd24d7cac23a2fb6a5f4\", \"ResolvConfPath\": \"/var/lib/docker/containers/97f6c2da0d9560a7e6797ed969b1bc04dc5f5d833b50179b7fcfebb9ddc6cffb/resolv.conf\", \"HostnamePath\": \"/var/lib/docker/containers/97f6c2da0d9560a7e6797ed969b1bc04dc5f5d833b50179b7fcfebb9ddc6cffb/hostname\", \"HostsPath\": \"/var/lib/docker/containers/97f6c2da0d9560a7e6797ed969b1bc04dc5f5d833b50179b7fcfebb9ddc6cffb/hosts\", \"LogPath\": \"/var/lib/docker/containers/97f6c2da0d9560a7e6797ed969b1bc04dc5f5d833b50179b7fcfebb9ddc6cffb/97f6c2da0d9560a7e6797ed969b1bc04dc5f5d833b50179b7fcfebb9ddc6cffb-json.log\", \"Name\": \"/cahsk_rmf\", \"RestartCount\": 0, \"Driver\": \"overlay2\", \"Platform\": \"linux\", \"MountLabel\": \"\", \"ProcessLabel\": \"\", \"AppArmorProfile\": \"docker-default\", \"ExecIDs\": [\"c78738adfdaaedc4ac41f1c36fdd637ffb2c770f92759ac84d6054f55ceff320\"], \"HostConfig\": {\"Binds\": null, \"ContainerIDFile\": \"\", \"LogConfig\": {\"Type\": \"json-file\", \"Config\": {}}, \"NetworkMode\": \"bridge\", \"PortBindings\": {}, \"RestartPolicy\": {\"Name\": \"no\", \"MaximumRetryCount\": 0}, \"AutoRemove\": false, \"VolumeDriver\": \"\", \"VolumesFrom\": null, \"ConsoleSize\": [0, 0], \"CapAdd\": null, \"CapDrop\": null, \"CgroupnsMode\": \"private\", \"Dns\": null, \"DnsOptions\": [], \"DnsSearch\": [], \"ExtraHosts\": null, \"GroupAdd\": null, \"IpcMode\": \"private\", \"Cgroup\": \"\", \"Links\": null, \"OomScoreAdj\": 0, \"PidMode\": \"\", \"Privileged\": false, \"PublishAllPorts\": false, \"ReadonlyRootfs\": false, \"SecurityOpt\": null, \"UTSMode\": \"\", \"UsernsMode\": \"\", \"ShmSize\": 67108864, \"Runtime\": \"runc\", \"Isolation\": \"\", \"CpuShares\": 0, \"Memory\": 0, \"NanoCpus\": 0, \"CgroupParent\": \"\", \"BlkioWeight\": 0, \"BlkioWeightDevice\": [], \"BlkioDeviceReadBps\": [], \"BlkioDeviceWriteBps\": [], \"BlkioDeviceReadIOps\": [], \"BlkioDeviceWriteIOps\": [], \"CpuPeriod\": 0, \"CpuQuota\": 0, \"CpuRealtimePeriod\": 0, \"CpuRealtimeRuntime\": 0, \"CpusetCpus\": \"\", \"CpusetMems\": \"\", \"Devices\": [], \"DeviceCgroupRules\": null, \"DeviceRequests\": null, \"MemoryReservation\": 0, \"MemorySwap\": 0, \"MemorySwappiness\": null, \"OomKillDisable\": null, \"PidsLimit\": null, \"Ulimits\": null, \"CpuCount\": 0, \"CpuPercent\": 0, \"IOMaximumIOps\": 0, \"IOMaximumBandwidth\": 0, \"MaskedPaths\": [\"/proc/asound\", \"/proc/acpi\", \"/proc/kcore\", \"/proc/keys\", \"/proc/latency_stats\", \"/proc/timer_list\", \"/proc/timer_stats\", \"/proc/sched_debug\", \"/proc/scsi\", \"/sys/firmware\", \"/sys/devices/virtual/powercap\"], \"ReadonlyPaths\": [\"/proc/bus\", \"/proc/fs\", \"/proc/irq\", \"/proc/sys\", \"/proc/sysrq-trigger\"]}, \"GraphDriver\": {\"Data\": {\"LowerDir\": \"/var/lib/docker/overlay2/8c88cd0f69140e6a75367dff8637a67e46a9520f9577b4e6fef02593483ef9c9-init/diff:/var/lib/docker/overlay2/ppry53o3i98r57odfrq608jvh/diff:/var/lib/docker/overlay2/x7gfwajm173qkdldpa18d4iwf/diff:/var/lib/docker/overlay2/es0iyp5gh4puyeoylbcubiql3/diff:/var/lib/docker/overlay2/n1lpnbwftwkn5b4nktooi35y6/diff:/var/lib/docker/overlay2/xd5r9hrgkie93h4v8m20s4h3n/diff:/var/lib/docker/overlay2/6ec0287ff73eba4e2dd1c645706bce7423bdddd6ef6eebefd1d71e47a4afb755/diff:/var/lib/docker/overlay2/2bafe25d911b9e37a97c10cb1f1e5306aa467e7336435e46cff0da03cbf15164/diff:/var/lib/docker/overlay2/95fb5395971c84e2f54af06cbffe93584d487feb688745f2850adfa16d1d9de0/diff:/var/lib/docker/overlay2/be49dbc0f563fd9cd70c0c4ae5ba5fa6d1445c361feb1ec858411fad999b18b7/diff:/var/lib/docker/overlay2/59be46093044508a7be03eda6e11a4fbd40d4ae02d43fba3aa162543fdccc82e/diff:/var/lib/docker/overlay2/6fc824d01163f81ef96eb53afb0af8b7d5ea918ae4d094b31f54d67fc4ba485a/diff:/var/lib/docker/overlay2/2c3a3443082e283017a9142d5757f49b56f03931617ee72d8d9420e68553eca9/diff:/var/lib/docker/overlay2/eefd9eba075e12fdafe27f5027351b570847fd55c255fc7b286dcd1c9e4cd401/diff:/var/lib/docker/overlay2/a5682a61c6b1ec75849485d17b2304bd96655be7228c3db8030bbc82d5390937/diff:/var/lib/docker/overlay2/8ad6fd182ea3a550e14c977e58a61ed58f2f9d5e500440796ebb001ea51c8752/diff\", \"MergedDir\": \"/var/lib/docker/overlay2/8c88cd0f69140e6a75367dff8637a67e46a9520f9577b4e6fef02593483ef9c9/merged\", \"UpperDir\": \"/var/lib/docker/overlay2/8c88cd0f69140e6a75367dff8637a67e46a9520f9577b4e6fef02593483ef9c9/diff\", \"WorkDir\": \"/var/lib/docker/overlay2/8c88cd0f69140e6a75367dff8637a67e46a9520f9577b4e6fef02593483ef9c9/work\"}, \"Name\": \"overlay2\"}, \"Mounts\": [], \"Config\": {\"Hostname\": \"97f6c2da0d95\", \"Domainname\": \"\", \"User\": \"\", \"AttachStdin\": false, \"AttachStdout\": true, \"AttachStderr\": true, \"Tty\": false, \"OpenStdin\": false, \"StdinOnce\": false, \"Env\": [\"ROS_DOMAIN_ID=174\", \"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\", \"LANG=C.UTF-8\", \"LC_ALL=C.UTF-8\", \"ROS_DISTRO=jazzy\", \"ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET\", \"PYTHONDONTWRITEBYTECODE=1\"], \"Cmd\": [\"bash\", \"-c\", \"source /opt/ros/jazzy/setup.bash && source /workspaces/amr_base/install/setup.bash && exec python3 -u /opt/rmf_sim/rmf_sim.py --config /opt/rmf_sim/config.json\"], \"Image\": \"cahtest/rmf_sim:jazzy\", \"Volumes\": null, \"WorkingDir\": \"\", \"Entrypoint\": [\"/ros_entrypoint.sh\"], \"OnBuild\": null, \"Labels\": {\"cahskilltest\": \"20474\", \"org.opencontainers.image.version\": \"24.04\", \"src\": \"9ac32fa6faa7\"}}, \"NetworkSettings\": {\"Bridge\": \"\", \"SandboxID\": \"c51e7e9a1c9b69e53189d557507e18e2f55472e3e2cb1a866ed1f98d6bc2c253\", \"SandboxKey\": \"/var/run/docker/netns/c51e7e9a1c9b\", \"Ports\": {}, \"HairpinMode\": false, \"LinkLocalIPv6Address\": \"\", \"LinkLocalIPv6PrefixLen\": 0, \"SecondaryIPAddresses\": null, \"SecondaryIPv6Addresses\": null, \"EndpointID\": \"bc4da3f349bc2f19f5b64adfb9acc739bb1d79db438356795418e2048eb18804\", \"Gateway\": \"172.18.0.1\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"IPAddress\": \"172.18.0.2\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"MacAddress\": \"02:42:ac:12:00:02\", \"Networks\": {\"bridge\": {\"IPAMConfig\": null, \"Links\": null, \"Aliases\": null, \"MacAddress\": \"02:42:ac:12:00:02\", \"DriverOpts\": null, \"NetworkID\": \"07fc73d92ea97b4faa446ceee3dd11414c17c9c0d1d9a94bd136ca7452d9a301\", \"EndpointID\": \"bc4da3f349bc2f19f5b64adfb9acc739bb1d79db438356795418e2048eb18804\", \"Gateway\": \"172.18.0.1\", \"IPAddress\": \"172.18.0.2\", \"IPPrefixLen\": 16, \"IPv6Gateway\": \"\", \"GlobalIPv6Address\": \"\", \"GlobalIPv6PrefixLen\": 0, \"DNSNames\": null}}}}]",
+      "err": "",
+      "elapsed": 0.008902774992748164,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {}
+   }
+  },
+  "ROS2_domain_id [] @{paused}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_paused",
+      "timeout",
+      "-k",
+      "2",
+      "20",
+      "bash",
+      "-c",
+      "printf \"@@SHELL|%s\\n\" \"$(bash -ic 'command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d "
+     ],
+     "result": {
+      "rc": 1,
+      "out": "",
+      "err": "Error response from daemon: Container cahsk_paused is paused, unpause the container before exec\n",
+      "elapsed": 0.008233123997342773,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "ROS2_param [\"list\", \"/tb1/task_agent\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "40",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n  start_type_description_service\n  use_sim_time\n  waiting_timeout_sec\n",
+      "err": "bash: cannot set terminal process group (523): Inappropriate ioctl for device\nbash: no job control in this shell\nexit\n",
+      "elapsed": 1.83154514299531,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {
+     "params": 3
+    }
+   }
+  },
+  "ROS2_param [\"get\", \"/tb1/task_agent\", \"waiting_timeout_sec\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "40",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\nDouble value is: 30.0\n",
+      "err": "bash: cannot set terminal process group (570): Inappropriate ioctl for device\nbash: no job control in this shell\nexit\n",
+      "elapsed": 1.8525319330074126,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {}
+   }
+  },
+  "ROS2_param [\"get\", \"/tb1/task_agent\", \"zz_none\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "40",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 1,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n@@CAH_NODES@@\n/distribute\n/fastapi_handshake_bridge\n/fastapi_resource_bridge\n/orchestrtor\n/registry\n/tb1/RobotStateBroadcaster\n/tb1/task_agent\n/tb2/RobotStateBroadcaster\n/tb2/task_agent\n/tb3/RobotStateBroadcaster\n/tb3/task_agent\n/tb4/RobotStateBroadcaster\n/tb4/task_agent\n/tb5/RobotStateBroadcaster\n/tb5/task_agent\n@@CAH_PARAMS@@\n  start_type_description_service\n  use_sim_time\n  waiting_timeout_sec\n",
+      "err": "bash: cannot set terminal process group (617): Inappropriate ioctl for device\nbash: no job control in this shell\nParameter not set\nexit\n",
+      "elapsed": 2.874677840998629,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "args",
+    "counts": null
+   }
+  },
+  "ROS2_param [\"set\", \"/tb1/task_agent\", \"start_type_description_service\", \"false\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "40",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n@@CAH_GET@@\nBoolean value is: True\n",
+      "err": "bash: cannot set terminal process group (682): Inappropriate ioctl for device\nbash: no job control in this shell\nSetting parameter failed: Trying to set a read-only parameter: start_type_description_service.\nexit\n",
+      "elapsed": 1.9121592919982504,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "ROS2_param [\"list\", \"/tb1/task_agent\"] @{paused}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_paused",
+      "timeout",
+      "-k",
+      "2",
+      "40",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 1,
+      "out": "",
+      "err": "Error response from daemon: Container cahsk_paused is paused, unpause the container before exec\n",
+      "elapsed": 0.009159004999673925,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "ROS2_topic_pub [\"/cahsk_chatter\", \"std_msgs/msg/String\", \"{data: hi}\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n@@CAH_FIELDS@@{\"fields\": {\"data\": \"string\"}, \"obj\": {\"data\": \"hi\"}}\n",
+      "err": "bash: cannot set terminal process group (744): Inappropriate ioctl for device\nbash: no job control in this shell\n",
+      "elapsed": 0.35583629000757355,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "60",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n@@CAH_SUBS@@1\n@@CAH_PUB_TYPE@@std_msgs/msg/String \npublisher: beginning loop\npublishing #1: std_msgs.msg.String(data='hi')\n\n",
+      "err": "bash: cannot set terminal process group (776): Inappropriate ioctl for device\nbash: no job control in this shell\n",
+      "elapsed": 1.4144588740018662,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {
+     "sent": 1,
+     "subscribers": 1
+    }
+   }
+  },
+  "ROS2_topic_pub [\"/cahsk_nobody\", \"std_msgs/msg/String\", \"{data: x}\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n@@CAH_FIELDS@@{\"fields\": {\"data\": \"string\"}, \"obj\": {\"data\": \"x\"}}\n",
+      "err": "bash: cannot set terminal process group (838): Inappropriate ioctl for device\nbash: no job control in this shell\n",
+      "elapsed": 0.347073034994537,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "60",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 124,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n@@CAH_SUBS@@\n@@CAH_PUB_TYPE@@\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\n",
+      "err": "bash: cannot set terminal process group (870): Inappropriate ioctl for device\nbash: no job control in this shell\n",
+      "elapsed": 20.60421066499839,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "ROS2_topic_pub [\"/incoming_tasks\", \"std_msgs/msg/String\", \"{data: hi}\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n@@CAH_FIELDS@@{\"fields\": {\"data\": \"string\"}, \"obj\": {\"data\": \"hi\"}}\n",
+      "err": "bash: cannot set terminal process group (932): Inappropriate ioctl for device\nbash: no job control in this shell\n",
+      "elapsed": 0.34635676599282306,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "60",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 124,
+      "out": "@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n@@CAH_SUBS@@1\n@@CAH_PUB_TYPE@@fih_rmf_msgs/msg/StationTask \nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\nWaiting for at least 1 matching subscription(s)...\n",
+      "err": "bash: cannot set terminal process group (964): Inappropriate ioctl for device\nbash: no job control in this shell\n",
+      "elapsed": 20.59443494999141,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "args",
+    "counts": null
+   }
+  },
+  "ROS2_workspace_env [\"--discover\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-c",
+      "timeout 20 find / -maxdepth 5 \\( -path /proc -o -path /sys -o -path /dev -o -path /usr -o -path /opt/ros -o -path /var/lib -o -path /snap -o -path '/tmp/agent_tool.*' \\) -prune -o -path '*/install/set"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@C|/workspaces/amr_base|1|1|fih_rmf_msgs \n",
+      "err": "",
+      "elapsed": 0.07824846799485385,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {
+     "workspaces": 1
+    }
+   }
+  },
+  "ROS2_workspace_env [\"--workspace\", \"/opt\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 4,
+      "out": "@@WS|nosetup|/opt\n@@LS|rmf_sim/\n@@LS|ros/\n",
+      "err": "bash: cannot set terminal process group (1049): Inappropriate ioctl for device\nbash: no job control in this shell\nexit\n",
+      "elapsed": 0.1989131550071761,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "args",
+    "counts": null
+   }
+  },
+  "ROS2_workspace_env [\"--workspace\", \"/workspaces/amr_base\", \"--command\", \"echo hi\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@WS|ok|/workspaces/amr_base|jazzy|1|fih_rmf_msgs |1|0/1\n@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n__CAH_CMD_aef036a1__\nhi\n\n__CAH_END_aef036a1__\n",
+      "err": "bash: cannot set terminal process group (1076): Inappropriate ioctl for device\nbash: no job control in this shell\nexit\n",
+      "elapsed": 0.2730611500010127,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {
+     "exit_code": 0,
+     "lines": 1
+    }
+   }
+  },
+  "ROS2_workspace_env [\"--workspace\", \"/workspaces/amr_base\", \"--command\", \"true\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "@@WS|ok|/workspaces/amr_base|jazzy|1|fih_rmf_msgs |1|0/1\n@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n__CAH_CMD_826c45d5__\n\n__CAH_END_826c45d5__\n",
+      "err": "bash: cannot set terminal process group (1120): Inappropriate ioctl for device\nbash: no job control in this shell\nexit\n",
+      "elapsed": 0.27394069099682383,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "empty",
+    "error_kind": null,
+    "counts": {
+     "exit_code": 0,
+     "lines": 0
+    }
+   }
+  },
+  "ROS2_workspace_env [\"--workspace\", \"/workspaces/amr_base\", \"--command\", \"zz_no_such_command\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 127,
+      "out": "@@WS|ok|/workspaces/amr_base|jazzy|1|fih_rmf_msgs |1|0/1\n@@CAH_ROS_ENV@@|174|shell|jazzy|/workspaces/amr_base\n__CAH_CMD_80559518__\n\n__CAH_END_80559518__\n",
+      "err": "bash: cannot set terminal process group (1164): Inappropriate ioctl for device\nbash: no job control in this shell\nbash: zz_no_such_command: command not found\nexit\n",
+      "elapsed": 0.27460292099567596,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "ROS2_workspace_env [\"--discover\"] @{paused}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "cahsk_paused",
+      "timeout",
+      "-k",
+      "2",
+      "30",
+      "bash",
+      "-c",
+      "timeout 20 find / -maxdepth 5 \\( -path /proc -o -path /sys -o -path /dev -o -path /usr -o -path /opt/ros -o -path /var/lib -o -path /snap -o -path '/tmp/agent_tool.*' \\) -prune -o -path '*/install/set"
+     ],
+     "result": {
+      "rc": 1,
+      "out": "",
+      "err": "Error response from daemon: Container cahsk_paused is paused, unpause the container before exec\n",
+      "elapsed": 0.00825101399095729,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "ROS2_topic_echo [\"/fleet_states\", \"10\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_est\ncahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.007709964003879577,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "-i",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "54.0",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "[PASS] /fleet_states（fih_rmf_msgs/msg/FleetStates）的一筆訊息（等了 0.12 秒；publisher 1 個，QoS RELIABLE／VOLATILE）：\nrobots: []\noccupancies: []\nrequest_id: ''\nyield_orders: []\n@@CAH_RECEIPT@@{\"status\": \"pass\", \"counts\": {\"messages\": 1, \"publishers\": 1}, \"type\": \"fih_rmf_msgs/msg/FleetStates\"}\n",
+      "err": "bash: cannot set terminal process group (1209): Inappropriate ioctl for device\nbash: no job control in this shell\n/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/qos_event.py:19: UserWarning: importing 'qos_event' is deprecated; import 'event_handler' instead\n  warnings.warn(\"importing 'qos_event' is deprecated; import 'event_handler' instead\")\nexit\n",
+      "elapsed": 1.8686859709996497,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "pass",
+    "error_kind": null,
+    "counts": {
+     "messages": 1,
+     "publishers": 1
+    }
+   }
+  },
+  "ROS2_topic_echo [\"/incoming_tasks\", \"3\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_est\ncahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.00927111400233116,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "-i",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "47.0",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "[PASS] /incoming_tasks（fih_rmf_msgs/msg/StationTask）在 3 秒內沒有收到任何訊息：有 1 個 publisher 但沒有送出訊息（低頻或只在狀態改變時才發布）（publisher 1 個，QoS RELIABLE／VOLATILE）。下一步：低頻的 topic 加大秒數再試一次；確定應該要有訊息時用 ROS2_node_list／ROS2_node_info 看發布它的 node。\n@@CAH_RECEIPT@@{\"status\": \"empty\", \"counts\": {\"messages\": 0, \"publishers\": 1}, \"type\": \"fih_rmf_msgs/msg/StationTask\"}\n",
+      "err": "bash: cannot set terminal process group (1262): Inappropriate ioctl for device\nbash: no job control in this shell\n/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/qos_event.py:19: UserWarning: importing 'qos_event' is deprecated; import 'event_handler' instead\n  warnings.warn(\"importing 'qos_event' is deprecated; import 'event_handler' instead\")\nexit\n",
+      "elapsed": 4.161021513995365,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "empty",
+    "error_kind": null,
+    "counts": {
+     "messages": 0,
+     "publishers": 1
+    }
+   }
+  },
+  "ROS2_topic_echo [\"/cahsk_no_such_topic\", \"3\"] @{rmf}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_est\ncahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.009170033998088911,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "-i",
+      "cahsk_rmf",
+      "timeout",
+      "-k",
+      "2",
+      "47.0",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 0,
+      "out": "[ERROR] ROS 圖上沒有 topic /cahsk_no_such_topic（ROS_DOMAIN_ID=174，4 秒內看到 35 個 topic）；名稱相近的：/cahsk_chatter、/tb5/task_exec_fin、/tb4/task_exec_fin、/tb3/task_exec_fin、/tb2/task_exec_fin、/tb1/task_exec_fin。下一步：用 ROS2_topic_list 確認名稱；只看得到 /rosout、/parameter_events 時用 ROS2_domain_id 確認 domain。\n@@CAH_RECEIPT@@{\"status\": \"error\", \"error_kind\": \"args\"}\n",
+      "err": "bash: cannot set terminal process group (1315): Inappropriate ioctl for device\nbash: no job control in this shell\nexit\n",
+      "elapsed": 4.563148146000458,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "args",
+    "counts": null
+   }
+  },
+  "ROS2_topic_echo [\"/x\", \"3\"] @{box}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_est\ncahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.008748304011533037,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "-i",
+      "cahsk_box",
+      "timeout",
+      "-k",
+      "2",
+      "47.0",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 127,
+      "out": "",
+      "err": "bash: cannot set terminal process group (45): Inappropriate ioctl for device\nbash: no job control in this shell\nbash: python3: command not found\nexit\n",
+      "elapsed": 0.0936308249947615,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  },
+  "ROS2_topic_echo [\"/fleet_states\", \"5\"] @{paused}": {
+   "calls": [
+    {
+     "cmd": [
+      "docker",
+      "ps",
+      "-a",
+      "--format",
+      "{{.Names}}"
+     ],
+     "result": {
+      "rc": 0,
+      "out": "cahsk_est\ncahsk_busy\ncahsk_stopped\ncahsk_paused\ncahsk_box\ncahsk_rmf\n",
+      "err": "",
+      "elapsed": 0.009595365001587197,
+      "host_timeout": false,
+      "missing": false
+     }
+    },
+    {
+     "cmd": [
+      "docker",
+      "exec",
+      "-i",
+      "cahsk_paused",
+      "timeout",
+      "-k",
+      "2",
+      "49.0",
+      "bash",
+      "-ic",
+      "command -v ros2 >/dev/null 2>&1 || { if [ -n \"$ROS_DISTRO\" ] && [ -f \"/opt/ros/$ROS_DISTRO/setup.bash\" ]; then source \"/opt/ros/$ROS_DISTRO/setup.bash\"; else for _d in /opt/ros/*/setup.bash; do [ -f \""
+     ],
+     "result": {
+      "rc": 1,
+      "out": "",
+      "err": "Error response from daemon: Container cahsk_paused is paused, unpause the container before exec\n",
+      "elapsed": 0.008716404001461342,
+      "host_timeout": false,
+      "missing": false
+     }
+    }
+   ],
+   "receipt": {
+    "status": "error",
+    "error_kind": "env",
+    "counts": null
+   }
+  }
+ }
+}

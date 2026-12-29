@@ -10,6 +10,8 @@
 結束整個程序群組、保留已經收到的輸出；--timeout 放在最前面或最後面都可以；exit code 1 的 grep／diff／test 照實說是「沒找到／
 有差異／條件不成立」；常見的失敗（找不到指令、權限、要互動、語法錯誤）附下一步。指令裡的 cd 只在這一次有效。
 可用的範圍有設時（評測，_path_common 8），指令裡寫到範圍外的現有路徑就不執行（outside_path）。
+parse_args(argv) 是純函式；收據（_receipt_common）記 exit code、輸出的行數、花的秒數、輸出沒有全部列出（truncated）；
+成功時有輸出是 pass、沒有輸出是 empty（grep 沒找到這種 exit code 1 也是）。
 """
 import os
 import re
@@ -18,6 +20,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _path_common as pc  # noqa: E402
+from _receipt_common import fail, main, result  # noqa: E402
 from _shell_common import protect_tail, rejoin_args, run_shell  # noqa: E402
 
 DEFAULT_TIMEOUT_SECONDS = 120
@@ -52,7 +55,7 @@ def parse_timeout(val):
 
 
 def parse_args(argv):
-    """→ (timeout, command, error)。--timeout 可以在最前面或最後面（獨立的參數）。"""
+    """純函式：回傳 (timeout, command, error)。--timeout 可以在最前面或最後面（獨立的參數）。"""
     args = list(argv)
     timeout = DEFAULT_TIMEOUT_SECONDS
     for where in ("front", "back"):
@@ -113,26 +116,26 @@ def _output_block(r, title):
 
 
 def _diagnose(rc, text, command):
-    """常見的失敗 → (原因, 下一步)。"""
+    """常見的失敗 → (原因, 下一步, 收據的種類)：改指令修得好的 args，環境擋住的（沒裝、權限、被結束）env。"""
     if _INTERACTIVE.search(text):
         return ("這個指令要互動輸入（密碼、確認或編輯器），host_runcmd 不讀標準輸入、沒有終端機",
-                "改用不互動的寫法（apt-get -y、git commit -m \"…\"、加 --yes／-y）；需要 sudo 密碼的指令請使用者自己在終端機執行")
+                "改用不互動的寫法（apt-get -y、git commit -m \"…\"、加 --yes／-y）；需要 sudo 密碼的指令請使用者自己在終端機執行", "args")
     if rc == 127 or "command not found" in text:
         return ("找不到指令（沒有安裝或不在 PATH 裡）",
-                "確認拼字、用 which <指令> 檢查；沒有安裝就告訴使用者需要安裝什麼，不要自己用 sudo 安裝")
+                "確認拼字、用 which <指令> 檢查；沒有安裝就告訴使用者需要安裝什麼，不要自己用 sudo 安裝", "env")
     if rc == 126:
-        return ("指令沒有執行權限或不是可執行檔", "改用 bash <腳本> 或 python3 <腳本> 執行，或請使用者處理權限")
+        return ("指令沒有執行權限或不是可執行檔", "改用 bash <腳本> 或 python3 <腳本> 執行，或請使用者處理權限", "env")
     if rc == 2 and ("syntax error" in text or "unexpected EOF" in text):
-        return ("bash 語法錯誤", "檢查引號、括號是否成對；整串指令用引號包住，裡面的引號改用另一種")
+        return ("bash 語法錯誤", "檢查引號、括號是否成對；整串指令用引號包住，裡面的引號改用另一種", "args")
     if rc in (130, 137, 143) or (rc is not None and rc < 0):
         sig = {130: "SIGINT", 137: "SIGKILL", 143: "SIGTERM"}.get(rc, f"訊號 {-rc}" if rc and rc < 0 else "")
         return (f"程序被 {sig} 結束" + ("（常見原因是記憶體不足）" if rc in (137, -9) else ""),
-                "確認資源是否足夠、或有沒有別的程序結束了它；需要的話縮小工作量再試")
+                "確認資源是否足夠、或有沒有別的程序結束了它；需要的話縮小工作量再試", "env")
     if "Permission denied" in text or "Operation not permitted" in text:
-        return ("權限不足", "改用有權限的路徑；需要 root 的動作請使用者自己執行（技能不會用 sudo 輸入密碼）")
+        return ("權限不足", "改用有權限的路徑；需要 root 的動作請使用者自己執行（技能不會用 sudo 輸入密碼）", "env")
     if "No such file or directory" in text:
-        return ("路徑或檔案不存在", f"先用 list_dir／find_file 確認路徑（目前工作目錄 {os.getcwd()}）")
-    return ("", "看下面的輸出找原因、修正指令再試；看不出原因就把錯誤訊息告訴使用者")
+        return ("路徑或檔案不存在", f"先用 list_dir／find_file 確認路徑（目前工作目錄 {os.getcwd()}）", "args")
+    return ("", "看下面的輸出找原因、修正指令再試；看不出原因就把錯誤訊息告訴使用者", "args")
 
 
 def outside_path(command):
@@ -159,10 +162,10 @@ def run_host_cmd(command, timeout=DEFAULT_TIMEOUT_SECONDS):
     shown = one_line if len(one_line) <= 200 else one_line[:200] + "…"
     outside = outside_path(command)
     if outside:
-        return outside
+        return fail(outside)
     r = run_shell(command, timeout, cwd=os.getcwd(), merge_stderr=True, head_bytes=HEAD_BYTES, tail_bytes=TAIL_BYTES)
     if r.spawn_error:
-        return f"[ERROR] 沒辦法啟動 bash：{r.spawn_error}。下一步：把這個錯誤告訴使用者。"
+        return fail(f"[ERROR] 沒辦法啟動 bash：{r.spawn_error}。下一步：把這個錯誤告訴使用者。", "env")
     notes = []
     if re.search(r"(^|&&|\|\||;|\n)\s*cd(\s|$)", command):
         notes.append("指令裡的 cd 只在這一次有效，之後的工作目錄沒有改變；要切換請用 change_dir")
@@ -175,29 +178,36 @@ def run_host_cmd(command, timeout=DEFAULT_TIMEOUT_SECONDS):
         head = (f"[ERROR] 指令逾時（超過 {timeout} 秒），已結束整個程序群組：`{shown}`。下一步：確實需要更久就加大 --timeout（上限 "
                 f"{MAX_TIMEOUT_SECONDS}）再試一次；不會自己結束的指令（tail -f、watch、ros2 topic echo、伺服器）不能用 host_runcmd 跑，"
                 f"改用有時長的技能，或在指令前加 timeout 秒數")
-        return "\n".join([head] + _output_block(r, "逾時前收到的輸出") + tail)
+        return fail("\n".join([head] + _output_block(r, "逾時前收到的輸出") + tail), "timeout")
     text = r.out + r.out_tail
     if r.rc == 0:
+        _passed(r, shown)
         head = f"[PASS] 指令執行完成（exit code 0，{secs}）：`{shown}`"
         return "\n".join([head] + _output_block(r, "輸出") + tail)
     last = _last_command(command)
     if r.rc == 1 and last in _NO_MATCH and not _INTERACTIVE.search(text):
+        _passed(r, shown)
         head = f"[PASS] 指令執行完成：{last} 的 exit code 1 代表{_NO_MATCH[last]}，不是執行錯誤（{secs}）：`{shown}`"
         return "\n".join([head] + _output_block(r, "輸出") + tail)
-    reason, step = _diagnose(r.rc, text, command)
+    reason, step, kind = _diagnose(r.rc, text, command)
     head = f"[ERROR] 指令失敗（exit code {r.rc}，{secs}）：`{shown}`。" + (f"{reason}。" if reason else "") + f"下一步：{step}"
     if r.rc == 1 and last is None and re.search(r"\b(grep|diff|test)\b", command):
         head += "（如果失敗的是 grep／diff／test，exit code 1 只是沒找到／有差異／條件不成立）"
-    return "\n".join([head] + _output_block(r, "輸出") + tail)
+    return fail("\n".join([head] + _output_block(r, "輸出") + tail), kind)
+
+
+def _passed(r, shown):
+    """成功的收據：有輸出 pass、沒有輸出 empty。"""
+    result("pass" if r.out_bytes else "empty", counts={"exit_code": r.rc, "lines": r.out_lines, "seconds": round(r.elapsed, 1)},
+           truncated=bool(r.out_omitted or r.out_tail), command=shown)
+
+
+def execute(argv):
+    timeout, command, err = parse_args(argv)
+    if err:
+        return fail(err, "args")
+    return protect_tail(run_host_cmd(command, timeout))
 
 
 if __name__ == "__main__":
-    try:
-        timeout, command, err = parse_args(sys.argv[1:])
-        if err:
-            print(err)
-            sys.exit(0)
-        print(protect_tail(run_host_cmd(command, timeout)))
-    except Exception as e:      # noqa: BLE001
-        print(f"[ERROR] host_runcmd 未預期的例外：{type(e).__name__}: {e}", file=sys.stderr)
-        sys.exit(1)
+    main(execute, "host_runcmd")

@@ -13,7 +13,8 @@ logs/site_map/（有 Pillow 才畫）。地圖套件的位置：環境變數 RMF
   通道寬（不用離最近障礙的距離：走到路的盡頭時，前方的牆會被算成窄）。
 - 不一致：可以停等的點別台要經過；死巷型的管制區（等於一個分支）容量比裡面的站多；管制區的點沒有連在一起、入口沒有接到區域；
   窄、有兩個以上的站、站都不在管制區裡的分支；分支裡有單行道。通道或路口型的管制區（不是分支）不比站數。
-純函式 load、facts 給核對與測試直接用（不印、不寫檔）。"""
+純函式 load、facts 給核對與測試直接用（不印、不寫檔）；parse_args(argv) 也是純函式。收據（_receipt_common）記看的是整張、局部還是放大、
+哪一張地圖、圖存在哪裡與數量（整張：站、路口、分支；局部：障礙的分塊、附近的點、所在的管制區）。"""
 import collections
 import heapq
 import json
@@ -28,6 +29,7 @@ if _PROJECT_ROOT not in sys.path:
 from agent_core.retrieval.geometry import closest as _closest, to_ring  # noqa: E402  點到線段、點到多邊形（跟位置共用）
 from agent_core.common.settings import logs_path  # noqa: E402  圖存在 harness 的 logs/（名字只寫在那裡）
 from skills_system.scripts._api_common import service_files  # noqa: E402
+from skills_system.scripts._receipt_common import fail, main, result  # noqa: E402
 
 ROBOT_M = 0.6
 # 站的種類的中文名稱：跟調度系統的畫面一樣（fih_rmf_system/site_map.py 的 TYPE_LABELS）
@@ -1136,16 +1138,16 @@ def _view_record(png, path, opts, radius, loc):
 def execute(argv):
     opts, err = parse_args(argv)
     if err:
-        return err
+        return fail(err, "args")
     path, err = locate(opts["map"])
     if err:
-        return err
+        return fail(err, "args")
     try:
         m = load(path)
     except (OSError, ValueError, KeyError, TypeError) as e:
-        return f"[ERROR] 拓譜圖讀不到：{path}（{type(e).__name__}: {e}）。下一步：確認是 GeoJSON（FeatureCollection）；換一張地圖。"
+        return fail(f"[ERROR] 拓譜圖讀不到：{path}（{type(e).__name__}: {e}）。下一步：確認是 GeoJSON（FeatureCollection）；換一張地圖。", "args")
     if not m["edges"]:
-        return f"[ERROR] {path} 沒有任何路段（LineString），算不出路網。下一步：換一張地圖，或請使用者確認拓譜圖。"
+        return fail(f"[ERROR] {path} 沒有任何路段（LineString），算不出路網。下一步：換一張地圖，或請使用者確認拓譜圖。", "args")
     f = facts(m, opts["robot"])
     logs = logs_path(_PROJECT_ROOT, "site_map")
     stem = os.path.splitext(os.path.basename(path))[0]
@@ -1153,18 +1155,19 @@ def execute(argv):
     if opts["at"]:
         focus, err = focus_point(m, f, opts["at"])
         if err:
-            return err
+            return fail(err, "args")
         radius = min(20.0, max(opts["radius"], focus.get("extent", 0) + 1))
         loc = local(m, f, focus, radius)
         if opts["zoom"]:
             blk = next((b for b in loc["blocks"] if b["id"] == opts["zoom"]), None)
             if not blk:
                 have = "、".join(b["id"] for b in loc["blocks"]) or "（沒有）"
-                return (f"[ERROR] 這個位置附近沒有障礙 {opts['zoom']}（有：{have}）。下一步：先用同樣的 --at（不加 --zoom）看分塊的編號。")
+                return fail(f"[ERROR] 這個位置附近沒有障礙 {opts['zoom']}（有：{have}）。下一步：先用同樣的 --at（不加 --zoom）看分塊的編號。", "args")
             x1, y1, x2, y2 = blk["box"]
             zloc = zoom_view(m, f, focus, blk)
             png = render_local(m, f, zloc, os.path.join(logs, f"{stem}-zoom-{blk['id']}-{stamp}.png"))
             _view_record(png, path, opts, radius, zloc)
+            result("pass", view="zoom", map=path, image=png, block=blk["id"])
             lane = blk.get("lane")
             head = (f"[PASS] 場域地圖的放大：{blk['id']}（{opts['at']} 附近）——外框 x {x1}～{x2}、y {y1}～{y2}、放大的半徑 {round(zloc['radius'], 2)} m"
                     + (f"；在路段 {lane['a']}–{lane['b']} 的{lane['side']}邊 {lane['dist']} m" if lane else "")
@@ -1173,16 +1176,15 @@ def execute(argv):
                            else "\n（沒有 Pillow，沒有畫圖）")
         png = render_local(m, f, loc, os.path.join(logs, f"{stem}-at-{stamp}.png"))
         _view_record(png, path, opts, radius, loc)
+        result("pass", counts={"blocks": len(loc["blocks"]), "points": len(loc["near"]), "zones": len(loc["zones"])}, view="local", map=path, image=png)
         return local_report(m, f, loc) + (f"\n圖（焦點附近放大：白是空地、深色是障礙、淺灰是沒掃到；紫色是焦點與朝向、窄的路段橘色、管制區綠框、禁行區紅色、青色框是障礙的分塊）：{png}" if png
                                           else "\n（沒有 Pillow，沒有畫圖）")
     text = report(m, f)
     png = render(m, f, os.path.join(logs, f"{stem}-{stamp}.png"))
+    result("pass", counts={"stations": len(f["stations"]), "junctions": len(f["junctions"]), "branches": len(f["regions"])}, view="whole", map=path,
+           image=png)
     return text + (f"\n圖（地圖＋路網；白是空地、深色是障礙、淺灰是沒掃到；窄的路段是橘色、管制區是綠框）：{png}" if png else "\n（沒有 Pillow，沒有畫圖）")
 
 
-def main():
-    print(execute(sys.argv[1:]))
-
-
 if __name__ == "__main__":
-    main()
+    main(execute, "site_map")

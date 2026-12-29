@@ -1,7 +1,7 @@
 """docker_est：用映像檔建立並在背景啟動一個容器（docker run -d），在跑的話成為目前的目標容器。
 
 v3（2026-10-23）：
-- 參數（parse，純函式）：<映像檔[:tag]> [--name 名稱] [--cmd "指令"] [--network 網路] [-e K=V]...。
+- 參數（parse_args，純函式）：<映像檔[:tag]> [--name 名稱] [--cmd "指令"] [--network 網路] [-e K=V]...。
   ROS 2 的 DDS 常要 --network host 與 -e ROS_DOMAIN_ID=…，所以支援這兩個；其他 docker run 的選項（-v、-p、--gpus…）
   明說不支援、不建任何東西（-d／-it 這類對背景容器沒有意義的，略過並註明）。
 - --cmd 含 shell 語法（&& ; | $ source…）時包成 `bash -lc "<指令>"`（以前直接拆成 exec 的參數，`source … && ros2 run …` 會失敗、
@@ -20,6 +20,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _docker_common import (TARGET_CONTAINER_MARKER, clip, fetch_container_logs, format_log_rows, inspect_container,  # noqa: E402
                             list_container_names, run_docker, tz_label, with_cwd_marker)
+from _receipt_common import ToolError, extend, fail, main, result  # noqa: E402
 
 TIMEOUT_SECONDS = 120     # docker run -d 對本機已有的映像檔幾秒就完成；需要拉映像時較久
 SETTLE_SECONDS = 2        # 建好後等幾秒確認還在跑
@@ -43,7 +44,7 @@ UNSUPPORTED = {
 IGNORED = {"-d", "--detach", "-i", "--interactive", "-t", "--tty", "-it", "-ti", "-itd", "-dit", "-td", "-dt", "-id", "-di"}
 
 
-def parse(argv):
+def parse_args(argv):
     """→ ({"image", "name", "cmd", "network", "env", "notes"}, None) 或 (None, [ERROR]…)。純函式（不查 docker）。"""
     o = {"image": "", "name": "", "cmd": "", "network": "", "env": [], "notes": []}
     extra = []
@@ -148,21 +149,21 @@ def _existing(name):
     st = (info or {}).get("State") or {}
     image = ((info or {}).get("Config") or {}).get("Image", "?")
     if st.get("Running"):
-        return (f"[ERROR] 同名的容器 '{name}' 已經存在而且在跑（映像 {image}）。這次沒有建立任何容器。"
-                f"下一步：要用它就 docker_open {name}；要新建一個請換 --name")
+        return ToolError((f"[ERROR] 同名的容器 '{name}' 已經存在而且在跑（映像 {image}）。這次沒有建立任何容器。"
+                          f"下一步：要用它就 docker_open {name}；要新建一個請換 --name"), "args")
     status = st.get("Status", "?")
-    return (f"[ERROR] 同名的容器 '{name}' 已經存在但沒有在跑（狀態 {status}，結束碼 {st.get('ExitCode')}，映像 {image}）。"
-            f"這次沒有建立任何容器。下一步：要用它就 docker_ctl start {name}（會先請使用者確認）；要重建就換一個 --name，"
-            f"或請使用者確認後先刪掉舊的（host_runcmd \"docker rm {name}\"）")
+    return ToolError((f"[ERROR] 同名的容器 '{name}' 已經存在但沒有在跑（狀態 {status}，結束碼 {st.get('ExitCode')}，映像 {image}）。"
+                      f"這次沒有建立任何容器。下一步：要用它就 docker_ctl start {name}（會先請使用者確認）；要重建就換一個 --name，"
+                      f"或請使用者確認後先刪掉舊的（host_runcmd \"docker rm {name}\"）"), "args")
 
 
 def execute(argv):
-    o, err = parse(argv)
+    o, err = parse_args(argv)
     if err:
-        return err
+        return fail(err, "args")
     err = _existing(o["name"])
     if err:
-        return err
+        return fail(err)
     head = ["docker", "run", "-d", "--name", o["name"]] + (["--network", o["network"]] if o["network"] else [])
     for kv in o["env"]:
         head += ["-e", kv]
@@ -182,7 +183,7 @@ def execute(argv):
             shell = "sh"
             notes.append("映像裡沒有 bash，--cmd 改用 sh -c 執行")
             continue
-        return err + ("\n（已移除這次建立、沒有啟動成功的容器，沒有留下東西；修正後可以用同一個 --name 重試）" if leftover else "")
+        return fail(extend(err, "\n（已移除這次建立、沒有啟動成功的容器，沒有留下東西；修正後可以用同一個 --name 重試）") if leftover else err)
     container_id = out.strip()[:12]
     info = None
     for _ in range(SETTLE_SECONDS * 2):
@@ -199,21 +200,19 @@ def execute(argv):
         cwd = ((info or {}).get("Config") or {}).get("WorkingDir") or "/"
         body = (f"[PASS] {desc}已在背景啟動，{SETTLE_SECONDS} 秒後確認還在跑；已設為目前的目標容器"
                 f"（之後 docker_runcmd／ROS2_* 可省略容器名稱）。{note}\n{TARGET_CONTAINER_MARKER} {o['name']}")
+        result("pass", container=o["name"], image=o["image"], state="running")
         return with_cwd_marker(body, cwd)
     code = st.get("ExitCode")
     logs = _logs_block(o["name"])
     if st.get("Status") == "exited" and code == 0:
+        result("pass", container=o["name"], image=o["image"], state="exited")
         return "\n".join([f"[PASS] {desc}已建立，但指令跑完就結束了（結束碼 0），容器停在 Exited、沒有設為目標容器。"
                           f"要一直跑著的容器用 --cmd \"sleep infinity\"（或省略 --cmd）。{note}"] + logs)
     removed = _remove(o["name"])
     gone = "已移除這次建立的容器（沒有留下東西；修正後可以用同一個 --name 重試）" if removed else f"移除失敗，容器 {o['name']} 還在"
-    return "\n".join([f"[ERROR] {desc}啟動後 {SETTLE_SECONDS} 秒內就結束了（狀態 {st.get('Status', '?')}，結束碼 {code}）；{gone}。"
-                      f"下一步：看下面的 log 修正 --cmd（指令找不到、參數錯、缺環境變數…）再建一次{note}"] + logs)
+    return fail("\n".join([f"[ERROR] {desc}啟動後 {SETTLE_SECONDS} 秒內就結束了（狀態 {st.get('Status', '?')}，結束碼 {code}）；{gone}。"
+                           f"下一步：看下面的 log 修正 --cmd（指令找不到、參數錯、缺環境變數…）再建一次{note}"] + logs), "args")
 
 
 if __name__ == "__main__":
-    try:
-        print(execute(sys.argv[1:]))
-    except Exception as e:      # noqa: BLE001
-        print(f"[ERROR] docker_est 未預期的例外：{type(e).__name__}: {e}", file=sys.stderr)
-        sys.exit(1)
+    main(execute, "docker_est")

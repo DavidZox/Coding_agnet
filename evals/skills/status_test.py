@@ -7,8 +7,10 @@ import os
 import shutil
 import sys
 import tempfile
+import types
 from datetime import datetime, timedelta, timezone
 
+import receipts
 from selftest import PROJECT, SCRIPTS, assert_error, run_script
 
 USAGE_HEAD = "用法: scripts/status_check_cmd.py <服務> <對象>"
@@ -28,9 +30,9 @@ def _rmf():
 def t_args():
     """參數：沒有、少了、多了、空白、選項都回 [ERROR] 附用法；parse_args 是純函式"""
     m = _module()
-    assert m.parse_args(["fleet_mgr", " amr_07 "]) == {"service": "fleet_mgr", "who": "amr_07", "error": None}
+    assert m.parse_args(["fleet_mgr", " amr_07 "]) == ({"service": "fleet_mgr", "who": "amr_07"}, None)
     for argv in ([], ["fleet_mgr"], ["fleet_mgr", "amr_07", "x"], ["fleet_mgr", " "], ["fleet_mgr", "amr_07", "--all"]):
-        assert_error(m.parse_args(argv)["error"], USAGE_HEAD)
+        assert_error(m.parse_args(argv)[-1], USAGE_HEAD)
     code, out = run_script("status_check_cmd.py", "fleet_mgr")
     assert code == 0, (code, out)
     assert_error(out, "要給兩個參數", USAGE_HEAD)
@@ -76,7 +78,8 @@ def _web(robot, package=""):
 
 def t_db_unreachable():
     """讀不到事件資料庫（連線設定檔裡沒有那個名稱；不連真的資料庫，網頁換成假的）：問車、手上沒有工作照樣答（不用事件）；
-    手上有工作的車照樣答、編號照寫、附一句讀不到；問的不是車要讀事件時 [ERROR] 照原因說、下一步照實告訴使用者"""
+    手上有工作的車照樣答、編號照寫、附一句讀不到；問的不是車要讀事件時 [ERROR] 照原因說、下一步照實告訴使用者。收據（走腳本的進入點）：
+    pass 記服務、對象、對到的是車；讀不到＝env"""
     m = _module()
     d = tempfile.mkdtemp(prefix="status_db_")
     keep = dict(os.environ)
@@ -84,14 +87,18 @@ def t_db_unreachable():
         conf = os.path.join(d, "pg_service.conf")
         open(conf, "w").close()
         os.environ.update({"PGSERVICEFILE": conf, "RMF_PG_SERVICE": "cah_no_such_service"})
-        out = m.main(["rmf", "amr_07"], get=_web("amr_07"))
+        out, r = receipts.once(types.SimpleNamespace(execute=lambda argv: m.execute(argv, get=_web("amr_07")), __file__=m.__file__),
+                               "status_check", ["rmf", "amr_07"])
+        assert r["status"] == "pass" and (r["service"], r["who"]) == ("rmf", "amr_07") and r["matched"], r
         lines = out.split("\n")
         assert lines[0].startswith("[PASS] amr_07 現在在哪（網頁的資料是 ") and lines[1].startswith("amr_07：停在 5 號點「停靠位」") \
             and lines[1].endswith("手上沒有工作。") and lines[2:] == ["連線：在線（系統收得到它的狀態）。"], out
-        out = m.main(["rmf", "amr_07"], get=_web("amr_07", "WP_0815"))
+        out = m.execute(["rmf", "amr_07"], get=_web("amr_07", "WP_0815"))
         assert "手上有工作包 WP_0815" in out and out.split("\n")[-1].startswith("（工作包的名字讀不到：事件資料庫讀不到，"), out
-        out = m.main(["rmf", "WP_0815"], get=_web("amr_07"))
+        out, r = receipts.once(types.SimpleNamespace(execute=lambda argv: m.execute(argv, get=_web("amr_07")), __file__=m.__file__),
+                               "status_check", ["rmf", "WP_0815"])
         assert_error(out, "「WP_0815」不是即時狀態裡的車；要對工作包得讀事件資料庫，讀不到：", "下一步：把這個原因照實告訴使用者")
+        assert r["error_kind"] == "env", r
     finally:
         os.environ.clear()
         os.environ.update(keep)
@@ -109,12 +116,12 @@ def t_no_schedule():
         if path == gone:
             raise urllib.error.HTTPError(f"http://127.0.0.1:9{path}", 404, "Not Found", None, None)
         return pages(path)
-    out = m.main(["rmf", "amr_07"], source=_Events([]), get=get)
+    out = m.execute(["rmf", "amr_07"], source=_Events([]), get=get)
     lines = out.split("\n")
     assert lines[0].startswith("[PASS] amr_07 現在在哪（網頁的資料是 ") and lines[0].endswith(
         " 的；在走的路段讀不到（/api/schedule：HTTPError: HTTP Error 404: Not Found），位置只照即時狀態）") \
         and lines[1].startswith("amr_07：停在 5 號點「停靠位」") and lines[2:] == ["連線：在線（系統收得到它的狀態）。"], out
-    out = m.main(["rmf", "amr_07"], source=_Events([]), get=lambda path: get(path, "/api/resources"))
+    out = m.execute(["rmf", "amr_07"], source=_Events([]), get=lambda path: get(path, "/api/resources"))
     assert_error(out, "讀不到網頁 ", "（/api/resources：HTTPError: HTTP Error 404: Not Found）", "下一步：把這個原因照實告訴使用者")
 
 
@@ -170,18 +177,18 @@ def t_pass():
         web = {"/v1/layout": wms_world.WMS_TOPO, "/v1/fleet": fleet, "/v1/motion": {"carts": []}}
         now = base.timestamp() + 5.0
         clock = datetime.fromtimestamp(now).strftime("%H:%M:%S")
-        out = m.main(["wms", "c3"], source=_Events(rows), get=web.get, now=now)
+        out = m.execute(["wms", "c3"], source=_Events(rows), get=web.get, now=now)
         assert out.split("\n")[0] == f"[PASS] c3 現在在哪（網頁的資料是 {clock} 的）" and "手上有訂單「第一單」，就在要去的這一點" in out, out
-        every = m.main(["wms", "全部"], source=_Events(rows), get=web.get, now=now).split("\n")
+        every = m.execute(["wms", "全部"], source=_Events(rows), get=web.get, now=now).split("\n")
         assert every == [f"[PASS] 即時狀態裡的 1 台車現在在哪（網頁的資料是 {clock} 的）", "- " + out.split("\n")[1]], ("對象寫「全部」：每一台一行", every)
-        out = m.main(["wms", "「第一單」"], source=_Events(rows), get=web.get, now=now)
+        out = m.execute(["wms", "「第一單」"], source=_Events(rows), get=web.get, now=now)
         lines = out.split("\n")
         assert lines[0].startswith("[PASS] 「第一單」走到哪（事件讀到 ") and lines[1].startswith("「第一單」（1 架位，做完 0 架位）：第 1 架位 ") and "還沒裝箱（已等 " in lines[1] \
             and lines[1].endswith("。走過的：收單 ✓ → 第 1 架位：揀貨 ✓") and lines[3].startswith("要去的架位：第 1 架位 ") and lines[2] == "還要多久：系統沒有預計（排程只算在路上的車幾點到站）。" \
             and lines[4].startswith("字的意思：「第 1 架位」是這張訂單要去的架位，不是車現在的位置；"), out
-        out = m.main(["wms", "單"], source=_Events(rows), get=web.get, now=now)
+        out = m.execute(["wms", "單"], source=_Events(rows), get=web.get, now=now)
         assert out.startswith("[PASS] 「單」對到 2 個訂單，請使用者說是哪一個") and out.count("\n- 「") == 2, out
-        out = m.main(["wms", "沒有這張"], source=_Events(rows), get=web.get, now=now)
+        out = m.execute(["wms", "沒有這張"], source=_Events(rows), get=web.get, now=now)
         assert_error(out, "「沒有這張」對不到：", "即時狀態裡的車：c3", "下一步：")
     finally:
         m.ac.SKILLS_DIR = keep

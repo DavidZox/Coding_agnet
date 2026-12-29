@@ -23,7 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _docker_common import (MAX_LOG_FETCH, clean_log_line, clip, current_target_container, existing_list_text,  # noqa: E402
                             fetch_container_logs, fmt_log_time, format_log_rows, human_duration, inspect_container,
                             list_container_names, local_time, log_multi_day, lookup_container, neutralize_markers,
-                            parse_docker_time, run_docker, strip_ansi, tz_label, with_target_marker)
+                            parse_docker_time, parse_failed, run_docker, strip_ansi, tz_label, with_target_marker)
+from _receipt_common import fail, main, result  # noqa: E402
 
 ACTIONS = ("status", "logs", "inspect", "env", "start", "stop", "restart")
 READONLY_ACTIONS = ("status", "logs", "inspect", "env")
@@ -79,18 +80,19 @@ def parse_time_arg(text, now=None):
 
 
 def parse_args(argv, target=None, names=None):
-    """docker_ctl 的參數 → {"action", "container"（真實名稱）, "container_arg", "readonly", "tail", "since", "until", "grep"（清單）,
-    "dedup", "raw", "notes", "error", "error_kind"}。target：目前的目標容器（None＝讀環境變數；""＝沒有）；names：現有容器的名稱清單
-    （None＝向 docker 查）。guard 用 readonly 判斷要不要確認、用 container 顯示實際會操作的容器。error 不是 None 時不要執行；
-    error_kind：usage（參數本身的問題）、container（對不到容器，跟 docker 的現況有關）、docker（查不到容器清單）。"""
+    """docker_ctl 的參數 → ({"action", "container"（真實名稱）, "container_arg", "readonly", "tail", "since", "until", "grep"（清單）,
+    "dedup", "raw", "notes", "from_docker"}, None) 或 (同一個 dict, [ERROR]…)。target：目前的目標容器（None＝讀環境變數；""＝沒有）；
+    names：現有容器的名稱清單（None＝向 docker 查）。guard 用 readonly 判斷要不要確認、用 container 顯示實際會操作的容器。有錯誤時不要執行；
+    錯誤的收據種類是 args（查不到容器清單時照 docker 的錯誤）。from_docker（_docker_common.parse_failed）：錯誤是 docker 的現況造成的
+    （對不到容器、查不到容器清單），guard 不因為它放行。"""
     res = {"action": None, "container": None, "container_arg": "", "readonly": False, "tail": None, "since": None, "until": None,
-           "grep": [], "dedup": False, "raw": False, "notes": [], "error": None, "error_kind": "usage"}
+           "grep": [], "dedup": False, "raw": False, "notes": [], "from_docker": False}
     args = [a for a in argv if a != ""]
     if args and args[0].lower() not in ACTIONS and len(args) > 1 and args[1].lower() in ACTIONS:
         args[0], args[1] = args[1], args[0]          # 「docker_ctl nav2 status」：動作寫在第二個
     if not args or args[0].lower() not in ACTIONS:
         got = f"（收到 {args[0]!r}）" if args else ""
-        return dict(res, error=f"[ERROR] 第一個參數要是動作：{'／'.join(ACTIONS)}{got}。\n{USAGE}")
+        return parse_failed(res, f"[ERROR] 第一個參數要是動作：{'／'.join(ACTIONS)}{got}。\n{USAGE}")
     act = args[0].lower()
     res.update(action=act, readonly=act in READONLY_ACTIONS)
     positional, used = [], []
@@ -108,14 +110,14 @@ def parse_args(argv, target=None, names=None):
         if key in ("--tail", "--since", "--until", "--grep"):
             if val is None:
                 if i + 1 >= len(args):
-                    return dict(res, error=f"[ERROR] {key} 後面需要值。\n{USAGE}")
+                    return parse_failed(res, f"[ERROR] {key} 後面需要值。\n{USAGE}")
                 val, i = args[i + 1], i + 2
             else:
                 i += 1
             used.append(key)
             if key == "--tail":
                 if not str(val).isdigit() or int(val) < 1:
-                    return dict(res, error=f"[ERROR] --tail 後面要是正整數的行數，收到 {val!r}。\n{USAGE}")
+                    return parse_failed(res, f"[ERROR] --tail 後面要是正整數的行數，收到 {val!r}。\n{USAGE}")
                 if int(val) > MAX_FETCH:
                     res["notes"].append(f"--tail {val} 超過上限，只取最後 {MAX_FETCH} 行")
                 res["tail"] = min(MAX_FETCH, int(val))
@@ -124,43 +126,43 @@ def parse_args(argv, target=None, names=None):
             else:
                 t, err = parse_time_arg(val)
                 if err:
-                    return dict(res, error=err)
+                    return parse_failed(res, err)
                 res[key[2:]] = t
             continue
         if a.startswith("-"):
-            return dict(res, error=f"[ERROR] 不認識的選項 {a}（選項只有 --tail、--since、--until、--grep、--dedup、--raw）。\n{USAGE}")
+            return parse_failed(res, f"[ERROR] 不認識的選項 {a}（選項只有 --tail、--since、--until、--grep、--dedup、--raw）。\n{USAGE}")
         positional.append(a)
         i += 1
     if len(positional) > 1:
-        return dict(res, error=(f"[ERROR] 只接受一個容器名稱，收到 {'、'.join(map(repr, positional))}。"
-                                f"要過濾 log 用 --grep 關鍵字。\n{USAGE}"))
+        return parse_failed(res, (f"[ERROR] 只接受一個容器名稱，收到 {'、'.join(map(repr, positional))}。"
+                                  f"要過濾 log 用 --grep 關鍵字。\n{USAGE}"))
     for key in dict.fromkeys(used):
         if act not in _OPT_ACTIONS[key]:
             res["notes"].append(f"{key} 只對 {'／'.join(_OPT_ACTIONS[key])} 有用，這次沒有用到")
     if res["dedup"] and res["raw"]:
-        return dict(res, error=f"[ERROR] --dedup 與 --raw 只能選一個。\n{USAGE}")
+        return parse_failed(res, f"[ERROR] --dedup 與 --raw 只能選一個。\n{USAGE}")
     res["container_arg"] = positional[0] if positional else ""
     target = current_target_container() if target is None else (target or "").strip()
     if names is None:
         names, err = list_container_names()
         if names is None:
-            return dict(res, error=err, error_kind="docker")
+            return parse_failed(res, err, from_docker=True)
     if res["container_arg"]:
         real, err = lookup_container(res["container_arg"], names, partial=True)
         if err:
-            return dict(res, error=err, error_kind="container")
+            return parse_failed(res, err, from_docker=True)
         if real != res["container_arg"]:
             res["notes"].append(f"「{res['container_arg']}」＝容器 {real}")
         res["container"] = real
     elif not target:
-        return dict(res, error=(f"[ERROR] 沒有指定容器，也沒有目標容器。下一步：docker_containers 看有哪些容器，再把名稱放在動作後面"
-                                f"（例如 docker_ctl {act} <容器名稱>）。\n{USAGE}"))
+        return parse_failed(res, (f"[ERROR] 沒有指定容器，也沒有目標容器。下一步：docker_containers 看有哪些容器，再把名稱放在動作後面"
+                                  f"（例如 docker_ctl {act} <容器名稱>）。\n{USAGE}"))
     elif target not in names:
-        return dict(res, error_kind="container", error=(f"[ERROR] 目前的目標容器「{target}」已經不存在（被刪除或改名）；為了不操作到別的容器，不會改用名稱相近的。"
-                                f"現有的容器：{existing_list_text(names)}。下一步：指定完整的容器名稱，或用 docker_open 重新選定目標容器"))
+        return parse_failed(res, (f"[ERROR] 目前的目標容器「{target}」已經不存在（被刪除或改名）；為了不操作到別的容器，不會改用名稱相近的。"
+                                  f"現有的容器：{existing_list_text(names)}。下一步：指定完整的容器名稱，或用 docker_open 重新選定目標容器"), from_docker=True)
     else:
         res["container"] = target
-    return dict(res, error_kind=None)
+    return res, None
 
 
 # ---------------------------------------------------------------- 狀態
@@ -169,6 +171,11 @@ def _cmd_text(cfg):
     cmd = cfg.get("Cmd") or []
     text = clip(shlex.join(cmd), 300) if cmd else "（無）"
     return text + (f"（Entrypoint：{clip(shlex.join(ep), 120)}）" if ep else "")
+
+
+def _status(info):
+    """docker 的狀態字（running、exited、paused…；收據的 state）。"""
+    return ((info or {}).get("State") or {}).get("Status") or "?"
 
 
 def _running(info):
@@ -260,6 +267,8 @@ def inspect_text(name, info):
              f"- 掛載（{len(mounts)} 個）：{mount_text}"]
     head = f"## 環境變數（{len(env)} 個" + (f"，只列前 {INSPECT_ENV_MAX} 個；docker_ctl env {name} --grep 關鍵字 篩選）" if len(env) > INSPECT_ENV_MAX else "）")
     lines += [head] + [neutralize_markers(e) for e in env[:INSPECT_ENV_MAX]]
+    result("pass", counts={"mounts": len(mounts), "vars": len(env)}, truncated=len(env) > INSPECT_ENV_MAX, action="inspect",
+           container=name, state=_status(info))
     return "\n".join(lines)
 
 
@@ -269,6 +278,8 @@ def env_text(name, info, greps):
     shown = [e for e in env if not kws or any(k in e.lower() for k in kws)]
     label = f"，含「{'／'.join(greps)}」的 {len(shown)} 個" if greps else ""
     more = f"；只列前 {ENV_MAX} 個" if len(shown) > ENV_MAX else ""
+    result("pass" if shown else "empty", counts={"vars": len(env), "shown": min(len(shown), ENV_MAX)}, truncated=len(shown) > ENV_MAX,
+           action="env", container=name, state=_status(info))
     head = (f"[PASS] {name} 的環境變數：共 {len(env)} 個{label}{more}（容器設定的：映像的 ENV 與 docker run -e；"
             f"~/.bashrc 或程式自己設的看不到，要看用 docker_runcmd \"printenv\"）")
     if greps and not shown:
@@ -326,7 +337,8 @@ def logs_text(name, info, opts):
     requested = GREP_SCAN if greps else (tail or (MAX_FETCH if opts["since"] or opts["until"] else DEFAULT_TAIL))
     rows, err = fetch_container_logs(name, requested, opts["since"], opts["until"])
     if err:
-        return err, False
+        return fail(err), False
+    facts = {"action": "logs", "container": name, "state": _status(info)}
     state = state_line(info)
     tty = (info.get("Config") or {}).get("Tty")
     n_out = sum(1 for r in rows if r[1] == "out")
@@ -337,6 +349,7 @@ def logs_text(name, info, opts):
     window = "、".join(x for x in [f"--since {opts['since']}" if opts["since"] else "", f"--until {opts['until']}" if opts["until"] else ""] if x)
     window = f"（{window}）" if window else ""
     if not rows:
+        result("empty", counts={"lines": 0}, **facts)
         return (f"[PASS] {name} 沒有任何 log{window}（狀態：{state}）。"
                 + ("" if opts["since"] else "下一步：程式可能把 log 寫到檔案而不是 stdout／stderr，用 docker_runcmd 找 log 檔"), True)
     scanned = len(rows)
@@ -355,23 +368,28 @@ def logs_text(name, info, opts):
             head += f"（只掃描最後 {GREP_SCAN} 行；更早的用 --since／--until 分段）"
         head += f"；{streams}；{tz}；狀態：{state}"
         lines.append(head)
+        counts = {"lines": scanned, "matched": len(hits)}
         if not hits:
             lines.append("（沒有符合的行；換關鍵字，或不加 --grep 看最後幾行）")
         elif opts["dedup"] or (len(hits) > DEDUP_AUTO and not opts["raw"]):
             summary, sig, n = dedup_section(hits, multi)
+            counts["signals"] = n
             lines[0] += f"；{summary}"
             lines += [f"## 唯一訊號（{n} 個；L# 依第一次出現排序，×N 是次數，只差在數字的算同一個；ERROR／WARN 在前）"] + sig
             lines += [f"## 最後 {min(RAW_WITH_DEDUP, len(hits))} 行原文（2>＝stderr）"] + format_log_rows(hits[-RAW_WITH_DEDUP:], multi)
         else:
             lines += [f"## 含「{label}」的行（{min(show, len(hits))} 項，2>＝stderr）"] + format_log_rows(hits[-show:], multi)
         lines.append(cursor_text(rows))
+        result("pass" if hits else "empty", counts=counts, truncated=capped, **facts)
         return "\n".join(ln for ln in lines if ln), True
     dedup = opts["dedup"] or (scanned > DEDUP_AUTO and not opts["raw"])
+    counts = {"lines": scanned}
     more = f"（更早的還有：--tail 加大（上限 {MAX_FETCH}）或用 --since）" if capped and requested < MAX_FETCH else (
         f"（只取最後 {MAX_FETCH} 行；更早的用 --since／--until 分段）" if capped else "（這段時間的全部）" if window else "（全部）")
     head = f"[PASS] {name} 的 log{window}：最後 {scanned} 行{more}；{streams}；{tz}；狀態：{state}"
     if dedup:
         summary, sig, n = dedup_section(rows, multi)
+        counts["signals"] = n
         lines = [f"{head}；{summary}",
                  f"## 唯一訊號（{n} 個；L# 依第一次出現排序，×N 是次數，只差在數字的算同一個；ERROR／WARN 在前）"] + sig
         raw = rows[-RAW_WITH_DEDUP:]
@@ -379,32 +397,38 @@ def logs_text(name, info, opts):
     else:
         lines = [head, f"## log（{scanned} 行，2>＝stderr）"] + format_log_rows(rows, multi)
     lines.append(cursor_text(rows))
+    result("pass", counts=counts, truncated=capped, **facts)
     return "\n".join(ln for ln in lines if ln), True
 
 
 # ---------------------------------------------------------------- 主程式
 def control(name, act, before):
     verb = {"start": "啟動", "stop": "停止", "restart": "重新啟動"}[act]
+    facts = {"action": act, "container": name}
     if act == "start" and _running(before):
+        result("pass", changed=False, state=_status(before), **facts)
         return with_target_marker(f"[PASS] {name} 本來就在執行中，沒有動作（{state_line(before)}；要重新啟動用 restart）。", name)
     if act == "stop" and before.get("State", {}).get("Status") in ("exited", "created", "dead"):
+        result("pass", changed=False, state=_status(before), **facts)
         return f"[PASS] {name} 本來就沒有在跑，沒有動作（{state_line(before)}）。"
     cmd = ["docker", act] + (["-t", str(STOP_WAIT)] if act in ("stop", "restart") else []) + [name]
     ok, _out, err = run_docker(cmd, TIMEOUT + STOP_WAIT + 20, what=f"docker {act} {name}")
     if not ok:
-        return err
+        return fail(err)
     if act == "stop":
         after, err = inspect_container(name)
         after_text = state_line(after) if after else "（查不到）"
+        result("pass", changed=True, state=_status(after), **facts)
         return f"[PASS] 已停止 {name}：{state_line(before)} → {after_text}"
     after = None
     for _ in range(START_WAIT * 2):
         time.sleep(0.5)
         after, err = inspect_container(name)
         if err:
-            return err
+            return fail(err)
         if not (after.get("State") or {}).get("Running"):
             break
+    result("pass", changed=True, state=_status(after), **facts)
     started = (after.get("State") or {}).get("StartedAt")
     rows, _err = fetch_container_logs(name, AFTER_START_LOG_LINES, since=started)
     rows = rows or []
@@ -424,17 +448,18 @@ def control(name, act, before):
     return "\n".join([head] + log_lines)
 
 
-def main(argv):
-    opts = parse_args(argv)
-    if opts["error"]:
-        return opts["error"]
+def execute(argv):
+    opts, err = parse_args(argv)
+    if err:
+        return fail(err)
     name, act = opts["container"], opts["action"]
     info, err = inspect_container(name)
     if err:
-        return err
+        return fail(err)
     if act in ("start", "stop", "restart"):
         out = control(name, act, info)
     elif act == "status":
+        result("pass", action=act, container=name, state=_status(info))
         out = status_text(name, info)
         out = with_target_marker(out, name) if _running(info) else out
     elif act == "logs":
@@ -458,8 +483,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    try:
-        print(main(sys.argv[1:]))
-    except Exception as e:      # noqa: BLE001
-        print(f"[ERROR] docker_ctl 未預期的例外：{type(e).__name__}: {e}", file=sys.stderr)
-        sys.exit(1)
+    main(execute, "docker_ctl")

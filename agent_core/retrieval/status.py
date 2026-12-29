@@ -42,12 +42,13 @@ def _why(e):
     return f"{type(e).__name__}: {' '.join(str(e).split())[:300]}".rstrip(": ")
 
 
-def _fail(text):
-    return {"kind": None, "text": f"[ERROR] {text}"}
+def _fail(text, error="args"):
+    """[ERROR]；error 是 status_check 收據的種類：args（沒寫要查哪一個、對不到）、env（網頁、事件資料庫讀不到）。"""
+    return {"kind": None, "error": error, "text": f"[ERROR] {text}"}
 
 
 def _db_fail(lead, e):
-    return _fail(f"{lead}，讀不到：{_why(e)}。下一步：把這個原因照實告訴使用者（事件資料庫沒開、連線設定或帳號不對）。")
+    return _fail(f"{lead}，讀不到：{_why(e)}。下一步：把這個原因照實告訴使用者（事件資料庫沒開、連線設定或帳號不對）。", "env")
 
 
 def page(get, path):
@@ -233,7 +234,7 @@ def _thing_answer(parts, live, found, source, now, when):
     except Exception as e:          # noqa: BLE001  讀不到事件資料庫：照原因說
         return _db_fail(f"「{found['name']}」的紀錄要讀事件資料庫", e)
     if t is None:
-        return _fail(f"「{found['name']}」的第一筆讀不到（可能剛好超出往前看的範圍）。下一步：再查一次；還是一樣就照實告訴使用者。")
+        return _fail(f"「{found['name']}」的第一筆讀不到（可能剛好超出往前看的範圍）。下一步：再查一次；還是一樣就照實告訴使用者。", "env")
     w, running = t.walked, t.status == walker.TRACKING
     line, under = walker.line(flow, w, now, live if running else naming), walker.notes(flow, w, now, live)
     shown = [n["text"] for n in notices][-BACKGROUND_NOTICES:]
@@ -258,7 +259,7 @@ def ask(parts, target, source, get, now):
         return _fail(f"沒有寫要查哪一個：參數寫車的名字（每一台寫「{ALL}」）、點的編號或名字，或{thing}的名字、編號的開頭。")
     web, why, missing = _web(parts["places"], get)
     if web is None:
-        return _fail(f"讀不到網頁 {parts['url']}：網頁沒開，或位址不對（{why}）。下一步：把這個原因照實告訴使用者。")
+        return _fail(f"讀不到網頁 {parts['url']}：網頁沒開，或位址不對（{why}）。下一步：把這個原因照實告訴使用者。", "env")
     live = Memory(parts["places"], parts["words"], web["topology"])
     live.update(now, web["state"], web["moving"])
     when = _when(live, now, missing)

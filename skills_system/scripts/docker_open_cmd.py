@@ -10,6 +10,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _docker_common import (TARGET_CONTAINER_MARKER, describe_failure, exec_in_container, inspect_container,  # noqa: E402
                             lookup_container, paused_next, stopped_next, with_cwd_marker)
+from _receipt_common import fail, main, result  # noqa: E402
 
 EXEC_TIMEOUT_SECONDS = 15   # docker exec 驗證連線
 USAGE = "用法: scripts/docker_open_cmd.py <容器名稱>（可以是部分名稱，不分大小寫；剛好對到一個容器才會用它）"
@@ -20,29 +21,37 @@ def find_container(display_name, names=None):
     return lookup_container(display_name, names, partial=True)
 
 
+def parse_args(argv):
+    """→ (容器名稱, None) 或 (None, [ERROR]…)。純函式（不查 docker）：只收一個名稱，不能是空的。"""
+    args = [a for a in argv if a.strip()]
+    if len(args) > 1:
+        return None, (f"[ERROR] docker_open 只接受一個容器名稱，收到 {len(args)} 個：{'、'.join(map(repr, args))}。"
+                      f"下一步：只給一個名稱；要在容器裡執行指令用 docker_runcmd。\n{USAGE}")
+    if not args:
+        return None, f"[ERROR] 請提供容器名稱（可為部分名稱）。下一步：不知道名稱就先用 docker_containers 查。\n{USAGE}"
+    return args[0].strip(), None
+
+
 def enter_container(target_name, names=None):
-    target_name = (target_name or "").strip()
-    if not target_name:
-        return f"[ERROR] 請提供容器名稱（可為部分名稱）。下一步：不知道名稱就先用 docker_containers 查。\n{USAGE}"
     real_name, err = find_container(target_name, names)
     if err:
-        return err
+        return fail(err)
     info, err = inspect_container(real_name)
     if err:
-        return err
+        return fail(err)
     st = info.get("State") or {}
     status = st.get("Status", "?")
     if st.get("Paused"):      # 下一步先看狀態，恢復只在使用者要的時候（_docker_common.paused_next，框架討論紀錄第 47 輪）
-        return f"[ERROR] 容器 '{real_name}' 被暫停（paused），不能進入。{paused_next(real_name)}，恢復之後再 docker_open {real_name}"
+        return fail(f"[ERROR] 容器 '{real_name}' 被暫停（paused），不能進入。{paused_next(real_name)}，恢復之後再 docker_open {real_name}", "env")
     if st.get("Restarting"):
-        return (f"[ERROR] 容器 '{real_name}' 一直在重新啟動（啟動後馬上結束），不能進入。"
-                f"下一步：docker_ctl logs {real_name} 看它為什麼一啟動就結束")
+        return fail((f"[ERROR] 容器 '{real_name}' 一直在重新啟動（啟動後馬上結束），不能進入。"
+                     f"下一步：docker_ctl logs {real_name} 看它為什麼一啟動就結束"), "env")
     if not st.get("Running"):
-        return (f"[ERROR] 容器 '{real_name}' 沒有在運行（狀態 {status}，結束碼 {st.get('ExitCode')}），不能進入。"
-                f"{stopped_next(real_name)}，啟動之後再 docker_open {real_name}")
+        return fail((f"[ERROR] 容器 '{real_name}' 沒有在運行（狀態 {status}，結束碼 {st.get('ExitCode')}），不能進入。"
+                     f"{stopped_next(real_name)}，啟動之後再 docker_open {real_name}"), "env")
     res = exec_in_container(real_name, "pwd; id -un 2>/dev/null || id -u", EXEC_TIMEOUT_SECONDS)
     if res["kind"] != "ok":
-        return describe_failure(res, f"連線至容器 '{real_name}'", EXEC_TIMEOUT_SECONDS, container=real_name)
+        return fail(describe_failure(res, f"連線至容器 '{real_name}'", EXEC_TIMEOUT_SECONDS, container=real_name))
     lines = [ln.strip() for ln in (res["out"] or "").splitlines() if ln.strip()]
     cwd = lines[0] if lines else "/"
     user = lines[1] if len(lines) > 1 else "?"
@@ -52,20 +61,16 @@ def enter_container(target_name, names=None):
             + ("（容器裡沒有 bash，指令會用 sh 執行）" if res.get("shell") == "sh" else "") + "。\n"
             f"之後 docker_runcmd／ROS2_*／docker_ctl 可省略容器名稱（docker_runcmd 從 {cwd} 開始）；要換容器再用一次 docker_open。\n"
             f"{TARGET_CONTAINER_MARKER} {real_name}")
+    result("pass", container=real_name, image=image, container_dir=cwd, user=user)
     return with_cwd_marker(body, cwd)
 
 
-def main(argv):
-    args = [a for a in argv if a.strip()]
-    if len(args) > 1:
-        return (f"[ERROR] docker_open 只接受一個容器名稱，收到 {len(args)} 個：{'、'.join(map(repr, args))}。"
-                f"下一步：只給一個名稱；要在容器裡執行指令用 docker_runcmd。\n{USAGE}")
-    return enter_container(args[0] if args else "")
+def execute(argv):
+    name, err = parse_args(argv)
+    if err:
+        return fail(err, "args")
+    return enter_container(name)
 
 
 if __name__ == "__main__":
-    try:
-        print(main(sys.argv[1:]))
-    except Exception as e:      # noqa: BLE001
-        print(f"[ERROR] docker_open 未預期的例外：{type(e).__name__}: {e}", file=sys.stderr)
-        sys.exit(1)
+    main(execute, "docker_open")

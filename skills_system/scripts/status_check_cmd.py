@@ -3,7 +3,7 @@
 對到流程卡的對象，從它的第一筆讀到現在、照卡走一次，寫進度那一行（agent_core/retrieval/status.py；框架討論紀錄〈問現況〉）。只讀：網頁只用 GET、資料庫的連線唯讀，
 不改系統。讀法照服務的說明檔（<服務>.service.json 的 url、places、events_db、track）；流程卡、地圖、
 字典跟它放在同一個領域的資料夾（那個目錄可以用環境變數 API_SKILLS_DIR 換）。網頁一個路由最多等 HTTP_TIMEOUT_SECONDS 秒；資料庫要用的時候才連，連線最多等 PGCONNECT_TIMEOUT 秒、每個查詢最多 STATEMENT_MS 毫秒
-（環境變數有設照環境變數）。"""
+（環境變數有設照環境變數）。parse_args(argv) 是純函式；收據（_receipt_common）記服務、對象與對到的是什麼（matched：robot、point、thing…）。"""
 import json
 import os
 import sys
@@ -16,6 +16,7 @@ for _path in (_HERE, _PROJECT_ROOT):            # 當成模組 import 時（測�
     if _path not in sys.path:
         sys.path.insert(0, _path)
 import _api_common as ac  # noqa: E402  說明檔在哪裡、網頁的逾時（跟 api_query 同一個）
+from _receipt_common import fail, main, result  # noqa: E402
 from agent_core.retrieval import status, walker  # noqa: E402
 
 CONNECT_SEC = "10"
@@ -26,16 +27,13 @@ USAGE = ("用法: scripts/status_check_cmd.py <服務> <對象>\n"
 
 
 def parse_args(argv):
-    """→ {"service", "who", "error"}。只解析，不連線。"""
-    out = {"service": None, "who": None, "error": None}
+    """純函式（只解析，不連線）：回傳 ({"service", "who"}, error)。"""
     flags = [a for a in argv if a.startswith("-")]
     if flags:
-        out["error"] = f"[ERROR] 不認得的選項 {flags[0]}（這個技能沒有選項）。\n{USAGE}"
-    elif len(argv) != 2 or not all(a.strip() for a in argv):
-        out["error"] = f"[ERROR] 要給兩個參數：服務與對象（收到 {len(argv)} 個）。\n{USAGE}"
-    else:
-        out["service"], out["who"] = argv[0].strip(), argv[1].strip()
-    return out
+        return None, f"[ERROR] 不認得的選項 {flags[0]}（這個技能沒有選項）。\n{USAGE}"
+    if len(argv) != 2 or not all(a.strip() for a in argv):
+        return None, f"[ERROR] 要給兩個參數：服務與對象（收到 {len(argv)} 個）。\n{USAGE}"
+    return {"service": argv[0].strip(), "who": argv[1].strip()}, None
 
 
 def _with_track():
@@ -59,33 +57,33 @@ def web(url, timeout=ac.HTTP_TIMEOUT_SECONDS):
     return get
 
 
-def main(argv, source=None, get=None, now=None):
+def execute(argv, source=None, get=None, now=None):
     """source、get、now 給測試與評測換成假的讀法、假的網頁與那一秒；沒給就照說明檔連事件資料庫、讀網頁、用現在的時間。"""
-    p = parse_args(argv)
-    if p["error"]:
-        return p["error"]
+    p, err = parse_args(argv)
+    if err:
+        return fail(err, "args")
     path = ac.service_files().get(p["service"])
     parts, problems = walker.setup(ac.SKILLS_DIR, path) if path else (None, [])
     if parts is None:
         why = (f"說明檔的追蹤讀法寫錯了：{'；'.join(problems)}" if problems else
                "說明檔沒有追蹤的讀法（track）" if path else "沒有登記這個服務")
-        return (f"[ERROR] 「{p['service']}」{why}；寫了讀法的服務：{'、'.join(_with_track()) or '（沒有）'}。"
-                f"下一步：照上面的名稱再查；都沒有時用 api_query 讀這個服務現在的狀態。")
+        return fail(f"[ERROR] 「{p['service']}」{why}；寫了讀法的服務：{'、'.join(_with_track()) or '（沒有）'}。"
+                    f"下一步：照上面的名稱再查；都沒有時用 api_query 讀這個服務現在的狀態。", "env" if problems else "args")
     own = source is None
     if own:
         os.environ.setdefault("PGCONNECT_TIMEOUT", CONNECT_SEC)
         os.environ.setdefault("PGOPTIONS", f"-c statement_timeout={STATEMENT_MS}")
         source = walker.Source(parts["db"])
     try:
-        return status.ask(parts, p["who"], source, get or web(parts["url"]), time.time() if now is None else now)["text"]
+        res = status.ask(parts, p["who"], source, get or web(parts["url"]), time.time() if now is None else now)
     finally:
         if own:
             source.close()
+    if res["kind"] is None:
+        return fail(res["text"], res["error"])
+    result("pass", service=p["service"], who=p["who"], matched=res["kind"])
+    return res["text"]
 
 
 if __name__ == "__main__":
-    try:
-        print(main(sys.argv[1:]))
-    except Exception as e:      # noqa: BLE001
-        print(f"[ERROR] status_check 未預期的例外：{type(e).__name__}: {e}")
-        sys.exit(1)
+    main(execute, "status_check")

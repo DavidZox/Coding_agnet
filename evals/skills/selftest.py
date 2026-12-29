@@ -5,7 +5,10 @@
     python3 evals/skills/selftest.py fs containers  # 只跑某幾組（檔名 <組>_test.py）
 
 每一組一個檔案 evals/skills/<組>_test.py，裡面的 t_* 函式各是一個情境（docstring 第一行是名稱）。需要容器或沙盒的情境自己判斷環境，
-沒有就丟 Skip（印出略過的原因，不算失敗）。每個情境在臨時目錄跑，不碰正式的 logs/ 與使用者的檔案。"""
+沒有就丟 Skip（印出略過的原因，不算失敗）。每個情境在臨時目錄跑，不碰正式的 logs/ 與使用者的檔案。
+
+收據（evals/skills/receipts.py）：每一次 run_script 都核對腳本留下的收據（有寫、成功／失敗跟給 AI 的字一致、不是 parse）；全部跑完再核對
+這次收到的收據跟規格的 receipt 一致（最後一行「[receipt] …」）；整套都跑時，每一支寫收據的腳本都要收到過成功與失敗的收據。"""
 import importlib.util
 import os
 import sys
@@ -22,14 +25,17 @@ class Skip(Exception):
 
 def run_script(name, *args, cwd=None, env=None, timeout=120, stdin_text=None):
     """直接執行 skills_system/scripts/<name>（跟 harness 的 _exec_script 一樣：sys.executable、cwd、環境變數），回傳 (exit code, 輸出文字)。
-    輸出跟 harness 一樣：成功取 stdout；失敗取 stderr，沒有就 stdout。"""
+    輸出跟 harness 一樣：成功取 stdout；失敗取 stderr，沒有就 stdout。收據：沒指定 AGENT_RECEIPT_PATH 時另外給一個，跑完核對（receipts.watch）。"""
     import subprocess
+    import receipts
+    env, receipt_path, own = receipts.receipt_env(env)
     e = dict(os.environ)
-    e.update(env or {})
+    e.update(env)
     r = subprocess.run([sys.executable, os.path.join(SCRIPTS, name), *args], capture_output=True, text=True, cwd=cwd or PROJECT, env=e,
                        timeout=timeout, input=stdin_text if stdin_text is not None else None,
                        stdin=None if stdin_text is not None else subprocess.DEVNULL)
     out = r.stdout.strip() if r.returncode == 0 else (r.stderr.strip() or r.stdout.strip())
+    receipts.watch(name, args, r.returncode, out, receipt_path, own)
     return r.returncode, out
 
 
@@ -79,6 +85,13 @@ def main(argv):
             except Exception:   # noqa: BLE001
                 results.append((title, False, traceback.format_exc()))
                 print(f"❌ {title}")
+    import receipts
+    if receipts.SEEN:      # 收據散在各組：全部跑完才核對規格
+        title = "[receipt] 這次跑到的每一支腳本：收據的欄位跟規格的 receipt 一致（第一版領域以外的不用核對回答的程式認得的鍵）" + \
+            ("；寫收據的腳本每一支都收到過成功與失敗的收據" if not argv else "")
+        problems = receipts.spec_problems() + (receipts.uncovered() if not argv else [])
+        results.append((title, not problems, "\n".join(problems)))
+        print(f"{'❌' if problems else '✅'} {title}")
     failed = [r for r in results if not r[1]]
     for title, _, tb in failed:
         print(f"\n---- {title} ----\n{tb}")

@@ -6,6 +6,7 @@
 
 格子一律照檔案裡的原文顯示（ROS 的奈秒時間戳 1729650000999999999、站點 007 不會被轉成浮點數改掉），只有比較與計算時才當數字；
 整數用 Python 的 int 比較與加總（不失真）。
+parse_args(argv) 是純函式；收據（_receipt_common）記全部的筆數、欄位數、符合與列出的筆數、幾組。
 """
 import csv
 import math
@@ -16,6 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _path_common as pc  # noqa: E402
+from _receipt_common import extend, fail, main, result  # noqa: E402
 
 DEFAULT_HEAD = 20
 MAX_ROWS_SHOWN = 60
@@ -103,7 +105,8 @@ def _table(header, rows, markdown):
     return out
 
 
-def _parse(argv):
+def parse_args(argv):
+    """純函式：回傳 (選項, error)。"""
     if not argv or argv[0].startswith("--"):
         return None, f"[ERROR] 第一個參數要是檔案路徑。下一步：寫成 scripts/csv_query_cmd.py <檔案> [選項]。\n{USAGE}"
     o = {"file": argv[0], "where": [], "group": None, "agg": None, "agg_col": None, "sort": None, "desc": False, "head": None,
@@ -168,25 +171,25 @@ def _sort(rows, col, desc):
     return sorted(filled, key=key, reverse=desc) + empty, numeric
 
 
-def main(argv):
-    o, err = _parse(argv)
+def _query(argv):
+    o, err = parse_args(argv)
     if err:
-        return err
+        return fail(err, "args")
     path, err = pc.resolve(o["file"], "file", noun="檔案")
     if err:
         if err.startswith("[ERROR] 找不到"):
             d = os.path.dirname(os.path.abspath(pc.expand(o["file"])))
             near = sorted(f for f in os.listdir(d) if f.endswith((".csv", ".tsv")))[:8] if os.path.isdir(d) else []
             if near:
-                err += f"\n（同一個目錄裡的表格：{'、'.join(near)}）"
-        return err
+                err = extend(err, f"\n（同一個目錄裡的表格：{'、'.join(near)}）")
+        return fail(err)
     size = os.path.getsize(path)
     if size > MAX_FILE_BYTES:
-        return (f"[ERROR] {o['file']} 太大（{size // (1024 * 1024)} MB，上限 {MAX_FILE_BYTES // (1024 * 1024)} MB）。"
-                f"下一步：先用 search_text 找需要的列，或請使用者切成小一點的檔案。")
+        return fail(f"[ERROR] {o['file']} 太大（{size // (1024 * 1024)} MB，上限 {MAX_FILE_BYTES // (1024 * 1024)} MB）。"
+                    f"下一步：先用 search_text 找需要的列，或請使用者切成小一點的檔案。", "args")
     header, data = _read(path)
     if header is None:
-        return f"[ERROR] {o['file']} 是空的（沒有任何一列）。下一步：確認檔案路徑，或用 view_file 看內容。"
+        return fail(f"[ERROR] {o['file']} 是空的（沒有任何一列）。下一步：確認檔案路徑，或用 view_file 看內容。", "args")
     rel = pc.display(path)
     head = f"[PASS] {rel}：{len(data)} 筆、{len(header)} 個欄位（{', '.join(header)}）"
     # 篩選
@@ -194,11 +197,11 @@ def main(argv):
     for w in o["where"]:
         m = _WHERE_RE.match(w)
         if not m:
-            return (f"[ERROR] --where 的格式是 欄位<運算子>值（例如 station=p5、qty<25、status~error），收到「{w}」。"
-                    f"下一步：照這個格式改；值含空白時整段用引號包住。")
+            return fail(f"[ERROR] --where 的格式是 欄位<運算子>值（例如 station=p5、qty<25、status~error），收到「{w}」。"
+                        f"下一步：照這個格式改；值含空白時整段用引號包住。", "args")
         col, e = _col(header, m.group(1).strip())
         if e:
-            return e
+            return fail(e, "args")
         conds.append((col, "=" if m.group(2) == "==" else m.group(2), m.group(3).strip().strip('"').strip("'")))
     rows = [r for r in data if all(_match(r, c, op, v) for c, op, v in conds)]
     if conds:
@@ -209,13 +212,13 @@ def main(argv):
         for c in o["cols"]:
             name, e = _col(header, c)
             if e:
-                return e
+                return fail(e, "args")
             cols.append(name)
     group = None
     if o["group"]:
         group, e = _col(header, o["group"])
         if e:
-            return e
+            return fail(e, "args")
     lines = [head]
     if conds and not rows:
         hint = []
@@ -226,6 +229,7 @@ def main(argv):
         lines.append("（沒有符合的資料" + ("；" + "；".join(hint) if hint else "") + "。確認 --where 的欄位與值，再查一次）")
         if o["agg"] == "count" or (group and not o["agg"]):
             lines.append("筆數：0")
+        result("empty", counts={"rows": len(data), "columns": len(header), "matched": 0}, file=rel)
         return "\n".join(lines)
     if group and not o["agg"]:
         o["agg"] = "count"
@@ -235,13 +239,13 @@ def main(argv):
         if o["agg"] != "count":
             agg_col, e = _col(header, o["agg_col"])
             if e:
-                return e
+                return fail(e, "args")
             bad = [r for r in rows if _num(r.get(agg_col)) is None]
             rows_n = [r for r in rows if _num(r.get(agg_col)) is not None]
             if not rows_n:
-                return (f"[ERROR] 欄位「{agg_col}」沒有數值（例：{rows[0].get(agg_col) if rows else '—'}），不能算"
-                        f"{ {'min': '最小', 'max': '最大', 'avg': '平均', 'sum': '總和'}[o['agg']] }。"
-                        f"下一步：換一個數值欄位，或用 --where／--sort 看文字欄位。")
+                return fail(f"[ERROR] 欄位「{agg_col}」沒有數值（例：{rows[0].get(agg_col) if rows else '—'}），不能算"
+                            f"{ {'min': '最小', 'max': '最大', 'avg': '平均', 'sum': '總和'}[o['agg']] }。"
+                            f"下一步：換一個數值欄位，或用 --where／--sort 看文字欄位。", "args")
         else:
             rows_n, bad = rows, []
         groups = {}
@@ -273,12 +277,14 @@ def main(argv):
             if not out:
                 out = [{group or "範圍": "（全部）", what: "0", "筆數": "0"}]
             lines += _table([group or "範圍", what] + (["筆數"] if o["agg"] != "count" else []), out, o["markdown"])
+        result("pass" if rows else "empty", counts={"rows": len(data), "columns": len(header), "matched": len(rows), "groups": len(groups)},
+               file=rel)
         return "\n".join(lines)
     sort_note = ""
     if o["sort"]:
         sc, e = _col(header, o["sort"])
         if e:
-            return e
+            return fail(e, "args")
         rows, numeric = _sort(rows, sc, o["desc"])
         sort_note = f"（依 {sc} {'由大到小' if o['desc'] else '由小到大'}{'' if numeric else '，照文字排'}；空白排最後）"
     if not (conds or o["sort"] or o["cols"] or o["head"]):
@@ -300,6 +306,7 @@ def main(argv):
         lines.append("前 5 筆：")
         lines += _table(header, data[:5], o["markdown"])
         lines.append("（要算每一組的最大／最小值、篩選或排序，照用法加上選項）")
+        result("pass" if data else "empty", counts={"rows": len(data), "columns": len(header)}, file=rel)
         return "\n".join(lines)
     n = o["head"] or DEFAULT_HEAD
     shown = rows[:min(n, MAX_ROWS_SHOWN)]
@@ -308,6 +315,8 @@ def main(argv):
     lines += _table(cols, shown, o["markdown"])
     if len(shown) < len(rows):
         lines.append(f"（還有 {len(rows) - len(shown)} 筆沒有列出：用 --where 篩選、--sort 排序後看前幾筆，或 --count／--group 統計）")
+    result("pass" if rows else "empty", counts={"rows": len(data), "columns": len(header), "matched": len(rows), "shown": len(shown)},
+           truncated=len(shown) < len(rows), file=rel)
     return "\n".join(lines)
 
 
@@ -315,18 +324,20 @@ def _timeout_handler(signum, frame):
     raise TimeoutError
 
 
-if __name__ == "__main__":
+def execute(argv):
+    """整個查詢最多 TIMEOUT_SECONDS 秒（表格太大時回逾時，不會卡住）。"""
+    if hasattr(signal, "SIGALRM"):
+        signal.signal(signal.SIGALRM, _timeout_handler)
+        signal.alarm(TIMEOUT_SECONDS)
     try:
+        return _query(argv)
+    except TimeoutError:
+        return fail(f"[ERROR] csv_query 逾時（超過 {TIMEOUT_SECONDS} 秒）：表格太大。下一步：先用 search_text 找需要的列，或請使用者切小檔案。",
+                    "timeout")
+    finally:
         if hasattr(signal, "SIGALRM"):
-            signal.signal(signal.SIGALRM, _timeout_handler)
-            signal.alarm(TIMEOUT_SECONDS)
-        try:
-            print(main(sys.argv[1:]))
-        except TimeoutError:
-            print(f"[ERROR] csv_query 逾時（超過 {TIMEOUT_SECONDS} 秒）：表格太大。下一步：先用 search_text 找需要的列，或請使用者切小檔案。")
-        finally:
-            if hasattr(signal, "SIGALRM"):
-                signal.alarm(0)
-    except Exception as e:      # noqa: BLE001
-        print(f"[ERROR] csv_query 未預期的例外：{type(e).__name__}: {e}", file=sys.stderr)
-        sys.exit(1)
+            signal.alarm(0)
+
+
+if __name__ == "__main__":
+    main(execute, "csv_query")

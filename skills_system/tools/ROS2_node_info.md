@@ -4,6 +4,7 @@ title: ROS2 節點資訊
 description: 查詢指定 node 的訂閱、發布、服務、Action（標頭算好每一類的數量；容器可省略＝目標容器）。
 version: 1.5.1
 dependencies: ["docker", "ros2"]
+receipt: {"counts": ["subscribers", "publishers", "service_servers", "service_clients", "action_servers", "action_clients", "standard_services"], "items": [], "fields": ["node", "container", "domain"]}
 live: true
 review: {"source": "ROS 2（ros2 node info）", "kind": "通用"}
 ---

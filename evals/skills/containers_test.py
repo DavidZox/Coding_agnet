@@ -2,6 +2,8 @@
 ROS2_domain_id／ROS2_topic_list／ROS2_node_list／ROS2_node_info／ROS2_param／ROS2_topic_pub）的自我測試。
 
 前半是純函式（參數解析、guard 要用的 parse 函式、log 去重、錯誤翻譯、exit code 124 的判斷、指令後面接的目錄標籤），一定會跑。
+中間是收據：腳本叫 docker 都經過 _docker_common.host_run，把它換成假的、照沙盒錄下來的回答（docker_answers.json）跑每一支的進入點，一定會跑；
+腳本叫 docker 的方式或這裡的情境改了就開沙盒重錄：python3 evals/skills/containers_test.py --record。
 後半要真的容器：只用「開發用」的沙盒 daemon（cah_dev_dind，port 23751；不碰主機上的容器，也不碰評測用的 cah_ops_dind）：
 
     OPS_SANDBOX_DIND=cah_dev_dind OPS_SANDBOX_PORT=23751 python3 evals/ops/dataset/sandbox/sandbox.py up
@@ -12,6 +14,7 @@ rmf_sim 是照真的調度系統重做的模擬系統（4afc67d）：跟維運�
 eval_world、fleet），node 照真的系統（/distribute、/orchestrtor、/registry、/<機器人>/task_agent…）。發布的測試用測試自己開的訂閱端，
 不碰模擬系統的狀態。
 """
+import importlib
 import json
 import os
 import re
@@ -19,7 +22,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
+from unittest import mock
 
+import receipts
 from api_test import eval_world, fleet
 from selftest import SCRIPTS, Skip, assert_error, first_line, run_script
 
@@ -36,6 +42,12 @@ import ROS2_workspace_env_cmd as wsenv  # noqa: E402
 
 DEV = os.environ.get("SKILLS_TEST_DOCKER_HOST", "tcp://127.0.0.1:23751")
 NAMES = ["rmf_sim", "nav2_bringup", "web_cache", "Scratch_Box", "scratch_tools"]
+
+
+def _p(parsed):
+    """parse_args 回的 (結果, 錯誤) → 一個 dict（錯誤放在 error），下面的斷言照欄位寫。"""
+    out, err = parsed
+    return dict(out or {}, error=err)
 RUN = f"{os.getpid() % 100000}"
 P = f"cahsk{RUN}_"           # 這次執行建的容器名稱的前綴
 DOMAIN = str(150 + os.getpid() % 50)   # 測試用的 rmf_sim 用自己的 domain：沙盒裡別的 rmf_sim（42、其他同時在跑的測試）不會混進來
@@ -94,34 +106,34 @@ def t_classify_exit():
 
 def t_runcmd_parse():
     """docker_runcmd 的參數判斷（guard 用同一個 parse_args）：容器名稱、未加引號的指令、打錯的名稱、--timeout 的位置"""
-    p = runcmd.parse_args(["ls -la /opt"], target="rmf_sim", names=NAMES)
+    p = _p(runcmd.parse_args(["ls -la /opt"], target="rmf_sim", names=NAMES))
     assert (p["container"], p["command"], p["timeout"], p["error"]) == ("rmf_sim", "ls -la /opt", 120, None), p
-    p = runcmd.parse_args(["mkdir", "test"], target="rmf_sim", names=NAMES)
+    p = _p(runcmd.parse_args(["mkdir", "test"], target="rmf_sim", names=NAMES))
     assert p["container"] == "rmf_sim" and p["command"] == "mkdir test" and not p["error"], f"未加引號的指令整串都是指令：{p}"
-    p = runcmd.parse_args(["web_cache", "cat /etc/x"], target="rmf_sim", names=NAMES)
+    p = _p(runcmd.parse_args(["web_cache", "cat /etc/x"], target="rmf_sim", names=NAMES))
     assert p["container"] == "web_cache" and p["command"] == "cat /etc/x" and p["via"] == "arg", p
-    p = runcmd.parse_args(["scratch_box", "pwd"], target="", names=NAMES)
+    p = _p(runcmd.parse_args(["scratch_box", "pwd"], target="", names=NAMES))
     assert p["container"] == "Scratch_Box", f"不分大小寫完全相同：{p}"
-    p = runcmd.parse_args(["nav2", "ls /"], target="rmf_sim", names=NAMES)
+    p = _p(runcmd.parse_args(["nav2", "ls /"], target="rmf_sim", names=NAMES))
     assert p["container"] == "nav2_bringup" and p["via"] == "partial" and p["notes"], f"唯一的部分名稱：{p}"
-    p = runcmd.parse_args(["rmfsim", "ls /"], target="web_cache", names=NAMES)
+    p = _p(runcmd.parse_args(["rmfsim", "ls /"], target="web_cache", names=NAMES))
     assert_error(p["error"], "rmf_sim", "引號")
-    assert p["error_kind"] == "container", "對不到容器跟 docker 的現況有關：guard 不能因為這個錯誤就放行"
-    p = runcmd.parse_args(["scratch", "ls"], target="web_cache", names=NAMES)
+    assert p["from_docker"] and p["error"].kind == "args", "對不到容器跟 docker 的現況有關：guard 不能因為這個錯誤就放行（收據照樣是參數錯）"
+    p = _p(runcmd.parse_args(["scratch", "ls"], target="web_cache", names=NAMES))
     assert_error(p["error"], "2 個容器")
-    p = runcmd.parse_args(["web_cache", "colcon build", "--timeout", "300"], target="", names=NAMES)
+    p = _p(runcmd.parse_args(["web_cache", "colcon build", "--timeout", "300"], target="", names=NAMES))
     assert p["timeout"] == 300 and p["command"] == "colcon build", f"--timeout 放最後也認：{p}"
-    p = runcmd.parse_args(["web_cache", "--timeout=60", "ls"], target="", names=NAMES)
+    p = _p(runcmd.parse_args(["web_cache", "--timeout=60", "ls"], target="", names=NAMES))
     assert p["timeout"] == 60 and p["command"] == "ls", p
-    assert_error(runcmd.parse_args(["--timeout", "999", "ls"], target="x", names=NAMES)["error"], "570")
-    assert_error(runcmd.parse_args(["ls"], target="", names=NAMES)["error"], "docker_open")
-    assert_error(runcmd.parse_args(["docker ps"], target="rmf_sim", names=NAMES)["error"], "docker_ctl")
-    p = runcmd.parse_args(["ros2 topic hz /odom"], target="rmf_sim", names=NAMES)
+    assert_error(_p(runcmd.parse_args(["--timeout", "999", "ls"], target="x", names=NAMES))["error"], "570")
+    assert_error(_p(runcmd.parse_args(["ls"], target="", names=NAMES))["error"], "docker_open")
+    assert_error(_p(runcmd.parse_args(["docker ps"], target="rmf_sim", names=NAMES))["error"], "docker_ctl")
+    p = _p(runcmd.parse_args(["ros2 topic hz /odom"], target="rmf_sim", names=NAMES))
     assert_error(p["error"], "timeout", "這次沒有執行")
-    assert p["error_kind"] == "refused"
-    assert runcmd.parse_args(["ls"], target="x", names=NAMES)["error_kind"] is None
+    assert not p["from_docker"] and p["error"].kind == "args", "認得但不執行的指令：腳本一定不執行，guard 不必問"
+    assert _p(runcmd.parse_args(["ls"], target="x", names=NAMES))["error"] is None
     assert p["command"] == "ros2 topic hz /odom", "被擋的指令也要回 command（guard 顯示）"
-    assert not runcmd.parse_args(["timeout 5 ros2 topic hz /odom"], target="rmf_sim", names=NAMES)["error"]
+    assert not _p(runcmd.parse_args(["timeout 5 ros2 topic hz /odom"], target="rmf_sim", names=NAMES))["error"]
 
 
 def t_endless_command():
@@ -162,24 +174,24 @@ def t_runcmd_trailer():
 
 def t_ctl_parse():
     """docker_ctl 的參數：不認得的選項與多的參數回 [ERROR]、目標容器只認完全相同的名稱、readonly 給 guard"""
-    p = ctl.parse_args(["logs", "nav2", "--tail", "20"], target="", names=NAMES)
+    p = _p(ctl.parse_args(["logs", "nav2", "--tail", "20"], target="", names=NAMES))
     assert p["container"] == "nav2_bringup" and p["tail"] == 20 and p["readonly"] and not p["error"], p
-    p = ctl.parse_args(["restart"], target="nav", names=NAMES)
+    p = _p(ctl.parse_args(["restart"], target="nav", names=NAMES))
     assert_error(p["error"], "已經不存在", "docker_open")
-    assert p["error_kind"] == "container"
-    assert ctl.parse_args(["reboot"], target="", names=NAMES)["error_kind"] == "usage"
+    assert p["from_docker"] and p["error"].kind == "args"
+    assert not _p(ctl.parse_args(["reboot"], target="", names=NAMES))["from_docker"], "參數本身錯：腳本不執行，guard 不必問"
     assert p["readonly"] is False and p["action"] == "restart"
-    p = ctl.parse_args(["status"], target="rmf_sim", names=NAMES)
+    p = _p(ctl.parse_args(["status"], target="rmf_sim", names=NAMES))
     assert p["container"] == "rmf_sim" and not p["error"], p
-    assert_error(ctl.parse_args(["logs", "rmf_sim", "--foo"], target="", names=NAMES)["error"], "--foo")
-    assert_error(ctl.parse_args(["logs", "rmf_sim", "web_cache"], target="", names=NAMES)["error"], "--grep")
-    assert_error(ctl.parse_args(["reboot", "rmf_sim"], target="", names=NAMES)["error"], "status")
-    assert_error(ctl.parse_args(["logs", "rmf_sim", "--since", "yesterday"], target="", names=NAMES)["error"], "10m")
-    p = ctl.parse_args(["web_cache", "status"], target="", names=NAMES)
+    assert_error(_p(ctl.parse_args(["logs", "rmf_sim", "--foo"], target="", names=NAMES))["error"], "--foo")
+    assert_error(_p(ctl.parse_args(["logs", "rmf_sim", "web_cache"], target="", names=NAMES))["error"], "--grep")
+    assert_error(_p(ctl.parse_args(["reboot", "rmf_sim"], target="", names=NAMES))["error"], "status")
+    assert_error(_p(ctl.parse_args(["logs", "rmf_sim", "--since", "yesterday"], target="", names=NAMES))["error"], "10m")
+    p = _p(ctl.parse_args(["web_cache", "status"], target="", names=NAMES))
     assert p["action"] == "status" and p["container"] == "web_cache", "動作寫在第二個也認"
-    p = ctl.parse_args(["status", "web_cache", "--tail", "5"], target="", names=NAMES)
+    p = _p(ctl.parse_args(["status", "web_cache", "--tail", "5"], target="", names=NAMES))
     assert not p["error"] and any("--tail" in n for n in p["notes"]), "用不到的選項要註明"
-    p = ctl.parse_args(["logs", "web_cache", "--tail", "99999"], target="", names=NAMES)
+    p = _p(ctl.parse_args(["logs", "web_cache", "--tail", "99999"], target="", names=NAMES))
     assert p["tail"] == ctl.MAX_FETCH and p["notes"], "超過上限要註明"
     assert ctl.parse_time_arg("10m")[0] == "10m" and ctl.parse_time_arg("1h30m")[0] == "1h30m"
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T14:05:00", ctl.parse_time_arg("14:05")[0])
@@ -326,43 +338,43 @@ def t_markers():
 
 def t_parsers_for_guard():
     """guard 要用的 parse 函式（不查 docker）：ROS2_param／ROS2_topic_pub／ROS2_domain_id／ROS2_workspace_env／docker_est"""
-    p = param.parse_cli(["rmf_sim", "set", "resource_allocator", "x", "1.0"], resolve=False)
+    p = _p(param.parse_args(["rmf_sim", "set", "resource_allocator", "x", "1.0"]))
     assert (p["action"], p["node"], p["param"], p["value"], p["readonly"], p["container_arg"]) == \
         ("set", "/resource_allocator", "x", "1.0", False, "rmf_sim"), p
-    assert param.parse_cli(["get", "/n", "p"], resolve=False)["readonly"]
-    assert_error(param.parse_cli(["get", "/n"], resolve=False)["error"], "ROS2_param list")
-    assert_error(param.parse_cli(["/n", "p"], resolve=False)["error"], "list／get／set")
-    p = pub.parse_cli(["chatter", "std_msgs/msg/String", "{data: hi}"], resolve=False)
+    assert _p(param.parse_args(["get", "/n", "p"]))["readonly"]
+    assert_error(_p(param.parse_args(["get", "/n"]))["error"], "ROS2_param list")
+    assert_error(_p(param.parse_args(["/n", "p"]))["error"], "list／get／set")
+    p = _p(pub.parse_args(["chatter", "std_msgs/msg/String", "{data: hi}"]))
     assert (p["container_arg"], p["topic"], p["type"]) == ("", "/chatter", "std_msgs/msg/String"), f"topic 沒有 / 不能當成容器：{p}"
-    p = pub.parse_cli(["rmf_sim", "/tb2/hs", "fih_rmf_msgs/msg/HandshakeState", "{is_authored:", '"yes"}', "--times", "3",
-                       "--qos", "transient_local,reliable"], resolve=False)
+    p = _p(pub.parse_args(["rmf_sim", "/tb2/hs", "fih_rmf_msgs/msg/HandshakeState", "{is_authored:", '"yes"}', "--times", "3",
+                           "--qos", "transient_local,reliable"]))
     assert p["container_arg"] == "rmf_sim" and p["data"] == '{is_authored: "yes"}' and p["times"] == 3 and len(p["qos"]) == 2, p
-    assert_error(pub.parse_cli(["/x", "std_msgs/msg/String", "{}", "--times", "50"], resolve=False)["error"], "30")
-    assert_error(pub.parse_cli(["/x", "String", "hi"], resolve=False)["error"], "--types")
-    assert_error(pub.parse_cli(["/x", "std_msgs/msg/String"], resolve=False)["error"], "'{}'")
-    assert_error(pub.parse_cli(["/x", "std_msgs/msg/String", "{}", "--qos", "fast"], resolve=False)["error"], "transient_local")
-    assert domain.parse_cli([]) == {"container_arg": "", "action": "get", "domain": None, "error": None}
-    assert domain.parse_cli(["42"])["action"] == "set" and domain.parse_cli(["42"])["domain"] == 42, "舊寫法 <N>＝set"
-    p = domain.parse_cli(["rmf_sim", "set", "7"])
+    assert_error(_p(pub.parse_args(["/x", "std_msgs/msg/String", "{}", "--times", "50"]))["error"], "30")
+    assert_error(_p(pub.parse_args(["/x", "String", "hi"]))["error"], "--types")
+    assert_error(_p(pub.parse_args(["/x", "std_msgs/msg/String"]))["error"], "'{}'")
+    assert_error(_p(pub.parse_args(["/x", "std_msgs/msg/String", "{}", "--qos", "fast"]))["error"], "transient_local")
+    assert domain.parse_args([]) == ({"container_arg": "", "action": "get", "domain": None}, None)
+    assert _p(domain.parse_args(["42"]))["action"] == "set" and _p(domain.parse_args(["42"]))["domain"] == 42, "舊寫法 <N>＝set"
+    p = _p(domain.parse_args(["rmf_sim", "set", "7"]))
     assert (p["container_arg"], p["action"], p["domain"]) == ("rmf_sim", "set", 7), p
-    assert domain.parse_cli(["rmf_sim"])["action"] == "get"
-    assert_error(domain.parse_cli(["set", "300"])["error"], "232")
-    assert_error(domain.parse_cli(["set", "abc"])["error"], "整數")
-    p = wsenv.parse_args(["--workspace", "/ws/install/", "--command", "ros2 pkg list"])
+    assert _p(domain.parse_args(["rmf_sim"]))["action"] == "get"
+    assert_error(_p(domain.parse_args(["set", "300"]))["error"], "232")
+    assert_error(_p(domain.parse_args(["set", "abc"]))["error"], "整數")
+    p = _p(wsenv.parse_args(["--workspace", "/ws/install/", "--command", "ros2 pkg list"]))
     assert (p["workspace"], p["command"], p["timeout"], p["error"]) == ("/ws", "ros2 pkg list", 30, None), p
-    assert wsenv.parse_args(["/ws/install/setup.bash"])["workspace"] == "/ws", "只寫一個路徑也認"
-    assert wsenv.parse_args(["--discover"])["discover"]
-    assert_error(wsenv.parse_args(["--workspace", "ws"])["error"], "--discover")
-    assert_error(wsenv.parse_args(["--bogus"])["error"], "--workspace")
-    assert_error(wsenv.parse_args(["--workspace", "/ws", "--timeout", "999"])["error"], "570")
-    assert_error(wsenv.parse_args(["--workspace", "/ws", "--command", "ros2 topic echo /x"])["error"], "--once")
-    o, err = est.parse(["ubuntu:24.04", "--name", "box", "--network", "host", "-e", "ROS_DOMAIN_ID=5", "-d", "--cmd", "sleep infinity"])
+    assert _p(wsenv.parse_args(["/ws/install/setup.bash"]))["workspace"] == "/ws", "只寫一個路徑也認"
+    assert _p(wsenv.parse_args(["--discover"]))["discover"]
+    assert_error(_p(wsenv.parse_args(["--workspace", "ws"]))["error"], "--discover")
+    assert_error(_p(wsenv.parse_args(["--bogus"]))["error"], "--workspace")
+    assert_error(_p(wsenv.parse_args(["--workspace", "/ws", "--timeout", "999"]))["error"], "570")
+    assert_error(_p(wsenv.parse_args(["--workspace", "/ws", "--command", "ros2 topic echo /x"]))["error"], "--once")
+    o, err = est.parse_args(["ubuntu:24.04", "--name", "box", "--network", "host", "-e", "ROS_DOMAIN_ID=5", "-d", "--cmd", "sleep infinity"])
     assert not err and o["network"] == "host" and o["env"] == ["ROS_DOMAIN_ID=5"] and o["notes"], (o, err)
-    assert_error(est.parse(["ubuntu:24.04", "--name", "a"])[1], "至少 2 個字")
-    assert_error(est.parse(["ubuntu:24.04", "--name", "b2", "-v", "/a:/b"])[1], "不支援 -v", "沒有建立")
-    assert_error(est.parse(["ubuntu", "24.04"])[1], "ubuntu:24.04")
-    assert_error(est.parse(["ubuntu:24.04"])[1], "--name")
-    assert_error(est.parse(["ubuntu:24.04", "--name", "b2", "-e", "NOVALUE"])[1], "變數=值")
+    assert_error(est.parse_args(["ubuntu:24.04", "--name", "a"])[1], "至少 2 個字")
+    assert_error(est.parse_args(["ubuntu:24.04", "--name", "b2", "-v", "/a:/b"])[1], "不支援 -v", "沒有建立")
+    assert_error(est.parse_args(["ubuntu", "24.04"])[1], "ubuntu:24.04")
+    assert_error(est.parse_args(["ubuntu:24.04"])[1], "--name")
+    assert_error(est.parse_args(["ubuntu:24.04", "--name", "b2", "-e", "NOVALUE"])[1], "變數=值")
     assert est.run_argv("source /opt/ros/humble/setup.bash && ros2 run a b") == \
         (["bash", "-lc", "source /opt/ros/humble/setup.bash && ros2 run a b"], True)
     assert est.run_argv("sleep infinity") == (["sleep", "infinity"], False)
@@ -402,8 +414,8 @@ def t_pub_payload_types():
     assert pub.payload_problems(None, {"state": True}) == [] and pub.payload_problems(f, "text") == [], "解析不了的交給 ros2 topic pub"
     # 內容外面多包了一層引號（shell 拆過一層、引號留在字裡）：拿掉那一層；不是字典的不動
     for raw in ("'{data: hi}'", '"{data: hi}"', "{data: hi}"):
-        assert pub.parse_cli(["/x", "std_msgs/msg/String", raw], resolve=False)["data"] == "{data: hi}", raw
-    assert pub.parse_cli(["/x", "std_msgs/msg/String", "'hi'"], resolve=False)["data"] == "'hi'"
+        assert _p(pub.parse_args(["/x", "std_msgs/msg/String", raw]))["data"] == "{data: hi}", raw
+    assert _p(pub.parse_args(["/x", "std_msgs/msg/String", "'hi'"]))["data"] == "'hi'"
 
 
 def t_spec_files():
@@ -470,6 +482,153 @@ def t_list_not_running():
         assert ps("zzz") == "[PASS] 目前沒有任何容器（含已停止），名稱含 'zzz'（不加關鍵字可列出全部）。"
 
 
+# ================================================================ 收據（假的 docker：沙盒錄下來的回答）
+ANSWERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docker_answers.json")
+ROLES = ("rmf", "box", "paused", "stopped", "busy", "est")
+# (技能, 參數, 目標容器, 要的 (狀態, 錯誤種類)[, docker 連不上])。{rmf} 模擬的調度系統、{box} ubuntu、{paused} 暫停的、{stopped} 停了的、
+# {busy} busybox（沒有 bash）、{est} docker_est 建的；錄的時候是這次的 cahsk<RUN>_<名稱>，存檔時換成 cahsk_<名稱>。
+# 種類的意思（技能撰寫規範 2.1）：args＝改參數就好、env＝環境擋住（容器停了、暫停、沒有 bash、找不到指令、docker 連不上）、timeout＝逾時。
+RECEIPT_CASES = [
+    ("docker_containers", [], "", ("pass", None)),
+    ("docker_containers", ["zz_none"], "", ("empty", None)),
+    ("docker_containers", [], "", ("error", "env"), True),
+    ("docker_images", ["ubuntu"], "", ("pass", None)),
+    ("docker_images", ["zz_none"], "", ("empty", None)),
+    ("docker_images", [], "", ("error", "env"), True),
+    ("docker_open", ["{box}"], "", ("pass", None)),
+    ("docker_open", ["{paused}"], "", ("error", "env")),
+    ("docker_open", ["{stopped}"], "", ("error", "env")),
+    ("docker_open", ["zz_none"], "", ("error", "args")),
+    ("docker_est", ["ubuntu:24.04", "--name", "{est}"], "", ("pass", None)),
+    ("docker_est", ["ubuntu:24.04", "--name", "{box}"], "", ("error", "args")),
+    ("docker_est", ["ubuntu:24.04", "--name", "{est}"], "", ("error", "env"), True),
+    ("docker_runcmd", ["echo", "hi"], "{box}", ("pass", None)),
+    ("docker_runcmd", ["true"], "{box}", ("empty", None)),
+    ("docker_runcmd", ["ls /zz_none"], "{box}", ("error", "args")),
+    ("docker_runcmd", ["zz_no_such_command"], "{box}", ("error", "env")),
+    ("docker_runcmd", ["echo", "hi"], "{paused}", ("error", "env")),
+    ("docker_ctl", ["status", "{box}"], "", ("pass", None)),
+    ("docker_ctl", ["logs", "{box}"], "", ("empty", None)),
+    ("docker_ctl", ["status", "zz_none"], "", ("error", "args")),
+    ("docker_ctl", ["logs", "{box}"], "", ("error", "env"), True),
+    ("ROS2_node_list", [], "{rmf}", ("pass", None)),
+    ("ROS2_node_list", ["--filter", "zz_none"], "{rmf}", ("empty", None)),
+    ("ROS2_node_list", ["zz_none"], "{rmf}", ("error", "args")),
+    ("ROS2_node_list", [], "{paused}", ("error", "env")),
+    ("ROS2_node_list", [], "{busy}", ("error", "env")),
+    ("ROS2_topic_list", [], "{rmf}", ("pass", None)),
+    ("ROS2_topic_list", ["--filter", "zz_none"], "{rmf}", ("empty", None)),
+    ("ROS2_topic_list", ["zz_none"], "{rmf}", ("error", "args")),
+    ("ROS2_topic_list", [], "{paused}", ("error", "env")),
+    ("ROS2_node_info", ["/distribute"], "{rmf}", ("pass", None)),
+    ("ROS2_node_info", ["/zz_none"], "{rmf}", ("error", "args")),
+    ("ROS2_node_info", ["/distribute"], "{paused}", ("error", "env")),
+    ("ROS2_domain_id", [], "{rmf}", ("pass", None)),
+    ("ROS2_domain_id", [], "{paused}", ("error", "env")),
+    ("ROS2_param", ["list", "/tb1/task_agent"], "{rmf}", ("pass", None)),
+    ("ROS2_param", ["get", "/tb1/task_agent", "waiting_timeout_sec"], "{rmf}", ("pass", None)),
+    ("ROS2_param", ["get", "/tb1/task_agent", "zz_none"], "{rmf}", ("error", "args")),
+    ("ROS2_param", ["set", "/tb1/task_agent", "start_type_description_service", "false"], "{rmf}", ("error", "env")),
+    ("ROS2_param", ["list", "/tb1/task_agent"], "{paused}", ("error", "env")),
+    ("ROS2_topic_pub", ["/cahsk_chatter", "std_msgs/msg/String", "{data: hi}"], "{rmf}", ("pass", None)),
+    ("ROS2_topic_pub", ["/cahsk_nobody", "std_msgs/msg/String", "{data: x}"], "{rmf}", ("error", "env")),
+    ("ROS2_topic_pub", ["/incoming_tasks", "std_msgs/msg/String", "{data: hi}"], "{rmf}", ("error", "args")),
+    ("ROS2_workspace_env", ["--discover"], "{rmf}", ("pass", None)),
+    ("ROS2_workspace_env", ["--workspace", "/opt"], "{rmf}", ("error", "args")),
+    ("ROS2_workspace_env", ["--workspace", "/workspaces/amr_base", "--command", "echo hi"], "{rmf}", ("pass", None)),
+    ("ROS2_workspace_env", ["--workspace", "/workspaces/amr_base", "--command", "true"], "{rmf}", ("empty", None)),
+    ("ROS2_workspace_env", ["--workspace", "/workspaces/amr_base", "--command", "zz_no_such_command"], "{rmf}", ("error", "env")),
+    ("ROS2_workspace_env", ["--discover"], "{paused}", ("error", "env")),
+    ("ROS2_topic_echo", ["/fleet_states", "10"], "{rmf}", ("pass", None)),
+    ("ROS2_topic_echo", ["/incoming_tasks", "3"], "{rmf}", ("empty", None)),
+    ("ROS2_topic_echo", ["/cahsk_no_such_topic", "3"], "{rmf}", ("error", "args")),
+    ("ROS2_topic_echo", ["/x", "3"], "{box}", ("error", "env")),
+    ("ROS2_topic_echo", ["/fleet_states", "5"], "{paused}", ("error", "env")),
+]
+
+
+def _case_key(case):
+    tool, argv, target, _want, *dead = case
+    return f"{tool} {json.dumps(argv, ensure_ascii=False)} @{target}" + ("（docker 連不上）" if dead and dead[0] else "")
+
+
+def _fill(text, prefix):
+    """{rmf}、{box}… → 容器名稱（prefix＋名稱）；別的大括號（{data: hi}）不動。"""
+    return re.sub(r"\{(" + "|".join(ROLES) + r")\}", lambda m: prefix + m.group(1), text)
+
+
+class _FakeDocker:
+    """假的 docker：換掉 _docker_common.host_run（腳本叫 docker 都經過它），照順序交回錄下來的回答；docker 的子指令要跟錄的時候一樣。
+    腳本每次執行用新的隨機記號（__CAH_START_<8 碼>__ 這種）切出指令自己的輸出：錄音裡的舊記號換成這一次指令裡的。
+    after：錄下來的用完之後每一次都交回它（docker 逾時、找不到 docker：一直是這樣；腳本失敗後可能還會再叫，例如 ROS2_topic_pub 查欄位
+    沒查到照樣發布）。"""
+
+    def __init__(self, calls, after=None):
+        self.calls, self.after, self.i = calls, after, 0
+
+    def __call__(self, cmd, timeout, input_text=None):
+        self.i += 1
+        if self.i > len(self.calls):
+            assert self.after is not None, f"比錄的時候多叫了 docker：{cmd[:4]}"
+            r = dict(self.after)
+        else:
+            want = self.calls[self.i - 1]
+            assert cmd[:2] == want["cmd"][:2], f"第 {self.i} 次叫的 docker 跟錄的時候不同：{cmd[:4]}｜{want['cmd'][:4]}"
+            r = dict(want["result"])
+            now = re.search(r"__CAH_[A-Z]+_([0-9a-f]{8})__", " ".join(map(str, cmd)))
+            before = re.search(r"__CAH_[A-Z]+_([0-9a-f]{8})__", r["out"] + r["err"])
+            if now and before:
+                r["out"], r["err"] = (x.replace(before.group(1), now.group(1)) for x in (r["out"], r["err"]))
+        if r["host_timeout"]:
+            r["elapsed"] = timeout
+        return r
+
+
+def _replay(tool, argv, target, calls, after=None):
+    """照錄下來的回答跑腳本的進入點（有收據、沒收據各一次：receipts.call）→ 收據；沒有 after 時兩次都要剛好用完錄下來的回答。"""
+    mod = importlib.import_module(f"{tool}_cmd")
+    fake, used = _FakeDocker(calls, after), []
+
+    def execute(args):
+        fake.i = 0
+        try:
+            return mod.execute(args)
+        finally:
+            used.append(fake.i)
+    env = {"DOCKER_HOST": "tcp://127.0.0.1:9", "TARGET_CONTAINER": target, "CONTAINER_CWD": "", "ROS2_WORKSPACE": "",
+           "ROS2_WORKSPACE_CONTAINER": ""}
+    with mock.patch.object(dc, "host_run", fake), mock.patch.dict(os.environ, env):
+        _, r = receipts.call(types.SimpleNamespace(execute=execute, __file__=mod.__file__), tool, argv)
+    assert after is not None or used == [len(calls)] * 2, f"{tool} {argv}：錄下來的 {len(calls)} 個回答，兩次各用了 {used} 個"
+    return r
+
+
+def t_receipts_fake_docker():
+    """收據（假的 docker 照沙盒錄下來的回答）：14 支容器與 ROS 2 技能的成功、沒資料、參數錯、環境擋住；成功與沒資料的再換成 docker 逾時
+    （timeout）、找不到 docker（env）——收據的狀態與種類、數量跟真的 docker 那一次一樣，有沒有收據給 AI 的字一樣（欄位跟規格一致在最後核對）"""
+    with open(ANSWERS, encoding="utf-8") as f:
+        recorded = json.load(f)["cases"]
+    timeout = {"rc": -9, "out": "", "err": "", "elapsed": 0.0, "host_timeout": True, "missing": False}
+    missing = {"rc": None, "out": "", "err": "", "elapsed": 0.0, "host_timeout": False, "missing": True}
+    tools = set()
+    for case in RECEIPT_CASES:
+        tool, argv, target, want, *_ = case
+        key = _case_key(case)
+        assert key in recorded, f"docker_answers.json 沒有「{key}」：開沙盒重錄（python3 evals/skills/containers_test.py --record）"
+        calls, args, target = recorded[key]["calls"], [_fill(a, "cahsk_") for a in argv], _fill(target, "cahsk_")
+        r = _replay(tool, args, target, calls)
+        assert (r["status"], r["error_kind"]) == want, (key, r)
+        assert {k: r.get(k) for k in ("status", "error_kind", "counts")} == recorded[key]["receipt"], (key, r, recorded[key]["receipt"])
+        tools.add(tool)
+        if want[0] != "error":
+            k = next((i for i, c in enumerate(calls) if c["cmd"][1] == "exec"), 0)     # 進容器的那一次逾時（沒有進容器的：第一次）
+            r = _replay(tool, args, target, calls[:k], after=timeout)
+            assert (r["status"], r["error_kind"]) == ("error", "timeout"), (key, "docker 逾時", r)
+            r = _replay(tool, args, target, [], after=missing)
+            assert (r["status"], r["error_kind"]) == ("error", "env"), (key, "找不到 docker", r)
+    assert len(tools) == 14, tools
+
+
 # ================================================================ 沙盒（cah_dev_dind）
 def _sd(*args, timeout=120):
     env = dict(os.environ, DOCKER_HOST=DEV)
@@ -522,7 +681,7 @@ def _box():
 
 def _rmf():
     """評測的調度模擬系統：建好容器、放進評測的世界與名冊五台的設定（維運評測的 sandbox.reset 也這樣做）再啟動，等 distribute 與五台的
-    task_agent 都看得到。"""
+    task_agent 都看得到、五台的 allocator_status 也建好了（distribute 起來之後才建；只等 node 的時候偶爾只看到一部分的 topic）。"""
     _need_image("cahtest/rmf_sim:jazzy")
     if "rmf" not in _STATE:
         name = P + "rmf"
@@ -537,15 +696,15 @@ def _rmf():
                 assert r.returncode == 0, r.stderr
         r = _sd("start", name)
         assert r.returncode == 0, r.stderr
-        want = {"/distribute", *(f"/{x['id']}/task_agent" for x in fleet())}
+        want = {"/distribute", *(f"/{x['id']}/task_agent" for x in fleet()), *(f"/{x['id']}/allocator_status" for x in fleet())}
         for _ in range(40):
-            r = _sd("exec", name, "bash", "-ic", "ros2 node list", timeout=30)
+            r = _sd("exec", name, "bash", "-ic", "ros2 node list; ros2 topic list", timeout=30)
             if want <= set(r.stdout.split()):
                 break
             time.sleep(1)
         else:
             logs = _sd("logs", "--tail", "20", name).stderr
-            raise AssertionError(f"rmf_sim 的 node 沒有起來（要有 {sorted(want)}）：{r.stdout[-300:]}｜log：{logs[-600:]}")
+            raise AssertionError(f"rmf_sim 的 node 與 topic 沒有起來（要有 {sorted(want)}）：{r.stdout[-300:]}｜log：{logs[-600:]}")
         _STATE["rmf"] = name
     return _STATE["rmf"]
 
@@ -731,18 +890,21 @@ def t_ros2_param_live():
     assert re.match(r"\[PASS\] /tb1/task_agent 有 \d+ 個參數", out) and "waiting_timeout_sec" in out, out
 
 
-def t_ros2_pub_live():
-    """ROS2_topic_pub：topic 自動補 /、型別錯、訂閱端的型別跟發布的不同（說清楚是型別，不是 QoS）、欄位的型別對不上就不發布、沒有訂閱者時不會卡到逾時"""
-    rmf = _rmf()
-    # 測試自己開一個 std_msgs/String 的訂閱端（模擬系統的 topic 都是調度系統的訊息、收到會改狀態）——發布不碰沙盒的狀態
+def _chatter(rmf):
+    """測試自己開一個 std_msgs/String 的訂閱端 /cahsk_chatter（模擬系統的 topic 都是調度系統的訊息、收到會改狀態）——發布不碰沙盒的狀態"""
     _sd("exec", "-d", rmf, "bash", "-ic", "ros2 topic echo /cahsk_chatter std_msgs/msg/String > /dev/null")
     for _ in range(30):
         r = _sd("exec", rmf, "bash", "-ic", "ros2 topic info /cahsk_chatter", timeout=30)
         if "Subscription count: 1" in r.stdout:
-            break
+            return
         time.sleep(1)
-    else:
-        raise AssertionError(f"測試的訂閱端沒有起來：{r.stdout[-300:]}{r.stderr[-300:]}")
+    raise AssertionError(f"測試的訂閱端沒有起來：{r.stdout[-300:]}{r.stderr[-300:]}")
+
+
+def t_ros2_pub_live():
+    """ROS2_topic_pub：topic 自動補 /、型別錯、訂閱端的型別跟發布的不同（說清楚是型別，不是 QoS）、欄位的型別對不上就不發布、沒有訂閱者時不會卡到逾時"""
+    rmf = _rmf()
+    _chatter(rmf)
     out = _script("ROS2_topic_pub_cmd.py", "cahsk_chatter", "std_msgs/msg/String", "{data: hi}", target=rmf)
     assert out.startswith("[PASS] 已對 /cahsk_chatter（std_msgs/msg/String）發布 1 次（訂閱者 1 個"), out
     # /incoming_tasks 的訂閱端（distribute）是 fih_rmf_msgs/msg/StationTask（同真的 fih_rmf_system）：發 String 配對不上，要說是型別不同
@@ -816,3 +978,55 @@ def t_zz_cleanup():
         _sd("rm", "-f", *sorted(ids))
     _STATE.pop("box", None)
     _STATE.pop("rmf", None)
+
+
+def _record_answers():
+    """錄假的 docker 的回答（要開發用的沙盒）：建好情境要的容器，RECEIPT_CASES 每一個在同一個程式裡跑一次腳本的進入點（真的 docker），
+    每一次叫 docker 的指令與回答、收據存進 docker_answers.json。收據的狀態與種類跟情境寫的不一樣就不存、全部列出來（先查清楚是腳本
+    還是情境的問題）。docker inspect 的回答去掉排版的空白（腳本只拿它解 JSON）；這次的容器名稱前綴換成 cahsk_。"""
+    _need_image("busybox:latest")
+    rmf, _ = _rmf(), _box()
+    _fresh(P + "paused", "ubuntu:24.04", "sleep", "infinity")
+    _sd("pause", P + "paused")
+    _fresh(P + "stopped", "ubuntu:24.04", "true")
+    _fresh(P + "busy", "busybox:latest", "sleep", "100000")
+    _sd("rm", "-f", P + "est")
+    _chatter(rmf)
+    real, cases, wrong = dc.host_run, {}, []
+    try:
+        for case in RECEIPT_CASES:
+            tool, argv, target, want, *dead = case
+            calls = []
+
+            def rec(cmd, timeout, input_text=None):
+                r = real(cmd, timeout, input_text)
+                out = json.dumps(json.loads(r["out"]), ensure_ascii=False) if cmd[1] == "inspect" and r["rc"] == 0 else r["out"]
+                calls.append({"cmd": [str(x)[:200] for x in cmd], "result": dict(r, out=out)})
+                return r
+            env = {"DOCKER_HOST": "tcp://127.0.0.1:9" if dead and dead[0] else DEV, "TARGET_CONTAINER": _fill(target, P), "CONTAINER_CWD": "",
+                   "ROS2_WORKSPACE": "", "ROS2_WORKSPACE_CONTAINER": ""}
+            path = os.path.join(tempfile.mkdtemp(prefix="cahsk_record_"), "receipt.json")
+            with mock.patch.object(dc, "host_run", rec), mock.patch.dict(os.environ, env):
+                text = receipts.run_main(importlib.import_module(f"{tool}_cmd"), tool, [_fill(a, P) for a in argv], path)
+            r = receipts.load(path)
+            got = (r["status"], r["error_kind"])
+            print(f"{'✅' if got == want else '❌'} {_case_key(case)} → {got}（docker {len(calls)} 次）")
+            if got != want:
+                wrong.append(f"{_case_key(case)}：要 {want}，真的 docker 得到 {got}：{text[:600]}")
+            cases[_case_key(case)] = {"calls": calls, "receipt": {k: r.get(k) for k in ("status", "error_kind", "counts")}}
+    finally:
+        t_zz_cleanup()
+    if wrong:
+        raise SystemExit("收據跟情境寫的不一樣（沒有存檔）：\n" + "\n".join(wrong))
+    text = json.dumps({"說明": "evals/skills/containers_test.py 的 RECEIPT_CASES 在開發用的沙盒錄下來的 docker 回答（_record_answers）",
+                       "cases": cases}, ensure_ascii=False, indent=1).replace(P, "cahsk_")
+    with open(ANSWERS, "w", encoding="utf-8") as f:
+        f.write(text + "\n")
+    print(f"存好了：{ANSWERS}（{len(cases)} 個情境，{len(text) // 1024} KB）")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--record"]:
+        raise SystemExit("用法：python3 evals/skills/containers_test.py --record（要先開開發用的沙盒；小考本身用 evals/skills/selftest.py 跑）")
+    _need_sandbox()
+    _record_answers()

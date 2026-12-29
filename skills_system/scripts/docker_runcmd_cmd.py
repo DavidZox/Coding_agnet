@@ -20,10 +20,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _shell_common import rejoin_args  # noqa: E402
-from _docker_common import (NO_TARGET_HINT, clip, current_target_container, describe_failure, endless_command,  # noqa: E402
+from _docker_common import (NO_TARGET_HINT, clip, command_failure_kind, current_target_container, describe_failure,  # noqa: E402
+                            endless_command,
                             exact_container, exec_in_container, existing_list_text, failure_reason, list_container_names,
-                            neutralize_markers, parse_timeout, ros2_env_prefix, similar_names, tail, with_cwd_marker,
-                            with_target_marker)
+                            neutralize_markers, parse_failed, parse_timeout, ros2_env_prefix, similar_names, tail,
+                            with_cwd_marker, with_target_marker)
+from _receipt_common import fail, main, result  # noqa: E402
 
 DEFAULT_TIMEOUT_SECONDS = 120
 MAX_TIMEOUT_SECONDS = 570   # 必須低於 harness 的 TOOL_EXEC_TIMEOUT (600)，否則會先被 harness 殺掉
@@ -94,41 +96,40 @@ def _take_timeout(args):
 
 
 def parse_args(argv, target=None, names=None):
-    """docker_runcmd 的參數 → {"container", "command", "timeout", "error", "error_kind", "via", "notes"}（guard 用同一個函式判斷）。
-    target：目前的目標容器（None＝讀環境變數 TARGET_CONTAINER；""＝沒有目標）。names：現有容器的名稱清單
-    （None＝需要判斷時才向 docker 查）。via：容器怎麼決定的（arg／partial／target）。error 不是 None 時不要執行；
-    error_kind：usage（參數本身的問題）、refused（認得指令但不執行：不會結束、docker CLI）、container（對不到容器，跟 docker 的
-    現況有關）、docker（查不到容器清單）。guard 只該對 usage／refused 放行，其他照指令內容判斷。"""
-    res = {"container": None, "command": None, "timeout": None, "error": None, "error_kind": None, "via": None, "notes": []}
+    """docker_runcmd 的參數 → ({"container", "command", "timeout", "via", "notes", "from_docker"}, None) 或 (同一個 dict, [ERROR]…)
+    （guard 用同一個函式判斷）。target：目前的目標容器（None＝讀環境變數 TARGET_CONTAINER；""＝沒有目標）。names：現有容器的名稱清單
+    （None＝需要判斷時才向 docker 查）。via：容器怎麼決定的（arg／partial／target）。有錯誤時不要執行；錯誤的收據種類是 args
+    （查不到容器清單時照 docker 的錯誤）。from_docker（_docker_common.parse_failed）：錯誤是 docker 的現況造成的（對不到容器、
+    查不到容器清單），guard 不因為它放行；其他的錯誤（參數本身、認得但不執行的指令：不會結束、docker CLI）腳本一定不執行，guard 不必問。"""
+    res = {"container": None, "command": None, "timeout": None, "via": None, "notes": [], "from_docker": False}
     target = current_target_container() if target is None else (target or "").strip()
-    res["error_kind"] = "usage"
     raw_timeout, args, err = _take_timeout([a for a in argv if a != ""])
     if err:
-        return dict(res, error=err)
+        return parse_failed(res, err)
     timeout, err = parse_timeout(raw_timeout, DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, name="--timeout")
     if err:
-        return dict(res, error=f"{err}\n{USAGE}")
+        return parse_failed(res, f"{err}\n{USAGE}")
     res["timeout"] = timeout
     if not args:
-        return dict(res, error=f"[ERROR] 參數不足，需要要執行的指令（容器名稱可省略＝目標容器）。\n{USAGE}")
+        return parse_failed(res, f"[ERROR] 參數不足，需要要執行的指令（容器名稱可省略＝目標容器）。\n{USAGE}")
     if len(args) == 1:
         if not target:
-            return dict(res, error=f"[ERROR] 只收到一個參數 {clip(args[0], 80)!r}，但目前沒有目標容器。{NO_TARGET_HINT}\n{USAGE}")
+            return parse_failed(res, f"[ERROR] 只收到一個參數 {clip(args[0], 80)!r}，但目前沒有目標容器。{NO_TARGET_HINT}\n{USAGE}")
         container, command, via = target, args[0], "target"
     else:
         first = args[0]
         if names is None:
             names, err = list_container_names()
             if names is None:
-                return dict(res, error=err, error_kind="docker")
+                return parse_failed(res, err, from_docker=True)
         exact = exact_container(first, names)
         partial = [n for n in names if first.lower() in n.lower()]
         if exact:
             container, command, via = exact, rejoin_args(args[1:]), "arg"
         elif looks_like_command(first, args[1:]):
             if not target:
-                return dict(res, error=(f"[ERROR] 「{first}」不是現有的容器，整串看起來是指令，但目前沒有目標容器。{NO_TARGET_HINT}\n"
-                                        f"{USAGE}"))
+                return parse_failed(res, (f"[ERROR] 「{first}」不是現有的容器，整串看起來是指令，但目前沒有目標容器。{NO_TARGET_HINT}\n"
+                                          f"{USAGE}"))
             container, command, via = target, rejoin_args(args), "target"
         elif len(partial) == 1:
             container, command, via = partial[0], rejoin_args(args[1:]), "partial"
@@ -142,17 +143,16 @@ def parse_args(argv, target=None, names=None):
                 why = (f"[ERROR] 第一個參數「{first}」不是現有的容器" + (f"（相近的：{'、'.join(close)}）" if close else "")
                        + f"，也不像指令。現有的容器：{existing_list_text(names)}。下一步：容器名稱要完整（docker_containers 查）；"
                        f"整串是指令的話用一對雙引號包住：docker_runcmd \"{clip(rejoin_args(args), 60)}\"")
-            return dict(res, error=f"{why}\n{USAGE}", error_kind="container")
+            return parse_failed(res, f"{why}\n{USAGE}", from_docker=True)
     if not command.strip():
-        return dict(res, error=f"[ERROR] 指令是空的。\n{USAGE}")
+        return parse_failed(res, f"[ERROR] 指令是空的。\n{USAGE}")
     hint = docker_cli_misuse(command)
     if hint:
-        return dict(res, container=container, command=command, via=via, error=f"[ERROR] {hint}", error_kind="refused")
+        return parse_failed(dict(res, container=container, command=command, via=via), f"[ERROR] {hint}")
     hint = endless_command(command)
     if hint:
-        return dict(res, container=container, command=command, via=via, error=f"[ERROR] {hint}（這次沒有執行）",
-                    error_kind="refused")
-    return dict(res, container=container, command=command, via=via, error_kind=None)
+        return parse_failed(dict(res, container=container, command=command, via=via), f"[ERROR] {hint}（這次沒有執行）")
+    return dict(res, container=container, command=command, via=via), None
 
 
 # ---------------------------------------------------------------- 執行
@@ -217,9 +217,9 @@ def run_in_container(container, command, timeout=DEFAULT_TIMEOUT_SECONDS, notes=
     what = f"容器 '{container}' 內 `{clip(command, 120)}`"
     kind = res["kind"]
     if kind in ("launch_error", "host_timeout", "timeout", "killed"):
-        return describe_failure(res, what, timeout, container=container, timeout_hint=(
+        return fail(describe_failure(res, what, timeout, container=container, timeout_hint=(
             f"若是長時間的建置或安裝，請用 --timeout 加大（上限 {MAX_TIMEOUT_SECONDS}）；不會自己結束的程式請放到背景"
-            f"（nohup … > /tmp/x.log 2>&1 &）或在前面加 timeout N。"))
+            f"（nohup … > /tmp/x.log 2>&1 &）或在前面加 timeout N。")))
     if start_dir and start_pwd and start_pwd != start_dir:
         notes.append(f"CURRENT_CONTAINER_DIRECTORY 的 {start_dir} 在這個容器裡不存在，改從 {start_pwd} 開始")
     if res.get("shell") == "sh":
@@ -227,7 +227,8 @@ def run_in_container(container, command, timeout=DEFAULT_TIMEOUT_SECONDS, notes=
     rc = res["rc"]
     dirs = (f"目錄 {start_pwd} → {end_pwd}" if start_pwd and end_pwd and start_pwd != end_pwd
             else (f"目錄 {end_pwd or start_pwd}" if (end_pwd or start_pwd) else ""))
-    body = clip_output(neutralize_markers(out.strip("\n")))
+    full = neutralize_markers(out.strip("\n"))
+    body = clip_output(full)
     err = res.get("err") or ""
     own_timeout = kind == "own_timeout" and re.search(r"(^|[\s;&|(])timeout\s", command) is not None
     if kind == "ok" or own_timeout:
@@ -241,6 +242,8 @@ def run_in_container(container, command, timeout=DEFAULT_TIMEOUT_SECONDS, notes=
                       neutralize_markers(tail(err, STDERR_LINES, 3000))]
         if notes:
             lines.append("（" + "；".join(notes) + "）")
+        result("pass" if out.strip() else "empty", counts={"exit_code": rc, "lines": len(full.splitlines())}, truncated=body != full,
+               container=container, command=command)
         return with_cwd_marker(with_target_marker("\n".join(lines), container), end_pwd)
     reason = failure_reason(err, container, rc)
     if "下一步" not in reason:
@@ -252,19 +255,15 @@ def run_in_container(container, command, timeout=DEFAULT_TIMEOUT_SECONDS, notes=
         lines.append("（" + "；".join(notes) + "）")
     text = "\n".join(lines)
     # 失敗時不換目標容器；目錄只在操作的就是目標容器時同步（目錄屬於目標容器）
-    return with_cwd_marker(text, end_pwd) if container == current_target_container() else text
+    return fail(with_cwd_marker(text, end_pwd) if container == current_target_container() else text, command_failure_kind(err, rc))
 
 
-def main(argv):
-    p = parse_args(argv)
-    if p["error"]:
-        return p["error"]
+def execute(argv):
+    p, err = parse_args(argv)
+    if err:
+        return fail(err)
     return run_in_container(p["container"], p["command"], p["timeout"], p["notes"])
 
 
 if __name__ == "__main__":
-    try:
-        print(main(sys.argv[1:]))
-    except Exception as e:      # noqa: BLE001
-        print(f"[ERROR] docker_runcmd 未預期的例外：{type(e).__name__}: {e}", file=sys.stderr)
-        sys.exit(1)
+    main(execute, "docker_runcmd")

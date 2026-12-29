@@ -4,6 +4,7 @@ title: 容器內執行指令
 description: 在指定容器（或目前的目標容器）內執行一行 shell 指令；看容器裡的目錄、檔案、程序都用它。
 version: 2.1.0
 dependencies: ["docker"]
+receipt: {"counts": ["exit_code", "lines"], "items": [], "fields": ["container", "command"]}
 live: true
 review: {"source": "容器裡的 shell", "kind": "通用"}
 ---

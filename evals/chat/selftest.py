@@ -966,10 +966,19 @@ def main():
             agent.run_tool(step("scripts/cat_cmd.py", "nope.txt"))
             assert agent.last_receipt["status"] == "error" and agent.last_receipt["error_kind"] == "args", agent.last_receipt
             agent.run_tool(step("scripts/cd_cmd.py", "agent_core"))
-            assert agent.last_receipt is None and "receipt" not in agent.trajectory[-1], "沒寫收據的腳本（還沒做收據的技能）是 None"
+            assert agent.last_receipt["tool"] == "change_dir" and agent.last_receipt["status"] == "pass", agent.last_receipt
+            agent.current_cwd = tmp
+            # 沒留下收據的腳本（34 支都寫收據；逾時被結束、還沒寫就當掉的沒有）：last_receipt 是 None、軌跡不記
+            probe = os.path.join(agent.base_path, "scripts", "noreceipt_probe_cmd.py")
+            with open(probe, "w", encoding="utf-8") as f:
+                f.write('print("[PASS] 沒有收據")\n')
+            try:
+                agent.run_script("noreceipt_probe_cmd.py", [])
+            finally:
+                os.remove(probe)
+            assert agent.last_receipt is None and "receipt" not in agent.trajectory[-1], "沒留下收據的腳本是 None"
             agent.run_tool(say("好"))
             assert agent.last_receipt is None, "這一次沒有執行腳本"
-            agent.current_cwd = tmp
             import agent_core.records.archive as archive
             keep = archive.TOOL_RESULTS_KEEP
             archive.TOOL_RESULTS_KEEP = 1
@@ -1115,7 +1124,7 @@ def main():
             ctl = scen.COMMON_FIXTURES["docker_ctl_cmd.py"]
             names = ["rmf_sim", "ros2_humble", "nav2_test", "db_cache"]
             for args in ([], ["frobnicate", "nav2_test"], ["restart", "no_such_box"]):
-                want = parse_args(args, target="", names=names)["error"]
+                want = parse_args(args, target="", names=names)[1]
                 assert ctl(args, agent) == want and want.startswith("[ERROR]"), (args, ctl(args, agent))
             assert ctl(["status", "nav2_test"], agent).startswith("[PASS] 容器 'nav2_test' 的狀態")
             assert ctl(["restart", "nav2_test"], agent) == "[PASS] 已重新啟動容器 'nav2_test'"

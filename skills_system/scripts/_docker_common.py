@@ -22,6 +22,8 @@
 回傳慣例（docker_exec／run_docker／ros2_exec）：(ok: bool, stdout: str, error_message: str)
   ok=True  -> stdout 為指令輸出，error_message 為空字串（stderr 不附，要看 stderr 用 exec_in_container）
   ok=False -> error_message 以 [ERROR] 開頭；stdout 可能含逾時／失敗前的部分輸出
+錯誤一律是 _receipt_common.ToolError（就是 str，另外帶收據用的種類；腳本 `fail(err)` 就好）：參數、名稱、格式不對＝args；docker 沒裝、
+daemon 或權限、容器的狀態（暫停、沒在跑）、沒有 ros2、磁碟＝env；逾時＝timeout。認得的錯誤的種類跟原因寫在同一張表（_explained）。
 
 腳本由 harness 以 `python3 scripts/<name>_cmd.py` 執行，sys.path[0] 即為本目錄，可直接 `import _docker_common`。只用標準庫。
 """
@@ -32,7 +34,11 @@ import re
 import shlex
 import signal
 import subprocess
+import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _receipt_common import ToolError, extend  # noqa: E402
 
 # 沒有 tty 時 bash -ic 一定會印出的雜訊，對診斷沒有幫助，一律過濾
 _STDERR_NOISE = (
@@ -250,62 +256,74 @@ def paused_next(c):
     return f"下一步：docker_ctl status {c} 看狀態；使用者要恢復時才在主機上 docker unpause {c}（host_runcmd，會先請使用者確認）"
 
 
-def explain_error(stderr, container=None):
-    """常見的 docker／ros2 錯誤 → 「原因。下一步：…」；認不出來回 None。ros2 CLI 的使用錯誤（找不到 node、參數、訊息型別）
-    是印在 stderr、exit code 1 的一句話，也在這裡翻。"""
+def _explained(stderr, container=None):
+    """常見的 docker／ros2 錯誤 → (「原因。下一步：…」, 收據的種類)；認不出來回 None。ros2 CLI 的使用錯誤（找不到 node、參數、訊息型別）
+    是印在 stderr、exit code 1 的一句話，也在這裡翻。種類：env＝環境擋住（換參數修不好）、args＝這一次的名稱、格式、欄位不對。"""
     s = (stderr or "").lower()
     c = container or "<容器>"
     if "cannot connect to the docker daemon" in s or "is the docker daemon running" in s:
         return ("無法連線到 Docker daemon（服務沒有啟動，或目前的帳號沒有 docker 權限）。下一步：請使用者確認 Docker 服務在跑"
-                "（systemctl status docker）；這不是參數的問題，不要原樣重試")
+                "（systemctl status docker）；這不是參數的問題，不要原樣重試"), "env"
     if "permission denied" in s and "docker.sock" in s:
-        return "沒有存取 docker socket 的權限。下一步：請使用者把目前的帳號加入 docker 群組，或改用有權限的帳號"
+        return "沒有存取 docker socket 的權限。下一步：請使用者把目前的帳號加入 docker 群組，或改用有權限的帳號", "env"
     if "no such container" in s:
         return (f"找不到容器 '{c}'（名稱錯誤、已被刪除或改名）。下一步：用 docker_containers 查現有容器的完整名稱；"
-                f"目前的目標容器不見了就用 docker_open 重新選定")
+                f"目前的目標容器不見了就用 docker_open 重新選定"), "args"
     if "is paused" in s:
-        return f"容器 '{c}' 被暫停（paused），暫停中不能執行指令。{paused_next(c)}"
+        return f"容器 '{c}' 被暫停（paused），暫停中不能執行指令。{paused_next(c)}", "env"
     if "is restarting" in s:
-        return f"容器 '{c}' 一直在重新啟動（啟動後馬上結束又被重啟）。下一步：docker_ctl logs {c} 看它為什麼一啟動就結束"
+        return f"容器 '{c}' 一直在重新啟動（啟動後馬上結束又被重啟）。下一步：docker_ctl logs {c} 看它為什麼一啟動就結束", "env"
     if "is not running" in s:
-        return f"容器 '{c}' 存在但沒有在運行。{stopped_next(c)}"
+        return f"容器 '{c}' 存在但沒有在運行。{stopped_next(c)}", "env"
     if "invalid container name" in s:
-        return "容器名稱不合法（只能用英數字、底線、點、減號，開頭要是英數字，至少 2 個字）。下一步：用 --name 換一個合法的名稱"
+        return "容器名稱不合法（只能用英數字、底線、點、減號，開頭要是英數字，至少 2 個字）。下一步：用 --name 換一個合法的名稱", "args"
     if "invalid reference format" in s:
-        return "映像檔名稱的格式不對（要全部小寫、不能有空白；tag 寫在冒號後面）。下一步：用 docker_images 看正確的名稱"
+        return "映像檔名稱的格式不對（要全部小寫、不能有空白；tag 寫在冒號後面）。下一步：用 docker_images 看正確的名稱", "args"
     if "pull access denied" in s or "repository does not exist" in s or "manifest unknown" in s \
             or ("unable to find image" in s and "error response from daemon" in s):
         return ("本機沒有這個映像檔，而且拉不到（名稱或 tag 錯、沒有登入 registry、或沒有網路）。"
-                "下一步：用 docker_images 確認本機有哪些映像檔，改用本機有的「名稱:tag」")
+                "下一步：用 docker_images 確認本機有哪些映像檔，改用本機有的「名稱:tag」"), "args"
     if "is already in use by container" in s:
         return ("同名的容器已經存在。下一步：docker_containers <名稱> 看它的狀態——在跑就用 docker_open 進入；"
-                "停了的話用 docker_ctl start 啟動它，或換一個 --name（要刪掉舊的請先問使用者）")
+                "停了的話用 docker_ctl start 啟動它，或換一個 --name（要刪掉舊的請先問使用者）"), "args"
     if "no space left on device" in s:
-        return "磁碟空間不足。下一步：請使用者清出空間（例如移除不用的映像檔或容器）；不要原樣重試"
+        return "磁碟空間不足。下一步：請使用者清出空間（例如移除不用的映像檔或容器）；不要原樣重試", "env"
     # 前面接 timeout 時是 timeout 自己的寫法（「failed to run command 'ros2'」，引號可能是 ‘’；設計筆記 2.143）
     if "ros2: command not found" in s or "ros2: not found" in s or re.search(r"failed to run command .ros2.", s):
         return ("容器內找不到 ros2 指令（沒有安裝 ROS 2，或 shell 沒有載入 /opt/ros/<distro>/setup.bash）。"
                 "下一步：docker_runcmd 的指令前面加上 `source /opt/ros/$ROS_DISTRO/setup.bash && `；"
-                "先 docker_runcmd \"ls /opt/ros\" 確認有沒有安裝")
+                "先 docker_runcmd \"ls /opt/ros\" 確認有沒有安裝"), "env"
     if "unable to find node" in s or "node not found" in s:
         return ("找不到這個 ROS 2 node（名稱不對、node 沒在跑，或不在同一個 ROS_DOMAIN_ID）。"
-                "下一步：ROS2_node_list 確認完整名稱（含命名空間，例如 /nav_node）；列表是空的就用 ROS2_domain_id 看 domain")
+                "下一步：ROS2_node_list 確認完整名稱（含命名空間，例如 /nav_node）；列表是空的就用 ROS2_domain_id 看 domain"), "args"
     if "parameter not set" in s:
-        return "這個 node 沒有這個參數。下一步：ROS2_param list <node> 看有哪些參數（名稱要完全一樣）"
+        return "這個 node 沒有這個參數。下一步：ROS2_param list <node> 看有哪些參數（名稱要完全一樣）", "args"
     if "setting parameter failed" in s:
-        return "設定參數失敗（原因在下面的訊息）。下一步：唯讀的參數只能改設定檔後重啟 node；型別不對時值要跟原本的型別一樣（例如 10.0 而不是 10）"
+        return "設定參數失敗（原因在下面的訊息）。下一步：唯讀的參數只能改設定檔後重啟 node；型別不對時值要跟原本的型別一樣（例如 10.0 而不是 10）", "args"
     if "the passed message type is invalid" in s or "unknown message type" in s \
             or ("the message type" in s and "is invalid" in s):
         return ("不認得這個訊息型別。下一步：ROS2_topic_list --types 看 topic 實際的型別（寫完整，例如 std_msgs/msg/String）；"
-                "自訂的型別（例如 fih_rmf_msgs）先用 ROS2_workspace_env 確認 Workspace，之後會自動載入")
+                "自訂的型別（例如 fih_rmf_msgs）先用 ROS2_workspace_env 確認 Workspace，之後會自動載入"), "args"
     if "failed to populate field" in s or "needs to be in yaml" in s:
         return ("訊息內容跟型別的欄位對不上（欄位名稱或 YAML 寫法錯）。下一步：docker_runcmd \"source /opt/ros/$ROS_DISTRO/setup.bash "
-                "&& ros2 interface show <型別>\" 看欄位，內容寫成 '{欄位: 值}'")
+                "&& ros2 interface show <型別>\" 看欄位，內容寫成 '{欄位: 值}'"), "args"
     if "could not determine the type for the passed topic" in s:
-        return "找不到這個 topic，或目前沒有任何 publisher（ros2 判斷不出型別）。下一步：ROS2_topic_list 確認名稱（含開頭的 /）"
+        return "找不到這個 topic，或目前沒有任何 publisher（ros2 判斷不出型別）。下一步：ROS2_topic_list 確認名稱（含開頭的 /）", "args"
     if "executable file not found" in s or "oci runtime exec failed" in s:
-        return "容器內找不到要執行的程式。下一步：確認指令名稱，或用 docker_runcmd \"which <程式>\" 查它在哪裡"
+        return "容器內找不到要執行的程式。下一步：確認指令名稱，或用 docker_runcmd \"which <程式>\" 查它在哪裡", "args"
     return None
+
+
+def explain_error(stderr, container=None):
+    """常見的 docker／ros2 錯誤 → 「原因。下一步：…」；認不出來回 None（_explained 的原因）。"""
+    got = _explained(stderr, container)
+    return got[0] if got else None
+
+
+def error_kind(stderr, default):
+    """常見的 docker／ros2 錯誤的種類（_explained，跟原因同一張表）；認不出來回 default。"""
+    got = _explained(stderr)
+    return got[1] if got else default
 
 
 def _no_message_reason(rc):
@@ -324,12 +342,25 @@ def failure_reason(err, container=None, rc=None):
     return _no_message_reason(rc)
 
 
-def _fail(what, reason, rc=None, stdout=""):
+def failure_kind(err, default):
+    """非 0 結束的種類（failure_reason 那一句的種類）：認得的照表（error_kind），認不得的用 default。"""
+    return error_kind(clean_stderr(err), default)
+
+
+def command_failure_kind(err, rc):
+    """容器裡的指令非 0 結束時收據的種類（docker_runcmd、ROS2_workspace_env 的 --command、describe_failure）：認得的 docker／ros2 錯誤照表（failure_kind）；
+    認不得的跟 host_runcmd 同一套——找不到指令（127）、不能執行（126）、被訊號結束、沒有權限是環境擋住（env），其他是指令本身（args：語法、路徑、參數）。"""
+    blocked = rc in (126, 127, 130, 137, 143) or (rc is not None and rc < 0) or re.search(
+        r"command not found|Permission denied|Operation not permitted", err or "") is not None
+    return failure_kind(err, "env" if blocked else "args")
+
+
+def _fail(what, reason, rc=None, stdout="", kind="args"):
     msg = f"[ERROR] {what} 失敗" + (f"（exit code {rc}）" if rc is not None else "") + f"：{reason}"
     out = tail(stdout)
     if out:
         msg += f"\n--- 部分標準輸出 ---\n{neutralize_markers(out)}"
-    return msg
+    return ToolError(msg, kind)
 
 
 # ---------------------------------------------------------------- 執行
@@ -365,7 +396,7 @@ def host_run(cmd, timeout, input_text=None):
             "host_timeout": timed_out, "missing": False}
 
 
-DOCKER_MISSING = "[ERROR] 找不到 docker 指令。下一步：請使用者確認 Docker 已安裝而且在 PATH 中；這不是參數的問題，不要原樣重試。"
+DOCKER_MISSING = ToolError("[ERROR] 找不到 docker 指令。下一步：請使用者確認 Docker 已安裝而且在 PATH 中；這不是參數的問題，不要原樣重試。", "env")
 
 
 def run_docker(cmd, timeout, what="docker 指令"):
@@ -374,10 +405,10 @@ def run_docker(cmd, timeout, what="docker 指令"):
     if r["missing"]:
         return False, "", DOCKER_MISSING
     if r["host_timeout"]:
-        return False, r["out"], (f"[ERROR] {what} 逾時（超過 {timeout} 秒沒有回應）：Docker daemon 沒有回應，或映像檔拉取太慢。"
-                                 f"下一步：稍後再試一次；一直逾時就請使用者檢查 Docker 服務與網路")
-    if r["rc"] != 0:
-        return False, r["out"], _fail(what, failure_reason(r["err"], rc=r["rc"]), r["rc"], r["out"])
+        return False, r["out"], ToolError(f"[ERROR] {what} 逾時（超過 {timeout} 秒沒有回應）：Docker daemon 沒有回應，或映像檔拉取太慢。"
+                                          f"下一步：稍後再試一次；一直逾時就請使用者檢查 Docker 服務與網路", "timeout")
+    if r["rc"] != 0:      # 宿主機的 docker 指令失敗、認不得原因：多半是 docker 本身的狀況
+        return False, r["out"], _fail(what, failure_reason(r["err"], rc=r["rc"]), r["rc"], r["out"], failure_kind(r["err"], "env"))
     return True, r["out"], ""
 
 
@@ -435,19 +466,23 @@ def exec_in_container(container, command, timeout, *, interactive=False, input_t
             continue
         if missing == "bash" and shell == "bash":
             if need_bash:
-                return dict(base, kind="launch_error", launch_error=(
+                return dict(base, kind="launch_error", launch_error=ToolError(
                     f"[ERROR] 容器 '{container}' 裡沒有 bash（alpine／busybox 這類精簡映像）：這個技能需要 bash（ROS 2 的環境也需要）。"
-                    f"下一步：用 docker_containers 確認這是不是你要的容器；容器內的一般指令用 docker_runcmd（會改用 sh）"))
+                    f"下一步：用 docker_containers 確認這是不是你要的容器；容器內的一般指令用 docker_runcmd（會改用 sh）", "env"))
             shell = "sh"
             continue
         return dict(base, kind=classify_exit(r["rc"], r["elapsed"], timeout, use_inner))
 
 
 def describe_failure(res, what, timeout, timeout_hint=None, container=None, next_step=None):
-    """exec_in_container 不成功（kind 不是 ok）時的 [ERROR] 訊息：逾時、被 KILL、自己的 timeout、一般的錯誤；附部分輸出。"""
+    """exec_in_container 不成功（kind 不是 ok）時的 [ERROR] 訊息：逾時、被 KILL、自己的 timeout、一般的錯誤；附部分輸出。
+    收據的種類：逾時＝timeout、被 KILL＝env、指令自己的 timeout 時間到＝args（改秒數）、一般的錯誤照 command_failure_kind（找不到指令、
+    沒有權限＝env：容器裡缺東西；其他＝args）。"""
     if res.get("launch_error"):
         return res["launch_error"]
     kind, rc, out = res.get("kind"), res.get("rc"), res.get("out") or ""
+    error_kind_ = {"host_timeout": "timeout", "timeout": "timeout", "killed": "env", "own_timeout": "args"}.get(kind) \
+        or command_failure_kind(res.get("err"), rc)
     partial = neutralize_markers(tail(out))
     if kind == "host_timeout":
         msg = (f"[ERROR] {what} 逾時（超過 {timeout} 秒沒有結束），宿主機端已強制結束 docker exec；容器內的程序可能還在跑。"
@@ -472,7 +507,7 @@ def describe_failure(res, what, timeout, timeout_hint=None, container=None, next
     if partial:
         label = "逾時前的部分輸出" if kind in ("host_timeout", "timeout", "killed") else "部分標準輸出"
         msg += f"\n--- {label} ---\n{partial}"
-    return msg
+    return ToolError(msg, error_kind_)
 
 
 def docker_exec(container, command, timeout, interactive=False, what=None, timeout_hint=None, input_text=None):
@@ -605,7 +640,7 @@ def parse_filter_args(argv, usage, flags=()):
         if a == "--filter" or a.startswith("--filter="):
             val = a.split("=", 1)[1] if "=" in a else (args[i + 1] if i + 1 < len(args) else None)
             if not val:
-                err = f"[ERROR] --filter 後面需要關鍵字。\n{usage}"
+                err = ToolError(f"[ERROR] --filter 後面需要關鍵字。\n{usage}", "args")
                 return (None, None, None, err) if flags else (None, None, err)
             keywords.append(val)
             i += 1 if "=" in a else 2
@@ -616,10 +651,10 @@ def parse_filter_args(argv, usage, flags=()):
             continue
         if a.startswith("-"):
             known = "、".join(["--filter", *flags])
-            err = f"[ERROR] 不認識的選項 {a}（這個技能的選項只有 {known}）。\n{usage}"
+            err = ToolError(f"[ERROR] 不認識的選項 {a}（這個技能的選項只有 {known}）。\n{usage}", "args")
             return (None, None, None, err) if flags else (None, None, err)
         if container:
-            err = (f"[ERROR] 只接受一個容器名稱，收到 {container!r} 與 {a!r}（過濾請用 --filter 關鍵字）。\n{usage}")
+            err = ToolError(f"[ERROR] 只接受一個容器名稱，收到 {container!r} 與 {a!r}（過濾請用 --filter 關鍵字）。\n{usage}", "args")
             return (None, None, None, err) if flags else (None, None, err)
         container = a
         i += 1
@@ -659,10 +694,16 @@ def parse_timeout(value, default, max_seconds, name="timeout"):
     try:
         seconds = int(str(value).strip())
     except ValueError:
-        return None, f"[ERROR] {name} 必須是整數秒數，收到: {value!r}"
+        return None, ToolError(f"[ERROR] {name} 必須是整數秒數，收到: {value!r}", "args")
     if not 1 <= seconds <= max_seconds:
-        return None, f"[ERROR] {name} 需介於 1～{max_seconds} 秒（上限低於系統總逾時 600 秒），收到: {seconds}"
+        return None, ToolError(f"[ERROR] {name} 需介於 1～{max_seconds} 秒（上限低於系統總逾時 600 秒），收到: {seconds}", "args")
     return seconds, None
+
+
+def parse_failed(res, text, from_docker=False):
+    """docker_runcmd、docker_ctl 的 parse_args 的錯誤出口 → (res, [ERROR]…)。文字不是共用層帶了種類的錯誤（ToolError）時，收據的種類是 args。
+    from_docker：錯誤是 docker 的現況造成的（對不到容器、查不到容器清單）——執行時可能不一樣，確認關卡不因為這個錯誤就放行。"""
+    return dict(res, from_docker=from_docker), (text if getattr(text, "kind", None) else ToolError(text, "args"))
 
 
 # ---------------------------------------------------------------- 目標容器（比照當前工作目錄）
@@ -716,8 +757,8 @@ def similar_names(name, names, n=3):
 def container_not_found(name, names):
     close = similar_names(name, names)
     hint = f"相近的：{'、'.join(close)}。" if close else ""
-    return (f"[ERROR] 沒有叫「{name}」的容器。{hint}現有的容器：{existing_list_text(names)}。"
-            f"下一步：改用正確的完整名稱重試（不確定就用 docker_containers 查，或問使用者是哪一個）")
+    return ToolError(f"[ERROR] 沒有叫「{name}」的容器。{hint}現有的容器：{existing_list_text(names)}。"
+                     f"下一步：改用正確的完整名稱重試（不確定就用 docker_containers 查，或問使用者是哪一個）", "args")
 
 
 def lookup_container(name, names=None, partial=True):
@@ -729,7 +770,7 @@ def lookup_container(name, names=None, partial=True):
         if names is None:
             return None, err
     if not name:
-        return None, f"[ERROR] {NO_TARGET_HINT}"
+        return None, ToolError(f"[ERROR] {NO_TARGET_HINT}", "args")
     real = exact_container(name, names)
     if real:
         return real, None
@@ -739,8 +780,8 @@ def lookup_container(name, names=None, partial=True):
             return hits[0], None
         if hits:
             listed = "、".join(hits[:CONTAINER_LIST_MAX]) + ("…" if len(hits) > CONTAINER_LIST_MAX else "")
-            return None, (f"[ERROR] 「{name}」對到 {len(hits)} 個容器：{listed}。下一步：改用完整名稱；"
-                          f"不確定是哪一個就問使用者，不要自己挑")
+            return None, ToolError(f"[ERROR] 「{name}」對到 {len(hits)} 個容器：{listed}。下一步：改用完整名稱；"
+                                   f"不確定是哪一個就問使用者，不要自己挑", "args")
     return None, container_not_found(name, names)
 
 
@@ -750,7 +791,7 @@ def resolve_container(name, usage=None):
     name = (name or "").strip() or current_target_container()
     if name:
         return name, None
-    return None, f"[ERROR] {NO_TARGET_HINT}" + (f"\n{usage}" if usage else "")
+    return None, ToolError(f"[ERROR] {NO_TARGET_HINT}" + (f"\n{usage}" if usage else ""), "args")
 
 
 def split_container_arg(args, usage=None, *, must=False, maybe=False, names=None):
@@ -763,7 +804,7 @@ def split_container_arg(args, usage=None, *, must=False, maybe=False, names=None
     if args and must:
         real, err = lookup_container(args[0], names, partial=True)
         if err:
-            return None, None, err + (f"\n{usage}" if usage else "")
+            return None, None, extend(err, f"\n{usage}" if usage else "")
         return real, args[1:], None
     if args and maybe:
         if names is None:
@@ -839,14 +880,14 @@ def fetch_container_logs(name, tail=None, since=None, until=None, timeout=LOG_TI
     if r["missing"]:
         return None, DOCKER_MISSING
     if r["host_timeout"]:
-        return None, (f"[ERROR] docker logs {name} 逾時（超過 {timeout} 秒沒有回應）。下一步：縮小範圍（--tail、--since）再試；"
-                      f"一直逾時請使用者檢查 Docker")
+        return None, ToolError(f"[ERROR] docker logs {name} 逾時（超過 {timeout} 秒沒有回應）。下一步：縮小範圍（--tail、--since）再試；"
+                               f"一直逾時請使用者檢查 Docker", "timeout")
     if r["rc"] != 0:
         err = r["err"]
         if "does not support reading" in err:
-            return None, (f"[ERROR] 容器 {name} 的 log driver 不能讀回 log（docker logs 失敗：{clip(err, 200)}）。"
-                          f"下一步：程式自己寫的 log 檔用 docker_runcmd 讀；或請使用者改容器的 log 設定")
-        return None, _fail(f"docker logs {name}", failure_reason(err, name, r["rc"]), r["rc"])
+            return None, ToolError(f"[ERROR] 容器 {name} 的 log driver 不能讀回 log（docker logs 失敗：{clip(err, 200)}）。"
+                                   f"下一步：程式自己寫的 log 檔用 docker_runcmd 讀；或請使用者改容器的 log 設定", "env")
+        return None, _fail(f"docker logs {name}", failure_reason(err, name, r["rc"]), r["rc"], kind=failure_kind(err, "env"))
     return merge_log_streams(r["out"], r["err"]), None
 
 
@@ -884,4 +925,4 @@ def inspect_container(name, timeout=30):
     try:
         return json.loads(out)[0], None
     except (ValueError, IndexError):
-        return None, f"[ERROR] docker inspect {name} 的輸出看不懂。下一步：稍後再試；一直這樣請使用者檢查 Docker"
+        return None, ToolError(f"[ERROR] docker inspect {name} 的輸出看不懂。下一步：稍後再試；一直這樣請使用者檢查 Docker", "env")

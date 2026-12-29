@@ -41,6 +41,7 @@ python3 evals/phase_check.py --save-baseline evals/results/<時間>_phase_check 
 `--label` 不用寫日期：程式會在後面加上日期與結果目錄。
 
 最近的更新：
+- 標準框架第 1 步後半（2026-12-29，第一百一十九次）：自我測試 `--save-baseline <20261229_154420_phase_check> --only skills`（技能 137 → 140：加了 t_receipts_fake_docker——錄下的沙盒回答重播 14 個容器與 ROS 2 技能的 55 種情況、收據跟錄的時候真的一樣，有結果的再試逾時與主機沒有 docker；t_csv_timeout_receipt——csv_query 逾時記成 timeout；整套跑完的收據核對——收據跟規格一致、寫收據的腳本每一支都收到過成功與失敗的收據；設計筆記 2.318）；凍結的工具 `--save-baseline <20261229_155217_phase_check> --only containers_sandbox`（容器接開發用沙盒 31 → 33：同一組多了重播那一題與整套跑完的收據核對）、`--save-baseline <20261229_155925_phase_check> --only skills_sandbox`（API 接維運沙盒 18 → 20：12-18 之後加的 t_package_names 與整套跑完的收據核對；t_sandbox_resources 的期望改成 12-23 讀法檔的欄名）
 - 標準框架第 1 步前半（2026-12-29，第一百一十八次之二）：自我測試 `--save-baseline <20261229_130513_phase_check> --only domain_selftest,edg_selftest`（交辦與領域 session 94 → 97：加了 t_composite_guard——骨架裡會改東西的一步停下來問人、答了從那一步接著跑，t_param_types——參數的四種新種類與程式補的值，t_handbook_open——手冊只有自己查的節時不叫 AI 挑、「提示」；低階執行器 15 → 16：加了 t_non_script_nodes——沒有腳本的技能當一步；主對話的 t_direct 多「/」叫有骨架的技能先問，題數不變）。舊的三份小考在新、舊程式送給 AI 的字一樣（只差工具的輸出），真模型的基準不更新
 - 網頁的狀態列（2026-12-29，第一百一十五次）：自我測試 `--save-baseline <20261229_103714_phase_check> --only chat_selftest`（主對話 35 → 36：加了 t_status_strip——輸入框上面的狀態列，數字照伺服器、超過才換顏色並寫字、收起來記在瀏覽器、點上下文看細項、左邊沒有「系統資訊」）
 - 用說的設定期檢查與追蹤一個入口（2026-12-27，第一百次）：自我測試 `--save-baseline <20261227_141123_phase_check> --only domain_selftest,rmf_sim_selftest`

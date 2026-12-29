@@ -4,6 +4,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _docker_common import format_table, run_docker  # noqa: E402
+from _receipt_common import fail, main, result  # noqa: E402
 
 TIMEOUT_SECONDS = 15   # docker images 通常一秒內完成；超過代表 daemon 無回應
 USAGE = (
@@ -26,10 +27,13 @@ def parse_args(argv):
     return keyword, None
 
 
-def execute(keyword=""):
+def execute(argv):
+    keyword, err = parse_args(argv)
+    if err:
+        return fail(err, "args")
     ok, out, err = run_docker(["docker", "images", "--format", FORMAT], TIMEOUT_SECONDS, what="查詢映像檔清單 (docker images)")
     if not ok:
-        return err
+        return fail(err)
     rows = []
     for ln in out.splitlines():
         if not ln.strip():
@@ -41,8 +45,11 @@ def execute(keyword=""):
         rows = [r for r in rows if keyword.lower() in f"{r[0]}:{r[1]}".lower()]
     filt = f"（名稱或 tag 含 '{keyword}'）" if keyword else ""
     if not rows:
+        result("empty", counts={"images": 0}, keyword=keyword)
         return f"[PASS] 本機目前沒有任何映像檔{filt}。" + ("（不加關鍵字可列出全部）" if keyword else "")
     dangling = sum(1 for r in rows if r[0] == "<none>")
+    result("pass", counts={"images": len(rows), "dangling": dangling},
+           items=[{"name": f"{r[0]}:{r[1]}", "size": r[3]} for r in rows], keyword=keyword)
     summary = f"[PASS] 本機映像檔{filt}：共 {len(rows)} 個"
     if dangling:
         summary += f"，其中 {dangling} 個為 <none> 懸空映像（通常是重建後殘留的舊版本，無法用名稱啟動）"
@@ -51,12 +58,4 @@ def execute(keyword=""):
 
 
 if __name__ == "__main__":
-    try:
-        keyword, err = parse_args(sys.argv[1:])
-        if err:
-            print(err)
-            sys.exit(0)
-        print(execute(keyword))
-    except Exception as e:      # noqa: BLE001
-        print(f"[ERROR] docker_images 未預期的例外：{type(e).__name__}: {e}", file=sys.stderr)
-        sys.exit(1)
+    main(execute, "docker_images")

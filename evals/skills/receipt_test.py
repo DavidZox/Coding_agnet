@@ -1,8 +1,7 @@
-"""第一版領域的技能的收據（skills_system/scripts/_receipt_common.py）：search_text、find_file、list_dir、view_file、
-code_ast_reader、result_list、result_grep、result_view，與 code_defs（領域 session 用）。
-
-每一種出口都記收據（pass、empty、error 與錯誤的種類）；數量跟給模型的文字一致；收據比文字完整（文字只列前幾筆，收據記全部）；
-給模型的文字有沒有寫收據都一模一樣；規格的 parameters、receipt 欄位跟腳本寫的一致，而且載入給模型時拿掉。
+"""技能的收據（skills_system/scripts/_receipt_common.py）。第一版領域的技能（search_text、find_file、list_dir、view_file、
+code_ast_reader、result_list、result_grep、result_view，與領域 session 用的 code_defs）：每一種出口都記收據（pass、empty、error 與錯誤的種類）；
+數量跟給模型的文字一致；收據比文字完整（文字只列前幾筆，收據記全部）；給模型的文字有沒有寫收據都一模一樣。
+全部 34 支：規格的 receipt 格式、寫收據的腳本都有規格寫（欄位跟腳本寫的一致在全部跑完時核對：receipts.spec_problems）；純函式 parse_args。
 
     python3 evals/skills/selftest.py receipt
 """
@@ -14,14 +13,11 @@ import re
 import sys
 import tempfile
 
-from selftest import PROJECT, SCRIPTS, Skip, run_script
+import receipts
+from receipts import V1
+from selftest import PROJECT, SCRIPTS, run_script
 
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
-V1 = {"search_text": "grep_cmd.py", "find_file": "find_file_cmd.py", "list_dir": "ls_cmd.py", "view_file": "cat_cmd.py",
-      "code_ast_reader": "code_ast_reader_cmd.py", "result_list": "result_list_cmd.py", "result_grep": "result_grep_cmd.py",
-      "result_view": "result_view_cmd.py", "code_defs": "code_defs_cmd.py"}
-COMMON = {"version", "tool", "cwd", "status", "error_kind", "counts", "items", "truncated"}
-SEEN = {}            # 技能 → 這一組測試收到的收據（最後一個情境核對規格用）
 RECEIPTS = tempfile.mkdtemp(prefix="skills_receipt_out_")   # 收據寫在被測的目錄外面（不然 search_text 會搜到收據本身）
 
 
@@ -52,7 +48,6 @@ def run(skill, *args, d, **env):
         r = json.load(f)
     assert r["tool"] == skill and r["version"] == 1 and r["status"] in ("pass", "empty", "error"), r
     assert (r["status"] == "error") == out.startswith("[ERROR]"), (r, out[:200])
-    SEEN.setdefault(skill, []).append(r)
     return out, r
 
 
@@ -428,7 +423,7 @@ def _archive(d, session, rid, stem, body):
 
 
 def t_results():
-    """result_list／result_grep／result_view：存檔的編號、命中的行、看的範圍；沒有存檔＝empty；編號不存在、起始行超過＝args"""
+    """result_list／result_grep／result_view：存檔的編號、命中的行、看的範圍；沒有存檔＝empty；編號不存在、起始行超過、不認得的選項＝args"""
     d = _tmp()
     os.makedirs(os.path.join(d, "results"))
     env = {"TOOL_RESULTS_DIR": os.path.join(d, "results"), "HARNESS_SESSION": "20261118_120000"}
@@ -451,6 +446,7 @@ def t_results():
     _error("result_view", "args", "99", d=d, **env)
     _error("result_view", "args", "6", "--from", "500", d=d, **env)
     _error("result_grep", "args", "99", "x", d=d, **env)
+    _error("result_list", "args", "--no-such-option", d=d, **env)
 
 
 # ---------------------------------------------------------------- 收據的進入點
@@ -507,61 +503,75 @@ def t_receipt_main():
 
 # ---------------------------------------------------------------- 規格（放最後：用上面收到的收據）
 def t_spec_matches_receipts():
-    """規格的 parameters（必填的一定寫 fetch 或 ask）與 receipt 跟腳本寫的收據一致；載入給模型時拿掉這兩個欄位"""
+    """規格的 receipt（34 支）：寫收據的腳本都有規格寫、規格寫的腳本都寫收據；格式是 counts、items、fields 三個清單；第一版領域以外的
+    不用核對回答的程式認得的鍵；有寫 parameters 的，必填的一定寫 fetch 或 ask；載入給模型時拿掉這些欄位（欄位跟腳本實際寫的一致：
+    全部跑完時核對，receipts.spec_problems）"""
     sys.path.insert(0, PROJECT)
     from agent_core.execution import skill_spec
-    if not SEEN:
-        raise Skip("這一組的其他情境沒有跑（單獨跑這一個情境沒有收據可以核對）")
-    for skill in V1:
+    declared = receipts.specs()
+    writers = {fn for fn in os.listdir(SCRIPTS) if receipts.writes_receipt(fn)}
+    scripts = {script for script, _ in declared.values()}
+    assert scripts == writers and len(writers) == 34, ("寫收據、規格沒寫的", sorted(writers - scripts), "規格寫了、腳本沒寫的", sorted(scripts - writers))
+    for skill, (script, want) in declared.items():
         with open(os.path.join(PROJECT, "skills_system", "tools", f"{skill}.md"), encoding="utf-8") as f:
             text = f.read()
-        spec = skill_spec.contract(text)
         model = skill_spec.for_model(text)
         assert "\nparameters:" not in model and "\nreceipt:" not in model and model.startswith("---\ntype: Tool"), skill
-        params = spec["parameters"]
+        assert set(want) == {"counts", "items", "fields"} and all(isinstance(x, str) for k in want for x in want[k]), (skill, want)
+        if skill not in V1:
+            used = {x.rstrip("?") for x in want["items"] + want["fields"]} & receipts.RESERVED
+            assert not used, (skill, "用了核對回答的程式認得的鍵", used)
+        params = skill_spec.contract(text).get("parameters")
+        if params is None:           # 參數表（parameters）是換成技能檔時寫（標準框架第 2～5 步）
+            assert skill not in V1, skill
+            continue
         assert len({p["name"] for p in params}) == len(params), skill
         for p in params:
             if p["required"]:
                 assert ("fetch" in p) != ("ask" in p), (skill, p, "必填的參數要寫 fetch 或 ask（只寫一個）")
-        want = spec["receipt"]
-        oks = [r for r in SEEN.get(skill, []) if r["status"] in ("pass", "empty")]
-        assert any(r["status"] == "pass" for r in oks), f"{skill} 這一組沒有測到 pass 的收據"
-
-        def check(got, declared, what):
-            names = {x.rstrip("?") for x in declared}
-            required = {x for x in declared if not x.endswith("?")}
-            assert set(got) <= names, (skill, what, "規格沒寫的", set(got) - names)
-            assert required <= set(got), (skill, what, "規格寫了、收據沒有的", required - set(got))
-        for r in oks:
-            check(r["counts"], want["counts"], "counts")
-            check({k: v for k, v in r.items() if k not in COMMON}, want["fields"], "fields")
-            for item in r["items"]:
-                assert set(item) <= {x.rstrip("?") for x in want["items"]}, (skill, "items", set(item))
-        if not any(x.endswith("?") for x in want["items"]):
-            for r in oks:
-                for item in r["items"]:
-                    check(item, want["items"], "items")
 
 
 def t_parse_args_contract():
-    """寫收據的腳本都有純函式 parse_args（最後一個回傳值是錯誤；低階執行器執行前用它檢查參數）；規格的 narrow 寫的是 parse_args 結果的鍵；
-    規格的腳本（skill_spec.script）就是這支；載入給模型時 narrow 也拿掉。規格寫了 listing 的（程式整理好的清單，放得進一段時直接給原文；
-    設計筆記 2.68）只有五個清單型的技能、值是 true、載入給模型時拿掉"""
+    """寫收據的腳本（34 支）都有純函式 parse_args（最後一個回傳值是錯誤；低階執行器執行前用它檢查參數）：對的參數沒有錯、錯的參數回
+    [ERROR]，都不執行外面的程式、不連網路（docker_runcmd／docker_ctl 要分辨第一個參數是不是容器，容器清單由呼叫端給：names）；
+    規格的 narrow 寫的是 parse_args 結果的鍵；規格的腳本（skill_spec.script）就是這支；載入給模型時 narrow 也拿掉。規格寫了 listing 的
+    （程式整理好的清單，放得進一段時直接給原文；設計筆記 2.68）只有五個清單型的技能、值是 true、載入給模型時拿掉"""
     import importlib
+    import socket
+    import subprocess
     sys.path.insert(0, PROJECT)
     from agent_core.execution import skill_spec
     ok_args = {"search_text": ["x", "."], "find_file": ["x", "."], "list_dir": ["."], "view_file": ["a.txt"],
                "code_ast_reader": ["a.py", "--refs", "x"], "result_list": [], "result_grep": ["latest", "x"], "result_view": ["latest"],
-               "code_defs": ["."]}
+               "code_defs": ["."], "api_query": ["svc", "events"], "change_dir": ["/tmp"], "csv_query": ["a.csv"], "docker_containers": [],
+               "docker_images": [], "docker_open": ["box"], "docker_est": ["ubuntu:24.04", "--name", "box"], "docker_runcmd": ["ls"],
+               "docker_ctl": ["status"], "file_ops": ["mkdir", "x"], "handbook_check": ["svc", "x"], "status_check": ["svc", "x"],
+               "host_runcmd": ["ls"], "image_inspect": ["a.png"], "image_zoom": ["a.png", "q"], "site_map": [], "stt_engine": ["--file", "a.wav"],
+               "ROS2_domain_id": [], "ROS2_node_info": ["/n"], "ROS2_node_list": [], "ROS2_param": ["list", "/n"], "ROS2_topic_echo": ["/x"],
+               "ROS2_topic_list": [], "ROS2_topic_pub": ["/x", "std_msgs/msg/String", "{data: hi}"], "ROS2_workspace_env": ["--discover"]}
+    # 不認得的選項會當成內容的（關鍵字、指令、提示詞）另外給錯的參數
+    bad_args = {"docker_containers": ["a", "b"], "host_runcmd": ["--timeout", "abc", "ls"], "docker_runcmd": ["--timeout", "abc", "ls"],
+                "image_inspect": [], "docker_ctl": ["frob"]}
+    names = {"docker_runcmd": {"target": "box", "names": ["box"]}, "docker_ctl": {"target": "box", "names": ["box"]}}
+    declared = receipts.specs()
+    assert set(declared) == set(ok_args), set(declared) ^ set(ok_args)
+
+    def outside(*a, **k):
+        raise AssertionError(f"parse_args 執行了外面的程式或連網路：{(a or [k])[0]}")
+    real = (subprocess.run, subprocess.Popen, socket.create_connection)
     narrowed, listed = [], []
-    for skill, script in V1.items():
+    for skill, (script, _want) in declared.items():
         with open(os.path.join(PROJECT, "skills_system", "tools", f"{skill}.md"), encoding="utf-8") as f:
             text = f.read()
-        assert skill_spec.script(text, skill) == script, (skill, skill_spec.script(text, skill))
+        assert script == V1.get(skill, script) and os.path.exists(os.path.join(SCRIPTS, script)), (skill, script)
         mod = importlib.import_module(f"skills_system.scripts.{script[:-3]}")
-        out = mod.parse_args(ok_args[skill])
+        subprocess.run = subprocess.Popen = socket.create_connection = outside
+        try:
+            out = mod.parse_args(ok_args[skill], **names.get(skill, {}))
+            bad = mod.parse_args(bad_args.get(skill, ok_args[skill] + ["--no-such-option"]), **names.get(skill, {}))
+        finally:
+            subprocess.run, subprocess.Popen, socket.create_connection = real
         assert isinstance(out, tuple) and out[-1] is None, (skill, out)
-        bad = mod.parse_args(ok_args[skill] + ["--no-such-option"])
         assert isinstance(bad, tuple) and str(bad[-1]).startswith("[ERROR]"), (skill, bad)
         narrow = skill_spec.contract(text).get("narrow")
         if narrow:

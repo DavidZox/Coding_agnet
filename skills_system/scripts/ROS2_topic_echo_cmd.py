@@ -16,6 +16,10 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _ros2_data_common as rd  # noqa: E402
 
+if not rd.in_worker():     # 容器裡只有這支與 _ros2_data_common（run_in_container 打包進去的）：主機端用的才載入
+    from _docker_common import lookup_container, parse_timeout, split_container_arg  # noqa: E402
+    from _receipt_common import ToolError, extend, fail, main, result  # noqa: E402
+
 DEFAULT_TIMEOUT_SECONDS = 15
 MAX_TIMEOUT_SECONDS = 570        # 低於 harness 的 TOOL_EXEC_TIMEOUT（600）
 MIN_DURATION_SECONDS = 2
@@ -43,11 +47,9 @@ def _seconds(v):
     return m.group(1) if m else str(v).strip()
 
 
-def parse_cli(argv):
-    """→ (opts, error)。opts：container、topic、timeout、duration、wheres、raw。第一個位置參數是現有的容器名稱才當容器，
-    否則是 topic（沒有 / 開頭時補上）。"""
-    sys.path.insert(0, rd.HERE)
-    from _docker_common import lookup_container, parse_timeout, split_container_arg
+def parse_args(argv):
+    """→ (opts, None) 或 (None, [ERROR]…)；不查 docker。opts：pos（位置參數）、must（有 --container：第一個一定是容器）、duration、
+    wheres、raw。第一個位置參數是不是容器、timeout_seconds 在 _resolve 看（要查現有的容器；錯誤的先後跟以前一樣）。"""
     args, wheres, duration, raw = list(argv), [], None, DEFAULT_RAW
     i, pos, named = 0, [], {}
     while i < len(args):
@@ -92,42 +94,55 @@ def parse_cli(argv):
         pos.append(named["--timeout"])
     if not pos:
         return None, f"[ERROR] 需要 topic 名稱（例如 /odom；不知道名稱先用 ROS2_topic_list）。\n{USAGE}"
-    # 第一個參數是不是容器：跟其他 ROS 2 技能同一個判斷（_docker_common.split_container_arg）——完全相同（不分大小寫）的容器名稱才算，
-    # 否則是 topic；--container 一定是容器（允許唯一的部分名稱）。沒給容器＝目前的目標容器
-    if "--container" in named:
-        container, pos, err = split_container_arg(pos, USAGE, must=True)
+    return {"pos": pos, "must": "--container" in named, "duration": duration, "wheres": wheres, "raw": raw}, None
+
+
+def _resolve(opts):
+    """parse_args 的位置參數 → (容器, topic, timeout, 錯誤)。第一個參數是不是容器：跟其他 ROS 2 技能同一個判斷
+    （_docker_common.split_container_arg）——完全相同（不分大小寫）的容器名稱才算，否則是 topic（沒有 / 開頭時補上）；--container 一定是
+    容器（允許唯一的部分名稱）。沒給容器＝目前的目標容器。"""
+    if opts["must"]:
+        container, pos, err = split_container_arg(opts["pos"], USAGE, must=True)
     else:
-        container, pos, err = split_container_arg(pos, USAGE, maybe=True)
+        container, pos, err = split_container_arg(opts["pos"], USAGE, maybe=True)
     if err:
-        return None, err
+        return None, None, None, err
     if len(pos) >= 2 and not pos[1].isdigit():   # 「X /topic」：X 不是容器名稱（多半打錯了）
         _, err = lookup_container(pos[0])
-        return None, (err or f"[ERROR] 多了參數 {pos[1:]}：位置參數依序是 [container_name] <topic_name> [timeout_seconds]") + f"\n{USAGE}"
+        return None, None, None, (extend(err, f"\n{USAGE}") if err else ToolError(
+            f"[ERROR] 多了參數 {pos[1:]}：位置參數依序是 [container_name] <topic_name> [timeout_seconds]\n{USAGE}", "args"))
     topic = pos[0] if pos[0].startswith("/") else "/" + pos[0]
     timeout, err = parse_timeout(pos[1] if len(pos) > 1 else None, DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, name="timeout_seconds")
     if err:
-        return None, f"{err}\n{USAGE}"
+        return None, None, None, extend(err, f"\n{USAGE}")
     if len(pos) > 2:
-        return None, f"[ERROR] 多了參數 {pos[2:]}。\n{USAGE}"
-    return {"container": container, "topic": topic, "timeout": timeout, "duration": duration, "wheres": wheres, "raw": raw}, None
+        return None, None, None, ToolError(f"[ERROR] 多了參數 {pos[2:]}。\n{USAGE}", "args")
+    return container, topic, timeout, None
 
 
-def host_main(argv):
-    opts, err = parse_cli(argv)
+def execute(argv):
+    opts, err = parse_args(argv)
     if err:
-        print(err)
-        return 0
-    wargs = ["--topic", opts["topic"], "--timeout", str(opts["timeout"]), "--raw", str(opts["raw"])]
+        return fail(err, "args")
+    container, topic, timeout, err = _resolve(opts)
+    if err:
+        return fail(err)
+    wargs = ["--topic", topic, "--timeout", str(timeout), "--raw", str(opts["raw"])]
     if opts["duration"]:
         wargs += ["--duration", str(opts["duration"])]
     for w in opts["wheres"]:
         wargs += ["--where", w]
-    limit = (opts["duration"] or opts["timeout"]) + DISCOVERY_SECONDS + GRACE_SECONDS
-    rc, out = rd.run_in_container(os.path.abspath(__file__), wargs, container=opts["container"], timeout=limit,
-                                  what="ROS2_topic_echo",
-                                  timeout_hint="容器內的 Python／ROS 2 沒有在時間內結束：縮短 --duration，或先用 ROS2_topic_list 確認 ROS 2 正常。")
-    print(rd.finalize_output(out))
-    return 0 if out.lstrip().startswith(("[PASS]", "[ERROR]")) else rc
+    limit = (opts["duration"] or timeout) + DISCOVERY_SECONDS + GRACE_SECONDS
+    out, receipt = rd.run_in_container(os.path.abspath(__file__), wargs, container=container, timeout=limit,
+                                       what="ROS2_topic_echo",
+                                       timeout_hint="容器內的 Python／ROS 2 沒有在時間內結束：縮短 --duration，或先用 ROS2_topic_list 確認 ROS 2 正常。")
+    text, receipt = rd.finalize_output(out), receipt or {}
+    if text.lstrip().startswith("[ERROR]"):     # 容器裡判斷的錯誤用 worker 收據的種類；docker 的錯誤（逾時、容器不在）用共用層帶的種類
+        return fail(text, receipt.get("error_kind") or getattr(out, "kind", None))
+    if receipt.get("status") in ("pass", "empty"):
+        result(receipt["status"], counts=receipt.get("counts"), topic=topic, type=receipt.get("type"), container=container,
+               duration=opts["duration"])
+    return text
 
 
 # =====================================================================================================================
@@ -218,6 +233,7 @@ def worker_main(argv):
     except ImportError as e:
         print(f"[ERROR] 容器裡載入不到 rclpy（{e}）：這個容器沒有 ROS 2 的 Python 環境。下一步：用 docker_containers 換一個有 ROS 2 的容器"
               f"（docker_open <名稱>），或用 ROS2_workspace_env 確認環境。")
+        rd.worker_receipt(status="error", error_kind="env")
         return 0
     rclpy.init()
     node = Node(f"agent_topic_echo_{os.getpid()}")
@@ -243,12 +259,14 @@ def _observe(node, rclpy, topic, timeout, duration, wheres, raw_keep):
         print(f"[ERROR] ROS 圖上沒有 topic {topic}（ROS_DOMAIN_ID={domain}，{DISCOVERY_SECONDS:g} 秒內看到 {len(names)} 個 topic）"
               + (f"；名稱相近的：{'、'.join(near)}" if near else "")
               + "。下一步：用 ROS2_topic_list 確認名稱；只看得到 /rosout、/parameter_events 時用 ROS2_domain_id 確認 domain。")
+        rd.worker_receipt(status="error", error_kind="args")
         return 0
     type_name = types[topic][0]
     cls, err = rd.msg_class(type_name)
     if cls is None:
         print(f"[ERROR] 載入不到 {topic} 的訊息型別 {type_name}（{err}）：自訂訊息要先載入它的 Workspace。下一步：用 ROS2_workspace_env "
               f"確認這個容器的 Workspace（--discover 找候選），之後再觀察。")
+        rd.worker_receipt(status="error", error_kind="env", type=type_name)
         return 0
     infos = node.get_publishers_info_by_topic(topic)
     qos, qos_text = _qos_for(infos)
@@ -276,14 +294,17 @@ def _observe(node, rclpy, topic, timeout, duration, wheres, raw_keep):
         wait = duration or timeout
         print(f"[PASS] {topic}（{type_name}）在 {wait:g} 秒內沒有收到任何訊息：{'；'.join(why)}（{pubs}）。"
               + ("下一步：低頻的 topic 加大秒數再試一次；確定應該要有訊息時用 ROS2_node_list／ROS2_node_info 看發布它的 node。"))
+        rd.worker_receipt(status="empty", counts={"messages": 0, "publishers": len(infos)}, type=type_name)
         return 0
     if not duration:
         n, t, text = cap.head[0]
         print(f"[PASS] {topic}（{type_name}）的一筆訊息（等了 {(t - start) / 1e9:.2f} 秒；{pubs}）：\n{text}")
+        rd.worker_receipt(status="pass", counts={"messages": 1, "publishers": len(infos)}, type=type_name)
         return 0
     if cap.descs is None:
         cap.ready()
     _report(topic, type_name, cap, start, end, duration, wheres, pubs, incompatible)
+    rd.worker_receipt(status="pass", counts={"messages": len(cap.times), "publishers": len(infos)}, type=type_name)
     return 0
 
 
@@ -360,12 +381,12 @@ def _report(topic, type_name, cap, start, end, duration, wheres, pubs, incompati
 
 
 if __name__ == "__main__":
-    try:
-        if rd.in_worker():
+    if rd.in_worker():
+        try:
             raise SystemExit(worker_main(sys.argv[1:]))
-        raise SystemExit(host_main(sys.argv[1:]))
-    except SystemExit:
-        raise
-    except Exception as e:   # noqa: BLE001
-        print(f"[ERROR] ROS2_topic_echo 未預期的例外：{type(e).__name__}: {e}", file=sys.stderr)
-        sys.exit(1)
+        except SystemExit:
+            raise
+        except Exception as e:   # noqa: BLE001
+            print(f"[ERROR] ROS2_topic_echo 未預期的例外：{type(e).__name__}: {e}", file=sys.stderr)
+            sys.exit(1)
+    main(execute, "ROS2_topic_echo")

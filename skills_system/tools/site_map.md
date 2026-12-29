@@ -4,6 +4,7 @@ title: 場域地圖
 description: 調度系統場域的路網形狀：站（名稱、種類、能不能停等）、路口、由路口往外的每一條分支（入口、站、最窄的通道寬）、兩台並排不下的路段、交通管制區，與現在的標記哪裡不一致；也可以只看一個位置的附近（在哪條路段、朝哪一站、在哪個管制區、離禁行區與障礙多遠；附近的障礙分成有編號的塊），再把其中一塊放大。
 version: 1.2.0
 dependencies: ["地圖套件的檔案（環境變數 RMF_MAPS_DIR）", "Pillow（畫圖，選用）"]
+receipt: {"counts": ["stations?", "junctions?", "branches?", "blocks?", "points?", "zones?"], "items": [], "fields": ["view", "map", "image", "block?"]}
 review: {"source": "地圖套件的檔案（GeoJSON 的路網、占據地圖）", "kind": "專用", "why": "分支、窄路、離障礙多遠要程式照幾何算；調度系統沒給、模型看圖量不準", "bound": "讀的是 fih_rmf_maps 的地圖套件格式，預設路徑寫在程式（DEFAULT_MAPS）：預設路徑之後改成設定；有第二種地圖格式時再做轉接"}
 ---
 

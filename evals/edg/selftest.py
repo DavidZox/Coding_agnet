@@ -23,9 +23,12 @@ class Skip(Exception):
 
 
 PROBE_HEAD = "---\ntype: Tool\ntitle: 測試用\ndescription: 測試用\nversion: 1.0.0\ndependencies: []\n"
-PROBE_TAIL = 'receipt: {"counts": [], "items": [], "fields": []}\nreview: {"source": "測試", "kind": "通用"}\n---\n\n# 用途\n測試用。\n\n'
+PROBE_REVIEW = 'review: {"source": "測試", "kind": "通用"}\n---\n\n# 用途\n測試用。\n\n'
+PROBE_TAIL = 'receipt: {"counts": [], "items": [], "fields": []}\n' + PROBE_REVIEW
 BG_SPEC = PROBE_HEAD + "background: true\n" + PROBE_TAIL + "# 語法\n`EXECUTE: bg_probe <名字>`\n"      # 在網頁背景跑的（沒有腳本）
 RECALL_SPEC = PROBE_HEAD + PROBE_TAIL + '# 語法\n`EXECUTE: scripts/result_recall_cmd.py <編號> "<問題>"`\n'   # 程式自己做的（沒有腳本檔）
+# 規格沒寫 receipt 的腳本（34 支腳本的規格都寫了；以前拿 docker_containers 當例子）
+NO_RECEIPT_SPEC = PROBE_HEAD + PROBE_REVIEW + "# 語法\n`EXECUTE: scripts/ls_cmd.py <路徑>`\n"
 
 
 class FakeFixer:
@@ -83,6 +86,8 @@ def main():
     def t_validate():
         def problems(graph):
             return edg.validate(agent.tools_dir, graph)[0]
+        with open(os.path.join(agent.tools_dir, "noreceipt_probe.md"), "w", encoding="utf-8") as f:
+            f.write(NO_RECEIPT_SPEC)
         ok = {"goal": "g", "nodes": [{"id": "a", "tool": "search_text", "args": ["x", "src"]},
                                      {"id": "b", "tool": "view_file", "args": [{"from": "a", "field": "path"}], "depends_on": ["a"]}]}
         p, specs, order = edg.validate(agent.tools_dir, ok)
@@ -90,7 +95,7 @@ def main():
         cases = [
             ({"nodes": ok["nodes"]}, "缺少 goal"),
             ({"goal": "g", "nodes": [{"id": "a", "tool": "nope_tool"}]}, "沒有 'nope_tool'"),
-            ({"goal": "g", "nodes": [{"id": "a", "tool": "docker_containers"}]}, "不寫收據"),
+            ({"goal": "g", "nodes": [{"id": "a", "tool": "noreceipt_probe"}]}, "不寫收據"),
             ({"goal": "g", "nodes": [{"id": "a", "tool": "search_text", "args": ["x"]},
                                      {"id": "b", "tool": "view_file", "args": [{"from": "a", "field": "path"}]}]}, "depends_on 要有 a"),
             ({"goal": "g", "nodes": [{"id": "a", "tool": "search_text", "args": ["x"]},

@@ -1,5 +1,5 @@
 """handbook_check（照排查手冊看一個對象出了什麼事；框架討論紀錄〈問轉推〉）：參數、每一種 [ERROR] 的寫法（第一行、原因與下一步）、
-讀不到事件資料庫照實說（不連真的資料庫：連線設定檔裡沒有那個名稱）、[PASS] 的第一行與存檔（換成假的讀法、在同一個行程裡跑）。
+讀不到事件資料庫照實說（不連真的資料庫：連線設定檔裡沒有那個名稱）、[PASS] 的第一行與存檔（換成假的讀法、在同一個行程裡跑；收據也核對）。
 轉換與照手冊查的細節在 evals/domain/selftest.py 的 t_asked*。"""
 import importlib
 import json
@@ -7,8 +7,10 @@ import os
 import shutil
 import sys
 import tempfile
+import types
 from datetime import datetime, timedelta
 
+import receipts
 from selftest import SCRIPTS, assert_error, run_script
 
 USAGE_HEAD = "用法: scripts/handbook_check_cmd.py <服務> <對象>"
@@ -56,9 +58,9 @@ def _rows():
 def t_args():
     """參數：沒有、少了、多了、空白、選項都回 [ERROR] 附用法；parse_args 是純函式"""
     m = _module()
-    assert m.parse_args(["fleet_mgr", " amr_07 "]) == {"service": "fleet_mgr", "who": "amr_07", "error": None}
+    assert m.parse_args(["fleet_mgr", " amr_07 "]) == ({"service": "fleet_mgr", "who": "amr_07"}, None)
     for argv in ([], ["fleet_mgr"], ["fleet_mgr", "amr_07", "x"], ["fleet_mgr", " "], ["fleet_mgr", "amr_07", "--all"]):
-        assert_error(m.parse_args(argv)["error"], USAGE_HEAD)
+        assert_error(m.parse_args(argv)[-1], USAGE_HEAD)
     code, out = run_script("handbook_check_cmd.py", "fleet_mgr")
     assert code == 0, (code, out)
     assert_error(out, "要給兩個參數", USAGE_HEAD)
@@ -106,19 +108,24 @@ def t_unreachable():
 
 
 def t_pass_and_broken():
-    """換成假的讀法（同一個行程）：[PASS] 第一行寫筆數、查的那一筆與手冊有沒有查到原因，最後一行是存檔；讀到一半斷了回 [ERROR] 讀不到"""
+    """換成假的讀法（同一個行程，走腳本的進入點）：[PASS] 第一行寫筆數、查的那一筆與手冊有沒有查到原因，最後一行是存檔；讀到一半斷了回
+    [ERROR] 讀不到。收據：pass 記服務、對象、存檔的編號；讀不到＝env"""
     m = _module()
     d = tempfile.mkdtemp(prefix="handbook_jobs_")
     keep = m.ac.SKILLS_DIR
     m.ac.SKILLS_DIR = os.path.dirname(SCRIPTS)
     try:
-        out = m.main(["rmf", "amr_07"], reader=_Reader(_rows()), root=d)
+        out, r = receipts.once(types.SimpleNamespace(execute=lambda argv: m.execute(argv, reader=_Reader(_rows()), root=d),
+                                                     __file__=m.__file__), "handbook_check", ["rmf", "amr_07"])
         first = out.split("\n")[0]
         assert first.startswith("[PASS] amr_07：往前 24 小時排查手冊管的事件 1 筆（〈沒有計畫、改用保底速度〉1 筆）") and first.endswith("——手冊沒有查到原因"), out
         assert "——2 秒後結束（ADP_FALLBACK_END，03:30:05）" in out and out.split("\n")[-1].startswith(f"存檔：{d}"), out
         assert os.path.isfile(os.path.join(out.split("\n")[-1][len("存檔："):], "job.json")), out
-        out = m.main(["rmf", "amr_07"], reader=_Reader(_rows(), broken=True), root=d)
+        assert r["status"] == "pass" and (r["service"], r["who"]) == ("rmf", "amr_07") and out.split("\n")[-1].endswith(os.sep + r["job"]), r
+        out, r = receipts.once(types.SimpleNamespace(execute=lambda argv: m.execute(argv, reader=_Reader(_rows(), broken=True), root=d),
+                                                     __file__=m.__file__), "handbook_check", ["rmf", "amr_07"])
         assert_error(out, "讀不到「rmf」的事件資料庫：RuntimeError: server closed the connection unexpectedly", "api_query rmf")
+        assert r["error_kind"] == "env", r
     finally:
         m.ac.SKILLS_DIR = keep
         shutil.rmtree(d, ignore_errors=True)

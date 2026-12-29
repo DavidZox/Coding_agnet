@@ -29,7 +29,9 @@ count, match, state, note}}。
   （_elsewhere，最多列 ELSEWHERE_MAX 個）。state：--watch 記哪些欄位的變化（沒寫就是全部、相對時間除外）。
 - note：這個查法的結果怎麼讀（系統的寫法的意思、什麼不在這裡），有資料時印在那一段後面，寫成「（讀法：…）」（_results_common.NOTE_MARK：
   結果太長整理成重點時照原文保留）。
-parse_args(argv) 是純函式。
+parse_args(argv) 是純函式。收據（_receipt_common）：查法記幾筆、有沒有沒列出的（truncated）；--watch 記讀了幾次、新增幾則事件、提早中斷（truncated）；
+路徑記幾筆（篩過的、原本的、列出的）或欄位數；服務的清單與說明記幾個。這支自己寫的 [ERROR] 都是參數錯（服務、查法、對象、路徑、欄位對不上）；
+連不上、服務回錯、逾時的是共用層的錯誤，帶自己的種類（_api_common）。
 """
 import json
 import os
@@ -40,6 +42,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _api_common as ac   # noqa: E402
 import _results_common as rc   # noqa: E402
+from _receipt_common import ToolError, fail, main, result   # noqa: E402
 from _ros2_data_common import state_features, trim_changes   # noqa: E402
 
 VIEW_ROWS = 50              # 查法沒寫 limit 時最多列幾筆
@@ -62,51 +65,51 @@ USAGE = (
 
 
 def parse_args(argv):
-    """純函式：回傳 dict（error、service、query、target、watch、limit、select、where、fields、url）。"""
+    """純函式：回傳 ({service、query、target、watch、limit、select、where、fields、url}, error)。"""
     pos, opts, err = ac.parse_cli(argv, values={"--watch": f"秒數（1～{ac.MAX_WATCH_SECONDS}）", "--limit": f"最多列幾筆（1～{API_LIMIT_MAX}）",
                                                 "--select": "欄位的路徑（例如 nodes）", "--where": "篩選（欄位=值，好幾個用逗號）",
                                                 "--fields": "要留的欄位（逗號分隔）", "--url": "服務的位址（例如 http://localhost:8020）"},
                                   usage=USAGE)
     if err:
-        return {"error": err}
-    out = {"error": None, "service": None, "query": None, "target": None, "watch": None, "limit": None, "select": None, "where": [],
+        return None, err
+    out = {"service": None, "query": None, "target": None, "watch": None, "limit": None, "select": None, "where": [],
            "fields": [], "url": opts.get("--url")}
     if len(pos) > 3:
-        return dict(out, error=f"[ERROR] 參數太多（{' '.join(pos)}）：最多三個——服務、查法或路徑、對象。\n{USAGE}")
+        return None, f"[ERROR] 參數太多（{' '.join(pos)}）：最多三個——服務、查法或路徑、對象。\n{USAGE}"
     out["service"], out["query"], out["target"] = (pos + [None, None, None])[:3]
     query = out["query"]
     is_path = bool(query) and query.startswith("/")
     shaping = [o for o in ("--select", "--where", "--fields") if o in opts]
     if not out["service"] and opts:
-        return dict(out, error=f"[ERROR] 先寫服務的名稱（不帶參數列出登記的服務）。\n{USAGE}")
+        return None, f"[ERROR] 先寫服務的名稱（不帶參數列出登記的服務）。\n{USAGE}"
     if not query and (shaping or "--watch" in opts or "--limit" in opts):
-        return dict(out, error=f"[ERROR] {'、'.join(shaping + [o for o in ('--watch', '--limit') if o in opts])} 要接在查法或路徑後面。\n{USAGE}")
+        return None, f"[ERROR] {'、'.join(shaping + [o for o in ('--watch', '--limit') if o in opts])} 要接在查法或路徑後面。\n{USAGE}"
     if is_path and out["target"]:
-        return dict(out, error=f"[ERROR] 路徑的查詢不帶對象（{out['target']}）：要篩就用 --where 欄位=值。\n{USAGE}")
+        return None, f"[ERROR] 路徑的查詢不帶對象（{out['target']}）：要篩就用 --where 欄位=值。\n{USAGE}"
     if is_path and "--watch" in opts:
-        return dict(out, error=f"[ERROR] --watch 只能用在查法（查法寫了每一筆的 key，才分得出誰變了）。\n{USAGE}")
+        return None, f"[ERROR] --watch 只能用在查法（查法寫了每一筆的 key，才分得出誰變了）。\n{USAGE}"
     if query and not is_path and shaping:
-        return dict(out, error=f"[ERROR] {'、'.join(shaping)} 只能用在路徑的查詢（/…）；查法的欄位已經整理好，要別的欄位就查它的路徑。\n{USAGE}")
+        return None, f"[ERROR] {'、'.join(shaping)} 只能用在路徑的查詢（/…）；查法的欄位已經整理好，要別的欄位就查它的路徑。\n{USAGE}"
     if "--watch" in opts:
         out["watch"], err = ac.parse_seconds(opts["--watch"], "--watch")
         if err:
-            return dict(out, error=err)
+            return None, err
     if "--limit" in opts:
         try:
             out["limit"] = int(str(opts["--limit"]).strip())
         except ValueError:
             out["limit"] = 0
         if not 1 <= out["limit"] <= API_LIMIT_MAX:
-            return dict(out, error=f"[ERROR] --limit 要是 1～{API_LIMIT_MAX} 的整數，收到 {opts['--limit']!r}。")
+            return None, f"[ERROR] --limit 要是 1～{API_LIMIT_MAX} 的整數，收到 {opts['--limit']!r}。"
     for cond in [c.strip() for c in str(opts.get("--where") or "").split(",") if c.strip()]:
         key, eq, value = cond.partition("=")
         if not eq or not key.strip():
-            return dict(out, error=f"[ERROR] --where 要寫成 欄位=值（好幾個用逗號），收到 {cond!r}。\n{USAGE}")
+            return None, f"[ERROR] --where 要寫成 欄位=值（好幾個用逗號），收到 {cond!r}。\n{USAGE}"
         out["where"].append((key.strip(), value.strip()))
     out["fields"] = [f.strip() for f in str(opts.get("--fields") or "").split(",") if f.strip()]
     if "--select" in opts:
         out["select"] = str(opts["--select"]).strip()
-    return out
+    return out, None
 
 
 # ---------------------------------------------------------------- 取值與比對
@@ -402,6 +405,7 @@ def _read(ctx, sections):
         ready = v.get("ready")
         if ready and not get_path(data, ready["field"]):          # 空的、0、false 都算還沒好
             if ready.get("stop", True):
+                result("empty", service=ctx.svc.name, ready=ready["text"])
                 return None, f"[PASS] {ctx.svc.title}：{ready['text']}"
             warn = ready["text"]
         stamp = get_path(data, v["stamp"]) if v.get("stamp") else None
@@ -493,6 +497,9 @@ def run_view(ctx, name, target, limit):
         counts = count_text(view, p["rows"], ctx, p["now"])
         lines = [f"[PASS] {ctx.svc.title}｜{label}{scope}：{len(p['rows'])} 筆" + (f"（{counts}）" if counts else "") + _age(parts)]
         lines += _render(ctx, parts, limit, "")
+    total = sum(len(p["rows"]) for p in parts)
+    result("pass" if total else "empty", counts={"rows": total},
+           truncated=any(len(p["rows"]) > (limit or p["view"].get("limit") or VIEW_ROWS) for p in parts), service=ctx.svc.name, view=name, target=target)
     return "\n".join(lines + [f"（{n}）" for n in ctx.notes])
 
 
@@ -622,7 +629,7 @@ def watch_view(ctx, name, target, seconds, limit):
                     take(parts, t)
                 end_text, span, pings = ws.end_text(), ws.elapsed, ws.pings
         except ac.WsError as e:
-            return str(e)
+            return ToolError(str(e), e.kind)
     else:
         poll = float(ctx.spec.get("poll_sec") or 1.0)
         while True:
@@ -667,6 +674,8 @@ def watch_view(ctx, name, target, seconds, limit):
         shown = new_events[-LIST_NEW_EVENTS:]
         lines.append(f"## 期間新增的事件（{len(new_events)} 則" + (f"，列最後 {len(shown)} 則" if len(shown) < len(new_events) else "") + "）")
         lines += [f"- {ac.fmt_s(t)} {text[2:]}" for t, text in shown]
+    result("pass", counts={"reads": state["reads"], "events": len(new_events)}, truncated=bool(end_text), service=ctx.svc.name, view=name,
+           target=target, seconds=round(span, 1))
     return "\n".join(lines + [f"（{n}）" for n in ctx.notes])
 
 
@@ -714,12 +723,15 @@ def run_path(ctx, path, select, where, fields, limit):
                 for k, _ in where:
                     seen = list(dict.fromkeys(as_text(get_path(r, k)) for r in dicts))
                     lines.append(f"- {k} 的值有：{'、'.join(seen[:WHERE_VALUES])}" + (f"…（共 {len(seen)} 種）" if len(seen) > WHERE_VALUES else ""))
+                result("empty", counts={"rows": 0, "total": len(node)}, service=ctx.svc.name, query=path)
                 return "\n".join(lines)
         shown = rows[:limit]
         if fields:
             shown = [{f: get_path(r, f) for f in fields} if isinstance(r, dict) else r for r in shown]
         head = (f"[PASS] {label}：{len(rows)} 筆" + (f"（照 {'，'.join(f'{k}={v}' for k, v in where)} 篩過，原本 {len(node)} 筆）" if where else "")
                 + (f"，列前 {len(shown)} 筆（--limit 調整）" if len(rows) > len(shown) else "") + "；一筆一行")
+        result("pass" if rows else "empty", counts={"rows": len(rows), "total": len(node), "shown": len(shown)}, truncated=len(rows) > len(shown),
+               service=ctx.svc.name, query=path)
         return "\n".join([head] + [json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in shown])
     if where:
         return f"[ERROR] --where 只能篩清單，{label} 是{'物件' if isinstance(node, dict) else '單一的值'}。下一步：先用 --select 選到裡面的清單。"
@@ -733,7 +745,9 @@ def run_path(ctx, path, select, where, fields, limit):
                 lines.append(f"- {k}：物件（{'、'.join(map(str, list(v)[:8]))}{'…' if len(v) > 8 else ''}）")
             else:
                 lines.append(f"- {k}：{json.dumps(v, ensure_ascii=False)}")
+        result("pass", counts={"fields": len(node)}, service=ctx.svc.name, query=path)
         return "\n".join(lines)
+    result("pass", service=ctx.svc.name, query=path)
     return f"[PASS] {label}：{json.dumps(node, ensure_ascii=False)}"
 
 
@@ -746,6 +760,7 @@ def list_services(services, problems):
     if problems:
         lines += ["## 說明檔有問題、沒有載入的"] + [f"- {p}" for p in problems]
     lines.append("下一步：api_query <服務> 看那個服務有哪些查法與端點。")
+    result("pass" if services else "empty", counts={"services": len(services)})
     return "\n".join(lines)
 
 
@@ -765,13 +780,14 @@ def describe(ctx):
         lines += ["## 推送（WebSocket，寫在查法裡）"] + [f"- {p}：{d}" for p, d in streams.items()]
     if notes:
         lines += ["## 提醒"] + [f"- {n}" for n in notes]
+    result("pass", counts={"views": len(views), "endpoints": len(eps), "streams": len(streams)}, service=name)
     return "\n".join(lines)
 
 
-def main(argv):
-    p = parse_args(argv)
-    if p["error"]:
-        return p["error"]
+def _run(argv):
+    p, err = parse_args(argv)
+    if err:
+        return err
     services, problems = ac.load_services()
     if not p["service"]:
         return list_services(services, problems)
@@ -799,9 +815,13 @@ def main(argv):
     return run_view(ctx, query, p["target"], p["limit"])
 
 
+def execute(argv):
+    """這支自己寫的 [ERROR] 是參數錯（args）；共用層的錯誤（連不上、服務回錯、逾時）帶自己的種類。"""
+    text = _run(argv)
+    if str(text).startswith("[ERROR]"):
+        return fail(text, getattr(text, "kind", None) or "args")
+    return text
+
+
 if __name__ == "__main__":
-    try:
-        print(main(sys.argv[1:]))
-    except Exception as e:      # noqa: BLE001
-        print(f"[ERROR] api_query 未預期的例外：{type(e).__name__}: {e}")
-        sys.exit(1)
+    main(execute, "api_query")

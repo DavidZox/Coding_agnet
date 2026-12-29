@@ -8,6 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _docker_common import format_table, run_docker  # noqa: E402
+from _receipt_common import fail, main, result  # noqa: E402
 
 TIMEOUT_SECONDS = 15   # docker ps 通常一秒內完成；超過代表 daemon 無回應
 USAGE = (
@@ -36,10 +37,13 @@ def summarize(states):
     return "、".join(parts)
 
 
-def execute(keyword=""):
+def execute(argv):
+    keyword, err = parse_args(argv)
+    if err:
+        return fail(err, "args")
     ok, out, err = run_docker(["docker", "ps", "-a", "--format", FORMAT], TIMEOUT_SECONDS, what="查詢容器清單 (docker ps)")
     if not ok:
-        return err
+        return fail(err)
     rows = []
     for ln in out.splitlines():
         if not ln.strip():
@@ -52,17 +56,15 @@ def execute(keyword=""):
     states = [st for st, _ in rows]
     filt = f"，名稱含 '{keyword}'" if keyword else ""
     if not rows:
+        result("empty", counts={"containers": 0}, keyword=keyword)
         return f"[PASS] 目前沒有任何容器（含已停止）{filt}{'（不加關鍵字可列出全部）' if keyword else ''}。"
     note = ""
     if "paused" in states:
         note = "\n（暫停的容器不能執行指令；使用者要恢復時才在主機上 docker unpause，會先請使用者確認）"
+    result("pass", counts={"containers": len(rows), "running": states.count("running")},
+           items=[{"name": r[0], "state": st, "image": r[2]} for st, r in rows], keyword=keyword)
     return f"[PASS] 容器（含已停止）{filt}：共 {len(rows)} 個，{summarize(states)}\n{format_table([r for _, r in rows], HEADERS)}{note}"
 
 
 if __name__ == "__main__":
-    try:
-        keyword, err = parse_args(sys.argv[1:])
-        print(err or execute(keyword))
-    except Exception as e:      # noqa: BLE001
-        print(f"[ERROR] docker_containers 未預期的例外：{type(e).__name__}: {e}", file=sys.stderr)
-        sys.exit(1)
+    main(execute, "docker_containers")

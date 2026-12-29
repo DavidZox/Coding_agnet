@@ -8,6 +8,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _docker_common import (describe_failure, domain_text, grouped_lines, parse_filter_args, ros2_run,  # noqa: E402
                             split_container_arg, with_target_marker)
+from _receipt_common import extend, fail, main, result  # noqa: E402
 
 # ROS2 探索（discovery）通常幾秒內完成；daemon 冷啟動時會慢一點
 TIMEOUT_SECONDS = 30
@@ -29,7 +30,10 @@ def report(out, container, env, keywords=(), types=False):
     items = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
     dom = domain_text(env) or "ROS_DOMAIN_ID 不明"
     names = [it.split()[0] for it in items]
+    facts = {"container": container, "domain": (env or {}).get("domain")}
+    own = sum(1 for n in names if n not in SYSTEM_TOPICS)
     if not items or all(n in SYSTEM_TOPICS for n in names):
+        result("empty", counts={"topics": len(items), "own": 0}, **facts)
         seen = "、".join(names) if names else "任何 topic"
         return "\n".join([f"[PASS] 容器 '{container}' 在 {dom} 只看到 {seen}（每個 ROS 2 系統都有的），沒有任何節點自己的 topic："
                           "可能 ROS_DOMAIN_ID 不對（節點在別的 domain）、節點沒在跑，或 DDS 探索不到。"
@@ -41,30 +45,33 @@ def report(out, container, env, keywords=(), types=False):
         shown = [x for x in items if any(k in x.lower() for k in kws)]
         head += f"，其中含「{'／'.join(keywords)}」的 {len(shown)} 個"
         if not shown:
+            result("empty", counts={"topics": len(items), "own": own, "matched": 0}, **facts)
             return f"{head}（沒有符合的；不加 --filter 可列出全部 {len(items)} 個）；{dom}"
+    result("pass", counts={"topics": len(items), "own": own, **({"matched": len(shown)} if keywords else {})},
+           items=[{"name": x.split()[0]} for x in shown], **facts)
     head += f"；{dom}" + ("；每行「topic [訊息型別]」" if types else "")
     return "\n".join([head] + grouped_lines(shown))
 
 
-def run_ros2_topic_list(argv):
+def parse_args(argv):
+    """→ (容器名稱（沒寫是空的）, 關鍵字, 旗標, None) 或 (…, [ERROR]…)。純函式：不查 docker（容器對不對執行時才查）；-t 就是 --types。"""
+    return parse_filter_args(["--types" if a == "-t" else a for a in argv], USAGE, flags=("--types",))
+
+
+def execute(argv):
     """在指定的 Docker 容器內執行 `ros2 topic list`（bash -ic + ROS 2 環境），標頭給總數、符合關鍵字的數量與 domain。"""
-    container, keywords, flags, err = parse_filter_args(["--types" if a == "-t" else a for a in argv], USAGE, flags=("--types",))
+    arg, keywords, flags, err = parse_args(argv)
     if err:
-        return err
-    arg = container
+        return fail(err, "args")
     container, _rest, err = split_container_arg([arg] if arg else [], must=bool(arg))
     if err:
-        return (f"{err}（如果「{arg}」是要找的 topic 名稱關鍵字，請寫成 --filter {arg}）" if arg else err) + f"\n{USAGE}"
+        return fail(extend(err, (f"（如果「{arg}」是要找的 topic 名稱關鍵字，請寫成 --filter {arg}）" if arg else "") + f"\n{USAGE}"))
     res = ros2_run(container, build_command("--types" in flags), TIMEOUT_SECONDS)
     if res["kind"] != "ok":
-        return describe_failure(res, f"容器 '{container}' 內的 `ros2 topic list`", TIMEOUT_SECONDS, container=container,
-                                timeout_hint="ros2 discovery 沒有回應：確認容器內的 ROS 2 daemon 與 DDS 網路設定（ROS2_domain_id 看 domain）。")
+        return fail(describe_failure(res, f"容器 '{container}' 內的 `ros2 topic list`", TIMEOUT_SECONDS, container=container,
+                                     timeout_hint="ros2 discovery 沒有回應：確認容器內的 ROS 2 daemon 與 DDS 網路設定（ROS2_domain_id 看 domain）。"))
     return with_target_marker(report(res["out"], container, res.get("env"), keywords, "--types" in flags), container)
 
 
 if __name__ == "__main__":
-    try:
-        print(run_ros2_topic_list(sys.argv[1:]))
-    except Exception as e:      # noqa: BLE001
-        print(f"[ERROR] ROS2_topic_list 未預期的例外：{type(e).__name__}: {e}", file=sys.stderr)
-        sys.exit(1)
+    main(execute, "ROS2_topic_list")

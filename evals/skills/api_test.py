@@ -278,19 +278,19 @@ def t_parse_args():
     """parse_args：服務、查法或路徑、對象；--watch 只給查法、--select／--where／--fields 只給路徑、對象不給路徑、--limit 的範圍；不連網路"""
     qc = load("api_query_cmd")
     with no_network():
-        assert qc.parse_args([])["service"] is None and qc.parse_args(["svc"])["query"] is None
-        p = qc.parse_args(["svc", "robots", "amr_07", "--watch", "20"])
-        assert (p["query"], p["target"], p["watch"], p["error"]) == ("robots", "amr_07", 20, None), p
-        p = qc.parse_args(["svc", "/api/topology", "--select", "nodes", "--where", "object_type=WORKSTATION,name=p0", "--fields", "id,name",
-                           "--limit", "5"])
+        assert qc.parse_args([])[0]["service"] is None and qc.parse_args(["svc"])[0]["query"] is None
+        p, err = qc.parse_args(["svc", "robots", "amr_07", "--watch", "20"])
+        assert (p["query"], p["target"], p["watch"], err) == ("robots", "amr_07", 20, None), p
+        p, _ = qc.parse_args(["svc", "/api/topology", "--select", "nodes", "--where", "object_type=WORKSTATION,name=p0", "--fields", "id,name",
+                              "--limit", "5"])
         assert p["where"] == [("object_type", "WORKSTATION"), ("name", "p0")] and p["fields"] == ["id", "name"] and p["limit"] == 5, p
         for argv, word in ((["svc", "a", "b", "c"], "參數太多"), (["svc", "/api/x", "--watch", "5"], "只能用在查法"),
                            (["svc", "/api/x", "p0"], "不帶對象"), (["svc", "robots", "--select", "x"], "只能用在路徑"),
                            (["svc", "/api/x", "--limit", "999"], "1～200"), (["svc", "robots", "--watch", "0"], "1～300"),
                            (["svc", "/api/x", "--where", "nope"], "欄位=值"), (["--limit", "3"], "先寫服務"),
                            (["svc", "--watch", "3"], "要接在查法或路徑後面"), (["svc", "robots", "--at", "1,2"], "不認識的選項")):
-            p = qc.parse_args(argv)
-            assert p["error"] and p["error"].startswith("[ERROR]") and word in p["error"], (argv, p["error"])
+            _, err = qc.parse_args(argv)
+            assert err and err.startswith("[ERROR]") and word in err, (argv, err)
 
 
 # ================================================================ 一筆一行（純函式，假的資料）
@@ -710,7 +710,8 @@ def t_sandbox_resources():
     sandbox.reset({"sim": scenarios.sim(packages=[scenarios.pkg("WP_Q", "tb1", "收料")]), "wait": 6})
     env = {"RMF_WEB_CONSOLE_URL": sandbox.urls()["web_console"]}
     code, out = run_script(Q, "rmf", "stations", "收料", env=env, timeout=120)
-    assert first_line(out).startswith("[PASS] 調度系統") and "排隊 1. WP_Q::" in out and "停著 tb2" in out, out
+    # 站的欄名照讀法檔現在的說法（2026-12-23 改成「停在這裡的車」「排隊的工作項 1. <車>（<工作項>）」；這一題只在 --tools 跑，之前沒跟著改）
+    assert first_line(out).startswith("[PASS] 調度系統") and "排隊的工作項 1. tb1（WP_Q::" in out and "停在這裡的車 tb2" in out, out
     code, out = run_script(Q, "rmf", "packages", "WP_Q", env=env, timeout=120)
     assert "- WP_Q：RUNNING" in out, out
     code, out = run_script(Q, "rmf", "/api/robots", env=env, timeout=120)

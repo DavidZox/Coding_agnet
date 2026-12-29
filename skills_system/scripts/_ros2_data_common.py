@@ -7,7 +7,8 @@ mcap_feature_measure.py 的特徵量測），改成非互動、由 agent 呼叫�
 分兩半：
 1. 主機端（harness 執行的入口腳本）：run_in_container() 把入口腳本連同本模組（與附檔）打包，經 stdin 送進目標容器的
    暫存目錄，載入 ROS 2 環境（/opt/ros、Workspace overlay）後以 ROS2_TOOL_WORKER=1 執行、結束後刪掉暫存目錄——主機不需要
-   ROS 2。容器內的路徑依容器的 bind mount 換回主機路徑（to_host_path）。
+   ROS 2。worker 另外印一行收據（worker_receipt），主機拿掉那一行交給入口腳本記收據（take_receipt；給模型的字不變）。
+   容器內的路徑依容器的 bind mount 換回主機路徑（to_host_path）。
 2. 容器端（入口腳本的 worker_main）：ROS 型別與 Key 的分類（describe_keys：每個 Key 的型別、維度與資料類別）、
    Log 解析與去重、特徵量測。
 
@@ -36,6 +37,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKER_ENV = "ROS2_TOOL_WORKER"
+RECEIPT_TAG = "@@CAH_RECEIPT@@"           # worker 印的收據那一行的開頭（worker_receipt／take_receipt）
 STATE_MAX_DISTINCT = 12                   # 字串欄位相異值不超過這個數、而且都很短 → 當列舉（state），否則是自由文字（text）
 STATE_MAX_LEN = 64
 STATE_FEW_DISTINCT = 8                    # 相異值只有這麼少的字串（即使是長句子，例如 winning_reason）也當狀態：變了就是一次狀態變遷
@@ -51,6 +53,29 @@ SCAN_CATEGORIES = ("numeric", "vector", "state", "kv", "array")   # 矩陣（共
 
 def in_worker():
     return os.environ.get(WORKER_ENV) == "1"
+
+
+def worker_receipt(**data):
+    """容器端：收據（status、error_kind、counts…，欄位同 _receipt_common）印成一行 RECEIPT_TAG＋JSON；主機端的 run_in_container
+    拿掉這一行（take_receipt），給模型的字跟以前一樣。"""
+    print(RECEIPT_TAG + json.dumps(data, ensure_ascii=False))
+
+
+def take_receipt(text):
+    """主機端：拿掉 worker 印的收據那一行 → (其餘的文字, 收據 dict；沒有就 None)。"""
+    receipt, keep = None, []
+    for ln in (text or "").splitlines(keepends=True):
+        data = None
+        if ln.startswith(RECEIPT_TAG):
+            try:
+                data = json.loads(ln[len(RECEIPT_TAG):])
+            except ValueError:
+                data = None
+        if isinstance(data, dict):
+            receipt = data
+        else:
+            keep.append(ln)
+    return "".join(keep), receipt
 
 
 # =====================================================================================================================
@@ -80,14 +105,16 @@ def to_host_path(path, mounts):
 
 def run_in_container(script_file, worker_args, *, container=None, timeout=120, what="ROS 2 數據工具",
                      timeout_hint=None, extra_files=()):
-    """在目標容器內執行 script_file 的 worker_main（ROS2_TOOL_WORKER=1），回傳 (rc, 輸出文字)。
+    """在目標容器內執行 script_file 的 worker_main（ROS2_TOOL_WORKER=1），回傳 (輸出文字, worker 印的收據 dict 或 None)。
     腳本、本模組與 extra_files 打包成 tar.gz、base64 後經 stdin 送進容器的暫存目錄（不寫主機暫存檔、沒有參數長度限制），
-    執行完一律刪掉暫存目錄。成功時輸出末行附目標容器標記（with_target_marker）。"""
+    執行完一律刪掉暫存目錄。成功時輸出末行附目標容器標記（with_target_marker）。收據那一行先拿掉（take_receipt），給模型的字跟以前一樣；
+    docker 的錯誤是共用層的 ToolError（帶收據的種類）。"""
     sys.path.insert(0, HERE)
     from _docker_common import docker_exec, resolve_container, ros2_env_prefix, with_target_marker
+    from _receipt_common import extend
     container, err = resolve_container(container)
     if err:
-        return 2, err
+        return err, None
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for f in (script_file, os.path.join(HERE, "_ros2_data_common.py"), *extra_files):
@@ -102,15 +129,16 @@ def run_in_container(script_file, worker_args, *, container=None, timeout=120, w
                + '; rc=$?; rm -rf "$d"; exit $rc')
     ok, stdout, error_message = docker_exec(container, command, timeout, interactive=True, what=what,
                                             timeout_hint=timeout_hint, input_text=payload)
+    stdout, receipt = take_receipt(stdout)
     if not ok:
-        out = (stdout or "").strip()
+        out = stdout.strip()
         if out.startswith("[ERROR]"):   # 工具自己判斷的錯誤（參數、找不到數據…）：原樣交回，不加 docker 的外框
-            return 1, out
+            return out, receipt
         body = error_message
         if out and out not in body:
-            body += "\n--- 工具輸出 ---\n" + out[-4000:]
-        return 1, body
-    return 0, with_target_marker((stdout or "").strip() or "[PASS] 完成（沒有輸出）。", container)
+            body = extend(body, "\n--- 工具輸出 ---\n" + out[-4000:])
+        return body, receipt
+    return with_target_marker(stdout.strip() or "[PASS] 完成（沒有輸出）。", container), receipt
 
 
 # =====================================================================================================================

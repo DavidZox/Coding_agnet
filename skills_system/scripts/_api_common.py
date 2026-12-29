@@ -6,6 +6,8 @@ api_query 經過這裡讀服務：
   推送       WebSocket（WsStream：一幀或一段時間；uvicorn 每 20 秒 ping、20 秒內沒有 pong 就斷線，這裡會回 pong）
 位址：--url，沒給就用說明檔寫的環境變數、再沒有用說明檔的預設值；沒寫 http:// 自動補上。純標準庫（urllib＋迷你 WebSocket 客戶端）。
 說明檔從每個領域的資料夾找；那個目錄（底下一個領域一個資料夾）可以用環境變數 API_SKILLS_DIR 換（自我測試用另一套假的服務，證明程式不綁某一套系統）。
+回的錯誤是 ToolError（就是 [ERROR] 的文字，另外帶收據的種類，_receipt_common）：參數、位址、秒數不對 args；連不上、服務回錯、回應不是 JSON env；
+等回應逾時 timeout。推送的 WsError 也帶種類（kind）。
 """
 import base64
 import difflib
@@ -16,10 +18,14 @@ import os
 import re
 import socket
 import struct
+import sys
 import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _receipt_common import ToolError  # noqa: E402
 
 HTTP_TIMEOUT_SECONDS = 10
 WS_TIMEOUT_SECONDS = 6           # 連線＋握手＋第一幀的上限
@@ -123,23 +129,23 @@ def parse_cli(argv, values=None, flags=(), usage=""):
                 if eq:
                     val, i = inline, i + 1
                 elif i + 1 >= len(argv):
-                    return None, None, f"[ERROR] {name} 後面要接{values[name]}。{tail}"
+                    return None, None, ToolError(f"[ERROR] {name} 後面要接{values[name]}。{tail}", "args")
                 else:
                     val, i = argv[i + 1], i + 2
                 if val.startswith("--"):
-                    return None, None, (f"[ERROR] {name} 後面要接{values[name]}，收到的卻是另一個選項 {val}："
-                                        f"選項的值不能以 -- 開頭（{name} 漏了值？）。{tail}")
+                    return None, None, ToolError(f"[ERROR] {name} 後面要接{values[name]}，收到的卻是另一個選項 {val}："
+                                                 f"選項的值不能以 -- 開頭（{name} 漏了值？）。{tail}", "args")
                 if name in opts:
-                    return None, None, f"[ERROR] {name} 給了兩次（{opts[name]!r} 與 {val!r}），只能給一次。{tail}"
+                    return None, None, ToolError(f"[ERROR] {name} 給了兩次（{opts[name]!r} 與 {val!r}），只能給一次。{tail}", "args")
                 opts[name] = val
                 continue
             if name in flags and not eq:
                 opts[name] = True
                 i += 1
                 continue
-            return None, None, f"[ERROR] 不認識的選項 {tok}。{tail}"
+            return None, None, ToolError(f"[ERROR] 不認識的選項 {tok}。{tail}", "args")
         if re.match(r"^-[A-Za-z]", tok):
-            return None, None, f"[ERROR] 不認識的選項 {tok}（這個技能的選項都是 -- 開頭）。{tail}"
+            return None, None, ToolError(f"[ERROR] 不認識的選項 {tok}（這個技能的選項都是 -- 開頭）。{tail}", "args")
         pos.append(tok)
         i += 1
     return pos, opts, None
@@ -155,16 +161,16 @@ def resolve_url(svc, raw=None):
     text = str(raw).strip()
     fix = f"下一步：--url 寫成 http://主機:port（例如 {svc.default}），或修正環境變數 {svc.env}。"
     if not text:
-        return None, f"[ERROR] {source} 的 {svc.title} 位址是空的。{fix}"
+        return None, ToolError(f"[ERROR] {source} 的 {svc.title} 位址是空的。{fix}", "args")
     if "://" not in text:
         text = "http://" + text
     try:
         u = urlparse(text)
         port = u.port
     except ValueError as e:
-        return None, f"[ERROR] {source} 的 {svc.title} 位址 {raw!r} 不合法（{e}）。{fix}"
+        return None, ToolError(f"[ERROR] {source} 的 {svc.title} 位址 {raw!r} 不合法（{e}）。{fix}", "args")
     if u.scheme not in ("http", "https") or not u.hostname:
-        return None, f"[ERROR] {source} 的 {svc.title} 位址 {raw!r} 不合法（要 http://主機:port）。{fix}"
+        return None, ToolError(f"[ERROR] {source} 的 {svc.title} 位址 {raw!r} 不合法（要 http://主機:port）。{fix}", "args")
     netloc = u.hostname if ":" not in u.hostname else f"[{u.hostname}]"
     if port:
         netloc += f":{port}"
@@ -176,9 +182,9 @@ def parse_seconds(value, name, lo=1, hi=MAX_WATCH_SECONDS):
     try:
         val = int(str(value).strip())
     except (TypeError, ValueError):
-        return None, f"[ERROR] {name} 要接秒數（整數 {lo}～{hi}），收到 {value!r}。"
+        return None, ToolError(f"[ERROR] {name} 要接秒數（整數 {lo}～{hi}），收到 {value!r}。", "args")
     if not lo <= val <= hi:
-        return None, f"[ERROR] {name} 要介於 {lo}～{hi} 秒（上限低於系統總逾時 600 秒），收到 {val}。"
+        return None, ToolError(f"[ERROR] {name} 要介於 {lo}～{hi} 秒（上限低於系統總逾時 600 秒），收到 {val}。", "args")
     return val, None
 
 
@@ -197,8 +203,8 @@ def clip(text, n):
 
 # ---------------------------------------------------------------- HTTP（只有 GET）
 def _unreachable(svc, url, reason):
-    return (f"[ERROR] 連不上 {svc.title} {url}（{reason}）。{svc.how}。下一步：確認它有在跑，或用 --url 位址"
-            f"（環境變數 {svc.env}）指到正確的位址；連不上時不要原樣重試。")
+    return ToolError(f"[ERROR] 連不上 {svc.title} {url}（{reason}）。{svc.how}。下一步：確認它有在跑，或用 --url 位址"
+                     f"（環境變數 {svc.env}）指到正確的位址；連不上時不要原樣重試。", "env")
 
 
 def http_get(svc, base_url, path, timeout=HTTP_TIMEOUT_SECONDS):
@@ -213,17 +219,19 @@ def http_get(svc, base_url, path, timeout=HTTP_TIMEOUT_SECONDS):
         except Exception:   # noqa: BLE001
             detail = ""
         if e.code == 503:
-            return e.code, detail, (f"[ERROR] {svc.title} 回應 HTTP 503：服務還沒就緒（剛啟動）。"
-                                    f"下一步：等 5 秒再試一次；還是 503 就請使用者檢查 {svc.title}。{detail}")
+            return e.code, detail, ToolError(f"[ERROR] {svc.title} 回應 HTTP 503：服務還沒就緒（剛啟動）。"
+                                             f"下一步：等 5 秒再試一次；還是 503 就請使用者檢查 {svc.title}。{detail}", "env")
         if e.code in (404, 405):
-            return e.code, detail, (f"[ERROR] {svc.title} 回應 HTTP {e.code}：{url} 沒有這個端點（位址指到別的服務，或這個版本沒有它）。"
-                                    f"下一步：確認 --url（環境變數 {svc.env}）指的是 {svc.title}；api_query {svc.name} 看這個服務有哪些查詢。{detail}")
-        return e.code, detail, f"[ERROR] {svc.title} 回應 HTTP {e.code}：{detail or e.reason}。下一步：稍後再試一次；持續發生請使用者檢查 {svc.title}。"
+            return e.code, detail, ToolError(f"[ERROR] {svc.title} 回應 HTTP {e.code}：{url} 沒有這個端點（位址指到別的服務，或這個版本沒有它）。"
+                                             f"下一步：確認 --url（環境變數 {svc.env}）指的是 {svc.title}；api_query {svc.name} 看這個服務有哪些查詢。{detail}",
+                                             "env")
+        return e.code, detail, ToolError(f"[ERROR] {svc.title} 回應 HTTP {e.code}：{detail or e.reason}。下一步：稍後再試一次；持續發生請使用者檢查 {svc.title}。",
+                                         "env")
     except urllib.error.URLError as e:
         reason = e.reason
         if isinstance(reason, (socket.timeout, TimeoutError)) or "timed out" in str(reason).lower():
-            return None, "", (f"[ERROR] 等 {svc.title} {url} 回應逾時（{timeout} 秒）：服務可能卡住或網路不通。"
-                              f"下一步：確認 {svc.title} 的狀態（主機能不能連到它）後再試一次。")
+            return None, "", ToolError(f"[ERROR] 等 {svc.title} {url} 回應逾時（{timeout} 秒）：服務可能卡住或網路不通。"
+                                       f"下一步：確認 {svc.title} 的狀態（主機能不能連到它）後再試一次。", "timeout")
         if isinstance(reason, ConnectionRefusedError):
             return None, "", _unreachable(svc, url, "連線被拒絕：這個 port 沒有服務在聽")
         if isinstance(reason, socket.gaierror):
@@ -232,7 +240,7 @@ def http_get(svc, base_url, path, timeout=HTTP_TIMEOUT_SECONDS):
     except (http.client.HTTPException, ConnectionError) as e:
         return None, "", _unreachable(svc, url, f"對方中途關閉連線（{type(e).__name__}）：那個 port 不是 {svc.title}，或服務當掉了")
     except (socket.timeout, TimeoutError):
-        return None, "", f"[ERROR] 等 {svc.title} {url} 回應逾時（{timeout} 秒）。下一步：確認 {svc.title} 的狀態後再試一次。"
+        return None, "", ToolError(f"[ERROR] 等 {svc.title} {url} 回應逾時（{timeout} 秒）。下一步：確認 {svc.title} 的狀態後再試一次。", "timeout")
     except (OSError, ValueError) as e:
         return None, "", _unreachable(svc, url, f"{type(e).__name__}: {e}")
 
@@ -245,13 +253,17 @@ def http_get_json(svc, base_url, path, timeout=HTTP_TIMEOUT_SECONDS):
     try:
         return status, json.loads(text or "null"), None
     except ValueError:
-        return status, None, (f"[ERROR] {svc.title} {path} 的回應不是 JSON（{clip(text, 120)}）：位址可能指到別的服務。"
-                              f"下一步：確認 --url（環境變數 {svc.env}）指的是 {svc.title}。")
+        return status, None, ToolError(f"[ERROR] {svc.title} {path} 的回應不是 JSON（{clip(text, 120)}）：位址可能指到別的服務。"
+                                       f"下一步：確認 --url（環境變數 {svc.env}）指的是 {svc.title}。", "env")
 
 
 # ---------------------------------------------------------------- 迷你 WebSocket 客戶端（推送）
 class WsError(Exception):
-    pass
+    """推送連不上、斷了：str(e) 是 [ERROR] 的文字，kind 是收據的種類（沒給用文字帶的，再沒有是 env）。"""
+
+    def __init__(self, text, kind=None):
+        super().__init__(text)
+        self.kind = kind or getattr(text, "kind", None) or "env"
 
 
 class _WsEnd(Exception):
@@ -263,7 +275,7 @@ def _ws_connect(svc, base_url, path, timeout=WS_TIMEOUT_SECONDS):
     u = urlparse(base_url)
     where = f"{base_url}{path}"
     if u.scheme == "https":
-        raise WsError("[ERROR] 推送（WebSocket）只支援 http:// 的位址（沒有實作 TLS）。下一步：--url 改用 http:// 位址。")
+        raise WsError("[ERROR] 推送（WebSocket）只支援 http:// 的位址（沒有實作 TLS）。下一步：--url 改用 http:// 位址。", "args")
     host, port = u.hostname or "localhost", u.port or 80
     full_path = (u.path.rstrip("/") + path) or "/"
     key = base64.b64encode(os.urandom(16)).decode()
@@ -295,7 +307,7 @@ def _ws_connect(svc, base_url, path, timeout=WS_TIMEOUT_SECONDS):
     except socket.timeout:
         s.close()
         raise WsError(f"[ERROR] {where} 接受了連線，但 {timeout} 秒內沒有完成 WebSocket 握手：那個 port 不是 {svc.title}，或服務卡住了。"
-                      f"下一步：確認 --url（環境變數 {svc.env}）指的是 {svc.title}；位址正確就請使用者檢查 {svc.title}。") from None
+                      f"下一步：確認 --url（環境變數 {svc.env}）指的是 {svc.title}；位址正確就請使用者檢查 {svc.title}。", "timeout") from None
     except WsError:
         s.close()
         raise
@@ -453,7 +465,7 @@ class WsStream:
                 if raw is None:
                     if not self.count:
                         raise WsError(f"[ERROR] {where} 接受了連線，但 {self.timeout} 秒內沒有送出任何一幀（推送異常或卡住）。"
-                                      f"下一步：稍等幾秒再試一次；持續發生請使用者檢查 {self.svc.title}。")
+                                      f"下一步：稍等幾秒再試一次；持續發生請使用者檢查 {self.svc.title}。", "timeout")
                     if end_at is not None and now >= end_at:
                         self.end = "duration"
                     else:
@@ -504,5 +516,5 @@ def ws_first(svc, base_url, path):
             for _, data in ws.frames():
                 return data, None
     except WsError as e:
-        return None, str(e)
-    return None, f"[ERROR] {svc.title} 的 {path} 沒有送出任何一幀。下一步：稍等幾秒再試一次；持續發生請使用者檢查 {svc.title}。"
+        return None, ToolError(str(e), e.kind)
+    return None, ToolError(f"[ERROR] {svc.title} 的 {path} 沒有送出任何一幀。下一步：稍等幾秒再試一次；持續發生請使用者檢查 {svc.title}。", "env")

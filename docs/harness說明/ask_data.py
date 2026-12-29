@@ -425,7 +425,7 @@ def collect(d, ref):
                 ("picks[].matter", "目錄的編號；挑「手冊沒有」就改讓它從技能清單自己查", ("agent_core/domain_session/handbook.py", "def plan"), at("run"), "程式")]))
     station("run", "照做", "程式照那一節寫的做：填名字、執行、存成 #1", "程式", "技能＋檢索", "挑好了：手冊那一節的〈做法〉程式照著做，不叫 AI 選技能、填參數",
             [("agent_core/domain_session/handbook.py", "def plan", "〈做法〉的格子填上這一句的名字"), ("agent_core/execution/guard.py", "def guard_check", "會改狀態的先問人（這一節沒有）"),
-             ("skills_system/scripts/status_check_cmd.py", "def main", "技能的腳本"), ("agent_core/retrieval/status.py", "def ask", "看名字決定：車、工作包、站"),
+             ("skills_system/scripts/status_check_cmd.py", "def execute", "技能的腳本"), ("agent_core/retrieval/status.py", "def ask", "看名字決定：車、工作包、站"),
              ("agent_core/retrieval/walker.py", "class Walker", "照流程卡從第一筆走到現在"), ("agent_core/records/archive.py", "def _archive_tool_result", "結果全文存成 #編號")],
             [("skills_system/rmf_dispatch/HANDBOOK.md", f"〈{part['ask'].split('、')[0]}〉的做法"), ("skills_system/rmf_dispatch/rmf.service.json", "去哪裡讀：網頁、事件資料庫"),
              ("skills_system/rmf_dispatch/FLOWS.md", "工作包有哪幾步、每個字的意思"), ("skills_system/rmf_dispatch/dictionary.json", "事件代碼與點的說法")],

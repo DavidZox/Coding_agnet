@@ -4,6 +4,7 @@ title: 語音轉文字
 description: 把音檔（--file）轉成文字；使用者要用說的時候也可以用麥克風錄音後辨識（faster-whisper）。
 version: 2.0.0
 dependencies: ["faster_whisper", "arecord 或 ffmpeg.exe（只有麥克風模式要）"]
+receipt: {"counts": ["segments", "chars"], "items": [], "fields": ["source", "transcript", "language", "audio_seconds"]}
 review: {"source": "音檔或麥克風（語音辨識）", "kind": "通用"}
 ---
 

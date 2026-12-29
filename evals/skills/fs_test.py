@@ -17,7 +17,9 @@ import sys
 import tempfile
 import threading
 import time
+from unittest import mock
 
+import receipts
 from selftest import SCRIPTS, Skip, assert_error, first_line, run_script
 
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
@@ -54,6 +56,14 @@ def _env(d, **extra):
 def run(name, *args, d, **extra):
     rc, out = run_script(name, *args, cwd=d, env=_env(d, **extra), timeout=120)
     return out
+
+
+def run_receipt(name, *args, d, **extra):
+    """跑腳本、讀它的收據 → (給 AI 的字, 收據)；收據寫在被測的目錄外面。"""
+    path = os.path.join(tempfile.mkdtemp(prefix="skills_fs_receipt_"), "receipt.json")
+    out = run(name, *args, d=d, AGENT_RECEIPT_PATH=path, **extra)
+    with open(path, encoding="utf-8") as f:
+        return out, json.load(f)
 
 
 def run_raw(name, raw, d, **extra):
@@ -811,6 +821,19 @@ def t_csv_head_cap_and_errors():
     assert_error(run("csv_query_cmd.py", "bat.csv", "--avg", "robot", d=d), "沒有數值", "下一步")
 
 
+def t_csv_timeout_receipt():
+    """csv_query：整個查詢超過上限（表格太大）回 [ERROR] 逾時、不會卡住，收據記 timeout（同一個行程走腳本的進入點；上限換成 1 秒、
+    表格太大換成查詢要 5 秒）"""
+    if SCRIPTS not in sys.path:
+        sys.path.insert(0, SCRIPTS)
+    import csv_query_cmd as m
+    start = time.monotonic()
+    with mock.patch.object(m, "TIMEOUT_SECONDS", 1), mock.patch.object(m, "_query", lambda argv: time.sleep(5)):
+        out, r = receipts.once(m, "csv_query", ["big.csv"])
+    assert_error(out, "csv_query 逾時（超過 1 秒）", "search_text")
+    assert r["error_kind"] == "timeout" and time.monotonic() - start < 4, (r, time.monotonic() - start)
+
+
 # ================================================================ file_ops
 def t_fileops_option_order_no_corruption():
     """file_ops：--new 在 --old 前面也對（以前把 `0.3" --old "max_vel_x: 0.5` 寫進檔案）；內容在路徑前面也對（以前建出名為 --text 的檔案）"""
@@ -947,9 +970,8 @@ class WhisperModel:
         if open(path, "rb").read(4) != b"RIFF":
             raise ValueError("Invalid data found when processing input")
         def gen():
-            for i in range(3):
-                if os.environ.get("FAKE_STT_SLOW"):
-                    time.sleep(2)
+            for i in range(0 if os.environ.get("FAKE_STT_EMPTY") else 3):
+                time.sleep(float(os.environ.get("FAKE_STT_SLOW") or 0))
                 yield _Seg(i * 1.4, i * 1.4 + 1.4, f" 第{i + 1}段")
         return gen(), _Info()
 '''
@@ -982,13 +1004,20 @@ def t_stt_file_mode_writes_to_logs():
 
 
 def t_stt_timeout_partial_and_errors():
-    """stt_engine：辨識逾時保留已經辨識出的段落（不是全部）；找不到音檔、無法解碼、不認識的參數是 [ERROR]"""
+    """stt_engine：辨識逾時保留已經辨識出的段落（不是全部；收據 pass、truncated），一段都沒有才是 [ERROR] 逾時（收據 timeout）；
+    沒有語音是 [PASS]（收據 empty）；找不到音檔、無法解碼、不認識的參數是 [ERROR]"""
     d = _tmp()
     _w(d, "a.wav", b"RIFF0000WAVE")
     _w(d, "b.mp3", b"junk")
     fake = _fake_whisper(d)
-    out = run("stt_engine_cmd.py", "--file", "a.wav", "--timeout", "3", d=d, PYTHONPATH=fake, FAKE_STT_SLOW="1")
+    out, r = run_receipt("stt_engine_cmd.py", "--file", "a.wav", "--timeout", "3", d=d, PYTHONPATH=fake, FAKE_STT_SLOW="2")
     assert out.startswith("[PASS] 語音辨識逾時（3 秒）沒有做完") and "不是全部" in first_line(out) and "第1段" in out, out
+    assert r["status"] == "pass" and r["truncated"] and r["counts"]["segments"] >= 1, r
+    out, r = run_receipt("stt_engine_cmd.py", "--file", "a.wav", "--timeout", "1", d=d, PYTHONPATH=fake, FAKE_STT_SLOW="5")
+    assert_error(out, "語音辨識逾時（1 秒內沒有辨識出任何一段", "--timeout 加大")
+    assert r["error_kind"] == "timeout", r
+    out, r = run_receipt("stt_engine_cmd.py", "--file", "a.wav", d=d, PYTHONPATH=fake, FAKE_STT_EMPTY="1")
+    assert out.startswith("[PASS] 辨識完成，但沒有偵測到任何語音內容") and r["status"] == "empty" and r["counts"]["segments"] == 0, (out, r)
     assert_error(run("stt_engine_cmd.py", "--file", "c.wav", d=d, PYTHONPATH=fake), "找不到音檔", "a.wav")
     assert_error(run("stt_engine_cmd.py", "--file", "b.mp3", d=d, PYTHONPATH=fake), "無法解碼", "下一步")
     assert_error(run("stt_engine_cmd.py", "--bogus", d=d), "不認識的參數", "用法")

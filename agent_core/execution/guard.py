@@ -5,6 +5,7 @@
 哪些技能要擋見 config.GUARDED_SKILLS；各技能的查詢用法放行（docker_runcmd／host_runcmd 的唯讀指令、docker_ctl status、ROS2_param get…），
 參數一律照腳本自己的解析（_guard_parse）判斷，不另外解析。
 參數錯的腳本自己會拒絕執行，不用問；指令裡有沒代入的佔位符（{…}）看不出實際做什麼，不放行。"""
+import importlib
 import os
 import re
 import shlex
@@ -127,6 +128,11 @@ def is_readonly_shell(command):
     return bool(segments) and all(_segment_readonly(s) for s in segments)
 
 
+
+# 照腳本自己的 parse_args 判斷的技能（_guard_parse；腳本是 skills_system/scripts/<技能>_cmd.py）
+_PARSED = ("docker_runcmd", "docker_ctl", "ROS2_param", "ROS2_topic_pub", "ROS2_domain_id", "ROS2_workspace_env", "docker_est")
+
+
 class GuardMixin:
 
     def _guard_exempt(self, skill, args):
@@ -135,8 +141,8 @@ class GuardMixin:
         （框架討論紀錄第 54 輪的（b））。"""
         if skill == "docker_runcmd":                   # 指令照腳本的解析取（以前關卡自己解析：沒加引號的 `mkdir test` 被當成「容器 mkdir、指令 test」放行）
             p = self._guard_parse(skill, args)
-            if p.get("error"):                         # 參數錯、不會自己結束的指令：腳本不執行，不必問
-                return p.get("error_kind") in ("usage", "refused")
+            if p.get("error"):                         # 參數錯、不會自己結束的指令：腳本不執行，不必問（對不到容器、查不到容器清單跟 docker 的現況有關：要問）
+                return not p.get("from_docker")
             command = p.get("command") or ""
             return "{" not in command and is_readonly_shell(command)   # 含 {…}（例如沒代入的佔位符）看不出實際指令，不放行
         if skill == "host_runcmd":                     # 主機上的唯讀指令（ls、cat、docker ps／logs、git status…）不用問；指令照腳本的解析取
@@ -145,7 +151,7 @@ class GuardMixin:
             return not err and "{" not in command and is_readonly_shell(command)
         if skill == "docker_ctl":                      # status／logs／inspect／env 是唯讀的
             p = self._guard_parse(skill, args)
-            return bool(p.get("readonly")) or (bool(p.get("error")) and p.get("error_kind") == "usage")
+            return bool(p.get("readonly")) or (bool(p.get("error")) and not p.get("from_docker"))
         if skill == "ROS2_param":                      # list／get 是唯讀的（容器名稱可以在最前面）
             p = self._guard_parse(skill, args)
             return bool(p.get("readonly")) or bool(p.get("error"))
@@ -163,35 +169,19 @@ class GuardMixin:
         return False
 
     def _guard_parse(self, skill, args):
-        """照腳本自己的參數解析（各腳本的 parse_args／parse_cli，純函式、不執行任何動作）→ dict（至少有 error）。目標容器用 harness
+        """照腳本自己的參數解析（parse_args：純函式、不執行任何動作；回 (結果, 錯誤)）→ dict（至少有 error）。目標容器用 harness
         的狀態（腳本是從環境變數讀）；docker_runcmd／docker_ctl 要判斷第一個參數是不是容器時會查一次容器清單。"""
-        target = getattr(self, "target_container", "") or ""
+        if skill not in _PARSED:
+            return {"error": None}
         try:
-            if skill == "docker_runcmd":
-                from skills_system.scripts.docker_runcmd_cmd import parse_args
-                return parse_args(args, target=target)
-            if skill == "docker_ctl":
-                from skills_system.scripts.docker_ctl_cmd import parse_args
-                return parse_args(args, target=target)
-            if skill == "ROS2_param":
-                from skills_system.scripts.ROS2_param_cmd import parse_cli
-                return parse_cli(args, resolve=False)
-            if skill == "ROS2_topic_pub":
-                from skills_system.scripts.ROS2_topic_pub_cmd import parse_cli
-                return parse_cli(args, resolve=False)
-            if skill == "ROS2_domain_id":
-                from skills_system.scripts.ROS2_domain_id_cmd import parse_cli
-                return parse_cli(args)
-            if skill == "ROS2_workspace_env":
-                from skills_system.scripts.ROS2_workspace_env_cmd import parse_args
-                return parse_args(args)
-            if skill == "docker_est":
-                from skills_system.scripts.docker_est_cmd import parse
-                opts, err = parse(args)
-                return dict(opts or {}, error=err)
+            parse_args = importlib.import_module(f"skills_system.scripts.{skill}_cmd").parse_args
+            if skill in ("docker_runcmd", "docker_ctl"):
+                out, err = parse_args(args, target=getattr(self, "target_container", "") or "")
+            else:
+                out, err = parse_args(args)
+            return dict(out or {}, error=err)
         except Exception as e:   # noqa: BLE001  解析不了就當成要確認（寧可多問一次）
             return {"error": None, "parse_failed": f"{type(e).__name__}: {e}"}
-        return {"error": None}
 
     def guard_check(self, parsed):
         """這一輪的 action 執行前需不需要使用者確認。回傳 None（不需要），或

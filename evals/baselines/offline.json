@@ -5,9 +5,9 @@
   "total": 36
  },
  "containers_sandbox": {
-  "label": "列執行中的容器時第一行說另外有哪幾個停著（待辦 #119；技能 +1：t_list_not_running）（2026-12-22）",
-  "passed": 31,
-  "total": 31
+  "label": "標準框架第 1 步後半：容器接開發用沙盒 31 → 33（重播那一題與整套跑完的收據核對）（2026-12-29）",
+  "passed": 33,
+  "total": 33
  },
  "domain_selftest": {
   "label": "標準框架第 1 步前半（第一百一十八次之二）（2026-12-29）",
@@ -55,13 +55,13 @@
   "total": 20
  },
  "skills": {
-  "label": "錨點、請它記住的事、第一關只給有關的挑（2026-12-24）",
-  "passed": 137,
-  "total": 137
+  "label": "標準框架第 1 步後半：技能 137 → 140（t_receipts_fake_docker、t_csv_timeout_receipt、整套跑完的收據核對）（2026-12-29）",
+  "passed": 140,
+  "total": 140
  },
  "skills_sandbox": {
-  "label": "凍結工具的自我測試：api 組加 t_rmf_hidden_fields（12-12 加的，整理之後第一次跑 --tools）（2026-12-18）",
-  "passed": 18,
-  "total": 18
+  "label": "標準框架第 1 步後半：API 接維運沙盒 18 → 20（t_package_names 與整套跑完的收據核對；t_sandbox_resources 的期望照 12-23 讀法檔的欄名）（2026-12-29）",
+  "passed": 20,
+  "total": 20
  }
 }

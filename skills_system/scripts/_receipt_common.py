@@ -2,7 +2,8 @@
 
 harness 執行腳本時用環境變數 AGENT_RECEIPT_PATH 指定收據寫到哪個檔案（agent_core/execution/dispatch.py 的 _exec_script）；沒有設定就不寫，
 直接在終端機跑腳本跟以前一樣。腳本的 execute(argv) 回傳給模型的文字，另外：
-- 錯誤的出口：`return fail(text, "args")`（text 是 _path_common.resolve 這類共用層回的 ToolError 時，種類可以省略）；
+- 錯誤的出口：`return fail(text, "args")`（text 是 _path_common.resolve 這類共用層回的 ToolError 時，種類可以省略；漏了種類不會當掉：
+  文字照舊回，收據記成 parse——給模型的字不能因為收據而變，小考照收據的種類抓）；共用層的錯誤後面要接用法、下一步時用 `extend`（種類照舊）；
 - 成功的出口：`result("pass" 或 "empty", counts={...}, items=[...], truncated=..., 其他欄位)`，再回傳文字；
 - 進入點：`main(execute, "<技能名稱>")`。
 
@@ -47,12 +48,21 @@ def _near(text):
 
 
 def fail(text, kind=None):
-    """記下 error 的收據，回傳原本的文字（呼叫端照舊 return 它）。kind 省略時用 ToolError 帶的種類。"""
+    """記下 error 的收據，回傳原本的文字（呼叫端照舊 return 它）。kind 省略時用 ToolError 帶的種類；都沒有時文字照舊、收據記成 parse
+    （寫腳本的漏了種類：給模型的字不變，小考照收據抓出來）。"""
     kind = kind or getattr(text, "kind", None)
-    assert kind in ERROR_KINDS, (kind, str(text)[:120])
     _state.clear()
+    if kind not in ERROR_KINDS:
+        _state.update(status="error", error_kind="parse", note="腳本沒有寫錯誤的種類")
+        return ToolError(text, "parse")
     _state.update(status="error", error_kind=kind, **_near(text))
     return ToolError(text, kind, getattr(text, "near", None))
+
+
+def extend(err, extra, kind=None):
+    """共用層回的錯誤（ToolError）後面接上 extra（用法、下一步）：種類與相近的路徑照舊（直接用 + 接會變回一般的 str、種類就丟了）。
+    err 不是 ToolError 時用 kind。"""
+    return ToolError(str(err) + extra, getattr(err, "kind", None) or kind or "parse", getattr(err, "near", None))
 
 
 def result(status, counts=None, items=None, truncated=False, **fields):

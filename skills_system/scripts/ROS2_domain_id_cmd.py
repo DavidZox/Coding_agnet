@@ -7,7 +7,7 @@ v2（2026-10-23）重寫：
   回「沒有任何錯誤訊息」。
 - 設定（set，會先請使用者確認）是交易式的：先備份 ~/.bashrc → 換掉 export ROS_DOMAIN_ID 那一行 → 開一個新的 shell 驗證 →
   不對就還原備份、回 [ERROR]（狀態沒有改變）。只影響之後新開的 shell（ROS2_* 技能、終端機）；正在跑的節點不受影響。
-- 參數（parse_cli，純函式，guard 用 action 判斷）：[容器名稱] [get]｜[容器名稱] set <N>｜舊寫法 [容器名稱] <N>（＝set）。"""
+- 參數（parse_args，純函式，guard 用 action 判斷）：[容器名稱] [get]｜[容器名稱] set <N>｜舊寫法 [容器名稱] <N>（＝set）。"""
 import os
 import shlex
 import sys
@@ -15,6 +15,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _docker_common import (ROS_SOURCE, WS_GLOB, clip, describe_failure, exec_in_container,  # noqa: E402
                             inspect_container, split_container_arg, with_target_marker, workspace_source)
+from _receipt_common import extend, fail, main, result  # noqa: E402
 
 TIMEOUT_SECONDS = 20
 MAX_DOMAIN = 232
@@ -28,13 +29,13 @@ USAGE = (
 _SKIP_COMM = {"bash", "sh", "dash", "zsh", "timeout", "sleep", "tail", "cat", "tr", "sed", "grep", "cut", "ps", "head", "sort"}
 
 
-def parse_cli(argv):
-    """→ {"container_arg", "action"（get／set）, "domain"（int 或 None）, "error"}；不查 docker。"""
-    res = {"container_arg": "", "action": "get", "domain": None, "error": None}
+def parse_args(argv):
+    """→ ({"container_arg", "action"（get／set）, "domain"（int 或 None）}, None) 或 (同一個 dict, [ERROR]…)；不查 docker。"""
+    res = {"container_arg": "", "action": "get", "domain": None}
     args = [a.strip() for a in argv if a.strip()]
     if any(a.startswith("-") and not a.lstrip("-").isdigit() for a in args):
         bad = next(a for a in args if a.startswith("-"))
-        return dict(res, error=f"[ERROR] 不認識的選項 {bad}（這個技能沒有選項）。\n{USAGE}")
+        return res, f"[ERROR] 不認識的選項 {bad}（這個技能沒有選項）。\n{USAGE}"
     if args and args[0].lower() not in ("get", "set") and not args[0].lstrip("-").isdigit():
         res["container_arg"], args = args[0], args[1:]
     if args and args[0].lower() in ("get", "set"):
@@ -43,17 +44,17 @@ def parse_cli(argv):
         res["action"] = "set"     # 舊寫法：[容器名稱] <N>
     if res["action"] == "get":
         if args:
-            return dict(res, error=f"[ERROR] 查詢不需要其他參數，收到 {' '.join(args)}。\n{USAGE}")
-        return res
+            return res, f"[ERROR] 查詢不需要其他參數，收到 {' '.join(args)}。\n{USAGE}"
+        return res, None
     if len(args) != 1:
-        return dict(res, error=f"[ERROR] set 後面要一個 domain（0～{MAX_DOMAIN} 的整數）。\n{USAGE}")
+        return res, f"[ERROR] set 後面要一個 domain（0～{MAX_DOMAIN} 的整數）。\n{USAGE}"
     try:
         dom = int(args[0])
     except ValueError:
-        return dict(res, error=f"[ERROR] ROS_DOMAIN_ID 必須是整數（0～{MAX_DOMAIN}），收到 {args[0]!r}。\n{USAGE}")
+        return res, f"[ERROR] ROS_DOMAIN_ID 必須是整數（0～{MAX_DOMAIN}），收到 {args[0]!r}。\n{USAGE}"
     if not 0 <= dom <= MAX_DOMAIN:
-        return dict(res, error=f"[ERROR] ROS_DOMAIN_ID 超出範圍（0～{MAX_DOMAIN}），收到 {dom}。\n{USAGE}")
-    return dict(res, domain=dom)
+        return res, f"[ERROR] ROS_DOMAIN_ID 超出範圍（0～{MAX_DOMAIN}），收到 {dom}。\n{USAGE}"
+    return dict(res, domain=dom), None
 
 
 def _shell_probe(container):
@@ -183,25 +184,26 @@ def run_domain_id(container, action="get", dom=None):
     if action == "get":
         res = exec_in_container(container, query_command(container), TIMEOUT_SECONDS, need_bash=True)
         if res["kind"] != "ok":
-            return describe_failure(res, f"查詢{what}", TIMEOUT_SECONDS, container=container)
+            return fail(describe_failure(res, f"查詢{what}", TIMEOUT_SECONDS, container=container))
         data = parse_probe(res["out"])
         concl, lines = domain_report(container, data, _env_domain(container))
+        result("pass", action="get", container=container, domain=data.get("shell"))
         return with_target_marker("\n".join([f"[PASS] {what}：{concl}"] + lines), container)
     res = exec_in_container(container, set_command(container, dom), TIMEOUT_SECONDS + 10, need_bash=True)
     data = parse_probe(res.get("out"))
     if res["kind"] in ("launch_error", "host_timeout", "timeout", "killed"):
-        return describe_failure(res, f"設定{what}", TIMEOUT_SECONDS + 10, container=container) + \
-            "\n（逾時發生在寫入前或驗證中：~/.bashrc 可能留有備份 ~/.bashrc.cah_bak，請用 docker_runcmd 確認）"
+        return fail(extend(describe_failure(res, f"設定{what}", TIMEOUT_SECONDS + 10, container=container),
+                           "\n（逾時發生在寫入前或驗證中：~/.bashrc 可能留有備份 ~/.bashrc.cah_bak，請用 docker_runcmd 確認）"))
     old = data.get("old")
     if data.get("err"):
-        return (f"[ERROR] 設定{what}失敗：{data['err']}；~/.bashrc 沒有改變（原本新開的 shell＝{_d(old)}）。"
-                f"下一步：用 docker_runcmd \"ls -l ~/.bashrc; id\" 看權限；沒有寫入權限就請使用者處理")
+        return fail((f"[ERROR] 設定{what}失敗：{data['err']}；~/.bashrc 沒有改變（原本新開的 shell＝{_d(old)}）。"
+                     f"下一步：用 docker_runcmd \"ls -l ~/.bashrc; id\" 看權限；沒有寫入權限就請使用者處理"), "env")
     if data.get("fail") is not None or res["kind"] != "ok":
         got = data.get("fail")
-        return (f"[ERROR] 已把 ~/.bashrc 改成 export ROS_DOMAIN_ID={dom}，但新開的 shell 驗證出來是 {_d(got)}："
-                f"~/.bashrc 後面的設定、/etc/bash.bashrc 或 Workspace 又設了別的值；已還原 ~/.bashrc，狀態沒有改變"
-                f"（仍是 {_d(old)}）。下一步：docker_runcmd \"grep -n ROS_DOMAIN_ID ~/.bashrc /etc/bash.bashrc\" 找是誰設的，"
-                f"告訴使用者")
+        return fail((f"[ERROR] 已把 ~/.bashrc 改成 export ROS_DOMAIN_ID={dom}，但新開的 shell 驗證出來是 {_d(got)}："
+                     f"~/.bashrc 後面的設定、/etc/bash.bashrc 或 Workspace 又設了別的值；已還原 ~/.bashrc，狀態沒有改變"
+                     f"（仍是 {_d(old)}）。下一步：docker_runcmd \"grep -n ROS_DOMAIN_ID ~/.bashrc /etc/bash.bashrc\" 找是誰設的，"
+                     f"告訴使用者"), "env")
     concl, lines = domain_report(container, dict(data, shell=data.get("ok")), _env_domain(container))
     nodes = [p for p in data["procs"] if not p["daemon"]]
     warn = f"注意：{dom} 大於 {SAFE_DOMAIN}，Linux 上可能跟系統的臨時 port 衝突。" if dom > SAFE_DOMAIN else ""
@@ -214,23 +216,20 @@ def run_domain_id(container, action="get", dom=None):
                        f"只有使用者明確要求才做，不要為了讀到別的 domain 的訊息而重啟。")
     head = (f"[PASS] 已把{what} 設成 {dom}：寫入 ~/.bashrc（export ROS_DOMAIN_ID={dom}），新開的 shell 驗證是 {data.get('ok')}"
             f"（原本 {_d(old)}）。之後的 ROS2_* 技能與新開的終端機用 {dom}；docker_runcmd 的 bash -c 不讀 ~/.bashrc。{running}{warn}")
+    result("pass", action="set", container=container, domain=dom, changed=True)
     return with_target_marker("\n".join([head] + lines), container)
 
 
-def main(argv):
-    p = parse_cli(argv)
-    if p["error"]:
-        return p["error"]
+def execute(argv):
+    p, err = parse_args(argv)
+    if err:
+        return fail(err, "args")
     container, _rest, err = split_container_arg([p["container_arg"]] if p["container_arg"] else [], USAGE,
                                                 must=bool(p["container_arg"]))
     if err:
-        return err
+        return fail(err)
     return run_domain_id(container, p["action"], p["domain"])
 
 
 if __name__ == "__main__":
-    try:
-        print(main(sys.argv[1:]))
-    except Exception as e:      # noqa: BLE001
-        print(f"[ERROR] ROS2_domain_id 未預期的例外：{type(e).__name__}: {e}", file=sys.stderr)
-        sys.exit(1)
+    main(execute, "ROS2_domain_id")

@@ -14,9 +14,10 @@ import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _docker_common import (ROS_SOURCE, DOMAIN_COPY, ENV_REPORT, clip, describe_failure, domain_text,  # noqa: E402
-                            endless_command, exec_in_container, failure_reason, neutralize_markers, parse_ros_env,
-                            parse_timeout, split_container_arg, tail, with_target_marker)
+from _docker_common import (ROS_SOURCE, DOMAIN_COPY, ENV_REPORT, clip, command_failure_kind, describe_failure,  # noqa: E402
+                            domain_text, endless_command, exec_in_container, explain_error, failure_reason, neutralize_markers,
+                            parse_ros_env, parse_timeout, split_container_arg, tail, with_target_marker)
+from _receipt_common import extend, fail, main, result  # noqa: E402
 
 DEFAULT_TIMEOUT_SECONDS = 30
 MAX_TIMEOUT_SECONDS = 570
@@ -45,8 +46,8 @@ def normalize_workspace(path):
 
 
 def parse_args(argv):
-    """→ {"container_arg", "workspace", "command", "timeout", "discover", "error"}。不查 docker。"""
-    res = {"container_arg": "", "workspace": "", "command": "", "timeout": DEFAULT_TIMEOUT_SECONDS, "discover": False, "error": None}
+    """→ ({"container_arg", "workspace", "command", "timeout", "discover"}, None) 或 (同一個 dict, [ERROR]…)。不查 docker。"""
+    res = {"container_arg": "", "workspace": "", "command": "", "timeout": DEFAULT_TIMEOUT_SECONDS, "discover": False}
     args = [a for a in argv if a != ""]
     raw_timeout = None
     i = 0
@@ -55,14 +56,14 @@ def parse_args(argv):
         key, val = (a.split("=", 1) if a.startswith("--") and "=" in a else (a, None))
         if key in ("--discover", "-h", "--help"):
             if key != "--discover":
-                return dict(res, error=f"[ERROR] 這個技能沒有 {key}，用法如下（規格在 ROS2_workspace_env）。\n{USAGE}")
+                return res, f"[ERROR] 這個技能沒有 {key}，用法如下（規格在 ROS2_workspace_env）。\n{USAGE}"
             res["discover"] = True
             i += 1
             continue
         if key in ("--workspace", "--command", "--container", "--timeout"):
             if val is None:
                 if i + 1 >= len(args):
-                    return dict(res, error=f"[ERROR] {key} 後面需要值。\n{USAGE}")
+                    return res, f"[ERROR] {key} 後面需要值。\n{USAGE}"
                 val, i = args[i + 1], i + 2
             else:
                 i += 1
@@ -72,31 +73,31 @@ def parse_args(argv):
                 res[{"--workspace": "workspace", "--command": "command", "--container": "container_arg"}[key]] = val.strip()
             continue
         if a.startswith("-"):
-            return dict(res, error=f"[ERROR] 不認識的選項 {a}（選項只有 --workspace、--command、--container、--timeout、--discover）。\n{USAGE}")
+            return res, f"[ERROR] 不認識的選項 {a}（選項只有 --workspace、--command、--container、--timeout、--discover）。\n{USAGE}"
         if a.startswith(("/", "~")) and not res["workspace"]:
             res["workspace"] = a.strip()        # 只寫一個路徑：當成 --workspace
             i += 1
             continue
-        return dict(res, error=f"[ERROR] 多了參數 {a!r}：Workspace 用 --workspace、指令用 --command \"…\"（整串用引號包住）。\n{USAGE}")
+        return res, f"[ERROR] 多了參數 {a!r}：Workspace 用 --workspace、指令用 --command \"…\"（整串用引號包住）。\n{USAGE}"
     timeout, err = parse_timeout(raw_timeout, DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, name="--timeout")
     if err:
-        return dict(res, error=f"{err}\n{USAGE}")
+        return res, f"{err}\n{USAGE}"
     res["timeout"] = timeout
     if res["workspace"]:
         ws = normalize_workspace(res["workspace"])
         if not ws.startswith(("/", "~")):
-            return dict(res, error=(f"[ERROR] Workspace 要寫容器內的絕對路徑（/ 開頭），收到 {res['workspace']!r}。"
-                                    f"下一步：不知道路徑就用 --discover 列出容器裡的 Workspace。\n{USAGE}"))
+            return res, (f"[ERROR] Workspace 要寫容器內的絕對路徑（/ 開頭），收到 {res['workspace']!r}。"
+                         f"下一步：不知道路徑就用 --discover 列出容器裡的 Workspace。\n{USAGE}")
         if ws == "/":
-            return dict(res, error=f"[ERROR] Workspace 不能是根目錄 /。下一步：用 --discover 找。\n{USAGE}")
+            return res, f"[ERROR] Workspace 不能是根目錄 /。下一步：用 --discover 找。\n{USAGE}"
         res["workspace"] = ws
     if res["discover"] and (res["workspace"] or res["command"]):
-        return dict(res, error=f"[ERROR] --discover 只列出候選，不能跟 --workspace／--command 一起用。\n{USAGE}")
+        return res, f"[ERROR] --discover 只列出候選，不能跟 --workspace／--command 一起用。\n{USAGE}"
     if res["command"]:
         hint = endless_command(res["command"])
         if hint:
-            return dict(res, error=f"[ERROR] {hint}（這次沒有執行）")
-    return res
+            return res, f"[ERROR] {hint}（這次沒有執行）"
+    return res, None
 
 
 def _cd(ws):
@@ -173,16 +174,16 @@ def confirm(container, ws, command, timeout):
     info = parse_ws(out)
     where = f"容器 '{container}' "
     if info["state"] == "nodir":
-        return (f"[ERROR] {where}裡沒有 {ws} 這個目錄。下一步：ROS2_workspace_env --discover 列出容器裡有 install/setup.bash 的"
-                f" Workspace；找不到再問使用者路徑")
+        return fail((f"[ERROR] {where}裡沒有 {ws} 這個目錄。下一步：ROS2_workspace_env --discover 列出容器裡有 install/setup.bash 的"
+                     f" Workspace；找不到再問使用者路徑"), "args")
     if info["state"] == "nosetup":
         listing = "、".join(info["ls"][:12]) or "（空的）"
-        return (f"[ERROR] {where}的 {info.get('path') or ws} 存在，但沒有 install/setup.bash（還沒 colcon build，或不是 Workspace 的"
-                f"根目錄；底下有：{listing}）。下一步：--discover 找有 install/setup.bash 的路徑；要建置的話請使用者確認後用 "
-                f"docker_runcmd --timeout 540 \"cd {ws} && source /opt/ros/$ROS_DISTRO/setup.bash && colcon build\"")
+        return fail((f"[ERROR] {where}的 {info.get('path') or ws} 存在，但沒有 install/setup.bash（還沒 colcon build，或不是 Workspace 的"
+                     f"根目錄；底下有：{listing}）。下一步：--discover 找有 install/setup.bash 的路徑；要建置的話請使用者確認後用 "
+                     f"docker_runcmd --timeout 540 \"cd {ws} && source /opt/ros/$ROS_DISTRO/setup.bash && colcon build\""), "args")
     if info["state"] != "ok":
-        return describe_failure(res, f"載入{where}的 ROS 2 Workspace {ws}", timeout, container=container,
-                                timeout_hint="載入或指令太久：指令需要更久就加大 --timeout（上限 570）。")
+        return fail(describe_failure(res, f"載入{where}的 ROS 2 Workspace {ws}", timeout, container=container,
+                                     timeout_hint="載入或指令太久：指令需要更久就加大 --timeout（上限 570）。"))
     path = info.get("path") or ws
     marker = _marker(container, path)
     dom = domain_text(env, short=True)
@@ -190,6 +191,8 @@ def confirm(container, ws, command, timeout):
     if not command:
         body = (f"[PASS] 已確認{where}的 ROS 2 Workspace：{path}（{summary}；{dom}）。已記錄為目前的 Workspace："
                 f"之後的 ROS2_* 技能會自動載入它（自訂訊息型別才讀得到）。")
+        result("pass", counts={"packages": int(info["npkg"]) if (info.get("npkg") or "").isdigit() else 0},
+               workspace=path, container=container)
         return f"{with_target_marker(body, container).rstrip()}\n{marker}"
     s_tag, e_tag = f"__CAH_CMD_{tag}__", f"__CAH_END_{tag}__"
     cmd_out = out.split(s_tag, 1)[1] if s_tag in out else ""
@@ -201,9 +204,9 @@ def confirm(container, ws, command, timeout):
     what = f"`{clip(command, 100)}`"
     if kind in ("host_timeout", "timeout", "killed", "launch_error"):
         res["out"] = cmd_out
-        return (describe_failure(res, f"{where}載入 {path} 後執行 {what}", timeout, container=container,
-                                 timeout_hint="指令需要更久就加大 --timeout（上限 570）。")
-                + f"\n（Workspace 本身載入成功，已記錄）\n{marker}")
+        return fail(extend(describe_failure(res, f"{where}載入 {path} 後執行 {what}", timeout, container=container,
+                                            timeout_hint="指令需要更久就加大 --timeout（上限 570）。"),
+                           f"\n（Workspace 本身載入成功，已記錄）\n{marker}"))
     own_timeout = kind == "own_timeout" and re.search(r"(^|[\s;&|(])timeout\s", command) is not None
     if kind == "ok" or own_timeout:
         lines = [f"[PASS] 已在{where}載入 {path} 並執行 {what}（exit code {res['rc']}；{dom}）"
@@ -213,6 +216,8 @@ def confirm(container, ws, command, timeout):
             n = len(err.splitlines())
             lines += [f"## stderr（{n} 行" + ("，只列最後 15 行" if n > 15 else "") + "）", neutralize_markers(tail(err, 15, 3000))]
         lines.append(f"（Workspace 已確認並記錄：{summary}）")
+        result("pass" if cmd_out.strip() else "empty", counts={"exit_code": res["rc"], "lines": len(cmd_out.splitlines())},
+               workspace=path, container=container, command=command)
         return f"{with_target_marker(chr(10).join(lines), container).rstrip()}\n{marker}"
     reason = failure_reason(err, container, res["rc"])
     if "下一步" not in reason:
@@ -220,7 +225,7 @@ def confirm(container, ws, command, timeout):
     lines = [f"[ERROR] 已在{where}載入 {path}（Workspace 已確認並記錄），但 {what} 失敗（exit code {res['rc']}；{dom}）：{reason}"]
     if cmd_out:
         lines += [f"## 標準輸出（{len(cmd_out.splitlines())} 行）", cmd_out]
-    return "\n".join(lines) + f"\n{marker}"
+    return fail("\n".join(lines) + f"\n{marker}", command_failure_kind(err, res["rc"]))
 
 
 DISCOVER_CMD = (
@@ -235,8 +240,9 @@ DISCOVER_CMD = (
 
 def discover(container, timeout, reason=""):
     res = exec_in_container(container, DISCOVER_CMD, max(timeout, 30))
-    if res["kind"] not in ("ok", "error"):
-        return describe_failure(res, f"在容器 '{container}' 找 Workspace", max(timeout, 30), container=container)
+    # 找的指令自己非 0 結束不算失敗（看有沒有找到）；docker 認得的錯誤（暫停、沒在跑、找不到容器…）是根本沒找，照實說（以前說成「沒有找到」）
+    if res["kind"] not in ("ok", "error") or (res["kind"] == "error" and explain_error(res.get("err"), container)):
+        return fail(describe_failure(res, f"在容器 '{container}' 找 Workspace", max(timeout, 30), container=container))
     cands = []
     for ln in (res.get("out") or "").splitlines():
         if ln.startswith("@@C|"):
@@ -246,6 +252,7 @@ def discover(container, timeout, reason=""):
     current_c = (os.environ.get("ROS2_WORKSPACE_CONTAINER") or "").strip()
     scope = f"在 / 底下 {DISCOVER_DEPTH} 層內找，略過 /proc /sys /dev /usr /opt/ros"
     if not cands:
+        result("empty", counts={"workspaces": 0}, container=container)
         return with_target_marker(
             f"[PASS] {reason}容器 '{container}' 裡沒有找到任何有 install/setup.bash 的 Workspace（{scope}）：可能還沒 colcon build、"
             f"Workspace 在更深的目錄，或這個容器只用 /opt/ros。下一步：問使用者 Workspace 的路徑（或要不要先建置）", container)
@@ -258,13 +265,15 @@ def discover(container, timeout, reason=""):
         lines.append(f"{ws}  {npkg} 個套件{names}；{'有 src' if src else '沒有 src'}{mark}")
     lines.append("下一步：ROS2_workspace_env --workspace <路徑> 確認並記錄（之後的 ROS 2 技能會自動載入它）；"
                  "好幾個都像的話，選有 src、套件最多的，或問使用者")
+    result("pass", counts={"workspaces": len(cands)}, truncated=len(cands) >= DISCOVER_MAX, container=container,
+           items=[{"workspace": w, "packages": int(n) if n.isdigit() else 0, "src": s} for w, n, s, _pkgs in cands])
     return with_target_marker("\n".join(lines), container)
 
 
 def run(p):
     container, _rest, err = split_container_arg([p["container_arg"]] if p["container_arg"] else [], USAGE, must=bool(p["container_arg"]))
     if err:
-        return err
+        return fail(err)
     if p["discover"]:
         return discover(container, p["timeout"])
     ws = p["workspace"]
@@ -273,23 +282,19 @@ def run(p):
         if cur and cur_c == container:
             ws = normalize_workspace(cur)
         else:
-            return (f"[ERROR] --command 需要 --workspace（容器 '{container}' 還沒有記錄的 Workspace）。"
-                    f"下一步：先 ROS2_workspace_env --discover 找路徑，再加上 --workspace <路徑>。\n{USAGE}")
+            return fail((f"[ERROR] --command 需要 --workspace（容器 '{container}' 還沒有記錄的 Workspace）。"
+                         f"下一步：先 ROS2_workspace_env --discover 找路徑，再加上 --workspace <路徑>。\n{USAGE}"), "args")
     if not ws:
         return discover(container, p["timeout"], reason="沒有給 --workspace，先列出候選：")
     return confirm(container, ws, p["command"], p["timeout"])
 
 
-def main(argv):
-    p = parse_args(argv)
-    if p["error"]:
-        return p["error"]
+def execute(argv):
+    p, err = parse_args(argv)
+    if err:
+        return fail(err, "args")
     return run(p)
 
 
 if __name__ == "__main__":
-    try:
-        print(main(sys.argv[1:]))
-    except Exception as e:      # noqa: BLE001
-        print(f"[ERROR] ROS2_workspace_env 未預期的例外：{type(e).__name__}: {e}", file=sys.stderr)
-        sys.exit(1)
+    main(execute, "ROS2_workspace_env")

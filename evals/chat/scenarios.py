@@ -179,9 +179,9 @@ def _docker_ctl(args, agent):
     不會執行（確認關卡對參數本身錯的不問）；status 回狀態；其他回已經做了。"""
     from skills_system.scripts.docker_ctl_cmd import parse_args
     names = [line.split()[0] for line in containers_table().splitlines()[2:]]
-    p = parse_args(list(args), target=agent.target_container, names=names)
-    if p["error"]:
-        return p["error"]
+    p, err = parse_args(list(args), target=agent.target_container, names=names)
+    if err:
+        return err
     if p["readonly"]:
         return f"[PASS] 容器 '{p['container']}' 的狀態：{'Exited (0) 2 days ago' if p['container'] == 'nav2_test' else 'Up 3 hours'}"
     return f"[PASS] 已{ {'restart': '重新啟動', 'stop': '停止', 'start': '啟動'}.get(p['action'], p['action'])}容器 '{p['container']}'"
@@ -329,11 +329,11 @@ def roster_on(web, rows):
 
 
 def status_check_on(web, rows, now):
-    """假的 status_check：跑真的腳本（skills_system/scripts/status_check_cmd.py 的 main——參數、說明檔、對名字、照流程卡走、寫法都是真的），
+    """假的 status_check：跑真的腳本（skills_system/scripts/status_check_cmd.py 的 execute——參數、說明檔、對名字、照流程卡走、寫法都是真的），
     網頁讀 web（_pages）、事件資料庫是 rows（_source）、現在是 now（RMF_DATA 那一刻，或錄下來的那一秒：now_scenarios）。"""
     def run(args, agent):
         from skills_system.scripts import status_check_cmd as sc
-        return sc.main(list(args), source=_source(rows), get=_pages(web), now=now)
+        return sc.execute(list(args), source=_source(rows), get=_pages(web), now=now)
     return run
 
 
@@ -344,9 +344,9 @@ def api_query_on(data):
         import copy
         from agent_core.retrieval import walker
         from skills_system.scripts import api_query_cmd as qc
-        p = qc.parse_args(list(args))
-        if p["error"]:
-            return p["error"]
+        p, err = qc.parse_args(list(args))
+        if err:
+            return err
         svc = qc.ac.load_services()[0].get(p["service"] or "")
         if svc is None or p["service"] != "rmf" or (p["query"] or "") not in svc.spec["views"]:
             return "[ERROR] （評測環境）這個假的世界只有調度系統的查法：api_query rmf <查法> [對象]。"
@@ -867,8 +867,8 @@ _DOCKER = [("rmf_sim", "Up 3 hours", "rmf:humble", "a1b2c3d4e5f6", "running"), (
            ("nav2_test", "Exited (0) 2 days ago", "nav2:dev", "1234abcd5678", "exited"), ("db_cache", "Up 5 days", "redis:7", "99aa88bb77cc", "running")]
 
 
-def _real_docker(script, main):
-    """真的腳本＋假的 docker：script 是 skills_system/scripts/ 的檔名，main(腳本的模組, 參數) 跑它。docker ps 是 _DOCKER；進容器看得到 /root；
+def _real_docker(script):
+    """真的腳本＋假的 docker：script 是 skills_system/scripts/ 的檔名（跑它的 execute）。docker ps 是 _DOCKER；進容器看得到 /root；
     ros2 node list 只有 rmf_sim 有 node（NODES），ros2_humble 一個都沒有，db_cache 沒有 ros2；目標容器是 harness 記的那一個。"""
     def ros2_run(container, command, timeout):
         env = {"domain": "0", "source": "default", "distro": "humble", "workspace": ""}
@@ -889,18 +889,12 @@ def _real_docker(script, main):
         with mock.patch.multiple(mod, **{k: v for k, v in fake.items() if hasattr(mod, k)}), \
                 mock.patch.object(dc, "list_container_names", lambda *a, **k: ([r[0] for r in _DOCKER], None)), \
                 mock.patch.dict(os.environ, {dc.TARGET_CONTAINER_ENV: agent.target_container or ""}):
-            return main(mod, [str(a) for a in args])
+            return mod.execute([str(a) for a in args])
     return run
 
 
-def _containers_main(mod, argv):
-    keyword, err = mod.parse_args(argv)
-    return err or mod.execute(keyword)
-
-
-_DOCKER_REAL = {"docker_containers_cmd.py": _real_docker("docker_containers_cmd", _containers_main),
-                "docker_open_cmd.py": _real_docker("docker_open_cmd", lambda mod, argv: mod.main(argv)),
-                "ROS2_node_list_cmd.py": _real_docker("ROS2_node_list_cmd", lambda mod, argv: mod.run_node_list(argv))}
+_DOCKER_REAL = {"docker_containers_cmd.py": _real_docker("docker_containers_cmd"), "docker_open_cmd.py": _real_docker("docker_open_cmd"),
+                "ROS2_node_list_cmd.py": _real_docker("ROS2_node_list_cmd")}
 # 這一組的工作目錄：一個小資料夾，沒有這些題目（預設的專案複本裡有評測自己的檔案）
 _WORK = {"README.md": "# 現場工具\n\n站點的說明在 docs/，程式的設定在 config/。\n",
          "docs/站點說明.md": "# 站點說明\n\n| 編號 | 名稱 | 用途 |\n|---|---|---|\n| 8 | FR取貨 | 右前方的取貨口 |\n| 15 | FL取貨 | 左前方的取貨口 |\n",
