@@ -63,10 +63,6 @@
   .nav-row .nav-btn small.bad { color: var(--warning); }
   .nav-row input.switch { margin-right: 8px; }
   .nav-label { margin: 6px 10px 0; padding: 4px 12px; font-size: 13px; color: var(--nav-text); }
-  .nav-foot { margin-top: auto; padding: 14px 20px 18px; font-size: 12px; color: var(--nav-muted); }
-  .nav-foot summary { cursor: pointer; }
-  .nav-foot .row { margin-top: 8px; line-height: 1.45; }
-  .nav-foot .row b { display: block; font-weight: 500; color: var(--nav-text); font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; }
   input.switch { appearance: none; -moz-appearance: none; margin: 0; width: 34px; height: 20px; flex-shrink: 0; border-radius: 999px; cursor: pointer; background: radial-gradient(circle 7px at 10px 50%, #ffffff 96%, transparent 100%), var(--switch-off); transition: background .15s; }
   input.switch:checked { background: radial-gradient(circle 7px at 24px 50%, #ffffff 96%, transparent 100%), var(--accent); }
   .app-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -182,6 +178,27 @@
   #attach-btn { min-width: 64px; padding: 0 12px; }
   #usage-hint { display: none; margin-bottom: 6px; font-size: 12px; color: var(--text-muted); font-family: var(--mono); white-space: pre-wrap; }
   #usage-hint.show { display: block; }
+  /* ── 狀態列（輸入框上面，第一百一十五次）：上下文用量、工作目錄、目標容器、ROS 2 工作區；收起來只剩上下文；數字都是伺服器的（/api/status），不叫 AI ── */
+  #status-strip { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; }
+  #status-strip button, .strip-cell { display: inline-flex; align-items: center; gap: 6px; min-height: 0; height: 26px; padding: 0 9px; font-size: 12px; font-weight: 400;
+    color: var(--text-muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+  #status-strip button:hover { background: var(--surface-3); border-color: var(--border-strong); }
+  #strip-toggle { padding: 0 7px; }
+  .strip-cell { flex: none; max-width: 180px; }          /* 容器、ROS 2：值短，不被擠掉；太長的照說明看全文 */
+  .strip-cell.path { flex: 0 1 auto; min-width: 0; max-width: none; }     /* 工作目錄：太窄時只縮這一格 */
+  #status-strip.collapsed .strip-cell { display: none; }
+  .strip-cell b, #ctx-pct { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: var(--text-primary); font-family: var(--mono); font-size: 11.5px; }
+  #ctx-cell { flex: none; }
+  .ctx-bar { position: relative; width: 64px; height: 6px; border-radius: 3px; background: var(--border); }
+  #ctx-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 3px; background: var(--accent); }
+  .ctx-mark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text-muted); }
+  #ctx-cell.soft #ctx-fill { background: var(--warning); }
+  #ctx-cell.hard #ctx-fill { background: var(--critical); }
+  #ctx-state { font-weight: 600; color: var(--warning); }
+  #ctx-cell.hard #ctx-state { color: var(--critical); }
+  #ctx-state:empty { display: none; }
+  #ctx-detail { display: none; margin-bottom: 8px; padding: 8px 12px; font-size: 12.5px; line-height: 1.7; color: var(--text-secondary); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+  #ctx-detail.show { display: block; }
   .skill-cands { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
   .gate-opt { display: flex; flex-direction: column; gap: 3px; max-width: 320px; }
   .gate-why { font-size: 12px; color: var(--text-muted); line-height: 1.4; }
@@ -305,13 +322,6 @@ try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dat
   <button class="nav-btn" data-page="models" onclick="showPage('models')">模型</button>
   <button class="nav-btn" data-page="params" onclick="showPage('params')">系統參數</button>
   <label class="nav-btn" title="開著：查到的結果自動接著做。關著：每一步的結果先問你要不要用（照手冊做的不用問）">自動接續<input type="checkbox" class="switch" id="auto-switch" onchange="setAuto(this.checked)"></label>
-  <details class="nav-foot">
-    <summary>系統資訊</summary>
-    <div class="row">工作目錄<b id="stat-cwd">-</b></div>
-    <div class="row" title="AI 操作過某個容器之後自動帶入，之後不用再說名稱；要換就直接跟 AI 說">目標容器<b id="stat-container">-</b></div>
-    <div class="row">ROS 2 工作區<b id="stat-ros2-workspace">-</b></div>
-    <div class="row">用量<b id="stat-tokens">-</b></div>
-  </details>
 </aside>
 <div class="app-main">
 <header class="topbar">
@@ -360,6 +370,14 @@ try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dat
     <button class="danger" id="decision-stop" onclick="sendDecision('stop')">停在這裡</button>
   </div>
   <div id="attach-strip"><span id="attach-hint">附的圖（送出時一起分析）：</span></div>
+  <div id="ctx-detail"></div>
+  <div id="status-strip">
+    <button id="strip-toggle" aria-expanded="true" title="收起來（只留上下文）" onclick="toggleStrip()">▾</button>
+    <button id="ctx-cell" title="點一下看細項" onclick="toggleCtxDetail()">上下文<span class="ctx-bar"><span id="ctx-fill"></span><span class="ctx-mark" id="ctx-mark-soft"></span><span class="ctx-mark" id="ctx-mark-hard"></span></span><b id="ctx-pct">-</b><span id="ctx-state"></span></button>
+    <span class="strip-cell path" title="工作目錄：找檔案、讀程式從這裡找">工作目錄<b id="stat-cwd">-</b></span>
+    <span class="strip-cell" title="目標容器：AI 操作過某個容器之後自動帶入，之後不用再說名稱；要換就直接跟 AI 說">容器<b id="stat-container">-</b></span>
+    <span class="strip-cell" title="ROS 2 工作區">ROS 2<b id="stat-ros2-workspace">-</b></span>
+  </div>
   <div id="usage-hint"></div>
   <div class="input-row">
     <div id="slash-menu"></div>
@@ -614,14 +632,13 @@ function updateStatus(stats) {
   put('stat-mode', MODES[stats.mode] || stats.mode);
   put('stat-guard', stats.guard === false ? '改變系統前不會問你' : '');
   document.getElementById('auto-switch').checked = stats.mode === 'auto';
-  put('stat-cwd', stats.current_cwd || '-');
-  put('stat-container', stats.target_container || '還沒有');
+  put('stat-cwd', shortPath(stats.current_cwd) || '-', stats.current_cwd || '');
+  put('stat-container', stats.target_container || '還沒有', stats.target_container ? `目標容器：${stats.target_container}` + (stats.container_cwd ? `（容器裡的工作目錄：${stats.container_cwd}）` : '') : '');
   const where = stats.ros2_workspace_path || '', box = stats.ros2_workspace_container || '';
-  if (where && stats.ros2_workspace_matches_target) put('stat-ros2-workspace', where, `容器：${box}`);
+  if (where && stats.ros2_workspace_matches_target) put('stat-ros2-workspace', shortPath(where), `${where}（容器：${box}）`);
   else if (where) put('stat-ros2-workspace', '不屬於現在的目標容器', `記的是 ${box}：${where}`);
   else put('stat-ros2-workspace', '還沒有', '');
-  put('stat-tokens', `對話 ${stats.context_exact ? '' : '約 '}${stats.context_tokens} / ${stats.token_threshold}` + (stats.compressing ? '（整理中）' : ''),
-    `到 ${stats.soft_threshold} 就在回答之後整理成摘要；你 ${stats.total_user_tokens}、AI ${stats.total_ai_tokens}、查到的 ${stats.total_tool_tokens}；整理用 ${stats.summary_model}`);
+  showContext(stats);
   // 背景壓縮完成／失敗的通知（後端在組 stats 時取走，不會重複）
   (stats.notices || []).forEach(t => renderEntry(toolLog, 'system', '系統', t));
   // 背景壓縮進行中：每 4 秒輪詢一次狀態，結束時最後一次輪詢會帶回完成通知
@@ -635,6 +652,31 @@ function updateStatus(stats) {
   }
   // 伺服器端附件已被消費（送出新任務）或清空時，同步清掉輸入框上方的縮圖
   if (stats.attachments === 0) clearAttachStrip();
+}
+
+// 狀態列（第一百一十五次）：路徑太長只留最後兩層，全文在滑鼠移上去的說明
+const shortPath = p => { const parts = (p || '').replace(/\/+$/, '').split('/'); return parts.length > 3 ? '…/' + parts.slice(-2).join('/') : (p || ''); };
+const num = n => Number(n || 0).toLocaleString('en-US');
+// 上下文一格：占模型一次讀得下的 %；兩條線照伺服器的兩個數字畫（回答完整理、叫 AI 之前一定先整理）；過了線換顏色、旁邊寫字（不只靠顏色）
+function showContext(s) {
+  const max = s.num_ctx || 1, used = s.context_tokens || 0, pct = n => Math.round(n * 100 / max);
+  const level = used > s.token_threshold ? 'hard' : used > s.soft_threshold ? 'soft' : '';     // 跟伺服器一樣：超過才整理（compression.py、turn.py）
+  const cell = document.getElementById('ctx-cell');
+  cell.classList.toggle('soft', level === 'soft');
+  cell.classList.toggle('hard', level === 'hard');
+  document.getElementById('ctx-fill').style.width = Math.min(used * 100 / max, 100) + '%';
+  document.getElementById('ctx-mark-soft').style.left = (s.soft_threshold * 100 / max) + '%';
+  document.getElementById('ctx-mark-hard').style.left = (s.token_threshold * 100 / max) + '%';
+  document.getElementById('ctx-pct').textContent = `${s.context_exact ? '' : '約 '}${pct(used)}%`;
+  document.getElementById('ctx-state').textContent = s.compressing ? '整理中' : { hard: '下一句先整理', soft: '回答完會整理' }[level] || '';
+  const last = s.last_compression;
+  document.getElementById('ctx-detail').replaceChildren(...[
+    `上下文 ${num(used)} / ${num(max)} tokens（模型一次讀得下的）` + (s.context_exact ? '' : '：是估的，下一次叫模型之後就是準的'),
+    `兩條線：到 ${num(s.soft_threshold)}（${pct(s.soft_threshold)}%）回答完把舊的對話整理成摘要；到 ${num(s.token_threshold)}（${pct(s.token_threshold)}%）叫 AI 之前一定先整理`,
+    `整理時留最近的 ${num(s.keep_recent_tokens)} tokens 原文；整理用的模型：${s.summary_model || '-'}`,
+    `開起來到現在：你打的 ${num(s.total_user_tokens)}、AI 寫的 ${num(s.total_ai_tokens)}、查到的 ${num(s.total_tool_tokens)} tokens（整理掉的也算）`,
+    last ? `最近一次整理：${new Date(last.time * 1000).toLocaleTimeString('zh-TW', { hour12: false })}，${last.messages} 則整理成約 ${num(last.summary_tokens)} tokens 的摘要` : '還沒整理過',
+  ].map(t => Object.assign(document.createElement('div'), { textContent: t })));
 }
 
 // 處理中「送出」就是「中止」（待辦 #144）：按了伺服器停下來（AI 正在寫的馬上斷，技能等正在跑的那一個跑完），停好了這一次串流自己結束
@@ -1594,6 +1636,19 @@ function toggleWide(force) {
   try { localStorage.setItem('rightPanelWide', wide ? '1' : '0'); } catch (e) {}
 }
 try { if (localStorage.getItem('rightPanelWide') === '1') toggleWide(true); } catch (e) {}
+
+// 狀態列：收起來只剩上下文一格，開或收記在瀏覽器（下次打開照上次）；點上下文那一格看細項
+function toggleStrip(open) {
+  const strip = document.getElementById('status-strip'), btn = document.getElementById('strip-toggle');
+  if (typeof open !== 'boolean') open = strip.classList.contains('collapsed');
+  strip.classList.toggle('collapsed', !open);
+  btn.textContent = open ? '▾' : '▸';
+  btn.title = open ? '收起來（只留上下文）' : '打開（工作目錄、容器、ROS 2 工作區）';
+  btn.setAttribute('aria-expanded', String(open));
+  try { localStorage.setItem('statusStrip', open ? '1' : '0'); } catch (e) {}
+}
+try { if (localStorage.getItem('statusStrip') === '0') toggleStrip(false); } catch (e) {}
+function toggleCtxDetail() { document.getElementById('ctx-detail').classList.toggle('show'); }
 
 function toggleTheme() {
   const dark = document.documentElement.dataset.theme !== 'dark';

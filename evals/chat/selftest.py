@@ -596,6 +596,80 @@ def main():
                 local.shutdown()
                 local.server_close()
 
+        def t_status_strip():
+            # 狀態列（第一百一十五次；web_app/static/index.html 的 #status-strip）：輸入框上面一直看得到上下文用量、工作目錄、目標容器、ROS 2 工作區；
+            # 數字照 /api/status（伺服器在同一個行程：換 agent 的值，網頁跟著換）；超過才換顏色（跟伺服器整理的比法一樣）、旁邊寫字；
+            # 收起來只剩上下文、重新整理之後還是收著；點上下文看細項；左邊選單沒有「系統資訊」
+            import threading
+            from http.server import ThreadingHTTPServer
+            from agent_core.common.config import NUM_CTX, SOFT_TOKEN_THRESHOLD, TOKEN_THRESHOLD
+            from evals import browser
+            from web_app import server
+            chrome = browser.chrome_path()
+            if chrome is None:
+                print("   （這台沒有 Chrome：t_status_strip 略過）")
+                return
+            local = ThreadingHTTPServer(("127.0.0.1", 0), server.ConsoleHandler)
+            local.handle_error = lambda *a: None
+            threading.Thread(target=local.serve_forever, daemon=True).start()
+            before = (agent.current_cwd, agent.target_container, agent.last_prompt_tokens, agent.last_compression)
+            now = {"used": NUM_CTX * 3 // 10, "busy": False}
+            agent.context_tokens = lambda: now["used"]                     # 這個 agent 自己的值蓋過方法（測完拿掉）
+            agent.compression_in_progress = lambda: now["busy"]
+            agent.current_cwd, agent.target_container, agent.last_prompt_tokens, agent.last_compression = "/srv/plant/line_a/cell_3", None, None, None
+            el = "document.getElementById"
+            look = (f"({{pct: {el}('ctx-pct').textContent, state: {el}('ctx-state').textContent, cls: {el}('ctx-cell').className, "
+                    f"fill: parseFloat({el}('ctx-fill').style.width), soft: parseFloat({el}('ctx-mark-soft').style.left), hard: parseFloat({el}('ctx-mark-hard').style.left), "
+                    f"cwd: {el}('stat-cwd').textContent, cwd_full: {el}('stat-cwd').title, box: {el}('stat-container').textContent, "
+                    f"seen: [...document.querySelectorAll('#status-strip > *')].filter(e => e.offsetWidth > 0).map(e => e.id || e.firstChild.textContent), "
+                    f"detail: {el}('ctx-detail').offsetHeight > 0 ? {el}('ctx-detail').innerText : ''}})")
+            refresh = "fetch('/api/status').then(r => r.json()).then(updateStatus).then(() => 1)"
+            cells = ["strip-toggle", "ctx-cell", "工作目錄", "容器", "ROS 2"]
+            whole = f"[{el}('stat-container'), {el}('stat-ros2-workspace')].every(b => b.scrollWidth <= b.clientWidth)"   # 值整個看得到（工作目錄太窄時可以縮，全文在說明）
+            pct = lambda n: f"{int(n * 100 / NUM_CTX + 0.5)}%"           # noqa: E731  網頁的 Math.round（.5 進位）
+            page = browser.Page(chrome, os.path.join(tmp, "browser_strip"))
+            try:
+                page.go(f"http://127.0.0.1:{local.server_address[1]}", ready="typeof updateStatus === 'function'")
+                assert page.js(f"{el}('status-strip') !== null && !{el}('page-chat').hidden"), "對話頁打開就有狀態列"
+                assert "系統資訊" not in page.js("document.querySelector('.sidenav').innerText"), "左邊選單沒有「系統資訊」（同一樣東西只放一個地方）"
+                page.until(f"{el}('ctx-pct').textContent !== '-'", what="狀態列填好")
+                got = page.js(look)
+                assert (got["pct"], got["state"], got["cls"], got["box"], got["seen"], got["detail"]) == ("約 " + pct(now["used"]), "", "", "還沒有", cells, ""), got
+                assert abs(got["fill"] - now["used"] * 100 / NUM_CTX) < 0.01 and abs(got["soft"] - SOFT_TOKEN_THRESHOLD * 100 / NUM_CTX) < 0.01 \
+                    and abs(got["hard"] - TOKEN_THRESHOLD * 100 / NUM_CTX) < 0.01, ("兩條線照伺服器的兩個數字", got)
+                assert (got["cwd"], got["cwd_full"]) == ("…/line_a/cell_3", "/srv/plant/line_a/cell_3"), ("太長只留最後兩層，全文在說明", got)
+                assert page.js(whole), "容器、ROS 2 的值整個看得到（不被擠掉）"
+                for used, busy, want in ((SOFT_TOKEN_THRESHOLD, False, ("", "")), (SOFT_TOKEN_THRESHOLD + 1, False, ("回答完會整理", "soft")),
+                                         (TOKEN_THRESHOLD, False, ("回答完會整理", "soft")), (TOKEN_THRESHOLD + 1, False, ("下一句先整理", "hard")),
+                                         (TOKEN_THRESHOLD + 1, True, ("整理中", "hard"))):
+                    now["used"], now["busy"], agent.last_prompt_tokens = used, busy, 1      # 伺服器回報過準的數字：前面不加「約」
+                    want = (pct(used),) + want
+                    page.js(refresh)
+                    got = page.js(look)
+                    assert (got["pct"], got["state"], got["cls"]) == want, ("超過才換顏色、旁邊寫字", used, busy, got)
+                now["used"], now["busy"], agent.target_container = NUM_CTX // 2, False, "plant_box"
+                agent.last_compression = {"time": time.time(), "messages": 12, "summary_tokens": 800}
+                page.js(refresh)
+                page.js(f"{el}('ctx-cell').click(); 1")
+                got = page.js(look)
+                assert got["box"] == "plant_box" and got["cls"] == "" and page.js(whole), got
+                for part in (f"{NUM_CTX // 2:,} / {NUM_CTX:,} tokens", f"{SOFT_TOKEN_THRESHOLD:,}", f"{TOKEN_THRESHOLD:,}", "你打的", "AI 寫的", "查到的",
+                             f"整理用的模型：{agent.summary_model}", "12 則整理成約 800 tokens"):
+                    assert part in got["detail"], ("點上下文看細項", part, got["detail"])
+                page.js(f"{el}('strip-toggle').click(); 1")
+                assert page.js(look)["seen"] == cells[:2], "收起來只剩上下文一格"
+                page.reload(ready="typeof updateStatus === 'function'")
+                page.until(f"{el}('ctx-pct').textContent !== '-'", what="重新整理之後填好")
+                assert page.js(look)["seen"] == cells[:2], "重新整理之後還是收著"
+                page.js(f"{el}('strip-toggle').click(); 1")
+                assert page.js(look)["seen"] == cells, "再按一次打開"
+            finally:
+                page.close()
+                local.shutdown()
+                local.server_close()
+                del agent.context_tokens, agent.compression_in_progress
+                agent.current_cwd, agent.target_container, agent.last_prompt_tokens, agent.last_compression = before
+
         def t_checks_page():
             # 「定期檢查」（agent_core/background/checks.py；web_app/server.py 的 /api/checks/state、/api/checks/now；web_app/commands.py 的 /check；框架討論紀錄
             # 第八十九次 ③b 前半）：專案的讀法檔（調度系統 checks 一節的「要人處理」）、假的清單——伺服器回每一項（開關出廠關、看什麼、多久一次、最後一次、現在清單上）；
@@ -2098,6 +2172,7 @@ def main():
                           "其他的標「重新啟動才生效」；改回預設的拿掉；不合的說哪一項、可以填什麼、全部不存；檔案寫壞照實說、不蓋掉", t_settings),
                          ("「模型」「系統參數」兩頁：真的伺服器存了、重新啟動之後用新的值，改回預設再重新啟動就是預設；無頭的 Chrome 真的按；〈這台主機〉的路由照現在的對話模型查、回每一行與總結；啟用的領域：上面那一排寫開了哪些、按鈕照值亮、只剩一個再按不收、按「全部」存了馬上生效", t_settings_page),
                          ("「原始文本」那一頁：清單照資料夾自己列、照模組分（多一個領域不用改程式）、專案的內容每一份列一次；只給清單上的檔案（腳本、捷徑、../ 跳出去的不給）；沒有寫的路由；網頁讀到的跟檔案一字不差；無頭的 Chrome 點一份看全文", t_texts_page),
+                         ("狀態列（第一百一十五次）：輸入框上面一直看得到上下文用量、工作目錄、目標容器、ROS 2 工作區；數字照伺服器、超過才換顏色並寫字；收起來只剩上下文、重新整理還是收著；點上下文看細項；左邊沒有「系統資訊」", t_status_strip),
                          ("「定期檢查」（第八十九次）：伺服器回每一項（開關出廠關、看什麼、多久一次、最後一次、現在清單上）；現在看、名字打錯說有哪幾項；/check 與 /check now 不經 AI；"
                           "系統參數有開關；無頭的 Chrome：左側幾項幾件、一項一張、關著寫的標出來不進對話、現在看；打開之後寫的進對話、一則一次", t_checks_page),
                          ("定期檢查你加的（③b 後半）：伺服器的按鈕（名單、欄位；車不能選太久沒動換成工作包）、dry 只核對、名單上沒有的不存、打錯的路由 404；/check add 打開新增一項；"

@@ -1,8 +1,9 @@
 """真的網頁走一輪：起一套模擬的調度系統跑 S1，開這份專案的網頁（複製一份，存檔不寫進專案），用無頭的 Chrome 打字、按按鈕，真的模型回答——
-設追蹤與提醒（按「對」）、輸入框寫一句按「記住」（卡片出來按「存」；之後問到同一包，附在答案下面）、照領域手冊的每一節問一句（sim.TALK_ASKS）、回答到一半按「中止」再接著問、等到站與做完的通知、
+設追蹤與提醒（按「對」）、輸入框寫一句按「記住」（卡片出來按「存」；之後問到同一包，附在答案下面）、照領域手冊的每一節問一句（sim.TALK_ASKS）、回答到一半按「中止」再接著問、
+輸入框上面的狀態列（上下文的 % 跟伺服器算的一樣；點開細項、收起來各拍一張）、等到站與做完的通知、
 開「記住的事」「模型」「系統參數」三頁、「原始文本」點一份、走完之後才打開定期檢查（出廠關：之前的不補發，只說一次關著的時候幾件）、
 看「定期檢查」那一頁（內建的「要人處理」讀過、不是讀不到）、按〈這台主機〉的「檢查」（模擬開著，每一樣都要好）；
-每一步拍一張，收網頁自己丟的錯。看的是人看得到的樣子；調度系統的資料對不對由 sim.py run 量。網頁有丟錯、停不下來、通知沒來、記住的沒有附上都算失敗（結束碼 1）。
+每一步拍一張，收網頁自己丟的錯。看的是人看得到的樣子；調度系統的資料對不對由 sim.py run 量。網頁有丟錯、停不下來、通知沒來、記住的沒有附上、狀態列的 % 跟伺服器不一樣都算失敗（結束碼 1）。
 
     python3 evals/rmf_sim/page_live.py --model gemma4:26b      # 約 4 分鐘；要 docker、Chrome、Ollama；模擬用完就關
 寫 ~/cah_eval/rmf_sim/page/<時間>/：<序號>_<名稱>.png、report.md（每一句多久、回了什麼、網頁的錯）、logs/（那一份網頁的存檔）、server.log。
@@ -139,6 +140,7 @@ def walk(web: Console, sent: threading.Event) -> list:
                 sim.fail(f'處理中的按鈕要是「中止」，是「{word}」')
     if not web.page.js("[...chatLog.querySelectorAll('.entry.system')].some(e => e.innerText.includes('你請我記住的：「') && e.innerText.includes('急件'))"):
         sim.fail(f'問到 S1 時沒有附上按「記住」存的「{KEEP}」')
+    strip(web)
     web.notice('到站', 180)
     web.notice('完成', 180)
     web.page.js('toggleTheme(); 1')
@@ -172,6 +174,26 @@ def walk(web: Console, sent: threading.Event) -> list:
     if json.loads(bad):
         sim.fail(f'這台主機有沒好的：{json.loads(bad)}')
     return web.page.js('window.__errs')
+
+
+def strip(web: Console) -> None:
+    """輸入框上面的狀態列（第一百一十五次）：回合結束後上下文的 % 跟伺服器（/api/status）算的一樣；點上下文打開細項拍一張、收起來拍一張，再打開。"""
+    stats = sim.web_json(web.url + '/api/status')
+    want = f"{'' if stats['context_exact'] else '約 '}{int(stats['context_tokens'] * 100 / stats['num_ctx'] + 0.5)}%"      # 網頁的 Math.round（.5 進位）
+    try:
+        web.page.until(f"document.getElementById('ctx-pct').textContent === {json.dumps(want, ensure_ascii=False)}", timeout=5, what='狀態列的 %')
+    except AssertionError:
+        shown = web.page.js("document.getElementById('ctx-pct').textContent")
+        sim.fail(f'狀態列的上下文是 {shown}，伺服器算的是 {want}')
+    cells = web.page.js("[...document.querySelectorAll('#status-strip > *')].map(e => e.innerText.trim()).join('｜')")
+    web.note(f'狀態列：{cells}（伺服器：上下文 {stats["context_tokens"]} / {stats["num_ctx"]}）')
+    web.page.js("document.getElementById('ctx-cell').click(); 1")
+    detail = web.page.js("document.getElementById('ctx-detail').innerText")
+    web.note(f"狀態列的細項：{' '.join(detail.split())}")
+    web.shot('狀態列_細項')
+    web.page.js("document.getElementById('ctx-cell').click(); document.getElementById('strip-toggle').click(); 1")
+    web.shot('狀態列_收起來')
+    web.page.js("document.getElementById('strip-toggle').click(); 1")
 
 
 def main() -> int:
