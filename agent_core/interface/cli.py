@@ -37,7 +37,7 @@ def _context_content_for_cli(agent, result, tool_tokens, use_summary):
     return content
 
 def remember_cli(agent, said):
-    """「/記住 <一段話>」：跟網頁輸入框旁的「記住」一樣（agent_core/main_session/remember.py）——另外叫一次 AI 看原始紀錄、補指著對話的字指的是什麼（程式換字），做成一張卡、印出來，
+    """「/記住 <一段話>」：跟網頁輸入框旁的「記住」一樣（agent_core/main_session/remember.py）——另外叫一次 AI 看原始紀錄整理成一張卡、印出來，
     跟以前存的有關的列出來問要取代哪幾件（直接 Enter＝不取代），打 y 才存（叫不到模型時原話直接當成要記的事）。"""
     try:
         card = agent.memory_draft(said)
@@ -307,7 +307,7 @@ def main():
                 print("🧹 已清除 Sticky Objective")
                 continue
 
-            # --- 📌 「/記住 <一段話>」：另外叫一次 AI 看原始紀錄補指的是什麼、程式換字做成一張卡，打 y 才存（對話裡說「記住…」不會記）---
+            # --- 📌 「/記住 <一段話>」：另外叫一次 AI 看原始紀錄整理成一張卡，打 y 才存（對話裡說「記住…」不會記）---
             if user_msg.startswith("/記住"):
                 remember_cli(agent, user_msg[len("/記住"):])
                 continue

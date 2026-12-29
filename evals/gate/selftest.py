@@ -83,7 +83,7 @@ class FakeChat:
     """假的 ollama.chat：照 format 分角色——第一次回覆（gate：pick 是編號的清單，主 session 的 first_schema；交回重挑也是）、照先前的答（recall：
     reason、written、lines、answer）、回顧還是往下（back：reason、which、goal）、按了領域寫 goal（goal：reason、goal）、同一回合後面的主 session（main：action）、領域 session（state，或參數表單）、
     領域手冊的挑與回答（hpick：picks；hanswer：answers 只有 part、text；劇本沒寫就是每一項都「手冊沒有」、每一份都寫「（測試）」）、
-    人按「記住」時另外叫的那一次（memory：lines、swaps；劇本沒寫回不是 JSON 的）、其他（提煉與摘要）——各自依序取劇本（一則可以是函式：看對話決定回什麼；"RAW:" 開頭的字串原樣回）。第一次回覆的劇本沒寫 thought、reply、action
+    人按「記住」時另外叫的那一次（memory：what、lines；劇本沒寫回不是 JSON 的）、其他（提煉與摘要）——各自依序取劇本（一則可以是函式：看對話決定回什麼；"RAW:" 開頭的字串原樣回）。第一次回覆的劇本沒寫 thought、reply、action
     的補上（reply 空、action null：一般對話、自己做照舊叫一次主模型）。劇本用完：第一次回覆回不是 JSON 的、照先前的答回沒寫到、寫 goal 回空的、
     主 session 回「好的。」、領域 session 回報每一項都查不到。"""
 
@@ -110,7 +110,7 @@ class FakeChat:
             return {"message": {"content": content}, "prompt_eval_count": 100, "eval_count": 20}
         props = (format or {}).get("properties", {}) if isinstance(format, dict) else {}
         form = set(props) in ({"thought", "params"}, {"thought", "args"})
-        role = ("gate" if (props.get("pick") or {}).get("type") == "array" else "memory" if set(props) == {"lines", "swaps"} else "recall" if "lines" in props
+        role = ("gate" if (props.get("pick") or {}).get("type") == "array" else "memory" if set(props) == {"what", "lines"} else "recall" if "lines" in props
                 else "back" if "which" in props
                 else "hpick" if "picks" in props else "hanswer" if set(props) == {"answers"}
                 else "goal" if set(props) == {"reason", "goal"} else "main" if "action" in props else "session" if "state" in props or form
@@ -3092,8 +3092,7 @@ def main():
             # 人要系統記住的事不在第一關（agent_core/main_session/remember.py、agent_core/records/memory.py；框架討論紀錄第一百一十四次的量法第 1 條 ②～⑥，寫在動程式之前）：
             # 第一關的清單、system prompt 不看話裡有沒有「記住、以後、忘掉」，對話裡說「記住…」不存；⑤ system prompt 沒有「請他按記住」那一句；
             # ② 按「記住」另外叫一次 AI：只送 system 與 user 兩則（沒有主 session 的對話與 system prompt），user 是原始紀錄從頭到尾（30 句的第 1 句、壓縮掉的那一段也在）、
-            #    照原始紀錄的編號；AI 只寫第幾句與換哪幾個字（使用者 12-29 定「第二種」），程式換字（人寫的其他字一字不改；空白不算、換上去的照那一句的寫法、同樣的字都換；
-            #    沒有要換的就是原話）、照編號抄、查名單、定什麼時候用；填了沒列的編號、from 找不到、to 不在填的那幾句、空的、重疊、換掉人寫的名字再問一次（寫原因），
+            #    照原始紀錄的編號；AI 只寫要記的事與第幾句，程式照編號抄、查名單、定什麼時候用、第幾句是空的存原話、核對名字（寫了人沒說的、掉了人說的改存原話）；填了沒列的編號再問一次，
             #    還是不行或叫不到模型存原話；整理與存了之後主 session 的對話一則都沒多；③ 放不下只列最近放得下的、編號照原始紀錄、卡片寫明；
             # ④ 取代：程式列說到同一個東西的（這一件沒說到東西時列沒說到的）、不先勾、勾了才取代；被取代的留著、不附在答案下面、不在 system prompt、那一頁標被取代，沒列的不能取代；
             # ⑥ 網頁兩個入口（存帶得了要取代的；AI 在回答時不收）、卡片上寫存了沒（對話欄不多一則）、那一頁、命令列 /記住 問得到要取代哪幾件；檔案讀不懂照實說、不蓋掉
@@ -3174,66 +3173,48 @@ def main():
                 assert prompt_files.load("harness/system_prompt.md", "memory", memory="（記住的事）") == "## Long Term Memory\n（記住的事）" \
                     and "記住" not in agent.get_system_prompt(), agent.get_system_prompt()[-1500:]
                 # ② 按了「記住」：另外叫一次 AI，只有 system 與 user 兩則——user 是原始紀錄從頭到尾（照原始紀錄的編號）＋人寫的那一段；主 session 的對話（這裡多放一則
-                # 原始紀錄沒有的）與 system prompt 都不在裡面；格式只收列的編號與換法（lines、swaps）；說到的東西（查名單）、什麼時候用是程式寫的；沒有要換的，要記的事就是原話；
+                # 原始紀錄沒有的）與 system prompt 都不在裡面；格式只收 what 與列的編號；說到的東西（查名單）、什麼時候用是程式寫的；第幾句是空的（AI 說沒有指著對話）要記的事是原話；
                 # 整理好還不存，主 session 的對話一則都沒多
                 lines = talked(("amr_07 在哪", "amr_07 在 9 號點。"), ("K7 跑完了嗎", "K7 還在第 2 站。"))
                 assert lines == ["1. 人：amr_07 在哪", "2. AI：amr_07 在 9 號點。", "3. 人：K7 跑完了嗎", "4. AI：K7 還在第 2 站。"], lines
                 agent.messages.append({"role": "user", "content": "只在主 session 的對話裡的一句"})
                 n, kept = len(agent.messages), [dict(x) for x in agent.messages]
-                none = {"lines": [], "swaps": []}
-                card, fake = draft("amr_07 下午要保養", none)
+                card, fake = draft("amr_07 下午要保養", {"what": "amr_07 下午要保養", "lines": []})
                 call = fake.calls[0]
                 assert fake.roles() == ["memory"] and call["messages"] == [{"role": "system", "content": m("system")},
                                                                         {"role": "user", "content": m("user", cut="", lines="\n".join(lines), said="amr_07 下午要保養")}], call["messages"]
                 assert agent.messages == kept and len(agent.messages) == n, "主 session 的對話一則都沒多"
-                assert list(call["format"]["properties"]) == ["lines", "swaps"] and call["format"]["properties"]["lines"]["items"]["enum"] == [1, 2, 3, 4] \
-                    and set(call["format"]["properties"]["swaps"]["items"]["properties"]) == {"from", "to"}, call["format"]
-                assert {k: v for k, v in card.items() if k != "job"} == {"what": "amr_07 下午要保養", "said": "amr_07 下午要保養", "quote": [], "about": [amr],
-                                                                        "how": "AI 看過：沒有指著對話的字，照你寫的存",
+                assert set(call["format"]["properties"]) == {"what", "lines"} and call["format"]["properties"]["lines"]["items"]["enum"] == [1, 2, 3, 4], call["format"]
+                assert {k: v for k, v in card.items() if k != "job"} == {"what": "amr_07 下午要保養", "said": "amr_07 下午要保養", "quote": [], "about": [amr], "how": "AI 看過：沒有指著對話，照你寫的存",
                                                                         "scope": "之後說到 amr_07，會附在答案下面。", "seen": "", "replace": []} and not os.path.exists(path), card
-                # 指著前面說的（「剛剛那台」）：AI 說換成對話裡的哪幾個字、填第幾句，程式換字（其他字一字不改）、照編號抄那幾句（重複、亂序的照順序抄一次；
-                # 抄的是 AI 看到的那一行「誰：原文」）；卡片寫換了什麼
-                ok = {"lines": [1], "swaps": [{"from": "剛剛那台", "to": "amr_07"}]}
-                card, _ = draft("剛剛那台下午要保養", {"lines": [2, 1, 2], "swaps": ok["swaps"]})
-                assert (card["what"], card["quote"], card["about"], card["how"]) == ("amr_07下午要保養", [{"n": 1, "text": "人：amr_07 在哪"}, {"n": 2, "text": "AI：amr_07 在 9 號點。"}],
-                                                                                   [amr], "AI 補了指的是什麼：「剛剛那台」換成「amr_07」"), card
-                # 沒有要換的：要記的事跟人寫的一字不差（以前 e4b 整句重寫把「早上八點以前」弄丟：設計筆記 2.315）；換了的只換那幾個字——比對時空白不算、換上去的照那一句原本的寫法，
-                # 同樣的字出現幾次換幾次，一樣的兩筆算一筆
-                card, _ = draft("早上八點以前 p0 不能用", none)
-                assert (card["what"], card["quote"], card["how"]) == ("早上八點以前 p0 不能用", [], "AI 看過：沒有指著對話的字，照你寫的存"), card
-                card, _ = draft("那個點的地板會滑", {"lines": [2], "swaps": [{"from": "那個 點", "to": "9號點"}]})
-                assert (card["what"], card["how"]) == ("9 號點的地板會滑", "AI 補了指的是什麼：「那個點」換成「9 號點」"), card
-                card, _ = draft("那台的電池跟那台的輪子都要換", {"lines": [1, 2], "swaps": [{"from": "那台", "to": "amr_07"}] * 2})
-                assert (card["what"], card["how"]) == ("amr_07的電池跟amr_07的輪子都要換", "AI 補了指的是什麼：「那台」換成「amr_07」"), card
-                # 人寫的名字換成同一個東西的另一個叫法（大小寫不同、用編號說的點換成站名）不算換掉：照名單上是哪一個對
-                assert draft("AMR_07 下午要保養", {"lines": [1], "swaps": [{"from": "AMR_07", "to": "amr_07"}]})[0]["what"] == "amr_07 下午要保養"
-                talked(("裝配站在哪", "裝配站就是 9 號點。"))
-                card, _ = draft("9 號點的標籤是舊的", {"lines": [1], "swaps": [{"from": "9 號點", "to": "裝配站"}]})
-                assert (card["what"], card["how"], [a["key"] for a in card["about"]]) == ("裝配站的標籤是舊的", "AI 補了指的是什麼：「9 號點」換成「裝配站」", ["9"]), card
-                assert talked(("amr_07 在哪", "amr_07 在 9 號點。"), ("K7 跑完了嗎", "K7 還在第 2 站。")) == lines
-                # 換不了（from 人寫的話裡沒有、to 不在填的那幾句、空的、重疊）、換掉了人寫的名字（名單上的、像名字的都算）、填了沒列的編號、不是 JSON：接著再問一次
-                # （系統的話寫原因，接在它回的後面）；第二次能用照第二次，還是不行存原話、卡片寫為什麼；引用的不抄、說到的東西照原話查。
-                # to 只能從填的那幾句抄：對話裡沒有的名字（amr_12）換不上去——以前另外核對「寫了人沒說的名字」，現在程式保證（那一半拿掉了）
-                for wrong, why in (({"lines": [9], "swaps": ok["swaps"]}, "lines 有不是上面列的編號（[9]）"),
-                                   ({"lines": [1], "swaps": [{"from": "剛才那台", "to": "amr_07"}]}, "「剛才那台」在使用者寫的話裡找不到，from 要照抄使用者寫的字"),
-                                   ({"lines": [3], "swaps": ok["swaps"]}, "「amr_07」在 lines 填的那幾句裡找不到，to 要照抄那幾句裡的字"),
-                                   ({"lines": [1], "swaps": [{"from": "剛剛那台", "to": " "}]}, "swaps 要一筆一筆寫 from 與 to，都不能是空的"),
-                                   ({"lines": [1], "swaps": ok["swaps"] + [{"from": "那台", "to": "amr_07"}]}, "swaps 的幾個 from 重疊了，一個字只能換一次")):
-                    card, fake = draft("剛剛那台下午要保養", wrong, ok)
-                    again = fake.calls[1]["messages"]
-                    assert fake.roles() == ["memory", "memory"] and (card["what"], card["quote"]) == ("amr_07下午要保養", [{"n": 1, "text": "人：amr_07 在哪"}]), (why, card)
-                    assert again[:2] == fake.calls[0]["messages"] and again[2]["role"] == "assistant" and json.loads(again[2]["content"]) == wrong \
-                        and again[3] == {"role": "system", "content": m("again", why=f"ValueError: {why}")} and len(again) == 4, again[2:]
-                bad = {"lines": [1], "swaps": [{"from": "剛剛那台", "to": "amr_12"}]}
-                card, fake = draft("剛剛那台下午要保養", bad, bad)
-                assert fake.roles() == ["memory", "memory"] and (card["what"], card["quote"], card["about"], card["scope"]) == ("剛剛那台下午要保養", [], [], "之後每一次回答都會先看它。") \
-                    and card["how"] == "存你寫的原話：AI 回的不能用（ValueError: 「amr_12」在 lines 填的那幾句裡找不到，to 要照抄那幾句裡的字）", card
-                gone = {"lines": [4], "swaps": [{"from": "K7", "to": "第 2 站"}]}
-                card, _ = draft("K7 是急件", gone, gone)
-                assert (card["what"], card["how"], [a["key"] for a in card["about"]]) == ("K7 是急件", "存你寫的原話：AI 回的不能用（ValueError: 換掉了使用者寫的「K7」，使用者寫的名字不能換）", ["id-0"]), card
-                gone = {"lines": [1], "swaps": [{"from": "wp_9", "to": "amr_07"}]}
-                assert draft("wp_9 下午要保養", gone, gone)[0]["how"] == "存你寫的原話：AI 回的不能用（ValueError: 換掉了使用者寫的「wp_9」，使用者寫的名字不能換）", "名單上沒有、像名字的也算"
-                card, fake = draft("剛剛那台下午要保養", {"lines": [], "swaps": [{"from": "", "to": "amr_07"}]}, "RAW:不是 JSON")
+                # 指著前面說的（「剛剛那台」）：AI 寫出名稱、填第幾句，程式照編號抄那幾句（重複、亂序的照順序抄一次；抄的是 AI 看到的那一行「誰：原文」）
+                card, _ = draft("剛剛那台下午要保養", {"what": "amr_07 下午要保養", "lines": [2, 1, 2]})
+                assert (card["what"], card["quote"], card["about"], card["how"]) == ("amr_07 下午要保養", [{"n": 1, "text": "人：amr_07 在哪"}, {"n": 2, "text": "AI：amr_07 在 9 號點。"}],
+                                                                                   [amr], "AI 整理的"), card
+                # 同一個東西換個叫法（用編號說的點換成站名、大小寫不同）不算編的：照名單上是哪一個對
+                card, _ = draft("9 號點的標籤是舊的", {"what": "裝配站的標籤是舊的", "lines": [2]})
+                assert (card["what"], card["how"], [a["key"] for a in card["about"]]) == ("裝配站的標籤是舊的", "AI 整理的", ["9"]), card
+                assert draft("AMR_07 下午要保養", {"what": "amr_07 下午要保養", "lines": [3]})[0]["how"] == "AI 整理的"      # 引用的那一句沒有 amr_07：比的是人寫的 AMR_07
+                # AI 說沒有指著對話（第幾句 []）：存人寫的原話，不用它寫的那一句（第一百一十四次最後，使用者定 A：e4b 把自己就看得懂的「早上八點以前」拿掉過）；
+                # 說到的東西照原話查；AI 寫的照樣記在那一筆
+                card, _ = draft("amr_07 早上八點以前不能派", {"what": "amr_07 不能派", "lines": []})
+                assert (card["what"], card["quote"], card["about"], card["how"]) == ("amr_07 早上八點以前不能派", [], [amr], "AI 看過：沒有指著對話，照你寫的存"), card
+                job = agent.memory_store().load(card["job"])
+                assert job["ai"]["what"] == "amr_07 不能派" and job["ai"]["lines"] == [] and job["check"] == "" and job["card"]["what"] == "amr_07 早上八點以前不能派", job
+                # 寫了人沒說的名字、掉了人說的（名單上的、像名字的都算）：改存原話，卡片寫為什麼；引用的不抄、說到的東西照原話查
+                card, _ = draft("剛剛那台下午要保養", {"what": "amr_12 下午要保養", "lines": [1]})
+                assert (card["what"], card["quote"], card["about"], card["scope"]) == ("剛剛那台下午要保養", [], [], "之後每一次回答都會先看它。") \
+                    and card["how"] == "存你寫的原話：AI 寫的「amr_12」在你寫的話和引用的句子裡都找不到", card
+                card, _ = draft("K7 是急件", {"what": "這一包是急件", "lines": [4]})
+                assert (card["what"], card["how"], [a["key"] for a in card["about"]]) == ("K7 是急件", "存你寫的原話：AI 寫的少了你說的「K7」", ["id-0"]), card
+                assert draft("wp_9 下午要保養", {"what": "下午要保養", "lines": [1]})[0]["how"] == "存你寫的原話：AI 寫的少了你說的「wp_9」", "名單上沒有、像名字的也算"
+                # 回的不能用（填了沒列的編號、what 是空的、不是 JSON）：接著再問一次（系統的話，接在它回的後面）；第二次能用照第二次，還是不行存原話
+                card, fake = draft("剛剛那台下午要保養", {"what": "amr_07 下午要保養", "lines": [9]}, {"what": "amr_07 下午要保養", "lines": [1]})
+                again = fake.calls[1]["messages"]
+                assert fake.roles() == ["memory", "memory"] and (card["what"], card["quote"]) == ("amr_07 下午要保養", [{"n": 1, "text": "人：amr_07 在哪"}]), card
+                assert again[:2] == fake.calls[0]["messages"] and again[2]["role"] == "assistant" and json.loads(again[2]["content"]) == {"what": "amr_07 下午要保養", "lines": [9]} \
+                    and again[3] == {"role": "system", "content": m("again", why="ValueError: lines 有不是上面列的編號（[9]）")} and len(again) == 4, again[2:]
+                card, fake = draft("剛剛那台下午要保養", {"what": "", "lines": []}, "RAW:不是 JSON")
                 assert fake.roles() == ["memory", "memory"] and (card["what"], card["quote"]) == ("剛剛那台下午要保養", []) and card["how"].startswith("存你寫的原話：AI 回的不能用（"), card
                 # 叫不到模型：網頁先問到的（model_check）不叫 AI；叫的時候才知道的（命令列；ModelDown）——都存原話、寫為什麼（手冊、技能沒有 AI 也要能用）
                 agent.model_check = lambda model: "連不到跑模型的 Ollama（測試）"
@@ -3249,23 +3230,23 @@ def main():
                     stopping.RETRY_SEC = retry
                 assert card["what"] == "以後都先講結論" and card["how"].startswith("存你寫的原話：叫不到模型（連不到跑模型的 Ollama"), card
                 # 每按一次存一筆：那時候原始紀錄是哪一份與寫到第幾句、列給 AI 的那幾句、AI 回的、程式查到的與核對的結果、卡片、存了沒；calls.jsonl 是送出去的全文與原文
-                card, _ = draft("剛剛那台 下午要保養", ok)          # 人打了空白：換上去之後要記的事是「amr_07 下午要保養」（後面幾段都用它）
+                card, _ = draft("剛剛那台下午要保養", {"what": "amr_07 下午要保養", "lines": [1]})
                 job = agent.memory_store().load(card["job"])
                 with open(agent.memory_store().path(card["job"], "calls.jsonl"), encoding="utf-8") as f:
                     calls = [json.loads(x) for x in f]
-                assert job["said"] == "剛剛那台 下午要保養" and job["transcript"] == agent.transcript_mark() and [f"{r['n']}. {r['text']}" for r in job["lines"]] == lines \
-                    and {k: job["ai"][k] for k in ("lines", "swaps", "error")} == {**ok, "error": None} and job["found"]["what"] == [amr] and job["check"] == "" \
+                assert job["said"] == "剛剛那台下午要保養" and job["transcript"] == agent.transcript_mark() and [f"{r['n']}. {r['text']}" for r in job["lines"]] == lines \
+                    and job["ai"]["lines"] == [1] and job["ai"]["error"] is None and job["found"]["what"] == [amr] and job["check"] == "" \
                     and job["card"]["what"] == "amr_07 下午要保養" and job["saved"] is None, job
                 assert [c["role"] for c in calls] == ["memory"] and json.loads(calls[0]["raw"])["lines"] == [1] and [x["role"] for x in calls[0]["messages"]] == ["system", "user"], calls
                 # 按了「存」才存：那一筆記存了哪一件；主 session 的對話一則都沒多；同一張不能再按；取消的不存
                 n, scope = len(agent.messages), "之後說到 amr_07，會附在答案下面。"
                 got = agent.memory_save(card["job"])
                 assert got["text"] == f"記住了：「amr_07 下午要保養」。{scope}" and items() == [got["item"]] and agent.memory_store().load(card["job"])["saved"] == got["item"]["id"], got
-                assert {k: got["item"][k] for k in ("what", "said", "quote", "about", "how")} == {"what": "amr_07 下午要保養", "said": "剛剛那台 下午要保養", "quote": [{"n": 1, "text": "人：amr_07 在哪"}],
-                                                                                                "about": [amr], "how": "AI 補了指的是什麼：「剛剛那台」換成「amr_07」"}, got["item"]
+                assert {k: got["item"][k] for k in ("what", "said", "quote", "about", "how")} == {"what": "amr_07 下午要保養", "said": "剛剛那台下午要保養", "quote": [{"n": 1, "text": "人：amr_07 在哪"}],
+                                                                                                "about": [amr], "how": "AI 整理的"}, got["item"]
                 assert len(agent.messages) == n, agent.messages[n:]
                 assert "按過了" in refused(agent.memory_save, card["job"]) and "沒有寫" in refused(agent.memory_draft, "  ")
-                card, _ = draft("以後都先講結論", none)
+                card, _ = draft("以後都先講結論", {"what": "以後都先講結論", "lines": []})
                 assert agent.memory_save(card["job"], False) == {"text": "沒有存。"} and len(items()) == 1 and agent.memory_store().load(card["job"])["saved"] is False and len(agent.messages) == n
                 # 30 句的對話（真的一回合一回合說：原始紀錄是回合寫的），壓縮過一次：送出去的有第 1 句，也有壓縮掉的那一段（主 session 的對話裡已經沒有了）
                 agent.reset_conversation()
@@ -3273,16 +3254,16 @@ def main():
                     turn(f"第 {k} 個問題：今天天氣怎樣", f"第 {k} 次回答：晴天。")
                 ollama.chat = FakeChat()
                 assert agent.compress_context_to_file(num_to_keep=2) and not any(x["content"] == "第 1 個問題：今天天氣怎樣" for x in agent.messages), "第 1 句壓縮掉了"
-                card, fake = draft("一開始問的那件事下午再說", {"lines": [1], "swaps": [{"from": "一開始問的那件事", "to": "今天天氣"}]})
+                card, fake = draft("一開始問的那件事下午再說", {"what": "天氣的事下午再說", "lines": [1]})
                 sent = fake.calls[0]["messages"][1]["content"]
                 assert [(x["who"], x["text"]) for x in agent.transcript_lines()[:2]] == [("人", "第 1 個問題：今天天氣怎樣"), ("AI", "第 1 次回答：晴天。")] \
                     and len(agent.transcript_lines()) == 30 and "\n1. 人：第 1 個問題：今天天氣怎樣\n2. AI：第 1 次回答：晴天。\n" in sent and "\n30. AI：第 15 次回答：晴天。\n" in sent \
-                    and card["quote"] == [{"n": 1, "text": "人：第 1 個問題：今天天氣怎樣"}] and card["what"] == "今天天氣下午再說" and card["seen"] == "", (sent[:300], card)
+                    and card["quote"] == [{"n": 1, "text": "人：第 1 個問題：今天天氣怎樣"}] and card["seen"] == "", (sent[:300], card)
                 # ③ 放不下（整段超過設定的份量）：只列最近放得下的，編號照原始紀錄、格式只收列出來的，標題寫只列了最近幾句，卡片寫明；填了沒列的（第 1 句）再問一次
                 ratio, remember.MEMORY_LINES_RATIO = remember.MEMORY_LINES_RATIO, 200 / NUM_CTX
                 budget = int(NUM_CTX * remember.MEMORY_LINES_RATIO)
                 try:
-                    card, fake = draft("剛剛說的下午再說", {"lines": [1], "swaps": []}, {"lines": [30], "swaps": []})
+                    card, fake = draft("剛剛說的下午再說", {"what": "天氣的事下午再說", "lines": [1]}, {"what": "天氣的事下午再說", "lines": [30]})
                 finally:
                     remember.MEMORY_LINES_RATIO = ratio
                 every = [f"{x['n']}. {x['who']}：{x['text']}" for x in agent.transcript_lines()]
@@ -3299,19 +3280,19 @@ def main():
                 _, _, sent, note, _ = tell("AMR_07 在做什麼", talk, reply="（測試）")
                 assert note.startswith("你請我記住的：「amr_07 下午要保養」（") and "保養" not in sent, (note, sent[-900:])
                 assert tell("amr_12 在做什麼", talk, reply="（測試）")[3] == "" == tell("你好", talk, reply="（測試）")[3]
-                ollama.chat = FakeChat(memory=[none])
+                ollama.chat = FakeChat(memory=[{"what": "9 號點的標籤是舊的", "lines": []}])
                 agent.memory_save(agent.memory_draft("9 號點的標籤是舊的，記一下")["job"])
                 assert "標籤是舊的" in tell("裝配站現在有車嗎", talk, reply="（測試）")[3] and agent.get_system_prompt() == empty, "說到東西的不放進 system prompt"
-                ollama.chat = FakeChat(memory=[none])
+                ollama.chat = FakeChat(memory=[{"what": "回答都先講結論", "lines": [1]}])          # 填了第幾句：用 AI 寫的那一句（system prompt 放的是要記的事，不是原話）
                 agent.memory_save(agent.memory_draft("以後回答我都先講結論")["job"])
-                assert "- 「以後回答我都先講結論」（" in agent.get_system_prompt() and "標籤是舊的" not in agent.get_system_prompt()
-                ollama.chat, k, before = FakeChat(memory=[none]), len(items()), items()[-1]
-                agent.memory_save(agent.memory_draft("以後回答我都先講結論")["job"])
-                assert len(items()) == k and items()[-1]["what"] == before["what"] and items()[-1]["id"] != before["id"], "要記的事一樣的只留一件（換成這一次的）"
+                assert "- 「回答都先講結論」（" in agent.get_system_prompt() and "以後回答我都先講結論" not in agent.get_system_prompt() and "標籤是舊的" not in agent.get_system_prompt()
+                ollama.chat, k = FakeChat(memory=[{"what": "回答都先講結論", "lines": [1]}]), len(items())
+                agent.memory_save(agent.memory_draft("以後回答都先講結論")["job"])
+                assert len(items()) == k and items()[-1]["said"] == "以後回答都先講結論", "要記的事一樣的只留一件（換成這一次的）"
                 # ④ 取代：程式列說到同一個東西的（還沒被取代的；這一件沒說到東西時列沒說到東西的），不先勾；勾了才取代——舊的留著、記被哪一件取代與時間，
                 # 之後不附在答案下面、不在 system prompt；沒勾的照舊；沒列的（說到別的東西的、已經被取代的）不能取代
                 old = {x["what"]: x for x in items()}
-                card, _ = draft("amr_07 明天下午才要保養", none)
+                card, _ = draft("amr_07 明天下午才要保養", {"what": "amr_07 明天下午才要保養", "lines": []})
                 assert card["replace"] == [{"id": old["amr_07 下午要保養"]["id"], "what": "amr_07 下午要保養",
                                             "when": time.strftime("%m-%d %H:%M", time.localtime(old["amr_07 下午要保養"]["at"]))}], card["replace"]
                 assert "不是這張卡列的" in refused(agent.memory_save, card["job"], True, [old["9 號點的標籤是舊的，記一下"]["id"]]) and len(items()) == k, "說到別的東西的不能取代"
@@ -3322,16 +3303,16 @@ def main():
                     and agent.memory_store().load(card["job"])["replaced"] == [was["id"]], (was, got["text"])
                 note = tell("amr_07 在做什麼", talk, reply="（測試）")[3]
                 assert "明天下午才要保養" in note and "「amr_07 下午要保養」" not in note, note
-                card, _ = draft("amr_07 每週一要換電池", none)
+                card, _ = draft("amr_07 每週一要換電池", {"what": "amr_07 每週一要換電池", "lines": []})
                 assert [r["what"] for r in card["replace"]] == ["amr_07 明天下午才要保養"], "已經被取代的不再列"
                 assert "不是這張卡列的" in refused(agent.memory_save, card["job"], True, [was["id"]])
                 agent.memory_save(card["job"])                              # 沒勾：兩件都照舊
                 note = tell("amr_07 在做什麼", talk, reply="（測試）")[3]
                 assert "明天下午才要保養" in note and "每週一要換電池" in note, note
-                card, _ = draft("以後回答先講重點", none)
-                assert [r["what"] for r in card["replace"]] == ["以後回答我都先講結論"], ("沒說到東西的列沒說到東西的（說到 9 號點、amr_07 的不列）", card["replace"])
-                agent.memory_save(card["job"], True, [r["id"] for r in card["replace"] if r["what"] == "以後回答我都先講結論"])
-                assert "- 「以後回答先講重點」（" in agent.get_system_prompt() and "以後回答我都先講結論" not in agent.get_system_prompt(), "被取代的不在 system prompt"
+                card, _ = draft("以後回答先講重點", {"what": "以後回答先講重點", "lines": []})
+                assert [r["what"] for r in card["replace"]] == ["回答都先講結論"], ("沒說到東西的列沒說到東西的（說到 9 號點、amr_07 的不列）", card["replace"])
+                agent.memory_save(card["job"], True, [r["id"] for r in card["replace"] if r["what"] == "回答都先講結論"])
+                assert "- 「以後回答先講重點」（" in agent.get_system_prompt() and "回答都先講結論" not in agent.get_system_prompt(), "被取代的不在 system prompt"
                 # ⑥ 網頁：兩個入口（整理；存或取消，存帶得了要取代的）；AI 在回答的時候不收（拿著對話的 lock）；那一頁列得出來、標被取代、拿得掉；問到同一個東西，答案下面那一句是另外一則
                 httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.ConsoleHandler)
                 threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -3348,7 +3329,7 @@ def main():
                     except urllib.error.HTTPError as e:
                         return e.code, json.loads(e.read().decode("utf-8"))
                 try:
-                    ollama.chat = FakeChat(memory=[none])
+                    ollama.chat = FakeChat(memory=[{"what": "以後鑰匙都放在 B 櫃", "lines": []}])
                     k = len(items())
                     code, got = call("/api/memory/draft", {"text": "以後鑰匙都放在 B 櫃"})
                     keys_old = [r for r in got["card"]["replace"] if r["what"] == "以後回答先講重點"]
@@ -3366,7 +3347,7 @@ def main():
                         and set(view["items"][0]) == {"id", "what", "said", "quote", "when", "about", "how", "replaced"} and view["items"][0]["about"] == [] \
                         and view["items"][0]["replaced"] == "", view
                     tagged = next(x for x in view["items"] if x["what"] == "amr_07 下午要保養")
-                    assert (tagged["about"], tagged["quote"], tagged["said"], tagged["how"]) == (["amr_07"], ["人：amr_07 在哪"], "剛剛那台 下午要保養", "AI 補了指的是什麼：「剛剛那台」換成「amr_07」") \
+                    assert (tagged["about"], tagged["quote"], tagged["said"], tagged["how"]) == (["amr_07"], ["人：amr_07 在哪"], "剛剛那台下午要保養", "AI 整理的") \
                         and tagged["replaced"].endswith(" 被「amr_07 明天下午才要保養」取代"), tagged
                     ollama.chat = FakeChat(gate=[lambda m: pick(talk, reply="（測試）")])
                     events = [e["event"] for e in call("/api/send", {"message": "裝配站呢"})[1] if e["type"] == "event"]
@@ -3382,7 +3363,7 @@ def main():
                             page.go(url, ready="typeof rememberDraft === 'function'")
                             # 輸入框寫、按「記住」：卡片（還沒存）有存與取消、跟它有關的舊的一件一個勾（不先勾）；勾了按存，結果寫在這張卡上（對話欄不多一則）、
                             # 輸入框清掉；那一頁一件一張、被取代的標出來、拿得掉
-                            ollama.chat, k = FakeChat(memory=[none]), len(items())
+                            ollama.chat, k = FakeChat(memory=[{"what": "amr_07 每週二要換電池", "lines": []}]), len(items())
                             page.js("msgBox.value = 'amr_07 每週二要換電池'; document.getElementById('remember-btn').click(); 1")
                             page.until("[...document.querySelectorAll('.skill-cands button')].some(b => b.textContent === '存')", what="卡片上的存與取消")
                             shown = page.js("chatLog.innerText")
@@ -3415,7 +3396,7 @@ def main():
                         raise KeyboardInterrupt
                     return typed.pop(0)
                 talked(("值班的是誰", "值班的是小林。"))
-                ollama.chat = FakeChat(memory=[none, {"lines": [2], "swaps": [{"from": "那個人", "to": "小林"}]}])
+                ollama.chat = FakeChat(memory=[{"what": "amr_07 下午不要派工", "lines": []}, {"what": "以後有事先找小林", "lines": [2]}])
                 real, buf, k = builtins.input, io.StringIO(), len(items())
                 first = next(x for x in items() if not x.get("replaced_by") and [a["key"] for a in x["about"]] == ["amr_07"])
                 builtins.input = fake_input
@@ -3428,17 +3409,17 @@ def main():
                 finally:
                     builtins.input = real
                 out = buf.getvalue()
-                assert "📌 要記住這一件嗎？（還沒存）\n  要記的事：amr_07 下午不要派工\n  之後說到 amr_07，會附在答案下面。\n" in out \
+                assert "📌 要記住這一件嗎？（還沒存）\n  要記的事：amr_07 下午不要派工\n  之後說到 amr_07，會附在答案下面。\n  （AI 看過：沒有指著對話，照你寫的存）\n" in out \
                     and f"    1. 「{first['what']}」（" in out and f"取代了「{first['what']}」" in out \
                     and "📌 記住了：「amr_07 下午不要派工」。之後說到 amr_07，會附在答案下面。" in out and "  要記的事：以後有事先找小林\n  引用對話裡的：2. AI：值班的是小林。\n" in out and "  你寫的：以後有事先找那個人" in out and "📌 沒有存。" in out \
                     and "用法：/記住 <要系統記住的話>" in out and asked.count("存嗎？(y/n): ") == 2 and asked.count("要取代哪幾件？（編號，用逗號分開；直接 Enter＝不取代）: ") == 1 \
                     and len(items()) == k + 1 and next(x for x in items() if x["id"] == first["id"])["replaced_by"], out[-1500:]
                 # 檔案讀不懂：照實說、不蓋掉——按「記住」就照實說（列不出可能要取代的，不叫 AI）；整理之後才壞掉的，按「存」照實說、卡片留著（把檔案改名或刪掉之後同一張再按一次就好）；
                 # 那一頁寫原因；每一句都照實說、其他的照常
-                ollama.chat = FakeChat(memory=[none])
+                ollama.chat = FakeChat(memory=[{"what": "記住 X", "lines": []}])
                 card = agent.memory_draft("記住 X")
                 put(path, "{壞掉")
-                ollama.chat = fake = FakeChat(memory=[none])
+                ollama.chat = fake = FakeChat(memory=[{"what": "記住 Y", "lines": []}])
                 assert "讀不懂" in refused(agent.memory_draft, "記住 Y") and fake.calls == [], "按「記住」就照實說，不叫 AI"
                 assert "讀不懂" in refused(agent.memory_save, card["job"]) and "讀不懂" in server.memory_view()["problem"]
                 with open(path, encoding="utf-8") as f:
@@ -3528,7 +3509,7 @@ def main():
                     flows.gate_turn(said, None, [])
                     agent.case_end()
                 agent.case_feedback(last_job()["id"], False, "不對")
-                ollama.chat = FakeChat(memory=[{"lines": [], "swaps": []}])      # 按「記住」、按「存」
+                ollama.chat = FakeChat(memory=[{"what": "以後都先講結論", "lines": []}])      # 按「記住」、按「存」
                 agent.memory_save(agent.memory_draft("以後都先講結論")["job"])
                 server.memory_view()
                 made = {os.path.join(os.path.relpath(d, tmp), f) for d, _, fs in os.walk(os.path.join(tmp, "logs")) for f in fs}
@@ -3691,13 +3672,13 @@ def main():
             assert {r["kind"] for r in drafted} == {"自己就看得懂", "指著前面說的", "指著很前面說的"} and all(r["quote"] for r in drafted if r["kind"] != "自己就看得懂"), drafted
             mcheck = ("import sys; sys.path.insert(0, sys.argv[1]); import run\n"
                       "p = {'lines': [1, 2], 'need': [2], 'must': [['/scan', 'costmap'], '雷射']}\n"
-                      "card = {'how': 'AI 補了指的是什麼：「上面那個錯誤」換成「costmap 讀不到 /scan」', 'what': 'costmap 讀不到 /scan 時先看雷射'}\n"
-                      "assert run.check(p, card, [2], [], True) == {'fallback': True, 'lines': True, 'must': True, 'unsaid': True, 'why': ''}\n"
-                      "assert run.check(p, card, [1], [], True)['lines'] is False and run.check(p, card, [2, 3], [], True)['lines'] is False and run.check(p, card, [], [], True)['lines'] is False\n"
-                      "assert run.check({'lines': [], 'must': []}, card, [], [], True)['lines'] is True and run.check({'lines': [], 'must': []}, card, [1], [], True)['lines'] is False\n"
-                      "assert run.check(p, {**card, 'what': '先看雷射'}, [2], [], True)['why'] == '要記的事沒有 /scan／costmap'\n"
-                      "assert run.check(p, {**card, 'how': '存你寫的原話：x'}, [2], [], False) == {'fallback': False, 'lines': True, 'must': True, 'unsaid': True, 'why': '存你寫的原話：x'}\n"
-                      "assert run.check(p, card, [2], ['amr_12'], True)['unsaid'] is False\n"
+                      "card = {'how': 'AI 整理的', 'what': 'costmap 讀不到 /scan 時先看雷射'}\n"
+                      "assert run.check(p, card, [2], []) == {'fallback': True, 'lines': True, 'must': True, 'unsaid': True, 'why': ''}\n"
+                      "assert run.check(p, card, [1], [])['lines'] is False and run.check(p, card, [2, 3], [])['lines'] is False and run.check(p, card, [], [])['lines'] is False\n"
+                      "assert run.check({'lines': [], 'must': []}, card, [], [])['lines'] is True and run.check({'lines': [], 'must': []}, card, [1], [])['lines'] is False\n"
+                      "assert run.check(p, {**card, 'what': '先看雷射'}, [2], [])['why'] == '要記的事沒有 /scan／costmap'\n"
+                      "assert run.check(p, {**card, 'how': '存你寫的原話：x'}, [2], [])['fallback'] is False and run.check(p, card, [2], ['amr_12'])['unsaid'] is False\n"
+                      "assert run.check({'lines': [], 'must': []}, {**card, 'how': run.OWN}, [], []) == {'fallback': True, 'lines': True, 'must': True, 'unsaid': True, 'why': ''}\n"
                       "rows = [{'fallback': True, 'lines': True, 'must': True, 'unsaid': True}] * 44 + [{'fallback': False, 'lines': False, 'must': False, 'unsaid': True}] * 4\n"
                       "assert all(v[2] for v in run.verdict(rows).values()) and run.verdict(rows + [{'fallback': False, 'lines': True, 'must': True, 'unsaid': True}])['fallback'][2] is False\n"
                       "more = rows[:43] + [{'fallback': True, 'lines': False, 'must': True, 'unsaid': True}] * 5\n"
@@ -3757,8 +3738,8 @@ def main():
                          ("原始紀錄（第一百一十四次）：一段對話一份，真的走一回合照順序寫人、AI，列按鈕問人與程式寫好的那一則是系統，按了按鈕寫按了什麼，「/」的那一句是人、結果是系統；"
                           "壓縮之後一句都沒少、摘要的存檔記了是哪一份與第幾句；新對話換一份、舊的留著；還沒說話不建檔；寫不進去照樣回答、通知照實說", t_transcript),
                          ("使用者請它記住的事（按「記住」；第一百一十四次）：清單與 system prompt 不看話裡有沒有記住的字、對話裡說了不存、system prompt 沒有請他按記住的那一句；"
-                          "另外叫一次 AI，只送 system 與 user 兩則（原始紀錄從頭到尾，壓縮掉的也在；放不下只列最近的、卡片寫明），只寫第幾句與換哪幾個字，"
-                          "程式換字（其他字一字不改，沒有要換的就是原話）、抄原文、查名單、定什麼時候用；換不了、換掉人寫的名字（同一個東西換個叫法不算）、填了沒列的編號再問一次，還是不行或叫不到模型存原話；按「存」才存、主 session 的對話一則都不多；"
+                          "另外叫一次 AI，只送 system 與 user 兩則（原始紀錄從頭到尾，壓縮掉的也在；放不下只列最近的、卡片寫明），只寫要記的事與第幾句，"
+                          "程式抄原文、查名單、定什麼時候用、第幾句是空的（沒有指著對話）存原話、核對名字（不過存原話；同一個東西換個叫法也算）、填了沒列的編號再問一次、叫不到模型存原話；按「存」才存、主 session 的對話一則都不多；"
                           "取代：程式列說到同一個東西的、勾了才取代、被取代的不再用、沒列的不能取代；之後說到同一個東西附在答案下面、沒說到東西的每一次都給 AI 看；"
                           "網頁兩個入口（存帶得了取代；AI 在回答時不收）、卡片上寫存了沒、那一頁標被取代、命令列 /記住 問取代；檔案讀不懂不蓋掉、每一句照實說", t_memory),
                          ("每一種會列按鈕的情形，每一顆都按一遍（網頁的那一條路）：不出錯、按了一定有回話或接著問", t_press_all),

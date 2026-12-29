@@ -1,16 +1,15 @@
 """人按「記住」時另外叫的那一次 AI（agent_core/main_session/remember.py：看整段原始紀錄）的真模型評測：題目在 sentences.json（16 段：7 段自己就看得懂、
 9 段指著前面說的——m13～m16 是改成看整段對話之前加的：指著很前面說的、長的對話裡指著 AI 的回答、長的對話裡自己就看得懂的；答案量之前寫好），每一段的對話照順序寫進
-原始紀錄（跟真的一回合寫的一樣：人、AI），再走跟網頁同一條路（agent.memory_draft：程式從原始紀錄列這段對話從頭到尾、另外叫一次 AI 寫第幾句與換哪幾個字、
-程式換字、抄原文、查名單、核對），只到卡片為止（按「取消」收掉，不存）。框架討論紀錄第一百一十四次的量法第 2 條（量之前寫的；使用者 12-29 定「第二種」之後的量法
-第 2 條照舊，只寫明下面兩項怎麼算）：每個模型 16 段 × 3 次＝48 次裡——
-① 沒有改存原話（AI 回的程式核對過、用上了：照它的換字做，或它說沒有要換的；程式擋下來存原話、叫不到模型是沒過）最多沒過 4 次；② 第幾句填得對（自己就看得懂的填 []；指著前面說的至少填一句說到那個東西的、填的都在可以填的那幾句裡；照 AI 最後一次回的算，
-程式擋下來存原話時也是）最多沒過 5 次；③ 要記的事有一定要有的字最多沒過 5 次；④ 卡片上沒有人沒說的名字（不在人寫的、也不在卡片引用的句子裡的）0 次。每一筆都要人看過（報告列全部）。
+原始紀錄（跟真的一回合寫的一樣：人、AI），再走跟網頁同一條路（agent.memory_draft：程式從原始紀錄列這段對話從頭到尾、另外叫一次 AI 寫要記的事與第幾句、程式抄原文、
+查名單、核對名字），只到卡片為止（按「取消」收掉，不存）。框架討論紀錄第一百一十四次的量法第 2 條（量之前寫的）：每個模型 16 段 × 3 次＝48 次裡——
+① 沒有改存原話（AI 整理的那一句程式核對過了，或 AI 說沒有指著對話、照原話存：remember.OWN——第一百一十四次最後的量法第 2 條）最多沒過 4 次；② 第幾句填得對（自己就看得懂的填 []；指著前面說的至少填一句說到那個東西的、填的都在可以填的那幾句裡）
+最多沒過 5 次；③ 要記的事有一定要有的字最多沒過 5 次；④ 卡片上沒有人沒說的名字（不在人寫的、也不在卡片引用的句子裡的）0 次。每一筆都要人看過（報告列全部）。
 跑的次數不是 3 次時，允許沒過的次數照比例算。當時的狀況照第一關的評測（evals/gate/run.py：名單、工作目錄寫死的幾個名字），在臨時目錄複製一份專案跑，不碰正式的 logs/。
 
     python3 evals/memory/run.py --model gemma4:26b,gemma4:e4b --runs 3
-    python3 evals/memory/run.py --fake --runs 1        # 假的 AI 照 sample 回（一種對的換法）：只驗證評測本身（第一關的自我測試跑這個）
+    python3 evals/memory/run.py --fake --runs 1        # 假的 AI 照 sample 回：只驗證評測本身（第一關的自我測試跑這個）
 
-結果寫到 evals/results/memory_<時間>/：runs.jsonl（每一段每一次：卡片、AI 最後一次回的第幾句與換法、四項的結果、送出去的全文在 jobs/<模型>/）、report.md。"""
+結果寫到 evals/results/memory_<時間>/：runs.jsonl（每一段每一次：卡片、AI 填的第幾句、四項的結果、送出去的全文在 jobs/<模型>/）、report.md。"""
 from __future__ import annotations
 
 import argparse
@@ -26,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[1]
 sys.path.insert(0, str(PROJECT))
 from evals.gate.run import COPY, WORK_DIRS, fleet_roster, names_run, warm  # noqa: E402  名單、工作目錄、先叫一次：跟第一關的評測同一份
+from agent_core.main_session.remember import OWN  # noqa: E402  AI 說沒有指著對話、照原話存時卡片寫的
 
 DOC = json.loads((HERE / "sentences.json").read_text(encoding="utf-8"))
 PASSAGES = DOC["passages"]
@@ -38,11 +38,11 @@ def _flat(text):
     return "".join((text or "").split()).casefold()
 
 
-def check(p, card, lines, unsaid, used):
-    """一段的一次 → {fallback, lines, must, unsaid: 過了沒（True 是過了）, why: 沒過的原因}。card：卡片；lines：AI 最後一次回的第幾句（程式核對前的：job 的 ai.lines）；
-    unsaid：卡片上人沒說的名字（unsaid_names）；used：AI 回的用上了沒（job 的 check 是空的：照它的換字做，或它說沒有要換的）。"""
+def check(p, card, lines, unsaid):
+    """一段的一次 → {fallback, lines, must, unsaid: 過了沒（True 是過了）, why: 沒過的原因}。card：卡片；lines：AI 填的第幾句（程式核對前的：job 的 ai.lines）；
+    unsaid：卡片上人沒說的名字（unsaid_names）。"""
     why = []
-    ok = {"fallback": used}
+    ok = {"fallback": card["how"] in ("AI 整理的", OWN)}
     if not ok["fallback"]:
         why.append(card["how"])
     want = set(p["lines"])
@@ -83,9 +83,9 @@ def setup(tmp):
 
 
 def fake_chat(p):
-    """假的 AI（只驗證評測本身）：第幾句回可以填的那幾句，換法回 sample（一種對的換法）。"""
+    """假的 AI（只驗證評測本身）：要記的事回 sample，第幾句回可以填的那幾句。"""
     def chat(**kw):
-        return {"message": {"content": json.dumps({"lines": p["lines"], "swaps": p["sample"]}, ensure_ascii=False)}, "prompt_eval_count": 1, "eval_count": 1}
+        return {"message": {"content": json.dumps({"what": p["sample"], "lines": p["lines"]}, ensure_ascii=False)}, "prompt_eval_count": 1, "eval_count": 1}
     return chat
 
 
@@ -108,12 +108,11 @@ def measure(agent, model, runs, fake, jobs_dir):
             job = store.load(card["job"]) or {}
             agent.memory_save(card["job"], False)                     # 按「取消」：不存
             shutil.copytree(store.path(card["job"]), jobs_dir / f"{p['id']}_{run}_{card['job']}")
-            ai = job.get("ai") or {}
-            lines, used = ai.get("lines") or [], not job.get("check")
-            res = check(p, card, lines, unsaid_names(agent, card), used)
+            lines = (job.get("ai") or {}).get("lines") or []
+            res = check(p, card, lines, unsaid_names(agent, card))
             got.append({"model": model, "id": p["id"], "kind": p["kind"], "run": run, "said": p["said"], "what": card["what"], "ai_lines": lines,
                         "quote": [q["text"] for q in card["quote"]], "about": [a["name"] for a in card["about"]], "scope": card["scope"], "how": card["how"],
-                        "used": used, "ai_swaps": ai.get("swaps") or [], "error": ai.get("error"), "ms": ai.get("ms"),
+                        "ai_what": (job.get("ai") or {}).get("what", ""), "error": (job.get("ai") or {}).get("error"), "ms": (job.get("ai") or {}).get("ms"),
                         **{k: res[k] for k in LIMITS}, "why": res["why"], "job": card["job"]})
     return got
 
@@ -145,11 +144,10 @@ def report(got, models, runs, warmed, fake):
             wrong = "；".join(sorted({r["why"] for r in rows if r["why"]}))
             cells.append(f"{marks}" + (f"（{wrong}）" if wrong else ""))
         lines.append(f"| {p['id']} | {p['kind']} | {p['said']} | " + " | ".join(cells) + " |")
-    lines += ["", "每一筆（要人看過：要記的事｜AI 填的第幾句｜引用的句子｜說到的東西｜怎麼來的；存原話的附 AI 最後一次回的換法）：", ""]
+    lines += ["", "每一筆（要人看過：要記的事｜AI 填的第幾句｜引用的句子｜說到的東西｜怎麼來的）：", ""]
     for g in got:
-        swaps = "、".join(f"「{s.get('from')}」→「{s.get('to')}」" if isinstance(s, dict) else str(s) for s in g["ai_swaps"]) or "沒有要換的"
         lines.append(f"- {g['model']} {g['id']}-{g['run']} 「{g['said']}」→ 「{g['what']}」｜{g['ai_lines']}｜" + ("／".join(g["quote"]) or "—") + "｜"
-                     + ("、".join(g["about"]) or "—") + f"｜{g['how']}" + ("" if g["used"] else f"（AI 最後一次回的換法：{swaps}）"))
+                     + ("、".join(g["about"]) or "—") + f"｜{g['how']}" + (f"（AI 寫的：{g['ai_what']}）" if g["how"] != "AI 整理的" and g["ai_what"] and g["ai_what"] != g["what"] else ""))
     lines.append("")
     return "\n".join(lines)
 

@@ -459,7 +459,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
 
 def memory_view():
     """「記住的事」那一頁要畫的（新的在前）：{items: [{id, what（要記的事）, said（人寫的原話）, quote: [引用的句子], when, about（說到哪些東西；沒有是每一次都看）,
-    how（AI 補了指的是什麼、AI 看過沒有要換的，或存原話與為什麼）, replaced（被取代的：什麼時候、被哪一件；沒有是空的）}], problem: 讀不懂的原因}。"""
+    how（AI 整理的、AI 看過沒有指著對話照原話存，或存原話與為什麼）, replaced（被取代的：什麼時候、被哪一件；沒有是空的）}], problem: 讀不懂的原因}。"""
     try:
         items = agent.memory_items()
     except ValueError as e:

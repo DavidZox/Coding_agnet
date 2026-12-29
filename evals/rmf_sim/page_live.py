@@ -87,7 +87,7 @@ class Console:
         self.shot(name)
 
     def remember(self, text: str, name: str) -> None:
-        """輸入框寫 text、按「記住」：另外叫一次 AI 看整段對話補指的是什麼、程式換字做好的卡片（還沒存）拍一張，按「存」、卡片上寫了存了什麼（對話不多一則）再拍一張。"""
+        """輸入框寫 text、按「記住」：另外叫一次 AI 看整段對話整理好的卡片（還沒存）拍一張，按「存」、卡片上寫了存了什麼（對話不多一則）再拍一張。"""
         t0 = time.monotonic()
         self.page.js(f"msgBox.value = {json.dumps(text, ensure_ascii=False)}; document.getElementById('remember-btn').click(); 1")
         self.page.until("[...document.querySelectorAll('.skill-cands button')].some(b => b.textContent === '存')", timeout=sim.TALK_WAIT, what='記住的卡片')

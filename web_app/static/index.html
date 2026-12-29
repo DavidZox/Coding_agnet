@@ -370,7 +370,7 @@ try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dat
     <button class="secondary" id="attach-btn" title="附加影像：框選畫面或選擇檔案" onclick="toggleAttachMenu()">附圖</button>
     <textarea id="msg" placeholder="例如：這個工作包到哪了？某台車現在在哪？
 Enter 送出，Shift+Enter 換行；打「/」選指令"></textarea>
-    <button class="secondary" id="remember-btn" title="要系統以後都記得：先在輸入框寫，再按這裡（AI 只補「剛剛那個」這種指著對話的字指的是什麼，其他照你寫的；你看過按「存」才存）" onclick="rememberDraft()">記住</button>
+    <button class="secondary" id="remember-btn" title="要系統以後都記得：先在輸入框寫，再按這裡（AI 整理成一句、沒指著對話就照你寫的存，你看過按「存」才存）" onclick="rememberDraft()">記住</button>
     <button id="send-btn" onclick="sendOrStop()">送出</button>
     <input type="file" id="file-input" accept="image/*" multiple style="display:none">
   </div>
@@ -383,7 +383,7 @@ Enter 送出，Shift+Enter 換行；打「/」選指令"></textarea>
 </main>
 <section class="page" id="page-memory" hidden>
   <div class="page-head">
-    <div><h2>記住的事</h2><p class="page-desc">在對話的輸入框寫好、按旁邊的「記住」：另外叫一次 AI 看這段對話從頭到尾，只補你寫的「剛剛那個」這種指著對話的字指的是什麼（照抄對話裡的字換上去），其他照你寫的，你看過按「存」才記在這裡（你寫的原話一起存；跟以前存的有關的會列出來，勾了才取代：舊的留著、標「被取代」，之後不再用）；對話裡說「記住…」不會記。只存在這台（logs/memory.json）。說到哪一台、哪一包的，之後問到它時附在答案下面；沒說到的，每一次回答都先看。</p></div>
+    <div><h2>記住的事</h2><p class="page-desc">在對話的輸入框寫好、按旁邊的「記住」：另外叫一次 AI 看這段對話從頭到尾，把你寫的整理成一句（沒指著對話就照你寫的存），你看過按「存」才記在這裡（你寫的原話一起存；跟以前存的有關的會列出來，勾了才取代：舊的留著、標「被取代」，之後不再用）；對話裡說「記住…」不會記。只存在這台（logs/memory.json）。說到哪一台、哪一包的，之後問到它時附在答案下面；沒說到的，每一次回答都先看。</p></div>
   </div>
   <div class="page-note"></div>
   <div class="cards"></div>
@@ -1036,7 +1036,7 @@ async function sendGate(job, id) {
   }
 }
 
-// 輸入框旁的「記住」（agent_core/main_session/remember.py）：另外叫一次 AI 看這段對話從頭到尾（原始紀錄），補輸入框寫的那一段裡指著對話的字指的是什麼、程式換字（可以說「剛剛那個…」）→ 一張卡，
+// 輸入框旁的「記住」（agent_core/main_session/remember.py）：另外叫一次 AI 看這段對話從頭到尾（原始紀錄），把輸入框寫的那一段整理成一句（可以說「剛剛那個…」；AI 說沒指著對話就照原話存）→ 一張卡，
 // 按「存」才存（跟以前存的有關的列出來、不先勾，勾了才取代）；叫不到模型時原話直接當成要記的事。對話裡說「記住…」不會記
 async function rememberDraft() {
   const text = msgBox.value.trim();
