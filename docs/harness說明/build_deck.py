@@ -712,7 +712,7 @@ for k, (head, say, who) in enumerate(notes):
 
 calls = [c for c in D["ai_calls"] if c["where"] not in MAIN]
 assert calls
-s = content("AI 在哪裡出手（二）：按「記住」、領域 session、背景、手冊沒有的、太長的", "AI", key="ai_other",
+s = content("AI 在哪裡出手（二）：主 session 以外", "AI", key="ai_other",
             sub="什麼時候叫由程式判；給它看的字都在 prompts/（改字不用改程式）；它只能照固定的格式回，回來再由程式核對")
 rows = [["哪裡", "什麼時候叫", "給它看什麼", "它只能回什麼", "程式怎麼收"]]
 for c in calls:

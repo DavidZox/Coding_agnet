@@ -1,6 +1,6 @@
 # 參考資料：業界的做法與論文
 
-> 我們討論時查過的業界資料與論文（2026-10-23～12-28，222 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
+> 我們討論時查過的業界資料與論文（2026-10-23～12-29，229 份），跟我們的做法對照。資料寫在 `refs.py`；這一頁由 `build_index.py`
 > 照它產生，不要手改。簡報 `docs/harness說明/harness系統說明.pptx` 的「業界對照」與最後的〈參考資料〉讀同一份；每一次查了什麼在
 > `搜尋紀錄.md`（`extract_web.py` 從對話紀錄抽出來的）。
 > 摘要照查的那天讀到的寫（搜尋結果與網頁），細節以原文為準；廠商的部落格多半是行銷、沒有獨立驗證；查的時候只用一般的字，沒有放專案的內容。
@@ -469,7 +469,19 @@
 | <a id="R170"></a>R170 | [Command Palette（Visual Studio Code UX Guidelines）](https://code.visualstudio.com/api/ux-guidelines/command-palette)<br>Microsoft，2026，官方文件；查於 2026-12-25 | 指令面板是找到所有指令的地方，指令的名字要取得讓人容易找。要：適當的地方加快捷鍵、清楚的名字、同一類的指令放同一個分類（圖例是名字前面帶分類，例：「GitHub Issues」）；不要：蓋掉已有的快捷鍵、名字裡放表情符號。<br>要注意：逐字讀到的是 UX 規範這一頁。使用介面說明那一頁（指令面板怎麼篩、最近用過的排前面、> @ : 這些開頭字）讀的時候被截斷、只看了摘要，沒有用。 | 「/」的清單從一長串改成搜尋：名字、說明、分類（領域）都比得到，每一項前面帶分類；常用的放前面。 |
 | <a id="R171"></a>R171 | [GitHub Command Palette（GitHub Docs）](https://docs.github.com/en/get-started/accessibility/github-command-palette)<br>GitHub，2026，官方文件；查於 2026-12-25 | 指令面板照你現在的位置與最近用過的東西給建議；打開時左上角顯示現在的位置，當成建議的範圍（例：一個組織）。打不同的開頭字換找的東西：「>」進指令模式、「#」找 issue 與 PR、「@」找使用者、組織與 repo、「/」在 repo 裡找檔案、「!」找專案、「?」看說明；指令模式裡照你在哪裡建議指令。<br>要注意：研究助手讀的原文（開頭字那張表逐字）；頁面沒有把「模式」列成一節，搜尋、導覽、指令三種模式散在說明裡。 | 「先選東西、再選要做什麼」：打「@」接車、工作包、站的名字（名單上的），只列這個東西能做的（現況、手上的工作、照手冊查、追蹤、提醒）；推來的事件那一則下面的按鈕照那件事給（同一個「現在在哪裡」的想法）。 |
 
-### 15. 系統怎麼成長：留過程、整理經驗、改手冊（7 份）
+### 15. 網頁上一直看得到的：上下文用量、工作目錄、容器（7 份）
+
+| 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
+|---|---|---|---|
+| <a id="R223"></a>R223 | [Customize your status line](https://code.claude.com/docs/en/statusline)<br>Anthropic，2026，官方文件；查於 2026-12-29 | 「The status line is a customizable bar at the bottom of Claude Code」：每次有新的回覆、整理（/compact）完等時候重跑一支自己寫的小程式，程式拿到的欄位有模型（model.display_name）、目前資料夾（workspace.current_dir）、上下文已用與剩下的百分比（context_window.used_percentage、remaining_percentage）、送出與回來的 tokens、模型一次讀得下多少（context_window_size）；百分比在對話剛開始時可能是空的。在這台跑的時候，已用 % 是對「自動整理之前能用的量」算的，要對整個上限算得自己用 tokens 除。<br>要注意：2026-12-29 讀網頁的助手讀了前約 4 萬字（後面是摘要）；狀態列預設沒有，要自己設定一支程式才有（/statusline 會幫忙寫）。 | 跟我們要的三樣一樣（上下文用量、目前資料夾）；它放在畫面最下面一直看得到的一條，我們提案放在輸入框上面一條。它的百分比是「離自動整理還多遠」，我們提案寫占模型上限的幾 %、標出 60%（回答完整理）與 75%（一定先整理）兩條線。 |
+| <a id="R224"></a>R224 | [Gemini CLI configuration（ui.footer）](https://geminicli.com/docs/reference/configuration)<br>Google，2026，官方文件；查於 2026-12-29 | 底部那一條的設定：ui.footer.hideCWD「Hide the current working directory in the footer」預設 false（看得到）；hideSandboxStatus（沙盒狀態）預設 false；hideModelInfo「Hide the model name and context usage」預設 false；hideContextPercentage 預設 true（百分比預設不顯示）；ui.footer.items 決定顯示哪幾項、照順序；ui.hideFooter 整條藏起來。<br>要注意：2026-12-29 讀網頁的助手讀了 ui 那一節的原文（整頁約三分之一）；頁面上公告 Gemini CLI 2026-06-18 已由 Antigravity CLI 取代，設定可能不再更新；頁面沒列 items 可以填哪些。 | 預設就把目前資料夾、沙盒（等於我們的目標容器）、模型與上下文用量放在一直看得到的一條，要藏才去設定——跟使用者要的「可以收起來，但要看得到」一樣是預設看得到。 |
+| <a id="R225"></a>R225 | [Context management（GitHub Copilot）](https://docs.github.com/en/copilot/concepts/prompting-and-context/context-management)<br>GitHub，2026，官方文件；查於 2026-12-29 | 「look for a context window indicator in or below the Copilot chat input area. For example, in Visual Studio Code, the indicator is a small circle.」；/context（Copilot CLI 等）第一行是模型與用了多少／上限，下面分成系統提示、自訂說明、系統工具、MCP 工具、對話、剩下的空間、保留的緩衝；什麼時候要看：長的對話想知道還剩多少、有沒有整理過或快要整理。Copilot CLI 到約 80% 在背景開始整理，整理完之前到約 95% 會停一下等。<br>要注意：2026-12-29 讀網頁的助手讀了全文；頁面沒寫 VS Code 的小圓圈滑鼠移上去或點了會出現什麼。VS Code 自己的說明（R226）沒寫這個指示。 | 一直看得到的是一個小指示（在輸入框旁邊），細的分類點開或打指令才看——我們提案的上下文那一格：平常一條＋百分比，點開才列你／AI／查到的各多少、到多少會整理、整理用哪個模型。 |
+| <a id="R226"></a>R226 | [Understand context in AI agents](https://code.visualstudio.com/docs/agents/concepts/context)<br>Microsoft（VS Code），2026，官方文件；查於 2026-12-29<br>另見：<https://code.visualstudio.com/docs/copilot/chat/copilot-chat-context> | 「When a conversation approaches the limit, VS Code automatically compacts older parts of the conversation into a summary.」較早的細節可能被摘掉；也可以在輸入框打 /compact；要乾淨的對話紀錄、工作目錄不變就另開一個對話。<br>要注意：2026-12-29 讀網頁的助手讀了兩頁全文；兩頁都沒寫上下文用量的指示長什麼樣（那是 R225 寫的）。 | 跟我們的壓縮一樣（快滿了把舊的整理成摘要；原始紀錄我們另外完整留著）。所以使用者要看得到「離整理還多遠」——這是放上下文用量的理由。 |
+| <a id="R227"></a>R227 | [The End of Context Amnesia: Cline's Visual Solution to Context Management](https://cline.bot/blog/understanding-the-new-context-window-progress-bar-in-cline)<br>Cline（Nick Baumann），2025，業界部落格；查於 2026-12-29<br>另見：<https://docs.cline.bot/core-workflows/task-management> | 「The progress bar visualizes how much of your context window you've used」；↑ 是送給模型的、↓ 是模型產生的、總數是模型最多讀得下的；目的是把看不到的上限變得看得到，免得它突然忘了前面的；建議快到 70～80% 時考慮重開一個。<br>要注意：2026-12-29 讀網頁的助手讀了全文（2025-01-30 的文章）；文章沒寫顏色、警示，也沒寫放在哪裡（任務的最上面那一格是搜尋結果的說法，沒核對）。 | 一條進度條＋用了多少／上限，就是我們提案的上下文那一格；我們的線畫在 60%、75%（程式真的會整理的地方），不是一般的建議值。 |
+| <a id="R228"></a>R228 | [Please bring back the always-visible context usage percentage](https://forum.cursor.com/t/please-bring-back-the-always-visible-context-usage-percentage/165379)<br>Cursor 使用者論壇，2026，使用者回饋；查於 2026-12-29 | 3.11.13 版把上下文用量的百分比從底下的狀態列拿掉，「is now only visible when hovering over it」；以前看一眼就能決定要繼續、整理、還是開新的對話，要移上去才看得到是多一道麻煩；要求改回一直顯示，至少給一個設定讓它一直在狀態列。<br>要注意：2026-12-29 讀網頁的助手讀了全文：一位使用者的貼文（2026-07-10），讀的時候沒有官方回覆；不是官方文件。 | 跟這一次使用者遇到的一樣（我們的用量收在左下角、預設收著）：一直看得到的要留著，收起來的只放細節。 |
+| <a id="R229"></a>R229 | [Configurable TUI status line (model, cwd, git, cost, tokens, context%)](https://github.com/openai/codex/issues/9756)<br>OpenAI Codex（GitHub issue），2026，使用者回饋；查於 2026-12-29 | 要求狀態列能顯示「Model name」「Current relative directory」「Git branch/status」「Cost so far」「Tokens in/out」「Percent of context used」，在設定檔用一行格式字串自己排；維護者回覆已經在 #2926（可以自訂狀態列）追，這一則以重複關掉。<br>要注意：2026-12-29 讀網頁的助手讀了全文；這一則沒寫 Codex 現在的狀態列預設有哪幾項（搜尋結果說預設有模型、上下文剩下的 %、目前資料夾，沒讀到官方文件核對）。 | 大家要的那幾樣跟我們要放的一樣：模型、目前資料夾、上下文用了多少。 |
+
+### 16. 系統怎麼成長：留過程、整理經驗、改手冊（7 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -481,7 +493,7 @@
 | <a id="R105"></a>R105 | [Trace2Skill: Distill Trajectory-Local Lessons into Transferable Agent Skills](https://arxiv.org/abs/2603.25158)<br>阿里巴巴 Qwen、蘇黎世聯邦理工等（Jingwei Ni 等 10 人），2026，論文；查於 2026-12-23<br>另見：<https://github.com/Qwen-Applications/Trace2Skill><br>授權：CC BY 4.0<br>原文：[原文/R105_arXiv-2603.25158v5.pdf](%E5%8E%9F%E6%96%87/R105_arXiv-2603.25158v5.pdf) | 把跑過的一批過程一起看、一次整理成一份技能（跟手冊一樣是給模型照著做的文件）。試算表的題目，Gemma 4 31B：不給手冊 41.2%，給別人寫好的通用手冊反而變成 37.7%，用它自己做錯的過程整理出來的 60.5%。一批一起看比一筆一筆改好也快（65.8% 對 59.0～61.8%，3 分鐘對 15～60 分鐘）；整理的時候打開做出來的檔案、驗證改法有用，比只讀紀錄好。<br>要注意：讀了摘要、第 1～4 節與圖 3、圖 4、表 4（第 5 版）；預印本。Gemma 4 用自己的過程、連做對的一起整理時只有 47.2%：多看做錯的比較有用。題目是試算表，不是問答。 | 交接包要一批（不是一件一件送）、要有做錯的、要附得出檔案讓強模型自己打開看，改完要用題目驗證。（簡報：怎麼知道有沒有改壞、怎麼讓手冊長大） |
 | <a id="R106"></a>R106 | [Dreams（Claude Managed Agents 文件，研究預覽）](https://platform.claude.com/docs/en/managed-agents/dreams)<br>Anthropic，2026，官方文件；查於 2026-12-23<br>另見：<https://claude.com/changelog/managed-agents-dreaming-preview> | agent 邊做邊寫的記憶會越積越多重複、互相矛盾、過時的。事後另外跑一次：讀原本的記憶與 1～100 次過去的對話，合併重複、過時的換成最新的、寫出新發現，產生另一份——原本那一份不動，看過不滿意可以丟掉。<br>要注意：讀了說明文件；研究預覽、要申請。用它就要把紀錄送到雲端，我們不用，只參考做法。 | 同一個做法：平常只記，隔一段時間拿一批給強模型整理，出來的是一份建議，人看過才換。（簡報：怎麼知道有沒有改壞、怎麼讓手冊長大） |
 
-### 16. 測試案例當錨點：改了東西才知道有沒有變差（3 份）
+### 17. 測試案例當錨點：改了東西才知道有沒有變差（3 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -489,13 +501,13 @@
 | <a id="R108"></a>R108 | [Test Coverage；Test Cases（Rasa 文件）](https://rasa.com/docs/reference/testing/e2e/coverage/)<br>Rasa，2026，官方文件；查於 2026-12-23<br>另見：<https://rasa.com/docs/reference/testing/e2e/test-cases/> | 題目寫成檔案（人說什麼、該有什麼反應）。跑完出一張表：每一個流程有幾步、題目走過幾成、哪幾行沒有走過；過的與沒過的分開算。<br>要注意：讀了 coverage 那一頁全文、test-cases 的格式。跟調度系統的 check_spec_coverage.py（規格的每一條都要有測試對應）是同一個想法。 | 手冊的每一節就像它的一個流程：照樣出一張「每一節有幾題在守、缺哪一種」的表。（簡報：怎麼知道有沒有改壞、怎麼讓手冊長大） |
 | <a id="R109"></a>R109 | [Evaluation best practices（OpenAI 文件）](https://developers.openai.com/api/docs/guides/evaluation-best-practices)<br>OpenAI，2026，官方文件；查於 2026-12-23 | 邊開發邊評測，每一步都有範圍清楚的測試；開發的時候就把例子留下來當題目，留之前先拿掉用不到的個人資料；每次修改都跑，並從正式使用找新的情況、讓題目長大；自動判的分數要拿人的判斷校正。<br>要注意：讀了提示與流程那幾節。 | 一樣的方向；我們的紀錄（logs/cases）已經在留，還沒有「變成題目」的固定做法。（簡報：怎麼知道有沒有改壞、怎麼讓手冊長大） |
 
-### 17. 最佳化（之後的基因演算法）（1 份）
+### 18. 最佳化（之後的基因演算法）（1 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
 | <a id="R44"></a>R44 | [Large Language Models for Supply Chain Optimization（OptiGuide）](https://arxiv.org/abs/2307.03875)<br>Microsoft Research，2023，論文；查於 2026-12-18<br>授權：CC BY 4.0<br>原文：[原文/R44_arXiv-2307.03875v2.pdf](%E5%8E%9F%E6%96%87/R44_arXiv-2307.03875v2.pdf) | LLM 不自己算最佳化：把人問的「如果…會怎樣」改成最佳化程式的輸入、重跑求解器，再解釋結果；已用在 Azure 供應鏈的伺服器部署規劃，回答規劃人員的 what-if 問題。 | 之後的基因演算法最佳化照這個分工：算的是最佳化，AI 只說明、把「如果…」改成輸入請它重算（調度系統資訊統整規劃書.md 第 0 節第 7 條；待辦清單.md #33）。（簡報：程式先做、AI 只在需要的地方） |
 
-### 18. 選模型與可靠度（23 份）
+### 19. 選模型與可靠度（23 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -523,7 +535,7 @@
 | <a id="R185"></a>R185 | [Evaluating Commercial AI Chatbots as News Intermediaries](https://arxiv.org/abs/2605.22785)<br>Mirac Suzgun 等 8 人（史丹佛大學、Together AI），2026，論文；查於 2026-12-27<br>授權：CC BY 4.0<br>原文：[原文/R185_arXiv-2605.22785v1.pdf](%E5%8E%9F%E6%96%87/R185_arXiv-2605.22785v1.pdf) | 第 2.5 節：同一天的題目做成成對的 850 題，五選一答對 86.9%，同一題自己寫答案（三個評分者）70.2～71.1%；差最多的是比較弱的模型（GPT-4o-mini 差 22%），最強的差 11～13%；模型的排名兩種做法都一樣。<br>要注意：我讀了原文第 2.5 節與圖 3 的說明；題目是新聞（要上網查），跟我們的工作不同。 | 第九十八次：跟我們量到的方向一致——AI 從程式列的挑一個（用說的設提醒，2026-12-18：26b 48/48、e4b 45/48）比看事實自己寫答案（推來的事件，第九十七次 26b 每次 60 分約 30 分）穩得多；小模型更該讓它挑。兩邊的工作不一樣，只看方向。 |
 | <a id="R186"></a>R186 | [Great Models Think Alike and this Undermines AI Oversight](https://arxiv.org/abs/2502.04313)<br>Shashwat Goel 等 9 人，2025，論文；查於 2026-12-27<br>授權：arXiv 預設授權（只有 arXiv 能散布，只留網址） | 附錄 B.3.2：MMLU-Pro 挑出能自己寫答案的 8,707 題，自己寫的表現「approximately 5-10% lower」；但有幾個指令微調的模型（Qwen2.5、Gemma-2）自己寫也很好。<br>要注意：研究助手讀了 v2（2025-06-12 改）的 HTML；論文的主題是模型彼此相像，這只是附錄的一段。 | 同 R185：選擇題比較容易，差多少看模型；只當方向，不當我們的數字。 |
 
-### 19. 看圖（10 份）
+### 20. 看圖（10 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -538,7 +550,7 @@
 | <a id="R59"></a>R59 | [Object detection with the PaliGemma 2 model（PyImageSearch，網址上的標題）](https://pyimagesearch.com/2025/04/14/object-detection-with-the-paligemma-2-model/)<br>PyImageSearch，2025，教學；查於 2026-12-02 | PaliGemma 把偵測結果寫成文字：四個位置記號（正規化的框座標）再接物體的名稱；範例用 transformers 載入。<br>要注意：教學文章；搜尋沒找到在 Ollama 跑的來源。 | 候選之一，要用 transformers 跑、不是 Ollama（框架討論紀錄 12-02：查了能指位置、不是中國的模型）。（簡報：看圖與聽） |
 | <a id="R60"></a>R60 | [Find objects in images（OpenRouter cookbook）](https://openrouter.ai/docs/cookbook/image-understanding/find-objects-in-images)<br>OpenRouter，教學；查於 2026-12-02 | Moondream 模型在一般的對話請求裡支援 /detect 與 /point 兩個指令，例如 /detect 一個物體名稱，回每個找到的框。<br>要注意：只看到透過 OpenRouter 或 Hugging Face 的用法，Ollama 能不能跑沒確認。 | 候選之一（框架討論紀錄 12-02：查了能指位置、不是中國的模型）。（簡報：看圖與聽） |
 
-### 20. 語音（5 份）
+### 21. 語音（5 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
@@ -548,7 +560,7 @@
 | <a id="R64"></a>R64 | [Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)<br>hexgrad（Hugging Face），官方文件；查於 2026-12-02 | 82M 參數的開放語音輸出模型；基本版只有英文，v1.1-zh 加了 100 位中文說話者，Apache 2.0；中文資料由 LongMaoData 另外授權，而且不是 v1.0 的直接升級、少了很多聲音。<br>要注意：待辦寫的「偏大陸口音」摘要沒提；訓練資料的授權只有 LongMaoData 的聲明。 | 語音輸出的候選（待辦清單.md #37）。（簡報：看圖與聽） |
 | <a id="R65"></a>R65 | [Gemma 3n 上線時的筆記（Simon Willison's Weblog）](https://simonwillison.net/b/8801)<br>Simon Willison（個人部落格），2025，實務文章；查於 2026-12-02 | Gemma 3n 剛推出時，Ollama 的版本看起來還不支援圖片與聲音輸入；mlx-vlm 的版本可以處理聲音。<br>要注意：2025 年的舊資料，現在的 Ollama 可能不同；沒找到 2026 年的確認。 | 跟使用者說的「Ollama 不支援 Gemma 的語音」一致（框架討論紀錄 12-02〈用語音做調度的調整〉；待辦清單 #37）。（簡報：看圖與聽） |
 
-### 21. 工程問題（2 份）
+### 22. 工程問題（2 份）
 
 | 編號 | 資料 | 說了什麼 | 我們哪裡用到、跟我們比 |
 |---|---|---|---|
