@@ -43,11 +43,12 @@ RUNTIME = [
                                                           "skills_system/conversation/MAP.md"]),
     ("s_domain", "每個領域的說明", "技能說明", ["skills_system/*/SKILLS.md"]),
     ("s_tools", "技能的規格", "技能說明", ["skills_system/tools/*.md"]),
-    ("s_composite", "有骨架的技能", "技能說明", ["skills_system/repo_analysis/*.md"]),
     ("k_service", "讀法檔", "系統的知識", ["skills_system/*/*.service.json"]),
     ("k_map", "資料地圖（知識拓樸）與事件字典", "系統的知識", ["skills_system/*/MAP.md", "skills_system/*/dictionary.json"]),
     ("k_flow", "流程卡", "系統的知識", ["skills_system/*/FLOWS.md"]),
     ("k_book", "領域手冊（排查、人問的事）", "系統的知識", ["skills_system/*/HANDBOOK.md"]),
+    # 領域資料夾裡剩下的 .md＝技能檔（有骨架的、一步做完的、背景的都是；放最後：先分的是 SKILLS.md、手冊、知識拓樸、流程卡；畫圖時照同一類裡的順序，這一組照舊排在技能的規格後面）
+    ("s_composite", "技能檔", "技能說明", ["skills_system/*/*.md"]),
 ]
 RUNTIME_SCOPE = ["prompts/**", "skills_system/**"]
 

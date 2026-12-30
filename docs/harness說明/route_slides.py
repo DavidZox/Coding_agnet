@@ -397,8 +397,8 @@ def domain_flow():
         doc_box(s, cx(3) + (k % 2) * (w2 + 0.1), TOP + (k // 2) * 0.82, w2, 0.72 if k < 2 else 0.7, src, title, [say])
     if R.get("skills"):
         spec, script = R["skills"]["book"]["spec"]
-        doc_box(s, cx(2), TOP, CW, 1.52, "技能說明", "做法裡的技能（規格書＋腳本）",
-                [f"{R['skills']['book']['step']['skill']}：規格書 {short(spec)} 寫怎麼用、參數；腳本 {short(script)} 去讀",
+        doc_box(s, cx(2), TOP, CW, 1.52, "技能說明", f"做法裡的技能（{spec_kind(spec)}＋腳本）",
+                [f"{R['skills']['book']['step']['skill']}：{spec_kind(spec)} {short(spec)} 寫怎麼用、參數；腳本 {short(script)} 去讀",
                  "手冊沒有這一件事：AI 改看技能清單自己挑（後面「怎麼挑技能」三張）"], link=("route", 7))
     box(s, cx(5), TOP, CW, 1.52, [[("核對（程式）", {"size": 8.5, "bold": True, "color": T.ACCENT_1})],
                                   [("AI 寫的號碼、名字、時間都要在 #1 裡；沒過就再寫一次", {"size": 8})]], style_of("程式"), size=8, name="核對")
@@ -504,6 +504,31 @@ def flow_row(s, x0, y, w, h, gap, cells):
     return xs
 
 
+def form_short(b, units):
+    """技能檔的參數表單很長（從清單挑的每一種附一行說明）：投影片上規則留第一行，參數收成一串「名字（種類）」——全文在存檔的 job.json。"""
+    lines = b["lines"]
+    if not b["label"].startswith("參數"):
+        return [fit(lines[0], units * 2 - 2)] + ([fit(f"（規則共 {len(lines)} 行：quote、value 怎麼寫，沒提到的寫空的）", units)] if len(lines) > 1 else [])
+    params, opts, owner = [], {}, None
+    for ln in lines:
+        top = re.match(r"^- ([A-Za-z0-9_]+)（([^，）：]+)", ln)
+        if top:
+            owner = top.group(1)
+            params.append((owner, top.group(2)))
+        elif owner and re.match(r"^- [A-Za-z0-9_]+：", ln):
+            opts[owner] = opts.get(owner, 0) + 1
+
+    def say(name, kind):
+        short = "從清單挑" if kind.startswith("從") else "自己寫" if kind.startswith("你自己寫") else kind
+        return f"{name}（{short}" + (f" {opts[name]} 種，每種附一行說明" if name in opts else "") + "）"
+    return [fit(f"參數 {len(params)} 個：" + "、".join(say(n, k) for n, k in params), units * 3 - 4)]
+
+
+def spec_kind(spec):
+    """技能的規格在 tools/ 的叫規格書，在領域資料夾的是技能檔（標準框架換過的）。"""
+    return "規格書" if spec.startswith("skills_system/tools/") else "技能檔"
+
+
 def head(t, who, size=9):
     return [(t, {"size": size, "bold": True, "color": style_of(who)["ink"]})]
 
@@ -532,7 +557,7 @@ def skills_how():
         ([head("② 那一節的做法（人寫的）", "領域手冊"), [(todo.split("：", 1)[-1], {"size": 8.5, "bold": True})], small(f"HANDBOOK.md 第 {todo_n} 行")],
          style_of("領域手冊"), "A2"),
         ([head("③ 程式填名字、跑技能", "程式"), [(f"{B['step']['skill']} {B['step']['args']}", {"size": 8.5, "bold": True})],
-          small(f"規格書 {short(spec)}"), small(f"腳本 {short(script)}")], style_of("程式"), "A3"),
+          small(f"{spec_kind(spec)} {short(spec)}"), small(f"腳本 {short(script)}")], style_of("程式"), "A3"),
         ([head("④ 結果存成 #1", "程式查的"), [(fit(next((ln for ln in r1 if ln.startswith("[")), r1[-1]), room(w5, 7.5) - 2), {"size": 7.5, "bold": True})],
           [(fit(r1[r1.index(next((ln for ln in r1 if ln.startswith("[")), r1[-1])) + 1] if len(r1) > 3 else "", room(w5, 7.5, lines=3) - 4), {"size": 7.5})]],
          style_of("程式查的"), "A4"),
@@ -557,15 +582,17 @@ def skills_how():
     first, ans = K["steps"][0], K["answers"][0]
     script1 = next(t["script"] for t in K["tools"] if t["name"] == first["skill"])
     bad = K["problems"]
+    one = K["fill"]["one_line"]                      # 還沒換成技能檔的：AI 照〈語法〉寫一行；技能檔：表單每一格先抄原文、再寫值
     xs = flow_row(s, x0, yc, w6, hc, 0.2, [
         ([head("① AI 挑領域", "AI"), [("、".join(K["chose"]["domains"]), {"size": 8.5, "bold": True})], small("第一輪一定是這個：照交辦單與每個領域的說明")],
          style_of("AI"), "B1"),
         ([head("② 程式給技能清單，AI 只寫名稱", "AI"), [(f"挑了 {K['pick']['skill']}", {"size": 8.5, "bold": True})],
-          small("清單＝SKILLS.md 的做不到的、〈做法〉、〈工具〉＋共用的工具（下一張）")], style_of("AI"), "B2"),
-        ([head("③ 程式給參數表單，AI 填一行", "AI"), [(K["fill"]["args"] or "（空的）", {"size": 8.5, "bold": True})], small("表單＝那個技能規格書的〈語法〉")],
-         style_of("AI"), "B3"),
-        ([head("④ 程式核對、跑腳本", "程式"), [(f"{short(script1)} {first['args']} → #{first['rid']}（{first['status']}）", {"size": 8})],
-          small("參數不合寫法：交回重填，不算一步")], style_of("程式"), "B4"),
+          small("清單＝" + "、".join(b["label"].split("：")[0] for b in K["listed"]["blocks"][1:]) + "（下一張）")], style_of("AI"), "B2"),
+        ([head("③ 程式給參數表單，AI " + ("填一行" if one else "每格抄原文、寫值"), "AI"),
+          [(fit(K["fill"]["args"] or "（空的）", room(w6, 8.5, lines=2) - 4), {"size": 8.5, "bold": True})],
+          small("表單＝那個技能規格書的〈語法〉" if one else "表單＝技能檔的參數表")], style_of("AI"), "B3"),
+        ([head("④ 程式核對、跑腳本", "程式"), [(f"{short(script1) + ' ' + first['args'] if one else first['ran']} → #{first['rid']}（{first['status']}）", {"size": 8})],
+          small("參數不合寫法：交回重填，不算一步" if one else "抄的對不上、不在清單上：交回重填，不算一步")], style_of("程式"), "B4"),
         ([head("⑤ AI 回報", "AI"), [(fit(ans["text"], room(w6, 8, lines=4) - 4), {"size": 8})], small("每一項照結果寫、寫出處")], style_of("AI"), "B5"),
         ([head("⑥ 程式核對", "程式"), [(bad[0]["why"] if bad else "都過了", {"size": 8})], small("交回主 session，照回報回給人（再叫 AI 一次）")],
          style_of("程式"), "B6")])
@@ -586,8 +613,10 @@ def skills_how():
 
 def skills_list():
     K = R["skills"]
+    one = K["fill"]["one_line"]
     s = page("技能清單：手冊沒有時，AI 挑技能看的卷宗", 8,
-             "左邊：選了領域之後程式交給 AI 的技能清單（真的網頁那一次的全文切成塊、標明從哪裡來）；右邊：AI 寫名稱 → 參數表單 → AI 填一行 → 程式跑腳本")
+             "左邊：選了領域之後程式交給 AI 的技能清單（真的網頁那一次的全文切成塊、標明從哪裡來）；右邊：AI 寫名稱 → 參數表單 → AI "
+             + ("填一行" if one else "每格抄原文、寫值") + " → 程式跑腳本")
     xl, wl = X0, 7.3
     units = room(wl - 0.1, 7.5) - 2
     note(s, xl, 1.4, wl, 0.3, [[(f"技能清單（{chars(K['dossier']['list'])}；選了領域之後的那一則）", {"size": 10.5, "bold": True})]], 10.5)
@@ -598,6 +627,10 @@ def skills_list():
             heads = [ln for ln in lines if ln.startswith("- **")]
             subs = [ln[2:].split("：")[0].split("（")[0] for ln in lines if ln.startswith("- ") and not ln.startswith("- **")]
             extra = [fit(ln, units) for ln in heads] + ([fit(f"常見情況 {len(subs)} 種：" + "；".join(subs), units)] if subs else [])
+        elif b["label"].startswith(("一步就做完的技能", "有骨架的技能")):
+            names = [m.group(1) for ln in lines if (m := re.match(r"^- ([A-Za-z0-9_]+)：", ln))]
+            at = next(k for k, ln in enumerate(lines) if ln.startswith("- "))
+            extra = [fit(lines[0], units), fit(lines[at], units)] + ([fit(f"其他 {len(names) - 1} 個同樣：" + "、".join(names[1:]), units)] if len(names) > 1 else [])
         elif b["label"].startswith("工具"):
             names = [re.match(r"^- \[([A-Za-z0-9_]+)\]", ln).group(1) for ln in lines if re.match(r"^- \[", ln)]
             notes = [ln.split("**")[1] for ln in lines if ln.startswith("> **")]
@@ -616,8 +649,10 @@ def skills_list():
     tools = [t for t in K["tools"] if not t["shared"]]
     none = [t["name"] for t in tools if not t["script"]]
     odd = [f"{t['name']}→{t['script'].rsplit('/', 1)[-1]}" for t in K["tools"] if t["script"] and not t["script"].endswith(f"/{t['name']}_cmd.py")]
+    own = any(not t["spec"].startswith("skills_system/tools/") for t in tools)       # 這個領域的技能是技能檔（標準框架換過的）
     box(s, xl, y + 0.04, wl, 7.05 - y - 0.04,
-        [[("每一個技能＝規格書＋腳本", {"size": 9.5, "bold": True}), ("　都在 skills_system 底下", {"size": 8, "color": T.TEXT_2})],
+        [[("每一個技能＝" + ("技能檔" if own else "規格書") + "＋腳本", {"size": 9.5, "bold": True}), ("　都在 skills_system 底下", {"size": 8, "color": T.TEXT_2})],
+         [("技能檔 <領域>/<技能>.md：", {"size": 8, "bold": True}), ("一句說明（清單那一行）、參數表（表單從這裡來）、什麼時候用、骨架與回退、〈語法〉", {"size": 8})] if own else
          [("規格書 tools/<技能>.md：", {"size": 8, "bold": True}), ("什麼時候用、〈語法〉（清單上的「args 的寫法」與參數表單從這裡來；一行說明在技能索引）", {"size": 8})],
          [("腳本 scripts/<技能>_cmd.py：", {"size": 8, "bold": True}),
           ("〈語法〉的 EXECUTE 寫哪一支，程式就跑哪一支" + (f"（名字不一樣的：{'、'.join(odd)}）" if odd else ""), {"size": 8})],
@@ -639,20 +674,23 @@ def skills_list():
     y += 0.26
     fu = room(wr - 0.1, 7.5) - 2
     for b in K["form"]["blocks"]:
-        extra = [fit(ln, fu * 2 - 2) for ln in b["lines"]]
+        extra = [fit(ln, fu * 2 - 2) for ln in b["lines"]] if one else form_short(b, fu)
         h = height(b, extra, wr) + 0.12
         block(s, xr, y, wr, h, b, extra, link=("route", 7))
         y += h + 0.05
-    box(s, xr, y + 0.03, wr, 0.82, [head("AI 回：一行參數", "AI"), [("args：", {"size": 8.5}), (K["fill"]["args"] or "（空的）", {"size": 8.5, "bold": True})],
+    box(s, xr, y + 0.03, wr, 0.82, [head("AI 回：一行參數" if one else "AI 回：每格抄原文、寫值", "AI"),
+                                    [("args：" if one else "params：", {"size": 8.5}), (fit(K["fill"]["args"] or "（空的）", tu), {"size": 8.5, "bold": True})],
                                     [(fit("thought：" + K["fill"]["thought"], tu), {"size": 7.5})]], style_of("AI"), size=8, name="回參數")
     y += 0.93
     first = K["steps"][0]
     script1 = next(t["script"] for t in K["tools"] if t["name"] == first["skill"])
     rf = K["refs"]
-    box(s, xr, y, wr, 7.05 - y, [head("程式", "程式"), [("核對 args 的寫法：不合就交回重填一次（不算一步）", {"size": 8})],
-                                 [(f"跑 {short(script1)} {first['args']} → 存成 #{first['rid']}；下一輪的卷宗多一則【第 1 步的結果】，AI 再挑下一個或回報", {"size": 8})],
-                                 small(f"{where(rf['list']).split(':')[0]} 第 " + "、".join(f"{rf[k].rsplit(':', 1)[1]} 行{say}" for k, say in
-                                                                                            (("list", "技能清單"), ("form", "表單"), ("args", "核對"), ("tool", "跑"))), 7)],
+    check = "核對 args 的寫法：不合就交回重填一次（不算一步）" if one else "核對每一格：抄的要在原文裡、從清單挑的要在清單上；不合就交回重填一次（不算一步）"
+    run = f"跑 {short(script1)} {first['args']}" if one else f"照技能檔的骨架跑 {first['ran']}"
+    keys = (("list", "技能清單"), ("form", "表單"), ("args", "核對"), ("tool", "跑")) if one else (("list", "技能清單"), ("form", "表單"), ("contract", "核對"), ("composite", "跑"))
+    box(s, xr, y, wr, 7.05 - y, [head("程式", "程式"), [(check, {"size": 8})],
+                                 [(f"{run} → 存成 #{first['rid']}；下一輪的卷宗多一則【第 1 步的結果】，AI 再挑下一個或回報", {"size": 8})],
+                                 small(f"{where(rf['list']).split(':')[0]} 第 " + "、".join(f"{rf[k].rsplit(':', 1)[1]} 行{say}" for k, say in keys), 7)],
         style_of("程式"), size=8, name="程式跑")
 
 

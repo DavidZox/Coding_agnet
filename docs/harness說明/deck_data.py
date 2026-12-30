@@ -401,7 +401,7 @@ def data_items(run, ask=""):
     stuck = find_line("skills_system/rmf_dispatch/HANDBOOK.md", "## 停住：沒有前進")
     nxt = find_line("skills_system/rmf_dispatch/HANDBOOK.md", "## ", after=stuck)
     dom = find_line("skills_system/DOMAIN.md", "## 領域")
-    way = find_line("skills_system/rmf_dispatch/SKILLS.md", "## 做法")
+    kits = find_line("skills_system/rmf_dispatch/SKILLS.md", "## 複合技能")      # 第 3a 步起調度系統沒有〈做法〉：技能清單只列技能檔
     ev = dic["events"]["RSM_STATION_ARRIVED"]
     rel = sum(len(n["relations"]) for n in maps)
     conv, conv_bad = gate.parse(read("skills_system/conversation/HANDBOOK.md"), "conversation/HANDBOOK.md")
@@ -442,7 +442,7 @@ def data_items(run, ask=""):
          "facts": [f"現在 {len(reg['domains'])} 個領域：{'、'.join(composite.domain_label(d) for d in reg['domains'].values())}",
                    f"能直接用的技能（SKILLS.md 的索引）與領域的技能分開：主對話叫不到領域的技能（{len(reg['hidden'])} 個）"],
          "snips": [lines("skills_system/DOMAIN.md", dom, dom + 5), lines("skills_system/rmf_dispatch/SKILLS.md", 3, 6),
-                   lines("skills_system/rmf_dispatch/SKILLS.md", way, way + 3)]},
+                   lines("skills_system/rmf_dispatch/SKILLS.md", kits, kits + 3)]},
         {"key": "service", "title": "讀法檔（一個系統一份）", "path": "skills_system/rmf_dispatch/rmf.service.json",
          "what": "怎麼讀這個系統：網頁的網址、有哪些查法、事件資料庫的哪一個 view 與欄位、車與點的欄位叫什麼、要追蹤哪一張卡",
          "who": [(R("skills_system/scripts/api_query_cmd.py", "skills_system/<領域>/<服務>.service.json"), "api_query 照它查"),

@@ -605,9 +605,14 @@ w = W - 0.3 - x
 rect(s, x, Y3, w, 7.1 - Y3, T.ACCENT_3, 0.88)
 text(s, x + 0.08, Y3 + 0.02, w - 0.1, 0.2, [[("存檔", {"size": 8.5, "bold": True, "color": T.ACCENT_3}), ("（logs/；每一步都留下來）", {"size": 7, "color": T.TEXT_2})]],
      margin=0, check=False)
-text(s, x + 0.1, Y3 + 0.25, w - 0.2, 7.1 - Y3 - 0.32,
-     [[(wr["what"], {"size": 6.5}), (" ← " + next(g["short"] for g in F["code"] if g["key"] == wr["from"]), {"size": 6.5, "color": T.ACCENT_1})]
-      for wr in F["writes"]], size=6.5, fill=T.BACKGROUND_1, tint=0, margin=0.04, spacing=0.95, name="存檔")
+logs_ = [(wr["what"], " ← " + next(g["short"] for g in F["code"] if g["key"] == wr["from"])) for wr in F["writes"]]
+lw_, lh_ = w - 0.2, 7.1 - Y3 - 0.28
+for lsz in (6.5, 6, 5.5):                     # 存檔的種類變多、放不下就小半號（跟 text() 的檢查同一個算法；5.5 還放不下照樣印 WARN）
+    mu_, ml_ = capacity(lw_, lh_, lsz, 0.04, 0.95 * 1.2)
+    if sum(len(wrap(a + b, mu_)) for a, b in logs_) <= ml_:
+        break
+text(s, x + 0.1, Y3 + 0.23, lw_, lh_, [[(a, {"size": lsz}), (b, {"size": lsz, "color": T.ACCENT_1})] for a, b in logs_],
+     size=lsz, fill=T.BACKGROUND_1, tint=0, margin=0.04, spacing=0.95, name="存檔")
 route(s, [(x + w / 2, Y2 + H2), (x + w / 2, Y3)], T.ACCENT_3, width=1.75)
 label(s, x + w / 2 + 0.06, Y2 + H2 + 0.05, 1.5, "寫", color=T.ACCENT_3)
 if skipped:
@@ -770,7 +775,7 @@ for k, it in enumerate(D["data"]):
          size=10, fill=T.ACCENT_4, tint=0.9, name="是什麼")
     y += 1.45
     text(s, x, y, w, 0.3, [[("誰讀它", {"size": 10.5, "bold": True, "color": T.ACCENT_1})]], margin=0.02, check=False)
-    hh = 0.2 + 0.3 * len(it["who"])
+    hh = max(0.2 + 0.3 * len(it["who"]), filled(refs_items(it["who"], 9), w, 0.1, 3) + 0.2)     # 出處長到換行，框跟著高
     text(s, x, y + 0.3, w, hh, refs_items(it["who"], 9), size=9, fill=T.ACCENT_1, tint=0.92, after=3, name="誰讀它")
     y += 0.3 + hh + 0.1
     text(s, x, y, w, 0.3, [[("怎麼長", {"size": 10.5, "bold": True, "color": T.ACCENT_3})]], margin=0.02, check=False)
@@ -778,7 +783,7 @@ for k, it in enumerate(D["data"]):
     y += 1.25
     facts = [f for f in it["facts"] if f]
     if facts:
-        text(s, x, y, w, 7.0 - y, [[("• " + f, {"size": 9.5})] for f in facts], fill=T.ACCENT_5, tint=0.88, after=2, name="數字")
+        text(s, x, y, w, 7.0 - y, [[("• " + f, {"size": 9.5})] for f in facts], size=9.5, fill=T.ACCENT_5, tint=0.88, after=2, name="數字")
     sx, sw, sy = 4.95, 8.0, 1.45
     room = 7.05 - sy
     weights = [max(3, sum(len(x.split("\n")) for x in sn["lines"])) for sn in it["snips"]]

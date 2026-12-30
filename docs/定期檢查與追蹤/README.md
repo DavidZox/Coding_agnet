@@ -19,7 +19,7 @@
 | `定期檢查與追蹤.pptx` | 簡報（35 張） |
 | `deck_data.py` | 照現在的程式、內容與錄好的資料算出簡報要的事實，寫成一個 JSON：程式在哪（要指的那一行照字找行號，找不到就停）、讀法檔的 checks 與 check_add 兩節（內建的幾項、可以盯的選單）、`config.py` 的數字；定期檢查走一次＝車斷線那一段照 `incidents.replay_checks` 重播（加上兩項你加的，不用 docker、不叫 AI）；追蹤走一次＝`evals/rmf_sim/page_live.py` 最新一次的 `report.md`；用說的設＝`evals/rmf_sim/watch_ask.py` 每個模型最新寫完的一次（`evals/results/watch_ask_*_<模型>`，`--more` 的不算：每一種句子幾次對、AI 看到的每一行、沒過的那一次）與改之前的那一次（`BEFORE`：第一百次）、`--more` 最新的一次、`remind_ask.py` 改之前（`REMIND_BEFORE`）與最新的一次、名字對不到（`LOST` 那三句照現在的程式問 watch_ask 的那個世界，第三句把網頁換成這台沒有服務的位址）、手冊加上條件（錨點 RMF-Q4 第 1 步 `ANCHOR_STEP1`、第 2 步 `ANCHOR_TAG` 與背景的 6 個情境 `BG_TAG` 最新的；題目的原句照 `evals/anchors/rmf_dispatch.md`）、四句話走一次（`CARDS`：watch_ask.json 的第幾句）、錄好的七段用說的跟用點的比（`incidents.said_vs_clicked`；重播時說的那兩句是 `SAID_SHOW`）；收起來的那幾支在 git 5a259be 各幾行 |
 | `build_deck.py` | 投影片（python-pptx）：只排版、寫白話，事實都照 JSON；小工具照抄 `docs/harness說明/build_deck.py`，改一邊記得看另一邊；字可能放不下時印 `WARN`。JSON 裡沒有的幾個數字寫在程式的開頭（推來的一件交給 AI、七段比的結果、第一百次暫存區換 10 種字與試的「只列句子說到的東西的條件」；設計筆記 2.305），重量了要改。第二個參數給一個暫存區的檔名就只寫到那裡（試排用，不動專案的簡報） |
-| `網頁_追蹤.png` | 第 6 張的截圖（1500×950）：`deck_data.py` 從那一次 page_live 複製的 `14_通知_完成.png`，`build_deck.py` 切提醒與做完那兩則（切的位置照 1500×950 量的，圖的大小不一樣就停） |
+| `網頁_追蹤.png` | 第 6 張的截圖（1500×950）：`deck_data.py` 從那一次 page_live 複製的「通知_完成」那一張（檔名前面的編號跟著 page_live 的步驟變，照名字找），`build_deck.py` 切提醒與做完那兩則（切的位置照 1500×950、輸入框上面有狀態列的版面量的——12-30 那一次；圖的大小不一樣、切的那一塊沒有整個框住那兩則的底色就停，重量位置） |
 
 ## 什麼時候重產、怎麼重產
 

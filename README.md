@@ -21,6 +21,14 @@ python3 Agent_Runner.py     # 命令列
 
 第一次開，到左側的「系統參數」填調度系統網頁的位址與事件資料庫的連線名稱（帳號密碼放 `~/.pg_service.conf`、`~/.pgpass`，不放在這裡），按「重新啟動」。
 
+事件資料庫在一台主機上第一次設定（照調度系統的 PostgreSQL 指南第 4、5.2 節，模擬的 `evals/rmf_sim/sim.py` 也這樣建；網頁「系統參數」最上面的〈這台主機〉那一行沒好時照這幾步）：
+
+1. 調度系統部署的 `.env` 要開 `RMF_ENABLE_EVENT_RECORDER`：事件才會寫進資料庫；唯讀的群組 `rmf_reader` 也是調度系統連上資料庫時自己建的。
+2. 資料庫的名稱與管理帳號看資料庫的容器：`docker exec <資料庫的容器> env | grep -E 'POSTGRES_(DB|USER)='`（模擬的兩個都是 `rmf`）。
+3. 建一個唯讀帳號（只做一次；一行一個指令，不要一次貼好幾行進 psql——`\password` 會把同一串後面的字當成多餘的參數丟掉）：`docker exec <資料庫的容器> psql -U <管理帳號> -d <資料庫> -c "CREATE ROLE <帳號> LOGIN IN ROLE rmf_reader;"`；`docker exec -it <資料庫的容器> psql -U <管理帳號> -d <資料庫> -c '\password <帳號>'`（問兩次密碼，不會留在指令紀錄）；`docker exec <資料庫的容器> psql -U <管理帳號> -d <資料庫> -c "ALTER ROLE <帳號> SET default_transaction_read_only = on;"`（指南另外建議 30 秒逾時、最多 5 條連線）。
+4. `~/.pg_service.conf` 加一段 `[rmf_read]`——跟網頁的「事件資料庫的連線名稱」同一個名字，改名字兩邊一起改——寫 `host=`、`port=`、`dbname=<資料庫>`、`user=<帳號>`。位址看 `docker port <資料庫的容器>`：有開到主機就寫 `host=127.0.0.1`（它印的是 127.0.0.1 或 0.0.0.0 都這樣寫）、`port=` 照它印的；沒開就寫容器的位址（`docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' <資料庫的容器>`）、`port=5432`。
+5. `~/.pgpass` 寫一行 `<host>:<port>:<資料庫>:<帳號>:<密碼>`，兩個檔都 `chmod 600`；再到〈這台主機〉看一次（或 `python3 web_console.py --check`），還是沒好照那一行寫的原因改。
+
 ## 網頁
 
 - **左邊是對話**：照手冊答的，下面附系統查到的原文；不是你要的就按「不是問這個」。👍／👎 會記下來，之後拿來改手冊。追蹤那一則每秒更新，到了、做完另外說。處理中「送出」會變成「中止」。

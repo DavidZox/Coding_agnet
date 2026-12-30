@@ -8,12 +8,16 @@ import glob
 import json
 import os
 import re
+import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 P = os.path.abspath(os.path.join(HERE, "..", ".."))
 CONV, DOM = "skills_system/conversation", "skills_system/rmf_dispatch"
 SERVICE = f"{DOM}/rmf.service.json"
+
+sys.path.insert(0, P)
+from agent_core.execution import skill_spec  # noqa: E402  技能的規格與腳本照程式找的
 
 
 def read(rel):
@@ -145,12 +149,33 @@ STEP_KIND = {"api_query": "查調度系統", "status_check": "查調度系統", 
              "ROS2_workspace_env": "載入 workspace"}      # 「怎麼挑技能」第 3 張的小計（沒列的算「其他」）
 
 
+LIST_PARTS = (("\n做法：\n", "做法", "領域的 SKILLS.md〈做法〉：先查什麼、常見情況照什麼順序查、欄位怎麼讀（人寫的；換成技能檔的領域沒有了）"),
+              ("\n有骨架的技能（", "有骨架的技能：一個幾行", "每一份技能檔的一句說明、什麼時候用與參數（skills_system/<領域>/<技能>.md）"),
+              ("\n一步就做完的技能（", "一步就做完的技能：一個一行", "每一份技能檔開頭的一句說明（skills_system/<領域>/<技能>.md）；參數選了才給表單"),
+              ("\n工具（選了之後", "工具：一個技能兩行", "說明照技能索引（skills_system/SKILLS.md），「args 的寫法」照那個技能的規格書（tools/<技能>.md〈語法〉）"))
+# 技能清單裡領域那一段可能有的幾塊（提示檔 @skills_domain）：錄的那一次有哪幾塊就切哪幾塊
+
+
 def spec_script(tool):
-    """技能的規格書 skills_system/tools/<技能>.md 與它〈語法〉寫的腳本（EXECUTE: scripts/…）；沒有 EXECUTE 的是網頁的背景跑的（track、remind）。"""
-    rel = f"skills_system/tools/{tool}.md"
-    assert os.path.exists(os.path.join(P, rel)), f"技能清單上的 {tool} 沒有規格書 {rel}"
-    hit = re.search(r"EXECUTE: (scripts/[A-Za-z0-9_]+\.py)", read(rel))
-    return rel, f"skills_system/{hit.group(1)}" if hit else ""
+    """技能的規格（tools/<技能>.md，或領域資料夾裡自己帶腳本的技能檔——照程式找的 skill_spec.spec_path）與它執行的腳本（skill_spec.script：
+    〈語法〉的 EXECUTE: scripts/…）；沒有腳本的是網頁的背景跑的（track、remind）。"""
+    path = skill_spec.spec_path(os.path.join(P, "skills_system", "tools"), tool)
+    assert path, f"技能清單上的 {tool} 找不到規格（tools/ 或領域資料夾的技能檔）"
+    rel = os.path.relpath(path, P)
+    name = skill_spec.script(read(rel), tool)
+    return rel, f"skills_system/scripts/{name}" if name else ""
+
+
+def after(text, mark):
+    """text 裡 mark 之後的字（沒有 mark 就是空的）：交回去的那一則前面還有別的標記，結果的第一行要從這一步的標題後面找。"""
+    k = text.find(mark)
+    return text[k:] if k >= 0 else ""
+
+
+def cells(params):
+    """技能檔的表單每一格（AI 填的或程式收下的）→ 一行：名字＝值（抄「原文」）；空的不寫。"""
+    return "；".join(f"{k}＝{v.get('value')}" + (f"（抄「{v['quote']}」）" if v.get("quote") else "")
+                    for k, v in params.items() if str(v.get("value") or "").strip())
 
 
 def skills(talk, ref, ask, todo_line):
@@ -175,20 +200,21 @@ def skills(talk, ref, ask, todo_line):
     chose, pick, fill = (json.loads(msgs[k]["content"]) for k in (k_list - 1, k_list + 1, k_form + 1))
     assert chose["state"] == "domains" and pick["state"] == "skill", "技能清單前後不是「選領域 → 選技能」：格式變了，route_data.py 要跟著改"
     text = msgs[k_list]["content"]
-    assert "有骨架的技能（" not in text, "技能清單裡有「有骨架的技能」了：route_data.py 要多切一塊"
-    listed = cut([msgs[k_list]], [
-        (0, "", "怎麼挑（規則）", "提示檔", "prompts/domain/session.md 的 skills：這一輪只寫技能的名稱，參數下一輪填"),
-        (0, "現在做不到的（", "現在做不到的", "技能說明", "領域的 SKILLS.md 開頭那一行；後半句（照什麼回）是提示檔寫的"),
-        (0, "\n做法：\n", "做法", "技能說明", "領域的 SKILLS.md〈做法〉：先查什麼、查法、常見情況照什麼順序查、欄位怎麼讀（人寫的）"),
-        (0, "\n工具（選了之後", "工具：一個技能兩行", "技能說明",
-         "說明照技能索引（skills_system/SKILLS.md），「args 的寫法」照那個技能的規格書（tools/<技能>.md〈語法〉）"),
-        (0, "### 共用的工具", "共用的工具", "技能說明", "skills_system/DOMAIN.md〈共用的工具〉：每個領域都能用，寫法同上")])[0]
-    form = cut([msgs[k_form]], [(0, "", "怎麼填（規則）", "提示檔", "prompts/domain/session.md 的 form_tool"),
-                               (0, "args 的寫法：", "args 的寫法", "技能說明", f"規格書 tools/{pick['skill']}.md 的〈語法〉")])[0]
+    marks = [(0, "", "怎麼挑（規則）", "提示檔", "prompts/domain/session.md 的 skills：這一輪只寫技能的名稱，參數下一輪填"),
+             (0, "現在做不到的（", "現在做不到的", "技能說明", "領域的 SKILLS.md 開頭那一行；後半句（照什麼回）是提示檔寫的")]
+    marks += [(0, mark, label, "技能說明", note) for mark, label, note in LIST_PARTS if mark in text]
+    marks.append((0, "### 共用的工具", "共用的工具", "技能說明", "skills_system/DOMAIN.md〈共用的工具〉：每個領域都能用；「args 的寫法」照那個工具的規格書（tools/<工具>.md〈語法〉）"))
+    marks.sort(key=lambda x: text.find(x[1]) if x[1] else -1)
+    listed = cut([msgs[k_list]], marks)[0]
+    spec0 = spec_script(pick["skill"])[0]
+    one_line = "args 的寫法：" in msgs[k_form]["content"]       # 還沒換成技能檔的：AI 照〈語法〉寫一行；技能檔：每個參數先抄原文、再寫值
+    form = cut([msgs[k_form]], [(0, "", "怎麼填（規則）", "提示檔", "prompts/domain/session.md 的 " + ("form_tool" if one_line else "form_composite：每個參數先抄原文、再寫值")),
+                               (0, "args 的寫法：", "args 的寫法", "技能說明", f"規格書 {spec0} 的〈語法〉") if one_line else
+                               (0, "\n參數：\n", "參數：一個一行", "技能說明", f"技能檔 {spec0} 的參數表（從清單挑的清單與每一種的說明照資料，例：讀法檔的查法）")])[0]
     tools = []
     for b in listed["blocks"]:
         for ln in b["lines"]:
-            m = re.match(r"^- \[([A-Za-z0-9_]+)\]", ln)
+            m = re.match(r"^- \[?([A-Za-z0-9_]+)\]?(?:\(|：| —)", ln)
             if m:
                 spec, script = spec_script(m.group(1))
                 tools.append({"name": m.group(1), "shared": b["label"] == "共用的工具", "spec": spec, "script": script})
@@ -200,11 +226,16 @@ def skills(talk, ref, ask, todo_line):
         hit = re.search(r"【第 (\d+) 步的結果】", m["content"]) if m["role"] == "user" else None
         if hit:
             results[int(hit.group(1))] = m["content"]
-    steps = [{"n": s["n"], "skill": s["skill"], "args": s["args"], "status": s["status"], "head": s["head"], "thought": s["thought"], "at": at(s["time"]),
-              "kind": STEP_KIND.get(s["skill"], "其他"), "rid": (s.get("result_ids") or [None])[0]} for s in job["steps"]]
+    own = lambda s: s.get("kind") == "composite"                                     # noqa: E731  技能檔那一步：參數是表單的每一格，結果的第一行在交回去的那一則
+    steps = [{"n": s["n"], "skill": s["skill"], "args": cells(s["params"]) if own(s) else s["args"], "status": s["status"],
+              "head": next((ln for ln in after(results.get(s["n"], ""), f"【第 {s['n']} 步的結果】").splitlines() if ln.startswith("[")), s["head"]) if own(s) else s["head"],
+              "ran": "、".join(f"{o['tool']} {' '.join(o['args'])}".strip() for o in (s.get("composite") or {}).get("outputs") or []),
+              "thought": s["thought"], "at": at(s["time"]), "kind": STEP_KIND.get(s["skill"], "其他"), "rid": (s.get("result_ids") or [None])[0]} for s in job["steps"]]
     assert len(results) == len(steps), f"每一步的結果有 {len(results)} 則、步驟有 {len(steps)} 步：格式變了，route_data.py 要跟著改"
-    first = steps[0]
-    assert (first["skill"], first["args"]) == (pick["skill"], fill["args"].strip()), "第 1 步跟 AI 挑的、填的對不上"
+    first, st0 = steps[0], job["steps"][0]
+    assert first["skill"] == pick["skill"], "第 1 步跟 AI 挑的對不上"
+    assert (first["args"] == fill["args"].strip() if one_line else
+            all(str((fill["params"].get(k) or {}).get("value", "")).strip() == str(v["value"]) for k, v in st0["params"].items())), "第 1 步跟 AI 填的對不上"
     kinds = {}
     for s in steps:
         kinds[s["kind"]] = kinds.get(s["kind"], 0) + 1
@@ -229,7 +260,7 @@ def skills(talk, ref, ask, todo_line):
         "ask": said["said"], "run": os.path.basename(talk.rstrip("/")), "job": job["id"], "none": job["book"]["none"],
         "seconds": at(job["updated"]), "total_ms": asked["ms"], "calls": len(calls), "model": calls[0]["model"], "limit": job["result"]["note"],
         "chose": {"domains": chose["domains"], "thought": chose["thought"]},
-        "pick": {"skill": pick["skill"], "thought": pick["thought"]}, "fill": {"args": fill["args"], "thought": fill["thought"]},
+        "pick": {"skill": pick["skill"], "thought": pick["thought"]}, "fill": {"args": fill["args"] if one_line else cells(fill["params"]), "thought": fill["thought"], "one_line": one_line},
         "dossier": {"system": len(job["system"]), "task": len(msgs[0]["content"]), "chose": len(msgs[k_list - 1]["content"]), "list": len(text)},
         "listed": listed, "form": form, "tools": tools, "steps": steps, "kinds": kinds,
         "answers": [{"item": a["item"], "status": a["status"], "text": a["text"], "refs": a.get("refs") or []} for a in job["answers"]],
@@ -237,6 +268,7 @@ def skills(talk, ref, ask, todo_line):
         "refs": {"book": R(D, "def _book(self"), "pick": R(D, "def _book_pick"), "over": R(D, "if plan and len(todo) > DOMAIN_STEPS_MAX"),
                  "guard": R(D, '"有要使用者確認的動作"'), "opened": R(D, 'self._tell(job, _h("opened")'), "list": R(D, "def _skills_text"),
                  "form": R(D, "def _form_text"), "fill": R(D, "def _form_turn"), "args": R(D, "def _args_problem"), "tool": R(D, "def _tool("),
+                 "contract": R(D, "def _contract"), "composite": R(D, "def _composite("),
                  "limit": R(D, 'if len(job["steps"]) >= DOMAIN_STEPS_MAX'), "check": R("agent_core/verification/report_checks.py", "def _problems")}}
 
 

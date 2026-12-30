@@ -7,7 +7,7 @@
 - 走一次定期檢查：車斷線那一段（evals/rmf_sim/incidents.py run offline 錄的，要有每秒的清單）照 incidents.replay_checks 重播（不用 docker、不叫 AI），
   加上 MINE 那兩項你加的（跟用點的新增一樣），記下對話裡說的每一則。
 - 走一次追蹤：evals/rmf_sim/page_live.py 最新一次的 report.md（用說的設提醒、按「對」、到了說、做完說的時間與原文）；那一次的截圖
-  14_通知_完成.png 複製到這個資料夾（網頁_追蹤.png）。
+  「<編號>_通知_完成.png」（編號跟著 page_live 的步驟變，照名字找）複製到這個資料夾（網頁_追蹤.png）。
 - 收起來的推來的事件：git 5a259be 裡那幾支的行數（git show，只讀）。
 - 用說的設（第一百次）：evals/results 最新一次 watch_ask（26b、e4b）的每一句每一次（runs.jsonl：卡片、誰挑的、AI 寫的理由）——四句的卡片照 26b 第 1 次的原句；
   車斷線那一段用說的設的那幾句照 incidents.said_vs_clicked 重播（按「對」存的跟用點的比、說的時候的原文）。
@@ -145,8 +145,10 @@ def tracking_walk(page):
     done = re.search(r"^- (\d\d:\d\d:\d\d) 通知：完成 (.+)$", rep, re.M)
     if not (said and sent and remind and done):
         raise SystemExit(f"{page}：report.md 找不到用說的設提醒、送出、提醒、完成那幾行（page_live 改了？）")
-    shot = page / "14_通知_完成.png"
-    shutil.copyfile(shot, HERE / "網頁_追蹤.png")
+    shots = sorted(page.glob("*_通知_完成.png"))     # 編號跟著 page_live 的步驟變（12-29 起多拍了狀態列），照名字找
+    if len(shots) != 1:
+        raise SystemExit(f"{page}：「通知_完成」的截圖不是剛好一張：{[p.name for p in shots]}（page_live 改了？）")
+    shutil.copyfile(shots[0], HERE / "網頁_追蹤.png")
     return {"page": page.name, "said_at": said.group(1), "said": said.group(2), "card_sec": float(said.group(3)),
             "sent_by": sent.group(1), "sent_at": sent.group(2), "remind_at": remind.group(1), "remind": remind.group(2),
             "done_at": done.group(1), "done": done.group(2)}

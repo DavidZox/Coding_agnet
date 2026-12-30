@@ -36,6 +36,7 @@ THEME = {"dk1": "1F2A44", "lt1": "FFFFFF", "dk2": "4A5568", "lt2": "F2F4F7", "ac
 PRO, AI, SAVE, DOC, SYS, MAN = T.ACCENT_1, T.ACCENT_2, T.ACCENT_3, T.ACCENT_4, T.ACCENT_5, T.ACCENT_6     # 程式、AI、存檔、人改的文件、調度系統、人
 W, H = 13.333, 7.5
 SHOT = (1500, 950)                     # page_live.py 拍的大小（切的位置照這個大小量）
+NOTE_TINTS = ((0xe9, 0xf0, 0xfe), (0xe7, 0xf5, 0xee))   # 網頁對話裡提醒（藍）、做完（綠）那兩則的底色：第 6 張切的那一塊要整個框住
 NUM = "①②③④⑤⑥⑦⑧⑨"
 WARN = []
 
@@ -310,12 +311,18 @@ def pin(s, x, y, no, size=0.3):
     paras(frame(c, 0, MSO_ANCHOR.MIDDLE), [[(str(no), {"size": 11 if len(str(no)) < 2 else 8, "bold": True, "color": T.BACKGROUND_1})]], align=PP_ALIGN.CENTER)  # 「2b」兩個字小一點才在圓裡
 
 
-def crop(name, box_px):
-    """網頁的圖切一塊（像素）→ 記憶體裡的 PNG；圖的大小不是 SHOT 就停（標號的位置是照那個大小量的）。"""
+def crop(name, box_px, whole=()):
+    """網頁的圖切一塊（像素）→ 記憶體裡的 PNG；圖的大小不是 SHOT 就停（標號的位置是照那個大小量的）。
+    whole：要整個切進來的框的底色——中間那一直排每一種都要看得到、上下兩邊都不是它，不然就是網頁的版面變了（框被切一半），停。"""
     im = Image.open(os.path.join(HERE, name))
     assert im.size == SHOT, f"{name} 是 {im.size}，標號的位置是照 {SHOT} 量的：換了圖要重對位置"
+    part = im.crop(box_px)
+    rgb = part.convert("RGB")
+    column = [rgb.getpixel((rgb.width // 2, y)) for y in range(rgb.height)]
+    for tint in whole:
+        assert tint in column and tint not in (column[0], column[-1]), f"{name} 切的 {box_px} 沒有整個框住底色 {tint} 的那一則：網頁的版面變了，重量切的位置"
     buf = io.BytesIO()
-    im.crop(box_px).save(buf, format="PNG")
+    part.save(buf, format="PNG")
     buf.seek(0)
     return buf
 
@@ -463,7 +470,7 @@ for k, (t, head, say, color) in enumerate(steps):
     y = 1.55 + k * 1.02
     chip(s, 0.4, y + 0.08, 1.05, 0.4, t, color, 10.5)
     box(s, 1.6, y, 5.0, 0.88, head, [say], color, size=10, tint=0.88 if color != SYS else 0.82)
-s.shapes.add_picture(crop("網頁_追蹤.png", (250, 615, 872, 815)), Inches(6.85), Inches(1.55), Inches(6.1))
+s.shapes.add_picture(crop("網頁_追蹤.png", (250, 582, 872, 782), whole=NOTE_TINTS), Inches(6.85), Inches(1.55), Inches(6.1))
 note(s, 6.85, 3.55, 6.1, 0.3, "網頁上看到的兩則（page_live 拍的；藍框＝提醒、綠框＝做完）", size=9.5)
 box(s, 6.85, 3.95, 6.1, 2.8, "跟調度系統的網頁比", [
     "工作包頁也看得到進度——重複的只有對話裡「進度那一行」（你第九十九次問的「重複」就是這個）",
