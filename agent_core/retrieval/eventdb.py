@@ -7,6 +7,7 @@
   （時間範圍用資料庫自己的時鐘；往前看的要放得下資料庫斷線後補寫的、時間比較舊的紀錄）；只有 upto 照編號往回找一筆、不帶時間範圍（見那裡）。
 - 連線一律唯讀（帳號本身也該是唯讀的，這裡多一層）。
 - 讀到的每一筆換成標準的樣子：{id, ts（ISO 8601，帶時區）, node, level, code, fields, line}；flowcards.walk 照這個走。
+- 照條件讀（select：代碼、對象、欄位=值、原文的字、那一筆之前或之後）是技能 event_log 與排查手冊共用的；給人與 AI 看的一行照 line 寫，出處是「編號 N」（ref）。
 - 編號是寫進去的順序；不同程式幾乎同時記的幾筆，時間可能跟編號差幾微秒：要照時間走的用 ordered 排。
 """
 import json
@@ -151,56 +152,88 @@ def recent(conn, cfg, codes, rows=EVENT_READ_ROWS):
         before = batch[-1]["id"]
 
 
-def about(conn, cfg, pairs, codes=None, after=None, most=EVENT_READ_ROWS):
-    """往前看的範圍裡帶著某一組欄位的值（[(欄位, 值)]，哪一組都算）的紀錄，codes 有給只看那幾種代碼（人問一個對象出了什麼事，agent_core/background/asked.py）
-    → [紀錄]。after 沒給：新的在前、讀滿了接著往前讀，最多 most 筆；after 給了：編號 after 之後的、照編號，最多 most 筆（那一筆之後的紀錄）。"""
-    if not pairs:
-        return []
+def _esc(text):
+    """一段字 → LIKE 裡照字面比的寫法（% _ \\ 不當萬用字元）。"""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _is(expr, args, value):
+    """一個欄位的值是 value：一樣，或值是好幾個用「,」連起來、其中一個是它（例：robots=a,b 的 b；手冊的「欄位=值」也這樣對，playbook._hit）
+    → (SQL, 參數)。expr：取那個欄位的值的寫法（args 是它要的參數；沒有這個欄位當成空的）。"""
+    value = str(value)
+    if "," in value:
+        return f"{expr} = %s", [*args, value]
+    return f"({expr} = %s OR ',' || {expr} || ',' LIKE %s)", [*args, value, *args, f"%,{_esc(value)},%"]
+
+
+def select(conn, cfg, codes=(), who=None, fields=(), where=None, word=None, upto=None, after=None, minutes=None, last=EVENT_READ_ROWS):
+    """往前看的範圍裡（minutes 有給：往前幾分鐘）每一個條件都對上的紀錄 → [紀錄]，舊→新。技能 event_log（skills_system/scripts/event_log_cmd.py）
+    與排查手冊的每一步（agent_core/background/asked.py、domain_session/playbook.py、retrieval/datamap.py）都照它讀。
+    codes：代碼是其中一種；who：某一個欄位的值是它（fields 有給只看那幾個欄位，沒給看每一個欄位；值的對法見 _is）；where：{欄位: 值}，每一個都要對上；
+    word：原文含這段字（照字面）；upto：{id, ts}——那一筆之前（含；編號與時間都不大於它）。after 沒給：照時間最後 last 筆（從新的往前讀，
+    讀滿了接著往前讀）；after 給了：編號 after 之後、照編號最前面的 last 筆。"""
     c = cfg["cols"]
-    match = " OR ".join(f"{c['fields']} ->> %s = %s" for _ in pairs)
-    head = [cfg["window"], *[str(x) for kv in pairs for x in kv]] + ([sorted(set(codes))] if codes else [])
-    kinds = f" AND {c['code']} = ANY(%s)" if codes else ""
+    value = f"COALESCE({c['fields']} ->> %s, '')"
+    conds, params = [f"{c['ts']} >= now() - %s"], [timedelta(minutes=minutes) if minutes else cfg["window"]]
+    if codes:
+        conds.append(f"{c['code']} = ANY(%s)")
+        params.append(sorted(set(codes)))
+    if who is not None:
+        parts = [_is(value, [f], who) for f in fields] if fields else [_is("kv.v", [], who)]
+        sql = " OR ".join(p[0] for p in parts)
+        conds.append(f"({sql})" if fields else f"EXISTS (SELECT 1 FROM jsonb_each_text({c['fields']}::jsonb) AS kv(k, v) WHERE {sql})")
+        params += [x for p in parts for x in p[1]]
+    for f, v in (where or {}).items():
+        sql, args = _is(value, [f], v)
+        conds.append(sql)
+        params += args
+    if word:
+        conds.append(f"{c['line']} LIKE %s")
+        params.append(f"%{_esc(word)}%")
+    if upto:
+        conds.append(f"{c['id']} <= %s AND {c['ts']} <= %s::timestamptz")
+        params += [int(upto["id"]), upto["ts"]]
+    head, got = f"{_select(cfg)} WHERE {' AND '.join(conds)}", []
     if after is not None:
-        sql = f"{_select(cfg)} WHERE {c['ts']} >= now() - %s AND ({match}){kinds} AND {c['id']} > %s ORDER BY {c['id']} LIMIT %s"
-        return [_row(v) for v in _query(conn, sql, (*head, int(after), int(most)))]
-    got, older = [], None
-    while len(got) < most:
-        n = min(EVENT_READ_ROWS, most - len(got))
-        before_id = f" AND {c['id']} < %s" if older is not None else ""
-        sql = f"{_select(cfg)} WHERE {c['ts']} >= now() - %s AND ({match}){kinds}{before_id} ORDER BY {c['id']} DESC LIMIT %s"
-        batch = [_row(v) for v in _query(conn, sql, (*head, *([older] if older is not None else []), n))]
+        mark = int(after)
+        while len(got) < last:
+            n = min(EVENT_READ_ROWS, last - len(got))
+            batch = [_row(v) for v in _query(conn, f"{head} AND {c['id']} > %s ORDER BY {c['id']} LIMIT %s", (*params, mark, n))]
+            got += batch
+            if len(batch) < n:
+                break
+            mark = batch[-1]["id"]
+        return got
+    key = None
+    while len(got) < last:
+        n = min(EVENT_READ_ROWS, last - len(got))
+        older = f" AND ({c['ts']}, {c['id']}) < (%s::timestamptz, %s)" if key else ""
+        batch = [_row(v) for v in _query(conn, f"{head}{older} ORDER BY {c['ts']} DESC, {c['id']} DESC LIMIT %s", (*params, *(key or ()), n))]
         got += batch
         if len(batch) < n:
             break
-        older = batch[-1]["id"]
-    return got
+        key = (batch[-1]["ts"], batch[-1]["id"])
+    return got[::-1]
 
 
-def _like(word):
-    """一段字 → LIKE 的寫法（含這段字；% _ \\ 照字面）。"""
-    return "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+def ref(row):
+    """一筆紀錄的出處：「編號 N」（事件資料庫的編號；回答引用、要看它前後的紀錄都照它）。"""
+    return f"編號 {row['id']}"
 
 
-def before(conn, cfg, codes, ident, rows=EVENT_READ_ROWS, words=()):
-    """往前看的範圍裡、編號不大於 ident 的那幾種代碼的紀錄、原文含某一段字的紀錄：每一種代碼、每一段字各取最後 rows 筆（常記的那幾種
-    不會把少記的擠掉）→ [紀錄]（照編號、不重複）。人問一個對象出了什麼事時，照手冊與資料地圖讀那一筆之前的紀錄（asked.py）。"""
-    c = cfg["cols"]
-    tail = f" AND {c['ts']} >= now() - %s AND {c['id']} <= %s ORDER BY {c['id']} DESC LIMIT %s"
-    asks = [(f"{c['code']} = %s", code) for code in sorted(set(codes or ()))] + [(f"{c['line']} LIKE %s", _like(w)) for w in sorted(set(words or ()))]
-    got = {}
-    for cond, value in asks:
-        for v in _query(conn, f"{_select(cfg)} WHERE {cond}{tail}", (value, cfg["window"], int(ident), int(rows))):
-            r = _row(v)
-            got[r["id"]] = r
-    return sorted(got.values(), key=lambda r: r["id"])
+def line(row):
+    """一筆紀錄 → 一行：「編號 N　時:分:秒.毫秒 [等級] 記的程式：原文」（本機的時間；原文的換行換成空格）。技能 event_log、排查手冊查到的行都這樣寫。"""
+    t = datetime.fromisoformat(row["ts"]).astimezone()
+    msg = " ".join(str(row.get("line") or "").splitlines())
+    return f"{ref(row)}　{t:%H:%M:%S}.{t.microsecond // 1000:03d} [{str(row.get('level') or 'info').upper()}] {row.get('node') or 'unknown'}：{msg}"
 
 
 def values(conn, cfg, fields, rows=EVENT_READ_ROWS):
-    """往前看的範圍裡這幾個欄位出現過的值（不重複、照字排，最多 rows 個）：人問的對象找不到時列出有哪些（asked.py）。"""
+    """往前看的範圍裡這幾個欄位出現過的值（不重複、照字碼排——各地的資料庫語系不同也一樣，最多 rows 個）：人問的對象找不到時列出有哪些（asked.py）。"""
     if not fields:
         return []
     c = cfg["cols"]
-    parts = " UNION ".join(f"SELECT {c['fields']} ->> %s AS v FROM {cfg['view']} WHERE {c['ts']} >= now() - %s" for _ in fields)
+    parts = " UNION ".join(f"SELECT ({c['fields']} ->> %s) COLLATE \"C\" AS v FROM {cfg['view']} WHERE {c['ts']} >= now() - %s" for _ in fields)
     params = tuple(x for f in fields for x in (f, cfg["window"])) + (int(rows),)
     return [r[0] for r in _query(conn, f"SELECT DISTINCT v FROM ({parts}) AS x WHERE v IS NOT NULL ORDER BY v LIMIT %s", params)]
 

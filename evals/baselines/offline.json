@@ -55,9 +55,9 @@
   "total": 20
  },
  "skills": {
-  "label": "標準框架第 1 步後半：技能 137 → 140（t_receipts_fake_docker、t_csv_timeout_receipt、整套跑完的收據核對）（2026-12-29）",
-  "passed": 140,
-  "total": 140
+  "label": "排查手冊改用技能讀事件紀錄（第一百二十四次之十三）（2026-12-30）",
+  "passed": 146,
+  "total": 146
  },
  "skills_sandbox": {
   "label": "標準框架第 1 步後半：API 接維運沙盒 18 → 20（t_package_names 與整套跑完的收據核對；t_sandbox_resources 的期望照 12-23 讀法檔的欄名）（2026-12-29）",

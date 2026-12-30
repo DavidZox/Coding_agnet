@@ -287,8 +287,8 @@ CHECK_ADD_STILL = (5, 10, 15, 30)
 # 「記了某一種事件」一則最多列幾筆（其他的寫還有幾筆）
 CHECK_ADD_EVERY_DEFAULT = 60
 CHECK_EVENT_ROWS_MAX = 10
-# 人問一個對象出了什麼事（框架討論紀錄〈問轉推〉，2026-12-21 定的；agent_core/background/asked.py、技能 handbook_check）：轉成推來的格式照排查手冊查，
-# 用到的紀錄與挑了哪一筆、為什麼存在 logs/<ASKED_JOBS_DIRNAME>/<編號>/（留最近 ASKED_JOBS_KEEP 次）；對象手冊管的與結束的那幾種紀錄最多讀 ASKED_ROWS_MAX 筆；
+# 人問一個對象出了什麼事（框架討論紀錄〈問轉推〉，2026-12-21 定的；agent_core/background/asked.py、技能 handbook_check）：照排查手冊查事件資料庫的紀錄，
+# 挑了哪一筆、為什麼存在 logs/<ASKED_JOBS_DIRNAME>/<編號>/（留最近 ASKED_JOBS_KEEP 次）；對象手冊管的與結束的那幾種紀錄最多讀 ASKED_ROWS_MAX 筆；
 # 對到的事件、沒有手冊管的事件時對象最近的紀錄、找不到對象時每個欄位出現過的值，各最多列 ASKED_SHOW 筆；那一筆之後對象的紀錄最多列 ASKED_AFTER_ROWS 筆——都是資源的上限
 ASKED_JOBS_DIRNAME = "asked_jobs"
 ASKED_JOBS_KEEP = 100
@@ -314,14 +314,15 @@ DOMAIN_JOBS_KEEP = _env("AGENT_DOMAIN_JOBS_KEEP", 300)
 DOMAIN_STEPS_MAX = _env("AGENT_DOMAIN_STEPS_MAX", 10)
 DOMAIN_RESELECT_MAX = 2
 DOMAIN_TURNS_MAX = 24
-# 推來之前改了什麼（框架討論紀錄第 4 節〈f4 量完之後〉，2026-12-15 定案）：程式從推來的那一行出發，照資料地圖的「影響」找管這種事件的節，
-# 推來那一刻之前每一節最後 CHANGES_LINES 筆紀錄與設定頁現在的值放進已知（datamap.changes；選建議、問處理建議都看得到，回覆也照原文列）
+# 這一筆之前改了什麼（框架討論紀錄第 4 節〈f4 量完之後〉，2026-12-15 定案）：程式從問的那一筆出發，照資料地圖的「影響」找管這種事件的節，
+# 那一筆之前每一節最後 CHANGES_LINES 筆紀錄放進已知（datamap.changes；回答照原文列）
 CHANGES_LINES = 3
-# 推來那一刻的資源快照在紀錄資料夾裡的檔名（系統的 GET /api/resources）：不是設定頁，推來之前改了什麼不讀它（datamap._pages）
-RESOURCES_SNAPSHOT = "resources.json"
 # 讀服務的事件資料庫（規劃書第 3 步的「讀」；agent_core/retrieval/eventdb.py）：一次查詢最多幾筆（讀滿了接著再讀，catch_up）；
 # 讀哪一個 view、欄位叫什麼、往前看多久是系統的事，寫在讀法檔（skills_system/<領域>/<服務>.service.json 的 events_db）
 EVENT_READ_ROWS = 200
+# 技能 event_log（讀事件紀錄；skills_system/scripts/event_log_cmd.py）：沒說要幾筆時列最後 EVENT_LOG_ROWS 筆，最多 EVENT_LOG_MAX 筆（資源的上限：一筆一行，太長的交給提煉）
+EVENT_LOG_ROWS = 20
+EVENT_LOG_MAX = 200
 # 追蹤（規劃書第 14 節；agent_core/background/tracking.py、livestate.py）：編號開頭至少幾個字才對（太短會對到一堆；對名字時看往前看的範圍裡
 # 流程卡的名字、不重複的步驟、結束那幾種代碼的全部）；狀態記憶的資料超過幾秒沒有新的就照實說（每秒讀一次，網頁的資料讀到時最多 1.5 秒舊：
 # 設計筆記 2.228）

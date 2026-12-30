@@ -12,3 +12,8 @@
 - [site_map](site_map.md)
 - [track](track.md)
 - [remind](remind.md)
+
+## 不給 AI 挑的
+人在網頁打「/」叫、排查手冊與別的技能用程式叫的技能檔（不在 AI 挑的清單上）：
+- [event_log](event_log.md)
+- [handbook_check](handbook_check.md)

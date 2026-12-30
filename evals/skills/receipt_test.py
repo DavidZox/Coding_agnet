@@ -1,7 +1,7 @@
 """技能的收據（skills_system/scripts/_receipt_common.py）。第一版領域的技能（search_text、find_file、list_dir、view_file、
 code_ast_reader、result_list、result_grep、result_view，與領域 session 用的 code_defs）：每一種出口都記收據（pass、empty、error 與錯誤的種類）；
 數量跟給模型的文字一致；收據比文字完整（文字只列前幾筆，收據記全部）；給模型的文字有沒有寫收據都一模一樣。
-全部 34 支：規格的 receipt 格式、寫收據的腳本都有規格寫（欄位跟腳本寫的一致在全部跑完時核對：receipts.spec_problems）；純函式 parse_args。
+全部 35 支：規格的 receipt 格式、寫收據的腳本都有規格寫（欄位跟腳本寫的一致在全部跑完時核對：receipts.spec_problems）；純函式 parse_args。
 
     python3 evals/skills/selftest.py receipt
 """
@@ -503,7 +503,7 @@ def t_receipt_main():
 
 # ---------------------------------------------------------------- 規格（放最後：用上面收到的收據）
 def t_spec_matches_receipts():
-    """規格的 receipt（34 支）：寫收據的腳本都有規格寫、規格寫的腳本都寫收據；格式是 counts、items、fields 三個清單；第一版領域以外的
+    """規格的 receipt（35 支）：寫收據的腳本都有規格寫、規格寫的腳本都寫收據；格式是 counts、items、fields 三個清單；第一版領域以外的
     不用核對回答的程式認得的鍵；有寫 parameters 的，必填的一定寫 fetch 或 ask；載入給模型時拿掉這些欄位（欄位跟腳本實際寫的一致：
     全部跑完時核對，receipts.spec_problems）"""
     sys.path.insert(0, PROJECT)
@@ -511,7 +511,7 @@ def t_spec_matches_receipts():
     declared = receipts.specs()
     writers = {fn for fn in os.listdir(SCRIPTS) if receipts.writes_receipt(fn)}
     scripts = {script for script, _ in declared.values()}
-    assert scripts == writers and len(writers) == 34, ("寫收據、規格沒寫的", sorted(writers - scripts), "規格寫了、腳本沒寫的", sorted(scripts - writers))
+    assert scripts == writers and len(writers) == 35, ("寫收據、規格沒寫的", sorted(writers - scripts), "規格寫了、腳本沒寫的", sorted(scripts - writers))
     for skill, (script, want) in declared.items():
         with open(skill_spec.spec_path(receipts.TOOLS, skill), encoding="utf-8") as f:
             text = f.read()
@@ -535,7 +535,7 @@ def t_spec_matches_receipts():
 
 
 def t_parse_args_contract():
-    """寫收據的腳本（34 支）都有純函式 parse_args（最後一個回傳值是錯誤；低階執行器執行前用它檢查參數）：對的參數沒有錯、錯的參數回
+    """寫收據的腳本（35 支）都有純函式 parse_args（最後一個回傳值是錯誤；低階執行器執行前用它檢查參數）：對的參數沒有錯、錯的參數回
     [ERROR]，都不執行外面的程式、不連網路（docker_runcmd／docker_ctl 要分辨第一個參數是不是容器，容器清單由呼叫端給：names）；
     規格的 narrow 寫的是 parse_args 結果的鍵；規格的腳本（skill_spec.script）就是這支；載入給模型時 narrow 也拿掉。規格寫了 listing 的
     （程式整理好的清單，放得進一段時直接給原文；設計筆記 2.68）只有五個清單型的技能、值是 true、載入給模型時拿掉"""
@@ -548,7 +548,7 @@ def t_parse_args_contract():
                "code_ast_reader": ["a.py", "--refs", "x"], "result_list": [], "result_grep": ["latest", "x"], "result_view": ["latest"],
                "code_defs": ["."], "api_query": ["svc", "events"], "change_dir": ["/tmp"], "csv_query": ["a.csv"], "docker_containers": [],
                "docker_images": [], "docker_open": ["box"], "docker_est": ["ubuntu:24.04", "--name", "box"], "docker_runcmd": ["ls"],
-               "docker_ctl": ["status"], "file_ops": ["mkdir", "x"], "handbook_check": ["svc", "x"], "status_check": ["svc", "x"],
+               "docker_ctl": ["status"], "event_log": ["svc"], "file_ops": ["mkdir", "x"], "handbook_check": ["svc", "x"], "status_check": ["svc", "x"],
                "host_runcmd": ["ls"], "image_inspect": ["a.png"], "image_zoom": ["a.png", "q"], "site_map": [], "stt_engine": ["--file", "a.wav"],
                "ROS2_domain_id": [], "ROS2_node_info": ["/n"], "ROS2_node_list": [], "ROS2_param": ["list", "/n"], "ROS2_topic_echo": ["/x"],
                "ROS2_topic_list": [], "ROS2_topic_pub": ["/x", "std_msgs/msg/String", "{data: hi}"], "ROS2_workspace_env": ["--discover"]}

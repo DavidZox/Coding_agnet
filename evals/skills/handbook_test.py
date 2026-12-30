@@ -1,6 +1,6 @@
-"""handbook_check（照排查手冊看一個對象出了什麼事；框架討論紀錄〈問轉推〉）：參數、每一種 [ERROR] 的寫法（第一行、原因與下一步）、
-讀不到事件資料庫照實說（不連真的資料庫：連線設定檔裡沒有那個名稱）、[PASS] 的第一行與存檔（換成假的讀法、在同一個行程裡跑；收據也核對）。
-轉換與照手冊查的細節在 evals/domain/selftest.py 的 t_asked*。"""
+"""handbook_check（照排查手冊看一個對象出了什麼事；框架討論紀錄〈問轉推〉、第一百二十四次之十三）：參數、每一種 [ERROR] 的寫法（第一行、原因與下一步）、
+讀不到事件資料庫照實說（不連真的資料庫：連線設定檔裡沒有那個名稱）、[PASS] 的第一行、出處是事件的編號、車自己的 log 照實說、存檔只有 job.json
+（換成假的讀法——技能 event_log 的 Reader 那幾個——在同一個行程裡跑；收據也核對）。照手冊查的細節在 evals/domain/selftest.py 的 t_asked*、t_playbook*。"""
 import importlib
 import json
 import os
@@ -11,7 +11,11 @@ import types
 from datetime import datetime, timedelta
 
 import receipts
-from selftest import SCRIPTS, assert_error, run_script
+from selftest import PROJECT, SCRIPTS, assert_error, run_script
+
+if PROJECT not in sys.path:
+    sys.path.insert(0, PROJECT)
+from evals import fake_events  # noqa: E402  照條件讀：跟真的一樣挑
 
 USAGE_HEAD = "用法: scripts/handbook_check_cmd.py <服務> <對象>"
 
@@ -23,7 +27,8 @@ def _module():
 
 
 class _Reader:
-    """假的讀法（agent_core/background/asked.py 要的 about、before、values、window_h）：紀錄放在清單裡；broken 時每一種讀法都丟例外（資料庫斷了）。"""
+    """假的讀法（技能 event_log 的 Reader 那幾個：select、values、window_h；select 照真的一樣挑，evals/fake_events.py）：紀錄放在清單裡；
+    broken 時每一種讀法都丟例外（資料庫斷了）。"""
 
     def __init__(self, rows, broken=False):
         self.rows, self.broken, self.window_h = rows, broken, 24
@@ -32,18 +37,13 @@ class _Reader:
         if self.broken:
             raise RuntimeError("server closed the connection unexpectedly")
 
-    def about(self, pairs, codes=None, after=None, most=2000):
+    def select(self, **kw):
         self._check()
-        got = [r for r in self.rows if any(r["fields"].get(f) == v for f, v in pairs) and (not codes or r["code"] in codes)]
-        return [r for r in got if r["id"] > after][:most] if after is not None else sorted(got, key=lambda r: -r["id"])[:most]
-
-    def before(self, codes, ident, words=()):
-        self._check()
-        return [r for r in self.rows if r["id"] <= ident and r["code"] in codes]
+        return fake_events.select(self.rows, **kw)
 
     def values(self, fields):
         self._check()
-        return sorted({r["fields"][f] for r in self.rows for f in fields if f in r["fields"]})
+        return fake_events.values(self.rows, fields)
 
 
 def _rows():
@@ -120,7 +120,9 @@ def t_pass_and_broken():
         first = out.split("\n")[0]
         assert first.startswith("[PASS] amr_07：往前 24 小時排查手冊管的事件 1 筆（〈沒有計畫、改用保底速度〉1 筆）") and first.endswith("——手冊沒有查到原因"), out
         assert "——2 秒後結束（ADP_FALLBACK_END，03:30:05）" in out and out.split("\n")[-1].startswith(f"存檔：{d}"), out
-        assert os.path.isfile(os.path.join(out.split("\n")[-1][len("存檔："):], "job.json")), out
+        assert "\n- 編號 2　03:30:03.000 [INFO] adapter：ADP_FALLBACK_START robot=amr_07 reason=no_plan pct=50\n" in out, ("出處是事件的編號", out)
+        assert "：這一步要看 amr_07 自己的 log；系統的事件紀錄裡沒有、沒有技能讀得到，請值班的人看" in out and "自己的 log（目前的路段與目標）：查過、沒有" not in out, out
+        assert os.listdir(out.split("\n")[-1][len("存檔："):]) == ["job.json"], ("存檔只有 job.json（不再轉成一份 log）", out)
         assert r["status"] == "pass" and (r["service"], r["who"]) == ("rmf", "amr_07") and out.split("\n")[-1].endswith(os.sep + r["job"]), r
         out, r = receipts.once(types.SimpleNamespace(execute=lambda argv: m.execute(argv, reader=_Reader(_rows(), broken=True), root=d),
                                                      __file__=m.__file__), "handbook_check", ["rmf", "amr_07"])

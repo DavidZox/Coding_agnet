@@ -1,26 +1,23 @@
-"""排查手冊——領域手冊的「推來的事件」那一部分（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉、〈領域手冊〉）：人問一個對象出了什麼事時照手冊查
-（agent_core/background/asked.py、技能 handbook_check；系統推來的事件原本也照它查，2026-12-27 收起來，標題沿用）。內容只在手冊——一個領域一份、人看得懂的 .md（skills_system/<領域>/<HANDBOOK_NAME>），一類事件一節，每一節一張查法表、一張建議表，
-寫法寫在手冊的開頭。這裡是通用的骨架：讀手冊、找到跟推來的事件對得上的那一節、照查法表一列一列在資料夾的 log 裡挑行（key=value 的事件照代碼與
-欄位、對象自己的 log 照檔名）、記下每一步查到的行或「查過、沒有」、照建議表挑出對得上的做法。哪一類事件該查哪裡（系統專用的知識）只寫在手冊裡。
-查到的行照「檔名:行號　時間 [等級] logger：訊息」寫，由 agent_core/background/asked.py 加進已知；建議表有條件的那幾列對上了
+"""排查手冊——領域手冊的第一部分（框架討論紀錄第 2 節〈第 28 步：排查手冊的初稿（定案）〉、〈領域手冊〉）：人問一個對象出了什麼事時照手冊查
+（agent_core/background/asked.py、技能 handbook_check；系統推來的事件原本也照它查，2026-12-27 收起來）。內容只在手冊——一個領域一份、人看得懂的 .md（skills_system/<領域>/<HANDBOOK_NAME>），一類事件一節，每一節一張查法表、一張建議表，
+寫法寫在手冊的開頭。這裡是通用的骨架：讀手冊、找到跟問的那一筆（事件資料庫的一筆紀錄）對得上的那一節、照查法表一列一列讀事件紀錄（技能 event_log 的讀法
+reader.select：代碼與欄位、那一筆之前的最後幾筆）、記下每一步查到的行或「查過、沒有」、照建議表挑出對得上的做法；要看對象自己的 log 的列，系統的事件紀錄裡沒有、
+也沒有技能讀得到，照實寫請值班的人看（NO_LOG）。哪一類事件該查哪裡（系統專用的知識）只寫在手冊裡。
+查到的行照「編號 N　時間 [等級] 記的程式：原文」寫（eventdb.line），由 agent_core/background/asked.py 加進已知；建議表有條件的那幾列對上了
 ＝手冊查到原因（settled）：原因由程式照手冊說，AI 只寫處理建議；沒對上就照實說系統的紀錄只到這裡、交給值班的人（系統沒記的原因不補）。
 建議表也可以寫四欄（查到｜種類｜建議｜怎麼做；框架討論紀錄第 4 節〈建議帶著 AI 去查與做（草案）〉）：種類是「做」（處理的做法）、「查（固定）」（下一步查哪裡，
 怎麼做跟查法表的「查哪裡」同一種寫法，程式直接查）或「查（開放）」（方向寫好、怎麼查交給 AI：範圍、查到、最多幾步、技能）；舊的兩欄都讀成「做」。
 照手冊查完另外回有編號的選項（options：S1、S2…）；給人看的建議與 settled 只看「做」。
 """
-import json
-import os
 import re
-from datetime import datetime
 
 from . import handbook
 from ..common import knowledge
 from ..common.config import HANDBOOK_NAME
+from ..retrieval import eventdb
 
 LOOK_HEAD = "【固定查法】"          # look 查到的第一行的標題：程式全部先查的「查（固定）」
-_LINE = re.compile(r"\[([^\]]*)\] \[(\d+(?:\.\d+)?)\] \[([^\]]*)\]:(?: (.*))?")      # toolkit 錄的 log 一行
-_EVENT = re.compile(r"([A-Z][A-Z0-9_]+)((?: \w+=(?:\"(?:[^\"\\]|\\.)*\"|\S*))*)\s*$")
-_FIELD = re.compile(r'(\w+)=("(?:[^"\\]|\\.)*"|\S*)')
+NO_LOG = "這一步要看 {who} 自己的 log；系統的事件紀錄裡沒有、沒有技能讀得到，請值班的人看"     # 查哪裡寫「{對象} 的 log」的列與固定查法（照實說，不寫查過、沒有）
 _SLOT = re.compile(r"\{([^{}]+)\}")
 _EVENTS_CELL = re.compile(r"事件 ([A-Z0-9_、]+)$")
 _LAST = re.compile(r"最後 (\d+) (筆|行)$")
@@ -33,20 +30,6 @@ OPTION_HEAD = ["查到", "種類", "建議", "怎麼做"]
 KINDS = ("做", "查（固定）", "查（開放）")
 _STEPS_MAX = re.compile(r"最多 (\d+) 步$")
 DO_PARTS = ("動手前", "步驟", "做完核對", "復原")
-
-
-def _fields(rest):
-    return {k: (json.loads(v) if v.startswith('"') else v) for k, v in _FIELD.findall(rest)}
-
-
-def event_of(text):
-    """一行事件的訊息（「代碼 key=value…」，前面可以有時間與 logger，例如推來的那一行；toolkit 錄的原文「[等級] [秒] [logger]: 訊息」也可以，
-    例如工具讀到、回答引用的行）→ (代碼, {欄位: 值})；不是事件回 (None, {})。只有訊息、整行就是事件的照整行認（欄位的值裡可能有全形冒號，
-    例：error=寫不進：OperationalError），不是的才去掉第一個全形冒號之前的時間與 logger。"""
-    raw = _LINE.fullmatch(text.strip())
-    body = (raw.group(4) or "") if raw else text.strip() if _EVENT.match(text.strip()) else text.split("：", 1)[-1].strip()
-    m = _EVENT.match(body)
-    return (m.group(1), _fields(m.group(2))) if m else (None, {})
 
 
 # ---------------------------------------------------------------- 讀手冊
@@ -236,18 +219,9 @@ def _fill_source(src, values):
     return out
 
 
-def _select(src, rows, t0):
-    """一個查哪裡（值都填好了）→ 推來的那一刻之前（含）對得上的最後 N 筆／行：[(那一行, 代碼, 欄位)]（對象自己的 log 沒有代碼與欄位）。"""
-    if "log" in src:
-        who = src["log"].strip("{}")
-        return [(r, None, {}) for r in rows if _own(r[1], who) and r[0] <= t0][-src["last"]:]
-    hits = []
-    for r in rows:
-        if r[0] <= t0:
-            code, fs = event_of(r[5])
-            if code in src["code"] and all(_hit(fs.get(f, ""), v) for f, v in src["where"].items()):
-                hits.append((r, code, fs))
-    return hits[-src["last"]:]
+def _rows(src, reader, ev):
+    """一個查哪裡（值都填好了、讀事件的）→ 那一筆之前（含）對得上的最後 N 筆（舊→新）。"""
+    return reader.select(codes=src["code"], where=src["where"], upto=ev, last=src["last"])
 
 
 def _filled(opt, values):
@@ -284,51 +258,9 @@ def _when(cond, values, state):
     return True
 
 
-def read_logs(folder):
-    """資料夾裡每一份 .log 的每一行（toolkit 的寫法）→ [(秒, 檔名, 行號, 等級, logger, 訊息)]。"""
-    rows = []
-    for fn in sorted(os.listdir(folder)):
-        if not fn.endswith(".log"):
-            continue
-        with open(os.path.join(folder, fn), encoding="utf-8", errors="replace") as f:
-            for i, ln in enumerate(f.read().split("\n"), 1):
-                m = _LINE.fullmatch(ln)
-                if m:
-                    rows.append((float(m.group(2)), fn, i, m.group(1), m.group(3), m.group(4) or ""))
-    return rows
-
-
-def line_text(row):
-    t, fn, i, level, logger, msg = row
-    return f"{fn}:{i}　{datetime.fromtimestamp(t).strftime('%H:%M:%S.%f')[:-3]} [{level}] {logger}：{msg}"
-
-
-def trigger_ref(push):
-    """推來的那一行在已知裡是哪一行（檔名:行號）：訊息跟推來的那一行一樣、時間（時:分:秒）也一樣的那一行——已知照時間排，同一個對象更早的
-    事件可能排在它前面（以前取第一行，B4、C2、D3、F3、F5 拿到的是更早的那一行）；時間對不上時取訊息一樣的第一行；已知裡沒有是空的。"""
-    body = push.get("event", "").split("：", 1)[-1].strip()
-    when = re.search(r"\d\d:\d\d:\d\d", push.get("event", ""))
-    same = [k for k in push.get("known") or [] if k.split("：", 1)[-1].strip() == body]
-    return next((k for k in same if when and k.split("　", 1)[-1].startswith(when.group(0))), same[0] if same else "").split("　")[0]
-
-
-def trigger_time(push, rows):
-    """推來的那一行在資料夾裡的時間：已知裡的那一行（trigger_ref）；已知裡沒有時用同一則訊息最後出現的那一行；都沒有用最後一行。"""
-    body = push.get("event", "").split("：", 1)[-1].strip()
-    ref = trigger_ref(push)
-    for t, fn, i, *_ in rows:
-        if f"{fn}:{i}" == ref:
-            return t
-    times = [r[0] for r in rows if r[5] == body]
-    return times[-1] if times else max((r[0] for r in rows), default=0.0)
-
-
-def _own(fn, value):
-    return bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(value)}(?![A-Za-z0-9])", fn[:-4]))
-
-
-def run_book(book, fields, rows, t0):
-    """照一節的查法查 → {"title", "explain", "lines", "advice", "settled", "steps": [{id, found}]}。"""
+def run_book(book, fields, reader, ev):
+    """照一節的查法查（ev：問的那一筆；fields：它的欄位）→ {"title", "explain", "lines", "advice", "settled", "steps": [{id, found}], "options"}。
+    要看對象自己的 log 的列照實寫 NO_LOG、算沒有查到（建議表寫「查到」的條件不會對上）。"""
     values = dict(fields)
     state, lines, steps = {}, [f"【手冊：{book['title']}】程式照預設的查法查的："], []
     for st in book["steps"]:
@@ -337,17 +269,15 @@ def run_book(book, fields, rows, t0):
         src = _fill_source(st, values)
         if src is None:
             continue
-        hits = _select(src, rows, t0)
-        if hits and "log" not in src:
-            _, code, fs = hits[-1]
+        rows = [] if "log" in src else _rows(src, reader, ev)
+        if rows:
             for f in st["take"]:
-                if f == "code" or f in fs:
-                    values[f"{st['id']}.{f}"] = code if f == "code" else fs[f]
-        picked = [h[0] for h in hits]
-        state[st["id"]] = "found" if picked else "none"
-        steps.append({"id": st["id"], "found": bool(picked)})
-        lines.append(f"{st['id']} {_fill(st['say'], values) or st['say']}：" + ("" if picked else "查過、沒有"))
-        lines += [line_text(r) for r in sorted(picked)]
+                if f == "code" or f in rows[-1]["fields"]:
+                    values[f"{st['id']}.{f}"] = rows[-1]["code"] if f == "code" else rows[-1]["fields"][f]
+        state[st["id"]] = "found" if rows else "none"
+        steps.append({"id": st["id"], "found": bool(rows)})
+        lines.append(f"{st['id']} {_fill(st['say'], values) or st['say']}：" + (NO_LOG.format(who=src["log"]) if "log" in src else "" if rows else "查過、沒有"))
+        lines += [eventdb.line(r) for r in rows]
     hit = [a for a in book["advice"] if a["when"] and _when(a["when"], values, state)]
     pick = hit or [a for a in book["advice"] if a["when"] is None]
     options = [o for o in (_filled(a, values) for a in pick) if o]
@@ -367,33 +297,29 @@ def cause_rows(book):
             + (["【手冊寫的做法】"] + [f"- {a}" for a in advice] if advice else []) + ["【請值班的人確認】請到現場或系統上看"])
 
 
-def look(option, push, folder, skip=()):
-    """照一個「查（固定）」的選項查（值已經填好；推來的那一刻之前的紀錄）→ {"lines": [第一行「【固定查法】編號 建議：」，接著查到的行（line_text）],
-    "found": 新查到幾行}。skip：已經在已知裡的 檔名:行號，不重複放（第一行寫明有幾行已經在已知裡）；都沒有寫「查過、沒有」。
+def look(option, reader, ev, skip=()):
+    """照一個「查（固定）」的選項查（值已經填好；問的那一筆之前的紀錄）→ {"lines": [第一行「【固定查法】編號 建議：」，接著查到的行（eventdb.line）],
+    "found": 新查到幾行}。skip：已經在已知裡的出處（編號 N），不重複放（第一行寫明有幾行已經在已知裡）；都沒有寫「查過、沒有」；要看對象自己的 log 的照實寫 NO_LOG。
     人問的（asked.py）全部先查（推來的事件原本是 AI 選的、寫【選的查】，2026-12-27 收起來）。"""
-    rows = read_logs(folder) if folder and os.path.isdir(folder) else []
-    picked = sorted(h[0] for h in _select(option["source"], rows, trigger_time(push, rows)))
-    new = [r for r in picked if f"{r[1]}:{r[2]}" not in set(skip)]
-    note = (f"（另外 {len(picked) - len(new)} 行已經在已知裡）" if len(new) < len(picked) else "") if picked else "查過、沒有"
-    return {"lines": [f"{LOOK_HEAD}{option['id']} {option['say']}：{note}"] + [line_text(r) for r in new], "found": len(new)}
+    src = option["source"]
+    if "log" in src:
+        return {"lines": [f"{LOOK_HEAD}{option['id']} {option['say']}：{NO_LOG.format(who=src['log'])}"], "found": 0}
+    rows = _rows(src, reader, ev)
+    new = [r for r in rows if eventdb.ref(r) not in set(skip)]
+    note = (f"（另外 {len(rows) - len(new)} 行已經在已知裡）" if len(new) < len(rows) else "") if rows else "查過、沒有"
+    return {"lines": [f"{LOOK_HEAD}{option['id']} {option['say']}：{note}"] + [eventdb.line(r) for r in new], "found": len(new)}
 
 
-def run(push, folder, base):
-    """推來的事件對得上的每一節都查 → {"titles", "lines", "advice", "settled", "causes", "facts", "steps", "options"}；沒有對上的回 None。
-    causes：查到原因的每一節 {"title", "explain"＝那一節的說明, "advice"＝對上的「做」（值已經填好）}——原因由程式照手冊說（pushed.py）。
-    facts：其他附上的拿掉手冊已經列了的行（同一個 檔名:行號）；options：每一節的選項照順序編號（S1、S2…）。"""
-    code, fields = event_of(push.get("event", ""))
+def run(ev, reader, base):
+    """問的那一筆（事件資料庫的一筆紀錄）對得上的每一節都查 → {"titles", "lines", "advice", "settled", "causes", "steps", "options"}；沒有對上的回 None。
+    causes：查到原因的每一節 {"title", "explain"＝那一節的說明, "advice"＝對上的「做」（值已經填好）}——原因由程式照手冊說（cause_rows）。
+    options：每一節的選項照順序編號（S1、S2…）。讀法是 reader（技能 event_log 的 Reader；測試用假的）。"""
     books, _ = load(base)
-    hits = [b for b in books if code and matches(b, code, fields)]
-    if not hits or not folder or not os.path.isdir(folder):
+    hits = [b for b in books if matches(b, ev["code"], ev["fields"])]
+    if not hits:
         return None
-    rows = read_logs(folder)
-    t0 = trigger_time(push, rows)
-    done = [run_book(b, fields, rows, t0) for b in hits]
-    lines = [ln for d in done for ln in d["lines"]]
-    shown = {ln.split("　")[0] for ln in lines if "　" in ln}
-    facts = "\n".join(ln for ln in push.get("facts", "").split("\n") if not ("　" in ln and ln.split("　")[0] in shown))
+    done = [run_book(b, ev["fields"], reader, ev) for b in hits]
     options = [dict(o, id=f"S{k}") for k, o in enumerate((o for d in done for o in d["options"]), 1)]
-    return {"titles": [d["title"] for d in done], "lines": lines, "advice": [a for d in done for a in d["advice"]],
-            "settled": any(d["settled"] for d in done), "facts": facts, "steps": {d["title"]: d["steps"] for d in done}, "options": options,
+    return {"titles": [d["title"] for d in done], "lines": [ln for d in done for ln in d["lines"]], "advice": [a for d in done for a in d["advice"]],
+            "settled": any(d["settled"] for d in done), "steps": {d["title"]: d["steps"] for d in done}, "options": options,
             "causes": [{"title": d["title"], "explain": d["explain"], "advice": d["advice"]} for d in done if d["settled"]]}
