@@ -238,33 +238,44 @@ RMF_DATA = {
 }
 
 
+_NODES = {"WEB": "fastapi_resource_bridge", "ORC": "orchestrtor", "DST": "distribute", "RSM": "resource_monitor"}     # 記的程式：照錄到的 S1（代碼的開頭）
+_PLAIN = re.compile(r"[^\s\"'=\x00-\x1f\x7f]+")
+
+
+def _event(ident, t, code, **fields):
+    """假的事件資料庫的一筆（標準的七欄）：時間寫台灣時間、記的程式照代碼的開頭（_NODES），原文照調度系統自己的寫法（fih_rmf_system/event_log.py
+    的 format_event：代碼後面照順序接 key=value，值是空的、或有空白、引號、等號、控制字元時用 JSON 字串包起來）；欄位照真的記的順序給。"""
+    from datetime import datetime, timedelta, timezone
+    text = " ".join([code] + [f"{k}={v if _PLAIN.fullmatch(str(v)) else json.dumps(str(v), ensure_ascii=False)}" for k, v in fields.items()])
+    return {"id": ident, "ts": datetime.fromtimestamp(t, timezone(timedelta(hours=8))).isoformat(), "node": _NODES[code.split("_")[0]],
+            "level": "info", "code": code, "fields": fields, "line": text}
+
+
 def _rmf_events():
-    """跟 RMF_DATA 同一個時刻的事件資料庫（假的；代碼、欄位、先後照錄到的 S1，同 evals/rmf_sim/selftest.py 的 s1_rows）：S1 第 1 站
+    """跟 RMF_DATA 同一個時刻的事件資料庫（假的；代碼、欄位、先後照錄到的 S1，同 evals/rmf_sim/selftest.py 的 s1_rows；記的程式與原文照真的寫法：_event）：S1 第 1 站
     37 秒做完（21:40:34，背景的通知）、第 2 站 tb1 接下 12 秒、離開 8 號點；S2 剛送出、第 1 站交給派工 6 秒、還沒配到車。status_check 照這一份
     與 RMF_DATA 說的跟背景那幾行一樣（自我測試 t_eval_dispatch_world 核對）。"""
-    from datetime import datetime, timedelta, timezone
     rows, first = [], f"{_S1}::0::0::e5c1-1"
 
     def add(ago, code, **fields):
-        rows.append({"id": len(rows) + 1, "ts": datetime.fromtimestamp(_RMF_T - ago, timezone(timedelta(hours=8))).isoformat(),
-                     "level": "info", "code": code, "fields": fields})
+        rows.append(_event(len(rows) + 1, _RMF_T - ago, code, **fields))
     sent = {"loop_count": "1", "candidates": "tb1", "actor": "operator01", "role": "operator"}      # 送的人的帳號與角色（真的紀錄有；待辦 #135）
-    add(75, "WEB_PLATFORM_SENT", task="S1 模擬：兩站", package=_S1, stations="8,15", **sent)
+    add(75, "WEB_PLATFORM_SENT", package=_S1, task="S1 模擬：兩站", stations="8,15", **sent)
     add(74.5, "ORC_PACKAGE_RECEIVED", package=_S1, stations="8,15", loop="false", loop_count="1")
     for item, st, at, mode, left in ((first, "8", 55, "auto", "62"), (_S1_ITEM, "15", 18, "reserved", "8")):
         add(at, "ORC_ITEM_DISPATCHED", item=item, package=_S1, station=st)
         add(at - 0.2, "DST_TASK_RECEIVED", task=item, station=st)
-        add(at - 2, "DST_TASK_ASSIGNED", mode=mode, task=item, robot="tb1")
-        add(at - 3, "RSM_STATION_GRANTED", item=item, robot="tb1", reason="free", resource=st)
+        add(at - 2, "DST_TASK_ASSIGNED", task=item, robot="tb1", mode=mode)
+        add(at - 3, "RSM_STATION_GRANTED", robot="tb1", resource=st, item=item, reason="free")
         add(at - 4, "DST_AUTH_START", task=item, robot="tb1", station=st)
         add(at - 5.5, "DST_HANDSHAKE", robot="tb1")
         add(at - 6, "DST_TASK_CONFIRMED", task=item, robot="tb1", station=st)
         add(at - 8, "RSM_STATION_LEFT", robot="tb1", resource=left)
         if st == "8":
-            add(22, "RSM_STATION_ARRIVED", item=item, robot="tb1", resource=st)
-            add(19, "DST_TASK_FIN", task=item, robot="tb1")
+            add(22, "RSM_STATION_ARRIVED", robot="tb1", resource=st, item=item)
+            add(19, "DST_TASK_FIN", robot="tb1", task=item)
             add(18.01, "ORC_ITEM_DONE", item=item, robot="tb1", package=_S1, station=st)
-    add(8, "WEB_PLATFORM_SENT", task="S2 模擬：三站", package=_S2, stations="8,15,8", **sent)
+    add(8, "WEB_PLATFORM_SENT", package=_S2, task="S2 模擬：三站", stations="8,15,8", **sent)
     add(7.5, "ORC_PACKAGE_RECEIVED", package=_S2, stations="8,15,8", loop="false", loop_count="1")
     add(6, "ORC_ITEM_DISPATCHED", item=_S2_ITEM, package=_S2, station="8")
     add(5.8, "DST_TASK_RECEIVED", task=_S2_ITEM, station="8")
@@ -930,7 +941,6 @@ _LATER = 40.0
 def _rmf_later():
     """RMF_DATA 之後 40 秒的同一個世界 → (網頁, 事件, 現在)：tb1 到了 15 號點（5 秒前），S1 第 2 站到站、還沒做完；S2 還沒配到車。"""
     import copy
-    from datetime import datetime, timedelta, timezone
     web, now = copy.deepcopy(RMF_DATA), _RMF_T + _LATER
     steps = [(x["id"], x["scheduled"]["t_in"] / 1000) for x in web[("get", "/api/schedule")]["robots"][0]["rows"]]
     web[("get", "/api/schedule")]["robots"] = [_plan("tb1", "72->15", now - 0.4, steps, arrived=True)]
@@ -940,8 +950,7 @@ def _rmf_later():
     res["robots"][0]["activity"] = "working"
     res["stations"][0].update(occupants=["tb1"], users=[])
     rows = _rmf_events()
-    rows.append({"id": len(rows) + 1, "ts": datetime.fromtimestamp(now - 5, timezone(timedelta(hours=8))).isoformat(), "level": "info",
-                 "code": "RSM_STATION_ARRIVED", "fields": {"item": _S1_ITEM, "robot": "tb1", "resource": "15"}})
+    rows.append(_event(len(rows) + 1, now - 5, "RSM_STATION_ARRIVED", robot="tb1", resource="15", item=_S1_ITEM))
     return web, rows, now
 
 

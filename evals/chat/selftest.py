@@ -1640,6 +1640,26 @@ def main():
                 and what(f"{car.group(3)} 號點可以用了嗎") == [f"點「{car.group(4)}」"] \
                 and what("S9 呢") == [], (bad, listed)
 
+        def t_eval_event_rows():
+            # 評測世界的假事件照調度系統自己的寫法（3b-2 量的時候補的，第一百二十四次之十四；讀事件紀錄沒有放上 AI 的清單，寫法留著）：每一筆有記的程式
+            # （照代碼的開頭）與原文——代碼後面照真的記的順序接 key=value，有空白的值用 JSON 字串包起來；原文跟欄位對得上
+            import importlib.util
+            here, path0 = os.getcwd(), list(sys.path)
+            spec = importlib.util.spec_from_file_location("chat_scenarios_events", os.path.join(PROJECT, "evals", "chat", "scenarios.py"))
+            scen = importlib.util.module_from_spec(spec)
+            try:
+                spec.loader.exec_module(scen)
+            finally:
+                os.chdir(here)
+                sys.path[:] = path0
+            rows = scen._rmf_events()
+            for r in rows:
+                code, _, rest = r["line"].partition(" ")
+                pairs = re.findall(r'(\w+)=("(?:[^"\\]|\\.)*"|[^\s"]+)', rest)
+                assert code == r["code"] and [(k, json.loads(v) if v.startswith('"') else v) for k, v in pairs] == list(r["fields"].items()) \
+                    and " ".join([code] + [f"{k}={v}" for k, v in pairs]) == r["line"] and r["node"] in ("fastapi_resource_bridge", "orchestrtor", "distribute", "resource_monitor"), r
+            assert rows[0]["line"].startswith(f'WEB_PLATFORM_SENT package={scen._S1} task="S1 模擬：兩站" stations=8,15 ') and rows[0]["node"] == "fastapi_resource_bridge", rows[0]
+
         def t_eval_now_world():
             # 錄下來的那一秒（框架討論紀錄〈問現況〉第 0 步）：假的錄一次 S1（兩站：剛送出停在出發點、往兩站都在路上、做完停在第二站）→
             # 四個時刻照步驟挑（剛送出要等追蹤寫了第一行）；車的答案照 places.describe 那一秒（停著一點、在路上兩端），工作包照追蹤那一秒以前
@@ -2264,6 +2284,7 @@ def main():
                          ("評測世界前後一致（〈role〉第一段）：假的 api_query 跑真的腳本與說明檔，背景在追的、track 認得的那一包都列得出名字、用名字找得到，站、車、位置跟背景寫的一樣；"
                           "假的 status_check 也跑真的腳本（假的事件資料庫）：在追的那一行跟背景一字不差、車在哪一樣、剛送出的在等車、對到兩包的列出來給人挑；"
                           "兩個都跟真的腳本一樣交出收據（照寫好的字回的假工具不假造）", t_eval_dispatch_world),
+                         ("評測世界的假事件照調度系統的寫法：記的程式（照代碼的開頭）與原文（代碼後面照真的順序接 key=value，有空白的值用 JSON 字串包起來；跟欄位對得上）", t_eval_event_rows),
                          ("錄下來的那一秒（〈問現況〉第 0 步）：四個時刻照步驟挑（剛送出等追蹤的第一行）；車照那一秒的 places.describe、工作包照那一秒以前"
                           "最新的追蹤；號碼前後不接數字、名字的字中間有空白也算、在路上兩端都要、交辦給的領域；世界只有 api_query 與 status_check、讀那一秒錄的"
                           "（status_check 的事件是那一秒看得到的）；舊的錄法、那一秒沒錄到、沒有錄到事件照實說；重新判（--rejudge）：不叫模型、存的回覆照"
