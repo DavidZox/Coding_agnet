@@ -159,13 +159,14 @@ def ask(page, service, now, out, key):
 
 def recorded(said, heard):
     """用說的設時 AI 那一步：錄的那一次存的回答——程式列的時機裡剛好一行是錄的那一次挑到的（字一樣）才回它與錄的理由，
-    人說的那一句、列的時機不一樣就停（程式改了做法：換新的紀錄）。程式列的每一行記在 heard["lines"]。"""
+    人說的那一句、列的時機不一樣就停（程式改了做法：換新的紀錄）。程式列的每一行記在 heard["lines"]。網頁伺服器交給 AI 那一步的參數跟真的一樣
+    （track.Service.ask 叫 heard(said, lines, unused)：unused 是句子裡沒用上的數字，2.308）。"""
     card = said["card"]
 
-    def pick(text, lines):
+    def pick(text, lines, unused=()):
         hits = [k for k, x in enumerate(lines) if x.endswith(card["pick"]["text"])]
         if text != said["said"] or len(hits) != 1:
-            sys.exit(f"[停下來] 用說的那一句或程式列的時機跟錄的那一次不一樣：{text}／{lines}（錄的挑了「{card['pick']['text']}」）")
+            sys.exit(f"[停下來] 用說的那一句或程式列的時機跟錄的那一次不一樣：{text}／{lines}／沒用上的數字 {list(unused)}（錄的挑了「{card['pick']['text']}」）")
         heard["lines"] = list(lines)
         return {"pick": hits[0], "none": False, "reason": card["reason"], "model": "錄的那一次", "ms": said.get("ask_ms"), "error": None,
                 "system": "", "user": "", "raw": ""}
@@ -178,8 +179,12 @@ def spoken(page, service, now, out, said, heard):
     card = said["card"]
     page.js(f"msgBox.value = {json.dumps('/remind ' + said['said'], ensure_ascii=False)}; sendMessage(); 1")
     want = ["對"] + [o["text"] for o in card["others"]]
-    page.until(f"remindBar.classList.contains('show') && JSON.stringify({BUTTONS}) === {json.dumps(json.dumps(want, ensure_ascii=False, separators=(',', ':')), ensure_ascii=False)}",
-               timeout=15, what="「對嗎？」那一排跟錄的一樣")
+    try:
+        page.until(f"remindBar.classList.contains('show') && JSON.stringify({BUTTONS}) === {json.dumps(json.dumps(want, ensure_ascii=False, separators=(',', ':')), ensure_ascii=False)}",
+                   timeout=15, what="「對嗎？」那一排跟錄的一樣")
+    except AssertionError:
+        shown = page.js(f"remindBar.classList.contains('show') ? {BUTTONS} : null")
+        sys.exit(f"[停下來] 「對嗎？」那一排跟錄的不一樣：網頁 {shown}（null 是那一排沒出現）／錄的 {want}")
     typed = json.dumps("/remind " + said["said"], ensure_ascii=False)
     texts = page.js(f"(es => es.slice(es.findLastIndex(e => e.innerText.includes({typed}))).map(e => e.innerText))"
                     "([...chatLog.querySelectorAll('.entry')].filter(e => e.offsetParent))")     # 人打的那一句起（右側的進度不算）

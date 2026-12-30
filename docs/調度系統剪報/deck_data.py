@@ -33,11 +33,11 @@ from agent_core.retrieval import places  # noqa: E402
 from agent_core.common import schemas  # noqa: E402
 from agent_core.common.config import LIVE_STALE_SEC, TRACK_CHOICES_MAX, TRACK_ID_MIN, TRACK_TICK_SEC   # noqa: E402
 
-RUN = "20261225_113859"                       # 一站一站走的那一次（S1，追蹤、提醒與網頁跟著跑）；程式改了做法之後換成新的紀錄
-RUNS = ("20261225_113511", "20261225_113706", RUN)     # 量的三次：每一次都同時有位置、追蹤、網頁與提醒
-REBUILD_RUN = "20261225_114638"              # 資料庫重建的那一次（sim.py run s1 --rebuild）
-SAY_RUNS = ("20261225_114055", "20261225_114249", "20261225_114442")       # 用說的設實際跑的三次（sim.py run s1 --say gemma4:26b）；第一次拍網頁
-ASK_EVALS = ("remind_ask_20261227_r101b_gemma4_26b", "remind_ask_20261227_r101b_gemma4_e4b")   # 句子的真模型評測（evals/rmf_sim/remind_ask.py，每個模型 3 次）
+RUN = "20261230_223158"                       # 一站一站走的那一次（S1，追蹤、提醒與網頁跟著跑）；程式改了做法之後換成新的紀錄
+RUNS = ("20261230_222812", "20261230_223006", RUN)     # 量的三次：每一次都同時有位置、追蹤、網頁與提醒
+REBUILD_RUN = "20261230_223933"              # 資料庫重建的那一次（sim.py run s1 --rebuild）
+SAY_RUNS = ("20261230_223351", "20261230_223544", "20261230_223739")       # 用說的設實際跑的三次（sim.py run s1 --say gemma4:26b）；第一次拍網頁
+ASK_EVALS = ("remind_ask_20261230_3bwrap_gemma4_26b", "remind_ask_20261230_3bwrap_gemma4_e4b")   # 句子的真模型評測（evals/rmf_sim/remind_ask.py，每個模型 3 次）
 
 
 def fail(text):
@@ -497,16 +497,21 @@ for r in SAY_RUNS:
             or (card_.get("pick") or {}).get("key") != sim.REMIND_AT or (rec.get("answer") or {}).get("wait") != card_["pick"]["text"]):
         fail(f"用說的設量的那一次 {r}：要是 run s1 --say、AI 挑到 {sim.REMIND_AT}、按了對、沒有對不上的")
     say_runs.append({"run": r, "ask_ms": rec["ask_ms"], "lag": w_["remind_lag"], "reason": card_["reason"], "pick": card_["pick"]["text"],
-                     "buttons": ["對"] + [o["text"] for o in card_["others"]], "hint": card_.get("hint", "")})
+                     "buttons": ["對"] + [o["text"] for o in card_["others"]], "hint": card_.get("hint", ""), "found": card_.get("found") or []})
 say_dir = Path(sys.argv[1]).resolve().with_name(Path(sys.argv[1]).stem + "_say")
 sshots = web_shot(say_dir, [], run=SAY_RUNS[0], say=True)
 say_first = say_runs[0]
 said_line = f"｜你說：「{sim.REMIND_SAY}」"
 if not (len(sshots) == 2 and sshots[0]["kind"] == "say" and sshots[0]["page"][0] == f"你\n/remind {sim.REMIND_SAY}"
         and sshots[0]["page"][1].startswith(f"提醒\n我會在 {say_first['pick']} 時提醒你。對嗎？\n（AI：{say_first['reason']}）")
-        and sshots[0]["buttons"] == say_first["buttons"] and len(sshots[0]["lines"]) == len(say_first["buttons"])
+        and sshots[0]["buttons"] == say_first["buttons"]
         and sshots[1]["page"][-1].startswith("提醒\n") and sshots[1]["page"][-1].endswith(said_line)):
     fail(f"網頁上拍到的用說的設不是要的那幾則：{[x.get('page') for x in sshots]}")
+# 程式先對（tracking.narrow）：對到的字縮小過，給 AI 的只剩有那個字的時機；每一行都是卡上的時機、挑的那一個剛好一行
+timings_ = [say_first["pick"]] + say_first["buttons"][1:]
+if (sum(x.endswith(say_first["pick"]) for x in sshots[0]["lines"]) != 1 or not all(any(x.endswith(t) for t in timings_) for x in sshots[0]["lines"])
+        or (say_first["found"] and not all(any(f in x for f in say_first["found"]) for x in sshots[0]["lines"]))):
+    fail(f"給 AI 的那幾行要是卡上的時機、有程式對到的字 {say_first['found']}、挑的那一個剛好一行：{sshots[0]['lines']}")
 ids_ = [str(n) for n in range(1, len(sshots[0]["lines"]) + 1)]
 say_pick = next(k for k, x in enumerate(sshots[0]["lines"]) if x.endswith(say_first["pick"])) + 1
 ask_cases = json.loads((PROJECT / "evals/rmf_sim/remind_ask.json").read_text(encoding="utf-8"))["sentences"]

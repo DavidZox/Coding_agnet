@@ -150,7 +150,7 @@ def slides(B, F):
              margin=0.04, anchor=MSO_ANCHOR.MIDDLE, check=False)
         text(s, 0.35, 6.25, 12.63, 0.75, [[("六步：", {"size": 11, "bold": True, "color": RED}),
                                           ("0 文件 ✓ → 1 程式先學會（AI 看到的字不變）✓ → 2 找檔案、讀程式（要讀的檔案與行號由程式到磁碟上查）✓ → 3 調度系統（3a 換成技能檔 ✓、"
-                                           "3b 排查手冊改用技能）→ 4 容器與 ROS 2、音檔與影像檔 → 5 主 session（挑技能 → 填參數表 → 程式跑）→ 6 收尾：舊的那條路刪掉、架構圖照新的格子重畫",
+                                           "3b 排查手冊改用技能 ✓）✓ → 4 容器與 ROS 2、音檔與影像檔 → 5 主 session（挑技能 → 填參數表 → 程式跑）→ 6 收尾：舊的那條路刪掉、架構圖照新的格子重畫",
                                            {"size": 10.5})]],
              fill=RED, tint=0.95, line=RED, dash=True, margin=0.1, anchor=MSO_ANCHOR.MIDDLE, name="六步")
 
