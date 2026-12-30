@@ -9,7 +9,7 @@
 - 會改東西的經過同一個確認關卡（guard_check）：回 guard，呼叫端問了人、按了同意再用 approved=True 叫一次。有骨架的技能是跑到會改東西的
   那一步才停（composite 的 need_user）：跑到哪裡記在問的那一筆（paused），按了同意從那裡接著跑（composite.Runner.resume），前面的步驟不重跑。
 - 執行：腳本照 run_script（#編號、收據）；在網頁背景跑的交給網頁登記的那一段（background_skills；run_background，CLI 沒有登記照實說）；
-  有骨架的照領域 session 一樣的 composite.Runner（補路徑、照圖執行、回退），不交給修正的模型（fixer=False）——要人決定的（路徑找到好幾個、
+  有骨架的照領域 session 一樣的 composite.Runner（補路徑、照圖執行、回退；不交給修正的模型）——要人決定的（路徑找到好幾個、
   少了參數）照實列出來，候選附上改好的那一句（網頁做成按鈕，點了放進輸入框），不替人挑。
 - 結果給呼叫端顯示，也寫進主對話的紀錄（prompts/harness/direct.md 的 called；門檻內原文，超過的只寫成功／失敗與 #編號——不提煉、不叫 AI）。
 - 每一次存一筆（logs/direct_jobs/<編號>/job.json：原話、認成什麼、參數怎麼讀的、確認關卡怎麼判、#編號、花多久；規劃書第 0 節第 7 條）。"""
@@ -242,7 +242,7 @@ class DirectMixin:
     def _direct_composite(self, name, spec, rest, job, asked=None):
         """asked：人按了同意的那一筆（問的時候存的；有 paused＝骨架停在確認關卡，從那裡接著跑）。"""
         domain, sk = spec
-        runner = composite.Runner(self, fixer=False, note=self._direct_note)
+        runner = composite.Runner(self, note=self._direct_note)
         if asked and asked.get("paused"):
             job.update(parse=asked.get("parse"), guard={"asked": True, "approved": True, "node": (asked.get("guard") or {}).get("node")})
             res = runner.resume(domain, asked["paused"], True)

@@ -139,15 +139,23 @@ _NAME = re.compile(r"^[A-Za-z0-9_]+$")
 
 
 def _own_script(path, name):
-    """領域資料夾裡的這一份是自己帶腳本的技能檔：frontmatter 寫 type: Skill，而且〈語法〉那一節寫了它要執行的腳本（script；別的章節提到腳本不算）。
-    有骨架、沒有自己腳本的技能（py_usage…）、手冊、知識拓樸都不是。"""
+    """領域資料夾裡的這一份是自己帶腳本的技能檔：frontmatter 寫 type: Skill，而且〈語法〉那一節寫了它要執行的腳本（script；別的章節提到腳本不算），
+    或寫了 background（沒有腳本、在網頁的背景跑的：追蹤、提醒；標準框架第 3 步）。有骨架、沒有自己腳本的技能（py_usage…）、手冊、知識拓樸都不是。"""
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
     except OSError:
         return False
     head, _ = _split(text)
-    return bool(head) and "type: Skill" in head and script(sections(text).get("語法", ""), name) is not None
+    return bool(head) and "type: Skill" in head and (script(sections(text).get("語法", ""), name) is not None or background(text))
+
+
+def background(text):
+    """規格寫了 background（沒有腳本、在網頁的背景跑）；JSON 寫錯的當成沒寫（寫錯由載入的地方指出）。"""
+    try:
+        return bool(contract(text).get("background"))
+    except ValueError:
+        return False
 
 
 def _domain_dirs(tools_dir):

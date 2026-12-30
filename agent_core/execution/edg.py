@@ -10,7 +10,8 @@
    照回傳的文字記一份最少的（[ERROR] 開頭是參數錯 args，其他是 pass；只存在這裡的 receipts/，存檔旁邊不寫，主對話讀存檔的地方照舊）。
 4. **守門**：照收據判斷——狀態是節點的 expect（預設 pass；「0 筆也算答案」寫 ["pass", "empty"]）、要完整（complete）時 truncated 不能為真。
    成功但不合預期是 unexpected（結果沒有用），交回上一層照〈回退〉換做法。
-5. **第 1 級**：參數錯（args）與逾時（timeout）每個實例修一次——交給修正的模型（只給工具規格、錯誤、子目標），新的參數整個包在一對引號裡的
+5. **第 1 級**（有給修正的模型才有；領域 session 與「/」都不給——它看不到使用者的原話，曾經把對不到的名字換成別的、程式照收，
+   第一百二十四次之六——沒有時參數錯照實往上報，原因只有錯誤本身）：參數錯（args）與逾時（timeout）每個實例修一次——交給修正的模型（只給工具規格、錯誤、子目標），新的參數整個包在一對引號裡的
    由程式拿掉引號（中間還有同一種引號、看不出是幾個參數的擋下），再核對新的參數不一樣、過得了 parse_args、逾時只用規格 narrow 列出的縮小方式、參數錯的修正不能把範圍（narrow 標 inside 的路徑）換成上層，
    才重跑一次；修完還是錯就往上報。環境（env）、腳本的錯（parse）不修。找不到路徑而相近的路徑（收據的 near）有好幾個時也不修：
    要哪一個是上一層的決定（第 1 級曾經挑第一個、跑到別的專案的同名目錄），候選附在原因裡往上報。
@@ -340,7 +341,8 @@ class ModelFixer:
 # 執行
 # =====================================================================================================================
 class Executor:
-    """照決策圖執行：start(graph) 或 resume(編號, approve) → job（dict，也存成 job.json）。fixer 預設是 ModelFixer。"""
+    """照決策圖執行：start(graph) 或 resume(編號, approve) → job（dict，也存成 job.json）。fixer 預設是 ModelFixer（低階執行器評測用）；
+    False＝沒有第 1 級（技能的執行 composite.Runner 都這樣給）。"""
 
     def __init__(self, agent, fixer=None):
         self.agent = agent
@@ -550,7 +552,7 @@ class Executor:
                 inst.update(state=state, reason=reason, fixed=len(inst["attempts"]) > 1)
                 return
             kind = rec.get("error_kind")
-            if kind in FIXABLE and "fix" not in inst:
+            if kind in FIXABLE and "fix" not in inst and self.fixer:
                 inst["fix"] = self._fix(job, n, spec, args, rec)
                 if inst["fix"].get("accepted"):
                     self._note(job["id"], f"🔗 {step_name(n)}：參數錯了，修正一次 {json.dumps(args, ensure_ascii=False)} → "
@@ -641,8 +643,6 @@ class Executor:
         narrow = scope if kind == "timeout" else None
         if kind == "timeout" and not narrow:
             return {"accepted": False, "why": "規格沒有列逾時時的縮小方式"}
-        if not self.fixer:
-            return {"accepted": False, "why": "沒有修正的模型"}
         req = {"job": job["id"], "node": n["id"], "tool": n["tool"], "spec": skill_spec.for_model(spec["text"]), "args": list(args),
                "error": rec.get("text") or rec.get("head") or "", "kind": kind, "stage": rec["check"],
                "goal": job["graph"]["goal"], "why": n.get("why", ""), "narrow": narrow}

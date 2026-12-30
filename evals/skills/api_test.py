@@ -15,7 +15,6 @@ import contextlib
 import importlib.util
 import json
 import os
-import re
 import shutil
 import socket
 import subprocess
@@ -439,16 +438,26 @@ def t_services_and_spec():
 
 
 def t_domain_lists_views():
-    """調度領域的〈做法〉列出說明檔的每一個查法，也不再叫模型先查一次：只想看查法的那張表單寫不出很短的 args（s6～s8 每 3 次約 40 張、失敗兩到三成；
-    框架討論紀錄第 2 節〈工具表單寫不出很短的 args（定案）〉）；技能索引的 api_query 那一行也一樣"""
+    """調度領域的查法照說明檔列在 api_query 的表單上（標準框架第 3 步）：技能檔的查法從讀法檔的 views 挑、每一種附說明檔寫的 desc，
+    查法只寫在說明檔一份，技能清單不再有〈做法〉（以前列在〈做法〉、也不再叫模型先查一次：只想看查法的那張表單寫不出很短的 args（s6～s8 每 3 次約
+    40 張、失敗兩到三成；框架討論紀錄第 2 節〈工具表單寫不出很短的 args（定案）〉）——現在查法是從清單挑，不寫 args）；服務只登記一個時程式自己補；
+    技能索引的 api_query 那一行也不叫模型先查"""
+    sys.path.insert(0, PROJECT)
+    from agent_core.execution import composite
+    from agent_core.domain_session.domain_session import DomainSession
     with open(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "rmf.service.json"), encoding="utf-8") as fh:
-        views = list(json.load(fh)["views"])
+        views = json.load(fh)["views"]
+    d = composite.load_domain(os.path.join(PROJECT, "skills_system"), os.path.join(PROJECT, "skills_system", "tools"), "rmf_dispatch")
+    assert not d["problems"] and d["practice"] == "", (d["problems"], d["practice"][:200])
+    spec = d["skills"]["api_query"]
+    P = {p["name"]: p for p in spec["parameters"]}
+    assert P["view"]["options"] == list(views) and P["service"]["options"] == ["rmf"] and P["service"]["default"] == "rmf", (P["view"], P["service"])
+    rows = DomainSession._param_rows(spec)
+    missing = [v for v, x in views.items() if f"    - {v}：{' '.join(x['desc'].split())}" not in rows]
+    assert not missing, f"表單沒有列的查法：{missing}"
     with open(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "SKILLS.md"), encoding="utf-8") as fh:
         domain = fh.read()
-    practice = domain.split("## 做法", 1)[1].split("\n## ", 1)[0]
-    missing = [v for v in views if not re.search(rf"(?<![A-Za-z_/]){v}(?![A-Za-z_])", practice)]
-    assert not missing, f"〈做法〉沒有列的查法：{missing}"
-    assert "第一次用先" not in domain
+    assert "## 做法" not in domain and "第一次用先" not in domain
     with open(os.path.join(PROJECT, "skills_system", "SKILLS.md"), encoding="utf-8") as fh:
         line = next(ln for ln in fh if ln.startswith("- [api_query]"))
     assert "先看有哪些查法" not in line, line

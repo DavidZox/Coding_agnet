@@ -170,6 +170,16 @@ def main():
         calls = open(os.path.join(agent.script_dir, "logs", "edg_jobs", job["id"], "calls.jsonl"), encoding="utf-8").read()
         assert '"fake": true' in calls
 
+    def t_no_fixer():
+        # 沒有給修正的模型（技能的執行 composite.Runner 都這樣給：第一百二十四次之六）：沒有第 1 級——不叫、參數錯照實往上報，
+        # 原因只有錯誤本身（以前多寫「沒有修正：沒有修正的模型」，「/」的結果也有這一句，看了像環境壞了）
+        g = {"goal": "看檔案", "nodes": [{"id": "v", "tool": "view_file", "args": ["docs/missing.md"]}]}
+        job = edg.Executor(agent, fixer=False).start(g)
+        inst = node(job, "v")["instances"][0]
+        assert job["status"] == "stopped" and inst["state"] == "failed" and len(inst["attempts"]) == 1, inst
+        assert "fix" not in inst and inst["reason"].startswith("args：") and "修正" not in inst["reason"], inst
+        assert "修正" not in job["stops"][0]["reason"], job["stops"]
+
     def t_fix_rejected():
         g = {"goal": "看檔案", "nodes": [{"id": "v", "tool": "view_file", "args": ["docs/missing.md"]}]}
         cases = [({"reason": "r", "fixable": True, "args": ["docs/missing.md"]}, "參數沒有改"),
@@ -500,6 +510,7 @@ def main():
              ("守門照收據：expect（0 筆算不算答案）、complete（不完整算不合預期）", t_expect_and_complete),
              ("第 1 級：執行前的參數檢查擋下來 → 修一次 → 執行；修正只拿到規格、錯誤、子目標", t_fix_precheck),
              ("第 1 級：程式核對修正（沒改、過不了檢查、引號裡還有同一種引號、修不好、沒回覆、範圍放大都不重跑）；修完還是錯就往上報，只修一次", t_fix_rejected),
+             ("沒有給修正的模型（技能的執行都這樣給）：沒有第 1 級，參數錯照實往上報、原因只有錯誤本身", t_no_fixer),
              ("第 1 級：新的參數整個包在一對引號裡的由程式拿掉引號再核對、照常重跑（原文記在 unquoted）；原本的參數就帶引號的不動", t_fix_unquoted),
              ("第 1 級：找不到路徑而相近的路徑有好幾個時不修（不替上一層選），候選附在原因裡往上報；只有一個照常修", t_fix_ambiguous_path),
              ("第 1 級：環境的錯（沒有權限）不修，往上報", t_env_not_fixed),

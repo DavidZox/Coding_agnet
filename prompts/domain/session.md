@@ -161,7 +161,13 @@ ROS 2 workspace
 搜尋的字（一個或幾個，用「、」分開）
 
 <!-- @type_option -->
-從這幾個挑一個：{options}
+從這幾個挑一個、不用抄原文：{options}
+
+<!-- @type_option_listed -->
+從下面這幾個挑一個、不用抄原文
+
+<!-- @option_line -->
+    - {name}：{desc}
 
 <!-- @type_number -->
 整數

@@ -468,7 +468,8 @@ def main():
             session = domain_session.DomainSession(agent, reg)
             row = prompt_files.load("domain/session.md", "skills_limits", limits=limits)
             text = session._skills_text({"domains": [home]})
-            assert f"### {reg['domains'][home]['title']}（{home}）\n{row}\n" in text and text.index(row) < text.index("做法："), text[:900]
+            first = prompt_files.load("domain/session.md", "skills_singles", entries="").split("\n")[0]       # 技能那一段（標準框架第 3 步起調度系統沒有〈做法〉）
+            assert f"### {reg['domains'][home]['title']}（{home}）\n{row}\n" in text and text.index(row) < text.index(first), text[:900]
             mark = prompt_files.load("domain/session.md", "skills_limits", limits="").split("\n")[0].rstrip()
             assert mark not in session._skills_text({"domains": [plain]}), "沒寫的領域不多一行"
             assert limits not in session._system() and composite.LIMITS_MARK not in session._system() and limits not in agent.get_system_prompt(), "選了領域才看到"
@@ -517,27 +518,39 @@ def main():
                         f"# 骨架\n```json\n{json.dumps(skeleton)}\n```\n\n# 回退\n```json\n[]\n```\n\n# 策略與 SOP\n測試。\n")
             try:
                 os.makedirs(os.path.join(base, "zz"))
-                files = {"SKILLS.md": "# zz：假的系統\n\n假的系統（唯讀）。\n\n## 複合技能\n- [probe](probe.md) — 測試用\n- [bad](bad.md) — 寫錯的\n\n"
+                files = {"SKILLS.md": "# zz：假的系統\n\n假的系統（唯讀）。\n\n## 複合技能\n- [probe](probe.md) — 測試用\n- [pick](pick.md) — 清單從檔名與唯一一份檔案拿\n- [bad](bad.md) — 寫錯的\n\n"
                                       "## 工具\n- [list_dir](../tools/list_dir.md) — 看資料夾\n",
-                         "zz.service.json": json.dumps({"views": {"robots": {}, "stations": {}, "queue": {}}}),
+                         "zz.service.json": json.dumps({"views": {"robots": {}, "stations": {}, "queue": {}},
+                                                        "kinds": {"a": {"desc": "第一種"}, "b": {"desc": " 第二\n  種 "}, "c": {}}}),
+                         "words.json": "{}",
                          "probe.md": skill(params),
+                         "pick.md": skill([{"name": "service", "type": "option", "options_from": {"files": "*.service.json"}, "desc": "哪個系統"},
+                                           {"name": "kind", "type": "option", "options_from": {"file": "*.service.json", "key": "kinds"}, "desc": "哪一種"},
+                                           {"name": "where", "type": "path", "desc": "骨架用到"}]),
                          "bad.md": skill([{"name": "a", "type": "option", "desc": "沒寫清單"}, {"name": "b", "type": "number", "min": "1", "desc": "範圍不是整數"},
                                           {"name": "c", "type": "name", "state": "box", "desc": "沒有這種現在的值"},
                                           {"name": "d", "type": "path", "state": "cwd", "default": ".", "desc": "兩個都寫"},
+                                          {"name": "e", "type": "option", "options_from": {"file": "*.json", "key": "views"}, "desc": "對到兩份"},
+                                          {"name": "f", "type": "option", "options_from": {"files": "*.nothing"}, "desc": "沒有這種檔"},
                                           {"name": "where", "type": "path", "desc": "骨架用到"}])}
                 for name, text in files.items():
                     with open(os.path.join(base, "zz", name), "w", encoding="utf-8") as f:
                         f.write(text)
                 got = composite.load_domain(base, os.path.join(tmp, "skills_system", "tools"), "zz")
                 assert "probe" in got["skills"] and not [x for x in got["problems"] if x.startswith("probe")], got["problems"]
-                assert sorted(x.split("：")[1] for x in got["problems"] if x.startswith("bad")) == ["a", "b", "c", "d"], got["problems"]
+                assert {x.split("：")[1] for x in got["problems"] if x.startswith("bad")} == {"a", "b", "c", "d", "e", "f"}, got["problems"]
+                assert "bad：e：options_from：*.json 在這個資料夾對到 2 份（要剛好一份）" in got["problems"] \
+                    and "bad：f：options_from：這個資料夾沒有 *.nothing" in got["problems"], got["problems"]
+                assert "pick" in got["skills"] and not [x for x in got["problems"] if x.startswith("pick")], got["problems"]
                 spec = got["skills"]["probe"]
                 P = {p["name"]: p for p in spec["parameters"]}
                 assert P["view"]["options"] == ["robots", "stations", "queue"], "清單從資料拿（讀法檔的 views），參數表不再抄一次"
-                # 核對：從清單挑的照清單的寫法；數字與存檔編號要在原文裡；指令不核對原文
+                # 核對：從清單挑的不核對原文、只看是不是清單上的（照清單的寫法）；數字與存檔編號要在原文裡；指令不核對原文
                 vp = composite.verify_param
                 assert vp(P["view"], "車子", "Robots", "車子在哪") == ("robots", None)
                 assert vp(P["view"], "車子", "cars", "車子在哪")[0] is None and "robots、stations、queue" in vp(P["view"], "車子", "cars", "車子在哪")[1]
+                assert vp(P["view"], "", "queue", "車子在哪") == ("queue", None) and vp(P["view"], "不在原文的字", "stations", "車子在哪") == ("stations", None) \
+                    and vp(P["view"], "", "", "車子在哪") == (None, None), "從清單挑的不核對原文（清單上常是系統的字，人的話裡不會有；第一百二十四次之三）"
                 assert vp(P["lines"], "前 50 行", "50", "看前 50 行") == ("50", None) and vp(P["lines"], "前 500 行", "50", "看前 500 行")[0] is None
                 assert "1～500" in (vp(P["lines"], "前 900 行", "900", "看前 900 行")[1] or ""), "超出範圍"
                 assert vp(P["rid"], "#12 那份", "#12", "#12 那份說什麼") == ("12", None) and vp(P["rid"], "#12 那份", "13", "#12 那份說什麼")[0] is None
@@ -556,10 +569,20 @@ def main():
                 assert st["params"]["box"] == {"value": "cam_box", "source": "state"}, st["params"]
                 # 給 AI 看的參數說明與表單
                 rows = domain_session.DomainSession._param_rows(spec)
-                assert "- view（從這幾個挑一個：robots、stations、queue，必填）：查哪一種" in rows and "- where（路徑，沒有提到就用現在的工作目錄）：在哪裡" in rows \
+                assert "- view（從這幾個挑一個、不用抄原文：robots、stations、queue，必填）：查哪一種" in rows and "- where（路徑，沒有提到就用現在的工作目錄）：在哪裡" in rows \
                     and "- rid（存檔編號（#數字），沒有提到就不用）" in rows and "- box（名稱，沒有提到就用現在的目標容器）" in rows, rows
                 schema = domain_form_schema(["view", "lines"], {"view": P["view"]["options"]})["properties"]["params"]["properties"]
                 assert schema["view"]["properties"]["value"]["enum"] == ["robots", "stations", "queue", ""] and "enum" not in schema["lines"]["properties"]["value"], schema
+                # 清單從檔名拿（登記了哪幾個服務）與從「唯一一份這樣結尾的檔」拿（技能檔不寫是哪一套系統）；資料裡寫了說明的附在表單上；只有一個的沒提到就用它（標準框架第 3 步）
+                pick = got["skills"]["pick"]
+                Q = {p["name"]: p for p in pick["parameters"]}
+                assert Q["service"]["options"] == ["zz"] and Q["service"]["default"] == "zz", Q["service"]
+                assert Q["kind"]["options"] == ["a", "b", "c"] and Q["kind"]["option_desc"] == {"a": "第一種", "b": "第二 種"} and "default" not in Q["kind"], Q["kind"]
+                rows2 = domain_session.DomainSession._param_rows(pick)
+                assert "- service（從這幾個挑一個、不用抄原文：zz，沒有提到就用 zz）：哪個系統" in rows2 \
+                    and "- kind（從下面這幾個挑一個、不用抄原文，沒有提到就不用）：哪一種\n    - a：第一種\n    - b：第二 種\n    - c：—" in rows2, rows2
+                st = {"params": {}, "cwd": tmp, "auto_filled": [], "fetches": []}
+                assert composite.Runner(agent)._complete(st, pick) is None and st["params"] == {"service": {"value": "zz", "source": "default"}}, st["params"]
                 # 「/」：照種類讀
                 got2, err = composite_args(spec["parameters"], "Robots 50 #12 'ls -la'")
                 assert err is None and {k: v["value"] for k, v in got2.items()} == {"view": "robots", "lines": "50", "rid": "12", "cmd": "ls -la"}, (got2, err)
@@ -568,6 +591,40 @@ def main():
                 assert composite_args(spec["parameters"], "robots 5 x12")[1] == "rid「x12」要是存檔編號（#數字）"
             finally:
                 shutil.rmtree(base, ignore_errors=True)
+
+        def t_dispatch_skill_files():
+            # 調度系統的 5 支技能換成技能檔（標準框架第 3 步 3a）：放在領域資料夾、技能清單只列一行（挑了才給表單），舊的工具規格拿掉；技能清單的〈做法〉拆回
+            # 手冊（「自己查」那一節的提示：AI 挑到那一節才放）與讀法檔（查法的說明附在表單上）；表單照核對收下，代進骨架就是原本腳本的寫法
+            from agent_core.common import prompt_files
+            reg = agent.domain_registry()
+            d = reg["domains"]["rmf_dispatch"]
+            five = ["status_check", "api_query", "site_map", "track", "remind"]
+            assert all(n in d["skills"] and n in d["tools"] for n in five) and d["practice"] == "", (list(d["skills"]), d["tools"], d["practice"][:200])
+            assert not [n for n in five if os.path.exists(os.path.join(tmp, "skills_system", "tools", n + ".md"))], "技能檔只有一份（舊的工具規格拿掉）"
+            assert agent.background_spec("track") == "track" and agent.background_spec("api_query") is None, "在網頁背景跑的照技能檔的規格"
+            sess = domain_session.DomainSession(agent, reg)
+            text = sess._skills_text({"domains": ["rmf_dispatch"]})
+            assert all(prompt_files.load("domain/session.md", "single_entry", name=n, description=d["skills"][n]["meta"]["description"]) in text
+                       for n in five), text[:1500]
+            assert "args 的寫法" not in text.split("### 共用的工具")[0], "這個領域的技能都填表單，不再照 args 的寫法"
+            ask = next(a for a in d["asks"] if a["open"])
+            assert ask["hint"] and ask["hint"] not in text, "沒挑到「自己查」那一節不放提示"
+            assert ask["hint"] in sess._skills_text({"domains": ["rmf_dispatch"], "book": {"opened": [ask["name"]]}}), "挑到才放"
+            job = {"cwd": tmp, "sources": "tb1 現在的狀態怎麼樣？\n要回答的項目：tb1 的狀態"}
+            params, problems, _ = sess._contract(job, d["skills"]["api_query"], {"view": {"quote": "tb1 的狀態", "value": "Robots"},
+                                                                               "target": {"quote": "tb1", "value": "tb1"}, "limit": {"quote": "", "value": ""}})
+            assert not problems and {k: v["value"] for k, v in params.items()} == {"view": "robots", "target": "tb1"}, (params, problems)
+            values = {"service": "rmf", "view": "robots", "target": "tb1"}
+            nodes, _ = composite.expand_nodes(d["skills"]["api_query"]["skeleton"]["nodes"], values)
+            assert [(n["tool"], n["args"]) for n in nodes] == [("api_query", ["rmf", "robots", "tb1"])], nodes
+            _, problems, bad = sess._contract(job, d["skills"]["api_query"], {"view": {"quote": "tb1 的狀態", "value": "cars"}})
+            assert bad == ["view"] and problems, ("查法要是讀法檔上的", problems)
+            # 查法是系統的字、人的話裡沒有：沒抄原文照收；對象（名字）照舊要在原文裡（第一百二十四次之二：「S2 怎麼還沒出發？」查法被擋兩次、改用別的技能查錯）
+            job = {"cwd": tmp, "sources": "S2 怎麼還沒出發？\n要回答的項目：S2 怎麼還沒出發？"}
+            params, problems, _ = sess._contract(job, d["skills"]["api_query"], {"view": {"quote": "", "value": "robots"}, "target": {"quote": "S2", "value": "S2"}})
+            assert not problems and {k: v["value"] for k, v in params.items()} == {"view": "robots", "target": "S2"}, (params, problems)
+            _, problems, bad = sess._contract(job, d["skills"]["api_query"], {"view": {"quote": "", "value": "robots"}, "target": {"quote": "", "value": "tb9"}})
+            assert bad == ["target"], ("對象沒抄、原文也沒有：照舊擋", problems)
 
         def t_handbook_open():
             # 通用的手冊（第一百一十八次，標準框架第 1 步）：還沒有固定做法的領域先寫一節「自己查」，〈做法〉搬進那一節的「提示」（好幾行，下面縮排）——
@@ -1307,6 +1364,33 @@ def main():
             assert steps[1]["status"] == "done" and steps[1]["result_ids"], "0 筆照實交回：跑完、附結果"
             empty = fake.session_msgs(5)[-1]["content"]
             assert "技能的狀態：跑完" in empty and "範圍外提到這些名稱的 C++ 檔" in empty, empty[:500]
+
+        def t_composite_no_fix():
+            # 參數錯不交給修正的模型（第一百二十四次之六，使用者選 B）：以前照骨架交給低階、參數錯（args）就叫第 1 級修正的模型——它看不到使用者的原話，
+            # 曾經把對不到的「S3」換成「還沒做完的工作包」、程式照收，回答成別的工作包的進度（錨點 RMF-Q2-25；直接重現 10 次換了 2 次）；
+            # 現在錯誤原文（含程式列的現在有的名字）照實交回領域 session，由看得到原話的 AI 決定，不多叫一次 AI
+            real = agent._exec_script
+            said = "[ERROR] 「pkg/use.py」對不到（測試）：現在有的是 pkg/mod.py、pkg/__init__.py。下一步：照上面的名字再查一次；不知道是哪一個就問使用者。"
+
+            def fake_exec(script_name, script_path, clean_args, extra_env=None):
+                if script_name != "cat_cmd.py":
+                    return real(script_name, script_path, clean_args, extra_env=extra_env)
+                agent.last_receipt = {"version": 1, "tool": "cat", "cwd": agent.current_cwd, "status": "error", "error_kind": "args",
+                                      "counts": [], "items": [], "truncated": False}
+                return said
+            agent._exec_script = fake_exec
+            try:
+                fake = FakeChat(main=[task("看 pkg/use.py 寫了什麼", ["寫了什麼"]), say("好")],
+                                session=[ds("domains", domains=["repo_analysis"]), ds("skill", skill="view_file"),
+                                         fill(params=[("path", "pkg/use.py", "pkg/use.py")])])
+                turn("pkg/use.py 寫了什麼？", fake)
+            finally:
+                agent._exec_script = real
+            assert not [c for c in fake.calls if c["role"] == "fix"], "參數錯不叫修正的模型"
+            comp = [s for s in last_job()["steps"] if s["kind"] == "composite"]
+            assert len(comp) == 1 and comp[0]["status"] == "stopped", comp
+            shown = fake.session_msgs(3)[-1]["content"]
+            assert "對不到" in shown and "pkg/mod.py、pkg/__init__.py" in shown and "沒有修正" not in shown, shown[:800]
 
         # ------------------------------------------------------------ 狀態與上限
         def t_states_limits():
@@ -2343,7 +2427,7 @@ def main():
                     "events_db": {"service": {"env": "WMS_PG_SERVICE", "default": "wms_read"}, "view": "wms.journal", "columns": cols, "window_h": 2}}
             for rel, text in {"DOMAIN.md": "# 領域\n\n## 領域\n- [wms](wms/SKILLS.md)\n\n## 共用的工具\n", "wms/HANDBOOK.md": ask_book, "wms/FLOWS.md": wms_world.REMIND_CARD, "wms/MAP.md": wms_world.CART_MAP,
                               "wms/words.json": json.dumps({"topology": wms_words, "events": {}}, ensure_ascii=False), "wms/wms.service.json": json.dumps(spec, ensure_ascii=False),
-                              "wms/SKILLS.md": "# wms：倉庫\n\n倉庫的訂單與推車（唯讀）。\n管的東西：訂單、架位、推車\n名單：[讀法檔](wms.service.json)\n\n## 工具\n- [status_check](../tools/status_check.md)\n- [track](../tools/track.md)\n- [remind](../tools/remind.md)\n"}.items():
+                              "wms/SKILLS.md": "# wms：倉庫\n\n倉庫的訂單與推車（唯讀）。\n管的東西：訂單、架位、推車\n名單：[讀法檔](wms.service.json)\n\n## 工具\n- [status_check](../rmf_dispatch/status_check.md)\n- [track](../rmf_dispatch/track.md)\n- [remind](../rmf_dispatch/remind.md)\n"}.items():
                 with open(os.path.join(base, rel), "w", encoding="utf-8") as f:
                     f.write(text)
             reg = orchestrator.load_registry(base, agent.tools_dir)
@@ -3700,7 +3784,8 @@ def main():
                     return ds("report", answers=[(1, "answered", "設好了：第 2 架位裝箱時提醒", [f"#{rids[0]}"])], reply="設好了")
                 fake = FakeChat(main=[task("設提醒", ["裝箱好了跟我說"]),
                                       lambda m: answer("已經設好提醒了。", [(1, "answered", "第 2 架位裝箱時會提醒您", [f"#{rids[0]}"])])],
-                                session=[ds("domains", domains=["rmf_dispatch"]), ds("skill", skill="remind"), fill(args="裝箱好了跟我說"), report])
+                                session=[ds("domains", domains=["rmf_dispatch"]), ds("skill", skill="remind"),
+                                         fill(params=[("phrase", "裝箱好了跟我說", "裝箱好了跟我說")]), report])      # 提醒是技能檔：填表單（標準框架第 3 步）
                 events, _ = turn("裝箱好了跟我說", fake)
                 asks = [c["messages"][-1]["content"] for c in fake.calls if c["role"] == "session"]
                 assert len(asks) == 4 and head not in asks[0] and all(a.endswith(want) for a in asks[1:]) and asked == ["裝箱好了跟我說"], [a[-300:] for a in asks]
@@ -6279,6 +6364,7 @@ def main():
                          ("現在做不到的（〈再確認〉）：領域文件開頭那一行，選了那個領域才放在技能清單最上面，領域清單與主 session 看不到、沒寫的不變；"
                           "回報寫「現在做不到」的照它寫，不加「查不到」", t_domain_limits),
                          ("參數表的新種類：從清單挑（清單從資料拿）、數字、存檔編號、AI 寫的指令，與沒提到時用現在的；核對、補值、參數說明、表單、「/」的讀法", t_param_types),
+                         ("調度系統的 5 支技能是技能檔：清單一行、挑了才給表單；〈做法〉拆回手冊（挑到才放）與讀法檔（查法的說明在表單上）；表單核對、代進骨架", t_dispatch_skill_files),
                          ("通用的手冊：只有「自己查」的節時不叫 AI 挑節、提示（好幾行）放在〈做法〉的位置；混著固定做法的 AI 挑到才放；提示只寫在自己查的節", t_handbook_open),
                          ("回覆的欄位順序（主 session 的 action 最後；領域 session 照說明的順序）", t_reply_order), ("擋領域的工具與有骨架的技能；一個工具一個主人（調度系統只讀調度系統），主 session 自己做關著時它的工具也擋", t_gate),
                          ("主 session 把領域的名稱當技能：說明要交辦；看到的字不寫識別名稱", t_domain_named),
@@ -6303,7 +6389,8 @@ def main():
                          ("有骨架的技能的彙整：程式照收據算的數量存成 #編號、總數照它寫就過核對", t_totals),
                          ("出處寫有骨架的技能的彙整：核對連同同一步的其他結果（名稱在節點的結果裡不交回、都沒有的照舊交回、不是彙整的 #編號只看那一份）", t_totals_sources),
                          ("回退換技能", t_composite_switch),
-                         ("路徑有好幾個交回決定、0 筆照實交回", t_composite_need_and_empty), ("狀態與上限", t_states_limits),
+                         ("路徑有好幾個交回決定、0 筆照實交回", t_composite_need_and_empty),
+                         ("參數錯不交給修正的模型：錯誤原文照實交回領域 session（第一百二十四次之六）", t_composite_no_fix), ("狀態與上限", t_states_limits),
                          ("技能或輪數用到上限、還沒回報過：交回一次請它照做到的回報（這一輪只能回報）、回報照舊核對、帶回主 session；"
                           "沒過核對的標出來不再交回；回覆不是 JSON 照做到的收尾", t_cap_report),
                          ("模型的硬限制（e4b）：好幾個檔案裡的數量在這一回合第一次動手（主 session 的工具或交辦）之前先問使用者"

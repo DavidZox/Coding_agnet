@@ -6,7 +6,7 @@
    什麼時候用、參數）、單步的工具（技能索引的那一行與〈語法〉的參數寫法）、共用的工具。第一輪一定是這個；重選最多 DOMAIN_RESELECT_MAX 次。
 2. **skill**（用一個技能）：只寫技能的名稱；程式接著給那個技能的參數表單，下一輪只填表單（_form_turn，schema 只有該填的欄位：
    schemas.domain_form_schema；表單的那一輪不算在回的輪數裡）。
-   - 有骨架的技能（composite.py）：每個參數一欄（quote、value），原文要一字不改（F3），程式核對（composite.verify_param；原文＝問題、
+   - 有骨架的技能（composite.py）：每個參數一欄（quote、value），原文要一字不改（F3；從清單挑的與 AI 寫的指令不核對原文），程式核對（composite.verify_param；原文＝問題、
      子目標、項目、前面每一步交給它的結果；開頭多抄了程式的標題「【子目標】」這種的，拿掉標題再核對；quote 抄了別段、值本身就在原文裡的也收；
      空的與預設值當成沒提到（路徑的預設值配的 quote 寫了別的名稱的照核對交回），工作目錄底下的絕對路徑換成相對的；範圍是 path 的技能的搜尋字
      原文裡沒有、要搜的範圍裡有的也收：_contract、_scope_hits）。沒過的只把那幾個參數交回重填
@@ -181,12 +181,11 @@ def denied_skills(job):
 
 class DomainSession(ReportChecks):
     """start(問題, 子目標, 項目) → job（也存成 job.json）；停在確認關卡時 resume(編號, approve=…)，使用者取消 cancel(編號)。
-    registry：orchestrator.load_registry 的結果。fixer：有骨架的技能交給低階的第 1 級修正（None＝預設的模型）。"""
+    registry：orchestrator.load_registry 的結果。"""
 
-    def __init__(self, agent, registry, fixer=None):
+    def __init__(self, agent, registry):
         self.agent = agent
         self.reg = registry
-        self.fixer = fixer
         self.store = JobStore(logs_path(agent.script_dir, DOMAIN_JOBS_DIRNAME))
 
     # ---------------------------------------------------------------- 進入點
@@ -760,7 +759,8 @@ class DomainSession(ReportChecks):
         """表單的每一欄（{參數: {"quote", "value"}}）→ ({名稱: {"value", "quote"（核對過的那一段）, "source"}}, [沒過的說明], [沒過的參數])。
         值是空的或規格的預設值（路徑寫工作目錄本身＝「.」）當成沒提到（表單列出每個參數，模型會把「沒有提到就用 .」照寫進 value）——路徑的預設值
         配的 quote 寫了別的名稱的不算，照核對交回（quote 寫的範圍不換成整個工作目錄，設計筆記 2.70）；
-        工作目錄底下的絕對路徑先換成相對的（composite.unmentioned、relative）。原文要在這個 session 給模型看過的字裡：照 quote 核對沒過的，原文開頭是
+        工作目錄底下的絕對路徑先換成相對的（composite.unmentioned、relative）。從清單挑的與 AI 寫的指令不核對原文（沒抄也交給 verify_param：
+        從清單挑的只核對是不是清單上的）；其他的原文要在這個 session 給模型看過的字裡：照 quote 核對沒過的，原文開頭是
         程式的標題（_LABEL）就拿掉標題再核對一次，再拿值本身當原文核對一次（值就在原文裡就收，composite.own_quote；設計筆記 2.69）。範圍是 path 的
         技能的搜尋字還是沒過的，最後數要搜的範圍裡有沒有（_scope_hits：每一個都有才收，出處寫 scope；檔名寫法不數；設計筆記 2.71、2.72）。要讀的那一份
         （沒有預設值的路徑）只寫了上層、或上層與名稱寫在同一段，抄的原文寫「<a> 的 <b>」的，照補路徑的做法找到剛好一份就換成那一份（_doc_of，記 given、of；
@@ -781,7 +781,7 @@ class DomainSession(ReportChecks):
             if src == "disk":
                 value, why = (composite.plain_path(given) if p["type"] == "path" else given), None
             else:
-                value, why = (composite.verify_param(p, quote, given, job["sources"]) if quote or p["type"] == "command"
+                value, why = (composite.verify_param(p, quote, given, job["sources"]) if quote or p["type"] in ("command", "option")
                               else (None, _s("reject_no_quote", name=p["name"], value=given)))
             for again in [x for x in (_LABEL.sub("", quote, count=1), composite.own_quote(p, given)) if x and x != quote] if why else []:
                 value2, why2 = composite.verify_param(p, again, given, job["sources"])
@@ -859,13 +859,13 @@ class DomainSession(ReportChecks):
         """執行有骨架的技能（parsed：選技能那一輪的 thought、reply），每個節點的結果接進對話、記一步（連同執行時的狀態 ctx，_same）。
         骨架裡會改變系統的那一步停在確認關卡：記下接回去要的（_wait 的 pending 多一個 composite），回 job（停下來）；其他回 None。"""
         ctx = self._state_now()
-        res = composite.Runner(self.agent, fixer=self.fixer, note=lambda t: self._note(job["id"], t)).run(domain, name, params)
+        res = composite.Runner(self.agent, note=lambda t: self._note(job["id"], t)).run(domain, name, params)
         return self._composite_after(job, parsed, domain["name"], name, params, how, ctx, res)
 
     def _composite_resume(self, job, pending, approve):
         """人回答了確認關卡：照決定接回停下來的那一張圖（拒絕的那一步記成沒有成功，沒有依賴它的照跑），之後跟 _composite 一樣。"""
         c = pending["composite"]
-        res = composite.Runner(self.agent, fixer=self.fixer, note=lambda t: self._note(job["id"], t)).resume(
+        res = composite.Runner(self.agent, note=lambda t: self._note(job["id"], t)).resume(
             self.reg["domains"][c["domain"]], c["state"], approve)
         return self._composite_after(job, pending, c["domain"], pending["skill"], c["params"], c["how"], c["ctx"], res, guarded=bool(approve))
 
@@ -1124,7 +1124,8 @@ class DomainSession(ReportChecks):
 
     @staticmethod
     def _param_rows(spec, only=None):
-        """有骨架的技能的參數，每個一行（名稱、種類、必填或沒提到時怎麼辦、意思）；only＝只列這幾個（交回重填時）。技能清單與表單共用。"""
+        """有骨架的技能的參數，每個一行（名稱、種類、必填或沒提到時怎麼辦、意思）；only＝只列這幾個（交回重填時）。技能清單與表單共用。
+        從清單挑、資料裡每一個都有說明的（option_desc：讀法檔每一種查法的 desc），下面一個一行附上說明（說明只寫在資料裡一份；標準框架第 3 步）。"""
         kinds = {"name": _s("type_name"), "text": _s("type_text"), "path": _s("type_path"), "glob": _s("type_glob"),
                  "names": _s("type_names"), "words": _s("type_words"), "number": _s("type_number"), "id": _s("type_id"),
                  "command": _s("type_command")}
@@ -1134,7 +1135,8 @@ class DomainSession(ReportChecks):
         for p in spec["parameters"]:
             if only is not None and p["name"] not in only:
                 continue
-            kind = _s("type_option", options="、".join(p["options"])) if p["type"] == "option" else kinds[p["type"]]
+            listed = p["type"] == "option" and p.get("option_desc")
+            kind = _s("type_option_listed") if listed else _s("type_option", options="、".join(p["options"])) if p["type"] == "option" else kinds[p["type"]]
             common = {"name": p["name"], "kind": kind, "desc": p["desc"]}
             if p.get("state"):
                 rows.append(_s("param_state", state=states[p["state"]], **common))
@@ -1144,6 +1146,8 @@ class DomainSession(ReportChecks):
                 rows.append(_s("param_default", default=p["default"], **common))
             else:
                 rows.append(_s("param_optional", **common))
+            if listed:
+                rows += [_s("option_line", name=o, desc=p["option_desc"].get(o) or "—") for o in p["options"]]
         return "\n".join(rows) or "  —"
 
     def _skills_text(self, job):

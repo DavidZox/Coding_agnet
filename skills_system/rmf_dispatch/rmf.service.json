@@ -196,7 +196,7 @@
       "match": ["package_id", "task^", "current_item.item_id", "current_item.robot_id"],
       "state": ["status", "station_index", "current_item.station", "current_item.status", "queue._in", "queue.robot", "holder._key",
                 "current_item.robot_id", "iteration"],
-      "note": "工作項在 processing、卻沒有「手上是這一筆的車」：配到的車在忙別的或離線，distribute 還沒對它授權；在 OverPending 是授權逾時之後的冷卻。一直沒往下走時，配到的車（還沒配到時看指定的車）在做什麼看 api_query rmf resources <車>"
+      "note": "工作項在 processing、卻沒有「手上是這一筆的車」：配到的車在忙別的或離線，distribute 還沒對它授權；在 OverPending 是授權逾時之後的冷卻。一直沒往下走時，配到的車（還沒配到時看指定的車）在做什麼看 api_query rmf resources <車>。工作包只有 RUNNING 與 COMPLETED 兩種，取消的從清單消失"
     },
     "queue": {
       "label": "distribute 的佇列", "desc": "distribute 四個佇列裡的每一筆工作項：在哪個佇列、配到的車、那台車手上是不是這一筆、等了多久",
@@ -212,7 +212,8 @@
         {"path": "age", "label": "已等（秒）"},
         {"path": "wait", "label": "在逾時區（秒）"}
       ],
-      "count": "_in", "match": ["id^", "robot", "station"], "state": ["_in", "robot", "holder._key"]
+      "count": "_in", "match": ["id^", "robot", "station"], "state": ["_in", "robot", "holder._key"],
+      "note": "raw 是等配車；processing 是配到了車——那台車「手上是這一筆」才是正在對它授權，配到的車手上不是這一筆＝它在忙別的或離線、distribute 還沒對它授權；OverPending 是授權逾時之後的冷卻（待滿 threshold_recovery_sec 回流 raw）"
     },
     "fleet": {
       "label": "distribute 看到的機器人", "desc": "distribute 名冊上的每台：在線、顯示狀態、自報狀態、手上的工作項、下一個點、多久沒有心跳",

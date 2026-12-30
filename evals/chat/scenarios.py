@@ -346,16 +346,35 @@ def api_query_on(data):
         from skills_system.scripts import api_query_cmd as qc
         p, err = qc.parse_args(list(args))
         if err:
-            return err
+            return qc.fail(err, getattr(err, "kind", None) or "args")      # 錯誤的出口跟真的 execute 一樣記收據
         svc = qc.ac.load_services()[0].get(p["service"] or "")
         if svc is None or p["service"] != "rmf" or (p["query"] or "") not in svc.spec["views"]:
             return "[ERROR] （評測環境）這個假的世界只有調度系統的查法：api_query rmf <查法> [對象]。"
         ctx = qc.Ctx(svc, _NOBODY)
         ctx.cache.update(copy.deepcopy(data or {}))
         out = qc.run_view(ctx, p["query"], p["target"], p["limit"])
+        if str(out).startswith("[ERROR]"):
+            out = qc.fail(out, getattr(out, "kind", None) or "args")
         # 沒開的時候寫的位址跟真的一樣是設定的那一個、跟 status_check 說的同一個（以前寫沒有服務的那個位址，AI 就猜「是不是連錯 port」）
         return out if data else out.replace(_NOBODY, walker.setup(qc.ac.SKILLS_DIR, qc.ac.service_files()["rmf"])[0]["url"].rstrip("/"))
     return run
+
+
+def run_fixture(fx, script_name, args, agent):
+    """跑一個假工具（worker 的 fixture_exec）→ 給模型的文字。假工具跑了真腳本記收據的那一段（status_check 的 execute、api_query 的
+    run_view：_receipt_common 的 result、fail）時，收據照真的腳本交出去——_receipt_common.main 寫的那一份，放在 agent.last_receipt
+    （dispatch._exec_script 讀回的地方）。真的腳本都寫收據，低階執行器照收據判每一步：假的不交，技能檔那條路每一步都當成沒成功
+    （框架討論紀錄第一百二十四次之三）。照寫好的字回的假工具沒有跑真腳本，不假造收據。"""
+    if not callable(fx):
+        return fx
+    rc = sys.modules.get("_receipt_common")
+    if rc is not None:
+        rc._state.clear()
+    text = fx(list(args), agent)
+    rc = sys.modules.get("_receipt_common")
+    if rc is not None and rc._state:
+        agent.last_receipt = {"version": rc.VERSION, "tool": script_name.removesuffix("_cmd.py"), "cwd": os.getcwd(), **rc._final(text)}
+    return text
 
 
 COMMON_FIXTURES = {

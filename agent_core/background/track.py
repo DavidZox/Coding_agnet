@@ -1,6 +1,6 @@
 """追蹤放進網頁（規劃書 14.6 第 2 段；框架討論紀錄第 5 節〈st4w〉）：伺服器在背景每 TRACK_TICK_SEC 秒讀一次（agent_core/background/tracking.py 的 Board），
 跟對話分開——不用對話的那一把鎖，AI 在回答的時候進度照樣更新、通知照樣出現；進度與通知不寫進 AI 的對話紀錄（每一輪接在最後的背景現況才有）。
-開始與用說的設提醒是兩個技能（〈mc1〉：skills_system/tools/track.md、remind.md，規格寫了 background＝在網頁的背景跑）：對話框的
+開始與用說的設提醒是兩個技能（〈mc1〉：領域資料夾裡的技能檔 skills_system/<領域>/track.md、remind.md，規格寫了 background＝在網頁的背景跑）：對話框的
 「/track …」「/remind …」（agent_core/execution/direct.py；你打的那一句與結果寫進對話紀錄）與領域 session 選了它們（交辦）都交給這裡登記的那一段
 （register：run_track、run_remind），回給 AI／人看的字與網頁要畫的事件；主對話每一輪接在最後的背景現況也從這裡讀（status_lines）。
 按鈕：點對到的那幾個的一個（start）、停止（stop）、點一個還沒到的時機（remind）、取消在等的（unremind）；網頁每 1 秒讀的狀態（state）。
@@ -525,7 +525,7 @@ def unpressed():
 
 
 def run_track(raw):
-    """技能 track（skills_system/tools/track.md）：參數是名字或編號的開頭（引號去掉）→ (給 AI／人看的字：第一行 [PASS]／[ERROR], 網頁的事件)。
+    """技能 track（skills_system/<領域>/track.md）：參數是名字或編號的開頭（引號去掉）→ (給 AI／人看的字：第一行 [PASS]／[ERROR], 網頁的事件)。
     開始了、已經在追的、對到好幾個（網頁列成按鈕，點了才開始）都是 [PASS]；對不到、讀不到是 [ERROR] 附下一步。"""
     target = (raw or "").strip().strip(walker.QUOTES)
     if not target:
@@ -545,7 +545,7 @@ def run_track(raw):
 
 
 def run_remind(raw, svc=None, heard=None):
-    """技能 remind（skills_system/tools/remind.md）：參數是人的原話（照抄）→ (給 AI／人看的字, 網頁的事件：給人看的那一張，Service.ask)。
+    """技能 remind（skills_system/<領域>/remind.md）：參數是人的原話（照抄）→ (給 AI／人看的字, 網頁的事件：給人看的那一張，Service.ask)。
     svc、heard：照哪一份背景、怎麼叫 AI 挑（沒給是網頁伺服器的那一份與 _heard；評測的假 remind 給它自己建的，evals/chat/scenarios.py——字照這一支）。
     叫 AI 挑之前寫在右欄的那一行也是事件（progress）。有挑到的（時機或條件）、還少一個數字的、沒對到但列了按鈕的都是 [PASS]（等不等、加不加由人按）；說的是整個走完的
     照實說本來就會通知；沒有可以設的是 [ERROR]（都沒對到的附上可以盯的）。"""

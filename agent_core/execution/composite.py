@@ -2,12 +2,14 @@
 領域 session（agent_core/domain_session/domain_session.py）選了有骨架的技能時由這裡執行（docs/框架討論紀錄.md F2、F3、F5）。
 
 1. **規格**（skills_system/<領域>/<技能>.md）：frontmatter 的 parameters（名稱、種類、說明、必填或預設、路徑的 fetch；從清單挑的 options 或
-   options_from（從這個資料夾的哪一份資料拿：值是物件取它的鍵、是陣列取每一項）、數字的 min／max、沒提到時用現在的哪一個 state——
+   options_from（從這個資料夾的哪一份資料拿：值是物件取它的鍵、是陣列取每一項、每一項的 desc 附在表單上；「*<結尾>」是唯一一份這樣結尾的；
+   清單從資料來、只有一個就是沒提到時用的值）、數字的 min／max、沒提到時用現在的哪一個 state——
    STATES：工作目錄、目標容器、容器裡的工作目錄、目標容器的 ROS 2 workspace）、answers、topology，
    〈骨架〉（工具節點：程式做的步驟）與〈回退〉（照收據的條件改圖）。骨架裡沒有判斷節點：讀交給提煉，下一步交給領域 session（F2）。
-2. **合約**（verify_param，F3）：參數的種類（TYPES）——名稱、文字、路徑、檔名寫法、名稱清單、搜尋的字，加上從清單挑（option：值要是清單上的一個，
-   大小寫不同照清單的寫法；就是選項路由）、數字（number：整數、原文裡有、在 min～max 裡）、存檔編號（id：#數字、原文裡有）、AI 寫的指令或提示
-   （command：不核對原文，執行時照樣經過確認關卡）。每個參數的原文要一字不改地在給的原文裡（領域 session 給的：問題、子目標、項目、前面每一步的結果），
+2. **合約**（verify_param，F3）：參數的種類（TYPES）——名稱、文字、路徑、檔名寫法、名稱清單、搜尋的字，加上從清單挑（option：不核對原文，值要是
+   清單上的一個、大小寫不同照清單的寫法——清單上常是系統的字（查法、服務），人的話裡本來就不會有；挑哪一個是 AI 照意思判斷，就是選項路由）、
+   數字（number：整數、原文裡有、在 min～max 裡）、存檔編號（id：#數字、原文裡有）、AI 寫的指令或提示
+   （command：不核對原文，執行時照樣經過確認關卡）。其他參數的原文要一字不改地在給的原文裡（領域 session 給的：問題、子目標、項目、前面每一步的結果），
    值照種類對得上原文（名稱、名稱清單、搜尋的字要原樣在原文裡；路徑的每一段是原文的名稱——一段混了說明的字或萬用字元時只留那個名稱，_name_only；
    文字與檔案名稱的寫法每一段在原文裡）。搜尋的字（text、words：骨架交給 search_text，不分大小寫）核對也不分大小寫。領域 session 照 quote 核對
    沒過時，拿值本身當原文再核對一次（own_quote）；空的與預設值當成沒提到——路徑的預設值配的 quote 寫了別的名稱的不算，照核對交回
@@ -16,7 +18,9 @@
 3. **補齊**（Runner.run 的第一步）：沒提到的先用 state 寫的現在的值（state_value；沒有值才往下），再用預設值；路徑在工作目錄找不到時照 fetch 查一次（剛好一個就自己補，記在 auto_filled）。
    必填的沒有、路徑有好幾個或找不到：不問使用者，回 need（說明與候選），交回領域 session 決定（寫完整的路徑、換參數、換技能或回報）。
 4. **排圖、執行**：〈骨架〉代入參數就是一張圖（`{"if": 參數, "args": [...]}` 的參數有值才放，名稱清單一項一組；節點寫 if 的，參數沒有值就
-   不排）。交給低階（agent_core/execution/edg.py）：照圖執行、照收據守門、第 1 級修正；每個節點的結果存成 #編號（跟主對話同一條路）。
+   不排）。交給低階（agent_core/execution/edg.py）：照圖執行、照收據守門；每個節點的結果存成 #編號（跟主對話同一條路）。
+   不交給低階第 1 級修正的模型（第一百二十四次之六）：參數錯、逾時照實交回，錯誤原文（含程式列的現在有的名字、相近的路徑）就是呼叫端的 AI 看到的——
+   它看得到使用者的原話，重填、換技能或問人由它決定（修正的模型看不到，曾經把對不到的「S3」換成「還沒做完的工作包」、程式照收）。
 5. **回退**（程式照收據比對條件，照列的順序取第一個還沒用過的）：add 在圖上加節點重排（跑過的不重跑）；switch 換成同一個領域的另一個
    技能（參數照寫好的對應帶過去）；ask 不問使用者，回 need（附範圍裡各子目錄的筆數當候選）。重排與換技能合計最多 MID_REPLAN_MAX 次，
    再要就熔斷；加的節點全都跑過＝不收斂，不再重排。
@@ -125,21 +129,51 @@ def state_value(agent, key):
 
 
 def _options(p, folder):
-    """從清單挑的參數的 options_from（{"file": 這個資料夾裡的檔案, "key": 那一個鍵}）→ 清單放進 p["options"]；讀不到、寫錯回原因，不然 None。
-    值是物件取它的鍵（例：讀法檔的 views 是每一種查法）、是陣列取每一項（字串）——清單只寫在資料裡一份，參數表不再抄一次。"""
+    """從清單挑的參數的 options_from → 清單放進 p["options"]；讀不到、寫錯回原因，不然 None。清單只寫在資料裡一份，參數表不再抄一次。兩種寫法：
+    - {"file": 這個資料夾裡的檔案, "key": 那一個鍵}：值是物件取它的鍵（例：讀法檔的 views 是每一種查法）、是陣列取每一項（字串）；物件的每一項寫了 desc 的，
+      表單上附在那一個旁邊（p["option_desc"]；說明也只寫在資料裡）。檔名寫成「*<結尾>」＝這個資料夾裡唯一一份這樣結尾的（例：*.service.json 是這個領域
+      登記的服務的說明檔——技能檔不寫是哪一套系統，標準框架第 3 步）。
+    - {"files": "*<結尾>"}：這個資料夾裡這樣結尾的每一份，取結尾前面的名字（例：登記了哪幾個服務）。
+    清單從資料來、只有一個（例：這個領域只登記了一個服務）：沒提到就用它（p["default"]；程式確定得了的不叫 AI 填）。"""
     src = p.get("options_from")
-    if not isinstance(src, dict) or not isinstance(src.get("file"), str) or not isinstance(src.get("key"), str):
-        return "options_from 寫成 {\"file\": 這個資料夾裡的檔案, \"key\": 那一個鍵}"
-    try:
-        with open(os.path.join(folder, src["file"]), encoding="utf-8") as f:
-            value = json.load(f).get(src["key"])
-    except (OSError, ValueError, AttributeError) as e:
-        return f"options_from 讀不到 {src['file']}：{e}"
-    items = list(value) if isinstance(value, dict) else value if isinstance(value, list) else None
-    if not items or not all(isinstance(x, str) and x for x in items):
-        return f"options_from：{src['file']} 的 {src['key']} 要是物件（取鍵）或字串的陣列"
+    if isinstance(src, dict) and set(src) == {"files"} and isinstance(src["files"], str) and src["files"].startswith("*") and len(src["files"]) > 1:
+        tail = src["files"][1:]
+        items = [fn[:-len(tail)] for fn in _names_in(folder) if fn.endswith(tail) and len(fn) > len(tail)]
+        if not items:
+            return f"options_from：這個資料夾沒有 {src['files']}"
+    elif isinstance(src, dict) and set(src) == {"file", "key"} and isinstance(src["file"], str) and isinstance(src["key"], str):
+        name = src["file"]
+        if name.startswith("*"):
+            found = [fn for fn in _names_in(folder) if fn.endswith(name[1:])]
+            if len(found) != 1:
+                return f"options_from：{name} 在這個資料夾對到 {len(found)} 份（要剛好一份）"
+            name = found[0]
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                value = json.load(f).get(src["key"])
+        except (OSError, ValueError, AttributeError) as e:
+            return f"options_from 讀不到 {name}：{e}"
+        items = list(value) if isinstance(value, dict) else value if isinstance(value, list) else None
+        if not items or not all(isinstance(x, str) and x for x in items):
+            return f"options_from：{name} 的 {src['key']} 要是物件（取鍵）或字串的陣列"
+        desc = {k: " ".join(v["desc"].split()) for k, v in value.items()
+                if isinstance(v, dict) and isinstance(v.get("desc"), str) and v["desc"].strip()} if isinstance(value, dict) else {}
+        if desc:
+            p["option_desc"] = desc
+    else:
+        return "options_from 寫成 {\"file\": 這個資料夾裡的檔案, \"key\": 那一個鍵}，或 {\"files\": \"*<結尾>\"}"
     p["options"] = items
+    if len(items) == 1 and not p.get("required") and "default" not in p and "state" not in p:
+        p["default"] = items[0]
     return None
+
+
+def _names_in(folder):
+    """資料夾裡的檔名，照名稱排；讀不到是空的。"""
+    try:
+        return sorted(os.listdir(folder))
+    except OSError:
+        return []
 
 
 def _lister(path):
@@ -208,8 +242,8 @@ def load_domain(base_path, tools_dir, name):
             continue
         spec.update(name=sname, text=text)
         loaded.append(spec)
-        if skill_spec.script(text, sname) and sname not in out["tools"]:
-            out["tools"].append(sname)      # 自己帶腳本的技能檔也是骨架裡一步能叫的工具（自己的骨架、別的技能的骨架與 sub_skills；主 session 照領域的工具藏起來）
+        if (skill_spec.script(text, sname) or skill_spec.background(text)) and sname not in out["tools"]:
+            out["tools"].append(sname)      # 自己帶腳本（或在網頁背景跑）的技能檔也是骨架裡一步能叫的工具（自己的骨架、別的技能的骨架與 sub_skills；主 session 照領域的工具藏起來）
         if not out["catalog"].get(sname):
             out["catalog"][sname] = spec["meta"].get("description", "")      # SKILLS.md 那一行只寫連結：說明從技能檔拿
     for spec in loaded:
@@ -554,19 +588,21 @@ def scope_items(p, value):
 
 def verify_param(p, quote, value, source):
     """(值, 交回修的那一則)：值是 None 表示沒提到或沒過（沒過時第二個是給模型的說明）。名稱清單與搜尋的字的值是 list。
-    AI 寫的指令或提示（command）不核對原文（照原樣，只去掉頭尾空白）。"""
+    AI 寫的指令或提示（command）不核對原文（照原樣，只去掉頭尾空白）；從清單挑的（option）也不核對原文，只核對是不是清單上的一個——
+    清單上常是系統的字（查法、服務），人的話裡本來就不會有：AI 挑對了查法、沒有原文可抄就被擋（框架討論紀錄第一百二十四次之二、之三）。"""
     if p["type"] == "command":
         v = str(value or "").strip()
         return (v, None) if v else (None, None)
-    q, v, name = _unquote(quote), _unquote(value), p["name"]
-    if not q and not v:
-        return None, None
-    if not q or not _in_source(q, source, p["type"]):
-        return None, _i("reject_quote", name=name, quote=q or str(quote))
-    t = p["type"]
+    q, v, name, t = _unquote(quote), _unquote(value), p["name"], p["type"]
     if t == "option":
+        if not v:
+            return None, None
         hit = next((o for o in p["options"] if o == v), None) or next((o for o in p["options"] if o.lower() == v.lower()), None)
         return (hit, None) if hit else (None, _i("reject_option", name=name, value=v, options="、".join(p["options"])))
+    if not q and not v:
+        return None, None
+    if not q or not _in_source(q, source, t):
+        return None, _i("reject_quote", name=name, quote=q or str(quote))
     if t in ("number", "id"):
         m = re.fullmatch(r"-?\d+" if t == "number" else r"#?(\d+)", v)
         digits = (v.lstrip("-") if t == "number" else m.group(1)) if m else ""
@@ -628,12 +664,11 @@ def _node_key(n):
 # 執行一個有骨架的技能
 # =====================================================================================================================
 class Runner:
-    """run(領域, 技能, 參數) → 結果（dict）。參數是領域 session 核對過的 {名稱: {"value", "quote", "source"}}。fixer 交給低階
-    （第 1 級修正的模型，None＝預設）；note(文字)：進度（領域 session 記進它的 events.jsonl）。"""
+    """run(領域, 技能, 參數) → 結果（dict）。參數是領域 session 核對過的 {名稱: {"value", "quote", "source"}}；
+    note(文字)：進度（領域 session 記進它的 events.jsonl）。"""
 
-    def __init__(self, agent, fixer=None, note=None):
+    def __init__(self, agent, note=None):
         self.agent = agent
-        self.fixer = fixer
         self.note = note or (lambda text: None)
         self._receipts = {}
 
@@ -750,7 +785,7 @@ class Runner:
 
     def find(self, cwd, p, value):
         """程式照 fetch 找一次（領域 session 的合約用：照原文找要讀的那一份，設計筆記 2.74）：不交給修正的模型、不記在技能的經過裡 → 候選。"""
-        return Runner(self.agent, fixer=False)._fetch({"cwd": cwd, "fetches": []}, p, value)[0]
+        return Runner(self.agent)._fetch({"cwd": cwd, "fetches": []}, p, value)[0]
 
     def count(self, goal, args):
         """程式數一次（原文沒有的搜尋字在範圍裡有沒有，領域 session 的合約用）：照 search_text 跑一個節點、不交給修正的模型 → 收據的筆數（hits）；
@@ -1013,7 +1048,7 @@ class Runner:
 
     # ---------------------------------------------------------------- 小工具
     def _executor(self):
-        return edg.Executor(self.agent, fixer=self.fixer)
+        return edg.Executor(self.agent, fixer=False)
 
     def _rel(self, st, path):
         cwd = st["cwd"] or "."

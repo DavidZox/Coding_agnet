@@ -148,7 +148,7 @@ def main():
     scenario_id, out_path = sys.argv[1], sys.argv[2]
     if os.environ.get("EVAL_FAKE") == "1":
         install_fake_model()
-    from evals.chat.scenarios import COMMON_FIXTURES, REAL_SCRIPTS, ROSTER, scenario
+    from evals.chat.scenarios import COMMON_FIXTURES, REAL_SCRIPTS, ROSTER, run_fixture, scenario
     sc = scenario(scenario_id)
     seed_archives(os.path.join(ROOT, "logs", "tool_results"), sc.get("seeds", []))
 
@@ -181,7 +181,7 @@ def main():
     def fixture_exec(script_name, script_path, clean_args, extra_env=None):
         fx = fixtures.get(script_name)
         if fx is not None:
-            return fx(list(clean_args), agent) if callable(fx) else fx
+            return run_fixture(fx, script_name, clean_args, agent)      # 跑了真腳本那一段的，收據照真的交出去
         if script_name in REAL_SCRIPTS:
             return real_exec(script_name, script_path, clean_args, extra_env=extra_env)
         return (f"[ERROR] （評測環境）沒有為 {script_name} {' '.join(clean_args)} 準備假資料：這個情境用不到它，請換別的做法。")

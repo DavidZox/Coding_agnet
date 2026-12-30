@@ -1586,6 +1586,18 @@ def main():
             robot = query(["rmf", "robots", car.group(1)], agent)
             assert f"位置 id {car.group(2)}→{car.group(4)}｜依據 在路段上" in robot and f"目標 {car.group(4)}" in robot, robot
             assert query(["rmf", "/api/topology"], agent).startswith("[ERROR]") and query(["rmf", "packages", "--limit", "x"], agent).startswith("[ERROR]")
+            # 收據照真的腳本交出去（低階執行器照收據判每一步；第一百二十四次之三：假的不交，技能檔那條路每一步都當成沒成功）
+            box = type("A", (), {"last_receipt": None})()
+            got = scen.run_fixture(query, "api_query_cmd.py", ["rmf", "robots"], box)
+            assert got.startswith("[PASS]") and box.last_receipt["tool"] == "api_query" and box.last_receipt["status"] == "pass" \
+                and box.last_receipt["view"] == "robots" and box.last_receipt["counts"]["rows"] >= 1, box.last_receipt
+            scen.run_fixture(query, "api_query_cmd.py", ["rmf", "packages", "--limit", "x"], box)
+            assert box.last_receipt["status"] == "error" and box.last_receipt["error_kind"] == "args", box.last_receipt
+            scen.run_fixture(scen.COMMON_FIXTURES["status_check_cmd.py"], "status_check_cmd.py", ["rmf", "tb1"], box)
+            assert box.last_receipt["tool"] == "status_check" and box.last_receipt["status"] == "pass" and box.last_receipt["matched"], box.last_receipt
+            box.last_receipt = None
+            scen.run_fixture(scen.COMMON_FIXTURES["docker_containers_cmd.py"], "docker_containers_cmd.py", [], box)
+            assert box.last_receipt is None, "照寫好的字回的假工具沒有跑真腳本，不假造收據"
             # status_check（〈問現況〉）跑真的腳本、讀同一份即時狀態與假的事件資料庫：在追的那一包那一行跟背景寫的一字不差、車在哪一樣；
             # track 認得的那一包剛送出、第 1 站在等車；只說開頭、對到兩包的列出來給人挑；沒有的、少了參數照實說
             status = scen.COMMON_FIXTURES["status_check_cmd.py"]
@@ -2250,7 +2262,8 @@ def main():
                           "名字說錯、連不到、不該照這一節的；連不到的世界跟真的說一樣的話；表寫錯的指出哪一題；重新判整份、照手冊的節分的那張表", t_eval_anchors),
                          ("剛問過又問（--suite again，〈時效〉）：兩句之間世界往前走 40 秒；現在怎樣要重新查、照最新的答，再聽一次不重查、寫幾點查的", t_eval_again),
                          ("評測世界前後一致（〈role〉第一段）：假的 api_query 跑真的腳本與說明檔，背景在追的、track 認得的那一包都列得出名字、用名字找得到，站、車、位置跟背景寫的一樣；"
-                          "假的 status_check 也跑真的腳本（假的事件資料庫）：在追的那一行跟背景一字不差、車在哪一樣、剛送出的在等車、對到兩包的列出來給人挑", t_eval_dispatch_world),
+                          "假的 status_check 也跑真的腳本（假的事件資料庫）：在追的那一行跟背景一字不差、車在哪一樣、剛送出的在等車、對到兩包的列出來給人挑；"
+                          "兩個都跟真的腳本一樣交出收據（照寫好的字回的假工具不假造）", t_eval_dispatch_world),
                          ("錄下來的那一秒（〈問現況〉第 0 步）：四個時刻照步驟挑（剛送出等追蹤的第一行）；車照那一秒的 places.describe、工作包照那一秒以前"
                           "最新的追蹤；號碼前後不接數字、名字的字中間有空白也算、在路上兩端都要、交辦給的領域；世界只有 api_query 與 status_check、讀那一秒錄的"
                           "（status_check 的事件是那一秒看得到的）；舊的錄法、那一秒沒錄到、沒有錄到事件照實說；重新判（--rejudge）：不叫模型、存的回覆照"

@@ -145,7 +145,8 @@ def uncovered():
 
 
 def specs():
-    """規格寫了 receipt 的技能 → (腳本檔名, receipt)。規格照 skill_spec.spec_files 找（tools/，與領域資料夾裡自己帶腳本的技能檔）。"""
+    """規格寫了 receipt 的技能 → (腳本檔名, receipt)。規格照 skill_spec.spec_files 找（tools/，與領域資料夾裡自己帶腳本的技能檔）。
+    在網頁背景跑的（background：追蹤、提醒）沒有腳本，收據是低階執行器照回來的文字記的最小那一份（edg.text_receipt），不算。"""
     if PROJECT not in sys.path:
         sys.path.insert(0, PROJECT)
     from agent_core.execution import skill_spec
@@ -154,7 +155,7 @@ def specs():
         with open(path, encoding="utf-8") as f:
             text = f.read()
         spec = skill_spec.contract(text)
-        if "receipt" in spec:
+        if "receipt" in spec and not spec.get("background"):
             out[name] = (skill_spec.script(text, name), spec["receipt"])
     return out
 
