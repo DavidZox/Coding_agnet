@@ -336,6 +336,8 @@ TRACK_CHOICES_MAX = 8
 # 對話框直接叫技能（「/<技能名> <參數>」，框架討論紀錄第 5 節〈mc1〉；agent_core/execution/direct.py）：每一次存一筆在 logs/direct_jobs/；對話裡與有骨架的技能的每一節
 # 只顯示開頭幾行（全文在 #編號）。背景的每一行（agent_core/background/track.py 的 status_lines；對話知識拓樸的〈在追的〉〈通知〉）留最近幾則通知
 DIRECT_JOBS_DIRNAME = "direct_jobs"
+# 打包（agent_core/records/pack.py，python3 web_console.py --pack <資料夾>；框架討論紀錄〈成長〉）：遮好名稱與位址的複本、檢查清單、對照表、字表都放在 logs/<PACK_DIRNAME>/
+PACK_DIRNAME = "打包"
 DIRECT_HEAD_LINES = 30
 BACKGROUND_NOTICES = _env("AGENT_BACKGROUND_NOTICES", 3)
 # 領域的工具回 [ERROR]、第一行有這幾個字＝連不到正在跑的系統（工具自己寫的字：skills_system/scripts/_docker_common.py、agent_core/retrieval/status.py）：那個領域這一次交辦

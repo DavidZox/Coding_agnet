@@ -46,6 +46,15 @@
     "node": {"get": "/api/topology", "rows": "nodes", "key": "id", "name": "name"},
     "area": {"get": "/api/resources", "rows": "areas", "key": "area_id", "name": "name"}
   },
+  "mask": {
+    "_說明": "打包紀錄給外面的模型讀之前要換成代號的名字（agent_core/records/pack.py，python3 web_console.py --pack；在別台打包也照紀錄自己找，不連系統）：程式記下的哪一份名單是這種名字（list：第一關每一句記的名單——cars 車、points 有名字的點、things 工作的名字——與對到的名字；senders 是追蹤、status_check 寫的誰送的那一行）；事件的 key=value 哪幾個欄位的值是這種名字（fields：好幾個用「,」連起來的一個一個換；not 是那幾個欄位裡不是名字的值）；「<字>「名字」」裡的名字（after：程式寫的句子，例如工作包「名字」、N 號點「名字」）；stem 是檔名的值換去掉副檔名的那一段（同一張地圖的幾個檔同一個代號）。編號（純數字）不換",
+    "車": {"list": "cars", "fields": ["robot", "robots", "robot_id", "candidates", "serials", "assign", "holder", "other", "with", "blockers", "excluded"]},
+    "點": {"list": "points", "after": ["號點", "號站"]},
+    "工作": {"list": "things", "fields": ["task", "order_id"], "after": ["工作包"]},
+    "帳號": {"list": "senders", "fields": ["actor", "account", "submitted_by", "operator", "client", "client_id", "by"], "not": ["auto", "arrived", "edge", "on_failure", "resolve"]},
+    "地圖": {"stem": true, "fields": ["map", "map_id", "image", "expected_map", "previous_map_id", "folder"]},
+    "主機": {"fields": ["host", "broker"]}
+  },
   "views": {
     "resources": {"label": "資源監控", "desc": "資源監控的判斷一次看：機器人、站點、交通管制區、最近的事件（帶機器人或站只看相關的）",
                   "sections": ["robots", "stations", "zones", "events"]},

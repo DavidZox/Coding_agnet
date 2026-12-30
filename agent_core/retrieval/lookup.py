@@ -172,11 +172,11 @@ class LookupMixin:
 
     def _gate_roster(self, job, said):
         """啟用的領域的名單上有沒有這一句說的名字（roster.py；一句只查一次，記在 job 的 roster；關掉的領域的名單不查——它的技能誰都不能用，第八十一次）→ {hits: {領域: [{name, what, state}]}, gone: {領域: 清單就是全部的、
-        說到那種東西卻沒有這個名字的（roster.gone）}, have: {領域: 現在有哪些}, problems: {領域: 讀不到的原因}, read: {領域: 名單讀到了的那幾種（roster.read；沒讀的領域沒有）}, ms}。沒有領域寫名單、都讀不到時 hits 是空的。等滿了
+        說到那種東西卻沒有這個名字的（roster.gone）}, have: {領域: 現在有哪些}, listed: {領域: 這一次讀到的整份名單 {cars, points（有名字的點）, things（名字）}——打包紀錄時照它換名字（records/pack.py）}, problems: {領域: 讀不到的原因}, read: {領域: 名單讀到了的那幾種（roster.read；沒讀的領域沒有）}, ms}。沒有領域寫名單、都讀不到時 hits 是空的。等滿了
         （ROSTER_WAIT_SEC）還讀不到的，接下來 ROSTER_RETRY_SEC 秒的話不再等它。讀到的名單留到下一句（_gate_listed：{領域: 一段字 → 對到的}）：交辦的 goal 補出來的名字
         再對一次（_gate_names）。"""
         if "roster" not in job:
-            t0, out, self._gate_listed = time.time(), {"hits": {}, "gone": {}, "have": {}, "problems": {}, "read": {}}, {}
+            t0, out, self._gate_listed = time.time(), {"hits": {}, "gone": {}, "have": {}, "listed": {}, "problems": {}, "read": {}}, {}
             reg = self.domain_registry()["domains"]
             for name, d in reg.items():
                 parts, bad = walker.setup(self.base_path, d["roster"]) if d["roster"] else (None, [])
@@ -197,6 +197,8 @@ class LookupMixin:
                 hits = self._gate_listed[name](said)
                 out["hits"].update({name: hits} if hits else {})
                 out["have"][name] = roster.have(listed, thing)
+                out["listed"][name] = {"cars": listed["cars"], "points": [n for n in listed["points"].values() if n],
+                                       "things": list(dict.fromkeys(c["name"] for c in listed["things"]))}
                 out["problems"].update({name: "；".join(bad)} if bad else {})
                 out["read"][name] = listed["read"]
             for name in sorted((n for n in reg if reg[n]["lister"]), key=lambda n: "args" in reg[n]["lister"]):     # 一個名字查一次的放後面：只查剩下的

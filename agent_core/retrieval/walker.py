@@ -30,6 +30,8 @@ NO_ETA = "系統沒有預計（排程只算在路上的車幾點到站）"
 LATE_SEC = 10                                  # 排的時間過了這麼久還沒到才說慢了（錄過的 52 次：跟真的到站差 +0.9～-4.3 秒）
 NOT_YET = "還沒"                               # 還沒到的那一步寫成一句否定的話：「還沒配到車（已等 6 秒）」（以前寫「配到車…」「正在等：配到車」，AI 都讀成過已經配到了；待辦 #122）
 PAST = "。走過的："                            # 還沒做完的：先說現在，走過的接在後面
+SENT = "誰送的、幾點送的："                      # 誰送的那一行的開頭（sender）：打包紀錄時照它找送的人的帳號（agent_core/records/pack.py）
+NO_SENDER = "紀錄裡沒有寫是誰"
 
 
 def _sec(ts):
@@ -378,7 +380,7 @@ def sender(flow, w):
     """誰送的（卡的「送的人」；技能 status_check 的一行）：紀錄裡沒有寫照實說；卡沒寫這一行的是空的。沒有這一行時 AI 會去翻程式碼找，拿事件的代碼當答案（待辦 #135）。"""
     if not flow["sender"] or not w["sent"]:
         return "誰送的：紀錄裡沒有寫。" if flow["sender"] else ""
-    return f"誰送的、幾點送的：{w['sender'] or '紀錄裡沒有寫是誰'}，{_clock(w['sent'])}。"
+    return f"{SENT}{w['sender'] or NO_SENDER}，{_clock(w['sent'])}。"
 
 
 def notes(flow, w, now, memory=None):

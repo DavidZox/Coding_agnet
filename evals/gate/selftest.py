@@ -1708,6 +1708,8 @@ def main():
                 assert json.loads(agent._program_reply)["action"]["task"]["goal"] == "查 K7 到哪了" and agent._task_looked == hit and agent.messages[-1] == {"role": "user", "content": "K7 開始了沒？"}
                 assert job_of(d)["look"] == looked(k7) and job_of(d)["roster"]["hits"] == {home: [{"name": "K7", "what": f"{thing}「K7 測試：兩站」", "state": "還沒做完", "kind": "thing", "key": "id-0"}]} \
                     and job_of(d)["roster"]["ms"] >= 0, job_of(d)
+                got = job_of(d)["roster"]["listed"]          # 這一次讀到的整份名單也記下來（打包紀錄時照它換名字：records/pack.py）
+                assert (got[home]["cars"], got[home]["points"], sorted(got[home]["things"])) == (["amr_07", "amr_12"], ["裝配站", "X"], ["K6 測試", "K7 測試：兩站"]), got
                 agent.set_current_task("（清掉）")
                 # 先前的東西裡已經有這個名字（剛剛問過 K7）、沒有名字、名單上沒有的：什麼都不寫，AI 看到的字跟沒查一樣
                 for said, clean in (("K7 現在呢？", True), ("今天做什麼好", True), ("那 K9 呢？", True), ("K6 現在呢？", False)):

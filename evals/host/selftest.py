@@ -9,6 +9,8 @@
 - 指令 python3 web_console.py --check：印同一份、有沒好的結束碼是 1（選用的不算）、不開網頁。
 - 事件資料庫的設定（dbsetup.py，python3 web_console.py --setup-db）：SCRAM 照 RFC 7677 的例子驗；先列出要做的、打「對」才做；查得出來的問題問密碼之前就停、
   什麼都不改；密碼不在指令列與送給 psql 的字、資料庫收到的雜湊跟密碼檔的是同一個；兩個檔只換同一段、同一行，權限 600。假的 docker 照真的 docker 與 psql 回話。
+- 打包紀錄（agent_core/records/pack.py，python3 web_console.py --pack）：假的紀錄資料夾（名字都是假的；第一關的紀錄、工具結果、事件照真的寫法，誰送的那一行照
+  walker 寫的）打包之後，原名與位址一個都不留、代號整包一樣；換完還找得到的檔不放進遮好的；印的與給外面讀的說明不寫原名。
 
 假的只換外面的系統，說的話照真的：Ollama（/api/tags 的欄位照真的）、網頁（本機的 HTTP 伺服器）、docker（PATH 上的假指令，錯誤照真的 docker 說的）、
 資料庫（好的那一種用假的 psycopg2；壞的用真的 psycopg2 連沒有服務的位址、設定檔沒有那一段，錯誤就是真的那一種）、一直不回的（收了連線不回話）。
@@ -702,6 +704,187 @@ def t_setup_command():
         assert not problems, (svc, problems)
 
 
+# ---------------------------------------------------------------- 打包紀錄（agent_core/records/pack.py，python3 web_console.py --pack）
+def _pack_world(root):
+    """假的紀錄資料夾（名字都是假的）→ 這些原名與位址（換完一個都不能留）。第一關的紀錄有整份名單的與舊的（只有對到的）；誰送的那一行照 walker 寫的；
+    事件照 fih_rmf_system 的 format_event（CODE k=v，有空白的值加引號）；對話有 \\u 碼的、兩層 JSON 的；路徑有名字的；圖檔、不是 UTF-8 的、捷徑、打包出來的。"""
+    from agent_core.retrieval import walker
+
+    def put(rel, data):
+        p = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+    card = {"sender": ("WEB_PLATFORM_SENT", "submitted_by")}
+    sent, nobody = walker.sender(card, {"sender": "wang.xm", "sent": "2026-12-30T10:10:08+08:00"}), walker.sender(card, {"sender": "", "sent": "2026-12-30T10:11:00+08:00"})
+    roster = {"hits": {"rmf_dispatch": [{"name": "tb7", "what": "車", "state": "", "kind": "car", "key": "tb7"}]}, "gone": {}, "have": {"rmf_dispatch": "車 tb1、tb7"},
+              "listed": {"rmf_dispatch": {"cars": ["tb1", "tb7", "tb70", "1"], "points": ["二號倉入口", "停靠區"], "things": ["FL取貨 兩站"]}}, "problems": {}, "read": {}, "ms": 3}
+    put("gate_jobs/20261230_101010/job.json", json.dumps({"said": "tb7 到哪了？", "roster": roster, "task": "S9 到哪了"}, ensure_ascii=False, indent=1))
+    old = {"hits": {"rmf_dispatch": [{"name": "tb9", "what": "車", "kind": "car", "key": "tb9"}, {"name": "15 號點", "what": "點「三號門」", "kind": "point", "key": "15"}]},
+           "gone": {}, "have": {"rmf_dispatch": "車 tb9"}, "problems": {}, "read": {}, "ms": 2}
+    put("gate_jobs/20261230_101500/job.json", json.dumps({"said": "tb9 在 15 號點嗎", "roster": old}, ensure_ascii=True, indent=1))
+    put("tool_results/20261230_101011_001_status_check.md", "---\ntask: tb7 到哪了？\n---\n[PASS] 「FL取貨 兩站」走到哪\n「FL取貨 兩站」：第 1 站 8 號點「二號倉入口」還沒到站"
+        f"｜tb1 在 62 號點「停靠區」往 137 號點的路上。\n開始了沒：開始了，做的車是 tb7。\n{sent}\n{nobody}\ntb9 在三號門。\n")
+    put("tool_results/20261230_101012_002_event_log.md", "[PASS] 事件\n#11 10:10:08 fastapi_resource_bridge WEB_PLATFORM_SENT package=PKG01 task=\"FL取貨 兩站\" "
+        "stations=8,15 submitted_by=lee.op\n#12 10:10:09 distribute DST_TASK_ASSIGNED task=\"FL取貨 兩站\" robot=tb7 mode=auto\n"
+        "#13 10:10:10 resource_monitor RSM_STATION_GRANTED robot=tb70 resource=15 item=x reason=free\n#14 10:10:11 registry MAP_LOADED map=SiteMapA.geojson host=fleet-srv\n"
+        "#15 10:10:12 x XYZ_THING station=Dock_A1 by=auto\n")
+    lines = [{"role": "user", "content": "tb7 到哪了？網頁在 http://admin:s3cret@192.0.2.10:8020/api ，問 someone@example.com"},
+             {"role": "tool", "content": "MAC 00:1A:2B:3C:4D:5E 在 /home/opuser/ws；password=hunter2；本機 http://127.0.0.1:8020、0.0.0.0；15 號；3.14；12:30:45；"
+                                         "fe80::1ff:fe23:4567:890a；項目 1::1；opuser@realbox 登入"},
+             {"role": "tool", "content": "WEB_PLATFORM_SENT package=PKG01 task=\"FL取貨 兩站\" robot=tb1", "token": "abcdefgh12345", "pass": True, "password": None},
+             {"role": "assistant", "content": "tb70 不是 tb7；S9 跟 二號倉入口；王小明 送的；Authorization: Bearer abcdefghijklmnop"}]
+    put("conversations/20261230.jsonl", "\n".join(json.dumps(x, ensure_ascii=(i % 2 == 1)) for i, x in enumerate(lines)) + "\n")
+    put("calls.jsonl", json.dumps({"messages": [{"role": "tool", "content": json.dumps({"text": "停靠區 與 FL取貨 兩站"})}]}) + "\n")
+    put("tb7/tb7.md", "tb7 的筆記\n")
+    put("crlf.txt", "tb1 第一行\r\ntb7 第二行\r\n")
+    put("image.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00tb7")
+    put("latin1.txt", "caf\xe9 tb7".encode("latin-1"))
+    put("打包/對照表.json", json.dumps({"codes": {"車": {"tb7": "車01"}}}))
+    os.symlink("/etc", os.path.join(root, "link_out"))
+    os.symlink("/etc/hostname", os.path.join(root, "link_file"))
+    return ["tb1", "tb7", "tb70", "tb9", "二號倉入口", "停靠區", "三號門", "FL取貨 兩站", "wang.xm", "lee.op", "王小明", "SiteMapA", "fleet-srv", "realbox", "opuser",
+            "admin", "s3cret", "192.0.2.10", "someone@example.com", "00:1A:2B:3C:4D:5E", "hunter2", "abcdefgh12345", "abcdefghijklmnop", "fe80::1ff:fe23:4567:890a"]
+
+
+def _tree(root):
+    """資料夾 → {相對路徑: 位元組（捷徑是指到哪裡）}。"""
+    out = {}
+    for here, _, names in os.walk(root):
+        for n in names:
+            p = os.path.join(here, n)
+            rel = os.path.relpath(p, root)
+            if os.path.islink(p):
+                out[rel] = os.readlink(p).encode()
+            else:
+                with open(p, "rb") as f:
+                    out[rel] = f.read()
+    return out
+
+
+def t_pack_masks():
+    # 打包一次：原名與位址一個都不留（\u 碼還原了也找）、代號整包一樣；本機的位址、編號、時間不換；JSON 照樣讀得懂、CRLF 照留；名字從哪裡來；說明不寫原名；原來的不改
+    from agent_core.records import pack
+    from agent_core.retrieval import walker
+    tmp = tempfile.mkdtemp(prefix="cah_pack_")
+    try:
+        src, out = os.path.join(tmp, "src"), os.path.join(tmp, "out")
+        originals = _pack_world(src)
+        os.makedirs(out)
+        with open(os.path.join(out, pack.WORDS), "w", encoding="utf-8") as f:
+            f.write("帳號 王小明\n")
+        before = _tree(src)
+        rule, bad = pack.rules(os.path.join(PROJECT, "skills_system"))
+        r = pack.pack(src, out, "s1", rule)
+        texts = _tree(r["masked"])
+        assert _tree(src) == before and not bad, "原來的資料夾不改"
+        code = {n: r["codes"].of(n) for n in ("tb1", "tb7", "tb70", "tb9", "二號倉入口", "停靠區", "三號門", "FL取貨 兩站", "wang.xm", "lee.op", "王小明", "SiteMapA")}
+        assert all(code.values()) and len(set(code.values())) == len(code), code
+        assert sorted(texts) == sorted(["calls.jsonl", "conversations/20261230.jsonl", "crlf.txt", "gate_jobs/20261230_101010/job.json", "gate_jobs/20261230_101500/job.json",
+                                        "tool_results/20261230_101011_001_status_check.md", "tool_results/20261230_101012_002_event_log.md", f"{code['tb7']}/{code['tb7']}.md",
+                                        pack.README]), sorted(texts)
+        for rel, data in texts.items():
+            for view in pack._views(data.decode("utf-8")):
+                assert not [o for o in originals if o.lower() in view.lower()], (rel, [o for o in originals if o.lower() in view.lower()])
+        log = texts["tool_results/20261230_101012_002_event_log.md"].decode()
+        assert f"robot={code['tb70']} " in log and f"robot={code['tb7']} " in log and f'task="{code["FL取貨 兩站"]}"' in log and f"submitted_by={code['lee.op']}\n" in log \
+            and f"map={code['SiteMapA']}.geojson" in log and "station=Dock_A1" in log and "package=PKG01" in log and "by=auto" in log, log
+        status = texts["tool_results/20261230_101011_001_status_check.md"].decode()
+        assert f"{walker.SENT}{code['wang.xm']}，" in status and f"{walker.SENT}{walker.NO_SENDER}，" in status and f"{code['tb9']} 在{code['三號門']}" in status, status
+        talk = texts["conversations/20261230.jsonl"].decode()
+        rows, who = [json.loads(x) for x in talk.splitlines()], r["codes"].of("opuser")
+        assert "http://127.0.0.1:8020" in talk and "0.0.0.0" in talk and "；15 號；3.14；12:30:45；" in talk and "項目 1::1" in talk and f"password={pack.HIDE}；本機" in talk, talk
+        assert rows[2]["token"] == pack.HIDE and rows[2]["pass"] is True and rows[2]["password"] is None and f"Authorization: {pack.HIDE} {pack.HIDE}" in rows[3]["content"], rows
+        assert re.search(rf"http://帳號\d+:{pack.HIDE}@位址\d+:8020/api", rows[0]["content"]) and f"/home/{who}/ws" in rows[1]["content"] \
+            and f"{who}@{r['codes'].of('realbox')} 登入" in rows[1]["content"] and re.search(r"；位址\d+；項目", rows[1]["content"]), rows
+        assert json.loads(texts["calls.jsonl"])["messages"][0]["content"] == json.dumps({"text": f"{code['停靠區']} 與 {code['FL取貨 兩站']}"}, ensure_ascii=False)
+        assert [json.loads(texts[f"gate_jobs/{d}/job.json"])["roster"]["hits"]["rmf_dispatch"][0]["key"] for d in ("20261230_101010", "20261230_101500")] == [code["tb7"], code["tb9"]]
+        assert texts["crlf.txt"] == f"{code['tb1']} 第一行\r\n{code['tb7']} 第二行\r\n".encode(), texts["crlf.txt"]
+        how = r["codes"].source
+        assert (how["tb70"], how["二號倉入口"], how["tb9"], how["三號門"], how["wang.xm"], how["lee.op"], how["王小明"], how["SiteMapA"]) == \
+            ("第一關的名單：cars", "第一關的名單：points", "第一關對到的名字", "第一關對到的名字", "固定說法：誰送的", "事件的欄位：submitted_by", "字表", "事件的欄位：map"), how
+        assert r["skipped"] == [("車", "1", "第一關的名單：cars")] and r["listed"] == 7 and not r["dirty"], (r["skipped"], r["listed"], r["dirty"])
+        readme = texts[pack.README].decode()
+        assert not [o for o in originals if o in readme] and "- image.png：讀不成文字（圖片、壓縮檔…）" in readme and "- latin1.txt：讀不成文字（不是 UTF-8）" in readme \
+            and "- link_out：捷徑（不跟）" in readme and "- link_file：捷徑（不跟）" in readme and "- 打包：打包出來的（不算）" in readme and "- station：1 次" in readme \
+            and "1 個沒有換" in readme and "password" not in readme, readme
+        with open(r["checklist"], encoding="utf-8") as f:
+            check = f.read()
+        assert f"| 車 | {code['tb70']} | tb70 | 第一關的名單：cars | 3 | 3 |" in check and "- station（1 次）：Dock_A1" in check and "- 車：1（第一關的名單：cars）" in check, check
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def t_pack_again():
+    # 第二包沿用對照表：只在句子裡的名字也換成同一個代號；換完還找得到的檔（英文寫成 \u 碼的 tb\u0037）不放進遮好的，說明只寫換好的路徑；「不遮」的不換
+    from agent_core.records import pack
+    tmp = tempfile.mkdtemp(prefix="cah_pack_")
+    try:
+        src, out, later = (os.path.join(tmp, x) for x in ("src", "out", "later"))
+        _pack_world(src)
+        rule, _ = pack.rules(os.path.join(PROJECT, "skills_system"))
+        first = pack.pack(src, out, "s1", rule)
+        os.makedirs(os.path.join(later, "停靠區"))
+        with open(os.path.join(later, "停靠區", "a.txt"), "w", encoding="utf-8") as f:
+            f.write("tb9 跟 停靠區 還在；tb7\n")
+        with open(os.path.join(later, "b.json"), "w", encoding="utf-8") as f:
+            f.write('{"x": "tb\\u0037 到哪"}\n')
+        second = pack.pack(later, out, "s2", rule)
+        c = second["codes"]
+        assert _tree(second["masked"])[os.path.join(c.of("停靠區"), "a.txt")] == f"{c.of('tb9')} 跟 {c.of('停靠區')} 還在；{c.of('tb7')}\n".encode()
+        assert c.of("tb7") == first["codes"].of("tb7") and set(pack._sources(second)) == {pack.OLD}, pack._sources(second)
+        assert [(a, b, h) for a, b, h in second["dirty"]] == [("b.json", "b.json", [("名字", "tb7")])] and os.path.exists(os.path.join(second["aside"], "b.json")) \
+            and "b.json" not in _tree(second["masked"]), second["dirty"]
+        readme = _tree(second["masked"])[pack.README].decode()
+        assert "- b.json：換完還找得到原名或位址（只留在打包的那一台）" in readme and "停靠區" not in readme and "tb7" not in readme, readme
+        with open(os.path.join(out, pack.WORDS), "a", encoding="utf-8") as f:
+            f.write("不遮 停靠區\n")
+        third = pack.pack(later, out, "s3", rule)
+        assert _tree(third["masked"])[os.path.join("停靠區", "a.txt")] == f"{c.of('tb9')} 跟 停靠區 還在；{c.of('tb7')}\n".encode()
+        assert sorted(os.listdir(out)) == sorted(["s1", "s2", "s3", pack.CODES, pack.WORDS]), os.listdir(out)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def t_pack_command():
+    # 指令：沒給資料夾印用法（結束碼 2）、資料夾不在（1）、打包出來的不再打包（1）；打包好了印的只有數量與路徑（沒有原名）；中途出錯只印錯的種類
+    # （原因可能有原名，寫在錯誤.txt）、遮好的那一份刪掉
+    from agent_core.records import pack
+    for args, code, text in (([], 2, "用法: python3 web_console.py --pack <資料夾>"), (["/nonexistent/cah_pack"], 1, "[ERROR] 找不到資料夾 /nonexistent/cah_pack")):
+        r = subprocess.run([sys.executable, os.path.join(PROJECT, "web_console.py"), "--pack", *args], cwd=PROJECT, capture_output=True, text=True, timeout=60,
+                           env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        assert r.returncode == code and text in r.stdout, (args, r.returncode, r.stdout, r.stderr)
+    tmp = tempfile.mkdtemp(prefix="cah_pack_")
+    saved, real = pack.ROOT, pack.recheck
+    try:
+        os.symlink(os.path.join(PROJECT, "skills_system"), os.path.join(tmp, "skills_system"))
+        pack.ROOT, src = tmp, os.path.join(tmp, "src")
+        originals, made = _pack_world(src), os.path.join(tmp, "logs", "打包")
+
+        def run(args):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = pack.main(args)
+            return code, buf.getvalue()
+        code, out = run([src])
+        assert code == 0 and "[PASS] 打包好了：放進 8 個檔" in out and "沒放進去 5 個" in out and not [o for o in originals if o in out] and "整份名單" not in out, out
+        code, out = run([made])
+        assert code == 1 and "是打包出來的資料夾，不再打包一次" in out, out
+
+        def broken(*_):
+            raise ValueError("tb7 停靠區 /home/opuser")
+        pack.recheck = broken
+        code, out = run([src])
+        errs = [n for n in os.listdir(made) if n.endswith(pack.ERRORS)]
+        assert code == 1 and "[ERROR] 打包到一半停了（ValueError），遮好的那一份刪掉了" in out and not [o for o in originals if o in out] and len(errs) == 1, (out, errs)
+        with open(os.path.join(made, errs[0]), encoding="utf-8") as f:
+            assert "tb7 停靠區 /home/opuser" in f.read()
+        assert sum(os.path.isdir(os.path.join(made, n, pack.MASKED)) for n in os.listdir(made)) == 1, os.listdir(made)
+    finally:
+        pack.ROOT, pack.recheck = saved, real
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     tests = [("全部好：每一行都好（選用的沒有是 ➖），只下載成 :latest 的模型也算有，同一個模型只列一行；資料庫照連線名稱連、帶等多久的上限、唯讀、查一次就關；"
               "紀錄的資料夾沒有就建、說建好了；第一行的數量", t_all_good),
@@ -717,7 +900,13 @@ def main():
               "資料庫收到的雜湊跟密碼檔是同一個；帳號已經有了改設定換密碼、自己打的密碼（: 與 \\）照規矩寫；容器沒開到主機連容器的位址", t_setup_flow),
              ("事件資料庫的設定停下來、什麼都不改：沒打「對」、群組還沒建（照讀法檔說、不問密碼）、帳號是管理的或打了管理帳號與群組的名字、名字不合格、"
               "沒有 PostgreSQL 的容器、沒有 docker、容器不在、密碼三次都不行、改資料庫失敗（兩個檔不寫）、讀法檔沒有 reader 或寫錯（不碰 docker）", t_setup_stops),
-             ("指令 python3 web_console.py --setup-db 照這個專案的讀法檔叫設定（沒有容器就停、不開網頁）；這個專案寫了 events_db 的讀法檔都有 reader", t_setup_command)]
+             ("指令 python3 web_console.py --setup-db 照這個專案的讀法檔叫設定（沒有容器就停、不開網頁）；這個專案寫了 events_db 的讀法檔都有 reader", t_setup_command),
+             ("打包紀錄一次：原名與位址一個都不留（\\u 碼、兩層 JSON 還原了也找）、代號整包一樣、tb7 不算 tb70 的一部分；本機的位址、編號、時間、JSON 的 true 與 null 不換；"
+              "JSON 照樣讀得懂、CRLF 照留、路徑也換；名字從整份名單、舊的紀錄對到的、事件的欄位、誰送的那一行、字表來；純數字的不換、列出來；圖檔、不是 UTF-8 的、捷徑、"
+              "打包出來的不放；說明不寫原名；原來的不改", t_pack_masks),
+             ("第二包沿用對照表（只在句子裡的名字也換成同一個代號）；換完還找得到的檔不放進遮好的、說明只寫換好的路徑；字表寫「不遮」的不換", t_pack_again),
+             ("指令 python3 web_console.py --pack：用法（2）、資料夾不在（1）、打包出來的不再打包（1）；印的只有數量與路徑；中途出錯只印錯的種類、原因寫在錯誤.txt、"
+              "遮好的那一份刪掉", t_pack_command)]
     passed, failed = 0, []
     for name, fn in tests:
         try:
