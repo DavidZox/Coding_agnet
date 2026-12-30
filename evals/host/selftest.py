@@ -7,13 +7,18 @@
 - 除了紀錄的資料夾不在時建一個，什麼都不寫。
 - 剛換的主機（套件都沒裝）照樣跑完：只說套件沒裝、怎麼裝（系統的 Python 先開 venv），用到套件的那幾樣先不列。
 - 指令 python3 web_console.py --check：印同一份、有沒好的結束碼是 1（選用的不算）、不開網頁。
+- 事件資料庫的設定（dbsetup.py，python3 web_console.py --setup-db）：SCRAM 照 RFC 7677 的例子驗；先列出要做的、打「對」才做；查得出來的問題問密碼之前就停、
+  什麼都不改；密碼不在指令列與送給 psql 的字、資料庫收到的雜湊跟密碼檔的是同一個；兩個檔只換同一段、同一行，權限 600。假的 docker 照真的 docker 與 psql 回話。
 
 假的只換外面的系統，說的話照真的：Ollama（/api/tags 的欄位照真的）、網頁（本機的 HTTP 伺服器）、docker（PATH 上的假指令，錯誤照真的 docker 說的）、
 資料庫（好的那一種用假的 psycopg2；壞的用真的 psycopg2 連沒有服務的位址、設定檔沒有那一段，錯誤就是真的那一種）、一直不回的（收了連線不回話）。
 
     python3 evals/host/selftest.py
 """
+import base64
 import contextlib
+import hashlib
+import hmac
 import importlib.machinery
 import importlib.util
 import io
@@ -35,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, PROJECT)
-from agent_core.interface import hostcheck  # noqa: E402
+from agent_core.interface import dbsetup, hostcheck  # noqa: E402
 from agent_core.retrieval.eventdb import COLUMNS  # noqa: E402
 from skills_system.scripts._api_common import service_files  # noqa: E402
 
@@ -324,9 +329,9 @@ def t_one_broken():
     assert bad["now"] == "讀法檔寫錯：window_h 要是大於 0 的數字（往前看幾小時）", bad
     w.write_spec(w.spec)
     if REAL_PG:      # 真的 psycopg2：設定檔沒有這一段、連線被拒
-        bad = only_bad(w.run(env=w.pg_files("[other]\nhost=127.0.0.1\n"), modules={"psycopg2": None}), good, DB, "~/.pg_service.conf", "「示範資料庫的連線名稱」")
+        bad = only_bad(w.run(env=w.pg_files("[other]\nhost=127.0.0.1\n"), modules={"psycopg2": None}), good, DB, "python3 web_console.py --setup-db", "~/.pg_service.conf", "「示範資料庫的連線名稱」")
         assert f'definition of service "{SERVICE}" not found' in bad["now"], bad
-        bad = only_bad(w.run(env=w.pg_files(f"[{SERVICE}]\nhost=127.0.0.1\nport={closed_port()}\ndbname=demo\nuser=demo\n"), modules={"psycopg2": None}), good, DB, "~/.pgpass")
+        bad = only_bad(w.run(env=w.pg_files(f"[{SERVICE}]\nhost=127.0.0.1\nport={closed_port()}\ndbname=demo\nuser=demo\n"), modules={"psycopg2": None}), good, DB, "python3 web_console.py --setup-db", "~/.pgpass")
         assert "Connection refused" in bad["now"], bad
     else:
         print("   （這個 Python 沒有 psycopg2：真的資料庫連不到的那兩種略過）")
@@ -432,6 +437,271 @@ def t_main():
     assert names[1][1] == (hostcheck.DOMAIN_MODEL or "x") and names[2][1] == (hostcheck.MOOD_MODEL or "x") and names[3][1] == (hostcheck.SUMMARY_MODEL or "x"), "沒設的跟對話用的同一個"
 
 
+FAKE_DOCKER = r'''#!@PYTHON@
+"""假的 docker（--setup-db 的自我測試）：照同一個資料夾的 world.json 回話，說的話照真的 docker 與容器裡的 psql（-At 只印值、遇錯結束碼 3）；
+每一次的參數與 stdin 記進 calls.jsonl。"""
+import json, os, sys
+HERE = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(HERE, "world.json"), encoding="utf-8") as f:
+    w = json.load(f)
+args = sys.argv[1:]
+data = sys.stdin.read() if args[:2] == ["exec", "-i"] else ""
+with open(os.path.join(HERE, "calls.jsonl"), "a", encoding="utf-8") as f:
+    f.write(json.dumps({"args": args, "stdin": data}, ensure_ascii=False) + "\n")
+
+
+def done(out="", err="", code=0):
+    sys.stdout.write(out)
+    sys.stderr.write(err)
+    sys.exit(code)
+
+
+if args[:1] == ["ps"]:
+    done("".join(f"{n}\t{i}\n" for n, i in w["ps"]))
+name = {"exec": args[2] if args[1:2] == ["-i"] else args[1], "port": args[1]}.get(args[0], args[-1])
+c = w["containers"].get(name)
+if c is None:
+    done(err=f"Error response from daemon: No such container: {name}\n", code=1)
+if args[0] == "exec" and args[2] == "printenv":
+    value = c["env"].get(args[3])
+    done("" if value is None else value + "\n", code=1 if value is None else 0)
+if args[0] == "port":
+    if not c.get("port"):
+        done(err=f"Error: No public port '5432/tcp' published for {name}\n", code=1)
+    done(f"0.0.0.0:{c['port']}\n[::]:{c['port']}\n")
+if args[0] == "inspect":
+    done(c["ip"] + " \n")
+if args[:2] == ["exec", "-i"] and "psql" in args:
+    if "FROM pg_roles" in data:
+        rows = [f"group|{int(c['group'])}"] + ([f"role|{'t' if c['role'] == 'admin' else 'f'}"] if c.get("role") else [])
+        done("\n".join(rows) + "\n")
+    if c.get("fail"):
+        done(err=f"psql:<stdin>:1: ERROR:  {c['fail']}\n", code=3)
+    done()
+done(err=f"unknown command: {args}\n", code=2)
+'''
+DEMO_READER = {"group": "demo_reader", "timeout_s": 7, "max_conn": 3, "how": "示範：群組是示範系統連上資料庫時自己建的"}
+
+
+class SetupWorld:
+    """--setup-db 的假主機：專案的根（一個領域的讀法檔，events_db 帶 reader）、PATH 上只有假的 docker（照 world.json 回話）、
+    連線設定檔與密碼檔在暫存的地方（PGSERVICEFILE、PGPASSFILE），最後查的那一次用假的 psycopg2。container：這一次換掉的資料庫容器的設定。"""
+
+    def __init__(self, reader=DEMO_READER, **container):
+        self.tmp = tempfile.mkdtemp(prefix="setup_db_selftest_")
+        self.root = os.path.join(self.tmp, "proj")
+        os.makedirs(os.path.join(self.root, "skills_system", "demo"))
+        events_db = {"service": {"label": "示範資料庫的連線名稱", "env": "HOSTCHECK_DEMO_PG", "default": SERVICE},
+                     "view": "demo.events", "columns": {k: k for k in COLUMNS}, "window_h": 24}
+        with open(os.path.join(self.root, "skills_system", "demo", "demo.service.json"), "w", encoding="utf-8") as f:
+            json.dump({"events_db": {**events_db, **({"reader": reader} if reader else {})}}, f, ensure_ascii=False)
+        self.bin = os.path.join(self.tmp, "bin")
+        os.makedirs(self.bin)
+        with open(os.path.join(self.bin, "docker"), "w", encoding="utf-8") as f:
+            f.write(FAKE_DOCKER.replace("@PYTHON@", sys.executable))
+        os.chmod(os.path.join(self.bin, "docker"), 0o755)
+        pg = {"env": {"POSTGRES_USER": "demoadmin", "POSTGRES_DB": "demodb"}, "port": 15999, "ip": "172.30.0.9", "group": True, "role": None, **container}
+        self.world = {"ps": [["demo-pg", "postgres:17"], ["demo-web", "nginx:1.27"]], "containers": {"demo-pg": pg}}
+        self.save()
+        self.service_file, self.pass_file = os.path.join(self.tmp, "pg_service.conf"), os.path.join(self.tmp, "pgpass")
+        self.seen, self.conns = [], []
+
+    def save(self):
+        with open(os.path.join(self.bin, "world.json"), "w", encoding="utf-8") as f:
+            json.dump(self.world, f)
+
+    def calls(self):
+        path = os.path.join(self.bin, "calls.jsonl")
+        if not os.path.exists(path):
+            return []
+        with open(path, encoding="utf-8") as f:
+            return [json.loads(ln) for ln in f]
+
+    def ddl(self):
+        """改資料庫的那幾次（psql 收到的 SQL，問群組與帳號的不算）。"""
+        return [c["stdin"] for c in self.calls() if c["args"][:2] == ["exec", "-i"] and "FROM pg_roles" not in c["stdin"]]
+
+    def files(self):
+        """兩個檔現在的 {路徑: (內容, 權限)}（沒有的不列）。"""
+        out = {}
+        for path in (self.service_file, self.pass_file):
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    out[path] = (f.read(), os.stat(path).st_mode & 0o777)
+        return out
+
+    def run(self, answers, typed=("",), path=None):
+        """ask 依序回 answers、secret 依序回 typed，跑一次 → (結束碼, 印的, ask 問的, secret 問的)；回完了還問就算錯。"""
+        asked, told, a, s = [], [], iter(answers), iter(typed)
+
+        def ask(q):
+            asked.append(q)
+            return next(a)
+
+        def secret(q):
+            told.append(q)
+            return next(s)
+        buf = io.StringIO()
+        env = {"PATH": self.bin if path is None else path, "PGSERVICEFILE": self.service_file, "PGPASSFILE": self.pass_file, "HOSTCHECK_DEMO_PG": None}
+        with patched(env, {"psycopg2": fake_psycopg2(self.seen, self.conns, 77)}), contextlib.redirect_stdout(buf):
+            code = dbsetup.main(ask=ask, secret=secret, root=self.root)
+        return code, buf.getvalue(), asked, told
+
+
+def t_setup_parts():
+    # SCRAM：RFC 7677 的例子（密碼 pencil、同一個 salt）照 PostgreSQL 存的格式算；資料庫只有存的這兩把，照它驗得過 RFC 的 ClientProof、算得出 RFC 的 ServerSignature
+    v = dbsetup.scram("pencil", salt=base64.b64decode("W22ZaJ0SNY7soEsUEjb6gQ=="))
+    m = re.fullmatch(r"SCRAM-SHA-256\$4096:W22ZaJ0SNY7soEsUEjb6gQ==\$([^:]+):(.+)", v)
+    assert m, v
+    stored, server = base64.b64decode(m.group(1)), base64.b64decode(m.group(2))
+    auth = ("n=user,r=rOprNGfwEbeRWgbNEkqO,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096,"
+            "c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0").encode()
+    proof = base64.b64decode("dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=")
+    assert hashlib.sha256(bytes(x ^ y for x, y in zip(proof, hmac.new(stored, auth, "sha256").digest()))).digest() == stored, "資料庫照存的驗得過 RFC 的 ClientProof"
+    assert base64.b64encode(hmac.new(server, auth, "sha256").digest()).decode() == "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="
+    assert dbsetup.scram("same") != dbsetup.scram("same"), "每一次的 salt 不一樣"
+    # SQL：新建的與已經有的；名字不合格不寫
+    sql = dbsetup.reader_sql("ai_agent", "pw123456", DEMO_READER)
+    assert sql.splitlines()[0] == 'CREATE ROLE "ai_agent" LOGIN IN ROLE "demo_reader";' and "pw123456" not in sql and sql.endswith("\n"), sql
+    assert sql.splitlines()[2:] == ['ALTER ROLE "ai_agent" SET default_transaction_read_only = on;', "ALTER ROLE \"ai_agent\" SET statement_timeout = '7s';",
+                                    'ALTER ROLE "ai_agent" CONNECTION LIMIT 3;'], sql
+    assert dbsetup.reader_sql("ai_agent", "pw123456", DEMO_READER, exists=True).splitlines()[:2] == ['ALTER ROLE "ai_agent" LOGIN;', 'GRANT "demo_reader" TO "ai_agent";']
+    for bad in ('x"; DROP ROLE y; --', "Ai_Agent", ""):
+        try:
+            dbsetup.reader_sql(bad, "pw123456", DEMO_READER)
+            raise AssertionError(f"名字不合格也寫了：{bad!r}")
+        except ValueError:
+            pass
+    # 連線設定檔：換掉同名的那一段、寫在最後，其他段與註解不動
+    old = "# 我的設定\n[other]\nhost=10.0.0.1\n\n[demo_pg]\nhost=old\nport=1\n\n[after]\nuser=z\n"
+    got = dbsetup.merge_service(old, "demo_pg", {"host": "127.0.0.1", "port": 15999, "dbname": "demodb", "user": "ai_agent"})
+    assert got == "# 我的設定\n[other]\nhost=10.0.0.1\n\n[after]\nuser=z\n\n[demo_pg]\nhost=127.0.0.1\nport=15999\ndbname=demodb\nuser=ai_agent\n", got
+    assert dbsetup.merge_service("", "s", {"host": "h"}) == "[s]\nhost=h\n"
+    # 密碼檔：: 與 \ 照 libpq 的規矩跳脫、讀得回原來的；換掉同一個位址＋port＋資料庫＋帳號的那一行，其他行與註解不動
+    line = dbsetup.merge_pgpass("", "127.0.0.1", 15999, "demodb", "ai_agent", "pa:ss\\word")
+    assert line == "127.0.0.1:15999:demodb:ai_agent:pa\\:ss\\\\word\n" and dbsetup._fields(line.strip()) == ["127.0.0.1", "15999", "demodb", "ai_agent", "pa:ss\\word"], line
+    got = dbsetup.merge_pgpass("#註解\nh:1:d:u:p1\n127.0.0.1:15999:demodb:ai_agent:old\nother:5432:*:*:p2\n", "127.0.0.1", 15999, "demodb", "ai_agent", "new")
+    assert got == "#註解\nh:1:d:u:p1\nother:5432:*:*:p2\n127.0.0.1:15999:demodb:ai_agent:new\n", got
+    # 寫檔：原本別人讀得到的也變 600；連結照它指到的檔寫；暫存檔不留
+    tmp = tempfile.mkdtemp(prefix="setup_db_files_")
+    real, link = os.path.join(tmp, "real"), os.path.join(tmp, "link")
+    with open(real, "w") as f:
+        f.write("old\n")
+    os.chmod(real, 0o644)
+    os.symlink(real, link)
+    dbsetup.write_private(link, "new\n")
+    with open(real) as f:
+        assert os.path.islink(link) and f.read() == "new\n" and os.stat(real).st_mode & 0o777 == 0o600 and sorted(os.listdir(tmp)) == ["link", "real"]
+    # 兩個檔在哪：照 libpq 的規矩（環境變數有設照它）
+    with patched({"PGSERVICEFILE": None, "PGPASSFILE": None}):
+        assert dbsetup.files() == (os.path.expanduser("~/.pg_service.conf"), os.path.expanduser("~/.pgpass"))
+    with patched({"PGSERVICEFILE": "/x/s.conf", "PGPASSFILE": "/x/p"}):
+        assert dbsetup.files() == ("/x/s.conf", "/x/p")
+
+
+def t_setup_flow():
+    w = SetupWorld()
+    with open(w.service_file, "w") as f:
+        f.write("[other]\nhost=10.0.0.1\n")
+    with open(w.pass_file, "w") as f:
+        f.write("other:5432:*:*:keep\n")
+    os.chmod(w.pass_file, 0o644)
+    code, out, asked, told = w.run(["", "", "對"])          # 容器只有一個按 Enter、帳號按 Enter、打「對」；密碼按 Enter（程式產生）
+    assert code == 0, out
+    calls = w.calls()
+    assert [c["args"] for c in calls if c["args"][0] == "exec" and c["args"][1] != "-i"] == [["exec", "demo-pg", "printenv", "POSTGRES_USER"],
+                                                                                           ["exec", "demo-pg", "printenv", "POSTGRES_DB"]], "只讀這兩個變數，不讀密碼"
+    psqls = [c for c in calls if c["args"][:2] == ["exec", "-i"]]
+    assert [c["args"][2:] for c in psqls] == [["demo-pg", "psql", "-U", "demoadmin", "-d", "demodb", "-X", "-q", "-At", "-1", "-v", "ON_ERROR_STOP=1", "-f", "-"]] * 2, psqls
+    ddl = w.ddl()
+    assert len(ddl) == 1 and ddl[0].startswith('CREATE ROLE "ai_agent" LOGIN IN ROLE "demo_reader";'), ddl
+    files = w.files()
+    assert files[w.service_file] == ("[other]\nhost=10.0.0.1\n\n[hostcheck_demo]\nhost=127.0.0.1\nport=15999\ndbname=demodb\nuser=ai_agent\n", 0o600), files
+    text, mode = files[w.pass_file]
+    assert mode == 0o600 and text.startswith("other:5432:*:*:keep\n127.0.0.1:15999:demodb:ai_agent:") and text.count("\n") == 2, text
+    pw = dbsetup._fields(text.splitlines()[-1])[4]
+    assert len(pw) >= 24 and pw not in json.dumps(calls, ensure_ascii=False), "程式產生的密碼只在密碼檔：不在指令列、不在送給 psql 的字"
+    m = re.search(r"PASSWORD '(SCRAM-SHA-256\$4096:([^$]+)\$[^']+)'", ddl[0])
+    assert m and dbsetup.scram(pw, salt=base64.b64decode(m.group(2))) == m.group(1), "資料庫收到的雜湊跟密碼檔的密碼是同一個"
+    plan = out[out.index("要做的事（還沒做）"):]
+    assert "建唯讀帳號 ai_agent，加進 demo_reader、預設唯讀、一次查詢最多 7 秒、最多 3 條連線" in plan and plan.count("（新加）") == 2 and "程式產生的" in plan, plan
+    assert asked[-1].startswith("照這樣做嗎") and len(told) == 1 and out.index("要做的事") < out.index("[PASS]"), (asked, out)
+    assert "✅ 示範資料庫的連線名稱（demo）：hostcheck_demo 讀得到（往前 24 小時最後一筆的編號 77）" in out, out
+    assert [s for s in w.seen if s[0] == "connect"][0][1] == f"service={SERVICE}"
+    # 再跑一次：帳號已經有了（一般的）→ 改成一樣的設定、換密碼；自己打的密碼（有 : 與 \）打兩次；兩個檔換掉同一段、同一行
+    w.world["containers"]["demo-pg"]["role"] = "plain"
+    w.save()
+    mine = "Ab:cd\\ef12"
+    code, out, asked, told = w.run(["1", "", "對"], typed=(mine, mine))
+    assert code == 0, out
+    assert w.ddl()[-1].splitlines()[:2] == ['ALTER ROLE "ai_agent" LOGIN;', 'GRANT "demo_reader" TO "ai_agent";'] and "CREATE ROLE" not in w.ddl()[-1]
+    assert "帳號 ai_agent 已經有了，改成加進 demo_reader" in out and "（換掉原本的這一段）" in out and "（換掉原本的這一行）" in out and "程式產生的" not in out, out
+    text = w.files()[w.pass_file][0]
+    assert text == "other:5432:*:*:keep\n127.0.0.1:15999:demodb:ai_agent:Ab\\:cd\\\\ef12\n", text
+    assert w.files()[w.service_file][0].count("[hostcheck_demo]") == 1
+    # 容器沒有開到主機：連容器的位址＋5432
+    w2 = SetupWorld(port=None)
+    code, out, _, _ = w2.run(["", "", "對"])
+    assert code == 0 and "host=172.30.0.9\nport=5432\n" in w2.files()[w2.service_file][0], out
+
+
+def t_setup_stops():
+    def stopped(w, answers, typed=(), want="", path=None, docker_calls=None):
+        """停下來：結束碼 1、說了 want、資料庫沒改、兩個檔跟原本一模一樣（沒有的照樣沒有）。"""
+        before = w.files()
+        code, out, asked, told = w.run(answers, typed, path)
+        assert code == 1 and want in out, (want, out)
+        assert w.ddl() == [] and w.files() == before, ("什麼都沒改", w.ddl(), w.files())
+        if docker_calls is not None:
+            assert len(w.calls()) == docker_calls, w.calls()
+        return out, asked, told
+    w = SetupWorld()
+    with open(w.pass_file, "w") as f:
+        f.write("other:5432:*:*:keep\n")
+    os.chmod(w.pass_file, 0o600)
+    stopped(w, ["", "", "不要"], ("",), "沒有做，什麼都沒改")                                   # 沒打「對」
+    out, asked, told = stopped(SetupWorld(group=False), ["", ""], (), DEMO_READER["how"])     # 群組還沒建：照讀法檔的 how 說，不問密碼
+    assert told == [] and "還沒有唯讀的群組 demo_reader" in out
+    _, _, told = stopped(SetupWorld(role="admin"), ["", ""], (), "有管理的權限")              # 帳號已經有、是管理的
+    assert told == []
+    stopped(SetupWorld(), ["", "demoadmin"], (), "是資料庫的管理帳號", docker_calls=4)       # 打了管理帳號的名字：問資料庫之前就停（ps、兩個變數、port）
+    stopped(SetupWorld(), ["", "demo_reader"], (), "是唯讀的群組", docker_calls=4)
+    stopped(SetupWorld(), ["", "Bad-Name"], (), "名字要是小寫英文、數字、底線", docker_calls=4)
+    w = SetupWorld()
+    w.world["ps"] = [["demo-web", "nginx:1.27"]]
+    w.save()
+    _, asked, _ = stopped(w, [], (), "沒有開著的 PostgreSQL 容器", docker_calls=1)
+    assert asked == []
+    stopped(SetupWorld(), [], (), "docker 不能用（沒有 docker 指令）", path=tempfile.mkdtemp(prefix="setup_db_nodocker_"))
+    stopped(SetupWorld(), ["demo-gone"], (), "讀不到容器「demo-gone」的設定（Error response from daemon: No such container: demo-gone）")
+    _, _, told = stopped(SetupWorld(), ["", ""], ("short", "longenough1", "different1", "中文的密碼abcd"), "密碼沒有設好")   # 太短、兩次不一樣、有中文：三次都不行
+    assert len(told) == 4
+    w = SetupWorld(fail='role "ai_agent" already exists')                                     # 改資料庫失敗：兩個檔不寫
+    code, out, _, _ = w.run(["", "", "對"])
+    assert code == 1 and 'ERROR:  role "ai_agent" already exists' in out and "兩個檔沒有寫" in out and w.files() == {}, out
+    w = SetupWorld(reader=None)                                                               # 讀法檔沒有 reader：不碰 docker
+    code, out, _, _ = w.run([])
+    assert code == 1 and "events_db 少了 reader" in out and w.calls() == [], out
+    w = SetupWorld(reader={**DEMO_READER, "max_conn": 0})
+    code, out, _, _ = w.run([])
+    assert code == 1 and "reader 的 max_conn 要是大於 0 的整數" in out and w.calls() == [], out
+
+
+def t_setup_command():
+    # 指令 python3 web_console.py --setup-db：照這個專案的讀法檔、叫設定的程式（PATH 上的假 docker 沒有 PostgreSQL 的容器：說了就停、結束碼 1、不開網頁）
+    w = SetupWorld()
+    w.world["ps"] = [["demo-web", "nginx:1.27"]]
+    w.save()
+    env = {**os.environ, "PATH": w.bin, "PGSERVICEFILE": w.service_file, "PGPASSFILE": w.pass_file, "PYTHONDONTWRITEBYTECODE": "1"}
+    r = subprocess.run([sys.executable, os.path.join(PROJECT, "web_console.py"), "--setup-db"], cwd=PROJECT, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 1 and "事件資料庫的設定：rmf 的讀法檔（skills_system/rmf_dispatch/rmf.service.json）" in r.stdout and "沒有開著的 PostgreSQL 容器" in r.stdout, (r.returncode, r.stdout, r.stderr)
+    assert [c["args"] for c in w.calls()] == [["ps", "--format", "{{.Names}}\t{{.Image}}"]] and w.files() == {}
+    # 這個專案的讀法檔有寫唯讀帳號（每一個寫了 events_db 的都要有 reader）
+    for svc, path in service_files(os.path.join(PROJECT, "skills_system")).items():
+        cfg, reader, problems = dbsetup.reader_of(path)
+        assert not problems, (svc, problems)
+
+
 def main():
     tests = [("全部好：每一行都好（選用的沒有是 ➖），只下載成 :latest 的模型也算有，同一個模型只列一行；資料庫照連線名稱連、帶等多久的上限、唯讀、查一次就關；"
               "紀錄的資料夾沒有就建、說建好了；第一行的數量", t_all_good),
@@ -440,7 +710,14 @@ def main():
              ("連不到的每一樣最多等幾秒（收了連線不回話的網頁、Ollama、資料庫與不回的 docker 一起查）", t_wait),
              ("除了紀錄的資料夾不在時建一個，什麼都不寫", t_writes_nothing),
              ("剛換的主機（套件都沒裝）：指令照樣跑完、結束碼 1，只說套件沒裝與怎麼裝（系統的 Python 先開 venv），用到套件的那幾樣先不列，只建紀錄的資料夾", t_fresh_host),
-             ("指令的結束碼（選用的沒有不算）、印的跟 text() 一樣、照專案的根與設定的模型查", t_main)]
+             ("指令的結束碼（選用的沒有不算）、印的跟 text() 一樣、照專案的根與設定的模型查", t_main),
+             ("事件資料庫的設定的零件：SCRAM 照 RFC 7677 的例子驗得過、每次 salt 不一樣；SQL 新建與已經有的兩種、名字不合格不寫；連線設定檔換同名的一段、"
+              "密碼檔換同一行（: 與 \\ 跳脫、讀得回來），其他不動；寫檔 600、連結照指到的寫、不留暫存檔；兩個檔的位置照 libpq 的規矩", t_setup_parts),
+             ("事件資料庫的設定走一次：只讀管理帳號與資料庫兩個變數、psql 從 stdin 給 SQL；建帳號、寫兩個檔（600）、最後查一次；程式產生的密碼不在指令列與 SQL、"
+              "資料庫收到的雜湊跟密碼檔是同一個；帳號已經有了改設定換密碼、自己打的密碼（: 與 \\）照規矩寫；容器沒開到主機連容器的位址", t_setup_flow),
+             ("事件資料庫的設定停下來、什麼都不改：沒打「對」、群組還沒建（照讀法檔說、不問密碼）、帳號是管理的或打了管理帳號與群組的名字、名字不合格、"
+              "沒有 PostgreSQL 的容器、沒有 docker、容器不在、密碼三次都不行、改資料庫失敗（兩個檔不寫）、讀法檔沒有 reader 或寫錯（不碰 docker）", t_setup_stops),
+             ("指令 python3 web_console.py --setup-db 照這個專案的讀法檔叫設定（沒有容器就停、不開網頁）；這個專案寫了 events_db 的讀法檔都有 reader", t_setup_command)]
     passed, failed = 0, []
     for name, fn in tests:
         try:

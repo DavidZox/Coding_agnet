@@ -9,7 +9,8 @@
 - 只讀：除了紀錄的資料夾不在時建一個，什麼都不寫；每一樣一起查，連不到的每一樣最多等 WAIT_SEC 秒。
 - 剛換的主機多半還沒裝套件：這裡只用 Python 內建的；要用到某個套件才查得了的那一樣（模型要 ollama、資料庫要 psycopg2、看圖的模型名稱要 vision/ 的套件），
   套件沒裝就先不列——沒裝的是套件那一行（一次壞一樣，只有那一行說沒好），裝好再查一次就會列出來。
-- 密碼不經過這裡：資料庫照連線設定檔裡的名稱連（~/.pg_service.conf、~/.pgpass），印的只有名稱與原因。
+- 密碼不經過這裡：資料庫照連線設定檔裡的名稱連（~/.pg_service.conf、~/.pgpass），印的只有名稱與原因。還沒設定過的，修法是
+  `python3 web_console.py --setup-db`（dbsetup.py：建唯讀帳號、寫這兩個檔，最後用這裡的 database 查一次）。
 """
 import concurrent.futures
 import importlib.metadata
@@ -127,8 +128,8 @@ def _folder(name, label, value):
     return _row(name, ok, value + ("" if ok else " 不在"), f"在{WHERE}改「{label}」，或把資料夾放到這裡")
 
 
-def _database(name, label, path):
-    """→ [一行]；psycopg2 沒裝先不查（套件那一行會說），讀法檔寫錯照樣說。"""
+def database(name, label, path):
+    """→ [一行]；psycopg2 沒裝先不查（套件那一行會說），讀法檔寫錯照樣說。dbsetup 設定完也用這個查一次。"""
     cfg, problems = eventdb.load(path)
     if problems:
         return [_row(name, False, "讀法檔寫錯：" + "；".join(problems), f"照讀法檔的說明改 {os.path.basename(path)}")]
@@ -142,7 +143,8 @@ def _database(name, label, path):
         return [_row(name, True, f"{cfg['service']} 讀得到（" + (f"往前 {hours} 小時最後一筆的編號 {last}）" if last else f"往前 {hours} 小時沒有紀錄）"))]
     except Exception as e:      # noqa: BLE001  沒裝套件、連不上、帳號不對、沒有那個 view：照原因說
         return [_row(name, False, f"{cfg['service']} 讀不到（{_why(e)}）",
-                     f"確認資料庫開著、連線設定檔（~/.pg_service.conf）有「{cfg['service']}」這一段、~/.pgpass 有它的密碼；名稱不對在{WHERE}改「{label}」")]
+                     f"還沒設定過就跑 python3 web_console.py --setup-db（建唯讀帳號，寫好連線設定檔 ~/.pg_service.conf 的「{cfg['service']}」那一段與 ~/.pgpass）；"
+                     f"設定過還是讀不到，照上面的原因看資料庫開著沒有；名稱不對在{WHERE}改「{label}」")]
     finally:
         if conn is not None:
             conn.close()
@@ -161,7 +163,7 @@ def _services(base):
                 jobs.append(lambda c=check, n=node, v=value, s=service: [c(f"{n.get('label') or n['env']}（{s}）", n.get("label") or n["env"], v)])
         node = (spec.get("events_db") or {}).get("service")
         if isinstance(node, dict) and node.get("env"):
-            jobs.append(lambda n=node, p=path, s=service: _database(f"{n.get('label') or n['env']}（{s}）", n.get("label") or n["env"], p))
+            jobs.append(lambda n=node, p=path, s=service: database(f"{n.get('label') or n['env']}（{s}）", n.get("label") or n["env"], p))
     return jobs
 
 
@@ -205,9 +207,14 @@ def summary(rows):
     return f"這台主機：{len(rows)} 項，{len(rows) - bad - spare} 項好了" + (f"、{bad} 項沒好" if bad else "") + (f"、{spare} 項選用的沒有" if spare else "")
 
 
+def line(r):
+    """一樣一行（沒好的下一行寫怎麼修）；dbsetup 設定完印它查的那一行也用這個。"""
+    return f"{MARK[r['ok']]} {r['name']}：{r['now']}" + (f"\n   怎麼修：{r['fix']}" if r["fix"] else "")
+
+
 def text(rows):
     """給人看的：第一行算好的數量，一樣一行，沒好的下一行寫怎麼修。"""
-    return "\n".join([summary(rows)] + [f"{MARK[r['ok']]} {r['name']}：{r['now']}" + (f"\n   怎麼修：{r['fix']}" if r["fix"] else "") for r in rows])
+    return "\n".join([summary(rows)] + [line(r) for r in rows])
 
 
 def main():

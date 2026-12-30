@@ -73,7 +73,7 @@ MODULE_CONTENT = {
     "main_session": [("skills_system/conversation/HANDBOOK.md", "對話手冊"), ("skills_system/conversation/MAP.md", "對話知識拓樸"), ("skills_system/DOMAIN.md", "領域清單"),
                      ("prompts/harness/", "給 AI 的字"), ("prompts/AGENT.md", "角色")],
     "domain_session": [("skills_system/rmf_dispatch/HANDBOOK.md", "領域手冊"), ("skills_system/rmf_dispatch/SKILLS.md", "領域說明"), ("prompts/domain/", "給 AI 的字")],
-    "execution": [("skills_system/tools/", "技能說明"), ("skills_system/repo_analysis/", "有骨架的技能、自己帶腳本的技能檔")],
+    "execution": [("skills_system/tools/", "技能說明"), ("skills_system/repo_analysis/", "技能檔"), ("skills_system/rmf_dispatch/", "技能檔")],
     "verification": [("prompts/extract/", "提煉的字")],
     "background": [("skills_system/rmf_dispatch/FLOWS.md", "等哪一步"), ("skills_system/rmf_dispatch/rmf.service.json", "定期檢查看什麼"),
                    ("skills_system/rmf_dispatch/HANDBOOK.md", "第一部分：排查（handbook_check）")],

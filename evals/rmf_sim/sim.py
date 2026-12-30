@@ -51,6 +51,7 @@ from agent_core.background import tracking  # noqa: E402
 from agent_core.common.config import BACKGROUND_NOTICES  # noqa: E402  問現況的通知最多幾則（跟背景現況一樣）
 from skills_system.scripts import _api_common as api_common  # noqa: E402  即時畫面（/api/ws）的連線：跟 api_query 同一份
 from agent_core.background import track as web_track  # noqa: E402  網頁的追蹤（Service、Group：用說的設提醒的重播）
+from agent_core.interface import dbsetup  # noqa: E402  唯讀帳號與兩個連線的檔：跟 python3 web_console.py --setup-db 同一份
 
 REPO = Path(os.environ.get('CAH_RMF_REPO', '~/fih_humanoid_amr')).expanduser()
 ROOT = Path(os.environ.get('CAH_RMF_SIM', '~/cah_eval/rmf_sim')).expanduser()
@@ -452,8 +453,9 @@ def cmd_up(_args, folder: str = 'runs', suffix: str = '', extra_robots: tuple[st
     wait('網頁回應', lambda: http('GET', '/')[0] == 200, 240, every=2)
     reader_up(state)
     cfg = reader_cfg()                # harness 的讀法照連線設定檔裡的名稱連（fih_rmf_system 的 guide.md 5.2）：這一套的放在 ROOT
-    private(PG_SERVICE_FILE, f'[{cfg["service"]}]\nhost=127.0.0.1\nport={PG_PORT}\ndbname=rmf\nuser=ai_agent\n')
-    private(PG_PASS_FILE, f'127.0.0.1:{PG_PORT}:rmf:ai_agent:{state["ai_password"]}\n')
+    values = {'host': '127.0.0.1', 'port': PG_PORT, 'dbname': 'rmf', 'user': 'ai_agent'}
+    dbsetup.write_private(PG_SERVICE_FILE, dbsetup.merge_service('', cfg['service'], values))
+    dbsetup.write_private(PG_PASS_FILE, dbsetup.merge_pgpass('', '127.0.0.1', PG_PORT, 'rmf', 'ai_agent', state['ai_password']))
     say(f'[PASS] 起好了：網頁 {WEB}、資料庫 127.0.0.1:{PG_PORT}（唯讀帳號 ai_agent，密碼在 {STATE}；harness 的讀法用 PGSERVICEFILE={PG_SERVICE_FILE}、'
         f'PGPASSFILE={PG_PASS_FILE}）；紀錄在 {run_dir}')
     return state
@@ -469,14 +471,15 @@ def pg_up(state: dict) -> None:
 
 
 def reader_up(state: dict) -> None:
-    """唯讀帳號：等調度系統建好唯讀的群組 rmf_reader（它連上資料庫時套用 migration），照部署的方式建 ai_agent（密碼照這一套的）。"""
-    wait('唯讀的群組 rmf_reader', lambda: psql("SELECT 1 FROM pg_roles WHERE rolname = 'rmf_reader'", check=False).stdout.strip(), 120)
-    for sql in ('CREATE ROLE ai_agent LOGIN IN ROLE rmf_reader',            # fih_rmf_system 的 docs/design/postgresql/guide.md 第 4 節
-                f"ALTER ROLE ai_agent PASSWORD '{state['ai_password']}'",   # 那裡用 \password 互動設定
-                'ALTER ROLE ai_agent SET default_transaction_read_only = on',
-                "ALTER ROLE ai_agent SET statement_timeout = '30s'",
-                'ALTER ROLE ai_agent CONNECTION LIMIT 5'):
-        psql(sql)
+    """唯讀帳號：等調度系統建好唯讀的群組（讀法檔 events_db 的 reader；它連上資料庫時套用 migration），照部署的方式建 ai_agent（密碼照這一套的）。
+    SQL 跟 python3 web_console.py --setup-db 同一份（dbsetup.reader_sql：fih_rmf_system 的 docs/design/postgresql/guide.md 第 4 節，密碼送 SCRAM）。"""
+    _, reader, problems = dbsetup.reader_of(SERVICE)
+    if problems:
+        fail(f'讀法檔 {SERVICE} 的 events_db 寫錯了：{"；".join(problems)}')
+    wait(f'唯讀的群組 {reader["group"]}', lambda: psql(f"SELECT 1 FROM pg_roles WHERE rolname = '{reader['group']}'", check=False).stdout.strip(), 120)
+    ok, said = dbsetup.psql(PG, 'rmf', 'rmf', dbsetup.reader_sql('ai_agent', state['ai_password'], reader))
+    if not ok:
+        fail(f'唯讀帳號沒有建好：{said}')
 
 
 def rebuild_db(state: dict) -> dict:

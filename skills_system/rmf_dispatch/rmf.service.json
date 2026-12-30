@@ -17,7 +17,9 @@
                 "how": "fih_rmf_system 的事件資料庫（PostgreSQL，event_recorder 寫的；部署的 .env 要開 RMF_ENABLE_EVENT_RECORDER）。唯讀帳號照它的 docs/design/postgresql/guide.md 第 4 節建，連線設定放 ~/.pg_service.conf、密碼放 ~/.pgpass（第 5.2 節）"},
     "view": "analytics.events",
     "columns": {"id": "id", "ts": "ts", "node": "node", "level": "level", "code": "code", "fields": "fields", "line": "line"},
-    "window_h": 24
+    "window_h": 24,
+    "reader": {"group": "rmf_reader", "timeout_s": 30, "max_conn": 5,
+               "how": "唯讀帳號照 guide.md 第 4 節：加進 rmf_reader 群組（調度系統開了事件紀錄——部署的 .env 的 RMF_ENABLE_EVENT_RECORDER——連上資料庫時自己建的）、預設唯讀、一次查詢最多 30 秒、最多 5 條連線；python3 web_console.py --setup-db 照這一段建"}
   },
   "places": {
     "_說明": "給程式看的（agent_core/retrieval/places.py；規劃書第 13 節）：每一台車在哪、那裡是什麼、在哪一區、附近的禁行區、手上的工作。topology 是導航拓樸（點、路段、區域與各自的欄位列；point、zone 是字典 topology 一節的幾何名稱），state 是資源監控（每台車、占用、區域裡有誰；reserved 是兩站之間車保留給哪一包；age 是網頁收到那份資料之後過了幾秒，狀態記憶 livestate.py 用來算資料是幾點的），moving 是排程（每台在走的路段、到了沒；steps 是它排好的每一步，step_in 是排定幾點進那一步，clock 是這台車回報的時刻——兩個相減就是還要多久到，單位 clock_unit）。spots 是資源監控記的每一個站：停著誰、使用權給了哪個工作項、誰在排隊、容量，工作項配到哪台、是哪一包（問一個站現在能不能用；照系統自己的順序說：在充電、停著、給了誰、都沒有）。say：路段怎麼寫（sep）、點與區域要說哪些屬性（值的說法照字典）、哪幾種區域說在裡面、哪幾種說多近（公尺）、工作包叫什麼",
