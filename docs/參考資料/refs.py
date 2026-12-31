@@ -2742,6 +2742,41 @@ REFS = [
      "ours": "使用者 2026-12-31 說的「邊做邊推論、不是事先定下來的」就是這一種：做法是固定的（列要查的 → 查 → 讀 → 看還缺什麼 → 再查），每一步查什麼看上一步讀到的。"
              "跟之十七的調查鏈（AI 一層一層追 10 個技能）同一類；我們記下的弱點（「這裡沒有」寫得模糊、沒比對兩個來源、步數用完）它用出處與退回處理（待辦 #234）。",
      "note": "產品介紹，怎麼訓練、每一步怎麼判只寫了大概（用強化學習學會轉向）；讀到的頁面被截斷在約八成，上面只寫讀到的原文。"},
+    {"id": "R253", "topic": "ui_status", "short": "LangSmith：一輪對話一塊（模型的回覆、叫的工具與結果）、子 agent 是一個點得開的動作；點一行開側邊細節（輸入、輸出、時間、錯誤、下一層）；想法預設收起",
+     "title": "View traces（LangSmith 文件）",
+     "org": "LangChain", "kind": "官方文件", "year": "", "found": "2026-12-31",
+     "url": "https://docs.langchain.com/langsmith/view-traces",
+     "more": [],
+     "license": "",
+     "copies": [],
+     "says": "三種看法：Trajectory 是對話那一層，「Each turn in the trajectory renders as a single block」（模型的回覆、叫的工具與結果，下面一行寫 token、花費、模型）；子 agent「as distinct actions」，點了開它自己的那一層；"
+             "Details 一次一個 run：「Inspect inputs, outputs, metadata, timing, errors, and child runs.」；「Click any row to open the side panel.」。"
+             "收起的：想法（Thought）「collapsed by default」；同時叫的好幾個工具「collapse into a single grouped row」、點了展開；「Tool messages are auto-expanded when a run's run_type is tool.」",
+     "ours": "使用者 2026-12-31 說右邊的執行過程「很混亂」（待辦 #233）。對到我們：一句話＝一塊；交給領域 session＝子 agent（一個點得開的動作）；點一步看輸入、輸出、時間、錯誤、下一層＝我們提案的每一步固定幾格；"
+             "想法預設收起＝「為什麼選」放在點開之後。",
+     "note": "官方文件，沒有寫日期；出錯的那一步怎麼標沒寫。讀的是文件的 .md 版。"},
+    {"id": "R254", "topic": "ui_status", "short": "Langfuse：複雜的 trace 照一層包一層看（2023），2025 另外加一種攤平的檢視——整個 trace 接成一長串、捲動就看完每一步",
+     "title": "Langfuse for Agents（Langfuse 更新紀錄）",
+     "org": "Langfuse", "kind": "官方文件（更新紀錄）", "year": "2025", "found": "2026-12-31",
+     "url": "https://langfuse.com/changelog/2025-11-05-langfuse-for-agents",
+     "more": ["https://langfuse.com/changelog/2023-07-24-nested-trace-ui"],
+     "license": "",
+     "copies": [],
+     "says": "2023-07-24：「New user interface to browse complex traces in a nested way.」。2025-11-05：Trace Log View 是「a single concatenation of all data in a trace's observations. You can now skim every agent step just by scrolling.」；"
+             "Agent Graphs 正式推出，「We infer the graph structure from observation timings and nesting.」；點一個工具看它完整的定義、說明與參數。",
+     "ours": "業界兩種都有：一層包一層的樹，和攤平一路捲下去的。我們現在的平卡片像攤平的那種，但沒有分是哪一步的；提案先只做樹（不另外做第二種檢視），攤平的要用到再說。",
+     "note": "更新紀錄（廠商自己寫的）；2023 那一頁讀到的只有一句說明，畫面怎麼排沒寫。"},
+    {"id": "R255", "topic": "ui_status", "short": "Nuxt UI 的對話工具元件：一個工具一行、寫給人看的狀態（「正在搜尋…」）、跑的時候會閃、出錯紅字加圖示、要人核准的在那一行放按鈕，點開才看輸出",
+     "title": "ChatTool（Nuxt UI 元件文件）",
+     "org": "Nuxt UI", "kind": "官方文件（開源元件庫）", "year": "", "found": "2026-12-31",
+     "url": "https://ui.nuxt.com/docs/components/chat-tool",
+     "more": [],
+     "license": "",
+     "copies": [],
+     "says": "一行可以點開的標題，「displays AI tool invocation status, such as 'Searching components'」；streaming「to indicate the tool is actively running」（字會閃）；error「to show that the tool call failed」（紅字、打叉的圖示）；"
+             "actions 放「Approve」「Deny」按鈕，等人核准時 isToolStreaming「returns false」；「When a default slot is provided, it becomes collapsible to reveal tool output.」；範例跑完把字從「Running lint checks」換成「Lint checks completed」。",
+     "ours": "一個工具一行、狀態字寫給人看、出錯醒目、要人決定的在那一行放按鈕、點開才看輸出——跟提案的「一行：做什麼｜結果｜多久」「出錯與要人決定的開著」同一種。",
+     "note": "元件庫的文件，沒有寫日期；跑的時候預設打開還是收起沒寫（defaultOpen 沒寫預設值）。"},
 ]
 
 COMPARE = [
