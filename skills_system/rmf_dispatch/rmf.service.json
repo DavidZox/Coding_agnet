@@ -166,6 +166,22 @@
       "count": "situation", "match": ["robot", "package", "key"], "state": ["situation", "level", "robot", "package"],
       "note": "一台車離線時只列離線這一筆（停滯、失效、暫停派遣、停車告警都不另外列）；失效時不另外列停滯；關機、沒佔位置、手上沒工作的離線車不列。要處理的排在前面，同一級照開始早的在前（狀況的編號 S1～S15 是調度系統設計文件的編號）"
     },
+    "health": {
+      "label": "健康檢查", "desc": "調度系統自己定時做的健康檢查：這台主機、設定、依賴的服務（資料庫、事件記錄器…）、調度系統本身、每一台車，每一項好、注意、壞或不知道，附看到的值、門檻、怎麼處理（壞的、注意的排在前面）",
+      "get": "/api/health",
+      "rows": "checks", "key": {"path": "_value.0.output"},
+      "sort": ["_value.0.level=fail", "_value.0.level=warn", "_value.0.level=unknown"],
+      "fields": [
+        {"path": "_value.0.level", "title": "結果", "codes": {"pass": "好", "warn": "注意", "fail": "壞", "unknown": "不知道"}},
+        {"path": "_value.0.observedValue", "label": "看到的"},
+        {"path": "_value.0.threshold", "label": "門檻"},
+        {"path": "_value.0.fix", "label": "怎麼處理", "if": "_value.0.level=fail"},
+        {"path": "_value.0.fix", "label": "怎麼處理", "if": "_value.0.level=warn"},
+        {"path": "_value.0.componentType", "label": "哪一層", "codes": {"host": "這台主機", "settings": "設定", "deps": "依賴的服務", "rmf": "調度系統本身", "robots": "機器人"}}
+      ],
+      "count": "_value.0.level", "match": ["_value.0.output~", "_key~"], "state": ["_value.0.level", "_value.0.observedValue"],
+      "note": "每一項是調度系統自己判的（背景每 30 秒檢查一次、60 秒一次完整的）：好、注意、壞；不知道是沒有資料或那個功能沒開，不算壞。怎麼處理照系統寫的"
+    },
     "snapshot": {"label": "即時畫面", "desc": "一幀即時畫面一次看：工作包、distribute 的佇列、distribute 看到的機器人、事件（帶工作包、工作項或機器人只看相關的）",
                  "sections": ["packages", "queue", "fleet", "log"]},
     "packages": {

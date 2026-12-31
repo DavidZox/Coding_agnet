@@ -360,6 +360,38 @@ def t_views_from_snapshot_data():
 
 
 
+def t_health_view():
+    """健康檢查的查法照說明檔讀 GET /api/health（形狀照調度系統 2026-12-30 在模擬錄到的：checks 是 {項目: [一筆]}，level 是好、注意、壞、不知道；
+    不連網路）：開頭照結果數（多的在前）；壞的、注意的、不知道的、好的依序排；名字是那一項的名字；怎麼處理只有壞的與注意的寫；哪一層寫中文；
+    帶對象只看名字有它的（例：一台車的五項）；讀法照說明檔的 note 附在最後"""
+    qc, ac = load("api_query_cmd"), load("_api_common")
+    with open(os.path.join(PROJECT, "skills_system", "rmf_dispatch", "rmf.service.json"), encoding="utf-8") as fh:
+        spec = json.load(fh)
+    ctx = qc.Ctx(ac.Service("rmf", spec), "http://127.0.0.1:9")
+
+    def item(cid, name, level, seen, threshold="", fix=""):
+        return cid, [{"componentId": cid, "componentType": cid.split(".")[0], "status": "pass" if level == "unknown" else level, "level": level,
+                      "observedValue": seen, "threshold": threshold, "output": name, "fix": fix, "time": "2026-12-30T23:43:40+08:00"}]
+    checks = dict([item("host.disk", "磁碟剩餘", "pass", "剩 67.7%", "注意 < 15%、壞 < 5%", "清舊的備份"),
+                   item("host.ntp", "主機校時", "warn", "沒同步", "", "在主機打開校時"),
+                   item("deps.db", "資料庫", "fail", "連不上：OperationalError", "超過 1000 ms 算注意", "先看 docker ps"),
+                   item("deps.mqtt", "MQTT broker", "unknown", "沒開 MQTT", "", "看 broker 的容器"),
+                   item("robots.amr_07.online", "amr_07 連線", "pass", "在線", "", "看車與網路"),
+                   item("robots.amr_07.factsheet", "amr_07 規格（尺寸、最高速度）", "warn", "沒收到（用預設）", "", "看機器人端有沒有送 factsheet")])
+    ctx.cache[("get", "/api/health")] = {"status": "fail", "level": "fail", "time": "2026-12-30T23:43:40+08:00",
+                                         "summary": {"pass": 2, "warn": 2, "fail": 1, "unknown": 1}, "layers": [], "checks": checks}
+    out = qc.run_view(ctx, "health", None, None)
+    lines = out.splitlines()
+    assert first_line(out).startswith("[PASS] 調度系統") and "健康檢查：6 筆（好 2、注意 2、不知道 1、壞 1）" in first_line(out), first_line(out)
+    assert [ln.split("：", 1)[0] for ln in lines[1:7]] == ["- 資料庫", "- 主機校時", "- amr_07 規格（尺寸、最高速度）", "- MQTT broker", "- 磁碟剩餘", "- amr_07 連線"], lines
+    assert lines[1] == "- 資料庫：壞｜看到的 連不上：OperationalError｜門檻 超過 1000 ms 算注意｜怎麼處理 先看 docker ps｜哪一層 依賴的服務", lines[1]
+    assert "怎麼處理 在主機打開校時" in lines[2] and "怎麼處理" not in lines[4] + lines[5] and "哪一層 這台主機" in lines[5], lines
+    assert lines[-1].startswith("（讀法：") and "不知道是沒有資料或那個功能沒開，不算壞" in lines[-1], lines[-1]
+    one = qc.run_view(ctx, "health", "amr_07", None)
+    assert "（只看 amr_07）" in first_line(one) and [ln.split("：", 1)[0] for ln in one.splitlines() if ln.startswith("- ")] == [
+        "- amr_07 規格（尺寸、最高速度）", "- amr_07 連線"], one
+
+
 def t_package_names():
     """工作包的查法列人取的名字、用名字的開頭找得到（〈role〉第一段的評測世界一致：調度系統的快照每一包帶著 task——網頁的標題看它、
     fih_rmf_system 的 ORC-D09——說明檔以前沒列，查法看不到名字、也不能用名字找）；沒有名字的包（舊的網頁格式）那一行不寫名字（假的快照，不連網路）"""

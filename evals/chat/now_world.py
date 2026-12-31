@@ -86,9 +86,12 @@ def build(run_dir):
         f = run / "api" / "before" / f"{sim.route_name(path)}.json"
         if f.exists():
             before[path] = json.loads(f.read_text(encoding="utf-8"))
-    missing = [path for _, path in srcs if sim.route_name(path) not in rows[-1] and path not in before]
+    every = {cfg["state"]["get"], cfg["moving"]["get"]}            # 每一秒都錄的（推送、位置要的兩個路由）：缺了是之前的錄法
+    missing = [path for kind, path in srcs if (kind == "stream" or path in every) and sim.route_name(path) not in rows[-1]]
     if missing:
         raise ValueError(f"錄的那一次沒有 {'、'.join(missing)}（api_query 的查法讀它；之前的錄法沒有即時畫面）：用現在的 sim.py 重錄一次")
+    # 只錄一次的（跑之前的快照）沒有、或錄到 404：那時的版本或錄法還沒有它（例：健康檢查 2026-12-29 起才有）——那一秒的世界就沒有這個路由，查了是 404
+    srcs = [(kind, path) for kind, path in srcs if sim.route_name(path) in rows[-1] or (before.get(path) or {}).get("status", 404) != 404]
     topo = (before.get(cfg["topology"]["get"]) or {}).get("body") or {}
     t = cfg["topology"]
     names = {str(p[t["id"]]): str(p.get(t["name"]) or "") for p in topo.get(t["points"]) or []}

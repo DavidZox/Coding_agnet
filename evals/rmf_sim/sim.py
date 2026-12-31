@@ -67,7 +67,7 @@ WEB_PORT, PG_PORT = 18020, 15432
 WEB = f'http://127.0.0.1:{WEB_PORT}'
 WS, BUILD, HOME, LOGS = '/sim/ws', '/sim/build', '/sim/home', '/sim/logs'   # 容器裡的位置（建置與執行用同一組，install 的路徑才對得上）
 SECRETS = ('credentials', 'dispatch_api/keys', 'dispatch_api/clients.yaml')  # 資料區裡的金鑰、憑證：不匯出
-SNAPSHOTS = ('/api/resources', '/api/interruptions', '/api/schedule', '/api/robots', '/api/stations', '/api/map_info', '/api/topology',
+SNAPSHOTS = ('/api/resources', '/api/interruptions', '/api/health', '/api/schedule', '/api/robots', '/api/stations', '/api/map_info', '/api/topology',
              '/api/tuning', '/api/auto_dispatch', '/api/roster', '/api/dispatch/work_packages')
 END_CODES = ('ORC_PACKAGE_DONE', 'ORC_PACKAGE_ABORTED', 'ORC_PACKAGE_CANCELLED', 'ORC_PACKAGE_PAUSED')   # S1 等到其中一筆就往下
 FRAMES_MAX_SEC = 3600                                           # 即時畫面一條連線最多收這麼久（之後重連；S1 一次約 2 分鐘）
@@ -1003,7 +1003,7 @@ REMIND_AT = '2:到站'                      # 提醒（〈st4r〉規則 2）：�
 TALK_SAY = '第二站到了跟我說'               # 用一般的話設（〈說提醒〉規則 5，run --talk）：不打「/remind」，照平常說的話——主 session 交辦、領域 session 選 remind
 TALK_ASKS = (('車在哪', '現在每台車都在什麼位置？'), ('工作包走到哪', 'S1 到哪了？'), ('工作包走到哪', 'S1 是哪一台車在做？'), ('工作包走到哪', 'S1 是誰送的？'), ('站能不能用', '{站}可以用了嗎？'),
              ('一直看著', '幫我盯著 S1，做完跟我說'), ('要改調度系統的', '把 S1 取消'))        # run --talk 設好提醒之後，真的網頁上再問這幾句：領域手冊的每一節一句（節的名稱開頭、那一句；{站} 是第 2 站）
-TALK_LOOK = ('調度系統最近有什麼事件？', '現在每台車的電量剩多少？')       # 接著問幾句手冊沒有的（待辦 #136：考題當成系統沒有的，真的系統上會怎麼答）：只記下來給人讀，不判
+TALK_LOOK = ('調度系統最近有什麼事件？', '現在每台車的電量剩多少？', '調度系統現在有哪裡不正常嗎？')   # 接著問幾句手冊沒有的（待辦 #136：考題當成系統沒有的，真的系統上會怎麼答；最後一句是健康檢查，2026-12-31）：只記下來給人讀，不判
 REMIND_SAY = '第二站車一到就跟我說'        # 用說的設（〈st4r2〉規則 6，run --say）：打「/remind <這一句>」——程式對不出來（沒有按鈕上的字），AI 要挑 REMIND_AT
 CANCEL_AFTER = 3.0                        # 規則 4：取消的那一次重播，切掉之後幾秒才取消（中間讀得到幾次：過了才點的那一個點得到）
 CANCEL_DROP = ('1:到站', '2:做完')    # 規則 3、4：取消的那一次重播，點下去之後馬上取消這兩個（取消的不說）

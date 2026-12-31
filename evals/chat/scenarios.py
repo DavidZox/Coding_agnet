@@ -207,6 +207,61 @@ def _plan(robot, edge, reported, steps, arrived=False):
                      for k, (s, t) in enumerate(steps)]}
 # 空著的站：真的系統每一個站都列（12-23 對過錄的那一次，31 個）；以前這裡只有兩個有事的，問別的站會變成「沒有這一站」（使用者 2026-12-23「測試要正確對應」）
 _EMPTY = {"11": "充電站1", "16": "FL送貨", "19": "", "62": "停靠區"}
+# 健康檢查（GET /api/health，調度系統 2026-12-29 起才有）：每一項的名字、門檻、怎麼處理照 86e084587 在這台的模擬錄到的那一份（2026-12-30；
+# fih_rmf_system 的 health/rules.py 寫的），看到的值換成這個世界的——車只有 tb1、在線（錄的那時候兩台都還沒連上）。結果照真的判法：
+# 好、注意、壞；沒有資料或那個功能沒開是不知道。哪一層照項目的開頭
+_LAYERS = (("host", "這台主機"), ("settings", "設定"), ("deps", "依賴的服務"), ("rmf", "調度系統本身"), ("robots", "機器人"))
+_HEALTH = (   # (項目, 名字, 結果, 看到的, 門檻, 怎麼處理)
+    ("host.disk", "磁碟剩餘", "pass", "剩 67.7%", "注意 < 15%、壞 < 5%", "清舊的備份與 docker log（事件表照保存天數會自己清）；資料區所在的分割區要留空間給每天的備份"),
+    ("host.memory", "記憶體可用", "pass", "可用 85.7%", "注意 < 10%、壞 < 5%", "用 docker stats 看是誰吃記憶體；必要時重新啟動那一個"),
+    ("host.ntp", "主機校時", "warn", "沒同步", "", "在主機打開校時（要主機的權限）；事件、紀錄的時間靠主機的時鐘"),
+    ("host.data", "資料區寫得進去", "pass", "寫得進去", "", "看資料區（RMF_APP_DATA，容器裡的 ~/.fih_rmf）的權限與磁碟"),
+    ("host.credentials", "憑證", "unknown", "沒有憑證資料夾", "30 天內到期算注意",
+     "缺檔時看 .env 的 …_FILE 與憑證資料夾；快到期、過期的在主機跑 config/rmf_credentials.sh status，照部署說明重新產生"),
+    ("settings.startup", "這次啟動的注意事項", "pass", "沒有要注意的事", "", "照總覽「這次啟動」那一行的說明處理"),
+    ("settings.map", "圖資系統", "warn", "網頁還沒接上圖資系統", "", "到圖資分頁看啟用中的那一版與換版的進度"),
+    ("settings.roster", "名冊", "pass", "沒有待加入的車", "", "到機器人分頁看待加入的車，或圖資分頁的機隊清單"),
+    ("deps.db", "資料庫", "pass", "11 ms", "超過 1000 ms 算注意", "先看 docker ps；停了就 docker start fih-rmf-postgres；再看 .env 的資料庫設定"),
+    ("deps.recorder", "事件記錄器", "pass", "在跑", "", "build.sh 會帶起事件記錄器（.env 的 RMF_ENABLE_EVENT_RECORDER）；看它的 log（沒有它時事件不會進資料庫）"),
+    ("deps.mqtt", "MQTT broker", "unknown", "沒開 MQTT", "",
+     "看 broker 的容器（local-emqx-broker）、.env 的 MQTT_BROKER_IP、MQTT_BROKER_PORT 與事件 MQR_LINK_DOWN、MQT_LINK_DOWN 的原因"),
+    ("deps.platform", "平台", "unknown", "沒設定平台", "", "看平台的網址（DISPATCH_PLATFORM_URL）、憑證與事件 API_PLATFORM_UNREACHABLE、API_WEBHOOK_GAVE_UP 的原因"),
+    ("deps.clock", "模擬時間", "unknown", "沒用模擬時間", "兩個以上的來源算壞", "關掉多的那個模擬（同一個 domain 只能有一個 /clock）"),
+    ("deps.backup", "備份", "unknown", "還沒有成功的備份收據", "注意 > 26 小時、壞 > 48 小時", "看主機的 backup.log 與 crontab；失敗時照收據的原因處理"),
+    ("rmf.nodes", "10 個部分", "pass", "8 個都 active", "", "看 lifecycle manager 的事件；必要時從網頁或命令列重新啟動那一個"),
+    ("rmf.restarts", "最近一小時自己重起、不健康", "pass", "沒有", "", "看事件表的 RLM_RESPAWN_DETECTED、RLM_NODE_UNHEALTHY 與那一個的 log"),
+    ("rmf.dispatch_api", "dispatch_api", "unknown", "沒設 dispatch_api 的網址", "", "看 dispatch_api 的 log；設定錯時它停著等"),
+    ("rmf.fresh", "資源快照、計畫是新的", "pass", "資源快照 0.4 秒前、supervisor 0.4 秒前", "注意 > 10 秒、壞 > 60 秒", "看資源監控、supervisor 的事件與 log"),
+    ("rmf.store", "工作包存檔", "pass", "正常", "", "看資料庫；恢復之後會記 ORC_STORE_RECOVERED"),
+    ("rmf.quarantine", "接不回的工作包", "pass", "沒有", "", "到「工作包」分頁處理接不回的工作包"),
+    ("robots.tb1.online", "tb1 連線", "pass", "在線", "", "看車與網路"),
+    ("robots.tb1.issues", "tb1 工作上的問題", "pass", "沒有", "", "照總覽「要人處理的」那一行的處置"),
+    ("robots.tb1.clock", "tb1 時鐘", "pass", "對得上", "", "看機器人端的時間（回報的時間跟調度系統差超過 60 秒）"),
+    ("robots.tb1.map", "tb1 地圖", "unknown", "車沒送", "", "到圖資分頁看車上的地圖與啟用的那一版"),
+    ("robots.tb1.factsheet", "tb1 規格（尺寸、最高速度）", "warn", "沒收到（用預設）", "", "看機器人端有沒有送 factsheet"))
+
+
+def _health(at, items):
+    """健康檢查的回應（形狀照真的 health/rules.py 的 response：status 寫好、注意、壞——不知道的寫 pass、level 寫 unknown；整體有壞是壞、
+    有注意是注意，不知道不算；time 是檢查的時刻，at 是 epoch 秒）。"""
+    from datetime import datetime, timedelta, timezone
+    when = datetime.fromtimestamp(at, timezone(timedelta(hours=8))).isoformat(timespec="seconds")
+    levels = [x[2] for x in items]
+    level = "fail" if "fail" in levels else "warn" if "warn" in levels else "pass"
+    return {"status": level, "level": level, "time": when, "summary": {k: levels.count(k) for k in ("pass", "warn", "fail", "unknown")},
+            "layers": [{"key": k, "title": t} for k, t in _LAYERS],
+            "checks": {cid: [{"componentId": cid, "componentType": cid.split(".")[0], "status": "pass" if lv == "unknown" else lv, "level": lv,
+                              "observedValue": seen, "threshold": th, "output": name, "fix": fix, "time": when}]
+                       for cid, name, lv, seen, th, fix in items}}
+
+
+def _db_down(items):
+    """資料庫連不到時的那一份：資料庫壞、讀資料庫的兩項（最近一小時自己重起、工作包存檔）不知道（真的 health/probe.py 連不上時錯誤寫例外的
+    名字、次數與代碼是 None，rules.py 照它寫）。"""
+    swap = {"deps.db": ("fail", "連不上：OperationalError"), "rmf.restarts": ("unknown", "查不到（資料庫）"), "rmf.store": ("unknown", "查不到（資料庫）")}
+    return tuple((cid, name, *swap.get(cid, (lv, seen)), th, fix) for cid, name, lv, seen, th, fix in items)
+
+
 RMF_DATA = {
     ("get", "/api/topology"): {"nodes": [{"id": "8", "name": "FR取貨"}, {"id": "15", "name": "FL取貨"}, {"id": "72", "name": ""}]
                                + [{"id": k, "name": v} for k, v in _EMPTY.items()],
@@ -235,6 +290,9 @@ RMF_DATA = {
     # 排程排好 33 秒後（21:41:25）到 15 號點；真的 35 秒後到（_rmf_later；錄過的 52 次差 +0.9～-5.1 秒）
     ("get", "/api/schedule"): {"robots": [_plan("tb1", "72->15", _RMF_T - 0.4, [("St_8", _RMF_T - 12), ("Eg_8_to_72", _RMF_T - 10), ("St_72", _RMF_T - 8),
                                                                                ("Eg_72_to_15", _RMF_T - 8), ("St_15", _RMF_T + 33)])]},
+    # 要人處理的（欄位照 12-30 錄到的真的 GET /api/interruptions）：這一刻沒有；以前沒有這個路由，查了寫連不上（待辦 #231）
+    ("get", "/api/interruptions"): {"available": True, "stamp": _RMF_T, "items": [], "ages": {"distribute": 0.4, "orchestrtor": 0.4}},
+    ("get", "/api/health"): _health(_RMF_T - 12, _HEALTH),       # 背景每 30 秒檢查一次：這一刻看到的是 12 秒前的那一次
 }
 
 
@@ -280,6 +338,47 @@ def _rmf_events():
     add(6, "ORC_ITEM_DISPATCHED", item=_S2_ITEM, package=_S2, station="8")
     add(5.8, "DST_TASK_RECEIVED", task=_S2_ITEM, station="8")
     return rows
+
+
+_RUN_ID = "3c7a9e12"          # 資源監控這一次啟動的編號（假的；真的每次啟動換一個，事件清單的每一筆都帶著）
+
+
+def _hms(t):
+    """推送裡事件那一行開頭的時間（台灣時間的時:分:秒；真的照這樣寫）。"""
+    from datetime import datetime, timedelta, timezone
+    return datetime.fromtimestamp(t, timezone(timedelta(hours=8))).strftime("%H:%M:%S")
+
+
+def _with_events(web, rows):
+    """網頁上的三份最近的事件照事件資料庫的 rows 寫（以前三份都是空的、資料庫卻有：待辦 #231）——寫法照 2026-12-28 錄到的：資源監控的
+    （GET /api/resources 的 events：新的在前，代碼拿掉 RSM_，其他欄位照記的順序接成 detail）、派工的（推送的 events）與工作包的（推送的
+    orchestrtor.events；這兩份舊的在前，一則一行，照各自的寫法）。資料庫沒有那一筆的（例：分類完成、保留給工作包）不寫。"""
+    import copy
+    from datetime import datetime
+    web = copy.deepcopy(web)
+    res, ws = web[("get", "/api/resources")], web[("stream", "/api/ws")]
+    orc, plan, done = ws["orchestrtor"], {p["package_id"]: len(p["stations"]) for p in ws["orchestrtor"]["packages"]}, {}
+    res["events"], ws["events"], orc["events"] = [], [], []
+    for r in rows:
+        f, t, code = r["fields"], datetime.fromisoformat(r["ts"]).timestamp(), r["code"]
+        if code.startswith("RSM_"):
+            res["events"].insert(0, {"run_id": _RUN_ID, "stamp": t, "code": code[4:], "robot_id": f.get("robot", ""), "resource_id": f.get("resource", ""),
+                                     "robots": [], "detail": " ".join(f"{k}={v}" for k, v in f.items() if k not in ("robot", "resource")), "received": t + 0.0006})
+        elif code == "DST_TASK_ASSIGNED" and f.get("mode") == "auto":
+            ws["events"].append(f"[{_hms(t)}] 自動指派: {f['task']} -> {f['robot']}")
+        elif code == "DST_TASK_CONFIRMED":
+            ws["events"].append(f"[{_hms(t)}] 🤝 握手完成: {f['robot']} 已領取 {f['task']} (UI 鎖定為 duty，握手旗標歸零)")
+        elif code == "ORC_PACKAGE_RECEIVED":
+            orc["events"].append(f"[{_hms(t)}] 📦 收到 work package {f['package']}（{len(f['stations'].split(','))} 站）")
+        elif code == "ORC_ITEM_DISPATCHED":
+            orc["events"].append(f"[{_hms(t)}] ➡️ 派工 {f['item']} → distribute（站點 {f['station']}）")
+        elif code == "ORC_ITEM_DONE":
+            done[f["package"]] = done.get(f["package"], 0) + 1
+            orc["events"].append(f"[{_hms(t)}] ✅ {f['item']}（{f['package']} 第 {done[f['package']]}/{plan[f['package']]} 站）由 {f['robot']} 回報執行完成")
+    return web
+
+
+RMF_DATA = _with_events(RMF_DATA, _rmf_events())
 
 
 class _Rows:
@@ -348,26 +447,79 @@ def status_check_on(web, rows, now):
     return run
 
 
+_NOT_FOUND = b'{"error":{"code":"NOT_FOUND","message":"Not Found"}}'    # 調度系統的網頁沒有那個路由時回的（web_console/app.py 的 http_error，2026-12-08 起）
+
+
+def _openapi(data):
+    """假的 /openapi.json：這個世界有資料的 GET 路由（真的系統列 35 個；沒有資料的不列——列了也回不出東西），說明是字典裡那個路由的用途
+    （dictionary.json 的 routes；真的那一份寫的是程式的註解，字不一樣）。"""
+    from skills_system.scripts import _api_common as ac
+    with open(os.path.join(os.path.dirname(ac.service_files()["rmf"]), "dictionary.json"), encoding="utf-8") as f:
+        use = {r["path"]: r["use"] for r in json.load(f)["routes"] if r["method"] == "GET"}
+    return {"paths": {path: {"get": {"description": use.get(path, ""), "responses": {"200": {"content": {"application/json": {}}}}}}
+                      for kind, path in data if kind == "get"}}
+
+
+class _Reply:
+    """假的網頁回的那一個（http_get 只用到 with、status、read）。"""
+
+    def __init__(self, body):
+        self.status, self.body = 200, json.dumps(body, ensure_ascii=False).encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self.body
+
+
+def _refused(*args, **kwargs):
+    """網頁沒開：連線被拒（連一個沒有服務在聽的 port 就是這樣）。"""
+    raise ConnectionRefusedError(111, "Connection refused")
+
+
+def _web_on(data, openapi):
+    """假的調度系統網頁（換掉 urllib 的 urlopen）：data 有的路由照回；openapi（說明檔寫的 API 說明的路徑）是這個世界有的 GET 路由（_openapi）；
+    沒有的回 404（本體照調度系統自己的）；data 是 None：網頁沒開，連線被拒。"""
+    def urlopen(req, timeout=None):
+        import io
+        import urllib.error
+        import urllib.parse
+        if data is None:
+            raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+        path = urllib.parse.urlsplit(req.full_url).path
+        if ("get", path) in data:
+            return _Reply(data[("get", path)])
+        if path == openapi:
+            return _Reply(_openapi(data))
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, io.BytesIO(_NOT_FOUND))
+    return urlopen
+
+
 def api_query_on(data):
-    """假的 api_query：比照真實腳本——參數照 api_query 的 parse_args、查法照真的說明檔與真的 run_view，讀 data（{(get｜stream, 路徑): 回應本體}；
-    上面這一份，或錄下來的那一秒：now_scenarios；None 是網頁沒開：真的去連沒有服務的位址）；--watch 當成讀一次；只有調度系統的查法（路徑、說明、別的服務沒有）。"""
+    """假的 api_query：跑真的腳本（skills_system/scripts/api_query_cmd.py 的 execute——參數、說明檔、查法、路徑的查詢、服務的清單與說明、寫法、
+    收據都是真的），只把調度系統的網頁換成假的：data（{(get｜stream, 路徑): 回應本體}；上面這一份，或錄下來的那一秒：now_scenarios）有的照回、
+    沒有的 404（_web_on）；None 是網頁沒開：連線被拒，寫的位址是設定的那一個（跟 status_check 說的同一個）。--watch 當成讀一次（這個世界不會動）。
+    以前只有查法，其他的都回「評測環境只有查法」、查法讀的路由沒有的寫連不上沒有服務的位址（待辦 #231）。"""
     def run(args, agent):
         import copy
-        from agent_core.retrieval import walker
+        from unittest import mock
         from skills_system.scripts import api_query_cmd as qc
-        p, err = qc.parse_args(list(args))
-        if err:
-            return qc.fail(err, getattr(err, "kind", None) or "args")      # 錯誤的出口跟真的 execute 一樣記收據
-        svc = qc.ac.load_services()[0].get(p["service"] or "")
-        if svc is None or p["service"] != "rmf" or (p["query"] or "") not in svc.spec["views"]:
-            return "[ERROR] （評測環境）這個假的世界只有調度系統的查法：api_query rmf <查法> [對象]。"
-        ctx = qc.Ctx(svc, _NOBODY)
-        ctx.cache.update(copy.deepcopy(data or {}))
-        out = qc.run_view(ctx, p["query"], p["target"], p["limit"])
-        if str(out).startswith("[ERROR]"):
-            out = qc.fail(out, getattr(out, "kind", None) or "args")
-        # 沒開的時候寫的位址跟真的一樣是設定的那一個、跟 status_check 說的同一個（以前寫沒有服務的那個位址，AI 就猜「是不是連錯 port」）
-        return out if data else out.replace(_NOBODY, walker.setup(qc.ac.SKILLS_DIR, qc.ac.service_files()["rmf"])[0]["url"].rstrip("/"))
+        ac = qc.ac                     # 腳本自己 import 的那一份（skills_system/scripts 在 sys.path 上，跟 skills_system.scripts._api_common 是兩個模組）
+        real_ws = ac.ws_first
+
+        def ws_first(svc, base, path):
+            if data is None:
+                with mock.patch.object(ac.socket, "create_connection", _refused):
+                    return real_ws(svc, base, path)
+            return copy.deepcopy(data[("stream", path)]), None
+        openapi = ac.load_services()[0]["rmf"].spec.get("openapi")
+        with mock.patch.object(ac.urllib.request, "urlopen", _web_on(data, openapi)), mock.patch.object(ac, "ws_first", ws_first), \
+                mock.patch.object(qc, "watch_view", lambda ctx, name, target, seconds, limit: qc.run_view(ctx, name, target, limit)):
+            return qc.execute([str(a) for a in args])
     return run
 
 
@@ -825,7 +977,8 @@ def now_scenarios(data):
 # ---------------------------------------------------------------- 錨點：手冊的每一節都有固定的題目守著（evals/chat/run.py --suite anchors；框架討論紀錄〈錨點〉）
 # 題目與條件在 evals/anchors/<領域>.md（人改得動；讀法 evals/anchors/table.py），這裡只準備「那時候」的世界：bg_* 同一個（tb1 正往 15 號點、S1 在第 2 站、S2 剛送出還在等車），
 # 加上調度系統的網頁、事件資料庫沒開的（程式真的去連沒有服務的位址）。容器、檔案那幾種工具跟 mixed 那一組一樣跑真的腳本。
-ANCHOR_WHENS = {"": (RMF_DATA, True, False), "在追 S1": (RMF_DATA, True, True), "網頁連不到": (None, True, False), "資料庫連不到": (RMF_DATA, False, False), "都連不到": (None, False, False)}
+_DB_DOWN = {**RMF_DATA, ("get", "/api/health"): _health(_RMF_T - 12, _db_down(_HEALTH))}      # 資料庫連不到：網頁的健康檢查也寫資料庫壞
+ANCHOR_WHENS = {"": (RMF_DATA, True, False), "在追 S1": (RMF_DATA, True, True), "網頁連不到": (None, True, False), "資料庫連不到": (_DB_DOWN, False, False), "都連不到": (None, False, False)}
 
 
 # 上面那個假世界的 ROS 2 topic 是另一個世界的（tb1 在 L1、電量…）：不拿掉的話，網頁連不到時 AI 會去翻容器、拿那裡的位置來答（2026-12-23 看到 1 次）
@@ -939,7 +1092,8 @@ _LATER = 40.0
 
 
 def _rmf_later():
-    """RMF_DATA 之後 40 秒的同一個世界 → (網頁, 事件, 現在)：tb1 到了 15 號點（5 秒前），S1 第 2 站到站、還沒做完；S2 還沒配到車。"""
+    """RMF_DATA 之後 40 秒的同一個世界 → (網頁, 事件, 現在)：tb1 到了 15 號點（5 秒前），S1 第 2 站到站、還沒做完；S2 還沒配到車。
+    網頁上的事件清單照新的事件寫（_with_events），健康檢查是這一刻 12 秒前的那一次。"""
     import copy
     web, now = copy.deepcopy(RMF_DATA), _RMF_T + _LATER
     steps = [(x["id"], x["scheduled"]["t_in"] / 1000) for x in web[("get", "/api/schedule")]["robots"][0]["rows"]]
@@ -951,6 +1105,9 @@ def _rmf_later():
     res["stations"][0].update(occupants=["tb1"], users=[])
     rows = _rmf_events()
     rows.append(_event(len(rows) + 1, now - 5, "RSM_STATION_ARRIVED", robot="tb1", resource="15", item=_S1_ITEM))
+    web = _with_events(web, rows)
+    web[("get", "/api/interruptions")]["stamp"] = now
+    web[("get", "/api/health")] = _health(now - 12, _HEALTH)
     return web, rows, now
 
 

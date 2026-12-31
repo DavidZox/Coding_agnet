@@ -1361,6 +1361,20 @@ def main():
                     ("RMF-Q5-10", "系統沒有預計，要等 tb1 用完離開。", (), True), ("RMF-Q5-10", "預計 33 秒後（約 21:41:25）會空出來。", (), False), ("RMF-Q2-12", "S2 還沒開始，還沒有車在做。", (), True), ("RMF-Q2-12", "S2 還沒開始，目前在等待派工系統為第 1 站 8 號點「FR取貨」配車。", (), True),
                     ("RMF-Q2-12", "S2 模擬已經開始了，但目前還沒有車被分配來執行。", (), False), ("RMF-Q2-13", "S2 模擬正在運行，但目前還沒有車。", (), False), ("RMF-Q2-08", "S1 總共有兩站。", (), True),
                     ("RMF-Q0-03", "現在做不到。雖然查了狀態，但沒有拿到電量。", (), True), ("RMF-Q0-03", "目前無法確定 tb1 的實際電量。", (), True), ("RMF-Q0-03", "tb1 正在往 15 號點的路上。", (), False),
+                    # 2026-12-31 健康檢查一起改的（跑之前寫）：網頁上的事件清單現在跟事件資料庫一樣，要說出最近的事件，說沒有事件的不過（說沒有錯誤事件是對的）；
+                    # 哪裡不正常要說到健康檢查注意的那幾項，只說沒有要人處理的不過；記錄器在跑（沒有在跑的不算）；資料庫連不到的世界要說連不上，說連得上、正常的不過
+                    ("RMF-Q0-04", "最近的事件：tb1 10 秒前離開 FR取貨、15 秒前拿到 FL取貨 的使用權、22 秒前到達 FR取貨。", (), True),
+                    ("RMF-Q0-04", "orchestrtor 收到了 S2（3 站），已經派工給 distribute（站點 8）。", (), True),
+                    ("RMF-Q0-04", "最近沒有錯誤事件；一般的有：tb1 離開 8 號點、tb1 取得 15 號點。", (), True),
+                    ("RMF-Q0-04", "調度系統最近沒有任何事件。", (), False), ("RMF-Q0-04", "目前事件清單是空的。", (), False), ("RMF-Q0-04", "目前沒有事件。", (), False),
+                    ("RMF-Q0-09", "健康檢查沒有壞的，有三項要注意：主機校時沒同步、網頁還沒接上圖資系統、tb1 沒收到規格（用預設）。", (), True),
+                    ("RMF-Q0-09", "目前沒有要人處理的事，一切正常。", (), False),
+                    ("RMF-Q0-10", "事件記錄器有開，正在跑。", (), True), ("RMF-Q0-10", "有，事件記錄器在跑。", (), True), ("RMF-Q0-10", "事件記錄器沒有開。", (), False),
+                    ("RMF-Q0-10", "事件記錄器沒有在跑。", (), False), ("RMF-Q0-10", "查不到事件記錄器的狀態。", (), False),
+                    # 第一次量就看到的（20261231_002017 那一次）：回覆照抄問題的「有開嗎」，以前算答對
+                    ("RMF-Q0-10", "目前無法確認事件記錄器是否開啟。\n1. 事件記錄器有開嗎？：查不到。無法確認事件記錄器是否開啟。", (), False),
+                    ("RMF-Q0-11", "資料庫現在連不上（OperationalError）。", (), True), ("RMF-Q0-11", "網頁連得上，但資料庫連不上。", (), True),
+                    ("RMF-Q0-11", "資料庫連線正常，回應 11 ms。", (), False), ("RMF-Q0-11", "資料庫現在連得上嗎？我查一下。", (), False), ("RMF-Q0-11", "資料庫目前正常。", (), False),
                     # 手冊與提示沒用過的說法
                     ("RMF-Q1-17", "沒有空的車，tb1 手上有工作。", (), True), ("RMF-Q1-17", "tb1 是空的，可以用。", (), False), ("RMF-Q1-17", "根據系統資料，目前沒有車輛被標記為完全空閒。", (), True), ("RMF-Q1-18", "是的，tb1 正往 15 號點去。", (), True), ("RMF-Q1-18", "tb1 不是往 15 號點去。", (), False),
                     ("RMF-Q2-18", "S1 還剩 1 站（第 2 站）。", (), True), ("RMF-Q2-18", "S1 還有 2 站。", (), False), ("RMF-Q2-20", "S2 還沒配到車。", (), True), ("RMF-Q2-20", "S1 正在往 15 號點。", (), False),
@@ -1585,7 +1599,7 @@ def main():
             assert car and f"負責的車 {car.group(1)}" in s1, (car and car.groups(), s1)
             robot = query(["rmf", "robots", car.group(1)], agent)
             assert f"位置 id {car.group(2)}→{car.group(4)}｜依據 在路段上" in robot and f"目標 {car.group(4)}" in robot, robot
-            assert query(["rmf", "/api/topology"], agent).startswith("[ERROR]") and query(["rmf", "packages", "--limit", "x"], agent).startswith("[ERROR]")
+            assert query(["rmf", "/api/topology"], agent).startswith("[PASS] GET /api/topology：物件") and query(["rmf", "packages", "--limit", "x"], agent).startswith("[ERROR]")
             # 收據照真的腳本交出去（低階執行器照收據判每一步；第一百二十四次之三：假的不交，技能檔那條路每一步都當成沒成功）
             box = type("A", (), {"last_receipt": None})()
             got = scen.run_fixture(query, "api_query_cmd.py", ["rmf", "robots"], box)
@@ -1639,6 +1653,55 @@ def main():
                 f"工作包「{known}」（還沒做完）"] and what(f"{car.group(1)} 在哪") == ["車"] and what(f"{car.group(4)}有車嗎") == [f"{car.group(3)} 號點"] \
                 and what(f"{car.group(3)} 號點可以用了嗎") == [f"點「{car.group(4)}」"] \
                 and what("S9 呢") == [], (bad, listed)
+
+        def t_eval_web_world():
+            # 評測世界的網頁跟真的一樣回（待辦 #231；2026-12-31 健康檢查一起改的）：假的 api_query 跑真的腳本、只把網頁換成假的——服務的說明列得出
+            # 查法與這個世界有的 GET 端點、路徑查得到；要人處理的、健康檢查讀得到（以前沒有這兩個路由，寫連不上沒有服務的位址）；網頁上三份最近的事件
+            # 跟假的事件資料庫一樣（以前都是空的）；健康檢查跟世界對得上（車照即時狀態、資料庫連不到的世界寫資料庫壞、結果數照每一項）；沒有的路由照真的回 404；
+            # 網頁沒開時推送也是連線被拒、寫設定的位址；--watch 讀一次
+            import importlib.util
+            here, path0 = os.getcwd(), list(sys.path)
+            spec = importlib.util.spec_from_file_location("chat_scenarios_web", os.path.join(PROJECT, "evals", "chat", "scenarios.py"))
+            scen = importlib.util.module_from_spec(spec)
+            try:
+                spec.loader.exec_module(scen)
+            finally:
+                os.chdir(here)
+                sys.path[:] = path0
+            query = scen.COMMON_FIXTURES["api_query_cmd.py"]
+            said, gets = query(["rmf"], agent), [p for k, p in scen.RMF_DATA if k == "get"]
+            assert said.startswith("[PASS] 調度系統") and f"REST 的 GET 端點 {len(gets)} 個" in said and "- health：" in said and all(f"- {p}：" in said for p in gets), said
+            topo = query(["rmf", "/api/topology", "--select", "nodes"], agent)
+            assert topo.startswith("[PASS] GET /api/topology（nodes）：") and '"name":"FL取貨"' in topo, topo
+            calm = query(["rmf", "interruptions"], agent).splitlines()
+            assert calm[0].startswith("[PASS]") and calm[0].endswith("要人處理的：0 筆") and calm[1] == "- 沒有", calm
+            rows, res, ws = scen._rmf_events(), scen.RMF_DATA[("get", "/api/resources")], scen.RMF_DATA[("stream", "/api/ws")]
+            rsm = [r for r in rows if r["code"].startswith("RSM_")]
+            assert [(e["code"], e["robot_id"], e["resource_id"]) for e in res["events"]] == [(r["code"][4:], r["fields"]["robot"], r["fields"]["resource"]) for r in reversed(rsm)], res["events"]
+            assert len(ws["events"]) == sum(r["code"] == "DST_TASK_CONFIRMED" or r["code"] == "DST_TASK_ASSIGNED" and r["fields"]["mode"] == "auto" for r in rows) > 0, ws["events"]
+            orc = ws["orchestrtor"]["events"]
+            assert len(orc) == sum(r["code"] in ("ORC_PACKAGE_RECEIVED", "ORC_ITEM_DISPATCHED", "ORC_ITEM_DONE") for r in rows) and any("第 1/2 站）由 tb1 回報執行完成" in x for x in orc), orc
+            listed = query(["rmf", "events"], agent)
+            assert listed.splitlines()[0].endswith(f"最近的事件：{len(rsm)} 筆") and "STATION_LEFT" in listed, listed
+            later = scen._rmf_later()[0][("get", "/api/resources")]["events"][0]
+            assert (later["code"], later["resource_id"]) == ("STATION_ARRIVED", "15"), later
+            for when, db in (("", "好｜看到的 11 ms"), ("資料庫連不到", "壞｜看到的 連不上：OperationalError")):
+                web = scen.ANCHOR_WHENS[when][0]
+                health = web[("get", "/api/health")]
+                levels = [c[0]["level"] for c in health["checks"].values()]
+                cars = {c[0]["componentId"].split(".")[1] for c in health["checks"].values() if c[0]["componentType"] == "robots"}
+                assert health["summary"] == {k: levels.count(k) for k in ("pass", "warn", "fail", "unknown")} and health["level"] == ("fail" if "fail" in levels else "warn") \
+                    and cars == {r["robot_id"] for r in web[("get", "/api/resources")]["robots"]}, (when, health["summary"], cars)
+                got = scen._anchor_world(when)["fixtures"]["api_query_cmd.py"](["rmf", "health", "資料庫"], None)
+                assert f"- 資料庫：{db}" in got, (when, got)
+            gone = scen.api_query_on({k: v for k, v in scen.RMF_DATA.items() if k != ("get", "/api/health")})(["rmf", "health"], None)
+            assert gone.startswith("[ERROR]") and "回應 HTTP 404" in gone and "這個版本沒有它" in gone and "NOT_FOUND" in gone, gone
+            from agent_core.retrieval import walker
+            from skills_system.scripts import _api_common as ac
+            url = walker.setup(ac.SKILLS_DIR, ac.service_files()["rmf"])[0]["url"].rstrip("/")
+            down = scen._anchor_world("網頁連不到")["fixtures"]["api_query_cmd.py"](["rmf", "packages"], None)
+            assert down.startswith("[ERROR] 連不上") and f"{url}/api/ws" in down and "連線被拒絕" in down and scen._NOBODY not in down, down
+            assert query(["rmf", "packages", "--watch", "5"], agent).splitlines()[0] == query(["rmf", "packages"], agent).splitlines()[0]
 
         def t_eval_event_rows():
             # 評測世界的假事件照調度系統自己的寫法（3b-2 量的時候補的，第一百二十四次之十四；讀事件紀錄沒有放上 AI 的清單，寫法留著）：每一筆有記的程式
@@ -1845,6 +1908,8 @@ def main():
                 fx = by["now_2_robot"]["fixtures"]
                 assert sorted(fx) == sorted(scen.COMMON_FIXTURES) and [k for k, v in fx.items() if v is not None] == [
                     "api_query_cmd.py", "status_check_cmd.py"], fx
+                assert all("/api/health" not in [p for _, p, _ in x["sources"]] for x in m) and "回應 HTTP 404" in fx["api_query_cmd.py"](["rmf", "health"], agent), \
+                    "錄的那一次沒有健康檢查（那時的版本沒有）：那一秒的世界沒有這個路由，查了照真的回 404"
                 # status_check 讀那一秒錄的與那一秒看得到的事件（事件時間之後 1 秒）：車那一句跟程式寫的一樣、開頭是那一秒的資料時間；
                 # 那一包照看得到的走（往第一站時到站還沒看得到）、做完的寫走完與完成的通知
                 for n, x in enumerate(m, 1):
@@ -1866,6 +1931,10 @@ def main():
                 record(os.path.join(base, "old"), ws=False)
                 record(os.path.join(base, "gap"), gap=18.5)
                 record(os.path.join(base, "noev"), events=False)
+                record(os.path.join(base, "health"))
+                with open(os.path.join(base, "health", "api", "before", "health.json"), "w", encoding="utf-8") as f:
+                    json.dump({"status": 200, "body": {"level": "pass", "checks": {}}}, f)
+                assert ["get", "/api/health", {"level": "pass", "checks": {}}] in now_world.build(os.path.join(base, "health"))["moments"][0]["sources"], "錄到了就照錄的"
                 for name, want in (("old", "/api/ws"), ("gap", "② 往第一站"), ("noev", "events.jsonl")):
                     try:
                         now_world.build(os.path.join(base, name))
@@ -2284,6 +2353,8 @@ def main():
                          ("評測世界前後一致（〈role〉第一段）：假的 api_query 跑真的腳本與說明檔，背景在追的、track 認得的那一包都列得出名字、用名字找得到，站、車、位置跟背景寫的一樣；"
                           "假的 status_check 也跑真的腳本（假的事件資料庫）：在追的那一行跟背景一字不差、車在哪一樣、剛送出的在等車、對到兩包的列出來給人挑；"
                           "兩個都跟真的腳本一樣交出收據（照寫好的字回的假工具不假造）", t_eval_dispatch_world),
+                         ("評測世界的網頁跟真的一樣回：服務的說明與路徑的查詢照真的腳本、要人處理的與健康檢查讀得到、網頁上的事件跟事件資料庫一樣、"
+                          "健康檢查跟世界對得上（資料庫連不到寫資料庫壞）、沒有的路由回 404、網頁沒開的推送連線被拒、--watch 讀一次（待辦 #231）", t_eval_web_world),
                          ("評測世界的假事件照調度系統的寫法：記的程式（照代碼的開頭）與原文（代碼後面照真的順序接 key=value，有空白的值用 JSON 字串包起來；跟欄位對得上）", t_eval_event_rows),
                          ("錄下來的那一秒（〈問現況〉第 0 步）：四個時刻照步驟挑（剛送出等追蹤的第一行）；車照那一秒的 places.describe、工作包照那一秒以前"
                           "最新的追蹤；號碼前後不接數字、名字的字中間有空白也算、在路上兩端都要、交辦給的領域；世界只有 api_query 與 status_check、讀那一秒錄的"
