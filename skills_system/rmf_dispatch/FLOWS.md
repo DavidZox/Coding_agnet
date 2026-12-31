@@ -18,7 +18,7 @@ review: {"source": "fih_rmf_system 的參考表（docs/manual 產生的 system_r
   - 一輪：追蹤的進度裡一輪叫什麼（地圖的節名；寫成「第 k <節名> <值>」，值是這一輪的紀錄連到那一節的，是導航拓樸上的點就寫點的名字）；
     沒寫就寫「第 k 輪」。要有「重複」。
   - 一輪的意思：進度裡的「第 k <節名>」是什麼（一句白話；AI 與人都會把它當成別的東西時特別要寫清楚）。寫了「一輪」就要寫。
-  - 名字：`代碼 的 欄位`：對象給人看的名字在哪一種紀錄的哪個欄位（沒寫就用對象的值）。
+  - 名字：`代碼 的 欄位`：對象給人看的名字在哪一種紀錄的哪個欄位；系統自己取、紀錄裡沒有寫的固定的名字寫 `代碼 叫「名字」`（有那一種紀錄就叫這個名字，`{欄位}` 換成那一筆的值）。好幾種用「、」隔開；都沒有就用對象的值。
   - 計畫：`代碼 的 欄位`：一開始就寫了要走哪幾輪的那一筆（欄位的值用「,」隔開或是清單）；追蹤的進度寫共幾輪（例：「（2 站）」）。沒有就不寫。
   - 送的人：`代碼 的 欄位`：誰送的在哪一種紀錄的哪個欄位（人問「誰送的」時程式照它說，這一個的紀錄裡沒有就照實說沒有寫）。沒有就不寫。
   - 開始：哪一步到了算有車在做（寫步驟的說法，要是打 ✓ 的一步）。人問「開始了沒」「哪一台車在做」時程式照它直接說；沒寫就不說。
@@ -44,25 +44,26 @@ review: {"source": "fih_rmf_system 的參考表（docs/manual 產生的 system_r
   - 什麼情況怎麼處理：手冊的事。
 
 ## 工作包
-- 是什麼：一個工作包從送出到結束：任務協調一站一站派，每一站配車、授權、車接下、到站、做完；一站一個工作項
+- 是什麼：一個工作包從送出（或調度系統自己開）到結束：任務協調一站一站派，每一站配車、授權、車接下、到站、做完；一站一個工作項
 - 對象：工作包
 - 重複：工作項
 - 一輪：站
 - 一輪的意思：這一包要去的地方，不是車現在的位置
-- 名字：WEB_PLATFORM_SENT 的 task
+- 名字：WEB_PLATFORM_SENT 的 task、ORC_AUTO_CHARGE 叫「{robot} 去充電」、ORC_IDLE_RETURN 叫「{robot} 回待命區」、ORC_REJOIN 叫「{robot} 回最近的點」、ORC_FAULT_PARK 叫「{robot} 失效去檢查點」
 - 計畫：ORC_PACKAGE_RECEIVED 的 stations
 - 送的人：WEB_PLATFORM_SENT 的 actor
 - 開始：配到車
-- 結束：ORC_PACKAGE_ABORTED 中止、ORC_PACKAGE_CANCELLED 取消、WEB_PLATFORM_REJECTED 拒收
-- 一輪的結束：ORC_STATION_SKIPPED 略過、ORC_PACKAGE_RESOLVED decision=skip 略過、ORC_RECONNECT_ASSUMED_DONE 車離線回來當成做完
+- 結束：ORC_PACKAGE_ABORTED 中止、ORC_PACKAGE_CANCELLED 取消、WEB_PLATFORM_REJECTED 拒收、ORC_AUTO_CHARGE_DROPPED 用不到撤掉、ORC_IDLE_RETURN_DROPPED 用不到撤掉、ORC_REJOIN_DROPPED 用不到撤掉、ORC_FAULT_PARK_DROPPED 用不到撤掉、ORC_FAULT_DROPPED 車失效收掉、ORC_HOLD_DROPPED 車暫停派遣收掉、ORC_STOPPED_DROPPED 車停著不做收掉、ORC_RECONNECT_RELEASED 車離線回來停著收掉
+- 一輪的結束：ORC_STATION_SKIPPED 略過、ORC_PACKAGE_RESOLVED decision=skip 略過、ORC_RECONNECT_ASSUMED_DONE 車離線回來當成做完、ORC_STOPPED_DONE 車停在目標站當成做完、ORC_ITEM_ASSUMED_DONE 重新啟動接回後當成做完
 - 暫停：ORC_PACKAGE_PAUSED 步驟失敗或車放掉這一站、ORC_OVERTIME_PAUSED 做太久、ORC_FAULT_PAUSED 車失效、ORC_HOLD_PAUSED 車暫停派遣
 - 暫停的意思：工作包停在這一站，等人處置（重試此站、略過此站或中止）；處置之前沒有車在做這一站
 - 整個的說法：整包、整個工作包、全部、做完、完成、跑完、好了
 - 提醒：到站、做完
-- 依據：參考表的〈工作包狀態〉（送出中、已接受、已指派、執行中、暫停、拒收、已完成、已取消、中止）與〈事件〉的說明；12.7 模擬調度系統 S1 錄到的順序（2026-12-17，兩站、一台車）。握手（DST_HANDSHAKE）只寫車，不當一步：有車接下（DST_TASK_CONFIRMED）是車回答接得下才會記的。平台送的工作包沒有送出那一步（從收下開始），所以計畫照收下那一筆的 stations（網頁送的、平台送的都有）。提醒只列每一站的到站、做完（使用者定的，框架討論紀錄第 5 節〈st4r〉）。12.7 出事的劇本錄到的（2026-12-25）：同一站換車重做、自動重試、重送都用新的工作項再派一次（ORC_ITEM_DISPATCHED 的 attempt），所以同一站的新工作項算同一站重來；略過一站有兩種紀錄：車在做的時候略過記 ORC_STATION_SKIPPED（帶著工作項），暫停之後人選略過記 ORC_PACKAGE_RESOLVED（decision=skip，只帶工作包）。自動調度 K「離線回來後重新確認」開著時（2026-12-26 錄）：車接下這一站之後離線、回來停在那一站待命，任務協調記 ORC_RECONNECT_ASSUMED_DONE、當成做完（推論：完成回報掉了，沒有 ORC_ITEM_DONE），接著派下一站；停在別處記 ORC_RECONNECT_REDISPATCHED、用新的工作項重派同一站（算同一站重來）。暫停（2026-12-27，待辦 #189）照參考表〈工作包狀態〉的「暫停（等處置）」與〈事件〉：轉暫停記 ORC_PACKAGE_PAUSED（某一步失敗、不能再重試，或車丟掉了接下的那一站）、ORC_OVERTIME_PAUSED（做太久，車收到取消、停在原地）、ORC_FAULT_PAUSED（過了第一站車才失效）、ORC_HOLD_PAUSED（車暫停派遣）；處置記 ORC_PACKAGE_RESOLVED：retry 之後用新的工作項重派同一站（算同一站重來）、skip 是一輪的結束、abort 接著記 ORC_PACKAGE_ABORTED（結束）。12.7 出事的劇本錄到的：step_skip 13:45:48 轉暫停、13:45:52 人選略過；overtime 13:51:48 做太久轉暫停，之後沒有人處置
+- 依據：參考表的〈工作包狀態〉（送出中、已接受、已指派、執行中、暫停、拒收、已完成、已取消、中止）與〈事件〉的說明；12.7 模擬調度系統 S1 錄到的順序（2026-12-17，兩站、一台車）。握手（DST_HANDSHAKE）只寫車，不當一步：有車接下（DST_TASK_CONFIRMED）是車回答接得下才會記的。平台送的工作包沒有送出那一步（從收下開始），所以計畫照收下那一筆的 stations（網頁送的、平台送的都有）。提醒只列每一站的到站、做完（使用者定的，框架討論紀錄第 5 節〈st4r〉）。12.7 出事的劇本錄到的（2026-12-25）：同一站換車重做、自動重試、重送都用新的工作項再派一次（ORC_ITEM_DISPATCHED 的 attempt），所以同一站的新工作項算同一站重來；略過一站有兩種紀錄：車在做的時候略過記 ORC_STATION_SKIPPED（帶著工作項），暫停之後人選略過記 ORC_PACKAGE_RESOLVED（decision=skip，只帶工作包）。自動調度 K「離線回來後重新確認」開著時（2026-12-26 錄）：車接下這一站之後離線、回來停在那一站待命，任務協調記 ORC_RECONNECT_ASSUMED_DONE、當成做完（推論：完成回報掉了，沒有 ORC_ITEM_DONE），接著派下一站；停在別處記 ORC_RECONNECT_REDISPATCHED、用新的工作項重派同一站（算同一站重來）。暫停（2026-12-27，待辦 #189）照參考表〈工作包狀態〉的「暫停（等處置）」與〈事件〉：轉暫停記 ORC_PACKAGE_PAUSED（某一步失敗、不能再重試，或車丟掉了接下的那一站）、ORC_OVERTIME_PAUSED（做太久，車收到取消、停在原地）、ORC_FAULT_PAUSED（過了第一站車才失效）、ORC_HOLD_PAUSED（車暫停派遣）；處置記 ORC_PACKAGE_RESOLVED：retry 之後用新的工作項重派同一站（算同一站重來）、skip 是一輪的結束、abort 接著記 ORC_PACKAGE_ABORTED（結束）。12.7 出事的劇本錄到的：step_skip 13:45:48 轉暫停、13:45:52 人選略過；overtime 13:51:48 做太久轉暫停，之後沒有人處置。調度系統自己開的工作包（2026-12-31 讀 8af642c33 的任務協調、錄 12.7 模擬調度系統）：自動調度 D 去充電、C 回待命區、N 與 M 回最近的點、M 失效去檢查點，開的時候記 ORC_AUTO_CHARGE、ORC_IDLE_RETURN、ORC_REJOIN、ORC_FAULT_PARK（帶著工作包、車、站），同一刻就交給派工（ORC_ITEM_DISPATCHED），沒有送出、收下；一站、指定那台車，做完照樣記 ORC_PACKAGE_DONE。收掉（工作包改成已取消）的記法：用不到了（那一站還沒做完、車還沒接下）ORC_AUTO_CHARGE_DROPPED、ORC_IDLE_RETURN_DROPPED、ORC_REJOIN_DROPPED、ORC_FAULT_PARK_DROPPED；車失效 ORC_FAULT_DROPPED；車暫停派遣 ORC_HOLD_DROPPED；車停著不做 ORC_STOPPED_DROPPED；離線回來停著 ORC_RECONNECT_RELEASED（reason=auto；reason=cancelled 是已經取消的工作包，之前就結束了）。當成做完的另外兩種：ORC_STOPPED_DONE（車停在目標站滿一段時間）、ORC_ITEM_ASSUMED_DONE（重新啟動接回之後車停在那一站）。錄到的：charge 去充電的路上車失效 14:31:22 收掉、復位之後再開一包 14:31:36、14:32:25 做完；idle_return 送的做完 16 秒後開回待命區、14:34:57 做完。自己開的在網頁上的名字（工作包的 task）是調度系統自己取的固定的字（去充電、回待命區、回最近的點、失效去檢查點；8af642c33 的任務協調），紀錄裡沒有寫，所以卡寫「叫」那個名字，前面加上車（同一種同時有好幾台時分得出來）。循環充電（E）在同一包裡多派一筆去充電（ORC_CYCLE_CHARGE）、等待點（B）與讓路（I）也是同一包裡多派的一筆，這張卡還沒有寫（待辦）
 
 | 步驟 | 等哪一筆 | 重複 | 意思 |
 |---|---|---|---|
+| 自己開 | ORC_AUTO_CHARGE、ORC_IDLE_RETURN、ORC_REJOIN、ORC_FAULT_PARK | | 調度系統自己開了這個工作包（去充電、回待命區、回最近的點、失效去檢查點；一站、指定那台車），沒有人送，所以沒有送出、收下；開了同一刻就交給派工 |
 | 送出 | WEB_PLATFORM_SENT | | 網頁把這個工作包送出去了，調度系統還沒說收到 |
 | 收下 | ORC_PACKAGE_RECEIVED | | 調度系統收到、建好這個工作包，還沒開始派第 1 站 |
 | 交給派工 | ORC_ITEM_DISPATCHED | ✓ | 這一站的工作交給派工的程式去找車，這時還沒有車 |

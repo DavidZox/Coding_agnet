@@ -1611,7 +1611,7 @@ def main():
                         for k, (name, ended) in enumerate(things):
                             base = {"ts": f"2026-01-01T0{k}:00:00+08:00", "node": "n", "level": "INFO", "line": "x"}
                             out += [{**base, "id": 2 * k + 2, "code": next(iter(flow["ends"])), "fields": {key: f"id-{k}"}}] if ended else []
-                            out.append({**base, "id": 2 * k + 1, "code": flow["label"][0], "fields": {key: f"id-{k}", flow["label"][1]: name}})
+                            out.append({**base, "id": 2 * k + 1, "code": flow["label"][0][0], "fields": {key: f"id-{k}", flow["label"][0][1]: name}})
                         return out
 
                     def close(self):

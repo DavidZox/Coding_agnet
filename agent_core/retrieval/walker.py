@@ -65,22 +65,20 @@ def _waited(sec):
 def codes(flow):
     """對名字時要看的代碼：名字那一種、不重複的步驟（開始與最後一步）、結束的那幾種。"""
     got = {c for st in flow["steps"] if not st["repeat"] for c in st["codes"]} | set(flow["ends"])
-    return sorted(got | ({flow["label"][0]} if flow["label"] else set()))
+    return sorted(got | {c for c, _, _ in flow["label"]})
 
 
 def candidates(flow, maps, rows):
-    """往前看的範圍裡的紀錄（codes 那幾種，新的在前）→ [{key, name, ended, since}]：對象的值、名字（卡的「名字」那一欄，沒有是值本身）、
+    """往前看的範圍裡的紀錄（codes 那幾種，新的在前）→ [{key, name, ended, since}]：對象的值、名字（卡的「名字」：flowcards.named，沒有是值本身）、
     結束了沒（走到最後一步或結束的那幾種）、看得到的最早那一筆的時間；照紀錄的順序（新的在前）。"""
     _, values = flowcards.related(flow, maps)
     last = set(flow["steps"][-1]["codes"]) | set(flow["ends"])
     out = {}
     for r in rows:
-        fields = r.get("fields") or {}
         for key in values(r, flow["object"]):
             c = out.setdefault(key, {"key": key, "name": key, "ended": False})
             c["since"] = r.get("ts")
-            if flow["label"] and r.get("code") == flow["label"][0] and fields.get(flow["label"][1]):
-                c["name"] = str(fields[flow["label"][1]])
+            c["name"] = flowcards.named(flow, r) or c["name"]
             c["ended"] = c["ended"] or r.get("code") in last
     return list(out.values())
 

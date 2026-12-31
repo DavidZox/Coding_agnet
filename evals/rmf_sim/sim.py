@@ -1206,7 +1206,7 @@ def replay(run_dir: Path, meta: dict, root: Path, cut: float | None = None, canc
         return got.get('body') if got.get('status') == 200 else None
     source = Recorded(rows, clock, rebuild)
     flow, _ = card()
-    label = next((v for r, v in zip(source.rows, source.vis) if flow['label'] and r['code'] == flow['label'][0]
+    label = next((v for r, v in zip(source.rows, source.vis) if r['code'] in {c for c, _, _ in flow['label']}
                   and (r.get('fields') or {}).get('package') == meta['package']), None)
     boards, started, finished, restarted, clicked, late, said = [track_board(root, source, get, clock)], None, None, [], [], {}, {}
     for line in lines:
@@ -1312,8 +1312,8 @@ def track_back(text: str, at: float, meta: dict, ix: dict, robots: list[str], no
             out.append(f'通知的開頭看不懂：{text[:40]}')
         elif head.group(1) == says[-1]:
             done = flow['steps'][says[-1]][-1]
-            first = min(t.timestamp() for _, _, t in occurrences(flow))
-            want = (f'{datetime.fromisoformat(done).astimezone().strftime("%H:%M:%S")}，{says[0]}後 {span_text(epoch(done) - first)}'
+            first, said = min(((t.timestamp(), s) for _, s, t in occurrences(flow)), key=lambda x: x[0])   # 從到過的最早那一步算（自己開的工作包沒有送出）
+            want = (f'{datetime.fromisoformat(done).astimezone().strftime("%H:%M:%S")}，{said}後 {span_text(epoch(done) - first)}'
                     f'（{"、".join(f"第 {k} {word} {s}" for k, s in enumerate(spans, 1))}）')
             out += [] if want in body else [f'完成的通知要有「{want}」：{body}']
     else:
@@ -1745,7 +1745,7 @@ def status_report(run_dir: Path, meta: dict) -> dict:
         if not isinstance(moving, dict):
             count['no_moving'] += 1
             moving = None
-        named = any(r['code'] == parts['flow']['label'][0] and any(str((r.get('fields') or {}).get(f)) == package for f in fields)
+        named = any(r['code'] in {c for c, _, _ in parts['flow']['label']} and any(str((r.get('fields') or {}).get(f)) == package for f in fields)
                     for r in source.visible())
         for robot, want in status_said(parts, meta, topo, state, moving, named).items():
             got, head = status.ask(parts, robot, source, get, at), status_head(robot, data_time(parts, state, at))

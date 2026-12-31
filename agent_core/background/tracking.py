@@ -23,7 +23,7 @@ from datetime import datetime
 
 from agent_core.retrieval import flowcards, roster
 from agent_core.retrieval.livestate import Memory
-from agent_core.retrieval.walker import (BAD, OK, TRACKING, Walker, _clock, _ident, _joined, _label, _round_title, _stopped, _tail,
+from agent_core.retrieval.walker import (BAD, OK, RUNNING, TRACKING, Walker, _clock, _ident, _joined, _label, _round_title, _stopped, _tail,
                                          _view, codes, find, line, notes)
 
 REMIND, MISSED = "提醒", "沒等到"              # 提醒的通知：那一步到了（或點的時候已經到了）、這一個結束了還沒到
@@ -253,6 +253,10 @@ class Board:
         self._live()
         self._look(t, self.clock())
         return {"started": t.id}
+
+    def running(self):
+        """還沒做完的每一個（walker.find 的 RUNNING：往前看的範圍裡還沒結束的）→ [{key, name, ended, since}]；不開始追。說的名字對不到時列給人點（track.Service.start）。"""
+        return find(self.flow, self.maps, self.source.recent(codes(self.flow)), RUNNING + self.flow["object"])
 
     def resume(self):
         """從存檔接著追（harness 重新開）：root 底下還在追的（track.json 的 status 是 tracking、同一張卡）每一個照存檔接著讀——留下的紀錄

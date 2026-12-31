@@ -61,11 +61,11 @@ review: {"source": "fih_rmf_system 的設計文件與程式（只讀，701a1774b
 - 依據：resource_monitor.md RSM-D08 的 areas
 
 ## 工作包
-- 是什麼：一次送出的一串站（平台格式；網頁「任務派發」直接送的也是）：任務協調一站一站派，一站一個工作項；狀態有送出中、已接受、已指派、執行中、暫停（等處置）、拒收、已完成、已取消、中止，暫停時等人在「工作包」分頁處置（重試此站、略過此站、中止）
+- 是什麼：一次送出的一串站（平台格式；網頁「任務派發」直接送的也是）：任務協調一站一站派，一站一個工作項；狀態有送出中、已接受、已指派、執行中、暫停（等處置）、拒收、已完成、已取消、中止，暫停時等人在「工作包」分頁處置（重試此站、略過此站、中止）；調度系統也會自己開（自動調度的去充電、回待命區、回最近的點、失效去檢查點：一站、指定那台車，編號是 AUTO- 開頭，沒有送出、收下）
 - 查法：api_query rmf packages（即時畫面的工作包：名字、狀態、走到第幾站、目前的工作項、負責的車；名字的開頭也找得到）
-- 資料：事件 WEB_PLATFORM_SENT、ORC_PACKAGE_RECEIVED、ORC_ITEM_DISPATCHED、ORC_ITEM_DONE、ORC_PACKAGE_PAUSED、ORC_PACKAGE_RESOLVED、ORC_PACKAGE_DONE、ORC_PACKAGE_ABORTED、ORC_PACKAGE_CANCELLED
+- 資料：事件 WEB_PLATFORM_SENT、ORC_PACKAGE_RECEIVED、ORC_AUTO_CHARGE、ORC_IDLE_RETURN、ORC_REJOIN、ORC_FAULT_PARK、ORC_ITEM_DISPATCHED、ORC_ITEM_DONE、ORC_PACKAGE_PAUSED、ORC_PACKAGE_RESOLVED、ORC_PACKAGE_DONE、ORC_PACKAGE_ABORTED、ORC_PACKAGE_CANCELLED
 - 欄位：package 工作包的編號；task 送出那一筆是工作包的名字；stations 要去的站；item 這一站的工作項；station 這一站要去的站；decision 處置（retry 重試此站、skip 略過此站、abort 中止）
-- 依據：參考表的〈工作包狀態〉與〈事件〉（fih_rmf_system 的 docs/manual，f9bd6c614）；12.7 模擬調度系統 S1 錄到的工作包（送出那一筆的 task 是送的工作包的 task）；一步一步等哪一筆寫在流程卡（rmf_dispatch/FLOWS.md）
+- 依據：參考表的〈工作包狀態〉與〈事件〉（fih_rmf_system 的 docs/manual，f9bd6c614）；12.7 模擬調度系統 S1 錄到的工作包（送出那一筆的 task 是送的工作包的 task）；自己開的工作包讀 8af642c33 的任務協調、2026-12-31 錄的去充電與回待命區；一步一步等哪一筆寫在流程卡（rmf_dispatch/FLOWS.md）
 
 ## 工作項
 - 是什麼：工作包裡的一站一站的工作：要去哪一站、配給哪台車、走到哪一步

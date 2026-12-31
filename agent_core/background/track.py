@@ -126,7 +126,8 @@ class Service:
 
     def start(self, target):
         """說的那一段（名字、編號開頭）或按鈕帶的編號 → {started, name} / {already, name} / {choices: [{key, text}], more} /
-        {none: 說法} / {problem: 原因}。好幾組都對到時合在一起列。"""
+        {none: 說法} / {problem: 原因}。好幾組都對到時合在一起列。對不到、又有還沒做完的（Board.running）：none 之外多列 choices（還沒做完的，給人點；
+        說的是「還沒做完的<對象>」本身的不列——就是在問它們）。以前對不到只回 none：系統自己開的（沒有人送、沒有名字的）對不到名字時，人不知道該追哪一個（待辦 #232）。"""
         with self.lock:
             choices, problem = [], ""
             for g in self.groups:
@@ -143,9 +144,11 @@ class Service:
                         "more": max(0, len(choices) - TRACK_CHOICES_MAX)}
             if problem:
                 return {"problem": problem}
-            say = "、".join(f"現在沒有{target}" if target == walker.RUNNING + g.thing else
-                           f"往前 {g.hours:g} 小時的紀錄裡，沒有名字或編號對得到「{target}」的{g.thing}" for g in self.groups)
-            return {"none": say or "沒有設定要追什麼（讀法檔沒有 track 一節）" + (f"：{self.broken}" if self.broken else "")}
+            say = "、".join(missing(target, g.thing, g.hours) for g in self.groups)
+            left = [c for g in self.groups if target != walker.RUNNING + g.thing for c in self._guard(g.board.running, g) or []]
+            return {"none": say or "沒有設定要追什麼（讀法檔沒有 track 一節）" + (f"：{self.broken}" if self.broken else ""),
+                    **({"choices": [{"key": c["key"], "text": walker.choice(c)} for c in left[:TRACK_CHOICES_MAX]],
+                        "more": max(0, len(left) - TRACK_CHOICES_MAX)} if left else {})}
 
     def stop(self, tid):
         with self.lock:
@@ -524,24 +527,36 @@ def unpressed():
     return service().unpressed()
 
 
+def missing(target, thing, hours):
+    """對不到的那一句（Service.start 的 none；評測的假 track 照這一支，evals/chat/scenarios.py）：說的是「還沒做完的<對象>」本身的是現在沒有。"""
+    return f"現在沒有{target}" if target == walker.RUNNING + thing else f"往前 {hours:g} 小時的紀錄裡，沒有名字或編號對得到「{target}」的{thing}"
+
+
+def told(target, got):
+    """Service.start 的回應 → 給 AI／人看的字（第一行 [PASS]／[ERROR]；評測的假 track 照這一支）：開始了、已經在追的、對到好幾個（網頁列成按鈕，點了才開始）
+    都是 [PASS]；讀不到、對不到是 [ERROR] 附下一步——對不到又有還沒做完的（none 與 choices 都有），照實說對不到，再寫還沒做完的列成了按鈕（不替人挑）。"""
+    listed = got.get("choices") or []
+    rows = "\n".join(f"- {c['text']}" for c in listed) + (f"\n（還有 {got['more']} 個沒列）" if got.get("more") else "")
+    if "started" in got:
+        return f"[PASS] 開始追「{got['name']}」：網頁上那一則進度一直更新；做完、結束、出事會另外通知。"
+    if "already" in got:
+        return f"[PASS] 已經在追「{got['name']}」了，做完、結束、出事會另外通知。"
+    if "problem" in got:
+        return f"[ERROR] {got['problem']}。下一步：把這個原因告訴使用者（背景讀不到系統的紀錄，等一下再試）。"
+    if "none" in got:
+        left = (f"還沒做完的有 {len(listed) + (got.get('more') or 0)} 個，列成按鈕給使用者點一個（點了才開始追；不知道是不是其中一個就問使用者，不要替使用者挑）：\n{rows}\n"
+                if listed else "")
+        return f"[ERROR] {got['none']}。{left}下一步：照使用者說的名字或編號的開頭再試一次；不知道是哪一個就問使用者。"
+    return f"[PASS] 「{target}」對到 {len(listed) + (got.get('more') or 0)} 個，列成按鈕給使用者點一個（點了才開始追）：\n{rows}"
+
+
 def run_track(raw):
-    """技能 track（skills_system/<領域>/track.md）：參數是名字或編號的開頭（引號去掉）→ (給 AI／人看的字：第一行 [PASS]／[ERROR], 網頁的事件)。
-    開始了、已經在追的、對到好幾個（網頁列成按鈕，點了才開始）都是 [PASS]；對不到、讀不到是 [ERROR] 附下一步。"""
+    """技能 track（skills_system/<領域>/track.md）：參數是名字或編號的開頭（引號去掉）→ (給 AI／人看的字：told, 網頁的事件)。"""
     target = (raw or "").strip().strip(walker.QUOTES)
     if not target:
         return "[ERROR] 沒有寫要追哪一個：參數寫名字或編號的開頭。", []
     got = service().start(target)
-    events = [{"channel": "track", **got}]
-    if "started" in got:
-        return f"[PASS] 開始追「{got['name']}」：網頁上那一則進度一直更新；做完、結束、出事會另外通知。", events
-    if "already" in got:
-        return f"[PASS] 已經在追「{got['name']}」了，做完、結束、出事會另外通知。", events
-    if "choices" in got:
-        rows = "\n".join(f"- {c['text']}" for c in got["choices"]) + (f"\n（還有 {got['more']} 個沒列）" if got["more"] else "")
-        return f"[PASS] 「{target}」對到 {len(got['choices']) + got['more']} 個，列成按鈕給使用者點一個（點了才開始追）：\n{rows}", events
-    if "problem" in got:
-        return f"[ERROR] {got['problem']}。下一步：把這個原因告訴使用者（背景讀不到系統的紀錄，等一下再試）。", events
-    return f"[ERROR] {got['none']}。下一步：照使用者說的名字或編號的開頭再試一次；不知道是哪一個就問使用者。", events
+    return told(target, got), [{"channel": "track", **got}]
 
 
 def run_remind(raw, svc=None, heard=None):

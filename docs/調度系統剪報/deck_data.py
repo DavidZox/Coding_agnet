@@ -710,7 +710,7 @@ out = {
                  "saved": {k: tsaved[k] for k in ("id", "key", "name", "first", "last", "status")},
                  "id_min": TRACK_ID_MIN, "stale": LIVE_STALE_SEC,
                  "window_h": json.loads((PROJECT / "skills_system/rmf_dispatch/rmf.service.json").read_text(encoding="utf-8"))["events_db"]["window_h"],
-                 "codes": sim.walker.codes(flow), "label": list(flow["label"] or []), "plan": list(flow["plan"] or []),
+                 "codes": sim.walker.codes(flow), "label": next([c, f] for c, f, _ in flow["label"] if f), "called": [[c, n] for c, _, n in flow["label"] if n], "plan": list(flow["plan"] or []),
                  "round_word": flow["round"]},
     "track_runs": track_runs,
     "web": {"shots": [{"title": t, "at": clock(x["at"]), "file": x["file"], "page": x["page"], "size": x["size"]} for (t, _), x in zip(web_picks, shots)],

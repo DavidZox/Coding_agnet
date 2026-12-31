@@ -6,7 +6,7 @@
   2. 系統記下每一件事（事件資料庫：一張表、一個時鐘、一直往上加的編號）；
   3. 照編號往後讀（`agent_core/retrieval/eventdb.py`；像收信：每秒拿一次、一次最多 5 筆、拿滿了接著拿、記下拿到第幾號）；
   4. 每一筆查事件字典（代碼的意思，從調度系統的參考表產生）；
-  5. 照流程卡〈工作包〉走這一包（九步就是九種事件代碼；`agent_core/retrieval/flowcards.py`）；
+  5. 照流程卡〈工作包〉走這一包（卡上十步，每一步等一種或幾種之一的事件代碼；第一步「自己開」是調度系統自己開的工作包才有，S1 從送出開始；`agent_core/retrieval/flowcards.py`）；
   6. 每一秒寫車在哪（導航拓樸＋資源監控 → 一句話；`agent_core/retrieval/places.py`）；
   7. 追的時候每秒記住每一台（狀態記憶，`agent_core/retrieval/livestate.py`）：只在有追的時候讀；
   8. 照流程卡追這一包（`agent_core/background/tracking.py`、`agent_core/background/track.py`）：怎麼開始、一行進度怎麼來、整趟的幾則原文、每一步多快寫上、網頁上長這樣、資料庫重建了也接著追；

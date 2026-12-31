@@ -1,5 +1,5 @@
 """真的網頁走一輪：起一套模擬的調度系統跑 S1，開這份專案的網頁（複製一份，存檔不寫進專案），用無頭的 Chrome 打字、按按鈕，真的模型回答——
-設追蹤與提醒（按「對」）、輸入框寫一句按「記住」（卡片出來按「存」；之後問到同一包，附在答案下面）、照領域手冊的每一節問一句（sim.TALK_ASKS）、回答到一半按「中止」再接著問、
+設追蹤與提醒（按「對」）、打一個對不到的名字追（照實說、列還沒做完的按鈕，按「都不是」）、輸入框寫一句按「記住」（卡片出來按「存」；之後問到同一包，附在答案下面）、照領域手冊的每一節問一句（sim.TALK_ASKS）、回答到一半按「中止」再接著問、
 輸入框上面的狀態列（上下文的 % 跟伺服器算的一樣；點開細項、收起來各拍一張）、等到站與做完的通知、
 開「記住的事」「模型」「系統參數」三頁、「原始文本」點一份、走完之後才打開定期檢查（出廠關：之前的不補發，只說一次關著的時候幾件）、
 看「定期檢查」那一頁（內建的「要人處理」讀過、不是讀不到）、按〈這台主機〉的「檢查」（模擬開著，每一樣都要好）；
@@ -31,6 +31,7 @@ from evals import browser  # noqa: E402
 
 SIZE = (1500, 950)                                      # 網頁的大小（像素）：跟人在筆電上看的差不多
 FOLLOW = '幫我盯著 S1，第二站到了跟我說'
+MISSING = 'S9'                                          # 「/track」對不到的名字（劇本只送 S1）：照實說、列還沒做完的（待辦 #232）
 KEEP = 'S1 是急件'                                     # 輸入框寫這一句、按「記住」（對話裡說「記住…」不會記：第一百一十四次）
 SLOW, STOP_AFTER = 'S1 為什麼這麼久？', 1.5              # 要想比較久的一句；送出後幾秒按「中止」
 IDLE = "sendBtn.textContent === '送出' && !sendBtn.disabled"
@@ -124,6 +125,14 @@ def walk(web: Console, sent: threading.Event) -> list:
     web.page.js("[...document.querySelectorAll('#remind-opts button')].find(b => b.textContent === '對').click(); 1")
     web.page.until("[...chatLog.querySelectorAll('.track-remind.waiting')].length", what='進度下面「等：…」那一行')
     web.shot('按了對')
+    web.ask(f'/track {MISSING}', '追蹤_對不到')
+    told = web.last('system')
+    cands = web.page.js("[...document.querySelectorAll('#track-cands button')].map(b => b.textContent)")
+    head = web.page.js("document.getElementById('track-head').textContent")
+    if '還沒做完的列在下面' not in told or not any('S1' in c for c in cands) or '還沒做完' not in head:
+        sim.fail(f'「/track {MISSING}」要照實說、把還沒做完的 S1 列成按鈕（那一條寫還沒做完的）：{told}｜{head}｜{cands}')
+    web.note(f'對不到：{told}；{head}{"、".join(cands)}')
+    web.page.js("[...document.querySelectorAll('#track-bar button')].find(b => b.textContent === '都不是').click(); 1")
     web.remember(KEEP, '記住')
     spot = web.page.js("[...chatLog.querySelectorAll('.track-remind')].pop().innerText.match(/\\S+ 號點/)[0]")
     for k, (section, text) in enumerate(sim.TALK_ASKS):

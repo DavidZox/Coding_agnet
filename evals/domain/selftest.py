@@ -314,17 +314,19 @@ def dictionary_problems(maps, books, flows, events):
                 for f, to in n["relations"] if to == node and f != skip and f in events.get(code, {}).get("fields", [])]
 
     for fl in flows:
-        where, skip = f"{fl['path']}〈{fl['name']}〉", dict([fl["label"]]) if fl["label"] else {}
+        where, skip = f"{fl['path']}〈{fl['name']}〉", {c: f for c, f, _ in fl["label"] if f}
         for st in fl["steps"]:
             node = fl["repeat"] if st["repeat"] else fl["object"]
             codes(f"{where}「{st['say']}」", st["codes"])
             out.extend(f"{where}「{st['say']}」：{c} 沒有連到{node}的欄位" for c in st["codes"] if c in events and not linked(c, node, skip.get(c)))
         codes(f"{where}結束", list(fl["ends"]))
         out.extend(f"{where}結束：{c} 沒有連到{fl['object']}的欄位" for c in fl["ends"] if c in events and not linked(c, fl["object"], None))
-        for say, pick in (("名字", fl["label"]), ("計畫", fl["plan"])):
-            if pick:
-                codes(f"{where}{say}", pick[:1])
-                filters(f"{where}{say}", pick[:1], pick[1:])
+        for c, f, called in fl["label"]:                       # 名字：那個欄位，或「叫」的名字裡 {欄位} 帶的欄位，事件都要有
+            codes(f"{where}名字", [c])
+            filters(f"{where}名字", [c], [f] if f else re.findall(r"\{(\w+)\}", called))
+        if fl["plan"]:
+            codes(f"{where}計畫", fl["plan"][:1])
+            filters(f"{where}計畫", fl["plan"][:1], fl["plan"][1:])
         if fl["round"] and not any(linked(c, fl["round"], skip.get(c)) for st in fl["steps"] if st["repeat"] for c in st["codes"]):
             out.append(f"{where}一輪：打 ✓ 的步驟都沒有連到{fl['round']}的欄位（一輪叫不出名字）")
         if fl["repeat"] and not any(linked(c, fl["object"], skip.get(c)) and linked(c, fl["repeat"], skip.get(c))
@@ -3081,7 +3083,7 @@ def main():
             assert bad == [] and [c["name"] for c in cards] == ["訂單"], ("給人看的那一節不讀", cards, bad)
             card = cards[0]
             assert (card["object"], card["repeat"], card["round"], card["label"], card["plan"], card["ends"]) == (
-                "訂單", "貨品", "架位", ("Y_IN", "sku"), ("Y_IN", "bins"), {"Y_DROP": "取消"}), card
+                "訂單", "貨品", "架位", [("Y_IN", "sku", None)], ("Y_IN", "bins"), {"Y_DROP": "取消"}), card
             assert [(s["say"], s["codes"], s["repeat"]) for s in card["steps"]] == [
                 ("收單", ["Y_IN"], False), ("揀貨", ["Y_PICK"], True), ("裝箱", ["Y_PACK", "Y_BOX"], True), ("出貨", ["Y_OUT"], False)], card["steps"]
             # 進度用的字都要有解釋（框架討論紀錄〈再確認〉第五十七次）：每一步的意思、一輪的意思；沒寫的指出是哪一步
@@ -3117,6 +3119,13 @@ def main():
                 "w.md〈甲〉：「- 一輪：」與「- 一輪的意思：」要一起寫",
                 "w.md〈甲〉：結束「Y_IN 收單」看不懂或是一步", "w.md〈甲〉：結束「Y_DROP」看不懂或是一步",
                 "w.md〈乙〉：要有一張步驟表，欄位是 步驟｜等哪一筆｜重複｜意思", "w.md〈丙〉：打 ✓ 的步驟要連在一起"], bad
+            # 名字也可以是系統自己取、紀錄裡沒有寫的固定的字（代碼 叫「名字」，{欄位} 換成那一筆的值；待辦 #232：調度系統自己開的工作包在網頁上叫「去充電」）
+            got, bad = flowcards.parse(fc_card.replace("- 名字：Y_IN 的 sku\n", "- 名字：Y_IN 的 sku、Y_AUTO 叫「{cart} 自己補貨」\n"), "f.md")
+            assert bad == [] and got[0]["label"] == [("Y_IN", "sku", None), ("Y_AUTO", None, "{cart} 自己補貨")], (got, bad)
+            assert [flowcards.named(got[0], {"code": c, "fields": f}) for c, f in (("Y_AUTO", {"cart": "c9"}), ("Y_AUTO", {}), ("Y_IN", {"sku": "A-1"}), ("Y_IN", {}), ("Y_OUT", {"sku": "x"}))] \
+                == ["c9 自己補貨", "自己補貨", "A-1", None, None], "叫的名字照那一筆的欄位填（沒有那個欄位就空著）；欄位是空的、不是寫名字的那幾種回 None"
+            got, bad = flowcards.parse(fc_card.replace("- 名字：Y_IN 的 sku\n", "- 名字：Y_AUTO 叫 自己補貨\n"), "f.md")
+            assert got == [] and [b.split("（")[0] for b in bad] == ["f.md〈訂單〉：名字「Y_AUTO 叫 自己補貨」看不懂"], bad
             base = os.path.join(tmp, "flowcard_base")
             for rel, text in (("f/MAP.md", fc_map.replace("；sku → 貨品", "").replace("；bin → 架位", "")), ("f/FLOWS.md", fc_card)):
                 os.makedirs(os.path.dirname(os.path.join(base, rel)), exist_ok=True)
@@ -5593,7 +5602,9 @@ def main():
                     and wrong[0].startswith("[ERROR] 沒有 /tracking 這個指令或技能。名字接近的：/track"), ("/tracking 不是追蹤：照實說、列名字接近的、不叫 AI", wrong)
                 lines = call("/api/send", {"message": "/track 沒有這單"})
                 none = said(lines, "track")
-                assert none == [{"channel": "track", "none": "往前 2 小時的紀錄裡，沒有名字或編號對得到「沒有這單」的訂單"}], none
+                assert len(none) == 1 and none[0]["none"] == "往前 2 小時的紀錄裡，沒有名字或編號對得到「沒有這單」的訂單" and none[0]["more"] == 4 \
+                    and [c["key"] for c in none[0]["choices"]] == [f"ord-1{n:02d}" for n in range(9, 1, -1)] and all(c["text"].endswith("還沒做完") for c in none[0]["choices"]), \
+                    ("對不到：照實說，還沒做完的列成按鈕（最多 TRACK_CHOICES_MAX 個、多的說還有幾個；待辦 #232）", none)
                 assert [e["text"].split("。")[0] for e in said(lines, "tool")] == ["[ERROR] 往前 2 小時的紀錄裡，沒有名字或編號對得到「沒有這單」的訂單"], \
                     said(lines, "tool")
                 # 網頁本身（無頭的 Chrome，evals/browser.py；這台沒有 Chrome 就略過、照實印出來）：一包一則、同一則照讀到的一直更新；通知一則

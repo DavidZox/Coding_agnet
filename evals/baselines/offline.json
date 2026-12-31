@@ -1,8 +1,8 @@
 {
  "chat_selftest": {
   "label": "手動更新（2026-12-31）",
-  "passed": 38,
-  "total": 38
+  "passed": 39,
+  "total": 39
  },
  "containers_sandbox": {
   "label": "標準框架第 1 步後半：容器接開發用沙盒 31 → 33（重播那一題與整套跑完的收據核對）（2026-12-29）",
@@ -50,9 +50,9 @@
   "total": 15
  },
  "rmf_sim_selftest": {
-  "label": "用說的設定期檢查與追蹤一個入口（第一百次）（2026-12-27）",
-  "passed": 20,
-  "total": 20
+  "label": "手動更新（2026-12-31）",
+  "passed": 21,
+  "total": 21
  },
  "skills": {
   "label": "手動更新（2026-12-31）",

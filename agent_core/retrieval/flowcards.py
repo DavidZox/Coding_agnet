@@ -34,6 +34,8 @@ MARK = "✓"
 TROUBLE = ("WARN", "ERROR")                                    # 紀錄自己的等級是這幾種＝出事
 _CODE = re.compile(r"[A-Z][A-Z0-9_]+$")
 _NAME = re.compile(r"([A-Z][A-Z0-9_]+) 的 ([A-Za-z_]\w*)$")
+_CALLED = re.compile(r"([A-Z][A-Z0-9_]+) 叫「([^「」]+)」$")      # 名字：有那一種紀錄就叫這個名字（{欄位} 換成那一筆的值）
+_FILL = re.compile(r"\{([A-Za-z_]\w*)\}")
 _END = re.compile(r"([A-Z][A-Z0-9_]+) (\S+)$")
 _ROUND_END = re.compile(r"([A-Z][A-Z0-9_]+)(?: ([A-Za-z_]\w*)=(\S+))? (\S+)$")   # 一輪的結束：代碼 [欄位=值] 說法
 
@@ -66,8 +68,16 @@ def _check(flow, rows):
         bad.append(f"最後一步不能打 {MARK}（走到最後一步＝整個走完）")
     if bool(marks) != ("重複" in flow["lines"]):
         bad.append(f"有打 {MARK} 的步驟要寫「- 重複：」，寫了就要有打 {MARK} 的步驟")
+    labels = []
+    for part in [p.strip() for p in flow["lines"].get("名字", "").split("、") if p.strip()]:
+        e = _NAME.match(part)
+        c = None if e else _CALLED.match(part)
+        if not (e or c):
+            bad.append(f"名字「{part}」看不懂（寫 代碼 的 欄位，或 代碼 叫「名字」——有那一種紀錄就叫這個名字，{{欄位}} 換成那一筆的值；好幾種用「、」隔開）")
+            continue
+        labels.append((e.group(1), e.group(2), None) if e else (c.group(1), None, c.group(2)))
     found = {}
-    for say in ("名字", "計畫", "送的人"):
+    for say in ("計畫", "送的人"):
         text = flow["lines"].get(say)
         found[say] = _NAME.match(text) if text else None
         if text and not found[say]:
@@ -113,7 +123,7 @@ def _check(flow, rows):
         bad.append(f"開始「{start}」不是步驟表打 {MARK} 的一步（寫步驟的說法：那一步到了就算有車在做）")
     whole = [p.strip() for p in flow["lines"].get("整個的說法", "").split("、") if p.strip()]
     flow.update(object=flow["lines"].get("對象"), repeat=flow["lines"].get("重複"), round=flow["lines"].get("一輪"), round_meaning=flow["lines"].get("一輪的意思"),
-                label=found["名字"].groups() if found["名字"] else None, plan=found["計畫"].groups() if found["計畫"] else None,
+                label=labels, plan=found["計畫"].groups() if found["計畫"] else None,
                 sender=found["送的人"].groups() if found["送的人"] else None,
                 start=start, ends=ends, round_ends=round_ends, pauses=pauses, pause_meaning=flow["lines"].get(PAUSE + "的意思"),
                 steps=steps, remind=[s for s in says if s in asked], whole=whole)
@@ -122,7 +132,7 @@ def _check(flow, rows):
 
 def parse(text, path=""):
     """流程卡的原文 → ([{name, path, lines: {標籤: 內容}, object, repeat, round（一輪叫什麼：地圖的節名，沒寫是 None）, round_meaning（一輪的意思）,
-    label、plan、sender（送的人）: (代碼, 欄位) 或 None, start（哪一步到了算開始做；沒寫是 None）, ends: {代碼: 說法}, round_ends（一輪的結束）: [{code, field, value, say}]（沒有條件的 field、value 是 None）,
+    label（名字）: [(代碼, 欄位, None) 或 (代碼, None, 固定的名字)]（沒寫是 []）, plan、sender（送的人）: (代碼, 欄位) 或 None, start（哪一步到了算開始做；沒寫是 None）, ends: {代碼: 說法}, round_ends（一輪的結束）: [{code, field, value, say}]（沒有條件的 field、value 是 None）,
     pauses（暫停）: {代碼: 說法}（沒寫是 {}）, pause_meaning（暫停的意思；沒寫是 None）,
     steps: [{say, codes, repeat, meaning}], remind（可以設提醒的步驟，照表的順序；沒寫是 []）,
     whole（人說「整個對象」的字；沒寫是 []）}],
@@ -189,10 +199,22 @@ def related(flow, maps):
         return cache[code]
 
     def values(row, node):
-        name = flow["label"][1] if flow["label"] and row.get("code") == flow["label"][0] else None
+        name = next((f for c, f, _ in flow["label"] if f and c == row.get("code")), None)
         got = row.get("fields") or {}
         return [str(got[f]) for f, to in links(row.get("code")) if to == node and f != name and got.get(f) not in (None, "", "-")]
     return links, values
+
+
+def named(flow, row):
+    """這一筆紀錄給對象的名字（卡的「名字」：那個欄位的值，或「叫」的那個名字——{欄位} 換成這一筆的值）；不是寫名字的那幾種、或是空的回 None。
+    walk 與 walker.candidates（對名字、列給人點的）共用：網頁、追蹤、問現況說的是同一個名字。"""
+    fields = row.get("fields") or {}
+    for code, field, called in flow["label"]:
+        if row.get("code") == code:
+            got = str(fields.get(field) or "") if field else _FILL.sub(lambda m: str(fields.get(m.group(1)) or ""), called).strip()
+            if got:
+                return got
+    return None
 
 
 def _plan(value):
@@ -227,8 +249,7 @@ def walk(flow, rows, key, maps):
             continue
         rep = alias.get(rep, rep)
         out["records"] += 1
-        if flow["label"] and code == flow["label"][0] and fields.get(flow["label"][1]):
-            out["name"] = str(fields[flow["label"][1]])
+        out["name"] = named(flow, r) or out["name"]
         if flow["plan"] and code == flow["plan"][0] and out["plan"] is None:
             out["plan"] = _plan(fields.get(flow["plan"][1]))
         if flow["sender"] and code == flow["sender"][0]:

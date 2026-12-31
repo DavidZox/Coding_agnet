@@ -856,11 +856,13 @@ page("tracking")
 steps = FLOW_["steps"]
 first = next(i for i, st in enumerate(steps) if st["repeat"])
 last = max(i for i, st in enumerate(steps) if st["repeat"])
-wid, gap = 1.22, 0.195
+gap = 0.195
+wid = (12.55 - (len(steps) - 1) * gap) / len(steps)                # 卡上幾步就分幾格（十步：一格約 1.08 英吋）
 for i, st in enumerate(steps):
     x = 0.4 + i * (wid + gap)
     chip(s, x, 2.0, wid, 0.48, st["say"], PRO, 11)
-    note(s, x, 2.55, wid, 1.0, st["meaning"], size=8.5)
+    say = re.sub(r"（[^）]*）", "", st["meaning"]) if len(st["meaning"]) > 40 else st["meaning"]   # 太長的拿掉括號裡的例子（全文在流程卡）
+    note(s, x, 2.55, wid, 1.0, say, size=8)
     if i:
         arrow(s, x - gap + 0.02, 2.24, x - 0.02, 2.24)
 x1, x2 = 0.4 + first * (wid + gap), 0.4 + last * (wid + gap) + wid

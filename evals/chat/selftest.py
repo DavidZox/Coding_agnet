@@ -1188,7 +1188,9 @@ def main():
                 for raw, got in (("S1", {"already": "t1", "name": s1[0]}), ("「S2」", {"started": "t2", "name": s2[0]}),
                                  (scen._S2[:8], {"started": "t2", "name": s2[0]}), ("「」", None),
                                  ("模擬", {"choices": [listed(*s2), listed(*s1)], "more": 0}),
-                                 *((x, {"none": f"往前 {hours:g} 小時的紀錄裡，沒有名字或編號對得到「{x}」的工作包"}) for x in ("s1", "S9"))):
+                                 # 對不到又有還沒做完的（待辦 #232）：照實說對不到，還沒做完的兩包一起列成按鈕（真的 Service.start 回 none 與 choices）
+                                 *((x, {"none": f"往前 {hours:g} 小時的紀錄裡，沒有名字或編號對得到「{x}」的工作包", "choices": [listed(*s2), listed(*s1)], "more": 0})
+                                   for x in ("s1", "S9"))):
                     track._service["it"] = Svc(got)
                     fake = scen._bg_state(scen._BG_LINES)["background_skills"]["track"](raw)[0]
                     assert track.run_track(raw)[0] == fake, (raw, track.run_track(raw)[0], fake)
@@ -1653,6 +1655,44 @@ def main():
                 f"工作包「{known}」（還沒做完）"] and what(f"{car.group(1)} 在哪") == ["車"] and what(f"{car.group(4)}有車嗎") == [f"{car.group(3)} 號點"] \
                 and what(f"{car.group(3)} 號點可以用了嗎") == [f"點「{car.group(4)}」"] \
                 and what("S9 呢") == [], (bad, listed)
+
+        def t_eval_auto_world():
+            # 「tb2 在去充電」的世界（待辦 #232；使用者那台 12-31 的紀錄轉的錨點用它）前後一致：網頁的工作包、問現況、追蹤、第一關的名單說的是同一包——
+            # 調度系統自己開的、網頁上叫「去充電」、照卡叫「tb2 去充電」，從「自己開」走、沒有送出與收下；網頁上的事件、健康檢查的車跟這個世界對得上
+            import importlib.util
+            here, path0 = os.getcwd(), list(sys.path)
+            spec = importlib.util.spec_from_file_location("chat_scenarios_auto", os.path.join(PROJECT, "evals", "chat", "scenarios.py"))
+            scen = importlib.util.module_from_spec(spec)
+            try:
+                spec.loader.exec_module(scen)
+            finally:
+                os.chdir(here)
+                sys.path[:] = path0
+            when = "tb2 在去充電"
+            world, web, rows = scen._anchor_world(when), scen.ANCHOR_WHENS[when][0], scen._auto_events()
+            query, status = world["fixtures"]["api_query_cmd.py"], world["fixtures"]["status_check_cmd.py"]
+            listed = query(["rmf", "packages"], None)
+            assert listed.startswith("[PASS] 調度系統") and "工作包：3 筆（RUNNING 3）" in listed and f"- {scen._AUTO}：名字 去充電｜RUNNING｜" in listed and "負責的車 tb2" in listed, listed[:900]
+            car = status(["rmf", "tb2"], None).split("\n")
+            assert car[1] == "tb2：在 62 號點「停靠區」往 11 號點「充電站1」的路上；手上有工作包「tb2 去充電」，要去 11 號點「充電站1」。", car
+            for said in ("去充電", "AUTO-CHARGE-tb2"):
+                got = status(["rmf", said], None).split("\n")
+                assert got[0].startswith("[PASS] 「tb2 去充電」走到哪（") and got[1].endswith("走過的：自己開 ✓ → 第 1 站：交給派工 ✓ → 配到車 ✓ → 授權 ✓ → 有車接下 ✓") \
+                    and "開始了沒：開始了，做的車是 tb2。" in got, (said, got)
+            assert status(["rmf", "還沒做完的工作包"], None).startswith("[PASS] 還沒做完的工作包有 3 個"), "自己開的也算還沒做完的"
+            track = world["state"]["background_skills"]["track"]
+            assert track("還沒做完的工作包")[0].startswith("[PASS] 「還沒做完的工作包」對到 3 個") and track("去充電")[0].startswith("[PASS] 開始追「tb2 去充電」")
+            assert track("自動充電")[0].startswith("[ERROR] 往前 24 小時的紀錄裡，沒有名字或編號對得到「自動充電」的工作包。還沒做完的有 3 個，列成按鈕"), track("自動充電")[0]
+            from agent_core.retrieval import roster, walker
+            parts, _ = walker.setup(agent.base_path, os.path.join(agent.base_path, "rmf_dispatch", "rmf.service.json"))
+            read, bad = roster.read(parts, *world["roster"](parts))
+            assert not bad and "tb2" in read["cars"] and any(c["key"] == scen._AUTO and c["name"] == "tb2 去充電" and not c["ended"] for c in read["things"]), (bad, read)
+            ws, res = web[("stream", "/api/ws")], web[("get", "/api/resources")]
+            assert len(ws["orchestrtor"]["events"]) == sum(r["code"] in ("ORC_PACKAGE_RECEIVED", "ORC_ITEM_DISPATCHED", "ORC_ITEM_DONE", "ORC_AUTO_CHARGE") for r in rows) \
+                and any(x.endswith(f"🔋 tb2 電量低，去充電站 11：開工作包 {scen._AUTO}") for x in ws["orchestrtor"]["events"]), ws["orchestrtor"]["events"]
+            assert [r["id"] for r in rows] == list(range(1, len(rows) + 1)) and [r["ts"] for r in rows] == sorted(r["ts"] for r in rows), "照時間排、重新編號"
+            health = web[("get", "/api/health")]
+            assert {c[0]["componentId"].split(".")[1] for c in health["checks"].values() if c[0]["componentType"] == "robots"} == {r["robot_id"] for r in res["robots"]} == {"tb1", "tb2"}
 
         def t_eval_web_world():
             # 評測世界的網頁跟真的一樣回（待辦 #231；2026-12-31 健康檢查一起改的）：假的 api_query 跑真的腳本、只把網頁換成假的——服務的說明列得出
@@ -2353,6 +2393,8 @@ def main():
                          ("評測世界前後一致（〈role〉第一段）：假的 api_query 跑真的腳本與說明檔，背景在追的、track 認得的那一包都列得出名字、用名字找得到，站、車、位置跟背景寫的一樣；"
                           "假的 status_check 也跑真的腳本（假的事件資料庫）：在追的那一行跟背景一字不差、車在哪一樣、剛送出的在等車、對到兩包的列出來給人挑；"
                           "兩個都跟真的腳本一樣交出收據（照寫好的字回的假工具不假造）", t_eval_dispatch_world),
+                         ("「tb2 在去充電」的世界前後一致（待辦 #232）：網頁的工作包、問現況、追蹤、第一關的名單說的是同一包（網頁叫「去充電」、照卡叫「tb2 去充電」、"
+                          "從「自己開」走）；說「自動充電」對不到時列還沒做完的；網頁上的事件與健康檢查的車跟這個世界對得上", t_eval_auto_world),
                          ("評測世界的網頁跟真的一樣回：服務的說明與路徑的查詢照真的腳本、要人處理的與健康檢查讀得到、網頁上的事件跟事件資料庫一樣、"
                           "健康檢查跟世界對得上（資料庫連不到寫資料庫壞）、沒有的路由回 404、網頁沒開的推送連線被拒、--watch 讀一次（待辦 #231）", t_eval_web_world),
                          ("評測世界的假事件照調度系統的寫法：記的程式（照代碼的開頭）與原文（代碼後面照真的順序接 key=value，有空白的值用 JSON 字串包起來；跟欄位對得上）", t_eval_event_rows),

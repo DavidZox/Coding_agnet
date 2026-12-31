@@ -177,6 +177,49 @@ def s1_rows(package: str, robot: str, stops: list[str]) -> list[dict]:
     add('DST_RESERVATION_RELEASED', robot=robot, reason='completed', package=package)
     return rows
 
+AUTO_T0 = datetime(2026, 12, 31, 14, 31, tzinfo=timezone(timedelta(hours=8)))
+
+
+def auto_rows() -> list[dict]:
+    """照 2026-12-31 錄到的調度系統自己開的工作包（incidents.json 的 charge、idle_return；代碼、欄位、先後跟錄到的一樣，名字換成評測世界沒有的）：
+    amr_07 去充電的路上失效、那一包收掉（ORC_FAULT_DROPPED），復位之後再開一包、做完；中間 amr_08 開回待命區的一包，交給派工了。
+    → (紀錄, 第二包有車接下的那一筆的編號)。"""
+    rows = []
+
+    def add(sec: float, code: str, level: str = 'info', **fields) -> int:
+        rows.append({'id': len(rows) + 1, 'ts': (AUTO_T0 + timedelta(seconds=sec)).isoformat(), 'level': level, 'code': code, 'fields': fields})
+        return len(rows)
+    first, second, idle = 'AUTO-CHARGE-amr_07-1a2b3c4d-1', 'AUTO-CHARGE-amr_07-1a2b3c4d-3', 'AUTO-IDLE-amr_08-1a2b3c4d-2'
+    for sec, pkg, kind in ((17.045, first, 'charge'), (36.545, second, 'charge')):
+        item = f'{pkg}::0::0::1a2b3c4d-{pkg[-1]}'
+        add(sec, 'ORC_AUTO_CHARGE', robot='amr_07', package=pkg, station='c1')
+        add(sec + 0.001, 'ORC_ITEM_DISPATCHED', item=item, package=pkg, station='c1', iteration='0')
+        add(sec + 0.002, 'DST_TASK_RECEIVED', task=item, assign='amr_07', weight='0', station='c1', task_type=kind, task_level='normal')
+        add(sec + 2, 'DST_TASK_ASSIGNED', mode='manual', task=item, robot='amr_07')
+        add(sec + 2.001, 'RSM_STATION_GRANTED', item=item, robot='amr_07', reason='free', resource='c1', waited_sec='0')
+        add(sec + 3, 'DST_AUTH_START', task=item, robot='amr_07', station='c1')
+        taken = add(sec + 3.5, 'DST_TASK_CONFIRMED', task=item, robot='amr_07', station='c1')
+        if pkg == first:
+            add(22.393, 'DST_FAIL_KEPT', task=item, robot='amr_07')
+            add(22.418, 'RSM_FAULT', 'warn', item=item, robot='amr_07', reason='fail')
+            add(22.545, 'ORC_RELEASE_SENT', item=item, reason='fault')
+            add(22.546, 'ORC_FAULT_DROPPED', 'warn', item=item, robot='amr_07', reason='fail', package=pkg)
+            add(22.547, 'DST_ROBOT_RELEASED', task=item, robot='amr_07', reason='fault')
+            add(22.548, 'DST_FAULT_CANCEL', 'warn', task=item, robot='amr_07', online='true')
+            add(30.0, 'ORC_IDLE_RETURN', robot='amr_08', reason='idle', package=idle, station='k1')
+            add(30.001, 'ORC_ITEM_DISPATCHED', item=f'{idle}::0::0::1a2b3c4d-2', package=idle, station='k1', iteration='0')
+            add(30.002, 'DST_TASK_RECEIVED', task=f'{idle}::0::0::1a2b3c4d-2', assign='amr_08', weight='0', station='k1', task_type='park', task_level='normal')
+            add(35.0, 'RSM_FAULT_RESET', robot='amr_07')
+    cut = taken
+    item = f'{second}::0::0::1a2b3c4d-3'
+    add(81.418, 'RSM_STATION_ARRIVED', item=item, robot='amr_07', resource='c1')
+    add(85.474, 'ORC_TASK_FIN_RECEIVED', task=item, robot='amr_07')
+    add(85.475, 'DST_TASK_FIN', task=item, robot='amr_07')
+    add(85.476, 'ORC_ITEM_DONE', item=item, index='1/1', robot='amr_07', station='c1', package=second)
+    add(85.477, 'DST_ROBOT_RELEASED', task=item, robot='amr_07', reason='finished')
+    add(85.545, 'ORC_PACKAGE_DONE', package=second, iterations='1')
+    return rows, cut
+
 
 def t_flow():
     meta = {'package': 'WP_0815', 'robot': 'amr_07', 'stops': ['p0', 'p1']}
@@ -218,6 +261,59 @@ def t_flow():
         real = [json.loads(line) for line in (run / 'events.jsonl').read_text(encoding='utf-8').splitlines() if line.strip()]
         got = sim.against_flow(real, json.loads((run / 'meta.json').read_text(encoding='utf-8')))
         assert got['problems'] == [], (run, got['problems'])
+
+
+def t_auto_package():
+    flow, maps = sim.card()
+    rows, cut = auto_rows()
+    first, second, idle = 'AUTO-CHARGE-amr_07-1a2b3c4d-1', 'AUTO-CHARGE-amr_07-1a2b3c4d-3', 'AUTO-IDLE-amr_08-1a2b3c4d-2'
+    got = sim.against_flow(rows, {'package': second, 'robot': 'amr_07', 'stops': ['c1']})
+    assert got['problems'] == [] and list(got['steps']) == ['自己開', '完成'] and got['name'] == 'amr_07 去充電', \
+        ('自己開的一包：沒有送出、收下，一站做完；名字照卡「叫」的（網頁上的 task 是「去充電」，前面加車）', got)
+    dropped = sim.against_flow(rows, {'package': first, 'robot': 'amr_07', 'stops': ['c1']})
+    assert dropped['ended']['say'] == '車失效收掉' and dropped['rounds'][0]['at'] == '有車接下' and [x['code'] for x in dropped['trouble']] == ['RSM_FAULT'] \
+        and dropped['problems'] == ['沒有走完：停在「有車接下」，車失效收掉了', '第 1 站（c1）停在「有車接下」', '出事：RSM_FAULT'], \
+        ('車失效收掉是結束（收掉的那一筆是結束、不另外算出事；車失效的那一筆照樣是出事）', dropped)
+    end = sim.walker.line(flow, dropped, sim.walker._sec(rows[-1]['ts']))
+    assert end.startswith('「amr_07 去充電」：自己開 ✓ → 第 1 站 c1：交給派工 ✓') and end.endswith('→ 車失效收掉 ✗'), end
+    assert sim.walker.finished(flow, dropped, SimpleNamespace(knows=lambda v: v == 'amr_07')).startswith('做完了沒：沒有做完，車失效收掉了（14:31:22）'), \
+        sim.walker.finished(flow, dropped, SimpleNamespace(knows=lambda v: v == 'amr_07'))
+    seen = rows[:cut]                                                  # 第二包有車接下的那一刻：第一包收掉了、回待命區的那一包剛交給派工
+    recent = [r for r in reversed(seen) if r['code'] in sim.walker.codes(flow)]
+    running = sim.walker.find(flow, maps, recent, sim.walker.RUNNING + flow['object'])
+    assert [c['key'] for c in running] == [second, idle], ('還沒做完的：自己開的也算、收掉的不算', running)
+    assert [c['key'] for c in sim.walker.find(flow, maps, recent, 'AUTO-CHARGE-amr_07')] == [second], '編號的開頭：兩包都對到、還沒做完的只有一包就是它'
+    assert [(c['key'], c['name']) for c in running] == [(second, 'amr_07 去充電'), (idle, 'amr_08 回待命區')], running
+    assert [c['key'] for c in sim.walker.find(flow, maps, recent, '去充電')] == [second], '網頁上的名字（去充電）也對得到：名字裡有它、還沒做完的只有一包'
+    now = sim.walker._sec(seen[-1]['ts']) + 6
+    w = sim.flowcards.walk(flow, seen, second, maps)
+    assert sim.walker.line(flow, w, now) == '「amr_07 去充電」：第 1 站 c1 還沒到站（已等 6 秒）。走過的：自己開 ✓ → 第 1 站：交給派工 ✓ → 配到車 ✓ → 授權 ✓ → 有車接下 ✓', \
+        sim.walker.line(flow, w, now)
+    s1 = s1_rows('WP_0815', 'amr_07', ['p0', 'p1'])                    # 停在目標站當成做完（自動調度 O）、重新啟動接回後當成做完（J）：一輪的結束，接著走下一站
+    for code, say in (('ORC_STOPPED_DONE', '車停在目標站當成做完'), ('ORC_ITEM_ASSUMED_DONE', '重新啟動接回後當成做完')):
+        k = next(i for i, r in enumerate(s1) if r['code'] == 'DST_TASK_CONFIRMED')
+        item = s1[k]['fields']['task']
+        cut_rows = [r for r in s1 if not (r['fields'].get('item', r['fields'].get('task')) == item and r['id'] > s1[k]['id'])]
+        cut_rows.insert(k + 1, {**s1[k], 'id': 90, 'code': code, 'level': 'warn',
+                                'fields': {'item': item, 'robot': 'amr_07', 'package': 'WP_0815', 'station': 'p0', 'index': '1/2'}})
+        got = sim.against_flow(cut_rows, {'package': 'WP_0815', 'robot': 'amr_07', 'stops': ['p0', 'p1']})
+        assert got['rounds'][0]['ended']['say'] == say and got['rounds'][1]['at'] == '做完' and got['ended']['say'] == '完成', (code, got)
+    with tempfile.TemporaryDirectory() as tmp:                         # 說的名字對不到（待辦 #232）：照實說對不到，還沒做完的列成按鈕（不開始追）
+        board = SimpleNamespace(source=SimpleNamespace(recent=lambda wanted: [r for r in reversed(seen) if r['code'] in wanted]),
+                                start=lambda target: None, trackers=[], finished=[])
+        board.running = lambda: sim.walker.find(flow, maps, board.source.recent(sim.walker.codes(flow)), sim.walker.RUNNING + flow['object'])
+        svc = track.Service([track.Group(board, 24, flow['object'])], os.path.join(tmp, 'jobs'))
+        miss = svc.start('S9')
+        assert miss == {'none': '往前 24 小時的紀錄裡，沒有名字或編號對得到「S9」的工作包', 'more': 0,
+                        'choices': [{'key': c['key'], 'text': sim.walker.choice(c)} for c in running]}, miss
+        text = track.told('S9', miss)
+        assert text.startswith('[ERROR] 往前 24 小時的紀錄裡，沒有名字或編號對得到「S9」的工作包。還沒做完的有 2 個，列成按鈕給使用者點一個') \
+            and '- 「amr_07 去充電」' in text and text.endswith('下一步：照使用者說的名字或編號的開頭再試一次；不知道是哪一個就問使用者。'), text
+        asked = svc.start(sim.walker.RUNNING + flow['object'])
+        assert asked == {'none': '現在沒有還沒做完的工作包'}, ('問的就是「還沒做完的」本身：不再列一次', asked)
+    real = sim.tracking.make({'flow': flow, 'maps': maps, 'places': {}, 'words': {}, 'events': {}}, '', SimpleNamespace(
+        recent=lambda wanted: [r for r in reversed(seen) if r['code'] in wanted]), lambda path: None)
+    assert [c['key'] for c in real.running()] == [second, idle], '真的 Board.running 跟上面一樣'
 
 
 class FakeConn:
@@ -1431,6 +1527,9 @@ def t_incidents():
     assert not incidents.fits(ev(1, 'X', 0, package='other'), {'package': '$package'}, who)
     assert not incidents.fits(ev(1, 'X', 0, package=pkg), {'package': '$package'}, {}), '還不知道工作包時不算'
     assert incidents.fits(ev(1, 'X', 0, robot='m2', prev='OFFLINE'), {'robot': '$muted', 'prev': 'OFFLINE'}, who)
+    assert incidents.fits(ev(1, 'X', 0, robot='amr_07'), {'robot': '$robot'}, {'robot': 'amr_07'}), '沒出事的劇本記下要看的那台'
+    assert not incidents.fits(ev(1, 'X', 0, robot='amr_07'), {'robot': '$robot'}, who), '還不知道是哪一台時不算'
+    assert not incidents.fits(ev(1, 'X', 0, robot=''), {'robot': '$fault'}, {}), '還不知道出事的那台時不算（空的欄位也不算對到）'
     assert not incidents.fits(ev(1, 'X', 0, robot='amr_07'), {'robot': '$muted'}, who)
     rows = [ev(1, 'ERC_STARTED', 0, 'info'), ev(2, 'DST_ROBOT_EVICTED', 1, robot='amr_07'), ev(3, 'REG_ROBOT_OFFLINE', 2, robot='amr_07'),
             ev(4, 'REG_ROBOT_OFFLINE', 3, robot='p0'), ev(5, 'DST_ROBOT_EVICTED', 70, robot='amr_07'),
@@ -1469,6 +1568,15 @@ def t_incidents():
     done = incidents.report(k_rows, logs, spec['offline'], who, events)
     assert done['problems'] == [] and done['since'] == round(since, 3) and 'pushed' not in done, done
     assert '模擬車沒有出事的紀錄（logs/bad_fleet.jsonl）' in incidents.report(rows, logs[:2], spec['offline'], who, events)['problems']
+    # 自動調度自己開工作包、插一筆的劇本（injected 寫 false，第一百二十四次之十八）：不叫車出事，沒有出事的紀錄不算錄壞；要看到的照樣核對
+    auto = 'AUTO-IDLE-amr_07-3f2a-1'
+    idle_rows = [ev(1, 'ORC_PACKAGE_DONE', 0, 'info', package=pkg), ev(2, 'ORC_IDLE_RETURN', 16, 'info', package=auto, robot='amr_07', station='p1', reason='idle'),
+                 ev(3, 'ORC_ITEM_DISPATCHED', 16, 'info', item=f'{auto}::0::0::a', package=auto, station='p1'), ev(4, 'ORC_PACKAGE_DONE', 40, 'info', package=auto)]
+    idle_who = {'robot': 'amr_07', 'package': auto}
+    assert incidents.report(idle_rows, logs[:2], spec['idle_return'], idle_who, events)['problems'] == [], '沒叫車出事的劇本'
+    assert incidents.report(idle_rows[:3], logs[:2], spec['idle_return'], idle_who, events)['problems'] == [
+        'ORC_PACKAGE_DONE（{"package": "$package"}）：要 1 筆，只有 0 筆'], '自己開的那一張沒做完照樣指出'
+    assert all(spec[n].get('injected') is False for n in ('idle_return', 'cycle_charge')) and spec['charge'].get('injected', True), spec
     odd = incidents.report(k_rows + [ev(9, 'NO_SUCH_CODE', 99)], logs, spec['offline'], who, events)['problems']
     assert odd == ['事件字典沒有 NO_SUCH_CODE（1 筆）'], odd
     # 擺車（第八十七次）：只擺在路網盡頭的停車位、充電站、工作站；路口、路上的點、排隊位、走道中間的不擺；交通管制區不超過容量，有那兩站的那一區留一個位置
@@ -1538,6 +1646,8 @@ def main():
               "只說到那台車、等級對的那幾筆、寫字典的意思；第一次看之前的不算；要 AI 才挑得出來的記成沒過（量法 4）；變成某個值（離線、暫停派遣中，待辦 #205）程式自己挑、跟用點的一樣", t_checks_said_real),
              ("送的工作包照流程卡〈工作包〉走（照 S1 的樣子做的一包）：走完、一站一輪、站照送的順序、車是那一台、沒有出事；照時間排（幾乎同時的晚到只補時間）；"
               "少一站的做完、少了完成、中途中止、授權逾時換車各指出哪裡；做太久轉暫停照卡暫停著、人選略過那一站接著走（待辦 #189）；本機有錄好的 S1 時也照卡走完", t_flow),
+             ("調度系統自己開的工作包（照 12-31 錄到的去充電、回待命區）：照卡從「自己開」走、沒有送出與收下；車失效收掉是結束；還沒做完的、編號的開頭都找得到；"
+              "停在目標站、重新啟動接回後當成做完是一輪的結束；說的名字對不到時照實說、還沒做完的列成按鈕（待辦 #232）", t_auto_package),
              ("跟著讀（harness 的讀法，假的資料庫一批一批寫進去）：每次最多幾筆、讀滿了接著讀，讀到一半斷線、從記下的編號重連，不漏、不重複；"
               "跟整份匯出的比（只比讀到的那一段，同一個時間點寫法不同也算一樣）：漏了、重複、沒照編號、內容不一樣、多了各指出；"
               "照流程卡走的結果比要比的部分；連不上記下錯；唯讀照錯誤訊息認（別的錯不算擋住）", t_read),

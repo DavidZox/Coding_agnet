@@ -1,5 +1,5 @@
 {
-  "_說明": "框架討論紀錄第八十五次（原本是推來的事件第 2 段，推來的事件 2026-12-27 收起來，錄好的照舊拿來重播定期檢查）：每一個劇本讓評測自己的模擬車（bad_fleet.py）出一種事，錄調度系統真的記下的事件。跑之前寫好，程式照它判：core 是錄成功要看到的（照順序；$fault 是出事的那台車、$package 是送的工作包、$muted 是停發的那幾台；each 是那幾台每一台都要有、within_sec 是第一筆到最後一筆最多幾秒；min 是至少幾筆），一樣都沒有就是沒錄成，不改規則、查原因；chain 是「依時間會看到的事件」（| 是其中一種就算；原本抄自推來的事件表的〈組合〉那一張，表在 git 5a259be），只拿來比對、寫進紀錄，對不上的回去查規則或手冊，不算錄壞；auto_dispatch 是跑之前在調度系統的網頁「自動調度」改的開關與門檻（扮演現場的人，只改這一套模擬）：每一個劇本先照 _現場 的改，劇本自己的（只為了讓那一種事發生的開關與門檻）再蓋上去。",
+  "_說明": "框架討論紀錄第八十五次（原本是推來的事件第 2 段，推來的事件 2026-12-27 收起來，錄好的照舊拿來重播定期檢查）：每一個劇本讓評測自己的模擬車（bad_fleet.py）出一種事，錄調度系統真的記下的事件。跑之前寫好，程式照它判：core 是錄成功要看到的（照順序；$fault 是出事的那台車、$package 是送的工作包、$muted 是停發的那幾台；each 是那幾台每一台都要有、within_sec 是第一筆到最後一筆最多幾秒；min 是至少幾筆），一樣都沒有就是沒錄成，不改規則、查原因；chain 是「依時間會看到的事件」（| 是其中一種就算；原本抄自推來的事件表的〈組合〉那一張，表在 git 5a259be），只拿來比對、寫進紀錄，對不上的回去查規則或手冊，不算錄壞；auto_dispatch 是跑之前在調度系統的網頁「自動調度」改的開關與門檻（扮演現場的人，只改這一套模擬）：每一個劇本先照 _現場 的改，劇本自己的（只為了讓那一種事發生的開關與門檻）再蓋上去；auto_dispatch_mid 是劇本跑到一半（車都在線閒著之後、或劇本寫的那一刻）才在網頁改的（扮演現場的人中途打開或調回來，讓那一種事在知道的時候發生）。injected 寫 false 的劇本不叫模擬車出事（自動調度自己開工作包、插一筆的那幾種：第一百二十四次之十八，使用者「自動調度的部分都請幫我注意」），沒有出事的紀錄不算錄壞；$robot 是劇本記下要看的那台車（不是出事的）。",
   "_現場": {
     "auto_dispatch": {"reconnect_reconcile": true},
     "說明": "扮演現場的設定，每一個劇本都一樣（第八十七次，使用者：離線回來會卡，應該是開關沒開，要避免模擬不夠真實）：只開調度系統手冊寫的「什麼時候打開」對得上這個場域、又不會改掉別的劇本要看的事的。K「離線回來後重新確認」：手冊寫「機器人常短暫斷線、或機器人端會重新啟動的場域」打開；出廠是關的。其他開關照出廠，現場真的開了哪些要使用者確認。"
@@ -79,5 +79,42 @@
       {"code": "ORC_PACKAGE_DONE", "fields": {"package": "$package"}}
     ],
     "chain": ["REG_ROBOT_OFFLINE", "DST_ASSIGN_BLOCKED", "DST_OVERPENDING"]
+  },
+  "charge": {
+    "title": "（自動調度 D）電量低於充電門檻的車閒著：調度系統自己開去充電的工作包；開去的路上車失效、那一張收掉，現場復位之後再開一張、做完（模擬車的電量一直是 85，門檻中途調到 90 才會發生）",
+    "auto_dispatch": {"fault_fail_restart": true},
+    "auto_dispatch_mid": {"auto_charge": true, "charge_below_pct": 90},
+    "core": [
+      {"code": "ORC_AUTO_CHARGE", "fields": {"robot": "$fault"}},
+      {"code": "ORC_FAULT_DROPPED", "fields": {"robot": "$fault"}},
+      {"code": "RSM_FAULT_RESET", "fields": {"robot": "$fault"}},
+      {"code": "ORC_AUTO_CHARGE", "fields": {"package": "$package"}},
+      {"code": "ORC_PACKAGE_DONE", "fields": {"package": "$package"}}
+    ],
+    "chain": ["RSM_FAULT", "ORC_FAULT_DROPPED", "RSM_FAULT_RESET", "ORC_AUTO_CHARGE", "ORC_ITEM_DISPATCHED", "DST_TASK_CONFIRMED", "RSM_STATION_ARRIVED", "ORC_ITEM_DONE", "ORC_PACKAGE_DONE"]
+  },
+  "idle_return": {
+    "title": "（自動調度 C）送的工作包做完、車停在最後一站閒著超過待命容忍時間（15 秒）：調度系統自己開回待命區的工作包、做完",
+    "auto_dispatch": {"idle_return": true, "idle_return_sec": 15},
+    "injected": false,
+    "core": [
+      {"code": "ORC_IDLE_RETURN", "fields": {"robot": "$robot"}},
+      {"code": "ORC_PACKAGE_DONE", "fields": {"package": "$package"}}
+    ],
+    "chain": ["ORC_PACKAGE_DONE", "RSM_IDLE_RETURN", "ORC_IDLE_RETURN", "ORC_ITEM_DISPATCHED", "DST_TASK_CONFIRMED", "RSM_STATION_ARRIVED", "ORC_ITEM_DONE", "ORC_PACKAGE_DONE"]
+  },
+  "cycle_charge": {
+    "title": "（自動調度 E）循環兩輪的工作包，保留的車電量低於充電門檻（90）：第 1 輪做完先在同一包裡多派一筆去充電站，到了之後門檻調回 30（充夠了），接著做第 2 輪、做完",
+    "auto_dispatch": {"cycle_charge": true, "charge_below_pct": 90},
+    "auto_dispatch_mid": {"charge_below_pct": 30},
+    "injected": false,
+    "core": [
+      {"code": "ORC_CYCLE_HOLD", "fields": {"package": "$package"}},
+      {"code": "ORC_CYCLE_CHARGE", "fields": {"package": "$package"}},
+      {"code": "ORC_CYCLE_CHARGE_DONE", "fields": {"package": "$package"}},
+      {"code": "ORC_CYCLE_RESUME", "fields": {"package": "$package"}},
+      {"code": "ORC_PACKAGE_DONE", "fields": {"package": "$package"}}
+    ],
+    "chain": ["RSM_CYCLE_CHARGE", "ORC_CYCLE_HOLD", "ORC_CYCLE_CHARGE", "ORC_CYCLE_CHARGE_DONE", "ORC_CYCLE_RESUME", "ORC_PACKAGE_DONE"]
   }
 }

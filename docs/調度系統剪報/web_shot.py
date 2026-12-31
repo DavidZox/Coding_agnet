@@ -75,7 +75,7 @@ def main(run_dir, out, moments, remind=None, say=False):
     chrome = browser.chrome_path()
     if chrome is None:
         sys.exit("[停下來] 這台沒有 Chrome（google-chrome、chromium）")
-    label = (parts["flow"]["label"] or [None])[0]        # 送出那一筆（名字在它上面）看得到之後才打「/track」，打一次就開始
+    label = next(c for c, f, _ in parts["flow"]["label"] if f)   # 送出那一筆（名字是它的欄位）看得到之後才打「/track」，打一次就開始
     seen = next((v for r, v in zip(board.source.rows, board.source.vis)
                  if r["code"] == label and (r.get("fields") or {}).get("package") == meta["package"]), None)
     if seen is None:

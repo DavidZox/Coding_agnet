@@ -6,7 +6,7 @@
 - 內容（人改的）：讀法檔的 checks 一節（看什麼、多久一次）與 check_add 一節（每一種東西能看哪幾欄＝「可以盯的項目」的選單）。
 - 走一次定期檢查：車斷線那一段（evals/rmf_sim/incidents.py run offline 錄的，要有每秒的清單）照 incidents.replay_checks 重播（不用 docker、不叫 AI），
   加上 MINE 那兩項你加的（跟用點的新增一樣），記下對話裡說的每一則。
-- 走一次追蹤：evals/rmf_sim/page_live.py 最新一次的 report.md（用說的設提醒、按「對」、到了說、做完說的時間與原文）；那一次的截圖
+- 走一次追蹤：evals/rmf_sim/page_live.py 最新一次的 report.md（用說的設提醒、按「對」、到了說、做完說的時間與原文；誰送的、幾點送的照那一次 logs/trajectory.jsonl 裡 status_check 寫的，不照 AI 的回答）；那一次的截圖
   「<編號>_通知_完成.png」（編號跟著 page_live 的步驟變，照名字找）複製到這個資料夾（網頁_追蹤.png）。
 - 收起來的推來的事件：git 5a259be 裡那幾支的行數（git show，只讀）。
 - 用說的設（第一百次）：evals/results 最新一次 watch_ask（26b、e4b）的每一句每一次（runs.jsonl：卡片、誰挑的、AI 寫的理由）——四句的卡片照 26b 第 1 次的原句；
@@ -140,7 +140,8 @@ def tracking_walk(page):
     """page_live 那一次的 report.md：用說的設提醒、到了說、做完說的時間與原文。"""
     rep = (page / "report.md").read_text(encoding="utf-8")
     said = re.search(r"^- (\d\d:\d\d:\d\d) 「(幫我盯著 S1，第二站到了跟我說)」([\d.]+) 秒", rep, re.M)
-    sent = re.search(r"由 (\w+) 在 (\d\d:\d\d:\d\d) 送出", rep)
+    heads = [json.loads(x).get("output_head") or "" for x in (page / "logs" / "trajectory.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    sent = re.search(r"誰送的、幾點送的：(\S+?)，(\d\d:\d\d:\d\d)", "\n".join(heads))   # 程式寫的（status_check），不照 AI 的回答：AI 的寫法會變
     remind = re.search(r"^- (\d\d:\d\d:\d\d) 通知：提醒 (.+)$", rep, re.M)
     done = re.search(r"^- (\d\d:\d\d:\d\d) 通知：完成 (.+)$", rep, re.M)
     if not (said and sent and remind and done):
@@ -593,7 +594,7 @@ def layers():
         raise SystemExit(f"規劃書 15.2 的層 {sorted(who)} 跟 16.3 的 {[r[0] for r in rows]} 對不起來：改規劃書")
     return {"head": head, "rows": rows, "who": who, "order": plan_list(text, "### 16.5 "), "acts_head": acts_head, "acts": acts, "situations": len(codes), "actions": len(now),
             "flow": {"steps": [{"say": s["say"], "repeat": s["repeat"], "meaning": s["meaning"]} for s in fl["steps"]], "round": fl["round"],
-                     "ends": list(fl["ends"].values()), "round_ends": list(dict.fromkeys(x["say"] for x in fl["round_ends"])),
+                     "ends": list(dict.fromkeys(fl["ends"].values())), "round_ends": list(dict.fromkeys(x["say"] for x in fl["round_ends"])),
                      "pauses": list(fl["pauses"].values()), "remind": fl["remind"]},
             "things": things}
 

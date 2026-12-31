@@ -2701,6 +2701,47 @@ REFS = [
      "says": "遮掉（observation masking）：「replacing environment observations older than the window with a placeholder」，想法與動作的紀錄全部留著；LLM 摘要：另一個模型定期把舊的幾輪折成一段摘要，最近幾輪原樣留著。SWE-agent、SWE-bench Verified、五種模型設定。摘要：遮掉「halves cost relative to the Raw Agent while matching」（有時略高於）摘要的解題率。表 1 Qwen3-Coder 480B：原樣 53.4%、遮掉 54.8%、摘要 53.8%；每題成本 1.29、0.61（−52.7%）、0.64（−50.4%）美元。4.4 節：摘要讓軌跡變長——Gemini 2.5 Flash 用摘要平均 52 輪，比遮掉（44 輪）多 15%、比原樣（50 輪）多 4%；作者的解釋：「context summaries act as a reinforcing signal, encouraging the agent to keep going」，圖 4：摘要「mask failure signals that would otherwise prompt earlier termination」。",
      "ours": "對照同一題（2026-12-31）：AI 看了四次 tracking.py，每一次的提煉都寫「輸出中沒有說明 find …」、還把 find 叫成「方法」，答案其實在第 26 行（find 是從 walker import 進來的）——提煉把「這個檔案裡沒有它的定義」這個該換方向的訊號說得很模糊，AI 就一直換行號重看。跟這篇說的「摘要蓋掉失敗的訊號、讓 agent 多跑」像。",
      "note": "量的是寫程式的 agent（SWE-bench）、五種模型設定；它比的是「把舊的對話折成摘要」，我們的提煉是「一次工具輸出照子目標縮短」，不是同一件事，只拿來對照「摘要會蓋掉訊號」。原文在資料夾（CC BY 4.0）。"},
+    {"id": "R250", "topic": "harness", "short": "ReAct：想一步、做一步、看結果再想——推理與動作交錯；推理用來訂、追、改計畫與處理例外，動作去外面拿資料（ICLR 2023）",
+     "title": "ReAct: Synergizing Reasoning and Acting in Language Models",
+     "org": "Princeton、Google Research（Shunyu Yao、Jeffrey Zhao、Dian Yu、Nan Du、Izhak Shafran、Karthik Narasimhan、Yuan Cao）", "kind": "論文（ICLR 2023）", "year": "2023", "found": "2026-12-31",
+     "url": "https://arxiv.org/abs/2210.03629",
+     "more": [],
+     "license": "CC BY 4.0",
+     "copies": [{"file": "原文/R250_arXiv-2210.03629v3.pdf", "title": "ReAct: Synergizing Reasoning and Acting in Language Models",
+                 "authors": "Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan, Yuan Cao",
+                 "source": "https://arxiv.org/abs/2210.03629v3", "version": "2210.03629v3", "license": "CC BY 4.0"}],
+     "says": "摘要：讓模型「generate both reasoning traces and task-specific actions in an interleaved manner」——推理「help the model induce, track, and update action plans as well as handle exceptions」，"
+             "動作「interface with and gather additional information from external sources」；問答與查證（HotpotQA、Fever）接一個簡單的 Wikipedia API，減少只靠想的幻覺與錯誤累積；"
+             "ALFWorld、WebShop 只給一兩個例子，成功率比模仿學習與強化學習的方法高 34、10 個百分點。引言用煮菜比喻：兩個動作之間會想——追進度（切好了，該燒水）、"
+             "遇到例外改計畫（沒有鹽，改用醬油和胡椒）、知道什麼時候要去外面查（麵團怎麼做？上網查）。",
+     "ours": "使用者 2026-12-31 問：業界是不是也先給 AI 一套預設的做法，每次照著做、看結果開放調整、再照預設往下推，一直重複？對照：這就是現在幾乎每一個 agent 的基本迴圈（想 → 做 → 看結果 → 再想）；"
+             "我們的領域 session 也是（選技能 → 程式執行 → 結果太長就提煉 → 看結果決定回報、再選技能），手冊的預設做法是人先寫好的那一條路。",
+     "note": "數字是它在四個測試上量的、用的是 2022 年的模型；「通用的迴圈」是後來的 agent 工具（LangChain、Claude Code 等）普遍照它做，這一篇本身沒有這樣說。原文在資料夾（CC BY 4.0）。"},
+    {"id": "R251", "topic": "harness", "short": "LangChain：先列計畫再照做（plan-and-execute）——計畫的人列幾步、執行的人一步一步做、做完再看要結束還是改計畫",
+     "title": "Plan-and-Execute Agents",
+     "org": "LangChain", "kind": "業界部落格", "year": "2024", "found": "2026-12-31",
+     "url": "https://www.langchain.com/blog/planning-agents",
+     "more": ["https://blog.langchain.com/planning-agents/", "https://langchain-ai.github.io/langgraph/tutorials/plan-and-execute/plan-and-execute/"],
+     "license": "",
+     "copies": [],
+     "says": "兩塊：「A planner, which prompts an LLM to generate a multi-step plan」與「Executor(s), which accept the user query and a step in the plan and invoke 1 or more tools」；"
+             "做完之後用重新計畫的提示再叫一次，「letting it decide whether to finish with a response or whether to generate a follow-up plan」。說是照 Plan-and-Solve 論文與 BabyAGI 改的；"
+             "比 ReAct（每叫一次工具就叫一次大模型）快、省，限制是工具還是一個接一個叫。2024-02-13。",
+     "ours": "同一個問題（使用者 2026-12-31）的另一種做法：計畫由 AI 先列、看結果再改。我們的計畫是人先寫在手冊（預設做法），AI 只在手冊沒寫、照做了拿不到答案時才自己找——比較接近 Flow-of-Action（R131）。",
+     "note": "廠商的部落格；快、省、做得比較好是它說的，沒有附數字。教學頁（langgraph）只讀到轉址，讀的是部落格。"},
+    {"id": "R252", "topic": "harness", "short": "OpenAI deep research：上網做好幾步的研究，照讀到的東西隨時轉向、退回，每一句附出處",
+     "title": "Introducing deep research",
+     "org": "OpenAI", "kind": "官方文件（產品介紹）", "year": "2025", "found": "2026-12-31",
+     "url": "https://openai.com/index/introducing-deep-research/",
+     "more": [],
+     "license": "",
+     "copies": [],
+     "says": "「conducts multi-step research on the internet for complex tasks」：用推理去搜尋、解讀、分析大量的文字、圖與 PDF，「pivoting as needed in reaction to information it encounters」；"
+             "學會「plan and execute a multi-step trajectory to find the data it needs, backtracking and reacting to real-time information where necessary」；"
+             "可以引用來源的特定句子，每一份結果附出處與「a summary of its thinking」。2025-02-02（之後有幾次更新）。",
+     "ours": "使用者 2026-12-31 說的「邊做邊推論、不是事先定下來的」就是這一種：做法是固定的（列要查的 → 查 → 讀 → 看還缺什麼 → 再查），每一步查什麼看上一步讀到的。"
+             "跟之十七的調查鏈（AI 一層一層追 10 個技能）同一類；我們記下的弱點（「這裡沒有」寫得模糊、沒比對兩個來源、步數用完）它用出處與退回處理（待辦 #234）。",
+     "note": "產品介紹，怎麼訓練、每一步怎麼判只寫了大概（用強化學習學會轉向）；讀到的頁面被截斷在約八成，上面只寫讀到的原文。"},
 ]
 
 COMPARE = [

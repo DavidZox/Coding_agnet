@@ -344,7 +344,7 @@ try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dat
     <div class="log" id="chat-log"></div>
 <footer>
   <div id="track-bar">
-    <span>對到好幾個，點一個開始追：</span>
+    <span id="track-head">對到好幾個，點一個開始追：</span>
     <span id="track-cands"></span><span id="track-more"></span>
     <button class="secondary" onclick="trackBar.classList.remove('show')">都不是</button>
   </div>
@@ -594,7 +594,10 @@ function renderEvents(events) {
       else {
         if (ev.already) renderEntry(chatLog, 'system', '追蹤', `已經在追「${ev.name}」了`);
         if (ev.started || ev.already) pollTracking();
-        else if (ev.choices) showTrackChoices(ev);
+        else if (ev.choices) {
+          if (ev.none) renderEntry(chatLog, 'system', '追蹤', `${ev.none}；還沒做完的列在下面，點一個才開始追`);   // 對不到、列的是還沒做完的（待辦 #232）
+          showTrackChoices(ev);
+        }
         else renderEntry(chatLog, 'system', '追蹤', ev.none || ev.problem || '');
       }
     } else if (ev.channel === 'check') {
@@ -1418,7 +1421,9 @@ function showTrackChoices(ev) {
     b.onclick = () => startTrack(c.key);
     box.appendChild(b);
   });
-  document.getElementById('track-more').textContent = ev.more ? `（還有 ${ev.more} 個也對得到，打完整一點的名字或編號）` : '';
+  document.getElementById('track-head').textContent = ev.none ? '還沒做完的，點一個開始追：' : '對到好幾個，點一個開始追：';   // 對不到時列的是還沒做完的
+  document.getElementById('track-more').textContent = !ev.more ? '' : ev.none ? `（還有 ${ev.more} 個還沒做完的沒列）`
+    : `（還有 ${ev.more} 個也對得到，打完整一點的名字或編號）`;
   trackBar.classList.add('show');
 }
 

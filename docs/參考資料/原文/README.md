@@ -1,7 +1,7 @@
 # 原文：允許轉載的論文
 
 > 授權允許轉載（CC BY 4.0、CC BY-SA 4.0）的論文放一份在這裡，原樣沒改；其他的只留網址（`../README.md`）。這一頁由 `../build_index.py` 照 `../refs.py` 產生。
-> 56 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。
+> 57 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。
 
 | 檔案 | 清單 | 論文 | 作者 | 出處與版本 | 授權 |
 |---|---|---|---|---|---|
@@ -61,3 +61,4 @@
 | [R245_arXiv-2405.15793v3.pdf](R245_arXiv-2405.15793v3.pdf) | [R245](../README.md#R245) | SWE-agent: Agent-Computer Interfaces Enable Automated Software Engineering | John Yang, Carlos E. Jimenez, Alexander Wettig, Kilian Lieret, Shunyu Yao, Karthik Narasimhan, Ofir Press | [2405.15793v3](https://arxiv.org/abs/2405.15793v3) | CC BY 4.0 |
 | [R248_arXiv-2402.09727v3.pdf](R248_arXiv-2402.09727v3.pdf) | [R248](../README.md#R248) | A Human-Inspired Reading Agent with Gist Memory of Very Long Contexts | Kuang-Huei Lee, Xinyun Chen, Hiroki Furuta, John Canny, Ian Fischer | [2402.09727v3](https://arxiv.org/abs/2402.09727v3) | CC BY 4.0 |
 | [R249_arXiv-2508.21433v3.pdf](R249_arXiv-2508.21433v3.pdf) | [R249](../README.md#R249) | The Complexity Trap: Simple Observation Masking Is as Efficient as LLM Summarization for Agent Context Management | Tobias Lindenbauer, Igor Slinko, Ludwig Felder, Egor Bogomolov, Yaroslav Zharov | [2508.21433v3](https://arxiv.org/abs/2508.21433v3) | CC BY 4.0 |
+| [R250_arXiv-2210.03629v3.pdf](R250_arXiv-2210.03629v3.pdf) | [R250](../README.md#R250) | ReAct: Synergizing Reasoning and Acting in Language Models | Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan, Yuan Cao | [2210.03629v3](https://arxiv.org/abs/2210.03629v3) | CC BY 4.0 |

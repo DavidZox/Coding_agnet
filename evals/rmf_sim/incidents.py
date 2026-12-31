@@ -100,14 +100,15 @@ def epoch_of(ts: str) -> float:
 
 
 def fits(row: dict, fields: dict, who: dict) -> bool:
-    """一筆事件符不符合 fields：$fault 換成出事的那台、$muted 是停發的那幾台之一、$package 是欄位裡有那個工作包的編號（工作的編號是「工作包::輪::站::…」）。"""
+    """一筆事件符不符合 fields：$fault 換成出事的那台、$robot 是劇本記下要看的那台（沒出事的劇本）、$muted 是停發的那幾台之一、$package 是欄位裡有那個工作包的編號
+    （工作的編號是「工作包::輪::站::…」）。"""
     got = row.get('fields') or {}
     for key, want in fields.items():
         value = str(got.get(key, ''))
         if want == '$package':
             ok = bool(who.get('package')) and who['package'] in value
-        elif want == '$fault':
-            ok = value == who.get('fault')
+        elif want in ('$fault', '$robot'):
+            ok = bool(who.get(want[1:])) and value == who[want[1:]]
         elif want == '$muted':
             ok = value in (who.get('muted') or [])
         else:
@@ -184,7 +185,7 @@ def report(rows: list[dict], log_rows: list[dict], sc: dict, who: dict, events: 
     core = core_check(rows, sc['core'], who)
     dic = sim.against_dictionary(rows, events)
     problems = list(core['problems'])
-    if not hurt:
+    if not hurt and sc.get('injected', True):                       # injected 寫 false 的（自動調度自己做的那幾種）不叫車出事
         problems.append('模擬車沒有出事的紀錄（logs/bad_fleet.jsonl）')
     problems += [f'事件字典沒有 {c}（{n} 筆）' for c, n in dic['unknown'].items()] + [f'已移除的代碼 {c}（{n} 筆）' for c, n in dic['retired'].items()]
     problems += [f'{c} 有字典沒寫的欄位 {"、".join(f)}' for c, f in dic['fields'].items()]
@@ -297,11 +298,7 @@ class Run:
         if status != 200:
             sim.fail(f'名冊帶入失敗：HTTP {status} {str(payload)[:200]}')
         if self.switches:
-            status, payload, _ = sim.http('PUT', '/api/auto_dispatch', {'values': self.switches}, cookie=admin)
-            self.note('網頁「自動調度」改開關（admin01；現場的設定加這個劇本的）', values=self.switches, status=status)
-            if status != 200:
-                sim.fail(f'改自動調度失敗：HTTP {status} {str(payload)[:300]}')
-            time.sleep(6)                               # 各部分最慢約 5 秒讀到新的值
+            self.switch(self.switches, '網頁「自動調度」改開關（admin01；現場的設定加這個劇本的）')
         shutil.copy2(FLEET_FILE, self.dir / 'logs' / FLEET_FILE.name)   # 不用 docker cp：開機前多掛了車隊清單時 docker cp 會失敗（唯讀的掛載）
         cars = ','.join(f'{rid}:{at}' for rid, at in zip(self.robots, self.starts))
         logs = sim.LOGS
@@ -315,10 +312,20 @@ class Run:
             sim.wait(f'{rid} 在線、閒著', lambda r=rid: sim.robot_ready(r), 120)
         sim.snapshot(self.dir, 'before')
 
-    def send(self, candidates: list[str]) -> str:
+    def switch(self, values: dict, what: str) -> None:
+        """扮演現場的人在網頁「自動調度」改開關與門檻（admin01，只改這一套模擬）：要回 200；各部分最慢約 5 秒讀到新的值。"""
+        status, payload, _ = sim.http('PUT', '/api/auto_dispatch', {'values': values}, cookie=sim.login('admin01', 'admin'))
+        self.note(what, values=values, status=status)
+        if status != 200:
+            sim.fail(f'改自動調度失敗：HTTP {status} {str(payload)[:300]}')
+        time.sleep(6)
+
+    def send(self, candidates: list[str], rounds: int = 1) -> str:
+        """送一個兩站的工作包（operator01）；rounds 大於 1 是循環幾輪（平台格式的 repeat.count）。"""
         operator = sim.login('operator01', 'operator')
         doc = sim.platform_doc(self.map_id, self.stops, candidates[0])
-        doc.update(task=f'評測 {self.name}：兩站', x_candidate_robots=candidates)
+        doc.update(task=f'評測 {self.name}：兩站' + (f'、{rounds} 輪' if rounds > 1 else ''), x_candidate_robots=candidates,
+                   **({'repeat': {'count': rounds}} if rounds > 1 else {}))
         status, payload, _ = sim.http('POST', '/api/work_packages', doc, cookie=operator)
         self.note('送出工作包（operator01）', package=doc['work_package_id'], stops=self.stops, candidates=candidates, status=status)
         if status != 200 or not sim.sent(payload):
@@ -428,10 +435,54 @@ def s_storm(run: Run) -> None:
     observe_end(run, run.who['package'])
 
 
+def s_charge(run: Run) -> None:
+    """自動調度 D：車都閒著之後才打開（門檻 90，模擬車的電量一直是 85）→ 第一張去充電的工作包，車接下之後失效 → 那一張收掉 → 現場復位 → 再開一張、做完。"""
+    run.switch(run.sc['auto_dispatch_mid'], '網頁「自動調度」打開自動充電（扮演現場的人中途打開）')
+    first = run.feed.wait('調度系統自己開去充電的工作包', 'ORC_AUTO_CHARGE', 120)
+    x = first['fields']['robot']
+    run.who['fault'] = x
+    got = run.feed.wait(f'{x} 接下去充電那一站', 'DST_TASK_CONFIRMED', 60, since=first['id'], robot=x)
+    time.sleep(1)
+    run.tell({'robot': x, 'do': 'fail'})
+    run.feed.wait('車失效：自己開的工作包收掉', 'ORC_FAULT_DROPPED', 60, since=got['id'], robot=x)
+    time.sleep(3)
+    run.tell({'robot': x, 'do': 'reset'})
+    reset = run.feed.wait(f'{x} 現場復位', 'RSM_FAULT_RESET', 60, since=got['id'], robot=x)
+    again = run.feed.wait(f'{x} 再開一張去充電的工作包', 'ORC_AUTO_CHARGE', 120, since=reset['id'], robot=x)
+    run.who['package'] = again['fields']['package']
+    run.feed.wait('去充電的工作包做完', 'ORC_PACKAGE_DONE', 300, since=again['id'], who=run.who, package='$package')
+    run.note('工作包結束', code='ORC_PACKAGE_DONE', package=run.who['package'])
+
+
+def s_idle_return(run: Run) -> None:
+    """自動調度 C：送一個兩站的工作包、做完 → 車停在最後一站閒著超過待命容忍時間 → 調度系統自己開回待命區的工作包、做完。"""
+    x = run.robots[0]
+    pkg = run.send([x])
+    done = run.feed.wait('送的工作包做完', 'ORC_PACKAGE_DONE', 300, who=run.who, package='$package')
+    run.note('送的工作包做完', code='ORC_PACKAGE_DONE', package=pkg)
+    back = run.feed.wait(f'{x} 閒著太久：調度系統自己開回待命區的工作包', 'ORC_IDLE_RETURN', 120, since=done['id'], robot=x)
+    run.who.update(robot=x, package=back['fields']['package'], sent=pkg)
+    run.feed.wait('回待命區的工作包做完', 'ORC_PACKAGE_DONE', 300, since=back['id'], who=run.who, package='$package')
+    run.note('工作包結束', code='ORC_PACKAGE_DONE', package=run.who['package'])
+
+
+def s_cycle_charge(run: Run) -> None:
+    """自動調度 E：循環兩輪的工作包 → 第 1 輪做完，同一包裡多派一筆去充電站 → 到了之後門檻調回 30（充夠了）→ 第 2 輪、做完。"""
+    pkg = run.send([run.robots[0]], rounds=2)
+    run.feed.wait('第 1 輪做完、先不派下一輪', 'ORC_CYCLE_HOLD', 300, who=run.who, package='$package')
+    run.feed.wait('同一包裡多派一筆去充電站', 'ORC_CYCLE_CHARGE', 120, who=run.who, package='$package')
+    arrived = run.feed.wait('到了充電站', 'ORC_CYCLE_CHARGE_DONE', 180, who=run.who, package='$package')
+    run.switch(run.sc['auto_dispatch_mid'], '網頁「自動調度」把充電門檻調回來（扮演現場的人：充夠了）')
+    run.feed.wait('接著派第 2 輪', 'ORC_CYCLE_RESUME', 60, since=arrived['id'], who=run.who, package='$package')
+    run.feed.wait('工作包做完', 'ORC_PACKAGE_DONE', 300, since=arrived['id'], who=run.who, package='$package')
+    run.note('工作包結束', code='ORC_PACKAGE_DONE', package=pkg)
+
+
 SCENARIOS = {'offline': (s_offline, []), 'fault': (s_fault, []), 'step_skip': (s_step_skip, []),
              'auth_skip': (lambda r: auth_then(r, 'skip', 'ORC_STATION_SKIPPED'), []),
              'auth_resend': (lambda r: auth_then(r, 'resend', 'ORC_STATION_RESENT'), []),
-             'overtime': (s_overtime, []), 'storm': (s_storm, STORM)}
+             'overtime': (s_overtime, []), 'storm': (s_storm, STORM),
+             'charge': (s_charge, []), 'idle_return': (s_idle_return, []), 'cycle_charge': (s_cycle_charge, [])}
 
 
 def read_jsonl(path: Path) -> list[dict]:
@@ -652,7 +703,8 @@ def cmd_list(_args) -> None:
     site = site_switches()
     say(f'每一個劇本先照現場的設定改「自動調度」：{json.dumps(site, ensure_ascii=False) if site else "沒有（照出廠）"}')
     for name, sc in load_spec().items():
-        say(f'{name}：{sc["title"]}（這個劇本另外改的開關 {json.dumps(sc["auto_dispatch"], ensure_ascii=False) if sc["auto_dispatch"] else "沒有"}）')
+        say(f'{name}：{sc["title"]}（這個劇本另外改的開關 {json.dumps(sc["auto_dispatch"], ensure_ascii=False) if sc["auto_dispatch"] else "沒有"}'
+            + (f'；跑到一半再改 {json.dumps(sc["auto_dispatch_mid"], ensure_ascii=False)}' if sc.get('auto_dispatch_mid') else '') + '）')
 
 
 def cmd_run(args) -> None:

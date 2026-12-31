@@ -370,6 +370,8 @@ def _with_events(web, rows):
             ws["events"].append(f"[{_hms(t)}] 🤝 握手完成: {f['robot']} 已領取 {f['task']} (UI 鎖定為 duty，握手旗標歸零)")
         elif code == "ORC_PACKAGE_RECEIVED":
             orc["events"].append(f"[{_hms(t)}] 📦 收到 work package {f['package']}（{len(f['stations'].split(','))} 站）")
+        elif code == "ORC_AUTO_CHARGE":
+            orc["events"].append(f"[{_hms(t)}] 🔋 {f['robot']} 電量低，去充電站 {f['station']}：開工作包 {f['package']}")
         elif code == "ORC_ITEM_DISPATCHED":
             orc["events"].append(f"[{_hms(t)}] ➡️ 派工 {f['item']} → distribute（站點 {f['station']}）")
         elif code == "ORC_ITEM_DONE":
@@ -379,6 +381,57 @@ def _with_events(web, rows):
 
 
 RMF_DATA = _with_events(RMF_DATA, _rmf_events())
+
+# 同一個時刻、多一台 tb2 正自己去充電（自動調度 D；待辦 #232、框架討論紀錄第一百二十四次之十八：使用者那台 2026-12-31 的紀錄「幫我追自動充電的工作包」
+# 「我要追 <編號> 這包工作包」都對不到）。形狀照 2026-12-31 錄到的（evals/rmf_sim/incidents.json 的 charge）：調度系統自己開的工作包編號是
+# AUTO-CHARGE-<車>-<這一次啟動的代號>-<第幾個自己開的>、網頁上的名字（task）是「去充電」、source 是 auto、沒有送的人；沒有送出、收下，開的同一刻交給派工；
+# 工作項的編號接著這個世界的（e5c1-4）。tb2 電量 24.6%，30 秒前開、26.5 秒前車接下，在 62 號點「停靠區」往 11 號點「充電站1」的路上，排程 21 秒後到
+_AUTO = "AUTO-CHARGE-tb2-e5c1-1"
+_AUTO_ITEM = f"{_AUTO}::0::0::e5c1-4"
+
+
+def _auto_events():
+    """tb2 在去充電的世界的事件資料庫：_rmf_events 加上 tb2 自己開的那一包（代碼、欄位、先後照 12-31 錄到的），照時間排、重新編號。"""
+    from datetime import datetime
+    rows = [dict(r) for r in _rmf_events()]
+
+    def add(ago, code, **fields):
+        rows.append(_event(0, _RMF_T - ago, code, **fields))
+    add(30, "ORC_AUTO_CHARGE", robot="tb2", package=_AUTO, station="11")
+    add(29.999, "ORC_ITEM_DISPATCHED", item=_AUTO_ITEM, package=_AUTO, station="11", iteration="0")
+    add(29.998, "DST_TASK_RECEIVED", task=_AUTO_ITEM, assign="tb2", weight="0", station="11", task_type="charge", task_level="normal")
+    add(28, "DST_TASK_ASSIGNED", mode="manual", task=_AUTO_ITEM, robot="tb2")
+    add(27.999, "RSM_STATION_GRANTED", item=_AUTO_ITEM, robot="tb2", reason="free", resource="11", waited_sec="0")
+    add(27, "DST_AUTH_START", task=_AUTO_ITEM, robot="tb2", station="11")
+    add(26.6, "DST_HANDSHAKE", robot="tb2")
+    add(26.5, "DST_TASK_CONFIRMED", task=_AUTO_ITEM, robot="tb2", station="11")
+    add(24, "RSM_STATION_LEFT", robot="tb2", resource="62")
+    rows.sort(key=lambda r: datetime.fromisoformat(r["ts"]).timestamp())
+    return [{**r, "id": k} for k, r in enumerate(rows, 1)]
+
+
+def _auto_world():
+    """RMF_DATA 加上 tb2 與它自己開的那一包（即時畫面、資源監控、排程、拓樸的那一段路、健康檢查的 tb2 那幾項），網頁上的事件照 _auto_events 寫。"""
+    import copy
+    web = copy.deepcopy(RMF_DATA)
+    web[("get", "/api/topology")]["edges"].append({"start_id": "62", "end_id": "11"})
+    ws, res = web[("stream", "/api/ws")], web[("get", "/api/resources")]
+    ws["robots"]["tb2"] = {"status": "ONLINE", "state": "duty", "real_state": "running", "last_task_id": _AUTO_ITEM, "target_id": "11"}
+    ws["orchestrtor"]["packages"].append(
+        {"package_id": _AUTO, "task": "去充電", "status": "RUNNING", "station_index": 0, "station_count": 1, "stations": ["11"], "items_done": 0, "items_total": 1,
+         "updated_at": _RMF_T - 26.5, "source": "auto", "submitted_by": "",
+         "current_item": {"item_id": _AUTO_ITEM, "station": "11", "status": "DISPATCHED", "robot_id": "tb2", "waiting_for_robot": False}})
+    res["occupancies"].append({"robot_id": "tb2", "resource_id": "62->11", "basis": "on_edge", "since": _RMF_T - 24})
+    res["robots"].append({"robot_id": "tb2", "seen": True, "online": True, "state": "running", "activity": "moving", "item_id": _AUTO_ITEM,
+                          "item_stage": "confirmed", "target_station": "11", "package_id": _AUTO, "is_charging": False, "battery_pct": 24.6})
+    for s in res["stations"]:
+        if s["station_id"] == "11":
+            s.update(users=["tb2"], granted=[_AUTO_ITEM])
+    res["items"].append({"item_id": _AUTO_ITEM, "package_id": _AUTO, "station": "11", "robot_id": "tb2", "stage": "confirmed"})
+    web[("get", "/api/schedule")]["robots"].append(_plan("tb2", "62->11", _RMF_T - 0.4, [("St_62", _RMF_T - 26), ("Eg_62_to_11", _RMF_T - 24), ("St_11", _RMF_T + 21)]))
+    tb2 = tuple((cid.replace("tb1", "tb2"), name.replace("tb1", "tb2"), *rest) for cid, name, *rest in _HEALTH if cid.startswith("robots.tb1."))
+    web[("get", "/api/health")] = _health(_RMF_T - 12, _HEALTH + tb2)
+    return _with_events(web, _auto_events())
 
 
 class _Rows:
@@ -608,10 +661,12 @@ _BG_TROUBLE = ("- 通知：「S1 模擬：兩站」出事 ⚠ 21:40:52（第 2 �
 
 def _track_on(rows, started=None):
     """假的 track（待辦 #108；框架討論紀錄〈問現況〉第四十三次）：對名字照真的（walker.find：名字一樣的先、編號開頭、名字裡有，讀 rows——
-    status_check 讀的那一份事件；None 是資料庫沒開），回的字照 agent_core/background/track.py 的 Service.start 與 run_track：對到一個，在追的（started 裡有它的編號）回
-    「已經在追」、其他的回「開始追」；好幾個列出來給人點；對不到、讀不到照實說。以前只認一包（名字的第一個詞），問在追的那一包也回對不到。
+    status_check 讀的那一份事件；None 是資料庫沒開），照 agent_core/background/track.py 的 Service.start 組成同樣的回應、回的字用同一支 track.told：對到一個，
+    在追的（started 裡有它的編號）回「已經在追」、其他的回「開始追」；好幾個列出來給人點；讀不到照實說；對不到照實說（track.missing），又有還沒做完的
+    （Board.running 那一種）一起列成按鈕（待辦 #232）。以前只認一包（名字的第一個詞），問在追的那一包也回對不到。
     started（集合）：在追的編號，這一次開始追的也記進去；提醒（_remind_on）照它找時機。"""
     def run(raw):
+        from agent_core.background import track
         from agent_core.retrieval import walker
         from agent_core.common.config import TRACK_CHOICES_MAX
         from skills_system.scripts import _api_common as ac
@@ -619,24 +674,25 @@ def _track_on(rows, started=None):
         if not target:
             return "[ERROR] 沒有寫要追哪一個：參數寫名字或編號的開頭。", []
         parts, _ = walker.setup(ac.SKILLS_DIR, ac.service_files()["rmf"])
-        flow = parts["flow"]
+        flow, hours = parts["flow"], parts["db"]["window"].total_seconds() / 3600
         try:
-            got = walker.find(flow, parts["maps"], _source(rows).recent(walker.codes(flow)), target)
+            recent = _source(rows).recent(walker.codes(flow))
         except Exception as e:     # noqa: BLE001  跟真的一樣：讀不到照實說（agent_core/background/track.py 的 _guard）
-            return f"[ERROR] {f'讀不到事件資料庫：{type(e).__name__}: {e}'.strip()}。下一步：把這個原因告訴使用者（背景讀不到系統的紀錄，等一下再試）。", []
+            return track.told(target, {"problem": f"讀不到事件資料庫：{type(e).__name__}: {e}".strip()}), []
+        got = walker.find(flow, parts["maps"], recent, target)
+
+        def listed(found):
+            return {"choices": [{"key": c["key"], "text": walker.choice(c)} for c in found[:TRACK_CHOICES_MAX]], "more": max(0, len(found) - TRACK_CHOICES_MAX)}
         if len(got) == 1 and got[0]["key"] in (started or ()):
-            return f"[PASS] 已經在追「{got[0]['name']}」了，做完、結束、出事會另外通知。", []
+            return track.told(target, {"already": got[0]["key"], "name": got[0]["name"]}), []
         if len(got) == 1:
             if started is not None:
                 started.add(got[0]["key"])
-            return f"[PASS] 開始追「{got[0]['name']}」：網頁上那一則進度一直更新；做完、結束、出事會另外通知。", []
+            return track.told(target, {"started": got[0]["key"], "name": got[0]["name"]}), []
         if got:
-            more = len(got) - TRACK_CHOICES_MAX
-            listed = "\n".join(f"- {walker.choice(c)}" for c in got[:TRACK_CHOICES_MAX]) + (f"\n（還有 {more} 個沒列）" if more > 0 else "")
-            return f"[PASS] 「{target}」對到 {len(got)} 個，列成按鈕給使用者點一個（點了才開始追）：\n{listed}", []
-        hours = parts["db"]["window"].total_seconds() / 3600
-        return (f"[ERROR] 往前 {hours:g} 小時的紀錄裡，沒有名字或編號對得到「{target}」的{flow['object']}。"
-                "下一步：照使用者說的名字或編號的開頭再試一次；不知道是哪一個就問使用者。"), []
+            return track.told(target, listed(got)), []
+        left = [] if target == walker.RUNNING + flow["object"] else walker.find(flow, parts["maps"], recent, walker.RUNNING + flow["object"])
+        return track.told(target, {"none": track.missing(target, flow["object"], hours), **(listed(left) if left else {})}), []
     return run
 
 
@@ -729,7 +785,7 @@ def _bg_state(lines=(), web=RMF_DATA, rows=_rmf_events()):
     接著就設得了提醒）。web、rows：調度系統的網頁與事件資料庫（None 是沒開；在追的那幾包，背景之前已經讀過）。"""
     started, waits = ({_S1}, [(_S1, "2:做完")]) if lines else (set(), [])
     return {"background_status": lambda: list(lines), "background_skills": {"track": _track_on(rows, started),
-                                                                            "remind": _remind_on(web or {}, _rmf_events(), _RMF_T, started, waits)}}
+                                                                            "remind": _remind_on(web or {}, _rmf_events() if rows is None else rows, _RMF_T, started, waits)}}
 
 
 # ---------------------------------------------------------------- 情境
@@ -978,7 +1034,9 @@ def now_scenarios(data):
 # 題目與條件在 evals/anchors/<領域>.md（人改得動；讀法 evals/anchors/table.py），這裡只準備「那時候」的世界：bg_* 同一個（tb1 正往 15 號點、S1 在第 2 站、S2 剛送出還在等車），
 # 加上調度系統的網頁、事件資料庫沒開的（程式真的去連沒有服務的位址）。容器、檔案那幾種工具跟 mixed 那一組一樣跑真的腳本。
 _DB_DOWN = {**RMF_DATA, ("get", "/api/health"): _health(_RMF_T - 12, _db_down(_HEALTH))}      # 資料庫連不到：網頁的健康檢查也寫資料庫壞
-ANCHOR_WHENS = {"": (RMF_DATA, True, False), "在追 S1": (RMF_DATA, True, True), "網頁連不到": (None, True, False), "資料庫連不到": (_DB_DOWN, False, False), "都連不到": (None, False, False)}
+ANCHOR_WHENS = {"": (RMF_DATA, True, False), "在追 S1": (RMF_DATA, True, True), "網頁連不到": (None, True, False), "資料庫連不到": (_DB_DOWN, False, False), "都連不到": (None, False, False),
+                "tb2 在去充電": (_auto_world(), True, False)}
+_WHEN_ROWS = {"tb2 在去充電": _auto_events}           # 事件資料庫不是 _rmf_events 的那幾種「那時候」
 
 
 # 上面那個假世界的 ROS 2 topic 是另一個世界的（tb1 在 L1、電量…）：不拿掉的話，網頁連不到時 AI 會去翻容器、拿那裡的位置來答（2026-12-23 看到 1 次）
@@ -988,7 +1046,7 @@ _OTHER_WORLD = ("ROS2_topic_echo_cmd.py", "ROS2_topic_list_cmd.py", "ROS2_node_i
 def _anchor_world(when):
     """「那時候」→ 這一題的世界（worker 用的那幾格）。"""
     web, db, tracking_s1 = ANCHOR_WHENS[when]
-    rows = _rmf_events() if db else None
+    rows = _WHEN_ROWS.get(when, _rmf_events)() if db else None
     return {"state": _bg_state(_BG_LINES if tracking_s1 else (), web, rows), "roster": roster_on(web, rows), "work": _WORK,
             "fixtures": {**dict.fromkeys(_OTHER_WORLD), **_DOCKER_REAL, "status_check_cmd.py": status_check_on(web, rows, _RMF_T), "api_query_cmd.py": api_query_on(web)}}
 
