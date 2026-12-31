@@ -1,7 +1,7 @@
 # 原文：允許轉載的論文
 
 > 授權允許轉載（CC BY 4.0、CC BY-SA 4.0）的論文放一份在這裡，原樣沒改；其他的只留網址（`../README.md`）。這一頁由 `../build_index.py` 照 `../refs.py` 產生。
-> 54 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。
+> 56 份；授權是收進來那天查的（arXiv 的論文頁或 OAI-PMH、OpenReview）。CC BY 4.0：<https://creativecommons.org/licenses/by/4.0/>；CC BY-SA 4.0：<https://creativecommons.org/licenses/by-sa/4.0/>。
 
 | 檔案 | 清單 | 論文 | 作者 | 出處與版本 | 授權 |
 |---|---|---|---|---|---|
@@ -59,3 +59,5 @@
 | [R236_arXiv-2506.12469v2.pdf](R236_arXiv-2506.12469v2.pdf) | [R236](../README.md#R236) | Levels of Autonomy for AI Agents | K. J. Kevin Feng, David W. McDonald, Amy X. Zhang | [2506.12469v2](https://arxiv.org/abs/2506.12469v2) | CC BY 4.0 |
 | [R240_arXiv-2409.00556v1.pdf](R240_arXiv-2409.00556v1.pdf) | [R240](../README.md#R240) | FADE: Few-shot/zero-shot Anomaly Detection Engine using Large Vision-Language Model | Yuanwei Li, Elizaveta Ivanova, Martins Bruveris | [2409.00556v1](https://arxiv.org/abs/2409.00556v1) | CC BY 4.0 |
 | [R245_arXiv-2405.15793v3.pdf](R245_arXiv-2405.15793v3.pdf) | [R245](../README.md#R245) | SWE-agent: Agent-Computer Interfaces Enable Automated Software Engineering | John Yang, Carlos E. Jimenez, Alexander Wettig, Kilian Lieret, Shunyu Yao, Karthik Narasimhan, Ofir Press | [2405.15793v3](https://arxiv.org/abs/2405.15793v3) | CC BY 4.0 |
+| [R248_arXiv-2402.09727v3.pdf](R248_arXiv-2402.09727v3.pdf) | [R248](../README.md#R248) | A Human-Inspired Reading Agent with Gist Memory of Very Long Contexts | Kuang-Huei Lee, Xinyun Chen, Hiroki Furuta, John Canny, Ian Fischer | [2402.09727v3](https://arxiv.org/abs/2402.09727v3) | CC BY 4.0 |
+| [R249_arXiv-2508.21433v3.pdf](R249_arXiv-2508.21433v3.pdf) | [R249](../README.md#R249) | The Complexity Trap: Simple Observation Masking Is as Efficient as LLM Summarization for Agent Context Management | Tobias Lindenbauer, Igor Slinko, Ludwig Felder, Egor Bogomolov, Yaroslav Zharov | [2508.21433v3](https://arxiv.org/abs/2508.21433v3) | CC BY 4.0 |

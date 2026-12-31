@@ -11,7 +11,7 @@
 改了以後：build_index.py 重寫 README.md；簡報照 docs/harness說明/README.md〈重產〉的 3。
 """
 
-SPAN = "2026-10-23～12-29"
+SPAN = "2026-10-23～12-31"
 
 TOPICS = [
     {"key": "principles", "title": "程式先做、AI 只在需要的地方；小模型"},
@@ -29,7 +29,7 @@ TOPICS = [
     {"key": "relevance", "title": "查到之後：問的是不是它；做不到的先講"},
     {"key": "background", "title": "背景替人等、提醒、主動回報"},
     {"key": "operate", "title": "直接操作：沒有模型也能用、指令多了怎麼找"},
-    {"key": "ui_status", "title": "網頁上一直看得到的：上下文用量、工作目錄、容器"},
+    {"key": "ui_status", "title": "網頁上一直看得到的：上下文用量、工作目錄、容器；執行過程怎麼呈現"},
     {"key": "growth", "title": "系統怎麼成長：留過程、整理經驗、改手冊"},
     {"key": "evals", "title": "測試案例當錨點：改了東西才知道有沒有變差"},
     {"key": "optimize", "title": "最佳化（之後的基因演算法）"},
@@ -2667,6 +2667,40 @@ REFS = [
      "says": "view 指令的 view_range：「An array of two integers specifying the start and end line numbers to view. Line numbers are 1-indexed, and -1 for the end line means read to the end of the file.」——看哪一段由 AI 給；文件範例裡應用程式回的每一行前面有行號（「1: def is_prime(n):」）。截斷：「You can optionally specify a max_characters parameter to control truncation when viewing large files.」只有 text_editor_20250728 之後的版本有，寫在工具的設定裡（範例 10000），是應用程式定的上限，不是 AI 每一次填。",
      "ours": "同一個問題（第一百二十二次）：它讓 AI 自己給起訖行號、應用程式設上限；我們拿掉「讀幾行」，只留從哪裡看（from、around、tail），讀多少由程式決定——強的模型讓它選範圍，我們的小模型自己定行數常被擋（第一百二十一次之三），所以靠程式加提煉。上限由程式定、不讓 AI 每一次填，這一點一樣。",
      "note": "頁面沒寫更新日期；研究助手只讀了頁面前四成的原文，max_characters 加進來的日期（2025-07-28 的變更紀錄）是在摘要裡看到的、沒讀到原文。"},
+    {"id": "R247", "topic": "ui_status", "short": "OpenAI Agents SDK 的 tracing：一整次是一個 trace，裡面每一步是一個 span、一層包一層（agent、模型、工具各一種），每一步都記起訖時間、上一層、輸入與輸出",
+     "title": "Tracing（OpenAI Agents SDK 文件）",
+     "org": "OpenAI", "kind": "官方文件", "year": "", "found": "2026-12-31",
+     "url": "https://openai.github.io/openai-agents-python/tracing/",
+     "more": [],
+     "license": "",
+     "copies": [],
+     "says": "「Traces represent a single end-to-end operation of a \"workflow\". They're composed of Spans.」「Spans represent operations that have a start and end time.」每一個 span 帶 started_at、ended_at、trace_id、parent_id、span_data。預設：整次 Runner.run 包在 trace()；每一次 agent 跑包在 agent_span()；模型每一次產生包在 generation_span()；每一次叫工具包在 function_span()；另有 guardrail_span()、handoff_span()，以及 task_span()、turn_span()（include_task_and_turn_spans 設 False 就拿掉，變精簡）。「Within a trace, the SDK nests new spans under the current span.」generation_span 存模型的輸入輸出、function_span 存工具的輸入輸出；不想存設 trace_include_sensitive_data=False（預設 True）。",
+     "ours": "使用者 2026-12-31 說執行過程「很混亂」：每支技能裡面在做什麼、做完給 AI 之前的結果都要看得到，可以收起來但要有系統性。業界的做法：每一步都是同一種格式的一格（是什麼、幾點開始結束、上一層是誰、輸入、輸出、成功或失敗），一層包一層——對到我們：一句話＝trace，交給領域 session＝agent，每一個技能＝工具，骨架的每一步、提煉＝底下一層。我們的存檔已經有這些（job.json 的 steps、calls.jsonl、events.jsonl、#編號），只是網頁把它們攤成一張一張平的「進度」卡片、想法切在 60 個字。",
+     "note": "這是這個 SDK 與 OpenAI 自己的儀表板的做法。OpenTelemetry 也有 agent 的語意慣例，但官網那一頁搬到另一個 GitHub 庫、研究助手讀不到原文（2026-12-31），沒有引用。"},
+    {"id": "R248", "topic": "harness", "short": "ReadAgent：長文分頁、每一頁先寫一段重點（gist，標頁碼），回答時看全部的重點、再決定翻回哪幾頁原文；有效長度 3.5−20×（ICML 2024）",
+     "title": "A Human-Inspired Reading Agent with Gist Memory of Very Long Contexts",
+     "org": "Google DeepMind（Kuang-Huei Lee、Xinyun Chen、Hiroki Furuta、John Canny、Ian Fischer）", "kind": "論文（ICML 2024，PMLR 235）", "year": "2024", "found": "2026-12-31",
+     "url": "https://arxiv.org/abs/2402.09727",
+     "more": ["https://proceedings.mlr.press/v235/lee24c.html"],
+     "license": "CC BY 4.0",
+     "copies": [{"file": "原文/R248_arXiv-2402.09727v3.pdf", "title": "A Human-Inspired Reading Agent with Gist Memory of Very Long Contexts",
+                 "authors": "Kuang-Huei Lee, Xinyun Chen, Hiroki Furuta, John Canny, Ian Fischer",
+                 "source": "https://arxiv.org/abs/2402.09727v3", "version": "2402.09727v3", "license": "CC BY 4.0"}],
+     "says": "三步：(1) episode pagination：讓模型決定讀到哪裡停，兩次停之間是一頁；(2) memory gisting：每一頁縮成一段重點、標上頁碼，接起來是重點記憶；(3) interactive look-up：模型看題目與全部的重點（「looks at the given task and the complete set of gists in-context」），決定翻回哪幾頁原文——一次全部翻（ReadAgent-P）或一次翻一頁、看了再決定下一頁（ReadAgent-S）——把原文加進來再回答。摘要：「extending the effective context window by 3.5 − 20×」（QuALITY、NarrativeQA、QMSum）。自己寫的限制：「the size of the gist memory is limited by the LLM's context length」，傳統的檢索能處理更大的資料。",
+     "ours": "使用者 2026-12-31 看到一題（技能為什麼追不到）AI 一層一層追了 12 分鐘、10 個技能，問這是不是一種模式。對照：我們每一步的結果存成 #編號（原文），太長就提煉成「回答＋相關事實（每一條附存檔與檔案的行號）」（重點）；AI 看重點決定下一步看哪一段原文（照行號再看一次檔案）——跟它的「重點＋翻回原頁」是同一種，而且是一次翻一頁的那一種（ReadAgent-S）。不一樣：它的重點不管問題先寫好；我們的提煉照這一次的子目標寫、只留有關的，行號由程式核對。它的限制我們也有：重點都留在對話裡，步數多了一樣會塞滿。",
+     "note": "數字是它在三個閱讀理解資料集上量的；我們的小模型、讀程式沒有量過。原文在資料夾（CC BY 4.0）。"},
+    {"id": "R249", "topic": "harness", "short": "Complexity Trap：舊的工具輸出換成一句佔位、想法與動作留著（遮掉），跟另一個模型寫摘要比：成本少一半、解題率一樣或略高；摘要會讓 agent 多跑（NeurIPS 2025 的 DL4C 工作坊）",
+     "title": "The Complexity Trap: Simple Observation Masking Is as Efficient as LLM Summarization for Agent Context Management",
+     "org": "JetBrains Research 等（Tobias Lindenbauer、Igor Slinko、Ludwig Felder、Egor Bogomolov、Yaroslav Zharov）", "kind": "論文（NeurIPS 2025 的 DL4C 工作坊）", "year": "2025", "found": "2026-12-31",
+     "url": "https://arxiv.org/abs/2508.21433",
+     "more": [],
+     "license": "CC BY 4.0",
+     "copies": [{"file": "原文/R249_arXiv-2508.21433v3.pdf", "title": "The Complexity Trap: Simple Observation Masking Is as Efficient as LLM Summarization for Agent Context Management",
+                 "authors": "Tobias Lindenbauer, Igor Slinko, Ludwig Felder, Egor Bogomolov, Yaroslav Zharov",
+                 "source": "https://arxiv.org/abs/2508.21433v3", "version": "2508.21433v3", "license": "CC BY 4.0"}],
+     "says": "遮掉（observation masking）：「replacing environment observations older than the window with a placeholder」，想法與動作的紀錄全部留著；LLM 摘要：另一個模型定期把舊的幾輪折成一段摘要，最近幾輪原樣留著。SWE-agent、SWE-bench Verified、五種模型設定。摘要：遮掉「halves cost relative to the Raw Agent while matching」（有時略高於）摘要的解題率。表 1 Qwen3-Coder 480B：原樣 53.4%、遮掉 54.8%、摘要 53.8%；每題成本 1.29、0.61（−52.7%）、0.64（−50.4%）美元。4.4 節：摘要讓軌跡變長——Gemini 2.5 Flash 用摘要平均 52 輪，比遮掉（44 輪）多 15%、比原樣（50 輪）多 4%；作者的解釋：「context summaries act as a reinforcing signal, encouraging the agent to keep going」，圖 4：摘要「mask failure signals that would otherwise prompt earlier termination」。",
+     "ours": "對照同一題（2026-12-31）：AI 看了四次 tracking.py，每一次的提煉都寫「輸出中沒有說明 find …」、還把 find 叫成「方法」，答案其實在第 26 行（find 是從 walker import 進來的）——提煉把「這個檔案裡沒有它的定義」這個該換方向的訊號說得很模糊，AI 就一直換行號重看。跟這篇說的「摘要蓋掉失敗的訊號、讓 agent 多跑」像。",
+     "note": "量的是寫程式的 agent（SWE-bench）、五種模型設定；它比的是「把舊的對話折成摘要」，我們的提煉是「一次工具輸出照子目標縮短」，不是同一件事，只拿來對照「摘要會蓋掉訊號」。原文在資料夾（CC BY 4.0）。"},
 ]
 
 COMPARE = [
